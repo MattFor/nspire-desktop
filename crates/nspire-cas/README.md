@@ -73,8 +73,12 @@ software):
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-**Identical or right value: 93.1 %** of the reference guide. The TI oracle set (283 rows): **93.6 % identical,
-97.2 % identical or right value.**
+**Identical or right value: 93.1 %** of the reference guide (measured again on 2026-11-28, unchanged). The TI
+oracle set (363 rows since 2026-11-28): **86.2 % identical, 89.5 % identical or right value**; the 265 rows it had
+before score 94.3 % and 98.1 %. The newer rows cover what the set lacked, and what the layer does not do yet:
+the statistics commands `ANOVA`, `ANOVA2way`, `LinRegtTest`, `LinRegtIntervals`, `Logistic`, `LogisticD`,
+`SinReg`, `MultReg`, `MultRegTests`, `MultRegIntervals`, `FiveNumSummary` and `FTest_2Samp`, `corrMat`, unit
+arithmetic (`5_m+30_cm`), and relations TI leaves unevaluated (`x≠2`, `system(…)`).
 
 **What the oracle settled** (and the layer now does): `stat.results` titles, labels and order (`sx := sₙ₋₁x` with
 TI's private-use ₙ, `SSX := Σ(x-x̄)²`, the "Alternate Hyp" row, σ shown but not stored, `x̄Diff`, `p̂`), the `stat.*`

@@ -558,5 +558,5 @@ fn suite(name: &str, folder_var: &str, report_var: &str, floor: f64) {
 /// the layer improves; a Giac update that moves outputs may need a look at the report first.
 const MIN_IDENTICAL_PERCENT: f64 = 83.0;
 
-/// The same floor for the oracle set.
-const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 93.0;
+/// The same floor for the oracle set (93 on its first 283 rows; 86 since statistics and unit rows joined it).
+const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 86.0;
