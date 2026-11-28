@@ -146,12 +146,18 @@ pub(crate) fn parse_tokens(tokens: Vec<Token>) -> Result<MathNode, ParseError> {
 /// that walks its trees recurse.
 const MAX_NESTING: usize = 64;
 
+/// Tallest tree the parser builds (`1+1+1+…` is as deep as it is long): the walkers recurse, and clone, compare and
+/// print overflow a 2 MiB debug stack between 1500 and 2000.
+const MAX_HEIGHT: usize = 1000;
+
 struct Parser<'a> {
 	toks: Vec<Token>,
 	pos: usize,
 	src: Option<&'a str>,
 	/// Sub-expressions being parsed now.
 	depth: usize,
+	/// The tallest sub-expression finished since [`Parser::operations`] last reset it.
+	tall: usize,
 }
 
 /// What may follow an operand.
@@ -169,6 +175,7 @@ impl<'a> Parser<'a> {
 			pos: 0,
 			src,
 			depth: 0,
+			tall: 0,
 		}
 	}
 
@@ -334,7 +341,9 @@ impl<'a> Parser<'a> {
 
 	/// An operand and the operators after it that bind at least as tightly as `min`.
 	fn operations(&mut self, min: u8) -> Result<MathNode, ParseError> {
+		let outer = std::mem::take(&mut self.tall);
 		let mut lhs = self.prefix()?;
+		let mut height = self.tall + 1;
 		while let Some(infix) = self.infix(&lhs) {
 			match infix {
 				Infix::Postfix(op) => {
@@ -349,7 +358,9 @@ impl<'a> Parser<'a> {
 						break;
 					}
 					self.pos += 1;
+					self.tall = 0;
 					let indices = self.items(&Tok::RBracket, "Missing ]")?;
+					height = height.max(self.tall);
 					lhs = MathNode::Index {
 						base: Box::new(lhs),
 						indices,
@@ -359,7 +370,9 @@ impl<'a> Parser<'a> {
 					if prec::MUL < min {
 						break;
 					}
+					self.tall = 0;
 					let rhs = self.expr(prec::MUL + 1)?;
+					height = height.max(self.tall);
 					lhs = MathNode::binary(BinaryOp::Mul, lhs, rhs);
 				}
 				Infix::Binary(op) => {
@@ -368,15 +381,22 @@ impl<'a> Parser<'a> {
 						break;
 					}
 					self.pos += 1;
+					self.tall = 0;
 					let rhs = match op {
 						BinaryOp::Store | BinaryOp::Convert => self.expr(prec::POSTFIX)?,
 						_ if op.is_right_associative() => self.expr(p)?,
 						_ => self.expr(p + 1)?,
 					};
+					height = height.max(self.tall);
 					lhs = MathNode::binary(op, lhs, rhs);
 				}
 			}
+			height += 1;
+			if height > MAX_HEIGHT {
+				return self.error("Too deeply nested");
+			}
 		}
+		self.tall = outer.max(height);
 		Ok(lhs)
 	}
 
@@ -940,6 +960,45 @@ mod tests {
 		let horner = |n: usize| format!("{}1{}", "1+x*(".repeat(n), ")".repeat(n));
 		assert!(parse(&horner(21)).is_ok());
 		assert_eq!(parse(&horner(22)).unwrap_err().message, "Too deeply nested");
+	}
+
+	#[test]
+	fn long_operator_chains_are_refused_not_overflowed() {
+		// A pasted sum is a left-leaning tree as deep as it is long, and the printer walks it recursively.
+		for chain in [
+			vec!["1"; 20_000].join("+"),
+			vec!["x"; 20_000].join(" "),
+			format!("x{}", "!".repeat(20_000)),
+			format!("{{{}}}", vec!["1"; 20_000].join("+")),
+		] {
+			match parse(&chain) {
+				Ok(node) => assert!(!crate::printer::to_linear(&node).is_empty()),
+				Err(e) => assert_eq!(e.message, "Too deeply nested"),
+			}
+		}
+		// Chains that stack along one path are as deep as their total: none may pass the limit.
+		let ones = |n: usize, op: &str| vec!["1"; n].join(op);
+		for stacked in [
+			format!("({})+{}", ones(MAX_HEIGHT, "+"), ones(MAX_HEIGHT, "+")),
+			format!("1+{}+{}", ones(MAX_HEIGHT, "*"), ones(MAX_HEIGHT, "+")),
+			format!(
+				"(({})+{})+{}",
+				ones(MAX_HEIGHT, "+"),
+				ones(MAX_HEIGHT, "+"),
+				ones(MAX_HEIGHT, "+")
+			),
+		] {
+			assert_eq!(parse(&stacked).unwrap_err().message, "Too deeply nested");
+		}
+		// A long sum that is allowed prints, and a list of many short sums is no tall tree.
+		let sum = vec!["1"; MAX_HEIGHT].join("+");
+		assert_eq!(crate::printer::to_linear(&p(&sum)), sum);
+		let list = format!("{{{}}}", vec!["1+2"; 5000].join(","));
+		assert!(parse(&list).is_ok());
+		assert_eq!(
+			parse(&vec!["1"; MAX_HEIGHT + 1].join("+")).unwrap_err().message,
+			"Too deeply nested"
+		);
 	}
 
 	#[test]

@@ -1671,6 +1671,28 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 	c.wait("image redone", || {
 		images(&t) == stored && t.notes_view().is_some_and(|v| v.pictures().len() == 1)
 	})?;
+	// Deleting the image from the text drops its attachment with the same undo step.
+	let v = t.notes_view().ok_or("notes")?;
+	let b = v.buffer();
+	let text = b.slice(&b.start_iter(), &b.end_iter(), true);
+	// The image was inserted last, after the math box.
+	let at = text
+		.chars()
+		.enumerate()
+		.filter(|(_, ch)| *ch == '\u{fffc}')
+		.last()
+		.ok_or("no image in the text")?
+		.0 as i32;
+	b.delete(&mut b.iter_at_offset(at), &mut b.iter_at_offset(at + 1));
+	v.flush();
+	check(
+		images(&t).is_empty() && t.doc.borrow().file(&stored[0].0).is_none(),
+		|| format!("{:?} {}", images(&t), t.doc.borrow().file(&stored[0].0).is_some()),
+	)?;
+	w.activate("undo");
+	c.wait("image back", || {
+		images(&t) == stored && t.notes_view().is_some_and(|v| v.pictures().len() == 1)
+	})?;
 	// JPEG and BMP files load too.
 	let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file(&png).map_err(|e| e.to_string())?;
 	for (ext, kind) in [("jpg", "jpeg"), ("bmp", "bmp")] {

@@ -466,9 +466,12 @@ impl Document {
 						.filter(|(_, e)| is_widget(e))
 						.last()
 						.map_or(card.children.len(), |(i, _)| i + 1);
-					card.children.splice(pos..pos, moved);
-					card.self_closing = false;
-					layout.write(card);
+					// An empty next page leaves the layout as it is.
+					if !moved.is_empty() {
+						card.children.splice(pos..pos, moved);
+						card.self_closing = false;
+						layout.write(card);
+					}
 					Ok(())
 				})
 			}
@@ -606,6 +609,9 @@ impl Document {
 				self.set_file(&name, Some(data))
 			}
 			Edit::Notes { pane, edit } => {
+				// An image may leave the text and come back (a split paragraph): judged at the end of the step.
+				let named = self.files_named_in(self.pane(pane)?.element());
+				self.journal.sweep.extend(named);
 				self.edit_widget(pane, AppKind::Notes, |w, ns| apps::apply_notes(w, ns, edit))
 			}
 			Edit::Calculator { pane, edit } => {
@@ -814,16 +820,10 @@ impl Document {
 	/// Attachments a subtree names, plus the working copies of named `.py` files.
 	fn files_named_in(&self, e: &Element) -> Vec<String> {
 		let xml = e.to_xml();
-		// A whole name, as element text: `data.py` holds `a.py`, which may be another page's program.
-		let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-		let named = |name: &str| {
-			xml.match_indices(name)
-				.any(|(i, _)| !part(xml[..i].chars().next_back()) && !part(xml[i + name.len()..].chars().next()))
-		};
 		let mut names: Vec<String> = self
 			.files
 			.iter()
-			.filter(|f| named(&f.name))
+			.filter(|f| crate::document::names_file(&xml, &f.name))
 			.map(|f| f.name.clone())
 			.collect();
 		let pyt: Vec<String> = names

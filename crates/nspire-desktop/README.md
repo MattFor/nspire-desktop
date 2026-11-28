@@ -228,7 +228,7 @@ NSPIRE_HW=1 NSPIRE_HW_LOCK=/path/to/lock cargo test -p nspire-desktop --test har
     empty fraction; the steady (not blinking) caret; `*` shown as typed; the limit template without a direction;
     that templates nest at most 20 deep (keys that would nest deeper do nothing, and deeper pasted text stays
     characters) and that text nesting deeper than 64 sub-expressions (21 levels of `1+x*(`, 64 of `(` or `f(`)
-    is a syntax error (`Too deeply nested`);
+    is a syntax error (`Too deeply nested`), as is an expression that builds a tree more than 1000 levels tall (a sum of more than 1000 terms);
   - the Math Templates palette: our drawings with empty fields instead of TI's icons, our tooltips, the order of
     the 20 templates built, and the m × n matrix's size dialog (`Number of rows:`, `Number of columns:`);
   - Notes: the labels `Strikethrough`, `Superscript`, `Subscript`, `Evaluate Selection`, `Deactivate` and
@@ -255,7 +255,6 @@ NSPIRE_HW=1 NSPIRE_HW_LOCK=/path/to/lock cargo test -p nspire-desktop --test har
     lost when they change the page it is on.
   - Math box results are shown but not stored (what TI stores for an evaluated box is not decoded yet: every
     `mbox/out` in the corpus is `<err>0</err>`). A deactivated box therefore shows no result after reopening.
-  - Deleting an image from a Notes page leaves its BMP attachment in the document.
   - Formatting a run that has a colour, size or font of its own gives it the first format entry's look: only
     entries that differ from the first in their attributes are reused or added.
   - `plot_xy` draws every one of its 13 symbols as a 3 × 3 dot: TI's symbols are not recorded.
@@ -269,10 +268,3 @@ NSPIRE_HW=1 NSPIRE_HW_LOCK=/path/to/lock cargo test -p nspire-desktop --test har
     and 2, `feun`, `fest`, `fesub`, `fesup`). Bold was confirmed on a CX II-T CAS (OS 6.4.0.74); italic (`fst` 2,
     seen in TI's documents) and the other four (`1` by their names; only `feun="1"` was seen) not yet on
     hardware.
-- Found in review, not fixed yet:
-  - Deleting an image from Notes text leaves its picture in the document; removing it per edit would lose the image
-    when a paragraph is split, so it needs a check at the end of the transaction.
-  - Deleting the page of `a.py` keeps `a.py` in the document while a `data.py` remains (attachment names are
-    matched as substrings there).
-  - Group with an empty next page turns a Top and Bottom layout into Left and Right.
-  - A pasted sum of thousands of terms builds a very deep tree that the printer walks recursively.

@@ -517,6 +517,124 @@ fn images_attach_and_show_in_notes() {
 }
 
 #[test]
+fn deleting_an_image_from_notes_drops_its_attachment() {
+	let image = Image {
+		width: 2,
+		height: 1,
+		rgba: vec![1, 2, 3, 255, 4, 5, 6, 255],
+	};
+	let mut doc = Document::new(NewApp::Notes);
+	let Change::File(name) = doc.apply(Edit::AddImage { image }).unwrap().remove(0) else {
+		panic!()
+	};
+	let notes = |edit| Edit::Notes { pane: P0, edit };
+	let picture = || Inline::Image(ImageRef::new(&name, 2, 1));
+	let text = |t: &str| Paragraph::text(t);
+	doc.apply(notes(NotesEdit::SetParagraph {
+		index: 0,
+		paragraph: Paragraph::new(vec![text("A").items.remove(0), picture()]),
+	}))
+	.unwrap();
+	let shown = doc.save().unwrap();
+	let bmp = doc.file(&name).unwrap().data.clone();
+	// Splitting the paragraph takes the image out of the text for a moment: it must stay.
+	doc.begin("Split");
+	doc.apply(notes(NotesEdit::SetParagraph {
+		index: 0,
+		paragraph: text("A"),
+	}))
+	.unwrap();
+	assert!(doc.file(&name).is_some());
+	doc.apply(notes(NotesEdit::InsertParagraph {
+		index: 1,
+		paragraph: Paragraph::new(vec![picture()]),
+	}))
+	.unwrap();
+	doc.commit();
+	assert!(doc.file(&name).is_some(), "still shown after the split");
+	// Deleting it drops the attachment with the same undo step; undo and redo give back the exact bytes.
+	doc.apply(notes(NotesEdit::RemoveParagraph(1))).unwrap();
+	assert!(doc.file(&name).is_none());
+	let hidden = doc.save().unwrap();
+	assert!(doc.undo().is_some());
+	assert!(doc.file(&name).is_some());
+	assert_eq!(doc.file(&name).unwrap().data, bmp);
+	doc.redo().unwrap();
+	assert_eq!(doc.save().unwrap(), hidden);
+	doc.undo().unwrap();
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), shown);
+	// Another page or a later edit of the same step that shows it again keeps it.
+	doc.begin("Replace");
+	doc.apply(notes(NotesEdit::SetText("gone".into()))).unwrap();
+	doc.apply(notes(NotesEdit::InsertParagraph {
+		index: 0,
+		paragraph: Paragraph::new(vec![picture()]),
+	}))
+	.unwrap();
+	doc.commit();
+	assert!(doc.file(&name).is_some());
+}
+
+#[test]
+fn deleting_a_page_keeps_attachments_that_only_contain_its_name() {
+	let python = |name: &str| NewApp::PythonEditor {
+		name: name.into(),
+		source: format!("# {name}\n"),
+	};
+	let mut doc = Document::new(python("data"));
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(python("a")),
+	})
+	.unwrap();
+	// "data.py" contains "a.py": only a.py goes with its page.
+	doc.apply(Edit::DeletePage {
+		page: PageId { problem: 0, page: 1 },
+	})
+	.unwrap();
+	assert!(doc.file("a.py").is_none());
+	assert!(doc.file("data.py").is_some());
+	let mut doc = Document::new(python("a"));
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(python("data")),
+	})
+	.unwrap();
+	doc.apply(Edit::DeletePage {
+		page: PageId { problem: 0, page: 0 },
+	})
+	.unwrap();
+	assert!(doc.file("a.py").is_none(), "data.py does not name a.py");
+	assert!(doc.file("data.py").is_some());
+}
+
+#[test]
+fn grouping_with_an_empty_page_keeps_the_layout() {
+	let page = |page| PageId { problem: 0, page };
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::InsertApp {
+		pane: PaneId {
+			problem: 0,
+			page: 0,
+			pane: 1,
+		},
+		app: NewApp::Lists,
+	})
+	.unwrap();
+	doc.apply(Edit::SetLayout {
+		page: page(0),
+		layout: Layout::TOP_BOTTOM,
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage { at: page(1), app: None }).unwrap();
+	doc.apply(Edit::GroupPages { page: page(0) }).unwrap();
+	let grouped = doc.problem(0).unwrap().page(0).unwrap();
+	assert_eq!(grouped.layout(), Layout::TOP_BOTTOM);
+	assert_eq!(grouped.pane_count(), 2);
+}
+
+#[test]
 fn dependencies_follow_variables() {
 	let mut doc = Document::new(NewApp::Notes);
 	for v in [

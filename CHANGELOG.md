@@ -31,3 +31,8 @@
   again) and Evaluate Selection, which replaces the selected part of a box with its result.
 - Notes: Insert ▸ Image... puts a PNG, JPEG or BMP image into the text; images in Notes pages are shown.
 - Q&A pages in Notes show their question and answer, and both can be edited.
+
+### Fixed
+
+- Deleting an image from a Notes page also removes its picture from the document; Undo brings it back.
+- Group with an empty next page keeps a Top and Bottom layout.

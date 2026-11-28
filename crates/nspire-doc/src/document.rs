@@ -268,7 +268,7 @@ pub struct Document {
 	pub(crate) problems: Vec<ProblemData>,
 	pub(crate) files: Vec<File>,
 	sources: Vec<Source>,
-	journal: Journal,
+	pub(crate) journal: Journal,
 	changes: Vec<Change>,
 	guid_seq: u64,
 }
@@ -571,6 +571,11 @@ impl Document {
 
 	/// Ends a transaction started with [`Document::begin`]; an empty transaction records nothing.
 	pub fn commit(&mut self) {
+		if matches!(self.journal.open, Some((_, 1))) && !self.journal.sweep.is_empty() {
+			let names = std::mem::take(&mut self.journal.sweep);
+			// Journaled in the step, so undo brings an attachment back byte for byte. Removing cannot fail.
+			let _ = self.drop_unreferenced(&names);
+		}
 		let Some((step, depth)) = self.journal.open.take() else {
 			return;
 		};
@@ -587,6 +592,7 @@ impl Document {
 		let Some((step, _)) = self.journal.open.take() else {
 			return Vec::new();
 		};
+		self.journal.sweep.clear();
 		self.changes.clear();
 		self.revert(step.ops);
 		std::mem::take(&mut self.changes)
@@ -1030,12 +1036,19 @@ impl Document {
 		for name in names {
 			// A working copy is never named in XML; it lives as long as its program is.
 			let named = name.strip_suffix('t').filter(|n| n.ends_with(".py")).unwrap_or(name);
-			if self.file(name).is_some() && !xml.iter().any(|x| x.contains(named)) {
+			if self.file(name).is_some() && !xml.iter().any(|x| names_file(x, named)) {
 				self.set_file(name, None)?;
 			}
 		}
 		Ok(())
 	}
+}
+
+/// Whether `xml` names the attachment `name` as a whole: `data.py` holds `a.py`, which may be another page's program.
+pub(crate) fn names_file(xml: &str, name: &str) -> bool {
+	let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+	xml.match_indices(name)
+		.any(|(i, _)| !part(xml[..i].chars().next_back()) && !part(xml[i + name.len()..].chars().next()))
 }
 
 /// A problem: a variable scope holding pages.
