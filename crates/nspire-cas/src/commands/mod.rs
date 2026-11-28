@@ -3,7 +3,7 @@
 //!
 //! - [`distributions`]: `normPdf` … `geomCdf`, `invNorm`, `invt`, `invχ²`, `invF`, `invBinom`, `invBinomN`;
 //! - [`finance`]: TVM functions, `amortTbl`, `bal`, `ΣInt`, `ΣPrn`, `npv`, `irr`, `mirr`, `eff`, `nom`, `dbd`;
-//! - [`stats`]: `OneVar`, `TwoVar`, the regressions and the `stat.*` result variables;
+//! - [`stats`]: `OneVar`, `TwoVar`, the regressions, tests, ANOVA, `corrMat` and the `stat.*` result variables;
 //! - [`convert`]: `▶` conversions, bases, bitwise operations on 64-bit integers, temperature conversion;
 //! - [`lists`]: void handling, `count`, `countIf`, `sumIf`, `frequency`, `shift`, `rotate`, sorting.
 //!
@@ -128,6 +128,7 @@ const OWN: &[&str] = &[
 	"approxrational",
 	"exp\u{25B6}list",
 	"euler",
+	"corrmat",
 ];
 
 /// One spelling per name: `χ2` and `χ²`, `Σ` and `∑`, `Δ` folded to the forms in [`OWN`].
@@ -331,6 +332,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			Ok(Some(MathNode::List(rhs)))
 		}
 		"euler" => euler(host, args).map(Some),
+		"corrmat" => stats::corr_mat(host, args).map(Some),
 		"getvarinfo" => {
 			if !args.is_empty() {
 				return Err(CasError::Unsupported("getVarInfo of a library".into()));

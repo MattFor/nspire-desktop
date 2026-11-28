@@ -400,9 +400,15 @@ impl Back<'_> {
 		if !self.keep_order {
 			terms.sort_by_key(term_key);
 		}
-		// TI does not start a sum with a minus sign when a positive term can lead.
+		// TI does not lead with a minus sign when a positive term can, but a complex number keeps its real part first.
+		let constant = |t: &MathNode| {
+			let mut vars = Vec::new();
+			variables(t, &mut vars);
+			vars.is_empty()
+		};
 		if terms.first().is_some_and(leading_negative)
 			&& let Some(k) = terms.iter().position(|t| !leading_negative(t))
+			&& !(terms.iter().all(constant) && has_imaginary(&terms[k]) && !has_imaginary(&terms[0]))
 		{
 			let t = terms.remove(k);
 			terms.insert(0, t);

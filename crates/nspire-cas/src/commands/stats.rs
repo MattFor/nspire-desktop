@@ -1,5 +1,7 @@
-//! Statistics commands that write TI's `stat.*` variables: `OneVar`, `TwoVar`, the regressions, and the z/t/χ²
-//! tests and intervals. Every command also writes `stat.results` (a matrix of names and values) and `stat.values`.
+//! Statistics commands that write TI's `stat.*` variables: `OneVar`, `TwoVar`, `FiveNumSummary`, the regressions
+//! (also `SinReg`, `Logistic`, `LogisticD`, `MultReg`), the z/t/χ²/F tests and intervals, the regression tests and
+//! intervals, and `ANOVA`/`ANOVA2way`; also `corrMat`. Every command also writes `stat.results` (a matrix of names
+//! and values) and `stat.values`.
 //!
 //! Data rules (reference guide p. 253): a row is left out when its X or Y element is void, its frequency is 0 or
 //! void, or its category is not in the include list. Per-row result lists (`stat.XReg`, `stat.Resid`, …) keep a
@@ -9,11 +11,15 @@ use super::distributions as d;
 use super::{Host, done, float, num_arg};
 use crate::error::CasError;
 use nspire_math::eval::Value;
-use nspire_math::{BinaryOp, MathNode, Notation, PrintOptions};
+use nspire_math::{BinaryOp, Constant, MathNode, Notation, PrintOptions};
 
 /// TI's x̄ and ȳ characters.
 const XBAR: &str = "\u{F003}";
 const YBAR: &str = "\u{F004}";
+/// TI's F of the F statistic (also in `stat.F` and the F test's title).
+const F: &str = "\u{F021}";
+/// ŷ.
+const YHAT: &str = "\u{177}";
 /// TI's subscript n (in `sx := sₙ₋₁x`).
 const SUB_N: &str = "\u{F043}";
 /// TI's p̂.
@@ -100,7 +106,13 @@ pub fn least_squares(points: &[Point], basis: &[&dyn Fn(f64) -> f64]) -> Option<
 			a[i][k] += p.w * f[i] * p.y;
 		}
 	}
-	// Gaussian elimination with partial pivoting.
+	solve(a)
+}
+
+/// The solution of a linear system given as its augmented matrix (k rows of k+1), by Gauss-Jordan elimination
+/// with partial pivoting; `None` if the system is singular.
+pub fn solve(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+	let k = a.len();
 	for col in 0..k {
 		let pivot = (col..k).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
 		if a[pivot][col].abs() < 1e-300 {
@@ -171,11 +183,164 @@ pub fn med_med(points: &[Point]) -> Option<(f64, f64)> {
 	Some((m, intercept))
 }
 
+/// The inverse of a square matrix; `None` if it is singular.
+pub fn invert(m: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+	let k = m.len();
+	let columns: Vec<Vec<f64>> = (0..k)
+		.map(|j| {
+			let aug = m
+				.iter()
+				.enumerate()
+				.map(|(i, row)| row.iter().copied().chain([f64::from(u8::from(i == j))]).collect())
+				.collect();
+			solve(aug)
+		})
+		.collect::<Option<_>>()?;
+	Some((0..k).map(|i| columns.iter().map(|c| c[i]).collect()).collect())
+}
+
+/// Weighted nonlinear least squares `y ≈ model(p, x)` by Levenberg-Marquardt from `start` (numeric Jacobian),
+/// run until a step no longer lowers the sum of squares; `None` if the model is not finite at the start.
+pub fn levenberg_marquardt(points: &[Point], start: &[f64], model: &dyn Fn(&[f64], f64) -> f64) -> Option<Vec<f64>> {
+	let k = start.len();
+	let sse = |p: &[f64]| -> f64 { points.iter().map(|q| q.w * (q.y - model(p, q.x)).powi(2)).sum() };
+	let mut p = start.to_vec();
+	let mut cost = sse(&p);
+	if !cost.is_finite() {
+		return None;
+	}
+	let mut lambda = 1e-3;
+	for _ in 0..2000 {
+		if cost == 0.0 {
+			break;
+		}
+		let mut a = vec![vec![0.0; k + 1]; k];
+		for q in points {
+			let grad: Vec<f64> = (0..k)
+				.map(|j| {
+					let h = 1e-6 * p[j].abs().max(1e-6);
+					let (mut hi, mut lo) = (p.clone(), p.clone());
+					hi[j] += h;
+					lo[j] -= h;
+					(model(&hi, q.x) - model(&lo, q.x)) / (2.0 * h)
+				})
+				.collect();
+			let r = q.y - model(&p, q.x);
+			for i in 0..k {
+				for j in 0..k {
+					a[i][j] += q.w * grad[i] * grad[j];
+				}
+				a[i][k] += q.w * grad[i] * r;
+			}
+		}
+		let step = loop {
+			let mut damped = a.clone();
+			for i in 0..k {
+				damped[i][i] += lambda * a[i][i].max(1e-30);
+			}
+			let trial = solve(damped).map(|d| p.iter().zip(&d).map(|(x, s)| x + s).collect::<Vec<f64>>());
+			match trial.map(|t| (sse(&t), t)) {
+				Some((c, t)) if c <= cost => break Some((c, t)),
+				_ if lambda < 1e20 => lambda *= 10.0,
+				_ => break None,
+			}
+		};
+		let Some((c, t)) = step else { break };
+		let settled = cost - c <= 1e-15 * cost || p.iter().zip(&t).all(|(a, b)| (a - b).abs() <= 1e-14 * a.abs());
+		(p, cost, lambda) = (t, c, (lambda / 10.0).max(1e-20));
+		if settled {
+			break;
+		}
+	}
+	Some(p)
+}
+
+/// `y = a·sin(b·x+c)+d` (SinReg): `b` from the best linear fit over a scan of frequencies up to the Nyquist
+/// limit of equally spaced `x` (or from `period`), then all four refined; `a > 0` and `c` in (−π, π].
+pub fn sin_fit(points: &[Point], period: Option<f64>) -> Option<[f64; 4]> {
+	use std::f64::consts::PI;
+	let (lo, hi) = points
+		.iter()
+		.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p.x), h.max(p.x)));
+	let candidates: Vec<f64> = match period {
+		Some(t) => vec![2.0 * PI / t],
+		None => {
+			let steps = 64 * points.len();
+			let nyquist = PI * (points.len() as f64 - 1.0) / (hi - lo);
+			(1..=steps).map(|k| nyquist * k as f64 / steps as f64).collect()
+		}
+	};
+	let mut best: Option<(f64, [f64; 4])> = None;
+	for b in candidates {
+		let Some(c) = least_squares(points, &[&|x| (b * x).sin(), &|x| (b * x).cos(), &|_| 1.0]) else {
+			continue;
+		};
+		let e: f64 = points
+			.iter()
+			.map(|p| p.w * (p.y - c[0] * (b * p.x).sin() - c[1] * (b * p.x).cos() - c[2]).powi(2))
+			.sum();
+		if e.is_finite() && best.is_none_or(|(be, _)| e < be) {
+			best = Some((e, [c[0].hypot(c[1]), b, c[1].atan2(c[0]), c[2]]));
+		}
+	}
+	let start = best?.1;
+	let p = levenberg_marquardt(points, &start, &|p, x| p[0] * (p[1] * x + p[2]).sin() + p[3])?;
+	let [mut a, mut b, mut c, d] = [p[0], p[1], p[2], p[3]];
+	if b < 0.0 {
+		(a, b, c) = (-a, -b, -c);
+	}
+	if a < 0.0 {
+		(a, c) = (-a, c + PI);
+	}
+	c = c.rem_euclid(2.0 * PI);
+	if c > PI {
+		c -= 2.0 * PI;
+	}
+	Some([a, b, c, d])
+}
+
+/// `y = c/(1+a·ℯ^(−b·x))` (Logistic), with `+d` when `with_d` (LogisticD): a start from the linearized fit
+/// `ln(c/y−1) = ln(a)−b·x` over a scan of `c`, refined by Levenberg-Marquardt; LogisticD starts from Logistic's fit.
+pub fn logistic_fit(points: &[Point], with_d: bool) -> Option<Vec<f64>> {
+	let top = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+	let model = |p: &[f64], x: f64| p[2] / (1.0 + p[0] * (-p[1] * x).exp());
+	let sse = |p: &[f64]| -> f64 { points.iter().map(|q| q.w * (q.y - model(p, q.x)).powi(2)).sum() };
+	let mut start: Option<(f64, Vec<f64>)> = None;
+	for scale in [1.001, 1.01, 1.05, 1.1, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0] {
+		let c = top.abs() * scale;
+		let t: Vec<Point> = points
+			.iter()
+			.filter(|p| p.y > 0.0 && p.y < c)
+			.map(|p| Point {
+				x: p.x,
+				y: (c / p.y - 1.0).ln(),
+				w: p.w,
+			})
+			.collect();
+		let Some(lin) = least_squares(&t, &[&|_| 1.0, &|x| x]) else {
+			continue;
+		};
+		let p = vec![lin[0].exp(), -lin[1], c];
+		let e = sse(&p);
+		if e.is_finite() && start.as_ref().is_none_or(|(be, _)| e < *be) {
+			start = Some((e, p));
+		}
+	}
+	let fit = levenberg_marquardt(points, &start?.1, &model)?;
+	if !with_d {
+		return Some(fit);
+	}
+	let start = [fit[0], fit[1], fit[2], 0.0];
+	levenberg_marquardt(points, &start, &|p, x| model(p, x) + p[3])
+}
+
 /// Results under construction: the name `stat.results` shows (none: not shown), the variable (none: not
 /// stored) and the value.
 struct Report {
 	title: &'static str,
 	rows: Vec<(Option<String>, Option<String>, MathNode)>,
+	/// Parameters of the `stat.RegEqn` function.
+	params: Vec<String>,
 }
 
 impl Report {
@@ -183,6 +348,7 @@ impl Report {
 		Report {
 			title,
 			rows: Vec::new(),
+			params: vec!["x".into()],
 		}
 	}
 
@@ -231,7 +397,10 @@ impl Report {
 		for (shown, var, v) in &self.rows {
 			match var.as_deref() {
 				// TI's stat.RegEqn is a function of x: stat.RegEqn(10) evaluates the fit.
-				Some("RegEqn") => host.store_function("stat.RegEqn", &["x"], v.clone())?,
+				Some("RegEqn") => {
+					let params: Vec<&str> = self.params.iter().map(String::as_str).collect();
+					host.store_function("stat.RegEqn", &params, v.clone())?
+				}
 				Some(var) => host.store(&format!("stat.{var}"), v.clone())?,
 				None => {}
 			}
@@ -256,6 +425,35 @@ fn floats(v: Vec<f64>) -> MathNode {
 			.map(|x| if x.is_nan() { MathNode::Void } else { float(x) })
 			.collect(),
 	)
+}
+
+/// One value per data row, void where the row was left out.
+fn column(rows: &[Option<Point>], f: &dyn Fn(&Point) -> f64) -> MathNode {
+	floats(rows.iter().map(|p| p.as_ref().map_or(f64::NAN, f)).collect())
+}
+
+/// Residuals per data row; those below the data's rounding noise are zero, as TI's 14-digit arithmetic gives.
+fn residuals(rows: &[Option<Point>], predict: &dyn Fn(f64) -> f64) -> MathNode {
+	let scale = rows.iter().flatten().map(|p| p.y.abs()).fold(0.0, f64::max).max(1e-300);
+	column(rows, &|p| {
+		let e = p.y - predict(p.x);
+		if e.abs() < 1e-12 * scale { 0.0 } else { e }
+	})
+}
+
+/// `stat.MinX` … `stat.MaxX` (or `…Y`).
+fn five_numbers(r: &mut Report, values: &[(f64, f64)], axis: &str) {
+	let (min, q1, med, q3, max) = quartiles(values);
+	for (name, v) in [
+		("Min", min),
+		("Q\u{2081}", q1),
+		("Median", med),
+		("Q\u{2083}", q3),
+		("Max", max),
+	] {
+		let name = format!("{name}{axis}");
+		r.num(&name, &name, v);
+	}
 }
 
 /// Read X[, Y][, Freq][, Category, Include] into rows (with `None` for excluded ones).
@@ -360,12 +558,7 @@ pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 			summary(&mut r, &v, "x", XBAR);
 			let n: f64 = v.iter().map(|p| p.1).sum();
 			r.num("n", "n", n);
-			let (min, q1, med, q3, max) = quartiles(&v);
-			r.num("MinX", "MinX", min);
-			r.num("Q\u{2081}X", "Q\u{2081}X", q1);
-			r.num("MedianX", "MedianX", med);
-			r.num("Q\u{2083}X", "Q\u{2083}X", q3);
-			r.num("MaxX", "MaxX", max);
+			five_numbers(&mut r, &v, "X");
 			let m = mean(&v);
 			r.num(
 				&format!("SSX\u{A0}:= \u{3A3}(x-{XBAR})\u{B2}"),
@@ -385,18 +578,8 @@ pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 			summary(&mut r, &ys, "y", YBAR);
 			r.num("\u{3A3}xy", "\u{3A3}xy", pts.iter().map(|p| p.w * p.x * p.y).sum());
 			r.num("r", "r", correlation(&pts));
-			let (a, b, c, e, f) = quartiles(&xs);
-			r.num("MinX", "MinX", a);
-			r.num("Q\u{2081}X", "Q\u{2081}X", b);
-			r.num("MedianX", "MedianX", c);
-			r.num("Q\u{2083}X", "Q\u{2083}X", e);
-			r.num("MaxX", "MaxX", f);
-			let (a, b, c, e, f) = quartiles(&ys);
-			r.num("MinY", "MinY", a);
-			r.num("Q\u{2081}Y", "Q\u{2081}Y", b);
-			r.num("MedianY", "MedianY", c);
-			r.num("Q\u{2083}Y", "Q\u{2083}Y", e);
-			r.num("MaxY", "MaxY", f);
+			five_numbers(&mut r, &xs, "X");
+			five_numbers(&mut r, &ys, "Y");
 			let (mx, my) = (mean(&xs), mean(&ys));
 			r.num(
 				&format!("SSX\u{A0}:= \u{3A3}(x-{XBAR})\u{B2}"),
@@ -410,9 +593,20 @@ pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 			);
 			r
 		}
-		"linregmx" | "linregbx" | "quadreg" | "cubicreg" | "quartreg" | "expreg" | "lnreg" | "powerreg" | "medmed" => {
-			regression(host, lower, args)?
+		"fivenumsummary" => {
+			let (rows, _) = data(host, args, false)?;
+			let v: Vec<(f64, f64)> = rows.iter().flatten().map(|p| (p.x, p.w)).collect();
+			let mut r = Report::new("Five-Number Summary");
+			five_numbers(&mut r, &v, "X");
+			r
 		}
+		"linregmx" | "linregbx" | "quadreg" | "cubicreg" | "quartreg" | "expreg" | "lnreg" | "powerreg" | "medmed"
+		| "sinreg" | "logistic" | "logisticd" => regression(host, lower, args)?,
+		"linregttest" | "linregtintervals" => linear_t(host, lower, args)?,
+		"multreg" | "multregtests" | "multregintervals" => multiple(host, lower, args)?,
+		"anova" => anova(host, args)?,
+		"anova2way" => anova_two_way(host, args)?,
+		"ftest_2samp" => f_test(host, args)?,
 		"ztest" | "ttest" | "zinterval" | "tinterval" => one_sample(host, lower, args)?,
 		"ztest_2samp" | "ttest_2samp" | "zinterval_2samp" | "tinterval_2samp" => two_sample(host, lower, args)?,
 		"ztest_1prop" | "ztest_2prop" | "zinterval_1prop" | "zinterval_2prop" => proportions(host, lower, args)?,
@@ -426,7 +620,23 @@ pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 type Residual = Box<dyn Fn(&Point) -> f64>;
 
 fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Report, CasError> {
-	let (rows, _) = data(host, args, true)?;
+	// ponytail: Iterations (LogisticD, SinReg) is ignored; the fits run until they settle.
+	let mut period = None;
+	let args: Vec<MathNode> = match lower {
+		"logisticd" => args.iter().take(2).chain(args.iter().skip(3)).cloned().collect(),
+		"sinreg" => {
+			period = Some(super::opt_num(host, args.get(3), f64::NAN)?).filter(|t| !t.is_nan());
+			let rest = args.iter().skip(4).cloned();
+			args.iter()
+				.take(2)
+				.cloned()
+				.chain([MathNode::Missing])
+				.chain(rest)
+				.collect()
+		}
+		_ => args.to_vec(),
+	};
+	let (rows, _) = data(host, &args, true)?;
 	let pts: Vec<Point> = rows.iter().flatten().copied().collect();
 	let x = MathNode::sym("x");
 	let var = |c: f64| float(c);
@@ -581,21 +791,49 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 				_ => a * t.powf(b),
 			});
 		}
+		"sinreg" => {
+			let [a, b, c, d] = sin_fit(&pts, period).ok_or_else(fail)?;
+			r = Report::new("Sinusoidal Regression");
+			let inner = add(mul(var(b), x.clone()), var(c));
+			r.equation(
+				add(mul(var(a), MathNode::call("sin", vec![inner])), var(d)),
+				"a*sin(b*x+c)+d",
+			);
+			for (name, v) in [("a", a), ("b", b), ("c", c), ("d", d)] {
+				r.num(name, name, v);
+			}
+			predict = Box::new(move |t| a * (b * t + c).sin() + d);
+		}
+		"logistic" | "logisticd" => {
+			let with_d = lower == "logisticd";
+			let p = logistic_fit(&pts, with_d).ok_or_else(fail)?;
+			let (a, b, c, d) = (p[0], p[1], p[2], p.get(3).copied().unwrap_or(0.0));
+			let decay = MathNode::binary(
+				BinaryOp::Pow,
+				MathNode::Constant(Constant::E),
+				MathNode::negate(mul(var(b), x.clone())),
+			);
+			let curve = MathNode::binary(BinaryOp::Div, var(c), add(MathNode::int(1), mul(var(a), decay)));
+			let e = nspire_math::chars::EULER;
+			if with_d {
+				r = Report::new("Logistic Regression (d\u{2260}0)");
+				r.equation(add(curve, var(d)), &format!("c/(1+a*{e}^(-b*x))+d"));
+			} else {
+				r = Report::new("Logistic Regression (d=0)");
+				r.equation(curve, &format!("c/(1+a*{e}^(-b*x))"));
+			}
+			for (name, v) in [("a", a), ("b", b), ("c", c), ("d", d)]
+				.into_iter()
+				.take(if with_d { 4 } else { 3 })
+			{
+				r.num(name, name, v);
+			}
+			predict = Box::new(move |t| c / (1.0 + a * (-b * t).exp()) + d);
+		}
 		_ => return Err(CasError::ti(410)),
 	}
-	let col = |f: &dyn Fn(&Point) -> f64| -> MathNode {
-		floats(rows.iter().map(|p| p.as_ref().map_or(f64::NAN, f)).collect())
-	};
-	// Residuals below the data's rounding noise are zero, as TI's 14-digit arithmetic gives.
-	let scale = pts.iter().map(|p| p.y.abs()).fold(0.0, f64::max).max(1e-300);
-	r.node(
-		"Resid",
-		"Resid",
-		col(&|p| {
-			let e = p.y - predict(p.x);
-			if e.abs() < 1e-12 * scale { 0.0 } else { e }
-		}),
-	);
+	let col = |f: &dyn Fn(&Point) -> f64| column(&rows, f);
+	r.node("Resid", "Resid", residuals(&rows, predict.as_ref()));
 	if let Some(t) = &linearized {
 		r.node("ResidTrans", "ResidTrans", col(&|p| t(p)));
 	}
@@ -941,6 +1179,490 @@ fn chi2_two_way(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasErr
 	Ok(r)
 }
 
+/// `P(F > f)` for the F distribution.
+fn f_upper(f: f64, d1: f64, d2: f64) -> f64 {
+	if f <= 0.0 {
+		1.0
+	} else {
+		d::beta_i(d2 / 2.0, d1 / 2.0, d2 / (d2 + d1 * f))
+	}
+}
+
+/// `LinRegtTest` (t test on the slope of `a+b·x`) and `LinRegtIntervals` (interval for the slope, or for the mean
+/// response at Xval with a prediction interval).
+fn linear_t(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Report, CasError> {
+	let (rows, _) = data(host, &args[..args.len().min(3)], true)?;
+	let pts: Vec<Point> = rows.iter().flatten().copied().collect();
+	let c = least_squares(&pts, &[&|_| 1.0, &|x| x]).ok_or_else(|| CasError::ti(40))?;
+	let (a, b) = (c[0], c[1]);
+	let n: f64 = pts.iter().map(|p| p.w).sum();
+	let df = n - 2.0;
+	let mx = mean(&pts.iter().map(|p| (p.x, p.w)).collect::<Vec<_>>());
+	let sxx: f64 = pts.iter().map(|p| p.w * (p.x - mx).powi(2)).sum();
+	let s = (pts.iter().map(|p| p.w * (p.y - a - b * p.x).powi(2)).sum::<f64>() / df).sqrt();
+	let se_slope = s / sxx.sqrt();
+	let opt = |host: &mut dyn Host, k: usize, def: f64| super::opt_num(host, args.get(k), def);
+	let fitted = MathNode::binary(
+		BinaryOp::Add,
+		float(a),
+		MathNode::binary(BinaryOp::Mul, float(b), MathNode::sym("x")),
+	);
+	let mut xval = None;
+	let mut r;
+	if lower == "linregttest" {
+		let hyp = opt(host, 3, 0.0)?;
+		let t = b / se_slope;
+		r = Report::new("Linear Reg t Test");
+		alternative(&mut r, "\u{3B2} & \u{3C1}", "0", hyp);
+		r.equation(fitted, "a+b*x");
+		r.num("t", "t", t);
+		r.num("PVal", "PVal", p_value(t, hyp, &|x| d::t_cdf_at(x, df)));
+		r.num("df", "df", df);
+		r.num("a", "a", a);
+		r.num("b", "b", b);
+		r.num("s", "s", s);
+		r.num("SESlope", "SESlope", se_slope);
+	} else if opt(host, 3, 0.0)? == 1.0 {
+		let x0 = num_arg(host, args.get(4).ok_or_else(|| CasError::ti(930))?)?;
+		let crit = d::inv_t(0.5 + opt(host, 5, 0.95)? / 2.0, df);
+		let y0 = a + b * x0;
+		let lever = 1.0 / n + (x0 - mx).powi(2) / sxx;
+		let (se, se_pred) = (s * lever.sqrt(), s * (1.0 + lever).sqrt());
+		r = Report::new("Linear Reg t Interval");
+		r.equation(fitted, "a+b*x");
+		r.num(YHAT, YHAT, y0);
+		r.num("df", "df", df);
+		r.num("CLower", "CLower", y0 - crit * se);
+		r.num("CUpper", "CUpper", y0 + crit * se);
+		r.num("ME", "ME", crit * se);
+		r.num("SE", "SE", se);
+		r.num("LowerPred", "LowerPred", y0 - crit * se_pred);
+		r.num("UpperPred", "UpperPred", y0 + crit * se_pred);
+		r.num("MEPred", "MEPred", crit * se_pred);
+		r.num("SEPred", "SEPred", se_pred);
+		r.num("a", "a", a);
+		r.num("b", "b", b);
+		xval = Some(x0);
+	} else {
+		let me = d::inv_t(0.5 + opt(host, 4, 0.95)? / 2.0, df) * se_slope;
+		r = Report::new("Linear Reg t Interval");
+		r.equation(fitted, "a+b*x");
+		r.num("CLower", "CLower", b - me);
+		r.num("CUpper", "CUpper", b + me);
+		r.num("b", "b", b);
+		r.num("ME", "ME", me);
+		r.num("df", "df", df);
+		r.num("s", "s", s);
+		r.num("SESlope", "SESlope", se_slope);
+		r.num("a", "a", a);
+	}
+	let rr = correlation(&pts);
+	r.num("r\u{B2}", "r\u{B2}", rr * rr);
+	r.num("r", "r", rr);
+	r.node("Resid", "Resid", residuals(&rows, &|t| a + b * t));
+	if let Some(x0) = xval {
+		r.num("xval", "xval", x0);
+	}
+	Ok(r)
+}
+
+/// `MultReg`, `MultRegTests`, `MultRegIntervals`: least squares of Y on X1…Xk with a constant term. A row with a
+/// void in any list is left out.
+fn multiple(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Report, CasError> {
+	// MultRegIntervals ends with XValList[, CLevel].
+	let (lists, x0, level) = if lower == "multregintervals" {
+		let level_given = args.last().is_some_and(|a| !is_list(host, a));
+		match (args, level_given) {
+			([lists @ .., x0, c], true) => (lists, Some(x0), num_arg(host, c)?),
+			([lists @ .., x0], false) => (lists, Some(x0), 0.95),
+			_ => return Err(CasError::ti(930)),
+		}
+	} else {
+		(args, None, 0.95)
+	};
+	if lists.len() < 2 {
+		return Err(CasError::ti(930));
+	}
+	let cols: Vec<Vec<f64>> = lists
+		.iter()
+		.map(|l| super::num_list(host, l))
+		.collect::<Result<_, _>>()?;
+	let len = cols[0].len();
+	if cols.iter().any(|c| c.len() != len) {
+		return Err(CasError::ti(240));
+	}
+	let p = cols.len();
+	let used: Vec<bool> = (0..len).map(|i| cols.iter().all(|c| !c[i].is_nan())).collect();
+	let kept: Vec<usize> = (0..len).filter(|&i| used[i]).collect();
+	let design: Vec<Vec<f64>> = kept
+		.iter()
+		.map(|&i| std::iter::once(1.0).chain(cols[1..].iter().map(|c| c[i])).collect())
+		.collect();
+	let y: Vec<f64> = kept.iter().map(|&i| cols[0][i]).collect();
+	if y.len() <= p {
+		return Err(CasError::ti(235));
+	}
+	let mut aug = vec![vec![0.0; p + 1]; p];
+	for (row, yi) in design.iter().zip(&y) {
+		for i in 0..p {
+			for j in 0..p {
+				aug[i][j] += row[i] * row[j];
+			}
+			aug[i][p] += row[i] * yi;
+		}
+	}
+	let singular = || CasError::ti(40);
+	let cov = invert(&aug.iter().map(|r| r[..p].to_vec()).collect::<Vec<_>>()).ok_or_else(singular)?;
+	let b = solve(aug).ok_or_else(singular)?;
+	let dot = |u: &[f64], v: &[f64]| u.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
+	let quad = |v: &[f64]| dot(v, &cov.iter().map(|row| dot(row, v)).collect::<Vec<_>>());
+	let fit: Vec<f64> = design.iter().map(|row| dot(row, &b)).collect();
+	let scale = y.iter().map(|v| v.abs()).fold(0.0, f64::max);
+	let resid: Vec<f64> = y
+		.iter()
+		.zip(&fit)
+		.map(|(y, f)| if (y - f).abs() < 1e-12 * scale { 0.0 } else { y - f })
+		.collect();
+	let n = y.len() as f64;
+	let my = y.iter().sum::<f64>() / n;
+	let sst: f64 = y.iter().map(|v| (v - my).powi(2)).sum();
+	let sse: f64 = resid.iter().map(|e| e * e).sum();
+	let df_error = n - p as f64;
+	let mse = sse / df_error;
+	let s = mse.sqrt();
+	let r2 = 1.0 - sse / sst;
+	// Per-row lists keep a void where a row was left out.
+	let per_row = |v: &[f64]| {
+		let mut it = v.iter();
+		floats(
+			used.iter()
+				.map(|&u| if u { *it.next().unwrap_or(&f64::NAN) } else { f64::NAN })
+				.collect(),
+		)
+	};
+	let names: Vec<String> = (1..p).map(|j| format!("x{j}")).collect();
+	let fitted = names.iter().zip(&b[1..]).fold(float(b[0]), |acc, (x, c)| {
+		MathNode::binary(
+			BinaryOp::Add,
+			acc,
+			MathNode::binary(BinaryOp::Mul, float(*c), MathNode::sym(x)),
+		)
+	});
+	let template = "b0+b1*x1+b2*x2+...";
+	let mut r;
+	match lower {
+		"multreg" => {
+			r = Report::new("Multiple Linear Regression");
+			r.equation(fitted, template);
+			for (j, c) in b.iter().enumerate() {
+				r.num(&format!("b{j}"), &format!("b{j}"), *c);
+			}
+			r.node(&format!("{YHAT}List"), &format!("{YHAT}List"), per_row(&fit));
+			r.node("Resid", "Resid", per_row(&resid));
+			r.num("R\u{B2}", "R\u{B2}", r2);
+		}
+		"multregtests" => {
+			let df_reg = (p - 1) as f64;
+			let ss_reg = sst - sse;
+			let f = (ss_reg / df_reg) / mse;
+			let se: Vec<f64> = (0..p).map(|j| s * cov[j][j].sqrt()).collect();
+			let t: Vec<f64> = b.iter().zip(&se).map(|(b, se)| b / se).collect();
+			let lever: Vec<f64> = design.iter().map(|row| quad(row)).collect();
+			let dw = resid.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f64>() / sse;
+			r = Report::new("Multiple Reg Test");
+			r.equation(fitted, template);
+			r.num(F, F, f);
+			r.num("PVal", "PVal", f_upper(f, df_reg, df_error));
+			r.num("R\u{B2}", "R\u{B2}", r2);
+			r.num("adjR\u{B2}", "adjR\u{B2}", 1.0 - (1.0 - r2) * (n - 1.0) / df_error);
+			r.num("s", "s", s);
+			r.num("DW", "DW", dw);
+			r.num("dfReg", "dfReg", df_reg);
+			r.num("SSReg", "SSReg", ss_reg);
+			r.num("MSReg", "MSReg", ss_reg / df_reg);
+			r.num("dfError", "dfError", df_error);
+			r.num("SSError", "SSError", sse);
+			r.num("MSError", "MSError", mse);
+			r.node("bList", "bList", floats(b.clone()));
+			r.node("tList", "tList", floats(t.clone()));
+			let pv = t.iter().map(|t| 2.0 * d::t_cdf_at(-t.abs(), df_error)).collect();
+			r.node("PList", "PList", floats(pv));
+			r.node("SEList", "SEList", floats(se));
+			r.node(&format!("{YHAT}List"), &format!("{YHAT}List"), per_row(&fit));
+			r.node("Resid", "Resid", per_row(&resid));
+			let sresid: Vec<f64> = resid
+				.iter()
+				.zip(&lever)
+				.map(|(e, h)| e / (s * (1.0 - h).sqrt()))
+				.collect();
+			let cook: Vec<f64> = resid
+				.iter()
+				.zip(&lever)
+				.map(|(e, h)| e * e * h / (p as f64 * mse * (1.0 - h).powi(2)))
+				.collect();
+			r.node("sResid", "sResid", per_row(&sresid));
+			r.node("CookDist", "CookDist", per_row(&cook));
+			r.node("Leverage", "Leverage", per_row(&lever));
+		}
+		_ => {
+			let xv = super::num_list(host, x0.ok_or_else(|| CasError::ti(930))?)?;
+			if xv.len() != p - 1 {
+				return Err(CasError::ti(240));
+			}
+			let point: Vec<f64> = std::iter::once(1.0).chain(xv).collect();
+			let y0 = dot(&point, &b);
+			let lever = quad(&point);
+			let (se, se_pred) = (s * lever.sqrt(), s * (1.0 + lever).sqrt());
+			let crit = d::inv_t(0.5 + level / 2.0, df_error);
+			r = Report::new("Multiple Reg Intervals");
+			r.equation(fitted, template);
+			r.num(YHAT, YHAT, y0);
+			r.num("dfError", "dfError", df_error);
+			r.num("CLower", "CLower", y0 - crit * se);
+			r.num("CUpper", "CUpper", y0 + crit * se);
+			r.num("ME", "ME", crit * se);
+			r.num("SE", "SE", se);
+			r.num("LowerPred", "LowerPred", y0 - crit * se_pred);
+			r.num("UpperPred", "UpperPred", y0 + crit * se_pred);
+			r.num("MEPred", "MEPred", crit * se_pred);
+			r.num("SEPred", "SEPred", se_pred);
+			r.node("bList", "bList", floats(b.clone()));
+			r.node("Resid", "Resid", per_row(&resid));
+		}
+	}
+	r.params = names;
+	Ok(r)
+}
+
+/// The lists of an ANOVA command and its trailing number (`Flag`, `levRow`), 0 when there is none.
+fn lists_and_flag<'a>(host: &mut dyn Host, args: &'a [MathNode]) -> Result<(&'a [MathNode], f64), CasError> {
+	let (lists, flag) = match args.split_last() {
+		Some((last, rest)) if !is_list(host, last) => (rest, num_arg(host, last)?),
+		_ => (args, 0.0),
+	};
+	if lists.len() < 2 {
+		return Err(CasError::ti(930));
+	}
+	Ok((lists, flag))
+}
+
+/// `ANOVA`: one-way analysis of variance of 2 to 20 samples (Flag 1: each list is {n, x̄, sx}), with a 95 %
+/// interval for each mean from the pooled standard deviation.
+fn anova(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
+	let (lists, flag) = lists_and_flag(host, args)?;
+	// (n, mean, sum of squares about the mean) per sample.
+	let groups: Vec<(f64, f64, f64)> = lists
+		.iter()
+		.map(|l| {
+			let v = super::num_list(host, l)?;
+			if flag == 1.0 {
+				let [n, m, sx] = v[..] else {
+					return Err(CasError::ti(40));
+				};
+				return Ok((n, m, sx * sx * (n - 1.0)));
+			}
+			let v: Vec<f64> = v.into_iter().filter(|x| !x.is_nan()).collect();
+			let n = v.len() as f64;
+			let m = v.iter().sum::<f64>() / n;
+			Ok((n, m, v.iter().map(|x| (x - m).powi(2)).sum()))
+		})
+		.collect::<Result<_, _>>()?;
+	let total: f64 = groups.iter().map(|g| g.0).sum();
+	let grand = groups.iter().map(|g| g.0 * g.1).sum::<f64>() / total;
+	let ss: f64 = groups.iter().map(|g| g.0 * (g.1 - grand).powi(2)).sum();
+	let sse: f64 = groups.iter().map(|g| g.2).sum();
+	let df = groups.len() as f64 - 1.0;
+	let df_error = total - groups.len() as f64;
+	let mse = sse / df_error;
+	let f = ss / df / mse;
+	let sp = mse.sqrt();
+	let crit = d::inv_t(0.975, df_error);
+	let mut r = Report::new("ANOVA");
+	r.num(F, F, f);
+	r.num("PVal", "PVal", f_upper(f, df, df_error));
+	r.num("df", "df", df);
+	r.num("SS", "SS", ss);
+	r.num("MS", "MS", ss / df);
+	r.num("dfError", "dfError", df_error);
+	r.num("SSError", "SSError", sse);
+	r.num("MSError", "MSError", mse);
+	r.num("sp", "sp", sp);
+	let me = |g: &(f64, f64, f64)| crit * sp / g.0.sqrt();
+	r.node(
+		"CLowerList",
+		"CLowerList",
+		floats(groups.iter().map(|g| g.1 - me(g)).collect()),
+	);
+	r.node(
+		"CUpperList",
+		"CUpperList",
+		floats(groups.iter().map(|g| g.1 + me(g)).collect()),
+	);
+	r.node(
+		&format!("{XBAR}List"),
+		&format!("{XBAR}List"),
+		floats(groups.iter().map(|g| g.1).collect()),
+	);
+	Ok(r)
+}
+
+/// `ANOVA2way`: two-way analysis of variance, one list per level of the column factor. levRow 0 is a block design
+/// (each row a block); levRow L splits every list into L row levels of equal replicates.
+fn anova_two_way(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
+	let (lists, lev) = lists_and_flag(host, args)?;
+	let cols: Vec<Vec<f64>> = lists
+		.iter()
+		.map(|l| super::num_list(host, l))
+		.collect::<Result<_, _>>()?;
+	let len = cols[0].len();
+	if cols.iter().any(|c| c.len() != len) {
+		return Err(CasError::ti(240));
+	}
+	let k = cols.len() as f64;
+	let mean_of = |v: &mut dyn Iterator<Item = f64>| {
+		let (s, n) = v.fold((0.0, 0.0), |(s, n), x| (s + x, n + 1.0));
+		s / n
+	};
+	let grand = mean_of(&mut cols.iter().flatten().copied());
+	let sst: f64 = cols.iter().flatten().map(|x| (x - grand).powi(2)).sum();
+	let col_means: Vec<f64> = cols.iter().map(|c| mean_of(&mut c.iter().copied())).collect();
+	let ss_col = len as f64 * col_means.iter().map(|m| (m - grand).powi(2)).sum::<f64>();
+	let df_col = k - 1.0;
+	let mut r = Report::new("ANOVA 2-Way");
+	let effect = |r: &mut Report, suffix: &str, ss: f64, df: f64, mse: f64, df_error: f64, var_f: &str| {
+		let f = ss / df / mse;
+		r.num(var_f, var_f, f);
+		r.num(
+			&format!("PVal{suffix}"),
+			&format!("PVal{suffix}"),
+			f_upper(f, df, df_error),
+		);
+		r.num(&format!("df{suffix}"), &format!("df{suffix}"), df);
+		r.num(&format!("SS{suffix}"), &format!("SS{suffix}"), ss);
+		r.num(&format!("MS{suffix}"), &format!("MS{suffix}"), ss / df);
+	};
+	let (sse, df_error) = if lev == 0.0 {
+		let rows = len as f64;
+		let row_means: Vec<f64> = (0..len).map(|i| mean_of(&mut cols.iter().map(|c| c[i]))).collect();
+		let ss_block = k * row_means.iter().map(|m| (m - grand).powi(2)).sum::<f64>();
+		let df_block = rows - 1.0;
+		let (sse, df_error) = (sst - ss_col - ss_block, df_col * df_block);
+		let mse = sse / df_error;
+		effect(&mut r, "", ss_col, df_col, mse, df_error, F);
+		effect(&mut r, "Block", ss_block, df_block, mse, df_error, &format!("{F}Block"));
+		(sse, df_error)
+	} else {
+		let levels = lev as usize;
+		if lev.fract() != 0.0 || levels < 2 || !len.is_multiple_of(levels) || len / levels < 2 {
+			return Err(CasError::ti(40));
+		}
+		let reps = len / levels;
+		let cell = |j: usize, i: usize| mean_of(&mut cols[j][i * reps..(i + 1) * reps].iter().copied());
+		let row_means: Vec<f64> = (0..levels)
+			.map(|i| mean_of(&mut cols.iter().flat_map(|c| c[i * reps..(i + 1) * reps].iter().copied())))
+			.collect();
+		let ss_row = k * reps as f64 * row_means.iter().map(|m| (m - grand).powi(2)).sum::<f64>();
+		let ss_cells = reps as f64
+			* (0..cols.len())
+				.flat_map(|j| (0..levels).map(move |i| (j, i)))
+				.map(|(j, i)| (cell(j, i) - grand).powi(2))
+				.sum::<f64>();
+		let df_row = levels as f64 - 1.0;
+		let (sse, df_error) = (sst - ss_cells, k * levels as f64 * (reps as f64 - 1.0));
+		let mse = sse / df_error;
+		effect(&mut r, "Col", ss_col, df_col, mse, df_error, &format!("{F}col"));
+		effect(&mut r, "Row", ss_row, df_row, mse, df_error, &format!("{F}Row"));
+		let ss_int = ss_cells - ss_col - ss_row;
+		effect(
+			&mut r,
+			"Interact",
+			ss_int,
+			df_col * df_row,
+			mse,
+			df_error,
+			&format!("{F}Interact"),
+		);
+		(sse, df_error)
+	};
+	r.num("dfError", "dfError", df_error);
+	r.num("SSError", "SSError", sse);
+	r.num("MSError", "MSError", sse / df_error);
+	r.num("s", "s", (sse / df_error).sqrt());
+	Ok(r)
+}
+
+/// `FTest_2Samp`: F test of two variances from data lists (with frequencies) or from sx1, n1, sx2, n2.
+fn f_test(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
+	let first = args.first().ok_or_else(|| CasError::ti(930))?;
+	let present = |k: usize| args.get(k).filter(|a| **a != MathNode::Missing);
+	let (means, sx1, n1, sx2, n2, hyp) = if is_list(host, first) {
+		let second = args.get(1).ok_or_else(|| CasError::ti(930))?;
+		let (m1, sx1, n1) = sample(host, first, present(2))?;
+		let (m2, sx2, n2) = sample(host, second, present(3))?;
+		(
+			Some((m1, m2)),
+			sx1,
+			n1,
+			sx2,
+			n2,
+			super::opt_num(host, args.get(4), 0.0)?,
+		)
+	} else {
+		let v: Vec<f64> = (0..5)
+			.map(|k| super::opt_num(host, args.get(k), if k == 4 { 0.0 } else { f64::NAN }))
+			.collect::<Result<_, _>>()?;
+		(None, v[0], v[1], v[2], v[3], v[4])
+	};
+	let (d1, d2) = (n1 - 1.0, n2 - 1.0);
+	let f = (sx1 * sx1) / (sx2 * sx2);
+	let upper = f_upper(f, d1, d2);
+	let pval = if hyp > 0.0 {
+		upper
+	} else if hyp < 0.0 {
+		1.0 - upper
+	} else {
+		2.0 * upper.min(1.0 - upper)
+	};
+	let mut r = Report::new("2-Sample \u{F021} Test");
+	alternative(&mut r, "\u{3C3}1", "\u{3C3}2", hyp);
+	r.num(F, F, f);
+	r.num("PVal", "PVal", pval);
+	r.num("dfNumer", "dfNumer", d1);
+	r.num("dfDenom", "dfDenom", d2);
+	r.num("sx1", "sx1", sx1);
+	r.num("sx2", "sx2", sx2);
+	if let Some((m1, m2)) = means {
+		r.num(&format!("{XBAR}1"), &format!("{XBAR}1"), m1);
+		r.num(&format!("{XBAR}2"), &format!("{XBAR}2"), m2);
+	}
+	r.num("n1", "n1", n1);
+	r.num("n2", "n2", n2);
+	Ok(r)
+}
+
+/// `corrMat(list1, list2, …)`: the matrix of correlation coefficients of every pair of lists.
+pub(crate) fn corr_mat(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
+	if args.len() < 2 {
+		return Err(CasError::ti(930));
+	}
+	let cols: Vec<Vec<f64>> = args
+		.iter()
+		.map(|l| super::num_list(host, l))
+		.collect::<Result<_, _>>()?;
+	if cols.iter().any(|c| c.len() != cols[0].len()) {
+		return Err(CasError::ti(240));
+	}
+	let pair = |a: &[f64], b: &[f64]| -> f64 {
+		let pts: Vec<Point> = a.iter().zip(b).map(|(&x, &y)| Point { x, y, w: 1.0 }).collect();
+		correlation(&pts)
+	};
+	Ok(MathNode::Matrix(
+		cols.iter()
+			.map(|a| cols.iter().map(|b| float(pair(a, b))).collect())
+			.collect(),
+	))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -977,5 +1699,21 @@ mod tests {
 		assert!((c[0] - 2.0).abs() < 1e-9 && (c[1] + 3.0).abs() < 1e-9 && (c[2] - 1.0).abs() < 1e-9);
 		let (m, b) = med_med(&pts(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[2.0, 4.0, 6.0, 8.0, 10.0, 12.0])).expect("line");
 		assert!((m - 2.0).abs() < 1e-12 && b.abs() < 1e-12);
+	}
+
+	#[test]
+	fn inverse_and_fits_with_a_given_period() {
+		let inv = invert(&[vec![2.0, 1.0], vec![1.0, 1.0]]).expect("regular");
+		assert_eq!(inv, vec![vec![1.0, -1.0], vec![-1.0, 2.0]]);
+		assert!(invert(&[vec![1.0, 2.0], vec![2.0, 4.0]]).is_none());
+		// Unequally spaced x with Period 12: y = −3·sin(x·π/6+2)−2 is 3·sin(x·π/6+2−π)−2 with a > 0.
+		let x = [0.0, 1.0, 2.5, 4.0, 7.0, 8.5, 11.0];
+		let y: Vec<f64> = x
+			.iter()
+			.map(|t| -3.0 * (t * std::f64::consts::PI / 6.0 + 2.0).sin() - 2.0)
+			.collect();
+		let [a, b, c, d] = sin_fit(&pts(&x, &y), Some(12.0)).expect("fit");
+		assert!((a - 3.0).abs() < 1e-9 && (b - std::f64::consts::PI / 6.0).abs() < 1e-9);
+		assert!((c - (2.0 - std::f64::consts::PI)).abs() < 1e-9 && (d + 2.0).abs() < 1e-9);
 	}
 }

@@ -458,6 +458,17 @@ pub fn quantity(name: &str) -> Option<(f64, Dimension)> {
 		.or_else(|| constant(name).map(|c| (c.si, c.dimension)))
 }
 
+/// Names of the SI base units, in the order of [`Dimension`]'s exponents.
+pub const BASE_UNITS: [&str; 7] = ["m", "kg", "s", "A", "°K", "mol", "cd"];
+
+/// The unit a result of this dimension shows in (SI unit system): the first unit of the dimension with size 1 and
+/// no zero offset (`_m`, `_J`, `_°K`); `None` when there is none and the result is written in [`BASE_UNITS`].
+pub fn si_unit(d: Dimension) -> Option<&'static Unit> {
+	UNITS
+		.iter()
+		.find(|u| u.dimension == d && u.factor == 1.0 && u.offset == 0.0)
+}
+
 /// Why a conversion failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitError {
@@ -585,6 +596,18 @@ mod tests {
 		}
 		assert_eq!(quantity("c").map(|q| q.1), Some(VELOCITY));
 		assert_eq!(quantity("ft").map(|q| q.0), Some(0.3048));
+	}
+
+	#[test]
+	fn results_show_in_si_units() {
+		let name = |d| si_unit(d).map(|u| u.name);
+		assert_eq!(name(LENGTH), Some("m"));
+		assert_eq!(name(ENERGY), Some("J"));
+		assert_eq!(name(TEMPERATURE), Some("°K"));
+		assert_eq!(name(FREQUENCY), Some("Hz"));
+		assert_eq!(name(VELOCITY), None);
+		assert_eq!(name(VOLUME), None);
+		assert!(BASE_UNITS.iter().all(|b| unit(b).is_some_and(|u| u.factor == 1.0)));
 	}
 
 	#[test]

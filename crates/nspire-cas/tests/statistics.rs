@@ -4,7 +4,8 @@
 //! §9.2) for inputs written for these tests: the distributions, `OneVar`/`TwoVar`, the regressions with
 //! `stat.results`, every z/t test and interval, the proportion tests, χ² and the category/include rules. TI also
 //! lists an internal `stat.stat` function in `getVarInfo()`; this crate does not create it, so the expected
-//! listings leave it out.
+//! listings leave it out. The exceptions are the `…_by_hand` tests, whose values were worked out from the textbook
+//! formulas, and `iterative_fits_recover_exact_data`, whose values are the parameters of exact data.
 
 use nspire_cas::{Cas, GiacCas, locate_giac};
 use nspire_math::format::DisplaySettings;
@@ -338,6 +339,161 @@ fn chi_square_tests() {
 				"stat.results",
 				"[[\"Title\",\"χ² 2-way Test\"][\"χ²\",3.50589][\"PVal\",0.061151][\"df\",1.][\"ExpMatrix\",\"[...]\"][\"CompMatrix\",\"[...]\"]]",
 			),
+		],
+	);
+}
+
+/// Pairs of entries in one problem that must show the same display.
+fn agree(cas: &mut GiacCas, pairs: &[(&str, &str)]) {
+	let s = DisplaySettings::default();
+	let mut show = |input: &str| {
+		let entry = parse(input).unwrap_or_else(|e| panic!("{input:?} does not parse: {e}"));
+		cas.evaluate(&entry, &s)
+			.map(|o| plain(&o.display))
+			.unwrap_or_else(|e| e.display())
+	};
+	for (a, b) in pairs {
+		let (x, y) = (show(a), show(b));
+		assert_eq!(x, y, "{a} and {b}");
+	}
+}
+
+#[test]
+fn anova_and_the_f_test_by_hand() {
+	let mut cas = GiacCas::with_program(None);
+	session(
+		&mut cas,
+		&[
+			// Means 2, 4, 7 (grand mean 4.4): SS = 2·2.4²+0.4²+2·2.6², SSError = 2+0+2; F(2,2) has P(F>f) = 1/(1+f).
+			("ANOVA {1,3},{4},{6,8}", "Done"),
+			("stat.SS", "25.2"),
+			("stat.SSError", "4."),
+			("stat.F", "6.3"),
+			("stat.PVal", "0.136986"),
+			("stat.sp", "1.41421"),
+			// Flag 1: the samples {1,2,3} and {4,5,6} as {n, x̄, sx}; F = 13.5/1.
+			("ANOVA {3,2,1},{3,5,1},1", "Done"),
+			("stat.F", "13.5"),
+			("stat.dfError", "4."),
+			// Block design: column means 1.5, 3.5, 7, block means 3 and 5, grand mean 4, total SS 40.
+			("ANOVA2way {1,2},{3,4},{5,9}", "Done"),
+			("stat.SS", "31."),
+			("stat.SSBlock", "6."),
+			("stat.SSError", "3."),
+			("stat.F", "10.3333"),
+			("stat.PVal", "0.088235"),
+			("stat.FBlock", "4."),
+			("stat.s", "1.22474"),
+			// Two factors (levRow 2), two replicates per cell: cell means 1.5, 3.5, 5.5, 8.
+			("ANOVA2way {1,2,3,4},{5,6,7,9},2", "Done"),
+			("stat.SSCol", "36.125"),
+			("stat.SSRow", "10.125"),
+			("stat.SSInteract", "0.125"),
+			("stat.SSError", "3.5"),
+			("stat.dfError", "4."),
+			("stat.FRow", "11.5714"),
+			// sx 1 and 2, F = 1/4 on (2,2) degrees of freedom: P(F<f) = f/(1+f) = 0.2.
+			("FTest_2Samp {1,2,3},{1,3,5}", "Done"),
+			("stat.F", "0.25"),
+			("stat.PVal", "0.4"),
+			("stat.sx2", "2."),
+			("\u{F021}Test_2Samp 2,5,1,3", "Done"),
+			("stat.F", "4."),
+			("stat.dfNumer", "4."),
+			("stat.dfDenom", "2."),
+			("FiveNumSummary {5,1,4,2,3}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Five-Number Summary\"][\"MinX\",1.][\"Q₁X\",1.5][\"MedianX\",3.][\"Q₃X\",4.5][\"MaxX\",5.]]",
+			),
+			// Pairs of lists: r = 5/√(2·114/9).
+			(
+				"corrMat({1,2,3},{2,4,7},{3,2,1})",
+				"[[1.,0.993399,−1.][0.993399,1.,−0.993399][−1.,−0.993399,1.]]",
+			),
+		],
+	);
+}
+
+#[test]
+fn regression_tests_and_intervals_by_hand() {
+	let mut cas = GiacCas::with_program(None);
+	// y = 1+1.9x, residuals 0.1, 0.2, −0.7, 0.4: s = √0.35, SESlope = s/√5; with df 2, P(|T|>t) = 1−t/√(t²+2).
+	session(
+		&mut cas,
+		&[
+			("LinRegtTest {1,2,3,4},{3,5,6,9}", "Done"),
+			("stat.a", "1."),
+			("stat.b", "1.9"),
+			("stat.s", "0.591608"),
+			("stat.SESlope", "0.264575"),
+			("stat.t", "7.18132"),
+			("stat.PVal", "0.018844"),
+			("stat.Resid", "{0.1,0.2,−0.7,0.4}"),
+			("LinRegtIntervals {1,2,3,4},{3,5,6,9}", "Done"),
+			("stat.ME", "1.13837"),
+			("LinRegtIntervals {1,2,3,4},{3,5,6,9},1,1,2.5", "Done"),
+			("stat.ŷ", "5.75"),
+			("stat.SE", "0.295804"),
+			("stat.SEPred", "0.661438"),
+			// One X list: MultRegTests is the same line; leverage 1/4+(x−2.5)²/5.
+			("MultRegTests {3,5,6,9},{1,2,3,4}", "Done"),
+			("stat.F", "51.5714"),
+			("stat.PVal", "0.018844"),
+			("stat.R²", "0.962667"),
+			("stat.adjR²", "0.944"),
+			("stat.DW", "2.9"),
+			("stat.SEList", "{0.724569,0.264575}"),
+			("stat.Leverage", "{0.7,0.3,0.3,0.7}"),
+			("stat.sResid", "{0.308607,0.404061,−1.41421,1.23443}"),
+			("stat.CookDist", "{0.111111,0.034985,0.428571,1.77778}"),
+			("MultRegIntervals {3,5,6,9},{1,2,3,4},{2.5}", "Done"),
+			("stat.ŷ", "5.75"),
+			("stat.SE", "0.295804"),
+			// An exact plane y = 1+2·x1+3·x2.
+			("MultReg {4,3,8,13},{0,1,2,3},{1,0,1,2}", "Done"),
+			("stat.b0", "1."),
+			("stat.b1", "2."),
+			("stat.b2", "3."),
+			("stat.R²", "1."),
+			("stat.RegEqn(1,1)", "6."),
+		],
+	);
+	agree(
+		&mut cas,
+		&[("LinRegtTest {1,2,3,4},{3,5,6,9}: stat.PVal", "2*tCdf(1.9/√(0.07),∞,2)")],
+	);
+}
+
+#[test]
+fn iterative_fits_recover_exact_data() {
+	let mut cas = GiacCas::with_program(None);
+	for entry in [
+		"l1:=seq(k,k,0,9)",
+		"l2:=2*sin(0.5*l1+0.3)+1",
+		"l3:=10/(1+5*ℯ^(−1.*l1))",
+		"l4:=l3+2",
+	] {
+		let n = parse(entry).unwrap_or_else(|e| panic!("{entry:?} does not parse: {e}"));
+		cas.evaluate(&n, &DisplaySettings::default())
+			.unwrap_or_else(|e| panic!("{entry}: {}", e.display()));
+	}
+	session(
+		&mut cas,
+		&[
+			("SinReg l1,l2", "Done"),
+			("stat.a", "2."),
+			("stat.b", "0.5"),
+			("stat.c", "0.3"),
+			("stat.d", "1."),
+			("Logistic l1,l3", "Done"),
+			("stat.a", "5."),
+			("stat.b", "1."),
+			("stat.c", "10."),
+			("LogisticD l1,l4", "Done"),
+			("stat.a", "5."),
+			("stat.c", "10."),
+			("stat.d", "2."),
 		],
 	);
 }

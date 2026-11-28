@@ -1345,8 +1345,9 @@ fn is_prime(n: u64) -> bool {
 	true
 }
 
-/// The SI value and dimension of an expression built from numbers, units and constants with `*`, `/`, `^`
-/// and negation (`9.80665*_m/_s^2`); `None` for anything else or an unknown unit.
+/// The SI value and dimension of an expression built from numbers, units and constants with `*`, `/`, `^`,
+/// negation, and `+`/`-` of equal dimensions (`9.80665*_m/_s^2`, `5*_m+30*_cm`); `None` for anything else or an
+/// unknown unit.
 pub fn unit_value(node: &MathNode) -> Option<(f64, Dimension)> {
 	match node {
 		MathNode::Number(n) => Some((
@@ -1362,6 +1363,8 @@ pub fn unit_value(node: &MathNode) -> Option<(f64, Dimension)> {
 			let (a, da) = unit_value(lhs)?;
 			let (b, db) = unit_value(rhs)?;
 			match op {
+				BinaryOp::Add if da == db => Some((a + b, da)),
+				BinaryOp::Sub if da == db => Some((a - b, da)),
 				BinaryOp::Mul => Some((a * b, da * db)),
 				BinaryOp::Div => Some((a / b, da / db)),
 				BinaryOp::Pow if db == Dimension::NONE && b.fract() == 0.0 && b.abs() <= 16.0 => {
@@ -1931,6 +1934,10 @@ mod tests {
 		assert!((v - 3000.0 / 3600.0).abs() < 1e-12);
 		assert_eq!(d, Dimension([1, 0, -1, 0, 0, 0, 0]));
 		assert!(unit_value(&parse("x*_m").expect("valid")).is_none());
+		let (v, d) = unit_value(&parse("2*_m-50*_cm").expect("valid")).expect("same dimension");
+		assert!((v - 1.5).abs() < 1e-12);
+		assert_eq!(d, Dimension([1, 0, 0, 0, 0, 0, 0]));
+		assert!(unit_value(&parse("_m+_s").expect("valid")).is_none());
 	}
 
 	#[test]

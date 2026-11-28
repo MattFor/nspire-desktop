@@ -127,6 +127,57 @@ fn unit_conversion(host: &mut dyn Host, value: &MathNode, to: &str) -> Result<Ma
 	Ok(MathNode::binary(BinaryOp::Mul, float(v / scale), target))
 }
 
+/// An entry of numbers, units and constants joined by `+ - * / ^` (`5*_m+30*_cm`, `3*_N*2*_m`, `_c`) as TI shows
+/// it: the value in the SI unit of its dimension (`5.3*_m`, `6.*_J`), else in base units (`2.99792E8*(_m/_s)`).
+/// `None` without units, with a temperature unit (those have zero points), or when dimensions do not add up.
+pub(crate) fn unit_arithmetic(n: &MathNode) -> Option<MathNode> {
+	let mut has_unit = false;
+	let mut offset = false;
+	crate::engine::visit(n, &mut |c| {
+		if let MathNode::Unit(u) = c {
+			has_unit = true;
+			offset |= units::unit(u).is_some_and(|u| u.offset != 0.0);
+		}
+	});
+	// ponytail: literal numbers and units only; units in a variable, a list or times a symbol still go to Giac.
+	if !has_unit || offset {
+		return None;
+	}
+	let (value, dim) = unit_value(n)?;
+	if dim == units::Dimension::NONE {
+		return Some(float(value));
+	}
+	if let Some(u) = units::si_unit(dim) {
+		return Some(MathNode::binary(
+			BinaryOp::Mul,
+			float(value),
+			MathNode::Unit(u.name.into()),
+		));
+	}
+	let power = |k: usize, e: i8| {
+		let u = MathNode::Unit(units::BASE_UNITS[k].into());
+		if e == 1 {
+			u
+		} else {
+			MathNode::binary(BinaryOp::Pow, u, MathNode::int(u64::from(e.unsigned_abs())))
+		}
+	};
+	let product = |positive: bool| {
+		(0..7)
+			.filter(|&k| (dim.0[k] > 0) == positive && dim.0[k] != 0)
+			.map(|k| power(k, dim.0[k].abs()))
+			.reduce(|a, b| MathNode::binary(BinaryOp::Mul, a, b))
+	};
+	Some(match (product(true), product(false)) {
+		(Some(num), Some(den)) => {
+			MathNode::binary(BinaryOp::Mul, float(value), MathNode::binary(BinaryOp::Div, num, den))
+		}
+		(Some(num), None) => MathNode::binary(BinaryOp::Mul, float(value), num),
+		(None, Some(den)) => MathNode::binary(BinaryOp::Div, float(value), den),
+		(None, None) => float(value),
+	})
+}
+
 /// The value converted to degrees, evaluated (exact where possible).
 fn in_degrees(host: &mut dyn Host, value: &MathNode, angle: AngleMode) -> Result<MathNode, CasError> {
 	if let Some(d) = explicit_degrees(value) {

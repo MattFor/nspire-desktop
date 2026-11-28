@@ -20,7 +20,7 @@ pub(crate) const PREFIX: &str = "tZ";
 /// `X<hex>Y` for any other character, after the prefix `tZ`. Case-insensitive TI names map to one Giac name.
 pub(crate) fn mangle(name: &str) -> String {
 	let mut out = String::from(PREFIX);
-	for c in name.to_ascii_lowercase().chars() {
+	for c in crate::engine::name_key(name).chars() {
 		match c {
 			'a'..='z' => out.push(c),
 			'0'..='9' => {

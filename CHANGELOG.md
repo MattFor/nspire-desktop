@@ -31,6 +31,11 @@
   again) and Evaluate Selection, which replaces the selected part of a box with its result.
 - Notes: Insert ▸ Image... puts a PNG, JPEG or BMP image into the text; images in Notes pages are shown.
 - Q&A pages in Notes show their question and answer, and both can be edited.
+- Calculator: `ANOVA`, `ANOVA2way`, `FTest_2Samp`, `FiveNumSummary`, `LinRegtTest`, `LinRegtIntervals`,
+  `Logistic`, `LogisticD`, `SinReg`, `MultReg`, `MultRegTests` and `MultRegIntervals`, with their `stat.results`,
+  and `corrMat`.
+- Calculator: arithmetic with units and constants (`5_m+30_cm` is `5.3*_m`, `3_N*2_m` is `6.*_J`). `x≠2` stays
+  unevaluated, a `system(…)` shows its equations, and `cSolve` lists complex solutions first, as TI does.
 
 ### Fixed
 

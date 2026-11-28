@@ -11,8 +11,11 @@ in a separate process.
 - **Fast path.** Pure numeric work goes to `nspire-math`'s evaluator and never reaches Giac.
 - **Own commands** (`commands`), where Giac lacks a command or TI computes differently:
   - finance: TVM, `amortTbl`, `bal`, `ΣInt`, `ΣPrn`, `npv`, `irr`, `mirr`, `eff`, `nom`, `dbd`;
-  - statistics with the `stat.*` variables: `OneVar`, `TwoVar`, nine regressions, z/t tests and intervals, the
-    proportion tests, `χ²GOF`, `χ²2way`;
+  - statistics with the `stat.*` variables: `OneVar`, `TwoVar`, `FiveNumSummary`, twelve regressions (`SinReg`,
+    `Logistic` and `LogisticD` fitted by Levenberg-Marquardt), `MultReg`, `LinRegtTest`, `LinRegtIntervals`,
+    `MultRegTests`, `MultRegIntervals`, z/t tests and intervals, the proportion tests, `FTest_2Samp`, `ANOVA`,
+    `ANOVA2way`, `χ²GOF`, `χ²2way`; and `corrMat`;
+  - arithmetic with units and constants (`5_m+30_cm`), shown in the SI unit of the result's dimension;
   - distributions and their inverses;
   - bitwise operations and bases on 64-bit integers, `shift`, `rotate`;
   - `▶` conversions, `tmpCnv`;
@@ -69,16 +72,16 @@ software):
 | Study prototype (translator → Giac TI mode, run C) | 36.4 %     | 15.7 %                  | 25.9 %    | 8.0 %     | 14.0 %    |
 | This crate, first working pipeline                 | 46.0 %     | 1.2 %¹                  | 35.5 %    | 8.7 %     | 8.5 %     |
 | This crate, round 1                                | 74.3 %     | 9.8 %                   | 10.4 %    | 2.7 %     | 2.8 %     |
-| **This crate, now** (Giac 2.0.0-21)                | **83.2 %** | **9.9 %**               | **4.8 %** | **1.1 %** | **1.0 %** |
+| **This crate, now** (Giac 2.0.0-21)                | **83.3 %** | **9.9 %**               | **4.7 %** | **1.1 %** | **1.0 %** |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-**Identical or right value: 93.1 %** of the reference guide (measured again on 2026-11-28, unchanged). The TI
-oracle set (363 rows since 2026-11-28): **86.2 % identical, 89.5 % identical or right value**; the 265 rows it had
-before score 94.3 % and 98.1 %. The newer rows cover what the set lacked, and what the layer does not do yet:
-the statistics commands `ANOVA`, `ANOVA2way`, `LinRegtTest`, `LinRegtIntervals`, `Logistic`, `LogisticD`,
-`SinReg`, `MultReg`, `MultRegTests`, `MultRegIntervals`, `FiveNumSummary` and `FTest_2Samp`, `corrMat`, unit
-arithmetic (`5_m+30_cm`), and relations TI leaves unevaluated (`x≠2`, `system(…)`).
+**Identical or right value: 93.2 %** of the reference guide (2026-11-28). The TI oracle set (363 rows since
+2026-11-28): **95.3 % identical, 98.6 % identical or right value**; the 265 rows it had before score 94.3 % and
+98.1 %, the 98 newer ones 98.0 % and 100 %. The newer rows cover what the set lacked: the statistics commands
+without a guide example, `corrMat`, unit arithmetic (`5_m+30_cm`), and relations TI leaves unevaluated (`x≠2`,
+`system(…)`). Of the iterative fits, `SinReg`'s row is an exact fit; `Logistic` and `LogisticD` agree with TI in
+all six digits shown, on data they do not fit exactly.
 
 **What the oracle settled** (and the layer now does): `stat.results` titles, labels and order (`sx := sₙ₋₁x` with
 TI's private-use ₙ, `SSX := Σ(x-x̄)²`, the "Alternate Hyp" row, σ shown but not stored, `x̄Diff`, `p̂`), the `stat.*`
@@ -86,9 +89,11 @@ names (`stat.Q₁X`, `stat.x̄`, `stat.p̂1`; Σx and σx are different variable
 previous `stat.*`, `stat.RegEqn` as a function of x, `ResidTrans`, `stat.values` with 14-digit lists,
 `getVarInfo()` sorted by name with an empty library column, CpY defaulting to 1, TI's `F` (U+F021) in `FPdf`,
 "Variable is locked.", `Lock` of an undefined name, `Send` without a hub (`Done`, text in `iostr.SendAns`), arbitrary
-constants numbered through the problem (`c1, c2`, then `c3`), `3≤x≤4` chains, the order of factors and terms
-(`cos(θ)*r`, `ℯ^x*sin(x)`, `cos(x)+√(3)`, `x+y^2`), "Non-real result" for `ln` of a list (the guide's
-"Non-real calculation" is outdated), `▶DMS` without zero seconds.
+constants numbered through the problem (`c1, c2`, then `c3`), `3≤x≤4` chains, `cSolve` listing non-real solutions
+first with the real part leading (`−1/2+√(3)/2*𝒊`), TI's `F` (U+F021) in the F statistic's label and in the stored
+name of `FTest_2Samp`, unit results in SI units (`6.*_J`, `2.99792E8*(_m/_s)`), `x≠2` and `system(…)` left
+unevaluated, the order of factors and terms (`cos(θ)*r`, `ℯ^x*sin(x)`, `cos(x)+√(3)`, `x+y^2`), "Non-real result"
+for `ln` of a list (the guide's "Non-real calculation" is outdated), `▶DMS` without zero seconds.
 
 **What Giac cannot reach, and why:**
 
@@ -119,7 +124,7 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
 - The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (83 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (93 %). Raise them as the layer improves, and look at the report first after a
+  `MIN_ORACLE_IDENTICAL_PERCENT` (95 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests
@@ -137,7 +142,8 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
   errors, own commands, statistics variables, locals, programs, Break/timeout recovery with replayed definitions,
   and forms the TI oracle confirmed (bounds, orders, constants, `Lock`, `Send`).
 - **`tests/statistics.rs`:** every distribution, `OneVar`/`TwoVar`, the regressions, each z/t test and interval,
-  the proportion tests, χ² and categories, compared with TI 6.3's own displays.
+  the proportion tests, χ² and categories, compared with TI 6.3's own displays; ANOVA, the F test, the regression
+  tests and intervals, the iterative fits and `corrMat` against values worked out by hand or exact data.
 - **`tests/properties.rs`:** random entries never panic, with or without the engine, and engine names never
   leak into results.
 - **`tests/golden.rs`:** the fidelity suite above.

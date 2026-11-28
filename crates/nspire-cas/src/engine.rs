@@ -100,7 +100,7 @@ impl GiacCas {
 	}
 
 	fn find(&self, name: &str) -> Option<&Definition> {
-		let key = name.to_ascii_lowercase();
+		let key = name_key(name);
 		self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d)
 	}
 
@@ -326,6 +326,33 @@ impl GiacCas {
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let n = self.resolve(n)?;
 		let n = rewrite_constraint(n);
+		if let Some(v) = commands::convert::unit_arithmetic(&n) {
+			return Ok(v);
+		}
+		// TI shows a system as the list of its equations.
+		if let MathNode::Call { name, args } = &n
+			&& name.eq_ignore_ascii_case("system")
+		{
+			return Ok(MathNode::List(
+				args.iter().map(|a| self.expression(a, s)).collect::<Result<_, _>>()?,
+			));
+		}
+		// TI keeps `a≠b` when the sides differ by something that is not a number (`x≠2`); Giac would say true.
+		if let MathNode::Binary {
+			op: BinaryOp::Ne,
+			lhs,
+			rhs,
+		} = &n
+			&& let Ok(diff) = self.expression(&MathNode::binary(BinaryOp::Sub, (**lhs).clone(), (**rhs).clone()), s)
+			&& !matches!(diff, MathNode::List(_) | MathNode::Matrix(_))
+			&& !free_names(&diff).is_empty()
+		{
+			return Ok(MathNode::binary(
+				BinaryOp::Ne,
+				self.expression(lhs, s)?,
+				self.expression(rhs, s)?,
+			));
+		}
 		// An own command at the root is the whole answer; below the root its value feeds the rest.
 		let n = match &n {
 			MathNode::Call { .. } | MathNode::Binary { .. } | MathNode::Prefix { .. } | MathNode::Matrix(_) => {
@@ -906,7 +933,7 @@ impl Cas for GiacCas {
 
 	fn define(&mut self, name: &str, definition: Definition, settings: &DisplaySettings) -> Result<(), CasError> {
 		check_name(name)?;
-		let key = name.to_ascii_lowercase();
+		let key = name_key(name);
 		if self.locked.contains(&key) {
 			return Err(CasError::Ti(LOCKED));
 		}
@@ -931,7 +958,7 @@ impl Cas for GiacCas {
 	}
 
 	fn delete(&mut self, name: &str) -> Result<bool, CasError> {
-		let key = name.to_ascii_lowercase();
+		let key = name_key(name);
 		if self.locked.contains(&key) {
 			return Err(CasError::Ti(LOCKED));
 		}
@@ -1045,7 +1072,7 @@ impl Host for EngineHost<'_> {
 	}
 
 	fn set_locked(&mut self, name: &str, locked: bool) -> bool {
-		let key = name.to_ascii_lowercase();
+		let key = name_key(name);
 		if self.cas.find(&key).is_none() {
 			return false;
 		}
@@ -1057,7 +1084,7 @@ impl Host for EngineHost<'_> {
 	}
 
 	fn is_locked(&self, name: &str) -> bool {
-		self.cas.locked.contains(&name.to_ascii_lowercase())
+		self.cas.locked.contains(&name_key(name))
 	}
 
 	fn type_of(&self, name: &str) -> &'static str {
@@ -1072,7 +1099,7 @@ struct Env<'a> {
 
 impl Environment for Env<'_> {
 	fn variable(&self, name: &str) -> Option<Value> {
-		let key = name.to_ascii_lowercase();
+		let key = name_key(name);
 		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
 			Some(Definition::Value(v)) => {
 				evaluate(v, &nspire_math::eval::NoEnvironment, &DisplaySettings::default()).ok()
@@ -1082,7 +1109,7 @@ impl Environment for Env<'_> {
 	}
 
 	fn function(&self, name: &str) -> Option<UserFunction> {
-		let key = name.to_ascii_lowercase();
+		let key = name_key(name);
 		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
 			Some(Definition::Function { params, body }) => Some(UserFunction {
 				params: params.clone(),
@@ -1110,7 +1137,8 @@ fn is_relation(op: BinaryOp) -> bool {
 	matches!(op, BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge)
 }
 
-/// `x=a or x=b …` sorted by the (real, numeric) value of each alternative's first equation; anything else as is.
+/// `x=a or x=b …` sorted by the (real, numeric) value of each alternative's first equation; non-real numbers
+/// (cSolve) come first in the engine's order, as TI lists them. Anything else as is.
 fn sort_solutions(result: MathNode, s: &DisplaySettings) -> MathNode {
 	let mut alts = Vec::new();
 	split_or(&result, &mut alts);
@@ -1135,6 +1163,8 @@ fn sort_solutions(result: MathNode, s: &DisplaySettings) -> MathNode {
 		approx.calculation = CalculationMode::Approximate;
 		match evaluate(rhs, &nspire_math::eval::NoEnvironment, &approx) {
 			Ok(Value::Number(n)) => Some(n.to_f64()).filter(|x| x.is_finite()),
+			// A non-real number sorts before every real one; the stable sort keeps the engine's order among them.
+			_ if has_imaginary(rhs) && free_names(rhs).is_empty() => Some(f64::NEG_INFINITY),
 			_ => None,
 		}
 	};
@@ -1408,6 +1438,11 @@ fn done() -> MathNode {
 	MathNode::Symbol("Done".into())
 }
 
+/// The symbol-table key of a name: ASCII case folded, and TI's own F (U+F021, in `stat.F`) read as `f`.
+pub(crate) fn name_key(name: &str) -> String {
+	name.to_ascii_lowercase().replace('\u{F021}', "f")
+}
+
 /// TI's rules for names that can be assigned.
 fn check_name(name: &str) -> Result<(), CasError> {
 	let lower = name.to_lowercase();
@@ -1528,7 +1563,7 @@ fn walk_shapes(n: &MathNode, vars: &[(String, Definition)], lists: &mut bool, ma
 	{
 		match n {
 			MathNode::Symbol(name) => {
-				let key = name.to_ascii_lowercase();
+				let key = name_key(name);
 				match vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
 					Some(Definition::Value(MathNode::Matrix(_))) => *matrices = true,
 					Some(Definition::Value(MathNode::List(_))) => *lists = true,
@@ -1610,7 +1645,7 @@ fn called_program<'a>(n: &MathNode, vars: &'a [(String, Definition)]) -> Option<
 	let mut found = None;
 	visit(n, &mut |c| {
 		if let MathNode::Call { name, .. } = c {
-			let key = name.to_ascii_lowercase();
+			let key = name_key(name);
 			if let Some((_, d @ Definition::Program { .. })) = vars.iter().find(|(k, _)| *k == key) {
 				found = Some(d);
 			}

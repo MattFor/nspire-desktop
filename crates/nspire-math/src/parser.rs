@@ -125,7 +125,9 @@ const COMMANDS: &[&str] = &[
 
 /// The command whose name this is, compared without case (TI names are case-insensitive).
 pub(crate) fn command_name(name: &str) -> Option<&'static str> {
-	COMMANDS.iter().copied().find(|c| c.eq_ignore_ascii_case(name))
+	// TI stores FTest_2Samp with its own F (U+F021).
+	let name = name.replace('\u{F021}', "F");
+	COMMANDS.iter().copied().find(|c| c.eq_ignore_ascii_case(&name))
 }
 
 /// Parse TI linear text: an expression, a statement, or statements chained with `:` or line breaks.
@@ -879,6 +881,14 @@ mod tests {
 			MathNode::Command {
 				name: "ClearAZ".into(),
 				args: vec![]
+			}
+		);
+		// TI's stored name starts with its own F.
+		assert_eq!(
+			p("\u{F021}Test_2Samp 2,5"),
+			MathNode::Command {
+				name: "FTest_2Samp".into(),
+				args: vec![MathNode::int(2), MathNode::int(5)]
 			}
 		);
 		assert!(matches!(p("1→a: 2→b: g(a,b)"), MathNode::Statements(ref s) if s.len() == 3));

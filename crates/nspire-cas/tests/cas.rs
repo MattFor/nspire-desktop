@@ -449,3 +449,32 @@ fn send_without_a_hub() {
 	session_step(&mut cas, &s, "Send \"SET SOUND eval(n*4)\"", "Done");
 	session_step(&mut cas, &s, "iostr.SendAns", "\"SET SOUND 200\"");
 }
+
+#[test]
+fn units_relations_and_systems() {
+	// Units need no engine: the value in the SI unit of its dimension, else in base units.
+	session(
+		&DisplaySettings::default(),
+		&[
+			("2*_km+300*_m", "2300.*_m"),
+			("4*_N*3*_m", "12.*_J"),
+			("3*_m/(2*_s)", "1.5*(_m/_s)"),
+			("(1*_m+50*_cm)▶_cm", "150.*_cm"),
+		],
+	);
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("x≠3", "x≠3"),
+			("x+1≠x+2", "true"),
+			("system(x+2*y=4,x=y)", "{x+2*y=4,x=y}"),
+			("solve(system(x+2*y=4,x=y),{x,y})", "x=4/3 and y=4/3"),
+			// Non-real solutions first, the real part leading.
+			("cSolve(x^2+2*x+5=0,x)", "x=−1+2*@i or x=−1-2*@i"),
+			("cSolve(x^3=8,x)", "x=−1+√(3)*@i or x=−1-√(3)*@i or x=2"),
+		],
+	);
+}
