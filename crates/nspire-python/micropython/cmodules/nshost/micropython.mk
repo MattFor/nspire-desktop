@@ -1,0 +1,2 @@
+NSHOST_MOD_DIR := $(USERMOD_DIR)
+SRC_USERMOD_C += $(NSHOST_MOD_DIR)/modnshost.c

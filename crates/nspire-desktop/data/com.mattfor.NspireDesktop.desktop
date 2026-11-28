@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nspire Desktop
+GenericName=Calculator Connectivity
+Comment=Manage files, take screen captures and install OS updates on TI-Nspire handhelds
+Exec=nspire-desktop %F
+Icon=com.mattfor.NspireDesktop
+Terminal=false
+Categories=Education;Math;
+Keywords=TI-Nspire;calculator;handheld;tns;
+StartupNotify=true

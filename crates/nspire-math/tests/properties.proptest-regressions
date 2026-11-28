@@ -1,0 +1,17 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ad7055f76810c72bcc2b62a06626f8fd40640982a3da121dc10bf2aa7377045c # shrinks to x = 5.351443536430935e-8
+cc fc94179148745972b3075da0d27763cc7faf15dfba24400bfde4b70591ca951f # shrinks to t = Define { access: None, target: Call { name: "f", args: [Symbol("x")] }, body: Index { base: Symbol("x"), indices: [Matrix([[Matrix([[Number(Integer(0))]])]])] } }
+cc fcac82a7137004685e9d9616df7aae83751c92d242904c73c64a555be6d5a961 # shrinks to t = List([Postfix { op: Prime, arg: Constant(Undef) }])
+cc d33b541f147209e43ced3facb7cf7c616e317805978a45478645b71cb0486bed # shrinks to t = Command { name: "Disp", args: [Binary { op: Store, lhs: List([Postfix { op: Prime, arg: Constant(Undef) }]), rhs: Symbol("x") }] }
+cc 642ef3cbf4dd671b766961a7f8a266af7ad9a41f90dee4af94df27c1dfcf78fa # shrinks to t = Command { name: "Disp", args: [Binary { op: Store, lhs: Symbol("'x"), rhs: Symbol("x") }] }
+cc ebabf488e727af6042080b350a17c050a4b025823a76e4fa418fd0db4bf784ba # shrinks to t = Postfix { op: Degree, arg: Unit("m") }
+cc 67eb82d615848b0d7305331f8f4dca232f8e403b4aa62aa25d9210bbccc3d992 # shrinks to t = Binary { op: Store, lhs: Postfix { op: Degree, arg: Unit("m") }, rhs: Symbol("x") }
+cc 71aafa326ed0e7ba92b642c4c39d2722b97547baa5368d515ae56ccc349230de # shrinks to t = Statements([Index { base: List([]), indices: [Postfix { op: Degree, arg: Unit("m") }] }, Matrix([[Number(Float(Decimal { digits: 2401, exponent: -24, e_notation: None })), Postfix { op: Percent, arg: Str("{?") }]])])
+cc 127370cf0f46bbd15c43987ae569ecae7b590d00eab9c53bee3a09a783e203c2 # shrinks to t = Statements([Number(Integer(0)), Postfix { op: Prime, arg: Prefix { op: Indirection, arg: Symbol("x") } }])
+cc d1f8a3b10cbd6db6768d4e7e7fef45236925ef42a346ab6072d2b3375ae5b529 # shrinks to t = Prefix { op: Neg, arg: Postfix { op: Prime, arg: Prefix { op: Indirection, arg: Symbol("x") } } }
+cc 32e009ffad8f7edda44522ed694417bc768835da526aa2e9926159ea6d57a272 # shrinks to t = Command { name: "Disp", args: [Prefix { op: Neg, arg: Postfix { op: Prime, arg: Symbol("sin\u{f005}") } }] }

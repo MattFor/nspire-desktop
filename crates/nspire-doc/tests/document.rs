@@ -1,0 +1,1132 @@
+//! Documents built by this crate: new documents, every edit, undo/redo, change notifications, limits, images,
+//! variables, libraries and dependencies, plus property tests over random edit sequences and malformed input.
+
+// Helpers outside #[test] functions unwrap too.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{panes_of, random_edit, sample_document};
+use nspire_doc::apps::{
+	CalculatorEdit, HistoryEntry, ImageRef, Inline, ListsEdit, MathBox, NotesEdit, Paragraph, ProgramEdit, PythonEdit,
+};
+use nspire_doc::deps::Dependent;
+use nspire_doc::image::Image;
+use nspire_doc::sym::{FLAG_LIB_PUBLIC, LibraryIndex, VarKind, Variable};
+use nspire_doc::{App, AppKind, Change, Document, Edit, Error, Layout, NewApp, PageId, PageSize, PaneId};
+use nspire_math::{BlockKind, LibraryAccess};
+use proptest::prelude::*;
+
+const P0: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+fn app(doc: &Document, id: PaneId) -> App {
+	doc.pane(id).unwrap().app().unwrap()
+}
+
+fn reopen(doc: &Document) -> Document {
+	let bytes = doc.save().unwrap();
+	let back = Document::open(&bytes).unwrap();
+	assert_eq!(back.save().unwrap(), bytes, "a reopened document saves identically");
+	back
+}
+
+#[test]
+fn new_documents_open_as_created() {
+	let apps = [
+		NewApp::Notes,
+		NewApp::Calculator,
+		NewApp::Lists,
+		NewApp::PythonEditor {
+			name: "hello".into(),
+			source: "print('hi')\r\n".into(),
+		},
+		NewApp::PythonShell,
+		NewApp::Program {
+			name: "f".into(),
+			kind: BlockKind::Func,
+		},
+		NewApp::Lua { source: "x = 1".into() },
+	];
+	for a in apps {
+		let doc = Document::new(a.clone());
+		assert!(!doc.can_undo());
+		let bytes = doc.save().unwrap();
+		assert_eq!(Document::new(a.clone()).save().unwrap(), bytes, "deterministic");
+		let want = if matches!(a, NewApp::PythonEditor { .. }) {
+			*b"0901"
+		} else {
+			*b"0601"
+		};
+		assert_eq!(&bytes[..10], [b"*TIMLP".as_slice(), &want].concat());
+		let back = reopen(&doc);
+		assert_eq!(back.problem(0).unwrap().page(0).unwrap().kind(), Some(a.kind()));
+		assert_eq!(back.page_size(), Some((320, 217)));
+		assert_eq!(back.setting("casAndExactMode").as_deref(), Some("1"));
+		assert!(back.properties().is_none());
+		// nspire-tns's own previewer reads it too.
+		let preview = nspire_tns::Document::read(&bytes).unwrap();
+		assert_eq!(preview.problems[0].pages.len(), 1);
+	}
+	let py = Document::new(NewApp::PythonEditor {
+		name: "hello.py".into(),
+		source: "print('hi')\r\n".into(),
+	});
+	assert_eq!(py.file("hello.py").unwrap().data, b"print('hi')\n");
+	let App::PythonEditor(p) = app(&py, P0) else { panic!() };
+	assert_eq!(
+		(p.name.as_str(), p.dirf, p.source.as_deref()),
+		("hello.py", 0, Some("print('hi')\n"))
+	);
+	let empty = Document::empty();
+	assert_eq!(empty.problem(0).unwrap().page(0).unwrap().kind(), None);
+	reopen(&empty);
+}
+
+#[test]
+fn read_only_documents_reject_edits_and_keep_their_bytes() {
+	let mut source = Document::new(NewApp::Notes);
+	source
+		.apply(Edit::SetSetting {
+			name: "readOnlyMode".into(),
+			value: "1".into(),
+		})
+		.unwrap();
+	let bytes = source.save().unwrap();
+	let mut doc = Document::open(&bytes).unwrap();
+	assert!(doc.read_only());
+	assert!(!doc.can_undo());
+	assert!(!doc.can_redo());
+
+	for edit in [
+		Edit::SetSetting {
+			name: "readOnlyMode".into(),
+			value: "0".into(),
+		},
+		Edit::AddPage {
+			at: PageId { problem: 0, page: 1 },
+			app: None,
+		},
+		Edit::Notes {
+			pane: P0,
+			edit: NotesEdit::SetText("changed".into()),
+		},
+		Edit::SetFile {
+			name: "script.py".into(),
+			data: Some(b"print(1)".to_vec()),
+		},
+	] {
+		assert_eq!(
+			doc.apply(edit).unwrap_err().to_string(),
+			"invalid edit: document is read-only"
+		);
+	}
+	assert!(doc.undo().is_none());
+	assert!(doc.redo().is_none());
+	assert_eq!(doc.save().unwrap(), bytes);
+}
+
+#[test]
+fn every_application_edits_and_reads_back() {
+	let mut doc = sample_document();
+	let pane = |k: AppKind| panes_of(&doc, &k)[0];
+	let notes = pane(AppKind::Notes);
+	let calc = pane(AppKind::Calculator);
+	let lists = pane(AppKind::Lists);
+	let python = pane(AppKind::PythonEditor);
+	let program = pane(AppKind::ProgramEditor);
+	let lua = pane(AppKind::Lua);
+	doc.apply(Edit::Notes {
+		pane: notes,
+		edit: NotesEdit::SetText("Title line\n\nx < y & \"z\"".into()),
+	})
+	.unwrap();
+	doc.apply(Edit::Notes {
+		pane: notes,
+		edit: NotesEdit::InsertParagraph {
+			index: 1,
+			paragraph: Paragraph::new(vec![Inline::Math(MathBox::new(
+				&nspire_math::parse("√(a)+1/2").unwrap(),
+			))]),
+		},
+	})
+	.unwrap();
+	doc.apply(Edit::Calculator {
+		pane: calc,
+		edit: CalculatorEdit::Push(HistoryEntry::new("solve(x^2=2,x)", "x=−√(2) or x=√(2)")),
+	})
+	.unwrap();
+	doc.apply(Edit::Lists {
+		pane: lists,
+		edit: ListsEdit::SetColumnName {
+			column: 0,
+			name: Some("xs".into()),
+		},
+	})
+	.unwrap();
+	doc.apply(Edit::Python {
+		pane: python,
+		edit: PythonEdit::Rename("renamed".into()),
+	})
+	.unwrap();
+	doc.apply(Edit::Python {
+		pane: python,
+		edit: PythonEdit::SetSource("import math\nprint(math.pi)\n".into()),
+	})
+	.unwrap();
+	doc.apply(Edit::Program {
+		pane: program,
+		edit: ProgramEdit::SetBody {
+			params: "n".into(),
+			body: vec!["Disp n^2".into()],
+		},
+	})
+	.unwrap();
+	doc.apply(Edit::Program {
+		pane: program,
+		edit: ProgramEdit::Store,
+	})
+	.unwrap();
+	doc.apply(Edit::Lua {
+		pane: lua,
+		edit: nspire_doc::apps::LuaEdit::SetSource("print(1)".into()),
+	})
+	.unwrap();
+	let back = reopen(&doc);
+	let App::Notes(n) = app(&back, notes) else { panic!() };
+	assert_eq!(n.plain_text(), "Title line\n√(a)+1/2\n\nx < y & \"z\"");
+	let App::Calculator(c) = app(&back, calc) else { panic!() };
+	assert_eq!(c.entries[0].display, "x=−√(2) or x=√(2)");
+	assert_eq!(c.entries[0].context.unwrap().angle, 1);
+	let App::Lists(s) = app(&back, lists) else { panic!() };
+	assert_eq!(s.columns[0].name.as_deref(), Some("xs"));
+	let App::PythonEditor(p) = app(&back, python) else {
+		panic!()
+	};
+	assert_eq!(p.name, "renamed.py");
+	assert_eq!(p.source.as_deref(), Some("import math\nprint(math.pi)\n"));
+	assert!(back.file("prog.py").is_none());
+	let App::Program(g) = app(&back, program) else { panic!() };
+	assert!(!g.dirty);
+	// TI's split: the editor's text in the stored definition, the normal form in the variable.
+	assert_eq!(
+		g.stored.as_deref(),
+		Some("Define greet(n)=\nPrgm\r:Disp n^(2)\r:EndPrgm")
+	);
+	let var = back.problem(0).unwrap().variable("greet").unwrap();
+	assert_eq!(var.value, "Prgm\r:Disp n^2\r:EndPrgm");
+	assert_eq!((var.kind, var.params.as_deref()), (VarKind::Program, Some("n")));
+	let App::Lua(l) = app(&back, lua) else { panic!() };
+	assert_eq!(l.source, "print(1)");
+	// Edits addressed to the wrong kind of pane are refused.
+	let wrong = doc.apply(Edit::Lua {
+		pane: notes,
+		edit: nspire_doc::apps::LuaEdit::SetSource("x".into()),
+	});
+	assert!(matches!(wrong, Err(Error::InvalidEdit(_))));
+}
+
+#[test]
+fn undo_redo_and_changes() {
+	let mut doc = Document::new(NewApp::Calculator);
+	let original = doc.save().unwrap();
+	let changes = doc
+		.apply(Edit::Calculator {
+			pane: P0,
+			edit: CalculatorEdit::Push(HistoryEntry::new("1+1", "2")),
+		})
+		.unwrap();
+	assert_eq!(changes, [Change::Pane(P0)]);
+	let after = doc.save().unwrap();
+	assert_eq!(doc.undo_label(), Some("Calculate"));
+	assert_eq!(doc.undo().unwrap(), [Change::Pane(P0)]);
+	assert_eq!(doc.save().unwrap(), original);
+	assert!(doc.undo().is_none());
+	assert_eq!(doc.redo().unwrap(), [Change::Pane(P0)]);
+	assert_eq!(doc.save().unwrap(), after);
+	assert!(doc.redo().is_none());
+
+	let c = doc
+		.apply(Edit::AddPage {
+			at: PageId { problem: 0, page: 1 },
+			app: Some(NewApp::Notes),
+		})
+		.unwrap();
+	assert!(c.contains(&Change::Pages(0)) && c.contains(&Change::Page(PageId { problem: 0, page: 1 })));
+	let c = doc
+		.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new("a", VarKind::Number, "5"),
+		})
+		.unwrap();
+	assert_eq!(
+		c,
+		[Change::Variables {
+			problem: 0,
+			names: vec!["a".into()]
+		}]
+	);
+	assert_eq!(
+		doc.apply(Edit::SetSetting {
+			name: "angf".into(),
+			value: "2".into()
+		})
+		.unwrap(),
+		[Change::Settings]
+	);
+	assert_eq!(doc.display_settings().angle, nspire_math::format::AngleMode::Degree);
+	let c = doc.apply(Edit::AddProblem { at: 1, app: None }).unwrap();
+	assert!(c.contains(&Change::Problems) && c.contains(&Change::Settings));
+	// A new edit clears the redo history.
+	doc.undo().unwrap();
+	assert!(doc.can_redo());
+	doc.apply(Edit::RenameProblem {
+		problem: 0,
+		name: "P".into(),
+	})
+	.unwrap();
+	assert!(!doc.can_redo());
+	while doc.undo().is_some() {}
+	assert_eq!(doc.save().unwrap(), original);
+}
+
+#[test]
+fn transactions_group_and_roll_back() {
+	let mut doc = Document::new(NewApp::Calculator);
+	let original = doc.save().unwrap();
+	doc.begin("Paste");
+	for i in 0..3 {
+		doc.apply(Edit::Calculator {
+			pane: P0,
+			edit: CalculatorEdit::Push(HistoryEntry::new(&i.to_string(), &i.to_string())),
+		})
+		.unwrap();
+	}
+	doc.commit();
+	assert_eq!(doc.undo_label(), Some("Paste"));
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), original);
+	doc.begin("Abandoned");
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: None,
+	})
+	.unwrap();
+	let c = doc.rollback();
+	assert!(c.contains(&Change::Pages(0)));
+	assert_eq!(doc.save().unwrap(), original);
+	// A failing edit leaves nothing behind, even in the middle of a multi-step edit.
+	let before = doc.save().unwrap();
+	let bad = doc.apply(Edit::AddProblem {
+		at: 1,
+		app: Some(NewApp::PythonEditor {
+			name: "bad name".into(),
+			source: String::new(),
+		}),
+	});
+	assert!(matches!(bad, Err(Error::InvalidEdit(_))));
+	assert_eq!(doc.save().unwrap(), before);
+	assert_eq!(doc.problem_count(), 1);
+}
+
+#[test]
+fn limits_and_refusals() {
+	let mut doc = Document::new(NewApp::Notes);
+	assert!(doc.apply(Edit::DeleteProblem { problem: 0 }).is_err());
+	assert!(
+		doc.apply(Edit::DeletePage {
+			page: PageId { problem: 0, page: 0 }
+		})
+		.is_err()
+	);
+	for i in 1..4 {
+		doc.apply(Edit::InsertApp {
+			pane: PaneId { pane: i, ..P0 },
+			app: NewApp::Calculator,
+		})
+		.unwrap();
+	}
+	assert!(
+		doc.apply(Edit::InsertApp {
+			pane: PaneId { pane: 4, ..P0 },
+			app: NewApp::Calculator
+		})
+		.is_err()
+	);
+	for _ in 1..30 {
+		doc.apply(Edit::AddProblem { at: 0, app: None }).unwrap();
+	}
+	assert!(doc.apply(Edit::AddProblem { at: 0, app: None }).is_err());
+	assert_eq!(doc.document_xml().child("nps").unwrap().text(), "30");
+	assert!(doc.apply(Edit::AddProblem { at: 99, app: None }).is_err());
+	assert!(doc.problem(30).is_err());
+	assert!(
+		doc.pane(PaneId {
+			problem: 29,
+			page: 0,
+			pane: 9
+		})
+		.is_err()
+	);
+	let big = Edit::SetFile {
+		name: "big.bin".into(),
+		data: Some(vec![0; (32 << 20) + 1]),
+	};
+	assert!(doc.apply(big).is_err(), "an attachment the reader would refuse");
+	for bad in ["Problem2.xml", "Document.xml", "a/b", "..", ""] {
+		assert!(
+			doc.apply(Edit::SetFile {
+				name: bad.into(),
+				data: Some(vec![1])
+			})
+			.is_err()
+		);
+	}
+	let python = NewApp::PythonEditor {
+		name: "dup".into(),
+		source: String::new(),
+	};
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(python.clone()),
+	})
+	.unwrap();
+	assert!(
+		doc.apply(Edit::AddPage {
+			at: PageId { problem: 0, page: 1 },
+			app: Some(python)
+		})
+		.is_err()
+	);
+}
+
+#[test]
+fn locked_variables() {
+	let mut doc = Document::new(NewApp::Calculator);
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("a", VarKind::Number, "5"),
+	})
+	.unwrap();
+	assert!(doc.can_undo());
+	doc.apply(Edit::LockVariable {
+		problem: 0,
+		name: "A".into(),
+		locked: true,
+	})
+	.unwrap();
+	assert!(!doc.can_undo(), "locking clears the history");
+	assert!(doc.problem(0).unwrap().variable("a").unwrap().is_locked());
+	let store = Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("a", VarKind::Number, "6"),
+	};
+	assert!(doc.apply(store.clone()).is_err());
+	assert!(
+		doc.apply(Edit::DeleteVariable {
+			problem: 0,
+			name: "a".into()
+		})
+		.is_err()
+	);
+	doc.apply(Edit::LockVariable {
+		problem: 0,
+		name: "a".into(),
+		locked: false,
+	})
+	.unwrap();
+	doc.apply(store).unwrap();
+	assert_eq!(reopen(&doc).problem(0).unwrap().variable("a").unwrap().value, "6");
+}
+
+#[test]
+fn deleting_pages_drops_their_attachments() {
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(NewApp::PythonEditor {
+			name: "gone".into(),
+			source: "1\n".into(),
+		}),
+	})
+	.unwrap();
+	doc.apply(Edit::SetFile {
+		name: "gone.pyt".into(),
+		data: Some(b"2\n".to_vec()),
+	})
+	.unwrap();
+	doc.apply(Edit::DeletePage {
+		page: PageId { problem: 0, page: 1 },
+	})
+	.unwrap();
+	assert!(doc.files().is_empty());
+	doc.undo().unwrap();
+	assert_eq!(doc.files().len(), 2);
+	// Attachments the deleted page did not name stay.
+	doc.apply(Edit::SetFile {
+		name: "other.pyt".into(),
+		data: Some(b"3\n".to_vec()),
+	})
+	.unwrap();
+	doc.apply(Edit::DeletePage {
+		page: PageId { problem: 0, page: 0 },
+	})
+	.unwrap();
+	assert_eq!(doc.files().len(), 3);
+}
+
+#[test]
+fn images_attach_and_show_in_notes() {
+	let mut doc = Document::new(NewApp::Notes);
+	let image = Image {
+		width: 2,
+		height: 2,
+		rgba: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255],
+	};
+	let predicted = doc.next_image_name(&image).unwrap();
+	let changes = doc.apply(Edit::AddImage { image: image.clone() }).unwrap();
+	let [Change::File(name)] = changes.as_slice() else {
+		panic!("{changes:?}")
+	};
+	assert_eq!(name, &predicted);
+	assert_ne!(
+		doc.next_image_name(&image).unwrap(),
+		predicted,
+		"a second copy gets its own name"
+	);
+	assert_eq!(name.len(), 36);
+	assert!(name.ends_with(".BMP") && name[..32].bytes().all(|b| b.is_ascii_hexdigit()));
+	doc.apply(Edit::Notes {
+		pane: P0,
+		edit: NotesEdit::InsertParagraph {
+			index: 1,
+			paragraph: Paragraph::new(vec![Inline::Image(ImageRef::new(name, 2, 2))]),
+		},
+	})
+	.unwrap();
+	let back = reopen(&doc);
+	assert_eq!(Image::from_bmp(&back.file(name).unwrap().data).unwrap(), image);
+	let App::Notes(n) = app(&back, P0) else { panic!() };
+	assert!(matches!(&n.paragraphs[1].items[0], Inline::Image(i) if &i.name == name && i.width == 2));
+	// The image goes with the page that showed it, unless another page still does.
+	let preview = nspire_tns::Document::read(&back.save().unwrap()).unwrap();
+	assert!(preview.attachment(name).is_some());
+}
+
+#[test]
+fn dependencies_follow_variables() {
+	let mut doc = Document::new(NewApp::Notes);
+	for v in [
+		Variable::new("a", VarKind::Number, "2"),
+		Variable {
+			params: Some("x".into()),
+			..Variable::new("f", VarKind::Function, "Func\r:Return a*x\r:EndFunc")
+		},
+		Variable::new("b", VarKind::Number, "f(3)"),
+	] {
+		doc.apply(Edit::SetVariable {
+			problem: 0,
+			variable: v,
+		})
+		.unwrap();
+	}
+	doc.apply(Edit::Notes {
+		pane: P0,
+		edit: NotesEdit::SetParagraph {
+			index: 0,
+			paragraph: Paragraph::new(vec![Inline::Math(MathBox::from_text("b+1"))]),
+		},
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(NewApp::Lists),
+	})
+	.unwrap();
+	let sheet = PaneId { page: 1, ..P0 };
+	doc.apply(Edit::Lists {
+		pane: sheet,
+		edit: ListsEdit::SetColumnFormula {
+			column: 1,
+			formula: Some("='a*2".into()),
+		},
+	})
+	.unwrap();
+	let graph = doc.problem(0).unwrap().dependencies();
+	assert_eq!(
+		graph.dependents("x"),
+		Vec::<&Dependent>::new(),
+		"parameters are not dependencies"
+	);
+	let affected = graph.affected(&["A"]);
+	assert_eq!(
+		affected,
+		[
+			Dependent::Variable("f".into()),
+			Dependent::Column { pane: sheet, column: 1 },
+			Dependent::Variable("b".into()),
+			Dependent::MathBox { pane: P0, index: 0 },
+		]
+	);
+}
+
+#[test]
+fn library_index_lists_public_definitions() {
+	let mut doc = Document::new(NewApp::Program {
+		name: "hello".into(),
+		kind: BlockKind::Prgm,
+	});
+	for edit in [
+		ProgramEdit::SetBody {
+			params: "n".into(),
+			body: vec!["©Greets n times".into(), "Disp n".into()],
+		},
+		ProgramEdit::SetAccess(Some(LibraryAccess::Public)),
+		ProgramEdit::Store,
+	] {
+		doc.apply(Edit::Program { pane: P0, edit }).unwrap();
+	}
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable {
+			flags: 0x3_0000,
+			..Variable::new("secret", VarKind::Number, "1")
+		},
+	})
+	.unwrap();
+	let dir = std::env::temp_dir().join(format!("nspire-doc-lib-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).unwrap();
+	std::fs::write(dir.join("mylib.tns"), doc.save().unwrap()).unwrap();
+	std::fs::write(dir.join("broken.tns"), b"not a document").unwrap();
+	let index = LibraryIndex::scan(&dir);
+	std::fs::remove_dir_all(&dir).unwrap();
+	assert_eq!(index.errors.len(), 1);
+	let hello = index.find("MYLIB\\Hello").unwrap();
+	assert_eq!(hello.qualified_name(), "mylib\\hello");
+	assert_eq!(hello.help.as_deref(), Some("Greets n times"));
+	assert_eq!(hello.variable.flags, FLAG_LIB_PUBLIC);
+	assert_eq!(index.public().count(), 1);
+	assert_eq!(index.objects.len(), 2);
+}
+
+#[test]
+fn layouts_and_moves() {
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::SetLayout {
+		page: PageId { problem: 0, page: 0 },
+		layout: Layout::TOP_BOTTOM,
+	})
+	.unwrap();
+	doc.apply(Edit::InsertApp {
+		pane: PaneId { pane: 0, ..P0 },
+		app: NewApp::Calculator,
+	})
+	.unwrap();
+	doc.apply(Edit::AddProblem {
+		at: 1,
+		app: Some(NewApp::Lists),
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 1, page: 1 },
+		app: Some(NewApp::PythonShell),
+	})
+	.unwrap();
+	doc.apply(Edit::MovePage {
+		page: PageId { problem: 1, page: 0 },
+		to: PageId { problem: 0, page: 0 },
+	})
+	.unwrap();
+	doc.apply(Edit::MoveProblem { from: 1, to: 0 }).unwrap();
+	let back = reopen(&doc);
+	let kinds = |p: usize| -> Vec<Option<AppKind>> { back.problem(p).unwrap().pages().map(|g| g.kind()).collect() };
+	assert_eq!(kinds(0), [Some(AppKind::PythonShell)]);
+	assert_eq!(kinds(1), [Some(AppKind::Lists), Some(AppKind::Calculator)]);
+	let split = back.problem(1).unwrap().page(1).unwrap();
+	assert_eq!(split.layout(), Layout::TOP_BOTTOM);
+	assert_eq!(
+		split.panes().map(|p| p.kind()).collect::<Vec<_>>(),
+		[AppKind::Calculator, AppKind::Notes]
+	);
+}
+
+#[test]
+fn copied_pages_bring_only_their_own_attachments() {
+	let page = |page| PageId { problem: 0, page };
+	let python = |name: &str| NewApp::PythonEditor {
+		name: name.into(),
+		source: format!("# {name}\n"),
+	};
+	let mut doc = Document::new(python("a"));
+	doc.apply(Edit::AddPage {
+		at: page(1),
+		app: Some(python("data")),
+	})
+	.unwrap();
+	// "data.py" contains "a.py", which is another page's program.
+	let clip = doc.copy_page(page(1)).unwrap();
+	let mut other = Document::new(python("a"));
+	other
+		.apply(Edit::PastePage {
+			at: page(1),
+			page: clip.clone(),
+		})
+		.unwrap();
+	assert_eq!(reopen(&other).file("a.py").unwrap().data, b"# a\n");
+	// Cut and Paste in one document.
+	doc.apply(Edit::DeletePage { page: page(1) }).unwrap();
+	assert!(doc.file("data.py").is_none());
+	doc.apply(Edit::PastePage {
+		at: page(1),
+		page: clip,
+	})
+	.unwrap();
+	assert_eq!(reopen(&doc).file("data.py").unwrap().data, b"# data\n");
+}
+
+#[test]
+fn copy_paste_group_and_page_size() {
+	let page = |page| PageId { problem: 0, page };
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::Notes {
+		pane: P0,
+		edit: NotesEdit::SetText("first".into()),
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage {
+		at: page(1),
+		app: Some(NewApp::Lists),
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage {
+		at: page(2),
+		app: Some(NewApp::PythonEditor {
+			name: "prog".into(),
+			source: "1\n".into(),
+		}),
+	})
+	.unwrap();
+	let original = doc.save().unwrap();
+	let notes = doc.copy_page(page(0)).unwrap();
+	let lists = doc.copy_page(page(1)).unwrap();
+	let python = doc.copy_page(page(2)).unwrap();
+	assert!(doc.copy_page(page(3)).is_err());
+	// Same document: the Lists copy gets a fresh GUID; a second program under the same file name is refused.
+	doc.apply(Edit::PastePage {
+		at: page(3),
+		page: notes.clone(),
+	})
+	.unwrap();
+	doc.apply(Edit::PastePage {
+		at: page(4),
+		page: lists,
+	})
+	.unwrap();
+	let widget = |d: &Document, p| d.pane(PaneId { page: p, ..P0 }).unwrap().element().to_xml();
+	assert_ne!(widget(&doc, 1), widget(&doc, 4));
+	assert_eq!(widget(&doc, 1).len(), widget(&doc, 4).len());
+	let App::Notes(n) = app(&doc, PaneId { page: 3, ..P0 }) else {
+		panic!()
+	};
+	assert_eq!(n.plain_text(), "first");
+	let before = doc.save().unwrap();
+	assert!(
+		doc.apply(Edit::PastePage {
+			at: page(0),
+			page: python.clone(),
+		})
+		.is_err()
+	);
+	assert_eq!(doc.save().unwrap(), before);
+	reopen(&doc);
+	doc.undo().unwrap();
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), original);
+	// Another document: the program brings its source and the format version Python needs.
+	let mut other = Document::empty();
+	other
+		.apply(Edit::PastePage {
+			at: page(1),
+			page: python,
+		})
+		.unwrap();
+	other
+		.apply(Edit::PastePage {
+			at: page(0),
+			page: notes,
+		})
+		.unwrap();
+	assert_eq!(other.version(), Some(*b"0901"));
+	let back = reopen(&other);
+	assert_eq!(back.file("prog.py").unwrap().data, b"1\n");
+	let kinds: Vec<_> = back.problem(0).unwrap().pages().map(|g| g.kind()).collect();
+	assert_eq!(kinds, [Some(AppKind::Notes), None, Some(AppKind::PythonEditor)]);
+	while other.undo().is_some() {}
+	assert_eq!(other.save().unwrap(), Document::empty().save().unwrap());
+
+	// Group the Notes and Lists pages, swap them, ungroup again.
+	doc.apply(Edit::GroupPages { page: page(0) }).unwrap();
+	let kinds = |d: &Document, p| -> Vec<AppKind> {
+		d.problem(0)
+			.unwrap()
+			.page(p)
+			.unwrap()
+			.panes()
+			.map(|w| w.kind())
+			.collect()
+	};
+	assert_eq!(doc.problem(0).unwrap().page_count(), 2);
+	assert_eq!(doc.problem(0).unwrap().page(0).unwrap().layout(), Layout::LEFT_RIGHT);
+	assert_eq!(kinds(&doc, 0), [AppKind::Notes, AppKind::Lists]);
+	assert!(
+		doc.apply(Edit::GroupPages { page: page(0) }).is_err(),
+		"three applications"
+	);
+	assert!(doc.apply(Edit::GroupPages { page: page(1) }).is_err(), "no next page");
+	doc.apply(Edit::SwapApps {
+		page: page(0),
+		a: 0,
+		b: 1,
+	})
+	.unwrap();
+	assert_eq!(kinds(&reopen(&doc), 0), [AppKind::Lists, AppKind::Notes]);
+	doc.apply(Edit::UngroupPage { page: page(0) }).unwrap();
+	let back = reopen(&doc);
+	assert_eq!(back.problem(0).unwrap().page_count(), 3);
+	assert_eq!(kinds(&back, 0), [AppKind::Lists]);
+	assert_eq!(kinds(&back, 1), [AppKind::Notes]);
+	assert_eq!(back.problem(0).unwrap().page(1).unwrap().layout(), Layout::SINGLE);
+	assert!(doc.apply(Edit::UngroupPage { page: page(0) }).is_err());
+	for _ in 0..3 {
+		doc.undo().unwrap();
+	}
+	assert_eq!(doc.save().unwrap(), original);
+
+	// Convert to computer page size and back.
+	assert_eq!(doc.page_size_kind(), PageSize::Handheld);
+	let changes = doc
+		.apply(Edit::SetPageSize {
+			size: PageSize::Computer,
+		})
+		.unwrap();
+	assert_eq!(changes, [Change::Settings]);
+	let back = reopen(&doc);
+	assert_eq!(
+		(back.page_size(), back.page_size_kind()),
+		(Some((640, 434)), PageSize::Computer)
+	);
+	assert!(
+		back.document_xml()
+			.to_xml()
+			.contains("<cardIntendedDensity>131.958755</cardIntendedDensity>")
+	);
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), original);
+	// A Document.xml without cardIntendedData gets one after the settings.
+	let mut pkg = nspire_tns::Package::read(&original).unwrap();
+	let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><doc ver=\"1.0\"><settings><ddig>7</ddig></settings><nps>1</nps></doc>";
+	pkg.entries[0] = nspire_tns::RawEntry::new_xml("Document.xml", xml, None).unwrap();
+	let mut bare = Document::open(&pkg.write().unwrap()).unwrap();
+	assert_eq!((bare.page_size(), bare.page_size_kind()), (None, PageSize::Handheld));
+	bare.apply(Edit::SetPageSize {
+		size: PageSize::Handheld,
+	})
+	.unwrap();
+	assert_eq!(bare.page_size(), Some((320, 217)));
+	assert!(
+		bare.document_xml()
+			.to_xml()
+			.contains("</settings><cardIntendedData><cardIntendedWidth>320</cardIntendedWidth>")
+	);
+}
+
+proptest! {
+	#![proptest_config(ProptestConfig::with_cases(96))]
+
+	/// Random edit sequences mixed with undo and redo: undoing everything gives back the original bytes, redoing
+	/// everything the final bytes; failed edits change nothing; every state saves and reopens identically.
+	#[test]
+	fn random_edits_undo_to_identical_bytes(
+		steps in proptest::collection::vec((0u8..20, any::<u8>(), any::<u8>(), "[a-z0-9 <>&\"'+*/^()=,.é∑\u{1}]{0,10}"), 1..24),
+	) {
+		let mut doc = sample_document();
+		let original = doc.save().unwrap();
+		for (kind, a, b, text) in steps {
+			match kind {
+				17 => { doc.undo(); }
+				18 => { doc.redo(); }
+				_ => {
+					let Some(edit) = random_edit(&doc, kind, a, b, &text) else { continue };
+					let before = doc.save().unwrap();
+					if doc.apply(edit).is_err() {
+						prop_assert_eq!(doc.save().unwrap(), before, "a failed edit changed the document");
+					}
+				}
+			}
+		}
+		// Pending redo steps first, so that "redo everything" below ends where this state is.
+		while doc.redo().is_some() {}
+		let last = doc.save().unwrap();
+		let back = Document::open(&last).unwrap();
+		prop_assert_eq!(back.save().unwrap(), last.clone());
+		for p in back.problems() {
+			for g in p.pages() {
+				for w in g.panes() {
+					prop_assert!(w.app().is_ok());
+				}
+			}
+		}
+		while doc.undo().is_some() {}
+		prop_assert_eq!(doc.save().unwrap(), original);
+		while doc.redo().is_some() {}
+		prop_assert_eq!(doc.save().unwrap(), last);
+	}
+
+	/// Damaged files are refused, never a panic.
+	#[test]
+	fn malformed_documents_never_panic(flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..8), cut in any::<usize>()) {
+		let good = sample_document().save().unwrap();
+		let mut bad = good.clone();
+		for (at, v) in flips {
+			let i = at % bad.len();
+			bad[i] ^= v | 1;
+		}
+		let _ = Document::open(&bad);
+		let _ = Document::open(&good[..cut % good.len()]);
+	}
+
+	/// Problem XML that nspire-tns accepts but is not shaped as TI's: a clean error, never a panic.
+	#[test]
+	fn odd_problem_xml_never_panics(body in "(<[a-z:]{1,6}( [a-z]{1,3}=\"[a-z&;<]{0,3}\")?>|</[a-z:]{1,6}>|<card>|<wdgt type=\"TI.Notepad\" xmlns:np=\"urn:TI.Notepad\">|<np:fmtxt>|[a-z&;<]{1,4}){0,12}") {
+		let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\">{body}</prob>");
+		let Ok(entry) = nspire_tns::RawEntry::new_xml("Problem1.xml", &xml, None) else { return Ok(()) };
+		let mut pkg = nspire_tns::Package::read(&Document::new(NewApp::Notes).save().unwrap()).unwrap();
+		pkg.entries[1] = entry;
+		let Ok(data) = pkg.write() else { return Ok(()) };
+		if let Ok(doc) = Document::open(&data) {
+			prop_assert_eq!(doc.save().unwrap(), data);
+			for p in doc.problems() {
+				let _ = p.variables();
+				let _ = p.dependencies();
+				for g in p.pages() {
+					for w in g.panes() {
+						let _ = w.app();
+					}
+				}
+			}
+		}
+	}
+}
+
+/// Writes documents built from scratch to `$NSPIRE_DOC_SAMPLES_OUT` (for opening in TI's software); does nothing
+/// without the variable.
+#[test]
+fn write_samples() {
+	let Some(dir) = std::env::var_os("NSPIRE_DOC_SAMPLES_OUT").map(std::path::PathBuf::from) else {
+		return;
+	};
+	std::fs::create_dir_all(&dir).unwrap();
+	let write = |name: &str, doc: &Document| std::fs::write(dir.join(name), doc.save().unwrap()).unwrap();
+
+	let mut notes = Document::new(NewApp::Notes);
+	let image = Image {
+		width: 64,
+		height: 32,
+		rgba: (0..64 * 32)
+			.flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 8) as u8, 128, 255])
+			.collect(),
+	};
+	let changes = notes.apply(Edit::AddImage { image }).unwrap();
+	let [Change::File(img)] = changes.as_slice() else {
+		panic!()
+	};
+	notes
+		.apply(Edit::Notes {
+			pane: P0,
+			edit: NotesEdit::SetText("nspire-doc Notes test\nzażółć gęślą jaźń ∑ <&> \"quotes\"\n".into()),
+		})
+		.unwrap();
+	notes
+		.apply(Edit::Notes {
+			pane: P0,
+			edit: NotesEdit::InsertParagraph {
+				index: 2,
+				paragraph: Paragraph::new(vec![
+					Inline::Text(nspire_doc::apps::TextRun {
+						text: "Math: ".into(),
+						style: nspire_doc::apps::TextStyle::Title,
+						format: None,
+					}),
+					Inline::Math(MathBox::from_text("√(x^2+1)/2")),
+				]),
+			},
+		})
+		.unwrap();
+	notes
+		.apply(Edit::Notes {
+			pane: P0,
+			edit: NotesEdit::InsertParagraph {
+				index: 3,
+				paragraph: Paragraph::new(vec![Inline::Image(ImageRef::new(img, 64, 32))]),
+			},
+		})
+		.unwrap();
+	write("nd-notes.tns", &notes);
+
+	let mut calc = Document::new(NewApp::Calculator);
+	for (i, d) in [("1+1", "2"), ("Define f(x)=x^2", "Done"), ("f(3)", "9")] {
+		calc.apply(Edit::Calculator {
+			pane: P0,
+			edit: CalculatorEdit::Push(HistoryEntry::new(i, d).with_full(d)),
+		})
+		.unwrap();
+	}
+	calc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable {
+			params: Some("x".into()),
+			..Variable::new("f", VarKind::Function, "Func\r:x^2\r:EndFunc")
+		},
+	})
+	.unwrap();
+	write("nd-calculator.tns", &calc);
+
+	let mut lists = Document::new(NewApp::Lists);
+	let pane = P0;
+	lists
+		.apply(Edit::Lists {
+			pane,
+			edit: ListsEdit::SetColumnName {
+				column: 0,
+				name: Some("xs".into()),
+			},
+		})
+		.unwrap();
+	for row in 1..=3u32 {
+		lists
+			.apply(Edit::Lists {
+				pane,
+				edit: ListsEdit::SetCell {
+					column: 0,
+					cell: nspire_doc::apps::Cell {
+						row,
+						formula: format!("={row}"),
+						data: row.to_string(),
+					},
+				},
+			})
+			.unwrap();
+	}
+	lists
+		.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new("xs", VarKind::List, "{1,2,3}"),
+		})
+		.unwrap();
+	write("nd-lists.tns", &lists);
+
+	let mut py = Document::new(NewApp::PythonEditor {
+		name: "hello".into(),
+		source: "print('Hello from nspire-doc')\nfor i in range(3):\n  print(i)\n".into(),
+	});
+	py.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(NewApp::PythonShell),
+	})
+	.unwrap();
+	write("nd-python.tns", &py);
+
+	let mut prog = Document::new(NewApp::Program {
+		name: "squares".into(),
+		kind: BlockKind::Prgm,
+	});
+	for edit in [
+		ProgramEdit::SetBody {
+			params: "n".into(),
+			body: vec!["For i,1,n".into(), "Disp i^2".into(), "EndFor".into()],
+		},
+		ProgramEdit::Store,
+	] {
+		prog.apply(Edit::Program { pane: P0, edit }).unwrap();
+	}
+	write("nd-program.tns", &prog);
+	let mut noexp = Document::new(NewApp::Program {
+		name: "squares".into(),
+		kind: BlockKind::Prgm,
+	});
+	for edit in [
+		ProgramEdit::SetBody {
+			params: "n".into(),
+			body: vec!["For i,1,n".into(), "Disp i*i".into(), "EndFor".into()],
+		},
+		ProgramEdit::Store,
+	] {
+		noexp.apply(Edit::Program { pane: P0, edit }).unwrap();
+	}
+	write("nd-program-noexp.tns", &noexp);
+	let mut unstored = Document::new(NewApp::Program {
+		name: "cubes".into(),
+		kind: BlockKind::Prgm,
+	});
+	unstored
+		.apply(Edit::Program {
+			pane: P0,
+			edit: ProgramEdit::SetBody {
+				params: "n".into(),
+				body: vec!["Disp n*n*n".into()],
+			},
+		})
+		.unwrap();
+	write("nd-program-unstored.tns", &unstored);
+	for edit in [ProgramEdit::SetAccess(Some(LibraryAccess::Public)), ProgramEdit::Store] {
+		unstored.apply(Edit::Program { pane: P0, edit }).unwrap();
+	}
+	write("nd-program-libpub.tns", &unstored);
+
+	let lua = Document::new(NewApp::Lua {
+		source: "function on.paint(gc)\n  gc:drawString(\"nspire-doc ]]> <&>\", 10, 30)\nend\n".into(),
+	});
+	write("nd-lua.tns", &lua);
+
+	let mut multi = Document::new(NewApp::Notes);
+	multi
+		.apply(Edit::SetLayout {
+			page: PageId { problem: 0, page: 0 },
+			layout: Layout::LEFT_RIGHT,
+		})
+		.unwrap();
+	multi
+		.apply(Edit::InsertApp {
+			pane: PaneId { pane: 1, ..P0 },
+			app: NewApp::Calculator,
+		})
+		.unwrap();
+	multi
+		.apply(Edit::AddProblem {
+			at: 1,
+			app: Some(NewApp::Calculator),
+		})
+		.unwrap();
+	multi
+		.apply(Edit::AddPage {
+			at: PageId { problem: 1, page: 1 },
+			app: Some(NewApp::Lists),
+		})
+		.unwrap();
+	multi
+		.apply(Edit::AddProblem {
+			at: 2,
+			app: Some(NewApp::Notes),
+		})
+		.unwrap();
+	multi
+		.apply(Edit::RenameProblem {
+			problem: 1,
+			name: "Second".into(),
+		})
+		.unwrap();
+	write("nd-multi.tns", &multi);
+}

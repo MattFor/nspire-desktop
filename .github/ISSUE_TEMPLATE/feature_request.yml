@@ -1,0 +1,20 @@
+name: Feature request
+description: An idea to make Nspire Desktop better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do
+      description: The situation and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: If TI's Student Software does this, how it behaves there.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds you tried

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/com/mattfor/NspireDesktop">
+    <file>icons/scalable/actions/nspire-handheld-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-os-image-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-border-symbolic.svg</file>
+    <file alias="icons/scalable/apps/com.mattfor.NspireDesktop.svg">com.mattfor.NspireDesktop.svg</file>
+  </gresource>
+</gresources>

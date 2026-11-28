@@ -1,0 +1,54 @@
+//! One computer-algebra engine per problem on its own thread: Giac evaluations can take seconds (and up to the
+//! time limit), so the main loop only waits on a channel.
+
+use std::sync::mpsc;
+use std::thread;
+
+use nspire_cas::{BreakHandle, Cas, Definition, GiacCas};
+
+type Job = Box<dyn FnOnce(&mut GiacCas) + Send>;
+
+/// The thread that owns one problem's [`GiacCas`]. Clones share it; it ends when the last clone is dropped.
+#[derive(Clone)]
+pub struct CasWorker {
+	jobs: mpsc::Sender<Job>,
+	brk: BreakHandle,
+}
+
+impl CasWorker {
+	/// Start an engine with the problem's variables defined.
+	pub fn spawn(definitions: Vec<(String, Definition)>) -> CasWorker {
+		let (jobs, rx) = mpsc::channel::<Job>();
+		let mut cas = GiacCas::new();
+		let brk = cas.break_handle();
+		let spawned = thread::Builder::new().name("nspire-cas".into()).spawn(move || {
+			let settings = nspire_math::format::DisplaySettings::default();
+			for (name, def) in definitions {
+				// A value TI stored but our layer cannot define stays out of the engine.
+				let _ = cas.define(&name, def, &settings);
+			}
+			while let Ok(job) = rx.recv() {
+				job(&mut cas);
+			}
+		});
+		if let Err(e) = spawned {
+			eprintln!("nspire-desktop: cannot start the CAS thread: {e}");
+		}
+		CasWorker { jobs, brk }
+	}
+
+	/// Run `f` on the engine's thread; `None` when the thread is gone.
+	pub async fn call<T: Send + 'static>(&self, f: impl FnOnce(&mut GiacCas) -> T + Send + 'static) -> Option<T> {
+		let (tx, rx) = async_channel::bounded(1);
+		let job: Job = Box::new(move |c| {
+			let _ = tx.send_blocking(f(c));
+		});
+		self.jobs.send(job).ok()?;
+		rx.recv().await.ok()
+	}
+
+	/// TI's Break: the running evaluation stops with `Error: Break`.
+	pub fn interrupt(&self) {
+		self.brk.trigger();
+	}
+}

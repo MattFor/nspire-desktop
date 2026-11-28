@@ -1,0 +1,91 @@
+--- a/ports/unix/mpconfigport.h
++++ b/ports/unix/mpconfigport.h
+@@ -116,10 +116,16 @@
+ 
+ // Enable the VFS, and enable the posix "filesystem".
+ #define MICROPY_ENABLE_FINALISER    (1)
++#ifndef MICROPY_VFS
+ #define MICROPY_VFS                 (1)
++#endif
++#ifndef MICROPY_READER_VFS
+ #define MICROPY_READER_VFS          (1)
++#endif
+ #define MICROPY_HELPER_LEXER_UNIX   (1)
++#ifndef MICROPY_VFS_POSIX
+ #define MICROPY_VFS_POSIX           (1)
++#endif
+ #define MICROPY_READER_POSIX        (1)
+ #if MICROPY_PY_FFI || MICROPY_BLUETOOTH_BTSTACK
+ #define MICROPY_TRACKED_ALLOC       (1)
+@@ -165,7 +171,9 @@
+ #define MICROPY_PY_SYS_PATH_ARGV_DEFAULTS (0)
+ 
+ // Enable sys.executable.
++#ifndef MICROPY_PY_SYS_EXECUTABLE
+ #define MICROPY_PY_SYS_EXECUTABLE (1)
++#endif
+ 
+ // Enable support for compile-only mode.
+ #define MICROPY_PYEXEC_COMPILE_ONLY (1)
+@@ -179,7 +187,9 @@
+ // which check stdout a chance to pass, etc.
+ extern const struct _mp_print_t mp_stderr_print;
+ #define MICROPY_DEBUG_PRINTER (&mp_stderr_print)
++#ifndef MICROPY_ERROR_PRINTER
+ #define MICROPY_ERROR_PRINTER (&mp_stderr_print)
++#endif
+ 
+ // For the native emitter configure how to mark a region as executable.
+ void mp_unix_alloc_exec(size_t min_size, void **ptr, size_t *size);
+@@ -200,8 +210,10 @@
+ 
+ #ifdef __linux__
+ // Can access physical memory using /dev/mem
++#ifndef MICROPY_PLAT_DEV_MEM
+ #define MICROPY_PLAT_DEV_MEM  (1)
+ #endif
++#endif
+ 
+ #ifdef __ANDROID__
+ #include <android/api-level.h>
+--- a/py/formatfloat.h
++++ b/py/formatfloat.h
+@@ -30,6 +30,9 @@
+ 
+ #if MICROPY_PY_BUILTINS_FLOAT
+ #define MP_FLOAT_REPR_PREC (99) // magic `prec` value for optimal `repr` behaviour
++#ifndef MICROPY_FLOAT_REPR_PREC
++#define MICROPY_FLOAT_REPR_PREC MP_FLOAT_REPR_PREC // precision used by float/complex repr
++#endif
+ int mp_format_float(mp_float_t f, char *buf, size_t bufSize, char fmt, int prec, char sign);
+ #endif
+ 
+--- a/py/objcomplex.c
++++ b/py/objcomplex.c
+@@ -49,13 +49,13 @@
+     int flags = 0;
+     if (o->real != 0) {
+         mp_print_str(print, "(");
+-        mp_print_float(print, o->real, 'g', 0, '\0', -1, MP_FLOAT_REPR_PREC);
++        mp_print_float(print, o->real, 'g', 0, '\0', -1, MICROPY_FLOAT_REPR_PREC);
+         flags = PF_FLAG_SHOW_SIGN;
+         suffix = "j)";
+     } else {
+         suffix = "j";
+     }
+-    mp_print_float(print, o->imag, 'g', flags, '\0', -1, MP_FLOAT_REPR_PREC);
++    mp_print_float(print, o->imag, 'g', flags, '\0', -1, MICROPY_FLOAT_REPR_PREC);
+     mp_print_str(print, suffix);
+ }
+ 
+--- a/py/objfloat.c
++++ b/py/objfloat.c
+@@ -110,7 +110,7 @@
+ static void float_print(const mp_print_t *print, mp_obj_t o_in, mp_print_kind_t kind) {
+     (void)kind;
+     mp_float_t o_val = mp_obj_float_get(o_in);
+-    mp_print_float(print, o_val, 'g', PF_FLAG_ALWAYS_DECIMAL, '\0', -1, MP_FLOAT_REPR_PREC);
++    mp_print_float(print, o_val, 'g', PF_FLAG_ALWAYS_DECIMAL, '\0', -1, MICROPY_FLOAT_REPR_PREC);
+ }
+ 
+ static mp_obj_t float_make_new(const mp_obj_type_t *type_in, size_t n_args, size_t n_kw, const mp_obj_t *args) {

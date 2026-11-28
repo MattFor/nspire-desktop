@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+# The driver crates are path dependencies on ../nspire-driver, so both repos are checked out side by side.
+defaults:
+  run:
+    working-directory: nspire-desktop
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: nspire-desktop
+
+      - uses: actions/checkout@v7
+        with:
+          repository: MattFor/nspire-driver
+          path: nspire-driver
+          token: ${{ secrets.NSPIRE_DRIVER_TOKEN || github.token }}
+
+      - name: Install tooling
+        # GTK 4 headers for the build, glib-compile-resources for build.rs.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libglib2.0-dev-bin
+          rustup component add rustfmt clippy
+          curl -fsSL -o shfmt https://github.com/mvdan/sh/releases/download/v3.14.0/shfmt_v3.14.0_linux_amd64
+          sudo install shfmt /usr/local/bin/
+
+      - name: Rustfmt
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Shell
+        run: |
+          shellcheck .github/bump-version
+          shfmt -d -i 4 -ci -bn .github/bump-version
+
+      - name: Prettier
+        run: npx --yes prettier@3.9.6 --check .
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: nspire-desktop/Cargo.toml
+          arguments: --all-features --config nspire-desktop/deny.toml
+
+  test:
+    name: Tests (${{ matrix.rust }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # stable and the oldest Rust the dependencies accept (gtk4-rs 0.11 needs 1.92)
+        rust: [stable, '1.92']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: nspire-desktop
+
+      - uses: actions/checkout@v7
+        with:
+          repository: MattFor/nspire-driver
+          path: nspire-driver
+          token: ${{ secrets.NSPIRE_DRIVER_TOKEN || github.token }}
+
+      - name: Install system packages
+        # The GUI suite runs on its own Xvfb display and D-Bus session; the Calculator steps need giac, which the xcas package installs.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libglib2.0-dev-bin xvfb xdotool dbus imagemagick xcas
+
+      - name: Toolchain
+        run: rustup toolchain install ${{ matrix.rust }} --profile minimal && rustup override set ${{ matrix.rust }}
+
+      - name: Build the Python interpreter
+        # The nspire-python and GUI tests run Python in it; the script downloads a pinned, checksummed tarball.
+        run: crates/nspire-python/micropython/build.sh
+
+      - name: Tests
+        run: cargo test --workspace --locked

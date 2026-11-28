@@ -1,0 +1,350 @@
+//! Shared harness of the GUI and hardware tests: a private Xvfb display and D-Bus session, a scratch home, and
+//! helpers that pump the GTK main loop, find dialogs and take screenshots. Nothing reaches the user's screen,
+//! session bus or settings.
+//!
+//! Rust 2024 makes `std::env::set_var` unsafe (and this crate forbids `unsafe`), so the test binary re-runs
+//! itself as a child with the environment set: the parent owns the display and the scratch folders, the child
+//! runs GTK on its main thread.
+
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use gtk::prelude::*;
+use gtk::{gio, glib};
+
+/// Set in the child.
+const CHILD: &str = "NSPIRE_GUI_CHILD";
+
+/// Kills its process on drop.
+struct Guard(Child);
+
+impl Drop for Guard {
+	fn drop(&mut self) {
+		// SIGTERM, so Xvfb removes its lock file and socket (Child::kill would send SIGKILL).
+		let _ = Command::new("kill").arg(self.0.id().to_string()).status();
+		let _ = self.0.wait();
+	}
+}
+
+/// A display between :90 and :99 without a socket whose lock file is missing or names a dead process (X servers
+/// replace stale locks). The socket matters: a server started with `-displayfd` leaves no lock file.
+fn free_display() -> u32 {
+	(90..100)
+		.find(|n| {
+			!Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+				&& match std::fs::read_to_string(format!("/tmp/.X{n}-lock")) {
+					Err(_) => true,
+					Ok(pid) => !Path::new(&format!("/proc/{}", pid.trim())).exists(),
+				}
+		})
+		.expect("a free display between :90 and :99")
+}
+
+/// The test list a binary runs in its child.
+pub type Tests = fn(&Harness) -> Vec<(&'static str, Result<(), String>)>;
+
+/// Run `tests` in a child process on a private display. `wrap` prefixes the child command (e.g. `flock`).
+pub fn run(name: &str, wrap: &[String], tests: Tests) -> ExitCode {
+	run_with(name, wrap, &[], tests)
+}
+
+/// [`run`] with extra environment for the child.
+pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Tests) -> ExitCode {
+	if std::env::var_os(CHILD).is_some() {
+		return child(tests);
+	}
+	let scratch = tempfile::Builder::new()
+		.prefix("nspire-desktop-gui")
+		.tempdir()
+		.expect("scratch dir");
+	let home = scratch.path().join("home");
+	// Lower-case XDG folders, set through user-dirs.dirs as on the developer's machines.
+	for d in [
+		"documents",
+		"pictures",
+		"downloads",
+		".config",
+		".local/share",
+		".cache",
+		"runtime",
+	] {
+		std::fs::create_dir_all(home.join(d)).expect("scratch home");
+	}
+	std::fs::write(
+		home.join(".config/user-dirs.dirs"),
+		"XDG_DOCUMENTS_DIR=\"$HOME/documents\"\nXDG_PICTURES_DIR=\"$HOME/pictures\"\nXDG_DOWNLOAD_DIR=\"$HOME/downloads\"\n",
+	)
+	.expect("user-dirs");
+	let n = free_display();
+	let xvfb = Command::new("Xvfb")
+		.args([
+			format!(":{n}"),
+			"-screen".into(),
+			"0".into(),
+			"1280x800x24".into(),
+			"-nolisten".into(),
+			"tcp".into(),
+		])
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.spawn()
+		.expect("Xvfb");
+	let mut xvfb = Guard(xvfb);
+	let start = Instant::now();
+	while !Path::new(&format!("/tmp/.X11-unix/X{n}")).exists() {
+		assert!(start.elapsed() < Duration::from_secs(10), "Xvfb :{n} did not start");
+		std::thread::sleep(Duration::from_millis(50));
+	}
+	// Our Xvfb gone means another server holds :n; never run the tests on someone else's display.
+	std::thread::sleep(Duration::from_millis(300));
+	assert!(
+		matches!(xvfb.0.try_wait(), Ok(None)),
+		"display :{n} belongs to another X server"
+	);
+	let mut dbus = Command::new("dbus-daemon")
+		.args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
+		.stdout(Stdio::piped())
+		.stderr(Stdio::null())
+		.spawn()
+		.expect("dbus-daemon");
+	let mut address = String::new();
+	{
+		use std::io::BufRead;
+		let out = dbus.stdout.take().expect("dbus stdout");
+		std::io::BufReader::new(out)
+			.read_line(&mut address)
+			.expect("dbus address");
+	}
+	let _dbus = Guard(dbus);
+	let shots = std::env::var_os("NSPIRE_SHOTS")
+		.map(PathBuf::from)
+		.unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gui-shots"));
+	std::fs::create_dir_all(&shots).expect("screenshot folder");
+	let exe = std::env::current_exe().expect("test binary");
+	let mut cmd = match wrap {
+		[] => Command::new(&exe),
+		[first, rest @ ..] => {
+			let mut c = Command::new(first);
+			c.args(rest).arg(&exe);
+			c
+		}
+	};
+	cmd.envs(env.iter().map(|(k, v)| (k, v)));
+	let status = cmd
+		.env(CHILD, "1")
+		.env("DISPLAY", format!(":{n}"))
+		.env_remove("WAYLAND_DISPLAY")
+		.env("GDK_BACKEND", "x11")
+		.env("GSK_RENDERER", "cairo")
+		.env("GTK_A11Y", "none")
+		.env("NO_AT_BRIDGE", "1")
+		.env("GSETTINGS_BACKEND", "memory")
+		.env("GTK_USE_PORTAL", "0")
+		.env("DBUS_SESSION_BUS_ADDRESS", address.trim())
+		.env("HOME", &home)
+		.env("XDG_CONFIG_HOME", home.join(".config"))
+		.env("XDG_DATA_HOME", home.join(".local/share"))
+		.env("XDG_CACHE_HOME", home.join(".cache"))
+		.env("XDG_RUNTIME_DIR", home.join("runtime"))
+		.env("NSPIRE_SHOTS", &shots)
+		.env("NSPIRE_DISPLAY", format!(":{n}"))
+		.status()
+		.expect("test child");
+	eprintln!("{name}: screenshots in {}", shots.display());
+	if status.success() {
+		ExitCode::SUCCESS
+	} else {
+		ExitCode::FAILURE
+	}
+}
+
+fn child(tests: Tests) -> ExitCode {
+	// A hung test must not keep the display and the bus alive: give up after five minutes.
+	let limit = std::env::var("NSPIRE_GUI_TIMEOUT")
+		.ok()
+		.and_then(|s| s.parse().ok())
+		.unwrap_or(300);
+	std::thread::spawn(move || {
+		std::thread::sleep(Duration::from_secs(limit));
+		eprintln!("test child: timed out after {limit} s");
+		std::process::abort();
+	});
+	gtk::init().expect("GTK on the private display");
+	nspire_desktop::ui::setup_display();
+	let app = gtk::Application::builder()
+		.application_id("com.mattfor.NspireDesktop.Test")
+		.flags(gio::ApplicationFlags::NON_UNIQUE)
+		.build();
+	app.register(None::<&gio::Cancellable>)
+		.expect("register the application");
+	nspire_desktop::ui::set_accels(&app);
+	let h = Harness {
+		app,
+		home: PathBuf::from(std::env::var_os("HOME").expect("HOME")),
+		shots: PathBuf::from(std::env::var_os("NSPIRE_SHOTS").expect("NSPIRE_SHOTS")),
+		display: std::env::var("NSPIRE_DISPLAY").expect("NSPIRE_DISPLAY"),
+	};
+	let results = tests(&h);
+	let mut failed = 0;
+	for (name, r) in &results {
+		match r {
+			Ok(()) => println!("test {name} ... ok"),
+			Err(e) => {
+				failed += 1;
+				println!("test {name} ... FAILED\n    {e}");
+			}
+		}
+	}
+	println!(
+		"\ntest result: {}. {} passed; {failed} failed",
+		if failed == 0 { "ok" } else { "FAILED" },
+		results.len() - failed
+	);
+	if failed == 0 {
+		ExitCode::SUCCESS
+	} else {
+		ExitCode::FAILURE
+	}
+}
+
+/// What a test gets.
+pub struct Harness {
+	/// The registered application.
+	pub app: gtk::Application,
+	/// Scratch home.
+	pub home: PathBuf,
+	/// Screenshot folder.
+	pub shots: PathBuf,
+	/// `:9N`.
+	pub display: String,
+}
+
+impl Harness {
+	/// Run the main loop for `ms` milliseconds.
+	pub fn pump(&self, ms: u64) {
+		let end = Instant::now() + Duration::from_millis(ms);
+		let ctx = glib::MainContext::default();
+		while Instant::now() < end {
+			while ctx.iteration(false) {}
+			std::thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	/// Pump until `cond` holds, at most `secs` seconds.
+	pub fn wait(&self, what: &str, secs: u64, mut cond: impl FnMut() -> bool) -> Result<(), String> {
+		let end = Instant::now() + Duration::from_secs(secs);
+		let ctx = glib::MainContext::default();
+		loop {
+			while ctx.iteration(false) {}
+			if cond() {
+				return Ok(());
+			}
+			if Instant::now() > end {
+				return Err(format!("timed out waiting for {what}"));
+			}
+			std::thread::sleep(Duration::from_millis(10));
+		}
+	}
+
+	/// The visible top-level window titled `title`.
+	pub fn window(&self, title: &str) -> Option<gtk::Window> {
+		gtk::Window::list_toplevels()
+			.into_iter()
+			.filter_map(|w| w.downcast::<gtk::Window>().ok())
+			.find(|w| w.is_visible() && w.title().as_deref() == Some(title))
+	}
+
+	/// Wait for a dialog titled `title` and return it with its text.
+	pub fn dialog(&self, title: &str, secs: u64) -> Result<(gtk::Window, String), String> {
+		let mut found = None;
+		self.wait(&format!("dialog {title:?}"), secs, || {
+			found = self.window(title);
+			found.is_some()
+		})?;
+		let w = found.ok_or("no dialog")?;
+		let text = texts(w.upcast_ref()).join("\n");
+		Ok((w, text))
+	}
+
+	/// Wait for a dialog and press its button `label`; returns the dialog text.
+	pub fn answer(&self, title: &str, label: &str) -> Result<String, String> {
+		let (w, text) = self.dialog(title, 20)?;
+		let b =
+			find_button(w.upcast_ref(), label).ok_or_else(|| format!("no button {label:?} in {title:?}: {text}"))?;
+		b.emit_clicked();
+		self.pump(50);
+		Ok(text)
+	}
+
+	/// Save a screenshot of the whole private display.
+	pub fn shot(&self, name: &str) -> Result<PathBuf, String> {
+		self.pump(300);
+		let path = self.shots.join(name);
+		let ok = Command::new("import")
+			.args(["-display", &self.display, "-window", "root"])
+			.arg(&path)
+			.status()
+			.map_err(|e| e.to_string())?
+			.success();
+		if ok {
+			Ok(path)
+		} else {
+			Err(format!("import failed for {name}"))
+		}
+	}
+
+	/// Run xdotool on the private display.
+	pub fn xdotool(&self, args: &[&str]) -> Result<String, String> {
+		let out = Command::new("xdotool")
+			.args(args)
+			.env("DISPLAY", &self.display)
+			.output()
+			.map_err(|e| e.to_string())?;
+		if out.status.success() {
+			Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+		} else {
+			Err(format!("xdotool {args:?}: {}", String::from_utf8_lossy(&out.stderr)))
+		}
+	}
+}
+
+/// Every label text below `w`.
+pub fn texts(w: &gtk::Widget) -> Vec<String> {
+	let mut out = Vec::new();
+	if let Some(l) = w.downcast_ref::<gtk::Label>()
+		&& !l.label().is_empty()
+	{
+		out.push(l.label().to_string());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		out.extend(texts(&ch));
+		c = ch.next_sibling();
+	}
+	out
+}
+
+/// The button labelled `label` (mnemonic underscores ignored) below `w`.
+pub fn find_button(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+	if let Some(b) = w.downcast_ref::<gtk::Button>()
+		&& b.label().is_some_and(|l| l.replace('_', "") == label)
+	{
+		return Some(b.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(b) = find_button(&ch, label) {
+			return Some(b);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+/// Check a condition with a message.
+pub fn check(ok: bool, msg: impl FnOnce() -> String) -> Result<(), String> {
+	if ok { Ok(()) } else { Err(msg()) }
+}

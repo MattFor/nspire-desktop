@@ -1,0 +1,362 @@
+//! Statistics and distributions through the `Cas` API, checked against TI-Nspire CX CAS Student Software 6.3.
+//!
+//! Every expected display below was produced by TI's own software (the oracle runs of `docs/editor-design.md`
+//! §9.2) for inputs written for these tests: the distributions, `OneVar`/`TwoVar`, the regressions with
+//! `stat.results`, every z/t test and interval, the proportion tests, χ² and the category/include rules. TI also
+//! lists an internal `stat.stat` function in `getVarInfo()`; this crate does not create it, so the expected
+//! listings leave it out.
+
+use nspire_cas::{Cas, GiacCas, locate_giac};
+use nspire_math::format::DisplaySettings;
+use nspire_math::{MathNode, Notation, PrintOptions, parse, to_linear_with};
+
+fn plain(n: &MathNode) -> String {
+	to_linear_with(
+		n,
+		&PrintOptions {
+			notation: Notation::Plain,
+			explicit_fractions: true,
+		},
+	)
+}
+
+/// Run entries in one problem and compare each display with TI's.
+fn session(cas: &mut GiacCas, rows: &[(&str, &str)]) {
+	let s = DisplaySettings::default();
+	let mut failures = Vec::new();
+	for (input, want) in rows {
+		let entry = parse(input).unwrap_or_else(|e| panic!("{input:?} does not parse: {e}"));
+		let got = match cas.evaluate(&entry, &s) {
+			Ok(o) => plain(&o.display),
+			Err(e) => e.display(),
+		};
+		let want = parse(want).map(|n| plain(&n)).unwrap_or_else(|_| (*want).to_owned());
+		if got != want {
+			failures.push(format!("{input}\n  got  {got}\n  want {want}"));
+		}
+	}
+	assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn with_giac() -> Option<GiacCas> {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return None;
+	}
+	Some(GiacCas::new())
+}
+
+#[test]
+fn distributions_need_no_engine() {
+	session(
+		&mut GiacCas::with_program(None),
+		&[
+			("normPdf({0,1,2})", "{0.398942,0.241971,0.053991}"),
+			("normCdf(−1,1)", "0.682689"),
+			("normCdf(−∞,1.96)", "0.975002"),
+			("normCdf(0,2,1,2)", "0.382925"),
+			("invNorm(0.975)", "1.95996"),
+			("invNorm(0.3,10,2)", "8.9512"),
+			("tPdf(1,5)", "0.21968"),
+			("tCdf(−2,2,10)", "0.926612"),
+			("invt(0.95,7)", "1.89458"),
+			("χ²Pdf(2,3)", "0.207554"),
+			("χ²Cdf(0,3.84,1)", "0.949956"),
+			("invχ²(0.95,2)", "5.99146"),
+			("\u{F021}Pdf(1.5,3,10)", "0.243388"),
+			("\u{F021}Cdf(0,2,3,10)", "0.821993"),
+			("inv\u{F021}(0.95,3,10)", "3.70826"),
+			("binomPdf(10,0.3,4)", "0.200121"),
+			("binomPdf(4,0.5)", "{0.0625,0.25,0.375,0.25,0.0625}"),
+			("binomCdf(10,0.3,2,5)", "0.803343"),
+			("binomCdf(10,0.3,4)", "0.849732"),
+			("binomCdf(3,0.5)", "{0.125,0.5,0.875,1.}"),
+			("invBinom(0.6,10,0.3)", "3"),
+			("invBinomN(0.6,0.3,3)", "11"),
+			("poissPdf(3.2,2)", "0.208702"),
+			("poissCdf(3.2,1,4)", "0.73985"),
+			("poissCdf(3.2,3)", "0.60252"),
+			("geomPdf(0.2,3)", "0.128"),
+			("geomCdf(0.2,2,5)", "0.47232"),
+			("geomCdf(0.2,4)", "0.5904"),
+			("normPdf(1/2)", "0.352065"),
+			("binomPdf(4,1/2,2)", "0.375"),
+		],
+	);
+}
+
+#[test]
+fn one_and_two_variable_statistics() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("OneVar {1,2,3,4,5,6,7}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"One-Variable Statistics\"][\"\u{F003}\",4.][\"Σx\",28.][\"Σx²\",140.][\"sx\u{A0}:= s\u{F043}₋₁x\",2.16025][\"σx\u{A0}:= σ\u{F043}x\",2.][\"n\",7.][\"MinX\",1.][\"Q₁X\",2.][\"MedianX\",4.][\"Q₃X\",6.][\"MaxX\",7.][\"SSX\u{A0}:= Σ(x-\u{F003})²\",28.]]",
+			),
+			("OneVar {2,4,4,5,7,9},{1,2,1,1,3,1}", "Done"),
+			(
+				"stat.values",
+				"[[\"One-Variable Statistics\"][5.44444][49.][305.][2.18581][2.0608][9.][2.][4.][5.][7.][9.][38.2222]]",
+			),
+			("TwoVar {1,2,3,4,5},{2,4,5,4,5}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Two-Variable Statistics\"][\"\u{F003}\",3.][\"Σx\",15.][\"Σx²\",55.][\"sx\u{A0}:= s\u{F043}₋₁x\",1.58114][\"σx\u{A0}:= σ\u{F043}x\",1.41421][\"n\",5.][\"\u{F004}\",4.][\"Σy\",20.][\"Σy²\",86.][\"sy\u{A0}:= s\u{F043}₋₁y\",1.22474][\"σy\u{A0}:= σ\u{F043}y\",1.09545][\"Σxy\",66.][\"r\",0.774597][\"MinX\",1.][\"Q₁X\",1.5][\"MedianX\",3.][\"Q₃X\",4.5][\"MaxX\",5.][\"MinY\",2.][\"Q₁Y\",3.][\"MedianY\",4.][\"Q₃Y\",5.][\"MaxY\",5.][\"SSX\u{A0}:= Σ(x-\u{F003})²\",10.][\"SSY\u{A0}:= Σ(y-\u{F004})²\",6.]]",
+			),
+			("OneVar {1,2,3,4,5,6,7}", "Done"),
+			(
+				"getVarInfo()",
+				"[[stat.MaxX,\"NUM\",\"\",0][stat.MedianX,\"NUM\",\"\",0][stat.MinX,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.Q₁X,\"NUM\",\"\",0][stat.Q₃X,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.SSX,\"NUM\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.Σx,\"NUM\",\"\",0][stat.Σx²,\"NUM\",\"\",0][stat.σx,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
+			),
+			("TwoVar {1,2,3,4,5},{2,4,5,4,5}", "Done"),
+			(
+				"getVarInfo()",
+				"[[stat.MaxX,\"NUM\",\"\",0][stat.MaxY,\"NUM\",\"\",0][stat.MedianX,\"NUM\",\"\",0][stat.MedianY,\"NUM\",\"\",0][stat.MinX,\"NUM\",\"\",0][stat.MinY,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.Q₁X,\"NUM\",\"\",0][stat.Q₁Y,\"NUM\",\"\",0][stat.Q₃X,\"NUM\",\"\",0][stat.Q₃Y,\"NUM\",\"\",0][stat.r,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.SSX,\"NUM\",\"\",0][stat.SSY,\"NUM\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.sy,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.Σx,\"NUM\",\"\",0][stat.Σxy,\"NUM\",\"\",0][stat.Σx²,\"NUM\",\"\",0][stat.Σy,\"NUM\",\"\",0][stat.Σy²,\"NUM\",\"\",0][stat.σx,\"NUM\",\"\",0][stat.σy,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0][stat.\u{F004},\"NUM\",\"\",0]]",
+			),
+		],
+	);
+}
+
+#[test]
+fn regressions_and_their_equation() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("LinRegMx {1,2,3,4,5},{4,8,11,14,17},1", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Linear Regression (mx+b)\"][\"RegEqn\",\"m*x+b\"][\"m\",3.2][\"b\",1.2][\"r²\",0.996109][\"r\",0.998053][\"Resid\",\"{...}\"]]",
+			),
+			("stat.RegEqn(10)", "33.2"),
+			("LinRegBx {1,2,3,4,5},{4,8,11,14,17}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Linear Regression (a+bx)\"][\"RegEqn\",\"a+b*x\"][\"a\",1.2][\"b\",3.2][\"r²\",0.996109][\"r\",0.998053][\"Resid\",\"{...}\"]]",
+			),
+			("QuadReg {1,2,3,4,5},{1,4,10,15,26}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Quadratic Regression\"][\"RegEqn\",\"a*x^2+b*x+c\"][\"a\",1.07143][\"b\",−0.328571][\"c\",0.4][\"R²\",0.993274][\"Resid\",\"{...}\"]]",
+			),
+			("ExpReg {1,2,3,4,5},{2,4,9,15,33}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Exponential Regression\"][\"RegEqn\",\"a*b^x\"][\"a\",1.01786][\"b\",1.9994][\"r²\",0.996353][\"r\",0.998175][\"Resid\",\"{...}\"][\"ResidTrans\",\"{...}\"]]",
+			),
+			("LnReg {1,2,3,4,5},{2,4,5,6,6.5}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Logarithmic Regression\"][\"RegEqn\",\"a+b*ln(x)\"][\"a\",2.00704][\"b\",2.81249][\"r²\",0.998337][\"r\",0.999168][\"Resid\",\"{...}\"][\"ResidTrans\",\"{...}\"]]",
+			),
+			("PowerReg {1,2,3,4,5},{2,5,9,15,21}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Power Regression\"][\"RegEqn\",\"a*x^b\"][\"a\",1.91091][\"b\",1.46517][\"r²\",0.996858][\"r\",0.998428][\"Resid\",\"{...}\"][\"ResidTrans\",\"{...}\"]]",
+			),
+			("MedMed {1,2,3,4,5,6,7},{2,3,5,4,7,8,8}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Median-Median Line\"][\"RegEqn\",\"m*x+b\"][\"m\",1.1][\"b\",0.766667][\"Resid\",\"{...}\"]]",
+			),
+			("CubicReg {1,2,3,4,5,6},{1,3,2,5,7,6}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Cubic Regression\"][\"RegEqn\",\"a*x^3+b*x^2+c*x+d\"][\"a\",−0.138889][\"b\",1.40476][\"c\",−2.88492][\"d\",3.][\"R²\",0.864796][\"Resid\",\"{...}\"]]",
+			),
+			("QuartReg {1,2,3,4,5,6,7},{1,3,2,5,7,6,9}", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"Quartic Regression\"][\"RegEqn\",\"a*x^4+b*x^3+c*x^2+d*x+e\"][\"a\",0.022727][\"b\",−0.363636][\"c\",2.][\"d\",−3.11364][\"e\",2.71429][\"R²\",0.892013][\"Resid\",\"{...}\"]]",
+			),
+			("ExpReg {1,2,3,4,5},{2,4,9,15,33}", "Done"),
+			("stat.ResidTrans", "{−0.017402,−0.017103,0.10098,−0.081042,0.014567}"),
+			("PowerReg {1,2,3,4,5},{2,5,9,15,21}", "Done"),
+			("stat.ResidTrans", "{0.045565,−0.05372,−0.060007,0.029316,0.038846}"),
+			("LnReg {1,2,3,4,5},{2,4,5,6,6.5}", "Done"),
+			("stat.ResidTrans", "{−0.007043,0.043486,−0.096882,0.094014,−0.033576}"),
+		],
+	);
+}
+
+#[test]
+fn one_sample_tests_and_intervals() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("zTest 0,1,{1.2,0.5,−0.3,0.8,1.1,0.9},1,0", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"z Test\"][\"Alternate Hyp\",\"μ ≠ μ0\"][\"z\",1.71464][\"PVal\",0.086411][\"\u{F003}\",0.7][\"sx\u{A0}:= s\u{F043}₋₁x\",0.547723][\"n\",6.][\"σ\",1.]]",
+			),
+			(
+				"getVarInfo()",
+				"[[stat.n,\"NUM\",\"\",0][stat.PVal,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.z,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
+			),
+			("zTest 0.5,1,0.7,20,1", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"z Test\"][\"Alternate Hyp\",\"μ > μ0\"][\"z\",0.894427][\"PVal\",0.185547][\"\u{F003}\",0.7][\"n\",20.][\"σ\",1.]]",
+			),
+			("tTest 0,{1.2,0.5,−0.3,0.8,1.1,0.9},1,0", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"t Test\"][\"Alternate Hyp\",\"μ ≠ μ0\"][\"t\",3.1305][\"PVal\",0.025943][\"df\",5.][\"\u{F003}\",0.7][\"sx\u{A0}:= s\u{F043}₋₁x\",0.547723][\"n\",6.]]",
+			),
+			("tTest 0.5,0.7,0.4,20,−1", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"t Test\"][\"Alternate Hyp\",\"μ < μ0\"][\"t\",2.23607][\"PVal\",0.98123][\"df\",19.][\"\u{F003}\",0.7][\"sx\u{A0}:= s\u{F043}₋₁x\",0.4][\"n\",20.]]",
+			),
+			("zInterval 1,{1.2,0.5,−0.3,0.8,1.1,0.9},1,0.95", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"z Interval\"][\"CLower\",−0.100152][\"CUpper\",1.50015][\"\u{F003}\",0.7][\"ME\",0.800152][\"sx\u{A0}:= s\u{F043}₋₁x\",0.547723][\"n\",6.][\"σ\",1.]]",
+			),
+			("tInterval {1.2,0.5,−0.3,0.8,1.1,0.9},1,0.9", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"t Interval\"][\"CLower\",0.249421][\"CUpper\",1.15058][\"\u{F003}\",0.7][\"ME\",0.450579][\"df\",5.][\"sx\u{A0}:= s\u{F043}₋₁x\",0.547723][\"n\",6.]]",
+			),
+			(
+				"getVarInfo()",
+				"[[stat.CLower,\"NUM\",\"\",0][stat.CUpper,\"NUM\",\"\",0][stat.df,\"NUM\",\"\",0][stat.ME,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
+			),
+		],
+	);
+}
+
+#[test]
+fn two_sample_tests_and_intervals() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			(
+				"zTest_2Samp 1,1.5,{1.2,0.5,−0.3,0.8,1.1,0.9},{0.4,0.1,0.6,−0.2,0.3},1,1,0",
+				"Done",
+			),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Sample z Test\"][\"Alternate Hyp\",\"μ1 ≠ μ2\"][\"z\",0.585777][\"PVal\",0.558025][\"\u{F003}1\",0.7][\"\u{F003}2\",0.24][\"sx1\",0.547723][\"sx2\",0.304959][\"n1\",6.][\"n2\",5.][\"σ1\",1.][\"σ2\",1.5]]",
+			),
+			(
+				"tTest_2Samp {1.2,0.5,−0.3,0.8,1.1,0.9},{0.4,0.1,0.6,−0.2,0.3},1,1,0,0",
+				"Done",
+			),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Sample t Test\"][\"Alternate Hyp\",\"μ1 ≠ μ2\"][\"t\",1.75629][\"PVal\",0.116995][\"df\",8.02394][\"\u{F003}1\",0.7][\"\u{F003}2\",0.24][\"sx1\",0.547723][\"sx2\",0.304959][\"n1\",6.][\"n2\",5.]]",
+			),
+			(
+				"tTest_2Samp {1.2,0.5,−0.3,0.8,1.1,0.9},{0.4,0.1,0.6,−0.2,0.3},1,1,0,1",
+				"Done",
+			),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Sample t Test\"][\"Alternate Hyp\",\"μ1 ≠ μ2\"][\"t\",1.66568][\"PVal\",0.130131][\"df\",9.][\"\u{F003}1\",0.7][\"\u{F003}2\",0.24][\"sx1\",0.547723][\"sx2\",0.304959][\"sp\",0.45607][\"n1\",6.][\"n2\",5.]]",
+			),
+			(
+				"zInterval_2Samp 1,1.5,{1.2,0.5,−0.3,0.8,1.1,0.9},{0.4,0.1,0.6,−0.2,0.3}",
+				"Done",
+			),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Sample z Interval\"][\"CLower\",−1.07912][\"CUpper\",1.99912][\"\u{F003}Diff\",0.46][\"ME\",1.53912][\"\u{F003}1\",0.7][\"\u{F003}2\",0.24][\"sx1\",0.547723][\"sx2\",0.304959][\"n1\",6.][\"n2\",5.][\"σ1\",1.][\"σ2\",1.5]]",
+			),
+			(
+				"tInterval_2Samp {1.2,0.5,−0.3,0.8,1.1,0.9},{0.4,0.1,0.6,−0.2,0.3}",
+				"Done",
+			),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Sample t Interval\"][\"CLower\",−0.143666][\"CUpper\",1.06367][\"\u{F003}Diff\",0.46][\"ME\",0.603666][\"df\",8.02394][\"\u{F003}1\",0.7][\"\u{F003}2\",0.24][\"sx1\",0.547723][\"sx2\",0.304959][\"n1\",6.][\"n2\",5.]]",
+			),
+			(
+				"tInterval_2Samp {1.2,0.5,−0.3,0.8,1.1,0.9},{0.4,0.1,0.6,−0.2,0.3},1,1,0.95,1",
+				"Done",
+			),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Sample t Interval\"][\"CLower\",−0.164727][\"CUpper\",1.08473][\"\u{F003}Diff\",0.46][\"ME\",0.624727][\"df\",9.][\"\u{F003}1\",0.7][\"\u{F003}2\",0.24][\"sx1\",0.547723][\"sx2\",0.304959][\"sp\",0.45607][\"n1\",6.][\"n2\",5.]]",
+			),
+		],
+	);
+}
+
+#[test]
+fn proportion_tests_and_intervals() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("zInterval_1Prop 12,40", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"1-Prop z Interval\"][\"CLower\",0.157987][\"CUpper\",0.442013][\"\u{F044}\",0.3][\"ME\",0.142013][\"n\",40.]]",
+			),
+			("zInterval_2Prop 12,40,20,50", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Prop z Interval\"][\"CLower\",−0.296486][\"CUpper\",0.096486][\"\u{F044}Diff\",−0.1][\"ME\",0.196486][\"\u{F044}1\",0.3][\"\u{F044}2\",0.4][\"n1\",40.][\"n2\",50.]]",
+			),
+			("zTest_1Prop 0.5,12,40,0", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"1-Prop z Test\"][\"Alternate Hyp\",\"prop ≠ p0\"][\"z\",−2.52982][\"PVal\",0.011412][\"\u{F044}\",0.3][\"n\",40.]]",
+			),
+			("zTest_2Prop 12,40,20,50,0", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"2-Prop z Test\"][\"Alternate Hyp\",\"p1 ≠ p2\"][\"z\",−0.984798][\"PVal\",0.324723][\"\u{F044}1\",0.3][\"\u{F044}2\",0.4][\"\u{F044}\",0.355556][\"n1\",40.][\"n2\",50.]]",
+			),
+			(
+				"getVarInfo()",
+				"[[stat.n1,\"NUM\",\"\",0][stat.n2,\"NUM\",\"\",0][stat.PVal,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.values,\"MAT\",\"\",0][stat.z,\"NUM\",\"\",0][stat.\u{F044},\"NUM\",\"\",0][stat.\u{F044}1,\"NUM\",\"\",0][stat.\u{F044}2,\"NUM\",\"\",0]]",
+			),
+		],
+	);
+}
+
+#[test]
+fn chi_square_tests() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("χ²GOF {10,12,8,15},{11,11,11,12},3", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"χ² GOF\"][\"χ²\",1.75][\"PVal\",0.625875][\"df\",3.][\"CompList\",\"{...}\"]]",
+			),
+			("χ²2way [[10,20][30,25]]", "Done"),
+			(
+				"stat.results",
+				"[[\"Title\",\"χ² 2-way Test\"][\"χ²\",3.50589][\"PVal\",0.061151][\"df\",1.][\"ExpMatrix\",\"[...]\"][\"CompMatrix\",\"[...]\"]]",
+			),
+		],
+	);
+}
+
+#[test]
+fn categories_include_and_voids() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("l1:={1,3,4,5}: l2:={2,3,5,6.6}", "{2,3,5,6.6}"),
+			("cat:={\"M\",\"M\",\"F\",\"F\"}: incl:={\"F\"}", "{\"F\"}"),
+			("LinRegMx l1,l2,1,cat,incl", "Done"),
+			("stat.Resid", "{_,_,0.,0.}"),
+			("stat.XReg", "{_,_,4.,5.}"),
+			(
+				"stat.values",
+				"[[\"Linear Regression (mx+b)\"][\"m*x+b\"][1.6][−1.4][1.][1.][\"{_,_,0.,0.}\"]]",
+			),
+		],
+	);
+}

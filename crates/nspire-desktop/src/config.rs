@@ -1,0 +1,173 @@
+//! Settings kept between runs, in `$XDG_CONFIG_HOME/nspire-desktop/settings.ini` (GLib key file).
+
+use std::path::{Path, PathBuf};
+
+use gtk::glib;
+
+use crate::model::capture::Format;
+
+const GROUP: &str = "nspire-desktop";
+/// Recent Documents keeps this many entries, as TI does.
+pub const RECENT_MAX: usize = 10;
+
+/// The settings.
+#[derive(Debug)]
+pub struct Config {
+	file: glib::KeyFile,
+	path: PathBuf,
+}
+
+fn special(dir: glib::UserDirectory) -> PathBuf {
+	glib::user_special_dir(dir).unwrap_or_else(glib::home_dir)
+}
+
+impl Config {
+	/// Load the settings (defaults when the file is missing or unreadable).
+	pub fn load() -> Config {
+		let path = glib::user_config_dir().join("nspire-desktop").join("settings.ini");
+		let file = glib::KeyFile::new();
+		let _ = file.load_from_file(&path, glib::KeyFileFlags::NONE);
+		Config { file, path }
+	}
+
+	/// Write the settings; failures are reported on stderr only (nothing depends on them).
+	pub fn save(&self) {
+		let res = self
+			.path
+			.parent()
+			.map_or(Ok(()), std::fs::create_dir_all)
+			.map_err(|e| e.to_string())
+			.and_then(|()| self.file.save_to_file(&self.path).map_err(|e| e.to_string()));
+		if let Err(e) = res {
+			eprintln!("nspire-desktop: cannot save {}: {e}", self.path.display());
+		}
+	}
+
+	fn string(&self, key: &str) -> Option<String> {
+		self.file.string(GROUP, key).ok().map(Into::into)
+	}
+
+	fn folder(&self, key: &str, default: glib::UserDirectory) -> PathBuf {
+		self.string(key)
+			.map(PathBuf::from)
+			.filter(|p| p.is_dir())
+			.unwrap_or_else(|| special(default))
+	}
+
+	fn set_folder(&mut self, key: &str, p: &Path) {
+		self.file.set_string(GROUP, key, &p.to_string_lossy());
+		self.save();
+	}
+
+	fn int(&self, key: &str, default: i32) -> i32 {
+		self.file.integer(GROUP, key).unwrap_or(default)
+	}
+
+	/// `View > Filter by`: show TI-Nspire content only.
+	pub fn ti_only(&self) -> bool {
+		self.file.boolean(GROUP, "ti-content-only").unwrap_or(false)
+	}
+
+	/// Set the content filter.
+	pub fn set_ti_only(&mut self, on: bool) {
+		self.file.set_boolean(GROUP, "ti-content-only", on);
+		self.save();
+	}
+
+	/// Folder the Computer pane starts in (XDG Documents by default).
+	pub fn computer_folder(&self) -> PathBuf {
+		self.folder("computer-folder", glib::UserDirectory::Documents)
+	}
+
+	/// Set the Computer pane's start folder.
+	pub fn set_computer_folder(&mut self, p: &Path) {
+		self.set_folder("computer-folder", p);
+	}
+
+	/// Where screen captures are saved (XDG Pictures by default).
+	pub fn capture_folder(&self) -> PathBuf {
+		self.folder("capture-folder", glib::UserDirectory::Pictures)
+	}
+
+	/// Set the capture folder.
+	pub fn set_capture_folder(&mut self, p: &Path) {
+		self.set_folder("capture-folder", p);
+	}
+
+	/// Format of saved captures (PNG by default).
+	pub fn capture_format(&self) -> Format {
+		Format::from_setting(&self.string("capture-format").unwrap_or_default())
+	}
+
+	/// Set the capture format.
+	pub fn set_capture_format(&mut self, f: Format) {
+		self.file.set_string(GROUP, "capture-format", f.setting());
+		self.save();
+	}
+
+	/// Where Install OS looks for OS images (XDG Downloads by default).
+	pub fn os_folder(&self) -> PathBuf {
+		self.folder("os-folder", glib::UserDirectory::Downloads)
+	}
+
+	/// Set the OS image folder.
+	pub fn set_os_folder(&mut self, p: &Path) {
+		self.set_folder("os-folder", p);
+	}
+
+	/// Where Open Document starts: the last folder a document was opened from, else the Computer pane's folder.
+	pub fn open_folder(&self) -> PathBuf {
+		self.string("open-folder")
+			.map(PathBuf::from)
+			.filter(|p| p.is_dir())
+			.unwrap_or_else(|| self.computer_folder())
+	}
+
+	/// Remember where a document was opened from.
+	pub fn set_open_folder(&mut self, p: &Path) {
+		self.set_folder("open-folder", p);
+	}
+
+	/// Recent Documents, newest first.
+	pub fn recent(&self) -> Vec<PathBuf> {
+		(0..RECENT_MAX)
+			.filter_map(|i| self.string(&format!("recent-{i}")).map(PathBuf::from))
+			.collect()
+	}
+
+	/// Put a document at the top of Recent Documents.
+	pub fn add_recent(&mut self, p: &Path) {
+		let mut list = self.recent();
+		list.retain(|q| q != p);
+		list.insert(0, p.to_owned());
+		list.truncate(RECENT_MAX);
+		for i in 0..RECENT_MAX {
+			let key = format!("recent-{i}");
+			match list.get(i) {
+				Some(p) => self.file.set_string(GROUP, &key, &p.to_string_lossy()),
+				None => {
+					let _ = self.file.remove_key(GROUP, &key);
+				}
+			}
+		}
+		self.save();
+	}
+
+	/// Window size (TI's first-launch client size by default).
+	pub fn window_size(&self) -> (i32, i32) {
+		(self.int("width", 1006), self.int("height", 704))
+	}
+
+	/// Sidebar width (TI's 300 px by default).
+	pub fn sidebar_width(&self) -> i32 {
+		self.int("sidebar-width", 300)
+	}
+
+	/// Remember the window layout.
+	pub fn set_layout(&mut self, width: i32, height: i32, sidebar: i32) {
+		self.file.set_integer(GROUP, "width", width);
+		self.file.set_integer(GROUP, "height", height);
+		self.file.set_integer(GROUP, "sidebar-width", sidebar);
+		self.save();
+	}
+}

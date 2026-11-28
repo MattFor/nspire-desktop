@@ -1,0 +1,1358 @@
+//! TI's own commands: the ones Giac lacks or computes differently, implemented from the reference guide's
+//! definitions.
+//!
+//! - [`distributions`]: `normPdf` … `geomCdf`, `invNorm`, `invt`, `invχ²`, `invF`, `invBinom`, `invBinomN`;
+//! - [`finance`]: TVM functions, `amortTbl`, `bal`, `ΣInt`, `ΣPrn`, `npv`, `irr`, `mirr`, `eff`, `nom`, `dbd`;
+//! - [`stats`]: `OneVar`, `TwoVar`, the regressions and the `stat.*` result variables;
+//! - [`convert`]: `▶` conversions, bases, bitwise operations on 64-bit integers, temperature conversion;
+//! - [`lists`]: void handling, `count`, `countIf`, `sumIf`, `frequency`, `shift`, `rotate`, sorting.
+//!
+//! Each submodule has plain numeric functions (for Graphs, Lists & Spreadsheet and Data & Statistics too) and the
+//! glue here reads TI arguments and builds TI results. A command returns `None` when its arguments are not
+//! concrete enough, which leaves the call to Giac where a translation exists.
+
+pub mod convert;
+pub mod distributions;
+pub mod finance;
+pub mod lists;
+pub mod stats;
+
+use crate::error::CasError;
+use nspire_math::eval::{Num, Value};
+use nspire_math::format::DisplaySettings;
+use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp};
+use num_bigint::BigInt;
+use num_traits::{ToPrimitive, Zero};
+
+/// What an own command may ask of the engine.
+pub(crate) trait Host {
+	/// The document settings of this evaluation.
+	fn settings(&self) -> &DisplaySettings;
+	/// A concrete value (number, string, list, matrix) for an argument.
+	fn concrete(&mut self, n: &MathNode) -> Result<Value, CasError>;
+	/// Full evaluation of an expression (symbolic results allowed).
+	fn evaluate(&mut self, n: &MathNode) -> Result<MathNode, CasError>;
+	/// Store a variable (`stat.*` results, `SortA`, `Fill`, …).
+	fn store(&mut self, name: &str, value: MathNode) -> Result<(), CasError>;
+	/// Delete every variable whose name starts with `prefix` (the previous `stat.*` results).
+	fn delete_prefixed(&mut self, prefix: &str) -> Result<(), CasError>;
+	/// Store a single-expression function (`stat.RegEqn`).
+	fn store_function(&mut self, name: &str, params: &[&str], body: MathNode) -> Result<(), CasError>;
+	/// A stored variable's value.
+	fn recall(&self, name: &str) -> Option<MathNode>;
+	/// Lock or unlock a variable (`Lock`, `Unlock`); `false` if it does not exist.
+	fn set_locked(&mut self, name: &str, locked: bool) -> bool;
+	/// Whether a variable is locked.
+	fn is_locked(&self, name: &str) -> bool;
+	/// TI's type name of a variable for `getType` (`"NONE"` when undefined).
+	fn type_of(&self, name: &str) -> &'static str;
+	/// Copy a definition (`CopyVar`), functions included.
+	fn copy(&mut self, from: &str, to: &str) -> Result<(), CasError>;
+	/// Every variable: name, `getType` name, locked.
+	fn variables(&self) -> Vec<(String, &'static str, bool)>;
+}
+
+/// Whether a function name (lowercase) is one of our own commands.
+pub(crate) fn is_own(lower: &str) -> bool {
+	OWN.contains(&canonical(lower).as_str())
+}
+
+/// Lowercase names of the functions implemented here.
+const OWN: &[&str] = &[
+	"normpdf",
+	"normcdf",
+	"invnorm",
+	"tpdf",
+	"tcdf",
+	"invt",
+	"χ²pdf",
+	"χ²cdf",
+	"invχ²",
+	"fpdf",
+	"fcdf",
+	"invf",
+	"binompdf",
+	"binomcdf",
+	"invbinom",
+	"invbinomn",
+	"poisspdf",
+	"poisscdf",
+	"geompdf",
+	"geomcdf",
+	"tvmfv",
+	"tvmi",
+	"tvmn",
+	"tvmpmt",
+	"tvmpv",
+	"amorttbl",
+	"bal",
+	"σint",
+	"σprn",
+	"npv",
+	"irr",
+	"mirr",
+	"eff",
+	"nom",
+	"dbd",
+	"tmpcnv",
+	"δtmpcnv",
+	"r▶pr",
+	"r▶pθ",
+	"p▶rx",
+	"p▶ry",
+	"shift",
+	"rotate",
+	"count",
+	"countif",
+	"sumif",
+	"frequency",
+	"freqtable▶list",
+	"delvoid",
+	"isvoid",
+	"iffn",
+	"expr",
+	"string",
+	"gettype",
+	"getmode",
+	"getlanginfo",
+	"getlockinfo",
+	"format",
+	"nderivative",
+	"nfmax",
+	"nfmin",
+	"seqn",
+	"seqgen",
+	"getvarinfo",
+	"sign",
+	"cumulativesum",
+	"approxrational",
+	"exp\u{25B6}list",
+	"euler",
+];
+
+/// One spelling per name: `χ2` and `χ²`, `Σ` and `∑`, `Δ` folded to the forms in [`OWN`].
+fn canonical(lower: &str) -> String {
+	// U+F021 is TI's F in FPdf, FCdf, invF.
+	lower
+		.replace("χ2", "χ²")
+		.replace(['∑', 'Σ'], "σ")
+		.replace('Δ', "δ")
+		.replace('\u{F021}', "f")
+}
+
+/// Evaluate `n` if it is a call of one of our own functions, a `▶` conversion or a bitwise operation on integers;
+/// `None` leaves it to the fast path or Giac.
+pub(crate) fn call(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathNode>, CasError> {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Convert,
+			lhs,
+			rhs,
+		} => convert::convert(host, lhs, rhs),
+		MathNode::Binary {
+			op: op @ (BinaryOp::And | BinaryOp::Or | BinaryOp::Xor),
+			lhs,
+			rhs,
+		} => convert::bitwise(host, *op, lhs, rhs),
+		MathNode::Prefix { op: PrefixOp::Not, arg } => convert::bitwise_not(host, arg),
+		// A vector written with ∠ components is evaluated in rectangular form.
+		MathNode::Matrix(_) if convert::has_angle_element(n) => convert::rect(host, n).map(Some),
+		MathNode::Call { name, args } => {
+			let lower = canonical(&name.to_lowercase());
+			// exact(x, tolerance) is approxRational.
+			if lower == "exact" && args.len() == 2 {
+				return function(host, "approxrational", args);
+			}
+			if !OWN.contains(&lower.as_str()) {
+				return Ok(None);
+			}
+			function(host, &lower, args)
+		}
+		_ => Ok(None),
+	}
+}
+
+fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	match lower {
+		"expr" => {
+			let [a] = args else { return Err(arity(args, 1)) };
+			let Value::Str(text) = host.concrete(a)? else {
+				return Err(CasError::ti(130));
+			};
+			let parsed = nspire_math::parse(&text).map_err(|_| CasError::ti(910))?;
+			Ok(Some(host.evaluate(&parsed)?))
+		}
+		"string" => {
+			let [a] = args else { return Err(arity(args, 1)) };
+			let v = host.evaluate(a)?;
+			let shown = nspire_math::format::format_result(&v, host.settings());
+			Ok(Some(MathNode::Str(nspire_math::to_linear_with(
+				&shown,
+				&nspire_math::PrintOptions {
+					notation: nspire_math::Notation::Ti,
+					explicit_fractions: false,
+				},
+			))))
+		}
+		"sign" => {
+			// TI's sign(0) is ±1; everything else is Giac's.
+			let [a] = args else { return Ok(None) };
+			let Ok(v) = host.concrete(a) else { return Ok(None) };
+			Ok(map_values(&v, &mut |x| match x {
+				Value::Number(Num::Exact(r)) if r.is_zero() => {
+					Some(MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1)))
+				}
+				Value::Number(n) => {
+					let f = n.to_f64();
+					let approx = matches!(n, Num::Approx(_));
+					Some(if f == 0.0 {
+						MathNode::prefix(PrefixOp::PlusMinus, MathNode::int(1))
+					} else if approx {
+						float(f.signum())
+					} else if f > 0.0 {
+						MathNode::int(1)
+					} else {
+						MathNode::negate(MathNode::int(1))
+					})
+				}
+				_ => None,
+			}))
+		}
+		"gettype" => {
+			let [a] = args else { return Err(arity(args, 1)) };
+			let t = match a {
+				MathNode::Symbol(name) => host.type_of(name),
+				other => type_name(&host.evaluate(other)?),
+			};
+			Ok(Some(MathNode::Str(t.into())))
+		}
+		"getmode" => {
+			let [a] = args else { return Err(arity(args, 1)) };
+			let s = *host.settings();
+			let mode = int_arg(host, a)?;
+			if mode == 0 {
+				return Ok(Some(MathNode::List(
+					s.all_modes().into_iter().map(|m| MathNode::int(u64::from(m))).collect(),
+				)));
+			}
+			let m = u8::try_from(mode)
+				.ok()
+				.and_then(|m| s.mode(m))
+				.ok_or_else(|| CasError::ti(40))?;
+			Ok(Some(MathNode::int(u64::from(m))))
+		}
+		"getlanginfo" => Ok(Some(MathNode::Str("en".into()))),
+		"getlockinfo" => {
+			let [MathNode::Symbol(name)] = args else {
+				return Err(CasError::ti(140));
+			};
+			Ok(Some(MathNode::int(u64::from(host.is_locked(name)))))
+		}
+		"format" => {
+			let value = num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?;
+			let spec = match args.get(1) {
+				Some(a) => match host.concrete(a)? {
+					Value::Str(s) => s,
+					_ => return Err(CasError::ti(130)),
+				},
+				None => String::new(),
+			};
+			Ok(Some(MathNode::Str(
+				convert::format_number(value, &spec).ok_or_else(|| CasError::ti(40))?,
+			)))
+		}
+		"nderivative" => numeric_derivative(host, args),
+		"approxrational" => {
+			let (x, tol) = match args {
+				[x] => (x, 5e-14),
+				[x, t] => (x, num_arg(host, t)?),
+				_ => return Err(arity(args, 1)),
+			};
+			let target = MathNode::call("approxFraction", vec![float(tol)]);
+			convert::convert(host, x, &target)
+		}
+		"cumulativesum" => {
+			let [x] = args else { return Err(arity(args, 1)) };
+			let v = host.concrete(x)?;
+			let running = |items: &[Value]| -> Result<Vec<MathNode>, CasError> {
+				let mut acc = MathNode::int(0);
+				items
+					.iter()
+					.map(|i| match i {
+						Value::Void => Ok(MathNode::Void),
+						other => {
+							acc = host_sum(&acc, &other.to_node());
+							Ok(acc.clone())
+						}
+					})
+					.collect()
+			};
+			let out = match &v {
+				Value::List(items) => MathNode::List(running(items)?),
+				Value::Matrix(rows) => {
+					let cols = rows.first().map_or(0, Vec::len);
+					let columns: Vec<Vec<MathNode>> = (0..cols)
+						.map(|j| running(&rows.iter().map(|r| r[j].clone()).collect::<Vec<_>>()))
+						.collect::<Result<_, _>>()?;
+					MathNode::Matrix(
+						(0..rows.len())
+							.map(|i| columns.iter().map(|c| c[i].clone()).collect())
+							.collect(),
+					)
+				}
+				_ => return Err(CasError::ti(90)),
+			};
+			// Exact running sums of concrete values: let the fast path tidy each element.
+			let mut tidy = |n: MathNode| -> Result<MathNode, CasError> {
+				match n {
+					MathNode::Void => Ok(MathNode::Void),
+					other => Ok(host.concrete(&other)?.to_node()),
+				}
+			};
+			Ok(Some(match out {
+				MathNode::List(items) => MathNode::List(items.into_iter().map(&mut tidy).collect::<Result<_, _>>()?),
+				MathNode::Matrix(rows) => MathNode::Matrix(
+					rows.into_iter()
+						.map(|r| r.into_iter().map(&mut tidy).collect::<Result<Vec<_>, _>>())
+						.collect::<Result<_, _>>()?,
+				),
+				other => other,
+			}))
+		}
+		"nfmax" | "nfmin" => numeric_extremum(host, args, lower == "nfmax"),
+		"seqn" => lists::seqn(host, args),
+		"seqgen" => lists::seq_gen(host, args),
+		"exp\u{25B6}list" => {
+			let [e, MathNode::Symbol(var)] = args else {
+				return Err(CasError::ti(40));
+			};
+			let mut rhs = Vec::new();
+			alternatives_of(&host.evaluate(e)?, var, &mut rhs);
+			Ok(Some(MathNode::List(rhs)))
+		}
+		"euler" => euler(host, args).map(Some),
+		"getvarinfo" => {
+			if !args.is_empty() {
+				return Err(CasError::Unsupported("getVarInfo of a library".into()));
+			}
+			let vars = host.variables();
+			if vars.is_empty() {
+				return Ok(Some(MathNode::Str("NONE".into())));
+			}
+			Ok(Some(MathNode::Matrix(
+				vars.into_iter()
+					.map(|(name, t, locked)| {
+						vec![
+							MathNode::Symbol(name),
+							MathNode::Str(t.into()),
+							MathNode::Str(String::new()),
+							MathNode::int(u64::from(locked)),
+						]
+					})
+					.collect(),
+			)))
+		}
+		"tmpcnv" | "δtmpcnv" | "r▶pr" | "r▶pθ" | "p▶rx" | "p▶ry" => convert::function(host, lower, args),
+		"shift" | "rotate" | "count" | "countif" | "sumif" | "frequency" | "freqtable▶list" | "delvoid" | "isvoid"
+		| "iffn" => lists::function(host, lower, args),
+		_ if lower.starts_with("tvm")
+			|| matches!(
+				lower,
+				"amorttbl" | "bal" | "σint" | "σprn" | "npv" | "irr" | "mirr" | "eff" | "nom" | "dbd"
+			) =>
+		{
+			finance_function(host, lower, args)
+		}
+		_ => distribution(host, lower, args),
+	}
+}
+
+/// A command statement (`LinRegMx l1,l2`, `SortA l1`, …); `None` if unknown.
+pub(crate) fn command(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let lower = name.to_lowercase();
+	match lower.as_str() {
+		"sorta" | "sortd" => lists::sort(host, args, lower == "sorta").map(Some),
+		// No hub is attached: Send only builds its string (eval(…) parts filled in) into iostr.SendAns.
+		"send" => {
+			let mut text = String::new();
+			for a in args {
+				match host.evaluate(a)? {
+					MathNode::Str(s) => text.push_str(&fill_evals(host, &s)?),
+					other => text.push_str(&send_text(&other)),
+				}
+			}
+			host.store("iostr.SendAns", MathNode::Str(text))?;
+			Ok(Some(done()))
+		}
+		"fill" => {
+			let [value, MathNode::Symbol(target)] = args else {
+				return Err(CasError::ti(40));
+			};
+			let v = host.evaluate(value)?;
+			let filled = match host.recall(target) {
+				Some(MathNode::List(items)) => MathNode::List(vec![v; items.len()]),
+				Some(MathNode::Matrix(rows)) => {
+					MathNode::Matrix(rows.iter().map(|r| vec![v.clone(); r.len()]).collect())
+				}
+				_ => return Err(CasError::ti(40)),
+			};
+			host.store(target, filled)?;
+			Ok(Some(done()))
+		}
+		"copyvar" => {
+			let [MathNode::Symbol(from), MathNode::Symbol(to)] = args else {
+				return Err(CasError::ti(140));
+			};
+			host.copy(from, to)?;
+			Ok(Some(done()))
+		}
+		"lock" | "unlock" => {
+			for a in args {
+				let MathNode::Symbol(n) = a else {
+					return Err(CasError::ti(140));
+				};
+				// TI 6.3 answers Done to Lock of an undefined name and leaves it unlocked.
+				if !host.set_locked(n, lower == "lock") && lower == "unlock" {
+					return Err(CasError::ti(960));
+				}
+			}
+			Ok(Some(done()))
+		}
+		"lu" | "qr" => {
+			let (count, helper) = if lower == "lu" { (3, "lu__") } else { (2, "qr__") };
+			let [m, targets @ ..] = args else {
+				return Err(CasError::ti(930));
+			};
+			if targets.len() < count {
+				return Err(CasError::ti(930));
+			}
+			let m = host.evaluate(m)?;
+			if lower == "lu"
+				&& let Ok(Value::Matrix(rows)) = host.concrete(&m)
+				&& let Some((l, u, p)) = lu_decomposition(&rows)
+			{
+				for (t, v) in targets.iter().zip([l, u, p]) {
+					let MathNode::Symbol(name) = t else {
+						return Err(CasError::ti(140));
+					};
+					host.store(name, v)?;
+				}
+				return Ok(Some(done()));
+			}
+			for (k, t) in targets.iter().take(count).enumerate() {
+				let MathNode::Symbol(name) = t else {
+					return Err(CasError::ti(140));
+				};
+				let call = MathNode::call(
+					&format!("{}{helper}", crate::giac::translate::INTERNAL),
+					vec![m.clone(), MathNode::int(k as u64)],
+				);
+				let v = host.evaluate(&call)?;
+				host.store(name, v)?;
+			}
+			Ok(Some(done()))
+		}
+		_ => stats::command(host, &lower, args),
+	}
+}
+
+/// The right sides of the `var=…` equations in `a or b or …`.
+fn alternatives_of(n: &MathNode, var: &str, out: &mut Vec<MathNode>) {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Or,
+			lhs,
+			rhs,
+		} => {
+			alternatives_of(lhs, var, out);
+			alternatives_of(rhs, var, out);
+		}
+		MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} if matches!(lhs.as_ref(), MathNode::Symbol(v) if v.eq_ignore_ascii_case(var)) => out.push(rhs.as_ref().clone()),
+		_ => {}
+	}
+}
+
+/// `euler(f, t, y, {t0,tmax}, y0, step[, substeps])`, also with lists (or `system`) of equations and unknowns:
+/// a matrix whose first row is t and the others the unknowns.
+fn euler(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
+	let [exprs, MathNode::Symbol(t), vars, range, inits, step, rest @ ..] = args else {
+		return Err(CasError::ti(if args.len() < 6 { 930 } else { 40 }));
+	};
+	let items = |n: &MathNode| match n {
+		MathNode::List(items) => items.clone(),
+		MathNode::Call { name, args } if name.eq_ignore_ascii_case("system") => args.clone(),
+		other => vec![other.clone()],
+	};
+	let (exprs, vars) = (items(exprs), items(vars));
+	let names: Vec<String> = vars
+		.iter()
+		.map(|v| match v {
+			MathNode::Symbol(n) => Ok(n.clone()),
+			_ => Err(CasError::ti(40)),
+		})
+		.collect::<Result<_, _>>()?;
+	let (t0, tmax) = match num_list(host, range)?.as_slice() {
+		[a, b] => (*a, *b),
+		_ => return Err(CasError::ti(40)),
+	};
+	let mut y = num_list(host, inits)?;
+	let h = num_arg(host, step)?;
+	let sub = opt_num(host, rest.first(), 1.0)?;
+	if exprs.len() != names.len() || y.len() != names.len() || h <= 0.0 || sub < 1.0 {
+		return Err(CasError::ti(40));
+	}
+	let slope = |host: &mut dyn Host, t_val: f64, y: &[f64]| -> Result<Vec<f64>, CasError> {
+		exprs
+			.iter()
+			.map(|e| {
+				let mut e = crate::engine::substitute(e, t, &float(t_val));
+				for (n, v) in names.iter().zip(y) {
+					e = crate::engine::substitute(&e, n, &float(*v));
+				}
+				num_arg(host, &e)
+			})
+			.collect()
+	};
+	let steps = ((tmax - t0) / h + 1e-9).floor() as usize;
+	let mut rows = vec![vec![float(t0)]];
+	rows.extend(y.iter().map(|v| vec![float(*v)]));
+	let dh = h / sub.floor();
+	for k in 0..steps {
+		let mut tk = t0 + k as f64 * h;
+		for _ in 0..sub.floor() as usize {
+			let d = slope(host, tk, &y)?;
+			y.iter_mut().zip(&d).for_each(|(v, dv)| *v += dh * dv);
+			tk += dh;
+		}
+		rows[0].push(float(t0 + (k + 1) as f64 * h));
+		for (r, v) in rows[1..].iter_mut().zip(&y) {
+			r.push(float(*v));
+		}
+	}
+	Ok(MathNode::Matrix(rows))
+}
+
+/// A Send string with each `eval(expr)` replaced by the value of `expr`.
+fn fill_evals(host: &mut dyn Host, s: &str) -> Result<String, CasError> {
+	let mut out = String::new();
+	let mut rest = s;
+	while let Some(k) = rest.find("eval(") {
+		out.push_str(&rest[..k]);
+		let inner = &rest[k + 5..];
+		let mut depth = 1;
+		let end = inner
+			.char_indices()
+			.find(|&(_, c)| {
+				depth += match c {
+					'(' => 1,
+					')' => -1,
+					_ => 0,
+				};
+				depth == 0
+			})
+			.map(|(i, _)| i)
+			.ok_or_else(|| CasError::ti(40))?;
+		let expr = nspire_math::parse(&inner[..end]).map_err(|_| CasError::ti(40))?;
+		match host.evaluate(&expr)? {
+			MathNode::Str(_) => return Err(CasError::ti(210)),
+			v => out.push_str(&send_text(&v)),
+		}
+		rest = &inner[end + 1..];
+	}
+	out.push_str(rest);
+	Ok(out)
+}
+
+/// A value as Send writes it: whole numbers without a decimal point.
+fn send_text(v: &MathNode) -> String {
+	if let MathNode::Number(nspire_math::Number::Float(d)) = v
+		&& d.to_f64().fract() == 0.0
+		&& d.to_f64().abs() < 1e15
+	{
+		return format!("{}", d.to_f64() as i64);
+	}
+	nspire_math::to_linear(v)
+}
+
+pub(crate) fn done() -> MathNode {
+	MathNode::Symbol("Done".into())
+}
+
+fn arity(args: &[MathNode], want: usize) -> CasError {
+	CasError::ti(if args.len() < want { 930 } else { 940 })
+}
+
+/// An approximate number as a result node (14 significant digits).
+pub(crate) fn float(x: f64) -> MathNode {
+	if x.is_nan() {
+		return MathNode::Constant(Constant::Undef);
+	}
+	if x.is_infinite() {
+		let inf = MathNode::Constant(Constant::Infinity);
+		return if x < 0.0 { MathNode::negate(inf) } else { inf };
+	}
+	Value::Number(Num::Approx(x)).to_node()
+}
+
+/// An exact integer as a result node.
+pub(crate) fn integer(v: i64) -> MathNode {
+	let n = MathNode::int(v.unsigned_abs());
+	if v < 0 { MathNode::negate(n) } else { n }
+}
+
+/// A real number argument.
+pub(crate) fn num_arg(host: &mut dyn Host, n: &MathNode) -> Result<f64, CasError> {
+	// ±∞ bounds (normCdf(−∞,1.96)).
+	match n {
+		MathNode::Constant(Constant::Infinity) => return Ok(f64::INFINITY),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } if **arg == MathNode::Constant(Constant::Infinity) => {
+			return Ok(f64::NEG_INFINITY);
+		}
+		_ => {}
+	}
+	match host.concrete(n)? {
+		Value::Number(x) => Ok(x.to_f64()),
+		Value::Void => Ok(f64::NAN),
+		_ => Err(CasError::ti(210)),
+	}
+}
+
+/// An optional real argument (omitted or `Missing` gives `default`).
+pub(crate) fn opt_num(host: &mut dyn Host, n: Option<&MathNode>, default: f64) -> Result<f64, CasError> {
+	match n {
+		None | Some(MathNode::Missing) => Ok(default),
+		Some(n) => num_arg(host, n),
+	}
+}
+
+/// An integer argument.
+pub(crate) fn int_arg(host: &mut dyn Host, n: &MathNode) -> Result<i64, CasError> {
+	match host.concrete(n)? {
+		Value::Number(Num::Exact(r)) if r.is_integer() => r.to_integer().to_i64().ok_or_else(|| CasError::ti(830)),
+		Value::Number(Num::Approx(x)) if x.fract() == 0.0 && x.abs() < 9e15 => Ok(x as i64),
+		Value::Number(_) => Err(CasError::ti(40)),
+		_ => Err(CasError::ti(210)),
+	}
+}
+
+/// The numbers of a list argument (a single number counts as a one-element list).
+pub(crate) fn num_list(host: &mut dyn Host, n: &MathNode) -> Result<Vec<f64>, CasError> {
+	values_to_f64(&host.concrete(n)?)
+}
+
+pub(crate) fn values_to_f64(v: &Value) -> Result<Vec<f64>, CasError> {
+	match v {
+		Value::List(items) => items
+			.iter()
+			.map(|i| match i {
+				Value::Number(x) => Ok(x.to_f64()),
+				Value::Void => Ok(f64::NAN),
+				_ => Err(CasError::ti(210)),
+			})
+			.collect(),
+		Value::Number(x) => Ok(vec![x.to_f64()]),
+		_ => Err(CasError::ti(90)),
+	}
+}
+
+/// Apply `f` to every element of a list or matrix value (or to the value itself); `None` if `f` declines one.
+pub(crate) fn map_values(v: &Value, f: &mut dyn FnMut(&Value) -> Option<MathNode>) -> Option<MathNode> {
+	match v {
+		Value::List(items) => Some(MathNode::List(
+			items.iter().map(|i| map_values(i, f)).collect::<Option<_>>()?,
+		)),
+		Value::Matrix(rows) => Some(MathNode::Matrix(
+			rows.iter()
+				.map(|r| r.iter().map(|c| map_values(c, f)).collect::<Option<Vec<_>>>())
+				.collect::<Option<_>>()?,
+		)),
+		Value::Void => Some(MathNode::Void),
+		other => f(other),
+	}
+}
+
+/// TI's `getType` name of a value.
+fn type_name(n: &MathNode) -> &'static str {
+	match n {
+		MathNode::List(_) => "LIST",
+		MathNode::Matrix(_) => "MAT",
+		MathNode::Str(_) => "STR",
+		MathNode::Number(_) | MathNode::Constant(Constant::Pi | Constant::E | Constant::I) => "NUM",
+		MathNode::Prefix { arg, .. } if matches!(arg.as_ref(), MathNode::Number(_)) => "NUM",
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} if matches!(lhs.as_ref(), MathNode::Number(_)) && matches!(rhs.as_ref(), MathNode::Number(_)) => "NUM",
+		_ => "EXPR",
+	}
+}
+
+pub(crate) fn type_of_definition(def: Option<&crate::Definition>) -> &'static str {
+	match def {
+		None => "NONE",
+		Some(crate::Definition::Value(v)) => type_name(v),
+		Some(crate::Definition::Function { .. }) => "FUNC",
+		Some(crate::Definition::Program { kind, .. }) => match kind {
+			nspire_math::BlockKind::Func => "FUNC",
+			nspire_math::BlockKind::Prgm => "PRGM",
+		},
+	}
+}
+
+/// Broadcast a numeric function over list arguments: lists in any position must have equal lengths.
+fn broadcast(
+	host: &mut dyn Host,
+	args: &[MathNode],
+	f: &dyn Fn(&[f64]) -> Result<MathNode, CasError>,
+) -> Result<MathNode, CasError> {
+	let values: Vec<Value> = args
+		.iter()
+		.map(|a| match a {
+			MathNode::Missing => Ok(Value::Undef),
+			MathNode::Constant(Constant::Infinity) | MathNode::Prefix { op: PrefixOp::Neg, .. } if is_infinite(a) => {
+				num_arg(host, a).map(|x| Value::Number(Num::Approx(x)))
+			}
+			other => host.concrete(other),
+		})
+		.collect::<Result<_, _>>()?;
+	let len = values.iter().find_map(|v| match v {
+		Value::List(items) => Some(items.len()),
+		_ => None,
+	});
+	let scalar = |v: &Value| -> Result<f64, CasError> {
+		match v {
+			Value::Number(x) => Ok(x.to_f64()),
+			Value::Undef => Ok(f64::NAN),
+			Value::Void => Ok(f64::NAN),
+			_ => Err(CasError::ti(210)),
+		}
+	};
+	match len {
+		None => {
+			let xs: Vec<f64> = values.iter().map(scalar).collect::<Result<_, _>>()?;
+			f(&xs)
+		}
+		Some(n) => {
+			let mut out = Vec::with_capacity(n);
+			for k in 0..n {
+				let mut xs = Vec::with_capacity(values.len());
+				for v in &values {
+					xs.push(match v {
+						Value::List(items) => scalar(items.get(k).ok_or_else(|| CasError::ti(240))?)?,
+						other => scalar(other)?,
+					});
+				}
+				out.push(f(&xs)?);
+			}
+			Ok(MathNode::List(out))
+		}
+	}
+}
+
+fn is_infinite(n: &MathNode) -> bool {
+	match n {
+		MathNode::Constant(Constant::Infinity) => true,
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => **arg == MathNode::Constant(Constant::Infinity),
+		_ => false,
+	}
+}
+
+fn check_probability(p: f64) -> Result<f64, CasError> {
+	if (0.0..=1.0).contains(&p) {
+		Ok(p)
+	} else {
+		Err(CasError::ti(260))
+	}
+}
+
+fn count_arg(x: f64) -> Result<u64, CasError> {
+	if x >= 0.0 && x.fract() == 0.0 && x < 1e15 {
+		Ok(x as u64)
+	} else {
+		Err(CasError::ti(260))
+	}
+}
+
+fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	use distributions as d;
+	let n = args.len();
+	let need = |lo: usize, hi: usize| -> Result<(), CasError> {
+		if n < lo {
+			Err(CasError::ti(930))
+		} else if n > hi {
+			Err(CasError::ti(940))
+		} else {
+			Ok(())
+		}
+	};
+	let positive = |x: f64| if x > 0.0 { Ok(x) } else { Err(CasError::ti(260)) };
+	let out = match lower {
+		"normpdf" => {
+			need(1, 3)?;
+			broadcast(host, args, &|v| {
+				let (mu, s) = (*v.get(1).unwrap_or(&0.0), *v.get(2).unwrap_or(&1.0));
+				Ok(float(d::norm_pdf(v[0], mu, positive(s)?)))
+			})?
+		}
+		"normcdf" => {
+			need(2, 4)?;
+			broadcast(host, args, &|v| {
+				let (mu, s) = (*v.get(2).unwrap_or(&0.0), *v.get(3).unwrap_or(&1.0));
+				Ok(float(d::norm_cdf(v[0], v[1], mu, positive(s)?)))
+			})?
+		}
+		"invnorm" => {
+			need(1, 3)?;
+			broadcast(host, args, &|v| {
+				let (mu, s) = (*v.get(1).unwrap_or(&0.0), *v.get(2).unwrap_or(&1.0));
+				Ok(float(d::inv_norm(check_probability(v[0])?, mu, positive(s)?)))
+			})?
+		}
+		"tpdf" => {
+			need(2, 2)?;
+			broadcast(host, args, &|v| Ok(float(d::t_pdf(v[0], positive(v[1])?))))?
+		}
+		"tcdf" => {
+			need(3, 3)?;
+			broadcast(host, args, &|v| Ok(float(d::t_cdf(v[0], v[1], positive(v[2])?))))?
+		}
+		"invt" => {
+			need(2, 2)?;
+			broadcast(host, args, &|v| {
+				Ok(float(d::inv_t(check_probability(v[0])?, positive(v[1])?)))
+			})?
+		}
+		"χ²pdf" => {
+			need(2, 2)?;
+			broadcast(host, args, &|v| Ok(float(d::chi2_pdf(v[0], positive(v[1])?))))?
+		}
+		"χ²cdf" => {
+			need(3, 3)?;
+			broadcast(host, args, &|v| Ok(float(d::chi2_cdf(v[0], v[1], positive(v[2])?))))?
+		}
+		"invχ²" => {
+			need(2, 2)?;
+			broadcast(host, args, &|v| {
+				Ok(float(d::inv_chi2(check_probability(v[0])?, positive(v[1])?)))
+			})?
+		}
+		"fpdf" => {
+			need(3, 3)?;
+			broadcast(host, args, &|v| {
+				Ok(float(d::f_pdf(v[0], positive(v[1])?, positive(v[2])?)))
+			})?
+		}
+		"fcdf" => {
+			need(4, 4)?;
+			broadcast(host, args, &|v| {
+				Ok(float(d::f_cdf(v[0], v[1], positive(v[2])?, positive(v[3])?)))
+			})?
+		}
+		"invf" => {
+			need(3, 3)?;
+			broadcast(host, args, &|v| {
+				Ok(float(d::inv_f(
+					check_probability(v[0])?,
+					positive(v[1])?,
+					positive(v[2])?,
+				)))
+			})?
+		}
+		"binompdf" => {
+			need(2, 3)?;
+			if n == 2 {
+				let trials = count_arg(num_arg(host, &args[0])?)?;
+				let p = check_probability(num_arg(host, &args[1])?)?;
+				MathNode::List((0..=trials).map(|k| float(d::binom_pdf(trials, p, k))).collect())
+			} else {
+				broadcast(host, args, &|v| {
+					let x = v[2];
+					let trials = count_arg(v[0])?;
+					let p = check_probability(v[1])?;
+					Ok(float(if x.fract() == 0.0 && x >= 0.0 {
+						d::binom_pdf(trials, p, x as u64)
+					} else {
+						0.0
+					}))
+				})?
+			}
+		}
+		"binomcdf" => {
+			need(2, 4)?;
+			if n == 2 {
+				let trials = count_arg(num_arg(host, &args[0])?)?;
+				let p = check_probability(num_arg(host, &args[1])?)?;
+				MathNode::List(
+					(0..=trials)
+						.map(|k| float(d::binom_cdf(trials, p, 0.0, k as f64)))
+						.collect(),
+				)
+			} else {
+				broadcast(host, args, &|v| {
+					let trials = count_arg(v[0])?;
+					let p = check_probability(v[1])?;
+					let (lo, hi) = if v.len() == 3 { (0.0, v[2]) } else { (v[2], v[3]) };
+					Ok(float(d::binom_cdf(trials, p, lo, hi)))
+				})?
+			}
+		}
+		"invbinom" | "invbinomn" => {
+			need(3, 4)?;
+			let area = check_probability(num_arg(host, &args[0])?)?;
+			let form = opt_num(host, args.get(3), 0.0)?;
+			if lower == "invbinom" {
+				let trials = count_arg(num_arg(host, &args[1])?)?;
+				let p = check_probability(num_arg(host, &args[2])?)?;
+				let k = d::inv_binom(area, trials, p);
+				if form == 1.0 {
+					let row = |k: u64| vec![MathNode::int(k), float(d::binom_cdf(trials, p, 0.0, k as f64))];
+					MathNode::Matrix(vec![row(k.saturating_sub(1)), row(k)])
+				} else {
+					MathNode::int(k)
+				}
+			} else {
+				let p = check_probability(num_arg(host, &args[1])?)?;
+				let x = count_arg(num_arg(host, &args[2])?)?;
+				let trials = d::inv_binom_n(area, p, x).ok_or_else(|| CasError::ti(780))?;
+				if form == 1.0 {
+					let row = |t: u64| vec![MathNode::int(t), float(d::binom_cdf(t, p, 0.0, x as f64))];
+					MathNode::Matrix(vec![row(trials.saturating_sub(1)), row(trials)])
+				} else {
+					MathNode::int(trials)
+				}
+			}
+		}
+		"poisspdf" => {
+			need(2, 2)?;
+			broadcast(host, args, &|v| {
+				let x = v[1];
+				Ok(float(if x.fract() == 0.0 && x >= 0.0 {
+					d::poiss_pdf(positive(v[0])?, x as u64)
+				} else {
+					0.0
+				}))
+			})?
+		}
+		"poisscdf" => {
+			need(2, 3)?;
+			broadcast(host, args, &|v| {
+				let (lo, hi) = if v.len() == 2 { (0.0, v[1]) } else { (v[1], v[2]) };
+				Ok(float(d::poiss_cdf(positive(v[0])?, lo, hi)))
+			})?
+		}
+		"geompdf" => {
+			need(2, 2)?;
+			broadcast(host, args, &|v| {
+				let x = v[1];
+				let p = check_probability(v[0])?;
+				Ok(float(if x.fract() == 0.0 && x >= 1.0 {
+					d::geom_pdf(p, x as u64)
+				} else {
+					0.0
+				}))
+			})?
+		}
+		"geomcdf" => {
+			need(2, 3)?;
+			broadcast(host, args, &|v| {
+				let (lo, hi) = if v.len() == 2 { (1.0, v[1]) } else { (v[1], v[2]) };
+				Ok(float(d::geom_cdf(check_probability(v[0])?, lo, hi)))
+			})?
+		}
+		_ => return Ok(None),
+	};
+	Ok(Some(out))
+}
+
+/// TVM arguments in TI's order with `skip` (the solved-for variable) left out: N, I, PV, Pmt, FV, PpY, CpY,
+/// PmtAt.
+fn tvm_args(host: &mut dyn Host, args: &[MathNode], skip: usize) -> Result<finance::Tvm, CasError> {
+	if args.len() < 4 {
+		return Err(CasError::ti(930));
+	}
+	if args.len() > 7 {
+		return Err(CasError::ti(940));
+	}
+	let mut v = [0.0; 5];
+	let mut k = 0;
+	for (slot, value) in v.iter_mut().enumerate() {
+		if slot == skip {
+			continue;
+		}
+		*value = opt_num(host, args.get(k), 0.0)?;
+		k += 1;
+	}
+	let ppy = opt_num(host, args.get(4), 1.0)?;
+	let cpy = opt_num(host, args.get(5), 1.0)?;
+	let at = opt_num(host, args.get(6), 0.0)?;
+	if ppy <= 0.0 || cpy <= 0.0 {
+		return Err(CasError::ti(260));
+	}
+	Ok(finance::Tvm {
+		n: v[0],
+		i: v[1],
+		pv: v[2],
+		pmt: v[3],
+		fv: v[4],
+		ppy,
+		cpy,
+		begin: at == 1.0,
+	})
+}
+
+/// The cash-flow list and frequencies of `npv`, `irr`, `mirr`.
+fn cash_flows(host: &mut dyn Host, list: &MathNode, freq: Option<&MathNode>) -> Result<Vec<(f64, u64)>, CasError> {
+	let flows = num_list(host, list)?;
+	let freqs = match freq {
+		Some(f) if *f != MathNode::Missing => num_list(host, f)?,
+		_ => vec![1.0; flows.len()],
+	};
+	if freqs.len() != flows.len() {
+		return Err(CasError::ti(240));
+	}
+	flows
+		.into_iter()
+		.zip(freqs)
+		.map(|(c, f)| {
+			if f >= 0.0 && f.fract() == 0.0 {
+				Ok((c, f as u64))
+			} else {
+				Err(CasError::ti(260))
+			}
+		})
+		.collect()
+}
+
+/// `amortTbl`-style arguments after the leading ones: N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [round].
+fn amort_args(host: &mut dyn Host, args: &[MathNode]) -> Result<(finance::Tvm, i32), CasError> {
+	if args.len() < 3 {
+		return Err(CasError::ti(930));
+	}
+	let n = num_arg(host, &args[0])?;
+	let i = num_arg(host, &args[1])?;
+	let pv = num_arg(host, &args[2])?;
+	let fv = opt_num(host, args.get(4), 0.0)?;
+	let ppy = opt_num(host, args.get(5), 1.0)?;
+	let cpy = opt_num(host, args.get(6), 1.0)?;
+	let begin = opt_num(host, args.get(7), 0.0)? == 1.0;
+	let round = opt_num(host, args.get(8), 2.0)? as i32;
+	let mut tvm = finance::Tvm {
+		n,
+		i,
+		pv,
+		pmt: 0.0,
+		fv,
+		ppy,
+		cpy,
+		begin,
+	};
+	tvm.pmt = match args.get(3) {
+		None | Some(MathNode::Missing) => finance::round_to(tvm.payment(), round),
+		Some(p) => num_arg(host, p)?,
+	};
+	Ok((tvm, round))
+}
+
+fn amort_matrix(rows: &[finance::AmortRow]) -> MathNode {
+	MathNode::Matrix(
+		rows.iter()
+			.map(|&(k, i, p, b)| vec![MathNode::int(k), float(i), float(p), float(b)])
+			.collect(),
+	)
+}
+
+/// Rows of an amortization table given either as a matrix or as amortTbl arguments.
+fn amort_rows(host: &mut dyn Host, npmt: u64, rest: &[MathNode]) -> Result<Vec<(f64, f64, f64)>, CasError> {
+	if let [table] = rest {
+		let Value::Matrix(rows) = host.concrete(table)? else {
+			return Err(CasError::ti(100));
+		};
+		return rows
+			.iter()
+			.map(|r| match r.as_slice() {
+				[_, Value::Number(i), Value::Number(p), Value::Number(b)] => Ok((i.to_f64(), p.to_f64(), b.to_f64())),
+				_ => Err(CasError::ti(600)),
+			})
+			.collect();
+	}
+	let (tvm, round) = amort_args(host, rest)?;
+	Ok(finance::amortization(npmt, &tvm, round)
+		.into_iter()
+		.map(|(_, i, p, b)| (i, p, b))
+		.collect())
+}
+
+fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let out = match lower {
+		"tvmfv" => float(tvm_args(host, args, 4)?.future_value()),
+		"tvmpv" => float(tvm_args(host, args, 2)?.present_value()),
+		"tvmpmt" => float(tvm_args(host, args, 3)?.payment()),
+		"tvmn" => float(tvm_args(host, args, 0)?.periods()),
+		"tvmi" => float(tvm_args(host, args, 1)?.interest().ok_or_else(|| CasError::ti(780))?),
+		"amorttbl" => {
+			let npmt = count_arg(num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?)?;
+			let (tvm, round) = amort_args(host, &args[1..])?;
+			amort_matrix(&finance::amortization(npmt, &tvm, round))
+		}
+		"bal" => {
+			let npmt = count_arg(num_arg(host, args.first().ok_or_else(|| CasError::ti(930))?)?)?;
+			let rows = amort_rows(host, npmt, &args[1..])?;
+			float(rows.get(npmt as usize).ok_or_else(|| CasError::ti(230))?.2)
+		}
+		"σint" | "σprn" => {
+			if args.len() < 3 {
+				return Err(CasError::ti(930));
+			}
+			let a = count_arg(num_arg(host, &args[0])?)?;
+			let b = count_arg(num_arg(host, &args[1])?)?;
+			if a < 1 || b < a {
+				return Err(CasError::ti(260));
+			}
+			let rows = amort_rows(host, b, &args[2..])?;
+			let pick = |r: &(f64, f64, f64)| if lower == "σint" { r.0 } else { r.1 };
+			let total: f64 = (a..=b)
+				.map(|k| rows.get(k as usize).map(pick).ok_or_else(|| CasError::ti(230)))
+				.sum::<Result<f64, _>>()?;
+			float(finance::round_to(total, 2))
+		}
+		"npv" => {
+			let [rate, cf0, list, rest @ ..] = args else {
+				return Err(CasError::ti(930));
+			};
+			let (rate, cf0) = (num_arg(host, rate)?, num_arg(host, cf0)?);
+			let flows = cash_flows(host, list, rest.first())?;
+			float(finance::npv(rate, cf0, &flows))
+		}
+		"irr" => {
+			let [cf0, list, rest @ ..] = args else {
+				return Err(CasError::ti(930));
+			};
+			let cf0 = num_arg(host, cf0)?;
+			let flows = cash_flows(host, list, rest.first())?;
+			float(finance::irr(cf0, &flows).ok_or_else(|| CasError::ti(780))?)
+		}
+		"mirr" => {
+			let [fr, rr, cf0, list, rest @ ..] = args else {
+				return Err(CasError::ti(930));
+			};
+			let (fr, rr, cf0) = (num_arg(host, fr)?, num_arg(host, rr)?, num_arg(host, cf0)?);
+			let flows = cash_flows(host, list, rest.first())?;
+			float(finance::mirr(fr, rr, cf0, &flows).ok_or_else(|| CasError::ti(40))?)
+		}
+		"eff" | "nom" => {
+			let [rate, cpy] = args else { return Err(arity(args, 2)) };
+			let (rate, cpy) = (num_arg(host, rate)?, num_arg(host, cpy)?);
+			if cpy <= 0.0 {
+				return Err(CasError::ti(260));
+			}
+			float(if lower == "eff" {
+				finance::eff(rate, cpy)
+			} else {
+				finance::nom(rate, cpy)
+			})
+		}
+		"dbd" => {
+			let [a, b] = args else { return Err(arity(args, 2)) };
+			let (a, b) = (num_arg(host, a)?, num_arg(host, b)?);
+			integer(finance::dbd(a, b).ok_or_else(|| CasError::ti(260))?)
+		}
+		_ => return Ok(None),
+	};
+	Ok(Some(out))
+}
+
+/// `nDerivative(expr, var=value [,order])` / `nDerivative(expr, var [,order]) | var=value`: central difference.
+fn numeric_derivative(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let (f, var, at) = match args {
+		[
+			f,
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			},
+			..,
+		] => match lhs.as_ref() {
+			MathNode::Symbol(v) => (f, v.clone(), num_arg(host, rhs)?),
+			_ => return Err(CasError::ti(140)),
+		},
+		_ => return Ok(None),
+	};
+	let order = opt_num(host, args.get(2), 1.0)?;
+	if order != 1.0 && order != 2.0 {
+		return Err(CasError::ti(1270));
+	}
+	let mut value = |x: f64| -> Result<f64, CasError> {
+		let sub = crate::engine::substitute(f, &var, &float(x));
+		match host.concrete(&MathNode::call("approx", vec![sub])) {
+			Ok(Value::Number(n)) => Ok(n.to_f64()),
+			Ok(_) => Ok(f64::NAN),
+			Err(CasError::Ti(e)) if e.code == 800 || e.code == 250 => Ok(f64::NAN),
+			Err(e) => Err(e),
+		}
+	};
+	let h = 0.001;
+	let (lo, mid, hi) = (value(at - h)?, value(at)?, value(at + h)?);
+	let d = if order == 1.0 {
+		(hi - lo) / (2.0 * h)
+	} else {
+		(hi - 2.0 * mid + lo) / (h * h)
+	};
+	// Not differentiable there (TI: undef) when the one-sided slopes disagree.
+	let (left, right) = ((mid - lo) / h, (hi - mid) / h);
+	let kink = order == 1.0 && (left - right).abs() > 1e-2 * left.abs().max(right.abs()).max(1.0);
+	Ok(Some(if d.is_finite() && !kink {
+		float(d)
+	} else {
+		MathNode::Constant(Constant::Undef)
+	}))
+}
+
+/// `nfMax`/`nfMin(expr, var [,lower, upper])`: a dense scan, then golden-section refinement.
+fn numeric_extremum(host: &mut dyn Host, args: &[MathNode], max: bool) -> Result<Option<MathNode>, CasError> {
+	let (f, var) = match args {
+		[f, MathNode::Symbol(v), ..] => (f, v.clone()),
+		_ => return Err(CasError::ti(1260)),
+	};
+	let (lo, hi) = match (args.get(2), args.get(3)) {
+		(Some(a), Some(b)) => (num_arg(host, a)?, num_arg(host, b)?),
+		_ => (-1e3, 1e3),
+	};
+	let f = f.clone();
+	let s = *host.settings();
+	let compiled = nspire_math::eval::compile(&f, &var, &nspire_math::eval::NoEnvironment, s.angle)
+		.map_err(|_| CasError::ti(1260))?;
+	let g = |x: f64| {
+		let y = compiled.eval(x);
+		if y.is_nan() {
+			f64::NEG_INFINITY
+		} else if max {
+			y
+		} else {
+			-y
+		}
+	};
+	let steps = 20_000;
+	let mut best = (lo, g(lo));
+	for k in 0..=steps {
+		let x = lo + (hi - lo) * k as f64 / steps as f64;
+		let y = g(x);
+		if y > best.1 {
+			best = (x, y);
+		}
+	}
+	let step = (hi - lo) / steps as f64;
+	let (mut a, mut b) = ((best.0 - step).max(lo), (best.0 + step).min(hi));
+	let ratio = (5f64.sqrt() - 1.0) / 2.0;
+	for _ in 0..200 {
+		let c = b - ratio * (b - a);
+		let d = a + ratio * (b - a);
+		if g(c) > g(d) {
+			b = d;
+		} else {
+			a = c;
+		}
+	}
+	let x = 0.5 * (a + b);
+	let x = if (x - x.round()).abs() < 1e-7 { x.round() } else { x };
+	Ok(Some(float(x)))
+}
+
+/// `LU` of a concrete square matrix with TI's partial pivoting (largest magnitude first): lower, upper, and the
+/// permutation matrix with `perm·A = lower·upper`. Exact for exact input; `None` if an element is not a number.
+pub fn lu_decomposition(rows: &[Vec<Value>]) -> Option<(MathNode, MathNode, MathNode)> {
+	use num_rational::BigRational;
+	use num_traits::{One, Signed};
+	let n = rows.len();
+	let approx = rows
+		.iter()
+		.flatten()
+		.any(|v| matches!(v, Value::Number(Num::Approx(_))));
+	let mut a: Vec<Vec<BigRational>> = rows
+		.iter()
+		.map(|r| {
+			r.iter()
+				.map(|v| match v {
+					Value::Number(Num::Exact(q)) => Some(q.clone()),
+					Value::Number(Num::Approx(x)) => BigRational::from_float(*x),
+					_ => None,
+				})
+				.collect::<Option<Vec<_>>>()
+		})
+		.collect::<Option<_>>()?;
+	if a.iter().any(|r| r.len() != n) {
+		return None;
+	}
+	let mut perm: Vec<usize> = (0..n).collect();
+	let mut l = vec![vec![BigRational::zero(); n]; n];
+	for k in 0..n {
+		let pivot = (k..n).max_by(|&i, &j| a[i][k].abs().cmp(&a[j][k].abs()).then(j.cmp(&i)))?;
+		a.swap(k, pivot);
+		l.swap(k, pivot);
+		perm.swap(k, pivot);
+		l[k][k] = BigRational::one();
+		if a[k][k].is_zero() {
+			continue;
+		}
+		for i in k + 1..n {
+			let f = &a[i][k] / &a[k][k];
+			for j in k..n {
+				let d = &f * &a[k][j];
+				a[i][j] -= d;
+			}
+			l[i][k] = f;
+		}
+	}
+	let cell = |q: &BigRational| {
+		if approx {
+			float(num_traits::ToPrimitive::to_f64(q).unwrap_or(f64::NAN))
+		} else {
+			Value::Number(Num::Exact(q.clone())).to_node()
+		}
+	};
+	let matrix = |m: &[Vec<BigRational>]| MathNode::Matrix(m.iter().map(|r| r.iter().map(cell).collect()).collect());
+	let p: Vec<Vec<BigRational>> = perm
+		.iter()
+		.map(|&c| {
+			(0..n)
+				.map(|j| {
+					if j == c {
+						BigRational::one()
+					} else {
+						BigRational::zero()
+					}
+				})
+				.collect()
+		})
+		.collect();
+	Some((
+		matrix(&l),
+		matrix(&a),
+		MathNode::Matrix(
+			p.iter()
+				.map(|r| {
+					r.iter()
+						.map(|q| Value::Number(Num::Exact(q.clone())).to_node())
+						.collect()
+				})
+				.collect(),
+		),
+	))
+}
+
+fn host_sum(a: &MathNode, b: &MathNode) -> MathNode {
+	MathNode::binary(BinaryOp::Add, a.clone(), b.clone())
+}
+
+/// Exact rational from a value (for bitwise operations and bases).
+pub(crate) fn exact_integer(v: &Value) -> Option<BigInt> {
+	match v {
+		Value::Number(Num::Exact(r)) if r.is_integer() => Some(r.to_integer()),
+		_ => None,
+	}
+}

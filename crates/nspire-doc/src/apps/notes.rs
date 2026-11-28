@@ -1,0 +1,1122 @@
+//! Notes (`TI.Notepad`, spec section 7.1): rich text paragraphs with live math boxes and images, stored as an
+//! r2dtotree document escaped into `np:fmtxt`.
+//!
+//! Edits work paragraph by paragraph: paragraphs that are not touched keep their XML exactly (layout lines,
+//! format runs, saved caret); an edited paragraph is written as one layout line of words, as TI's handheld
+//! accepts it (spec section 8.4).
+
+use super::check_text;
+use crate::xml::{self, Element, Node, Ns, XmlDoc, escape};
+use crate::{Error, invalid, structure};
+use nspire_math::{MathNode, r2d, to_linear};
+
+/// A Q&A page's question and answer (spec section 7.1).
+const QUESTION: &str = "fmqatq";
+const ANSWER: &str = "fmqata";
+
+/// The r2dtotree of an empty note: one empty paragraph.
+pub(crate) const EMPTY: &str = "<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\">\
+	<leaf name=\"1word\"/></node></node></node></r2dtotree>";
+
+/// Settings of a new math box, as TI writes them for a box inserted with the default settings.
+const MATH_BOX_SETTINGS: [(&str, &str); 8] = [
+	("iomode", "1"),
+	("digits", "0"),
+	("angle", "0"),
+	("symbol", "1"),
+	("wrap", "true"),
+	("warn", "true"),
+	("comp", "1"),
+	("active", "true"),
+];
+
+/// The first `formatEntry` TI writes: TI-Nspire Sans 11, black, no fill.
+const DEFAULT_FORMAT: &str = "<formatEntry entryIndex=\"0\" entryID=\"0\" entryRefCnt=\"2147483647\" tc=\"0\" \
+	fc=\"268435199\" fs=\"11\" fst=\"0\" cc=\"0\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"TI-Nspire Sans\">\
+	</formatEntry>";
+
+/// Attributes of a `formatEntry` that are not font, size or colour.
+const FORMAT_OWN_ATTRS: [&str; 8] = [
+	"entryIndex",
+	"entryID",
+	"entryRefCnt",
+	"fst",
+	"feun",
+	"fest",
+	"fesub",
+	"fesup",
+];
+
+/// A Notes page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notes {
+	/// Paragraphs in order.
+	pub paragraphs: Vec<Paragraph>,
+	/// An OS 1.x Notes page (`np:txt`, version 1.0): shown as plain text, not editable.
+	pub legacy: bool,
+	/// The text formats runs refer to (`formatManager`), in file order.
+	pub formats: Vec<FormatEntry>,
+	/// The answer of a Q&A page, whose text above is the question: such a page holds `np:fmqatq` (question) and
+	/// `np:fmqata` (answer) in place of `np:fmtxt`, each a whole r2dtotree with its own formats.
+	pub answer: Option<Box<Notes>>,
+}
+
+/// The attributes of a text format: bold and italic are `formatEntry` `fst` bits 1 and 2 (Java's font style
+/// numbers, the only values seen: 0, 1, 2); underline, strikethrough, subscript and superscript are `feun`, `fest`,
+/// `fesub` and `fesup` **\[inferred\]** from their names (`1` was seen for `feun`, only `0` for the others).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct TextFormat {
+	/// Bold.
+	pub bold: bool,
+	/// Italic.
+	pub italic: bool,
+	/// Underlined.
+	pub underline: bool,
+	/// Struck through.
+	pub strike: bool,
+	/// Subscript.
+	pub subscript: bool,
+	/// Superscript.
+	pub superscript: bool,
+}
+
+/// One `formatEntry`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FormatEntry {
+	/// `entryID`, which runs refer to ([`TextRun::format`]).
+	pub id: u32,
+	/// Bold, italic, underline, strikethrough, subscript, superscript.
+	pub format: TextFormat,
+	/// Font, size and colours equal the first entry's, so the entry differs from it only in `format`.
+	pub plain: bool,
+}
+
+impl Notes {
+	/// The format of a run's format id; the first entry's for `None`, plain text when the note has none.
+	pub fn format_of(&self, id: Option<u32>) -> TextFormat {
+		let entry = match id {
+			Some(id) => self.formats.iter().find(|f| f.id == id),
+			None => self.formats.first(),
+		};
+		entry.map(|f| f.format).unwrap_or_default()
+	}
+}
+
+impl Notes {
+	/// The text, one line per paragraph; math boxes as their linear text.
+	pub fn plain_text(&self) -> String {
+		self.paragraphs
+			.iter()
+			.map(Paragraph::plain_text)
+			.collect::<Vec<_>>()
+			.join("\n")
+	}
+}
+
+/// One paragraph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paragraph {
+	/// The paragraph's content in order.
+	pub items: Vec<Inline>,
+	source: Option<Element>,
+}
+
+impl Paragraph {
+	/// A new paragraph.
+	pub fn new(items: Vec<Inline>) -> Paragraph {
+		Paragraph { items, source: None }
+	}
+
+	/// A new paragraph of plain text.
+	pub fn text(text: &str) -> Paragraph {
+		let items = if text.is_empty() {
+			Vec::new()
+		} else {
+			vec![Inline::Text(TextRun {
+				text: text.to_owned(),
+				style: TextStyle::Word,
+				format: None,
+			})]
+		};
+		Paragraph::new(items)
+	}
+
+	/// The paragraph's text; math boxes as their linear text.
+	pub fn plain_text(&self) -> String {
+		let mut s = String::new();
+		for i in &self.items {
+			match i {
+				Inline::Text(t) => s.push_str(&t.text),
+				Inline::Math(m) => s.push_str(m.text()),
+				Inline::Image(_) | Inline::Other(_) => {}
+			}
+		}
+		s
+	}
+
+	fn read(p: &Element) -> Paragraph {
+		let mut items = Vec::new();
+		for c in p.elements() {
+			if named(c, "node", "1rtline") {
+				for i in c.elements() {
+					read_inline(i, &mut items);
+				}
+			} else {
+				read_inline(c, &mut items);
+			}
+		}
+		Paragraph {
+			items,
+			source: Some(p.clone()),
+		}
+	}
+
+	fn write(&self) -> Result<Element, Error> {
+		if let Some(s) = &self.source {
+			return Ok(s.clone());
+		}
+		let mut line = Element::new("node").attr_with("name", "1rtline");
+		for item in &self.items {
+			match item {
+				Inline::Text(run) => {
+					check_text(&run.text)?;
+					if run.text.contains('\n') {
+						return Err(invalid("a paragraph cannot hold a line break; use another paragraph"));
+					}
+					for word in words(&run.text) {
+						line.children.push(Node::Element(leaf(run.style, run.format, word)));
+					}
+				}
+				Inline::Math(m) => line.children.push(Node::Element(m.write()?)),
+				Inline::Image(i) => line.children.push(Node::Element(i.write())),
+				Inline::Other(e) => line.children.push(Node::Element(e.clone())),
+			}
+		}
+		if line.children.is_empty() {
+			line.children.push(Node::Element(leaf(TextStyle::Word, None, "")));
+		}
+		Ok(Element::new("node").attr_with("name", "1para").child_with(line))
+	}
+}
+
+/// Content inside a paragraph.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Inline {
+	/// Styled text.
+	Text(TextRun),
+	/// A math box.
+	Math(MathBox),
+	/// An embedded image.
+	Image(ImageRef),
+	/// Anything else (chemistry boxes, line segments, …), kept as is.
+	Other(Element),
+}
+
+/// A run of text in one style.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextRun {
+	/// The text, spaces included.
+	pub text: String,
+	/// Paragraph style of the words.
+	pub style: TextStyle,
+	/// Index of the `formatEntry` (font, size, colour, attributes) the run uses; `None` for the default.
+	pub format: Option<u32>,
+}
+
+/// The style a word leaf carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextStyle {
+	/// Body text (`1word`).
+	Word,
+	/// Title (`1title`).
+	Title,
+	/// Subheading (`1subhead`).
+	Subhead,
+	/// Keyword (`1keyword`).
+	Keyword,
+}
+
+impl TextStyle {
+	fn leaf(self) -> &'static str {
+		match self {
+			TextStyle::Word => "1word",
+			TextStyle::Title => "1title",
+			TextStyle::Subhead => "1subhead",
+			TextStyle::Keyword => "1keyword",
+		}
+	}
+
+	fn of(leaf: &str) -> Option<TextStyle> {
+		Some(match leaf {
+			"1word" => TextStyle::Word,
+			"1title" => TextStyle::Title,
+			"1subhead" => TextStyle::Subhead,
+			"1keyword" => TextStyle::Keyword,
+			_ => return None,
+		})
+	}
+}
+
+/// A live math box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MathBox {
+	text: String,
+	expr: Option<MathNode>,
+	error: Option<String>,
+	settings: Vec<(String, String)>,
+	element: Option<Element>,
+}
+
+impl MathBox {
+	/// A new math box holding `expr`, with the default box settings.
+	pub fn new(expr: &MathNode) -> MathBox {
+		MathBox {
+			text: to_linear(expr),
+			expr: Some(expr.clone()),
+			error: None,
+			settings: default_settings(),
+			element: None,
+		}
+	}
+
+	/// A new math box from linear text; text that does not parse is stored as typed (TI parses it on load).
+	pub fn from_text(text: &str) -> MathBox {
+		match nspire_math::parse(text) {
+			Ok(n) => MathBox::new(&n),
+			Err(e) => MathBox {
+				text: text.to_owned(),
+				expr: None,
+				error: Some(e.to_string()),
+				settings: default_settings(),
+				element: None,
+			},
+		}
+	}
+
+	/// The box's linear text.
+	pub fn text(&self) -> &str {
+		&self.text
+	}
+
+	/// The expression; `None` when empty or not decodable (see [`MathBox::error`]).
+	pub fn expr(&self) -> Option<&MathNode> {
+		self.expr.as_ref()
+	}
+
+	/// Why the box did not decode.
+	pub fn error(&self) -> Option<&str> {
+		self.error.as_deref()
+	}
+
+	/// The box settings (`mbox/attr`: `iomode`, `digits`, `angle`, `active`, …) as written.
+	pub fn settings(&self) -> &[(String, String)] {
+		&self.settings
+	}
+
+	/// Whether the box is evaluated (TI's Activate and Deactivate): `attr active`, `true` in every box seen;
+	/// `false` for a deactivated box **\[inferred\]**.
+	pub fn active(&self) -> bool {
+		!self.settings.iter().any(|(k, v)| k == "active" && v == "false")
+	}
+
+	/// The box activated or deactivated. A box read from a document keeps the rest of its XML.
+	pub fn with_active(mut self, active: bool) -> MathBox {
+		if self.active() == active {
+			return self;
+		}
+		let value = if active { "true" } else { "false" };
+		match self.settings.iter_mut().find(|(k, _)| k == "active") {
+			Some(s) => s.1 = value.to_owned(),
+			None => self.settings.push(("active".to_owned(), value.to_owned())),
+		}
+		let attr = self.element.as_mut().and_then(|e| {
+			e.children
+				.iter_mut()
+				.filter_map(Node::as_element_mut)
+				.find(|c| c.name == "mbox")?
+				.children
+				.iter_mut()
+				.filter_map(Node::as_element_mut)
+				.find(|c| c.name == "attr")
+		});
+		match attr {
+			Some(a) => a.set_attr("active", value),
+			// No settings element to patch: the box is written anew from its text and settings.
+			None => self.element = None,
+		}
+		self
+	}
+
+	fn read(e: &Element) -> MathBox {
+		let settings = e
+			.elements()
+			.find(|c| c.name == "mbox")
+			.and_then(|m| m.child("attr"))
+			.map(|a| {
+				a.attrs
+					.iter()
+					.map(|x| (x.name.clone(), xml::unescape(&x.value).into_owned()))
+					.collect()
+			})
+			.unwrap_or_default();
+		let row = e.elements().find(|c| named(c, "node", "0el"));
+		let decoded = row.map(|r| r2d::math_boxes(&r.to_xml()));
+		let (text, expr, error) = match decoded {
+			Some(Ok(rows)) => match rows.into_iter().next() {
+				Some(b) => match b.node {
+					// The linear text of the tree, not the row's template punctuation (`((1)/(2))`).
+					Ok(Some(n)) => (to_linear(&n), Some(n), None),
+					Ok(None) => (b.text, None, None),
+					Err(err) => (b.text, None, Some(err.to_string())),
+				},
+				None => (String::new(), None, None),
+			},
+			Some(Err(err)) => (String::new(), None, Some(err.to_string())),
+			None => (String::new(), None, None),
+		};
+		MathBox {
+			text,
+			expr,
+			error,
+			settings,
+			element: Some(e.clone()),
+		}
+	}
+
+	fn write(&self) -> Result<Element, Error> {
+		if let Some(e) = &self.element {
+			return Ok(e.clone());
+		}
+		check_text(&self.text)?;
+		let row = match &self.expr {
+			Some(n) => r2d::to_xml(n),
+			None => format!(
+				"<node name=\"0el\"><leaf name=\"0text\">{}</leaf></node>",
+				escape(&self.text.replace('\\', "\\\\"))
+			),
+		};
+		let row = parse_inner(&row, "math box")?.root;
+		let mut attr = Element::new("attr").closed();
+		for (k, v) in &self.settings {
+			attr.set_attr(k, v);
+		}
+		let mbox = Element::new("mbox")
+			.child_with(attr)
+			.child_with(Element::new("out").child_with(Element::with_text("err", "0")));
+		Ok(Element::new("node")
+			.attr_with("name", "0el")
+			.attr_with("flags", "8")
+			.child_with(mbox)
+			.child_with(row))
+	}
+}
+
+/// An image placed in the text (`1widgetNode`, spec section 7.12).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageRef {
+	/// The BMP entry name.
+	pub name: String,
+	/// Width in pixels.
+	pub width: u32,
+	/// Height in pixels.
+	pub height: u32,
+	element: Option<Element>,
+}
+
+impl ImageRef {
+	/// A new image reference shown at its own size.
+	pub fn new(name: &str, width: u32, height: u32) -> ImageRef {
+		ImageRef {
+			name: name.to_owned(),
+			width,
+			height,
+			element: None,
+		}
+	}
+
+	fn read(leaf: &Element) -> ImageRef {
+		let w = leaf.child("wdgt");
+		let get = |k: &str| w.and_then(|w| w.child(k)).map(Element::text).unwrap_or_default();
+		ImageRef {
+			name: get("name"),
+			width: get("width").trim().parse().unwrap_or(0),
+			height: get("height").trim().parse().unwrap_or(0),
+			element: Some(leaf.clone()),
+		}
+	}
+
+	fn write(&self) -> Element {
+		if let Some(e) = &self.element {
+			return e.clone();
+		}
+		let (w, h) = (self.width.to_string(), self.height.to_string());
+		let t = Element::with_text;
+		let widget = Element::new("wdgt")
+			.attr_with("type", "Image")
+			.child_with(Element::new("path"))
+			.child_with(t("name", &self.name))
+			.child_with(t("width", &w))
+			.child_with(t("height", &h))
+			.child_with(
+				Element::new("crop")
+					.attr_with("x", "0")
+					.attr_with("y", "0")
+					.attr_with("w", &w)
+					.attr_with("h", &h)
+					.closed(),
+			)
+			.child_with(t("scfactorw", "1.000000"))
+			.child_with(t("scfactorh", "1.000000"))
+			.child_with(t("ratiox", "0.000000"))
+			.child_with(t("ratioy", "0.000000"))
+			.child_with(t("ratiow", "1.000000"))
+			.child_with(t("ratioh", "1.000000"))
+			.child_with(t("transp", "0"))
+			.child_with(t("appstate", "-1"))
+			.child_with(t("ispinned", "0"))
+			.child_with(t("bg", "0"))
+			.child_with(Element::new("alias"));
+		Element::new("leaf")
+			.attr_with("name", "1widgetNode")
+			.attr_with("widgetType", "1")
+			.attr_with("isSelected", "0")
+			.attr_with("baseWidth", &w)
+			.attr_with("baseHeight", &h)
+			.child_with(widget)
+	}
+}
+
+/// Changes to a Notes page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotesEdit {
+	/// Replaces paragraph `index`.
+	SetParagraph {
+		/// Paragraph index.
+		index: usize,
+		/// New content.
+		paragraph: Paragraph,
+	},
+	/// Inserts a paragraph before `index` (`index` = count appends).
+	InsertParagraph {
+		/// Position.
+		index: usize,
+		/// Content.
+		paragraph: Paragraph,
+	},
+	/// Removes paragraph `index` (the last paragraph becomes an empty one).
+	RemoveParagraph(usize),
+	/// Replaces all paragraphs with plain text, one paragraph per line.
+	SetText(String),
+	/// Adds a `formatEntry` that copies the first entry's font, size and colours (TI's default entry when the
+	/// note has none) with `format`. Refused when `id` is taken.
+	AddFormat {
+		/// Its `entryID`.
+		id: u32,
+		/// Its attributes.
+		format: TextFormat,
+	},
+	/// Applies a change to the answer of a Q&A page ([`Notes::answer`]).
+	Answer(Box<NotesEdit>),
+}
+
+fn read_formats(root: &Element) -> Vec<FormatEntry> {
+	let Some(fm) = root.elements().find(|e| e.name == "formatManager") else {
+		return Vec::new();
+	};
+	let entries: Vec<&Element> = fm.elements().filter(|e| e.name == "formatEntry").collect();
+	let own = |e: &Element| -> Vec<(String, String)> {
+		e.attrs
+			.iter()
+			.filter(|a| !FORMAT_OWN_ATTRS.contains(&a.name.as_str()))
+			.map(|a| (a.name.clone(), a.value.clone()))
+			.collect()
+	};
+	let base = entries.first().map(|e| own(e));
+	entries
+		.iter()
+		.filter_map(|e| {
+			let num = |k: &str| e.attr(k).and_then(|v| v.trim().parse::<u32>().ok());
+			let fst = num("fst").unwrap_or(0);
+			Some(FormatEntry {
+				id: num("entryID")?,
+				format: TextFormat {
+					bold: fst & 1 != 0,
+					italic: fst & 2 != 0,
+					underline: num("feun").unwrap_or(0) != 0,
+					strike: num("fest").unwrap_or(0) != 0,
+					subscript: num("fesub").unwrap_or(0) != 0,
+					superscript: num("fesup").unwrap_or(0) != 0,
+				},
+				plain: base.as_ref() == Some(&own(e)),
+			})
+		})
+		.collect()
+}
+
+fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Error> {
+	if root.name != "r2dtotree" {
+		return Err(structure("Notes text without an r2dtotree root"));
+	}
+	let existing = root
+		.indexed_elements()
+		.find(|(_, e)| e.name == "formatManager")
+		.map(|(i, _)| i);
+	let at = match existing {
+		Some(i) => i,
+		None => {
+			let entry = parse_inner(DEFAULT_FORMAT, "format entry")?.root;
+			let fm = Element::new("formatManager")
+				.attr_with("tableSize", "1")
+				.attr_with("capacity", "10")
+				.child_with(entry);
+			if root.attr("version").is_none() {
+				root.set_attr("version", "1");
+			}
+			root.self_closing = false;
+			root.children.insert(0, Node::Element(fm));
+			0
+		}
+	};
+	let fm = root.children[at]
+		.as_element_mut()
+		.ok_or_else(|| structure("formatManager"))?;
+	let entries: Vec<&Element> = fm.elements().filter(|e| e.name == "formatEntry").collect();
+	if entries
+		.iter()
+		.any(|e| e.attr("entryID").and_then(|v| v.trim().parse::<u32>().ok()) == Some(id))
+	{
+		return Err(invalid(format!("format entry {id} exists")));
+	}
+	let first = entries
+		.first()
+		.ok_or_else(|| structure("formatManager without entries"))?;
+	let mut entry = (*first).clone();
+	let index = entries.len();
+	entry.set_attr("entryIndex", &index.to_string());
+	entry.set_attr("entryID", &id.to_string());
+	entry.set_attr("entryRefCnt", "1");
+	entry.set_attr(
+		"fst",
+		&(u8::from(format.bold) | u8::from(format.italic) << 1).to_string(),
+	);
+	let flag = |on: bool| if on { "1" } else { "0" };
+	entry.set_attr("feun", flag(format.underline));
+	entry.set_attr("fest", flag(format.strike));
+	entry.set_attr("fesub", flag(format.subscript));
+	entry.set_attr("fesup", flag(format.superscript));
+	let size = index + 1;
+	let capacity = fm
+		.attr("capacity")
+		.and_then(|v| v.trim().parse::<usize>().ok())
+		.unwrap_or(0);
+	fm.set_attr("tableSize", &size.to_string());
+	if capacity < size {
+		fm.set_attr("capacity", &(capacity.max(size) + 10).to_string());
+	}
+	let last = fm
+		.indexed_elements()
+		.filter(|(_, e)| e.name == "formatEntry")
+		.last()
+		.map_or(fm.children.len(), |(i, _)| i + 1);
+	fm.children.insert(last, Node::Element(entry));
+	Ok(())
+}
+
+fn default_settings() -> Vec<(String, String)> {
+	MATH_BOX_SETTINGS
+		.iter()
+		.map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+		.collect()
+}
+
+fn named(e: &Element, tag: &str, name: &str) -> bool {
+	e.name == tag && e.attr("name").as_deref() == Some(name)
+}
+
+pub(crate) fn parse_inner(text: &str, what: &str) -> Result<XmlDoc, Error> {
+	xml::parse(text).map_err(|error| Error::Xml {
+		entry: what.to_owned(),
+		error,
+	})
+}
+
+fn read_inline(e: &Element, items: &mut Vec<Inline>) {
+	let name = e.attr("name");
+	match (e.name.as_str(), name.as_deref()) {
+		("leaf", Some(n)) if TextStyle::of(n).is_some() => {
+			let style = TextStyle::of(n).unwrap_or(TextStyle::Word);
+			let text = e.text();
+			let runs: Vec<(Option<u32>, usize)> = match e.attr("np").and_then(|v| v.parse::<usize>().ok()) {
+				Some(np) if np > 0 => (0..np.min(64))
+					.map(|k| {
+						let num = |a: &str| e.attr(&format!("{a}{k}")).and_then(|v| v.trim().parse::<usize>().ok());
+						(num("id").map(|v| v as u32), num("pp").unwrap_or(0))
+					})
+					.collect(),
+				_ => vec![(None, usize::MAX)],
+			};
+			let mut chars = text.chars();
+			let last = runs.len() - 1;
+			for (k, (format, len)) in runs.into_iter().enumerate() {
+				let part: String = if k == last {
+					chars.by_ref().collect()
+				} else {
+					chars.by_ref().take(len).collect()
+				};
+				push_text(
+					items,
+					TextRun {
+						text: part,
+						style,
+						format,
+					},
+				);
+			}
+		}
+		("node", Some("0el")) => items.push(Inline::Math(MathBox::read(e))),
+		("leaf", Some("1widgetNode")) => items.push(Inline::Image(ImageRef::read(e))),
+		("cursor", _) => {}
+		_ => items.push(Inline::Other(e.clone())),
+	}
+}
+
+/// Appends text, merging it into the previous run when style and format match.
+fn push_text(items: &mut Vec<Inline>, run: TextRun) {
+	if run.text.is_empty() {
+		return;
+	}
+	if let Some(Inline::Text(prev)) = items.last_mut()
+		&& prev.style == run.style
+		&& prev.format == run.format
+	{
+		prev.text.push_str(&run.text);
+		return;
+	}
+	items.push(Inline::Text(run));
+}
+
+/// Words with their trailing spaces (spec section 8.4).
+fn words(text: &str) -> Vec<&str> {
+	let mut out = Vec::new();
+	let mut start = 0;
+	let mut in_space = false;
+	for (i, c) in text.char_indices() {
+		if c == ' ' {
+			in_space = true;
+		} else if in_space {
+			out.push(&text[start..i]);
+			start = i;
+			in_space = false;
+		}
+	}
+	if start < text.len() {
+		out.push(&text[start..]);
+	}
+	out
+}
+
+fn leaf(style: TextStyle, format: Option<u32>, text: &str) -> Element {
+	let mut e = Element::new("leaf").attr_with("name", style.leaf());
+	if let Some(f) = format {
+		e.set_attr("np", "1");
+		e.set_attr("id0", &f.to_string());
+		e.set_attr("pp0", &text.chars().count().to_string());
+	}
+	if text.is_empty() {
+		e.self_closing = true;
+	} else {
+		e.set_text(text);
+	}
+	e
+}
+
+/// The child index path of the `1doc` node: the root itself or one of its children.
+fn doc_node(root: &Element) -> Option<Vec<usize>> {
+	if named(root, "node", "1doc") {
+		return Some(Vec::new());
+	}
+	root.indexed_elements()
+		.find(|(_, c)| named(c, "node", "1doc"))
+		.map(|(i, _)| vec![i])
+}
+
+/// One r2dtotree part of a Notes page.
+fn read_part(w: &Element, ns: &Ns, local: &str) -> Result<Option<Notes>, Error> {
+	let Some(fm) = ns.child(w, local) else {
+		return Ok(None);
+	};
+	let inner = parse_inner(&fm.text(), &ns.name(local))?;
+	let paragraphs = doc_node(&inner.root)
+		.and_then(|p| inner.root.element(&p))
+		.map(|d| {
+			d.elements()
+				.filter(|c| named(c, "node", "1para"))
+				.map(Paragraph::read)
+				.collect()
+		})
+		.unwrap_or_default();
+	Ok(Some(Notes {
+		paragraphs,
+		legacy: false,
+		formats: read_formats(&inner.root),
+		answer: None,
+	}))
+}
+
+pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Notes, Error> {
+	if let Some(notes) = read_part(w, ns, "fmtxt")? {
+		return Ok(notes);
+	}
+	if let Some(mut notes) = read_part(w, ns, QUESTION)? {
+		notes.answer = read_part(w, ns, ANSWER)?.map(Box::new);
+		return Ok(notes);
+	}
+	let text = ns.text(w, "txt").unwrap_or_default();
+	Ok(Notes {
+		paragraphs: text.split('\n').map(Paragraph::text).collect(),
+		legacy: true,
+		formats: Vec::new(),
+		answer: None,
+	})
+}
+
+pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Error> {
+	let (local, edit) = match edit {
+		NotesEdit::Answer(e) if matches!(*e, NotesEdit::Answer(_)) => return Err(invalid("an answer has no answer")),
+		NotesEdit::Answer(e) => (ANSWER, *e),
+		e if ns.find(w, "fmtxt").is_none() && ns.find(w, QUESTION).is_some() => (QUESTION, e),
+		e => ("fmtxt", e),
+	};
+	let (fi, fm) = ns.find(w, local).ok_or_else(|| {
+		structure(if local == ANSWER {
+			"this Notes page has no answer"
+		} else {
+			"this Notes page has the OS 1.x format, which is read-only"
+		})
+	})?;
+	let mut inner = parse_inner(&fm.text(), &ns.name(local))?;
+	if let NotesEdit::AddFormat { id, format } = edit {
+		add_format(&mut inner.root, id, format)?;
+		let text = inner.to_xml();
+		if let Some(fm) = w.children[fi].as_element_mut() {
+			fm.set_text(&text);
+		}
+		return Ok(());
+	}
+	let path = doc_node(&inner.root).ok_or_else(|| structure("Notes text without a 1doc node"))?;
+	let doc = inner.root.element_mut(&path).ok_or_else(|| structure("1doc"))?;
+	let paras: Vec<usize> = doc
+		.indexed_elements()
+		.filter(|(_, c)| named(c, "node", "1para"))
+		.map(|(i, _)| i)
+		.collect();
+	let out_of_range = |i: usize| invalid(format!("no paragraph {i}"));
+	match edit {
+		NotesEdit::SetParagraph { index, paragraph } => {
+			let at = *paras.get(index).ok_or_else(|| out_of_range(index))?;
+			doc.children[at] = Node::Element(paragraph.write()?);
+		}
+		NotesEdit::InsertParagraph { index, paragraph } => {
+			let at = match paras.get(index) {
+				Some(&i) => i,
+				None if index == paras.len() => paras.last().map_or(doc.children.len(), |i| i + 1),
+				None => return Err(out_of_range(index)),
+			};
+			doc.self_closing = false;
+			doc.children.insert(at, Node::Element(paragraph.write()?));
+		}
+		NotesEdit::RemoveParagraph(index) => {
+			let at = *paras.get(index).ok_or_else(|| out_of_range(index))?;
+			if paras.len() == 1 {
+				doc.children[at] = Node::Element(Paragraph::text("").write()?);
+			} else {
+				doc.children.remove(at);
+			}
+		}
+		NotesEdit::SetText(text) => {
+			let text = text.replace("\r\n", "\n").replace('\r', "\n");
+			let new = text
+				.split('\n')
+				.map(|l| Paragraph::text(l).write())
+				.collect::<Result<Vec<_>, _>>()?;
+			let at = paras.first().copied().unwrap_or(doc.children.len());
+			for &i in paras.iter().rev() {
+				doc.children.remove(i);
+			}
+			doc.self_closing = false;
+			for (k, p) in new.into_iter().enumerate() {
+				doc.children.insert(at + k, Node::Element(p));
+			}
+		}
+		NotesEdit::AddFormat { .. } | NotesEdit::Answer(_) => {}
+	}
+	let text = inner.to_xml();
+	if let Some(fm) = w.children[fi].as_element_mut() {
+		fm.set_text(&text);
+	}
+	Ok(())
+}
+
+/// The plain text of an r2dtotree held as elements (Question prompts and choices): one line per paragraph.
+pub fn r2d_plain_text(e: &Element) -> String {
+	fn walk(e: &Element, out: &mut Vec<String>) {
+		for c in e.elements() {
+			if named(c, "node", "1para") {
+				let mut s = String::new();
+				text_of(c, &mut s);
+				out.push(s);
+			} else {
+				walk(c, out);
+			}
+		}
+	}
+	fn text_of(e: &Element, out: &mut String) {
+		for c in &e.children {
+			match c {
+				Node::Text(t) => out.push_str(&xml::unescape(t)),
+				Node::CData(t) => out.push_str(t),
+				Node::Element(c) if !matches!(c.name.as_str(), "mbox" | "formatManager" | "cursor") => text_of(c, out),
+				Node::Element(_) => {}
+			}
+		}
+	}
+	let mut lines = Vec::new();
+	walk(e, &mut lines);
+	lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn widget(fmtxt: &str) -> Element {
+		let ns = Ns::fixed("np", "urn:TI.Notepad");
+		Element::new("wdgt")
+			.attr_with("xmlns:np", "urn:TI.Notepad")
+			.child_with(ns.text_element("fmtxt", fmtxt))
+	}
+
+	#[test]
+	fn reads_runs_math_and_images() {
+		let w = widget(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1title\" np=\"2\" \
+			 id0=\"0\" pp0=\"3\" id1=\"1\" pp1=\"2\">Big T<cursor index=\"0\"/></leaf><leaf name=\"1word\">x &lt; </leaf>\
+			 <node name=\"0el\" flags=\"8\"><mbox><attr iomode=\"1\"/><out><err>0</err></out></mbox><node \
+			 name=\"0el\"><leaf name=\"0text\">a+1</leaf></node></node></node></node><node name=\"1para\"><node \
+			 name=\"1rtline\"><leaf name=\"1widgetNode\"><wdgt type=\"Image\"><name>AB.BMP</name><width>4</width>\
+			 <height>2</height></wdgt></leaf></node></node></node></r2dtotree>",
+		);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		let notes = read(&w, &ns).unwrap();
+		let p = &notes.paragraphs[0].items;
+		assert_eq!(
+			p[0],
+			Inline::Text(TextRun {
+				text: "Big".into(),
+				style: TextStyle::Title,
+				format: Some(0)
+			})
+		);
+		assert!(matches!(&p[1], Inline::Text(t) if t.text == " T" && t.format == Some(1)));
+		assert!(matches!(&p[2], Inline::Text(t) if t.text == "x < "));
+		let Inline::Math(m) = &p[3] else { panic!() };
+		assert_eq!(m.text(), "a+1");
+		assert_eq!(m.settings()[0], ("iomode".into(), "1".into()));
+		assert!(m.expr().is_some());
+		assert!(matches!(&notes.paragraphs[1].items[0], Inline::Image(i) if i.name == "AB.BMP" && i.width == 4));
+		assert_eq!(notes.plain_text(), "Big Tx < a+1\n");
+	}
+
+	#[test]
+	fn edits_touch_only_their_paragraph() {
+		let original = "<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\" \
+		                np=\"1\" id0=\"0\" pp0=\"6\">Keep  </leaf></node></node><node name=\"1para\"/></node></r2dtotree>";
+		let mut w = widget(original);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		apply(
+			&mut w,
+			&ns,
+			NotesEdit::SetParagraph {
+				index: 1,
+				paragraph: Paragraph::new(vec![
+					Inline::Text(TextRun {
+						text: "a <b> ".into(),
+						style: TextStyle::Word,
+						format: Some(0),
+					}),
+					Inline::Math(MathBox::from_text("x^2")),
+				]),
+			},
+		)
+		.unwrap();
+		let text = ns.text(&w, "fmtxt").unwrap();
+		assert!(text.starts_with(&original[..original.find("<node name=\"1para\"/>").unwrap()]));
+		assert!(text.contains("<leaf name=\"1word\" np=\"1\" id0=\"0\" pp0=\"2\">a </leaf>"));
+		assert!(text.contains("pp0=\"4\">&lt;b&gt; </leaf>"));
+		assert!(text.contains("<node name=\"0el\" flags=\"8\"><mbox><attr iomode=\"1\""));
+		let back = read(&w, &ns).unwrap();
+		assert_eq!(back.paragraphs[1].plain_text(), "a <b> x^2");
+		apply(&mut w, &ns, NotesEdit::RemoveParagraph(0)).unwrap();
+		apply(&mut w, &ns, NotesEdit::RemoveParagraph(0)).unwrap();
+		assert_eq!(read(&w, &ns).unwrap().plain_text(), "");
+		apply(&mut w, &ns, NotesEdit::SetText("one\r\ntwo".into())).unwrap();
+		assert_eq!(read(&w, &ns).unwrap().plain_text(), "one\ntwo");
+		assert!(apply(&mut w, &ns, NotesEdit::RemoveParagraph(5)).is_err());
+		let bad = NotesEdit::InsertParagraph {
+			index: 0,
+			paragraph: Paragraph::text("a\u{1}"),
+		};
+		assert!(apply(&mut w, &ns, bad).is_err());
+	}
+
+	#[test]
+	fn format_entries() {
+		let mut w = widget(EMPTY);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		assert!(read(&w, &ns).unwrap().formats.is_empty());
+		let bold = TextFormat {
+			bold: true,
+			..TextFormat::default()
+		};
+		apply(&mut w, &ns, NotesEdit::AddFormat { id: 1, format: bold }).unwrap();
+		let text = ns.text(&w, "fmtxt").unwrap();
+		assert!(
+			text.starts_with(
+				"<r2dtotree version=\"1\"><formatManager tableSize=\"2\" capacity=\"10\"><formatEntry \
+			                  entryIndex=\"0\" entryID=\"0\" entryRefCnt=\"2147483647\""
+			),
+			"{text}"
+		);
+		assert!(text.contains(
+			"entryIndex=\"1\" entryID=\"1\" entryRefCnt=\"1\" tc=\"0\" fc=\"268435199\" fs=\"11\" fst=\"1\""
+		));
+		apply(
+			&mut w,
+			&ns,
+			NotesEdit::SetParagraph {
+				index: 0,
+				paragraph: Paragraph::new(vec![Inline::Text(TextRun {
+					text: "Hi".into(),
+					style: TextStyle::Word,
+					format: Some(1),
+				})]),
+			},
+		)
+		.unwrap();
+		let notes = read(&w, &ns).unwrap();
+		assert_eq!(notes.formats.len(), 2);
+		assert!(notes.formats.iter().all(|f| f.plain));
+		assert_eq!(notes.format_of(Some(1)), bold);
+		assert_eq!(notes.format_of(None), TextFormat::default());
+		assert!(apply(&mut w, &ns, NotesEdit::AddFormat { id: 1, format: bold }).is_err());
+		let all = TextFormat {
+			bold: true,
+			italic: true,
+			underline: true,
+			..TextFormat::default()
+		};
+		apply(&mut w, &ns, NotesEdit::AddFormat { id: 7, format: all }).unwrap();
+		assert_eq!(read(&w, &ns).unwrap().format_of(Some(7)), all);
+		assert!(ns.text(&w, "fmtxt").unwrap().contains(
+			"entryID=\"7\" entryRefCnt=\"1\" tc=\"0\" fc=\"268435199\" fs=\"11\" fst=\"3\" cc=\"0\" fest=\"0\" feun=\"1\""
+		));
+		let marks = TextFormat {
+			strike: true,
+			superscript: true,
+			..TextFormat::default()
+		};
+		apply(&mut w, &ns, NotesEdit::AddFormat { id: 8, format: marks }).unwrap();
+		assert!(
+			ns.text(&w, "fmtxt")
+				.unwrap()
+				.contains("entryID=\"8\" entryRefCnt=\"1\" tc=\"0\" fc=\"268435199\" fs=\"11\" fst=\"0\" cc=\"0\" fest=\"1\" feun=\"0\" fesub=\"0\" fesup=\"1\"")
+		);
+		let notes = read(&w, &ns).unwrap();
+		assert_eq!(notes.format_of(Some(8)), marks);
+		assert!(
+			notes.formats.iter().all(|f| f.plain),
+			"the new attributes are not font, size or colour"
+		);
+		let sub = TextFormat {
+			subscript: true,
+			..TextFormat::default()
+		};
+		apply(&mut w, &ns, NotesEdit::AddFormat { id: 9, format: sub }).unwrap();
+		assert_eq!(read(&w, &ns).unwrap().format_of(Some(9)), sub);
+	}
+
+	#[test]
+	fn math_boxes_activate_in_place() {
+		let w = widget(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><node name=\"0el\" flags=\"8\">\
+			 <mbox><attr iomode=\"1\" active=\"true\" id0=\"7\"/><out><err>0</err></out></mbox><node name=\"0el\" \
+			 id0=\"0\"><leaf name=\"0text\" np=\"1\" id0=\"3\" pp0=\"1\">x</leaf><node name=\"0fraction\">((<node \
+			 name=\"0el\"><leaf name=\"0text\">a</leaf></node>)/(<node name=\"0el\"><leaf name=\"0text\">b</leaf></node>\
+			 ))</node></node></node></node></node></node></r2dtotree>",
+		);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		let notes = read(&w, &ns).unwrap();
+		let Inline::Math(m) = &notes.paragraphs[0].items[0] else {
+			panic!()
+		};
+		// A name before a fraction is a product, not a call.
+		assert_eq!(m.text(), "x*(a/b)");
+		assert!(m.active());
+		let off = m.clone().with_active(false);
+		assert!(!off.active());
+		let xml = off.write().unwrap().to_xml();
+		assert!(xml.contains("<attr iomode=\"1\" active=\"false\" id0=\"7\"/>"), "{xml}");
+		assert!(
+			xml.contains("np=\"1\" id0=\"3\" pp0=\"1\">x</leaf>"),
+			"the rest is kept: {xml}"
+		);
+		assert_eq!(off.clone().with_active(true).write().unwrap(), m.write().unwrap());
+		let new = MathBox::from_text("1+1").with_active(false);
+		assert!(!new.active());
+		assert!(new.write().unwrap().to_xml().contains("active=\"false\""));
+	}
+
+	#[test]
+	fn qa_pages() {
+		let ns = Ns::fixed("np", "urn:TI.Notepad");
+		let part = |t: &str| {
+			format!(
+				"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\">{t}\
+				 </leaf></node></node></node></r2dtotree>"
+			)
+		};
+		let mut w = Element::new("wdgt")
+			.attr_with("xmlns:np", "urn:TI.Notepad")
+			.child_with(ns.text_element("fmqatq", &part("Why?")))
+			.child_with(ns.text_element("fmqata", &part("Because.")).attr_with("qah", "1"));
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		let notes = read(&w, &ns).unwrap();
+		assert!(!notes.legacy);
+		assert_eq!(notes.plain_text(), "Why?");
+		assert_eq!(
+			notes.answer.as_ref().map(|a| a.plain_text()).as_deref(),
+			Some("Because.")
+		);
+		apply(&mut w, &ns, NotesEdit::SetText("How?".into())).unwrap();
+		let answer = NotesEdit::Answer(Box::new(NotesEdit::SetText("So.".into())));
+		apply(&mut w, &ns, answer).unwrap();
+		let back = read(&w, &ns).unwrap();
+		assert_eq!(back.plain_text(), "How?");
+		assert_eq!(back.answer.map(|a| a.plain_text()).as_deref(), Some("So."));
+		assert!(ns.find(&w, "fmtxt").is_none());
+		assert_eq!(ns.child(&w, "fmqata").and_then(|a| a.attr("qah")).as_deref(), Some("1"));
+		let nested = NotesEdit::Answer(Box::new(NotesEdit::Answer(Box::new(NotesEdit::SetText(String::new())))));
+		assert!(apply(&mut w, &ns, nested).is_err());
+		let mut plain = widget(EMPTY);
+		let ns = Ns::of(&plain, "urn:TI.Notepad").unwrap();
+		assert!(read(&plain, &ns).unwrap().answer.is_none());
+		let answer = NotesEdit::Answer(Box::new(NotesEdit::SetText("So.".into())));
+		assert!(apply(&mut plain, &ns, answer).is_err());
+	}
+
+	#[test]
+	fn words_keep_their_spaces() {
+		assert_eq!(words("  a  b c"), ["  ", "a  ", "b ", "c"]);
+		assert!(words("").is_empty());
+	}
+}

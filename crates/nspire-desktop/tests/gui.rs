@@ -1,0 +1,2809 @@
+//! GUI tests: the whole app on a private Xvfb display against simulated handhelds (`nspire-sim` calculators
+//! behind a test [`Backend`]), driven through its widgets and actions and, for real input, xdotool.
+//! Screenshots go to `$NSPIRE_SHOTS` (default `<target>/tmp/gui-shots`).
+//!
+//! Run: `cargo test -p nspire-desktop --test gui`.
+
+// A test binary without the libtest harness: clippy.toml's allow-unwrap-in-tests does not reach it.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
+
+use common::{Harness, check, texts};
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use nspire_desktop::backend::{Backend, Events};
+use nspire_desktop::model::transfer::{Item, Place};
+use nspire_desktop::model::{errors, names, osupdate, transfer};
+use nspire_desktop::ui::editor::DocTab;
+use nspire_desktop::ui::python;
+use nspire_desktop::ui::{Location, Pane, Side, Window};
+use nspire_doc::{Document, Edit, NewApp, PageId, PaneId};
+use nspire_link::{Calculator, Device, Version};
+use nspire_sim::{Model, SimCalculator};
+use nspire_update::test_server::{Route, Server};
+use nspire_update::version_string;
+use nspired::{ConnectError, DeviceEvent, DeviceState, DeviceSummary};
+
+/// Simulated handhelds on made-up USB ports. In watch mode the hotplug stream comes from a channel and polling
+/// finds nothing, as with the daemon running.
+#[derive(Default)]
+struct SimBackend {
+	sims: Mutex<Vec<(String, SimCalculator, DeviceState)>>,
+	watch: Mutex<Option<mpsc::Receiver<DeviceEvent>>>,
+	watch_mode: bool,
+	/// The OS update feed (a local test server).
+	feed: Mutex<String>,
+}
+
+impl SimBackend {
+	fn attach(&self, port: &str, sim: &SimCalculator) {
+		self.attach_state(port, sim, DeviceState::Available);
+	}
+
+	fn attach_state(&self, port: &str, sim: &SimCalculator, state: DeviceState) {
+		self.sims.lock().unwrap().push((port.into(), sim.clone(), state));
+	}
+
+	fn detach(&self, port: &str) {
+		self.sims.lock().unwrap().retain(|(p, _, _)| p != port);
+	}
+
+	fn summary(port: &str, sim: &SimCalculator, state: DeviceState) -> DeviceSummary {
+		let profile = sim.profile();
+		DeviceSummary {
+			id: None,
+			port: port.into(),
+			name: profile.usb_product_string.clone(),
+			model: None,
+			os_version: None,
+			state,
+			message: (state == DeviceState::PermissionDenied).then(|| nspired::permission_fix(port)),
+			mount: None,
+			product_id: profile.usb_product_id,
+		}
+	}
+}
+
+impl Backend for SimBackend {
+	fn watch(&self) -> Result<Events, ConnectError> {
+		match self.watch.lock().unwrap().take() {
+			Some(rx) if self.watch_mode => Ok(Box::new(rx.into_iter().map(Ok))),
+			_ => Err(ConnectError::NoDaemon),
+		}
+	}
+
+	fn list(&self) -> Result<Vec<DeviceSummary>, ConnectError> {
+		if self.watch_mode {
+			return Ok(Vec::new());
+		}
+		Ok(self
+			.sims
+			.lock()
+			.unwrap()
+			.iter()
+			.map(|(p, s, st)| Self::summary(p, s, *st))
+			.collect())
+	}
+
+	fn open(&self, port: &str) -> Result<Box<dyn Calculator>, ConnectError> {
+		let sim = self
+			.sims
+			.lock()
+			.unwrap()
+			.iter()
+			.find(|(p, _, _)| p == port)
+			.map(|(_, s, _)| s.clone())
+			.ok_or(ConnectError::NoDevice)?;
+		let t = sim.reopen().map_err(|e| ConnectError::Link(e.into()))?;
+		Ok(Box::new(Device::connect(t)?))
+	}
+
+	fn poll_interval(&self) -> Duration {
+		Duration::from_millis(100)
+	}
+
+	fn os_updates(&self) -> nspire_update::Client {
+		nspire_update::Client::with_feed(&self.feed.lock().unwrap(), Duration::from_secs(5))
+	}
+}
+
+struct Ctx<'a> {
+	h: &'a Harness,
+	w: Window,
+	backend: Arc<SimBackend>,
+	docs: PathBuf,
+	sim: std::cell::RefCell<SimCalculator>,
+	feed: Server,
+}
+
+const PORT: &str = "usb:1-9";
+
+fn notes_doc() -> Vec<u8> {
+	nspire_tns::notes("Getting Started", "Welcome to Nspire Desktop.").unwrap()
+}
+
+/// A Q&A Notes page as TI writes it: the question in `np:fmqatq`, the answer in `np:fmqata` (no `np:fmtxt`).
+fn qa_doc() -> Vec<u8> {
+	let mut pkg = nspire_tns::Package::read(&nspire_tns::notes("", "Why?").unwrap()).unwrap();
+	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
+	let answer = "&lt;r2dtotree&gt;&lt;node name=&quot;1doc&quot;&gt;&lt;node name=&quot;1para&quot;&gt;&lt;node \
+	              name=&quot;1rtline&quot;&gt;&lt;leaf name=&quot;1word&quot;&gt;Because.&lt;/leaf&gt;&lt;/node&gt;\
+	              &lt;/node&gt;&lt;/node&gt;&lt;/r2dtotree&gt;";
+	let xml = e.xml().unwrap().replace("np:fmtxt>", "np:fmqatq>").replace(
+		"</np:fmqatq>",
+		&format!("</np:fmqatq><np:fmqata qah=\"1\">{answer}</np:fmqata>"),
+	);
+	let header = e.cipher_header();
+	e.set_xml(&xml, header).unwrap();
+	pkg.write().unwrap()
+}
+
+fn read_only_doc() -> Vec<u8> {
+	let mut doc = Document::new(NewApp::Calculator);
+	for (page, app) in [
+		(1, NewApp::Notes),
+		(
+			2,
+			NewApp::PythonEditor {
+				name: "locked.py".into(),
+				source: "x = 1\n".into(),
+			},
+		),
+		(3, NewApp::PythonShell),
+	] {
+		doc.apply(Edit::AddPage {
+			at: PageId { problem: 0, page },
+			app: Some(app),
+		})
+		.unwrap();
+	}
+	doc.apply(Edit::SetSetting {
+		name: "readOnlyMode".into(),
+		value: "1".into(),
+	})
+	.unwrap();
+	doc.save().unwrap()
+}
+
+fn new_sim() -> SimCalculator {
+	let sim = SimCalculator::new(Model::NspireCx2TCas.profile());
+	sim.add_file("/School/hw.tns", &notes_doc()).unwrap();
+	sim.add_file("/School/old.tns", b"old document").unwrap();
+	sim.with_fs(|fs| fs.add_dir("/Physics", 0)).unwrap();
+	sim
+}
+
+fn setup_files(docs: &Path) {
+	std::fs::write(docs.join("Getting Started.tns"), notes_doc()).unwrap();
+	std::fs::write(
+		docs.join("Python Demo.tns"),
+		nspire_tns::python_program("demo", "for i in range(3):\n    print(i)\n").unwrap(),
+	)
+	.unwrap();
+	// TI's own size examples (ui-reference 2.2): 105543 B is 104 KB, 14534018 B is 14,194 KB.
+	std::fs::write(docs.join("Lesson 1.tns"), vec![0u8; 105_543]).unwrap();
+	std::fs::write(docs.join("Lesson 2.tns"), vec![0u8; 14_534_018]).unwrap();
+	std::fs::write(docs.join("notes.txt"), b"plain text").unwrap();
+	std::fs::create_dir_all(docs.join("examples/inner")).unwrap();
+	std::fs::write(docs.join("examples/inner/deep.tns"), notes_doc()).unwrap();
+}
+
+fn names_of(p: &Pane) -> Vec<String> {
+	p.rows().into_iter().map(|r| r.entry.name).collect()
+}
+
+fn computer_dir(p: &Pane) -> Option<PathBuf> {
+	match p.location() {
+		Location::Folder(Place::Computer(d)) => Some(d),
+		_ => None,
+	}
+}
+
+fn sizes(p: &Pane) -> Vec<(String, String)> {
+	p.rows()
+		.into_iter()
+		.map(|r| {
+			(
+				r.entry.name,
+				r.entry
+					.size
+					.map(nspire_desktop::model::format::size_kb)
+					.unwrap_or_default(),
+			)
+		})
+		.collect()
+}
+
+fn look_in_labels(p: &Pane) -> Vec<String> {
+	let m = p.look_in.model().unwrap();
+	(0..m.n_items())
+		.filter_map(|i| {
+			m.item(i)
+				.and_downcast::<gtk::StringObject>()
+				.map(|s| s.string().to_string())
+		})
+		.collect()
+}
+
+impl Ctx<'_> {
+	fn sim(&self) -> SimCalculator {
+		self.sim.borrow().clone()
+	}
+
+	fn wait(&self, what: &str, cond: impl FnMut() -> bool) -> Result<(), String> {
+		self.h.wait(what, 20, cond)
+	}
+
+	fn go(&self, pane: &Pane, loc: Location) -> Result<(), String> {
+		self.w.navigate(pane, loc.clone());
+		self.wait("navigation", || pane.location() == loc)?;
+		self.h.pump(200);
+		Ok(())
+	}
+
+	fn select(&self, pane: &Pane, names: &[&str]) -> Result<(), String> {
+		self.wait(&format!("rows {names:?}"), || {
+			let rows = names_of(pane);
+			names.iter().all(|n| rows.iter().any(|r| r == n))
+		})?;
+		pane.select_names(names);
+		self.w.set_active(pane.side);
+		check(pane.selected().len() == names.len(), || {
+			format!("selected {:?}", pane.selected())
+		})
+	}
+
+	fn connect(&self) -> Result<(), String> {
+		self.backend.attach(PORT, &self.sim());
+		self.wait("the handheld row", || self.w.selected_handheld().is_some())
+	}
+
+	fn handheld_root(&self) -> Location {
+		Location::Folder(Place::Handheld {
+			port: PORT.into(),
+			path: "/".into(),
+		})
+	}
+
+	fn handheld_at(&self, path: &str) -> Location {
+		Location::Folder(Place::Handheld {
+			port: PORT.into(),
+			path: path.into(),
+		})
+	}
+}
+
+fn startup_layout(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	check(w.win.title().as_deref() == Some("Nspire Desktop"), || {
+		format!("title {:?}", w.win.title())
+	})?;
+	check((w.win.default_width(), w.win.default_height()) == (1006, 704), || {
+		"default size".into()
+	})?;
+	c.wait("computer rows", || names_of(&w.computer).len() >= 6)?;
+	check(computer_dir(&w.computer).as_deref() == Some(c.docs.as_path()), || {
+		"starts in XDG Documents".into()
+	})?;
+	let s = sizes(&w.computer);
+	for (name, size) in [
+		("Lesson 1.tns", "104 KB"),
+		("Lesson 2.tns", "14,194 KB"),
+		("examples", ""),
+	] {
+		check(s.iter().any(|(n, z)| n == name && z == size), || {
+			format!("{name} {size} in {s:?}")
+		})?;
+	}
+	check(names_of(&w.computer)[0] == "examples", || {
+		"Name ▲: folders and files mixed, by name".into()
+	})?;
+	check(w.handheld.empty_text().as_deref() == Some(errors::NO_HANDHELD), || {
+		format!("{:?}", w.handheld.empty_text())
+	})?;
+	check(
+		!w.handheld.look_in.is_sensitive() && !w.handheld.gear.is_sensitive(),
+		|| "handheld controls disabled".into(),
+	)?;
+	check(look_in_labels(&w.handheld) == ["No handheld selected"], || {
+		format!("{:?}", look_in_labels(&w.handheld))
+	})?;
+	check(look_in_labels(&w.computer)[0] == "documents", || {
+		format!("{:?}", look_in_labels(&w.computer))
+	})?;
+	check(!w.action_enabled("capture") && !w.action_enabled("install-os"), || {
+		"handheld actions off".into()
+	})?;
+	c.h.shot("01-startup.png")?;
+	Ok(())
+}
+
+fn sorting_and_filter(c: &Ctx) -> Result<(), String> {
+	let p = &c.w.computer;
+	p.view.sort_by_column(Some(&p.size_col), gtk::SortType::Ascending);
+	c.h.pump(100);
+	let n = names_of(p);
+	check(
+		n[0] == "examples" && n.last().map(String::as_str) == Some("Lesson 2.tns"),
+		|| format!("size ▲ {n:?}"),
+	)?;
+	p.view.sort_by_column(Some(&p.size_col), gtk::SortType::Descending);
+	c.h.pump(100);
+	check(names_of(p)[0] == "Lesson 2.tns", || format!("size ▼ {:?}", names_of(p)))?;
+	c.h.shot("02-sort-size-desc.png")?;
+	p.view.sort_by_column(Some(&p.name_col), gtk::SortType::Ascending);
+	WidgetExt::activate_action(&c.w.win, "win.filter", Some(&"ti".to_variant())).map_err(|e| e.to_string())?;
+	c.h.pump(100);
+	check(!names_of(p).contains(&"notes.txt".to_owned()), || {
+		"TI content only hides notes.txt".into()
+	})?;
+	check(c.w.config.borrow().ti_only(), || "filter saved".into())?;
+	WidgetExt::activate_action(&c.w.win, "win.filter", Some(&"all".to_variant())).map_err(|e| e.to_string())?;
+	c.h.pump(100);
+	check(names_of(p).contains(&"notes.txt".to_owned()), || {
+		"all content shows notes.txt".into()
+	})
+}
+
+fn navigation(c: &Ctx) -> Result<(), String> {
+	let p = &c.w.computer;
+	let row = p
+		.rows()
+		.into_iter()
+		.find(|r| r.entry.name == "examples")
+		.ok_or("examples")?;
+	c.w.open_row(p, &row);
+	c.wait("entering examples", || computer_dir(p) == Some(c.docs.join("examples")))?;
+	c.wait("rows of examples", || names_of(p) == ["inner"])?;
+	let li = look_in_labels(p);
+	check(li[..2] == ["examples", "documents"], || format!("Look in chain {li:?}"))?;
+	check(li.iter().any(|l| l == "Home") && li.iter().any(|l| l == "/"), || {
+		format!("places {li:?}")
+	})?;
+	c.w.set_active(Side::Computer);
+	c.w.activate("up");
+	c.wait("up a level", || computer_dir(p).as_deref() == Some(c.docs.as_path()))?;
+	c.go(p, Location::Folder(Place::Computer(c.docs.join("examples/inner"))))?;
+	p.look_in.set_selected(2);
+	c.wait("Look in pick", || computer_dir(p).as_deref() == Some(c.docs.as_path()))
+}
+
+fn new_folder_and_rename(c: &Ctx) -> Result<(), String> {
+	let p = &c.w.computer;
+	c.w.set_active(Side::Computer);
+	c.w.activate("new-folder");
+	c.wait("inline rename of the new folder", || p.rename_entry().is_some())?;
+	check(c.docs.join("Folder").is_dir(), || "Folder created".into())?;
+	let e = p.rename_entry().ok_or("entry")?;
+	check(e.text() == "Folder", || format!("entry {:?}", e.text()))?;
+	e.set_text("Lab");
+	e.emit_activate();
+	c.wait("rename to Lab", || {
+		c.docs.join("Lab").is_dir() && names_of(p).contains(&"Lab".to_owned())
+	})?;
+	check(!c.docs.join("Folder").exists(), || "old name gone".into())
+}
+
+fn copy_paste_same_folder(c: &Ctx) -> Result<(), String> {
+	let p = &c.w.computer;
+	c.select(p, &["Getting Started.tns"])?;
+	c.w.activate("copy");
+	check(c.w.action_enabled("paste"), || "paste enabled after copy".into())?;
+	c.w.activate("paste");
+	c.wait("Copy of …", || c.docs.join("Copy of Getting Started.tns").exists())?;
+	c.w.activate("paste");
+	c.wait("Copy (2) of …", || {
+		c.docs.join("Copy (2) of Getting Started.tns").exists()
+	})?;
+	c.wait("rows", || {
+		names_of(p).contains(&"Copy (2) of Getting Started.tns".to_owned())
+	})
+}
+
+fn rename_clash(c: &Ctx) -> Result<(), String> {
+	let p = &c.w.computer;
+	c.select(p, &["Copy (2) of Getting Started.tns"])?;
+	c.w.activate("rename");
+	c.wait("rename entry", || p.rename_entry().is_some())?;
+	let e = p.rename_entry().ok_or("entry")?;
+	e.set_text("Getting Started.tns");
+	e.emit_activate();
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains(names::NAME_EXISTS), || text.clone())
+}
+
+fn delete_to_trash(c: &Ctx) -> Result<(), String> {
+	let p = &c.w.computer;
+	c.select(p, &["Copy (2) of Getting Started.tns"])?;
+	c.w.activate("delete");
+	let text = c.h.answer("Warning", "Yes")?;
+	check(
+		text.contains("Are you sure you want to delete \"Copy (2) of Getting Started.tns\"?"),
+		|| text.clone(),
+	)?;
+	c.wait("file gone", || !c.docs.join("Copy (2) of Getting Started.tns").exists())?;
+	let trash =
+		c.h.home
+			.join(".local/share/Trash/files/Copy (2) of Getting Started.tns");
+	check(trash.exists(), || format!("in the trash: {}", trash.display()))
+}
+
+fn hotplug_and_browse(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.connect()?;
+	c.wait("handheld row", || w.handheld_labels() == ["TI-Nspire CX II CAS"])?;
+	check(w.handheld.empty_text().is_none(), || {
+		"no empty text with a handheld".into()
+	})?;
+	check(look_in_labels(&w.handheld) == ["Connected Handhelds"], || {
+		format!("{:?}", look_in_labels(&w.handheld))
+	})?;
+	check(w.action_enabled("capture") && w.action_enabled("install-os"), || {
+		"handheld actions on".into()
+	})?;
+	c.h.shot("03-handheld-connected.png")?;
+	let row = w.handheld.rows().into_iter().next().ok_or("row")?;
+	w.open_row(&w.handheld, &row);
+	c.wait("handheld root", || w.handheld.location() == c.handheld_root())?;
+	c.wait("root rows", || names_of(&w.handheld) == ["Physics", "School"])?;
+	c.go(&w.handheld, c.handheld_at("/School"))?;
+	c.wait("School rows", || names_of(&w.handheld) == ["hw.tns", "old.tns"])?;
+	let s = sizes(&w.handheld);
+	check(s.iter().any(|(n, z)| n == "old.tns" && z == "1 KB"), || {
+		format!("{s:?}")
+	})?;
+	check(
+		look_in_labels(&w.handheld) == ["School", "TI-Nspire CX II CAS", "Connected Handhelds"],
+		|| format!("{:?}", look_in_labels(&w.handheld)),
+	)?;
+	c.h.shot("04-handheld-folder.png")?;
+	w.set_active(Side::Handheld);
+	w.activate("up");
+	c.wait("up to the root", || w.handheld.location() == c.handheld_root())?;
+	w.activate("up");
+	c.wait("up to the handheld list", || {
+		w.handheld.location() == Location::Handhelds
+	})?;
+	c.backend.detach(PORT);
+	c.wait("unplug", || {
+		w.handheld.empty_text().as_deref() == Some(errors::NO_HANDHELD)
+	})?;
+	check(w.selected_handheld().is_none(), || {
+		"nothing selected after unplug".into()
+	})?;
+	c.connect()
+}
+
+fn send_and_replace(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.go(&w.handheld, c.handheld_at("/School"))?;
+	c.select(&w.computer, &["Getting Started.tns"])?;
+	w.activate("copy");
+	w.set_active(Side::Handheld);
+	w.activate("paste");
+	let want = notes_doc();
+	c.wait("sent to the handheld", || {
+		c.sim().file("/School/Getting Started.tns").as_deref() == Some(&want[..])
+	})?;
+	c.wait("handheld rows", || {
+		names_of(&w.handheld).contains(&"Getting Started.tns".to_owned())
+	})?;
+	w.set_active(Side::Handheld);
+	w.activate("paste");
+	let text = c.h.answer("Warning", "Yes")?;
+	check(
+		text.contains(&transfer::replace_question("Getting Started.tns")),
+		|| text.clone(),
+	)?;
+	c.wait("transfer done", || {
+		c.h.window("Copying 1 of 1").is_none() && c.h.window("Preparing to Transfer").is_none()
+	})?;
+	// Cancel at the replace prompt ends with TI's message.
+	w.activate("paste");
+	c.h.answer("Warning", "Cancel")?;
+	let text = c.h.answer("Information", "OK")?;
+	check(text.contains(transfer::CANCELED), || text.clone())
+}
+
+fn unsupported_skipped(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.select(&w.computer, &["notes.txt"])?;
+	w.activate("copy");
+	w.set_active(Side::Handheld);
+	w.activate("paste");
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("Only TI-Nspire\u{2122} (.tns) files may be sent"), || {
+		text.clone()
+	})?;
+	check(c.sim().file("/School/notes.txt").is_none(), || "not sent".into())
+}
+
+fn receive_from_handheld(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.select(&w.handheld, &["hw.tns"])?;
+	w.activate("copy");
+	w.set_active(Side::Computer);
+	w.activate("paste");
+	c.wait("received", || {
+		std::fs::read(c.docs.join("hw.tns")).ok() == Some(notes_doc())
+	})?;
+	// A folder: walked, created and filled on the computer.
+	c.go(&w.handheld, c.handheld_root())?;
+	c.select(&w.handheld, &["School"])?;
+	w.activate("copy");
+	w.set_active(Side::Computer);
+	w.activate("paste");
+	// The file exists before its bytes are all written.
+	c.wait("folder received", || {
+		std::fs::read(c.docs.join("School/old.tns")).ok().as_deref() == Some(&b"old document"[..])
+	})
+}
+
+fn drops(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let doc = Item {
+		place: Place::Computer(c.docs.join("Python Demo.tns")),
+		is_dir: false,
+	};
+	let physics = Place::Handheld {
+		port: PORT.into(),
+		path: "/Physics".into(),
+	};
+	check(w.drop_items(vec![doc.clone()], physics), || "drop accepted".into())?;
+	c.wait("dropped onto a folder", || {
+		c.sim().file("/Physics/Python Demo.tns").is_some()
+	})?;
+	let os = Item {
+		place: Place::Computer(c.h.home.join("downloads/os.tcc2")),
+		is_dir: false,
+	};
+	check(
+		!w.drop_items(
+			vec![os, doc.clone()],
+			Place::Handheld {
+				port: PORT.into(),
+				path: "/".into(),
+			},
+		),
+		|| "refused".into(),
+	)?;
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains(transfer::OS_ALONE), || text.clone())?;
+	// Dropping where the items already are does nothing.
+	check(!w.drop_items(vec![doc], Place::Computer(c.docs.clone())), || {
+		"ignored".into()
+	})?;
+	// Files from the file manager arrive as a GdkFileList.
+	let list = gdk::FileList::from_array(&[gtk::gio::File::for_path(c.docs.join("Getting Started.tns"))]);
+	let target = Place::Handheld {
+		port: PORT.into(),
+		path: "/Physics".into(),
+	};
+	check(w.drop_value(&list.to_value(), target), || "file list drop".into())?;
+	c.wait("file-manager drop", || {
+		c.sim().file("/Physics/Getting Started.tns").is_some()
+	})
+}
+
+fn handheld_file_ops(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let p = &w.handheld;
+	c.go(p, c.handheld_at("/School"))?;
+	w.set_active(Side::Handheld);
+	w.activate("new-folder");
+	c.wait("inline rename on the handheld", || p.rename_entry().is_some())?;
+	let e = p.rename_entry().ok_or("entry")?;
+	e.set_text("Unit1");
+	e.emit_activate();
+	c.wait("folder on the handheld", || {
+		c.sim().with_fs(|fs| fs.exists("/School/Unit1"))
+	})?;
+	// The rename's reload has landed (and selected Unit1) before the next selection.
+	c.wait("rows", || names_of(p).contains(&"Unit1".to_owned()))?;
+	c.select(p, &["old.tns"])?;
+	w.activate("rename");
+	c.wait("rename entry", || p.rename_entry().is_some())?;
+	let e = p.rename_entry().ok_or("entry")?;
+	e.set_text("older");
+	e.emit_activate();
+	c.wait("renamed with .tns kept", || c.sim().file("/School/older.tns").is_some())?;
+	c.wait("rows", || names_of(p).contains(&"older.tns".to_owned()))?;
+	c.select(p, &["older.tns", "Unit1"])?;
+	w.activate("delete");
+	let text = c.h.answer("Warning", "Yes")?;
+	check(
+		text.contains("Are you sure you want to PERMANENTLY delete these files?"),
+		|| text.clone(),
+	)?;
+	c.wait("deleted on the handheld", || {
+		c.sim().file("/School/older.tns").is_none() && !c.sim().with_fs(|fs| fs.exists("/School/Unit1"))
+	})?;
+	// Copy within the handheld: a paste into the same folder makes a copy.
+	c.wait("rows", || names_of(p).contains(&"hw.tns".to_owned()))?;
+	c.select(p, &["hw.tns"])?;
+	w.activate("copy");
+	w.activate("paste");
+	c.wait("copy on the handheld", || {
+		c.sim().file("/School/Copy of hw.tns").is_some()
+	})
+}
+
+fn capture(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let id = c.h.xdotool(&["search", "--name", "^Nspire Desktop$"])?;
+	let id = id.lines().next().ok_or("window id")?.to_owned();
+	c.h.xdotool(&["windowfocus", "--sync", &id])?;
+	c.h.xdotool(&["key", "ctrl+j"])?;
+	c.wait("a capture from Ctrl+J", || w.captures.count() == 1)?;
+	check(w.toast_visible(), || "Screen Capture taken. View it.".into())?;
+	let caption = &w.captures.captions()[0];
+	check(caption.ends_with(" Image001") && caption.len() == 19, || {
+		caption.clone()
+	})?;
+	let formats = w.win.clipboard().formats();
+	check(formats.contains_type(gdk::Texture::static_type()), || {
+		format!("clipboard {formats}")
+	})?;
+	c.h.shot("05-capture-toast.png")?;
+	w.activate("capture");
+	c.wait("second capture", || w.captures.count() == 2)?;
+	w.activate("capture-window");
+	c.wait("capture window", || w.captures.window().is_visible())?;
+	check(!w.toast_visible(), || "View it. hides the popup".into())?;
+	check(w.captures.counter_text() == "2 of 2", || w.captures.counter_text())?;
+	c.h.shot("06-capture-window.png")?;
+	let cap = w.captures.window().clone();
+	cap.activate_action("cap.prev", None).map_err(|e| e.to_string())?;
+	check(w.captures.counter_text() == "1 of 2", || w.captures.counter_text())?;
+	cap.activate_action("cap.single", None).map_err(|e| e.to_string())?;
+	check(w.captures.single_view(), || "single view".into())?;
+	c.h.shot("07-capture-single.png")?;
+	cap.activate_action("cap.border", None).map_err(|e| e.to_string())?;
+	check(w.captures.current_has_border() == Some(false), || {
+		"border removed".into()
+	})?;
+	cap.activate_action("cap.thumbs", None).map_err(|e| e.to_string())?;
+	let out = c.h.home.join("pictures");
+	let saved = glib::MainContext::default().block_on(w.captures.save_one_to(0, &out.join("one")));
+	check(saved, || "saved one".into())?;
+	let png = std::fs::read(out.join("one.png")).map_err(|e| e.to_string())?;
+	check(&png[1..4] == b"PNG", || "PNG by default".into())?;
+	// Remove Border applies to saved images: 320 × 240 instead of 330 × 250.
+	check(u32::from_be_bytes([png[16], png[17], png[18], png[19]]) == 320, || {
+		"unbordered width".into()
+	})?;
+	let folder = out.join("11-17-2026 Image");
+	let ok = glib::MainContext::default().block_on(w.captures.save_into(&folder, &[0, 1]));
+	check(ok, || "saved into a folder".into())?;
+	for f in ["11-17-2026 Image 001.png", "11-17-2026 Image 002.png"] {
+		check(folder.join(f).exists(), || format!("{f} saved"))?;
+	}
+	// Saving again asks to replace: Replace All.
+	let caps = w.captures.clone();
+	let f2 = folder.clone();
+	glib::spawn_future_local(async move {
+		caps.save_into(&f2, &[0, 1]).await;
+	});
+	let text = c.h.answer("Warning", "Replace All")?;
+	check(
+		text.contains("File \"11-17-2026 Image 001.png\" already present.  Do you wish to replace it?"),
+		|| text.clone(),
+	)?;
+	w.config
+		.borrow_mut()
+		.set_capture_format(nspire_desktop::model::capture::Format::Jpeg);
+	let ok = glib::MainContext::default().block_on(w.captures.save_one_to(1, &out.join("two")));
+	check(
+		ok && std::fs::read(out.join("two.jpg")).is_ok_and(|b| b[..2] == [0xFF, 0xD8]),
+		|| "JPEG".into(),
+	)?;
+	w.config
+		.borrow_mut()
+		.set_capture_format(nspire_desktop::model::capture::Format::Png);
+	let text_err = {
+		let caps = w.captures.clone();
+		let bad = out.join("x.gif");
+		glib::spawn_future_local(async move {
+			caps.save_one_to(0, &bad).await;
+		});
+		c.h.answer("Error Saving ScreenShot(s)", "OK")?
+	};
+	check(text_err.contains(".gif is not supported."), || text_err.clone())?;
+	cap.activate_action("cap.close", None).map_err(|e| e.to_string())?;
+	c.wait("capture window hidden", || !cap.is_visible())?;
+	check(w.captures.count() == 2, || "captures stay after Close".into())
+}
+
+fn os_install(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let ext = c.sim().profile().os_extension;
+	let installed = c.sim().os_version();
+	let newer = Version {
+		build: installed.build + 1,
+		..installed
+	};
+	let dl = c.h.home.join("downloads");
+	let wrong_ext = if ext == ".tcc2" { ".tco2" } else { ".tcc2" };
+	std::fs::write(
+		dl.join(format!("wrong{wrong_ext}")),
+		nspire_sim::os_image(wrong_ext, newer, 64),
+	)
+	.unwrap();
+	let root = Place::Handheld {
+		port: PORT.into(),
+		path: "/".into(),
+	};
+	let os_item = |name: &str| Item {
+		place: Place::Computer(dl.join(name)),
+		is_dir: false,
+	};
+	check(
+		w.drop_items(vec![os_item(&format!("wrong{wrong_ext}"))], root.clone()),
+		|| "drop".into(),
+	)?;
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains(osupdate::WRONG_TYPE), || text.clone())?;
+	// Offline Check for OS Update finds the newer image in the OS folder.
+	std::fs::write(dl.join(format!("new{ext}")), nspire_sim::os_image(&ext, newer, 4096)).unwrap();
+	w.set_active(Side::Handheld);
+	w.activate("check-os-update");
+	let text = c.h.answer("Check for OS Update", "Continue")?;
+	check(text.contains("A newer version of the OS"), || text.clone())?;
+	let text = c.h.answer("Warning", "Yes")?;
+	check(
+		text.contains("You are about to upgrade your handheld operating system."),
+		|| text.clone(),
+	)?;
+	let text = c.h.answer("Information", "OK")?;
+	check(text.contains("successfully transferred"), || text.clone())?;
+	check(c.sim().installed_os_images().len() == 1, || "image installed".into())?;
+	// The handheld reboots: replug a fresh one for the remaining tests.
+	c.backend.detach(PORT);
+	c.wait("gone", || w.selected_handheld().is_none())?;
+	*c.sim.borrow_mut() = new_sim();
+	Ok(())
+}
+
+fn info_and_about(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.connect()?;
+	w.activate("handheld-info");
+	let (dlg, text) = c.h.dialog("Handheld Information", 10)?;
+	for field in [
+		"Device Type",
+		"Device ID",
+		"OS Version",
+		"Boot1 Version",
+		"Storage Capacity",
+		"Battery Status",
+		"OS File Type",
+	] {
+		check(text.contains(field), || format!("{field} missing: {text}"))?;
+	}
+	c.h.shot("08-handheld-info.png")?;
+	dlg.close();
+	let status = texts(w.win.upcast_ref()).join("|");
+	check(
+		status.contains("Handheld: TI-Nspire CX II CAS") && status.contains("Battery: "),
+		|| status.clone(),
+	)?;
+	w.activate("about");
+	c.h.wait("about", 10, || {
+		gtk::Window::list_toplevels()
+			.into_iter()
+			.any(|t| t.is::<gtk::AboutDialog>() && t.is_visible())
+	})?;
+	c.h.shot("09-about.png")?;
+	for t in gtk::Window::list_toplevels() {
+		if let Ok(a) = t.downcast::<gtk::AboutDialog>() {
+			a.close();
+		}
+	}
+	w.activate("preferences");
+	let (prefs, text) = c.h.dialog("Preferences", 10)?;
+	check(text.contains("Screen capture format:"), || text.clone())?;
+	c.h.shot("10-preferences.png")?;
+	prefs.close();
+	Ok(())
+}
+
+fn preview(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let p = &w.computer;
+	c.go(p, Location::Folder(Place::Computer(c.docs.clone())))?;
+	let row = p
+		.rows()
+		.into_iter()
+		.find(|r| r.entry.name == "Python Demo.tns")
+		.ok_or("doc row")?;
+	w.open_row(p, &row);
+	c.wait("document tab", || w.document_titles() == ["Python Demo"])?;
+	check(w.win.title().as_deref() == Some("Python Demo - Nspire Desktop"), || {
+		format!("{:?}", w.win.title())
+	})?;
+	let all = texts(w.win.upcast_ref()).join("\n");
+	check(all.contains("1.1  Python"), || "Page Sorter".into())?;
+	let src = w
+		.current_tab()
+		.and_then(|t| t.python_view())
+		.map(|v| v.source())
+		.unwrap_or_default();
+	check(src.contains("for i in range(3):"), || src.clone())?;
+	c.h.shot("11-open-python.png")?;
+	check(w.action_enabled("save-to-handheld"), || {
+		"Save to Handheld enabled".into()
+	})?;
+	// File ▸ Save to Handheld...: TI's dialog, the only handheld preselected, Save sends the document.
+	w.activate("save-to-handheld");
+	let (dlg, text) = c.h.dialog("Save to Handheld", 10)?;
+	check(text.contains("Document name:"), || text.clone())?;
+	c.h.wait("the handheld in the dialog", 10, || {
+		texts(dlg.upcast_ref()).iter().any(|t| t == "TI-Nspire CX II CAS")
+	})?;
+	c.h.shot("15-save-to-handheld.png")?;
+	common::find_button(dlg.upcast_ref(), "Save")
+		.ok_or("Save button")?
+		.emit_clicked();
+	c.wait("saved to the handheld", || c.sim().file("/Python Demo.tns").is_some())?;
+	w.activate("close-document");
+	c.wait("tab closed", || w.document_titles().is_empty())?;
+	check(w.win.title().as_deref() == Some("Nspire Desktop"), || {
+		"title back".into()
+	})?;
+	// From the handheld (double-click on a handheld document).
+	c.go(&w.handheld, c.handheld_at("/School"))?;
+	c.wait("rows", || names_of(&w.handheld).contains(&"hw.tns".to_owned()))?;
+	let row = w
+		.handheld
+		.rows()
+		.into_iter()
+		.find(|r| r.entry.name == "hw.tns")
+		.ok_or("hw row")?;
+	w.open_row(&w.handheld, &row);
+	c.wait("document from the handheld", || w.document_titles() == ["hw"])?;
+	let text = w
+		.current_tab()
+		.and_then(|t| t.notes_view())
+		.map(|v| v.text())
+		.unwrap_or_default();
+	check(text.contains("Welcome to Nspire Desktop."), || text.clone())?;
+	c.h.shot("12-open-notes.png")?;
+	w.activate("close-document");
+	check(
+		c.w.config
+			.borrow()
+			.recent()
+			.first()
+			.is_some_and(|r| r.ends_with("Python Demo.tns")),
+		|| "recent".into(),
+	)
+}
+
+fn real_input(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let p = &w.computer;
+	c.go(p, Location::Folder(Place::Computer(c.docs.clone())))?;
+	c.wait("rows", || names_of(p).contains(&"examples".to_owned()))?;
+	// Double-click the "examples" row with the pointer.
+	let label = find_label(p.view.upcast_ref(), "examples").ok_or("examples label")?;
+	let pt = label
+		.compute_point(&w.win, &gtk::graphene::Point::new(10.0, 5.0))
+		.ok_or("label position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&[
+		"mousemove",
+		&x.to_string(),
+		&y.to_string(),
+		"click",
+		"--repeat",
+		"2",
+		"--delay",
+		"80",
+		"1",
+	])?;
+	c.wait("double-click enters the folder", || {
+		computer_dir(p) == Some(c.docs.join("examples"))
+	})?;
+	// Keys go to the X input focus, which a closed dialog may have taken away.
+	let id = c.h.xdotool(&["search", "--name", "^Nspire Desktop$"])?;
+	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("window id")?])?;
+	// F2 on the explorer starts a rename; Escape cancels it.
+	c.wait("rows", || names_of(p) == ["inner"])?;
+	// Click the row, as a user selects it before pressing F2.
+	c.h.pump(200);
+	let label = find_label(p.view.upcast_ref(), "inner").ok_or("inner label")?;
+	let pt = label
+		.compute_point(&w.win, &gtk::graphene::Point::new(10.0, 5.0))
+		.ok_or("label position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+	c.wait("click selects the row", || p.selected().len() == 1)?;
+	c.h.xdotool(&["key", "F2"])?;
+	c.wait("F2 rename", || p.rename_entry().is_some())?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("Escape cancels", || p.rename_entry().is_none())?;
+	check(c.docs.join("examples/inner").is_dir(), || "unchanged".into())?;
+	// F10 opens the menu bar.
+	c.h.xdotool(&["key", "F10"])?;
+	c.h.shot("13-menu-file.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.h.pump(200);
+	Ok(())
+}
+
+fn find_check(w: &gtk::Widget, text: &str) -> Option<gtk::CheckButton> {
+	if let Some(b) = w
+		.downcast_ref::<gtk::CheckButton>()
+		.filter(|b| b.label().as_deref() == Some(text))
+	{
+		return Some(b.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(f) = find_check(&ch, text) {
+			return Some(f);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+fn os_update_online(c: &Ctx) -> Result<(), String> {
+	let (w, s) = (&c.w, &c.feed);
+	let installed = c.sim().os_version();
+	let name = |v: Version| format!("TI-NspireCXIICAS-{}.tcc2", version_string(v));
+	let serve = |v: Version| {
+		let json = format!("{{\"tcc2\": \"{}\"}}", version_string(v));
+		s.route("/version", Route::file(json.into_bytes(), Some("version.json")));
+		s.route(
+			"/tcc2",
+			Route::file(nspire_sim::os_image(".tcc2", v, 4096), Some(&name(v))),
+		);
+	};
+	serve(installed);
+	w.set_active(Side::Handheld);
+	w.activate("check-os-update");
+	let text = c.h.answer("Check for OS Update", "OK")?;
+	check(
+		text.contains("Your TI-Nspire CX II CAS operating system is up to date."),
+		|| text.clone(),
+	)?;
+	// A newer OS: TI's licence first; Cancel downloads nothing and records nothing.
+	let newer = Version {
+		patch: installed.patch + 1,
+		build: 10,
+		..installed
+	};
+	serve(newer);
+	w.activate("check-os-update");
+	let text = c.h.answer("Check for OS Update", "Continue")?;
+	check(
+		text.contains(&format!(
+			"A newer version of the OS ({}) is available.",
+			version_string(newer)
+		)),
+		|| text.clone(),
+	)?;
+	let (lic, text) = c.h.dialog("License Agreement", 10)?;
+	let terms = nspire_update::CX_II_LICENSE;
+	for part in [terms.name, terms.summary, &name(newer)] {
+		check(text.contains(part), || format!("{part:?} missing: {text}"))?;
+	}
+	let cont = common::find_button(lic.upcast_ref(), "Continue").ok_or("Continue")?;
+	check(!cont.is_sensitive(), || "Continue waits for an explicit accept".into())?;
+	common::find_button(lic.upcast_ref(), "Cancel")
+		.ok_or("Cancel")?
+		.emit_clicked();
+	c.h.pump(300);
+	let accepted = c.h.home.join(".config/nspire/ti-licenses-accepted");
+	check(!s.requests().iter().any(|r| r.starts_with("GET /tcc2")), || {
+		format!("{:?}", s.requests())
+	})?;
+	check(!accepted.exists(), || "no acceptance recorded".into())?;
+	// Accept: download, then the install flow and its checks.
+	w.activate("check-os-update");
+	c.h.answer("Check for OS Update", "Continue")?;
+	let (lic, _) = c.h.dialog("License Agreement", 10)?;
+	find_check(lic.upcast_ref(), "I accept the terms of the license agreement.")
+		.ok_or("accept")?
+		.set_active(true);
+	c.h.shot("16-license.png")?;
+	common::find_button(lic.upcast_ref(), "Continue")
+		.ok_or("Continue")?
+		.emit_clicked();
+	let text = c.h.answer("Warning", "Yes")?;
+	check(text.contains("You are about to upgrade"), || text.clone())?;
+	c.h.answer("Information", "OK")?;
+	check(c.sim().installed_os_images().len() == 1, || "installed".into())?;
+	let recorded = std::fs::read_to_string(&accepted).unwrap_or_default();
+	check(recorded.lines().any(|l| l == terms.id), || recorded.clone())?;
+	check(c.h.home.join(".cache/nspire/os").join(name(newer)).exists(), || {
+		"kept in the cache".into()
+	})?;
+	c.backend.detach(PORT);
+	c.wait("rebooted", || w.selected_handheld().is_none())?;
+	*c.sim.borrow_mut() = new_sim();
+	c.connect()?;
+	// Cancel while the download hangs: the dialog goes at once (the licence is not asked again).
+	let newest = Version { build: 11, ..newer };
+	serve(newest);
+	w.activate("check-os-update");
+	let (offer, _) = c.h.dialog("Check for OS Update", 20)?;
+	s.route("/tcc2", Route::Stall);
+	common::find_button(offer.upcast_ref(), "Continue")
+		.ok_or("Continue")?
+		.emit_clicked();
+	c.h.answer("Downloading OS Update", "Cancel")?;
+	let text = c.h.answer("Information", "OK")?;
+	check(text.contains(transfer::CANCELED), || text.clone())?;
+	check(c.sim().installed_os_images().is_empty(), || "nothing installed".into())?;
+	// No feed: the newest local image (the cached download) is offered; with none, TI's Connection Error.
+	*c.backend.feed.lock().unwrap() = "http://127.0.0.1:9/".into();
+	w.activate("check-os-update");
+	let text = c.h.answer("Check for OS Update", "Close")?;
+	check(text.contains(&version_string(newer)), || text.clone())?;
+	std::fs::remove_file(c.h.home.join(".cache/nspire/os").join(name(newer))).map_err(|e| e.to_string())?;
+	std::fs::remove_file(c.h.home.join("downloads/new.tcc2")).map_err(|e| e.to_string())?;
+	w.activate("check-os-update");
+	let text = c.h.answer("Connection Error", "Close")?;
+	check(text.contains("Cannot connect to the update web site."), || text.clone())?;
+	*c.backend.feed.lock().unwrap() = s.url();
+	Ok(())
+}
+
+fn drag_out(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.go(&w.handheld, c.handheld_root())?;
+	c.select(&w.handheld, &["School"])?;
+	let content = w.drag_content(&w.handheld.selected()).ok_or("no drag content")?;
+	check(content.formats().contain_mime_type("text/uri-list"), || {
+		format!("{}", content.formats())
+	})?;
+	// What a file manager's drop asks for: the files are copied from the handheld only now.
+	let out = gio::MemoryOutputStream::new_resizable();
+	glib::MainContext::default()
+		.block_on(content.write_mime_type_future("text/uri-list", &out, glib::Priority::DEFAULT))
+		.map_err(|e| e.to_string())?;
+	out.close(None::<&gio::Cancellable>).map_err(|e| e.to_string())?;
+	let text = String::from_utf8(out.steal_as_bytes().to_vec()).map_err(|e| e.to_string())?;
+	let paths: Vec<PathBuf> = text.lines().filter_map(|u| gio::File::for_uri(u).path()).collect();
+	check(
+		paths.len() == 1 && paths[0].starts_with(c.h.home.join("runtime")),
+		|| text.clone(),
+	)?;
+	check(
+		std::fs::read(paths[0].join("hw.tns")).ok() == c.sim().file("/School/hw.tns"),
+		|| "hw.tns copied".into(),
+	)
+}
+
+fn find_label(w: &gtk::Widget, text: &str) -> Option<gtk::Widget> {
+	if w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == text) {
+		return Some(w.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(f) = find_label(&ch, text) {
+			return Some(f);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+fn permission_denied(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.backend.detach(PORT);
+	c.wait("gone", || w.selected_handheld().is_none())?;
+	let sim = new_sim();
+	c.backend.attach_state("usb:3-1", &sim, DeviceState::PermissionDenied);
+	c.wait("udev fix shown", || {
+		w.handheld
+			.empty_text()
+			.is_some_and(|t| t.contains("udev") && t.contains("usb:3-1"))
+	})?;
+	let page = texts(w.win.upcast_ref()).join("\n");
+	check(page.contains("sudo udevadm control --reload-rules"), || {
+		format!("the full fix on the Handheld page: {page}")
+	})?;
+	c.h.shot("14-permission-denied.png")?;
+	c.backend.detach("usb:3-1");
+	c.wait("empty again", || {
+		w.handheld.empty_text().as_deref() == Some(errors::NO_HANDHELD)
+	})
+}
+
+fn watch_stream(c: &Ctx) -> Result<(), String> {
+	let (tx, rx) = mpsc::channel();
+	let backend = Arc::new(SimBackend {
+		watch: Mutex::new(Some(rx)),
+		watch_mode: true,
+		..SimBackend::default()
+	});
+	let sim = new_sim();
+	backend.attach("usb:2-4", &sim);
+	let w2 = nspire_desktop::ui::new_window(&c.h.app, backend.clone());
+	let mut s = SimBackend::summary("usb:2-4", &sim, DeviceState::Ready);
+	s.name = "Class Set 7".into();
+	tx.send(DeviceEvent::Added(s.clone())).unwrap();
+	c.h.wait("watched handheld", 20, || w2.selected_handheld().is_some())?;
+	check(w2.handheld_labels() == ["TI-Nspire CX II CAS"], || {
+		format!("{:?}", w2.handheld_labels())
+	})?;
+	tx.send(DeviceEvent::Removed(s)).unwrap();
+	c.h.wait("watched removal", 20, || w2.selected_handheld().is_none())?;
+	drop(tx);
+	w2.win.destroy();
+	Ok(())
+}
+
+fn close_with_unsaved_captures(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	// Capture once more so at least one capture is unsaved.
+	c.connect()?;
+	w.activate("capture");
+	c.wait("capture", || w.captures.unsaved())?;
+	w.win.close();
+	let text = c.h.answer("Warning", "Cancel")?;
+	check(
+		text.contains("Screens that have been added have not been saved."),
+		|| text.clone(),
+	)?;
+	check(w.win.is_visible(), || "Cancel keeps the window".into())?;
+	w.win.close();
+	c.h.answer("Warning", "No")?;
+	c.wait("window closed", || !w.win.is_visible())
+}
+
+fn tab(c: &Ctx) -> Result<DocTab, String> {
+	c.w.current_tab().ok_or_else(|| "no document tab".to_owned())
+}
+
+/// Focus the main window for xdotool keys (its title names the document).
+fn focus_main(c: &Ctx) -> Result<(), String> {
+	let id = c.h.xdotool(&["search", "--name", "Nspire Desktop$"])?;
+	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("window id")?])?;
+	c.h.pump(100);
+	Ok(())
+}
+
+fn find_entry(w: &gtk::Widget) -> Option<gtk::Entry> {
+	if let Some(e) = w.downcast_ref::<gtk::Entry>() {
+		return Some(e.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(e) = find_entry(&ch) {
+			return Some(e);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+fn find_named(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+	if w.widget_name() == name {
+		return Some(w.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(e) = find_named(&ch, name) {
+			return Some(e);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+fn calc_rows(c: &Ctx) -> Vec<(String, String)> {
+	c.w.current_tab()
+		.and_then(|t| t.calc_view())
+		.map(|v| v.rows())
+		.unwrap_or_default()
+}
+
+/// Type an entry on the Calculator's entry line with real keys and wait for its history row.
+fn calc_type(c: &Ctx, text: &str, approx: bool) -> Result<(String, String), String> {
+	let before = calc_rows(c).len();
+	let v = tab(c)?.calc_view().ok_or("no Calculator")?;
+	v.entry.grab_focus();
+	focus_main(c)?;
+	if text.is_ascii() && !text.contains(['/', '^']) {
+		c.h.xdotool(&["type", "--delay", "20", text])?;
+	} else {
+		// xdotool cannot type TI's symbols on Xvfb's keymap; `/` and `^` typed would open templates.
+		v.entry.set_text(text);
+		v.entry.set_position(-1);
+	}
+	c.h.xdotool(&["key", if approx { "ctrl+Return" } else { "Return" }])?;
+	c.h.wait(&format!("result of {text}"), 40, || calc_rows(c).len() == before + 1)?;
+	calc_rows(c).pop().ok_or_else(|| "no row".into())
+}
+
+fn editor_calculator(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	w.activate("new");
+	c.wait("Document1", || w.document_titles() == ["Document1"])?;
+	check(w.win.title().as_deref() == Some("Document1 - Nspire Desktop"), || {
+		format!("{:?}", w.win.title())
+	})?;
+	let all = texts(w.win.upcast_ref()).join("\n");
+	check(all.contains("Add Calculator") && all.contains("Add Notes"), || {
+		all.clone()
+	})?;
+	check(!w.action_enabled("undo") && w.action_enabled("save"), || {
+		"fresh document".into()
+	})?;
+	c.h.shot("20-new-document.png")?;
+	// "1" on TI's application list adds a Calculator.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "1"])?;
+	c.wait("Calculator", || tab(c).is_ok_and(|t| t.calc_view().is_some()))?;
+	check(w.action_enabled("undo"), || "Add Calculator is an undo step".into())?;
+	let (input, result) = calc_type(c, "1/3+2^10", false)?;
+	check(input == "1/3+2^10" && result == "3073/3", || {
+		format!("{input} = {result}")
+	})?;
+	let (_, r) = calc_type(c, "Define f(x)=x^2-2", false)?;
+	check(r == "Done", || r.clone())?;
+	let (_, r) = calc_type(c, "solve(f(x)=0,x)", false)?;
+	check(r == "x=\u{2212}\u{221a}(2) or x=\u{221a}(2)", || r.clone())?;
+	let (_, r) = calc_type(c, "sqrt(8)", true)?;
+	check(r == "2.82843", || r.clone())?;
+	let (_, r) = calc_type(c, "Ans*2", false)?;
+	check(r == "5.65685", || r.clone())?;
+	let (_, r) = calc_type(c, "ln(-3)", false)?;
+	check(r == "Error: Non-real result", || r.clone())?;
+	let (_, r) = calc_type(c, "5\u{2192}a", false)?;
+	check(r == "5", || r.clone())?;
+	let t = tab(c)?;
+	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	check(
+		vars.iter()
+			.any(|v| v.name == "f" && v.value == "x^2-2" && v.params.as_deref() == Some("x"))
+			&& vars.iter().any(|v| v.name == "a" && v.value == "5"),
+		|| format!("{vars:?}"),
+	)?;
+	check(t.dirty(), || "edited".into())?;
+	c.h.shot("21-calculator.png")?;
+	// Undo takes back the last entry and its variable; Redo brings both back.
+	w.activate("undo");
+	c.wait("undone", || calc_rows(c).len() == 6)?;
+	check(
+		t.doc.borrow().problem(0).is_ok_and(|p| p.variable("a").is_none()),
+		|| "a undone".into(),
+	)?;
+	w.activate("redo");
+	c.wait("redone", || calc_rows(c).len() == 7)?;
+	// The engine sees the variables the document has after undo and redo.
+	let (_, r) = calc_type(c, "a+f(3)", false)?;
+	check(r == "12", || r.clone())?;
+	Ok(())
+}
+
+fn calc_inputs(t: &DocTab, pane: PaneId) -> Vec<String> {
+	match t.doc.borrow().pane(pane).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Calculator(c)) => c.entries.iter().map(|e| e.input.clone()).collect(),
+		_ => Vec::new(),
+	}
+}
+
+/// Press keys on the focused Calculator's entry line.
+fn calc_keys(c: &Ctx, v: &nspire_desktop::ui::CalcView, keys: &[&str]) -> Result<(), String> {
+	v.entry.grab_focus_without_selecting();
+	focus_main(c)?;
+	let mut args = vec!["key"];
+	args.extend_from_slice(keys);
+	c.h.xdotool(&args)?;
+	c.h.pump(100);
+	Ok(())
+}
+
+fn editor_calculator_history(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	calc_type(c, "2+3", false)?;
+	calc_type(c, "6*7", false)?;
+	// Ans belongs to each Calculator, not to the problem's engine.
+	t.insert_page();
+	t.insert_app(NewApp::Calculator);
+	c.wait("page 1.2", || {
+		t.page() == PageId { problem: 0, page: 1 } && t.calc_view().is_some()
+	})?;
+	let (_, r) = calc_type(c, "10", false)?;
+	check(r == "10", || r.clone())?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("page 1.1", || t.calc_view().is_some_and(|v| v.rows().len() == 2))?;
+	let (_, r) = calc_type(c, "Ans+1", false)?;
+	check(r == "43", || format!("Ans of page 1.1: {r}"))?;
+	// Up selects the newest result, then its entry, then the result before; Enter copies without evaluating.
+	let v = t.calc_view().ok_or("calculator")?;
+	calc_keys(c, &v, &["Up"])?;
+	c.wait("newest result", || v.selected() == Some(5))?;
+	calc_keys(c, &v, &["Up", "Up"])?;
+	c.wait("result of 6*7", || v.selected() == Some(3))?;
+	c.h.shot("28-calculator-selection.png")?;
+	calc_keys(c, &v, &["Return"])?;
+	c.wait("copied", || v.entry.text() == "42")?;
+	check(v.selected().is_none() && v.rows().len() == 3, || {
+		"Enter on a selected item evaluated".into()
+	})?;
+	calc_keys(c, &v, &["Up"])?;
+	c.wait("selected", || v.selected() == Some(5))?;
+	calc_keys(c, &v, &["Down"])?;
+	c.wait("back on the entry line", || v.selected().is_none())?;
+	// Delete removes the selected pair as one undo step.
+	calc_keys(c, &v, &["Up", "Up", "Up"])?;
+	c.wait("result of 6*7", || v.selected() == Some(3))?;
+	calc_keys(c, &v, &["Delete"])?;
+	c.wait("pair removed", || v.rows().len() == 2)?;
+	check(calc_inputs(&t, pane(0, 0, 0)) == ["2+3", "Ans+1"], || {
+		format!("{:?}", calc_inputs(&t, pane(0, 0, 0)))
+	})?;
+	check(v.entry.text() == "42", || v.entry.text().to_string())?;
+	calc_keys(c, &v, &["Escape"])?;
+	c.wait("nothing selected", || v.selected().is_none())?;
+	// Undo takes back the deletion, not the entry line's text; typing before Redo keeps the redo step.
+	w.activate("undo");
+	c.wait("pair back", || t.calc_view().is_some_and(|v| v.rows().len() == 3))?;
+	t.calc_view().ok_or("calculator")?.entry.set_text("7*6");
+	w.activate("redo");
+	c.wait("deleted again", || t.calc_view().is_some_and(|v| v.rows().len() == 2))?;
+	// Clear History keeps what the entry line holds.
+	let v = t.calc_view().ok_or("calculator")?;
+	v.entry.set_text("1+");
+	w.activate("calc-clear-history");
+	c.wait("cleared", || v.rows().is_empty())?;
+	check(v.entry.text() == "1+", || v.entry.text().to_string())?;
+	// Utilities ▸ Unit Conversions inserts a unit at the cursor; ► converts.
+	w.show_toolbox("utilities");
+	v.entry.set_text("3_m\u{25ba}");
+	v.entry.set_position(-1);
+	let ft = find_named(w.win.upcast_ref(), "_ft")
+		.and_then(|r| r.downcast::<gtk::ListBoxRow>().ok())
+		.ok_or("no _ft row")?;
+	c.h.shot("30-unit-conversions.png")?;
+	ft.activate();
+	check(v.entry.text() == "3_m\u{25ba}_ft", || v.entry.text().to_string())?;
+	v.evaluate(&v.entry.text(), false);
+	c.wait("converted", || v.rows().len() == 1)?;
+	let r = v.rows().pop().map(|r| r.1).unwrap_or_default();
+	check(r == "9.84252*_ft", || r.clone())?;
+	w.show_toolbox("sorter");
+	// The Variables menu (Ctrl+L) lists the problem's variables and inserts the chosen one.
+	calc_type(c, "5\u{2192}a", false)?;
+	check(w.action_enabled("variables"), || "variables is disabled".into())?;
+	calc_keys(c, &v, &["ctrl+l"])?;
+	c.wait("Variables menu", || v.vars.is_visible())?;
+	let model = v.vars.menu_model().ok_or("no menu")?;
+	let labels: Vec<String> = (0..model.n_items())
+		.filter_map(|i| {
+			model
+				.item_attribute_value(i, "label", Some(glib::VariantTy::STRING))
+				.and_then(|l| l.get::<String>())
+		})
+		.collect();
+	check(labels == ["a"], || format!("{labels:?}"))?;
+	c.h.shot("29-calculator-variables.png")?;
+	v.vars.popdown();
+	WidgetExt::activate_action(&w.win, "win.calc-insert", Some(&"a".to_variant())).map_err(|e| e.to_string())?;
+	check(v.entry.text() == "a", || v.entry.text().to_string())?;
+	// The entry line is saved with the document and comes back on open; Ans comes from the history.
+	v.entry.set_text("a+1");
+	let path = c.h.home.join("calc-history.tns");
+	w.save_tab_to(&t, &path)?;
+	check(!t.dirty(), || "saved".into())?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let v = t.calc_view().ok_or("calculator")?;
+	check(v.entry.text() == "a+1", || v.entry.text().to_string())?;
+	v.entry.set_text("");
+	let (_, r) = calc_type(c, "Ans*2", false)?;
+	check(r == "10", || format!("Ans after reopening: {r}"))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Type on the focused window's keyboard.
+fn type_keys(c: &Ctx, text: &str) -> Result<(), String> {
+	c.h.xdotool(&["type", "--delay", "20", text])?;
+	c.h.pump(50);
+	Ok(())
+}
+
+fn editor_math_input(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("calculator")?;
+	v.entry.grab_focus();
+	focus_main(c)?;
+	// `/` makes a fraction of the operand before it and `^` an exponent; Right leaves them, as on TI.
+	type_keys(c, "1/3")?;
+	calc_keys(c, &v, &["Right"])?;
+	type_keys(c, "+2^10")?;
+	calc_keys(c, &v, &["Right"])?;
+	check(v.entry.text() == "1/3+2^10", || v.entry.text())?;
+	c.h.shot("31-structural-entry.png")?;
+	calc_keys(c, &v, &["Return"])?;
+	c.wait("fraction evaluated", || v.rows().len() == 1)?;
+	check(v.rows()[0] == ("1/3+2^10".into(), "3073/3".into()), || {
+		format!("{:?}", v.rows())
+	})?;
+	// Up from a denominator goes to the numerator and leaves the history alone.
+	type_keys(c, "x/y")?;
+	calc_keys(c, &v, &["Up"])?;
+	type_keys(c, "2")?;
+	check(v.entry.text() == "x2/y" && v.selected().is_none(), || {
+		format!("{} {:?}", v.entry.text(), v.selected())
+	})?;
+	// Backspace at the start of the denominator dissolves the fraction.
+	calc_keys(c, &v, &["Down", "Left", "BackSpace"])?;
+	check(v.entry.text() == "x2y", || v.entry.text())?;
+	// `(` brings its closing bracket, which `)` types over.
+	v.entry.set_text("");
+	type_keys(c, "(1+2)*3")?;
+	check(v.entry.text() == "(1+2)*3", || v.entry.text())?;
+	calc_keys(c, &v, &["Return"])?;
+	c.wait("brackets evaluated", || v.rows().len() == 2)?;
+	check(v.rows()[1].1 == "9", || format!("{:?}", v.rows()))?;
+	// Shift+Left selects, Ctrl+X cuts and Ctrl+V pastes linear text back as 2D.
+	type_keys(c, "a+b/c")?;
+	calc_keys(c, &v, &["Right", "shift+Left", "shift+Left", "ctrl+x"])?;
+	check(v.entry.text() == "a", || v.entry.text())?;
+	calc_keys(c, &v, &["ctrl+v"])?;
+	c.wait("pasted", || v.entry.text() == "a+b/c")?;
+	check(v.entry.editor().row().len() == 3, || {
+		format!("{:?}", v.entry.editor().row())
+	})?;
+	// Utilities ▸ Math Templates inserts into the entry line with the caret in the first field.
+	v.entry.set_text("");
+	w.show_toolbox("utilities");
+	let sqrt = find_named(w.win.upcast_ref(), "template-2")
+		.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
+		.ok_or("no square root template")?;
+	sqrt.activate();
+	check(!v.entry.editor().caret().path.is_empty(), || {
+		"caret not in the template".into()
+	})?;
+	c.h.shot("32-math-templates.png")?;
+	focus_main(c)?;
+	type_keys(c, "16")?;
+	check(v.entry.text() == "\u{221a}(16)", || v.entry.text())?;
+	calc_keys(c, &v, &["Return"])?;
+	c.wait("root evaluated", || v.rows().len() == 3)?;
+	check(v.rows()[2].1 == "4", || format!("{:?}", v.rows()))?;
+	// Ctrl+/ is an empty fraction; Tab walks its fields and leaves it.
+	calc_keys(c, &v, &["ctrl+slash", "1", "Tab", "4", "Tab", "plus", "1"])?;
+	check(v.entry.text() == "1/4+1", || v.entry.text())?;
+	// In a matrix Shift+Enter adds a column and Alt+Enter a row.
+	v.entry.set_text("");
+	find_named(w.win.upcast_ref(), "template-9")
+		.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
+		.ok_or("no 2 x 2 matrix template")?
+		.activate();
+	calc_keys(c, &v, &["1", "shift+Return", "alt+Return"])?;
+	let cells = |e: &nspire_math::edit::Editor| match e.row().first() {
+		Some(nspire_math::edit::Elem::Tpl(t)) => (t.kind.clone(), t.slots.len()),
+		other => (nspire_math::edit::Kind::Fraction, usize::from(other.is_some())),
+	};
+	check(
+		cells(&v.entry.editor()) == (nspire_math::edit::Kind::Matrix { cols: 3 }, 9) && v.rows().len() == 3,
+		|| format!("{:?}", v.entry.editor().row()),
+	)?;
+	// The m x n matrix asks for its size.
+	v.entry.set_text("");
+	find_named(w.win.upcast_ref(), "template-12")
+		.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
+		.ok_or("no m x n matrix template")?
+		.activate();
+	c.h.answer("Matrix", "OK")?;
+	c.wait("matrix inserted", || !v.entry.editor().is_empty())?;
+	check(
+		cells(&v.entry.editor()) == (nspire_math::edit::Kind::Matrix { cols: 2 }, 4),
+		|| format!("{:?}", v.entry.editor().row()),
+	)?;
+	// Moving the caret keeps the text a field was opened with, so unedited documents save as they were.
+	v.entry.set_text("((a)/(b))");
+	v.entry.set_position(0);
+	check(v.entry.text() == "((a)/(b))", || v.entry.text())?;
+	v.entry.set_text("");
+	w.show_toolbox("sorter");
+	// A Notes math box takes the same keys and stores linear text.
+	t.insert_page();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let n = t.notes_view().ok_or("notes")?;
+	w.activate("notes-math-box");
+	focus_main(c)?;
+	type_keys(c, "1/2")?;
+	c.h.xdotool(&["key", "Right"])?;
+	type_keys(c, "+1/4")?;
+	c.h.xdotool(&["key", "Right", "Return"])?;
+	c.wait("math box result", || n.results() == ["3/4"])?;
+	n.flush();
+	check(notes_text(&t, t.active_pane()) == "1/2+1/4", || {
+		notes_text(&t, t.active_pane())
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn stored_notes(t: &DocTab) -> Result<nspire_doc::apps::Notes, String> {
+	match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Notes(n)) => Ok(n),
+		other => Err(format!("{other:?}")),
+	}
+}
+
+/// Text formats, math box actions, images and a Q&A page.
+fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{Inline, TextFormat};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	// Superscript and subscript exclude each other; strikethrough is a format of its own.
+	let b = v.buffer();
+	b.insert_at_cursor("x2 H2O no");
+	b.select_range(&b.iter_at_offset(1), &b.iter_at_offset(2));
+	w.activate("notes-superscript");
+	b.select_range(&b.iter_at_offset(4), &b.iter_at_offset(5));
+	w.activate("notes-superscript");
+	w.activate("notes-subscript");
+	b.select_range(&b.iter_at_offset(7), &b.iter_at_offset(9));
+	w.activate("notes-strike");
+	v.flush();
+	let n = stored_notes(&t)?;
+	let runs: Vec<(String, TextFormat)> = n.paragraphs[0]
+		.items
+		.iter()
+		.filter_map(|i| match i {
+			Inline::Text(r) => Some((r.text.clone(), n.format_of(r.format))),
+			_ => None,
+		})
+		.collect();
+	let marked = |f: fn(&TextFormat) -> bool| -> Vec<&str> {
+		runs.iter().filter(|(_, x)| f(x)).map(|(t, _)| t.as_str()).collect()
+	};
+	check(
+		marked(|f| f.superscript) == ["2"] && marked(|f| f.subscript) == ["2"] && marked(|f| f.strike) == ["no"],
+		|| format!("{runs:?}"),
+	)?;
+	// Evaluate Selection replaces the selected part of a math box with its result.
+	b.place_cursor(&b.end_iter());
+	b.insert_at_cursor(" ");
+	w.activate("notes-math-box");
+	focus_main(c)?;
+	type_keys(c, "2*3+1")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("math box result", || v.results() == ["7"])?;
+	let m = v.math_boxes().pop().ok_or("no math box")?;
+	c.h.xdotool(&["key", "Left", "Left", "shift+Left", "shift+Left", "shift+Left"])?;
+	c.h.pump(100);
+	w.activate("notes-evaluate-selection");
+	c.wait("selection evaluated", || m.text() == "6+1")?;
+	// A deactivated box is stored as such and keeps its result while it changes.
+	w.activate("notes-deactivate");
+	let boxes = |n: &nspire_doc::apps::Notes| -> Vec<(String, bool)> {
+		n.paragraphs
+			.iter()
+			.flat_map(|p| p.items.iter())
+			.filter_map(|i| match i {
+				Inline::Math(m) => Some((m.text().to_owned(), m.active())),
+				_ => None,
+			})
+			.collect()
+	};
+	check(boxes(&stored_notes(&t)?) == [("6+1".to_owned(), false)], || {
+		format!("{:?}", stored_notes(&t).map(|n| boxes(&n)))
+	})?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "End", "BackSpace", "5", "Return"])?;
+	c.h.pump(300);
+	w.activate("notes-evaluate");
+	c.h.pump(300);
+	check(m.text() == "6+5" && v.results() == ["7"], || {
+		format!("{} {:?}", m.text(), v.results())
+	})?;
+	w.activate("notes-activate");
+	c.wait("activated box evaluated", || v.results() == ["11"])?;
+	check(boxes(&stored_notes(&t)?) == [("6+5".to_owned(), true)], || {
+		format!("{:?}", stored_notes(&t).map(|n| boxes(&n)))
+	})?;
+	c.h.shot("33-notes-tools.png")?;
+	// Insert ▸ Image: the attachment and its place in the text are one undo step.
+	let png = c.docs.join("dot.png");
+	let rgba: Vec<u8> = (0..4 * 2).flat_map(|i| [200, (i * 30) as u8, 40, 255]).collect();
+	gdk::MemoryTexture::new(4, 2, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from(&rgba), 16)
+		.save_to_png(&png)
+		.map_err(|e| e.to_string())?;
+	let image = nspire_desktop::ui::notes::load_image(&png)?;
+	check((image.width, image.height) == (4, 2), || {
+		format!("{}x{}", image.width, image.height)
+	})?;
+	b.place_cursor(&b.end_iter());
+	check(v.insert_image(image), || "image not inserted".into())?;
+	let images = |t: &DocTab| -> Vec<(String, u32, bool)> {
+		let n = stored_notes(t).unwrap_or_else(|_| nspire_doc::apps::Notes {
+			paragraphs: Vec::new(),
+			legacy: true,
+			formats: Vec::new(),
+			answer: None,
+		});
+		n.paragraphs
+			.iter()
+			.flat_map(|p| p.items.iter())
+			.filter_map(|i| match i {
+				Inline::Image(r) => Some((r.name.clone(), r.width, t.doc.borrow().file(&r.name).is_some())),
+				_ => None,
+			})
+			.collect()
+	};
+	let stored = images(&t);
+	check(stored.len() == 1 && stored[0].1 == 4 && stored[0].2, || {
+		format!("{stored:?}")
+	})?;
+	check(v.pictures().len() == 1, || format!("{} pictures", v.pictures().len()))?;
+	w.activate("undo");
+	c.wait("image undone", || images(&t).is_empty())?;
+	check(t.doc.borrow().file(&stored[0].0).is_none(), || {
+		"the attachment outlived its undo".into()
+	})?;
+	w.activate("redo");
+	c.wait("image redone", || {
+		images(&t) == stored && t.notes_view().is_some_and(|v| v.pictures().len() == 1)
+	})?;
+	// JPEG and BMP files load too.
+	let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file(&png).map_err(|e| e.to_string())?;
+	for (ext, kind) in [("jpg", "jpeg"), ("bmp", "bmp")] {
+		let path = c.docs.join(format!("dot.{ext}"));
+		pixbuf.savev(&path, kind, &[]).map_err(|e| e.to_string())?;
+		let img = nspire_desktop::ui::notes::load_image(&path)?;
+		check((img.width, img.height) == (4, 2), || {
+			format!("{ext}: {}x{}", img.width, img.height)
+		})?;
+	}
+	// An image too large for a document is refused and leaves the text as it was.
+	let v = t.notes_view().ok_or("notes")?;
+	let before = v.text();
+	let huge = nspire_doc::image::Image {
+		width: 4200,
+		height: 4100,
+		rgba: vec![255; 4200 * 4100 * 4],
+	};
+	check(!v.insert_image(huge), || "a 4200 x 4100 image was accepted".into())?;
+	c.h.answer("Error", "OK")?;
+	check(
+		images(&t) == stored && v.pictures().len() == 1 && v.text() == before,
+		|| format!("{:?} {} {:?}", images(&t), v.pictures().len(), v.text()),
+	)?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	// A Q&A page shows its question and its answer; both are edited.
+	let path = c.docs.join("Question.tns");
+	std::fs::write(&path, qa_doc()).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("Q&A document opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	let a = v.answer().ok_or("no answer view")?;
+	check(v.text() == "Why?" && a.text() == "Because.", || {
+		format!("{:?} / {:?}", v.text(), a.text())
+	})?;
+	focus_main(c)?;
+	a.view.grab_focus();
+	c.h.pump(100);
+	let ab = a.buffer();
+	ab.place_cursor(&ab.end_iter());
+	ab.insert_at_cursor(" Yes");
+	ab.select_range(&ab.iter_at_offset(9), &ab.iter_at_offset(12));
+	w.activate("notes-bold");
+	v.flush();
+	let n = stored_notes(&t)?;
+	let answer = n.answer.as_deref().ok_or("answer lost")?;
+	let bold: Vec<&str> = answer.paragraphs[0]
+		.items
+		.iter()
+		.filter_map(|i| match i {
+			Inline::Text(r) if answer.format_of(r.format).bold => Some(r.text.as_str()),
+			_ => None,
+		})
+		.collect();
+	check(
+		n.plain_text() == "Why?" && answer.plain_text() == "Because. Yes" && bold == ["Yes"],
+		|| format!("{:?} / {:?} {bold:?}", n.plain_text(), answer.plain_text()),
+	)?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn editor_settings(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = tab(c)?;
+	w.activate("document-settings");
+	let (dlg, text) = c.h.dialog("Document Settings", 10)?;
+	for label in ["Display Digits:", "Angle:", "Calculation Mode:", "General Settings"] {
+		check(text.contains(label), || text.clone())?;
+	}
+	c.h.shot("22-document-settings.png")?;
+	let combo = |name: &str| {
+		find_named(dlg.upcast_ref(), name)
+			.and_then(|w| w.downcast::<gtk::DropDown>().ok())
+			.ok_or_else(|| format!("no {name}"))
+	};
+	check(combo("ddig")?.selected() == 6, || "Float6".into())?;
+	combo("angf")?.set_selected(1);
+	combo("ddig")?.set_selected(3);
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("settings stored", || {
+		t.doc.borrow().setting("angf").as_deref() == Some("2")
+	})?;
+	check(t.doc.borrow().setting("ddig").as_deref() == Some("4"), || {
+		"Float3".into()
+	})?;
+	let all = texts(w.win.upcast_ref()).join("\n");
+	check(all.contains("DEG"), || "angle mode in the page frame".into())?;
+	let (_, r) = calc_type(c, "sin(30)", false)?;
+	check(r == "1/2", || r.clone())?;
+	let (_, r) = calc_type(c, "1/7", true)?;
+	check(r == "0.143", || r.clone())?;
+	Ok(())
+}
+
+fn editor_pages(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = tab(c)?;
+	w.activate("insert-page");
+	c.wait("page 1.2", || t.page() == PageId { problem: 0, page: 1 })?;
+	w.activate("insert-problem");
+	c.wait("page 2.1", || t.page() == PageId { problem: 1, page: 0 })?;
+	let all = texts(w.win.upcast_ref()).join("\n");
+	check(all.contains("Problem 2") && all.contains("2.1"), || all.clone())?;
+	w.show_toolbox("sorter");
+	c.h.shot("23-page-sorter.png")?;
+	w.activate("prev-page");
+	c.wait("back to 1.2", || t.page() == PageId { problem: 0, page: 1 })?;
+	// Page Sorter selection navigates.
+	let row = find_named(w.sorter.upcast_ref(), "page:0:0")
+		.and_then(|r| r.downcast::<gtk::ListBoxRow>().ok())
+		.ok_or("sorter row 1.1")?;
+	w.sorter.select_row(Some(&row));
+	c.wait("sorter goes to 1.1", || t.page() == PageId { problem: 0, page: 0 })?;
+	// Drag 1.1 behind the empty page, then undo.
+	t.move_page(PageId { problem: 0, page: 0 }, PageId { problem: 0, page: 1 });
+	c.wait("moved", || {
+		t.doc
+			.borrow()
+			.problem(0)
+			.and_then(|p| p.page(1))
+			.is_ok_and(|p| p.pane_count() == 1)
+	})?;
+	w.activate("undo");
+	c.wait("move undone", || {
+		t.doc
+			.borrow()
+			.problem(0)
+			.and_then(|p| p.page(0))
+			.is_ok_and(|p| p.pane_count() == 1)
+	})?;
+	// Delete the empty page 1.2 and problem 2 (its last page: TI asks).
+	t.go_to(PageId { problem: 0, page: 1 });
+	w.activate("delete-page");
+	c.wait("page deleted", || {
+		t.doc.borrow().problem(0).is_ok_and(|p| p.page_count() == 1)
+	})?;
+	t.go_to(PageId { problem: 1, page: 0 });
+	w.activate("delete-page");
+	let text = c.h.answer("Delete Page", "Yes")?;
+	check(text.contains("Would you like to delete last page?"), || text.clone())?;
+	c.wait("problem deleted", || t.doc.borrow().problem_count() == 1)?;
+	w.show_toolbox("explorer");
+	Ok(())
+}
+
+fn editor_notes(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = tab(c)?;
+	w.activate("insert-notes");
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	let b = v.buffer();
+	b.insert_at_cursor("Hello world");
+	b.select_range(&b.iter_at_offset(6), &b.iter_at_offset(11));
+	w.activate("notes-bold");
+	b.place_cursor(&b.end_iter());
+	b.insert_at_cursor("\nSum: ");
+	w.activate("notes-math-box");
+	focus_main(c)?;
+	c.h.xdotool(&["type", "--delay", "20", "2+3*a"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("math box result", || v.results() == ["17"])?;
+	v.flush();
+	let notes = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Notes(n)) => n,
+		other => return Err(format!("{other:?}")),
+	};
+	check(notes.plain_text() == "Hello world\nSum: 2+3*a", || notes.plain_text())?;
+	let bold: Vec<String> = notes.paragraphs[0]
+		.items
+		.iter()
+		.filter_map(|i| match i {
+			nspire_doc::apps::Inline::Text(r) if notes.format_of(r.format).bold => Some(r.text.clone()),
+			_ => None,
+		})
+		.collect();
+	check(bold == ["world"], || format!("{bold:?}"))?;
+	c.h.shot("24-notes.png")?;
+	// Italic while typing, then Undo of the whole typing burst.
+	b.place_cursor(&b.end_iter());
+	w.activate("notes-italic");
+	b.insert_at_cursor(" done");
+	v.flush();
+	check(v.text().ends_with("2+3*a done"), || v.text())?;
+	let stored = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Notes(n)) => n.plain_text(),
+		other => format!("{other:?}"),
+	};
+	check(stored.ends_with("2+3*a done"), || format!("stored: {stored:?}"))?;
+	w.activate("undo");
+	c.wait("typing undone", || {
+		t.notes_view().is_some_and(|v| v.text() == "Hello world\nSum: 2+3*a")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.notes_view().map(|v| v.text())))?;
+	Ok(())
+}
+
+fn editor_python(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = tab(c)?;
+	w.activate("insert-python");
+	let (dlg, text) = c.h.dialog("New", 10)?;
+	check(text.contains("Name:"), || text.clone())?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("hello");
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("Python editor", || t.python_view().is_some())?;
+	let v = t.python_view().ok_or("python")?;
+	v.buffer()
+		.set_text("n = int(input('n? '))\nfor i in range(2):\n    print('Hello', n * 2 + i)\n");
+	c.h.shot("25-python-editor.png")?;
+	w.activate("python-run");
+	c.wait("Shell page", || !t.shell_views().is_empty())?;
+	c.h.wait("input prompt", 20, || t.python.transcript().contains("n? "))?;
+	let shell = t.shell_views().first().cloned().ok_or("shell")?;
+	shell.entry.set_text("20");
+	shell.entry.emit_activate();
+	c.h.wait("program output", 20, || t.python.transcript().contains("Hello 41"))?;
+	c.h.wait("finished", 10, || !t.python.running())?;
+	shell.entry.set_text("n + 1");
+	shell.entry.emit_activate();
+	c.h.wait("shell expression", 20, || t.python.transcript().ends_with("21\n"))?;
+	shell.entry.set_text("undefined_name");
+	shell.entry.emit_activate();
+	c.h.wait("error shown", 20, || t.python.transcript().contains("NameError"))?;
+	c.h.shot("26-python-shell.png")?;
+	let src = t
+		.doc
+		.borrow()
+		.file("hello.py")
+		.map(|f| String::from_utf8_lossy(&f.data).into_owned());
+	check(
+		src.as_deref().is_some_and(|s| s.contains("print('Hello', n * 2 + i)")),
+		|| format!("{src:?}"),
+	)?;
+	Ok(())
+}
+
+/// Red, green, blue of a pixel of the Python drawing screen.
+fn screen_pixel(t: &DocTab, x: usize, y: usize) -> Option<(u8, u8, u8)> {
+	let mut image = python::render(&t.python.canvas())?;
+	let stride = usize::try_from(image.stride()).ok()?;
+	let data = image.data().ok()?;
+	let word = u32::from_ne_bytes(data.get(y * stride + x * 4..y * stride + x * 4 + 4)?.try_into().ok()?);
+	let [_, r, g, b] = word.to_be_bytes();
+	Some((r, g, b))
+}
+
+/// A program that draws takes over the Shell page with the drawing screen; keys and the pointer reach
+/// `get_key` and `get_mouse`; a key after the end brings the Shell back. F12 breaks, Esc goes to `get_key`.
+fn editor_python_screen(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::PythonEditor {
+		name: "draw".into(),
+		source: String::new(),
+	});
+	let v = t.python_view().ok_or("python")?;
+	v.buffer().set_text(
+		"from ti_draw import *\nfrom ti_system import get_key, get_mouse\nset_color(255, 0, 0)\n\
+		 fill_rect(10, 20, 30, 40)\nk = get_key(1)\nprint('key', k, get_mouse())\n",
+	);
+	w.activate("python-run");
+	c.wait("Shell page", || !t.shell_views().is_empty())?;
+	let shell = t.shell_views().first().cloned().ok_or("shell")?;
+	c.wait("drawing screen", || t.python.drawing() && shell.showing_screen())?;
+	c.wait("red rectangle", || screen_pixel(&t, 20, 30) == Some((255, 0, 0)))?;
+	check(screen_pixel(&t, 50, 30) == Some((255, 255, 255)), || {
+		format!("{:?}", screen_pixel(&t, 50, 30))
+	})?;
+	c.h.shot("28-python-screen.png")?;
+	focus_main(c)?;
+	let area = &shell.screen;
+	let pt = area
+		.compute_point(
+			&w.win,
+			&gtk::graphene::Point::new(area.width() as f32 / 2.0, area.height() as f32 / 2.0),
+		)
+		.ok_or("screen position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+	c.h.pump(200);
+	check(area.has_focus(), || "the drawing screen has no keyboard focus".into())?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.wait("program ended", 20, || !t.python.running())?;
+	let log = t.python.transcript();
+	let mouse = log
+		.lines()
+		.find_map(|l| l.strip_prefix("key enter ("))
+		.and_then(|r| r.strip_suffix(')'))
+		.and_then(|r| r.split_once(", "))
+		.and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?)));
+	check(
+		mouse.is_some_and(|(x, y)| (157..=160).contains(&x) && (104..=107).contains(&y)),
+		|| log.clone(),
+	)?;
+	check(shell.showing_screen(), || "the drawing stays until a key".into())?;
+	c.h.xdotool(&["key", "space"])?;
+	c.wait("Shell back", || !t.python.drawing() && !shell.showing_screen())?;
+	c.wait("input line focused", || {
+		shell.entry.has_focus() || shell.entry.focus_child().is_some()
+	})?;
+	// Text mode: Esc reaches a program that reads keys, F12 breaks one that does not.
+	shell.entry.set_text("from ti_system import get_key");
+	shell.entry.emit_activate();
+	c.h.wait("import", 20, || !t.python.running())?;
+	shell.entry.set_text("while get_key() != 'esc': pass");
+	shell.entry.emit_activate();
+	c.h.wait("loop running", 20, || t.python.running())?;
+	c.h.pump(200);
+	c.h.xdotool(&["key", "Escape"])?;
+	c.h.wait("Esc ends the loop", 20, || !t.python.running())?;
+	check(!t.python.transcript().contains("KeyboardInterrupt"), || {
+		t.python.transcript()
+	})?;
+	shell.entry.set_text("while True: pass");
+	shell.entry.emit_activate();
+	c.h.wait("loop running", 20, || t.python.running())?;
+	c.h.pump(200);
+	c.h.xdotool(&["key", "F12"])?;
+	c.h.wait("F12 breaks", 20, || !t.python.running())?;
+	check(t.python.transcript().contains("KeyboardInterrupt"), || {
+		t.python.transcript()
+	})?;
+	// F12 also breaks a program waiting at input(); the next line is a command again.
+	python::clear_history(&t);
+	shell.entry.set_text("input('q? ')");
+	shell.entry.emit_activate();
+	c.h.wait("input prompt", 20, || t.python.transcript().contains("q? "))?;
+	c.h.xdotool(&["key", "F12"])?;
+	c.h.wait("F12 breaks input()", 20, || {
+		!t.python.running() && t.python.transcript().contains("KeyboardInterrupt")
+	})?;
+	shell.entry.set_text("6 * 7");
+	shell.entry.emit_activate();
+	c.h.wait("a command after the Break", 20, || {
+		t.python.transcript().ends_with("42\n")
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// The editor's Run menu (Check Syntax & Save with Ctrl+B, Go to Shell), the Shell's Tools menu (Rerun Last
+/// Program, Clear History), the Variables menu and the Shell's command recall.
+fn editor_python_tools(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::PythonEditor {
+		name: "tools".into(),
+		source: String::new(),
+	});
+	let v = t.python_view().ok_or("python")?;
+	v.buffer().set_text("x = 1\nif x\n    pass\n");
+	focus_main(c)?;
+	v.view.grab_focus();
+	c.h.xdotool(&["key", "ctrl+b"])?;
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("Line 2: SyntaxError"), || text.clone())?;
+	let b = v.buffer();
+	check(b.iter_at_mark(&b.get_insert()).line() == 1, || {
+		"cursor not on line 2".into()
+	})?;
+	check(
+		t.doc
+			.borrow()
+			.file("tools.py")
+			.is_some_and(|f| f.data.starts_with(b"x = 1\nif x")),
+		|| "Check Syntax & Save stores the program".into(),
+	)?;
+	b.set_text("x = 41\ndef f():\n    return x + 1\n");
+	w.activate("python-check");
+	c.h.pump(1500);
+	check(c.h.window("Error").is_none(), || {
+		"a valid program reported an error".into()
+	})?;
+	w.activate("python-go-shell");
+	c.wait("Shell page", || {
+		t.active_kind() == Some(nspire_doc::AppKind::PythonShell)
+	})?;
+	check(t.python.transcript().is_empty(), || "Go to Shell does not run".into())?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("editor", || t.python_view().is_some())?;
+	w.activate("python-run");
+	c.wait("Shell page", || !t.shell_views().is_empty())?;
+	c.h.wait("finished", 20, || {
+		!t.python.running() && t.python.globals().iter().any(|n| n == "f")
+	})?;
+	check(t.python.globals() == ["f", "x"], || format!("{:?}", t.python.globals()))?;
+	check(w.action_enabled("python-var"), || "python-var is disabled".into())?;
+	let shell = t.shell_views().first().cloned().ok_or("shell")?;
+	WidgetExt::activate_action(&w.win, "win.python-var", Some(&"x".to_variant())).map_err(|e| e.to_string())?;
+	check(shell.entry.text() == "x", || shell.entry.text().to_string())?;
+	shell.entry.set_text("f()");
+	shell.entry.emit_activate();
+	c.h.wait("f()", 20, || t.python.transcript().ends_with("42\n"))?;
+	focus_main(c)?;
+	shell.entry.grab_focus();
+	c.h.xdotool(&["key", "Up"])?;
+	c.wait("recall", || shell.entry.text() == "f()")?;
+	w.activate("python-clear-history");
+	check(t.python.transcript().is_empty(), || t.python.transcript())?;
+	shell.entry.set_text("x");
+	shell.entry.emit_activate();
+	c.h.wait("variables survive Clear History", 20, || {
+		t.python.transcript().ends_with("41\n")
+	})?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("editor", || t.python_view().is_some())?;
+	t.python_view().ok_or("python")?.buffer().set_text("print('again')\n");
+	w.activate("python-go-shell");
+	c.wait("Shell page", || {
+		t.active_kind() == Some(nspire_doc::AppKind::PythonShell)
+	})?;
+	w.activate("python-rerun");
+	c.h.wait("rerun", 20, || {
+		!t.python.running()
+			&& t.python
+				.transcript()
+				.ends_with(">>>#Running tools.py\n>>>from tools import *\nagain\n")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	// The Shell's variables are in the Python pages' tools only.
+	shell.entry.set_text("y = 1");
+	shell.entry.emit_activate();
+	c.h.wait("y", 20, || t.python.globals() == ["y"])?;
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator page", || {
+		t.active_kind() == Some(nspire_doc::AppKind::Calculator)
+	})?;
+	let menu = t.tools_menu().ok_or("tools")?;
+	let headings: Vec<String> = (0..menu.n_items())
+		.filter_map(|s| menu.item_link(s, "section"))
+		.filter_map(|s| {
+			s.item_attribute_value(0, "label", Some(glib::VariantTy::STRING))?
+				.get::<String>()
+		})
+		.collect();
+	check(headings == ["Actions"], || format!("{headings:?}"))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn find_dropdown(w: &gtk::Widget) -> Option<gtk::DropDown> {
+	if let Some(d) = w.downcast_ref::<gtk::DropDown>() {
+		return Some(d.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(d) = find_dropdown(&ch) {
+			return Some(d);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+/// The New dialog's program types, and Actions ▸ Install as Python Module into a simulated handheld's `/PyLib`.
+fn editor_python_module(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let attached = c.backend.sims.lock().unwrap().iter().any(|(p, _, _)| p == PORT);
+	if !attached {
+		c.connect()?;
+	}
+	let t = w.new_document();
+	w.activate("insert-python");
+	let (dlg, text) = c.h.dialog("New", 10)?;
+	check(text.contains("Type:"), || text.clone())?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("mymod");
+	let kind = find_dropdown(dlg.upcast_ref()).ok_or("type")?;
+	kind.set_selected(1);
+	check(
+		kind.selected_item()
+			.and_downcast::<gtk::StringObject>()
+			.is_some_and(|s| s.string() == "Plotting (x,y) & Text"),
+		|| "type list".into(),
+	)?;
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("Python editor", || t.python_view().is_some())?;
+	let v = t.python_view().ok_or("python")?;
+	check(v.source() == "import ti_plotlib as plt\n", || v.source())?;
+	c.wait("install enabled", || w.action_enabled("python-install"))?;
+	// A syntax error stops the install.
+	v.buffer().set_text("def value(:\n");
+	w.activate("python-install");
+	c.h.answer("Error", "OK")?;
+	c.h.pump(300);
+	check(c.sim().file("/PyLib/mymod.tns").is_none(), || {
+		"installed with an error".into()
+	})?;
+	v.buffer().set_text("def value():\n    return 42\n");
+	w.activate("python-install");
+	c.wait("module on the handheld", || c.sim().file("/PyLib/mymod.tns").is_some())?;
+	let bytes = c.sim().file("/PyLib/mymod.tns").ok_or("module")?;
+	let doc = Document::open(&bytes).map_err(|e| e.to_string())?;
+	let src = doc
+		.file("mymod.py")
+		.map(|f| String::from_utf8_lossy(&f.data).into_owned());
+	check(src.as_deref() == Some("def value():\n    return 42\n"), || {
+		format!("{src:?}")
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	if !attached {
+		c.backend.detach(PORT);
+		c.wait("handheld gone", || w.selected_handheld().is_none())?;
+	}
+	Ok(())
+}
+
+fn editor_save_reopen(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = tab(c)?;
+	let path = c.docs.join("Editor Test.tns");
+	w.save_tab_to(&t, &path)?;
+	check(!t.dirty() && w.document_titles() == ["Editor Test"], || {
+		format!("{:?}", w.document_titles())
+	})?;
+	check(w.win.title().as_deref() == Some("Editor Test - Nspire Desktop"), || {
+		format!("{:?}", w.win.title())
+	})?;
+	if let Some(out) = std::env::var_os("NSPIRE_EDITOR_OUT") {
+		std::fs::copy(&path, PathBuf::from(out).join("editor-test.tns")).map_err(|e| e.to_string())?;
+	}
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().is_empty())?;
+	w.open_computer_document(path.clone());
+	c.wait("reopened", || w.document_titles() == ["Editor Test"])?;
+	let t = tab(c)?;
+	let rows = calc_rows(c);
+	check(
+		rows.len() == 10 && rows[2].1 == "x=\u{2212}\u{221a}(2) or x=\u{221a}(2)",
+		|| format!("{rows:?}"),
+	)?;
+	let (_, r) = calc_type(c, "f(a)", false)?;
+	check(r == "23", || format!("variables survive saving: {r}"))?;
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("notes", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	check(v.text() == "Hello world\nSum: 2+3*a", || v.text())?;
+	c.wait("math box evaluated", || v.results() == ["17"])?;
+	let b = v.buffer();
+	let bold = b.tag_table().lookup("bold").ok_or("bold tag")?;
+	check(
+		b.iter_at_offset(7).has_tag(&bold) && !b.iter_at_offset(2).has_tag(&bold),
+		|| "bold survives saving".into(),
+	)?;
+	t.go_to(PageId { problem: 0, page: 2 });
+	c.wait("python", || t.python_view().is_some())?;
+	let src = t.python_view().map(|v| v.source()).unwrap_or_default();
+	check(src.contains("input('n? ')"), || src.clone())?;
+	c.h.shot("27-reopened.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().is_empty())?;
+	// Saving without edits writes the document back byte for byte.
+	for name in ["Getting Started.tns", "Python Demo.tns"] {
+		let original = std::fs::read(c.docs.join(name)).map_err(|e| e.to_string())?;
+		w.open_computer_document(c.docs.join(name));
+		let stem = name.trim_end_matches(".tns").to_owned();
+		c.wait("opened", || w.document_titles() == [stem.clone()])?;
+		let copy = c.h.home.join(format!("copy-{name}"));
+		w.save_tab_to(&tab(c)?, &copy)?;
+		let saved = std::fs::read(&copy).map_err(|e| e.to_string())?;
+		check(saved == original, || format!("{name} changed on an unedited save"))?;
+		w.activate("close-document");
+		c.wait("closed", || w.document_titles().is_empty())?;
+	}
+	Ok(())
+}
+
+fn editor_read_only(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let path = c.docs.join("Locked Lesson.tns");
+	std::fs::write(&path, read_only_doc()).map_err(|e| e.to_string())?;
+	let original = std::fs::read(&path).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("read-only document opened", || w.document_titles() == ["Locked Lesson"])?;
+	let t = tab(c)?;
+	check(t.is_read_only(), || "readOnlyMode was not detected".into())?;
+	check(t.display_name() == "Locked Lesson (Read Only)", || t.display_name())?;
+	check(t.tab_label.label().contains("(Read Only)"), || {
+		t.tab_label.label().to_string()
+	})?;
+	check(w.win.title().is_some_and(|s| s.contains("(Read Only)")), || {
+		format!("{:?}", w.win.title())
+	})?;
+	check(texts(t.root.upcast_ref()).join("\n").contains("(Read Only)"), || {
+		"page header has no read-only marker".into()
+	})?;
+	check(t.calc_view().is_some_and(|v| !v.entry.is_editable()), || {
+		"Calculator entry remains editable".into()
+	})?;
+	for action in [
+		"document-settings",
+		"undo",
+		"redo",
+		"insert-problem",
+		"insert-page",
+		"insert-calculator",
+		"insert-notes",
+		"insert-python",
+		"insert-shell",
+		"delete-page",
+		"calc-clear-history",
+		"variables",
+		"calc-insert",
+		"cut-page",
+		"paste-page",
+		"rename-problem",
+		"layout-single",
+		"layout-left-right",
+		"layout-top-bottom",
+		"swap-app",
+		"delete-app",
+		"group",
+		"ungroup",
+		"convert-handheld",
+		"convert-computer",
+	] {
+		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
+	}
+	t.go_to(PageId { problem: 0, page: 1 });
+	check(t.notes_view().is_some_and(|v| !v.view.is_editable()), || {
+		"Notes remains editable".into()
+	})?;
+	for action in [
+		"notes-math-box",
+		"notes-evaluate",
+		"notes-bold",
+		"notes-italic",
+		"notes-underline",
+	] {
+		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
+	}
+	t.go_to(PageId { problem: 0, page: 2 });
+	check(t.python_view().is_some_and(|v| !v.view.is_editable()), || {
+		"Python editor remains editable".into()
+	})?;
+	check(!w.action_enabled("python-run"), || "python-run is enabled".into())?;
+	check(!w.action_enabled("python-check"), || "python-check is enabled".into())?;
+	t.go_to(PageId { problem: 0, page: 3 });
+	check(t.shell_views().first().is_some_and(|v| !v.entry.is_editable()), || {
+		"Python Shell input remains editable".into()
+	})?;
+	check(!w.action_enabled("python-reinit"), || "python-reinit is enabled".into())?;
+	for action in ["python-rerun", "python-clear-history", "python-var"] {
+		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
+	}
+	check(t.bytes().map_err(|e| e.to_string())? == original, || {
+		"viewing the document changed its bytes".into()
+	})?;
+	w.activate("close-document");
+	c.wait("read-only document closed", || w.document_titles().is_empty())?;
+	Ok(())
+}
+
+fn editor_unsaved_prompt(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(nspire_doc::NewApp::Notes);
+	check(t.dirty(), || "edited".into())?;
+	w.activate("close-document");
+	let text = c.h.answer("Save Document", "Cancel")?;
+	check(
+		text.contains(&format!(
+			"You have unsaved content in {}. Do you want to save before this document is closed?",
+			t.name()
+		)),
+		|| text.clone(),
+	)?;
+	check(w.document_titles().len() == open + 1, || "Cancel keeps it".into())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	// Documents for the hardware check: one Notes and one Python document written by the app.
+	if let Some(out) = std::env::var_os("NSPIRE_EDITOR_OUT").map(PathBuf::from) {
+		let n = w.new_document();
+		n.insert_app(nspire_doc::NewApp::Notes);
+		let v = n.notes_view().ok_or("notes")?;
+		let b = v.buffer();
+		b.insert_at_cursor("Written by Nspire Desktop");
+		b.select_range(&b.iter_at_offset(11), &b.iter_at_offset(25));
+		w.activate("notes-bold");
+		b.place_cursor(&b.end_iter());
+		w.activate("notes-bold");
+		b.insert_at_cursor("\nTwo plus three: ");
+		v.insert_math_box();
+		focus_main(c)?;
+		c.h.xdotool(&["type", "2+3"])?;
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("math box result", || v.results() == ["5"])?;
+		w.save_tab_to(&n, &out.join("nsdnotes.tns"))?;
+		w.activate("close-document");
+		c.wait("closed", || w.document_titles().is_empty())?;
+		let p = w.new_document();
+		p.insert_app(nspire_doc::NewApp::PythonEditor {
+			name: "nsdhello".into(),
+			source: String::new(),
+		});
+		let v = p.python_view().ok_or("python")?;
+		v.buffer().set_text("for i in range(3):\n    print('Hello', i)\n");
+		w.save_tab_to(&p, &out.join("nsdpython.tns"))?;
+		w.activate("close-document");
+		c.wait("closed", || w.document_titles().is_empty())?;
+	}
+	Ok(())
+}
+
+fn sorter_row(c: &Ctx, name: &str) -> Result<gtk::ListBoxRow, String> {
+	find_named(c.w.sorter.upcast_ref(), name)
+		.and_then(|r| r.downcast::<gtk::ListBoxRow>().ok())
+		.ok_or_else(|| format!("no sorter row {name}"))
+}
+
+fn notes_text(t: &DocTab, pane: PaneId) -> String {
+	match t.doc.borrow().pane(pane).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Notes(n)) => n.plain_text(),
+		other => format!("{other:?}"),
+	}
+}
+
+fn page_count(t: &DocTab, problem: usize) -> usize {
+	t.doc.borrow().problem(problem).map_or(0, |p| p.page_count())
+}
+
+fn pane(problem: usize, page: usize, pane: usize) -> PaneId {
+	PaneId { problem, page, pane }
+}
+
+fn in_sorter(c: &Ctx) -> bool {
+	gtk::prelude::GtkWindowExt::focus(&c.w.win).is_some_and(|f| f.is_ancestor(&c.w.sorter))
+}
+
+fn editor_page_ops(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let a = w.new_document();
+	a.insert_app(NewApp::Notes);
+	let v = a.notes_view().ok_or("notes")?;
+	v.buffer().insert_at_cursor("first page");
+	v.flush();
+	w.show_toolbox("sorter");
+	// Copy and paste with the Page Sorter's own keys; the keyboard stays there.
+	focus_main(c)?;
+	sorter_row(c, "page:0:0")?.grab_focus();
+	c.h.xdotool(&["key", "ctrl+c"])?;
+	c.h.xdotool(&["key", "ctrl+v"])?;
+	c.wait("pasted page", || page_count(&a, 0) == 2)?;
+	check(notes_text(&a, pane(0, 1, 0)) == "first page", || {
+		notes_text(&a, pane(0, 1, 0))
+	})?;
+	check(a.page() == PageId { problem: 0, page: 1 } && in_sorter(c), || {
+		format!("{:?}, sorter focused: {}", a.page(), in_sorter(c))
+	})?;
+	c.h.shot("28-page-sorter-paste.png")?;
+	// Into another open document, and undo there.
+	let b = w.new_document();
+	sorter_row(c, "page:0:0")?.grab_focus();
+	w.activate("paste");
+	c.wait("pasted into the other document", || page_count(&b, 0) == 2)?;
+	check(notes_text(&b, pane(0, 1, 0)) == "first page", || {
+		notes_text(&b, pane(0, 1, 0))
+	})?;
+	w.activate("undo");
+	c.wait("paste undone", || page_count(&b, 0) == 1)?;
+	// Cut moves a page from one document to the other.
+	w.show_tab(&a);
+	for page in [0, 1] {
+		w.sorter.select_row(Some(&sorter_row(c, &format!("page:0:{page}"))?));
+		c.wait("page shown", || a.page() == PageId { problem: 0, page })?;
+	}
+	check(in_sorter(c), || {
+		"selecting a page keeps the keyboard in the sorter".into()
+	})?;
+	w.activate("cut");
+	c.wait("cut", || page_count(&a, 0) == 1)?;
+	w.show_tab(&b);
+	sorter_row(c, "page:0:0")?.grab_focus();
+	w.activate("paste");
+	c.wait("cut page pasted", || page_count(&b, 0) == 2)?;
+	// Rename the problem in its row.
+	w.activate("rename");
+	let entry = find_named(w.sorter.upcast_ref(), "problem-name")
+		.and_then(|e| e.downcast::<gtk::Entry>().ok())
+		.ok_or("problem name entry")?;
+	check(entry.is_mapped(), || "the name is not being edited".into())?;
+	entry.set_text("Intro");
+	entry.emit_activate();
+	c.wait("renamed", || {
+		b.doc.borrow().problem(0).is_ok_and(|p| p.name() == "Intro")
+	})?;
+	check(texts(w.sorter.upcast_ref()).iter().any(|s| s == "Intro"), || {
+		texts(w.sorter.upcast_ref()).join("\n")
+	})?;
+	// Enter on an unchanged name stores nothing and closes the editor (an empty edit would leave it open).
+	w.activate("rename-problem");
+	let entry = find_named(w.sorter.upcast_ref(), "problem-name")
+		.and_then(|e| e.downcast::<gtk::Entry>().ok())
+		.ok_or("problem name entry")?;
+	entry.emit_activate();
+	check(!entry.is_mapped(), || "the name editor stayed open".into())?;
+	// A page moves into a new problem; Delete in the sorter deletes it.
+	w.activate("insert-problem");
+	c.wait("problem 2", || b.doc.borrow().problem_count() == 2)?;
+	b.move_page(PageId { problem: 0, page: 1 }, PageId { problem: 1, page: 0 });
+	c.wait("moved to problem 2", || page_count(&b, 1) == 2)?;
+	check(notes_text(&b, pane(1, 0, 0)) == "first page", || {
+		notes_text(&b, pane(1, 0, 0))
+	})?;
+	w.sorter.select_row(Some(&sorter_row(c, "page:1:0")?));
+	c.wait("2.1 shown", || b.page() == PageId { problem: 1, page: 0 })?;
+	focus_main(c)?;
+	w.focus_sorter();
+	c.h.xdotool(&["key", "Delete"])?;
+	c.wait("deleted with the Delete key", || page_count(&b, 1) == 1)?;
+	for t in [&a, &b] {
+		w.show_tab(t);
+		w.activate("close-document");
+		c.h.answer("Save Document", "No")?;
+	}
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.show_toolbox("explorer");
+	Ok(())
+}
+
+fn has_aspect_frame(w: &gtk::Widget) -> bool {
+	if w.is::<gtk::AspectFrame>() {
+		return true;
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if has_aspect_frame(&ch) {
+			return true;
+		}
+		c = ch.next_sibling();
+	}
+	false
+}
+
+fn editor_layouts(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	for text in ["left", "right"] {
+		t.insert_app(NewApp::Notes);
+		let v = t.notes_view().ok_or("notes")?;
+		v.buffer().insert_at_cursor(text);
+		v.flush();
+	}
+	t.go_to(PageId { problem: 0, page: 0 });
+	check(w.action_enabled("group") && !w.action_enabled("ungroup"), || {
+		"Group needs a next page".into()
+	})?;
+	w.activate("group");
+	c.wait("grouped", || t.pane_count() == 2)?;
+	check(
+		t.layout_info().0 == nspire_doc::Layout::LEFT_RIGHT && page_count(&t, 0) == 1,
+		|| format!("{:?}", t.layout_info()),
+	)?;
+	// Ctrl+Tab from inside the first application makes the second the active one, marked.
+	focus_main(c)?;
+	t.focus_page();
+	c.h.xdotool(&["key", "ctrl+Tab"])?;
+	c.wait("second application active", || t.active_pane().pane == 1)?;
+	check(t.pane_marked(1) && !t.pane_marked(0), || {
+		"active frame not marked".into()
+	})?;
+	c.h.shot("29-layout-left-right.png")?;
+	w.activate("layout-top-bottom");
+	c.wait("top and bottom", || t.layout_info().0 == nspire_doc::Layout::TOP_BOTTOM)?;
+	w.activate("swap-app");
+	c.wait("swapped", || notes_text(&t, pane(0, 0, 0)) == "right")?;
+	check(t.active_pane().pane == 0, || {
+		"the active application moves with the swap".into()
+	})?;
+	w.activate("ungroup");
+	c.wait("ungrouped", || page_count(&t, 0) == 2)?;
+	w.activate("undo");
+	c.wait("ungroup undone", || page_count(&t, 0) == 1 && t.pane_count() == 2)?;
+	w.activate("delete-app");
+	c.wait("application deleted", || t.pane_count() == 1)?;
+	check(
+		t.layout_info().0 == nspire_doc::Layout::SINGLE && notes_text(&t, pane(0, 0, 0)) == "left",
+		|| format!("{:?} {}", t.layout_info(), notes_text(&t, pane(0, 0, 0))),
+	)?;
+	// A two-slot layout on a page with one application waits for the second one.
+	w.activate("layout-left-right");
+	check(texts(t.root.upcast_ref()).iter().any(|s| s == "Add Notes"), || {
+		"no empty slot".into()
+	})?;
+	check(t.layout_info().0 == nspire_doc::Layout::SINGLE, || {
+		"stored too early".into()
+	})?;
+	w.activate("insert-notes");
+	c.wait("second application", || t.pane_count() == 2)?;
+	check(t.layout_info().0 == nspire_doc::Layout::LEFT_RIGHT, || {
+		format!("{:?}", t.layout_info())
+	})?;
+	w.activate("undo");
+	c.wait("one undo step", || {
+		t.pane_count() == 1 && t.layout_info().0 == nspire_doc::Layout::SINGLE
+	})?;
+	// Page size and Document Preview.
+	let status = || texts(w.win.upcast_ref()).join("\n");
+	check(
+		t.preview() == nspire_doc::PageSize::Handheld && has_aspect_frame(t.root.upcast_ref()),
+		|| "handheld preview".into(),
+	)?;
+	check(status().contains("Page Size: Handheld"), status)?;
+	w.activate("convert-computer");
+	c.wait("computer page size", || {
+		t.doc.borrow().page_size_kind() == nspire_doc::PageSize::Computer
+	})?;
+	check(status().contains("Page Size: Computer"), status)?;
+	check(!has_aspect_frame(t.root.upcast_ref()), || "computer preview".into())?;
+	check(
+		!w.action_enabled("convert-computer") && w.action_enabled("convert-handheld"),
+		|| "Convert to the current size".into(),
+	)?;
+	w.activate("undo");
+	c.wait("conversion undone", || t.doc.borrow().page_size() == Some((320, 217)))?;
+	let before = t.bytes()?;
+	WidgetExt::activate_action(&w.win, "win.preview", Some(&"handheld".to_variant())).map_err(|e| e.to_string())?;
+	check(
+		t.preview() == nspire_doc::PageSize::Handheld && has_aspect_frame(t.root.upcast_ref()),
+		|| "Handheld preview".into(),
+	)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "alt+shift+c"])?;
+	c.wait("Computer preview by key", || {
+		t.preview() == nspire_doc::PageSize::Computer
+	})?;
+	check(t.bytes()? == before, || "the preview changed the document".into())?;
+	w.activate("new-computer");
+	c.wait("computer page size document", || w.document_titles().len() == open + 2)?;
+	let n = tab(c)?;
+	check(
+		n.doc.borrow().page_size_kind() == nspire_doc::PageSize::Computer
+			&& n.preview() == nspire_doc::PageSize::Computer
+			&& !n.dirty(),
+		|| "new computer page size document".into(),
+	)?;
+	w.activate("close-document");
+	c.wait("closed without asking", || w.document_titles().len() == open + 1)?;
+	w.show_tab(&t);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+/// With `NSPIRE_DOC_CORPUS` set (folders of `.tns` documents), opens each one, shows every page, and checks
+/// that showing pages changes nothing and an unedited save is byte-identical.
+fn editor_corpus(c: &Ctx) -> Result<(), String> {
+	let Some(dirs) = std::env::var_os("NSPIRE_DOC_CORPUS") else {
+		eprintln!("editor_corpus: skipped (NSPIRE_DOC_CORPUS unset)");
+		return Ok(());
+	};
+	fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+		for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+			let p = e.path();
+			if p.is_dir() {
+				walk(&p, out);
+			} else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("tns")) {
+				out.push(p);
+			}
+		}
+	}
+	let mut files = Vec::new();
+	for d in std::env::split_paths(&dirs) {
+		walk(&d, &mut files);
+	}
+	let w = &c.w;
+	let mut checked = 0;
+	for (i, f) in files.iter().enumerate() {
+		let original = std::fs::read(f).map_err(|e| e.to_string())?;
+		if nspire_doc::Document::open(&original).is_err() {
+			continue;
+		}
+		// A private copy, so the corpus is never written and names never clash with open tabs.
+		let copy = c.h.home.join(format!("corpus-{i}.tns"));
+		std::fs::write(&copy, &original).map_err(|e| e.to_string())?;
+		w.open_computer_document(copy.clone());
+		let name = format!("corpus-{i}");
+		c.wait(&format!("{} opened", f.display()), || {
+			w.document_titles() == [name.clone()]
+		})?;
+		let t = tab(c)?;
+		let pages = nspire_desktop::model::doc::pages(&t.doc.borrow());
+		for p in pages {
+			t.go_to(p);
+			c.h.pump(30);
+		}
+		t.go_to(PageId { problem: 0, page: 0 });
+		c.h.pump(700);
+		check(!t.dirty(), || format!("{}: showing its pages edited it", f.display()))?;
+		let out = c.h.home.join(format!("corpus-{i}-saved.tns"));
+		w.save_tab_to(&t, &out)?;
+		let saved = std::fs::read(&out).map_err(|e| e.to_string())?;
+		check(saved == original, || {
+			format!("{}: an unedited save changed it", f.display())
+		})?;
+		w.activate("close-document");
+		c.wait("closed", || w.document_titles().is_empty())?;
+		checked += 1;
+	}
+	eprintln!("editor_corpus: {checked} documents");
+	check(checked > 0, || "no readable corpus documents".into())
+}
+
+type Test = fn(&Ctx) -> Result<(), String>;
+
+fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
+	let docs = h.home.join("documents");
+	setup_files(&docs);
+	let backend = Arc::new(SimBackend::default());
+	let feed = Server::start().unwrap();
+	*backend.feed.lock().unwrap() = feed.url();
+	let w = nspire_desktop::ui::new_window(&h.app, backend.clone());
+	w.present();
+	let c = Ctx {
+		h,
+		w,
+		backend,
+		docs,
+		sim: std::cell::RefCell::new(new_sim()),
+		feed,
+	};
+	let list: [(&'static str, Test); 38] = [
+		("startup_layout", startup_layout),
+		("sorting_and_filter", sorting_and_filter),
+		("navigation", navigation),
+		("new_folder_and_rename", new_folder_and_rename),
+		("copy_paste_same_folder", copy_paste_same_folder),
+		("rename_clash", rename_clash),
+		("delete_to_trash", delete_to_trash),
+		("hotplug_and_browse", hotplug_and_browse),
+		("send_and_replace", send_and_replace),
+		("unsupported_skipped", unsupported_skipped),
+		("receive_from_handheld", receive_from_handheld),
+		("drops", drops),
+		("handheld_file_ops", handheld_file_ops),
+		("capture", capture),
+		("preview", preview),
+		("os_install", os_install),
+		("info_and_about", info_and_about),
+		("os_update_online", os_update_online),
+		("drag_out", drag_out),
+		("real_input", real_input),
+		("permission_denied", permission_denied),
+		("editor_calculator", editor_calculator),
+		("editor_settings", editor_settings),
+		("editor_pages", editor_pages),
+		("editor_notes", editor_notes),
+		("editor_python", editor_python),
+		("editor_save_reopen", editor_save_reopen),
+		("editor_read_only", editor_read_only),
+		("editor_unsaved_prompt", editor_unsaved_prompt),
+		("editor_page_ops", editor_page_ops),
+		("editor_layouts", editor_layouts),
+		("editor_python_screen", editor_python_screen),
+		("editor_python_tools", editor_python_tools),
+		("editor_python_module", editor_python_module),
+		("editor_calculator_history", editor_calculator_history),
+		("editor_math_input", editor_math_input),
+		("editor_notes_tools", editor_notes_tools),
+		("editor_corpus", editor_corpus),
+	];
+	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
+	let only = std::env::var("NSPIRE_GUI_ONLY").ok();
+	let wanted = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
+	let mut out: Vec<(&'static str, Result<(), String>)> = list
+		.iter()
+		.filter(|(name, _)| wanted(name))
+		.map(|(name, f)| {
+			eprintln!("running {name}");
+			let r = f(&c);
+			if let Err(e) = &r {
+				let _ = c.h.shot(&format!("FAILED-{name}.png"));
+				eprintln!("{name}: {e}");
+			}
+			// A failed test may leave a dialog open; close it so the next test starts clean.
+			close_dialogs(&c);
+			(*name, r)
+		})
+		.collect();
+	if wanted("watch_stream") {
+		eprintln!("running watch_stream");
+		out.push(("watch_stream", watch_stream(&c)));
+	}
+	if wanted("close_with_unsaved_captures") {
+		eprintln!("running close_with_unsaved_captures");
+		out.push(("close_with_unsaved_captures", close_with_unsaved_captures(&c)));
+	}
+	out
+}
+
+fn close_dialogs(c: &Ctx) {
+	for t in gtk::Window::list_toplevels() {
+		if let Ok(win) = t.downcast::<gtk::Window>() {
+			let title = win.title().map(|s| s.to_string()).unwrap_or_default();
+			if win.is_visible() && win.is_modal() && !title.is_empty() {
+				win.destroy();
+			}
+		}
+	}
+	c.h.pump(50);
+}
+
+fn main() -> ExitCode {
+	// The Python pages run our MicroPython build from the source tree.
+	let python = std::env::var("NSPIRE_PYTHON_INTERPRETER").unwrap_or_else(|_| {
+		concat!(
+			env!("CARGO_MANIFEST_DIR"),
+			"/../nspire-python/micropython/out/nspire-micropython"
+		)
+		.to_owned()
+	});
+	// NSPIRE_GUI_WRAP="gdb -batch -ex run -ex bt --args" runs the GTK child under a debugger.
+	let wrap: Vec<String> = std::env::var("NSPIRE_GUI_WRAP")
+		.map(|w| w.split_whitespace().map(str::to_owned).collect())
+		.unwrap_or_default();
+	common::run_with("gui", &wrap, &[("NSPIRE_PYTHON_INTERPRETER", python)], tests)
+}

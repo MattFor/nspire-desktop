@@ -1,0 +1,139 @@
+# nspire-cas
+
+The computer-algebra layer of Nspire Desktop: what the Calculator evaluates (and later Graphs, the Program Editor
+and Notes math boxes). It gives TI-Nspire CX CAS answers in TI's display forms, using Giac as the algebra kernel
+in a separate process.
+
+- **`Cas` trait.** Evaluate an entry in a problem's context under the document settings; define and delete
+  variables, functions and programs; evaluate with TI-Basic locals; Break; reset.
+- **`GiacCas`.** The implementation: one per problem. Its symbol table is the source of truth, and the Giac
+  session mirrors it.
+- **Fast path.** Pure numeric work goes to `nspire-math`'s evaluator and never reaches Giac.
+- **Own commands** (`commands`), where Giac lacks a command or TI computes differently:
+  - finance: TVM, `amortTbl`, `bal`, `ΣInt`, `ΣPrn`, `npv`, `irr`, `mirr`, `eff`, `nom`, `dbd`;
+  - statistics with the `stat.*` variables: `OneVar`, `TwoVar`, nine regressions, z/t tests and intervals, the
+    proportion tests, `χ²GOF`, `χ²2way`;
+  - distributions and their inverses;
+  - bitwise operations and bases on 64-bit integers, `shift`, `rotate`;
+  - `▶` conversions, `tmpCnv`;
+  - void handling, `count`, `countIf`, `sumIf`, `frequency`, sorting, `seqn`, `seqGen`, `euler`, `exp▶list`, `LU`,
+    `getVarInfo`, `Lock`, `Send` (no hub: the text goes to `iostr.SendAns`), and more.
+- **Errors.** TI's error catalogue (codes and messages, reference guide p. 263-271). An entry the layer cannot
+  translate fails with `CasError::Unsupported`. Giac's own text is never shown.
+
+## Engine boundary and licensing
+
+This crate is MIT, as is the app. Giac is GPL-3 and is **never linked**: the crate starts the stock `giac` CLI
+(found as `$NSPIRE_GIAC`, then `giac` on `PATH`, then `/usr/bin/giac`) as a child process and talks to it over
+pipes. That is aggregation. A bundle that ships the Giac binary (Flatpak, AppImage) must carry Giac's GPL source
+offer. Without Giac, the fast path and our own commands still work, and symbolic entries fail with
+`CasError::Engine`.
+
+**Protocol.**
+
+- On start the child reads `src/giac/prelude.giac`, which is written in Giac's own language. It contains the
+  serializer (`sx__`), the request wrapper `ev__` (with `try`/`catch`), the post-simplifier `ts__` and helpers.
+  Then it switches to the TI-89 dialect, `maple_mode(3)`.
+- Each request is one line: `ev__(id,"code")`. The reply is one quoted line, `@id O <tree>` or `@id E <codes>`.
+- Strings and names travel as byte codes, so the protocol is ASCII only. Prompts and diagnostics are skipped.
+- Break, a timeout or a crash kills the child. The next evaluation starts a new one (about 90 ms) and replays the
+  definitions.
+
+**Translation.**
+
+- `giac/translate.rs` turns a `MathNode` into Giac text:
+  - user names become `tZ…`, so nothing collides with Giac builtins or units;
+  - TI commands map through one table, with reordered arguments and TI's own definitions where Giac's differ
+    (`mod`, `remain`, `charPoly`, `log(x,b)`);
+  - the gradian, degree and radian marks become angle conversions.
+- `giac/back.rs` turns the result tree into TI's forms. A few of them: `x-1`, `x/2`, `(√(3))/2*𝒊`, `ℯ^x`,
+  `sin⁻¹`, `x<3` (Giac writes `3>x`), conjugate factors `(x-2)*(x+2)`, no series remainder, and TI's order of
+  factors and terms as the oracle showed it (`cos(θ)*r`, `cos(x)+√(3)`).
+  `nspire-math`'s formatter then applies the display digits, bases and complex format.
+
+## Fidelity
+
+Two golden sets, both kept outside this repository (TI's guide is copyrighted, and the second set comes from TI's
+software):
+
+- **Reference guide.** Every transcribed example row of TI's _CAS Reference Guide_ (1138 rows in scope; the study's
+  exclusions: programs, random numbers, draw commands, rows without a result or with unclear transcripts). Each
+  example image is one fresh problem, its rows in order under the mode its caption names; an image that starts
+  from `Ans` continues the previous image of its entry.
+- **TI oracle.** Rows entered in TI-Nspire CX CAS Student Software 6.3 itself (editor design §9.2): distributions,
+  every statistics command with `stat.results`, `getVarInfo()`, ordering probes, mode-free algebra. Each oracle
+  session is one problem, as TI ran it.
+
+| Run (reference guide)                              | identical  | right value, other form | wrong     | error     | unmapped  |
+| -------------------------------------------------- | ---------- | ----------------------- | --------- | --------- | --------- |
+| Study prototype (translator → Giac TI mode, run C) | 36.4 %     | 15.7 %                  | 25.9 %    | 8.0 %     | 14.0 %    |
+| This crate, first working pipeline                 | 46.0 %     | 1.2 %¹                  | 35.5 %    | 8.7 %     | 8.5 %     |
+| This crate, round 1                                | 74.3 %     | 9.8 %                   | 10.4 %    | 2.7 %     | 2.8 %     |
+| **This crate, now** (Giac 2.0.0-21)                | **83.2 %** | **9.9 %**               | **4.8 %** | **1.1 %** | **1.0 %** |
+
+¹ The first run's right-value check was broken; later runs compare values numerically.
+
+**Identical or right value: 93.1 %** of the reference guide. The TI oracle set (283 rows): **93.6 % identical,
+97.2 % identical or right value.**
+
+**What the oracle settled** (and the layer now does): `stat.results` titles, labels and order (`sx := sₙ₋₁x` with
+TI's private-use ₙ, `SSX := Σ(x-x̄)²`, the "Alternate Hyp" row, σ shown but not stored, `x̄Diff`, `p̂`), the `stat.*`
+names (`stat.Q₁X`, `stat.x̄`, `stat.p̂1`; Σx and σx are different variables), a new statistics command deleting the
+previous `stat.*`, `stat.RegEqn` as a function of x, `ResidTrans`, `stat.values` with 14-digit lists,
+`getVarInfo()` sorted by name with an empty library column, CpY defaulting to 1, TI's `F` (U+F021) in `FPdf`,
+"Variable is locked.", `Lock` of an undefined name, `Send` without a hub (`Done`, text in `iostr.SendAns`), arbitrary
+constants numbered through the problem (`c1, c2`, then `c3`), `3≤x≤4` chains, the order of factors and terms
+(`cos(θ)*r`, `ℯ^x*sin(x)`, `cos(x)+√(3)`, `x+y^2`), "Non-real result" for `ln` of a list (the guide's
+"Non-real calculation" is outdated), `▶DMS` without zero seconds.
+
+**What Giac cannot reach, and why:**
+
+- `deSolve` beyond what Giac's `desolve` solves explicitly: TI answers with implicit solutions
+  (`tan(y)=x^2/2+c4`, `2*y^(3/4)/3=t`), Giac with explicit branches or nothing.
+- `domain`, `cSolve`/`cZeros`/`zeros` of nonlinear systems solved numerically, `solve` with `LambertW` results:
+  Giac has no counterpart (or times out); TI's answers come from its own numeric search.
+- Numeric factoring in Auto mode (`factor(x^5+4*x^4+…,x)` → real linear and quadratic factors): Giac factors over
+  the rationals only.
+- `-(x-y)` and similar unexpanded negations: Giac normalises the input before the layer sees it.
+- TI's display of list results that mix exactness inside one element (`log({-3,1.2,5},10)`), and its internal
+  `stat.stat` helper in `getVarInfo()`.
+- Not this crate: TI writes the seconds of `▶DMS` as two apostrophes (`45.''`), `nspire-math`'s printer as `"`.
+- The guide itself: `amortTbl`'s example predates TI 6.3's CpY default; some rows use `i` where the image shows TI's
+  imaginary unit; hub rows (`Get`) need hardware.
+
+**Reproduce:**
+
+```sh
+export CARGO_TARGET_DIR=…  # any
+NSPIRE_CAS_GOLDEN=/path/to/editor-study NSPIRE_CAS_REPORT=/tmp/cas-report.tsv \
+    cargo test -p nspire-cas --test golden -- --nocapture
+NSPIRE_CAS_ORACLE=/path/to/oracle-golden NSPIRE_CAS_ORACLE_REPORT=/tmp/oracle-report.tsv …
+NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
+```
+
+- Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
+  were skipped.
+- The report lists the per-entry table and every row with TI's display and ours.
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (83 %) or
+  `MIN_ORACLE_IDENTICAL_PERCENT` (93 %). Raise them as the layer improves, and look at the report first after a
+  Giac update.
+
+## Tests
+
+`cargo test -p nspire-cas`. Tests that need Giac print `skipped: giac is not installed` and pass without it.
+
+- **Unit tests:**
+  - the supervisor: framing, 200 round trips, timeout, Break, crash, missing executable;
+  - the tree parser and its malformed inputs;
+  - name mangling, float text, TI forms;
+  - the error catalogue;
+  - the numeric cores of the own commands (distributions, finance, bits, fractions, `format`, quartiles,
+    regressions), against the reference guide's examples and values computed independently with Giac.
+- **`tests/cas.rs`:** sessions through the public API. They cover algebra, definitions, `Ans`, every mode,
+  errors, own commands, statistics variables, locals, programs, Break/timeout recovery with replayed definitions,
+  and forms the TI oracle confirmed (bounds, orders, constants, `Lock`, `Send`).
+- **`tests/statistics.rs`:** every distribution, `OneVar`/`TwoVar`, the regressions, each z/t test and interval,
+  the proportion tests, χ² and categories, compared with TI 6.3's own displays.
+- **`tests/properties.rs`:** random entries never panic, with or without the engine, and engine names never
+  leak into results.
+- **`tests/golden.rs`:** the fidelity suite above.

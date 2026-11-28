@@ -1,0 +1,1943 @@
+//! A native numeric evaluator: the fast path for concrete values and the sampler for graphs. Not a CAS.
+//!
+//! [`evaluate`] follows TI's Auto rule: exact rational arithmetic, and an operation becomes approximate (a 64-bit
+//! float) when one of its operands is, so `{1.,2,3}/{4,5,6}` is `{0.25,2/5,1/2}`. Irrational exact values (`π`,
+//! `sin(1)`, `√(2)`) are computed only when the expression contains a decimal number or the mode is
+//! Approximate (which makes every number approximate). Anything symbolic, or any result that TI's CAS
+//! would decide (irrational exact values such as `√(2)`, `sin(1)`, non-real values outside Real mode, unknown
+//! functions, statements), returns [`EvalError::NeedsCas`]: the caller then asks the CAS. Definite TI errors come
+//! back as [`EvalError::Ti`] with TI's code and message.
+//!
+//! [`compile`] turns an expression in one variable into a closure over `f64` for plotting: `NaN` marks points
+//! where the function is undefined or not real.
+
+use crate::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
+use crate::node::{BinaryOp, Constant, DERIVATIVE, Decimal, MathNode, Number, PostfixOp, PrefixOp, SQRT};
+use crate::units::{self, Dimension};
+use num_bigint::{BigInt, BigUint};
+use num_integer::Integer;
+use num_rational::BigRational;
+use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::f64::consts::PI;
+use std::fmt;
+
+/// A concrete value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+	/// A real number.
+	Number(Num),
+	/// `true` / `false`.
+	Bool(bool),
+	/// A string.
+	Str(String),
+	/// A list.
+	List(Vec<Value>),
+	/// A matrix (rows of cells).
+	Matrix(Vec<Vec<Value>>),
+	/// The empty element `_`.
+	Void,
+	/// `undef`.
+	Undef,
+}
+
+/// A real number: exact rational or approximate.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Num {
+	/// Exact.
+	Exact(BigRational),
+	/// Approximate.
+	Approx(f64),
+}
+
+/// Why the fast path gave no value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvalError {
+	/// Not a concrete computation: ask the CAS.
+	NeedsCas,
+	/// A TI error (reference guide p. 263).
+	Ti {
+		/// TI's error code (`errCode`).
+		code: u16,
+		/// TI's message.
+		message: &'static str,
+	},
+}
+
+impl fmt::Display for EvalError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			EvalError::NeedsCas => f.write_str("needs the CAS"),
+			EvalError::Ti { message, .. } => write!(f, "Error: {message}"),
+		}
+	}
+}
+
+impl std::error::Error for EvalError {}
+
+const DIMENSION: EvalError = EvalError::Ti {
+	code: 230,
+	message: "Dimension",
+};
+const DIMENSION_MISMATCH: EvalError = EvalError::Ti {
+	code: 240,
+	message: "Dimension mismatch",
+};
+const DOMAIN: EvalError = EvalError::Ti {
+	code: 260,
+	message: "Domain error",
+};
+const DATA_TYPE: EvalError = EvalError::Ti {
+	code: 210,
+	message: "Invalid Data type",
+};
+const NON_REAL: EvalError = EvalError::Ti {
+	code: 800,
+	message: "Non-real result",
+};
+const ARGUMENT: EvalError = EvalError::Ti {
+	code: 40,
+	message: "Argument error",
+};
+const CAS: EvalError = EvalError::NeedsCas;
+
+/// A user-defined function with a single-expression body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserFunction {
+	/// Parameter names.
+	pub params: Vec<String>,
+	/// The body.
+	pub body: MathNode,
+}
+
+/// Where names get their values (the problem's symbol table).
+pub trait Environment {
+	/// The value of a variable, by the name as written (TI names are case-insensitive: compare accordingly).
+	fn variable(&self, _name: &str) -> Option<Value> {
+		None
+	}
+	/// A user-defined function.
+	fn function(&self, _name: &str) -> Option<UserFunction> {
+		None
+	}
+}
+
+/// No variables, no functions.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoEnvironment;
+
+impl Environment for NoEnvironment {}
+
+/// Evaluate `node` under the document settings (angle mode, Auto/Approximate/Exact, Real/complex).
+pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettings) -> Result<Value, EvalError> {
+	let force = settings.calculation == CalculationMode::Approximate;
+	Evaluator {
+		env,
+		s: settings,
+		force_approx: force,
+		approx: force || (settings.calculation == CalculationMode::Auto && contains_float(node)),
+		locals: Vec::new(),
+		depth: 0,
+	}
+	.eval(node)
+}
+
+fn contains_float(n: &MathNode) -> bool {
+	match n {
+		MathNode::Number(Number::Float(_)) => true,
+		MathNode::List(items) | MathNode::Call { args: items, .. } | MathNode::Statements(items) => {
+			items.iter().any(contains_float)
+		}
+		MathNode::Matrix(rows) => rows.iter().flatten().any(contains_float),
+		MathNode::Index { base, indices } => contains_float(base) || indices.iter().any(contains_float),
+		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => contains_float(arg),
+		MathNode::Binary { lhs, rhs, .. } => contains_float(lhs) || contains_float(rhs),
+		_ => false,
+	}
+}
+
+impl Value {
+	/// The value as a result tree, for [`crate::format::format_result`]. Approximate numbers carry TI's 14
+	/// significant digits.
+	pub fn to_node(&self) -> MathNode {
+		match self {
+			Value::Number(n) => n.to_node(),
+			Value::Bool(b) => MathNode::Constant(if *b { Constant::True } else { Constant::False }),
+			Value::Str(s) => MathNode::Str(s.clone()),
+			Value::List(items) => MathNode::List(items.iter().map(Value::to_node).collect()),
+			Value::Matrix(rows) => {
+				MathNode::Matrix(rows.iter().map(|r| r.iter().map(Value::to_node).collect()).collect())
+			}
+			Value::Void => MathNode::Void,
+			Value::Undef => MathNode::Constant(Constant::Undef),
+		}
+	}
+
+	fn int(v: i64) -> Value {
+		Value::Number(Num::Exact(BigRational::from_integer(BigInt::from(v))))
+	}
+
+	fn as_num(&self) -> Result<&Num, EvalError> {
+		match self {
+			Value::Number(n) => Ok(n),
+			Value::Str(_) | Value::Bool(_) => Err(DATA_TYPE),
+			_ => Err(CAS),
+		}
+	}
+}
+
+impl Num {
+	/// The value as an `f64`.
+	pub fn to_f64(&self) -> f64 {
+		match self {
+			Num::Exact(r) => r.to_f64().unwrap_or(f64::NAN),
+			Num::Approx(x) => *x,
+		}
+	}
+
+	fn to_node(&self) -> MathNode {
+		match self {
+			Num::Exact(r) => {
+				let int = |v: &BigInt| {
+					let n = MathNode::Number(Number::Integer(v.magnitude().clone()));
+					if v.is_negative() { MathNode::negate(n) } else { n }
+				};
+				if r.is_integer() {
+					int(r.numer())
+				} else {
+					MathNode::binary(BinaryOp::Div, int(r.numer()), int(r.denom()))
+				}
+			}
+			Num::Approx(x) => {
+				let node = MathNode::Number(Number::Float(decimal14(x.abs())));
+				if *x < 0.0 { MathNode::negate(node) } else { node }
+			}
+		}
+	}
+
+	fn is_zero(&self) -> bool {
+		match self {
+			Num::Exact(r) => r.is_zero(),
+			Num::Approx(x) => *x == 0.0,
+		}
+	}
+
+	fn integer(&self) -> Option<BigInt> {
+		match self {
+			Num::Exact(r) if r.is_integer() => Some(r.numer().clone()),
+			_ => None,
+		}
+	}
+}
+
+/// An `f64` magnitude rounded to 14 significant digits, TI's internal precision.
+fn decimal14(x: f64) -> Decimal {
+	if !x.is_finite() || x == 0.0 {
+		return Decimal::new(BigUint::zero(), 0);
+	}
+	let s = format!("{x:.13e}");
+	let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
+	let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+	let exp: i64 = exp.parse().unwrap_or(0);
+	Decimal::new(
+		BigUint::parse_bytes(digits.as_bytes(), 10).unwrap_or_default(),
+		exp - 13,
+	)
+}
+
+fn exact(r: BigRational) -> Value {
+	Value::Number(Num::Exact(r))
+}
+
+fn approx(x: f64) -> Value {
+	Value::Number(Num::Approx(x))
+}
+
+struct Evaluator<'a> {
+	env: &'a dyn Environment,
+	s: &'a DisplaySettings,
+	/// Every number is approximate (Approximate mode, `approx()`).
+	force_approx: bool,
+	/// Irrational exact values may be approximated (a decimal number appears).
+	approx: bool,
+	/// Bindings of function parameters, `seq` variables and `|` constraints, innermost last.
+	locals: Vec<(String, Value)>,
+	depth: u32,
+}
+
+impl Evaluator<'_> {
+	fn number(&self, n: &Number) -> Value {
+		let r = match n {
+			Number::Integer(v) | Number::Based { value: v, .. } => BigRational::from_integer(BigInt::from(v.clone())),
+			Number::Float(d) => return approx(d.to_f64()),
+		};
+		if self.force_approx {
+			approx(r.to_f64().unwrap_or(f64::NAN))
+		} else {
+			exact(r)
+		}
+	}
+
+	/// An approximate result, checked against Real mode.
+	fn real(&self, x: f64) -> Result<Value, EvalError> {
+		if x.is_nan() {
+			return Err(if self.s.complex == ComplexFormat::Real {
+				NON_REAL
+			} else {
+				CAS
+			});
+		}
+		Ok(approx(x))
+	}
+
+	fn eval(&mut self, n: &MathNode) -> Result<Value, EvalError> {
+		self.depth += 1;
+		if self.depth > 200 {
+			return Err(CAS);
+		}
+		let v = self.eval_inner(n);
+		self.depth -= 1;
+		v
+	}
+
+	fn eval_inner(&mut self, n: &MathNode) -> Result<Value, EvalError> {
+		match n {
+			MathNode::Number(num) => Ok(self.number(num)),
+			MathNode::Str(s) => Ok(Value::Str(s.clone())),
+			MathNode::Void => Ok(Value::Void),
+			MathNode::Constant(c) => match c {
+				Constant::True => Ok(Value::Bool(true)),
+				Constant::False => Ok(Value::Bool(false)),
+				Constant::Undef => Ok(Value::Undef),
+				Constant::Pi if self.approx => Ok(approx(PI)),
+				Constant::E if self.approx => Ok(approx(std::f64::consts::E)),
+				_ => Err(CAS),
+			},
+			MathNode::Symbol(name) => {
+				let lower = name.to_lowercase();
+				if let Some((_, v)) = self.locals.iter().rev().find(|(k, _)| *k == lower) {
+					return Ok(v.clone());
+				}
+				let v = self.env.variable(name).ok_or(CAS)?;
+				Ok(if self.force_approx { to_approx(v) } else { v })
+			}
+			MathNode::List(items) => Ok(Value::List(
+				items.iter().map(|i| self.eval(i)).collect::<Result<_, _>>()?,
+			)),
+			MathNode::Matrix(rows) => {
+				if rows.iter().any(|r| r.len() != rows[0].len()) {
+					return Err(DIMENSION);
+				}
+				let mut out = Vec::with_capacity(rows.len());
+				for row in rows {
+					out.push(row.iter().map(|c| self.eval(c)).collect::<Result<_, _>>()?);
+				}
+				Ok(Value::Matrix(out))
+			}
+			MathNode::Prefix { op, arg } => {
+				let v = self.eval(arg)?;
+				match op {
+					PrefixOp::Neg => map1(v, &|x| neg(x)),
+					PrefixOp::Not => map1(v, &|x| match x {
+						Value::Bool(b) => Ok(Value::Bool(!b)),
+						Value::Number(n) => Ok(Value::Number(Num::Exact(BigRational::from_integer(BigInt::from(
+							!to_i64_bits(&n)?,
+						))))),
+						_ => Err(DATA_TYPE),
+					}),
+					_ => Err(CAS),
+				}
+			}
+			MathNode::Postfix { op, arg } => {
+				let v = self.eval(arg)?;
+				self.postfix(*op, v)
+			}
+			MathNode::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs),
+			MathNode::Index { base, indices } => {
+				let b = self.eval(base)?;
+				let idx: Vec<Value> = indices.iter().map(|i| self.eval(i)).collect::<Result<_, _>>()?;
+				index(b, &idx)
+			}
+			MathNode::Call { name, args } => self.call(name, args),
+			_ => Err(CAS),
+		}
+	}
+
+	fn postfix(&self, op: PostfixOp, v: Value) -> Result<Value, EvalError> {
+		match op {
+			PostfixOp::Percent => map1(v, &|x| div(x, Value::int(100))),
+			PostfixOp::Factorial => map1(v, &|x| {
+				let n = x.as_num()?.integer().ok_or(CAS)?;
+				if n.is_negative() {
+					return Err(CAS);
+				}
+				let k = n.to_u32().filter(|k| *k <= 2000).ok_or(CAS)?;
+				Ok(exact(BigRational::from_integer((1..=k).map(BigInt::from).product())))
+			}),
+			PostfixOp::Transpose => match v {
+				Value::Matrix(rows) => {
+					let cols = rows.first().map_or(0, Vec::len);
+					Ok(Value::Matrix(
+						(0..cols).map(|j| rows.iter().map(|r| r[j].clone()).collect()).collect(),
+					))
+				}
+				_ => Err(DATA_TYPE),
+			},
+			PostfixOp::Degree | PostfixOp::Radian | PostfixOp::Gradian => {
+				let per_turn = |m: AngleMode| match m {
+					AngleMode::Radian => None,
+					AngleMode::Degree => Some(360),
+					AngleMode::Gradian => Some(400),
+				};
+				let from = per_turn(match op {
+					PostfixOp::Degree => AngleMode::Degree,
+					PostfixOp::Radian => AngleMode::Radian,
+					_ => AngleMode::Gradian,
+				});
+				let to = per_turn(self.s.angle);
+				map1(v, &|x| match (from, to) {
+					(a, b) if a == b => Ok(x),
+					(Some(a), Some(b)) => mul(x, exact(BigRational::new(BigInt::from(b), BigInt::from(a)))),
+					// Conversions through π are exact only symbolically.
+					(a, b) => {
+						let x = x.as_num()?.to_f64();
+						if !self.approx {
+							return Err(CAS);
+						}
+						let turn = |t: Option<i32>| t.map_or(2.0 * PI, f64::from);
+						Ok(approx(x / turn(a) * turn(b)))
+					}
+				})
+			}
+			PostfixOp::Prime => Err(CAS),
+		}
+	}
+
+	fn binary(&mut self, op: BinaryOp, lhs: &MathNode, rhs: &MathNode) -> Result<Value, EvalError> {
+		use BinaryOp::*;
+		if op == With {
+			return self.with(lhs, rhs);
+		}
+		if matches!(op, Store | Assign | Convert) {
+			return Err(CAS);
+		}
+		let (a, b) = (self.eval(lhs)?, self.eval(rhs)?);
+		match op {
+			Add => add_values(a, b),
+			Sub => add_values(a, map1(b, &neg)?),
+			Mul => mul_values(a, b),
+			Div => map2(a, b, &div),
+			Pow => self.pow_values(a, b),
+			DotAdd => map2(a, b, &add),
+			DotSub => map2(a, b, &|x, y| add(x, neg(y)?)),
+			DotMul => map2(a, b, &mul),
+			DotDiv => map2(a, b, &div),
+			DotPow => map2(a, b, &|x, y| self.pow(x, y)),
+			Concat => concat(a, b),
+			Eq | Ne | Lt | Le | Gt | Ge => map2(a, b, &|x, y| compare(op, x, y)),
+			And | Or | Xor | Nor | Nand | Implies | Iff => map2(a, b, &|x, y| logic(op, x, y)),
+			Angle | With | Store | Assign | Convert => Err(CAS),
+		}
+	}
+
+	/// `expr|x=value and y=value`: evaluate with the names bound.
+	fn with(&mut self, lhs: &MathNode, rhs: &MathNode) -> Result<Value, EvalError> {
+		let mut bindings = Vec::new();
+		let mut pending = vec![rhs];
+		while let Some(c) = pending.pop() {
+			match c {
+				MathNode::Binary {
+					op: BinaryOp::And,
+					lhs,
+					rhs,
+				} => {
+					pending.push(rhs);
+					pending.push(lhs);
+				}
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} => match lhs.as_ref() {
+					MathNode::Symbol(name) => bindings.push((name.to_lowercase(), self.eval(rhs)?)),
+					_ => return Err(CAS),
+				},
+				_ => return Err(CAS),
+			}
+		}
+		let mark = self.locals.len();
+		self.locals.extend(bindings);
+		let v = self.eval(lhs);
+		self.locals.truncate(mark);
+		v
+	}
+
+	fn pow_values(&self, a: Value, b: Value) -> Result<Value, EvalError> {
+		match (&a, &b) {
+			(Value::Matrix(m), Value::Number(n)) => {
+				let k = n
+					.integer()
+					.and_then(|k| k.to_u32())
+					.filter(|k| (1..=64).contains(k))
+					.ok_or(CAS)?;
+				if m.len() != m.first().map_or(0, Vec::len) {
+					return Err(DIMENSION_MISMATCH);
+				}
+				let mut acc = a.clone();
+				for _ in 1..k {
+					acc = mat_mul(&acc, &a)?;
+				}
+				Ok(acc)
+			}
+			_ => map2(a, b, &|x, y| self.pow(x, y)),
+		}
+	}
+
+	fn pow(&self, x: Value, y: Value) -> Result<Value, EvalError> {
+		let (bx, by) = (x.as_num()?.clone(), y.as_num()?.clone());
+		match (&bx, &by) {
+			(Num::Exact(base), Num::Exact(e)) => {
+				if base.is_zero() && !e.is_positive() {
+					return if e.is_zero() { Err(CAS) } else { Ok(Value::Undef) };
+				}
+				if e.is_integer() {
+					let k = e.numer().to_i32().filter(|k| k.unsigned_abs() <= 4096).ok_or(CAS)?;
+					let bits = (base.numer().bits() + base.denom().bits()) as i64;
+					if bits * i64::from(k.unsigned_abs()) > 200_000 {
+						return Err(CAS);
+					}
+					return Ok(exact(pow_rational(base, k)));
+				}
+				// Rational exponent: exact only for perfect powers.
+				let q = e.denom().to_u32().filter(|q| *q <= 64).ok_or(CAS)?;
+				let root = |v: &BigInt| -> Option<BigInt> {
+					if v.is_negative() {
+						if q % 2 == 0 {
+							return None;
+						}
+						let r = (-v).nth_root(q);
+						(r.pow(q) == -v).then_some(-r)
+					} else {
+						let r = v.nth_root(q);
+						(r.pow(q) == *v).then_some(r)
+					}
+				};
+				let (Some(n), Some(d)) = (root(base.numer()), root(base.denom())) else {
+					if base.is_negative() && q % 2 == 0 && self.s.complex == ComplexFormat::Real {
+						return Err(NON_REAL);
+					}
+					if self.approx && !base.is_negative() {
+						return self.real(bx.to_f64().powf(by.to_f64()));
+					}
+					return Err(CAS);
+				};
+				let p = e.numer().to_i32().filter(|p| p.unsigned_abs() <= 4096).ok_or(CAS)?;
+				Ok(exact(pow_rational(&BigRational::new(n, d), p)))
+			}
+			_ => {
+				let (b, e) = (bx.to_f64(), by.to_f64());
+				if b < 0.0 && e.fract() != 0.0 {
+					// TI's real mode takes odd roots of negatives; leave the choice to the CAS.
+					return Err(CAS);
+				}
+				if b == 0.0 && e <= 0.0 {
+					return Ok(Value::Undef);
+				}
+				self.real(b.powf(e))
+			}
+		}
+	}
+
+	fn call(&mut self, name: &str, args: &[MathNode]) -> Result<Value, EvalError> {
+		let lower = name.to_lowercase();
+		match lower.as_str() {
+			"when" => {
+				let c = self.eval(args.first().ok_or(ARGUMENT)?)?;
+				return match c {
+					Value::Bool(true) => self.eval(args.get(1).ok_or(ARGUMENT)?),
+					Value::Bool(false) => args.get(2).map_or(Ok(Value::Undef), |a| self.eval(a)),
+					_ => args.get(3).map_or(Err(CAS), |a| self.eval(a)),
+				};
+			}
+			"piecewise" => {
+				for pair in args.chunks(2) {
+					match pair {
+						[e, c] => match self.eval(c)? {
+							Value::Bool(true) => return self.eval(e),
+							Value::Bool(false) => {}
+							_ => return Err(CAS),
+						},
+						[e] => return self.eval(e),
+						_ => {}
+					}
+				}
+				return Ok(Value::Undef);
+			}
+			"seq" => return self.seq(args),
+			"approx" => {
+				let mut inner = Evaluator {
+					env: self.env,
+					s: self.s,
+					force_approx: true,
+					approx: true,
+					locals: self.locals.clone(),
+					depth: self.depth,
+				};
+				return inner.eval(args.first().ok_or(ARGUMENT)?);
+			}
+			_ => {}
+		}
+		if args.contains(&MathNode::Missing) || name == DERIVATIVE {
+			return Err(CAS);
+		}
+		let vals: Vec<Value> = args.iter().map(|a| self.eval(a)).collect::<Result<_, _>>()?;
+		if let Some(v) = self.builtin(&lower, name, &vals)? {
+			return Ok(v);
+		}
+		let f = self.env.function(name).ok_or(CAS)?;
+		if f.params.len() != vals.len() {
+			return Err(ARGUMENT);
+		}
+		let mark = self.locals.len();
+		self.locals.extend(f.params.iter().map(|p| p.to_lowercase()).zip(vals));
+		let v = self.eval(&f.body);
+		self.locals.truncate(mark);
+		v
+	}
+
+	fn seq(&mut self, args: &[MathNode]) -> Result<Value, EvalError> {
+		let [body, var, from, to, rest @ ..] = args else {
+			return Err(ARGUMENT);
+		};
+		let MathNode::Symbol(var) = var else {
+			return Err(ARGUMENT);
+		};
+		let step = match rest.first() {
+			Some(s) => self.eval(s)?,
+			None => Value::int(1),
+		};
+		let (mut i, to, step) = (self.eval(from)?, self.eval(to)?, step);
+		let positive = step.as_num()?.to_f64() > 0.0;
+		if step.as_num()?.is_zero() {
+			return Err(DOMAIN);
+		}
+		let mut out = Vec::new();
+		loop {
+			let past = compare(
+				if positive { BinaryOp::Gt } else { BinaryOp::Lt },
+				i.clone(),
+				to.clone(),
+			)?;
+			if past == Value::Bool(true) {
+				break;
+			}
+			if out.len() >= 2500 {
+				// TI's list limit.
+				return Err(DIMENSION);
+			}
+			self.locals.push((var.to_lowercase(), i.clone()));
+			let v = self.eval(body);
+			self.locals.pop();
+			out.push(v?);
+			i = add(i, step.clone())?;
+		}
+		Ok(Value::List(out))
+	}
+
+	/// Built-in functions of concrete values; `Ok(None)` when `lower` is not one of them.
+	fn builtin(&self, lower: &str, name: &str, v: &[Value]) -> Result<Option<Value>, EvalError> {
+		let one = || v.first().cloned().ok_or(ARGUMENT);
+		let real1 = |f: fn(f64) -> f64| -> Result<Value, EvalError> {
+			map1(one()?, &|x| {
+				let n = x.as_num()?;
+				match n {
+					Num::Exact(r) if r.is_zero() && f(0.0) == 0.0 => Ok(x.clone()),
+					Num::Exact(_) if !self.approx => Err(CAS),
+					_ => self.real(f(n.to_f64())),
+				}
+			})
+		};
+		let to_rad = |x: f64| match self.s.angle {
+			AngleMode::Radian => x,
+			AngleMode::Degree => x.to_radians(),
+			AngleMode::Gradian => x * PI / 200.0,
+		};
+		let from_rad = |x: f64| match self.s.angle {
+			AngleMode::Radian => x,
+			AngleMode::Degree => x.to_degrees(),
+			AngleMode::Gradian => x * 200.0 / PI,
+		};
+		let trig = |f: fn(f64) -> f64| {
+			map1(one()?, &|x| {
+				let n = x.as_num()?;
+				match n {
+					Num::Exact(r) if r.is_zero() && f(0.0) == 0.0 => Ok(x.clone()),
+					Num::Exact(_) if !self.approx => Err(CAS),
+					_ => {
+						let a = to_rad(n.to_f64());
+						let y = f(a);
+						// TI computes with 14 digits: sin(π) is 0, not 1.2ᴇ−16.
+						self.real(if y.abs() < 1e-13 * a.abs().max(1.0) { 0.0 } else { y })
+					}
+				}
+			})
+		};
+		let inverse_trig = |f: fn(f64) -> f64| {
+			map1(one()?, &|x| {
+				let n = x.as_num()?;
+				match n {
+					Num::Exact(r) if r.is_zero() && f(0.0) == 0.0 => Ok(x.clone()),
+					Num::Exact(_) if !self.approx => Err(CAS),
+					_ => self.real(from_rad(f(n.to_f64()))),
+				}
+			})
+		};
+		let v = match lower {
+			"abs" => map1(one()?, &|x| match x.as_num()? {
+				Num::Exact(r) => Ok(exact(r.abs())),
+				Num::Approx(f) => Ok(approx(f.abs())),
+			}),
+			"floor" | "ceiling" | "int" | "ipart" | "fpart" | "round" => self.rounding(lower, v),
+			"sign" => map1(one()?, &|x| match x.as_num()? {
+				n if n.is_zero() => Err(CAS),
+				Num::Exact(r) => Ok(Value::int(if r.is_negative() { -1 } else { 1 })),
+				Num::Approx(f) => Ok(approx(f.signum())),
+			}),
+			SQRT => map1(one()?, &|x| self.pow(x, exact(BigRational::new(1.into(), 2.into())))),
+			"root" => {
+				let [x, n] = v else { return Err(ARGUMENT) };
+				map2(x.clone(), n.clone(), &|x, n| self.pow(x, div(Value::int(1), n)?))
+			}
+			"exp" => map1(one()?, &|x| match x.as_num()? {
+				n if n.is_zero() => Ok(Value::int(1)),
+				Num::Exact(_) if !self.approx => Err(CAS),
+				n => self.real(n.to_f64().exp()),
+			}),
+			"ln" => map1(one()?, &|x| self.log(x, None)),
+			"log" => match v {
+				[x] => map1(x.clone(), &|x| self.log(x, Some(10.0))),
+				[x, b] => map2(x.clone(), b.clone(), &|x, b| {
+					let base = b.as_num()?.to_f64();
+					self.log(x, Some(base))
+				}),
+				_ => Err(ARGUMENT),
+			},
+			"sin" => trig(f64::sin),
+			"cos" => trig(f64::cos),
+			"tan" => trig(f64::tan),
+			"sec" => trig(|x| 1.0 / x.cos()),
+			"csc" => trig(|x| 1.0 / x.sin()),
+			"cot" => trig(|x| 1.0 / x.tan()),
+			"sin\u{F005}" => inverse_trig(f64::asin),
+			"cos\u{F005}" => inverse_trig(f64::acos),
+			"tan\u{F005}" => inverse_trig(f64::atan),
+			"sinh" => real1(f64::sinh),
+			"cosh" => real1(f64::cosh),
+			"tanh" => real1(f64::tanh),
+			"sinh\u{F005}" => real1(f64::asinh),
+			"cosh\u{F005}" => real1(f64::acosh),
+			"tanh\u{F005}" => real1(f64::atanh),
+			"mod" | "remain" | "intdiv" => {
+				let [a, b] = v else { return Err(ARGUMENT) };
+				map2(a.clone(), b.clone(), &|a, b| int_op(lower, &a, &b))
+			}
+			"gcd" | "lcm" => {
+				let [a, b] = v else { return Err(ARGUMENT) };
+				map2(a.clone(), b.clone(), &|a, b| {
+					let (x, y) = (int_of(&a)?, int_of(&b)?);
+					Ok(exact(BigRational::from_integer(if lower == "gcd" {
+						x.gcd(&y)
+					} else {
+						x.lcm(&y)
+					})))
+				})
+			}
+			"ncr" | "npr" => {
+				let [a, b] = v else { return Err(ARGUMENT) };
+				map2(a.clone(), b.clone(), &|a, b| combinatorics(lower, &a, &b))
+			}
+			"min" | "max" => self.extremum(lower == "max", v),
+			"sum" | "product" | "mean" | "median" | "cumulativesum" => statistic(lower, one()?),
+			"dim" => match one()? {
+				Value::List(l) => Ok(Value::int(l.len() as i64)),
+				Value::Str(s) => Ok(Value::int(s.chars().count() as i64)),
+				Value::Matrix(m) => Ok(Value::List(vec![
+					Value::int(m.len() as i64),
+					Value::int(m.first().map_or(0, Vec::len) as i64),
+				])),
+				_ => Err(DATA_TYPE),
+			},
+			"rowdim" | "coldim" => match one()? {
+				Value::Matrix(m) => Ok(Value::int(if lower == "rowdim" {
+					m.len()
+				} else {
+					m.first().map_or(0, Vec::len)
+				} as i64)),
+				_ => Err(DATA_TYPE),
+			},
+			"augment" => match v {
+				[Value::List(a), Value::List(b)] => Ok(Value::List(a.iter().chain(b).cloned().collect())),
+				_ => Err(CAS),
+			},
+			"left" | "right" | "mid" => substring(lower, v),
+			"char" => map1(one()?, &|x| {
+				let code = int_of(&x)?.to_u32().and_then(char::from_u32).ok_or(DOMAIN)?;
+				Ok(Value::Str(code.to_string()))
+			}),
+			"ord" => map1(one()?, &|x| match x {
+				Value::Str(s) => s
+					.chars()
+					.next()
+					.map(|c| Value::int(i64::from(u32::from(c))))
+					.ok_or(DOMAIN),
+				_ => Err(EvalError::Ti {
+					code: 130,
+					message: "Argument must be a string",
+				}),
+			}),
+			"instring" => match v {
+				[Value::Str(hay), Value::Str(needle), rest @ ..] => {
+					let start = match rest.first() {
+						Some(s) => int_of(s)?.to_usize().unwrap_or(1).max(1) - 1,
+						None => 0,
+					};
+					let tail: String = hay.chars().skip(start).collect();
+					Ok(Value::int(
+						tail.find(needle.as_str())
+							.map_or(0, |b| start + tail[..b].chars().count() + 1) as i64,
+					))
+				}
+				_ => Err(DATA_TYPE),
+			},
+			"newlist" => {
+				let n = int_of(&one()?)?.to_usize().filter(|n| *n <= 2500).ok_or(DOMAIN)?;
+				Ok(Value::List(vec![Value::int(0); n]))
+			}
+			"newmat" | "identity" => {
+				let (r, c) = match v {
+					[r, c] => (int_of(r)?, int_of(c)?),
+					[n] => (int_of(n)?, int_of(n)?),
+					_ => return Err(ARGUMENT),
+				};
+				let size = |x: BigInt| x.to_usize().filter(|n| (1..=400).contains(n)).ok_or(DOMAIN);
+				let (r, c) = (size(r)?, size(c)?);
+				Ok(Value::Matrix(
+					(0..r)
+						.map(|i| {
+							(0..c)
+								.map(|j| Value::int(i64::from(lower == "identity" && i == j)))
+								.collect()
+						})
+						.collect(),
+				))
+			}
+			"isprime" => map1(one()?, &|x| {
+				let n = int_of(&x)?.to_u64().ok_or(CAS)?;
+				Ok(Value::Bool(is_prime(n)))
+			}),
+			_ => {
+				let _ = name;
+				return Ok(None);
+			}
+		};
+		v.map(Some)
+	}
+
+	fn log(&self, x: Value, base: Option<f64>) -> Result<Value, EvalError> {
+		let n = x.as_num()?;
+		if let Num::Exact(r) = n {
+			if r.is_one() {
+				return Ok(Value::int(0));
+			}
+			if !self.approx {
+				return Err(CAS);
+			}
+		}
+		let v = n.to_f64();
+		if v <= 0.0 {
+			return Err(if v == 0.0 && base.is_none() {
+				CAS
+			} else if self.s.complex == ComplexFormat::Real {
+				NON_REAL
+			} else {
+				CAS
+			});
+		}
+		self.real(match base {
+			None => v.ln(),
+			Some(b) => v.ln() / b.ln(),
+		})
+	}
+
+	fn rounding(&self, lower: &str, v: &[Value]) -> Result<Value, EvalError> {
+		let digits = match v.get(1) {
+			Some(d) => Some(int_of(d)?.to_i32().filter(|d| (0..=12).contains(d)).ok_or(DOMAIN)?),
+			None => None,
+		};
+		map1(v.first().cloned().ok_or(ARGUMENT)?, &|x| match x.as_num()? {
+			Num::Exact(r) => Ok(exact(match lower {
+				"floor" | "int" => r.floor(),
+				"ceiling" => r.ceil(),
+				"ipart" => r.trunc(),
+				"fpart" => r.fract(),
+				_ => match digits {
+					Some(d) => {
+						let scale = BigRational::from_integer(BigInt::from(10).pow(d as u32));
+						(r * &scale).round() / scale
+					}
+					None => r.round(),
+				},
+			})),
+			Num::Approx(f) => Ok(approx(match lower {
+				"floor" | "int" => f.floor(),
+				"ceiling" => f.ceil(),
+				"ipart" => f.trunc(),
+				"fpart" => f.fract(),
+				_ => {
+					let scale = 10f64.powi(digits.unwrap_or(12));
+					(f * scale).round() / scale
+				}
+			})),
+		})
+	}
+
+	fn extremum(&self, max: bool, v: &[Value]) -> Result<Value, EvalError> {
+		let pick = |a: Value, b: Value| -> Result<Value, EvalError> {
+			let greater = compare(BinaryOp::Gt, b.clone(), a.clone())? == Value::Bool(true);
+			Ok(if greater == max { b } else { a })
+		};
+		match v {
+			[Value::List(items)] => items
+				.iter()
+				.filter(|i| **i != Value::Void)
+				.cloned()
+				.try_fold(None, |acc: Option<Value>, x| {
+					Ok(Some(match acc {
+						None => x,
+						Some(a) => pick(a, x)?,
+					}))
+				})?
+				.ok_or(DIMENSION),
+			[a, b] => map2(a.clone(), b.clone(), &pick),
+			_ => Err(ARGUMENT),
+		}
+	}
+}
+
+fn to_approx(v: Value) -> Value {
+	match v {
+		Value::Number(n) => approx(n.to_f64()),
+		Value::List(items) => Value::List(items.into_iter().map(to_approx).collect()),
+		Value::Matrix(rows) => Value::Matrix(
+			rows.into_iter()
+				.map(|r| r.into_iter().map(to_approx).collect())
+				.collect(),
+		),
+		other => other,
+	}
+}
+
+fn pow_rational(base: &BigRational, k: i32) -> BigRational {
+	let p = base.pow(k.unsigned_abs() as i32);
+	if k < 0 { p.recip() } else { p }
+}
+
+/// Apply `f` element-wise through lists and matrices; void stays void.
+fn map1(v: Value, f: &dyn Fn(Value) -> Result<Value, EvalError>) -> Result<Value, EvalError> {
+	match v {
+		Value::List(items) => Ok(Value::List(
+			items.into_iter().map(|i| map1(i, f)).collect::<Result<_, _>>()?,
+		)),
+		Value::Matrix(rows) => Ok(Value::Matrix(
+			rows.into_iter()
+				.map(|r| r.into_iter().map(|c| map1(c, f)).collect::<Result<_, _>>())
+				.collect::<Result<_, _>>()?,
+		)),
+		Value::Void => Ok(Value::Void),
+		Value::Undef => Ok(Value::Undef),
+		other => f(other),
+	}
+}
+
+/// Apply `f` element-wise, broadcasting scalars over lists and matrices.
+fn map2(a: Value, b: Value, f: &dyn Fn(Value, Value) -> Result<Value, EvalError>) -> Result<Value, EvalError> {
+	match (a, b) {
+		(Value::List(x), Value::List(y)) => {
+			if x.len() != y.len() {
+				return Err(DIMENSION_MISMATCH);
+			}
+			Ok(Value::List(
+				x.into_iter()
+					.zip(y)
+					.map(|(p, q)| map2(p, q, f))
+					.collect::<Result<_, _>>()?,
+			))
+		}
+		(Value::Matrix(x), Value::Matrix(y)) => {
+			if x.len() != y.len() || x.first().map(Vec::len) != y.first().map(Vec::len) {
+				return Err(DIMENSION_MISMATCH);
+			}
+			Ok(Value::Matrix(
+				x.into_iter()
+					.zip(y)
+					.map(|(r, s)| {
+						r.into_iter()
+							.zip(s)
+							.map(|(p, q)| map2(p, q, f))
+							.collect::<Result<_, _>>()
+					})
+					.collect::<Result<_, _>>()?,
+			))
+		}
+		(Value::List(_), Value::Matrix(_)) | (Value::Matrix(_), Value::List(_)) => Err(DATA_TYPE),
+		(Value::List(x), s) => Ok(Value::List(
+			x.into_iter().map(|p| map2(p, s.clone(), f)).collect::<Result<_, _>>()?,
+		)),
+		(s, Value::List(y)) => Ok(Value::List(
+			y.into_iter().map(|q| map2(s.clone(), q, f)).collect::<Result<_, _>>()?,
+		)),
+		(Value::Matrix(x), s) => map1(Value::Matrix(x), &|p| map2(p, s.clone(), f)),
+		(s, Value::Matrix(y)) => map1(Value::Matrix(y), &|q| map2(s.clone(), q, f)),
+		(Value::Void, _) | (_, Value::Void) => Ok(Value::Void),
+		(Value::Undef, _) | (_, Value::Undef) => Ok(Value::Undef),
+		(x, y) => f(x, y),
+	}
+}
+
+fn num_op(
+	a: &Value,
+	b: &Value,
+	exact_op: fn(&BigRational, &BigRational) -> BigRational,
+	float_op: fn(f64, f64) -> f64,
+) -> Result<Value, EvalError> {
+	Ok(match (a.as_num()?, b.as_num()?) {
+		(Num::Exact(x), Num::Exact(y)) => exact(exact_op(x, y)),
+		(x, y) => approx(float_op(x.to_f64(), y.to_f64())),
+	})
+}
+
+fn add(a: Value, b: Value) -> Result<Value, EvalError> {
+	num_op(&a, &b, |x, y| x + y, |x, y| x + y)
+}
+
+fn mul(a: Value, b: Value) -> Result<Value, EvalError> {
+	num_op(&a, &b, |x, y| x * y, |x, y| x * y)
+}
+
+fn neg(a: Value) -> Result<Value, EvalError> {
+	Ok(match a.as_num()? {
+		Num::Exact(x) => exact(-x),
+		Num::Approx(x) => approx(-x),
+	})
+}
+
+fn div(a: Value, b: Value) -> Result<Value, EvalError> {
+	if b.as_num()?.is_zero() {
+		a.as_num()?;
+		return Ok(Value::Undef);
+	}
+	num_op(&a, &b, |x, y| x / y, |x, y| x / y)
+}
+
+/// `+`: element-wise, except that a scalar added to a square matrix goes onto the diagonal, as on TI.
+fn add_values(a: Value, b: Value) -> Result<Value, EvalError> {
+	match (a, b) {
+		(Value::Matrix(m), s @ Value::Number(_)) | (s @ Value::Number(_), Value::Matrix(m)) => {
+			if m.len() != m.first().map_or(0, Vec::len) {
+				return Err(DIMENSION_MISMATCH);
+			}
+			let rows = m
+				.into_iter()
+				.enumerate()
+				.map(|(i, r)| {
+					r.into_iter()
+						.enumerate()
+						.map(|(j, c)| if i == j { add(c, s.clone()) } else { Ok(c) })
+						.collect::<Result<_, _>>()
+				})
+				.collect::<Result<_, _>>()?;
+			Ok(Value::Matrix(rows))
+		}
+		(a, b) => map2(a, b, &add),
+	}
+}
+
+fn mul_values(a: Value, b: Value) -> Result<Value, EvalError> {
+	match (&a, &b) {
+		(Value::Matrix(_), Value::Matrix(_)) => mat_mul(&a, &b),
+		_ => map2(a, b, &mul),
+	}
+}
+
+fn mat_mul(a: &Value, b: &Value) -> Result<Value, EvalError> {
+	let (Value::Matrix(x), Value::Matrix(y)) = (a, b) else {
+		return Err(DATA_TYPE);
+	};
+	let inner = x.first().map_or(0, Vec::len);
+	if inner != y.len() {
+		return Err(DIMENSION_MISMATCH);
+	}
+	let cols = y.first().map_or(0, Vec::len);
+	let mut out = Vec::with_capacity(x.len());
+	for row in x {
+		let mut r = vec![Value::int(0); cols];
+		for (cell, y_row) in row.iter().zip(y) {
+			for (acc, y_cell) in r.iter_mut().zip(y_row) {
+				*acc = add(acc.clone(), mul(cell.clone(), y_cell.clone())?)?;
+			}
+		}
+		out.push(r);
+	}
+	Ok(Value::Matrix(out))
+}
+
+fn concat(a: Value, b: Value) -> Result<Value, EvalError> {
+	match (a, b) {
+		(Value::Str(x), Value::Str(y)) => Ok(Value::Str(x + &y)),
+		(Value::List(x), Value::List(y)) => Ok(Value::List(x.into_iter().chain(y).collect())),
+		_ => Err(DATA_TYPE),
+	}
+}
+
+fn compare(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
+	use std::cmp::Ordering;
+	let ord = match (&a, &b) {
+		(Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
+		(Value::Bool(x), Value::Bool(y)) if matches!(op, BinaryOp::Eq | BinaryOp::Ne) => Some(x.cmp(y)),
+		(Value::Number(x), Value::Number(y)) => match (x, y) {
+			(Num::Exact(p), Num::Exact(q)) => Some(p.cmp(q)),
+			_ => x.to_f64().partial_cmp(&y.to_f64()),
+		},
+		_ => return Err(DATA_TYPE),
+	};
+	let ord = ord.ok_or(CAS)?;
+	if matches!(a, Value::Str(_)) && !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+		return Err(DATA_TYPE);
+	}
+	Ok(Value::Bool(match op {
+		BinaryOp::Eq => ord == Ordering::Equal,
+		BinaryOp::Ne => ord != Ordering::Equal,
+		BinaryOp::Lt => ord == Ordering::Less,
+		BinaryOp::Le => ord != Ordering::Greater,
+		BinaryOp::Gt => ord == Ordering::Greater,
+		_ => ord != Ordering::Less,
+	}))
+}
+
+/// The 64-bit two's complement pattern of an integer, for TI's bitwise operators.
+fn to_i64_bits(n: &Num) -> Result<i64, EvalError> {
+	let v = n.integer().ok_or(EvalError::Ti {
+		code: 60,
+		message: "Argument must be a Boolean expression or integer",
+	})?;
+	let m = BigInt::one() << 64;
+	let mut r: BigInt = v % &m;
+	if r.is_negative() {
+		r += &m;
+	}
+	Ok(r.to_u64().map_or(0, |u| u as i64))
+}
+
+fn logic(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
+	use BinaryOp::*;
+	match (&a, &b) {
+		(Value::Bool(x), Value::Bool(y)) => {
+			let (x, y) = (*x, *y);
+			Ok(Value::Bool(match op {
+				And => x && y,
+				Or => x || y,
+				Xor => x != y,
+				Nor => !(x || y),
+				Nand => !(x && y),
+				Implies => !x || y,
+				_ => x == y,
+			}))
+		}
+		(Value::Number(x), Value::Number(y)) => {
+			let (x, y) = (to_i64_bits(x)?, to_i64_bits(y)?);
+			let r = match op {
+				And => x & y,
+				Or => x | y,
+				Xor => x ^ y,
+				Nor => !(x | y),
+				Nand => !(x & y),
+				Implies => !x | y,
+				_ => !(x ^ y),
+			};
+			Ok(Value::int(r))
+		}
+		_ => Err(DATA_TYPE),
+	}
+}
+
+fn int_of(v: &Value) -> Result<BigInt, EvalError> {
+	match v.as_num()? {
+		Num::Exact(r) if r.is_integer() => Ok(r.numer().clone()),
+		Num::Approx(f) if f.fract() == 0.0 && f.abs() < 9e15 => Ok(BigInt::from(*f as i64)),
+		_ => Err(DOMAIN),
+	}
+}
+
+/// TI's `mod` (floor), `remain` (truncate) and `intDiv`; `mod(x,0)` and `remain(x,0)` are `x`.
+fn int_op(op: &str, a: &Value, b: &Value) -> Result<Value, EvalError> {
+	let approximate = matches!(a.as_num()?, Num::Approx(_)) || matches!(b.as_num()?, Num::Approx(_));
+	let (x, y) = (a.as_num()?.to_f64(), b.as_num()?.to_f64());
+	if approximate {
+		return Ok(approx(match op {
+			"mod" if y == 0.0 => x,
+			"remain" if y == 0.0 => x,
+			"mod" => x - y * (x / y).floor(),
+			"remain" => x - y * (x / y).trunc(),
+			_ => (x / y).trunc(),
+		}));
+	}
+	let (x, y) = (int_of(a)?, int_of(b)?);
+	if y.is_zero() {
+		return if op == "intdiv" {
+			Ok(Value::Undef)
+		} else {
+			Ok(exact(BigRational::from_integer(x)))
+		};
+	}
+	Ok(exact(BigRational::from_integer(match op {
+		"mod" => x.mod_floor(&y),
+		"remain" => &x - &y * (&x / &y),
+		_ => &x / &y,
+	})))
+}
+
+fn combinatorics(op: &str, a: &Value, b: &Value) -> Result<Value, EvalError> {
+	let (n, k) = (int_of(a)?, int_of(b)?);
+	let (Some(n), Some(k)) = (n.to_i64(), k.to_i64()) else {
+		return Err(CAS);
+	};
+	if n < 0 || k < 0 || n > 100_000 {
+		return Err(CAS);
+	}
+	if k > n {
+		return Ok(Value::int(0));
+	}
+	let mut acc = BigInt::one();
+	for i in 0..k {
+		acc *= n - i;
+	}
+	if op == "ncr" {
+		let fact: BigInt = (1..=k).map(BigInt::from).product();
+		acc /= fact;
+	}
+	Ok(exact(BigRational::from_integer(acc)))
+}
+
+fn statistic(op: &str, v: Value) -> Result<Value, EvalError> {
+	let Value::List(items) = v else { return Err(CAS) };
+	let items: Vec<Value> = items.into_iter().filter(|i| *i != Value::Void).collect();
+	match op {
+		"sum" => items.into_iter().try_fold(Value::int(0), add),
+		"product" => items.into_iter().try_fold(Value::int(1), mul),
+		"mean" => {
+			if items.is_empty() {
+				return Err(DIMENSION);
+			}
+			let n = items.len() as i64;
+			div(items.into_iter().try_fold(Value::int(0), add)?, Value::int(n))
+		}
+		"median" => {
+			if items.is_empty() {
+				return Err(DIMENSION);
+			}
+			let mut sorted = items;
+			let mut err = None;
+			sorted.sort_by(|a, b| match compare(BinaryOp::Lt, a.clone(), b.clone()) {
+				Ok(Value::Bool(true)) => std::cmp::Ordering::Less,
+				Ok(_) => std::cmp::Ordering::Greater,
+				Err(e) => {
+					err = Some(e);
+					std::cmp::Ordering::Equal
+				}
+			});
+			if let Some(e) = err {
+				return Err(e);
+			}
+			let m = sorted.len() / 2;
+			if sorted.len() % 2 == 1 {
+				Ok(sorted[m].clone())
+			} else {
+				div(add(sorted[m - 1].clone(), sorted[m].clone())?, Value::int(2))
+			}
+		}
+		_ => {
+			let mut acc = Value::int(0);
+			let mut out = Vec::with_capacity(items.len());
+			for i in items {
+				acc = add(acc, i)?;
+				out.push(acc.clone());
+			}
+			Ok(Value::List(out))
+		}
+	}
+}
+
+fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
+	let count = |i: usize| -> Result<Option<usize>, EvalError> {
+		v.get(i)
+			.map(|x| int_of(x).map(|n| n.to_usize().unwrap_or(0)))
+			.transpose()
+	};
+	let pick = |len: usize| -> Result<(usize, usize), EvalError> {
+		Ok(match op {
+			"left" => (0, count(1)?.unwrap_or(len).min(len)),
+			"right" => {
+				let n = count(1)?.unwrap_or(len).min(len);
+				(len - n, len)
+			}
+			_ => {
+				let start = count(1)?.ok_or(ARGUMENT)?.max(1) - 1;
+				let start = start.min(len);
+				let n = count(2)?.unwrap_or(len - start);
+				(start, (start + n).min(len))
+			}
+		})
+	};
+	match v.first() {
+		Some(Value::Str(s)) => {
+			let chars: Vec<char> = s.chars().collect();
+			let (a, b) = pick(chars.len())?;
+			Ok(Value::Str(chars[a..b].iter().collect()))
+		}
+		Some(Value::List(l)) => {
+			let (a, b) = pick(l.len())?;
+			Ok(Value::List(l[a..b].to_vec()))
+		}
+		_ => Err(CAS),
+	}
+}
+
+fn index(base: Value, idx: &[Value]) -> Result<Value, EvalError> {
+	let at = |len: usize, i: &Value| -> Result<usize, EvalError> {
+		let k = int_of(i)?
+			.to_usize()
+			.filter(|k| (1..=len).contains(k))
+			.ok_or(DIMENSION)?;
+		Ok(k - 1)
+	};
+	match (base, idx) {
+		(Value::List(l), [i]) => Ok(l[at(l.len(), i)?].clone()),
+		(Value::Matrix(m), [i]) => Ok(Value::Matrix(vec![m[at(m.len(), i)?].clone()])),
+		(Value::Matrix(m), [i, j]) => {
+			let row = &m[at(m.len(), i)?];
+			Ok(row[at(row.len(), j)?].clone())
+		}
+		(Value::Str(_), _) => Err(DATA_TYPE),
+		_ => Err(CAS),
+	}
+}
+
+fn is_prime(n: u64) -> bool {
+	if n < 2 {
+		return false;
+	}
+	let mut d = 2u64;
+	while d.saturating_mul(d) <= n {
+		if n.is_multiple_of(d) {
+			return false;
+		}
+		d += 1;
+	}
+	true
+}
+
+/// The SI value and dimension of an expression built from numbers, units and constants with `*`, `/`, `^`
+/// and negation (`9.80665*_m/_s^2`); `None` for anything else or an unknown unit.
+pub fn unit_value(node: &MathNode) -> Option<(f64, Dimension)> {
+	match node {
+		MathNode::Number(n) => Some((
+			match n {
+				Number::Float(d) => d.to_f64(),
+				Number::Integer(v) | Number::Based { value: v, .. } => v.to_f64()?,
+			},
+			Dimension::NONE,
+		)),
+		MathNode::Unit(name) => units::quantity(name),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => unit_value(arg).map(|(v, d)| (-v, d)),
+		MathNode::Binary { op, lhs, rhs } => {
+			let (a, da) = unit_value(lhs)?;
+			let (b, db) = unit_value(rhs)?;
+			match op {
+				BinaryOp::Mul => Some((a * b, da * db)),
+				BinaryOp::Div => Some((a / b, da / db)),
+				BinaryOp::Pow if db == Dimension::NONE && b.fract() == 0.0 && b.abs() <= 16.0 => {
+					Some((a.powf(b), da.powi(b as i8)))
+				}
+				_ => None,
+			}
+		}
+		_ => None,
+	}
+}
+
+/// A function of one variable compiled for fast sampling.
+pub struct CompiledFunction(Box<dyn Fn(f64) -> f64 + Send + Sync>);
+
+impl CompiledFunction {
+	/// The function's value at `x`; `NaN` where it is undefined or not real.
+	pub fn eval(&self, x: f64) -> f64 {
+		(self.0)(x)
+	}
+}
+
+impl fmt::Debug for CompiledFunction {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("CompiledFunction")
+	}
+}
+
+type F = Box<dyn Fn(f64) -> f64 + Send + Sync>;
+type Shared = std::sync::Arc<dyn Fn(f64) -> f64 + Send + Sync>;
+
+/// Compile `node` as a function of `variable` for plotting. Other names are read from `env` once, now; user
+/// functions are inlined. Trigonometric functions follow `angle`, as TI's graphs do. Anything else
+/// ([`EvalError::NeedsCas`]) has to be sampled through the CAS.
+pub fn compile(
+	node: &MathNode,
+	variable: &str,
+	env: &dyn Environment,
+	angle: AngleMode,
+) -> Result<CompiledFunction, EvalError> {
+	let c = Compiler {
+		var: variable.to_lowercase(),
+		env,
+		angle,
+		params: Vec::new(),
+		depth: 0,
+	};
+	Ok(CompiledFunction(c.compile(node)?))
+}
+
+struct Compiler<'a> {
+	var: String,
+	env: &'a dyn Environment,
+	angle: AngleMode,
+	/// Inlined user-function parameters, bound to compiled arguments by index into `args`.
+	params: Vec<(String, Shared)>,
+	depth: u32,
+}
+
+fn bool_f(b: bool) -> f64 {
+	if b { 1.0 } else { 0.0 }
+}
+
+impl Compiler<'_> {
+	fn compile(&self, n: &MathNode) -> Result<F, EvalError> {
+		if self.depth > 64 {
+			return Err(CAS);
+		}
+		Ok(match n {
+			MathNode::Number(num) => {
+				let v = match num {
+					Number::Float(d) => d.to_f64(),
+					Number::Integer(v) | Number::Based { value: v, .. } => v.to_f64().ok_or(CAS)?,
+				};
+				Box::new(move |_| v)
+			}
+			MathNode::Constant(Constant::Pi) => Box::new(|_| PI),
+			MathNode::Constant(Constant::E) => Box::new(|_| std::f64::consts::E),
+			MathNode::Constant(Constant::True) => Box::new(|_| 1.0),
+			MathNode::Constant(Constant::False) => Box::new(|_| 0.0),
+			MathNode::Constant(Constant::Undef) => Box::new(|_| f64::NAN),
+			MathNode::Symbol(name) => {
+				let lower = name.to_lowercase();
+				if lower == self.var {
+					return Ok(Box::new(|x| x));
+				}
+				if let Some((_, f)) = self.params.iter().rev().find(|(k, _)| *k == lower) {
+					let f = f.clone();
+					return Ok(Box::new(move |x| f(x)));
+				}
+				match self.env.variable(name) {
+					Some(Value::Number(v)) => {
+						let v = v.to_f64();
+						Box::new(move |_| v)
+					}
+					_ => return Err(CAS),
+				}
+			}
+			MathNode::Prefix { op: PrefixOp::Neg, arg } => {
+				let a = self.compile(arg)?;
+				Box::new(move |x| -a(x))
+			}
+			MathNode::Prefix { op: PrefixOp::Not, arg } => {
+				let a = self.compile(arg)?;
+				Box::new(move |x| bool_f(a(x) == 0.0))
+			}
+			MathNode::Postfix {
+				op: PostfixOp::Percent,
+				arg,
+			} => {
+				let a = self.compile(arg)?;
+				Box::new(move |x| a(x) / 100.0)
+			}
+			MathNode::Postfix {
+				op: op @ (PostfixOp::Degree | PostfixOp::Radian | PostfixOp::Gradian),
+				arg,
+			} => {
+				let a = self.compile(arg)?;
+				let to_rad = match op {
+					PostfixOp::Degree => PI / 180.0,
+					PostfixOp::Gradian => PI / 200.0,
+					_ => 1.0,
+				};
+				let from_rad = self.rad_to_mode(1.0);
+				Box::new(move |x| a(x) * to_rad * from_rad)
+			}
+			MathNode::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs)?,
+			MathNode::Call { name, args } => self.call(name, args)?,
+			_ => return Err(CAS),
+		})
+	}
+
+	fn rad_to_mode(&self, x: f64) -> f64 {
+		match self.angle {
+			AngleMode::Radian => x,
+			AngleMode::Degree => x.to_degrees(),
+			AngleMode::Gradian => x * 200.0 / PI,
+		}
+	}
+
+	fn binary(&self, op: BinaryOp, lhs: &MathNode, rhs: &MathNode) -> Result<F, EvalError> {
+		use BinaryOp::*;
+		if op == Pow {
+			return self.pow(lhs, rhs);
+		}
+		let (a, b) = (self.compile(lhs)?, self.compile(rhs)?);
+		Ok(match op {
+			Add => Box::new(move |x| a(x) + b(x)),
+			Sub => Box::new(move |x| a(x) - b(x)),
+			Mul => Box::new(move |x| a(x) * b(x)),
+			Div => Box::new(move |x| {
+				let d = b(x);
+				if d == 0.0 { f64::NAN } else { a(x) / d }
+			}),
+			Eq => Box::new(move |x| bool_f(a(x) == b(x))),
+			Ne => Box::new(move |x| bool_f(a(x) != b(x))),
+			Lt => Box::new(move |x| bool_f(a(x) < b(x))),
+			Le => Box::new(move |x| bool_f(a(x) <= b(x))),
+			Gt => Box::new(move |x| bool_f(a(x) > b(x))),
+			Ge => Box::new(move |x| bool_f(a(x) >= b(x))),
+			And => Box::new(move |x| bool_f(a(x) != 0.0 && b(x) != 0.0)),
+			Or => Box::new(move |x| bool_f(a(x) != 0.0 || b(x) != 0.0)),
+			Xor => Box::new(move |x| bool_f((a(x) != 0.0) != (b(x) != 0.0))),
+			_ => return Err(CAS),
+		})
+	}
+
+	fn pow(&self, lhs: &MathNode, rhs: &MathNode) -> Result<F, EvalError> {
+		let base = self.compile(lhs)?;
+		// A constant rational exponent with an odd denominator takes real roots of negatives (TI's real mode).
+		if let Some((p, q)) = rational_exponent(rhs) {
+			let (pf, qf) = (p as f64, q as f64);
+			return Ok(Box::new(move |x| {
+				let b = base(x);
+				if b >= 0.0 || q == 1 {
+					return if q == 1 { b.powi(p as i32) } else { b.powf(pf / qf) };
+				}
+				if q % 2 == 0 {
+					return f64::NAN;
+				}
+				let r = -(-b).powf(1.0 / qf);
+				r.powi(p as i32)
+			}));
+		}
+		let e = self.compile(rhs)?;
+		Ok(Box::new(move |x| base(x).powf(e(x))))
+	}
+
+	fn call(&self, name: &str, args: &[MathNode]) -> Result<F, EvalError> {
+		let lower = name.to_lowercase();
+		let compiled: Vec<F> = args.iter().map(|a| self.compile(a)).collect::<Result<_, _>>()?;
+		let mut it = compiled.into_iter();
+		let unary = |f: fn(f64) -> f64, it: &mut std::vec::IntoIter<F>| -> Result<F, EvalError> {
+			let a = it.next().ok_or(ARGUMENT)?;
+			Ok(Box::new(move |x| f(a(x))))
+		};
+		let to_rad = match self.angle {
+			AngleMode::Radian => 1.0,
+			AngleMode::Degree => PI / 180.0,
+			AngleMode::Gradian => PI / 200.0,
+		};
+		let trig = |f: fn(f64) -> f64, it: &mut std::vec::IntoIter<F>| -> Result<F, EvalError> {
+			let a = it.next().ok_or(ARGUMENT)?;
+			Ok(Box::new(move |x| f(a(x) * to_rad)))
+		};
+		let inverse = |f: fn(f64) -> f64, it: &mut std::vec::IntoIter<F>| -> Result<F, EvalError> {
+			let a = it.next().ok_or(ARGUMENT)?;
+			Ok(Box::new(move |x| f(a(x)) / to_rad))
+		};
+		Ok(match lower.as_str() {
+			"sin" => trig(f64::sin, &mut it)?,
+			"cos" => trig(f64::cos, &mut it)?,
+			"tan" => trig(f64::tan, &mut it)?,
+			"sec" => trig(|v| 1.0 / v.cos(), &mut it)?,
+			"csc" => trig(|v| 1.0 / v.sin(), &mut it)?,
+			"cot" => trig(|v| 1.0 / v.tan(), &mut it)?,
+			"sin\u{F005}" => inverse(f64::asin, &mut it)?,
+			"cos\u{F005}" => inverse(f64::acos, &mut it)?,
+			"tan\u{F005}" => inverse(f64::atan, &mut it)?,
+			"sinh" => unary(f64::sinh, &mut it)?,
+			"cosh" => unary(f64::cosh, &mut it)?,
+			"tanh" => unary(f64::tanh, &mut it)?,
+			"sinh\u{F005}" => unary(f64::asinh, &mut it)?,
+			"cosh\u{F005}" => unary(f64::acosh, &mut it)?,
+			"tanh\u{F005}" => unary(f64::atanh, &mut it)?,
+			"ln" => unary(|v| if v > 0.0 { v.ln() } else { f64::NAN }, &mut it)?,
+			"exp" => unary(f64::exp, &mut it)?,
+			"abs" => unary(f64::abs, &mut it)?,
+			"floor" | "int" => unary(f64::floor, &mut it)?,
+			"ceiling" => unary(f64::ceil, &mut it)?,
+			"ipart" => unary(f64::trunc, &mut it)?,
+			"fpart" => unary(f64::fract, &mut it)?,
+			"sign" => unary(|v| if v == 0.0 { f64::NAN } else { v.signum() }, &mut it)?,
+			SQRT => unary(|v| if v >= 0.0 { v.sqrt() } else { f64::NAN }, &mut it)?,
+			"log" => {
+				let a = it.next().ok_or(ARGUMENT)?;
+				match it.next() {
+					Some(b) => Box::new(move |x| a(x).ln() / b(x).ln()),
+					None => Box::new(move |x| a(x).log10()),
+				}
+			}
+			"root" => {
+				let (a, n) = (it.next().ok_or(ARGUMENT)?, it.next().ok_or(ARGUMENT)?);
+				Box::new(move |x| {
+					let (v, k) = (a(x), n(x));
+					if v < 0.0 && k.fract() == 0.0 && (k as i64) % 2 != 0 {
+						-(-v).powf(1.0 / k)
+					} else {
+						v.powf(1.0 / k)
+					}
+				})
+			}
+			"mod" => {
+				let (a, b) = (it.next().ok_or(ARGUMENT)?, it.next().ok_or(ARGUMENT)?);
+				Box::new(move |x| {
+					let (p, q) = (a(x), b(x));
+					if q == 0.0 { p } else { p - q * (p / q).floor() }
+				})
+			}
+			"min" | "max" => {
+				let (a, b) = (it.next().ok_or(ARGUMENT)?, it.next().ok_or(ARGUMENT)?);
+				if lower == "min" {
+					Box::new(move |x| a(x).min(b(x)))
+				} else {
+					Box::new(move |x| a(x).max(b(x)))
+				}
+			}
+			"when" => {
+				let c = it.next().ok_or(ARGUMENT)?;
+				let t = it.next().ok_or(ARGUMENT)?;
+				let f: F = it.next().unwrap_or_else(|| Box::new(|_| f64::NAN));
+				Box::new(move |x| {
+					let v = c(x);
+					if v.is_nan() {
+						f64::NAN
+					} else if v != 0.0 {
+						t(x)
+					} else {
+						f(x)
+					}
+				})
+			}
+			"piecewise" => {
+				let parts: Vec<F> = it.collect();
+				Box::new(move |x| {
+					for pair in parts.chunks(2) {
+						match pair {
+							[e, c] if c(x) != 0.0 && !c(x).is_nan() => return e(x),
+							[e] => return e(x),
+							_ => {}
+						}
+					}
+					f64::NAN
+				})
+			}
+			_ => {
+				let f = self.env.function(name).ok_or(CAS)?;
+				if f.params.len() != args.len() {
+					return Err(ARGUMENT);
+				}
+				let mut inner = Compiler {
+					var: self.var.clone(),
+					env: self.env,
+					angle: self.angle,
+					params: self.params.clone(),
+					depth: self.depth + 1,
+				};
+				for (p, a) in f.params.iter().zip(it) {
+					inner.params.push((p.to_lowercase(), std::sync::Arc::from(a)));
+				}
+				inner.compile(&f.body)?
+			}
+		})
+	}
+}
+
+/// `p/q` for an integer or integer-fraction exponent literal (`2`, `−1`, `1/3`, `−2/3`).
+fn rational_exponent(n: &MathNode) -> Option<(i64, i64)> {
+	match n {
+		MathNode::Number(Number::Integer(v)) => Some((v.to_i64()?, 1)),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => rational_exponent(arg).map(|(p, q)| (-p, q)),
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => {
+			let (p, q1) = rational_exponent(lhs)?;
+			let (q, q2) = rational_exponent(rhs)?;
+			(q1 == 1 && q2 == 1 && q > 0).then_some((p, q))
+		}
+		_ => None,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::format::format_result;
+	use crate::{parse, to_linear};
+	use std::collections::HashMap;
+
+	struct Vars(HashMap<String, Value>, HashMap<String, UserFunction>);
+
+	impl Environment for Vars {
+		fn variable(&self, name: &str) -> Option<Value> {
+			self.0.get(&name.to_lowercase()).cloned()
+		}
+		fn function(&self, name: &str) -> Option<UserFunction> {
+			self.1.get(&name.to_lowercase()).cloned()
+		}
+	}
+
+	fn run_with(text: &str, env: &dyn Environment, s: &DisplaySettings) -> Result<String, EvalError> {
+		let v = evaluate(&parse(text).expect("valid"), env, s)?;
+		Ok(to_linear(&format_result(&v.to_node(), s)))
+	}
+
+	fn run(text: &str) -> Result<String, EvalError> {
+		run_with(text, &NoEnvironment, &DisplaySettings::default())
+	}
+
+	fn ok(text: &str, expected: &str) {
+		assert_eq!(
+			run(text).as_deref(),
+			Ok(expected.replace('-', "\u{2212}").as_str()),
+			"{text}"
+		);
+	}
+
+	#[test]
+	fn exact_arithmetic_like_ti() {
+		// Reference-guide rows, TI's display.
+		ok("12/(8*2)", "3/4");
+		ok("2^3", "8");
+		ok("√(4)", "2");
+		ok("root(8,3)", "2");
+		ok("1/2+1/3", "5/6");
+		// Approximation spreads through operations, not across list elements (TI's own result).
+		ok("{1.,2,3}/{4,5,6}", "{0.25,2/5,1/2}");
+		ok("[[1,2][3,4]]*[[1,2][3,4]]", "[[7,10][15,22]]");
+		ok("[[1,2][3,4]]^2", "[[7,10][15,22]]");
+		ok("20+[[1,2][3,4]]", "[[21,2][3,24]]");
+		ok("15-{10,15,20}", "{5,0,-5}");
+		ok("{1,2,3,4}^(-2)", "{1,1/4,1/9,1/16}");
+		ok("5!", "120");
+		ok("mod(-7,3)", "2");
+		ok("mod(7,-3)", "-2");
+		ok("mod(7,0)", "7");
+		ok("remain(-7,3)", "-1");
+		ok("remain({12,-14,16},{9,7,-5})", "{3,0,1}");
+		ok("intDiv(-7,2)", "-3");
+		ok("gcd(18,33)", "3");
+		ok("lcm(6,9)", "18");
+		ok("nCr(5,2)", "10");
+		ok("nPr({5,4,3},{2,4,2})", "{20,24,6}");
+		ok("floor(-2.14)", "-3.");
+		ok("ceiling(.456)", "1.");
+		ok("fPart(-1.234)", "-0.234");
+		ok("iPart({3/2,-2.3,7.003})", "{1,-2.,7.}");
+		ok("round(1.234567,3)", "1.235");
+		ok("abs({2,-3,4,-4^3})", "{2,3,4,64}");
+		ok("sum({1,2,3,4,5})", "15");
+		ok("mean({0.2,0,1,-0.3,0.4})", "0.26");
+		ok("median({0.2,0,1,-0.3,0.4})", "0.2");
+		ok("cumulativeSum({1,2,3,4})", "{1,3,6,10}");
+		ok("dim(\"Hello \"&\"there\")", "11");
+		ok("left(\"Hello\",2)", "\"He\"");
+		ok("mid(\"Hello there\",7,3)", "\"the\"");
+		ok("right({1,3,-2,4},3)", "{3,-2,4}");
+		ok("char(65)", "\"A\"");
+		ok("ord(\"hello\")", "104");
+		ok("inString(\"Hello there\",\"the\")", "7");
+		ok("3 and 4", "0");
+		ok("3 or 4", "7");
+		ok("3 xor 4", "7");
+		ok("3 nand 4", "-1");
+		ok("not 2≥3", "true");
+		ok("5>3 xor 3>5", "true");
+		ok("13%", "13/100");
+		ok("isPrime(5)", "true");
+		ok("identity(2)", "[[1,0][0,1]]");
+		ok("seq(n^2,n,1,6)", "{1,4,9,16,25,36}");
+		ok("seq(1/n,n,1,10,2)", "{1,1/3,1/5,1/7,1/9}");
+		ok("x+1|x=3", "4");
+		ok("when(4<2,1,2)", "2");
+		ok("piecewise(1,2<1,5)", "5");
+		ok("{5,_,10}-{3,6,9}", "{2,_,1}");
+		ok("sum({2,_,3,5,6.6})", "16.6");
+		ok("[[1,2,3][4,5,6]]\u{F002}", "[[1,4][2,5][3,6]]");
+		ok("{1,2,3}[2]", "2");
+		ok("[[1,2][3,4]][2,1]", "3");
+		ok("1/0", "undef");
+	}
+
+	#[test]
+	fn approximate_follows_auto_rule() {
+		ok("1/(3.)", "0.333333");
+		ok("approx(1/3)", "0.333333");
+		ok("ln(2.)", "0.693147");
+		ok("log(2.,4)", "0.5");
+		ok("2/3.45", "0.57971");
+		ok("10^1.5", "31.6228");
+		ok("√(2.)", "1.41421");
+		ok("sin(π/6.)", "0.5");
+		ok("approx({sin(π),cos(π)})", "{0.,-1.}");
+		// Exact irrational values are the CAS's.
+		assert_eq!(run("√(2)"), Err(EvalError::NeedsCas));
+		assert_eq!(run("sin(1)"), Err(EvalError::NeedsCas));
+		assert_eq!(run("π"), Err(EvalError::NeedsCas));
+		assert_eq!(run("x+1"), Err(EvalError::NeedsCas));
+		assert_eq!(run("solve(x=1,x)"), Err(EvalError::NeedsCas));
+		// Special exact values stay exact.
+		ok("sin(0)", "0");
+		ok("ln(1)", "0");
+		ok("exp(0)", "1");
+	}
+
+	#[test]
+	fn angle_modes() {
+		let deg = DisplaySettings {
+			angle: AngleMode::Degree,
+			..DisplaySettings::default()
+		};
+		let grad = DisplaySettings {
+			angle: AngleMode::Gradian,
+			..DisplaySettings::default()
+		};
+		let r = |t: &str, s: &DisplaySettings| run_with(t, &NoEnvironment, s);
+		assert_eq!(r("cos(60.)", &deg).as_deref(), Ok("0.5"));
+		assert_eq!(r("tan\u{F005}(1.)", &deg).as_deref(), Ok("45."));
+		assert_eq!(r("sin\u{F005}(1.)", &grad).as_deref(), Ok("100."));
+		// Exact trigonometric values are the CAS's (TI: √(2)/2).
+		assert_eq!(r("cos(45°)", &deg), Err(EvalError::NeedsCas));
+		assert_eq!(r("100@g", &deg).as_deref(), Ok("90"));
+		assert_eq!(r("(π/4.)@r", &deg).as_deref(), Ok("45."));
+		assert_eq!(run("cos(45.°)").as_deref(), Ok("0.707107"));
+	}
+
+	#[test]
+	fn ti_errors() {
+		assert_eq!(run("{1,2}+{1,2,3}"), Err(DIMENSION_MISMATCH));
+		assert_eq!(run("{1,2,3}[4]"), Err(DIMENSION));
+		assert_eq!(run("ln(-3.)"), Err(NON_REAL));
+		assert_eq!(run("√(-4)"), Err(NON_REAL));
+		assert_eq!(run("\"a\"+1"), Err(DATA_TYPE));
+		assert_eq!(run("[[1,2]]*[[1,2]]"), Err(DIMENSION_MISMATCH));
+		let rect = DisplaySettings {
+			complex: ComplexFormat::Rectangular,
+			..DisplaySettings::default()
+		};
+		assert_eq!(run_with("ln(-3.)", &NoEnvironment, &rect), Err(EvalError::NeedsCas));
+	}
+
+	#[test]
+	fn variables_and_functions() {
+		let mut vars = HashMap::new();
+		vars.insert("a".to_owned(), Value::int(5));
+		vars.insert("l".to_owned(), Value::List(vec![Value::int(1), Value::int(2)]));
+		let mut funcs = HashMap::new();
+		funcs.insert(
+			"f".to_owned(),
+			UserFunction {
+				params: vec!["x".into()],
+				body: parse("x^2+a").expect("valid"),
+			},
+		);
+		let env = Vars(vars, funcs);
+		let s = DisplaySettings::default();
+		assert_eq!(run_with("f(3)", &env, &s).as_deref(), Ok("14"));
+		assert_eq!(run_with("A*2", &env, &s).as_deref(), Ok("10"));
+		assert_eq!(run_with("f(l)", &env, &s).as_deref(), Ok("{6,9}"));
+		assert_eq!(run_with("f(1,2)", &env, &s), Err(ARGUMENT));
+	}
+
+	#[test]
+	fn values_print_as_ti_writes_them() {
+		let v = evaluate(
+			&parse("-1/3").expect("valid"),
+			&NoEnvironment,
+			&DisplaySettings::default(),
+		)
+		.expect("exact");
+		assert_eq!(to_linear(&v.to_node()), "\u{2212}1/3");
+		let w = evaluate(
+			&parse("0.1+0.2").expect("valid"),
+			&NoEnvironment,
+			&DisplaySettings::default(),
+		)
+		.expect("approx");
+		// 14 significant digits, TI's internal precision.
+		assert_eq!(to_linear(&w.to_node()), "0.3");
+	}
+
+	#[test]
+	fn compiled_functions() {
+		let env = NoEnvironment;
+		let f = |t: &str| compile(&parse(t).expect("valid"), "x", &env, AngleMode::Radian).expect("compiles");
+		assert_eq!(f("x^2+1").eval(3.0), 10.0);
+		assert!((f("sin(x)").eval(PI / 2.0) - 1.0).abs() < 1e-12);
+		assert_eq!(f("x^(1/3)").eval(-8.0), -2.0);
+		assert!(f("√(x)").eval(-1.0).is_nan());
+		assert!(f("1/x").eval(0.0).is_nan());
+		assert_eq!(f("piecewise(x,x>0,-x,x≤0)").eval(-3.0), 3.0);
+		assert_eq!(f("when(x<2,2*x-3,-2*x+3)").eval(4.0), -5.0);
+		assert_eq!(f("abs(x)+floor(x)").eval(-1.5), -0.5);
+		assert_eq!(f("log(x,2)").eval(8.0), 3.0);
+		assert_eq!(f("3x").eval(2.0), 6.0);
+		let deg = compile(&parse("sin(x)").expect("valid"), "x", &env, AngleMode::Degree).expect("compiles");
+		assert!((deg.eval(30.0) - 0.5).abs() < 1e-12);
+		assert!(compile(&parse("y+x").expect("valid"), "x", &env, AngleMode::Radian).is_err());
+		let mut funcs = HashMap::new();
+		funcs.insert(
+			"g".to_owned(),
+			UserFunction {
+				params: vec!["t".into()],
+				body: parse("t*2").expect("valid"),
+			},
+		);
+		let user = Vars(HashMap::new(), funcs);
+		let c = compile(&parse("g(x)+g(1)").expect("valid"), "x", &user, AngleMode::Radian).expect("compiles");
+		assert_eq!(c.eval(5.0), 12.0);
+	}
+
+	#[test]
+	fn unit_values() {
+		let (v, d) = unit_value(&parse("3*_km/_hr").expect("valid")).expect("known units");
+		assert!((v - 3000.0 / 3600.0).abs() < 1e-12);
+		assert_eq!(d, Dimension([1, 0, -1, 0, 0, 0, 0]));
+		assert!(unit_value(&parse("x*_m").expect("valid")).is_none());
+	}
+
+	#[test]
+	fn guards_against_huge_work() {
+		assert_eq!(run("2^100000"), Err(EvalError::NeedsCas));
+		assert_eq!(run("100000!"), Err(EvalError::NeedsCas));
+		assert_eq!(run("seq(n,n,1,3000)"), Err(DIMENSION));
+		assert_eq!(run("0^0"), Err(EvalError::NeedsCas));
+	}
+}

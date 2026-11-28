@@ -1,0 +1,20 @@
+[package]
+name = "nspire-python"
+description = "Sandboxed MicroPython runner for Nspire Desktop: TI-Nspire CX II Python programs, Shell and ti_* modules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+include = ["src/**", "python/**", "micropython/build.sh", "micropython/nspire/**", "micropython/cmodules/**", "micropython/patches/**", "README.md"]
+
+# Linux only (lib.rs refuses other targets): Landlock and prlimit confine the interpreter.
+[dependencies]
+landlock = "0.4"
+rlimit = "0.10"
+rustix = { version = "1", features = ["process"] }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,0 +1,312 @@
+//! The Giac child process: spawn, handshake, framed request/response over pipes, timeouts and Break.
+//!
+//! Framing over the stock `giac` CLI: every request is one line `ev__(<id>,"<code>")`. The prelude's `ev__`
+//! evaluates the code inside `try`/`catch` and returns one string, `@<id> O <tree>` or `@<id> E <message codes>`,
+//! which the CLI prints as one quoted line. Prompts, echoes and diagnostics are other lines and are skipped, so
+//! the reader only has to find the line that starts with `"@<id> `. The tree and the message are pure ASCII
+//! (strings travel as byte codes), so no quoting or encoding issues can reach us.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+/// The serializer prelude, written in Giac's own language (Xcas syntax, read before `maple_mode(3)`).
+pub(crate) const PRELUDE: &str = include_str!("prelude.giac");
+
+/// How long the child may take to start and read the prelude.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Poll interval for Break while waiting for a reply.
+const POLL: Duration = Duration::from_millis(10);
+
+/// One reply of the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reply {
+	/// The serialized result tree.
+	Ok(String),
+	/// Giac's error message (decoded, quotes removed).
+	Err(String),
+}
+
+/// Why a request produced no reply. In every case except `Spawn` the process is gone afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Failure {
+	/// The executable could not be started or did not finish the handshake.
+	Spawn(String),
+	/// No reply within the time limit; the process was killed.
+	Timeout,
+	/// Break was requested; the process was killed.
+	Break,
+	/// The process exited or closed its output.
+	Died,
+	/// The reply could not be understood.
+	Protocol(String),
+}
+
+/// A running `giac` CLI in TI mode with the prelude loaded.
+pub(crate) struct GiacProcess {
+	child: Child,
+	stdin: ChildStdin,
+	lines: Receiver<Vec<u8>>,
+	next_id: u64,
+}
+
+impl GiacProcess {
+	/// Start `program`, load the prelude and wait until it answers.
+	pub(crate) fn spawn(program: &Path) -> Result<Self, Failure> {
+		let mut child = Command::new(program)
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::null())
+			// English messages, no user configuration.
+			.env("LANG", "C")
+			.env("LC_ALL", "C")
+			.env_remove("LANGUAGE")
+			.spawn()
+			.map_err(|e| Failure::Spawn(format!("cannot start {}: {e}", program.display())))?;
+		let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+			let _ = child.kill();
+			let _ = child.wait();
+			return Err(Failure::Spawn("no pipes to the engine".into()));
+		};
+		let (tx, rx) = channel();
+		std::thread::Builder::new()
+			.name("giac-reader".into())
+			.spawn(move || {
+				let mut reader = BufReader::new(stdout);
+				loop {
+					let mut line = Vec::new();
+					match reader.read_until(b'\n', &mut line) {
+						Ok(0) | Err(_) => break,
+						Ok(_) => {
+							if tx.send(line).is_err() {
+								break;
+							}
+						}
+					}
+				}
+			})
+			.map_err(|e| Failure::Spawn(format!("cannot start the reader thread: {e}")))?;
+		let mut process = GiacProcess {
+			child,
+			stdin,
+			lines: rx,
+			next_id: 1,
+		};
+		let never = AtomicBool::new(false);
+		let started = process
+			.write_raw(PRELUDE)
+			.and_then(|()| process.request("1", STARTUP_TIMEOUT, &never));
+		match started {
+			Ok(Reply::Ok(t)) if t == "1" => Ok(process),
+			Ok(other) => Err(Failure::Spawn(format!("unexpected handshake reply {other:?}"))),
+			Err(Failure::Spawn(e)) => Err(Failure::Spawn(e)),
+			Err(e) => Err(Failure::Spawn(format!("handshake failed: {e:?}"))),
+		}
+	}
+
+	fn write_raw(&mut self, text: &str) -> Result<(), Failure> {
+		self.stdin
+			.write_all(text.as_bytes())
+			.and_then(|()| self.stdin.flush())
+			.map_err(|_| {
+				self.kill();
+				Failure::Died
+			})
+	}
+
+	/// Evaluate one line of Giac code (TI mode). `brk` aborts the wait; `timeout` bounds it. Code containing a
+	/// line break is refused.
+	pub(crate) fn request(&mut self, code: &str, timeout: Duration, brk: &AtomicBool) -> Result<Reply, Failure> {
+		if code.contains(['\n', '\r']) {
+			return Err(Failure::Protocol("line break in engine code".into()));
+		}
+		let id = self.next_id;
+		self.next_id += 1;
+		let line = format!("ev__({id},\"{}\")\n", code.replace('"', "\"\""));
+		self.write_raw(&line)?;
+		let tag = format!("\"@{id} ");
+		let deadline = Instant::now() + timeout;
+		loop {
+			if brk.load(Ordering::Relaxed) {
+				self.kill();
+				return Err(Failure::Break);
+			}
+			let now = Instant::now();
+			if now >= deadline {
+				self.kill();
+				return Err(Failure::Timeout);
+			}
+			match self.lines.recv_timeout(POLL.min(deadline - now)) {
+				Ok(bytes) => {
+					let text = String::from_utf8_lossy(&bytes);
+					let text = text.trim_end();
+					if let Some(rest) = text.strip_prefix(&tag) {
+						let rest = rest.strip_suffix('"').unwrap_or(rest);
+						return parse_reply(rest);
+					}
+				}
+				Err(RecvTimeoutError::Timeout) => {}
+				Err(RecvTimeoutError::Disconnected) => {
+					self.kill();
+					return Err(Failure::Died);
+				}
+			}
+		}
+	}
+
+	/// Stop the child now.
+	pub(crate) fn kill(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+	}
+
+	/// The child's process id (for tests that simulate a crash).
+	#[cfg(test)]
+	pub(crate) fn id(&self) -> u32 {
+		self.child.id()
+	}
+}
+
+impl Drop for GiacProcess {
+	fn drop(&mut self) {
+		self.kill();
+	}
+}
+
+fn parse_reply(rest: &str) -> Result<Reply, Failure> {
+	if let Some(tree) = rest.strip_prefix("O ") {
+		return Ok(Reply::Ok(tree.to_owned()));
+	}
+	if let Some(codes) = rest.strip_prefix("E ") {
+		let message = decode_codes(codes).ok_or_else(|| Failure::Protocol(format!("bad error codes {codes}")))?;
+		let message = message.trim().trim_matches('"').to_owned();
+		return Ok(Reply::Err(message));
+	}
+	Err(Failure::Protocol(format!("unknown reply {rest}")))
+}
+
+/// Text from the prelude's byte-code form `.104.105.` (UTF-8, decoded lossily).
+pub(crate) fn decode_codes(codes: &str) -> Option<String> {
+	let inner = codes.trim().strip_prefix('.')?;
+	let mut bytes = Vec::new();
+	for part in inner.split('.').filter(|p| !p.is_empty()) {
+		bytes.push(part.parse::<u8>().ok()?);
+	}
+	Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Where the `giac` executable is: `$NSPIRE_GIAC`, else `giac` on `PATH`, else `/usr/bin/giac`.
+pub fn locate_giac() -> Option<PathBuf> {
+	if let Some(p) = std::env::var_os("NSPIRE_GIAC").map(PathBuf::from) {
+		return p.is_file().then_some(p);
+	}
+	std::env::var_os("PATH")
+		.into_iter()
+		.flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+		.map(|dir| dir.join("giac"))
+		.chain(std::iter::once(PathBuf::from("/usr/bin/giac")))
+		.find(|p| p.is_file())
+}
+
+/// Cancels the evaluation in progress from another thread (TI's Break).
+#[derive(Debug, Clone, Default)]
+pub struct BreakHandle(pub(crate) Arc<AtomicBool>);
+
+impl BreakHandle {
+	/// Request Break: the running evaluation stops with error 180 "Break", and the engine restarts on the next
+	/// evaluation with the problem's definitions replayed.
+	pub fn trigger(&self) {
+		self.0.store(true, Ordering::Relaxed);
+	}
+
+	pub(crate) fn clear(&self) {
+		self.0.store(false, Ordering::Relaxed);
+	}
+
+	pub(crate) fn flag(&self) -> &AtomicBool {
+		&self.0
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn giac() -> Option<GiacProcess> {
+		let Some(path) = locate_giac() else {
+			eprintln!("skipped: giac not installed");
+			return None;
+		};
+		Some(GiacProcess::spawn(&path).expect("giac starts"))
+	}
+
+	#[test]
+	fn decodes_byte_codes() {
+		assert_eq!(decode_codes(".104.105."), Some("hi".into()));
+		assert_eq!(decode_codes("."), Some(String::new()));
+		assert_eq!(decode_codes(".206.187."), Some("λ".into()));
+		assert_eq!(decode_codes("104"), None);
+		assert_eq!(decode_codes(".999."), None);
+	}
+
+	#[test]
+	fn round_trips_and_errors() {
+		let Some(mut g) = giac() else { return };
+		let no = AtomicBool::new(false);
+		let t = Duration::from_secs(10);
+		assert_eq!(g.request("1+1", t, &no), Ok(Reply::Ok("2".into())));
+		assert_eq!(g.request("{1,2}", t, &no), Ok(Reply::Ok("(v 23 1 2)".into())));
+		assert_eq!(g.request("\"a\"\"b\"", t, &no), Ok(Reply::Ok("(s .97.34.98.)".into())));
+		assert!(matches!(g.request("1+", t, &no), Ok(Reply::Err(m)) if m.contains("Parse error")));
+		// State survives between requests.
+		assert_eq!(g.request("a__t:=5", t, &no), Ok(Reply::Ok("5".into())));
+		assert_eq!(g.request("a__t*2", t, &no), Ok(Reply::Ok("10".into())));
+		assert!(matches!(g.request("1\n2", t, &no), Err(Failure::Protocol(_))));
+		// Many round trips keep the framing in step.
+		for k in 0..200 {
+			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));
+		}
+	}
+
+	#[test]
+	fn timeout_and_break_kill_the_child() {
+		let Some(mut g) = giac() else { return };
+		let no = AtomicBool::new(false);
+		let slow = "nextprime(10^1500)";
+		let start = Instant::now();
+		assert_eq!(g.request(slow, Duration::from_millis(300), &no), Err(Failure::Timeout));
+		assert!(start.elapsed() < Duration::from_secs(5));
+		assert_eq!(g.request("1", Duration::from_secs(1), &no), Err(Failure::Died));
+
+		let Some(mut g) = giac() else { return };
+		let brk = Arc::new(AtomicBool::new(false));
+		let b2 = brk.clone();
+		let t = std::thread::spawn(move || {
+			std::thread::sleep(Duration::from_millis(200));
+			b2.store(true, Ordering::Relaxed);
+		});
+		assert_eq!(g.request(slow, Duration::from_secs(60), &brk), Err(Failure::Break));
+		let _ = t.join();
+	}
+
+	#[test]
+	fn a_crashed_child_is_reported() {
+		let Some(mut g) = giac() else { return };
+		let pid = g.id();
+		let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+		let no = AtomicBool::new(false);
+		assert_eq!(g.request("1", Duration::from_secs(5), &no), Err(Failure::Died));
+	}
+
+	#[test]
+	fn missing_executable_is_a_spawn_failure() {
+		assert!(matches!(
+			GiacProcess::spawn(Path::new("/nonexistent/giac")),
+			Err(Failure::Spawn(_))
+		));
+	}
+}

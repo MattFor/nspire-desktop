@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TODO(MattFor): placeholder app icon until the real logo is designed. Original artwork, no TI elements. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect x="30" y="6" width="68" height="116" rx="14" fill="#3d4a5c"/>
+  <rect x="38" y="16" width="52" height="40" rx="3" fill="#e8f1fb"/>
+  <path d="M44 44l10-12 8 8 10-14 12 18z" fill="#4a90d9"/>
+  <g fill="#c9d3df">
+    <rect x="40" y="66" width="12" height="9" rx="2"/><rect x="58" y="66" width="12" height="9" rx="2"/><rect x="76" y="66" width="12" height="9" rx="2"/>
+    <rect x="40" y="81" width="12" height="9" rx="2"/><rect x="58" y="81" width="12" height="9" rx="2"/><rect x="76" y="81" width="12" height="9" rx="2"/>
+    <rect x="40" y="96" width="12" height="9" rx="2"/><rect x="58" y="96" width="12" height="9" rx="2"/><rect x="76" y="96" width="12" height="9" rx="2"/>
+  </g>
+</svg>

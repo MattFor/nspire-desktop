@@ -1,0 +1,920 @@
+//! TI [`MathNode`] → Giac TI-mode input text.
+//!
+//! Only text generated here reaches Giac: every user name is mangled into `ti_…` (so no TI name can collide with a
+//! Giac builtin such as `e`, `i`, `D`, `col` or `gamma`, and case-insensitive TI names map to one Giac name),
+//! every operator is parenthesised, and TI commands go through the table in [`Translator::call`], which reorders
+//! arguments and substitutes TI's definitions where Giac's differ.
+
+use crate::error::CasError;
+use nspire_math::format::{AngleMode, CalculationMode, DisplaySettings};
+use nspire_math::{
+	BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, PrefixOp, SQRT, SUM,
+};
+use num_bigint::BigUint;
+
+/// Prefix of every mangled user name. No underscore anywhere: Giac reads `_name` as a unit (`ti_f` would be `ti`
+/// times femto-something).
+pub(crate) const PREFIX: &str = "tZ";
+
+/// The Giac name of a TI user name: lowercase letters as they are, `D<digit>` for digits, `U` for `_`, and
+/// `X<hex>Y` for any other character, after the prefix `tZ`. Case-insensitive TI names map to one Giac name.
+pub(crate) fn mangle(name: &str) -> String {
+	let mut out = String::from(PREFIX);
+	for c in name.to_ascii_lowercase().chars() {
+		match c {
+			'a'..='z' => out.push(c),
+			'0'..='9' => {
+				out.push('D');
+				out.push(c);
+			}
+			'_' => out.push('U'),
+			_ => out.push_str(&format!("X{:x}Y", u32::from(c))),
+		}
+	}
+	out
+}
+
+/// A user name with TI's derivative primes (`y'`, `y''` in `deSolve`) kept as Giac's primes.
+fn primed(name: &str) -> String {
+	let base = name.trim_end_matches('\'');
+	if base.is_empty() {
+		return mangle(name);
+	}
+	format!("{}{}", mangle(base), &name[base.len()..])
+}
+
+/// The TI name of a mangled Giac name; `None` if `name` is not one.
+pub(crate) fn demangle(name: &str) -> Option<String> {
+	let rest = name.strip_prefix(PREFIX)?;
+	let mut out = String::new();
+	let mut chars = rest.chars();
+	while let Some(c) = chars.next() {
+		match c {
+			'a'..='z' => out.push(c),
+			'D' => out.push(chars.next().filter(char::is_ascii_digit)?),
+			'U' => out.push('_'),
+			'X' => {
+				let hex: String = chars.by_ref().take_while(|&c| c != 'Y').collect();
+				out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+			}
+			_ => return None,
+		}
+	}
+	(!out.is_empty()).then_some(out)
+}
+
+/// Translation of one entry under the document settings.
+pub(crate) struct Translator<'a> {
+	pub(crate) settings: &'a DisplaySettings,
+}
+
+type Res = Result<String, CasError>;
+
+fn unsupported(what: &str) -> CasError {
+	CasError::Unsupported(what.to_owned())
+}
+
+impl<'a> Translator<'a> {
+	pub(crate) fn new(settings: &'a DisplaySettings) -> Self {
+		Translator { settings }
+	}
+
+	/// Giac text for an expression.
+	pub(crate) fn expr(&mut self, n: &MathNode) -> Res {
+		Ok(match n {
+			MathNode::Number(num) => self.number(num),
+			MathNode::Symbol(name) => self.symbol(name)?,
+			MathNode::Constant(c) => match c {
+				Constant::Pi => "pi".into(),
+				Constant::E => "exp(1)".into(),
+				Constant::I => "(sqrt(-1))".into(),
+				Constant::Infinity => "(+infinity)".into(),
+				Constant::Undef => "undef".into(),
+				Constant::True => "true".into(),
+				Constant::False => "false".into(),
+			},
+			MathNode::Str(s) => format!("\"{}\"", s.replace('"', "\"\"")),
+			MathNode::Unit(u) => unit_name(u).ok_or_else(|| unsupported(&format!("_{u}")))?,
+			MathNode::Void => return Err(unsupported("void element")),
+			MathNode::Missing => return Err(CasError::ti(930)),
+			MathNode::List(items) => format!("{{{}}}", self.list(items)?),
+			MathNode::Matrix(rows) => self.matrix(rows)?,
+			MathNode::Call { name, args } => self.call(name, args)?,
+			MathNode::Index { base, indices } => format!("({})[{}]", self.expr(base)?, self.list(indices)?),
+			MathNode::Prefix { op, arg } => {
+				let a = self.expr(arg)?;
+				match op {
+					PrefixOp::Neg => format!("(-({a}))"),
+					PrefixOp::Not => format!("(not({a}))"),
+					PrefixOp::PlusMinus => return Err(unsupported("±")),
+					PrefixOp::Indirection => return Err(unsupported("#")),
+					PrefixOp::Angle => return Err(CasError::ti(640)),
+				}
+			}
+			MathNode::Postfix { op, arg } => {
+				let a = self.expr(arg)?;
+				match op {
+					PostfixOp::Factorial => format!("(({a})!)"),
+					PostfixOp::Percent => format!("(({a})*0.01)"),
+					PostfixOp::Degree => self.angle_from(&a, AngleMode::Degree),
+					PostfixOp::Radian => self.angle_from(&a, AngleMode::Radian),
+					PostfixOp::Gradian => self.angle_from(&a, AngleMode::Gradian),
+					PostfixOp::Transpose => format!("trn({a})"),
+					PostfixOp::Prime => return Err(unsupported("'")),
+				}
+			}
+			MathNode::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs)?,
+			MathNode::Dms {
+				degrees,
+				minutes,
+				seconds,
+			} => {
+				let mut v = self.number(degrees);
+				if let Some(m) = minutes {
+					v = format!("{v}+({})/60", self.number(m));
+				}
+				if let Some(s) = seconds {
+					v = format!("{v}+({})/3600", self.number(s));
+				}
+				self.angle_from(&format!("({v})"), AngleMode::Degree)
+			}
+			MathNode::Define { .. } | MathNode::Block { .. } | MathNode::Command { .. } | MathNode::Statements(_) => {
+				return Err(CasError::ti(450));
+			}
+		})
+	}
+
+	fn list(&mut self, items: &[MathNode]) -> Res {
+		Ok(items
+			.iter()
+			.map(|i| self.expr(i))
+			.collect::<Result<Vec<_>, _>>()?
+			.join(","))
+	}
+
+	fn matrix(&mut self, rows: &[Vec<MathNode>]) -> Res {
+		if rows.len() == 1 {
+			return Ok(format!("[{}]", self.list(&rows[0])?));
+		}
+		let rows = rows
+			.iter()
+			.map(|r| Ok(format!("[{}]", self.list(r)?)))
+			.collect::<Result<Vec<_>, CasError>>()?;
+		Ok(format!("[{}]", rows.join(",")))
+	}
+
+	fn number(&self, n: &Number) -> String {
+		match n {
+			Number::Integer(v) | Number::Based { value: v, .. } => {
+				if self.settings.calculation == CalculationMode::Approximate {
+					format!("{v}.0")
+				} else {
+					v.to_string()
+				}
+			}
+			Number::Float(d) => {
+				if self.settings.calculation == CalculationMode::Exact {
+					exact_decimal(d)
+				} else {
+					float_text(d)
+				}
+			}
+		}
+	}
+
+	fn symbol(&self, name: &str) -> Res {
+		Ok(primed(name))
+	}
+
+	/// An angle written in `unit`, in the document's angle unit (Giac runs in radians for Gradian mode).
+	fn angle_from(&self, a: &str, unit: AngleMode) -> String {
+		let target = self.settings.angle;
+		match (unit, target) {
+			(u, t) if u == t => format!("({a})"),
+			(AngleMode::Degree, AngleMode::Radian) => format!("normal(({a})*pi/180)"),
+			(AngleMode::Degree, AngleMode::Gradian) => format!("(({a})*10/9)"),
+			(AngleMode::Radian, AngleMode::Degree) => format!("normal(({a})*180/pi)"),
+			(AngleMode::Radian, AngleMode::Gradian) => format!("normal(({a})*200/pi)"),
+			(AngleMode::Gradian, AngleMode::Radian) => format!("normal(({a})*pi/200)"),
+			(AngleMode::Gradian, AngleMode::Degree) => format!("(({a})*9/10)"),
+			_ => format!("({a})"),
+		}
+	}
+
+	/// An angle in the document's unit, in radians (for `exp`, which ignores Giac's angle mode).
+	fn to_radians(&self, a: &str) -> String {
+		match self.settings.angle {
+			AngleMode::Radian => format!("({a})"),
+			AngleMode::Degree => format!("(({a})*pi/180)"),
+			AngleMode::Gradian => format!("(({a})*pi/200)"),
+		}
+	}
+
+	/// Argument of a trigonometric function, in the radians or degrees Giac works in.
+	fn trig_arg(&self, a: &str) -> String {
+		if self.settings.angle == AngleMode::Gradian {
+			format!("normal(({a})*pi/200)")
+		} else {
+			a.to_owned()
+		}
+	}
+
+	/// Result of an inverse trigonometric function, from Giac's unit to the document's.
+	fn trig_result(&self, a: String) -> String {
+		if self.settings.angle == AngleMode::Gradian {
+			format!("normal(({a})*200/pi)")
+		} else {
+			a
+		}
+	}
+
+	fn binary(&mut self, op: BinaryOp, lhs: &MathNode, rhs: &MathNode) -> Res {
+		use BinaryOp::*;
+		if op == With {
+			return self.with(lhs, rhs);
+		}
+		if op == Convert {
+			let target = match rhs {
+				MathNode::Symbol(t) => t.to_lowercase(),
+				// ▶logbase(b): the ln form, which the engine turns into base-b logarithms.
+				MathNode::Call { name, args } if name.eq_ignore_ascii_case("logbase") && args.len() == 1 => "ln".into(),
+				_ => return Err(unsupported("\u{25B6}")),
+			};
+			let l = self.expr(lhs)?;
+			return match target.as_str() {
+				"ln" => Ok(format!("lncollect(normal({l}))")),
+				"exp" => Ok(format!("trig2exp(hyp2exp({l}))")),
+				"sin" => Ok(format!("trigsin({l})")),
+				"cos" => Ok(format!("trigcos({l})")),
+				_ => Err(unsupported(&format!("\u{25B6}{target}"))),
+			};
+		}
+		if op == Store || op == Assign {
+			return Err(CasError::ti(450));
+		}
+		let (l, r) = (self.expr(lhs)?, self.expr(rhs)?);
+		Ok(match op {
+			// TI's .+ and .- with a matrix and a scalar act on every element (Giac's + adds to the diagonal).
+			// (Giac's map would take whole rows, which it adds as polynomials.)
+			DotAdd | DotSub if matches!(lhs, MathNode::Matrix(_)) != matches!(rhs, MathNode::Matrix(_)) => {
+				let sign = if op == DotAdd { "+" } else { "-" };
+				let (MathNode::Matrix(rows), scalar_left) = (if matches!(rhs, MathNode::Matrix(_)) {
+					(rhs, true)
+				} else {
+					(lhs, false)
+				}) else {
+					return Err(CasError::ti(40));
+				};
+				let mut out = Vec::new();
+				for row in rows {
+					let cells = row
+						.iter()
+						.map(|c| {
+							let c = self.expr(c)?;
+							Ok(if scalar_left {
+								format!("({l}){sign}({c})")
+							} else {
+								format!("({c}){sign}({r})")
+							})
+						})
+						.collect::<Result<Vec<_>, CasError>>()?;
+					out.push(format!("[{}]", cells.join(",")));
+				}
+				if rows.len() == 1 {
+					out.remove(0)
+				} else {
+					format!("[{}]", out.join(","))
+				}
+			}
+			Add | DotAdd => format!("(({l})+({r}))"),
+			Sub | DotSub => format!("(({l})-({r}))"),
+			// b^M of a square matrix is TI's matrix exponential, computed numerically.
+			Pow if is_square(rhs) && !matches!(lhs, MathNode::Matrix(_)) => format!("exp(evalf({r})*ln({l}))"),
+			Pow if matches!(rhs, MathNode::Matrix(_)) => return Err(CasError::ti(230)),
+			// Element by element, so each element keeps its own exactness (TI: e^{1,1.} is {e,2.71828}).
+			Pow if matches!(rhs, MathNode::List(_)) && !matches!(lhs, MathNode::List(_)) => {
+				let MathNode::List(items) = rhs else {
+					return Err(CasError::ti(40));
+				};
+				let parts = items
+					.iter()
+					.map(|i| Ok(format!("({l})^({})", self.expr(i)?)))
+					.collect::<Result<Vec<_>, CasError>>()?;
+				format!("{{{}}}", parts.join(","))
+			}
+			Mul => format!("(({l})*({r}))"),
+			// A list divisor divides element by element (Giac's `/` would invert the list).
+			Div if matches!(rhs, MathNode::List(_)) => format!("(({l})./({r}))"),
+			Div => format!("(({l})/({r}))"),
+			Pow => format!("(({l})^({r}))"),
+			DotMul => format!("(({l}).*({r}))"),
+			DotDiv => format!("(({l})./({r}))"),
+			DotPow => format!("(({l}).^({r}))"),
+			Concat => {
+				if matches!(lhs, MathNode::Str(_)) || matches!(rhs, MathNode::Str(_)) {
+					format!("(({l})+({r}))")
+				} else {
+					format!("augment({l},{r})")
+				}
+			}
+			Eq => format!("(({l})=({r}))"),
+			Ne => format!("(({l})!=({r}))"),
+			Lt => format!("(({l})<({r}))"),
+			Le => format!("(({l})<=({r}))"),
+			Gt => format!("(({l})>({r}))"),
+			Ge => format!("(({l})>=({r}))"),
+			Angle => format!("(({l})*exp((sqrt(-1))*{}))", self.to_radians(&r)),
+			And => format!("(({l}) and ({r}))"),
+			Or => format!("(({l}) or ({r}))"),
+			Xor => format!("(({l}) xor ({r}))"),
+			Nor => format!("(not(({l}) or ({r})))"),
+			Nand => format!("(not(({l}) and ({r})))"),
+			Implies => format!("((not({l})) or ({r}))"),
+			Iff => format!("(not(({l}) xor ({r})))"),
+			With | Convert | Store | Assign => return Err(CasError::ti(450)),
+		})
+	}
+
+	/// `expr|cond`: TI evaluates first, then substitutes. Equalities substitute; other conditions are the
+	/// engine's business (assumptions), so here they are rejected.
+	fn with(&mut self, lhs: &MathNode, rhs: &MathNode) -> Res {
+		let mut eqs = Vec::new();
+		collect_and(rhs, &mut eqs);
+		let body = self.expr(lhs)?;
+		let mut subs = Vec::new();
+		for c in eqs {
+			match c {
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs: var,
+					rhs: value,
+				} => subs.push(format!("{}={}", self.expr(var)?, self.expr(value)?)),
+				_ => return Err(unsupported("constraint")),
+			}
+		}
+		// Giac leaves a substituted when() as an unevaluated `? :`.
+		let mut branches = false;
+		crate::engine::visit(
+			lhs,
+			&mut |c| branches |= matches!(c, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("when") || name.eq_ignore_ascii_case("piecewise")),
+		);
+		let sub = format!("subst({body},[{}])", subs.join(","));
+		Ok(if branches { format!("eval({sub})") } else { sub })
+	}
+
+	/// A TI function call.
+	pub(crate) fn call(&mut self, name: &str, args: &[MathNode]) -> Res {
+		let lower = name.to_lowercase();
+		let inverse = '\u{F005}';
+		if let Some(base) = lower.strip_suffix(inverse).or_else(|| lower.strip_suffix("⁻¹")) {
+			return self.inverse_trig(name, base, args);
+		}
+		// Forms that need the argument trees, not just their text.
+		match lower.as_str() {
+			"system" => {
+				let parts = args
+					.iter()
+					.map(|a| Ok(format!("({})", self.expr(a)?)))
+					.collect::<Result<Vec<_>, CasError>>()?;
+				return Ok(format!("({})", parts.join(" and ")));
+			}
+			// A vertical line is `x=a`.
+			"tangentline" | "normalline" => {
+				let (f, x, a) = self.point_args(args)?;
+				return Ok(format!("tl__({f},{x},{a},{})", u8::from(lower == "normalline")));
+			}
+			// polyEval(coefficients, list): each value separately.
+			"polyeval" if matches!(args, [_, MathNode::List(_)]) => {
+				let MathNode::List(xs) = &args[1] else {
+					return Err(CasError::ti(40));
+				};
+				let c = self.expr(&args[0])?;
+				let parts = xs
+					.iter()
+					.map(|x| Ok(format!("expand(polyEval({c},{}))", self.expr(x)?)))
+					.collect::<Result<Vec<_>, CasError>>()?;
+				return Ok(format!("{{{}}}", parts.join(",")));
+			}
+			_ => {}
+		}
+		if let ("left" | "right", [MathNode::Binary { op, lhs, rhs }]) = (lower.as_str(), args)
+			&& is_relation_op(*op)
+		{
+			return self.expr(if lower == "left" { lhs } else { rhs });
+		}
+		// TI's matrix functions (sin, exp, … of a square matrix) are Giac's analytic ones, computed numerically.
+		if let [m] = args
+			&& is_square(m)
+		{
+			let m = self.expr(m)?;
+			match lower.as_str() {
+				"sin" | "cos" | "tan" | "sinh" | "cosh" | "tanh" | "exp" | "ln" => {
+					return Ok(format!("{lower}(evalf({m}))"));
+				}
+				"√" | "sqrt" => return Ok(format!("sqrt(evalf({m}))")),
+				"log" => return Ok(format!("(ln(evalf({m}))/ln(10))")),
+				_ => {}
+			}
+		}
+		if let [MathNode::List(items)] = args
+			&& ELEMENTWISE.contains(&lower.trim_end_matches('\u{F005}').trim_end_matches("⁻¹"))
+		{
+			let parts = items
+				.iter()
+				.map(|i| self.call(name, std::slice::from_ref(i)))
+				.collect::<Result<Vec<_>, _>>()?;
+			return Ok(format!("{{{}}}", parts.join(",")));
+		}
+		let a: Vec<String> = args.iter().map(|x| self.expr(x)).collect::<Result<_, _>>()?;
+		if let Some(internal) = name.strip_prefix(INTERNAL) {
+			return Ok(format!("{internal}({})", a.join(",")));
+		}
+		let n = a.len();
+		let arg = |i: usize| a.get(i).cloned().ok_or_else(|| CasError::ti(930));
+		let all = a.join(",");
+		let one = |g: &str| -> Res {
+			match n {
+				1 => Ok(format!("{g}({})", a[0])),
+				0 => Err(CasError::ti(930)),
+				_ => Err(CasError::ti(940)),
+			}
+		};
+		Ok(match lower.as_str() {
+			"sin" | "cos" | "tan" | "sec" | "csc" => {
+				let x = arg(0)?;
+				format!("{lower}({})", self.trig_arg(&x))
+			}
+			"cot" => format!("(1/tan({}))", self.trig_arg(&arg(0)?)),
+			"det" => format!("det({})", arg(0)?),
+			// TI's ln(0) is undef (Giac: −∞).
+			"ln" if matches!(args, [MathNode::Number(Number::Integer(z))] if z.bits() == 0) => "undef".into(),
+			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "ln" | "exp" | "abs" | "floor" | "conj" | "trace"
+			| "rref" | "diag" | "char" | "ord" | "expr" | "isprime" | "coldim" | "rowdim" | "colnorm" | "rownorm" => {
+				one(&lower)?
+			}
+			"zeros" | "czeros" | "csolve" | "solve" if n > 2 => {
+				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
+			}
+			"factor" if matches!(args.first(), Some(MathNode::Number(_))) && n == 1 => format!("ifactor({})", a[0]),
+			"expand" if n == 2 => format!("ex__({},{})", a[0], a[1]),
+			// A matrix gives the maximum (minimum) of each column.
+			"max" | "min" if n == 1 => format!("mx__({},{})", a[0], u8::from(lower == "min")),
+			// Two lists pair up element by element.
+			"gcd" | "lcm" if matches!(args, [MathNode::List(x), MathNode::List(y)] if x.len() == y.len()) => {
+				let (MathNode::List(x), MathNode::List(y)) = (&args[0], &args[1]) else {
+					return Err(CasError::ti(40));
+				};
+				let parts = x
+					.iter()
+					.zip(y)
+					.map(|(p, q)| Ok(format!("abs({lower}({},{}))", self.expr(p)?, self.expr(q)?)))
+					.collect::<Result<Vec<_>, CasError>>()?;
+				format!("{{{}}}", parts.join(","))
+			}
+			"mean" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop" if n == 2 => {
+				let kind = match lower.as_str() {
+					"mean" => 0,
+					"varsamp" => 1,
+					"varpop" => 2,
+					"stdevsamp" => 3,
+					_ => 4,
+				};
+				format!("wv__({},{},{kind})", a[0], a[1])
+			}
+			// TI's ref pivots on the largest element of each column.
+			"ref" => one("rf__")?,
+			"getnum" => one("numer")?,
+			"getdenom" => one("denom")?,
+			"polyeval" => format!("expand(polyEval({all}))"),
+			"texpand" => one("texpand")?,
+			"impdif" if n == 3 => format!("implicitdiff({},{},{})", a[0], a[2], a[1]),
+			"series" | "taylor" if n >= 3 => {
+				let point = a.get(3).cloned().unwrap_or_else(|| "0".into());
+				// At ±∞ Giac's order counts the remainder term too.
+				let infinite = matches!(args.get(3), Some(MathNode::Constant(Constant::Infinity)))
+					|| matches!(args.get(3), Some(MathNode::Prefix { op: PrefixOp::Neg, arg }) if **arg == MathNode::Constant(Constant::Infinity));
+				let order = if infinite {
+					format!("({})+1", a[2])
+				} else {
+					a[2].clone()
+				};
+				format!("{lower}({},{}={point},{order})", a[0], a[1])
+			}
+			"linsolve" => {
+				let mut eqs = Vec::new();
+				if let Some(first) = args.first() {
+					collect_equations(first, &mut eqs);
+				}
+				let eqs = eqs.into_iter().map(|e| self.expr(e)).collect::<Result<Vec<_>, _>>()?;
+				let vars = match args.get(1) {
+					Some(MathNode::List(_)) => arg(1)?.trim_start_matches('{').trim_end_matches('}').to_owned(),
+					Some(_) => a[1..].join(","),
+					None => return Err(CasError::ti(930)),
+				};
+				format!("linsolve([{}],[{vars}])", eqs.join(","))
+			}
+			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "dim" | "augment" | "simult"
+			| "string" | "left" | "right" | "mid" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac"
+			| "tcollect" | "comdenom" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap" | "rowadd"
+			| "mrow" | "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain"
+			| "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
+			"√" | "sqrt" => one("sqrt")?,
+			"root" => match n {
+				1 => format!("sqrt({})", arg(0)?),
+				_ => format!("surd({},{})", arg(0)?, arg(1)?),
+			},
+			"log" => match n {
+				1 => format!("log10({})", arg(0)?),
+				// Of numbers, an exact logarithm comes out (log(8,2) is 3).
+				_ if args.iter().all(|x| matches!(x, MathNode::Number(Number::Integer(_)))) => {
+					format!("simplify(ln({})/ln({}))", arg(0)?, arg(1)?)
+				}
+				_ => format!("(ln({})/ln({}))", arg(0)?, arg(1)?),
+			},
+			"lim" => format!("limit({all})"),
+			"approx" => format!("evalf({all})"),
+			"ceiling" => format!("ceil({all})"),
+			"int" => format!("floor({all})"),
+			"intdiv" => format!("iPart(({})/({}))", arg(0)?, arg(1)?),
+			"mod" => {
+				let (x, y) = (arg(0)?, arg(1)?);
+				format!("when(({y})==0,{x},({x})-({y})*floor(({x})/({y})))")
+			}
+			"remain" => {
+				let (x, y) = (arg(0)?, arg(1)?);
+				format!("when(({y})==0,{x},({x})-({y})*iPart(({x})/({y})))")
+			}
+			"sign" => format!("sign({all})"),
+			"real" => format!("re({all})"),
+			"imag" => format!("im({all})"),
+			"angle" => self.trig_result(format!("arg({all})")),
+			"ncr" => format!("comb({all})"),
+			"npr" => format!("perm({all})"),
+			"norm" => format!("frobenius_norm({all})"),
+			"identity" => format!("idn({all})"),
+			"dotp" => format!("dot({all})"),
+			"crossp" => format!("cross({all})"),
+			"colaugment" => format!("transpose(augment(transpose({}),transpose({})))", arg(0)?, arg(1)?),
+			"cumulativesum" => format!("cumSum({all})"),
+			"δlist" | "Δlist" | "deltalist" => format!("deltalist({all})"),
+			"charpoly" => format!("det(({0})-({1})*idn(rowdim({0})))", arg(0)?, arg(1)?),
+			"eigvl" => format!("eigenvals({all})"),
+			"eigvc" => format!("eigenvects({all})"),
+			"completesquare" => match n {
+				0 | 1 => return Err(CasError::ti(930)),
+				2 => format!("cs__({},{})", arg(0)?, arg(1)?),
+				_ => format!("cs__({},[{}])", arg(0)?, a[1..].join(",")),
+			},
+			"polycoeffs" => match n {
+				1 => format!("pc__({0},mv__({0}))", arg(0)?),
+				_ => format!("pc__({all})"),
+			},
+			"polydegree" => match n {
+				1 => format!("degree({0},mv__({0}))", arg(0)?),
+				_ => format!("degree({all})"),
+			},
+			"polyquotient" => match n {
+				2 => format!("quo({0},{1},mv__(({0})*({1})))", arg(0)?, arg(1)?),
+				_ => format!("quo({all})"),
+			},
+			"polyremainder" => match n {
+				2 => format!("rem({0},{1},mv__(({0})*({1})))", arg(0)?, arg(1)?),
+				_ => format!("rem({all})"),
+			},
+			"polygcd" => format!("gcd({all})"),
+			"polyroots" | "cpolyroots" => {
+				let complex = u8::from(lower == "cpolyroots");
+				match n {
+					1 => format!("pr__(poly2symb({},x__),x__,{complex})", arg(0)?),
+					_ => format!("pr__({},{},{complex})", arg(0)?, arg(1)?),
+				}
+			}
+			"nsolve" => match (args.get(1), n) {
+				// nSolve(eq,x,low,up) searches the interval.
+				(Some(MathNode::Symbol(_)), 4) => format!("fsolve({},{}=({})..({}))", a[0], a[1], a[2], a[3]),
+				(Some(MathNode::Symbol(_)), _) => format!("fsolve({},{}=0)", arg(0)?, arg(1)?),
+				_ => format!("fsolve({all})"),
+			},
+			"nint" => format!("romberg({all})"),
+			"stdevpop" => format!("stddev({all})"),
+			"stdevsamp" => format!("stdDev({all})"),
+			"varpop" => format!("variance({all})"),
+			"varsamp" => format!("(variance({0})*size({0})/(size({0})-1))", arg(0)?),
+			"list\u{25B6}mat" => match n {
+				1 => format!("list2mat({0},size({0}))", arg(0)?),
+				_ => format!("list2mat({all})"),
+			},
+			"mat\u{25B6}list" => format!("flatten({all})"),
+			"exp\u{25B6}list" => format!("exp2list({all})"),
+			"seq" => format!("seq({all})"),
+			"sum" | "product" if n == 3 || n == 2 => {
+				let l = arg(0)?;
+				let first = arg(1)?;
+				let len = match n {
+					3 => format!("({})-({first})+1", arg(2)?),
+					_ => format!("size({l})-({first})+1"),
+				};
+				format!("{lower}(mid({l},{first},{len}))")
+			}
+			"sum" | "product" => format!("{lower}({all})"),
+			"when" => match n {
+				2 => format!("when({},{},undef)", arg(0)?, arg(1)?),
+				3 => format!("when({all})"),
+				_ => format!("when({},{},{})", arg(0)?, arg(1)?, arg(2)?),
+			},
+			"piecewise" => {
+				let mut parts = Vec::new();
+				for pair in a.chunks(2) {
+					match pair {
+						[v, c] => parts.push(format!("{c},{v}")),
+						[v] => parts.push(v.clone()),
+						_ => {}
+					}
+				}
+				format!("piecewise({})", parts.join(","))
+			}
+			"arclen" => format!("arcLen({all})"),
+			"impdif" => format!("implicitdiff({all})"),
+			"avgrc" => {
+				let h = a.get(2).cloned().unwrap_or_else(|| "0.001".into());
+				let (f, x) = (arg(0)?, arg(1)?);
+				format!("normal((subst({f},{x}={x}+({h}))-({f}))/({h}))")
+			}
+			"centraldiff" => {
+				let h = a.get(2).cloned().unwrap_or_else(|| "0.001".into());
+				let (f, x) = (arg(0)?, arg(1)?);
+				format!("normal((subst({f},{x}={x}+({h}))-subst({f},{x}={x}-({h})))/(2*({h})))")
+			}
+			"constructmat" => format!(
+				"makemat(unapply({},{},{}),{},{})",
+				arg(0)?,
+				arg(1)?,
+				arg(2)?,
+				arg(3)?,
+				arg(4)?
+			),
+			"approxrational" => format!("exact({})", arg(0)?),
+			_ if lower == DERIVATIVE || lower == "derivative" || lower == "d" => match n {
+				2 => format!("diff({},{})", arg(0)?, arg(1)?),
+				3 => format!("diff({},{},{})", arg(0)?, arg(1)?, arg(2)?),
+				_ => return Err(CasError::ti(if n < 2 { 930 } else { 940 })),
+			},
+			_ if lower == INTEGRAL || lower == "integral" => format!("integrate({all})"),
+			_ if lower == SUM || lower == "σ" || lower == "sumseq" => format!("sum({all})"),
+			_ if lower == PRODUCT || lower == "π" || lower == "prodseq" => format!("product({all})"),
+			_ if lower == SQRT => one("sqrt")?,
+			_ if crate::commands::is_own(&lower) || TI_ONLY.contains(&lower.as_str()) => return Err(unsupported(name)),
+			// A user function (or an unknown one, which TI also shows unevaluated).
+			_ => format!("{}({all})", primed(name)),
+		})
+	}
+
+	fn inverse_trig(&mut self, name: &str, base: &str, args: &[MathNode]) -> Res {
+		let g = match base {
+			"sin" | "cos" | "tan" | "sec" | "csc" | "cot" | "sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" => {
+				format!("a{base}")
+			}
+			_ => return Err(unsupported(name)),
+		};
+		let [x] = args else {
+			return Err(CasError::ti(if args.is_empty() { 930 } else { 940 }));
+		};
+		let x = if is_square(x) {
+			format!("evalf({})", self.expr(x)?)
+		} else {
+			self.expr(x)?
+		};
+		// Giac leaves acsch, asech, acoth, asec, acsc unevaluated: use the reciprocal identities.
+		let call = match base {
+			"csch" => format!("asinh(1/({x}))"),
+			"sech" => format!("acosh(1/({x}))"),
+			"coth" => format!("atanh(1/({x}))"),
+			// TI's branch: tanh⁻¹(x) for real |x|>1 has imaginary part −π/2 (x>1), undef at ±1.
+			"tanh" => format!("ath__({x})"),
+			"csc" => format!("asin(1/({x}))"),
+			"sec" => format!("acos(1/({x}))"),
+			_ => format!("{g}({x})"),
+		};
+		Ok(if base.ends_with('h') {
+			call
+		} else {
+			self.trig_result(call)
+		})
+	}
+
+	/// `f, x, a` or `f, x=a` (tangentLine, normalLine).
+	fn point_args(&mut self, args: &[MathNode]) -> Result<(String, String, String), CasError> {
+		match args {
+			[
+				f,
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				},
+			] => Ok((self.expr(f)?, self.expr(lhs)?, self.expr(rhs)?)),
+			[f, x, a] => Ok((self.expr(f)?, self.expr(x)?, self.expr(a)?)),
+			_ => Err(CasError::ti(if args.len() < 2 { 930 } else { 940 })),
+		}
+	}
+}
+
+/// A square matrix literal of at least 2×2 (a matrix function argument).
+fn is_square(n: &MathNode) -> bool {
+	matches!(n, MathNode::Matrix(rows) if rows.len() > 1 && rows.iter().all(|r| r.len() == rows.len()))
+}
+
+/// Functions TI applies to each element of a list separately (each element keeps its exactness).
+pub(crate) const ELEMENTWISE: &[&str] = &[
+	"sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "sech", "csch", "coth", "ln", "log", "exp", "√",
+	"sqrt", "abs", "floor", "ceiling", "int", "ipart", "fpart", "round",
+];
+
+/// The equations of `system(…)`, `a and b`, or a list.
+fn collect_equations<'n>(n: &'n MathNode, out: &mut Vec<&'n MathNode>) {
+	match n {
+		MathNode::Call { name, args } if name.eq_ignore_ascii_case("system") => {
+			args.iter().for_each(|a| collect_equations(a, out))
+		}
+		MathNode::List(items) => items.iter().for_each(|a| collect_equations(a, out)),
+		MathNode::Binary {
+			op: BinaryOp::And,
+			lhs,
+			rhs,
+		} => {
+			collect_equations(lhs, out);
+			collect_equations(rhs, out);
+		}
+		other => out.push(other),
+	}
+}
+
+/// Prefix of call names our own commands use to reach a Giac (or prelude) function directly; TI text cannot
+/// contain it.
+pub(crate) const INTERNAL: &str = "\u{1}";
+
+/// TI built-ins that are neither translated nor our own yet: refused rather than sent as unknown functions.
+const TI_ONLY: &[&str] = &[
+	"getlockinfo",
+	"getlanginfo",
+	"libshortcut",
+	"seqn",
+	"rk23",
+	"warncodes",
+	"getkey",
+	"randsamp",
+	"interpolate",
+];
+
+fn is_relation_op(op: BinaryOp) -> bool {
+	matches!(
+		op,
+		BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+	)
+}
+
+/// `a and b and c` → the conditions.
+fn collect_and<'n>(n: &'n MathNode, out: &mut Vec<&'n MathNode>) {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::And,
+			lhs,
+			rhs,
+		} => {
+			collect_and(lhs, out);
+			collect_and(rhs, out);
+		}
+		other => out.push(other),
+	}
+}
+
+/// Giac spells a few TI-89 names with other capitals.
+fn giac_case(lower: &str) -> String {
+	match lower {
+		"czeros" => "cZeros",
+		"csolve" => "cSolve",
+		"propfrac" => "propFrac",
+		"tcollect" => "tCollect",
+		"texpand" => "tExpand",
+		"getnum" => "getNum",
+		"getdenom" => "getDenom",
+		"comdenom" => "comDenom",
+		"fmax" => "fMax",
+		"fmin" => "fMin",
+		"fpart" => "fPart",
+		"ipart" => "iPart",
+		"rowswap" => "rowSwap",
+		"dominantterm" => "dominantTerm",
+		"desolve" => "deSolve",
+		"linsolve" => "solve",
+		"rowadd" => "rowAdd",
+		"mrow" => "mRow",
+		"mrowadd" => "mRowAdd",
+		"submat" => "subMat",
+		"newlist" => "newList",
+		"newmat" => "newMat",
+		"instring" => "inString",
+		"polyeval" => "polyEval",
+		"unitv" => "unitV",
+		other => other,
+	}
+	.to_owned()
+}
+
+/// TI units whose names are not Giac identifiers, and the Giac spelling used for them.
+const UNIT_NAMES: &[(&str, &str)] = &[
+	("°C", "degC"),
+	("°F", "degF"),
+	("°K", "K"),
+	("°R", "Rankine"),
+	("Å", "Angstrom"),
+	("μm", "um"),
+	("μs", "us"),
+];
+
+/// Giac's name for a TI unit (TI's names mostly coincide).
+fn unit_name(u: &str) -> Option<String> {
+	if let Some((_, g)) = UNIT_NAMES.iter().find(|(t, _)| *t == u) {
+		return Some(format!("_{g}"));
+	}
+	u.chars().all(|c| c.is_ascii_alphanumeric()).then(|| format!("_{u}"))
+}
+
+/// TI's name for a Giac unit (without the underscore).
+pub(crate) fn ti_unit(g: &str) -> String {
+	UNIT_NAMES
+		.iter()
+		.find(|(_, x)| *x == g)
+		.map_or_else(|| g.to_owned(), |(t, _)| (*t).to_owned())
+}
+
+/// A decimal as Giac float text, always with a point: `1.5`, `2.0`, `1.5e-30`.
+pub(crate) fn float_text(d: &Decimal) -> String {
+	let digits = d.digits.to_string();
+	let e = d.exponent + digits.len() as i64 - 1;
+	let (head, tail) = digits.split_at(1);
+	let tail = if tail.is_empty() { "0" } else { tail };
+	if e == 0 {
+		format!("{head}.{tail}")
+	} else {
+		format!("{head}.{tail}e{e}")
+	}
+}
+
+/// A decimal as an exact Giac rational (Exact mode).
+fn exact_decimal(d: &Decimal) -> String {
+	if d.exponent >= 0 {
+		format!("{}", &d.digits * BigUint::from(10u32).pow(d.exponent as u32))
+	} else {
+		format!("({}/{})", d.digits, BigUint::from(10u32).pow((-d.exponent) as u32))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use nspire_math::parse;
+
+	fn tx(text: &str) -> String {
+		let s = DisplaySettings::default();
+		Translator::new(&s)
+			.expr(&parse(text).expect("parses"))
+			.expect("translates")
+	}
+
+	#[test]
+	fn mangling_round_trips() {
+		for name in ["x", "L1", "stat.RegEqn", "θ", "a_b", "z_", "x__y", "λ2"] {
+			let m = mangle(name);
+			assert!(m.chars().all(|c| c.is_ascii_alphanumeric()), "{m}");
+			assert_eq!(demangle(&m), Some(name.to_ascii_lowercase()), "{name}");
+		}
+		assert_eq!(mangle("X"), mangle("x"));
+		assert_eq!(demangle("pi"), None);
+		assert_eq!(demangle("tZ"), None);
+		assert_eq!(demangle("tZaQ"), None);
+		assert!(!mangle("f").contains('_'));
+	}
+
+	#[test]
+	fn floats_keep_their_digits() {
+		let d = |digits: u32, exponent| Decimal::new(BigUint::from(digits), exponent);
+		assert_eq!(float_text(&d(15, -1)), "1.5");
+		assert_eq!(float_text(&d(2, 0)), "2.0");
+		assert_eq!(float_text(&d(15, -31)), "1.5e-30");
+		assert_eq!(float_text(&d(12345, 3)), "1.2345e7");
+		assert_eq!(exact_decimal(&d(15, -1)), "(15/10)");
+	}
+
+	#[test]
+	fn translates_core_forms() {
+		assert_eq!(tx("x^2"), "((tZx)^(2))");
+		assert_eq!(tx("{1,2}"), "{1,2}");
+		assert_eq!(tx("[[1,2][3,4]]"), "[[1,2],[3,4]]");
+		assert_eq!(tx("[1,2]"), "[1,2]");
+		assert_eq!(tx("\"a\""), "\"a\"");
+		assert_eq!(tx("@i"), "(sqrt(-1))");
+		assert_eq!(tx("log(x)"), "log10(tZx)");
+		assert!(tx("d(x^3,x,3)|x=3").starts_with("subst(diff("));
+	}
+}

@@ -1,0 +1,523 @@
+//! The Calculator page: the history (entries left, results right, both drawn in 2D) above the structural 2D entry
+//! line. Entries go to the problem's CAS engine as linear text with the document settings and the page's own `Ans`;
+//! Enter evaluates, Ctrl+Enter approximates, Esc breaks a long evaluation. Up and Down move between a template's
+//! fields, else select history items: Enter copies one to the entry line, Delete removes its pair. Every entry is
+//! stored in the document with the variables it defined, and the entry line is stored when the page is left or the
+//! document saved.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use nspire_cas::Cas;
+use nspire_doc::apps::{App, Calculator, CalculatorEdit, HistoryEntry};
+use nspire_doc::{Edit, PaneId};
+use nspire_math::format::CalculationMode;
+
+use super::editor::{DocTab, WeakTab};
+use super::mathview::{MathEdit, MathView};
+use crate::model::doc as model;
+
+/// A Calculator pane. Clones share it.
+#[derive(Clone)]
+pub struct CalcView(Rc<Inner>);
+
+/// Its widgets and state.
+pub struct Inner {
+	/// The pane's widget.
+	pub root: gtk::Box,
+	/// The entry line.
+	pub entry: MathEdit,
+	/// The Variables menu (Ctrl+L).
+	pub vars: gtk::PopoverMenu,
+	list: gtk::Box,
+	scroll: gtk::ScrolledWindow,
+	tab: WeakTab,
+	pane: PaneId,
+	busy: Cell<bool>,
+	/// The selected history item: 2n is entry n, 2n + 1 its result.
+	selected: Cell<Option<usize>>,
+	/// The entry line as the document has it.
+	stored: RefCell<String>,
+	detached: Cell<bool>,
+}
+
+impl std::ops::Deref for CalcView {
+	type Target = Inner;
+
+	fn deref(&self) -> &Inner {
+		&self.0
+	}
+}
+
+/// Utilities ▸ Unit Conversions: TI's units by category. Activating one (double-click, Enter) inserts `_name` on
+/// the active Calculator's entry line.
+pub fn unit_list() -> gtk::Widget {
+	let list = gtk::ListBox::new();
+	list.set_activate_on_single_click(false);
+	let mut category = "";
+	for u in nspire_math::units::UNITS {
+		if u.category != category {
+			category = u.category;
+			let head = gtk::Label::builder()
+				.label(category)
+				.xalign(0.0)
+				.margin_start(4)
+				.margin_top(4)
+				.css_classes(["heading"])
+				.build();
+			list.append(
+				&gtk::ListBoxRow::builder()
+					.child(&head)
+					.activatable(false)
+					.selectable(false)
+					.build(),
+			);
+		}
+		let name = format!("_{}", u.name);
+		let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+		line.set_margin_start(12);
+		line.set_margin_end(8);
+		line.append(&gtk::Label::builder().label(&name).xalign(0.0).hexpand(true).build());
+		let description = gtk::Label::new(Some(u.description));
+		description.add_css_class("dim-label");
+		line.append(&description);
+		let row = gtk::ListBoxRow::builder().child(&line).build();
+		row.set_widget_name(&name);
+		list.append(&row);
+	}
+	list.connect_row_activated(|l, row| {
+		// Disabled unless a Calculator is active.
+		let _ = l.activate_action("win.calc-insert", Some(&row.widget_name().to_variant()));
+	});
+	gtk::Expander::builder()
+		.label("Unit Conversions")
+		.expanded(true)
+		.child(&list)
+		.build()
+		.upcast()
+}
+
+/// An expression in 2D, or the text as it is when it does not parse.
+fn math_or_text(text: &str) -> gtk::Widget {
+	if text.starts_with("Error") {
+		let l = gtk::Label::new(Some(text));
+		l.add_css_class("calc-error");
+		return l.upcast();
+	}
+	match nspire_math::parse(text) {
+		Ok(n) => MathView::new(Some(&n)).upcast(),
+		Err(_) => gtk::Label::new(Some(text)).upcast(),
+	}
+}
+
+impl CalcView {
+	/// The view of `calc` on `pane`.
+	pub fn new(tab: &DocTab, pane: PaneId, calc: &Calculator) -> CalcView {
+		let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		list.add_css_class("calc-history");
+		let scroll = gtk::ScrolledWindow::builder()
+			.child(&list)
+			.vexpand(true)
+			.hscrollbar_policy(gtk::PolicyType::Never)
+			.build();
+		let stored = calc
+			.entry_line_expr()
+			.map(|n| nspire_math::to_linear(&n).trim().to_owned())
+			.unwrap_or_default();
+		let entry = MathEdit::new();
+		entry.set_text(&stored);
+		entry.set_editable(!tab.is_read_only());
+		entry.set_hexpand(true);
+		entry.add_css_class("calc-entry");
+		entry.update_property(&[gtk::accessible::Property::Label("Entry line")]);
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.append(&scroll);
+		root.append(&entry);
+		let vars = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+		vars.set_position(gtk::PositionType::Top);
+		vars.set_parent(&root);
+		let v = CalcView(Rc::new(Inner {
+			root,
+			entry,
+			vars,
+			list,
+			scroll,
+			tab: tab.downgrade(),
+			pane,
+			busy: Cell::new(false),
+			selected: Cell::new(None),
+			stored: RefCell::new(stored),
+			detached: Cell::new(false),
+		}));
+		for e in &calc.entries {
+			v.add_row(e);
+		}
+		v.scroll_to_end();
+		let weak = Rc::downgrade(&v.0);
+		v.entry.connect_activate(move |e| {
+			if let Some(v) = weak.upgrade() {
+				CalcView(v).evaluate(&e.text(), false);
+			}
+		});
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let Some(v) = weak.upgrade().map(CalcView) else {
+				return glib::Propagation::Proceed;
+			};
+			v.key(key, state)
+		});
+		v.entry.add_controller(keys);
+		v
+	}
+
+	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+		use gdk::Key;
+		let selected = self.selected.get();
+		match key {
+			Key::Return | Key::KP_Enter if state.contains(gdk::ModifierType::CONTROL_MASK) => {
+				self.evaluate(&self.entry.text(), true);
+			}
+			Key::Escape if self.busy.get() => {
+				if let Some(t) = self.tab.upgrade() {
+					t.cas(self.pane.problem).interrupt();
+				}
+			}
+			// Inside a template Up and Down move between its fields first.
+			Key::Up | Key::KP_Up if selected.is_none() && self.entry.move_vertically(true) => {}
+			Key::Down | Key::KP_Down if selected.is_none() && self.entry.move_vertically(false) => {}
+			Key::Up | Key::KP_Up => self.move_selection(-1),
+			Key::Down | Key::KP_Down => self.move_selection(1),
+			Key::Return | Key::KP_Enter if selected.is_some() => self.copy_selected(),
+			Key::Delete | Key::KP_Delete if selected.is_some() => self.delete_selected(),
+			Key::Escape if selected.is_some() => self.select(None),
+			_ => {
+				// Typing goes back to the entry line.
+				if selected.is_some() && (key.to_unicode().is_some() || key == Key::BackSpace) {
+					self.select(None);
+				}
+				return glib::Propagation::Proceed;
+			}
+		}
+		glib::Propagation::Stop
+	}
+
+	/// The history as shown: (input, result) linear texts.
+	pub fn rows(&self) -> Vec<(String, String)> {
+		let mut out = Vec::new();
+		let mut c = self.list.first_child();
+		while let Some(row) = c {
+			let name = row.widget_name();
+			if let Some((i, r)) = name.split_once('\u{1}') {
+				out.push((i.to_owned(), r.to_owned()));
+			}
+			c = row.next_sibling();
+		}
+		out
+	}
+
+	/// Whether an entry is being evaluated.
+	pub fn busy(&self) -> bool {
+		self.busy.get()
+	}
+
+	/// The selected history item: 2n is the n-th entry, 2n + 1 its result.
+	pub fn selected(&self) -> Option<usize> {
+		self.selected.get()
+	}
+
+	fn add_row(&self, e: &HistoryEntry) {
+		let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+		row.add_css_class("calc-row");
+		// Tests and accessibility read the row's texts from its name.
+		row.set_widget_name(&format!("{}\u{1}{}", e.input, e.display));
+		for (text, align) in [(&e.input, gtk::Align::Start), (&e.display, gtk::Align::End)] {
+			let w = math_or_text(text);
+			w.set_halign(align);
+			w.set_valign(gtk::Align::Center);
+			w.set_hexpand(align == gtk::Align::Start);
+			w.set_tooltip_text(Some(text));
+			// TI copies a history entry or result into the entry line.
+			let click = gtk::GestureClick::new();
+			let weak = Rc::downgrade(&self.0);
+			let t = text.clone();
+			click.connect_released(move |_, _, _, _| {
+				if let Some(v) = weak.upgrade() {
+					CalcView(v).insert_text(&t);
+				}
+			});
+			w.add_controller(click);
+			row.append(&w);
+		}
+		self.list.append(&row);
+	}
+
+	fn row_widget(&self, index: usize) -> Option<gtk::Widget> {
+		let mut c = self.list.first_child();
+		for _ in 0..index {
+			c = c?.next_sibling();
+		}
+		c
+	}
+
+	fn slot_widget(&self, slot: usize) -> Option<gtk::Widget> {
+		let first = self.row_widget(slot / 2)?.first_child()?;
+		if slot.is_multiple_of(2) {
+			Some(first)
+		} else {
+			first.next_sibling()
+		}
+	}
+
+	fn select(&self, slot: Option<usize>) {
+		if let Some(w) = self.selected.get().and_then(|s| self.slot_widget(s)) {
+			w.remove_css_class("calc-selected");
+		}
+		self.selected.set(slot);
+		let Some(w) = slot.and_then(|s| self.slot_widget(s)) else {
+			return;
+		};
+		w.add_css_class("calc-selected");
+		if let Some(b) = w.compute_bounds(&self.list) {
+			self.scroll
+				.vadjustment()
+				.clamp_page(f64::from(b.y()), f64::from(b.y() + b.height()));
+		}
+	}
+
+	/// Up (`-1`) and Down (`1`): from the entry line, Up selects the newest result, then its entry, then the
+	/// result before; Down past the newest result returns to the entry line.
+	fn move_selection(&self, delta: isize) {
+		let slots = self.rows().len() * 2;
+		let next = match self.selected.get() {
+			None if delta < 0 => slots.checked_sub(1),
+			None => None,
+			Some(s) => s
+				.checked_add_signed(delta)
+				.map_or(Some(0), |n| (n < slots).then_some(n)),
+		};
+		self.select(next);
+	}
+
+	fn copy_selected(&self) {
+		let Some(s) = self.selected.get() else { return };
+		let text = self
+			.rows()
+			.get(s / 2)
+			.map(|(i, r)| if s % 2 == 0 { i.clone() } else { r.clone() });
+		self.select(None);
+		if let Some(t) = text {
+			self.insert_text(&t);
+		}
+	}
+
+	/// Delete on a selected item removes its history pair, as one undo step.
+	fn delete_selected(&self) {
+		let (Some(s), Some(tab)) = (self.selected.get(), self.tab.upgrade()) else {
+			return;
+		};
+		if tab.is_read_only() {
+			return;
+		}
+		let edit = Edit::Calculator {
+			pane: self.pane,
+			edit: CalculatorEdit::Remove(s / 2),
+		};
+		let Some(row) = self.row_widget(s / 2) else { return };
+		self.select(None);
+		if tab.apply_from(edit, Some(self.pane)) {
+			self.list.remove(&row);
+		}
+		let slots = self.rows().len() * 2;
+		self.select((slots > 0).then(|| s.min(slots - 1)));
+	}
+
+	/// Insert linear text at the entry line's caret (in 2D where it parses) and give it the keyboard.
+	pub fn insert_text(&self, text: &str) {
+		if !self.entry.is_editable() {
+			return;
+		}
+		self.entry.insert_text(text);
+		self.entry.grab_focus();
+	}
+
+	/// The Variables menu: the problem's variables and functions by name; choosing one inserts it. `false` when
+	/// the problem has none.
+	pub fn show_variables(&self) -> bool {
+		let Some(tab) = self.tab.upgrade() else { return false };
+		let mut names: Vec<String> = tab
+			.doc
+			.borrow()
+			.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default()
+			.into_iter()
+			.filter(|v| !v.is_hidden())
+			.map(|v| v.name)
+			.collect();
+		if names.is_empty() {
+			return false;
+		}
+		names.sort_by_key(|n| n.to_lowercase());
+		let menu = gio::Menu::new();
+		for n in &names {
+			let i = gio::MenuItem::new(Some(n), None);
+			i.set_action_and_target_value(Some("win.calc-insert"), Some(&n.to_variant()));
+			menu.append_item(&i);
+		}
+		self.vars.set_menu_model(Some(&menu));
+		if let Some(b) = self.entry.compute_bounds(&self.root) {
+			let r = gdk::Rectangle::new(b.x() as i32, b.y() as i32, b.width() as i32, b.height() as i32);
+			self.vars.set_pointing_to(Some(&r));
+		}
+		self.vars.popup();
+		true
+	}
+
+	fn scroll_to_end(&self) {
+		let adj = self.scroll.vadjustment();
+		glib::idle_add_local_once(move || adj.set_value(adj.upper()));
+	}
+
+	/// This Calculator's `Ans`, from its history.
+	fn answer(&self, tab: &DocTab) -> Option<nspire_math::MathNode> {
+		match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::Calculator(c)) => model::last_answer(&c.entries),
+			_ => None,
+		}
+	}
+
+	/// Evaluate an entry (Enter; `approx` for Ctrl+Enter) and add it to the history.
+	pub fn evaluate(&self, text: &str, approx: bool) {
+		let text = text.trim().to_owned();
+		if text.is_empty() || self.busy.get() {
+			return;
+		}
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() {
+			return;
+		}
+		self.select(None);
+		let mut settings = tab.doc.borrow().display_settings();
+		if approx {
+			settings.calculation = CalculationMode::Approximate;
+		}
+		let node = match nspire_math::parse(&text) {
+			Ok(n) => n,
+			Err(e) => {
+				self.commit(&tab, &text, None, Err(format!("Error: {}", e.message)), &[], &[]);
+				return;
+			}
+		};
+		self.busy.set(true);
+		let cas = tab.cas(self.pane.problem);
+		let ans = self.answer(&tab);
+		let v = self.clone();
+		glib::spawn_future_local(async move {
+			let n = node.clone();
+			let result = cas
+				.call(move |c| {
+					c.set_ans(ans);
+					let before = c.definitions();
+					let r = c.evaluate(&n, &settings).map_err(|e| model::error_text(&e));
+					(r, before, c.definitions())
+				})
+				.await;
+			v.busy.set(false);
+			let Some(tab) = v.tab.upgrade() else { return };
+			let (r, before, after) =
+				result.unwrap_or_else(|| (Err("Error: Internal error".to_owned()), Vec::new(), Vec::new()));
+			v.commit(&tab, &text, Some(&node), r, &before, &after);
+		});
+	}
+
+	fn commit(
+		&self,
+		tab: &DocTab,
+		text: &str,
+		node: Option<&nspire_math::MathNode>,
+		result: Result<nspire_cas::Outcome, String>,
+		before: &[(String, nspire_cas::Definition)],
+		after: &[(String, nspire_cas::Definition)],
+	) {
+		let entry = model::history_entry(text, node, &result);
+		let vars = tab
+			.doc
+			.borrow()
+			.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default();
+		let mut edits = vec![Edit::Calculator {
+			pane: self.pane,
+			edit: CalculatorEdit::Push(entry.clone()),
+		}];
+		// The stored entry line empties in the same step, so Undo takes back both.
+		if !self.stored.borrow().is_empty() {
+			edits.push(Edit::Calculator {
+				pane: self.pane,
+				edit: CalculatorEdit::SetEntryLine(None),
+			});
+		}
+		edits.extend(model::variable_edits(self.pane.problem, &vars, before, after));
+		if tab.transaction("Calculate", edits, Some(self.pane), true) {
+			self.add_row(&entry);
+			self.entry.set_text("");
+			self.stored.borrow_mut().clear();
+			self.scroll_to_end();
+		}
+		self.entry.grab_focus();
+	}
+
+	/// The page is re-rendered: this view never stores again.
+	pub fn detach(&self) {
+		self.detached.set(true);
+	}
+
+	/// Store the entry line in the document when it changed. Text that does not parse stays out (the document
+	/// holds the entry line as a math tree).
+	pub fn flush(&self) {
+		if self.detached.get() || self.busy.get() {
+			return;
+		}
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() {
+			return;
+		}
+		let text = self.entry.text().trim().to_owned();
+		if text == *self.stored.borrow() {
+			return;
+		}
+		let expr = match text.as_str() {
+			"" => None,
+			t => match nspire_math::parse(t) {
+				Ok(n) => Some(n),
+				Err(_) => return,
+			},
+		};
+		let edit = Edit::Calculator {
+			pane: self.pane,
+			edit: CalculatorEdit::SetEntryLine(expr),
+		};
+		if tab.apply_from(edit, Some(self.pane)) {
+			*self.stored.borrow_mut() = text;
+		}
+	}
+
+	/// Actions ▸ Clear History. The entry line keeps what was typed.
+	pub fn clear_history(&self) {
+		let Some(t) = self.tab.upgrade() else { return };
+		let edit = Edit::Calculator {
+			pane: self.pane,
+			edit: CalculatorEdit::Clear,
+		};
+		self.select(None);
+		if t.apply_from(edit, Some(self.pane)) {
+			while let Some(c) = self.list.first_child() {
+				self.list.remove(&c);
+			}
+		}
+	}
+}

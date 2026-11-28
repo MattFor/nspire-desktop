@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7d5fde0ec5c15c2ce52e6f4c6783efffa3de3ed29f7d2c0638abcfb93ad4d204 # shrinks to root = Element { name: "a", attrs: [], children: [Text("&#13;&quot;∑")], self_closing: false, end_space: "", close_space: "" }

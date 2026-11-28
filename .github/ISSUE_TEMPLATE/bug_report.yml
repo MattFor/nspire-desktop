@@ -1,0 +1,43 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Handheld
+      description: >-
+        Model and OS version, for example "TI-Nspire CX II CAS, OS 6.2" (Tools > Handheld Information shows both), or
+        "none" if no handheld was connected.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution, desktop environment, GTK version and whether `nspired` was running.
+    validations:
+      required: true
+  - type: input
+    id: components
+    attributes:
+      label: Giac and Python
+      description: The output of `giac --version` (or "not installed"), for Calculator and Notes problems. For Python pages, whether `nspire-micropython` was built.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a new document
+        2. Add a Calculator page
+        3. Type ...
+  - type: textarea
+    id: output
+    attributes:
+      label: Output and screenshots
+      description: Start the app from a terminal and paste what it prints. Drop screenshots in here.

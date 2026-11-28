@@ -1,0 +1,725 @@
+//! 2D math widgets drawn from `nspire-math`'s layout (Pango text runs, Cairo strokes for fraction bars, radicals
+//! and tall brackets): [`MathView`] shows an expression, [`MathEdit`] is the structural entry line and math box
+//! editor over `nspire_math::edit`, and [`template_palette`] is Utilities ▸ Math Templates.
+
+use std::cell::RefCell;
+
+use gtk::prelude::*;
+use gtk::subclass::prelude::*;
+use gtk::{gdk, gio, glib, graphene, pango};
+use nspire_math::MathNode;
+use nspire_math::edit::{Caret, Editor, Elem, Kind, Row, Tpl};
+use nspire_math::layout::{FontMetrics, Item, Layout, TextExtent, TextStyle};
+
+/// Space around the drawing, in pixels.
+const PAD: f64 = 2.0;
+
+mod imp {
+	use std::cell::{Cell, RefCell};
+	use std::sync::OnceLock;
+
+	use glib::subclass::Signal;
+
+	use super::*;
+
+	#[derive(Default)]
+	pub struct MathView {
+		pub node: RefCell<Option<MathNode>>,
+		pub layout: RefCell<Option<Layout>>,
+	}
+
+	#[glib::object_subclass]
+	impl ObjectSubclass for MathView {
+		const NAME: &'static str = "NspireMathView";
+		type Type = super::MathView;
+		type ParentType = gtk::Widget;
+	}
+
+	impl ObjectImpl for MathView {}
+
+	impl WidgetImpl for MathView {
+		fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+			let l = self.obj().layout();
+			if orientation == gtk::Orientation::Horizontal {
+				let w = (l.width + 2.0 * PAD).ceil() as i32;
+				(w, w, -1, -1)
+			} else {
+				let h = (l.ascent + l.descent + 2.0 * PAD).ceil() as i32;
+				let base = (l.ascent + PAD).round() as i32;
+				(h, h, base, base)
+			}
+		}
+
+		fn snapshot(&self, snapshot: &gtk::Snapshot) {
+			let obj = self.obj();
+			let l = obj.layout();
+			draw(obj.upcast_ref(), snapshot, &l, PAD, baseline_y(obj.upcast_ref(), &l));
+		}
+	}
+
+	pub struct MathEdit {
+		pub editor: RefCell<Editor>,
+		pub layout: RefCell<Option<Layout>>,
+		pub editable: Cell<bool>,
+		/// The text last set from outside, returned as it is until the first edit (lossless saving).
+		pub loaded: RefCell<Option<String>>,
+		/// How far the drawing is scrolled left to keep the caret in view.
+		pub scroll: Cell<f64>,
+	}
+
+	impl Default for MathEdit {
+		fn default() -> Self {
+			MathEdit {
+				editor: RefCell::default(),
+				layout: RefCell::default(),
+				editable: Cell::new(true),
+				loaded: RefCell::default(),
+				scroll: Cell::new(0.0),
+			}
+		}
+	}
+
+	#[glib::object_subclass]
+	impl ObjectSubclass for MathEdit {
+		const NAME: &'static str = "NspireMathEdit";
+		type Type = super::MathEdit;
+		type ParentType = gtk::Widget;
+
+		fn class_init(klass: &mut Self::Class) {
+			// Themed like a text entry.
+			klass.set_css_name("entry");
+			klass.set_accessible_role(gtk::AccessibleRole::TextBox);
+		}
+	}
+
+	impl ObjectImpl for MathEdit {
+		fn signals() -> &'static [Signal] {
+			static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
+			SIGNALS.get_or_init(|| vec![Signal::builder("activate").build(), Signal::builder("changed").build()])
+		}
+
+		fn constructed(&self) {
+			self.parent_constructed();
+			let obj = self.obj();
+			obj.set_focusable(true);
+			obj.set_focus_on_click(true);
+			obj.set_cursor_from_name(Some("text"));
+			obj.connect_controllers();
+		}
+	}
+
+	impl WidgetImpl for MathEdit {
+		fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+			let obj = self.obj();
+			let l = obj.layout();
+			if orientation == gtk::Orientation::Horizontal {
+				// At least two characters wide. A field that expands (the entry line) scrolls instead of widening the
+				// page; a math box grows with its content.
+				let w = (l.width.max(font_px(obj.upcast_ref()) * 1.2) + 2.0 * PAD + 1.0).ceil() as i32;
+				let min = if obj.hexpands() { w.min(48) } else { w };
+				(min, w, -1, -1)
+			} else {
+				let h = (l.ascent + l.descent + 2.0 * PAD).ceil() as i32;
+				let base = (l.ascent + PAD).round() as i32;
+				(h, h, base, base)
+			}
+		}
+
+		fn snapshot(&self, snapshot: &gtk::Snapshot) {
+			let obj = self.obj();
+			let l = obj.layout();
+			let editor = self.editor.borrow();
+			let top = baseline_y(obj.upcast_ref(), &l);
+			let (width, height) = (f64::from(obj.width()), f64::from(obj.height()));
+			let caret = l.carets.iter().find(|c| c.at == *editor.caret());
+			let room = width - 2.0 * PAD - 1.0;
+			let scroll = match caret {
+				Some(c) if l.width > room => (c.x - room).clamp(0.0, l.width - room),
+				_ => 0.0,
+			};
+			self.scroll.set(scroll);
+			let color = obj.color();
+			snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
+			let x0 = PAD - scroll;
+			if let Some((a, b)) = editor.selection() {
+				let stop = |pos| {
+					l.carets
+						.iter()
+						.find(|c| c.at.path == editor.caret().path && c.at.pos == pos)
+				};
+				if let (Some(s), Some(e)) = (stop(a), stop(b)) {
+					let mut shade = color;
+					shade.set_alpha(color.alpha() * 0.25);
+					snapshot.append_color(
+						&shade,
+						&graphene::Rect::new(
+							(x0 + s.x) as f32,
+							(top + s.top) as f32,
+							(e.x - s.x) as f32,
+							(s.bottom - s.top) as f32,
+						),
+					);
+				}
+			}
+			draw(obj.upcast_ref(), snapshot, &l, x0, top);
+			if let Some(c) = caret.filter(|_| obj.has_focus()) {
+				snapshot.append_color(
+					&color,
+					&graphene::Rect::new((x0 + c.x) as f32, (top + c.top) as f32, 1.0, (c.bottom - c.top) as f32),
+				);
+			}
+			snapshot.pop();
+		}
+	}
+}
+
+/// Where the baseline of `l` goes in `w`.
+fn baseline_y(w: &gtk::Widget, l: &Layout) -> f64 {
+	match w.baseline() {
+		b if b >= 0 => f64::from(b),
+		_ => l.ascent + PAD,
+	}
+}
+
+/// Draw `l` with its baseline at (`x0`, `top`) in `w`'s colour; dim strokes are faint.
+fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64) {
+	let color = w.color();
+	let mut strokes = Vec::new();
+	for item in &l.items {
+		match item {
+			Item::Text {
+				x,
+				y,
+				text,
+				size,
+				style,
+			} => {
+				let pl = text_layout(w, text, *style, *size);
+				let base = f64::from(pl.baseline()) / f64::from(pango::SCALE);
+				snapshot.save();
+				snapshot.translate(&graphene::Point::new((x0 + x) as f32, (top + y - base) as f32));
+				snapshot.append_layout(&pl, &color);
+				snapshot.restore();
+			}
+			Item::Line { from, to, width } => strokes.push((vec![*from, *to], *width, false)),
+			Item::Polyline { points, width, dim } => strokes.push((points.clone(), *width, *dim)),
+		}
+	}
+	if strokes.is_empty() {
+		return;
+	}
+	let (width, height) = (f64::from(w.width()), f64::from(w.height()));
+	let cr = snapshot.append_cairo(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
+	for (points, lw, dim) in strokes {
+		let alpha = if dim { 0.4 } else { 1.0 };
+		cr.set_source_rgba(
+			f64::from(color.red()),
+			f64::from(color.green()),
+			f64::from(color.blue()),
+			f64::from(color.alpha()) * alpha,
+		);
+		cr.set_line_width(lw.max(1.0));
+		for (i, (x, y)) in points.iter().enumerate() {
+			let (x, y) = (x0 + x, top + y);
+			if i == 0 {
+				cr.move_to(x, y);
+			} else {
+				cr.line_to(x, y);
+			}
+		}
+		let _ = cr.stroke();
+	}
+}
+
+fn font_px(w: &gtk::Widget) -> f64 {
+	let desc = w.pango_context().font_description().unwrap_or_default();
+	let size = f64::from(desc.size()) / f64::from(pango::SCALE);
+	let px = if desc.is_size_absolute() {
+		size
+	} else {
+		size * 96.0 / 72.0
+	};
+	if px > 1.0 { px * 1.15 } else { 16.0 }
+}
+
+fn text_layout(w: &gtk::Widget, text: &str, style: TextStyle, size: f64) -> pango::Layout {
+	let pl = w.create_pango_layout(Some(text));
+	let mut desc = pango::FontDescription::from_string("Serif");
+	desc.set_absolute_size(size * f64::from(pango::SCALE));
+	if style.italic {
+		desc.set_style(pango::Style::Italic);
+	}
+	pl.set_font_description(Some(&desc));
+	pl
+}
+
+struct Metrics<'a>(&'a gtk::Widget);
+
+impl FontMetrics for Metrics<'_> {
+	fn measure(&self, text: &str, style: TextStyle, size: f64) -> TextExtent {
+		let pl = text_layout(self.0, text, style, size);
+		let (_, logical) = pl.pixel_extents();
+		let base = f64::from(pl.baseline()) / f64::from(pango::SCALE);
+		TextExtent {
+			width: f64::from(logical.width()),
+			ascent: base - f64::from(logical.y()),
+			descent: f64::from(logical.y() + logical.height()) - base,
+		}
+	}
+}
+
+glib::wrapper! {
+	/// An expression drawn in 2D.
+	pub struct MathView(ObjectSubclass<imp::MathView>)
+		@extends gtk::Widget,
+		@implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Default for MathView {
+	fn default() -> Self {
+		glib::Object::new()
+	}
+}
+
+impl MathView {
+	/// A view of `node` (empty for `None`).
+	pub fn new(node: Option<&MathNode>) -> MathView {
+		let v = MathView::default();
+		v.set_node(node);
+		v
+	}
+
+	/// Show another expression.
+	pub fn set_node(&self, node: Option<&MathNode>) {
+		let label = node.map(nspire_math::to_linear).unwrap_or_default();
+		self.update_property(&[gtk::accessible::Property::Label(&label)]);
+		self.set_tooltip_text(None);
+		*self.imp().node.borrow_mut() = node.cloned();
+		self.imp().layout.borrow_mut().take();
+		self.queue_resize();
+	}
+
+	/// The expression shown.
+	pub fn node(&self) -> Option<MathNode> {
+		self.imp().node.borrow().clone()
+	}
+
+	fn layout(&self) -> Layout {
+		if let Some(l) = self.imp().layout.borrow().as_ref() {
+			return l.clone();
+		}
+		let w: &gtk::Widget = self.upcast_ref();
+		let l = match self.imp().node.borrow().as_ref() {
+			Some(n) => nspire_math::layout::layout(n, &Metrics(w), font_px(w)),
+			None => Layout::default(),
+		};
+		*self.imp().layout.borrow_mut() = Some(l.clone());
+		l
+	}
+}
+
+glib::wrapper! {
+	/// A structural 2D math field: the Calculator's entry line and Notes math boxes. Keys follow TI (`/` makes a
+	/// fraction, `^` an exponent, `(` paired brackets, Ctrl+/ an empty fraction, arrows and Tab between fields,
+	/// Up and Down between rows of a template, Shift+arrows select, Ctrl+X/C/V cut, copy and paste linear text,
+	/// Alt+Enter and Shift+Enter add a matrix row or column). Enter emits `activate`; edits emit `changed`.
+	pub struct MathEdit(ObjectSubclass<imp::MathEdit>)
+		@extends gtk::Widget,
+		@implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Default for MathEdit {
+	fn default() -> Self {
+		glib::Object::new()
+	}
+}
+
+thread_local! {
+	static FOCUSED: RefCell<glib::WeakRef<MathEdit>> = RefCell::default();
+}
+
+/// The math field that last had the keyboard, while it exists.
+pub fn last_focused() -> Option<MathEdit> {
+	FOCUSED.with(|f| f.borrow().upgrade())
+}
+
+impl MathEdit {
+	/// An empty field.
+	pub fn new() -> MathEdit {
+		MathEdit::default()
+	}
+
+	/// A field that only shows `row` (a palette item).
+	fn display(row: Row) -> MathEdit {
+		let e = MathEdit::new();
+		e.imp().editor.borrow_mut().insert(row);
+		e.set_editable(false);
+		e.set_focusable(false);
+		e.set_can_target(false);
+		e.add_css_class("flat");
+		e
+	}
+
+	fn connect_controllers(&self) {
+		let keys = gtk::EventControllerKey::new();
+		let weak = self.downgrade();
+		keys.connect_key_pressed(move |_, key, _, state| {
+			weak.upgrade().map_or(glib::Propagation::Proceed, |e| e.key(key, state))
+		});
+		self.add_controller(keys);
+		let click = gtk::GestureClick::new();
+		let weak = self.downgrade();
+		click.connect_pressed(move |_, _, x, y| {
+			if let Some(e) = weak.upgrade() {
+				e.grab_focus();
+				e.click(x, y);
+			}
+		});
+		self.add_controller(click);
+		let focus = gtk::EventControllerFocus::new();
+		let weak = self.downgrade();
+		focus.connect_enter(move |_| {
+			if let Some(e) = weak.upgrade() {
+				FOCUSED.with(|f| f.borrow().set(Some(&e)));
+				e.queue_draw();
+			}
+		});
+		let weak = self.downgrade();
+		focus.connect_leave(move |_| {
+			if let Some(e) = weak.upgrade() {
+				e.queue_draw();
+			}
+		});
+		self.add_controller(focus);
+	}
+
+	fn layout(&self) -> Layout {
+		if let Some(l) = self.imp().layout.borrow().as_ref() {
+			return l.clone();
+		}
+		let w: &gtk::Widget = self.upcast_ref();
+		let l = nspire_math::layout::layout_edit(self.imp().editor.borrow().row(), &Metrics(w), font_px(w));
+		*self.imp().layout.borrow_mut() = Some(l.clone());
+		l
+	}
+
+	/// Run an editor operation; an edit ends the loaded text and emits `changed`.
+	fn edit<R>(&self, f: impl FnOnce(&mut Editor) -> R) -> R {
+		let imp = self.imp();
+		let (r, changed) = {
+			let mut ed = imp.editor.borrow_mut();
+			let before = ed.row().clone();
+			let r = f(&mut ed);
+			let changed = *ed.row() != before;
+			(r, changed)
+		};
+		if changed {
+			imp.loaded.borrow_mut().take();
+			imp.layout.borrow_mut().take();
+			self.queue_resize();
+			self.emit_by_name::<()>("changed", &[]);
+		}
+		self.queue_draw();
+		r
+	}
+
+	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+		use gdk::Key;
+		use glib::Propagation::{Proceed, Stop};
+		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+		let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+		let alt = state.contains(gdk::ModifierType::ALT_MASK);
+		let editable = self.is_editable();
+		let handled = match key {
+			Key::Return | Key::KP_Enter => {
+				let matrix = editable
+					&& ((alt && self.edit(Editor::add_matrix_row)) || (shift && self.edit(Editor::add_matrix_column)));
+				if !matrix {
+					self.emit_activate();
+				}
+				true
+			}
+			Key::c | Key::C if ctrl => {
+				self.copy_clipboard(false);
+				true
+			}
+			Key::x | Key::X if ctrl => {
+				self.copy_clipboard(editable);
+				true
+			}
+			Key::v | Key::V if ctrl && editable => {
+				self.paste_clipboard();
+				true
+			}
+			// TI's Ctrl+÷: an empty fraction.
+			Key::slash | Key::KP_Divide if ctrl && editable => {
+				self.edit(|e| e.insert(vec![Elem::Tpl(Tpl::empty(Kind::Fraction, 2))]));
+				true
+			}
+			_ if ctrl || alt => false,
+			Key::Left | Key::KP_Left => {
+				self.edit(|e| e.left(shift));
+				true
+			}
+			Key::Right | Key::KP_Right => {
+				self.edit(|e| e.right(shift));
+				true
+			}
+			Key::Up | Key::KP_Up => self.edit(|e| e.vertical(true)),
+			Key::Down | Key::KP_Down => self.edit(|e| e.vertical(false)),
+			Key::Home | Key::KP_Home => {
+				self.edit(Editor::home);
+				true
+			}
+			Key::End | Key::KP_End => {
+				self.edit(Editor::end);
+				true
+			}
+			Key::Tab | Key::KP_Tab | Key::ISO_Left_Tab => self.edit(|e| e.tab(shift)),
+			Key::BackSpace if editable => {
+				self.edit(Editor::backspace);
+				true
+			}
+			Key::Delete | Key::KP_Delete if editable => {
+				self.edit(Editor::delete);
+				true
+			}
+			_ => match key.to_unicode().filter(|c| !c.is_control()) {
+				Some(c) if editable => {
+					self.edit(|e| e.type_char(c));
+					true
+				}
+				_ => false,
+			},
+		};
+		if handled { Stop } else { Proceed }
+	}
+
+	fn click(&self, x: f64, y: f64) {
+		let l = self.layout();
+		let lx = x - PAD + self.imp().scroll.get();
+		let ly = y - baseline_y(self.upcast_ref(), &l);
+		if let Some(c) = nspire_math::layout::caret_at(&l.carets, lx, ly) {
+			self.edit(|e| e.set_caret(c));
+		}
+	}
+
+	fn copy_clipboard(&self, cut: bool) {
+		let text = if cut {
+			self.edit(Editor::cut)
+		} else {
+			self.imp().editor.borrow().copy()
+		};
+		if let Some(t) = text {
+			self.clipboard().set_text(&t);
+		}
+	}
+
+	fn paste_clipboard(&self) {
+		let weak = self.downgrade();
+		self.clipboard().read_text_async(None::<&gio::Cancellable>, move |r| {
+			if let (Some(e), Ok(Some(text))) = (weak.upgrade(), r) {
+				e.edit(|ed| ed.paste(&text));
+			}
+		});
+	}
+
+	/// The field as linear text: what was set, until the first edit; then the editor's text.
+	pub fn text(&self) -> String {
+		match self.imp().loaded.borrow().as_ref() {
+			Some(t) => t.clone(),
+			None => self.imp().editor.borrow().text(),
+		}
+	}
+
+	/// Replace the contents with linear text (in 2D where it parses), the caret at the end.
+	pub fn set_text(&self, text: &str) {
+		*self.imp().editor.borrow_mut() = Editor::from_text(text);
+		*self.imp().loaded.borrow_mut() = Some(text.to_owned());
+		self.imp().layout.borrow_mut().take();
+		self.queue_resize();
+	}
+
+	/// Put the caret at a position of the top row; `-1` is the end.
+	pub fn set_position(&self, pos: i32) {
+		self.edit(|e| match usize::try_from(pos) {
+			Ok(p) => e.set_caret(Caret {
+				path: Vec::new(),
+				pos: p,
+			}),
+			Err(_) => e.end(),
+		});
+	}
+
+	/// Insert linear text at the caret as a paste does (a name, a unit, a history entry). Nothing when read-only.
+	pub fn insert_text(&self, text: &str) {
+		if self.is_editable() {
+			self.edit(|e| e.paste(text));
+		}
+	}
+
+	/// Insert a template at the caret, the caret in its first field. Nothing when read-only.
+	pub fn insert_template(&self, row: Row) {
+		if self.is_editable() {
+			self.edit(|e| e.insert(row));
+		}
+	}
+
+	/// Up (`up`) or Down inside a template; `false` when the caret has no field above or below.
+	pub fn move_vertically(&self, up: bool) -> bool {
+		self.edit(|e| e.vertical(up))
+	}
+
+	/// The editor's state (tests read the caret and the rows).
+	pub fn editor(&self) -> Editor {
+		self.imp().editor.borrow().clone()
+	}
+
+	/// Whether typing edits the field.
+	pub fn is_editable(&self) -> bool {
+		self.imp().editable.get()
+	}
+
+	/// Allow or refuse edits.
+	pub fn set_editable(&self, editable: bool) {
+		self.imp().editable.set(editable);
+	}
+
+	/// Take the keyboard (as an entry does without selecting its text).
+	pub fn grab_focus_without_selecting(&self) -> bool {
+		self.grab_focus()
+	}
+
+	/// Emit `activate` (Enter).
+	pub fn emit_activate(&self) {
+		self.emit_by_name::<()>("activate", &[]);
+	}
+
+	/// Run `f` on Enter.
+	pub fn connect_activate<F: Fn(&MathEdit) + 'static>(&self, f: F) -> glib::SignalHandlerId {
+		self.connect_local("activate", false, move |args| {
+			if let Some(e) = args.first().and_then(|a| a.get::<MathEdit>().ok()) {
+				f(&e);
+			}
+			None
+		})
+	}
+
+	/// Run `f` after each edit.
+	pub fn connect_changed<F: Fn(&MathEdit) + 'static>(&self, f: F) -> glib::SignalHandlerId {
+		self.connect_local("changed", false, move |args| {
+			if let Some(e) = args.first().and_then(|a| a.get::<MathEdit>().ok()) {
+				f(&e);
+			}
+			None
+		})
+	}
+}
+
+/// Utilities ▸ Math Templates: the templates of `nspire_math::edit::palette()` drawn with empty fields. Activating
+/// one (double-click, Enter) runs `win.math-template` with its index there.
+pub fn template_palette() -> gtk::Widget {
+	let flow = gtk::FlowBox::builder()
+		.selection_mode(gtk::SelectionMode::Single)
+		.activate_on_single_click(false)
+		.min_children_per_line(4)
+		.max_children_per_line(8)
+		.row_spacing(2)
+		.column_spacing(2)
+		.margin_start(4)
+		.margin_end(4)
+		.build();
+	for (i, (name, row)) in nspire_math::edit::palette().into_iter().enumerate() {
+		// The m x n matrix is drawn as a 3 x 3 one.
+		let view = MathEdit::display(row.unwrap_or_else(|| nspire_math::edit::matrix(3, 3)));
+		view.set_halign(gtk::Align::Center);
+		view.set_valign(gtk::Align::Center);
+		let child = gtk::FlowBoxChild::builder().child(&view).tooltip_text(name).build();
+		child.set_widget_name(&format!("template-{i}"));
+		child.update_property(&[gtk::accessible::Property::Label(name)]);
+		flow.append(&child);
+	}
+	flow.connect_child_activated(|f, child| {
+		let index = child.index();
+		// Disabled unless a Calculator or Notes page is active.
+		let _ = f.activate_action("win.math-template", Some(&index.to_variant()));
+	});
+	let hint = gtk::Label::builder()
+		.label("Double-click on icon to insert item")
+		.xalign(0.0)
+		.margin_start(4)
+		.css_classes(["dim-label"])
+		.build();
+	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+	content.append(&hint);
+	content.append(&flow);
+	gtk::Expander::builder()
+		.label("Math Templates")
+		.expanded(true)
+		.child(&content)
+		.build()
+		.upcast()
+}
+
+/// Ask for the size of an m × n matrix; `None` when cancelled.
+pub async fn matrix_size(parent: &impl IsA<gtk::Window>) -> Option<(usize, usize)> {
+	let (tx, rx) = async_channel::bounded::<Option<(usize, usize)>>(1);
+	let win = gtk::Window::builder()
+		.title("Matrix")
+		.transient_for(parent)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let grid = gtk::Grid::builder()
+		.row_spacing(6)
+		.column_spacing(12)
+		.margin_top(18)
+		.margin_bottom(12)
+		.margin_start(18)
+		.margin_end(18)
+		.build();
+	let spin = |row: i32, label: &str| {
+		let s = gtk::SpinButton::with_range(1.0, 99.0, 1.0);
+		s.set_value(2.0);
+		grid.attach(&gtk::Label::builder().label(label).xalign(0.0).build(), 0, row, 1, 1);
+		grid.attach(&s, 1, row, 1, 1);
+		s
+	};
+	let (rows, cols) = (spin(0, "Number of rows:"), spin(1, "Number of columns:"));
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	bar.set_margin_top(12);
+	for (label, ok) in [("OK", true), ("Cancel", false)] {
+		let b = gtk::Button::with_label(label);
+		let (tx, w, rows, cols) = (tx.clone(), win.clone(), rows.clone(), cols.clone());
+		b.connect_clicked(move |_| {
+			let size = |s: &gtk::SpinButton| usize::try_from(s.value_as_int()).unwrap_or(1);
+			let _ = tx.try_send(ok.then(|| (size(&rows), size(&cols))));
+			w.close();
+		});
+		if ok {
+			win.set_default_widget(Some(&b));
+		}
+		bar.append(&b);
+	}
+	grid.attach(&bar, 0, 2, 2, 1);
+	win.set_child(Some(&grid));
+	let keys = gtk::EventControllerKey::new();
+	let w = win.clone();
+	keys.connect_key_pressed(move |_, key, _, _| {
+		if key == gdk::Key::Escape {
+			w.close();
+			glib::Propagation::Stop
+		} else {
+			glib::Propagation::Proceed
+		}
+	});
+	win.add_controller(keys);
+	win.connect_close_request(move |_| {
+		let _ = tx.try_send(None);
+		glib::Propagation::Proceed
+	});
+	win.present();
+	rows.grab_focus();
+	rx.recv().await.ok().flatten()
+}

@@ -1,0 +1,40 @@
+[package]
+name = "nspire-desktop"
+description = "Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-Nspire Student Software."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-channel = "2"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+nspire-cas = { path = "../nspire-cas" }
+nspire-doc = { path = "../nspire-doc" }
+nspire-link = { path = "../../../nspire-driver/crates/nspire-link" }
+nspire-math = { path = "../nspire-math" }
+nspire-python = { path = "../nspire-python" }
+nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
+nspire-update = { path = "../../../nspire-driver/crates/nspire-update" }
+nspired = { path = "../../../nspire-driver/crates/nspired", default-features = false }
+
+[dev-dependencies]
+nspire-sim = { path = "../../../nspire-driver/crates/nspire-sim" }
+# A local stand-in for TI's feed and fake images in TI's layouts.
+nspire-update = { path = "../../../nspire-driver/crates/nspire-update", features = ["test-server"] }
+tempfile = "3"
+
+# Runs GTK on its own main thread on a private Xvfb display (see the file).
+[[test]]
+name = "gui"
+harness = false
+
+# Skipped unless NSPIRE_HW=1; takes the hardware lock itself.
+[[test]]
+name = "hardware"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+# The interpreter's download cache, source tree and build output (gitignored in crates/nspire-python).
+crates/nspire-python/micropython/dl/
+crates/nspire-python/micropython/src/
+crates/nspire-python/micropython/build/
+crates/nspire-python/micropython/out/

@@ -1,0 +1,2551 @@
+//! The main window: TI's frame (menu bar, toolbar, Documents Toolbox, work area, status bar), the connected
+//! handhelds and the actions behind every menu item.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use nspire_link::{DeviceInfo, EntryKind};
+
+use super::capture::Captures;
+use super::editor::DocTab;
+use super::pane::{LookIn, Pane, Row, Side};
+use super::{Location, dialogs, docsettings, info, notes, ops, osinstall, prefs, python};
+use crate::backend::Backend;
+use crate::config::Config;
+use crate::devices::{self, Discovery, Worker};
+use crate::model::errors::{self, Op};
+use crate::model::handhelds::{self, Change, Handheld};
+use crate::model::listing::{Entry, Kind};
+use crate::model::transfer::{Item, Place};
+
+/// The status bar: TI's document items (page number, Settings, angle mode), then the handheld's.
+#[derive(Debug)]
+struct Status {
+	spacer: gtk::Box,
+	size: gtk::Label,
+	page: gtk::Label,
+	settings: gtk::Button,
+	angle: gtk::Label,
+	doc_items: gtk::Box,
+	handheld: gtk::Label,
+	battery: gtk::Label,
+	storage: gtk::Label,
+	separators: [gtk::Separator; 2],
+}
+
+/// The in-app "Screen Capture taken. View it." popup.
+#[derive(Debug)]
+struct Toast {
+	widget: gtk::Box,
+	timer: RefCell<Option<glib::SourceId>>,
+}
+
+/// The main window. Clones share it.
+#[derive(Clone)]
+pub struct Window(Rc<Inner>);
+
+/// The window's widgets and state.
+pub struct Inner {
+	/// The GTK window.
+	pub win: gtk::ApplicationWindow,
+	/// Where handhelds and OS updates come from.
+	pub backend: Arc<dyn Backend>,
+	/// Settings.
+	pub config: Rc<RefCell<Config>>,
+	/// `Computer` pane.
+	pub computer: Pane,
+	/// `Connected Handhelds` pane.
+	pub handheld: Pane,
+	active: Cell<Side>,
+	handhelds: RefCell<Vec<Handheld>>,
+	workers: RefCell<HashMap<String, Worker>>,
+	connectivity: Cell<bool>,
+	clipboard: RefCell<Vec<Item>>,
+	page_clip: RefCell<Option<nspire_doc::PageClip>>,
+	/// The Page Sorter had the keyboard last: Edit ▸ Cut, Copy, Paste, Rename and Delete act on pages.
+	sorter_focus: Cell<bool>,
+	notebook: gtk::Notebook,
+	handheld_page: gtk::Box,
+	docs: RefCell<Vec<DocTab>>,
+	untitled: Cell<usize>,
+	status: Status,
+	toast: Toast,
+	/// The Screen Capture window.
+	pub captures: Captures,
+	sidebar: gtk::Box,
+	toolbox: gtk::Stack,
+	toolbox_tabs: Vec<(&'static str, gtk::ToggleButton)>,
+	tools: gtk::Box,
+	/// The Page Sorter list.
+	pub sorter: gtk::ListBox,
+	filling_sorter: Cell<bool>,
+	paned: gtk::Paned,
+	recent_menu: gio::Menu,
+	docs_menu: gio::Menu,
+	actions: RefCell<HashMap<&'static str, gio::SimpleAction>>,
+	closing: Cell<bool>,
+}
+
+impl std::ops::Deref for Window {
+	type Target = Inner;
+
+	fn deref(&self) -> &Inner {
+		&self.0
+	}
+}
+
+/// A weak [`Window`].
+#[derive(Clone)]
+pub struct WeakWindow(Weak<Inner>);
+
+impl WeakWindow {
+	/// The window, if it still exists.
+	pub fn upgrade(&self) -> Option<Window> {
+		self.0.upgrade().map(Window)
+	}
+}
+
+fn item(label: &str, action: &str, accel: Option<&str>) -> gio::MenuItem {
+	let i = gio::MenuItem::new(Some(label), Some(action));
+	if let Some(a) = accel {
+		i.set_attribute_value("accel", Some(&a.to_variant()));
+	}
+	i
+}
+
+fn section(items: &[gio::MenuItem]) -> gio::Menu {
+	let m = gio::Menu::new();
+	for i in items {
+		m.append_item(i);
+	}
+	m
+}
+
+fn menu(sections: &[gio::Menu]) -> gio::Menu {
+	let m = gio::Menu::new();
+	for s in sections {
+		m.append_section(None, s);
+	}
+	m
+}
+
+fn filter_menu() -> gio::Menu {
+	section(&[
+		item("Show TI-Nspire\u{2122} content only", "win.filter::ti", None),
+		item("Show all content", "win.filter::all", None),
+	])
+}
+
+/// The gear / context menu of a pane (TI's order; lesson bundles and Press-to-Test left out).
+fn options_menu(side: Side) -> gio::Menu {
+	let mut first = vec![item("Open", "win.ce-open", None)];
+	if side == Side::Handheld {
+		first.push(item("Save to Computer...", "win.save-to-computer", None));
+	}
+	first.extend([
+		item("Up a Level", "win.up", None),
+		item("New Folder", "win.new-folder", None),
+		item("Rename", "win.rename", Some("F2")),
+	]);
+	let mut handheld = vec![
+		item("Capture Selected Handheld", "win.capture", None),
+		item("Install OS", "win.install-os", None),
+	];
+	if side == Side::Handheld {
+		handheld.push(item("Check for OS Update", "win.check-os-update", None));
+	}
+	let filter = gio::Menu::new();
+	filter.append_submenu(Some("Filter By"), &filter_menu());
+	menu(&[
+		section(&first),
+		section(&[
+			item("Copy", "win.copy", Some("<Control>c")),
+			item("Paste", "win.paste", Some("<Control>v")),
+			item("Delete", "win.delete", Some("Delete")),
+			item("Select All", "win.select-all", Some("<Control>a")),
+		]),
+		section(&[item("Refresh", "win.refresh", Some("F5"))]),
+		section(&handheld),
+		filter,
+	])
+}
+
+fn tool_button(icon: &str, tooltip: &str, action: &str) -> gtk::Button {
+	gtk::Button::builder()
+		.icon_name(icon)
+		.tooltip_text(tooltip)
+		.action_name(action)
+		.css_classes(["flat"])
+		.focus_on_click(false)
+		.build()
+}
+
+fn status_label() -> gtk::Label {
+	gtk::Label::builder().xalign(0.0).build()
+}
+
+fn place_text(w: &Window, p: &Place) -> String {
+	match p {
+		Place::Computer(path) => path.display().to_string(),
+		Place::Handheld { port, path } => format!("{}:{path}", w.handheld_label(port)),
+	}
+}
+
+impl Window {
+	/// Build the main window.
+	pub fn new(app: &gtk::Application, backend: Arc<dyn Backend>) -> Window {
+		let config = Rc::new(RefCell::new(Config::load()));
+		let (width, height) = config.borrow().window_size();
+		let win = gtk::ApplicationWindow::builder()
+			.application(app)
+			.title(super::NAME)
+			.default_width(width)
+			.default_height(height)
+			.build();
+
+		let recent_menu = gio::Menu::new();
+		let docs_menu = gio::Menu::new();
+		let menubar = gtk::PopoverMenuBar::from_model(Some(&Self::menubar(&recent_menu, &docs_menu)));
+
+		let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+		toolbar.add_css_class("toolbar");
+		toolbar.append(&tool_button("document-new", "New document", "win.new"));
+		toolbar.append(&tool_button("document-open", "Opens a document", "win.open"));
+		toolbar.append(&tool_button("document-save", "Saves a document", "win.save"));
+		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		toolbar.append(&tool_button("edit-undo", "Undo", "win.undo"));
+		toolbar.append(&tool_button("edit-redo", "Redo", "win.redo"));
+		toolbar.append(&tool_button("edit-cut", "Cut", "win.cut"));
+		toolbar.append(&tool_button("edit-copy", "Copy", "win.copy"));
+		toolbar.append(&tool_button("edit-paste", "Paste", "win.paste"));
+		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		let insert_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		insert_label.append(&gtk::Image::from_icon_name("list-add"));
+		insert_label.append(&gtk::Label::new(Some("Insert")));
+		let insert = gtk::MenuButton::builder()
+			.child(&insert_label)
+			.menu_model(&Self::insert_menu())
+			.tooltip_text("Insert")
+			.has_frame(false)
+			.build();
+		toolbar.append(&insert);
+		toolbar.append(
+			&gtk::Button::builder()
+				.label("var")
+				.tooltip_text("Opens Variables menu")
+				.action_name("win.variables")
+				.css_classes(["flat"])
+				.focus_on_click(false)
+				.build(),
+		);
+		toolbar.append(
+			&gtk::MenuButton::builder()
+				.icon_name("view-grid-symbolic")
+				.menu_model(&Self::layout_menu())
+				.tooltip_text("Page Layout")
+				.has_frame(false)
+				.build(),
+		);
+		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		let capture = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		capture.add_css_class("linked");
+		capture.append(&tool_button("camera-photo", "Take Screen Capture", "win.capture"));
+		let capture_menu = section(&[item("Capture Selected Handheld", "win.capture", Some("<Control>j"))]);
+		let capture_more = gtk::MenuButton::builder()
+			.menu_model(&capture_menu)
+			.tooltip_text("Take Screen Capture")
+			.has_frame(false)
+			.build();
+		capture.append(&capture_more);
+		toolbar.append(&capture);
+		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		toolbar.append(&tool_button("go-previous", "Go to previous page", "win.prev-page"));
+		toolbar.append(&tool_button("go-next", "Go to next page", "win.next-page"));
+
+		let computer = Pane::new(Side::Computer, "Computer", &options_menu(Side::Computer));
+		let handheld = Pane::new(Side::Handheld, "Connected Handhelds", &options_menu(Side::Handheld));
+		let explorer = gtk::Box::new(gtk::Orientation::Vertical, 4);
+		explorer.set_homogeneous(true);
+		explorer.set_vexpand(true);
+		explorer.set_margin_top(4);
+		explorer.append(&computer.root);
+		explorer.append(&handheld.root);
+
+		let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		let header = gtk::Label::new(Some("Documents Toolbox"));
+		header.add_css_class("toolbox-header");
+		let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		tabs.add_css_class("toolbox-tabs");
+		tabs.set_halign(gtk::Align::Fill);
+		let tools = gtk::Box::new(gtk::Orientation::Vertical, 2);
+		tools.set_margin_top(4);
+		let sorter = gtk::ListBox::new();
+		sorter.add_css_class("page-sorter");
+		let toolbox = gtk::Stack::new();
+		toolbox.set_vexpand(true);
+		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&tools).build(), Some("tools"));
+		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&sorter).build(), Some("sorter"));
+		let utilities = gtk::Box::new(gtk::Orientation::Vertical, 4);
+		utilities.append(&super::mathview::template_palette());
+		utilities.append(&super::calc::unit_list());
+		toolbox.add_named(
+			&gtk::ScrolledWindow::builder().child(&utilities).build(),
+			Some("utilities"),
+		);
+		toolbox.add_named(&explorer, Some("explorer"));
+		let mut toolbox_tabs: Vec<(&'static str, gtk::ToggleButton)> = Vec::new();
+		for (name, icon, tip) in [
+			("tools", "applications-engineering-symbolic", "Document Tools"),
+			("sorter", "view-paged-symbolic", "Page Sorter"),
+			("utilities", "accessories-dictionary-symbolic", "Utilities"),
+			("explorer", "system-file-manager", "Content Explorer"),
+		] {
+			let b = gtk::ToggleButton::builder()
+				.icon_name(icon)
+				.tooltip_text(tip)
+				.halign(gtk::Align::Center)
+				.hexpand(true)
+				.css_classes(["flat"])
+				.build();
+			if let Some((_, first)) = toolbox_tabs.first() {
+				b.set_group(Some(first));
+			}
+			let stack = toolbox.clone();
+			b.connect_toggled(move |b| {
+				if b.is_active() {
+					stack.set_visible_child_name(name);
+				}
+			});
+			tabs.append(&b);
+			toolbox_tabs.push((name, b));
+		}
+		if let Some((_, b)) = toolbox_tabs.last() {
+			b.set_active(true);
+		}
+		sidebar.append(&header);
+		sidebar.append(&tabs);
+		sidebar.append(&toolbox);
+
+		let notebook = gtk::Notebook::builder()
+			.tab_pos(gtk::PositionType::Bottom)
+			.scrollable(true)
+			.build();
+		let handheld_page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+		let page_scroll = gtk::ScrolledWindow::builder().child(&handheld_page).build();
+		notebook.append_page(&page_scroll, Some(&gtk::Label::new(Some("Handheld"))));
+
+		let paned = gtk::Paned::builder()
+			.orientation(gtk::Orientation::Horizontal)
+			.start_child(&sidebar)
+			.end_child(&notebook)
+			.resize_start_child(false)
+			.shrink_start_child(false)
+			.position(config.borrow().sidebar_width())
+			.vexpand(true)
+			.build();
+
+		let statusbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+		statusbar.add_css_class("statusbar");
+		let doc_items = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+		let status = Status {
+			spacer: gtk::Box::new(gtk::Orientation::Horizontal, 0),
+			size: status_label(),
+			page: status_label(),
+			settings: gtk::Button::builder()
+				.label("Settings")
+				.action_name("win.document-settings")
+				.css_classes(["flat", "status-button"])
+				.build(),
+			angle: status_label(),
+			doc_items: doc_items.clone(),
+			handheld: status_label(),
+			battery: status_label(),
+			storage: status_label(),
+			separators: [
+				gtk::Separator::new(gtk::Orientation::Vertical),
+				gtk::Separator::new(gtk::Orientation::Vertical),
+			],
+		};
+		status
+			.storage
+			.set_tooltip_text(Some("Space used of the storage capacity"));
+		statusbar.append(&status.spacer);
+		doc_items.append(&status.size);
+		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		doc_items.append(&status.page);
+		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		doc_items.append(&status.settings);
+		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		doc_items.append(&status.angle);
+		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		doc_items.set_visible(false);
+		statusbar.append(&doc_items);
+		statusbar.append(&status.handheld);
+		statusbar.append(&status.separators[0]);
+		statusbar.append(&status.battery);
+		statusbar.append(&status.separators[1]);
+		statusbar.append(&status.storage);
+
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.append(&menubar);
+		root.append(&toolbar);
+		root.append(&paned);
+		root.append(&statusbar);
+		let overlay = gtk::Overlay::new();
+		overlay.set_child(Some(&root));
+		let toast = Self::build_toast();
+		overlay.add_overlay(&toast.widget);
+		win.set_child(Some(&overlay));
+
+		let captures = Captures::new(app, config.clone());
+		let w = Window(Rc::new(Inner {
+			win,
+			backend,
+			config,
+			computer,
+			handheld,
+			active: Cell::new(Side::Computer),
+			handhelds: RefCell::new(Vec::new()),
+			workers: RefCell::new(HashMap::new()),
+			connectivity: Cell::new(true),
+			clipboard: RefCell::new(Vec::new()),
+			page_clip: RefCell::new(None),
+			sorter_focus: Cell::new(false),
+			notebook,
+			handheld_page,
+			docs: RefCell::new(Vec::new()),
+			untitled: Cell::new(0),
+			status,
+			toast,
+			captures,
+			sidebar,
+			toolbox,
+			toolbox_tabs,
+			tools,
+			sorter,
+			filling_sorter: Cell::new(false),
+			paned,
+			recent_menu,
+			docs_menu,
+			actions: RefCell::new(HashMap::new()),
+			closing: Cell::new(false),
+		}));
+		w.setup_actions();
+		// The page layout and preview keys; ui::set_accels holds the others.
+		for (action, keys) in [
+			("win.group", &["<Control>4"][..]),
+			("win.ungroup", &["<Control>6"]),
+			("win.python-check", &["<Control>b"]),
+			("win.variables", &["<Control>l"]),
+			("win.preview::handheld", &["<Alt><Shift>h"]),
+			("win.preview::computer", &["<Alt><Shift>c"]),
+		] {
+			app.set_accels_for_action(action, keys);
+		}
+		w.setup_panes(&explorer);
+		w.setup_toast_actions();
+		w.setup_window_signals();
+		let ti_only = w.config.borrow().ti_only();
+		w.set_filter(ti_only);
+		w.rebuild_recent_menu();
+		let start = w.config.borrow().computer_folder();
+		w.navigate(&w.computer, Location::Folder(Place::Computer(start)));
+		w.navigate(&w.handheld, Location::Handhelds);
+		w.refresh_status();
+		w.start_discovery();
+		w
+	}
+
+	/// A weak handle.
+	pub fn downgrade(&self) -> WeakWindow {
+		WeakWindow(Rc::downgrade(&self.0))
+	}
+
+	/// Show the window.
+	pub fn present(&self) {
+		self.win.present();
+	}
+
+	/// TI's Insert menu, as far as the editor has the applications.
+	fn insert_menu() -> gio::Menu {
+		let python = section(&[
+			item("New...", "win.insert-python", None),
+			item("Shell", "win.insert-shell", None),
+		]);
+		let py = gio::Menu::new();
+		py.append_submenu(Some("Python"), &python);
+		menu(&[
+			section(&[
+				item("Problem", "win.insert-problem", None),
+				item("Page", "win.insert-page", Some("<Control>i")),
+			]),
+			section(&[
+				item("Calculator", "win.insert-calculator", None),
+				item("Notes", "win.insert-notes", None),
+			]),
+			section(&[item("Image...", "win.insert-image", None)]),
+			py,
+		])
+	}
+
+	/// Edit ▸ Page Layout: the layouts whose codes are known, then TI's other items.
+	fn layout_menu() -> gio::Menu {
+		let select = gio::Menu::new();
+		select.append_submenu(
+			Some("Select Layout"),
+			&section(&[
+				item("Full Page", "win.layout-single", None),
+				item("Left and Right", "win.layout-left-right", None),
+				item("Top and Bottom", "win.layout-top-bottom", None),
+			]),
+		);
+		menu(&[
+			select,
+			section(&[
+				item("Swap Application", "win.swap-app", None),
+				item("Delete Application", "win.delete-app", None),
+				item("Delete Page", "win.delete-page", None),
+			]),
+			section(&[
+				item("Group", "win.group", Some("<Control>4")),
+				item("Ungroup", "win.ungroup", Some("<Control>6")),
+			]),
+		])
+	}
+
+	fn menubar(recent: &gio::Menu, docs: &gio::Menu) -> gio::Menu {
+		let settings = section(&[
+			item("Document Settings...", "win.document-settings", None),
+			item("Preferences...", "win.preferences", None),
+		]);
+		let file_settings = gio::Menu::new();
+		file_settings.append_submenu(Some("Settings"), &settings);
+		let file_recent = gio::Menu::new();
+		file_recent.append_submenu(Some("Recent Documents"), recent);
+		let file_convert = gio::Menu::new();
+		file_convert.append_submenu(
+			Some("Convert to"),
+			&section(&[
+				item(
+					"TI-Nspire\u{2122} Document - Handheld Page Size",
+					"win.convert-handheld",
+					None,
+				),
+				item(
+					"TI-Nspire\u{2122} Document - Computer Page Size",
+					"win.convert-computer",
+					None,
+				),
+			]),
+		);
+		let file = menu(&[
+			section(&[
+				item(
+					"New TI-Nspire\u{2122} Document - Handheld Page Size",
+					"win.new",
+					Some("<Control>n"),
+				),
+				item(
+					"New TI-Nspire\u{2122} Document - Computer Page Size",
+					"win.new-computer",
+					None,
+				),
+				item("Open Document...", "win.open", Some("<Control>o")),
+				item("Close", "win.close-document", Some("<Control>w")),
+			]),
+			section(&[
+				item("Save Document", "win.save", Some("<Control>s")),
+				item("Save As...", "win.save-as", None),
+				item("Save to Handheld...", "win.save-to-handheld", None),
+			]),
+			file_convert,
+			file_settings,
+			file_recent,
+			section(&[item("Exit", "win.quit", Some("<Alt>F4"))]),
+		]);
+		let layout = gio::Menu::new();
+		layout.append_submenu(Some("Page Layout"), &Self::layout_menu());
+		let edit = menu(&[
+			section(&[
+				item("Undo", "win.undo", Some("<Control>z")),
+				item("Redo", "win.redo", Some("<Control>y")),
+			]),
+			section(&[
+				item("Cut", "win.cut", Some("<Control>x")),
+				item("Copy", "win.copy", Some("<Control>c")),
+				item("Paste", "win.paste", Some("<Control>v")),
+			]),
+			section(&[
+				item("Rename", "win.rename", Some("F2")),
+				item("Delete", "win.delete", Some("Delete")),
+			]),
+			layout,
+		]);
+		let filter = gio::Menu::new();
+		filter.append_submenu(Some("Filter by"), &filter_menu());
+		let preview = gio::Menu::new();
+		preview.append_submenu(
+			Some("Document Preview"),
+			&section(&[
+				item("Handheld", "win.preview::handheld", Some("<Alt><Shift>h")),
+				item("Computer", "win.preview::computer", Some("<Alt><Shift>c")),
+			]),
+		);
+		let view = menu(&[
+			preview,
+			section(&[
+				item("Previous Page", "win.prev-page", Some("<Control>Page_Up")),
+				item("Next Page", "win.next-page", Some("<Control>Page_Down")),
+			]),
+			filter,
+		]);
+		let capture = gio::Menu::new();
+		capture.append_submenu(
+			Some("Screen Capture"),
+			&section(&[item("Capture Selected Handheld", "win.capture", Some("<Control>j"))]),
+		);
+		let tools = menu(&[
+			capture,
+			section(&[
+				item("Variables...", "win.variables", Some("<Control>l")),
+				item("Install OS", "win.install-os", None),
+				item("Handheld Information...", "win.handheld-info", None),
+			]),
+		]);
+		let window = menu(&[
+			section(&[item("Reset Workspace Layout", "win.reset-layout", None)]),
+			section(&[
+				item("Document Tools", "win.show-tools", None),
+				item("Page Sorter", "win.show-sorter", None),
+				item("Utilities", "win.show-utilities", None),
+				item("Content Explorer", "win.show-explorer", None),
+			]),
+			section(&[item("Autohide Documents Toolbox", "win.autohide", None)]),
+			section(&[item("Screen Capture Window", "win.capture-window", None)]),
+			docs.clone(),
+		]);
+		let help = menu(&[
+			section(&[item("Online Help", "win.help", Some("F1"))]),
+			section(&[item("Check for OS Updates", "win.check-os-update", None)]),
+			section(&[item("About Nspire Desktop", "win.about", None)]),
+		]);
+		let bar = gio::Menu::new();
+		for (label, m) in [
+			("File", file),
+			("Edit", edit),
+			("View", view),
+			("Insert", Self::insert_menu()),
+			("Tools", tools),
+			("Window", window),
+			("Help", help),
+		] {
+			bar.append_submenu(Some(label), &m);
+		}
+		bar
+	}
+
+	fn build_toast() -> Toast {
+		let widget = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+		widget.add_css_class("toast");
+		widget.set_halign(gtk::Align::End);
+		widget.set_valign(gtk::Align::End);
+		widget.set_margin_end(12);
+		widget.set_margin_bottom(36);
+		widget.set_visible(false);
+		let icon = gtk::Image::from_icon_name("camera-photo");
+		let text = gtk::Label::new(Some("Screen Capture taken."));
+		text.set_markup("<b>Screen Capture taken.</b>");
+		let view = gtk::Button::builder()
+			.label("View it.")
+			.action_name("win.capture-window")
+			.build();
+		view.add_css_class("link");
+		view.add_css_class("flat");
+		let close = gtk::Button::builder()
+			.icon_name("window-close-symbolic")
+			.action_name("win.hide-toast")
+			.valign(gtk::Align::Start)
+			.css_classes(["flat", "circular"])
+			.tooltip_text("Close")
+			.build();
+		widget.append(&icon);
+		widget.append(&text);
+		widget.append(&view);
+		widget.append(&close);
+		Toast {
+			widget,
+			timer: RefCell::new(None),
+		}
+	}
+
+	fn setup_toast_actions(&self) {
+		self.add_action("hide-toast", |w| w.hide_toast());
+	}
+
+	/// Whether the capture popup is showing.
+	pub fn toast_visible(&self) -> bool {
+		self.toast.widget.is_visible()
+	}
+
+	fn show_toast(&self) {
+		self.toast.widget.set_visible(true);
+		if let Some(t) = self.toast.timer.borrow_mut().take() {
+			t.remove();
+		}
+		let weak = self.downgrade();
+		let id = glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || {
+			if let Some(w) = weak.upgrade() {
+				w.toast.timer.borrow_mut().take();
+				w.toast.widget.set_visible(false);
+			}
+		});
+		*self.toast.timer.borrow_mut() = Some(id);
+	}
+
+	fn hide_toast(&self) {
+		if let Some(t) = self.toast.timer.borrow_mut().take() {
+			t.remove();
+		}
+		self.toast.widget.set_visible(false);
+	}
+
+	/// Register `win.<name>`; the closure gets the window.
+	fn add_action(&self, name: &'static str, f: impl Fn(&Window) + 'static) -> gio::SimpleAction {
+		let a = gio::SimpleAction::new(name, None);
+		let weak = self.downgrade();
+		a.connect_activate(move |_, _| {
+			if let Some(w) = weak.upgrade() {
+				f(&w);
+			}
+		});
+		self.win.add_action(&a);
+		self.actions.borrow_mut().insert(name, a.clone());
+		a
+	}
+
+	/// Run an async task with the window.
+	pub fn spawn<F: std::future::Future<Output = ()> + 'static>(&self, f: impl FnOnce(Window) -> F) {
+		glib::spawn_future_local(f(self.clone()));
+	}
+
+	/// Register a document action: the closure gets the window and the current tab.
+	fn add_doc_action(&self, name: &'static str, f: impl Fn(&Window, &DocTab) + 'static) {
+		self.add_action(name, move |w| {
+			if let Some(t) = w.current_tab() {
+				f(w, &t);
+			}
+		});
+	}
+
+	fn setup_document_actions(&self) {
+		use nspire_doc::NewApp;
+		self.add_action("new", |w| {
+			w.new_document();
+		});
+		self.add_doc_action("save", |w, t| {
+			let t = t.clone();
+			w.spawn(|w| async move {
+				ops::save(w, t, false).await;
+			});
+		});
+		self.add_doc_action("save-as", |w, t| {
+			let t = t.clone();
+			w.spawn(|w| async move {
+				ops::save(w, t, true).await;
+			});
+		});
+		self.add_doc_action("document-settings", |_, t| docsettings::show(t));
+		self.add_doc_action("undo", |_, t| t.undo());
+		self.add_doc_action("redo", |_, t| t.redo());
+		self.add_doc_action("prev-page", |_, t| t.step(-1));
+		self.add_doc_action("next-page", |_, t| t.step(1));
+		self.add_doc_action("insert-problem", |_, t| t.insert_problem());
+		self.add_doc_action("insert-page", |_, t| t.insert_page());
+		self.add_doc_action("insert-calculator", |_, t| t.insert_app(NewApp::Calculator));
+		self.add_doc_action("insert-notes", |_, t| t.insert_app(NewApp::Notes));
+		self.add_doc_action("insert-python", |w, t| {
+			let t = t.clone();
+			w.spawn(|_| python::new_program(t));
+		});
+		self.add_doc_action("insert-shell", |_, t| t.insert_app(NewApp::PythonShell));
+		self.add_doc_action("delete-page", |w, t| w.delete_page(t));
+		self.add_action("new-computer", |w| {
+			w.new_document_sized(nspire_doc::PageSize::Computer);
+		});
+		self.add_doc_action("cut-page", |w, t| w.cut_page(t));
+		self.add_doc_action("copy-page", |w, t| w.copy_page(t));
+		self.add_doc_action("paste-page", |w, t| w.paste_page(t));
+		self.add_doc_action("rename-problem", |w, t| t.rename_problem(&w.sorter));
+		for (name, layout) in [
+			("layout-single", nspire_doc::Layout::SINGLE),
+			("layout-left-right", nspire_doc::Layout::LEFT_RIGHT),
+			("layout-top-bottom", nspire_doc::Layout::TOP_BOTTOM),
+		] {
+			self.add_doc_action(name, move |_, t| t.select_layout(layout));
+		}
+		self.add_doc_action("swap-app", |_, t| t.swap_app());
+		self.add_doc_action("delete-app", |_, t| t.delete_app());
+		self.add_doc_action("group", |_, t| t.group());
+		self.add_doc_action("ungroup", |_, t| t.ungroup());
+		self.add_doc_action("convert-handheld", |_, t| t.convert(nspire_doc::PageSize::Handheld));
+		self.add_doc_action("convert-computer", |_, t| t.convert(nspire_doc::PageSize::Computer));
+		let preview =
+			gio::SimpleAction::new_stateful("preview", Some(glib::VariantTy::STRING), &"handheld".to_variant());
+		let weak = self.downgrade();
+		preview.connect_activate(move |_, p| {
+			let (Some(w), Some(v)) = (weak.upgrade(), p.and_then(glib::Variant::get::<String>)) else {
+				return;
+			};
+			if let Some(t) = w.current_tab() {
+				t.set_preview(if v == "computer" {
+					nspire_doc::PageSize::Computer
+				} else {
+					nspire_doc::PageSize::Handheld
+				});
+			}
+		});
+		self.win.add_action(&preview);
+		self.actions.borrow_mut().insert("preview", preview);
+		self.add_doc_action("calc-clear-history", |_, t| {
+			if let Some(v) = t.calc_view() {
+				v.clear_history();
+			}
+		});
+		self.add_doc_action("variables", |_, t| {
+			if let Some(v) = t.calc_view() {
+				v.show_variables();
+			}
+		});
+		let var = gio::SimpleAction::new("calc-insert", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		var.connect_activate(move |_, p| {
+			let (Some(field), Some(text)) = (
+				weak.upgrade().and_then(|w| w.math_target()),
+				p.and_then(glib::Variant::get::<String>),
+			) else {
+				return;
+			};
+			field.insert_text(&text);
+			field.grab_focus();
+		});
+		self.win.add_action(&var);
+		self.actions.borrow_mut().insert("calc-insert", var);
+		let template = gio::SimpleAction::new("math-template", Some(glib::VariantTy::INT32));
+		let weak = self.downgrade();
+		template.connect_activate(move |_, p| {
+			let (Some(w), Some(index)) = (weak.upgrade(), p.and_then(glib::Variant::get::<i32>)) else {
+				return;
+			};
+			let palette = nspire_math::edit::palette();
+			match usize::try_from(index).ok().and_then(|i| palette.into_iter().nth(i)) {
+				Some((_, Some(row))) => {
+					if let Some(field) = w.math_target() {
+						field.insert_template(row);
+						field.grab_focus();
+					}
+				}
+				Some((_, None)) => w.spawn(|w| async move {
+					if let Some((rows, cols)) = super::mathview::matrix_size(&w.win).await
+						&& let Some(field) = w.math_target()
+					{
+						field.insert_template(nspire_math::edit::matrix(rows, cols));
+						field.grab_focus();
+					}
+				}),
+				None => {}
+			}
+		});
+		self.win.add_action(&template);
+		self.actions.borrow_mut().insert("math-template", template);
+		self.add_doc_action("notes-math-box", |_, t| {
+			if let Some(v) = t.notes_view() {
+				v.insert_math_box();
+			}
+		});
+		self.add_doc_action("notes-evaluate", |_, t| {
+			if let Some(v) = t.notes_view() {
+				v.evaluate_all();
+			}
+		});
+		self.add_doc_action("notes-evaluate-selection", |_, t| {
+			if let Some(v) = t.notes_view() {
+				v.evaluate_selection();
+			}
+		});
+		for (name, active) in [("notes-deactivate", false), ("notes-activate", true)] {
+			self.add_doc_action(name, move |_, t| {
+				if let Some(v) = t.notes_view() {
+					v.set_active(active);
+				}
+			});
+		}
+		self.add_doc_action("insert-image", |w, t| {
+			let t = t.clone();
+			w.spawn(|_| notes::insert_image_dialog(t));
+		});
+		for (name, which) in [
+			("notes-bold", "bold"),
+			("notes-italic", "italic"),
+			("notes-underline", "underline"),
+			("notes-strike", "strike"),
+			("notes-superscript", "superscript"),
+			("notes-subscript", "subscript"),
+		] {
+			self.add_doc_action(name, move |_, t| {
+				if let Some(v) = t.notes_view() {
+					v.toggle(which);
+				}
+			});
+		}
+		self.add_doc_action("python-run", |_, t| {
+			if let Some(v) = t.python_view() {
+				v.run();
+			}
+		});
+		self.add_doc_action("python-reinit", |_, t| python::reinitialize(t));
+		self.add_doc_action("python-check", |_, t| {
+			if let Some(v) = t.python_view() {
+				v.check_syntax();
+			}
+		});
+		self.add_doc_action("python-go-shell", |_, t| {
+			if let Some(v) = t.python_view() {
+				v.go_to_shell();
+			}
+		});
+		self.add_doc_action("python-install", |w, t| {
+			let port = w.selected_handheld().or_else(|| {
+				w.handheld_rows().into_iter().find_map(|r| match r.place {
+					Place::Handheld { port, .. } => Some(port),
+					Place::Computer(_) => None,
+				})
+			});
+			if let Some(port) = port {
+				let t = t.clone();
+				w.spawn(|w| python::install_module(w, t, port));
+			}
+		});
+		self.add_doc_action("python-rerun", |_, t| python::rerun(t));
+		self.add_doc_action("python-clear-history", |_, t| python::clear_history(t));
+		let var = gio::SimpleAction::new("python-var", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		var.connect_activate(move |_, p| {
+			let (Some(t), Some(name)) = (
+				weak.upgrade().and_then(|w| w.current_tab()),
+				p.and_then(glib::Variant::get::<String>),
+			) else {
+				return;
+			};
+			python::insert_name(&t, &name);
+		});
+		self.win.add_action(&var);
+		self.actions.borrow_mut().insert("python-var", var);
+		self.add_action("show-tools", |w| w.show_toolbox("tools"));
+		self.add_action("show-sorter", |w| w.show_toolbox("sorter"));
+		self.add_action("show-utilities", |w| w.show_toolbox("utilities"));
+		let weak = self.downgrade();
+		self.sorter.connect_row_selected(move |_, row| {
+			let (Some(w), Some(row)) = (weak.upgrade(), row) else {
+				return;
+			};
+			if w.filling_sorter.get() {
+				return;
+			}
+			let name = row.widget_name();
+			let mut parts = name.strip_prefix("page:").into_iter().flat_map(|s| s.split(':'));
+			let (Some(Ok(problem)), Some(Ok(page))) = (
+				parts.next().map(str::parse::<usize>),
+				parts.next().map(str::parse::<usize>),
+			) else {
+				return;
+			};
+			if let Some(t) = w.current_tab() {
+				t.go_to(nspire_doc::PageId { problem, page });
+				w.focus_sorter();
+			}
+		});
+		// Scoped to the sorter, like the Content Explorer's keys, so text fields keep theirs.
+		let keys = gtk::ShortcutController::new();
+		for (trigger, action) in [
+			("<Control>x", "win.cut"),
+			("<Control>c", "win.copy"),
+			("<Control>v", "win.paste"),
+			("Delete", "win.delete"),
+			("KP_Delete", "win.delete"),
+			("F2", "win.rename"),
+		] {
+			keys.add_shortcut(gtk::Shortcut::new(
+				gtk::ShortcutTrigger::parse_string(trigger),
+				Some(gtk::NamedAction::new(action)),
+			));
+		}
+		self.sorter.add_controller(keys);
+		for (widget, sorter) in [
+			(self.sorter.upcast_ref::<gtk::Widget>(), true),
+			(self.notebook.upcast_ref(), false),
+		] {
+			let focus = gtk::EventControllerFocus::new();
+			let weak = self.downgrade();
+			focus.connect_enter(move |_| {
+				if let Some(w) = weak.upgrade()
+					&& w.sorter_focus.replace(sorter) != sorter
+				{
+					w.update_actions();
+				}
+			});
+			widget.add_controller(focus);
+		}
+	}
+
+	/// The document whose pages Edit ▸ Cut, Copy, Paste, Rename and Delete act on: the current one while the Page
+	/// Sorter has the keyboard.
+	fn sorter_tab(&self) -> Option<DocTab> {
+		let shown = self.toolbox_page().as_deref() == Some("sorter");
+		if self.sorter_focus.get() && shown {
+			self.current_tab()
+		} else {
+			None
+		}
+	}
+
+	/// Give the keyboard to the Page Sorter's current page.
+	pub fn focus_sorter(&self) {
+		if let Some(r) = self.sorter.selected_row() {
+			r.grab_focus();
+		}
+	}
+
+	fn copy_page(&self, t: &DocTab) {
+		if let Some(clip) = t.copy_page() {
+			*self.page_clip.borrow_mut() = Some(clip);
+			self.update_actions();
+		}
+	}
+
+	fn paste_page(&self, t: &DocTab) {
+		let clip = self.page_clip.borrow().clone();
+		let keep = self.sorter_focus.get();
+		if let Some(clip) = clip {
+			t.paste_page(clip);
+			if keep {
+				self.focus_sorter();
+			}
+		}
+	}
+
+	fn delete_page(&self, t: &DocTab) {
+		let (t, keep) = (t.clone(), self.sorter_focus.get());
+		self.spawn(|w| async move {
+			t.delete_page().await;
+			if keep {
+				w.focus_sorter();
+			}
+		});
+	}
+
+	fn cut_page(&self, t: &DocTab) {
+		if !t.is_read_only() {
+			self.copy_page(t);
+			self.delete_page(t);
+		}
+	}
+
+	fn setup_actions(&self) {
+		self.add_action("open", |w| w.spawn(ops::open_dialog));
+		self.add_action("close-document", |w| w.close_current_document());
+		self.add_action("save-to-handheld", |w| w.spawn(ops::save_to_handheld));
+		self.setup_document_actions();
+		self.add_action("preferences", |w| {
+			prefs::show(w);
+		});
+		self.add_action("quit", |w| w.win.close());
+		let recent = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		recent.connect_activate(move |_, p| {
+			if let (Some(w), Some(p)) = (weak.upgrade(), p.and_then(glib::Variant::get::<String>)) {
+				w.open_computer_document(PathBuf::from(p));
+			}
+		});
+		self.win.add_action(&recent);
+
+		self.add_action("cut", |w| {
+			if let Some(t) = w.sorter_tab() {
+				w.cut_page(&t);
+			}
+		});
+		self.add_action("copy", |w| match w.sorter_tab() {
+			Some(t) => w.copy_page(&t),
+			None => w.copy_selection(),
+		});
+		self.add_action("paste", |w| match w.sorter_tab() {
+			Some(t) => w.paste_page(&t),
+			None => w.spawn(ops::paste),
+		});
+		self.add_action("rename", |w| match w.sorter_tab() {
+			Some(t) => t.rename_problem(&w.sorter),
+			None => w.start_rename(),
+		});
+		self.add_action("delete", |w| match w.sorter_tab() {
+			Some(t) => w.delete_page(&t),
+			None => w.spawn(ops::delete),
+		});
+		self.add_action("ce-open", |w| {
+			let p = w.active_pane();
+			if let [row] = p.selected().as_slice() {
+				w.open_row(&p, row);
+			}
+		});
+		self.add_action("up", |w| w.up_a_level());
+		self.add_action("new-folder", |w| w.spawn(ops::new_folder));
+		self.add_action("select-all", |w| {
+			w.active_pane().selection.select_all();
+		});
+		self.add_action("refresh", |w| {
+			let p = w.active_pane();
+			w.reload(&p);
+		});
+		self.add_action("save-to-computer", |w| w.spawn(ops::save_to_computer));
+
+		let filter = gio::SimpleAction::new_stateful("filter", Some(glib::VariantTy::STRING), &"all".to_variant());
+		let weak = self.downgrade();
+		filter.connect_activate(move |_, p| {
+			if let (Some(w), Some(v)) = (weak.upgrade(), p.and_then(glib::Variant::get::<String>)) {
+				let on = v == "ti";
+				w.config.borrow_mut().set_ti_only(on);
+				w.set_filter(on);
+			}
+		});
+		self.win.add_action(&filter);
+		self.actions.borrow_mut().insert("filter", filter);
+
+		self.add_action("capture", |w| w.spawn(ops::capture));
+		self.add_action("install-os", |w| {
+			if let Some(port) = w.selected_handheld() {
+				w.spawn(|w| osinstall::install(w, port, None));
+			}
+		});
+		self.add_action("check-os-update", |w| {
+			if let Some(port) = w.selected_handheld() {
+				w.spawn(|w| osinstall::check_for_update(w, port));
+			}
+		});
+		self.add_action("handheld-info", |w| {
+			if let Some(i) = w.selected_handheld().and_then(|p| w.handheld_info(&p)) {
+				info::dialog(&w.win, &i);
+			}
+		});
+
+		self.add_action("reset-layout", |w| {
+			w.show_toolbox("explorer");
+			w.paned.set_position(300);
+			w.computer.expand();
+			w.handheld.expand();
+		});
+		self.add_action("show-explorer", |w| {
+			w.show_toolbox("explorer");
+			w.computer.view.grab_focus();
+		});
+		let autohide = gio::SimpleAction::new_stateful("autohide", None, &false.to_variant());
+		let weak = self.downgrade();
+		autohide.connect_activate(move |a, _| {
+			let Some(w) = weak.upgrade() else { return };
+			let hide = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
+			a.set_state(&hide.to_variant());
+			w.sidebar.set_visible(!hide);
+		});
+		self.win.add_action(&autohide);
+		self.actions.borrow_mut().insert("autohide", autohide);
+		self.add_action("capture-window", |w| {
+			w.hide_toast();
+			w.captures.present();
+		});
+		let document = gio::SimpleAction::new_stateful("document", Some(glib::VariantTy::INT32), &(-1i32).to_variant());
+		let weak = self.downgrade();
+		document.connect_activate(move |_, p| {
+			let (Some(w), Some(i)) = (weak.upgrade(), p.and_then(glib::Variant::get::<i32>)) else {
+				return;
+			};
+			let tab = usize::try_from(i).ok().and_then(|i| w.docs.borrow().get(i).cloned());
+			if let Some(t) = tab {
+				w.show_tab(&t);
+			}
+		});
+		self.win.add_action(&document);
+		self.actions.borrow_mut().insert("document", document);
+
+		self.add_action("help", |w| {
+			gtk::UriLauncher::new(super::HOME_URL).launch(Some(&w.win), None::<&gio::Cancellable>, |_| {});
+		});
+		self.add_action("about", |w| info::about(&w.win));
+	}
+
+	fn setup_panes(&self, explorer: &gtk::Box) {
+		let keys = gtk::ShortcutController::new();
+		for (trigger, action) in [
+			("F2", "win.rename"),
+			("<Control>c", "win.copy"),
+			("<Control>v", "win.paste"),
+			("Delete", "win.delete"),
+			("KP_Delete", "win.delete"),
+			("<Control>a", "win.select-all"),
+			("F5", "win.refresh"),
+		] {
+			keys.add_shortcut(gtk::Shortcut::new(
+				gtk::ShortcutTrigger::parse_string(trigger),
+				Some(gtk::NamedAction::new(action)),
+			));
+		}
+		explorer.add_controller(keys);
+		for pane in [&self.computer, &self.handheld] {
+			self.setup_pane(pane);
+		}
+	}
+
+	fn setup_pane(&self, pane: &Pane) {
+		let side = pane.side;
+		let activate = move |w: &Window| {
+			let pages = w.sorter_focus.replace(false);
+			if w.active.replace(side) != side || pages {
+				w.update_actions();
+			}
+		};
+		// Any press inside the pane (list, Look in, gear) makes it the one the menus act on.
+		let press = gtk::GestureClick::builder()
+			.button(0)
+			.propagation_phase(gtk::PropagationPhase::Capture)
+			.build();
+		let weak = self.downgrade();
+		press.connect_pressed(move |_, _, _, _| {
+			if let Some(w) = weak.upgrade() {
+				activate(&w);
+			}
+		});
+		pane.root.add_controller(press);
+		let focus = gtk::EventControllerFocus::new();
+		let weak = self.downgrade();
+		focus.connect_enter(move |_| {
+			if let Some(w) = weak.upgrade() {
+				activate(&w);
+			}
+		});
+		pane.root.add_controller(focus);
+
+		let weak = self.downgrade();
+		pane.selection.connect_selection_changed(move |_, _, _| {
+			if let Some(w) = weak.upgrade() {
+				w.update_actions();
+				if side == Side::Handheld {
+					w.refresh_status();
+				}
+			}
+		});
+		let weak = self.downgrade();
+		pane.view.connect_activate(move |view, pos| {
+			let Some(w) = weak.upgrade() else { return };
+			let row = view
+				.model()
+				.and_then(|m| m.item(pos))
+				.and_downcast::<glib::BoxedAnyObject>()
+				.map(|b| b.borrow::<Row>().clone());
+			if let Some(row) = row {
+				let p = w.pane(side).clone();
+				w.open_row(&p, &row);
+			}
+		});
+		let weak = self.downgrade();
+		pane.look_in.connect_selected_notify(move |_| {
+			let Some(w) = weak.upgrade() else { return };
+			let p = w.pane(side).clone();
+			if let Some(loc) = p.picked_look_in()
+				&& loc != p.location()
+			{
+				w.navigate(&p, loc);
+			}
+		});
+		let weak = self.downgrade();
+		pane.connect_rename(move |p, old, new| {
+			if let Some(w) = weak.upgrade() {
+				let p = p.clone();
+				w.spawn(|w| ops::rename(w, p, old, new));
+			}
+		});
+		let weak = self.downgrade();
+		pane.connect_row_menu(move |p, row, x, y, widget| {
+			let Some(w) = weak.upgrade() else { return };
+			if !p.selected().iter().any(|r| r.entry.name == row.entry.name) {
+				p.select_names(&[row.entry.name.as_str()]);
+			}
+			activate(&w);
+			w.update_actions();
+			p.popup_menu(widget, x, y);
+		});
+		let menu_click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+		let weak = self.downgrade();
+		menu_click.connect_pressed(move |_, _, x, y| {
+			let Some(w) = weak.upgrade() else { return };
+			activate(&w);
+			w.update_actions();
+			let p = w.pane(side).clone();
+			p.popup_menu(p.view.upcast_ref(), x, y);
+		});
+		pane.view.add_controller(menu_click);
+
+		// Drag and drop: rows out (to the other pane and the file manager), files and rows in.
+		let drag = gtk::DragSource::new();
+		drag.set_actions(gdk::DragAction::COPY);
+		let weak = self.downgrade();
+		drag.connect_prepare(move |_, _, _| {
+			let w = weak.upgrade()?;
+			w.drag_content(&w.pane(side).selected())
+		});
+		pane.view.add_controller(drag);
+		let drop = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
+		drop.set_types(&[glib::BoxedAnyObject::static_type(), gdk::FileList::static_type()]);
+		let weak = self.downgrade();
+		drop.connect_drop(move |_, value, _, _| {
+			let Some(w) = weak.upgrade() else { return false };
+			let p = w.pane(side).clone();
+			match w.drop_target(&p) {
+				Some(target) => w.drop_value(value, target),
+				None => false,
+			}
+		});
+		pane.overlay.add_controller(drop);
+		let weak = self.downgrade();
+		pane.connect_cell_drop(move |_, value, row| {
+			weak.upgrade().is_some_and(|w| w.drop_value(value, row.place.clone()))
+		});
+	}
+
+	fn setup_window_signals(&self) {
+		let weak = self.downgrade();
+		// After the switch: during switch-page the notebook still reports the old page as current.
+		self.notebook.connect_page_notify(move |nb| {
+			if let (Some(w), Some(n)) = (weak.upgrade(), nb.current_page()) {
+				w.on_page_switched(n);
+			}
+		});
+		let weak = self.downgrade();
+		self.paned.connect_position_notify(move |p| {
+			if let Some(w) = weak.upgrade() {
+				w.status.spacer.set_size_request(p.position() - 8, -1);
+			}
+		});
+		self.status.spacer.set_size_request(self.paned.position() - 8, -1);
+		let weak = self.downgrade();
+		self.win.connect_close_request(move |win| {
+			let Some(w) = weak.upgrade() else {
+				return glib::Propagation::Proceed;
+			};
+			let dirty = w.docs.borrow().iter().any(DocTab::dirty);
+			if w.closing.get() || (!w.captures.unsaved() && !dirty) {
+				// Widgets emit signals while they are torn down; the handlers check this.
+				w.closing.set(true);
+				w.save_layout();
+				w.captures.window().destroy();
+				return glib::Propagation::Proceed;
+			}
+			let win = win.clone();
+			w.spawn(move |w| async move {
+				let docs = w.docs.borrow().clone();
+				for t in docs {
+					if !ops::confirm_close(&w, &t).await {
+						return;
+					}
+				}
+				if !w.captures.unsaved() {
+					w.closing.set(true);
+					win.close();
+					return;
+				}
+				let msg = "Screens that have been added have not been saved.\nDo you want to save the screen shots?";
+				match dialogs::ask(&win, dialogs::WARNING, msg, &["Save All", "No", "Cancel"], 0).await {
+					Some(0) => {
+						if w.captures.save_all().await {
+							w.closing.set(true);
+							win.close();
+						}
+					}
+					Some(1) => {
+						w.closing.set(true);
+						win.close();
+					}
+					_ => {}
+				}
+			});
+			glib::Propagation::Stop
+		});
+	}
+
+	fn save_layout(&self) {
+		let (width, height) = (self.win.default_width(), self.win.default_height());
+		self.config
+			.borrow_mut()
+			.set_layout(width, height, self.paned.position());
+	}
+
+	/// The pane on `side`.
+	pub fn pane(&self, side: Side) -> &Pane {
+		match side {
+			Side::Computer => &self.computer,
+			Side::Handheld => &self.handheld,
+		}
+	}
+
+	/// The pane the Edit and options menus act on.
+	pub fn active_pane(&self) -> Pane {
+		self.pane(self.active.get()).clone()
+	}
+
+	/// Make `side` the active pane.
+	pub fn set_active(&self, side: Side) {
+		self.active.set(side);
+		self.update_actions();
+	}
+
+	fn set_filter(&self, ti_only: bool) {
+		if let Some(a) = self.actions.borrow().get("filter") {
+			a.set_state(&(if ti_only { "ti" } else { "all" }).to_variant());
+		}
+		self.computer.set_ti_only(ti_only);
+		self.handheld.set_ti_only(ti_only);
+	}
+
+	// ----- handhelds -----
+
+	fn start_discovery(&self) {
+		let rx = devices::discover(self.backend.clone());
+		let weak = self.downgrade();
+		glib::spawn_future_local(async move {
+			while let Ok(d) = rx.recv().await {
+				let Some(w) = weak.upgrade() else { break };
+				w.on_discovery(d);
+			}
+		});
+	}
+
+	fn on_discovery(&self, d: Discovery) {
+		match d {
+			Discovery::Connectivity(on) => {
+				self.connectivity.set(on);
+			}
+			Discovery::Event(ev) => {
+				let change = handhelds::apply(&mut self.handhelds.borrow_mut(), ev);
+				match change {
+					Change::Added(i) | Change::Updated(i) => {
+						let h = self.handhelds.borrow().get(i).cloned();
+						if let Some(h) = h {
+							self.sync_worker(&h);
+						}
+					}
+					Change::Removed(port) => {
+						self.workers.borrow_mut().remove(&port);
+						self.handheld_gone(&port);
+					}
+					Change::None => return,
+				}
+			}
+		}
+		self.refresh_handhelds();
+	}
+
+	/// Start or stop the worker of a handheld after its state changed.
+	fn sync_worker(&self, h: &Handheld) {
+		let port = h.port().to_owned();
+		if !handhelds::openable(h.summary.state) {
+			if self.workers.borrow_mut().remove(&port).is_some() {
+				self.handheld_gone(&port);
+			}
+			return;
+		}
+		if self.workers.borrow().contains_key(&port) {
+			return;
+		}
+		let (worker, opened) = Worker::spawn(self.backend.clone(), port.clone());
+		self.workers.borrow_mut().insert(port.clone(), worker);
+		let weak = self.downgrade();
+		glib::spawn_future_local(async move {
+			let result = opened.recv().await;
+			let Some(w) = weak.upgrade() else { return };
+			{
+				let mut list = w.handhelds.borrow_mut();
+				let Some(h) = list.iter_mut().find(|h| h.port() == port) else {
+					return;
+				};
+				match result {
+					Ok(Ok(info)) => {
+						h.info = Some(info);
+						h.problem = None;
+					}
+					Ok(Err(msg)) => h.problem = Some(msg),
+					Err(_) => h.problem = Some(errors::NOT_RESPONDING.to_owned()),
+				}
+			}
+			if w.handhelds
+				.borrow()
+				.iter()
+				.any(|h| h.port() == port && h.problem.is_some())
+			{
+				w.workers.borrow_mut().remove(&port);
+			}
+			w.refresh_handhelds();
+		});
+	}
+
+	fn handheld_gone(&self, port: &str) {
+		if matches!(self.handheld.location(), Location::Folder(Place::Handheld { port: p, .. }) if p == port) {
+			self.navigate(&self.handheld, Location::Handhelds);
+		}
+		self.clipboard
+			.borrow_mut()
+			.retain(|i| !matches!(&i.place, Place::Handheld { port: p, .. } if p == port));
+	}
+
+	/// The worker of the handheld on `port`, if it is open.
+	pub fn worker(&self, port: &str) -> Option<Worker> {
+		self.workers.borrow().get(port).cloned()
+	}
+
+	/// The device information of the handheld on `port`, once known.
+	pub fn handheld_info(&self, port: &str) -> Option<DeviceInfo> {
+		self.handhelds
+			.borrow()
+			.iter()
+			.find(|h| h.port() == port)
+			.and_then(|h| h.info.clone())
+	}
+
+	/// Store fresh device information (after transfers change the free space).
+	pub fn set_handheld_info(&self, port: &str, info: DeviceInfo) {
+		if let Some(h) = self.handhelds.borrow_mut().iter_mut().find(|h| h.port() == port) {
+			h.info = Some(info);
+		}
+		self.refresh_status();
+	}
+
+	/// Re-read a handheld's information in the background.
+	pub fn refresh_info(&self, port: &str) {
+		let Some(worker) = self.worker(port) else { return };
+		let port = port.to_owned();
+		self.spawn(|w| async move {
+			if let Some(Ok(info)) = worker.call(|c| c.info()).await {
+				w.set_handheld_info(&port, info);
+			}
+		});
+	}
+
+	/// Row label of the handheld on `port`.
+	pub fn handheld_label(&self, port: &str) -> String {
+		let list = self.handhelds.borrow();
+		let labels = handhelds::labels(&list);
+		list.iter()
+			.position(|h| h.port() == port)
+			.and_then(|i| labels.get(i).cloned())
+			.unwrap_or_else(|| port.to_owned())
+	}
+
+	/// The connected handhelds' row labels, usable ones only.
+	pub fn handheld_labels(&self) -> Vec<String> {
+		self.handheld_rows().into_iter().map(|r| r.entry.name).collect()
+	}
+
+	fn usable(&self, port: &str) -> bool {
+		self.workers.borrow().contains_key(port)
+			&& self
+				.handhelds
+				.borrow()
+				.iter()
+				.any(|h| h.port() == port && h.info.is_some() && h.problem.is_none())
+	}
+
+	fn handheld_rows(&self) -> Vec<Row> {
+		let list = self.handhelds.borrow();
+		let labels = handhelds::labels(&list);
+		list.iter()
+			.zip(labels)
+			.filter(|(h, _)| h.problem.is_none())
+			.map(|(h, label)| Row {
+				entry: Entry {
+					name: label,
+					kind: Kind::Handheld,
+					size: None,
+				},
+				place: Place::Handheld {
+					port: h.port().to_owned(),
+					path: "/".to_owned(),
+				},
+			})
+			.collect()
+	}
+
+	/// The handheld that Capture Selected Handheld, Install OS and Check for OS Update act on: the one the
+	/// handheld pane is in, else the selected handheld row, else the only usable handheld.
+	pub fn selected_handheld(&self) -> Option<String> {
+		let port = match self.handheld.location() {
+			Location::Folder(Place::Handheld { port, .. }) => Some(port),
+			_ => self
+				.handheld
+				.selected()
+				.into_iter()
+				.find_map(|r| match (r.entry.kind, r.place) {
+					(Kind::Handheld, Place::Handheld { port, .. }) => Some(port),
+					_ => None,
+				}),
+		};
+		let port = port.or_else(|| {
+			let usable: Vec<String> = self
+				.handhelds
+				.borrow()
+				.iter()
+				.map(|h| h.port().to_owned())
+				.filter(|p| self.usable(p))
+				.collect();
+			match usable.as_slice() {
+				[one] => Some(one.clone()),
+				_ => None,
+			}
+		})?;
+		self.usable(&port).then_some(port)
+	}
+
+	fn refresh_handhelds(&self) {
+		if self.handheld.location() == Location::Handhelds {
+			self.navigate(&self.handheld, Location::Handhelds);
+		}
+		self.refresh_status();
+		self.update_actions();
+	}
+
+	fn refresh_status(&self) {
+		if self.closing.get() {
+			return;
+		}
+		let port = self.selected_handheld();
+		let info = port.as_deref().and_then(|p| self.handheld_info(p));
+		match (&port, &info) {
+			(Some(p), Some(i)) => {
+				self.status
+					.handheld
+					.set_label(&format!("Handheld: {}", self.handheld_label(p)));
+				self.status.battery.set_label(&format!(
+					"Battery: {}",
+					crate::model::format::battery(i.battery, i.charging)
+				));
+				self.status
+					.storage
+					.set_label(&format!("Storage: {}", crate::model::format::storage(i)));
+			}
+			_ => {
+				self.status.handheld.set_label("Handheld: Nothing Connected");
+				self.status.battery.set_label("");
+				self.status.storage.set_label("");
+			}
+		}
+		for w in [
+			self.status.battery.upcast_ref::<gtk::Widget>(),
+			self.status.storage.upcast_ref(),
+			self.status.separators[0].upcast_ref(),
+			self.status.separators[1].upcast_ref(),
+		] {
+			w.set_visible(info.is_some());
+		}
+		let label = port.as_deref().map(|p| self.handheld_label(p));
+		let problem = self.handhelds.borrow().iter().find_map(|h| h.problem.clone());
+		match (&info, problem) {
+			(None, Some(problem)) => info::fill_problem(&self.handheld_page, &problem),
+			_ => info::fill_page(&self.handheld_page, label.as_deref(), info.as_ref()),
+		}
+	}
+
+	// ----- navigation and loading -----
+
+	fn computer_look_in(path: &Path) -> Vec<LookIn> {
+		let home = glib::home_dir();
+		let mut out: Vec<LookIn> = path
+			.ancestors()
+			.map(|p| LookIn {
+				label: if p == home {
+					"Home".to_owned()
+				} else {
+					p.file_name()
+						.map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+				},
+				icon: if p == home {
+					"user-home"
+				} else if p.parent().is_none() {
+					"drive-harddisk"
+				} else {
+					"folder"
+				},
+				target: Location::Folder(Place::Computer(p.to_owned())),
+			})
+			.collect();
+		let mut places = vec![("Home", home.clone(), "user-home")];
+		for (label, dir, icon) in [
+			("Desktop", glib::UserDirectory::Desktop, "user-desktop"),
+			("Documents", glib::UserDirectory::Documents, "folder-documents"),
+			("Downloads", glib::UserDirectory::Downloads, "folder-download"),
+			("Music", glib::UserDirectory::Music, "folder-music"),
+			("Pictures", glib::UserDirectory::Pictures, "folder-pictures"),
+			("Videos", glib::UserDirectory::Videos, "folder-videos"),
+		] {
+			if let Some(d) = glib::user_special_dir(dir).filter(|d| *d != home && d.is_dir()) {
+				places.push((label, d, icon));
+			}
+		}
+		let mounts: Vec<(String, PathBuf)> = gio::VolumeMonitor::get()
+			.mounts()
+			.iter()
+			.filter_map(|m| m.root().path().map(|p| (m.name().to_string(), p)))
+			.collect();
+		for (label, p, icon) in places
+			.into_iter()
+			.map(|(l, p, i)| (l.to_owned(), p, i))
+			.chain(mounts.into_iter().map(|(l, p)| (l, p, "drive-removable-media")))
+		{
+			let loc = Location::Folder(Place::Computer(p));
+			if !out.iter().any(|l| l.target == loc) {
+				out.push(LookIn {
+					label,
+					icon,
+					target: loc,
+				});
+			}
+		}
+		out
+	}
+
+	fn handheld_look_in(&self, loc: &Location) -> Vec<LookIn> {
+		let top = LookIn {
+			label: "Connected Handhelds".to_owned(),
+			icon: "nspire-handheld-symbolic",
+			target: Location::Handhelds,
+		};
+		match loc {
+			Location::Folder(Place::Handheld { port, path }) => {
+				let mut out = Vec::new();
+				let mut p = Some(path.as_str());
+				while let Some(cur) = p {
+					let at_root = cur == "/";
+					out.push(LookIn {
+						label: if at_root {
+							self.handheld_label(port)
+						} else {
+							crate::model::names::base(cur).to_owned()
+						},
+						icon: if at_root { "nspire-handheld-symbolic" } else { "folder" },
+						target: Location::Folder(Place::Handheld {
+							port: port.clone(),
+							path: cur.to_owned(),
+						}),
+					});
+					p = crate::model::names::parent(cur);
+				}
+				out.push(top);
+				out
+			}
+			_ if self.handheld_rows().is_empty() => vec![LookIn {
+				label: "No handheld selected".to_owned(),
+				icon: "",
+				target: Location::Handhelds,
+			}],
+			_ => vec![top],
+		}
+	}
+
+	/// Show `loc` in `pane` and load it.
+	pub fn navigate(&self, pane: &Pane, loc: Location) {
+		let look_in = match (&loc, pane.side) {
+			(Location::Folder(Place::Computer(p)), _) => Self::computer_look_in(p),
+			_ => self.handheld_look_in(&loc),
+		};
+		pane.set_location(loc, look_in);
+		// No stale rows of the previous folder while the new one loads (they could be opened).
+		pane.clear_for_navigation();
+		self.reload(pane);
+	}
+
+	/// Reload a pane in the background.
+	pub fn reload(&self, pane: &Pane) {
+		let pane = pane.clone();
+		self.spawn(|w| async move { w.load(&pane).await });
+	}
+
+	/// Load what `pane` shows; returns once the rows are in.
+	pub async fn load(&self, pane: &Pane) {
+		let generation = pane.next_generation();
+		let loc = pane.location();
+		let rows = match &loc {
+			Location::Handhelds => {
+				let rows = self.handheld_rows();
+				let none = rows.is_empty();
+				let text = if !self.connectivity.get() {
+					Some(errors::NO_CONNECTIVITY.to_owned())
+				} else if none {
+					// The pane is narrow: the first line here, the whole fix on the work area's Handheld page.
+					Some(
+						self.handhelds
+							.borrow()
+							.iter()
+							.find_map(|h| h.problem.clone())
+							.map_or_else(
+								|| errors::NO_HANDHELD.to_owned(),
+								|p| {
+									format!(
+										"{}\nSee the Handheld page for details.",
+										p.lines().next().unwrap_or_default()
+									)
+								},
+							),
+					)
+				} else {
+					None
+				};
+				pane.set_empty(text.as_deref());
+				pane.set_controls_enabled(!none);
+				Ok(rows)
+			}
+			Location::Folder(Place::Computer(dir)) => {
+				pane.set_controls_enabled(true);
+				let d = dir.clone();
+				let listed = gio::spawn_blocking(move || list_computer(&d)).await;
+				match listed {
+					Ok(Ok(rows)) => Ok(rows),
+					Ok(Err(e)) => Err(errors::computer(Op::List, &e)),
+					Err(_) => Err(errors::COMM_FAILURE.to_owned()),
+				}
+			}
+			Location::Folder(Place::Handheld { port, path }) => {
+				pane.set_controls_enabled(true);
+				pane.set_empty(None);
+				match self.worker(port) {
+					None => Err(errors::NOT_RESPONDING.to_owned()),
+					Some(worker) => {
+						let p = path.clone();
+						match worker.call(move |c| c.list_dir(&p)).await {
+							Some(Ok(list)) => Ok(list
+								.into_iter()
+								.map(|e| Row {
+									entry: Entry::file(&e.name, e.kind == EntryKind::Directory, e.size),
+									place: Place::Handheld {
+										port: port.clone(),
+										path: crate::model::names::join(path, &e.name),
+									},
+								})
+								.collect()),
+							Some(Err(e)) => Err(errors::handheld(Op::List, &e)),
+							None => Err(errors::NOT_RESPONDING.to_owned()),
+						}
+					}
+				}
+			}
+		};
+		if generation != pane.generation() || loc != pane.location() {
+			return;
+		}
+		match rows {
+			Ok(rows) => {
+				if !matches!(loc, Location::Handhelds) {
+					pane.set_empty(None);
+				}
+				// The selection as it is now: the user may have clicked while the listing was on its way.
+				let keep: Vec<String> = pane.selected().into_iter().map(|r| r.entry.name).collect();
+				pane.set_rows(rows);
+				let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+				pane.select_names(&keep);
+				if pane.side == Side::Handheld && pane.selected().is_empty() && matches!(loc, Location::Handhelds) {
+					// The only handheld is the selected one, as if the user had clicked it.
+					if let [only] = pane.rows().as_slice() {
+						pane.select_names(&[only.entry.name.as_str()]);
+					}
+				}
+			}
+			Err(msg) => {
+				pane.set_rows(Vec::new());
+				dialogs::show_error(self.win.upcast_ref(), msg);
+			}
+		}
+		self.update_actions();
+		if pane.side == Side::Handheld {
+			self.refresh_status();
+		}
+	}
+
+	fn up_a_level(&self) {
+		let pane = self.active_pane();
+		let target = match pane.location() {
+			Location::Folder(Place::Handheld { path, .. }) if path == "/" => Some(Location::Handhelds),
+			Location::Folder(p) => p.parent().map(Location::Folder),
+			Location::Handhelds => None,
+		};
+		if let Some(t) = target {
+			self.navigate(&pane, t);
+		}
+	}
+
+	/// Double-click / Enter / Open on a row.
+	pub fn open_row(&self, pane: &Pane, row: &Row) {
+		match (row.entry.kind, &row.place) {
+			(Kind::Handheld, Place::Handheld { port, .. }) => {
+				if self.usable(port) {
+					self.navigate(pane, Location::Folder(row.place.clone()));
+				}
+			}
+			(Kind::Folder, _) => self.navigate(pane, Location::Folder(row.place.clone())),
+			(Kind::Document, place) => {
+				let place = place.clone();
+				self.spawn(|w| ops::open_document(w, place));
+			}
+			(_, Place::Computer(p)) => {
+				gtk::FileLauncher::new(Some(&gio::File::for_path(p))).launch(
+					Some(&self.win),
+					None::<&gio::Cancellable>,
+					|_| {},
+				);
+			}
+			_ => {}
+		}
+	}
+
+	/// The folder a pane's current view stands for (the drop and paste target).
+	pub fn drop_target(&self, pane: &Pane) -> Option<Place> {
+		match pane.location() {
+			Location::Folder(p) => Some(p),
+			Location::Handhelds => {
+				let rows = self.handheld_rows();
+				let chosen = pane.selected().into_iter().find(|r| r.entry.kind == Kind::Handheld);
+				chosen
+					.or(if rows.len() == 1 { rows.into_iter().next() } else { None })
+					.map(|r| r.place)
+			}
+		}
+	}
+
+	/// What dragging `rows` offers: the rows to the app's own panes, files to other programs.
+	pub fn drag_content(&self, rows: &[Row]) -> Option<gdk::ContentProvider> {
+		if rows.is_empty() || rows.iter().any(|r| r.entry.kind == Kind::Handheld) {
+			return None;
+		}
+		let items: Vec<Item> = rows
+			.iter()
+			.map(|r| Item {
+				place: r.place.clone(),
+				is_dir: r.entry.kind == Kind::Folder,
+			})
+			.collect();
+		let files: Vec<gio::File> = items
+			.iter()
+			.filter_map(|i| match &i.place {
+				Place::Computer(p) => Some(gio::File::for_path(p)),
+				Place::Handheld { .. } => None,
+			})
+			.collect();
+		let external = if files.is_empty() {
+			super::dragout::HandheldFiles::new(self, items.clone()).upcast()
+		} else {
+			gdk::ContentProvider::for_value(&gdk::FileList::from_array(&files).to_value())
+		};
+		let internal = gdk::ContentProvider::for_value(&glib::BoxedAnyObject::new(items).to_value());
+		Some(gdk::ContentProvider::new_union(&[internal, external]))
+	}
+
+	/// Handle a drop of rows or files onto the folder `target`.
+	pub fn drop_value(&self, value: &glib::Value, target: Place) -> bool {
+		let items = if let Ok(obj) = value.get::<glib::BoxedAnyObject>() {
+			match obj.try_borrow::<Vec<Item>>() {
+				Ok(items) => items.clone(),
+				Err(_) => return false,
+			}
+		} else if let Ok(files) = value.get::<gdk::FileList>() {
+			files
+				.files()
+				.iter()
+				.filter_map(gio::File::path)
+				.map(|p| Item {
+					is_dir: p.is_dir(),
+					place: Place::Computer(p),
+				})
+				.collect()
+		} else {
+			return false;
+		};
+		self.drop_items(items, target)
+	}
+
+	/// What a drop of `items` onto `target` does (also used by tests).
+	pub fn drop_items(&self, items: Vec<Item>, target: Place) -> bool {
+		use crate::model::transfer::{Drop, decide_drop};
+		match decide_drop(&items, &target) {
+			Drop::Transfer => {
+				self.spawn(|w| async move {
+					ops::transfer(w, items, target, false).await;
+				});
+				true
+			}
+			Drop::InstallOs(file) => {
+				if let Place::Handheld { port, .. } = target {
+					self.spawn(|w| osinstall::install(w, port, Some(file)));
+				}
+				true
+			}
+			Drop::Refuse(msg) => {
+				dialogs::show_error(self.win.upcast_ref(), msg.to_owned());
+				false
+			}
+			Drop::Ignore => false,
+		}
+	}
+
+	// ----- edit actions -----
+
+	fn copy_selection(&self) {
+		let rows = self.active_pane().selected();
+		if rows.is_empty() || rows.iter().any(|r| r.entry.kind == Kind::Handheld) {
+			return;
+		}
+		*self.clipboard.borrow_mut() = rows
+			.into_iter()
+			.map(|r| Item {
+				is_dir: r.entry.kind == Kind::Folder,
+				place: r.place,
+			})
+			.collect();
+		self.update_actions();
+	}
+
+	/// What Copy put on the app's clipboard.
+	pub fn clipboard_items(&self) -> Vec<Item> {
+		self.clipboard.borrow().clone()
+	}
+
+	fn start_rename(&self) {
+		let pane = self.active_pane();
+		if let [row] = pane.selected().as_slice()
+			&& row.entry.kind != Kind::Handheld
+		{
+			pane.start_rename(&row.entry.name);
+		}
+	}
+
+	/// Enable menu items for the active pane's state (TI's rules, ui-reference 2.3).
+	pub fn update_actions(&self) {
+		if self.closing.get() {
+			return;
+		}
+		let pane = self.active_pane();
+		let sel = pane.selected();
+		let loc = pane.location();
+		let in_folder = matches!(loc, Location::Folder(_));
+		let files = !sel.is_empty() && sel.iter().all(|r| r.entry.kind != Kind::Handheld);
+		let handheld = self.selected_handheld().is_some();
+		let tab = self.current_tab();
+		let doc = tab.is_some();
+		let editable = tab.as_ref().is_some_and(|t| !t.is_read_only());
+		let (undo, redo) = tab.as_ref().map_or((false, false), DocTab::can_undo_redo);
+		let (prev, next) = tab.as_ref().map_or((false, false), DocTab::can_step);
+		let kind = tab.as_ref().and_then(DocTab::active_kind);
+		let is = |k: nspire_doc::AppKind| kind.as_ref() == Some(&k);
+		let math = editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Notes));
+		let pages = self.sorter_tab().is_some();
+		let clip = editable && self.page_clip.borrow().is_some();
+		let (layout, panes, next_panes) = tab
+			.as_ref()
+			.map_or((nspire_doc::Layout::SINGLE, 0, None), DocTab::layout_info);
+		let size = tab.as_ref().map(|t| t.doc.borrow().page_size_kind());
+		let enable = [
+			("ce-open", sel.len() == 1),
+			(
+				"up",
+				matches!(&loc, Location::Folder(Place::Handheld { .. }))
+					|| matches!(&loc, Location::Folder(Place::Computer(p)) if p.parent().is_some()),
+			),
+			("new-folder", in_folder),
+			(
+				"rename",
+				if pages {
+					editable
+				} else {
+					in_folder && sel.len() == 1 && files
+				},
+			),
+			("cut", pages && editable),
+			("copy", if pages { doc } else { files }),
+			(
+				"paste",
+				if pages {
+					clip
+				} else {
+					!self.clipboard.borrow().is_empty() && self.drop_target(&pane).is_some()
+				},
+			),
+			("delete", if pages { editable } else { in_folder && files }),
+			("cut-page", editable),
+			("copy-page", doc),
+			("paste-page", clip),
+			("rename-problem", editable),
+			("layout-single", editable && panes <= 1),
+			(
+				"layout-left-right",
+				editable && panes <= 2 && layout != nspire_doc::Layout::LEFT_RIGHT,
+			),
+			(
+				"layout-top-bottom",
+				editable && panes <= 2 && layout != nspire_doc::Layout::TOP_BOTTOM,
+			),
+			("swap-app", editable && panes >= 2),
+			("delete-app", editable && panes >= 1),
+			("group", editable && next_panes.is_some_and(|m| panes + m <= 2)),
+			("ungroup", editable && panes >= 2),
+			(
+				"convert-handheld",
+				editable && size == Some(nspire_doc::PageSize::Computer),
+			),
+			(
+				"convert-computer",
+				editable && size == Some(nspire_doc::PageSize::Handheld),
+			),
+			("preview", doc),
+			("select-all", true),
+			("refresh", true),
+			("save-to-computer", pane.side == Side::Handheld && in_folder && files),
+			("capture", handheld),
+			("install-os", handheld),
+			("check-os-update", handheld),
+			("handheld-info", handheld),
+			("close-document", doc),
+			("save-to-handheld", doc && !self.handheld_rows().is_empty()),
+			("save", doc),
+			("save-as", doc),
+			("document-settings", doc && editable),
+			("undo", undo),
+			("redo", redo),
+			("prev-page", prev),
+			("next-page", next),
+			("insert-problem", doc && editable),
+			("insert-page", doc && editable),
+			("insert-calculator", doc && editable),
+			("insert-notes", doc && editable),
+			("insert-python", doc && editable),
+			("insert-shell", doc && editable),
+			("delete-page", doc && editable),
+			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
+			("variables", editable && is(nspire_doc::AppKind::Calculator)),
+			("calc-insert", math),
+			("math-template", math),
+			("notes-math-box", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-evaluate", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-evaluate-selection", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-deactivate", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-activate", editable && is(nspire_doc::AppKind::Notes)),
+			("insert-image", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-bold", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-italic", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-underline", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-strike", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-superscript", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-subscript", editable && is(nspire_doc::AppKind::Notes)),
+			("python-run", editable && is(nspire_doc::AppKind::PythonEditor)),
+			("python-reinit", editable && is(nspire_doc::AppKind::PythonShell)),
+			("python-check", editable && is(nspire_doc::AppKind::PythonEditor)),
+			("python-go-shell", editable && is(nspire_doc::AppKind::PythonEditor)),
+			(
+				"python-install",
+				editable && is(nspire_doc::AppKind::PythonEditor) && !self.handheld_rows().is_empty(),
+			),
+			("python-rerun", editable && is(nspire_doc::AppKind::PythonShell)),
+			("python-clear-history", editable && is(nspire_doc::AppKind::PythonShell)),
+			(
+				"python-var",
+				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
+			),
+		];
+		let actions = self.actions.borrow();
+		for (name, on) in enable {
+			if let Some(a) = actions.get(name) {
+				a.set_enabled(on);
+			}
+		}
+	}
+
+	/// Whether `win.<name>` is enabled.
+	pub fn action_enabled(&self, name: &str) -> bool {
+		self.actions.borrow().get(name).is_some_and(ActionExt::is_enabled)
+	}
+
+	/// Activate `win.<name>`.
+	pub fn activate(&self, name: &str) {
+		let a = self.actions.borrow().get(name).cloned();
+		if let Some(a) = a {
+			a.activate(None);
+		}
+	}
+
+	// ----- documents -----
+
+	/// The document tab shown, if the work area shows one.
+	pub fn current_tab(&self) -> Option<DocTab> {
+		let page = self.notebook.nth_page(self.notebook.current_page())?;
+		self.docs
+			.borrow()
+			.iter()
+			.find(|d| d.root.upcast_ref::<gtk::Widget>() == &page)
+			.cloned()
+	}
+
+	/// The open documents' names.
+	pub fn document_titles(&self) -> Vec<String> {
+		self.docs.borrow().iter().map(DocTab::name).collect()
+	}
+
+	/// The open document tabs.
+	pub fn tabs(&self) -> Vec<DocTab> {
+		self.docs.borrow().clone()
+	}
+
+	/// The path of the current document, if it is saved on the computer.
+	pub fn current_document_path(&self) -> Option<PathBuf> {
+		self.current_tab().and_then(|d| d.path())
+	}
+
+	/// The open tab of the document saved at `path`.
+	pub fn tab_for_path(&self, path: &Path) -> Option<DocTab> {
+		self.docs
+			.borrow()
+			.iter()
+			.find(|d| d.path().as_deref() == Some(path))
+			.cloned()
+	}
+
+	/// Open a `.tns` from the computer in a document tab.
+	pub fn open_computer_document(&self, path: PathBuf) {
+		self.spawn(|w| ops::open_document(w, Place::Computer(path)));
+	}
+
+	/// File ▸ New TI-Nspire™ Document - Handheld Page Size: `Document1`, `Document2`, ... with an empty page.
+	pub fn new_document(&self) -> DocTab {
+		self.new_document_sized(nspire_doc::PageSize::Handheld)
+	}
+
+	/// A new document laid out for `size`.
+	pub fn new_document_sized(&self, size: nspire_doc::PageSize) -> DocTab {
+		let n = self.untitled.get() + 1;
+		self.untitled.set(n);
+		let mut doc = nspire_doc::Document::empty();
+		if size != doc.page_size_kind() && doc.apply(nspire_doc::Edit::SetPageSize { size }).is_ok() {
+			doc.clear_history();
+		}
+		let tab = DocTab::new(self, doc, &crate::model::doc::untitled(n), None);
+		self.add_tab(&tab);
+		tab
+	}
+
+	/// Show a document in a new tab.
+	pub fn add_tab(&self, tab: &DocTab) {
+		let label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		label.append(&gtk::Image::from_icon_name("x-office-document"));
+		label.append(&tab.tab_label);
+		let close = gtk::Button::builder()
+			.icon_name("window-close-symbolic")
+			.css_classes(["flat", "circular"])
+			.tooltip_text("Close")
+			.build();
+		let (weak, t) = (self.downgrade(), tab.downgrade());
+		close.connect_clicked(move |_| {
+			if let (Some(w), Some(t)) = (weak.upgrade(), t.upgrade()) {
+				w.spawn(|w| async move {
+					w.close_tab(&t).await;
+				});
+			}
+		});
+		label.append(&close);
+		self.docs.borrow_mut().push(tab.clone());
+		let n = self.notebook.append_page(&tab.root, Some(&label));
+		if let Some(p) = tab.path() {
+			self.remember_recent(&p);
+		}
+		self.rebuild_docs_menu();
+		self.notebook.set_current_page(Some(n));
+		self.on_page_switched(n);
+		tab.focus_page();
+	}
+
+	fn remember_recent(&self, p: &Path) {
+		let mut c = self.config.borrow_mut();
+		c.add_recent(p);
+		if let Some(dir) = p.parent() {
+			c.set_open_folder(dir);
+		}
+		drop(c);
+		self.rebuild_recent_menu();
+	}
+
+	/// Take the keyboard focus away from `widget` and its children before they leave the window: GTK 4.22 kept
+	/// a stale focus widget when the focused widget was removed, and crashed on the next focus change.
+	pub fn release_focus(&self, widget: &gtk::Widget) {
+		if GtkWindowExt::focus(&self.win).is_some_and(|f| f == *widget || f.is_ancestor(widget)) {
+			GtkWindowExt::set_focus(&self.win, None::<&gtk::Widget>);
+		}
+	}
+
+	/// Bring a document's tab to the front.
+	pub fn show_tab(&self, tab: &DocTab) {
+		if let Some(n) = self.notebook.page_num(&tab.root) {
+			self.notebook.set_current_page(Some(n));
+		}
+	}
+
+	/// Save a document to `path` (File ▸ Save As... without the dialog).
+	pub fn save_tab_to(&self, tab: &DocTab, path: &Path) -> Result<(), String> {
+		tab.save_to(path)?;
+		self.remember_recent(path);
+		self.rebuild_docs_menu();
+		Ok(())
+	}
+
+	/// Close a document tab, asking about unsaved content first. `false` when the user cancelled.
+	pub async fn close_tab(&self, tab: &DocTab) -> bool {
+		if !ops::confirm_close(self, tab).await {
+			return false;
+		}
+		self.release_focus(tab.root.upcast_ref());
+		if let Some(n) = self.notebook.page_num(&tab.root) {
+			self.notebook.remove_page(Some(n));
+		}
+		self.docs.borrow_mut().retain(|d| d != tab);
+		self.rebuild_docs_menu();
+		self.on_page_switched(self.notebook.current_page().unwrap_or(0));
+		true
+	}
+
+	fn close_current_document(&self) {
+		if let Some(t) = self.current_tab() {
+			self.spawn(|w| async move {
+				w.close_tab(&t).await;
+			});
+		}
+	}
+
+	/// Where Utilities insert: the math field that last had the keyboard on the current page, else the active
+	/// Calculator's entry line, else a new math box on the active Notes page.
+	fn math_target(&self) -> Option<super::mathview::MathEdit> {
+		let tab = self.current_tab()?;
+		if tab.is_read_only() {
+			return None;
+		}
+		let focused =
+			super::mathview::last_focused().filter(|f| f.is_editable() && f.is_mapped() && f.is_ancestor(&tab.root));
+		focused
+			.or_else(|| tab.calc_view().map(|v| v.entry.clone()))
+			.or_else(|| tab.notes_view().and_then(|v| v.insert_math_box()))
+	}
+
+	/// Select a Documents Toolbox tab (`tools`, `sorter`, `utilities`, `explorer`).
+	pub fn show_toolbox(&self, name: &str) {
+		self.sidebar.set_visible(true);
+		if let Some(a) = self.actions.borrow().get("autohide") {
+			a.set_state(&false.to_variant());
+		}
+		if let Some((_, b)) = self.toolbox_tabs.iter().find(|(n, _)| *n == name) {
+			b.set_active(true);
+		}
+	}
+
+	/// The Documents Toolbox tab shown.
+	pub fn toolbox_page(&self) -> Option<String> {
+		self.toolbox.visible_child_name().map(|s| s.to_string())
+	}
+
+	/// A document tab changed: its name, page, edits or active application.
+	pub fn document_changed(&self, tab: &DocTab) {
+		if self.closing.get() || self.current_tab().as_ref() != Some(tab) {
+			return;
+		}
+		self.refresh_document_ui();
+	}
+
+	fn refresh_document_ui(&self) {
+		let tab = self.current_tab();
+		let title = match &tab {
+			Some(t) => format!("{} - {}", t.display_name(), super::NAME),
+			None => super::NAME.to_owned(),
+		};
+		self.win.set_title(Some(&title));
+		self.status.doc_items.set_visible(tab.is_some());
+		while let Some(c) = self.tools.first_child() {
+			self.tools.remove(&c);
+		}
+		// Refilling removes the focused row; GTK must not keep it as the focus widget (see release_focus).
+		let in_sorter = GtkWindowExt::focus(&self.win)
+			.is_some_and(|f| f == *self.sorter.upcast_ref::<gtk::Widget>() || f.is_ancestor(&self.sorter));
+		self.release_focus(self.sorter.upcast_ref());
+		self.filling_sorter.set(true);
+		match &tab {
+			Some(t) => {
+				let size = match t.doc.borrow().page_size_kind() {
+					nspire_doc::PageSize::Handheld => "Page Size: Handheld",
+					nspire_doc::PageSize::Computer => "Page Size: Computer",
+				};
+				self.status.size.set_label(size);
+				if let Some(a) = self.actions.borrow().get("preview") {
+					let preview = match t.preview() {
+						nspire_doc::PageSize::Handheld => "handheld",
+						nspire_doc::PageSize::Computer => "computer",
+					};
+					a.set_state(&preview.to_variant());
+				}
+				self.status.page.set_label(&crate::model::doc::page_label(t.page()));
+				self.status.angle.set_label(super::editor::angle_text(&t.doc.borrow()));
+				t.fill_sorter(&self.sorter);
+				match t.tools_menu() {
+					Some(m) => self.tools.append(&tools_view(&m)),
+					None => self.tools.append(&empty_tools()),
+				}
+			}
+			None => {
+				while let Some(c) = self.sorter.first_child() {
+					self.sorter.remove(&c);
+				}
+				self.tools.append(&empty_tools());
+			}
+		}
+		self.filling_sorter.set(false);
+		if in_sorter {
+			self.focus_sorter();
+		}
+		self.rebuild_docs_menu();
+		self.update_actions();
+	}
+
+	fn on_page_switched(&self, n: u32) {
+		let current = self.notebook.nth_page(Some(n)).and_then(|p| {
+			self.docs
+				.borrow()
+				.iter()
+				.position(|d| d.root.upcast_ref::<gtk::Widget>() == &p)
+		});
+		if let Some(a) = self.actions.borrow().get("document") {
+			let i = current.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1);
+			a.set_state(&i.to_variant());
+		}
+		self.refresh_document_ui();
+	}
+
+	fn rebuild_docs_menu(&self) {
+		self.docs_menu.remove_all();
+		for (i, d) in self.docs.borrow().iter().enumerate() {
+			let item = gio::MenuItem::new(Some(&format!("{} {}.tns", i + 1, d.name())), None);
+			item.set_action_and_target_value(
+				Some("win.document"),
+				Some(&i32::try_from(i).unwrap_or(i32::MAX).to_variant()),
+			);
+			self.docs_menu.append_item(&item);
+		}
+	}
+
+	fn rebuild_recent_menu(&self) {
+		self.recent_menu.remove_all();
+		for (i, p) in self.config.borrow().recent().iter().enumerate() {
+			let name = p
+				.file_stem()
+				.map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+			let item = gio::MenuItem::new(Some(&format!("{} {name}", i + 1)), None);
+			item.set_action_and_target_value(Some("win.open-recent"), Some(&p.to_string_lossy().to_variant()));
+			self.recent_menu.append_item(&item);
+		}
+	}
+
+	// ----- screen capture -----
+
+	/// Add a capture: Screen Capture window, clipboard, popup.
+	pub fn add_capture(&self, shot: nspire_link::Screenshot) {
+		let texture = self.captures.add(shot);
+		self.win.clipboard().set_texture(&texture);
+		self.show_toast();
+	}
+
+	/// The text shown in progress dialogs for a place.
+	pub fn place_text(&self, p: &Place) -> String {
+		place_text(self, p)
+	}
+}
+
+/// The Document Tools tab: the active application's menus, each a heading with its items.
+fn tools_view(menu: &gio::Menu) -> gtk::Widget {
+	let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+	for s in 0..menu.n_items() {
+		let Some(section) = menu.item_link(s, gio::MENU_LINK_SECTION) else {
+			continue;
+		};
+		for i in 0..section.n_items() {
+			let label = section
+				.item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, Some(glib::VariantTy::STRING))
+				.and_then(|v| v.get::<String>())
+				.unwrap_or_default();
+			let Some(sub) = section.item_link(i, gio::MENU_LINK_SUBMENU) else {
+				continue;
+			};
+			let items = gtk::Box::new(gtk::Orientation::Vertical, 0);
+			for k in 0..sub.n_items() {
+				let text = sub
+					.item_attribute_value(k, gio::MENU_ATTRIBUTE_LABEL, Some(glib::VariantTy::STRING))
+					.and_then(|v| v.get::<String>())
+					.unwrap_or_default();
+				let action = sub
+					.item_attribute_value(k, gio::MENU_ATTRIBUTE_ACTION, Some(glib::VariantTy::STRING))
+					.and_then(|v| v.get::<String>())
+					.unwrap_or_default();
+				let l = gtk::Label::builder().label(&text).xalign(0.0).build();
+				let button = gtk::Button::builder()
+					.child(&l)
+					.action_name(action.as_str())
+					.css_classes(["flat"])
+					.build();
+				button.set_action_target_value(sub.item_attribute_value(k, gio::MENU_ATTRIBUTE_TARGET, None).as_ref());
+				items.append(&button);
+			}
+			let e = gtk::Expander::builder()
+				.label(&label)
+				.child(&items)
+				.expanded(true)
+				.build();
+			b.append(&e);
+		}
+	}
+	b.upcast()
+}
+
+/// TI's Document Tools text when the page has no application with menus.
+fn empty_tools() -> gtk::Widget {
+	let l = gtk::Label::builder()
+		.label("Insert an application to enable this view.")
+		.wrap(true)
+		.margin_top(12)
+		.build();
+	l.add_css_class("dim-label");
+	l.upcast()
+}
+
+/// List a computer folder.
+fn list_computer(dir: &Path) -> std::io::Result<Vec<Row>> {
+	let mut rows = Vec::new();
+	for e in std::fs::read_dir(dir)? {
+		let Ok(e) = e else { continue };
+		let name = e.file_name().to_string_lossy().into_owned();
+		if name.starts_with('.') {
+			continue;
+		}
+		let path = e.path();
+		// Follow symlinks for the kind and size; skip broken ones.
+		let Ok(meta) = std::fs::metadata(&path) else { continue };
+		rows.push(Row {
+			entry: Entry::file(&name, meta.is_dir(), meta.len()),
+			place: Place::Computer(path),
+		});
+	}
+	Ok(rows)
+}

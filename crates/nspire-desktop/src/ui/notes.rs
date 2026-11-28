@@ -1,0 +1,1024 @@
+//! The Notes page: rich text (bold, italic, underline, strikethrough, subscript, superscript; TI's title and
+//! subheading styles) with live math boxes (structural 2D fields stored as linear text) evaluated by the problem's
+//! CAS, and images. A Q&A page shows its question with its answer below. Typing is stored paragraph by paragraph
+//! through `nspire-doc`'s Notes view, so paragraphs the user did not touch keep their XML.
+
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib, pango};
+use nspire_cas::Cas;
+use nspire_doc::apps::{App, ImageRef, Inline, MathBox, Notes, NotesEdit, TextFormat, TextStyle};
+use nspire_doc::image::Image;
+use nspire_doc::{Edit, PaneId};
+
+use super::dialogs;
+use super::editor::{DocTab, WeakTab};
+use super::mathview::{self, MathEdit, MathView};
+use crate::model::doc::{self as model, Piece};
+
+/// Typing is stored after this pause.
+const FLUSH_DELAY: Duration = Duration::from_millis(600);
+
+/// What a child anchor in the text holds.
+#[derive(Clone)]
+enum Anchor {
+	Math {
+		entry: MathEdit,
+		result: gtk::Box,
+		original: Option<MathBox>,
+		active: bool,
+	},
+	Keep(Inline),
+}
+
+/// A Notes pane. Clones share it.
+#[derive(Clone)]
+pub struct NotesView(Rc<Inner>);
+
+/// Its widgets and state.
+pub struct Inner {
+	/// The pane's widget.
+	pub root: gtk::Box,
+	/// The text.
+	pub view: gtk::TextView,
+	buffer: gtk::TextBuffer,
+	tab: WeakTab,
+	pane: PaneId,
+	/// This view edits the answer of a Q&A page.
+	answer_part: bool,
+	/// The answer's view, on a Q&A page.
+	answer: Option<NotesView>,
+	/// The answer had the keyboard last.
+	answer_focus: Cell<bool>,
+	anchors: RefCell<Vec<(gtk::TextChildAnchor, Anchor)>>,
+	default_format: Cell<TextFormat>,
+	typing: Cell<(TextFormat, TextStyle, Option<u32>)>,
+	inserted: Cell<Option<(i32, i32)>>,
+	loading: Cell<bool>,
+	timer: RefCell<Option<glib::SourceId>>,
+	detached: Cell<bool>,
+	/// Edits stored before the next paragraph changes (an inserted image's attachment).
+	pending: RefCell<Vec<Edit>>,
+}
+
+impl std::ops::Deref for NotesView {
+	type Target = Inner;
+
+	fn deref(&self) -> &Inner {
+		&self.0
+	}
+}
+
+const FORMAT_TAGS: [&str; 6] = ["bold", "italic", "underline", "strike", "subscript", "superscript"];
+const STYLE_TAGS: [(&str, TextStyle); 3] = [
+	("title", TextStyle::Title),
+	("subhead", TextStyle::Subhead),
+	("keyword", TextStyle::Keyword),
+];
+
+fn tag_table() -> gtk::TextTagTable {
+	let t = gtk::TextTagTable::new();
+	for tag in [
+		gtk::TextTag::builder().name("bold").weight(700).build(),
+		gtk::TextTag::builder()
+			.name("italic")
+			.style(pango::Style::Italic)
+			.build(),
+		gtk::TextTag::builder()
+			.name("underline")
+			.underline(pango::Underline::Single)
+			.build(),
+		gtk::TextTag::builder().name("strike").strikethrough(true).build(),
+		gtk::TextTag::builder()
+			.name("subscript")
+			.rise(-3 * pango::SCALE)
+			.scale(0.75)
+			.build(),
+		gtk::TextTag::builder()
+			.name("superscript")
+			.rise(4 * pango::SCALE)
+			.scale(0.75)
+			.build(),
+		gtk::TextTag::builder().name("title").scale(1.6).weight(700).build(),
+		gtk::TextTag::builder().name("subhead").scale(1.25).weight(700).build(),
+		gtk::TextTag::builder().name("keyword").weight(600).build(),
+	] {
+		t.add(&tag);
+	}
+	t
+}
+
+/// Format, style and format entry of the text at `it` (its tags always spell out the whole format).
+fn attrs(it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
+	let mut f = TextFormat::default();
+	let mut style = TextStyle::Word;
+	let mut id = None;
+	for tag in it.tags() {
+		let Some(name) = tag.name() else { continue };
+		match name.as_str() {
+			"bold" => f.bold = true,
+			"italic" => f.italic = true,
+			"underline" => f.underline = true,
+			"strike" => f.strike = true,
+			"subscript" => f.subscript = true,
+			"superscript" => f.superscript = true,
+			n => {
+				if let Some((_, s)) = STYLE_TAGS.iter().find(|(t, _)| *t == n) {
+					style = *s;
+				} else if let Some(i) = n.strip_prefix("fmt:").and_then(|i| i.parse().ok()) {
+					id = Some(i);
+				}
+			}
+		}
+	}
+	(f, style, id)
+}
+
+/// `format` with one attribute toggled; subscript and superscript exclude each other.
+fn toggled(mut f: TextFormat, which: &str) -> TextFormat {
+	match which {
+		"bold" => f.bold = !f.bold,
+		"italic" => f.italic = !f.italic,
+		"underline" => f.underline = !f.underline,
+		"strike" => f.strike = !f.strike,
+		"subscript" => {
+			f.subscript = !f.subscript;
+			f.superscript &= !f.subscript;
+		}
+		"superscript" => {
+			f.superscript = !f.superscript;
+			f.subscript &= !f.superscript;
+		}
+		_ => {}
+	}
+	f
+}
+
+/// An image as a picture at its own size.
+fn picture(image: &Image) -> gtk::Picture {
+	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
+	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
+	let texture = gdk::MemoryTexture::new(
+		w,
+		h,
+		gdk::MemoryFormat::R8g8b8a8,
+		&glib::Bytes::from(&image.rgba),
+		image.width as usize * 4,
+	);
+	let p = gtk::Picture::for_paintable(&texture);
+	p.set_can_shrink(false);
+	p
+}
+
+impl NotesView {
+	/// The view of `notes` on `pane`; a Q&A page gets its answer below the question.
+	pub fn new(tab: &DocTab, pane: PaneId, notes: &Notes) -> NotesView {
+		let answer = notes
+			.answer
+			.as_deref()
+			.map(|a| NotesView::build(tab, pane, a, true, None));
+		NotesView::build(tab, pane, notes, false, answer)
+	}
+
+	fn build(tab: &DocTab, pane: PaneId, notes: &Notes, answer_part: bool, answer: Option<NotesView>) -> NotesView {
+		let buffer = gtk::TextBuffer::new(Some(&tag_table()));
+		buffer.set_enable_undo(false);
+		let view = gtk::TextView::builder()
+			.buffer(&buffer)
+			.wrap_mode(gtk::WrapMode::WordChar)
+			.top_margin(8)
+			.left_margin(8)
+			.right_margin(8)
+			.editable(!notes.legacy && !tab.is_read_only())
+			.build();
+		view.add_css_class("notes-text");
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		if !answer_part {
+			let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+			bar.add_css_class("format-bar");
+			for (icon, label, tip, action) in [
+				("format-text-bold-symbolic", "", "Bold", "win.notes-bold"),
+				("format-text-italic-symbolic", "", "Italic", "win.notes-italic"),
+				("format-text-underline-symbolic", "", "Underline", "win.notes-underline"),
+				(
+					"format-text-strikethrough-symbolic",
+					"",
+					"Strikethrough",
+					"win.notes-strike",
+				),
+				("", "x\u{b2}", "Superscript", "win.notes-superscript"),
+				("", "x\u{2082}", "Subscript", "win.notes-subscript"),
+			] {
+				let b = gtk::Button::builder()
+					.tooltip_text(tip)
+					.action_name(action)
+					.css_classes(["flat"])
+					.focus_on_click(false)
+					.build();
+				if icon.is_empty() {
+					b.set_label(label);
+				} else {
+					b.set_icon_name(icon);
+				}
+				bar.append(&b);
+			}
+			root.append(&bar);
+		}
+		root.append(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build());
+		if let Some(a) = &answer {
+			let label = gtk::Label::new(Some("Answer"));
+			label.set_xalign(0.0);
+			label.add_css_class("format-bar");
+			label.add_css_class("heading");
+			root.append(&label);
+			root.append(&a.root);
+		}
+		let v = NotesView(Rc::new(Inner {
+			root,
+			view,
+			buffer,
+			tab: tab.downgrade(),
+			pane,
+			answer_part,
+			answer,
+			answer_focus: Cell::new(false),
+			anchors: RefCell::new(Vec::new()),
+			default_format: Cell::new(notes.format_of(None)),
+			typing: Cell::new((notes.format_of(None), TextStyle::Word, None)),
+			inserted: Cell::new(None),
+			loading: Cell::new(false),
+			timer: RefCell::new(None),
+			detached: Cell::new(false),
+			pending: RefCell::new(Vec::new()),
+		}));
+		v.load(notes);
+		v.connect_signals();
+		v.evaluate_own();
+		v
+	}
+
+	fn connect_signals(&self) {
+		let weak = Rc::downgrade(&self.0);
+		self.buffer.connect_insert_text(move |_, it, text| {
+			if let Some(v) = weak.upgrade() {
+				let n = i32::try_from(text.chars().count()).unwrap_or(i32::MAX);
+				v.inserted.set(Some((it.offset(), n)));
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		self.buffer.connect_changed(move |_| {
+			let Some(v) = weak.upgrade().map(NotesView) else { return };
+			if v.loading.get() {
+				return;
+			}
+			if let Some((at, n)) = v.inserted.take() {
+				v.tag_typed(at, n);
+			}
+			v.schedule_flush();
+		});
+		let weak = Rc::downgrade(&self.0);
+		self.buffer.connect_mark_set(move |buf, it, mark| {
+			let Some(v) = weak.upgrade().map(NotesView) else { return };
+			if !v.loading.get() && *mark == buf.get_insert() {
+				v.typing.set(v.attrs_before(it));
+			}
+		});
+		let focus = gtk::EventControllerFocus::new();
+		let weak = Rc::downgrade(&self.0);
+		focus.connect_leave(move |_| {
+			if let Some(v) = weak.upgrade() {
+				NotesView(v).flush();
+			}
+		});
+		self.view.add_controller(focus);
+		if let Some(a) = &self.answer {
+			for (w, on) in [(&a.view, true), (&self.view, false)] {
+				let f = gtk::EventControllerFocus::new();
+				let weak = Rc::downgrade(&self.0);
+				f.connect_enter(move |_| {
+					if let Some(v) = weak.upgrade() {
+						v.answer_focus.set(on);
+					}
+				});
+				w.add_controller(f);
+			}
+		}
+	}
+
+	/// The view format and insert commands go to: the answer's when it had the keyboard last.
+	fn target(&self) -> NotesView {
+		match &self.answer {
+			Some(a) if self.answer_focus.get() => a.clone(),
+			_ => self.clone(),
+		}
+	}
+
+	/// This view and the answer's.
+	fn parts(&self) -> Vec<NotesView> {
+		std::iter::once(self.clone()).chain(self.answer.clone()).collect()
+	}
+
+	/// The answer's view, on a Q&A page (tests read it).
+	pub fn answer(&self) -> Option<NotesView> {
+		self.answer.clone()
+	}
+
+	/// The format typed text gets: that of the character before `it` in its paragraph, else after it.
+	fn attrs_before(&self, it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
+		let default = self.default_format.get();
+		let mut before = *it;
+		if before.backward_char() && before.char() != '\n' && before.child_anchor().is_none() {
+			return attrs(&before);
+		}
+		if !it.is_end() && it.char() != '\n' && it.child_anchor().is_none() {
+			return attrs(it);
+		}
+		(default, TextStyle::Word, None)
+	}
+
+	fn tags_for(&self, format: TextFormat, style: TextStyle, id: Option<u32>) -> Vec<gtk::TextTag> {
+		let table = self.buffer.tag_table();
+		let mut names: Vec<String> = Vec::new();
+		for (on, n) in [
+			(format.bold, "bold"),
+			(format.italic, "italic"),
+			(format.underline, "underline"),
+			(format.strike, "strike"),
+			(format.subscript, "subscript"),
+			(format.superscript, "superscript"),
+		] {
+			if on {
+				names.push(n.to_owned());
+			}
+		}
+		if let Some((n, _)) = STYLE_TAGS.iter().find(|(_, s)| *s == style) {
+			names.push((*n).to_owned());
+		}
+		if let Some(i) = id {
+			let n = format!("fmt:{i}");
+			if table.lookup(&n).is_none() {
+				table.add(&gtk::TextTag::new(Some(&n)));
+			}
+			names.push(n);
+		}
+		names.iter().filter_map(|n| table.lookup(n)).collect()
+	}
+
+	/// Give text just typed (or pasted) the typing format.
+	fn tag_typed(&self, at: i32, n: i32) {
+		let start = self.buffer.iter_at_offset(at);
+		let end = self.buffer.iter_at_offset(at + n);
+		let (format, style, id) = self.typing.get();
+		let table = self.buffer.tag_table();
+		let mut stale = Vec::new();
+		table.foreach(|t| stale.push(t.clone()));
+		for t in stale {
+			self.buffer.remove_tag(&t, &start, &end);
+		}
+		for t in self.tags_for(format, style, id) {
+			self.buffer.apply_tag(&t, &start, &end);
+		}
+	}
+
+	fn load(&self, notes: &Notes) {
+		self.loading.set(true);
+		self.buffer.set_text("");
+		self.anchors.borrow_mut().clear();
+		for (i, p) in notes.paragraphs.iter().enumerate() {
+			let mut end = self.buffer.end_iter();
+			if i > 0 {
+				self.buffer.insert(&mut end, "\n");
+			}
+			for piece in model::pieces_of(notes, p) {
+				let mut end = self.buffer.end_iter();
+				self.insert_piece(&mut end, piece);
+			}
+		}
+		self.buffer.place_cursor(&self.buffer.start_iter());
+		self.loading.set(false);
+	}
+
+	fn insert_piece(&self, it: &mut gtk::TextIter, piece: Piece) {
+		match piece {
+			Piece::Text {
+				text,
+				format,
+				id,
+				style,
+			} => {
+				let tags = self.tags_for(format, style, id);
+				let refs: Vec<&gtk::TextTag> = tags.iter().collect();
+				self.buffer.insert_with_tags(it, &text, &refs);
+			}
+			Piece::Math { text, original, active } => {
+				self.insert_math(it, &text, original, active);
+			}
+			Piece::Keep(inline) => {
+				let image = match (&inline, self.tab.upgrade()) {
+					(Inline::Image(i), Some(tab)) => tab
+						.doc
+						.borrow()
+						.file(&i.name)
+						.and_then(|f| Image::from_bmp(&f.data).ok()),
+					_ => None,
+				};
+				self.insert_keep(it, inline, image.as_ref());
+			}
+		}
+	}
+
+	/// Content shown but not edited: an image (drawn when its attachment decodes), chemistry boxes, shapes.
+	fn insert_keep(&self, it: &mut gtk::TextIter, inline: Inline, image: Option<&Image>) -> gtk::TextChildAnchor {
+		let anchor = self.buffer.create_child_anchor(it);
+		let w: gtk::Widget = match (&inline, image) {
+			(Inline::Image(_), Some(img)) => picture(img).upcast(),
+			_ => {
+				let text = match &inline {
+					Inline::Image(i) => format!("[{}]", i.name),
+					_ => "[\u{2026}]".to_owned(),
+				};
+				let l = gtk::Label::new(Some(&text));
+				l.add_css_class("dim-label");
+				l.upcast()
+			}
+		};
+		self.view.add_child_at_anchor(&w, &anchor);
+		self.anchors.borrow_mut().push((anchor.clone(), Anchor::Keep(inline)));
+		anchor
+	}
+
+	fn insert_math(&self, it: &mut gtk::TextIter, text: &str, original: Option<MathBox>, active: bool) -> MathEdit {
+		let anchor = self.buffer.create_child_anchor(it);
+		let entry = MathEdit::new();
+		entry.set_text(text);
+		entry.set_editable(self.view.is_editable());
+		entry.add_css_class("flat");
+		entry.update_property(&[gtk::accessible::Property::Label("Math Box")]);
+		let result = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		let b = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		b.add_css_class("math-box");
+		if !active {
+			b.add_css_class("dim-label");
+		}
+		b.append(&entry);
+		b.append(&result);
+		self.view.add_child_at_anchor(&b, &anchor);
+		let weak = Rc::downgrade(&self.0);
+		let r = result.clone();
+		entry.connect_activate(move |e| {
+			if let Some(v) = weak.upgrade().map(NotesView) {
+				v.flush();
+				let active = v
+					.anchors
+					.borrow()
+					.iter()
+					.any(|(_, a)| matches!(a, Anchor::Math { entry, active: true, .. } if entry == e));
+				if active {
+					v.evaluate_box(e, &r);
+				}
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		entry.connect_changed(move |_| {
+			if let Some(v) = weak.upgrade().map(NotesView)
+				&& !v.loading.get()
+			{
+				v.schedule_flush();
+			}
+		});
+		self.anchors.borrow_mut().push((
+			anchor,
+			Anchor::Math {
+				entry: entry.clone(),
+				result,
+				original,
+				active,
+			},
+		));
+		entry
+	}
+
+	/// The text as paragraphs of pieces.
+	fn pieces(&self) -> Vec<Vec<Piece>> {
+		let anchors = self.anchors.borrow();
+		let mut paras: Vec<Vec<Piece>> = vec![Vec::new()];
+		let mut it = self.buffer.start_iter();
+		while !it.is_end() {
+			let Some(para) = paras.last_mut() else { break };
+			if let Some(a) = it.child_anchor() {
+				match anchors.iter().find(|(x, _)| *x == a).map(|(_, k)| k) {
+					Some(Anchor::Math {
+						entry,
+						original,
+						active,
+						..
+					}) => para.push(Piece::Math {
+						text: entry.text(),
+						original: original.clone(),
+						active: *active,
+					}),
+					Some(Anchor::Keep(i)) => para.push(Piece::Keep(i.clone())),
+					None => {}
+				}
+			} else if it.char() == '\n' {
+				paras.push(Vec::new());
+			} else {
+				let (format, style, id) = attrs(&it);
+				let c = it.char();
+				match para.last_mut() {
+					Some(Piece::Text {
+						text,
+						format: f,
+						style: s,
+						id: i,
+					}) if *f == format && *s == style && *i == id => text.push(c),
+					_ => para.push(Piece::Text {
+						text: c.to_string(),
+						format,
+						id,
+						style,
+					}),
+				}
+			}
+			it.forward_char();
+		}
+		paras
+	}
+
+	fn schedule_flush(&self) {
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+		let weak = Rc::downgrade(&self.0);
+		let id = glib::timeout_add_local_once(FLUSH_DELAY, move || {
+			if let Some(v) = weak.upgrade() {
+				v.timer.borrow_mut().take();
+				NotesView(v).flush();
+			}
+		});
+		*self.timer.borrow_mut() = Some(id);
+	}
+
+	/// The page is re-rendered: this view never stores again.
+	pub fn detach(&self) {
+		if let Some(a) = &self.answer {
+			a.detach();
+		}
+		self.detached.set(true);
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+	}
+
+	/// Store the paragraphs that changed since the document last saw them, as one undo step.
+	pub fn flush(&self) {
+		if let Some(a) = &self.answer {
+			a.flush();
+		}
+		self.store();
+	}
+
+	/// [`NotesView::flush`] for this part only; `false` when the document refused the change.
+	fn store(&self) -> bool {
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+		if self.detached.get() {
+			return true;
+		}
+		if !self.view.is_editable() {
+			return true;
+		}
+		let Some(tab) = self.tab.upgrade() else { return true };
+		let notes = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::Notes(n)) => n,
+			_ => return true,
+		};
+		let notes = match (self.answer_part, notes) {
+			(false, n) => n,
+			(true, Notes { answer: Some(a), .. }) => *a,
+			(true, _) => return true,
+		};
+		let old: Vec<Vec<Piece>> = notes.paragraphs.iter().map(|p| model::pieces_of(&notes, p)).collect();
+		let new = self.pieces();
+		let mut pre = 0;
+		while pre < old.len() && pre < new.len() && model::same_pieces(&old[pre], &new[pre]) {
+			pre += 1;
+		}
+		let mut suf = 0;
+		while suf < old.len() - pre
+			&& suf < new.len() - pre
+			&& model::same_pieces(&old[old.len() - 1 - suf], &new[new.len() - 1 - suf])
+		{
+			suf += 1;
+		}
+		let lead: Vec<Edit> = self.pending.borrow_mut().drain(..).collect();
+		if (old.len() - pre - suf, new.len() - pre - suf) == (0, 0) {
+			return true;
+		}
+		// The formats this change needs that the note lacks.
+		let mut added = Vec::new();
+		for p in &new[pre..new.len() - suf] {
+			model::paragraph_of(p, &notes, &mut added, false);
+		}
+		let explicit = !notes.formats.is_empty() || !added.is_empty();
+		if notes.formats.is_empty() && !added.is_empty() {
+			// The note gets its first formatManager: every run then names its format, as TI writes it.
+			(pre, suf) = (0, 0);
+		}
+		let (om, nm) = (old.len() - pre - suf, new.len() - pre - suf);
+		added.clear();
+		let mut paras = Vec::new();
+		for k in 0..om.min(nm) {
+			paras.push(NotesEdit::SetParagraph {
+				index: pre + k,
+				paragraph: model::paragraph_of(&new[pre + k], &notes, &mut added, explicit),
+			});
+		}
+		for k in om..nm {
+			paras.push(NotesEdit::InsertParagraph {
+				index: pre + k,
+				paragraph: model::paragraph_of(&new[pre + k], &notes, &mut added, explicit),
+			});
+		}
+		for _ in nm..om {
+			paras.push(NotesEdit::RemoveParagraph(pre + nm));
+		}
+		let answer = self.answer_part;
+		let edits = lead
+			.into_iter()
+			.chain(
+				added
+					.into_iter()
+					.map(|(id, format)| NotesEdit::AddFormat { id, format })
+					.chain(paras)
+					.map(|edit| Edit::Notes {
+						pane: self.pane,
+						edit: if answer {
+							NotesEdit::Answer(Box::new(edit))
+						} else {
+							edit
+						},
+					}),
+			)
+			.collect();
+		tab.transaction("Edit Notes", edits, Some(self.pane), false)
+	}
+
+	/// Format ▸ Bold / Italic / Underline / Strikethrough / Superscript / Subscript (`bold`, `italic`, `underline`,
+	/// `strike`, `superscript`, `subscript`): toggles the selection, or the format of what is typed next.
+	pub fn toggle(&self, which: &str) {
+		let v = self.target();
+		if !Rc::ptr_eq(&v.0, &self.0) {
+			return v.toggle(which);
+		}
+		if !self.view.is_editable() || !FORMAT_TAGS.contains(&which) {
+			return;
+		}
+		if let Some((start, end)) = self.buffer.selection_bounds() {
+			let table = self.buffer.tag_table();
+			let Some(tag) = table.lookup(which) else {
+				return;
+			};
+			let mut it = start;
+			let mut all = true;
+			while it < end {
+				if it.char() != '\n' && it.child_anchor().is_none() && !it.has_tag(&tag) {
+					all = false;
+					break;
+				}
+				it.forward_char();
+			}
+			if all {
+				self.buffer.remove_tag(&tag, &start, &end);
+			} else {
+				let other = match which {
+					"subscript" => table.lookup("superscript"),
+					"superscript" => table.lookup("subscript"),
+					_ => None,
+				};
+				if let Some(o) = other {
+					self.buffer.remove_tag(&o, &start, &end);
+				}
+				self.buffer.apply_tag(&tag, &start, &end);
+			}
+			self.schedule_flush();
+		} else {
+			let (f, s, id) = self.typing.get();
+			self.typing.set((toggled(f, which), s, id));
+		}
+		self.view.grab_focus();
+	}
+
+	/// Insert ▸ Math Box (Ctrl+M) at the cursor; the new box has the keyboard.
+	pub fn insert_math_box(&self) -> Option<MathEdit> {
+		let v = self.target();
+		if !Rc::ptr_eq(&v.0, &self.0) {
+			return v.insert_math_box();
+		}
+		if !self.view.is_editable() {
+			return None;
+		}
+		let mut it = self.buffer.iter_at_mark(&self.buffer.get_insert());
+		let entry = self.insert_math(&mut it, "", None, true);
+		entry.grab_focus();
+		self.schedule_flush();
+		Some(entry)
+	}
+
+	/// Insert ▸ Image...: `image` at the cursor, stored with its attachment as one undo step.
+	pub fn insert_image(&self, image: Image) -> bool {
+		let v = self.target();
+		if !Rc::ptr_eq(&v.0, &self.0) {
+			return v.insert_image(image);
+		}
+		if !self.view.is_editable() {
+			return false;
+		}
+		let Some(tab) = self.tab.upgrade() else { return false };
+		self.flush();
+		let name = tab.doc.borrow().next_image_name(&image);
+		let name = match name {
+			Ok(n) => n,
+			Err(e) => {
+				if let Some(w) = tab.window() {
+					dialogs::show_error(w.win.upcast_ref(), e.to_string());
+				}
+				return false;
+			}
+		};
+		let mut it = self.buffer.iter_at_mark(&self.buffer.get_insert());
+		let inline = Inline::Image(ImageRef::new(&name, image.width, image.height));
+		let anchor = self.insert_keep(&mut it, inline, Some(&image));
+		self.pending.borrow_mut().push(Edit::AddImage { image });
+		if self.store() {
+			return true;
+		}
+		// Refused (the error is shown): the text goes back to what the document holds.
+		self.loading.set(true);
+		let mut start = self.buffer.iter_at_child_anchor(&anchor);
+		let mut end = start;
+		end.forward_char();
+		self.buffer.delete(&mut start, &mut end);
+		self.anchors.borrow_mut().retain(|(a, _)| *a != anchor);
+		self.loading.set(false);
+		false
+	}
+
+	/// Actions ▸ Evaluate: every active math box again.
+	pub fn evaluate_all(&self) {
+		for v in self.parts() {
+			v.evaluate_own();
+		}
+	}
+
+	fn evaluate_own(&self) {
+		let boxes: Vec<(MathEdit, gtk::Box)> = self
+			.anchors
+			.borrow()
+			.iter()
+			.filter_map(|(_, a)| match a {
+				Anchor::Math {
+					entry,
+					result,
+					active: true,
+					..
+				} => Some((entry.clone(), result.clone())),
+				_ => None,
+			})
+			.collect();
+		for (entry, result) in boxes {
+			self.evaluate_box(&entry, &result);
+		}
+	}
+
+	/// The part (question or answer) whose editable text holds `entry`.
+	fn part_of(&self, entry: &MathEdit) -> Option<NotesView> {
+		self.parts().into_iter().find(|v| {
+			v.view.is_editable()
+				&& v.anchors
+					.borrow()
+					.iter()
+					.any(|(_, a)| matches!(a, Anchor::Math { entry: e, .. } if e == entry))
+		})
+	}
+
+	/// Actions ▸ Deactivate (`false`) and Activate: the math box that last had the keyboard. A deactivated box
+	/// keeps the result it shows and is not evaluated again until it is activated.
+	pub fn set_active(&self, active: bool) {
+		let Some(entry) = mathview::last_focused() else { return };
+		let Some(v) = self.part_of(&entry) else { return };
+		let result = {
+			let mut anchors = v.anchors.borrow_mut();
+			let Some((result, flag)) = anchors.iter_mut().find_map(|(_, a)| match a {
+				Anchor::Math {
+					entry: e,
+					result,
+					active: flag,
+					..
+				} if *e == entry => Some((result.clone(), flag)),
+				_ => None,
+			}) else {
+				return;
+			};
+			if *flag == active {
+				return;
+			}
+			*flag = active;
+			result
+		};
+		if let Some(frame) = entry.parent() {
+			if active {
+				frame.remove_css_class("dim-label");
+			} else {
+				frame.add_css_class("dim-label");
+			}
+		}
+		v.flush();
+		if active {
+			v.evaluate_box(&entry, &result);
+		}
+	}
+
+	/// Actions ▸ Evaluate Selection: the selected part of the math box that last had the keyboard is replaced by its
+	/// result.
+	pub fn evaluate_selection(&self) {
+		let Some(entry) = mathview::last_focused() else { return };
+		if self.part_of(&entry).is_none() {
+			return;
+		}
+		let Some(text) = entry.editor().copy() else { return };
+		let Some(tab) = self.tab.upgrade() else { return };
+		let window = tab.window();
+		let fail = move |msg: String| {
+			if let Some(w) = &window {
+				dialogs::show_error(w.win.upcast_ref(), msg);
+			}
+		};
+		let node = match nspire_math::parse(&text) {
+			Ok(n) => n,
+			Err(e) => return fail(format!("Error: {}", e.message)),
+		};
+		let settings = tab.doc.borrow().display_settings();
+		let cas = tab.cas(self.pane.problem);
+		glib::spawn_future_local(async move {
+			match cas.call(move |c| c.evaluate(&node, &settings)).await {
+				Some(Ok(o)) => entry.insert_text(&nspire_math::to_linear(&o.display)),
+				Some(Err(e)) => fail(model::error_text(&e)),
+				None => fail("Error: Internal error".to_owned()),
+			}
+		});
+	}
+
+	fn evaluate_box(&self, entry: &MathEdit, result: &gtk::Box) {
+		let show = |r: &gtk::Box, w: Option<gtk::Widget>| {
+			while let Some(c) = r.first_child() {
+				r.remove(&c);
+			}
+			if let Some(w) = w {
+				r.append(&gtk::Label::new(Some("\u{2192}")));
+				r.append(&w);
+			}
+		};
+		let text = entry.text();
+		let Some(tab) = self.tab.upgrade() else { return };
+		if text.trim().is_empty() {
+			show(result, None);
+			return;
+		}
+		let node = match nspire_math::parse(&text) {
+			Ok(n) => n,
+			Err(e) => {
+				show(
+					result,
+					Some(gtk::Label::new(Some(&format!("Error: {}", e.message))).upcast()),
+				);
+				return;
+			}
+		};
+		let settings = tab.doc.borrow().display_settings();
+		let cas = tab.cas(self.pane.problem);
+		let r = result.clone();
+		glib::spawn_future_local(async move {
+			let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
+			let w: gtk::Widget = match out {
+				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
+				Some(Err(e)) => gtk::Label::new(Some(&model::error_text(&e))).upcast(),
+				None => gtk::Label::new(Some("Error: Internal error")).upcast(),
+			};
+			r.set_widget_name("evaluated");
+			show(&r, Some(w));
+		});
+	}
+
+	/// The text with math boxes as their linear text (tests read it).
+	pub fn text(&self) -> String {
+		self.pieces()
+			.iter()
+			.map(|p| {
+				p.iter()
+					.map(|x| match x {
+						Piece::Text { text, .. } | Piece::Math { text, .. } => text.as_str(),
+						Piece::Keep(_) => "",
+					})
+					.collect::<String>()
+			})
+			.collect::<Vec<_>>()
+			.join("\n")
+	}
+
+	/// The results shown after the math boxes, as linear text (tests read them).
+	pub fn results(&self) -> Vec<String> {
+		self.anchors
+			.borrow()
+			.iter()
+			.filter_map(|(_, a)| match a {
+				Anchor::Math { result, .. } => {
+					let w = result.last_child()?;
+					Some(match w.downcast_ref::<MathView>() {
+						Some(m) => m.node().map(|n| nspire_math::to_linear(&n)).unwrap_or_default(),
+						None => w
+							.downcast_ref::<gtk::Label>()
+							.map(|l| l.label().to_string())
+							.unwrap_or_default(),
+					})
+				}
+				Anchor::Keep(_) => None,
+			})
+			.collect()
+	}
+
+	/// The math boxes in order (tests type into them).
+	pub fn math_boxes(&self) -> Vec<MathEdit> {
+		self.anchors
+			.borrow()
+			.iter()
+			.filter_map(|(_, a)| match a {
+				Anchor::Math { entry, .. } => Some(entry.clone()),
+				Anchor::Keep(_) => None,
+			})
+			.collect()
+	}
+
+	/// The pictures of the images shown (tests read their sizes).
+	pub fn pictures(&self) -> Vec<gtk::Picture> {
+		self.anchors
+			.borrow()
+			.iter()
+			.flat_map(|(a, _)| a.widgets())
+			.filter_map(|w| w.downcast::<gtk::Picture>().ok())
+			.collect()
+	}
+
+	/// The underlying buffer (tests type and select through it).
+	pub fn buffer(&self) -> gtk::TextBuffer {
+		self.buffer.clone()
+	}
+}
+
+/// An image file (PNG, JPEG, BMP) for a Notes page, at its own size.
+pub fn load_image(path: &Path) -> Result<Image, String> {
+	let texture = gdk::Texture::from_filename(path).map_err(|e| e.to_string())?;
+	let mut d = gdk::TextureDownloader::new(&texture);
+	d.set_format(gdk::MemoryFormat::R8g8b8a8);
+	let (bytes, stride) = d.download_bytes();
+	let (w, h) = (
+		u32::try_from(texture.width()).unwrap_or(0),
+		u32::try_from(texture.height()).unwrap_or(0),
+	);
+	model::image_on_white(w, h, stride, &bytes).ok_or_else(|| "The image could not be read.".to_owned())
+}
+
+/// Insert ▸ Image...: a chooser for PNG, JPEG and BMP files; the image goes into the active Notes page.
+pub async fn insert_image_dialog(tab: DocTab) {
+	let Some(w) = tab.window() else { return };
+	let filter = gtk::FileFilter::new();
+	filter.set_name(Some("Images (*.png, *.jpg, *.jpeg, *.bmp)"));
+	for s in ["png", "jpg", "jpeg", "bmp"] {
+		filter.add_suffix(s);
+	}
+	let filters = gio::ListStore::new::<gtk::FileFilter>();
+	filters.append(&filter);
+	let dialog = gtk::FileDialog::builder()
+		.title("Insert Image")
+		.modal(true)
+		.filters(&filters)
+		.default_filter(&filter)
+		.build();
+	let Ok(file) = dialog.open_future(Some(&w.win)).await else {
+		return;
+	};
+	let Some(path) = file.path() else { return };
+	match load_image(&path) {
+		Ok(image) => {
+			if let Some(v) = tab.notes_view() {
+				v.insert_image(image);
+			}
+		}
+		Err(msg) => dialogs::error(&w.win, &msg).await,
+	}
+}

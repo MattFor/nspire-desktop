@@ -1,0 +1,1375 @@
+//! An open document in a work-area tab: the page frame (`◀ 1.1 ▶`, document name, angle mode), the current
+//! page's applications, edits with undo and redo through `nspire-doc`'s journal, one CAS engine per problem and
+//! the Python session of the document's Shell pages.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use nspire_doc::apps::{App, AppKind, NewApp};
+use nspire_doc::{Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
+
+use super::window::{WeakWindow, Window};
+use super::{calc, dialogs, notes, preview, python};
+use crate::cas::CasWorker;
+use crate::model::doc::{self as model, Steps};
+
+/// TI's name of an application, as the Page Sorter and Insert menu show it.
+pub fn app_name(kind: &AppKind) -> &'static str {
+	match kind {
+		AppKind::Notes => "Notes",
+		AppKind::Calculator => "Calculator",
+		AppKind::PythonEditor | AppKind::PythonShell => "Python",
+		AppKind::ProgramEditor => "Program Editor",
+		AppKind::Lua => "Widget",
+		AppKind::Lists => "Lists & Spreadsheet",
+		AppKind::Graphs => "Graphs",
+		AppKind::DataStats => "Data & Statistics",
+		AppKind::Question => "Question",
+		AppKind::Vernier => "Vernier DataQuest\u{2122}",
+		AppKind::Unknown(_) => "Unknown",
+	}
+}
+
+/// One application on the current page.
+#[derive(Clone)]
+enum View {
+	Calc(calc::CalcView),
+	Notes(notes::NotesView),
+	Python(python::EditorView),
+	Shell(python::ShellView),
+	Other(gtk::Widget),
+}
+
+impl View {
+	fn widget(&self) -> gtk::Widget {
+		match self {
+			View::Calc(v) => v.root.clone().upcast(),
+			View::Notes(v) => v.root.clone().upcast(),
+			View::Python(v) => v.root.clone().upcast(),
+			View::Shell(v) => v.root.clone().upcast(),
+			View::Other(w) => w.clone(),
+		}
+	}
+
+	/// Store what the user typed and the document does not have yet.
+	fn flush(&self) {
+		match self {
+			View::Calc(v) => v.flush(),
+			View::Notes(v) => v.flush(),
+			View::Python(v) => v.flush(),
+			_ => {}
+		}
+	}
+
+	/// The view is going away: it must not store its (now stale) text any more.
+	fn detach(&self) {
+		match self {
+			View::Calc(v) => v.detach(),
+			View::Notes(v) => v.detach(),
+			View::Python(v) => v.detach(),
+			_ => {}
+		}
+	}
+}
+
+/// A document tab. Clones share it.
+#[derive(Clone)]
+pub struct DocTab(Rc<TabInner>);
+
+/// A weak [`DocTab`].
+#[derive(Clone)]
+pub struct WeakTab(Weak<TabInner>);
+
+impl WeakTab {
+	/// The tab, if it is still open.
+	pub fn upgrade(&self) -> Option<DocTab> {
+		self.0.upgrade().map(DocTab)
+	}
+}
+
+/// The tab's state and widgets.
+pub struct TabInner {
+	window: WeakWindow,
+	/// The document.
+	pub doc: RefCell<Document>,
+	name: RefCell<String>,
+	path: RefCell<Option<PathBuf>>,
+	steps: RefCell<Steps>,
+	page: Cell<PageId>,
+	active: Cell<usize>,
+	/// The notebook page.
+	pub root: gtk::Box,
+	/// The name in the notebook tab.
+	pub tab_label: gtk::Label,
+	page_label: gtk::Label,
+	title: gtk::Label,
+	angle: gtk::Label,
+	content: gtk::Box,
+	page_area: gtk::Box,
+	aspect: gtk::AspectFrame,
+	preview: Cell<PageSize>,
+	/// A layout chosen with more slots than the page has applications; stored once the slots are filled.
+	pending: Cell<Option<Layout>>,
+	frames: RefCell<Vec<gtk::Frame>>,
+	views: RefCell<Vec<View>>,
+	cas: RefCell<HashMap<usize, CasWorker>>,
+	/// The document's Python session, transcript and Shell state.
+	pub python: python::PythonState,
+}
+
+impl std::ops::Deref for DocTab {
+	type Target = TabInner;
+
+	fn deref(&self) -> &TabInner {
+		&self.0
+	}
+}
+
+impl PartialEq for DocTab {
+	fn eq(&self, other: &Self) -> bool {
+		Rc::ptr_eq(&self.0, &other.0)
+	}
+}
+
+/// TI's three-letter angle mode of the page frame and status bar.
+pub fn angle_text(doc: &Document) -> &'static str {
+	match doc.display_settings().angle {
+		nspire_math::format::AngleMode::Radian => "RAD",
+		nspire_math::format::AngleMode::Degree => "DEG",
+		nspire_math::format::AngleMode::Gradian => "GRAD",
+	}
+}
+
+impl DocTab {
+	/// A tab for `doc`, named `name` (the file name without `.tns`, or `Document1`).
+	pub fn new(window: &Window, doc: Document, name: &str, path: Option<PathBuf>) -> DocTab {
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		let header = gtk::CenterBox::new();
+		header.add_css_class("page-header");
+		let nav = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+		let prev = gtk::Button::builder()
+			.icon_name("go-previous-symbolic")
+			.tooltip_text("Go to previous page")
+			.action_name("win.prev-page")
+			.css_classes(["flat"])
+			.build();
+		let next = gtk::Button::builder()
+			.icon_name("go-next-symbolic")
+			.tooltip_text("Go to next page")
+			.action_name("win.next-page")
+			.css_classes(["flat"])
+			.build();
+		let page_label = gtk::Label::new(Some("1.1"));
+		page_label.add_css_class("page-number");
+		nav.append(&prev);
+		nav.append(&page_label);
+		nav.append(&next);
+		let title = gtk::Label::new(Some(name));
+		title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+		let angle = gtk::Label::new(Some(angle_text(&doc)));
+		angle.set_margin_end(8);
+		header.set_start_widget(Some(&nav));
+		header.set_center_widget(Some(&title));
+		header.set_end_widget(Some(&angle));
+		let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		content.set_vexpand(true);
+		content.set_hexpand(true);
+		content.add_css_class("page-content");
+		let page_area = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		page_area.set_vexpand(true);
+		page_area.set_hexpand(true);
+		// The handheld's page area is 320 x 217.
+		let aspect = gtk::AspectFrame::new(0.5, 0.5, 320.0 / 217.0, false);
+		aspect.set_vexpand(true);
+		aspect.set_hexpand(true);
+		root.append(&header);
+		root.append(&page_area);
+		add_css();
+		let preview = doc.page_size_kind();
+		let tab_label = gtk::Label::new(Some(name));
+		let t = DocTab(Rc::new(TabInner {
+			window: window.downgrade(),
+			doc: RefCell::new(doc),
+			name: RefCell::new(name.to_owned()),
+			path: RefCell::new(path),
+			steps: RefCell::new(Steps::default()),
+			page: Cell::new(PageId { problem: 0, page: 0 }),
+			active: Cell::new(0),
+			root,
+			tab_label,
+			page_label,
+			title,
+			angle,
+			content,
+			page_area,
+			aspect,
+			preview: Cell::new(preview),
+			pending: Cell::new(None),
+			frames: RefCell::new(Vec::new()),
+			views: RefCell::new(Vec::new()),
+			cas: RefCell::new(HashMap::new()),
+			python: python::PythonState::default(),
+		}));
+		t.place_content();
+		// Capture phase: text views and the notebook bind Ctrl+Tab themselves.
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = t.downgrade();
+		keys.connect_key_pressed(move |_, key, _, state| {
+			use gtk::gdk::Key;
+			let tab = matches!(key, Key::Tab | Key::ISO_Left_Tab | Key::KP_Tab);
+			match weak.upgrade() {
+				Some(t) if tab && state.contains(gtk::gdk::ModifierType::CONTROL_MASK) => {
+					let back = key == Key::ISO_Left_Tab || state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+					t.cycle_pane(if back { -1 } else { 1 })
+				}
+				_ => glib::Propagation::Proceed,
+			}
+		});
+		t.root.add_controller(keys);
+		t.render();
+		t
+	}
+
+	/// The Document Preview: the page at the handheld's proportions, or filling the work area.
+	pub fn preview(&self) -> PageSize {
+		self.preview.get()
+	}
+
+	/// View ▸ Document Preview ▸ Handheld / Computer. Only the view changes, not the document.
+	pub fn set_preview(&self, preview: PageSize) {
+		if self.preview.replace(preview) != preview {
+			self.place_content();
+			self.focus_page();
+			self.refresh_window();
+		}
+	}
+
+	fn place_content(&self) {
+		if let Some(w) = self.window() {
+			w.release_focus(self.page_area.upcast_ref());
+		}
+		self.aspect.set_child(None::<&gtk::Widget>);
+		while let Some(c) = self.page_area.first_child() {
+			self.page_area.remove(&c);
+		}
+		if self.preview.get() == PageSize::Handheld {
+			self.aspect.set_child(Some(&self.content));
+			self.page_area.append(&self.aspect);
+		} else {
+			self.page_area.append(&self.content);
+		}
+	}
+
+	/// Ctrl+Tab: make the next (`1`) or previous (`-1`) application on the page the active one.
+	fn cycle_pane(&self, delta: isize) -> glib::Propagation {
+		let n = self.views.borrow().len();
+		if n < 2 {
+			return glib::Propagation::Proceed;
+		}
+		let next = (self.active.get() + n).checked_add_signed(delta).unwrap_or(0) % n;
+		self.set_active(next);
+		self.focus_page();
+		glib::Propagation::Stop
+	}
+
+	/// A weak handle.
+	pub fn downgrade(&self) -> WeakTab {
+		WeakTab(Rc::downgrade(&self.0))
+	}
+
+	/// The window, while it exists.
+	pub fn window(&self) -> Option<Window> {
+		self.window.upgrade()
+	}
+
+	/// The document's name (no `.tns`).
+	pub fn name(&self) -> String {
+		self.name.borrow().clone()
+	}
+
+	/// The name shown in the window, page frame and document tab.
+	pub fn display_name(&self) -> String {
+		let name = self.name();
+		if self.is_read_only() {
+			format!("{name} (Read Only)")
+		} else {
+			name
+		}
+	}
+
+	/// Whether the document is marked read-only.
+	pub fn is_read_only(&self) -> bool {
+		self.doc.borrow().read_only()
+	}
+
+	/// Where it is saved on the computer.
+	pub fn path(&self) -> Option<PathBuf> {
+		self.path.borrow().clone()
+	}
+
+	/// Whether there are unsaved changes.
+	pub fn dirty(&self) -> bool {
+		self.steps.borrow().dirty()
+	}
+
+	/// The page shown.
+	pub fn page(&self) -> PageId {
+		self.page.get()
+	}
+
+	/// The pane the menus act on.
+	pub fn active_pane(&self) -> PaneId {
+		let p = self.page.get();
+		PaneId {
+			problem: p.problem,
+			page: p.page,
+			pane: self.active.get(),
+		}
+	}
+
+	/// Make `pane` the one the menus act on.
+	pub fn set_active(&self, pane: usize) {
+		if self.active.replace(pane) != pane {
+			self.mark_active();
+			self.refresh_window();
+		}
+	}
+
+	/// The frame of the active application is marked when the page has several.
+	fn mark_active(&self) {
+		let frames = self.frames.borrow();
+		for (i, f) in frames.iter().enumerate() {
+			if frames.len() > 1 && i == self.active.get() {
+				f.add_css_class("active-pane");
+			} else {
+				f.remove_css_class("active-pane");
+			}
+		}
+	}
+
+	/// Whether the frame of pane `pane` is marked as the active application.
+	pub fn pane_marked(&self, pane: usize) -> bool {
+		self.frames
+			.borrow()
+			.get(pane)
+			.is_some_and(|f| f.has_css_class("active-pane"))
+	}
+
+	/// The kind of the active pane, if the page has one.
+	pub fn active_kind(&self) -> Option<AppKind> {
+		self.doc.borrow().pane(self.active_pane()).ok().map(|p| p.kind())
+	}
+
+	/// Store pending typing of every view on the page.
+	pub fn flush(&self) {
+		self.flush_views(true);
+	}
+
+	/// Undo and Redo leave Calculator entry lines alone: storing one would become the step they act on.
+	fn flush_views(&self, entry_lines: bool) {
+		let views = self.views.borrow().clone();
+		for v in views {
+			if entry_lines || !matches!(v, View::Calc(_)) {
+				v.flush();
+			}
+		}
+	}
+
+	/// Write the document to `path`; marks it saved under that name.
+	pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
+		self.flush();
+		let bytes = self.doc.borrow().save().map_err(|e| e.to_string())?;
+		glib::file_set_contents(path, &bytes).map_err(|e| e.to_string())?;
+		self.steps.borrow_mut().saved();
+		let name = path
+			.file_stem()
+			.map_or_else(|| self.name(), |s| s.to_string_lossy().into_owned());
+		*self.name.borrow_mut() = name;
+		*self.path.borrow_mut() = Some(path.to_owned());
+		self.refresh_window();
+		Ok(())
+	}
+
+	/// The document as `.tns` bytes, pending typing included.
+	pub fn bytes(&self) -> Result<Vec<u8>, String> {
+		self.flush();
+		self.doc.borrow().save().map_err(|e| e.to_string())
+	}
+
+	// ----- edits -----
+
+	/// Apply an edit as one undo step. `origin` is the pane that made it and already shows it.
+	pub fn apply_from(&self, edit: Edit, origin: Option<PaneId>) -> bool {
+		self.transaction(edit.label(), vec![edit], origin, false)
+	}
+
+	/// Apply an edit as one undo step and refresh everything it touched.
+	pub fn apply(&self, edit: Edit) -> bool {
+		self.apply_from(edit, None)
+	}
+
+	/// Apply edits as one undo step `label`. `cas_sync` marks variable edits that mirror the CAS (its engine stays).
+	pub fn transaction(&self, label: &str, edits: Vec<Edit>, origin: Option<PaneId>, cas_sync: bool) -> bool {
+		if edits.is_empty() {
+			return true;
+		}
+		let result = {
+			let mut doc = self.doc.borrow_mut();
+			doc.begin(label);
+			let mut all = Vec::new();
+			let mut failed = None;
+			for e in edits {
+				match doc.apply(e) {
+					Ok(c) => all.extend(c),
+					Err(e) => {
+						failed = Some(e.to_string());
+						break;
+					}
+				}
+			}
+			match failed {
+				Some(msg) => {
+					doc.rollback();
+					Err(msg)
+				}
+				None => {
+					doc.commit();
+					Ok(all)
+				}
+			}
+		};
+		match result {
+			Ok(changes) => {
+				self.steps.borrow_mut().did();
+				self.changed(&changes, origin, cas_sync);
+				true
+			}
+			Err(msg) => {
+				if let Some(w) = self.window() {
+					dialogs::show_error(w.win.upcast_ref(), msg);
+				}
+				false
+			}
+		}
+	}
+
+	/// Undo the last step.
+	pub fn undo(&self) {
+		self.flush_views(false);
+		let changes = self.doc.borrow_mut().undo();
+		if let Some(c) = changes {
+			self.steps.borrow_mut().undid();
+			self.changed(&c, None, false);
+		}
+	}
+
+	/// Redo the last undone step.
+	pub fn redo(&self) {
+		self.flush_views(false);
+		let changes = self.doc.borrow_mut().redo();
+		if let Some(c) = changes {
+			self.steps.borrow_mut().redid();
+			self.changed(&c, None, false);
+		}
+	}
+
+	/// Whether Undo / Redo have something to do.
+	pub fn can_undo_redo(&self) -> (bool, bool) {
+		let d = self.doc.borrow();
+		(d.can_undo(), d.can_redo())
+	}
+
+	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool) {
+		let page = self.page.get();
+		let mut rerender = false;
+		let mut variables = false;
+		for c in changes {
+			match c {
+				Change::Problems => {
+					self.cas.borrow_mut().clear();
+					rerender = true;
+				}
+				Change::Pages(_) | Change::Page(_) | Change::Settings | Change::Problem(_) => rerender = true,
+				Change::Pane(id) => {
+					rerender |= id.problem == page.problem && id.page == page.page && Some(*id) != origin;
+				}
+				Change::Variables { problem, .. } => {
+					variables = true;
+					if !cas_sync {
+						self.cas.borrow_mut().remove(problem);
+					}
+				}
+				_ => {}
+			}
+		}
+		if rerender {
+			let clamped = model::clamp(&self.doc.borrow(), page);
+			self.page.set(clamped);
+			self.render();
+		} else {
+			if variables {
+				self.refresh_math();
+			}
+			self.refresh_window();
+		}
+	}
+
+	// ----- pages -----
+
+	/// Show page `p`.
+	pub fn go_to(&self, p: PageId) {
+		self.flush();
+		let p = model::clamp(&self.doc.borrow(), p);
+		if p != self.page.get() {
+			self.page.set(p);
+			self.active.set(0);
+			self.pending.set(None);
+			self.render();
+		}
+	}
+
+	/// Previous (`-1`) or next (`1`) page.
+	pub fn step(&self, delta: isize) {
+		let to = model::step(&self.doc.borrow(), self.page.get(), delta);
+		if let Some(p) = to {
+			self.go_to(p);
+		}
+	}
+
+	/// Whether there is a page before / after the current one.
+	pub fn can_step(&self) -> (bool, bool) {
+		let d = self.doc.borrow();
+		let p = self.page.get();
+		(model::step(&d, p, -1).is_some(), model::step(&d, p, 1).is_some())
+	}
+
+	/// Rebuild the current page's views.
+	pub fn render(&self) {
+		let page = self.page.get();
+		let old = std::mem::take(&mut *self.views.borrow_mut());
+		for v in &old {
+			v.detach();
+		}
+		if let Some(w) = self.window() {
+			w.release_focus(self.content.upcast_ref());
+		}
+		while let Some(c) = self.content.first_child() {
+			self.content.remove(&c);
+		}
+		drop(old);
+		let (apps, layout) = {
+			let doc = self.doc.borrow();
+			match doc.problem(page.problem).and_then(|p| p.page(page.page)) {
+				Ok(pg) => (
+					pg.panes()
+						.map(|p| (p.id(), p.app().map_err(|e| e.to_string())))
+						.collect::<Vec<_>>(),
+					pg.layout(),
+				),
+				Err(_) => (Vec::new(), Layout::SINGLE),
+			}
+		};
+		let n = apps.len();
+		let (layout, empty_slots) = match self.pending.get() {
+			Some(l) => match model::layout_slots(l.code) {
+				Some(s) if s > n => (l, s - n),
+				_ => (layout, 0),
+			},
+			None => (layout, 0),
+		};
+		if n + empty_slots == 0 {
+			self.content.append(&self.empty_page());
+		}
+		let total = n + empty_slots;
+		let vertical = layout.code == 2 && total <= 2;
+		let cell = |i: usize| {
+			let (col, row) = if vertical {
+				(0, i)
+			} else if total > 2 {
+				(i % 2, i / 2)
+			} else {
+				(i, 0)
+			};
+			(i32::try_from(col).unwrap_or(0), i32::try_from(row).unwrap_or(0))
+		};
+		let holder = gtk::Grid::builder()
+			.column_homogeneous(true)
+			.row_homogeneous(true)
+			.build();
+		holder.set_hexpand(true);
+		holder.set_vexpand(true);
+		let mut views = Vec::new();
+		let mut frames = Vec::new();
+		for (i, (id, app)) in apps.into_iter().enumerate() {
+			let view = match app {
+				Ok(App::Calculator(c)) => View::Calc(calc::CalcView::new(self, id, &c)),
+				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
+				Ok(App::PythonEditor(p)) => View::Python(python::EditorView::new(self, id, &p)),
+				Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
+				Ok(_) => View::Other(self.read_only_view(id)),
+				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
+			};
+			let w = view.widget();
+			w.set_hexpand(true);
+			w.set_vexpand(true);
+			let frame = gtk::Frame::new(None);
+			frame.set_child(Some(&w));
+			let focus = gtk::EventControllerFocus::new();
+			let weak = self.downgrade();
+			let pane = id.pane;
+			focus.connect_enter(move |_| {
+				if let Some(t) = weak.upgrade() {
+					t.set_active(pane);
+				}
+			});
+			frame.add_controller(focus);
+			let (col, row) = cell(i);
+			holder.attach(&frame, col, row, 1, 1);
+			views.push(view);
+			frames.push(frame);
+		}
+		for i in n..total {
+			let frame = gtk::Frame::new(None);
+			frame.set_child(Some(&self.empty_page()));
+			let (col, row) = cell(i);
+			holder.attach(&frame, col, row, 1, 1);
+		}
+		if total > 0 {
+			self.content.append(&holder);
+		}
+		*self.views.borrow_mut() = views;
+		*self.frames.borrow_mut() = frames;
+		self.mark_active();
+		self.page_label.set_label(&model::page_label(page));
+		self.title.set_label(&self.display_name());
+		self.angle.set_label(angle_text(&self.doc.borrow()));
+		self.refresh_window();
+		self.focus_page();
+	}
+
+	/// Give the keyboard to the active view's input.
+	pub fn focus_page(&self) {
+		let views = self.views.borrow();
+		if views.is_empty() {
+			// The "Press menu" list: its first item, as TI highlights it.
+			if let Some(b) = self.content.first_child().and_then(|c| c.first_child()) {
+				b.grab_focus();
+			}
+			return;
+		}
+		match views.get(self.active.get()).or(views.first()) {
+			Some(View::Calc(v)) => {
+				v.entry.grab_focus();
+			}
+			Some(View::Notes(v)) => {
+				v.view.grab_focus();
+			}
+			Some(View::Python(v)) => {
+				v.view.grab_focus();
+			}
+			Some(View::Shell(v)) => v.focus(),
+			_ => {}
+		}
+	}
+
+	fn refresh_window(&self) {
+		self.tab_label.set_label(&self.display_name());
+		if let Some(w) = self.window() {
+			w.document_changed(self);
+		}
+	}
+
+	/// TI's "Press menu" page: the applications that can be added, numbered as on TI's list.
+	fn empty_page(&self) -> gtk::Widget {
+		let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+		b.set_halign(gtk::Align::Center);
+		b.set_valign(gtk::Align::Center);
+		b.set_hexpand(true);
+		for (key, label, action) in [
+			("1", "Add Calculator", "win.insert-calculator"),
+			("6", "Add Notes", "win.insert-notes"),
+			("A", "Add Python", "win.insert-python"),
+		] {
+			let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+			let k = gtk::Label::new(Some(key));
+			k.set_width_chars(2);
+			row.append(&k);
+			row.append(&gtk::Label::new(Some(label)));
+			let button = gtk::Button::builder()
+				.child(&row)
+				.action_name(action)
+				.css_classes(["flat", "add-app"])
+				.build();
+			b.append(&button);
+		}
+		let keys = gtk::EventControllerKey::new();
+		let weak = self.window.clone();
+		keys.connect_key_pressed(move |_, key, _, _| {
+			let action = match key.to_unicode().map(|c| c.to_ascii_lowercase()) {
+				Some('1') => "insert-calculator",
+				Some('6') => "insert-notes",
+				Some('a') => "insert-python",
+				_ => return glib::Propagation::Proceed,
+			};
+			if let Some(w) = weak.upgrade() {
+				w.activate(action);
+			}
+			glib::Propagation::Stop
+		});
+		b.add_controller(keys);
+		b.set_focusable(true);
+		b.upcast()
+	}
+
+	fn read_only_view(&self, id: PaneId) -> gtk::Widget {
+		let bytes = self.doc.borrow().save();
+		let content = bytes
+			.ok()
+			.and_then(|b| nspire_tns::Document::read(&b).ok())
+			.and_then(|d| {
+				d.problems
+					.get(id.problem)?
+					.pages
+					.get(id.page)?
+					.panes
+					.get(id.pane)
+					.map(|p| preview::pane_content(&p.content))
+			});
+		let inner = content.unwrap_or_else(|| read_only_label("No preview is available for this application yet."));
+		let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+		b.set_margin_top(8);
+		b.set_margin_start(8);
+		b.set_margin_end(8);
+		b.append(&inner);
+		gtk::ScrolledWindow::builder().child(&b).build().upcast()
+	}
+
+	// ----- inserting -----
+
+	/// Insert ▸ Problem: a new problem after the current one, with an empty page.
+	pub fn insert_problem(&self) {
+		if self.is_read_only() {
+			return;
+		}
+		let at = self.page.get().problem + 1;
+		if self.apply(Edit::AddProblem { at, app: None }) {
+			self.go_to(PageId { problem: at, page: 0 });
+		}
+	}
+
+	/// Insert ▸ Page: an empty page after the current one.
+	pub fn insert_page(&self) {
+		if self.is_read_only() {
+			return;
+		}
+		let p = self.page.get();
+		let at = PageId {
+			problem: p.problem,
+			page: p.page + 1,
+		};
+		if self.apply(Edit::AddPage { at, app: None }) {
+			self.go_to(at);
+		}
+	}
+
+	/// Put an application on the current page when it is empty, else on a new page after it.
+	pub fn insert_app(&self, app: NewApp) {
+		if self.is_read_only() {
+			return;
+		}
+		let p = self.page.get();
+		let n = self.pane_count();
+		let pending = self
+			.pending
+			.get()
+			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)));
+		if let Some((layout, slots)) = pending {
+			// Into the next empty slot; the layout is stored with the application that fills the last one.
+			let mut edits = vec![Edit::InsertApp {
+				pane: PaneId {
+					problem: p.problem,
+					page: p.page,
+					pane: n,
+				},
+				app,
+			}];
+			if n + 1 == slots {
+				edits.push(Edit::SetLayout { page: p, layout });
+				self.pending.set(None);
+			}
+			let before = self.active.replace(n);
+			if !self.transaction("Add Application", edits, None, false) {
+				self.active.set(before);
+				self.pending.set(Some(layout));
+			}
+			self.focus_page();
+		} else if n == 0 {
+			self.apply(Edit::InsertApp {
+				pane: PaneId {
+					problem: p.problem,
+					page: p.page,
+					pane: 0,
+				},
+				app,
+			});
+			self.focus_page();
+		} else {
+			let at = PageId {
+				problem: p.problem,
+				page: p.page + 1,
+			};
+			if self.apply(Edit::AddPage { at, app: Some(app) }) {
+				self.go_to(at);
+			}
+		}
+	}
+
+	/// Edit ▸ Page Layout ▸ Delete Page. The last page of a problem deletes the problem; the document's last page
+	/// loses its applications (TI asks first in both cases).
+	pub async fn delete_page(&self) {
+		if self.is_read_only() {
+			return;
+		}
+		let p = self.page.get();
+		let (pages, problems, panes) = {
+			let d = self.doc.borrow();
+			let pages = d.problem(p.problem).map_or(1, |pr| pr.page_count());
+			let panes = d
+				.problem(p.problem)
+				.and_then(|pr| pr.page(p.page))
+				.map_or(0, |pg| pg.pane_count());
+			(pages, d.problem_count(), panes)
+		};
+		if pages > 1 {
+			self.apply(Edit::DeletePage { page: p });
+			return;
+		}
+		let Some(w) = self.window() else { return };
+		let asked = dialogs::ask(
+			&w.win,
+			"Delete Page",
+			"Would you like to delete last page?",
+			&["Yes", "No"],
+			0,
+		)
+		.await;
+		if asked != Some(0) {
+			return;
+		}
+		if problems > 1 {
+			self.apply(Edit::DeleteProblem { problem: p.problem });
+		} else {
+			let edits = (0..panes)
+				.rev()
+				.map(|pane| Edit::RemoveApp {
+					pane: PaneId {
+						problem: p.problem,
+						page: p.page,
+						pane,
+					},
+				})
+				.collect();
+			self.transaction("Delete Page", edits, None, false);
+		}
+	}
+
+	/// Move a page (Page Sorter drag): it ends up at `to`.
+	pub fn move_page(&self, page: PageId, to: PageId) {
+		if !self.is_read_only() && page != to && self.apply(Edit::MovePage { page, to }) {
+			self.go_to(to);
+		}
+	}
+
+	// ----- page clipboard and layouts -----
+
+	/// Number of applications on the current page.
+	pub fn pane_count(&self) -> usize {
+		self.layout_info().1
+	}
+
+	/// The current page's layout and number of applications, and the number on the next page of its problem.
+	pub fn layout_info(&self) -> (Layout, usize, Option<usize>) {
+		let p = self.page.get();
+		let d = self.doc.borrow();
+		let Ok(problem) = d.problem(p.problem) else {
+			return (Layout::SINGLE, 0, None);
+		};
+		let next = problem.page(p.page + 1).ok().map(|g| g.pane_count());
+		problem
+			.page(p.page)
+			.map_or((Layout::SINGLE, 0, next), |g| (g.layout(), g.pane_count(), next))
+	}
+
+	/// Edit ▸ Copy in the Page Sorter: the current page with what it needs.
+	pub fn copy_page(&self) -> Option<PageClip> {
+		self.flush();
+		self.doc.borrow().copy_page(self.page.get()).ok()
+	}
+
+	/// Edit ▸ Paste in the Page Sorter: a copied page (from any open document) after the current one.
+	pub fn paste_page(&self, clip: PageClip) {
+		if self.is_read_only() {
+			return;
+		}
+		let p = self.page.get();
+		let at = PageId {
+			problem: p.problem,
+			page: p.page + 1,
+		};
+		if self.apply(Edit::PastePage { at, page: clip }) {
+			self.go_to(at);
+		}
+	}
+
+	/// Edit ▸ Rename in the Page Sorter: the current problem's name is edited in its row; Enter stores, Esc
+	/// cancels.
+	pub fn rename_problem(&self, list: &gtk::ListBox) {
+		if self.is_read_only() {
+			return;
+		}
+		let row = find_row(list, &format!("problem:{}", self.page.get().problem));
+		let Some(stack) = row.and_then(|r| r.child()).and_downcast::<gtk::Stack>() else {
+			return;
+		};
+		if let Some(entry) = stack.child_by_name("edit") {
+			stack.set_visible_child_name("edit");
+			entry.grab_focus();
+		}
+	}
+
+	/// Edit ▸ Page Layout ▸ Select Layout. Empty slots of a layout with more slots than applications are shown
+	/// until applications fill them; a layout with fewer slots is refused (delete applications first).
+	pub fn select_layout(&self, layout: Layout) {
+		let (current, n, _) = self.layout_info();
+		let Some(slots) = model::layout_slots(layout.code) else {
+			return;
+		};
+		if self.is_read_only() || slots < n {
+			return;
+		}
+		self.pending.set((slots > n).then_some(layout));
+		if slots == n && layout != current {
+			self.apply(Edit::SetLayout {
+				page: self.page.get(),
+				layout,
+			});
+		} else {
+			self.render();
+		}
+	}
+
+	/// Edit ▸ Page Layout ▸ Swap Application: the active application changes places with the next one.
+	pub fn swap_app(&self) {
+		let n = self.pane_count();
+		if self.is_read_only() || n < 2 {
+			return;
+		}
+		let a = self.active.get().min(n - 1);
+		let b = (a + 1) % n;
+		self.active.set(b);
+		self.apply(Edit::SwapApps {
+			page: self.page.get(),
+			a,
+			b,
+		});
+	}
+
+	/// Edit ▸ Page Layout ▸ Delete Application: the active application goes; the layout follows the rest.
+	pub fn delete_app(&self) {
+		let (layout, n, _) = self.layout_info();
+		if self.is_read_only() || n == 0 {
+			return;
+		}
+		let page = self.page.get();
+		let mut edits = vec![Edit::RemoveApp {
+			pane: PaneId {
+				problem: page.problem,
+				page: page.page,
+				pane: self.active.get().min(n - 1),
+			},
+		}];
+		if let Some(layout) = model::layout_after_delete(layout, n) {
+			edits.push(Edit::SetLayout { page, layout });
+		}
+		self.active.set(0);
+		self.pending.set(None);
+		self.transaction("Delete Application", edits, None, false);
+	}
+
+	/// Edit ▸ Page Layout ▸ Group: the next page's applications join the current page.
+	pub fn group(&self) {
+		if !self.is_read_only() {
+			self.apply(Edit::GroupPages { page: self.page.get() });
+		}
+	}
+
+	/// Edit ▸ Page Layout ▸ Ungroup: every application of the page on a page of its own.
+	pub fn ungroup(&self) {
+		if !self.is_read_only() {
+			self.active.set(0);
+			self.apply(Edit::UngroupPage { page: self.page.get() });
+		}
+	}
+
+	/// File ▸ Convert to: the page size the document is laid out for; the preview follows.
+	pub fn convert(&self, size: PageSize) {
+		let current = self.doc.borrow().page_size_kind();
+		if !self.is_read_only() && current != size && self.apply(Edit::SetPageSize { size }) {
+			self.set_preview(size);
+		}
+	}
+
+	// ----- the engine -----
+
+	/// The CAS engine of `problem`, started with its variables.
+	pub fn cas(&self, problem: usize) -> CasWorker {
+		if let Some(c) = self.cas.borrow().get(&problem) {
+			return c.clone();
+		}
+		let defs: Vec<_> = self
+			.doc
+			.borrow()
+			.problem(problem)
+			.map(|p| p.variables())
+			.unwrap_or_default()
+			.iter()
+			.filter(|v| !v.is_hidden())
+			.filter_map(|v| model::definition_of(v).map(|d| (v.name.to_lowercase(), d)))
+			.collect();
+		let c = CasWorker::spawn(defs);
+		self.cas.borrow_mut().insert(problem, c.clone());
+		c
+	}
+
+	/// The views of the current page that show Notes math boxes re-evaluate them (variables changed).
+	pub fn refresh_math(&self) {
+		let views = self.views.borrow().clone();
+		for v in views {
+			if let View::Notes(n) = v {
+				n.evaluate_all();
+			}
+		}
+	}
+
+	/// The Shell views on the current page.
+	pub fn shell_views(&self) -> Vec<python::ShellView> {
+		self.views
+			.borrow()
+			.iter()
+			.filter_map(|v| match v {
+				View::Shell(s) => Some(s.clone()),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// The Calculator view of the active pane.
+	pub fn calc_view(&self) -> Option<calc::CalcView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Calc(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	/// The Notes view of the active pane.
+	pub fn notes_view(&self) -> Option<notes::NotesView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Notes(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	/// The Python editor view of the active pane.
+	pub fn python_view(&self) -> Option<python::EditorView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Python(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	// ----- toolbox -----
+
+	/// The Document Tools menu of the active application.
+	pub fn tools_menu(&self) -> Option<gio::Menu> {
+		let item = |label: &str, action: &str| gio::MenuItem::new(Some(label), Some(action));
+		let sub = |label: &str, items: &[gio::MenuItem]| {
+			let m = gio::Menu::new();
+			for i in items {
+				m.append_item(i);
+			}
+			let s = gio::Menu::new();
+			s.append_submenu(Some(label), &m);
+			s
+		};
+		let m = gio::Menu::new();
+		let kind = self.active_kind()?;
+		match kind {
+			AppKind::Calculator => {
+				m.append_section(
+					None,
+					&sub("Actions", &[item("Clear History", "win.calc-clear-history")]),
+				);
+			}
+			AppKind::Notes => {
+				m.append_section(
+					None,
+					&sub(
+						"Actions",
+						&[
+							item("Evaluate", "win.notes-evaluate"),
+							item("Evaluate Selection", "win.notes-evaluate-selection"),
+							item("Deactivate", "win.notes-deactivate"),
+							item("Activate", "win.notes-activate"),
+						],
+					),
+				);
+				m.append_section(None, &sub("Insert", &[item("Math Box", "win.notes-math-box")]));
+				m.append_section(
+					None,
+					&sub(
+						"Format",
+						&[
+							item("Bold text", "win.notes-bold"),
+							item("Italic text", "win.notes-italic"),
+							item("Underline text", "win.notes-underline"),
+							item("Strikethrough", "win.notes-strike"),
+							item("Superscript", "win.notes-superscript"),
+							item("Subscript", "win.notes-subscript"),
+						],
+					),
+				);
+			}
+			AppKind::PythonEditor => {
+				m.append_section(
+					None,
+					&sub("Actions", &[item("Install as Python Module", "win.python-install")]),
+				);
+				m.append_section(
+					None,
+					&sub(
+						"Run",
+						&[
+							item("Run", "win.python-run"),
+							item("Check Syntax & Save", "win.python-check"),
+							item("Go to Shell", "win.python-go-shell"),
+						],
+					),
+				);
+			}
+			AppKind::PythonShell => {
+				m.append_section(
+					None,
+					&sub(
+						"Tools",
+						&[
+							item("Rerun Last Program", "win.python-rerun"),
+							item("Reinitialize Shell", "win.python-reinit"),
+							item("Clear History", "win.python-clear-history"),
+						],
+					),
+				);
+			}
+			_ => return None,
+		}
+		let names = self.python.globals();
+		if matches!(kind, AppKind::PythonEditor | AppKind::PythonShell) && !names.is_empty() {
+			let vars: Vec<gio::MenuItem> = names
+				.iter()
+				.map(|n| {
+					let i = gio::MenuItem::new(Some(n), None);
+					i.set_action_and_target_value(Some("win.python-var"), Some(&n.to_variant()));
+					i
+				})
+				.collect();
+			m.append_section(None, &sub("Variables", &vars));
+		}
+		Some(m)
+	}
+
+	/// Fill the Page Sorter: problems with their pages, the current page selected.
+	pub fn fill_sorter(&self, list: &gtk::ListBox) {
+		while let Some(c) = list.first_child() {
+			list.remove(&c);
+		}
+		let current = self.page.get();
+		let editable = !self.is_read_only();
+		let doc = self.doc.borrow();
+		for problem in doc.problems() {
+			let stored = problem.name();
+			let label = if stored.is_empty() {
+				format!("Problem {}", problem.index() + 1)
+			} else {
+				stored.clone()
+			};
+			let head = gtk::Label::builder().label(&label).xalign(0.0).build();
+			head.add_css_class("heading");
+			let entry = gtk::Entry::builder().text(&label).build();
+			entry.set_widget_name("problem-name");
+			let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
+			stack.add_named(&head, Some("label"));
+			stack.add_named(&entry, Some("edit"));
+			let row = gtk::ListBoxRow::builder()
+				.child(&stack)
+				.selectable(false)
+				.activatable(false)
+				.build();
+			let first = PageId {
+				problem: problem.index(),
+				page: 0,
+			};
+			row.set_widget_name(&format!("problem:{}", problem.index()));
+			if editable {
+				self.add_drop(&row, first);
+				let (weak, index) = (self.downgrade(), problem.index());
+				entry.connect_activate(move |e| {
+					let Some(t) = weak.upgrade() else { return };
+					let name = e.text().trim().to_owned();
+					if name == label || name == stored {
+						end_rename(e.upcast_ref());
+					} else {
+						t.apply(Edit::RenameProblem { problem: index, name });
+					}
+				});
+				let keys = gtk::EventControllerKey::new();
+				keys.connect_key_pressed(|c, key, _, _| {
+					if key != gtk::gdk::Key::Escape {
+						return glib::Propagation::Proceed;
+					}
+					if let Some(e) = c.widget() {
+						end_rename(&e);
+					}
+					glib::Propagation::Stop
+				});
+				entry.add_controller(keys);
+				self.add_menu(&row, first, &[("Rename", "win.rename-problem")]);
+			}
+			list.append(&row);
+			for page in problem.pages() {
+				let id = page.id();
+				let kinds: Vec<&str> = page.panes().map(|p| app_name(&p.kind())).collect();
+				let text = format!("{}  {}", model::page_label(id), kinds.join(", "));
+				let l = gtk::Label::builder().label(&text).xalign(0.0).margin_start(16).build();
+				let row = gtk::ListBoxRow::builder().child(&l).build();
+				row.set_widget_name(&format!("page:{}:{}", id.problem, id.page));
+				if editable {
+					let drag = gtk::DragSource::new();
+					drag.set_actions(gtk::gdk::DragAction::MOVE);
+					let value = format!("{}:{}", id.problem, id.page);
+					drag.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&value.to_value())));
+					row.add_controller(drag);
+					self.add_drop(&row, id);
+				}
+				self.add_menu(
+					&row,
+					id,
+					&[
+						("Cut", "win.cut-page"),
+						("Copy", "win.copy-page"),
+						("Paste", "win.paste-page"),
+						("Delete Page", "win.delete-page"),
+					],
+				);
+				list.append(&row);
+				if id == current {
+					list.select_row(Some(&row));
+				}
+			}
+		}
+	}
+
+	/// A right-click menu on a Page Sorter row: goes to `page` first, as TI selects the row.
+	fn add_menu(&self, row: &gtk::ListBoxRow, page: PageId, items: &'static [(&'static str, &'static str)]) {
+		let menu = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+		let (weak, name) = (self.downgrade(), row.widget_name());
+		menu.connect_pressed(move |_, _, x, y| {
+			let Some(t) = weak.upgrade() else { return };
+			t.go_to(page);
+			let Some(w) = t.window() else { return };
+			w.focus_sorter();
+			// Going to the page refilled the sorter: the menu belongs to the new row.
+			let Some(row) = find_row(&w.sorter, &name) else { return };
+			let m = gio::Menu::new();
+			for (label, action) in items {
+				m.append(Some(label), Some(action));
+			}
+			let pop = gtk::PopoverMenu::from_model(Some(&m));
+			pop.set_parent(&row);
+			pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+			pop.popup();
+		});
+		row.add_controller(menu);
+	}
+
+	fn add_drop(&self, row: &gtk::ListBoxRow, to: PageId) {
+		let drop = gtk::DropTarget::new(glib::Type::STRING, gtk::gdk::DragAction::MOVE);
+		let weak = self.downgrade();
+		drop.connect_drop(move |_, value, _, _| {
+			let Some(t) = weak.upgrade() else { return false };
+			let Some(from) = value.get::<String>().ok().and_then(|s| {
+				let (a, b) = s.split_once(':')?;
+				Some(PageId {
+					problem: a.parse().ok()?,
+					page: b.parse().ok()?,
+				})
+			}) else {
+				return false;
+			};
+			t.move_page(from, to);
+			true
+		});
+		row.add_controller(drop);
+	}
+}
+
+/// Leave the problem-name editor in a Page Sorter row without storing; the keyboard goes back to the sorter.
+fn end_rename(entry: &gtk::Widget) {
+	if let Some(stack) = entry.parent().and_downcast::<gtk::Stack>() {
+		stack.set_visible_child_name("label");
+	}
+	if let Some(list) = entry
+		.ancestor(gtk::ListBox::static_type())
+		.and_downcast::<gtk::ListBox>()
+		&& let Some(r) = list.selected_row()
+	{
+		r.grab_focus();
+	}
+}
+
+/// The row of `list` with this widget name.
+fn find_row(list: &gtk::ListBox, name: &str) -> Option<gtk::ListBoxRow> {
+	let mut c = list.first_child();
+	while let Some(w) = c {
+		if w.widget_name() == name {
+			return w.downcast().ok();
+		}
+		c = w.next_sibling();
+	}
+	None
+}
+
+/// The marker of the active application and of a selected Calculator history item, added to the display once.
+fn add_css() {
+	thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
+	if DONE.replace(true) {
+		return;
+	}
+	if let Some(display) = gtk::gdk::Display::default() {
+		let css = gtk::CssProvider::new();
+		css.load_from_string(
+			"frame.active-pane { border: 2px solid @theme_selected_bg_color; }\n\
+			 .calc-selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }",
+		);
+		gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+	}
+}
+
+fn read_only_label(text: &str) -> gtk::Widget {
+	let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).build();
+	l.add_css_class("dim-label");
+	l.upcast()
+}

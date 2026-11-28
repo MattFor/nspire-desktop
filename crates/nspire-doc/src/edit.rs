@@ -1,0 +1,865 @@
+//! Every change the editor makes to a document, applied atomically and journaled for undo/redo.
+
+use crate::apps::{
+	self, AppKind, CalculatorEdit, EvalContext, ListsEdit, LuaEdit, NewApp, NotesEdit, ProgramEdit, PythonEdit,
+};
+use crate::document::{
+	Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId, is_widget,
+	new_card, new_problem, nth_named, nth_widget,
+};
+use crate::image::Image;
+use crate::sym::{self, FLAG_LOCKED, Variable};
+use crate::xml::{Element, Node};
+use crate::{Error, invalid, structure};
+
+/// A change to a document. [`Document::apply`] runs it atomically (all or nothing) as one undo step.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Edit {
+	/// Sets a document setting (`Document.xml/settings/<name>`), adding it when missing.
+	SetSetting {
+		/// Setting name, e.g. `ddig`.
+		name: String,
+		/// Value, e.g. `7`.
+		value: String,
+	},
+	/// Inserts a problem before `at` with one page (holding `app`, or no application).
+	AddProblem {
+		/// Position (`problem_count` appends).
+		at: usize,
+		/// Application of its first page.
+		app: Option<NewApp>,
+	},
+	/// Deletes a problem (not the last one), with attachments only it referenced.
+	DeleteProblem {
+		/// Problem index.
+		problem: usize,
+	},
+	/// Moves a problem to index `to`.
+	MoveProblem {
+		/// Current index.
+		from: usize,
+		/// New index.
+		to: usize,
+	},
+	/// Renames a problem (`pbname`).
+	RenameProblem {
+		/// Problem index.
+		problem: usize,
+		/// New name.
+		name: String,
+	},
+	/// Inserts a page with the single-pane layout (holding `app`, or no application).
+	AddPage {
+		/// Position: problem and page index (`page_count` appends).
+		at: PageId,
+		/// Application of the page.
+		app: Option<NewApp>,
+	},
+	/// Deletes a page (not the last of its problem), with attachments only it referenced.
+	DeletePage {
+		/// The page.
+		page: PageId,
+	},
+	/// Moves a page, also into another problem (its variables stay behind, as in TI's Page Sorter).
+	MovePage {
+		/// The page.
+		page: PageId,
+		/// Where it ends up: problem and final page index.
+		to: PageId,
+	},
+	/// Inserts a copied page (from this or another document) with the attachments it names. A same-named
+	/// attachment is shared when identical, except Python sources, which belong to one page. Application GUIDs
+	/// the document already has get fresh ones. Variables stay behind, as with [`Edit::MovePage`].
+	PastePage {
+		/// Position: problem and page index (`page_count` appends).
+		at: PageId,
+		/// The page, from [`Document::copy_page`].
+		page: PageClip,
+	},
+	/// Changes a page's layout.
+	SetLayout {
+		/// The page.
+		page: PageId,
+		/// The layout.
+		layout: Layout,
+	},
+	/// Swaps two applications on a page.
+	SwapApps {
+		/// The page.
+		page: PageId,
+		/// One pane index.
+		a: usize,
+		/// The other pane index.
+		b: usize,
+	},
+	/// Moves the applications of the next page of the same problem onto `page` and deletes that page. At most
+	/// two applications result: the layout codes of TI's three- and four-pane layouts are not decoded.
+	GroupPages {
+		/// The first of the two pages.
+		page: PageId,
+	},
+	/// Puts every application of a page after the first on a page of its own, right after it.
+	UngroupPage {
+		/// The page.
+		page: PageId,
+	},
+	/// Changes the page size the document is laid out for (`cardIntendedData`, TI's Convert to).
+	SetPageSize {
+		/// The size.
+		size: PageSize,
+	},
+	/// Puts an application on a page at pane position `pane.pane`.
+	InsertApp {
+		/// Page and position.
+		pane: PaneId,
+		/// The application.
+		app: NewApp,
+	},
+	/// Removes an application from its page, with attachments only it referenced.
+	RemoveApp {
+		/// The pane.
+		pane: PaneId,
+	},
+	/// Stores a variable (replacing the one with the same name). Refused for a locked variable.
+	SetVariable {
+		/// Problem index.
+		problem: usize,
+		/// The variable.
+		variable: Variable,
+	},
+	/// Deletes a variable. Refused for a locked variable.
+	DeleteVariable {
+		/// Problem index.
+		problem: usize,
+		/// Name.
+		name: String,
+	},
+	/// Locks or unlocks a variable. Locking clears the undo history, as TI does (SS p. 114).
+	LockVariable {
+		/// Problem index.
+		problem: usize,
+		/// Name.
+		name: String,
+		/// Lock (`true`) or unlock.
+		locked: bool,
+	},
+	/// Adds, replaces (`Some`) or removes (`None`) an attachment; refused past 32 MiB, which no reader accepts.
+	SetFile {
+		/// Entry name: flat, no path separators.
+		name: String,
+		/// Contents.
+		data: Option<Vec<u8>>,
+	},
+	/// Adds an image as a BMP attachment with a fresh `<32 hex>.BMP` name (reported as [`Change::File`]); refused
+	/// when the BMP is larger than 32 MiB (about 4000 × 4000 pixels).
+	AddImage {
+		/// The image.
+		image: Image,
+	},
+	/// Changes a Notes page.
+	Notes {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: NotesEdit,
+	},
+	/// Changes a Calculator page.
+	Calculator {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: CalculatorEdit,
+	},
+	/// Changes a Python editor page.
+	Python {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: PythonEdit,
+	},
+	/// Changes a Program Editor page.
+	Program {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: ProgramEdit,
+	},
+	/// Changes a Lua page.
+	Lua {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: LuaEdit,
+	},
+	/// Changes a Lists & Spreadsheet page.
+	Lists {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: ListsEdit,
+	},
+}
+
+impl Edit {
+	/// A short description, used as the undo step's label.
+	pub fn label(&self) -> &'static str {
+		match self {
+			Edit::SetSetting { .. } => "Change Settings",
+			Edit::AddProblem { .. } => "Insert Problem",
+			Edit::DeleteProblem { .. } => "Delete Problem",
+			Edit::MoveProblem { .. } => "Move Problem",
+			Edit::RenameProblem { .. } => "Rename Problem",
+			Edit::AddPage { .. } => "Insert Page",
+			Edit::DeletePage { .. } => "Delete Page",
+			Edit::MovePage { .. } => "Move Page",
+			Edit::PastePage { .. } => "Paste",
+			Edit::SetLayout { .. } => "Page Layout",
+			Edit::SwapApps { .. } => "Swap Application",
+			Edit::GroupPages { .. } => "Group",
+			Edit::UngroupPage { .. } => "Ungroup",
+			Edit::SetPageSize { .. } => "Convert",
+			Edit::InsertApp { .. } => "Add Application",
+			Edit::RemoveApp { .. } => "Delete Application",
+			Edit::SetVariable { .. } => "Store Variable",
+			Edit::DeleteVariable { .. } => "Delete Variable",
+			Edit::LockVariable { .. } => "Lock Variable",
+			Edit::SetFile { .. } | Edit::AddImage { .. } => "Change Attachment",
+			Edit::Notes { .. } => "Edit Notes",
+			Edit::Calculator { .. } => "Calculate",
+			Edit::Python { .. } => "Edit Program",
+			Edit::Program { .. } => "Edit Program",
+			Edit::Lua { .. } => "Edit Script",
+			Edit::Lists { .. } => "Edit Spreadsheet",
+		}
+	}
+}
+
+impl Document {
+	/// Applies an edit atomically and records it as one undo step (or part of the open transaction).
+	///
+	/// Returns what changed, for the UI. On error nothing changed.
+	///
+	/// # Errors
+	/// [`Error::InvalidEdit`] for edits that do not fit the document (indices, TI's limits, names, values XML
+	/// cannot carry, locked variables, read-only documents); [`Error::Structure`] when the addressed XML is not
+	/// shaped as expected.
+	pub fn apply(&mut self, edit: Edit) -> Result<Vec<Change>, Error> {
+		if self.read_only() {
+			return Err(invalid("document is read-only"));
+		}
+		let lock = matches!(edit, Edit::LockVariable { locked: true, .. });
+		let (_, changes) = self.transact(edit.label(), |d| d.run_edit(edit))?;
+		if lock {
+			self.clear_history();
+		}
+		Ok(changes)
+	}
+
+	fn run_edit(&mut self, edit: Edit) -> Result<(), Error> {
+		match edit {
+			Edit::SetSetting { name, value } => {
+				if !crate::sym::valid_name(&name) {
+					return Err(invalid(format!("{name:?} is not a setting name")));
+				}
+				apps::check_text(&value)?;
+				self.mutate_document_xml(|root| {
+					let found = root
+						.indexed_elements()
+						.find(|(_, e)| e.name == "settings")
+						.map(|(i, _)| i);
+					let si = match found {
+						Some(i) => i,
+						None => {
+							let at = root
+								.indexed_elements()
+								.find(|(_, e)| e.name == "properties")
+								.map_or(0, |(i, _)| i + 1);
+							root.children.insert(at, Node::Element(Element::new("settings")));
+							at
+						}
+					};
+					let Some(settings) = root.children[si].as_element_mut() else {
+						unreachable!("an element")
+					};
+					match settings
+						.children
+						.iter_mut()
+						.filter_map(Node::as_element_mut)
+						.find(|e| e.name == name)
+					{
+						Some(e) if e.text() == value => {}
+						Some(e) => e.set_text(&value),
+						None => {
+							settings.self_closing = false;
+							settings.children.push(Node::Element(Element::with_text(&name, &value)));
+						}
+					}
+					Ok(())
+				})
+			}
+			Edit::AddProblem { at, app } => {
+				if at > self.problems.len() {
+					return Err(invalid(format!("cannot insert a problem at {at}")));
+				}
+				if self.problems.len() >= MAX_PROBLEMS {
+					return Err(invalid(format!("a document holds at most {MAX_PROBLEMS} problems")));
+				}
+				self.insert_problem(at, new_problem())?;
+				self.update_problem_count()?;
+				match app {
+					Some(app) => self.insert_app(
+						PaneId {
+							problem: at,
+							page: 0,
+							pane: 0,
+						},
+						app,
+					),
+					None => Ok(()),
+				}
+			}
+			Edit::DeleteProblem { problem } => {
+				if self.problems.len() <= 1 {
+					return Err(invalid("a document keeps at least one problem"));
+				}
+				let removed = self.take_problem(problem)?;
+				self.update_problem_count()?;
+				let names = self.files_named_in(&removed.dom.root);
+				self.drop_unreferenced(&names)
+			}
+			Edit::MoveProblem { from, to } => {
+				if to >= self.problems.len() {
+					return Err(invalid(format!("no problem position {to}")));
+				}
+				let p = self.take_problem(from)?;
+				self.put_problem(to, p)
+			}
+			Edit::RenameProblem { problem, name } => {
+				apps::check_text(&name)?;
+				self.mutate_problem(problem, |root| {
+					root.set_attr("pbname", &name);
+					Ok(())
+				})
+			}
+			Edit::AddPage { at, app } => {
+				let count = self.problem(at.problem)?.page_count();
+				if at.page > count {
+					return Err(invalid(format!("cannot insert a page at {}", at.page)));
+				}
+				if count >= MAX_PAGES {
+					return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
+				}
+				self.mutate_problem(at.problem, |root| {
+					let pos = page_insert_position(root, at.page);
+					root.children.insert(pos, Node::Element(new_card(Layout::SINGLE)));
+					Ok(())
+				})?;
+				match app {
+					Some(app) => self.insert_app(
+						PaneId {
+							problem: at.problem,
+							page: at.page,
+							pane: 0,
+						},
+						app,
+					),
+					None => Ok(()),
+				}
+			}
+			Edit::DeletePage { page } => {
+				if self.problem(page.problem)?.page_count() <= 1 {
+					return Err(invalid("a problem keeps at least one page; delete the problem instead"));
+				}
+				let ci = self.card_index(page)?;
+				let card = self.problems[page.problem].dom.root.children[ci].clone();
+				self.mutate_problem(page.problem, |root| {
+					root.children.remove(ci);
+					Ok(())
+				})?;
+				let names = card.as_element().map(|c| self.files_named_in(c)).unwrap_or_default();
+				self.drop_unreferenced(&names)
+			}
+			Edit::MovePage { page, to } => {
+				let ci = self.card_index(page)?;
+				if to.problem == page.problem {
+					let count = self.problem(page.problem)?.page_count();
+					if to.page >= count {
+						return Err(invalid(format!("no page position {}", to.page)));
+					}
+					return self.mutate_problem(page.problem, |root| {
+						let card = root.children.remove(ci);
+						let pos = page_insert_position(root, to.page);
+						root.children.insert(pos, card);
+						Ok(())
+					});
+				}
+				let target = self.problem(to.problem)?.page_count();
+				if to.page > target || target >= MAX_PAGES {
+					return Err(invalid(format!(
+						"cannot put a page at {}.{}",
+						to.problem + 1,
+						to.page + 1
+					)));
+				}
+				if self.problem(page.problem)?.page_count() <= 1 {
+					return Err(invalid("a problem keeps at least one page"));
+				}
+				let card = self.problems[page.problem].dom.root.children[ci].clone();
+				self.mutate_problem(page.problem, |root| {
+					root.children.remove(ci);
+					Ok(())
+				})?;
+				self.mutate_problem(to.problem, |root| {
+					let pos = page_insert_position(root, to.page);
+					root.children.insert(pos, card);
+					Ok(())
+				})
+			}
+			Edit::SetLayout { page, layout } => {
+				let ci = self.card_index(page)?;
+				self.mutate_problem(page.problem, |root| {
+					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					layout.write(card);
+					Ok(())
+				})
+			}
+			Edit::PastePage { at, page } => self.paste_page(at, page),
+			Edit::SwapApps { page, a, b } => {
+				let ci = self.card_index(page)?;
+				self.mutate_problem(page.problem, |root| {
+					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					let (Some(x), Some(y)) = (nth_widget(card, a), nth_widget(card, b)) else {
+						return Err(invalid(format!("no panes {a} and {b} on that page")));
+					};
+					card.children.swap(x, y);
+					Ok(())
+				})
+			}
+			Edit::GroupPages { page } => {
+				let next = PageId {
+					page: page.page + 1,
+					..page
+				};
+				let (ci, ni) = (self.card_index(page)?, self.card_index(next)?);
+				self.mutate_problem(page.problem, |root| {
+					let moved: Vec<Node> = match root.children.remove(ni) {
+						Node::Element(c) => c
+							.children
+							.into_iter()
+							.filter(|n| n.as_element().is_some_and(is_widget))
+							.collect(),
+						_ => return Err(structure("card")),
+					};
+					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					let layout = match card.elements().filter(|e| is_widget(e)).count() + moved.len() {
+						0 | 1 => Layout::SINGLE,
+						2 => Layout::LEFT_RIGHT,
+						_ => {
+							return Err(invalid(
+								"pages with more than two applications in all cannot be grouped",
+							));
+						}
+					};
+					let pos = card
+						.indexed_elements()
+						.filter(|(_, e)| is_widget(e))
+						.last()
+						.map_or(card.children.len(), |(i, _)| i + 1);
+					card.children.splice(pos..pos, moved);
+					card.self_closing = false;
+					layout.write(card);
+					Ok(())
+				})
+			}
+			Edit::UngroupPage { page } => {
+				let pages = self.problem(page.problem)?.page_count();
+				let ci = self.card_index(page)?;
+				self.mutate_problem(page.problem, |root| {
+					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					let at: Vec<usize> = card
+						.indexed_elements()
+						.filter(|(_, e)| is_widget(e))
+						.map(|(i, _)| i)
+						.collect();
+					if at.len() < 2 {
+						return Err(invalid("the page holds a single application"));
+					}
+					if pages + at.len() - 1 > MAX_PAGES {
+						return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
+					}
+					let mut moved: Vec<Node> = at[1..].iter().rev().map(|&i| card.children.remove(i)).collect();
+					moved.reverse();
+					Layout::SINGLE.write(card);
+					for (k, w) in moved.into_iter().enumerate() {
+						let mut c = new_card(Layout::SINGLE);
+						c.children.push(w);
+						root.children.insert(ci + 1 + k, Node::Element(c));
+					}
+					Ok(())
+				})
+			}
+			Edit::SetPageSize { size } => self.mutate_document_xml(|root| {
+				let found = root
+					.indexed_elements()
+					.find(|(_, e)| e.name == "cardIntendedData")
+					.map(|(i, _)| i);
+				let at = match found {
+					Some(i) => i,
+					None => {
+						let at = root
+							.indexed_elements()
+							.find(|(_, e)| e.name == "settings")
+							.map_or(0, |(i, _)| i + 1);
+						root.children
+							.insert(at, Node::Element(Element::new("cardIntendedData")));
+						at
+					}
+				};
+				let data = root.children[at]
+					.as_element_mut()
+					.ok_or_else(|| structure("cardIntendedData"))?;
+				data.self_closing = false;
+				for (name, value) in size.values() {
+					match data
+						.children
+						.iter_mut()
+						.filter_map(Node::as_element_mut)
+						.find(|e| e.name == name)
+					{
+						Some(e) if e.text() == value => {}
+						Some(e) => e.set_text(value),
+						None => data.children.push(Node::Element(Element::with_text(name, value))),
+					}
+				}
+				Ok(())
+			}),
+			Edit::InsertApp { pane, app } => self.insert_app(pane, app),
+			Edit::RemoveApp { pane } => {
+				let [ci, wi] = self.pane_path(pane)?;
+				let widget = self.problems[pane.problem].dom.root.children[ci]
+					.as_element()
+					.and_then(|c| c.children[wi].as_element())
+					.cloned();
+				self.mutate_problem(pane.problem, |root| {
+					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					card.children.remove(wi);
+					Ok(())
+				})?;
+				let names = widget.map(|w| self.files_named_in(&w)).unwrap_or_default();
+				self.drop_unreferenced(&names)
+			}
+			Edit::SetVariable { problem, variable } => {
+				if let Some(old) = self.problem(problem)?.variable(&variable.name)
+					&& old.is_locked()
+				{
+					return Err(invalid(format!("{} is locked", old.name)));
+				}
+				self.mutate_problem(problem, |root| sym::set(root, &variable))
+			}
+			Edit::DeleteVariable { problem, name } => {
+				let var = self
+					.problem(problem)?
+					.variable(&name)
+					.ok_or_else(|| invalid(format!("no variable {name}")))?;
+				if var.is_locked() {
+					return Err(invalid(format!("{} is locked", var.name)));
+				}
+				self.mutate_problem(problem, |root| {
+					sym::remove(root, &name);
+					Ok(())
+				})
+			}
+			Edit::LockVariable { problem, name, locked } => {
+				let mut var = self
+					.problem(problem)?
+					.variable(&name)
+					.ok_or_else(|| invalid(format!("no variable {name}")))?;
+				var.flags = if locked {
+					var.flags | FLAG_LOCKED
+				} else {
+					var.flags & !FLAG_LOCKED
+				};
+				self.mutate_problem(problem, |root| sym::set(root, &var))
+			}
+			Edit::SetFile { name, data } => {
+				let bad = name.is_empty()
+					|| name == "."
+					|| name == ".."
+					|| name.contains(['/', '\\', ':'])
+					|| name.chars().any(char::is_control)
+					|| name == "Document.xml"
+					|| (name.starts_with("Problem") && name.ends_with(".xml"));
+				if bad {
+					return Err(invalid(format!("{name:?} cannot be an attachment name")));
+				}
+				self.set_file(&name, data)
+			}
+			Edit::AddImage { image } => {
+				let data = image.to_bmp()?;
+				if data.len() > crate::document::MAX_FILE {
+					return Err(invalid(
+						"the image is too large for a document (at most about 4000 × 4000 pixels)",
+					));
+				}
+				let name = self.fresh_image_name(&data);
+				self.set_file(&name, Some(data))
+			}
+			Edit::Notes { pane, edit } => {
+				self.edit_widget(pane, AppKind::Notes, |w, ns| apps::apply_notes(w, ns, edit))
+			}
+			Edit::Calculator { pane, edit } => {
+				let ctx = self.eval_context();
+				self.edit_widget(pane, AppKind::Calculator, |w, ns| {
+					apps::apply_calculator(w, ns, edit, ctx)
+				})
+			}
+			Edit::Lua { pane, edit } => self.edit_widget(pane, AppKind::Lua, |w, ns| apps::apply_lua(w, ns, edit)),
+			Edit::Lists { pane, edit } => {
+				self.edit_widget(pane, AppKind::Lists, |w, ns| apps::apply_lists(w, ns, edit))
+			}
+			Edit::Program { pane, edit } => {
+				let path = self.pane_path(pane)?;
+				let ns = self.widget_ns(pane, &AppKind::ProgramEditor)?;
+				self.mutate_problem(pane.problem, |root| apps::apply_program(root, path, &ns, edit))
+			}
+			Edit::Python { pane, edit } => self.edit_python(pane, edit),
+		}
+	}
+
+	fn widget_ns(&self, pane: PaneId, kind: &AppKind) -> Result<crate::xml::Ns, Error> {
+		let p = self.pane(pane)?;
+		if &p.kind() != kind {
+			return Err(invalid(format!("pane is {:?}, not {kind:?}", p.kind())));
+		}
+		kind.ns(p.element())
+	}
+
+	/// Runs `f` on a clone of the pane's widget and journals the difference.
+	fn edit_widget(
+		&mut self,
+		pane: PaneId,
+		kind: AppKind,
+		f: impl FnOnce(&mut Element, &crate::xml::Ns) -> Result<(), Error>,
+	) -> Result<(), Error> {
+		let path = self.pane_path(pane)?;
+		let ns = self.widget_ns(pane, &kind)?;
+		self.mutate_problem(pane.problem, |root| {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			f(w, &ns)
+		})
+	}
+
+	fn edit_python(&mut self, pane: PaneId, edit: PythonEdit) -> Result<(), Error> {
+		let ns = self.widget_ns(pane, &AppKind::PythonEditor)?;
+		let apps::App::PythonEditor(py) = self.pane(pane)?.app()? else {
+			return Err(structure("Python editor"));
+		};
+		match edit {
+			PythonEdit::SetSource(text) => {
+				let data = apps::normalise_source(&text).into_bytes();
+				let name = if py.name.is_empty() {
+					return Err(structure("Python editor without a file name"));
+				} else {
+					py.name
+				};
+				let pyt = format!("{name}t");
+				if self.file(&pyt).is_some() {
+					self.set_file(&pyt, Some(data.clone()))?;
+				}
+				self.set_file(&name, Some(data))?;
+				self.edit_widget(pane, AppKind::PythonEditor, |w, _| apps::set_dirf(w, &ns, 0, None))
+			}
+			PythonEdit::Rename(new) => {
+				let file = apps::python_file_name(&new)?;
+				if file == py.name {
+					return Ok(());
+				}
+				if self.file(&file).is_some() || self.file(&format!("{file}t")).is_some() {
+					return Err(invalid(format!("the document already holds {file}")));
+				}
+				self.rename_file(&py.name, &file)?;
+				self.rename_file(&format!("{}t", py.name), &format!("{file}t"))?;
+				self.edit_widget(pane, AppKind::PythonEditor, |w, _| {
+					apps::set_dirf(w, &ns, py.dirf, Some(&file))
+				})
+			}
+		}
+	}
+
+	fn insert_app(&mut self, pane: PaneId, app: NewApp) -> Result<(), Error> {
+		let ci = self.card_index(pane.page_id())?;
+		let panes = self.problem(pane.problem)?.page(pane.page)?.pane_count();
+		if panes >= MAX_PANES {
+			return Err(invalid(format!("a page holds at most {MAX_PANES} applications")));
+		}
+		if pane.pane > panes {
+			return Err(invalid(format!("no pane position {}", pane.pane)));
+		}
+		let guid = if app.kind() == AppKind::Lists {
+			self.fresh_guid()
+		} else {
+			String::new()
+		};
+		let widget = apps::new_widget(&app, &guid)?;
+		if let NewApp::PythonEditor { name, source } = &app {
+			let file = apps::python_file_name(name)?;
+			if self.file(&file).is_some() {
+				return Err(invalid(format!("the document already holds {file}")));
+			}
+			self.set_file(&file, Some(apps::normalise_source(source).into_bytes()))?;
+			// Python needs a newer format than plain pages (spec section 2.4).
+			if self.version().is_some_and(|v| version_number(v) < 0x0900) {
+				self.set_version(Some(*b"0901"))?;
+			}
+		}
+		self.mutate_problem(pane.problem, |root| {
+			let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+			let pos = match nth_widget(card, pane.pane) {
+				Some(i) => i,
+				None => card
+					.indexed_elements()
+					.filter(|(_, e)| is_widget(e))
+					.last()
+					.map_or(card.children.len(), |(i, _)| i + 1),
+			};
+			card.self_closing = false;
+			card.children.insert(pos, Node::Element(widget));
+			Ok(())
+		})
+	}
+
+	/// A page and the attachments it names, for [`Edit::PastePage`] (also from read-only documents).
+	///
+	/// # Errors
+	/// [`Error::InvalidEdit`] when the page does not exist.
+	pub fn copy_page(&self, page: PageId) -> Result<PageClip, Error> {
+		let ci = self.card_index(page)?;
+		let card = self.problems[page.problem].dom.root.children[ci]
+			.as_element()
+			.cloned()
+			.ok_or_else(|| structure("card"))?;
+		let files = self
+			.files_named_in(&card)
+			.into_iter()
+			.filter_map(|n| self.file(&n).map(|f| (n, f.data.clone())))
+			.collect();
+		Ok(PageClip { card, files })
+	}
+
+	fn paste_page(&mut self, at: PageId, clip: PageClip) -> Result<(), Error> {
+		let count = self.problem(at.problem)?.page_count();
+		if at.page > count {
+			return Err(invalid(format!("cannot insert a page at {}", at.page)));
+		}
+		if count >= MAX_PAGES {
+			return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
+		}
+		for (name, data) in &clip.files {
+			match self.file(name) {
+				Some(f) if f.data == *data && !(name.ends_with(".py") || name.ends_with(".pyt")) => {}
+				Some(_) => return Err(invalid(format!("the document already holds {name}"))),
+				None => self.set_file(name, Some(data.clone()))?,
+			}
+		}
+		let mut card = clip.card;
+		let taken: Vec<String> = card
+			.elements()
+			.filter(|e| is_widget(e))
+			.filter_map(|w| w.elements().find(|e| e.local_name() == "guid").map(Element::text))
+			.filter(|g| !g.is_empty() && self.contains_text(g))
+			.collect();
+		if !taken.is_empty() {
+			let mut xml = card.to_xml();
+			for g in taken {
+				let fresh = self.fresh_guid();
+				xml = xml.replace(&g, &fresh);
+			}
+			card = crate::xml::parse(&xml)
+				.map_err(|error| Error::Xml {
+					entry: "card".into(),
+					error,
+				})?
+				.root;
+		}
+		let python = card
+			.elements()
+			.any(|w| is_widget(w) && AppKind::of(w) == AppKind::PythonEditor);
+		if python && self.version().is_some_and(|v| version_number(v) < 0x0900) {
+			self.set_version(Some(*b"0901"))?;
+		}
+		self.mutate_problem(at.problem, |root| {
+			let pos = page_insert_position(root, at.page);
+			root.children.insert(pos, Node::Element(card));
+			Ok(())
+		})
+	}
+
+	fn update_problem_count(&mut self) -> Result<(), Error> {
+		let n = self.problems.len().to_string();
+		self.mutate_document_xml(|root| {
+			match root
+				.children
+				.iter_mut()
+				.filter_map(Node::as_element_mut)
+				.find(|e| e.name == "nps")
+			{
+				Some(e) => e.set_text(&n),
+				None => root.children.push(Node::Element(Element::with_text("nps", &n))),
+			}
+			Ok(())
+		})
+	}
+
+	/// Attachments a subtree names, plus the working copies of named `.py` files.
+	fn files_named_in(&self, e: &Element) -> Vec<String> {
+		let xml = e.to_xml();
+		// A whole name, as element text: `data.py` holds `a.py`, which may be another page's program.
+		let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+		let named = |name: &str| {
+			xml.match_indices(name)
+				.any(|(i, _)| !part(xml[..i].chars().next_back()) && !part(xml[i + name.len()..].chars().next()))
+		};
+		let mut names: Vec<String> = self
+			.files
+			.iter()
+			.filter(|f| named(&f.name))
+			.map(|f| f.name.clone())
+			.collect();
+		let pyt: Vec<String> = names
+			.iter()
+			.filter(|n| n.ends_with(".py"))
+			.map(|n| format!("{n}t"))
+			.collect();
+		names.extend(pyt);
+		names
+	}
+
+	/// The document's modes as a Calculator context (`angf`, `cplxf`, `exapp`).
+	fn eval_context(&self) -> EvalContext {
+		let n = |k: &str| self.setting(k).and_then(|v| v.trim().parse().ok()).unwrap_or(1);
+		EvalContext {
+			angle: n("angf"),
+			complex: n("cplxf"),
+			calculation: n("exapp"),
+		}
+	}
+}
+
+/// Where a page lands so that it becomes page `page`: before the current page `page`, else after the last page.
+fn page_insert_position(root: &Element, page: usize) -> usize {
+	nth_named(root, "card", page).unwrap_or_else(|| {
+		root.indexed_elements()
+			.filter(|(_, e)| e.local_name() == "card" || e.local_name() == "sym")
+			.last()
+			.map_or(root.children.len(), |(i, _)| i + 1)
+	})
+}
+
+/// The version stamp as a number (`0601` → 0x0601).
+fn version_number(v: [u8; 4]) -> u32 {
+	std::str::from_utf8(&v)
+		.ok()
+		.and_then(|s| u32::from_str_radix(s, 16).ok())
+		.unwrap_or(0)
+}

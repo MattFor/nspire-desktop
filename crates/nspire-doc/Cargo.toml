@@ -1,0 +1,19 @@
+[package]
+name = "nspire-doc"
+description = "TI-Nspire document model for Nspire Desktop: lossless load/save of .tns documents, typed app views, variables, undo/redo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+nspire-math = { path = "../nspire-math" }
+nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
+
+[dev-dependencies]
+proptest = "1"
+
+[lints]
+workspace = true

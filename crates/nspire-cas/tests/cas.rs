@@ -1,0 +1,451 @@
+//! The `Cas` API end to end: sessions of entries with the display TI shows, written for this crate (no reference
+//! guide text). Tests that need Giac print a message and pass when `giac` is not installed.
+
+use nspire_cas::{Cas, CasError, Definition, GiacCas, locate_giac};
+use nspire_math::format::{AngleMode, Base, CalculationMode, ComplexFormat, DisplaySettings};
+use nspire_math::{MathNode, Notation, PrintOptions, parse, to_linear_with};
+use std::time::{Duration, Instant};
+
+fn plain(n: &MathNode) -> String {
+	to_linear_with(
+		n,
+		&PrintOptions {
+			notation: Notation::Plain,
+			explicit_fractions: true,
+		},
+	)
+}
+
+/// What the history shows for an entry: the display, or the error text.
+fn show(cas: &mut GiacCas, s: &DisplaySettings, input: &str) -> String {
+	let entry = parse(input).unwrap_or_else(|e| panic!("{input:?} does not parse: {e}"));
+	match cas.evaluate(&entry, s) {
+		Ok(o) => plain(&o.display),
+		Err(e) => e.display(),
+	}
+}
+
+/// Run entries in one session and compare each display with TI's (written in the same plain notation).
+fn session(s: &DisplaySettings, rows: &[(&str, &str)]) {
+	let mut cas = GiacCas::new();
+	let mut failures = Vec::new();
+	for (input, want) in rows {
+		let got = show(&mut cas, s, input);
+		let want = if want.starts_with("Error:") {
+			(*want).to_owned()
+		} else {
+			parse(want).map(|n| plain(&n)).unwrap_or_else(|_| (*want).to_owned())
+		};
+		if got != want {
+			failures.push(format!("{input}: got {got}, want {want}"));
+		}
+	}
+	assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn giac() -> bool {
+	let found = locate_giac().is_some();
+	if !found {
+		eprintln!("skipped: giac is not installed");
+	}
+	found
+}
+
+fn degrees() -> DisplaySettings {
+	DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	}
+}
+
+#[test]
+fn numeric_entries_need_no_engine() {
+	// No engine at all: the fast path and our own commands still answer.
+	let mut cas = GiacCas::with_program(None);
+	let s = DisplaySettings::default();
+	assert_eq!(show(&mut cas, &s, "2+3*4"), "14");
+	assert_eq!(show(&mut cas, &s, "1/3+1/6"), "1/2");
+	assert_eq!(show(&mut cas, &s, "{1,2,3}*2"), "{2,4,6}");
+	assert_eq!(show(&mut cas, &s, "normCdf(-1,1)"), "0.682689");
+	assert_eq!(show(&mut cas, &s, "tvmPmt(36,6,15000,0,12,12)"), "-456.329");
+	assert_eq!(show(&mut cas, &s, "dbd(1.0120,3.0120)"), "60");
+	assert_eq!(show(&mut cas, &s, "√(-4)"), "Error: Non-real result");
+	assert!(!cas.engine_running());
+	// Symbolic work reports the missing engine instead of guessing.
+	let e = cas.evaluate(&parse("factor(x^2-1)").expect("parses"), &s);
+	assert!(matches!(e, Err(CasError::Engine(_))), "{e:?}");
+}
+
+#[test]
+fn ans_can_be_replaced() {
+	// Each Calculator brings its own Ans to the problem's shared engine.
+	let mut cas = GiacCas::with_program(None);
+	let s = DisplaySettings::default();
+	assert_eq!(show(&mut cas, &s, "2+3"), "5");
+	cas.set_ans(Some(parse("10").expect("parses")));
+	assert_eq!(show(&mut cas, &s, "Ans+1"), "11");
+	cas.set_ans(None);
+	assert_eq!(show(&mut cas, &s, "Ans"), "Error: Undefined Ans");
+}
+
+#[test]
+fn strings_never_spell_out_engine_names() {
+	// The property test once got "list[tZx]s""q": Giac's + joins a string with anything, engine names included.
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("{x}.+\"s\"\"q\"", "Error: Invalid Data type"),
+			("x-\"a\"", "Error: Invalid Data type"),
+			("string(x)+y", "Error: Invalid Data type"),
+			("x&\"a\"", "Error: Invalid Data type"),
+			("string(x)&y", "Error: Invalid Data type"),
+			("\"hi\"→s", "\"hi\""),
+			("s&\"a\"", "\"hia\""),
+			("string(x)&\"a\"", "\"xa\""),
+			("s+x", "Error: Invalid Data type"),
+			("x+y|y=\"a\"", "Error: Invalid Data type"),
+			("{x}&{1}", "{x,1}"),
+			// The prefix typed by the user comes back.
+			("\"tZq\"→t", "\"tZq\""),
+			("t&\"a\"", "\"tZqa\""),
+		],
+	);
+}
+
+#[test]
+fn angles_outside_a_polar_vector_are_refused() {
+	// These once recursed until the stack overflowed (the evaluator handed them back to itself).
+	let mut cas = GiacCas::with_program(None);
+	let s = DisplaySettings::default();
+	for input in ["[[1,∠2][1,∠2]]", "[[∠1,2]]", "[[[[1][1]],∠2][[[1][1]],∠2]]"] {
+		assert_eq!(show(&mut cas, &s, input), "Error: Invalid vector syntax", "{input}");
+	}
+}
+
+#[test]
+fn algebra_in_ti_forms() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("solve(x^2=9,x)", "x=-3 or x=3"),
+			("solve(x^2=-4,x)", "false"),
+			("factor(x^2-5*x+6)", "(x-3)*(x-2)"),
+			("expand((x+2)^2)", "x^2+4*x+4"),
+			("d(x^4,x)", "4*x^3"),
+			("∫(2*x,x)", "x^2"),
+			("∫(x,x,0,2)", "2"),
+			("limit(sin(x)/x,x,0)", "1"),
+			("x+x+y", "2*x+y"),
+			("√(8)", "2*√(2)"),
+			("π/6+π/3", "π/2"),
+			("@e^0", "1"),
+			("x^2|x=3", "9"),
+			("d(x^3,x,2)|x=1", "6"),
+			("solve(x^2=1,x)|x>0", "x=1"),
+		],
+	);
+}
+
+#[test]
+fn definitions_and_answers() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("Define f(x)=x^2+1", "Done"),
+			("f(3)", "10"),
+			("f(a)", "a^2+1"),
+			("5→b", "5"),
+			("B*2", "10"),
+			("Ans+1", "11"),
+			("{3,1,2}→l", "{3,1,2}"),
+			("l[2]", "1"),
+			("SortA l", "Done"),
+			("l", "{1,2,3}"),
+			("DelVar b", "Done"),
+			("b+1", "b+1"),
+			("g(x):=2*x", "Done"),
+			("g(f(1))", "4"),
+		],
+	);
+}
+
+#[test]
+fn modes_change_results() {
+	if !giac() {
+		return;
+	}
+	session(
+		&degrees(),
+		&[("sin(30)", "1/2"), ("cos((π/3)@r)", "1/2"), ("sin⁻¹(1)", "90")],
+	);
+	let grads = DisplaySettings {
+		angle: AngleMode::Gradian,
+		..DisplaySettings::default()
+	};
+	session(&grads, &[("cos(100)", "0"), ("tan⁻¹(1)", "50")]);
+	let approx = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	session(&approx, &[("1/3", "0.333333"), ("√(2)", "1.41421")]);
+	let rect = DisplaySettings {
+		complex: ComplexFormat::Rectangular,
+		..DisplaySettings::default()
+	};
+	session(&rect, &[("√(-4)", "2*@i"), ("(1+@i)^2", "2*@i"), ("ln(-1)", "π*@i")]);
+	let hex = DisplaySettings {
+		base: Base::Hex,
+		..DisplaySettings::default()
+	};
+	session(
+		&hex,
+		&[("0hF0 and 0h3C", "0h30"), ("0hF0 xor 0hFF", "0hF"), ("255", "0hFF")],
+	);
+}
+
+#[test]
+fn ti_errors() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("ln(-2)", "Error: Non-real result"),
+			("{1,2}+{1,2,3}", "Error: Dimension mismatch"),
+			("Ans", "Error: Undefined Ans"),
+			("normCdf(0,1,0,-1)", "Error: Domain error"),
+			("#\"1x\"", "Error: Indirection string is not a valid variable name"),
+		],
+	);
+}
+
+#[test]
+fn own_commands_through_the_api() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("binomPdf(4,0.5,2)", "0.375"),
+			("invNorm(0.5)", "0."),
+			("eff(12,4)", "12.5509"),
+			("256▶Base16", "0h100"),
+			("0b1010▶Base10", "10"),
+			("shift(0b1011,1)", "22"),
+			("rotate({1,2,3})", "{3,1,2}"),
+			("countIf({1,5,7,2},?>3)", "2"),
+			("frequency({1,2,3,4,5},{2,4})", "{2,2,1}"),
+			("delVoid({1,_,2})", "{1,2}"),
+			("tmpCnv(10*_°C,_°F)", "50.*_°F"),
+			("2*_km▶_m", "2000.*_m"),
+			("(1.25°)▶DMS", "1°15'"),
+			("sign(0)", "±1"),
+			("expr(\"2+3\")", "5"),
+			("seqn(u(n-1)*2,{1},4)", "{1,2,4,8}"),
+		],
+	);
+}
+
+#[test]
+fn statistics_write_stat_variables() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	session(
+		&s,
+		&[
+			("LinRegMx {1,2,3,4},{3,5,7,9}", "Done"),
+			("stat.m", "2."),
+			("stat.b", "1."),
+			("stat.r", "1."),
+			("stat.Resid", "{0.,0.,0.,0.}"),
+			("OneVar {2,4,4,4,5,5,7,9}", "Done"),
+			("stat.n", "8."),
+			("stat.MedianX", "4.5"),
+			("stat.σx", "2."),
+			("LinRegMx {1,2,3,4},{2,_,6,8}", "Done"),
+			("stat.XReg", "{1.,_,3.,4.}"),
+		],
+	);
+	let mut cas = GiacCas::new();
+	cas.evaluate(&parse("TwoVar {1,2,3},{2,4,7}").expect("parses"), &s)
+		.expect("TwoVar");
+	let Some(Definition::Value(MathNode::Matrix(rows))) = cas.definition("stat.results") else {
+		panic!("stat.results is a matrix");
+	};
+	assert_eq!(rows[0][1], MathNode::Str("Two-Variable Statistics".into()));
+}
+
+#[test]
+fn locals_shadow_and_restore() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::new();
+	cas.define("a", Definition::Value(MathNode::int(2)), &s)
+		.expect("define");
+	let entry = parse("a*x").expect("parses");
+	let out = cas
+		.evaluate_with_locals(&entry, &s, &[("a".into(), MathNode::int(5))])
+		.expect("evaluates");
+	assert_eq!(plain(&out.display), "5*x");
+	assert_eq!(cas.definition("A"), Some(&Definition::Value(MathNode::int(2))));
+	let out = cas
+		.evaluate_with_locals(&entry, &s, &[("x".into(), MathNode::int(3))])
+		.expect("evaluates");
+	assert_eq!(plain(&out.display), "6");
+	assert_eq!(cas.definition("x"), None);
+}
+
+#[test]
+fn programs_are_left_to_the_interpreter() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::new();
+	let def = parse("Define p(x)=Prgm\nDisp x\nEndPrgm").expect("parses");
+	cas.evaluate(&def, &s).expect("defines");
+	assert!(matches!(cas.definition("p"), Some(Definition::Program { .. })));
+	let e = cas.evaluate(&parse("p(1)+1").expect("parses"), &s);
+	assert_eq!(e.map_err(|e| e.code()), Err(580));
+}
+
+#[test]
+fn break_timeout_and_crash_recover_with_definitions() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::new();
+	session_step(&mut cas, &s, "Define h(x)=3*x", "Done");
+	session_step(&mut cas, &s, "k:=7", "7");
+	// Break from another thread stops a long evaluation quickly.
+	let brk = cas.break_handle();
+	let t = std::thread::spawn(move || {
+		std::thread::sleep(Duration::from_millis(300));
+		brk.trigger();
+	});
+	let start = Instant::now();
+	let slow = parse("nInt(nInt(@e^(-x*y)/√(x^2-y^2),y,-x,x),x,0,1)").expect("parses");
+	let r = cas.evaluate(&slow, &s);
+	let _ = t.join();
+	assert_eq!(r.map_err(|e| e.code()), Err(180));
+	assert!(start.elapsed() < Duration::from_secs(10));
+	// The restarted engine has the definitions again.
+	session_step(&mut cas, &s, "h(k)+y", "y+21");
+	// A timeout behaves the same way.
+	cas.set_timeout(Duration::from_millis(300));
+	assert_eq!(cas.evaluate(&slow, &s), Err(CasError::Timeout));
+	cas.set_timeout(Duration::from_secs(30));
+	session_step(&mut cas, &s, "h(y)", "3*y");
+	cas.reset();
+	session_step(&mut cas, &s, "k", "k");
+}
+
+fn session_step(cas: &mut GiacCas, s: &DisplaySettings, input: &str, want: &str) {
+	let want = parse(want).map(|n| plain(&n)).unwrap_or_else(|_| want.to_owned());
+	assert_eq!(show(cas, s, input), want, "{input}");
+}
+
+#[test]
+fn forms_confirmed_by_the_oracle() {
+	if !giac() {
+		return;
+	}
+	// Each row was entered in TI-Nspire CX CAS Student Software 6.3; these are its displays.
+	session(
+		&DisplaySettings::default(),
+		&[
+			// Bounds on one variable merge; a lower and an upper bound read as one chain.
+			("x≥3 or x≥4", "x≥3"),
+			("x≥3 and x≤4", "3≤x≤4"),
+			("x>3 and x≥3", "x>3"),
+			("x<3 or x≤3", "x≤3"),
+			("(log(x,10))▶ln", "ln(x)/(ln(10))"),
+			("log(10,3)-log(5,5)▶logbase(5)", "log(10/3,5)/(log(3,5))"),
+			("taylor(@e^(√(x)),x,2)", "taylor(@e^(√(x)),x,2,0)"),
+			// TI's own order of factors and terms.
+			("r*cos(θ)", "cos(θ)*r"),
+			("b*sin(a)", "sin(a)*b"),
+			("sin(x)*@e^x", "@e^x*sin(x)"),
+			("cos(x)+√(3)", "cos(x)+√(3)"),
+			("x+y^2", "x+y^2"),
+			("sin(y)+cos(x)", "cos(x)+sin(y)"),
+			("x*y+x^2", "x^2+x*y"),
+			("mid({9,8,7,6},1,0)", "{}"),
+			// Arbitrary constants are numbered on through the problem.
+			("deSolve(y''+2*y'+y=x^2,x,y)", "y=(@c1*x+@c2)*@e^(-x)+x^2-4*x+6"),
+			("deSolve(y'=x*y,x,y)", "y=@c3*@e^(x^2/2)"),
+			("solve(sin(x)=0,x)", "x=@n1*π"),
+			// Lock of an undefined name is accepted and locks nothing.
+			("Lock a", "Done"),
+			("a:=2", "2"),
+			("Lock a", "Done"),
+			("a:=75", "Error: Variable is locked."),
+			("ln({-3,1.2,5})", "Error: Non-real result"),
+		],
+	);
+}
+
+#[test]
+fn guide_style_extras() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	session(
+		&s,
+		&[
+			("fMax(1-(x-a)^2-(x-b)^2,x)", "x=(a+b)/2"),
+			("fMax(0.5*x^3-x-2,x)", "x=∞"),
+			("fMin(0.5*x^3-x-2,x)|x≥1", "x=1"),
+			("nSolve(x^2+5*x-25=9,x)|x<0", "-8.84429"),
+			("nSolve(x^2=-1,x)", "\"No solution found\""),
+			("dominantTerm(tan(sin(x))-sin(tan(x)),x)", "x^7/30"),
+			("exp▶list(solve(x^2-x-2=0,x),x)", "{-1,2}"),
+			("polyEval({1,2,3,4},{2,-7})", "{26,-262}"),
+			("tangentLine(x^(1/3),x=0)", "x=0"),
+			("normalLine(x^2,x,0)", "x=0"),
+			("max([[1,-3,7][-4,0,0.3]])", "[1,0,7]"),
+			("lcm({1/3,-14,16},{2/15,7,5})", "{2/3,14,80}"),
+			(
+				"ref([[-2,-2,0,-6][1,-1,9,-9][-5,2,4,-4]])",
+				"[[1,-2/5,-4/5,4/5][0,1,4/7,11/7][0,0,1,-62/71]]",
+			),
+			("x .+[[c,4][5,d]]", "[[c+x,x+4][x+5,d+x]]"),
+			(
+				"euler(system(-y1+0.1*y1*y2,3*y2-y1*y2),t,{y1,y2},{0,5},{2,5},1)",
+				"[[0.,1.,2.,3.,4.,5.][2.,1.,1.,3.,27.,243.][5.,10.,30.,90.,90.,-2070.]]",
+			),
+			("@e^{1,1.,0.5}", "{@e,2.71828,1.64872}"),
+			(
+				"amortTbl(1,60,10,5000,,12,12)",
+				"[[0,0.,0.,5000.][1,-39.87,-65.46,4934.54]]",
+			),
+		],
+	);
+}
+
+#[test]
+fn send_without_a_hub() {
+	// No hub: Send answers Done and keeps the text it would send, eval(…) parts filled in.
+	let mut cas = GiacCas::with_program(None);
+	let s = DisplaySettings::default();
+	session_step(&mut cas, &s, "n:=50", "50");
+	session_step(&mut cas, &s, "Send \"SET SOUND eval(n*4)\"", "Done");
+	session_step(&mut cas, &s, "iostr.SendAns", "\"SET SOUND 200\"");
+}

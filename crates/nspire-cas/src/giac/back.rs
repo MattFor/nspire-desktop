@@ -1,0 +1,1004 @@
+//! Giac result tree → TI [`MathNode`], in TI's display forms.
+//!
+//! The rules come from TI's displays (the reference guide and the oracle runs):
+//! - sums keep Giac's term order; a negative term becomes a subtraction (`x-1`, not `x+-1`);
+//! - products put the numeric coefficient first and `𝒊` last, and become fractions over the negative powers
+//!   (`x/2`, `(√(3))/2*𝒊`, `1/(x+1)`);
+//! - `x^(1/2)` is `√(x)`, `exp(x)` is `ℯ^x`, inverse trigonometric functions are `sin⁻¹` …;
+//! - complex numbers are `a+b·𝒊`, booleans `true`/`false`, `infinity` `∞`.
+//!
+//! Anything the converter does not recognise is an error, never Giac text.
+
+use super::translate::demangle;
+use super::tree::{LIST_SUBTYPE, Tree};
+use crate::error::CasError;
+use nspire_math::format::{AngleMode, DisplaySettings};
+use nspire_math::{BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, SQRT, SUM};
+use num_bigint::{BigInt, BigUint};
+use num_traits::{One, Signed, Zero};
+
+type Res = Result<MathNode, CasError>;
+
+/// Marks an arbitrary constant fresh from Giac (`𝑛#0`, `𝑐#1`); the engine numbers them per problem as TI does.
+pub(crate) const FRESH: char = '#';
+
+/// Conversion context.
+pub(crate) struct Back<'a> {
+	pub(crate) settings: &'a DisplaySettings,
+	/// A flat Giac vector is a TI vector (one-row matrix) rather than a list.
+	pub(crate) flat_is_vector: bool,
+	/// Keep `ln(a)/ln(b)` as it is (`▶ln`) instead of TI's usual `log(a,b)`.
+	pub(crate) keep_ln: bool,
+	/// Keep Giac's factor order (the form commands, whose order follows their variable).
+	pub(crate) keep_order: bool,
+}
+
+fn odd(what: &str) -> CasError {
+	CasError::Unsupported(format!("engine result {what}"))
+}
+
+/// `n` as a TI integer node (negation outside).
+pub(crate) fn int_node(v: &BigInt) -> MathNode {
+	let n = MathNode::Number(Number::Integer(v.magnitude().clone()));
+	if v.is_negative() { MathNode::negate(n) } else { n }
+}
+
+fn is_negative(n: &MathNode) -> bool {
+	matches!(
+		n,
+		MathNode::Prefix {
+			op: nspire_math::PrefixOp::Neg,
+			..
+		}
+	)
+}
+
+fn strip_neg(n: MathNode) -> MathNode {
+	match n {
+		MathNode::Prefix {
+			op: nspire_math::PrefixOp::Neg,
+			arg,
+		} => *arg,
+		other => other,
+	}
+}
+
+/// A Giac float text (`0.5`, `1`, `-6.6e+19`, `0.1234567890123450e15`, `inf`) as a TI number.
+pub(crate) fn float_node(text: &str) -> Option<MathNode> {
+	let (neg, body) = match text.strip_prefix('-') {
+		Some(rest) => (true, rest),
+		None => (false, text),
+	};
+	let node = match body {
+		"inf" | "infinity" => MathNode::Constant(Constant::Infinity),
+		"nan" | "undef" => return Some(MathNode::Constant(Constant::Undef)),
+		_ => {
+			let (mantissa, exp) = match body.find(['e', 'E']) {
+				Some(k) => (&body[..k], body[k + 1..].trim_start_matches('+').parse::<i64>().ok()?),
+				None => (body, 0),
+			};
+			let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+			if int.is_empty() && frac.is_empty() || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit()) {
+				return None;
+			}
+			let digits = BigUint::parse_bytes(format!("{int}{frac}").as_bytes(), 10).unwrap_or_default();
+			MathNode::Number(Number::Float(Decimal::new(digits, exp - frac.len() as i64)))
+		}
+	};
+	let zero = matches!(&node, MathNode::Number(Number::Float(d)) if d.is_zero());
+	Some(if neg && !zero { MathNode::negate(node) } else { node })
+}
+
+/// One factor of a product, sorted into numerator, denominator and the imaginary unit.
+#[derive(Default)]
+struct Factors {
+	negative: bool,
+	num_coef: BigInt,
+	den_coef: BigInt,
+	float_coef: Option<MathNode>,
+	num: Vec<MathNode>,
+	den: Vec<MathNode>,
+	imaginary: bool,
+}
+
+impl Back<'_> {
+	/// Convert a whole result.
+	pub(crate) fn node(&self, t: &Tree) -> Res {
+		self.convert(t, 0)
+	}
+
+	fn convert(&self, t: &Tree, depth: u32) -> Res {
+		if depth > 500 {
+			return Err(odd("too deep"));
+		}
+		let d = depth + 1;
+		Ok(match t {
+			Tree::Int(v) => int_node(v),
+			Tree::Rat(n, den) => MathNode::binary(BinaryOp::Div, int_node(n), int_node(den)),
+			Tree::Float(text) => float_node(text).ok_or_else(|| odd(text))?,
+			Tree::Complex(re, im) => self.complex(re, im, d)?,
+			Tree::Ident(name) => self.ident(name)?,
+			Tree::Str(s) => MathNode::Str(s.clone()),
+			Tree::Vec(subtype, items) => self.vector(*subtype, items, d)?,
+			Tree::Op(name, args) => self.op(name, args, d)?,
+			Tree::Func => return Err(odd("function")),
+			Tree::Raw(text) => return Err(odd(text)),
+		})
+	}
+
+	fn ident(&self, name: &str) -> Res {
+		if let Some(ti) = demangle(name) {
+			return Ok(MathNode::Symbol(ti));
+		}
+		Ok(match name {
+			"pi" => MathNode::Constant(Constant::Pi),
+			// Unsigned (complex) infinity, as tan(π/2) gives, is TI's undef; signed ones are ±∞.
+			"infinity" | "undef" => MathNode::Constant(Constant::Undef),
+			"+infinity" => MathNode::Constant(Constant::Infinity),
+			"-infinity" => MathNode::negate(MathNode::Constant(Constant::Infinity)),
+			"true" => MathNode::Constant(Constant::True),
+			"false" => MathNode::Constant(Constant::False),
+			"e" => MathNode::Constant(Constant::E),
+			_ if name.starts_with('_') => MathNode::Unit(super::translate::ti_unit(&name[1..])),
+			_ => {
+				// Giac's arbitrary constants: n_1 (integer), c_1 (real) → TI's 𝑛1, c1.
+				if let Some(k) = name
+					.strip_prefix("n_")
+					.filter(|k| k.chars().all(|c| c.is_ascii_digit()))
+				{
+					return Ok(MathNode::Symbol(format!("{}{FRESH}{k}", nspire_math::chars::ARB_INT)));
+				}
+				if let Some(k) = name
+					.strip_prefix("c_")
+					.filter(|k| k.chars().all(|c| c.is_ascii_digit()))
+				{
+					return Ok(MathNode::Symbol(format!("{}{FRESH}{k}", nspire_math::chars::ARB_REAL)));
+				}
+				return Err(odd(name));
+			}
+		})
+	}
+
+	fn vector(&self, subtype: u32, items: &[Tree], d: u32) -> Res {
+		let conv: Vec<MathNode> = items.iter().map(|i| self.convert(i, d)).collect::<Result<_, _>>()?;
+		let rows_are_vectors =
+			!items.is_empty() && items.iter().all(|i| matches!(i, Tree::Vec(s, _) if *s != LIST_SUBTYPE));
+		if subtype != LIST_SUBTYPE && rows_are_vectors {
+			let rows: Vec<Vec<MathNode>> = conv
+				.into_iter()
+				.map(|r| match r {
+					MathNode::Matrix(mut rows) if rows.len() == 1 => rows.pop().unwrap_or_default(),
+					MathNode::List(items) => items,
+					other => vec![other],
+				})
+				.collect();
+			if rows.iter().any(|r| r.len() != rows[0].len()) {
+				return Err(odd("ragged matrix"));
+			}
+			return Ok(MathNode::Matrix(rows));
+		}
+		if subtype == 0 && self.flat_is_vector && !conv.is_empty() {
+			return Ok(MathNode::Matrix(vec![conv]));
+		}
+		Ok(MathNode::List(conv))
+	}
+
+	fn complex(&self, re: &Tree, im: &Tree, d: u32) -> Res {
+		let re = self.convert(re, d)?;
+		let im = self.convert(im, d)?;
+		let i = MathNode::Constant(Constant::I);
+		let im_neg = is_negative(&im);
+		let im_abs = strip_neg(im);
+		let im_term = if is_one(&im_abs) {
+			i
+		} else {
+			MathNode::binary(BinaryOp::Mul, im_abs, i)
+		};
+		if is_zero(&re) {
+			return Ok(if im_neg { MathNode::negate(im_term) } else { im_term });
+		}
+		Ok(MathNode::binary(
+			if im_neg { BinaryOp::Sub } else { BinaryOp::Add },
+			re,
+			im_term,
+		))
+	}
+
+	fn op(&self, name: &str, args: &[Tree], d: u32) -> Res {
+		let conv = |t: &Tree| self.convert(t, d);
+		let all = || args.iter().map(conv).collect::<Result<Vec<_>, _>>();
+		let one = || -> Res {
+			match args {
+				[a] => conv(a),
+				_ => Err(odd(name)),
+			}
+		};
+		let two = || -> Result<(MathNode, MathNode), CasError> {
+			match args {
+				[a, b] => Ok((conv(a)?, conv(b)?)),
+				_ => Err(odd(name)),
+			}
+		};
+		let bin = |op| -> Res {
+			let (a, b) = two()?;
+			Ok(MathNode::binary(op, a, b))
+		};
+		let call = |ti: &str| -> Res { Ok(MathNode::call(ti, all()?)) };
+		let inverse = |base: &str| -> Res {
+			let x = one()?;
+			Ok(MathNode::call(&format!("{base}\u{F005}"), vec![x]))
+		};
+		let infinity = |t: &Tree| matches!(t, Tree::Ident(n) if n == "infinity");
+		Ok(match name {
+			"+" if args.len() == 1 && infinity(&args[0]) => MathNode::Constant(Constant::Infinity),
+			"-" if args.len() == 1 && infinity(&args[0]) => MathNode::negate(MathNode::Constant(Constant::Infinity)),
+			"+" => self.sum(args, d)?,
+			"*" => self.product(args, d)?,
+			"/" => {
+				let (a, b) = two()?;
+				fraction(a, b)
+			}
+			"-" => match args {
+				[a] => negate_leading(conv(a)?),
+				[a, b] => MathNode::binary(BinaryOp::Sub, conv(a)?, conv(b)?),
+				_ => return Err(odd(name)),
+			},
+			"inv" => self.product(std::slice::from_ref(&Tree::Op("inv".into(), args.to_vec())), d)?,
+			"^" => self.power(args, d)?,
+			"exp" => match one()? {
+				MathNode::Number(Number::Integer(v)) if v.is_one() => MathNode::Constant(Constant::E),
+				x => MathNode::binary(BinaryOp::Pow, MathNode::Constant(Constant::E), x),
+			},
+			"sqrt" => MathNode::call(SQRT, vec![one()?]),
+			"NTHROOT" => {
+				let (n, x) = two()?;
+				MathNode::call("root", vec![x, n])
+			}
+			"=" => bin(BinaryOp::Eq)?,
+			"==" => bin(BinaryOp::Eq)?,
+			"!=" => bin(BinaryOp::Ne)?,
+			"<" | "<=" | ">" | ">=" => {
+				let (a, b) = two()?;
+				relation(name, a, b)
+			}
+			"and" => chain(BinaryOp::And, all()?).ok_or_else(|| odd(name))?,
+			"or" => chain(BinaryOp::Or, all()?).ok_or_else(|| odd(name))?,
+			"xor" => chain(BinaryOp::Xor, all()?).ok_or_else(|| odd(name))?,
+			"not" => match one()? {
+				MathNode::Prefix {
+					op: nspire_math::PrefixOp::Not,
+					arg,
+				} => *arg,
+				x => MathNode::prefix(nspire_math::PrefixOp::Not, x),
+			},
+			"!" | "factorial" => MathNode::postfix(PostfixOp::Factorial, one()?),
+			"of" => match args {
+				[Tree::Ident(f), rest] => {
+					let f = demangle(f).ok_or_else(|| odd(f))?;
+					let args = match rest {
+						Tree::Vec(1, items) => items.iter().map(conv).collect::<Result<_, _>>()?,
+						other => vec![conv(other)?],
+					};
+					MathNode::call(&f, args)
+				}
+				_ => return Err(odd(name)),
+			},
+			"at" => {
+				let (base, index) = two()?;
+				let indices = match index {
+					MathNode::List(items) => items,
+					other => vec![other],
+				};
+				MathNode::Index {
+					base: Box::new(base),
+					indices,
+				}
+			}
+			"sin" | "cos" | "tan" | "sec" | "csc" | "sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "ln" => {
+				self.trig(name, one()?)
+			}
+			"cot" => MathNode::binary(
+				BinaryOp::Div,
+				MathNode::int(1),
+				MathNode::call("tan", vec![self.trig_arg(one()?)]),
+			),
+			"asin" | "acos" | "atan" | "asec" | "acsc" | "acot" => inverse(&name[1..])?,
+			"asinh" | "acosh" | "atanh" | "asech" | "acsch" | "acoth" => inverse(&name[1..])?,
+			"abs" | "sign" | "floor" | "round" | "conj" | "max" | "min" | "gcd" | "lcm" | "det" | "mod" => call(name)?,
+			"ceil" => call("ceiling")?,
+			"re" => call("real")?,
+			"im" => call("imag")?,
+			"arg" => call("angle")?,
+			"comb" => call("nCr")?,
+			"perm" => call("nPr")?,
+			"iPart" | "fPart" | "getNum" | "getDenom" | "propFrac" => call(name)?,
+			"diff" => match all()?.as_slice() {
+				[f] => MathNode::call(DERIVATIVE, vec![f.clone(), MathNode::sym("x")]),
+				rest => MathNode::call(DERIVATIVE, rest.to_vec()),
+			},
+			"integrate" => call(INTEGRAL)?,
+			"sum" => call(SUM)?,
+			"product" => call(PRODUCT)?,
+			"limit" => call("limit")?,
+			"piecewise" | "when" => {
+				let parts = all()?;
+				let mut out = Vec::new();
+				for pair in parts.chunks(2) {
+					match pair {
+						[c, v] => out.extend([v.clone(), c.clone()]),
+						[v] => out.push(v.clone()),
+						_ => {}
+					}
+				}
+				if name == "when" && out.len() == 3 {
+					MathNode::call("when", vec![out[1].clone(), out[0].clone(), out[2].clone()])
+				} else {
+					MathNode::call("piecewise", out)
+				}
+			}
+			"|" => bin(BinaryOp::With)?,
+			"romberg" => call("nInt")?,
+			"fsolve" => call("nSolve")?,
+			"dominantTerm" | "erf" | "erfc" => call(name)?,
+			// Γ(u+1) is u!, as TI writes nCr and nPr of symbols.
+			"Gamma" => {
+				let [arg] = args else { return Err(odd(name)) };
+				let mut terms = Vec::new();
+				flatten_sum(std::slice::from_ref(arg), &mut terms);
+				let one = terms.iter().position(|t| matches!(t, Tree::Int(v) if v.is_one()));
+				let inner = match one {
+					Some(k) => {
+						terms.remove(k);
+						let rest: Vec<Tree> = terms.into_iter().cloned().collect();
+						match rest.as_slice() {
+							[single] => conv(single)?,
+							_ => self.sum(&rest, d)?,
+						}
+					}
+					None => MathNode::binary(BinaryOp::Sub, conv(arg)?, MathNode::int(1)),
+				};
+				MathNode::postfix(PostfixOp::Factorial, inner)
+			}
+			_ => {
+				if let Some(ti) = demangle(name) {
+					MathNode::call(&ti, all()?)
+				} else {
+					return Err(odd(name));
+				}
+			}
+		})
+	}
+
+	/// A trigonometric result; in Gradian mode the radian argument Giac returns is turned back.
+	fn trig(&self, name: &str, arg: MathNode) -> MathNode {
+		MathNode::call(
+			name,
+			vec![if matches!(name, "sin" | "cos" | "tan" | "sec" | "csc") {
+				self.trig_arg(arg)
+			} else {
+				arg
+			}],
+		)
+	}
+
+	fn trig_arg(&self, arg: MathNode) -> MathNode {
+		// Gradian arguments came in as x*pi/200; they print in radians, which TI never shows, so leave them.
+		let _ = self.settings.angle == AngleMode::Gradian;
+		arg
+	}
+
+	fn sum(&self, args: &[Tree], d: u32) -> Res {
+		let mut terms = Vec::new();
+		let mut flat = Vec::new();
+		flatten_sum(args, &mut flat);
+		for t in flat {
+			// Series remainders (Giac's order_size) are not shown by TI.
+			if !mentions(t, "order_size") {
+				terms.push(self.convert(t, d)?);
+			}
+		}
+		if !self.keep_order {
+			terms.sort_by_key(term_key);
+		}
+		// TI does not start a sum with a minus sign when a positive term can lead.
+		if terms.first().is_some_and(leading_negative)
+			&& let Some(k) = terms.iter().position(|t| !leading_negative(t))
+		{
+			let t = terms.remove(k);
+			terms.insert(0, t);
+		}
+		let mut iter = terms.into_iter();
+		let mut acc = iter.next().ok_or_else(|| odd("empty sum"))?;
+		for t in iter {
+			acc = if leading_negative(&t) {
+				MathNode::binary(BinaryOp::Sub, acc, negate_leading(t))
+			} else {
+				MathNode::binary(BinaryOp::Add, acc, t)
+			};
+		}
+		Ok(acc)
+	}
+
+	fn product(&self, args: &[Tree], d: u32) -> Res {
+		let mut f = Factors {
+			num_coef: BigInt::one(),
+			den_coef: BigInt::one(),
+			..Default::default()
+		};
+		self.factors(args, d, &mut f, false)?;
+		let int = |v: &BigInt| MathNode::Number(Number::Integer(v.magnitude().clone()));
+		let mut num = Vec::new();
+		if let Some(c) = f.float_coef.take() {
+			num.push(c);
+		}
+		if !f.num_coef.is_one() || (f.num.is_empty() && num.is_empty() && !f.imaginary) {
+			num.push(int(&f.num_coef));
+		}
+		let mut factors = f.num;
+		if !self.keep_order {
+			factors.sort_by_key(factor_key);
+		}
+		num.extend(factors);
+		order_conjugate_factors(&mut num);
+		let mut den = Vec::new();
+		if !f.den_coef.is_one() {
+			den.push(int(&f.den_coef));
+		}
+		let mut factors = f.den;
+		if !self.keep_order {
+			factors.sort_by_key(factor_key);
+		}
+		den.extend(factors);
+		// ln(a)/ln(b) is TI's log(a,b).
+		if !self.keep_ln
+			&& let (Some(k), Some(j)) = (
+				num.iter().position(|x| is_call(x, "ln")),
+				den.iter().position(|x| is_call(x, "ln")),
+			) {
+			let (MathNode::Call { args: a, .. }, MathNode::Call { args: b, .. }) = (num[k].clone(), den[j].clone())
+			else {
+				return Err(odd("log"));
+			};
+			den.remove(j);
+			let base = b.into_iter().next().unwrap_or_else(|| MathNode::int(10));
+			let mut log_args = a;
+			if base != MathNode::int(10) {
+				log_args.push(base);
+			}
+			num[k] = MathNode::call("log", log_args);
+		}
+		let mut out = match (chain(BinaryOp::Mul, num.clone()), chain(BinaryOp::Mul, den.clone())) {
+			(Some(n), None) => n,
+			(Some(n), Some(dn)) => fraction(numerator_sign(n), dn),
+			(None, Some(dn)) => fraction(MathNode::int(1), dn),
+			(None, None) => MathNode::int(1),
+		};
+		if f.imaginary {
+			let i = MathNode::Constant(Constant::I);
+			out = if is_one(&out) {
+				i
+			} else {
+				MathNode::binary(BinaryOp::Mul, out, i)
+			};
+		}
+		Ok(if f.negative { negate_leading(out) } else { out })
+	}
+
+	fn factors(&self, args: &[Tree], d: u32, f: &mut Factors, inverted: bool) -> Result<(), CasError> {
+		for a in args {
+			match a {
+				Tree::Op(n, inner) if n == "*" => self.factors(inner, d, f, inverted)?,
+				Tree::Op(n, inner) if n == "inv" && inner.len() == 1 => {
+					self.factors(inner, d, f, !inverted)?;
+				}
+				Tree::Op(n, inner) if n == "-" && inner.len() == 1 => {
+					f.negative = !f.negative;
+					self.factors(inner, d, f, inverted)?;
+				}
+				Tree::Int(v) => {
+					if v.is_negative() {
+						f.negative = !f.negative;
+					}
+					if inverted {
+						f.den_coef *= v.abs();
+					} else {
+						f.num_coef *= v.abs();
+					}
+				}
+				Tree::Rat(n, dn) => {
+					if n.is_negative() {
+						f.negative = !f.negative;
+					}
+					let (n, dn) = if inverted {
+						(dn.clone(), n.abs())
+					} else {
+						(n.abs(), dn.clone())
+					};
+					f.num_coef *= n;
+					f.den_coef *= dn;
+				}
+				Tree::Complex(re, im) if matches!(re.as_ref(), Tree::Int(z) if z.is_zero()) && !inverted => {
+					f.imaginary = !f.imaginary;
+					if f.imaginary {
+						self.factors(std::slice::from_ref(im), d, f, inverted)?;
+					} else {
+						// 𝒊·𝒊 = −1
+						f.negative = !f.negative;
+						self.factors(std::slice::from_ref(im), d, f, inverted)?;
+					}
+				}
+				Tree::Op(n, inner) if n == "^" && inner.len() == 2 && negative_exponent(&inner[1]) => {
+					let positive = negate_exponent(&inner[1]);
+					let p = Tree::Op("^".into(), vec![inner[0].clone(), positive]);
+					let node = self.power_tree(&p, d)?;
+					if inverted { f.num.push(node) } else { f.den.push(node) }
+				}
+				other => {
+					let node = self.convert(other, d)?;
+					let (neg, node) = if is_negative(&node) {
+						(true, strip_neg(node))
+					} else {
+						(false, node)
+					};
+					if neg {
+						f.negative = !f.negative;
+					}
+					// 1/e^x is shown as e^(-x).
+					if inverted
+						&& let MathNode::Binary {
+							op: BinaryOp::Pow,
+							lhs,
+							rhs,
+						} = &node
+						&& matches!(lhs.as_ref(), MathNode::Constant(Constant::E))
+					{
+						f.num.push(MathNode::binary(
+							BinaryOp::Pow,
+							MathNode::Constant(Constant::E),
+							negate_leading(rhs.as_ref().clone()),
+						));
+						continue;
+					}
+					if matches!(node, MathNode::Number(Number::Float(_))) && !inverted && f.float_coef.is_none() {
+						f.float_coef = Some(node);
+					} else if inverted {
+						f.den.push(node);
+					} else {
+						f.num.push(node);
+					}
+				}
+			}
+		}
+		Ok(())
+	}
+
+	fn power_tree(&self, t: &Tree, d: u32) -> Res {
+		match t {
+			Tree::Op(_, args) => self.power(args, d),
+			other => self.convert(other, d),
+		}
+	}
+
+	fn power(&self, args: &[Tree], d: u32) -> Res {
+		let [base, exp] = args else { return Err(odd("^")) };
+		if let Tree::Rat(n, dn) = exp
+			&& n.is_one()
+			&& *dn == BigInt::from(2)
+		{
+			return Ok(MathNode::call(SQRT, vec![self.convert(base, d)?]));
+		}
+		if negative_exponent(exp) {
+			return self.product(std::slice::from_ref(&Tree::Op("^".into(), args.to_vec())), d);
+		}
+		if matches!(exp, Tree::Int(v) if v.is_one()) {
+			return self.convert(base, d);
+		}
+		Ok(MathNode::binary(
+			BinaryOp::Pow,
+			self.convert(base, d)?,
+			self.convert(exp, d)?,
+		))
+	}
+}
+
+/// TI's order of the factors of a product (oracle runs): constants first, then by the first variable a factor
+/// contains (`cos(θ)*r`, `a*sin(b)`, `sin(a)*b`, `ℯ^x*y`); a variable or its power before `ℯ^…`, and that before
+/// other functions of the same variable (`x*ln(x)`, `ℯ^x*sin(x)`). Equal keys keep Giac's order.
+fn factor_key(n: &MathNode) -> (u8, Option<(u8, String)>, u8) {
+	// Arbitrary constants lead (𝑛1*π, 𝑐1*x).
+	if matches!(n, MathNode::Symbol(s) if is_arbitrary(s)) {
+		return (0, None, 0);
+	}
+	let mut vars = Vec::new();
+	variables(n, &mut vars);
+	let first = vars.into_iter().min();
+	let kind = match n {
+		MathNode::Symbol(_) => 0,
+		MathNode::Binary {
+			op: BinaryOp::Pow, lhs, ..
+		} if matches!(lhs.as_ref(), MathNode::Symbol(_)) => 0,
+		MathNode::Binary {
+			op: BinaryOp::Pow, lhs, ..
+		} if matches!(lhs.as_ref(), MathNode::Constant(Constant::E)) => 1,
+		MathNode::Call { .. } => 2,
+		_ => 0,
+	};
+	(1 + u8::from(first.is_some()), first, kind)
+}
+
+/// TI's arbitrary constants 𝑐1, 𝑛1 (or one still to be numbered).
+fn is_arbitrary(s: &str) -> bool {
+	s.starts_with([nspire_math::chars::ARB_REAL, nspire_math::chars::ARB_INT])
+}
+
+/// TI's order of the terms of a sum: by the first variable, higher degree in it first (a function of it counts as
+/// higher than any power), terms without variables last.
+fn term_key(n: &MathNode) -> (bool, Option<(u8, String)>, std::cmp::Reverse<i64>) {
+	let mut vars = Vec::new();
+	variables(n, &mut vars);
+	let Some(first) = vars.into_iter().min() else {
+		return (true, None, std::cmp::Reverse(0));
+	};
+	let d = degree(n, &first.1);
+	(false, Some(first), std::cmp::Reverse(d))
+}
+
+/// Degree of `n` in the variable `v` (lowercase); functions and non-integer powers of it count as 1000.
+fn degree(n: &MathNode, v: &str) -> i64 {
+	let mentions = |m: &MathNode| {
+		let mut vars = Vec::new();
+		variables(m, &mut vars);
+		vars.iter().any(|(_, x)| x == v)
+	};
+	match n {
+		MathNode::Symbol(s) => i64::from(s.eq_ignore_ascii_case(v)),
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} => match rhs.as_ref() {
+			MathNode::Number(Number::Integer(k)) => degree(lhs, v) * i64::try_from(k.clone()).unwrap_or(1000),
+			_ if mentions(lhs) => 1000,
+			_ => 0,
+		},
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => degree(lhs, v) + degree(rhs, v),
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => degree(lhs, v) - degree(rhs, v),
+		MathNode::Prefix { arg, .. } => degree(arg, v),
+		other if mentions(other) => 1000,
+		_ => 0,
+	}
+}
+
+/// The variables of a node, as TI orders them: Greek letters before Latin ones (`θ*r`), then by name.
+fn variables(n: &MathNode, out: &mut Vec<(u8, String)>) {
+	match n {
+		// Arbitrary constants count as constants (a sum puts them last: x^2/2+𝑐4).
+		MathNode::Symbol(s) if is_arbitrary(s) => {}
+		MathNode::Symbol(s) => {
+			let greek = s.chars().next().is_some_and(|c| ('\u{391}'..='\u{3C9}').contains(&c));
+			out.push((u8::from(!greek), s.to_ascii_lowercase()));
+		}
+		MathNode::List(items) | MathNode::Call { args: items, .. } => items.iter().for_each(|i| variables(i, out)),
+		MathNode::Matrix(rows) => rows.iter().flatten().for_each(|i| variables(i, out)),
+		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => variables(arg, out),
+		MathNode::Binary { lhs, rhs, .. } => {
+			variables(lhs, out);
+			variables(rhs, out);
+		}
+		_ => {}
+	}
+}
+
+fn flatten_sum<'t>(args: &'t [Tree], out: &mut Vec<&'t Tree>) {
+	for a in args {
+		match a {
+			Tree::Op(n, inner)
+				if n == "+" && !(inner.len() == 1 && matches!(&inner[0], Tree::Ident(i) if i == "infinity")) =>
+			{
+				flatten_sum(inner, out)
+			}
+			other => out.push(other),
+		}
+	}
+}
+
+/// Whether a tree calls the operator `name` anywhere.
+fn mentions(t: &Tree, name: &str) -> bool {
+	match t {
+		Tree::Op(n, args) => n == name || args.iter().any(|a| mentions(a, name)),
+		Tree::Vec(_, items) => items.iter().any(|a| mentions(a, name)),
+		Tree::Complex(a, b) => mentions(a, name) || mentions(b, name),
+		_ => false,
+	}
+}
+
+fn is_call(n: &MathNode, name: &str) -> bool {
+	matches!(n, MathNode::Call { name: c, args } if c == name && args.len() == 1)
+}
+
+/// `a/b` in TI's shape: a negative numerator carries the sign (`(-3)/2`, `(-π)/2`).
+fn fraction(num: MathNode, den: MathNode) -> MathNode {
+	MathNode::binary(BinaryOp::Div, num, den)
+}
+
+/// Negate a product or fraction the way TI writes it: the sign goes on the first factor of the numerator
+/// (`-2*x`, `(-x)/2`); sums and powers are negated as a whole (`-(x+1)`, `-x^2`).
+fn negate_leading(n: MathNode) -> MathNode {
+	match n {
+		MathNode::Binary {
+			op: op @ (BinaryOp::Mul | BinaryOp::Div),
+			lhs,
+			rhs,
+		} => MathNode::binary(op, negate_leading(*lhs), *rhs),
+		MathNode::Prefix {
+			op: nspire_math::PrefixOp::Neg,
+			arg,
+		} => *arg,
+		other => MathNode::negate(other),
+	}
+}
+
+/// A relation with the variable side first, as TI shows it: Giac stores `x<3` as `3>x`.
+fn relation(op: &str, a: MathNode, b: MathNode) -> MathNode {
+	let op = match op {
+		"<" => BinaryOp::Lt,
+		"<=" => BinaryOp::Le,
+		">" => BinaryOp::Gt,
+		_ => BinaryOp::Ge,
+	};
+	let constant = |n: &MathNode| match n {
+		MathNode::Number(_) | MathNode::Constant(_) => true,
+		MathNode::Prefix { arg, .. } => matches!(arg.as_ref(), MathNode::Number(_) | MathNode::Constant(_)),
+		MathNode::Binary { lhs, rhs, .. } => {
+			matches!(lhs.as_ref(), MathNode::Number(_)) && matches!(rhs.as_ref(), MathNode::Number(_))
+		}
+		_ => false,
+	};
+	if constant(&a) && !constant(&b) {
+		let flipped = match op {
+			BinaryOp::Lt => BinaryOp::Gt,
+			BinaryOp::Le => BinaryOp::Ge,
+			BinaryOp::Gt => BinaryOp::Lt,
+			_ => BinaryOp::Le,
+		};
+		return MathNode::binary(flipped, b, a);
+	}
+	MathNode::binary(op, a, b)
+}
+
+/// A numerator sum whose terms are all negative is written `-(…)`, as TI does: `(-(√(d)+b))/(2*a)`.
+fn numerator_sign(n: MathNode) -> MathNode {
+	let mut terms = Vec::new();
+	let mut cur = &n;
+	loop {
+		match cur {
+			MathNode::Binary {
+				op: BinaryOp::Sub,
+				lhs,
+				rhs,
+			} => {
+				terms.push(false);
+				let _ = rhs;
+				cur = lhs;
+			}
+			MathNode::Binary { op: BinaryOp::Add, .. } => return n,
+			first => {
+				terms.push(leading_negative(first));
+				break;
+			}
+		}
+	}
+	if terms.len() < 2 || !terms.last().copied().unwrap_or(false) {
+		return n;
+	}
+	// first − b − c … = −(|first| + b + c …)
+	fn flip(n: MathNode) -> MathNode {
+		match n {
+			MathNode::Binary {
+				op: BinaryOp::Sub,
+				lhs,
+				rhs,
+			} => MathNode::binary(BinaryOp::Add, flip(*lhs), *rhs),
+			first => negate_leading(first),
+		}
+	}
+	MathNode::negate(flip(n))
+}
+
+/// TI writes the factor `(a-b)` before its conjugate `(a+b)`.
+fn order_conjugate_factors(factors: &mut [MathNode]) {
+	for i in 0..factors.len() {
+		for j in i + 1..factors.len() {
+			if let (
+				MathNode::Binary {
+					op: BinaryOp::Add,
+					lhs: a,
+					rhs: b,
+				},
+				MathNode::Binary {
+					op: BinaryOp::Sub,
+					lhs: c,
+					rhs: d,
+				},
+			) = (&factors[i], &factors[j])
+				&& a == c
+				&& b == d
+			{
+				factors.swap(i, j);
+			}
+		}
+	}
+}
+
+/// Whether a term starts with a minus sign (`-x`, `-2*x`, `(-3)/2`).
+fn leading_negative(n: &MathNode) -> bool {
+	match n {
+		MathNode::Prefix {
+			op: nspire_math::PrefixOp::Neg,
+			..
+		} => true,
+		MathNode::Binary {
+			op: BinaryOp::Mul | BinaryOp::Div,
+			lhs,
+			..
+		} => leading_negative(lhs),
+		_ => false,
+	}
+}
+
+fn negative_exponent(t: &Tree) -> bool {
+	match t {
+		Tree::Int(v) => v.is_negative(),
+		Tree::Rat(n, _) => n.is_negative(),
+		Tree::Op(n, a) => n == "-" && a.len() == 1,
+		_ => false,
+	}
+}
+
+fn negate_exponent(t: &Tree) -> Tree {
+	match t {
+		Tree::Int(v) => Tree::Int(-v),
+		Tree::Rat(n, d) => Tree::Rat(-n, d.clone()),
+		Tree::Op(_, a) => a[0].clone(),
+		other => other.clone(),
+	}
+}
+
+fn chain(op: BinaryOp, items: Vec<MathNode>) -> Option<MathNode> {
+	let mut iter = items.into_iter();
+	let first = iter.next()?;
+	Some(iter.fold(first, |acc, x| MathNode::binary(op, acc, x)))
+}
+
+fn is_one(n: &MathNode) -> bool {
+	matches!(n, MathNode::Number(Number::Integer(v)) if v.is_one())
+}
+
+fn is_zero(n: &MathNode) -> bool {
+	matches!(n, MathNode::Number(Number::Integer(v)) if v.is_zero())
+		|| matches!(n, MathNode::Number(Number::Float(d)) if d.is_zero())
+}
+
+/// Whether a converted result contains the imaginary unit.
+pub(crate) fn has_imaginary(n: &MathNode) -> bool {
+	match n {
+		MathNode::Constant(Constant::I) => true,
+		MathNode::Binary {
+			op: BinaryOp::Angle, ..
+		} => true,
+		MathNode::List(items) | MathNode::Call { args: items, .. } => items.iter().any(has_imaginary),
+		MathNode::Matrix(rows) => rows.iter().flatten().any(has_imaginary),
+		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => has_imaginary(arg),
+		MathNode::Binary { lhs, rhs, .. } => has_imaginary(lhs) || has_imaginary(rhs),
+		MathNode::Index { base, indices } => has_imaginary(base) || indices.iter().any(has_imaginary),
+		_ => false,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::super::tree::parse_tree;
+	use super::*;
+	use nspire_math::{Notation, PrintOptions, to_linear_with};
+
+	fn show(sexp: &str) -> String {
+		let s = DisplaySettings::default();
+		let b = Back {
+			settings: &s,
+			flat_is_vector: false,
+			keep_ln: false,
+			keep_order: false,
+		};
+		let node = b.node(&parse_tree(sexp).expect("tree")).expect("converts");
+		to_linear_with(
+			&node,
+			&PrintOptions {
+				notation: Notation::Plain,
+				explicit_fractions: false,
+			},
+		)
+	}
+
+	#[test]
+	fn floats() {
+		assert_eq!(
+			float_node("0.1234567890123450e15").map(|n| n.to_string()),
+			Some("123456789012345.".into())
+		);
+		assert_eq!(float_node("1").map(|n| n.to_string()), Some("1.".into()));
+		assert_eq!(
+			float_node("-6.6e+19").map(|n| n.to_string()),
+			Some("\u{2212}66000000000000000000.".into())
+		);
+		assert_eq!(float_node("x"), None);
+		assert_eq!(float_node(""), None);
+	}
+
+	#[test]
+	fn ti_forms() {
+		let x = "(i .116.90.120.)";
+		assert_eq!(show(&format!("(o .43. {x} -1)")), "x-1");
+		assert_eq!(show(&format!("(o .42. (o .105.110.118. 2) {x})")), "x/2");
+		assert_eq!(show(&format!("(o .94. {x} (q 1 2))")), "√(x)");
+		assert_eq!(show(&format!("(o .94. {x} -1)")), "1/x");
+		assert_eq!(show("(c 1 -2)"), "1-2*@i");
+		assert_eq!(show("(c 0 1)"), "@i");
+		assert_eq!(show("(v 0 (v 0 1 2) (v 0 3 4))"), "[[1,2][3,4]]");
+		assert_eq!(show("(v 23 1 2)"), "{1,2}");
+		assert_eq!(show(&format!("(o .101.120.112. {x})")), "@e^x");
+	}
+
+	/// A Giac name or operator as the serializer codes it.
+	fn code(name: &str) -> String {
+		name.bytes().fold(String::from("."), |acc, b| format!("{acc}{b}."))
+	}
+
+	#[test]
+	fn terms_and_factors_in_ti_order() {
+		let v = |n: &str| format!("(i {})", code(&format!("tZ{n}")));
+		let op = |o: &str, args: Vec<String>| format!("(o {} {})", code(o), args.join(" "));
+		let (x, y, r, a, b) = (v("x"), v("y"), v("r"), v("a"), v("b"));
+		let theta = format!("(i {})", code("tZX3b8Y"));
+		// The orders the oracle showed for entries Giac orders otherwise.
+		assert_eq!(show(&op("*", vec![r, op("cos", vec![theta])])), "cos(θ)*r");
+		assert_eq!(show(&op("*", vec![b, op("sin", vec![a])])), "sin(a)*b");
+		assert_eq!(show(&op("*", vec![y.clone(), op("exp", vec![x.clone()])])), "@e^x*y");
+		assert_eq!(
+			show(&op("+", vec![op("^", vec![y.clone(), "2".into()]), x.clone()])),
+			"x+y^2"
+		);
+		assert_eq!(
+			show(&op("+", vec![op("sqrt", vec!["3".into()]), op("cos", vec![x.clone()])])),
+			"cos(x)+√(3)"
+		);
+		assert_eq!(
+			show(&op("+", vec![op("sin", vec![y]), op("cos", vec![x])])),
+			"cos(x)+sin(y)"
+		);
+		// Arbitrary constants lead a product; a fresh one is left for the engine to number.
+		let (pi, n0) = (format!("(i {})", code("pi")), format!("(i {})", code("n_0")));
+		assert_eq!(show(&op("*", vec![pi, n0])), "@n#0*π");
+	}
+
+	#[test]
+	fn unknown_results_are_errors() {
+		let s = DisplaySettings::default();
+		let b = Back {
+			settings: &s,
+			flat_is_vector: false,
+			keep_ln: false,
+			keep_order: false,
+		};
+		for t in ["(fn)", "(r .63.)", "(o .119.101.105.114.100. 1)", "(i .113.)"] {
+			assert!(b.node(&parse_tree(t).expect("tree")).is_err(), "{t}");
+		}
+	}
+}

@@ -1,0 +1,693 @@
+//! One section of the Content Explorer: header with the collapse button, the `Look in:` row with the gear
+//! (options) button, and the `Name` / `Size` list. The pane is a view; `window.rs` loads it and acts on it.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib, pango};
+
+use crate::model::format;
+use crate::model::listing::{self, Column, Entry};
+use crate::model::transfer::Place;
+
+/// Which pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+	/// `Computer`.
+	Computer,
+	/// `Connected Handhelds`.
+	Handheld,
+}
+
+/// What a pane shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Location {
+	/// A folder (a handheld's root is `/` on that handheld).
+	Folder(Place),
+	/// The list of connected handhelds.
+	Handhelds,
+}
+
+/// One row: what it shows and where it is. A handheld row's place is that handheld's `/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+	/// Shown name, kind and size.
+	pub entry: Entry,
+	/// Location.
+	pub place: Place,
+}
+
+/// An entry of the `Look in` list.
+#[derive(Clone, Debug)]
+pub struct LookIn {
+	/// Label.
+	pub label: String,
+	/// Icon name.
+	pub icon: &'static str,
+	/// Where it leads.
+	pub target: Location,
+}
+
+/// The widgets of one Name cell, kept while the cell is bound so a rename can start in place.
+#[derive(Clone, Debug)]
+struct NameCell {
+	stack: gtk::Stack,
+	entry: gtk::Entry,
+	editing: Rc<Cell<bool>>,
+}
+
+type RenameFn = Rc<dyn Fn(&Pane, String, String)>;
+type RowFn = Rc<dyn Fn(&Pane, &Row, f64, f64, &gtk::Widget)>;
+type DropFn = Rc<dyn Fn(&Pane, &glib::Value, &Row) -> bool>;
+
+/// A Content Explorer pane. Clones share the pane.
+#[derive(Clone)]
+pub struct Pane(Rc<Inner>);
+
+/// The pane's widgets and state.
+pub struct Inner {
+	/// Which pane.
+	pub side: Side,
+	/// Top-level widget.
+	pub root: gtk::Box,
+	/// Header title.
+	pub title: gtk::Label,
+	body: gtk::Box,
+	/// The collapse (double chevron) button.
+	pub collapse: gtk::Button,
+	/// `Look in:` drop-down.
+	pub look_in: gtk::DropDown,
+	look_in_items: RefCell<Vec<LookIn>>,
+	look_in_labels: gtk::StringList,
+	updating: Cell<bool>,
+	/// The gear (options) button.
+	pub gear: gtk::MenuButton,
+	/// The context menu.
+	pub context: gtk::PopoverMenu,
+	store: gio::ListStore,
+	filter: gtk::CustomFilter,
+	/// Selection over the filtered, sorted rows.
+	pub selection: gtk::MultiSelection,
+	/// The list.
+	pub view: gtk::ColumnView,
+	/// `Name` column.
+	pub name_col: gtk::ColumnViewColumn,
+	/// `Size` column.
+	pub size_col: gtk::ColumnViewColumn,
+	/// Overlay holding the list and the empty-state text (drop target for the current folder).
+	pub overlay: gtk::Overlay,
+	empty: gtk::Label,
+	location: RefCell<Location>,
+	ti_only: Rc<Cell<bool>>,
+	cells: RefCell<HashMap<String, NameCell>>,
+	generation: Cell<u64>,
+	refocus: Cell<bool>,
+	on_rename: RefCell<Option<RenameFn>>,
+	on_row_menu: RefCell<Option<RowFn>>,
+	on_cell_drop: RefCell<Option<DropFn>>,
+}
+
+impl std::ops::Deref for Pane {
+	type Target = Inner;
+
+	fn deref(&self) -> &Inner {
+		&self.0
+	}
+}
+
+fn row_of(obj: &glib::Object) -> Option<Row> {
+	obj.downcast_ref::<glib::BoxedAnyObject>()
+		.map(|b| b.borrow::<Row>().clone())
+}
+
+impl Pane {
+	/// Build a pane titled `title` whose options and context menus show `menu`.
+	pub fn new(side: Side, title: &str, menu: &gio::Menu) -> Pane {
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.add_css_class("ce-pane");
+		root.set_vexpand(true);
+		let header = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		header.add_css_class("ce-pane-header");
+		let title = gtk::Label::builder()
+			.label(title)
+			.xalign(0.0)
+			.hexpand(true)
+			.ellipsize(pango::EllipsizeMode::End)
+			.build();
+		let collapse = gtk::Button::from_icon_name("pan-up-symbolic");
+		collapse.add_css_class("flat");
+		collapse.set_tooltip_text(Some("Collapse"));
+		header.append(&title);
+		header.append(&collapse);
+		root.append(&header);
+
+		let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+		body.set_vexpand(true);
+		body.set_margin_start(6);
+		body.set_margin_end(6);
+		body.set_margin_bottom(6);
+		let look_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+		look_row.set_margin_top(4);
+		let look_label = gtk::Label::new(Some("Look in:"));
+		let look_in_labels = gtk::StringList::new(&[]);
+		let look_in = gtk::DropDown::new(Some(look_in_labels.clone()), None::<gtk::Expression>);
+		look_in.set_hexpand(true);
+		let gear = gtk::MenuButton::builder()
+			.icon_name("emblem-system-symbolic")
+			.always_show_arrow(true)
+			.menu_model(menu)
+			.tooltip_text("Options")
+			.build();
+		look_row.append(&look_label);
+		look_row.append(&look_in);
+		look_row.append(&gear);
+		body.append(&look_row);
+
+		let store = gio::ListStore::new::<glib::BoxedAnyObject>();
+		let ti_only = Rc::new(Cell::new(false));
+		let flag = ti_only.clone();
+		let filter = gtk::CustomFilter::new(move |o| row_of(o).is_some_and(|r| listing::visible(&r.entry, flag.get())));
+		let filtered = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
+		let view = gtk::ColumnView::new(None::<gtk::MultiSelection>);
+		view.add_css_class("ce-list");
+		view.set_vexpand(true);
+		let sorter = |column: Column| {
+			gtk::CustomSorter::new(move |a, b| match (row_of(a), row_of(b)) {
+				(Some(a), Some(b)) => listing::compare(&a.entry, &b.entry, column).into(),
+				_ => gtk::Ordering::Equal,
+			})
+		};
+		let name_col = gtk::ColumnViewColumn::new(Some("Name"), None::<gtk::ListItemFactory>);
+		name_col.set_expand(true);
+		name_col.set_resizable(true);
+		name_col.set_sorter(Some(&sorter(Column::Name)));
+		let size_col = gtk::ColumnViewColumn::new(Some("Size"), None::<gtk::ListItemFactory>);
+		// A little wider than TI's 60 px, which cuts `14,194 KB` short.
+		size_col.set_fixed_width(80);
+		size_col.set_sorter(Some(&sorter(Column::Size)));
+		view.append_column(&name_col);
+		view.append_column(&size_col);
+		let sorted = gtk::SortListModel::new(Some(filtered), view.sorter());
+		let selection = gtk::MultiSelection::new(Some(sorted));
+		view.set_model(Some(&selection));
+		view.sort_by_column(Some(&name_col), gtk::SortType::Ascending);
+
+		let scrolled = gtk::ScrolledWindow::builder()
+			.child(&view)
+			.hscrollbar_policy(gtk::PolicyType::Never)
+			.vexpand(true)
+			.build();
+		scrolled.add_css_class("frame");
+		let overlay = gtk::Overlay::new();
+		overlay.set_child(Some(&scrolled));
+		let empty = gtk::Label::builder()
+			.wrap(true)
+			.justify(gtk::Justification::Center)
+			.halign(gtk::Align::Fill)
+			.valign(gtk::Align::Center)
+			.margin_start(12)
+			.margin_end(12)
+			.selectable(true)
+			.visible(false)
+			.build();
+		empty.add_css_class("ce-empty");
+		overlay.add_overlay(&empty);
+		body.append(&overlay);
+		root.append(&body);
+
+		// Parented to the Box: GtkStack and GtkColumnView do not release foreign children when disposed.
+		let context = gtk::PopoverMenu::from_model(Some(menu));
+		context.set_parent(&root);
+		context.set_has_arrow(false);
+		context.set_halign(gtk::Align::Start);
+
+		let pane = Pane(Rc::new(Inner {
+			side,
+			root,
+			title,
+			body,
+			collapse,
+			look_in,
+			look_in_items: RefCell::new(Vec::new()),
+			look_in_labels,
+			updating: Cell::new(false),
+			gear,
+			context,
+			store,
+			filter,
+			selection,
+			view,
+			name_col,
+			size_col,
+			overlay,
+			empty,
+			location: RefCell::new(Location::Handhelds),
+			ti_only,
+			cells: RefCell::new(HashMap::new()),
+			generation: Cell::new(0),
+			refocus: Cell::new(false),
+			on_rename: RefCell::new(None),
+			on_row_menu: RefCell::new(None),
+			on_cell_drop: RefCell::new(None),
+		}));
+		pane.setup_factories();
+		pane.setup_look_in_factory();
+		let p = pane.downgrade();
+		pane.collapse.connect_clicked(move |b| {
+			if let Some(p) = p.upgrade() {
+				let shown = !p.body.is_visible();
+				p.body.set_visible(shown);
+				b.set_icon_name(if shown { "pan-up-symbolic" } else { "pan-down-symbolic" });
+				b.set_tooltip_text(Some(if shown { "Collapse" } else { "Expand" }));
+			}
+		});
+		pane
+	}
+
+	/// A weak handle.
+	pub fn downgrade(&self) -> WeakPane {
+		WeakPane(Rc::downgrade(&self.0))
+	}
+
+	fn setup_look_in_factory(&self) {
+		let factory = gtk::SignalListItemFactory::new();
+		factory.connect_setup(|_, item| {
+			let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+				return;
+			};
+			let b = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+			b.append(&gtk::Image::new());
+			b.append(
+				&gtk::Label::builder()
+					.ellipsize(pango::EllipsizeMode::End)
+					.xalign(0.0)
+					.build(),
+			);
+			item.set_child(Some(&b));
+		});
+		let weak = self.downgrade();
+		factory.connect_bind(move |_, item| {
+			let (Some(item), Some(p)) = (item.downcast_ref::<gtk::ListItem>(), weak.upgrade()) else {
+				return;
+			};
+			let Some(b) = item.child() else { return };
+			let items = p.look_in_items.borrow();
+			let Some(li) = usize::try_from(item.position()).ok().and_then(|i| items.get(i)) else {
+				return;
+			};
+			if let Some(img) = b.first_child().and_downcast::<gtk::Image>() {
+				img.set_icon_name((!li.icon.is_empty()).then_some(li.icon));
+				img.set_visible(!li.icon.is_empty());
+			}
+			if let Some(l) = b.last_child().and_downcast::<gtk::Label>() {
+				l.set_label(&li.label);
+			}
+		});
+		self.look_in.set_factory(Some(&factory));
+	}
+
+	fn setup_factories(&self) {
+		let name = gtk::SignalListItemFactory::new();
+		let weak = self.downgrade();
+		name.connect_setup(move |_, item| {
+			let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+				return;
+			};
+			let Some(p) = weak.upgrade() else { return };
+			let b = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+			let icon = gtk::Image::new();
+			let label = gtk::Label::builder()
+				.xalign(0.0)
+				.ellipsize(pango::EllipsizeMode::End)
+				.build();
+			let entry = gtk::Entry::new();
+			let stack = gtk::Stack::builder()
+				.hexpand(true)
+				.vhomogeneous(false)
+				.interpolate_size(false)
+				.build();
+			stack.add_named(&label, Some("label"));
+			stack.add_named(&entry, Some("entry"));
+			b.append(&icon);
+			b.append(&stack);
+			let bound: Rc<RefCell<Option<Row>>> = Rc::new(RefCell::new(None));
+			let editing = Rc::new(Cell::new(false));
+			p.wire_cell(b.upcast_ref(), &bound);
+			p.wire_rename(&stack, &entry, &bound, &editing);
+			// SAFETY-free per-cell state: kept in a closure owned by the item's notify handler.
+			let cell = NameCell {
+				stack: stack.clone(),
+				entry: entry.clone(),
+				editing,
+			};
+			let weak = p.downgrade();
+			item.connect_item_notify(move |item| {
+				let Some(p) = weak.upgrade() else { return };
+				let row = item.item().as_ref().and_then(row_of);
+				let mut cells = p.cells.borrow_mut();
+				if let Some(old) = bound.borrow().as_ref()
+					&& cells.get(&old.entry.name).is_some_and(|c| c.stack == cell.stack)
+				{
+					cells.remove(&old.entry.name);
+				}
+				if let Some(r) = &row {
+					icon.set_icon_name(Some(listing::icon_name(r.entry.kind)));
+					icon.set_css_classes(&[os_class(&r.entry.name)]);
+					label.set_label(&r.entry.name);
+					cells.insert(r.entry.name.clone(), cell.clone());
+				}
+				if !cell.editing.get() {
+					cell.stack.set_visible_child_name("label");
+				}
+				*bound.borrow_mut() = row;
+			});
+			item.set_child(Some(&b));
+		});
+		self.name_col.set_factory(Some(&name));
+
+		let size = gtk::SignalListItemFactory::new();
+		let weak = self.downgrade();
+		size.connect_setup(move |_, item| {
+			let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+				return;
+			};
+			let Some(p) = weak.upgrade() else { return };
+			let label = gtk::Label::builder().xalign(1.0).build();
+			let bound: Rc<RefCell<Option<Row>>> = Rc::new(RefCell::new(None));
+			p.wire_cell(label.upcast_ref(), &bound);
+			let l = label.clone();
+			item.connect_item_notify(move |item| {
+				let row = item.item().as_ref().and_then(row_of);
+				l.set_label(
+					&row.as_ref()
+						.and_then(|r| r.entry.size)
+						.map(format::size_kb)
+						.unwrap_or_default(),
+				);
+				*bound.borrow_mut() = row;
+			});
+			item.set_child(Some(&label));
+		});
+		self.size_col.set_factory(Some(&size));
+	}
+
+	/// Right-click and drop handling of one cell.
+	fn wire_cell(&self, w: &gtk::Widget, bound: &Rc<RefCell<Option<Row>>>) {
+		let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+		let (weak, b, cw) = (self.downgrade(), bound.clone(), w.clone());
+		click.connect_pressed(move |g, _, x, y| {
+			let (Some(p), Some(row)) = (weak.upgrade(), b.borrow().clone()) else {
+				return;
+			};
+			g.set_state(gtk::EventSequenceState::Claimed);
+			let f = p.on_row_menu.borrow().clone();
+			if let Some(f) = f {
+				f(&p, &row, x, y, &cw);
+			}
+		});
+		w.add_controller(click);
+		let drop = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
+		drop.set_types(&[glib::BoxedAnyObject::static_type(), gdk::FileList::static_type()]);
+		let b = bound.clone();
+		drop.connect_accept(move |_, _| b.borrow().as_ref().is_some_and(|r| r.entry.is_container()));
+		let (weak, b) = (self.downgrade(), bound.clone());
+		drop.connect_drop(move |_, value, _, _| {
+			let (Some(p), Some(row)) = (weak.upgrade(), b.borrow().clone()) else {
+				return false;
+			};
+			let f = p.on_cell_drop.borrow().clone();
+			f.is_some_and(|f| f(&p, value, &row))
+		});
+		w.add_controller(drop);
+	}
+
+	fn wire_rename(
+		&self,
+		stack: &gtk::Stack,
+		entry: &gtk::Entry,
+		bound: &Rc<RefCell<Option<Row>>>,
+		editing: &Rc<Cell<bool>>,
+	) {
+		let finish = {
+			let (weak, stack, entry, bound, editing) = (
+				self.downgrade(),
+				stack.clone(),
+				entry.clone(),
+				bound.clone(),
+				editing.clone(),
+			);
+			Rc::new(move |commit: bool| {
+				if !editing.replace(false) {
+					return;
+				}
+				stack.set_visible_child_name("label");
+				let (Some(p), Some(row)) = (weak.upgrade(), bound.borrow().clone()) else {
+					return;
+				};
+				p.view.grab_focus();
+				if commit {
+					let f = p.on_rename.borrow().clone();
+					if let Some(f) = f {
+						f(&p, row.entry.name, entry.text().into());
+					}
+				}
+			})
+		};
+		let f = finish.clone();
+		entry.connect_activate(move |_| f(true));
+		let keys = gtk::EventControllerKey::new();
+		let f = finish.clone();
+		keys.connect_key_pressed(move |_, key, _, _| {
+			if key == gdk::Key::Escape {
+				f(false);
+				glib::Propagation::Stop
+			} else {
+				glib::Propagation::Proceed
+			}
+		});
+		entry.add_controller(keys);
+		let focus = gtk::EventControllerFocus::new();
+		focus.connect_leave(move |_| finish(true));
+		entry.add_controller(focus);
+	}
+
+	/// Called when an inline rename is committed: `(pane, old name, typed text)`.
+	pub fn connect_rename(&self, f: impl Fn(&Pane, String, String) + 'static) {
+		*self.on_rename.borrow_mut() = Some(Rc::new(f));
+	}
+
+	/// Called on a right-click on a row: `(pane, row, x, y, cell widget)`.
+	pub fn connect_row_menu(&self, f: impl Fn(&Pane, &Row, f64, f64, &gtk::Widget) + 'static) {
+		*self.on_row_menu.borrow_mut() = Some(Rc::new(f));
+	}
+
+	/// Called on a drop onto a folder or handheld row.
+	pub fn connect_cell_drop(&self, f: impl Fn(&Pane, &glib::Value, &Row) -> bool + 'static) {
+		*self.on_cell_drop.borrow_mut() = Some(Rc::new(f));
+	}
+
+	/// Start an inline rename of the row `name` (scrolled into view first); `false` if there is no such row.
+	pub fn start_rename(&self, name: &str) -> bool {
+		let Some(pos) = self.rows().iter().position(|r| r.entry.name == name) else {
+			return false;
+		};
+		self.view.scroll_to(
+			u32::try_from(pos).unwrap_or(u32::MAX),
+			None,
+			gtk::ListScrollFlags::NONE,
+			None,
+		);
+		self.try_rename(name.to_owned(), 20);
+		true
+	}
+
+	/// The row's cell exists once the list has bound it, which can take a frame after a scroll or a reload.
+	fn try_rename(&self, name: String, tries: u32) {
+		let cell = self.cells.borrow().get(&name).cloned();
+		match cell {
+			Some(cell) => {
+				cell.entry.set_text(&name);
+				cell.editing.set(true);
+				cell.stack.set_visible_child_name("entry");
+				cell.entry.grab_focus();
+				// Select the name without its extension, as file managers do.
+				let stem = name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len());
+				cell.entry
+					.select_region(0, i32::try_from(name[..stem].chars().count()).unwrap_or(-1));
+			}
+			None if tries > 0 => {
+				let weak = self.downgrade();
+				glib::timeout_add_local_once(std::time::Duration::from_millis(25), move || {
+					if let Some(p) = weak.upgrade() {
+						p.try_rename(name, tries - 1);
+					}
+				});
+			}
+			None => {}
+		}
+	}
+
+	/// The entry of an inline rename in progress (for tests and focus checks).
+	pub fn rename_entry(&self) -> Option<gtk::Entry> {
+		self.cells
+			.borrow()
+			.values()
+			.find(|c| c.editing.get())
+			.map(|c| c.entry.clone())
+	}
+
+	/// Empty the list for a new folder, remembering whether it had the keyboard focus (removing the focused
+	/// row moves the focus elsewhere; [`Pane::set_rows`] brings it back).
+	pub fn clear_for_navigation(&self) {
+		self.refocus
+			.set(self.refocus.get() || self.root.focus_child().is_some());
+		self.set_rows(Vec::new());
+	}
+
+	/// Replace the rows.
+	pub fn set_rows(&self, rows: Vec<Row>) {
+		let objs: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
+		self.store.splice(0, self.store.n_items(), &objs);
+		if !objs.is_empty() && self.refocus.replace(false) {
+			self.view.grab_focus();
+		}
+	}
+
+	/// Every row, in display order (filtered and sorted).
+	pub fn rows(&self) -> Vec<Row> {
+		(0..self.selection.n_items())
+			.filter_map(|i| self.selection.item(i).as_ref().and_then(row_of))
+			.collect()
+	}
+
+	/// Every row, hidden ones too.
+	pub fn all_rows(&self) -> Vec<Row> {
+		(0..self.store.n_items())
+			.filter_map(|i| self.store.item(i).as_ref().and_then(row_of))
+			.collect()
+	}
+
+	/// Selected rows, in display order.
+	pub fn selected(&self) -> Vec<Row> {
+		let set = self.selection.selection();
+		(0..set.size())
+			.filter_map(|n| self.selection.item(set.nth(u32::try_from(n).unwrap_or(u32::MAX))))
+			.filter_map(|o| row_of(&o))
+			.collect()
+	}
+
+	/// Select exactly the rows with these names.
+	pub fn select_names(&self, names: &[&str]) {
+		self.selection.unselect_all();
+		for (i, r) in self.rows().iter().enumerate() {
+			if names.contains(&r.entry.name.as_str()) {
+				self.selection.select_item(u32::try_from(i).unwrap_or(u32::MAX), false);
+			}
+		}
+	}
+
+	/// What the pane shows.
+	pub fn location(&self) -> Location {
+		self.location.borrow().clone()
+	}
+
+	/// Show `location` with this `Look in` list (current entry first).
+	pub fn set_location(&self, location: Location, look_in: Vec<LookIn>) {
+		*self.location.borrow_mut() = location;
+		self.updating.set(true);
+		let labels: Vec<String> = look_in.iter().map(|l| l.label.clone()).collect();
+		*self.look_in_items.borrow_mut() = look_in;
+		let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+		self.look_in_labels.splice(0, self.look_in_labels.n_items(), &refs);
+		self.look_in.set_selected(0);
+		self.updating.set(false);
+	}
+
+	/// Where the `Look in` entry the user picked leads (`None` while the pane updates the list itself).
+	pub fn picked_look_in(&self) -> Option<Location> {
+		if self.updating.get() {
+			return None;
+		}
+		let i = usize::try_from(self.look_in.selected()).ok()?;
+		self.look_in_items.borrow().get(i).map(|l| l.target.clone())
+	}
+
+	/// Show `text` over the list (`None` hides it).
+	pub fn set_empty(&self, text: Option<&str>) {
+		self.empty.set_label(text.unwrap_or(""));
+		self.empty.set_visible(text.is_some());
+	}
+
+	/// The empty-state text, if shown.
+	pub fn empty_text(&self) -> Option<String> {
+		self.empty.is_visible().then(|| self.empty.label().into())
+	}
+
+	/// Apply the content filter.
+	pub fn set_ti_only(&self, on: bool) {
+		self.ti_only.set(on);
+		self.filter.changed(gtk::FilterChange::Different);
+	}
+
+	/// Enable or disable `Look in` and the gear.
+	pub fn set_controls_enabled(&self, on: bool) {
+		self.look_in.set_sensitive(on);
+		self.gear.set_sensitive(on);
+	}
+
+	/// Whether the body is collapsed.
+	pub fn collapsed(&self) -> bool {
+		!self.body.is_visible()
+	}
+
+	/// Expand the body.
+	pub fn expand(&self) {
+		if self.collapsed() {
+			self.collapse.emit_clicked();
+		}
+	}
+
+	/// A new load generation; results of older loads are dropped.
+	pub fn next_generation(&self) -> u64 {
+		self.generation.set(self.generation.get() + 1);
+		self.generation.get()
+	}
+
+	/// The current load generation.
+	pub fn generation(&self) -> u64 {
+		self.generation.get()
+	}
+
+	/// Pop up the context menu at `(x, y)` of `widget`.
+	pub fn popup_menu(&self, widget: &gtk::Widget, x: f64, y: f64) {
+		let (px, py) = widget
+			.compute_point(&self.root, &gtk::graphene::Point::new(x as f32, y as f32))
+			.map_or((x, y), |p| (f64::from(p.x()), f64::from(p.y())));
+		self.context
+			.set_pointing_to(Some(&gdk::Rectangle::new(px as i32, py as i32, 1, 1)));
+		self.context.popup();
+	}
+}
+
+/// CSS class colouring OS image icons per type (TI badges `.tcc2` blue, `.tco2` red, `.tct2` green).
+fn os_class(name: &str) -> &'static str {
+	match listing::extension(name).as_deref() {
+		Some("tcc2" | "tcc" | "tnc" | "tmc") => "os-cas",
+		Some("tco2" | "tco" | "tno" | "tmo") => "os-numeric",
+		Some("tct2") => "os-exact",
+		_ => "row-icon",
+	}
+}
+
+/// A weak [`Pane`].
+#[derive(Clone)]
+pub struct WeakPane(std::rc::Weak<Inner>);
+
+impl WeakPane {
+	/// The pane, if it still exists.
+	pub fn upgrade(&self) -> Option<Pane> {
+		self.0.upgrade().map(Pane)
+	}
+}

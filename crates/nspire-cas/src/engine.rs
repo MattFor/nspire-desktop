@@ -1,0 +1,1751 @@
+//! [`GiacCas`]: the problem context (symbol table, `Ans`, settings) around the Giac process.
+//!
+//! An entry goes through these steps:
+//! 1. statements (`Define`, `:=`, `→`, `DelVar`, statistics commands …) are handled here, against our symbol
+//!    table, which is the source of truth; the Giac session only mirrors it;
+//! 2. `Ans` and `#` indirection are resolved, our own commands and `▶` conversions are evaluated bottom-up
+//!    ([`crate::commands`]);
+//! 3. the fast path ([`nspire_math::eval::evaluate`]) answers pure numeric work exactly as TI does;
+//! 4. anything else is translated, evaluated by Giac, read back as a tree and converted to TI's forms.
+//!
+//! Break, timeouts and engine crashes kill the child; the next evaluation starts a new one and replays the
+//! definitions.
+
+use crate::commands::{self, Host};
+use crate::error::CasError;
+use crate::giac::back::{Back, has_imaginary};
+use crate::giac::process::{BreakHandle, Failure, GiacProcess, Reply, locate_giac};
+use crate::giac::translate::{Translator, mangle};
+use crate::giac::tree::{Tree, parse_tree};
+use crate::{Cas, Definition, Outcome};
+use nspire_math::eval::{Environment, EvalError, UserFunction, Value, evaluate};
+use nspire_math::format::{
+	AngleMode, CalculationMode, CasMode, ComplexFormat, DisplaySettings, format_full, format_result,
+};
+use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Default time limit for one engine evaluation.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// TI-Nspire CAS semantics on top of a Giac child process. One instance per problem.
+pub struct GiacCas {
+	program: Option<PathBuf>,
+	process: Option<GiacProcess>,
+	/// The symbol table, in definition order, by lowercase name.
+	vars: Vec<(String, Definition)>,
+	/// Mode last sent to the current process: (angle_radian, complex_mode, approx_mode).
+	sent_mode: Option<(u8, u8, u8)>,
+	ans: Option<MathNode>,
+	/// Locked variable names (`Lock`), lowercase.
+	locked: Vec<String>,
+	/// Arbitrary constants handed out in this problem: (𝑐, 𝑛). TI numbers them on: c1, c2, then c3.
+	constants: (u32, u32),
+	/// Each name as it was written when defined (getVarInfo shows `stat.MaxX`), by lowercase name.
+	spelling: std::collections::HashMap<String, String>,
+	brk: BreakHandle,
+	timeout: Duration,
+}
+
+/// TI 6.3's message for a change to a locked variable (the guide lists code 980 as "Variable is protected").
+const LOCKED: crate::TiError = crate::TiError {
+	code: 980,
+	message: "Variable is locked.",
+};
+
+impl Default for GiacCas {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl GiacCas {
+	/// A CAS using the `giac` found by [`locate_giac`]. The process starts on first use; if there is none,
+	/// symbolic entries fail with [`CasError::Engine`] while the fast path and our own commands still work.
+	pub fn new() -> Self {
+		Self::with_program(locate_giac())
+	}
+
+	/// A CAS using a specific `giac` executable (`None`: numeric only).
+	pub fn with_program(program: Option<PathBuf>) -> Self {
+		GiacCas {
+			program,
+			process: None,
+			vars: Vec::new(),
+			sent_mode: None,
+			ans: None,
+			locked: Vec::new(),
+			spelling: std::collections::HashMap::new(),
+			constants: (0, 0),
+			brk: BreakHandle::default(),
+			timeout: DEFAULT_TIMEOUT,
+		}
+	}
+
+	/// Change the per-evaluation time limit (after it the engine is restarted and the entry fails with
+	/// [`CasError::Timeout`]).
+	pub fn set_timeout(&mut self, timeout: Duration) {
+		self.timeout = timeout;
+	}
+
+	/// Replace `Ans` before an evaluation: TI keeps one per Calculator, and several share a problem's engine.
+	pub fn set_ans(&mut self, ans: Option<MathNode>) {
+		self.ans = ans;
+	}
+
+	/// Whether an engine process is running now.
+	pub fn engine_running(&self) -> bool {
+		self.process.is_some()
+	}
+
+	fn find(&self, name: &str) -> Option<&Definition> {
+		let key = name.to_ascii_lowercase();
+		self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d)
+	}
+
+	// ---- engine process ----
+
+	fn engine(&mut self) -> Result<&mut GiacProcess, CasError> {
+		if self.process.is_none() {
+			let program = self
+				.program
+				.clone()
+				.ok_or_else(|| CasError::Engine("giac is not installed".into()))?;
+			let process = GiacProcess::spawn(&program).map_err(failure)?;
+			self.process = Some(process);
+			self.sent_mode = None;
+			self.replay()?;
+		}
+		self.process
+			.as_mut()
+			.ok_or_else(|| CasError::Engine("no engine".into()))
+	}
+
+	/// Define every variable again in a fresh engine.
+	fn replay(&mut self) -> Result<(), CasError> {
+		let settings = DisplaySettings::default();
+		let defs: Vec<(String, Definition)> = self.vars.clone();
+		for (name, def) in defs {
+			if let Some(code) = giac_definition(&name, &def, &settings) {
+				// A definition Giac rejects stays ours only (TI may accept forms Giac cannot represent).
+				let _ = self.raw(&code);
+			}
+		}
+		Ok(())
+	}
+
+	/// One request on the running engine, without mode handling.
+	fn raw(&mut self, code: &str) -> Result<Tree, CasError> {
+		let timeout = self.timeout;
+		let brk = self.brk.clone();
+		let process = self.engine()?;
+		match process.request(code, timeout, brk.flag()) {
+			Ok(Reply::Ok(text)) => parse_tree(&text).ok_or_else(|| CasError::Engine(format!("bad tree {text}"))),
+			Ok(Reply::Err(message)) => Err(giac_error(&message)),
+			Err(f) => {
+				self.process = None;
+				Err(failure(f))
+			}
+		}
+	}
+
+	fn giac(&mut self, code: &str, settings: &DisplaySettings) -> Result<Tree, CasError> {
+		if settings.cas == CasMode::Off {
+			return Err(CasError::ti(1040));
+		}
+		self.engine()?;
+		let mode = (
+			u8::from(settings.angle != AngleMode::Degree),
+			u8::from(settings.complex != ComplexFormat::Real),
+			u8::from(settings.calculation == CalculationMode::Approximate),
+		);
+		if self.sent_mode != Some(mode) {
+			self.raw(&format!("md__({},{},{})", mode.0, mode.1, mode.2))?;
+			self.sent_mode = Some(mode);
+		}
+		self.raw(code)
+	}
+
+	// ---- entries ----
+
+	fn entry(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match n {
+			MathNode::Statements(list) => {
+				let mut last = done();
+				for st in list {
+					last = self.entry(st, s)?;
+				}
+				Ok(last)
+			}
+			MathNode::Define { target, body, .. } => {
+				self.define_target(target, body, s)?;
+				Ok(done())
+			}
+			MathNode::Binary {
+				op: BinaryOp::Store,
+				lhs,
+				rhs,
+			} => self.assign(rhs, lhs, s),
+			MathNode::Binary {
+				op: BinaryOp::Assign,
+				lhs,
+				rhs,
+			} => self.assign(lhs, rhs, s),
+			MathNode::Command { name, args } => self.command(name, args, s),
+			_ => self.expression(n, s),
+		}
+	}
+
+	/// `target := value` / `value → target`.
+	fn assign(&mut self, target: &MathNode, value: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match target {
+			MathNode::Call { .. } => {
+				self.define_target(target, value, s)?;
+				Ok(done())
+			}
+			MathNode::Symbol(name) => {
+				check_name(name)?;
+				let v = self.expression(value, s)?;
+				self.define(name, Definition::Value(v.clone()), s)?;
+				Ok(v)
+			}
+			MathNode::Index { base, indices } => {
+				// l[i] := v, m[i,j] := v
+				let MathNode::Symbol(name) = base.as_ref() else {
+					return Err(CasError::ti(390));
+				};
+				let v = self.expression(value, s)?;
+				let current = match self.find(name) {
+					Some(Definition::Value(c)) => c.clone(),
+					_ => return Err(CasError::ti(960)),
+				};
+				let idx: Vec<usize> = indices
+					.iter()
+					.map(|i| self.index_value(i, s))
+					.collect::<Result<_, _>>()?;
+				let updated = set_element(current, &idx, v.clone())?;
+				self.define(name, Definition::Value(updated), s)?;
+				Ok(v)
+			}
+			_ => Err(CasError::ti(390)),
+		}
+	}
+
+	fn index_value(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<usize, CasError> {
+		let v = self.concrete(n, s)?;
+		match v {
+			Value::Number(num) => {
+				let x = num.to_f64();
+				if x.fract() != 0.0 || x < 1.0 {
+					return Err(CasError::ti(230));
+				}
+				Ok(x as usize)
+			}
+			_ => Err(CasError::ti(230)),
+		}
+	}
+
+	/// `Define f(x)=…`, `Define a=…`, `f(x):=…`.
+	fn define_target(&mut self, target: &MathNode, body: &MathNode, s: &DisplaySettings) -> Result<(), CasError> {
+		match target {
+			MathNode::Symbol(name) => {
+				check_name(name)?;
+				let def = match body {
+					MathNode::Block { kind, lines } => Definition::Program {
+						kind: *kind,
+						params: Vec::new(),
+						lines: lines.clone(),
+					},
+					_ => Definition::Value(self.expression(body, s)?),
+				};
+				self.define(name, def, s)
+			}
+			MathNode::Call { name, args } => {
+				check_name(name)?;
+				let params: Vec<String> = args
+					.iter()
+					.map(|a| match a {
+						MathNode::Symbol(p) => Ok(p.clone()),
+						_ => Err(CasError::ti(140)),
+					})
+					.collect::<Result<_, _>>()?;
+				let def = match body {
+					MathNode::Block { kind, lines } => Definition::Program {
+						kind: *kind,
+						params,
+						lines: lines.clone(),
+					},
+					_ => Definition::Function {
+						params,
+						body: body.clone(),
+					},
+				};
+				self.define(name, def, s)
+			}
+			_ => Err(CasError::ti(390)),
+		}
+	}
+
+	fn command(&mut self, name: &str, args: &[MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match name.to_lowercase().as_str() {
+			"delvar" => {
+				for a in args {
+					match a {
+						MathNode::Symbol(n) => {
+							self.delete(n)?;
+						}
+						_ => return Err(CasError::ti(140)),
+					}
+				}
+				Ok(done())
+			}
+			"clearaz" => {
+				let single: Vec<String> = self
+					.vars
+					.iter()
+					.filter(|(k, d)| k.chars().count() == 1 && matches!(d, Definition::Value(_)))
+					.map(|(k, _)| k.clone())
+					.collect();
+				for k in single {
+					self.delete(&k)?;
+				}
+				Ok(done())
+			}
+			_ => {
+				let mut host = EngineHost { cas: self, settings: s };
+				match commands::command(&mut host, name, args)? {
+					Some(v) => Ok(v),
+					None => Err(CasError::Unsupported(name.to_owned())),
+				}
+			}
+		}
+	}
+
+	/// An expression: own commands first, then the fast path, then Giac.
+	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let n = self.resolve(n)?;
+		let n = rewrite_constraint(n);
+		// An own command at the root is the whole answer; below the root its value feeds the rest.
+		let n = match &n {
+			MathNode::Call { .. } | MathNode::Binary { .. } | MathNode::Prefix { .. } | MathNode::Matrix(_) => {
+				let inner = map_children(&n, |c| self.pre_evaluate(c, s))?;
+				let mut host = EngineHost { cas: self, settings: s };
+				if let Some(v) = commands::call(&mut host, &inner)? {
+					return Ok(v);
+				}
+				inner
+			}
+			_ => self.pre_evaluate(&n, s)?,
+		};
+		// The fast path approximates a whole entry with a decimal in it; TI's functions keep each list element's own
+		// exactness (ln({1.,3}) is {0.,ln(3)}), which the translation does element by element.
+		let per_element = s.calculation == CalculationMode::Auto && mixed_list_argument(&n);
+		if !needs_engine(&n) && !per_element {
+			let env = Env { vars: &self.vars };
+			match evaluate(&n, &env, s) {
+				Ok(v) => return Ok(v.to_node()),
+				Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
+				Err(EvalError::NeedsCas) => {}
+			}
+		}
+		self.symbolic(&n, s)
+	}
+
+	/// Giac evaluation of a resolved expression.
+	fn symbolic(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		if let Some(Definition::Program { .. }) = called_program(n, &self.vars) {
+			return Err(CasError::ti(580));
+		}
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = n
+		{
+			let mut conds = Vec::new();
+			split_and(rhs, &mut conds);
+			if conds.iter().any(|c| !is_equation(c)) {
+				return self.constrained(lhs, &conds, s);
+			}
+		}
+		let top = top_call(n);
+		if let (Some("dominantterm"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let [f, x @ MathNode::Symbol(_), rest @ ..] = args.as_slice()
+		{
+			return self.dominant_term(f, x, rest.first(), s);
+		}
+		if let (Some("fmax" | "fmin"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let [f, MathNode::Symbol(x), bounds @ ..] = args.as_slice()
+		{
+			let (lo, hi) = (bounds.first().cloned(), bounds.get(1).cloned());
+			return self.extremum(f, x, lo, hi, top.as_deref() == Some("fmax"), s);
+		}
+		let mut code = Translator::new(s).expr(n)?;
+		// Auto mode: any decimal number makes the whole result approximate.
+		// (Not across list elements: each element of a list keeps its own exactness.)
+		if s.calculation == CalculationMode::Auto
+			&& contains_float(n)
+			&& !contains_list(n)
+			&& !matrix_per_element(n)
+			&& top.as_deref() != Some("exact")
+		{
+			code = format!("ap__({code})");
+		}
+		if !top.as_deref().is_some_and(|t| FORM_COMMANDS.contains(&t)) {
+			code = format!("ts__({code})");
+		}
+		let tree = self.giac(&code, s)?;
+		let log_base = match n {
+			MathNode::Binary {
+				op: BinaryOp::Convert,
+				rhs,
+				..
+			} => match rhs.as_ref() {
+				MathNode::Symbol(t) if t.eq_ignore_ascii_case("ln") => Some(None),
+				MathNode::Call { name, args } if name.eq_ignore_ascii_case("logbase") => Some(args.first().cloned()),
+				_ => None,
+			},
+			_ => None,
+		};
+		let back = Back {
+			settings: s,
+			flat_is_vector: prefers_vector(n, &self.vars) && !top.as_deref().is_some_and(|t| LIST_RESULTS.contains(&t)),
+			keep_ln: log_base.is_some(),
+			keep_order: top.as_deref().is_some_and(|t| FORM_COMMANDS.contains(&t)),
+		};
+		let mut result = back.node(&tree)?;
+		// Giac's + joins a string with anything, spelling engine names out; TI refuses such data.
+		let typed = || {
+			spells_engine_name(n)
+				|| self
+					.vars
+					.iter()
+					.any(|(_, d)| matches!(d, Definition::Value(v) if spells_engine_name(v)))
+		};
+		if spells_engine_name(&result) && !typed() {
+			return Err(CasError::ti(210));
+		}
+		// ▶logbase(b): every ln(u) becomes log(u,b) (the ln(b) factors cancel).
+		if let Some(Some(b)) = &log_base {
+			result = rebase_logs(&result, b);
+		}
+		// No solution is `false`; real solutions are listed in ascending order; x=x is `true`.
+		if matches!(top.as_deref(), Some("solve" | "csolve")) {
+			if result == MathNode::List(Vec::new()) {
+				result = MathNode::Constant(Constant::False);
+			}
+			if let MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} = &result
+				&& lhs == rhs
+			{
+				result = MathNode::Constant(Constant::True);
+			}
+			result = sort_solutions(result, s);
+		}
+		// propFrac shows the proper fractions first: 2/(x-1)+x+1.
+		if top.as_deref() == Some("propfrac") {
+			let mut terms = Vec::new();
+			signed_terms(&result, false, &mut terms);
+			let fraction = |t: &MathNode| match t {
+				MathNode::Binary {
+					op: BinaryOp::Div, rhs, ..
+				} => !free_names(rhs).is_empty(),
+				_ => false,
+			};
+			terms.sort_by_key(|(_, t)| !fraction(t));
+			if let Some(((neg, first), rest)) = terms.split_first() {
+				let start = if *neg {
+					MathNode::negate(first.clone())
+				} else {
+					first.clone()
+				};
+				result = rest.iter().fold(start, |acc, (neg, t)| {
+					MathNode::binary(if *neg { BinaryOp::Sub } else { BinaryOp::Add }, acc, t.clone())
+				});
+			}
+		}
+		// zeros lists real numbers in ascending order.
+		if top.as_deref() == Some("zeros")
+			&& let MathNode::List(items) = &result
+		{
+			let mut approx = *s;
+			approx.calculation = CalculationMode::Approximate;
+			let keyed: Option<Vec<(f64, MathNode)>> = items
+				.iter()
+				.map(|i| match evaluate(i, &nspire_math::eval::NoEnvironment, &approx) {
+					Ok(Value::Number(v)) => Some((v.to_f64(), i.clone())),
+					_ => None,
+				})
+				.collect();
+			if let Some(mut keyed) = keyed {
+				keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+				result = MathNode::List(keyed.into_iter().map(|(_, i)| i).collect());
+			}
+		}
+		// nSolve gives one number, or TI's message when the search finds none.
+		if top.as_deref() == Some("nsolve") {
+			result = match result {
+				MathNode::List(items) if !items.is_empty() => items[0].clone(),
+				MathNode::List(_) | MathNode::Constant(Constant::Undef) => MathNode::Str("No solution found".into()),
+				other => other,
+			};
+		}
+		// TI leaves taylor() unevaluated when the expansion is not a polynomial (√x, 1/x terms).
+		if top.as_deref() == Some("taylor")
+			&& let MathNode::Call { args, .. } = n
+			&& let Some(MathNode::Symbol(x)) = args.get(1)
+			&& !is_polynomial(&result, x)
+		{
+			let mut args = args.clone();
+			if args.len() == 3 {
+				args.push(MathNode::int(0));
+			}
+			return Ok(MathNode::call("taylor", args));
+		}
+		// An undefined function called without arguments stays a call: f().
+		if let MathNode::Call { name, args } = n
+			&& args.is_empty()
+			&& matches!(&result, MathNode::Symbol(r) if r.eq_ignore_ascii_case(name))
+		{
+			result = n.clone();
+		}
+		// deSolve answers with the solved function: `y=…`, several as alternatives.
+		if top.as_deref() == Some("desolve")
+			&& let MathNode::Call { args, .. } = n
+			&& let Some(y @ MathNode::Symbol(_)) = args.get(2)
+		{
+			let sols = match result {
+				MathNode::List(items) => items,
+				other => vec![other],
+			};
+			result = sols
+				.into_iter()
+				.map(|s| {
+					if is_equation(&s) {
+						s
+					} else {
+						MathNode::binary(BinaryOp::Eq, y.clone(), s)
+					}
+				})
+				.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+				.ok_or_else(|| CasError::Unsupported("deSolve without a solution".into()))?;
+		}
+		// TI approximates definite integrals it cannot do in closed form.
+		if has_definite_integral(&result) && free_names(&result).is_empty() {
+			let code = format!("ts__(evalf({}))", Translator::new(s).expr(&result)?);
+			let tree = self.giac(&code, s)?;
+			result = back.node(&tree)?;
+		}
+		if s.complex == ComplexFormat::Real && has_imaginary(&result) && !has_imaginary(n) && !complex_command(n) {
+			return Err(CasError::ti(800));
+		}
+		Ok(merge_bounds(self.number_constants(result)))
+	}
+
+	/// Number Giac's fresh arbitrary constants after the ones this problem has shown.
+	fn number_constants(&mut self, n: MathNode) -> MathNode {
+		let mut fresh: Vec<String> = Vec::new();
+		visit(&n, &mut |c| {
+			if let MathNode::Symbol(s) = c
+				&& s.chars().nth(1) == Some(crate::giac::back::FRESH)
+				&& !fresh.contains(s)
+			{
+				fresh.push(s.clone());
+			}
+		});
+		fresh.sort_by_key(|s| {
+			s[s.find(crate::giac::back::FRESH).map_or(0, |k| k + 1)..]
+				.parse::<u32>()
+				.unwrap_or(0)
+		});
+		let mut n = n;
+		for old in fresh {
+			let kind = old.chars().next().unwrap_or('c');
+			let counter = if kind == nspire_math::chars::ARB_INT {
+				&mut self.constants.1
+			} else {
+				&mut self.constants.0
+			};
+			*counter += 1;
+			n = substitute(&n, &old, &MathNode::Symbol(format!("{kind}{counter}")));
+		}
+		n
+	}
+
+	/// `expr|conditions` with inequalities: they become Giac assumptions while `expr` is evaluated, and
+	/// solutions that violate them (or a `≠`) are dropped, as TI does.
+	fn constrained(&mut self, body: &MathNode, conds: &[&MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
+		// nSolve(eq,x)|bounds searches between the bounds; fMax and fMin look there.
+		if let MathNode::Call { name, args } = body
+			&& ["nsolve", "fmax", "fmin"].contains(&name.to_lowercase().as_str())
+			&& let [eq, MathNode::Symbol(x)] = args.as_slice()
+		{
+			let (mut lo, mut hi) = (MathNode::int(0), MathNode::int(0));
+			let (mut has_lo, mut has_hi) = (false, false);
+			for c in conds {
+				if let MathNode::Binary { op, lhs, rhs } = c
+					&& matches!(lhs.as_ref(), MathNode::Symbol(v) if v.eq_ignore_ascii_case(x))
+				{
+					match op {
+						BinaryOp::Gt | BinaryOp::Ge => (lo, has_lo) = (rhs.as_ref().clone(), true),
+						BinaryOp::Lt | BinaryOp::Le => (hi, has_hi) = (rhs.as_ref().clone(), true),
+						_ => {}
+					}
+				}
+			}
+			if has_lo || has_hi {
+				let far = |sign: bool| {
+					let big = MathNode::Number(nspire_math::Number::Float(nspire_math::Decimal::new(1u32.into(), 10)));
+					if sign { big } else { MathNode::negate(big) }
+				};
+				let lo = if has_lo { lo } else { far(false) };
+				let hi = if has_hi { hi } else { far(true) };
+				let call = MathNode::call(name, vec![eq.clone(), MathNode::Symbol(x.clone()), lo, hi]);
+				return self.symbolic(&call, s);
+			}
+		}
+		let mut eqs = Vec::new();
+		let mut assumed: Vec<String> = Vec::new();
+		let mut t = Translator::new(s);
+		for c in conds {
+			match c {
+				MathNode::Binary { op: BinaryOp::Eq, .. } => eqs.push((*c).clone()),
+				MathNode::Binary {
+					op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
+					lhs,
+					rhs,
+				} => {
+					let var = match (lhs.as_ref(), rhs.as_ref()) {
+						(MathNode::Symbol(v), _) | (_, MathNode::Symbol(v)) => mangle(v),
+						_ => return Err(CasError::ti(200)),
+					};
+					let verb = if assumed.contains(&var) {
+						"additionally"
+					} else {
+						"assume"
+					};
+					self.giac(&format!("{verb}({})", t.expr(c)?), s)?;
+					assumed.push(var);
+				}
+				MathNode::Binary { op: BinaryOp::Ne, .. } => {}
+				_ => return Err(CasError::ti(200)),
+			}
+		}
+		let inner = match eqs.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+			Some(e) => MathNode::binary(BinaryOp::With, body.clone(), e),
+			None => body.clone(),
+		};
+		let result = self.symbolic(&inner, s);
+		assumed.sort();
+		assumed.dedup();
+		for v in &assumed {
+			let _ = self.raw(&format!("purge({v})"));
+		}
+		Ok(self.filter_solutions(result?, conds, s))
+	}
+
+	/// `dominantTerm(f,x[,a])`: the leading term of Giac's series at `a` (its terms come in ascending order), with
+	/// more terms asked for until one is not the remainder; TI's unevaluated form when there is none.
+	fn dominant_term(
+		&mut self,
+		f: &MathNode,
+		x: &MathNode,
+		point: Option<&MathNode>,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let a = point.cloned().unwrap_or(MathNode::int(0));
+		let mut t = Translator::new(s);
+		let (fx, xv, av) = (t.expr(f)?, t.expr(x)?, t.expr(&a)?);
+		let back = Back {
+			settings: s,
+			flat_is_vector: false,
+			keep_ln: false,
+			keep_order: false,
+		};
+		for k in [2, 4, 8, 12] {
+			let Ok(tree) = self.giac(&format!("series({fx},{xv}={av},{k})"), s) else {
+				break;
+			};
+			let mut terms = Vec::new();
+			match &tree {
+				Tree::Op(op, args) if op == "+" => terms.extend(args.iter()),
+				other => terms.push(other),
+			}
+			if let Some(first) = terms.into_iter().find(|t| !tree_mentions(t, "order_size")) {
+				let term = Tree::Op("+".into(), vec![first.clone()]);
+				return back.node(&term);
+			}
+		}
+		Ok(MathNode::call("dominantTerm", vec![f.clone(), x.clone(), a]))
+	}
+
+	/// `fMax`/`fMin` of `f` in `x` on [lo, hi] (unbounded where `None`): `x=…` at the extremum, `x=∞` (or `-∞`)
+	/// when the function grows without bound there.
+	fn extremum(
+		&mut self,
+		f: &MathNode,
+		x: &str,
+		lo: Option<MathNode>,
+		hi: Option<MathNode>,
+		max: bool,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let g = if max { f.clone() } else { MathNode::negate(f.clone()) };
+		let (gx, xv) = (Translator::new(s).expr(&g)?, mangle(x));
+		let back = Back {
+			settings: s,
+			flat_is_vector: false,
+			keep_ln: false,
+			keep_order: false,
+		};
+		let ask = |me: &mut Self, code: String| -> Result<MathNode, CasError> {
+			let tree = me.giac(&format!("ts__({code})"), s)?;
+			back.node(&tree)
+		};
+		let infinity = MathNode::Constant(Constant::Infinity);
+		let end = |me: &mut Self, bound: &Option<MathNode>, side: &str| -> Result<bool, CasError> {
+			Ok(match bound {
+				None => ask(me, format!("limit({gx},{xv},{side}infinity)"))? == infinity,
+				Some(_) => false,
+			})
+		};
+		let (left, right) = (end(self, &lo, "-")?, end(self, &hi, "+")?);
+		let at = |v: MathNode| MathNode::binary(BinaryOp::Eq, MathNode::Symbol(x.to_owned()), v);
+		match (left, right) {
+			(true, true) => {
+				return Ok(MathNode::binary(
+					BinaryOp::Or,
+					at(MathNode::negate(infinity.clone())),
+					at(infinity),
+				));
+			}
+			(false, true) => return Ok(at(infinity)),
+			(true, false) => return Ok(at(MathNode::negate(infinity))),
+			_ => {}
+		}
+		let mut approx = *s;
+		approx.calculation = CalculationMode::Approximate;
+		let number = |n: &MathNode| match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
+			Ok(Value::Number(v)) => Some(v.to_f64()),
+			_ => None,
+		};
+		let (lo_v, hi_v) = (lo.as_ref().and_then(number), hi.as_ref().and_then(number));
+		let mut candidates: Vec<MathNode> = match ask(self, format!("zeros(diff({gx},{xv}),{xv})"))? {
+			MathNode::List(items) => items,
+			other => vec![other],
+		};
+		candidates.retain(|c| match number(c) {
+			Some(v) => lo_v.is_none_or(|l| v >= l) && hi_v.is_none_or(|h| v <= h),
+			None => true,
+		});
+		candidates.extend(lo.into_iter().chain(hi));
+		if candidates.iter().any(|c| number(c).is_none()) {
+			return Ok(match candidates.as_slice() {
+				[only] => at(only.clone()),
+				_ => MathNode::Constant(Constant::Undef),
+			});
+		}
+		let mut best: Vec<(f64, MathNode)> = Vec::new();
+		for c in candidates {
+			let code = format!("evalf(subst({gx},{xv}={}))", Translator::new(s).expr(&c)?);
+			let Some(v) = number(&ask(self, code)?) else { continue };
+			match best.first().map(|b| b.0) {
+				Some(b) if v < b - 1e-12 * b.abs().max(1.0) => {}
+				Some(b) if v <= b + 1e-12 * b.abs().max(1.0) => best.push((v, c)),
+				_ => best = vec![(v, c)],
+			}
+		}
+		Ok(best
+			.into_iter()
+			.map(|(_, c)| at(c))
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+			.unwrap_or(MathNode::Constant(Constant::Undef)))
+	}
+
+	/// Drop `x=value` alternatives (or list elements) that violate a condition.
+	fn filter_solutions(&mut self, result: MathNode, conds: &[&MathNode], s: &DisplaySettings) -> MathNode {
+		let holds = |me: &mut Self, var: &str, value: &MathNode| -> bool {
+			conds.iter().all(|c| {
+				let sub = substitute(c, var, value);
+				let env = Env { vars: &me.vars };
+				!matches!(evaluate(&sub, &env, s), Ok(Value::Bool(false)))
+			})
+		};
+		match result {
+			MathNode::Binary { op: BinaryOp::Or, .. } | MathNode::Binary { op: BinaryOp::Eq, .. } => {
+				let mut alts = Vec::new();
+				split_or(&result, &mut alts);
+				let kept: Vec<MathNode> = alts
+					.into_iter()
+					.filter(|a| match a {
+						MathNode::Binary {
+							op: BinaryOp::Eq,
+							lhs,
+							rhs,
+						} => match lhs.as_ref() {
+							MathNode::Symbol(v) => holds(self, v, rhs),
+							_ => true,
+						},
+						_ => true,
+					})
+					.collect();
+				kept.into_iter()
+					.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+					.unwrap_or(MathNode::Constant(Constant::False))
+			}
+			other => other,
+		}
+	}
+
+	/// `Ans` → the last answer, `#"name"` → `name`.
+	fn resolve(&self, n: &MathNode) -> Result<MathNode, CasError> {
+		Ok(match n {
+			MathNode::Symbol(s) if s.eq_ignore_ascii_case("ans") => {
+				self.ans.clone().ok_or_else(|| CasError::ti(380))?
+			}
+			MathNode::Prefix {
+				op: PrefixOp::Indirection,
+				arg,
+			} => match self.resolve(arg)? {
+				MathNode::Str(name) => {
+					let parsed = nspire_math::parse(&name).map_err(|_| CasError::ti(360))?;
+					match parsed {
+						MathNode::Symbol(_) => parsed,
+						_ => return Err(CasError::ti(360)),
+					}
+				}
+				MathNode::Symbol(name) => match self.find(&name) {
+					Some(Definition::Value(MathNode::Str(target))) => MathNode::Symbol(target.clone()),
+					_ => return Err(CasError::ti(360)),
+				},
+				other => match evaluate(&other, &Env { vars: &self.vars }, &DisplaySettings::default()) {
+					Ok(Value::Str(name)) => match nspire_math::parse(&name) {
+						Ok(sym @ MathNode::Symbol(_)) => sym,
+						_ => return Err(CasError::ti(360)),
+					},
+					_ => return Err(CasError::ti(360)),
+				},
+			},
+			// TI's chained comparison a<b<c is a<b and b<c.
+			MathNode::Binary { op, lhs, rhs }
+				if is_relation(*op)
+					&& matches!(lhs.as_ref(), MathNode::Binary { op: inner, .. } if is_relation(*inner)) =>
+			{
+				let MathNode::Binary {
+					op: inner,
+					lhs: a,
+					rhs: b,
+				} = lhs.as_ref()
+				else {
+					return Err(CasError::ti(40));
+				};
+				let first = MathNode::binary(*inner, self.resolve(a)?, self.resolve(b)?);
+				let second = MathNode::binary(*op, self.resolve(b)?, self.resolve(rhs)?);
+				MathNode::binary(BinaryOp::And, first, second)
+			}
+			other => map_children(other, |c| self.resolve(c))?,
+		})
+	}
+
+	/// Evaluate our own commands and conversions bottom-up, leaving everything else for the fast path or Giac.
+	fn pre_evaluate(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let n = map_children(n, |c| self.pre_evaluate(c, s))?;
+		let mut host = EngineHost { cas: self, settings: s };
+		Ok(commands::call(&mut host, &n)?.unwrap_or(n))
+	}
+
+	/// A concrete value: fast path, else the engine with approximate numbers.
+	pub(crate) fn concrete(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Value, CasError> {
+		let env = Env { vars: &self.vars };
+		match evaluate(n, &env, s) {
+			Ok(v) => return Ok(v),
+			Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
+			Err(EvalError::NeedsCas) => {}
+		}
+		let node = self.expression(n, s)?;
+		let mut approx = *s;
+		approx.calculation = CalculationMode::Approximate;
+		match evaluate(&node, &nspire_math::eval::NoEnvironment, &approx) {
+			Ok(v) => Ok(v),
+			Err(EvalError::Ti { code, .. }) => Err(CasError::ti(code)),
+			Err(EvalError::NeedsCas) => match self.symbolic(&MathNode::call("approx", vec![node]), &approx) {
+				Ok(r) => evaluate(&r, &nspire_math::eval::NoEnvironment, &approx).map_err(|_| CasError::ti(1060)),
+				Err(e) => Err(e),
+			},
+		}
+	}
+}
+
+impl Cas for GiacCas {
+	fn evaluate(&mut self, entry: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
+		self.brk.clear();
+		let value = self.entry(entry, settings)?;
+		self.ans = Some(value.clone());
+		// ▶Base2/▶Base16 results keep their base whatever the Base setting.
+		let based = |n: &MathNode| matches!(n, MathNode::Number(nspire_math::Number::Based { .. }));
+		let keep =
+			based(&value) || matches!(&value, MathNode::List(items) if !items.is_empty() && items.iter().all(based));
+		Ok(Outcome {
+			display: if keep {
+				value.clone()
+			} else {
+				format_result(&value, settings)
+			},
+			full: if keep {
+				value.clone()
+			} else {
+				format_full(&value, settings)
+			},
+			value,
+		})
+	}
+
+	fn define(&mut self, name: &str, definition: Definition, settings: &DisplaySettings) -> Result<(), CasError> {
+		check_name(name)?;
+		let key = name.to_ascii_lowercase();
+		if self.locked.contains(&key) {
+			return Err(CasError::Ti(LOCKED));
+		}
+		if let Some(code) = giac_definition(&key, &definition, settings)
+			&& self.program.is_some()
+			&& settings.cas != CasMode::Off
+		{
+			// Mirror into the engine; a value Giac cannot represent stays ours only.
+			match self.raw(&code) {
+				Ok(_) | Err(CasError::Ti(_)) | Err(CasError::Unsupported(_)) => {}
+				Err(e) => return Err(e),
+			}
+		} else if self.process.is_some() {
+			let _ = self.raw(&format!("purge({})", mangle(&key)));
+		}
+		self.spelling.insert(key.clone(), name.to_owned());
+		match self.vars.iter_mut().find(|(k, _)| *k == key) {
+			Some(slot) => slot.1 = definition,
+			None => self.vars.push((key, definition)),
+		}
+		Ok(())
+	}
+
+	fn delete(&mut self, name: &str) -> Result<bool, CasError> {
+		let key = name.to_ascii_lowercase();
+		if self.locked.contains(&key) {
+			return Err(CasError::Ti(LOCKED));
+		}
+		let before = self.vars.len();
+		self.vars.retain(|(k, _)| *k != key);
+		self.spelling.remove(&key);
+		if self.process.is_some() {
+			self.raw(&format!("purge({})", mangle(&key)))?;
+		}
+		Ok(self.vars.len() != before)
+	}
+
+	fn definition(&self, name: &str) -> Option<&Definition> {
+		self.find(name)
+	}
+
+	fn definitions(&self) -> Vec<(String, Definition)> {
+		self.vars.clone()
+	}
+
+	fn break_handle(&self) -> BreakHandle {
+		self.brk.clone()
+	}
+
+	fn reset(&mut self) {
+		self.vars.clear();
+		self.locked.clear();
+		self.spelling.clear();
+		self.constants = (0, 0);
+		self.ans = None;
+		self.process = None;
+		self.sent_mode = None;
+	}
+}
+
+/// What our own commands may ask of the engine.
+pub(crate) struct EngineHost<'a> {
+	pub(crate) cas: &'a mut GiacCas,
+	pub(crate) settings: &'a DisplaySettings,
+}
+
+impl Host for EngineHost<'_> {
+	fn settings(&self) -> &DisplaySettings {
+		self.settings
+	}
+
+	fn concrete(&mut self, n: &MathNode) -> Result<Value, CasError> {
+		let s = *self.settings;
+		self.cas.concrete(n, &s)
+	}
+
+	fn evaluate(&mut self, n: &MathNode) -> Result<MathNode, CasError> {
+		let s = *self.settings;
+		self.cas.entry(n, &s)
+	}
+
+	fn copy(&mut self, from: &str, to: &str) -> Result<(), CasError> {
+		let def = self.cas.find(from).cloned().ok_or_else(|| CasError::ti(960))?;
+		let s = *self.settings;
+		self.cas.define(to, def, &s)
+	}
+
+	fn variables(&self) -> Vec<(String, &'static str, bool)> {
+		let mut out: Vec<(String, &'static str, bool)> = self
+			.cas
+			.vars
+			.iter()
+			.map(|(k, d)| {
+				(
+					self.cas.spelling.get(k).cloned().unwrap_or_else(|| k.clone()),
+					commands::type_of_definition(Some(d)),
+					self.cas.locked.contains(k),
+				)
+			})
+			.collect();
+		// TI lists them by name, ignoring ASCII case.
+		out.sort_by_key(|(n, _, _)| n.to_ascii_lowercase());
+		out
+	}
+
+	fn store(&mut self, name: &str, value: MathNode) -> Result<(), CasError> {
+		let s = *self.settings;
+		self.cas.define(name, Definition::Value(value), &s)
+	}
+
+	fn delete_prefixed(&mut self, prefix: &str) -> Result<(), CasError> {
+		let names: Vec<String> = self
+			.cas
+			.vars
+			.iter()
+			.map(|(k, _)| k.clone())
+			.filter(|k| k.starts_with(prefix))
+			.collect();
+		for n in names {
+			self.cas.delete(&n)?;
+		}
+		Ok(())
+	}
+
+	fn store_function(&mut self, name: &str, params: &[&str], body: MathNode) -> Result<(), CasError> {
+		let s = *self.settings;
+		let params = params.iter().map(|p| (*p).to_owned()).collect();
+		self.cas.define(name, Definition::Function { params, body }, &s)
+	}
+
+	fn recall(&self, name: &str) -> Option<MathNode> {
+		match self.cas.find(name) {
+			Some(Definition::Value(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	fn set_locked(&mut self, name: &str, locked: bool) -> bool {
+		let key = name.to_ascii_lowercase();
+		if self.cas.find(&key).is_none() {
+			return false;
+		}
+		self.cas.locked.retain(|k| *k != key);
+		if locked {
+			self.cas.locked.push(key);
+		}
+		true
+	}
+
+	fn is_locked(&self, name: &str) -> bool {
+		self.cas.locked.contains(&name.to_ascii_lowercase())
+	}
+
+	fn type_of(&self, name: &str) -> &'static str {
+		commands::type_of_definition(self.cas.find(name))
+	}
+}
+
+/// The symbol table as the fast path sees it.
+struct Env<'a> {
+	vars: &'a [(String, Definition)],
+}
+
+impl Environment for Env<'_> {
+	fn variable(&self, name: &str) -> Option<Value> {
+		let key = name.to_ascii_lowercase();
+		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
+			Some(Definition::Value(v)) => {
+				evaluate(v, &nspire_math::eval::NoEnvironment, &DisplaySettings::default()).ok()
+			}
+			_ => None,
+		}
+	}
+
+	fn function(&self, name: &str) -> Option<UserFunction> {
+		let key = name.to_ascii_lowercase();
+		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
+			Some(Definition::Function { params, body }) => Some(UserFunction {
+				params: params.clone(),
+				body: body.clone(),
+			}),
+			_ => None,
+		}
+	}
+}
+
+/// The Giac statement that mirrors a definition (`None`: not representable, e.g. a program).
+fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<String> {
+	let mut t = Translator::new(s);
+	match def {
+		Definition::Value(v) => Some(format!("{}:={}", mangle(key), t.expr(v).ok()?)),
+		Definition::Function { params, body } => {
+			let params: Vec<String> = params.iter().map(|p| mangle(p)).collect();
+			Some(format!("{}({}):={}", mangle(key), params.join(","), t.expr(body).ok()?))
+		}
+		Definition::Program { .. } => None,
+	}
+}
+
+fn is_relation(op: BinaryOp) -> bool {
+	matches!(op, BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge)
+}
+
+/// `x=a or x=b …` sorted by the (real, numeric) value of each alternative's first equation; anything else as is.
+fn sort_solutions(result: MathNode, s: &DisplaySettings) -> MathNode {
+	let mut alts = Vec::new();
+	split_or(&result, &mut alts);
+	if alts.len() < 2 {
+		return result;
+	}
+	let key = |a: &MathNode| -> Option<f64> {
+		let mut first = a;
+		while let MathNode::Binary {
+			op: BinaryOp::And, lhs, ..
+		} = first
+		{
+			first = lhs;
+		}
+		let MathNode::Binary {
+			op: BinaryOp::Eq, rhs, ..
+		} = first
+		else {
+			return None;
+		};
+		let mut approx = *s;
+		approx.calculation = CalculationMode::Approximate;
+		match evaluate(rhs, &nspire_math::eval::NoEnvironment, &approx) {
+			Ok(Value::Number(n)) => Some(n.to_f64()).filter(|x| x.is_finite()),
+			_ => None,
+		}
+	};
+	let Some(mut keyed) = alts
+		.into_iter()
+		.map(|a| key(&a).map(|k| (k, a)))
+		.collect::<Option<Vec<_>>>()
+	else {
+		return result;
+	};
+	keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+	keyed
+		.into_iter()
+		.map(|(_, a)| a)
+		.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+		.unwrap_or(result)
+}
+
+fn tree_mentions(t: &Tree, name: &str) -> bool {
+	match t {
+		Tree::Op(n, args) => n == name || args.iter().any(|a| tree_mentions(a, name)),
+		Tree::Vec(_, items) => items.iter().any(|a| tree_mentions(a, name)),
+		_ => false,
+	}
+}
+
+/// The terms of a sum with their signs (`true`: subtracted).
+fn signed_terms(n: &MathNode, neg: bool, out: &mut Vec<(bool, MathNode)>) {
+	match n {
+		MathNode::Binary {
+			op: op @ (BinaryOp::Add | BinaryOp::Sub),
+			lhs,
+			rhs,
+		} => {
+			signed_terms(lhs, neg, out);
+			signed_terms(rhs, neg != (*op == BinaryOp::Sub), out);
+		}
+		other => out.push((neg, other.clone())),
+	}
+}
+
+/// `ln(u)` → `log(u,b)` throughout.
+fn rebase_logs(n: &MathNode, b: &MathNode) -> MathNode {
+	match n {
+		MathNode::Call { name, args } if name == "ln" && args.len() == 1 => {
+			MathNode::call("log", vec![rebase_logs(&args[0], b), b.clone()])
+		}
+		other => map_children(other, |c| Ok(rebase_logs(c, b))).unwrap_or_else(|_| other.clone()),
+	}
+}
+
+/// Whether `n` is a polynomial in `x`: `x` appears only under `+ - *` and natural powers.
+fn is_polynomial(n: &MathNode, x: &str) -> bool {
+	let mentions = |m: &MathNode| {
+		let mut found = false;
+		visit(m, &mut |c| {
+			found |= matches!(c, MathNode::Symbol(s) if s.eq_ignore_ascii_case(x))
+		});
+		found
+	};
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => is_polynomial(lhs, x) && is_polynomial(rhs, x),
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => is_polynomial(lhs, x) && !mentions(rhs),
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} => {
+			!mentions(n)
+				|| (is_polynomial(lhs, x) && matches!(rhs.as_ref(), MathNode::Number(nspire_math::Number::Integer(_))))
+		}
+		MathNode::Prefix { arg, .. } => is_polynomial(arg, x),
+		other => !mentions(other) || matches!(other, MathNode::Symbol(_)),
+	}
+}
+
+/// TI merges bounds on one variable joined by `and`/`or`: `x≥3 and x≥4` is `x≥4`, `x≥3 or x≥4` is `x≥3`.
+fn merge_bounds(n: MathNode) -> MathNode {
+	let n = map_children(&n, |c| Ok(merge_bounds(c.clone()))).unwrap_or(n);
+	let op = match &n {
+		MathNode::Binary {
+			op: op @ (BinaryOp::And | BinaryOp::Or),
+			..
+		} => *op,
+		_ => return n,
+	};
+	let mut terms = Vec::new();
+	flatten_op(&n, op, &mut terms);
+	let mut kept: Vec<MathNode> = Vec::new();
+	for t in terms {
+		match kept.iter().position(|k| merge_two(op, k, &t).is_some()) {
+			Some(i) => kept[i] = merge_two(op, &kept[i], &t).unwrap_or(t),
+			None => kept.push(t),
+		}
+	}
+	kept.into_iter().reduce(|a, b| MathNode::binary(op, a, b)).unwrap_or(n)
+}
+
+fn flatten_op(n: &MathNode, op: BinaryOp, out: &mut Vec<MathNode>) {
+	match n {
+		MathNode::Binary { op: o, lhs, rhs } if *o == op => {
+			flatten_op(lhs, op, out);
+			flatten_op(rhs, op, out);
+		}
+		other => out.push(other.clone()),
+	}
+}
+
+/// `a op b` as one bound when both bound the same variable from the same side by numbers.
+fn merge_two(op: BinaryOp, a: &MathNode, b: &MathNode) -> Option<MathNode> {
+	let bound = |n: &MathNode| -> Option<(String, BinaryOp, f64)> {
+		let MathNode::Binary { op, lhs, rhs } = n else {
+			return None;
+		};
+		let MathNode::Symbol(v) = lhs.as_ref() else { return None };
+		if !is_relation(*op) {
+			return None;
+		}
+		let approx = DisplaySettings {
+			calculation: CalculationMode::Approximate,
+			..DisplaySettings::default()
+		};
+		match evaluate(rhs, &nspire_math::eval::NoEnvironment, &approx).ok()? {
+			Value::Number(x) => Some((v.to_lowercase(), *op, x.to_f64())),
+			_ => None,
+		}
+	};
+	let ((va, oa, xa), (vb, ob, xb)) = (bound(a)?, bound(b)?);
+	let lower = |o: BinaryOp| matches!(o, BinaryOp::Gt | BinaryOp::Ge);
+	let strict = |o: BinaryOp| matches!(o, BinaryOp::Gt | BinaryOp::Lt);
+	if va != vb {
+		return None;
+	}
+	// A lower and an upper bound joined by `and` read as one chain: 3≤x≤4.
+	if lower(oa) != lower(ob) {
+		if op != BinaryOp::And {
+			return None;
+		}
+		let (lo, hi, lo_x, hi_x) = if lower(oa) { (a, b, xa, xb) } else { (b, a, xb, xa) };
+		let (
+			MathNode::Binary {
+				op: lo_op,
+				lhs: x,
+				rhs: lo_v,
+			},
+			MathNode::Binary {
+				op: hi_op, rhs: hi_v, ..
+			},
+		) = (lo, hi)
+		else {
+			return None;
+		};
+		// Bounds that leave nothing are false; touching ones leave one value.
+		if lo_x > hi_x || (lo_x == hi_x && (strict(oa) || strict(ob))) {
+			return Some(MathNode::Constant(Constant::False));
+		}
+		if lo_x == hi_x {
+			return Some(MathNode::binary(
+				BinaryOp::Eq,
+				x.as_ref().clone(),
+				lo_v.as_ref().clone(),
+			));
+		}
+		let flip = if *lo_op == BinaryOp::Gt {
+			BinaryOp::Lt
+		} else {
+			BinaryOp::Le
+		};
+		let inner = MathNode::binary(flip, lo_v.as_ref().clone(), x.as_ref().clone());
+		return Some(MathNode::binary(*hi_op, inner, hi_v.as_ref().clone()));
+	}
+	// `and` keeps the tighter bound, `or` the looser one; on a tie `and` keeps the strict one.
+	let tighter_a = if lower(oa) { xa > xb } else { xa < xb };
+	let pick_a = if xa == xb {
+		strict(oa) == (op == BinaryOp::And)
+	} else {
+		tighter_a == (op == BinaryOp::And)
+	};
+	Some(if pick_a { a.clone() } else { b.clone() })
+}
+
+fn split_and<'n>(n: &'n MathNode, out: &mut Vec<&'n MathNode>) {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::And,
+			lhs,
+			rhs,
+		} => {
+			split_and(lhs, out);
+			split_and(rhs, out);
+		}
+		other => out.push(other),
+	}
+}
+
+fn split_or(n: &MathNode, out: &mut Vec<MathNode>) {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Or,
+			lhs,
+			rhs,
+		} => {
+			split_or(lhs, out);
+			split_or(rhs, out);
+		}
+		other => out.push(other.clone()),
+	}
+}
+
+fn is_equation(n: &MathNode) -> bool {
+	matches!(n, MathNode::Binary { op: BinaryOp::Eq, .. })
+}
+
+/// Replace every occurrence of the variable `var` (case-insensitive) by `value`.
+pub(crate) fn substitute(n: &MathNode, var: &str, value: &MathNode) -> MathNode {
+	match n {
+		MathNode::Symbol(s) if s.eq_ignore_ascii_case(var) => value.clone(),
+		other => map_children(other, |c| Ok(substitute(c, var, value))).unwrap_or_else(|_| other.clone()),
+	}
+}
+
+/// `nDerivative(f,x)|x=a` is `nDerivative(f,x=a)` (the constraint gives the point).
+fn rewrite_constraint(n: MathNode) -> MathNode {
+	if let MathNode::Binary {
+		op: BinaryOp::With,
+		lhs,
+		rhs,
+	} = &n
+		&& let MathNode::Call { name, args } = lhs.as_ref()
+		&& name.eq_ignore_ascii_case("nDerivative")
+		&& let (
+			Some(MathNode::Symbol(v)),
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs: var,
+				..
+			},
+		) = (args.get(1), rhs.as_ref())
+		&& matches!(var.as_ref(), MathNode::Symbol(w) if w.eq_ignore_ascii_case(v))
+	{
+		let mut args = args.clone();
+		args[1] = rhs.as_ref().clone();
+		return MathNode::call(name, args);
+	}
+	n
+}
+
+/// Entries whose complex results are wanted even in Real mode.
+fn complex_command(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| {
+		if let MathNode::Call { name, .. } = c {
+			found |= matches!(
+				name.to_lowercase().as_str(),
+				"cfactor" | "csolve" | "czeros" | "cpolyroots" | "eigvl" | "eigvc"
+			);
+		}
+	});
+	found
+}
+
+fn done() -> MathNode {
+	MathNode::Symbol("Done".into())
+}
+
+/// TI's rules for names that can be assigned.
+fn check_name(name: &str) -> Result<(), CasError> {
+	let lower = name.to_lowercase();
+	let reserved = ["ans", "pi", "true", "false", "undef", "done"];
+	if name.is_empty() || reserved.contains(&lower.as_str()) || name.chars().next().is_some_and(|c| c.is_ascii_digit())
+	{
+		return Err(CasError::ti(if name.is_empty() { 140 } else { 870 }));
+	}
+	Ok(())
+}
+
+/// Whether the entry is certainly symbolic work (skip the fast path).
+fn needs_engine(n: &MathNode) -> bool {
+	let mut found = matches!(n, MathNode::Binary { op: BinaryOp::With, .. });
+	// The fast path ignores the start/end arguments of sum(list,a,b) and product(list,a,b).
+	visit(n, &mut |c| {
+		if let MathNode::Call { name, args } = c {
+			let lower = name.to_lowercase();
+			// …and the frequency argument of mean, median, varSamp, … .
+			found |= args.len() > 1
+				&& matches!(
+					lower.as_str(),
+					"sum" | "product" | "mean" | "median" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop"
+				);
+			found |= name.eq_ignore_ascii_case("cumulativeSum");
+			// …max/min of a matrix (one value per column), gcd/lcm of fractions.
+			found |= matches!(lower.as_str(), "max" | "min") && matches!(args.as_slice(), [MathNode::Matrix(_)]);
+			found |= matches!(lower.as_str(), "gcd" | "lcm")
+				&& args.iter().any(|a| {
+					let mut div = false;
+					visit(a, &mut |c| {
+						div |= matches!(c, MathNode::Binary { op: BinaryOp::Div, .. })
+					});
+					div
+				});
+		}
+		// b^M of a square matrix is a matrix function, not element by element.
+		if let MathNode::Binary {
+			op: BinaryOp::Pow, rhs, ..
+		} = c
+		{
+			found |= matches!(rhs.as_ref(), MathNode::Matrix(rows) if rows.len() > 1 && rows.iter().all(|r| r.len() == rows.len()));
+		}
+	});
+	found
+}
+
+/// A list mixing decimal and exact elements as the argument of an element-wise function or a power.
+fn mixed_list_argument(n: &MathNode) -> bool {
+	let mixed = |l: &MathNode| match l {
+		MathNode::List(items) => {
+			let float = |i: &MathNode| matches!(i, MathNode::Number(nspire_math::Number::Float(_)));
+			items.iter().any(float) && items.iter().any(|i| !float(i))
+		}
+		_ => false,
+	};
+	let mut found = false;
+	visit(n, &mut |c| match c {
+		MathNode::Call { name, args } if args.len() == 1 => {
+			let lower = name.to_lowercase();
+			let base = lower.trim_end_matches('\u{F005}').trim_end_matches("⁻¹");
+			// Rounding functions keep decimals as decimals, which the fast path already does.
+			let rounding = matches!(base, "abs" | "floor" | "ceiling" | "int" | "ipart" | "fpart" | "round");
+			found |=
+				(crate::giac::translate::ELEMENTWISE.contains(&base) || base != lower) && !rounding && mixed(&args[0]);
+		}
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} => found |= mixed(lhs) || mixed(rhs),
+		_ => {}
+	});
+	found
+}
+
+/// Commands whose result form is the point: Giac's answer is shown without the extra simplification pass.
+const FORM_COMMANDS: &[&str] = &[
+	"propfrac",
+	"expand",
+	"factor",
+	"cfactor",
+	"comdenom",
+	"texpand",
+	"tcollect",
+	"completesquare",
+	"polycoeffs",
+];
+
+/// Commands whose flat vector results are TI lists even when the entry has a matrix.
+const LIST_RESULTS: &[&str] = &[
+	"mat\u{25B6}list",
+	"polyroots",
+	"cpolyroots",
+	"zeros",
+	"czeros",
+	"linsolve",
+];
+
+fn top_call(n: &MathNode) -> Option<String> {
+	match n {
+		MathNode::Call { name, .. } => Some(name.to_lowercase()),
+		_ => None,
+	}
+}
+
+/// Whether a flat engine vector in the result should read back as a TI vector: the entry has a matrix (literal or
+/// stored) and no list.
+fn prefers_vector(n: &MathNode, vars: &[(String, Definition)]) -> bool {
+	let walk = |n: &MathNode, lists: &mut bool, matrices: &mut bool| walk_shapes(n, vars, lists, matrices);
+	let (mut lists, mut matrices) = (false, false);
+	walk(n, &mut lists, &mut matrices);
+	matrices && !lists
+}
+
+fn walk_shapes(n: &MathNode, vars: &[(String, Definition)], lists: &mut bool, matrices: &mut bool) {
+	let walk = |n: &MathNode, lists: &mut bool, matrices: &mut bool| walk_shapes(n, vars, lists, matrices);
+	{
+		match n {
+			MathNode::Symbol(name) => {
+				let key = name.to_ascii_lowercase();
+				match vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
+					Some(Definition::Value(MathNode::Matrix(_))) => *matrices = true,
+					Some(Definition::Value(MathNode::List(_))) => *lists = true,
+					_ => {}
+				}
+			}
+			MathNode::List(items) => {
+				*lists = true;
+				items.iter().for_each(|i| walk(i, lists, matrices));
+			}
+			MathNode::Matrix(rows) => {
+				*matrices = true;
+				rows.iter().flatten().for_each(|i| walk(i, lists, matrices));
+			}
+			MathNode::Call { args, .. } => args.iter().for_each(|i| walk(i, lists, matrices)),
+			MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => walk(arg, lists, matrices),
+			MathNode::Binary { lhs, rhs, .. } => {
+				walk(lhs, lists, matrices);
+				walk(rhs, lists, matrices);
+			}
+			MathNode::Index { base, indices } => {
+				walk(base, lists, matrices);
+				indices.iter().for_each(|i| walk(i, lists, matrices));
+			}
+			_ => {}
+		}
+	}
+}
+
+fn contains_float(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| {
+		found |= matches!(c, MathNode::Number(nspire_math::Number::Float(_)))
+	});
+	found
+}
+
+/// max/min of a matrix keep each column's own exactness, as list elements do.
+fn matrix_per_element(n: &MathNode) -> bool {
+	matches!(n, MathNode::Call { name, args } if matches!(name.to_lowercase().as_str(), "max" | "min") && matches!(args.as_slice(), [MathNode::Matrix(_)]))
+}
+
+fn contains_list(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| found |= matches!(c, MathNode::List(_)));
+	found
+}
+
+fn has_definite_integral(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(
+		n,
+		&mut |c| {
+			found |= matches!(c, MathNode::Call { name, args } if name == nspire_math::INTEGRAL && args.len() == 4)
+		},
+	);
+	found
+}
+
+/// Free variable names of a result (integration variables excluded).
+fn free_names(n: &MathNode) -> Vec<String> {
+	let mut names = Vec::new();
+	let mut bound = Vec::new();
+	visit(n, &mut |c| match c {
+		MathNode::Symbol(s) => names.push(s.to_lowercase()),
+		MathNode::Call { name, args } if name == nspire_math::INTEGRAL && args.len() == 4 => {
+			if let MathNode::Symbol(v) = &args[1] {
+				bound.push(v.to_lowercase());
+			}
+		}
+		_ => {}
+	});
+	names.retain(|x| !bound.contains(x));
+	names
+}
+
+/// The program definition an entry calls, if any.
+fn called_program<'a>(n: &MathNode, vars: &'a [(String, Definition)]) -> Option<&'a Definition> {
+	let mut found = None;
+	visit(n, &mut |c| {
+		if let MathNode::Call { name, .. } = c {
+			let key = name.to_ascii_lowercase();
+			if let Some((_, d @ Definition::Program { .. })) = vars.iter().find(|(k, _)| *k == key) {
+				found = Some(d);
+			}
+		}
+	});
+	found
+}
+
+/// Whether a string in `n` holds the engine's name prefix.
+fn spells_engine_name(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(
+		n,
+		&mut |c| found |= matches!(c, MathNode::Str(t) if t.contains(crate::giac::translate::PREFIX)),
+	);
+	found
+}
+
+/// Call `f` on every node.
+pub(crate) fn visit<'n>(n: &'n MathNode, f: &mut dyn FnMut(&'n MathNode)) {
+	f(n);
+	match n {
+		MathNode::List(items) | MathNode::Call { args: items, .. } | MathNode::Statements(items) => {
+			items.iter().for_each(|i| visit(i, f))
+		}
+		MathNode::Command { args, .. } => args.iter().for_each(|i| visit(i, f)),
+		MathNode::Matrix(rows) => rows.iter().flatten().for_each(|i| visit(i, f)),
+		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => visit(arg, f),
+		MathNode::Binary { lhs, rhs, .. } => {
+			visit(lhs, f);
+			visit(rhs, f);
+		}
+		MathNode::Index { base, indices } => {
+			visit(base, f);
+			indices.iter().for_each(|i| visit(i, f));
+		}
+		MathNode::Define { target, body, .. } => {
+			visit(target, f);
+			visit(body, f);
+		}
+		_ => {}
+	}
+}
+
+/// Rebuild a node with each direct child mapped.
+pub(crate) fn map_children(
+	n: &MathNode,
+	mut f: impl FnMut(&MathNode) -> Result<MathNode, CasError>,
+) -> Result<MathNode, CasError> {
+	Ok(match n {
+		MathNode::List(items) => MathNode::List(items.iter().map(&mut f).collect::<Result<_, _>>()?),
+		MathNode::Matrix(rows) => MathNode::Matrix(
+			rows.iter()
+				.map(|r| r.iter().map(&mut f).collect::<Result<_, _>>())
+				.collect::<Result<_, _>>()?,
+		),
+		MathNode::Call { name, args } => MathNode::Call {
+			name: name.clone(),
+			args: args.iter().map(&mut f).collect::<Result<_, _>>()?,
+		},
+		MathNode::Index { base, indices } => MathNode::Index {
+			base: Box::new(f(base)?),
+			indices: indices.iter().map(&mut f).collect::<Result<_, _>>()?,
+		},
+		MathNode::Prefix { op, arg } => MathNode::Prefix {
+			op: *op,
+			arg: Box::new(f(arg)?),
+		},
+		MathNode::Postfix { op, arg } => MathNode::Postfix {
+			op: *op,
+			arg: Box::new(f(arg)?),
+		},
+		MathNode::Binary { op, lhs, rhs } => MathNode::Binary {
+			op: *op,
+			lhs: Box::new(f(lhs)?),
+			rhs: Box::new(f(rhs)?),
+		},
+		other => other.clone(),
+	})
+}
+
+/// `list[i] := v` / `matrix[i,j] := v` on a stored value.
+fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode, CasError> {
+	match (current, idx) {
+		(MathNode::List(mut items), [i]) => {
+			if *i == items.len() + 1 {
+				items.push(v);
+			} else {
+				*items.get_mut(i - 1).ok_or_else(|| CasError::ti(230))? = v;
+			}
+			Ok(MathNode::List(items))
+		}
+		(MathNode::Matrix(mut rows), [i, j]) => {
+			let cell = rows
+				.get_mut(i - 1)
+				.and_then(|r| r.get_mut(j - 1))
+				.ok_or_else(|| CasError::ti(230))?;
+			*cell = v;
+			Ok(MathNode::Matrix(rows))
+		}
+		_ => Err(CasError::ti(230)),
+	}
+}
+
+fn failure(f: Failure) -> CasError {
+	match f {
+		Failure::Spawn(e) | Failure::Protocol(e) => CasError::Engine(e),
+		Failure::Timeout => CasError::Timeout,
+		Failure::Break => CasError::ti(180),
+		Failure::Died => CasError::Engine("the engine stopped".into()),
+	}
+}
+
+/// TI's error for a Giac error message.
+fn giac_error(message: &str) -> CasError {
+	let m = message.to_lowercase();
+	let code = if m.contains("invalid dimension") || m.contains("dimension") {
+		240
+	} else if m.contains("division by 0") || m.contains("division by zero") {
+		250
+	} else if m.contains("too few arguments") {
+		930
+	} else if m.contains("too many arguments") {
+		940
+	} else if m.contains("parse error") || m.contains("syntax error") {
+		return CasError::Unsupported(format!("engine syntax: {message}"));
+	} else if m.contains("not invertible") || m.contains("singular") {
+		return CasError::Ti(crate::TiError {
+			code: 40,
+			message: "Singular matrix",
+		});
+	} else if m.contains("recursion") {
+		860
+	} else {
+		40
+	};
+	CasError::ti(code)
+}

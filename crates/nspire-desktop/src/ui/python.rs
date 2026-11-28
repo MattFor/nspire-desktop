@@ -1,0 +1,1540 @@
+//! Python: the editor page (modest syntax colours, Run with Ctrl+R) and the Shell page, driven by
+//! `nspire-python`'s sandboxed MicroPython. Run starts a fresh interpreter, as TI's does; the transcript belongs
+//! to the document and is not saved, as on TI. Programs are stored in the document when typing pauses.
+//!
+//! A program that draws (`ti_draw`, `ti_plotlib`, `ti_image`) replaces the Shell with the handheld's 318 x 212
+//! drawing screen, which takes the keys and the pointer for `get_key` and `get_mouse`. When the program has ended,
+//! the next key brings the Shell back, as on the handheld.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::prelude::*;
+use gtk::{cairo, gdk, gio, glib, pango};
+use nspire_cas::Cas;
+use nspire_doc::apps::{App, AppKind, NewApp, PythonEdit, PythonEditor};
+use nspire_doc::sym::{VarKind, Variable};
+use nspire_doc::{Edit, PageId, PaneId};
+use nspire_python::{
+	Canvas, Config, DrawOp, Event, HostError, HostErrorKind, PenStyle, ProgramError, Request, SCREEN_HEIGHT,
+	SCREEN_WIDTH, Session, Shape, Value,
+};
+
+use super::editor::{DocTab, WeakTab};
+use super::window::Window;
+use crate::model::doc::{self as model, Token};
+use crate::model::errors::{self, Op};
+use crate::model::transfer::{Item, Place};
+
+/// Typing is stored after this pause.
+const FLUSH_DELAY: Duration = Duration::from_millis(600);
+
+/// The New dialog's program types and the lines a program of each type starts with.
+const TEMPLATES: &[(&str, &str)] = &[
+	("Blank Program", ""),
+	("Plotting (x,y) & Text", "import ti_plotlib as plt\n"),
+	("Data Sharing", "from ti_system import *\n"),
+	("Geometry Graphics", "from ti_draw import *\n"),
+	("Image Processing", "from ti_image import *\n"),
+	("Hub Project", "from ti_hub import *\n"),
+];
+
+/// The Python session of a document.
+#[derive(Default)]
+pub struct PythonState {
+	session: RefCell<Option<Session>>,
+	log: RefCell<String>,
+	waiting: Cell<bool>,
+	running: Cell<bool>,
+	generation: Cell<u64>,
+	canvas: RefCell<Canvas>,
+	/// The drawing screen replaces the Shell.
+	drawing: Cell<bool>,
+	/// The program Run last ran, for Rerun Last Program.
+	last: RefCell<Option<String>>,
+	/// The Shell's global names after the last command, for the Variables menu.
+	globals: RefCell<Vec<String>>,
+	inputs: RefCell<Recall>,
+}
+
+/// The Shell's earlier commands, recalled with Up and Down in the input line.
+#[derive(Default)]
+struct Recall {
+	items: Vec<String>,
+	at: usize,
+}
+
+impl Recall {
+	fn push(&mut self, line: &str) {
+		if !line.trim().is_empty() && self.items.last().map(String::as_str) != Some(line) {
+			self.items.push(line.to_owned());
+		}
+		self.at = self.items.len();
+	}
+
+	/// The command before the one shown; the first stays.
+	fn older(&mut self) -> Option<&str> {
+		self.at = self.at.saturating_sub(1);
+		self.items.get(self.at).map(String::as_str)
+	}
+
+	/// The command after the one shown; past the last, an empty line.
+	fn newer(&mut self) -> &str {
+		self.at = (self.at + 1).min(self.items.len());
+		self.items.get(self.at).map_or("", String::as_str)
+	}
+}
+
+impl PythonState {
+	/// The Shell transcript.
+	pub fn transcript(&self) -> String {
+		self.log.borrow().clone()
+	}
+
+	/// Whether a program or Shell command is running.
+	pub fn running(&self) -> bool {
+		self.running.get()
+	}
+
+	/// What the last command drew.
+	pub fn canvas(&self) -> Canvas {
+		self.canvas.borrow().clone()
+	}
+
+	/// Whether the Shell pages show the drawing screen.
+	pub fn drawing(&self) -> bool {
+		self.drawing.get()
+	}
+
+	/// The Shell's global names after the last command (the Variables menu).
+	pub fn globals(&self) -> Vec<String> {
+		self.globals.borrow().clone()
+	}
+}
+
+/// New global names: the Variables menu in Document Tools follows them.
+fn set_globals(tab: &DocTab, names: Vec<String>) {
+	if *tab.python.globals.borrow() == names {
+		return;
+	}
+	*tab.python.globals.borrow_mut() = names;
+	if let Some(w) = tab.window() {
+		w.document_changed(tab);
+	}
+}
+
+fn append(tab: &DocTab, text: &str) {
+	tab.python.log.borrow_mut().push_str(text);
+	for v in tab.shell_views() {
+		v.append(text);
+	}
+}
+
+/// Switch the Shell pages between the text Shell and the drawing screen.
+fn show_screen(tab: &DocTab, on: bool) {
+	tab.python.drawing.set(on);
+	for v in tab.shell_views() {
+		v.show_screen(on);
+	}
+}
+
+/// A new command starts on a blank drawing screen, with the Shell showing until it draws.
+fn reset_screen(tab: &DocTab) {
+	*tab.python.canvas.borrow_mut() = Canvas::new();
+	show_screen(tab, false);
+}
+
+/// Start a fresh interpreter for the document; reports failures in the Shell.
+fn start(tab: &DocTab) -> bool {
+	tab.python.session.borrow_mut().take();
+	let generation = tab.python.generation.get() + 1;
+	tab.python.generation.set(generation);
+	tab.python.running.set(false);
+	tab.python.waiting.set(false);
+	let modules: BTreeMap<String, String> = tab
+		.doc
+		.borrow()
+		.files()
+		.iter()
+		.filter_map(|f| {
+			let stem = f.name.strip_suffix(".py")?;
+			Some((stem.to_owned(), String::from_utf8_lossy(&f.data).into_owned()))
+		})
+		.collect();
+	let config = Config {
+		modules,
+		..Config::default()
+	};
+	let (session, events) = match Session::start(config) {
+		Ok(s) => s,
+		Err(e) => {
+			append(tab, &format!("{e}\n"));
+			return false;
+		}
+	};
+	*tab.python.session.borrow_mut() = Some(session);
+	let (tx, rx) = async_channel::unbounded();
+	let forwarded = std::thread::Builder::new().name("nspire-python".into()).spawn(move || {
+		for ev in events {
+			if tx.send_blocking(ev).is_err() {
+				break;
+			}
+		}
+	});
+	if let Err(e) = forwarded {
+		append(tab, &format!("{e}\n"));
+		return false;
+	}
+	let weak = tab.downgrade();
+	glib::spawn_future_local(async move {
+		while let Ok(ev) = rx.recv().await {
+			let Some(tab) = weak.upgrade() else { break };
+			if tab.python.generation.get() != generation {
+				break;
+			}
+			handle(&tab, ev);
+		}
+	});
+	true
+}
+
+/// Run a program in a fresh Shell, as TI's Run does.
+pub fn run(tab: &DocTab, stem: &str, source: &str) {
+	if tab.is_read_only() {
+		return;
+	}
+	if !start(tab) {
+		return;
+	}
+	reset_screen(tab);
+	*tab.python.last.borrow_mut() = Some(stem.to_owned());
+	append(tab, &format!(">>>#Running {stem}.py\n>>>from {stem} import *\n"));
+	let ok = tab.python.session.borrow().as_ref().map(|s| s.run(stem, source));
+	match ok {
+		Some(Ok(())) => tab.python.running.set(true),
+		Some(Err(e)) => append(tab, &format!("{e}\n")),
+		None => {}
+	}
+}
+
+/// A line typed in the Shell: the answer to `input()`, or a command.
+pub fn submit(tab: &DocTab, line: &str) {
+	if tab.is_read_only() {
+		return;
+	}
+	if tab.python.waiting.get() {
+		append(tab, &format!("{line}\n"));
+		tab.python.waiting.set(false);
+		if let Some(s) = tab.python.session.borrow().as_ref() {
+			let _ = s.reply(Ok(Value::from(line)));
+		}
+		return;
+	}
+	if tab.python.running.get() {
+		return;
+	}
+	tab.python.inputs.borrow_mut().push(line);
+	if tab.python.session.borrow().is_none() && !start(tab) {
+		return;
+	}
+	reset_screen(tab);
+	append(tab, &format!(">>>{line}\n"));
+	let ok = tab.python.session.borrow().as_ref().map(|s| s.exec(line));
+	match ok {
+		Some(Ok(())) => tab.python.running.set(true),
+		Some(Err(e)) => append(tab, &format!("{e}\n")),
+		None => {}
+	}
+}
+
+/// Tools ▸ Reinitialize Shell: a new interpreter on the next command, an empty transcript.
+pub fn reinitialize(tab: &DocTab) {
+	if tab.is_read_only() {
+		return;
+	}
+	tab.python.session.borrow_mut().take();
+	tab.python.generation.set(tab.python.generation.get() + 1);
+	tab.python.running.set(false);
+	tab.python.waiting.set(false);
+	clear_history(tab);
+	reset_screen(tab);
+	set_globals(tab, Vec::new());
+}
+
+/// Tools ▸ Clear History: an empty transcript; the Shell keeps its variables.
+pub fn clear_history(tab: &DocTab) {
+	tab.python.log.borrow_mut().clear();
+	for v in tab.shell_views() {
+		v.buffer.set_text("");
+	}
+}
+
+/// Tools ▸ Rerun Last Program: the program Run last ran in this document, as it is stored now.
+pub fn rerun(tab: &DocTab) {
+	let Some(stem) = tab.python.last.borrow().clone() else {
+		return;
+	};
+	tab.flush();
+	let source = tab
+		.doc
+		.borrow()
+		.file(&format!("{stem}.py"))
+		.map(|f| String::from_utf8_lossy(&f.data).into_owned());
+	if let Some(source) = source {
+		run(tab, &stem, &source);
+	}
+}
+
+/// Variables: a name at the cursor of the Python editor, or of the Shell's input line.
+pub fn insert_name(tab: &DocTab, name: &str) {
+	if let Some(v) = tab.python_view() {
+		v.buffer.insert_at_cursor(name);
+		v.view.grab_focus();
+	} else if let Some(s) = tab.shell_views().first() {
+		let mut at = s.entry.position();
+		s.entry.insert_text(name, &mut at);
+		s.entry.grab_focus();
+		s.entry.set_position(at);
+	}
+}
+
+/// Compiles `source` in an interpreter of its own: `None` when it compiles, else the error.
+fn check(stem: &str, source: &str) -> Result<Option<ProgramError>, String> {
+	let (session, events) = Session::start(Config::default()).map_err(|e| e.to_string())?;
+	session.check(stem, source).map_err(|e| e.to_string())?;
+	for ev in events {
+		match ev {
+			Event::Finished { .. } => return Ok(None),
+			Event::Error(e) => return Ok(Some(e)),
+			Event::Exited(_) => break,
+			_ => {}
+		}
+	}
+	Err(nspire_python::SessionError::Exited.to_string())
+}
+
+/// Break (F12, or Esc in a program that reads no keys).
+pub fn interrupt(tab: &DocTab) {
+	if let Some(s) = tab.python.session.borrow().as_ref() {
+		s.interrupt();
+	}
+}
+
+/// TI's name of a key for `get_key()`; `None` for shortcuts and keys a program does not get.
+fn ti_key(key: gdk::Key, state: gdk::ModifierType) -> Option<String> {
+	use gdk::Key as K;
+	if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+		return None;
+	}
+	let name = match key {
+		K::Escape => "esc",
+		K::Return | K::KP_Enter | K::ISO_Enter => "enter",
+		K::Up | K::KP_Up => "up",
+		K::Down | K::KP_Down => "down",
+		K::Left | K::KP_Left => "left",
+		K::Right | K::KP_Right => "right",
+		K::Tab | K::ISO_Left_Tab => "tab",
+		K::BackSpace | K::Delete => "del",
+		_ => return key.to_unicode().filter(|c| !c.is_control()).map(String::from),
+	};
+	Some(name.to_owned())
+}
+
+/// A key while a program runs: Break, or a key for `get_key()`. `Proceed` leaves it to the widget.
+fn program_key(tab: &DocTab, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+	let reads_keys = tab.python.session.borrow().as_ref().is_some_and(Session::reads_keys);
+	if key == gdk::Key::F12 || key == gdk::Key::Escape && !reads_keys {
+		interrupt(tab);
+		return glib::Propagation::Stop;
+	}
+	match ti_key(key, state) {
+		Some(name) => {
+			if let Some(s) = tab.python.session.borrow().as_ref() {
+				s.press_key(&name);
+			}
+			glib::Propagation::Stop
+		}
+		None => glib::Propagation::Proceed,
+	}
+}
+
+fn handle(tab: &DocTab, ev: Event) {
+	match ev {
+		Event::Output(text) => append(tab, &text),
+		Event::Request(r) => request(tab, r),
+		Event::Finished { globals } => {
+			tab.python.running.set(false);
+			set_globals(tab, globals);
+		}
+		Event::Error(e) => {
+			tab.python.running.set(false);
+			tab.python.waiting.set(false);
+			let text = if e.traceback.is_empty() {
+				format!("{}: {}\n", e.kind, e.message)
+			} else {
+				e.traceback.clone()
+			};
+			append(tab, &text);
+			if !text.ends_with('\n') {
+				append(tab, "\n");
+			}
+		}
+		Event::Exited(reason) => {
+			tab.python.running.set(false);
+			tab.python.waiting.set(false);
+			tab.python.session.borrow_mut().take();
+			if let nspire_python::ExitReason::Crashed { .. } = reason {
+				append(tab, "The Python interpreter stopped.\n");
+			}
+		}
+		Event::ClearHistory => clear_history(tab),
+		Event::Draw(ops) => {
+			draw(&mut tab.python.canvas.borrow_mut(), &ops);
+			if !tab.python.drawing.get() && tab.python.canvas.borrow().is_used() {
+				show_screen(tab, true);
+			}
+			for v in tab.shell_views() {
+				v.screen.queue_draw();
+			}
+		}
+	}
+}
+
+/// A TI number as a Python value.
+fn number(text: &str) -> Option<Value> {
+	let t: String = text
+		.chars()
+		.map(|c| match c {
+			'\u{2212}' => '-',
+			'\u{F000}' | '\u{1D07}' | 'E' => 'e',
+			c => c,
+		})
+		.collect();
+	t.parse::<i64>()
+		.map(Value::Int)
+		.ok()
+		.or_else(|| t.parse::<f64>().ok().map(Value::Float))
+}
+
+/// A Python number as TI linear text.
+fn ti_number(v: &Value) -> Option<String> {
+	let s = match v {
+		Value::Int(i) => i.to_string(),
+		Value::BigInt(s) => s.clone(),
+		Value::Float(f) => format!("{f:?}"),
+		Value::Bool(b) => i32::from(*b).to_string(),
+		_ => return None,
+	};
+	Some(nspire_math::parse(&s).map_or(s, |n| nspire_math::to_linear(&n)))
+}
+
+fn variable(tab: &DocTab, name: &str) -> Option<Variable> {
+	tab.doc.borrow().problem(tab.page().problem).ok()?.variable(name)
+}
+
+fn missing(name: &str) -> HostError {
+	HostError {
+		kind: HostErrorKind::Name,
+		message: format!("{name} is not defined"),
+	}
+}
+
+fn request(tab: &DocTab, r: Request) {
+	let reply = |v: Result<Value, HostError>| {
+		if let Some(s) = tab.python.session.borrow().as_ref() {
+			let _ = s.reply(v);
+		}
+	};
+	let problem = tab.page().problem;
+	match r {
+		Request::Input { prompt } => {
+			append(tab, &prompt);
+			tab.python.waiting.set(true);
+			for v in tab.shell_views() {
+				v.entry.grab_focus();
+			}
+		}
+		Request::Recall { name } => reply(
+			variable(tab, &name)
+				.and_then(|v| number(&v.value))
+				.ok_or_else(|| missing(&name)),
+		),
+		Request::RecallList { name } => {
+			let list = variable(tab, &name).filter(|v| v.kind == VarKind::List).and_then(|v| {
+				v.value
+					.trim_matches(|c| c == '{' || c == '}')
+					.split(',')
+					.filter(|s| !s.is_empty())
+					.map(number)
+					.collect::<Option<Vec<_>>>()
+			});
+			reply(list.map(Value::List).ok_or_else(|| missing(&name)));
+		}
+		Request::Store { name, value } => {
+			let stored = ti_number(&value).is_some_and(|text| {
+				tab.apply(Edit::SetVariable {
+					problem,
+					variable: Variable::new(&name, VarKind::Number, &text),
+				})
+			});
+			reply(if stored {
+				Ok(Value::None)
+			} else {
+				Err(HostError {
+					kind: HostErrorKind::Value,
+					message: format!("{name} cannot be stored"),
+				})
+			});
+		}
+		Request::StoreList { name, values } => {
+			let items: Option<Vec<String>> = values.iter().map(ti_number).collect();
+			let stored = items.is_some_and(|items| {
+				tab.apply(Edit::SetVariable {
+					problem,
+					variable: Variable::new(&name, VarKind::List, &format!("{{{}}}", items.join(","))),
+				})
+			});
+			reply(if stored {
+				Ok(Value::None)
+			} else {
+				Err(HostError {
+					kind: HostErrorKind::Value,
+					message: format!("{name} cannot be stored"),
+				})
+			});
+		}
+		Request::EvalFunction { name, arg } => {
+			let Some(node) = ti_number(&arg).and_then(|a| nspire_math::parse(&format!("{name}({a})")).ok()) else {
+				reply(Err(missing(&name)));
+				return;
+			};
+			let mut settings = tab.doc.borrow().display_settings();
+			settings.calculation = nspire_math::format::CalculationMode::Approximate;
+			let cas = tab.cas(problem);
+			let weak = tab.downgrade();
+			glib::spawn_future_local(async move {
+				let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
+				let Some(tab) = weak.upgrade() else { return };
+				let v = match out {
+					Some(Ok(o)) => number(&nspire_math::to_linear(&o.full)),
+					_ => None,
+				};
+				if let Some(s) = tab.python.session.borrow().as_ref() {
+					let _ = s.reply(v.ok_or_else(|| missing(&name)));
+				}
+			});
+		}
+	}
+}
+
+/// Actions ▸ Install as Python Module: check the program's syntax, then save it as a module document,
+/// `/PyLib/<name>.tns`, on the handheld on `port` (the folder is created when missing), through the usual transfer
+/// with its progress and replace prompt.
+pub async fn install_module(w: Window, tab: DocTab, port: String) {
+	let Some(v) = tab.python_view() else { return };
+	if tab.is_read_only() || !v.checked().await {
+		return;
+	}
+	let (stem, source) = (v.stem(), v.source());
+	let bytes = match nspire_tns::python_module(&stem, &source) {
+		Ok(b) => b,
+		Err(e) => {
+			super::dialogs::error(&w.win, &e.to_string()).await;
+			return;
+		}
+	};
+	// The transfer copies folders: a private PyLib folder holding the document lands as /PyLib.
+	let base = glib::user_runtime_dir()
+		.join("nspire-desktop")
+		.join("pylib")
+		.join(&stem);
+	let folder = base.join("PyLib");
+	let _ = std::fs::remove_dir_all(&base);
+	let written =
+		std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join(format!("{stem}.tns")), bytes));
+	if let Err(e) = written {
+		super::dialogs::error(&w.win, &errors::computer(Op::Send, &e)).await;
+		return;
+	}
+	let item = Item {
+		place: Place::Computer(folder),
+		is_dir: true,
+	};
+	super::ops::transfer(w, vec![item], Place::Handheld { port, path: "/".into() }, false).await;
+	let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Insert ▸ Python ▸ New...: TI's dialog asks for the program name and type; the type's imports start the
+/// program.
+pub async fn new_program(tab: DocTab) {
+	if tab.is_read_only() {
+		return;
+	}
+	let Some(w) = tab.window() else { return };
+	let (tx, rx) = async_channel::bounded::<Option<(String, u32)>>(1);
+	let dlg = gtk::Window::builder()
+		.title("New")
+		.transient_for(&w.win)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let name = gtk::Entry::builder().hexpand(true).activates_default(true).build();
+	let kinds: Vec<&str> = TEMPLATES.iter().map(|(label, _)| *label).collect();
+	let kind = gtk::DropDown::from_strings(&kinds);
+	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(8).build();
+	for (i, (label, widget)) in [
+		("Name:", name.upcast_ref::<gtk::Widget>()),
+		("Type:", kind.upcast_ref()),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let l = gtk::Label::builder().label(label).xalign(0.0).build();
+		let i = i32::try_from(i).unwrap_or(0);
+		grid.attach(&l, 0, i, 1, 1);
+		grid.attach(widget, 1, i, 1, 1);
+	}
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	bar.append(&ok);
+	bar.append(&cancel);
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&grid);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.set_default_widget(Some(&ok));
+	let (t, d, n) = (tx.clone(), dlg.clone(), name.clone());
+	ok.connect_clicked(move |_| {
+		let _ = t.try_send(Some((n.text().trim().to_owned(), kind.selected())));
+		d.close();
+	});
+	let (t, d) = (tx.clone(), dlg.clone());
+	cancel.connect_clicked(move |_| {
+		let _ = t.try_send(None);
+		d.close();
+	});
+	dlg.connect_close_request(move |_| {
+		let _ = tx.try_send(None);
+		glib::Propagation::Proceed
+	});
+	dlg.present();
+	name.grab_focus();
+	let Some(Some((name, kind))) = rx.recv().await.ok() else {
+		return;
+	};
+	if name.is_empty() {
+		return;
+	}
+	if !nspire_doc::apps::valid_python_name(&name) {
+		super::dialogs::error(&w.win, "Invalid name").await;
+		return;
+	}
+	let source = TEMPLATES.get(kind as usize).map_or("", |(_, s)| *s).to_owned();
+	tab.insert_app(NewApp::PythonEditor { name, source });
+	if let Some(v) = tab.python_view() {
+		v.buffer.place_cursor(&v.buffer.end_iter());
+	}
+}
+
+fn monospace_view(buffer: &gtk::TextBuffer) -> gtk::TextView {
+	gtk::TextView::builder()
+		.buffer(buffer)
+		.monospace(true)
+		.top_margin(6)
+		.left_margin(6)
+		.build()
+}
+
+/// A Python editor pane. Clones share it.
+#[derive(Clone)]
+pub struct EditorView(Rc<EditorInner>);
+
+/// Its widgets and state.
+pub struct EditorInner {
+	/// The pane's widget.
+	pub root: gtk::Box,
+	/// The program text.
+	pub view: gtk::TextView,
+	buffer: gtk::TextBuffer,
+	tab: WeakTab,
+	pane: PaneId,
+	name: String,
+	timer: RefCell<Option<glib::SourceId>>,
+	detached: Cell<bool>,
+}
+
+impl std::ops::Deref for EditorView {
+	type Target = EditorInner;
+
+	fn deref(&self) -> &EditorInner {
+		&self.0
+	}
+}
+
+fn colour_tags(buffer: &gtk::TextBuffer) {
+	let table = buffer.tag_table();
+	for tag in [
+		gtk::TextTag::builder()
+			.name("py-keyword")
+			.weight(700)
+			.foreground("#3465a4")
+			.build(),
+		gtk::TextTag::builder().name("py-string").foreground("#4e9a06").build(),
+		gtk::TextTag::builder()
+			.name("py-comment")
+			.style(pango::Style::Italic)
+			.foreground("#888a85")
+			.build(),
+		gtk::TextTag::builder().name("py-number").foreground("#c4a000").build(),
+	] {
+		table.add(&tag);
+	}
+}
+
+fn colour(buffer: &gtk::TextBuffer) {
+	let (start, end) = buffer.bounds();
+	for n in ["py-keyword", "py-string", "py-comment", "py-number"] {
+		buffer.remove_tag_by_name(n, &start, &end);
+	}
+	let text = buffer.text(&start, &end, false);
+	for (s, e, tok) in model::python_tokens(&text) {
+		let name = match tok {
+			Token::Keyword => "py-keyword",
+			Token::String => "py-string",
+			Token::Comment => "py-comment",
+			Token::Number => "py-number",
+		};
+		let (a, b) = (
+			buffer.iter_at_offset(i32::try_from(s).unwrap_or(i32::MAX)),
+			buffer.iter_at_offset(i32::try_from(e).unwrap_or(i32::MAX)),
+		);
+		buffer.apply_tag_by_name(name, &a, &b);
+	}
+}
+
+impl EditorView {
+	/// The view of `py` on `pane`.
+	pub fn new(tab: &DocTab, pane: PaneId, py: &PythonEditor) -> EditorView {
+		let buffer = gtk::TextBuffer::new(None);
+		colour_tags(&buffer);
+		buffer.set_text(py.source.as_deref().unwrap_or(""));
+		buffer.set_enable_undo(false);
+		colour(&buffer);
+		buffer.place_cursor(&buffer.start_iter());
+		let view = monospace_view(&buffer);
+		view.set_editable(!tab.is_read_only());
+		view.add_css_class("python-editor");
+		let header = gtk::Label::builder().label(&py.name).xalign(0.0).build();
+		header.add_css_class("python-name");
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.append(&header);
+		root.append(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build());
+		let v = EditorView(Rc::new(EditorInner {
+			root,
+			view,
+			buffer,
+			tab: tab.downgrade(),
+			pane,
+			name: py.name.clone(),
+			timer: RefCell::new(None),
+			detached: Cell::new(false),
+		}));
+		let weak = Rc::downgrade(&v.0);
+		v.buffer.connect_changed(move |b| {
+			colour(b);
+			if let Some(v) = weak.upgrade().map(EditorView) {
+				v.schedule_flush();
+			}
+		});
+		let focus = gtk::EventControllerFocus::new();
+		let weak = Rc::downgrade(&v.0);
+		focus.connect_leave(move |_| {
+			if let Some(v) = weak.upgrade() {
+				EditorView(v).flush();
+			}
+		});
+		v.view.add_controller(focus);
+		v
+	}
+
+	fn schedule_flush(&self) {
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+		let weak = Rc::downgrade(&self.0);
+		let id = glib::timeout_add_local_once(FLUSH_DELAY, move || {
+			if let Some(v) = weak.upgrade() {
+				v.timer.borrow_mut().take();
+				EditorView(v).flush();
+			}
+		});
+		*self.timer.borrow_mut() = Some(id);
+	}
+
+	/// The program text.
+	pub fn source(&self) -> String {
+		let (s, e) = self.buffer.bounds();
+		self.buffer.text(&s, &e, false).to_string()
+	}
+
+	/// The page is re-rendered: this view never stores again.
+	pub fn detach(&self) {
+		self.detached.set(true);
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+	}
+
+	/// Store the program in the document when it changed.
+	pub fn flush(&self) {
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+		if self.detached.get() {
+			return;
+		}
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() || !self.view.is_editable() {
+			return;
+		}
+		let text = self.source();
+		let stored = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::PythonEditor(p)) => p.source.unwrap_or_default(),
+			_ => return,
+		};
+		if stored != text {
+			tab.apply_from(
+				Edit::Python {
+					pane: self.pane,
+					edit: PythonEdit::SetSource(text),
+				},
+				Some(self.pane),
+			);
+		}
+	}
+
+	/// The program buffer (tests type through it).
+	pub fn buffer(&self) -> gtk::TextBuffer {
+		self.buffer.clone()
+	}
+
+	fn stem(&self) -> String {
+		self.name.strip_suffix(".py").unwrap_or(&self.name).to_owned()
+	}
+
+	/// Run (Ctrl+R): store the program, go to the Shell page after it (adding one when there is none) and run it
+	/// in a fresh interpreter.
+	pub fn run(&self) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() {
+			return;
+		}
+		self.flush();
+		if self.go_to_shell() {
+			run(&tab, &self.stem(), &self.source());
+		}
+	}
+
+	/// Run ▸ Check Syntax & Save (Ctrl+B): store the program and compile it without running it. A syntax error is
+	/// reported with its line, and the cursor goes to that line.
+	pub fn check_syntax(&self) {
+		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
+			return;
+		}
+		let v = self.clone();
+		glib::spawn_future_local(async move {
+			v.checked().await;
+		});
+	}
+
+	/// Store the program and compile it in an interpreter of its own; a syntax error is shown with its line and
+	/// the cursor goes there. `true` when the program compiles.
+	async fn checked(&self) -> bool {
+		self.flush();
+		let (stem, source) = (self.stem(), self.source());
+		let out = gio::spawn_blocking(move || check(&stem, &source)).await;
+		let Some(w) = self.tab.upgrade().and_then(|t| t.window()) else {
+			return false;
+		};
+		let message = match out {
+			Ok(Ok(None)) => return true,
+			Ok(Ok(Some(e))) => {
+				if let Some(at) = e.line.and_then(|l| i32::try_from(l).ok()) {
+					if let Some(it) = self.buffer.iter_at_line(at - 1) {
+						self.buffer.place_cursor(&it);
+						self.view
+							.scroll_to_mark(&self.buffer.get_insert(), 0.0, false, 0.0, 0.0);
+					}
+					self.view.grab_focus();
+				}
+				let what = if e.message.is_empty() {
+					e.kind
+				} else {
+					format!("{}: {}", e.kind, e.message)
+				};
+				match e.line {
+					Some(line) => format!("Line {line}: {what}"),
+					None => what,
+				}
+			}
+			Ok(Err(e)) => e,
+			Err(_) => return false,
+		};
+		super::dialogs::error(&w.win, &message).await;
+		false
+	}
+
+	/// Run ▸ Go to Shell: the Shell page after the program, added when there is none. `false` when it cannot be
+	/// added.
+	pub fn go_to_shell(&self) -> bool {
+		let Some(tab) = self.tab.upgrade() else { return false };
+		self.flush();
+		let next = PageId {
+			problem: self.pane.problem,
+			page: self.pane.page + 1,
+		};
+		let has_shell = tab
+			.doc
+			.borrow()
+			.problem(next.problem)
+			.and_then(|p| p.page(next.page))
+			.is_ok_and(|pg| pg.kind() == Some(AppKind::PythonShell));
+		if !has_shell
+			&& !tab.apply(Edit::AddPage {
+				at: next,
+				app: Some(NewApp::PythonShell),
+			}) {
+			return false;
+		}
+		tab.go_to(next);
+		true
+	}
+}
+
+fn rgb(cr: &cairo::Context, c: nspire_python::Rgb) {
+	cr.set_source_rgb(f64::from(c.r) / 255.0, f64::from(c.g) / 255.0, f64::from(c.b) / 255.0);
+}
+
+/// Paints the shapes in screen pixels on a white background, without smoothing, as the handheld does.
+fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
+	let f = f64::from;
+	// Outlines run through pixel centres.
+	let p = |v: i32| f64::from(v) + 0.5;
+	rgb(cr, nspire_python::Rgb::WHITE);
+	cr.paint()?;
+	cr.set_antialias(cairo::Antialias::None);
+	// Square caps make a line cover both end pixels.
+	cr.set_line_cap(cairo::LineCap::Square);
+	cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+	cr.set_font_size(11.0);
+	for s in shapes {
+		rgb(cr, s.color);
+		let width = f64::from(s.pen.0.pixels());
+		cr.set_line_width(width);
+		match s.pen.1 {
+			PenStyle::Solid => cr.set_dash(&[], 0.0),
+			PenStyle::Dotted => cr.set_dash(&[0.0, 3.0 * width], 0.0),
+			PenStyle::Dashed => cr.set_dash(&[3.0 * width, 4.0 * width], 0.0),
+		}
+		match &s.op {
+			DrawOp::Line { x1, y1, x2, y2 } => {
+				cr.move_to(p(*x1), p(*y1));
+				cr.line_to(p(*x2), p(*y2));
+				cr.stroke()?;
+			}
+			DrawOp::Rect { x, y, w, h } => {
+				cr.rectangle(p(*x), p(*y), f(*w), f(*h));
+				cr.stroke()?;
+			}
+			DrawOp::FillRect { x, y, w, h } => {
+				cr.rectangle(f(*x), f(*y), f(*w), f(*h));
+				cr.fill()?;
+			}
+			DrawOp::Circle { x, y, r } | DrawOp::FillCircle { x, y, r } => {
+				cr.new_sub_path();
+				cr.arc(p(*x), p(*y), f(*r), 0.0, std::f64::consts::TAU);
+				if matches!(s.op, DrawOp::FillCircle { .. }) {
+					cr.fill()?;
+				} else {
+					cr.stroke()?;
+				}
+			}
+			DrawOp::Arc {
+				x,
+				y,
+				w,
+				h,
+				start,
+				span,
+			}
+			| DrawOp::FillArc {
+				x,
+				y,
+				w,
+				h,
+				start,
+				span,
+			} => {
+				if *w <= 0 || *h <= 0 {
+					continue;
+				}
+				let fill = matches!(s.op, DrawOp::FillArc { .. });
+				cr.save()?;
+				cr.translate(f(*x) + f(*w) / 2.0, f(*y) + f(*h) / 2.0);
+				cr.scale(f(*w) / 2.0, f(*h) / 2.0);
+				cr.new_sub_path();
+				if fill {
+					cr.move_to(0.0, 0.0);
+				}
+				// Degrees count anticlockwise from 3 o'clock; the screen's y axis points down. One turn shows all
+				// there is, and Cairo slows down with the square of the turns.
+				let span = span.clamp(-360.0, 360.0);
+				let (a, b) = (-start.to_radians(), -(start + span).to_radians());
+				if span >= 0.0 {
+					cr.arc_negative(0.0, 0.0, 1.0, a, b);
+				} else {
+					cr.arc(0.0, 0.0, 1.0, a, b);
+				}
+				if fill {
+					cr.close_path();
+				}
+				cr.restore()?;
+				if fill {
+					cr.fill()?;
+				} else {
+					cr.stroke()?;
+				}
+			}
+			DrawOp::Poly(points) | DrawOp::FillPoly(points) => {
+				for (i, (x, y)) in points.iter().enumerate() {
+					if i == 0 {
+						cr.move_to(p(*x), p(*y));
+					} else {
+						cr.line_to(p(*x), p(*y));
+					}
+				}
+				cr.close_path();
+				if matches!(s.op, DrawOp::FillPoly(_)) {
+					cr.fill()?;
+				} else {
+					cr.stroke()?;
+				}
+			}
+			DrawOp::Text { x, y, text } => {
+				cr.move_to(f(*x), f(*y));
+				cr.show_text(text)?;
+			}
+			// ponytail: every plot_xy symbol is a 3 x 3 dot; TI's 13 symbols are not recorded yet.
+			DrawOp::PlotXY { x, y, .. } => {
+				cr.rectangle(f(*x - 1), f(*y - 1), 3.0, 3.0);
+				cr.fill()?;
+			}
+			DrawOp::Image {
+				x,
+				y,
+				width,
+				height,
+				rgb,
+			} => {
+				let (Ok(w), Ok(h)) = (i32::try_from(*width), i32::try_from(*height)) else {
+					continue;
+				};
+				if w == 0 || h == 0 {
+					continue;
+				}
+				let stride = cairo::Format::Rgb24.stride_for_width(*width)?;
+				let row_bytes = usize::try_from(stride).unwrap_or(0);
+				let mut data = vec![0u8; row_bytes * *height as usize];
+				for (row, src) in rgb.chunks(*width as usize * 3).enumerate() {
+					for (col, px) in src.chunks(3).enumerate() {
+						let at = row * row_bytes + col * 4;
+						// Cairo's RGB24 pixel is a native-endian 0x00RRGGBB word.
+						data[at..at + 4].copy_from_slice(&u32::from_be_bytes([0, px[0], px[1], px[2]]).to_ne_bytes());
+					}
+				}
+				let image = cairo::ImageSurface::create_for_data(data, cairo::Format::Rgb24, w, h, stride)?;
+				cr.set_source_surface(&image, f(*x), f(*y))?;
+				cr.paint()?;
+			}
+			DrawOp::Clear(_) | DrawOp::SetColor(_) | DrawOp::SetPen(..) | DrawOp::UseBuffer | DrawOp::PaintBuffer => {}
+		}
+	}
+	Ok(())
+}
+
+/// Most shapes the drawing screen keeps; more are flattened into one picture, so a program that draws without end
+/// neither slows down painting nor grows memory.
+const MAX_SHAPES: usize = 4096;
+
+/// A batch of drawing applied to the screen.
+fn draw(canvas: &mut Canvas, ops: &[DrawOp]) {
+	canvas.apply(ops);
+	canvas.compact(MAX_SHAPES, picture);
+}
+
+/// Shapes as one screen-sized image.
+fn picture(shapes: &[Shape]) -> Option<Shape> {
+	let mut image = surface(shapes)?;
+	let (w, h) = (SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize);
+	let stride = usize::try_from(image.stride()).ok()?;
+	let data = image.data().ok()?;
+	let mut rgb = Vec::with_capacity(w * h * 3);
+	for row in data.chunks(stride).take(h) {
+		for px in row.get(..w * 4)?.as_chunks::<4>().0 {
+			let [_, r, g, b] = u32::from_ne_bytes(*px).to_be_bytes();
+			rgb.extend([r, g, b]);
+		}
+	}
+	Some(Shape {
+		op: DrawOp::Image {
+			x: 0,
+			y: 0,
+			width: SCREEN_WIDTH,
+			height: SCREEN_HEIGHT,
+			rgb: rgb.into(),
+		},
+		color: nspire_python::Rgb::BLACK,
+		pen: (nspire_python::PenSize::Thin, PenStyle::Solid),
+	})
+}
+
+/// The drawing screen as a 318 x 212 image.
+pub fn render(canvas: &Canvas) -> Option<cairo::ImageSurface> {
+	surface(canvas.shapes())
+}
+
+fn surface(shapes: &[Shape]) -> Option<cairo::ImageSurface> {
+	let (w, h) = (SCREEN_WIDTH as i32, SCREEN_HEIGHT as i32);
+	let surface = cairo::ImageSurface::create(cairo::Format::Rgb24, w, h).ok()?;
+	{
+		let cr = cairo::Context::new(&surface).ok()?;
+		// A cairo error stops painting; what was painted so far stays.
+		let _ = paint(&cr, shapes);
+	}
+	surface.flush();
+	Some(surface)
+}
+
+/// Where the screen sits in a `width` x `height` area: left, top and scale, centred at the handheld's proportions.
+fn fit(width: i32, height: i32) -> (f64, f64, f64) {
+	let (sw, sh) = (f64::from(SCREEN_WIDTH), f64::from(SCREEN_HEIGHT));
+	let scale = (f64::from(width) / sw)
+		.min(f64::from(height) / sh)
+		.max(f64::MIN_POSITIVE);
+	(
+		(f64::from(width) - sw * scale) / 2.0,
+		(f64::from(height) - sh * scale) / 2.0,
+		scale,
+	)
+}
+
+/// The screen pixel under a point of the area, `None` outside the screen.
+fn to_screen(width: i32, height: i32, x: f64, y: f64) -> Option<(i32, i32)> {
+	if width <= 0 || height <= 0 {
+		return None;
+	}
+	let (left, top, scale) = fit(width, height);
+	let (px, py) = (((x - left) / scale).floor(), ((y - top) / scale).floor());
+	(px >= 0.0 && py >= 0.0 && px < f64::from(SCREEN_WIDTH) && py < f64::from(SCREEN_HEIGHT))
+		.then_some((px as i32, py as i32))
+}
+
+/// A Python Shell pane. Clones share it.
+#[derive(Clone)]
+pub struct ShellView(Rc<ShellInner>);
+
+/// Its widgets.
+pub struct ShellInner {
+	/// The pane's widget.
+	pub root: gtk::Box,
+	/// The input line.
+	pub entry: gtk::Entry,
+	/// The drawing screen, shown instead of the Shell while a program draws.
+	pub screen: gtk::DrawingArea,
+	stack: gtk::Stack,
+	buffer: gtk::TextBuffer,
+	scroll: gtk::ScrolledWindow,
+}
+
+impl std::ops::Deref for ShellView {
+	type Target = ShellInner;
+
+	fn deref(&self) -> &ShellInner {
+		&self.0
+	}
+}
+
+impl ShellView {
+	/// The Shell of `tab` on `pane`.
+	pub fn new(tab: &DocTab, _pane: PaneId) -> ShellView {
+		let buffer = gtk::TextBuffer::new(None);
+		buffer.set_text(&tab.python.transcript());
+		let view = monospace_view(&buffer);
+		view.set_editable(false);
+		view.set_cursor_visible(false);
+		view.add_css_class("python-shell");
+		let scroll = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
+		let entry = gtk::Entry::builder()
+			.hexpand(true)
+			.has_frame(false)
+			.editable(!tab.is_read_only())
+			.build();
+		entry.add_css_class("monospace");
+		entry.update_property(&[gtk::accessible::Property::Label("Python Shell")]);
+		let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		let prompt = gtk::Label::new(Some(">>>"));
+		prompt.add_css_class("monospace");
+		line.append(&prompt);
+		line.append(&entry);
+		let shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		shell.append(&scroll);
+		shell.append(&line);
+		let screen = gtk::DrawingArea::builder()
+			.focusable(true)
+			.hexpand(true)
+			.vexpand(true)
+			.build();
+		screen.update_property(&[gtk::accessible::Property::Label("Python drawing screen")]);
+		let stack = gtk::Stack::new();
+		stack.add_named(&shell, Some("shell"));
+		stack.add_named(&screen, Some("screen"));
+		stack.set_visible_child_name(if tab.python.drawing() { "screen" } else { "shell" });
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.append(&stack);
+		let v = ShellView(Rc::new(ShellInner {
+			root,
+			entry,
+			screen,
+			stack,
+			buffer,
+			scroll,
+		}));
+		v.setup_screen(tab);
+		let weak = tab.downgrade();
+		v.entry.connect_activate(move |e| {
+			let Some(tab) = weak.upgrade() else { return };
+			let line = e.text().to_string();
+			e.set_text("");
+			submit(&tab, &line);
+		});
+		// Capture phase: the entry's text field would take the keys a running program reads.
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let (weak, entry) = (tab.downgrade(), v.entry.downgrade());
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let (Some(tab), Some(entry)) = (weak.upgrade(), entry.upgrade()) else {
+				return glib::Propagation::Proceed;
+			};
+			if tab.python.running() {
+				return if !tab.python.waiting.get() {
+					program_key(&tab, key, state)
+				} else if key == gdk::Key::F12 || key == gdk::Key::Escape {
+					interrupt(&tab);
+					glib::Propagation::Stop
+				} else {
+					glib::Propagation::Proceed
+				};
+			}
+			let line = match key {
+				gdk::Key::Up | gdk::Key::KP_Up => tab.python.inputs.borrow_mut().older().map(str::to_owned),
+				gdk::Key::Down | gdk::Key::KP_Down => Some(tab.python.inputs.borrow_mut().newer().to_owned()),
+				_ => return glib::Propagation::Proceed,
+			};
+			if let Some(line) = line {
+				entry.set_text(&line);
+				entry.set_position(-1);
+			}
+			glib::Propagation::Stop
+		});
+		v.entry.add_controller(keys);
+		v.scroll_to_end();
+		v
+	}
+
+	fn setup_screen(&self, tab: &DocTab) {
+		let weak = tab.downgrade();
+		self.screen.set_draw_func(move |_, cr, width, height| {
+			let Some(image) = weak.upgrade().and_then(|t| render(&t.python.canvas.borrow())) else {
+				return;
+			};
+			let (left, top, scale) = fit(width, height);
+			cr.translate(left, top);
+			cr.scale(scale, scale);
+			if cr.set_source_surface(&image, 0.0, 0.0).is_ok() {
+				cr.source().set_filter(cairo::Filter::Nearest);
+				let _ = cr.paint();
+			}
+		});
+		let keys = gtk::EventControllerKey::new();
+		let weak = tab.downgrade();
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let Some(tab) = weak.upgrade() else {
+				return glib::Propagation::Proceed;
+			};
+			if tab.python.running() {
+				return program_key(&tab, key, state);
+			}
+			// The program has ended: a key brings the Shell back.
+			if ti_key(key, state).is_some() {
+				show_screen(&tab, false);
+				return glib::Propagation::Stop;
+			}
+			glib::Propagation::Proceed
+		});
+		self.screen.add_controller(keys);
+		let click = gtk::GestureClick::new();
+		let area = self.screen.downgrade();
+		click.connect_pressed(move |_, _, _, _| {
+			if let Some(a) = area.upgrade() {
+				a.grab_focus();
+			}
+		});
+		self.screen.add_controller(click);
+		let motion = gtk::EventControllerMotion::new();
+		let (weak, area) = (tab.downgrade(), self.screen.downgrade());
+		motion.connect_motion(move |_, x, y| {
+			let (Some(tab), Some(a)) = (weak.upgrade(), area.upgrade()) else {
+				return;
+			};
+			if let Some(s) = tab.python.session.borrow().as_ref() {
+				s.set_mouse(to_screen(a.width(), a.height(), x, y));
+			}
+		});
+		let weak = tab.downgrade();
+		motion.connect_leave(move |_| {
+			let Some(tab) = weak.upgrade() else { return };
+			if let Some(s) = tab.python.session.borrow().as_ref() {
+				s.set_mouse(None);
+			}
+		});
+		self.screen.add_controller(motion);
+	}
+
+	/// Show the drawing screen (`on`) or the Shell, keeping the keyboard in the pane.
+	fn show_screen(&self, on: bool) {
+		let focused = self.root.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+		self.stack.set_visible_child_name(if on { "screen" } else { "shell" });
+		self.screen.queue_draw();
+		if focused {
+			self.focus();
+		}
+	}
+
+	/// Give the keyboard to the input line, or to the drawing screen while it shows.
+	pub fn focus(&self) {
+		if self.stack.visible_child_name().as_deref() == Some("screen") {
+			self.screen.grab_focus();
+		} else {
+			self.entry.grab_focus();
+		}
+	}
+
+	/// Whether the drawing screen is showing.
+	pub fn showing_screen(&self) -> bool {
+		self.stack.visible_child_name().as_deref() == Some("screen")
+	}
+
+	fn append(&self, text: &str) {
+		let mut end = self.buffer.end_iter();
+		self.buffer.insert(&mut end, text);
+		self.scroll_to_end();
+	}
+
+	fn scroll_to_end(&self) {
+		let adj = self.scroll.vadjustment();
+		glib::idle_add_local_once(move || adj.set_value(adj.upper()));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use nspire_python::Rgb;
+
+	fn pixel(image: &mut cairo::ImageSurface, x: usize, y: usize) -> (u8, u8, u8) {
+		let stride = usize::try_from(image.stride()).unwrap();
+		let data = image.data().unwrap();
+		let word = u32::from_ne_bytes(data[y * stride + x * 4..y * stride + x * 4 + 4].try_into().unwrap());
+		let [_, r, g, b] = word.to_be_bytes();
+		(r, g, b)
+	}
+
+	#[test]
+	fn renders_shapes_at_screen_pixels() {
+		let mut canvas = Canvas::new();
+		canvas.apply(&[
+			DrawOp::SetColor(Rgb { r: 255, g: 0, b: 0 }),
+			DrawOp::FillRect {
+				x: 10,
+				y: 20,
+				w: 5,
+				h: 4,
+			},
+			DrawOp::SetColor(Rgb { r: 0, g: 0, b: 255 }),
+			DrawOp::Line {
+				x1: 0,
+				y1: 211,
+				x2: 317,
+				y2: 211,
+			},
+			DrawOp::Image {
+				x: 100,
+				y: 100,
+				width: 2,
+				height: 1,
+				rgb: vec![1, 2, 3, 40, 50, 60].into(),
+			},
+			DrawOp::FillArc {
+				x: 200,
+				y: 0,
+				w: 0,
+				h: 10,
+				start: 0.0,
+				span: 90.0,
+			},
+		]);
+		let mut image = render(&canvas).unwrap();
+		assert_eq!((image.width(), image.height()), (318, 212));
+		assert_eq!(pixel(&mut image, 10, 20), (255, 0, 0));
+		assert_eq!(pixel(&mut image, 14, 23), (255, 0, 0));
+		assert_eq!(pixel(&mut image, 15, 23), (255, 255, 255));
+		assert_eq!(pixel(&mut image, 317, 211), (0, 0, 255));
+		assert_eq!(pixel(&mut image, 101, 100), (40, 50, 60));
+		assert_eq!(pixel(&mut image, 0, 0), (255, 255, 255));
+	}
+
+	#[test]
+	fn arcs_turn_anticlockwise_from_three_o_clock() {
+		let mut canvas = Canvas::new();
+		canvas.apply(&[DrawOp::FillArc {
+			x: 0,
+			y: 0,
+			w: 100,
+			h: 100,
+			start: 0.0,
+			span: 90.0,
+		}]);
+		let mut image = render(&canvas).unwrap();
+		assert_eq!(pixel(&mut image, 75, 25), (0, 0, 0), "upper right quarter");
+		assert_eq!(pixel(&mut image, 75, 75), (255, 255, 255));
+		assert_eq!(pixel(&mut image, 25, 25), (255, 255, 255));
+	}
+
+	#[test]
+	fn arcs_past_a_full_turn_paint_one_ellipse() {
+		// Cairo's time grows with the square of the turns: a span of 1e9 degrees kept the screen busy for minutes.
+		let arcs = |span: f64| {
+			let mut canvas = Canvas::new();
+			canvas.apply(&[
+				DrawOp::Arc {
+					x: 10,
+					y: 10,
+					w: 100,
+					h: 60,
+					start: 30.0,
+					span,
+				},
+				DrawOp::FillArc {
+					x: 150,
+					y: 10,
+					w: 100,
+					h: 60,
+					start: 30.0,
+					span: -span,
+				},
+			]);
+			let mut image = render(&canvas).unwrap();
+			let stride = usize::try_from(image.stride()).unwrap();
+			image.data().unwrap()[..stride * 212].to_vec()
+		};
+		let start = std::time::Instant::now();
+		let many = arcs(3.6e6);
+		assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+		assert!(many == arcs(360.0), "the same pixels as one turn");
+	}
+
+	#[test]
+	fn endless_drawing_keeps_a_bounded_screen() {
+		// A program that never clears (erasing by drawing over) would otherwise make every repaint slower.
+		let dot = |i: i32| DrawOp::FillRect {
+			x: i % 318,
+			y: i / 318 % 212,
+			w: 1,
+			h: 1,
+		};
+		let mut canvas = Canvas::new();
+		draw(&mut canvas, &[DrawOp::SetColor(Rgb { r: 0, g: 128, b: 0 })]);
+		for batch in 0..30 {
+			let ops: Vec<DrawOp> = (batch * 1000..batch * 1000 + 1000).map(dot).collect();
+			draw(&mut canvas, &ops);
+		}
+		draw(&mut canvas, &[DrawOp::UseBuffer]);
+		for batch in 0..10 {
+			draw(
+				&mut canvas,
+				&(batch * 1000..batch * 1000 + 1000)
+					.map(|i| dot(i + 40_000))
+					.collect::<Vec<_>>(),
+			);
+		}
+		assert!(canvas.shapes().len() <= MAX_SHAPES, "{} shapes", canvas.shapes().len());
+		let mut image = render(&canvas).unwrap();
+		assert_eq!(pixel(&mut image, 0, 0), (0, 128, 0), "the first dot");
+		assert_eq!(pixel(&mut image, 29_999 % 318, 29_999 / 318), (0, 128, 0), "the last");
+		assert_eq!(pixel(&mut image, 30_000 % 318, 30_000 / 318), (255, 255, 255));
+		draw(&mut canvas, &[DrawOp::PaintBuffer]);
+		assert!(canvas.shapes().len() <= MAX_SHAPES + 1, "the buffer is bounded too");
+		let mut image = render(&canvas).unwrap();
+		assert_eq!(pixel(&mut image, 49_999 % 318, 49_999 / 318), (0, 128, 0));
+	}
+
+	#[test]
+	fn pointer_maps_to_screen_pixels() {
+		// 636 x 424 is the screen at twice its size; 100 px of margin left and right.
+		assert_eq!(to_screen(636, 424, 0.0, 0.0), Some((0, 0)));
+		assert_eq!(to_screen(636, 424, 635.9, 423.9), Some((317, 211)));
+		assert_eq!(to_screen(636, 424, 636.0, 10.0), None);
+		assert_eq!(to_screen(836, 424, 99.0, 10.0), None);
+		assert_eq!(to_screen(836, 424, 102.0, 10.0), Some((1, 5)));
+		assert_eq!(to_screen(0, 0, 0.0, 0.0), None);
+	}
+
+	#[test]
+	fn shell_recall_walks_earlier_commands() {
+		let mut r = Recall::default();
+		assert_eq!(r.older(), None);
+		assert_eq!(r.newer(), "");
+		for line in ["a = 1", "a = 1", "  ", "print(a)"] {
+			r.push(line);
+		}
+		assert_eq!(r.older(), Some("print(a)"));
+		assert_eq!(r.older(), Some("a = 1"));
+		assert_eq!(r.older(), Some("a = 1"), "the first stays");
+		assert_eq!(r.newer(), "print(a)");
+		assert_eq!(r.newer(), "");
+		assert_eq!(r.newer(), "");
+		r.push("b");
+		assert_eq!(r.older(), Some("b"));
+	}
+
+	#[test]
+	fn keys_get_ti_names() {
+		let none = gdk::ModifierType::empty();
+		assert_eq!(ti_key(gdk::Key::Escape, none).as_deref(), Some("esc"));
+		assert_eq!(ti_key(gdk::Key::Return, none).as_deref(), Some("enter"));
+		assert_eq!(ti_key(gdk::Key::Left, none).as_deref(), Some("left"));
+		assert_eq!(ti_key(gdk::Key::_5, none).as_deref(), Some("5"));
+		assert_eq!(ti_key(gdk::Key::A, gdk::ModifierType::SHIFT_MASK).as_deref(), Some("A"));
+		assert_eq!(ti_key(gdk::Key::r, gdk::ModifierType::CONTROL_MASK), None);
+		assert_eq!(ti_key(gdk::Key::Shift_L, none), None);
+		assert_eq!(ti_key(gdk::Key::F12, none), None);
+	}
+}

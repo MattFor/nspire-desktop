@@ -1,0 +1,33 @@
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- The Calculator's entry line and Notes math boxes are 2D: `/` makes a fraction, `^` an exponent and `(` a pair of
+  brackets as on the handheld; arrows, Tab, Up and Down move between template fields, Backspace removes a
+  template, and Shift+arrows, Ctrl+X, Ctrl+C and Ctrl+V select, cut, copy and paste. Pasted text shows in 2D.
+- Utilities ▸ Math Templates: fraction, exponent, roots, `e` exponent, log, piecewise, system, absolute value,
+  matrices, sum, product, derivatives, integrals and limit; double-click inserts one with empty fields.
+- Calculator: each Calculator page has its own `Ans`. Up and Down select earlier entries and results, Enter
+  copies the selected one to the entry line and Delete removes its pair. The entry line is saved with the
+  document.
+- Tools ▸ Variables... (Ctrl+L) and the toolbar's var button insert a variable or function name in the Calculator.
+- The Utilities tab lists the units by category; double-click inserts one. `▶` converts between units.
+- Read-only documents show a `Read Only` marker and cannot be edited.
+- Pages can be cut, copied, pasted and deleted in the Page Sorter, also between open documents.
+- Problems can be renamed in the Page Sorter (F2 or Edit ▸ Rename).
+- Edit ▸ Page Layout: Select Layout (full page, left and right, top and bottom), Swap Application, Delete
+  Application, Group (Ctrl+4) and Ungroup (Ctrl+6). The active application is marked; Ctrl+Tab moves to the next.
+- File ▸ New Document - Computer Page Size, File ▸ Convert to, and View ▸ Document Preview (Handheld or Computer).
+- Python programs that use `ti_draw`, `ti_plotlib` or `ti_image` show their drawing in the Shell page; `get_key`
+  and `get_mouse` read the keyboard and pointer there. F12 stops a running program.
+- Python editor: Check Syntax & Save (Ctrl+B) and Go to Shell. Python Shell: Rerun Last Program, Clear History,
+  and Up and Down to recall earlier commands. A Variables menu inserts the Shell's variable names.
+- The New Python program dialog has TI's program types, which start the program with their imports.
+- Actions ▸ Install as Python Module checks the program and saves it into `/PyLib` on the connected handheld.
+- Notes: strikethrough, superscript and subscript text, from the Format menu and the format bar.
+- Notes math boxes: Actions ▸ Deactivate and Activate (a deactivated box keeps its result and is not evaluated
+  again) and Evaluate Selection, which replaces the selected part of a box with its result.
+- Notes: Insert ▸ Image... puts a PNG, JPEG or BMP image into the text; images in Notes pages are shown.
+- Q&A pages in Notes show their question and answer, and both can be edited.
