@@ -138,7 +138,11 @@ pub fn edits(problem: usize, values: &[String; 8]) -> Vec<Edit> {
 	let mut vars: Vec<Variable> = FIELDS
 		.iter()
 		.zip(values)
-		.map(|(f, v)| Variable::new(f.variable, VarKind::Number, v))
+		.map(|(f, v)| {
+			// `number` also reads `-` and `e`, which TI's linear form spells `−` and `ᴇ`.
+			let v = v.trim().replace('-', "\u{2212}").replace(['e', 'E'], "\u{F000}");
+			Variable::new(f.variable, VarKind::Number, &v)
+		})
 		.collect();
 	vars.sort_by(|a, b| a.name.cmp(&b.name));
 	vars.into_iter()
@@ -176,6 +180,25 @@ mod tests {
 		let mut bad = v;
 		bad[2] = "x".into();
 		assert_eq!(solve(&bad, 3), None);
+	}
+
+	/// A value read with `-` or `e` is stored in TI's linear form, so the Calculator reads the number that was solved.
+	#[test]
+	fn typed_values_stored_in_ti_form() {
+		let mut v = example();
+		v[0] = " 6e1 ".into();
+		v[2] = "-2E4".into();
+		let stored: Vec<(String, String)> = edits(0, &v)
+			.into_iter()
+			.filter_map(|e| match e {
+				Edit::SetVariable { variable, .. } => Some((variable.name, variable.value)),
+				_ => None,
+			})
+			.collect();
+		let get = |n: &str| stored.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+		assert_eq!(get("tvm.n"), Some("6\u{F000}1"));
+		assert_eq!(get("tvm.pv"), Some("\u{2212}2\u{F000}4"));
+		assert_eq!(get("tvm.i"), Some("5"));
 	}
 
 	#[test]
