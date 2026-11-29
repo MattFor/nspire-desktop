@@ -18,6 +18,7 @@ use nspire_math::format::CalculationMode;
 use super::editor::{DocTab, WeakTab};
 use super::mathview::{MathEdit, MathView};
 use crate::model::doc as model;
+use crate::model::{calcmenu, catalog};
 
 /// A Calculator pane. Clones share it.
 #[derive(Clone)]
@@ -51,50 +52,94 @@ impl std::ops::Deref for CalcView {
 	}
 }
 
-/// Utilities ▸ Unit Conversions: TI's units by category. Activating one (double-click, Enter) inserts `_name` on
-/// the active Calculator's entry line.
-pub fn unit_list() -> gtk::Widget {
+/// Utilities ▸ Catalog, Math Operators and Unit Conversions from TI's Catalog data (ui-reference 12.9): the `All`
+/// list sorted, the `Math` list under its categories, the `Units` list with each unit's description.
+/// Double-click or Enter inserts an entry into the current math field (`win.catalog-insert`).
+pub fn catalog_bars() -> [gtk::Widget; 3] {
+	[
+		catalog_bar("Catalog", catalog::catalog(), "catalog-", false),
+		catalog_bar("Math Operators", catalog::tab("Math"), "math-", false),
+		catalog_bar("Unit Conversions", catalog::tab("Units"), "", true),
+	]
+}
+
+/// One bar: headings where the category changes (` ▸ ` separates the second level), each row named
+/// `prefix` + its name, its syntax as the tooltip (and, for units, its description beside it).
+fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: bool) -> gtk::Widget {
 	let list = gtk::ListBox::new();
 	list.set_activate_on_single_click(false);
-	let mut category = "";
-	for u in nspire_math::units::UNITS {
-		if u.category != category {
-			category = u.category;
-			let head = gtk::Label::builder()
-				.label(category)
+	let mut inserts: Vec<Option<String>> = Vec::new();
+	let mut category = String::new();
+	let heading = |text: &str, margin: i32| {
+		let head = gtk::Label::builder()
+			.label(text)
+			.xalign(0.0)
+			.margin_start(margin)
+			.margin_top(4)
+			.css_classes(["heading"])
+			.build();
+		gtk::ListBoxRow::builder()
+			.child(&head)
+			.activatable(false)
+			.selectable(false)
+			.build()
+	};
+	for r in rows {
+		let level = i32::from(r.category.contains(" ▸ "));
+		if r.category != category {
+			let (first, second) = r.category.split_once(" ▸ ").unwrap_or((&r.category, ""));
+			if !first.is_empty() && category.split(" ▸ ").next() != Some(first) {
+				list.append(&heading(first, 4));
+				inserts.push(None);
+			}
+			if !second.is_empty() {
+				list.append(&heading(second, 16));
+				inserts.push(None);
+			}
+			category.clone_from(&r.category);
+		}
+		let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+		line.set_margin_start(if category.is_empty() { 4 } else { 16 + 12 * level });
+		line.set_margin_end(8);
+		line.append(&gtk::Label::builder().label(&r.name).xalign(0.0).hexpand(true).build());
+		if describe && let Some(d) = r.syntax.lines().next() {
+			let description = gtk::Label::new(Some(d));
+			description.add_css_class("dim-label");
+			line.append(&description);
+		}
+		let row = gtk::ListBoxRow::builder()
+			.child(&line)
+			.activatable(!r.insert.is_empty())
+			.build();
+		row.set_widget_name(&format!("{prefix}{}", r.name));
+		if !r.syntax.is_empty() {
+			row.set_tooltip_text(Some(&r.syntax));
+		}
+		list.append(&row);
+		inserts.push(Some(r.insert).filter(|i| !i.is_empty()));
+	}
+	list.connect_row_activated(move |l, row| {
+		if let Some(Some(text)) = usize::try_from(row.index()).ok().and_then(|i| inserts.get(i)) {
+			// Disabled unless a Calculator or Notes page of an editable document is active.
+			let _ = l.activate_action("win.catalog-insert", Some(&text.to_variant()));
+		}
+	});
+	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+	if prefix == "catalog-" {
+		content.append(
+			&gtk::Label::builder()
+				.label("Double-click on icon to insert item")
 				.xalign(0.0)
 				.margin_start(4)
-				.margin_top(4)
-				.css_classes(["heading"])
-				.build();
-			list.append(
-				&gtk::ListBoxRow::builder()
-					.child(&head)
-					.activatable(false)
-					.selectable(false)
-					.build(),
-			);
-		}
-		let name = format!("_{}", u.name);
-		let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-		line.set_margin_start(12);
-		line.set_margin_end(8);
-		line.append(&gtk::Label::builder().label(&name).xalign(0.0).hexpand(true).build());
-		let description = gtk::Label::new(Some(u.description));
-		description.add_css_class("dim-label");
-		line.append(&description);
-		let row = gtk::ListBoxRow::builder().child(&line).build();
-		row.set_widget_name(&name);
-		list.append(&row);
+				.css_classes(["dim-label"])
+				.build(),
+		);
 	}
-	list.connect_row_activated(|l, row| {
-		// Disabled unless a Calculator is active.
-		let _ = l.activate_action("win.calc-insert", Some(&row.widget_name().to_variant()));
-	});
+	content.append(&list);
 	gtk::Expander::builder()
-		.label("Unit Conversions")
-		.expanded(true)
-		.child(&list)
+		.label(title)
+		.expanded(describe)
+		.child(&content)
 		.build()
 		.upcast()
 }
@@ -344,10 +389,19 @@ impl CalcView {
 		self.entry.grab_focus();
 	}
 
-	/// The Variables menu: the problem's variables and functions by name; choosing one inserts it. `false` when
-	/// the problem has none.
-	pub fn show_variables(&self) -> bool {
-		let Some(tab) = self.tab.upgrade() else { return false };
+	/// A menu item's text (`factor(▮)`, see `model::calcmenu::apply`) at the entry line's caret.
+	pub fn insert_item(&self, spec: &str) {
+		if !self.entry.is_editable() {
+			return;
+		}
+		self.entry.edit(|e| calcmenu::apply(e, spec));
+		self.entry.grab_focus();
+	}
+
+	/// The Variables menu (also Actions ▸ Recall Definition): the problem's variables and functions by name;
+	/// choosing one inserts it. A grey `<none>` when the problem has none.
+	pub fn show_variables(&self) {
+		let Some(tab) = self.tab.upgrade() else { return };
 		let mut names: Vec<String> = tab
 			.doc
 			.borrow()
@@ -358,9 +412,6 @@ impl CalcView {
 			.filter(|v| !v.is_hidden())
 			.map(|v| v.name)
 			.collect();
-		if names.is_empty() {
-			return false;
-		}
 		names.sort_by_key(|n| n.to_lowercase());
 		let menu = gio::Menu::new();
 		for n in &names {
@@ -368,13 +419,15 @@ impl CalcView {
 			i.set_action_and_target_value(Some("win.calc-insert"), Some(&n.to_variant()));
 			menu.append_item(&i);
 		}
+		if names.is_empty() {
+			menu.append(Some("<none>"), Some("win.unavailable"));
+		}
 		self.vars.set_menu_model(Some(&menu));
 		if let Some(b) = self.entry.compute_bounds(&self.root) {
 			let r = gdk::Rectangle::new(b.x() as i32, b.y() as i32, b.width() as i32, b.height() as i32);
 			self.vars.set_pointing_to(Some(&r));
 		}
 		self.vars.popup();
-		true
 	}
 
 	fn scroll_to_end(&self) {

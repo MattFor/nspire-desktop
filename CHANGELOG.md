@@ -13,7 +13,15 @@
   copies the selected one to the entry line and Delete removes its pair. The entry line is saved with the
   document.
 - Tools ▸ Variables... (Ctrl+L) and the toolbar's var button insert a variable or function name in the Calculator.
-- The Utilities tab lists the units by category; double-click inserts one. `▶` converts between units.
+- Document Tools shows the Calculator's whole menu with TI's numbering: Actions, Number, Algebra, Calculus,
+  Probability, Statistics, Matrix & Vector, Finance and Functions & Programs. Its items insert their function or
+  command at the cursor, with `Ans` before an operator on an empty line; items with a dialog of their own are
+  shown but not available yet.
+- Calculator: Finance ▸ Finance Solver... calculates N, I(%), PV, Pmt or FV with Enter and stores the eight
+  values in the problem's `tvm.*` variables, which the Calculator can then use.
+- Utilities: Catalog (every command and function in TI's order, its syntax as a tooltip), Math Operators by
+  category and Unit Conversions with TI's units and their descriptions; double-click inserts an entry. `▶`
+  converts between units.
 - Read-only documents show a `Read Only` marker and cannot be edited.
 - Pages can be cut, copied, pasted and deleted in the Page Sorter, also between open documents.
 - Problems can be renamed in the Page Sorter (F2 or Edit ▸ Rename).

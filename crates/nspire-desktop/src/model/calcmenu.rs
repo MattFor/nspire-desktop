@@ -1,0 +1,794 @@
+//! The Calculator's application menu (ui-reference 12.8; labels, order and separators as TI's resources have
+//! them) and the insert path its items and the Catalog share.
+
+use nspire_math::chars::TRANSPOSE;
+use nspire_math::edit::{Editor, Elem, Kind, Tpl};
+
+use Item::{Action, Insert, Off, Separator, Sub};
+
+/// Where an inserted text leaves the caret.
+pub const CARET: char = '▮';
+
+/// One item of the menu.
+#[derive(Debug)]
+pub enum Item {
+	/// A submenu.
+	Sub(&'static str, &'static [Item]),
+	/// Inserts its text at the caret; [`CARET`] marks where the caret stays.
+	Insert(&'static str, &'static str),
+	/// Runs `win.<action>`.
+	Action(&'static str, &'static str),
+	/// A dialog or action the app does not have: shown, but insensitive.
+	Off(&'static str),
+	/// A separator; it takes no key.
+	Separator,
+}
+
+impl Item {
+	/// The label without its key.
+	pub fn label(&self) -> &'static str {
+		match self {
+			Sub(l, _) | Insert(l, _) | Action(l, _) | Off(l) => l,
+			Separator => "",
+		}
+	}
+}
+
+/// TI's key of the `index`-th item of a menu, separators not counted: `1`-`9`, then `A`, `B`, ….
+pub fn key(index: usize) -> char {
+	match index {
+		0..=8 => char::from(b'1' + index as u8),
+		_ => char::from(b'A' + (index - 9).min(25) as u8),
+	}
+}
+
+/// Template items: the 2D template, its field count and the field the caret starts in (12.8).
+const TEMPLATES: [(&str, &str, usize, usize); 5] = [
+	("\u{F008}(,▮)", "\u{F008}", 2, 1),
+	("∫(,,▮,)", "∫", 4, 2),
+	// The editor's limit template reads `limit(`; TI's menu copies `lim(`.
+	("lim(,▮,)", "limit", 3, 1),
+	("∑(,▮,,)", "∑", 4, 1),
+	("∏(,▮,,)", "∏", 4, 1),
+];
+
+/// Insert `spec` (text with one [`CARET`]) at the editor's caret, as the menu does: a postfix item on an empty
+/// line gets `Ans`, on a filled one only its operator; a function item wraps the selection and selects the result;
+/// `(` opens the editor's bracket, so the caret of `factor(▮)` sits inside it.
+pub fn apply(e: &mut Editor, spec: &str) {
+	if let Some(&(_, name, n, field)) = TEMPLATES.iter().find(|t| t.0 == spec) {
+		e.insert(vec![Elem::Tpl(Tpl::empty(Kind::Call(name.to_owned()), n))]);
+		for _ in 0..field {
+			e.tab(false);
+		}
+		return;
+	}
+	let (before, after) = spec.split_once(CARET).unwrap_or((spec, ""));
+	let before = match before.strip_prefix("Ans") {
+		Some(op) if !e.is_empty() && op.starts_with(['▶', '!', '.', TRANSPOSE]) => op,
+		_ => before,
+	};
+	if after == ")" && before.ends_with('(') && e.selection().is_some() {
+		let selected = e.cut().unwrap_or_default();
+		type_text(e, before);
+		e.paste(&selected);
+		e.right(false);
+		for _ in 0..before.chars().count() {
+			e.left(true);
+		}
+		return;
+	}
+	type_text(e, before);
+	// The `)` that ends `after` is the close of the bracket `before` opened.
+	let open = before.matches('(').count() > before.matches(')').count();
+	let after = after.strip_suffix(')').filter(|_| open).unwrap_or(after);
+	e.insert(after.chars().map(Elem::Char).collect());
+	for _ in after.chars() {
+		e.left(false);
+	}
+}
+
+/// Brackets go through the editor's keys, other characters in as they are (`/` and `^` stay characters).
+fn type_text(e: &mut Editor, text: &str) {
+	for c in text.chars() {
+		match c {
+			'(' | ')' => e.type_char(c),
+			_ => e.insert(vec![Elem::Char(c)]),
+		}
+	}
+}
+
+/// What a Catalog entry inserts: its text, a function's closing bracket after the caret.
+pub fn catalog_spec(insert: &str) -> String {
+	if insert.ends_with('(') {
+		format!("{insert}{CARET})")
+	} else {
+		format!("{insert}{CARET}")
+	}
+}
+
+/// Every insert item: its path of keys (`2.7.1`), label and text.
+pub fn inserts() -> Vec<(String, &'static str, &'static str)> {
+	fn walk(items: &'static [Item], prefix: &str, out: &mut Vec<(String, &'static str, &'static str)>) {
+		for (i, item) in items.iter().filter(|i| !matches!(i, Separator)).enumerate() {
+			let path = format!("{prefix}{}", key(i));
+			match item {
+				Sub(_, sub) => walk(sub, &format!("{path}."), out),
+				Insert(l, t) => out.push((path, l, t)),
+				_ => {}
+			}
+		}
+	}
+	let mut out = Vec::new();
+	walk(MENU, "", &mut out);
+	out
+}
+
+/// The menu, in TI's order.
+pub const MENU: &[Item] = &[
+	Sub(
+		"Actions",
+		&[
+			Insert("Define", "Define ▮"),
+			Action("Recall Definition", "variables"),
+			Separator,
+			Insert("Delete Variable", "DelVar ▮"),
+			Off("Clear a-z..."),
+			Action("Clear History", "calc-clear-history"),
+			Separator,
+			Insert("Insert Comment", "©▮"),
+			Separator,
+			Sub(
+				"Library",
+				&[
+					Off("Refresh Libraries"),
+					Insert("Insert \"\\\" character", "\\▮"),
+					Insert("Create Library Shortcut", "libShortcut(▮)"),
+					Insert("Define LibPriv", "Define LibPriv ▮"),
+					Insert("Define LibPub (Show in Catalog)", "Define LibPub ▮"),
+				],
+			),
+			Sub(
+				"Lock",
+				&[
+					Insert("Lock Variable", "Lock ▮"),
+					Insert("Unlock Variable", "Unlock ▮"),
+					Insert("Get Lock Info", "getLockInfo(▮)"),
+				],
+			),
+		],
+	),
+	Sub(
+		"Number",
+		&[
+			Insert("Convert to Decimal", "Ans▶Decimal▮"),
+			Insert("Approximate to Fraction", "Ans▶approxFraction(5.\u{F000}−14)▮"),
+			Insert("Factor", "factor(▮)"),
+			Insert("Least Common Multiple", "lcm(▮)"),
+			Insert("Greatest Common Divisor", "gcd(▮)"),
+			Insert("Remainder", "remain(▮)"),
+			Sub("Fraction Tools", FRACTION_TOOLS),
+			Sub(
+				"Number Tools",
+				&[
+					Insert("Round", "round(▮)"),
+					Insert("Integer Part", "iPart(▮)"),
+					Insert("Fractional Part", "fPart(▮)"),
+					Insert("Sign", "sign(▮)"),
+					Insert("Mod", "mod(▮)"),
+					Insert("Floor", "floor(▮)"),
+					Insert("Ceiling", "ceiling(▮)"),
+				],
+			),
+			Sub(
+				"Complex Number Tools",
+				&[
+					Insert("Complex Conjugate", "conj(▮)"),
+					Insert("Real Part", "real(▮)"),
+					Insert("Imaginary Part", "imag(▮)"),
+					Insert("Polar Angle", "angle(▮)"),
+					Insert("Magnitude", "abs(▮)"),
+					Insert("Convert to Polar", "Ans▶Polar▮"),
+					Insert("Convert to Rectangular", "Ans▶Rect▮"),
+				],
+			),
+		],
+	),
+	Sub(
+		"Algebra",
+		&[
+			Insert("Solve", "solve(▮)"),
+			Insert("Factor", "factor(▮)"),
+			Insert("Expand", "expand(▮)"),
+			Insert("Zeros", "zeros(▮)"),
+			Insert("Complete the Square", "completeSquare(▮)"),
+			Insert("Numerical Solve", "nSolve(▮)"),
+			Sub(
+				"Solve System of Equations",
+				&[
+					Off("Solve System of Equations..."),
+					Off("Solve System of Linear Equations..."),
+				],
+			),
+			Sub(
+				"Polynomial Tools",
+				&[
+					Off("Find Roots of Polynomial..."),
+					Separator,
+					Insert("Real Roots of Polynomial", "polyRoots(▮)"),
+					Insert("Complex Roots of Polynomial", "cPolyRoots(▮)"),
+					Insert("Remainder of Polynomial", "polyRemainder(▮)"),
+					Insert("Quotient of Polynomial", "polyQuotient(▮)"),
+					Insert("Greatest Common Divisor", "polyGcd(▮)"),
+					Insert("Coefficients of Polynomial", "polyCoeffs(▮)"),
+					Insert("Degree of Polynomial", "polyDegree(▮)"),
+				],
+			),
+			Sub("Fraction Tools", FRACTION_TOOLS),
+			Sub(
+				"Convert Expression",
+				&[
+					Insert("Convert to ln", "Ans▶ln▮"),
+					Insert("Convert to logbase", "Ans▶logbase(▮)"),
+					Insert("Convert to exp", "Ans▶exp▮"),
+					Insert("Convert to sin", "Ans▶sin▮"),
+					Insert("Convert to cos", "Ans▶cos▮"),
+				],
+			),
+			Sub(
+				"Trigonometry",
+				&[Insert("Expand", "tExpand(▮)"), Insert("Collect", "tCollect(▮)")],
+			),
+			Sub(
+				"Complex",
+				&[
+					Insert("Solve", "cSolve(▮)"),
+					Insert("Factor", "cFactor(▮)"),
+					Insert("Zeros", "cZeros(▮)"),
+				],
+			),
+			Sub("Extract", &[Insert("Left", "left(▮)"), Insert("Right", "right(▮)")]),
+		],
+	),
+	Sub(
+		"Calculus",
+		&[
+			Insert("Derivative", "\u{F008}(,▮)"),
+			Off("Derivative at a Point..."),
+			Insert("Integral", "∫(,,▮,)"),
+			Insert("Limit", "lim(,▮,)"),
+			Insert("Sum", "∑(,▮,,)"),
+			Insert("Product", "∏(,▮,,)"),
+			Insert("Function Minimum", "fMin(▮)"),
+			Insert("Function Maximum", "fMax(▮)"),
+			Insert("Tangent Line", "tangentLine(▮)"),
+			Insert("Normal Line", "normalLine(▮)"),
+			Insert("Arc Length", "arcLen(▮)"),
+			Sub(
+				"Series",
+				&[
+					Insert("Taylor Polynomial", "taylor(▮)"),
+					Insert("Generalized Series", "series(▮)"),
+					Insert("Dominant Term", "dominantTerm(▮)"),
+				],
+			),
+			Off("Differential Equation Solver..."),
+			Insert("Implicit Differentiation", "impDif(▮)"),
+			Sub(
+				"Numerical Calculations",
+				&[
+					Insert("Numerical Derivative at a Point", "nDerivative(▮)"),
+					Insert("Central Difference Quotient with Step", "centralDiff(▮)"),
+					Insert("Numerical Integral", "nInt(▮)"),
+					Insert("Numerical Function Minimum", "nfMin(▮)"),
+					Insert("Numerical Function Maximum", "nfMax(▮)"),
+				],
+			),
+		],
+	),
+	Sub(
+		"Probability",
+		&[
+			Insert("Factorial (!)", "Ans!▮"),
+			Insert("Permutations", "nPr(▮)"),
+			Insert("Combinations", "nCr(▮)"),
+			Sub(
+				"Random",
+				&[
+					Insert("Number", "rand(▮)"),
+					Insert("Integer", "randInt(▮)"),
+					Insert("Binomial", "randBin(▮)"),
+					Insert("Normal", "randNorm(▮)"),
+					Insert("Sample", "randSamp(▮)"),
+					Insert("Seed", "RandSeed ▮"),
+				],
+			),
+			Sub("Distributions", DISTRIBUTIONS),
+		],
+	),
+	Sub(
+		"Statistics",
+		&[
+			Sub(
+				"Stat Calculations",
+				&[
+					Off("One-Variable Statistics..."),
+					Off("Two-Variable Statistics..."),
+					Off("Linear Regression (mx+b)..."),
+					Off("Linear Regression (a+bx)..."),
+					Off("Median-Median Line..."),
+					Off("Quadratic Regression..."),
+					Off("Cubic Regression..."),
+					Off("Quartic Regression..."),
+					Off("Power Regression..."),
+					Off("Exponential Regression..."),
+					Off("Logarithmic Regression..."),
+					Off("Sinusoidal Regression..."),
+					Off("Logistic Regression (d=0)..."),
+					Off("Logistic Regression (d≠0)..."),
+					Off("Multiple Linear Regression..."),
+					Insert("Correlation Matrix", "corrMat(▮)"),
+				],
+			),
+			Insert("Stat Results", "Stat.results▮"),
+			Sub(
+				"List Math",
+				&[
+					Insert("Minimum", "min(▮)"),
+					Insert("Maximum", "max(▮)"),
+					Insert("Mean", "mean(▮)"),
+					Insert("Median", "median(▮)"),
+					Insert("Sum of Elements", "sum(▮)"),
+					Insert("Product of Elements", "product(▮)"),
+					Insert("Sample Standard Deviation", "stDevSamp(▮)"),
+					Insert("Sample Variance", "varSamp(▮)"),
+					Insert("Population Standard Deviation", "stDevPop(▮)"),
+					Insert("Population Variance", "varPop(▮)"),
+				],
+			),
+			Sub(
+				"List Operations",
+				&[
+					Insert("Sort Ascending", "SortA ▮"),
+					Insert("Sort Descending", "SortD ▮"),
+					Insert("Cumulative Sum List", "cumulativeSum(▮)"),
+					Insert("Fill", "Fill ▮"),
+					Insert("Sequence", "seq(▮)"),
+					Insert("Difference List", "ΔList(▮)"),
+					Insert("Augment", "augment(▮)"),
+					Insert("Convert List to Matrix", "list▶mat(▮)"),
+					Insert("Convert Matrix to List", "mat▶list(▮)"),
+					Insert("Left", "left(▮)"),
+					Insert("Mid", "mid(▮)"),
+					Insert("Right", "right(▮)"),
+				],
+			),
+			Sub("Distributions", DISTRIBUTIONS),
+			Sub(
+				"Confidence Intervals",
+				&[
+					Off("z Interval..."),
+					Off("t Interval..."),
+					Off("2-Sample z Interval..."),
+					Off("2-Sample t Interval..."),
+					Off("1-Prop z Interval..."),
+					Off("2-Prop z Interval..."),
+					Off("Linear Reg t Intervals..."),
+					Off("Multiple Reg Intervals..."),
+				],
+			),
+			Sub(
+				"Stat Tests",
+				&[
+					Off("z Test..."),
+					Off("t Test..."),
+					Off("2-Sample z Test..."),
+					Off("2-Sample t Test..."),
+					Off("1-Prop z Test..."),
+					Off("2-Prop z Test..."),
+					Off("χ² GOF..."),
+					Off("χ² 2-way Test..."),
+					Off("2-Sample \u{F021} Test..."),
+					Off("Linear Reg t Test..."),
+					Off("Multiple Reg Tests..."),
+					Off("ANOVA..."),
+					Off("ANOVA 2-Way..."),
+				],
+			),
+		],
+	),
+	Sub(
+		"Matrix & Vector",
+		&[
+			Sub(
+				"Create",
+				&[
+					Off("Matrix..."),
+					Insert("Zero Matrix", "newMat(▮)"),
+					Insert("Identity", "identity(▮)"),
+					Insert("Diagonal", "diag(▮)"),
+					Insert("Random Matrix", "randMat(▮)"),
+					Insert("Fill", "Fill ▮"),
+					Insert("Submatrix", "subMat(▮)"),
+					Insert("Augment", "augment(▮)"),
+					Insert("Column Augment", "colAugment(▮)"),
+					Insert("Construct Matrix", "constructMat(▮)"),
+				],
+			),
+			Insert("Transpose", "Ans\u{F002}▮"),
+			Insert("Determinant", "det(▮)"),
+			Insert("Row-Echelon Form", "ref(▮)"),
+			Insert("Reduced Row-Echelon Form", "rref(▮)"),
+			Insert("Simultaneous", "simult(▮)"),
+			Sub(
+				"Norms",
+				&[
+					Insert("Norm", "norm(▮)"),
+					Insert("Row", "rowNorm(▮)"),
+					Insert("Column", "colNorm(▮)"),
+				],
+			),
+			Sub(
+				"Dimensions",
+				&[
+					Insert("Matrix", "dim(▮)"),
+					Insert("Row", "rowDim(▮)"),
+					Insert("Column", "colDim(▮)"),
+				],
+			),
+			Sub(
+				"Row Operations",
+				&[
+					Insert("Swap Rows", "rowSwap(▮)"),
+					Insert("Row Add", "rowAdd(▮)"),
+					Insert("Multiply Row", "mRow(▮)"),
+					Insert("Multiply Row & Add", "mRowAdd(▮)"),
+				],
+			),
+			Sub(
+				"Element Operations",
+				&[
+					Insert("Dot Add", "Ans.+▮"),
+					Insert("Dot Subtract", "Ans.-▮"),
+					Insert("Dot Multiply", "Ans.*▮"),
+					Insert("Dot Divide", "Ans./▮"),
+					Insert("Dot Power", "Ans.^▮"),
+				],
+			),
+			Sub(
+				"Advanced",
+				&[
+					Insert("Trace", "trace(▮)"),
+					Insert("LU Decomposition", "LU ▮"),
+					Insert("QR Decomposition", "QR ▮"),
+					Insert("Eigenvalues", "eigVl(▮)"),
+					Insert("Eigenvectors", "eigVc(▮)"),
+					Insert("Characteristic Polynomial", "charPoly(▮)"),
+				],
+			),
+			Sub(
+				"Vector",
+				&[
+					Insert("Unit Vector", "unitV(▮)"),
+					Insert("Cross Product", "crossP(▮)"),
+					Insert("Dot Product", "dotP(▮)"),
+					Insert("Convert to Polar", "Ans▶Polar▮"),
+					Insert("Convert to Rectangular", "Ans▶Rect▮"),
+					Insert("Convert to Cylindrical", "Ans▶Cylind▮"),
+					Insert("Convert to Spherical", "Ans▶Sphere▮"),
+				],
+			),
+		],
+	),
+	Sub(
+		"Finance",
+		&[
+			Action("Finance Solver...", "finance-solver"),
+			Separator,
+			Sub(
+				"TVM Functions",
+				&[
+					Insert("Number of Periods", "tvmN(▮)"),
+					Insert("Interest Rate per Year", "tvmI(▮)"),
+					Insert("Present Value", "tvmPV(▮)"),
+					Insert("Payment Amount", "tvmPmt(▮)"),
+					Insert("Future Value", "tvmFV(▮)"),
+				],
+			),
+			Sub(
+				"Amortization",
+				&[
+					Insert("Amortization Table", "amortTbl(▮)"),
+					Insert("Balance", "bal(▮)"),
+					Insert("Interest Paid", "ΣInt(▮)"),
+					Insert("Principal Paid", "ΣPrn(▮)"),
+				],
+			),
+			Sub(
+				"Cash Flows",
+				&[
+					Insert("Net Present Value", "npv(▮)"),
+					Insert("Internal Rate of Return", "irr(▮)"),
+					Insert("Modified Internal Rate of Return", "mirr(▮)"),
+				],
+			),
+			Sub(
+				"Interest Conversion",
+				&[
+					Insert("Nominal Interest Rate", "nom(▮)"),
+					Insert("Effective Interest Rate", "eff(▮)"),
+				],
+			),
+			Sub(
+				"Days between Dates",
+				&[
+					Insert("Month Day Format", "dbd_MDY({▮},\u{2009}{})"),
+					Insert("Day Month Format", "dbd_DMY({▮},\u{2009}{})"),
+				],
+			),
+		],
+	),
+	Sub(
+		"Functions & Programs",
+		&[
+			Sub(
+				"Program Editor",
+				&[Off("New..."), Off("Open..."), Off("Import..."), Off("View...")],
+			),
+			Insert("Func...EndFunc", "Func\n:  ▮\n:EndFunc"),
+			Insert("Prgm...EndPrgm", "Prgm\n:  ▮\n:EndPrgm"),
+			Insert("Local", "Local ▮"),
+			Sub(
+				"Control",
+				&[
+					Insert("If", "If ▮"),
+					Insert("If...Then...EndIf", "If ▮ Then::EndIf"),
+					Insert("If...Then...Else...EndIf", "If ▮ Then::Else::EndIf"),
+					Insert("ElseIf...Then", "ElseIf ▮ Then:"),
+					Insert("For...EndFor", "For ▮,,::EndFor"),
+					Insert("While...EndWhile", "While ▮::EndWhile"),
+					Insert("Loop...EndLoop", "Loop:▮:EndLoop"),
+					Insert("Try...Else...EndTry", "Try:▮:Else::EndTry"),
+					Insert("ClrErr", "ClrErr▮"),
+					Insert("PassErr", "PassErr▮"),
+					Insert("errCode", "errCode▮"),
+					Insert("warnCodes", "warnCodes(▮)"),
+					Insert("Wait", "Wait ▮"),
+				],
+			),
+			Sub(
+				"Transfer",
+				&[
+					Insert("Return", "Return ▮"),
+					Insert("Cycle", "Cycle▮"),
+					Insert("Exit", "Exit▮"),
+					Insert("Lbl", "Lbl ▮"),
+					Insert("GoTo Lbl", "Goto ▮"),
+					Insert("Stop", "Stop▮"),
+				],
+			),
+			Sub(
+				"I/O",
+				&[
+					Insert("Disp", "Disp ▮"),
+					Insert("DispAt", "DispAt ▮"),
+					Insert("Request", "Request ▮"),
+					Insert("RequestStr", "RequestStr ▮"),
+					Insert("Text", "Text ▮"),
+					Insert("getKey", "getKey(▮)"),
+					Separator,
+					Insert("Get", "Get ▮"),
+					Insert("GetStr", "GetStr ▮"),
+					Insert("Send", "Send ▮"),
+					Separator,
+					Insert("RefreshProbeVars", "RefreshProbeVars ▮"),
+				],
+			),
+			Sub(
+				"Mode",
+				&[
+					Sub(
+						"Display Digits",
+						&[
+							Insert("Float", "setMode(1,1)▮"),
+							Insert("Float1", "setMode(1,2)▮"),
+							Insert("Float2", "setMode(1,3)▮"),
+							Insert("Float3", "setMode(1,4)▮"),
+							Insert("Float4", "setMode(1,5)▮"),
+							Insert("Float5", "setMode(1,6)▮"),
+							Insert("Float6", "setMode(1,7)▮"),
+							Insert("Float7", "setMode(1,8)▮"),
+							Insert("Float8", "setMode(1,9)▮"),
+							Insert("Float9", "setMode(1,10)▮"),
+							Insert("Float10", "setMode(1,11)▮"),
+							Insert("Float11", "setMode(1,12)▮"),
+							Insert("Float12", "setMode(1,13)▮"),
+							Insert("Fix0", "setMode(1,14)▮"),
+							Insert("Fix1", "setMode(1,15)▮"),
+							Insert("Fix2", "setMode(1,16)▮"),
+							Insert("Fix3", "setMode(1,17)▮"),
+							Insert("Fix4", "setMode(1,18)▮"),
+							Insert("Fix5", "setMode(1,19)▮"),
+							Insert("Fix6", "setMode(1,20)▮"),
+							Insert("Fix7", "setMode(1,21)▮"),
+							Insert("Fix8", "setMode(1,22)▮"),
+							Insert("Fix9", "setMode(1,23)▮"),
+							Insert("Fix10", "setMode(1,24)▮"),
+							Insert("Fix11", "setMode(1,25)▮"),
+							Insert("Fix12", "setMode(1,26)▮"),
+						],
+					),
+					Sub(
+						"Angle",
+						&[
+							Insert("Radian", "setMode(2,1)▮"),
+							Insert("Degree", "setMode(2,2)▮"),
+							Insert("Gradian", "setMode(2,3)▮"),
+						],
+					),
+					Sub(
+						"Exponential Format",
+						&[
+							Insert("Normal", "setMode(3,1)▮"),
+							Insert("Scientific", "setMode(3,2)▮"),
+							Insert("Engineering", "setMode(3,3)▮"),
+						],
+					),
+					Sub(
+						"Real or Complex",
+						&[
+							Insert("Real", "setMode(4,1)▮"),
+							Insert("Rectangular", "setMode(4,2)▮"),
+							Insert("Polar", "setMode(4,3)▮"),
+						],
+					),
+					Sub(
+						"Auto or Approx",
+						&[
+							Insert("Auto", "setMode(5,1)▮"),
+							Insert("Approximate", "setMode(5,2)▮"),
+							Insert("Exact", "setMode(5,4)▮"),
+						],
+					),
+					Sub(
+						"Vector Format",
+						&[
+							Insert("Rectangular", "setMode(6,1)▮"),
+							Insert("Cylindrical", "setMode(6,2)▮"),
+							Insert("Spherical", "setMode(6,3)▮"),
+						],
+					),
+					Sub(
+						"Base",
+						&[
+							Insert("Decimal", "setMode(7,1)▮"),
+							Insert("Hex", "setMode(7,2)▮"),
+							Insert("Binary", "setMode(7,3)▮"),
+						],
+					),
+					Sub(
+						"Unit System",
+						&[Insert("SI", "setMode(8,1)▮"), Insert("Eng/US", "setMode(8,2)▮")],
+					),
+					Insert("Get Mode", "getMode(▮)"),
+					Insert("Get Language Info", "getLangInfo()▮"),
+					Insert("Get Platform Info", "getPlatform(▮)"),
+				],
+			),
+			Off("Add New Line"),
+		],
+	),
+];
+
+const DISTRIBUTIONS: &[Item] = &[
+	Off("Normal Pdf..."),
+	Off("Normal Cdf..."),
+	Off("Inverse Normal..."),
+	Off("t Pdf..."),
+	Off("t Cdf..."),
+	Off("Inverse t..."),
+	Off("χ² Pdf..."),
+	Off("χ² Cdf..."),
+	Off("Inverse χ²..."),
+	Off("Binomial Pdf..."),
+	Off("Binomial Cdf..."),
+	Off("Inverse Binomial..."),
+	Off("Inverse Binomial N..."),
+	Off("\u{F021} Pdf..."),
+	Off("\u{F021} Cdf..."),
+	Off("Inverse \u{F021}..."),
+	Off("Geometric Pdf..."),
+	Off("Geometric Cdf..."),
+	Off("Poisson Pdf..."),
+	Off("Poisson Cdf..."),
+];
+
+const FRACTION_TOOLS: &[Item] = &[
+	Insert("Proper Fraction", "propFrac(▮)"),
+	Insert("Get Numerator", "getNum(▮)"),
+	Insert("Get Denominator", "getDenom(▮)"),
+	Insert("Common Denominator", "comDenom(▮)"),
+];
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The text an insert leaves, with the caret marked.
+	fn inserted(e: &mut Editor, spec: &str) -> String {
+		apply(e, spec);
+		e.type_char(CARET);
+		e.text()
+	}
+
+	#[test]
+	fn tree_matches_ti() {
+		assert_eq!(MENU.len(), 9);
+		let labels: Vec<_> = MENU.iter().map(Item::label).collect();
+		assert_eq!(labels[7], "Finance");
+		let all = inserts();
+		assert_eq!(all.len(), 254);
+		let find = |p: &str| all.iter().find(|(path, ..)| path == p).map(|(_, l, t)| (*l, *t));
+		assert_eq!(find("2.7.1"), Some(("Proper Fraction", "propFrac(▮)")));
+		assert_eq!(find("4.F.5"), Some(("Numerical Function Maximum", "nfMax(▮)")));
+		assert_eq!(find("9.8.1.Q"), Some(("Fix12", "setMode(1,26)▮")));
+		assert_eq!(find("9.8.5.3"), Some(("Exact", "setMode(5,4)▮")));
+		assert_eq!(key(0), '1');
+		assert_eq!(key(9), 'A');
+		assert_eq!(key(19), 'K');
+	}
+
+	#[test]
+	fn every_insert_item_leaves_its_text_and_caret() {
+		for (path, label, spec) in inserts() {
+			let got = inserted(&mut Editor::new(), spec);
+			let want = spec.replace("lim(", "limit(");
+			assert_eq!(got, want, "{path} {label}");
+		}
+	}
+
+	#[test]
+	fn every_catalog_row_inserts_its_text() {
+		for row in crate::model::catalog::rows() {
+			let spec = catalog_spec(&row.insert);
+			let got = inserted(&mut Editor::new(), &spec);
+			assert_eq!(got, spec, "{} {}", row.tab, row.name);
+			assert!(got.starts_with(&row.insert));
+		}
+	}
+
+	#[test]
+	fn brackets_and_templates_are_structural() {
+		let mut e = Editor::new();
+		apply(&mut e, "factor(▮)");
+		assert!(matches!(
+			e.row().last(),
+			Some(Elem::Tpl(Tpl {
+				kind: Kind::Paren { .. },
+				..
+			}))
+		));
+		assert_eq!(e.caret().path.len(), 1);
+		let mut e = Editor::new();
+		apply(&mut e, "∫(,,▮,)");
+		assert_eq!(e.caret().path, [(0, 2)]);
+	}
+
+	#[test]
+	fn postfix_gets_ans_only_on_an_empty_line() {
+		assert_eq!(inserted(&mut Editor::new(), "Ans!▮"), "Ans!▮");
+		let mut e = Editor::from_text("5");
+		assert_eq!(inserted(&mut e, "Ans!▮"), "5!▮");
+		let mut e = Editor::from_text("m");
+		assert_eq!(inserted(&mut e, "Ans\u{F002}▮"), "m\u{F002}▮");
+	}
+
+	#[test]
+	fn function_wraps_the_selection() {
+		let mut e = Editor::from_text("q");
+		e.left(true);
+		apply(&mut e, "zeros(▮)");
+		assert_eq!(e.text(), "zeros(q)");
+		assert_eq!(e.selection(), Some((0, 6)));
+	}
+}

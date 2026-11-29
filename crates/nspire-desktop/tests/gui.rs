@@ -1416,6 +1416,221 @@ fn editor_calculator_history(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// Open every expander below `w` (GTK keeps a closed expander's child out of the widget tree).
+fn expand_all(w: &gtk::Widget) {
+	if let Some(e) = w.downcast_ref::<gtk::Expander>() {
+		e.set_expanded(true);
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		expand_all(&ch);
+		c = ch.next_sibling();
+	}
+}
+
+/// Activate `win.<name>` with a string target.
+fn activate_with(c: &Ctx, name: &str, target: &str) -> Result<(), String> {
+	WidgetExt::activate_action(&c.w.win, &format!("win.{name}"), Some(&target.to_variant())).map_err(|e| e.to_string())
+}
+
+fn editor_calculator_menu(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("calculator")?;
+	// Document Tools shows TI's tree with TI's keys; dialogs the app lacks are insensitive.
+	w.show_toolbox("tools");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	c.h.shot("31-calculator-menu.png")?;
+	expand_all(root);
+	for label in [
+		"1:Actions",
+		"8:Finance",
+		"9:Functions & Programs",
+		"K:Poisson Cdf...",
+		"Q:Fix12",
+	] {
+		find_label(root, label).ok_or_else(|| format!("no {label}"))?;
+	}
+	let clear_az = find_label(root, "4:Clear a-z...").ok_or("no Clear a-z")?;
+	check(!clear_az.is_sensitive(), || "Clear a-z... is sensitive".into())?;
+	// Number ▸ Factor inserts `factor()` with the caret inside the bracket.
+	let factor = find_label(root, "3:Factor")
+		.and_then(|l| l.parent())
+		.and_then(|b| b.downcast::<gtk::Button>().ok())
+		.ok_or("no Factor button")?;
+	check(factor.is_sensitive(), || "Factor is insensitive".into())?;
+	factor.emit_clicked();
+	check(v.entry.text() == "factor()", || v.entry.text())?;
+	check(v.entry.editor().caret().path.len() == 1, || {
+		format!("{:?}", v.entry.editor().caret())
+	})?;
+	focus_main(c)?;
+	type_keys(c, "12")?;
+	check(v.entry.text() == "factor(12)", || v.entry.text())?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("factor(12)", || v.rows().len() == 1)?;
+	let r = v.rows().pop().map(|r| r.1).unwrap_or_default();
+	check(!r.starts_with("Error"), || r.clone())?;
+	// A postfix item on an empty line works on Ans, on a filled one only adds its operator.
+	activate_with(c, "calc-menu", "Ans▶Decimal▮")?;
+	check(v.entry.text() == "Ans▶Decimal", || v.entry.text())?;
+	v.entry.set_text("5");
+	v.entry.set_position(-1);
+	activate_with(c, "calc-menu", "Ans!▮")?;
+	check(v.entry.text() == "5!", || v.entry.text())?;
+	// The integral starts in its lower limit.
+	v.entry.set_text("");
+	activate_with(c, "calc-menu", "∫(,,▮,)")?;
+	check(v.entry.editor().caret().path == [(0, 2)], || {
+		format!("{:?}", v.entry.editor().caret())
+	})?;
+	// Recall Definition without variables shows a grey `<none>`.
+	w.activate("variables");
+	c.wait("Recall Definition list", || v.vars.is_visible())?;
+	let model = v.vars.menu_model().ok_or("no menu")?;
+	let none = model
+		.item_attribute_value(0, "label", Some(glib::VariantTy::STRING))
+		.and_then(|l| l.get::<String>());
+	check(
+		none.as_deref() == Some("<none>") && !w.action_enabled("unavailable"),
+		|| format!("{none:?}"),
+	)?;
+	v.vars.popdown();
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn editor_catalog(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("calculator")?;
+	w.show_toolbox("utilities");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	for bar in ["Math Templates", "Catalog", "Math Operators", "Unit Conversions"] {
+		find_label(root, bar).ok_or_else(|| format!("no {bar} bar"))?;
+	}
+	expand_all(root);
+	let row = |name: &str| {
+		find_named(root, name)
+			.and_then(|r| r.downcast::<gtk::ListBoxRow>().ok())
+			.ok_or_else(|| format!("no {name} row"))
+	};
+	// Catalog: TI's list in its order, the syntax as a tooltip; double-click inserts with the caret in the bracket.
+	let abs = row("catalog-abs(")?;
+	check(abs.index() == 0, || format!("abs( at {}", abs.index()))?;
+	check(abs.tooltip_text().is_some_and(|s| s.starts_with("abs(Expr)")), || {
+		format!("{:?}", abs.tooltip_text())
+	})?;
+	c.h.shot("32-catalog.png")?;
+	abs.activate();
+	check(v.entry.text() == "abs()", || v.entry.text())?;
+	focus_main(c)?;
+	type_keys(c, "7")?;
+	check(v.entry.text() == "abs(7)", || v.entry.text())?;
+	// A command keeps its space.
+	v.entry.set_text("");
+	row("catalog-ANOVA")?.activate();
+	check(v.entry.text() == "ANOVA ", || format!("{:?}", v.entry.text()))?;
+	// Math Operators: entries under TI's categories.
+	find_label(root, "Fraction Tools").ok_or("no Fraction Tools heading")?;
+	v.entry.set_text("");
+	row("math-Least Common Multiple")?.activate();
+	check(v.entry.text() == "lcm()", || v.entry.text())?;
+	// Unit Conversions: TI's units with their descriptions.
+	find_label(root, "speed of light").ok_or("no _c description")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn finance_dialog(c: &Ctx) -> Result<gtk::Window, String> {
+	c.h.wait("Finance Solver", 10, || {
+		gtk::Window::list_toplevels()
+			.into_iter()
+			.filter_map(|w| w.downcast::<gtk::Window>().ok())
+			.any(|w| w.is_visible() && w.title().as_deref() == Some("Finance Solver"))
+	})?;
+	gtk::Window::list_toplevels()
+		.into_iter()
+		.filter_map(|w| w.downcast::<gtk::Window>().ok())
+		.find(|w| w.is_visible() && w.title().as_deref() == Some("Finance Solver"))
+		.ok_or_else(|| "no Finance Solver".into())
+}
+
+fn editor_finance_solver(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	check(w.action_enabled("finance-solver"), || {
+		"finance-solver is disabled".into()
+	})?;
+	w.activate("finance-solver");
+	let dlg = finance_dialog(c)?;
+	let field = |d: &gtk::Window, name: &str| {
+		find_named(d.upcast_ref(), name)
+			.and_then(|e| e.downcast::<gtk::Entry>().ok())
+			.ok_or_else(|| format!("no {name}"))
+	};
+	check(field(&dlg, "tvm.n")?.text() == "0.", || "N default".into())?;
+	// 12.10's example: Enter in Pmt solves it and stores all eight values.
+	field(&dlg, "tvm.n")?.set_text("60");
+	let status = || {
+		find_named(dlg.upcast_ref(), "finance-status")
+			.and_then(|l| l.downcast::<gtk::Label>().ok())
+			.map(|l| l.label().to_string())
+			.unwrap_or_default()
+	};
+	check(status() == "Edit Number of Payments, N", status)?;
+	field(&dlg, "tvm.i")?.set_text("5");
+	field(&dlg, "tvm.pv")?.set_text("20000");
+	let pmt = field(&dlg, "tvm.pmt")?;
+	pmt.grab_focus();
+	pmt.emit_activate();
+	check(pmt.text() == "\u{2212}1056.5636905448", || pmt.text().to_string())?;
+	check(status().starts_with("Finance Solver info stored into"), status)?;
+	c.h.shot("33-finance-solver.png")?;
+	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	let tvm: Vec<(String, String)> = vars
+		.iter()
+		.filter(|v| v.name.starts_with("tvm."))
+		.map(|v| (v.name.clone(), v.value.clone()))
+		.collect();
+	check(
+		tvm.len() == 8 && tvm.contains(&("tvm.pmt".into(), "\u{2212}1056.5636905448".into())),
+		|| format!("{tvm:?}"),
+	)?;
+	dlg.close();
+	// The engine knows the stored values.
+	let (_, r) = calc_type(c, "tvm.n+1", false)?;
+	check(r == "61", || r.clone())?;
+	// Opening it again shows the stored values.
+	w.activate("finance-solver");
+	let dlg = finance_dialog(c)?;
+	check(
+		field(&dlg, "tvm.n")?.text() == "60" && field(&dlg, "tvm.pmt")?.text() == "\u{2212}1056.5636905448",
+		|| "stored values not shown".into(),
+	)?;
+	dlg.close();
+	// The store is one undo step.
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("tvm undone", || {
+		t.doc.borrow().problem(0).is_ok_and(|p| p.variable("tvm.n").is_none())
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 /// Type on the focused window's keyboard.
 fn type_keys(c: &Ctx, text: &str) -> Result<(), String> {
 	c.h.xdotool(&["type", "--delay", "20", text])?;
@@ -2310,6 +2525,9 @@ fn editor_read_only(c: &Ctx) -> Result<(), String> {
 		"calc-clear-history",
 		"variables",
 		"calc-insert",
+		"calc-menu",
+		"catalog-insert",
+		"finance-solver",
 		"cut-page",
 		"paste-page",
 		"rename-problem",
@@ -2733,7 +2951,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 38] = [
+	let list: [(&'static str, Test); 41] = [
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -2769,6 +2987,9 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_python_tools", editor_python_tools),
 		("editor_python_module", editor_python_module),
 		("editor_calculator_history", editor_calculator_history),
+		("editor_calculator_menu", editor_calculator_menu),
+		("editor_catalog", editor_catalog),
+		("editor_finance_solver", editor_finance_solver),
 		("editor_math_input", editor_math_input),
 		("editor_notes_tools", editor_notes_tools),
 		("editor_corpus", editor_corpus),

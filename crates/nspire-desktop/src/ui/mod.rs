@@ -11,6 +11,7 @@ mod dialogs;
 mod docsettings;
 mod dragout;
 pub mod editor;
+pub mod finance;
 mod info;
 mod mathview;
 pub mod notes;

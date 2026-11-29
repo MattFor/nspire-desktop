@@ -1109,12 +1109,7 @@ impl DocTab {
 		let m = gio::Menu::new();
 		let kind = self.active_kind()?;
 		match kind {
-			AppKind::Calculator => {
-				m.append_section(
-					None,
-					&sub("Actions", &[item("Clear History", "win.calc-clear-history")]),
-				);
-			}
+			AppKind::Calculator => return Some(calc_menu(crate::model::calcmenu::MENU)),
 			AppKind::Notes => {
 				m.append_section(
 					None,
@@ -1327,6 +1322,37 @@ impl DocTab {
 }
 
 /// Leave the problem-name editor in a Page Sorter row without storing; the keyboard goes back to the sorter.
+/// The Calculator's menu as sections split at TI's separators. Each item carries its TI key in a `key` attribute;
+/// items the app does not have use `win.unavailable`, which is never enabled.
+fn calc_menu(items: &[crate::model::calcmenu::Item]) -> gio::Menu {
+	use crate::model::calcmenu::{Item, key};
+	let m = gio::Menu::new();
+	let mut section = gio::Menu::new();
+	let mut n = 0;
+	for i in items {
+		let item = match i {
+			Item::Separator => {
+				m.append_section(None, &section);
+				section = gio::Menu::new();
+				continue;
+			}
+			Item::Sub(label, sub) => gio::MenuItem::new_submenu(Some(label), &calc_menu(sub)),
+			Item::Insert(label, text) => {
+				let item = gio::MenuItem::new(Some(label), None);
+				item.set_action_and_target_value(Some("win.calc-menu"), Some(&text.to_variant()));
+				item
+			}
+			Item::Action(label, action) => gio::MenuItem::new(Some(label), Some(&format!("win.{action}"))),
+			Item::Off(label) => gio::MenuItem::new(Some(label), Some("win.unavailable")),
+		};
+		item.set_attribute_value("key", Some(&key(n).to_string().to_variant()));
+		n += 1;
+		section.append_item(&item);
+	}
+	m.append_section(None, &section);
+	m
+}
+
 fn end_rename(entry: &gtk::Widget) {
 	if let Some(stack) = entry.parent().and_downcast::<gtk::Stack>() {
 		stack.set_visible_child_name("label");

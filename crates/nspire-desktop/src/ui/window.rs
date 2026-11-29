@@ -292,7 +292,9 @@ impl Window {
 		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&sorter).build(), Some("sorter"));
 		let utilities = gtk::Box::new(gtk::Orientation::Vertical, 4);
 		utilities.append(&super::mathview::template_palette());
-		utilities.append(&super::calc::unit_list());
+		for bar in super::calc::catalog_bars() {
+			utilities.append(&bar);
+		}
 		toolbox.add_named(
 			&gtk::ScrolledWindow::builder().child(&utilities).build(),
 			Some("utilities"),
@@ -821,6 +823,24 @@ impl Window {
 				v.show_variables();
 			}
 		});
+		self.add_doc_action("finance-solver", |_, t| {
+			super::finance::show(t);
+		});
+		// Menu items the app does not have point here; it is never enabled.
+		self.add_action("unavailable", |_| {});
+		let item = gio::SimpleAction::new("calc-menu", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		item.connect_activate(move |_, p| {
+			let (Some(v), Some(spec)) = (
+				weak.upgrade().and_then(|w| w.current_tab()).and_then(|t| t.calc_view()),
+				p.and_then(glib::Variant::get::<String>),
+			) else {
+				return;
+			};
+			v.insert_item(&spec);
+		});
+		self.win.add_action(&item);
+		self.actions.borrow_mut().insert("calc-menu", item);
 		let var = gio::SimpleAction::new("calc-insert", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		var.connect_activate(move |_, p| {
@@ -835,6 +855,22 @@ impl Window {
 		});
 		self.win.add_action(&var);
 		self.actions.borrow_mut().insert("calc-insert", var);
+		let entry = gio::SimpleAction::new("catalog-insert", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		entry.connect_activate(move |_, p| {
+			let (Some(field), Some(text)) = (
+				weak.upgrade().and_then(|w| w.math_target()),
+				p.and_then(glib::Variant::get::<String>),
+			) else {
+				return;
+			};
+			if field.is_editable() {
+				field.edit(|e| crate::model::calcmenu::apply(e, &crate::model::calcmenu::catalog_spec(&text)));
+				field.grab_focus();
+			}
+		});
+		self.win.add_action(&entry);
+		self.actions.borrow_mut().insert("catalog-insert", entry);
 		let template = gio::SimpleAction::new("math-template", Some(glib::VariantTy::INT32));
 		let weak = self.downgrade();
 		template.connect_activate(move |_, p| {
@@ -2135,7 +2171,11 @@ impl Window {
 			("delete-page", doc && editable),
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
+			("calc-menu", editable && is(nspire_doc::AppKind::Calculator)),
+			("finance-solver", editable && is(nspire_doc::AppKind::Calculator)),
+			("unavailable", false),
 			("calc-insert", math),
+			("catalog-insert", math),
 			("math-template", math),
 			("notes-math-box", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-evaluate", editable && is(nspire_doc::AppKind::Notes)),
@@ -2376,7 +2416,16 @@ impl Window {
 		};
 		self.win.set_title(Some(&title));
 		self.status.doc_items.set_visible(tab.is_some());
-		while let Some(c) = self.tools.first_child() {
+		// The Calculator's menu stays as it is (its expanders open or closed) while a Calculator is active.
+		let calc = tab
+			.as_ref()
+			.is_some_and(|t| t.active_kind() == Some(nspire_doc::AppKind::Calculator));
+		let keep = calc
+			&& self
+				.tools
+				.first_child()
+				.is_some_and(|c| c.widget_name() == "calc-tools");
+		while let Some(c) = self.tools.first_child().filter(|_| !keep) {
 			self.tools.remove(&c);
 		}
 		// Refilling removes the focused row; GTK must not keep it as the focus widget (see release_focus).
@@ -2402,7 +2451,14 @@ impl Window {
 				self.status.angle.set_label(super::editor::angle_text(&t.doc.borrow()));
 				t.fill_sorter(&self.sorter);
 				match t.tools_menu() {
-					Some(m) => self.tools.append(&tools_view(&m)),
+					_ if keep => {}
+					Some(m) => {
+						let view = tools_view(&m);
+						if calc {
+							view.set_widget_name("calc-tools");
+						}
+						self.tools.append(&view);
+					}
 					None => self.tools.append(&empty_tools()),
 				}
 			}
@@ -2477,46 +2533,50 @@ impl Window {
 /// The Document Tools tab: the active application's menus, each a heading with its items.
 fn tools_view(menu: &gio::Menu) -> gtk::Widget {
 	let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
-	for s in 0..menu.n_items() {
-		let Some(section) = menu.item_link(s, gio::MENU_LINK_SECTION) else {
-			continue;
-		};
-		for i in 0..section.n_items() {
-			let label = section
-				.item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, Some(glib::VariantTy::STRING))
-				.and_then(|v| v.get::<String>())
-				.unwrap_or_default();
-			let Some(sub) = section.item_link(i, gio::MENU_LINK_SUBMENU) else {
-				continue;
-			};
-			let items = gtk::Box::new(gtk::Orientation::Vertical, 0);
-			for k in 0..sub.n_items() {
-				let text = sub
-					.item_attribute_value(k, gio::MENU_ATTRIBUTE_LABEL, Some(glib::VariantTy::STRING))
-					.and_then(|v| v.get::<String>())
-					.unwrap_or_default();
-				let action = sub
-					.item_attribute_value(k, gio::MENU_ATTRIBUTE_ACTION, Some(glib::VariantTy::STRING))
-					.and_then(|v| v.get::<String>())
-					.unwrap_or_default();
-				let l = gtk::Label::builder().label(&text).xalign(0.0).build();
-				let button = gtk::Button::builder()
-					.child(&l)
-					.action_name(action.as_str())
-					.css_classes(["flat"])
-					.build();
-				button.set_action_target_value(sub.item_attribute_value(k, gio::MENU_ATTRIBUTE_TARGET, None).as_ref());
-				items.append(&button);
+	fill_tools(&b, menu.upcast_ref(), 0);
+	b.upcast()
+}
+
+/// Add a menu's items to `b`: submenus as expanders (open at the top level), sections inside a submenu with a
+/// separator between them, labels led by their `key` attribute (`1:Define`).
+fn fill_tools(b: &gtk::Box, menu: &gio::MenuModel, depth: usize) {
+	for i in 0..menu.n_items() {
+		if let Some(section) = menu.item_link(i, gio::MENU_LINK_SECTION) {
+			if i > 0 && depth > 0 {
+				b.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 			}
+			fill_tools(b, &section, depth);
+			continue;
+		}
+		let attr = |name: &str| {
+			menu.item_attribute_value(i, name, Some(glib::VariantTy::STRING))
+				.and_then(|v| v.get::<String>())
+		};
+		let mut label = attr(gio::MENU_ATTRIBUTE_LABEL).unwrap_or_default();
+		if let Some(k) = attr("key") {
+			label = format!("{k}:{label}");
+		}
+		if let Some(sub) = menu.item_link(i, gio::MENU_LINK_SUBMENU) {
+			let items = gtk::Box::new(gtk::Orientation::Vertical, 0);
+			items.set_margin_start(if depth > 0 { 12 } else { 0 });
+			fill_tools(&items, &sub, depth + 1);
 			let e = gtk::Expander::builder()
 				.label(&label)
 				.child(&items)
-				.expanded(true)
+				.expanded(depth == 0)
 				.build();
 			b.append(&e);
+			continue;
 		}
+		let l = gtk::Label::builder().label(&label).xalign(0.0).build();
+		let button = gtk::Button::builder()
+			.child(&l)
+			.action_name(attr(gio::MENU_ATTRIBUTE_ACTION).unwrap_or_default().as_str())
+			.css_classes(["flat"])
+			.build();
+		button.set_action_target_value(menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_TARGET, None).as_ref());
+		b.append(&button);
 	}
-	b.upcast()
 }
 
 /// TI's Document Tools text when the page has no application with menus.

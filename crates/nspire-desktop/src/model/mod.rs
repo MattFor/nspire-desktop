@@ -1,9 +1,13 @@
 //! The app's logic without widgets, unit-tested on its own: formats, rows and sorting, names, transfer plans
-//! and drop decisions, error messages, screen capture naming, the OS update checks and document editing.
+//! and drop decisions, error messages, screen capture naming, the OS update checks, document editing, the
+//! Calculator menu, the Catalog and the Finance Solver.
 
+pub mod calcmenu;
 pub mod capture;
+pub mod catalog;
 pub mod doc;
 pub mod errors;
+pub mod finance;
 pub mod format;
 pub mod handhelds;
 pub mod listing;

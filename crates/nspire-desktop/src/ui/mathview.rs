@@ -404,7 +404,7 @@ impl MathEdit {
 	}
 
 	/// Run an editor operation; an edit ends the loaded text and emits `changed`.
-	fn edit<R>(&self, f: impl FnOnce(&mut Editor) -> R) -> R {
+	pub fn edit<R>(&self, f: impl FnOnce(&mut Editor) -> R) -> R {
 		let imp = self.imp();
 		let (r, changed) = {
 			let mut ed = imp.editor.borrow_mut();
