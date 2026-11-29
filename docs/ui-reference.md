@@ -1212,7 +1212,7 @@ the description; 2D: the template's name), u16 index of the category name in `ct
 level; 515 and above are second level, under the last first-level category), u16 template variant (2D) or 1 on
 some CAS entries (meaning not settled), u16 wizard flag.
 
-- **Math** (`Math Operators`): 17 first-level categories, 53 with the second level, in this order: `Number`
+- **Math** (`Math Operators`): 17 first-level categories and 39 second-level ones, in this order: `Number`
   (▸ `Fraction Tools`, `Number Tools`, `Complex Number Tools`), `Angle`, `List` (▸ `Math`, `Operations`, `Logic`),
   `Matrix` (▸ `Create`, `Norms`, `Dimensions`, `Row Operations`, `Element Operations`, `Advanced`), `Vector`,
   `Algebra` (▸ `Solve System of Equations`, `Polynomial Tools`, `Fraction Tools`, `Convert Expression`,
@@ -1220,8 +1220,11 @@ some CAS entries (meaning not settled), u16 wizard flag.
   `Numerical Calculations`), `Probability` (▸ `Random`, `Distributions`), `Statistics` (▸ `Stat Calculations`,
   `List Math`, `List Operations`, `Distributions`, `Confidence Intervals`, `Stat Tests`), `Finance`
   (▸ `TVM Functions`, `Amortization`, `Cash Flows`, `Interest Conversion`, `Days Between Dates`), `Test`, `Base`,
-  `Functions & Programs` (▸ `Control`, `Transfer`, `I/O`, `Mode`, `Draw`), `String`, `Math Operators`. Its labels
-  are the Calculator menu's (12.8) without the trailing `...`.
+  `Functions & Programs` (▸ `Control`, `Transfer`, `I/O`, `Mode`, `Draw`), `String`, `Math Operators`. Where an
+  entry has a Calculator menu item (12.8) its label is the menu's without the trailing `...`, except
+  `Complete The Square` (menu: `Complete the Square`), `Go to Lbl` (menu: `GoTo Lbl`) and the category
+  `Days Between Dates` (menu: `Days between Dates`); 112 labels, in categories the menu lacks (`List`,
+  `Hyperbolic`, `Test`, `String`, …), have no menu item.
 - **Units**: 27 categories (`Constants`, `Length`, `Area`, `Volume`, `Time`, `Velocity`, `Temperature`,
   `Luminous Intensity`, `Amount of Substance`, `Mass`, `Force`, `Energy`, `Power`, `Pressure`,
   `Viscosity, Kinematic`, `Viscosity, Dynamic`, `Frequency`, `Electric Current`, `Charge`, `Potential`,
@@ -1240,9 +1243,9 @@ some CAS entries (meaning not settled), u16 wizard flag.
 - **Syntax only.** TI's syntax strings also carry explanatory sentences (`Test H0: μ = μ0, against:`,
   `For P(X≤upBound), set lowBound=0`, `Returns: "dt" on desktop software …`, parameter notes such as
   `Tol=5.−14 (Default)`). The TSV keeps the lines that contain the entry's name (case ignored; `angle(` for `∠`)
-  and the block-structure lines of `Func`/`If`/`For`/… templates; 182 other lines in 53 entries were dropped.
-  `Cycle`, `Exit`, `true` and `false` are left without syntax (TI shows only a sentence), as are Math entries
-  whose string is a template name (`Integral` shows `definite integral`). The full strings are in TI's files.
+  and the block-structure lines of `Func`/`If`/`For`/… templates; the other lines were dropped. `Cycle`, `Exit`,
+  `true` and `false` are left without syntax (TI shows only a sentence). Math entries whose string is a template
+  name keep that name as their syntax (`Integral` shows `definite integral`). The full strings are in TI's files.
 
 ### 12.10 Finance Solver
 

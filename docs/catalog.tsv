@@ -37,8 +37,8 @@ All		char(	char(		char(Integer)
 All		charPoly(	charPoly(		charPoly(squareMatrix, Var)\ncharPoly(squareMatrix, Expr)\ncharPoly(squareMatrix1, squareMatrix2),
 All		χ²2way	χ²2way 	1	χ²2way obsMatrix
 All		chi22way	chi22way 	1	chi22way obsMatrix
-All		χ²Cdf(	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
-All		chi2Cdf(	chi2Cdf(	1	chi2Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
+All		χ²Cdf(	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)
+All		chi2Cdf(	chi2Cdf(	1	chi2Cdf(lowBound, upBound, df)
 All		χ²GOF	χ²GOF 	1	χ²GOF obsList, expList, df
 All		chi2GOF	chi2GOF 	1	chi2GOF obsList, expList, df
 All		χ²Pdf(	χ²Pdf(	1	χ²Pdf(XVal, df)
@@ -134,8 +134,8 @@ All		expr(	expr(		expr(String)
 All		ExpReg	ExpReg 	1	ExpReg X, Y [,[Freq] [,Category, Include]]
 All		factor(	factor(		factor(Expr [,Var])\nfactor(List [,Var])\nfactor(Matrix [,Var])
 All		false	false		
-All		Cdf(	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
-All		FCdf(	FCdf(	1	FCdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
+All		Cdf(	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)
+All		FCdf(	FCdf(	1	FCdf(lowBound, upBound, dfNumer, dfDenom)
 All		Fill	Fill 		Fill Expr, matrixVar\nFill Expr, listVar
 All		FillArc	FillArc 		FillArc x, y, width, height, startAngle, arcAngle
 All		FillCircle	FillCircle 		FillCircle x, y, radius
@@ -246,7 +246,7 @@ All		nom(	nom(		nom(effectiveRate, CPY)
 All		nor	 nor 		BooleanExpr1 nor BooleanExpr2\nBooleanList1 nor BooleanList2\nBooleanMatrix1 nor BooleanMatrix2\nInteger1 nor Integer2
 All		norm(	norm(		norm(Matrix)\nnorm(Vector)
 All		normalLine(	normalLine(		normalLine(Expr, Var, Point)\nnormalLine(Expr, Var=Point)
-All		normCdf(	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])\nFor P(X≤upBound), set lowBound=−∞
+All		normCdf(	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])
 All		normPdf(	normPdf(	1	normPdf(XVal [,μ [,σ]])
 All		not	not 		not BooleanExpr\nnot Integer
 All		nPr(	nPr(		nPr(Expr1, Expr2)\nnPr(List1, List2)\nnPr(Matrix1, Matrix2)
@@ -356,7 +356,7 @@ All		tanh(	tanh(		tanh(Expr)\ntanh(List)\ntanh(squareMatrix)
 All		tanh(	tanh(		tanh(Expr)\ntanh(List)\ntanh(squareMatrix)
 All		tangentLine(	tangentLine(		tangentLine(Expr, Var, Value)\ntangentLine(Expr, Var=Value)
 All		taylor(	taylor(		taylor(Expr, Var, Order [,Value])
-All		tCdf(	tCdf(	1	tCdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=−∞
+All		tCdf(	tCdf(	1	tCdf(lowBound, upBound, df)
 All		tCollect(	tCollect(		tCollect(Expr)
 All		tExpand(	tExpand(		tExpand(Expr)
 All		Text	Text 		Text promptString [,DispFlag]
@@ -509,7 +509,7 @@ Math	List ▸ Logic	Count	count(		count(Value1orList1 [,Value2orList2, ...])
 Math	List ▸ Logic	CountIf	countIf(		countIf(List, Criteria), where
 Math	List ▸ Logic	SumIf	sumIf(		sumIf(List, Criteria [,SumList])
 Math	List ▸ Logic	Frequency	frequency(		frequency(List, binsList)
-Math	Matrix ▸ Create	Matrix	[ [,, ] [,, ] [,, ]]	1	
+Math	Matrix ▸ Create	Matrix	[ [,, ] [,, ] [,, ]]	1	m-by-n matrix
 Math	Matrix ▸ Create	Zero Matrix	newMat(		newMat(numRows, numColumns)
 Math	Matrix ▸ Create	Identity	identity(		identity(Integer)
 Math	Matrix ▸ Create	Diagonal	diag(		diag(List)\ndiag(rowMatrix)\ndiag(columnMatrix)\ndiag(squareMatrix)
@@ -559,7 +559,7 @@ Math	Algebra	Zeros	zeros(		zeros(Expr, Var)\nzeros(Expr, Var=Guess)\nzeros({
 Math	Algebra	Complete The Square	completeSquare(		completeSquare(ExprOrEqn, Var)\ncompleteSquare(ExprOrEqn, Var^Power)\ncompleteSquare(ExprOrEqn, Var1, Var2 [,... ])
 Math	Algebra	Numerical Solve	nSolve(		nSolve(Equation, Var[=Guess])\nnSolve(Equation, Var[=Guess], lowBound)\nnSolve(Equation, Var[=Guess], lowBound, upBound)\nnSolve(Equation, Var[=Guess]) | lowBound ≤ Var ≤ upBound
 Math	Algebra ▸ Solve System of Equations	Solve System of Equations	solve(	1	solve system of equations...
-Math	Algebra ▸ Solve System of Equations	Solve System of Linear Equations	linSolve(	1	
+Math	Algebra ▸ Solve System of Equations	Solve System of Linear Equations	linSolve(	1	solve system of linear equations...
 Math	Algebra ▸ Polynomial Tools	Find Roots of Polynomial		1	find roots of polynomial...
 Math	Algebra ▸ Polynomial Tools	Real Roots of Polynomial	polyRoots(	1	polyRoots(Poly, Var)\npolyRoots(ListOfCoeffs)
 Math	Algebra ▸ Polynomial Tools	Complex Roots of Polynomial	cPolyRoots(	1	cPolyRoots(Poly, Var)\ncPolyRoots(ListOfCoeffs)
@@ -608,12 +608,12 @@ Math	Hyperbolic	Inverse Hyperbolic Tangent	tanh(		tanh(Expr)\ntanh(List
 Math	Hyperbolic	Inverse Hyperbolic Cosecant	csch(		csch(Expr)\ncsch(List)
 Math	Hyperbolic	Inverse Hyperbolic Secant	sech(		sech(Expr)\nsech(List)
 Math	Hyperbolic	Inverse Hyperbolic Cotangent	coth(		coth(Expr)\ncoth(List)
-Math	Calculus	Derivative	(		
-Math	Calculus	Derivative at a Point	(, x)|x=	1	
-Math	Calculus	Integral	∫(		
-Math	Calculus	Limit	limit(		limit\nUse +, - or (-) for one sided limits.
-Math	Calculus	Sum	∑(		
-Math	Calculus	Product	∏(		
+Math	Calculus	Derivative	(		derivative
+Math	Calculus	Derivative at a Point	(, x)|x=	1	derivative at a point
+Math	Calculus	Integral	∫(		definite integral
+Math	Calculus	Limit	limit(		limit
+Math	Calculus	Sum	∑(		sum
+Math	Calculus	Product	∏(		product
 Math	Calculus	Function Minimum	fMin(		fMin(Expr, Var)\nfMin(Expr, Var, lowBound)\nfMin(Expr, Var, lowBound, upBound)\nfMin(Expr, Var) | lowBound ≤ Var ≤ upBound
 Math	Calculus	Function Maximum	fMax(		fMax(Expr, Var)\nfMax(Expr, Var, lowBound)\nfMax(Expr, Var, lowBound, upBound)\nfMax(Expr, Var) | lowBound ≤ Var ≤ upBound
 Math	Calculus	Tangent Line	tangentLine(		tangentLine(Expr, Var, Value)\ntangentLine(Expr, Var=Value)
@@ -639,20 +639,20 @@ Math	Probability ▸ Random	Normal	randNorm(		randNorm(μ, σ [,#Trials])
 Math	Probability ▸ Random	Sample	randSamp(		randSamp(List, #Trials [,noRepl])
 Math	Probability ▸ Random	Seed	RandSeed 		RandSeed Number
 Math	Probability ▸ Distributions	Normal Pdf	normPdf(	1	normPdf(XVal [,μ [,σ]])
-Math	Probability ▸ Distributions	Normal Cdf	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])\nFor P(X≤upBound), set lowBound=−∞
+Math	Probability ▸ Distributions	Normal Cdf	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])
 Math	Probability ▸ Distributions	Inverse Normal	invNorm(	1	invNorm(Area [,μ [,σ]])
 Math	Probability ▸ Distributions	t Pdf	tPdf(	1	tPdf(XVal, df)
-Math	Probability ▸ Distributions	t Cdf	tCdf(	1	tCdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=−∞
+Math	Probability ▸ Distributions	t Cdf	tCdf(	1	tCdf(lowBound, upBound, df)
 Math	Probability ▸ Distributions	Inverse t	invt(	1	invt(Area, df)
 Math	Probability ▸ Distributions	χ² Pdf	χ²Pdf(	1	χ²Pdf(XVal, df)
-Math	Probability ▸ Distributions	χ² Cdf	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
+Math	Probability ▸ Distributions	χ² Cdf	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)
 Math	Probability ▸ Distributions	Inverse χ²	invχ²(	1	invχ²(Area, df)
 Math	Probability ▸ Distributions	Binomial Pdf	binomPdf(	1	binomPdf(n, p [,XVal])
 Math	Probability ▸ Distributions	Binomial Cdf	binomCdf(	1	binomCdf(n, p)\nbinomCdf(n, p, lowBound, upBound)\nbinomCdf(n, p, upBound), for P(0≤X≤upBound)
 Math	Probability ▸ Distributions	Inverse Binomial	invBinom(	1	invBinom(CumulativeProb, NumTrials, Prob, OutputForm)
 Math	Probability ▸ Distributions	Inverse Binomial N	invBinomN(	1	invBinomN(CumulativeProb, Prob, NumSuccess, OutputForm)
 Math	Probability ▸ Distributions	 Pdf	Pdf(	1	Pdf(XVal, dfNumer, dfDenom)
-Math	Probability ▸ Distributions	 Cdf	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
+Math	Probability ▸ Distributions	 Cdf	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)
 Math	Probability ▸ Distributions	Inverse 	inv(	1	inv(Area, dfNumer, dfDenom)
 Math	Probability ▸ Distributions	Geometric Pdf	geomPdf(	1	geomPdf(p, XVal)
 Math	Probability ▸ Distributions	Geometric Cdf	geomCdf(	1	geomCdf(p, lowBound, upBound)\ngeomCdf(p, upBound), for P(1≤X≤upBound)
@@ -697,20 +697,20 @@ Math	Statistics ▸ List Operations	Left	left(		left(List [,Num])\nleft(source
 Math	Statistics ▸ List Operations	Mid	mid(		mid(sourceList, Start [,Count])\nmid(sourceStringList, Start [,Count])\nmid(sourceString, Start [,Count])
 Math	Statistics ▸ List Operations	Right	right(		right(List [,Num])\nright(sourceString [,Num])\nright(Comparison)
 Math	Statistics ▸ Distributions	Normal Pdf	normPdf(	1	normPdf(XVal [,μ [,σ]])
-Math	Statistics ▸ Distributions	Normal Cdf	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])\nFor P(X≤upBound), set lowBound=−∞
+Math	Statistics ▸ Distributions	Normal Cdf	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])
 Math	Statistics ▸ Distributions	Inverse Normal	invNorm(	1	invNorm(Area [,μ [,σ]])
 Math	Statistics ▸ Distributions	t Pdf	tPdf(	1	tPdf(XVal, df)
-Math	Statistics ▸ Distributions	t Cdf	tCdf(	1	tCdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=−∞
+Math	Statistics ▸ Distributions	t Cdf	tCdf(	1	tCdf(lowBound, upBound, df)
 Math	Statistics ▸ Distributions	Inverse t	invt(	1	invt(Area, df)
 Math	Statistics ▸ Distributions	χ² Pdf	χ²Pdf(	1	χ²Pdf(XVal, df)
-Math	Statistics ▸ Distributions	χ² Cdf	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
+Math	Statistics ▸ Distributions	χ² Cdf	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)
 Math	Statistics ▸ Distributions	Inverse χ²	invχ²(	1	invχ²(Area, df)
 Math	Statistics ▸ Distributions	Binomial Pdf	binomPdf(	1	binomPdf(n, p [,XVal])
 Math	Statistics ▸ Distributions	Binomial Cdf	binomCdf(	1	binomCdf(n, p)\nbinomCdf(n, p, lowBound, upBound)\nbinomCdf(n, p, upBound), for P(0≤X≤upBound)
 Math	Statistics ▸ Distributions	Inverse Binomial	invBinom(	1	invBinom(CumulativeProb, NumTrials, Prob, OutputForm)
 Math	Statistics ▸ Distributions	Inverse Binomial N	invBinomN(	1	invBinomN(CumulativeProb, Prob, NumSuccess, OutputForm)
 Math	Statistics ▸ Distributions	 Pdf	Pdf(	1	Pdf(XVal, dfNumer, dfDenom)
-Math	Statistics ▸ Distributions	 Cdf	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
+Math	Statistics ▸ Distributions	 Cdf	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)
 Math	Statistics ▸ Distributions	Inverse 	inv(	1	inv(Area, dfNumer, dfDenom)
 Math	Statistics ▸ Distributions	Geometric Pdf	geomPdf(	1	geomPdf(p, XVal)
 Math	Statistics ▸ Distributions	Geometric Cdf	geomCdf(	1	geomCdf(p, lowBound, upBound)\ngeomCdf(p, upBound), for P(1≤X≤upBound)
