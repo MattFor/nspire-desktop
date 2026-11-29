@@ -1,0 +1,901 @@
+//! The Python editor's and Shell's application menus (ui-reference 12.11; labels, order, separators and snippet
+//! templates as TI's resources have them) and the insert path of their snippets.
+//!
+//! A snippet is TI's template: `\r` is a line break, `\r\n` a line break the caret goes past, `@` one indent
+//! level, and each Private Use Area character an empty field (tns-format 7.3), kept in the program text.
+
+use super::calcmenu::Item;
+use Item::{Action, Insert, Off, Separator, Sub};
+
+/// The Python editor's menu, in TI's order. The last item is the More Modules entry used last; in a new program
+/// TI shows TI Draw there.
+pub const EDITOR: &[Item] = &[
+	Sub(
+		"Actions",
+		&[
+			Action("New...", "insert-python"),
+			Off("Open..."),
+			Off("Create Copy..."),
+			Off("Rename..."),
+			Off("Close"),
+			Off("Settings..."),
+			Action("Install as Python module", "python-install"),
+		],
+	),
+	Sub(
+		"Run",
+		&[
+			Action("Run (Ctrl+R)", "python-run"),
+			Action("Check Syntax & Save (Ctrl+B)", "python-check"),
+			Action("Go to Shell", "python-go-shell"),
+		],
+	),
+	Sub(
+		"Edit",
+		&[
+			Off("Indent (TAB)"),
+			Off("Dedent (Shift +TAB)"),
+			Off("Comment/Uncomment (Ctrl+T)"),
+			Insert("Insert Multi-line String", "\"\"\"\r\u{E011}\r\"\"\""),
+			Separator,
+			Off("Find... (Ctrl+F)"),
+			Off("Replace... (Ctrl+H)"),
+			Separator,
+			Off("Go to Line... (Ctrl+G)"),
+			Off("Insert Line Above"),
+			Off("Paste Line Below"),
+			Off("Go to Next Line (Ctrl+Enter)"),
+		],
+	),
+	BUILT_INS,
+	Separator,
+	MATH,
+	RANDOM,
+	Separator,
+	TI_PLOTLIB,
+	TI_HUB,
+	TI_ROVER,
+	MORE_MODULES,
+	Sub("TI Draw", TI_DRAW),
+];
+
+/// The Shell's menu up to More Modules, in TI's order; `A:Variables` follows it, filled from the Shell's names.
+pub const SHELL: &[Item] = &[
+	Sub(
+		"Tools",
+		&[
+			Action("Rerun Last Program  (Ctrl+R)", "python-rerun"),
+			Off("Go to Python Editor"),
+			Off("Run..."),
+			Action("Clear History", "python-clear-history"),
+			Action("Reinitialize Shell", "python-reinit"),
+			Off("dir()"),
+			Off("From PROGRAM import *..."),
+			Off("Install as Python module"),
+		],
+	),
+	Sub(
+		"Edit",
+		&[
+			Off("Indent (TAB)"),
+			Off("Dedent (Shift +TAB)"),
+			Off("Comment/Uncomment (Ctrl+T)"),
+			Separator,
+			Off("Beginning of Line (Ctrl+8)"),
+			Off("End of Line (Ctrl+2)"),
+			Off("Jump to Top (Ctrl+7)"),
+			Off("Jump to Bottom (Ctrl+1)"),
+		],
+	),
+	BUILT_INS,
+	Separator,
+	MATH,
+	RANDOM,
+	Separator,
+	TI_PLOTLIB,
+	TI_HUB,
+	TI_ROVER,
+	MORE_MODULES,
+];
+
+/// Whether `c` is an empty snippet field.
+pub fn is_field(c: char) -> bool {
+	('\u{E000}'..='\u{F8FF}').contains(&c)
+}
+
+/// A snippet's text for a caret on a line indented by `indent`, and the selection in it (character offsets): the
+/// first empty field, else the space of `( )`, else the end (before a single trailing line break).
+pub fn snippet(template: &str, indent: &str) -> (String, usize, usize) {
+	let text = template
+		.replace("\r\n", "\r")
+		.replace('\r', &format!("\n{indent}"))
+		.replace('@', "  ");
+	let chars: Vec<char> = text.chars().collect();
+	if let Some(i) = chars.iter().position(|&c| is_field(c)) {
+		return (text, i, i + 1);
+	}
+	if let Some(i) = text.find("( )") {
+		let i = text[..i].chars().count() + 1;
+		return (text, i, i + 1);
+	}
+	let mut end = chars.len();
+	if template.ends_with('\r') && !template.ends_with("\r\n") {
+		end -= 1 + indent.chars().count();
+	}
+	(text, end, end)
+}
+
+/// Every snippet of a menu: its path of keys (`4.2.1`), label and template.
+pub fn snippets(menu: &'static [Item]) -> Vec<(String, &'static str, &'static str)> {
+	fn walk(items: &'static [Item], prefix: &str, out: &mut Vec<(String, &'static str, &'static str)>) {
+		for (i, item) in items.iter().filter(|i| !matches!(i, Separator)).enumerate() {
+			let path = format!("{prefix}{}", super::calcmenu::key(i));
+			match item {
+				Sub(_, sub) => walk(sub, &format!("{path}."), out),
+				Insert(l, t) => out.push((path, l, t)),
+				_ => {}
+			}
+		}
+	}
+	let mut out = Vec::new();
+	walk(menu, "", &mut out);
+	out
+}
+
+const BUILT_INS: Item = Sub(
+	"Built-ins",
+	&[
+		Sub(
+			"Functions",
+			&[
+				Insert("def function():", "def \u{E00F}(\u{E010}):\r@\u{E001}"),
+				Insert("return", "return \r"),
+			],
+		),
+		Sub(
+			"Control",
+			&[
+				Insert("if..", "if \u{E000}:\r"),
+				Insert("if..else..", "if \u{E000}:\r@\u{E001}\relse:\r@\u{E001}"),
+				Insert(
+					"if..elif..else..",
+					"if \u{E000}:\r@\u{E001}\relif \u{E000}:\r@\u{E001}\relse:\r@\u{E001}",
+				),
+				Insert(
+					"for index in range(size):",
+					"for \u{E008} in range(\u{E003}):\r@\u{E001}",
+				),
+				Insert(
+					"for index in range(start,\u{2009}stop):",
+					"for \u{E008} in range(\u{E004},\u{E005}):\r@\u{E001}",
+				),
+				Insert(
+					"for index in range(start,\u{2009}stop,\u{2009}step):",
+					"for \u{E008} in range(\u{E004},\u{E005},\u{E006}):\r@\u{E001}",
+				),
+				Insert("for index in list:", "for \u{E008} in \u{E007}:\r@\u{E001}"),
+				Insert("while..", "while \u{E000}:\r@\u{E001}"),
+				Insert("elif:", "elif \u{E000}:\r@\u{E001}"),
+				Insert("else:", "else:\r@\u{E001}"),
+			],
+		),
+		Sub(
+			"Ops",
+			&[
+				Insert("x=y", "="),
+				Insert("x==y", "=="),
+				Insert("x!=y", "!="),
+				Insert("x>y", ">"),
+				Insert("x>=y", ">="),
+				Insert("x<y", "<"),
+				Insert("x<=y", "<="),
+				Insert(" and ", " and "),
+				Insert(" or ", " or "),
+				Insert("not ", "not "),
+				Insert("True", "True"),
+				Insert("False", "False"),
+			],
+		),
+		Sub(
+			"Lists",
+			&[
+				Insert("[]", "[]"),
+				Insert("list()", "list(\u{E00D})"),
+				Insert("len()", "len(\u{E007})"),
+				Insert("max()", "max(\u{E007})"),
+				Insert("min()", "min(\u{E007})"),
+				Insert(".append()", ".append(\u{E012})"),
+				Insert(".remove()", ".remove(\u{E012})"),
+				Insert(
+					"range(start,\u{2009}stop,\u{2009}step)",
+					"range(\u{E004},\u{E005},\u{E006})",
+				),
+				Insert(
+					"for index in range(start,\u{2009}stop,\u{2009}step)",
+					"for \u{E008} in range(\u{E004},\u{E005},\u{E006})",
+				),
+				Insert(".insert()", ".insert(\u{E008},\u{E012})"),
+				Insert(".split()", ".split(\u{E013})"),
+				Insert("sum()", "sum(\u{E007})"),
+				Insert("sorted()", "sorted(\u{E007})"),
+				Insert(".sort()", ".sort()"),
+			],
+		),
+		Sub(
+			"Type",
+			&[
+				Insert("int()", "int( )"),
+				Insert("float()", "float( )"),
+				Insert("round(x,\u{2009}ndigits)", "round( )"),
+				Insert("str()", "str( )"),
+				Insert("complex()", "complex( )"),
+				Insert("type()", "type( )"),
+			],
+		),
+		Sub(
+			"I/O",
+			&[
+				Insert("print()", "print( )\r"),
+				Insert("input()", "input( )"),
+				Insert("eval()", "eval( )"),
+				Insert(".format()", ".format(\u{E012})"),
+			],
+		),
+	],
+);
+
+const MATH: Item = Sub(
+	"Math",
+	&[
+		Insert("from math import *", "from math import *\r\n"),
+		Separator,
+		Sub("Const", &[Insert("e", "e"), Insert("pi", "pi")]),
+		Sub(
+			"Trig",
+			&[
+				Insert("radians()", "radians( )"),
+				Insert("degrees()", "degrees( )"),
+				Insert("sin()", "sin( )"),
+				Insert("cos()", "cos( )"),
+				Insert("tan()", "tan( )"),
+				Insert("asin()", "asin( )"),
+				Insert("acos()", "acos( )"),
+				Insert("atan()", "atan( )"),
+				Insert("atan2(y,\u{2009}x)", "atan2(\u{E074},\u{E073})"),
+			],
+		),
+		Insert("fabs()", "fabs( )"),
+		Insert("sqrt()", "sqrt( )"),
+		Insert("exp()", "exp( )"),
+		Insert("pow(x,\u{2009}y)", "pow(\u{E073},\u{E074})"),
+		Insert("log(x,\u{2009}base)", "log(\u{E009},\u{E00A})"),
+		Insert("fmod(x,\u{2009}y)", "fmod(\u{E073},\u{E074})"),
+		Insert("ceil()", "ceil( )"),
+		Insert("floor()", "floor( )"),
+		Insert("trunc()", "trunc( )"),
+		Insert("frexp()", "frexp( )"),
+	],
+);
+
+const RANDOM: Item = Sub(
+	"Random",
+	&[
+		Insert("from random import *", "from random import *\r\n"),
+		Separator,
+		Insert("random()", "random()"),
+		Insert("uniform(min,\u{2009}max)", "uniform(\u{E00B},\u{E00C})"),
+		Insert("randint(min,\u{2009}max)", "randint(\u{E00B},\u{E00C})"),
+		Insert("choice(sequence)", "choice(\u{E00D})"),
+		Insert(
+			"randrange(start,\u{2009}stop,\u{2009}step)",
+			"randrange(\u{E004},\u{E005},\u{E006})",
+		),
+		Insert("seed()", "seed(\u{E00E})"),
+	],
+);
+
+const TI_PLOTLIB: Item = Sub(
+	"TI PlotLib",
+	&[
+		Insert("import ti_plotlib as plt", "import ti_plotlib as plt\r\n"),
+		Separator,
+		Sub(
+			"Setup",
+			&[
+				Insert("cls()", "plt.cls()\r"),
+				Insert(
+					"window(xmin,\u{2009}xmax,\u{2009}ymin,\u{2009}ymax)",
+					"plt.window(\u{E046},\u{E047},\u{E044},\u{E045})\r",
+				),
+				Insert(
+					"auto_window(x-list,\u{2009}y-list)",
+					"plt.auto_window(\u{E040},\u{E041})\r",
+				),
+				Insert(
+					"grid(x-scale,\u{2009}y-scale,\u{2009}\"style\")",
+					"plt.grid(\u{E043},\u{E042},\"\u{E056}\")\r",
+				),
+				Insert("axes(\"mode\")", "plt.axes(\"\u{E01D}\")\r"),
+				Insert(
+					"labels(\"x-label\",\u{2009}\"y-label\",\u{2009}x-row,\u{2009}y-row)",
+					"plt.labels(\"\u{E04A}\",\"\u{E04B}\",\u{E07F},\u{E080})\r",
+				),
+				Insert("title(\"title\")", "plt.title(\"\u{E04C}\")\r"),
+				Insert("show_plot()", "plt.show_plot()\r"),
+				Insert("use_buffer()", "plt.use_buffer()\r"),
+			],
+		),
+		Sub(
+			"Draw",
+			&[
+				Insert(
+					"color(red,\u{2009}green,\u{2009}blue)",
+					"plt.color(\u{E020},\u{E021},\u{E022})\r",
+				),
+				Insert("cls()", "plt.cls()\r"),
+				Insert("show_plot()", "plt.show_plot()\r"),
+				Insert(
+					"scatter(x-list,\u{2009}y-list,\u{2009}\"mark\")",
+					"plt.scatter(\u{E040},\u{E041},\"\u{E01C}\")\r",
+				),
+				Insert(
+					"plot(x-list,\u{2009}y-list,\u{2009}\"mark\")",
+					"plt.plot(\u{E040},\u{E041},\"\u{E01C}\")\r",
+				),
+				Insert(
+					"plot(x,\u{2009}y,\u{2009}\"mark\")",
+					"plt.plot(\u{E048},\u{E049},\"\u{E01C}\")\r",
+				),
+				Insert(
+					"line(x1,\u{2009}y1,\u{2009}x2,\u{2009}y2,\u{2009}\"mode\")",
+					"plt.line(\u{E04D},\u{E04E},\u{E04F},\u{E050},\"\u{E055}\")\r",
+				),
+				Insert(
+					"lin_reg(x-list,\u{2009}y-list,\u{2009}\"display\")",
+					"plt.lin_reg(\u{E040},\u{E041},\"\u{E051}\")\r",
+				),
+				Insert(
+					"pen(\"size\",\u{2009}\"style\")",
+					"plt.pen(\"\u{E01E}\",\"\u{E01F}\")\r",
+				),
+				Insert(
+					"text_at(row,\u{2009}\"text\",\u{2009}\"align\")",
+					"plt.text_at(\u{E053},\"\u{E054}\",\"\u{E052}\")\r",
+				),
+			],
+		),
+		Sub(
+			"Properties",
+			&[
+				Insert("xmin", "plt.xmin"),
+				Insert("xmax", "plt.xmax"),
+				Insert("ymin", "plt.ymin"),
+				Insert("ymax", "plt.ymax"),
+				Insert("m", "plt.m"),
+				Insert("b", "plt.b"),
+			],
+		),
+	],
+);
+
+const TI_HUB: Item = Sub(
+	"TI Hub",
+	&[
+		Insert("from ti_hub import *", "from ti_hub import *\r\n"),
+		Separator,
+		Sub(
+			"Hub Built-in Devices",
+			&[
+				Sub(
+					"Color Output",
+					&[
+						Insert(
+							"rgb(red,\u{2009}green,\u{2009}blue)",
+							"color.rgb(\u{E020},\u{E021},\u{E022})\r",
+						),
+						Insert("blink(frequency,\u{2009}time)", "color.blink(\u{E024},\u{E023})\r"),
+						Insert("off()", "color.off()\r"),
+					],
+				),
+				Sub(
+					"Light Output",
+					&[
+						Insert("on()", "light.on()\r"),
+						Insert("off()", "light.off()\r"),
+						Insert("blink(frequency,\u{2009}time)", "light.blink(\u{E024},\u{E023})\r"),
+					],
+				),
+				Sub(
+					"Sound Output",
+					&[
+						Insert("tone(frequency,\u{2009}time)", "sound.tone(\u{E025},\u{E023})\r"),
+						Insert("note(\"note\",\u{2009}time)", "sound.note(\"\u{E026}\",\u{E023})\r"),
+						Insert(
+							"tone(frequency,\u{2009}time,\u{2009}tempo)",
+							"sound.tone(\u{E025},\u{E023},\u{E084})\r",
+						),
+						Insert(
+							"note(\"note\",\u{2009}time,\u{2009}tempo)",
+							"sound.note(\"\u{E026}\",\u{E023},\u{E084})\r",
+						),
+					],
+				),
+				Sub(
+					"Brightness Input",
+					&[
+						Insert("measurement()", "brightness.measurement()"),
+						Insert("range(min,\u{2009}max)", "brightness.range(\u{E065},\u{E064})\r"),
+					],
+				),
+			],
+		),
+		Sub(
+			"Add Input Device",
+			&[
+				Insert("DHT (Digital Humidity & Temp)", "\u{E002}=dht(\"\u{E07E}\")\r"),
+				Insert("Ranger", "\u{E002}=ranger(\"\u{E07E}\")\r"),
+				Insert("Light Level", "\u{E002}=light_level(\"\u{E018}\")\r"),
+				Insert("Temperature", "\u{E002}=temperature(\"\u{E018}\")\r"),
+				Insert("Moisture", "\u{E002}=moisture(\"\u{E018}\")\r"),
+				Insert("Magnetic", "\u{E002}=magnetic(\"\u{E018}\")\r"),
+				Insert("Vernier", "\u{E002}=vernier(\"\u{E018}\",\"\u{E027}\")\r"),
+				Insert("Analog In", "\u{E002}=analog_in(\"\u{E061}\")\r"),
+				Insert("Digital In", "\u{E002}=digital(\"\u{E062}\")\r"),
+				Insert("Potentiometer", "\u{E002}=potentiometer(\"\u{E061}\")\r"),
+				Insert("Thermistor", "\u{E002}=thermistor(\"\u{E061}\")\r"),
+				Insert("Loudness", "\u{E002}=loudness(\"\u{E018}\")\r"),
+				Insert("Color Input", "\u{E002}=color_input(\"\u{E01A}\")\r"),
+				Insert("BB Port", "\u{E002}=bb_port(\u{E03F})\r"),
+				Insert("Hub Time", "\u{E002}=hub_time()\r"),
+				Insert("TI-RGB Array", "\u{E002}=rgb_array()\r"),
+			],
+		),
+		Sub(
+			"Add Output Device",
+			&[
+				Insert("LED", "\u{E002}=led(\"\u{E019}\")\r"),
+				Insert("RGB", "\u{E002}=rgb(\"\u{E019}\")\r"),
+				Insert("TI-RGB Array", "\u{E002}=rgb_array()\r"),
+				Insert("Speaker", "\u{E002}=speaker(\"\u{E063}\")\r"),
+				Insert("Power", "\u{E002}=power(\"\u{E019}\")\r"),
+				Insert("Continuous Servo", "\u{E002}=continuous_servo(\"OUT 3\")\r"),
+				Insert("Analog Out", "\u{E002}=analog_out(\"\u{E063}\")\r"),
+				Insert("Vibration Motor", "\u{E002}=vibration_motor(\"OUT 3\")\r"),
+				Insert("Relay", "\u{E002}=relay(\"OUT 3\")\r"),
+				Insert("Servo", "\u{E002}=servo(\"OUT 3\")\r"),
+				Insert("Squarewave", "\u{E002}=squarewave(\"\u{E063}\")\r"),
+				Insert("Digital Out", "\u{E002}=digital(\"\u{E063}\")\r"),
+				Insert("BB Port", "\u{E002}=bb_port(\u{E03F})\r"),
+			],
+		),
+		Sub(
+			"Commands",
+			&[
+				Insert("sleep(seconds)", "sleep(\u{E028})\r"),
+				Insert(
+					"text_at(row,\u{2009}\"text\",\u{2009}\"align\")",
+					"text_at(\u{E029},\"\u{E02A}\",\"\u{E02B}\")\r",
+				),
+				Insert("cls()", "cls()\r"),
+				Insert("while get_key()!=\"esc\":", "while get_key() != \"esc\":\r@\u{E001}"),
+				Insert("get_key()", "get_key()"),
+			],
+		),
+		Sub(
+			"Ports",
+			&[
+				Insert("OUT 1", "OUT 1"),
+				Insert("OUT 2", "OUT 2"),
+				Insert("OUT 3", "OUT 3"),
+				Insert("IN 1", "IN 1"),
+				Insert("IN 2", "IN 2"),
+				Insert("IN 3", "IN 3"),
+				Insert("BB 1", "BB 1"),
+				Insert("BB 2", "BB 2"),
+				Insert("BB 3", "BB 3"),
+				Insert("BB 4", "BB 4"),
+				Insert("BB 5", "BB 5"),
+				Insert("BB 6", "BB 6"),
+				Insert("BB 7", "BB 7"),
+				Insert("BB 8", "BB 8"),
+				Insert("BB 9", "BB 9"),
+				Insert("BB 10", "BB 10"),
+				Insert("I2C", "I2C"),
+			],
+		),
+	],
+);
+
+const TI_ROVER: Item = Sub(
+	"TI Rover",
+	&[
+		Insert("import ti_rover as rv", "import ti_rover as rv\r\n"),
+		Separator,
+		Sub(
+			"Drive",
+			&[
+				Insert("forward(distance)", "rv.forward(\u{E067})\r"),
+				Insert("backward(distance)", "rv.backward(\u{E067})\r"),
+				Insert("left(angle_degrees)", "rv.left(\u{E069})\r"),
+				Insert("right(angle_degrees)", "rv.right(\u{E069})\r"),
+				Sub(
+					"Drive with Options",
+					&[
+						Insert("forward_time(time)", "rv.forward_time(\u{E023})\r"),
+						Insert("backward_time(time)", "rv.backward_time(\u{E023})\r"),
+						Insert(
+							"forward(distance,\u{2009}\"unit\")",
+							"rv.forward(\u{E068},\"\u{E015}\")\r",
+						),
+						Insert(
+							"backward(distance,\u{2009}\"unit\")",
+							"rv.backward(\u{E068},\"\u{E015}\")\r",
+						),
+						Insert("left(angle,\u{2009}\"unit\")", "rv.left(\u{E07D},\"\u{E014}\")\r"),
+						Insert("right(angle,\u{2009}\"unit\")", "rv.right(\u{E07D},\"\u{E014}\")\r"),
+						Insert(
+							"forward_time(time,\u{2009}speed,\u{2009}\"rate\")",
+							"rv.forward_time(\u{E023},\u{E081},\"\u{E016}\")\r",
+						),
+						Insert(
+							"backward_time(time,\u{2009}speed,\u{2009}\"rate\")",
+							"rv.backward_time(\u{E023},\u{E081},\"\u{E016}\")\r",
+						),
+						Insert(
+							"forward(distance,\u{2009}\"unit\",\u{2009}speed,\u{2009}\"rate\")",
+							"rv.forward(\u{E068},\"\u{E015}\",\u{E081},\"\u{E016}\")\r",
+						),
+						Insert(
+							"backward(distance,\u{2009}\"unit\",\u{2009}speed,\u{2009}\"rate\")",
+							"rv.backward(\u{E068},\"\u{E015}\",\u{E081},\"\u{E016}\")\r",
+						),
+					],
+				),
+				Separator,
+				Insert("stop()", "rv.stop()\r"),
+				Insert("stop_clear()", "rv.stop_clear()\r"),
+				Insert("resume()", "rv.resume()\r"),
+				Insert("stay(time)", "rv.stay(\u{E023})\r"),
+				Insert("to_xy(x,\u{2009}y)", "rv.to_xy(\u{E048},\u{E049})\r"),
+				Insert("to_polar(r,\u{2009}theta_degrees)", "rv.to_polar(\u{E059},\u{E06B})\r"),
+				Insert(
+					"to_angle(angle,\u{2009}\"unit\")",
+					"rv.to_angle(\u{E06A},\"\u{E014}\")\r",
+				),
+			],
+		),
+		Sub(
+			"Inputs",
+			&[
+				Insert("ranger_measurement() \tm", "rv.ranger_measurement()"),
+				Insert("color_measurement() \t1-9", "rv.color_measurement()"),
+				Insert("red_measurement() \t0-255", "rv.red_measurement()"),
+				Insert("green_measurement() \t0-255", "rv.green_measurement()"),
+				Insert("blue_measurement() \t0-255", "rv.blue_measurement()"),
+				Insert("gray_measurement() \t0-255", "rv.gray_measurement()"),
+				Insert("encoders_gyro_measurement() \tlist", "rv.encoders_gyro_measurement()"),
+				Insert("gyro_measurement() \tdegrees", "rv.gyro_measurement()"),
+				Insert("ranger_time() \tseconds", "rv.ranger_time()"),
+			],
+		),
+		Sub(
+			"Outputs",
+			&[
+				Insert(
+					"color_rgb(r,\u{2009}g,\u{2009}b)",
+					"rv.color_rgb(\u{E020},\u{E021},\u{E022})\r",
+				),
+				Insert(
+					"color_blink(frequency,\u{2009}time)",
+					"rv.color_blink(\u{E024},\u{E023})\r",
+				),
+				Insert("color_off()", "rv.color_off()\r"),
+				Insert("motor_left(speed,\u{2009}time)", "rv.motor_left(\u{E06E},\u{E023})\r"),
+				Insert("motor_right(speed,\u{2009}time)", "rv.motor_right(\u{E06E},\u{E023})\r"),
+				Insert(
+					"motors(\"ldir\",\u{2009}left_val,\u{2009}\"rdir\",\u{2009}right_val,\u{2009}time)",
+					"rv.motors(\"\u{E071}\",\u{E06F},\"\u{E072}\",\u{E070},\u{E023})\r",
+				),
+			],
+		),
+		Sub(
+			"Path",
+			&[
+				Insert("waypoint_xythdrn()", "rv.waypoint_xythdrn()"),
+				Insert("waypoint_prev()", "rv.waypoint_prev()"),
+				Insert("waypoint_eta()", "rv.waypoint_eta()"),
+				Insert("path_done()", "rv.path_done()"),
+				Insert("pathlist_x()", "rv.pathlist_x()"),
+				Insert("pathlist_y()", "rv.pathlist_y()"),
+				Insert("pathlist_time()", "rv.pathlist_time()"),
+				Insert("pathlist_heading()", "rv.pathlist_heading()"),
+				Insert("pathlist_distance()", "rv.pathlist_distance()"),
+				Insert("pathlist_revs()", "rv.pathlist_revs()"),
+				Insert("pathlist_cmdnum()", "rv.pathlist_cmdnum()"),
+				Insert("waypoint_x()", "rv.waypoint_x()"),
+				Insert("waypoint_y()", "rv.waypoint_y()"),
+				Insert("waypoint_time()", "rv.waypoint_time()"),
+				Insert("waypoint_heading()", "rv.waypoint_heading()"),
+				Insert("waypoint_distance()", "rv.waypoint_distance()"),
+				Insert("waypoint_revs()", "rv.waypoint_revs()"),
+			],
+		),
+		Sub(
+			"Settings",
+			&[
+				Insert("units/s", "units/s"),
+				Insert("m/s", "m/s"),
+				Insert("revs/s", "revs/s"),
+				Insert("units", "units"),
+				Insert("m", "m"),
+				Insert("revs", "revs"),
+				Insert("degrees", "degrees"),
+				Insert("radians", "radians"),
+				Insert("gradians", "grads"),
+				Insert("clockwise", "cw"),
+				Insert("counter-clockwise", "ccw"),
+			],
+		),
+		Sub(
+			"Commands",
+			&[
+				Insert("sleep(seconds)", "sleep(\u{E028})\r"),
+				Insert(
+					"text_at(row,\u{2009}\"text\",\u{2009}\"align\")",
+					"plt.text_at(\u{E029},\"\u{E02A}\",\"\u{E02B}\")\r",
+				),
+				Insert("cls()", "plt.cls()\r"),
+				Insert("while get_key() != \"esc\":", "while get_key() != \"esc\":\r@\u{E001}"),
+				Insert("wait_until_done()", "rv.wait_until_done()\r"),
+				Insert("while not path_done()", "while not rv.path_done():\r@\u{E001}"),
+				Insert("position(x,\u{2009}y)", "rv.position(\u{E048},\u{E049})\r"),
+				Insert(
+					"position(x,\u{2009}y,\u{2009}heading,\u{2009}\"unit\")",
+					"rv.position(\u{E048},\u{E049},\u{E06C},\"\u{E014}\")\r",
+				),
+				Insert("grid_origin()", "rv.grid_origin()\r"),
+				Insert("grid_m_unit(scale_value)", "rv.grid_m_unit(\u{E06D})\r"),
+				Insert("path_clear()", "rv.path_clear()\r"),
+				Insert("zero_gyro()", "rv.zero_gyro()\r"),
+			],
+		),
+	],
+);
+
+const MORE_MODULES: Item = Sub(
+	"More Modules",
+	&[
+		Sub(
+			"Complex Math",
+			&[
+				Insert("from cmath import *", "from cmath import *\r\n"),
+				Separator,
+				Insert("complex(real,\u{2009}imag)", "complex(\u{E038},\u{E039})"),
+				Insert("rect(modulus,\u{2009}argument)", "rect(\u{E03A},\u{E010})"),
+				Insert(".real", ".real"),
+				Insert(".imag", ".imag"),
+				Insert("polar()", "polar( )"),
+				Insert("phase()", "phase( )"),
+				Insert("exp()", "exp( )"),
+				Insert("cos()", "cos ()"),
+				Insert("sin()", "sin( )"),
+				Insert("log()", "log( )"),
+				Insert("log10()", "log10( )"),
+				Insert("sqrt()", "sqrt( )"),
+			],
+		),
+		Sub(
+			"Time",
+			&[
+				Insert("from time import *", "from time import *\r\n"),
+				Separator,
+				Insert("sleep(seconds)", "sleep(\u{E028})\r"),
+				Insert("clock()", "clock()"),
+				Insert("localtime()", "localtime()"),
+				Insert("ticks_cpu()", "ticks_cpu()"),
+				Insert("ticks_diff()", "ticks_diff(\u{E036},\u{E037})"),
+			],
+		),
+		Sub(
+			"TI System",
+			&[
+				Insert("from ti_system import *", "from ti_system import *\r\n"),
+				Separator,
+				Insert("recall_value(\"name\")", "\u{E002}=recall_value(\"\u{E03B}\")\r"),
+				Insert(
+					"store_value(\"name\",\u{2009}value)",
+					"store_value(\"\u{E03B}\",\u{E03E})\r",
+				),
+				Insert("recall_list(\"name\")", "\u{E007}=recall_list(\"\u{E066}\")\r"),
+				Insert(
+					"store_list(\"name\",\u{2009}list)",
+					"store_list(\"\u{E066}\",\u{E03C})\r",
+				),
+				Insert(
+					"eval_function(\"name\",\u{2009}value)",
+					"\u{E002}=eval_function(\"\u{E03D}\",\u{E03E})\r",
+				),
+				Separator,
+				Insert("get_platform()", "get_platform()"),
+				Insert("get_key()", "get_key()"),
+				Insert("get_mouse()", "get_mouse()"),
+				Insert("while get_key() != \"esc\":", "while get_key() != \"esc\":\r@\u{E001}"),
+				Insert("clear_history()", "clear_history()\r"),
+				Insert("get_time_ms()", "get_time_ms()"),
+			],
+		),
+		Sub("TI Draw", TI_DRAW),
+		Sub(
+			"TI Image",
+			&[
+				Insert("from ti_image import *", "from ti_image import *\r\n"),
+				Separator,
+				Insert(
+					"new_image(width,\u{2009}height,\u{2009}(r,\u{2009}g,\u{2009}b))",
+					"\u{E002}=new_image(\u{E078},\u{E079},(\u{E020},\u{E021},\u{E022}))\r",
+				),
+				Insert("load_image(\"name\")", "\u{E002}=load_image(\u{E077})\r"),
+				Insert("copy_image(image)", "\u{E002}=copy_image(\u{E07A})\r"),
+			],
+		),
+	],
+);
+
+const TI_DRAW: &[Item] = &[
+	Insert("from ti_draw import *", "from ti_draw import *\r\n"),
+	Separator,
+	Sub(
+		"Shape",
+		&[
+			Insert("draw_line()", "draw_line(\u{E04D},\u{E04E},\u{E04F},\u{E050})\r"),
+			Insert("draw_rect()", "draw_rect(\u{E048},\u{E049},\u{E057},\u{E058})\r"),
+			Insert("fill_rect()", "fill_rect(\u{E048},\u{E049},\u{E057},\u{E058})\r"),
+			Insert("draw_circle()", "draw_circle(\u{E048},\u{E049},\u{E059})\r"),
+			Insert("fill_circle()", "fill_circle(\u{E048},\u{E049},\u{E059})\r"),
+			Insert("draw_text()", "draw_text(\u{E048},\u{E049},\u{E05A})\r"),
+			Insert(
+				"draw_arc()",
+				"draw_arc(\u{E048},\u{E049},\u{E057},\u{E058},\u{E05B},\u{E05C})\r",
+			),
+			Insert(
+				"fill_arc()",
+				"fill_arc(\u{E048},\u{E049},\u{E057},\u{E058},\u{E05B},\u{E05C})\r",
+			),
+			Insert("draw_poly()", "draw_poly(\u{E040},\u{E041})\r"),
+			Insert("fill_poly()", "fill_poly(\u{E040},\u{E041})\r"),
+			Insert("plot_xy()", "plot_xy(\u{E048},\u{E049},\u{E05D})\r"),
+		],
+	),
+	Sub(
+		"Control",
+		&[
+			Insert("clear()", "clear()\r"),
+			Insert("clear_rect()", "clear_rect(\u{E048},\u{E049},\u{E057},\u{E058})\r"),
+			Insert("set_color()", "set_color(\u{E020},\u{E021},\u{E022})\r"),
+			Insert("set_pen()", "set_pen(\"\u{E05E}\",\"\u{E056}\")\r"),
+			Insert("set_window()", "set_window(\u{E046},\u{E047},\u{E044},\u{E045})\r"),
+			Insert("get_screen_dim()", "get_screen_dim()"),
+			Insert("use_buffer()", "use_buffer()\r"),
+			Insert("paint_buffer()", "paint_buffer()\r"),
+		],
+	),
+];
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// What a snippet leaves in an empty program, the selection shown as 12.11 writes it: `▮` for the caret or the
+	/// selected field, `⏎` for a line break.
+	fn shown(template: &str, indent: &str) -> String {
+		let (text, a, z) = snippet(template, indent);
+		let chars: Vec<char> = text.chars().collect();
+		let mut out: String = chars[..a].iter().collect();
+		out.push('▮');
+		out.extend(&chars[z..]);
+		out.replace('\n', "⏎")
+	}
+
+	fn find(menu: &'static [Item], path: &str) -> (&'static str, &'static str) {
+		snippets(menu)
+			.into_iter()
+			.find(|(p, ..)| p == path)
+			.map(|(_, l, t)| (l, t))
+			.unwrap_or_else(|| panic!("no {path}"))
+	}
+
+	#[test]
+	fn trees_match_ti() {
+		let labels: Vec<_> = EDITOR.iter().map(Item::label).filter(|l| !l.is_empty()).collect();
+		assert_eq!(
+			labels,
+			[
+				"Actions",
+				"Run",
+				"Edit",
+				"Built-ins",
+				"Math",
+				"Random",
+				"TI PlotLib",
+				"TI Hub",
+				"TI Rover",
+				"More Modules",
+				"TI Draw"
+			]
+		);
+		let labels: Vec<_> = SHELL.iter().map(Item::label).filter(|l| !l.is_empty()).collect();
+		assert_eq!(
+			labels,
+			[
+				"Tools",
+				"Edit",
+				"Built-ins",
+				"Math",
+				"Random",
+				"TI PlotLib",
+				"TI Hub",
+				"TI Rover",
+				"More Modules"
+			]
+		);
+		assert_eq!(snippets(EDITOR).len(), 320);
+		assert_eq!(snippets(SHELL).len(), 299);
+		assert_eq!(find(EDITOR, "3.4").0, "Insert Multi-line String");
+		assert_eq!(find(EDITOR, "4.2.5").0, "for index in range(start,\u{2009}stop):");
+		assert_eq!(find(EDITOR, "8.6.H"), ("I2C", "I2C"));
+		assert_eq!(find(EDITOR, "A.4.3.8").0, "paint_buffer()");
+		assert_eq!(find(EDITOR, "B.3.8").0, "paint_buffer()");
+		assert_eq!(find(SHELL, "3.2.1"), find(EDITOR, "4.2.1"));
+		assert_eq!(find(SHELL, "9.5.4"), find(EDITOR, "A.5.4"));
+	}
+
+	#[test]
+	fn every_snippet_leaves_its_text_and_selection() {
+		for (path, label, template) in snippets(EDITOR) {
+			let (text, a, z) = snippet(template, "");
+			let n = text.chars().count();
+			assert!(a <= z && z <= n, "{path} {label}");
+			assert!(!text.contains(['\r', '@']), "{path} {label}");
+			// The fields stay in the text, in the template's order.
+			let fields = |s: &str| s.chars().filter(|&c| is_field(c)).collect::<String>();
+			assert_eq!(fields(&text), fields(template), "{path} {label}");
+			let want = template.replace("\r\n", "\n").replace('\r', "\n").replace('@', "  ");
+			assert_eq!(text, want, "{path} {label}");
+			match text.chars().position(is_field) {
+				Some(i) => assert_eq!((a, z), (i, i + 1), "{path} {label}"),
+				None if text.contains("( )") => assert_eq!(z, a + 1, "{path} {label}"),
+				None => assert_eq!(a, z, "{path} {label}"),
+			}
+		}
+	}
+
+	#[test]
+	fn snippets_read_as_observed() {
+		// ui-reference 12.11, with the trailing line break and the space of `( )` from TI's templates.
+		for (path, want) in [
+			("4.1.1", "def ▮(\u{E010}):⏎  \u{E001}"),
+			("4.1.2", "return ▮⏎"),
+			("4.2.1", "if ▮:⏎"),
+			("4.2.A", "else:⏎  ▮"),
+			("4.3.8", " and ▮"),
+			("4.4.A", ".insert(▮,\u{E012})"),
+			("4.5.1", "int(▮)"),
+			("4.6.1", "print(▮)⏎"),
+			("5.1", "from math import *⏎▮"),
+			("5.3.9", "atan2(▮,\u{E073})"),
+			("7.2.1", "plt.cls()▮⏎"),
+			("8.3.1", "▮=dht(\"\u{E07E}\")⏎"),
+			("A.1.9", "cos ()▮"),
+			("3.4", "\"\"\"⏎▮⏎\"\"\""),
+		] {
+			assert_eq!(shown(find(EDITOR, path).1, ""), want, "{path}");
+		}
+	}
+
+	#[test]
+	fn new_lines_keep_the_indent() {
+		let (_, t) = find(EDITOR, "4.2.2");
+		assert_eq!(shown(t, "    "), "if ▮:⏎      \u{E001}⏎    else:⏎      \u{E001}");
+		assert_eq!(shown(find(EDITOR, "4.6.1").1, "  "), "print(▮)⏎  ");
+	}
+}

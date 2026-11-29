@@ -1084,6 +1084,14 @@ impl DocTab {
 		}
 	}
 
+	/// The Python Shell view of the active pane.
+	pub fn shell_view(&self) -> Option<python::ShellView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Shell(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
 	/// The Python editor view of the active pane.
 	pub fn python_view(&self) -> Option<python::EditorView> {
 		match self.views.borrow().get(self.active.get()) {
@@ -1109,10 +1117,10 @@ impl DocTab {
 		let m = gio::Menu::new();
 		let kind = self.active_kind()?;
 		match kind {
-			AppKind::Calculator => return Some(calc_menu(crate::model::calcmenu::MENU)),
+			AppKind::Calculator => return Some(calc_menu(crate::model::calcmenu::MENU, "calc-menu")),
 			AppKind::Notes => {
 				let actions = gio::Menu::new();
-				actions.append_submenu(Some("Actions"), &calc_menu(crate::model::mathbox::ACTIONS));
+				actions.append_submenu(Some("Actions"), &calc_menu(crate::model::mathbox::ACTIONS, "calc-menu"));
 				m.append_section(None, &actions);
 				m.append_section(
 					None,
@@ -1150,52 +1158,44 @@ impl DocTab {
 					),
 				);
 				let calculations = gio::Menu::new();
-				calculations.append_submenu(Some("Calculations"), &calc_menu(crate::model::calcmenu::CALCULATIONS));
+				calculations.append_submenu(
+					Some("Calculations"),
+					&calc_menu(crate::model::calcmenu::CALCULATIONS, "calc-menu"),
+				);
 				m.append_section(None, &calculations);
 			}
-			AppKind::PythonEditor => {
-				m.append_section(
-					None,
-					&sub("Actions", &[item("Install as Python Module", "win.python-install")]),
-				);
-				m.append_section(
-					None,
-					&sub(
-						"Run",
-						&[
-							item("Run", "win.python-run"),
-							item("Check Syntax & Save", "win.python-check"),
-							item("Go to Shell", "win.python-go-shell"),
-						],
-					),
-				);
-			}
+			AppKind::PythonEditor => return Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::PythonShell => {
-				m.append_section(
-					None,
-					&sub(
-						"Tools",
-						&[
-							item("Rerun Last Program", "win.python-rerun"),
-							item("Reinitialize Shell", "win.python-reinit"),
-							item("Clear History", "win.python-clear-history"),
-						],
-					),
-				);
+				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
+				let names = |list: Vec<String>| {
+					let menu = gio::Menu::new();
+					for n in &list {
+						let i = gio::MenuItem::new(Some(n), None);
+						i.set_action_and_target_value(Some("win.python-var"), Some(&n.to_variant()));
+						menu.append_item(&i);
+					}
+					if list.is_empty() {
+						menu.append(Some("<none>"), Some("win.unavailable"));
+					}
+					menu
+				};
+				let vars = gio::Menu::new();
+				for (k, label, list) in [
+					("1", "Vars: Last Run Program", self.python.run_globals()),
+					("2", "Vars: All", self.python.globals()),
+				] {
+					let i = gio::MenuItem::new_submenu(Some(label), &names(list));
+					i.set_attribute_value("key", Some(&k.to_variant()));
+					vars.append_item(&i);
+				}
+				let i = gio::MenuItem::new_submenu(Some("Variables"), &vars);
+				i.set_attribute_value("key", Some(&"A".to_variant()));
+				let section = gio::Menu::new();
+				section.append_item(&i);
+				m.append_section(None, &section);
+				return Some(m);
 			}
 			_ => return None,
-		}
-		let names = self.python.globals();
-		if matches!(kind, AppKind::PythonEditor | AppKind::PythonShell) && !names.is_empty() {
-			let vars: Vec<gio::MenuItem> = names
-				.iter()
-				.map(|n| {
-					let i = gio::MenuItem::new(Some(n), None);
-					i.set_action_and_target_value(Some("win.python-var"), Some(&n.to_variant()));
-					i
-				})
-				.collect();
-			m.append_section(None, &sub("Variables", &vars));
 		}
 		Some(m)
 	}
@@ -1336,9 +1336,10 @@ impl DocTab {
 }
 
 /// Leave the problem-name editor in a Page Sorter row without storing; the keyboard goes back to the sorter.
-/// The Calculator's menu as sections split at TI's separators. Each item carries its TI key in a `key` attribute;
-/// items the app does not have use `win.unavailable`, which is never enabled.
-fn calc_menu(items: &[crate::model::calcmenu::Item]) -> gio::Menu {
+/// An application menu (`model::calcmenu::Item`) as sections split at TI's separators; insert items run
+/// `win.<insert>`. Each item carries its TI key in a `key` attribute; items the app does not have use
+/// `win.unavailable`, which is never enabled.
+fn calc_menu(items: &[crate::model::calcmenu::Item], insert: &str) -> gio::Menu {
 	use crate::model::calcmenu::{Item, key};
 	let m = gio::Menu::new();
 	let mut section = gio::Menu::new();
@@ -1350,10 +1351,10 @@ fn calc_menu(items: &[crate::model::calcmenu::Item]) -> gio::Menu {
 				section = gio::Menu::new();
 				continue;
 			}
-			Item::Sub(label, sub) => gio::MenuItem::new_submenu(Some(label), &calc_menu(sub)),
+			Item::Sub(label, sub) => gio::MenuItem::new_submenu(Some(label), &calc_menu(sub, insert)),
 			Item::Insert(label, text) => {
 				let item = gio::MenuItem::new(Some(label), None);
-				item.set_action_and_target_value(Some("win.calc-menu"), Some(&text.to_variant()));
+				item.set_action_and_target_value(Some(&format!("win.{insert}")), Some(&text.to_variant()));
 				item
 			}
 			Item::Action(label, action) => gio::MenuItem::new(Some(label), Some(&format!("win.{action}"))),

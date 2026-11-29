@@ -1004,6 +1004,19 @@ impl Window {
 		});
 		self.win.add_action(&var);
 		self.actions.borrow_mut().insert("python-var", var);
+		let snippet = gio::SimpleAction::new("python-menu", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		snippet.connect_activate(move |_, p| {
+			let (Some(t), Some(template)) = (
+				weak.upgrade().and_then(|w| w.current_tab()),
+				p.and_then(glib::Variant::get::<String>),
+			) else {
+				return;
+			};
+			python::insert_snippet(&t, &template);
+		});
+		self.win.add_action(&snippet);
+		self.actions.borrow_mut().insert("python-menu", snippet);
 		self.add_action("show-tools", |w| w.show_toolbox("tools"));
 		self.add_action("show-sorter", |w| w.show_toolbox("sorter"));
 		self.add_action("show-utilities", |w| w.show_toolbox("utilities"));
@@ -2234,8 +2247,9 @@ impl Window {
 			),
 			("python-rerun", editable && is(nspire_doc::AppKind::PythonShell)),
 			("python-clear-history", editable && is(nspire_doc::AppKind::PythonShell)),
+			("python-var", editable && is(nspire_doc::AppKind::PythonShell)),
 			(
-				"python-var",
+				"python-menu",
 				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
 			),
 		];
@@ -2451,15 +2465,14 @@ impl Window {
 		};
 		self.win.set_title(Some(&title));
 		self.status.doc_items.set_visible(tab.is_some());
-		// The Calculator's menu stays as it is (its expanders open or closed) while a Calculator is active.
-		let calc = tab
-			.as_ref()
-			.is_some_and(|t| t.active_kind() == Some(nspire_doc::AppKind::Calculator));
-		let keep = calc
-			&& self
-				.tools
-				.first_child()
-				.is_some_and(|c| c.widget_name() == "calc-tools");
+		// The Calculator's and the Python editor's menus stay as they are (expanders open or closed) while that
+		// application is active; they do not change with the document.
+		let fixed = match tab.as_ref().and_then(DocTab::active_kind) {
+			Some(nspire_doc::AppKind::Calculator) => Some("calc-tools"),
+			Some(nspire_doc::AppKind::PythonEditor) => Some("pyed-tools"),
+			_ => None,
+		};
+		let keep = fixed.is_some_and(|n| self.tools.first_child().is_some_and(|c| c.widget_name() == n));
 		while let Some(c) = self.tools.first_child().filter(|_| !keep) {
 			self.tools.remove(&c);
 		}
@@ -2489,8 +2502,8 @@ impl Window {
 					_ if keep => {}
 					Some(m) => {
 						let view = tools_view(&m);
-						if calc {
-							view.set_widget_name("calc-tools");
+						if let Some(n) = fixed {
+							view.set_widget_name(n);
 						}
 						self.tools.append(&view);
 					}

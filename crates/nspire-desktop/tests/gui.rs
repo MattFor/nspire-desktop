@@ -2628,6 +2628,39 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 	check(t.python.globals() == ["f", "x"], || format!("{:?}", t.python.globals()))?;
 	check(w.action_enabled("python-var"), || "python-var is disabled".into())?;
 	let shell = t.shell_views().first().cloned().ok_or("shell")?;
+	// The Shell's menu: TI's Tools, Edit and Variables; items the app lacks are insensitive.
+	check(t.python.run_globals() == ["f", "x"], || {
+		format!("{:?}", t.python.run_globals())
+	})?;
+	w.show_toolbox("tools");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	expand_all(root);
+	for label in [
+		"1:Rerun Last Program  (Ctrl+R)",
+		"7:Jump to Bottom (Ctrl+1)",
+		"9:More Modules",
+		"A:Variables",
+		"1:Vars: Last Run Program",
+		"2:Vars: All",
+	] {
+		find_label(root, label).ok_or_else(|| format!("no {label}"))?;
+	}
+	let editor_item = find_label(root, "2:Go to Python Editor").ok_or("no Go to Python Editor")?;
+	check(!editor_item.is_sensitive(), || {
+		"Go to Python Editor is sensitive".into()
+	})?;
+	activate_with(c, "python-menu", "len(\u{E007})")?;
+	check(
+		shell.entry.text() == "len(\u{E007})" && shell.entry.selection_bounds() == Some((4, 5)),
+		|| format!("{:?} {:?}", shell.entry.text(), shell.entry.selection_bounds()),
+	)?;
+	shell.entry.set_text("");
+	activate_with(c, "python-menu", "print( )\r")?;
+	check(
+		shell.entry.text() == "print( )" && shell.entry.selection_bounds() == Some((6, 7)),
+		|| format!("{:?} {:?}", shell.entry.text(), shell.entry.selection_bounds()),
+	)?;
+	shell.entry.set_text("");
 	WidgetExt::activate_action(&w.win, "win.python-var", Some(&"x".to_variant())).map_err(|e| e.to_string())?;
 	check(shell.entry.text() == "x", || shell.entry.text().to_string())?;
 	shell.entry.set_text("f()");
@@ -2637,7 +2670,12 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 	shell.entry.grab_focus();
 	c.h.xdotool(&["key", "Up"])?;
 	c.wait("recall", || shell.entry.text() == "f()")?;
-	w.activate("python-clear-history");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	find_label(root, "4:Clear History")
+		.and_then(|l| l.parent())
+		.and_downcast::<gtk::Button>()
+		.ok_or("no Clear History button")?
+		.emit_clicked();
 	check(t.python.transcript().is_empty(), || t.python.transcript())?;
 	shell.entry.set_text("x");
 	shell.entry.emit_activate();
@@ -2676,6 +2714,65 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 		})
 		.collect();
 	check(headings == ["Actions"], || format!("{headings:?}"))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// The Python editor's menu in Document Tools: TI's tree and keys, a snippet clicked into an empty program with its
+/// first field selected and replaced by a typed key, the fields stored in the program.
+fn editor_python_menu(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::PythonEditor {
+		name: "snip".into(),
+		source: String::new(),
+	});
+	let v = t.python_view().ok_or("python")?;
+	w.show_toolbox("tools");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	expand_all(root);
+	for label in [
+		"1:Actions",
+		"7:Install as Python module",
+		"2:Check Syntax & Save (Ctrl+B)",
+		"A:More Modules",
+		"B:TI Draw",
+		"H:I2C",
+	] {
+		find_label(root, label).ok_or_else(|| format!("no {label}"))?;
+	}
+	check(find_label(root, "A:Variables").is_none(), || {
+		"the editor has a Variables item".into()
+	})?;
+	let open_item = find_label(root, "2:Open...").ok_or("no Open...")?;
+	check(!open_item.is_sensitive(), || "Open... is sensitive".into())?;
+	let item = find_label(root, "4:for index in range(size):").ok_or("no for")?;
+	item.parent()
+		.and_downcast::<gtk::Button>()
+		.ok_or("no for button")?
+		.emit_clicked();
+	let b = v.buffer();
+	check(v.source() == "for \u{E008} in range(\u{E003}):\n  \u{E001}", || {
+		format!("{:?}", v.source())
+	})?;
+	check(
+		b.selection_bounds().map(|(s, e)| (s.offset(), e.offset())) == Some((4, 5)),
+		|| "the first field is not selected".into(),
+	)?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	type_keys(c, "i")?;
+	let want = "for i in range(\u{E003}):\n  \u{E001}";
+	check(v.source() == want, || format!("{:?}", v.source()))?;
+	c.wait("program stored", || {
+		t.doc
+			.borrow()
+			.file("snip.py")
+			.is_some_and(|f| f.data == want.as_bytes())
+	})?;
+	check(item.is_mapped(), || "storing rebuilt Document Tools".into())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -2882,14 +2979,15 @@ fn editor_read_only(c: &Ctx) -> Result<(), String> {
 	check(t.python_view().is_some_and(|v| !v.view.is_editable()), || {
 		"Python editor remains editable".into()
 	})?;
-	check(!w.action_enabled("python-run"), || "python-run is enabled".into())?;
-	check(!w.action_enabled("python-check"), || "python-check is enabled".into())?;
+	for action in ["python-run", "python-check", "python-menu"] {
+		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
+	}
 	t.go_to(PageId { problem: 0, page: 3 });
 	check(t.shell_views().first().is_some_and(|v| !v.entry.is_editable()), || {
 		"Python Shell input remains editable".into()
 	})?;
 	check(!w.action_enabled("python-reinit"), || "python-reinit is enabled".into())?;
-	for action in ["python-rerun", "python-clear-history", "python-var"] {
+	for action in ["python-rerun", "python-clear-history", "python-var", "python-menu"] {
 		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
 	}
 	check(t.bytes().map_err(|e| e.to_string())? == original, || {
@@ -3273,7 +3371,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 45] = [
+	let list: [(&'static str, Test); 46] = [
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -3308,6 +3406,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_python_screen", editor_python_screen),
 		("editor_python_tools", editor_python_tools),
 		("editor_python_module", editor_python_module),
+		("editor_python_menu", editor_python_menu),
 		("editor_calculator_history", editor_calculator_history),
 		("editor_calculator_menu", editor_calculator_menu),
 		("editor_catalog", editor_catalog),

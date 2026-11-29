@@ -54,6 +54,10 @@
   and `corrMat`.
 - Calculator: arithmetic with units and constants (`5_m+30_cm` is `5.3*_m`, `3_N*2_m` is `6.*_J`). `x≠2` stays
   unevaluated, a `system(…)` shows its equations, and `cSolve` lists complex solutions first, as TI does.
+- Python: Document Tools shows the editor's and the Shell's whole menus with TI's numbering. Built-ins, Math,
+  Random, TI PlotLib, TI Hub, TI Rover, More Modules and TI Draw insert their code at the cursor with the first
+  empty field selected; the empty fields are kept in the saved program.
+- Python Shell: Variables ▸ Vars: Last Run Program and Vars: All insert a variable name.
 
 ### Fixed
 

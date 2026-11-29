@@ -54,8 +54,12 @@ pub struct PythonState {
 	drawing: Cell<bool>,
 	/// The program Run last ran, for Rerun Last Program.
 	last: RefCell<Option<String>>,
-	/// The Shell's global names after the last command, for the Variables menu.
+	/// The Shell's global names after the last command, for Variables ▸ Vars: All.
 	globals: RefCell<Vec<String>>,
+	/// The global names when the last program run ended, for Variables ▸ Vars: Last Run Program.
+	run_globals: RefCell<Vec<String>>,
+	/// The command running is a program run.
+	from_run: Cell<bool>,
 	inputs: RefCell<Recall>,
 }
 
@@ -108,9 +112,14 @@ impl PythonState {
 		self.drawing.get()
 	}
 
-	/// The Shell's global names after the last command (the Variables menu).
+	/// The Shell's global names after the last command (Variables ▸ Vars: All).
 	pub fn globals(&self) -> Vec<String> {
 		self.globals.borrow().clone()
+	}
+
+	/// The global names when the last program run ended (Variables ▸ Vars: Last Run Program).
+	pub fn run_globals(&self) -> Vec<String> {
+		self.run_globals.borrow().clone()
 	}
 }
 
@@ -210,6 +219,7 @@ pub fn run(tab: &DocTab, stem: &str, source: &str) {
 	}
 	reset_screen(tab);
 	*tab.python.last.borrow_mut() = Some(stem.to_owned());
+	tab.python.from_run.set(true);
 	append(tab, &format!(">>>#Running {stem}.py\n>>>from {stem} import *\n"));
 	let ok = tab.python.session.borrow().as_ref().map(|s| s.run(stem, source));
 	match ok {
@@ -240,6 +250,7 @@ pub fn submit(tab: &DocTab, line: &str) {
 		return;
 	}
 	reset_screen(tab);
+	tab.python.from_run.set(false);
 	append(tab, &format!(">>>{line}\n"));
 	let ok = tab.python.session.borrow().as_ref().map(|s| s.exec(line));
 	match ok {
@@ -260,6 +271,7 @@ pub fn reinitialize(tab: &DocTab) {
 	tab.python.waiting.set(false);
 	clear_history(tab);
 	reset_screen(tab);
+	tab.python.run_globals.borrow_mut().clear();
 	set_globals(tab, Vec::new());
 }
 
@@ -284,6 +296,15 @@ pub fn rerun(tab: &DocTab) {
 		.map(|f| String::from_utf8_lossy(&f.data).into_owned());
 	if let Some(source) = source {
 		run(tab, &stem, &source);
+	}
+}
+
+/// A snippet from the Python menus (`model::pymenu`) at the cursor of the Python editor or the Shell's input line.
+pub fn insert_snippet(tab: &DocTab, template: &str) {
+	if let Some(v) = tab.python_view() {
+		v.insert_snippet(template);
+	} else if let Some(s) = tab.shell_view() {
+		s.insert_snippet(template);
 	}
 }
 
@@ -366,6 +387,9 @@ fn handle(tab: &DocTab, ev: Event) {
 		Event::Request(r) => request(tab, r),
 		Event::Finished { globals } => {
 			tab.python.running.set(false);
+			if tab.python.from_run.replace(false) {
+				tab.python.run_globals.borrow_mut().clone_from(&globals);
+			}
 			set_globals(tab, globals);
 		}
 		Event::Error(e) => {
@@ -529,7 +553,7 @@ fn request(tab: &DocTab, r: Request) {
 	}
 }
 
-/// Actions ▸ Install as Python Module: check the program's syntax, then save it as a module document,
+/// Actions ▸ Install as Python module: check the program's syntax, then save it as a module document,
 /// `/PyLib/<name>.tns`, on the handheld on `port` (the folder is created when missing), through the usual transfer
 /// with its progress and replace prompt.
 pub async fn install_module(w: Window, tab: DocTab, port: String) {
@@ -694,6 +718,11 @@ fn colour_tags(buffer: &gtk::TextBuffer) {
 			.foreground("#888a85")
 			.build(),
 		gtk::TextTag::builder().name("py-number").foreground("#c4a000").build(),
+		gtk::TextTag::builder()
+			.name("py-field")
+			.background("#d3d7cf")
+			.foreground("#888a85")
+			.build(),
 	] {
 		table.add(&tag);
 	}
@@ -701,10 +730,19 @@ fn colour_tags(buffer: &gtk::TextBuffer) {
 
 fn colour(buffer: &gtk::TextBuffer) {
 	let (start, end) = buffer.bounds();
-	for n in ["py-keyword", "py-string", "py-comment", "py-number"] {
+	for n in ["py-keyword", "py-string", "py-comment", "py-number", "py-field"] {
 		buffer.remove_tag_by_name(n, &start, &end);
 	}
 	let text = buffer.text(&start, &end, false);
+	// Empty snippet fields: grey boxes where TI draws grey hint words.
+	for (i, c) in text.chars().enumerate() {
+		if crate::model::pymenu::is_field(c) {
+			let at = buffer.iter_at_offset(i32::try_from(i).unwrap_or(i32::MAX));
+			let mut next = at;
+			next.forward_char();
+			buffer.apply_tag_by_name("py-field", &at, &next);
+		}
+	}
 	for (s, e, tok) in model::python_tokens(&text) {
 		let name = match tok {
 			Token::Keyword => "py-keyword",
@@ -819,6 +857,26 @@ impl EditorView {
 				Some(self.pane),
 			);
 		}
+	}
+
+	/// A snippet (`model::pymenu`) in place of the selection, its first field selected.
+	pub fn insert_snippet(&self, template: &str) {
+		if !self.view.is_editable() {
+			return;
+		}
+		let b = &self.buffer;
+		b.delete_selection(true, true);
+		let mut at = b.iter_at_mark(&b.get_insert());
+		let mut line = at;
+		line.set_line_offset(0);
+		let indent: String = b.text(&line, &at, false).chars().take_while(|&c| c == ' ').collect();
+		let (text, a, z) = crate::model::pymenu::snippet(template, &indent);
+		let offset = at.offset();
+		b.insert(&mut at, &text);
+		let iter = |n: usize| b.iter_at_offset(offset + i32::try_from(n).unwrap_or(0));
+		b.select_range(&iter(a), &iter(z));
+		self.view.grab_focus();
+		self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
 	}
 
 	/// The program buffer (tests type through it).
@@ -1325,6 +1383,25 @@ impl ShellView {
 		self.screen.queue_draw();
 		if focused {
 			self.focus();
+		}
+	}
+
+	/// A snippet (`model::pymenu`) in place of the input line's selection, its first field selected. Its final
+	/// line break is left out: Enter ends the line.
+	pub fn insert_snippet(&self, template: &str) {
+		if !self.entry.is_editable() {
+			return;
+		}
+		let (text, a, z) = crate::model::pymenu::snippet(template.trim_end_matches(['\r', '\n']), "");
+		self.entry.delete_selection();
+		let start = self.entry.position();
+		let mut at = start;
+		self.entry.insert_text(&text, &mut at);
+		self.entry.grab_focus();
+		let n = |i: usize| start + i32::try_from(i).unwrap_or(0);
+		self.entry.select_region(n(a), n(z));
+		if a == z {
+			self.entry.set_position(n(a));
 		}
 	}
 
