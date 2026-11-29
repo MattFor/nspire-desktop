@@ -117,6 +117,8 @@ pub struct TabInner {
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,
+	/// Set once a variable changed: math box results stored before may be out of date.
+	pub vars_changed: Cell<bool>,
 	/// The document's Python session, transcript and Shell state.
 	pub python: python::PythonState,
 }
@@ -212,6 +214,7 @@ impl DocTab {
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
+			vars_changed: Cell::new(false),
 			python: python::PythonState::default(),
 		}));
 		t.place_content();
@@ -500,6 +503,7 @@ impl DocTab {
 				}
 				Change::Variables { problem, .. } => {
 					variables = true;
+					self.vars_changed.set(true);
 					if !cas_sync {
 						self.cas.borrow_mut().remove(problem);
 					}

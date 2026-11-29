@@ -295,10 +295,12 @@ impl NotesView {
 		v
 	}
 
-	/// Each box shows its stored result; active boxes without one are evaluated (shown, not stored).
+	/// Each box shows its stored result; active boxes without one, or all once a variable changed, are evaluated
+	/// (shown, not stored).
 	fn show_results(&self) {
+		let stale = self.tab.upgrade().is_some_and(|t| t.vars_changed.get());
 		for (entry, result, active) in self.boxes() {
-			if !self.show_stored(&entry, &result) && active {
+			if (!self.show_stored(&entry, &result) || stale) && active {
 				self.evaluate_box(&entry, &result, None);
 			}
 		}

@@ -2135,6 +2135,61 @@ fn editor_notes_stored_result(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// A stored result gives way to the current value once a variable changed: back on the page, an active box shows
+/// what it evaluates to now, not the result stored before the change.
+fn editor_notes_result_follows_variables(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	w.activate("notes-math-box");
+	let m = v.math_boxes().pop().ok_or("no math box")?;
+	m.set_text("a+1");
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("result stored", || {
+		stored_notes(&t).is_ok_and(|n| {
+			n.paragraphs
+				.iter()
+				.flat_map(|p| p.items.iter())
+				.any(|i| matches!(i, nspire_doc::apps::Inline::Math(m) if m.result().is_some()))
+		})
+	})?;
+	// Undo takes the stored result away and Redo brings back exactly what was stored.
+	let stored = format!("{:?}", stored_notes(&t)?);
+	w.activate("undo");
+	c.wait("result undone", || {
+		stored_notes(&t).is_ok_and(|n| {
+			!n.paragraphs
+				.iter()
+				.flat_map(|p| p.items.iter())
+				.any(|i| matches!(i, nspire_doc::apps::Inline::Math(m) if m.result().is_some()))
+		})
+	})?;
+	w.activate("redo");
+	c.wait("result redone", || {
+		stored_notes(&t).is_ok_and(|n| format!("{n:?}") == stored)
+	})?;
+	t.insert_page();
+	t.insert_app(NewApp::Calculator);
+	c.wait("page 1.2", || {
+		t.page() == PageId { problem: 0, page: 1 } && t.calc_view().is_some()
+	})?;
+	calc_type(c, "a:=5", false)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("Notes page again", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	c.wait("the box shows the new value", || {
+		v.results().first().is_some_and(|r| r == "6")
+	})
+	.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 /// The Actions menu: disabled states in text, Approximate (Ctrl+Enter), Evaluate, Deactivate All and Activate All.
 fn editor_notes_actions(c: &Ctx) -> Result<(), String> {
 	use nspire_doc::apps::Inline;
@@ -3371,7 +3426,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 46] = [
+	let list: [(&'static str, Test); 47] = [
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -3415,6 +3470,10 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_notes_tools", editor_notes_tools),
 		("editor_notes_math_box", editor_notes_math_box),
 		("editor_notes_stored_result", editor_notes_stored_result),
+		(
+			"editor_notes_result_follows_variables",
+			editor_notes_result_follows_variables,
+		),
 		("editor_notes_chem_box", editor_notes_chem_box),
 		("editor_notes_actions", editor_notes_actions),
 		("editor_corpus", editor_corpus),

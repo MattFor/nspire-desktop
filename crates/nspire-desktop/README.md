@@ -282,7 +282,8 @@ NSPIRE_HW=1 NSPIRE_HW_LOCK=/path/to/lock cargo test -p nspire-desktop --test har
     14 and 16 follow the list position (not seen in files). The dialog is a window over the document (TI draws
     it in the page). How Hide Input lets the input be edited again, Wrap expressions and the warning indicator
     are not honoured or not known;
-  - Chem boxes: every digit becomes a subscript, also a coefficient or a charge (only `H2O+O2` is recorded); a
+  - Chem boxes: a digit after a letter, a bracket or another subscript digit becomes a subscript, a leading
+    coefficient stays as typed, and a charge is not formatted (only `H2O+O2` is recorded); a
     new box's text has no format run of its own (TI's has one); the box is a plain text field: what TI's chem
     box does with other keys (`^`, `-`) is not recorded; typing in a chem box from a TI document formats its
     whole text, so a plain digit or an unspaced `+` already in it changes too;
@@ -307,8 +308,8 @@ NSPIRE_HW=1 NSPIRE_HW_LOCK=/path/to/lock cargo test -p nspire-desktop --test har
     lost when they change the page it is on.
   - A math box's result is stored when the box is evaluated with Enter, Ctrl+Enter, Evaluate or Approximate. A
     box evaluated again because variables changed, or because it was activated, shows the new result but keeps
-    the stored one until it is evaluated that way; the stored one shows again whenever the page is drawn again
-    (another page, Undo, Math Box Attributes). Undo right after Enter takes back only the stored result, so the
+    the stored one until it is evaluated that way. A page drawn again shows the stored results, and once a
+    variable has changed in the open document its active boxes are evaluated again for display. Undo right after Enter takes back only the stored result, so the
     box, evaluated again for display, looks unchanged. Editing a box's text, or changing its Display Digits or Angle
     or choosing No Calculation, resets it to TI's never-evaluated form (`comp="1"`, no result). An evaluation
     error is not stored (tns-format 7.1 records results only).

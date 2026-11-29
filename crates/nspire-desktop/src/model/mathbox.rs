@@ -117,7 +117,15 @@ pub fn chem_text(typed: &str) -> String {
 	let mut out = String::new();
 	for c in typed.chars() {
 		match c {
-			'0'..='9' => out.extend(char::from_u32(0x2080 + u32::from(c) - u32::from('0'))),
+			// Only a count after an element, a bracket or another count; a leading digit is a coefficient.
+			'0'..='9'
+				if out
+					.chars()
+					.last()
+					.is_some_and(|p| p.is_alphabetic() || matches!(p, ')' | ']' | '\u{2080}'..='\u{2089}')) =>
+			{
+				out.extend(char::from_u32(0x2080 + u32::from(c) - u32::from('0')));
+			}
 			'+' => {
 				out.truncate(out.trim_end_matches(' ').len());
 				out.push_str(" + ");
@@ -162,6 +170,9 @@ mod tests {
 		assert_eq!(chem_text("CO2  +  H2O"), "CO\u{2082} + H\u{2082}O");
 		assert_eq!(chem_text("C6H12O6"), "C\u{2086}H\u{2081}\u{2082}O\u{2086}");
 		assert_eq!(chem_text("Na+"), "Na + ");
+		// A digit that does not follow an element or a bracket is a coefficient and stays as typed.
+		assert_eq!(chem_text("2H2+O2"), "2H\u{2082} + O\u{2082}");
+		assert_eq!(chem_text("Ca(OH)2"), "Ca(OH)\u{2082}");
 	}
 
 	#[test]
