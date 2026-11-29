@@ -2,9 +2,10 @@
 
 This describes the parts of TI's desktop software that Nspire Desktop will mimic, precisely enough to build
 from. It covers the window frame, the Content Explorer (computer and connected-handheld file panes), screen
-capture, handheld information, OS update and the preferences and shortcuts around them. The document editor
-is only outlined (section 12) so a later phase can decide what to copy. Section 13 gives the recommendation:
-what to copy 1:1, what to adapt to GTK 4 and Linux, what to leave out, and what we must not copy.
+capture, handheld information, OS update and the preferences and shortcuts around them. Section 12 covers the
+document editor: menus, Catalog, Finance Solver, Python, page layouts and Notes as TI 6.3 shows them.
+Section 13 gives the recommendation: what to copy 1:1, what to adapt to GTK 4 and Linux, what to leave out,
+and what we must not copy.
 
 All layouts are described in words and ASCII. No TI artwork, icons or screenshots are in this repository.
 
@@ -711,7 +712,7 @@ with the TI logo. Bottom: link `Software Data Policy` left, `OK` right. No inter
 No device-info dialog (section 4), no backup, no live screen view, no folder tree (only the Look in chain),
 no Type or Modified column in Content Explorer, no drag out of the program for handheld files.
 
-## 12. Document editor and emulator (later phases, outline only)
+## 12. Document editor and emulator
 
 ### 12.1 Documents
 
@@ -753,6 +754,1126 @@ Utilities is an accordion: `Math Templates` (grid, `Double-click on icon to inse
 `Symbols`, `Catalog`, `Math Operators`, `Unit Conversions`, `Libraries` (`45`). The formatting toolbar (app menu,
 fill/line/text colour, font, size, A+/A−, B I U, superscript, subscript, strike) sits above the work area and
 collapses with `▲`. Document Preview switches Handheld/Computer rendering without changing the page size.
+
+### 12.6 How the editor sections were observed
+
+Sections 12.6-12.14 were written on 2026-11-28 from 6.3.0.119 itself and from its resource files, for the
+editor of Nspire Desktop. Tags:
+
+| Tag                  | Source                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **[TI]**             | seen in the running program (private 1600 × 1000 display, Handheld page size, default document settings); inserted text read back through the clipboard (Ctrl+A, Ctrl+C after typing a marker at the caret); saved forms decoded from documents TI saved                                                                                                                                               |
+| `[str: phoenix/APP]` | the native string tables `res/res.zip` → `phoenix/<app>/locales/en/strings.res` (`scpd` Calculator, `ntpd` Notes, `pyed` Python, `ctlg` Catalog, `math` inserted names, `mwiz` math wizards, `syst` system). Format: u32 string count, u32 byte total, then per string a u32 byte length and UTF-8 bytes. The Catalog indexes `ctlg/locales/en/{all,math,units,2dtemplates}.res` are described in 12.8 |
+
+- The applications (everything inside the page) take their strings from the `en` tables: US spelling,
+  `Greatest Common Divisor`. The Java frame around them follows `locale.properties`, which is `locale=en`,
+  `country=GB` on this install, so the Utilities bars read `Maths Templates`, `Catalogue`, `Maths Operators`
+  **[TI]**; the US strings (`docfw.jar` → `strings.properties`) say `Math Templates`, `Catalog`,
+  `Math Operators`. This document gives the US strings. `phoenix/*/locales/en_GB` has the British variants
+  (`Highest Common Factor`, `Maths Box`, `Programme`).
+- Private Use Area characters are written `{U+F008}`. TI draws them with its own fonts. From the Catalog
+  `[str: phoenix/ctlg]`: U+F008 is the derivative d, U+F001 the radian mark, U+F040 the gradian mark, U+F021
+  the statistics F (as in `F Pdf`), U+F042 a number the user fills in (the template name `{U+F042}th root`).
+  U+F002 is what `Transpose` inserts **[TI]**, U+F000 the EE mark (`tns-format.md` §7.13).
+- In inserted text `▮` marks where the caret is left; `⏎` is a line break.
+
+### 12.7 Application menus
+
+**Common to every application [TI].** The wrench button `▾` at the left end of the format bar opens the menu of
+the application that has the focus; the Document Tools tab (12.5) shows the same tree as an expandable list headed
+by the application name (`Calculator`, with a collapse chevron). Menu items read `N:Label`: digits `1`-`9`, then
+`A`, `B`, … in capitals. Top-level items have a 16 px icon, submenu items none; a submenu has `▸`. Pressing the
+item's digit or letter selects it. A submenu opens with its first item selected, and Up on the first item wraps
+to the last. In TI's Swing menus a key that no item of the open submenu has acts on the parent menu's item with
+that key; do not copy that. Items ending in `...` open a dialog drawn inside the page in the handheld style
+(title in bold, labelled fields, `OK` and `Cancel`), not a separate window; Escape closes it.
+
+**Context menu [TI].** A handheld-style numbered menu drawn in the page. In the Calculator, right-click in the
+history area or on the entry line, with text in the entry line and an empty history: `1 Math Actions ▸`,
+`2 Clear History`, `3 Cut`, `4 Copy`, `5 Paste`, `6 Delete`, `7 Select Variable ▸`, `8 Symbols...`,
+`9 Math Templates...`, with a separator after `Clear History`; `Clear History`, `Cut`, `Copy` and `Delete`
+greyed. The keyboard's Menu key, pressed with an empty entry line, gave the same list without `Math Actions`,
+from `1 Clear History` to `8 Math Templates...`; which of the two differences removes `Math Actions` was not
+separated.
+
+### 12.8 Calculator menu
+
+The whole tree below was walked key by key on an empty Calculator **[TI]**. A leaf shows what it put in the
+entry line, with the caret as `▮`; `(dialog)` opens an in-page dialog; `(action, inserts nothing)` runs at once.
+Labels are exact; the `...` of dialog items is three full stops.
+
+What the insertions have in common **[TI]**:
+
+- Functions come with both parentheses and the caret between them (`factor(▮)`); commands end in a space
+  (`Define ▮`, `DelVar ▮`, `SortA ▮`).
+- A postfix operator on an empty entry line is preceded by `Ans` (`Ans▶Decimal▮`, `Ans!▮`, `Ans▶ln▮`).
+- Templates are 2D: the linear text below is what Ctrl+C copies, with empty fields. The caret starts in the field
+  TI asks for first, which is not the first argument: the variable of the derivative (`{U+F008}(,▮)`, drawn
+  d/d▮(□)), of the limit and of sum and product, and the lower limit of the integral.
+- `Approximate to Fraction` brings its default tolerance: `Ans▶approxFraction(5.{U+F000}−14)▮`.
+- With the entry line's text selected, a function item wraps the selection: `Zeros` on a selected `Q` gave
+  `zeros(Q)`, all of it selected. Ctrl+A, Delete on `factor(Q)` left `Q` (Delete removes the function and keeps
+  its argument); a second Ctrl+A, Delete emptied the line.
+- `Recall Definition` with no variables opens a small list at the caret holding a grey `<none>`.
+- `Clear a-z...` opens the in-page dialog `Clear a-z` with the text `Clear 1-character variables a-z?` and the
+  buttons `OK` (default, blue) and `Cancel`.
+- `Derivative at a Point...` opens `Derivative at a Point` with `Variable:` (preset `x`, selected), `Value:`,
+  `Derivative:` (a choice showing `1st Derivative`, with `▸`), `OK`, `Cancel`.
+
+- `1:Actions`
+  - `1:Define` → `Define ▮`
+  - `2:Recall Definition` (a list of the defined names at the caret; a grey `<none>` when there are none)
+  - `3:Delete Variable` → `DelVar ▮`
+  - `4:Clear a-z...` (dialog)
+  - `5:Clear History` (action, inserts nothing)
+  - `6:Insert Comment` → `©▮`
+  - `7:Library`
+    - `1:Refresh Libraries` (action, inserts nothing)
+    - `2:Insert "\" character` → `\▮`
+    - `3:Create Library Shortcut` → `libShortcut(▮)`
+    - `4:Define LibPriv` → `Define LibPriv ▮`
+    - `5:Define LibPub (Show in Catalog)` → `Define LibPub ▮`
+  - `8:Lock`
+    - `1:Lock Variable` → `Lock ▮`
+    - `2:Unlock Variable` → `Unlock ▮`
+    - `3:Get Lock Info` → `getLockInfo(▮)`
+- `2:Number`
+  - `1:Convert to Decimal` → `Ans▶Decimal▮`
+  - `2:Approximate to Fraction` → `Ans▶approxFraction(5.{U+F000}−14)▮`
+  - `3:Factor` → `factor(▮)`
+  - `4:Least Common Multiple` → `lcm(▮)`
+  - `5:Greatest Common Divisor` → `gcd(▮)`
+  - `6:Remainder` → `remain(▮)`
+  - `7:Fraction Tools`
+    - `1:Proper Fraction` → `propFrac(▮)`
+    - `2:Get Numerator` → `getNum(▮)`
+    - `3:Get Denominator` → `getDenom(▮)`
+    - `4:Common Denominator` → `comDenom(▮)`
+  - `8:Number Tools`
+    - `1:Round` → `round(▮)`
+    - `2:Integer Part` → `iPart(▮)`
+    - `3:Fractional Part` → `fPart(▮)`
+    - `4:Sign` → `sign(▮)`
+    - `5:Mod` → `mod(▮)`
+    - `6:Floor` → `floor(▮)`
+    - `7:Ceiling` → `ceiling(▮)`
+  - `9:Complex Number Tools`
+    - `1:Complex Conjugate` → `conj(▮)`
+    - `2:Real Part` → `real(▮)`
+    - `3:Imaginary Part` → `imag(▮)`
+    - `4:Polar Angle` → `angle(▮)`
+    - `5:Magnitude` → `abs(▮)`
+    - `6:Convert to Polar` → `Ans▶Polar▮`
+    - `7:Convert to Rectangular` → `Ans▶Rect▮`
+- `3:Algebra`
+  - `1:Solve` → `solve(▮)`
+  - `2:Factor` → `factor(▮)`
+  - `3:Expand` → `expand(▮)`
+  - `4:Zeros` → `zeros(▮)`
+  - `5:Complete the Square` → `completeSquare(▮)`
+  - `6:Numerical Solve` → `nSolve(▮)`
+  - `7:Solve System of Equations`
+    - `1:Solve System of Equations...` (dialog)
+    - `2:Solve System of Linear Equations...` (dialog)
+  - `8:Polynomial Tools`
+    - `1:Find Roots of Polynomial...` (dialog)
+    - `2:Real Roots of Polynomial` → `polyRoots(▮)`
+    - `3:Complex Roots of Polynomial` → `cPolyRoots(▮)`
+    - `4:Remainder of Polynomial` → `polyRemainder(▮)`
+    - `5:Quotient of Polynomial` → `polyQuotient(▮)`
+    - `6:Greatest Common Divisor` → `polyGcd(▮)`
+    - `7:Coefficients of Polynomial` → `polyCoeffs(▮)`
+    - `8:Degree of Polynomial` → `polyDegree(▮)`
+  - `9:Fraction Tools`
+    - `1:Proper Fraction` → `propFrac(▮)`
+    - `2:Get Numerator` → `getNum(▮)`
+    - `3:Get Denominator` → `getDenom(▮)`
+    - `4:Common Denominator` → `comDenom(▮)`
+  - `A:Convert Expression`
+    - `1:Convert to ln` → `Ans▶ln▮`
+    - `2:Convert to logbase` → `Ans▶logbase(▮)`
+    - `3:Convert to exp` → `Ans▶exp▮`
+    - `4:Convert to sin` → `Ans▶sin▮`
+    - `5:Convert to cos` → `Ans▶cos▮`
+  - `B:Trigonometry`
+    - `1:Expand` → `tExpand(▮)`
+    - `2:Collect` → `tCollect(▮)`
+  - `C:Complex`
+    - `1:Solve` → `cSolve(▮)`
+    - `2:Factor` → `cFactor(▮)`
+    - `3:Zeros` → `cZeros(▮)`
+  - `D:Extract`
+    - `1:Left` → `left(▮)`
+    - `2:Right` → `right(▮)`
+- `4:Calculus`
+  - `1:Derivative` → `{U+F008}(,▮)`
+  - `2:Derivative at a Point...` (dialog)
+  - `3:Integral` → `∫(,,▮,)`
+  - `4:Limit` → `lim(,▮,)`
+  - `5:Sum` → `∑(,▮,,)`
+  - `6:Product` → `∏(,▮,,)`
+  - `7:Function Minimum` → `fMin(▮)`
+  - `8:Function Maximum` → `fMax(▮)`
+  - `9:Tangent Line` → `tangentLine(▮)`
+  - `A:Normal Line` → `normalLine(▮)`
+  - `B:Arc Length` → `arcLen(▮)`
+  - `C:Series`
+    - `1:Taylor Polynomial` → `taylor(▮)`
+    - `2:Generalized Series` → `series(▮)`
+    - `3:Dominant Term` → `dominantTerm(▮)`
+  - `D:Differential Equation Solver...` (dialog)
+  - `E:Implicit Differentiation` → `impDif(▮)`
+  - `F:Numerical Calculations`
+    - `1:Numerical Derivative at a Point` → `nDerivative(▮)`
+    - `2:Central Difference Quotient with Step` → `centralDiff(▮)`
+    - `3:Numerical Integral` → `nInt(▮)`
+    - `4:Numerical Function Minimum` → `nfMin(▮)`
+    - `5:Numerical Function Maximum` → `nfMax(▮)`
+- `5:Probability`
+  - `1:Factorial (!)` → `Ans!▮`
+  - `2:Permutations` → `nPr(▮)`
+  - `3:Combinations` → `nCr(▮)`
+  - `4:Random`
+    - `1:Number` → `rand(▮)`
+    - `2:Integer` → `randInt(▮)`
+    - `3:Binomial` → `randBin(▮)`
+    - `4:Normal` → `randNorm(▮)`
+    - `5:Sample` → `randSamp(▮)`
+    - `6:Seed` → `RandSeed ▮`
+  - `5:Distributions`
+    - `1:Normal Pdf...` (dialog)
+    - `2:Normal Cdf...` (dialog)
+    - `3:Inverse Normal...` (dialog)
+    - `4:t Pdf...` (dialog)
+    - `5:t Cdf...` (dialog)
+    - `6:Inverse t...` (dialog)
+    - `7:χ² Pdf...` (dialog)
+    - `8:χ² Cdf...` (dialog)
+    - `9:Inverse χ²...` (dialog)
+    - `A:Binomial Pdf...` (dialog)
+    - `B:Binomial Cdf...` (dialog)
+    - `C:Inverse Binomial...` (dialog)
+    - `D:Inverse Binomial N...` (dialog)
+    - `E:{U+F021} Pdf...` (dialog)
+    - `F:{U+F021} Cdf...` (dialog)
+    - `G:Inverse {U+F021}...` (dialog)
+    - `H:Geometric Pdf...` (dialog)
+    - `I:Geometric Cdf...` (dialog)
+    - `J:Poisson Pdf...` (dialog)
+    - `K:Poisson Cdf...` (dialog)
+- `6:Statistics`
+  - `1:Stat Calculations`
+    - `1:One-Variable Statistics...` (dialog)
+    - `2:Two-Variable Statistics...` (dialog)
+    - `3:Linear Regression (mx+b)...` (dialog)
+    - `4:Linear Regression (a+bx)...` (dialog)
+    - `5:Median-Median Line...` (dialog)
+    - `6:Quadratic Regression...` (dialog)
+    - `7:Cubic Regression...` (dialog)
+    - `8:Quartic Regression...` (dialog)
+    - `9:Power Regression...` (dialog)
+    - `A:Exponential Regression...` (dialog)
+    - `B:Logarithmic Regression...` (dialog)
+    - `C:Sinusoidal Regression...` (dialog)
+    - `D:Logistic Regression (d=0)...` (dialog)
+    - `E:Logistic Regression (d≠0)...` (dialog)
+    - `F:Multiple Linear Regression...` (dialog)
+    - `G:Correlation Matrix` → `corrMat(▮)`
+  - `2:Stat Results` → `Stat.results▮`
+  - `3:List Math`
+    - `1:Minimum` → `min(▮)`
+    - `2:Maximum` → `max(▮)`
+    - `3:Mean` → `mean(▮)`
+    - `4:Median` → `median(▮)`
+    - `5:Sum of Elements` → `sum(▮)`
+    - `6:Product of Elements` → `product(▮)`
+    - `7:Sample Standard Deviation` → `stDevSamp(▮)`
+    - `8:Sample Variance` → `varSamp(▮)`
+    - `9:Population Standard Deviation` → `stDevPop(▮)`
+    - `A:Population Variance` → `varPop(▮)`
+  - `4:List Operations`
+    - `1:Sort Ascending` → `SortA ▮`
+    - `2:Sort Descending` → `SortD ▮`
+    - `3:Cumulative Sum List` → `cumulativeSum(▮)`
+    - `4:Fill` → `Fill ▮`
+    - `5:Sequence` → `seq(▮)`
+    - `6:Difference List` → `ΔList(▮)`
+    - `7:Augment` → `augment(▮)`
+    - `8:Convert List to Matrix` → `list▶mat(▮)`
+    - `9:Convert Matrix to List` → `mat▶list(▮)`
+    - `A:Left` → `left(▮)`
+    - `B:Mid` → `mid(▮)`
+    - `C:Right` → `right(▮)`
+  - `5:Distributions`
+    - `1:Normal Pdf...` (dialog)
+    - `2:Normal Cdf...` (dialog)
+    - `3:Inverse Normal...` (dialog)
+    - `4:t Pdf...` (dialog)
+    - `5:t Cdf...` (dialog)
+    - `6:Inverse t...` (dialog)
+    - `7:χ² Pdf...` (dialog)
+    - `8:χ² Cdf...` (dialog)
+    - `9:Inverse χ²...` (dialog)
+    - `A:Binomial Pdf...` (dialog)
+    - `B:Binomial Cdf...` (dialog)
+    - `C:Inverse Binomial...` (dialog)
+    - `D:Inverse Binomial N...` (dialog)
+    - `E:{U+F021} Pdf...` (dialog)
+    - `F:{U+F021} Cdf...` (dialog)
+    - `G:Inverse {U+F021}...` (dialog)
+    - `H:Geometric Pdf...` (dialog)
+    - `I:Geometric Cdf...` (dialog)
+    - `J:Poisson Pdf...` (dialog)
+    - `K:Poisson Cdf...` (dialog)
+  - `6:Confidence Intervals`
+    - `1:z Interval...` (dialog)
+    - `2:t Interval...` (dialog)
+    - `3:2-Sample z Interval...` (dialog)
+    - `4:2-Sample t Interval...` (dialog)
+    - `5:1-Prop z Interval...` (dialog)
+    - `6:2-Prop z Interval...` (dialog)
+    - `7:Linear Reg t Intervals...` (dialog)
+    - `8:Multiple Reg Intervals...` (dialog)
+  - `7:Stat Tests`
+    - `1:z Test...` (dialog)
+    - `2:t Test...` (dialog)
+    - `3:2-Sample z Test...` (dialog)
+    - `4:2-Sample t Test...` (dialog)
+    - `5:1-Prop z Test...` (dialog)
+    - `6:2-Prop z Test...` (dialog)
+    - `7:χ² GOF...` (dialog)
+    - `8:χ² 2-way Test...` (dialog)
+    - `9:2-Sample {U+F021} Test...` (dialog)
+    - `A:Linear Reg t Test...` (dialog)
+    - `B:Multiple Reg Tests...` (dialog)
+    - `C:ANOVA...` (dialog)
+    - `D:ANOVA 2-Way...` (dialog)
+- `7:Matrix & Vector`
+  - `1:Create`
+    - `1:Matrix...` (dialog)
+    - `2:Zero Matrix` → `newMat(▮)`
+    - `3:Identity` → `identity(▮)`
+    - `4:Diagonal` → `diag(▮)`
+    - `5:Random Matrix` → `randMat(▮)`
+    - `6:Fill` → `Fill ▮`
+    - `7:Submatrix` → `subMat(▮)`
+    - `8:Augment` → `augment(▮)`
+    - `9:Column Augment` → `colAugment(▮)`
+    - `A:Construct Matrix` → `constructMat(▮)`
+  - `2:Transpose` → `Ans{U+F002}▮`
+  - `3:Determinant` → `det(▮)`
+  - `4:Row-Echelon Form` → `ref(▮)`
+  - `5:Reduced Row-Echelon Form` → `rref(▮)`
+  - `6:Simultaneous` → `simult(▮)`
+  - `7:Norms`
+    - `1:Norm` → `norm(▮)`
+    - `2:Row` → `rowNorm(▮)`
+    - `3:Column` → `colNorm(▮)`
+  - `8:Dimensions`
+    - `1:Matrix` → `dim(▮)`
+    - `2:Row` → `rowDim(▮)`
+    - `3:Column` → `colDim(▮)`
+  - `9:Row Operations`
+    - `1:Swap Rows` → `rowSwap(▮)`
+    - `2:Row Add` → `rowAdd(▮)`
+    - `3:Multiply Row` → `mRow(▮)`
+    - `4:Multiply Row & Add` → `mRowAdd(▮)`
+  - `A:Element Operations`
+    - `1:Dot Add` → `Ans.+▮`
+    - `2:Dot Subtract` → `Ans.-▮`
+    - `3:Dot Multiply` → `Ans.*▮`
+    - `4:Dot Divide` → `Ans./▮`
+    - `5:Dot Power` → `Ans.^▮`
+  - `B:Advanced`
+    - `1:Trace` → `trace(▮)`
+    - `2:LU Decomposition` → `LU ▮`
+    - `3:QR Decomposition` → `QR ▮`
+    - `4:Eigenvalues` → `eigVl(▮)`
+    - `5:Eigenvectors` → `eigVc(▮)`
+    - `6:Characteristic Polynomial` → `charPoly(▮)`
+  - `C:Vector`
+    - `1:Unit Vector` → `unitV(▮)`
+    - `2:Cross Product` → `crossP(▮)`
+    - `3:Dot Product` → `dotP(▮)`
+    - `4:Convert to Polar` → `Ans▶Polar▮`
+    - `5:Convert to Rectangular` → `Ans▶Rect▮`
+    - `6:Convert to Cylindrical` → `Ans▶Cylind▮`
+    - `7:Convert to Spherical` → `Ans▶Sphere▮`
+- `8:Finance`
+  - `1:Finance Solver...` (dialog)
+  - `2:TVM Functions`
+    - `1:Number of Periods` → `tvmN(▮)`
+    - `2:Interest Rate per Year` → `tvmI(▮)`
+    - `3:Present Value` → `tvmPV(▮)`
+    - `4:Payment Amount` → `tvmPmt(▮)`
+    - `5:Future Value` → `tvmFV(▮)`
+  - `3:Amortization`
+    - `1:Amortization Table` → `amortTbl(▮)`
+    - `2:Balance` → `bal(▮)`
+    - `3:Interest Paid` → `ΣInt(▮)`
+    - `4:Principal Paid` → `ΣPrn(▮)`
+  - `4:Cash Flows`
+    - `1:Net Present Value` → `npv(▮)`
+    - `2:Internal Rate of Return` → `irr(▮)`
+    - `3:Modified Internal Rate of Return` → `mirr(▮)`
+  - `5:Interest Conversion`
+    - `1:Nominal Interest Rate` → `nom(▮)`
+    - `2:Effective Interest Rate` → `eff(▮)`
+  - `6:Days between Dates`
+    - `1:Month Day Format` → `dbd_MDY({▮},{})`
+    - `2:Day Month Format` → `dbd_DMY({▮},{})`
+- `9:Functions & Programs`
+  - `1:Program Editor`
+    - `1:New...` (dialog)
+    - `2:Open...` (dialog)
+    - `3:Import...` (dialog)
+    - `4:View...` (dialog)
+  - `2:Func...EndFunc` → `Func⏎:  ▮⏎:EndFunc`
+  - `3:Prgm...EndPrgm` → `Prgm⏎:  ▮⏎:EndPrgm`
+  - `4:Local` → `Local ▮`
+  - `5:Control`
+    - `1:If` → `If ▮`
+    - `2:If...Then...EndIf` → `If ▮ Then::EndIf`
+    - `3:If...Then...Else...EndIf` → `If ▮ Then::Else::EndIf`
+    - `4:ElseIf...Then` → `ElseIf ▮ Then:`
+    - `5:For...EndFor` → `For ▮,,::EndFor`
+    - `6:While...EndWhile` → `While ▮::EndWhile`
+    - `7:Loop...EndLoop` → `Loop:▮:EndLoop`
+    - `8:Try...Else...EndTry` → `Try:▮:Else::EndTry`
+    - `9:ClrErr` → `ClrErr▮`
+    - `A:PassErr` → `PassErr▮`
+    - `B:errCode` → `errCode▮`
+    - `C:warnCodes` → `warnCodes(▮)`
+    - `D:Wait` → `Wait ▮`
+  - `6:Transfer`
+    - `1:Return` → `Return ▮`
+    - `2:Cycle` → `Cycle▮`
+    - `3:Exit` → `Exit▮`
+    - `4:Lbl` → `Lbl ▮`
+    - `5:GoTo Lbl` → `Goto ▮`
+    - `6:Stop` → `Stop▮`
+  - `7:I/O`
+    - `1:Disp` → `Disp ▮`
+    - `2:DispAt` → `DispAt ▮`
+    - `3:Request` → `Request ▮`
+    - `4:RequestStr` → `RequestStr ▮`
+    - `5:Text` → `Text ▮`
+    - `6:getKey` → `getKey(▮)`
+    - `7:Get` → `Get ▮`
+    - `8:GetStr` → `GetStr ▮`
+    - `9:Send` → `Send ▮`
+    - `A:RefreshProbeVars` → `RefreshProbeVars ▮`
+  - `8:Mode`
+    - `1:Display Digits`: `1:Float`, `2:Float1` … `D:Float12`, `E:Fix0` … `Q:Fix12` (26 items)
+    - `2:Angle`: `1:Radian`, `2:Degree`, `3:Gradian`
+    - `3:Exponential Format`: `1:Normal`, `2:Scientific`, `3:Engineering`
+    - `4:Real or Complex`: `1:Real`, `2:Rectangular`, `3:Polar`
+    - `5:Auto or Approx`: `1:Auto`, `2:Approximate`, `3:Exact`
+    - `6:Vector Format`: `1:Rectangular`, `2:Cylindrical`, `3:Spherical`
+    - `7:Base`: `1:Decimal`, `2:Hex`, `3:Binary`
+    - `8:Unit System`: `1:SI`, `2:Eng/US`
+    - Each item of submenus 1-8 inserts `setMode(m,v)▮`, m being the submenu's number and v the item's
+      position: seen `setMode(1,1)▮` (Float), `setMode(1,2)▮` (Float1), `setMode(1,15)▮` (Fix1),
+      `setMode(1,26)▮` (Fix12), `setMode(2,1)▮` to `setMode(2,3)▮`, `setMode(4,3)▮` (Polar), `setMode(8,2)▮`
+      (Eng/US). Labels of 3-8 `[str: phoenix/scpd]`.
+    - `9:Get Mode` → `getMode(▮)`
+    - `A:Get Language Info` → `getLangInfo()▮`
+    - `B:Get Platform Info` → `getPlatform(▮)`
+  - `9:Add New Line` (action, inserts nothing)
+
+### 12.9 Catalog
+
+The handheld's Catalog has numbered tabs; the desktop shows the same lists as separate bars of the Utilities
+accordion (12.5). The data is in `docs/catalog.tsv` (columns `tab`, `category`, `name`, `insert`, `wizard`,
+`syntax`; one row per entry; a line break inside a field is written as the two characters `\n`; U+2009 thin
+spaces and Private Use Area characters are kept byte for byte).
+
+| `tab` in the TSV | Handheld tab `[str: phoenix/ctlg]` | Desktop bar (US / this install) **[TI]** | Rows | Index file        |
+| ---------------- | ---------------------------------- | ---------------------------------------- | ---- | ----------------- |
+| `All`            | `All`                              | `Catalog` / `Catalogue`                  | 443  | `all.res`         |
+| `Math`           | `Math`                             | `Math Operators` / `Maths Operators`     | 447  | `math.res`        |
+| `Units`          | `Units`                            | `Unit Conversions`                       | 156  | `units.res`       |
+| `2D`             | `2D`                               | `Math Templates` / `Maths Templates`     | 28   | `2dtemplates.res` |
+| (none)           | `Symbols`                          | `Symbols`                                | —    | not in the files  |
+| (none)           | `Libs`                             | `Libraries`                              | —    | the libraries     |
+
+**Desktop Catalog bar [TI]:** a white strip on top reading `Double-click on icon to insert item`, then one
+alphabetical list without tabs or categories: `abs(`, `amortTbl(`, `and`, `angle(`, `ANOVA`, `ANOVA2way`, `Ans`,
+`approx(`, `▶approxFraction(`, `approxRational(`, `arccos(`, … Entries with a wizard (`wizard` = 1, 71 of 443)
+carry a small magic-wand icon left of the name. Below the list a checkbox `Wizards On` (unchecked by default).
+The list is sorted case-insensitively, ignoring a leading `▶`; operators and symbols (`→`, `:=`, `_`, `▶`, `°`,
+…, `⇔`, `^−1`) come last. The list shows `name`, the inserted text minus a trailing space (`ANOVA` inserts
+`ANOVA `), or its own label where TI has one (`and` for `and`, `solve( system` for `solve(`).
+
+**Index format `[str: phoenix/ctlg]`:** u16 entry count, u16 0, 25 u16 indexes of the first entry for each
+letter B to Z (`all.res`; zero in the others), then one 12-byte record per entry: u16 index of the inserted text in
+the `phoenix/math` table, u16 index of a label in the `ctlg` table (0 = none), u16 index of the syntax text (Units:
+the description; 2D: the template's name), u16 index of the category name in `ctlg` (values below 514 are first
+level; 515 and above are second level, under the last first-level category), u16 template variant (2D) or 1 on
+some CAS entries (meaning not settled), u16 wizard flag.
+
+- **Math** (`Math Operators`): 17 first-level categories, 53 with the second level, in this order: `Number`
+  (▸ `Fraction Tools`, `Number Tools`, `Complex Number Tools`), `Angle`, `List` (▸ `Math`, `Operations`, `Logic`),
+  `Matrix` (▸ `Create`, `Norms`, `Dimensions`, `Row Operations`, `Element Operations`, `Advanced`), `Vector`,
+  `Algebra` (▸ `Solve System of Equations`, `Polynomial Tools`, `Fraction Tools`, `Convert Expression`,
+  `Trigonometry`, `Complex`, `Extract`), `Trigonometry`, `Hyperbolic`, `Calculus` (▸ `Series`,
+  `Numerical Calculations`), `Probability` (▸ `Random`, `Distributions`), `Statistics` (▸ `Stat Calculations`,
+  `List Math`, `List Operations`, `Distributions`, `Confidence Intervals`, `Stat Tests`), `Finance`
+  (▸ `TVM Functions`, `Amortization`, `Cash Flows`, `Interest Conversion`, `Days Between Dates`), `Test`, `Base`,
+  `Functions & Programs` (▸ `Control`, `Transfer`, `I/O`, `Mode`, `Draw`), `String`, `Math Operators`. Its labels
+  are the Calculator menu's (12.8) without the trailing `...`.
+- **Units**: 27 categories (`Constants`, `Length`, `Area`, `Volume`, `Time`, `Velocity`, `Temperature`,
+  `Luminous Intensity`, `Amount of Substance`, `Mass`, `Force`, `Energy`, `Power`, `Pressure`,
+  `Viscosity, Kinematic`, `Viscosity, Dynamic`, `Frequency`, `Electric Current`, `Charge`, `Potential`,
+  `Resistance`, `Conductance`, `Capacitance`, `Mag Field Strength`, `Mag Flux Density`, `Magnetic Flux`,
+  `Inductance`) after two entries without one, `Conversion Assistant` and `Conversion Symbol (▶)`. Units have no
+  syntax; their `syntax` column holds instead the short description TI shows for the unit (`speed of light`,
+  and for constants a second line with the value: `299792458 _m/_s`).
+- **2D**: the 28 templates of the Math Templates grid in grid order (8 per row); `name` is TI's tooltip
+  name (`fraction`, `exponent`, `square root`, `{U+F042}th root`, … ; U+F042 stands for the number the user
+  enters), `insert` the linear text. Three pairs share a name and differ in the variant field (`th derivative`,
+  `indefinite integral`, `limit`).
+- **Symbols**: the names of 529 symbols are in `ctlg` (strings 1187-1715, e.g. `exclamation mark, factorial`,
+  `superscript small r, radians`), grouped as `Basic Latin`, `Latin-1`, `Latin Extended-A`, `Basic Greek`,
+  `General Punctuation`, `Currency`, `Letterlike`, `Arrows`, `Math Operators`, `TI Custom`; the characters
+  themselves are not in the resource files and were not recorded.
+- **Syntax only.** TI's syntax strings also carry explanatory sentences (`Test H0: μ = μ0, against:`,
+  `For P(X≤upBound), set lowBound=0`, `Returns: "dt" on desktop software …`, parameter notes such as
+  `Tol=5.−14 (Default)`). The TSV keeps the lines that contain the entry's name (case ignored; `angle(` for `∠`)
+  and the block-structure lines of `Func`/`If`/`For`/… templates; 182 other lines in 53 entries were dropped.
+  `Cycle`, `Exit`, `true` and `false` are left without syntax (TI shows only a sentence), as are Math entries
+  whose string is a template name (`Integral` shows `definite integral`). The full strings are in TI's files.
+
+### 12.10 Finance Solver
+
+`8:Finance` ▸ `1:Finance Solver...` in the Calculator opens an in-page dialog titled `Finance Solver` that fills
+the page, with a vertical scrollbar; it scrolls to keep the focused field in view **[TI]**.
+
+| Field    | Control                                    | Default | Status line while focused (`[str: phoenix/mwiz]`)    |
+| -------- | ------------------------------------------ | ------- | ---------------------------------------------------- |
+| `N:`     | text field with a `▸` button at its right  | `0.`    | `Press ENTER to calculate` / `Number of Payments, N` |
+| `I(%):`  | same                                       | `0.`    | `Press ENTER to calculate` / `Interest Rate, I(%)`   |
+| `PV:`    | same                                       | `0.`    | `Press ENTER to calculate` / `Present Value, PV`     |
+| `Pmt:`   | same                                       | `0.`    | `Press ENTER to calculate` / `Payment, Pmt`          |
+| `FV:`    | same                                       | `0.`    | `Press ENTER to calculate` / `Future Value, FV`      |
+| `PpY:`   | spin field, value centred, `▲` `▼` buttons | `1`     | `Edit Payments / Yr, PpY`                            |
+| `CpY:`   | spin field                                 | `1`     | `Edit Compound Periods / Yr, CpY`                    |
+| `PmtAt:` | choice with a `▸` button (`END`, `BEGIN`)  | `END`   | `Set Annuity, PmtAt`                                 |
+
+- Labels are right-aligned and grey; the status area under a rule at the bottom shows one or two centred lines.
+  While a value is typed it reads `Edit <name>` (`Edit Number of Payments, N`). There is no `OK` button.
+- Focus starts in `N:` with its text selected; Tab moves to the next field and selects its text; typing replaces
+  the selection.
+- Enter in `N:`, `I(%):`, `PV:`, `Pmt:` or `FV:` calculates that field from the others and stores all eight
+  values. Example: N `60`, I(%) `5`, PV `20000`, FV `0.`, PpY `1`, CpY `1`, END; Enter in `Pmt:` shows
+  `-1056.5636905448` (selected); after that every label is bold, the solved label is framed (`Pmt:` in a box),
+  the status reads `Finance Solver info stored into` / `tvm.n, tvm.i, tvm.pv, tvm.pmt, ...`, and once the focus
+  leaves the field it shows `-1056.56`.
+- Escape closes the dialog. Opening it again shows the stored values, focus in `N:`.
+- Saved form: section 6.2 of the driver's `tns-format.md` (eight `tvm.*` variables in the problem).
+
+### 12.11 Python editor and Shell
+
+**New program [TI].** `A Add Python ▸` on an empty page offers `1 New...`, `2 Open...` (disabled without
+programs), `3 Shell`. `New...` opens the in-page dialog `New`: `Name:` (empty text field, focused), `Type:` (a
+choice with `▸`, showing `Blank Program`), buttons `OK` and `Cancel`. The editor page then shows a header with the
+Python icon, the file name (`zzobsblank.py`) and the line counter `1/1` at the right; a Blank Program is empty.
+
+**Types [TI].** The `Type:` list opens upward over the dialog, five rows high with a scrollbar, in this order
+(labels `[str: phoenix/pyed]`): `Blank Program`, `Math Calculations`, `Random Simulations`, `Geometry Graphics`,
+`Image Processing`, `Plotting (x, y) & Text`, `Data Sharing`, `Hub Project`, `Rover Coding`. A new program of each
+type, saved with Ctrl+B, holds exactly this text (`⏎` = LF, every file ends with one; the rule is `#` and 32 `=`;
+`{U+E046}` … are empty snippet fields, see below):
+
+| Type                     | Program text                                                                                                                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Blank Program`          | (empty, 0 bytes)                                                                                                                                                                                                     |
+| `Math Calculations`      | `# Math Calculations⏎#================================⏎from math import *⏎#================================⏎`                                                                                                        |
+| `Random Simulations`     | `# Random Simulations⏎#================================⏎from math import *⏎from random import *⏎#================================⏎`                                                                                  |
+| `Geometry Graphics`      | `# Geometry Graphics⏎#================================⏎from ti_draw import *⏎#================================⏎`                                                                                                     |
+| `Image Processing`       | `# Image Processing⏎#================================⏎from ti_image import *⏎from ti_draw import get_screen_dim⏎#================================⏎`                                                                  |
+| `Plotting (x, y) & Text` | `# Plotting (x,y) & Text⏎#================================⏎import ti_plotlib as plt⏎#================================⏎plt.window({U+E046},{U+E047},{U+E044},{U+E045})⏎plt.grid(1,1,"dotted")⏎plt.axes("on")⏎`        |
+| `Data Sharing`           | `# Data Sharing⏎#================================⏎from ti_system import *⏎#================================⏎`                                                                                                        |
+| `Hub Project`            | `# Hub Project⏎#================================⏎from ti_hub import *⏎from math import *⏎from time import sleep⏎from ti_plotlib import text_at,cls⏎from ti_system import get_key⏎#================================⏎` |
+| `Rover Coding`           | `# Rover Coding⏎#================================⏎import ti_rover as rv⏎from math import *⏎import ti_plotlib as plt⏎from ti_system import *⏎from time import *⏎#================================⏎`                   |
+
+The comment line of the Plotting type reads `(x,y)`; the list label has a U+2009 thin space after the comma. The editor opens with the
+caret on the empty line after the text (`5/5` for Math Calculations). Ctrl+B (Check Syntax & Save) on such a
+program replaces the file name in the header with `zzobsu2.py saved successfully` and shows no dialog; the `*`
+before the name (unsaved changes) goes away. Each leading space is drawn as a light grey diamond.
+
+**Editor menu [TI]**, 11 top-level items: `1:Actions`, `2:Run`, `3:Edit`, `4:Built-ins`, `5:Math`, `6:Random`,
+`7:TI PlotLib`, `8:TI Hub`, `9:TI Rover`, `A:More Modules`, `B:TI Draw`. There is no `Variables` item in the
+editor. The last item is a module from `More Modules`: `B:TI Draw` in a new program; after the walk below had
+used the `More Modules` entries it read `B:Complex Math`.
+
+- `1:Actions`: `1:New...`, `2:Open...`, `3:Create Copy...`, `4:Rename...`, `5:Close`, `6:Settings...`,
+  `7:Install as Python module`.
+- `2:Run`: `1:Run (Ctrl+R)`, `2:Check Syntax & Save (Ctrl+B)`, `3:Go to Shell`.
+
+**Shell menu [TI]**, 10 top-level items: `1:Tools`, `2:Edit`, `3:Built-ins`, `4:Math`, `5:Random`,
+`6:TI PlotLib`, `7:TI Hub`, `8:TI Rover`, `9:More Modules`, `A:Variables` (icon `var`). `TI Draw` is only
+under `More Modules` here.
+
+- `1:Tools`: `1:Rerun Last Program  (Ctrl+R)` (two spaces in TI's string), `2:Go to Python Editor`, `3:Run...`,
+  `4:Clear History`, `5:Reinitialize Shell`, `6:dir()`, `7:From PROGRAM import *...`,
+  `8:Install as Python module`; 1-3, 7 and 8 were disabled on a Shell page added to a document whose program had
+  never run.
+- `2:Edit`: `1:Indent (TAB)`, `2:Dedent (Shift +TAB)`, `3:Comment/Uncomment (Ctrl+T)`,
+  `4:Beginning of Line (Ctrl+8)`, `5:End of Line (Ctrl+2)`, `6:Jump to Top (Ctrl+7)`, `7:Jump to Bottom (Ctrl+1)`.
+- `A:Variables`: `1:Vars: Last Run Program ▸`, `2:Vars: All ▸`.
+- `3:Built-ins` to `9:More Modules` show the same labels as the editor's menus of the same names (compared for
+  `Math` and `More Modules`, below).
+
+**Snippet menus [TI].** Walked key by key in a Blank Program, as for the Calculator (12.8). The caret, or the
+selection of the first field, is at `▮`; `⏎` is a line break and indentation is two spaces. Each empty field of a
+snippet is one Private Use Area character in the text, kept in the saved file, which the editor draws as a grey
+hint word: `for i in range(size):` with `size` and `block` in grey is `for i in range({U+E003}):⏎  {U+E001}`.
+The hint is the label's word at that place; from the labels **[inferred]**: `{U+E000}` `BooleanExpr`,
+`{U+E004}` `start`, `{U+E005}` `stop`, `{U+E006}` `step`, `{U+E007}` `list`, `{U+E044}`-`{U+E047}` `ymin`,
+`ymax`, `xmin`, `xmax`; the others are written as found. A field for a quoted choice opens a list at the caret.
+`3:Edit ▸ 1` read `Indent (TAB)` in one empty program and `Indent` in another. Labels keep TI's U+2009 thin
+space after commas.
+
+- `3:Edit`
+  - `1:Indent (TAB)` → `  ▮`
+  - `2:Dedent (Shift +TAB)` (action, inserts nothing)
+  - `3:Comment/Uncomment (Ctrl+T)` → `#▮`
+  - `4:Insert Multi-line String` → `"""⏎▮⏎"""`
+  - `5:Find... (Ctrl+F)` (dialog; disabled in an empty program)
+  - `6:Replace... (Ctrl+H)` (dialog; disabled in an empty program)
+  - `7:Go to Line... (Ctrl+G)` (dialog)
+  - `8:Insert Line Above` (action, inserts nothing)
+  - `9:Paste Line Below` (pastes the clipboard as a new line below; disabled with an empty clipboard)
+  - `A:Go to Next Line (Ctrl+Enter)` → `⏎▮`
+- `4:Built-ins`
+  - `1:Functions`
+    - `1:def function():` → `def ▮({U+E010}):⏎  {U+E001}`
+    - `2:return` → `return ▮`
+  - `2:Control`
+    - `1:if..` → `if ▮:`
+    - `2:if..else..` → `if ▮:⏎  {U+E001}⏎else:⏎  {U+E001}`
+    - `3:if..elif..else..` → `if ▮:⏎  {U+E001}⏎elif {U+E000}:⏎  {U+E001}⏎else:⏎  {U+E001}`
+    - `4:for index in range(size):` → `for ▮ in range({U+E003}):⏎  {U+E001}`
+    - `5:for index in range(start, stop):` → `for ▮ in range({U+E004},{U+E005}):⏎  {U+E001}`
+    - `6:for index in range(start, stop, step):` → `for ▮ in range({U+E004},{U+E005},{U+E006}):⏎  {U+E001}`
+    - `7:for index in list:` → `for ▮ in {U+E007}:⏎  {U+E001}`
+    - `8:while..` → `while ▮:⏎  {U+E001}`
+    - `9:elif:` → `elif ▮:⏎  {U+E001}`
+    - `A:else:` → `else:⏎  ▮`
+  - `3:Ops`
+    - `1:x=y` → `=▮`
+    - `2:x==y` → `==▮`
+    - `3:x!=y` → `!=▮`
+    - `4:x>y` → `>▮`
+    - `5:x>=y` → `>=▮`
+    - `6:x<y` → `<▮`
+    - `7:x<=y` → `<=▮`
+    - `8: and ` → ` and ▮`
+    - `9: or ` → ` or ▮`
+    - `A:not ` → `not ▮`
+    - `B:True` → `True▮`
+    - `C:False` → `False▮`
+  - `4:Lists`
+    - `1:[]` → `[]▮`
+    - `2:list()` → `list(▮)`
+    - `3:len()` → `len(▮)`
+    - `4:max()` → `max(▮)`
+    - `5:min()` → `min(▮)`
+    - `6:.append()` → `.append(▮)`
+    - `7:.remove()` → `.remove(▮)`
+    - `8:range(start, stop, step)` → `range(▮,{U+E005},{U+E006})`
+    - `9:for index in range(start, stop, step)` → `for ▮ in range({U+E004},{U+E005},{U+E006})`
+    - `A:.insert()` → `.insert(▮,{U+E012})`
+    - `B:.split()` → `.split(▮)`
+    - `C:sum()` → `sum(▮)`
+    - `D:sorted()` → `sorted(▮)`
+    - `E:.sort()` → `.sort()▮`
+  - `5:Type`
+    - `1:int()` → `int(▮)`
+    - `2:float()` → `float(▮)`
+    - `3:round(x, ndigits)` → `round(▮)`
+    - `4:str()` → `str(▮)`
+    - `5:complex()` → `complex(▮)`
+    - `6:type()` → `type(▮)`
+  - `6:I/O`
+    - `1:print()` → `print(▮)`
+    - `2:input()` → `input(▮)`
+    - `3:eval()` → `eval(▮)`
+    - `4:.format()` → `.format(▮)`
+- `5:Math`
+  - `1:from math import *` → `from math import *⏎▮`
+  - `2:Const`
+    - `1:e` → `e▮`
+    - `2:pi` → `pi▮`
+  - `3:Trig`
+    - `1:radians()` → `radians(▮)`
+    - `2:degrees()` → `degrees(▮)`
+    - `3:sin()` → `sin(▮)`
+    - `4:cos()` → `cos(▮)`
+    - `5:tan()` → `tan(▮)`
+    - `6:asin()` → `asin(▮)`
+    - `7:acos()` → `acos(▮)`
+    - `8:atan()` → `atan(▮)`
+    - `9:atan2(y, x)` → `atan2(▮,{U+E073})`
+  - `4:fabs()` → `fabs(▮)`
+  - `5:sqrt()` → `sqrt(▮)`
+  - `6:exp()` → `exp(▮)`
+  - `7:pow(x, y)` → `pow(▮,{U+E074})`
+  - `8:log(x, base)` → `log(▮,{U+E00A})`
+  - `9:fmod(x, y)` → `fmod(▮,{U+E074})`
+  - `A:ceil()` → `ceil(▮)`
+  - `B:floor()` → `floor(▮)`
+  - `C:trunc()` → `trunc(▮)`
+  - `D:frexp()` → `frexp(▮)`
+- `6:Random`
+  - `1:from random import *` → `from random import *⏎▮`
+  - `2:random()` → `random()▮`
+  - `3:uniform(min, max)` → `uniform(▮,{U+E00C})`
+  - `4:randint(min, max)` → `randint(▮,{U+E00C})`
+  - `5:choice(sequence)` → `choice(▮)`
+  - `6:randrange(start, stop, step)` → `randrange(▮,{U+E005},{U+E006})`
+  - `7:seed()` → `seed(▮)`
+- `7:TI PlotLib`
+  - `1:import ti_plotlib as plt` → `import ti_plotlib as plt⏎▮`
+  - `2:Setup`
+    - `1:cls()` → `plt.cls()▮`
+    - `2:window(xmin, xmax, ymin, ymax)` → `plt.window(▮,{U+E047},{U+E044},{U+E045})`
+    - `3:auto_window(x-list, y-list)` → `plt.auto_window(▮,{U+E041})`
+    - `4:grid(x-scale, y-scale, "style")` → `plt.grid(▮,{U+E042},"{U+E056}")`
+    - `5:axes("mode")` → `plt.axes("▮")`, with a list at the field: `off`, `on`, `axes`, … (top of the list seen)
+    - `6:labels("x-label", "y-label", x-row, y-row)` → `plt.labels("▮","{U+E04B}",{U+E07F},{U+E080})`
+    - `7:title("title")` → `plt.title("▮")`
+    - `8:show_plot()` → `plt.show_plot()▮`
+    - `9:use_buffer()` → `plt.use_buffer()▮`
+  - `3:Draw`
+    - `1:color(red, green, blue)` → `plt.color(▮,{U+E021},{U+E022})`
+    - `2:cls()` → `plt.cls()▮`
+    - `3:show_plot()` → `plt.show_plot()▮`
+    - `4:scatter(x-list, y-list, "mark")` → `plt.scatter(▮,{U+E041},"{U+E01C}")`
+    - `5:plot(x-list, y-list, "mark")` → `plt.plot(▮,{U+E041},"{U+E01C}")`
+    - `6:plot(x, y, "mark")` → `plt.plot(▮,{U+E049},"{U+E01C}")`
+    - `7:line(x1, y1, x2, y2, "mode")` → `plt.line(▮,{U+E04E},{U+E04F},{U+E050},"{U+E055}")`
+    - `8:lin_reg(x-list, y-list, "display")` → `plt.lin_reg(▮,{U+E041},"{U+E051}")`
+    - `9:pen("size", "style")` → `plt.pen("▮","…")`, with a list at the field: `thin`, `medium`, `thick`
+    - `A:text_at(row, "text", "align")` → `plt.text_at(▮,"{U+E054}","{U+E052}")`
+  - `4:Properties`
+    - `1:xmin` → `plt.xmin▮`
+    - `2:xmax` → `plt.xmax▮`
+    - `3:ymin` → `plt.ymin▮`
+    - `4:ymax` → `plt.ymax▮`
+    - `5:m` → `plt.m▮`
+    - `6:b` → `plt.b▮`
+- `8:TI Hub`
+  - `1:from ti_hub import *` → `from ti_hub import *⏎▮`
+  - `2:Hub Built-in Devices`
+    - `1:Color Output`
+      - `1:rgb(red, green, blue)` → `color.rgb(▮,{U+E021},{U+E022})`
+      - `2:blink(frequency, time)` → `color.blink(▮,{U+E023})`
+      - `3:off()` → `color.off()▮`
+    - `2:Light Output`
+      - `1:on()` → `light.on()▮`
+      - `2:off()` → `light.off()▮`
+      - `3:blink(frequency, time)` → `light.blink(▮,{U+E023})`
+    - `3:Sound Output`
+      - `1:tone(frequency, time)` → `sound.tone(▮,{U+E023})`
+      - `2:note("note", time)` → `sound.note("▮",{U+E023})`
+      - `3:tone(frequency, time, tempo)` → `sound.tone(▮,{U+E023},{U+E084})`
+      - `4:note("note", time, tempo)` → `sound.note("▮",{U+E023},{U+E084})`
+    - `4:Brightness Input`
+      - `1:measurement()` → `brightness.measurement()▮`
+      - `2:range(min, max)` → `brightness.range(▮,{U+E064})`
+  - `3:Add Input Device`
+    - `1:DHT (Digital Humidity & Temp)` → `▮=dht("{U+E07E}")`
+    - `2:Ranger` → `▮=ranger("{U+E07E}")`
+    - `3:Light Level` → `▮=light_level("{U+E018}")`
+    - `4:Temperature` → `▮=temperature("{U+E018}")`
+    - `5:Moisture` → `▮=moisture("{U+E018}")`
+    - `6:Magnetic` → `▮=magnetic("{U+E018}")`
+    - `7:Vernier` → `▮=vernier("{U+E018}","{U+E027}")`
+    - `8:Analog In` → `▮=analog_in("{U+E061}")`
+    - `9:Digital In` → `▮=digital("{U+E062}")`
+    - `A:Potentiometer` → `▮=potentiometer("{U+E061}")`
+    - `B:Thermistor` → `▮=thermistor("{U+E061}")`
+    - `C:Loudness` → `▮=loudness("{U+E018}")`
+    - `D:Color Input` → `▮=color_input("{U+E01A}")`
+    - `E:BB Port` → `▮=bb_port({U+E03F})`
+    - `F:Hub Time` → `▮=hub_time()`
+    - `G:TI-RGB Array` → `▮=rgb_array()`
+  - `4:Add Output Device`
+    - `1:LED` → `▮=led("{U+E019}")`
+    - `2:RGB` → `▮=rgb("{U+E019}")`
+    - `3:TI-RGB Array` → `▮=rgb_array()`
+    - `4:Speaker` → `▮=speaker("{U+E063}")`
+    - `5:Power` → `▮=power("{U+E019}")`
+    - `6:Continuous Servo` → `▮=continuous_servo("OUT 3")`
+    - `7:Analog Out` → `▮=analog_out("{U+E063}")`
+    - `8:Vibration Motor` → `▮=vibration_motor("OUT 3")`
+    - `9:Relay` → `▮=relay("OUT 3")`
+    - `A:Servo` → `▮=servo("OUT 3")`
+    - `B:Squarewave` → `▮=squarewave("{U+E063}")`
+    - `C:Digital Out` → `▮=digital("{U+E063}")`
+    - `D:BB Port` → `▮=bb_port({U+E03F})`
+  - `5:Commands`
+    - `1:sleep(seconds)` → `sleep(▮)`
+    - `2:text_at(row, "text", "align")` → `text_at(▮,"{U+E02A}","{U+E02B}")`
+    - `3:cls()` → `cls()▮`
+    - `4:while get_key()!="esc":` → `while get_key() != "esc":⏎  ▮`
+    - `5:get_key()` → `get_key()▮`
+  - `6:Ports`
+    - `1:OUT 1` → `OUT 1▮`
+    - `2:OUT 2` → `OUT 2▮`
+    - `3:OUT 3` → `OUT 3▮`
+    - `4:IN 1` → `IN 1▮`
+    - `5:IN 2` → `IN 2▮`
+    - `6:IN 3` → `IN 3▮`
+    - `7:BB 1` → `BB 1▮`
+    - `8:BB 2` → `BB 2▮`
+    - `9:BB 3` → `BB 3▮`
+    - `A:BB 4` → `BB 4▮`
+    - `B:BB 5` → `BB 5▮`
+    - `C:BB 6` → `BB 6▮`
+    - `D:BB 7` → `BB 7▮`
+    - `E:BB 8` → `BB 8▮`
+    - `F:BB 9` → `BB 9▮`
+    - `G:BB 10` → `BB 10▮`
+    - `H:I2C` → `I2C▮`
+- `9:TI Rover`
+  - `1:import ti_rover as rv` → `import ti_rover as rv⏎▮`
+  - `2:Drive`
+    - `1:forward(distance)` → `rv.forward(▮)`
+    - `2:backward(distance)` → `rv.backward(▮)`
+    - `3:left(angle_degrees)` → `rv.left(▮)`
+    - `4:right(angle_degrees)` → `rv.right(▮)`
+    - `5:Drive with Options`
+      - `1:forward_time(time)` → `rv.forward_time(▮)`
+      - `2:backward_time(time)` → `rv.backward_time(▮)`
+      - `3:forward(distance, "unit")` → `rv.forward(▮,"{U+E015}")`
+      - `4:backward(distance, "unit")` → `rv.backward(▮,"{U+E015}")`
+      - `5:left(angle, "unit")` → `rv.left(▮,"{U+E014}")`
+      - `6:right(angle, "unit")` → `rv.right(▮,"{U+E014}")`
+      - `7:forward_time(time, speed, "rate")` → `rv.forward_time(▮,{U+E081},"{U+E016}")`
+      - `8:backward_time(time, speed, "rate")` → `rv.backward_time(▮,{U+E081},"{U+E016}")`
+      - `9:forward(distance, "unit", speed, "rate")` → `rv.forward(▮,"{U+E015}",{U+E081},"{U+E016}")`
+      - `A:backward(distance, "unit", speed, "rate")` → `rv.backward(▮,"{U+E015}",{U+E081},"{U+E016}")`
+    - `6:stop()` → `rv.stop()▮`
+    - `7:stop_clear()` → `rv.stop_clear()▮`
+    - `8:resume()` → `rv.resume()▮`
+    - `9:stay(time)` → `rv.stay(▮)`
+    - `A:to_xy(x, y)` → `rv.to_xy(▮,{U+E049})`
+    - `B:to_polar(r, theta_degrees)` → `rv.to_polar(▮,{U+E06B})`
+    - `C:to_angle(angle, "unit")` → `rv.to_angle(▮,"{U+E014}")`
+  - `3:Inputs`
+    - `1:ranger_measurement()` (right column `m`) → `rv.ranger_measurement()▮`
+    - `2:color_measurement()` (right column `1-9`) → `rv.color_measurement()▮`
+    - `3:red_measurement()` (right column `0-255`) → `rv.red_measurement()▮`
+    - `4:green_measurement()` (right column `0-255`) → `rv.green_measurement()▮`
+    - `5:blue_measurement()` (right column `0-255`) → `rv.blue_measurement()▮`
+    - `6:gray_measurement()` (right column `0-255`) → `rv.gray_measurement()▮`
+    - `7:encoders_gyro_measurement()` (right column `list`) → `rv.encoders_gyro_measurement()▮`
+    - `8:gyro_measurement()` (right column `degrees`) → `rv.gyro_measurement()▮`
+    - `9:ranger_time()` (right column `seconds`) → `rv.ranger_time()▮`
+  - `4:Outputs`
+    - `1:color_rgb(r, g, b)` → `rv.color_rgb(▮,{U+E021},{U+E022})`
+    - `2:color_blink(frequency, time)` → `rv.color_blink(▮,{U+E023})`
+    - `3:color_off()` → `rv.color_off()▮`
+    - `4:motor_left(speed, time)` → `rv.motor_left(▮,{U+E023})`
+    - `5:motor_right(speed, time)` → `rv.motor_right(▮,{U+E023})`
+    - `6:motors("ldir", left_val, "rdir", right_val, time)` → `rv.motors("▮",…)`, with a list at the field: `cw`, `ccw`
+  - `5:Path`
+    - `1:waypoint_xythdrn()` → `rv.waypoint_xythdrn()▮`
+    - `2:waypoint_prev()` → `rv.waypoint_prev()▮`
+    - `3:waypoint_eta()` → `rv.waypoint_eta()▮`
+    - `4:path_done()` → `rv.path_done()▮`
+    - `5:pathlist_x()` → `rv.pathlist_x()▮`
+    - `6:pathlist_y()` → `rv.pathlist_y()▮`
+    - `7:pathlist_time()` → `rv.pathlist_time()▮`
+    - `8:pathlist_heading()` → `rv.pathlist_heading()▮`
+    - `9:pathlist_distance()` → `rv.pathlist_distance()▮`
+    - `A:pathlist_revs()` → `rv.pathlist_revs()▮`
+    - `B:pathlist_cmdnum()` → `rv.pathlist_cmdnum()▮`
+    - `C:waypoint_x()` → `rv.waypoint_x()▮`
+    - `D:waypoint_y()` → `rv.waypoint_y()▮`
+    - `E:waypoint_time()` → `rv.waypoint_time()▮`
+    - `F:waypoint_heading()` → `rv.waypoint_heading()▮`
+    - `G:waypoint_distance()` → `rv.waypoint_distance()▮`
+    - `H:waypoint_revs()` → `rv.waypoint_revs()▮`
+  - `6:Settings`
+    - `1:units/s` → `units/s▮`
+    - `2:m/s` → `m/s▮`
+    - `3:revs/s` → `revs/s▮`
+    - `4:units` → `units▮`
+    - `5:m` → `m▮`
+    - `6:revs` → `revs▮`
+    - `7:degrees` → `degrees▮`
+    - `8:radians` → `radians▮`
+    - `9:gradians` → `grads▮`
+    - `A:clockwise` → `cw▮`
+    - `B:counter-clockwise` → `ccw▮`
+  - `7:Commands`
+    - `1:sleep(seconds)` → `sleep(▮)`
+    - `2:text_at(row, "text", "align")` → `plt.text_at(▮,"{U+E02A}","{U+E02B}")`
+    - `3:cls()` → `plt.cls()▮`
+    - `4:while get_key() != "esc":` → `while get_key() != "esc":⏎  ▮`
+    - `5:wait_until_done()` → `rv.wait_until_done()▮`
+    - `6:while not path_done()` → `while not rv.path_done():⏎  ▮`
+    - `7:position(x, y)` → `rv.position(▮,{U+E049})`
+    - `8:position(x, y, heading, "unit")` → `rv.position(▮,{U+E049},{U+E06C},"{U+E014}")`
+    - `9:grid_origin()` → `rv.grid_origin()▮`
+    - `A:grid_m_unit(scale_value)` → `rv.grid_m_unit(▮)`
+    - `B:path_clear()` → `rv.path_clear()▮`
+    - `C:zero_gyro()` → `rv.zero_gyro()▮`
+- `A:More Modules`
+  - `1:Complex Math`
+    - `1:from cmath import *` → `from cmath import *⏎▮`
+    - `2:complex(real, imag)` → `complex(▮,{U+E039})`
+    - `3:rect(modulus, argument)` → `rect(▮,{U+E010})`
+    - `4:.real` → `.real▮`
+    - `5:.imag` → `.imag▮`
+    - `6:polar()` → `polar(▮)`
+    - `7:phase()` → `phase(▮)`
+    - `8:exp()` → `exp(▮)`
+    - `9:cos()` → `cos ()▮`
+    - `A:sin()` → `sin(▮)`
+    - `B:log()` → `log(▮)`
+    - `C:log10()` → `log10(▮)`
+    - `D:sqrt()` → `sqrt(▮)`
+  - `2:Time`
+    - `1:from time import *` → `from time import *⏎▮`
+    - `2:sleep(seconds)` → `sleep(▮)`
+    - `3:clock()` → `clock()▮`
+    - `4:localtime()` → `localtime()▮`
+    - `5:ticks_cpu()` → `ticks_cpu()▮`
+    - `6:ticks_diff()` → `ticks_diff(▮,{U+E037})`
+  - `3:TI System`
+    - `1:from ti_system import *` → `from ti_system import *⏎▮`
+    - `2:recall_value("name")` → `▮=recall_value("{U+E03B}")`
+    - `3:store_value("name", value)` → `store_value("▮",{U+E03E})`
+    - `4:recall_list("name")` → `▮=recall_list("{U+E066}")`
+    - `5:store_list("name", list)` → `store_list("▮",{U+E03C})`
+    - `6:eval_function("name", value)` → `▮=eval_function("{U+E03D}",{U+E03E})`
+    - `7:get_platform()` → `get_platform()▮`
+    - `8:get_key()` → `get_key()▮`
+    - `9:get_mouse()` → `get_mouse()▮`
+    - `A:while get_key() != "esc":` → `while get_key() != "esc":⏎  ▮`
+    - `B:clear_history()` → `clear_history()▮`
+    - `C:get_time_ms()` → `get_time_ms()▮`
+  - `4:TI Draw`
+    - `1:from ti_draw import *` → `from ti_draw import *⏎▮`
+    - `2:Shape`
+      - `1:draw_line()` → `draw_line(▮,{U+E04E},{U+E04F},{U+E050})`
+      - `2:draw_rect()` → `draw_rect(▮,{U+E049},{U+E057},{U+E058})`
+      - `3:fill_rect()` → `fill_rect(▮,{U+E049},{U+E057},{U+E058})`
+      - `4:draw_circle()` → `draw_circle(▮,{U+E049},{U+E059})`
+      - `5:fill_circle()` → `fill_circle(▮,{U+E049},{U+E059})`
+      - `6:draw_text()` → `draw_text(▮,{U+E049},{U+E05A})`
+      - `7:draw_arc()` → `draw_arc(▮,{U+E049},{U+E057},{U+E058},{U+E05B},{U+E05C})`
+      - `8:fill_arc()` → `fill_arc(▮,{U+E049},{U+E057},{U+E058},{U+E05B},{U+E05C})`
+      - `9:draw_poly()` → `draw_poly(▮,{U+E041})`
+      - `A:fill_poly()` → `fill_poly(▮,{U+E041})`
+      - `B:plot_xy()` → `plot_xy(▮,{U+E049},{U+E05D})`
+    - `3:Control`
+      - `1:clear()` → `clear()▮`
+      - `2:clear_rect()` → `clear_rect(▮,{U+E049},{U+E057},{U+E058})`
+      - `3:set_color()` → `set_color(▮,{U+E021},{U+E022})`
+      - `4:set_pen()` → `set_pen(▮…)`, opening a list at the field (not read)
+      - `5:set_window()` → `set_window(▮,{U+E047},{U+E044},{U+E045})`
+      - `6:get_screen_dim()` → `get_screen_dim()▮`
+      - `7:use_buffer()` → `use_buffer()▮`
+      - `8:paint_buffer()` → `paint_buffer()▮`
+  - `5:TI Image`
+    - `1:from ti_image import *` → `from ti_image import *⏎▮`
+    - `2:new_image(width, height, (r, g, b))` → `▮=new_image({U+E078},{U+E079},({U+E020},{U+E021},{U+E022}))`
+    - `3:load_image("name")` → `▮=load_image({U+E077})`
+    - `4:copy_image(image)` → `▮=copy_image({U+E07A})`
+- `B:TI Draw`
+  - `1:from ti_draw import *` → `from ti_draw import *⏎▮`
+  - `2:Shape`
+    - `1:draw_line()` → `draw_line(▮,{U+E04E},{U+E04F},{U+E050})`
+    - `2:draw_rect()` → `draw_rect(▮,{U+E049},{U+E057},{U+E058})`
+    - `3:fill_rect()` → `fill_rect(▮,{U+E049},{U+E057},{U+E058})`
+    - `4:draw_circle()` → `draw_circle(▮,{U+E049},{U+E059})`
+    - `5:fill_circle()` → `fill_circle(▮,{U+E049},{U+E059})`
+    - `6:draw_text()` → `draw_text(▮,{U+E049},{U+E05A})`
+    - `7:draw_arc()` → `draw_arc(▮,{U+E049},{U+E057},{U+E058},{U+E05B},{U+E05C})`
+    - `8:fill_arc()` → `fill_arc(▮,{U+E049},{U+E057},{U+E058},{U+E05B},{U+E05C})`
+    - `9:draw_poly()` → `draw_poly(▮,{U+E041})`
+    - `A:fill_poly()` → `fill_poly(▮,{U+E041})`
+    - `B:plot_xy()` → `plot_xy(▮,{U+E049},{U+E05D})`
+  - `3:Control`
+    - `1:clear()` → `clear()▮`
+    - `2:clear_rect()` → `clear_rect(▮,{U+E049},{U+E057},{U+E058})`
+    - `3:set_color()` → `set_color(▮,{U+E021},{U+E022})`
+    - `4:set_pen()` → `set_pen(▮…)`, opening a list at the field (not read)
+    - `5:set_window()` → `set_window(▮,{U+E047},{U+E044},{U+E045})`
+    - `6:get_screen_dim()` → `get_screen_dim()▮`
+    - `7:use_buffer()` → `use_buffer()▮`
+    - `8:paint_buffer()` → `paint_buffer()▮`
+
+### 12.12 Page layout
+
+`Edit ▸ Page Layout` **[TI]**: `Select Layout ▸`, `Select Application` Ctrl+K, `Swap Application`,
+`Delete Application`, `Delete Page`, `Group` Ctrl+4, `Ungroup` Ctrl+6. On a page with one application
+`Swap Application` is disabled, and `Group` and `Ungroup` are disabled in a one-page document.
+
+`Select Layout ▸` is a narrow column of eight pictures without text; the current layout's picture is disabled and
+the first enabled one is selected when the submenu opens **[TI]**. TI's names for them (Swing component names
+of the toolbar's Page Layout button, never shown) and the accessible descriptions `Layout type 1` … `Layout type
+8` `[str: docfw.jar strings.properties]`:
+
+| #   | Picture                                 | Component name         |
+| --- | --------------------------------------- | ---------------------- |
+| 1   | one pane                                | `butnLayout1`          |
+| 2   | two panes side by side                  | `butnLayout2Vert`      |
+| 3   | two panes one above the other           | `butnLayout2Horz`      |
+| 4   | wide pane on top, two below             | `butnLayout3WideTop`   |
+| 5   | two on top, wide pane below             | `butnLayout3WideBot`   |
+| 6   | tall pane on the right, two on the left | `butnLayout3TallRight` |
+| 7   | tall pane on the left, two on the right | `butnLayout3TallLeft`  |
+| 8   | four panes                              | `butnLayout4`          |
+
+There is no `Custom Split` entry in the desktop software (no string for it in any of its resources); the
+dividers between panes are dragged with the mouse.
+
+**Saved form [TI]** (one page per layout, the original Calculator in the first pane, Notes added in the others;
+driver `tns-format.md` §6.3):
+
+| Picture | `clay` | `h1`  | `h2`  | `w1`  | `w2`  | `wdgt` children                 |
+| ------- | ------ | ----- | ----- | ----- | ----- | ------------------------------- |
+| 1       | `0`    | 10000 | 10000 | 10000 | 10000 | one                             |
+| 2       | `1`    | 10000 | 10000 | 5000  | 5000  | left, right                     |
+| 3       | `2`    | 5000  | 5000  | 10000 | 10000 | top, bottom                     |
+| 4       | `3`    | 5000  | 5000  | 10000 | 5000  | three, the top pane first       |
+| 5       | `4`    | 5000  | 5000  | 5000  | 10000 | three, the top left pane first  |
+| 6       | `5`    | 5000  | 10000 | 5000  | 5000  | three, the top left pane first  |
+| 7       | `6`    | 10000 | 5000  | 5000  | 5000  | three, the tall left pane first |
+| 8       | `7`    | 5000  | 5000  | 5000  | 5000  | four, the top left pane first   |
+
+So `clay` is the picture's number minus one. The page's application stayed in the top or left pane and its
+`wdgt` came first; the order of the other `wdgt` children of three- and four-pane pages was not determined (they
+all held empty Notes). Reading **[inferred]** from the values: in `clay` 2, 3 and 4 `h1`/`h2` are the two rows'
+heights and `w1`/`w2` the width of the first pane in each row; in `clay` 1, 5 and 6 `w1`/`w2` are the two
+columns' widths and `h1`/`h2` the height of the first pane in each column. A moved divider gives other values
+(below).
+
+- **New layout:** choosing a picture keeps the page's application in the first pane; the new panes are empty and
+  get an application with the number keys of the `Press menu` list after a click into them **[TI]**.
+- **Swap Application:** a blue circular-arrows mark appears in the focused pane; clicking the other pane swaps
+  the two applications (their `wdgt` elements change places, `clay` and the sizes stay) **[TI]**.
+- **Group** (Ctrl+4) on a one-application page followed by another one makes one page with `clay` `1`, the
+  current page's application first and the next page's second; the next page is gone **[TI]**.
+- **Ungroup** (Ctrl+6) on that page gives back two one-application pages (`clay` `0`) in the same order **[TI]**.
+- **Delete Application** with the left pane of a two-pane page focused leaves the right pane's application alone
+  on the page, `clay` `0`, full size **[TI]**.
+- **Dividers:** the divider between two panes is dragged with the mouse; it has a grab zone of a few pixels
+  (a drag 3 px beside it did nothing). Dragging the divider of a two-pane page from the middle to about a third
+  saved `clay="1" h1="9500" h2="9500" w1="3531" w2="3531"` **[TI]**: `w1` follows the divider, `w2` repeats it,
+  and the heights change from 10000 to 9500. Drags on a three- or four-pane page were not achieved.
+
+### 12.13 Notes
+
+**Menu [TI]** (labels `[str: phoenix/ntpd]`; the strings put a tab before a shortcut, `Math Box\t (Ctrl+M)`,
+shown as `Math Box (Ctrl+M)`). In Notes the submenu items have icons too.
+
+- `1:Actions`: `1:Evaluate (Enter)`, `2:Approximate (Ctrl+Enter)`, `3:Evaluate & Replace`, `4:Deactivate`,
+  `5:Deactivate All`, `6:Activate`, `7:Activate All`. With the caret in text, 1-4 and 6 are disabled. TI's table
+  also has `Evaluate Selection (Enter)`, `Approximate Selection (Ctrl+Enter)`, `Deactivate Selection` and
+  `Activate Selection` for a selection `[str: phoenix/ntpd]`.
+- `2:Templates`: `1:Q&A`, `2:Proof`, `3:Default` (disabled on a default page), `4:Hide Answer (Q&A)` (disabled
+  outside a Q&A page; `Show Answer (Q&A)` is the other state `[str: phoenix/ntpd]`).
+- `3:Insert`: `1:Math Box (Ctrl+M)`, `2:Chem Box (Ctrl+E)`, `3:Shape ▸`, `4:Comment ▸`, `5:Slider`. With a
+  selection the first reads `Convert to Math Box (Ctrl+M)` `[str: phoenix/ntpd]`.
+- `4:Format`: `1:Format text...`, `2:Line color` (disabled for text), `3:Fill color`, `4:Text color`.
+- `5:Math Box Options`: `1:Math Box Attributes...`, `2:Show Warning Info...`, `3:Show Error...`, all disabled
+  outside a math box.
+- `6:Calculations`: `1:Define Variables ▸`, `2:Number ▸`, `3:Algebra ▸`, `4:Calculus ▸`, `5:Probability ▸`,
+  `6:Statistics ▸`, `7:Matrix & Vector ▸`, `8:Finance ▸`.
+
+**Context menu [TI]** (right-click on text): `1 Cut`, `2 Copy`, `3 Paste`, `4 Delete`, `5 Format text...`,
+`6 Color ▸`, `7 Insert Math Box`, `8 Insert Chem Box`, `9 Actions ▸`, `A Select Variable ▸`, and more below
+(the list scrolls).
+
+**Format bar with Notes [TI]:** wrench `▾` (menu) | fill colour `▾` | line colour `▾` (disabled for text) | text
+colour `▾` | font list (`TI-Nspire Sans`, `TI-Nspire`; text uses `TI-Nspire Sans`, math boxes `TI-Nspire`) |
+size list (`7`, `9`, `10`, `11`, `12`, `16`, `24`; default `11`) | `A+` (next size up: 11 → 12) | `A−` (next
+size down: 11 → 10) | bold | italic | underline | superscript | subscript | strikethrough. Setting subscript
+clears superscript. The fill palette is a `None` button over a 5 × 3 grid of swatches; the text palette is the
+same grid without `None`, the current colour framed. Grid order, with TI's names `[str: phoenix/syst]`:
+
+| Row | Swatches                                        |
+| --- | ----------------------------------------------- |
+| 1   | Navy, Blue, Brown, Red, Magenta                 |
+| 2   | Green, Dodger Blue, Orange, Yellow, White       |
+| 3   | Light Gray, Medium Gray, Gray, Dark Gray, Black |
+
+The palette shows no names; `Edit ▸ Color ▸` (`Colour ▸` on this install) has `Fill Color ▸`, `Line Color ▸`
+and `Text Color ▸`; `Text Colour ▸` lists the fifteen colours in the palette's order as named items with a
+swatch, the current one checked (`✓ Black`); the other two were not opened. The values each colour is saved
+as are tabled in `tns-format.md` §7.1.
+
+**Math box [TI].** Ctrl+M (or `Insert ▸ Math Box`) inserts a box drawn with a dashed frame. Enter evaluates:
+input blue, the symbol `▸`, result green; the caret then moves into a new empty box in a new paragraph. Ctrl+Enter
+approximates. A deactivated box is drawn on a grey background and keeps its result. `Math Box Options ▸ Math Box
+Attributes...` opens the in-page dialog `Math Box Attributes (Current)`:
+
+- `Input & Output:` choice: `Show Input & Output` (default), `Hide Input`, `Hide Output`, `No Calculation`.
+- `Insert Symbol:` choice: `None`, `▸` (default), `=`, `≠`, `≈`, `≅`, `⇒` (the strings table also has `≡`).
+- `Display Digits:` choice: `Auto` (default), `Float`, `Float 1` … `Float 12`, `Fix 0` … `Fix 12`.
+- `Angle:` choice: `Auto` (default), `Radian`, `Degree`, `Gradian`.
+- Checkboxes `Wrap expressions` and `Show warning indicator`, both checked; buttons `OK`, `Cancel`.
+- A choice opens as a list under the field, its `▸` turning into `▾`; Display Digits shows six rows and a
+  scrollbar.
+
+**Chem box [TI].** Ctrl+E (or `Insert ▸ Chem Box`): typed `H2O+O2` becomes `H₂O + O₂` (subscript digits,
+spaces around `+`); nothing is evaluated.
+
+**Templates [TI].** `Q&A` turns the page into a `Question` heading over a text area and an `Answer` heading
+with a circled chevron at the right over a second text area; Tab does not move between them (a click does).
+`Templates ▸ Hide Answer (Q&A)` greys the `Answer` heading, flips the chevron and removes the answer area. `Proof`
+makes a two-column table headed `Statements` and `Reasons`; Tab moves from a statement to its reason. On a Q&A
+page `Templates ▸ 1:Q&A` is disabled and `3:Default` enabled. `Insert ▸ Image...` is disabled on a Q&A page, and
+Ctrl+I does not insert a page from inside a template field (`Insert ▸ Page` does).
+
+**Comments [TI].** `Insert ▸ Comment ▸` `1:Teacher`, `2:Reviewer` (with icons). `Teacher` puts a bold
+`[Teacher: ` and ` ]` around the caret in the text line; what is typed goes between them in the normal format.
+
+**Shapes [TI].** `Insert ▸ Shape ▸` `1:Angle`, `2:Triangle`, `3:Circle`, `4:Line`, `5:Segment`, `6:Ray`,
+`7:Vector`. `Angle` inserted an angle sign at the caret as a character of the text (clicks on the page drew
+nothing); the others were not tried.
+
+**Image [TI].** `Insert ▸ Image...` opens a file dialog titled `Insert image`; the image is placed at the caret
+at its own size. Clicking the image selects it (saved as `isSelected="1"` with a `<cursorWidget/>`); a drag from
+its lower right corner did not resize it, so the fields a resize changes are still unknown.
+
+Saved forms of all of these: `tns-format.md` §7.1.
+
+### 12.14 Items of the app's "Not verified against TI" list settled here
+
+| Item (`crates/nspire-desktop/README.md`)                    | What TI 6.3 does **[TI]**                                                                                                                                                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Layout names; `clay` 1 left/right, 2 top/bottom             | The menu shows pictures only (12.12). `clay` 1 is left/right and 2 top/bottom; all eight codes in 12.12                                                                                                    |
+| Group joins the current page with the next one              | Yes; the next page's application becomes the second pane                                                                                                                                                   |
+| Remaining application of a deleted pair moves to slot one   | Yes; the page becomes one pane                                                                                                                                                                             |
+| Python: Rerun Last Program and Clear History in Tools       | Yes, in the Shell's `Tools`, with `Go to Python Editor`, `Run...`, `Reinitialize Shell`, `dir()`, `From PROGRAM import *...`, `Install as Python module`                                                   |
+| Python: Variables lists every global name                   | The Shell's `Variables` has two submenus, `Vars: Last Run Program` and `Vars: All`; the editor has no Variables item                                                                                       |
+| Python: Check Syntax & Save                                 | On a program that compiles: the header reads `<name>.py saved successfully`, no dialog                                                                                                                     |
+| New dialog: `Type:`, `Blank Program`, first lines, caret    | `Type:` and `Blank Program` confirmed; nine types; each type's text in 12.11 (a header comment and rules around the imports, not only one import); caret on the empty last line                            |
+| Variables menu does not open without variables              | It opens: the toolbar `var` button and `Recall Definition` show a list with a grey `<none>`                                                                                                                |
+| Unit Conversions: units, categories                         | TI's list is in `docs/catalog.tsv` (tab `Units`: 27 categories, 156 entries with descriptions)                                                                                                             |
+| Math Templates palette                                      | 28 templates in TI's order with TI's names (`catalog.tsv`, tab `2D`), among them `{U+F042}-piece piecewise function...`, `system of {U+F042} equations...`, `dd°mm'ss.ss''`, `2nd derivative`, `subscript` |
+| Structural editor: Tab order, `∑` starts in the body        | Templates inserted from the menu start in the variable field (derivative, limit, sum, product) or the lower limit (integral), not in the first linear argument (12.8)                                      |
+| Notes: deactivated box `active="false"`, keeps its result   | Yes; drawn on a grey background                                                                                                                                                                            |
+| Notes: subscript and superscript exclude each other         | Yes                                                                                                                                                                                                        |
+| Notes: labels in Format and Actions menus                   | TI's Format menu is `Format text...`, `Line color`, `Fill color`, `Text color`; bold … strikethrough are format bar buttons only. Actions as in 12.13                                                      |
+| Notes: what an evaluated box stores                         | `out/full` and a read-only result node (`tns-format.md` §7.1)                                                                                                                                              |
+| Insert Image: title, filter, stored size                    | Title `Insert image`; stored at its own size (64 × 48 stayed 64 × 48); filter not read                                                                                                                     |
+| Q&A pages: `Answer` heading, `qah`                          | Headings `Question` and `Answer`; `Hide Answer (Q&A)` sets `qah="1"` and hides the answer                                                                                                                  |
+| Install as Python Module                                    | TI's label is `Install as Python module` (lower-case m), in the editor's `Actions` and the Shell's `Tools`                                                                                                 |
+| Notes formats `fst` 2 italic, `feun` `fest` `fesub` `fesup` | Confirmed (`tns-format.md` §7.1)                                                                                                                                                                           |
+
+Not looked at: the New Folder numbering, Remove Border on saved captures, computer-to-computer drag, the
+read-only marker, Paste of pages and GUIDs, Convert to, renaming a problem, the Python drawing screen and keys,
+the Calculator's history keys and `Ans`.
 
 ## 13. Recommendation
 

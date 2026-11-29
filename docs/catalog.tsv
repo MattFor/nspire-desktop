@@ -1,0 +1,1075 @@
+tab	category	name	insert	wizard	syntax
+All		abs(	abs(		abs(Expr)\nabs(List)\nabs(Matrix)
+All		amortTbl(	amortTbl(		amortTbl(NPmt, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])
+All		and	 and 		BooleanExpr1 and BooleanExpr2\nBooleanList1 and BooleanList2\nBooleanMatrix1 and BooleanMatrix2\nInteger1 and Integer2
+All		angle(	angle(		angle(Expr)\nangle(List)\nangle(Matrix)
+All		ANOVA	ANOVA 	1	ANOVA List1, List2 [,... [,List20]] [,Flag]
+All		ANOVA2way	ANOVA2way 	1	ANOVA2way List1, List2 [,... [,List10]] [,levRow]
+All		Ans	Ans		Ans
+All		approx(	approx(		approx(Expr)\napprox(List)\napprox(Matrix)
+All		▶approxFraction(	▶approxFraction(		Expr▶approxFraction([Tol])\nList▶approxFraction([Tol])\nMatrix▶approxFraction([Tol])
+All		approxRational(	approxRational(		approxRational(Expr [,Tol])\napproxRational(List [,Tol])\napproxRational(Matrix [,Tol])
+All		arccos(	arccos(		arccos(Expr)\narccos(List)\narccos(squareMatrix)
+All		arccosh(	arccosh(		arccosh(Expr)\narccosh(List)\narccosh(squareMatrix)
+All		arccot(	arccot(		arccot(Expr)\narccot(List)
+All		arccoth(	arccoth(		arccoth(Expr)\narccoth(List)
+All		arccsc(	arccsc(		arccsc(Expr)\narccsc(List)
+All		arccsch(	arccsch(		arccsch(Expr)\narccsch(List)
+All		arcsec(	arcsec(		arcsec(Expr)\narcsec(List)
+All		arcsech(	arcsech(		arcsech(Expr)\narcsech(List)
+All		arcsin(	arcsin(		arcsin(Expr)\narcsin(List)\narcsin(squareMatrix)
+All		arcsinh(	arcsinh(		arcsinh(Expr)\narcsinh(List)\narcsinh(squareMatrix)
+All		arctan(	arctan(		arctan(Expr)\narctan(List)\narctan(squareMatrix)
+All		arctanh(	arctanh(		arctanh(Expr)\narctanh(List)\narctanh(squareMatrix)
+All		arcLen(	arcLen(		arcLen(Expr, Var, Start, End)\narcLen(List, Var, Start, End)
+All		avgRC(	avgRC(		avgRC(Expr, Var[=Value] [,Step])\navgRC(Expr, Var[=Value], List)\navgRC(List, Var[=Value] [,Step])\navgRC(Matrix, Var[=Value] [,Step])
+All		augment(	augment(		augment(List1, List2)\naugment(Matrix1, Matrix2)
+All		bal(	bal(		bal(NPmt, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])\nbal(NPmt, amortTable)
+All		▶Base2	▶Base2		Integer ▶Base2
+All		▶Base10	▶Base10		Integer ▶Base10
+All		▶Base16	▶Base16		Integer ▶Base16
+All		binomCdf(	binomCdf(	1	binomCdf(n, p)\nbinomCdf(n, p, lowBound, upBound)\nbinomCdf(n, p, upBound), for P(0≤X≤upBound)
+All		binomPdf(	binomPdf(	1	binomPdf(n, p [,XVal])
+All		ceiling(	ceiling(		ceiling(Expr)\nceiling(List)\nceiling(Matrix)
+All		centralDiff(	centralDiff(		centralDiff(Expr, Var[=Value] [,Step])\ncentralDiff(Expr, Var [,Step])|Var=Value\ncentralDiff(Expr, Var[=Value], List)\ncentralDiff(List, Var[=Value] [,Step])\ncentralDiff(Matrix, Var[=Value] [,Step])
+All		cFactor(	cFactor(		cFactor(Expr [,Var])\ncFactor(List [,Var])\ncFactor(Matrix [,Var])
+All		char(	char(		char(Integer)
+All		charPoly(	charPoly(		charPoly(squareMatrix, Var)\ncharPoly(squareMatrix, Expr)\ncharPoly(squareMatrix1, squareMatrix2),
+All		χ²2way	χ²2way 	1	χ²2way obsMatrix
+All		chi22way	chi22way 	1	chi22way obsMatrix
+All		χ²Cdf(	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
+All		chi2Cdf(	chi2Cdf(	1	chi2Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
+All		χ²GOF	χ²GOF 	1	χ²GOF obsList, expList, df
+All		chi2GOF	chi2GOF 	1	chi2GOF obsList, expList, df
+All		χ²Pdf(	χ²Pdf(	1	χ²Pdf(XVal, df)
+All		chi2Pdf(	chi2Pdf(	1	chi2Pdf(XVal, df)
+All		Clear	Clear 		Clear [x, y, width, height]\nClears entire screen if no parameters
+All		ClearAZ	ClearAZ	1	ClearAZ
+All		ClrErr	ClrErr		ClrErr
+All		colAugment(	colAugment(		colAugment(Matrix1, Matrix2)
+All		colDim(	colDim(		colDim(Matrix)
+All		colNorm(	colNorm(		colNorm(Matrix)
+All		comDenom(	comDenom(		comDenom(Expr [,Var])\ncomDenom(List [,Var])\ncomDenom(Matrix [,Var])
+All		completeSquare(	completeSquare(		completeSquare(ExprOrEqn, Var)\ncompleteSquare(ExprOrEqn, Var^Power)\ncompleteSquare(ExprOrEqn, Var1, Var2 [,... ])
+All		conj(	conj(		conj(Expr)\nconj(List)\nconj(Matrix)
+All		constructMat(	constructMat(		constructMat(Expr, Var1, Var2, numRows, numCols)
+All		CopyVar	CopyVar 		CopyVar Var1, Var2\nCopyVar Var1. , Var2.
+All		corrMat(	corrMat(		corrMat(List1, List2 [,... [,List20]])
+All		cos(	cos(		cos(Expr)\ncos(List)\ncos(squareMatrix)
+All		cos(	cos(		cos(Expr)\ncos(List)\ncos(squareMatrix)
+All		▶cos	▶cos		Expr▶cos
+All		cosh(	cosh(		cosh(Expr)\ncosh(List)\ncosh(squareMatrix)
+All		cosh(	cosh(		cosh(Expr)\ncosh(List)\ncosh(squareMatrix)
+All		cot(	cot(		cot(Expr)\ncot(List)
+All		cot(	cot(		cot(Expr)\ncot(List)
+All		coth(	coth(		coth(Expr)\ncoth(List)
+All		coth(	coth(		coth(Expr)\ncoth(List)
+All		count(	count(		count(Value1orList1 [,Value2orList2, ...])
+All		countIf(	countIf(		countIf(List, Criteria), where
+All		cPolyRoots(	cPolyRoots(	1	cPolyRoots(Poly, Var)\ncPolyRoots(ListOfCoeffs)
+All		crossP(	crossP(		crossP(List1, List2)\ncrossP(Vector1, Vector2)
+All		csc(	csc(		csc(Expr)\ncsc(List)
+All		csc(	csc(		csc(Expr)\ncsc(List)
+All		csch(	csch(		csch(Expr)\ncsch(List)
+All		csch(	csch(		csch(Expr)\ncsch(List)
+All		cSolve(	cSolve(		cSolve(Equation, Var)\ncSolve(Equation, Var=Guess)\ncSolve(Inequality, Var)\ncSolve(Eqn1 and Eqn2 [and ...], VarOrGuess1, VarOrGuess2 [,...])\ncSolve(SystemOfEqns, VarOrGuess1, VarOrGuess2 [,...])
+All		CubicReg	CubicReg 	1	CubicReg X, Y [,[Freq] [,Category, Include]]
+All		cumulativeSum(	cumulativeSum(		cumulativeSum(List)\ncumulativeSum(Matrix)
+All		Cycle	Cycle		
+All		▶Cylind	▶Cylind		Vector ▶Cylind
+All		cZeros(	cZeros(		cZeros(Expr, Var)\ncZeros(Expr, Var=Guess)\ncZeros({Expr1, Expr2 [,...]}, {VarOrGuess1, VarOrGuess2 [,...]})
+All		dbd(	dbd(		dbd(date1, date2)
+All		dbd_DMY(	dbd_DMY({}, {})		dbd_DMY({dd, mm, yyyy}, {dd, mm, yyyy})
+All		dbd_MDY(	dbd_MDY({}, {})		dbd_MDY({mm, dd, yyyy}, {mm, dd, yyyy})
+All		(	(		(Expr, Var [, Order])\n(List, Var [, Order])\n(Matrix, Var [, Order])
+All		▶DD	▶DD		Number ▶DD\nList ▶DD\nMatrix ▶DD
+All		▶Decimal	▶Decimal		Expr ▶Decimal\nList ▶Decimal\nMatrix ▶Decimal
+All		Define	Define 		Define Function(Param1, Param2, ...)=\nDefine Function(Param1, Param2, ...)=\nFunc\n    Block\nEndFunc\nDefine Program(Param1, Param2, ...)=\nPrgm\n    Block\nEndPrgm\nDefine Var=
+All		Define LibPriv	Define LibPriv 		Define LibPriv Function(Param1, Param2, ...)=\nDefine LibPriv Function(Param1, Param2, ...)=\nFunc\n    Block\nEndFunc\nDefine LibPriv Program(Param1, Param2, ...)=\nPrgm\n    Block\nEndPrgm\nDefine LibPriv Var=
+All		Define LibPub	Define LibPub 		Define LibPub Function(Param1, Param2, ...)=\nDefine LibPub Function(Param1, Param2, ...)=\nFunc\n    Block\nEndFunc\nDefine LibPub Program(Param1, Param2, ...)=\nPrgm\n    Block\nEndPrgm\nDefine LibPub Var=
+All		deltaList(	deltaList(		deltaList(List)
+All		deltaTmpCnv(	deltaTmpCnv(		deltaTmpCnv(Expr_°tempUnit1, _°tempUnit2)
+All		DelVar	DelVar 		DelVar Var1 [, Var2] [, Var3] ...\nDelvar Var.
+All		delVoid(	delVoid(		delVoid(list)
+All		derivative(	derivative(		derivative(Expr, Var [, Order])\nderivative(List, Var [, Order])\nderivative(Matrix, Var [, Order])
+All		deSolve(	deSolve(	1	deSolve(1stOr2ndOrderODE, Var, depVar)\ndeSolve(1stOrderODE and initCond, Var, depVar)\ndeSolve(2ndOrderODE and initCond1 and initCond2, Var, depVar)\ndeSolve(2ndOrderODE and bndCond1 and bndCond2, Var, depVar)
+All		det(	det(		det(squareMatrix [,Tol])
+All		diag(	diag(		diag(List)\ndiag(rowMatrix)\ndiag(columnMatrix)\ndiag(squareMatrix)
+All		dim(	dim(		dim(List)\ndim(Matrix)\ndim(String)
+All		Disp	Disp 		Disp exprOrString1 [,exprOrString2]...
+All		DispAt	DispAt 		DispAt expr, exprOrString1 [,exprOrString2]...
+All		domain(	domain(		domain(Expr, Var)
+All		dominantTerm(	dominantTerm(		dominantTerm(Expr, Var [,Value])\ndominantTerm(Expr, Var [,Value])|Var>Value\ndominantTerm(Expr, Var [,Value])|Var<Value
+All		▶DMS	▶DMS		Expr ▶DMS\nList ▶DMS\nMatrix ▶DMS
+All		dotP(	dotP(		dotP(List1, List2)\ndotP(Vector1, Vector2)
+All		DrawArc	DrawArc 		DrawArc x, y, width, height, startAngle, arcAngle
+All		DrawCircle	DrawCircle 		DrawCircle x, y, radius
+All		DrawLine	DrawLine 		DrawLine x1, y1, x2, y2
+All		DrawPoly	DrawPoly 		DrawPoly xlist, ylist or DrawPoly x1, y1, x2, y2, x3, y3...xn, yn
+All		DrawRect	DrawRect 		DrawRect x, y, width, height
+All		DrawText	DrawText 		DrawText x, y, exprOrString1 [,exprOrString2]...
+All					mantissaexponent
+All		^(	^(		^(Expr)\n^(List)\n^(squareMatrix)
+All		eff(	eff(		eff(nominalRate, CpY)
+All		eigVc(	eigVc(		eigVc(squareMatrix)
+All		eigVl(	eigVl(		eigVl(squareMatrix)
+All		Else	Else		If BooleanExpr Then\n     Block1\nElse\n     Block2\nEndIf
+All		ElseIf	ElseIf 		If BooleanExpr1 Then\n     Block1\nElseIf BooleanExpr2 Then\n     Block2\n     ...\nElseIf BooleanExprN Then\n     BlockN\nEndIf
+All		EndFor	EndFor		For Var, Low, High [,Step]\n     Block\nEndFor
+All		EndFunc	EndFunc		Func\n     Block\nEndFunc
+All		EndIf	EndIf		If BooleanExpr Statement\nIf BooleanExpr Then\n     Block\nEndIf\nIf BooleanExpr Then\n     Block1\nElse\n     Block2\nEndIf\nIf BooleanExpr1 Then\n     Block1\nElseIf BooleanExpr2 Then\n     Block2\n...\nElseIf BooleanExprN Then\n     BlockN\nEndIf
+All		EndLoop	EndLoop		Loop\n     Block\nEndLoop
+All		EndPrgm	EndPrgm		Prgm\n  Block\nEndPrgm
+All		EndTry	EndTry		Try\n  Block1\nElse\n  Block2\nEndTry
+All		EndWhile	EndWhile		While Condition\n     Block\nEndWhile
+All		errCode	errCode		errCode
+All		euler(	euler(		euler(Expr, Var, depVar, {Var0, VarMax}, depVar0, VarStep [, eulerStep])\neuler(SystemOfExpr, Var, ListOfDepVars, {Var0, VarMax}, ListOfDepVars0, VarStep [, eulerStep])\neuler(ListOfExpr, Var, ListOfDepVars, {Var0, VarMax}, ListOfDepVars0, VarStep [, eulerStep]) 
+All		exact(	exact(		exact(Expr [,Tolerance])\nexact(List [,Tolerance])\nexact(Matrix [,Tolerance])
+All		Exit	Exit		
+All		exp(	exp(		exp(Expr)\nexp(List)\nexp(squareMatrix)
+All		▶exp	▶exp		Expr▶exp
+All		expand(	expand(		expand(Expr [,Var])\nexpand(List [,Var])\nexpand(Matrix [,Var])
+All		exp▶list(	exp▶list(		exp▶List(Expr, Var)
+All		expr(	expr(		expr(String)
+All		ExpReg	ExpReg 	1	ExpReg X, Y [,[Freq] [,Category, Include]]
+All		factor(	factor(		factor(Expr [,Var])\nfactor(List [,Var])\nfactor(Matrix [,Var])
+All		false	false		
+All		Cdf(	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
+All		FCdf(	FCdf(	1	FCdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
+All		Fill	Fill 		Fill Expr, matrixVar\nFill Expr, listVar
+All		FillArc	FillArc 		FillArc x, y, width, height, startAngle, arcAngle
+All		FillCircle	FillCircle 		FillCircle x, y, radius
+All		FillPoly	FillPoly 		FillPoly xlist, ylist or FillPoly x1, y1, x2, y2, x3, y3...xn, yn
+All		FillRect	FillRect 		FillRect x, y, width, height
+All		FiveNumSummary	FiveNumSummary 		FiveNumSummary X [,[Freq] [,Category, Include]]
+All		floor(	floor(		floor(Expr)\nfloor(List)\nfloor(Matrix)
+All		fMax(	fMax(		fMax(Expr, Var)\nfMax(Expr, Var, lowBound)\nfMax(Expr, Var, lowBound, upBound)\nfMax(Expr, Var) | lowBound ≤ Var ≤ upBound
+All		fMin(	fMin(		fMin(Expr, Var)\nfMin(Expr, Var, lowBound)\nfMin(Expr, Var, lowBound, upBound)\nfMin(Expr, Var) | lowBound ≤ Var ≤ upBound
+All		For	For 		For Var, Low, High [,Step]\n     Block\nEndFor
+All		format(	format(		format(Expr [,formatString])
+All		fPart(	fPart(		fPart(Expr)\nfPart(List)\nfPart(Matrix)
+All		Pdf(	Pdf(	1	Pdf(XVal, dfNumer, dfDenom)
+All		FPdf(	FPdf(	1	FPdf(XVal, dfNumer, dfDenom)
+All		freqTable▶list(	freqTable▶list(		freqTable▶list(List, freqIntegerList)
+All		frequency(	frequency(		frequency(List, binsList)
+All		Test_2Samp	Test_2Samp 	1	Test_2Samp List1, List2 [,Freq1 [,Freq2 [,Hypoth]]]\nTest_2Samp sx1, n1, sx2, n2 [,Hypoth]
+All		FTest_2Samp	FTest_2Samp 	1	FTest_2Samp List1, List2 [,Freq1 [,Freq2 [,Hypoth]]]\nFTest_2Samp sx1, n1, sx2, n2 [,Hypoth]
+All		Func	Func		Func\n     Block\nEndFunc
+All		gcd(	gcd(		gcd(Number1, Number2)\ngcd(List1, List2)\ngcd(Matrix1, Matrix2)
+All		geomCdf(	geomCdf(	1	geomCdf(p, lowBound, upBound)\ngeomCdf(p, upBound), for P(1≤X≤upBound)
+All		geomPdf(	geomPdf(	1	geomPdf(p, XVal)
+All		Get	Get 		Get [promptString, ] Var [, statusVar]\nGet [promptString, ] func(arg1, ...argn) [, statusVar]
+All		getDenom(	getDenom(		getDenom(Expr)
+All		getKey(	getKey(		getKey ([flag])
+All		getLangInfo()	getLangInfo()		getLangInfo()
+All		getLockInfo(	getLockInfo(		getLockInfo(Var)
+All		getMode(	getMode(		getMode(ModeNameInteger)\ngetMode(0)
+All		getNum(	getNum(		getNum(Expr)
+All		getPlatform(	getPlatform(		getPlatform
+All		GetStr	GetStr 		GetStr [promptString, ] Var [, statusVar]\nGetStr [promptString, ] func(arg1, ...argn) [, statusVar]
+All		getType(	getType(		getType(Var)
+All		getVarInfo(	getVarInfo(		getVarInfo()\ngetVarInfo(LibraryNameString)
+All		Goto	Goto 		Goto labelName
+All		▶Grad	▶Grad		Expr ▶Grad
+All		identity(	identity(		identity(Integer)
+All		If	If 		If BooleanExpr Statement\nIf BooleanExpr Then\n     Block\nEndIf\nIf BooleanExpr Then\n     Block1\nElse\n     Block2\nEndIf\nIf BooleanExpr1 Then\n     Block1\nElseIf BooleanExpr2 Then\n     Block2\n...\nElseIf BooleanExprN Then\n     BlockN\nEndIf
+All		ifFn(	ifFn(		ifFn(BooleanExpr, Value_If_true [,Value_If_false [,Value_If_unknown]])
+All		imag(	imag(		imag(Expr)\nimag(List)\nimag(Matrix)
+All		impDif(	impDif(		ImpDif(Equation, Var, dependVar [,Ord])
+All		inString(	inString(		inString(srcString, subString [,Start])
+All		int(	int(		int(Expr)\nint(List)\nint(Matrix)
+All		intDiv(	intDiv(		intDiv(Number1, Number2)\nintDiv(List1, List2)\nintDiv(Matrix1, Matrix2)
+All		∫(	∫(		∫(Expr, Var [, Lower, Upper])\n∫(Expr, Var [, Constant])
+All		integral(	integral(		integral(Expr, Var [, Lower, Upper])\nintegral(Expr, Var [, Constant])
+All		interpolate(	interpolate(		interpolate(xValue, xList, yList, yPrimeList)
+All		invBinom(	invBinom(	1	invBinom(CumulativeProb, NumTrials, Prob, OutputForm)
+All		invBinomN(	invBinomN(	1	invBinomN(CumulativeProb, Prob, NumSuccess, OutputForm)
+All		invχ²(	invχ²(	1	invχ²(Area, df)
+All		invChi2(	invChi2(	1	invChi2(Area, df)
+All		inv(	inv(	1	inv(Area, dfNumer, dfDenom)
+All		invF(	invF(	1	invF(Area, dfNumer, dfDenom)
+All		invNorm(	invNorm(	1	invNorm(Area [,μ [,σ]])
+All		invt(	invt(	1	invt(Area, df)
+All		iPart(	iPart(		iPart(Number)\niPart(List)\niPart(Matrix)
+All		irr(	irr(		irr(CF0, CFList [,CFFreq])
+All		isPrime(	isPrime(		isPrime(Number)
+All		isVoid(	isVoid(		isVoid(Var)\nisVoid(Expr)\nisVoid(List)
+All		Lbl	Lbl 		Lbl labelName
+All		lcm(	lcm(		lcm(Number1, Number2)\nlcm(List1, List2)\nlcm(Matrix1, Matrix2)
+All		left(	left(		left(List [,Num])\nleft(sourceString [,Num])\nleft(Comparison)
+All		LibPriv	LibPriv 		Define LibPriv Function(Param1, Param2, ...)=\nDefine LibPriv Function(Param1, Param2, ...)=\nFunc\n    Block\nEndFunc\nDefine LibPriv Program(Param1, Param2, ...)=\nPrgm\n    Block\nEndPrgm\nDefine LibPriv Var=
+All		LibPub	LibPub 		Define LibPub Function(Param1, Param2, ...)=\nDefine LibPub Function(Param1, Param2, ...)=\nFunc\n    Block\nEndFunc\nDefine LibPub Program(Param1, Param2, ...)=\nPrgm\n    Block\nEndPrgm\nDefine LibPub Var=
+All		libShortcut(	libShortcut(		libShortCut(LibNameString, ShortCutNameString [, LibPrivFlag])
+All		lim(	lim(		lim(Expr, Var, Value [,Direction])\nlim(List, Var, Value [,Direction])\nlim(Matrix, Var, Value [,Direction])
+All		limit(	limit(		limit(Expr, Var, Value [,Direction])\nlimit(List, Var, Value [,Direction])\nlimit(Matrix, Var, Value [,Direction])
+All		LinRegMx	LinRegMx 	1	LinRegMx X, Y [,[Freq] [,Category, Include]]
+All		LinRegBx	LinRegBx 	1	LinRegBx X, Y [,[Freq] [,Category, Include]]
+All		LinRegtIntervals	LinRegtIntervals 	1	LinRegtIntervals X, Y [,Freq [,0 [,CLev]]]\nLinRegtIntervals X, Y [,Freq [,1, XVal [,CLev]]]
+All		LinRegtTest	LinRegtTest 	1	LinRegtTest X, Y [,Freq [,Hypoth]]
+All		linSolve(	linSolve(	1	linSolve(SystemOfLinearEqns, Var1, Var2, ...)\nlinSolve(LinearEqn1 and LinearEqn2 and ..., Var1, Var2, ...)\nlinSolve({LinearEqn1, LinearEqn2, ...}, Var1, Var2, ...)\nlinSolve(SystemOfLinearEqns, {Var1, Var2, ...})\nlinSolve(LinearEqn1 and LinearEqn2 and ..., {Var1, Var2, ...})\nlinSolve({LinearEqn1, LinearEqn2, ...}, {Var1, Var2, ...})
+All		ΔList(	ΔList(		∆List(List)
+All		list▶mat(	list▶mat(		list▶mat(List [,elementsPerRow])
+All		ln(	ln(		ln(Expr)\nln(List)\nln(squareMatrix)
+All		▶ln	▶ln		Expr ▶ln
+All		LnReg	LnReg 	1	LnReg X, Y [,[Freq] [,Category, Include]]
+All		Local	Local 		Local Var1 [,Var2] [,Var3]...
+All		Lock	Lock 		Lock Var1 [, Var2] [, Var3]...\nLock Var.
+All		log(	log(		log(Expr1 [,Expr2])\nlog(List1 [,Expr])\nlog(squareMatrix [,Expr])
+All		▶logbase(	▶logbase(		Expr1 ▶logbase(Expr2)
+All		Logistic	Logistic 	1	Logistic X, Y [,[Freq] [,Category, Include]]
+All		LogisticD	LogisticD 	1	LogisticD X, Y [,[Iter], [Freq] [,Category, Include]]
+All		Loop	Loop		Loop\n     Block\nEndLoop
+All		LU	LU 		LU Matrix, lMatrix, uMatrix, pMatrix [,Tol]
+All		mat▶list(	mat▶list(		mat▶list(Matrix)
+All		max(	max(		max(Expr1, Expr2)\nmax(List1, List2)\nmax(Matrix1, Matrix2)\nmax(List)\nmax(Matrix)
+All		mean(	mean(		mean(List [, freqList])\nmean(Matrix [, freqMatrix])
+All		median(	median(		median(List [, freqList])\nmedian(Matrix [, freqMatrix])
+All		MedMed	MedMed 	1	MedMed X, Y [,[Freq] [,Category, Include]]
+All		mid(	mid(		mid(sourceList, Start [,Count])\nmid(sourceStringList, Start [,Count])\nmid(sourceString, Start [,Count])
+All		min(	min(		min(Expr1, Expr2)\nmin(List1, List2)\nmin(Matrix1, Matrix2)\nmin(List)\nmin(Matrix)
+All		mirr(	mirr(		mirr(financeRate, reinvestRate, CF0, CFList [,CFFreq])
+All		mod(	mod(		mod(Expr1, Expr2)\nmod(List1, List2)\nmod(Matrix1, Matrix2)
+All		mRow(	mRow(		mRow(Expr, Matrix, Index)
+All		mRowAdd(	mRowAdd(		mRowAdd(Expr, Matrix, Index1, Index2)
+All		MultReg	MultReg 	1	MultReg  Y, X1 [,X2 [,X3, ... [,X10]]]
+All		MultRegIntervals	MultRegIntervals 	1	MultRegIntervals Y, X1 [,X2 [,... [,X10]]], XValList [,CLevel]
+All		MultRegTests	MultRegTests 	1	MultRegTests Y, X1 [,X2 [,... [,X10]]]
+All		nand	 nand 		BooleanExpr1 nand BooleanExpr2\nBooleanList1 nand BooleanList2\nBooleanMatrix1 nand BooleanMatrix2\nInteger1 nand Integer2
+All		nCr(	nCr(		nCr(Expr1, Expr2)\nnCr(List1, List2)\nnCr(Matrix1, Matrix2)
+All		nDerivative(	nDerivative(		nDerivative(Expr, Var=Value [,Order])\nnDerivative(Expr, Var [,Order])|Var=Value
+All		newList(	newList(		newList(numElements)
+All		newMat(	newMat(		newMat(numRows, numColumns)
+All		nfMax(	nfMax(		nfMax(Expr, Var)\nnfMax(Expr, Var, lowBound)\nnfMax(Expr, Var, lowBound, upBound)\nnfMax(Expr, Var) | lowBound ≤ Var ≤ upBound
+All		nfMin(	nfMin(		nfMin(Expr, Var)\nnfMin(Expr, Var, lowBound)\nnfMin(Expr, Var, lowBound, upBound)\nnfMin(Expr, Var) | lowBound ≤ Var ≤ upBound
+All		nInt(	nInt(		nInt(Expr, Var, Lower, Upper)
+All		nom(	nom(		nom(effectiveRate, CPY)
+All		nor	 nor 		BooleanExpr1 nor BooleanExpr2\nBooleanList1 nor BooleanList2\nBooleanMatrix1 nor BooleanMatrix2\nInteger1 nor Integer2
+All		norm(	norm(		norm(Matrix)\nnorm(Vector)
+All		normalLine(	normalLine(		normalLine(Expr, Var, Point)\nnormalLine(Expr, Var=Point)
+All		normCdf(	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])\nFor P(X≤upBound), set lowBound=−∞
+All		normPdf(	normPdf(	1	normPdf(XVal [,μ [,σ]])
+All		not	not 		not BooleanExpr\nnot Integer
+All		nPr(	nPr(		nPr(Expr1, Expr2)\nnPr(List1, List2)\nnPr(Matrix1, Matrix2)
+All		npv(	npv(		npv(interestRate, CF0, CFList [,CFFreq])
+All		nSolve(	nSolve(		nSolve(Equation, Var[=Guess])\nnSolve(Equation, Var[=Guess], lowBound)\nnSolve(Equation, Var[=Guess], lowBound, upBound)\nnSolve(Equation, Var[=Guess]) | lowBound ≤ Var ≤ upBound
+All		OneVar	OneVar 	1	OneVar [1, ]X [,[Freq] [,Category, Include]]\nOneVar [n, ]X1, X2 [,X3 [,... [,X20]]]
+All		or	 or 		BooleanExpr1 or BooleanExpr2\nBooleanList1 or BooleanList2\nBooleanMatrix1 or BooleanMatrix2\nInteger1 or Integer2
+All		ord(	ord(		ord(String)\nord(List)
+All		P▶Rx(	P▶Rx(		P▶Rx(rExpr, θExpr)\nP▶Rx(rList, θList)\nP▶Rx(rMatrix, θMatrix)
+All		P▶Ry(	P▶Ry(		P▶Ry(rExpr, θExpr)\nP▶Ry(rList, θList)\nP▶Ry(rMatrix, θMatrix)
+All		PaintBuffer	PaintBuffer 		PaintBuffer
+All		PassErr	PassErr		PassErr
+All		piecewise(	piecewise(		piecewise(Expr1 [,Cond1 [,Expr2 [,Cond2 [,...]]]])
+All		PlotXY	PlotXY 		PlotXY x, y, shape
+All		poissCdf(	poissCdf(	1	poissCdf(λ, lowBound, upBound)\npoissCdf(λ, upBound), for P(0≤X≤upBound)
+All		poissPdf(	poissPdf(	1	poissPdf(λ, XVal)
+All		▶Polar	▶Polar		Vector ▶Polar\ncomplexValue ▶Polar
+All		polyCoeffs(	polyCoeffs(		polyCoeffs(Poly [,Var])
+All		polyDegree(	polyDegree(		polyDegree(Poly [,Var])
+All		polyEval(	polyEval(		polyEval(List, Expr)\npolyEval(List1, List2)
+All		polyGcd(	polyGcd(		polyGcd(Expr1, Expr2)
+All		polyQuotient(	polyQuotient(		polyQuotient(Poly1, Poly2 [,Var])
+All		polyRemainder(	polyRemainder(		polyRemainder(Poly1, Poly2 [,Var])
+All		polyRoots(	polyRoots(	1	polyRoots(Poly, Var)\npolyRoots(ListOfCoeffs)
+All		PowerReg	PowerReg 	1	PowerReg X, Y [,[Freq] [,Category, Include]]
+All		Prgm	Prgm		Prgm\n  Block\nEndPrgm
+All		Π(	Π(		∏(Expr, Var, Low, High)
+All		prodSeq(	prodSeq(		prodSeq(Expr, Var, Low, High)
+All		product(	product(		product(List [,Start [,End]])\nproduct(Matrix [,Start [,End]])
+All		propFrac(	propFrac(		propFrac(Expr [,Var])
+All		QR	QR 		QR Matrix, qMatrix, rMatrix [,Tol]
+All		QuadReg	QuadReg 	1	QuadReg X, Y [,[Freq] [,Category, Include]]
+All		QuartReg	QuartReg 	1	QuartReg X, Y [,[Freq] [,Category, Include]]
+All		R▶Pθ(	R▶Pθ(		R▶Pθ(xExpr, yExpr)\nR▶Pθ(xList, yList)\nR▶Pθ(xMatrix, yMatrix)
+All		R▶Pr(	R▶Pr(		R▶Pr(xExpr, yExpr)\nR▶Pr(xList, yList)\nR▶Pr(xMatrix, yMatrix)
+All		▶Rad	▶Rad		Expr ▶Rad
+All		rand(	rand(		rand([#Trials])
+All		randBin(	randBin(		randBin(n, p [,#Trials])
+All		randInt(	randInt(		randInt(lowBound, upBound [,#Trials])
+All		randMat(	randMat(		randMat(numRows, numColumns)
+All		randNorm(	randNorm(		randNorm(μ, σ [,#Trials])
+All		randPoly(	randPoly(		randPoly(Var, Order)
+All		randSamp(	randSamp(		randSamp(List, #Trials [,noRepl])
+All		RandSeed	RandSeed 		RandSeed Number
+All		real(	real(		real(Expr)\nreal(List)\nreal(Matrix)
+All		▶Rect	▶Rect		Vector ▶Rect\ncomplexValue ▶Rect
+All		ref(	ref(		ref(Matrix [,Tol])
+All		remain(	remain(		remain(Expr1, Expr2)\nremain(List1, List2)\nremain(Matrix1, Matrix2)
+All		Request	Request 		Request promptString, Var [, DispFlag [, statusVar]]\nRequest promptString, func(arg1, ...argn) [, DispFlag [, statusVar]]
+All		RequestStr	RequestStr 		RequestStr promptString, Var [, DispFlag [, statusVar]]
+All		Return	Return 		Return [Expr]
+All		right(	right(		right(List [,Num])\nright(sourceString [,Num])\nright(Comparison)
+All		rk23(	rk23(		rk23(Expr, Var, depVar, {Var0, VarMax}, depVar0, VarStep [, diftol])\nrk23(SystemOfExpr, Var, ListOfDepVars, {Var0, VarMax}, ListOfDepVars0, VarStep [, diftol])\nrk23(ListOfExpr, Var, ListOfDepVars, {Var0, VarMax}, ListOfDepVars0, VarStep [, diftol]) 
+All		root(	root(		root(Expr1, Expr2)\nroot(Expr)
+All		rotate(	rotate(		rotate(Integer [,#ofRotations])\nrotate(List [,#ofRotations])\nrotate(String [,#ofRotations])
+All		round(	round(		round(Expr [,Digits])\nround(List [,Digits])\nround(Matrix [,Digits])
+All		rowAdd(	rowAdd(		rowAdd(Matrix, rIndex1, rIndex2)
+All		rowDim(	rowDim(		rowDim(Matrix)
+All		rowNorm(	rowNorm(		rowNorm(Matrix)
+All		rowSwap(	rowSwap(		rowSwap(Matrix, rIndex1, rIndex2)
+All		rref(	rref(		rref(Matrix [,Tol])
+All		sec(	sec(		sec(Expr)\nsec(List)
+All		sec(	sec(		sec(Expr)\nsec(List)
+All		sech(	sech(		sech(Expr)\nsech(List)
+All		sech(	sech(		sech(Expr)\nsech(List)
+All		Send	Send 		Send exprOrString1 [, exprOrString2]...
+All		seq(	seq(		seq(Expr, Var, Low, High [,Step])
+All		seqn(	seqn(		seqn(Expr(u, n) [, ListOfInitTerms [, nMax [, CeilingValue]]])\nseqn(Expr(n) [, nMax [, CeilingValue]])
+All		seqGen(	seqGen(		seqGen(Expr, Var, depVar, {Var0, VarMax} [, ListOfInitTerms [, VarStep [, CeilingValue]]])\nseqGen(ListOrSystemOfExpr, Var, ListOfDepVars, {Var0, VarMax} [, MatrixOfInitTerms [, VarStep [, CeilingValue]]])
+All		series(	series(		series(Expr, Var, Order [,Value])\nseries(Expr, Var, Order [,Value])|Var>Value\nseries(Expr, Var, Order [,Value])|Var<Value
+All		SetColor	SetColor 		SetColor Red-value, Green-value, Blue-value
+All		setMode(	setMode(		setMode(ModeNameInteger, SettingInteger)\nsetMode(List)
+All		SetPen	SetPen 		SetPen thickness, style
+All		SetWindow	SetWindow 		SetWindow xMin, xMax,  yMin, yMax
+All		shift(	shift(		shift(Integer [,#ofShifts])\nshift(List [,#ofShifts])\nshift(String [,#ofShifts])
+All		sign(	sign(		sign(Expr)\nsign(List)\nsign(Matrix)
+All		simult(	simult(		simult(coeffMatrix, constVector [,Tol])
+All		sin(	sin(		sin(Expr)\nsin(List)\nsin(squareMatrix)
+All		sin(	sin(		sin(Expr)\nsin(List)\nsin(squareMatrix)
+All		▶sin	▶sin		Expr▶sin
+All		sinh(	sinh(		sinh(Expr)\nsinh(List)\nsinh(squareMatrix)
+All		sinh(	sinh(		sinh(Expr)\nsinh(List)\nsinh(squareMatrix)
+All		SinReg	SinReg 	1	SinReg X, Y [,[Iterations], [Period] [,Category, Include]]
+All		solve(	solve(		solve(Equation, Var)\nsolve(Equation, Var=Guess)\nsolve(Inequality, Var)\nsolve(Equation1 and Equation2 [and ...], VarOrGuess1, VarOrGuess2 [,...])\nsolve(SystemOfEquations, VarOrGuess1, VarOrGuess2 [,... ])
+All		solve( system	solve(	1	solve(SystemOfEqns, VarOrGuess1, VarOrGuess2 [,...])\nsolve(Eqn1 and Eqn2 [and ...], VarOrGuess1, VarOrGuess2 [,...])
+All		SortA	SortA 		SortA ListName1 [,ListName2] [,ListName3]...\nSortA VectorName1 [,VectorName2] [,VectorName3]...
+All		SortD	SortD 		SortD List1 [,List2] [,List3]...\nSortD Vector1 [,Vector2] [,Vector3]...
+All		▶Sphere	▶Sphere		Vector ▶Sphere
+All		sqrt(	sqrt(		sqrt(Expr)\nsqrt(List)
+All		Stat.results	Stat.results		Stat.results\nUse Stat.results to display results
+All		stDevPop(	stDevPop(		stDevPop(List [,freqList])\nstDevPop(Matrix [,freqMatrix])
+All		stDevSamp(	stDevSamp(		stDevSamp(List [,freqList])\nstDevSamp(Matrix [,freqMatrix])
+All		Stop	Stop		Stop
+All		string(	string(		string(Expr)
+All		subMat(	subMat(		subMat(Matrix, [startRow], [startCol], [endRow], [endCol])
+All		Σ(	Σ(		∑(Expr, Var, Low, High)
+All		sum(	sum(		sum(List [,Start [,End]])\nsum(Matrix [,Start [,End]])
+All		sumIf(	sumIf(		sumIf(List, Criteria [,SumList])
+All		ΣInt(	ΣInt(		∑Int(NPmt1, NPmt2, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])\n∑Int(NPmt1, NPmt2, amortTable)
+All		ΣPrn(	ΣPrn(		∑Prn(NPmt1, NPmt2, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])\n∑Prn(NPmt1, NPmt2, amortTable)
+All		sumSeq(	sumSeq(		sumSeq(Expr, Var, Low, High)
+All		system(	system(		system(Eqn1 [,Eqn2 [,Eqn3 [,...]]])\nsystem(Expr1 [,Expr2 [,Expr3 [,...]]])
+All					Matrix
+All		tan(	tan(		tan(Expr)\ntan(List)\ntan(squareMatrix)
+All		tan(	tan(		tan(Expr)\ntan(List)\ntan(squareMatrix)
+All		tanh(	tanh(		tanh(Expr)\ntanh(List)\ntanh(squareMatrix)
+All		tanh(	tanh(		tanh(Expr)\ntanh(List)\ntanh(squareMatrix)
+All		tangentLine(	tangentLine(		tangentLine(Expr, Var, Value)\ntangentLine(Expr, Var=Value)
+All		taylor(	taylor(		taylor(Expr, Var, Order [,Value])
+All		tCdf(	tCdf(	1	tCdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=−∞
+All		tCollect(	tCollect(		tCollect(Expr)
+All		tExpand(	tExpand(		tExpand(Expr)
+All		Text	Text 		Text promptString [,DispFlag]
+All		Then	Then		If BooleanExpr Statement\nIf BooleanExpr Then\n     Block\nEndIf\nIf BooleanExpr Then\n     Block1\nElse\n     Block2\nEndIf\nIf BooleanExpr1 Then\n     Block1\nElseIf BooleanExpr2 Then\n     Block2\n...\nElseIf BooleanExprN Then\n     BlockN\nEndIf
+All		tInterval	tInterval 	1	tInterval List [,Freq [,CLevel]]\ntInterval , sx, n [,CLevel]
+All		tInterval_2Samp	tInterval_2Samp 	1	tInterval_2Samp List1, List2 [,Freq1 [,Freq2 [,CLevel [,Pooled]]]]\ntInterval_2Samp 1, sx1, n1, 2, sx2, n2 [,CLevel [,Pooled]]
+All		tmpCnv(	tmpCnv(		tmpCnv(Expr_°tempUnit1, _°tempUnit2)
+All		ΔtmpCnv(	ΔtmpCnv(		ΔtmpCnv(Expr_°tempUnit1, _°tempUnit2)
+All		trace(	trace(		trace(squareMatrix)
+All		true	true		
+All		Try	Try		Try\n  Block1\nElse\n  Block2\nEndTry
+All		tPdf(	tPdf(	1	tPdf(XVal, df)
+All		tTest	tTest 	1	tTest μ0, List[Freq,  [,Hypoth]]\ntTest μ0, , sx, n [,Hypoth]
+All		tTest_2Samp	tTest_2Samp 	1	tTest_2Samp List1, List2 [,Freq1 [,Freq2 [,Hypoth [,Pooled]]]]\ntTest_2Samp 1, sx1, n1, 2, sx2, n2 [,Hypoth [,Pooled]]
+All		tvmFV(	tvmFV(		tvmFV(N, I, PV, Pmt, [PpY], [CpY], [PmtAt])
+All		tvmI(	tvmI(		tvmI(N, PV, Pmt, FV, [PpY], [CpY], [PmtAt])
+All		tvmN(	tvmN(		tvmN(I, PV, Pmt, FV, [PpY], [CpY], [PmtAt])
+All		tvmPmt(	tvmPmt(		tvmPmt(N, I, PV, FV, [PpY], [CpY], [PmtAt])
+All		tvmPV(	tvmPV(		tvmPV(N, I, Pmt, FV, [PpY], [CpY], [PmtAt])
+All		TwoVar	TwoVar 	1	TwoVar X, Y [,[Freq] [,Category, Include]]
+All		undef	undef		undef
+All		unitV(	unitV(		unitV(Vector)
+All		Unlock	Unlock 		Unlock Var1 [, Var2] [, Var3]...\nUnlock Var.
+All		UseBuffer	UseBuffer 		UseBuffer
+All		varPop(	varPop(		varPop(List [,freqList])
+All		varSamp(	varSamp(		varSamp(List [,freqList])\nvarSamp(Matrix [,freqMatrix])
+All		Wait	Wait 		Wait timeInSeconds
+All		warnCodes(	warnCodes(		warnCodes(Expr, StatusVar)
+All		when(	when(		when(Condition, trueResult [,falseResult] [,unknownResult])
+All		While	While 		While Condition\n     Block\nEndWhile
+All		xor	 xor 		BooleanExpr1 xor BooleanExpr2\nBooleanList1 xor BooleanList2\nBooleanMatrix1 xor BooleanMatrix2\nInteger1 xor Integer2
+All		zeros(	zeros(		zeros(Expr, Var)\nzeros(Expr, Var=Guess)\nzeros({Expr1, Expr2}, {VarOrGuess1, VarOrGuess2 [,...]})
+All		zInterval	zInterval 	1	zInterval σ, List [,Freq [,CLevel]]\nzInterval σ, , n [,CLevel]
+All		zInterval_1Prop	zInterval_1Prop 	1	zInterval_1Prop x, n [,CLevel]
+All		zInterval_2Prop	zInterval_2Prop 	1	zInterval_2Prop x1, n1, x2, n2 [,CLevel]
+All		zInterval_2Samp	zInterval_2Samp 	1	zInterval_2Samp σ1, σ2, List1, List2 [,Freq1 [,Freq2 [,CLevel]]]\nzInterval_2Samp σ1, σ2, 1, n1, 2, n2 [,CLevel]
+All		zTest	zTest 	1	zTest μ0, σ, List [,Freq [,Hypoth]]\nzTest μ0, σ, , n [,Hypoth]
+All		zTest_1Prop	zTest_1Prop 	1	zTest_1Prop p0, x, n [,Hypoth]
+All		zTest_2Prop	zTest_2Prop 	1	zTest_2Prop x1, n1, x2, n2 [,Hypoth]
+All		zTest_2Samp	zTest_2Samp 	1	zTest_2Samp σ1, σ2, List1, List2 [,Freq1 [,Freq2 [,Hypoth]]]\nzTest_2Samp σ1, σ2, 1, n1, 2, n2 [,Hypoth]
+All		→	→		Expr → Var\nList → Var\nMatrix → Var\nExpr → Function(Param1, ...)\nList → Function(Param1, ...)\nMatrix → Function(Param1, ...)
+All		=:	=:		Expr =: Var\nList =: Var\nMatrix =: Var\nExpr =: Function(Param1, ...)\nList =: Function(Param1, ...)\nMatrix =: Function(Param1, ...)
+All		:=	:=		Var:=Expr\nVar:=List\nVar:=Matrix\nFunction(Param1, ...):=Expr\nFunction(Param1, ...):=List\nFunction(Param1, ...):=Matrix
+All		_	_		Expr _Unit
+All		▶	▶		Expr_Unit1▶_Unit2
+All		°	°		Expr°\nList°\nMatrix°\ndd°mm'ss.ss''
+All					Expr\nList\nMatrix
+All					Expr\nList\nMatrix
+All		'	'		dd°mm'ss.ss''\nVar'\nVar''
+All		∠	∠		[Radius, ∠q_Angle]\n[Radius, ∠θ_Angle, Z_Coordinate]\n[Radius, ∠θ_Angle, ∠q_Angle]\n(Magnitude ∠ Angle)
+All		=	=		Expr1 = Expr2\nList1 = List2\nMatrix1 = Matrix2
+All		≠	≠		Expr1 ≠ Expr2\nList1 ≠ List2\nMatrix1 ≠ Matrix2
+All		<	<		Expr1 < Expr2\nList1 < List2\nMatrix1 < Matrix2
+All		≤	≤		Expr1 ≤ Expr2\nList1 ≤ List2\nMatrix1 ≤ Matrix2
+All		>	>		Expr1 > Expr2\nList1 > List2\nMatrix1 > Matrix2
+All		≥	≥		Expr1 ≥ Expr2\nList1 ≥ List2\nMatrix1 ≥ Matrix2
+All		−	−		−Expr\n−List\n−Matrix
+All		+	+		Expr1 + Expr2\nList1 + List2\nMatrix1 + Matrix2\nExpr + List\nList + Expr\nExpr + squareMatrix\nsquareMatrix + Expr
+All		-	-		Expr1 - Expr2\nList1 - List2\nMatrix1 - Matrix2\nExpr - List\nList - Expr\nExpr - squareMatrix\nsquareMatrix - Expr
+All		*	*		Expr1 * Expr2\nList1 * List2\nMatrix1 * Matrix2\nExpr * List\nList * Expr\nExpr * Matrix\nMatrix * Expr
+All		/	/		Expr1 / Expr2\nList1 / List2\nExpr / List\nList / Expr\nMatrix / Expr
+All		^	^		Expr1^Expr2\nList1^List2
+All		.+	.+		Matrix1 .+ Matrix2\nExpr .+ Matrix
+All		.-	.-		Matrix1 .- Matrix2\nExpr .- Matrix
+All		.*	.*		Matrix1 .* Matrix2\nExpr .* Matrix
+All		./	./		Matrix1 ./ Matrix2\nExpr ./ Matrix
+All		.^	.^		Matrix1 .^ Matrix2\nExpr .^ Matrix
+All					Matrix
+All		√(	√(		√(Expr)\n√(List)
+All		Π(	Π(		∏(Expr, Var, Low, High)
+All		Σ(	Σ(		∑(Expr, Var, Low, High)
+All		(	(		(Expr, Var [, Order])\n(List, Var [, Order])\n(Matrix, Var [, Order])
+All		∫(	∫(		∫(Expr, Var [, Lower, Upper])\n∫(Expr, Var [, Constant])
+All		!	!		Expr!\nList!\nMatrix!
+All		©	©		© [text]
+All		#	#		# varNameString
+All		&	&		String1 & String2
+All		%	%		Expr %\nList %\nMatrix %
+All		|	|		Expr | BooleanExpr1
+All		⇒	 ⇒ 		BooleanExpr1 ⇒ BooleanExpr2\nBooleanList1 ⇒ BooleanList2\nBooleanMatrix1 ⇒ BooleanMatrix2\nInteger1 ⇒ Integer2
+All		⇔	 ⇔ 		BooleanExpr1 ⇔ BooleanExpr2\nBooleanList1 ⇔ BooleanList2\nBooleanMatrix1 ⇔ BooleanMatrix2\nInteger1 ⇔ Integer2
+All		^(	^(		^(Expr)\n^(List)\n^(squareMatrix)
+All		10^(	10^(		10^(Expr)\n10^(List)\n10^(squareMatrix)
+All		^2	^2		Expr^2\nList^2\nsquareMatrix^2
+All		^−1	^−1		Expr^−1\nList^−1\nsquareMatrix^−1
+Math	Number	Convert to Decimal	▶Decimal		Expr ▶Decimal\nList ▶Decimal\nMatrix ▶Decimal
+Math	Number	Approximate to Fraction	▶approxFraction(		Expr▶approxFraction([Tol])\nList▶approxFraction([Tol])\nMatrix▶approxFraction([Tol])
+Math	Number	Factor	factor(		factor(Expr [,Var])\nfactor(List [,Var])\nfactor(Matrix [,Var])
+Math	Number	Least Common Multiple	lcm(		lcm(Number1, Number2)\nlcm(List1, List2)\nlcm(Matrix1, Matrix2)
+Math	Number	Greatest Common Divisor	gcd(		gcd(Number1, Number2)\ngcd(List1, List2)\ngcd(Matrix1, Matrix2)
+Math	Number	Remainder	remain(		remain(Expr1, Expr2)\nremain(List1, List2)\nremain(Matrix1, Matrix2)
+Math	Number ▸ Fraction Tools	Proper Fraction	propFrac(		propFrac(Expr [,Var])
+Math	Number ▸ Fraction Tools	Get Numerator	getNum(		getNum(Expr)
+Math	Number ▸ Fraction Tools	Get Denominator	getDenom(		getDenom(Expr)
+Math	Number ▸ Fraction Tools	Common Denominator	comDenom(		comDenom(Expr [,Var])\ncomDenom(List [,Var])\ncomDenom(Matrix [,Var])
+Math	Number ▸ Number Tools	Round	round(		round(Expr [,Digits])\nround(List [,Digits])\nround(Matrix [,Digits])
+Math	Number ▸ Number Tools	Integer Part	iPart(		iPart(Number)\niPart(List)\niPart(Matrix)
+Math	Number ▸ Number Tools	Fractional Part	fPart(		fPart(Expr)\nfPart(List)\nfPart(Matrix)
+Math	Number ▸ Number Tools	Sign	sign(		sign(Expr)\nsign(List)\nsign(Matrix)
+Math	Number ▸ Number Tools	Mod	mod(		mod(Expr1, Expr2)\nmod(List1, List2)\nmod(Matrix1, Matrix2)
+Math	Number ▸ Number Tools	Floor	floor(		floor(Expr)\nfloor(List)\nfloor(Matrix)
+Math	Number ▸ Number Tools	Ceiling	ceiling(		ceiling(Expr)\nceiling(List)\nceiling(Matrix)
+Math	Number ▸ Complex Number Tools	Complex Conjugate	conj(		conj(Expr)\nconj(List)\nconj(Matrix)
+Math	Number ▸ Complex Number Tools	Real Part	real(		real(Expr)\nreal(List)\nreal(Matrix)
+Math	Number ▸ Complex Number Tools	Imaginary Part	imag(		imag(Expr)\nimag(List)\nimag(Matrix)
+Math	Number ▸ Complex Number Tools	Polar Angle	angle(		angle(Expr)\nangle(List)\nangle(Matrix)
+Math	Number ▸ Complex Number Tools	Magnitude	abs(		abs(Expr)\nabs(List)\nabs(Matrix)
+Math	Number ▸ Complex Number Tools	Convert to Polar	▶Polar		Vector ▶Polar\ncomplexValue ▶Polar
+Math	Number ▸ Complex Number Tools	Convert to Rectangular	▶Rect		Vector ▶Rect\ncomplexValue ▶Rect
+Math	Angle	Degrees	°		Expr°\nList°\nMatrix°\ndd°mm'ss.ss''
+Math	Angle	Radians			Expr\nList\nMatrix
+Math	Angle	Gradians			Expr\nList\nMatrix
+Math	Angle	Minutes	'		dd°mm'ss.ss''
+Math	Angle	Seconds	''		dd°mm'ss.ss''
+Math	Angle	Degrees Minutes Seconds	°		dd°mm'ss.ss''
+Math	Angle	Polar to Rectangular, x	P▶Rx(		P▶Rx(rExpr, θExpr)\nP▶Rx(rList, θList)\nP▶Rx(rMatrix, θMatrix)
+Math	Angle	Polar to Rectangular, y	P▶Ry(		P▶Ry(rExpr, θExpr)\nP▶Ry(rList, θList)\nP▶Ry(rMatrix, θMatrix)
+Math	Angle	Rectangular to Polar, r	R▶Pr(		R▶Pr(xExpr, yExpr)\nR▶Pr(xList, yList)\nR▶Pr(xMatrix, yMatrix)
+Math	Angle	Rectangular to Polar, θ	R▶Pθ(		R▶Pθ(xExpr, yExpr)\nR▶Pθ(xList, yList)\nR▶Pθ(xMatrix, yMatrix)
+Math	Angle	Angle Input	∠		angle(Expr)\nangle(List)\nangle(Matrix)
+Math	Angle	Convert to DMS	▶DMS		Expr ▶DMS\nList ▶DMS\nMatrix ▶DMS
+Math	Angle	Convert to Decimal Degrees	▶DD		Number ▶DD\nList ▶DD\nMatrix ▶DD
+Math	Angle	Convert to Gradians	▶Grad		Expr ▶Grad
+Math	Angle	Convert to Radians	▶Rad		Expr ▶Rad
+Math	List ▸ Math	Minimum	min(		min(Expr1, Expr2)\nmin(List1, List2)\nmin(Matrix1, Matrix2)\nmin(List)\nmin(Matrix)
+Math	List ▸ Math	Maximum	max(		max(Expr1, Expr2)\nmax(List1, List2)\nmax(Matrix1, Matrix2)\nmax(List)\nmax(Matrix)
+Math	List ▸ Math	Mean	mean(		mean(List [, freqList])\nmean(Matrix [, freqMatrix])
+Math	List ▸ Math	Median	median(		median(List [, freqList])\nmedian(Matrix [, freqMatrix])
+Math	List ▸ Math	Sum of Elements	sum(		sum(List [,Start [,End]])\nsum(Matrix [,Start [,End]])
+Math	List ▸ Math	Product of Elements	product(		product(List [,Start [,End]])\nproduct(Matrix [,Start [,End]])
+Math	List ▸ Math	Sample Standard Deviation	stDevSamp(		stDevSamp(List [,freqList])\nstDevSamp(Matrix [,freqMatrix])
+Math	List ▸ Math	Sample Variance	varSamp(		varSamp(List [,freqList])\nvarSamp(Matrix [,freqMatrix])
+Math	List ▸ Math	Population Standard Deviation	stDevPop(		stDevPop(List [,freqList])\nstDevPop(Matrix [,freqMatrix])
+Math	List ▸ Math	Population Variance	varPop(		varPop(List [,freqList])
+Math	List ▸ Math	Evaluate Polynomial	polyEval(		polyEval(List, Expr)\npolyEval(List1, List2)
+Math	List ▸ Operations	Sort Ascending	SortA 		SortA ListName1 [,ListName2] [,ListName3]...\nSortA VectorName1 [,VectorName2] [,VectorName3]...
+Math	List ▸ Operations	Sort Descending	SortD 		SortD List1 [,List2] [,List3]...\nSortD Vector1 [,Vector2] [,Vector3]...
+Math	List ▸ Operations	Cumulative Sum List	cumulativeSum(		cumulativeSum(List)\ncumulativeSum(Matrix)
+Math	List ▸ Operations	Fill	Fill 		Fill Expr, matrixVar\nFill Expr, listVar
+Math	List ▸ Operations	Sequence	seq(		seq(Expr, Var, Low, High [,Step])
+Math	List ▸ Operations	Difference List	ΔList(		∆List(List)
+Math	List ▸ Operations	Augment	augment(		augment(List1, List2)\naugment(Matrix1, Matrix2)
+Math	List ▸ Operations	Convert List to Matrix	list▶mat(		list▶mat(List [,elementsPerRow])
+Math	List ▸ Operations	Convert Matrix to List	mat▶list(		mat▶list(Matrix)
+Math	List ▸ Operations	Left	left(		left(List [,Num])\nleft(sourceString [,Num])\nleft(Comparison)
+Math	List ▸ Operations	Mid	mid(		mid(sourceList, Start [,Count])\nmid(sourceStringList, Start [,Count])\nmid(sourceString, Start [,Count])
+Math	List ▸ Operations	Right	right(		right(List [,Num])\nright(sourceString [,Num])\nright(Comparison)
+Math	List ▸ Logic	If	ifFn(		ifFn(BooleanExpr, Value_If_true [,Value_If_false [,Value_If_unknown]])
+Math	List ▸ Logic	Count	count(		count(Value1orList1 [,Value2orList2, ...])
+Math	List ▸ Logic	CountIf	countIf(		countIf(List, Criteria), where
+Math	List ▸ Logic	SumIf	sumIf(		sumIf(List, Criteria [,SumList])
+Math	List ▸ Logic	Frequency	frequency(		frequency(List, binsList)
+Math	Matrix ▸ Create	Matrix	[ [,, ] [,, ] [,, ]]	1	
+Math	Matrix ▸ Create	Zero Matrix	newMat(		newMat(numRows, numColumns)
+Math	Matrix ▸ Create	Identity	identity(		identity(Integer)
+Math	Matrix ▸ Create	Diagonal	diag(		diag(List)\ndiag(rowMatrix)\ndiag(columnMatrix)\ndiag(squareMatrix)
+Math	Matrix ▸ Create	Random Matrix	randMat(		randMat(numRows, numColumns)
+Math	Matrix ▸ Create	Fill	Fill 		Fill Expr, matrixVar\nFill Expr, listVar
+Math	Matrix ▸ Create	Submatrix	subMat(		subMat(Matrix, [startRow], [startCol], [endRow], [endCol])
+Math	Matrix ▸ Create	Augment	augment(		augment(List1, List2)\naugment(Matrix1, Matrix2)
+Math	Matrix ▸ Create	Column Augment	colAugment(		colAugment(Matrix1, Matrix2)
+Math	Matrix ▸ Create	Construct Matrix	constructMat(		constructMat(Expr, Var1, Var2, numRows, numCols)
+Math	Matrix	Transpose			Matrix
+Math	Matrix	Determinant	det(		det(squareMatrix [,Tol])
+Math	Matrix	Row-Echelon Form	ref(		ref(Matrix [,Tol])
+Math	Matrix	Reduced Row-Echelon Form	rref(		rref(Matrix [,Tol])
+Math	Matrix	Simultaneous	simult(		simult(coeffMatrix, constVector [,Tol])
+Math	Matrix ▸ Norms	Norm	norm(		norm(Matrix)\nnorm(Vector)
+Math	Matrix ▸ Norms	Row	rowNorm(		rowNorm(Matrix)
+Math	Matrix ▸ Norms	Column	colNorm(		colNorm(Matrix)
+Math	Matrix ▸ Dimensions	Matrix	dim(		dim(List)\ndim(Matrix)\ndim(String)
+Math	Matrix ▸ Dimensions	Row	rowDim(		rowDim(Matrix)
+Math	Matrix ▸ Dimensions	Column	colDim(		colDim(Matrix)
+Math	Matrix ▸ Row Operations	Swap Rows	rowSwap(		rowSwap(Matrix, rIndex1, rIndex2)
+Math	Matrix ▸ Row Operations	Row Add	rowAdd(		rowAdd(Matrix, rIndex1, rIndex2)
+Math	Matrix ▸ Row Operations	Multiply Row	mRow(		mRow(Expr, Matrix, Index)
+Math	Matrix ▸ Row Operations	Multiply Row & Add	mRowAdd(		mRowAdd(Expr, Matrix, Index1, Index2)
+Math	Matrix ▸ Element Operations	Dot Add	.+		Matrix1 .+ Matrix2\nExpr .+ Matrix
+Math	Matrix ▸ Element Operations	Dot Subtract	.-		Matrix1 .- Matrix2\nExpr .- Matrix
+Math	Matrix ▸ Element Operations	Dot Multiply	.*		Matrix1 .* Matrix2\nExpr .* Matrix
+Math	Matrix ▸ Element Operations	Dot Divide	./		Matrix1 ./ Matrix2\nExpr ./ Matrix
+Math	Matrix ▸ Element Operations	Dot Power	.^		Matrix1 .^ Matrix2\nExpr .^ Matrix
+Math	Matrix ▸ Advanced	Trace	trace(		trace(squareMatrix)
+Math	Matrix ▸ Advanced	Eigenvalues	eigVl(		eigVl(squareMatrix)
+Math	Matrix ▸ Advanced	Eigenvectors	eigVc(		eigVc(squareMatrix)
+Math	Matrix ▸ Advanced	LU Decomposition	LU 		LU Matrix, lMatrix, uMatrix, pMatrix [,Tol]
+Math	Matrix ▸ Advanced	QR Decomposition	QR 		QR Matrix, qMatrix, rMatrix [,Tol]
+Math	Matrix ▸ Advanced	Characteristic Polynomial	charPoly(		charPoly(squareMatrix, Var)\ncharPoly(squareMatrix, Expr)\ncharPoly(squareMatrix1, squareMatrix2),
+Math	Vector	Unit Vector	unitV(		unitV(Vector)
+Math	Vector	Cross Product	crossP(		crossP(List1, List2)\ncrossP(Vector1, Vector2)
+Math	Vector	Dot Product	dotP(		dotP(List1, List2)\ndotP(Vector1, Vector2)
+Math	Vector	Convert to Polar	▶Polar		Vector ▶Polar\ncomplexValue ▶Polar
+Math	Vector	Convert to Rectangular	▶Rect		Vector ▶Rect\ncomplexValue ▶Rect
+Math	Vector	Convert to Cylindrical	▶Cylind		Vector ▶Cylind
+Math	Vector	Convert to Spherical	▶Sphere		Vector ▶Sphere
+Math	Algebra	Solve			solve(Equation, Var)\nsolve(Equation, Var=Guess)\nsolve(Inequality, Var)\nsolve(Equation1 and Equation2 [and ...], VarOrGuess1, VarOrGuess2 [,...])\nsolve(SystemOfEquations, VarOrGuess1, VarOrGuess2 [,... ])
+Math	Algebra	Factor	factor(		factor(Expr [,Var])\nfactor(List [,Var])\nfactor(Matrix [,Var])
+Math	Algebra	Expand	expand(		expand(Expr [,Var])\nexpand(List [,Var])\nexpand(Matrix [,Var])
+Math	Algebra	Zeros	zeros(		zeros(Expr, Var)\nzeros(Expr, Var=Guess)\nzeros({Expr1, Expr2}, {VarOrGuess1, VarOrGuess2 [,...]})
+Math	Algebra	Complete The Square	completeSquare(		completeSquare(ExprOrEqn, Var)\ncompleteSquare(ExprOrEqn, Var^Power)\ncompleteSquare(ExprOrEqn, Var1, Var2 [,... ])
+Math	Algebra	Numerical Solve	nSolve(		nSolve(Equation, Var[=Guess])\nnSolve(Equation, Var[=Guess], lowBound)\nnSolve(Equation, Var[=Guess], lowBound, upBound)\nnSolve(Equation, Var[=Guess]) | lowBound ≤ Var ≤ upBound
+Math	Algebra ▸ Solve System of Equations	Solve System of Equations	solve(	1	solve system of equations...
+Math	Algebra ▸ Solve System of Equations	Solve System of Linear Equations	linSolve(	1	
+Math	Algebra ▸ Polynomial Tools	Find Roots of Polynomial		1	find roots of polynomial...
+Math	Algebra ▸ Polynomial Tools	Real Roots of Polynomial	polyRoots(	1	polyRoots(Poly, Var)\npolyRoots(ListOfCoeffs)
+Math	Algebra ▸ Polynomial Tools	Complex Roots of Polynomial	cPolyRoots(	1	cPolyRoots(Poly, Var)\ncPolyRoots(ListOfCoeffs)
+Math	Algebra ▸ Polynomial Tools	Remainder of Polynomial	polyRemainder(		polyRemainder(Poly1, Poly2 [,Var])
+Math	Algebra ▸ Polynomial Tools	Quotient of Polynomial	polyQuotient(		polyQuotient(Poly1, Poly2 [,Var])
+Math	Algebra ▸ Polynomial Tools	Greatest Common Divisor	polyGcd(		polyGcd(Expr1, Expr2)
+Math	Algebra ▸ Polynomial Tools	Coefficients of Polynomial	polyCoeffs(		polyCoeffs(Poly [,Var])
+Math	Algebra ▸ Polynomial Tools	Degree of Polynomial	polyDegree(		polyDegree(Poly [,Var])
+Math	Algebra ▸ Fraction Tools	Proper Fraction	propFrac(		propFrac(Expr [,Var])
+Math	Algebra ▸ Fraction Tools	Get Numerator	getNum(		getNum(Expr)
+Math	Algebra ▸ Fraction Tools	Get Denominator	getDenom(		getDenom(Expr)
+Math	Algebra ▸ Fraction Tools	Common Denominator	comDenom(		comDenom(Expr [,Var])\ncomDenom(List [,Var])\ncomDenom(Matrix [,Var])
+Math	Algebra ▸ Convert Expression	Convert to ln	▶ln		Expr ▶ln
+Math	Algebra ▸ Convert Expression	Convert to logbase	▶logbase(		Expr1 ▶logbase(Expr2)
+Math	Algebra ▸ Convert Expression	Convert to exp	▶exp		Expr▶exp
+Math	Algebra ▸ Convert Expression	Convert to sin	▶sin		Expr▶sin
+Math	Algebra ▸ Convert Expression	Convert to cos	▶cos		Expr▶cos
+Math	Algebra ▸ Trigonometry	Expand	tExpand(		tExpand(Expr)
+Math	Algebra ▸ Trigonometry	Collect	tCollect(		tCollect(Expr)
+Math	Algebra ▸ Complex	Solve	cSolve(		cSolve(Equation, Var)\ncSolve(Equation, Var=Guess)\ncSolve(Inequality, Var)\ncSolve(Eqn1 and Eqn2 [and ...], VarOrGuess1, VarOrGuess2 [,...])\ncSolve(SystemOfEqns, VarOrGuess1, VarOrGuess2 [,...])
+Math	Algebra ▸ Complex	Factor	cFactor(		cFactor(Expr [,Var])\ncFactor(List [,Var])\ncFactor(Matrix [,Var])
+Math	Algebra ▸ Complex	Zeros	cZeros(		cZeros(Expr, Var)\ncZeros(Expr, Var=Guess)\ncZeros({Expr1, Expr2 [,...]}, {VarOrGuess1, VarOrGuess2 [,...]})
+Math	Algebra ▸ Extract	Left	left(		left(List [,Num])\nleft(sourceString [,Num])\nleft(Comparison)
+Math	Algebra ▸ Extract	Right	right(		right(List [,Num])\nright(sourceString [,Num])\nright(Comparison)
+Math	Trigonometry	Sine	sin(		sin(Expr)\nsin(List)\nsin(squareMatrix)
+Math	Trigonometry	Cosine	cos(		cos(Expr)\ncos(List)\ncos(squareMatrix)
+Math	Trigonometry	Tangent	tan(		tan(Expr)\ntan(List)\ntan(squareMatrix)
+Math	Trigonometry	Cosecant	csc(		csc(Expr)\ncsc(List)
+Math	Trigonometry	Secant	sec(		sec(Expr)\nsec(List)
+Math	Trigonometry	Cotangent	cot(		cot(Expr)\ncot(List)
+Math	Trigonometry	Inverse Sine	sin(		sin(Expr)\nsin(List)\nsin(squareMatrix)
+Math	Trigonometry	Inverse Cosine	cos(		cos(Expr)\ncos(List)\ncos(squareMatrix)
+Math	Trigonometry	Inverse Tangent	tan(		tan(Expr)\ntan(List)\ntan(squareMatrix)
+Math	Trigonometry	Inverse Cosecant	csc(		csc(Expr)\ncsc(List)
+Math	Trigonometry	Inverse Secant	sec(		sec(Expr)\nsec(List)
+Math	Trigonometry	Inverse Cotangent	cot(		cot(Expr)\ncot(List)
+Math	Hyperbolic	Hyperbolic Sine	sinh(		sinh(Expr)\nsinh(List)\nsinh(squareMatrix)
+Math	Hyperbolic	Hyperbolic Cosine	cosh(		cosh(Expr)\ncosh(List)\ncosh(squareMatrix)
+Math	Hyperbolic	Hyperbolic Tangent	tanh(		tanh(Expr)\ntanh(List)\ntanh(squareMatrix)
+Math	Hyperbolic	Hyperbolic Cosecant	csch(		csch(Expr)\ncsch(List)
+Math	Hyperbolic	Hyperbolic Secant	sech(		sech(Expr)\nsech(List)
+Math	Hyperbolic	Hyperbolic Cotangent	coth(		coth(Expr)\ncoth(List)
+Math	Hyperbolic	Inverse Hyperbolic Sine	sinh(		sinh(Expr)\nsinh(List)\nsinh(squareMatrix)
+Math	Hyperbolic	Inverse Hyperbolic Cosine	cosh(		cosh(Expr)\ncosh(List)\ncosh(squareMatrix)
+Math	Hyperbolic	Inverse Hyperbolic Tangent	tanh(		tanh(Expr)\ntanh(List)\ntanh(squareMatrix)
+Math	Hyperbolic	Inverse Hyperbolic Cosecant	csch(		csch(Expr)\ncsch(List)
+Math	Hyperbolic	Inverse Hyperbolic Secant	sech(		sech(Expr)\nsech(List)
+Math	Hyperbolic	Inverse Hyperbolic Cotangent	coth(		coth(Expr)\ncoth(List)
+Math	Calculus	Derivative	(		
+Math	Calculus	Derivative at a Point	(, x)|x=	1	
+Math	Calculus	Integral	∫(		
+Math	Calculus	Limit	limit(		limit\nUse +, - or (-) for one sided limits.
+Math	Calculus	Sum	∑(		
+Math	Calculus	Product	∏(		
+Math	Calculus	Function Minimum	fMin(		fMin(Expr, Var)\nfMin(Expr, Var, lowBound)\nfMin(Expr, Var, lowBound, upBound)\nfMin(Expr, Var) | lowBound ≤ Var ≤ upBound
+Math	Calculus	Function Maximum	fMax(		fMax(Expr, Var)\nfMax(Expr, Var, lowBound)\nfMax(Expr, Var, lowBound, upBound)\nfMax(Expr, Var) | lowBound ≤ Var ≤ upBound
+Math	Calculus	Tangent Line	tangentLine(		tangentLine(Expr, Var, Value)\ntangentLine(Expr, Var=Value)
+Math	Calculus	Normal Line	normalLine(		normalLine(Expr, Var, Point)\nnormalLine(Expr, Var=Point)
+Math	Calculus	Arc Length	arcLen(		arcLen(Expr, Var, Start, End)\narcLen(List, Var, Start, End)
+Math	Calculus ▸ Series	Taylor Polynomial	taylor(		taylor(Expr, Var, Order [,Value])
+Math	Calculus ▸ Series	Generalized Series	series(		series(Expr, Var, Order [,Value])\nseries(Expr, Var, Order [,Value])|Var>Value\nseries(Expr, Var, Order [,Value])|Var<Value
+Math	Calculus ▸ Series	Dominant Term	dominantTerm(		dominantTerm(Expr, Var [,Value])\ndominantTerm(Expr, Var [,Value])|Var>Value\ndominantTerm(Expr, Var [,Value])|Var<Value
+Math	Calculus	Differential Equation Solver	deSolve(	1	deSolve(1stOr2ndOrderODE, Var, depVar)\ndeSolve(1stOrderODE and initCond, Var, depVar)\ndeSolve(2ndOrderODE and initCond1 and initCond2, Var, depVar)\ndeSolve(2ndOrderODE and bndCond1 and bndCond2, Var, depVar)
+Math	Calculus	Implicit Differentiation	impDif(		ImpDif(Equation, Var, dependVar [,Ord])
+Math	Calculus ▸ Numerical Calculations	Numerical Derivative at a Point	nDerivative(		nDerivative(Expr, Var=Value [,Order])\nnDerivative(Expr, Var [,Order])|Var=Value
+Math	Calculus ▸ Numerical Calculations	Central Difference Quotient with Step	centralDiff(		centralDiff(Expr, Var[=Value] [,Step])\ncentralDiff(Expr, Var [,Step])|Var=Value\ncentralDiff(Expr, Var[=Value], List)\ncentralDiff(List, Var[=Value] [,Step])\ncentralDiff(Matrix, Var[=Value] [,Step])
+Math	Calculus ▸ Numerical Calculations	Numerical Integral	nInt(		nInt(Expr, Var, Lower, Upper)
+Math	Calculus ▸ Numerical Calculations	Numerical Function Minimum	nfMin(		nfMin(Expr, Var)\nnfMin(Expr, Var, lowBound)\nnfMin(Expr, Var, lowBound, upBound)\nnfMin(Expr, Var) | lowBound ≤ Var ≤ upBound
+Math	Calculus ▸ Numerical Calculations	Numerical Function Maximum	nfMax(		nfMax(Expr, Var)\nnfMax(Expr, Var, lowBound)\nnfMax(Expr, Var, lowBound, upBound)\nnfMax(Expr, Var) | lowBound ≤ Var ≤ upBound
+Math	Probability	Factorial (!)	!		Expr!\nList!\nMatrix!
+Math	Probability	Number of Permutations	nPr(		nPr(Expr1, Expr2)\nnPr(List1, List2)\nnPr(Matrix1, Matrix2)
+Math	Probability	Number of Combinations	nCr(		nCr(Expr1, Expr2)\nnCr(List1, List2)\nnCr(Matrix1, Matrix2)
+Math	Probability ▸ Random	Number	rand(		rand([#Trials])
+Math	Probability ▸ Random	Integer	randInt(		randInt(lowBound, upBound [,#Trials])
+Math	Probability ▸ Random	Binomial	randBin(		randBin(n, p [,#Trials])
+Math	Probability ▸ Random	Normal	randNorm(		randNorm(μ, σ [,#Trials])
+Math	Probability ▸ Random	Sample	randSamp(		randSamp(List, #Trials [,noRepl])
+Math	Probability ▸ Random	Seed	RandSeed 		RandSeed Number
+Math	Probability ▸ Distributions	Normal Pdf	normPdf(	1	normPdf(XVal [,μ [,σ]])
+Math	Probability ▸ Distributions	Normal Cdf	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])\nFor P(X≤upBound), set lowBound=−∞
+Math	Probability ▸ Distributions	Inverse Normal	invNorm(	1	invNorm(Area [,μ [,σ]])
+Math	Probability ▸ Distributions	t Pdf	tPdf(	1	tPdf(XVal, df)
+Math	Probability ▸ Distributions	t Cdf	tCdf(	1	tCdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=−∞
+Math	Probability ▸ Distributions	Inverse t	invt(	1	invt(Area, df)
+Math	Probability ▸ Distributions	χ² Pdf	χ²Pdf(	1	χ²Pdf(XVal, df)
+Math	Probability ▸ Distributions	χ² Cdf	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
+Math	Probability ▸ Distributions	Inverse χ²	invχ²(	1	invχ²(Area, df)
+Math	Probability ▸ Distributions	Binomial Pdf	binomPdf(	1	binomPdf(n, p [,XVal])
+Math	Probability ▸ Distributions	Binomial Cdf	binomCdf(	1	binomCdf(n, p)\nbinomCdf(n, p, lowBound, upBound)\nbinomCdf(n, p, upBound), for P(0≤X≤upBound)
+Math	Probability ▸ Distributions	Inverse Binomial	invBinom(	1	invBinom(CumulativeProb, NumTrials, Prob, OutputForm)
+Math	Probability ▸ Distributions	Inverse Binomial N	invBinomN(	1	invBinomN(CumulativeProb, Prob, NumSuccess, OutputForm)
+Math	Probability ▸ Distributions	 Pdf	Pdf(	1	Pdf(XVal, dfNumer, dfDenom)
+Math	Probability ▸ Distributions	 Cdf	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
+Math	Probability ▸ Distributions	Inverse 	inv(	1	inv(Area, dfNumer, dfDenom)
+Math	Probability ▸ Distributions	Geometric Pdf	geomPdf(	1	geomPdf(p, XVal)
+Math	Probability ▸ Distributions	Geometric Cdf	geomCdf(	1	geomCdf(p, lowBound, upBound)\ngeomCdf(p, upBound), for P(1≤X≤upBound)
+Math	Probability ▸ Distributions	Poisson Pdf	poissPdf(	1	poissPdf(λ, XVal)
+Math	Probability ▸ Distributions	Poisson Cdf	poissCdf(	1	poissCdf(λ, lowBound, upBound)\npoissCdf(λ, upBound), for P(0≤X≤upBound)
+Math	Statistics ▸ Stat Calculations	One-Variable Statistics	OneVar 	1	OneVar [1, ]X [,[Freq] [,Category, Include]]\nOneVar [n, ]X1, X2 [,X3 [,... [,X20]]]
+Math	Statistics ▸ Stat Calculations	Two-Variable Statistics	TwoVar 	1	TwoVar X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Linear Regression (mx+b)	LinRegMx 	1	LinRegMx X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Linear Regression (a+bx)	LinRegBx 	1	LinRegBx X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Median-Median Line	MedMed 	1	MedMed X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Quadratic Regression	QuadReg 	1	QuadReg X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Cubic Regression	CubicReg 	1	CubicReg X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Quartic Regression	QuartReg 	1	QuartReg X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Power Regression	PowerReg 	1	PowerReg X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Exponential Regression	ExpReg 	1	ExpReg X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Logarithmic Regression	LnReg 	1	LnReg X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Sinusoidal Regression	SinReg 	1	SinReg X, Y [,[Iterations], [Period] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Logistic Regression (d=0)	Logistic 	1	Logistic X, Y [,[Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Logistic Regression (d≠0)	LogisticD 	1	LogisticD X, Y [,[Iter], [Freq] [,Category, Include]]
+Math	Statistics ▸ Stat Calculations	Multiple Linear Regression	MultReg 	1	MultReg  Y, X1 [,X2 [,X3, ... [,X10]]]
+Math	Statistics ▸ Stat Calculations	Correlation Matrix	corrMat(		corrMat(List1, List2 [,... [,List20]])
+Math	Statistics ▸ List Math	Minimum	min(		min(Expr1, Expr2)\nmin(List1, List2)\nmin(Matrix1, Matrix2)\nmin(List)\nmin(Matrix)
+Math	Statistics ▸ List Math	Maximum	max(		max(Expr1, Expr2)\nmax(List1, List2)\nmax(Matrix1, Matrix2)\nmax(List)\nmax(Matrix)
+Math	Statistics ▸ List Math	Mean	mean(		mean(List [, freqList])\nmean(Matrix [, freqMatrix])
+Math	Statistics ▸ List Math	Median	median(		median(List [, freqList])\nmedian(Matrix [, freqMatrix])
+Math	Statistics ▸ List Math	Sum of Elements	sum(		sum(List [,Start [,End]])\nsum(Matrix [,Start [,End]])
+Math	Statistics ▸ List Math	Product of Elements	product(		product(List [,Start [,End]])\nproduct(Matrix [,Start [,End]])
+Math	Statistics ▸ List Math	Sample Standard Deviation	stDevSamp(		stDevSamp(List [,freqList])\nstDevSamp(Matrix [,freqMatrix])
+Math	Statistics ▸ List Math	Sample Variance	varSamp(		varSamp(List [,freqList])\nvarSamp(Matrix [,freqMatrix])
+Math	Statistics ▸ List Math	Population Standard Deviation	stDevPop(		stDevPop(List [,freqList])\nstDevPop(Matrix [,freqMatrix])
+Math	Statistics ▸ List Math	Population Variance	varPop(		varPop(List [,freqList])
+Math	Statistics ▸ List Operations	Sort Ascending	SortA 		SortA ListName1 [,ListName2] [,ListName3]...\nSortA VectorName1 [,VectorName2] [,VectorName3]...
+Math	Statistics ▸ List Operations	Sort Descending	SortD 		SortD List1 [,List2] [,List3]...\nSortD Vector1 [,Vector2] [,Vector3]...
+Math	Statistics ▸ List Operations	Cumulative Sum List	cumulativeSum(		cumulativeSum(List)\ncumulativeSum(Matrix)
+Math	Statistics ▸ List Operations	Fill	Fill 		Fill Expr, matrixVar\nFill Expr, listVar
+Math	Statistics ▸ List Operations	Sequence	seq(		seq(Expr, Var, Low, High [,Step])
+Math	Statistics ▸ List Operations	Difference List	ΔList(		∆List(List)
+Math	Statistics ▸ List Operations	Augment	augment(		augment(List1, List2)\naugment(Matrix1, Matrix2)
+Math	Statistics ▸ List Operations	Convert List to Matrix	list▶mat(		list▶mat(List [,elementsPerRow])
+Math	Statistics ▸ List Operations	Convert Matrix to List	mat▶list(		mat▶list(Matrix)
+Math	Statistics ▸ List Operations	Left	left(		left(List [,Num])\nleft(sourceString [,Num])\nleft(Comparison)
+Math	Statistics ▸ List Operations	Mid	mid(		mid(sourceList, Start [,Count])\nmid(sourceStringList, Start [,Count])\nmid(sourceString, Start [,Count])
+Math	Statistics ▸ List Operations	Right	right(		right(List [,Num])\nright(sourceString [,Num])\nright(Comparison)
+Math	Statistics ▸ Distributions	Normal Pdf	normPdf(	1	normPdf(XVal [,μ [,σ]])
+Math	Statistics ▸ Distributions	Normal Cdf	normCdf(	1	normCdf(lowBound, upBound [,μ [,σ]])\nFor P(X≤upBound), set lowBound=−∞
+Math	Statistics ▸ Distributions	Inverse Normal	invNorm(	1	invNorm(Area [,μ [,σ]])
+Math	Statistics ▸ Distributions	t Pdf	tPdf(	1	tPdf(XVal, df)
+Math	Statistics ▸ Distributions	t Cdf	tCdf(	1	tCdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=−∞
+Math	Statistics ▸ Distributions	Inverse t	invt(	1	invt(Area, df)
+Math	Statistics ▸ Distributions	χ² Pdf	χ²Pdf(	1	χ²Pdf(XVal, df)
+Math	Statistics ▸ Distributions	χ² Cdf	χ²Cdf(	1	χ²Cdf(lowBound, upBound, df)\nFor P(X≤upBound), set lowBound=0
+Math	Statistics ▸ Distributions	Inverse χ²	invχ²(	1	invχ²(Area, df)
+Math	Statistics ▸ Distributions	Binomial Pdf	binomPdf(	1	binomPdf(n, p [,XVal])
+Math	Statistics ▸ Distributions	Binomial Cdf	binomCdf(	1	binomCdf(n, p)\nbinomCdf(n, p, lowBound, upBound)\nbinomCdf(n, p, upBound), for P(0≤X≤upBound)
+Math	Statistics ▸ Distributions	Inverse Binomial	invBinom(	1	invBinom(CumulativeProb, NumTrials, Prob, OutputForm)
+Math	Statistics ▸ Distributions	Inverse Binomial N	invBinomN(	1	invBinomN(CumulativeProb, Prob, NumSuccess, OutputForm)
+Math	Statistics ▸ Distributions	 Pdf	Pdf(	1	Pdf(XVal, dfNumer, dfDenom)
+Math	Statistics ▸ Distributions	 Cdf	Cdf(	1	Cdf(lowBound, upBound, dfNumer, dfDenom)\nFor P(X≤upBound), set lowBound=0
+Math	Statistics ▸ Distributions	Inverse 	inv(	1	inv(Area, dfNumer, dfDenom)
+Math	Statistics ▸ Distributions	Geometric Pdf	geomPdf(	1	geomPdf(p, XVal)
+Math	Statistics ▸ Distributions	Geometric Cdf	geomCdf(	1	geomCdf(p, lowBound, upBound)\ngeomCdf(p, upBound), for P(1≤X≤upBound)
+Math	Statistics ▸ Distributions	Poisson Pdf	poissPdf(	1	poissPdf(λ, XVal)
+Math	Statistics ▸ Distributions	Poisson Cdf	poissCdf(	1	poissCdf(λ, lowBound, upBound)\npoissCdf(λ, upBound), for P(0≤X≤upBound)
+Math	Statistics ▸ Confidence Intervals	z Interval	zInterval 	1	zInterval σ, List [,Freq [,CLevel]]\nzInterval σ, , n [,CLevel]
+Math	Statistics ▸ Confidence Intervals	t Interval	tInterval 	1	tInterval List [,Freq [,CLevel]]\ntInterval , sx, n [,CLevel]
+Math	Statistics ▸ Confidence Intervals	2-Sample z Interval	zInterval_2Samp 	1	zInterval_2Samp σ1, σ2, List1, List2 [,Freq1 [,Freq2 [,CLevel]]]\nzInterval_2Samp σ1, σ2, 1, n1, 2, n2 [,CLevel]
+Math	Statistics ▸ Confidence Intervals	2-Sample t Interval	tInterval_2Samp 	1	tInterval_2Samp List1, List2 [,Freq1 [,Freq2 [,CLevel [,Pooled]]]]\ntInterval_2Samp 1, sx1, n1, 2, sx2, n2 [,CLevel [,Pooled]]
+Math	Statistics ▸ Confidence Intervals	1-Prop z Interval	zInterval_1Prop 	1	zInterval_1Prop x, n [,CLevel]
+Math	Statistics ▸ Confidence Intervals	2-Prop z Interval	zInterval_2Prop 	1	zInterval_2Prop x1, n1, x2, n2 [,CLevel]
+Math	Statistics ▸ Confidence Intervals	Linear Reg t Intervals	LinRegtIntervals 	1	LinRegtIntervals X, Y [,Freq [,0 [,CLev]]]\nLinRegtIntervals X, Y [,Freq [,1, XVal [,CLev]]]
+Math	Statistics ▸ Confidence Intervals	Multiple Reg Intervals	MultRegIntervals 	1	MultRegIntervals Y, X1 [,X2 [,... [,X10]]], XValList [,CLevel]
+Math	Statistics ▸ Stat Tests	z Test	zTest 	1	zTest μ0, σ, List [,Freq [,Hypoth]]\nzTest μ0, σ, , n [,Hypoth]
+Math	Statistics ▸ Stat Tests	t Test	tTest 	1	tTest μ0, List[Freq,  [,Hypoth]]\ntTest μ0, , sx, n [,Hypoth]
+Math	Statistics ▸ Stat Tests	2-Sample z Test	zTest_2Samp 	1	zTest_2Samp σ1, σ2, List1, List2 [,Freq1 [,Freq2 [,Hypoth]]]\nzTest_2Samp σ1, σ2, 1, n1, 2, n2 [,Hypoth]
+Math	Statistics ▸ Stat Tests	2-Sample t Test	tTest_2Samp 	1	tTest_2Samp List1, List2 [,Freq1 [,Freq2 [,Hypoth [,Pooled]]]]\ntTest_2Samp 1, sx1, n1, 2, sx2, n2 [,Hypoth [,Pooled]]
+Math	Statistics ▸ Stat Tests	1-Prop z Test	zTest_1Prop 	1	zTest_1Prop p0, x, n [,Hypoth]
+Math	Statistics ▸ Stat Tests	2-Prop z Test	zTest_2Prop 	1	zTest_2Prop x1, n1, x2, n2 [,Hypoth]
+Math	Statistics ▸ Stat Tests	χ² GOF	χ²GOF 	1	χ²GOF obsList, expList, df
+Math	Statistics ▸ Stat Tests	χ² 2-way Test	χ²2way 	1	χ²2way obsMatrix
+Math	Statistics ▸ Stat Tests	2-Sample  Test	Test_2Samp 	1	Test_2Samp List1, List2 [,Freq1 [,Freq2 [,Hypoth]]]\nTest_2Samp sx1, n1, sx2, n2 [,Hypoth]
+Math	Statistics ▸ Stat Tests	Linear Reg t Test	LinRegtTest 	1	LinRegtTest X, Y [,Freq [,Hypoth]]
+Math	Statistics ▸ Stat Tests	Multiple Reg Tests	MultRegTests 	1	MultRegTests Y, X1 [,X2 [,... [,X10]]]
+Math	Statistics ▸ Stat Tests	ANOVA	ANOVA 	1	ANOVA List1, List2 [,... [,List20]] [,Flag]
+Math	Statistics ▸ Stat Tests	ANOVA 2-Way	ANOVA2way 	1	ANOVA2way List1, List2 [,... [,List10]] [,levRow]
+Math	Finance ▸ TVM Functions	Number of Periods	tvmN(		tvmN(I, PV, Pmt, FV, [PpY], [CpY], [PmtAt])
+Math	Finance ▸ TVM Functions	Interest Rate per Year	tvmI(		tvmI(N, PV, Pmt, FV, [PpY], [CpY], [PmtAt])
+Math	Finance ▸ TVM Functions	Present Value	tvmPV(		tvmPV(N, I, Pmt, FV, [PpY], [CpY], [PmtAt])
+Math	Finance ▸ TVM Functions	Payment Amount	tvmPmt(		tvmPmt(N, I, PV, FV, [PpY], [CpY], [PmtAt])
+Math	Finance ▸ TVM Functions	Future Value	tvmFV(		tvmFV(N, I, PV, Pmt, [PpY], [CpY], [PmtAt])
+Math	Finance ▸ Amortization	Amortization Table	amortTbl(		amortTbl(NPmt, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])
+Math	Finance ▸ Amortization	Balance	bal(		bal(NPmt, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])\nbal(NPmt, amortTable)
+Math	Finance ▸ Amortization	Interest Paid	ΣInt(		∑Int(NPmt1, NPmt2, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])\n∑Int(NPmt1, NPmt2, amortTable)
+Math	Finance ▸ Amortization	Principal Paid	ΣPrn(		∑Prn(NPmt1, NPmt2, N, I, PV, [Pmt], [FV], [PpY], [CpY], [PmtAt], [roundValue])\n∑Prn(NPmt1, NPmt2, amortTable)
+Math	Finance ▸ Cash Flows	Net Present Value	npv(		npv(interestRate, CF0, CFList [,CFFreq])
+Math	Finance ▸ Cash Flows	Internal Rate of Return	irr(		irr(CF0, CFList [,CFFreq])
+Math	Finance ▸ Cash Flows	Modified Internal Rate of Return	mirr(		mirr(financeRate, reinvestRate, CF0, CFList [,CFFreq])
+Math	Finance ▸ Interest Conversion	Nominal Interest Rate	nom(		nom(effectiveRate, CPY)
+Math	Finance ▸ Interest Conversion	Effective Interest Rate	eff(		eff(nominalRate, CpY)
+Math	Finance ▸ Days Between Dates	Month Day Format	dbd_MDY({}, {})		dbd_MDY({mm, dd, yyyy}, {mm, dd, yyyy})
+Math	Finance ▸ Days Between Dates	Day Month Format	dbd_DMY({}, {})		dbd_DMY({dd, mm, yyyy}, {dd, mm, yyyy})
+Math	Test	Equal To	=		Expr1 = Expr2\nList1 = List2\nMatrix1 = Matrix2
+Math	Test	Not Equal To	≠		Expr1 ≠ Expr2\nList1 ≠ List2\nMatrix1 ≠ Matrix2
+Math	Test	Less Than	<		Expr1 < Expr2\nList1 < List2\nMatrix1 < Matrix2
+Math	Test	Less Than or Equal To	≤		Expr1 ≤ Expr2\nList1 ≤ List2\nMatrix1 ≤ Matrix2
+Math	Test	Greater Than	>		Expr1 > Expr2\nList1 > List2\nMatrix1 > Matrix2
+Math	Test	Greater Than or Equal To	≥		Expr1 ≥ Expr2\nList1 ≥ List2\nMatrix1 ≥ Matrix2
+Math	Test	and	 and 		BooleanExpr1 and BooleanExpr2\nBooleanList1 and BooleanList2\nBooleanMatrix1 and BooleanMatrix2\nInteger1 and Integer2
+Math	Test	nand	 nand 		BooleanExpr1 nand BooleanExpr2\nBooleanList1 nand BooleanList2\nBooleanMatrix1 nand BooleanMatrix2\nInteger1 nand Integer2
+Math	Test	nor	 nor 		BooleanExpr1 nor BooleanExpr2\nBooleanList1 nor BooleanList2\nBooleanMatrix1 nor BooleanMatrix2\nInteger1 nor Integer2
+Math	Test	not	not 		not BooleanExpr\nnot Integer
+Math	Test	or	 or 		BooleanExpr1 or BooleanExpr2\nBooleanList1 or BooleanList2\nBooleanMatrix1 or BooleanMatrix2\nInteger1 or Integer2
+Math	Test	xor	 xor 		BooleanExpr1 xor BooleanExpr2\nBooleanList1 xor BooleanList2\nBooleanMatrix1 xor BooleanMatrix2\nInteger1 xor Integer2
+Math	Test	⇒	 ⇒ 		BooleanExpr1 ⇒ BooleanExpr2\nBooleanList1 ⇒ BooleanList2\nBooleanMatrix1 ⇒ BooleanMatrix2\nInteger1 ⇒ Integer2
+Math	Test	⇔	 ⇔ 		BooleanExpr1 ⇔ BooleanExpr2\nBooleanList1 ⇔ BooleanList2\nBooleanMatrix1 ⇔ BooleanMatrix2\nInteger1 ⇔ Integer2
+Math	Test	Is Prime	isPrime(		isPrime(Number)
+Math	Base	Convert to Base 2	▶Base2		Integer ▶Base2
+Math	Base	Convert to Base 10	▶Base10		Integer ▶Base10
+Math	Base	Convert to Base 16	▶Base16		Integer ▶Base16
+Math	Base	and	 and 		BooleanExpr1 and BooleanExpr2\nBooleanList1 and BooleanList2\nBooleanMatrix1 and BooleanMatrix2\nInteger1 and Integer2
+Math	Base	nand	 nand 		BooleanExpr1 nand BooleanExpr2\nBooleanList1 nand BooleanList2\nBooleanMatrix1 nand BooleanMatrix2\nInteger1 nand Integer2
+Math	Base	nor	 nor 		BooleanExpr1 nor BooleanExpr2\nBooleanList1 nor BooleanList2\nBooleanMatrix1 nor BooleanMatrix2\nInteger1 nor Integer2
+Math	Base	not	not 		not BooleanExpr\nnot Integer
+Math	Base	or	 or 		BooleanExpr1 or BooleanExpr2\nBooleanList1 or BooleanList2\nBooleanMatrix1 or BooleanMatrix2\nInteger1 or Integer2
+Math	Base	xor	 xor 		BooleanExpr1 xor BooleanExpr2\nBooleanList1 xor BooleanList2\nBooleanMatrix1 xor BooleanMatrix2\nInteger1 xor Integer2
+Math	Base	⇒	 ⇒ 		BooleanExpr1 ⇒ BooleanExpr2\nBooleanList1 ⇒ BooleanList2\nBooleanMatrix1 ⇒ BooleanMatrix2\nInteger1 ⇒ Integer2
+Math	Base	⇔	 ⇔ 		BooleanExpr1 ⇔ BooleanExpr2\nBooleanList1 ⇔ BooleanList2\nBooleanMatrix1 ⇔ BooleanMatrix2\nInteger1 ⇔ Integer2
+Math	Base	(-) 2's complement	−		−Expr\n−List\n−Matrix
+Math	Base	Shift	shift(		shift(Integer [,#ofShifts])\nshift(List [,#ofShifts])\nshift(String [,#ofShifts])
+Math	Base	Rotate	rotate(		rotate(Integer [,#ofRotations])\nrotate(List [,#ofRotations])\nrotate(String [,#ofRotations])
+Math	Functions & Programs	Func...EndFunc	Func		Func\n     Block\nEndFunc
+Math	Functions & Programs	Prgm ... EndPrgm	Prgm		Prgm\n  Block\nEndPrgm
+Math	Functions & Programs	Local	Local 		Local Var1 [,Var2] [,Var3]...
+Math	Functions & Programs ▸ Control	If	If 		If BooleanExpr Statement\nIf BooleanExpr Then\n     Block\nEndIf\nIf BooleanExpr Then\n     Block1\nElse\n     Block2\nEndIf\nIf BooleanExpr1 Then\n     Block1\nElseIf BooleanExpr2 Then\n     Block2\n...\nElseIf BooleanExprN Then\n     BlockN\nEndIf
+Math	Functions & Programs ▸ Control	If...Then...EndIf	Then		If BooleanExpr Statement\nIf BooleanExpr Then\n     Block\nEndIf\nIf BooleanExpr Then\n     Block1\nElse\n     Block2\nEndIf\nIf BooleanExpr1 Then\n     Block1\nElseIf BooleanExpr2 Then\n     Block2\n...\nElseIf BooleanExprN Then\n     BlockN\nEndIf
+Math	Functions & Programs ▸ Control	If...Then...Else...EndIf	Else		If BooleanExpr Then\n     Block1\nElse\n     Block2\nEndIf
+Math	Functions & Programs ▸ Control	ElseIf...Then	ElseIf 		If BooleanExpr1 Then\n     Block1\nElseIf BooleanExpr2 Then\n     Block2\n     ...\nElseIf BooleanExprN Then\n     BlockN\nEndIf
+Math	Functions & Programs ▸ Control	For...EndFor	For 		For Var, Low, High [,Step]\n     Block\nEndFor
+Math	Functions & Programs ▸ Control	While...EndWhile	While 		While Condition\n     Block\nEndWhile
+Math	Functions & Programs ▸ Control	Loop...EndLoop	Loop		Loop\n     Block\nEndLoop
+Math	Functions & Programs ▸ Control	Try...Else...EndTry	Try		Try\n  Block1\nElse\n  Block2\nEndTry
+Math	Functions & Programs ▸ Control	ClrErr	ClrErr		ClrErr
+Math	Functions & Programs ▸ Control	PassErr	PassErr		PassErr
+Math	Functions & Programs ▸ Control	errCode	errCode		errCode
+Math	Functions & Programs ▸ Control	warnCodes	warnCodes(		warnCodes(Expr, StatusVar)
+Math	Functions & Programs ▸ Control	Wait	Wait 		Wait timeInSeconds
+Math	Functions & Programs ▸ Transfer	Return	Return 		Return [Expr]
+Math	Functions & Programs ▸ Transfer	Cycle	Cycle		
+Math	Functions & Programs ▸ Transfer	Exit	Exit		
+Math	Functions & Programs ▸ Transfer	Lbl	Lbl 		Lbl labelName
+Math	Functions & Programs ▸ Transfer	Go to Lbl	Goto 		Goto labelName
+Math	Functions & Programs ▸ Transfer	Stop	Stop		Stop
+Math	Functions & Programs ▸ I/O	Disp	Disp 		Disp exprOrString1 [,exprOrString2]...
+Math	Functions & Programs ▸ I/O	DispAt	DispAt 		DispAt expr, exprOrString1 [,exprOrString2]...
+Math	Functions & Programs ▸ I/O	Request	Request 		Request promptString, Var [, DispFlag [, statusVar]]\nRequest promptString, func(arg1, ...argn) [, DispFlag [, statusVar]]
+Math	Functions & Programs ▸ I/O	RequestStr	RequestStr 		RequestStr promptString, Var [, DispFlag [, statusVar]]
+Math	Functions & Programs ▸ I/O	Text	Text 		Text promptString [,DispFlag]
+Math	Functions & Programs ▸ I/O	getKey	getKey(		getKey ([flag])
+Math	Functions & Programs ▸ I/O	Get	Get 		Get [promptString, ] Var [, statusVar]\nGet [promptString, ] func(arg1, ...argn) [, statusVar]
+Math	Functions & Programs ▸ I/O	GetStr	GetStr 		GetStr [promptString, ] Var [, statusVar]\nGetStr [promptString, ] func(arg1, ...argn) [, statusVar]
+Math	Functions & Programs ▸ I/O	Send	Send 		Send exprOrString1 [, exprOrString2]...
+Math	Functions & Programs ▸ Mode	Set Mode	setMode(		setMode(ModeNameInteger, SettingInteger)\nsetMode(List)
+Math	Functions & Programs ▸ Mode	Get Mode	getMode(		getMode(ModeNameInteger)\ngetMode(0)
+Math	Functions & Programs ▸ Mode	Get Language Info	getLangInfo()		getLangInfo()
+Math	Functions & Programs ▸ Mode	Get Platform Info	getPlatform(		getPlatform
+Math	Functions & Programs ▸ Draw	DrawLine	DrawLine 		DrawLine x1, y1, x2, y2
+Math	Functions & Programs ▸ Draw	DrawRect	DrawRect 		DrawRect x, y, width, height
+Math	Functions & Programs ▸ Draw	FillRect	FillRect 		FillRect x, y, width, height
+Math	Functions & Programs ▸ Draw	DrawCircle	DrawCircle 		DrawCircle x, y, radius
+Math	Functions & Programs ▸ Draw	FillCircle	FillCircle 		FillCircle x, y, radius
+Math	Functions & Programs ▸ Draw	DrawText	DrawText 		DrawText x, y, exprOrString1 [,exprOrString2]...
+Math	Functions & Programs ▸ Draw	DrawArc	DrawArc 		DrawArc x, y, width, height, startAngle, arcAngle
+Math	Functions & Programs ▸ Draw	FillArc	FillArc 		FillArc x, y, width, height, startAngle, arcAngle
+Math	Functions & Programs ▸ Draw	DrawPoly	DrawPoly 		DrawPoly xlist, ylist or DrawPoly x1, y1, x2, y2, x3, y3...xn, yn
+Math	Functions & Programs ▸ Draw	FillPoly	FillPoly 		FillPoly xlist, ylist or FillPoly x1, y1, x2, y2, x3, y3...xn, yn
+Math	Functions & Programs ▸ Draw	PlotXY	PlotXY 		PlotXY x, y, shape
+Math	Functions & Programs ▸ Draw	Clear	Clear 		Clear [x, y, width, height]\nClears entire screen if no parameters
+Math	Functions & Programs ▸ Draw	SetColor	SetColor 		SetColor Red-value, Green-value, Blue-value
+Math	Functions & Programs ▸ Draw	SetPen	SetPen 		SetPen thickness, style
+Math	Functions & Programs ▸ Draw	SetWindow	SetWindow 		SetWindow xMin, xMax,  yMin, yMax
+Math	Functions & Programs ▸ Draw	UseBuffer	UseBuffer 		UseBuffer
+Math	Functions & Programs ▸ Draw	PaintBuffer	PaintBuffer 		PaintBuffer
+Math	String	Convert to String	string(		string(Expr)
+Math	String	Convert to Expression	expr(		expr(String)
+Math	String	String Dimension	dim(		dim(List)\ndim(Matrix)\ndim(String)
+Math	String	Concatenate	&		String1 & String2
+Math	String	Left	left(		left(List [,Num])\nleft(sourceString [,Num])\nleft(Comparison)
+Math	String	Mid	mid(		mid(sourceList, Start [,Count])\nmid(sourceStringList, Start [,Count])\nmid(sourceString, Start [,Count])
+Math	String	Right	right(		right(List [,Num])\nright(sourceString [,Num])\nright(Comparison)
+Math	String	Position in String	inString(		inString(srcString, subString [,Start])
+Math	String	String Format	format(		format(Expr [,formatString])
+Math	String	Character	char(		char(Integer)
+Math	String	Numeric Code	ord(		ord(String)\nord(List)
+Math	Math Operators	→	→		Expr → Var\nList → Var\nMatrix → Var\nExpr → Function(Param1, ...)\nList → Function(Param1, ...)\nMatrix → Function(Param1, ...)
+Math	Math Operators	:=	:=		Var:=Expr\nVar:=List\nVar:=Matrix\nFunction(Param1, ...):=Expr\nFunction(Param1, ...):=List\nFunction(Param1, ...):=Matrix
+Math	Math Operators	_	_		Expr _Unit
+Math	Math Operators	▶	▶		Expr_Unit1▶_Unit2
+Math	Math Operators	°	°		Expr°\nList°\nMatrix°\ndd°mm'ss.ss''
+Math	Math Operators				Expr\nList\nMatrix
+Math	Math Operators				Expr\nList\nMatrix
+Math	Math Operators	'	'		dd°mm'ss.ss''\nVar'\nVar''
+Math	Math Operators	∠	∠		[Radius, ∠q_Angle]\n[Radius, ∠θ_Angle, Z_Coordinate]\n[Radius, ∠θ_Angle, ∠q_Angle]\n(Magnitude ∠ Angle)
+Math	Math Operators	=	=		Expr1 = Expr2\nList1 = List2\nMatrix1 = Matrix2
+Math	Math Operators	≠	≠		Expr1 ≠ Expr2\nList1 ≠ List2\nMatrix1 ≠ Matrix2
+Math	Math Operators	<	<		Expr1 < Expr2\nList1 < List2\nMatrix1 < Matrix2
+Math	Math Operators	≤	≤		Expr1 ≤ Expr2\nList1 ≤ List2\nMatrix1 ≤ Matrix2
+Math	Math Operators	>	>		Expr1 > Expr2\nList1 > List2\nMatrix1 > Matrix2
+Math	Math Operators	≥	≥		Expr1 ≥ Expr2\nList1 ≥ List2\nMatrix1 ≥ Matrix2
+Math	Math Operators	−	−		−Expr\n−List\n−Matrix
+Math	Math Operators	+	+		Expr1 + Expr2\nList1 + List2\nMatrix1 + Matrix2\nExpr + List\nList + Expr\nExpr + squareMatrix\nsquareMatrix + Expr
+Math	Math Operators	-	-		Expr1 - Expr2\nList1 - List2\nMatrix1 - Matrix2\nExpr - List\nList - Expr\nExpr - squareMatrix\nsquareMatrix - Expr
+Math	Math Operators	*	*		Expr1 * Expr2\nList1 * List2\nMatrix1 * Matrix2\nExpr * List\nList * Expr\nExpr * Matrix\nMatrix * Expr
+Math	Math Operators	/	/		Expr1 / Expr2\nList1 / List2\nExpr / List\nList / Expr\nMatrix / Expr
+Math	Math Operators	^	^		Expr1^Expr2\nList1^List2
+Math	Math Operators	.+	.+		Matrix1 .+ Matrix2\nExpr .+ Matrix
+Math	Math Operators	.-	.-		Matrix1 .- Matrix2\nExpr .- Matrix
+Math	Math Operators	.*	.*		Matrix1 .* Matrix2\nExpr .* Matrix
+Math	Math Operators	./	./		Matrix1 ./ Matrix2\nExpr ./ Matrix
+Math	Math Operators	.^	.^		Matrix1 .^ Matrix2\nExpr .^ Matrix
+Math	Math Operators				Matrix
+Math	Math Operators	√(	√(		√(Expr)\n√(List)
+Math	Math Operators	Π(	Π(		∏(Expr, Var, Low, High)
+Math	Math Operators	Σ(	Σ(		∑(Expr, Var, Low, High)
+Math	Math Operators	(	(		(Expr, Var [, Order])\n(List, Var [, Order])\n(Matrix, Var [, Order])
+Math	Math Operators	∫(	∫(		∫(Expr, Var [, Lower, Upper])\n∫(Expr, Var [, Constant])
+Math	Math Operators	!	!		Expr!\nList!\nMatrix!
+Math	Math Operators	©	©		© [text]
+Math	Math Operators	#	#		# varNameString
+Math	Math Operators	&	&		String1 & String2
+Math	Math Operators	%	%		Expr %\nList %\nMatrix %
+Math	Math Operators	|	|		Expr | BooleanExpr1
+Math	Math Operators	⇒	 ⇒ 		BooleanExpr1 ⇒ BooleanExpr2\nBooleanList1 ⇒ BooleanList2\nBooleanMatrix1 ⇒ BooleanMatrix2\nInteger1 ⇒ Integer2
+Math	Math Operators	⇔	 ⇔ 		BooleanExpr1 ⇔ BooleanExpr2\nBooleanList1 ⇔ BooleanList2\nBooleanMatrix1 ⇔ BooleanMatrix2\nInteger1 ⇔ Integer2
+Math	Math Operators	^(	^(		^(Expr)\n^(List)\n^(squareMatrix)
+Math	Math Operators	10^(	10^(		10^(Expr)\n10^(List)\n10^(squareMatrix)
+Math	Math Operators	^2	^2		Expr^2\nList^2\nsquareMatrix^2
+Math	Math Operators	^−1	^−1		Expr^−1\nList^−1\nsquareMatrix^−1
+Units		Conversion Assistant			Conversion Assistant
+Units		Conversion Symbol (▶)	▶		Conversion Operator
+Units	Constants	_c	_c		speed of light\n299792458 _m/_s
+Units	Constants	_Cc	_Cc		coulomb constant\n8987551787.3682 _m/_F
+Units	Constants	_Fc	_Fc		Faraday constant\n96485.33212331 _coul/_mol
+Units	Constants	_g	_g		acceleration of gravity\n9.80665 _m/_s²
+Units	Constants	_Gc	_Gc		gravitational constant\n6.6743-11 _m³/_kg/_s²
+Units	Constants	_h	_h		Planck's constant\n6.62607015-34 _J _s
+Units	Constants	_k	_k		Boltzmann's constant\n1.380649-23 _J/ _°K
+Units	Constants	_µ0	_µ0		permeability of a vacuum\n1.25663706212-6 _N /_A²
+Units	Constants	_µb	_µb		Bohr magneton\n9.2740100783-24 _A _m²
+Units	Constants	_Me	_Me		electron rest mass\n9.1093837015-31 _kg 
+Units	Constants	_Mμ	_Mμ		muon mass\n1.883531627-28 _kg
+Units	Constants	_Mn	_Mn		neutron rest mass\n1.67492749804-27 _kg 
+Units	Constants	_Mp	_Mp		proton rest mass\n1.67262192369-27 _kg
+Units	Constants	_Na	_Na		Avogadro's number\n6.0221407623 /_mol
+Units	Constants	_q	_q		electron charge\n1.602176634-19 _coul 
+Units	Constants	_Rb	_Rb		Bohr radius\n5.29177210903-11 _m
+Units	Constants	_Rc	_Rc		molar gas constant\n8.3144626181532 _J /_mol/ _°K
+Units	Constants	_Rdb	_Rdb		Rydberg constant\n10973731.56816 /_m
+Units	Constants	_Re	_Re		electron radius\n2.8179403262-15 _m
+Units	Constants	_u	_u		atomic mass\n1.6605390666-27 _kg
+Units	Constants	_Vm	_Vm		molar volume (273.15 K, 101.325 kPa)\n2.2413969545014-2 _m³ /_mol
+Units	Constants	_ε0	_ε0		permittivity of a vacuum\n8.8541878128-12 _F /_m
+Units	Constants	_σ	_σ		Stefan-Boltzmann constant\n5.6703744191844-8 _W/_m²/ _°K⁴
+Units	Constants	_φ0	_φ0		magnetic flux quantum\n2.0678338484619-15 _Wb
+Units	Length	_Ang	_Ang		angstrom
+Units	Length	_au	_au		astronomical unit
+Units	Length	_cm	_cm		centimeter
+Units	Length	_dm	_dm		decimeter
+Units	Length	_fath	_fath		fathom
+Units	Length	_fm	_fm		fermi
+Units	Length	_ft	_ft		foot
+Units	Length	_in	_in		inch
+Units	Length	_km	_km		kilometer
+Units	Length	_ltyr	_ltyr		light year
+Units	Length	_m	_m		meter
+Units	Length	_µm	_µm		micron
+Units	Length	_mi	_mi		mile
+Units	Length	_mil	_mil		1/1000 inch
+Units	Length	_mm	_mm		millimeter
+Units	Length	_nm	_nm		nanometer
+Units	Length	_Nmi	_Nmi		nautical mile
+Units	Length	_pc	_pc		parsec
+Units	Length	_rod	_rod		rod
+Units	Length	_yd	_yd		yard
+Units	Length	_Å	_Å		angstrom
+Units	Area	_acre	_acre		acre
+Units	Area	_ha	_ha		hectare
+Units	Volume	_cup	_cup		cup (8 ounces)
+Units	Volume	_floz	_floz		fluid ounce
+Units	Volume	_flozUK	_flozUK		British fluid ounce
+Units	Volume	_gal	_gal		gallon
+Units	Volume	_galUK	_galUK		British gallon
+Units	Volume	_l	_l		liter
+Units	Volume	_ml	_ml		milliliter
+Units	Volume	_pt	_pt		pint (2 cups)
+Units	Volume	_qt	_qt		quart (2 pints)
+Units	Volume	_tbsp	_tbsp		tablespoon
+Units	Volume	_tsp	_tsp		teaspoon
+Units	Time	_day	_day		day (24 hours)
+Units	Time	_hr	_hr		hour (60 minutes)
+Units	Time	_µs	_µs		microsecond
+Units	Time	_min	_min		minute (60 seconds)
+Units	Time	_ms	_ms		millisecond
+Units	Time	_ns	_ns		nanosecond
+Units	Time	_s	_s		second
+Units	Time	_week	_week		week
+Units	Time	_yr	_yr		year
+Units	Velocity	_knot	_knot		knot
+Units	Velocity	_kph	_kph		kilometers per hour
+Units	Velocity	_mph	_mph		miles per hour
+Units	Temperature	tmpCnv(	tmpCnv(		tmpCnv(Expr_°tempUnit1, _°tempUnit2)
+Units	Temperature	ΔtmpCnv(	ΔtmpCnv(		deltaTmpCnv(Expr_°tempUnit1, _°tempUnit2)
+Units	Temperature	_°C	_°C		degrees Celsius temperature
+Units	Temperature	_°F	_°F		degrees Fahrenheit temperature
+Units	Temperature	_°K	_°K		kelvins temperature
+Units	Temperature	_°R	_°R		degrees Rankine temperature
+Units	Luminous Intensity	_cd	_cd		candela
+Units	Amount of Substance	_mol	_mol		mole
+Units	Mass	_amu	_amu		atomic mass unit
+Units	Mass	_gm	_gm		gram
+Units	Mass	_kg	_kg		kilogram
+Units	Mass	_lb	_lb		pound
+Units	Mass	_mg	_mg		milligram
+Units	Mass	_mton	_mton		metric ton
+Units	Mass	_oz	_oz		ounce
+Units	Mass	_slug	_slug		slug
+Units	Mass	_ton	_ton		ton
+Units	Mass	_tonne	_tonne		metric ton
+Units	Mass	_tonUK	_tonUK		long ton
+Units	Force	_dyne	_dyne		dyne
+Units	Force	_kgf	_kgf		kilogram force
+Units	Force	_lbf	_lbf		pound force
+Units	Force	_N	_N		newton
+Units	Force	_tonf	_tonf		ton force
+Units	Energy	_Btu	_Btu		British thermal unit
+Units	Energy	_cal	_cal		calorie
+Units	Energy	_erg	_erg		erg
+Units	Energy	_eV	_eV		electron volt
+Units	Energy	_ftlb	_ftlb		foot-pound
+Units	Energy	_J	_J		joule
+Units	Energy	_kJ	_kJ		kilojoule
+Units	Energy	_kcal	_kcal		kilocalorie
+Units	Energy	_kWh	_kWh		kilowatt-hour
+Units	Energy	_latm	_latm		liter-atmosphere
+Units	Power	_hp	_hp		horsepower
+Units	Power	_PS	_PS		metric horsepower
+Units	Power	_kW	_kW		kilowatt
+Units	Power	_W	_W		watt
+Units	Pressure	_atm	_atm		atmosphere
+Units	Pressure	_bar	_bar		bar
+Units	Pressure	_mbar	_mbar		millibar
+Units	Pressure	_inH2O	_inH2O		inches of water
+Units	Pressure	_inHg	_inHg		inches of mercury
+Units	Pressure	_mmH2O	_mmH2O		millimeters of water
+Units	Pressure	_mmHg	_mmHg		millimeters of mercury
+Units	Pressure	_Pa	_Pa		pascal
+Units	Pressure	_kPa	_kPa		kilopascal
+Units	Pressure	_psi	_psi		pounds per square inch
+Units	Pressure	_torr	_torr		millimeters of mercury
+Units	Viscosity, Kinematic	_St	_St		stokes
+Units	Viscosity, Dynamic	_P	_P		poise
+Units	Frequency	_GHz	_GHz		gigahertz
+Units	Frequency	_Hz	_Hz		hertz
+Units	Frequency	_kHz	_kHz		kilohertz
+Units	Frequency	_MHz	_MHz		megahertz
+Units	Electric Current	_A	_A		ampere
+Units	Electric Current	_kA	_kA		kiloampere
+Units	Electric Current	_mA	_mA		milliampere
+Units	Electric Current	_µA	_µA		microampere
+Units	Charge	_coul	_coul		coulomb
+Units	Potential	_kV	_kV		kilovolt
+Units	Potential	_mV	_mV		millivolt
+Units	Potential	_V	_V		volt (SI) (ENG/US)
+Units	Potential	_volt	_volt		volt
+Units	Resistance	_kΩ	_kΩ		kilo-ohm
+Units	Resistance	_MΩ	_MΩ		mega-ohm
+Units	Resistance	_ohm	_ohm		ohm
+Units	Resistance	_Ω	_Ω		ohm
+Units	Conductance	_mho	_mho		mho
+Units	Conductance	_mmho	_mmho		millimho
+Units	Conductance	_siemens	_siemens		siemens
+Units	Conductance	_μmho	_μmho		micromho
+Units	Capacitance	_F	_F		farad
+Units	Capacitance	_nF	_nF		nanofarad
+Units	Capacitance	_pF	_pF		picofarad
+Units	Capacitance	_μF	_μF		microfarad
+Units	Mag Field Strength	_Oe	_Oe		oersted
+Units	Mag Flux Density	_Gs	_Gs		gauss
+Units	Mag Flux Density	_T	_T		tesla
+Units	Magnetic Flux	_Wb	_Wb		weber
+Units	Inductance	_henry	_henry		henry
+Units	Inductance	_mH	_mH		millihenry
+Units	Inductance	_nH	_nH		nanohenry
+Units	Inductance	_μH	_μH		microhenry
+2D		fraction	/		
+2D		exponent	^		
+2D		square root	√(		
+2D		th root	root(		
+2D		natural exponential to a power	exp(		
+2D		log to any base	log(		
+2D		2-piece piecewise function	piecewise(		
+2D		-piece piecewise function...	piecewise(, ,, ,, )	1	
+2D		system of 2 equations	system(		
+2D		system of  equations...	system(, ,)	1	
+2D		absolute value	abs(		
+2D		dd°mm'ss.ss''	°		
+2D		2-by-2 matrix	[ [,] [,]]		
+2D		1-by-2 matrix	[ [,]]		
+2D		2-by-1 matrix	[[][]]		
+2D		m-by-n matrix	[ [,, ] [,, ] [,, ]]	1	
+2D		sum	∑(		
+2D		product	∏(		
+2D		derivative	(		
+2D		2nd derivative	(		
+2D		th derivative	(		
+2D		th derivative	(		
+2D		definite integral	∫(		
+2D		indefinite integral	∫(		
+2D		limit	limit(		
+2D		indefinite integral	∫(		
+2D		limit	limit(		
+2D		subscript			
