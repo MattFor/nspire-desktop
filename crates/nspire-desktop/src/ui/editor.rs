@@ -1111,19 +1111,19 @@ impl DocTab {
 		match kind {
 			AppKind::Calculator => return Some(calc_menu(crate::model::calcmenu::MENU)),
 			AppKind::Notes => {
+				let actions = gio::Menu::new();
+				actions.append_submenu(Some("Actions"), &calc_menu(crate::model::mathbox::ACTIONS));
+				m.append_section(None, &actions);
 				m.append_section(
 					None,
 					&sub(
-						"Actions",
+						"Insert",
 						&[
-							item("Evaluate", "win.notes-evaluate"),
-							item("Evaluate Selection", "win.notes-evaluate-selection"),
-							item("Deactivate", "win.notes-deactivate"),
-							item("Activate", "win.notes-activate"),
+							item("Math Box", "win.notes-math-box"),
+							item("Chem Box", "win.notes-chem-box"),
 						],
 					),
 				);
-				m.append_section(None, &sub("Insert", &[item("Math Box", "win.notes-math-box")]));
 				m.append_section(
 					None,
 					&sub(
@@ -1149,6 +1149,9 @@ impl DocTab {
 						],
 					),
 				);
+				let calculations = gio::Menu::new();
+				calculations.append_submenu(Some("Calculations"), &calc_menu(crate::model::calcmenu::CALCULATIONS));
+				m.append_section(None, &calculations);
 			}
 			AppKind::PythonEditor => {
 				m.append_section(

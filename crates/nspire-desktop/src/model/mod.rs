@@ -1,6 +1,6 @@
 //! The app's logic without widgets, unit-tested on its own: formats, rows and sorting, names, transfer plans
 //! and drop decisions, error messages, screen capture naming, the OS update checks, document editing, the
-//! Calculator menu, the Catalog, the Finance Solver and the Notes math box attributes.
+//! Calculator menu, the Catalog, the Finance Solver and the Notes math boxes and chem boxes.
 
 pub mod calcmenu;
 pub mod capture;

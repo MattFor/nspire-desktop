@@ -19,6 +19,14 @@
   shown but not available yet.
 - Notes: Math Box Options ▸ Math Box Attributes... sets a math box's input and output display, the symbol before
   the result, its own display digits and angle. Deactivated boxes are drawn on a grey background.
+- Notes: an evaluated math box saves its result with the document, so a reopened document shows it, also in a
+  deactivated box.
+- Notes: Actions has TI's Approximate (Ctrl+Enter), Deactivate All and Activate All; Evaluate and Approximate
+  act on the math box with the caret.
+- Notes: Document Tools has TI's Calculations menu (Define Variables, Number, Algebra, Calculus, Probability,
+  Statistics, Matrix & Vector, Finance); its items insert into the math box with the caret.
+- Notes: Insert ▸ Chem Box (Ctrl+E) adds a chemistry box; typed digits become subscripts and `+` is spaced, so
+  `H2O+O2` reads `H₂O + O₂`.
 - Calculator: Finance ▸ Finance Solver... calculates N, I(%), PV, Pmt or FV with Enter and stores the eight
   values in the problem's `tvm.*` variables, which the Calculator can then use.
 - Utilities: Catalog (every command and function in TI's order, its syntax as a tooltip), Math Operators by

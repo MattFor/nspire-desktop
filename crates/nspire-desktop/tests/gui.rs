@@ -2079,6 +2079,224 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// An evaluated box stores its result; reopened, a deactivated box shows it without being evaluated.
+fn editor_notes_stored_result(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{Inline, MathBox};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	w.activate("notes-math-box");
+	let m = v.math_boxes().pop().ok_or("no math box")?;
+	m.set_text("2+3");
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	let first = |t: &DocTab| -> Option<MathBox> {
+		stored_notes(t)
+			.ok()?
+			.paragraphs
+			.iter()
+			.flat_map(|p| p.items.iter())
+			.find_map(|i| match i {
+				Inline::Math(m) => Some(m.clone()),
+				_ => None,
+			})
+	};
+	let five = nspire_math::parse("5").map_err(|e| e.message)?;
+	c.wait("result stored", || {
+		first(&t).is_some_and(|m| m.result() == Some(Ok(five.clone())) && m.setting("comp") == Some("2"))
+	})?;
+	check(v.results() == ["5"], || format!("{:?}", v.results()))?;
+	w.activate("notes-deactivate");
+	check(first(&t).is_some_and(|m| !m.active() && m.result().is_some()), || {
+		format!("{:?}", first(&t))
+	})?;
+	let path = c.h.home.join("stored-result.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path.clone());
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	check(v.results() == ["5"], || {
+		format!("deactivated box shows {:?}", v.results())
+	})?;
+	check(first(&t).is_some_and(|m| !m.active()), || format!("{:?}", first(&t)))?;
+	let copy = c.h.home.join("stored-result-copy.tns");
+	w.save_tab_to(&t, &copy)?;
+	check(std::fs::read(&copy).ok() == std::fs::read(&path).ok(), || {
+		"a stored result changed on an unedited save".into()
+	})?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// The Actions menu: disabled states in text, Approximate (Ctrl+Enter), Evaluate, Deactivate All and Activate All.
+fn editor_notes_actions(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::Inline;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.view.grab_focus();
+	focus_main(c)?;
+	c.h.pump(50);
+	for (action, on) in [
+		("notes-evaluate", false),
+		("notes-approximate", false),
+		("notes-deactivate", false),
+		("notes-activate", false),
+		("notes-deactivate-all", true),
+		("notes-activate-all", true),
+		("calc-menu", false),
+	] {
+		check(w.action_enabled(action) == on, || format!("{action} in text"))?;
+	}
+	// (text, active, comp, stored result) of each box.
+	let boxes = |t: &DocTab| -> Vec<(String, bool, String, String)> {
+		stored_notes(t)
+			.map(|n| {
+				n.paragraphs
+					.iter()
+					.flat_map(|p| p.items.iter())
+					.filter_map(|i| match i {
+						Inline::Math(m) => Some((
+							m.text().to_owned(),
+							m.active(),
+							m.setting("comp").unwrap_or_default().to_owned(),
+							match m.result() {
+								Some(Ok(n)) => nspire_math::to_linear(&n),
+								_ => String::new(),
+							},
+						)),
+						_ => None,
+					})
+					.collect()
+			})
+			.unwrap_or_default()
+	};
+	let row = |text: &str, active: bool, comp: &str, result: &str| {
+		(text.to_owned(), active, comp.to_owned(), result.to_owned())
+	};
+	w.activate("notes-math-box");
+	let m = v.math_boxes().pop().ok_or("no math box")?;
+	m.set_text("1/3");
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+Return"])?;
+	c.wait("approximated and stored", || {
+		boxes(&t) == [row("1/3", true, "3", "0.333333")]
+	})
+	.map_err(|e| format!("{e}: {:?}", boxes(&t)))?;
+	c.wait("Approximate enabled in a box", || w.action_enabled("notes-approximate"))?;
+	let b = v.buffer();
+	b.place_cursor(&b.end_iter());
+	w.activate("notes-math-box");
+	let m2 = v.math_boxes().pop().ok_or("no second box")?;
+	m2.set_text("2+3");
+	c.wait("Evaluate enabled", || w.action_enabled("notes-evaluate"))?;
+	w.activate("notes-evaluate");
+	c.wait("evaluated and stored", || {
+		boxes(&t) == [row("1/3", true, "3", "0.333333"), row("2+3", true, "2", "5")]
+	})
+	.map_err(|e| format!("{e}: {:?}", boxes(&t)))?;
+	w.activate("notes-deactivate-all");
+	check(
+		boxes(&t) == [row("1/3", false, "3", "0.333333"), row("2+3", false, "2", "5")],
+		|| format!("{:?}", boxes(&t)),
+	)?;
+	w.activate("undo");
+	c.wait("Deactivate All undone in one step", || {
+		boxes(&t).iter().all(|(_, active, _, _)| *active)
+	})?;
+	w.activate("notes-deactivate-all");
+	w.activate("notes-activate-all");
+	c.wait("Activate All", || {
+		boxes(&t).iter().all(|(_, active, _, _)| *active)
+			&& t.notes_view().is_some_and(|v| v.results() == ["0.333333", "5"])
+	})
+	.map_err(|e| format!("{e}: {:?}", t.notes_view().map(|v| v.results())))?;
+	// Calculations inserts into the box with the keyboard; a box has no `Ans`.
+	let v = t.notes_view().ok_or("notes")?;
+	let b = v.buffer();
+	b.place_cursor(&b.end_iter());
+	w.activate("notes-math-box");
+	let m3 = v.math_boxes().pop().ok_or("no third box")?;
+	c.wait("Calculations enabled in a box", || w.action_enabled("calc-menu"))?;
+	w.show_toolbox("tools");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	expand_all(root);
+	find_label(root, "Calculations").ok_or("no Calculations")?;
+	find_label(root, "1:Define Variables").ok_or("no Define Variables")?;
+	let click = |label: &str| -> Result<(), String> {
+		find_label(root, label)
+			.and_then(|l| l.parent())
+			.and_then(|b| b.downcast::<gtk::Button>().ok())
+			.ok_or_else(|| format!("no {label} button"))?
+			.emit_clicked();
+		Ok(())
+	};
+	click("1:Convert to Decimal")?;
+	check(m3.text() == "\u{25b6}Decimal", || m3.text())?;
+	m3.set_text("");
+	click("3:Factor")?;
+	check(m3.text() == "factor()", || m3.text())?;
+	c.h.shot("36-notes-calculations.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Insert ▸ Chem Box with Ctrl+E: typed text shown as TI shows it, stored with `flags="32"`, never evaluated.
+fn editor_notes_chem_box(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::Inline;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.view.grab_focus();
+	focus_main(c)?;
+	c.wait("Chem Box enabled", || w.action_enabled("notes-chem-box"))?;
+	c.h.xdotool(&["key", "ctrl+e"])?;
+	c.wait("chem box", || v.chem_boxes().len() == 1)?;
+	let e = v.chem_boxes().pop().ok_or("no chem box")?;
+	type_keys(c, "H2O+O2")?;
+	c.wait("chem text", || e.text() == "H\u{2082}O + O\u{2082}")
+		.map_err(|err| format!("{err}: {:?}", e.text()))?;
+	c.h.shot("35-chem-box.png")?;
+	v.flush();
+	let stored: Vec<String> = stored_notes(&t)?
+		.paragraphs
+		.iter()
+		.flat_map(|p| p.items.iter())
+		.filter_map(|i| match i {
+			Inline::Other(e) => Some(e.to_xml()),
+			_ => None,
+		})
+		.collect();
+	check(
+		stored
+			== [
+				"<node name=\"0el\" flags=\"32\"><node name=\"0el\"><leaf name=\"0text\">H\u{2082}O + O\u{2082}</leaf>\
+			     </node></node>",
+			],
+		|| format!("{stored:?}"),
+	)?;
+	check(v.results().is_empty() && v.math_boxes().is_empty(), || {
+		format!("evaluated: {:?}", v.results())
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 fn editor_settings(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let t = tab(c)?;
@@ -3055,7 +3273,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 42] = [
+	let list: [(&'static str, Test); 45] = [
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -3097,6 +3315,9 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_math_input", editor_math_input),
 		("editor_notes_tools", editor_notes_tools),
 		("editor_notes_math_box", editor_notes_math_box),
+		("editor_notes_stored_result", editor_notes_stored_result),
+		("editor_notes_chem_box", editor_notes_chem_box),
+		("editor_notes_actions", editor_notes_actions),
 		("editor_corpus", editor_corpus),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).

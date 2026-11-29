@@ -1,7 +1,21 @@
 //! Notes math boxes: the Math Box Attributes dialog's fields (ui-reference 12.13, TI's resources) with the values
-//! tns-format 7.1 records for them, and what the attributes change in how a box is shown and evaluated.
+//! tns-format 7.1 records for them, and what the attributes change in how a box is shown and evaluated; the
+//! Actions menu and a chem box's text.
 
+use super::calcmenu::Item::{self, Action, Off, Separator};
 use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
+
+/// The Notes Actions menu in TI's order (ui-reference 12.13); Evaluate & Replace is not available.
+pub const ACTIONS: &[Item] = &[
+	Action("Evaluate (Enter)", "notes-evaluate"),
+	Action("Approximate (Ctrl+Enter)", "notes-approximate"),
+	Off("Evaluate & Replace"),
+	Separator,
+	Action("Deactivate", "notes-deactivate"),
+	Action("Deactivate All", "notes-deactivate-all"),
+	Action("Activate", "notes-activate"),
+	Action("Activate All", "notes-activate-all"),
+];
 
 /// One field of the dialog: the `mbox/attr` attribute, TI's label and its choices as (text, saved value), in the
 /// dialog's order. Choices whose saved value is not recorded are left out (`None` and `≡` of Insert Symbol).
@@ -97,9 +111,58 @@ pub fn box_settings(mut doc: DisplaySettings, digits: Option<&str>, angle: Optio
 	doc
 }
 
+/// A chem box's text as TI shows what was typed (ui-reference 12.13): digits as subscripts, one space either side
+/// of `+`. Text already in that form stays as it is.
+pub fn chem_text(typed: &str) -> String {
+	let mut out = String::new();
+	for c in typed.chars() {
+		match c {
+			'0'..='9' => out.extend(char::from_u32(0x2080 + u32::from(c) - u32::from('0'))),
+			'+' => {
+				out.truncate(out.trim_end_matches(' ').len());
+				out.push_str(" + ");
+			}
+			' ' if out.ends_with(" + ") => {}
+			c => out.push(c),
+		}
+	}
+	out
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn actions_in_tis_order() {
+		let labels: Vec<&str> = ACTIONS
+			.iter()
+			.filter(|i| !matches!(i, Separator))
+			.map(Item::label)
+			.collect();
+		assert_eq!(
+			labels,
+			[
+				"Evaluate (Enter)",
+				"Approximate (Ctrl+Enter)",
+				"Evaluate & Replace",
+				"Deactivate",
+				"Deactivate All",
+				"Activate",
+				"Activate All"
+			]
+		);
+		assert!(matches!(ACTIONS[3], Separator));
+	}
+
+	#[test]
+	fn chem_text_as_ti_shows_it() {
+		assert_eq!(chem_text("H2O+O2"), "H\u{2082}O + O\u{2082}");
+		assert_eq!(chem_text("H\u{2082}O + O\u{2082}"), "H\u{2082}O + O\u{2082}");
+		assert_eq!(chem_text("CO2  +  H2O"), "CO\u{2082} + H\u{2082}O");
+		assert_eq!(chem_text("C6H12O6"), "C\u{2086}H\u{2081}\u{2082}O\u{2086}");
+		assert_eq!(chem_text("Na+"), "Na + ");
+	}
 
 	#[test]
 	fn values_as_tns_format_records_them() {

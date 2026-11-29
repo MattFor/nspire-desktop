@@ -11,9 +11,12 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
-use nspire_doc::apps::{App, ImageRef, Inline, MathBox, Notes, NotesEdit, Paragraph, TextFormat, TextStyle};
+use nspire_doc::apps::{
+	App, ImageRef, Inline, MathBox, Notes, NotesEdit, Paragraph, TextFormat, TextStyle, chem_box, chem_text,
+};
 use nspire_doc::image::Image;
 use nspire_doc::{Edit, PaneId};
+use nspire_math::format::CalculationMode;
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
@@ -32,6 +35,11 @@ enum Anchor {
 		result: gtk::Box,
 		original: Option<MathBox>,
 		active: bool,
+	},
+	/// A chem box: its text field and the element it came from.
+	Chem {
+		entry: gtk::Entry,
+		original: Option<nspire_doc::xml::Element>,
 	},
 	Keep(Inline),
 }
@@ -162,6 +170,28 @@ fn toggled(mut f: TextFormat, which: &str) -> TextFormat {
 }
 
 /// An image as a picture at its own size.
+/// Draws a math box on a grey background while it is deactivated.
+fn mark_active(entry: &MathEdit, active: bool) {
+	if let Some(frame) = entry.parent() {
+		if active {
+			frame.remove_css_class("deactivated");
+		} else {
+			frame.add_css_class("deactivated");
+		}
+	}
+}
+
+/// A math box's result area showing `symbol` and `w`, or nothing.
+fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
+	while let Some(c) = r.first_child() {
+		r.remove(&c);
+	}
+	if let Some(w) = w {
+		r.append(&gtk::Label::new(Some(symbol)));
+		r.append(&w);
+	}
+}
+
 fn picture(image: &Image) -> gtk::Picture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
@@ -261,8 +291,43 @@ impl NotesView {
 		}));
 		v.load(notes);
 		v.connect_signals();
-		v.evaluate_own();
+		v.show_results();
 		v
+	}
+
+	/// Each box shows its stored result; active boxes without one are evaluated (shown, not stored).
+	fn show_results(&self) {
+		for (entry, result, active) in self.boxes() {
+			if !self.show_stored(&entry, &result) && active {
+				self.evaluate_box(&entry, &result, None);
+			}
+		}
+	}
+
+	/// The math boxes with their result areas and whether they are active.
+	fn boxes(&self) -> Vec<(MathEdit, gtk::Box, bool)> {
+		self.anchors
+			.borrow()
+			.iter()
+			.filter_map(|(_, a)| match a {
+				Anchor::Math {
+					entry, result, active, ..
+				} => Some((entry.clone(), result.clone(), *active)),
+				Anchor::Chem { .. } | Anchor::Keep(_) => None,
+			})
+			.collect()
+	}
+
+	/// Shows the result stored in the box of `entry`; `false` when it has none.
+	fn show_stored(&self, entry: &MathEdit, result: &gtk::Box) -> bool {
+		let Some(m) = self.box_of(entry) else { return false };
+		let w: gtk::Widget = match m.result() {
+			Some(Ok(n)) => MathView::new(Some(&n)).upcast(),
+			Some(Err(text)) => gtk::Label::new(Some(&text)).upcast(),
+			None => return false,
+		};
+		show_result(result, mathbox::symbol(m.setting("symbol")), Some(w));
+		true
 	}
 
 	fn connect_signals(&self) {
@@ -430,6 +495,9 @@ impl NotesView {
 			Piece::Math { text, original, active } => {
 				self.insert_math(it, &text, original, active);
 			}
+			Piece::Keep(Inline::Other(e)) if chem_text(&e).is_some() => {
+				self.insert_chem(it, Some(e));
+			}
 			Piece::Keep(inline) => {
 				let image = match (&inline, self.tab.upgrade()) {
 					(Inline::Image(i), Some(tab)) => tab
@@ -504,20 +572,26 @@ impl NotesView {
 		}
 		entry.add_controller(focus);
 		let weak = Rc::downgrade(&self.0);
-		let r = result.clone();
 		entry.connect_activate(move |e| {
 			if let Some(v) = weak.upgrade().map(NotesView) {
-				v.flush();
-				let active = v
-					.anchors
-					.borrow()
-					.iter()
-					.any(|(_, a)| matches!(a, Anchor::Math { entry, active: true, .. } if entry == e));
-				if active {
-					v.evaluate_box(e, &r);
-				}
+				v.evaluate_entry(e, false);
 			}
 		});
+		// Ctrl+Enter approximates; the field itself takes any Enter as `activate`.
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
+		keys.connect_key_pressed(move |_, key, _, state| {
+			if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
+				&& state.contains(gdk::ModifierType::CONTROL_MASK)
+				&& let Some(v) = weak.upgrade().map(NotesView)
+			{
+				v.evaluate_entry(&e, true);
+				return glib::Propagation::Stop;
+			}
+			glib::Propagation::Proceed
+		});
+		entry.add_controller(keys);
 		let weak = Rc::downgrade(&self.0);
 		entry.connect_changed(move |_| {
 			if let Some(v) = weak.upgrade().map(NotesView)
@@ -557,6 +631,9 @@ impl NotesView {
 						original: original.clone(),
 						active: *active,
 					}),
+					Some(Anchor::Chem { entry, original }) => {
+						para.push(Piece::Keep(chem_box(original.as_ref(), &entry.text())));
+					}
 					Some(Anchor::Keep(i)) => para.push(Piece::Keep(i.clone())),
 					None => {}
 				}
@@ -750,6 +827,77 @@ impl NotesView {
 		self.view.grab_focus();
 	}
 
+	/// Insert ▸ Chem Box (Ctrl+E) at the cursor; the new box has the keyboard.
+	pub fn insert_chem_box(&self) -> Option<gtk::Entry> {
+		let v = self.target();
+		if !Rc::ptr_eq(&v.0, &self.0) {
+			return v.insert_chem_box();
+		}
+		if !self.view.is_editable() {
+			return None;
+		}
+		let mut it = self.buffer.iter_at_mark(&self.buffer.get_insert());
+		let entry = self.insert_chem(&mut it, None);
+		entry.grab_focus();
+		self.schedule_flush();
+		Some(entry)
+	}
+
+	/// A chem box: typed text shown as TI shows it (subscript digits, spaces around `+`), never evaluated.
+	fn insert_chem(&self, it: &mut gtk::TextIter, original: Option<nspire_doc::xml::Element>) -> gtk::Entry {
+		let anchor = self.buffer.create_child_anchor(it);
+		let entry = gtk::Entry::builder()
+			.text(original.as_ref().and_then(chem_text).unwrap_or_default())
+			.editable(self.view.is_editable())
+			.has_frame(false)
+			.build();
+		// The field is as wide as its text.
+		let fit = |e: &gtk::Entry| e.set_width_chars(i32::try_from(e.text().chars().count()).unwrap_or(0).max(2));
+		fit(&entry);
+		entry.add_css_class("math-box");
+		entry.update_property(&[gtk::accessible::Property::Label("Chem Box")]);
+		self.view.add_child_at_anchor(&entry, &anchor);
+		let weak = Rc::downgrade(&self.0);
+		entry.connect_changed(move |e| {
+			fit(e);
+			let Some(v) = weak.upgrade().map(NotesView) else { return };
+			if v.loading.get() {
+				return;
+			}
+			if mathbox::chem_text(&e.text()) != e.text() {
+				// After the key's insertion has moved the caret.
+				let e = e.clone();
+				glib::idle_add_local_once(move || {
+					let at = usize::try_from(e.position()).unwrap_or(0);
+					let before: String = e.text().chars().take(at).collect();
+					e.set_text(&mathbox::chem_text(&e.text()));
+					e.set_position(i32::try_from(mathbox::chem_text(&before).chars().count()).unwrap_or(-1));
+				});
+			}
+			v.schedule_flush();
+		});
+		self.anchors.borrow_mut().push((
+			anchor,
+			Anchor::Chem {
+				entry: entry.clone(),
+				original,
+			},
+		));
+		entry
+	}
+
+	/// The chem boxes in order (tests type into them).
+	pub fn chem_boxes(&self) -> Vec<gtk::Entry> {
+		self.anchors
+			.borrow()
+			.iter()
+			.filter_map(|(_, a)| match a {
+				Anchor::Chem { entry, .. } => Some(entry.clone()),
+				_ => None,
+			})
+			.collect()
+	}
+
 	/// Insert ▸ Math Box (Ctrl+M) at the cursor; the new box has the keyboard.
 	pub fn insert_math_box(&self) -> Option<MathEdit> {
 		let v = self.target();
@@ -813,22 +961,10 @@ impl NotesView {
 	}
 
 	fn evaluate_own(&self) {
-		let boxes: Vec<(MathEdit, gtk::Box)> = self
-			.anchors
-			.borrow()
-			.iter()
-			.filter_map(|(_, a)| match a {
-				Anchor::Math {
-					entry,
-					result,
-					active: true,
-					..
-				} => Some((entry.clone(), result.clone())),
-				_ => None,
-			})
-			.collect();
-		for (entry, result) in boxes {
-			self.evaluate_box(&entry, &result);
+		for (entry, result, active) in self.boxes() {
+			if active {
+				self.evaluate_box(&entry, &result, None);
+			}
 		}
 	}
 
@@ -841,6 +977,67 @@ impl NotesView {
 					.iter()
 					.any(|(_, a)| matches!(a, Anchor::Math { entry: e, .. } if e == entry))
 		})
+	}
+
+	/// Enter (Ctrl+Enter with `approx`) in the box of `entry`: an active box is evaluated and its result stored.
+	fn evaluate_entry(&self, entry: &MathEdit, approx: bool) {
+		self.flush();
+		let result = self.anchors.borrow().iter().find_map(|(_, a)| match a {
+			Anchor::Math {
+				entry: e,
+				result,
+				active: true,
+				..
+			} if e == entry => Some(result.clone()),
+			_ => None,
+		});
+		if let Some(r) = result {
+			self.evaluate_box(entry, &r, Some(approx));
+		}
+	}
+
+	/// Actions ▸ Evaluate (Enter) and Approximate (Ctrl+Enter, `approx`): the math box that last had the keyboard,
+	/// as Enter does; with a selection in it, the selection (TI's Evaluate Selection).
+	pub fn evaluate_current(&self, approx: bool) {
+		let Some(entry) = mathview::last_focused() else { return };
+		let Some(v) = self.part_of(&entry) else { return };
+		if entry.editor().copy().is_some() {
+			self.evaluate_selection(approx);
+		} else {
+			v.evaluate_entry(&entry, approx);
+		}
+	}
+
+	/// Actions ▸ Deactivate All (`false`) and Activate All: every math box of the page.
+	pub fn set_all_active(&self, active: bool) {
+		for v in self.parts().into_iter().filter(|v| v.view.is_editable()) {
+			let changed: Vec<(MathEdit, gtk::Box)> = v
+				.anchors
+				.borrow_mut()
+				.iter_mut()
+				.filter_map(|(_, a)| match a {
+					Anchor::Math {
+						entry,
+						result,
+						active: flag,
+						..
+					} if *flag != active => {
+						*flag = active;
+						Some((entry.clone(), result.clone()))
+					}
+					_ => None,
+				})
+				.collect();
+			for (entry, _) in &changed {
+				mark_active(entry, active);
+			}
+			v.flush();
+			if active {
+				for (entry, result) in &changed {
+					v.evaluate_box(entry, result, None);
+				}
+			}
+		}
 	}
 
 	/// Actions ▸ Deactivate (`false`) and Activate: the math box that last had the keyboard. A deactivated box
@@ -867,22 +1064,16 @@ impl NotesView {
 			*flag = active;
 			result
 		};
-		if let Some(frame) = entry.parent() {
-			if active {
-				frame.remove_css_class("deactivated");
-			} else {
-				frame.add_css_class("deactivated");
-			}
-		}
+		mark_active(&entry, active);
 		v.flush();
 		if active {
-			v.evaluate_box(&entry, &result);
+			v.evaluate_box(&entry, &result, None);
 		}
 	}
 
 	/// Actions ▸ Evaluate Selection: the selected part of the math box that last had the keyboard is replaced by its
-	/// result.
-	pub fn evaluate_selection(&self) {
+	/// result (approximated with `approx`).
+	pub fn evaluate_selection(&self, approx: bool) {
 		let Some(entry) = mathview::last_focused() else { return };
 		if self.part_of(&entry).is_none() {
 			return;
@@ -899,7 +1090,10 @@ impl NotesView {
 			Ok(n) => n,
 			Err(e) => return fail(format!("Error: {}", e.message)),
 		};
-		let settings = tab.doc.borrow().display_settings();
+		let mut settings = tab.doc.borrow().display_settings();
+		if approx {
+			settings.calculation = CalculationMode::Approximate;
+		}
 		let cas = tab.cas(self.pane.problem);
 		glib::spawn_future_local(async move {
 			match cas.call(move |c| c.evaluate(&node, &settings)).await {
@@ -922,19 +1116,13 @@ impl NotesView {
 		})
 	}
 
-	fn evaluate_box(&self, entry: &MathEdit, result: &gtk::Box) {
+	/// Evaluates the box of `entry` into `result`; with `store` (`Some(approx)`: Enter, Ctrl+Enter) the result is
+	/// also stored in the box as one undo step.
+	fn evaluate_box(&self, entry: &MathEdit, result: &gtk::Box, store: Option<bool>) {
 		let mbox = self.box_of(entry);
 		let get = |k: &str| mbox.as_ref().and_then(|m| m.setting(k)).map(str::to_owned);
 		let symbol = mathbox::symbol(get("symbol").as_deref());
-		let show = move |r: &gtk::Box, w: Option<gtk::Widget>| {
-			while let Some(c) = r.first_child() {
-				r.remove(&c);
-			}
-			if let Some(w) = w {
-				r.append(&gtk::Label::new(Some(symbol)));
-				r.append(&w);
-			}
-		};
+		let show = move |r: &gtk::Box, w: Option<gtk::Widget>| show_result(r, symbol, w);
 		let text = entry.text();
 		let Some(tab) = self.tab.upgrade() else { return };
 		if text.trim().is_empty() || get("iomode").as_deref() == Some("4") {
@@ -951,23 +1139,85 @@ impl NotesView {
 				return;
 			}
 		};
-		let settings = mathbox::box_settings(
+		let mut settings = mathbox::box_settings(
 			tab.doc.borrow().display_settings(),
 			get("digits").as_deref(),
 			get("angle").as_deref(),
 		);
+		// A box last approximated (`comp="3"`) stays approximated when it is evaluated again for display.
+		if store.unwrap_or(get("comp").as_deref() == Some("3")) {
+			settings.calculation = CalculationMode::Approximate;
+		}
 		let cas = tab.cas(self.pane.problem);
 		let r = result.clone();
+		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
 		glib::spawn_future_local(async move {
 			let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
-			let w: gtk::Widget = match out {
+			let w: gtk::Widget = match &out {
 				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
-				Some(Err(e)) => gtk::Label::new(Some(&model::error_text(&e))).upcast(),
+				Some(Err(e)) => gtk::Label::new(Some(&model::error_text(e))).upcast(),
 				None => gtk::Label::new(Some("Error: Internal error")).upcast(),
 			};
 			r.set_widget_name("evaluated");
 			show(&r, Some(w));
+			// Errors are not stored: tns-format 7.1 records only results. Text typed meanwhile is not evaluated.
+			if let (Some(approx), Some(Ok(o)), Some(v)) = (store, out, weak.upgrade().map(NotesView))
+				&& e.text() == text
+			{
+				v.change_box(&e, "Evaluate", false, |m| m.with_result(&o.display, &o.full, approx));
+			}
 		});
+	}
+
+	/// Stores `change` of the box of `entry` as one undo step; with `redraw` the page is then drawn again from the
+	/// document. `false` when nothing was stored.
+	fn change_box(&self, entry: &MathEdit, label: &str, redraw: bool, change: impl FnOnce(MathBox) -> MathBox) -> bool {
+		let Some(v) = self.part_of(entry) else { return false };
+		let Some(tab) = self.tab.upgrade() else { return false };
+		// A page drawn again since (a late result) no longer stands for the document.
+		if tab.is_read_only() || v.detached.get() {
+			return false;
+		}
+		v.flush();
+		let Some((para, k)) = v.locate(entry) else { return false };
+		let notes = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::Notes(n)) if v.answer_part => n.answer.map(|a| *a),
+			Ok(App::Notes(n)) => Some(n),
+			_ => None,
+		};
+		let Some(mut items) = notes.and_then(|n| n.paragraphs.into_iter().nth(para)).map(|p| p.items) else {
+			return false;
+		};
+		let Some(Inline::Math(m)) = items.iter_mut().filter(|i| matches!(i, Inline::Math(_))).nth(k) else {
+			return false;
+		};
+		let new = change(m.clone());
+		if new == *m {
+			return false;
+		}
+		*m = new.clone();
+		let edit = NotesEdit::SetParagraph {
+			index: para,
+			paragraph: Paragraph::new(items),
+		};
+		let edit = if v.answer_part {
+			NotesEdit::Answer(Box::new(edit))
+		} else {
+			edit
+		};
+		let origin = (!redraw).then_some(self.pane);
+		if !tab.transaction(label, vec![Edit::Notes { pane: self.pane, edit }], origin, false) {
+			return false;
+		}
+		// The paragraph's next store starts from the stored box.
+		for (_, a) in v.anchors.borrow_mut().iter_mut() {
+			if let Anchor::Math { entry: e, original, .. } = a
+				&& e == entry
+			{
+				*original = Some(new.clone());
+			}
+		}
+		true
 	}
 
 	fn set_in_box(&self, on: bool) {
@@ -985,6 +1235,17 @@ impl NotesView {
 	/// Whether a math box, not the text, had the keyboard last (Math Box Options apply to it).
 	pub fn in_math_box(&self) -> bool {
 		self.current_box().is_some_and(|(v, ..)| v.in_box.get())
+	}
+
+	/// A Calculations item (`spec` as the Calculator menu has it) at the caret of the math box that last had the
+	/// keyboard. A math box has no `Ans`: a postfix item inserts only its operator.
+	pub fn insert_item(&self, spec: &str) {
+		let Some((_, entry, _)) = self.current_box() else {
+			return;
+		};
+		let spec = spec.strip_prefix("Ans").unwrap_or(spec);
+		entry.edit(|e| crate::model::calcmenu::apply(e, spec));
+		entry.grab_focus();
 	}
 
 	/// The editable part holding the math box that last had the keyboard, that box's field and its attributes.
@@ -1019,42 +1280,14 @@ impl NotesView {
 	/// Math Box Attributes...: stores `changes` (attribute, value) in the box of `entry` as one undo step; the page
 	/// is then drawn again from the document. `false` when nothing was stored.
 	pub fn set_attributes(&self, entry: &MathEdit, changes: &[(String, String)]) -> bool {
-		let Some(v) = self.part_of(entry) else { return false };
-		let Some(tab) = self.tab.upgrade() else { return false };
-		if changes.is_empty() || tab.is_read_only() {
-			return false;
-		}
-		v.flush();
-		let Some((para, k)) = v.locate(entry) else { return false };
-		let notes = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			Ok(App::Notes(n)) if v.answer_part => n.answer.map(|a| *a),
-			Ok(App::Notes(n)) => Some(n),
-			_ => None,
-		};
-		let Some(mut items) = notes.and_then(|n| n.paragraphs.into_iter().nth(para)).map(|p| p.items) else {
-			return false;
-		};
-		let Some(Inline::Math(m)) = items.iter_mut().filter(|i| matches!(i, Inline::Math(_))).nth(k) else {
-			return false;
-		};
-		*m = changes
+		// A result for other digits or angle, or under No Calculation, goes; the redrawn box is evaluated again.
+		let reset = changes
 			.iter()
-			.fold(m.clone(), |m, (name, value)| m.with_setting(name, value));
-		let edit = NotesEdit::SetParagraph {
-			index: para,
-			paragraph: Paragraph::new(items),
-		};
-		let edit = if v.answer_part {
-			NotesEdit::Answer(Box::new(edit))
-		} else {
-			edit
-		};
-		tab.transaction(
-			"Math Box Attributes",
-			vec![Edit::Notes { pane: self.pane, edit }],
-			None,
-			false,
-		)
+			.any(|(n, v)| matches!((n.as_str(), v.as_str()), ("digits" | "angle", _) | ("iomode", "4")));
+		self.change_box(entry, "Math Box Attributes", true, |m| {
+			let m = changes.iter().fold(m, |m, (name, value)| m.with_setting(name, value));
+			if reset { m.without_result() } else { m }
+		})
 	}
 
 	/// The text with math boxes as their linear text (tests read it).
@@ -1089,7 +1322,7 @@ impl NotesView {
 							.unwrap_or_default(),
 					})
 				}
-				Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Keep(_) => None,
 			})
 			.collect()
 	}
@@ -1101,7 +1334,7 @@ impl NotesView {
 			.iter()
 			.filter_map(|(_, a)| match a {
 				Anchor::Math { entry, .. } => Some(entry.clone()),
-				Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Keep(_) => None,
 			})
 			.collect()
 	}

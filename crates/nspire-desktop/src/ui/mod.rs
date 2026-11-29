@@ -108,6 +108,7 @@ pub fn set_accels(app: &gtk::Application) {
 		("win.prev-page", &["<Control>Page_Up"]),
 		("win.next-page", &["<Control>Page_Down"]),
 		("win.notes-math-box", &["<Control>m"]),
+		("win.notes-chem-box", &["<Control>e"]),
 		("win.python-run", &["<Control>r"]),
 		("win.capture", &["<Control>j"]),
 		("win.help", &["F1"]),

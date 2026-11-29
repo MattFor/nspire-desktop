@@ -368,9 +368,28 @@ impl MathBox {
 			};
 			return fresh.with_setting("comp", "1");
 		};
-		e.children
-			.retain(|c| !matches!(c, Node::Element(x) if named(x, "node", "0el")));
-		e.children.push(Node::Element(row));
+		match e
+			.children
+			.iter_mut()
+			.find(|c| matches!(c, Node::Element(x) if named(x, "node", "0el")))
+		{
+			Some(c) => *c = Node::Element(row),
+			None => e.children.push(Node::Element(row)),
+		}
+		MathBox::read(&e).without_result()
+	}
+
+	/// The box without a stored result, as tns-format 7.1 records a box never evaluated: `comp="1"`, `out` only
+	/// `<err>0</err>`, no result node, `attr id0` `2147483647` where the box has one.
+	pub fn without_result(&self) -> MathBox {
+		let Some(mut e) = self.element.clone() else {
+			return self.clone().with_setting("comp", "1");
+		};
+		let mut input = false;
+		e.children.retain(|c| match c {
+			Node::Element(x) if named(x, "node", "0el") => !std::mem::replace(&mut input, true),
+			_ => true,
+		});
 		if let Some(m) = mbox_mut(&mut e) {
 			if let Some(a) = child_mut(m, "attr") {
 				a.set_attr("comp", "1");
@@ -378,11 +397,97 @@ impl MathBox {
 					a.set_attr("id0", NOT_EVALUATED);
 				}
 			}
-			let out = Element::new("out").child_with(Element::with_text("err", "0"));
-			match child_mut(m, "out") {
-				Some(o) => *o = out,
-				None => m.children.push(Node::Element(out)),
+			set_out(m, Element::new("out").child_with(Element::with_text("err", "0")));
+		}
+		MathBox::read(&e)
+	}
+
+	/// The stored result (tns-format 7.1: the read-only result node of an evaluated or deactivated box), as shown:
+	/// the expression, or the node's text when it does not decode. `None` for a box without a result.
+	pub fn result(&self) -> Option<Result<MathNode, String>> {
+		let row = self
+			.element
+			.as_ref()?
+			.elements()
+			.filter(|c| named(c, "node", "0el"))
+			.nth(1)?;
+		let b = r2d::math_boxes(&row.to_xml()).ok()?.into_iter().next()?;
+		match b.node {
+			Ok(Some(n)) => Some(Ok(n)),
+			Ok(None) => None,
+			Err(_) => Some(Err(b.text)),
+		}
+	}
+
+	/// The stored full-precision result (`out/full`).
+	pub fn full_result(&self) -> Option<String> {
+		let m = self.element.as_ref()?.elements().find(|c| c.name == "mbox")?;
+		Some(m.child("out")?.child("full")?.text())
+	}
+
+	/// The box with its result stored as tns-format 7.1 records an evaluated box: `display` as the read-only result
+	/// node, `full` in `out/full`, `comp` 2 (Enter) or 3 (`approx`, Ctrl+Enter). The result run keeps the format
+	/// entry of the box's previous result (`attr id0`); a box without one gets a result without format runs and no
+	/// `attr id0`. The same result again changes nothing.
+	pub fn with_result(&self, display: &MathNode, full: &MathNode, approx: bool) -> MathBox {
+		let comp = if approx { "3" } else { "2" };
+		let full = to_linear(full);
+		if self.setting("comp") == Some(comp)
+			&& self.full_result().as_deref() == Some(full.as_str())
+			&& matches!(self.result(), Some(Ok(n)) if to_linear(&n) == to_linear(display))
+		{
+			return self.clone();
+		}
+		let (Ok(mut e), Ok(row)) = (self.write(), parse_inner(&r2d::to_xml(display), "math box")) else {
+			return self.clone();
+		};
+		let rows: Vec<usize> = e
+			.children
+			.iter()
+			.enumerate()
+			.filter(|(_, c)| matches!(c, Node::Element(x) if named(x, "node", "0el")))
+			.map(|(i, _)| i)
+			.collect();
+		let Some(&input) = rows.first() else {
+			return self.clone();
+		};
+		let attr_id = e
+			.elements()
+			.find(|c| c.name == "mbox")
+			.and_then(|m| m.child("attr"))
+			.and_then(|a| a.attr("id0"))
+			.filter(|v| v != NOT_EVALUATED)
+			.map(|v| v.into_owned());
+		let format = rows
+			.get(1)
+			.and_then(|&i| e.children[i].as_element())
+			.and_then(first_run)
+			.or(attr_id);
+		for &i in rows.iter().skip(1).rev() {
+			e.children.remove(i);
+		}
+		let mut row = row.root;
+		mark_result(&mut row, format.as_deref());
+		// The row names the run's entry too (tns-format 7.1).
+		if let Some(f) = &format {
+			row.set_attr("id0", f);
+		}
+		e.children.insert(input + 1, Node::Element(row));
+		if let Some(m) = mbox_mut(&mut e) {
+			if let Some(a) = child_mut(m, "attr") {
+				a.set_attr("comp", comp);
+				match &format {
+					Some(f) => a.set_attr("id0", f),
+					None => a.attrs.retain(|x| x.name != "id0"),
+				}
 			}
+			set_out(
+				m,
+				Element::new("out")
+					.child_with(Element::with_text("full", &full))
+					.child_with(Element::with_text("warn", "{}"))
+					.child_with(Element::with_text("err", "0")),
+			);
 		}
 		MathBox::read(&e)
 	}
@@ -449,6 +554,70 @@ impl MathBox {
 			.child_with(mbox)
 			.child_with(row))
 	}
+}
+
+/// The text of a chem box (Insert ▸ Chem Box, tns-format 7.1: a `0el` with `flags="32"` and no `mbox`, holding one
+/// `0el` with the text), which a paragraph keeps as [`Inline::Other`]; `None` for any other element.
+pub fn chem_text(e: &Element) -> Option<String> {
+	fn all(e: &Element, out: &mut String) {
+		for c in &e.children {
+			match c {
+				Node::Element(c) if c.name != "cursor" => all(c, out),
+				Node::Element(_) => {}
+				Node::Text(t) => out.push_str(&xml::unescape(t)),
+				Node::CData(t) => out.push_str(t),
+			}
+		}
+	}
+	if !named(e, "node", "0el") || e.attr("flags").as_deref() != Some("32") {
+		return None;
+	}
+	let mut s = String::new();
+	if let Some(row) = e.elements().find(|c| named(c, "node", "0el")) {
+		all(row, &mut s);
+	}
+	Some(s)
+}
+
+/// A chem box holding `text` (characters XML cannot hold are dropped). A box edited from `old` keeps its
+/// attributes and those of its row and first run; the run's `pp0` follows the text.
+pub fn chem_box(old: Option<&Element>, text: &str) -> Inline {
+	let text: String = text.chars().filter(|&c| xml::is_xml_char(c)).collect();
+	if let Some(old) = old
+		&& chem_text(old).as_deref() == Some(text.as_str())
+	{
+		return Inline::Other(old.clone());
+	}
+	let leaf = |old: Option<&Element>| {
+		let mut l = old
+			.cloned()
+			.unwrap_or_else(|| Element::new("leaf").attr_with("name", "0text"));
+		l.set_text(&text);
+		if l.attr("pp0").is_some() {
+			l.set_attr("pp0", &text.chars().count().to_string());
+		}
+		l
+	};
+	let row = old.and_then(|o| o.elements().find(|c| named(c, "node", "0el")));
+	if let (Some(old), Some(row)) = (old, row) {
+		let mut e = old.clone();
+		let mut r = row.clone();
+		r.children = vec![Node::Element(leaf(row.elements().find(|c| c.name == "leaf")))];
+		if let Some(c) = e
+			.children
+			.iter_mut()
+			.find(|c| matches!(c, Node::Element(x) if named(x, "node", "0el")))
+		{
+			*c = Node::Element(r);
+		}
+		return Inline::Other(e);
+	}
+	Inline::Other(
+		Element::new("node")
+			.attr_with("name", "0el")
+			.attr_with("flags", "32")
+			.child_with(Element::new("node").attr_with("name", "0el").child_with(leaf(None))),
+	)
 }
 
 /// An image placed in the text (`1widgetNode`, spec section 7.12).
@@ -682,6 +851,37 @@ fn child_mut<'a>(e: &'a mut Element, name: &str) -> Option<&'a mut Element> {
 
 fn mbox_mut(e: &mut Element) -> Option<&mut Element> {
 	child_mut(e, "mbox")
+}
+
+fn set_out(mbox: &mut Element, out: Element) {
+	match child_mut(mbox, "out") {
+		Some(o) => *o = out,
+		None => mbox.children.push(Node::Element(out)),
+	}
+}
+
+/// The format entry (`id0`) of the first run in a result node.
+fn first_run(e: &Element) -> Option<String> {
+	if e.name == "leaf" {
+		return e.attr("id0").map(|v| v.into_owned());
+	}
+	e.elements().find_map(first_run)
+}
+
+/// Marks a result node's leaves read-only, and gives its text leaves one run in `format` (tns-format 7.1).
+fn mark_result(e: &mut Element, format: Option<&str>) {
+	if e.name == "leaf" {
+		e.set_attr("readonly", "1");
+		let len = e.text().chars().count();
+		if let (Some(f), true) = (format, len > 0 && e.attr("name").as_deref() == Some("0text")) {
+			e.set_attr("np", "1");
+			e.set_attr("id0", f);
+			e.set_attr("pp0", &len.to_string());
+		}
+	}
+	for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
+		mark_result(c, format);
+	}
 }
 
 pub(crate) fn parse_inner(text: &str, what: &str) -> Result<XmlDoc, Error> {
@@ -1194,6 +1394,106 @@ mod tests {
 		);
 		let notes = read(&chem, &ns).unwrap();
 		assert!(matches!(notes.paragraphs[0].items[0], Inline::Other(_)));
+	}
+
+	#[test]
+	fn stored_results() {
+		let num = |s: &str| nspire_math::parse(s).unwrap();
+		// A new box evaluated: tns-format 7.1's evaluated form, without format runs.
+		let m = MathBox::from_text("2+3").with_result(&num("5"), &num("5"), false);
+		let xml = m.write().unwrap().to_xml();
+		assert!(xml.contains("comp=\"2\""), "{xml}");
+		assert!(
+			xml.contains("<out><full>5</full><warn>{}</warn><err>0</err></out>"),
+			"{xml}"
+		);
+		assert!(
+			xml.ends_with("<node name=\"0el\"><leaf name=\"0text\" readonly=\"1\">5</leaf></node></node>"),
+			"{xml}"
+		);
+		assert!(!xml.contains("id0"), "{xml}");
+		assert_eq!(m.result(), Some(Ok(num("5"))));
+		assert_eq!(m.full_result().as_deref(), Some("5"));
+		// Stored in a page and read back.
+		let w = widget(EMPTY);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		let mut w2 = w.clone();
+		let p = Paragraph::new(vec![Inline::Math(m.clone())]);
+		apply(&mut w2, &ns, NotesEdit::SetParagraph { index: 0, paragraph: p }).unwrap();
+		let Inline::Math(back) = &read(&w2, &ns).unwrap().paragraphs[0].items[0] else {
+			panic!()
+		};
+		assert_eq!((back.result(), back.setting("comp")), (Some(Ok(num("5"))), Some("2")));
+		let approx = back.with_result(&num("0.333333"), &num("0.33333333333333"), true);
+		assert_eq!(approx.setting("comp"), Some("3"));
+		assert_eq!(approx.full_result().as_deref(), Some("0.33333333333333"));
+		// TI's box: the same result changes nothing, a new one keeps its format entry.
+		let w = widget(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><node name=\"0el\" flags=\"8\" \
+			 id0=\"1\"><mbox><attr iomode=\"1\" digits=\"0\" angle=\"0\" symbol=\"1\" wrap=\"true\" warn=\"true\" \
+			 comp=\"2\" active=\"false\" id0=\"3\"/><out><full>5</full><warn>{}</warn><err>0</err></out></mbox>\
+			 <node name=\"0el\" id0=\"2\"><leaf name=\"0text\" np=\"1\" id0=\"2\" pp0=\"3\">2+3</leaf></node>\
+			 <node name=\"0el\" id0=\"3\"><leaf name=\"0text\" readonly=\"1\" np=\"1\" id0=\"3\" pp0=\"1\">5</leaf>\
+			 </node></node></node></node></node></r2dtotree>",
+		);
+		let Inline::Math(ti) = &read(&w, &ns).unwrap().paragraphs[0].items[0] else {
+			panic!()
+		};
+		assert_eq!((ti.result(), ti.active()), (Some(Ok(num("5"))), false));
+		assert_eq!(ti.with_result(&num("5"), &num("5"), false), *ti);
+		let xml = ti.with_result(&num("12"), &num("12"), false).write().unwrap().to_xml();
+		assert!(xml.contains("comp=\"2\" active=\"false\" id0=\"3\"/>"), "{xml}");
+		assert!(
+			xml.contains(
+				"pp0=\"3\">2+3</leaf></node><node name=\"0el\" id0=\"3\"><leaf name=\"0text\" readonly=\"1\" np=\"1\" id0=\"3\" \
+				 pp0=\"2\">12</leaf></node></node>"
+			),
+			"{xml}"
+		);
+		// Back to never evaluated; evaluated again without a format entry of its own.
+		let none = ti.without_result();
+		let xml = none.write().unwrap().to_xml();
+		assert!(
+			xml.contains("comp=\"1\" active=\"false\" id0=\"2147483647\"/><out><err>0</err></out>"),
+			"{xml}"
+		);
+		assert_eq!((none.result(), none.full_result()), (None, None));
+		let xml = none.with_result(&num("5"), &num("5"), false).write().unwrap().to_xml();
+		assert!(
+			xml.contains("active=\"false\"/>") && xml.contains("readonly=\"1\">5<"),
+			"{xml}"
+		);
+	}
+
+	#[test]
+	fn chem_boxes() {
+		let Inline::Other(e) = chem_box(None, "H\u{2082}O + O\u{2082}") else {
+			panic!()
+		};
+		assert_eq!(
+			e.to_xml(),
+			"<node name=\"0el\" flags=\"32\"><node name=\"0el\"><leaf name=\"0text\">H\u{2082}O + O\u{2082}</leaf></node>\
+			 </node>"
+		);
+		assert_eq!(chem_text(&e).as_deref(), Some("H\u{2082}O + O\u{2082}"));
+		// tns-format 7.1's box: the same text keeps it, new text keeps its attributes and counts `pp0`.
+		let ti = xml::parse(
+			"<node name=\"0el\" flags=\"32\" id0=\"1\"><node name=\"0el\" id0=\"1\"><leaf name=\"0text\" np=\"1\" \
+			 id0=\"1\" pp0=\"8\">H\u{2082}O + O\u{2082}</leaf></node></node>",
+		)
+		.unwrap()
+		.root;
+		assert_eq!(chem_box(Some(&ti), "H\u{2082}O + O\u{2082}"), Inline::Other(ti.clone()));
+		let Inline::Other(e) = chem_box(Some(&ti), "H\u{2082}") else {
+			panic!()
+		};
+		assert_eq!(
+			e.to_xml(),
+			"<node name=\"0el\" flags=\"32\" id0=\"1\"><node name=\"0el\" id0=\"1\"><leaf name=\"0text\" np=\"1\" \
+			 id0=\"1\" pp0=\"2\">H\u{2082}</leaf></node></node>"
+		);
+		let mb = MathBox::from_text("1").write().unwrap();
+		assert_eq!(chem_text(&mb), None);
 	}
 
 	#[test]

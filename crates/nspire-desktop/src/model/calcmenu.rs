@@ -10,7 +10,7 @@ use Item::{Action, Insert, Off, Separator, Sub};
 pub const CARET: char = '▮';
 
 /// One item of the menu.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum Item {
 	/// A submenu.
 	Sub(&'static str, &'static [Item]),
@@ -124,6 +124,37 @@ pub fn inserts() -> Vec<(String, &'static str, &'static str)> {
 	out
 }
 
+const LIBRARY: Item = Sub(
+	"Library",
+	&[
+		Off("Refresh Libraries"),
+		Insert("Insert \"\\\" character", "\\▮"),
+		Insert("Create Library Shortcut", "libShortcut(▮)"),
+		Insert("Define LibPriv", "Define LibPriv ▮"),
+		Insert("Define LibPub (Show in Catalog)", "Define LibPub ▮"),
+	],
+);
+
+/// The Notes menu's Calculations, as TI's resources list it: Define Variables (the Calculator's Define, Delete
+/// Variable and Library), then the Calculator's Number … Finance.
+pub const CALCULATIONS: &[Item] = &[
+	Sub(
+		"Define Variables",
+		&[
+			Insert("Define", "Define ▮"),
+			Insert("Delete Variable", "DelVar ▮"),
+			LIBRARY,
+		],
+	),
+	MENU[1],
+	MENU[2],
+	MENU[3],
+	MENU[4],
+	MENU[5],
+	MENU[6],
+	MENU[7],
+];
+
 /// The menu, in TI's order.
 pub const MENU: &[Item] = &[
 	Sub(
@@ -138,16 +169,7 @@ pub const MENU: &[Item] = &[
 			Separator,
 			Insert("Insert Comment", "©▮"),
 			Separator,
-			Sub(
-				"Library",
-				&[
-					Off("Refresh Libraries"),
-					Insert("Insert \"\\\" character", "\\▮"),
-					Insert("Create Library Shortcut", "libShortcut(▮)"),
-					Insert("Define LibPriv", "Define LibPriv ▮"),
-					Insert("Define LibPub (Show in Catalog)", "Define LibPub ▮"),
-				],
-			),
+			LIBRARY,
 			Sub(
 				"Lock",
 				&[
@@ -736,6 +758,27 @@ mod tests {
 		assert_eq!(key(0), '1');
 		assert_eq!(key(9), 'A');
 		assert_eq!(key(19), 'K');
+	}
+
+	#[test]
+	fn notes_calculations() {
+		let labels: Vec<_> = CALCULATIONS.iter().map(Item::label).collect();
+		assert_eq!(
+			labels,
+			[
+				"Define Variables",
+				"Number",
+				"Algebra",
+				"Calculus",
+				"Probability",
+				"Statistics",
+				"Matrix & Vector",
+				"Finance"
+			]
+		);
+		let Sub(_, define) = CALCULATIONS[0] else { panic!() };
+		let define: Vec<_> = define.iter().map(Item::label).collect();
+		assert_eq!(define, ["Define", "Delete Variable", "Library"]);
 	}
 
 	#[test]

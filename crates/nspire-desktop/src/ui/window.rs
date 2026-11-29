@@ -831,13 +831,17 @@ impl Window {
 		let item = gio::SimpleAction::new("calc-menu", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		item.connect_activate(move |_, p| {
-			let (Some(v), Some(spec)) = (
-				weak.upgrade().and_then(|w| w.current_tab()).and_then(|t| t.calc_view()),
+			let (Some(t), Some(spec)) = (
+				weak.upgrade().and_then(|w| w.current_tab()),
 				p.and_then(glib::Variant::get::<String>),
 			) else {
 				return;
 			};
-			v.insert_item(&spec);
+			if let Some(v) = t.calc_view() {
+				v.insert_item(&spec);
+			} else if let Some(v) = t.notes_view() {
+				v.insert_item(&spec);
+			}
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("calc-menu", item);
@@ -903,25 +907,39 @@ impl Window {
 				v.insert_math_box();
 			}
 		});
+		self.add_doc_action("notes-chem-box", |_, t| {
+			if let Some(v) = t.notes_view() {
+				v.insert_chem_box();
+			}
+		});
 		self.add_doc_action("notes-math-attributes", |_, t| {
 			if let Some(v) = t.notes_view() {
 				mathbox::show(t, &v);
 			}
 		});
-		self.add_doc_action("notes-evaluate", |_, t| {
-			if let Some(v) = t.notes_view() {
-				v.evaluate_all();
-			}
-		});
+		for (name, approx) in [("notes-evaluate", false), ("notes-approximate", true)] {
+			self.add_doc_action(name, move |_, t| {
+				if let Some(v) = t.notes_view() {
+					v.evaluate_current(approx);
+				}
+			});
+		}
 		self.add_doc_action("notes-evaluate-selection", |_, t| {
 			if let Some(v) = t.notes_view() {
-				v.evaluate_selection();
+				v.evaluate_selection(false);
 			}
 		});
 		for (name, active) in [("notes-deactivate", false), ("notes-activate", true)] {
 			self.add_doc_action(name, move |_, t| {
 				if let Some(v) = t.notes_view() {
 					v.set_active(active);
+				}
+			});
+		}
+		for (name, active) in [("notes-deactivate-all", false), ("notes-activate-all", true)] {
+			self.add_doc_action(name, move |_, t| {
+				if let Some(v) = t.notes_view() {
+					v.set_all_active(active);
 				}
 			});
 		}
@@ -2092,6 +2110,12 @@ impl Window {
 		let kind = tab.as_ref().and_then(DocTab::active_kind);
 		let is = |k: nspire_doc::AppKind| kind.as_ref() == Some(&k);
 		let math = editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Notes));
+		let in_box = editable
+			&& is(nspire_doc::AppKind::Notes)
+			&& tab
+				.as_ref()
+				.and_then(DocTab::notes_view)
+				.is_some_and(|v| v.in_math_box());
 		let pages = self.sorter_tab().is_some();
 		let clip = editable && self.page_clip.borrow().is_some();
 		let (layout, panes, next_panes) = tab
@@ -2176,26 +2200,23 @@ impl Window {
 			("delete-page", doc && editable),
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
-			("calc-menu", editable && is(nspire_doc::AppKind::Calculator)),
+			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
 			("finance-solver", editable && is(nspire_doc::AppKind::Calculator)),
 			("unavailable", false),
 			("calc-insert", math),
 			("catalog-insert", math),
 			("math-template", math),
 			("notes-math-box", editable && is(nspire_doc::AppKind::Notes)),
-			(
-				"notes-math-attributes",
-				editable
-					&& is(nspire_doc::AppKind::Notes)
-					&& tab
-						.as_ref()
-						.and_then(DocTab::notes_view)
-						.is_some_and(|v| v.in_math_box()),
-			),
-			("notes-evaluate", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-evaluate-selection", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-deactivate", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-activate", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-chem-box", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-math-attributes", in_box),
+			// TI disables these with the caret in text (ui-reference 12.13).
+			("notes-evaluate", in_box),
+			("notes-approximate", in_box),
+			("notes-evaluate-selection", in_box),
+			("notes-deactivate", in_box),
+			("notes-activate", in_box),
+			("notes-deactivate-all", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-activate-all", editable && is(nspire_doc::AppKind::Notes)),
 			("insert-image", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-bold", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-italic", editable && is(nspire_doc::AppKind::Notes)),
