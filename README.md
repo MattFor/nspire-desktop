@@ -25,8 +25,10 @@ of TI's artwork, fonts or prose.
 
 - Graphs, Geometry, Lists & Spreadsheet, Data & Statistics, the Program Editor and the rest cannot be edited.
 - Page layouts stop at two applications.
-- The Calculator has no Catalog, Finance Solver or insert menus yet, and the Python editor has no snippet menus.
-- Math box results are shown but not stored. Notes has no chem box, text colours, fonts or image resizing.
+- Menu items that open a dialog of their own (wizards, Clear a-z, Evaluate & Replace) are not available yet, and
+  the Catalog has no Symbols, Libraries or wizards.
+- New Python programs offer six of TI's nine types.
+- Notes has no text colours, fonts, image resizing, Proof template, shapes or comments.
 
 Every difference from TI's software and the open issues are in the [app's README](crates/nspire-desktop/README.md).
 
