@@ -11,7 +11,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
-use nspire_doc::apps::{App, ImageRef, Inline, MathBox, Notes, NotesEdit, TextFormat, TextStyle};
+use nspire_doc::apps::{App, ImageRef, Inline, MathBox, Notes, NotesEdit, Paragraph, TextFormat, TextStyle};
 use nspire_doc::image::Image;
 use nspire_doc::{Edit, PaneId};
 
@@ -19,6 +19,7 @@ use super::dialogs;
 use super::editor::{DocTab, WeakTab};
 use super::mathview::{self, MathEdit, MathView};
 use crate::model::doc::{self as model, Piece};
+use crate::model::mathbox;
 
 /// Typing is stored after this pause.
 const FLUSH_DELAY: Duration = Duration::from_millis(600);
@@ -63,6 +64,8 @@ pub struct Inner {
 	detached: Cell<bool>,
 	/// Edits stored before the next paragraph changes (an inserted image's attachment).
 	pending: RefCell<Vec<Edit>>,
+	/// A math box, not the text, had the keyboard last (Math Box Options are enabled).
+	in_box: Cell<bool>,
 }
 
 impl std::ops::Deref for NotesView {
@@ -254,6 +257,7 @@ impl NotesView {
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
 			pending: RefCell::new(Vec::new()),
+			in_box: Cell::new(false),
 		}));
 		v.load(notes);
 		v.connect_signals();
@@ -295,6 +299,15 @@ impl NotesView {
 			}
 		});
 		self.view.add_controller(focus);
+		// `has-focus`, not a focus controller's `enter`: the boxes are children of the text view.
+		let weak = Rc::downgrade(&self.0);
+		self.view.connect_has_focus_notify(move |t| {
+			if let Some(v) = weak.upgrade()
+				&& t.has_focus()
+			{
+				NotesView(v).set_in_box(false);
+			}
+		});
 		if let Some(a) = &self.answer {
 			for (w, on) in [(&a.view, true), (&self.view, false)] {
 				let f = gtk::EventControllerFocus::new();
@@ -462,11 +475,34 @@ impl NotesView {
 		let b = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		b.add_css_class("math-box");
 		if !active {
-			b.add_css_class("dim-label");
+			b.add_css_class("deactivated");
 		}
 		b.append(&entry);
 		b.append(&result);
 		self.view.add_child_at_anchor(&b, &anchor);
+		let iomode = original.as_ref().and_then(|m| m.setting("iomode"));
+		result.set_visible(iomode != Some("3"));
+		let focus = gtk::EventControllerFocus::new();
+		let weak = Rc::downgrade(&self.0);
+		focus.connect_enter(move |_| {
+			if let Some(v) = weak.upgrade() {
+				NotesView(v).set_in_box(true);
+			}
+		});
+		if iomode == Some("2") {
+			// Hide Input: the input shows while the box has the keyboard; a click on the box gives it the keyboard.
+			entry.set_visible(false);
+			let e = entry.clone();
+			focus.connect_leave(move |_| e.set_visible(false));
+			let click = gtk::GestureClick::new();
+			let e = entry.clone();
+			click.connect_pressed(move |_, _, _, _| {
+				e.set_visible(true);
+				e.grab_focus();
+			});
+			b.add_controller(click);
+		}
+		entry.add_controller(focus);
 		let weak = Rc::downgrade(&self.0);
 		let r = result.clone();
 		entry.connect_activate(move |e| {
@@ -833,9 +869,9 @@ impl NotesView {
 		};
 		if let Some(frame) = entry.parent() {
 			if active {
-				frame.remove_css_class("dim-label");
+				frame.remove_css_class("deactivated");
 			} else {
-				frame.add_css_class("dim-label");
+				frame.add_css_class("deactivated");
 			}
 		}
 		v.flush();
@@ -874,19 +910,34 @@ impl NotesView {
 		});
 	}
 
+	/// The box an anchored math field stands for, as the document will store it.
+	fn box_of(&self, entry: &MathEdit) -> Option<MathBox> {
+		self.anchors.borrow().iter().find_map(|(_, a)| match a {
+			Anchor::Math { entry: e, original, .. } if e == entry => Some(match original {
+				Some(m) if m.text() == entry.text() => m.clone(),
+				Some(m) => m.with_text(&entry.text()),
+				None => MathBox::from_text(&entry.text()),
+			}),
+			_ => None,
+		})
+	}
+
 	fn evaluate_box(&self, entry: &MathEdit, result: &gtk::Box) {
-		let show = |r: &gtk::Box, w: Option<gtk::Widget>| {
+		let mbox = self.box_of(entry);
+		let get = |k: &str| mbox.as_ref().and_then(|m| m.setting(k)).map(str::to_owned);
+		let symbol = mathbox::symbol(get("symbol").as_deref());
+		let show = move |r: &gtk::Box, w: Option<gtk::Widget>| {
 			while let Some(c) = r.first_child() {
 				r.remove(&c);
 			}
 			if let Some(w) = w {
-				r.append(&gtk::Label::new(Some("\u{2192}")));
+				r.append(&gtk::Label::new(Some(symbol)));
 				r.append(&w);
 			}
 		};
 		let text = entry.text();
 		let Some(tab) = self.tab.upgrade() else { return };
-		if text.trim().is_empty() {
+		if text.trim().is_empty() || get("iomode").as_deref() == Some("4") {
 			show(result, None);
 			return;
 		}
@@ -900,7 +951,11 @@ impl NotesView {
 				return;
 			}
 		};
-		let settings = tab.doc.borrow().display_settings();
+		let settings = mathbox::box_settings(
+			tab.doc.borrow().display_settings(),
+			get("digits").as_deref(),
+			get("angle").as_deref(),
+		);
 		let cas = tab.cas(self.pane.problem);
 		let r = result.clone();
 		glib::spawn_future_local(async move {
@@ -913,6 +968,93 @@ impl NotesView {
 			r.set_widget_name("evaluated");
 			show(&r, Some(w));
 		});
+	}
+
+	fn set_in_box(&self, on: bool) {
+		if self.in_box.replace(on) != on {
+			// After the page that may be drawing this view is in place.
+			let tab = self.tab.clone();
+			glib::idle_add_local_once(move || {
+				if let Some(w) = tab.upgrade().and_then(|t| t.window()) {
+					w.update_actions();
+				}
+			});
+		}
+	}
+
+	/// Whether a math box, not the text, had the keyboard last (Math Box Options apply to it).
+	pub fn in_math_box(&self) -> bool {
+		self.current_box().is_some_and(|(v, ..)| v.in_box.get())
+	}
+
+	/// The editable part holding the math box that last had the keyboard, that box's field and its attributes.
+	pub fn current_box(&self) -> Option<(NotesView, MathEdit, MathBox)> {
+		let entry = mathview::last_focused()?;
+		let v = self.part_of(&entry)?;
+		let m = v.box_of(&entry)?;
+		Some((v, entry, m))
+	}
+
+	/// Paragraph and position among the paragraph's math boxes of `entry`.
+	fn locate(&self, entry: &MathEdit) -> Option<(usize, usize)> {
+		let anchors = self.anchors.borrow();
+		let (mut para, mut k) = (0, 0);
+		let mut it = self.buffer.start_iter();
+		while !it.is_end() {
+			if let Some(a) = it.child_anchor() {
+				if let Some((_, Anchor::Math { entry: e, .. })) = anchors.iter().find(|(x, _)| *x == a) {
+					if e == entry {
+						return Some((para, k));
+					}
+					k += 1;
+				}
+			} else if it.char() == '\n' {
+				(para, k) = (para + 1, 0);
+			}
+			it.forward_char();
+		}
+		None
+	}
+
+	/// Math Box Attributes...: stores `changes` (attribute, value) in the box of `entry` as one undo step; the page
+	/// is then drawn again from the document. `false` when nothing was stored.
+	pub fn set_attributes(&self, entry: &MathEdit, changes: &[(String, String)]) -> bool {
+		let Some(v) = self.part_of(entry) else { return false };
+		let Some(tab) = self.tab.upgrade() else { return false };
+		if changes.is_empty() || tab.is_read_only() {
+			return false;
+		}
+		v.flush();
+		let Some((para, k)) = v.locate(entry) else { return false };
+		let notes = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::Notes(n)) if v.answer_part => n.answer.map(|a| *a),
+			Ok(App::Notes(n)) => Some(n),
+			_ => None,
+		};
+		let Some(mut items) = notes.and_then(|n| n.paragraphs.into_iter().nth(para)).map(|p| p.items) else {
+			return false;
+		};
+		let Some(Inline::Math(m)) = items.iter_mut().filter(|i| matches!(i, Inline::Math(_))).nth(k) else {
+			return false;
+		};
+		*m = changes
+			.iter()
+			.fold(m.clone(), |m, (name, value)| m.with_setting(name, value));
+		let edit = NotesEdit::SetParagraph {
+			index: para,
+			paragraph: Paragraph::new(items),
+		};
+		let edit = if v.answer_part {
+			NotesEdit::Answer(Box::new(edit))
+		} else {
+			edit
+		};
+		tab.transaction(
+			"Math Box Attributes",
+			vec![Edit::Notes { pane: self.pane, edit }],
+			None,
+			false,
+		)
 	}
 
 	/// The text with math boxes as their linear text (tests read it).
@@ -938,7 +1080,7 @@ impl NotesView {
 			.iter()
 			.filter_map(|(_, a)| match a {
 				Anchor::Math { result, .. } => {
-					let w = result.last_child()?;
+					let w = result.last_child().filter(|_| result.is_visible())?;
 					Some(match w.downcast_ref::<MathView>() {
 						Some(m) => m.node().map(|n| nspire_math::to_linear(&n)).unwrap_or_default(),
 						None => w
@@ -1004,7 +1146,7 @@ pub async fn insert_image_dialog(tab: DocTab) {
 	let filters = gio::ListStore::new::<gtk::FileFilter>();
 	filters.append(&filter);
 	let dialog = gtk::FileDialog::builder()
-		.title("Insert Image")
+		.title("Insert image")
 		.modal(true)
 		.filters(&filters)
 		.default_filter(&filter)

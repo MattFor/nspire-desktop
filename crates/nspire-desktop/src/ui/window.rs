@@ -14,7 +14,7 @@ use nspire_link::{DeviceInfo, EntryKind};
 use super::capture::Captures;
 use super::editor::DocTab;
 use super::pane::{LookIn, Pane, Row, Side};
-use super::{Location, dialogs, docsettings, info, notes, ops, osinstall, prefs, python};
+use super::{Location, dialogs, docsettings, info, mathbox, notes, ops, osinstall, prefs, python};
 use crate::backend::Backend;
 use crate::config::Config;
 use crate::devices::{self, Discovery, Worker};
@@ -901,6 +901,11 @@ impl Window {
 		self.add_doc_action("notes-math-box", |_, t| {
 			if let Some(v) = t.notes_view() {
 				v.insert_math_box();
+			}
+		});
+		self.add_doc_action("notes-math-attributes", |_, t| {
+			if let Some(v) = t.notes_view() {
+				mathbox::show(t, &v);
 			}
 		});
 		self.add_doc_action("notes-evaluate", |_, t| {
@@ -2178,6 +2183,15 @@ impl Window {
 			("catalog-insert", math),
 			("math-template", math),
 			("notes-math-box", editable && is(nspire_doc::AppKind::Notes)),
+			(
+				"notes-math-attributes",
+				editable
+					&& is(nspire_doc::AppKind::Notes)
+					&& tab
+						.as_ref()
+						.and_then(DocTab::notes_view)
+						.is_some_and(|v| v.in_math_box()),
+			),
 			("notes-evaluate", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-evaluate-selection", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-deactivate", editable && is(nspire_doc::AppKind::Notes)),

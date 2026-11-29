@@ -13,6 +13,7 @@ mod dragout;
 pub mod editor;
 pub mod finance;
 mod info;
+mod mathbox;
 mod mathview;
 pub mod notes;
 mod ops;
@@ -74,6 +75,7 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .calc-row { padding: 4px 8px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .calc-entry { border-radius: 0; }
 .math-box { border: 1px solid alpha(currentColor, 0.35); border-radius: 2px; padding: 0 2px; }
+.math-box.deactivated { background-color: alpha(currentColor, 0.15); }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .status-button { padding: 0 4px; min-height: 0; }

@@ -348,7 +348,8 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 			Piece::Math { text, original, active } => items.push(Inline::Math(
 				match original {
 					Some(m) if m.text() == text => m.clone(),
-					_ => MathBox::from_text(text),
+					Some(m) => m.with_text(text),
+					None => MathBox::from_text(text),
 				}
 				.with_active(*active),
 			)),
@@ -636,7 +637,20 @@ mod tests {
 			&mut added,
 			false,
 		);
-		assert_eq!(p.items[0], Inline::Math(loaded.with_active(false)));
+		assert_eq!(p.items[0], Inline::Math(loaded.clone().with_active(false)));
+		// Edited text keeps the box's attributes.
+		let hidden = loaded.with_setting("iomode", "3");
+		let p = paragraph_of(
+			&[Piece::Math {
+				text: "y+1".into(),
+				original: Some(hidden),
+				active: true,
+			}],
+			&notes,
+			&mut added,
+			false,
+		);
+		assert!(matches!(&p.items[0], Inline::Math(m) if m.text() == "y+1" && m.setting("iomode") == Some("3")));
 	}
 
 	#[test]

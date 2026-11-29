@@ -1975,6 +1975,110 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// Math Box Options ▸ Math Box Attributes...: the dialog, the stored attributes, the display and Undo.
+fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::Inline;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.view.grab_focus();
+	c.h.pump(50);
+	check(!w.action_enabled("notes-math-attributes"), || {
+		"Math Box Attributes enabled in text".into()
+	})?;
+	w.activate("notes-math-box");
+	let m = v.math_boxes().pop().ok_or("no math box")?;
+	m.set_text("2/3.");
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("math box result", || v.results() == ["0.666667"])?;
+	let enabled = || {
+		c.wait("Math Box Attributes enabled", || {
+			w.action_enabled("notes-math-attributes")
+		})
+	};
+	enabled()?;
+	v.view.grab_focus();
+	focus_main(c)?;
+	c.wait("Math Box Attributes disabled in text", || {
+		!w.action_enabled("notes-math-attributes")
+	})?;
+	m.grab_focus();
+	focus_main(c)?;
+	enabled()?;
+	let attrs = |t: &DocTab| -> Vec<(String, String)> {
+		stored_notes(t)
+			.ok()
+			.and_then(|n| {
+				n.paragraphs.iter().flat_map(|p| p.items.iter()).find_map(|i| match i {
+					Inline::Math(m) => Some(m.settings().to_vec()),
+					_ => None,
+				})
+			})
+			.unwrap_or_default()
+	};
+	let attr = |t: &DocTab, k: &str| attrs(t).into_iter().find(|(n, _)| n == k).map(|(_, v)| v);
+	let set = |name: &str, pos: u32| -> Result<(), String> {
+		let (dlg, _) = c.h.dialog("Math Box Attributes (Current)", 10)?;
+		find_named(dlg.upcast_ref(), name)
+			.and_then(|d| d.downcast::<gtk::DropDown>().ok())
+			.ok_or_else(|| format!("no {name}"))?
+			.set_selected(pos);
+		Ok(())
+	};
+	// Fix 2 and `=`: one undo step, the page drawn again with them.
+	w.activate("notes-math-attributes");
+	let (dlg, _) = c.h.dialog("Math Box Attributes (Current)", 10)?;
+	let digits = find_named(dlg.upcast_ref(), "digits")
+		.and_then(|d| d.downcast::<gtk::DropDown>().ok())
+		.ok_or("no digits")?;
+	check(digits.selected() == 0, || format!("digits at {}", digits.selected()))?;
+	set("digits", 16)?;
+	set("symbol", 2)?;
+	c.h.shot("34-math-box-attributes.png")?;
+	c.h.answer("Math Box Attributes (Current)", "OK")?;
+	c.wait("Fix 2", || t.notes_view().is_some_and(|v| v.results() == ["0.67"]))?;
+	check(
+		attr(&t, "digits").as_deref() == Some("16") && attr(&t, "symbol").as_deref() == Some("2"),
+		|| format!("{:?}", attrs(&t)),
+	)?;
+	let v = t.notes_view().ok_or("notes")?;
+	find_label(v.root.upcast_ref(), "=").ok_or("no = before the result")?;
+	// Hide Output keeps the input and hides the result.
+	v.math_boxes()[0].grab_focus();
+	focus_main(c)?;
+	enabled()?;
+	w.activate("notes-math-attributes");
+	set("iomode", 2)?;
+	c.h.answer("Math Box Attributes (Current)", "OK")?;
+	c.wait("output hidden", || {
+		attr(&t, "iomode").as_deref() == Some("3") && t.notes_view().is_some_and(|v| v.results().is_empty())
+	})?;
+	check(t.notes_view().is_some_and(|v| v.text() == "2/(3.)"), || {
+		format!("input lost: {:?}", t.notes_view().map(|v| v.text()))
+	})?;
+	// Cancel changes nothing; Undo takes back one dialog.
+	t.notes_view().ok_or("notes")?.math_boxes()[0].grab_focus();
+	focus_main(c)?;
+	enabled()?;
+	w.activate("notes-math-attributes");
+	set("iomode", 3)?;
+	c.h.answer("Math Box Attributes (Current)", "Cancel")?;
+	check(attr(&t, "iomode").as_deref() == Some("3"), || {
+		format!("{:?}", attrs(&t))
+	})?;
+	w.activate("undo");
+	c.wait("Hide Output undone", || {
+		attr(&t, "iomode").as_deref() == Some("1") && attr(&t, "digits").as_deref() == Some("16")
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 fn editor_settings(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let t = tab(c)?;
@@ -2951,7 +3055,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 41] = [
+	let list: [(&'static str, Test); 42] = [
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -2992,6 +3096,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_finance_solver", editor_finance_solver),
 		("editor_math_input", editor_math_input),
 		("editor_notes_tools", editor_notes_tools),
+		("editor_notes_math_box", editor_notes_math_box),
 		("editor_corpus", editor_corpus),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).

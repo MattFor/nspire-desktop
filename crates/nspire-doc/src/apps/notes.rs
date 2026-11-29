@@ -30,6 +30,9 @@ const MATH_BOX_SETTINGS: [(&str, &str); 8] = [
 	("active", "true"),
 ];
 
+/// `attr id0` of a box never evaluated (tns-format 7.1).
+const NOT_EVALUATED: &str = "2147483647";
+
 /// The first `formatEntry` TI writes: TI-Nspire Sans 11, black, no fill.
 const DEFAULT_FORMAT: &str = "<formatEntry entryIndex=\"0\" entryID=\"0\" entryRefCnt=\"2147483647\" tc=\"0\" \
 	fc=\"268435199\" fs=\"11\" fst=\"0\" cc=\"0\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"TI-Nspire Sans\">\
@@ -320,31 +323,68 @@ impl MathBox {
 	}
 
 	/// The box activated or deactivated. A box read from a document keeps the rest of its XML.
-	pub fn with_active(mut self, active: bool) -> MathBox {
+	pub fn with_active(self, active: bool) -> MathBox {
 		if self.active() == active {
 			return self;
 		}
-		let value = if active { "true" } else { "false" };
-		match self.settings.iter_mut().find(|(k, _)| k == "active") {
-			Some(s) => s.1 = value.to_owned(),
-			None => self.settings.push(("active".to_owned(), value.to_owned())),
+		self.with_setting("active", if active { "true" } else { "false" })
+	}
+
+	/// One box setting (`mbox/attr`), as written.
+	pub fn setting(&self, name: &str) -> Option<&str> {
+		self.settings.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+	}
+
+	/// The box with one setting set (tns-format 7.1: `iomode`, `symbol`, `digits`, `angle`, `wrap`, `warn`, …). A
+	/// box read from a document keeps the rest of its XML, unknown attributes and elements included.
+	pub fn with_setting(mut self, name: &str, value: &str) -> MathBox {
+		if self.setting(name) == Some(value) {
+			return self;
 		}
-		let attr = self.element.as_mut().and_then(|e| {
-			e.children
-				.iter_mut()
-				.filter_map(Node::as_element_mut)
-				.find(|c| c.name == "mbox")?
-				.children
-				.iter_mut()
-				.filter_map(Node::as_element_mut)
-				.find(|c| c.name == "attr")
-		});
-		match attr {
-			Some(a) => a.set_attr("active", value),
+		match self.settings.iter_mut().find(|(k, _)| k == name) {
+			Some(s) => s.1 = value.to_owned(),
+			None => self.settings.push((name.to_owned(), value.to_owned())),
+		}
+		match self.element.as_mut().and_then(|e| child_mut(mbox_mut(e)?, "attr")) {
+			Some(a) => a.set_attr(name, value),
 			// No settings element to patch: the box is written anew from its text and settings.
 			None => self.element = None,
 		}
 		self
+	}
+
+	/// The box holding new text: its settings and other XML stay, its stored result goes (`comp="1"`, never
+	/// evaluated, as tns-format 7.1 records such a box).
+	pub fn with_text(&self, text: &str) -> MathBox {
+		let new = MathBox::from_text(text);
+		let row = new
+			.write()
+			.ok()
+			.and_then(|e| e.elements().find(|c| named(c, "node", "0el")).cloned());
+		let (Some(mut e), Some(row)) = (self.element.clone(), row) else {
+			let fresh = MathBox {
+				settings: self.settings.clone(),
+				..new
+			};
+			return fresh.with_setting("comp", "1");
+		};
+		e.children
+			.retain(|c| !matches!(c, Node::Element(x) if named(x, "node", "0el")));
+		e.children.push(Node::Element(row));
+		if let Some(m) = mbox_mut(&mut e) {
+			if let Some(a) = child_mut(m, "attr") {
+				a.set_attr("comp", "1");
+				if a.attr("id0").is_some() {
+					a.set_attr("id0", NOT_EVALUATED);
+				}
+			}
+			let out = Element::new("out").child_with(Element::with_text("err", "0"));
+			match child_mut(m, "out") {
+				Some(o) => *o = out,
+				None => m.children.push(Node::Element(out)),
+			}
+		}
+		MathBox::read(&e)
 	}
 
 	fn read(e: &Element) -> MathBox {
@@ -633,6 +673,17 @@ fn named(e: &Element, tag: &str, name: &str) -> bool {
 	e.name == tag && e.attr("name").as_deref() == Some(name)
 }
 
+fn child_mut<'a>(e: &'a mut Element, name: &str) -> Option<&'a mut Element> {
+	e.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.find(|c| c.name == name)
+}
+
+fn mbox_mut(e: &mut Element) -> Option<&mut Element> {
+	child_mut(e, "mbox")
+}
+
 pub(crate) fn parse_inner(text: &str, what: &str) -> Result<XmlDoc, Error> {
 	xml::parse(text).map_err(|error| Error::Xml {
 		entry: what.to_owned(),
@@ -673,7 +724,8 @@ fn read_inline(e: &Element, items: &mut Vec<Inline>) {
 				);
 			}
 		}
-		("node", Some("0el")) => items.push(Inline::Math(MathBox::read(e))),
+		// A chem box (`flags="32"`) has no `mbox` and is never evaluated.
+		("node", Some("0el")) if e.attr("flags").as_deref() != Some("32") => items.push(Inline::Math(MathBox::read(e))),
 		("leaf", Some("1widgetNode")) => items.push(Inline::Image(ImageRef::read(e))),
 		("cursor", _) => {}
 		_ => items.push(Inline::Other(e.clone())),
@@ -1074,6 +1126,74 @@ mod tests {
 		let new = MathBox::from_text("1+1").with_active(false);
 		assert!(!new.active());
 		assert!(new.write().unwrap().to_xml().contains("active=\"false\""));
+	}
+
+	#[test]
+	fn math_box_attributes() {
+		// tns-format 7.1's box, plus an attribute and an element nobody decoded.
+		let w = widget(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><node name=\"0el\" flags=\"8\" \
+			 id0=\"1\"><mbox><attr iomode=\"1\" digits=\"0\" angle=\"0\" symbol=\"1\" wrap=\"true\" warn=\"true\" \
+			 comp=\"2\" active=\"true\" id0=\"3\" zz=\"7\"/><out><full>5</full><warn>{}</warn><err>0</err></out>\
+			 <updatevars/></mbox><node name=\"0el\" id0=\"2\"><leaf name=\"0text\" np=\"1\" id0=\"2\" pp0=\"3\">2+3</leaf>\
+			 </node><node name=\"0el\" id0=\"3\"><leaf name=\"0text\" readonly=\"1\" np=\"1\" id0=\"3\" pp0=\"1\">5</leaf>\
+			 </node></node></node></node></node></r2dtotree>",
+		);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		let notes = read(&w, &ns).unwrap();
+		let Inline::Math(m) = &notes.paragraphs[0].items[0] else {
+			panic!()
+		};
+		assert_eq!((m.text(), m.setting("symbol")), ("2+3", Some("1")));
+		let changed = m.clone().with_setting("iomode", "3").with_setting("digits", "14");
+		let xml = changed.write().unwrap().to_xml();
+		assert!(
+			xml.contains(
+				"<attr iomode=\"3\" digits=\"14\" angle=\"0\" symbol=\"1\" wrap=\"true\" warn=\"true\" comp=\"2\" \
+				 active=\"true\" id0=\"3\" zz=\"7\"/>"
+			),
+			"{xml}"
+		);
+		assert!(xml.contains("<updatevars/>") && xml.contains("readonly=\"1\""), "{xml}");
+		let mut w2 = w.clone();
+		let p = Paragraph::new(vec![Inline::Math(changed)]);
+		apply(&mut w2, &ns, NotesEdit::SetParagraph { index: 0, paragraph: p }).unwrap();
+		let back = read(&w2, &ns).unwrap();
+		let Inline::Math(b) = &back.paragraphs[0].items[0] else {
+			panic!()
+		};
+		assert_eq!(
+			(b.setting("iomode"), b.setting("digits"), b.setting("zz")),
+			(Some("3"), Some("14"), Some("7"))
+		);
+		assert_eq!(
+			m.clone().with_setting("symbol", "1"),
+			*m,
+			"an unchanged value writes nothing"
+		);
+		// New text keeps the settings and the unknown parts; the old result goes.
+		let edited = b.with_text("2+4");
+		let xml = edited.write().unwrap().to_xml();
+		assert_eq!(edited.text(), "2+4");
+		assert!(
+			xml.contains("iomode=\"3\"") && xml.contains("comp=\"1\"") && xml.contains("zz=\"7\""),
+			"{xml}"
+		);
+		assert!(
+			xml.contains("<out><err>0</err></out><updatevars/>") && !xml.contains("readonly"),
+			"{xml}"
+		);
+		assert!(xml.contains("id0=\"2147483647\""), "{xml}");
+		let fresh = MathBox::from_text("1").with_setting("symbol", "2").with_text("x");
+		assert_eq!((fresh.setting("symbol"), fresh.setting("comp")), (Some("2"), Some("1")));
+		// A chem box is not a math box.
+		let chem = widget(
+			"<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><node name=\"0el\" \
+			 flags=\"32\" id0=\"1\"><node name=\"0el\" id0=\"1\"><leaf name=\"0text\" np=\"1\" id0=\"1\" pp0=\"1\">H</leaf>\
+			 </node></node></node></node></node></r2dtotree>",
+		);
+		let notes = read(&chem, &ns).unwrap();
+		assert!(matches!(notes.paragraphs[0].items[0], Inline::Other(_)));
 	}
 
 	#[test]

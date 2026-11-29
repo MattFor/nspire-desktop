@@ -294,6 +294,41 @@ fn undo_redo_and_changes() {
 }
 
 #[test]
+fn math_box_attributes_undo_in_one_step() {
+	let mut doc = sample_document();
+	let notes = panes_of(&doc, &AppKind::Notes)[0];
+	let para = |m: MathBox| NotesEdit::SetParagraph {
+		index: 0,
+		paragraph: Paragraph::new(vec![Inline::Math(m)]),
+	};
+	doc.apply(Edit::Notes {
+		pane: notes,
+		edit: para(MathBox::from_text("1+1")),
+	})
+	.unwrap();
+	let first_box = |doc: &Document| match app(doc, notes) {
+		App::Notes(n) => match &n.paragraphs[0].items[0] {
+			Inline::Math(m) => m.clone(),
+			other => panic!("{other:?}"),
+		},
+		other => panic!("{other:?}"),
+	};
+	let m = first_box(&doc);
+	doc.begin("Math Box Attributes");
+	doc.apply(Edit::Notes {
+		pane: notes,
+		edit: para(m.with_setting("iomode", "3").with_setting("symbol", "2")),
+	})
+	.unwrap();
+	doc.commit();
+	let m = first_box(&reopen(&doc));
+	assert_eq!((m.setting("iomode"), m.setting("symbol")), (Some("3"), Some("2")));
+	doc.undo().unwrap();
+	let m = first_box(&doc);
+	assert_eq!((m.setting("iomode"), m.setting("symbol")), (Some("1"), Some("1")));
+}
+
+#[test]
 fn transactions_group_and_roll_back() {
 	let mut doc = Document::new(NewApp::Calculator);
 	let original = doc.save().unwrap();

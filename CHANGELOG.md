@@ -17,6 +17,8 @@
   Probability, Statistics, Matrix & Vector, Finance and Functions & Programs. Its items insert their function or
   command at the cursor, with `Ans` before an operator on an empty line; items with a dialog of their own are
   shown but not available yet.
+- Notes: Math Box Options ▸ Math Box Attributes... sets a math box's input and output display, the symbol before
+  the result, its own display digits and angle. Deactivated boxes are drawn on a grey background.
 - Calculator: Finance ▸ Finance Solver... calculates N, I(%), PV, Pmt or FV with Enter and stores the eight
   values in the problem's `tvm.*` variables, which the Calculator can then use.
 - Utilities: Catalog (every command and function in TI's order, its syntax as a tooltip), Math Operators by

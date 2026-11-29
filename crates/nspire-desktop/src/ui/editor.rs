@@ -1127,6 +1127,17 @@ impl DocTab {
 				m.append_section(
 					None,
 					&sub(
+						"Math Box Options",
+						&[
+							item("Math Box Attributes...", "win.notes-math-attributes"),
+							item("Show Warning Info...", "win.unavailable"),
+							item("Show Error...", "win.unavailable"),
+						],
+					),
+				);
+				m.append_section(
+					None,
+					&sub(
 						"Format",
 						&[
 							item("Bold text", "win.notes-bold"),

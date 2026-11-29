@@ -1,0 +1,146 @@
+//! Notes math boxes: the Math Box Attributes dialog's fields (ui-reference 12.13, TI's resources) with the values
+//! tns-format 7.1 records for them, and what the attributes change in how a box is shown and evaluated.
+
+use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
+
+/// One field of the dialog: the `mbox/attr` attribute, TI's label and its choices as (text, saved value), in the
+/// dialog's order. Choices whose saved value is not recorded are left out (`None` and `≡` of Insert Symbol).
+pub type Field = (&'static str, &'static str, Vec<(String, String)>);
+
+/// The dialog's fields in TI's order.
+pub fn fields() -> Vec<Field> {
+	let list = |items: &[(&str, &str)]| {
+		items
+			.iter()
+			.map(|(t, v)| ((*t).to_owned(), (*v).to_owned()))
+			.collect::<Vec<_>>()
+	};
+	let digits = std::iter::once("Use Document Settings".to_owned())
+		.chain(std::iter::once("Float".to_owned()))
+		.chain((1..=12).map(|n| format!("Float {n}")))
+		.chain((0..=12).map(|n| format!("Fix {n}")))
+		.enumerate()
+		// The saved value is the list position, 0 being the document's setting.
+		.map(|(i, t)| (t, i.to_string()))
+		.collect();
+	let switch = [("Enabled", "true"), ("Disabled", "false")];
+	vec![
+		(
+			"iomode",
+			"Input & Output:",
+			list(&[
+				("Show Input & Output", "1"),
+				("Hide Input", "2"),
+				("Hide Output", "3"),
+				("No Calculation", "4"),
+			]),
+		),
+		(
+			"symbol",
+			"Insert Symbol:",
+			list(&[
+				("\u{21d2}", "6"),
+				("\u{25b8}", "1"),
+				("=", "2"),
+				("\u{2260}", "3"),
+				("\u{2245}", "5"),
+				("\u{2248}", "4"),
+			]),
+		),
+		("digits", "Display Digits:", digits),
+		(
+			"angle",
+			"Angle:",
+			list(&[("Auto", "0"), ("Radian", "1"), ("Degree", "2"), ("Gradian", "3")]),
+		),
+		("wrap", "Wrap expressions:", list(&switch)),
+		("warn", "Show warning:", list(&switch)),
+	]
+}
+
+/// TI's default value of an attribute.
+pub fn default(name: &str) -> &'static str {
+	match name {
+		"iomode" | "symbol" => "1",
+		"wrap" | "warn" => "true",
+		_ => "0",
+	}
+}
+
+/// The symbol shown between input and result for a saved `symbol` value; `▸` for values not recorded.
+pub fn symbol(value: Option<&str>) -> &'static str {
+	match value {
+		Some("2") => "=",
+		Some("3") => "\u{2260}",
+		Some("4") => "\u{2248}",
+		Some("5") => "\u{2245}",
+		Some("6") => "\u{21d2}",
+		_ => "\u{25b8}",
+	}
+}
+
+/// The document's settings with a box's own Display Digits and Angle (`0`, or a value not recorded, keeps the
+/// document's).
+pub fn box_settings(mut doc: DisplaySettings, digits: Option<&str>, angle: Option<&str>) -> DisplaySettings {
+	match digits.and_then(|d| d.trim().parse::<u8>().ok()) {
+		Some(1) => doc.digits = DisplayDigits::Float,
+		Some(n @ 2..=13) => doc.digits = DisplayDigits::FloatN(n - 1),
+		Some(n @ 14..=26) => doc.digits = DisplayDigits::Fix(n - 14),
+		_ => {}
+	}
+	match angle {
+		Some("1") => doc.angle = AngleMode::Radian,
+		Some("2") => doc.angle = AngleMode::Degree,
+		Some("3") => doc.angle = AngleMode::Gradian,
+		_ => {}
+	}
+	doc
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn values_as_tns_format_records_them() {
+		let f = fields();
+		let names: Vec<&str> = f.iter().map(|(n, _, _)| *n).collect();
+		assert_eq!(names, ["iomode", "symbol", "digits", "angle", "wrap", "warn"]);
+		let value = |name: &str, text: &str| {
+			f.iter()
+				.find(|(n, _, _)| *n == name)
+				.and_then(|(_, _, c)| c.iter().find(|(t, _)| t == text))
+				.map(|(_, v)| v.as_str())
+		};
+		assert_eq!(value("iomode", "No Calculation"), Some("4"));
+		assert_eq!(value("symbol", "\u{2248}"), Some("4"));
+		assert_eq!(value("symbol", "None"), None, "its saved value is not recorded");
+		// The values seen in TI's files: 0, 1, 2, 14, 16.
+		assert_eq!(value("digits", "Use Document Settings"), Some("0"));
+		assert_eq!(value("digits", "Float"), Some("1"));
+		assert_eq!(value("digits", "Float 1"), Some("2"));
+		assert_eq!(value("digits", "Float 12"), Some("13"));
+		assert_eq!(value("digits", "Fix 0"), Some("14"));
+		assert_eq!(value("digits", "Fix 2"), Some("16"));
+		assert_eq!(value("digits", "Fix 12"), Some("26"));
+		assert_eq!(value("angle", "Gradian"), Some("3"));
+		assert_eq!(value("warn", "Disabled"), Some("false"));
+		for (name, _, choices) in &f {
+			assert!(choices.iter().any(|(_, v)| *v == default(name)), "{name}");
+		}
+		for v in ["1", "2", "3", "4", "5", "6"] {
+			assert_eq!(value("symbol", symbol(Some(v))), Some(v));
+		}
+	}
+
+	#[test]
+	fn digits_and_angle_override_the_document() {
+		let doc = DisplaySettings::default();
+		assert_eq!(box_settings(doc, Some("0"), Some("0")), doc);
+		let s = box_settings(doc, Some("16"), Some("2"));
+		assert_eq!((s.digits, s.angle), (DisplayDigits::Fix(2), AngleMode::Degree));
+		assert_eq!(box_settings(doc, Some("2"), None).digits, DisplayDigits::FloatN(1));
+		assert_eq!(box_settings(doc, Some("1"), None).digits, DisplayDigits::Float);
+		assert_eq!(box_settings(doc, Some("99"), Some("9")), doc);
+	}
+}
