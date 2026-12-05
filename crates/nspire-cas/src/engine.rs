@@ -46,8 +46,12 @@ pub struct GiacCas {
 	spelling: std::collections::HashMap<String, String>,
 	brk: BreakHandle,
 	timeout: Duration,
-	/// Nesting of user functions run here rather than in Giac (bounds a recursive one).
+	/// Nesting of user functions run here rather than in Giac (bounds a recursive one), and how many ran in this
+	/// entry (bounds a doubly recursive one, which never reaches the engine's time limit).
 	inlining: u32,
+	inlined: u32,
+	/// Engine names under an assumption from `|` (x>0) while that entry runs: not purged.
+	assumed: Vec<String>,
 }
 
 /// TI 6.3's message for a change to a locked variable (the guide lists code 980 as "Variable is protected").
@@ -83,6 +87,8 @@ impl GiacCas {
 			brk: BreakHandle::default(),
 			timeout: DEFAULT_TIMEOUT,
 			inlining: 0,
+			inlined: 0,
+			assumed: Vec::new(),
 		}
 	}
 
@@ -424,7 +430,10 @@ impl GiacCas {
 		if let (Some("domain"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x)] = args.as_slice()
 		{
-			return self.domain(f, x, s);
+			self.purge_unbound(std::slice::from_ref(x));
+			let r = self.domain(f, x, s);
+			self.purge_unbound(std::slice::from_ref(x));
+			return r;
 		}
 		// A variable given as `v=guess` asks for a numeric search from there.
 		if let (Some(cmd @ ("solve" | "csolve" | "zeros" | "czeros")), MathNode::Call { args, .. }) =
@@ -486,22 +495,31 @@ impl GiacCas {
 		if !top.as_deref().is_some_and(|t| FORM_COMMANDS.contains(&t)) {
 			code = format!("ts__({code})");
 		}
-		let tree = self.giac(&code, s)?;
-		// Giac 1.9 keeps an assumption on a definite integral's variable, so later roots in it lose solutions.
+		// Giac 1.9 keeps an assumption on a definite integral's variable, and an empty one on the variable of an
+		// inequality it solved: later roots and solutions in it are lost.
 		let mut bound = Vec::new();
 		visit(n, &mut |c| {
-			if let MathNode::Call { name, args } = c
-				&& name == nspire_math::INTEGRAL
+			let MathNode::Call { name, args } = c else { return };
+			let lower = name.to_lowercase();
+			let solved = matches!(lower.as_str(), "solve" | "zeros" | "csolve" | "czeros");
+			if name == nspire_math::INTEGRAL
 				&& let [_, MathNode::Symbol(v), _, _] = args.as_slice()
 			{
 				bound.push(v.clone());
 			}
-		});
-		for v in bound {
-			if self.find(&v).is_none() {
-				let _ = self.raw(&format!("purge({})", mangle(&v)));
+			if solved && let Some(vars) = args.get(1) {
+				visit(vars, &mut |v| {
+					if let MathNode::Symbol(v) = v {
+						bound.push(v.clone());
+					}
+				});
 			}
-		}
+		});
+		// Giac 1.9 also solves an inequality in a variable never purged with one branch only.
+		self.purge_unbound(&bound);
+		let tree = self.giac(&code, s);
+		self.purge_unbound(&bound);
+		let tree = tree?;
 		let log_base = match n {
 			MathNode::Binary {
 				op: BinaryOp::Convert,
@@ -898,6 +916,7 @@ impl GiacCas {
 						"assume"
 					};
 					self.giac(&format!("{verb}({})", t.expr(c)?), s)?;
+					self.assumed.push(var.clone());
 					assumed.push(var);
 				}
 				MathNode::Binary { op: BinaryOp::Ne, .. } => {}
@@ -914,6 +933,7 @@ impl GiacCas {
 		for v in &assumed {
 			let _ = self.raw(&format!("purge({v})"));
 		}
+		self.assumed.retain(|v| !assumed.contains(v));
 		Ok(self.filter_solutions(result?, conds, s))
 	}
 
@@ -1428,12 +1448,23 @@ impl GiacCas {
 		)
 	}
 
+	/// Clears what Giac keeps on these variables (assumptions), unless they are defined.
+	fn purge_unbound(&mut self, vars: &[String]) {
+		for v in vars {
+			let name = mangle(v);
+			if self.find(v).is_none() && !self.assumed.contains(&name) {
+				let _ = self.raw(&format!("purge({name})"));
+			}
+		}
+	}
+
 	/// Runs an inlined function body, with a bound on the nesting (a recursive function).
 	fn inlined(&mut self, run: impl FnOnce(&mut Self) -> Result<MathNode, CasError>) -> Result<MathNode, CasError> {
-		if self.inlining >= 64 {
+		if self.inlining >= 32 || self.inlined >= 2000 {
 			return Err(CasError::ti(670));
 		}
 		self.inlining += 1;
+		self.inlined += 1;
 		let r = run(self);
 		self.inlining -= 1;
 		r
@@ -1464,6 +1495,7 @@ impl GiacCas {
 impl Cas for GiacCas {
 	fn evaluate(&mut self, entry: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
 		self.brk.clear();
+		self.inlined = 0;
 		let value = self.entry(entry, settings)?;
 		self.ans = Some(value.clone());
 		// ▶Base2/▶Base16 results keep their base whatever the Base setting.

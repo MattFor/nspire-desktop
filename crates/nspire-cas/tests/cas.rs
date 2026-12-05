@@ -527,6 +527,8 @@ fn series_order_eigenvectors_and_platform() {
 			("series(1/(x*(x+1)),x,2)", "1/x-1+x-x^2"),
 			("domain(1/x,x)", "x≠0"),
 			("domain(√(x)/(x-4),x)", "x≠4 and 0≤x<∞"),
+			("domain(ln(x^2),x)", "x≠0"),
+			("domain(√(x^2-1),x)", "-∞<x≤-1 or 1≤x<∞"),
 			("sinh⁻¹(x)", "sinh⁻¹(x)"),
 			("sinh(sinh⁻¹(3))", "3"),
 			("sinh⁻¹(-3)", "-sinh⁻¹(3)"),
@@ -565,6 +567,11 @@ fn undefined_calls_and_expr_in_functions() {
 			("g(\"x^2+x\")+1", "x^2+x+1"),
 			("Define r(n)=when(n<1,expr(\"1\"),r(n-1))", "Done"),
 			("r(2)", "1"),
+			// Endless or doubly recursive: TI's memory error, quickly.
+			("r(x)", "Error: Low Memory"),
+			("Define fb(n)=when(n<2,expr(\"1\"),fb(n-1)+fb(n-2))", "Done"),
+			("fb(40)", "Error: Low Memory"),
+			("fb(5)", "8"),
 		],
 	);
 }

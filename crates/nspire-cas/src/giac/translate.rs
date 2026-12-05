@@ -607,7 +607,7 @@ impl<'a> Translator<'a> {
 			// TI multiplies out nCr(z,k) and nPr(z,k) for a whole k: z*(z-1)*(z-2), 1/((z+1)*(z+2)) for k<0.
 			"ncr"
 				if n == 2
-					&& !matches!(args[0], MathNode::Number(_))
+					&& !matches!(args[0], MathNode::Number(_) | MathNode::List(_) | MathNode::Matrix(_))
 					&& let Some(k) = small_int(&args[1])
 					&& (1..=30).contains(&k) =>
 			{
@@ -618,7 +618,7 @@ impl<'a> Translator<'a> {
 			"ncr" => format!("comb({all})"),
 			"npr"
 				if n == 2
-					&& !matches!(args[0], MathNode::Number(_))
+					&& !matches!(args[0], MathNode::Number(_) | MathNode::List(_) | MathNode::Matrix(_))
 					&& let Some(k) = small_int(&args[1])
 					&& k != 0
 					&& k.abs() <= 30 =>

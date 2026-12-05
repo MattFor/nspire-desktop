@@ -483,34 +483,18 @@ impl Back<'_> {
 	}
 
 	fn product(&self, args: &[Tree], d: u32) -> Res {
-		// Giac multiplies whole numbers itself, so a product of them is ifactor's: TI writes -2^2*3.
-		let base = |a: &Tree| match a {
-			Tree::Op(n, x) if n == "^" => match x.as_slice() {
-				[Tree::Int(b), Tree::Int(_)] if b.is_positive() => Some(b.clone()),
-				_ => None,
-			},
-			Tree::Int(v) if v.is_positive() => Some(v.clone()),
-			_ => None,
+		// Giac multiplies whole numbers itself, so a product of them is ifactor's (123457*1234577): keep it.
+		let prime = |a: &Tree| match a {
+			Tree::Op(n, x) if n == "^" => matches!(x.as_slice(), [Tree::Int(b), Tree::Int(_)] if b.is_positive()),
+			Tree::Int(v) => v.is_positive(),
+			_ => false,
 		};
-		let mut negative = false;
-		let mut primes = Vec::new();
-		for a in args {
-			match a {
-				Tree::Op(n, x) if n == "-" && x.len() == 1 && base(&x[0]).is_some() => {
-					negative = !negative;
-					primes.push(&x[0]);
-				}
-				a if base(a).is_some() => primes.push(a),
-				_ => break,
-			}
-		}
-		if args.len() > 1 && primes.len() == args.len() {
-			primes.sort_by_key(|a| base(a));
-			let mut product = self.convert(primes[0], d)?;
-			for a in &primes[1..] {
+		if args.len() > 1 && args.iter().all(prime) {
+			let mut product = self.convert(&args[0], d)?;
+			for a in &args[1..] {
 				product = MathNode::binary(BinaryOp::Mul, product, self.convert(a, d)?);
 			}
-			return Ok(if negative { MathNode::negate(product) } else { product });
+			return Ok(product);
 		}
 		let mut f = Factors {
 			num_coef: BigInt::one(),

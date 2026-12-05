@@ -132,7 +132,7 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
 - The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (86.5 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (95.0 %). Raise them as the layer improves, and look at the report first after a
+  `MIN_ORACLE_IDENTICAL_PERCENT` (96.0 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests

@@ -559,7 +559,6 @@ fn suite(name: &str, folder_var: &str, report_var: &str, floor: f64) {
 const MIN_IDENTICAL_PERCENT: f64 = 86.5;
 
 /// The same floor for the oracle set (93 on its first 283 rows; 86 when statistics and unit rows joined it; 95 since
-/// the layer covers those rows; 97 with `stat.stat` and the inverse hyperbolic forms; 95 since the set grew to 439
-/// rows with commands that had no row (476 since), where Giac 1.9 scores 95.4: it drops a branch of an inequality
-/// solved inside the prelude's ev__).
-const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 95.0;
+/// the layer covers those rows; 97 with `stat.stat` and the inverse hyperbolic forms; 96 since the set grew to 476
+/// rows with commands that had no row).
+const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 96.0;
