@@ -90,6 +90,16 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	c.wait("roots row", || v.rows().len() == 5)?;
 	let (_, result) = v.rows().pop().unwrap_or_default();
 	check(result.contains('2') && !result.starts_with("Error"), || result.clone())?;
+	// Solve System of Equations: TI leaves solve(system(▮,▮),{x,y}) in the entry line, the caret in the system.
+	activate_with(c, "calc-dialog", "solveSystem")?;
+	c.h.answer("Solve a System of Equations", "OK")?;
+	c.wait("system inserted", || v.entry.text().starts_with("solve("))?;
+	let text = v.entry.text();
+	check(text.ends_with(",{x,y})"), || text.clone())?;
+	check(v.entry.editor().caret().path.len() == 2, || {
+		format!("{:?}", v.entry.editor().caret())
+	})?;
+	v.entry.set_text("");
 	// Notes ▸ Actions ▸ Evaluate & Replace: the whole box without a selection, else the selection.
 	t.insert_page();
 	t.insert_app(NewApp::Notes);

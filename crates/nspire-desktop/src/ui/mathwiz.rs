@@ -1,6 +1,8 @@
 //! TI's math wizards (`model::mathwiz`) as modal windows built from the statistics dialogs' form. Each resolves to
 //! the text TI puts in the entry line, or `None` when it is cancelled.
 
+use gtk::prelude::*;
+
 use super::wizards::{Input, Vars, choice, entry, form};
 use crate::model::mathwiz;
 
@@ -25,4 +27,26 @@ pub async fn find_roots(parent: &gtk::Window, vars: &Vars) -> Option<String> {
 	let check = move |v: &[String]| mathwiz::roots(&v[1..], complex).map(|_| ());
 	let values = form(parent, "Roots of a Polynomial", rows, check).await?;
 	mathwiz::roots(&values[1..], complex).ok()
+}
+
+/// Solve a System of Equations (`linear`: of Linear Equations): the number of equations and the variables.
+/// Resolves to both, the variables as TI writes them (`{x,y}`).
+pub async fn solve_system(parent: &gtk::Window, linear: bool) -> Option<(usize, String)> {
+	// ponytail: TI's range and defaults are not seen; Create a System of Equations' range, 2 and x,y.
+	let count = gtk::SpinButton::with_range(1.0, 99.0, 1.0);
+	count.set_value(2.0);
+	let names = entry("x,y");
+	names.set_placeholder_text(Some("Enter variable names separated by commas"));
+	let rows = vec![
+		("Number of equations:".to_owned(), Input::Spin(count)),
+		("Variables:".to_owned(), Input::Plain(names)),
+	];
+	let title = if linear {
+		"Solve a System of Linear Equations"
+	} else {
+		"Solve a System of Equations"
+	};
+	let check = |v: &[String]| mathwiz::system_variables(&v[1]).map(|_| ());
+	let v = form(parent, title, rows, check).await?;
+	Some((v[0].parse().unwrap_or(2), mathwiz::system_variables(&v[1]).ok()?))
 }

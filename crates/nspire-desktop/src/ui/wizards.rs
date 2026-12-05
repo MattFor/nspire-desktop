@@ -94,7 +94,13 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 pub(super) enum Input {
 	/// Typed text, with the names its `▸` button offers.
 	Text(gtk::Entry, Vec<String>),
-	/// Typed text without the button (Lists & Spreadsheet's Sequence).
+	/// Typed text without a `▸` button (the math wizards' names and values).
+>>>>>>> 22dad54 (Add Solve System of Equations and Solve System of Linear Equations to the Calculator)
+=======
+	/// Typed text without the button (Lists & Spreadsheet's Sequence, the math wizards' names and values).
+=======
+	/// Typed text without a `▸` button (the math wizards' names and values).
+>>>>>>> 22dad54 (Add Solve System of Equations and Solve System of Linear Equations to the Calculator)
 	Plain(gtk::Entry),
 	/// A count.
 	Spin(gtk::SpinButton),

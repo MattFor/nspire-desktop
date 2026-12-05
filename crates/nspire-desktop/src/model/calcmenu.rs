@@ -228,8 +228,8 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Solve System of Equations",
 				&[
-					Off("Solve System of Equations..."),
-					Off("Solve System of Linear Equations..."),
+					Action("Solve System of Equations...", "calc-dialog::solveSystem"),
+					Action("Solve System of Linear Equations...", "calc-dialog::linSolveSystem"),
 				],
 			),
 			Sub(
@@ -775,7 +775,7 @@ mod tests {
 		let mut ids = Vec::new();
 		walk(MENU, &mut ids);
 		// 76 statistics entries (the two Distributions menus share their items), Clear a-z and the math wizards.
-		let others = ["ClearAZ", "polyRoots"];
+		let others = ["ClearAZ", "polyRoots", "solveSystem", "linSolveSystem"];
 		assert_eq!(ids.len(), 76 + others.len());
 		for id in ids.iter().filter(|id| !others.contains(id)) {
 			assert!(crate::model::wizards::find(id).is_some(), "{id}");

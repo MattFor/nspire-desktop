@@ -276,6 +276,20 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 		});
 		return;
 	}
+	if let linear @ ("solveSystem" | "linSolveSystem") = id {
+		let linear = linear == "linSolveSystem";
+		glib::spawn_future_local(async move {
+			if let Some((n, names)) = super::mathwiz::solve_system(&parent, linear).await
+				&& let Some(v) = weak.upgrade()
+				&& v.entry.is_editable()
+			{
+				v.entry
+					.edit(|e| crate::model::mathwiz::insert_system(e, n, &names, linear));
+				v.entry.grab_focus();
+			}
+		});
+		return;
+	}
 	let Some(d) = wizards::find(id) else { return };
 	glib::spawn_future_local(async move {
 		if let Some(command) = super::wizards::ask(&parent, d, &vars).await

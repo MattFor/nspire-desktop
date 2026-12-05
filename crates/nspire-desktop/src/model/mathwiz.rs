@@ -1,8 +1,55 @@
 //! The Calculator's math wizards (ui-reference 12.17): what their fields put in the entry line. TI pastes the
 //! command and leaves it there unevaluated; the widgets are `ui::mathwiz`.
 
+use nspire_math::edit::{Caret, Editor, Elem, Kind, Row, Tpl, Wizard};
+
 /// A TI error box: its title and its text.
 pub type Refusal = (&'static str, String);
+
+/// TI's error for a name that cannot be a variable (`2` typed as `Variable:`).
+pub fn not_a_name(text: &str) -> Refusal {
+	let message = format!(
+		"{text} Argument must be a variable name.\n\nMake sure that the name:\n• does not begin with a digit\n• does not \
+		 contain spaces or special characters\n• does not use underscore or period in invalid manner\n• does not \
+		 exceed the length limitations"
+	);
+	("Input Error", message)
+}
+
+/// Solve a System of (Linear) Equations' variables as TI writes them after the system: `{x,y}`.
+pub fn system_variables(text: &str) -> Result<String, Refusal> {
+	let names: Vec<&str> = text.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+	if names.is_empty() {
+		// ponytail: TI's title for this message is not seen yet.
+		return Err((
+			"Input Error",
+			"Missing Variable Name\n\nProvide at least one variable name".to_owned(),
+		));
+	}
+	if let Some(bad) = names.iter().find(|n| !nspire_doc::sym::valid_name(n)) {
+		return Err(not_a_name(bad));
+	}
+	Ok(format!("{{{}}}", names.join(",")))
+}
+
+/// Put `solve(system(▮,▮),{x,y})` (`linSolve` with `linear`) at the editor's caret, the caret in the first
+/// equation, as TI's wizard leaves the entry line.
+pub fn insert_system(e: &mut Editor, n: usize, variables: &str, linear: bool) {
+	let name = if linear { "linSolve" } else { "solve" };
+	let mut inner = Wizard::Equations.row(n, 0);
+	inner.push(Elem::Char(','));
+	inner.extend(variables.chars().map(Elem::Char));
+	let mut row: Row = name.chars().map(Elem::Char).collect();
+	let call = row.len();
+	let mut paren = Tpl::empty(Kind::Paren { closed: true }, 1);
+	paren.slots[0] = inner;
+	row.push(Elem::Tpl(paren));
+	let start = e.selection().map_or(e.caret().pos, |(s, _)| s);
+	let mut path = e.caret().path.clone();
+	e.insert(row);
+	path.extend([(start + call, 0), (0, 0)]);
+	e.set_caret(Caret { path, pos: 0 });
+}
 
 /// TI's message for a coefficient that is not a number.
 const NUMERIC: &str = "Input argument must be numeric\nOnly inputs containing numeric values are allowed.";
@@ -122,6 +169,27 @@ mod tests {
 			Err(("Input Error", "Required field is empty!\nField #10:\n  a₉:".to_owned()))
 		);
 		assert_eq!(roots(&texts(&["x", "1"]), false), Err(("Error", NUMERIC.to_owned())));
+	}
+
+	/// TI's entry line after the wizard (`_study/calc-dialogs`, session e2): `solve(system(,),{x,y})`,
+	/// `linSolve(system(,,),{x,y,z})`.
+	#[test]
+	fn systems_as_ti_inserts_them() {
+		assert_eq!(system_variables(" x, y ").unwrap(), "{x,y}");
+		assert!(system_variables(" , ").is_err());
+		assert_eq!(
+			system_variables("x,2").unwrap_err().1.lines().next(),
+			Some("2 Argument must be a variable name.")
+		);
+		let mut e = Editor::new();
+		insert_system(&mut e, 2, "{x,y}", false);
+		e.type_char('x');
+		assert_eq!(e.caret().path.len(), 2);
+		let text = e.text();
+		assert!(text.starts_with("solve(") && text.ends_with(",{x,y})"), "{text}");
+		let mut l = Editor::new();
+		insert_system(&mut l, 3, "{x,y,z}", true);
+		assert!(l.text().starts_with("linSolve("), "{}", l.text());
 	}
 
 	#[test]
