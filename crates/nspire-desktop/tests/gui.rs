@@ -9,6 +9,7 @@
 
 mod common;
 mod qa;
+mod utilities;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -3942,6 +3943,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_notes_actions", editor_notes_actions),
 		("editor_corpus", editor_corpus),
 		("qa_ti_characters", qa::ti_characters),
+		("utilities_math_templates", utilities::utilities_math_templates),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var("NSPIRE_GUI_ONLY").ok();

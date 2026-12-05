@@ -107,12 +107,35 @@ pub struct CaretStop {
 
 /// Lay out `node` at font size `size`.
 pub fn layout(node: &MathNode, metrics: &dyn FontMetrics, size: f64) -> Layout {
-	Ctx { m: metrics, size }.node(node).into_layout()
+	Ctx {
+		m: metrics,
+		size,
+		icon: false,
+	}
+	.node(node)
+	.into_layout()
 }
 
 /// Lay out the structural editor's top row at font size `size`.
 pub fn layout_edit(row: &[Elem], metrics: &dyn FontMetrics, size: f64) -> Layout {
-	Ctx { m: metrics, size }.edit_row(row, &[]).into_layout()
+	Ctx {
+		m: metrics,
+		size,
+		icon: false,
+	}
+	.edit_row(row, &[])
+	.into_layout()
+}
+
+/// [`layout_edit`] for a palette icon: each empty field is a near-square box, solid and heavy like a glyph stem.
+pub fn layout_icon(row: &[Elem], metrics: &dyn FontMetrics, size: f64) -> Layout {
+	Ctx {
+		m: metrics,
+		size,
+		icon: true,
+	}
+	.edit_row(row, &[])
+	.into_layout()
 }
 
 /// The caret position for a click at (`x`, `y`): the nearest stop whose row spans `y`, else the nearest row.
@@ -220,18 +243,25 @@ impl LBox {
 struct Ctx<'a> {
 	m: &'a dyn FontMetrics,
 	size: f64,
+	/// Palette icon: fields drawn as solid boxes ([`layout_icon`]).
+	icon: bool,
 }
 
 impl Ctx<'_> {
 	fn smaller(self) -> Self {
 		Ctx {
-			m: self.m,
 			size: (self.size * 0.7).max(4.0),
+			..self
 		}
 	}
 
 	fn stroke(self) -> f64 {
-		(self.size / 18.0).max(0.5)
+		// An icon's bars, radicals and brackets match its bold text.
+		if self.icon {
+			(self.size / 9.0).max(1.0)
+		} else {
+			(self.size / 18.0).max(0.5)
+		}
 	}
 
 	/// Height of the math axis (fraction bars, operator centres) above the baseline.
@@ -444,8 +474,8 @@ impl Ctx<'_> {
 	/// A big operator (∑, ∏, ∫) with its limits.
 	fn big_operator(self, glyph: &str, lower: Option<LBox>, upper: Option<LBox>, side_limits: bool) -> LBox {
 		let big = Ctx {
-			m: self.m,
 			size: self.size * 1.6,
+			..self
 		};
 		let sym = big.plain(glyph);
 		let shift = (sym.a - sym.d) / 2.0 - self.axis();
@@ -647,18 +677,29 @@ impl Ctx<'_> {
 		})
 	}
 
-	/// A dim box standing for an empty template field.
+	/// A box standing for an empty template field: dim in the editor; in an icon near-square and solid, its
+	/// stroke as heavy as a bold stem, so it reads as a field and not as a missing glyph.
 	fn placeholder(self) -> LBox {
-		let (w, a, d) = (self.size * 0.55, self.size * 0.7, self.size * 0.1);
-		let i = self.size * 0.06;
+		let (w, a, d, i, width) = if self.icon {
+			let s = self.size;
+			(s * 0.66, s * 0.66, 0.0, s * 0.06, (s / 8.0).max(1.0))
+		} else {
+			(
+				self.size * 0.55,
+				self.size * 0.7,
+				self.size * 0.1,
+				self.size * 0.06,
+				self.stroke() * 0.75,
+			)
+		};
 		LBox {
 			w,
 			a,
 			d,
 			items: vec![Item::Polyline {
 				points: vec![(i, -a + i), (w - i, -a + i), (w - i, d - i), (i, d - i), (i, -a + i)],
-				width: self.stroke() * 0.75,
-				dim: true,
+				width,
+				dim: !self.icon,
 			}],
 			carets: Vec::new(),
 		}
@@ -679,9 +720,12 @@ impl Ctx<'_> {
 		}
 		let field = row.is_empty() && !path.is_empty();
 		let mut out = if field { self.placeholder() } else { LBox::row(&boxes) };
-		let strut = self.m.measure("0", TextStyle::default(), self.size);
-		out.a = out.a.max(strut.ascent);
-		out.d = out.d.max(strut.descent);
+		// An icon's field keeps only its box's height, so the icon stays compact.
+		if !(field && self.icon) {
+			let strut = self.m.measure("0", TextStyle::default(), self.size);
+			out.a = out.a.max(strut.ascent);
+			out.d = out.d.max(strut.descent);
+		}
 		let mut x = if field { self.size * 0.12 } else { 0.0 };
 		for pos in 0..=row.len() {
 			out.carets.push(CaretStop {
@@ -1077,6 +1121,28 @@ mod tests {
 				.count()
 		};
 		assert_eq!((dim(&open), dim(&closed)), (1, 0));
+	}
+
+	#[test]
+	fn icon_fields_are_solid_near_square_boxes() {
+		let row = crate::edit::palette()[0].row.clone();
+		let l = layout_icon(&row, &Mono, 20.0);
+		let boxes: Vec<_> = l
+			.items
+			.iter()
+			.filter_map(|i| match i {
+				Item::Polyline { points, width, dim } if points.len() == 5 => Some((points, *width, *dim)),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(boxes.len(), 2);
+		for (points, width, dim) in boxes {
+			let (w, h) = ((points[1].0 - points[0].0).abs(), (points[2].1 - points[1].1).abs());
+			assert!(
+				!dim && width >= 2.0 && h / w <= 1.2 && w / h <= 1.2,
+				"{points:?} {width}"
+			);
+		}
 	}
 
 	#[test]

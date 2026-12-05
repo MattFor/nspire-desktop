@@ -86,7 +86,9 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 const CONTENT_CSS: &str = r"
 .math-box { border: 1px solid alpha(currentColor, 0.35); border-radius: 2px; padding: 0 2px; }
 .math-box.deactivated { background-color: alpha(currentColor, 0.15); }
-.template-icon { font-size: 1.2em; }
+.template-icon { border: none; background: none; box-shadow: none; outline: none; padding: 0; min-height: 0;
+	min-width: 0; }
+.template-grid flowboxchild:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }
 .keypad box, .keypad grid { background-color: transparent; background-image: none; border: none; }
 .keypad { padding: 10px 8px 12px 8px; border-radius: 12px; }
 .keypad-dark { background-color: #1d1e20; }

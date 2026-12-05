@@ -53,7 +53,14 @@ mod imp {
 		fn snapshot(&self, snapshot: &gtk::Snapshot) {
 			let obj = self.obj();
 			let l = obj.layout();
-			draw(obj.upcast_ref(), snapshot, &l, PAD, baseline_y(obj.upcast_ref(), &l));
+			draw(
+				obj.upcast_ref(),
+				snapshot,
+				&l,
+				PAD,
+				baseline_y(obj.upcast_ref(), &l),
+				false,
+			);
 		}
 	}
 
@@ -65,6 +72,8 @@ mod imp {
 		pub loaded: RefCell<Option<String>>,
 		/// How far the drawing is scrolled left to keep the caret in view.
 		pub scroll: Cell<f64>,
+		/// A palette icon: a fixed cell, the template shrunk to fit and its fields drawn solid.
+		pub icon: Cell<bool>,
 	}
 
 	impl Default for MathEdit {
@@ -75,6 +84,7 @@ mod imp {
 				editable: Cell::new(true),
 				loaded: RefCell::default(),
 				scroll: Cell::new(0.0),
+				icon: Cell::new(false),
 			}
 		}
 	}
@@ -111,6 +121,15 @@ mod imp {
 	impl WidgetImpl for MathEdit {
 		fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
 			let obj = self.obj();
+			if self.icon.get() {
+				let (w, h) = icon_cell(obj.upcast_ref());
+				let n = if orientation == gtk::Orientation::Horizontal {
+					w
+				} else {
+					h
+				} as i32;
+				return (n, n, -1, -1);
+			}
 			let l = obj.layout();
 			if orientation == gtk::Orientation::Horizontal {
 				// At least two characters wide. A field that expands (the entry line) scrolls instead of widening the
@@ -128,6 +147,12 @@ mod imp {
 		fn snapshot(&self, snapshot: &gtk::Snapshot) {
 			let obj = self.obj();
 			let l = obj.layout();
+			if self.icon.get() {
+				let (width, height) = (f64::from(obj.width()), f64::from(obj.height()));
+				let top = (height - l.ascent - l.descent) / 2.0 + l.ascent;
+				draw(obj.upcast_ref(), snapshot, &l, (width - l.width) / 2.0, top, true);
+				return;
+			}
 			let editor = self.editor.borrow();
 			let top = baseline_y(obj.upcast_ref(), &l);
 			let (width, height) = (f64::from(obj.width()), f64::from(obj.height()));
@@ -161,7 +186,7 @@ mod imp {
 					);
 				}
 			}
-			draw(obj.upcast_ref(), snapshot, &l, x0, top);
+			draw(obj.upcast_ref(), snapshot, &l, x0, top, false);
 			if let Some(c) = caret.filter(|_| obj.has_focus()) {
 				snapshot.append_color(
 					&color,
@@ -181,8 +206,9 @@ fn baseline_y(w: &gtk::Widget, l: &Layout) -> f64 {
 	}
 }
 
-/// Draw `l` with its baseline at (`x0`, `top`) in `w`'s colour; dim strokes are faint.
-fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64) {
+/// Draw `l` with its baseline at (`x0`, `top`) in `w`'s colour; dim strokes are faint. An `icon` has bold text
+/// and its straight strokes on whole pixels, so its small boxes keep sharp, full-colour edges.
+fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64, icon: bool) {
 	let color = w.color();
 	let mut strokes = Vec::new();
 	for item in &l.items {
@@ -194,7 +220,7 @@ fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64
 				size,
 				style,
 			} => {
-				let pl = text_layout(w, text, *style, *size);
+				let pl = text_layout(w, text, *style, *size, icon);
 				let base = f64::from(pl.baseline()) / f64::from(pango::SCALE);
 				snapshot.save();
 				snapshot.translate(&graphene::Point::new((x0 + x) as f32, (top + y - base) as f32));
@@ -219,14 +245,22 @@ fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64
 			f64::from(color.blue()),
 			f64::from(color.alpha()) * alpha,
 		);
-		cr.set_line_width(lw.max(1.0));
+		let lw = if icon { lw.round().max(1.0) } else { lw.max(1.0) };
+		let straight = icon && points.windows(2).all(|p| p[0].0 == p[1].0 || p[0].1 == p[1].1);
+		// An odd width is centred on a pixel, an even one on a pixel edge.
+		let off = if lw % 2.0 == 1.0 { 0.5 } else { 0.0 };
+		let snap = |v: f64| if straight { (v - off).round() + off } else { v };
+		cr.set_line_width(lw);
 		for (i, (x, y)) in points.iter().enumerate() {
-			let (x, y) = (x0 + x, top + y);
+			let (x, y) = (snap(x0 + x), snap(top + y));
 			if i == 0 {
 				cr.move_to(x, y);
 			} else {
 				cr.line_to(x, y);
 			}
+		}
+		if straight && points.first() == points.last() {
+			cr.close_path();
 		}
 		let _ = cr.stroke();
 	}
@@ -243,22 +277,32 @@ fn font_px(w: &gtk::Widget) -> f64 {
 	if px > 1.0 { px * 1.15 } else { 16.0 }
 }
 
-fn text_layout(w: &gtk::Widget, text: &str, style: TextStyle, size: f64) -> pango::Layout {
+/// Width and height of a palette icon's cell.
+fn icon_cell(w: &gtk::Widget) -> (f64, f64) {
+	let px = font_px(w);
+	((px * 3.0).round(), (px * 2.6).round())
+}
+
+fn text_layout(w: &gtk::Widget, text: &str, style: TextStyle, size: f64, bold: bool) -> pango::Layout {
 	let pl = w.create_pango_layout(Some(text));
 	let mut desc = pango::FontDescription::from_string("Serif");
 	desc.set_absolute_size(size * f64::from(pango::SCALE));
 	if style.italic {
 		desc.set_style(pango::Style::Italic);
 	}
+	if bold {
+		desc.set_weight(pango::Weight::Bold);
+	}
 	pl.set_font_description(Some(&desc));
 	pl
 }
 
-struct Metrics<'a>(&'a gtk::Widget);
+/// Text measures for a layout; `.1` is bold (icons).
+struct Metrics<'a>(&'a gtk::Widget, bool);
 
 impl FontMetrics for Metrics<'_> {
 	fn measure(&self, text: &str, style: TextStyle, size: f64) -> TextExtent {
-		let pl = text_layout(self.0, text, style, size);
+		let pl = text_layout(self.0, text, style, size, self.1);
 		let (_, logical) = pl.pixel_extents();
 		let base = f64::from(pl.baseline()) / f64::from(pango::SCALE);
 		TextExtent {
@@ -311,7 +355,7 @@ impl MathView {
 		}
 		let w: &gtk::Widget = self.upcast_ref();
 		let l = match self.imp().node.borrow().as_ref() {
-			Some(n) => nspire_math::layout::layout(n, &Metrics(w), font_px(w)),
+			Some(n) => nspire_math::layout::layout(n, &Metrics(w, false), font_px(w)),
 			None => Layout::default(),
 		};
 		*self.imp().layout.borrow_mut() = Some(l.clone());
@@ -350,14 +394,15 @@ impl MathEdit {
 		MathEdit::default()
 	}
 
-	/// A field that only shows `row` (a palette item).
+	/// A palette icon that only shows `row`.
 	pub(crate) fn display(row: Row) -> MathEdit {
 		let e = MathEdit::new();
+		e.imp().icon.set(true);
 		e.imp().editor.borrow_mut().insert(row);
 		e.set_editable(false);
 		e.set_focusable(false);
 		e.set_can_target(false);
-		e.add_css_class("flat");
+		e.add_css_class("template-icon");
 		e
 	}
 
@@ -399,7 +444,24 @@ impl MathEdit {
 			return l.clone();
 		}
 		let w: &gtk::Widget = self.upcast_ref();
-		let l = nspire_math::layout::layout_edit(self.imp().editor.borrow().row(), &Metrics(w), font_px(w));
+		let row = self.imp().editor.borrow().row().clone();
+		let l = if self.imp().icon.get() {
+			// Lay a large template out again at a smaller size until it fits the cell.
+			let (cw, ch) = icon_cell(w);
+			let mut size = font_px(w) * 1.1;
+			let mut l = nspire_math::layout::layout_icon(&row, &Metrics(w, true), size);
+			for _ in 0..3 {
+				let fit = ((cw - 2.0 * PAD) / l.width).min((ch - 2.0 * PAD) / (l.ascent + l.descent));
+				if fit >= 1.0 {
+					break;
+				}
+				size *= fit * 0.98;
+				l = nspire_math::layout::layout_icon(&row, &Metrics(w, true), size);
+			}
+			l
+		} else {
+			nspire_math::layout::layout_edit(&row, &Metrics(w, false), font_px(w))
+		};
 		*self.imp().layout.borrow_mut() = Some(l.clone());
 		l
 	}
@@ -623,17 +685,18 @@ pub fn template_palette() -> gtk::Widget {
 	let flow = gtk::FlowBox::builder()
 		.selection_mode(gtk::SelectionMode::Single)
 		.activate_on_single_click(false)
-		// One per line at the least, so the grid wraps to the pane's width instead of running past it.
+		.homogeneous(true)
+		// One per line at the least, so the grid wraps to the pane's width instead of running past it; TI shows 7.
 		.min_children_per_line(1)
-		.max_children_per_line(8)
+		.max_children_per_line(7)
 		.row_spacing(2)
 		.column_spacing(2)
 		.margin_start(4)
 		.margin_end(4)
+		.css_classes(["template-grid"])
 		.build();
 	for (i, nspire_math::edit::Template { name, row, .. }) in nspire_math::edit::palette().into_iter().enumerate() {
 		let view = MathEdit::display(row);
-		view.add_css_class("template-icon");
 		view.set_halign(gtk::Align::Center);
 		view.set_valign(gtk::Align::Center);
 		let child = gtk::FlowBoxChild::builder().child(&view).tooltip_text(name).build();

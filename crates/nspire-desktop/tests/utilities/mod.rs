@@ -1,0 +1,51 @@
+//! GUI cases for the Documents Toolbox's Utilities tab.
+
+use gtk::prelude::*;
+use nspire_doc::NewApp;
+
+use super::{Ctx, check, find_named};
+
+/// Math Templates: TI's grid of equal icons, 7 to a row, each field a box that reads at once.
+pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.show_toolbox("utilities");
+	c.h.pump(300);
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	let cells: Vec<gtk::Widget> = (0..nspire_math::edit::palette().len())
+		.map(|i| find_named(root, &format!("template-{i}")).ok_or_else(|| format!("no template {i}")))
+		.collect::<Result<_, _>>()?;
+	let bounds = |i: usize| {
+		cells[i]
+			.compute_bounds(root)
+			.map(|b| (b.x().round(), b.y().round(), b.width().round(), b.height().round()))
+			.ok_or_else(|| format!("template {i} not shown"))
+	};
+	let (_, y0, width, height) = bounds(0)?;
+	check(width >= 24.0 && height >= 24.0, || format!("cell {width} x {height}"))?;
+	for i in 1..cells.len() {
+		let (_, _, wi, hi) = bounds(i)?;
+		// The FlowBox shares the row's spare pixels out, so widths differ by one.
+		check((wi - width).abs() <= 1.0 && hi == height, || {
+			format!("template {i} is {wi} x {hi}, the first {width} x {height}")
+		})?;
+	}
+	check(bounds(6)?.1 == y0 && bounds(7)?.1 > y0, || {
+		format!("rows: {:?} {:?} {:?}", bounds(0), bounds(6), bounds(7))
+	})?;
+	c.h.shot("utilities-math-templates.png")?;
+	// The keypad's template key opens the same icons.
+	w.activate("show-keypad");
+	let key = |id: &str| w.keypad.key(id).ok_or_else(|| format!("key {id}"));
+	key("template")?.emit_clicked();
+	let items = w.keypad.popup_items().ok_or("templates popup")?;
+	check(items.0.len() == cells.len(), || format!("{items:?}"))?;
+	c.h.shot("utilities-keypad-templates.png")?;
+	key("esc")?.emit_clicked();
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

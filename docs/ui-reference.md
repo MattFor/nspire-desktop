@@ -1335,6 +1335,25 @@ Function` (heading `Piecewise Function`, `Number of function pieces`), `Create a
   `true` and `false` are left without syntax (TI shows only a sentence). Math entries whose string is a template
   name keep that name as their syntax (`Integral` shows `definite integral`). The full strings are in TI's files.
 
+#### 12.9.1 How TI draws the Math Templates icons
+
+Observed 2026-12-05 in 6.3 **[TI]** and compared with Nspire Desktop in Adwaita-dark with a dark user gtk.css.
+
+- Each icon is a small black drawing on white in an equal cell, 7 cells per row, about 37 px apart, no frame.
+- An empty field is a solid square outline as heavy as the glyph stems (2 px). A field in a script (a limit, a
+  root index) is smaller, with a 1 px line. The text (`log`, `d`, `lim`, `∑`) is bold.
+- Icon forms that differ from the 2D display: `log` has no brackets; the nth derivative shows `n` as its order;
+  `dd°mm'ss.ss''` is a degree circle and two primes above three boxes; `subscript` is a large box with a small
+  filled box at its lower right.
+- After a double-click the icon stays selected (light blue background) and its name (`definite integral`)
+  shows in a box below the grid. The checkbox `Wizards On` is at the bottom of the section.
+- In the entry line an empty field is a dashed black rectangle, about 0.65 em wide and 0.95 em high. In the one
+  capture of the definite integral, its two limit fields were light grey.
+
+Nspire Desktop draws its own icons from the 2D layout (`nspire_math::layout::layout_icon`): solid near-square
+fields, bold text, strokes on whole pixels, each template shrunk to fit one cell size. Not done yet: the name box,
+the dashed entry-line fields, the `log` and nth-derivative icon forms, `dd°mm'ss.ss''` and `subscript`.
+
 ### 12.10 Finance Solver
 
 `8:Finance` ▸ `1:Finance Solver...` in the Calculator opens an in-page dialog titled `Finance Solver` that fills
