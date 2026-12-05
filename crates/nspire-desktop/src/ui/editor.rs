@@ -13,7 +13,7 @@ use nspire_doc::apps::{App, AppKind, NewApp};
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
 
 use super::window::{WeakWindow, Window};
-use super::{calc, dialogs, geometry, graphs, lists, notes, preview, program, python};
+use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
 
@@ -45,6 +45,7 @@ enum View {
 	Geometry(geometry::GeometryView),
 	Lists(lists::ListsView),
 	Program(program::ProgramView),
+	DataStats(datastats::DataStatsView),
 	Other(gtk::Widget),
 }
 
@@ -59,6 +60,7 @@ impl View {
 			View::Geometry(v) => v.root.clone().upcast(),
 			View::Lists(v) => v.root.clone().upcast(),
 			View::Program(v) => v.root.clone().upcast(),
+			View::DataStats(v) => v.root.clone().upcast(),
 			View::Other(w) => w.clone(),
 		}
 	}
@@ -894,6 +896,7 @@ impl DocTab {
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
 				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s)),
 				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
+				Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};
@@ -978,6 +981,7 @@ impl DocTab {
 			Some(View::Graphs(v)) => v.focus(),
 			Some(View::Geometry(v)) => v.focus(),
 			Some(View::Lists(v)) => v.focus(),
+			Some(View::DataStats(v)) => v.focus(),
 			_ => {}
 		}
 	}
@@ -1000,6 +1004,7 @@ impl DocTab {
 			("2", "Add Graphs", "win.insert-graphs"),
 			("3", "Add Geometry", "win.insert-geometry"),
 			("4", "Add Lists & Spreadsheet", "win.insert-lists"),
+			("5", "Add Data & Statistics", "win.insert-datastats"),
 			("6", "Add Notes", "win.insert-notes"),
 			("9", "Add Program Editor", "win.insert-program"),
 			("A", "Add Python", "win.insert-python"),
@@ -1024,6 +1029,7 @@ impl DocTab {
 				Some('2') => "insert-graphs",
 				Some('3') => "insert-geometry",
 				Some('4') => "insert-lists",
+				Some('5') => "insert-datastats",
 				Some('6') => "insert-notes",
 				Some('9') => "insert-program",
 				Some('a') => "insert-python",
@@ -1380,6 +1386,7 @@ impl DocTab {
 			match v {
 				View::Notes(n) => n.evaluate_all(),
 				View::Graphs(g) => g.reload(),
+				View::DataStats(d) => d.reload(),
 				_ => {}
 			}
 		}
@@ -1397,6 +1404,14 @@ impl DocTab {
 	pub fn geometry_view(&self) -> Option<geometry::GeometryView> {
 		match self.views.borrow().get(self.active.get()) {
 			Some(View::Geometry(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	/// The active Data & Statistics view, if it is one.
+	pub fn datastats_view(&self) -> Option<datastats::DataStatsView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::DataStats(v)) => Some(v.clone()),
 			_ => None,
 		}
 	}

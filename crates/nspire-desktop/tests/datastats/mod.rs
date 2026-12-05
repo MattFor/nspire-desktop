@@ -1,0 +1,107 @@
+//! GUI cases for Data & Statistics pages.
+
+use gtk::prelude::*;
+use nspire_doc::apps::{App, DataStats, PlotKind};
+use nspire_doc::sym::{VarKind, Variable};
+use nspire_doc::{Edit, PaneId};
+
+use super::{Ctx, calc_type, check, focus_main, keep_sample, tab};
+
+const PAGE: PaneId = PaneId {
+	problem: 0,
+	page: 1,
+	pane: 0,
+};
+
+/// Insert ▸ Data & Statistics after a Calculator page that stored two lists. The page shows the case plot; a click
+/// on the horizontal axis's prompt lists the lists, and choosing the numeric one draws its dot plot (quick plot)
+/// with equal values stacked. A string list on the vertical axis splits the plot into rows in the category colours.
+/// Undo takes each variable off again.
+pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "1"])?;
+	c.wait("Calculator", || tab(c).is_ok_and(|t| t.calc_view().is_some()))?;
+	let (_, r) = calc_type(c, "num2:={2,3,1,4,5,3,6,7}", false)?;
+	check(r.contains("2,3,1"), || r.clone())?;
+	let t = tab(c)?;
+	t.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new(
+			"zcat",
+			VarKind::List,
+			"{\"a\",\"b\",\"a\",\"c\",\"b\",\"a\",\"c\",\"a\"}",
+		),
+	});
+	w.activate("insert-datastats");
+	c.wait("Data & Statistics", || {
+		tab(c).is_ok_and(|t| t.datastats_view().is_some())
+	})?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	let page = || -> Result<DataStats, String> {
+		match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => Ok(d),
+			other => Err(format!("{other:?}")),
+		}
+	};
+	let prompt = "Click to add variable".to_owned();
+	c.wait("case plot", || v.dots().len() == 8)?;
+	check(v.captions() == (prompt.clone(), prompt.clone()), || {
+		format!("{:?}", v.captions())
+	})?;
+	check(v.caption_text().as_deref() == Some("Caption: num2"), || {
+		format!("{:?}", v.caption_text())
+	})?;
+	c.h.shot("datastats-case-plot.png")?;
+	// Quick plot: the prompt under the horizontal axis lists the lists by name.
+	v.x_caption.emit_clicked();
+	c.wait("variable list", || v.picking())?;
+	check(v.choices() == ["num2", "zcat"], || format!("{:?}", v.choices()))?;
+	c.h.shot("datastats-variable-list.png")?;
+	v.choose("num2");
+	c.wait("dot plot", || page().is_ok_and(|d| d.x.as_deref() == Some("num2")))?;
+	let d = page()?;
+	check(
+		d.kind() == Some(PlotKind::Dot) && d.range(true) == Some([0.4, 7.6]),
+		|| format!("{d:?}"),
+	)?;
+	let dots = v.dots();
+	// The two 3s stack: one x, two heights.
+	let stacked = dots
+		.iter()
+		.filter(|a| dots.iter().filter(|b| b.0 == a.0).count() == 2)
+		.count();
+	check(dots.len() == 8 && stacked == 2, || format!("{dots:?}"))?;
+	c.h.shot("datastats-dot-plot.png")?;
+	// A string list on the vertical axis: one row per category.
+	v.y_caption.emit_clicked();
+	c.wait("variable list", || v.picking())?;
+	v.choose("zcat");
+	c.wait("split", || page().is_ok_and(|d| d.y.as_deref() == Some("zcat")))?;
+	let colours: std::collections::BTreeSet<u32> = v.dots().iter().map(|d| d.2).collect();
+	check(colours.len() == 3, || format!("{:?}", v.dots()))?;
+	c.h.shot("datastats-split.png")?;
+	keep_sample(&t, "datastats-ui")?;
+	// <none> takes the variable off; undo puts it back.
+	v.y_caption.emit_clicked();
+	c.wait("variable list", || v.picking())?;
+	check(v.choices().first().map(String::as_str) == Some("<none>"), || {
+		format!("{:?}", v.choices())
+	})?;
+	v.choose("<none>");
+	c.wait("split removed", || page().is_ok_and(|d| d.y.is_none()))?;
+	w.activate("undo");
+	c.wait("split back", || page().is_ok_and(|d| d.y.as_deref() == Some("zcat")))?;
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("case plot again", || page().is_ok_and(|d| d.x.is_none()))?;
+	// Undo draws the page anew.
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("prompt again", || v.captions().0 == prompt && v.dots().len() == 8)?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

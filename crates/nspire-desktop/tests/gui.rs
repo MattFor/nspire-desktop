@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+mod datastats;
 mod frame;
 mod geometry;
 mod graphs;
@@ -4033,6 +4034,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
 		("editor_geometry", geometry::editor_geometry),
+		("editor_datastats", datastats::editor_datastats),
 		("qa_hostile_documents", qa::hostile_documents),
 		("qa_shell_blocks", qa::shell_blocks),
 		("qa_window_sizes", qa::window_sizes),

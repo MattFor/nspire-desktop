@@ -6,6 +6,7 @@
 pub mod calcmenu;
 pub mod capture;
 pub mod catalog;
+pub mod datastats;
 pub mod doc;
 pub mod errors;
 pub mod finance;
