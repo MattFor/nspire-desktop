@@ -275,7 +275,7 @@ fn status_step(label: &str, tooltip: &str, action: &str) -> gtk::Button {
 /// The next zoom or boldness from `percent` by TI's 10 % step, down (`-1`) or up, within `range`.
 pub fn step10(percent: u32, dir: i32, range: (u32, u32)) -> u32 {
 	let next = if dir < 0 {
-		(percent - 1) / 10 * 10
+		percent.saturating_sub(1) / 10 * 10
 	} else {
 		(percent / 10 + 1) * 10
 	};
@@ -2679,7 +2679,8 @@ impl Window {
 			("capture-page", doc),
 			("print", doc),
 			("copyright", doc),
-			("tiles", doc),
+			// Any open document, also while the Handheld tab is the one shown.
+			("tiles", !self.docs.borrow().is_empty()),
 			("install-os", handheld),
 			("check-os-update", handheld),
 			("handheld-info", handheld),
@@ -3259,5 +3260,7 @@ mod tests {
 		assert_eq!((step10(300, 1, r), step10(310, 1, r)), (310, 320));
 		assert_eq!((step10(150, 1, r), step10(160, -1, r)), (160, 150));
 		assert_eq!((step10(100, -1, r), step10(500, 1, r)), (100, 500));
+		// A page not laid out yet shows 0 %.
+		assert_eq!(step10(0, -1, r), 100);
 	}
 }
