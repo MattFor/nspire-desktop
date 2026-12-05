@@ -1907,6 +1907,20 @@ impl NotesView {
 		});
 	}
 
+	/// Actions ▸ Evaluate & Replace: the selection, or else the whole math box that last had the keyboard, is
+	/// replaced by its result; the box shows no result after it (ui-reference 12.17).
+	pub fn evaluate_replace(&self) {
+		let Some(entry) = mathview::last_focused() else { return };
+		if self.part_of(&entry).is_none() {
+			return;
+		}
+		if entry.editor().copy().is_none() {
+			entry.set_position(0);
+			entry.edit(|e| while e.right(true) {});
+		}
+		self.evaluate_selection(false);
+	}
+
 	/// The box an anchored math field stands for, as the document will store it.
 	fn box_of(&self, entry: &MathEdit) -> Option<MathBox> {
 		self.anchors.borrow().iter().find_map(|(_, a)| match a {

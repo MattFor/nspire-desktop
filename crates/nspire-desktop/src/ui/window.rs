@@ -1073,6 +1073,11 @@ impl Window {
 				}
 			});
 		}
+		self.add_doc_action("notes-evaluate-replace", |_, t| {
+			if let Some(v) = t.notes_view() {
+				v.evaluate_replace();
+			}
+		});
 		self.add_doc_action("notes-evaluate-selection", |_, t| {
 			if let Some(v) = t.notes_view() {
 				v.evaluate_selection(false);
@@ -2406,6 +2411,7 @@ impl Window {
 			("notes-evaluate", in_box),
 			("notes-approximate", in_box),
 			("notes-evaluate-selection", in_box),
+			("notes-evaluate-replace", in_box),
 			("notes-deactivate", in_box),
 			("notes-activate", in_box),
 			("notes-deactivate-all", editable && is(nspire_doc::AppKind::Notes)),

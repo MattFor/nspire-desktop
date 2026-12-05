@@ -111,11 +111,11 @@ pub const MENU: &[Item] = &[
 	Sub("Calculations", super::calcmenu::CALCULATIONS),
 ];
 
-/// The Notes Actions menu in TI's order (ui-reference 12.13); Evaluate & Replace is not available.
+/// The Notes Actions menu in TI's order (ui-reference 12.13).
 pub const ACTIONS: &[Item] = &[
 	Action("Evaluate (Enter)", "notes-evaluate"),
 	Action("Approximate (Ctrl+Enter)", "notes-approximate"),
-	Off("Evaluate & Replace"),
+	Action("Evaluate & Replace", "notes-evaluate-replace"),
 	Separator,
 	Action("Deactivate", "notes-deactivate"),
 	Action("Deactivate All", "notes-deactivate-all"),

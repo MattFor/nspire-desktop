@@ -72,6 +72,28 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	check(!vars.iter().any(|v| v.name == "a"), || {
 		vars.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" ")
 	})?;
+	// Notes ▸ Actions ▸ Evaluate & Replace: the whole box without a selection, else the selection.
+	t.insert_page();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let n = t.notes_view().ok_or("notes")?;
+	w.activate("notes-math-box");
+	focus_main(c)?;
+	type_keys(c, "2+3")?;
+	let m = n.math_boxes().pop().ok_or("no math box")?;
+	check(w.action_enabled("notes-evaluate-replace"), || {
+		"Evaluate & Replace disabled".into()
+	})?;
+	w.activate("notes-evaluate-replace");
+	c.wait("box replaced", || m.text() == "5")?;
+	check(n.results().iter().all(String::is_empty), || {
+		format!("{:?}", n.results())
+	})?;
+	type_keys(c, "+2*3")?;
+	c.h.xdotool(&["key", "shift+Left", "shift+Left", "shift+Left"])?;
+	c.h.pump(100);
+	w.activate("notes-evaluate-replace");
+	c.wait("selection replaced", || m.text() == "5+6")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

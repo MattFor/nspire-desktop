@@ -2207,8 +2207,9 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
 - A dialog that needs a method or a count first asks for it in a small dialog of its own: `Data Input Method:`
   (choice `Data`, `Stats`; typing `s` picks `Stats`) or `Num of Lists:` (spin field, `1`, `▲` `▼`). ANOVA asks
   for both.
-- Defaults: `μ:` `0`, `σ:` `1`, `Lower Bound:` `-∞`, `Frequency List:` `1`, `Save RegEqn to:` `f1`. A cleared
-  `Save RegEqn to:` shows a grey `(optional)`.
+- Defaults: `μ:` `0`, `σ:` `1`, `Lower Bound:` `−∞` (U+2212), `Frequency List:` `1`. `Save RegEqn to:` offers the
+  first of `f1`, `f2`, … not defined yet. A cleared `Save RegEqn to:` or `Period:` shows a grey `(optional)`; the
+  category fields stay blank.
 - Tab moves to the next field (the `▸` buttons take no focus); Up and Down move between controls too. Enter in a
   field just typed in only selects its text; a second Enter, or Enter in an untouched field, presses `OK`.
 - An empty required field opens `Input Error`: `Required field is empty!`, `Field # 1:`, then the label indented
@@ -2216,10 +2217,16 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
   `Category List:`.
 - `OK` enters the command in the history and evaluates it. Stored entries: `normPdf(1.5,0,1)`,
   `OneVar a,1,c,{1}: stat.results`, `OneVar 2,a,b: stat.results` (the count leads when there are more lists),
-  `LinRegMx 3*a,b,1: CopyVar stat.RegEqn,f1: stat.results`. Empty optional fields at the end are left out.
+  `LinRegMx 3*a,b,1: CopyVar stat.RegEqn,f1: stat.results`, `zTest 3,1,a,1,0: stat.results` (the hypothesis as
+  its number), all 20 distributions. Empty optional fields at the end are left out.
+- A command TI cannot evaluate (`Dimension mismatch`) leaves its text in the entry line under the error.
 
 **Clear a-z** **[TI]**: `Actions ▸ Clear a-z...` asks `Clear a-z` / `Clear 1-character variables a-z?` with `OK`
 (default) and `Cancel`. `OK` enters `ClearAZ` (`Done`).
+
+**Evaluate & Replace** **[TI]** (Notes `Actions`): the selection in a math box, or the whole box without one, is
+replaced by its result, which is left selected. The box keeps no result (`<out><err>0</err></out>`): `2+3` becomes
+`5`, `1+2·3` with `2·3` selected becomes `1+6`.
 
 ## 13. Recommendation
 
