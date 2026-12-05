@@ -489,7 +489,7 @@ impl CalcView {
 		menu
 	}
 
-	/// The problem's list and matrix variables, by name, for the dialogs' fields.
+	/// The problem's variables by kind, for the dialogs' fields.
 	pub fn dialog_vars(&self) -> super::wizards::Vars {
 		use nspire_doc::sym::VarKind;
 		let mut out = super::wizards::Vars::default();
@@ -502,13 +502,16 @@ impl CalcView {
 			.unwrap_or_default();
 		for v in vars.into_iter().filter(|v| !v.is_hidden()) {
 			match v.kind {
+				VarKind::Number => out.numbers.push(v.name),
 				VarKind::List => out.lists.push(v.name),
 				VarKind::Matrix => out.matrices.push(v.name),
+				VarKind::Function => out.functions.push(v.name),
 				_ => {}
 			}
 		}
-		out.lists.sort_by_key(|n| n.to_lowercase());
-		out.matrices.sort_by_key(|n| n.to_lowercase());
+		for names in [&mut out.numbers, &mut out.lists, &mut out.matrices, &mut out.functions] {
+			names.sort_by_key(|n| n.to_lowercase());
+		}
 		out
 	}
 

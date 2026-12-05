@@ -7,14 +7,16 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 
-use crate::model::wizards::{Choice, Dialog, Kind};
+use crate::model::wizards::{Choice, Dialog, Kind, Role};
 
 /// TI's message for an empty field that may not stay empty.
 pub const EMPTY: &str = "Required field is empty!";
 
-/// The names a dialog offers in its list, matrix and function fields.
+/// The names a dialog offers in its fields' `▸` lists.
 #[derive(Debug, Default, Clone)]
 pub struct Vars {
+	/// Number variables.
+	pub numbers: Vec<String>,
 	/// List variables.
 	pub lists: Vec<String>,
 	/// Matrix variables.
@@ -33,8 +35,15 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 			.stages
 			.iter()
 			.map(|s| {
-				let (labels, values) = s.role.choices().into_iter().unzip();
-				(s.label.to_owned(), Input::Pick(choice(labels, 0), values))
+				let input = match s.role {
+					// TI asks for a count in a spin field, for a method in a choice.
+					Role::Count(min, max) => Input::Spin(gtk::SpinButton::with_range(min.into(), max.into(), 1.0)),
+					Role::Method(_) => {
+						let (labels, values) = s.role.choices().into_iter().unzip();
+						Input::Pick(choice(labels, 0), values)
+					}
+				};
+				(s.label.to_owned(), input)
 			})
 			.collect();
 		let values = form(parent, d.title, rows, |_| Ok(())).await?;
@@ -52,10 +61,14 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 					Input::Pick(choice(labels, start), values)
 				}
 				Kind::Note => Input::Note,
-				Kind::Value => Input::Text(entry(f.default), None),
-				Kind::List => Input::Text(entry(f.default), Some(vars.lists.clone())),
-				Kind::Matrix => Input::Text(entry(f.default), Some(vars.matrices.clone())),
-				Kind::RegEqn => Input::Text(entry(f.default), Some(vars.functions.clone())),
+				Kind::Value => Input::Text(entry(f.default), vars.numbers.clone()),
+				Kind::List => Input::Text(entry(f.default), vars.lists.clone()),
+				Kind::Matrix => Input::Text(entry(f.default), vars.matrices.clone()),
+				Kind::RegEqn => {
+					let e = entry(f.default);
+					e.set_placeholder_text(Some("(optional)"));
+					Input::Text(e, vars.functions.clone())
+				}
 			};
 			(f.label, input)
 		})
@@ -70,8 +83,10 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 
 /// A field's widget and how to read it.
 enum Input {
-	/// Typed text, with the names its `▾` button offers.
-	Text(gtk::Entry, Option<Vec<String>>),
+	/// Typed text, with the names its `▸` button offers.
+	Text(gtk::Entry, Vec<String>),
+	/// A count.
+	Spin(gtk::SpinButton),
 	/// A choice and the values of its items.
 	Pick(gtk::DropDown, Vec<i32>),
 	/// A line of text without a value.
@@ -82,6 +97,7 @@ impl Input {
 	fn value(&self) -> String {
 		match self {
 			Input::Text(e, _) => e.text().to_string(),
+			Input::Spin(s) => s.value_as_int().to_string(),
 			Input::Pick(d, values) => values
 				.get(d.selected() as usize)
 				.copied()
@@ -107,9 +123,11 @@ fn choice(labels: Vec<String>, selected: usize) -> gtk::DropDown {
 	d
 }
 
-/// An entry with a `▾` button listing `names`; choosing one fills the entry.
+/// An entry with a `▸` button listing `names`; choosing one fills the entry.
 fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
-	let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+	// Linked, so the button sits at the field's right edge as TI's does.
+	let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+	row.add_css_class("linked");
 	entry.set_hexpand(true);
 	row.append(entry);
 	let list = gtk::ListBox::new();
@@ -118,7 +136,7 @@ fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
 	}
 	let pop = gtk::Popover::builder().child(&list).build();
 	let button = gtk::MenuButton::builder()
-		.label("▾")
+		.child(&gtk::Label::new(Some("▸")))
 		.popover(&pop)
 		.sensitive(!names.is_empty())
 		.build();
@@ -172,12 +190,17 @@ async fn form(
 				inputs.push(input);
 				continue;
 			}
-			Input::Text(e, None) => e.clone().upcast(),
-			Input::Text(e, Some(names)) => named(e, names.clone()),
+			Input::Text(e, names) => named(e, names.clone()),
+			Input::Spin(s) => s.clone().upcast(),
 			Input::Pick(d, _) => d.clone().upcast(),
 		};
 		widget.set_widget_name(&text);
-		grid.attach(&gtk::Label::builder().label(&text).xalign(1.0).build(), 0, row, 1, 1);
+		let label = gtk::Label::builder()
+			.label(&text)
+			.xalign(1.0)
+			.css_classes(["dim-label"])
+			.build();
+		grid.attach(&label, 0, row, 1, 1);
 		grid.attach(&widget, 1, row, 1, 1);
 		first.get_or_insert(widget);
 		inputs.push(input);
@@ -207,7 +230,7 @@ async fn form(
 				win.close();
 			}
 			Err(field) => {
-				let message = format!("{EMPTY}\nField: {field}");
+				let message = format!("{EMPTY}\n{field}");
 				glib::spawn_future_local(async move {
 					super::dialogs::ask(&win, "Input Error", &message, &["OK"], 0).await;
 				});

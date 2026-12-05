@@ -29,7 +29,10 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	check(text.contains("Lower Bound:") && text.contains("μ:"), || text.clone())?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	let error = c.h.answer("Input Error", "OK")?;
-	check(error.contains("Upper Bound:"), || error.clone())?;
+	check(
+		error.contains("Required field is empty!\nField # 2:\n  Upper Bound:"),
+		|| error.clone(),
+	)?;
 	fill(&dlg, "Upper Bound:", "1.96")?;
 	c.h.shot("calc-dialog-normcdf.png")?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();

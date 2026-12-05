@@ -191,15 +191,16 @@ impl Dialog {
 	}
 
 	/// The command TI enters for these values (one per shown field, as typed; a choice as its number). An empty
-	/// field that may not stay empty is an error naming it.
+	/// field that may not stay empty is an error naming it as TI's Input Error does: `Field # 2:\n  Upper Bound:`.
 	pub fn command(&self, stages: &[i32], values: &[String]) -> Result<String, String> {
 		let shown = self.shown(stages);
 		let mut args: Vec<&str> = Vec::new();
 		let mut store = None;
-		for (f, v) in shown.iter().zip(values) {
+		let inputs = shown.iter().zip(values).filter(|(f, _)| f.kind != Kind::Note);
+		for (n, (f, v)) in (1..).zip(inputs) {
 			let v = v.trim();
-			if v.is_empty() && !f.optional && f.kind != Kind::Note {
-				return Err(f.label.clone());
+			if v.is_empty() && !f.optional {
+				return Err(format!("Field # {n}:\n  {}", f.label));
 			}
 			match f.kind {
 				Kind::Note => {}
@@ -260,7 +261,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -274,7 +275,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -288,7 +289,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -302,7 +303,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -316,7 +317,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -330,7 +331,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Iterations:", Kind::Value).default("64"),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
@@ -345,7 +346,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -359,7 +360,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -376,7 +377,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("Y List:", Kind::List),
 			field("X# List:", Kind::List).repeat(10),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 		],
 	},
 	Dialog {
@@ -387,7 +388,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -401,7 +402,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -415,7 +416,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field("Category List:", Kind::List).optional(),
 			field("Include Categories:", Kind::List).optional(),
@@ -429,7 +430,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Iterations:", Kind::Value).default("8"),
 			field("Period:", Kind::Value).optional(),
 			field("Category List:", Kind::List).optional(),
@@ -801,7 +802,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			field(
 				"Alternate Hyp:",
@@ -821,7 +822,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("Y List:", Kind::List),
 			field("X# List:", Kind::List).repeat(10),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 		],
 	},
 	Dialog {
@@ -993,7 +994,7 @@ pub const DIALOGS: &[Dialog] = &[
 		fields: &[
 			field("X List:", Kind::List),
 			field("Y List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("Frequency List:", Kind::Value).default("1"),
 			// left out: Interval: (not shown in the Calculator)
 			field("X Value:", Kind::Value).stats(),
@@ -1012,7 +1013,7 @@ pub const DIALOGS: &[Dialog] = &[
 			field("Y List:", Kind::List),
 			field("X# List:", Kind::List).repeat(10),
 			field("X Values List:", Kind::List),
-			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Save RegEqn to:", Kind::RegEqn).default("f1").optional(),
 			field("C Level:", Kind::Value).default("0.95").optional(),
 		],
 	},
@@ -1058,7 +1059,7 @@ mod tests {
 		let n = find("normCdf").unwrap();
 		let v = n.shown(&[]).iter().map(|f| f.default.to_owned()).collect::<Vec<_>>();
 		assert_eq!(v, ["-∞", "", "0", "1"]);
-		assert_eq!(n.command(&[], &v), Err("Upper Bound:".to_owned()));
+		assert_eq!(n.command(&[], &v), Err("Field # 2:\n  Upper Bound:".to_owned()));
 		assert_eq!(
 			n.command(&[], &values(&["-∞", "1.96", "0", "1"])).unwrap(),
 			"normCdf(-∞,1.96,0,1)"
