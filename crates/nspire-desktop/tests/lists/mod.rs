@@ -100,3 +100,54 @@ pub fn editor_lists(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// A list stored in a Calculator rewrites the column named after it; a list named in a column is a variable the
+/// Calculator reads.
+pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	focus_main(c)?;
+	type_keys(c, "1\r2\r")?;
+	c.wait("column A", || stored(&t).is_ok_and(|s| s.columns[0].cells.len() == 2))?;
+	for _ in 0..4 {
+		c.h.xdotool(&["key", "Up"])?;
+	}
+	type_keys(c, "xs\r")?;
+	c.wait("name", || {
+		stored(&t).is_ok_and(|s| s.columns[0].name.as_deref() == Some("xs"))
+	})?;
+	t.insert_page();
+	t.insert_app(NewApp::Calculator);
+	c.wait("page 1.2", || {
+		t.page() == PageId { problem: 0, page: 1 } && t.calc_view().is_some()
+	})?;
+	let (_, sum) = calc_type(c, "sum(xs)", false)?;
+	check(sum == "3", || format!("the Calculator reads the column: {sum}"))?;
+	calc_type(c, "xs:={7,8,9}", false)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("Lists page again", || t.lists_view().is_some())?;
+	c.wait("the column follows", || {
+		stored(&t).is_ok_and(|s| data(&s, 0) == [(1, "7".into()), (2, "8".into()), (3, "9".into())])
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 0))))?;
+	let v = t.lists_view().ok_or("lists")?;
+	check(model_cell(&v.sheet(), 0, 3) == Some("9".into()), || {
+		"the view shows the new list".into()
+	})?;
+	// A second column named after the same list: TI's Link Error, and the column stays unnamed.
+	v.select(nspire_desktop::model::lists::Selection::at(Pos::new(1, NAME_ROW)));
+	focus_main(c)?;
+	type_keys(c, "xs\r")?;
+	c.h.answer("Link Error", "OK")?;
+	check(stored(&t)?.columns[1].name.is_none(), || "B was named".into())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn model_cell(s: &Spreadsheet, col: usize, row: u32) -> Option<String> {
+	s.columns.get(col)?.cell(row).map(|c| c.data.clone())
+}
