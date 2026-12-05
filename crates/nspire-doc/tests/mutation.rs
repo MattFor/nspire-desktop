@@ -51,6 +51,12 @@ fn read_all(doc: &Document) {
 							}
 						}
 					}
+					Ok(App::Graphs(g)) => {
+						let _ = (&g.mode, &g.window, &g.objects, &g.images);
+						for f in &g.functions {
+							let _ = format!("{f:?}");
+						}
+					}
 					Ok(App::Calculator(c)) => {
 						let _ = c.entry_line_expr();
 						for e in &c.entries {

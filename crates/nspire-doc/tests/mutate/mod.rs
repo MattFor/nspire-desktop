@@ -2,14 +2,15 @@
 //! deleted, duplicated, moved or renamed, values swapped for huge, negative or empty ones, also inside the nested
 //! r2dtotree a Notes page holds as text.
 
-use nspire_doc::apps::{CalculatorEdit, HistoryEntry, Inline, MathBox, NotesEdit, Paragraph, chem_box};
+use nspire_doc::apps::{CalculatorEdit, GraphsEdit, HistoryEntry, Inline, MathBox, NotesEdit, Paragraph, chem_box};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::xml::{self, Element, Node};
 use nspire_doc::{Document, Edit, NewApp, PageId, PaneId};
 use nspire_tns::{Package, RawEntry};
 
 /// A document with content in every view: a Notes page with math boxes with and without a stored result and a
-/// chem box, a Calculator with history, Lists & Spreadsheet, Python, Program Editor and Lua pages, a variable.
+/// chem box, a Calculator with history, Lists & Spreadsheet, Python, Program Editor, Lua and Graphs (two
+/// functions) pages, a variable.
 #[allow(clippy::unwrap_used)]
 pub fn seed() -> Vec<u8> {
 	let mut doc = Document::new(NewApp::Notes);
@@ -27,6 +28,7 @@ pub fn seed() -> Vec<u8> {
 		NewApp::Lua {
 			source: "function on.paint(gc) gc:drawString(\"hi\", 10, 10) end".into(),
 		},
+		NewApp::Graphs,
 	];
 	for (i, app) in apps.into_iter().enumerate() {
 		let at = PageId {
@@ -54,6 +56,13 @@ pub fn seed() -> Vec<u8> {
 	for (i, d) in [("1/3", "0.333333"), ("x^2=4", "x^2=4")] {
 		let edit = CalculatorEdit::Push(HistoryEntry::new(i, d).with_full(d));
 		doc.apply(Edit::Calculator { pane: pane(1), edit }).unwrap();
+	}
+	for (name, f) in [("f1", "x^2"), ("f2", "1/(x-2)")] {
+		let edit = GraphsEdit::SetFunction {
+			name: name.into(),
+			expr: num(f),
+		};
+		doc.apply(Edit::Graphs { pane: pane(6), edit }).unwrap();
 	}
 	let variable = Variable::new("a", VarKind::String, "\"x\"");
 	doc.apply(Edit::SetVariable { problem: 0, variable }).unwrap();

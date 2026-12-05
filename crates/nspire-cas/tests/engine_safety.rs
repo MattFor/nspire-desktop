@@ -26,6 +26,8 @@ fn document_text_runs_no_engine_code() {
 		// A backslash ended Giac's string early.
 		r#"{"\","),write(char(99),1)//",x}"#,
 		r#""\""#,
+		// A name starting with U+0001 would reach Giac unmangled (the translator's internal calls).
+		"\u{1}write(char(100),1)",
 	] {
 		let Ok(e) = nspire_math::parse(entry) else { continue };
 		let start = Instant::now();
