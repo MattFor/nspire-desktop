@@ -80,11 +80,17 @@ def __import__(name, globals=None, locals=None, fromlist=(), level=0):
 
 
 def print(*args, sep=' ', end='\n', file=None):
-	s = (' ' if sep is None else sep).join([str(a) for a in args]) + ('\n' if end is None else end)
-	if file is None:
-		_send(repr(('o', s)))
+	s = str(args[0]) if len(args) == 1 else (' ' if sep is None else sep).join([str(a) for a in args])
+	end = '\n' if end is None else end
+	if file is not None:
+		file.write(s + end)
+	elif len(s) <= 65536:
+		_send(repr(('o', s + end)))
 	else:
-		file.write(s)
+		# A huge line goes in pieces: joined with end and repr'd whole, it needs two more full copies in the heap.
+		for i in range(0, len(s), 65536):
+			_send(repr(('o', s[i:i + 65536])))
+		_send(repr(('o', end)))
 
 
 def input(prompt=''):
