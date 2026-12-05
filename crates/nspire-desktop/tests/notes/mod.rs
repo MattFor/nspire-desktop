@@ -8,6 +8,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_colors", editor_notes_colors),
 	("editor_notes_fonts", editor_notes_fonts),
 	("editor_notes_templates", editor_notes_templates),
+	("editor_notes_comments", editor_notes_comments),
 ];
 
 /// The first paragraph's text runs with their formats.
@@ -149,6 +150,65 @@ fn editor_notes_colors(c: &Ctx) -> Result<(), String> {
 	let v = t.notes_view().ok_or("notes")?;
 	v.flush();
 	check(!t.dirty(), || "showing the colours edited the page".into())?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Insert ▸ Comment ▸ Teacher and Reviewer (ui-reference 12.13, 12.13.1): TI's bold brackets around the caret,
+/// typing between them in the plain format, Undo, Redo and a reopened copy.
+fn editor_notes_comments(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	let b = v.buffer();
+	b.insert_at_cursor("before ");
+	activate_with(c, "notes-comment", "Teacher")?;
+	b.insert_at_cursor("teacher note");
+	// At the start, where the text after the caret is plain.
+	b.place_cursor(&b.start_iter());
+	activate_with(c, "notes-comment", "Reviewer")?;
+	b.insert_at_cursor("ok");
+	v.flush();
+	let marked = |n: &Notes| -> Vec<(String, bool)> { runs(n).into_iter().map(|(s, f)| (s, f.bold)).collect() };
+	let want: Vec<(String, bool)> = [
+		("[Reviewer: ", true),
+		("ok ", false),
+		("] ", true),
+		("before ", false),
+		("[Teacher: ", true),
+		("teacher note ", false),
+		("] ", true),
+	]
+	.map(|(s, b)| (s.to_owned(), b))
+	.into();
+	let n = stored_notes(&t)?;
+	check(marked(&n) == want, || format!("{:?}", marked(&n)))?;
+	check(n.formats.len() == 2, || format!("{} format entries", n.formats.len()))?;
+	c.h.pump(100);
+	c.h.shot("notes-comments.png")?;
+	keep_sample(&t, "notes-comments")?;
+	w.activate("undo");
+	c.wait("comments undone", || {
+		stored_notes(&t).is_ok_and(|n| n.plain_text().is_empty())
+	})?;
+	w.activate("redo");
+	c.wait("comments redone", || stored_notes(&t).is_ok_and(|n| marked(&n) == want))?;
+	let path = c.docs.join("Comments.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	check(stored_notes(&t).is_ok_and(|n| marked(&n) == want), || {
+		"the comments were not saved".into()
+	})?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }

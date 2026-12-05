@@ -73,7 +73,13 @@ pub const MENU: &[Item] = &[
 					Off("Vector"),
 				],
 			),
-			Sub("Comment", &[Off("Teacher"), Off("Reviewer")]),
+			Sub(
+				"Comment",
+				&[
+					Action("Teacher", "notes-comment::Teacher"),
+					Action("Reviewer", "notes-comment::Reviewer"),
+				],
+			),
 			Off("Slider"),
 		],
 	),

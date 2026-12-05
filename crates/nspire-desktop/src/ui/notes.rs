@@ -475,6 +475,15 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		}
 	});
 	out.push(("notes-size", a));
+	let a = gio::SimpleAction::new("notes-comment", Some(glib::VariantTy::STRING));
+	let weak = w.clone();
+	a.connect_activate(move |_, p| {
+		let role = p.and_then(glib::Variant::get::<String>);
+		if let (Some(v), Some(role)) = (current_view(&weak), role.filter(|r| r == "Teacher" || r == "Reviewer")) {
+			v.insert_comment(&role);
+		}
+	});
+	out.push(("notes-comment", a));
 	for (name, template) in TEMPLATES {
 		let a = gio::SimpleAction::new(name, None);
 		let w = w.clone();
@@ -522,6 +531,7 @@ pub fn enabled(notes: bool, template: Option<Template>) -> impl Iterator<Item = 
 		"notes-size",
 		"notes-grow",
 		"notes-shrink",
+		"notes-comment",
 	]
 	.map(|n| (n, notes))
 	.into_iter()
@@ -971,6 +981,37 @@ impl NotesView {
 			it.forward_char();
 		}
 		seen.or_else(|| Some(pick(self.typing.get().0)))
+	}
+
+	/// Insert ▸ Comment ▸ Teacher or Reviewer: a bold `[Teacher: ` and `] ` around the caret, which types in the
+	/// format around them (ui-reference 12.13, tns-format 7.1).
+	pub fn insert_comment(&self, role: &str) {
+		let v = self.target();
+		if !Rc::ptr_eq(&v.0, &self.0) {
+			return v.insert_comment(role);
+		}
+		if !self.view.is_editable() || self.in_box.get() {
+			return;
+		}
+		let typing = self.typing.get();
+		let bold = TextFormat { bold: true, ..typing.0 };
+		self.buffer.begin_user_action();
+		self.buffer.delete_selection(true, true);
+		for (text, format) in [
+			(format!("[{role}: "), bold),
+			(" ".to_owned(), typing.0),
+			("] ".to_owned(), bold),
+		] {
+			self.typing.set((format, TextStyle::Word, None));
+			self.buffer.insert_at_cursor(&text);
+		}
+		self.buffer.end_user_action();
+		let mut at = self.buffer.iter_at_mark(&self.buffer.get_insert());
+		at.backward_chars(3);
+		self.buffer.place_cursor(&at);
+		self.typing.set((typing.0, TextStyle::Word, None));
+		self.sync();
+		self.view.grab_focus();
 	}
 
 	/// The page's template.
