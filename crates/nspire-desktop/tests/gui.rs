@@ -9,6 +9,7 @@
 
 mod common;
 mod frame;
+mod geometry;
 mod graphs;
 mod lists;
 mod notes;
@@ -4031,6 +4032,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("utilities_template_fields", utilities::utilities_template_fields),
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
+		("editor_geometry", geometry::editor_geometry),
 		("qa_hostile_documents", qa::hostile_documents),
 		("qa_shell_blocks", qa::shell_blocks),
 		("qa_window_sizes", qa::window_sizes),

@@ -1,7 +1,7 @@
 //! Geometry pages (`TI.GeoGrapher` with `gg:fig/gg:mode` 2, TI's Plane Geometry view): the figure read from
 //! TI's construction (`gg:fig/gg:objs`). Graphs and Geometry are one engine with two views, so the page is also a
 //! [`super::Graphs`] view; this one keeps what plane geometry needs: each object's class (`point`), constructor
-//! (`point_`, `seg_pp`, `pton_l`), parents, parameters and attributes, and the page's scale.
+//! (`point_`, `pton_l`, `seg_pp`, `circle_p` with its radius `r`), parents, parameters and attributes, and the page's scale.
 
 use std::collections::HashMap;
 
@@ -144,6 +144,9 @@ impl Geometry {
 			let def = match o.constructor.as_str() {
 				"point_" => o.at.map(|[x, y]| Def::Point(Pt::new(x, y))),
 				"pton_l" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
+				"circle_p" => p(0)
+					.zip(o.param("r"))
+					.map(|(centre, radius)| Def::CircleRadius { centre, radius }),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
 				"triangle_ppp" => pp().zip(p(2)).map(|((a, b), c)| Def::Triangle(a, b, c)),
 				_ => Construct::ALL.iter().find(|c| c.ti().1 == o.constructor).and_then(|c| {
@@ -181,19 +184,16 @@ pub enum Construct {
 	Ray,
 	/// From a point to another.
 	Vector,
-	/// Centre and a point on it.
-	Circle,
 	/// Three corners.
 	Triangle,
 }
 
 impl Construct {
-	const ALL: [Construct; 6] = [
+	const ALL: [Construct; 5] = [
 		Construct::Line,
 		Construct::Segment,
 		Construct::Ray,
 		Construct::Vector,
-		Construct::Circle,
 		Construct::Triangle,
 	];
 
@@ -204,7 +204,6 @@ impl Construct {
 			Construct::Segment => "Segment",
 			Construct::Ray => "Ray",
 			Construct::Vector => "Vector",
-			Construct::Circle => "Circle",
 			Construct::Triangle => "Triangle",
 		}
 	}
@@ -215,13 +214,13 @@ impl Construct {
 	}
 
 	/// (class, constructor) as TI writes them.
+	// ponytail: line_pp, ray_pp and vec_pp follow seg_pp; TI run 2 saves them (facts/geometry.md).
 	fn ti(self) -> (&'static str, &'static str) {
 		match self {
 			Construct::Line => ("line", "line_pp"),
 			Construct::Segment => ("segment", "seg_pp"),
 			Construct::Ray => ("ray", "ray_pp"),
 			Construct::Vector => ("vector", "vec_pp"),
-			Construct::Circle => ("circle", "circle_pp"),
 			Construct::Triangle => ("triangle", "triangle_ppp"),
 		}
 	}
@@ -232,10 +231,6 @@ impl Construct {
 			(Construct::Segment, [a, b]) => Def::Segment(*a, *b),
 			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
 			(Construct::Vector, [a, b]) => Def::Vector(*a, *b),
-			(Construct::Circle, [c, t]) => Def::Circle {
-				centre: *c,
-				through: *t,
-			},
 			(Construct::Triangle, [a, b, c]) => Def::Triangle(*a, *b, *c),
 			_ => return None,
 		})
@@ -256,6 +251,13 @@ pub enum GeometryEdit {
 		on: u32,
 		/// Page units, y up.
 		at: [f64; 2],
+	},
+	/// A circle with a centre and a radius, as TI's Circle tool makes it (`circle_p`).
+	AddCircle {
+		/// The centre point's id.
+		centre: u32,
+		/// Page units.
+		radius: f64,
 	},
 	/// An object built on points.
 	Add {
@@ -280,6 +282,9 @@ pub enum GeometryEdit {
 /// The stored colours of new objects (bit 16 flipped, as TI writes them).
 const POINT_COLOUR: u32 = 0x01_0000;
 const LINE_COLOUR: u32 = 0x01_0000;
+/// The fill of a new circle (no fill).
+// ponytail: read from a TI 6.3 circle; a new triangle is taken to be the same until TI run 2 saves one.
+const NO_FILL: u32 = 268_435_199;
 /// One handheld pixel in page units.
 const PX: f64 = 16.0 / 159.0;
 /// A one-line label's height.
@@ -337,8 +342,8 @@ fn append(objs: &mut Element, ns: &Ns, body: &str) -> Result<(), Error> {
 fn point_xml(p: &str, id: u32, ctor: &str, at: Pt) -> String {
 	format!(
 		"<{p}:point><{p}:id>{id}</{p}:id>{ctor}<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:acol>{POINT_COLOUR}</{p}:acol>\
-		<{p}:adst>0</{p}:adst><{p}:ansy>0</{p}:ansy><{p}:asho>1</{p}:asho><{p}:aloc>0</{p}:aloc><{p}:xx>0</{p}:xx>\
-		<{p}:xy>0</{p}:xy><{p}:qy>0</{p}:qy><{p}:qr>0</{p}:qr><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:point>",
+		<{p}:adst>0</{p}:adst><{p}:ansy>0</{p}:ansy><{p}:asho>1</{p}:asho><{p}:aloc>0</{p}:aloc>\
+		<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:point>",
 		x = n(at.x),
 		y = n(at.y),
 		t = tail(p),
@@ -392,6 +397,22 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			);
 			append(objs_mut(w, ns)?, ns, &body)
 		}
+		GeometryEdit::AddCircle { centre, radius } => {
+			if !page.objects.iter().any(|o| o.id == centre && o.class == "point") {
+				return Err(invalid(format!("no point {centre}")));
+			}
+			if !(radius.is_finite() && radius > 0.0) {
+				return Err(invalid("a circle needs a radius above 0"));
+			}
+			let body = format!(
+				"<{p}:circle><{p}:id>{next}</{p}:id><{p}:par>{centre} </{p}:par><{p}:circle_p><{p}:r>{r}</{p}:r></{p}:circle_p>\
+				<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth>\
+				<{p}:asho>1</{p}:asho><{p}:aces>0</{p}:aces><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:circle>",
+				r = n(radius),
+				t = tail(&p)
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
 		GeometryEdit::Add { kind, parents } => {
 			let points = parents
 				.iter()
@@ -408,7 +429,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			let par: String = parents.iter().map(|id| format!("{id} ")).collect();
 			let attrs = match kind {
 				Construct::Triangle => format!(
-					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>16777215</{p}:afco><{p}:apst>0</{p}:apst>\
+					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
 				_ => format!(
@@ -511,6 +532,15 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			Ok(())
 		}
 	}
+}
+
+/// A new Geometry page, as TI 6.3 writes it.
+pub(crate) fn new_widget(guid: &str) -> Result<Element, Error> {
+	let text = include_str!("geometry-empty.xml").replace("{GUID}", guid);
+	xml::parse(&text).map(|d| d.root).map_err(|error| Error::Xml {
+		entry: "Geometry".into(),
+		error,
+	})
 }
 
 /// Writes every point's position from `fig` (and a moved point on a line's `t`), and moves the names with them.

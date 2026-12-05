@@ -13,7 +13,7 @@ use nspire_doc::apps::{App, AppKind, NewApp};
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
 
 use super::window::{WeakWindow, Window};
-use super::{calc, dialogs, graphs, lists, notes, preview, program, python};
+use super::{calc, dialogs, geometry, graphs, lists, notes, preview, program, python};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
 
@@ -42,6 +42,7 @@ enum View {
 	Python(python::EditorView),
 	Shell(python::ShellView),
 	Graphs(graphs::GraphsView),
+	Geometry(geometry::GeometryView),
 	Lists(lists::ListsView),
 	Program(program::ProgramView),
 	Other(gtk::Widget),
@@ -55,6 +56,7 @@ impl View {
 			View::Python(v) => v.root.clone().upcast(),
 			View::Shell(v) => v.root.clone().upcast(),
 			View::Graphs(v) => v.root.clone().upcast(),
+			View::Geometry(v) => v.root.clone().upcast(),
 			View::Lists(v) => v.root.clone().upcast(),
 			View::Program(v) => v.root.clone().upcast(),
 			View::Other(w) => w.clone(),
@@ -885,6 +887,9 @@ impl DocTab {
 				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
 				Ok(App::PythonEditor(p)) => View::Python(python::EditorView::new(self, id, &p)),
 				Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
+				Ok(App::Graphs(g)) if g.mode.as_deref() == Some("2") => {
+					View::Geometry(geometry::GeometryView::new(self, id))
+				}
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
 				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s)),
 				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
@@ -970,6 +975,7 @@ impl DocTab {
 			}
 			Some(View::Shell(v)) => v.focus(),
 			Some(View::Graphs(v)) => v.focus(),
+			Some(View::Geometry(v)) => v.focus(),
 			Some(View::Lists(v)) => v.focus(),
 			_ => {}
 		}
@@ -991,6 +997,7 @@ impl DocTab {
 		for (key, label, action) in [
 			("1", "Add Calculator", "win.insert-calculator"),
 			("2", "Add Graphs", "win.insert-graphs"),
+			("3", "Add Geometry", "win.insert-geometry"),
 			("4", "Add Lists & Spreadsheet", "win.insert-lists"),
 			("6", "Add Notes", "win.insert-notes"),
 			("9", "Add Program Editor", "win.insert-program"),
@@ -1014,6 +1021,7 @@ impl DocTab {
 			let action = match key.to_unicode().map(|c| c.to_ascii_lowercase()) {
 				Some('1') => "insert-calculator",
 				Some('2') => "insert-graphs",
+				Some('3') => "insert-geometry",
 				Some('4') => "insert-lists",
 				Some('6') => "insert-notes",
 				Some('9') => "insert-program",
@@ -1384,6 +1392,14 @@ impl DocTab {
 		}
 	}
 
+	/// The active Geometry view, if it is one.
+	pub fn geometry_view(&self) -> Option<geometry::GeometryView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Geometry(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
 	/// The Shell views on the current page.
 	pub fn shell_views(&self) -> Vec<python::ShellView> {
 		self.views
@@ -1464,6 +1480,9 @@ impl DocTab {
 			AppKind::Calculator => Some(calc_menu(crate::model::calcmenu::MENU, "calc-menu")),
 			AppKind::Notes => Some(calc_menu(crate::model::mathbox::MENU, "calc-menu")),
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
+			AppKind::Graphs if self.geometry_view().is_some() => {
+				Some(calc_menu(crate::model::geometrymenu::MENU, "geometry-menu"))
+			}
 			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
 			AppKind::Lists => Some(calc_menu(crate::model::lists::MENU, "lists-menu")),
 			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),

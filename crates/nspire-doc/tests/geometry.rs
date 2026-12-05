@@ -42,7 +42,7 @@ fn point_at(doc: &Document, id: u32) -> Pt {
 
 /// A triangle ABC with side AB as a segment, as TI's tools leave it.
 fn triangle() -> (Document, [u32; 5]) {
-	let mut doc = Document::new(NewApp::Graphs);
+	let mut doc = Document::new(NewApp::Geometry);
 	let a = edit(&mut doc, GeometryEdit::AddPoint { at: [40.0, 30.0] });
 	let b = edit(&mut doc, GeometryEdit::AddPoint { at: [48.0, 30.0] });
 	let c = edit(&mut doc, GeometryEdit::AddPoint { at: [44.0, 36.0] });
@@ -65,9 +65,13 @@ fn triangle() -> (Document, [u32; 5]) {
 
 #[test]
 fn a_new_page_holds_only_the_analytic_window() {
-	let doc = Document::new(NewApp::Graphs);
+	let doc = Document::new(NewApp::Geometry);
 	let g = page(&doc);
 	assert_eq!((g.scale, g.unit.as_str()), (1.0, "cm"));
+	assert_eq!(g.view, Some([33.9622641509434, 59.9245283018868]), "TI 6.3's new page");
+	assert!(g.scale_bar);
+	let graphs = doc.pane(PANE).expect("pane").app();
+	assert!(matches!(graphs, Ok(nspire_doc::apps::App::Graphs(ref v)) if v.mode.as_deref() == Some("2")));
 	assert_eq!(g.objects.len(), 21);
 	let window = |c: &str| nspire_doc::apps::ANALYTIC.contains(&c) || ["label", "number", "text"].contains(&c);
 	assert!(g.objects.iter().all(|o| window(&o.class)));
@@ -289,10 +293,8 @@ fn edits_refuse_what_ti_cannot_build() {
 			kind: Construct::Segment,
 			parents: vec![a, a],
 		},
-		GeometryEdit::Add {
-			kind: Construct::Circle,
-			parents: vec![a, s],
-		},
+		GeometryEdit::AddCircle { centre: s, radius: 1.0 },
+		GeometryEdit::AddCircle { centre: a, radius: 0.0 },
 		GeometryEdit::AddPoint { at: [f64::NAN, 0.0] },
 		GeometryEdit::AddPointOn {
 			on: s,
@@ -379,4 +381,27 @@ fn corpus_figures_read_and_undo_to_the_original() {
 		}
 	}
 	eprintln!("{panes} Graphs & Geometry panes");
+}
+
+#[test]
+fn a_circle_is_a_centre_and_a_radius() {
+	let (mut doc, [a, ..]) = triangle();
+	let c = edit(&mut doc, GeometryEdit::AddCircle { centre: a, radius: 2.0 });
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	assert!(xml.contains(&format!(
+		"<gg:circle><gg:id>{c}</gg:id><gg:par>{a} </gg:par><gg:circle_p><gg:r>2</gg:r></gg:circle_p>\
+		<gg:alco>65536</gg:alco><gg:afco>268435199</gg:afco>"
+	)));
+	edit(&mut doc, GeometryEdit::Move(vec![(a, [41.0, 31.0])]));
+	let g = page(&doc);
+	let (fig, ti) = g.figure();
+	let i = ti.iter().position(|&t| t == c).expect("in the figure");
+	assert_eq!(
+		fig.shapes()[i],
+		Some(Shape::Circle {
+			centre: Pt::new(41.0, 31.0),
+			radius: 2.0
+		})
+	);
+	keep(&doc, "zzgeo-rt-circle");
 }

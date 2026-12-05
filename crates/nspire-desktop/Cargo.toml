@@ -14,6 +14,7 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
 nspire-basic = { path = "../nspire-basic" }
 nspire-cas = { path = "../nspire-cas" }
 nspire-doc = { path = "../nspire-doc" }
+nspire-geo = { path = "../nspire-geo" }
 nspire-link = { path = "../../../nspire-driver/crates/nspire-link" }
 nspire-math = { path = "../nspire-math" }
 nspire-plot = { path = "../nspire-plot" }

@@ -1,0 +1,750 @@
+//! The Geometry page, TI's Plane Geometry view: the figure drawn with cairo in page units, names and measurements
+//! as labels over it. The pointer selects objects and drags points (a dragged segment, line or shape moves the free
+//! points it rests on); the Point, Segment, Line, Ray, Vector, Circle and Triangle tools build objects with clicks
+//! as TI's do, taking a point under the pointer or making a new one. The Circle tool takes a centre, then a click
+//! for the radius. A name typed right after a point is placed labels it. Every finished action is one undo step in
+//! the document.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+use nspire_doc::apps::{Construct, Geometry, GeometryEdit};
+use nspire_doc::{Edit, PaneId};
+use nspire_geo::{Figure, Id, Pt, Shape};
+
+use super::editor::{DocTab, WeakTab};
+
+/// The width of TI's page in page units: 318 handheld pixels of 16/159 units.
+const PAGE_W: f64 = 32.0;
+/// How near the pointer must be to take an object, in widget pixels.
+const NEAR: f64 = 7.0;
+
+/// What a click on the page does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+	/// Select and drag.
+	Pointer,
+	/// Points & Lines ▸ Point.
+	Point,
+	/// Points & Lines ▸ Segment.
+	Segment,
+	/// Points & Lines ▸ Line.
+	Line,
+	/// Points & Lines ▸ Ray.
+	Ray,
+	/// Points & Lines ▸ Vector.
+	Vector,
+	/// Shapes ▸ Circle.
+	Circle,
+	/// Shapes ▸ Triangle.
+	Triangle,
+}
+
+impl Tool {
+	/// Points the tool takes, and what it builds from them.
+	fn build(self) -> Option<(usize, Construct)> {
+		Some(match self {
+			Tool::Segment => (2, Construct::Segment),
+			Tool::Line => (2, Construct::Line),
+			Tool::Ray => (2, Construct::Ray),
+			Tool::Vector => (2, Construct::Vector),
+			Tool::Triangle => (3, Construct::Triangle),
+			Tool::Pointer | Tool::Point | Tool::Circle => return None,
+		})
+	}
+}
+
+/// A drag in progress: the points that move and where they started.
+struct Drag {
+	start: Pt,
+	points: Vec<(u32, Pt)>,
+	moved: bool,
+}
+
+/// A Geometry pane. Clones share it.
+#[derive(Clone)]
+pub struct GeometryView(Rc<Inner>);
+
+/// Its widgets and state.
+pub struct Inner {
+	/// The pane's widget.
+	pub root: gtk::Overlay,
+	/// The drawing.
+	pub area: gtk::DrawingArea,
+	/// Names and measurements over the drawing.
+	marks: gtk::Fixed,
+	tab: WeakTab,
+	pane: PaneId,
+	page: RefCell<Option<Geometry>>,
+	figure: RefCell<Figure>,
+	/// TI's id of each figure object, by figure id.
+	ti: RefCell<Vec<u32>>,
+	tool: Cell<Tool>,
+	/// The points a tool has taken so far (TI ids).
+	taken: RefCell<Vec<u32>>,
+	selected: Cell<Option<u32>>,
+	pointer: Cell<Option<(f64, f64)>>,
+	drag: RefCell<Option<Drag>>,
+	/// The point placed last, which a typed name labels.
+	placed: Cell<Option<u32>>,
+	/// A name being typed for a point.
+	naming: RefCell<Option<(u32, String)>>,
+	labels: RefCell<Vec<gtk::Label>>,
+}
+
+impl std::ops::Deref for GeometryView {
+	type Target = Inner;
+
+	fn deref(&self) -> &Inner {
+		&self.0
+	}
+}
+
+/// TI's stored colour as drawn: bit 16 is flipped in the file (`0x0100FF` is blue); black is the theme's text colour.
+fn colour_of(stored: Option<u32>, fg: &gdk::RGBA) -> gdk::RGBA {
+	let rgb = stored.map_or(0, |v| v ^ 0x01_0000) & 0xFF_FFFF;
+	if rgb == 0 || rgb == 0x01_0000 {
+		return *fg;
+	}
+	let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
+	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
+}
+
+impl GeometryView {
+	/// The Geometry pane `pane` of `tab`'s document.
+	pub fn new(tab: &DocTab, pane: PaneId) -> GeometryView {
+		let area = gtk::DrawingArea::new();
+		area.set_hexpand(true);
+		area.set_vexpand(true);
+		area.set_focusable(true);
+		area.update_property(&[gtk::accessible::Property::Label("Geometry")]);
+		let marks = gtk::Fixed::new();
+		marks.set_can_target(false);
+		let root = gtk::Overlay::new();
+		root.set_child(Some(&area));
+		root.add_overlay(&marks);
+		let v = GeometryView(Rc::new(Inner {
+			root,
+			area,
+			marks,
+			tab: tab.downgrade(),
+			pane,
+			page: RefCell::new(None),
+			figure: RefCell::new(Figure::new()),
+			ti: RefCell::new(Vec::new()),
+			tool: Cell::new(Tool::Pointer),
+			taken: RefCell::new(Vec::new()),
+			selected: Cell::new(None),
+			pointer: Cell::new(None),
+			drag: RefCell::new(None),
+			placed: Cell::new(None),
+			naming: RefCell::new(None),
+			labels: RefCell::new(Vec::new()),
+		}));
+		let weak = Rc::downgrade(&v.0);
+		v.area.set_draw_func(move |_, cr, _, _| {
+			if let Some(v) = weak.upgrade() {
+				GeometryView(v).draw(cr);
+			}
+		});
+		v.add_pointer();
+		let keys = super::keypad::controller();
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
+			Some(v) => GeometryView(v).key(key, state),
+			None => glib::Propagation::Proceed,
+		});
+		v.area.add_controller(keys);
+		v.reload();
+		v
+	}
+
+	/// Re-read the page from the document.
+	pub fn reload(&self) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let page = tab.doc.borrow().pane(self.pane).and_then(|p| Geometry::of(&p)).ok();
+		let (figure, ti) = page.as_ref().map(Geometry::figure).unwrap_or_default();
+		*self.figure.borrow_mut() = figure;
+		*self.ti.borrow_mut() = ti;
+		*self.page.borrow_mut() = page;
+		if self.selected.get().is_some_and(|s| self.fig_id(s).is_none()) {
+			self.selected.set(None);
+		}
+		self.place_marks();
+		self.area.queue_draw();
+	}
+
+	fn fig_id(&self, ti: u32) -> Option<Id> {
+		self.ti.borrow().iter().position(|&t| t == ti)
+	}
+
+	fn view(&self) -> [f64; 2] {
+		self.page.borrow().as_ref().and_then(|p| p.view).unwrap_or([0.0, 0.0])
+	}
+
+	/// Widget pixels per page unit: the pane shows TI's page at its zoom.
+	fn k(&self) -> f64 {
+		f64::from(self.area.width().max(318)) / PAGE_W
+	}
+
+	/// The widget pixel of a page point.
+	pub fn px_of(&self, p: Pt) -> (f64, f64) {
+		let [vx, vy] = self.view();
+		let k = self.k();
+		((p.x - vx) * k, (vy - p.y) * k)
+	}
+
+	/// The page point of a widget pixel.
+	pub fn page_at(&self, x: f64, y: f64) -> Pt {
+		let [vx, vy] = self.view();
+		let k = self.k();
+		Pt::new(vx + x / k, vy - y / k)
+	}
+
+	fn draw(&self, cr: &gtk::cairo::Context) {
+		let k = self.k();
+		// Widget pixels per handheld pixel.
+		let hh = k * 16.0 / 159.0;
+		let fg = self.area.color();
+		let page = self.page.borrow();
+		let Some(page) = page.as_ref() else { return };
+		let shapes = self.figure.borrow().shapes();
+		let ti = self.ti.borrow();
+		let set = |c: &gdk::RGBA, alpha: f64| {
+			cr.set_source_rgba(f64::from(c.red()), f64::from(c.green()), f64::from(c.blue()), alpha);
+		};
+		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
+		cr.set_line_join(gtk::cairo::LineJoin::Round);
+		// Shapes first, points over them.
+		for pass in [false, true] {
+			for (i, s) in shapes.iter().enumerate() {
+				let (Some(s), Some(o)) = (s, page.objects.iter().find(|o| o.id == ti[i])) else {
+					continue;
+				};
+				if !o.shown || matches!(s, Shape::Point(_)) != pass {
+					continue;
+				}
+				let colour = colour_of(o.colour, &fg);
+				let selected = self.selected.get() == Some(o.id);
+				cr.set_line_width(hh * if selected { 2.0 } else { 1.0 });
+				set(&colour, 1.0);
+				match s {
+					Shape::Point(p) => {
+						let (x, y) = self.px_of(*p);
+						cr.new_sub_path();
+						cr.arc(x, y, hh * if selected { 3.5 } else { 2.5 }, 0.0, std::f64::consts::TAU);
+						let _ = cr.fill();
+					}
+					Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
+						let (lo, hi): (f64, f64) = match s {
+							Shape::Line(..) => (-1e4, 1e4),
+							Shape::Ray(..) => (0.0, 1e4),
+							_ => (0.0, 1.0),
+						};
+						// Long enough to leave the widget, short enough for cairo.
+						let span = (w + h) / k / a.dist(*b).max(1e-9);
+						let (p0, p1) = (*a + (*b - *a) * lo.max(-span), *a + (*b - *a) * hi.min(span + 1.0));
+						let ((x0, y0), (x1, y1)) = (self.px_of(p0), self.px_of(p1));
+						cr.move_to(x0, y0);
+						cr.line_to(x1, y1);
+						let _ = cr.stroke();
+						if matches!(s, Shape::Vector(..)) {
+							let ang = (y1 - y0).atan2(x1 - x0);
+							let len = 6.0 * hh;
+							cr.move_to(x1, y1);
+							cr.line_to(x1 - len * (ang - 0.4).cos(), y1 - len * (ang - 0.4).sin());
+							cr.line_to(x1 - len * (ang + 0.4).cos(), y1 - len * (ang + 0.4).sin());
+							cr.close_path();
+							let _ = cr.fill();
+						}
+					}
+					Shape::Circle { centre, radius } => {
+						let (x, y) = self.px_of(*centre);
+						cr.new_sub_path();
+						cr.arc(x, y, radius * k, 0.0, std::f64::consts::TAU);
+						let _ = cr.stroke();
+					}
+					Shape::Arc {
+						centre,
+						radius,
+						start,
+						sweep,
+					} => {
+						let (x, y) = self.px_of(*centre);
+						// y grows downwards on screen: angles turn the other way.
+						cr.new_sub_path();
+						if *sweep >= 0.0 {
+							cr.arc_negative(x, y, radius * k, -start, -(start + sweep));
+						} else {
+							cr.arc(x, y, radius * k, -start, -(start + sweep));
+						}
+						let _ = cr.stroke();
+					}
+					Shape::Polygon(v) => {
+						for (k, p) in v.iter().enumerate() {
+							let (x, y) = self.px_of(*p);
+							if k == 0 {
+								cr.move_to(x, y);
+							} else {
+								cr.line_to(x, y);
+							}
+						}
+						cr.close_path();
+						// Values above 24 bits (TI's 268435199) and white mean no fill.
+						let fill = o.fill.filter(|f| *f <= 0xFF_FFFF && f ^ 0x01_0000 != 0xFF_FFFF);
+						if let Some(f) = fill {
+							let fc = colour_of(Some(f), &fg);
+							set(&fc, 0.35);
+							let _ = cr.fill_preserve();
+							set(&colour, 1.0);
+						}
+						let _ = cr.stroke();
+					}
+				}
+			}
+		}
+		// The points a tool has taken, and a rubber band to the pointer.
+		if let (Some(&last), Some((px, py))) = (self.taken.borrow().last(), self.pointer.get())
+			&& let Some(Some(Shape::Point(p))) = self.fig_id(last).map(|i| shapes[i].clone())
+		{
+			let (x, y) = self.px_of(p);
+			set(&fg, 0.6);
+			cr.set_line_width(hh);
+			if self.tool.get() == Tool::Circle {
+				cr.new_sub_path();
+				cr.arc(x, y, (px - x).hypot(py - y), 0.0, std::f64::consts::TAU);
+			} else {
+				cr.move_to(x, y);
+				cr.line_to(px, py);
+			}
+			let _ = cr.stroke();
+		}
+	}
+
+	/// Put names and measurement texts where TI stores them, points' names following their points.
+	fn place_marks(&self) {
+		for l in self.labels.borrow_mut().drain(..) {
+			self.marks.remove(&l);
+		}
+		let page = self.page.borrow();
+		let Some(page) = page.as_ref() else { return };
+		let shapes = self.figure.borrow().shapes();
+		let ti = self.ti.borrow();
+		let point_at = |id: u32| match ti.iter().position(|&t| t == id).map(|i| &shapes[i]) {
+			Some(Some(Shape::Point(p))) => Some(*p),
+			_ => None,
+		};
+		let mut labels = Vec::new();
+		let naming = self.naming.borrow();
+		let mut put = |text: &str, at: Pt| {
+			let l = gtk::Label::new(Some(text));
+			l.add_css_class("geometry-label");
+			let (x, y) = self.px_of(at);
+			// TI stores a text's top left corner.
+			self.marks.put(&l, x, y);
+			labels.push(l);
+		};
+		if let Some((id, text)) = naming.as_ref()
+			&& let Some(p) = point_at(*id)
+		{
+			put(text, p);
+		}
+		for o in page
+			.objects
+			.iter()
+			.filter(|o| o.shown && matches!(o.class.as_str(), "label" | "text"))
+		{
+			let Some(text) = o.text.as_deref().filter(|t| !t.is_empty()) else {
+				continue;
+			};
+			if naming.as_ref().is_some_and(|(id, _)| o.parents == [*id]) {
+				continue;
+			}
+			// Names and measurements only; the analytic window's labels belong to Graphs.
+			let owner = o.parents.first().and_then(|p| page.objects.iter().find(|q| q.id == *p));
+			if owner.is_none_or(|q| {
+				nspire_doc::apps::ANALYTIC.contains(&q.class.as_str())
+					|| q.class == "number" && q.constructor == "axisval"
+					|| q.constructor == "axistic"
+			}) {
+				continue;
+			}
+			// A name hangs at its point plus its offset; other texts stay where TI put them.
+			let at = match (o.constructor.as_str(), o.parents.first().and_then(|&p| point_at(p))) {
+				("lbl_p", Some(p)) => Some(p + Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0))),
+				_ => o.at.map(|[x, y]| Pt::new(x, y)),
+			};
+			if let Some(at) = at {
+				put(text, at);
+			}
+		}
+		drop(put);
+		*self.labels.borrow_mut() = labels;
+	}
+
+	/// The shown object under widget pixel `(x, y)` (TI id): a point first, then an outline, then a filled shape.
+	fn hit(&self, x: f64, y: f64, points_only: bool) -> Option<u32> {
+		let at = self.page_at(x, y);
+		let k = self.k();
+		let shapes = self.figure.borrow().shapes();
+		let ti = self.ti.borrow();
+		let near = |want: &dyn Fn(&Shape) -> bool| {
+			shapes
+				.iter()
+				.enumerate()
+				.filter_map(|(i, s)| Some((i, s.as_ref()?)))
+				.filter(|(i, s)| want(s) && self.shown(ti[*i]))
+				.map(|(i, s)| (i, s.distance(at) * k))
+				.filter(|(_, d)| *d <= NEAR)
+				.min_by(|a, b| a.1.total_cmp(&b.1))
+				.map(|(i, _)| ti[i])
+		};
+		near(&|s| matches!(s, Shape::Point(_)))
+			.or_else(|| {
+				if points_only {
+					None
+				} else {
+					near(&|s| !matches!(s, Shape::Point(_)))
+				}
+			})
+			.or_else(|| {
+				(!points_only)
+					.then(|| shapes.iter().enumerate().rev())
+					.into_iter()
+					.flatten()
+					.find(|(i, s)| s.as_ref().is_some_and(|s| s.contains(at)) && self.shown(ti[*i]))
+					.map(|(i, _)| ti[i])
+			})
+	}
+
+	fn class(&self, ti: u32) -> Option<String> {
+		let page = self.page.borrow();
+		page.as_ref()?
+			.objects
+			.iter()
+			.find(|o| o.id == ti)
+			.map(|o| o.class.clone())
+	}
+
+	fn shown(&self, ti: u32) -> bool {
+		self.page
+			.borrow()
+			.as_ref()
+			.and_then(|p| p.objects.iter().find(|o| o.id == ti))
+			.is_some_and(|o| o.shown)
+	}
+
+	fn apply(&self, label: &str, edit: GeometryEdit) -> Option<u32> {
+		let tab = self.tab.upgrade()?;
+		let before = self
+			.page
+			.borrow()
+			.as_ref()
+			.map_or(0, |p| p.objects.iter().map(|o| o.id).max().unwrap_or(0));
+		let ok = tab.transaction(
+			label,
+			vec![Edit::Geometry { pane: self.pane, edit }],
+			Some(self.pane),
+			true,
+		);
+		self.reload();
+		let after = self
+			.page
+			.borrow()
+			.as_ref()
+			.map_or(0, |p| p.objects.iter().map(|o| o.id).max().unwrap_or(0));
+		(ok && after > before).then_some(after)
+	}
+
+	/// A click with the current tool at widget pixel `(x, y)`.
+	fn click(&self, x: f64, y: f64) {
+		let tool = self.tool.get();
+		if tool == Tool::Pointer {
+			self.selected.set(self.hit(x, y, false));
+			self.area.queue_draw();
+			return;
+		}
+		let at = self.page_at(x, y);
+		// The Circle tool's second click sets the radius; TI keeps no point there.
+		let centre = (tool == Tool::Circle)
+			.then(|| self.taken.borrow().first().copied())
+			.flatten();
+		if let Some(centre) = centre {
+			self.taken.borrow_mut().clear();
+			let c = self
+				.fig_id(centre)
+				.and_then(|i| self.figure.borrow().shapes()[i].clone());
+			if let Some(Shape::Point(c)) = c {
+				self.apply(
+					"Circle",
+					GeometryEdit::AddCircle {
+						centre,
+						radius: c.dist(at),
+					},
+				);
+			}
+			self.area.queue_draw();
+			return;
+		}
+		// An existing point, a new point on the line under the pointer, or a free point.
+		let point = self.hit(x, y, true).or_else(|| {
+			let on = self
+				.hit(x, y, false)
+				.filter(|id| self.class(*id).as_deref() == Some("line"));
+			let edit = match on {
+				Some(on) => GeometryEdit::AddPointOn { on, at: [at.x, at.y] },
+				None => GeometryEdit::AddPoint { at: [at.x, at.y] },
+			};
+			let id = self.apply("Point", edit)?;
+			// The new point is the last point object; its label follows it.
+			self.page
+				.borrow()
+				.as_ref()?
+				.objects
+				.iter()
+				.rev()
+				.find(|o| o.class == "point" && o.id <= id)
+				.map(|o| o.id)
+		});
+		let Some(point) = point else { return };
+		self.placed.set(Some(point));
+		if tool == Tool::Circle {
+			self.taken.borrow_mut().push(point);
+		}
+		if let Some((n, kind)) = tool.build() {
+			let mut taken = self.taken.borrow_mut();
+			if !taken.contains(&point) {
+				taken.push(point);
+			}
+			if taken.len() == n {
+				let parents = std::mem::take(&mut *taken);
+				drop(taken);
+				self.apply(kind.title(), GeometryEdit::Add { kind, parents });
+			}
+		}
+		self.area.queue_draw();
+	}
+
+	/// Start a drag at widget pixel `(x, y)`: on a point or object with the pointer, the free points it rests on.
+	fn drag_begin(&self, x: f64, y: f64) {
+		self.area.grab_focus();
+		if self.tool.get() != Tool::Pointer {
+			return;
+		}
+		let Some(ti) = self.hit(x, y, false) else { return };
+		let fig = self.figure.borrow();
+		let shapes = fig.shapes();
+		let ids = self.ti.borrow();
+		let Some(id) = self.fig_id(ti) else { return };
+		// A point on an object moves along it; anything else moves its free points.
+		let movers = match fig.get(id) {
+			Some(nspire_geo::Def::PointOn { .. }) => vec![id],
+			_ => fig.free_points(id),
+		};
+		let points = movers
+			.into_iter()
+			.filter_map(|i| match shapes.get(i)? {
+				Some(Shape::Point(p)) => Some((ids[i], *p)),
+				_ => None,
+			})
+			.collect();
+		*self.drag.borrow_mut() = Some(Drag {
+			start: self.page_at(x, y),
+			points,
+			moved: false,
+		});
+	}
+
+	fn drag_update(&self, x: f64, y: f64) {
+		let now = self.page_at(x, y);
+		let mut drag = self.drag.borrow_mut();
+		let Some(d) = drag.as_mut() else { return };
+		d.moved = true;
+		let delta = now - d.start;
+		let mut fig = self.figure.borrow_mut();
+		for (ti, p) in &d.points {
+			if let Some(i) = self.fig_id(*ti) {
+				fig.move_point(i, *p + delta);
+			}
+		}
+		drop(fig);
+		drop(drag);
+		self.place_marks();
+		self.area.queue_draw();
+	}
+
+	/// The drag ends: the moved points go into the document as one step.
+	fn drag_end(&self) {
+		let Some(d) = self.drag.borrow_mut().take() else { return };
+		if !d.moved {
+			return;
+		}
+		let shapes = self.figure.borrow().shapes();
+		let moves = d
+			.points
+			.iter()
+			.filter_map(|(ti, _)| match shapes.get(self.fig_id(*ti)?)? {
+				Some(Shape::Point(p)) => Some((*ti, [p.x, p.y])),
+				_ => None,
+			})
+			.collect();
+		self.apply("Move", GeometryEdit::Move(moves));
+	}
+
+	fn add_pointer(&self) {
+		let drag = gtk::GestureDrag::new();
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_begin(move |_, x, y| {
+			if let Some(v) = weak.upgrade() {
+				GeometryView(v).drag_begin(x, y);
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_update(move |g, dx, dy| {
+			if let (Some(v), Some((x, y))) = (weak.upgrade(), g.start_point())
+				&& dx.hypot(dy) >= 3.0
+			{
+				GeometryView(v).drag_update(x + dx, y + dy);
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_end(move |g, dx, dy| {
+			let (Some(v), Some((x, y))) = (weak.upgrade().map(GeometryView), g.start_point()) else {
+				return;
+			};
+			let moved = v.drag.borrow().as_ref().is_some_and(|d| d.moved);
+			if moved {
+				v.drag_end();
+			} else {
+				v.drag.borrow_mut().take();
+				v.commit_name();
+				v.click(x + dx, y + dy);
+			}
+		});
+		self.area.add_controller(drag);
+		let motion = gtk::EventControllerMotion::new();
+		let weak = Rc::downgrade(&self.0);
+		motion.connect_motion(move |_, x, y| {
+			if let Some(v) = weak.upgrade() {
+				v.pointer.set(Some((x, y)));
+				if !v.taken.borrow().is_empty() {
+					v.area.queue_draw();
+				}
+			}
+		});
+		self.area.add_controller(motion);
+	}
+
+	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
+	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+		let plain = !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+		if let (Some(id), Some(c), true) = (self.placed.get(), key.to_unicode(), plain)
+			&& (c.is_alphanumeric() || c == '\'')
+		{
+			let mut naming = self.naming.borrow_mut();
+			match naming.as_mut() {
+				Some((n, text)) if *n == id => text.push(c),
+				_ => *naming = Some((id, c.to_string())),
+			}
+			drop(naming);
+			self.place_marks();
+			return glib::Propagation::Stop;
+		}
+		match key {
+			gdk::Key::Return | gdk::Key::KP_Enter => self.commit_name(),
+			gdk::Key::BackSpace if self.naming.borrow().is_some() => {
+				if let Some((_, t)) = self.naming.borrow_mut().as_mut() {
+					t.pop();
+				}
+				self.place_marks();
+			}
+			gdk::Key::Escape => {
+				self.commit_name();
+				self.set_tool(Tool::Pointer);
+			}
+			gdk::Key::Delete | gdk::Key::BackSpace => {
+				if let Some(id) = self.selected.take() {
+					self.apply("Delete", GeometryEdit::Delete(vec![id]));
+				}
+			}
+			_ => return glib::Propagation::Proceed,
+		}
+		glib::Propagation::Stop
+	}
+
+	/// The typed name goes to its point as one step.
+	fn commit_name(&self) {
+		self.placed.set(None);
+		let naming = self.naming.borrow_mut().take();
+		if let Some((id, name)) = naming {
+			self.apply("Label", GeometryEdit::Rename { id, name });
+		}
+	}
+
+	/// Choose a tool; the points it had taken are let go.
+	pub fn set_tool(&self, tool: Tool) {
+		self.commit_name();
+		self.tool.set(tool);
+		self.taken.borrow_mut().clear();
+		self.area
+			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
+		self.area.grab_focus();
+		self.area.queue_draw();
+	}
+
+	/// The tool in use.
+	pub fn tool(&self) -> Tool {
+		self.tool.get()
+	}
+
+	/// Give the keyboard to the drawing.
+	pub fn focus(&self) {
+		self.area.grab_focus();
+	}
+
+	/// A `win.geometry-menu` command.
+	pub fn menu(&self, command: &str) {
+		let tool = match command {
+			"pointer" => Tool::Pointer,
+			"point" => Tool::Point,
+			"segment" => Tool::Segment,
+			"line" => Tool::Line,
+			"ray" => Tool::Ray,
+			"vector" => Tool::Vector,
+			"circle" => Tool::Circle,
+			"triangle" => Tool::Triangle,
+			_ => return,
+		};
+		self.set_tool(tool);
+	}
+
+	/// For tests: a click on the page at page point `(x, y)` with the current tool.
+	pub fn click_page(&self, x: f64, y: f64) {
+		let (px, py) = self.px_of(Pt::new(x, y));
+		self.commit_name();
+		self.click(px, py);
+	}
+
+	/// For tests: a drag with the pointer from page point `from` to `to`.
+	pub fn drag_page(&self, from: (f64, f64), to: (f64, f64)) {
+		let (x0, y0) = self.px_of(Pt::new(from.0, from.1));
+		let (x1, y1) = self.px_of(Pt::new(to.0, to.1));
+		self.drag_begin(x0, y0);
+		self.drag_update(x1, y1);
+		self.drag_end();
+	}
+
+	/// For tests: the selected object.
+	pub fn selected(&self) -> Option<u32> {
+		self.selected.get()
+	}
+
+	/// For tests: the names and measurements shown.
+	pub fn mark_texts(&self) -> Vec<String> {
+		self.labels.borrow().iter().map(|l| l.label().to_string()).collect()
+	}
+}

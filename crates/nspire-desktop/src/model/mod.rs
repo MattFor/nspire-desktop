@@ -10,6 +10,7 @@ pub mod doc;
 pub mod errors;
 pub mod finance;
 pub mod format;
+pub mod geometrymenu;
 pub mod graphsmenu;
 pub mod handhelds;
 pub mod keypad;

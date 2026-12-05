@@ -2369,6 +2369,43 @@ the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check
 reads the folder on first use and again on Refresh Libraries; unqualified calls between objects of one library
 are not resolved yet.
 
+### 12.21 Geometry
+
+Observed 2026-12-05 in 6.3.0.119 on a new Geometry page (Handheld page size, default settings). Labels as shown;
+`▸` opens a submenu, `|` marks a separator. Strings: `[str: phoenix/geog]`. Saved forms: the module comment of
+`crates/nspire-doc/src/apps/geometry.rs`.
+
+**Menu [TI].**
+
+- `1:Actions`: `1:Pointer`, `2:Select ▸` (`1:Region`, `2:Image` and `3:Grid` disabled), `3:Hide/Show` |
+  `4:Attributes`, `5:Set Conditions`, `6:Delete all` | `7:Text`, `8:Calculate`, `9:Redefine`, `A:Insert Slider` |
+  `B:MathDraw`.
+- `2:View`: `1:Graphing`, `2:Plane Geometry` (disabled while current), `3:3D Graphing` | `4:Show Analytic Window`,
+  `5:Hide Scale` | `6:Hide Object Selection Guides`.
+- `3:Trace`: `1:Path Plot ▸`, `2:Geometry Trace`, `3:Erase Geometry Trace` (disabled).
+- `4:Points & Lines`: `1:Point (p)`, `2:Point On`, `3:Intersection Point(s)` | `4:Line`, `5:Segment`, `6:Ray`,
+  `7:Tangent`, `8:Vector`, `9:Circle arc`.
+- `5:Shapes`: `1:Circle`, `2:Triangle`, `3:Rectangle`, `4:Polygon`, `5:Regular Polygon`, `6:Ellipse`,
+  `7:Parabola`, `8:Hyperbola`, `9:Conic by Five Points`.
+- `6:Measurement`: `1:Length`, `2:Area`, `3:Slope`, `4:Angle`, `5:Directed Angle`.
+- `7:Construction`: `1:Perpendicular`, `2:Parallel`, `3:Perpendicular Bisector`, `4:Angle Bisector`, `5:Midpoint`
+  | `6:Locus`, `7:Compass`, `8:Measurement transfer`.
+- `8:Transformation`: `1:Symmetry`, `2:Reflection`, `3:Translation`, `4:Rotation`, `5:Dilation`.
+- `9:Settings...`: `1:Settings...` opens `Graphs & Geometry Settings` (12.15).
+
+**Page [TI].** A new page is empty and white: no axes, the scale `1 cm` with a short bar at the top right. Points
+are black dots. A drag on the empty page pans it. A right-click on the empty page opens `1 Recent ▸`,
+`2 Hide/Show ▸`, `3 Select ▸`, `4 Window / Zoom ▸`, `5 Text`, `6 Delete all`, `7 Erase Geometry Trace` (disabled),
+`8 Pin`.
+
+**Tools [TI].** `Point` puts a point at each click. `Circle` takes the centre, then a click for the radius: TI
+stores the centre point and the radius, not a second point. A tool keeps going after each object until Escape.
+Tool hints `[str: phoenix/geog]`: `Point: Click the location (or press '(' then coordinates) at which to create
+the point`; `Segment: Click two endpoint locations (or press '(' then coordinates) for the segment; SHIFT
+constrains the segment to 15° increments`; `Circle: Click the center location (or press '(' followed by
+coordinates) then click to define the radius (or enter the radius); SHIFT constrains the radius to integer
+increments`. A name typed right after a point is placed labels it.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

@@ -170,6 +170,8 @@ pub enum NewApp {
 	Graphs,
 	/// An empty Data & Statistics page.
 	DataStats,
+	/// An empty Geometry page (a Graphs page in its Plane Geometry view).
+	Geometry,
 	/// A Python editor for a new program file.
 	PythonEditor {
 		/// Program file name, with or without `.py` (an ASCII identifier, at most 237 characters).
@@ -200,7 +202,7 @@ impl NewApp {
 			NewApp::Notes => AppKind::Notes,
 			NewApp::Calculator => AppKind::Calculator,
 			NewApp::Lists => AppKind::Lists,
-			NewApp::Graphs => AppKind::Graphs,
+			NewApp::Graphs | NewApp::Geometry => AppKind::Graphs,
 			NewApp::DataStats => AppKind::DataStats,
 			NewApp::PythonEditor { .. } => AppKind::PythonEditor,
 			NewApp::PythonShell => AppKind::PythonShell,
@@ -213,8 +215,10 @@ impl NewApp {
 /// The `wdgt` element of a new application, in the form TI writes (or Luna, for Lua).
 pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 	let kind = app.kind();
-	if *app == NewApp::Graphs {
-		return graphs::new_widget(guid);
+	match app {
+		NewApp::Graphs => return graphs::new_widget(guid),
+		NewApp::Geometry => return geometry::new_widget(guid),
+		_ => {}
 	}
 	if *app == NewApp::DataStats {
 		return datastats::new_widget();
@@ -236,7 +240,7 @@ pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 			.child_with(t("value", "0"))
 			.child_with(t("auth", calculator::EMPTY_ENTRY_LINE)),
 		NewApp::Lists => lists::new_widget(w, &ns, guid),
-		NewApp::Graphs | NewApp::DataStats => unreachable!("written from TI's templates above"),
+		NewApp::Graphs | NewApp::Geometry | NewApp::DataStats => unreachable!("written from TI's templates above"),
 		NewApp::PythonEditor { name, .. } => {
 			let file = python::file_name(name)?;
 			w.child_with(

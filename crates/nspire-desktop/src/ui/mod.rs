@@ -13,6 +13,7 @@ mod docsettings;
 mod dragout;
 pub mod editor;
 pub mod finance;
+mod geometry;
 mod graphs;
 mod graphwindow;
 mod info;
