@@ -1151,45 +1151,176 @@ mod tests {
 		}
 	}
 
-	/// Stat Tests as TI entered them, read from its history (`_study/calc-dialogs`, session d).
+	/// The values of `d`'s shown fields: those named in `typed` by label, the defaults elsewhere.
+	fn by_label(d: &Dialog, stages: &[i32], typed: &[(&str, &str)]) -> Vec<String> {
+		d.shown(stages)
+			.iter()
+			.map(|f| {
+				let t = typed.iter().find(|(l, _)| *l == f.label).map(|(_, v)| *v);
+				t.unwrap_or(f.default).to_owned()
+			})
+			.collect()
+	}
+
+	/// Every Stat Tests dialog as TI 6.3 stored its entry (`_study/calc-dialogs`, session d3; choices left on
+	/// their first item).
 	#[test]
-	fn tests_as_ti_enters_them() {
+	fn stat_tests_as_ti_stores_them() {
+		let hyp = ("Alternate Hyp:", "0");
 		for (id, stages, typed, want) in [
 			(
 				"zTest",
 				&[0][..],
-				&["3", "1", "a", "", "0"][..],
+				&[("μ0:", "3"), ("σ:", "1"), ("List:", "a"), hyp][..],
 				"zTest 3,1,a,1,0: stat.results",
 			),
 			(
 				"zTest",
 				&[1],
-				&["3", "1", "2.5", "20", "0"],
+				&[("μ0:", "3"), ("σ:", "1"), ("\u{F003}:", "2.5"), ("n:", "20"), hyp],
 				"zTest 3,1,2.5,20,0: stat.results",
 			),
-			("tTest", &[0], &["3", "a", "", "0"], "tTest 3,a,1,0: stat.results"),
+			(
+				"tTest",
+				&[0],
+				&[("μ0:", "3"), ("List:", "a"), hyp],
+				"tTest 3,a,1,0: stat.results",
+			),
 			(
 				"tTest",
 				&[1],
-				&["3", "2.5", "1.2", "20", "0"],
+				&[("μ0:", "3"), ("\u{F003}:", "2.5"), ("Sx:", "1.2"), ("n:", "20"), hyp],
 				"tTest 3,2.5,1.2,20,0: stat.results",
 			),
-			("chi2GOF", &[], &["a", "d", "4"], "χ²GOF a,d,4: stat.results"),
+			(
+				"zTest_2Samp",
+				&[0],
+				&[("σ1:", "1"), ("σ2:", "2"), ("List 1:", "a"), ("List 2:", "d"), hyp],
+				"zTest_2Samp 1,2,a,d,1,1,0: stat.results",
+			),
+			(
+				"zTest_2Samp",
+				&[1],
+				&[
+					("σ1:", "1"),
+					("σ2:", "2"),
+					("\u{F003}1:", "2.5"),
+					("n1:", "20"),
+					("\u{F003}2:", "3"),
+					("n2:", "25"),
+					hyp,
+				],
+				"zTest_2Samp 1,2,2.5,20,3,25,0: stat.results",
+			),
+			(
+				"tTest_2Samp",
+				&[0],
+				&[("List 1:", "a"), ("List 2:", "d"), hyp, ("Pooled:", "0")],
+				"tTest_2Samp a,d,1,1,0,0: stat.results",
+			),
+			(
+				"tTest_2Samp",
+				&[1],
+				&[
+					("\u{F003}1:", "2.5"),
+					("Sx1:", "1.2"),
+					("n1:", "20"),
+					("\u{F003}2:", "3"),
+					("Sx2:", "1.5"),
+					("n2:", "25"),
+					hyp,
+					("Pooled:", "0"),
+				],
+				"tTest_2Samp 2.5,1.2,20,3,1.5,25,0,0: stat.results",
+			),
+			(
+				"zTest_1Prop",
+				&[],
+				&[("P0:", "0.5"), ("Successes, x:", "3"), ("n:", "20"), hyp],
+				"zTest_1Prop 0.5,3,20,0: stat.results",
+			),
+			(
+				"zTest_2Prop",
+				&[],
+				&[
+					("Successes, x1:", "12"),
+					("n1:", "20"),
+					("Successes, x2:", "15"),
+					("n2:", "25"),
+					hyp,
+				],
+				"zTest_2Prop 12,20,15,25,0: stat.results",
+			),
+			(
+				"FTest_2Samp",
+				&[0],
+				&[("List 1:", "a"), ("List 2:", "d"), hyp],
+				"\u{F021}Test_2Samp a,d,1,1,0: stat.results",
+			),
+			(
+				"FTest_2Samp",
+				&[1],
+				&[("Sx1:", "1.2"), ("n1:", "20"), ("Sx2:", "1.5"), ("n2:", "25"), hyp],
+				"\u{F021}Test_2Samp 1.2,20,1.5,25,0: stat.results",
+			),
+			(
+				"LinRegtTest",
+				&[],
+				&[("X List:", "a"), ("Y List:", "d"), hyp],
+				"LinRegtTest a,d,1,0: CopyVar stat.RegEqn,f1: stat.results",
+			),
+			(
+				"MultRegTests",
+				&[1],
+				&[("Y List:", "a"), ("X1 List:", "d"), ("Save RegEqn to:", "f2")],
+				"MultRegTests a,d: CopyVar stat.RegEqn,f2: stat.results",
+			),
+			(
+				"ANOVA",
+				&[0, 2],
+				&[("List 1:", "a"), ("List 2:", "d")],
+				"ANOVA a,d: stat.results",
+			),
+			(
+				"ANOVA",
+				&[1, 2],
+				&[("Group 1 Stats:", "{5,3,1.2}"), ("Group 2 Stats:", "{6,4,1.5}")],
+				"ANOVA {5,3,1.2},{6,4,1.5},1: stat.results",
+			),
+			(
+				"chi2GOF",
+				&[],
+				&[
+					("Observed List:", "a"),
+					("Expected List:", "d"),
+					("Deg of Freedom, df:", "4"),
+				],
+				"χ²GOF a,d,4: stat.results",
+			),
+			("chi22way", &[], &[("Observed Matrix:", "m")], "χ²2way m: stat.results"),
+			(
+				"ANOVA2way",
+				&[0, 2],
+				&[("List 1:", "a"), ("List 2:", "d")],
+				"ANOVA2way a,d: stat.results",
+			),
+			(
+				"ANOVA2way",
+				&[1, 2],
+				&[
+					("List 1:", "{1,2,3,4}"),
+					("List 2:", "{2,3,4,6}"),
+					("Lvls of Row Factor:", "2"),
+				],
+				"ANOVA2way {1,2,3,4},{2,3,4,6},2: stat.results",
+			),
 		] {
 			let d = find(id).unwrap();
-			let v: Vec<String> = d
-				.shown(stages)
-				.iter()
-				.enumerate()
-				.map(|(i, f)| {
-					typed
-						.get(i)
-						.filter(|t| !t.is_empty())
-						.map_or(f.default, |t| t)
-						.to_owned()
-				})
-				.collect();
-			assert_eq!(d.command(stages, &v).unwrap(), want, "{id}");
+			assert_eq!(
+				d.command(stages, &by_label(d, stages, typed)).unwrap(),
+				want,
+				"{id} {stages:?}"
+			);
 		}
 	}
 
