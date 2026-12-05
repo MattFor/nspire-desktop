@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 
-use crate::model::wizards::{Choice, Dialog, Kind, Role};
+use crate::model::wizards::{Choice, Dialog, Kind, Role, free_function};
 
 /// TI's message for an empty field that may not stay empty.
 pub const EMPTY: &str = "Required field is empty!";
@@ -49,6 +49,11 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 		let values = form(parent, d.title, rows, |_| Ok(())).await?;
 		values.iter().map(|v| v.parse().unwrap_or(0)).collect()
 	};
+	let taken: Vec<String> = [&vars.numbers, &vars.lists, &vars.matrices, &vars.functions]
+		.into_iter()
+		.flatten()
+		.cloned()
+		.collect();
 	let rows = d
 		.shown(&stages)
 		.into_iter()
@@ -64,12 +69,12 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 				Kind::Value => Input::Text(entry(f.default), vars.numbers.clone()),
 				Kind::List => Input::Text(entry(f.default), vars.lists.clone()),
 				Kind::Matrix => Input::Text(entry(f.default), vars.matrices.clone()),
-				Kind::RegEqn => {
-					let e = entry(f.default);
-					e.set_placeholder_text(Some("(optional)"));
-					Input::Text(e, vars.functions.clone())
-				}
+				// TI offers the next function name not taken: f1, then f2, …
+				Kind::RegEqn => Input::Text(entry(&free_function(&taken)), vars.functions.clone()),
 			};
+			if let (Input::Text(e, _), true) = (&input, f.hint) {
+				e.set_placeholder_text(Some("(optional)"));
+			}
 			(f.label, input)
 		})
 		.collect();
