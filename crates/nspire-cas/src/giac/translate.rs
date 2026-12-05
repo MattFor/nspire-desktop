@@ -316,20 +316,28 @@ impl<'a> Translator<'a> {
 			// A list divisor divides element by element (Giac's `/` would invert the list).
 			Div if matches!(rhs, MathNode::List(_)) => format!("(({l})./({r}))"),
 			Div => format!("(({l})/({r}))"),
-			Pow if self.real_roots
-				&& let MathNode::Binary {
-					op: Div,
-					lhs: p,
-					rhs: q,
-				} = rhs
-				&& let (MathNode::Number(Number::Integer(_)), MathNode::Number(Number::Integer(q))) =
-					(p.as_ref(), q.as_ref())
-				&& q.bit(0)
-				&& *q > 1u32.into() =>
-			{
-				format!("(surd({l},{q})^({}))", self.expr(p)?)
+			Pow => {
+				// An odd root in real mode (x^(1/3)): Giac's surd keeps negative bases real.
+				let root = match rhs {
+					MathNode::Binary {
+						op: Div,
+						lhs: p,
+						rhs: q,
+					} if self.real_roots => match (p.as_ref(), q.as_ref()) {
+						(MathNode::Number(Number::Integer(_)), MathNode::Number(Number::Integer(q)))
+							if q.bit(0) && *q > 1u32.into() =>
+						{
+							Some((p, q))
+						}
+						_ => None,
+					},
+					_ => None,
+				};
+				match root {
+					Some((p, q)) => format!("(surd({l},{q})^({}))", self.expr(p)?),
+					None => format!("(({l})^({r}))"),
+				}
 			}
-			Pow => format!("(({l})^({r}))"),
 			DotMul => format!("(({l}).*({r}))"),
 			DotDiv => format!("(({l})./({r}))"),
 			DotPow => format!("(({l}).^({r}))"),
@@ -671,10 +679,9 @@ impl<'a> Translator<'a> {
 			"ncr"
 				if n == 2
 					&& !matches!(args[0], MathNode::Number(_) | MathNode::List(_) | MathNode::Matrix(_))
-					&& let Some(k) = small_int(&args[1])
-					&& (1..=30).contains(&k) =>
+					&& small_int(&args[1]).is_some_and(|k| (1..=30).contains(&k)) =>
 			{
-				let z = &a[0];
+				let (z, k) = (&a[0], small_int(&args[1]).unwrap_or_default());
 				let p = (0..k).map(|j| format!("(({z})-{j})")).collect::<Vec<_>>().join("*");
 				format!("({p})/factorial({k})")
 			}
@@ -682,11 +689,9 @@ impl<'a> Translator<'a> {
 			"npr"
 				if n == 2
 					&& !matches!(args[0], MathNode::Number(_) | MathNode::List(_) | MathNode::Matrix(_))
-					&& let Some(k) = small_int(&args[1])
-					&& k != 0
-					&& k.abs() <= 30 =>
+					&& small_int(&args[1]).is_some_and(|k| k != 0 && k.abs() <= 30) =>
 			{
-				let z = &a[0];
+				let (z, k) = (&a[0], small_int(&args[1]).unwrap_or_default());
 				if k > 0 {
 					(0..k).map(|j| format!("(({z})-{j})")).collect::<Vec<_>>().join("*")
 				} else {

@@ -307,10 +307,13 @@ pub fn pieces_of(notes: &Notes, p: &Paragraph) -> Vec<Piece> {
 				original: Some(m.clone()),
 				active: m.active(),
 			},
-			Inline::Other(e) if let Some((kind, text)) = shape_text(e) => Piece::Shape {
-				kind,
-				text,
-				original: Some(e.clone()),
+			Inline::Other(e) => match shape_text(e) {
+				Some((kind, text)) => Piece::Shape {
+					kind,
+					text,
+					original: Some(e.clone()),
+				},
+				None => Piece::Keep(i.clone()),
 			},
 			other => Piece::Keep(other.clone()),
 		})
