@@ -1916,6 +1916,22 @@ columns' widths and `h1`/`h2` the height of the first pane in each column. A mov
   saved `clay="1" h1="9500" h2="9500" w1="3531" w2="3531"` **[TI]**: `w1` follows the divider, `w2` repeats it,
   and the heights change from 10000 to 9500. Drags on a three- or four-pane page were not achieved.
 
+#### Dividers on every layout, Select Application, Capture Page (frame, TI 6.3 on 2026-12-05)
+
+Drags on one page of each layout, at Fit in a 1500 × 950 window (page 1000 × 665 px). The saved values are in
+`tns-format.md` §6.3 **[TI]**:
+
+- A divider is grabbed only inside the gap between panes: presses at x 900-902 and y 570 dragged, a press at
+  y 575 (the lower pane's edge) dragged nothing.
+- The divider across the whole page moves every pane beside it. A divider inside one row or column moves only
+  that row's or column's two panes.
+- Layout 8 (four panes) is a cross: its vertical divider runs through both rows, its horizontal one through both
+  columns. Dragging either moves all four panes.
+- `Select Application` (Ctrl+K) draws the pane's frame dark. Ctrl+C then copies the application, and Ctrl+V on
+  an empty new page pastes it.
+- `Capture Page` (Ctrl+J) copies the handheld screen as shown, at the zoom on screen, tab bar included: 1007 ×
+  757 px at Fit (313 %). The clipboard offers PNG, BMP, JPEG and a Windows metafile.
+
 ### 12.13 Notes
 
 **Menu [TI]** (labels `[str: phoenix/ntpd]`; the strings put a tab before a shortcut, `Math Box\t (Ctrl+M)`,

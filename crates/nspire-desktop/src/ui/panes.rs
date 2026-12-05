@@ -440,5 +440,9 @@ mod tests {
 		assert_eq!(splits(0), []);
 		assert_eq!(splits(5), [Split::Main, Split::Band(0)]);
 		assert_eq!(splits(7), [Split::Main, Split::Band(0)]);
+		// The second run's horizontal drags.
+		assert_eq!(hw(with(Layout::TOP_BOTTOM, Split::Main, 2834)), (2834, 2834, 9500, 9500));
+		assert_eq!(hw(with(Layout::TALL_RIGHT, Split::Band(0), 6935)), (6935, 9500, 5000, 5000));
+		assert_eq!(hw(with(Layout::FOUR, Split::Main, 3571)), (3571, 3571, 5000, 5000));
 	}
 }
