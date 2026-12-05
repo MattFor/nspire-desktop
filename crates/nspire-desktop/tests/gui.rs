@@ -1743,7 +1743,7 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	};
 	// TI's start fields: the derivative's variable; an exponent on an empty line takes `Ans`.
 	v.entry.set_text("");
-	template(17)?.activate();
+	template(18)?.activate();
 	check(v.entry.editor().caret().path == [(0, 1)], || {
 		format!("{:?}", v.entry.editor().caret())
 	})?;
@@ -1761,7 +1761,7 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	)?;
 	// In a matrix Shift+Enter adds a column and Alt+Enter a row.
 	v.entry.set_text("");
-	find_named(w.win.upcast_ref(), "template-11")
+	find_named(w.win.upcast_ref(), "template-12")
 		.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
 		.ok_or("no 2 x 2 matrix template")?
 		.activate();
@@ -1776,7 +1776,7 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	)?;
 	// The m x n matrix asks for its size.
 	v.entry.set_text("");
-	template(14)?.activate();
+	template(15)?.activate();
 	c.h.answer("Create a Matrix", "OK")?;
 	c.wait("matrix inserted", || !v.entry.editor().is_empty())?;
 	check(

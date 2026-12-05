@@ -56,6 +56,10 @@ pub enum Kind {
 		/// Number of columns.
 		cols: usize,
 	},
+	/// TI's `dd°mm'ss.ss''`: degrees, minutes and seconds.
+	Dms,
+	/// TI's `subscript`: a base and its subscript, whose digits read as `₀`…`₉` (TI copies `a₁`).
+	Subscript,
 }
 
 impl Tpl {
@@ -131,8 +135,7 @@ impl Wizard {
 }
 
 /// TI's Math Templates in TI's grid order with TI's names (ui-reference 12.9 tab `2D`, observed in TI 6.3 on
-/// 2026-12-05). Not built: `dd°mm'ss.ss''` and `subscript`, which need template kinds the editor lacks, and the
-/// three variants TI's catalog lists but its grid does not show.
+/// 2026-12-05). Not built: the three variants TI's catalog lists but its grid does not show.
 pub fn palette() -> Vec<Template> {
 	let tpl = |name, row, start| Template {
 		name,
@@ -166,6 +169,7 @@ pub fn palette() -> Vec<Template> {
 		tpl("system of 2 equations", call("system", 2), 0),
 		wizard("system of n equations...", Wizard::Equations),
 		tpl("absolute value", call("abs", 1), 0),
+		tpl("dd°mm'ss.ss''", one(Kind::Dms, 3), 0),
 		tpl("2-by-2 matrix", matrix(2, 2), 0),
 		tpl("1-by-2 matrix", matrix(1, 2), 0),
 		tpl("2-by-1 matrix", matrix(2, 1), 0),
@@ -178,6 +182,7 @@ pub fn palette() -> Vec<Template> {
 		tpl("definite integral", call(INTEGRAL, 4), 2),
 		tpl("indefinite integral", call(INTEGRAL, 2), 0),
 		tpl("limit", call("limit", 3), 1),
+		tpl("subscript", one(Kind::Subscript, 2), 0),
 	]
 }
 
@@ -871,6 +876,25 @@ fn raw_text(row: &[Elem]) -> String {
 				let rows: Vec<String> = fields.chunks((*cols).max(1)).map(|r| r.join(",")).collect();
 				s.push_str(&format!("[[{}]]", rows.join("][")));
 			}
+			// As TI copies it: empty minutes and seconds are left out.
+			Kind::Dms => {
+				let field = |i: usize| fields.get(i).map_or("", String::as_str);
+				s.push_str(&format!("{}°", field(0)));
+				for (i, mark) in [(1, "'"), (2, "''")] {
+					if !field(i).is_empty() {
+						s.push_str(&format!("{}{mark}", field(i)));
+					}
+				}
+			}
+			// ponytail: only digits have subscript forms here; TI's handling of a letter is not observed.
+			Kind::Subscript => {
+				s.push_str(fields.first().map_or("", String::as_str));
+				let sub = fields.get(1).map_or("", String::as_str);
+				s.extend(
+					sub.chars()
+						.map(|c| c.to_digit(10).and_then(|d| char::from_u32(0x2080 + d)).unwrap_or(c)),
+				);
+			}
 		}
 	}
 	s
@@ -919,6 +943,14 @@ fn collect(row: &[Elem], out: &mut Vec<Segment>) -> Result<(), ParseError> {
 					collect(r, out)?;
 				}
 				push_text(out, ")");
+				continue;
+			}
+			// Text the lexer reads as a DMS number or a name; the degrees and the base are required.
+			Kind::Dms | Kind::Subscript => {
+				if t.slots.first().is_none_or(Vec::is_empty) {
+					return Err(syntax_error());
+				}
+				push_text(out, &raw_text(std::slice::from_ref(e)));
 				continue;
 			}
 			Kind::Power => {
@@ -1221,11 +1253,11 @@ mod tests {
 	#[test]
 	fn up_from_an_integrand_goes_to_the_upper_limit() {
 		let mut e = Editor::new();
-		e.insert(palette()[20].row.clone());
+		e.insert(palette()[21].row.clone());
 		keys(&mut e, "x^2→⇥x⇥0⇥1");
 		assert_eq!(e.node(), Ok(Some(node("∫(x^2,x,0,1)"))));
 		let mut e = Editor::new();
-		e.insert(palette()[20].row.clone());
+		e.insert(palette()[21].row.clone());
 		keys(&mut e, "t↑b↓a");
 		assert_eq!(e.caret().path, [(0, 2)]);
 		let mut e = Editor::from_node(&node("∑(k,k,1,n)"));
@@ -1376,13 +1408,14 @@ mod tests {
 	#[test]
 	fn palette_templates_fill_to_valid_expressions() {
 		for Template { name, row, .. } in palette() {
-			// After a number, so the exponent has a base.
+			// After a number, so the exponent has a base; a subscript needs a name.
+			let fill = if name == "subscript" { "x" } else { "1" };
 			let mut e = typed("2");
 			e.insert(row);
 			assert!(!e.caret().path.is_empty(), "{name}: the caret goes into a field");
 			assert!(e.node().is_err(), "{name}: empty fields do not parse");
 			loop {
-				keys(&mut e, "1");
+				keys(&mut e, fill);
 				if !e.tab(false) || e.caret().path.is_empty() {
 					break;
 				}
@@ -1398,10 +1431,11 @@ mod tests {
 	#[test]
 	fn palette_follows_ti() {
 		let p = palette();
-		assert_eq!(p.len(), 23);
+		assert_eq!(p.len(), 25);
 		let names: Vec<&str> = p.iter().map(|t| t.name).collect();
 		assert_eq!(names[..3], ["fraction", "exponent", "square root"]);
-		assert_eq!(names[22], "limit");
+		assert_eq!(names[11], "dd°mm'ss.ss''");
+		assert_eq!(names[23..], ["limit", "subscript"]);
 		// TI's copy of each template with a marker typed at the caret (2026-12-05); `Q` is the caret.
 		for (i, want) in [
 			(0, "((Q)/())"),
@@ -1413,15 +1447,17 @@ mod tests {
 			(5, "log(,Q)"),
 			(8, "system(Q,)"),
 			(10, "abs(Q)"),
-			(11, "[[Q,][,]]"),
-			(13, "[[Q][]]"),
-			(15, "∑(,Q,,)"),
-			(16, "∏(,Q,,)"),
-			(17, "\u{F008}(,Q)"),
-			(18, "\u{F008}(,Q,2)"),
-			(20, "∫(,,Q,)"),
-			(21, "∫(Q,)"),
-			(22, "limit(,Q,)"),
+			(11, "Q°"),
+			(12, "[[Q,][,]]"),
+			(14, "[[Q][]]"),
+			(16, "∑(,Q,,)"),
+			(17, "∏(,Q,,)"),
+			(18, "\u{F008}(,Q)"),
+			(19, "\u{F008}(,Q,2)"),
+			(21, "∫(,,Q,)"),
+			(22, "∫(Q,)"),
+			(23, "limit(,Q,)"),
+			(24, "Q"),
 		] {
 			let mut e = Editor::new();
 			e.insert_template(p[i].row.clone(), p[i].start);
@@ -1430,11 +1466,23 @@ mod tests {
 		}
 		// TI's copy drops trailing empty fields the editor keeps: the last piece's condition, an empty 1 × 2 row's
 		// cells, the nth derivative's order, and copies `lim(` where the editor writes `limit(`.
-		for (i, want) in [(6, "piecewise(Q,,,)"), (12, "[[Q,]]"), (19, "\u{F008}(,Q,)")] {
+		for (i, want) in [(6, "piecewise(Q,,,)"), (13, "[[Q,]]"), (20, "\u{F008}(,Q,)")] {
 			let mut e = Editor::new();
 			e.insert_template(p[i].row.clone(), p[i].start);
 			keys(&mut e, "Q");
 			assert_eq!(e.text(), want, "{}", p[i].name);
+		}
+		// Filled, TI copies `12°30'15.5''` and `a₁` (session U1, 2026-12-05).
+		for (i, typing, want) in [
+			(11, "12⇥30⇥15.5", "12°30'15.5''"),
+			(11, "12⇥⇥10", "12°10''"),
+			(24, "a⇥1", "a₁"),
+		] {
+			let mut e = Editor::new();
+			e.insert_template(p[i].row.clone(), p[i].start);
+			keys(&mut e, typing);
+			assert_eq!(e.text(), want, "{}", p[i].name);
+			assert!(e.node().is_ok_and(|n| n.is_some()), "{want} parses");
 		}
 		assert_eq!(
 			p.iter().filter_map(|t| t.wizard).collect::<Vec<_>>(),

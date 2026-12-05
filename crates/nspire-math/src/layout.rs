@@ -771,6 +771,26 @@ impl Ctx<'_> {
 				let close = if *closed { close } else { close.dim() };
 				LBox::row(&[self.bracket('(', a, d), inner, close])
 			}
+			Kind::Dms => LBox::row(&[
+				field(self, 0),
+				self.plain("°"),
+				field(self, 1),
+				self.plain("'"),
+				field(self, 2),
+				self.plain("''"),
+			]),
+			Kind::Subscript => {
+				let sub = field(small, 1);
+				let dy = self.size * 0.25;
+				let mut low = LBox {
+					w: sub.w,
+					a: (sub.a - dy).max(0.0),
+					d: sub.d + dy,
+					..LBox::default()
+				};
+				sub.place(0.0, dy, &mut low);
+				LBox::row(&[field(self, 0), low])
+			}
 			Kind::Matrix { cols } => {
 				let cells: Vec<LBox> = (0..n).map(|s| field(self, s)).collect();
 				let rows: Vec<Vec<LBox>> = cells.chunks((*cols).max(1)).map(<[LBox]>::to_vec).collect();

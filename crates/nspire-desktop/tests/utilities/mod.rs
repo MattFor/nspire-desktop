@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_doc::NewApp;
 
-use super::{Ctx, check, find_named};
+use super::{Ctx, calc_keys, check, find_named, focus_main, type_keys};
 
 /// Math Templates: TI's grid of equal icons, 7 to a row, each field a box that reads at once.
 pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
@@ -37,6 +37,35 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 		format!("rows: {:?} {:?} {:?}", bounds(0), bounds(6), bounds(7))
 	})?;
 	c.h.shot("utilities-math-templates.png")?;
+	// dd°mm'ss.ss'' and subscript fill as TI copies them and give TI's results (session U1).
+	let v = t.calc_view().ok_or("calculator")?;
+	for (n, (i, keys, want, result)) in [
+		(11, ["12", "30", "15.5"].as_slice(), "12°30'15.5''", "0.218241"),
+		(24, ["a", "1"].as_slice(), "a\u{2081}", "a\u{2081}"),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		v.entry.set_text("");
+		cells[i]
+			.downcast_ref::<gtk::FlowBoxChild>()
+			.ok_or("not a grid cell")?
+			.activate();
+		for (k, text) in keys.iter().enumerate() {
+			if k > 0 {
+				calc_keys(c, &v, &["Tab"])?;
+			}
+			focus_main(c)?;
+			type_keys(c, text)?;
+		}
+		check(v.entry.text() == want, || v.entry.text())?;
+		calc_keys(c, &v, &["Return"])?;
+		c.wait("evaluated", || v.rows().len() == n + 1)?;
+		check(v.rows()[n] == (want.into(), result.into()), || {
+			format!("{:?}", v.rows())
+		})?;
+	}
+	c.h.shot("utilities-dms-subscript.png")?;
 	// The keypad's template key opens the same icons.
 	w.activate("show-keypad");
 	let key = |id: &str| w.keypad.key(id).ok_or_else(|| format!("key {id}"));
