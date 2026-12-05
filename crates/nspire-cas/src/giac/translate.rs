@@ -658,7 +658,7 @@ impl<'a> Translator<'a> {
 			"colaugment" => format!("transpose(augment(transpose({}),transpose({})))", arg(0)?, arg(1)?),
 			"cumulativesum" => format!("cumSum({all})"),
 			"δlist" | "Δlist" | "deltalist" => format!("deltalist({all})"),
-			"charpoly" => format!("det(({0})-({1})*idn(rowdim({0})))", arg(0)?, arg(1)?),
+			"charpoly" => format!("expand(det(({0})-({1})*idn(rowdim({0}))))", arg(0)?, arg(1)?),
 			// TI gives decimals in ascending order (real part, then imaginary).
 			"eigvl" => format!("so__(evalf([eigenvals({all})]))"),
 			"eigvc" => format!("evalf(eigenvects({all}))"),

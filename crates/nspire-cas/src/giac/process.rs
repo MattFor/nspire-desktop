@@ -129,6 +129,10 @@ impl GiacProcess {
 		let line = format!("ev__({id},\"{}\")\n", code.replace('"', "\"\""));
 		self.write_raw(&line)?;
 		let tag = format!("\"@{id} ");
+		// An error Giac returns instead of throwing (diff(x^2,"a")) escapes ev__'s catch: the CLI prints it as a
+		// string, `"… in ev__(<id>,…` and then ` Error: <message>"`.
+		let escaped = format!(" in ev__({id},");
+		let mut failed = false;
 		let deadline = Instant::now() + timeout;
 		loop {
 			if brk.load(Ordering::Relaxed) {
@@ -148,6 +152,10 @@ impl GiacProcess {
 						let rest = rest.strip_suffix('"').unwrap_or(rest);
 						return parse_reply(rest);
 					}
+					if failed && let Some(message) = text.strip_prefix(" Error: ") {
+						return Ok(Reply::Err(message.trim_end_matches('"').to_owned()));
+					}
+					failed |= text.starts_with('"') && text.contains(&escaped);
 				}
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => {
@@ -267,6 +275,11 @@ mod tests {
 		assert_eq!(g.request("a__t*2", t, &no), Ok(Reply::Ok("10".into())));
 		assert!(matches!(g.request("1\n2", t, &no), Err(Failure::Protocol(_))));
 		assert!(matches!(g.request("\"a\\\"", t, &no), Err(Failure::Protocol(_))));
+		// An error Giac returns rather than throws still ends the request at once.
+		let start = Instant::now();
+		assert!(matches!(g.request("diff(x^2,\"a\")", t, &no), Ok(Reply::Err(m)) if m.contains("Bad Argument")));
+		assert!(start.elapsed() < Duration::from_secs(5));
+		assert_eq!(g.request("3+1", t, &no), Ok(Reply::Ok("4".into())));
 		// Many round trips keep the framing in step.
 		for k in 0..200 {
 			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));

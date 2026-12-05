@@ -30,7 +30,7 @@ fn document_text_runs_no_engine_code() {
 		"\u{1}write(char(100),1)",
 		r#"expr(char(1)&"write(char(101),1)")"#,
 		// A string where Giac wants a variable, in each command the translator hands to Giac by name.
-		// d(x^2,"…") is safe but stalls 30 s (status/defects.md, cas): add it once Giac's error is caught.
+		r#"d(x^2,"write(char(102),1)")"#,
 		r#"seq(k,"write(char(103),1)",1,2)"#,
 		r#"solve(x=1,"write(char(104),1)")"#,
 		r#"approx("write(char(105),1)")"#,
@@ -102,4 +102,14 @@ fn recursive_expr_functions_end_in_an_error() {
 		.unwrap();
 	let out = run.join().expect("the CAS thread survives");
 	assert!(out[1].is_err() && out[3].is_err(), "{out:?}");
+	// Its parameters reach the text expr reads: t(10) is 10, as in TI.
+	let mut cas = GiacCas::new();
+	let s = DisplaySettings::default();
+	for entry in [r#"Define t(n)=when(n>0,expr("t(n-1)")+1,0)"#, "t(10)"] {
+		let e = nspire_math::parse(entry).unwrap();
+		let shown = cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display));
+		if entry == "t(10)" {
+			assert_eq!(shown.as_deref().ok(), Some("10"), "{shown:?}");
+		}
+	}
 }

@@ -681,6 +681,9 @@ fn stored_variables_complex_names_and_primes() {
 			("y'=y→ode2", "y'=y"),
 			("deSolve(ode2,x,y)", "y=@c1*@e^x"),
 			("domain(tan(x),x)", "x≠(2*@n1-1)*π/2"),
+			// A polynomial in one variable keeps its highest power first, even when it is negative.
+			("charPoly([[1,0,0][0,2,0][0,0,3]],x)", "-x^3+6*x^2-11*x+6"),
+			("-(x-y)", "y-x"),
 		],
 	);
 }

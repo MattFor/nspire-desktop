@@ -1493,12 +1493,29 @@ impl GiacCas {
 		if !calls_expr || params.len() != args.len() {
 			return None;
 		}
+		// expr of a text written in the body reads that text with the parameters bound (t(n-1) in
+		// expr("t(n-1)")); TI syntax, as the own expr command reads it.
+		fn read_texts(n: &MathNode) -> MathNode {
+			match n {
+				MathNode::Call { name, args } if name.eq_ignore_ascii_case("expr") => match args.as_slice() {
+					[MathNode::Str(text)] => match nspire_math::parse(text) {
+						Ok(MathNode::Statements(_) | MathNode::Define { .. } | MathNode::Command { .. }) | Err(_) => {
+							n.clone()
+						}
+						Ok(tree) => tree,
+					},
+					_ => n.clone(),
+				},
+				other => map_children(other, |c| Ok(read_texts(c))).unwrap_or_else(|_| other.clone()),
+			}
+		}
+		let body = read_texts(body);
 		// Through placeholders, so an argument that names another parameter stays as it is.
 		let hold = |i: usize| format!("\u{1}{i}");
 		let body = params
 			.iter()
 			.enumerate()
-			.fold(body.clone(), |b, (i, p)| substitute(&b, p, &MathNode::Symbol(hold(i))));
+			.fold(body, |b, (i, p)| substitute(&b, p, &MathNode::Symbol(hold(i))));
 		Some(
 			args.iter()
 				.enumerate()

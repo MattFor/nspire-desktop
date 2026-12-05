@@ -464,9 +464,11 @@ impl Back<'_> {
 			variables(t, &mut vars);
 			vars.is_empty()
 		};
+		// A polynomial in one variable keeps its highest power first (-x^3+5*x^2+7*x-35).
 		if terms.first().is_some_and(leading_negative)
 			&& let Some(k) = terms.iter().position(|t| !leading_negative(t))
 			&& !(terms.iter().all(constant) && has_imaginary(&terms[k]) && !has_imaginary(&terms[0]))
+			&& term_key(&terms[k]).1.is_none_or(|v| Some(v) != term_key(&terms[0]).1)
 		{
 			let t = terms.remove(k);
 			terms.insert(0, t);
