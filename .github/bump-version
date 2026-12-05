@@ -5,3 +5,5 @@ set -eu
 cd "$(dirname "$0")/.."
 sed -i "/^\[workspace\.package\]/,/^\[/ s/^version = \".*\"/version = \"$1\"/" Cargo.toml
 cargo update --workspace --offline --quiet
+# The metainfo lists each release with the day it was cut.
+sed -i "s|^  <releases>\$|&\n    <release version=\"$1\" date=\"$(date +%F)\"/>|" crates/nspire-desktop/data/com.mattfor.NspireDesktop.metainfo.xml

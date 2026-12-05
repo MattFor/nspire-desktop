@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 MattFor -->
+<component type="desktop-application">
+  <id>com.mattfor.NspireDesktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Nspire Desktop</name>
+  <summary>Software for TI-Nspire calculators</summary>
+  <developer id="com.mattfor">
+    <name>MattFor</name>
+  </developer>
+  <description>
+    <p>Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-Nspire Student Software.</p>
+    <ul>
+      <li>Browse, copy, rename and delete documents on the computer and on connected handhelds</li>
+      <li>Take screen captures from a handheld and install OS updates</li>
+      <li>Calculator pages with 2D math entry and templates, evaluated by Giac</li>
+      <li>Notes pages with math boxes, and Python pages that run in a sandboxed MicroPython</li>
+      <li>Lossless saving: what you did not edit is written back byte for byte</li>
+    </ul>
+    <p><em>A connected handheld needs a one-time udev rule.</em> The app shows the rule and the commands that apply it
+      when the handheld cannot be opened.</p>
+    <p>TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI.</p>
+  </description>
+  <launchable type="desktop-id">com.mattfor.NspireDesktop.desktop</launchable>
+  <url type="homepage">https://github.com/MattFor/nspire-desktop</url>
+  <url type="vcs-browser">https://github.com/MattFor/nspire-desktop</url>
+  <url type="bugtracker">https://github.com/MattFor/nspire-desktop/issues</url>
+  <categories>
+    <category>Education</category>
+    <category>Math</category>
+  </categories>
+  <provides>
+    <binary>nspire-desktop</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+  </releases>
+</component>

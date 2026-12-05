@@ -21,11 +21,12 @@ come from `nspired`:
 - **No daemon:** USB enumeration every 2 s and direct USB connections.
 - **No udev rule:** the handheld pane and the work area show the exact rule and the commands that apply it.
 
-Install the launcher and the icon:
+Install the launcher, the icon and the AppStream metadata:
 
 ```sh
 install -Dm644 data/com.mattfor.NspireDesktop.desktop /usr/share/applications/com.mattfor.NspireDesktop.desktop
 install -Dm644 data/com.mattfor.NspireDesktop.svg /usr/share/icons/hicolor/scalable/apps/com.mattfor.NspireDesktop.svg
+install -Dm644 data/com.mattfor.NspireDesktop.metainfo.xml /usr/share/metainfo/com.mattfor.NspireDesktop.metainfo.xml
 ```
 
 The app icon is a placeholder (marked TODO in the SVG) until the real logo is designed. Settings live in
