@@ -2329,7 +2329,7 @@ list on the vertical axis of a numeric plot splits the plot by category, one row
 
 **New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`
 (focused), `Type:` (`Program`, `Function`), `Library Access:` (`None`, `LibPriv`, `LibPub (Show in Catalog)`),
-`OK` and `Cancel`. Down moves to the next field. Refusals come in a dialog `Input Error`:
+`OK` and `Cancel`. Down moves to the next field; Right drops a choice list open. Refusals come in a dialog `Input Error`:
 `"Name" field is empty`, `Name is invalid`, `Name already in use. Choose a different name.`
 
 **Editor page [TI].** A header with the name (`*` before it while changes are not stored; a fresh program has

@@ -89,9 +89,9 @@ pub(super) fn frame_zoom(c: &Ctx) -> Result<(), String> {
 	c.wait("Computer preview", || {
 		!w.action_enabled("zoom") && t.zoom_shown().is_none()
 	})?;
-	// The library code that fills in Refresh Libraries is not written yet.
-	check(!w.action_enabled("refresh-libraries"), || {
-		"refresh-libraries enabled".into()
+	// Refresh Libraries reads the MyLib folder (program agent's libraries.rs).
+	check(w.action_enabled("refresh-libraries"), || {
+		"refresh-libraries disabled".into()
 	})?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

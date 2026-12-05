@@ -183,9 +183,14 @@ enum End {
 	Eof,
 }
 
+/// Blocks nested deeper than this are refused: the parser and compiler recurse per level, and a document from
+/// anyone must not overflow the stack.
+const MAX_NESTING: usize = 32;
+
 struct Parser {
 	raw: Vec<Raw>,
 	pos: usize,
+	depth: usize,
 	/// The line after the last body line, where TI's `EndPrgm`/`EndFunc` is.
 	end_line: usize,
 }
@@ -195,6 +200,7 @@ pub(crate) fn parse(lines: &[String]) -> Result<Vec<Stmt>, Error> {
 	let mut p = Parser {
 		raw: split(lines),
 		pos: 0,
+		depth: 0,
 		end_line: lines.len(),
 	};
 	let (body, _) = p.block(Open::Top)?;
@@ -317,8 +323,19 @@ impl Parser {
 		}
 	}
 
-	/// One statement, a whole block for block openers.
+	/// One statement, a whole block for block openers; TI's `Recursion too deep` past [`MAX_NESTING`] levels
+	/// **\[inferred\]**: TI's own limit and message are not known.
 	fn statement(&mut self) -> Result<Stmt, Error> {
+		if self.depth == MAX_NESTING {
+			return Err(at(self.raw[self.pos].line, error::RECURSION));
+		}
+		self.depth += 1;
+		let s = self.statement_inner();
+		self.depth -= 1;
+		s
+	}
+
+	fn statement_inner(&mut self) -> Result<Stmt, Error> {
 		let r = &self.raw[self.pos];
 		let (line, text) = (r.line, r.text.clone());
 		self.pos += 1;
@@ -634,6 +651,48 @@ mod tests {
 	fn indents_like_the_cx_ii_editor() {
 		let src = "Local k\nFor k,1,3\nIf k>1 Then\nDisp k\nElse\nIf k=0:Disp 0\nEndIf\nTry:Disp 1\nElse\nClrErr\nEndTry\nEndFor\nEndIf";
 		assert_eq!(indent_levels(&lines(src)), [0, 0, 1, 2, 1, 2, 1, 1, 1, 2, 1, 0, 0]);
+	}
+
+	#[test]
+	fn deep_nesting_is_an_error_not_a_crash() {
+		// On a spawned thread's default 2 MiB stack (a debug If level takes about 35 KB): a document may nest
+		// anything.
+		let compile = |src: String| {
+			std::thread::Builder::new()
+				.stack_size(2 << 20)
+				.spawn(move || {
+					crate::compile(&lines(&src))
+						.map(|_| ())
+						.map_err(|e| (e.line, e.error.code()))
+				})
+				.unwrap()
+				.join()
+				.unwrap()
+		};
+		let nest = |open: &str, close: &str, n: usize| {
+			compile(format!(
+				"{}Disp 1\n{}",
+				format!("{open}\n").repeat(n),
+				format!("{close}\n").repeat(n)
+			))
+		};
+		for (open, close) in [
+			("While true", "EndWhile"),
+			("If true Then", "EndIf"),
+			("Try", "Else\nEndTry"),
+		] {
+			// The innermost statement is a level too.
+			assert_eq!(nest(open, close, MAX_NESTING - 1), Ok(()), "{open}");
+			assert_eq!(nest(open, close, 10_000), Err((Some(MAX_NESTING), 860)), "{open}");
+		}
+		assert_eq!(nest("If true", "", 10_000), Err((Some(MAX_NESTING), 860)));
+		// ElseIf arms do not nest: a long menu chain compiles.
+		let arms = |n: usize| {
+			let tail: String = (1..n).map(|i| format!("ElseIf x={i} Then\nDisp {i}\n")).collect();
+			compile(format!("If x=0 Then\nDisp 0\n{tail}EndIf"))
+		};
+		assert_eq!(arms(40), Ok(()));
+		assert_eq!(arms(10_000), Ok(()));
 	}
 
 	#[test]
