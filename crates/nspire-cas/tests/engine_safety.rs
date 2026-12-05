@@ -74,7 +74,7 @@ fn document_text_runs_no_engine_code() {
 	assert!(written.is_empty(), "the engine wrote {written:?}");
 }
 
-/// A function that calls expr() runs in our engine, nested at most 64 deep: a recursive one ends in an error, never
+/// A function that calls expr() runs in our engine, nested at most 32 deep: a recursive one ends in an error, never
 /// in a stack overflow on the app's CAS thread (16 MiB, nspire-desktop's `cas.rs`; a debug build needs over 2).
 #[test]
 fn recursive_expr_functions_end_in_an_error() {

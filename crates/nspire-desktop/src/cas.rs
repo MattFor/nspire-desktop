@@ -21,7 +21,7 @@ impl CasWorker {
 		let (jobs, rx) = mpsc::channel::<Job>();
 		let mut cas = GiacCas::new();
 		let brk = cas.break_handle();
-		// Document text can nest calls 64 deep (a recursive function); a debug build needs more than 2 MiB for that.
+		// Document text can nest calls 32 deep (a recursive function); a debug build needs more than 2 MiB for that.
 		let spawned = thread::Builder::new()
 			.name("nspire-cas".into())
 			.stack_size(16 << 20)
