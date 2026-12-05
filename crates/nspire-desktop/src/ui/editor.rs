@@ -13,7 +13,7 @@ use nspire_doc::apps::{App, AppKind, NewApp};
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
 
 use super::window::{WeakWindow, Window};
-use super::{calc, dialogs, graphs, lists, notes, preview, python};
+use super::{calc, dialogs, graphs, lists, notes, preview, program, python};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
 
@@ -43,6 +43,7 @@ enum View {
 	Shell(python::ShellView),
 	Graphs(graphs::GraphsView),
 	Lists(lists::ListsView),
+	Program(program::ProgramView),
 	Other(gtk::Widget),
 }
 
@@ -55,6 +56,7 @@ impl View {
 			View::Shell(v) => v.root.clone().upcast(),
 			View::Graphs(v) => v.root.clone().upcast(),
 			View::Lists(v) => v.root.clone().upcast(),
+			View::Program(v) => v.root.clone().upcast(),
 			View::Other(w) => w.clone(),
 		}
 	}
@@ -66,6 +68,7 @@ impl View {
 			View::Notes(v) => v.flush(),
 			View::Python(v) => v.flush(),
 			View::Lists(v) => v.flush(),
+			View::Program(v) => v.flush(),
 			_ => {}
 		}
 	}
@@ -77,6 +80,7 @@ impl View {
 			View::Notes(v) => v.detach(),
 			View::Python(v) => v.detach(),
 			View::Lists(v) => v.detach(),
+			View::Program(v) => v.detach(),
 			_ => {}
 		}
 	}
@@ -883,6 +887,7 @@ impl DocTab {
 				Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
 				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s)),
+				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};
@@ -960,6 +965,9 @@ impl DocTab {
 			Some(View::Python(v)) => {
 				v.view.grab_focus();
 			}
+			Some(View::Program(v)) => {
+				v.view.grab_focus();
+			}
 			Some(View::Shell(v)) => v.focus(),
 			Some(View::Graphs(v)) => v.focus(),
 			Some(View::Lists(v)) => v.focus(),
@@ -985,6 +993,7 @@ impl DocTab {
 			("2", "Add Graphs", "win.insert-graphs"),
 			("4", "Add Lists & Spreadsheet", "win.insert-lists"),
 			("6", "Add Notes", "win.insert-notes"),
+			("9", "Add Program Editor", "win.insert-program"),
 			("A", "Add Python", "win.insert-python"),
 		] {
 			let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -1007,6 +1016,7 @@ impl DocTab {
 				Some('2') => "insert-graphs",
 				Some('4') => "insert-lists",
 				Some('6') => "insert-notes",
+				Some('9') => "insert-program",
 				Some('a') => "insert-python",
 				_ => return glib::Propagation::Proceed,
 			};
@@ -1386,6 +1396,20 @@ impl DocTab {
 			.collect()
 	}
 
+	/// The Program Editor of the active pane, and the page's first Calculator (Run pastes there).
+	pub fn program_view(&self) -> (Option<program::ProgramView>, Option<calc::CalcView>) {
+		let views = self.views.borrow();
+		let p = match views.get(self.active.get()) {
+			Some(View::Program(v)) => Some(v.clone()),
+			_ => None,
+		};
+		let c = views.iter().find_map(|v| match v {
+			View::Calc(c) => Some(c.clone()),
+			_ => None,
+		});
+		(p, c)
+	}
+
 	/// The Calculator view of the active pane.
 	pub fn calc_view(&self) -> Option<calc::CalcView> {
 		match self.views.borrow().get(self.active.get()) {
@@ -1437,6 +1461,7 @@ impl DocTab {
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
 			AppKind::Lists => Some(calc_menu(crate::model::lists::MENU, "lists-menu")),
+			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {

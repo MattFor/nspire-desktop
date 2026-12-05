@@ -483,6 +483,51 @@ fn is_block_define(text: &str) -> bool {
 	}
 }
 
+/// The block depth of each line, as TI's CX II editor indents: lines inside `If…Then`, `For`, `While`, `Loop` and
+/// `Try` blocks one level deeper, an end word, `Else` and `ElseIf` level with their opening line.
+pub fn indent_levels(lines: &[String]) -> Vec<usize> {
+	let mut depth = 0usize;
+	lines
+		.iter()
+		.enumerate()
+		.map(|(i, text)| {
+			let words: Vec<String> = split(std::slice::from_ref(text))
+				.iter()
+				.filter_map(|r| keyword(&r.text).map(|w| (w, r.text.clone())))
+				.map(|(w, t)| {
+					if w == "if" && strip_then(&t).is_none() && !then_follows(lines, i) {
+						String::new()
+					} else {
+						w
+					}
+				})
+				.collect();
+			let first = words.first().map(String::as_str);
+			let level = match first {
+				Some("endif" | "endfor" | "endwhile" | "endloop" | "endtry" | "else" | "elseif") => {
+					depth.saturating_sub(1)
+				}
+				_ => depth,
+			};
+			for w in &words {
+				match w.as_str() {
+					"if" | "for" | "while" | "loop" | "try" => depth += 1,
+					"endif" | "endfor" | "endwhile" | "endloop" | "endtry" => depth = depth.saturating_sub(1),
+					_ => {}
+				}
+			}
+			level
+		})
+		.collect()
+}
+
+/// `If cond` with `Then` alone on the next line.
+fn then_follows(lines: &[String], i: usize) -> bool {
+	lines
+		.get(i + 1)
+		.is_some_and(|l| keyword(l.trim()).as_deref() == Some("then"))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -583,6 +628,12 @@ mod tests {
 		let body = parse(&lines("If a\nThen\nDisp 1\nEndIf\ntext:=2")).unwrap();
 		assert!(matches!(body[0].kind, Kind::If { .. }));
 		assert!(matches!(body[1].kind, Kind::Expr(MathNode::Binary { .. })));
+	}
+
+	#[test]
+	fn indents_like_the_cx_ii_editor() {
+		let src = "Local k\nFor k,1,3\nIf k>1 Then\nDisp k\nElse\nIf k=0:Disp 0\nEndIf\nTry:Disp 1\nElse\nClrErr\nEndTry\nEndFor\nEndIf";
+		assert_eq!(indent_levels(&lines(src)), [0, 0, 1, 2, 1, 2, 1, 1, 1, 2, 1, 0, 0]);
 	}
 
 	#[test]

@@ -1,7 +1,8 @@
 //! One computer-algebra engine per problem on its own thread: Giac evaluations can take seconds (and up to the
 //! time limit), so the main loop only waits on a channel.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 
 use nspire_cas::{BreakHandle, Cas, Definition, GiacCas};
@@ -13,6 +14,8 @@ type Job = Box<dyn FnOnce(&mut GiacCas) + Send>;
 pub struct CasWorker {
 	jobs: mpsc::Sender<Job>,
 	brk: BreakHandle,
+	/// Break for a running TI-Basic program, checked between its statements.
+	stop: Arc<AtomicBool>,
 }
 
 impl CasWorker {
@@ -38,7 +41,11 @@ impl CasWorker {
 		if let Err(e) = spawned {
 			eprintln!("nspire-desktop: cannot start the CAS thread: {e}");
 		}
-		CasWorker { jobs, brk }
+		CasWorker {
+			jobs,
+			brk,
+			stop: Arc::default(),
+		}
 	}
 
 	/// Run `f` on the engine's thread; `None` when the thread is gone.
@@ -53,6 +60,12 @@ impl CasWorker {
 
 	/// TI's Break: the running evaluation stops with `Error: Break`.
 	pub fn interrupt(&self) {
+		self.stop.store(true, Ordering::Relaxed);
 		self.brk.trigger();
+	}
+
+	/// The Break flag of TI-Basic runs on this engine.
+	pub fn stop_flag(&self) -> Arc<AtomicBool> {
+		self.stop.clone()
 	}
 }

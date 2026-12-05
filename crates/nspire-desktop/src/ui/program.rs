@@ -1,0 +1,806 @@
+//! TI-Basic programs in the editor: what a running program asks of the window (`Disp` lines, the `Request`,
+//! `RequestStr` and `Text` dialogs, Break).
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+use nspire_doc::apps::{App, Program, ProgramEdit};
+use nspire_doc::{Edit, PaneId};
+use nspire_math::{BlockKind, LibraryAccess, MathNode};
+
+use super::editor::{DocTab, WeakTab};
+use crate::model::calcmenu::CARET;
+use crate::model::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
+
+/// A dialog a program waits on; the CAS thread blocks until `reply` answers.
+pub enum Dialog {
+	/// `Request` / `RequestStr`: the typed text, `None` for Cancel.
+	Request {
+		/// The prompt.
+		prompt: String,
+		/// The answer.
+		reply: mpsc::Sender<Option<String>>,
+	},
+	/// `Text`: the message, answered when the user clicks OK.
+	Text {
+		/// The message.
+		prompt: String,
+		/// Sent when the dialog closes.
+		reply: mpsc::Sender<()>,
+	},
+}
+
+/// The [`nspire_basic::Io`] of one run, on the CAS thread: `Disp` lines are collected for the history, dialogs go
+/// to the main loop.
+pub struct ProgramIo {
+	/// `Disp` lines in order.
+	pub lines: Vec<Vec<MathNode>>,
+	dialogs: async_channel::Sender<Dialog>,
+	stop: Arc<AtomicBool>,
+}
+
+impl ProgramIo {
+	/// A run whose dialogs go to `dialogs` and which stops when `stop` is set (cleared now).
+	pub fn new(dialogs: async_channel::Sender<Dialog>, stop: Arc<AtomicBool>) -> ProgramIo {
+		stop.store(false, Ordering::Relaxed);
+		ProgramIo {
+			lines: Vec::new(),
+			dialogs,
+			stop,
+		}
+	}
+}
+
+impl nspire_basic::Io for ProgramIo {
+	fn disp(&mut self, values: &[MathNode]) {
+		self.lines.push(values.to_vec());
+	}
+
+	fn request(&mut self, prompt: &str, _string: bool) -> Option<String> {
+		let (reply, rx) = mpsc::channel();
+		let d = Dialog::Request {
+			prompt: prompt.to_owned(),
+			reply,
+		};
+		self.dialogs.send_blocking(d).ok()?;
+		rx.recv().ok().flatten()
+	}
+
+	fn text(&mut self, prompt: &str) {
+		let (reply, rx) = mpsc::channel();
+		let d = Dialog::Text {
+			prompt: prompt.to_owned(),
+			reply,
+		};
+		if self.dialogs.send_blocking(d).is_ok() {
+			let _ = rx.recv();
+		}
+	}
+
+	fn interrupted(&self) -> bool {
+		self.stop.load(Ordering::Relaxed)
+	}
+}
+
+/// Shows the dialogs of a run over `parent` until the run drops its sender.
+pub fn serve_dialogs(parent: gtk::Window, rx: async_channel::Receiver<Dialog>) {
+	glib::spawn_future_local(async move {
+		while let Ok(d) = rx.recv().await {
+			match d {
+				Dialog::Request { prompt, reply } => {
+					let _ = reply.send(request(&parent, &prompt).await);
+				}
+				Dialog::Text { prompt, reply } => {
+					super::dialogs::ask(&parent, "Text", &prompt, &["OK"], 0).await;
+					let _ = reply.send(());
+				}
+			}
+		}
+	});
+}
+
+/// The `Request` dialog: the prompt, an input line, OK and Cancel.
+async fn request(parent: &gtk::Window, prompt: &str) -> Option<String> {
+	let (tx, rx) = async_channel::bounded::<Option<String>>(1);
+	let win = gtk::Window::builder()
+		.title("Request")
+		.transient_for(parent)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let input = gtk::Entry::builder().activates_default(true).width_chars(30).build();
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	bar.append(&ok);
+	bar.append(&cancel);
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&gtk::Label::builder().label(prompt).xalign(0.0).build());
+	body.append(&input);
+	body.append(&bar);
+	win.set_child(Some(&body));
+	win.set_default_widget(Some(&ok));
+	let (t, i) = (tx.clone(), input.clone());
+	ok.connect_clicked(move |b| {
+		let _ = t.try_send(Some(i.text().to_string()));
+		super::dialogs::close_window(b);
+	});
+	let t = tx.clone();
+	cancel.connect_clicked(move |b| {
+		let _ = t.try_send(None);
+		super::dialogs::close_window(b);
+	});
+	win.connect_close_request(move |_| {
+		let _ = tx.try_send(None);
+		glib::Propagation::Proceed
+	});
+	super::dialogs::add_escape(&win);
+	win.present();
+	input.grab_focus();
+	rx.recv().await.ok().flatten()
+}
+
+/// Insert ▸ Program Editor ▸ New... and the page list's `Add Program Editor ▸ New...`: TI's New dialog (Name, Type,
+/// Library Access), then a Program Editor page for the new, not yet stored program or function.
+pub async fn new_program(tab: super::editor::DocTab) {
+	if tab.is_read_only() {
+		return;
+	}
+	let Some(w) = tab.window() else { return };
+	let (tx, rx) = async_channel::bounded::<Option<(String, u32, u32)>>(1);
+	let dlg = gtk::Window::builder()
+		.title("New")
+		.transient_for(&w.win)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let name = gtk::Entry::builder().hexpand(true).activates_default(true).build();
+	let kind = gtk::DropDown::from_strings(&["Program", "Function"]);
+	let access = gtk::DropDown::from_strings(&["None", "LibPriv", "LibPub (Show in Catalog)"]);
+	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(8).build();
+	for (i, (label, widget)) in [
+		("Name:", name.upcast_ref::<gtk::Widget>()),
+		("Type:", kind.upcast_ref()),
+		("Library Access:", access.upcast_ref()),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let i = i32::try_from(i).unwrap_or(0);
+		grid.attach(&gtk::Label::builder().label(label).xalign(0.0).build(), 0, i, 1, 1);
+		grid.attach(widget, 1, i, 1, 1);
+	}
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	bar.append(&ok);
+	bar.append(&cancel);
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&grid);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.set_default_widget(Some(&ok));
+	let (t, n) = (tx.clone(), name.clone());
+	ok.connect_clicked(move |b| {
+		let _ = t.try_send(Some((n.text().trim().to_owned(), kind.selected(), access.selected())));
+		super::dialogs::close_window(b);
+	});
+	let t = tx.clone();
+	cancel.connect_clicked(move |b| {
+		let _ = t.try_send(None);
+		super::dialogs::close_window(b);
+	});
+	dlg.connect_close_request(move |_| {
+		let _ = tx.try_send(None);
+		glib::Propagation::Proceed
+	});
+	super::dialogs::add_escape(&dlg);
+	dlg.present();
+	name.grab_focus();
+	let Some(Some((name, kind, access))) = rx.recv().await.ok() else {
+		return;
+	};
+	let problem = tab.page().problem;
+	let taken = tab
+		.doc
+		.borrow()
+		.problem(problem)
+		.map(|p| p.variables())
+		.unwrap_or_default()
+		.iter()
+		.any(|v| nspire_doc::sym::same_name(&v.name, &name));
+	let refusal = if name.is_empty() {
+		Some("\"Name\" field is empty")
+	} else if !nspire_doc::sym::valid_name(&name) {
+		Some("Name is invalid")
+	} else if taken {
+		Some("Name already in use. Choose a different name.")
+	} else {
+		None
+	};
+	if let Some(message) = refusal {
+		super::dialogs::ask(&w.win, "Input Error", message, &["OK"], 0).await;
+		return;
+	}
+	let kind = if kind == 1 { BlockKind::Func } else { BlockKind::Prgm };
+	tab.insert_app(nspire_doc::NewApp::Program { name, kind });
+	let access = match access {
+		1 => Some(LibraryAccess::Private),
+		2 => Some(LibraryAccess::Public),
+		_ => None,
+	};
+	if access.is_some() {
+		let pane = tab.active_pane();
+		tab.apply(nspire_doc::Edit::Program {
+			pane,
+			edit: nspire_doc::apps::ProgramEdit::SetAccess(access),
+		});
+	}
+}
+
+/// Typing is stored after this pause.
+const FLUSH_DELAY: Duration = Duration::from_millis(600);
+/// One indent level of TI's CX II editor.
+const INDENT: &str = "  ";
+
+/// A Program Editor pane: the read-only `Define name(…)=` header with its parameters, `Prgm`/`Func`, the body and
+/// the end word. Clones share it.
+#[derive(Clone)]
+pub struct ProgramView(Rc<ViewInner>);
+
+/// Its widgets and state.
+pub struct ViewInner {
+	/// The pane's widget.
+	pub root: gtk::Box,
+	/// The body.
+	pub view: gtk::TextView,
+	params: gtk::Entry,
+	buffer: gtk::TextBuffer,
+	header: gtk::Label,
+	lines: gtk::Label,
+	tab: WeakTab,
+	pane: PaneId,
+	name: String,
+	timer: RefCell<Option<glib::SourceId>>,
+	detached: Cell<bool>,
+}
+
+impl std::ops::Deref for ProgramView {
+	type Target = ViewInner;
+
+	fn deref(&self) -> &ViewInner {
+		&self.0
+	}
+}
+
+fn fixed_label(text: &str) -> gtk::Label {
+	let l = gtk::Label::builder().label(text).xalign(0.0).build();
+	l.add_css_class("monospace");
+	l
+}
+
+fn access_word(access: Option<LibraryAccess>) -> &'static str {
+	match access {
+		Some(LibraryAccess::Public) => "LibPub ",
+		Some(LibraryAccess::Private) => "LibPriv ",
+		None => "",
+	}
+}
+
+impl ProgramView {
+	/// The view of `p` on `pane`.
+	pub fn new(tab: &DocTab, pane: PaneId, p: &Program) -> ProgramView {
+		let editable = !tab.is_read_only();
+		let (open, close) = match p.kind {
+			BlockKind::Func => ("Func", "EndFunc"),
+			BlockKind::Prgm => ("Prgm", "EndPrgm"),
+		};
+		let header = gtk::Label::builder().label(header_text(p)).xalign(0.0).build();
+		header.add_css_class("python-name");
+		let lines = gtk::Label::new(None);
+		lines.add_css_class("python-name");
+		let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+		header.set_hexpand(true);
+		top.append(&header);
+		top.append(&lines);
+		let params = gtk::Entry::builder()
+			.text(&p.params)
+			.has_frame(false)
+			.editable(editable)
+			.build();
+		params.add_css_class("monospace");
+		// As wide as its text, as TI's header field.
+		let fit = |e: &gtk::Entry| {
+			let n = i32::try_from(e.text().chars().count()).unwrap_or(0).max(1) + 1;
+			e.set_width_chars(n);
+			e.set_max_width_chars(n);
+		};
+		fit(&params);
+		params.connect_changed(fit);
+		params.update_property(&[gtk::accessible::Property::Label("Parameters")]);
+		let define = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		let name = fixed_label("");
+		name.set_markup(&format!(
+			"Define {}<b>{}</b>(",
+			access_word(p.access),
+			glib::markup_escape_text(&p.name)
+		));
+		define.append(&name);
+		define.append(&params);
+		define.append(&fixed_label(")="));
+		let buffer = gtk::TextBuffer::new(None);
+		buffer.set_text(&p.body.join("\n"));
+		buffer.set_enable_undo(false);
+		buffer.place_cursor(&buffer.start_iter());
+		let view = gtk::TextView::builder()
+			.buffer(&buffer)
+			.monospace(true)
+			.editable(editable)
+			.left_margin(6)
+			.build();
+		view.update_property(&[gtk::accessible::Property::Label("Program body")]);
+		let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		page.set_margin_start(6);
+		page.set_margin_top(6);
+		page.append(&define);
+		page.append(&fixed_label(open));
+		page.append(&view);
+		page.append(&fixed_label(close));
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.append(&top);
+		root.append(&gtk::ScrolledWindow::builder().child(&page).vexpand(true).build());
+		let v = ProgramView(Rc::new(ViewInner {
+			root,
+			view,
+			params,
+			buffer,
+			header,
+			lines,
+			tab: tab.downgrade(),
+			pane,
+			name: p.name.clone(),
+			timer: RefCell::new(None),
+			detached: Cell::new(false),
+		}));
+		v.show_position();
+		let weak = Rc::downgrade(&v.0);
+		v.buffer.connect_changed(move |_| {
+			if let Some(v) = weak.upgrade().map(ProgramView) {
+				v.show_position();
+				v.schedule_flush();
+			}
+		});
+		let focus = gtk::EventControllerFocus::new();
+		for signal in ["enter", "leave"] {
+			let weak = Rc::downgrade(&v.0);
+			focus.connect_local(signal, false, move |_| {
+				if let Some(v) = weak.upgrade().map(ProgramView) {
+					v.show_position();
+				}
+				None
+			});
+		}
+		v.params.add_controller(focus);
+		let weak = Rc::downgrade(&v.0);
+		v.buffer.connect_mark_set(move |_, _, mark| {
+			if mark.name().as_deref() == Some("insert")
+				&& let Some(v) = weak.upgrade().map(ProgramView)
+			{
+				v.show_position();
+			}
+		});
+		let weak = Rc::downgrade(&v.0);
+		v.params.connect_changed(move |_| {
+			if let Some(v) = weak.upgrade().map(ProgramView) {
+				v.schedule_flush();
+			}
+		});
+		let keys = super::keypad::controller();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let Some(v) = weak.upgrade().map(ProgramView) else {
+				return glib::Propagation::Proceed;
+			};
+			v.key(key, state)
+		});
+		v.root.add_controller(keys);
+		let focus = gtk::EventControllerFocus::new();
+		let weak = Rc::downgrade(&v.0);
+		focus.connect_leave(move |_| {
+			if let Some(v) = weak.upgrade() {
+				ProgramView(v).flush();
+			}
+		});
+		v.root.add_controller(focus);
+		v
+	}
+
+	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+		use gdk::Key;
+		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+		match key {
+			Key::b | Key::B if ctrl => self.check(true),
+			Key::r | Key::R if ctrl => self.run(),
+			Key::t | Key::T if ctrl => self.toggle_comment(),
+			Key::Return | Key::KP_Enter if !ctrl && self.view.has_focus() && self.view.is_editable() => self.new_line(),
+			_ => return glib::Propagation::Proceed,
+		}
+		glib::Propagation::Stop
+	}
+
+	/// The body lines as typed.
+	pub fn body(&self) -> Vec<String> {
+		let (s, e) = self.buffer.bounds();
+		let text = self.buffer.text(&s, &e, false);
+		if text.is_empty() {
+			return Vec::new();
+		}
+		text.split('\n').map(str::to_owned).collect()
+	}
+
+	/// The program buffer (tests type through it).
+	pub fn buffer(&self) -> gtk::TextBuffer {
+		self.buffer.clone()
+	}
+
+	/// TI's line counter: the caret's body line (`0` in the `Define` line) and the number of body lines.
+	fn show_position(&self) {
+		let at = if self.params.has_focus() || self.params.focus_child().is_some() {
+			0
+		} else {
+			self.buffer.iter_at_mark(&self.buffer.get_insert()).line() + 1
+		};
+		self.lines.set_label(&format!("{at}/{}", self.buffer.line_count()));
+	}
+
+	/// Enter: a new line indented to its block's depth; an end word just typed moves back to its opening line.
+	fn new_line(&self) {
+		let b = &self.buffer;
+		b.delete_selection(true, true);
+		let at = b.iter_at_mark(&b.get_insert());
+		let row = at.line();
+		let mut lines = self.body();
+		let row_u = usize::try_from(row).unwrap_or(0);
+		if let Some(current) = lines.get(row_u).cloned() {
+			// Text after the caret goes to the new line.
+			let col = usize::try_from(at.line_offset()).unwrap_or(0);
+			let head: String = current.chars().take(col).collect();
+			lines[row_u] = head.trim_end().to_owned();
+			lines.insert(row_u + 1, String::new());
+		}
+		let levels = nspire_basic::indent_levels(&lines);
+		let level_of = |i: usize| levels.get(i).copied().unwrap_or(0);
+		// Re-indent the finished line (an EndIf typed flush moves back) and indent the new one.
+		let mut line_start = at;
+		line_start.set_line_offset(0);
+		let mut text_start = line_start;
+		while text_start.char() == ' ' && text_start < at {
+			text_start.forward_char();
+		}
+		let want = INDENT.repeat(level_of(row_u));
+		let mut ls = line_start;
+		b.delete(&mut ls, &mut text_start);
+		let mut ls = b.iter_at_line(row).unwrap_or(ls);
+		b.insert(&mut ls, &want);
+		let mut caret = b.iter_at_mark(&b.get_insert());
+		let rest_start = caret;
+		let mut rest_end = caret;
+		while rest_end.char() == ' ' {
+			rest_end.forward_char();
+		}
+		if rest_start != rest_end {
+			let (mut a, mut z) = (rest_start, rest_end);
+			b.delete(&mut a, &mut z);
+			caret = b.iter_at_mark(&b.get_insert());
+		}
+		b.insert(&mut caret, &format!("\n{}", INDENT.repeat(level_of(row_u + 1))));
+		self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+	}
+
+	/// Actions ▸ Comment/Uncomment (Ctrl+T): `©` before the caret's line, or taken away.
+	pub fn toggle_comment(&self) {
+		if !self.view.is_editable() {
+			return;
+		}
+		let b = &self.buffer;
+		let at = b.iter_at_mark(&b.get_insert());
+		let Some(mut start) = b.iter_at_line(at.line()) else {
+			return;
+		};
+		while start.char() == ' ' {
+			start.forward_char();
+		}
+		if start.char() == '©' {
+			let mut end = start;
+			end.forward_char();
+			b.delete(&mut start, &mut end);
+		} else {
+			b.insert(&mut start, "©");
+		}
+	}
+
+	/// A menu item's text at the caret: lines after the first are indented as the caret's line is.
+	pub fn insert(&self, text: &str) {
+		if !self.view.is_editable() {
+			return;
+		}
+		let b = &self.buffer;
+		b.delete_selection(true, true);
+		let mut at = b.iter_at_mark(&b.get_insert());
+		let mut line = at;
+		line.set_line_offset(0);
+		let indent: String = b.text(&line, &at, false).chars().take_while(|&c| c == ' ').collect();
+		let text = text.replace('\n', &format!("\n{indent}"));
+		let caret = text.find(CARET);
+		let clean = text.replace(CARET, "");
+		let offset = at.offset();
+		b.insert(&mut at, &clean);
+		if let Some(c) = caret {
+			let chars = i32::try_from(text[..c].chars().count()).unwrap_or(0);
+			b.place_cursor(&b.iter_at_offset(offset + chars));
+		}
+		self.view.grab_focus();
+	}
+
+	fn schedule_flush(&self) {
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+		let weak = Rc::downgrade(&self.0);
+		let id = glib::timeout_add_local_once(FLUSH_DELAY, move || {
+			if let Some(v) = weak.upgrade() {
+				v.timer.borrow_mut().take();
+				ProgramView(v).flush();
+			}
+		});
+		*self.timer.borrow_mut() = Some(id);
+	}
+
+	/// The page is re-rendered: this view never stores again.
+	pub fn detach(&self) {
+		self.detached.set(true);
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+	}
+
+	/// Stores the editor's text in the document when it changed; the page shows unstored changes until Check
+	/// Syntax & Store.
+	pub fn flush(&self) {
+		if let Some(t) = self.timer.borrow_mut().take() {
+			t.remove();
+		}
+		if self.detached.get() {
+			return;
+		}
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() || !self.view.is_editable() {
+			return;
+		}
+		let (params, body) = (self.params.text().trim().to_owned(), self.body());
+		let same = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::Program(p)) => p.params == params && p.body == body,
+			_ => return,
+		};
+		if !same {
+			let edit = Edit::Program {
+				pane: self.pane,
+				edit: ProgramEdit::SetBody { params, body },
+			};
+			tab.apply_from(edit, Some(self.pane));
+		}
+		self.refresh_header();
+	}
+
+	fn refresh_header(&self) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		if let Ok(App::Program(p)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			self.header.set_label(&header_text(&p));
+		}
+	}
+
+	/// Check Syntax & Store (Ctrl+B), or Check Syntax alone: TI's message with the cursor on the line, else the
+	/// definition goes to the problem's variables.
+	pub fn check(&self, store: bool) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() {
+			return;
+		}
+		self.flush();
+		let Some(w) = tab.window() else { return };
+		match nspire_basic::compile(&self.body()) {
+			Err(e) => {
+				if let Some(it) = e
+					.line
+					.and_then(|l| i32::try_from(l).ok())
+					.and_then(|l| self.buffer.iter_at_line(l))
+				{
+					self.buffer.place_cursor(&it);
+					self.view
+						.scroll_to_mark(&self.buffer.get_insert(), 0.0, false, 0.0, 0.0);
+				}
+				self.view.grab_focus();
+				let message = e.error.display();
+				let message = message.strip_prefix("Error: ").unwrap_or(&message).to_owned();
+				super::dialogs::show_error(w.win.upcast_ref(), message);
+			}
+			Ok(_) if !store => self.header.set_label(&format!("{}: No syntax errors found", self.name)),
+			Ok(_) => {
+				let edit = Edit::Program {
+					pane: self.pane,
+					edit: ProgramEdit::Store,
+				};
+				if tab.apply_from(edit, Some(self.pane)) {
+					self.header.set_label(&format!("\"{}\" stored successfully", self.name));
+				}
+			}
+		}
+	}
+
+	/// Run (Ctrl+R): stores the program, then puts `name()` on the entry line of the page's Calculator, or of a
+	/// Calculator added on the next page.
+	pub fn run(&self) {
+		self.check(true);
+		let Some(tab) = self.tab.upgrade() else { return };
+		let calc = tab.program_view().1.or_else(|| {
+			tab.insert_app(nspire_doc::NewApp::Calculator);
+			tab.calc_view()
+		});
+		if let Some(c) = calc {
+			c.insert_text(&format!("{}()", self.name));
+			c.entry.grab_focus();
+		}
+	}
+}
+
+/// The header above the editor: the name, and `*` while the editor holds changes not stored.
+fn header_text(p: &Program) -> String {
+	format!("{}{}", if p.dirty { "*" } else { "" }, p.name)
+}
+
+/// `setMode` items of the Mode menu: label, mode number, and the settings in TI's order.
+macro_rules! mode {
+	($label:literal, $n:literal, [$($s:literal => $v:literal),* $(,)?]) => {
+		Sub($label, &[$(Insert($s, concat!("setMode(", $n, ",", $v, ")"))),*])
+	};
+}
+
+/// The Program Editor's menu, in TI's order (phoenix menu tree, `_study/program/menu-program-editor.tsv`). Hub and
+/// Draw keep their keys but are off: the editor does not run their commands.
+pub const MENU: &[Item] = &[
+	Sub(
+		"Actions",
+		&[
+			Action("New...", "insert-program"),
+			Off("Open..."),
+			Off("Import..."),
+			Off("View..."),
+			Separator,
+			Off("Create Copy..."),
+			Off("Rename..."),
+			Off("Change Library Access..."),
+			Separator,
+			Action("Comment/Uncomment (Ctrl+T)", "program-comment"),
+			Off("Find... (Ctrl+F)"),
+			Off("Find and Replace... (Ctrl+H)"),
+			Off("Go to Line... (Ctrl+G)"),
+			Separator,
+			Off("Go Back"),
+			Separator,
+			Off("Close"),
+		],
+	),
+	Sub(
+		"Check Syntax & Store",
+		&[
+			Action("Check Syntax & Store (Ctrl+B)", "program-store"),
+			Action("Check Syntax", "program-check"),
+			Action("Run (Ctrl+R)", "program-run"),
+		],
+	),
+	Sub(
+		"Define Variables",
+		&[
+			Insert("Local", "Local ▮"),
+			Insert("Define", "Define ▮"),
+			Insert("Delete Variable", "DelVar ▮"),
+			Insert("Func...EndFunc", "Func\n▮\nEndFunc"),
+			Insert("Prgm...EndPrgm", "Prgm\n▮\nEndPrgm"),
+			Sub(
+				"Lock",
+				&[
+					Insert("Lock Variable", "Lock ▮"),
+					Insert("Unlock Variable", "unLock ▮"),
+					Insert("Get Lock Info", "getLockInfo(▮)"),
+				],
+			),
+		],
+	),
+	Sub(
+		"Control",
+		&[
+			Insert("If", "If ▮"),
+			Insert("If...Then...EndIf", "If ▮ Then\n\nEndIf"),
+			Insert("If...Then...Else...EndIf", "If ▮ Then\n\nElse\n\nEndIf"),
+			Insert("ElseIf...Then", "ElseIf ▮ Then\n"),
+			Insert("For...EndFor", "For ▮,,\n\nEndFor"),
+			Insert("While...EndWhile", "While ▮\n\nEndWhile"),
+			Insert("Loop...EndLoop", "Loop\n▮\nEndLoop"),
+			Insert("Try...Else...EndTry", "Try\n▮\nElse\n\nEndTry"),
+			Insert("ClrErr", "ClrErr"),
+			Insert("PassErr", "PassErr"),
+			Insert("errCode", "errCode"),
+			Insert("warnCodes", "warnCodes(▮)"),
+			Insert("Wait", "Wait ▮"),
+		],
+	),
+	Sub(
+		"Transfers",
+		&[
+			Insert("Return", "Return ▮"),
+			Insert("Cycle", "Cycle"),
+			Insert("Exit", "Exit"),
+			Insert("Lbl", "Lbl ▮"),
+			Insert("GoTo Lbl", "Goto ▮"),
+			Insert("Stop", "Stop"),
+		],
+	),
+	Sub(
+		"I/O",
+		&[
+			Insert("Disp", "Disp ▮"),
+			Insert("DispAt", "DispAt ▮"),
+			Insert("Request", "Request ▮"),
+			Insert("RequestStr", "RequestStr ▮"),
+			Insert("Text", "Text ▮"),
+			Insert("getKey", "getKey(▮)"),
+			Separator,
+			Insert("Get", "Get ▮"),
+			Insert("GetStr", "GetStr ▮"),
+			Insert("Send", "Send ▮"),
+			Separator,
+			Insert("RefreshProbeVars", "RefreshProbeVars"),
+		],
+	),
+	Sub(
+		"Mode",
+		&[
+			mode!("Display Digits", 1, [
+				"Float" => 1, "Float1" => 2, "Float2" => 3, "Float3" => 4, "Float4" => 5, "Float5" => 6,
+				"Float6" => 7, "Float7" => 8, "Float8" => 9, "Float9" => 10, "Float10" => 11, "Float11" => 12,
+				"Float12" => 13, "Fix0" => 14, "Fix1" => 15, "Fix2" => 16, "Fix3" => 17, "Fix4" => 18,
+				"Fix5" => 19, "Fix6" => 20, "Fix7" => 21, "Fix8" => 22, "Fix9" => 23, "Fix10" => 24,
+				"Fix11" => 25, "Fix12" => 26,
+			]),
+			mode!("Angle", 2, ["Radian" => 1, "Degree" => 2, "Gradian" => 3]),
+			mode!("Exponential Format", 3, ["Normal" => 1, "Scientific" => 2, "Engineering" => 3]),
+			mode!("Real or Complex", 4, ["Real" => 1, "Rectangular" => 2, "Polar" => 3]),
+			mode!("Auto or Approx", 5, ["Auto" => 1, "Approximate" => 2, "Exact" => 3]),
+			mode!("Vector Format", 6, ["Rectangular" => 1, "Cylindrical" => 2, "Spherical" => 3]),
+			mode!("Base", 7, ["Decimal" => 1, "Hex" => 2, "Binary" => 3]),
+			mode!("Unit System", 8, ["SI" => 1, "Eng/US" => 2]),
+			Insert("Get Mode", "getMode(▮)"),
+			Insert("Get Language Info", "getLangInfo()"),
+			Insert("Get Platform Info", "getPlatform()"),
+		],
+	),
+	Off("Hub"),
+	Off("Draw"),
+];

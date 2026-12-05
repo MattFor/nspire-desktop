@@ -29,6 +29,7 @@ mod panes;
 mod prefs;
 mod preview;
 pub mod print;
+pub mod program;
 pub mod python;
 mod tiles;
 mod window;

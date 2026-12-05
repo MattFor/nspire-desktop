@@ -642,20 +642,33 @@ impl CalcView {
 		let cas = tab.cas(self.pane.problem);
 		let ans = self.answer(&tab);
 		let v = self.clone();
+		// Programs run on the engine's thread; their dialogs come back here.
+		let (dialogs, asked) = async_channel::unbounded();
+		if let Some(w) = tab.window() {
+			super::program::serve_dialogs(w.win.clone().upcast(), asked);
+		}
+		let mut io = super::program::ProgramIo::new(dialogs, cas.stop_flag());
 		glib::spawn_future_local(async move {
 			let n = node.clone();
 			let result = cas
 				.call(move |c| {
 					c.set_ans(ans);
 					let before = c.definitions();
-					let r = c.evaluate(&n, &settings).map_err(|e| model::error_text(&e));
-					(r, before, c.definitions())
+					let r = nspire_basic::run_entry(c, &n, &settings, &mut io).map_err(|e| model::error_text(&e.error));
+					(r, before, c.definitions(), io.lines)
 				})
 				.await;
 			v.busy.set(false);
 			let Some(tab) = v.tab.upgrade() else { return };
-			let (r, before, after) =
-				result.unwrap_or_else(|| (Err("Error: Internal error".to_owned()), Vec::new(), Vec::new()));
+			let (r, before, after, lines) = result.unwrap_or_else(|| {
+				(
+					Err("Error: Internal error".to_owned()),
+					Vec::new(),
+					Vec::new(),
+					Vec::new(),
+				)
+			});
+			let _ = lines;
 			v.commit(&tab, &text, Some(&node), r, &before, &after);
 		});
 	}

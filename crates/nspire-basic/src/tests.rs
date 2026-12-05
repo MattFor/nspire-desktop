@@ -288,3 +288,15 @@ fn symbolic_with_giac() {
 	assert_eq!(io.lines, ["a^2+2*a+1", "3"]);
 	assert_eq!(enter(&mut c, &mut io, "seq(sq(k),k,1,4)"), "{1,4,9,16}");
 }
+
+#[test]
+fn library_objects_by_qualified_name() {
+	// The desktop defines MyLib objects as `library\name`; programs and functions resolve them like any other.
+	let mut c = cas();
+	define(&mut c, "Define LibPub mylib\\sq(x)=Func\nReturn x*x\nEndFunc");
+	define(&mut c, "Define LibPriv mylib\\hi(n)=Prgm\nDisp \"hi\",n\nEndPrgm");
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "mylib\\sq(3)+1"), "10");
+	assert_eq!(enter(&mut c, &mut io, "mylib\\hi(2)"), "Done");
+	assert_eq!(io.lines, ["hi 2"]);
+}

@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 async-channel = "2"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+nspire-basic = { path = "../nspire-basic" }
 nspire-cas = { path = "../nspire-cas" }
 nspire-doc = { path = "../nspire-doc" }
 nspire-link = { path = "../../../nspire-driver/crates/nspire-link" }

@@ -2325,6 +2325,33 @@ with a list icon, the first selected; without lists it holds only `<none>`. A nu
 black edge, equal values stacked, light grey grid lines at the ticks, the name boxed under the axis. A string
 list on the vertical axis of a numeric plot splits the plot by category, one row each.
 
+### 12.19 Program Editor (TI-Basic)
+
+**New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`
+(focused), `Type:` (`Program`, `Function`), `Library Access:` (`None`, `LibPriv`, `LibPub (Show in Catalog)`),
+`OK` and `Cancel`. Down moves to the next field; Right opens a choice. Refusals come in a dialog `Input Error`:
+`"Name" field is empty`, `Name is invalid`, `Name already in use. Choose a different name.`
+
+**Editor page [TI].** A header with the name (`*` before it while changes are not stored; a fresh program has
+none) and the line counter at the right: the caret's body line over the number of body lines (`1/1` when fresh,
+`0/1` while the caret is in the `Define` line). Below: `Define name(params)=` with the name in bold, `Prgm` or
+`Func`, the body, `EndPrgm` or `EndFunc`. Enter indents the new line one level inside `If…Then`, `For`, `While`,
+`Loop` and `Try` blocks; an end word, `Else` and `ElseIf` go back to the level of their opening line. Control and
+I/O words are blue, relational operators red, variables italic (the app does not colour yet).
+
+**Check Syntax & Store [TI].** Ctrl+B stores; the header then reads `"name" stored successfully`. `Check Syntax`
+alone reads `No syntax errors found`. An error opens a dialog with TI's message and puts the cursor on the line.
+
+**Menu [TI].** `1 Actions`, `2 Check Syntax & Store`, `3 Define Variables`, `4 Control`, `5 Transfers`, `6 I/O`,
+`7 Mode`, `8 Hub`, `9 Draw` (phoenix menu tree, labels from `phoenix/pged`). Inserts seen: `If...Then...Else...EndIf`
+gives `If ▮ Then`, an empty line, `Else`, an empty line, `EndIf`; `For...EndFor` gives `For ▮,,`, an empty line,
+`EndFor`; `Try...Else...EndTry` gives `Try`, `▮`, `Else`, an empty line, `EndTry`. The app has Hub and Draw off.
+
+**Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of
+its own, right-aligned and not italic, above the entry's result `Done`. An error opens an in-page dialog `Error`
+with the message and TI's explanation. Not observed: where TI's Run (Ctrl+R) pastes the call; the app pastes
+`name()` into the page's Calculator, or into one on a new page.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

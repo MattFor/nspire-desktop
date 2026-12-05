@@ -669,6 +669,10 @@ impl Window {
 			item("Shell", "win.insert-shell", None),
 		]);
 		let py = gio::Menu::new();
+		py.append_submenu(
+			Some("Program Editor"),
+			&section(&[item("New...", "win.insert-program", None)]),
+		);
 		py.append_submenu(Some("Python"), &python);
 		menu(&[
 			section(&[
@@ -1014,6 +1018,35 @@ impl Window {
 			w.spawn(|_| python::new_program(t));
 		});
 		self.add_doc_action("insert-shell", |_, t| t.insert_app(NewApp::PythonShell));
+		self.add_doc_action("insert-program", |w, t| {
+			let t = t.clone();
+			w.spawn(|_| super::program::new_program(t));
+		});
+		for (name, run) in [
+			("program-store", (|v| v.check(true)) as fn(&super::program::ProgramView)),
+			("program-check", |v| v.check(false)),
+			("program-run", |v| v.run()),
+			("program-comment", |v| v.toggle_comment()),
+		] {
+			self.add_doc_action(name, move |_, t| {
+				if let Some(v) = t.program_view().0 {
+					run(&v);
+				}
+			});
+		}
+		let insert = gio::SimpleAction::new("program-menu", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		insert.connect_activate(move |_, p| {
+			let v = weak
+				.upgrade()
+				.and_then(|w| w.current_tab())
+				.and_then(|t| t.program_view().0);
+			if let (Some(v), Some(text)) = (v, p.and_then(glib::Variant::get::<String>)) {
+				v.insert(&text);
+			}
+		});
+		self.win.add_action(&insert);
+		self.actions.borrow_mut().insert("program-menu", insert);
 		self.add_doc_action("delete-page", |w, t| w.delete_page(t));
 		self.add_action("new-computer", |w| {
 			w.new_document_sized(nspire_doc::PageSize::Computer);
@@ -2635,6 +2668,7 @@ impl Window {
 			("insert-notes", doc && editable),
 			("insert-lists", doc && editable),
 			("insert-python", doc && editable),
+			("insert-program", doc && editable),
 			("insert-shell", doc && editable),
 			("delete-page", doc && editable),
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
@@ -2667,6 +2701,11 @@ impl Window {
 			("notes-strike", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-superscript", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-subscript", editable && is(nspire_doc::AppKind::Notes)),
+			("program-store", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-check", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-run", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-comment", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-menu", editable && is(nspire_doc::AppKind::ProgramEditor)),
 			("python-run", editable && is(nspire_doc::AppKind::PythonEditor)),
 			("python-reinit", editable && is(nspire_doc::AppKind::PythonShell)),
 			("python-check", editable && is(nspire_doc::AppKind::PythonEditor)),

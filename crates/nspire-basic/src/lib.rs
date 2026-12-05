@@ -16,6 +16,7 @@ mod parse;
 mod run;
 
 pub use error::Error;
+pub use parse::indent_levels;
 pub use run::{Code, Interpreter, Io, NoIo, compile, run_entry};
 
 #[cfg(test)]

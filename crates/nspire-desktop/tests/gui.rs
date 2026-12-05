@@ -12,6 +12,7 @@ mod frame;
 mod graphs;
 mod lists;
 mod notes;
+mod program;
 mod qa;
 mod utilities;
 mod wizards;
@@ -4020,6 +4021,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_lists_formulas", lists::editor_lists_formulas),
 		("editor_lists_menus", lists::editor_lists_menus),
 		("editor_corpus", editor_corpus),
+		("editor_program", program::editor_program),
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),
 		("utilities_catalog", utilities::utilities_catalog),
