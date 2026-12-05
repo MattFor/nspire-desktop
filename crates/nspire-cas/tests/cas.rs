@@ -652,3 +652,35 @@ fn units_relations_and_systems() {
 		],
 	);
 }
+
+#[test]
+fn stored_variables_complex_names_and_primes() {
+	if !giac() {
+		return;
+	}
+	// TI's answers (reference guide: d() steps, tangentLine, real, imag, root, deSolve; oracle: domain).
+	session(
+		&DisplaySettings::default(),
+		&[
+			// d(), tangentLine and normalLine differentiate with the variable free, then put its value in.
+			("a:=x^2", "x^2"),
+			("x:=3", "3"),
+			("x:=3: tangentLine(x^2,x,1)", "5"),
+			("tangentLine(x^2,x=1)", "5"),
+			("normalLine(x^2,x,1)", "0"),
+			("derivative(a,x)", "6"),
+			("x", "3"),
+			("DelVar x,a", "Done"),
+			// Names that end in _ are complex.
+			("real(z_)", "real(z_)"),
+			("imag(z_)", "imag(z_)"),
+			("root({8,27,b},3)", "{2,3,b^(1/3)}"),
+			("factor(12)", "2^2*3"),
+			// y' stays a name; a stored ODE still solves.
+			("sin(y)=(y*@e^x+cos(y))*y'→ode", "sin(y)=(@e^x*y+cos(y))*y'"),
+			("y'=y→ode2", "y'=y"),
+			("deSolve(ode2,x,y)", "y=@c1*@e^x"),
+			("domain(tan(x),x)", "x≠(2*@n1-1)*π/2"),
+		],
+	);
+}

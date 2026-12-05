@@ -792,7 +792,23 @@ fn order_product(n: MathNode) -> MathNode {
 		MathNode::Constant(Constant::I) => 2,
 		_ => 1,
 	};
-	if factors.len() < 2 || factors.windows(2).all(|w| rank(&w[0]) <= rank(&w[1])) {
+	// A prime factorization (factor(12) is 2^2*3) keeps its order.
+	let prime_power = |f: &MathNode| match f {
+		MathNode::Number(Number::Integer(_)) => true,
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} => matches!(
+			(lhs.as_ref(), rhs.as_ref()),
+			(
+				MathNode::Number(Number::Integer(_)),
+				MathNode::Number(Number::Integer(_))
+			)
+		),
+		_ => false,
+	};
+	if factors.len() < 2 || factors.iter().all(prime_power) || factors.windows(2).all(|w| rank(&w[0]) <= rank(&w[1])) {
 		return rebuild_product(factors);
 	}
 	factors.sort_by_key(rank);
@@ -982,6 +998,7 @@ mod tests {
 		let f = |t: &str, s: &DisplaySettings| to_linear(&format_result(&parse(t).expect("valid"), s));
 		assert_eq!(f("@i*y", &rect), "y*\u{F02F}");
 		assert_eq!(f("x*2", &rect), "2*x");
+		assert_eq!(f("2^2*3", &rect), "2^2*3");
 		assert_eq!(f("0.1496063+4.8919*@i", &rect), "0.149606+4.8919*\u{F02F}");
 	}
 

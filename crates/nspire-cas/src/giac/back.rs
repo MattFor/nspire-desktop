@@ -275,9 +275,10 @@ impl Back<'_> {
 				x => MathNode::binary(BinaryOp::Pow, MathNode::Constant(Constant::E), x),
 			},
 			"sqrt" => MathNode::call(SQRT, vec![one()?]),
+			// TI writes a real odd root of a symbol as a power: root(b,3) is b^(1/3).
 			"NTHROOT" => {
 				let (n, x) = two()?;
-				MathNode::call("root", vec![x, n])
+				MathNode::binary(BinaryOp::Pow, x, MathNode::binary(BinaryOp::Div, MathNode::int(1), n))
 			}
 			"=" => bin(BinaryOp::Eq)?,
 			"==" => bin(BinaryOp::Eq)?,

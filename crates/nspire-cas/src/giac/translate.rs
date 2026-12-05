@@ -68,6 +68,8 @@ pub(crate) struct Translator<'a> {
 	pub(crate) settings: &'a DisplaySettings,
 	/// u^(p/q) with q odd as the real root (Real-mode solve: x^(1/3)=-2 gives x=-8).
 	pub(crate) real_roots: bool,
+	/// Inside deSolve: `y'` is Giac's derivative. Elsewhere TI keeps `y'` as a name.
+	desolve: u32,
 }
 
 type Res = Result<String, CasError>;
@@ -81,6 +83,7 @@ impl<'a> Translator<'a> {
 		Translator {
 			settings,
 			real_roots: false,
+			desolve: 0,
 		}
 	}
 
@@ -190,7 +193,7 @@ impl<'a> Translator<'a> {
 	}
 
 	fn symbol(&self, name: &str) -> Res {
-		Ok(primed(name))
+		Ok(if self.desolve > 0 { primed(name) } else { mangle(name) })
 	}
 
 	/// An angle written in `unit`, in the document's angle unit (Giac runs in radians for Gradian mode).
@@ -468,7 +471,21 @@ impl<'a> Translator<'a> {
 				.collect::<Result<Vec<_>, _>>()?;
 			return Ok(format!("{{{}}}", parts.join(",")));
 		}
-		let a: Vec<String> = args.iter().map(|x| self.expr(x)).collect::<Result<_, _>>()?;
+		if let [MathNode::List(items), k] = args
+			&& lower == "root"
+		{
+			let k = self.expr(k)?;
+			let parts = items
+				.iter()
+				.map(|i| Ok(format!("surd({},{k})", self.expr(i)?)))
+				.collect::<Result<Vec<_>, CasError>>()?;
+			return Ok(format!("{{{}}}", parts.join(",")));
+		}
+		let desolve = u32::from(lower == "desolve");
+		self.desolve += desolve;
+		let a = args.iter().map(|x| self.expr(x)).collect::<Result<Vec<String>, _>>();
+		self.desolve -= desolve;
+		let a = a?;
 		if let Some(internal) = name.strip_prefix(INTERNAL) {
 			return Ok(format!("{internal}({})", a.join(",")));
 		}

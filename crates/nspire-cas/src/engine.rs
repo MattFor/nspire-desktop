@@ -479,7 +479,31 @@ impl GiacCas {
 				return Ok(MathNode::call(name, args));
 			}
 		}
+		// A stored ODE (`…→ode`, then deSolve(ode and y(0)=0,x,y)) reaches deSolve as written: its y' a derivative.
+		let inlined = self.inline_desolve(n);
+		let n = &inlined;
+		// TI's names that end in _ are complex: real(z_) stays real(z_).
+		let mut complex = Vec::new();
+		visit(n, &mut |c| {
+			if let MathNode::Symbol(v) = c
+				&& v.len() > 1
+				&& v.ends_with('_')
+				&& self.find(v).is_none()
+			{
+				complex.push(mangle(v));
+			}
+		});
+		for v in complex {
+			let _ = self.raw(&format!("assume({v},complex)"));
+		}
+		let held = self.held_variables(n);
 		let mut code = t.expr(n)?;
+		// d(), tangentLine and normalLine take their variable free, then put its stored value into the result (guide,
+		// d(): x:=3 then tangentLine(x^2,x,1) is 5).
+		for (v, value) in &held {
+			let _ = self.raw(&format!("purge({})", mangle(v)));
+			code = format!("subst({code},{}=({}))", mangle(v), t.expr(value)?);
+		}
 		// Auto mode: any decimal number makes the whole result approximate.
 		// (Not across list elements: each element of a list keeps its own exactness.)
 		if s.calculation == CalculationMode::Auto
@@ -519,6 +543,11 @@ impl GiacCas {
 		self.purge_unbound(&bound);
 		let tree = self.giac(&code, s);
 		self.purge_unbound(&bound);
+		for (v, value) in held {
+			if let Some(code) = giac_definition(&name_key(&v), &Definition::Value(value), s) {
+				let _ = self.raw(&code);
+			}
+		}
 		let tree = tree?;
 		let log_base = match n {
 			MathNode::Binary {
@@ -1085,6 +1114,35 @@ impl GiacCas {
 			Ok(Value::Number(v)) => Some(v.to_f64()),
 			_ => None,
 		};
+		// TI writes π/2+n1*π (tan) as (2*n1-1)*π/2.
+		for a in excluded.iter_mut() {
+			let mut ints = Vec::new();
+			visit(a, &mut |c| {
+				if let MathNode::Symbol(v) = c
+					&& v.starts_with(nspire_math::chars::ARB_INT)
+				{
+					ints.push(v.clone());
+				}
+			});
+			let half = std::f64::consts::FRAC_PI_2;
+			if let [k, rest @ ..] = ints.as_slice()
+				&& rest.iter().all(|r| r == k)
+				&& [0u32, 1].iter().all(|&j| {
+					value(&substitute(a, k, &MathNode::int(u64::from(j))))
+						.is_some_and(|v| (v - half * f64::from(2 * j + 1)).abs() < 1e-9)
+				}) {
+				let odd = MathNode::binary(
+					BinaryOp::Sub,
+					MathNode::binary(BinaryOp::Mul, MathNode::int(2), MathNode::Symbol(k.clone())),
+					MathNode::int(1),
+				);
+				*a = MathNode::binary(
+					BinaryOp::Div,
+					MathNode::binary(BinaryOp::Mul, odd, MathNode::Constant(Constant::Pi)),
+					MathNode::int(2),
+				);
+			}
+		}
 		// An expression of arbitrary integers (π/2+n1*π) is written as x≠…, as a number is.
 		let pointwise = |a: &MathNode| {
 			value(a).is_some() || free_names(a).iter().all(|n| n.starts_with(nspire_math::chars::ARB_INT))
@@ -1446,6 +1504,57 @@ impl GiacCas {
 				.enumerate()
 				.fold(body, |b, (i, a)| substitute(&b, &hold(i), a)),
 		)
+	}
+
+	/// The deSolve calls in `n` with the stored values in their equations put in.
+	fn inline_desolve(&self, n: &MathNode) -> MathNode {
+		fn recall(me: &GiacCas, n: &MathNode) -> MathNode {
+			match n {
+				MathNode::Symbol(s) => match me.find(s) {
+					Some(Definition::Value(v)) => v.clone(),
+					_ => n.clone(),
+				},
+				other => map_children(other, |c| Ok(recall(me, c))).unwrap_or_else(|_| other.clone()),
+			}
+		}
+		match n {
+			MathNode::Call { name, args } if name.eq_ignore_ascii_case("desolve") && !args.is_empty() => {
+				let mut args = args.clone();
+				args[0] = recall(self, &args[0]);
+				MathNode::call(name, args)
+			}
+			other => map_children(other, |c| Ok(self.inline_desolve(c))).unwrap_or_else(|_| other.clone()),
+		}
+	}
+
+	/// Stored variables that d(), tangentLine or normalLine in `n` differentiate by, with their values.
+	fn held_variables(&self, n: &MathNode) -> Vec<(String, MathNode)> {
+		let mut held: Vec<(String, MathNode)> = Vec::new();
+		visit(n, &mut |c| {
+			let MathNode::Call { name, args } = c else { return };
+			let lower = name.to_lowercase();
+			let derivative = lower == nspire_math::DERIVATIVE || lower == "derivative" || lower == "d";
+			let line = matches!(lower.as_str(), "tangentline" | "normalline");
+			let var = match args.as_slice() {
+				[_, MathNode::Symbol(v), ..] if derivative || line => v,
+				[
+					_,
+					MathNode::Binary {
+						op: BinaryOp::Eq, lhs, ..
+					},
+				] if line => match lhs.as_ref() {
+					MathNode::Symbol(v) => v,
+					_ => return,
+				},
+				_ => return,
+			};
+			if let Some(Definition::Value(value)) = self.find(var)
+				&& !held.iter().any(|(h, _)| name_key(h) == name_key(var))
+			{
+				held.push((var.clone(), value.clone()));
+			}
+		});
+		held
 	}
 
 	/// Clears what Giac keeps on these variables (assumptions), unless they are defined.
