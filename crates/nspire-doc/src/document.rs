@@ -145,8 +145,8 @@ impl PaneId {
 
 /// A page layout: the `card` attributes `clay` (layout number) and `h1 h2 w1 w2` (pane proportions in 1/10000).
 ///
-/// Seen: `clay` 0 = one pane, 1 = left/right split, 2 = top/bottom split (spec section 6.3); TI's other layouts
-/// have numbers this crate keeps but does not name.
+/// `clay` is the number of the picture in TI's Select Layout menu minus one (spec section 6.3): 0 one pane, 1
+/// left/right, 2 top/bottom, 3 to 6 three panes, 7 four panes. The constants hold TI's values for a new layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
 	/// `clay`.
@@ -185,6 +185,46 @@ impl Layout {
 		h2: 5000,
 		w1: 10000,
 		w2: 10000,
+	};
+	/// A wide pane on top, two below.
+	pub const WIDE_TOP: Layout = Layout {
+		code: 3,
+		h1: 5000,
+		h2: 5000,
+		w1: 10000,
+		w2: 5000,
+	};
+	/// Two panes on top, a wide one below.
+	pub const WIDE_BOTTOM: Layout = Layout {
+		code: 4,
+		h1: 5000,
+		h2: 5000,
+		w1: 5000,
+		w2: 10000,
+	};
+	/// Two panes on the left, a tall one on the right.
+	pub const TALL_RIGHT: Layout = Layout {
+		code: 5,
+		h1: 5000,
+		h2: 10000,
+		w1: 5000,
+		w2: 5000,
+	};
+	/// A tall pane on the left, two on the right.
+	pub const TALL_LEFT: Layout = Layout {
+		code: 6,
+		h1: 10000,
+		h2: 5000,
+		w1: 5000,
+		w2: 5000,
+	};
+	/// Four panes.
+	pub const FOUR: Layout = Layout {
+		code: 7,
+		h1: 5000,
+		h2: 5000,
+		w1: 5000,
+		w2: 5000,
 	};
 
 	fn of(card: &Element) -> Layout {

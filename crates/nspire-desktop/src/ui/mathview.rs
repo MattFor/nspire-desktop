@@ -8,7 +8,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, pango};
 use nspire_math::MathNode;
-use nspire_math::edit::{Caret, Editor, Elem, Kind, Row, Tpl};
+use nspire_math::edit::{Caret, Editor, Elem, Kind, Row, Tpl, Wizard};
 use nspire_math::layout::{FontMetrics, Item, Layout, TextExtent, TextStyle};
 
 /// Space around the drawing, in pixels.
@@ -558,10 +558,10 @@ impl MathEdit {
 		}
 	}
 
-	/// Insert a template at the caret, the caret in its first field. Nothing when read-only.
-	pub fn insert_template(&self, row: Row) {
+	/// Insert a Math Templates entry at the caret, the caret in field `start`. Nothing when read-only.
+	pub fn insert_template(&self, row: Row, start: usize) {
 		if self.is_editable() {
-			self.edit(|e| e.insert(row));
+			self.edit(|e| e.insert_template(row, start));
 		}
 	}
 
@@ -629,9 +629,8 @@ pub fn template_palette() -> gtk::Widget {
 		.margin_start(4)
 		.margin_end(4)
 		.build();
-	for (i, (name, row)) in nspire_math::edit::palette().into_iter().enumerate() {
-		// The m x n matrix is drawn as a 3 x 3 one.
-		let view = MathEdit::display(row.unwrap_or_else(|| nspire_math::edit::matrix(3, 3)));
+	for (i, nspire_math::edit::Template { name, row, .. }) in nspire_math::edit::palette().into_iter().enumerate() {
+		let view = MathEdit::display(row);
 		view.set_halign(gtk::Align::Center);
 		view.set_valign(gtk::Align::Center);
 		let child = gtk::FlowBoxChild::builder().child(&view).tooltip_text(name).build();
@@ -661,11 +660,16 @@ pub fn template_palette() -> gtk::Widget {
 		.upcast()
 }
 
-/// Ask for the size of an m × n matrix; `None` when cancelled.
-pub async fn matrix_size(parent: &impl IsA<gtk::Window>) -> Option<(usize, usize)> {
+/// Ask for a template's size in TI's wizard dialog: (pieces, equations or rows; columns). `None` when cancelled.
+pub async fn wizard_size(parent: &impl IsA<gtk::Window>, wizard: Wizard) -> Option<(usize, usize)> {
+	let (title, first) = match wizard {
+		Wizard::Pieces => ("Create Piecewise Function", "Number of function pieces"),
+		Wizard::Equations => ("Create a System of Equations", "Number of equations"),
+		Wizard::Matrix => ("Create a Matrix", "Number of rows:"),
+	};
 	let (tx, rx) = async_channel::bounded::<Option<(usize, usize)>>(1);
 	let win = gtk::Window::builder()
-		.title("Matrix")
+		.title(title)
 		.transient_for(parent)
 		.modal(true)
 		.resizable(false)
@@ -680,12 +684,29 @@ pub async fn matrix_size(parent: &impl IsA<gtk::Window>) -> Option<(usize, usize
 		.build();
 	let spin = |row: i32, label: &str| {
 		let s = gtk::SpinButton::with_range(1.0, 99.0, 1.0);
-		s.set_value(2.0);
+		s.set_value(3.0);
 		grid.attach(&gtk::Label::builder().label(label).xalign(0.0).build(), 0, row, 1, 1);
 		grid.attach(&s, 1, row, 1, 1);
 		s
 	};
-	let (rows, cols) = (spin(0, "Number of rows:"), spin(1, "Number of columns:"));
+	let rows = spin(0, first);
+	// Only the matrix asks for a second number; the others keep it at its default.
+	let cols = spin(1, "Number of columns:");
+	if wizard != Wizard::Matrix {
+		// TI's heading above the field: the title without `Create` and `a`.
+		let heading = title.trim_start_matches("Create ").trim_start_matches("a ");
+		grid.attach(
+			&gtk::Label::builder().label(heading).css_classes(["dim-label"]).build(),
+			0,
+			-1,
+			2,
+			1,
+		);
+		cols.set_visible(false);
+		if let Some(l) = grid.child_at(0, 1) {
+			l.set_visible(false);
+		}
+	}
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 	bar.set_halign(gtk::Align::End);
 	bar.set_margin_top(12);

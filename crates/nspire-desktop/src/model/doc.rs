@@ -46,12 +46,36 @@ pub fn clamp(doc: &Document, p: PageId) -> PageId {
 	}
 }
 
-/// How many applications a layout code shows; `None` for TI's codes that are not decoded (three and four panes).
+/// How many applications a layout code shows; `None` for codes TI does not write.
 pub fn layout_slots(code: u32) -> Option<usize> {
 	match code {
 		0 => Some(1),
 		1 | 2 => Some(2),
+		3..=6 => Some(3),
+		7 => Some(4),
 		_ => None,
+	}
+}
+
+/// Where application `i` of a page with `total` slots sits on a 2 × 2 grid: (column, row, width, height). TI
+/// places a three- or four-pane page's applications clockwise from the top left pane, and leaves the slots of
+/// missing ones empty (TI 6.3, codes 3 to 7). A page with more applications than its code has slots gets rows
+/// of two.
+pub fn layout_cell(code: u32, total: usize, i: usize) -> (i32, i32, i32, i32) {
+	let cells: &[(i32, i32, i32, i32)] = match code {
+		3 => &[(0, 0, 2, 1), (1, 1, 1, 1), (0, 1, 1, 1)],
+		4 => &[(0, 0, 1, 1), (1, 0, 1, 1), (0, 1, 2, 1)],
+		5 => &[(0, 0, 1, 1), (1, 0, 1, 2), (0, 1, 1, 1)],
+		6 => &[(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)],
+		7 => &[(0, 0, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1), (0, 1, 1, 1)],
+		_ => &[],
+	};
+	let n = i32::try_from(i).unwrap_or(0);
+	match cells.get(i).copied().filter(|_| total <= cells.len()) {
+		Some(cell) => cell,
+		None if code == 2 && total <= 2 => (0, n, 1, 1),
+		None if total <= 2 => (n, 0, 1, 1),
+		None => (n % 2, n / 2, 1, 1),
 	}
 }
 
@@ -491,8 +515,44 @@ mod tests {
 
 	#[test]
 	fn layouts() {
-		assert_eq!([0, 1, 2, 3].map(layout_slots), [Some(1), Some(2), Some(2), None]);
+		assert_eq!(
+			[0, 1, 2, 3, 6, 7, 8].map(layout_slots),
+			[Some(1), Some(2), Some(2), Some(3), Some(3), Some(4), None]
+		);
+		// Each three- and four-pane code covers the 2 × 2 grid once.
+		for code in 3..=7 {
+			let n = if code == 7 { 4 } else { 3 };
+			let mut cover = [[0; 2]; 2];
+			for i in 0..n {
+				let (c, r, w, h) = layout_cell(code, n, i);
+				for y in r..r + h {
+					for x in c..c + w {
+						cover[y as usize][x as usize] += 1;
+					}
+				}
+			}
+			assert_eq!(cover, [[1; 2]; 2], "clay {code}");
+		}
+		// Clockwise, as TI drew them: the second application of a wide-top page is bottom right.
+		assert_eq!(layout_cell(3, 3, 0), (0, 0, 2, 1));
+		assert_eq!(layout_cell(3, 3, 1), (1, 1, 1, 1));
+		assert_eq!(layout_cell(6, 3, 0), (0, 0, 1, 2));
+		assert_eq!(layout_cell(6, 3, 1), (1, 0, 1, 1));
+		assert_eq!(
+			(0..4).map(|i| layout_cell(7, 4, i)).collect::<Vec<_>>(),
+			[(0, 0, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1), (0, 1, 1, 1)]
+		);
+		// Fewer applications than slots keep their places, as TI draws them (the bottom left slot stays empty).
+		assert_eq!(layout_cell(7, 3, 2), (1, 1, 1, 1));
+		// More applications than slots are rows of two.
+		assert_eq!(layout_cell(3, 4, 3), (1, 1, 1, 1));
+		assert_eq!(layout_cell(3, 4, 2), (0, 1, 1, 1));
+		assert_eq!(layout_cell(2, 2, 1), (0, 1, 1, 1));
+		assert_eq!(layout_cell(1, 2, 1), (1, 0, 1, 1));
+		assert_eq!(layout_cell(3, 2, 1), (1, 1, 1, 1));
 		assert_eq!(layout_after_delete(Layout::TOP_BOTTOM, 2), Some(Layout::SINGLE));
+		assert_eq!(layout_after_delete(Layout::TALL_LEFT, 3), Some(Layout::LEFT_RIGHT));
+		assert_eq!(layout_after_delete(Layout::FOUR, 4), None);
 		assert_eq!(layout_after_delete(Layout::SINGLE, 1), None);
 		let three = Layout {
 			code: 4,

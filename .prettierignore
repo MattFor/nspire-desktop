@@ -3,3 +3,5 @@ crates/nspire-python/micropython/dl/
 crates/nspire-python/micropython/src/
 crates/nspire-python/micropython/build/
 crates/nspire-python/micropython/out/
+# Markdown is laid out by mdfmt (JetBrains style), not prettier.
+*.md

@@ -12,7 +12,7 @@ All layouts are described in words and ASCII. No TI artwork, icons or screenshot
 ## 0. Sources and conventions
 
 | Tag               | Source                                                                                                                                                                                                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `[live]`          | TI-Nspire™ CX CAS Student Software **6.3.0.119**, run under Wine on 2026-11-17 on a private 1920×1080 display, menus and dialogs opened by hand. Wine cannot see a USB handheld, so every handheld-dependent item was seen only in its disabled or empty state.               |
 | `[SS p.N]`        | _TI-Nspire™ CX Student Software Guidebook_ (EN, © 2025), printed page N (`~/documents/TI-Nspire_CX_SS_Guidebook_EN.pdf`).                                                                                                                                                     |
 | `[HH p.N]`        | _TI-Nspire™ CX II Handheld Guidebook_ (EN), printed page N.                                                                                                                                                                                                                   |
@@ -76,7 +76,7 @@ State notes are for that situation.
 **File** (`02-menu-file.png`, `03`-`07`)
 
 | Item                                           | Shortcut | Notes                                                                                                                                                                                                      |
-| ---------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|------------------------------------------------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `New TI-Nspire™ Document - Handheld Page Size` |          | icon: blank page                                                                                                                                                                                           |
 | `New TI-Nspire™ Document - Computer Page Size` |          | Guidebook lists Ctrl+N for "Create new document" `[SS p.8]`; the menu shows no accelerator                                                                                                                 |
 | `Open Document...`                             | Ctrl+O   |                                                                                                                                                                                                            |
@@ -102,7 +102,7 @@ State notes are for that situation.
 **Edit** (`10-menu-Edit.png`, `20`, `21`, `25`)
 
 | Item            | Shortcut | Notes                                                                                                                                                      |
-| --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|-----------------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `Undo`          | Ctrl+Z   | (guidebook adds Ctrl+Esc)                                                                                                                                  |
 | `Redo`          | Ctrl+Y   | (guidebook adds Shift+Esc)                                                                                                                                 |
 | —               |          |                                                                                                                                                            |
@@ -119,7 +119,7 @@ State notes are for that situation.
 **View** (`11-menu-View.png`, `17`-`19`)
 
 | Item                 | Shortcut   | Notes                                                                                                     |
-| -------------------- | ---------- | --------------------------------------------------------------------------------------------------------- |
+|----------------------|------------|-----------------------------------------------------------------------------------------------------------|
 | `Document Preview` ▸ |            | `✓ Handheld` Alt+Shift+H, `Computer` Alt+Shift+C                                                          |
 | —                    |            |                                                                                                           |
 | `Zoom` ▸             |            | `100%`, `150%`, `200%`, `250%`, `300%`, `350%`, `400%`, `450%`, `500%`, `✓ Fit`                           |
@@ -139,7 +139,7 @@ State notes are for that situation.
 **Tools** (`13-menu-Tools.png`, `16`)
 
 | Item                    | Shortcut | Notes                                                                                      |
-| ----------------------- | -------- | ------------------------------------------------------------------------------------------ |
+|-------------------------|----------|--------------------------------------------------------------------------------------------|
 | `Screen Capture` ▸      |          | `Capture Page` Ctrl+J, `Capture Selected Handheld` (disabled until a handheld is selected) |
 | —                       |          |                                                                                            |
 | `Variables...`          | Ctrl+L   |                                                                                            |
@@ -156,7 +156,7 @@ State notes are for that situation.
 **Help** (`15-menu-Help.png`)
 
 | Item                                       | Shortcut | Notes                                                                                                                                                        |
-| ------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|--------------------------------------------|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `Online Help`                              | F1       | guidebook also lists F2 "Online Help" `[SS p.7]`, but F2 is Rename in the menus                                                                              |
 | `Download latest Guidebook`                |          | opens a web page                                                                                                                                             |
 | —                                          |          |                                                                                                                                                              |
@@ -180,23 +180,23 @@ State notes are for that situation.
 
 Left to right, `|` = separator `[live]` (tooltips hovered one by one):
 
-| #     | Button                                    | Tooltip                                  | Icon (describe, draw our own)   | Dropdown                                                                                  |
-| ----- | ----------------------------------------- | ---------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------- |
-| 1     | New                                       | `New document`                           | blank page with a green plus    | ▾: the two "New TI-Nspire™ Document - ... Page Size" items                                |
-| 2     | Open                                      | `Opens a document`                       | folder with green arrow         |                                                                                           |
-| 3     | Save                                      | `Saves a document`                       | blue floppy disk                |                                                                                           |
-|       | `                                         | `                                        |                                 |                                                                                           |     |
-| 4-5   | Undo, Redo                                | `Undo`, `Redo`                           | curved arrows                   |                                                                                           |
-| 6-8   | Cut, Copy, Paste                          | `Cut`, `Copy`, `Paste`                   | scissors, two sheets, clipboard |                                                                                           |
-|       | `                                         | `                                        |                                 |                                                                                           |     |
-| 9     | `Insert` (icon + text label)              | `Insert`                                 | page with green plus            | ▾: same list as the Insert menu                                                           |
-| 10    | var                                       | `Opens Variables menu`                   | round grey "var" button         |                                                                                           |
-| 11    | Page Layout                               | `Page Layout`                            | 2×2 grid                        | ▾: layouts                                                                                |
-|       | `                                         | `                                        |                                 |                                                                                           |     |
-| 12    | Screen capture                            | `Take Screen Capture`                    | camera                          | ▾: `Capture Page` Ctrl+J, `Capture Selected Handheld` (`27-toolbar-capture-dropdown.png`) |
-|       | `                                         | `                                        |                                 |                                                                                           |     |
-| 13-14 | Previous / next page                      | `Go to previous page`, `Go to next page` | green left / right arrows       |                                                                                           |
-| right | `Document Preview` (handheld icon + text) | `Select document preview.`               | small handheld                  | ▾: `Handheld`, `Computer`                                                                 |
+| #     | Button                                    | Tooltip                                  | Icon (describe, draw our own)   | Dropdown                                                                                  |   |
+|-------|-------------------------------------------|------------------------------------------|---------------------------------|-------------------------------------------------------------------------------------------|---|
+| 1     | New                                       | `New document`                           | blank page with a green plus    | ▾: the two "New TI-Nspire™ Document - ... Page Size" items                                |   |
+| 2     | Open                                      | `Opens a document`                       | folder with green arrow         |                                                                                           |   |
+| 3     | Save                                      | `Saves a document`                       | blue floppy disk                |                                                                                           |   |
+|       | `                                         | `                                        |                                 |                                                                                           |   |
+| 4-5   | Undo, Redo                                | `Undo`, `Redo`                           | curved arrows                   |                                                                                           |   |
+| 6-8   | Cut, Copy, Paste                          | `Cut`, `Copy`, `Paste`                   | scissors, two sheets, clipboard |                                                                                           |   |
+|       | `                                         | `                                        |                                 |                                                                                           |   |
+| 9     | `Insert` (icon + text label)              | `Insert`                                 | page with green plus            | ▾: same list as the Insert menu                                                           |   |
+| 10    | var                                       | `Opens Variables menu`                   | round grey "var" button         |                                                                                           |   |
+| 11    | Page Layout                               | `Page Layout`                            | 2×2 grid                        | ▾: layouts                                                                                |   |
+|       | `                                         | `                                        |                                 |                                                                                           |   |
+| 12    | Screen capture                            | `Take Screen Capture`                    | camera                          | ▾: `Capture Page` Ctrl+J, `Capture Selected Handheld` (`27-toolbar-capture-dropdown.png`) |   |
+|       | `                                         | `                                        |                                 |                                                                                           |   |
+| 13-14 | Previous / next page                      | `Go to previous page`, `Go to next page` | green left / right arrows       |                                                                                           |   |
+| right | `Document Preview` (handheld icon + text) | `Select document preview.`               | small handheld                  | ▾: `Handheld`, `Computer`                                                                 |   |
 
 The ▾ part of a split button opens its menu. What a click on the icon part does was not tested (the guidebook
 always goes through the menu: "Click [camera], and then click Capture Page").
@@ -207,7 +207,7 @@ always goes through the menu: "Click [camera], and then click Capture Page").
 - Below it a dark tab strip with five icon-only tabs, centred, in this order `[live]`:
 
 | Tab | Window menu name   | Icon (describe)                | Pane content                                                                             |
-| --- | ------------------ | ------------------------------ | ---------------------------------------------------------------------------------------- |
+|-----|--------------------|--------------------------------|------------------------------------------------------------------------------------------|
 | 1   | `Document Tools`   | crossed wrench and screwdriver | menu of the active application; empty state `Insert an application to enable this view.` |
 | 2   | `Page Sorter`      | stacked pages                  | problems and page thumbnails (default tab)                                               |
 | 3   | `Keypad`           | small handheld                 | TI-SmartView™ keypad (12.4)                                                              |
@@ -303,7 +303,7 @@ a header bar, a "Look in" row and a two-column list `[live]`.
 The gear button and a right-click on the list open the **same** menu `[live]` (`32`, `35`). Order and accelerators:
 
 | Item                        | Accel  | Icon                   | Enabled when (observed / guidebook)                 |
-| --------------------------- | ------ | ---------------------- | --------------------------------------------------- |
+|-----------------------------|--------|------------------------|-----------------------------------------------------|
 | `Open`                      |        |                        | one file or folder selected                         |
 | `Up a Level`                |        | folder with up arrow   | not at the root                                     |
 | `New Folder`                |        | folder with green plus | inside a real folder                                |
@@ -386,7 +386,7 @@ same name `[SS p.54-64]`. Recommended to leave out (13.3).
 Exact strings, `[str: pxconnect]`; `\n` is a line break:
 
 | Situation              | Message                                                                                                                                                                                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | No response            | `The handheld is not responding.`                                                                                                                                                                                                                            |
 | Generic link error     | `Experienced a problem while communicating with the handheld.  A retry may be successful.`                                                                                                                                                                   |
 | Stale listing          | `The file or folder was not found.\nPlease perform a "refresh" to update your File Browser.`                                                                                                                                                                 |
@@ -437,7 +437,7 @@ open starts in the same folder `[SS p.38]`.
 ### 3.1 Triggers
 
 | Action                      | Where                                                                     | Shortcut | Captures                                                                 |
-| --------------------------- | ------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------ |
+|-----------------------------|---------------------------------------------------------------------------|----------|--------------------------------------------------------------------------|
 | `Capture Page`              | `Tools > Screen Capture`, camera ▾, camera button                         | Ctrl+J   | the active page of the open document, as rendered                        |
 | `Capture Selected Handheld` | `Tools > Screen Capture`, camera ▾, Content Explorer options/context menu | none     | the live screen of the handheld selected in the Connected Handhelds pane |
 
@@ -479,20 +479,20 @@ Separate top-level window, title `TI-Nspire™ CX CAS Student Software Screen Ca
 
 Toolbar, left to right, with tooltips:
 
-| Button        | Tooltip                                                              | Icon (describe)                                    |
-| ------------- | -------------------------------------------------------------------- | -------------------------------------------------- |
-| Save          | `Save Selected Screen(s)`                                            | floppy                                             |
-| Copy          | `Copy Screen`                                                        | two sheets                                         |
-| Delete        | `Delete Screen`                                                      | red X                                              |
-| `             | `                                                                    |                                                    |     |
-| Zoom in / out | `Zoom In`, `Zoom Out`                                                | magnifier + / − (Zoom Out disables at the minimum) |
-| Single        | `Single Screen View`                                                 | one framed screen                                  |
-| Thumbnails    | `Thumbnail View`                                                     | 3×3 grid (disabled while in that view)             |
-| Border        | `Remove Border from Screen(s)`, toggles to `Add Border to Screen(s)` | screen with red X / green plus                     |
-| `             | `                                                                    |                                                    |     |
-| ◀             | `Previous Screen`                                                    | green left arrow                                   |
-| counter       | `1 of 1`, `3 of 3` (selected index of total)                         | text                                               |
-| ▶             | `Next Screen`                                                        | green right arrow                                  |
+| Button        | Tooltip                                                              | Icon (describe)                                    |   |
+|---------------|----------------------------------------------------------------------|----------------------------------------------------|---|
+| Save          | `Save Selected Screen(s)`                                            | floppy                                             |   |
+| Copy          | `Copy Screen`                                                        | two sheets                                         |   |
+| Delete        | `Delete Screen`                                                      | red X                                              |   |
+| `             | `                                                                    |                                                    |   |
+| Zoom in / out | `Zoom In`, `Zoom Out`                                                | magnifier + / − (Zoom Out disables at the minimum) |   |
+| Single        | `Single Screen View`                                                 | one framed screen                                  |   |
+| Thumbnails    | `Thumbnail View`                                                     | 3×3 grid (disabled while in that view)             |   |
+| Border        | `Remove Border from Screen(s)`, toggles to `Add Border to Screen(s)` | screen with red X / green plus                     |   |
+| `             | `                                                                    |                                                    |   |
+| ◀             | `Previous Screen`                                                    | green left arrow                                   |   |
+| counter       | `1 of 1`, `3 of 3` (selected index of total)                         | text                                               |   |
+| ▶             | `Next Screen`                                                        | green right arrow                                  |   |
 
 Menus:
 
@@ -616,7 +616,7 @@ Layout reconstructed from the strings; not seen live.)
 Errors `[str: pxconnect Error.DeviceInstallOS.*, transfertool]`:
 
 | Case              | Message                                                                                                                      |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+|-------------------|------------------------------------------------------------------------------------------------------------------------------|
 | Corrupt file      | `The operating system file is corrupt or invalid.\nPlease go to education.ti.com to get a new OS file.`                      |
 | Wrong model       | `Wrong handheld type for the OS being sent.`                                                                                 |
 | No space          | `The handheld storage space is not large enough for the OS update.\nPlease delete documents to free up an additional {0}KB.` |
@@ -649,7 +649,7 @@ On the handhelds themselves `[HH p.87-90]`: `You are receiving an OS Upgrade. Un
 There is no single Preferences dialog; settings live under `File > Settings` and elsewhere `[live]`:
 
 | Setting           | Where                                         | Dialog content                                                                                                                                                                                                                                                                                 |
-| ----------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|-------------------|-----------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Language          | `File > Settings > Change Language...`        | `Choose a language`, combo `Choose language`, `Please restart the application for language changes to take effect.`, buttons `Quit Now` / `Quit Later` (and `Cancel`) `[SS p.6]` `[str: changeLocaleDialog.*]`                                                                                 |
 | Handheld type     | `File > Settings > Handheld Type` ▸           | radio menu; confirmation offers `Cancel` / `Quit Now` `[SS p.3]`                                                                                                                                                                                                                               |
 | Document settings | `File > Settings > Document Settings...`      | group `General Settings`: Display Digits `Float6`, Angle `Radian`, Exponential Format `Normal`, Real or Complex Format `Real`, Calculation Mode `Auto`, CAS Mode `On`, Vector Format `Rectangular`, Base `Decimal`, Unit System `SI`; buttons `Make Default`, `Restore`, `OK`, `Cancel` (`64`) |
@@ -668,7 +668,7 @@ libraries `...\MyLib`, `...\PyLib`, widgets `...\MyWidgets`, examples `...\examp
 Relevant to the first phase (menus `[live]`, list `[SS p.7-10]`):
 
 | Action                                                           | Shortcut                                                  |
-| ---------------------------------------------------------------- | --------------------------------------------------------- |
+|------------------------------------------------------------------|-----------------------------------------------------------|
 | Open document                                                    | Ctrl+O                                                    |
 | Close document                                                   | Ctrl+W                                                    |
 | New document                                                     | Ctrl+N (guidebook only)                                   |
@@ -761,7 +761,7 @@ Sections 12.6-12.14 were written on 2026-11-28 from 6.3.0.119 itself and from it
 editor of Nspire Desktop. Tags:
 
 | Tag                  | Source                                                                                                                                                                                                                                                                                                                                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **[TI]**             | seen in the running program (private 1600 × 1000 display, Handheld page size, default document settings); inserted text read back through the clipboard (Ctrl+A, Ctrl+C after typing a marker at the caret); saved forms decoded from documents TI saved                                                                                                                                               |
 | `[str: phoenix/APP]` | the native string tables `res/res.zip` → `phoenix/<app>/locales/en/strings.res` (`scpd` Calculator, `ntpd` Notes, `pyed` Python, `ctlg` Catalog, `math` inserted names, `mwiz` math wizards, `syst` system). Format: u32 string count, u32 byte total, then per string a u32 byte length and UTF-8 bytes. The Catalog indexes `ctlg/locales/en/{all,math,units,2dtemplates}.res` are described in 12.8 |
 
@@ -1189,7 +1189,7 @@ accordion (12.5). The data is in `docs/catalog.tsv` (columns `tab`, `category`, 
 spaces and Private Use Area characters are kept byte for byte).
 
 | `tab` in the TSV | Handheld tab `[str: phoenix/ctlg]` | Desktop bar (US / this install) **[TI]** | Rows | Index file        |
-| ---------------- | ---------------------------------- | ---------------------------------------- | ---- | ----------------- |
+|------------------|------------------------------------|------------------------------------------|------|-------------------|
 | `All`            | `All`                              | `Catalog` / `Catalogue`                  | 443  | `all.res`         |
 | `Math`           | `Math`                             | `Math Operators` / `Maths Operators`     | 447  | `math.res`        |
 | `Units`          | `Units`                            | `Unit Conversions`                       | 156  | `units.res`       |
@@ -1232,10 +1232,53 @@ some CAS entries (meaning not settled), u16 wizard flag.
   `Inductance`) after two entries without one, `Conversion Assistant` and `Conversion Symbol (▶)`. Units have no
   syntax; their `syntax` column holds instead the short description TI shows for the unit (`speed of light`,
   and for constants a second line with the value: `299792458 _m/_s`).
-- **2D**: the 28 templates of the Math Templates grid in grid order (8 per row); `name` is TI's tooltip
-  name (`fraction`, `exponent`, `square root`, `{U+F042}th root`, … ; U+F042 stands for the number the user
-  enters), `insert` the linear text. Three pairs share a name and differ in the variant field (`th derivative`,
-  `indefinite integral`, `limit`).
+- **2D**: the 28 records of `2dtemplates.res` in grid order; `name` is TI's tooltip name (`fraction`,
+  `exponent`, `square root`, `{U+F042}th root`, … ; U+F042 stands for the number the user enters), `insert` the
+  linear text. Three pairs share a name and differ in the variant field (`th derivative`, `indefinite
+  integral`, `limit`). The grid itself shows 25 (below).
+
+**Math Templates grid [TI]** (observed 2026-12-05 on a Calculator, Wizards On cleared). The grid shows 25 icons,
+7 per row at the toolbox's default width: the records in order with one `th derivative`, one `indefinite
+integral` and one `limit`; the three second variants are not shown. Double-click inserts into the entry line.
+What Ctrl+C copied after a marker `▮` was typed at the caret:
+
+| #  | Name                                | Copy               |
+|----|-------------------------------------|--------------------|
+| 1  | fraction                            | `((▮)/())`         |
+| 2  | exponent                            | `Ans^(▮)`          |
+| 3  | square root                         | `√(▮)`             |
+| 4  | `{U+F042}`th root                   | `root(,▮)`         |
+| 5  | natural exponential to a power      | `{U+F03F}^(▮)`     |
+| 6  | log to any base                     | `log(,▮)`          |
+| 7  | 2-piece piecewise function          | `piecewise(▮,,)`   |
+| 8  | n-piece piecewise function (dialog) | `piecewise(▮,,,,)` |
+| 9  | system of 2 equations               | `system(▮,)`       |
+| 10 | system of n equations (dialog)      | `system(▮,,)`      |
+| 11 | absolute value                      | `abs(▮)`           |
+| 12 | `dd°mm'ss.ss''`                     | `▮°`               |
+| 13 | 2-by-2 matrix                       | `[[▮,][,]]`        |
+| 14 | 1-by-2 matrix                       | `[▮,]`             |
+| 15 | 2-by-1 matrix                       | `[[▮][]]`          |
+| 16 | m-by-n matrix (dialog)              | `[[▮,,][,,][,,]]`  |
+| 17 | sum                                 | `∑(,▮,,)`          |
+| 18 | product                             | `∏(,▮,,)`          |
+| 19 | derivative                          | `{U+F008}(,▮)`     |
+| 20 | 2nd derivative                      | `{U+F008}(,▮,2)`   |
+| 21 | `{U+F042}`th derivative             | `{U+F008}(,▮)`     |
+| 22 | definite integral                   | `∫(,,▮,)`          |
+| 23 | indefinite integral                 | `∫(▮,)`            |
+| 24 | limit                               | `lim(,▮,)`         |
+| 25 | subscript                           | `▮`                |
+
+The copy drops empty trailing fields: the last condition of
+a piecewise function, the order of the nth derivative, the minutes and seconds of `dd°mm'ss.ss''` (drawn
+`▮°□'□''`, three fields) and the subscript of `subscript` (drawn as a base with a field below right). On an
+empty line the exponent takes `Ans` as its base. The caret starts in the root's index, the log's base, the
+variable of sum, product, derivatives and limit, the lower limit of the definite integral and the integrand of
+the indefinite one. The three dialogs (OK, Cancel, numbers in spin fields, default 3): `Create Piecewise
+Function` (heading `Piecewise Function`, `Number of function pieces`), `Create a System of Equations` (heading
+`System of Equations`, `Number of equations`), `Create a Matrix` (`Number of rows:`, `Number of columns:`).
+
 - **Symbols**: the names of 529 symbols are in `ctlg` (strings 1187-1715, e.g. `exclamation mark, factorial`,
   `superscript small r, radians`), grouped as `Basic Latin`, `Latin-1`, `Latin Extended-A`, `Basic Greek`,
   `General Punctuation`, `Currency`, `Letterlike`, `Arrows`, `Math Operators`, `TI Custom`; the characters
@@ -1253,7 +1296,7 @@ some CAS entries (meaning not settled), u16 wizard flag.
 the page, with a vertical scrollbar; it scrolls to keep the focused field in view **[TI]**.
 
 | Field    | Control                                    | Default | Status line while focused (`[str: phoenix/mwiz]`)    |
-| -------- | ------------------------------------------ | ------- | ---------------------------------------------------- |
+|----------|--------------------------------------------|---------|------------------------------------------------------|
 | `N:`     | text field with a `▸` button at its right  | `0.`    | `Press ENTER to calculate` / `Number of Payments, N` |
 | `I(%):`  | same                                       | `0.`    | `Press ENTER to calculate` / `Interest Rate, I(%)`   |
 | `PV:`    | same                                       | `0.`    | `Press ENTER to calculate` / `Present Value, PV`     |
@@ -1289,7 +1332,7 @@ type, saved with Ctrl+B, holds exactly this text (`⏎` = LF, every file ends wi
 `{U+E046}` … are empty snippet fields, see below):
 
 | Type                     | Program text                                                                                                                                                                                                         |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|--------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `Blank Program`          | (empty, 0 bytes)                                                                                                                                                                                                     |
 | `Math Calculations`      | `# Math Calculations⏎#================================⏎from math import *⏎#================================⏎`                                                                                                        |
 | `Random Simulations`     | `# Random Simulations⏎#================================⏎from math import *⏎from random import *⏎#================================⏎`                                                                                  |
@@ -1724,16 +1767,16 @@ the first enabled one is selected when the submenu opens **[TI]**. TI's names fo
 of the toolbar's Page Layout button, never shown) and the accessible descriptions `Layout type 1` … `Layout type
 8` `[str: docfw.jar strings.properties]`:
 
-| #   | Picture                                 | Component name         |
-| --- | --------------------------------------- | ---------------------- |
-| 1   | one pane                                | `butnLayout1`          |
-| 2   | two panes side by side                  | `butnLayout2Vert`      |
-| 3   | two panes one above the other           | `butnLayout2Horz`      |
-| 4   | wide pane on top, two below             | `butnLayout3WideTop`   |
-| 5   | two on top, wide pane below             | `butnLayout3WideBot`   |
-| 6   | tall pane on the right, two on the left | `butnLayout3TallRight` |
-| 7   | tall pane on the left, two on the right | `butnLayout3TallLeft`  |
-| 8   | four panes                              | `butnLayout4`          |
+| # | Picture                                 | Component name         |
+|---|-----------------------------------------|------------------------|
+| 1 | one pane                                | `butnLayout1`          |
+| 2 | two panes side by side                  | `butnLayout2Vert`      |
+| 3 | two panes one above the other           | `butnLayout2Horz`      |
+| 4 | wide pane on top, two below             | `butnLayout3WideTop`   |
+| 5 | two on top, wide pane below             | `butnLayout3WideBot`   |
+| 6 | tall pane on the right, two on the left | `butnLayout3TallRight` |
+| 7 | tall pane on the left, two on the right | `butnLayout3TallLeft`  |
+| 8 | four panes                              | `butnLayout4`          |
 
 There is no `Custom Split` entry in the desktop software (no string for it in any of its resources); the
 dividers between panes are dragged with the mouse.
@@ -1742,7 +1785,7 @@ dividers between panes are dragged with the mouse.
 driver `tns-format.md` §6.3):
 
 | Picture | `clay` | `h1`  | `h2`  | `w1`  | `w2`  | `wdgt` children                 |
-| ------- | ------ | ----- | ----- | ----- | ----- | ------------------------------- |
+|---------|--------|-------|-------|-------|-------|---------------------------------|
 | 1       | `0`    | 10000 | 10000 | 10000 | 10000 | one                             |
 | 2       | `1`    | 10000 | 10000 | 5000  | 5000  | left, right                     |
 | 3       | `2`    | 5000  | 5000  | 10000 | 10000 | top, bottom                     |
@@ -1753,8 +1796,12 @@ driver `tns-format.md` §6.3):
 | 8       | `7`    | 5000  | 5000  | 5000  | 5000  | four, the top left pane first   |
 
 So `clay` is the picture's number minus one. The page's application stayed in the top or left pane and its
-`wdgt` came first; the order of the other `wdgt` children of three- and four-pane pages was not determined (they
-all held empty Notes). Reading **[inferred]** from the values: in `clay` 2, 3 and 4 `h1`/`h2` are the two rows'
+`wdgt` came first. TI places the `wdgt` children of a three- or four-pane page clockwise from the top left pane:
+`clay` 3 top, bottom right, bottom left; 4 top left, top right, bottom; 5 top left, right, bottom left; 6 left,
+top right, bottom right; 7 top left, top right, bottom right, bottom left (documents written by the app with a
+Notes, a Calculator and a second Notes, opened in TI 6.3 on 2026-12-05). TI keeps the free panes of a card with
+fewer `wdgt` children than its `clay` has panes, and drops the extra children of a card with more (tns-format 6.3).
+The app therefore stores the layout with the first application of a page waiting on Select Layout. Reading **[inferred]** from the values: in `clay` 2, 3 and 4 `h1`/`h2` are the two rows'
 heights and `w1`/`w2` the width of the first pane in each row; in `clay` 1, 5 and 6 `w1`/`w2` are the two
 columns' widths and `h1`/`h2` the height of the first pane in each column. A moved divider gives other values
 (below).
@@ -1804,7 +1851,7 @@ clears superscript. The fill palette is a `None` button over a 5 × 3 grid of sw
 same grid without `None`, the current colour framed. Grid order, with TI's names `[str: phoenix/syst]`:
 
 | Row | Swatches                                        |
-| --- | ----------------------------------------------- |
+|-----|-------------------------------------------------|
 | 1   | Navy, Blue, Brown, Red, Magenta                 |
 | 2   | Green, Dodger Blue, Orange, Yellow, White       |
 | 3   | Light Gray, Medium Gray, Gray, Dark Gray, Black |
@@ -1852,27 +1899,27 @@ Saved forms of all of these: `tns-format.md` §7.1.
 
 ### 12.14 Items of the app's "Not verified against TI" list settled here
 
-| Item (`crates/nspire-desktop/README.md`)                    | What TI 6.3 does **[TI]**                                                                                                                                                                                  |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Layout names; `clay` 1 left/right, 2 top/bottom             | The menu shows pictures only (12.12). `clay` 1 is left/right and 2 top/bottom; all eight codes in 12.12                                                                                                    |
-| Group joins the current page with the next one              | Yes; the next page's application becomes the second pane                                                                                                                                                   |
-| Remaining application of a deleted pair moves to slot one   | Yes; the page becomes one pane                                                                                                                                                                             |
-| Python: Rerun Last Program and Clear History in Tools       | Yes, in the Shell's `Tools`, with `Go to Python Editor`, `Run...`, `Reinitialize Shell`, `dir()`, `From PROGRAM import *...`, `Install as Python module`                                                   |
-| Python: Variables lists every global name                   | The Shell's `Variables` has two submenus, `Vars: Last Run Program` and `Vars: All`; the editor has no Variables item                                                                                       |
-| Python: Check Syntax & Save                                 | On a program that compiles: the header reads `<name>.py saved successfully`, no dialog                                                                                                                     |
-| New dialog: `Type:`, `Blank Program`, first lines, caret    | `Type:` and `Blank Program` confirmed; nine types; each type's text in 12.11 (a header comment and rules around the imports, not only one import); caret on the empty last line                            |
-| Variables menu does not open without variables              | It opens: the toolbar `var` button and `Recall Definition` show a list with a grey `<none>`                                                                                                                |
-| Unit Conversions: units, categories                         | TI's list is in `docs/catalog.tsv` (tab `Units`: 27 categories, 156 entries with descriptions)                                                                                                             |
-| Math Templates palette                                      | 28 templates in TI's order with TI's names (`catalog.tsv`, tab `2D`), among them `{U+F042}-piece piecewise function...`, `system of {U+F042} equations...`, `dd°mm'ss.ss''`, `2nd derivative`, `subscript` |
-| Structural editor: Tab order, `∑` starts in the body        | Templates inserted from the menu start in the variable field (derivative, limit, sum, product) or the lower limit (integral), not in the first linear argument (12.8)                                      |
-| Notes: deactivated box `active="false"`, keeps its result   | Yes; drawn on a grey background                                                                                                                                                                            |
-| Notes: subscript and superscript exclude each other         | Yes                                                                                                                                                                                                        |
-| Notes: labels in Format and Actions menus                   | TI's Format menu is `Format text...`, `Line color`, `Fill color`, `Text color`; bold … strikethrough are format bar buttons only. Actions as in 12.13                                                      |
-| Notes: what an evaluated box stores                         | `out/full` and a read-only result node (`tns-format.md` §7.1)                                                                                                                                              |
-| Insert Image: title, filter, stored size                    | Title `Insert image`; stored at its own size (64 × 48 stayed 64 × 48); filter not read                                                                                                                     |
-| Q&A pages: `Answer` heading, `qah`                          | Headings `Question` and `Answer`; `Hide Answer (Q&A)` sets `qah="1"` and hides the answer                                                                                                                  |
-| Install as Python Module                                    | TI's label is `Install as Python module` (lower-case m), in the editor's `Actions` and the Shell's `Tools`                                                                                                 |
-| Notes formats `fst` 2 italic, `feun` `fest` `fesub` `fesup` | Confirmed (`tns-format.md` §7.1)                                                                                                                                                                           |
+| Item (`crates/nspire-desktop/README.md`)                    | What TI 6.3 does **[TI]**                                                                                                                                                       |
+|-------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Layout names; `clay` 1 left/right, 2 top/bottom             | The menu shows pictures only (12.12). `clay` 1 is left/right and 2 top/bottom; all eight codes in 12.12                                                                         |
+| Group joins the current page with the next one              | Yes; the next page's application becomes the second pane                                                                                                                        |
+| Remaining application of a deleted pair moves to slot one   | Yes; the page becomes one pane                                                                                                                                                  |
+| Python: Rerun Last Program and Clear History in Tools       | Yes, in the Shell's `Tools`, with `Go to Python Editor`, `Run...`, `Reinitialize Shell`, `dir()`, `From PROGRAM import *...`, `Install as Python module`                        |
+| Python: Variables lists every global name                   | The Shell's `Variables` has two submenus, `Vars: Last Run Program` and `Vars: All`; the editor has no Variables item                                                            |
+| Python: Check Syntax & Save                                 | On a program that compiles: the header reads `<name>.py saved successfully`, no dialog                                                                                          |
+| New dialog: `Type:`, `Blank Program`, first lines, caret    | `Type:` and `Blank Program` confirmed; nine types; each type's text in 12.11 (a header comment and rules around the imports, not only one import); caret on the empty last line |
+| Variables menu does not open without variables              | It opens: the toolbar `var` button and `Recall Definition` show a list with a grey `<none>`                                                                                     |
+| Unit Conversions: units, categories                         | TI's list is in `docs/catalog.tsv` (tab `Units`: 27 categories, 156 entries with descriptions)                                                                                  |
+| Math Templates palette                                      | The grid shows 25 of the 28 catalog records in their order, with TI's names; insert forms, start fields and wizard dialogs in 12.9                                              |
+| Structural editor: Tab order, `∑` starts in the body        | Templates inserted from the menu start in the variable field (derivative, limit, sum, product) or the lower limit (integral), not in the first linear argument (12.8)           |
+| Notes: deactivated box `active="false"`, keeps its result   | Yes; drawn on a grey background                                                                                                                                                 |
+| Notes: subscript and superscript exclude each other         | Yes                                                                                                                                                                             |
+| Notes: labels in Format and Actions menus                   | TI's Format menu is `Format text...`, `Line color`, `Fill color`, `Text color`; bold … strikethrough are format bar buttons only. Actions as in 12.13                           |
+| Notes: what an evaluated box stores                         | `out/full` and a read-only result node (`tns-format.md` §7.1)                                                                                                                   |
+| Insert Image: title, filter, stored size                    | Title `Insert image`; stored at its own size (64 × 48 stayed 64 × 48); filter not read                                                                                          |
+| Q&A pages: `Answer` heading, `qah`                          | Headings `Question` and `Answer`; `Hide Answer (Q&A)` sets `qah="1"` and hides the answer                                                                                       |
+| Install as Python Module                                    | TI's label is `Install as Python module` (lower-case m), in the editor's `Actions` and the Shell's `Tools`                                                                      |
+| Notes formats `fst` 2 italic, `feun` `fest` `fesub` `fesup` | Confirmed (`tns-format.md` §7.1)                                                                                                                                                |
 
 Not looked at: the New Folder numbering, Remove Border on saved captures, computer-to-computer drag, the
 read-only marker, Paste of pages and GUIDs, Convert to, renaming a problem, the Python drawing screen and keys,
@@ -1986,7 +2033,7 @@ repo). Also there: `ss.txt` and `hh.txt`, the
 full text of both guidebooks. Extracted string bundles are in `../strings/`.
 
 | File                                                                                        | Shows                                                                                          |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+|---------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------|
 | `01-startup.png`                                                                            | first launch at 1006 × 704: frame, toolbars, Page Sorter tab, add-application menu, status bar |
 | `02-menu-file.png` ... `07-file-settings-handheldtype.png`                                  | File menu, `Convert to`, `Settings`, `Test Mode`, `Recent Documents`, `Handheld Type`          |
 | `10-menu-Edit.png` ... `15-menu-Help.png`                                                   | the other six menus                                                                            |

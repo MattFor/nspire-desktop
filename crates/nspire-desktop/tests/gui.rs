@@ -1608,6 +1608,7 @@ fn editor_finance_solver(c: &Ctx) -> Result<(), String> {
 		tvm.len() == 8 && tvm.contains(&("tvm.pmt".into(), "\u{2212}1056.5636905448".into())),
 		|| format!("{tvm:?}"),
 	)?;
+	keep_sample(&t, "finance-tvm")?;
 	dlg.close();
 	// The engine knows the stored values.
 	let (_, r) = calc_type(c, "tvm.n+1", false)?;
@@ -1705,9 +1706,32 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	// Ctrl+/ is an empty fraction; Tab walks its fields and leaves it.
 	calc_keys(c, &v, &["ctrl+slash", "1", "Tab", "4", "Tab", "plus", "1"])?;
 	check(v.entry.text() == "1/4+1", || v.entry.text())?;
+	let template = |i: usize| {
+		find_named(w.win.upcast_ref(), &format!("template-{i}"))
+			.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
+			.ok_or_else(|| format!("no template {i}"))
+	};
+	// TI's start fields: the derivative's variable; an exponent on an empty line takes `Ans`.
+	v.entry.set_text("");
+	template(17)?.activate();
+	check(v.entry.editor().caret().path == [(0, 1)], || {
+		format!("{:?}", v.entry.editor().caret())
+	})?;
+	v.entry.set_text("");
+	template(1)?.activate();
+	check(v.entry.text().starts_with("Ans^"), || v.entry.text())?;
+	// The n-piece piecewise function asks for its number of pieces.
+	v.entry.set_text("");
+	template(7)?.activate();
+	c.h.answer("Create Piecewise Function", "OK")?;
+	c.wait("piecewise inserted", || !v.entry.editor().is_empty())?;
+	check(
+		matches!(v.entry.editor().row().first(), Some(nspire_math::edit::Elem::Tpl(t)) if t.slots.len() == 6),
+		|| format!("{:?}", v.entry.editor().row()),
+	)?;
 	// In a matrix Shift+Enter adds a column and Alt+Enter a row.
 	v.entry.set_text("");
-	find_named(w.win.upcast_ref(), "template-9")
+	find_named(w.win.upcast_ref(), "template-11")
 		.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
 		.ok_or("no 2 x 2 matrix template")?
 		.activate();
@@ -1722,14 +1746,11 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	)?;
 	// The m x n matrix asks for its size.
 	v.entry.set_text("");
-	find_named(w.win.upcast_ref(), "template-12")
-		.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
-		.ok_or("no m x n matrix template")?
-		.activate();
-	c.h.answer("Matrix", "OK")?;
+	template(14)?.activate();
+	c.h.answer("Create a Matrix", "OK")?;
 	c.wait("matrix inserted", || !v.entry.editor().is_empty())?;
 	check(
-		cells(&v.entry.editor()) == (nspire_math::edit::Kind::Matrix { cols: 2 }, 4),
+		cells(&v.entry.editor()) == (nspire_math::edit::Kind::Matrix { cols: 3 }, 9),
 		|| format!("{:?}", v.entry.editor().row()),
 	)?;
 	// Moving the caret keeps the text a field was opened with, so unedited documents save as they were.
@@ -1757,6 +1778,14 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// With `NSPIRE_TI_SAMPLES=DIR`, keep the document as it would be saved now, to open it in TI's software.
+fn keep_sample(t: &DocTab, name: &str) -> Result<(), String> {
+	let Some(dir) = std::env::var_os("NSPIRE_TI_SAMPLES") else {
+		return Ok(());
+	};
+	std::fs::write(Path::new(&dir).join(format!("{name}.tns")), t.bytes()?).map_err(|e| e.to_string())
 }
 
 fn stored_notes(t: &DocTab) -> Result<nspire_doc::apps::Notes, String> {
@@ -2047,6 +2076,7 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	)?;
 	let v = t.notes_view().ok_or("notes")?;
 	find_label(v.root.upcast_ref(), "=").ok_or("no = before the result")?;
+	keep_sample(&t, "notes-attributes")?;
 	// Hide Output keeps the input and hides the result.
 	v.math_boxes()[0].grab_focus();
 	focus_main(c)?;
@@ -2060,6 +2090,7 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	check(t.notes_view().is_some_and(|v| v.text() == "2/(3.)"), || {
 		format!("input lost: {:?}", t.notes_view().map(|v| v.text()))
 	})?;
+	keep_sample(&t, "notes-hide-output")?;
 	// Cancel changes nothing; Undo takes back one dialog.
 	t.notes_view().ok_or("notes")?.math_boxes()[0].grab_focus();
 	focus_main(c)?;
@@ -2114,6 +2145,7 @@ fn editor_notes_stored_result(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", first(&t))
 	})?;
 	let path = c.h.home.join("stored-result.tns");
+	keep_sample(&t, "notes-stored-result")?;
 	w.save_tab_to(&t, &path)?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
@@ -2185,6 +2217,7 @@ fn editor_notes_result_follows_variables(c: &Ctx) -> Result<(), String> {
 		v.results().first().is_some_and(|r| r == "6")
 	})
 	.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	keep_sample(&t, "notes-variables")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -2347,6 +2380,7 @@ fn editor_notes_chem_box(c: &Ctx) -> Result<(), String> {
 	check(v.results().is_empty() && v.math_boxes().is_empty(), || {
 		format!("evaluated: {:?}", v.results())
 	})?;
+	keep_sample(&t, "notes-chem-box")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -2828,6 +2862,7 @@ fn editor_python_menu(c: &Ctx) -> Result<(), String> {
 			.is_some_and(|f| f.data == want.as_bytes())
 	})?;
 	check(item.is_mapped(), || "storing rebuilt Document Tools".into())?;
+	keep_sample(&t, "python-snippet")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -2861,17 +2896,29 @@ fn editor_python_module(c: &Ctx) -> Result<(), String> {
 	check(text.contains("Type:"), || text.clone())?;
 	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("mymod");
 	let kind = find_dropdown(dlg.upcast_ref()).ok_or("type")?;
-	kind.set_selected(1);
+	check(kind.model().is_some_and(|m| m.n_items() == 9), || "nine types".into())?;
+	kind.set_selected(5);
 	check(
 		kind.selected_item()
 			.and_downcast::<gtk::StringObject>()
-			.is_some_and(|s| s.string() == "Plotting (x,y) & Text"),
+			.is_some_and(|s| s.string() == "Plotting (x,\u{2009}y) & Text"),
 		|| "type list".into(),
 	)?;
 	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
 	c.wait("Python editor", || t.python_view().is_some())?;
 	let v = t.python_view().ok_or("python")?;
-	check(v.source() == "import ti_plotlib as plt\n", || v.source())?;
+	check(
+		v.source().starts_with("# Plotting (x,y) & Text\n#====")
+			&& v.source().ends_with(
+				"plt.window(\u{E046},\u{E047},\u{E044},\u{E045})\nplt.grid(1,1,\"dotted\")\nplt.axes(\"on\")\n",
+			),
+		|| v.source(),
+	)?;
+	// The caret waits on the empty line after the text, as in TI.
+	let b = v.buffer();
+	check(b.iter_at_mark(&b.get_insert()).is_end(), || {
+		"caret not at the end".into()
+	})?;
 	c.wait("install enabled", || w.action_enabled("python-install"))?;
 	// A syntax error stops the install.
 	v.buffer().set_text("def value(:\n");
@@ -3008,6 +3055,8 @@ fn editor_read_only(c: &Ctx) -> Result<(), String> {
 		"layout-single",
 		"layout-left-right",
 		"layout-top-bottom",
+		"layout-wide-top",
+		"layout-four",
 		"swap-app",
 		"delete-app",
 		"group",
@@ -3266,8 +3315,10 @@ fn editor_layouts(c: &Ctx) -> Result<(), String> {
 		"active frame not marked".into()
 	})?;
 	c.h.shot("29-layout-left-right.png")?;
+	keep_sample(&t, "layout-left-right")?;
 	w.activate("layout-top-bottom");
 	c.wait("top and bottom", || t.layout_info().0 == nspire_doc::Layout::TOP_BOTTOM)?;
+	keep_sample(&t, "layout-top-bottom")?;
 	w.activate("swap-app");
 	c.wait("swapped", || notes_text(&t, pane(0, 0, 0)) == "right")?;
 	check(t.active_pane().pane == 0, || {
@@ -3298,6 +3349,68 @@ fn editor_layouts(c: &Ctx) -> Result<(), String> {
 	})?;
 	w.activate("undo");
 	c.wait("one undo step", || {
+		t.pane_count() == 1 && t.layout_info().0 == nspire_doc::Layout::SINGLE
+	})?;
+	// Three and four panes: new applications fill the empty slots, the page's own stays in the first.
+	w.activate("layout-wide-top");
+	check(t.layout_info().0 == nspire_doc::Layout::SINGLE, || {
+		"stored too early".into()
+	})?;
+	w.activate("insert-calculator");
+	// Stored with the first new application: TI drops applications a card's layout has no slot for.
+	c.wait("second application, layout stored", || {
+		t.pane_count() == 2 && t.layout_info().0 == nspire_doc::Layout::WIDE_TOP
+	})?;
+	keep_sample(&t, "layout-partial-two")?;
+	w.activate("insert-notes");
+	c.wait("three applications", || {
+		t.pane_count() == 3 && t.layout_info().0 == nspire_doc::Layout::WIDE_TOP
+	})?;
+	check(notes_text(&t, pane(0, 0, 0)) == "left", || {
+		notes_text(&t, pane(0, 0, 0))
+	})?;
+	check(
+		!w.action_enabled("layout-wide-top")
+			&& w.action_enabled("layout-tall-left")
+			&& w.action_enabled("layout-four")
+			&& !w.action_enabled("layout-left-right"),
+		|| "three-pane layout states".into(),
+	)?;
+	c.h.shot("29b-layout-wide-top.png")?;
+	keep_sample(&t, "layout-wide-top")?;
+	w.activate("layout-tall-left");
+	c.wait("tall left", || t.layout_info().0 == nspire_doc::Layout::TALL_LEFT)?;
+	keep_sample(&t, "layout-tall-left")?;
+	for (name, layout) in [
+		("layout-wide-bottom", nspire_doc::Layout::WIDE_BOTTOM),
+		("layout-tall-right", nspire_doc::Layout::TALL_RIGHT),
+	] {
+		w.activate(name);
+		c.wait(name, || t.layout_info().0 == layout)?;
+		keep_sample(&t, name)?;
+	}
+	w.activate("layout-four");
+	w.activate("insert-calculator");
+	c.wait("four applications", || {
+		t.pane_count() == 4 && t.layout_info().0 == nspire_doc::Layout::FOUR
+	})?;
+	c.h.shot("29c-layout-four.png")?;
+	keep_sample(&t, "layout-four")?;
+	w.activate("delete-app");
+	c.wait("three left", || t.pane_count() == 3)?;
+	keep_sample(&t, "layout-four-minus-one")?;
+	c.h.shot("29d-layout-four-minus-one.png")?;
+	// The free pane of the stored layout takes the next application, on the same page.
+	let page = t.page();
+	w.activate("insert-notes");
+	c.wait("free pane filled", || t.pane_count() == 4 && t.page() == page)?;
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("delete undone", || t.pane_count() == 4)?;
+	for _ in 0..6 {
+		w.activate("undo");
+	}
+	c.wait("layouts undone", || {
 		t.pane_count() == 1 && t.layout_info().0 == nspire_doc::Layout::SINGLE
 	})?;
 	// Page size and Document Preview.

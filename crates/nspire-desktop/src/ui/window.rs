@@ -110,6 +110,30 @@ impl WeakWindow {
 	}
 }
 
+/// Select Layout in TI's order: action, our label (TI shows pictures) and the layout.
+const LAYOUTS: &[(&str, &str, nspire_doc::Layout)] = &[
+	("layout-single", "Full Page", nspire_doc::Layout::SINGLE),
+	("layout-left-right", "Left and Right", nspire_doc::Layout::LEFT_RIGHT),
+	("layout-top-bottom", "Top and Bottom", nspire_doc::Layout::TOP_BOTTOM),
+	("layout-wide-top", "Wide Top, Two Below", nspire_doc::Layout::WIDE_TOP),
+	(
+		"layout-wide-bottom",
+		"Two Above, Wide Bottom",
+		nspire_doc::Layout::WIDE_BOTTOM,
+	),
+	(
+		"layout-tall-right",
+		"Two Left, Tall Right",
+		nspire_doc::Layout::TALL_RIGHT,
+	),
+	(
+		"layout-tall-left",
+		"Tall Left, Two Right",
+		nspire_doc::Layout::TALL_LEFT,
+	),
+	("layout-four", "Four Panes", nspire_doc::Layout::FOUR),
+];
+
 fn item(label: &str, action: &str, accel: Option<&str>) -> gio::MenuItem {
 	let i = gio::MenuItem::new(Some(label), Some(action));
 	if let Some(a) = accel {
@@ -495,17 +519,14 @@ impl Window {
 		])
 	}
 
-	/// Edit ▸ Page Layout: the layouts whose codes are known, then TI's other items.
+	/// Edit ▸ Page Layout: TI's eight layouts (TI's menu shows them as pictures), then TI's other items.
 	fn layout_menu() -> gio::Menu {
 		let select = gio::Menu::new();
-		select.append_submenu(
-			Some("Select Layout"),
-			&section(&[
-				item("Full Page", "win.layout-single", None),
-				item("Left and Right", "win.layout-left-right", None),
-				item("Top and Bottom", "win.layout-top-bottom", None),
-			]),
-		);
+		let layouts: Vec<gio::MenuItem> = LAYOUTS
+			.iter()
+			.map(|(action, label, _)| item(label, &format!("win.{action}"), None))
+			.collect();
+		select.append_submenu(Some("Select Layout"), &section(&layouts));
 		menu(&[
 			select,
 			section(&[
@@ -783,11 +804,7 @@ impl Window {
 		self.add_doc_action("copy-page", |w, t| w.copy_page(t));
 		self.add_doc_action("paste-page", |w, t| w.paste_page(t));
 		self.add_doc_action("rename-problem", |w, t| t.rename_problem(&w.sorter));
-		for (name, layout) in [
-			("layout-single", nspire_doc::Layout::SINGLE),
-			("layout-left-right", nspire_doc::Layout::LEFT_RIGHT),
-			("layout-top-bottom", nspire_doc::Layout::TOP_BOTTOM),
-		] {
+		for &(name, _, layout) in LAYOUTS {
 			self.add_doc_action(name, move |_, t| t.select_layout(layout));
 		}
 		self.add_doc_action("swap-app", |_, t| t.swap_app());
@@ -882,22 +899,24 @@ impl Window {
 				return;
 			};
 			let palette = nspire_math::edit::palette();
-			match usize::try_from(index).ok().and_then(|i| palette.into_iter().nth(i)) {
-				Some((_, Some(row))) => {
+			let Some(t) = usize::try_from(index).ok().and_then(|i| palette.into_iter().nth(i)) else {
+				return;
+			};
+			match t.wizard {
+				None => {
 					if let Some(field) = w.math_target() {
-						field.insert_template(row);
+						field.insert_template(t.row, t.start);
 						field.grab_focus();
 					}
 				}
-				Some((_, None)) => w.spawn(|w| async move {
-					if let Some((rows, cols)) = super::mathview::matrix_size(&w.win).await
+				Some(wizard) => w.spawn(move |w| async move {
+					if let Some((n, cols)) = super::mathview::wizard_size(&w.win, wizard).await
 						&& let Some(field) = w.math_target()
 					{
-						field.insert_template(nspire_math::edit::matrix(rows, cols));
+						field.insert_template(wizard.row(n, cols), 0);
 						field.grab_focus();
 					}
 				}),
-				None => {}
 			}
 		});
 		self.win.add_action(&template);
@@ -2166,15 +2185,6 @@ impl Window {
 			("copy-page", doc),
 			("paste-page", clip),
 			("rename-problem", editable),
-			("layout-single", editable && panes <= 1),
-			(
-				"layout-left-right",
-				editable && panes <= 2 && layout != nspire_doc::Layout::LEFT_RIGHT,
-			),
-			(
-				"layout-top-bottom",
-				editable && panes <= 2 && layout != nspire_doc::Layout::TOP_BOTTOM,
-			),
 			("swap-app", editable && panes >= 2),
 			("delete-app", editable && panes >= 1),
 			("group", editable && next_panes.is_some_and(|m| panes + m <= 2)),
@@ -2253,8 +2263,13 @@ impl Window {
 				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
 			),
 		];
+		// A layout needs room for the page's applications; the current one is disabled, as in TI's pictures.
+		let layouts = LAYOUTS.iter().map(|&(name, _, l)| {
+			let slots = crate::model::doc::layout_slots(l.code).unwrap_or(0);
+			(name, editable && panes <= slots && (slots == 1 || layout != l))
+		});
 		let actions = self.actions.borrow();
-		for (name, on) in enable {
+		for (name, on) in enable.into_iter().chain(layouts) {
 			if let Some(a) = actions.get(name) {
 				a.set_enabled(on);
 			}

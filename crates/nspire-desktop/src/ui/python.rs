@@ -31,14 +31,48 @@ use crate::model::transfer::{Item, Place};
 /// Typing is stored after this pause.
 const FLUSH_DELAY: Duration = Duration::from_millis(600);
 
-/// The New dialog's program types and the lines a program of each type starts with.
+/// The New dialog's program types and the text a program of each type starts with (ui-reference 12.11).
 const TEMPLATES: &[(&str, &str)] = &[
 	("Blank Program", ""),
-	("Plotting (x,y) & Text", "import ti_plotlib as plt\n"),
-	("Data Sharing", "from ti_system import *\n"),
-	("Geometry Graphics", "from ti_draw import *\n"),
-	("Image Processing", "from ti_image import *\n"),
-	("Hub Project", "from ti_hub import *\n"),
+	(
+		"Math Calculations",
+		"# Math Calculations\n#================================\nfrom math import *\n#================================\n",
+	),
+	(
+		"Random Simulations",
+		"# Random Simulations\n#================================\nfrom math import *\nfrom random import *\n\
+		 #================================\n",
+	),
+	(
+		"Geometry Graphics",
+		"# Geometry Graphics\n#================================\nfrom ti_draw import *\n#================================\n",
+	),
+	(
+		"Image Processing",
+		"# Image Processing\n#================================\nfrom ti_image import *\n\
+		 from ti_draw import get_screen_dim\n#================================\n",
+	),
+	(
+		"Plotting (x,\u{2009}y) & Text",
+		"# Plotting (x,y) & Text\n#================================\nimport ti_plotlib as plt\n\
+		 #================================\nplt.window(\u{E046},\u{E047},\u{E044},\u{E045})\nplt.grid(1,1,\"dotted\")\n\
+		 plt.axes(\"on\")\n",
+	),
+	(
+		"Data Sharing",
+		"# Data Sharing\n#================================\nfrom ti_system import *\n#================================\n",
+	),
+	(
+		"Hub Project",
+		"# Hub Project\n#================================\nfrom ti_hub import *\nfrom math import *\n\
+		 from time import sleep\nfrom ti_plotlib import text_at,cls\nfrom ti_system import get_key\n\
+		 #================================\n",
+	),
+	(
+		"Rover Coding",
+		"# Rover Coding\n#================================\nimport ti_rover as rv\nfrom math import *\n\
+		 import ti_plotlib as plt\nfrom ti_system import *\nfrom time import *\n#================================\n",
+	),
 ];
 
 /// The Python session of a document.

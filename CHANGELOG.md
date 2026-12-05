@@ -7,8 +7,9 @@
 - The Calculator's entry line and Notes math boxes are 2D: `/` makes a fraction, `^` an exponent and `(` a pair of
   brackets as on the handheld; arrows, Tab, Up and Down move between template fields, Backspace removes a
   template, and Shift+arrows, Ctrl+X, Ctrl+C and Ctrl+V select, cut, copy and paste. Pasted text shows in 2D.
-- Utilities ▸ Math Templates: fraction, exponent, roots, `e` exponent, log, piecewise, system, absolute value,
-  matrices, sum, product, derivatives, integrals and limit; double-click inserts one with empty fields.
+- Utilities ▸ Math Templates: TI's templates in TI's order with TI's names, from fraction to limit; double-click
+  inserts one with empty fields and the cursor where TI puts it. The n-piece piecewise function, the system of
+  n equations and the m-by-n matrix ask for their size first.
 - Calculator: each Calculator page has its own `Ans`. Up and Down select earlier entries and results, Enter
   copies the selected one to the entry line and Delete removes its pair. The entry line is saved with the
   document.
@@ -35,14 +36,15 @@
 - Read-only documents show a `Read Only` marker and cannot be edited.
 - Pages can be cut, copied, pasted and deleted in the Page Sorter, also between open documents.
 - Problems can be renamed in the Page Sorter (F2 or Edit ▸ Rename).
-- Edit ▸ Page Layout: Select Layout (full page, left and right, top and bottom), Swap Application, Delete
+- Edit ▸ Page Layout: Select Layout with TI's eight layouts of one to four applications, Swap Application, Delete
   Application, Group (Ctrl+4) and Ungroup (Ctrl+6). The active application is marked; Ctrl+Tab moves to the next.
 - File ▸ New Document - Computer Page Size, File ▸ Convert to, and View ▸ Document Preview (Handheld or Computer).
 - Python programs that use `ti_draw`, `ti_plotlib` or `ti_image` show their drawing in the Shell page; `get_key`
   and `get_mouse` read the keyboard and pointer there. F12 stops a running program.
 - Python editor: Check Syntax & Save (Ctrl+B) and Go to Shell. Python Shell: Rerun Last Program, Clear History,
   and Up and Down to recall earlier commands. A Variables menu inserts the Shell's variable names.
-- The New Python program dialog has TI's program types, which start the program with their imports.
+- The New Python program dialog has TI's nine program types, which start the program with TI's header comment
+  and imports.
 - Actions ▸ Install as Python Module checks the program and saves it into `/PyLib` on the connected handheld.
 - Notes: strikethrough, superscript and subscript text, from the Format menu and the format bar.
 - Notes math boxes: Actions ▸ Deactivate and Activate (a deactivated box keeps its result and is not evaluated

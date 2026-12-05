@@ -579,28 +579,17 @@ impl DocTab {
 			}
 		};
 		let n = apps.len();
-		let (layout, empty_slots) = match self.pending.get() {
-			Some(l) => match model::layout_slots(l.code) {
-				Some(s) if s > n => (l, s - n),
-				_ => (layout, 0),
-			},
-			None => (layout, 0),
+		// A stored layout with free panes (reopened, undone, after a delete) shows them as a pending one does.
+		let free = self.pending.get().or((n > 0).then_some(layout));
+		let (layout, empty_slots) = match free.and_then(|l| model::layout_slots(l.code).map(|s| (l, s))) {
+			Some((l, s)) if s > n => (l, s - n),
+			_ => (layout, 0),
 		};
 		if n + empty_slots == 0 {
 			self.content.append(&self.empty_page());
 		}
 		let total = n + empty_slots;
-		let vertical = layout.code == 2 && total <= 2;
-		let cell = |i: usize| {
-			let (col, row) = if vertical {
-				(0, i)
-			} else if total > 2 {
-				(i % 2, i / 2)
-			} else {
-				(i, 0)
-			};
-			(i32::try_from(col).unwrap_or(0), i32::try_from(row).unwrap_or(0))
-		};
+		let cell = |i: usize| model::layout_cell(layout.code, total, i);
 		let holder = gtk::Grid::builder()
 			.column_homogeneous(true)
 			.row_homogeneous(true)
@@ -632,16 +621,16 @@ impl DocTab {
 				}
 			});
 			frame.add_controller(focus);
-			let (col, row) = cell(i);
-			holder.attach(&frame, col, row, 1, 1);
+			let (col, row, w, h) = cell(i);
+			holder.attach(&frame, col, row, w, h);
 			views.push(view);
 			frames.push(frame);
 		}
 		for i in n..total {
 			let frame = gtk::Frame::new(None);
 			frame.set_child(Some(&self.empty_page()));
-			let (col, row) = cell(i);
-			holder.attach(&frame, col, row, 1, 1);
+			let (col, row, w, h) = cell(i);
+			holder.attach(&frame, col, row, w, h);
 		}
 		if total > 0 {
 			self.content.append(&holder);
@@ -787,23 +776,27 @@ impl DocTab {
 			return;
 		}
 		let p = self.page.get();
-		let n = self.pane_count();
+		let (stored, n, _) = self.layout_info();
 		let pending = self
 			.pending
 			.get()
+			.or((n > 0).then_some(stored))
 			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)));
 		if let Some((layout, slots)) = pending {
-			// Into the next empty slot; the layout is stored with the application that fills the last one.
-			let mut edits = vec![Edit::InsertApp {
-				pane: PaneId {
-					problem: p.problem,
-					page: p.page,
-					pane: n,
+			// Into the next empty slot, the layout stored with it: TI drops the applications a card's layout has
+			// no slot for, and keeps empty slots.
+			let edits = vec![
+				Edit::InsertApp {
+					pane: PaneId {
+						problem: p.problem,
+						page: p.page,
+						pane: n,
+					},
+					app,
 				},
-				app,
-			}];
+				Edit::SetLayout { page: p, layout },
+			];
 			if n + 1 == slots {
-				edits.push(Edit::SetLayout { page: p, layout });
 				self.pending.set(None);
 			}
 			let before = self.active.replace(n);

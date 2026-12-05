@@ -93,36 +93,91 @@ impl Tpl {
 	}
 }
 
-/// The Math Templates the editor builds (TI's palette order is not recorded; this is the order of the work
-/// package), each with our short description and what it inserts (empty fields; the caret goes into the first).
-/// `None` is the m × n matrix, whose size the user picks ([`matrix`]).
-pub fn palette() -> Vec<(&'static str, Option<Row>)> {
-	let one = |kind: Kind, n: usize| Some(vec![Elem::Tpl(Tpl::empty(kind, n))]);
+/// One entry of Utilities ▸ Math Templates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Template {
+	/// TI's tooltip name, with `n` for TI's glyph of a number the user picks.
+	pub name: &'static str,
+	/// What it inserts, empty fields; for a wizard, its form at the dialog's default size.
+	pub row: Row,
+	/// The field the caret starts in: TI asks for the variable, the lower limit, the index or the base first.
+	pub start: usize,
+	/// The size dialog it opens first.
+	pub wizard: Option<Wizard>,
+}
+
+/// A size dialog a template opens before it is inserted (TI's template wizards; default size 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wizard {
+	/// `Create Piecewise Function`: the number of pieces.
+	Pieces,
+	/// `Create a System of Equations`: the number of equations.
+	Equations,
+	/// `Create a Matrix`: rows and columns.
+	Matrix,
+}
+
+impl Wizard {
+	/// The template for the size picked; `cols` counts for the matrix only.
+	pub fn row(self, n: usize, cols: usize) -> Row {
+		let n = n.max(1);
+		let call = |name: &str, slots: usize| vec![Elem::Tpl(Tpl::empty(Kind::Call(name.to_owned()), slots))];
+		match self {
+			Wizard::Pieces => call("piecewise", 2 * n),
+			Wizard::Equations => call("system", n),
+			Wizard::Matrix => matrix(n, cols),
+		}
+	}
+}
+
+/// TI's Math Templates in TI's grid order with TI's names (ui-reference 12.9 tab `2D`, observed in TI 6.3 on
+/// 2026-12-05). Not built: `dd°mm'ss.ss''` and `subscript`, which need template kinds the editor lacks, and the
+/// three variants TI's catalog lists but its grid does not show.
+pub fn palette() -> Vec<Template> {
+	let tpl = |name, row, start| Template {
+		name,
+		row,
+		start,
+		wizard: None,
+	};
+	let one = |kind: Kind, n: usize| vec![Elem::Tpl(Tpl::empty(kind, n))];
 	let call = |name: &str, n: usize| one(Kind::Call(name.to_owned()), n);
+	let wizard = |name, w: Wizard| Template {
+		name,
+		row: w.row(3, 3),
+		start: 0,
+		wizard: Some(w),
+	};
+	let mut second = Tpl::empty(Kind::Call(DERIVATIVE.to_owned()), 3);
+	second.slots[2] = vec![Elem::Char('2')];
 	vec![
-		("Fraction", one(Kind::Fraction, 2)),
-		("Exponent", one(Kind::Power, 1)),
-		("Square root", call(SQRT, 1)),
-		("Nth root", call("root", 2)),
-		(
-			"e exponent",
-			Some(vec![Elem::Char(EULER), Elem::Tpl(Tpl::empty(Kind::Power, 1))]),
+		tpl("fraction", one(Kind::Fraction, 2), 0),
+		tpl("exponent", one(Kind::Power, 1), 0),
+		tpl("square root", call(SQRT, 1), 0),
+		tpl("nth root", call("root", 2), 1),
+		tpl(
+			"natural exponential to a power",
+			vec![Elem::Char(EULER), Elem::Tpl(Tpl::empty(Kind::Power, 1))],
+			0,
 		),
-		("Logarithm", call("log", 2)),
-		("Piecewise function", call("piecewise", 4)),
-		("System of 2 equations", call("system", 2)),
-		("Absolute value", call("abs", 1)),
-		("Matrix 2 x 2", Some(matrix(2, 2))),
-		("Matrix 1 x 2", Some(matrix(1, 2))),
-		("Matrix 2 x 1", Some(matrix(2, 1))),
-		("Matrix m x n", None),
-		("Sum", call(SUM, 4)),
-		("Product", call(PRODUCT, 4)),
-		("Derivative", call(DERIVATIVE, 2)),
-		("Nth derivative", call(DERIVATIVE, 3)),
-		("Indefinite integral", call(INTEGRAL, 2)),
-		("Definite integral", call(INTEGRAL, 4)),
-		("Limit", call("limit", 3)),
+		tpl("log to any base", call("log", 2), 1),
+		tpl("2-piece piecewise function", call("piecewise", 4), 0),
+		wizard("n-piece piecewise function...", Wizard::Pieces),
+		tpl("system of 2 equations", call("system", 2), 0),
+		wizard("system of n equations...", Wizard::Equations),
+		tpl("absolute value", call("abs", 1), 0),
+		tpl("2-by-2 matrix", matrix(2, 2), 0),
+		tpl("1-by-2 matrix", matrix(1, 2), 0),
+		tpl("2-by-1 matrix", matrix(2, 1), 0),
+		wizard("m-by-n matrix", Wizard::Matrix),
+		tpl("sum", call(SUM, 4), 1),
+		tpl("product", call(PRODUCT, 4), 1),
+		tpl("derivative", call(DERIVATIVE, 2), 1),
+		tpl("2nd derivative", vec![Elem::Tpl(second)], 1),
+		tpl("nth derivative", call(DERIVATIVE, 3), 1),
+		tpl("definite integral", call(INTEGRAL, 4), 2),
+		tpl("indefinite integral", call(INTEGRAL, 2), 0),
+		tpl("limit", call("limit", 3), 1),
 	]
 }
 
@@ -257,6 +312,18 @@ impl Editor {
 	/// Insert elements (a palette template) in place of the selection; the caret goes into the first field.
 	pub fn insert(&mut self, elems: Row) {
 		self.splice(elems, true);
+	}
+
+	/// Insert a Math Templates entry with the caret in field `start`. An exponent on an empty line gets `Ans` as
+	/// its base, as in TI.
+	pub fn insert_template(&mut self, row: Row, start: usize) {
+		if self.is_empty() && matches!(row.first(), Some(Elem::Tpl(t)) if t.kind == Kind::Power) {
+			self.insert("Ans".chars().map(Elem::Char).collect());
+		}
+		self.insert(row);
+		for _ in 0..start {
+			self.tab(false);
+		}
 	}
 
 	/// Paste linear text: templates where it parses, as TI shows pasted text in 2D, else the characters as they are.
@@ -1154,11 +1221,11 @@ mod tests {
 	#[test]
 	fn up_from_an_integrand_goes_to_the_upper_limit() {
 		let mut e = Editor::new();
-		e.insert(palette()[18].1.clone().expect("definite integral"));
+		e.insert(palette()[20].row.clone());
 		keys(&mut e, "x^2→⇥x⇥0⇥1");
 		assert_eq!(e.node(), Ok(Some(node("∫(x^2,x,0,1)"))));
 		let mut e = Editor::new();
-		e.insert(palette()[18].1.clone().expect("definite integral"));
+		e.insert(palette()[20].row.clone());
 		keys(&mut e, "t↑b↓a");
 		assert_eq!(e.caret().path, [(0, 2)]);
 		let mut e = Editor::from_node(&node("∑(k,k,1,n)"));
@@ -1198,7 +1265,7 @@ mod tests {
 		keys(&mut e, "⌫⌫");
 		assert_eq!(e.row(), &chars("1"));
 		let mut e = Editor::new();
-		e.insert(palette()[2].1.clone().expect("root"));
+		e.insert(palette()[2].row.clone());
 		e.right(false);
 		assert!(e.backspace());
 		assert!(e.is_empty());
@@ -1308,8 +1375,7 @@ mod tests {
 
 	#[test]
 	fn palette_templates_fill_to_valid_expressions() {
-		for (name, row) in palette() {
-			let Some(row) = row else { continue };
+		for Template { name, row, .. } in palette() {
 			// After a number, so the exponent has a base.
 			let mut e = typed("2");
 			e.insert(row);
@@ -1324,9 +1390,64 @@ mod tests {
 			assert!(e.node().is_ok_and(|n| n.is_some()), "{name}: {}", e.text());
 		}
 		let mut e = Editor::new();
-		e.insert(palette()[4].1.clone().expect("e exponent"));
+		e.insert(palette()[4].row.clone());
 		keys(&mut e, "x");
 		assert_eq!(e.node(), Ok(Some(node("ℯ^x"))));
+	}
+
+	#[test]
+	fn palette_follows_ti() {
+		let p = palette();
+		assert_eq!(p.len(), 23);
+		let names: Vec<&str> = p.iter().map(|t| t.name).collect();
+		assert_eq!(names[..3], ["fraction", "exponent", "square root"]);
+		assert_eq!(names[22], "limit");
+		// TI's copy of each template with a marker typed at the caret (2026-12-05); `Q` is the caret.
+		for (i, want) in [
+			(0, "((Q)/())"),
+			// The editor brackets an exponent only when it needs to; TI copies `Ans^(Q)` and `ℯ^(Q)`.
+			(1, "Ans^Q"),
+			(2, "√(Q)"),
+			(3, "root(,Q)"),
+			(4, "\u{F03F}^Q"),
+			(5, "log(,Q)"),
+			(8, "system(Q,)"),
+			(10, "abs(Q)"),
+			(11, "[[Q,][,]]"),
+			(13, "[[Q][]]"),
+			(15, "∑(,Q,,)"),
+			(16, "∏(,Q,,)"),
+			(17, "\u{F008}(,Q)"),
+			(18, "\u{F008}(,Q,2)"),
+			(20, "∫(,,Q,)"),
+			(21, "∫(Q,)"),
+			(22, "limit(,Q,)"),
+		] {
+			let mut e = Editor::new();
+			e.insert_template(p[i].row.clone(), p[i].start);
+			keys(&mut e, "Q");
+			assert_eq!(e.text(), want, "{}", p[i].name);
+		}
+		// TI's copy drops trailing empty fields the editor keeps: the last piece's condition, an empty 1 × 2 row's
+		// cells, the nth derivative's order, and copies `lim(` where the editor writes `limit(`.
+		for (i, want) in [(6, "piecewise(Q,,,)"), (12, "[[Q,]]"), (19, "\u{F008}(,Q,)")] {
+			let mut e = Editor::new();
+			e.insert_template(p[i].row.clone(), p[i].start);
+			keys(&mut e, "Q");
+			assert_eq!(e.text(), want, "{}", p[i].name);
+		}
+		assert_eq!(
+			p.iter().filter_map(|t| t.wizard).collect::<Vec<_>>(),
+			[Wizard::Pieces, Wizard::Equations, Wizard::Matrix]
+		);
+		assert_eq!(Wizard::Pieces.row(3, 0), palette()[7].row);
+		assert!(matches!(&Wizard::Equations.row(4, 0)[0], Elem::Tpl(t) if t.slots.len() == 4));
+		assert_eq!(Wizard::Matrix.row(2, 3), matrix(2, 3));
+		// On a line that is not empty the exponent takes the operand before it.
+		let mut e = typed("2");
+		e.insert_template(p[1].row.clone(), p[1].start);
+		keys(&mut e, "3");
+		assert_eq!(e.text(), "2^3");
 	}
 
 	#[test]
@@ -1345,7 +1466,7 @@ mod tests {
 			// Past the limit; more `1+x*` would only lengthen the innermost sum.
 			for _ in 0..MAX_DEPTH + 5 {
 				match k {
-					"√" => e.insert(palette()[2].1.clone().unwrap_or_default()),
+					"√" => e.insert(palette()[2].row.clone()),
 					k => keys(&mut e, k),
 				}
 			}

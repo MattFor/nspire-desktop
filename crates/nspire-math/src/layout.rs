@@ -1057,7 +1057,7 @@ mod tests {
 	#[test]
 	fn empty_fields_draw_a_dim_box_and_open_brackets_a_dim_close() {
 		let mut e = crate::edit::Editor::new();
-		e.insert(crate::edit::palette()[0].1.clone().expect("fraction"));
+		e.insert(crate::edit::palette()[0].row.clone());
 		let l = layout_edit(e.row(), &Mono, 10.0);
 		let dims = l
 			.items
@@ -1081,8 +1081,7 @@ mod tests {
 
 	#[test]
 	fn every_palette_template_lays_out() {
-		for (name, row) in crate::edit::palette() {
-			let row = row.unwrap_or_else(|| crate::edit::matrix(2, 3));
+		for crate::edit::Template { name, row, .. } in crate::edit::palette() {
 			let l = layout_edit(&row, &Mono, 10.0);
 			assert!(l.width > 0.0 && !l.items.is_empty(), "{name}");
 			assert!(l.carets.len() > 2, "{name}");
