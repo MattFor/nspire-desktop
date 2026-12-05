@@ -2107,6 +2107,51 @@ prompt.
 **Zoom [TI].** In and Out need a click on the page: the click is the new centre, the window halves or doubles.
 Box needs two clicks. The others act at once. The window each item gives is in `tns-format.md` (Graphs).
 
+### 12.16 Lists & Spreadsheet
+
+Observed in TI 6.3.0.119 on a Handheld page at 313 % zoom (`_study/spreadsheet/run/`) **[TI]**.
+
+**Grid.**
+
+- Four columns, A to D, and five rows show at the default width (68 handheld pixels).
+- The top row holds the column letter in a grey box at the left of the cell, then the list name (`A xs`).
+- The second row is the formula row. Its row header shows `=`.
+- Row numbers stand in a grey column at the left. Numbers are right-aligned in their cells.
+- The current cell has a thick blue frame. A selected column has its letter box filled blue and a blue frame.
+- Under the grid is an entry line: a dark box with the current cell (`A4`; `A` on the name and formula rows), the
+  cell's contents, then `◀` and `▶`.
+
+**Keys.**
+
+- Enter stores the cell and moves down one row.
+- Up from row 1 goes to the formula cell, then to the name cell, then selects the whole column. Down from the
+  selected column goes back to the name cell.
+- Enter on the name cell stores the name and moves to the formula cell.
+- Enter on a formula cell starts the edit with `=` already typed.
+- A formula with a syntax error opens the in-page dialog `Syntax Error` with the text `Syntax` and `OK`.
+- Pasted `a[]` becomes the column-reference template `a[⬚]`.
+
+**Application menu.** Walked with the cursor on the formula cell of column B. Deeper levels are in a later pass.
+
+- `1:Actions` (lightning icon): `1:Move Column`, `2:Resize ▸`, `3:Select ▸`, `4:Go To (Ctrl+G)`,
+  `5:Recalculate (Ctrl+R)`, `6:Sort`
+- `2:Insert` (dashed box): `1:Insert Cell`, `2:Insert Row`, `3:Insert Column`; the first two are grey on a
+  formula cell
+- `3:Data` (`1,3,5`): `1:Generate Sequence`, `2:Data Capture ▸`, `3:Fill` (grey), `4:Clear Data`, `5:Random ▸`,
+  `6:List Math ▸`, `7:List Operations ▸`, `8:Summary Plot`, `9:Quick Graph` (grey)
+- `4:Statistics` (x̄): `1:Stat Calculations ▸`, `2:Distributions ▸`, `3:Confidence Intervals ▸`, `4:Stat Tests ▸`
+- `5:Table` (grid): `1:Switch to Table (Ctrl+T)`
+
+**Context menus** (the Menu key; separators as `|`):
+
+- Formula cell of column B: `1 Cut` (grey), `2 Copy` (grey), `3 Paste` | `4 Variables ▸`, `5 Symbols...`,
+  `6 Math Templates...`, `7 Generate Sequence`, `8 Data Capture ▸`, `9 Clear Data` | `A Resize ▸`,
+  `B Summary Plot`, more below (the menu scrolls).
+- Name cell of column A: `1 Cut`, `2 Paste` | `3 Variables ▸` | `4 Resize ▸`, `5 Summary Plot`, `6 Quick Graph`,
+  `7 Color ▸`.
+- Column B selected: `1 Cut` (grey), `2 Copy` (grey), `3 Paste` | `4 Insert Column`, `5 Delete Column`,
+  `6 Move Column`, `7 Resize`, `8 Data`, `9 Color`, more below.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1
