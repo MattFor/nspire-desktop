@@ -1152,67 +1152,11 @@ impl DocTab {
 
 	/// The Document Tools menu of the active application.
 	pub fn tools_menu(&self) -> Option<gio::Menu> {
-		let item = |label: &str, action: &str| gio::MenuItem::new(Some(label), Some(action));
-		let sub = |label: &str, items: &[gio::MenuItem]| {
-			let m = gio::Menu::new();
-			for i in items {
-				m.append_item(i);
-			}
-			let s = gio::Menu::new();
-			s.append_submenu(Some(label), &m);
-			s
-		};
-		let m = gio::Menu::new();
 		let kind = self.active_kind()?;
 		match kind {
-			AppKind::Calculator => return Some(calc_menu(crate::model::calcmenu::MENU, "calc-menu")),
-			AppKind::Notes => {
-				let actions = gio::Menu::new();
-				actions.append_submenu(Some("Actions"), &calc_menu(crate::model::mathbox::ACTIONS, "calc-menu"));
-				m.append_section(None, &actions);
-				m.append_section(
-					None,
-					&sub(
-						"Insert",
-						&[
-							item("Math Box", "win.notes-math-box"),
-							item("Chem Box", "win.notes-chem-box"),
-						],
-					),
-				);
-				m.append_section(
-					None,
-					&sub(
-						"Math Box Options",
-						&[
-							item("Math Box Attributes...", "win.notes-math-attributes"),
-							item("Show Warning Info...", "win.unavailable"),
-							item("Show Error...", "win.unavailable"),
-						],
-					),
-				);
-				m.append_section(
-					None,
-					&sub(
-						"Format",
-						&[
-							item("Bold text", "win.notes-bold"),
-							item("Italic text", "win.notes-italic"),
-							item("Underline text", "win.notes-underline"),
-							item("Strikethrough", "win.notes-strike"),
-							item("Superscript", "win.notes-superscript"),
-							item("Subscript", "win.notes-subscript"),
-						],
-					),
-				);
-				let calculations = gio::Menu::new();
-				calculations.append_submenu(
-					Some("Calculations"),
-					&calc_menu(crate::model::calcmenu::CALCULATIONS, "calc-menu"),
-				);
-				m.append_section(None, &calculations);
-			}
-			AppKind::PythonEditor => return Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
+			AppKind::Calculator => Some(calc_menu(crate::model::calcmenu::MENU, "calc-menu")),
+			AppKind::Notes => Some(calc_menu(crate::model::mathbox::MENU, "calc-menu")),
+			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {
@@ -1241,11 +1185,10 @@ impl DocTab {
 				let section = gio::Menu::new();
 				section.append_item(&i);
 				m.append_section(None, &section);
-				return Some(m);
+				Some(m)
 			}
-			_ => return None,
+			_ => None,
 		}
-		Some(m)
 	}
 
 	/// Fill the Page Sorter: problems with their pages, the current page selected.
@@ -1387,7 +1330,7 @@ impl DocTab {
 /// An application menu (`model::calcmenu::Item`) as sections split at TI's separators; insert items run
 /// `win.<insert>`. Each item carries its TI key in a `key` attribute; items the app does not have use
 /// `win.unavailable`, which is never enabled.
-fn calc_menu(items: &[crate::model::calcmenu::Item], insert: &str) -> gio::Menu {
+pub(super) fn calc_menu(items: &[crate::model::calcmenu::Item], insert: &str) -> gio::Menu {
 	use crate::model::calcmenu::{Item, key};
 	let m = gio::Menu::new();
 	let mut section = gio::Menu::new();

@@ -650,6 +650,10 @@ impl Window {
 		]);
 		let layout = gio::Menu::new();
 		layout.append_submenu(Some("Page Layout"), &Self::layout_menu());
+		layout.append_submenu(
+			Some("Color"),
+			&super::editor::calc_menu(crate::model::mathbox::COLOR, "calc-menu"),
+		);
 		let edit = menu(&[
 			section(&[
 				item("Undo", "win.undo", Some("<Control>z")),
@@ -1066,6 +1070,10 @@ impl Window {
 					v.toggle(which);
 				}
 			});
+		}
+		for (name, a) in notes::actions(&self.downgrade()) {
+			self.win.add_action(&a);
+			self.actions.borrow_mut().insert(name, a);
 		}
 		self.add_doc_action("python-run", |_, t| {
 			if let Some(v) = t.python_view() {
@@ -2373,8 +2381,9 @@ impl Window {
 			let slots = crate::model::doc::layout_slots(l.code).unwrap_or(0);
 			(name, editable && panes <= slots && (slots == 1 || layout != l))
 		});
+		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes));
 		let actions = self.actions.borrow();
-		for (name, on) in enable.into_iter().chain(layouts) {
+		for (name, on) in enable.into_iter().chain(layouts).chain(notes) {
 			if let Some(a) = actions.get(name) {
 				a.set_enabled(on);
 			}

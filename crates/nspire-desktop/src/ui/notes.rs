@@ -1,7 +1,8 @@
-//! The Notes page: rich text (bold, italic, underline, strikethrough, subscript, superscript; TI's title and
-//! subheading styles) with live math boxes (structural 2D fields stored as linear text) evaluated by the problem's
-//! CAS, and images. A Q&A page shows its question with its answer below. Typing is stored paragraph by paragraph
-//! through `nspire-doc`'s Notes view, so paragraphs the user did not touch keep their XML.
+//! The Notes page: rich text (bold, italic, underline, strikethrough, subscript, superscript, TI's fonts, sizes,
+//! text and fill colours; TI's title and subheading styles) with live math boxes (structural 2D fields stored as
+//! linear text) evaluated by the problem's CAS, and images. A Q&A page shows its question with its answer below.
+//! Typing is stored paragraph by paragraph through `nspire-doc`'s Notes view, so paragraphs the user did not touch
+//! keep their XML.
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -12,7 +13,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
 use nspire_doc::apps::{
-	App, ImageRef, Inline, MathBox, Notes, NotesEdit, Paragraph, TextFormat, TextStyle, chem_box, chem_text,
+	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, TextFormat, TextStyle,
+	chem_box, chem_text,
 };
 use nspire_doc::image::Image;
 use nspire_doc::{Edit, PaneId};
@@ -21,6 +23,7 @@ use nspire_math::format::CalculationMode;
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
 use super::mathview::{self, MathEdit, MathView};
+use super::window::WeakWindow;
 use crate::model::doc::{self as model, Piece};
 use crate::model::mathbox;
 
@@ -74,6 +77,18 @@ pub struct Inner {
 	pending: RefCell<Vec<Edit>>,
 	/// A math box, not the text, had the keyboard last (Math Box Options are enabled).
 	in_box: Cell<bool>,
+	/// The format bar; the answer of a Q&A page shares the question's.
+	bar: RefCell<Option<Rc<Bar>>>,
+}
+
+/// The format bar's controls that show the format at the caret.
+struct Bar {
+	/// The text colour button's face and the colour it shows (`tc`).
+	text_face: gtk::DrawingArea,
+	color: Rc<Cell<u32>>,
+	/// The fill colour button's face and the fill it shows (`fc`).
+	fill_face: gtk::DrawingArea,
+	fill: Rc<Cell<u32>>,
 }
 
 impl std::ops::Deref for NotesView {
@@ -123,6 +138,63 @@ fn tag_table() -> gtk::TextTagTable {
 	t
 }
 
+/// The family drawn for TI's `TI-Nspire` font: TI's fonts are not ours to ship.
+const MATH_FAMILY: &str = "Serif";
+
+/// The name of the tag that draws the font, size and colours of `f`; `None` for TI's default look (TI-Nspire Sans
+/// 11, black, no fill), which has no tag. The name spells the values out, so the tag gives them back exactly.
+fn look_name(f: &TextFormat) -> Option<String> {
+	let d = TextFormat::default();
+	((f.font, f.size, f.color, f.fill) != (d.font, d.size, d.color, d.fill))
+		.then(|| format!("look:{}:{}:{}:{}", f.font == Font::Math, f.size, f.color, f.fill))
+}
+
+/// An RGB colour of a `tc` or `fc` value (0xRRGGBB, within one step of TI's colours, tns-format 7.1).
+fn rgba(v: u32) -> gdk::RGBA {
+	let c = |shift: u32| f32::from(((v >> shift) & 255) as u8) / 255.0;
+	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
+}
+
+/// The tag drawing a look: black text keeps the theme's colour, except on a fill, where it is black as in TI.
+fn look_tag(name: &str, f: &TextFormat) -> gtk::TextTag {
+	let t = gtk::TextTag::new(Some(name));
+	if f.font == Font::Math {
+		t.set_family(Some(MATH_FAMILY));
+	}
+	if f.size != TextFormat::default().size {
+		t.set_scale(f64::from(f.size) / f64::from(TextFormat::default().size));
+	}
+	if f.fill != NO_FILL {
+		t.set_background_rgba(Some(&rgba(f.fill)));
+	}
+	if f.color != BLACK || f.fill != NO_FILL {
+		t.set_foreground_rgba(Some(&rgba(if f.color == BLACK { 0 } else { f.color })));
+	}
+	t
+}
+
+/// The palette name of a text colour (`fill`: a fill colour, `None` for none); empty for a colour not in it.
+fn color_name(v: u32, fill: bool) -> &'static str {
+	if fill && v == NO_FILL {
+		return "None";
+	}
+	PALETTE
+		.iter()
+		.find(|p| if fill { p.1 == v } else { p.2 == v })
+		.map_or("", |p| p.0)
+}
+
+/// The value of a palette name (`None` is a fill's only).
+fn color_value(name: &str, fill: bool) -> Option<u32> {
+	if fill && name == "None" {
+		return Some(NO_FILL);
+	}
+	PALETTE
+		.iter()
+		.find(|p| p.0 == name)
+		.map(|p| if fill { p.1 } else { p.2 })
+}
+
 /// Format, style and format entry of the text at `it` (its tags always spell out the whole format).
 fn attrs(it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
 	let mut f = TextFormat::default();
@@ -142,6 +214,14 @@ fn attrs(it: &gtk::TextIter) -> (TextFormat, TextStyle, Option<u32>) {
 					style = *s;
 				} else if let Some(i) = n.strip_prefix("fmt:").and_then(|i| i.parse().ok()) {
 					id = Some(i);
+				} else if let Some(look) = n.strip_prefix("look:") {
+					let p: Vec<&str> = look.split(':').collect();
+					if let [math, size, color, fill] = p[..] {
+						f.font = if math == "true" { Font::Math } else { Font::Sans };
+						f.size = size.parse().unwrap_or(f.size);
+						f.color = color.parse().unwrap_or(f.color);
+						f.fill = fill.parse().unwrap_or(f.fill);
+					}
 				}
 			}
 		}
@@ -169,7 +249,6 @@ fn toggled(mut f: TextFormat, which: &str) -> TextFormat {
 	f
 }
 
-/// An image as a picture at its own size.
 /// Draws a math box on a grey background while it is deactivated.
 fn mark_active(entry: &MathEdit, active: bool) {
 	if let Some(frame) = entry.parent() {
@@ -192,6 +271,7 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 	}
 }
 
+/// An image as a picture at its own size.
 fn picture(image: &Image) -> gtk::Picture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
@@ -205,6 +285,136 @@ fn picture(image: &Image) -> gtk::Picture {
 	let p = gtk::Picture::for_paintable(&texture);
 	p.set_can_shrink(false);
 	p
+}
+
+/// Fills the drawing area with the colour `v` (`fill`: [`NO_FILL`] draws an empty square crossed out) inside a frame
+/// in the theme's colour, a thick one for the current colour.
+fn draw_swatch(a: &gtk::DrawingArea, cr: &gtk::cairo::Context, v: u32, fill: bool, current: bool) {
+	let (w, h) = (f64::from(a.width()), f64::from(a.height()));
+	let fg = a.color();
+	cr.rectangle(1.5, 1.5, w - 3.0, h - 3.0);
+	if !(fill && v == NO_FILL) {
+		let c = rgba(v);
+		cr.set_source_rgb(c.red().into(), c.green().into(), c.blue().into());
+		let _ = cr.fill_preserve();
+	}
+	let alpha = if current { 1.0 } else { 0.45 };
+	cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), alpha);
+	cr.set_line_width(if current { 2.0 } else { 1.0 });
+	let _ = cr.stroke();
+	if fill && v == NO_FILL {
+		cr.move_to(1.5, h - 1.5);
+		cr.line_to(w - 1.5, 1.5);
+		let _ = cr.stroke();
+	}
+}
+
+/// A colour button's face: a square of the colour in `current` (`fill`: a fill colour), a bar for a text colour.
+fn color_face(current: &Rc<Cell<u32>>, fill: bool) -> gtk::DrawingArea {
+	let (w, h) = if fill { (16, 16) } else { (16, 5) };
+	let a = gtk::DrawingArea::builder()
+		.content_width(w)
+		.content_height(h)
+		.valign(gtk::Align::Center)
+		.build();
+	let current = current.clone();
+	a.set_draw_func(move |a, cr, _, _| draw_swatch(a, cr, current.get(), fill, false));
+	a
+}
+
+/// A colour button of the format bar: `face` opens TI's palette, the 5 × 3 swatches (`fill`: with `None` above),
+/// each running `win.<action>` with its colour's name; the colour in `current` is framed.
+fn palette_button(
+	tip: &str,
+	action: &str,
+	fill: bool,
+	face: &impl IsA<gtk::Widget>,
+	current: &Rc<Cell<u32>>,
+) -> gtk::MenuButton {
+	let pop = gtk::Popover::new();
+	let action = format!("win.{action}");
+	let close = |b: &gtk::Button| {
+		let p = pop.downgrade();
+		b.connect_clicked(move |_| {
+			if let Some(p) = p.upgrade() {
+				p.popdown();
+			}
+		});
+	};
+	let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
+	if fill {
+		let none = gtk::Button::builder()
+			.label("None")
+			.action_name(action.as_str())
+			.build();
+		none.set_action_target_value(Some(&"None".to_variant()));
+		close(&none);
+		b.append(&none);
+	}
+	let grid = gtk::Grid::builder().row_spacing(2).column_spacing(2).build();
+	for (i, (name, fc, tc)) in PALETTE.iter().enumerate() {
+		let value = if fill { *fc } else { *tc };
+		let area = gtk::DrawingArea::builder()
+			.content_width(18)
+			.content_height(18)
+			.halign(gtk::Align::Center)
+			.valign(gtk::Align::Center)
+			.build();
+		let cur = current.clone();
+		area.set_draw_func(move |a, cr, _, _| draw_swatch(a, cr, value, false, cur.get() == value));
+		let s = gtk::Button::builder()
+			.child(&area)
+			.css_classes(["flat"])
+			.tooltip_text(*name)
+			.action_name(action.as_str())
+			.build();
+		s.set_action_target_value(Some(&name.to_variant()));
+		s.update_property(&[gtk::accessible::Property::Label(name)]);
+		close(&s);
+		let i = i32::try_from(i).unwrap_or(0);
+		grid.attach(&s, i % 5, i / 5, 1, 1);
+	}
+	b.append(&grid);
+	pop.set_child(Some(&b));
+	gtk::MenuButton::builder()
+		.child(face)
+		.popover(&pop)
+		.tooltip_text(tip)
+		.has_frame(false)
+		.focus_on_click(false)
+		.build()
+}
+
+/// The Notes actions the window registers through this module: `notes-text-color` and `notes-fill-color` (a
+/// palette name; their state is the colour at the caret, which checks it in Edit ▸ Color).
+pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
+	let mut out = Vec::new();
+	for (name, fill, start) in [("notes-text-color", false, "Black"), ("notes-fill-color", true, "None")] {
+		let a = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &start.to_variant());
+		let w = w.clone();
+		a.connect_activate(move |_, p| {
+			let view = w.upgrade().and_then(|w| w.current_tab()).and_then(|t| t.notes_view());
+			let value = p
+				.and_then(glib::Variant::get::<String>)
+				.and_then(|c| color_value(&c, fill));
+			if let (Some(v), Some(value)) = (view, value) {
+				v.restyle(move |f| {
+					if fill {
+						TextFormat { fill: value, ..f }
+					} else {
+						TextFormat { color: value, ..f }
+					}
+				});
+			}
+		});
+		out.push((name, a));
+	}
+	out
+}
+
+/// Whether each action of [`actions`] is enabled, `notes` being an editable Notes page.
+pub fn enabled(notes: bool) -> [(&'static str, bool); 2] {
+	[("notes-text-color", notes), ("notes-fill-color", notes)]
 }
 
 impl NotesView {
@@ -230,21 +440,59 @@ impl NotesView {
 			.build();
 		view.add_css_class("notes-text");
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		let mut controls = None;
 		if !answer_part {
 			let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 			bar.add_css_class("format-bar");
+			// TI's order: fill, line and text colour, then bold … strikethrough.
+			let (fill, color) = (Rc::new(Cell::new(NO_FILL)), Rc::new(Cell::new(BLACK)));
+			let fill_face = color_face(&fill, true);
+			bar.append(&palette_button(
+				"Fill Color",
+				"notes-fill-color",
+				true,
+				&fill_face,
+				&fill,
+			));
+			let line = gtk::DrawingArea::builder().content_width(16).content_height(16).build();
+			line.set_draw_func(|a, cr, w, h| {
+				let fg = a.color();
+				cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), fg.alpha().into());
+				cr.move_to(3.0, f64::from(h) - 3.0);
+				cr.line_to(f64::from(w) - 3.0, 3.0);
+				let _ = cr.stroke();
+			});
+			// Line colour is for shapes; TI disables it on text.
+			let line = gtk::MenuButton::builder()
+				.child(&line)
+				.tooltip_text("Line Color")
+				.has_frame(false)
+				.sensitive(false)
+				.build();
+			bar.append(&line);
+			let text_face = color_face(&color, false);
+			let face = gtk::Box::new(gtk::Orientation::Vertical, 0);
+			face.append(&gtk::Label::new(Some("A")));
+			face.append(&text_face);
+			bar.append(&palette_button("Text Color", "notes-text-color", false, &face, &color));
+			controls = Some(Rc::new(Bar {
+				text_face,
+				color,
+				fill_face,
+				fill,
+			}));
 			for (icon, label, tip, action) in [
 				("format-text-bold-symbolic", "", "Bold", "win.notes-bold"),
 				("format-text-italic-symbolic", "", "Italic", "win.notes-italic"),
 				("format-text-underline-symbolic", "", "Underline", "win.notes-underline"),
+				("", "x\u{b2}", "Superscript", "win.notes-superscript"),
+				("", "x\u{2082}", "Subscript", "win.notes-subscript"),
 				(
 					"format-text-strikethrough-symbolic",
 					"",
 					"Strikethrough",
 					"win.notes-strike",
 				),
-				("", "x\u{b2}", "Superscript", "win.notes-superscript"),
-				("", "x\u{2082}", "Subscript", "win.notes-subscript"),
 			] {
 				let b = gtk::Button::builder()
 					.tooltip_text(tip)
@@ -288,11 +536,37 @@ impl NotesView {
 			detached: Cell::new(false),
 			pending: RefCell::new(Vec::new()),
 			in_box: Cell::new(false),
+			bar: RefCell::new(controls),
 		}));
+		if let Some(a) = &v.answer {
+			a.bar.replace(v.bar.borrow().clone());
+		}
 		v.load(notes);
 		v.connect_signals();
 		v.show_results();
 		v
+	}
+
+	/// Shows the format at the caret on the format bar and in the checked colours of Edit ▸ Color.
+	fn sync(&self) {
+		let (f, _, _) = self.typing.get();
+		if let Some(bar) = self.bar.borrow().as_ref() {
+			bar.color.set(f.color);
+			bar.fill.set(f.fill);
+			bar.text_face.queue_draw();
+			bar.fill_face.queue_draw();
+		}
+		let Some(w) = self.tab.upgrade().and_then(|t| t.window()) else {
+			return;
+		};
+		for (name, value) in [
+			("notes-text-color", color_name(f.color, false)),
+			("notes-fill-color", color_name(f.fill, true)),
+		] {
+			if let Some(a) = w.win.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+				a.set_state(&value.to_variant());
+			}
+		}
 	}
 
 	/// Each box shows its stored result; active boxes without one, or all once a variable changed, are evaluated
@@ -356,6 +630,7 @@ impl NotesView {
 			let Some(v) = weak.upgrade().map(NotesView) else { return };
 			if !v.loading.get() && *mark == buf.get_insert() {
 				v.typing.set(v.attrs_before(it));
+				v.sync();
 			}
 		});
 		let focus = gtk::EventControllerFocus::new();
@@ -372,7 +647,9 @@ impl NotesView {
 			if let Some(v) = weak.upgrade()
 				&& t.has_focus()
 			{
-				NotesView(v).set_in_box(false);
+				let v = NotesView(v);
+				v.set_in_box(false);
+				v.sync();
 			}
 		});
 		if let Some(a) = &self.answer {
@@ -445,6 +722,12 @@ impl NotesView {
 			}
 			names.push(n);
 		}
+		if let Some(n) = look_name(&format) {
+			if table.lookup(&n).is_none() {
+				table.add(&look_tag(&n, &format));
+			}
+			names.push(n);
+		}
 		names.iter().filter_map(|n| table.lookup(n)).collect()
 	}
 
@@ -453,15 +736,60 @@ impl NotesView {
 		let start = self.buffer.iter_at_offset(at);
 		let end = self.buffer.iter_at_offset(at + n);
 		let (format, style, id) = self.typing.get();
+		self.retag(&start, &end, format, style, id);
+	}
+
+	/// Gives the text from `start` to `end` exactly the tags of `format`, `style` and `id`.
+	fn retag(&self, start: &gtk::TextIter, end: &gtk::TextIter, format: TextFormat, style: TextStyle, id: Option<u32>) {
 		let table = self.buffer.tag_table();
 		let mut stale = Vec::new();
 		table.foreach(|t| stale.push(t.clone()));
 		for t in stale {
-			self.buffer.remove_tag(&t, &start, &end);
+			self.buffer.remove_tag(&t, start, end);
 		}
 		for t in self.tags_for(format, style, id) {
-			self.buffer.apply_tag(&t, &start, &end);
+			self.buffer.apply_tag(&t, start, end);
 		}
+	}
+
+	/// Applies `change` to the format of the selected text, or to that of what is typed next.
+	pub fn restyle(&self, change: impl Fn(TextFormat) -> TextFormat) {
+		let v = self.target();
+		if !Rc::ptr_eq(&v.0, &self.0) {
+			return v.restyle(change);
+		}
+		if !self.view.is_editable() {
+			return;
+		}
+		if let Some((start, end)) = self.buffer.selection_bounds() {
+			// Run by run of one format, so each keeps its other attributes.
+			let (mut at, end) = (start.offset(), end.offset());
+			while at < end {
+				let it = self.buffer.iter_at_offset(at);
+				let mut next = at + 1;
+				if it.char() != '\n' && it.child_anchor().is_none() {
+					let (f, s, id) = attrs(&it);
+					let mut n = self.buffer.iter_at_offset(next);
+					while next < end && n.char() != '\n' && n.child_anchor().is_none() && attrs(&n) == (f, s, id) {
+						next += 1;
+						n.forward_char();
+					}
+					let new = change(f);
+					if new != f {
+						self.retag(&it, &self.buffer.iter_at_offset(next), new, s, id);
+					}
+				}
+				at = next;
+			}
+			self.typing
+				.set(self.attrs_before(&self.buffer.iter_at_mark(&self.buffer.get_insert())));
+			self.schedule_flush();
+		} else {
+			let (f, s, id) = self.typing.get();
+			self.typing.set((change(f), s, id));
+		}
+		self.sync();
+		self.view.grab_focus();
 	}
 
 	fn load(&self, notes: &Notes) {

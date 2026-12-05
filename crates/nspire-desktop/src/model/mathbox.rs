@@ -1,9 +1,104 @@
-//! Notes math boxes: the Math Box Attributes dialog's fields (ui-reference 12.13, TI's resources) with the values
-//! tns-format 7.1 records for them, and what the attributes change in how a box is shown and evaluated; the
-//! Actions menu and a chem box's text.
+//! Notes: the Document Tools menu and Edit ▸ Color (ui-reference 12.13); the Math Box Attributes dialog's fields
+//! (ui-reference 12.13, TI's resources) with the values tns-format 7.1 records for them, and what the attributes
+//! change in how a box is shown and evaluated; a chem box's text.
 
-use super::calcmenu::Item::{self, Action, Off, Separator};
+use super::calcmenu::Item::{self, Action, Off, Separator, Sub};
 use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
+
+/// TI's fifteen colours in its palette's order (`nspire_doc::apps::PALETTE`), each running `win.<action>` with the
+/// colour's name; items before them come first.
+macro_rules! palette {
+	($action:literal $(, $lead:expr)*) => {
+		&[
+			$($lead,)*
+			Action("Navy", concat!($action, "::Navy")),
+			Action("Blue", concat!($action, "::Blue")),
+			Action("Brown", concat!($action, "::Brown")),
+			Action("Red", concat!($action, "::Red")),
+			Action("Magenta", concat!($action, "::Magenta")),
+			Action("Green", concat!($action, "::Green")),
+			Action("Dodger Blue", concat!($action, "::Dodger Blue")),
+			Action("Orange", concat!($action, "::Orange")),
+			Action("Yellow", concat!($action, "::Yellow")),
+			Action("White", concat!($action, "::White")),
+			Action("Light Gray", concat!($action, "::Light Gray")),
+			Action("Medium Gray", concat!($action, "::Medium Gray")),
+			Action("Gray", concat!($action, "::Gray")),
+			Action("Dark Gray", concat!($action, "::Dark Gray")),
+			Action("Black", concat!($action, "::Black")),
+		]
+	};
+}
+
+/// Text colours, as Edit ▸ Color ▸ Text Color lists them.
+pub const TEXT_COLORS: &[Item] = palette!("notes-text-color");
+
+/// Fill colours: the format bar palette's `None`, then the fifteen colours.
+pub const FILL_COLORS: &[Item] = palette!("notes-fill-color", Action("None", "notes-fill-color::None"));
+
+/// Edit ▸ Color in TI's order. Line colour is for shapes; on text TI disables it.
+pub const COLOR: &[Item] = &[
+	Sub("Fill Color", FILL_COLORS),
+	Off("Line Color"),
+	Sub("Text Color", TEXT_COLORS),
+];
+
+/// The Notes Document Tools menu in TI's order (ui-reference 12.13). Items the app does not have yet are shown
+/// insensitive. The Format menu ends with the format bar's bold … subscript, which TI has on the bar only.
+pub const MENU: &[Item] = &[
+	Sub("Actions", ACTIONS),
+	Sub(
+		"Templates",
+		&[Off("Q&A"), Off("Proof"), Off("Default"), Off("Hide Answer (Q&A)")],
+	),
+	Sub(
+		"Insert",
+		&[
+			Action("Math Box", "notes-math-box"),
+			Action("Chem Box", "notes-chem-box"),
+			Sub(
+				"Shape",
+				&[
+					Off("Angle"),
+					Off("Triangle"),
+					Off("Circle"),
+					Off("Line"),
+					Off("Segment"),
+					Off("Ray"),
+					Off("Vector"),
+				],
+			),
+			Sub("Comment", &[Off("Teacher"), Off("Reviewer")]),
+			Off("Slider"),
+		],
+	),
+	Sub(
+		"Format",
+		&[
+			Off("Format text..."),
+			Off("Line color"),
+			Sub("Fill color", FILL_COLORS),
+			Sub("Text color", TEXT_COLORS),
+			Separator,
+			Action("Bold text", "notes-bold"),
+			Action("Italic text", "notes-italic"),
+			Action("Underline text", "notes-underline"),
+			Action("Strikethrough", "notes-strike"),
+			Action("Superscript", "notes-superscript"),
+			Action("Subscript", "notes-subscript"),
+		],
+	),
+	Sub(
+		"Math Box Options",
+		&[
+			Action("Math Box Attributes...", "notes-math-attributes"),
+			Separator,
+			Off("Show Warning Info..."),
+			Off("Show Error..."),
+		],
+	),
+	Sub("Calculations", super::calcmenu::CALCULATIONS),
+];
 
 /// The Notes Actions menu in TI's order (ui-reference 12.13); Evaluate & Replace is not available.
 pub const ACTIONS: &[Item] = &[
@@ -140,6 +235,33 @@ pub fn chem_text(typed: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn menus_follow_ti() {
+		let labels = |items: &[Item]| items.iter().map(Item::label).collect::<Vec<_>>();
+		assert_eq!(
+			labels(MENU),
+			[
+				"Actions",
+				"Templates",
+				"Insert",
+				"Format",
+				"Math Box Options",
+				"Calculations"
+			]
+		);
+		// The palettes name TI's colours in the document model's order, each with its own target.
+		let names: Vec<&str> = nspire_doc::apps::PALETTE.iter().map(|p| p.0).collect();
+		assert_eq!(labels(TEXT_COLORS), names);
+		assert_eq!(labels(&FILL_COLORS[1..]), names);
+		for (items, action) in [(TEXT_COLORS, "notes-text-color"), (FILL_COLORS, "notes-fill-color")] {
+			for i in items {
+				let Action(label, a) = i else { panic!("{i:?}") };
+				assert_eq!(*a, format!("{action}::{label}"));
+			}
+		}
+		assert_eq!(labels(COLOR), ["Fill Color", "Line Color", "Text Color"]);
+	}
 
 	#[test]
 	fn actions_in_tis_order() {

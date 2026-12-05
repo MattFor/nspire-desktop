@@ -33,13 +33,13 @@ const MATH_BOX_SETTINGS: [(&str, &str); 8] = [
 /// `attr id0` of a box never evaluated (tns-format 7.1).
 const NOT_EVALUATED: &str = "2147483647";
 
-/// The first `formatEntry` TI writes: TI-Nspire Sans 11, black, no fill.
-const DEFAULT_FORMAT: &str = "<formatEntry entryIndex=\"0\" entryID=\"0\" entryRefCnt=\"2147483647\" tc=\"0\" \
+/// The first `formatEntry` TI 6.3 writes: TI-Nspire Sans 11, black (`tc="1"`), no fill.
+const DEFAULT_FORMAT: &str = "<formatEntry entryIndex=\"0\" entryID=\"0\" entryRefCnt=\"2147483647\" tc=\"1\" \
 	fc=\"268435199\" fs=\"11\" fst=\"0\" cc=\"0\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"TI-Nspire Sans\">\
 	</formatEntry>";
 
-/// Attributes of a `formatEntry` that are not font, size or colour.
-const FORMAT_OWN_ATTRS: [&str; 8] = [
+/// Attributes of a `formatEntry` that [`TextFormat`] holds, and its bookkeeping.
+const FORMAT_OWN_ATTRS: [&str; 12] = [
 	"entryIndex",
 	"entryID",
 	"entryRefCnt",
@@ -48,7 +48,65 @@ const FORMAT_OWN_ATTRS: [&str; 8] = [
 	"fest",
 	"fesub",
 	"fesup",
+	"tc",
+	"fc",
+	"fs",
+	"fn0",
 ];
+
+/// `fc` of text without a fill (the fill palette's `None`).
+pub const NO_FILL: u32 = 268_435_199;
+
+/// `tc` of black text (entry 0's colour).
+pub const BLACK: u32 = 1;
+
+/// The size list of TI's format bar (`fs`), in points.
+pub const SIZES: [u16; 7] = [7, 9, 10, 11, 12, 16, 24];
+
+/// TI's colour palette in its 5 × 3 grid's reading order: the names of Edit ▸ Color ▸ Text Color with the `fc`
+/// (fill) and `tc` (text) value each is saved as (tns-format 7.1; the two differ in their lowest bits).
+pub const PALETTE: [(&str, u32, u32); 15] = [
+	("Navy", 384, 129),
+	("Blue", 511, 254),
+	("Brown", 10_040_320, 10_040_065),
+	("Red", 16_711_936, 16_711_681),
+	("Magenta", 16_712_191, 16_711_934),
+	("Green", 33_024, 32_769),
+	("Dodger Blue", 2_003_455, 2_003_198),
+	("Orange", 16_751_155, 16_750_900),
+	("Yellow", 16_776_704, 16_776_961),
+	("White", 16_776_959, 16_777_214),
+	("Light Gray", 14_737_888, 14_737_633),
+	("Medium Gray", 12_632_512, 12_632_257),
+	("Gray", 8_948_104, 8_947_849),
+	("Dark Gray", 5_592_661, 5_592_406),
+	("Black", 256, BLACK),
+];
+
+/// The fonts of TI's font list (`fn0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Font {
+	/// `TI-Nspire Sans`, the font of text.
+	#[default]
+	Sans,
+	/// `TI-Nspire`, the font of math boxes.
+	Math,
+}
+
+impl Font {
+	/// The name TI's list shows and `fn0` holds.
+	pub fn name(self) -> &'static str {
+		match self {
+			Font::Sans => "TI-Nspire Sans",
+			Font::Math => "TI-Nspire",
+		}
+	}
+
+	/// The font of `fn0`; `None` for a font TI's list does not have.
+	pub fn of(name: &str) -> Option<Font> {
+		[Font::Sans, Font::Math].into_iter().find(|f| f.name() == name)
+	}
+}
 
 /// A Notes page.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,10 +122,10 @@ pub struct Notes {
 	pub answer: Option<Box<Notes>>,
 }
 
-/// The attributes of a text format: bold and italic are `formatEntry` `fst` bits 1 and 2 (Java's font style
-/// numbers, the only values seen: 0, 1, 2); underline, strikethrough, subscript and superscript are `feun`, `fest`,
-/// `fesub` and `fesup` **\[inferred\]** from their names (`1` was seen for `feun`, only `0` for the others).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+/// The attributes of a text format (tns-format 7.1): bold and italic are `formatEntry` `fst` bits 1 and 2;
+/// underline, strikethrough, subscript and superscript are `feun`, `fest`, `fesub` and `fesup`; font, size and
+/// colours are `fn0`, `fs`, `tc` and `fc`. The default is TI's entry 0: TI-Nspire Sans 11, black, no fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TextFormat {
 	/// Bold.
 	pub bold: bool,
@@ -81,6 +139,31 @@ pub struct TextFormat {
 	pub subscript: bool,
 	/// Superscript.
 	pub superscript: bool,
+	/// Font (`fn0`); a font TI's list does not have reads as [`Font::Sans`].
+	pub font: Font,
+	/// Size in points (`fs`).
+	pub size: u16,
+	/// Text colour (`tc`, [`PALETTE`]); `0`, which older documents write, reads as [`BLACK`].
+	pub color: u32,
+	/// Fill colour (`fc`, [`PALETTE`]), [`NO_FILL`] for none.
+	pub fill: u32,
+}
+
+impl Default for TextFormat {
+	fn default() -> TextFormat {
+		TextFormat {
+			bold: false,
+			italic: false,
+			underline: false,
+			strike: false,
+			subscript: false,
+			superscript: false,
+			font: Font::Sans,
+			size: 11,
+			color: BLACK,
+			fill: NO_FILL,
+		}
+	}
 }
 
 /// One `formatEntry`.
@@ -88,9 +171,10 @@ pub struct TextFormat {
 pub struct FormatEntry {
 	/// `entryID`, which runs refer to ([`TextRun::format`]).
 	pub id: u32,
-	/// Bold, italic, underline, strikethrough, subscript, superscript.
+	/// Its attributes.
 	pub format: TextFormat,
-	/// Font, size and colours equal the first entry's, so the entry differs from it only in `format`.
+	/// The entry's other attributes (`cc`, anything not decoded, a font not in TI's list) equal the first entry's,
+	/// so `format` describes it fully next to that entry.
 	pub plain: bool,
 }
 
@@ -716,8 +800,8 @@ pub enum NotesEdit {
 	RemoveParagraph(usize),
 	/// Replaces all paragraphs with plain text, one paragraph per line.
 	SetText(String),
-	/// Adds a `formatEntry` that copies the first entry's font, size and colours (TI's default entry when the
-	/// note has none) with `format`. Refused when `id` is taken.
+	/// Adds a `formatEntry` with `format`, its other attributes copied from the first entry (TI's default entry
+	/// when the note has none). Refused when `id` is taken.
 	AddFormat {
 		/// Its `entryID`.
 		id: u32,
@@ -733,10 +817,14 @@ fn read_formats(root: &Element) -> Vec<FormatEntry> {
 		return Vec::new();
 	};
 	let entries: Vec<&Element> = fm.elements().filter(|e| e.name == "formatEntry").collect();
+	// An unknown font counts as another attribute: the entry is reused only where that font is the first's too.
 	let own = |e: &Element| -> Vec<(String, String)> {
 		e.attrs
 			.iter()
-			.filter(|a| !FORMAT_OWN_ATTRS.contains(&a.name.as_str()))
+			.filter(|a| {
+				!FORMAT_OWN_ATTRS.contains(&a.name.as_str())
+					|| (a.name == "fn0" && Font::of(&xml::unescape(&a.value)).is_none())
+			})
 			.map(|a| (a.name.clone(), a.value.clone()))
 			.collect()
 	};
@@ -746,6 +834,7 @@ fn read_formats(root: &Element) -> Vec<FormatEntry> {
 		.filter_map(|e| {
 			let num = |k: &str| e.attr(k).and_then(|v| v.trim().parse::<u32>().ok());
 			let fst = num("fst").unwrap_or(0);
+			let d = TextFormat::default();
 			Some(FormatEntry {
 				id: num("entryID")?,
 				format: TextFormat {
@@ -755,6 +844,14 @@ fn read_formats(root: &Element) -> Vec<FormatEntry> {
 					strike: num("fest").unwrap_or(0) != 0,
 					subscript: num("fesub").unwrap_or(0) != 0,
 					superscript: num("fesup").unwrap_or(0) != 0,
+					font: e.attr("fn0").and_then(|f| Font::of(&f)).unwrap_or_default(),
+					size: e
+						.attr("fs")
+						.and_then(|v| v.trim().parse().ok())
+						.filter(|&s| s > 0)
+						.unwrap_or(d.size),
+					color: num("tc").filter(|&c| c != 0).unwrap_or(d.color),
+					fill: num("fc").unwrap_or(d.fill),
 				},
 				plain: base.as_ref() == Some(&own(e)),
 			})
@@ -813,6 +910,10 @@ fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Err
 	entry.set_attr("fest", flag(format.strike));
 	entry.set_attr("fesub", flag(format.subscript));
 	entry.set_attr("fesup", flag(format.superscript));
+	entry.set_attr("tc", &format.color.to_string());
+	entry.set_attr("fc", &format.fill.to_string());
+	entry.set_attr("fs", &format.size.to_string());
+	entry.set_attr("fn0", format.font.name());
 	let size = index + 1;
 	let capacity = fm
 		.attr("capacity")
@@ -1240,7 +1341,7 @@ mod tests {
 			"{text}"
 		);
 		assert!(text.contains(
-			"entryIndex=\"1\" entryID=\"1\" entryRefCnt=\"1\" tc=\"0\" fc=\"268435199\" fs=\"11\" fst=\"1\""
+			"entryIndex=\"1\" entryID=\"1\" entryRefCnt=\"1\" tc=\"1\" fc=\"268435199\" fs=\"11\" fst=\"1\""
 		));
 		apply(
 			&mut w,
@@ -1270,7 +1371,7 @@ mod tests {
 		apply(&mut w, &ns, NotesEdit::AddFormat { id: 7, format: all }).unwrap();
 		assert_eq!(read(&w, &ns).unwrap().format_of(Some(7)), all);
 		assert!(ns.text(&w, "fmtxt").unwrap().contains(
-			"entryID=\"7\" entryRefCnt=\"1\" tc=\"0\" fc=\"268435199\" fs=\"11\" fst=\"3\" cc=\"0\" fest=\"0\" feun=\"1\""
+			"entryID=\"7\" entryRefCnt=\"1\" tc=\"1\" fc=\"268435199\" fs=\"11\" fst=\"3\" cc=\"0\" fest=\"0\" feun=\"1\""
 		));
 		let marks = TextFormat {
 			strike: true,
@@ -1281,7 +1382,7 @@ mod tests {
 		assert!(
 			ns.text(&w, "fmtxt")
 				.unwrap()
-				.contains("entryID=\"8\" entryRefCnt=\"1\" tc=\"0\" fc=\"268435199\" fs=\"11\" fst=\"0\" cc=\"0\" fest=\"1\" feun=\"0\" fesub=\"0\" fesup=\"1\"")
+				.contains("entryID=\"8\" entryRefCnt=\"1\" tc=\"1\" fc=\"268435199\" fs=\"11\" fst=\"0\" cc=\"0\" fest=\"1\" feun=\"0\" fesub=\"0\" fesup=\"1\"")
 		);
 		let notes = read(&w, &ns).unwrap();
 		assert_eq!(notes.format_of(Some(8)), marks);
@@ -1295,6 +1396,79 @@ mod tests {
 		};
 		apply(&mut w, &ns, NotesEdit::AddFormat { id: 9, format: sub }).unwrap();
 		assert_eq!(read(&w, &ns).unwrap().format_of(Some(9)), sub);
+	}
+
+	#[test]
+	fn colours_fonts_sizes() {
+		// TI 6.3's entries (zzobs-notes-1, -2): Light Gray text, Yellow fill, 9 pt, the math font; an older `tc="0"`.
+		let entry = |i: u32, tc: u32, fc: u32, fs: u16, fname: &str, cc: u32| {
+			format!(
+				"<formatEntry entryIndex=\"{i}\" entryID=\"{i}\" entryRefCnt=\"2\" tc=\"{tc}\" fc=\"{fc}\" fs=\"{fs}\" \
+				 fst=\"0\" cc=\"{cc}\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"{fname}\"></formatEntry>"
+			)
+		};
+		let entries = [
+			entry(0, 1, NO_FILL, 11, "TI-Nspire Sans", 0),
+			entry(1, 14_737_633, NO_FILL, 11, "TI-Nspire Sans", 0),
+			entry(2, 1, 16_776_704, 9, "TI-Nspire", 0),
+			entry(3, 0, NO_FILL, 11, "Comic", 0),
+			entry(4, 129, NO_FILL, 24, "TI-Nspire Sans", 5),
+		]
+		.concat();
+		let mut w = widget(&format!(
+			"<r2dtotree version=\"1\"><formatManager tableSize=\"5\" capacity=\"10\">{entries}</formatManager><node \
+			 name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\" np=\"1\" id0=\"1\" \
+			 pp0=\"2\">ab</leaf></node></node></node></r2dtotree>"
+		));
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		let notes = read(&w, &ns).unwrap();
+		let f: Vec<TextFormat> = notes.formats.iter().map(|e| e.format).collect();
+		assert_eq!(f[0], TextFormat::default());
+		assert_eq!((f[1].color, f[1].fill), (14_737_633, NO_FILL));
+		assert_eq!((f[2].fill, f[2].size, f[2].font), (16_776_704, 9, Font::Math));
+		assert_eq!(
+			(f[3].color, f[3].font),
+			(BLACK, Font::Sans),
+			"tc 0 is black, an unknown font reads as Sans"
+		);
+		assert_eq!(
+			notes.formats.iter().map(|e| e.plain).collect::<Vec<_>>(),
+			[true, true, true, false, false],
+			"an unknown font or another cc is not described by the format"
+		);
+		// A new entry writes every attribute of its format; the others come from the first entry.
+		let red_bold = TextFormat {
+			bold: true,
+			color: PALETTE[3].2,
+			fill: PALETTE[8].1,
+			size: 16,
+			font: Font::Math,
+			..TextFormat::default()
+		};
+		apply(
+			&mut w,
+			&ns,
+			NotesEdit::AddFormat {
+				id: 5,
+				format: red_bold,
+			},
+		)
+		.unwrap();
+		assert!(ns.text(&w, "fmtxt").unwrap().contains(
+			"<formatEntry entryIndex=\"5\" entryID=\"5\" entryRefCnt=\"1\" tc=\"16711681\" fc=\"16776704\" fs=\"16\" fst=\"1\" \
+			 cc=\"0\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"TI-Nspire\"></formatEntry>"
+		));
+		let back = read(&w, &ns).unwrap();
+		assert_eq!((back.format_of(Some(5)), back.formats[5].plain), (red_bold, true));
+		// The palette's names and values (tns-format 7.1).
+		assert_eq!(
+			PALETTE.map(|p| p.0).join(","),
+			"Navy,Blue,Brown,Red,Magenta,Green,Dodger Blue,Orange,Yellow,White,Light Gray,Medium Gray,Gray,Dark Gray,Black"
+		);
+		assert_eq!(
+			(PALETTE[14].1, PALETTE[14].2, PALETTE[6].1, PALETTE[6].2),
+			(256, 1, 2_003_455, 2_003_198)
+		);
 	}
 
 	#[test]

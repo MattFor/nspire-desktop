@@ -9,6 +9,7 @@
 
 mod common;
 mod frame;
+mod notes;
 mod qa;
 mod utilities;
 
@@ -2351,7 +2352,7 @@ fn editor_notes_actions(c: &Ctx) -> Result<(), String> {
 	w.show_toolbox("tools");
 	let root = w.win.upcast_ref::<gtk::Widget>();
 	expand_all(root);
-	find_label(root, "Calculations").ok_or("no Calculations")?;
+	find_label(root, "6:Calculations").ok_or("no Calculations")?;
 	find_label(root, "1:Define Variables").ok_or("no Define Variables")?;
 	let click = |label: &str| -> Result<(), String> {
 		find_label(root, label)
@@ -3854,6 +3855,10 @@ fn editor_corpus(c: &Ctx) -> Result<(), String> {
 		for p in pages {
 			t.go_to(p);
 			c.h.pump(30);
+			// A Notes page stores what its drawing holds when it loses the keyboard: that must be what it read.
+			if let Some(v) = t.notes_view() {
+				v.flush();
+			}
 		}
 		t.go_to(PageId { problem: 0, page: 0 });
 		c.h.pump(700);
@@ -3982,6 +3987,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	};
 	let mut out: Vec<(&'static str, Result<(), String>)> = list
 		.iter()
+		.chain(notes::TESTS)
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
 			eprintln!("running {name}");

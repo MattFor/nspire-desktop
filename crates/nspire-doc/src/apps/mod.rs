@@ -17,8 +17,8 @@ pub use graphs::{COLOURS, Function, GraphObject, Graphs, GraphsEdit, Window, end
 pub use lists::{Cell, Column, ColumnKind, ListsEdit, Spreadsheet};
 pub use lua::{LuaEdit, LuaScript};
 pub use notes::{
-	FormatEntry, ImageRef, Inline, MathBox, Notes, NotesEdit, Paragraph, TextFormat, TextRun, TextStyle, chem_box,
-	chem_text, r2d_plain_text,
+	BLACK, Font, FormatEntry, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SIZES,
+	TextFormat, TextRun, TextStyle, chem_box, chem_text, r2d_plain_text,
 };
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};
