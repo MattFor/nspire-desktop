@@ -1151,6 +1151,48 @@ mod tests {
 		}
 	}
 
+	/// Stat Tests as TI entered them, read from its history (`_study/calc-dialogs`, session d).
+	#[test]
+	fn tests_as_ti_enters_them() {
+		for (id, stages, typed, want) in [
+			(
+				"zTest",
+				&[0][..],
+				&["3", "1", "a", "", "0"][..],
+				"zTest 3,1,a,1,0: stat.results",
+			),
+			(
+				"zTest",
+				&[1],
+				&["3", "1", "2.5", "20", "0"],
+				"zTest 3,1,2.5,20,0: stat.results",
+			),
+			("tTest", &[0], &["3", "a", "", "0"], "tTest 3,a,1,0: stat.results"),
+			(
+				"tTest",
+				&[1],
+				&["3", "2.5", "1.2", "20", "0"],
+				"tTest 3,2.5,1.2,20,0: stat.results",
+			),
+			("chi2GOF", &[], &["a", "d", "4"], "χ²GOF a,d,4: stat.results"),
+		] {
+			let d = find(id).unwrap();
+			let v: Vec<String> = d
+				.shown(stages)
+				.iter()
+				.enumerate()
+				.map(|(i, f)| {
+					typed
+						.get(i)
+						.filter(|t| !t.is_empty())
+						.map_or(f.default, |t| t)
+						.to_owned()
+				})
+				.collect();
+			assert_eq!(d.command(stages, &v).unwrap(), want, "{id}");
+		}
+	}
+
 	/// The entries TI 6.3 stored for these dialogs (`_study/calc-dialogs`, pilot 2).
 	#[test]
 	fn commands_as_ti_stores_them() {
