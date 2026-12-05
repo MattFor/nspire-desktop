@@ -10,7 +10,51 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_templates", editor_notes_templates),
 	("editor_notes_comments", editor_notes_comments),
 	("editor_notes_shapes", editor_notes_shapes),
+	("editor_notes_reopen_results", editor_notes_reopen_results),
 ];
+
+/// The handheld's round trip notes-variables: a box stored as `a+1` before `a:=5` on page 1.2 shows `6` once the
+/// document is opened again. What is shown is not stored: the reopened document saves unchanged.
+fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	w.activate("notes-math-box");
+	v.math_boxes().pop().ok_or("no math box")?.set_text("a+1");
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("a+1 stored", || v.results() == ["a+1"])?;
+	t.insert_page();
+	t.insert_app(NewApp::Calculator);
+	c.wait("page 1.2", || t.calc_view().is_some())?;
+	calc_type(c, "a:=5", false)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("Notes page again", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	c.wait("the new value", || v.results() == ["6"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	let path = c.h.home.join("reopen-results.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path.clone());
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	c.wait("a+1 evaluated again on open", || v.results() == ["6"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	let copy = c.h.home.join("reopen-results-copy.tns");
+	w.save_tab_to(&t, &copy)?;
+	check(std::fs::read(&copy).ok() == std::fs::read(&path).ok(), || {
+		"a shown result was stored".into()
+	})?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
 
 /// The shapes of a note as stored, in order.
 fn stored_shapes(n: &Notes) -> Vec<String> {

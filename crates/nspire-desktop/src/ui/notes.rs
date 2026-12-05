@@ -5,6 +5,7 @@
 //! keep their XML.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -16,14 +17,17 @@ use nspire_doc::apps::{
 	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
 	Template, TextFormat, TextStyle, chem_box, chem_text,
 };
+use nspire_doc::deps::symbols;
 use nspire_doc::image::Image;
 use nspire_doc::{Edit, PaneId};
-use nspire_math::format::CalculationMode;
+use nspire_math::MathNode;
+use nspire_math::format::{CalculationMode, DisplaySettings};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
 use super::mathview::{self, MathEdit, MathView};
 use super::window::WeakWindow;
+use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Piece};
 use crate::model::mathbox;
 
@@ -816,12 +820,27 @@ impl NotesView {
 		}
 	}
 
-	/// Each box shows its stored result; active boxes without one, or all once a variable changed, are evaluated
-	/// (shown, not stored).
+	/// Each box shows its stored result. An active box is evaluated again (shown, not stored) when it has no stored
+	/// result, reads a variable of the problem or a variable changed: TI evaluates such a box when it opens the
+	/// document (the handheld's round trip notes-variables).
 	fn show_results(&self) {
-		let stale = self.tab.upgrade().is_some_and(|t| t.vars_changed.get());
+		let Some(tab) = self.tab.upgrade() else { return };
+		let stale = tab.vars_changed.get();
+		let names: BTreeSet<String> = tab
+			.doc
+			.borrow()
+			.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default()
+			.iter()
+			.map(|v| v.name.to_lowercase())
+			.collect();
 		for (entry, result, active) in self.boxes() {
-			if (!self.show_stored(&entry, &result) || stale) && active {
+			let stored = self.show_stored(&entry, &result);
+			let Some(m) = self.box_of(&entry).filter(|_| active) else {
+				continue;
+			};
+			if !stored || stale || m.expr().is_some_and(|e| !symbols(e).is_disjoint(&names)) {
 				self.evaluate_box(&entry, &result, None);
 			}
 		}
@@ -1936,42 +1955,31 @@ impl NotesView {
 	/// Evaluates the box of `entry` into `result`; with `store` (`Some(approx)`: Enter, Ctrl+Enter) the result is
 	/// also stored in the box as one undo step.
 	fn evaluate_box(&self, entry: &MathEdit, result: &gtk::Box, store: Option<bool>) {
-		let mbox = self.box_of(entry);
-		let get = |k: &str| mbox.as_ref().and_then(|m| m.setting(k)).map(str::to_owned);
-		let symbol = mathbox::symbol(get("symbol").as_deref());
+		let Some(m) = self.box_of(entry) else { return };
+		let symbol = mathbox::symbol(m.setting("symbol"));
 		let show = move |r: &gtk::Box, w: Option<gtk::Widget>| show_result(r, symbol, w);
 		let text = entry.text();
 		let Some(tab) = self.tab.upgrade() else { return };
-		if text.trim().is_empty() || get("iomode").as_deref() == Some("4") {
+		if text.trim().is_empty() || m.setting("iomode") == Some("4") {
 			show(result, None);
 			return;
 		}
-		let node = match nspire_math::parse(&text) {
-			Ok(n) => n,
-			Err(e) => {
-				show(
-					result,
-					Some(gtk::Label::new(Some(&format!("Error: {}", e.message))).upcast()),
-				);
-				return;
-			}
-		};
-		let mut settings = mathbox::box_settings(
-			tab.doc.borrow().display_settings(),
-			get("digits").as_deref(),
-			get("angle").as_deref(),
-		);
+		// Shown only: a failure keeps the stored result (TI's engine made it; ours may lack a function).
+		let keep = store.is_none() && m.result().is_some();
 		// A box last approximated (`comp="3"`) stays approximated when it is evaluated again for display.
-		if store.unwrap_or(get("comp").as_deref() == Some("3")) {
-			settings.calculation = CalculationMode::Approximate;
-		}
-		let cas = tab.cas(self.pane.problem);
+		let approx = store.unwrap_or(m.setting("comp") == Some("3"));
+		let (cas, node, settings) = match self.evaluation(&tab, &text, &m, approx) {
+			Ok(e) => e,
+			Err(_) if keep => return,
+			Err(msg) => return show(result, Some(gtk::Label::new(Some(&msg)).upcast())),
+		};
 		let r = result.clone();
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
 		glib::spawn_future_local(async move {
 			let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
 			let w: gtk::Widget = match &out {
 				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
+				_ if keep => return,
 				Some(Err(e)) => gtk::Label::new(Some(&model::error_text(e))).upcast(),
 				None => gtk::Label::new(Some("Error: Internal error")).upcast(),
 			};
@@ -1984,6 +1992,28 @@ impl NotesView {
 				v.change_box(&e, "Evaluate", false, |m| m.with_result(&o.display, &o.full, approx));
 			}
 		});
+	}
+
+	/// What evaluating `text`, the input of box `m`, takes: the problem's engine, the parsed text and the document's
+	/// settings with the box's Display Digits and Angle (Approximate with `approx`). `Err` is the message for text
+	/// that does not parse.
+	fn evaluation(
+		&self,
+		tab: &DocTab,
+		text: &str,
+		m: &MathBox,
+		approx: bool,
+	) -> Result<(CasWorker, MathNode, DisplaySettings), String> {
+		let node = nspire_math::parse(text).map_err(|e| format!("Error: {}", e.message))?;
+		let mut settings = mathbox::box_settings(
+			tab.doc.borrow().display_settings(),
+			m.setting("digits"),
+			m.setting("angle"),
+		);
+		if approx {
+			settings.calculation = CalculationMode::Approximate;
+		}
+		Ok((tab.cas(self.pane.problem), node, settings))
 	}
 
 	/// Stores `change` of the box of `entry` as one undo step; with `redraw` the page is then drawn again from the
