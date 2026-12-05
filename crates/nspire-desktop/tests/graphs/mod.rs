@@ -184,9 +184,25 @@ fn trace(c: &Ctx) -> Result<(), String> {
 	c.wait("x= entry", || v.trace_entry.is_visible())?;
 	c.h.xdotool(&["key", "Return"])?;
 	shows("f1: ( 3 , 0.1411 )")?;
+	// Ctrl+Right is not a trace step.
+	c.h.xdotool(&["key", "ctrl+Right"])?;
+	c.h.pump(200);
+	shows("f1: ( 3 , 0.1411 )")?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("trace ended", || v.trace_text().is_none())?;
+	// A read-only document cannot hide a graph: the box is insensitive.
+	tab(c)?.apply(Edit::SetSetting {
+		name: "readOnlyMode".into(),
+		value: "1".into(),
+	});
+	c.wait("read-only page", || {
+		tab(c).is_ok_and(|t| t.is_read_only() && t.graphs_view().is_some_and(|v| !v.check.is_sensitive()))
+	})?;
 	w.activate("close-document");
+	c.h.pump(300);
+	if c.h.window("Save Document").is_some() {
+		c.h.answer("Save Document", "No")?;
+	}
 	c.wait("closed", || w.document_titles().len() == open)?;
 	std::fs::remove_file(&path).map_err(|e| e.to_string())
 }

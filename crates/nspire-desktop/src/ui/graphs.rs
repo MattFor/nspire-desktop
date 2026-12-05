@@ -886,8 +886,9 @@ impl GraphsView {
 		drop(curves);
 		self.prompt.set_label(&format!("{name}(x)="));
 		self.entry.set_text(&text);
+		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		self.check
-			.set_sensitive(self.current.get() < self.curves.borrow().len());
+			.set_sensitive(editable && self.current.get() < self.curves.borrow().len());
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
 		}
@@ -927,7 +928,10 @@ impl GraphsView {
 		use gdk::Key;
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		match key {
-			_ if !self.entry_shown() && self.trace_key(key) => {}
+			// Shortcuts with Ctrl or Alt (Ctrl+Z, Ctrl+1) pass through a trace.
+			_ if !self.entry_shown()
+				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+				&& self.trace_key(key) => {}
 			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
