@@ -207,6 +207,9 @@ impl Pane {
 			.justify(gtk::Justification::Center)
 			.halign(gtk::Align::Fill)
 			.valign(gtk::Align::Center)
+			// Below the column headers, and the pane keeps room for it: a short pane drew it over them.
+			// ponytail: 32 px covers the header in Adwaita and a user gtk.css; measure the header if a theme exceeds it.
+			.margin_top(32)
 			.margin_start(12)
 			.margin_end(12)
 			.selectable(true)
@@ -214,6 +217,7 @@ impl Pane {
 			.build();
 		empty.add_css_class("ce-empty");
 		overlay.add_overlay(&empty);
+		overlay.set_measure_overlay(&empty, true);
 		body.append(&overlay);
 		root.append(&body);
 
