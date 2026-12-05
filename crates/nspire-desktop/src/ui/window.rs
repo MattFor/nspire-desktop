@@ -294,7 +294,7 @@ impl Window {
 		capture.append(&tool_button("camera-photo", "Take Screen Capture", "win.capture-page"));
 		let capture_menu = section(&[
 			item("Capture Page", "win.capture-page", Some("<Control>j")),
-			item("Capture Selected Handheld", "win.capture", Some("<Control>g")),
+			item("Capture Selected Handheld", "win.capture", None),
 		]);
 		let capture_more = gtk::MenuButton::builder()
 			.menu_model(&capture_menu)
@@ -701,7 +701,7 @@ impl Window {
 			Some("Screen Capture"),
 			&section(&[
 				item("Capture Page", "win.capture-page", Some("<Control>j")),
-				item("Capture Selected Handheld", "win.capture", Some("<Control>g")),
+				item("Capture Selected Handheld", "win.capture", None),
 			]),
 		);
 		let tools = menu(&[

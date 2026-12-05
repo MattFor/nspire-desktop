@@ -644,12 +644,15 @@ fn handheld_file_ops(c: &Ctx) -> Result<(), String> {
 
 fn capture(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
-	let id = c.h.xdotool(&["search", "--name", "^Nspire Desktop$"])?;
-	let id = id.lines().next().ok_or("window id")?.to_owned();
-	c.h.xdotool(&["windowfocus", "--sync", &id])?;
-	// Ctrl+J is TI's Capture Page; handheld capture is on Ctrl+G (ui-reference 13.1).
-	c.h.xdotool(&["key", "ctrl+g"])?;
-	c.wait("a capture from Ctrl+G", || w.captures.count() == 1)?;
+	// Ctrl+J is TI's Capture Page; handheld capture has no key, as in TI.
+	check(
+		w.win
+			.application()
+			.is_some_and(|a| a.accels_for_action("win.capture").is_empty()),
+		|| "a key for Capture Selected Handheld".into(),
+	)?;
+	w.activate("capture");
+	c.wait("a capture of the handheld", || w.captures.count() == 1)?;
 	check(w.toast_visible(), || "Screen Capture taken. View it.".into())?;
 	let caption = &w.captures.captions()[0];
 	check(caption.ends_with(" Image001") && caption.len() == 19, || {
