@@ -712,3 +712,21 @@ pub(super) fn frame_select_app(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)?;
 	Ok(())
 }
+
+/// The smallest main window fits half of a 1920 px screen: the status bar's empty part under the sidebar gives way.
+pub(super) fn frame_narrow_window(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("document", || w.document_titles().len() == open + 1)?;
+	let before = (w.win.default_width(), w.win.default_height());
+	w.win.set_default_size(1, 1);
+	c.h.pump(400);
+	let width = w.win.width();
+	c.h.shot("frame-narrow-window.png")?;
+	w.win.set_default_size(before.0, before.1);
+	c.h.pump(200);
+	check(width <= 960, || format!("the smallest window is {width} px wide"))?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}

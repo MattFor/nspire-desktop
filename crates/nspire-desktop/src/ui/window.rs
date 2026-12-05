@@ -483,7 +483,15 @@ impl Window {
 		status
 			.storage
 			.set_tooltip_text(Some("Space used of the storage capacity"));
-		statusbar.append(&status.spacer);
+		// The empty part under the sidebar, as TI's; it gives way first in a narrow window.
+		statusbar.append(
+			&gtk::ScrolledWindow::builder()
+				.child(&status.spacer)
+				.hscrollbar_policy(gtk::PolicyType::External)
+				.vscrollbar_policy(gtk::PolicyType::Never)
+				.propagate_natural_width(true)
+				.build(),
+		);
 		doc_items.append(&status.size);
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		doc_items.append(&status.page);
