@@ -13,7 +13,7 @@ use nspire_doc::apps::{App, AppKind, NewApp};
 use nspire_doc::{Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
 
 use super::window::{WeakWindow, Window};
-use super::{calc, dialogs, notes, preview, python};
+use super::{calc, dialogs, graphs, notes, preview, python};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
 
@@ -41,6 +41,7 @@ enum View {
 	Notes(notes::NotesView),
 	Python(python::EditorView),
 	Shell(python::ShellView),
+	Graphs(graphs::GraphsView),
 	Other(gtk::Widget),
 }
 
@@ -51,6 +52,7 @@ impl View {
 			View::Notes(v) => v.root.clone().upcast(),
 			View::Python(v) => v.root.clone().upcast(),
 			View::Shell(v) => v.root.clone().upcast(),
+			View::Graphs(v) => v.root.clone().upcast(),
 			View::Other(w) => w.clone(),
 		}
 	}
@@ -715,6 +717,7 @@ impl DocTab {
 				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
 				Ok(App::PythonEditor(p)) => View::Python(python::EditorView::new(self, id, &p)),
 				Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
+				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};
@@ -775,6 +778,7 @@ impl DocTab {
 				v.view.grab_focus();
 			}
 			Some(View::Shell(v)) => v.focus(),
+			Some(View::Graphs(v)) => v.focus(),
 			_ => {}
 		}
 	}
@@ -794,6 +798,7 @@ impl DocTab {
 		b.set_hexpand(true);
 		for (key, label, action) in [
 			("1", "Add Calculator", "win.insert-calculator"),
+			("2", "Add Graphs", "win.insert-graphs"),
 			("6", "Add Notes", "win.insert-notes"),
 			("A", "Add Python", "win.insert-python"),
 		] {
@@ -814,6 +819,7 @@ impl DocTab {
 		keys.connect_key_pressed(move |_, key, _, _| {
 			let action = match key.to_unicode().map(|c| c.to_ascii_lowercase()) {
 				Some('1') => "insert-calculator",
+				Some('2') => "insert-graphs",
 				Some('6') => "insert-notes",
 				Some('a') => "insert-python",
 				_ => return glib::Propagation::Proceed,
@@ -1169,13 +1175,24 @@ impl DocTab {
 		c
 	}
 
-	/// The views of the current page that show Notes math boxes re-evaluate them (variables changed).
+	/// The views of the current page that show Notes math boxes re-evaluate them, Graphs redraw (variables
+	/// changed).
 	pub fn refresh_math(&self) {
 		let views = self.views.borrow().clone();
 		for v in views {
-			if let View::Notes(n) = v {
-				n.evaluate_all();
+			match v {
+				View::Notes(n) => n.evaluate_all(),
+				View::Graphs(g) => g.reload(),
+				_ => {}
 			}
+		}
+	}
+
+	/// The active Graphs view, if it is one.
+	pub fn graphs_view(&self) -> Option<graphs::GraphsView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Graphs(v)) => Some(v.clone()),
+			_ => None,
 		}
 	}
 
@@ -1232,6 +1249,7 @@ impl DocTab {
 			AppKind::Calculator => Some(calc_menu(crate::model::calcmenu::MENU, "calc-menu")),
 			AppKind::Notes => Some(calc_menu(crate::model::mathbox::MENU, "calc-menu")),
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
+			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {

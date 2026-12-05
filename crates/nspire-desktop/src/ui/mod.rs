@@ -12,6 +12,7 @@ mod docsettings;
 mod dragout;
 pub mod editor;
 pub mod finance;
+mod graphs;
 mod info;
 mod keypad;
 mod mathbox;

@@ -39,6 +39,10 @@ pub struct Graphs {
 	pub objects: Vec<GraphObject>,
 	/// Image entries shown on the page.
 	pub images: Vec<String>,
+	/// Whether the entry line shows (`ToolGrapher/vis`).
+	pub entry_line: bool,
+	/// The axes' rectangle on the page (`srfx`, `srfy`, `srfw`, `srfh`; page units, y up).
+	pub surface: Option<[f64; 4]>,
 }
 
 /// A function graph `name(x)=expr`.
@@ -52,6 +56,8 @@ pub struct Function {
 	pub colour: u32,
 	/// Whether the graph is drawn (its box in the entry line is ticked).
 	pub visible: bool,
+	/// Where its label is: left, top, width, height in page units (y up), as last placed.
+	pub label: Option<[f64; 4]>,
 }
 
 /// One object of a construction.
@@ -165,10 +171,23 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 			ymax: v("vmax", "ymax")?,
 		})
 	});
+	let numbers = |e: &Element, keys: [&str; 4]| -> Option<[f64; 4]> {
+		let v = |k| ns.text(e, k).and_then(|t| parse_number(&t));
+		Some([v(keys[0])?, v(keys[1])?, v(keys[2])?, v(keys[3])?])
+	};
+	let surface = objs
+		.and_then(|o| ns.child(o, "axes_system"))
+		.and_then(|a| numbers(a, ["srfx", "srfy", "srfw", "srfh"]));
+	let label_of = |objs: &Element, g: &Element| {
+		let gid = id_of(g, ns)?;
+		let l = objs.elements().find(|l| ns.is(l, "label") && parents(l, ns) == [gid])?;
+		numbers(l, ["x", "y", "w", "h"])
+	};
 	let functions = objs
 		.map(|o| {
 			function_graphs(o, ns)
 				.map(|(g, e)| Function {
+					label: label_of(o, g),
 					name: function_name(g, e, ns),
 					expr: ns.text(e, "expr").unwrap_or_default(),
 					colour: ns
@@ -182,7 +201,14 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		.unwrap_or_default();
 	let mut widgets = Vec::new();
 	all_named(w, "wdgt", &mut widgets);
+	let entry_line = fig
+		.and_then(|f| ns.child(f, "tool"))
+		.and_then(|t| ns.child(t, "ToolGrapher"))
+		.and_then(|t| ns.text(t, "vis"))
+		.is_none_or(|v| v.trim() != "0");
 	Graphs {
+		entry_line,
+		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
 		window,
 		functions,
@@ -265,7 +291,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			check_text(&linear)?;
 			check_text(&stored)?;
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-			let colour = set_function(w, ns, &name, &stored, &linear)?;
+			let colour = set_function(w, ns, &name, &expr, &stored, &linear)?;
 			let mut var = Variable::new(&name, VarKind::Function, &linear);
 			var.params = Some("x".into());
 			sym::set(root, &var)?;
@@ -307,7 +333,14 @@ fn set_sym_colour(root: &mut Element, name: &str, colour: u32) {
 }
 
 /// Changes or adds the function's objects; returns its `sym` colour.
-fn set_function(w: &mut Element, ns: &Ns, name: &str, stored: &str, linear: &str) -> Result<u32, Error> {
+fn set_function(
+	w: &mut Element,
+	ns: &Ns,
+	name: &str,
+	expr: &MathNode,
+	stored: &str,
+	linear: &str,
+) -> Result<u32, Error> {
 	let window = read(w, ns).window.unwrap_or(Window::STANDARD);
 	let fig = child_mut(w, ns, "fig").ok_or_else(|| structure("Graphs page without gg:fig"))?;
 	let gcid = ns
@@ -342,7 +375,7 @@ fn set_function(w: &mut Element, ns: &Ns, name: &str, stored: &str, linear: &str
 	let (e, g, l) = (next, next + 1, next + 2);
 	let (stored_x, name_x) = (xml::escape(stored), xml::escape(name));
 	let step = ti_number((window.xmax - window.xmin) / 26.0);
-	let (t, lx, ly, lw) = label_place(window, name, linear);
+	let (t, lx, ly, lw) = label_place(window, expr, name, linear);
 	let xml_text = format!(
 		"<objs xmlns:{p}=\"{uri}\">\
 		<{p}:expression><{p}:id>{e}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{stored_x}</{p}:expr><{p}:prms>x</{p}:prms>\
@@ -377,18 +410,40 @@ fn set_function(w: &mut Element, ns: &Ns, name: &str, stored: &str, linear: &str
 	Ok(sym_colour)
 }
 
-/// Where a new function's label goes: at `t` = 2 on the graph, below it, in page units. TI moves it on open.
-fn label_place(win: Window, name: &str, linear: &str) -> (String, String, String, String) {
+/// Where a new function's label goes, in page units: anchored at the first whole `t` from 5 down to −5 where the
+/// curve is in the window and the label ends left of the axes' right edge, hanging half a unit below the curve and
+/// kept above the bottom. TI 6.3 placed 9 of 12 functions so; it places them again on open.
+// ponytail: TI also keeps clear of the end values and put sin(x)'s label above its maximum; not copied.
+fn label_place(win: Window, expr: &MathNode, name: &str, linear: &str) -> (String, String, String, String) {
 	const SRFX: f64 = 33.962_264_150_943_4;
-	const SRFW: f64 = 32.0;
-	let t = 2.0f64.clamp(win.xmin, win.xmax);
-	let x = SRFX + (t - win.xmin) / (win.xmax - win.xmin) * SRFW;
-	// Page y grows upwards; the label hangs half a unit below the x axis.
 	const SRFY: f64 = 38.691_823_899_371_1;
+	const SRFW: f64 = 32.0;
 	const SRFH: f64 = 21.333_333_333_333_3;
-	let y = SRFY + (0.0f64.clamp(win.ymin, win.ymax) - win.ymin) / (win.ymax - win.ymin) * SRFH;
+	const HEIGHT: f64 = 2.213_836_477_987_4;
 	let width = (name.chars().count() + 4 + linear.chars().count()) as f64 * 0.661;
-	(ti_number(t), ti_number(x), ti_number(y - 0.5), ti_number(width))
+	let f = nspire_math::eval::compile(
+		expr,
+		"x",
+		&nspire_math::eval::NoEnvironment,
+		nspire_math::format::AngleMode::Radian,
+	)
+	.ok();
+	let page_x = |t: f64| SRFX + (t - win.xmin) / (win.xmax - win.xmin) * SRFW;
+	let page_y = |y: f64| SRFY + (y - win.ymin) / (win.ymax - win.ymin) * SRFH;
+	let y_at = |t: f64| {
+		f.as_ref()
+			.map(|f| f.eval(t))
+			.filter(|y| y.is_finite() && (win.ymin..=win.ymax).contains(y))
+	};
+	let t = (-5..=5)
+		.rev()
+		.map(f64::from)
+		.filter(|t| (win.xmin..=win.xmax).contains(t))
+		.find(|&t| y_at(t).is_some() && page_x(t) + width <= SRFX + SRFW)
+		.unwrap_or(2.0f64.clamp(win.xmin, win.xmax));
+	let y = page_y(y_at(t).unwrap_or(0.0f64.clamp(win.ymin, win.ymax))) - 0.5;
+	let y = y.clamp(SRFY + 0.5 + HEIGHT, SRFY + SRFH);
+	(ti_number(t), ti_number(page_x(t)), ti_number(y), ti_number(width))
 }
 
 /// Writes the window and what TI derives from it: the axis end values, the axes' page extents, the tick steps

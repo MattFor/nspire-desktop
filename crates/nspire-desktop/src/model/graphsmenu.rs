@@ -1,0 +1,179 @@
+//! The Graphs application menu (ui-reference 12.15; labels and order as TI 6.3 shows them). Items the page has run
+//! `win.graphs-menu` with their command; the rest are shown insensitive.
+
+use super::calcmenu::Item::{self, Insert, Off, Sub};
+
+/// TI's Graphs menu.
+pub const MENU: &[Item] = &[
+	Sub(
+		"Actions",
+		&[
+			Off("Pointer"),
+			Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
+			Off("Hide/Show"),
+			Off("Attributes"),
+			Off("Set Conditions"),
+			Off("Delete all"),
+			Off("Text"),
+			Off("Coordinates and Equations"),
+			Off("Calculate"),
+			Off("Redefine"),
+			Off("Insert Slider"),
+			Off("MathDraw"),
+		],
+	),
+	Sub(
+		"View",
+		&[
+			Off("Graphing"),
+			Off("Plane Geometry"),
+			Off("3D Graphing"),
+			Off("Hide Analytic Window"),
+			Off("Hide Axes"),
+			Off("Grid"),
+			Insert("Show Entry Line", "entry-line"),
+			Off("Hide Axes End Values"),
+			Off("Hide Object Selection Guides"),
+		],
+	),
+	Sub(
+		"Graph Entry/Edit",
+		&[
+			Insert("Function", "function"),
+			Off("Relation"),
+			Off("Equation Templates"),
+			Off("Parametric"),
+			Off("Polar"),
+			Off("Scatter Plot"),
+			Sub("Sequence", &[Off("Sequence"), Off("Custom")]),
+			Off("Diff Eq"),
+		],
+	),
+	Sub(
+		"Window / Zoom",
+		&[
+			Off("Window Settings..."),
+			Off("Zoom – Box"),
+			Off("Zoom – In"),
+			Off("Zoom – Out"),
+			Off("Zoom – Standard"),
+			Off("Zoom – Quadrant 1"),
+			Off("Zoom – User"),
+			Off("Zoom – Trig"),
+			Off("Zoom – Data"),
+			Off("Zoom – Fit"),
+			Off("Zoom – Square"),
+			Off("Zoom – Decimal"),
+		],
+	),
+	Sub(
+		"Trace",
+		&[
+			Off("Graph Trace"),
+			Off("Trace All"),
+			Off("Trace Step..."),
+			Sub(
+				"Path Plot",
+				&[Off("Function"), Off("Parametric"), Off("Polar"), Off("Path Setup...")],
+			),
+			Off("Geometry Trace"),
+			Off("Erase Geometry Trace"),
+		],
+	),
+	Sub(
+		"Analyze Graph",
+		&[
+			Off("Zero"),
+			Off("Minimum"),
+			Off("Maximum"),
+			Off("Intersection"),
+			Off("Inflection"),
+			Off("dy/dx"),
+			Off("Integral"),
+			Off("Bounded Area"),
+			Sub(
+				"Analyze Conics",
+				&[
+					Off("Center"),
+					Off("Vertices"),
+					Off("Foci"),
+					Off("Axes of Symmetry"),
+					Off("Directrix"),
+					Off("Asymptotes"),
+					Off("Radius"),
+					Off("Eccentricity"),
+					Off("Latus Rectum"),
+				],
+			),
+		],
+	),
+	Sub("Table", &[Off("Split-screen Table"), Off("Remove Table")]),
+	Sub(
+		"Geometry",
+		&[
+			Sub(
+				"Points & Lines",
+				&[
+					Off("Point"),
+					Off("Point On"),
+					Off("Point by Coordinates"),
+					Off("Intersection Point(s)"),
+					Off("Line"),
+					Off("Segment"),
+					Off("Ray"),
+					Off("Tangent"),
+					Off("Vector"),
+					Off("Circle arc"),
+				],
+			),
+			Sub(
+				"Shapes",
+				&[
+					Off("Circle"),
+					Off("Triangle"),
+					Off("Rectangle"),
+					Off("Polygon"),
+					Off("Regular Polygon"),
+					Off("Ellipse"),
+					Off("Parabola"),
+					Off("Hyperbola"),
+					Off("Conic by Five Points"),
+				],
+			),
+			Sub(
+				"Measurement",
+				&[
+					Off("Length"),
+					Off("Area"),
+					Off("Slope"),
+					Off("Angle"),
+					Off("Directed Angle"),
+				],
+			),
+			Sub(
+				"Construction",
+				&[
+					Off("Perpendicular"),
+					Off("Parallel"),
+					Off("Perpendicular Bisector"),
+					Off("Angle Bisector"),
+					Off("Midpoint"),
+					Off("Locus"),
+					Off("Compass"),
+					Off("Measurement transfer"),
+				],
+			),
+			Sub(
+				"Transformation",
+				&[
+					Off("Symmetry"),
+					Off("Reflection"),
+					Off("Translation"),
+					Off("Rotation"),
+					Off("Dilation"),
+				],
+			),
+		],
+	),
+	Sub("Settings...", &[Off("Settings...")]),
+];

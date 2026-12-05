@@ -813,6 +813,7 @@ dependencies = [
  "nspire-doc",
  "nspire-link",
  "nspire-math",
+ "nspire-plot",
  "nspire-python",
  "nspire-sim",
  "nspire-tns",

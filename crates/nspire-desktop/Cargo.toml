@@ -15,6 +15,7 @@ nspire-cas = { path = "../nspire-cas" }
 nspire-doc = { path = "../nspire-doc" }
 nspire-link = { path = "../../../nspire-driver/crates/nspire-link" }
 nspire-math = { path = "../nspire-math" }
+nspire-plot = { path = "../nspire-plot" }
 nspire-python = { path = "../nspire-python" }
 nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
 nspire-update = { path = "../../../nspire-driver/crates/nspire-update" }

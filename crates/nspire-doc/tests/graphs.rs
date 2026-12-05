@@ -99,6 +99,19 @@ fn functions_take_tis_colours_and_stored_forms() {
 		"the eighth function took colour 0 again"
 	);
 	assert!(xml.contains("<gg:dhs>*f1**f2**f3**f4**f5**f6**f7**f8*</gg:dhs>"));
+	// TI anchored the labels of x², 1/(x-2) and tan(x) at t = 2, 4 and 5: page x 53.16, 56.36 and 57.96.
+	for (i, x) in [
+		(0, 53.162_264_150_943_4),
+		(2, 56.362_264_150_943_4),
+		(7, 57.962_264_150_943_4),
+	] {
+		let at = g.functions[i].label.map(|l| l[0]);
+		assert!(
+			at.is_some_and(|at| (at - x).abs() < 1e-9),
+			"{}: {at:?}",
+			g.functions[i].name
+		);
+	}
 	keep(&doc, "graphs-eight");
 }
 

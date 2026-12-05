@@ -548,6 +548,7 @@ impl Window {
 			]),
 			section(&[
 				item("Calculator", "win.insert-calculator", None),
+				item("Graphs", "win.insert-graphs", None),
 				item("Notes", "win.insert-notes", None),
 			]),
 			section(&[item("Image...", "win.insert-image", None)]),
@@ -862,6 +863,7 @@ impl Window {
 		self.add_doc_action("insert-problem", |_, t| t.insert_problem());
 		self.add_doc_action("insert-page", |_, t| t.insert_page());
 		self.add_doc_action("insert-calculator", |_, t| t.insert_app(NewApp::Calculator));
+		self.add_doc_action("insert-graphs", |_, t| t.insert_app(NewApp::Graphs));
 		self.add_doc_action("insert-notes", |_, t| t.insert_app(NewApp::Notes));
 		self.add_doc_action("insert-python", |w, t| {
 			let t = t.clone();
@@ -959,6 +961,16 @@ impl Window {
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("calc-menu", item);
+		let item = gio::SimpleAction::new("graphs-menu", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		item.connect_activate(move |_, p| {
+			let tab = weak.upgrade().and_then(|w| w.current_tab());
+			if let (Some(v), Some(command)) = (tab.and_then(|t| t.graphs_view()), p.and_then(glib::Variant::str)) {
+				v.menu(command);
+			}
+		});
+		self.win.add_action(&item);
+		self.actions.borrow_mut().insert("graphs-menu", item);
 		let dialog = gio::SimpleAction::new("calc-dialog", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		dialog.connect_activate(move |_, p| {
@@ -2364,6 +2376,7 @@ impl Window {
 			("insert-problem", doc && editable),
 			("insert-page", doc && editable),
 			("insert-calculator", doc && editable),
+			("insert-graphs", doc && editable),
 			("insert-notes", doc && editable),
 			("insert-python", doc && editable),
 			("insert-shell", doc && editable),
@@ -2371,6 +2384,7 @@ impl Window {
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
 			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
+			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			("finance-solver", editable && is(nspire_doc::AppKind::Calculator)),
 			("calc-dialog", editable && is(nspire_doc::AppKind::Calculator)),
 			("unavailable", false),
