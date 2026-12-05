@@ -1985,13 +1985,40 @@ Ctrl+I does not insert a page from inside a template field (`Insert ▸ Page` do
 
 **Shapes [TI].** `Insert ▸ Shape ▸` `1:Angle`, `2:Triangle`, `3:Circle`, `4:Line`, `5:Segment`, `6:Ray`,
 `7:Vector`. `Angle` inserted an angle sign at the caret as a character of the text (clicks on the page drew
-nothing); the others were not tried.
+nothing); all seven are described in 12.13.1.
 
 **Image [TI].** `Insert ▸ Image...` opens a file dialog titled `Insert image`; the image is placed at the caret
 at its own size. Clicking the image selects it (saved as `isSelected="1"` with a `<cursorWidget/>`); a drag from
-its lower right corner did not resize it, so the fields a resize changes are still unknown.
+its lower right corner did not resize it (a slower drag did: 12.13.1).
 
 Saved forms of all of these: `tns-format.md` §7.1.
+
+#### 12.13.1 Notes, sixth run [TI]
+
+Screenshots and saved copies: `_study/notes/run/o6-*.png`, `_study/notes/docs/zzobs-notes6-N.tns`.
+
+- **Fonts and sizes.** `A+` at 24 and `A−` at 7 change nothing. With a selection of two sizes the size box is
+  empty and `A+` changes nothing. A new paragraph keeps the font of the paragraph before it.
+- **Shapes.** Each shape is drawn at the caret, and what is typed next goes into it; Right leaves it. `Angle`,
+  `Triangle` and `Circle` put `∠`, `Δ` and `⊙` before the text. `Line`, `Segment`, `Ray` and `Vector` draw `↔`,
+  a bar, `→` and `→` over the text.
+- **Reviewer comment** is drawn as the Teacher comment, with `[Reviewer: `.
+- **Proof.** The page is a table with the headings `Statements` and `Reasons`, one text area each. Tab moves the
+  caret to the end of the other column, and Enter adds a line in the current column. A statement and a reason
+  are not linked into a row.
+- **Templates.** On a Q&A page, `Templates ▸ Default` asks nothing: the page becomes plain text with the
+  question's lines, then the answer's.
+- **Image.** A click selects the image; no handles are drawn. A drag from its lower right corner resizes it in
+  both directions; a drag from its right edge changes only its width. Its context menu: `1 Cut`, `2 Copy`,
+  `3 Delete`, `4 Deselect`, `5 Name Image`.
+- **Edit ▸ Colour ▸.** `Fill Colour ▸` lists the fifteen colours, then `None` (checked when there is no fill,
+  drawn as a red diagonal). `Line Colour ▸` is disabled on text.
+- **Format ▸.** `3:Fill color` and `4:Text color` open an in-page panel titled `Fill Color` or `Text Color`: the
+  5 × 3 swatch grid, and for fill a `None` button below it. `1:Format text...` opens an in-page panel `Format
+  Text` with a close button: the font list, the size list, then `Bold`, `Italic`, `Underline`, `Superscript`,
+  `Subscript` and `Strikethrough` buttons in two rows of three.
+- **Context menu on selected text:** `1 Cut`, `2 Copy`, `3 Paste`, `4 Delete`, separator, `5 Format text...`,
+  `6 Color`, separator, `7 Convert to Math Box`.
 
 ### 12.14 Items of the app's "Not verified against TI" list settled here
 

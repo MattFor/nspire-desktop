@@ -8,9 +8,8 @@ use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
 /// TI's fifteen colours in its palette's order (`nspire_doc::apps::PALETTE`), each running `win.<action>` with the
 /// colour's name; items before them come first.
 macro_rules! palette {
-	($action:literal $(, $lead:expr)*) => {
+	($action:literal $(, $last:expr)*) => {
 		&[
-			$($lead,)*
 			Action("Navy", concat!($action, "::Navy")),
 			Action("Blue", concat!($action, "::Blue")),
 			Action("Brown", concat!($action, "::Brown")),
@@ -26,6 +25,7 @@ macro_rules! palette {
 			Action("Gray", concat!($action, "::Gray")),
 			Action("Dark Gray", concat!($action, "::Dark Gray")),
 			Action("Black", concat!($action, "::Black")),
+			$($last,)*
 		]
 	};
 }
@@ -33,7 +33,7 @@ macro_rules! palette {
 /// Text colours, as Edit ▸ Color ▸ Text Color lists them.
 pub const TEXT_COLORS: &[Item] = palette!("notes-text-color");
 
-/// Fill colours: the format bar palette's `None`, then the fifteen colours.
+/// Fill colours: the fifteen colours, then `None`, as Edit ▸ Color ▸ Fill Color lists them (ui-reference 12.13.1).
 pub const FILL_COLORS: &[Item] = palette!("notes-fill-color", Action("None", "notes-fill-color::None"));
 
 /// Edit ▸ Color in TI's order. Line colour is for shapes; on text TI disables it.
@@ -253,7 +253,8 @@ mod tests {
 		// The palettes name TI's colours in the document model's order, each with its own target.
 		let names: Vec<&str> = nspire_doc::apps::PALETTE.iter().map(|p| p.0).collect();
 		assert_eq!(labels(TEXT_COLORS), names);
-		assert_eq!(labels(&FILL_COLORS[1..]), names);
+		assert_eq!(labels(&FILL_COLORS[..15]), names);
+		assert_eq!(FILL_COLORS[15].label(), "None", "TI lists None last");
 		for (items, action) in [(TEXT_COLORS, "notes-text-color"), (FILL_COLORS, "notes-fill-color")] {
 			for i in items {
 				let Action(label, a) = i else { panic!("{i:?}") };

@@ -200,6 +200,15 @@ fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
 	b.place_cursor(&b.end_iter());
 	size.set_selected(5);
 	b.insert_at_cursor(" x");
+	// On a selection of two sizes A+ changes nothing (ui-reference 12.13.1).
+	b.select_range(&b.iter_at_offset(14), &b.iter_at_offset(21));
+	button("Increase Font Size")?;
+	// A new paragraph keeps the font of the text before it, at the default size.
+	b.place_cursor(&b.end_iter());
+	font.set_selected(1);
+	for s in ["y", "\n", "z"] {
+		b.insert_at_cursor(s);
+	}
 	v.flush();
 	let sized =
 		|n: &Notes| -> Vec<(String, Font, u16)> { runs(n).into_iter().map(|(s, f)| (s, f.font, f.size)).collect() };
@@ -211,12 +220,23 @@ fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
 		(" ", Font::Sans, 11),
 		("small", Font::Sans, 7),
 		(" x", Font::Sans, 16),
+		("y", Font::Math, 16),
 	]
 	.map(|(s, f, z)| (s.to_owned(), f, z))
 	.into();
 	let n = stored_notes(&t)?;
 	check(sized(&n) == want, || format!("{:?}", sized(&n)))?;
-	check(n.formats.len() == 5, || format!("{} format entries", n.formats.len()))?;
+	check(n.formats.len() == 6, || format!("{} format entries", n.formats.len()))?;
+	let second = n.paragraphs.get(1).and_then(|p| match p.items.first() {
+		Some(Inline::Text(r)) => Some((r.text.clone(), n.format_of(r.format))),
+		_ => None,
+	});
+	check(
+		second
+			.as_ref()
+			.is_some_and(|(s, f)| s == "z" && f.font == Font::Math && f.size == 11),
+		|| format!("{second:?}"),
+	)?;
 	// The lists show the caret's font and size; the drawing scales the text and uses another family for TI-Nspire.
 	b.place_cursor(&b.iter_at_offset(6));
 	c.h.pump(50);

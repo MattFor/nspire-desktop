@@ -402,9 +402,13 @@ fn step_size(size: u16, up: bool) -> u16 {
 
 /// Restyles the current Notes page with `change`.
 fn restyle_current(w: &WeakWindow, change: impl Fn(TextFormat) -> TextFormat) {
-	if let Some(v) = w.upgrade().and_then(|w| w.current_tab()).and_then(|t| t.notes_view()) {
+	if let Some(v) = current_view(w) {
 		v.restyle(change);
 	}
+}
+
+fn current_view(w: &WeakWindow) -> Option<NotesView> {
+	w.upgrade().and_then(|w| w.current_tab()).and_then(|t| t.notes_view())
 }
 
 /// The Notes actions the window registers through this module: `notes-text-color` and `notes-fill-color` (a
@@ -452,10 +456,16 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		let a = gio::SimpleAction::new(name, None);
 		let w = w.clone();
 		a.connect_activate(move |_, _| {
-			restyle_current(&w, move |f| TextFormat {
-				size: step_size(f.size, up),
-				..f
-			});
+			// TI changes nothing on a selection of several sizes (ui-reference 12.13.1).
+			let Some(v) = current_view(&w).map(|v| v.target()) else {
+				return;
+			};
+			if let Some(size) = v.uniform(|f| f.size) {
+				v.restyle(move |f| TextFormat {
+					size: step_size(size, up),
+					..f
+				});
+			}
 		});
 		out.push((name, a));
 	}
@@ -652,6 +662,8 @@ impl NotesView {
 			bar.fill.set(f.fill);
 			bar.text_face.queue_draw();
 			bar.fill_face.queue_draw();
+			// ponytail: TI empties a list for a selection of several sizes; a DropDown cannot show no row, so
+			// this shows the first character's. A custom list widget would be needed to match.
 			let font = u32::from(f.font == Font::Math);
 			let size = SIZES
 				.iter()
@@ -728,6 +740,11 @@ impl NotesView {
 			}
 			if let Some((at, n)) = v.inserted.take() {
 				v.tag_typed(at, n);
+				// Inserting moves the caret without `mark-set`: a new line starts in the format TI gives it.
+				if n > 0 && v.buffer.iter_at_offset(at + n - 1).char() == '\n' {
+					v.typing.set(v.attrs_before(&v.buffer.iter_at_offset(at + n)));
+					v.sync();
+				}
 			}
 			v.schedule_flush();
 		});
@@ -800,6 +817,11 @@ impl NotesView {
 		if !it.is_end() && it.char() != '\n' && it.child_anchor().is_none() {
 			return attrs(it);
 		}
+		// TI starts an empty paragraph in the font of the text before it, at the default size (ui-reference 12.13.1).
+		if before.char() == '\n' && before.backward_char() && before.char() != '\n' && before.child_anchor().is_none() {
+			let font = attrs(&before).0.font;
+			return (TextFormat { font, ..default }, TextStyle::Word, None);
+		}
 		(default, TextStyle::Word, None)
 	}
 
@@ -856,6 +878,27 @@ impl NotesView {
 		for t in self.tags_for(format, style, id) {
 			self.buffer.apply_tag(&t, start, end);
 		}
+	}
+
+	/// What `pick` gives for every selected character, or for what is typed next with no selection; `None` when
+	/// the selected characters differ.
+	fn uniform<T: PartialEq>(&self, pick: impl Fn(TextFormat) -> T) -> Option<T> {
+		let Some((start, end)) = self.buffer.selection_bounds() else {
+			return Some(pick(self.typing.get().0));
+		};
+		let mut it = start;
+		let mut seen = None;
+		while it.offset() < end.offset() {
+			if it.char() != '\n' && it.child_anchor().is_none() {
+				let v = pick(attrs(&it).0);
+				if seen.as_ref().is_some_and(|s| *s != v) {
+					return None;
+				}
+				seen = Some(v);
+			}
+			it.forward_char();
+		}
+		seen.or_else(|| Some(pick(self.typing.get().0)))
 	}
 
 	/// Applies `change` to the format of the selected text, or to that of what is typed next.
