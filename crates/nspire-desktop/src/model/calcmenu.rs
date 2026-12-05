@@ -425,7 +425,8 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Create",
 				&[
-					Off("Matrix..."),
+					// TI's Create a Matrix dialog, as the Math Templates' m-by-n matrix opens it.
+					Action("Matrix...", "math-template(15)"),
 					Insert("Zero Matrix", "newMat(▮)"),
 					Insert("Identity", "identity(▮)"),
 					Insert("Diagonal", "diag(▮)"),
@@ -781,6 +782,12 @@ mod tests {
 		for d in crate::model::wizards::DIALOGS {
 			assert!(ids.contains(&d.id), "{}", d.id);
 		}
+	}
+
+	#[test]
+	fn matrix_opens_the_template_wizard() {
+		let t = nspire_math::edit::palette().into_iter().nth(15).unwrap();
+		assert_eq!(t.wizard, Some(nspire_math::edit::Wizard::Matrix));
 	}
 
 	#[test]
