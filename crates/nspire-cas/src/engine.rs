@@ -565,7 +565,10 @@ impl GiacCas {
 			settings: s,
 			flat_is_vector: prefers_vector(n, &self.vars) && !top.as_deref().is_some_and(|t| LIST_RESULTS.contains(&t)),
 			keep_ln: log_base.is_some(),
-			keep_order: top.as_deref().is_some_and(|t| FORM_COMMANDS.contains(&t)),
+			// tExpand's factors still go in TI's order (2*sin(x)*cos(x)).
+			keep_order: top
+				.as_deref()
+				.is_some_and(|t| FORM_COMMANDS.contains(&t) && t != "texpand"),
 		};
 		let mut result = back.node(&tree)?;
 		// Giac's + joins a string with anything, spelling engine names out; TI refuses such data.

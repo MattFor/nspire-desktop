@@ -684,6 +684,11 @@ fn stored_variables_complex_names_and_primes() {
 			// A polynomial in one variable keeps its highest power first, even when it is negative.
 			("charPoly([[1,0,0][0,2,0][0,0,3]],x)", "-x^3+6*x^2-11*x+6"),
 			("-(x-y)", "y-x"),
+			// Oracle: sin before cos in tExpand's products; sin²+cos² is 1.
+			("tExpand(sin(2*x))", "2*sin(x)*cos(x)"),
+			("tExpand(sin(3*x))", "4*sin(x)*(cos(x))^2-sin(x)"),
+			("(sin(x))^2+(cos(x))^2", "1"),
+			("1-(cos(x))^2", "1-(cos(x))^2"),
 		],
 	);
 }

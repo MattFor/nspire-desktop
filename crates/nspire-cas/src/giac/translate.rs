@@ -551,7 +551,8 @@ impl<'a> Translator<'a> {
 			"getnum" => one("numer")?,
 			"getdenom" => one("denom")?,
 			"polyeval" => format!("expand(polyEval({all}))"),
-			"texpand" => one("texpand")?,
+			// TI multiplies the expansion out: 4*sin(φ)*(cos(φ))^2-sin(φ).
+			"texpand" => format!("expand({})", one("texpand")?),
 			"impdif" if n == 3 => format!("implicitdiff({},{},{})", a[0], a[2], a[1]),
 			"series" | "taylor" if n >= 3 => {
 				let point = a.get(3).cloned().unwrap_or_else(|| "0".into());

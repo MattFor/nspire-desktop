@@ -683,12 +683,12 @@ impl Back<'_> {
 /// TI's order of the factors of a product (oracle runs): constants first, then by the first variable a factor
 /// contains (`cos(θ)*r`, `a*sin(b)`, `sin(a)*b`, `ℯ^x*y`); a variable or its power before `ℯ^…`, and that before
 /// other functions of the same variable (`x*ln(x)`, `ℯ^x*sin(x)`). Equal keys keep Giac's order.
-type FactorKey = (u8, Option<(u8, String)>, u8, (u8, i64));
+type FactorKey = (u8, Option<(u8, String)>, u8, (u8, i64), u8);
 
 fn factor_key(n: &MathNode) -> FactorKey {
 	// Arbitrary constants lead (𝑛1*π, 𝑐1*x).
 	if matches!(n, MathNode::Symbol(s) if is_arbitrary(s)) {
-		return (0, None, 0, (0, 0));
+		return (0, None, 0, (0, 0), 0);
 	}
 	// Among factors of one variable: x, then x+c by c ascending (z*(z-2)*(z-1), (x-2)*(x-1)*(x+2)), then the rest.
 	let constant = |c: &MathNode| match c {
@@ -716,6 +716,9 @@ fn factor_key(n: &MathNode) -> FactorKey {
 			op: BinaryOp::Pow, lhs, ..
 		} if matches!(lhs.as_ref(), MathNode::Constant(Constant::E)) => 1,
 		MathNode::Call { .. } => 2,
+		MathNode::Binary {
+			op: BinaryOp::Pow, lhs, ..
+		} if matches!(lhs.as_ref(), MathNode::Call { .. }) => 2,
 		// A sum of constants follows the constants it is built from: 2*ℯ*(ℯ+1).
 		MathNode::Binary {
 			op: BinaryOp::Add | BinaryOp::Sub,
@@ -723,7 +726,19 @@ fn factor_key(n: &MathNode) -> FactorKey {
 		} if first.is_none() => 1,
 		_ => 0,
 	};
-	(1 + u8::from(first.is_some()), first, kind, linear)
+	// sin before cos of the same variable: 2*sin(x)*cos(x).
+	let base = match n {
+		MathNode::Binary {
+			op: BinaryOp::Pow, lhs, ..
+		} => lhs.as_ref(),
+		other => other,
+	};
+	let trig = match base {
+		MathNode::Call { name, .. } if name == "sin" => 0,
+		MathNode::Call { name, .. } if name == "cos" => 1,
+		_ => 2,
+	};
+	(1 + u8::from(first.is_some()), first, kind, linear, trig)
 }
 
 /// TI's arbitrary constants 𝑐1, 𝑛1 (or one still to be numbered).
