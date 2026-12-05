@@ -138,7 +138,38 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			}
 		}
 		"iffn" => {
-			let test = host.evaluate(args.first().ok_or_else(|| CasError::ti(930))?)?;
+			let first = args.first().ok_or_else(|| CasError::ti(930))?;
+			let test = match (host.evaluate(first), first) {
+				// A list comparison TI cannot decide for some element ("a"<2.5) leaves that element undefined.
+				(Err(_), MathNode::Binary { op, lhs, rhs })
+					if matches!(lhs.as_ref(), MathNode::List(_)) || matches!(rhs.as_ref(), MathNode::List(_)) =>
+				{
+					let at = |n: &MathNode, k: usize| match n {
+						MathNode::List(items) => items.get(k).cloned(),
+						other => Some(other.clone()),
+					};
+					let len = [lhs, rhs]
+						.iter()
+						.filter_map(|n| match n.as_ref() {
+							MathNode::List(items) => Some(items.len()),
+							_ => None,
+						})
+						.max()
+						.unwrap_or(0);
+					let mut out = Vec::new();
+					for k in 0..len {
+						let (Some(l), Some(r)) = (at(lhs, k), at(rhs, k)) else {
+							return Err(CasError::ti(240));
+						};
+						out.push(
+							host.evaluate(&MathNode::binary(*op, l, r))
+								.unwrap_or(MathNode::Constant(Constant::Undef)),
+						);
+					}
+					MathNode::List(out)
+				}
+				(r, _) => r?,
+			};
 			let branch = |host: &mut dyn Host, k: usize| -> Result<Option<MathNode>, CasError> {
 				args.get(k).map(|a| host.evaluate(a)).transpose()
 			};

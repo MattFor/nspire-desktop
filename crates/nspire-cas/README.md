@@ -72,11 +72,11 @@ software):
 | Study prototype (translator → Giac TI mode, run C) | 36.4 %     | 15.7 %                  | 25.9 %    | 8.0 %     | 14.0 %    |
 | This crate, first working pipeline                 | 46.0 %     | 1.2 %¹                  | 35.5 %    | 8.7 %     | 8.5 %     |
 | This crate, round 1                                | 74.3 %     | 9.8 %                   | 10.4 %    | 2.7 %     | 2.8 %     |
-| **This crate, now** (Giac 2.0.0-21)                | **83.8 %** | **9.5 %**               | **4.7 %** | **1.1 %** | **1.0 %** |
+| **This crate, now** (Giac 2.0.0-21)                | **85.0 %** | **9.6 %**               | **3.8 %** | **0.7 %** | **1.0 %** |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-**Identical or right value: 93.3 %** of the reference guide (2026-12-05). The TI oracle set (363 rows since
+**Identical or right value: 94.6 %** of the reference guide (2026-12-05). The TI oracle set (363 rows since
 2026-11-28): **97.2 % identical, 100 % identical or right value**. Its 98 rows of 2026-11-28 cover what the set lacked: the statistics commands
 without a guide example, `corrMat`, unit arithmetic (`5_m+30_cm`), and relations TI leaves unevaluated (`x≠2`,
 `system(…)`). Of the iterative fits, `SinReg`'s row is an exact fit; `Logistic` and `LogisticD` agree with TI in
@@ -100,8 +100,8 @@ and `csch⁻¹(1)` kept as `sinh⁻¹(…)`.
 
 - `deSolve` beyond what Giac's `desolve` solves explicitly: TI answers with implicit solutions
   (`tan(y)=x^2/2+c4`, `2*y^(3/4)/3=t`), Giac with explicit branches or nothing.
-- `domain`, `cSolve`/`cZeros`/`zeros` of nonlinear systems solved numerically, `solve` with `LambertW` results:
-  Giac has no counterpart (or times out); TI's answers come from its own numeric search.
+- `solve` with `LambertW` results, and nonlinear systems without a starting guess: TI's answers come from its own
+  numeric search. With a guess (`{y,z=2*π}`) the layer asks Giac's `fsolve`, which finds TI's root.
 - Numeric factoring in Auto mode (`factor(x^5+4*x^4+…,x)` → real linear and quadratic factors): Giac factors over
   the rationals only.
 - `-(x-y)` and similar unexpanded negations: Giac normalises the input before the layer sees it.
@@ -123,8 +123,8 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
 - Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
-- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (83.5 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (96.5 %). Raise them as the layer improves, and look at the report first after a
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (84.5 %) or
+  `MIN_ORACLE_IDENTICAL_PERCENT` (97.0 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests

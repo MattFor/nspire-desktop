@@ -292,6 +292,11 @@ impl GiacCas {
 			"delvar" => {
 				for a in args {
 					match a {
+						// DelVar g. deletes every variable of the group g.
+						MathNode::Symbol(n) if n.ends_with('.') => {
+							let mut host = EngineHost { cas: self, settings: s };
+							host.delete_prefixed(n)?;
+						}
 						MathNode::Symbol(n) => {
 							self.delete(n)?;
 						}
@@ -402,6 +407,24 @@ impl GiacCas {
 		{
 			return self.dominant_term(f, x, rest.first(), s);
 		}
+		if let (Some("domain"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let [f, MathNode::Symbol(x)] = args.as_slice()
+		{
+			return self.domain(f, x, s);
+		}
+		// A variable given as `v=guess` asks for a numeric search from there.
+		if let (Some(cmd @ ("solve" | "csolve" | "zeros" | "czeros")), MathNode::Call { args, .. }) =
+			(top.as_deref(), n)
+			&& let [eqs, vars] = args.as_slice()
+		{
+			let vars = match vars {
+				MathNode::List(items) => items.clone(),
+				other => vec![other.clone()],
+			};
+			if vars.iter().any(is_equation) {
+				return self.numeric_solve(cmd, eqs, &vars, s);
+			}
+		}
 		if let (Some("fmax" | "fmin"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x), bounds @ ..] = args.as_slice()
 		{
@@ -423,6 +446,21 @@ impl GiacCas {
 			code = format!("ts__({code})");
 		}
 		let tree = self.giac(&code, s)?;
+		// Giac 1.9 keeps an assumption on a definite integral's variable, so later roots in it lose solutions.
+		let mut bound = Vec::new();
+		visit(n, &mut |c| {
+			if let MathNode::Call { name, args } = c
+				&& name == nspire_math::INTEGRAL
+				&& let [_, MathNode::Symbol(v), _, _] = args.as_slice()
+			{
+				bound.push(v.clone());
+			}
+		});
+		for v in bound {
+			if self.find(&v).is_none() {
+				let _ = self.raw(&format!("purge({})", mangle(&v)));
+			}
+		}
 		let log_base = match n {
 			MathNode::Binary {
 				op: BinaryOp::Convert,
@@ -561,8 +599,12 @@ impl GiacCas {
 				.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
 				.ok_or_else(|| CasError::Unsupported("deSolve without a solution".into()))?;
 		}
-		// TI approximates definite integrals it cannot do in closed form.
-		if has_definite_integral(&result) && free_names(&result).is_empty() {
+		// TI approximates definite integrals it cannot do in closed form; a derivative left in one is of an
+		// undefined function, which has no value.
+		if has_definite_integral(&result)
+			&& free_names(&result).is_empty()
+			&& !mentions_call(&result, nspire_math::DERIVATIVE)
+		{
 			let code = format!("ts__(evalf({}))", Translator::new(s).expr(&result)?);
 			let tree = self.giac(&code, s)?;
 			result = back.node(&tree)?;
@@ -708,6 +750,198 @@ impl GiacCas {
 			}
 		}
 		Ok(MathNode::call("dominantTerm", vec![f.clone(), x.clone(), a]))
+	}
+
+	/// `domain(f,x)` from what `f` asks of `x` as written (Giac's own domain fails in TI mode): denominators not 0,
+	/// even roots and logarithms of nonnegative or positive arguments. TI writes a one-sided bound with ∞
+	/// (`0≤x<∞`), excluded numbers as `x≠a and …`, one excluded expression as two intervals.
+	fn domain(&mut self, f: &MathNode, x: &str, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let (mut nonzero, mut signs) = (Vec::new(), Vec::new());
+		visit(f, &mut |c| domain_conditions(c, &mut nonzero, &mut signs));
+		let (var, zero, infinity) = (
+			MathNode::Symbol(x.to_owned()),
+			MathNode::int(0),
+			MathNode::Constant(Constant::Infinity),
+		);
+		let solve = |me: &mut Self, rel: MathNode| me.symbolic(&MathNode::call("solve", vec![rel, var.clone()]), s);
+		let mut parts = Vec::new();
+		for (g, strict) in signs {
+			let op = if strict { BinaryOp::Gt } else { BinaryOp::Ge };
+			match solve(self, MathNode::binary(op, g, zero.clone()))? {
+				MathNode::Constant(Constant::True) => {}
+				MathNode::Constant(Constant::False) => return Ok(MathNode::Constant(Constant::False)),
+				other => parts.push(other),
+			}
+		}
+		let mut excluded: Vec<MathNode> = Vec::new();
+		for g in nonzero {
+			let mut alts = Vec::new();
+			split_or(
+				&solve(self, MathNode::binary(BinaryOp::Eq, g, zero.clone()))?,
+				&mut alts,
+			);
+			for a in alts {
+				if let MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} = a
+					&& matches!(lhs.as_ref(), MathNode::Symbol(v) if v.eq_ignore_ascii_case(x))
+					&& !excluded.contains(&rhs)
+				{
+					excluded.push(*rhs);
+				}
+			}
+		}
+		// A point the bounds already leave out is not written again.
+		let env = Env { vars: &self.vars };
+		excluded.retain(|a| {
+			!parts
+				.iter()
+				.any(|p| matches!(evaluate(&substitute(p, x, a), &env, s), Ok(Value::Bool(false))))
+		});
+		let mut approx = *s;
+		approx.calculation = CalculationMode::Approximate;
+		let value = |a: &MathNode| match evaluate(a, &nspire_math::eval::NoEnvironment, &approx) {
+			Ok(Value::Number(v)) => Some(v.to_f64()),
+			_ => None,
+		};
+		if excluded.iter().all(|a| value(a).is_some()) {
+			excluded.sort_by(|a, b| value(a).unwrap_or(0.0).total_cmp(&value(b).unwrap_or(0.0)));
+		}
+		// One-sided bounds get their ∞ side.
+		let interval = |p: MathNode| -> MathNode {
+			let mut alts = Vec::new();
+			split_or(&p, &mut alts);
+			alts.into_iter()
+				.map(|a| match a {
+					MathNode::Binary { op, lhs, rhs } if matches!(lhs.as_ref(), MathNode::Symbol(_)) => match op {
+						BinaryOp::Ge | BinaryOp::Gt => {
+							let flip = if op == BinaryOp::Ge { BinaryOp::Le } else { BinaryOp::Lt };
+							MathNode::binary(BinaryOp::Lt, MathNode::binary(flip, *rhs, *lhs), infinity.clone())
+						}
+						BinaryOp::Le | BinaryOp::Lt => MathNode::binary(
+							op,
+							MathNode::binary(BinaryOp::Lt, MathNode::negate(infinity.clone()), *lhs),
+							*rhs,
+						),
+						_ => MathNode::Binary { op, lhs, rhs },
+					},
+					other => other,
+				})
+				.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+				.unwrap_or(p)
+		};
+		// Bounds from several conditions merge into one chain (1<x≤4).
+		let mut out = Vec::new();
+		if let Some(all) = parts
+			.iter()
+			.cloned()
+			.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+		{
+			flatten_op(&merge_bounds(all), BinaryOp::And, &mut out);
+		}
+		let mut out: Vec<MathNode> = out.into_iter().map(interval).collect();
+		match excluded.as_slice() {
+			[a] if out.is_empty() && value(a).is_none() => out.push(MathNode::binary(
+				BinaryOp::Or,
+				MathNode::binary(
+					BinaryOp::Lt,
+					MathNode::binary(BinaryOp::Lt, MathNode::negate(infinity.clone()), var.clone()),
+					a.clone(),
+				),
+				MathNode::binary(
+					BinaryOp::Lt,
+					MathNode::binary(BinaryOp::Lt, a.clone(), var.clone()),
+					infinity.clone(),
+				),
+			)),
+			_ => out.extend(
+				excluded
+					.into_iter()
+					.map(|a| MathNode::binary(BinaryOp::Ne, var.clone(), a)),
+			),
+		}
+		Ok(out
+			.into_iter()
+			.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+			.unwrap_or_else(|| {
+				MathNode::binary(
+					BinaryOp::Lt,
+					MathNode::binary(BinaryOp::Lt, MathNode::negate(infinity.clone()), var.clone()),
+					infinity,
+				)
+			}))
+	}
+
+	/// `solve`, `cSolve`, `zeros`, `cZeros` with a starting guess for some variable (`{y,z=2*π}`): Giac's numeric
+	/// search from the guesses (0 for the rest), shown as `y=… and z=…` or as a row `[…]`.
+	fn numeric_solve(
+		&mut self,
+		cmd: &str,
+		eqs: &MathNode,
+		vars: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let mut t = Translator::new(s);
+		let (mut names, mut guesses) = (Vec::new(), Vec::new());
+		for v in vars {
+			match v {
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs,
+					rhs,
+				} if matches!(lhs.as_ref(), MathNode::Symbol(_)) => {
+					names.push(lhs.as_ref().clone());
+					guesses.push(t.expr(rhs)?);
+				}
+				MathNode::Symbol(_) => {
+					names.push(v.clone());
+					guesses.push("0".into());
+				}
+				_ => return Err(CasError::ti(40)),
+			}
+		}
+		let mut parts = Vec::new();
+		match eqs {
+			MathNode::List(items) => parts.extend(items.iter()),
+			other => split_and(other, &mut parts),
+		}
+		let parts = parts.into_iter().map(|e| t.expr(e)).collect::<Result<Vec<_>, _>>()?;
+		let names_code = names.iter().map(|n| t.expr(n)).collect::<Result<Vec<_>, _>>()?;
+		let code = format!(
+			"ts__(fsolve([{}],[{}],[{}]))",
+			parts.join(","),
+			names_code.join(","),
+			guesses.join(",")
+		);
+		let back = Back {
+			settings: s,
+			flat_is_vector: false,
+			keep_ln: false,
+			keep_order: false,
+		};
+		let values = match back.node(&self.giac(&code, s)?)? {
+			MathNode::List(items) if items.len() == names.len() => items,
+			other if names.len() == 1 && !matches!(other, MathNode::List(_)) => vec![other],
+			_ => {
+				return Ok(if cmd.ends_with("zeros") {
+					MathNode::List(Vec::new())
+				} else {
+					MathNode::Constant(Constant::False)
+				});
+			}
+		};
+		Ok(if cmd.ends_with("zeros") {
+			MathNode::Matrix(vec![values])
+		} else {
+			names
+				.into_iter()
+				.zip(values)
+				.map(|(n, v)| MathNode::binary(BinaryOp::Eq, n, v))
+				.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+				.unwrap_or(MathNode::Constant(Constant::False))
+		})
 	}
 
 	/// `fMax`/`fMin` of `f` in `x` on [lo, hi] (unbounded where `None`): `x=…` at the extremum, `x=∞` (or `-∞`)
@@ -1382,6 +1616,46 @@ fn split_or(n: &MathNode, out: &mut Vec<MathNode>) {
 	}
 }
 
+/// What one node of `domain`'s expression asks: divisors that must not be 0, and arguments that must be ≥ 0 (or
+/// > 0, `true`) for even roots and logarithms.
+fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<(MathNode, bool)>) {
+	use nspire_math::Number;
+	let even = |q: &MathNode| matches!(q, MathNode::Number(Number::Integer(v)) if !v.bit(0));
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Div, rhs, ..
+		} => nonzero.push(rhs.as_ref().clone()),
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs,
+		} => {
+			let (neg, e) = match rhs.as_ref() {
+				MathNode::Prefix { op: PrefixOp::Neg, arg } => (true, arg.as_ref()),
+				other => (false, other),
+			};
+			match e {
+				MathNode::Binary {
+					op: BinaryOp::Div,
+					rhs: q,
+					..
+				} if even(q) => signs.push((lhs.as_ref().clone(), neg)),
+				_ if neg => nonzero.push(lhs.as_ref().clone()),
+				_ => {}
+			}
+		}
+		MathNode::Call { name, args } if args.len() == 1 => match name.to_lowercase().as_str() {
+			"sqrt" | "√" => signs.push((args[0].clone(), false)),
+			"ln" | "log" => signs.push((args[0].clone(), true)),
+			_ => {}
+		},
+		MathNode::Call { name, args } if args.len() == 2 && name.eq_ignore_ascii_case("root") && even(&args[1]) => {
+			signs.push((args[0].clone(), false))
+		}
+		_ => {}
+	}
+}
+
 fn is_equation(n: &MathNode) -> bool {
 	matches!(n, MathNode::Binary { op: BinaryOp::Eq, .. })
 }
@@ -1526,6 +1800,7 @@ const FORM_COMMANDS: &[&str] = &[
 	"factor",
 	"cfactor",
 	"comdenom",
+	"comden",
 	"texpand",
 	"tcollect",
 	"completesquare",
@@ -1609,6 +1884,14 @@ fn matrix_per_element(n: &MathNode) -> bool {
 fn contains_list(n: &MathNode) -> bool {
 	let mut found = false;
 	visit(n, &mut |c| found |= matches!(c, MathNode::List(_)));
+	found
+}
+
+fn mentions_call(n: &MathNode, function: &str) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| {
+		found |= matches!(c, MathNode::Call { name, .. } if name == function)
+	});
 	found
 }
 

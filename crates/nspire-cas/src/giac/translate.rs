@@ -448,7 +448,11 @@ impl<'a> Translator<'a> {
 				format!("{lower}({})", self.trig_arg(&x))
 			}
 			"cot" => format!("(1/tan({}))", self.trig_arg(&arg(0)?)),
-			"det" => format!("det({})", arg(0)?),
+			// TI treats elements under the tolerance as 0 in a matrix of numbers with a decimal in it.
+			"det" => match n {
+				1 => format!("dt__({0},5e-14*max(rowdim({0}),coldim({0}))*rownorm({0}))", arg(0)?),
+				_ => format!("dt__({},{})", arg(0)?, arg(1)?),
+			},
 			// TI's ln(0) is undef (Giac: −∞).
 			"ln" if matches!(args, [MathNode::Number(Number::Integer(z))] if z.bits() == 0) => "undef".into(),
 			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "ln" | "exp" | "abs" | "floor" | "conj" | "trace"
@@ -518,9 +522,9 @@ impl<'a> Translator<'a> {
 			}
 			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "dim" | "augment" | "simult"
 			| "string" | "left" | "right" | "mid" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac"
-			| "tcollect" | "comdenom" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap" | "rowadd"
-			| "mrow" | "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain"
-			| "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
+			| "tcollect" | "comdenom" | "comden" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap"
+			| "rowadd" | "mrow" | "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact"
+			| "domain" | "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
 			"√" | "sqrt" => one("sqrt")?,
 			"root" => match n {
 				1 => format!("sqrt({})", arg(0)?),
@@ -636,7 +640,32 @@ impl<'a> Translator<'a> {
 				}
 				format!("piecewise({})", parts.join(","))
 			}
-			"arclen" => format!("arcLen({all})"),
+			// A list of functions gives each one's length.
+			"arclen" if matches!(args.first(), Some(MathNode::List(_))) => {
+				let MathNode::List(fs) = &args[0] else {
+					return Err(CasError::ti(40));
+				};
+				let mut rest = args[1..].to_vec();
+				let parts = fs
+					.iter()
+					.map(|f| {
+						rest.insert(0, f.clone());
+						let p = self.call(name, &rest);
+						rest.remove(0);
+						p
+					})
+					.collect::<Result<Vec<_>, _>>()?;
+				format!("{{{}}}", parts.join(","))
+			}
+			"arclen" => match n {
+				// Of an undefined function (its derivative stays diff(…)), TI shows the integral. Inline, as
+				// Giac 1.9 differentiates a prelude parameter to 0; ifte picks one branch, so arcLen never sees it.
+				4 => format!(
+					"ifte(inString(string(diff({0},{1})),\"diff\")>0,ig__(sqrt(diff({0},{1})^2+1),{1},{2},{3}),arcLen({all}))",
+					a[0], a[1], a[2], a[3]
+				),
+				_ => return Err(CasError::ti(if n < 4 { 930 } else { 940 })),
+			},
 			"impdif" => format!("implicitdiff({all})"),
 			"avgrc" => {
 				let h = a.get(2).cloned().unwrap_or_else(|| "0.001".into());
@@ -812,7 +841,7 @@ fn giac_case(lower: &str) -> String {
 		"texpand" => "tExpand",
 		"getnum" => "getNum",
 		"getdenom" => "getDenom",
-		"comdenom" => "comDenom",
+		"comdenom" | "comden" => "comDenom",
 		"fmax" => "fMax",
 		"fmin" => "fMin",
 		"fpart" => "fPart",

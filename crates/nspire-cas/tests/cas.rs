@@ -474,6 +474,43 @@ fn inverse_hyperbolic_functions() {
 }
 
 #[test]
+fn domain_guesses_and_tolerances() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			// domain: one-sided bounds with ∞, excluded numbers as ≠, one excluded expression as two intervals.
+			("domain(1/(x-a),x)", "-∞<x<a or a<x<∞"),
+			("domain(x/(x^2-1),x)", "x≠-1 and x≠1"),
+			("domain(√(x-2),x)", "2≤x<∞"),
+			("domain(ln(x+1)+√(3-x),x)", "-1<x≤3"),
+			("domain(x^2,x)", "-∞<x<∞"),
+			// A variable given as v=guess asks for a numeric search.
+			("solve(x^2+y^2=4 and y=x^3,{x=1,y})", "x=1.17422 and y=1.61901"),
+			("zeros({x^2+y^2-4,y-x^3},{x=1,y})", "[1.17422,1.61901]"),
+			("solve(x^3=x+1,x=1)", "x=1.32472"),
+			// det sets elements under the tolerance to 0 when the matrix has a decimal.
+			("det([[1.E15,1][0,1]],0.1)", "1.E15"),
+			("det([[1.E15,1][0,1]])", "0."),
+			("g.a:=1", "1"),
+			("g.b:=2", "2"),
+			("h:=3", "3"),
+			("DelVar g.", "Done"),
+			("getVarInfo()", "[h,\"NUM\",\"\",0]"),
+			("completeSquare(x^4+6*x^2+1,x^2)", "(x^2+3)^2-8"),
+			("ifFn({1,\"b\"}>0,{1,2},{3,4},\"none\")", "{1,\"none\"}"),
+			("arcLen(g(t),t,0,1)", "∫(√((d(g(t),t))^2+1),t,0,1)"),
+			("arcLen({x,2*x},x,0,1)", "{√(2),√(5)}"),
+			// Giac 1.9 kept an assumption on the integration variable, and the cubic lost a root.
+			("∫(1/x,x,1,2)", "ln(2)"),
+			("polyRoots(x^3-6*x^2+11*x-6,x)", "{1,2,3}"),
+		],
+	);
+}
+
+#[test]
 fn send_without_a_hub() {
 	// No hub: Send answers Done and keeps the text it would send, eval(…) parts filled in.
 	let mut cas = GiacCas::with_program(None);
