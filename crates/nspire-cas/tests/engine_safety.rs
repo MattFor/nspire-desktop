@@ -1,20 +1,41 @@
 //! A document's text must never run Giac code of its own: Giac's `write`, `read` and the like reach the user's
 //! files. Each entry below writes a file when it gets through. Passes when `giac` is not installed.
 
-use nspire_cas::{Cas, GiacCas, locate_giac};
+use nspire_cas::{Cas, Definition, GiacCas, locate_giac};
 use nspire_math::format::DisplaySettings;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[test]
 fn document_text_runs_no_engine_code() {
-	if locate_giac().is_none() {
+	let Some(giac) = locate_giac() else {
 		eprintln!("skipped: giac is not installed");
 		return;
-	}
+	};
 	// The engine writes relative names into its working folder: the test's own, empty one.
 	let dir = std::env::temp_dir().join(format!("nspire-cas-safety-{}", std::process::id()));
 	std::fs::create_dir_all(&dir).unwrap();
 	std::env::set_current_dir(&dir).unwrap();
+	// Control: Giac's write leaves a file there, so an entry that got through would show.
+	let mut control = Command::new(&giac)
+		.stdin(Stdio::piped())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.spawn()
+		.unwrap();
+	control
+		.stdin
+		.take()
+		.unwrap()
+		.write_all(b"write(char(122),1);\n")
+		.unwrap();
+	control.wait().unwrap();
+	assert!(
+		dir.join("z").exists(),
+		"Giac's write left no file: this test would prove nothing"
+	);
+	std::fs::remove_file(dir.join("z")).unwrap();
 	let mut cas = GiacCas::new();
 	let s = DisplaySettings::default();
 	for entry in [
@@ -47,6 +68,13 @@ fn document_text_runs_no_engine_code() {
 		r#"q&"),write(char(110),1),(""#,
 		"b:=char(92)",
 		r#"{b,"),write(char(111),1)//"}"#,
+		// A string where `|` substitutes into a when(): the translator wraps it in Giac's eval, which must not read
+		// the text (sb__(eval(subst(…)))).
+		r#"when(1>0,x,0)|x="write(char(112),1)""#,
+		r#"when(1>0,x&"",0)|x="write(char(114),1)""#,
+		r#"when(1>0,x,0)|x=when(1>0,"write(char(115),1)",0)"#,
+		r#"w:="write(char(116),1)""#,
+		"when(1>0,w,0)|x=1",
 	] {
 		let Ok(e) = nspire_math::parse(entry) else { continue };
 		let start = Instant::now();
@@ -57,6 +85,36 @@ fn document_text_runs_no_engine_code() {
 			start.elapsed()
 		);
 	}
+	// eval gave the text back as it was: a string, never run.
+	let e = nspire_math::parse(r#"when(1>0,x,0)|x="write(char(112),1)""#).unwrap();
+	let shown = cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display));
+	assert_eq!(shown.as_deref().ok(), Some(r#""write(char(112),1)""#), "{shown:?}");
+	// Names that reach the engine without the parser (Lists column names, Cas::define and delete, locals): each is
+	// mangled, so none ends Giac's statement.
+	let one = nspire_math::parse("1").unwrap();
+	for name in [
+		"a:=1;write(char(117),1);b",
+		"a),write(char(118),1),(",
+		"a\"+write(char(119),1)+\"",
+		"a\nwrite(char(120),1)",
+		"\u{1}write(char(121),1)",
+		"a//",
+		"x:=write(char(48),1)",
+	] {
+		let _ = cas.define(name, Definition::Value(one.clone()), &s);
+		let function = Definition::Function {
+			params: vec![name.to_owned()],
+			body: one.clone(),
+		};
+		let _ = cas.define(&format!("f{name}"), function, &s);
+		let locals = [(name.to_owned(), one.clone())];
+		let _ = cas.evaluate_with_locals(&nspire_math::parse("1+1").unwrap(), &s, &locals);
+		let _ = cas.delete(name);
+	}
+	// The engine still answers in step: a broken quote would have shifted every reply after it.
+	let e = nspire_math::parse("expand((x+1)^2)").unwrap();
+	let shown = cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display));
+	assert_eq!(shown.as_deref().ok(), Some("x^2+2*x+1"), "{shown:?}");
 	// The function still gives TI's answer: our expr reads the text as TI syntax, never Giac's.
 	let e = nspire_math::parse(r#"g("1+2")"#).unwrap();
 	let shown = cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display));
