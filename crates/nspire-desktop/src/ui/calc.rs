@@ -421,10 +421,29 @@ impl CalcView {
 		row.add_css_class("calc-row");
 		// Tests and accessibility read the row's texts from its name.
 		row.set_widget_name(&format!("{}\u{1}{}", e.input, e.display));
+		let shown = e.output.as_deref().map(nspire_basic::output_lines).unwrap_or_default();
 		for (text, align) in [(&e.input, gtk::Align::Start), (&e.display, gtk::Align::End)] {
 			let w = math_or_text(text);
+			// A program's lines stand above its result, right-aligned like TI's.
+			let w = if align == gtk::Align::End && !shown.is_empty() {
+				let lines = gtk::Box::new(gtk::Orientation::Vertical, 4);
+				for line in &shown {
+					let l = gtk::Label::new(Some(line));
+					l.set_halign(gtk::Align::End);
+					lines.append(&l);
+				}
+				w.set_halign(gtk::Align::End);
+				lines.append(&w);
+				lines.upcast()
+			} else {
+				w
+			};
 			w.set_halign(align);
-			w.set_valign(gtk::Align::Center);
+			w.set_valign(if shown.is_empty() {
+				gtk::Align::Center
+			} else {
+				gtk::Align::Start
+			});
 			w.set_hexpand(align == gtk::Align::Start);
 			w.set_tooltip_text(Some(text));
 			// TI copies a history entry or result into the entry line.
@@ -634,7 +653,8 @@ impl CalcView {
 		let node = match nspire_math::parse(&text) {
 			Ok(n) => n,
 			Err(e) => {
-				self.commit(&tab, &text, None, Err(format!("Error: {}", e.message)), &[], &[]);
+				let entry = model::history_entry(&text, None, &Err(format!("Error: {}", e.message)));
+				self.commit(&tab, entry, &[], &[]);
 				return;
 			}
 		};
@@ -668,21 +688,20 @@ impl CalcView {
 					Vec::new(),
 				)
 			});
-			let _ = lines;
-			v.commit(&tab, &text, Some(&node), r, &before, &after);
+			let mut entry = model::history_entry(&text, Some(&node), &r);
+			// What a program showed (Disp, Text), saved with the entry as TI does.
+			entry.output = nspire_basic::output_tree(&lines);
+			v.commit(&tab, entry, &before, &after);
 		});
 	}
 
 	fn commit(
 		&self,
 		tab: &DocTab,
-		text: &str,
-		node: Option<&nspire_math::MathNode>,
-		result: Result<nspire_cas::Outcome, String>,
+		entry: HistoryEntry,
 		before: &[(String, nspire_cas::Definition)],
 		after: &[(String, nspire_cas::Definition)],
 	) {
-		let entry = model::history_entry(text, node, &result);
 		let vars = tab
 			.doc
 			.borrow()

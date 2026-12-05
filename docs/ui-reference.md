@@ -2348,9 +2348,10 @@ gives `If ▮ Then`, an empty line, `Else`, an empty line, `EndIf`; `For...EndFo
 `EndFor`; `Try...Else...EndTry` gives `Try`, `▮`, `Else`, an empty line, `EndTry`. The app has Hub and Draw off.
 
 **Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of
-its own, right-aligned and not italic, above the entry's result `Done`. An error opens an in-page dialog `Error`
-with the message and TI's explanation. Not observed: where TI's Run (Ctrl+R) pastes the call; the app pastes
-`name()` into the page's Calculator, or into one on a new page.
+its own, right-aligned and not italic, above the entry's result `Done`. The lines are saved with the entry, so
+the history shows them again when the document opens; the app writes them in TI's form. An error opens an
+in-page dialog `Error` with the message and TI's explanation. Not observed: where TI's Run (Ctrl+R) pastes the
+call; the app pastes `name()` into the page's Calculator, or into one on a new page.
 
 **Libraries [TI strings].** A library object is a `LibPub` or `LibPriv` definition in problem 1 of a document in
 the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check Syntax & Store. After

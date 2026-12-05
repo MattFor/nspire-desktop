@@ -109,6 +109,9 @@ fn programs_disp_and_store_globals() {
 	assert_eq!(enter(&mut c, &mut io, "i"), "0");
 	assert_eq!(enter(&mut c, &mut io, "Disp 1+1,\"x\""), "Done");
 	assert_eq!(io.lines.last().map(String::as_str), Some("2 x"));
+	// Disp shows values as the history does: display digits, not the stored 14.
+	assert_eq!(enter(&mut c, &mut io, "Disp 1/3."), "Done");
+	assert_eq!(io.lines.last().map(String::as_str), Some("0.333333"));
 }
 
 #[test]

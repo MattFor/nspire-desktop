@@ -655,7 +655,7 @@ impl<'a> Interpreter<'a> {
 		match &code.ins[ip].op {
 			Op::Expr(n) => self.statement(f, n)?,
 			Op::Disp(args) => {
-				let values = args.iter().map(|a| self.eval(f, a)).collect::<Result<Vec<_>, _>>()?;
+				let values = args.iter().map(|a| self.shown(f, a)).collect::<Result<Vec<_>, _>>()?;
 				self.io.disp(&values);
 			}
 			Op::Local(names) => names.iter().for_each(|n| f.set_local(n, None)),
@@ -935,6 +935,12 @@ impl<'a> Interpreter<'a> {
 	fn eval(&mut self, f: &Frame, n: &MathNode) -> Result<MathNode, Halt> {
 		let p = self.prepare(f, n, &[], true)?;
 		Ok(self.cas.evaluate(&p, &self.settings)?.value)
+	}
+
+	/// A value as the history shows it (`Disp`): rounded to the display digits.
+	fn shown(&mut self, f: &Frame, n: &MathNode) -> Result<MathNode, Halt> {
+		let p = self.prepare(f, n, &[], true)?;
+		Ok(self.cas.evaluate(&p, &self.settings)?.display)
 	}
 
 	/// Puts the locals' values in (except names in `skip`, which a call binds) and, with `expand`, replaces calls

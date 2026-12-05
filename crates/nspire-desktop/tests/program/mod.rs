@@ -73,6 +73,11 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	c.h.wait("run", 40, || calc_rows(c).len() == 1)?;
 	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
 	check(r == "Done", || r.clone())?;
+	// Disp lines: saved with the entry as TI saves them, shown above Done.
+	let shown = calc_output(&t);
+	check(shown == ["1", "2", "3"], || format!("{shown:?}"))?;
+	let all = texts(t.calc_view().ok_or("calculator")?.root.upcast_ref()).join("\n");
+	check(all.contains("1\n2\n3"), || all.clone())?;
 	// Request asks in a dialog; the answer is stored.
 	let entry = t.calc_view().ok_or("calculator")?.entry.clone();
 	entry.set_text("Request \"Width\",wd");
@@ -101,6 +106,19 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	check(r == "Error: Break", || r.clone())?;
 	c.h.shot("61-program-run.png")?;
 	Ok(())
+}
+
+/// The output lines of the newest entry in the page's Calculator.
+fn calc_output(t: &DocTab) -> Vec<String> {
+	match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Calculator(c)) => c
+			.entries
+			.last()
+			.and_then(|e| e.output.as_deref())
+			.map(nspire_basic::output_lines)
+			.unwrap_or_default(),
+		_ => Vec::new(),
+	}
 }
 
 /// A library document in MyLib: after Tools ▸ Refresh Libraries, `zzlibtest\sq(4)` runs in any document.

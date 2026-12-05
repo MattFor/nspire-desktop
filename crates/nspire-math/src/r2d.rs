@@ -1,6 +1,6 @@
 //! r2dtotree math ↔ [`MathNode`].
 //!
-//! TI stores 2D math (Notes math boxes, the Calculator's `sp:intr` and `sp:auth`, the Program Editor) as `0el`
+//! TI stores 2D math (Notes math boxes, the Calculator's `sp:auth`, the Program Editor) as `0el`
 //! rows inside an r2dtotree document:
 //!
 //! ```xml

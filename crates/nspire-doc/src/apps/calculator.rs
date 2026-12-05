@@ -33,8 +33,8 @@ pub struct HistoryEntry {
 	pub input: String,
 	/// The entry as executed (`sp:exct`; TI writes powers and fractions fully parenthesised there).
 	pub executed: String,
-	/// The entry as typed in 2D (`sp:intr`, an r2dtotree), when stored.
-	pub input_2d: Option<String>,
+	/// The lines a program showed (`Disp`, `Text`), as an r2dtotree (`sp:intr`); TI saves none for other entries.
+	pub output: Option<String>,
 	/// The result as displayed (`sp:disp`), e.g. `0.333333`, `Done`, `Error: Non-real result`.
 	pub display: String,
 	/// The result at full precision (`sp:full`); TI leaves it out for `Done`.
@@ -51,7 +51,7 @@ impl HistoryEntry {
 		HistoryEntry {
 			input: input.to_owned(),
 			executed: input.to_owned(),
-			input_2d: None,
+			output: None,
 			display: display.to_owned(),
 			full: None,
 			warnings: Vec::new(),
@@ -134,7 +134,7 @@ fn read_entry(e: &Element, ns: &Ns) -> HistoryEntry {
 	HistoryEntry {
 		input: ns.text(e, "entr").unwrap_or_default(),
 		executed: ns.text(e, "exct").unwrap_or_default(),
-		input_2d: ns.text(e, "intr"),
+		output: ns.text(e, "intr"),
 		display: rslt.and_then(|r| ns.text(r, "disp")).unwrap_or_default(),
 		full: rslt.and_then(|r| ns.text(r, "full")),
 		warnings: rslt.map(|r| warnings_of(r, ns)).unwrap_or_default(),
@@ -166,14 +166,14 @@ fn entry_element(ns: &Ns, e: &HistoryEntry, default: EvalContext) -> Result<Elem
 		&e.executed,
 		&e.display,
 		e.full.as_deref().unwrap_or(""),
-		e.input_2d.as_deref().unwrap_or(""),
+		e.output.as_deref().unwrap_or(""),
 	] {
 		check_text(t)?;
 	}
 	let mut row = Element::new(&ns.name("erow"))
 		.child_with(ns.text_element("entr", &e.input))
 		.child_with(ns.text_element("exct", &e.executed));
-	if let Some(intr) = &e.input_2d {
+	if let Some(intr) = &e.output {
 		row = row
 			.child_with(ns.text_element("intr", intr))
 			.child_with(ns.text_element("left", "0"));

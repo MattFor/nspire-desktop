@@ -62,7 +62,7 @@ fn read_all(doc: &Document) {
 						for e in &c.entries {
 							let _ = nspire_math::parse(&e.input);
 							let _ = nspire_math::parse(&e.display);
-							if let Some(t) = &e.input_2d {
+							if let Some(t) = &e.output {
 								let _ = nspire_math::r2d::from_xml(t);
 							}
 						}
