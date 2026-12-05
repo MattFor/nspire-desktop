@@ -101,6 +101,70 @@ pub fn editor_lists(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// Cell formulas with references, a column formula that reads a list by name, and both computed again when a
+/// cell they read changes; the named column is the list variable.
+pub fn editor_lists_formulas(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	focus_main(c)?;
+	c.wait("Press menu page", || w.action_enabled("insert-lists"))?;
+	c.h.xdotool(&["key", "4"])?;
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	focus_main(c)?;
+	type_keys(c, "1\r2\r3\r")?;
+	c.wait("column A", || stored(&t).is_ok_and(|s| s.columns[0].cells.len() == 3))?;
+	for _ in 0..5 {
+		c.h.xdotool(&["key", "Up"])?;
+	}
+	type_keys(c, "xs\r")?;
+	c.wait("name", || {
+		stored(&t).is_ok_and(|s| s.columns[0].name.as_deref() == Some("xs"))
+	})?;
+	let var = || {
+		t.doc
+			.borrow()
+			.problem(0)
+			.ok()
+			.and_then(|p| p.variable("xs"))
+			.map(|v| v.value)
+	};
+	check(var().as_deref() == Some("{1,2,3}"), || format!("xs: {:?}", var()))?;
+	// Column C's formula cell, then D1.
+	c.h.xdotool(&["key", "Right", "Right"])?;
+	type_keys(c, "=xs*2\r")?;
+	c.wait("column formula", || {
+		stored(&t).is_ok_and(|s| data(&s, 2) == [(1, "2".into()), (2, "4".into()), (3, "6".into())])
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 2))))?;
+	// Enter left the formula cell for C1.
+	c.h.xdotool(&["key", "Right"])?;
+	type_keys(c, "=a1+10\r")?;
+	c.wait("cell formula", || {
+		stored(&t).is_ok_and(|s| data(&s, 3) == [(1, "11".into())])
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 3))))?;
+	// A1 changes: D1, column C and the list follow, in one step.
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(nspire_desktop::model::lists::Selection::at(Pos::new(0, 1)));
+	type_keys(c, "5\r")?;
+	c.wait("recalculated", || {
+		stored(&t).is_ok_and(|s| data(&s, 3) == [(1, "15".into())] && s.columns[2].cells[0].data == "10")
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| (data(&s, 2), data(&s, 3)))))?;
+	check(var().as_deref() == Some("{5,2,3}"), || format!("xs: {:?}", var()))?;
+	c.h.shot("lists-3-formulas.png")?;
+	t.undo();
+	c.wait("undo", || stored(&t).is_ok_and(|s| data(&s, 3) == [(1, "11".into())]))?;
+	check(var().as_deref() == Some("{1,2,3}"), || {
+		format!("xs after undo: {:?}", var())
+	})?;
+	keep_sample(&t, "lists-formulas")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 /// A list stored in a Calculator rewrites the column named after it; a list named in a column is a variable the
 /// Calculator reads.
 pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {

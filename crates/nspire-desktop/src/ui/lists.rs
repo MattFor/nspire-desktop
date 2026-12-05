@@ -743,10 +743,11 @@ impl ListsView {
 				}
 				ListsEdit::SetColumnName { column, name: opt }
 			}
-			FORMULA_ROW => ListsEdit::SetColumnFormula {
-				column,
-				formula: opt.map(|f| if f.starts_with('=') { f } else { format!("={f}") }),
-			},
+			FORMULA_ROW => {
+				let formula = opt.map(|f| if f.starts_with('=') { f } else { format!("={f}") });
+				self.store_cells(Vec::new(), vec![(column, formula)]);
+				return;
+			}
 			r => {
 				let row = u32::try_from(r).unwrap_or(1);
 				self.store_cells(vec![(column, row, text.to_owned())], Vec::new());
