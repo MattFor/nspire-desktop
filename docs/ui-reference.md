@@ -1339,8 +1339,10 @@ Function` (heading `Piecewise Function`, `Number of function pieces`), `Create a
 Observed 2026-12-05 in 6.3 **[TI]** and compared with Nspire Desktop in Adwaita-dark with a dark user gtk.css.
 
 - Each icon is a small black drawing on white in an equal cell, 7 cells per row, about 37 px apart, no frame.
-- An empty field is a solid square outline as heavy as the glyph stems (2 px). A field in a script (a limit, a
-  root index) is smaller, with a 1 px line. The text (`log`, `d`, `lim`, `∑`) is bold.
+- An empty field is a hollow box, taller than wide, with an edge as heavy as the glyph stems (2 px). The hole
+  is about half the box width, so at 1:1 the box reads almost solid. At 400 %: `□/□` fields 8 × 9 px with a
+  4 × 5 hole, the base of `□^□` 10 × 13, the radicand 9 × 12. A field in a script (a limit, a root index) is
+  smaller, 5 × 7 with a 1 px edge. The text (`log`, `d`, `lim`, `∑`) is bold.
 - Icon forms that differ from the 2D display: `log` has no brackets; the nth derivative shows `n` as its order;
   `dd°mm'ss.ss''` is a degree circle and two primes above three boxes; `subscript` is a large box with a small
   filled box at its lower right.
@@ -1352,8 +1354,8 @@ Observed 2026-12-05 in 6.3 **[TI]** and compared with Nspire Desktop in Adwaita-
   subscript's digits become subscript characters: base `a`, subscript `1` copies as `a₁`, which evaluates to
   `a₁`. Tab and Right both move from the base to the subscript. A letter in the subscript was not tried.
 
-Nspire Desktop draws its own icons from the 2D layout (`nspire_math::layout::layout_icon`): solid near-square
-fields, bold text, strokes on whole pixels, each template shrunk to fit one cell size. Not done yet: the dashed
+Nspire Desktop draws its own icons from the 2D layout (`nspire_math::layout::layout_icon`): fields of about
+0.54 × 0.7 em with an edge of 0.13 em (2 px at the icon size), bold text, strokes on whole pixels, each template shrunk to fit one cell size. Not done yet: the dashed
 entry-line fields, the `log` and nth-derivative icon forms.
 
 #### 12.9.2 The other Utilities sections

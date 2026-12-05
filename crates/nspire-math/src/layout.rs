@@ -681,8 +681,11 @@ impl Ctx<'_> {
 	/// stroke as heavy as a bold stem, so it reads as a field and not as a missing glyph.
 	fn placeholder(self) -> LBox {
 		let (w, a, d, i, width) = if self.icon {
+			// TI's icon fields: a box taller than wide (about 0.54 × 0.7 em) with an edge a quarter of its width.
 			let s = self.size;
-			(s * 0.66, s * 0.66, 0.0, s * 0.06, (s / 8.0).max(1.0))
+			let width = (s * 0.13).max(1.0);
+			let i = s * 0.05 + width / 2.0;
+			(s * 0.54 + 2.0 * i - width, s * 0.7 + i - width / 2.0, 0.0, i, width)
 		} else {
 			(
 				self.size * 0.55,
@@ -1144,7 +1147,7 @@ mod tests {
 	}
 
 	#[test]
-	fn icon_fields_are_solid_near_square_boxes() {
+	fn icon_fields_are_heavy_boxes_as_ti_draws_them() {
 		let row = crate::edit::palette()[0].row.clone();
 		let l = layout_icon(&row, &Mono, 20.0);
 		let boxes: Vec<_> = l
@@ -1157,9 +1160,11 @@ mod tests {
 			.collect();
 		assert_eq!(boxes.len(), 2);
 		for (points, width, dim) in boxes {
+			// TI 6.3, 400 % capture: outer 10 × 13 px, edge 2 px, so the hole is about half the width.
 			let (w, h) = ((points[1].0 - points[0].0).abs(), (points[2].1 - points[1].1).abs());
+			let (outer_w, outer_h, hole_w) = (w + width, h + width, w - width);
 			assert!(
-				!dim && width >= 2.0 && h / w <= 1.2 && w / h <= 1.2,
+				!dim && width >= 2.0 && (0.7..0.85).contains(&(outer_w / outer_h)) && hole_w / outer_w < 0.6,
 				"{points:?} {width}"
 			);
 		}
