@@ -147,6 +147,22 @@ impl Selection {
 /// What a cell shows: its value in the document's display format (the value is stored in full precision); a
 /// string without its quotes.
 pub fn shown(data: &str, settings: &DisplaySettings) -> String {
+	let (sign, d) = data.strip_prefix('−').map_or(("", data), |d| ("−", d));
+	// A typed fraction is stored as typed (`2/4`) and shown reduced (`1/2`).
+	// ponytail: exact form only; TI's Approximate mode would show a decimal.
+	if let Some((Ok(a), Ok(b))) = d.split_once('/').map(|(a, b)| (a.parse::<u64>(), b.parse::<u64>()))
+		&& b != 0
+	{
+		let (mut g, mut r) = (a, b);
+		while r != 0 {
+			(g, r) = (r, g % r);
+		}
+		return if b == g {
+			format!("{sign}{}", a / g)
+		} else {
+			format!("{sign}{}/{}", a / g, b / g)
+		};
+	}
 	match data.strip_prefix('"').and_then(|d| d.strip_suffix('"')) {
 		Some(s) if !s.contains('"') => s.to_owned(),
 		_ => nspire_math::parse(data).map_or_else(
@@ -154,6 +170,17 @@ pub fn shown(data: &str, settings: &DisplaySettings) -> String {
 			|n| nspire_math::to_linear(&nspire_math::format::format_result(&n, settings)),
 		),
 	}
+}
+
+/// Whether TI shows a value right-aligned, as a number: a decimal or a fraction of integers. Text and
+/// expressions (`2+3`, `x+1`) are left-aligned.
+pub fn is_number(data: &str) -> bool {
+	let d = data.strip_prefix('−').unwrap_or(data);
+	let integer = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+	let decimal = d.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+		&& !d.contains(|c: char| c.is_ascii_alphabetic() && c != 'E')
+		&& d.replace('−', "-").parse::<f64>().is_ok_and(f64::is_finite);
+	decimal || d.split_once('/').is_some_and(|(a, b)| integer(a) && integer(b))
 }
 
 /// The text a cell's editor starts with: the value when the cell only stores it (`=0.5` holding `0.5`), else
@@ -165,19 +192,15 @@ pub fn edit_text(cell: &Cell) -> String {
 	}
 }
 
-/// The formula a typed cell entry stores: the text as typed (TI 6.3 stores `1` as formula `1`, `=a1*2` with its
-/// `=`); `None` empties the cell. Its value comes from the engine ([`compute`]).
+/// The formula a typed cell entry stores; `None` empties the cell. A formula (`=a1*2`) keeps its text and gets its
+/// value from the engine ([`compute`]). Anything else is stored unevaluated, as its own value, in TI's linear form
+/// (`2+3`, `−5`, `1.5` for `1.50`).
 pub fn entry(text: &str) -> Option<String> {
-	Some(text.trim()).filter(|t| !t.is_empty()).map(str::to_owned)
-}
-
-/// The value of an entry that is a plain number or string, as typed (minus signs as TI's U+2212).
-pub fn literal(text: &str) -> Option<String> {
 	let t = text.trim();
-	let quoted = t.len() >= 2 && t.starts_with('"') && t.ends_with('"') && !t[1..t.len() - 1].contains('"');
-	let number = t.replace('−', "-").parse::<f64>().is_ok_and(f64::is_finite)
-		&& !t.contains(|c: char| c.is_ascii_alphabetic() && c != 'E' && c != 'e');
-	(quoted || number).then(|| t.replace('-', "−"))
+	if t.is_empty() || t.starts_with('=') {
+		return Some(t.to_owned()).filter(|t| !t.is_empty());
+	}
+	Some(nspire_math::parse(t).map_or_else(|_| t.to_owned(), |n| nspire_math::to_linear(&n)))
 }
 
 /// The column's cell in data row `row`, if stored.
@@ -626,16 +649,36 @@ mod tests {
 		let s = DisplaySettings::default();
 		assert_eq!(shown("\"Title\"", &s), "Title");
 		assert_eq!(shown("−4.8986173004293", &s), "−4.89862");
+		assert_eq!(shown("2/4", &s), "1/2");
+		assert_eq!(shown("2+3", &s), "2+3");
+		assert_eq!(shown("−6/3", &s), "−2");
+		for (v, number) in [
+			("1/3", true),
+			("−5", true),
+			("1.5E−3", true),
+			("2+3", false),
+			("x+1", false),
+			("inf", false),
+		] {
+			assert_eq!(is_number(v), number, "{v}");
+		}
 		assert_eq!(letter(25), "Z");
 		assert_eq!(entry(" 1/3 ").as_deref(), Some("1/3"));
 		assert_eq!(edit_text(&c("1", "1")), "1");
 		assert_eq!(entry("=a1").as_deref(), Some("=a1"));
 		assert_eq!(entry("  "), None);
-		assert_eq!(literal("-5").as_deref(), Some("−5"));
-		assert_eq!(literal("1.5E3").as_deref(), Some("1.5E3"));
-		assert_eq!(literal("\"abc\"").as_deref(), Some("\"abc\""));
-		for t in ["1/3", "qq", "inf", "nan", "\"a\"b\""] {
-			assert_eq!(literal(t), None, "{t}");
+		// TI 6.3's stored forms (run 2).
+		for (typed, stored) in [
+			("-5", "−5"),
+			("1.50", "1.5"),
+			("2+3", "2+3"),
+			("2/4", "2/4"),
+			("x+1", "x+1"),
+			("qq", "qq"),
+			("\"abc\"", "\"abc\""),
+			("12345678.123456", "12345678.123456"),
+		] {
+			assert_eq!(entry(typed).as_deref(), Some(stored), "{typed}");
 		}
 	}
 }

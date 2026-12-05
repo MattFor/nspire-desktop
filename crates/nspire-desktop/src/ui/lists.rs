@@ -507,7 +507,7 @@ impl ListsView {
 					let r = i32::try_from(cell.row).unwrap_or(i32::MAX);
 					if r >= top && r <= top + rows {
 						let shown = model::shown(&cell.data, &settings);
-						let right = !cell.data.starts_with('"');
+						let right = model::is_number(&cell.data);
 						text(&shown, x, self.row_y(&m, r), cw, right, &fg);
 					}
 				}
@@ -776,14 +776,23 @@ impl ListsView {
 			};
 			col.cells.retain(|c| c.row != *row);
 			match model::entry(text) {
-				Some(formula) => {
-					// Shown, and read by the next entry, until the engine's value arrives.
+				Some(formula) if formula.starts_with('=') => {
+					// Shown empty, and read so by the next entry, until the engine's value arrives.
 					col.cells.push(nspire_doc::apps::Cell {
 						row: *row,
 						formula: formula.clone(),
-						data: model::literal(text).unwrap_or_default(),
+						data: String::new(),
 					});
 					jobs.push(model::Job::Cell(*column, *row, formula));
+				}
+				Some(value) => {
+					let cell = nspire_doc::apps::Cell {
+						row: *row,
+						formula: value.clone(),
+						data: value,
+					};
+					col.cells.push(cell.clone());
+					edits.push(ListsEdit::SetCell { column: *column, cell });
 				}
 				None => edits.push(ListsEdit::ClearCell {
 					column: *column,

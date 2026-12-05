@@ -55,12 +55,20 @@ pub fn editor_lists(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", v.selection())
 	})?;
 	c.h.xdotool(&["key", "Right", "Down"])?;
-	type_keys(c, "\"abc\"\r7\r")?;
-	c.wait("column B", || stored(&t).is_ok_and(|s| s.columns[1].cells.len() == 2))?;
+	type_keys(c, "\"abc\"\r7\r2+3\r-5\r")?;
+	c.wait("column B", || stored(&t).is_ok_and(|s| s.columns[1].cells.len() == 4))?;
+	// TI stores a typed entry unevaluated, its own value, in linear form.
+	let pairs: Vec<(String, String)> = stored(&t)?.columns[1]
+		.cells
+		.iter()
+		.map(|c| (c.formula.clone(), c.data.clone()))
+		.collect();
+	let want = ["\"abc\"", "7", "2+3", "−5"].map(|v| (v.to_owned(), v.to_owned()));
+	check(pairs == want, || format!("{pairs:?}"))?;
 	c.h.shot("lists-1-typed.png")?;
-	c.h.xdotool(&["key", "Up", "Up", "Delete"])?;
+	c.h.xdotool(&["key", "Up", "Up", "Up", "Up", "Delete"])?;
 	c.wait("B1 cleared", || {
-		stored(&t).is_ok_and(|s| data(&s, 1) == [(2, "7".into())])
+		stored(&t).is_ok_and(|s| data(&s, 1) == [(2, "7".into()), (3, "2+3".into()), (4, "−5".into())])
 	})?;
 	// Whole row 1: insert a row before it; column A moves down.
 	c.h.xdotool(&["key", "Left", "Left"])?;
