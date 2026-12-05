@@ -1129,9 +1129,12 @@ mod tests {
 		}
 		let mut cas = nspire_cas::GiacCas::new();
 		let s = nspire_math::format::DisplaySettings::default();
+		let mut stored = std::collections::BTreeSet::new();
 		let mut run = |text: &str| {
 			let e = nspire_math::parse(text).map_err(|e| e.to_string())?;
-			cas.evaluate(&e, &s).map(|_| ()).map_err(|e| e.display())
+			cas.evaluate(&e, &s).map_err(|e| e.display())?;
+			stored.extend(cas.definitions().into_iter().map(|(n, _)| n));
+			Ok::<(), String>(())
 		};
 		for line in [
 			"a:={1,2,3,4,5,6}",
@@ -1163,6 +1166,16 @@ mod tests {
 				if let Err(e) = run(&c) {
 					failed.push(format!("{c}  ->  {e}"));
 				}
+			}
+		}
+		// Every stat.* name they store must be one the document takes, or the Calculator refuses the edit.
+		assert!(
+			stored.iter().filter(|n| n.starts_with("stat.")).count() > 50,
+			"{stored:?}"
+		);
+		for name in stored {
+			if !nspire_doc::sym::valid_name(&name) {
+				failed.push(format!("{name:?} is refused as a variable name"));
 			}
 		}
 		assert!(failed.is_empty(), "{}", failed.join("\n"));
