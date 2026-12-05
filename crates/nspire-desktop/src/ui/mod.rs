@@ -16,6 +16,7 @@ mod graphs;
 mod graphwindow;
 mod info;
 mod keypad;
+pub mod lists;
 mod mathbox;
 mod mathview;
 pub mod notes;

@@ -549,6 +549,7 @@ impl Window {
 			section(&[
 				item("Calculator", "win.insert-calculator", None),
 				item("Graphs", "win.insert-graphs", None),
+				item("Lists & Spreadsheet", "win.insert-lists", None),
 				item("Notes", "win.insert-notes", None),
 			]),
 			section(&[item("Image...", "win.insert-image", None)]),
@@ -867,6 +868,7 @@ impl Window {
 		self.add_doc_action("insert-calculator", |_, t| t.insert_app(NewApp::Calculator));
 		self.add_doc_action("insert-graphs", |_, t| t.insert_app(NewApp::Graphs));
 		self.add_doc_action("insert-notes", |_, t| t.insert_app(NewApp::Notes));
+		self.add_doc_action("insert-lists", |_, t| t.insert_app(NewApp::Lists));
 		self.add_doc_action("insert-python", |w, t| {
 			let t = t.clone();
 			w.spawn(|_| python::new_program(t));
@@ -2379,6 +2381,7 @@ impl Window {
 			("insert-calculator", doc && editable),
 			("insert-graphs", doc && editable),
 			("insert-notes", doc && editable),
+			("insert-lists", doc && editable),
 			("insert-python", doc && editable),
 			("insert-shell", doc && editable),
 			("delete-page", doc && editable),

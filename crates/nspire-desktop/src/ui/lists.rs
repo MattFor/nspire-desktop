@@ -1,0 +1,1038 @@
+//! The Lists & Spreadsheet page: TI's grid of columns A to Z with the name cell and the formula cell (`◆`) above
+//! rows 1 to 2500. Arrows move the cursor (Up past the name cell selects the column, Left past column A the row),
+//! Shift+arrows select a range, Enter or typing edits the cell in place, Delete clears the selection. Every change
+//! is one undo step in the document.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use gtk::prelude::*;
+use gtk::subclass::prelude::*;
+use gtk::{gdk, gio, glib, graphene, pango};
+use nspire_doc::apps::{App, DEFAULT_WIDTH, ListsEdit, MAX_WIDTH, Spreadsheet};
+use nspire_doc::{Edit, PaneId};
+
+use super::dialogs;
+use super::editor::{DocTab, WeakTab};
+use crate::model::lists::{self as model, COLUMN_ROW, FORMULA_ROW, NAME_ROW, Pos, ROW_COL, Selection};
+
+/// TI's warnings (tblt strings 138, 140, 148 and 150).
+const TOO_MANY_COLUMNS: (&str, &str) = (
+	"Too Many Columns",
+	"This application supports a maximum of 26 columns.  Continuing with this action may result in loss of some \
+	 of your data. Do you wish to continue?",
+);
+const TOO_MANY_ROWS: (&str, &str) = (
+	"Too Many Rows",
+	"This application supports a maximum of 2500 rows. Continuing with this action may result in loss of some of \
+	 your data. Do you wish to continue?",
+);
+
+mod imp {
+	use super::*;
+
+	/// The drawing callback, set by the view; holds the view weakly.
+	type Draw = Box<dyn Fn(&gtk::Widget, &gtk::Snapshot)>;
+
+	#[derive(Default)]
+	pub struct Grid {
+		pub draw: RefCell<Option<Draw>>,
+	}
+
+	#[glib::object_subclass]
+	impl ObjectSubclass for Grid {
+		const NAME: &'static str = "NspireSheetGrid";
+		type Type = super::Grid;
+		type ParentType = gtk::Widget;
+
+		fn class_init(klass: &mut Self::Class) {
+			klass.set_accessible_role(gtk::AccessibleRole::Grid);
+		}
+	}
+
+	impl ObjectImpl for Grid {}
+
+	impl WidgetImpl for Grid {
+		fn snapshot(&self, snapshot: &gtk::Snapshot) {
+			if let Some(f) = self.draw.borrow().as_ref() {
+				f(self.obj().upcast_ref(), snapshot);
+			}
+		}
+	}
+}
+
+glib::wrapper! {
+	/// The drawn grid.
+	pub struct Grid(ObjectSubclass<imp::Grid>)
+		@extends gtk::Widget,
+		@implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+/// Sizes in pixels, from the font: TI's handheld pixels times `k`.
+#[derive(Clone, Copy)]
+struct Metrics {
+	row: f64,
+	head: f64,
+	k: f64,
+}
+
+/// A Lists & Spreadsheet pane. Clones share it.
+#[derive(Clone)]
+pub struct ListsView(Rc<Inner>);
+
+/// Its widgets and state.
+pub struct Inner {
+	/// The pane's widget.
+	pub root: gtk::Box,
+	/// The grid; it has the keyboard.
+	pub grid: Grid,
+	/// The in-place cell editor.
+	pub entry: gtk::Entry,
+	overlay: gtk::Overlay,
+	vbar: gtk::Scrollbar,
+	/// TI's entry line under the grid: the current cell's name and its contents.
+	cell_ref: gtk::Label,
+	contents: gtk::Label,
+	tab: WeakTab,
+	pane: PaneId,
+	sheet: RefCell<Spreadsheet>,
+	sel: Cell<Selection>,
+	/// First data row and first column shown.
+	top: Cell<i32>,
+	left: Cell<usize>,
+	/// The cell being edited.
+	editing: Cell<Option<Pos>>,
+	/// Column border being dragged: column and its width when the drag began.
+	resizing: Cell<Option<(usize, u32)>>,
+	detached: Cell<bool>,
+}
+
+impl std::ops::Deref for ListsView {
+	type Target = Inner;
+
+	fn deref(&self) -> &Inner {
+		&self.0
+	}
+}
+
+/// A pane's cursor, first row and first column.
+type Kept = (WeakTab, PaneId, Selection, i32, usize);
+
+thread_local! {
+	/// Cursor and scroll of each pane, kept when the page is drawn again (undo, redo, other panes' edits).
+	static KEPT: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
+}
+
+impl ListsView {
+	/// The view of `sheet` on `pane`.
+	pub fn new(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet) -> ListsView {
+		let grid: Grid = glib::Object::new();
+		grid.set_focusable(true);
+		grid.set_focus_on_click(true);
+		grid.set_hexpand(true);
+		grid.set_vexpand(true);
+		grid.update_property(&[gtk::accessible::Property::Label("Spreadsheet")]);
+		let entry = gtk::Entry::builder()
+			.halign(gtk::Align::Start)
+			.valign(gtk::Align::Start)
+			.visible(false)
+			.css_classes(["sheet-editor"])
+			.build();
+		entry.update_property(&[gtk::accessible::Property::Label("Cell")]);
+		let overlay = gtk::Overlay::builder().child(&grid).hexpand(true).vexpand(true).build();
+		overlay.add_overlay(&entry);
+		let adj = gtk::Adjustment::new(1.0, 1.0, f64::from(model::LAST_ROW + 1), 1.0, 10.0, 10.0);
+		let vbar = gtk::Scrollbar::new(gtk::Orientation::Vertical, Some(&adj));
+		let sheet_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		sheet_row.append(&overlay);
+		sheet_row.append(&vbar);
+		let cell_ref = gtk::Label::builder()
+			.width_chars(5)
+			.css_classes(["sheet-cell-ref", "heading"])
+			.build();
+		let contents = gtk::Label::builder()
+			.xalign(0.0)
+			.hexpand(true)
+			.ellipsize(pango::EllipsizeMode::End)
+			.margin_start(6)
+			.build();
+		let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		line.add_css_class("sheet-entry-line");
+		line.append(&cell_ref);
+		line.append(&contents);
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.add_css_class("lists-page");
+		root.append(&sheet_row);
+		root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+		root.append(&line);
+		let (sel, top, left) = KEPT.with_borrow(|k| {
+			k.iter()
+				.find(|(t, p, ..)| *p == pane && t.upgrade().is_some_and(|t| t == *tab))
+				.map_or((Selection::default(), 1, 0), |&(_, _, s, t, l)| (s, t, l))
+		});
+		let v = ListsView(Rc::new(Inner {
+			root,
+			grid,
+			entry,
+			overlay,
+			vbar,
+			cell_ref,
+			contents,
+			tab: tab.downgrade(),
+			pane,
+			sheet: RefCell::new(sheet.clone()),
+			sel: Cell::new(sel),
+			top: Cell::new(top),
+			left: Cell::new(left),
+			editing: Cell::new(None),
+			resizing: Cell::new(None),
+			detached: Cell::new(false),
+		}));
+		adj.set_value(f64::from(top));
+		let weak = Rc::downgrade(&v.0);
+		*v.grid.imp().draw.borrow_mut() = Some(Box::new(move |w, s| {
+			if let Some(v) = weak.upgrade() {
+				ListsView(v).draw(w, s);
+			}
+		}));
+		v.connect_input();
+		v
+	}
+
+	fn weak(&self) -> Weak<Inner> {
+		Rc::downgrade(&self.0)
+	}
+
+	fn connect_input(&self) {
+		let keys = super::keypad::controller();
+		let weak = self.weak();
+		keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
+			Some(v) => ListsView(v).key(key, state),
+			None => glib::Propagation::Proceed,
+		});
+		self.grid.add_controller(keys);
+		// Typing into the editor: Enter stores, Escape cancels, Up and Down store and move.
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = self.weak();
+		keys.connect_key_pressed(move |_, key, _, _| {
+			let Some(v) = weak.upgrade().map(ListsView) else {
+				return glib::Propagation::Proceed;
+			};
+			match key {
+				gdk::Key::Escape => v.end_edit(false),
+				gdk::Key::Up | gdk::Key::KP_Up => {
+					v.end_edit(true);
+					v.step(0, -1, false);
+				}
+				gdk::Key::Down | gdk::Key::KP_Down => {
+					v.end_edit(true);
+					v.step(0, 1, false);
+				}
+				gdk::Key::Tab => {
+					v.end_edit(true);
+					v.step(1, 0, false);
+				}
+				_ => return glib::Propagation::Proceed,
+			}
+			glib::Propagation::Stop
+		});
+		self.entry.add_controller(keys);
+		let weak = self.weak();
+		self.entry.connect_activate(move |_| {
+			if let Some(v) = weak.upgrade().map(ListsView) {
+				v.end_edit(true);
+				v.step(0, 1, false);
+			}
+		});
+		let focus = gtk::EventControllerFocus::new();
+		let weak = self.weak();
+		focus.connect_leave(move |_| {
+			if let Some(v) = weak.upgrade().map(ListsView)
+				&& v.editing.get().is_some()
+			{
+				v.end_edit(true);
+			}
+		});
+		self.entry.add_controller(focus);
+		// Clicks select; a double click edits; a drag on a column border in the top row resizes the column.
+		let click = gtk::GestureClick::new();
+		click.set_button(0);
+		let weak = self.weak();
+		click.connect_pressed(move |g, n, x, y| {
+			let Some(v) = weak.upgrade().map(ListsView) else { return };
+			v.grid.grab_focus();
+			let Some(p) = v.pick(x, y) else { return };
+			let extend = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+			if g.current_button() == gdk::BUTTON_SECONDARY {
+				if !v.sel.get().contains(p) {
+					v.select(Selection::at(p));
+				}
+				v.context_menu(x, y);
+				return;
+			}
+			let mut s = v.sel.get();
+			s.cursor = p;
+			if !extend {
+				s.anchor = p;
+			}
+			v.select(s);
+			if n == 2 && p.column().is_some() && p.row >= NAME_ROW {
+				v.begin_edit(None);
+			}
+		});
+		self.grid.add_controller(click);
+		let drag = gtk::GestureDrag::new();
+		let weak = self.weak();
+		drag.connect_drag_begin(move |g, x, y| {
+			let Some(v) = weak.upgrade().map(ListsView) else { return };
+			match v.border_at(x, y) {
+				Some(c) => {
+					let w = v.sheet.borrow().columns.get(c).map_or(DEFAULT_WIDTH, |c| c.width);
+					v.resizing.set(Some((c, w)));
+				}
+				None => {
+					g.set_state(gtk::EventSequenceState::Denied);
+				}
+			}
+		});
+		let weak = self.weak();
+		drag.connect_drag_end(move |_, dx, _| {
+			let Some(v) = weak.upgrade().map(ListsView) else { return };
+			if let Some((c, w)) = v.resizing.take() {
+				let k = v.metrics().k;
+				let width = (f64::from(w) + dx / k).round().clamp(8.0, f64::from(MAX_WIDTH)) as u32;
+				if width != w {
+					v.apply(ListsEdit::SetColumnWidth { column: c, width });
+				}
+			}
+		});
+		self.grid.add_controller(drag);
+		let motion = gtk::EventControllerMotion::new();
+		let weak = self.weak();
+		motion.connect_motion(move |_, x, y| {
+			if let Some(v) = weak.upgrade().map(ListsView) {
+				let cursor = v.border_at(x, y).map(|_| "col-resize");
+				v.grid.set_cursor_from_name(cursor);
+			}
+		});
+		self.grid.add_controller(motion);
+		let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+		let weak = self.weak();
+		scroll.connect_scroll(move |_, dx, dy| {
+			if let Some(v) = weak.upgrade().map(ListsView) {
+				v.scroll_by(dx.round() as i32, (dy * 3.0).round() as i32);
+			}
+			glib::Propagation::Stop
+		});
+		self.grid.add_controller(scroll);
+		let weak = self.weak();
+		self.vbar.adjustment().connect_value_changed(move |a| {
+			if let Some(v) = weak.upgrade().map(ListsView) {
+				let top = (a.value().round() as i32).clamp(1, model::LAST_ROW);
+				if top != v.top.get() {
+					v.top.set(top);
+					v.end_edit(true);
+					v.redraw();
+				}
+			}
+		});
+	}
+
+	// ----- geometry -----
+
+	fn metrics(&self) -> Metrics {
+		let w: &gtk::Widget = self.grid.upcast_ref();
+		let pl = w.create_pango_layout(Some("2500"));
+		let (_, logical) = pl.pixel_extents();
+		let row = (f64::from(logical.height()) * 1.45).round().max(12.0);
+		Metrics {
+			row,
+			head: f64::from(logical.width()) + 10.0,
+			// TI's rows are 18 handheld pixels high.
+			k: row / 18.0,
+		}
+	}
+
+	fn col_width(&self, m: &Metrics, c: usize) -> f64 {
+		let w = self.sheet.borrow().columns.get(c).map_or(DEFAULT_WIDTH, |c| c.width);
+		(f64::from(w) * m.k).round()
+	}
+
+	/// Left edge and width of column `c` when it is shown.
+	fn col_x(&self, m: &Metrics, c: usize) -> Option<(f64, f64)> {
+		let mut x = m.head;
+		for i in self.left.get()..nspire_doc::apps::COLUMNS {
+			let w = self.col_width(m, i);
+			if i == c {
+				return Some((x, w));
+			}
+			x += w;
+		}
+		None
+	}
+
+	/// Top of a row on screen (the two header rows are always shown).
+	fn row_y(&self, m: &Metrics, row: i32) -> f64 {
+		match row {
+			NAME_ROW | COLUMN_ROW => 0.0,
+			FORMULA_ROW => m.row,
+			r => m.row * f64::from(r - self.top.get() + 2),
+		}
+	}
+
+	fn visible_rows(&self, m: &Metrics) -> i32 {
+		((f64::from(self.grid.height()) / m.row).floor() as i32 - 2).max(1)
+	}
+
+	/// The cell under a point; the row number column gives a row, the letter part of the top row a column.
+	fn pick(&self, x: f64, y: f64) -> Option<Pos> {
+		let m = self.metrics();
+		let row = match (y / m.row).floor() as i32 {
+			0 => NAME_ROW,
+			1 => FORMULA_ROW,
+			n => self.top.get() + n - 2,
+		};
+		if row > model::LAST_ROW {
+			return None;
+		}
+		if x < m.head {
+			return match row {
+				NAME_ROW => None,
+				FORMULA_ROW => None,
+				r => Some(Pos::new(ROW_COL, r)),
+			};
+		}
+		let col = (self.left.get()..nspire_doc::apps::COLUMNS)
+			.find(|&c| self.col_x(&m, c).is_some_and(|(cx, w)| x >= cx && x < cx + w))?;
+		Some(Pos::new(col as i32, row))
+	}
+
+	/// The column whose right border is under a point of the top row.
+	fn border_at(&self, x: f64, y: f64) -> Option<usize> {
+		let m = self.metrics();
+		if y >= m.row {
+			return None;
+		}
+		(self.left.get()..nspire_doc::apps::COLUMNS)
+			.find(|&c| self.col_x(&m, c).is_some_and(|(cx, w)| (x - (cx + w)).abs() <= 3.0))
+	}
+
+	// ----- drawing -----
+
+	fn redraw(&self) {
+		self.grid.queue_draw();
+		let s = self.sel.get();
+		let p = s.cursor;
+		let name = match (p.column(), p.data_row()) {
+			(Some(c), Some(r)) if !s.columns() => format!("{}{r}", model::letter(c)),
+			(Some(c), _) => model::letter(c),
+			(None, _) => String::new(),
+		};
+		self.cell_ref.set_label(&name);
+		self.contents.set_label(&if s.rows() || s.columns() {
+			String::new()
+		} else {
+			self.cell_text(p)
+		});
+	}
+
+	fn draw(&self, w: &gtk::Widget, s: &gtk::Snapshot) {
+		let m = self.metrics();
+		let (width, height) = (f64::from(w.width()), f64::from(w.height()));
+		let fg = w.color();
+		let tint = |a: f32| gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), a);
+		let rect = |x: f64, y: f64, rw: f64, rh: f64| graphene::Rect::new(x as f32, y as f32, rw as f32, rh as f32);
+		let text = |t: &str, x: f64, y: f64, cw: f64, right: bool, color: &gdk::RGBA| {
+			if t.is_empty() {
+				return;
+			}
+			let pl = w.create_pango_layout(Some(t));
+			pl.set_width((cw - 6.0).max(1.0) as i32 * pango::SCALE);
+			pl.set_ellipsize(pango::EllipsizeMode::End);
+			pl.set_alignment(if right {
+				pango::Alignment::Right
+			} else {
+				pango::Alignment::Left
+			});
+			let (_, logical) = pl.pixel_extents();
+			s.save();
+			s.push_clip(&rect(x, y, cw, m.row));
+			s.translate(&graphene::Point::new(
+				(x + 3.0) as f32,
+				(y + (m.row - f64::from(logical.height())) / 2.0) as f32,
+			));
+			s.append_layout(&pl, color);
+			s.pop();
+			s.restore();
+		};
+		let sheet = self.sheet.borrow();
+		let settings = self
+			.tab
+			.upgrade()
+			.map(|t| t.doc.borrow().display_settings())
+			.unwrap_or_default();
+		let sel = self.sel.get();
+		let rows = self.visible_rows(&m);
+		let top = self.top.get();
+		// Header backgrounds: the two top rows and the row numbers.
+		s.append_color(&tint(0.07), &rect(0.0, 0.0, width, 2.0 * m.row));
+		s.append_color(&tint(0.07), &rect(0.0, 2.0 * m.row, m.head, height));
+		// Selection fill under the text.
+		let (c0, c1, r0, r1) = sel.rect();
+		let sel_tint = tint(0.16);
+		for c in self.left.get()..nspire_doc::apps::COLUMNS {
+			let Some((x, cw)) = self.col_x(&m, c) else { break };
+			if x > width {
+				break;
+			}
+			let ci = c as i32;
+			if (c0..=c1).contains(&ci) || (sel.rows() && ci >= 0) {
+				for r in [NAME_ROW, FORMULA_ROW].into_iter().chain(top..top + rows + 1) {
+					if r >= r0.max(NAME_ROW) && r <= r1 && !(sel.columns() && r < 1) {
+						s.append_color(&sel_tint, &rect(x, self.row_y(&m, r), cw, m.row));
+					}
+				}
+			}
+			// Top row: the letter, then the list name.
+			let col = sheet.columns.get(c);
+			let name = col.and_then(|c| c.name.as_deref()).unwrap_or("");
+			text(&model::letter(c), x, 0.0, cw, false, &tint(0.6));
+			let lw = f64::from(w.create_pango_layout(Some("W")).pixel_extents().1.width()) + 4.0;
+			text(name, x + lw, 0.0, cw - lw, false, &fg);
+			let formula = col.and_then(|c| c.formula.as_deref()).unwrap_or("");
+			text(formula, x, m.row, cw, false, &fg);
+			if let Some(col) = col {
+				for cell in &col.cells {
+					let r = i32::try_from(cell.row).unwrap_or(i32::MAX);
+					if r >= top && r <= top + rows {
+						let shown = model::shown(&cell.data, &settings);
+						let right = !cell.data.starts_with('"');
+						text(&shown, x, self.row_y(&m, r), cw, right, &fg);
+					}
+				}
+			}
+		}
+		// Row numbers and the formula row's mark.
+		text("=", 0.0, m.row, m.head, false, &tint(0.6));
+		for r in top..=(top + rows).min(model::LAST_ROW) {
+			if sel.rows() && (r0..=r1).contains(&r) {
+				s.append_color(&sel_tint, &rect(0.0, self.row_y(&m, r), m.head, m.row));
+			}
+			text(&r.to_string(), 0.0, self.row_y(&m, r), m.head, true, &tint(0.6));
+		}
+		// Grid lines.
+		let line = tint(0.22);
+		let mut y = 0.0;
+		while y <= height {
+			s.append_color(&line, &rect(0.0, y, width, 1.0));
+			y += m.row;
+		}
+		s.append_color(&tint(0.5), &rect(0.0, 2.0 * m.row, width, 1.0));
+		s.append_color(&line, &rect(m.head, 0.0, 1.0, height));
+		for c in self.left.get()..nspire_doc::apps::COLUMNS {
+			let Some((x, cw)) = self.col_x(&m, c) else { break };
+			if x > width {
+				break;
+			}
+			s.append_color(&line, &rect(x + cw, 0.0, 1.0, height));
+		}
+		// The cursor: a frame around the current cell.
+		let p = sel.cursor;
+		if let (Some(c), true) = (p.column(), p.row >= NAME_ROW)
+			&& let Some((x, cw)) = self.col_x(&m, c)
+			&& (p.row < 1 || (p.row >= top && p.row <= top + rows))
+		{
+			let y = self.row_y(&m, p.row);
+			let b = tint(0.9);
+			for r in [
+				rect(x, y, cw + 1.0, 2.0),
+				rect(x, y + m.row - 1.0, cw + 1.0, 2.0),
+				rect(x, y, 2.0, m.row + 1.0),
+				rect(x + cw - 1.0, y, 2.0, m.row + 1.0),
+			] {
+				s.append_color(&b, &r);
+			}
+		}
+	}
+
+	// ----- selection -----
+
+	/// The selection.
+	pub fn selection(&self) -> Selection {
+		self.sel.get()
+	}
+
+	/// Select and scroll the cursor into view.
+	pub fn select(&self, s: Selection) {
+		self.sel.set(s);
+		let m = self.metrics();
+		let rows = self.visible_rows(&m);
+		let r = s.cursor.row;
+		if r >= 1 {
+			if r < self.top.get() {
+				self.set_top(r);
+			} else if r > self.top.get() + rows - 1 {
+				self.set_top(r - rows + 1);
+			}
+		}
+		if let Some(c) = s.cursor.column() {
+			if c < self.left.get() {
+				self.left.set(c);
+			} else {
+				// Scroll right until the whole column fits.
+				while self.left.get() < c
+					&& self
+						.col_x(&m, c)
+						.is_none_or(|(x, w)| x + w > f64::from(self.grid.width()).max(m.head + w))
+				{
+					self.left.set(self.left.get() + 1);
+				}
+			}
+		}
+		self.keep();
+		self.redraw();
+	}
+
+	fn set_top(&self, top: i32) {
+		self.top.set(top.clamp(1, model::LAST_ROW));
+		self.vbar.adjustment().set_value(f64::from(self.top.get()));
+	}
+
+	fn scroll_by(&self, dcol: i32, drow: i32) {
+		if drow != 0 {
+			self.set_top(self.top.get() + drow);
+		}
+		if dcol != 0 {
+			let left = (self.left.get() as i32 + dcol).clamp(0, nspire_doc::apps::COLUMNS as i32 - 1);
+			self.left.set(left as usize);
+		}
+		self.keep();
+		self.redraw();
+	}
+
+	fn keep(&self) {
+		let (s, t, l) = (self.sel.get(), self.top.get(), self.left.get());
+		KEPT.with_borrow_mut(|k| {
+			k.retain(|(tab, p, ..)| tab.upgrade().is_some() && *p != self.pane);
+			k.push((self.tab.clone(), self.pane, s, t, l));
+		});
+	}
+
+	fn step(&self, dcol: i32, drow: i32, extend: bool) {
+		let mut s = self.sel.get();
+		s.step(dcol, drow, extend);
+		self.select(s);
+	}
+
+	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+		use gdk::Key;
+		let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+		let page = self.visible_rows(&self.metrics());
+		match key {
+			Key::Up | Key::KP_Up => self.step(0, -1, shift),
+			Key::Down | Key::KP_Down => self.step(0, 1, shift),
+			Key::Left | Key::KP_Left => self.step(-1, 0, shift),
+			Key::Right | Key::KP_Right => self.step(1, 0, shift),
+			Key::Page_Up | Key::KP_Page_Up => self.step(0, -page, shift),
+			Key::Page_Down | Key::KP_Page_Down => self.step(0, page, shift),
+			// TI's handheld keys: Ctrl+9 Page Up, Ctrl+3 Page Down.
+			Key::_9 if ctrl => self.step(0, -page, false),
+			Key::_3 if ctrl => self.step(0, page, false),
+			Key::Home if ctrl => self.select(Selection::at(Pos::new(0, 1))),
+			// Tab jumps between the name cell and the data.
+			Key::Tab | Key::ISO_Left_Tab => {
+				let p = self.sel.get().cursor;
+				let col = p.col.max(0);
+				let row = if p.row >= 1 { NAME_ROW } else { 1 };
+				self.select(Selection::at(Pos::new(col, row)));
+			}
+			Key::Return | Key::KP_Enter => self.begin_edit(None),
+			Key::Delete | Key::KP_Delete => self.clear_selection(),
+			Key::BackSpace => {
+				self.clear_selection();
+				self.begin_edit(Some(String::new()));
+			}
+			_ if ctrl || state.contains(gdk::ModifierType::ALT_MASK) => return glib::Propagation::Proceed,
+			_ => match key.to_unicode().filter(|c| !c.is_control()) {
+				Some(c) => self.begin_edit(Some(c.to_string())),
+				None => return glib::Propagation::Proceed,
+			},
+		}
+		glib::Propagation::Stop
+	}
+
+	// ----- editing -----
+
+	/// The text the editor of a cell starts with.
+	fn cell_text(&self, p: Pos) -> String {
+		let sheet = self.sheet.borrow();
+		let Some(col) = p.column().and_then(|c| sheet.columns.get(c)) else {
+			return String::new();
+		};
+		match p.row {
+			NAME_ROW => col.name.clone().unwrap_or_default(),
+			FORMULA_ROW => col.formula.clone().unwrap_or_default(),
+			r => u32::try_from(r)
+				.ok()
+				.and_then(|r| col.cell(r))
+				.map(model::edit_text)
+				.unwrap_or_default(),
+		}
+	}
+
+	/// Edit the cursor's cell in place, starting with `text` (typing) or the cell's own text (Enter).
+	pub fn begin_edit(&self, text: Option<String>) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let p = self.sel.get().cursor;
+		if tab.is_read_only() || p.column().is_none() || p.row < NAME_ROW {
+			return;
+		}
+		self.select(Selection::at(p));
+		let m = self.metrics();
+		let Some((x, w)) = p.column().and_then(|c| self.col_x(&m, c)) else {
+			return;
+		};
+		let mut text = text.unwrap_or_else(|| self.cell_text(p));
+		// TI starts a column formula's edit with its `=`.
+		if p.row == FORMULA_ROW && !text.starts_with('=') {
+			text.insert(0, '=');
+		}
+		self.editing.set(Some(p));
+		self.entry.set_text(&text);
+		self.entry.set_margin_start(x as i32);
+		self.entry.set_margin_top(self.row_y(&m, p.row) as i32);
+		self.entry.set_width_request(w.max(m.row * 3.0) as i32);
+		self.entry.set_visible(true);
+		self.entry.grab_focus();
+		self.entry.set_position(-1);
+	}
+
+	/// Leave the editor, storing what was typed (`store`) or not.
+	pub fn end_edit(&self, store: bool) {
+		let Some(p) = self.editing.take() else { return };
+		let mut text = self.entry.text().to_string();
+		if p.row == FORMULA_ROW && text.trim() == "=" {
+			text.clear();
+		}
+		self.entry.set_visible(false);
+		self.grid.grab_focus();
+		if store && text != self.cell_text(p) {
+			self.store(p, text.trim());
+		}
+	}
+
+	/// Store typed text in a cell: a name, a column formula or a cell entry.
+	fn store(&self, p: Pos, text: &str) {
+		let Some(column) = p.column() else { return };
+		let opt = (!text.is_empty()).then(|| text.to_owned());
+		let edit = match p.row {
+			NAME_ROW => ListsEdit::SetColumnName { column, name: opt },
+			FORMULA_ROW => ListsEdit::SetColumnFormula {
+				column,
+				formula: opt.map(|f| if f.starts_with('=') { f } else { format!("={f}") }),
+			},
+			r => {
+				let row = u32::try_from(r).unwrap_or(1);
+				self.store_cells(vec![(column, row, text.to_owned())], Vec::new());
+				return;
+			}
+		};
+		self.apply(edit);
+	}
+
+	/// Store typed entries (empty text clears a cell) and column formulas (`None` removes one), and compute them
+	/// and every formula that reads them on the problem's engine; all of it goes into the document as one step.
+	fn store_cells(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let mut sheet = self.sheet.borrow().clone();
+		let mut jobs = Vec::new();
+		let mut edits = Vec::new();
+		for (column, formula) in formulas.iter().cloned() {
+			if let Some(col) = sheet.columns.get_mut(column) {
+				col.formula.clone_from(&formula);
+			}
+			edits.push(ListsEdit::SetColumnFormula { column, formula });
+		}
+		for (column, row, text) in &entries {
+			let Some(col) = sheet.columns.get_mut(*column) else {
+				continue;
+			};
+			col.cells.retain(|c| c.row != *row);
+			match model::entry(text) {
+				Some(formula) => {
+					// Shown, and read by the next entry, until the engine's value arrives.
+					col.cells.push(nspire_doc::apps::Cell {
+						row: *row,
+						formula: formula.clone(),
+						data: model::literal(text).unwrap_or_default(),
+					});
+					jobs.push(model::Job::Cell(*column, *row, formula));
+				}
+				None => edits.push(ListsEdit::ClearCell {
+					column: *column,
+					row: *row,
+				}),
+			}
+		}
+		let changed: Vec<(usize, u32)> = entries.iter().map(|(c, r, _)| (*c, *r)).collect();
+		for (c, r) in model::dependents(&sheet, &changed) {
+			if let Some(cell) = model::cell(&sheet, c, r) {
+				jobs.push(model::Job::Cell(c, r, cell.formula.clone()));
+			}
+		}
+		// ponytail: one pass; cells that read a recomputed formula column wait for their own next edit.
+		let mut columns: Vec<usize> = formulas.iter().filter(|f| f.1.is_some()).map(|f| f.0).collect();
+		let touched: Vec<usize> = changed.iter().map(|c| c.0).chain(columns.iter().copied()).collect();
+		columns.extend(model::column_dependents(&sheet, &touched));
+		columns.dedup();
+		for c in columns {
+			if let Some(f) = sheet.columns[c].formula.clone() {
+				jobs.push(model::Job::Column(c, f));
+			}
+		}
+		let names: Vec<(usize, String)> = sheet
+			.columns
+			.iter()
+			.enumerate()
+			.filter_map(|(i, c)| Some((i, c.name.clone()?)))
+			.collect();
+		let values: std::collections::HashMap<(usize, u32), String> = sheet
+			.columns
+			.iter()
+			.enumerate()
+			.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x.data.clone())))
+			.collect();
+		*self.sheet.borrow_mut() = sheet;
+		self.redraw();
+		let settings = tab.doc.borrow().display_settings();
+		let cas = tab.cas(self.pane.problem);
+		let (weak, tab, pane) = (self.weak(), self.tab.clone(), self.pane);
+		// The result goes into the document even when the view is gone by then (page changed).
+		glib::spawn_future_local(async move {
+			let results = cas
+				.call(move |c| model::compute(c, &names, jobs, values, &settings))
+				.await;
+			let (Some(tab), Some(results)) = (tab.upgrade(), results) else {
+				return;
+			};
+			let view = weak.upgrade().map(ListsView).filter(|v| !v.detached.get());
+			match results {
+				Ok(more) => {
+					edits.extend(more);
+					commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits);
+				}
+				Err(msg) => {
+					if let Some(v) = &view {
+						v.reload(&tab);
+					}
+					if let Some(w) = tab.window() {
+						dialogs::show_error(w.win.upcast_ref(), msg);
+					}
+				}
+			}
+		});
+	}
+
+	/// Delete: empties every cell of the selection, as one step.
+	pub fn clear_selection(&self) {
+		let sel = self.sel.get();
+		let (c0, c1, r0, r1) = sel.rect();
+		let sheet = self.sheet.borrow().clone();
+		let (mut cells, mut formulas) = (Vec::new(), Vec::new());
+		for (c, col) in sheet.columns.iter().enumerate() {
+			if !(c0..=c1).contains(&(c as i32)) {
+				continue;
+			}
+			for cell in &col.cells {
+				if (r0..=r1).contains(&i32::try_from(cell.row).unwrap_or(i32::MAX)) {
+					cells.push((c, cell.row, String::new()));
+				}
+			}
+			if r0 <= FORMULA_ROW && FORMULA_ROW <= r1 && col.formula.is_some() && !sel.columns() {
+				formulas.push((c, None));
+			}
+		}
+		// The formulas that read the cleared cells compute again.
+		self.store_cells(cells, formulas);
+	}
+
+	// ----- rows and columns -----
+
+	/// Insert a row (whole rows selected) or a column (whole columns selected) before the selection, else a cell.
+	pub fn insert(&self) {
+		let s = self.sel.get();
+		let (c0, _, r0, _) = s.rect();
+		let sheet = self.sheet.borrow().clone();
+		// TI asks before data leaves column Z or row 2500.
+		let (edit, lost) = if s.columns() {
+			let z = sheet.columns.last();
+			let lost = z.is_some_and(|z| z.name.is_some() || z.formula.is_some() || !z.cells.is_empty());
+			(
+				ListsEdit::InsertColumn { at: c0.max(0) as usize },
+				lost.then_some(TOO_MANY_COLUMNS),
+			)
+		} else {
+			let Some(at) = u32::try_from(r0).ok().filter(|&r| r >= 1) else {
+				return;
+			};
+			let column = (!s.rows()).then_some(c0.max(0) as usize);
+			let lost = sheet
+				.columns
+				.iter()
+				.enumerate()
+				.any(|(i, c)| column.is_none_or(|k| k == i) && c.cell(nspire_doc::apps::MAX_ROWS).is_some());
+			(
+				ListsEdit::InsertRows { column, at, count: 1 },
+				lost.then_some(TOO_MANY_ROWS),
+			)
+		};
+		let Some((title, message)) = lost else {
+			self.apply(edit);
+			return;
+		};
+		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
+			return;
+		};
+		let weak = self.weak();
+		glib::spawn_future_local(async move {
+			let yes = dialogs::ask(&win, title, message, &["Yes", "No"], 0).await == Some(0);
+			if let (true, Some(v)) = (yes, weak.upgrade().map(ListsView)) {
+				v.apply(edit);
+			}
+		});
+	}
+
+	/// Delete the selected rows, columns or cells (the cells below move up).
+	pub fn delete(&self) {
+		let s = self.sel.get();
+		let (c0, c1, r0, r1) = s.rect();
+		let edits: Vec<ListsEdit> = if s.columns() {
+			(c0..=c1)
+				.rev()
+				.map(|c| ListsEdit::DeleteColumn { at: c as usize })
+				.collect()
+		} else {
+			let Some(at) = u32::try_from(r0).ok().filter(|&r| r >= 1) else {
+				return;
+			};
+			let count = u32::try_from(r1 - r0 + 1).unwrap_or(1);
+			if s.rows() {
+				vec![ListsEdit::DeleteRows {
+					column: None,
+					at,
+					count,
+				}]
+			} else {
+				(c0..=c1)
+					.map(|c| ListsEdit::DeleteRows {
+						column: Some(c as usize),
+						at,
+						count,
+					})
+					.collect()
+			}
+		};
+		self.apply_all("Delete", edits);
+		let mut s = s;
+		s.anchor = s.cursor;
+		self.select(s);
+	}
+
+	fn context_menu(&self, x: f64, y: f64) {
+		let s = self.sel.get();
+		let m = gio::Menu::new();
+		let (insert, delete) = if s.columns() {
+			("Insert Column", "Delete Column")
+		} else if s.rows() {
+			("Insert Row", "Delete Row")
+		} else {
+			("Insert Cell", "Delete Cell")
+		};
+		m.append(Some(insert), Some("sheet.insert"));
+		m.append(Some(delete), Some("sheet.delete"));
+		let group = gio::SimpleActionGroup::new();
+		for (name, f) in [
+			("insert", ListsView::insert as fn(&ListsView)),
+			("delete", ListsView::delete),
+		] {
+			let a = gio::SimpleAction::new(name, None);
+			let weak = self.weak();
+			a.connect_activate(move |_, _| {
+				if let Some(v) = weak.upgrade() {
+					f(&ListsView(v));
+				}
+			});
+			group.add_action(&a);
+		}
+		self.root.insert_action_group("sheet", Some(&group));
+		let pop = gtk::PopoverMenu::from_model(Some(&m));
+		pop.set_parent(&self.overlay);
+		pop.set_has_arrow(false);
+		pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+		pop.connect_closed(|p| {
+			let p = p.clone();
+			glib::idle_add_local_once(move || p.unparent());
+		});
+		pop.popup();
+	}
+
+	// ----- the document -----
+
+	fn apply(&self, edit: ListsEdit) {
+		self.apply_all("Edit Spreadsheet", vec![edit]);
+	}
+
+	fn apply_all(&self, label: &str, edits: Vec<ListsEdit>) {
+		if let Some(tab) = self.tab.upgrade() {
+			commit(&tab, self.pane, Some(self), label, edits);
+		}
+	}
+
+	/// Read the page again from the document.
+	fn reload(&self, tab: &DocTab) {
+		if let Ok(App::Lists(s)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			*self.sheet.borrow_mut() = s;
+		}
+		self.redraw();
+	}
+
+	/// The page as the view shows it.
+	pub fn sheet(&self) -> Spreadsheet {
+		self.sheet.borrow().clone()
+	}
+
+	/// Give the keyboard to the grid.
+	pub fn focus(&self) {
+		self.grid.grab_focus();
+	}
+
+	/// Store a cell still being edited.
+	pub fn flush(&self) {
+		if !self.detached.get() && self.editing.get().is_some() {
+			self.end_edit(true);
+		}
+	}
+
+	/// The page is re-rendered: this view never stores again.
+	pub fn detach(&self) {
+		self.detached.set(true);
+	}
+}
+
+/// Apply `edits` to the page as one step; `view`, when it still shows the page, reads it back (the others render
+/// again from the change).
+fn commit(tab: &DocTab, pane: PaneId, view: Option<&ListsView>, label: &str, edits: Vec<ListsEdit>) {
+	if tab.is_read_only() || edits.is_empty() {
+		return;
+	}
+	let edits = edits.into_iter().map(|edit| Edit::Lists { pane, edit }).collect();
+	if tab.transaction(label, edits, view.map(|_| pane), false) {
+		if let Some(v) = view {
+			v.reload(tab);
+		}
+	} else if let Some(v) = view {
+		v.reload(tab);
+	}
+}

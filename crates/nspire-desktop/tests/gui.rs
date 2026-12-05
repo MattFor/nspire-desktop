@@ -10,6 +10,7 @@
 mod common;
 mod frame;
 mod graphs;
+mod lists;
 mod notes;
 mod qa;
 mod utilities;
@@ -3974,6 +3975,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		),
 		("editor_notes_chem_box", editor_notes_chem_box),
 		("editor_notes_actions", editor_notes_actions),
+		("editor_lists", lists::editor_lists),
 		("editor_corpus", editor_corpus),
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),

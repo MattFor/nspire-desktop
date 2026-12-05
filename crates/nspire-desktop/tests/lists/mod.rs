@@ -1,0 +1,102 @@
+//! Lists & Spreadsheet GUI cases (pulled into `gui.rs`).
+
+use super::*;
+use nspire_desktop::model::lists::{NAME_ROW, Pos};
+use nspire_doc::apps::Spreadsheet;
+
+fn stored(t: &DocTab) -> Result<Spreadsheet, String> {
+	match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Lists(s)) => Ok(s),
+		other => Err(format!("{other:?}")),
+	}
+}
+
+fn data(s: &Spreadsheet, col: usize) -> Vec<(u32, String)> {
+	s.columns[col].cells.iter().map(|c| (c.row, c.data.clone())).collect()
+}
+
+/// A new page from the application list; typing into cells, a column name, moving with the arrows, Delete,
+/// rows and columns inserted and deleted, a column resized, and undo and redo of all of it.
+pub fn editor_lists(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	focus_main(c)?;
+	c.wait("Press menu page", || w.action_enabled("insert-lists"))?;
+	c.h.xdotool(&["key", "4"])?;
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	check(v.selection().cursor == Pos::new(0, 1), || {
+		format!("{:?}", v.selection())
+	})?;
+	focus_main(c)?;
+	type_keys(c, "1\r2\r3\r")?;
+	c.wait("column A", || {
+		stored(&t).is_ok_and(|s| data(&s, 0) == [(1, "1".into()), (2, "2".into()), (3, "3".into())])
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 0))))?;
+	check(v.selection().cursor == Pos::new(0, 4), || {
+		format!("{:?}", v.selection())
+	})?;
+	// Up to the name cell: a name.
+	for _ in 0..5 {
+		c.h.xdotool(&["key", "Up"])?;
+	}
+	c.h.pump(50);
+	check(v.selection().cursor == Pos::new(0, NAME_ROW), || {
+		format!("{:?}", v.selection())
+	})?;
+	type_keys(c, "xs\r")?;
+	c.wait("name", || {
+		stored(&t).is_ok_and(|s| s.columns[0].name.as_deref() == Some("xs"))
+	})?;
+	// Enter left the name cell for the formula cell. B1 and B2, then Delete on B1.
+	check(v.selection().cursor == Pos::new(0, 0), || {
+		format!("{:?}", v.selection())
+	})?;
+	c.h.xdotool(&["key", "Right", "Down"])?;
+	type_keys(c, "\"abc\"\r7\r")?;
+	c.wait("column B", || stored(&t).is_ok_and(|s| s.columns[1].cells.len() == 2))?;
+	c.h.shot("lists-1-typed.png")?;
+	c.h.xdotool(&["key", "Up", "Up", "Delete"])?;
+	c.wait("B1 cleared", || {
+		stored(&t).is_ok_and(|s| data(&s, 1) == [(2, "7".into())])
+	})?;
+	// Whole row 1: insert a row before it; column A moves down.
+	c.h.xdotool(&["key", "Left", "Left"])?;
+	c.h.pump(50);
+	check(v.selection().rows(), || format!("{:?}", v.selection()))?;
+	v.insert();
+	c.wait("row inserted", || {
+		stored(&t).is_ok_and(|s| s.columns[0].cells[0].row == 2)
+	})?;
+	v.delete();
+	c.wait("row deleted", || {
+		stored(&t).is_ok_and(|s| s.columns[0].cells[0].row == 1)
+	})?;
+	// Whole column A: insert a column; the named list moves to B.
+	c.h.xdotool(&["key", "Right", "Up", "Up", "Up"])?;
+	c.h.pump(50);
+	check(v.selection().columns(), || format!("{:?}", v.selection()))?;
+	v.insert();
+	c.wait("column inserted", || {
+		stored(&t).is_ok_and(|s| s.columns[1].name.as_deref() == Some("xs"))
+	})?;
+	c.h.shot("lists-2-columns.png")?;
+	t.undo();
+	c.wait("undo", || {
+		stored(&t).is_ok_and(|s| s.columns[0].name.as_deref() == Some("xs"))
+	})?;
+	t.redo();
+	c.wait("redo", || {
+		stored(&t).is_ok_and(|s| s.columns[1].name.as_deref() == Some("xs"))
+	})?;
+	let v = t.lists_view().ok_or("lists after redo")?;
+	check(v.selection().columns(), || {
+		format!("selection kept: {:?}", v.selection())
+	})?;
+	keep_sample(&t, "lists-grid")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

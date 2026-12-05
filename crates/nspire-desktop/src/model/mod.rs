@@ -14,6 +14,7 @@ pub mod graphsmenu;
 pub mod handhelds;
 pub mod keypad;
 pub mod listing;
+pub mod lists;
 pub mod mathbox;
 pub mod names;
 pub mod osupdate;

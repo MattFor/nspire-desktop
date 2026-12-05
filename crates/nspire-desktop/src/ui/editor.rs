@@ -13,7 +13,7 @@ use nspire_doc::apps::{App, AppKind, NewApp};
 use nspire_doc::{Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
 
 use super::window::{WeakWindow, Window};
-use super::{calc, dialogs, graphs, notes, preview, python};
+use super::{calc, dialogs, graphs, lists, notes, preview, python};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
 
@@ -42,6 +42,7 @@ enum View {
 	Python(python::EditorView),
 	Shell(python::ShellView),
 	Graphs(graphs::GraphsView),
+	Lists(lists::ListsView),
 	Other(gtk::Widget),
 }
 
@@ -53,6 +54,7 @@ impl View {
 			View::Python(v) => v.root.clone().upcast(),
 			View::Shell(v) => v.root.clone().upcast(),
 			View::Graphs(v) => v.root.clone().upcast(),
+			View::Lists(v) => v.root.clone().upcast(),
 			View::Other(w) => w.clone(),
 		}
 	}
@@ -63,6 +65,7 @@ impl View {
 			View::Calc(v) => v.flush(),
 			View::Notes(v) => v.flush(),
 			View::Python(v) => v.flush(),
+			View::Lists(v) => v.flush(),
 			_ => {}
 		}
 	}
@@ -73,6 +76,7 @@ impl View {
 			View::Calc(v) => v.detach(),
 			View::Notes(v) => v.detach(),
 			View::Python(v) => v.detach(),
+			View::Lists(v) => v.detach(),
 			_ => {}
 		}
 	}
@@ -718,6 +722,7 @@ impl DocTab {
 				Ok(App::PythonEditor(p)) => View::Python(python::EditorView::new(self, id, &p)),
 				Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
+				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s)),
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};
@@ -779,6 +784,7 @@ impl DocTab {
 			}
 			Some(View::Shell(v)) => v.focus(),
 			Some(View::Graphs(v)) => v.focus(),
+			Some(View::Lists(v)) => v.focus(),
 			_ => {}
 		}
 	}
@@ -799,6 +805,7 @@ impl DocTab {
 		for (key, label, action) in [
 			("1", "Add Calculator", "win.insert-calculator"),
 			("2", "Add Graphs", "win.insert-graphs"),
+			("4", "Add Lists & Spreadsheet", "win.insert-lists"),
 			("6", "Add Notes", "win.insert-notes"),
 			("A", "Add Python", "win.insert-python"),
 		] {
@@ -820,6 +827,7 @@ impl DocTab {
 			let action = match key.to_unicode().map(|c| c.to_ascii_lowercase()) {
 				Some('1') => "insert-calculator",
 				Some('2') => "insert-graphs",
+				Some('4') => "insert-lists",
 				Some('6') => "insert-notes",
 				Some('a') => "insert-python",
 				_ => return glib::Propagation::Proceed,
@@ -1220,6 +1228,14 @@ impl DocTab {
 	pub fn notes_view(&self) -> Option<notes::NotesView> {
 		match self.views.borrow().get(self.active.get()) {
 			Some(View::Notes(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	/// The Lists & Spreadsheet view of the active pane.
+	pub fn lists_view(&self) -> Option<lists::ListsView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Lists(v)) => Some(v.clone()),
 			_ => None,
 		}
 	}

@@ -1,0 +1,641 @@
+//! Lists & Spreadsheet without widgets: the cursor and selection as TI moves them, what a cell shows and what its
+//! editor starts with, and what a typed entry stores.
+
+use std::collections::HashMap;
+
+use nspire_cas::{Cas, Definition};
+use nspire_doc::apps::{COLUMNS, Cell, ListsEdit, MAX_ROWS, Spreadsheet};
+use nspire_math::format::DisplaySettings;
+
+/// The whole column is selected (Up from the name cell).
+pub const COLUMN_ROW: i32 = -2;
+/// The top cell: column letter and list name.
+pub const NAME_ROW: i32 = -1;
+/// The column formula cell (`◆`).
+pub const FORMULA_ROW: i32 = 0;
+/// The last data row.
+pub const LAST_ROW: i32 = MAX_ROWS as i32;
+/// The whole row is selected (Left from column A).
+pub const ROW_COL: i32 = -1;
+const LAST_COL: i32 = COLUMNS as i32 - 1;
+
+/// A cell position: column from 0 (or [`ROW_COL`]) and row from 1 (or one of the header rows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pos {
+	/// Column index.
+	pub col: i32,
+	/// Row.
+	pub row: i32,
+}
+
+impl Pos {
+	/// A position.
+	pub const fn new(col: i32, row: i32) -> Pos {
+		Pos { col, row }
+	}
+
+	/// The data row from 1, if this is a data cell.
+	pub fn data_row(self) -> Option<u32> {
+		u32::try_from(self.row).ok().filter(|&r| r >= 1 && self.col >= 0)
+	}
+
+	/// The column index, if a column is addressed.
+	pub fn column(self) -> Option<usize> {
+		usize::try_from(self.col).ok()
+	}
+}
+
+/// The cursor and, for a range, the cell where Shift selection started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selection {
+	/// Where the keyboard is.
+	pub cursor: Pos,
+	/// The other corner of the range (equal to `cursor` for one cell).
+	pub anchor: Pos,
+}
+
+impl Default for Selection {
+	fn default() -> Self {
+		Selection::at(Pos::new(0, 1))
+	}
+}
+
+impl Selection {
+	/// One cell.
+	pub fn at(p: Pos) -> Selection {
+		Selection { cursor: p, anchor: p }
+	}
+
+	/// Whole columns are selected.
+	pub fn columns(&self) -> bool {
+		self.cursor.row == COLUMN_ROW
+	}
+
+	/// Whole rows are selected.
+	pub fn rows(&self) -> bool {
+		self.cursor.col == ROW_COL
+	}
+
+	/// The selected rectangle: first and last column, first and last row. Whole columns span rows 1 to 2500,
+	/// whole rows columns A to Z.
+	pub fn rect(&self) -> (i32, i32, i32, i32) {
+		let (a, c) = (self.anchor, self.cursor);
+		let (mut c0, mut c1) = (a.col.min(c.col), a.col.max(c.col));
+		let (mut r0, mut r1) = (a.row.min(c.row), a.row.max(c.row));
+		if self.columns() {
+			(r0, r1) = (1, LAST_ROW);
+		}
+		if self.rows() {
+			(c0, c1) = (0, LAST_COL);
+		}
+		(c0, c1, r0, r1)
+	}
+
+	/// Whether a cell is in the selection.
+	pub fn contains(&self, p: Pos) -> bool {
+		let (c0, c1, r0, r1) = self.rect();
+		(c0..=c1).contains(&p.col) && (r0..=r1).contains(&p.row)
+	}
+
+	/// An arrow key: Up from the name cell selects the column, Left from column A the row; any other key on such a
+	/// selection goes back to a cell. With `extend` (Shift) the anchor stays and a selection stays in its kind.
+	pub fn step(&mut self, dcol: i32, drow: i32, extend: bool) {
+		let mut p = self.cursor;
+		if extend {
+			p.col = (p.col + dcol).clamp(if self.rows() { ROW_COL } else { 0 }, LAST_COL);
+			let top = if self.columns() {
+				COLUMN_ROW
+			} else {
+				1.min(self.anchor.row)
+			};
+			p.row = (p.row + drow).clamp(top, LAST_ROW);
+			if self.columns() {
+				p.row = COLUMN_ROW;
+			}
+			if self.rows() {
+				p.col = ROW_COL;
+			}
+			self.cursor = p;
+			return;
+		}
+		if self.columns() {
+			// From a selected column: Down goes back to its name cell, Left and Right move the selection.
+			p = if drow > 0 {
+				Pos::new(p.col, NAME_ROW)
+			} else {
+				Pos::new((p.col + dcol).clamp(0, LAST_COL), COLUMN_ROW)
+			};
+		} else if self.rows() {
+			p = if dcol > 0 {
+				Pos::new(0, p.row)
+			} else {
+				Pos::new(ROW_COL, (p.row + drow).clamp(1, LAST_ROW))
+			};
+		} else {
+			p.row = (p.row + drow).clamp(COLUMN_ROW, LAST_ROW);
+			p.col += dcol;
+			if p.col < 0 {
+				// Only a data row can be selected whole.
+				p.col = if p.row >= 1 { ROW_COL } else { 0 };
+			}
+			p.col = p.col.min(LAST_COL);
+		}
+		*self = Selection::at(p);
+	}
+}
+
+/// What a cell shows: its value in the document's display format (the value is stored in full precision); a
+/// string without its quotes.
+pub fn shown(data: &str, settings: &DisplaySettings) -> String {
+	match data.strip_prefix('"').and_then(|d| d.strip_suffix('"')) {
+		Some(s) if !s.contains('"') => s.to_owned(),
+		_ => nspire_math::parse(data).map_or_else(
+			|_| data.to_owned(),
+			|n| nspire_math::to_linear(&nspire_math::format::format_result(&n, settings)),
+		),
+	}
+}
+
+/// The text a cell's editor starts with: the value when the cell only stores it (`=0.5` holding `0.5`), else
+/// the formula.
+pub fn edit_text(cell: &Cell) -> String {
+	match cell.formula.strip_prefix('=') {
+		Some(f) if f == cell.data => f.to_owned(),
+		_ => cell.formula.clone(),
+	}
+}
+
+/// The formula a typed cell entry stores: the text as typed (TI 6.3 stores `1` as formula `1`, `=a1*2` with its
+/// `=`); `None` empties the cell. Its value comes from the engine ([`compute`]).
+pub fn entry(text: &str) -> Option<String> {
+	Some(text.trim()).filter(|t| !t.is_empty()).map(str::to_owned)
+}
+
+/// The value of an entry that is a plain number or string, as typed (minus signs as TI's U+2212).
+pub fn literal(text: &str) -> Option<String> {
+	let t = text.trim();
+	let quoted = t.len() >= 2 && t.starts_with('"') && t.ends_with('"') && !t[1..t.len() - 1].contains('"');
+	let number = t.replace('−', "-").parse::<f64>().is_ok_and(f64::is_finite)
+		&& !t.contains(|c: char| c.is_ascii_alphabetic() && c != 'E' && c != 'e');
+	(quoted || number).then(|| t.replace('-', "−"))
+}
+
+/// The column's cell in data row `row`, if stored.
+pub fn cell(sheet: &Spreadsheet, col: usize, row: u32) -> Option<&Cell> {
+	sheet.columns.get(col)?.cell(row)
+}
+
+/// The last data row with a stored cell (0 for an empty page).
+pub fn last_row(sheet: &Spreadsheet) -> u32 {
+	sheet
+		.columns
+		.iter()
+		.flat_map(|c| c.cells.iter().map(|x| x.row))
+		.max()
+		.unwrap_or(0)
+}
+
+/// TI's column letter of index `i`.
+pub fn letter(i: usize) -> String {
+	Spreadsheet::column_letter(i)
+}
+
+/// A reference in a formula: one cell, a range of cells, or a whole column (`a[]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ref {
+	/// `a1`, `$a$1`.
+	Cell(usize, u32),
+	/// `a1:b3`, corners in any order.
+	Range(usize, u32, usize, u32),
+	/// `a[]`.
+	Column(usize),
+}
+
+/// A cell reference at the start of `s` (`$a$1`): column, row and its length in bytes.
+fn cell_ref(s: &str) -> Option<(usize, u32, usize)> {
+	let b = s.as_bytes();
+	let mut i = usize::from(b.first() == Some(&b'$'));
+	let col = b.get(i).filter(|c| c.is_ascii_alphabetic())?.to_ascii_lowercase() - b'a';
+	i += 1;
+	i += usize::from(b.get(i) == Some(&b'$'));
+	let start = i;
+	while b.get(i).is_some_and(u8::is_ascii_digit) {
+		i += 1;
+	}
+	let row: u32 = s.get(start..i)?.parse().ok()?;
+	// `a1x` is a name, not a reference.
+	if row == 0 || row > MAX_ROWS || b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+		return None;
+	}
+	Some((usize::from(col), row, i))
+}
+
+/// Rewrites a formula with every reference replaced by `value(reference)`; `'name` loses its quote mark (a
+/// variable, not a cell). Strings are left alone. Returns the text and the references in order.
+pub fn substitute(formula: &str, mut value: impl FnMut(Ref) -> String) -> (String, Vec<Ref>) {
+	let text = formula.trim().strip_prefix('=').unwrap_or(formula.trim());
+	let (mut out, mut refs, mut i) = (String::with_capacity(text.len()), Vec::new(), 0);
+	let mut prev: Option<char> = None;
+	while i < text.len() {
+		let rest = &text[i..];
+		let c = rest.chars().next().unwrap_or(' ');
+		let name_char = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+		if c == '"' {
+			let end = rest[1..].find('"').map_or(rest.len(), |j| j + 2);
+			out.push_str(&rest[..end]);
+			i += end;
+			prev = Some('"');
+			continue;
+		}
+		if c == '\'' {
+			// `'name` is a variable, never a cell (`'f2`): copied without its quote mark.
+			let name: String = rest[1..]
+				.chars()
+				.take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+				.collect();
+			out.push_str(&name);
+			i += 1 + name.len();
+			prev = Some('a');
+			continue;
+		}
+		if !name_char(prev) && (c == '$' || c.is_ascii_alphabetic()) {
+			if let Some(col) = rest
+				.strip_prefix(c)
+				.filter(|r| r.starts_with("[]"))
+				.and(c.is_ascii_alphabetic().then_some(c))
+			{
+				let r = Ref::Column(usize::from(col.to_ascii_lowercase() as u8 - b'a'));
+				out.push_str(&value(r));
+				refs.push(r);
+				i += 3;
+				prev = Some(']');
+				continue;
+			}
+			if let Some((col, row, n)) = cell_ref(rest) {
+				let (r, n) = match rest[n..].strip_prefix(':').and_then(cell_ref) {
+					Some((c2, r2, m)) => (Ref::Range(col, row, c2, r2), n + 1 + m),
+					None => (Ref::Cell(col, row), n),
+				};
+				out.push_str(&value(r));
+				refs.push(r);
+				i += n;
+				prev = Some('0');
+				continue;
+			}
+		}
+		out.push(c);
+		prev = Some(c);
+		i += c.len_utf8();
+	}
+	(out, refs)
+}
+
+impl Ref {
+	/// Whether the reference reads any cell of the column.
+	pub fn reads_column(self, col: usize) -> bool {
+		match self {
+			Ref::Cell(c, _) | Ref::Column(c) => c == col,
+			Ref::Range(c0, _, c1, _) => (c0.min(c1)..=c0.max(c1)).contains(&col),
+		}
+	}
+
+	/// Whether the reference reads the cell.
+	pub fn reads(self, col: usize, row: u32) -> bool {
+		match self {
+			Ref::Cell(c, r) => c == col && r == row,
+			Ref::Range(c0, r0, c1, r1) => {
+				(c0.min(c1)..=c0.max(c1)).contains(&col) && (r0.min(r1)..=r0.max(r1)).contains(&row)
+			}
+			Ref::Column(c) => c == col,
+		}
+	}
+}
+
+/// The cells to compute again after `changed` cells changed, each after the cells it reads: formula cells that
+/// read a changed cell, then the ones that read those. Cells in a cycle are left out.
+pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<(usize, u32)> {
+	let formulas: Vec<((usize, u32), Vec<Ref>)> = sheet
+		.columns
+		.iter()
+		.enumerate()
+		.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x)))
+		.filter(|(_, x)| x.formula.starts_with('='))
+		.map(|(at, x)| (at, substitute(&x.formula, |_| String::new()).1))
+		.filter(|(_, refs)| !refs.is_empty())
+		.collect();
+	let mut dirty: Vec<(usize, u32)> = changed.to_vec();
+	let mut todo: Vec<(usize, u32)> = Vec::new();
+	let mut i = 0;
+	while i < dirty.len() {
+		let (c, r) = dirty[i];
+		for (at, refs) in &formulas {
+			if refs.iter().any(|x| x.reads(c, r)) && !dirty.contains(at) {
+				dirty.push(*at);
+				todo.push(*at);
+			}
+		}
+		i += 1;
+	}
+	// Order: a cell is ready once no other pending cell is one it reads.
+	let mut order = Vec::new();
+	while !todo.is_empty() {
+		let ready = todo.iter().position(|at| {
+			let refs = &formulas.iter().find(|(a, _)| a == at).map(|(_, r)| r);
+			todo.iter()
+				.all(|o| o == at || !refs.is_some_and(|refs| refs.iter().any(|x| x.reads(o.0, o.1))))
+		});
+		match ready {
+			Some(k) => order.push(todo.remove(k)),
+			None => break,
+		}
+	}
+	order
+}
+
+/// The text a reference stands for in an expression: a value in brackets, a list for a range or column, `_` for
+/// an empty cell.
+fn ref_value(r: Ref, values: &HashMap<(usize, u32), String>) -> String {
+	let one = |c: usize, row: u32| match values.get(&(c, row)).filter(|v| !v.is_empty()) {
+		Some(v) => format!("({v})"),
+		None => "_".to_owned(),
+	};
+	match r {
+		Ref::Cell(c, row) => one(c, row),
+		Ref::Range(c0, r0, c1, r1) => {
+			let items: Vec<String> = (r0.min(r1)..=r0.max(r1))
+				.flat_map(|row| (c0.min(c1)..=c0.max(c1)).map(move |c| (c, row)))
+				.map(|(c, row)| one(c, row))
+				.collect();
+			format!("{{{}}}", items.join(","))
+		}
+		Ref::Column(c) => {
+			let last = values.keys().filter(|k| k.0 == c).map(|k| k.1).max().unwrap_or(0);
+			let items: Vec<String> = (1..=last).map(|row| one(c, row)).collect();
+			format!("{{{}}}", items.join(","))
+		}
+	}
+}
+
+/// Something to compute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+	/// A cell and its formula.
+	Cell(usize, u32, String),
+	/// A column formula.
+	Column(usize, String),
+}
+
+/// Formula columns other than `changed` whose formula reads a cell of a changed column, or its list name.
+pub fn column_dependents(sheet: &Spreadsheet, changed: &[usize]) -> Vec<usize> {
+	let names: Vec<String> = changed
+		.iter()
+		.filter_map(|&k| sheet.columns.get(k)?.name.as_deref().map(str::to_lowercase))
+		.collect();
+	let mut out = Vec::new();
+	for (i, col) in sheet.columns.iter().enumerate() {
+		let Some(f) = col.formula.as_deref().filter(|_| !changed.contains(&i)) else {
+			continue;
+		};
+		let (_, refs) = substitute(f, |_| String::new());
+		let reads = refs.iter().any(|r| changed.iter().any(|&k| r.reads_column(k)))
+			|| f.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+				.any(|w| names.contains(&w.to_lowercase()));
+		if reads {
+			out.push(i);
+		}
+	}
+	out
+}
+
+/// Computes in order on `cas`: each formula with its references replaced by the values so far. A cell's value is
+/// the engine's full-precision result or its error text; a column formula fills the column from row 1 and fails
+/// as a whole. Before a column formula, the `names` of columns are defined as their lists so far.
+pub fn compute(
+	cas: &mut impl Cas,
+	names: &[(usize, String)],
+	jobs: Vec<Job>,
+	mut values: HashMap<(usize, u32), String>,
+	settings: &DisplaySettings,
+) -> Result<Vec<ListsEdit>, String> {
+	let mut out = Vec::new();
+	for job in jobs {
+		let formula = match &job {
+			Job::Cell(_, _, f) => f.clone(),
+			Job::Column(_, f) => {
+				for (c, name) in names {
+					if let Ok(n) = nspire_math::parse(&ref_value(Ref::Column(*c), &values)) {
+						let _ = cas.define(name, Definition::Value(n), settings);
+					}
+				}
+				f.clone()
+			}
+		};
+		let (text, _) = substitute(&formula, |r| ref_value(r, &values));
+		let result = nspire_math::parse(&text)
+			.map_err(|e| format!("Error: {}", e.message))
+			.and_then(|n| cas.evaluate(&n, settings).map_err(|e| e.display()))
+			.map(|o| nspire_math::to_linear(&o.full));
+		match job {
+			Job::Cell(column, row, formula) => {
+				let data = result.unwrap_or_else(|e| e);
+				values.insert((column, row), data.clone());
+				out.push(ListsEdit::SetCell {
+					column,
+					cell: Cell { row, formula, data },
+				});
+			}
+			Job::Column(column, _) => {
+				let value = result?;
+				// ponytail: a statistics command (`QuadReg …`) gives Done; TI's results table waits for slice 6, so
+				// the column keeps what it shows.
+				if value == "Done" {
+					continue;
+				}
+				let items = if value.starts_with('{') {
+					nspire_doc::apps::list_items(&value).unwrap_or_default()
+				} else {
+					vec![value.clone()]
+				};
+				values.retain(|k, _| k.0 != column);
+				values.extend((1..).zip(&items).map(|(row, v)| ((column, row), v.trim().to_owned())));
+				out.push(ListsEdit::SetColumnValues { column, values: items });
+			}
+		}
+	}
+	Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use nspire_doc::apps::{Column, ColumnKind};
+
+	#[test]
+	fn computes_cells_and_columns() {
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		let values: HashMap<(usize, u32), String> = [((0, 1), "3".into()), ((0, 2), "4".into())].into();
+		let names = [(0, "xs".to_owned())];
+		let jobs = vec![
+			Job::Cell(1, 1, "=$a$1*2+a2".into()),
+			Job::Cell(1, 2, "=b1+1".into()),
+			Job::Column(2, "=xs*2".into()),
+			Job::Column(3, "=b[]+c1".into()),
+		];
+		let out = compute(&mut cas, &names, jobs, values, &s).unwrap();
+		let cell = |row: u32, f: &str, d: &str| Cell {
+			row,
+			formula: f.into(),
+			data: d.into(),
+		};
+		assert_eq!(
+			out,
+			[
+				ListsEdit::SetCell {
+					column: 1,
+					cell: cell(1, "=$a$1*2+a2", "10")
+				},
+				ListsEdit::SetCell {
+					column: 1,
+					cell: cell(2, "=b1+1", "11")
+				},
+				ListsEdit::SetColumnValues {
+					column: 2,
+					values: vec!["6".into(), "8".into()]
+				},
+				ListsEdit::SetColumnValues {
+					column: 3,
+					values: vec!["16".into(), "17".into()]
+				},
+			]
+		);
+		// A failing column formula fails as a whole.
+		assert!(compute(&mut cas, &names, vec![Job::Column(2, "=1+".into())], HashMap::new(), &s).is_err());
+		// A command (Done) leaves the column as it is.
+		let done = compute(
+			&mut cas,
+			&names,
+			vec![Job::Column(2, "=Define zz=5".into())],
+			HashMap::new(),
+			&s,
+		);
+		assert_eq!(done, Ok(Vec::new()));
+	}
+
+	#[test]
+	fn dependents_in_order() {
+		let cell = |row: u32, f: &str| Cell {
+			row,
+			formula: f.into(),
+			data: String::new(),
+		};
+		let col = |cells: Vec<Cell>| Column {
+			kind: ColumnKind::Cell,
+			name: None,
+			formula: None,
+			cells,
+			width: 72,
+		};
+		let sheet = Spreadsheet {
+			columns: vec![
+				col(vec![cell(1, "=1"), cell(2, "=b1+1"), cell(3, "=a3")]),
+				col(vec![cell(1, "=a1*2"), cell(2, "=sum(a1:a2)")]),
+			],
+		};
+		// b1 reads a1; a2 reads b1; b2 reads a1:a2, so it waits for a2.
+		assert_eq!(dependents(&sheet, &[(0, 1)]), [(1, 1), (0, 2), (1, 2)]);
+		// a3 reads itself: a cycle, left out.
+		assert!(dependents(&sheet, &[(0, 3)]).is_empty());
+	}
+
+	#[test]
+	fn references() {
+		let (t, refs) = substitute("=$a$1*2+b10-sum(a1:c3)+'xs+\"a1\"+a[]+a1x", |r| match r {
+			Ref::Cell(c, row) => format!("<{c},{row}>"),
+			Ref::Range(..) => "<range>".into(),
+			Ref::Column(c) => format!("<col {c}>"),
+		});
+		assert_eq!(t, "<0,1>*2+<1,10>-sum(<range>)+xs+\"a1\"+<col 0>+a1x");
+		assert_eq!(
+			refs,
+			[
+				Ref::Cell(0, 1),
+				Ref::Cell(1, 10),
+				Ref::Range(0, 1, 2, 3),
+				Ref::Column(0)
+			]
+		);
+		assert_eq!(substitute("x2501+a0", |_| "?".into()).0, "x2501+a0");
+		// Getting Started's column formula reads lists and defines f2: no references in it.
+		let gs = "=QuadReg('xcoord,'ycoord,1 ): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat2.";
+		let (t, refs) = substitute(gs, |_| "?".into());
+		assert_eq!(
+			t,
+			"QuadReg(xcoord,ycoord,1 ): CopyVar Stat.RegEqn,f2: CopyVar Stat., Stat2."
+		);
+		assert!(refs.is_empty());
+	}
+
+	#[test]
+	fn arrows_move_like_ti() {
+		let mut s = Selection::default();
+		s.step(0, -1, false);
+		assert_eq!(s.cursor, Pos::new(0, FORMULA_ROW));
+		s.step(0, -1, false);
+		assert_eq!(s.cursor, Pos::new(0, NAME_ROW));
+		s.step(0, -1, false);
+		assert!(s.columns());
+		assert_eq!(s.rect(), (0, 0, 1, LAST_ROW));
+		s.step(1, 0, true);
+		assert_eq!(s.rect(), (0, 1, 1, LAST_ROW));
+		s.step(0, 1, false);
+		assert_eq!(s.cursor, Pos::new(1, NAME_ROW));
+		// Left from column A of a data row selects the row; Right goes back to A.
+		let mut s = Selection::at(Pos::new(0, 3));
+		s.step(-1, 0, false);
+		assert!(s.rows());
+		assert_eq!(s.rect(), (0, LAST_COL, 3, 3));
+		s.step(0, 1, true);
+		assert_eq!(s.rect(), (0, LAST_COL, 3, 4));
+		s.step(1, 0, false);
+		assert_eq!(s.cursor, Pos::new(0, 4));
+		// The header rows have no row selection; edges clamp.
+		let mut s = Selection::at(Pos::new(0, FORMULA_ROW));
+		s.step(-1, 0, false);
+		assert_eq!(s.cursor, Pos::new(0, FORMULA_ROW));
+		let mut s = Selection::at(Pos::new(LAST_COL, LAST_ROW));
+		s.step(1, 1, false);
+		assert_eq!(s.cursor, Pos::new(LAST_COL, LAST_ROW));
+		// A Shift range keeps its anchor.
+		let mut s = Selection::at(Pos::new(1, 2));
+		s.step(1, 0, true);
+		s.step(0, 2, true);
+		assert_eq!(s.rect(), (1, 2, 2, 4));
+		assert!(s.contains(Pos::new(2, 3)) && !s.contains(Pos::new(0, 3)));
+	}
+
+	#[test]
+	fn cell_texts() {
+		let c = |f: &str, d: &str| Cell {
+			row: 1,
+			formula: f.into(),
+			data: d.into(),
+		};
+		assert_eq!(edit_text(&c("=0.5", "0.5")), "0.5");
+		assert_eq!(edit_text(&c("=a1*2", "2")), "=a1*2");
+		let s = DisplaySettings::default();
+		assert_eq!(shown("\"Title\"", &s), "Title");
+		assert_eq!(shown("−4.8986173004293", &s), "−4.89862");
+		assert_eq!(letter(25), "Z");
+		assert_eq!(entry(" 1/3 ").as_deref(), Some("1/3"));
+		assert_eq!(edit_text(&c("1", "1")), "1");
+		assert_eq!(entry("=a1").as_deref(), Some("=a1"));
+		assert_eq!(entry("  "), None);
+		assert_eq!(literal("-5").as_deref(), Some("−5"));
+		assert_eq!(literal("1.5E3").as_deref(), Some("1.5E3"));
+		assert_eq!(literal("\"abc\"").as_deref(), Some("\"abc\""));
+		for t in ["1/3", "qq", "inf", "nan", "\"a\"b\""] {
+			assert_eq!(literal(t), None, "{t}");
+		}
+	}
+}
