@@ -268,6 +268,7 @@ impl DocTab {
 			let w = t.window();
 			match key {
 				_ if tab && ctrl => {
+					t.unselect_app();
 					let back = key == Key::ISO_Left_Tab || state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
 					t.cycle_pane(if back { -1 } else { 1 })
 				}
@@ -332,6 +333,26 @@ impl DocTab {
 				self.place_content();
 				self.focus_page();
 			}
+		}
+	}
+
+	/// The status bar's Boldness, the document's `boldnessFactor` in percent (TI's default 150).
+	pub fn boldness(&self) -> u32 {
+		self.doc
+			.borrow()
+			.setting("boldnessFactor")
+			.and_then(|v| v.trim().parse().ok())
+			.unwrap_or(150)
+	}
+
+	/// Store Boldness in the document, as TI does.
+	// ponytail: stored only; how TI draws it was not observable (an empty page). Scale the Computer preview once seen.
+	pub fn set_boldness(&self, percent: u32) {
+		if !self.is_read_only() {
+			self.apply(Edit::SetSetting {
+				name: "boldnessFactor".into(),
+				value: percent.to_string(),
+			});
 		}
 	}
 
@@ -499,6 +520,8 @@ impl DocTab {
 	/// Edit ▸ Page Layout ▸ Select Application (Ctrl+K): the active application's frame turns dark, and Ctrl+C
 	/// copies the application. A key other than Ctrl+C, or a click, ends the selection.
 	pub fn select_app(&self) {
+		// The page takes the keys, so Ctrl+C reaches it from wherever Ctrl+K was pressed.
+		self.focus_page();
 		if let Some(f) = self.frames.borrow().get(self.active.get()) {
 			f.add_css_class("selected-app");
 			self.app_selected.set(true);

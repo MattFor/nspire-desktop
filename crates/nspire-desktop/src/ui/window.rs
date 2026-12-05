@@ -32,6 +32,9 @@ struct Status {
 	settings: gtk::Button,
 	angle: gtk::Label,
 	zoom: gtk::MenuButton,
+	zoom_fit: gtk::ToggleButton,
+	boldness: gtk::MenuButton,
+	boldness_label: gtk::Label,
 	doc_items: gtk::Box,
 	handheld: gtk::Label,
 	battery: gtk::Label,
@@ -167,6 +170,22 @@ fn menu(sections: &[gio::Menu]) -> gio::Menu {
 }
 
 /// View ▸ Zoom: TI's percentages and Fit.
+/// The Boldness range in percent **\[inferred\]**: TI's list did not open in the session that saw its 10 % steps.
+const BOLDNESS: (u32, u32) = (100, 200);
+
+fn boldness_menu() -> gio::Menu {
+	let m = gio::Menu::new();
+	for b in (BOLDNESS.0..=BOLDNESS.1).step_by(10) {
+		m.append(Some(&format!("{b}%")), Some(&format!("win.boldness::{b}")));
+	}
+	m
+}
+
+/// The fit toggle's state for zoom state `zoom` (`fit` or a percent).
+fn zoom_fit_state(zoom: &str) -> bool {
+	zoom == "fit"
+}
+
 fn zoom_menu() -> gio::Menu {
 	let m = gio::Menu::new();
 	for z in super::zoom::ZOOMS {
@@ -240,6 +259,27 @@ fn split_button(button: &gtk::Button, tooltip: &str, menu: &gio::Menu) -> gtk::B
 			.build(),
 	);
 	b
+}
+
+/// A status bar `−` or `+` step button.
+fn status_step(label: &str, tooltip: &str, action: &str) -> gtk::Button {
+	gtk::Button::builder()
+		.label(label)
+		.tooltip_text(tooltip)
+		.action_name(action)
+		.css_classes(["flat", "status-button"])
+		.focus_on_click(false)
+		.build()
+}
+
+/// The next zoom or boldness from `percent` by TI's 10 % step, down (`-1`) or up, within `range`.
+pub fn step10(percent: u32, dir: i32, range: (u32, u32)) -> u32 {
+	let next = if dir < 0 {
+		(percent - 1) / 10 * 10
+	} else {
+		(percent / 10 + 1) * 10
+	};
+	next.clamp(range.0, range.1)
 }
 
 fn status_label() -> gtk::Label {
@@ -471,8 +511,25 @@ impl Window {
 				.css_classes(["status-button"])
 				.tooltip_text("Zoom")
 				.build(),
+			zoom_fit: gtk::ToggleButton::builder()
+				.icon_name("zoom-fit-best-symbolic")
+				.action_name("win.zoom-fit")
+				.tooltip_text("Zoom to Fit")
+				.css_classes(["flat", "status-button"])
+				.build(),
+			boldness: gtk::MenuButton::builder()
+				.menu_model(&boldness_menu())
+				.has_frame(false)
+				.css_classes(["status-button"])
+				.tooltip_text("Boldness")
+				.build(),
+			boldness_label: gtk::Label::new(Some("Boldness:")),
 			doc_items: doc_items.clone(),
-			handheld: status_label(),
+			// Gives way in a narrow window, after the empty part under the sidebar.
+			handheld: gtk::Label::builder()
+				.xalign(0.0)
+				.ellipsize(gtk::pango::EllipsizeMode::End)
+				.build(),
 			battery: status_label(),
 			storage: status_label(),
 			separators: [
@@ -502,6 +559,14 @@ impl Window {
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		doc_items.append(&gtk::Label::new(Some("Zoom:")));
 		doc_items.append(&status.zoom);
+		doc_items.append(&status_step("\u{2212}", "Zoom Out", "win.zoom-out"));
+		doc_items.append(&status_step("+", "Zoom In", "win.zoom-in"));
+		doc_items.append(&status.zoom_fit);
+		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		doc_items.append(&status.boldness_label);
+		doc_items.append(&status.boldness);
+		doc_items.append(&status_step("\u{2212}", "Less Bold", "win.boldness-down"));
+		doc_items.append(&status_step("+", "Bolder", "win.boldness-up"));
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		doc_items.set_visible(false);
 		statusbar.append(&doc_items);
@@ -731,6 +796,7 @@ impl Window {
 			file_convert,
 			section(&[item("Print...", "win.print", Some("<Control>p"))]),
 			file_settings,
+			section(&[item("View Copyright Information", "win.copyright", None)]),
 			file_recent,
 			section(&[item("Exit", "win.quit", Some("<Alt>F4"))]),
 		]);
@@ -967,6 +1033,9 @@ impl Window {
 				return;
 			};
 			a.set_state(&v.to_variant());
+			if let Some(fit) = w.actions.borrow().get("zoom-fit") {
+				fit.set_state(&(v == "fit").to_variant());
+			}
 			let percent = v.parse().ok();
 			w.config.borrow_mut().set_zoom(percent);
 			for t in w.tabs() {
@@ -976,6 +1045,42 @@ impl Window {
 		});
 		self.win.add_action(&zoom);
 		self.actions.borrow_mut().insert("zoom", zoom);
+		// The status bar's − and + step 10 %, as TI's; the fit toggle keeps the zoom shown when it goes off.
+		let shown = |w: &Window| w.current_tab().and_then(|t| t.zoom_shown()).unwrap_or(150);
+		let range = (super::zoom::ZOOMS[0], super::zoom::ZOOMS[super::zoom::ZOOMS.len() - 1]);
+		for (name, dir) in [("zoom-out", -1), ("zoom-in", 1)] {
+			self.add_action(name, move |w| {
+				w.activate_with("zoom", &step10(shown(w), dir, range).to_string());
+			});
+		}
+		let fit = gio::SimpleAction::new_stateful("zoom-fit", None, &zoom_fit_state(&state).to_variant());
+		let weak = self.downgrade();
+		fit.connect_activate(move |a, _| {
+			if let Some(w) = weak.upgrade() {
+				let on = a.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
+				let to = if on { shown(&w).to_string() } else { "fit".to_owned() };
+				w.activate_with("zoom", &to);
+			}
+		});
+		self.win.add_action(&fit);
+		self.actions.borrow_mut().insert("zoom-fit", fit);
+		let boldness = gio::SimpleAction::new("boldness", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		boldness.connect_activate(move |_, p| {
+			if let (Some(w), Some(v)) = (weak.upgrade(), p.and_then(|p| p.get::<String>()?.parse().ok())) {
+				if let Some(t) = w.current_tab() {
+					t.set_boldness(v);
+				}
+				w.zoom_shown();
+			}
+		});
+		self.win.add_action(&boldness);
+		self.actions.borrow_mut().insert("boldness", boldness);
+		for (name, dir) in [("boldness-down", -1), ("boldness-up", 1)] {
+			self.add_doc_action(name, move |w, t| {
+				w.activate_with("boldness", &step10(t.boldness(), dir, BOLDNESS).to_string());
+			});
+		}
 		// Tools ▸ Refresh Libraries: reads the library documents again once the app has libraries.
 		self.add_action("refresh-libraries", |_| {});
 		self.add_doc_action("cut-page", |w, t| w.cut_page(t));
@@ -1454,6 +1559,9 @@ impl Window {
 			super::print::after_paint(t.root.upcast_ref(), move || {
 				tab.capture_page().map(|shot| w.add_capture(shot)).is_some()
 			});
+		});
+		self.add_doc_action("copyright", |w, t| {
+			super::copyright::show(&w.win, &t.doc.borrow().rights());
 		});
 		self.add_doc_action("print", |w, t| {
 			let t = t.clone();
@@ -2401,6 +2509,13 @@ impl Window {
 			.as_ref()
 			.map_or((nspire_doc::Layout::SINGLE, 0, None), DocTab::layout_info);
 		let size = tab.as_ref().map(|t| t.doc.borrow().page_size_kind());
+		let zoom = !self.tiled() && tab.as_ref().is_some_and(|t| t.zoom_shown().is_some());
+		// TI enables Boldness in the Computer preview only.
+		let boldness = !self.tiled()
+			&& editable
+			&& tab
+				.as_ref()
+				.is_some_and(|t| t.preview() == nspire_doc::PageSize::Computer);
 		let enable = [
 			("ce-open", sel.len() == 1),
 			(
@@ -2446,11 +2561,14 @@ impl Window {
 				editable && size == Some(nspire_doc::PageSize::Handheld),
 			),
 			("preview", doc),
+			("boldness", boldness),
+			("boldness-down", boldness),
+			("boldness-up", boldness),
 			// TI enables Zoom in the Handheld preview only.
-			(
-				"zoom",
-				!self.tiled() && tab.as_ref().is_some_and(|t| t.zoom_shown().is_some()),
-			),
+			("zoom", zoom),
+			("zoom-out", zoom),
+			("zoom-in", zoom),
+			("zoom-fit", zoom),
 			// The library code that fills this in is not written yet.
 			("refresh-libraries", false),
 			("select-all", true),
@@ -2459,6 +2577,8 @@ impl Window {
 			("capture", handheld),
 			("capture-page", doc),
 			("print", doc),
+			("copyright", doc),
+			("tiles", doc),
 			("install-os", handheld),
 			("check-os-update", handheld),
 			("handheld-info", handheld),
@@ -2550,6 +2670,14 @@ impl Window {
 		let a = self.actions.borrow().get(name).cloned();
 		if let Some(a) = a {
 			a.activate(None);
+		}
+	}
+
+	/// Activate `win.<name>` with the string parameter `param`.
+	pub fn activate_with(&self, name: &str, param: &str) {
+		let a = self.actions.borrow().get(name).cloned();
+		if let Some(a) = a {
+			a.activate(Some(&param.to_variant()));
 		}
 	}
 
@@ -2726,6 +2854,10 @@ impl Window {
 		}
 		self.release_focus(tab.root.upcast_ref());
 		self.tiles.remove(self, tab);
+		if self.tiled() && self.docs.borrow().len() == 1 {
+			// No tiles left: back to the tabs, where the Handheld page is.
+			self.set_tiles(false);
+		}
 		if let Some(n) = self.notebook.page_num(&tab.holder) {
 			self.notebook.remove_page(Some(n));
 		}
@@ -2852,10 +2984,19 @@ impl Window {
 
 	/// The status bar's Zoom: the current document's magnification, insensitive outside the Handheld preview.
 	pub fn zoom_shown(&self) {
-		let shown = self.current_tab().and_then(|t| t.zoom_shown());
+		let tab = self.current_tab();
+		let shown = tab.as_ref().and_then(|t| t.zoom_shown());
 		self.status.zoom.set_sensitive(shown.is_some() && !self.tiled());
 		let percent = shown.or_else(|| self.config.borrow().zoom()).unwrap_or(150);
 		self.status.zoom.set_label(&format!("{percent}%"));
+		let computer = tab
+			.as_ref()
+			.is_some_and(|t| t.preview() == nspire_doc::PageSize::Computer);
+		self.status.boldness_label.set_sensitive(computer && !self.tiled());
+		self.status.boldness.set_sensitive(computer && !self.tiled());
+		self.status
+			.boldness
+			.set_label(&format!("{}%", tab.map_or(150, |t| t.boldness())));
 	}
 
 	fn on_page_switched(&self, n: u32) {
@@ -2992,4 +3133,19 @@ fn list_computer(dir: &Path) -> std::io::Result<Vec<Row>> {
 		});
 	}
 	Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::step10;
+
+	#[test]
+	fn status_steps() {
+		// TI 6.3: Fit 313 % → 310 → 300, then 300 → 310 → 320; Boldness 150 → 160 and back.
+		let r = (100, 500);
+		assert_eq!((step10(313, -1, r), step10(310, -1, r)), (310, 300));
+		assert_eq!((step10(300, 1, r), step10(310, 1, r)), (310, 320));
+		assert_eq!((step10(150, 1, r), step10(160, -1, r)), (160, 150));
+		assert_eq!((step10(100, -1, r), step10(500, 1, r)), (100, 500));
+	}
 }

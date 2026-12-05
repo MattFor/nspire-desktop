@@ -307,6 +307,22 @@ pub struct Properties {
 	pub date: Option<String>,
 }
 
+/// One entry of `Document.xml/rights` (File ▸ View Copyright Information): a `copyright` notice, or a
+/// `publicdomain` mark (which has no year or owner). TI's own documents carry one or more.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rights {
+	/// `publicdomain` rather than `copyright`.
+	pub public_domain: bool,
+	/// `author`.
+	pub author: String,
+	/// `year`, empty when not given.
+	pub year: String,
+	/// `owner`, the copyright holder.
+	pub owner: String,
+	/// `comments`.
+	pub comments: String,
+}
+
 /// A TI-Nspire document being edited.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -508,6 +524,26 @@ impl Document {
 			saved_by: get("swver"),
 			date: get("date"),
 		})
+	}
+
+	/// The `rights` entries, in document order; none in a new document.
+	pub fn rights(&self) -> Vec<Rights> {
+		let Some(r) = self.doc_xml.root.child("rights") else {
+			return Vec::new();
+		};
+		r.elements()
+			.filter(|e| matches!(e.local_name(), "copyright" | "publicdomain"))
+			.map(|e| {
+				let get = |k: &str| e.child(k).map(Element::text).unwrap_or_default();
+				Rights {
+					public_domain: e.local_name() == "publicdomain",
+					author: get("author"),
+					year: get("year"),
+					owner: get("owner"),
+					comments: get("comments"),
+				}
+			})
+			.collect()
 	}
 
 	/// The page size in pixels the content was laid out for (`cardIntendedData`), when recorded.

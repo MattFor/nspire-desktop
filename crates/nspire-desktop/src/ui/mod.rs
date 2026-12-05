@@ -7,6 +7,7 @@
 
 mod calc;
 mod capture;
+mod copyright;
 mod dialogs;
 mod docsettings;
 mod dragout;

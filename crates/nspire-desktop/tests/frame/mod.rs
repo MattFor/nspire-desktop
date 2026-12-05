@@ -654,9 +654,21 @@ pub(super) fn frame_tiles(c: &Ctx) -> Result<(), String> {
 	check(label().as_deref() == Some("Show Documents in Tiles"), || {
 		format!("{:?}", label())
 	})?;
-	w.activate("close-document");
+	// Closing the last tile goes back to the tabs, where the Handheld page is.
+	w.activate("tiles");
+	c.wait("tiles again", || w.tiled())?;
+	let tile = first.root.parent().ok_or("no tile")?;
+	find_tooltip::<gtk::Button>(&tile, "Close")
+		.ok_or("no Close")?
+		.emit_clicked();
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
+	if open == 0 {
+		check(!w.tiled() && !w.action_enabled("tiles"), || {
+			"tiles with no document".into()
+		})?;
+	}
+	w.set_tiles(false);
 	Ok(())
 }
 
@@ -676,6 +688,11 @@ pub(super) fn frame_select_app(c: &Ctx) -> Result<(), String> {
 	c.wait("selected", || t.app_selected())?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("unselected", || !t.app_selected())?;
+	// Ctrl+Tab moves to another application, so the mark goes.
+	c.h.xdotool(&["key", "ctrl+k"])?;
+	c.wait("selected", || t.app_selected())?;
+	c.h.xdotool(&["key", "ctrl+Tab"])?;
+	c.wait("unselected by Ctrl+Tab", || !t.app_selected())?;
 	c.h.xdotool(&["key", "ctrl+k"])?;
 	c.wait("selected again", || t.app_selected())?;
 	c.h.pump(200);
@@ -729,4 +746,105 @@ pub(super) fn frame_narrow_window(c: &Ctx) -> Result<(), String> {
 	check(width <= 960, || format!("the smallest window is {width} px wide"))?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+pub(super) fn frame_copyright(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	// A document with one copyright entry, as TI writes them.
+	let new = nspire_doc::Document::new(nspire_doc::NewApp::Notes);
+	let mut pkg = nspire_tns::Package::read(&new.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><doc ver=\"1.0\"><settings><ddig>7</ddig></settings>\
+		<rights><copyright><author>A. Teacher</author><year>2024</year><owner></owner><comments></comments>\
+		</copyright></rights><nps>1</nps></doc>";
+	pkg.entries[0] = nspire_tns::RawEntry::new_xml("Document.xml", xml, None).map_err(|e| e.to_string())?;
+	let path = c.docs.join("frame-rights.tns");
+	std::fs::write(&path, pkg.write().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path.clone());
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	w.activate("copyright");
+	let (_, text) = c.h.dialog("Copyright Information", 20)?;
+	c.h.shot("frame-copyright.png")?;
+	for want in [
+		"A. Teacher",
+		"2024",
+		"MIT licence",
+		"not affiliated",
+		"Giac",
+		"MicroPython",
+	] {
+		check(text.contains(want), || format!("no {want:?} in {text}"))?;
+	}
+	check(!text.contains("Owner"), || "an empty field shows".into())?;
+	c.h.answer("Copyright Information", "Close")?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+	// A document without a record says so.
+	w.activate("new-handheld");
+	c.wait("new", || w.document_titles().len() == open + 1)?;
+	w.activate("copyright");
+	let text = c.h.answer("Copyright Information", "Close")?;
+	check(text.contains("no copyright record"), || text.clone())?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+pub(super) fn frame_status_zoom(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let state = |name: &str| {
+		w.win
+			.lookup_action(name)
+			.and_then(|a| a.state())
+			.map(|s| s.print(false).to_string())
+			.unwrap_or_default()
+	};
+	w.activate_with("zoom", "fit");
+	c.h.pump(300);
+	let fit = t.zoom_shown().ok_or("no zoom")?;
+	check(state("zoom-fit") == "true", || state("zoom-fit"))?;
+	// − from Fit: the multiple of 10 below; + again from there.
+	w.activate("zoom-out");
+	c.wait("zoom out", || t.zoom_shown() == Some((fit - 1) / 10 * 10))?;
+	check(state("zoom-fit") == "false", || state("zoom-fit"))?;
+	w.activate("zoom-in");
+	c.wait("zoom in", || t.zoom_shown() == Some((fit - 1) / 10 * 10 + 10))?;
+	// The fit toggle: back to Fit, then off again at the zoom shown.
+	w.activate("zoom-fit");
+	c.wait("fit", || state("zoom") == "'fit'")?;
+	c.h.pump(300);
+	let shown = t.zoom_shown().ok_or("no zoom")?;
+	w.activate("zoom-fit");
+	c.wait("fixed", || state("zoom") == format!("'{shown}'"))?;
+	w.activate_with("zoom", "fit");
+	// Boldness: Computer preview only, stored in the document.
+	check(!w.action_enabled("boldness-up"), || {
+		"Boldness enabled in the Handheld preview".into()
+	})?;
+	w.activate_with("preview", "computer");
+	c.wait("computer", || w.action_enabled("boldness-up"))?;
+	check(!w.action_enabled("zoom-in"), || {
+		"Zoom enabled in the Computer preview".into()
+	})?;
+	let before = t.boldness();
+	w.activate("boldness-up");
+	c.wait("bolder", || t.boldness() == step(before))?;
+	c.h.pump(200);
+	c.h.shot("frame-status-boldness.png")?;
+	w.activate("undo");
+	c.wait("undone", || t.boldness() == before)?;
+	w.activate_with("preview", "handheld");
+	w.activate("close-document");
+	if c.h.window("Save Document").is_some() {
+		c.h.answer("Save Document", "No")?;
+	}
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn step(b: u32) -> u32 {
+	(b / 10 + 1) * 10
 }

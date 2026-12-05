@@ -1556,3 +1556,28 @@ fn copy_and_paste_one_application() {
 	while other.undo().is_some() {}
 	assert_eq!(other.save().unwrap(), fresh);
 }
+
+#[test]
+fn rights_records() {
+	let new = Document::new(NewApp::Notes);
+	assert!(new.rights().is_empty());
+	let mut pkg = nspire_tns::Package::read(&new.save().unwrap()).unwrap();
+	let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><doc ver=\"1.0\"><settings><ddig>7</ddig></settings>\
+		<rights><copyright><author>A. Teacher</author><year>2024</year><owner>School</owner><comments>For class</comments>\
+		</copyright><publicdomain><author>B. Writer</author><comments></comments></publicdomain></rights><nps>1</nps></doc>";
+	pkg.entries[0] = nspire_tns::RawEntry::new_xml("Document.xml", xml, None).unwrap();
+	let doc = Document::open(&pkg.write().unwrap()).unwrap();
+	let r = doc.rights();
+	assert_eq!(r.len(), 2);
+	assert_eq!(
+		r[0],
+		nspire_doc::Rights {
+			public_domain: false,
+			author: "A. Teacher".into(),
+			year: "2024".into(),
+			owner: "School".into(),
+			comments: "For class".into(),
+		}
+	);
+	assert!(r[1].public_domain && r[1].author == "B. Writer" && r[1].year.is_empty());
+}
