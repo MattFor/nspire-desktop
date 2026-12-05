@@ -607,6 +607,7 @@ mod tests {
 				caption: None,
 				expressions: Vec::new(),
 				world: None,
+				lines: false,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),

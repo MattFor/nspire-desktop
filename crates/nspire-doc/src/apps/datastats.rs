@@ -24,10 +24,11 @@ pub struct DataStats {
 impl DataStats {
 	/// The plot type of the first plot.
 	pub fn kind(&self) -> Option<PlotKind> {
-		self.plots
-			.first()
-			.and_then(|p| p.plot_type)
-			.and_then(PlotKind::from_code)
+		let p = self.plots.first()?;
+		match PlotKind::from_code(p.plot_type?)? {
+			PlotKind::Scatter if p.lines => Some(PlotKind::XyLine),
+			k => Some(k),
+		}
 	}
 
 	/// The case plot's caption: the list whose values label the cases.
@@ -59,6 +60,8 @@ pub struct Plot {
 	pub expressions: Vec<String>,
 	/// `MinWorldX`, `MaxWorldX`, `MinWorldY`, `MaxWorldY` (caches TI does not always refresh).
 	pub world: Option<[f64; 4]>,
+	/// `LineBetweenPoints`: a scatter plot drawn as an X-Y line plot.
+	pub lines: bool,
 }
 
 /// One axis.
@@ -83,6 +86,10 @@ pub enum PlotKind {
 	Box,
 	/// Normal Probability Plot (6).
 	NormalProbability,
+	/// Scatter Plot (0).
+	Scatter,
+	/// X-Y Line Plot: a scatter plot with `LineBetweenPoints` 1.
+	XyLine,
 }
 
 impl PlotKind {
@@ -94,7 +101,13 @@ impl PlotKind {
 			PlotKind::Histogram => 2,
 			PlotKind::Box => 3,
 			PlotKind::NormalProbability => 6,
+			PlotKind::Scatter | PlotKind::XyLine => 0,
 		}
+	}
+
+	/// Plots of two numeric lists.
+	pub fn two_lists(self) -> bool {
+		matches!(self, PlotKind::Scatter | PlotKind::XyLine)
 	}
 
 	/// The kind of a number.
@@ -105,6 +118,7 @@ impl PlotKind {
 			PlotKind::Histogram,
 			PlotKind::Box,
 			PlotKind::NormalProbability,
+			PlotKind::Scatter,
 		]
 		.into_iter()
 		.find(|k| k.code() == n)
@@ -113,7 +127,7 @@ impl PlotKind {
 	/// `PlotType`'s text: the number after `>`, except 1 for the normal probability plot (as TI writes it).
 	fn text(self) -> &'static str {
 		match self {
-			PlotKind::Case => ">0",
+			PlotKind::Case | PlotKind::Scatter | PlotKind::XyLine => ">0",
 			PlotKind::Dot | PlotKind::NormalProbability => ">1",
 			PlotKind::Histogram => ">2",
 			PlotKind::Box => ">3",
@@ -125,6 +139,8 @@ impl PlotKind {
 		match self {
 			PlotKind::Histogram => 40,
 			PlotKind::NormalProbability => 61,
+			// ponytail: TI sizes the band to the widest y label; 48 fits two-digit labels.
+			PlotKind::Scatter | PlotKind::XyLine => 48,
 			_ if split => 41,
 			_ => 20,
 		}
@@ -145,7 +161,7 @@ pub struct AxisVar {
 pub struct PlotSpec {
 	/// The numeric list on the x axis (`None`: the case plot).
 	pub x: Option<AxisVar>,
-	/// A string list on the y axis that splits the plot by category.
+	/// The list on the y axis: a string list splits the plot by category, a numeric one makes a scatter plot.
 	pub y: Option<AxisVar>,
 	/// The plot type.
 	pub kind: PlotKind,
@@ -220,6 +236,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				caption: ns.text(p, "Caption"),
 				expressions: exprs.into_iter().map(Element::text).collect(),
 				world,
+				lines: ns.text(p, "LineBetweenPoints").is_some_and(|t| t.trim() == "1"),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -363,6 +380,7 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 		PlotKind::Dot | PlotKind::Box => numeric(&spec.x) && spec.y.as_ref().is_none_or(|y| !y.categories.is_empty()),
 		PlotKind::Histogram => numeric(&spec.x) && spec.y.is_none() && spec.bins.is_some(),
 		PlotKind::NormalProbability => numeric(&spec.x) && spec.y.is_none() && spec.normal.is_some(),
+		PlotKind::Scatter | PlotKind::XyLine => numeric(&spec.x) && numeric(&spec.y),
 	};
 	let names_ok = [&spec.x, &spec.y]
 		.into_iter()
@@ -426,7 +444,12 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		insert(graph, ns, e, &["right"]);
 	}
 	if let Some(y) = &spec.y {
-		let e = attr_element(ns, "YAttr", &y.name, ("2", "YAxis"), ("6", "SplitNominal"));
+		let role = if y.categories.is_empty() {
+			("2", "SecondaryNumeric")
+		} else {
+			("6", "SplitNominal")
+		};
+		let e = attr_element(ns, "YAttr", &y.name, ("2", "YAxis"), role);
 		insert(graph, ns, e, &["right", "XAttr"]);
 	}
 	let kind = spec.kind;
@@ -455,7 +478,8 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	// TI sorts the rows of a split box plot (it writes 1 on saving one).
 	let sorted = kind == PlotKind::Box && spec.y.is_some();
 	put(plot, ns, "sortOrder", if sorted { "1" } else { "0" }, &["right"]);
-	if let [h, v] = shown.as_slice() {
+	// A scatter plot leaves them (TI keeps the new page's 0 to 1).
+	if let (false, [h, v]) = (kind.two_lists(), shown.as_slice()) {
 		if matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some() {
 			put(plot, ns, "MinWorldX", &h[0], &["sortOrder"]);
 			put(plot, ns, "MaxWorldX", &h[1], &["MinWorldX"]);
@@ -465,8 +489,17 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 			put(plot, ns, "MaxWorldY", &v[1], &["MinWorldY"]);
 		}
 	}
-	for old in ["WhiskerType", "Histogram", "PlotElement"] {
+	for old in ["WhiskerType", "Histogram", "PlotElement", "LineBetweenPoints"] {
 		remove(plot, ns, old);
+	}
+	if kind.two_lists() {
+		let lines = if kind == PlotKind::XyLine { "1" } else { "0" };
+		insert(
+			plot,
+			ns,
+			ns.text_element("LineBetweenPoints", lines),
+			&["ShowMoveableLine"],
+		);
 	}
 	let extra = match kind {
 		PlotKind::Box => Some(ns.text_element("WhiskerType", "1")),
@@ -479,6 +512,24 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	}
 	let inst = need(plot, ns, "PlotInstance")?;
 	inst.set_attr("type", &kind.code().to_string());
+	inst.self_closing = false;
+	inst.children = if kind.two_lists() {
+		let flag = |local: &str| {
+			Element::new(&ns.name(local))
+				.attr_with("value", "0")
+				.attr_with("name", "false")
+				.closed()
+		};
+		let at = Element::new(&ns.name("LegendLocation"))
+			.attr_with("x", "0")
+			.attr_with("y", "0")
+			.closed();
+		[flag("ShowLegend"), at, flag("LegendHasDragged")]
+			.map(Node::Element)
+			.into()
+	} else {
+		Vec::new()
+	};
 	let mut axes: Vec<&mut Element> = graph
 		.children
 		.iter_mut()
@@ -528,11 +579,12 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		if frequency { "1" } else { "0" },
 		&["LockedZero"],
 	);
-	let ticks = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability);
+	let ticks = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || kind.two_lists();
 	put(v, ns, "TicsEnabled", if ticks { "1" } else { "0" }, &["FrequencyAxis"]);
 	let modes = match kind {
 		PlotKind::Histogram => ["0", "0", "0"],
 		PlotKind::NormalProbability => ["3", "4", "4"],
+		PlotKind::Scatter | PlotKind::XyLine => ["3", "3", "5"],
 		_ => ["3", "3", "3"],
 	};
 	put(v, ns, "ScaleMode", modes[0], &["TicsEnabled"]);
@@ -572,6 +624,9 @@ mod tests {
 			categories: Vec::new(),
 		})
 	}
+
+	/// The lower ends of the axes of run 3's scatter plot, as TI wrote them.
+	const TI_LOW: [&str; 2] = ["9.999999999999997E-00002", "6.999999999999999E-00001"];
 
 	/// TI's page after each step of run 1 (tns-format 7.8): the edit on one step's page gives the next one.
 	#[test]
@@ -629,6 +684,36 @@ mod tests {
 			let mut w = widget(ti(from));
 			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
 			assert_eq!(dg_widget(&w), dg_widget(&widget(ti(to))), "{from} to {to}");
+		}
+		// Run 3: a scatter plot of a1 and b1 and the same plot as an X-Y line plot.
+		let scatter = PlotSpec {
+			x: num("a1"),
+			y: num("b1"),
+			kind: PlotKind::Scatter,
+			x_range: parse_number(TI_LOW[0]).map(|lo| [lo, 10.9]),
+			y_range: parse_number(TI_LOW[1]).map(|lo| [lo, 16.3]),
+			bins: None,
+			normal: None,
+		};
+		let line = PlotSpec {
+			kind: PlotKind::XyLine,
+			..scatter.clone()
+		};
+		let three = |n: u32| match n {
+			31 => include_str!("../../tests/datastats/ti-31.xml"),
+			_ => include_str!("../../tests/datastats/ti-32.xml"),
+		};
+		for (from, to, spec) in [(31, 32, line), (32, 31, scatter)] {
+			let mut w = widget(three(from));
+			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
+			// TI's last digit of these comes from its pixel mapping: compare them as numbers.
+			let mut want = dg_widget(&widget(three(to)));
+			for t in TI_LOW {
+				want = want.replace(t, &dg_number(parse_number(t).expect("number")));
+			}
+			assert_eq!(dg_widget(&w), want, "{from} to {to}");
+			let kind = if to == 32 { PlotKind::XyLine } else { PlotKind::Scatter };
+			assert_eq!(read(&w, &ns).kind(), Some(kind));
 		}
 		let page = read(&widget(ti(15)), &ns);
 		assert_eq!(page.kind(), Some(PlotKind::NormalProbability));
