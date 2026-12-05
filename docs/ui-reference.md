@@ -2103,7 +2103,9 @@ Observed 2026-12-05 on a Handheld page with default settings. Labels as shown; `
 
 **Entry line [TI].** A new page shows the entry line at the top: a checkbox (show or hide the graph), the
 prompt `f1(x)=` and a list button at the right. Enter draws the graph, hides the entry line and selects the graph
-(drawn thick). Ctrl+G shows the entry line again; with a graph selected it holds that graph (`f1(x)=x²-3`).
+(drawn thick). Ctrl+G shows the entry line again with the next free name (`f13(x)=` after f12) and an empty
+box. Up steps back through the graphs (`f12(x)=x²/4-5`, its box ticked and filled with its colour, the name
+bold); Down steps forward to the new one.
 Graphs take seven colours in turn: blue, red, black, magenta, green, orange, brown. Each graph
 gets a label `f1(x)=x²` in its colour, as 2D math, next to the curve. The axes show the four end values (`10`,
 `−10`, `6.67`, `−6.67`) and the tick step next to the origin (`1`). Ctrl+A in the entry line also selects the

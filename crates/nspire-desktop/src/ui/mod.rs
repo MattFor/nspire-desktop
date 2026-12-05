@@ -13,6 +13,7 @@ mod dragout;
 pub mod editor;
 pub mod finance;
 mod graphs;
+mod graphwindow;
 mod info;
 mod keypad;
 mod mathbox;

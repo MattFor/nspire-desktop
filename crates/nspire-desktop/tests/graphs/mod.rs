@@ -1,8 +1,8 @@
 //! GUI cases for Graphs pages.
 
 use gtk::prelude::*;
-use nspire_doc::apps::GraphsEdit;
 use nspire_doc::apps::{App, COLOURS};
+use nspire_doc::apps::{GraphsEdit, Window};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Document, Edit, NewApp, PaneId};
 
@@ -47,7 +47,9 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	check(!v.entry_shown(), || "Enter hides the entry line".into())?;
 	c.h.xdotool(&["key", "ctrl+g"])?;
 	c.wait("entry line back", || v.entry_shown())?;
-	check(v.prompt.label() == "f2(x)=", || format!("{:?}", v.prompt.label()))?;
+	check(v.prompt.label() == "f2(x)=" && !v.check.is_active(), || {
+		format!("{:?} ticked {}", v.prompt.label(), v.check.is_active())
+	})?;
 	enter("a*x")?;
 	c.wait("f2 drawn with the Calculator's a", || at("f2", 3.0) == Some(6.0))?;
 	let graphs = || match t.doc.borrow().pane(GRAPHS).and_then(|p| p.app()) {
@@ -74,7 +76,7 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	c.wait("entry line", || v.entry_shown())?;
 	c.h.xdotool(&["key", "Up", "Up"])?;
 	c.wait("f1 in the entry line", || v.prompt.label() == "f1(x)=")?;
-	check(v.entry.text() == "x^2-3", || v.entry.text())?;
+	check(v.entry.text() == "x^2-3" && v.check.is_active(), || v.entry.text())?;
 	v.check.set_active(false);
 	c.wait("f1 hidden", || graphs().is_ok_and(|g| !g.functions[0].visible))?;
 	check(v.values_at(0.0).first().is_some_and(|f| !f.1), || {
@@ -94,7 +96,8 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
-	eight_functions(c)
+	eight_functions(c)?;
+	zoom(c)
 }
 
 /// The eight functions of nspire-doc's `graphs-eight` sample, for a side-by-side look with TI's drawing of it:
@@ -134,4 +137,129 @@ fn eight_functions(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
 	std::fs::remove_file(&path).map_err(|e| e.to_string())
+}
+
+/// Window / Zoom on f1(x)=x²−3: Fit as TI fits it, Trig, In at a click, a drag that pans, Window Settings and its
+/// error; each one undo step.
+fn zoom(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	w.activate("insert-graphs");
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	v.entry.set_text("x^2-3");
+	v.entry.set_position(-1);
+	v.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1 drawn", || {
+		v.values_at(2.0).first().is_some_and(|f| f.2 == Some(1.0))
+	})?;
+	let pane = t.active_pane();
+	let stored = || match t.doc.borrow().pane(pane).and_then(|p| p.app()) {
+		Ok(App::Graphs(g)) => g.window,
+		_ => None,
+	};
+	let near = |w: Window, want: [f64; 4], tol: f64| {
+		[w.xmin, w.xmax, w.ymin, w.ymax]
+			.iter()
+			.zip(want)
+			.all(|(a, b)| (a - b).abs() < tol)
+	};
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	// TI 6.3: −13.0012137898067…107.0197745302515.
+	menu("zoom-fit")?;
+	check(near(v.window(), [-10.0, 10.0, -13.0012, 107.0198], 0.03), || {
+		format!("{:?}", v.window())
+	})?;
+	check(stored() == Some(v.window()), || format!("{:?}", stored()))?;
+	menu("zoom-trig")?;
+	let tau = std::f64::consts::TAU;
+	check(
+		near(v.window(), [-tau, tau, -tau * 2.0 / 3.0, tau * 2.0 / 3.0], 1e-9),
+		|| format!("{:?}", v.window()),
+	)?;
+	menu("zoom-in")?;
+	v.click_at(1.0, 1.0);
+	let half = (tau / 2.0, tau / 3.0);
+	check(
+		near(
+			v.window(),
+			[1.0 - half.0, 1.0 + half.0, 1.0 - half.1, 1.0 + half.1],
+			1e-6,
+		),
+		|| format!("{:?}", v.window()),
+	)?;
+	// A drag to the right shows more of the left.
+	let before = v.window();
+	let (aw, ah) = (v.area.width() as f32, v.area.height() as f32);
+	let pt = v
+		.area
+		.compute_point(&w.win, &gtk::graphene::Point::new(aw * 0.6, ah * 0.6))
+		.ok_or("area position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(150);
+	for i in 1..=10 {
+		c.h.xdotool(&["mousemove", &(x + 8 * i).to_string(), &y.to_string()])?;
+		c.h.pump(30);
+	}
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.wait("panned", || stored().is_some_and(|s| s.xmin < before.xmin - 0.1))?;
+	let s = stored().ok_or("window")?;
+	check(
+		(s.ymin - before.ymin).abs() < 1e-9 && ((s.xmax - s.xmin) - (before.xmax - before.xmin)).abs() < 1e-9,
+		|| format!("{s:?} after {before:?}"),
+	)?;
+	c.h.shot("graphs-zoomed-panned.png")?;
+	menu("window-settings")?;
+	let (dlg, text) = c.h.dialog("Window Settings", 10)?;
+	for label in ["XMin:", "XMax:", "XScale:", "YMin:", "YMax:", "YScale:"] {
+		check(text.contains(label), || text.clone())?;
+	}
+	let field = |name: &str| {
+		super::find_named(dlg.upcast_ref(), name)
+			.and_then(|w| w.downcast::<gtk::Entry>().ok())
+			.ok_or_else(|| format!("no {name}"))
+	};
+	field("xmin")?.set_text("5");
+	field("xmax")?.set_text("-5");
+	super::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.h.answer("Error", "OK")?;
+	field("xmin")?.set_text("-2*π");
+	field("xmax")?.set_text("3");
+	field("ymin")?.set_text("-1");
+	field("ymax")?.set_text("8");
+	super::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.wait("window set", || {
+		stored().is_some_and(|s| near(s, [-tau, 3.0, -1.0, 8.0], 1e-9))
+	})?;
+	check(v.mark_texts()[..4] == ["\u{2212}6.28", "3", "8", "\u{2212}1"], || {
+		format!("{:?}", v.mark_texts())
+	})?;
+	// Window Settings, the pan, In, Trig and Fit are one undo step each.
+	for _ in 0..5 {
+		w.activate("undo");
+	}
+	// Undo draws the page anew: read the window from the document.
+	c.wait("standard again", || {
+		stored().is_some_and(|s| near(s, [-10.0, 10.0, -20.0 / 3.0, 20.0 / 3.0], 1e-9))
+	})?;
+	let shown = tab(c)?.graphs_view().ok_or("no Graphs view")?.window();
+	check(stored() == Some(shown), || format!("{shown:?}"))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
 }

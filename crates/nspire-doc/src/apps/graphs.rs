@@ -56,8 +56,9 @@ pub struct Function {
 	pub colour: u32,
 	/// Whether the graph is drawn (its box in the entry line is ticked).
 	pub visible: bool,
-	/// Where its label is: left, top, width, height in page units (y up), as last placed.
-	pub label: Option<[f64; 4]>,
+	/// Where its label hangs (`lbl_g`): `[t, dx, dy]`, its top left corner `(dx, dy)` page units (y up) from the
+	/// curve's point at `x = t`.
+	pub label: Option<[f64; 3]>,
 }
 
 /// One object of a construction.
@@ -181,7 +182,9 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let label_of = |objs: &Element, g: &Element| {
 		let gid = id_of(g, ns)?;
 		let l = objs.elements().find(|l| ns.is(l, "label") && parents(l, ns) == [gid])?;
-		numbers(l, ["x", "y", "w", "h"])
+		let at = ns.child(l, "lbl_g")?;
+		let v = |k| ns.text(at, k).and_then(|t| parse_number(&t));
+		Some([v("t")?, v("dx")?, v("dy")?])
 	};
 	let functions = objs
 		.map(|o| {

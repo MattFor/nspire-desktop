@@ -35,8 +35,19 @@ struct Curve {
 	visible: bool,
 	compiled: Option<Arc<CompiledFunction>>,
 	label: MathView,
-	/// The label's place on the page (left, top, width, height in page units).
-	place: Option<[f64; 4]>,
+	/// Where the label hangs: `[t, dx, dy]` from the page (`Function::label`).
+	anchor: Option<[f64; 3]>,
+}
+
+/// What a click on the drawing does.
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+	/// A drag pans.
+	Pointer,
+	/// Zoom – In (0.5) or Out (2): the click is the new middle.
+	Zoom(f64),
+	/// Zoom – Box: the first corner, once clicked.
+	Box(Option<(f64, f64)>),
 }
 
 /// A Graphs pane. Clones share it.
@@ -63,8 +74,11 @@ pub struct Inner {
 	tab: WeakTab,
 	pane: PaneId,
 	window: Cell<Window>,
-	/// The axes' rectangle on the page (page units), which the label places refer to.
+	/// The axes' rectangle on the page (page units): its size gives the page unit and the aspect.
 	surface: Cell<Option<[f64; 4]>>,
+	tool: Cell<Tool>,
+	/// The pointer over the drawing, for Zoom – Box's rectangle.
+	pointer: Cell<Option<(f64, f64)>>,
 	curves: RefCell<Vec<Curve>>,
 	/// The function in the entry line: an index into `curves`, its length for a new one.
 	current: Cell<usize>,
@@ -217,6 +231,8 @@ impl GraphsView {
 			pane,
 			window: Cell::new(Window::STANDARD),
 			surface: Cell::new(None),
+			tool: Cell::new(Tool::Pointer),
+			pointer: Cell::new(None),
 			curves: RefCell::new(Vec::new()),
 			current: Cell::new(0),
 			generation: Cell::new(0),
@@ -246,6 +262,7 @@ impl GraphsView {
 				GraphsView(v).set_visible(c.is_active());
 			}
 		});
+		v.add_pointer();
 		for w in [v.entry.upcast_ref::<gtk::Widget>(), v.area.upcast_ref()] {
 			let keys = super::keypad::controller();
 			keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -309,7 +326,7 @@ impl GraphsView {
 					colour,
 					visible: f.visible,
 					compiled: None,
-					place: f.label,
+					anchor: f.label,
 					label,
 				})
 			})
@@ -455,6 +472,13 @@ impl GraphsView {
 			}
 			let _ = cr.stroke();
 		}
+		if let (Tool::Box(Some((x0, y0))), Some((x1, y1))) = (self.tool.get(), self.pointer.get()) {
+			set(&fg);
+			cr.set_line_width(1.0);
+			cr.set_dash(&[4.0, 3.0], 0.0);
+			cr.rectangle(x0.min(x1) + 0.5, y0.min(y1) + 0.5, (x1 - x0).abs(), (y1 - y0).abs());
+			let _ = cr.stroke();
+		}
 	}
 
 	/// Put the end values, tick labels and function labels where TI shows them.
@@ -497,18 +521,145 @@ impl GraphsView {
 				y.clamp(0.0, (vp.height - lh).max(0.0)),
 			);
 		}
-		// Labels where the page has them (TI's own place once TI saved the document); page units, y up.
-		let surface = self.surface.get();
+		// Each label hangs from its curve's point at t, so it follows a pan or zoom as in TI.
+		let unit = vp.width / self.surface.get().map_or(32.0, |s| s[2]);
 		for c in self.curves.borrow().iter() {
-			let spot = surface.zip(c.place).filter(|_| c.visible && c.compiled.is_some());
+			let spot = c
+				.compiled
+				.as_ref()
+				.zip(c.anchor)
+				.filter(|_| c.visible)
+				.map(|(f, [t, dx, dy])| (vp.to_px(t, f.eval(t)), dx, dy))
+				.filter(|((_, py), ..)| py.is_finite());
 			c.label.set_visible(spot.is_some());
-			if let Some(([sx, sy, sw, sh], [x, y, ..])) = spot {
+			if let Some(((px, py), dx, dy)) = spot {
 				let (lw, lh) = size(c.label.upcast_ref());
-				let x = ((x - sx) / sw * vp.width).clamp(0.0, (vp.width - lw).max(0.0));
-				let y = ((sy + sh - y) / sh * vp.height).clamp(0.0, (vp.height - lh).max(0.0));
+				let x = (px + dx * unit).clamp(0.0, (vp.width - lw).max(0.0));
+				let y = (py - dy * unit).clamp(0.0, (vp.height - lh).max(0.0));
 				self.marks.move_(&c.label, x, y);
 			}
 		}
+	}
+
+	/// The drawing's height over its width, as the page's axes have it.
+	fn aspect(&self) -> f64 {
+		self.surface.get().map_or(2.0 / 3.0, |s| s[3] / s[2])
+	}
+
+	/// The window shown.
+	pub fn window(&self) -> Window {
+		self.window.get()
+	}
+
+	/// Show `w` and store it in the page as one undo step.
+	pub fn set_window(&self, w: Window) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let edit = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetWindow(w),
+		};
+		tab.transaction("Window", vec![edit], Some(self.pane), true);
+		self.reload();
+	}
+
+	/// Drag to pan; with Zoom – In, Out or Box a click zooms.
+	fn add_pointer(&self) {
+		let drag = gtk::GestureDrag::new();
+		let start = Rc::new(Cell::new(Window::STANDARD));
+		let weak = Rc::downgrade(&self.0);
+		let s = start.clone();
+		drag.connect_drag_begin(move |_, _, _| {
+			if let Some(v) = weak.upgrade() {
+				v.area.grab_focus();
+				s.set(v.window.get());
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		let s = start.clone();
+		drag.connect_drag_update(move |_, dx, dy| {
+			let Some(v) = weak.upgrade().map(GraphsView) else {
+				return;
+			};
+			if v.tool.get() == Tool::Pointer {
+				let vp = v.viewport();
+				let w = s.get();
+				v.window
+					.set(w.pan(-dx / vp.width * (w.xmax - w.xmin), dy / vp.height * (w.ymax - w.ymin)));
+				v.place_marks();
+				v.area.queue_draw();
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_end(move |g, dx, dy| {
+			let (Some(v), Some((x, y))) = (weak.upgrade().map(GraphsView), g.start_point()) else {
+				return;
+			};
+			let moved = dx.hypot(dy) >= 4.0;
+			match v.tool.get() {
+				Tool::Pointer if moved => v.set_window(v.window.get()),
+				Tool::Pointer => {}
+				tool => v.click(tool, (x + dx, y + dy)),
+			}
+		});
+		self.area.add_controller(drag);
+		let motion = gtk::EventControllerMotion::new();
+		let weak = Rc::downgrade(&self.0);
+		motion.connect_motion(move |_, x, y| {
+			if let Some(v) = weak.upgrade().filter(|v| matches!(v.tool.get(), Tool::Box(Some(_)))) {
+				v.pointer.set(Some((x, y)));
+				v.area.queue_draw();
+			}
+		});
+		self.area.add_controller(motion);
+	}
+
+	/// A click with a zoom tool at widget point `at`.
+	fn click(&self, tool: Tool, at: (f64, f64)) {
+		let vp = self.viewport();
+		let point = vp.from_px(at.0, at.1);
+		match tool {
+			Tool::Zoom(factor) => {
+				self.set_tool(Tool::Pointer);
+				self.set_window(self.window.get().zoom(factor, point));
+			}
+			Tool::Box(None) => {
+				self.pointer.set(Some(at));
+				self.tool.set(Tool::Box(Some(at)));
+			}
+			Tool::Box(Some(first)) => {
+				self.set_tool(Tool::Pointer);
+				if let Some(w) = Window::boxed(vp.from_px(first.0, first.1), point) {
+					self.set_window(w);
+				}
+			}
+			Tool::Pointer => {}
+		}
+	}
+
+	fn set_tool(&self, tool: Tool) {
+		self.tool.set(tool);
+		self.pointer.set(None);
+		self.area
+			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
+		self.area.queue_draw();
+	}
+
+	/// Zoom – Fit: y over what the shown functions take in the x range, one value per column.
+	fn fit(&self) -> Window {
+		let w = self.window.get();
+		let columns = self.area.width().max(2);
+		let curves = self.curves.borrow();
+		let shown: Vec<_> = curves
+			.iter()
+			.filter(|c| c.visible)
+			.filter_map(|c| c.compiled.clone())
+			.collect();
+		w.fit((0..=columns).flat_map(|i| {
+			let x = w.xmin + (w.xmax - w.xmin) * f64::from(i) / f64::from(columns);
+			shown.iter().map(move |f| f.eval(x))
+		}))
 	}
 
 	/// Fill the entry line with the current function, or an empty one with the next free name.
@@ -516,7 +667,7 @@ impl GraphsView {
 		let curves = self.curves.borrow();
 		let (name, text, visible) = match curves.get(self.current.get()) {
 			Some(c) => (c.name.clone(), nspire_math::to_linear(&c.body), c.visible),
-			None => (next_name(&curves), String::new(), true),
+			None => (next_name(&curves), String::new(), false),
 		};
 		drop(curves);
 		self.prompt.set_label(&format!("{name}(x)="));
@@ -563,6 +714,7 @@ impl GraphsView {
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		match key {
 			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
+			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
 			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => self.step(1),
 			_ => return glib::Propagation::Proceed,
@@ -636,8 +788,31 @@ impl GraphsView {
 		match command {
 			"entry-line" => self.show_entry(!self.entry_shown(), true),
 			"function" => self.show_entry(true, true),
+			"window-settings" => {
+				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+					super::graphwindow::show(self, w.win.upcast_ref());
+				}
+			}
+			"zoom-box" => self.set_tool(Tool::Box(None)),
+			"zoom-in" => self.set_tool(Tool::Zoom(0.5)),
+			"zoom-out" => self.set_tool(Tool::Zoom(2.0)),
+			"zoom-standard" => self.set_window(Window::STANDARD),
+			"zoom-quadrant-1" => self.set_window(Window::QUADRANT_1),
+			"zoom-trig" => self.set_window(Window::trig(self.aspect())),
+			"zoom-fit" => self.set_window(self.fit()),
+			"zoom-square" => self.set_window(self.window.get().square(self.aspect())),
+			"zoom-decimal" => self.set_window(Window::DECIMAL),
 			_ => {}
 		}
+		if command.starts_with("zoom-") {
+			self.area.grab_focus();
+		}
+	}
+
+	/// For tests: a click on the drawing at graph point `(x, y)`, as the zoom tools take it.
+	pub fn click_at(&self, x: f64, y: f64) {
+		let at = self.viewport().to_px(x, y);
+		self.click(self.tool.get(), at);
 	}
 
 	/// For tests: per function, its name, whether it is drawn and its value at `x`.

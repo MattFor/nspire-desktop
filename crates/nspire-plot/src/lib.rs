@@ -4,6 +4,7 @@
 //! Graphs draws with it; Data & Statistics and Quick Graph use the same window, ticks and sampling.
 
 mod sample;
+mod zoom;
 
 pub use sample::{Segment, sample};
 
