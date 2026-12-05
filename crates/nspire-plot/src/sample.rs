@@ -200,4 +200,41 @@ mod tests {
 		assert!(sample(|_| f64::NAN, &W, 320).is_empty());
 		assert!(sample(|x| (-1.0 - x * x).sqrt(), &W, 320).is_empty());
 	}
+
+	/// Windows from someone else's document (not finite, inverted, empty, narrower than f64 resolves or wider
+	/// than it holds): sampling, ticks, labels and zooms end, with a few points per column at most.
+	#[test]
+	fn hostile_windows_end() {
+		let odd = [
+			f64::NAN,
+			f64::INFINITY,
+			f64::NEG_INFINITY,
+			0.0,
+			5e-324,
+			1e-320,
+			-1e308,
+			f64::MAX,
+			3.0,
+		];
+		let curves: [fn(f64) -> f64; 4] = [f64::tan, |x| 1.0 / x, |x| (x * 1e300).sin(), |x| x.sqrt()];
+		for &a in &odd {
+			for &b in &odd {
+				let w = Window {
+					xmin: a,
+					xmax: b,
+					ymin: b,
+					ymax: a,
+				};
+				for f in curves {
+					let points: usize = sample(f, &w, 600).iter().map(Vec::len).sum();
+					assert!(points <= 4 * 601, "{w:?}: {points} points");
+				}
+				let step = crate::tick_step(b - a, 600.0);
+				assert!(crate::ticks(a, b, step).len() <= 10_001, "{w:?}");
+				let _ = (crate::end_label(a), crate::number(b, 2));
+				let _ = (w.zoom(2.0, (a, b)), w.pan(a, b), w.square(1.5), w.fit([a, b, f64::NAN]));
+				let _ = Window::boxed((a, b), (b, a));
+			}
+		}
+	}
 }
