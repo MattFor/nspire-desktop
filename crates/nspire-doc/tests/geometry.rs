@@ -245,11 +245,17 @@ fn a_point_on_a_line_stays_on_it() {
 	let (mut doc, [a, b, ..]) = triangle();
 	let line = edit(
 		&mut doc,
-		GeometryEdit::Add {
-			kind: Construct::Line,
-			parents: vec![a, b],
+		GeometryEdit::AddLine {
+			from: a,
+			toward: [48.0, 30.0],
+			ray: false,
 		},
 	);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	assert!(xml.contains(&format!(
+		"<gg:line><gg:id>{line}</gg:id><gg:par>{a} </gg:par><gg:line_p><gg:ux>1</gg:ux><gg:uy>0</gg:uy></gg:line_p>\
+		<gg:smrt>1</gg:smrt><gg:sm1>0</gg:sm1><gg:sm2>8</gg:sm2>"
+	)));
 	let p = edit(
 		&mut doc,
 		GeometryEdit::AddPointOn {
@@ -260,17 +266,17 @@ fn a_point_on_a_line_stays_on_it() {
 	assert_eq!(point_at(&doc, p), Pt::new(43.0, 30.0));
 	let on = page(&doc).objects.iter().find(|o| o.id == p).expect("point").clone();
 	assert_eq!((on.constructor.as_str(), on.param("t")), ("pton_l", Some(3.0)));
-	// The line turns about A: the point keeps its distance from A.
+	// The line moves with A and keeps its direction; the point keeps its distance from A.
 	doc.apply(Edit::Geometry {
 		pane: PANE,
-		edit: GeometryEdit::Move(vec![(b, [40.0, 38.0])]),
+		edit: GeometryEdit::Move(vec![(a, [40.0, 33.0]), (b, [40.0, 38.0])]),
 	})
 	.expect("moves");
 	let q = point_at(&doc, p);
-	assert!(q.dist(Pt::new(40.0, 33.0)) < 1e-9, "{q:?}");
+	assert!(q.dist(Pt::new(43.0, 33.0)) < 1e-9, "{q:?}");
 	assert_eq!(
 		page(&doc).objects.iter().find(|o| o.id == p).and_then(|o| o.at),
-		Some([40.0, 33.0])
+		Some([43.0, 33.0])
 	);
 	// Dragged, it slides along the line.
 	doc.apply(Edit::Geometry {
@@ -278,7 +284,23 @@ fn a_point_on_a_line_stays_on_it() {
 		edit: GeometryEdit::Move(vec![(p, [45.0, 35.0])]),
 	})
 	.expect("slides");
-	assert!(point_at(&doc, p).dist(Pt::new(40.0, 35.0)) < 1e-9);
+	assert!(point_at(&doc, p).dist(Pt::new(45.0, 33.0)) < 1e-9);
+	let ray = edit(
+		&mut doc,
+		GeometryEdit::AddLine {
+			from: b,
+			toward: [40.0, 40.0],
+			ray: true,
+		},
+	);
+	let g = page(&doc);
+	let (fig, ti) = g.figure();
+	let i = ti.iter().position(|&t| t == ray).expect("in the figure");
+	assert_eq!(
+		fig.shapes()[i],
+		Some(Shape::Ray(Pt::new(40.0, 38.0), Pt::new(40.0, 39.0)))
+	);
+	keep(&doc, "zzgeo-rt-lines");
 }
 
 #[test]
@@ -295,6 +317,11 @@ fn edits_refuse_what_ti_cannot_build() {
 		},
 		GeometryEdit::AddCircle { centre: s, radius: 1.0 },
 		GeometryEdit::AddCircle { centre: a, radius: 0.0 },
+		GeometryEdit::AddLine {
+			from: a,
+			toward: [40.0, 30.0],
+			ray: false,
+		},
 		GeometryEdit::AddPoint { at: [f64::NAN, 0.0] },
 		GeometryEdit::AddPointOn {
 			on: s,

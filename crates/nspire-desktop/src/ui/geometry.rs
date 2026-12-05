@@ -16,8 +16,11 @@ use nspire_geo::{Figure, Id, Pt, Shape};
 
 use super::editor::{DocTab, WeakTab};
 
-/// The width of TI's page in page units: 318 handheld pixels of 16/159 units.
-const PAGE_W: f64 = 32.0;
+/// Widget pixels per page unit: one handheld pixel is 16/159 of a unit, and the page is laid out at 150 %. A
+/// narrow pane shows less of the page, as TI's does.
+const K: f64 = 1.5 * 159.0 / 16.0;
+/// Widget pixels per handheld pixel.
+const HH: f64 = 1.5;
 /// How near the pointer must be to take an object, in widget pixels.
 const NEAR: f64 = 7.0;
 
@@ -47,11 +50,9 @@ impl Tool {
 	fn build(self) -> Option<(usize, Construct)> {
 		Some(match self {
 			Tool::Segment => (2, Construct::Segment),
-			Tool::Line => (2, Construct::Line),
-			Tool::Ray => (2, Construct::Ray),
 			Tool::Vector => (2, Construct::Vector),
 			Tool::Triangle => (3, Construct::Triangle),
-			Tool::Pointer | Tool::Point | Tool::Circle => return None,
+			Tool::Pointer | Tool::Point | Tool::Circle | Tool::Line | Tool::Ray => return None,
 		})
 	}
 }
@@ -75,6 +76,10 @@ pub struct Inner {
 	pub area: gtk::DrawingArea,
 	/// Names and measurements over the drawing.
 	marks: gtk::Fixed,
+	/// The scale at the top right (`1 cm` under a bar one unit long).
+	scale: gtk::Box,
+	bar: gtk::DrawingArea,
+	unit: gtk::Label,
 	tab: WeakTab,
 	pane: PaneId,
 	page: RefCell<Option<Geometry>>,
@@ -122,13 +127,42 @@ impl GeometryView {
 		area.update_property(&[gtk::accessible::Property::Label("Geometry")]);
 		let marks = gtk::Fixed::new();
 		marks.set_can_target(false);
+		let bar = gtk::DrawingArea::new();
+		bar.set_content_height(5);
+		bar.set_halign(gtk::Align::Start);
+		bar.set_draw_func(|a, cr, w, h| {
+			let fg = a.color();
+			cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 1.0);
+			cr.set_line_width(1.0);
+			let (w, h) = (f64::from(w) - 0.5, f64::from(h));
+			cr.move_to(0.5, 0.0);
+			cr.line_to(0.5, h);
+			cr.move_to(0.5, h / 2.0);
+			cr.line_to(w, h / 2.0);
+			cr.move_to(w, 0.0);
+			cr.line_to(w, h);
+			let _ = cr.stroke();
+		});
+		let unit = gtk::Label::new(None);
+		let scale = gtk::Box::new(gtk::Orientation::Vertical, 1);
+		scale.append(&bar);
+		scale.append(&unit);
+		scale.set_halign(gtk::Align::End);
+		scale.set_valign(gtk::Align::Start);
+		scale.set_margin_top(6);
+		scale.set_margin_end(8);
+		scale.set_can_target(false);
 		let root = gtk::Overlay::new();
 		root.set_child(Some(&area));
 		root.add_overlay(&marks);
+		root.add_overlay(&scale);
 		let v = GeometryView(Rc::new(Inner {
 			root,
 			area,
 			marks,
+			scale,
+			bar,
+			unit,
 			tab: tab.downgrade(),
 			pane,
 			page: RefCell::new(None),
@@ -170,6 +204,13 @@ impl GeometryView {
 		let (figure, ti) = page.as_ref().map(Geometry::figure).unwrap_or_default();
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
+		if let Some(p) = &page {
+			self.scale.set_visible(p.scale_bar);
+			self.bar
+				.set_content_width((K * p.scale).round().clamp(1.0, 1000.0) as i32);
+			self.unit
+				.set_markup(&format!("1 <i>{}</i>", glib::markup_escape_text(&p.unit)));
+		}
 		*self.page.borrow_mut() = page;
 		if self.selected.get().is_some_and(|s| self.fig_id(s).is_none()) {
 			self.selected.set(None);
@@ -186,29 +227,20 @@ impl GeometryView {
 		self.page.borrow().as_ref().and_then(|p| p.view).unwrap_or([0.0, 0.0])
 	}
 
-	/// Widget pixels per page unit: the pane shows TI's page at its zoom.
-	fn k(&self) -> f64 {
-		f64::from(self.area.width().max(318)) / PAGE_W
-	}
-
 	/// The widget pixel of a page point.
 	pub fn px_of(&self, p: Pt) -> (f64, f64) {
 		let [vx, vy] = self.view();
-		let k = self.k();
-		((p.x - vx) * k, (vy - p.y) * k)
+		((p.x - vx) * K, (vy - p.y) * K)
 	}
 
 	/// The page point of a widget pixel.
 	pub fn page_at(&self, x: f64, y: f64) -> Pt {
 		let [vx, vy] = self.view();
-		let k = self.k();
-		Pt::new(vx + x / k, vy - y / k)
+		Pt::new(vx + x / K, vy - y / K)
 	}
 
 	fn draw(&self, cr: &gtk::cairo::Context) {
-		let k = self.k();
-		// Widget pixels per handheld pixel.
-		let hh = k * 16.0 / 159.0;
+		let (k, hh) = (K, HH);
 		let fg = self.area.color();
 		let page = self.page.borrow();
 		let Some(page) = page.as_ref() else { return };
@@ -294,10 +326,10 @@ impl GeometryView {
 							}
 						}
 						cr.close_path();
-						// Values above 24 bits (TI's 268435199) and white mean no fill.
-						let fill = o.fill.filter(|f| *f <= 0xFF_FFFF && f ^ 0x01_0000 != 0xFF_FFFF);
-						if let Some(f) = fill {
-							let fc = colour_of(Some(f), &fg);
+						// A fill flips bit 8, not 16; above 24 bits (TI's 268435199) it is no fill.
+						let fill = o.fill.filter(|f| *f <= 0xFF_FFFF).map(|f| f ^ 0x100);
+						if let Some(rgb) = fill.filter(|f| *f != 0xFF_FFFF) {
+							let fc = colour_of(Some(rgb ^ 0x01_0000), &fg);
 							set(&fc, 0.35);
 							let _ = cr.fill_preserve();
 							set(&colour, 1.0);
@@ -340,9 +372,12 @@ impl GeometryView {
 		};
 		let mut labels = Vec::new();
 		let naming = self.naming.borrow();
-		let mut put = |text: &str, at: Pt| {
+		// TI draws names in italics.
+		let mut put = |text: &str, at: Pt, name: bool| {
 			let l = gtk::Label::new(Some(text));
-			l.add_css_class("geometry-label");
+			if name {
+				l.set_markup(&format!("<i>{}</i>", glib::markup_escape_text(text)));
+			}
 			let (x, y) = self.px_of(at);
 			// TI stores a text's top left corner.
 			self.marks.put(&l, x, y);
@@ -351,7 +386,7 @@ impl GeometryView {
 		if let Some((id, text)) = naming.as_ref()
 			&& let Some(p) = point_at(*id)
 		{
-			put(text, p);
+			put(text, p, true);
 		}
 		for o in page
 			.objects
@@ -379,7 +414,7 @@ impl GeometryView {
 				_ => o.at.map(|[x, y]| Pt::new(x, y)),
 			};
 			if let Some(at) = at {
-				put(text, at);
+				put(text, at, o.constructor == "lbl_p");
 			}
 		}
 		drop(put);
@@ -389,7 +424,7 @@ impl GeometryView {
 	/// The shown object under widget pixel `(x, y)` (TI id): a point first, then an outline, then a filled shape.
 	fn hit(&self, x: f64, y: f64, points_only: bool) -> Option<u32> {
 		let at = self.page_at(x, y);
-		let k = self.k();
+		let k = K;
 		let shapes = self.figure.borrow().shapes();
 		let ti = self.ti.borrow();
 		let near = |want: &dyn Fn(&Shape) -> bool| {
@@ -469,23 +504,37 @@ impl GeometryView {
 			return;
 		}
 		let at = self.page_at(x, y);
-		// The Circle tool's second click sets the radius; TI keeps no point there.
-		let centre = (tool == Tool::Circle)
-			.then(|| self.taken.borrow().first().copied())
-			.flatten();
-		if let Some(centre) = centre {
+		// The second click of Circle, Line and Ray: a point it goes through (a circle), or else a radius or a
+		// direction; TI keeps no new point there.
+		let two_step = matches!(tool, Tool::Circle | Tool::Line | Tool::Ray);
+		let first = two_step.then(|| self.taken.borrow().first().copied()).flatten();
+		if let Some(from) = first {
 			self.taken.borrow_mut().clear();
-			let c = self
-				.fig_id(centre)
-				.and_then(|i| self.figure.borrow().shapes()[i].clone());
-			if let Some(Shape::Point(c)) = c {
-				self.apply(
-					"Circle",
-					GeometryEdit::AddCircle {
-						centre,
-						radius: c.dist(at),
-					},
-				);
+			let on = self.hit(x, y, true).filter(|p| *p != from);
+			let c = self.fig_id(from).and_then(|i| self.figure.borrow().shapes()[i].clone());
+			let edit = match (tool, on, c) {
+				(Tool::Circle, Some(p), _) => Some(GeometryEdit::Add {
+					kind: Construct::Circle,
+					parents: vec![from, p],
+				}),
+				(Tool::Circle, None, Some(Shape::Point(c))) => Some(GeometryEdit::AddCircle {
+					centre: from,
+					radius: c.dist(at),
+				}),
+				(Tool::Circle, ..) => None,
+				_ => Some(GeometryEdit::AddLine {
+					from,
+					toward: [at.x, at.y],
+					ray: tool == Tool::Ray,
+				}),
+			};
+			let title = match tool {
+				Tool::Circle => "Circle",
+				Tool::Ray => "Ray",
+				_ => "Line",
+			};
+			if let Some(edit) = edit {
+				self.apply(title, edit);
 			}
 			self.area.queue_draw();
 			return;
@@ -512,7 +561,7 @@ impl GeometryView {
 		});
 		let Some(point) = point else { return };
 		self.placed.set(Some(point));
-		if tool == Tool::Circle {
+		if two_step {
 			self.taken.borrow_mut().push(point);
 		}
 		if let Some((n, kind)) = tool.build() {
@@ -745,6 +794,6 @@ impl GeometryView {
 
 	/// For tests: the names and measurements shown.
 	pub fn mark_texts(&self) -> Vec<String> {
-		self.labels.borrow().iter().map(|l| l.label().to_string()).collect()
+		self.labels.borrow().iter().map(|l| l.text().to_string()).collect()
 	}
 }

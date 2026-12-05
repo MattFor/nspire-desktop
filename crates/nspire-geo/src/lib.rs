@@ -41,6 +41,20 @@ pub enum Def {
 	Segment(Id, Id),
 	/// The ray from a point through another.
 	Ray(Id, Id),
+	/// The line through a point in a fixed direction (TI's Line tool).
+	LineDir {
+		/// The point.
+		point: Id,
+		/// The direction, any length but 0.
+		dir: Pt,
+	},
+	/// The ray from a point in a fixed direction (TI's Ray tool).
+	RayDir {
+		/// The point.
+		point: Id,
+		/// The direction, any length but 0.
+		dir: Pt,
+	},
 	/// The vector from a point to another.
 	Vector(Id, Id),
 	/// The tangent to a circle or arc at a point on it.
@@ -107,6 +121,7 @@ impl Def {
 			Def::Tangent { to, at } => vec![(*to, Round), (*at, P)],
 			Def::Circle { centre, through } => vec![(*centre, P), (*through, P)],
 			Def::CircleRadius { centre, .. } => vec![(*centre, P)],
+			Def::LineDir { point, .. } | Def::RayDir { point, .. } => vec![(*point, P)],
 			Def::Arc(a, b, c) | Def::Triangle(a, b, c) | Def::Rectangle(a, b, c) => vec![(*a, P), (*b, P), (*c, P)],
 			Def::Polygon(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::RegularPolygon { centre, vertex, .. } => vec![(*centre, P), (*vertex, P)],
@@ -183,6 +198,7 @@ impl Figure {
 			Def::Polygon(v) => v.len() >= 3 && distinct(v.len()),
 			Def::RegularPolygon { sides, .. } => *sides >= 3 && distinct(2),
 			Def::Intersection { a, b, .. } => a != b,
+			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
 			Def::PointOn { .. } | Def::Tangent { .. } | Def::CircleRadius { .. } | Def::Point(_) => true,
 			_ => distinct(parents.len()),
 		};
@@ -306,6 +322,8 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 		}
 		Def::Line(a, b) => two(*a, *b).map(|(a, b)| Shape::Line(a, b))?,
 		Def::Ray(a, b) => two(*a, *b).map(|(a, b)| Shape::Ray(a, b))?,
+		Def::LineDir { point, dir } => Shape::Line(p(*point)?, p(*point)? + dir.unit()?),
+		Def::RayDir { point, dir } => Shape::Ray(p(*point)?, p(*point)? + dir.unit()?),
 		Def::Segment(a, b) => Shape::Segment(p(*a)?, p(*b)?),
 		Def::Vector(a, b) => Shape::Vector(p(*a)?, p(*b)?),
 		Def::Tangent { to, at } => {

@@ -147,6 +147,14 @@ impl Geometry {
 				"circle_p" => p(0)
 					.zip(o.param("r"))
 					.map(|(centre, radius)| Def::CircleRadius { centre, radius }),
+				"line_p" | "ray_p" => p(0).zip(o.param("ux").zip(o.param("uy"))).map(|(point, (x, y))| {
+					let dir = Pt::new(x, y);
+					if o.constructor == "line_p" {
+						Def::LineDir { point, dir }
+					} else {
+						Def::RayDir { point, dir }
+					}
+				}),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
 				"triangle_ppp" => pp().zip(p(2)).map(|((a, b), c)| Def::Triangle(a, b, c)),
 				_ => Construct::ALL.iter().find(|c| c.ti().1 == o.constructor).and_then(|c| {
@@ -176,34 +184,30 @@ impl Geometry {
 /// What the tools build on points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Construct {
-	/// Through two points.
-	Line,
 	/// Between two points.
 	Segment,
-	/// From a point through another.
-	Ray,
 	/// From a point to another.
 	Vector,
+	/// Centre and a point on it.
+	Circle,
 	/// Three corners.
 	Triangle,
 }
 
 impl Construct {
-	const ALL: [Construct; 5] = [
-		Construct::Line,
+	const ALL: [Construct; 4] = [
 		Construct::Segment,
-		Construct::Ray,
 		Construct::Vector,
+		Construct::Circle,
 		Construct::Triangle,
 	];
 
 	/// TI's name of the tool, for the undo label.
 	pub fn title(self) -> &'static str {
 		match self {
-			Construct::Line => "Line",
 			Construct::Segment => "Segment",
-			Construct::Ray => "Ray",
 			Construct::Vector => "Vector",
+			Construct::Circle => "Circle",
 			Construct::Triangle => "Triangle",
 		}
 	}
@@ -214,23 +218,23 @@ impl Construct {
 	}
 
 	/// (class, constructor) as TI writes them.
-	// ponytail: line_pp, ray_pp and vec_pp follow seg_pp; TI run 2 saves them (facts/geometry.md).
 	fn ti(self) -> (&'static str, &'static str) {
 		match self {
-			Construct::Line => ("line", "line_pp"),
 			Construct::Segment => ("segment", "seg_pp"),
-			Construct::Ray => ("ray", "ray_pp"),
-			Construct::Vector => ("vector", "vec_pp"),
+			Construct::Vector => ("vector", "vector_pp"),
+			Construct::Circle => ("circle", "circle_pp"),
 			Construct::Triangle => ("triangle", "triangle_ppp"),
 		}
 	}
 
 	fn def(self, p: &[Id]) -> Option<Def> {
 		Some(match (self, p) {
-			(Construct::Line, [a, b]) => Def::Line(*a, *b),
 			(Construct::Segment, [a, b]) => Def::Segment(*a, *b),
-			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
 			(Construct::Vector, [a, b]) => Def::Vector(*a, *b),
+			(Construct::Circle, [c, t]) => Def::Circle {
+				centre: *c,
+				through: *t,
+			},
 			(Construct::Triangle, [a, b, c]) => Def::Triangle(*a, *b, *c),
 			_ => return None,
 		})
@@ -259,6 +263,16 @@ pub enum GeometryEdit {
 		/// Page units.
 		radius: f64,
 	},
+	/// A line or ray from a point toward a page position, as TI's Line and Ray tools make them (`line_p`,
+	/// `ray_p`: the point and a direction).
+	AddLine {
+		/// The point's id.
+		from: u32,
+		/// Page units, y up.
+		toward: [f64; 2],
+		/// A ray, not a line.
+		ray: bool,
+	},
 	/// An object built on points.
 	Add {
 		/// What to build.
@@ -282,8 +296,7 @@ pub enum GeometryEdit {
 /// The stored colours of new objects (bit 16 flipped, as TI writes them).
 const POINT_COLOUR: u32 = 0x01_0000;
 const LINE_COLOUR: u32 = 0x01_0000;
-/// The fill of a new circle (no fill).
-// ponytail: read from a TI 6.3 circle; a new triangle is taken to be the same until TI run 2 saves one.
+/// The fill of a new circle or triangle (no fill).
 const NO_FILL: u32 = 268_435_199;
 /// One handheld pixel in page units.
 const PX: f64 = 16.0 / 159.0;
@@ -413,6 +426,34 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			);
 			append(objs_mut(w, ns)?, ns, &body)
 		}
+		GeometryEdit::AddLine { from, toward, ray } => {
+			let a = page
+				.objects
+				.iter()
+				.find(|o| o.id == from && o.class == "point")
+				.and_then(|_| shape_of(from))
+				.and_then(|s| match s {
+					Shape::Point(a) => Some(a),
+					_ => None,
+				})
+				.ok_or_else(|| invalid(format!("no point {from}")))?;
+			let to = finite(toward).ok_or_else(|| invalid("a line needs a finite direction"))?;
+			let dir = (to - a)
+				.unit()
+				.ok_or_else(|| invalid("a line needs two different places"))?;
+			let (class, sm2) = if ray { ("ray", 6.0) } else { ("line", a.dist(to)) };
+			let body = format!(
+				"<{p}:{class}><{p}:id>{next}</{p}:id><{p}:par>{from} </{p}:par><{p}:{class}_p><{p}:ux>{ux}</{p}:ux>\
+				<{p}:uy>{uy}</{p}:uy></{p}:{class}_p><{p}:smrt>1</{p}:smrt><{p}:sm1>0</{p}:sm1><{p}:sm2>{sm2}</{p}:sm2>\
+				<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth>\
+				<{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:{class}>",
+				ux = n(dir.x),
+				uy = n(dir.y),
+				sm2 = n(sm2),
+				t = tail(&p)
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
 		GeometryEdit::Add { kind, parents } => {
 			let points = parents
 				.iter()
@@ -432,10 +473,13 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
-				_ => format!(
-					"<{p}:smrt>{smrt}</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1><{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco>\
-					<{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales>",
-					smrt = u8::from(kind == Construct::Line)
+				Construct::Circle => format!(
+					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
+					<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:aces>0</{p}:aces>"
+				),
+				Construct::Segment | Construct::Vector => format!(
+					"<{p}:smrt>0</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1><{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco>\
+					<{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales>"
 				),
 			};
 			let body = format!(

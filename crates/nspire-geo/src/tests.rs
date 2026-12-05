@@ -323,3 +323,31 @@ fn distances_for_hit_testing() {
 	assert!((c.distance(Pt::new(0.0, 5.0)) - 3.0).abs() < 1e-12);
 	assert!(c.contains(Pt::new(1.0, 1.0)));
 }
+
+#[test]
+fn lines_and_rays_with_a_fixed_direction_follow_their_point() {
+	let (mut f, p) = points(&[(1.0, 2.0)]);
+	let line = f
+		.add(Def::LineDir {
+			point: p[0],
+			dir: Pt::new(3.0, 0.0),
+		})
+		.expect("line");
+	let ray = f
+		.add(Def::RayDir {
+			point: p[0],
+			dir: Pt::new(0.0, -2.0),
+		})
+		.expect("ray");
+	assert_eq!(
+		f.add(Def::LineDir {
+			point: p[0],
+			dir: Pt::new(0.0, 0.0)
+		}),
+		Err(Error::Degenerate)
+	);
+	assert!(f.move_point(p[0], Pt::new(2.0, 2.0)));
+	let s = f.shapes();
+	assert_eq!(s[line], Some(Shape::Line(Pt::new(2.0, 2.0), Pt::new(3.0, 2.0))));
+	assert_eq!(s[ray], Some(Shape::Ray(Pt::new(2.0, 2.0), Pt::new(2.0, 1.0))));
+}
