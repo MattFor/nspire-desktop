@@ -1020,4 +1020,65 @@ mod tests {
 			assert_eq!(entry(typed).as_deref(), Some(stored), "{typed}");
 		}
 	}
+
+	/// Formulas from someone else's document: any text scans without a panic, and cells that read each other end
+	/// the search for dependents.
+	#[test]
+	fn hostile_formulas_end() {
+		let parts = [
+			"a",
+			"$",
+			"1",
+			"2500",
+			"2501",
+			"99999999999999999999",
+			":",
+			"[]",
+			"'",
+			"\"",
+			"é",
+			"∑",
+			"_",
+			"z",
+			"(",
+			"=",
+			" ",
+			"0",
+			"\u{1}",
+		];
+		let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+		for _ in 0..5000 {
+			let mut f = String::from("=");
+			for _ in 0..x % 12 {
+				x ^= x << 13;
+				x ^= x >> 7;
+				x ^= x << 17;
+				f.push_str(parts[(x % parts.len() as u64) as usize]);
+			}
+			let (_, refs) = substitute(&f, |_| "1".into());
+			assert!(refs.len() <= f.len(), "{f}");
+			let _ = move_refs(&f, |c, r, _, _| (c + 30, r.saturating_add(u32::MAX)));
+		}
+		let cell = |row: u32, f: &str| Cell {
+			row,
+			formula: f.into(),
+			data: String::new(),
+		};
+		let col = |cells: Vec<Cell>| Column {
+			kind: ColumnKind::Cell,
+			name: None,
+			formula: Some("=a[]+b[]".into()),
+			cells,
+			width: 72,
+		};
+		// c1 changes; a1 reads it and b1, b1 reads a1: the cycle is left out, and so is a2, which waits for it.
+		let sheet = Spreadsheet {
+			columns: vec![
+				col(vec![cell(1, "=b1+c1"), cell(2, "=a1:b1")]),
+				col(vec![cell(1, "=a1"), cell(MAX_ROWS, "=$z$2500")]),
+			],
+		};
+		assert!(dependents(&sheet, &[(2, 1)]).is_empty());
+		assert_eq!(column_dependents(&sheet, &[0]), [1]);
+	}
 }
