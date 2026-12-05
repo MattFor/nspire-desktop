@@ -826,6 +826,7 @@ dependencies = [
 name = "nspire-doc"
 version = "0.1.0"
 dependencies = [
+ "nspire-geo",
  "nspire-math",
  "nspire-plot",
  "nspire-tns",

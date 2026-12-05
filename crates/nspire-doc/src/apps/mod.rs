@@ -4,6 +4,7 @@
 //! the elements it is about, so everything else in the pane, including elements no view knows, stays as it was.
 
 mod calculator;
+mod geometry;
 mod graphs;
 mod lists;
 mod lua;
@@ -13,6 +14,7 @@ mod python;
 mod readonly;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
+pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit};
 pub use graphs::{COLOURS, Function, GraphObject, Graphs, GraphsEdit, Window, ti_number};
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet,
@@ -28,6 +30,7 @@ pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};
 pub use readonly::{Choice, DataStats, Plot, Question, QuestionKind, Vernier};
 
 pub(crate) use calculator::apply as apply_calculator;
+pub(crate) use geometry::apply as apply_geometry;
 pub(crate) use graphs::apply as apply_graphs;
 pub(crate) use lists::apply as apply_lists;
 pub(crate) use lua::apply as apply_lua;

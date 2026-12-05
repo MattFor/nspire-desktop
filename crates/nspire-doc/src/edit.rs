@@ -1,8 +1,8 @@
 //! Every change the editor makes to a document, applied atomically and journaled for undo/redo.
 
 use crate::apps::{
-	self, AppKind, CalculatorEdit, EvalContext, GraphsEdit, ListsEdit, LuaEdit, NewApp, NotesEdit, ProgramEdit,
-	PythonEdit,
+	self, AppKind, CalculatorEdit, EvalContext, GeometryEdit, GraphsEdit, ListsEdit, LuaEdit, NewApp, NotesEdit,
+	ProgramEdit, PythonEdit,
 };
 use crate::document::{
 	AppClip, Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId,
@@ -215,6 +215,13 @@ pub enum Edit {
 		/// The change.
 		edit: GraphsEdit,
 	},
+	/// Changes the figure of a Graphs & Geometry page.
+	Geometry {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: GeometryEdit,
+	},
 }
 
 impl Edit {
@@ -248,6 +255,7 @@ impl Edit {
 			Edit::Lua { .. } => "Edit Script",
 			Edit::Lists { .. } => "Edit Spreadsheet",
 			Edit::Graphs { .. } => "Graph",
+			Edit::Geometry { .. } => "Geometry",
 		}
 	}
 }
@@ -680,6 +688,11 @@ impl Document {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
 				self.mutate_problem(pane.problem, |root| apps::apply_graphs(root, path, &ns, edit))
+			}
+			Edit::Geometry { pane, edit } => {
+				let path = self.pane_path(pane)?;
+				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
+				self.mutate_problem(pane.problem, |root| apps::apply_geometry(root, path, &ns, edit))
 			}
 		}
 	}

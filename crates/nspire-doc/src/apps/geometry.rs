@@ -1,0 +1,548 @@
+//! Geometry pages (`TI.GeoGrapher` with `gg:fig/gg:mode` 2, TI's Plane Geometry view): the figure read from
+//! TI's construction (`gg:fig/gg:objs`). Graphs and Geometry are one engine with two views, so the page is also a
+//! [`super::Graphs`] view; this one keeps what plane geometry needs: each object's class (`point`), constructor
+//! (`point_`, `seg_pp`, `pton_l`), parents, parameters and attributes, and the page's scale.
+
+use std::collections::HashMap;
+
+use crate::document::PaneRef;
+use crate::xml::{self, Element, Node, Ns};
+use crate::{AppKind, Error, invalid, structure};
+use nspire_geo::{Def, Figure, Id, Pt, Shape};
+
+/// A Geometry page's figure.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Geometry {
+	/// Page units per length unit (`geos`): a length shows as page distance / `scale`.
+	pub scale: f64,
+	/// The length unit (`geou`), `cm`.
+	pub unit: String,
+	/// The top left corner of the visible part of the page (`vpx`, `vpy`; page units, y up).
+	pub view: Option<[f64; 2]>,
+	/// Whether the scale bar shows (`ToolScale/vis`).
+	pub scale_bar: bool,
+	/// The construction in file order, the analytic window's objects included.
+	pub objects: Vec<FigObject>,
+}
+
+/// One object of a construction.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FigObject {
+	/// `gg:id`.
+	pub id: u32,
+	/// The element name: `point`, `segment`, `label`, `number`.
+	pub class: String,
+	/// How it is built: the empty element after `par` (`point_`, `seg_pp`, `lbl_p`, `length_s`).
+	pub constructor: String,
+	/// The objects it is built on (`gg:par`).
+	pub parents: Vec<u32>,
+	/// The constructor's parameters (`t`, `dx`), as written.
+	pub params: Vec<(String, String)>,
+	/// Stored position (`x`, `y`) of points, labels and texts.
+	pub at: Option<[f64; 2]>,
+	/// The name (`lbl`), when not empty.
+	pub name: Option<String>,
+	/// A label's or text's characters (`chrs` after its six format numbers), without the line break.
+	pub text: Option<String>,
+	/// Stored colour: `alco` (lines), `acol` (points, numbers) or `atco` (labels, texts).
+	pub colour: Option<u32>,
+	/// Stored fill colour (`afco`).
+	pub fill: Option<u32>,
+	/// Drawn (`asho` is not 0).
+	pub shown: bool,
+	/// A measurement's value (`num`).
+	pub value: Option<f64>,
+}
+
+impl FigObject {
+	/// A constructor parameter as a number.
+	pub fn param(&self, name: &str) -> Option<f64> {
+		self.params.iter().find(|(k, _)| k == name).and_then(|(_, v)| number(v))
+	}
+}
+
+/// The objects every Graphs & Geometry page holds for its analytic window.
+pub const ANALYTIC: [&str; 6] = ["axes_system", "axis", "grid", "axes_3d", "camera3d", "ztrace3d"];
+
+pub(crate) fn number(s: &str) -> Option<f64> {
+	s.trim().replace('\u{2212}', "-").parse().ok()
+}
+
+impl Geometry {
+	/// The figure of a Graphs & Geometry pane, whichever view it shows.
+	pub fn of(pane: &PaneRef) -> Result<Geometry, Error> {
+		let w = pane.element();
+		if pane.kind() != AppKind::Graphs {
+			return Err(structure("not a Graphs & Geometry pane"));
+		}
+		Ok(read(w, &AppKind::Graphs.ns(w)?))
+	}
+}
+
+pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
+	let fig = ns.child(w, "fig");
+	let f = |k: &str| fig.and_then(|f| ns.text(f, k)).and_then(|t| number(&t));
+	let objects = fig
+		.and_then(|f| ns.child(f, "objs"))
+		.map(|o| o.elements().map(|e| object(e, ns)).collect())
+		.unwrap_or_default();
+	let scale_bar = fig
+		.and_then(|f| ns.child(f, "tool"))
+		.and_then(|t| ns.child(t, "ToolScale"))
+		.and_then(|t| ns.text(t, "vis"))
+		.is_some_and(|v| v.trim() == "1");
+	Geometry {
+		scale: f("geos").filter(|s| *s > 0.0).unwrap_or(1.0),
+		unit: fig.and_then(|f| ns.text(f, "geou")).unwrap_or_else(|| "cm".into()),
+		view: f("vpx").zip(f("vpy")).map(|(x, y)| [x, y]),
+		scale_bar,
+		objects,
+	}
+}
+
+fn object(e: &Element, ns: &Ns) -> FigObject {
+	let text = |k: &str| ns.text(e, k);
+	let num = |k: &str| text(k).and_then(|t| number(&t));
+	let colour = |k: &str| text(k).and_then(|t| t.trim().parse().ok());
+	let ctor = e
+		.elements()
+		.find(|c| !ns.is(c, "id") && !ns.is(c, "par"))
+		.filter(|c| c.elements().all(|p| p.elements().next().is_none()) && c.text().is_empty());
+	FigObject {
+		id: text("id").and_then(|t| t.trim().parse().ok()).unwrap_or_default(),
+		class: e.local_name().to_owned(),
+		constructor: ctor.map(|c| c.local_name().to_owned()).unwrap_or_default(),
+		parents: text("par")
+			.map(|p| p.split_whitespace().filter_map(|v| v.parse().ok()).collect())
+			.unwrap_or_default(),
+		params: ctor
+			.map(|c| c.elements().map(|p| (p.local_name().to_owned(), p.text())).collect())
+			.unwrap_or_default(),
+		at: num("x").zip(num("y")).map(|(x, y)| [x, y]),
+		name: text("lbl").filter(|l| !l.is_empty()),
+		text: text("chrs").map(|c| {
+			let body = c.splitn(7, ' ').nth(6).unwrap_or_default();
+			body.strip_suffix('\n').unwrap_or(body).to_owned()
+		}),
+		colour: colour("alco").or_else(|| colour("acol")).or_else(|| colour("atco")),
+		fill: colour("afco"),
+		shown: text("asho").is_none_or(|s| s.trim() != "0"),
+		value: num("num"),
+	}
+}
+
+impl Geometry {
+	/// The figure as `nspire-geo` builds it, and the TI id of each of its objects by figure id. A point whose
+	/// constructor this crate does not know stays where TI stored it; other unknown objects are left out.
+	pub fn figure(&self) -> (Figure, Vec<u32>) {
+		let mut fig = Figure::new();
+		let mut ti = Vec::new();
+		let mut map: HashMap<u32, Id> = HashMap::new();
+		for o in &self.objects {
+			let p = |i: usize| o.parents.get(i).and_then(|t| map.get(t)).copied();
+			let pp = || Some((p(0)?, p(1)?));
+			let def = match o.constructor.as_str() {
+				"point_" => o.at.map(|[x, y]| Def::Point(Pt::new(x, y))),
+				"pton_l" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
+				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
+				"triangle_ppp" => pp().zip(p(2)).map(|((a, b), c)| Def::Triangle(a, b, c)),
+				_ => Construct::ALL.iter().find(|c| c.ti().1 == o.constructor).and_then(|c| {
+					c.def(
+						&o.parents
+							.iter()
+							.map(|t| map.get(t).copied())
+							.collect::<Option<Vec<_>>>()?,
+					)
+				}),
+			}
+			.or_else(|| {
+				(o.class == "point")
+					.then_some(o.at)
+					.flatten()
+					.map(|[x, y]| Def::Point(Pt::new(x, y)))
+			});
+			if let Some(Ok(id)) = def.map(|d| fig.add(d)) {
+				map.insert(o.id, id);
+				ti.push(o.id);
+			}
+		}
+		(fig, ti)
+	}
+}
+
+/// What the tools build on points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Construct {
+	/// Through two points.
+	Line,
+	/// Between two points.
+	Segment,
+	/// From a point through another.
+	Ray,
+	/// From a point to another.
+	Vector,
+	/// Centre and a point on it.
+	Circle,
+	/// Three corners.
+	Triangle,
+}
+
+impl Construct {
+	const ALL: [Construct; 6] = [
+		Construct::Line,
+		Construct::Segment,
+		Construct::Ray,
+		Construct::Vector,
+		Construct::Circle,
+		Construct::Triangle,
+	];
+
+	/// TI's name of the tool, for the undo label.
+	pub fn title(self) -> &'static str {
+		match self {
+			Construct::Line => "Line",
+			Construct::Segment => "Segment",
+			Construct::Ray => "Ray",
+			Construct::Vector => "Vector",
+			Construct::Circle => "Circle",
+			Construct::Triangle => "Triangle",
+		}
+	}
+
+	/// How many points it takes.
+	pub fn points(self) -> usize {
+		if self == Construct::Triangle { 3 } else { 2 }
+	}
+
+	/// (class, constructor) as TI writes them.
+	fn ti(self) -> (&'static str, &'static str) {
+		match self {
+			Construct::Line => ("line", "line_pp"),
+			Construct::Segment => ("segment", "seg_pp"),
+			Construct::Ray => ("ray", "ray_pp"),
+			Construct::Vector => ("vector", "vec_pp"),
+			Construct::Circle => ("circle", "circle_pp"),
+			Construct::Triangle => ("triangle", "triangle_ppp"),
+		}
+	}
+
+	fn def(self, p: &[Id]) -> Option<Def> {
+		Some(match (self, p) {
+			(Construct::Line, [a, b]) => Def::Line(*a, *b),
+			(Construct::Segment, [a, b]) => Def::Segment(*a, *b),
+			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
+			(Construct::Vector, [a, b]) => Def::Vector(*a, *b),
+			(Construct::Circle, [c, t]) => Def::Circle {
+				centre: *c,
+				through: *t,
+			},
+			(Construct::Triangle, [a, b, c]) => Def::Triangle(*a, *b, *c),
+			_ => return None,
+		})
+	}
+}
+
+/// Changes to a Geometry page. Each keeps the cached positions TI stores (points, labels) in step.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GeometryEdit {
+	/// A free point at a page position.
+	AddPoint {
+		/// Page units, y up.
+		at: [f64; 2],
+	},
+	/// A point on a line, at the position nearest `at`.
+	AddPointOn {
+		/// The line's id.
+		on: u32,
+		/// Page units, y up.
+		at: [f64; 2],
+	},
+	/// An object built on points.
+	Add {
+		/// What to build.
+		kind: Construct,
+		/// Point ids, as many as it takes.
+		parents: Vec<u32>,
+	},
+	/// Moves points: a free point to its position, a point on an object to the nearest position on it.
+	Move(Vec<(u32, [f64; 2])>),
+	/// Names a point; an empty name takes its label away.
+	Rename {
+		/// The point's id.
+		id: u32,
+		/// The name, as TI shows it.
+		name: String,
+	},
+	/// Deletes objects and everything built on them.
+	Delete(Vec<u32>),
+}
+
+/// The stored colours of new objects (bit 16 flipped, as TI writes them).
+const POINT_COLOUR: u32 = 0x01_0000;
+const LINE_COLOUR: u32 = 0x01_0000;
+/// One handheld pixel in page units.
+const PX: f64 = 16.0 / 159.0;
+/// A one-line label's height.
+const LINE_H: f64 = 22.0 * PX;
+
+fn tail(p: &str) -> String {
+	format!(
+		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
+	)
+}
+
+fn n(v: f64) -> String {
+	super::ti_number(v)
+}
+
+fn objs_mut<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
+	let (i, _) = ns
+		.find(w, "fig")
+		.ok_or_else(|| structure("Geometry page without gg:fig"))?;
+	let fig = w.children[i].as_element_mut().ok_or_else(|| structure("gg:fig"))?;
+	let (j, _) = ns
+		.find(fig, "objs")
+		.ok_or_else(|| structure("Geometry page without gg:objs"))?;
+	fig.children[j].as_element_mut().ok_or_else(|| structure("gg:objs"))
+}
+
+fn object_mut<'e>(objs: &'e mut Element, ns: &Ns, id: u32) -> Option<&'e mut Element> {
+	objs.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.find(|e| ns.text(e, "id").and_then(|t| t.trim().parse().ok()) == Some(id))
+}
+
+fn set_text(e: &mut Element, ns: &Ns, local: &str, text: &str) {
+	if let Some((i, _)) = ns.find(e, local)
+		&& let Some(c) = e.children[i].as_element_mut()
+		&& c.text() != text
+	{
+		c.set_text(text);
+	}
+}
+
+fn append(objs: &mut Element, ns: &Ns, body: &str) -> Result<(), Error> {
+	let text = format!("<objs xmlns:{}=\"{}\">{body}</objs>", ns.prefix(), ns.uri());
+	let parsed = xml::parse(&text).map_err(|error| Error::Xml {
+		entry: "Geometry".into(),
+		error,
+	})?;
+	objs.self_closing = false;
+	objs.children
+		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	Ok(())
+}
+
+fn point_xml(p: &str, id: u32, ctor: &str, at: Pt) -> String {
+	format!(
+		"<{p}:point><{p}:id>{id}</{p}:id>{ctor}<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:acol>{POINT_COLOUR}</{p}:acol>\
+		<{p}:adst>0</{p}:adst><{p}:ansy>0</{p}:ansy><{p}:asho>1</{p}:asho><{p}:aloc>0</{p}:aloc><{p}:xx>0</{p}:xx>\
+		<{p}:xy>0</{p}:xy><{p}:qy>0</{p}:qy><{p}:qr>0</{p}:qr><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:point>",
+		x = n(at.x),
+		y = n(at.y),
+		t = tail(p),
+	)
+}
+
+/// The width TI gives a name label.
+// ponytail: 11 handheld pixels a character (A and B measured; C is 12); TI measures its own font.
+fn label_width(name: &str) -> f64 {
+	name.chars().count() as f64 * 11.0 * PX
+}
+
+pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit) -> Result<(), Error> {
+	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+	let page = read(w, ns);
+	let next = page.objects.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+	let (fig, ti) = page.figure();
+	let shapes = fig.shapes();
+	let shape_of = |id: u32| ti.iter().position(|&t| t == id).and_then(|i| shapes[i].clone());
+	let p = ns.prefix().to_owned();
+	let finite = |at: [f64; 2]| at.iter().all(|v| v.is_finite()).then(|| Pt::new(at[0], at[1]));
+	match edit {
+		GeometryEdit::AddPoint { at } => {
+			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
+			append(
+				objs_mut(w, ns)?,
+				ns,
+				&point_xml(&p, next, &format!("<{p}:point_></{p}:point_>"), at),
+			)
+		}
+		GeometryEdit::AddPointOn { on, at } => {
+			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
+			let line = page
+				.objects
+				.iter()
+				.find(|o| o.id == on)
+				.ok_or_else(|| invalid(format!("no object {on}")))?;
+			let shape = shape_of(on).filter(|_| line.class == "line");
+			let (t, q) = shape
+				.and_then(|s| s.project(at))
+				.ok_or_else(|| invalid("points can be put on lines only"))?;
+			let ctor = format!(
+				"<{p}:pton_l><{p}:t>{t}</{p}:t><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
+				<{p}:sg>0</{p}:sg></{p}:pton_l>",
+				t = n(t)
+			);
+			let body = point_xml(&p, next, &ctor, q).replacen(
+				&format!("<{p}:id>{next}</{p}:id>"),
+				&format!("<{p}:id>{next}</{p}:id><{p}:par>{on} </{p}:par>"),
+				1,
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::Add { kind, parents } => {
+			let points = parents
+				.iter()
+				.all(|id| page.objects.iter().any(|o| o.id == *id && o.class == "point"));
+			let distinct = parents.iter().enumerate().all(|(i, id)| !parents[..i].contains(id));
+			if parents.len() != kind.points() || !points || !distinct {
+				return Err(invalid(format!(
+					"{} needs {} different points",
+					kind.title(),
+					kind.points()
+				)));
+			}
+			let (class, ctor) = kind.ti();
+			let par: String = parents.iter().map(|id| format!("{id} ")).collect();
+			let attrs = match kind {
+				Construct::Triangle => format!(
+					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>16777215</{p}:afco><{p}:apst>0</{p}:apst>\
+					<{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
+				),
+				_ => format!(
+					"<{p}:smrt>{smrt}</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1><{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco>\
+					<{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales>",
+					smrt = u8::from(kind == Construct::Line)
+				),
+			};
+			let body = format!(
+				"<{p}:{class}><{p}:id>{next}</{p}:id><{p}:par>{par}</{p}:par><{p}:{ctor}></{p}:{ctor}>{attrs}\
+				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:{class}>",
+				t = tail(&p)
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::Move(moves) => {
+			let mut fig = fig;
+			for (id, at) in moves {
+				let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
+				let i = ti
+					.iter()
+					.position(|&t| t == id)
+					.ok_or_else(|| invalid(format!("no point {id}")))?;
+				let free = page
+					.objects
+					.iter()
+					.any(|o| o.id == id && matches!(o.constructor.as_str(), "point_" | "pton_l"));
+				if !free || !fig.move_point(i, at) {
+					return Err(invalid(format!("object {id} cannot be moved")));
+				}
+			}
+			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
+			Ok(())
+		}
+		GeometryEdit::Rename { id, name } => {
+			let point = page.objects.iter().find(|o| o.id == id && o.class == "point");
+			let at = point
+				.and_then(|o| o.at)
+				.ok_or_else(|| invalid(format!("no point {id}")))?;
+			super::check_text(&name)?;
+			if name.chars().any(char::is_control) {
+				return Err(invalid("a name is one line"));
+			}
+			let label = page.objects.iter().find(|o| o.class == "label" && o.parents == [id]);
+			let objs = objs_mut(w, ns)?;
+			if let Some(e) = object_mut(objs, ns, id) {
+				set_text(e, ns, "lbl", &name);
+			}
+			match label {
+				Some(l) if name.is_empty() => {
+					objs.children.retain(|c| {
+						c.as_element()
+							.is_none_or(|e| ns.text(e, "id").and_then(|t| t.trim().parse::<u32>().ok()) != Some(l.id))
+					});
+				}
+				Some(l) => {
+					if let Some(e) = object_mut(objs, ns, l.id) {
+						set_text(e, ns, "chrs", &format!("1 1 3 0 0 0 {name}\n"));
+						set_text(e, ns, "w", &n(label_width(&name)));
+					}
+				}
+				None if name.is_empty() => {}
+				None => {
+					let body = format!(
+						"<{p}:label><{p}:id>{next}</{p}:id><{p}:par>{id} </{p}:par><{p}:lbl_p><{p}:t>0</{p}:t><{p}:dx>0</{p}:dx>\
+						<{p}:dy>0</{p}:dy></{p}:lbl_p><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>0</{p}:deta><{p}:atta>1</{p}:atta>\
+						<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{lw}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>{POINT_COLOUR}</{p}:atco>\
+						<{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb>\
+						<{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:label>",
+						chrs = xml::escape(&format!("1 1 3 0 0 0 {name}\n")),
+						x = n(at[0]),
+						y = n(at[1]),
+						lw = n(label_width(&name)),
+						h = n(LINE_H),
+						t = tail(&p),
+					);
+					append(objs, ns, &body)?;
+				}
+			}
+			Ok(())
+		}
+		GeometryEdit::Delete(ids) => {
+			// Everything whose parents include a deleted object goes too (file order puts parents first).
+			let mut gone: Vec<u32> = Vec::new();
+			for o in &page.objects {
+				if ids.contains(&o.id) || o.parents.iter().any(|p| gone.contains(p)) {
+					gone.push(o.id);
+				}
+			}
+			if gone.is_empty() {
+				return Err(invalid("nothing to delete"));
+			}
+			let objs = objs_mut(w, ns)?;
+			objs.children.retain(|c| {
+				c.as_element()
+					.and_then(|e| ns.text(e, "id"))
+					.and_then(|t| t.trim().parse::<u32>().ok())
+					.is_none_or(|id| !gone.contains(&id))
+			});
+			Ok(())
+		}
+	}
+}
+
+/// Writes every point's position from `fig` (and a moved point on a line's `t`), and moves the names with them.
+fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, ti: &[u32]) {
+	let shapes = fig.shapes();
+	let mut at: HashMap<u32, Pt> = HashMap::new();
+	for (i, s) in shapes.iter().enumerate() {
+		if let Some(Shape::Point(q)) = s {
+			at.insert(ti[i], *q);
+		}
+	}
+	for o in &page.objects {
+		let Some(e) = object_mut(objs, ns, o.id) else { continue };
+		if o.class == "point"
+			&& let Some(q) = at.get(&o.id)
+		{
+			set_text(e, ns, "x", &n(q.x));
+			set_text(e, ns, "y", &n(q.y));
+			if let (Some(i), "pton_l") = (ti.iter().position(|&t| t == o.id), o.constructor.as_str())
+				&& let Some(Def::PointOn { t, .. }) = fig.get(i)
+				&& let Some((k, _)) = ns.find(e, "pton_l")
+				&& let Some(c) = e.children[k].as_element_mut()
+			{
+				set_text(c, ns, "t", &n(*t));
+			}
+		} else if o.class == "label"
+			&& o.constructor == "lbl_p"
+			&& let Some(q) = o.parents.first().and_then(|p| at.get(p))
+		{
+			let (dx, dy) = (o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
+			set_text(e, ns, "x", &n(q.x + dx));
+			set_text(e, ns, "y", &n(q.y + dy));
+		}
+	}
+}

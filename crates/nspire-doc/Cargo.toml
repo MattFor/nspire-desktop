@@ -9,6 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+nspire-geo = { path = "../nspire-geo" }
 nspire-math = { path = "../nspire-math" }
 nspire-plot = { path = "../nspire-plot" }
 nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
