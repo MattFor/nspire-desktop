@@ -915,13 +915,17 @@ fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Err
 	entry.set_attr("fs", &format.size.to_string());
 	entry.set_attr("fn0", format.font.name());
 	let size = index + 1;
-	let capacity = fm
+	let mut capacity = fm
 		.attr("capacity")
 		.and_then(|v| v.trim().parse::<usize>().ok())
 		.unwrap_or(0);
 	fm.set_attr("tableSize", &size.to_string());
 	if capacity < size {
-		fm.set_attr("capacity", &(capacity.max(size) + 10).to_string());
+		// TI grows the table by a quarter: 10, 12, 15, 18, 22 (sizes 11, 14, 15 and 20 in the corpus).
+		while capacity < size {
+			capacity += (capacity / 4).max(1);
+		}
+		fm.set_attr("capacity", &capacity.to_string());
 	}
 	let last = fm
 		.indexed_elements()
@@ -1469,6 +1473,20 @@ mod tests {
 			(PALETTE[14].1, PALETTE[14].2, PALETTE[6].1, PALETTE[6].2),
 			(256, 1, 2_003_455, 2_003_198)
 		);
+		// The table grows as TI's does: 11 entries in 12, 15 in 15, 20 in 22.
+		let mut seen = Vec::new();
+		for id in 6..20 {
+			apply(&mut w, &ns, NotesEdit::AddFormat { id, format: red_bold }).unwrap();
+			let text = ns.text(&w, "fmtxt").unwrap();
+			let head = &text[text.find("<formatManager").unwrap()..];
+			seen.push(head[..head.find('>').unwrap()].to_owned());
+		}
+		for (size, cap) in [(11, 12), (14, 15), (15, 15), (16, 18), (20, 22)] {
+			assert_eq!(
+				seen[size - 7],
+				format!("<formatManager tableSize=\"{size}\" capacity=\"{cap}\"")
+			);
+		}
 	}
 
 	#[test]
