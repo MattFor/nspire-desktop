@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+mod frame;
 mod qa;
 mod utilities;
 
@@ -3944,6 +3945,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_corpus", editor_corpus),
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),
+		("frame_zoom", frame::frame_zoom),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var("NSPIRE_GUI_ONLY").ok();

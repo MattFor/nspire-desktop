@@ -24,6 +24,7 @@ mod prefs;
 mod preview;
 pub mod python;
 mod window;
+mod zoom;
 
 use std::cell::RefCell;
 use std::rc::Rc;

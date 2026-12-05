@@ -111,6 +111,8 @@ pub struct TabInner {
 	content: gtk::Box,
 	page_area: gtk::Box,
 	aspect: gtk::AspectFrame,
+	magnifier: super::zoom::Zoom,
+	zoom: Cell<Option<u32>>,
 	preview: Cell<PageSize>,
 	/// A layout chosen with more slots than the page has applications; stored once the slots are filled.
 	pending: Cell<Option<Layout>>,
@@ -191,7 +193,19 @@ impl DocTab {
 		root.append(&header);
 		root.append(&page_area);
 		add_css();
-		let preview = doc.page_size_kind();
+		let (open, zoom) = {
+			let c = window.config.borrow();
+			(c.open_preview(), c.zoom())
+		};
+		let preview = open.unwrap_or_else(|| doc.page_size_kind());
+		let magnifier = super::zoom::Zoom::default();
+		magnifier.set_zoom(zoom);
+		let weak = window.downgrade();
+		magnifier.connect_scale(move || {
+			if let Some(w) = weak.upgrade() {
+				w.zoom_shown();
+			}
+		});
 		let tab_label = gtk::Label::new(Some(name));
 		let t = DocTab(Rc::new(TabInner {
 			window: window.downgrade(),
@@ -209,6 +223,8 @@ impl DocTab {
 			content,
 			page_area,
 			aspect,
+			magnifier,
+			zoom: Cell::new(zoom),
 			preview: Cell::new(preview),
 			pending: Cell::new(None),
 			frames: RefCell::new(Vec::new()),
@@ -252,19 +268,54 @@ impl DocTab {
 		}
 	}
 
+	/// View ▸ Zoom in percent, `None` for Fit; the Handheld preview follows it.
+	pub fn set_zoom(&self, zoom: Option<u32>) {
+		if self.zoom.replace(zoom) != zoom {
+			self.magnifier.set_zoom(zoom);
+			if self.preview.get() == PageSize::Handheld {
+				self.place_content();
+				self.focus_page();
+			}
+		}
+	}
+
+	/// The zoom the Handheld preview shows, in percent; `None` in the Computer preview.
+	pub fn zoom_shown(&self) -> Option<u32> {
+		(self.preview.get() == PageSize::Handheld).then(|| super::zoom::percent(self.magnifier.shown()))
+	}
+
 	fn place_content(&self) {
 		if let Some(w) = self.window() {
 			w.release_focus(self.page_area.upcast_ref());
 		}
 		self.aspect.set_child(None::<&gtk::Widget>);
+		if let Some(v) = self.magnifier.parent().and_downcast::<gtk::Viewport>() {
+			v.set_child(None::<&gtk::Widget>);
+		}
+		self.magnifier.set_child(None::<&gtk::Widget>);
 		while let Some(c) = self.page_area.first_child() {
 			self.page_area.remove(&c);
 		}
-		if self.preview.get() == PageSize::Handheld {
-			self.aspect.set_child(Some(&self.content));
-			self.page_area.append(&self.aspect);
-		} else {
+		if self.preview.get() == PageSize::Computer {
 			self.page_area.append(&self.content);
+			return;
+		}
+		self.magnifier.set_child(Some(&self.content));
+		if self.zoom.get().is_some() {
+			// A fixed zoom keeps its size: centred, scrolled when larger than the work area.
+			self.magnifier.set_halign(gtk::Align::Center);
+			self.magnifier.set_valign(gtk::Align::Center);
+			let scroll = gtk::ScrolledWindow::builder()
+				.child(&self.magnifier)
+				.hexpand(true)
+				.vexpand(true)
+				.build();
+			self.page_area.append(&scroll);
+		} else {
+			self.magnifier.set_halign(gtk::Align::Fill);
+			self.magnifier.set_valign(gtk::Align::Fill);
+			self.aspect.set_child(Some(&self.magnifier));
+			self.page_area.append(&self.aspect);
 		}
 	}
 

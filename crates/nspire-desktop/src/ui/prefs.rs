@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use nspire_doc::PageSize;
 
 use super::window::Window;
 use crate::config::Config;
@@ -45,6 +46,89 @@ fn folder_row(w: &Window, grid: &gtk::Grid, row: i32, label: &str, current: Path
 	grid.attach(&l, 0, row, 1, 1);
 	grid.attach(&value, 1, row, 1, 1);
 	grid.attach(&browse, 2, row, 1, 1);
+}
+
+/// TI's settings dialog of one choice: `prompt`, a radio button per choice, OK and Cancel. OK passes the choice
+/// to `set`.
+fn choice_dialog(w: &Window, title: &str, prompt: &str, choices: &[&str], current: usize, set: fn(&Window, usize)) {
+	let dlg = gtk::Window::builder()
+		.title(title)
+		.transient_for(&w.win)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(16);
+	body.set_margin_end(16);
+	body.append(&gtk::Label::builder().label(prompt).xalign(0.0).build());
+	let mut radios: Vec<gtk::CheckButton> = Vec::new();
+	for (i, c) in choices.iter().enumerate() {
+		let r = gtk::CheckButton::with_label(c);
+		r.set_margin_start(12);
+		r.set_group(radios.first());
+		r.set_active(i == current);
+		body.append(&r);
+		radios.push(r);
+	}
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_homogeneous(true);
+	bar.set_halign(gtk::Align::End);
+	bar.set_margin_top(6);
+	bar.append(&ok);
+	bar.append(&cancel);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.set_default_widget(Some(&ok));
+	let weak = w.downgrade();
+	ok.connect_clicked(move |b| {
+		if let (Some(w), Some(i)) = (weak.upgrade(), radios.iter().position(gtk::CheckButton::is_active)) {
+			set(&w, i);
+		}
+		super::dialogs::close_window(b);
+	});
+	cancel.connect_clicked(super::dialogs::close_window);
+	super::dialogs::add_escape(&dlg);
+	dlg.present();
+}
+
+const PREVIEWS: [Option<PageSize>; 3] = [Some(PageSize::Handheld), Some(PageSize::Computer), None];
+
+/// File ▸ Settings ▸ Preview Settings...: the preview documents open in.
+pub fn preview_settings(w: &Window) {
+	let current = w.config.borrow().open_preview();
+	let at = PREVIEWS.iter().position(|p| *p == current).unwrap_or(2);
+	choice_dialog(
+		w,
+		"Preview Settings",
+		"Always open documents in:",
+		&["Handheld Preview", "Computer Preview", "Document Default Setting"],
+		at,
+		|w, i| {
+			w.config
+				.borrow_mut()
+				.set_open_preview(PREVIEWS.get(i).copied().flatten())
+		},
+	);
+}
+
+/// File ▸ Settings ▸ Page size Settings...: the page size of new documents.
+pub fn page_size_settings(w: &Window) {
+	let at = usize::from(w.config.borrow().new_page_size() == PageSize::Computer);
+	choice_dialog(
+		w,
+		"Default Page Size Settings",
+		"Create all new documents in:",
+		&["Handheld page size", "Computer page size"],
+		at,
+		|w, i| {
+			let size = if i == 1 { PageSize::Computer } else { PageSize::Handheld };
+			w.config.borrow_mut().set_new_page_size(size);
+		},
+	);
 }
 
 /// Show the dialog.

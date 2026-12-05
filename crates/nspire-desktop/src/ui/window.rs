@@ -31,6 +31,7 @@ struct Status {
 	page: gtk::Label,
 	settings: gtk::Button,
 	angle: gtk::Label,
+	zoom: gtk::MenuButton,
 	doc_items: gtk::Box,
 	handheld: gtk::Label,
 	battery: gtk::Label,
@@ -157,6 +158,16 @@ fn menu(sections: &[gio::Menu]) -> gio::Menu {
 	for s in sections {
 		m.append_section(None, s);
 	}
+	m
+}
+
+/// View ▸ Zoom: TI's percentages and Fit.
+fn zoom_menu() -> gio::Menu {
+	let m = gio::Menu::new();
+	for z in super::zoom::ZOOMS {
+		m.append(Some(&format!("{z}%")), Some(&format!("win.zoom::{z}")));
+	}
+	m.append(Some("Fit"), Some("win.zoom::fit"));
 	m
 }
 
@@ -399,6 +410,12 @@ impl Window {
 				.css_classes(["flat", "status-button"])
 				.build(),
 			angle: status_label(),
+			zoom: gtk::MenuButton::builder()
+				.menu_model(&zoom_menu())
+				.has_frame(false)
+				.css_classes(["status-button"])
+				.tooltip_text("Zoom")
+				.build(),
 			doc_items: doc_items.clone(),
 			handheld: status_label(),
 			battery: status_label(),
@@ -419,6 +436,9 @@ impl Window {
 		doc_items.append(&status.settings);
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		doc_items.append(&status.angle);
+		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		doc_items.append(&gtk::Label::new(Some("Zoom:")));
+		doc_items.append(&status.zoom);
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		doc_items.set_visible(false);
 		statusbar.append(&doc_items);
@@ -579,6 +599,8 @@ impl Window {
 	fn menubar(recent: &gio::Menu, docs: &gio::Menu) -> gio::Menu {
 		let settings = section(&[
 			item("Document Settings...", "win.document-settings", None),
+			item("Preview Settings...", "win.preview-settings", None),
+			item("Page size Settings...", "win.page-size-settings", None),
 			item("Preferences...", "win.preferences", None),
 		]);
 		let file_settings = gio::Menu::new();
@@ -605,8 +627,8 @@ impl Window {
 			section(&[
 				item(
 					"New TI-Nspire\u{2122} Document - Handheld Page Size",
-					"win.new",
-					Some("<Control>n"),
+					"win.new-handheld",
+					None,
 				),
 				item(
 					"New TI-Nspire\u{2122} Document - Computer Page Size",
@@ -654,8 +676,11 @@ impl Window {
 				item("Computer", "win.preview::computer", Some("<Alt><Shift>c")),
 			]),
 		);
+		let zoom = gio::Menu::new();
+		zoom.append_submenu(Some("Zoom"), &zoom_menu());
 		let view = menu(&[
 			preview,
+			zoom,
 			section(&[
 				item("Previous Page", "win.prev-page", Some("<Control>Page_Up")),
 				item("Next Page", "win.next-page", Some("<Control>Page_Down")),
@@ -671,6 +696,7 @@ impl Window {
 			capture,
 			section(&[
 				item("Variables...", "win.variables", Some("<Control>l")),
+				item("Refresh Libraries", "win.refresh-libraries", None),
 				item("Install OS", "win.install-os", None),
 				item("Handheld Information...", "win.handheld-info", None),
 			]),
@@ -836,6 +862,31 @@ impl Window {
 		self.add_action("new-computer", |w| {
 			w.new_document_sized(nspire_doc::PageSize::Computer);
 		});
+		self.add_action("new-handheld", |w| {
+			w.new_document_sized(nspire_doc::PageSize::Handheld);
+		});
+		self.add_action("preview-settings", prefs::preview_settings);
+		self.add_action("page-size-settings", prefs::page_size_settings);
+		let zoom = self.config.borrow().zoom();
+		let state = zoom.map_or_else(|| "fit".to_owned(), |z| z.to_string());
+		let zoom = gio::SimpleAction::new_stateful("zoom", Some(glib::VariantTy::STRING), &state.to_variant());
+		let weak = self.downgrade();
+		zoom.connect_activate(move |a, p| {
+			let (Some(w), Some(v)) = (weak.upgrade(), p.and_then(glib::Variant::get::<String>)) else {
+				return;
+			};
+			a.set_state(&v.to_variant());
+			let percent = v.parse().ok();
+			w.config.borrow_mut().set_zoom(percent);
+			for t in w.tabs() {
+				t.set_zoom(percent);
+			}
+			w.zoom_shown();
+		});
+		self.win.add_action(&zoom);
+		self.actions.borrow_mut().insert("zoom", zoom);
+		// Tools ▸ Refresh Libraries: reads the library documents again once the app has libraries.
+		self.add_action("refresh-libraries", |_| {});
 		self.add_doc_action("cut-page", |w, t| w.cut_page(t));
 		self.add_doc_action("copy-page", |w, t| w.copy_page(t));
 		self.add_doc_action("paste-page", |w, t| w.paste_page(t));
@@ -2248,6 +2299,10 @@ impl Window {
 				editable && size == Some(nspire_doc::PageSize::Handheld),
 			),
 			("preview", doc),
+			// TI enables Zoom in the Handheld preview only.
+			("zoom", tab.as_ref().is_some_and(|t| t.zoom_shown().is_some())),
+			// The library code that fills this in is not written yet.
+			("refresh-libraries", false),
 			("select-all", true),
 			("refresh", true),
 			("save-to-computer", pane.side == Side::Handheld && in_folder && files),
@@ -2380,9 +2435,11 @@ impl Window {
 		self.spawn(|w| ops::open_document(w, Place::Computer(path)));
 	}
 
-	/// File ▸ New TI-Nspire™ Document - Handheld Page Size: `Document1`, `Document2`, ... with an empty page.
+	/// Ctrl+N and the toolbar's New: `Document1`, `Document2`, ... with an empty page, in the page size of Page size
+	/// Settings.
 	pub fn new_document(&self) -> DocTab {
-		self.new_document_sized(nspire_doc::PageSize::Handheld)
+		let size = self.config.borrow().new_page_size();
+		self.new_document_sized(size)
 	}
 
 	/// A new document laid out for `size`.
@@ -2595,7 +2652,16 @@ impl Window {
 			self.focus_sorter();
 		}
 		self.rebuild_docs_menu();
+		self.zoom_shown();
 		self.update_actions();
+	}
+
+	/// The status bar's Zoom: the current document's magnification, insensitive outside the Handheld preview.
+	pub fn zoom_shown(&self) {
+		let shown = self.current_tab().and_then(|t| t.zoom_shown());
+		self.status.zoom.set_sensitive(shown.is_some());
+		let percent = shown.or_else(|| self.config.borrow().zoom()).unwrap_or(150);
+		self.status.zoom.set_label(&format!("{percent}%"));
 	}
 
 	fn on_page_switched(&self, n: u32) {

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gtk::glib;
+use nspire_doc::PageSize;
 
 use crate::model::capture::Format;
 
@@ -82,6 +83,58 @@ impl Config {
 	/// Set the keypad's faceplate.
 	pub fn set_keypad_faceplate(&mut self, id: &str) {
 		self.file.set_string(GROUP, "keypad-faceplate", id);
+		self.save();
+	}
+
+	/// View ▸ Zoom in percent; `None` is Fit, TI's default.
+	pub fn zoom(&self) -> Option<u32> {
+		self.string("zoom").and_then(|z| z.parse().ok())
+	}
+
+	/// Set the zoom (`None`: Fit).
+	pub fn set_zoom(&mut self, percent: Option<u32>) {
+		let v = percent.map_or_else(|| "fit".to_owned(), |p| p.to_string());
+		self.file.set_string(GROUP, "zoom", &v);
+		self.save();
+	}
+
+	/// Preview Settings: the preview documents open in; `None` is TI's Document Default Setting (the preview of
+	/// the document's page size).
+	pub fn open_preview(&self) -> Option<PageSize> {
+		match self.string("open-preview").as_deref() {
+			Some("handheld") => Some(PageSize::Handheld),
+			Some("computer") => Some(PageSize::Computer),
+			_ => None,
+		}
+	}
+
+	/// Set the preview documents open in.
+	pub fn set_open_preview(&mut self, preview: Option<PageSize>) {
+		let v = match preview {
+			Some(PageSize::Handheld) => "handheld",
+			Some(PageSize::Computer) => "computer",
+			None => "default",
+		};
+		self.file.set_string(GROUP, "open-preview", v);
+		self.save();
+	}
+
+	/// Page size Settings: the page size of new documents (Handheld by default).
+	pub fn new_page_size(&self) -> PageSize {
+		match self.string("new-page-size").as_deref() {
+			Some("computer") => PageSize::Computer,
+			_ => PageSize::Handheld,
+		}
+	}
+
+	/// Set the page size of new documents.
+	pub fn set_new_page_size(&mut self, size: PageSize) {
+		let v = if size == PageSize::Computer {
+			"computer"
+		} else {
+			"handheld"
+		};
+		self.file.set_string(GROUP, "new-page-size", v);
 		self.save();
 	}
 
