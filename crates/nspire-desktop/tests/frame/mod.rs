@@ -861,3 +861,52 @@ pub(super) fn frame_status_zoom(c: &Ctx) -> Result<(), String> {
 fn step(b: u32) -> u32 {
 	(b / 10 + 1) * 10
 }
+
+/// Ctrl+V in the free pane of a split page pastes the copied application there.
+pub(super) fn frame_paste_app_in_pane(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	t.select_app();
+	w.activate("copy");
+	w.activate("layout-left-right");
+	c.h.pump(300);
+	check(t.pane_count() == 1, || format!("{} applications", t.pane_count()))?;
+	// The free pane's first button takes the focus, as a click into it gives.
+	fn add_app(w: &gtk::Widget) -> Option<gtk::Widget> {
+		if w.has_css_class("add-app") {
+			return Some(w.clone());
+		}
+		let mut c = w.first_child();
+		while let Some(ch) = c {
+			if let Some(b) = add_app(&ch) {
+				return Some(b);
+			}
+			c = ch.next_sibling();
+		}
+		None
+	}
+	let free = add_app(t.root.upcast_ref()).ok_or("no free pane")?;
+	focus_main(c)?;
+	free.grab_focus();
+	c.h.xdotool(&["key", "ctrl+v"])?;
+	c.wait("pasted into the free pane", || t.pane_count() == 2)?;
+	let kinds: Vec<_> = {
+		let d = t.doc.borrow();
+		d.problem(0)
+			.and_then(|p| p.page(0))
+			.map(|g| g.panes().map(|p| p.kind()).collect())
+			.unwrap_or_default()
+	};
+	check(
+		kinds == [nspire_doc::AppKind::Calculator, nspire_doc::AppKind::Calculator],
+		|| format!("{kinds:?}"),
+	)?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

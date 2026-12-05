@@ -893,6 +893,24 @@ impl DocTab {
 		for i in n..total {
 			let frame = gtk::Frame::new(None);
 			frame.set_child(Some(&self.empty_page()));
+			// Ctrl+V in a free pane pastes a copied application there.
+			let keys = gtk::EventControllerKey::new();
+			let weak = self.downgrade();
+			keys.connect_key_pressed(move |_, key, _, state| {
+				let paste = matches!(key, gtk::gdk::Key::v | gtk::gdk::Key::V)
+					&& state.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+				let pasted = paste
+					&& weak
+						.upgrade()
+						.and_then(|t| Some((t.window()?.app_clip()?, t)))
+						.is_some_and(|(app, t)| t.paste_app(app));
+				if pasted {
+					glib::Propagation::Stop
+				} else {
+					glib::Propagation::Proceed
+				}
+			});
+			frame.add_controller(keys);
 			holder.attach(&frame, cell(i));
 		}
 		if total > 0 {
