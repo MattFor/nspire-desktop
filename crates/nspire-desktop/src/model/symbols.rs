@@ -70,15 +70,16 @@ pub const SYMBOLS: &str = "\
 	ůŰűŲųŴŵ\
 	ŶŸŹźŻżŽ\
 	žſǺǻǼǽǾ\
-	ǿ⁰¹³⁴⁵⁶\
-	⁷⁸⁹⁺⁻⁽⁾\
-	ªⁱⁿº₀₄₅\
-	₆₇₈₉₊₋₍\
-	₎\u{F043}\\•‣…~\
-	\u{A0}¡¦§¨`\u{AD}\
-	®™¯´¶¸«\
-	»‹›\u{2009}–—‘\
-	’“”‚„\
+	ǿ⁰¹²³⁴⁵\
+	⁶⁷⁸⁹⁺⁻\u{F005}\
+	⁽⁾ªⁱⁿº₀\
+	₁₂₃₄₅₆₇\
+	₈₉₊₋₍₎\u{F043}\
+	\\•‣…~\u{A0}¡\
+	¦§¨`\u{AD}®™\
+	¯´¶¸«»‹\
+	›\u{2009}–—‘’“\
+	”‚„\
 ";
 
 #[cfg(test)]
@@ -88,7 +89,7 @@ mod tests {
 	#[test]
 	fn grid_follows_ti() {
 		let all: Vec<char> = SYMBOLS.chars().collect();
-		assert_eq!(all.len(), 530);
+		assert_eq!(all.len(), 535);
 		assert_eq!(all[..7].iter().collect::<String>(), "π\u{F03F}\u{F02F}\u{F000}∞θ→");
 		// The digits, then A-Z and a-z, as in TI's grid.
 		let s: String = all.iter().collect();
