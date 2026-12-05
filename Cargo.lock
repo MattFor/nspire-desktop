@@ -784,6 +784,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nspire-basic"
+version = "0.1.0"
+dependencies = [
+ "nspire-cas",
+ "nspire-math",
+]
+
+[[package]]
 name = "nspire-cas"
 version = "0.1.0"
 dependencies = [

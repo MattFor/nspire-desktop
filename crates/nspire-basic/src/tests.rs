@@ -1,0 +1,290 @@
+//! Behaviour from TI's reference guide and from programs entered in TI 6.3 (oracle session P), on the numeric
+//! engine (no Giac), so every case runs everywhere.
+
+use crate::{Io, compile, run_entry};
+use nspire_cas::{Cas, GiacCas};
+use nspire_math::format::DisplaySettings;
+use nspire_math::{MathNode, parse, to_linear};
+
+#[derive(Default)]
+struct Log {
+	lines: Vec<String>,
+	answers: Vec<Option<String>>,
+	texts: Vec<String>,
+	/// Break after this many checks.
+	break_after: Option<std::cell::Cell<usize>>,
+}
+
+impl Io for Log {
+	fn disp(&mut self, values: &[MathNode]) {
+		let parts: Vec<String> = values
+			.iter()
+			.map(|v| match v {
+				MathNode::Str(s) => s.clone(),
+				v => to_linear(v),
+			})
+			.collect();
+		self.lines.push(parts.join(" "));
+	}
+
+	fn request(&mut self, _: &str, _: bool) -> Option<String> {
+		self.answers.remove(0)
+	}
+
+	fn text(&mut self, prompt: &str) {
+		self.texts.push(prompt.to_owned());
+	}
+
+	fn interrupted(&self) -> bool {
+		self.break_after.as_ref().is_some_and(|n| {
+			let left = n.get();
+			n.set(left.saturating_sub(1));
+			left == 0
+		})
+	}
+}
+
+fn cas() -> GiacCas {
+	GiacCas::with_program(None)
+}
+
+/// Enters `text` as in the Calculator; the history line or `Error: …`.
+fn enter(cas: &mut GiacCas, io: &mut Log, text: &str) -> String {
+	let s = DisplaySettings::default();
+	let entry = parse(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+	match run_entry(cas, &entry, &s, io) {
+		Ok(o) => to_linear(&o.display),
+		Err(e) => e.error.display(),
+	}
+}
+
+fn define(cas: &mut GiacCas, src: &str) {
+	let text = src.replace('\n', "\r:");
+	assert_eq!(enter(cas, &mut Log::default(), &text), "Done", "{src}");
+}
+
+#[test]
+fn oracle_functions() {
+	// Oracle session P: TI 6.3 gave 1, 10, 3, 5.
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define f(x)=Func\nIf x>0 Then:Return 1:Else:Return −1:EndIf\nEndFunc",
+	);
+	define(
+		&mut c,
+		"Define g(n)=Func\nLocal s,k:0→s:For k,1,n:s+k→s:EndFor:Return s\nEndFunc",
+	);
+	define(
+		&mut c,
+		"Define h(n)=Func\nLocal k:0→k:While k<n:k+1→k:EndWhile:Return k\nEndFunc",
+	);
+	define(
+		&mut c,
+		"Define q(n)=Func\nLocal k:0→k:Loop:k+1→k:If k≥n:Exit:EndLoop:Return k\nEndFunc",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "f(3)"), "1");
+	assert_eq!(enter(&mut c, &mut io, "f(−2)"), "−1");
+	assert_eq!(enter(&mut c, &mut io, "g(4)"), "10");
+	assert_eq!(enter(&mut c, &mut io, "h(3)"), "3");
+	assert_eq!(enter(&mut c, &mut io, "q(5)"), "5");
+	// Calls inside an expression, and locals that do not leak.
+	assert_eq!(enter(&mut c, &mut io, "g(4)+f(1)*10"), "20");
+	assert!(c.definition("k").is_none());
+}
+
+#[test]
+fn programs_disp_and_store_globals() {
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define p(n)=Prgm\n©Counts down\nFor i,n,1,−1\n  Disp \"i=\",i\nEndFor\nn*2→twice\nDisp \"done\"\nEndPrgm",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "p(3)"), "Done");
+	assert_eq!(io.lines, ["i= 3", "i= 2", "i= 1", "done"]);
+	// The loop variable and the store are globals of the problem.
+	assert_eq!(enter(&mut c, &mut io, "twice"), "6");
+	assert_eq!(enter(&mut c, &mut io, "i"), "0");
+	assert_eq!(enter(&mut c, &mut io, "Disp 1+1,\"x\""), "Done");
+	assert_eq!(io.lines.last().map(String::as_str), Some("2 x"));
+}
+
+#[test]
+fn branches_labels_and_cycle() {
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define s(n)=Func\nLocal t,k\n0→t\nFor k,1,n\nIf mod(k,2)=0 Then\nCycle\nElseIf k=7 Then\nExit\nElse\nt+k→t\nEndIf\nEndFor\nReturn t\nEndFunc",
+	);
+	define(
+		&mut c,
+		"Define cnt()=Func\nLocal k\n0→k\nLbl top\nk+1→k\nIf k<4\nGoto top\nReturn k\nEndFunc",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "s(5)"), "9");
+	assert_eq!(enter(&mut c, &mut io, "s(10)"), "9");
+	assert_eq!(enter(&mut c, &mut io, "cnt()"), "4");
+}
+
+#[test]
+fn try_else_and_errcode() {
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define t(x)=Func\nLocal r\nTry\n  r:={1,2}+x\nElse\n  r:=errCode\n  ClrErr\nEndTry\nReturn r\nEndFunc",
+	);
+	define(
+		&mut c,
+		"Define u()=Prgm\nTry\n{1}+{1,2}\nElse\nPassErr\nEndTry\nEndPrgm",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "t({1,1})"), "{2,3}");
+	assert_eq!(enter(&mut c, &mut io, "t({1,2,3})"), "240");
+	assert_eq!(enter(&mut c, &mut io, "u()"), "Error: Dimension mismatch");
+}
+
+#[test]
+fn function_rules() {
+	let mut c = cas();
+	define(&mut c, "Define bad(x)=Func\nx→glob\nReturn x\nEndFunc");
+	define(&mut c, "Define cond(x)=Func\nIf x Then\nReturn 1\nEndIf\nEndFunc");
+	define(&mut c, "Define deep(n)=Func\nReturn deep(n+1)\nEndFunc");
+	define(
+		&mut c,
+		"Define fact(n)=Func\nIf n≤1 Then\nReturn 1\nEndIf\nReturn n*fact(n-1)\nEndFunc",
+	);
+	define(&mut c, "Define last(x)=Func\nx+1\nEndFunc");
+	let mut io = Log::default();
+	assert_eq!(
+		enter(&mut c, &mut io, "bad(1)"),
+		"Error: Invalid in a function or current expression"
+	);
+	let e = run_entry(&mut c, &parse("bad(1)").unwrap(), &DisplaySettings::default(), &mut io).unwrap_err();
+	assert_eq!((e.line, e.program.as_deref()), (Some(0), Some("bad")));
+	assert_eq!(
+		enter(&mut c, &mut io, "cond(2)"),
+		"Error: A conditional statement did not resolve to TRUE or FALSE"
+	);
+	assert_eq!(enter(&mut c, &mut io, "deep(1)"), "Error: Recursion too deep");
+	assert_eq!(enter(&mut c, &mut io, "fact(10)"), "3628800");
+	assert_eq!(enter(&mut c, &mut io, "last(1)"), "2");
+	assert_eq!(enter(&mut c, &mut io, "fact(1,2)"), "Error: Too many arguments");
+}
+
+#[test]
+fn locals_lists_and_stop() {
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define l()=Func\nLocal v\n{1,2,3}→v\n9→v[2]\n4→v[4]\nReturn v\nEndFunc",
+	);
+	define(&mut c, "Define st()=Prgm\nDisp 1\nStop\nDisp 2\nEndPrgm");
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "l()"), "{1,9,3,4}");
+	assert_eq!(enter(&mut c, &mut io, "st()"), "Done");
+	assert_eq!(io.lines, ["1"]);
+}
+
+#[test]
+fn dialogs() {
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define rq()=Prgm\nRequest \"Radius: \",r\nDisp \"Area = \",r*2\nRequestStr \"Name\",nm,0\nRequest \"n\",m,1,ok\nText \"bye\"\nEndPrgm",
+	);
+	let mut io = Log {
+		answers: vec![Some("6/2".into()), Some("Ann".into()), None],
+		..Log::default()
+	};
+	assert_eq!(enter(&mut c, &mut io, "rq()"), "Done");
+	assert_eq!(io.lines, ["Radius: 6/2", "Area =  6", "bye"]);
+	assert_eq!(io.texts, ["bye"]);
+	assert_eq!(enter(&mut c, &mut io, "nm"), "\"Ann\"");
+	assert_eq!(enter(&mut c, &mut io, "ok"), "0");
+	define(&mut c, "Define rf()=Func\nRequest \"x\",x\nEndFunc");
+	assert_eq!(
+		enter(&mut c, &mut io, "rf()"),
+		"Error: Invalid in a function or current expression"
+	);
+}
+
+#[test]
+fn break_stops_endless_loops() {
+	let mut c = cas();
+	define(&mut c, "Define spin()=Prgm\nWhile true\nEndWhile\nEndPrgm");
+	let mut io = Log {
+		break_after: Some(std::cell::Cell::new(1000)),
+		..Log::default()
+	};
+	assert_eq!(enter(&mut c, &mut io, "spin()"), "Error: Break");
+}
+
+#[test]
+fn plain_entries_go_to_the_cas() {
+	let mut c = cas();
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "3→a"), "3");
+	assert_eq!(enter(&mut c, &mut io, "a+1"), "4");
+	// TI 6.3 refuses to call a program inside an expression.
+	define(&mut c, "Define pr()=Prgm\nDisp 1\nEndPrgm");
+	assert_eq!(enter(&mut c, &mut io, "pr()+1"), "Error: Invalid program reference");
+}
+
+#[test]
+fn check_syntax() {
+	let lines = |s: &str| s.lines().map(String::from).collect::<Vec<_>>();
+	assert!(compile(&lines("Local a\nFor a,1,3\nDisp a\nEndFor")).is_ok());
+	let e = compile(&lines("While 1\nDisp 1\nEndIf")).unwrap_err();
+	assert_eq!(
+		(e.line, e.error.display()),
+		(
+			Some(2),
+			"Error: Expected EndWhile but found a different End statement".into()
+		)
+	);
+	let e = compile(&lines("Disp 1\nExit")).unwrap_err();
+	assert_eq!(e.line, Some(1));
+	assert!(e.error.display().starts_with("Error: Invalid outside Loop..EndLoop"));
+}
+
+#[test]
+fn a_thousand_passes_stay_fast() {
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define sm(n)=Func\nLocal s,k\n0→s\nFor k,1,n\ns+k^2→s\nEndFor\nReturn s\nEndFunc",
+	);
+	let t = std::time::Instant::now();
+	assert_eq!(enter(&mut c, &mut Log::default(), "sm(1000)"), "333833500");
+	// Debug build: far under a second on the fast path.
+	assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+}
+
+#[test]
+fn engine_keeps_programs() {
+	let mut c = cas();
+	define(&mut c, "Define LibPub lp(x)=Func\nReturn x^2\nEndFunc");
+	assert!(c.definition("lp").is_some());
+}
+
+#[test]
+fn symbolic_with_giac() {
+	if nspire_cas::locate_giac().is_none() {
+		eprintln!("skipped: giac not installed");
+		return;
+	}
+	let mut c = GiacCas::new();
+	define(&mut c, "Define sq(x)=Func\nLocal r\nr:=x^2\nReturn r\nEndFunc");
+	define(
+		&mut c,
+		"Define dp()=Prgm\nLocal a\nDisp expand((a+1)^2)\nDefine g(t)=t+1\nDisp g(2)\nEndPrgm",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "sq(y+1)"), "(y+1)^2");
+	assert_eq!(enter(&mut c, &mut io, "sq(3)+sq(√(2))"), "11");
+	assert_eq!(enter(&mut c, &mut io, "dp()"), "Done");
+	assert_eq!(io.lines, ["a^2+2*a+1", "3"]);
+	assert_eq!(enter(&mut c, &mut io, "seq(sq(k),k,1,4)"), "{1,4,9,16}");
+}

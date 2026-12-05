@@ -1,0 +1,16 @@
+[package]
+name = "nspire-basic"
+description = "TI-Basic for Nspire Desktop: parser, syntax check with TI's messages, and an interpreter that evaluates through the CAS layer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+nspire-cas = { path = "../nspire-cas" }
+nspire-math = { path = "../nspire-math" }
+
+[lints]
+workspace = true
