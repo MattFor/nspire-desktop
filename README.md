@@ -13,7 +13,8 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
 - Screen capture from a handheld: copy to the clipboard, save as PNG or JPEG.
 - OS installation with checks before anything is sent, and Check for OS Update on the feed TI's Connect app uses.
 - Calculator pages with 2D math entry and templates, evaluated by Giac and shown in TI's forms.
-- Graphs pages that draw functions in TI's colours.
+- Graphs pages that draw and trace functions in TI's colours, with TI's Window and Zoom items.
+- Lists & Spreadsheet pages with TI's cell entry, named columns and formulas.
 - Notes pages with formatting and math boxes; Python pages run in a sandboxed MicroPython and show `ti_draw` and
   `ti_plotlib` drawings.
 - Lossless saving: what you did not edit is written back byte for byte. Other applications open read-only.
@@ -24,12 +25,13 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-- Graphs pages draw and edit functions only.
-- Geometry, Lists & Spreadsheet, Data & Statistics, the Program Editor and the rest cannot be edited.
-- Of the menu items that open a dialog of their own, only the Calculator's statistics dialogs work. Clear a-z,
-  Evaluate & Replace, the solver dialogs and the Catalog's wizards are not available yet.
-- Utilities has no Symbols or Libraries.
-- Notes has no image resizing, shapes or comments.
+- Graphs pages have no Analyze Graph, tables or other graph types than functions yet.
+- Lists & Spreadsheet pages have no Sort, statistics, Quick Graph, table view or data capture yet.
+- Geometry, Data & Statistics, the Program Editor and the rest cannot be edited.
+- Solve System, Derivative at a Point, the Differential Equation Solver and the Catalog's wizards are not available
+  yet.
+- Utilities has no Libraries.
+- Notes has no image resizing.
 
 Every difference from TI's software and the open issues are in the [app's README](crates/nspire-desktop/README.md).
 

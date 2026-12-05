@@ -20,10 +20,13 @@
 - Tools ▸ Variables... (Ctrl+L) and the toolbar's var button insert a variable or function name in the Calculator.
 - Document Tools shows the Calculator's whole menu with TI's numbering: Actions, Number, Algebra, Calculus,
   Probability, Statistics, Matrix & Vector, Finance and Functions & Programs. Its items insert their function or
-  command at the cursor, with `Ans` before an operator on an empty line. Items with a dialog of their own are
-  shown but not available yet, except the statistics dialogs.
+  command at the cursor, with `Ans` before an operator on an empty line. Solve System, Derivative at a Point,
+  the Differential Equation Solver and Add New Line are shown but not available yet.
 - Calculator: Statistics ▸ Stat Calculations, Distributions, Confidence Intervals and Stat Tests open TI's
-  dialogs. OK enters TI's command and evaluates it; list and matrix fields offer the problem's variables.
+  dialogs. OK enters TI's command and evaluates it; list and matrix fields offer the problem's variables. Counts
+  are spin fields, Save RegEqn to offers the next free function, and wrong input gets TI's Input Error message.
+- Calculator: Actions ▸ Clear a-z deletes the problem's one-letter variables. Matrix & Vector ▸ Create ▸ Matrix
+  and Polynomial Tools ▸ Find Roots of Polynomial open TI's dialogs.
 - Notes: Math Box Options ▸ Math Box Attributes... sets a math box's input and output display, the symbol before
   the result, its own display digits and angle. Deactivated boxes are drawn on a grey background.
 - Notes: an evaluated math box saves its result with the document, so a reopened document shows it, also in a
@@ -46,13 +49,21 @@
 - Edit ▸ Page Layout: Select Layout with TI's eight layouts of one to four applications, Swap Application, Delete
   Application, Group (Ctrl+4) and Ungroup (Ctrl+6). The active application is marked; Ctrl+Tab moves to the next.
   The dividers between applications can be dragged, and the document keeps their place as TI's software does.
+- Edit ▸ Page Layout ▸ Select Application (Ctrl+K) selects the active application. Copy it, then paste it on an
+  empty page or into a free pane of any open document.
+- Window ▸ Show Documents in Tiles shows each open document live in a tile. The toolbar's New and Document
+  Preview buttons have drop-downs, and a button at the end of the document tabs lists the open documents.
+- File ▸ View Copyright Information shows the document's rights record and the app's licence notices.
+- The status bar has Zoom − and +, a fit toggle and Boldness, which the document keeps. The main window fits in
+  half of a 1920 px screen.
 - View ▸ Zoom shows the Handheld preview at 100 % to 500 % or fitted to the window; the status bar has the same
   choices.
 - File ▸ Settings ▸ Preview Settings... picks the preview documents open in, and Page size Settings... the page
   size of new documents. Ctrl+N and the toolbar's New follow it.
 - Tools ▸ Screen Capture ▸ Capture Page (Ctrl+J) captures the current page into the Screen Capture window.
   Capture Selected Handheld has no key, as in TI's software.
-- File ▸ Print... (Ctrl+P) prints the document, one page per sheet, as the work area shows it.
+- File ▸ Print... (Ctrl+P) prints the document, one page per sheet, as the work area shows it, on white paper in
+  any theme.
 - File ▸ Settings ▸ Keypad Options... picks the keypad's faceplate.
 - Notes: Templates ▸ Q&A, Proof and Default. Proof puts Statements beside Reasons, and Tab moves between them.
   TI's warning comes first when the change would erase text.
@@ -60,11 +71,19 @@
 - Graphs pages: Insert ▸ Graphs, or key 2 on a new page, adds one. A function typed in the entry line `f1(x)=`
   draws in TI's colours with its label, on axes with TI's tick marks. Ctrl+G shows the entry line again, Up and
   Down step through the functions, and the box beside a name shows or hides its graph. Functions use the
-  problem's variables and redraw when one changes. The other Graphs menu items are not available yet.
+  problem's variables and redraw when one changes.
+- Graphs: Window / Zoom has Window Settings and TI's Zoom items, and dragging the background pans the graph.
+  Trace ▸ Graph Trace moves a trace point along a function and shows its coordinates; type a number to go to that
+  x. Analyze Graph and the other Graphs menus are not available yet.
+- Lists & Spreadsheet pages: Insert ▸ Lists & Spreadsheet adds one. Cells take numbers, text and formulas with
+  TI's keys; a named column is the list of that name. Formulas follow the cells and lists they read, also when
+  rows move or another application stores the list. The menu has Go To, Recalculate, Select, Insert, Generate
+  Sequence, Fill and the list functions.
 - Python programs that use `ti_draw`, `ti_plotlib` or `ti_image` show their drawing in the Shell page; `get_key`
   and `get_mouse` read the keyboard and pointer there. F12 stops a running program.
 - Python editor: Check Syntax & Save (Ctrl+B) and Go to Shell. Python Shell: Rerun Last Program, Clear History,
-  and Up and Down to recall earlier commands. A Variables menu inserts the Shell's variable names.
+  and Up and Down to recall earlier commands. A Variables menu inserts the Shell's variable names. In the Shell,
+  a line that ends in a colon opens a block and an empty line runs it, as on the handheld.
 - The New Python program dialog has TI's nine program types, which start the program with TI's header comment
   and imports.
 - Actions ▸ Install as Python Module checks the program and saves it into `/PyLib` on the connected handheld.
@@ -75,6 +94,12 @@
   again) and Evaluate Selection, which replaces the selected part of a box with its result.
 - Notes: Insert ▸ Image... puts a PNG, JPEG or BMP image into the text; images in Notes pages are shown.
 - Q&A pages in Notes show their question and answer, and both can be edited.
+- Notes: Insert ▸ Comment adds a Teacher or Reviewer comment, and Insert ▸ Shape TI's seven shapes (Angle,
+  Triangle, Circle, Line, Segment, Ray, Vector). Actions ▸ Evaluate & Replace replaces the selection, or the whole
+  math box, with its result.
+- Utilities ▸ Symbols: TI's 535 characters in TI's order; double-click inserts one. Math Operators and Unit
+  Conversions open a category with one click, as TI does.
+- File ▸ Settings ▸ Preferences: Math Templates fields drawn as TI-Nspire boxes or as faint outlines.
 - Calculator: `ANOVA`, `ANOVA2way`, `FTest_2Samp`, `FiveNumSummary`, `LinRegtTest`, `LinRegtIntervals`,
   `Logistic`, `LogisticD`, `SinReg`, `MultReg`, `MultRegTests` and `MultRegIntervals`, with their `stat.results`,
   and `corrMat`.
@@ -86,6 +111,9 @@
 - Calculator: `series` lists its terms in TI's order and form, `eigVl` lists its values in ascending order and
   `eigVc` of a 2 × 2 matrix answers as TI does. Real-mode `solve` takes odd roots as real. `interpolate`,
   `getPlatform`, `warnCodes` and `seqGen` of a system are new.
+- Calculator: more answers in TI's form: `factor` without a variable, substitutions after `|`, `nCr`, `nPr`,
+  `det`, `series` at infinity, `zeros` of a system, `tExpand`, `d()` and `tangentLine` with a stored variable, and
+  `csc` and `sec`.
 - Python: Document Tools shows the editor's and the Shell's whole menus with TI's numbering. Built-ins, Math,
   Random, TI PlotLib, TI Hub, TI Rover, More Modules and TI Draw insert their code at the cursor with the first
   empty field selected; the empty fields are kept in the saved program.
@@ -101,8 +129,15 @@
 - A Notes result is drawn level with its input.
 - A prompt opens with its default button focused.
 - `OneVar` and the other statistics commands no longer fail to store `stat.x̄`, `stat.ȳ` and `stat.p̂`.
-- `expr()` inside a function no longer hands document text to the CAS engine as its own code; such a call is
-  refused as not supported. A string with a backslash no longer stalls the Calculator for 30 s.
+- `expr()` inside a function reads its text as TI syntax, as TI does, and never hands document text to the CAS
+  engine as its own code. A string with a backslash no longer stalls the Calculator for 30 s.
+- An undefined function with several arguments, such as `f(1,2)`, stays unevaluated as in TI's software. It gave
+  a dimension error or stalled for 30 s.
+- A function that calls itself without end gives an error instead of closing the app.
+- Text typed into Notes just before Insert or a layout change is no longer lost.
+- Math Box Attributes shows Wrap expressions and Show warning indicator as check boxes, as TI does.
+- Notes words with three or more formats in TI's documents show each format in its place.
+- A Graphs window of near-zero width no longer hangs the drawing.
 - Opening a file over 256 MB fails at once, before the file is read into memory.
 - The keypad keeps its faceplate, and deactivated math boxes keep their grey background, under a custom GTK
   stylesheet.
