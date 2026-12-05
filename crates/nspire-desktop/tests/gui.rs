@@ -3995,6 +3995,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
 		("qa_hostile_documents", qa::hostile_documents),
+		("qa_shell_blocks", qa::shell_blocks),
 		("frame_dividers", frame::frame_dividers),
 		("frame_thumbnails", frame::frame_thumbnails),
 		("frame_capture_page", frame::frame_capture_page),

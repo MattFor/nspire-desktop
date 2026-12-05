@@ -95,6 +95,16 @@ pub struct PythonState {
 	/// The command running is a program run.
 	from_run: Cell<bool>,
 	inputs: RefCell<Recall>,
+	/// The Shell lines of a block typed so far (`for …:` up to an empty line).
+	block: RefCell<Vec<String>>,
+	/// The lines of a Shell snippet still to come, one per continuation line.
+	queued: RefCell<std::collections::VecDeque<String>>,
+}
+
+/// Whether `code` ends inside a triple-quoted string.
+// ponytail: counts the quotes, blind to escapes and to quotes inside other strings.
+fn in_string(code: &str) -> bool {
+	(code.matches("\"\"\"").count() + code.matches("'''").count()) % 2 == 1
 }
 
 /// The Shell's earlier commands, recalled with Up and Down in the input line.
@@ -279,18 +289,52 @@ pub fn submit(tab: &DocTab, line: &str) {
 	if tab.python.running.get() {
 		return;
 	}
-	tab.python.inputs.borrow_mut().push(line);
+	// A line ending in `:` or inside `"""` opens a block; an empty line runs it, as in a Python REPL.
+	let block = {
+		let mut block = tab.python.block.borrow_mut();
+		let open = !block.is_empty() || line.trim_end().ends_with(':') || in_string(line);
+		if open && (!line.trim().is_empty() || in_string(&block.join("\n"))) {
+			append(
+				tab,
+				&format!("{}{line}\n", if block.is_empty() { ">>>" } else { "..." }),
+			);
+			tab.python.inputs.borrow_mut().push(line);
+			block.push(line.to_owned());
+			return;
+		}
+		(!block.is_empty()).then(|| std::mem::take(&mut *block).join("\n"))
+	};
+	tab.python.queued.borrow_mut().clear();
+	let echo = if block.is_some() {
+		"...".to_owned()
+	} else {
+		tab.python.inputs.borrow_mut().push(line);
+		format!(">>>{line}")
+	};
+	let code = block.unwrap_or_else(|| line.to_owned());
 	if tab.python.session.borrow().is_none() && !start(tab) {
 		return;
 	}
 	reset_screen(tab);
 	tab.python.from_run.set(false);
-	append(tab, &format!(">>>{line}\n"));
-	let ok = tab.python.session.borrow().as_ref().map(|s| s.exec(line));
+	append(tab, &format!("{echo}\n"));
+	let ok = tab.python.session.borrow().as_ref().map(|s| s.exec(&code));
 	match ok {
 		Some(Ok(())) => tab.python.running.set(true),
 		Some(Err(e)) => append(tab, &format!("{e}\n")),
 		None => {}
+	}
+}
+
+/// The Shell's input line set to `text`, its first empty snippet field selected, else the caret at the end.
+fn fill(entry: &gtk::Entry, text: &str) {
+	entry.set_text(text);
+	match text.chars().position(crate::model::pymenu::is_field) {
+		Some(i) => {
+			let i = i32::try_from(i).unwrap_or(0);
+			entry.select_region(i, i + 1);
+		}
+		None => entry.set_position(-1),
 	}
 }
 
@@ -303,6 +347,11 @@ pub fn reinitialize(tab: &DocTab) {
 	tab.python.generation.set(tab.python.generation.get() + 1);
 	tab.python.running.set(false);
 	tab.python.waiting.set(false);
+	tab.python.block.borrow_mut().clear();
+	tab.python.queued.borrow_mut().clear();
+	for v in tab.shell_views() {
+		v.prompt.set_text(">>>");
+	}
 	clear_history(tab);
 	reset_screen(tab);
 	tab.python.run_globals.borrow_mut().clear();
@@ -338,7 +387,7 @@ pub fn insert_snippet(tab: &DocTab, template: &str) {
 	if let Some(v) = tab.python_view() {
 		v.insert_snippet(template);
 	} else if let Some(s) = tab.shell_view() {
-		s.insert_snippet(template);
+		s.insert_snippet(tab, template);
 	}
 }
 
@@ -1250,6 +1299,8 @@ pub struct ShellInner {
 	pub root: gtk::Box,
 	/// The input line.
 	pub entry: gtk::Entry,
+	/// `>>>` before the input line, `...` while a block is open.
+	pub prompt: gtk::Label,
 	/// The drawing screen, shown instead of the Shell while a program draws.
 	pub screen: gtk::DrawingArea,
 	stack: gtk::Stack,
@@ -1305,18 +1356,35 @@ impl ShellView {
 		let v = ShellView(Rc::new(ShellInner {
 			root,
 			entry,
+			prompt,
 			screen,
 			stack,
 			buffer,
 			scroll,
 		}));
 		v.setup_screen(tab);
-		let weak = tab.downgrade();
+		let (weak, prompt) = (tab.downgrade(), v.prompt.downgrade());
 		v.entry.connect_activate(move |e| {
-			let Some(tab) = weak.upgrade() else { return };
+			let (Some(tab), Some(prompt)) = (weak.upgrade(), prompt.upgrade()) else {
+				return;
+			};
 			let line = e.text().to_string();
 			e.set_text("");
 			submit(&tab, &line);
+			let open = !tab.python.block.borrow().is_empty();
+			prompt.set_text(if open { "..." } else { ">>>" });
+			if open {
+				// The snippet's next line, else the indent the block goes on with.
+				let next = tab.python.queued.borrow_mut().pop_front().unwrap_or_else(|| {
+					let indent: String = line.chars().take_while(|&c| c == ' ').collect();
+					if line.trim_end().ends_with(':') {
+						indent + "  "
+					} else {
+						indent
+					}
+				});
+				fill(e, &next);
+			}
 		});
 		// Capture phase: the entry's text field would take the keys a running program reads.
 		let keys = super::keypad::controller();
@@ -1422,12 +1490,19 @@ impl ShellView {
 	}
 
 	/// A snippet (`model::pymenu`) in place of the input line's selection, its first field selected. Its final
-	/// line break is left out: Enter ends the line.
-	pub fn insert_snippet(&self, template: &str) {
+	/// line break is left out: Enter ends the line. Of a snippet of several lines the input line takes the first;
+	/// Enter brings each next one, as the Shell takes a block line by line.
+	pub fn insert_snippet(&self, tab: &DocTab, template: &str) {
 		if !self.entry.is_editable() {
 			return;
 		}
-		let (text, a, z) = crate::model::pymenu::snippet(template.trim_end_matches(['\r', '\n']), "");
+		let indent: String = self.entry.text().chars().take_while(|&c| c == ' ').collect();
+		let template = template.trim_end_matches(['\r', '\n']).replace("\r\n", "\r");
+		let mut lines = template.split('\r');
+		let (text, a, z) = crate::model::pymenu::snippet(lines.next().unwrap_or_default(), "");
+		*tab.python.queued.borrow_mut() = lines
+			.map(|l| format!("{indent}{}", crate::model::pymenu::snippet(l, "").0))
+			.collect();
 		self.entry.delete_selection();
 		let start = self.entry.position();
 		let mut at = start;

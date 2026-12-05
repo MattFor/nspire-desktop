@@ -153,3 +153,78 @@ pub fn hostile_documents(c: &Ctx) -> Result<(), String> {
 	let said = c.h.answer("Error", "OK")?;
 	check(said.contains("larger than any"), || format!("the error says {said:?}"))
 }
+
+/// The Shell takes a block line by line, as a Python REPL: a line ending in `:` opens it, `...` prompts for the
+/// next line with its indent, an empty line runs it. A snippet of several lines puts each line on its own prompt.
+pub fn shell_blocks(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::PythonShell);
+	c.wait("Shell page", || !t.shell_views().is_empty())?;
+	let shell = t.shell_views().first().cloned().ok_or("shell")?;
+	let state = |text: &str, sel: Option<(i32, i32)>, prompt: &str| {
+		check(
+			shell.entry.text() == text
+				&& (sel.is_none() || shell.entry.selection_bounds() == sel)
+				&& shell.prompt.text() == prompt,
+			|| {
+				format!(
+					"{:?} {:?} {:?}, want {text:?} {sel:?} {prompt:?}",
+					shell.entry.text(),
+					shell.entry.selection_bounds(),
+					shell.prompt.text()
+				)
+			},
+		)
+	};
+	let enter = |text: &str| {
+		shell.entry.set_text(text);
+		shell.entry.emit_activate();
+	};
+	// Built-ins ▸ Control ▸ if..else..: one line at a time, each line's first field selected.
+	activate_with(c, "python-menu", "if \u{E000}:\r@\u{E001}\relse:\r@\u{E001}")?;
+	state("if \u{E000}:", Some((3, 4)), ">>>")?;
+	enter("if 0:");
+	state("  \u{E001}", Some((2, 3)), "...")?;
+	enter("  a = 1");
+	state("else:", None, "...")?;
+	enter("else:");
+	state("  \u{E001}", Some((2, 3)), "...")?;
+	enter("  a = 6 * 7");
+	state("  ", None, "...")?;
+	enter("");
+	state("", None, ">>>")?;
+	c.h.wait("block ran", 20, || !t.python.running() && t.python.globals() == ["a"])?;
+	enter("a");
+	c.h.wait("a", 20, || t.python.transcript().ends_with(">>>a\n42\n"))
+		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	check(
+		t.python
+			.transcript()
+			.starts_with(">>>if 0:\n...  a = 1\n...else:\n...  a = 6 * 7\n...\n"),
+		|| t.python.transcript(),
+	)?;
+	// Typed by hand, a for loop, and a string over several lines (an empty line inside it does not run it).
+	enter("for i in range(2):");
+	state("  ", None, "...")?;
+	enter("  print(i * 5)");
+	c.h.pump(100);
+	c.h.shot("qa-05-shell-block.png")?;
+	enter("");
+	c.h.wait("loop ran", 20, || t.python.transcript().ends_with("...\n0\n5\n"))
+		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	enter("s = \"\"\"x");
+	enter("");
+	enter("y\"\"\"");
+	enter("");
+	c.h.wait("string block ran", 20, || {
+		!t.python.running() && t.python.globals().iter().any(|g| g == "s")
+	})?;
+	enter("len(s)");
+	c.h.wait("len", 20, || t.python.transcript().ends_with("4\n"))
+		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
