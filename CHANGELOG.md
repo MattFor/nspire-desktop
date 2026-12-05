@@ -75,8 +75,14 @@
   Down step through the functions, and the box beside a name shows or hides its graph. Functions use the
   problem's variables and redraw when one changes.
 - Graphs: Window / Zoom has Window Settings and TI's Zoom items, and dragging the background pans the graph.
-  Trace ▸ Graph Trace moves a trace point along a function and shows its coordinates; type a number to go to that
-  x. Analyze Graph and the other Graphs menus are not available yet.
+  Trace ▸ Graph Trace moves a trace point along a function and shows its coordinates. It stops at zeros and
+  extrema and names them, pans the window at its edges, and goes to a typed x. On a dark page TI's blue and brown
+  draw lighter. Analyze Graph and the other Graphs menus are not available yet.
+- Geometry pages: Insert ▸ Geometry, or key 3 on a new page, adds one. The Point, Segment, Line, Ray, Vector,
+  Circle and Triangle tools build objects as TI's do. Points can be named and dragged, and the figure follows.
+- Data & Statistics pages: Insert ▸ Data & Statistics, or key 5 on a new page, adds one. It shows the case plot;
+  a click on an axis caption plots a list. A numeric list gives a dot plot, split by category in TI's colours when
+  a text list is on the other axis.
 - Lists & Spreadsheet pages: Insert ▸ Lists & Spreadsheet adds one. Cells take numbers, text and formulas with
   TI's keys; a named column is the list of that name. Formulas follow the cells and lists they read, also when
   rows move or another application stores the list. The menu has Go To, Recalculate, Select, Insert, Generate

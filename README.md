@@ -14,6 +14,8 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
 - OS installation with checks before anything is sent, and Check for OS Update on the feed TI's Connect app uses.
 - Calculator pages with 2D math entry and templates, evaluated by Giac and shown in TI's forms.
 - Graphs pages that draw and trace functions in TI's colours, with TI's Window and Zoom items.
+- Geometry pages with points, segments, lines, rays, vectors, circles and triangles, and Data & Statistics pages
+  with dot plots.
 - Lists & Spreadsheet pages with TI's cell entry, named columns and formulas.
 - Program Editor pages for TI-Basic programs, which the Calculator runs.
 - Notes pages with formatting and math boxes; Python pages run in a sandboxed MicroPython and show `ti_draw` and
@@ -28,7 +30,9 @@ of TI's artwork, fonts or prose.
 
 - Graphs pages have no Analyze Graph, tables or other graph types than functions yet.
 - Lists & Spreadsheet pages have no Sort, statistics, Quick Graph, table view or data capture yet.
-- Geometry, Data & Statistics and the rest cannot be edited.
+- Geometry pages have no measurements, transformations or other shapes yet. Data & Statistics pages have no menu,
+  so no box plots, histograms or other plot types.
+- DataQuest, Question pages and Widgets cannot be edited.
 - Most of the Catalog's wizards are not available yet.
 - Utilities has no Libraries.
 - Notes has no image resizing.
