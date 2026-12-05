@@ -274,6 +274,16 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 						.is_some_and(|p| p == target || p.is_ancestor(&target))
 				})
 				.map(|pt| (pt.x().round() as i32, pt.y().round() as i32));
+			if pt.is_none() {
+				// Off screen in a short window (CI's, other fonts): scroll its list, then the pane, as a user would.
+				let mut up = target.parent();
+				while let Some(p) = up {
+					if let Some(v) = p.downcast_ref::<gtk::Viewport>() {
+						v.scroll_to(&target, None);
+					}
+					up = p.parent();
+				}
+			}
 			if pt != last {
 				(last, since) = (pt, std::time::Instant::now());
 			}
