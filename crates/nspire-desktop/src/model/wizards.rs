@@ -254,6 +254,12 @@ impl Dialog {
 				_ => args.push((*v).to_owned()),
 			}
 		}
+		// TI's interval kind (0 Slope, 1 Response) follows the frequency list: `LinRegtIntervals a,d,1,0,0.95`.
+		if self.id == "LinRegtIntervals"
+			&& let Some(m) = method
+		{
+			args.insert(3.min(args.len()), m.to_string());
+		}
 		// Empty optional arguments at the end are left out.
 		while args.last().is_some_and(String::is_empty) {
 			args.pop();
@@ -1323,6 +1329,169 @@ mod tests {
 					("Lvls of Row Factor:", "2"),
 				],
 				"ANOVA2way {1,2,3,4},{2,3,4,6},2: stat.results",
+			),
+		] {
+			let d = find(id).unwrap();
+			assert_eq!(
+				d.command(stages, &by_label(d, stages, typed)).unwrap(),
+				want,
+				"{id} {stages:?}"
+			);
+		}
+	}
+
+	/// Stat Calculations and Confidence Intervals as TI 6.3 stored them (`_study/calc-dialogs`, session c4; TI
+	/// offers the next free function for RegEqn).
+	#[test]
+	fn calculations_and_intervals_as_ti_stores_them() {
+		let xy = [("X List:", "a"), ("Y List:", "d")];
+		let reg = |f: &'static str| [("X List:", "a"), ("Y List:", "d"), ("Save RegEqn to:", f)];
+		for (id, stages, typed, want) in [
+			(
+				"LnReg",
+				&[][..],
+				&reg("f1")[..],
+				"LnReg a,d,1: CopyVar stat.RegEqn,f1: stat.results",
+			),
+			(
+				"LogisticD",
+				&[],
+				&reg("f2"),
+				"LogisticD a,d,64,1: CopyVar stat.RegEqn,f2: stat.results",
+			),
+			(
+				"Logistic",
+				&[],
+				&reg("f3"),
+				"Logistic a,d,1: CopyVar stat.RegEqn,f3: stat.results",
+			),
+			(
+				"MedMed",
+				&[],
+				&reg("f3"),
+				"MedMed a,d,1: CopyVar stat.RegEqn,f3: stat.results",
+			),
+			(
+				"MultReg",
+				&[1],
+				&[("Y List:", "a"), ("X1 List:", "d"), ("Save RegEqn to:", "f4")],
+				"MultReg a,d: CopyVar stat.RegEqn,f4: stat.results",
+			),
+			(
+				"PowerReg",
+				&[],
+				&reg("f5"),
+				"PowerReg a,d,1: CopyVar stat.RegEqn,f5: stat.results",
+			),
+			(
+				"QuadReg",
+				&[],
+				&reg("f6"),
+				"QuadReg a,d,1: CopyVar stat.RegEqn,f6: stat.results",
+			),
+			(
+				"QuartReg",
+				&[],
+				&reg("f7"),
+				"QuartReg a,d,1: CopyVar stat.RegEqn,f7: stat.results",
+			),
+			(
+				"SinReg",
+				&[],
+				&reg("f8"),
+				"SinReg a,d,8: CopyVar stat.RegEqn,f8: stat.results",
+			),
+			(
+				"zInterval",
+				&[0],
+				&[("σ:", "1"), ("List:", "a")],
+				"zInterval 1,a,1,0.95: stat.results",
+			),
+			(
+				"zInterval",
+				&[1],
+				&[("σ:", "1"), ("\u{F003}:", "2.5"), ("n:", "20")],
+				"zInterval 1,2.5,20,0.95: stat.results",
+			),
+			("tInterval", &[0], &[("List:", "a")], "tInterval a,1,0.95: stat.results"),
+			(
+				"tInterval",
+				&[1],
+				&[("\u{F003}:", "2.5"), ("Sx:", "1.2"), ("n:", "20")],
+				"tInterval 2.5,1.2,20,0.95: stat.results",
+			),
+			(
+				"zInterval_2Samp",
+				&[0],
+				&[("σ1:", "1"), ("σ2:", "2"), ("List 1:", "a"), ("List 2:", "d")],
+				"zInterval_2Samp 1,2,a,d,1,1,0.95: stat.results",
+			),
+			(
+				"zInterval_2Samp",
+				&[1],
+				&[
+					("σ1:", "1"),
+					("σ2:", "2"),
+					("\u{F003}1:", "2.5"),
+					("n1:", "20"),
+					("\u{F003}2:", "3"),
+					("n2:", "25"),
+				],
+				"zInterval_2Samp 1,2,2.5,20,3,25,0.95: stat.results",
+			),
+			(
+				"tInterval_2Samp",
+				&[0],
+				&[("List 1:", "a"), ("List 2:", "d"), ("Pooled:", "0")],
+				"tInterval_2Samp a,d,1,1,0.95,0: stat.results",
+			),
+			(
+				"tInterval_2Samp",
+				&[1],
+				&[
+					("\u{F003}1:", "2.5"),
+					("Sx1:", "1.2"),
+					("n1:", "20"),
+					("\u{F003}2:", "3"),
+					("Sx2:", "1.5"),
+					("n2:", "25"),
+					("Pooled:", "0"),
+				],
+				"tInterval_2Samp 2.5,1.2,20,3,1.5,25,0.95,0: stat.results",
+			),
+			(
+				"zInterval_1Prop",
+				&[],
+				&[("Successes, x:", "3"), ("n:", "20")],
+				"zInterval_1Prop 3,20,0.95: stat.results",
+			),
+			(
+				"zInterval_2Prop",
+				&[],
+				&[
+					("Successes, x1:", "12"),
+					("n1:", "20"),
+					("Successes, x2:", "15"),
+					("n2:", "25"),
+				],
+				"zInterval_2Prop 12,20,15,25,0.95: stat.results",
+			),
+			(
+				"LinRegtIntervals",
+				&[0],
+				&[xy[0], xy[1], ("Save RegEqn to:", "f9")],
+				"LinRegtIntervals a,d,1,0,0.95: CopyVar stat.RegEqn,f9: stat.results",
+			),
+			(
+				"MultRegIntervals",
+				&[1],
+				&[
+					("Y List:", "a"),
+					("X1 List:", "d"),
+					("X Values List:", "{3}"),
+					("Save RegEqn to:", "f10"),
+				],
+				"MultRegIntervals a,d,{3},0.95: CopyVar stat.RegEqn,f10: stat.results",
 			),
 		] {
 			let d = find(id).unwrap();

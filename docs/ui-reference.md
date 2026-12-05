@@ -2269,8 +2269,11 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
 - `OK` enters the command in the history and evaluates it. Stored entries: `normPdf(1.5,0,1)`,
   `OneVar a,1,c,{1}: stat.results`, `OneVar 2,a,b: stat.results` (the count leads when there are more lists),
   `LinRegMx 3*a,b,1: CopyVar stat.RegEqn,f1: stat.results`, `zTest 3,1,a,1,0: stat.results` (the hypothesis as
-  its number), `ANOVA {5,3,1.2},{6,4,1.5},1: stat.results` (`1` for Stats input), all 20 distributions and all
-  20 Stat Tests forms. Empty optional fields at the end are left out.
+  its number), `ANOVA {5,3,1.2},{6,4,1.5},1: stat.results` (`1` for Stats input),
+  `LinRegtIntervals a,d,1,0,0.95: CopyVar stat.RegEqn,f9: stat.results` (the interval kind from the first
+  dialog follows the frequency), `LogisticD a,d,64,1: …`, `SinReg a,d,8: …`. Checked: all 20 distributions, all
+  20 Stat Tests forms, 21 Stat Calculations and Confidence Intervals forms. Empty optional fields at the end are
+  left out.
 - A command TI cannot evaluate (`Dimension mismatch`) leaves its text in the entry line under the error.
 
 **Find Roots of a Polynomial** **[TI]** (`Algebra ▸ Polynomial Tools`): a first dialog asks `Degree:` (spin field,
