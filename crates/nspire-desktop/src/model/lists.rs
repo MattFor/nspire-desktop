@@ -2,6 +2,7 @@
 //! editor starts with, and what a typed entry stores.
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{COLUMNS, Cell, ListsEdit, MAX_ROWS, Spreadsheet};
@@ -256,6 +257,71 @@ fn cell_ref(s: &str) -> Option<(usize, u32, usize)> {
 /// Rewrites a formula with every reference replaced by `value(reference)`; `'name` loses its quote mark (a
 /// variable, not a cell). Strings are left alone. Returns the text and the references in order.
 pub fn substitute(formula: &str, mut value: impl FnMut(Ref) -> String) -> (String, Vec<Ref>) {
+	scan(formula, false, |r, _| value(r))
+}
+
+/// Rewrites every cell reference of a formula with `to(column, row, column is absolute, row is absolute)`; the
+/// rest, `a[]`, strings and `'names` included, stays as typed.
+pub fn move_refs(formula: &str, to: impl Fn(usize, u32, bool, bool) -> (usize, u32)) -> String {
+	let part = |p: &str| {
+		let col_abs = p.starts_with('$');
+		let row_abs = p.get(usize::from(col_abs) + 1..).is_some_and(|r| r.starts_with('$'));
+		let Some((c, r, _)) = cell_ref(p) else {
+			return p.to_owned();
+		};
+		let (c, r) = to(c, r, col_abs, row_abs);
+		let abs = |a: bool| if a { "$" } else { "" };
+		let c = letter(c.min(COLUMNS - 1)).to_lowercase();
+		format!("{}{c}{}{}", abs(col_abs), abs(row_abs), r.clamp(1, MAX_ROWS))
+	};
+	let (text, _) = scan(formula, true, |r, t| match r {
+		Ref::Column(_) => t.to_owned(),
+		_ => t.split(':').map(part).collect::<Vec<_>>().join(":"),
+	});
+	format!("={text}")
+}
+
+/// The cell and column formula edits that keep references on the same cells when rows of `columns` from row
+/// `from` on move by `by` rows: an insert before `from`, or a delete of the rows just above it. Cells are addressed
+/// where they are after the move; formula cells in deleted rows are left out.
+// ponytail: inserted and deleted columns do not move references yet (TI's form for that is unobserved).
+pub fn moved_formulas(sheet: &Spreadsheet, columns: RangeInclusive<usize>, from: u32, by: i32) -> Vec<ListsEdit> {
+	let moves = |c: usize, r: u32| columns.contains(&c) && r >= from;
+	let at = |c: usize, r: u32| if moves(c, r) { r.saturating_add_signed(by) } else { r };
+	let gone = |c: usize, r: u32| by < 0 && columns.contains(&c) && r < from && r.saturating_add_signed(-by) >= from;
+	// Comparing with an unmoved rewrite ignores the case and spacing the rewrite changes.
+	let moved = |f: &str| {
+		let new = move_refs(f, |c, r, _, _| (c, at(c, r)));
+		(new != move_refs(f, |c, r, _, _| (c, r))).then_some(new)
+	};
+	let mut out = Vec::new();
+	for (c, col) in sheet.columns.iter().enumerate() {
+		for cell in col
+			.cells
+			.iter()
+			.filter(|x| x.formula.starts_with('=') && !gone(c, x.row))
+		{
+			if let Some(formula) = moved(&cell.formula) {
+				let cell = Cell {
+					row: at(c, cell.row),
+					formula,
+					data: cell.data.clone(),
+				};
+				out.push(ListsEdit::SetCell { column: c, cell });
+			}
+		}
+		if let Some(formula) = col.formula.as_deref().and_then(moved) {
+			out.push(ListsEdit::SetColumnFormula {
+				column: c,
+				formula: Some(formula),
+			});
+		}
+	}
+	out
+}
+
+/// The formula scanner of [`substitute`] and [`move_refs`]: `value` gets each reference and its text.
+fn scan(formula: &str, keep_quotes: bool, mut value: impl FnMut(Ref, &str) -> String) -> (String, Vec<Ref>) {
 	let text = formula.trim().strip_prefix('=').unwrap_or(formula.trim());
 	let (mut out, mut refs, mut i) = (String::with_capacity(text.len()), Vec::new(), 0);
 	let mut prev: Option<char> = None;
@@ -271,11 +337,14 @@ pub fn substitute(formula: &str, mut value: impl FnMut(Ref) -> String) -> (Strin
 			continue;
 		}
 		if c == '\'' {
-			// `'name` is a variable, never a cell (`'f2`): copied without its quote mark.
+			// `'name` is a variable, never a cell (`'f2`).
 			let name: String = rest[1..]
 				.chars()
 				.take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
 				.collect();
+			if keep_quotes {
+				out.push('\'');
+			}
 			out.push_str(&name);
 			i += 1 + name.len();
 			prev = Some('a');
@@ -288,7 +357,7 @@ pub fn substitute(formula: &str, mut value: impl FnMut(Ref) -> String) -> (Strin
 				.and(c.is_ascii_alphabetic().then_some(c))
 			{
 				let r = Ref::Column(usize::from(col.to_ascii_lowercase() as u8 - b'a'));
-				out.push_str(&value(r));
+				out.push_str(&value(r, &rest[..3]));
 				refs.push(r);
 				i += 3;
 				prev = Some(']');
@@ -299,7 +368,7 @@ pub fn substitute(formula: &str, mut value: impl FnMut(Ref) -> String) -> (Strin
 					Some((c2, r2, m)) => (Ref::Range(col, row, c2, r2), n + 1 + m),
 					None => (Ref::Cell(col, row), n),
 				};
-				out.push_str(&value(r));
+				out.push_str(&value(r, &rest[..n]));
 				refs.push(r);
 				i += n;
 				prev = Some('0');
@@ -569,6 +638,36 @@ mod tests {
 		assert_eq!(dependents(&sheet, &[(0, 1)]), [(1, 1), (0, 2), (1, 2)]);
 		// a3 reads itself: a cycle, left out.
 		assert!(dependents(&sheet, &[(0, 3)]).is_empty());
+		// A row inserted at 2 in every column: b2's range grows, a3 moves to a4 and reads itself there; a2 moves
+		// with the insert and keeps its formula.
+		let set = |column, row, f: &str| ListsEdit::SetCell {
+			column,
+			cell: cell(row, f),
+		};
+		assert_eq!(
+			moved_formulas(&sheet, 0..=COLUMNS - 1, 2, 1),
+			[set(0, 4, "=a4"), set(1, 3, "=sum(a1:a3)")]
+		);
+		// Row 2 deleted (rows from 3 move up): a2 and b2 go, a3 reads itself at a2.
+		assert_eq!(moved_formulas(&sheet, 0..=COLUMNS - 1, 3, -1), [set(0, 2, "=a2")]);
+		// Only column B moves down: b2 moves, a2's b1 stays.
+		assert_eq!(moved_formulas(&sheet, 1..=1, 1, 1), [set(0, 2, "=b2+1")]);
+	}
+
+	#[test]
+	fn moves_references() {
+		// TI's Insert Row at row 2 (run 2): `$` references move too.
+		let down = |f: &str| move_refs(f, |c, r, _, _| (c, if r >= 2 { r + 1 } else { r }));
+		assert_eq!(down("=sum(a1:a3)"), "=sum(a1:a4)");
+		assert_eq!(down("=$a$1+1"), "=$a$1+1");
+		assert_eq!(down("=$b$5*'xs+\"b5\"+b[]"), "=$b$6*'xs+\"b5\"+b[]");
+		// A fill one row down and one column right: only the relative parts move.
+		let fill = |f: &str| {
+			move_refs(f, |c, r, ac, ar| {
+				(if ac { c } else { c + 1 }, if ar { r } else { r + 1 })
+			})
+		};
+		assert_eq!(fill("=$a1+a$1+$a$1+A1"), "=$a2+b$1+$a$1+b2");
 	}
 
 	#[test]

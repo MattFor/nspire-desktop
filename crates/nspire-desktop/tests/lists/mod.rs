@@ -167,6 +167,14 @@ pub fn editor_lists_formulas(c: &Ctx) -> Result<(), String> {
 	check(var().as_deref() == Some("{1,2,3}"), || {
 		format!("xs after undo: {:?}", var())
 	})?;
+	// A row inserted above row 1: D1 moves to D2 and reads A2, where its cell went (TI's Insert Row).
+	use nspire_desktop::model::lists::{ROW_COL, Selection};
+	v.select(Selection::at(Pos::new(ROW_COL, 1)));
+	v.insert();
+	c.wait("references moved", || {
+		stored(&t).is_ok_and(|s| s.columns[3].cell(2).is_some_and(|c| c.formula == "=a2+10"))
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[3].cells.clone())))?;
 	keep_sample(&t, "lists-formulas")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

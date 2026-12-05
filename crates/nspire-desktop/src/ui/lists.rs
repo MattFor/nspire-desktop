@@ -889,6 +889,7 @@ impl ListsView {
 		let s = self.sel.get();
 		let (c0, _, r0, _) = s.rect();
 		let sheet = self.sheet.borrow().clone();
+		let mut formulas = Vec::new();
 		// TI asks before data leaves column Z or row 2500.
 		let (edit, lost) = if s.columns() {
 			let z = sheet.columns.last();
@@ -902,6 +903,8 @@ impl ListsView {
 				return;
 			};
 			let column = (!s.rows()).then_some(c0.max(0) as usize);
+			let moved = |cols| model::moved_formulas(&sheet, cols, at, 1);
+			formulas = column.map_or_else(|| moved(0..=nspire_doc::apps::COLUMNS - 1), |c| moved(c..=c));
 			let lost = sheet
 				.columns
 				.iter()
@@ -912,8 +915,9 @@ impl ListsView {
 				lost.then_some(TOO_MANY_ROWS),
 			)
 		};
+		let edits: Vec<ListsEdit> = std::iter::once(edit).chain(formulas).collect();
 		let Some((title, message)) = lost else {
-			self.apply(edit);
+			self.apply_all("Insert", edits);
 			return;
 		};
 		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
@@ -923,7 +927,7 @@ impl ListsView {
 		glib::spawn_future_local(async move {
 			let yes = dialogs::ask(&win, title, message, &["Yes", "No"], 0).await == Some(0);
 			if let (true, Some(v)) = (yes, weak.upgrade().map(ListsView)) {
-				v.apply(edit);
+				v.apply_all("Insert", edits);
 			}
 		});
 	}
@@ -942,21 +946,25 @@ impl ListsView {
 				return;
 			};
 			let count = u32::try_from(r1 - r0 + 1).unwrap_or(1);
-			if s.rows() {
-				vec![ListsEdit::DeleteRows {
+			let (cols, mut edits) = if s.rows() {
+				let all = ListsEdit::DeleteRows {
 					column: None,
 					at,
 					count,
-				}]
+				};
+				(0..=nspire_doc::apps::COLUMNS - 1, vec![all])
 			} else {
-				(c0..=c1)
-					.map(|c| ListsEdit::DeleteRows {
-						column: Some(c as usize),
-						at,
-						count,
-					})
-					.collect()
-			}
+				let cols = c0.max(0) as usize..=c1.max(0) as usize;
+				let one = |c| ListsEdit::DeleteRows {
+					column: Some(c),
+					at,
+					count,
+				};
+				(cols.clone(), cols.map(one).collect())
+			};
+			let sheet = self.sheet.borrow();
+			edits.extend(model::moved_formulas(&sheet, cols, at + count, -(count as i32)));
+			edits
 		};
 		self.apply_all("Delete", edits);
 		let mut s = s;
