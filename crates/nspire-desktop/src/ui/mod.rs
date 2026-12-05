@@ -20,6 +20,7 @@ pub mod notes;
 mod ops;
 mod osinstall;
 mod pane;
+mod panes;
 mod prefs;
 mod preview;
 pub mod python;

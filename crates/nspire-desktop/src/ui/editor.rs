@@ -116,6 +116,8 @@ pub struct TabInner {
 	preview: Cell<PageSize>,
 	/// A layout chosen with more slots than the page has applications; stored once the slots are filled.
 	pending: Cell<Option<Layout>>,
+	/// A divider drag is being stored: the page keeps its views.
+	resizing: Cell<bool>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,
@@ -227,6 +229,7 @@ impl DocTab {
 			zoom: Cell::new(zoom),
 			preview: Cell::new(preview),
 			pending: Cell::new(None),
+			resizing: Cell::new(false),
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
@@ -548,6 +551,7 @@ impl DocTab {
 					self.cas.borrow_mut().clear();
 					rerender = true;
 				}
+				Change::Page(_) if self.resizing.get() => {}
 				Change::Pages(_) | Change::Page(_) | Change::Settings | Change::Problem(_) => rerender = true,
 				Change::Pane(id) => {
 					rerender |= id.problem == page.problem && id.page == page.page && Some(*id) != origin;
@@ -641,12 +645,13 @@ impl DocTab {
 		}
 		let total = n + empty_slots;
 		let cell = |i: usize| model::layout_cell(layout.code, total, i);
-		let holder = gtk::Grid::builder()
-			.column_homogeneous(true)
-			.row_homogeneous(true)
-			.build();
-		holder.set_hexpand(true);
-		holder.set_vexpand(true);
+		let holder = super::panes::Panes::new(layout, !self.is_read_only());
+		let weak = self.downgrade();
+		holder.connect_moved(move |l| {
+			if let Some(t) = weak.upgrade() {
+				t.panes_resized(l);
+			}
+		});
 		let mut views = Vec::new();
 		let mut frames = Vec::new();
 		for (i, (id, app)) in apps.into_iter().enumerate() {
@@ -672,16 +677,14 @@ impl DocTab {
 				}
 			});
 			frame.add_controller(focus);
-			let (col, row, w, h) = cell(i);
-			holder.attach(&frame, col, row, w, h);
+			holder.attach(&frame, cell(i));
 			views.push(view);
 			frames.push(frame);
 		}
 		for i in n..total {
 			let frame = gtk::Frame::new(None);
 			frame.set_child(Some(&self.empty_page()));
-			let (col, row, w, h) = cell(i);
-			holder.attach(&frame, col, row, w, h);
+			holder.attach(&frame, cell(i));
 		}
 		if total > 0 {
 			self.content.append(&holder);
@@ -987,6 +990,23 @@ impl DocTab {
 		if let Some(entry) = stack.child_by_name("edit") {
 			stack.set_visible_child_name("edit");
 			entry.grab_focus();
+		}
+	}
+
+	/// A divider was dragged: the page stores the new sizes as one undo step and keeps its views (typing in them
+	/// stays). A layout still waiting for applications keeps them until it is stored.
+	fn panes_resized(&self, layout: Layout) {
+		if self.pending.get().is_some() {
+			self.pending.set(Some(layout));
+		}
+		let (stored, n, _) = self.layout_info();
+		if n > 0 && stored.code == layout.code && stored != layout {
+			self.resizing.set(true);
+			self.apply(Edit::SetLayout {
+				page: self.page.get(),
+				layout,
+			});
+			self.resizing.set(false);
 		}
 	}
 

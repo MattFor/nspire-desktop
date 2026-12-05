@@ -1,4 +1,5 @@
-//! GUI cases of the frame: View ▸ Zoom, the File ▸ Settings dialogs and the Refresh Libraries hook.
+//! GUI cases of the frame: View ▸ Zoom, the File ▸ Settings dialogs, the Refresh Libraries hook and the pane
+//! dividers.
 
 use super::*;
 
@@ -129,5 +130,115 @@ pub(super) fn frame_zoom(c: &Ctx) -> Result<(), String> {
 		w.activate("close-document");
 		c.wait("closed", || w.document_titles().len() == left)?;
 	}
+	Ok(())
+}
+
+/// Drag divider `index` of the current page with the mouse by `(fx, fy)` of the page's size, in small steps as a
+/// hand does.
+fn drag_divider(c: &Ctx, t: &DocTab, index: usize, fx: f32, fy: f32) -> Result<(), String> {
+	let mut found = Vec::new();
+	collect_named(t.root.upcast_ref(), "divider", &mut found);
+	let d = found
+		.get(index)
+		.ok_or_else(|| format!("no divider {index} of {}", found.len()))?;
+	// A page just rendered is laid out on the next frame.
+	c.wait("divider laid out", || d.is_mapped() && d.width() > 0 && d.height() > 0)?;
+	c.h.pump(100);
+	let page = d
+		.parent()
+		.and_then(|p| p.compute_bounds(&c.w.win))
+		.ok_or("page bounds")?;
+	let (dx, dy) = ((page.width() * fx).round() as i32, (page.height() * fy).round() as i32);
+	let (dw, dh) = (d.width() as f32, d.height() as f32);
+	let pt = d
+		.compute_point(&c.w.win, &gtk::graphene::Point::new(dw / 2.0, dh / 2.0))
+		.ok_or("divider position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(150);
+	for i in 1..=10 {
+		let (nx, ny) = (x + dx * i / 10, y + dy * i / 10);
+		c.h.xdotool(&["mousemove", &nx.to_string(), &ny.to_string()])?;
+		c.h.pump(30);
+	}
+	c.h.pump(100);
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.h.pump(200);
+	Ok(())
+}
+
+fn collect_named(w: &gtk::Widget, name: &str, out: &mut Vec<gtk::Widget>) {
+	if w.widget_name() == name {
+		out.push(w.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		collect_named(&ch, name, out);
+		c = ch.next_sibling();
+	}
+}
+
+pub(super) fn frame_dividers(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	// Calculators: a Notes pane cannot be narrower than its format bar.
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.activate("layout-left-right");
+	w.activate("insert-calculator");
+	c.wait("two applications", || t.pane_count() == 2 && t.calc_view().is_some())?;
+	check(t.layout_info().0 == nspire_doc::Layout::LEFT_RIGHT, || {
+		format!("{:?}", t.layout_info())
+	})?;
+	// Typing on the entry line that is not entered yet survives the drag.
+	let entry = t.calc_view().ok_or("Calculator")?.entry.clone();
+	entry.set_text("1+2");
+	let page = find_type(t.root.upcast_ref(), "NspirePanes").ok_or("panes")?;
+	drag_divider(c, &t, 0, -1.0 / 6.0, 0.0)?;
+	c.wait("divider stored", || t.layout_info().0 != nspire_doc::Layout::LEFT_RIGHT)?;
+	let l = t.layout_info().0;
+	// TI writes the dragged divider in w1 and again in w2 (ui-reference 12.12).
+	check(l.code == 1 && (3000..=3700).contains(&l.w1) && l.w2 == l.w1, || {
+		format!("{l:?}")
+	})?;
+	check(
+		t.calc_view()
+			.is_some_and(|v| v.entry == entry && v.entry.text() == "1+2"),
+		|| "the drag rebuilt the page".into(),
+	)?;
+	let (left, width) = (page.first_child().ok_or("left pane")?.width(), page.width().max(1));
+	check((left * 10_000 / width - l.w1 as i32).abs() < 300, || {
+		format!("left pane {left} of {width}")
+	})?;
+	c.h.shot("frame-divider-left-right.png")?;
+	w.activate("undo");
+	c.wait("drag undone", || t.layout_info().0 == nspire_doc::Layout::LEFT_RIGHT)?;
+	// Three panes: the divider inside the bottom row of clay 3.
+	w.activate("insert-page");
+	c.wait("page 1.2", || t.page().page == 1)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.activate("layout-wide-top");
+	w.activate("insert-calculator");
+	c.wait("second application", || t.pane_count() == 2)?;
+	w.activate("insert-calculator");
+	c.wait("third application", || t.pane_count() == 3)?;
+	drag_divider(c, &t, 1, 0.2, 0.0)?;
+	c.wait("bottom divider stored", || {
+		t.layout_info().0 != nspire_doc::Layout::WIDE_TOP
+	})?;
+	let l = t.layout_info().0;
+	check(l.code == 3 && l.w2 > 6000 && l.w1 == 10_000 && l.h1 == 5000, || {
+		format!("{l:?}")
+	})?;
+	c.h.shot("frame-divider-wide-top.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
 	Ok(())
 }
