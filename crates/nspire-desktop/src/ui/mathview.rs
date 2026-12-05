@@ -768,8 +768,17 @@ pub fn symbol_palette() -> gtk::Widget {
 		.css_classes(["template-grid", "symbol-grid"])
 		.build();
 	for (i, c) in SYMBOLS.chars().enumerate() {
-		let label = gtk::Label::new(Some(&nspire_math::chars::to_unicode(c.encode_utf8(&mut [0; 4]))));
+		let text = nspire_math::chars::to_unicode(c.encode_utf8(&mut [0; 4]));
+		let label = gtk::Label::new(Some(&text));
 		let child = gtk::FlowBoxChild::builder().child(&label).build();
+		// No installed font draws it: the cell keeps TI's place and still inserts; GTK draws a box with the code.
+		if label.layout().unknown_glyphs_count() > 0 {
+			let code: Vec<String> = text.chars().map(|c| format!("U+{:04X}", u32::from(c))).collect();
+			child.set_tooltip_text(Some(&format!(
+				"{}: no installed font has this character",
+				code.join(" ")
+			)));
+		}
 		child.set_widget_name(&format!("symbol-{i}"));
 		flow.append(&child);
 	}

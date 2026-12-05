@@ -153,7 +153,8 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
-/// Symbols: TI's grid of characters, 7 to a row, every one drawn by a real glyph; a double-click inserts it.
+/// Symbols: TI's grid of characters, 7 to a row, each drawn by a real glyph when a font has it, else named by its
+/// code in a tooltip; a double-click inserts it.
 pub fn utilities_symbols(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -178,8 +179,23 @@ pub fn utilities_symbols(c: &Ctx) -> Result<(), String> {
 		.collect::<Result<_, _>>()?;
 	for (i, cell) in cells.iter().enumerate() {
 		let label = cell.child().and_downcast::<gtk::Label>().ok_or("cell label")?;
-		let missing = label.layout().unknown_glyphs_count();
-		check(missing == 0, || format!("symbol {i} {:?} has no glyph", label.text()))?;
+		let text = label.text();
+		if label.layout().unknown_glyphs_count() == 0 {
+			continue;
+		}
+		// The machine's fonts decide which glyphs exist; when fontconfig knows a font for it, it must be drawn.
+		let font = text.chars().all(|ch| {
+			std::process::Command::new("fc-list")
+				.arg(format!(":charset={:x}", u32::from(ch)))
+				.output()
+				.is_ok_and(|o| !o.stdout.is_empty())
+		});
+		check(!font, || format!("symbol {i} {text:?} has a font but no glyph"))?;
+		let tip = cell.tooltip_text().unwrap_or_default();
+		check(
+			tip.contains(&format!("U+{:04X}", u32::from(text.chars().next().unwrap_or(' ')))),
+			|| format!("symbol {i} {text:?} has no glyph and no code in its tooltip: {tip:?}"),
+		)?;
 	}
 	let y = |i: usize| cells[i].compute_bounds(root).map(|b| b.y().round());
 	check(y(0) == y(6) && y(7) > y(0), || {
