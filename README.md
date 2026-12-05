@@ -24,11 +24,10 @@ of TI's artwork, fonts or prose.
 ### What does not work yet
 
 - Graphs, Geometry, Lists & Spreadsheet, Data & Statistics, the Program Editor and the rest cannot be edited.
-- Page layouts stop at two applications.
-- Menu items that open a dialog of their own (wizards, Clear a-z, Evaluate & Replace) are not available yet, and
-  the Catalog has no Symbols, Libraries or wizards.
-- New Python programs offer six of TI's nine types.
-- Notes has no text colours, fonts, image resizing, Proof template, shapes or comments.
+- Of the menu items that open a dialog of their own, only the Calculator's statistics dialogs work. Clear a-z,
+  Evaluate & Replace, the solver dialogs and the Catalog's wizards are not available yet.
+- Utilities has no Symbols or Libraries.
+- Notes has no image resizing, Proof template, shapes or comments.
 
 Every difference from TI's software and the open issues are in the [app's README](crates/nspire-desktop/README.md).
 
