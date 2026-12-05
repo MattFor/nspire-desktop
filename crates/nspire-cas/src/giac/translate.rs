@@ -471,6 +471,48 @@ impl<'a> Translator<'a> {
 				.collect::<Result<Vec<_>, _>>()?;
 			return Ok(format!("{{{}}}", parts.join(",")));
 		}
+		// Of a matrix, rounding goes element by element and the statistics column by column, each keeping its own
+		// exactness (ceiling([[0,1.3]]) is [0,2.]; Giac's ceil would make 2. exact, its variance all decimal).
+		if let [MathNode::Matrix(rows)] = args
+			&& let Some(width) = rows.first().map(Vec::len)
+		{
+			let float = |e: &MathNode| {
+				let mut f = false;
+				crate::engine::visit(e, &mut |c| f |= matches!(c, MathNode::Number(Number::Float(_))));
+				f
+			};
+			if matches!(
+				lower.as_str(),
+				"abs" | "floor" | "ceiling" | "int" | "ipart" | "fpart" | "round"
+			) {
+				let mut out = Vec::new();
+				for r in rows {
+					let mut cells = Vec::new();
+					for e in r {
+						let c = self.call(name, std::slice::from_ref(e))?;
+						cells.push(if float(e) { format!("evalf({c})") } else { c });
+					}
+					out.push(format!("[{}]", cells.join(",")));
+				}
+				return Ok(if out.len() == 1 {
+					out.remove(0)
+				} else {
+					format!("[{}]", out.join(","))
+				});
+			}
+			if matches!(
+				lower.as_str(),
+				"mean" | "median" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop"
+			) {
+				let cols = (0..width)
+					.map(|j| {
+						let col: Vec<MathNode> = rows.iter().filter_map(|r| r.get(j).cloned()).collect();
+						self.call(name, &[MathNode::List(col)])
+					})
+					.collect::<Result<Vec<_>, _>>()?;
+				return Ok(format!("[{}]", cols.join(",")));
+			}
+		}
 		if let [MathNode::List(items), k] = args
 			&& lower == "root"
 		{
@@ -621,7 +663,8 @@ impl<'a> Translator<'a> {
 			"sign" => format!("sign({all})"),
 			"real" => format!("re({all})"),
 			"imag" => format!("im({all})"),
-			"angle" => self.trig_result(format!("arg({all})")),
+			// Giac's arg in degrees is a decimal; TI's angle(2*𝒊) is 90.
+			"angle" => self.trig_result(format!("ag__({all})")),
 			// TI multiplies out nCr(z,k) and nPr(z,k) for a whole k: z*(z-1)*(z-2), 1/((z+1)*(z+2)) for k<0.
 			"ncr"
 				if n == 2

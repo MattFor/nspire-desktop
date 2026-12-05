@@ -384,7 +384,8 @@ impl GiacCas {
 		};
 		// The fast path approximates a whole entry with a decimal in it; TI's functions keep each list element's own
 		// exactness (ln({1.,3}) is {0.,ln(3)}), which the translation does element by element.
-		let per_element = s.calculation == CalculationMode::Auto && mixed_list_argument(&n);
+		let per_element = s.calculation == CalculationMode::Auto
+			&& (mixed_list_argument(&n) || matrix_per_element(&n) && contains_float(&n));
 		if !needs_engine(&n) && !per_element {
 			let env = Env { vars: &self.vars };
 			match evaluate(&n, &env, s) {
@@ -2450,7 +2451,7 @@ fn contains_float(n: &MathNode) -> bool {
 
 /// max/min of a matrix keep each column's own exactness, as list elements do.
 fn matrix_per_element(n: &MathNode) -> bool {
-	matches!(n, MathNode::Call { name, args } if matches!(name.to_lowercase().as_str(), "max" | "min") && matches!(args.as_slice(), [MathNode::Matrix(_)]))
+	matches!(n, MathNode::Call { name, args } if matches!(name.to_lowercase().as_str(), "max" | "min" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop" | "mean" | "median" | "abs" | "floor" | "ceiling" | "int" | "ipart" | "fpart" | "round") && matches!(args.as_slice(), [MathNode::Matrix(_)]))
 }
 
 fn contains_list(n: &MathNode) -> bool {

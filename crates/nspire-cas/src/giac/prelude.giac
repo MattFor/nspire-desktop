@@ -25,6 +25,7 @@ dt__(m__,t__):={ local a__,r__,c__,f__,d__; a__:=m__; f__:=0; if (type(a__)!=DOM
 sf__(s__,x__,a__):={ local p__,q__,n__,k__,r__; p__:=convert(s__,polynom); q__:=symb2poly(expand(subst(p__,x__=cq__+a__)),cq__); if (type(q__)!=DOM_LIST or has(q__,cq__)) { return s__; } n__:=size(q__)-1; r__:=0; for k__ from 0 to n__ do if (q__[k__]!=0) { r__:=r__+factor(q__[k__])*(x__-a__)^(n__-k__); } od; return r__; }:;
 sb__(e__):={ local n__,p__; if (type(e__)==DOM_STRING) { return e__; } n__:=normal(e__); if (length(string(n__))>=length(string(e__))) { return e__; } p__:=numer(n__); if (denom(n__)!=1 and type(p__)==DOM_SYMBOLIC and string(sommet(p__))=="'+'") { return e__; } return n__; }:;
 so__(l__):={ local o__; o__:=l__; return sort(o__,(a__,b__)->evalf(re(a__))<evalf(re(b__)) or (evalf(re(a__))==evalf(re(b__)) and evalf(im(a__))<evalf(im(b__)))); }:;
+ag__(z__):={ local r__; if (angle_radian==1) { return arg(z__); } angle_radian:=1; r__:=arg(z__); angle_radian:=0; return normal(r__*180/pi); }:;
 all_trig_solutions:=1:;
 Digits:=14:;
 maple_mode(3)

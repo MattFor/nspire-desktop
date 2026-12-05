@@ -689,6 +689,11 @@ fn stored_variables_complex_names_and_primes() {
 			("tExpand(sin(3*x))", "4*sin(x)*(cos(x))^2-sin(x)"),
 			("(sin(x))^2+(cos(x))^2", "1"),
 			("1-(cos(x))^2", "1-(cos(x))^2"),
+			// Guide: a matrix keeps each element's (each column's) exactness.
+			("ceiling([[0,-3.2*@i][1.3,4]])", "[[0,-3.*@i][2.,4]]"),
+			("varSamp([[1,2,5][-3,0,1][.5,.7,3]])", "[4.75,1.03,4]"),
 		],
 	);
+	// Guide: angle() in Degree mode is exact.
+	session(&degrees(), &[("angle(0+2*@i)", "90"), ("angle(2.+2*@i)", "45.")]);
 }
