@@ -891,41 +891,43 @@ fn relation(op: &str, a: MathNode, b: MathNode) -> MathNode {
 
 /// A numerator sum whose terms are all negative is written `-(…)`, as TI does: `(-(√(d)+b))/(2*a)`.
 fn numerator_sign(n: MathNode) -> MathNode {
-	let mut terms = Vec::new();
-	let mut cur = &n;
-	loop {
-		match cur {
-			MathNode::Binary {
-				op: BinaryOp::Sub,
-				lhs,
-				rhs,
-			} => {
-				terms.push(false);
-				let _ = rhs;
-				cur = lhs;
-			}
-			MathNode::Binary { op: BinaryOp::Add, .. } => return n,
-			first => {
-				terms.push(leading_negative(first));
-				break;
-			}
-		}
+	// In TI's term order (no positive term moved to the front), a numerator that leads with a minus is negated as a
+	// whole: (1-sin(z))/(ℯ^z+1) is (-(sin(z)-1))/(ℯ^z+1), -a-b is -(a+b).
+	let mut terms: Vec<(bool, MathNode)> = Vec::new();
+	let mut cur = n.clone();
+	while let MathNode::Binary {
+		op: op @ (BinaryOp::Add | BinaryOp::Sub),
+		lhs,
+		rhs,
+	} = cur
+	{
+		terms.push((op == BinaryOp::Sub, *rhs));
+		cur = *lhs;
 	}
-	if terms.len() < 2 || !terms.last().copied().unwrap_or(false) {
+	terms.push((false, cur));
+	if terms.len() < 2 {
 		return n;
 	}
-	// first − b − c … = −(|first| + b + c …)
-	fn flip(n: MathNode) -> MathNode {
-		match n {
-			MathNode::Binary {
-				op: BinaryOp::Sub,
-				lhs,
-				rhs,
-			} => MathNode::binary(BinaryOp::Add, flip(*lhs), *rhs),
-			first => negate_leading(first),
-		}
+	let mut terms: Vec<(bool, MathNode)> = terms
+		.into_iter()
+		.rev()
+		.map(|(neg, t)| {
+			if leading_negative(&t) {
+				(!neg, negate_leading(t))
+			} else {
+				(neg, t)
+			}
+		})
+		.collect();
+	terms.sort_by_key(|(_, t)| term_key(t));
+	if !terms[0].0 {
+		return n;
 	}
-	MathNode::negate(flip(n))
+	let mut it = terms.into_iter();
+	let first = it.next().map(|(_, t)| t).unwrap_or_else(|| MathNode::int(0));
+	MathNode::negate(it.fold(first, |acc, (neg, t)| {
+		MathNode::binary(if neg { BinaryOp::Add } else { BinaryOp::Sub }, acc, t)
+	}))
 }
 
 /// TI writes the factor `(a-b)` before its conjugate `(a+b)`.

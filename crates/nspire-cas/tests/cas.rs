@@ -692,6 +692,11 @@ fn stored_variables_complex_names_and_primes() {
 			// Guide: a matrix keeps each element's (each column's) exactness.
 			("ceiling([[0,-3.2*@i][1.3,4]])", "[[0,-3.*@i][2.,4]]"),
 			("varSamp([[1,2,5][-3,0,1][.5,.7,3]])", "[4.75,1.03,4]"),
+			// Guide: a numerator that leads with a minus in TI's order is negated as a whole.
+			(
+				"solve(x+@e^z*y=1 and x-y=sin(z),{x,y})",
+				"x=(@e^z*sin(z)+1)/(@e^z+1) and y=(-(sin(z)-1))/(@e^z+1)",
+			),
 		],
 	);
 	// Guide: angle() in Degree mode is exact.
