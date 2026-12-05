@@ -175,6 +175,16 @@ pub fn for_catalog(insert: &str) -> Option<&'static Dialog> {
 	find(name).or_else(|| DIALOGS.iter().find(|d| d.command.trim_end_matches(['(', ' ']) == name))
 }
 
+/// The Calculator dialog (`win.calc-dialog::ID`) a Catalog entry with a wizard opens, for Wizards On: a
+/// statistics dialog, Clear a-z or a math wizard.
+pub fn catalog_dialog(insert: &str) -> Option<&'static str> {
+	match insert.trim_end_matches(['(', ' ']) {
+		"ClearAZ" => Some("ClearAZ"),
+		"polyRoots" | "cPolyRoots" => Some("polyRoots"),
+		_ => for_catalog(insert).map(|d| d.id),
+	}
+}
+
 impl Dialog {
 	/// The method and the count the stages chose (`stages` in stage order); without such a stage, `None`.
 	fn chosen(&self, stages: &[i32]) -> (Option<i32>, Option<i32>) {
@@ -1506,6 +1516,9 @@ mod tests {
 			assert!(for_catalog(insert).is_some(), "{insert}");
 		}
 		assert_eq!(for_catalog("χ²Pdf(").map(|d| d.id), Some("chi2Pdf"));
+		assert_eq!(catalog_dialog("cPolyRoots("), Some("polyRoots"));
+		assert_eq!(catalog_dialog("ClearAZ"), Some("ClearAZ"));
+		assert_eq!(catalog_dialog("χ²GOF "), Some("chi2GOF"));
 		assert!(for_catalog("factor(").is_none());
 	}
 }
