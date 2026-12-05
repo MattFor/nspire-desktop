@@ -42,14 +42,16 @@ fn split_bands(code: u32) -> [bool; 2] {
 	}
 }
 
-/// The dividers of a layout.
+/// The dividers of a layout. The four panes of clay 7 share one divider across both rows (TI 6.3: dragging the
+/// top one moved both and saved it in `w1` and `w2`).
 pub fn splits(code: u32) -> Vec<Split> {
 	if !(1..=7).contains(&code) {
 		return Vec::new();
 	}
 	let bands = split_bands(code);
+	let shared = code == 7;
 	std::iter::once(Split::Main)
-		.chain((0..2).filter(|&b| bands[b]).map(Split::Band))
+		.chain((0..2).filter(|&b| bands[b] && !(shared && b == 1)).map(Split::Band))
 		.collect()
 }
 
@@ -63,17 +65,30 @@ pub fn value(l: &Layout, s: Split) -> u32 {
 	}
 }
 
-/// `l` with divider `s` moved to `v`, as TI writes it: the main divider in both values of its kind
-/// (ui-reference 12.12).
+/// `l` with divider `s` moved to `v`, as TI 6.3 writes it: the main divider in both values of its kind, clay 7's
+/// shared divider in `w1` and `w2`, and 9500 for a row or column without a divider of its own (ui-reference
+/// 12.12).
 pub fn with(mut l: Layout, s: Split, v: u32) -> Layout {
+	const UNSPLIT: u32 = 9500;
 	let v = v.clamp(EDGE, FULL - EDGE);
-	match (s, by_columns(l.code)) {
+	let cols = by_columns(l.code);
+	match (s, cols) {
 		(Split::Main, true) => (l.w1, l.w2) = (v, v),
 		(Split::Main, false) => (l.h1, l.h2) = (v, v),
+		(Split::Band(_), false) if l.code == 7 => (l.w1, l.w2) = (v, v),
 		(Split::Band(0), true) => l.h1 = v,
 		(Split::Band(_), true) => l.h2 = v,
 		(Split::Band(0), false) => l.w1 = v,
 		(Split::Band(_), false) => l.w2 = v,
+	}
+	let bands = split_bands(l.code);
+	for b in (0..2).filter(|&b| !bands[b]) {
+		match (cols, b) {
+			(true, 0) => l.h1 = UNSPLIT,
+			(true, _) => l.h2 = UNSPLIT,
+			(false, 0) => l.w1 = UNSPLIT,
+			(false, _) => l.w2 = UNSPLIT,
+		}
 	}
 	l
 }
@@ -124,6 +139,7 @@ fn divider_line(l: &Layout, s: Split) -> (u32, u32, u32) {
 	let main = value(l, Split::Main);
 	match s {
 		Split::Main => (main, 0, FULL),
+		Split::Band(_) if l.code == 7 => (value(l, s), 0, FULL),
 		Split::Band(0) => (value(l, s), 0, main),
 		Split::Band(_) => (value(l, s), main, FULL),
 	}
@@ -402,14 +418,27 @@ mod tests {
 
 	#[test]
 	fn dragged_dividers() {
-		// TI's saved drag on clay 1 (ui-reference 12.12): w1 follows the divider and w2 repeats it.
+		// TI 6.3's saved drags (ui-reference 12.12), as h1 h2 w1 w2.
+		let hw = |l: Layout| (l.h1, l.h2, l.w1, l.w2);
 		let l = with(Layout::LEFT_RIGHT, Split::Main, 3531);
-		assert_eq!((l.w1, l.w2), (3531, 3531));
+		assert_eq!(hw(l), (9500, 9500, 3531, 3531));
 		assert_eq!(rects(l, 2)[0], [0, 0, 3531, 10000]);
 		let l = with(Layout::WIDE_TOP, Split::Band(1), 7000);
-		assert_eq!(rects(l, 3)[2], [0, 5000, 7000, 10000]);
+		assert_eq!(hw(l), (5000, 5000, 9500, 7000));
+		assert_eq!(
+			rects(l, 3),
+			[[0, 0, 10000, 5000], [7000, 5000, 10000, 10000], [0, 5000, 7000, 10000]]
+		);
+		assert_eq!(
+			hw(with(Layout::TALL_RIGHT, Split::Main, 6500)),
+			(5000, 9500, 6500, 6500)
+		);
+		let l = with(Layout::FOUR, Split::Band(0), 3593);
+		assert_eq!(hw(l), (5000, 5000, 3593, 3593));
+		assert_eq!(rects(l, 4)[2], [3593, 5000, 10000, 10000]);
 		assert_eq!(with(Layout::LEFT_RIGHT, Split::Main, 0).w1, EDGE);
 		assert_eq!(splits(0), []);
 		assert_eq!(splits(5), [Split::Main, Split::Band(0)]);
+		assert_eq!(splits(7), [Split::Main, Split::Band(0)]);
 	}
 }
