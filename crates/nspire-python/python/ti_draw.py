@@ -11,27 +11,27 @@ _STYLES = ('solid', 'dotted', 'dashed')
 def _n(v):
 	if isinstance(v, (int, float)) and not isinstance(v, bool):
 		return v
-	raise TypeError("can't convert %s to float" % type(v).__name__)
+	raise TypeError("can't convert {} to float".format(type(v).__name__))
 
 
 def _i(v):
 	if isinstance(v, int) and not isinstance(v, bool):
 		return v
-	raise TypeError("can't convert %s to int" % type(v).__name__)
+	raise TypeError("can't convert {} to int".format(type(v).__name__))
 
 
 def _x(x):
 	x = _n(x)
 	if _win is not None:
 		x = (x - _win[0]) * _W / (_win[1] - _win[0])
-	return int(round(x))
+	return round(x)
 
 
 def _y(y):
 	y = _n(y)
 	if _win is not None:
 		y = (_win[3] - y) * _H / (_win[3] - _win[2])
-	return int(round(y))
+	return round(y)
 
 
 def _box(x, y, w, h):
@@ -43,7 +43,7 @@ def _len(r):
 	r = _n(r)
 	if _win is not None:
 		r = r * _W / (_win[1] - _win[0])
-	return int(round(abs(r)))
+	return round(abs(r))
 
 
 def _points(xs, ys):

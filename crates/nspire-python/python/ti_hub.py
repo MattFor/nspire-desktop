@@ -3,7 +3,7 @@
 from ti_innovator import tihubException
 
 
-def _absent(*args, **kwargs):
+def _absent(*_args, **_kwargs):
 	raise tihubException('TI-Innovator is not present.')
 
 

@@ -75,7 +75,7 @@ def __import__(name, globals=None, locals=None, fromlist=(), level=0):
 		pass
 	src = _call('module', name)
 	if src is None:
-		raise ImportError("no module named '%s'" % name)
+		raise ImportError("no module named '{}'".format(name))
 	return _load(name, src, False)
 
 

@@ -165,11 +165,11 @@ def axes(mode='axes'):
 				_d.draw_line(ox - 2, _py(k * yscl), ox + 2, _py(k * yscl))
 				k += 1
 		elif mode == 'window':
-			_d.draw_text(2, oy - 3, '{0:.2f}'.format(xmin))
-			hi = '{0:.2f}'.format(xmax)
+			_d.draw_text(2, oy - 3, '{:.2f}'.format(xmin))
+			hi = '{:.2f}'.format(xmax)
 			_d.draw_text(_W - len(hi) * _CHAR_W - 2, oy - 3, hi)
-			_d.draw_text(ox + 3, _ROW_H - 3, '{0:.2f}'.format(ymax))
-			_d.draw_text(ox + 3, _H - 3, '{0:.2f}'.format(ymin))
+			_d.draw_text(ox + 3, _ROW_H - 3, '{:.2f}'.format(ymax))
+			_d.draw_text(ox + 3, _H - 3, '{:.2f}'.format(ymin))
 
 	_with(_color, ('thin', 'solid'), draw)
 
@@ -273,7 +273,7 @@ def lin_reg(x_list, y_list, display='center', row=11):
 	m = (n * sxy - sx * sy) / d
 	b = (sy - m * sx) / n
 	_d.draw_line(_px(xmin), _py(m * xmin + b), _px(xmax), _py(m * xmax + b))
-	text = 'y={0:2.1f}x'.format(m) + ('+{0:2.1f}' if b >= 0 else '{0:2.1f}').format(b)
+	text = 'y={:2.1f}x'.format(m) + ('+{:2.1f}' if b >= 0 else '{:2.1f}').format(b)
 	_text(row, text, display, False)
 
 
