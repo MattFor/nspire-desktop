@@ -1925,6 +1925,7 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 			legacy: true,
 			formats: Vec::new(),
 			answer: None,
+			template: Default::default(),
 		});
 		n.paragraphs
 			.iter()

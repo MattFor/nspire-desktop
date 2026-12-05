@@ -2430,7 +2430,8 @@ impl Window {
 			let slots = crate::model::doc::layout_slots(l.code).unwrap_or(0);
 			(name, editable && panes <= slots && (slots == 1 || layout != l))
 		});
-		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes));
+		let template = tab.as_ref().and_then(|t| t.notes_view()).map(|v| v.template());
+		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes), template);
 		let actions = self.actions.borrow();
 		for (name, on) in enable.into_iter().chain(layouts).chain(notes) {
 			if let Some(a) = actions.get(name) {

@@ -10,9 +10,13 @@ use crate::xml::{self, Element, Node, Ns, XmlDoc, escape};
 use crate::{Error, invalid, structure};
 use nspire_math::{MathNode, r2d, to_linear};
 
-/// A Q&A page's question and answer (spec section 7.1).
+/// A Q&A page's question and answer, and a Proof page's statements and reasons (spec section 7.1).
 const QUESTION: &str = "fmqatq";
 const ANSWER: &str = "fmqata";
+const STATEMENTS: &str = "fmprfs";
+const REASONS: &str = "fmprfr";
+/// Every element that holds a part of the text.
+const PARTS: [&str; 5] = ["fmtxt", QUESTION, ANSWER, STATEMENTS, REASONS];
 
 /// The r2dtotree of an empty note: one empty paragraph.
 pub(crate) const EMPTY: &str = "<r2dtotree><node name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\">\
@@ -117,9 +121,24 @@ pub struct Notes {
 	pub legacy: bool,
 	/// The text formats runs refer to (`formatManager`), in file order.
 	pub formats: Vec<FormatEntry>,
-	/// The answer of a Q&A page, whose text above is the question: such a page holds `np:fmqatq` (question) and
-	/// `np:fmqata` (answer) in place of `np:fmtxt`, each a whole r2dtotree with its own formats.
+	/// The second part of a Q&A or Proof page: the answer below the question (`np:fmqatq`, `np:fmqata`) or the
+	/// reasons beside the statements (`np:fmprfs`, `np:fmprfr`), held in place of `np:fmtxt`; each part is a
+	/// whole r2dtotree with its own formats.
 	pub answer: Option<Box<Notes>>,
+	/// The page's template.
+	pub template: Template,
+}
+
+/// A Notes page's template (Templates menu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Template {
+	/// Plain text (`np:fmtxt`).
+	#[default]
+	Default,
+	/// A question with an answer.
+	Qa,
+	/// Statements beside reasons.
+	Proof,
 }
 
 /// The attributes of a text format (tns-format 7.1): bold and italic are `formatEntry` `fst` bits 1 and 2;
@@ -808,8 +827,11 @@ pub enum NotesEdit {
 		/// Its attributes.
 		format: TextFormat,
 	},
-	/// Applies a change to the answer of a Q&A page ([`Notes::answer`]).
+	/// Applies a change to the answer of a Q&A page or the reasons of a Proof page ([`Notes::answer`]).
 	Answer(Box<NotesEdit>),
+	/// Turns the page into another template: Default keeps the text (the first part, then the second), Q&A and
+	/// Proof start empty, as TI warns ("Changing templates will erase the text you have entered").
+	Template(Template),
 }
 
 fn read_formats(root: &Element) -> Vec<FormatEntry> {
@@ -859,7 +881,8 @@ fn read_formats(root: &Element) -> Vec<FormatEntry> {
 		.collect()
 }
 
-fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Error> {
+/// The part's `formatManager`, made with TI's default entry when the part has none.
+fn table_mut(root: &mut Element) -> Result<&mut Element, Error> {
 	if root.name != "r2dtotree" {
 		return Err(structure("Notes text without an r2dtotree root"));
 	}
@@ -883,9 +906,13 @@ fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Err
 			0
 		}
 	};
-	let fm = root.children[at]
+	root.children[at]
 		.as_element_mut()
-		.ok_or_else(|| structure("formatManager"))?;
+		.ok_or_else(|| structure("formatManager"))
+}
+
+fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Error> {
+	let fm = table_mut(root)?;
 	let entries: Vec<&Element> = fm.elements().filter(|e| e.name == "formatEntry").collect();
 	if entries
 		.iter()
@@ -897,10 +924,6 @@ fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Err
 		.first()
 		.ok_or_else(|| structure("formatManager without entries"))?;
 	let mut entry = (*first).clone();
-	let index = entries.len();
-	entry.set_attr("entryIndex", &index.to_string());
-	entry.set_attr("entryID", &id.to_string());
-	entry.set_attr("entryRefCnt", "1");
 	entry.set_attr(
 		"fst",
 		&(u8::from(format.bold) | u8::from(format.italic) << 1).to_string(),
@@ -914,6 +937,16 @@ fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Err
 	entry.set_attr("fc", &format.fill.to_string());
 	entry.set_attr("fs", &format.size.to_string());
 	entry.set_attr("fn0", format.font.name());
+	push_entry(fm, entry, id);
+	Ok(())
+}
+
+/// Adds `entry` to the table `fm` as entry `id`, growing the table as TI does.
+fn push_entry(fm: &mut Element, mut entry: Element, id: u32) {
+	let index = fm.elements().filter(|e| e.name == "formatEntry").count();
+	entry.set_attr("entryIndex", &index.to_string());
+	entry.set_attr("entryID", &id.to_string());
+	entry.set_attr("entryRefCnt", "1");
 	let size = index + 1;
 	let mut capacity = fm
 		.attr("capacity")
@@ -933,7 +966,6 @@ fn add_format(root: &mut Element, id: u32, format: TextFormat) -> Result<(), Err
 		.last()
 		.map_or(fm.children.len(), |(i, _)| i + 1);
 	fm.children.insert(last, Node::Element(entry));
-	Ok(())
 }
 
 fn default_settings() -> Vec<(String, String)> {
@@ -987,6 +1019,110 @@ fn mark_result(e: &mut Element, format: Option<&str>) {
 	for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
 		mark_result(c, format);
 	}
+}
+
+/// Turns the page into `template` (see [`NotesEdit::Template`]); the parts take the place of the old ones.
+fn set_template(w: &mut Element, ns: &Ns, template: Template) -> Result<(), Error> {
+	let (old, first, second) = parts(w, ns);
+	if old == template {
+		return Ok(());
+	}
+	let at = ns
+		.find(w, first)
+		.map(|(i, _)| i)
+		.ok_or_else(|| structure("this Notes page has the OS 1.x format, which is read-only"))?;
+	let new = match template {
+		Template::Default => {
+			let mut inner = parse_inner(&ns.text(w, first).unwrap_or_default(), &ns.name(first))?;
+			if let Some(text) = ns.text(w, second) {
+				merge_part(&mut inner.root, &parse_inner(&text, &ns.name(second))?.root)?;
+			}
+			vec![ns.text_element("fmtxt", &inner.to_xml())]
+		}
+		Template::Qa => vec![
+			ns.text_element(QUESTION, EMPTY),
+			ns.text_element(ANSWER, EMPTY).attr_with("qah", "0"),
+		],
+		Template::Proof => vec![ns.text_element(STATEMENTS, EMPTY), ns.text_element(REASONS, EMPTY)],
+	};
+	let is_part = |n: &Node| {
+		n.as_element()
+			.is_some_and(|e| PARTS.iter().any(|p| e.name == ns.name(p)))
+	};
+	let before = w.children[..at].iter().filter(|n| is_part(n)).count();
+	w.children.retain(|n| !is_part(n));
+	let at = at - before;
+	w.children.splice(at..at, new.into_iter().map(Node::Element));
+	Ok(())
+}
+
+/// Appends the paragraphs of the part `second` to the part `first`. The format entries they use move to
+/// `first`'s table: an equal entry is reused, another is added under a new id.
+fn merge_part(first: &mut Element, second: &Element) -> Result<(), Error> {
+	let entries = |root: &Element| -> Vec<Element> {
+		root.elements()
+			.find(|e| e.name == "formatManager")
+			.map(|fm| fm.elements().filter(|e| e.name == "formatEntry").cloned().collect())
+			.unwrap_or_default()
+	};
+	let key = |e: &Element| -> Vec<(String, String)> {
+		e.attrs
+			.iter()
+			.filter(|a| !matches!(a.name.as_str(), "entryIndex" | "entryID" | "entryRefCnt"))
+			.map(|a| (a.name.clone(), a.value.clone()))
+			.collect()
+	};
+	let id = |e: &Element| e.attr("entryID").map(|v| v.trim().to_owned());
+	let mut map = std::collections::HashMap::new();
+	for e in entries(second) {
+		let Some(old) = id(&e) else { continue };
+		let ours = entries(first);
+		let new = match ours.iter().find(|f| key(f) == key(&e)).and_then(&id) {
+			Some(i) => i,
+			None => {
+				let next = ours
+					.iter()
+					.filter_map(|f| id(f)?.parse::<u32>().ok())
+					.max()
+					.map_or(0, |m| m + 1);
+				push_entry(table_mut(first)?, e, next);
+				next.to_string()
+			}
+		};
+		map.insert(old, new);
+	}
+	fn remap(e: &mut Element, map: &std::collections::HashMap<String, String>) {
+		for a in &mut e.attrs {
+			let is_id = a
+				.name
+				.strip_prefix("id")
+				.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+			if let Some(new) = map.get(a.value.trim()).filter(|_| is_id) {
+				a.value.clone_from(new);
+			}
+		}
+		for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
+			remap(c, map);
+		}
+	}
+	let paras: Vec<Node> = doc_node(second)
+		.and_then(|p| second.element(&p))
+		.map(|d| {
+			d.elements()
+				.filter(|c| named(c, "node", "1para"))
+				.map(|p| {
+					let mut p = p.clone();
+					remap(&mut p, &map);
+					Node::Element(p)
+				})
+				.collect()
+		})
+		.unwrap_or_default();
+	let path = doc_node(first).ok_or_else(|| structure("Notes text without a 1doc node"))?;
+	let doc = first.element_mut(&path).ok_or_else(|| structure("1doc"))?;
+	doc.self_closing = false;
+	doc.children.extend(paras);
+	Ok(())
 }
 
 pub(crate) fn parse_inner(text: &str, what: &str) -> Result<XmlDoc, Error> {
@@ -1117,15 +1253,28 @@ fn read_part(w: &Element, ns: &Ns, local: &str) -> Result<Option<Notes>, Error> 
 		legacy: false,
 		formats: read_formats(&inner.root),
 		answer: None,
+		template: Template::Default,
 	}))
 }
 
-pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Notes, Error> {
-	if let Some(notes) = read_part(w, ns, "fmtxt")? {
-		return Ok(notes);
+/// The page's template and the elements of its two parts (the second empty for Default).
+fn parts(w: &Element, ns: &Ns) -> (Template, &'static str, &'static str) {
+	if ns.find(w, QUESTION).is_some() {
+		(Template::Qa, QUESTION, ANSWER)
+	} else if ns.find(w, STATEMENTS).is_some() {
+		(Template::Proof, STATEMENTS, REASONS)
+	} else {
+		(Template::Default, "fmtxt", "")
 	}
-	if let Some(mut notes) = read_part(w, ns, QUESTION)? {
-		notes.answer = read_part(w, ns, ANSWER)?.map(Box::new);
+}
+
+pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Notes, Error> {
+	let (template, first, second) = parts(w, ns);
+	if let Some(mut notes) = read_part(w, ns, first)? {
+		notes.template = template;
+		if !second.is_empty() {
+			notes.answer = read_part(w, ns, second)?.map(Box::new);
+		}
 		return Ok(notes);
 	}
 	let text = ns.text(w, "txt").unwrap_or_default();
@@ -1134,21 +1283,25 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Notes, Error> {
 		legacy: true,
 		formats: Vec::new(),
 		answer: None,
+		template: Template::Default,
 	})
 }
 
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Error> {
+	let (_, first, second) = parts(w, ns);
 	let (local, edit) = match edit {
-		NotesEdit::Answer(e) if matches!(*e, NotesEdit::Answer(_)) => return Err(invalid("an answer has no answer")),
-		NotesEdit::Answer(e) => (ANSWER, *e),
-		e if ns.find(w, "fmtxt").is_none() && ns.find(w, QUESTION).is_some() => (QUESTION, e),
-		e => ("fmtxt", e),
+		NotesEdit::Template(t) => return set_template(w, ns, t),
+		NotesEdit::Answer(e) if matches!(*e, NotesEdit::Answer(_) | NotesEdit::Template(_)) => {
+			return Err(invalid("an answer has no answer or template"));
+		}
+		NotesEdit::Answer(e) => (second, *e),
+		e => (first, e),
 	};
 	let (fi, fm) = ns.find(w, local).ok_or_else(|| {
-		structure(if local == ANSWER {
-			"this Notes page has no answer"
-		} else {
+		structure(if local == "fmtxt" {
 			"this Notes page has the OS 1.x format, which is read-only"
+		} else {
+			"this Notes page has no answer"
 		})
 	})?;
 	let mut inner = parse_inner(&fm.text(), &ns.name(local))?;
@@ -1205,7 +1358,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Err
 				doc.children.insert(at + k, Node::Element(p));
 			}
 		}
-		NotesEdit::AddFormat { .. } | NotesEdit::Answer(_) => {}
+		NotesEdit::AddFormat { .. } | NotesEdit::Answer(_) | NotesEdit::Template(_) => {}
 	}
 	let text = inner.to_xml();
 	if let Some(fm) = w.children[fi].as_element_mut() {
@@ -1724,6 +1877,88 @@ mod tests {
 		assert!(read(&plain, &ns).unwrap().answer.is_none());
 		let answer = NotesEdit::Answer(Box::new(NotesEdit::SetText("So.".into())));
 		assert!(apply(&mut plain, &ns, answer).is_err());
+	}
+
+	#[test]
+	fn templates() {
+		// A Q&A page whose answer has its own table: italic as entry 1, the question's bold as entry 2.
+		let entry = |i: u32, fst: u32| {
+			format!(
+				"<formatEntry entryIndex=\"{i}\" entryID=\"{i}\" entryRefCnt=\"2\" tc=\"1\" fc=\"268435199\" fs=\"11\" \
+				 fst=\"{fst}\" cc=\"0\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"TI-Nspire Sans\"></formatEntry>"
+			)
+		};
+		let part = |entries: &str, runs: &str| {
+			format!(
+				"<r2dtotree version=\"1\"><formatManager tableSize=\"2\" capacity=\"10\">{entries}</formatManager><node \
+				 name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\">{runs}</node></node></node></r2dtotree>"
+			)
+		};
+		let run = |id: u32, t: &str| {
+			format!(
+				"<leaf name=\"1word\" np=\"1\" id0=\"{id}\" pp0=\"{}\">{t}</leaf>",
+				t.len()
+			)
+		};
+		let ns = Ns::fixed("np", "urn:TI.Notepad");
+		let question = part(&(entry(0, 0) + &entry(1, 1)), &(run(0, "q ") + &run(1, "bold")));
+		let answer = part(
+			&(entry(0, 0) + &entry(1, 2) + &entry(2, 1)),
+			&(run(1, "it") + &run(2, "b")),
+		);
+		let mut w = Element::new("wdgt")
+			.attr_with("xmlns:np", "urn:TI.Notepad")
+			.child_with(ns.text_element("mFlags", "1024"))
+			.child_with(ns.text_element("fmqatq", &question))
+			.child_with(ns.text_element("fmqata", &answer).attr_with("qah", "0"));
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		assert_eq!(read(&w, &ns).unwrap().template, Template::Qa);
+		// Default keeps the question's lines, then the answer's (ui-reference 12.13.1); bold is reused, italic added.
+		apply(&mut w, &ns, NotesEdit::Template(Template::Default)).unwrap();
+		let n = read(&w, &ns).unwrap();
+		assert_eq!((n.template, n.answer.is_none()), (Template::Default, true));
+		assert_eq!(n.plain_text(), "q bold\nitb");
+		let styled: Vec<(String, bool, bool)> = n
+			.paragraphs
+			.iter()
+			.flat_map(|p| &p.items)
+			.filter_map(|i| match i {
+				Inline::Text(r) => Some((r.text.clone(), n.format_of(r.format).bold, n.format_of(r.format).italic)),
+				_ => None,
+			})
+			.collect();
+		let want = [
+			("q ", false, false),
+			("bold", true, false),
+			("it", false, true),
+			("b", true, false),
+		];
+		assert_eq!(styled, want.map(|(t, b, i)| (t.to_owned(), b, i)));
+		assert_eq!(n.formats.len(), 3);
+		let names: Vec<String> = w.elements().map(|e| e.name.clone()).collect();
+		assert_eq!(names, ["np:mFlags", "np:fmtxt"]);
+		// Proof starts empty; its statements and reasons are edited apart.
+		apply(&mut w, &ns, NotesEdit::Template(Template::Proof)).unwrap();
+		let n = read(&w, &ns).unwrap();
+		assert_eq!((n.template, n.plain_text().as_str()), (Template::Proof, ""));
+		apply(&mut w, &ns, NotesEdit::SetText("s1".into())).unwrap();
+		apply(
+			&mut w,
+			&ns,
+			NotesEdit::Answer(Box::new(NotesEdit::SetText("r1".into()))),
+		)
+		.unwrap();
+		let n = read(&w, &ns).unwrap();
+		assert_eq!(n.plain_text(), "s1");
+		assert_eq!(n.answer.map(|a| a.plain_text()).as_deref(), Some("r1"));
+		assert!(ns.text(&w, "fmprfr").is_some_and(|t| t.contains(">r1<")));
+		// Q&A starts empty with its answer shown; a template has no template of its own.
+		apply(&mut w, &ns, NotesEdit::Template(Template::Qa)).unwrap();
+		let names: Vec<String> = w.elements().map(|e| e.name.clone()).collect();
+		assert_eq!(names, ["np:mFlags", "np:fmqatq", "np:fmqata"]);
+		assert_eq!(ns.child(&w, "fmqata").and_then(|a| a.attr("qah")).as_deref(), Some("0"));
+		let nested = NotesEdit::Answer(Box::new(NotesEdit::Template(Template::Default)));
+		assert!(apply(&mut w, &ns, nested).is_err());
 	}
 
 	#[test]

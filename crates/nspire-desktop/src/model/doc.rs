@@ -645,6 +645,7 @@ mod tests {
 			legacy: false,
 			formats: Vec::new(),
 			answer: None,
+			template: Default::default(),
 		};
 		let bold = TextFormat {
 			bold: true,

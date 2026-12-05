@@ -13,8 +13,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
 use nspire_doc::apps::{
-	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SIZES, TextFormat,
-	TextStyle, chem_box, chem_text,
+	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SIZES, Template,
+	TextFormat, TextStyle, chem_box, chem_text,
 };
 use nspire_doc::image::Image;
 use nspire_doc::{Edit, PaneId};
@@ -79,6 +79,8 @@ pub struct Inner {
 	in_box: Cell<bool>,
 	/// The format bar; the answer of a Q&A page shares the question's.
 	bar: RefCell<Option<Rc<Bar>>>,
+	/// The page's template (the main view's; a template change draws the page again).
+	template: Template,
 }
 
 /// The format bar's controls that show the format at the caret.
@@ -400,6 +402,27 @@ fn step_size(size: u16, up: bool) -> u16 {
 	.unwrap_or(size)
 }
 
+/// On a Proof page Tab moves the caret from `from` to the end of the other column `to`, as TI's does.
+fn tab_between(from: &gtk::TextView, to: &gtk::TextView) {
+	let keys = gtk::EventControllerKey::new();
+	// Capture, before the text view inserts a tab; a math box inside the column keeps its own Tab.
+	keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+	let (weak_from, to) = (from.downgrade(), to.downgrade());
+	keys.connect_key_pressed(move |_, key, _, mods| {
+		let own = weak_from.upgrade().is_some_and(|f| f.has_focus());
+		match to.upgrade() {
+			Some(to) if own && key == gdk::Key::Tab && mods.is_empty() => {
+				let b = to.buffer();
+				b.place_cursor(&b.end_iter());
+				to.grab_focus();
+				glib::Propagation::Stop
+			}
+			_ => glib::Propagation::Proceed,
+		}
+	});
+	from.add_controller(keys);
+}
+
 /// Restyles the current Notes page with `change`.
 fn restyle_current(w: &WeakWindow, change: impl Fn(TextFormat) -> TextFormat) {
 	if let Some(v) = current_view(w) {
@@ -452,6 +475,16 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		}
 	});
 	out.push(("notes-size", a));
+	for (name, template) in TEMPLATES {
+		let a = gio::SimpleAction::new(name, None);
+		let w = w.clone();
+		a.connect_activate(move |_, _| {
+			if let Some(v) = current_view(&w) {
+				v.set_template(template);
+			}
+		});
+		out.push((name, a));
+	}
 	for (name, up) in [("notes-grow", true), ("notes-shrink", false)] {
 		let a = gio::SimpleAction::new(name, None);
 		let w = w.clone();
@@ -472,8 +505,16 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 	out
 }
 
-/// Whether each action of [`actions`] is enabled, `notes` being an editable Notes page.
-pub fn enabled(notes: bool) -> [(&'static str, bool); 6] {
+/// The Templates menu's actions.
+const TEMPLATES: [(&str, Template); 3] = [
+	("notes-template-qa", Template::Qa),
+	("notes-template-proof", Template::Proof),
+	("notes-template-default", Template::Default),
+];
+
+/// Whether each action of [`actions`] is enabled, `notes` being an editable Notes page of `template`; TI disables
+/// the page's own template.
+pub fn enabled(notes: bool, template: Option<Template>) -> impl Iterator<Item = (&'static str, bool)> {
 	[
 		"notes-text-color",
 		"notes-fill-color",
@@ -483,6 +524,8 @@ pub fn enabled(notes: bool) -> [(&'static str, bool); 6] {
 		"notes-shrink",
 	]
 	.map(|n| (n, notes))
+	.into_iter()
+	.chain(TEMPLATES.map(|(n, t)| (n, notes && template != Some(t))))
 }
 
 impl NotesView {
@@ -612,14 +655,38 @@ impl NotesView {
 					.build(),
 			);
 		}
-		root.append(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build());
-		if let Some(a) = &answer {
-			let label = gtk::Label::new(Some("Answer"));
+		let text = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
+		let heading = |title: &str| {
+			let label = gtk::Label::new(Some(title));
 			label.set_xalign(0.0);
 			label.add_css_class("format-bar");
 			label.add_css_class("heading");
-			root.append(&label);
-			root.append(&a.root);
+			label
+		};
+		match (&answer, notes.template) {
+			// TI's Proof: Statements beside Reasons (ui-reference 12.13.1).
+			(Some(a), Template::Proof) => {
+				let columns = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+				columns.set_homogeneous(true);
+				for (title, part) in [
+					("Statements", text.upcast_ref::<gtk::Widget>()),
+					("Reasons", a.root.upcast_ref()),
+				] {
+					let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+					column.append(&heading(title));
+					column.append(part);
+					// Framed, as TI draws the Proof as a table.
+					columns.append(&gtk::Frame::builder().child(&column).build());
+				}
+				root.append(&columns);
+			}
+			(Some(a), _) => {
+				root.append(&heading("Question"));
+				root.append(&text);
+				root.append(&heading("Answer"));
+				root.append(&a.root);
+			}
+			(None, _) => root.append(&text),
 		}
 		let v = NotesView(Rc::new(Inner {
 			root,
@@ -640,9 +707,14 @@ impl NotesView {
 			pending: RefCell::new(Vec::new()),
 			in_box: Cell::new(false),
 			bar: RefCell::new(controls),
+			template: notes.template,
 		}));
 		if let Some(a) = &v.answer {
 			a.bar.replace(v.bar.borrow().clone());
+			if notes.template == Template::Proof {
+				tab_between(&v.view, &a.view);
+				tab_between(&a.view, &v.view);
+			}
 		}
 		v.load(notes);
 		v.connect_signals();
@@ -899,6 +971,41 @@ impl NotesView {
 			it.forward_char();
 		}
 		seen.or_else(|| Some(pick(self.typing.get().0)))
+	}
+
+	/// The page's template.
+	pub fn template(&self) -> Template {
+		self.template
+	}
+
+	/// Turns the page into `template` (Templates menu). Q&A and Proof start empty: TI warns first when the page
+	/// has text.
+	pub fn set_template(&self, template: Template) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() || template == self.template {
+			return;
+		}
+		self.flush();
+		let text = self.parts().iter().any(|p| {
+			!p.buffer
+				.text(&p.buffer.start_iter(), &p.buffer.end_iter(), false)
+				.is_empty()
+		});
+		let edit = Edit::Notes {
+			pane: self.pane,
+			edit: NotesEdit::Template(template),
+		};
+		if template == Template::Default || !text {
+			tab.apply(edit);
+			return;
+		}
+		let Some(w) = tab.window() else { return };
+		glib::spawn_future_local(async move {
+			let message = "Changing templates will erase the text you have entered";
+			if dialogs::ask(&w.win, dialogs::WARNING, message, &["OK", "Cancel"], 0).await == Some(0) {
+				tab.apply(edit);
+			}
+		});
 	}
 
 	/// Applies `change` to the format of the selected text, or to that of what is typed next.

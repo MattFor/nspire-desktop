@@ -1,12 +1,13 @@
 //! GUI cases for Notes formats, templates, comments and shapes (ui-reference 12.13, tns-format 7.1).
 
 use super::*;
-use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, TextFormat};
+use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, Template, TextFormat};
 
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_colors", editor_notes_colors),
 	("editor_notes_fonts", editor_notes_fonts),
+	("editor_notes_templates", editor_notes_templates),
 ];
 
 /// The first paragraph's text runs with their formats.
@@ -148,6 +149,101 @@ fn editor_notes_colors(c: &Ctx) -> Result<(), String> {
 	let v = t.notes_view().ok_or("notes")?;
 	v.flush();
 	check(!t.dirty(), || "showing the colours edited the page".into())?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Templates ▸ Q&A, Proof and Default (ui-reference 12.13, 12.13.1): TI's warning before text is erased, the Proof
+/// columns with Tab between them, Default joining the two parts, the page's own template disabled, Undo and a
+/// reopened copy.
+fn editor_notes_templates(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	v.buffer().insert_at_cursor("erased");
+	v.flush();
+	w.update_actions();
+	check(
+		!w.action_enabled("notes-template-default") && w.action_enabled("notes-template-proof"),
+		|| "Default is not the disabled template of a Default page".into(),
+	)?;
+	w.activate("notes-template-proof");
+	let text = c.h.answer("Warning", "OK")?;
+	check(
+		text.contains("Changing templates will erase the text you have entered"),
+		|| text.clone(),
+	)?;
+	c.wait("Proof page", || {
+		t.notes_view().is_some_and(|v| v.template() == Template::Proof)
+	})?;
+	let v = t.notes_view().ok_or("notes")?;
+	let root = v.root.upcast_ref::<gtk::Widget>();
+	check(
+		find_label(root, "Statements").is_some() && find_label(root, "Reasons").is_some(),
+		|| "no Proof headings".into(),
+	)?;
+	// Tab moves to the end of the other column.
+	focus_main(c)?;
+	v.view.grab_focus();
+	for (how, what) in [
+		("type", "s1"),
+		("key", "Tab"),
+		("type", "r1"),
+		("key", "Tab"),
+		("type", "s2"),
+	] {
+		c.h.xdotool(&[how, what])?;
+		c.h.pump(50);
+	}
+	v.flush();
+	let proof = |n: &Notes| {
+		(
+			n.plain_text(),
+			n.answer.as_ref().map(|a| a.plain_text()).unwrap_or_default(),
+		)
+	};
+	let want = ("s1s2".to_owned(), "r1".to_owned());
+	let n = stored_notes(&t)?;
+	check(n.template == Template::Proof && proof(&n) == want, || {
+		format!("{:?}", proof(&n))
+	})?;
+	c.h.shot("notes-proof.png")?;
+	keep_sample(&t, "notes-proof")?;
+	// Default asks nothing and keeps the statements, then the reasons; Undo brings the Proof back.
+	w.activate("notes-template-default");
+	c.wait("Default page", || {
+		stored_notes(&t).is_ok_and(|n| n.template == Template::Default && n.plain_text() == "s1s2\nr1")
+	})?;
+	w.activate("undo");
+	c.wait("Proof again", || {
+		stored_notes(&t).is_ok_and(|n| n.template == Template::Proof && proof(&n) == want)
+	})?;
+	let path = c.docs.join("Proof.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Proof view", || {
+		t.notes_view().is_some_and(|v| v.template() == Template::Proof)
+	})?;
+	check(stored_notes(&t).is_ok_and(|n| proof(&n) == want), || {
+		"the Proof was not saved".into()
+	})?;
+	// Cancel keeps the page.
+	w.activate("notes-template-qa");
+	c.h.answer("Warning", "Cancel")?;
+	c.h.pump(100);
+	check(
+		stored_notes(&t).is_ok_and(|n| n.template == Template::Proof) && !t.dirty(),
+		|| "Cancel changed the page".into(),
+	)?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }

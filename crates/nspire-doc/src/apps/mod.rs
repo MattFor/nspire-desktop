@@ -20,7 +20,7 @@ pub use lists::{
 pub use lua::{LuaEdit, LuaScript};
 pub use notes::{
 	BLACK, Font, FormatEntry, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SIZES,
-	TextFormat, TextRun, TextStyle, chem_box, chem_text, r2d_plain_text,
+	Template, TextFormat, TextRun, TextStyle, chem_box, chem_text, r2d_plain_text,
 };
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};

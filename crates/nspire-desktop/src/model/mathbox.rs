@@ -49,7 +49,12 @@ pub const MENU: &[Item] = &[
 	Sub("Actions", ACTIONS),
 	Sub(
 		"Templates",
-		&[Off("Q&A"), Off("Proof"), Off("Default"), Off("Hide Answer (Q&A)")],
+		&[
+			Action("Q&A", "notes-template-qa"),
+			Action("Proof", "notes-template-proof"),
+			Action("Default", "notes-template-default"),
+			Off("Hide Answer (Q&A)"),
+		],
 	),
 	Sub(
 		"Insert",
