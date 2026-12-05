@@ -2783,6 +2783,7 @@ impl Window {
 /// The Document Tools tab: the active application's menus, each a heading with its items.
 fn tools_view(menu: &gio::Menu) -> gtk::Widget {
 	let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+	b.add_css_class("doc-tools");
 	fill_tools(&b, menu.upcast_ref(), 0);
 	b.upcast()
 }

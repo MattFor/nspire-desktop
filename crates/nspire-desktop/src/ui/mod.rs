@@ -99,6 +99,10 @@ const CONTENT_CSS: &str = r"
 .utilities-list row:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }
 .utilities-list box { background-color: transparent; background-image: none; }
 .utilities-help { min-height: 48px; padding: 4px 6px; margin: 0 4px; border: 1px solid alpha(currentColor, 0.2); }
+.doc-tools button.flat { border-color: transparent; }
+.doc-tools button.flat:disabled { background-color: transparent; }
+.doc-tools expander-widget { background-color: transparent; }
+.doc-tools expander-widget > box > title { min-height: 24px; padding: 5px 4px; }
 .keypad box, .keypad grid { background-color: transparent; background-image: none; border: none; }
 .keypad { padding: 10px 8px 12px 8px; border-radius: 12px; }
 .keypad-dark { background-color: #1d1e20; }

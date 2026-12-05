@@ -80,6 +80,10 @@ pub(super) fn frame_zoom(c: &Ctx) -> Result<(), String> {
 		w.config.borrow().zoom().is_none() && t.zoom_shown().is_some_and(|z| z != 200)
 	})?;
 	c.h.shot("frame-zoom-fit.png")?;
+	// Document Tools: the Calculator's menus, in the user's theme too (status/defects.md).
+	w.activate("show-tools");
+	c.h.shot("frame-document-tools.png")?;
+	w.activate("show-sorter");
 	// TI greys Zoom in the Computer preview.
 	WidgetExt::activate_action(&w.win, "win.preview", Some(&"computer".to_variant())).map_err(|e| e.to_string())?;
 	c.wait("Computer preview", || {
