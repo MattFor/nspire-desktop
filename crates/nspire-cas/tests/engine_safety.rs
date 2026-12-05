@@ -1,0 +1,50 @@
+//! A document's text must never run Giac code of its own: Giac's `write`, `read` and the like reach the user's
+//! files. Each entry below writes a file when it gets through. Passes when `giac` is not installed.
+
+use nspire_cas::{Cas, GiacCas, locate_giac};
+use nspire_math::format::DisplaySettings;
+use std::time::{Duration, Instant};
+
+#[test]
+fn document_text_runs_no_engine_code() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	// The engine writes relative names into its working folder: the test's own, empty one.
+	let dir = std::env::temp_dir().join(format!("nspire-cas-safety-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).unwrap();
+	std::env::set_current_dir(&dir).unwrap();
+	let mut cas = GiacCas::new();
+	let s = DisplaySettings::default();
+	for entry in [
+		// Giac's expr reads Giac syntax: called from a function, it once got the text as it was.
+		"Define g(s)=expr(s)",
+		r#"g("write(char(97),1)")"#,
+		r#"Define h()=expr("write(char(98),1)")"#,
+		"h()",
+		// A backslash ended Giac's string early.
+		r#"{"\","),write(char(99),1)//",x}"#,
+		r#""\""#,
+	] {
+		let Ok(e) = nspire_math::parse(entry) else { continue };
+		let start = Instant::now();
+		let shown = cas.evaluate(&e, &s);
+		assert!(
+			start.elapsed() < Duration::from_secs(10),
+			"{entry} took {:?}: {shown:?}",
+			start.elapsed()
+		);
+	}
+	// A string with a backslash is not sent to the engine; without it the string still shows.
+	let e = nspire_math::parse(r#""a\""#).unwrap();
+	let shown = cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display));
+	assert_eq!(shown.as_deref().ok(), Some(r#""a\""#), "{shown:?}");
+	let written: Vec<_> = std::fs::read_dir(&dir)
+		.unwrap()
+		.flatten()
+		.map(|f| f.file_name())
+		.collect();
+	let _ = std::fs::remove_dir_all(&dir);
+	assert!(written.is_empty(), "the engine wrote {written:?}");
+}

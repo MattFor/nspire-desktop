@@ -93,6 +93,8 @@ impl<'a> Translator<'a> {
 				Constant::True => "true".into(),
 				Constant::False => "false".into(),
 			},
+			// Giac's lexer ends a string at \" even after \\, so a backslash cannot be sent safely.
+			MathNode::Str(s) if s.contains('\\') => return Err(unsupported("\\ in a string")),
 			MathNode::Str(s) => format!("\"{}\"", s.replace('"', "\"\"")),
 			MathNode::Unit(u) => unit_name(u).ok_or_else(|| unsupported(&format!("_{u}")))?,
 			MathNode::Void => return Err(unsupported("void element")),
@@ -455,10 +457,9 @@ impl<'a> Translator<'a> {
 			},
 			// TI's ln(0) is undef (Giac: −∞).
 			"ln" if matches!(args, [MathNode::Number(Number::Integer(z))] if z.bits() == 0) => "undef".into(),
+			// Never expr: Giac's reads a string as Giac code. The own command parses TI's syntax instead.
 			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "ln" | "exp" | "abs" | "floor" | "conj" | "trace"
-			| "rref" | "diag" | "char" | "ord" | "expr" | "isprime" | "coldim" | "rowdim" | "colnorm" | "rownorm" => {
-				one(&lower)?
-			}
+			| "rref" | "diag" | "char" | "ord" | "isprime" | "coldim" | "rowdim" | "colnorm" | "rownorm" => one(&lower)?,
 			"zeros" | "czeros" | "csolve" | "solve" if n > 2 => {
 				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
 			}

@@ -119,10 +119,10 @@ impl GiacProcess {
 	}
 
 	/// Evaluate one line of Giac code (TI mode). `brk` aborts the wait; `timeout` bounds it. Code containing a
-	/// line break is refused.
+	/// line break or a backslash is refused: either could end the quoted request early.
 	pub(crate) fn request(&mut self, code: &str, timeout: Duration, brk: &AtomicBool) -> Result<Reply, Failure> {
-		if code.contains(['\n', '\r']) {
-			return Err(Failure::Protocol("line break in engine code".into()));
+		if code.contains(['\n', '\r', '\\']) {
+			return Err(Failure::Protocol("line break or backslash in engine code".into()));
 		}
 		let id = self.next_id;
 		self.next_id += 1;
@@ -266,6 +266,7 @@ mod tests {
 		assert_eq!(g.request("a__t:=5", t, &no), Ok(Reply::Ok("5".into())));
 		assert_eq!(g.request("a__t*2", t, &no), Ok(Reply::Ok("10".into())));
 		assert!(matches!(g.request("1\n2", t, &no), Err(Failure::Protocol(_))));
+		assert!(matches!(g.request("\"a\\\"", t, &no), Err(Failure::Protocol(_))));
 		// Many round trips keep the framing in step.
 		for k in 0..200 {
 			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));
