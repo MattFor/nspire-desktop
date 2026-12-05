@@ -29,8 +29,7 @@ of TI's artwork, fonts or prose.
 - Graphs pages have no Analyze Graph, tables or other graph types than functions yet.
 - Lists & Spreadsheet pages have no Sort, statistics, Quick Graph, table view or data capture yet.
 - Geometry, Data & Statistics and the rest cannot be edited.
-- Solve System, Derivative at a Point, the Differential Equation Solver and the Catalog's wizards are not available
-  yet.
+- Most of the Catalog's wizards are not available yet.
 - Utilities has no Libraries.
 - Notes has no image resizing.
 

@@ -20,13 +20,15 @@
 - Tools ▸ Variables... (Ctrl+L) and the toolbar's var button insert a variable or function name in the Calculator.
 - Document Tools shows the Calculator's whole menu with TI's numbering: Actions, Number, Algebra, Calculus,
   Probability, Statistics, Matrix & Vector, Finance and Functions & Programs. Its items insert their function or
-  command at the cursor, with `Ans` before an operator on an empty line. Solve System, Derivative at a Point,
-  the Differential Equation Solver and Add New Line are shown but not available yet.
+  command at the cursor, with `Ans` before an operator on an empty line. Add New Line is shown but not available
+  yet.
 - Calculator: Statistics ▸ Stat Calculations, Distributions, Confidence Intervals and Stat Tests open TI's
   dialogs. OK enters TI's command and evaluates it; list and matrix fields offer the problem's variables. Counts
   are spin fields, Save RegEqn to offers the next free function, and wrong input gets TI's Input Error message.
 - Calculator: Actions ▸ Clear a-z deletes the problem's one-letter variables. Matrix & Vector ▸ Create ▸ Matrix
-  and Polynomial Tools ▸ Find Roots of Polynomial open TI's dialogs.
+  and Polynomial Tools ▸ Find Roots of Polynomial open TI's dialogs, and so do Solve System of Equations, Solve
+  System of Linear Equations, Derivative at a Point and the Differential Equation Solver. The Catalog's `solve`
+  and `linSolve` open the system dialogs.
 - Notes: Math Box Options ▸ Math Box Attributes... sets a math box's input and output display, the symbol before
   the result, its own display digits and angle. Deactivated boxes are drawn on a grey background.
 - Notes: an evaluated math box saves its result with the document, so a reopened document shows it, also in a
