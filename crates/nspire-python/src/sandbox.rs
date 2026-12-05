@@ -135,7 +135,12 @@ mod tests {
 			"/bin/cat",
 			&[secret.path().to_str().unwrap(), "/etc/passwd", "/proc/self/status"],
 		);
-		assert_eq!(s.report.landlock, LandlockStatus::Full, "this kernel supports Landlock");
+		// An older kernel ABI (CI runners) reports Partial; the filesystem rules hold either way.
+		assert_ne!(
+			s.report.landlock,
+			LandlockStatus::Unavailable,
+			"this kernel supports Landlock"
+		);
 		assert!(out.is_empty(), "read through the sandbox: {out}");
 		assert_eq!(err.matches("Permission denied").count(), 3, "{err}");
 	}
