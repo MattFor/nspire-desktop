@@ -723,6 +723,52 @@ pub fn chem_box(old: Option<&Element>, text: &str) -> Inline {
 	)
 }
 
+/// Insert ▸ Shape (tns-format 7.1): each leaf name with TI's menu name. The first three draw a mark before their
+/// text and carry `ef="0"`; the others draw it over the text.
+pub const SHAPES: [(&str, &str); 7] = [
+	("1angle", "Angle"),
+	("1tri", "Triangle"),
+	("1circle", "Circle"),
+	("1line", "Line"),
+	("1lineseg", "Segment"),
+	("1ray", "Ray"),
+	("1vector", "Vector"),
+];
+
+/// The kind (index in [`SHAPES`]) and text of a shape with one run, which a paragraph keeps as
+/// [`Inline::Other`]; `None` for any other element.
+pub fn shape_text(e: &Element) -> Option<(usize, String)> {
+	let name = e.attr("name")?;
+	let kind = SHAPES.iter().position(|(n, _)| *n == name)?;
+	(e.name == "leaf" && e.attr("np").is_none_or(|n| n == "1") && e.elements().all(|c| c.name == "cursor"))
+		.then(|| (kind, e.text()))
+}
+
+/// A shape holding `text` (characters XML cannot hold are dropped). One edited from `old` keeps its attributes,
+/// its `pp0` following the text; a new one of `kind` is TI's form, naming `format` when given.
+pub fn shape(old: Option<&Element>, kind: usize, text: &str, format: Option<u32>) -> Inline {
+	let text: String = text.chars().filter(|&c| xml::is_xml_char(c)).collect();
+	if let Some(old) = old
+		&& shape_text(old).is_some_and(|(_, t)| t == text)
+	{
+		return Inline::Other(old.clone());
+	}
+	let mut e = old.cloned().unwrap_or_else(|| {
+		let mut e = leaf(TextStyle::Word, format, "");
+		e.set_attr("name", SHAPES[kind.min(SHAPES.len() - 1)].0);
+		if kind < 3 {
+			e.set_attr("ef", "0");
+		}
+		e
+	});
+	e.set_text(&text);
+	e.self_closing = text.is_empty();
+	if e.attr("pp0").is_some() {
+		e.set_attr("pp0", &text.chars().count().to_string());
+	}
+	Inline::Other(e)
+}
+
 /// An image placed in the text (`1widgetNode`, spec section 7.12).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageRef {
@@ -1149,12 +1195,15 @@ fn read_inline(e: &Element, items: &mut Vec<Inline>) {
 			};
 			let mut chars = text.chars();
 			let last = runs.len() - 1;
-			for (k, (format, len)) in runs.into_iter().enumerate() {
+			// `ppK` is where run K ends, counted from the start of the leaf.
+			let mut done = 0;
+			for (k, (format, end)) in runs.into_iter().enumerate() {
 				let part: String = if k == last {
 					chars.by_ref().collect()
 				} else {
-					chars.by_ref().take(len).collect()
+					chars.by_ref().take(end.saturating_sub(done)).collect()
 				};
+				done = done.max(end);
 				push_text(
 					items,
 					TextRun {
@@ -1839,6 +1888,70 @@ mod tests {
 		);
 		let mb = MathBox::from_text("1").write().unwrap();
 		assert_eq!(chem_text(&mb), None);
+	}
+
+	#[test]
+	fn shapes() {
+		// TI's Triangle holding "in" (run 6): kept while the text stays, `pp0` follows new text.
+		let ti = xml::parse("<leaf name=\"1tri\" np=\"1\" id0=\"0\" pp0=\"2\" ef=\"0\">in</leaf>")
+			.unwrap()
+			.root;
+		assert_eq!(shape_text(&ti), Some((1, "in".to_owned())));
+		assert_eq!(shape(Some(&ti), 0, "in", None), Inline::Other(ti.clone()));
+		let Inline::Other(e) = shape(Some(&ti), 0, "abc", None) else {
+			panic!()
+		};
+		assert_eq!(
+			e.to_xml(),
+			"<leaf name=\"1tri\" np=\"1\" id0=\"0\" pp0=\"3\" ef=\"0\">abc</leaf>"
+		);
+		// New shapes in TI's form; only the first three carry `ef`.
+		let new = |kind, format| match shape(None, kind, "in", format) {
+			Inline::Other(e) => e.to_xml(),
+			_ => panic!(),
+		};
+		assert_eq!(
+			new(0, Some(0)),
+			"<leaf name=\"1angle\" np=\"1\" id0=\"0\" pp0=\"2\" ef=\"0\">in</leaf>"
+		);
+		assert_eq!(
+			new(6, Some(2)),
+			"<leaf name=\"1vector\" np=\"1\" id0=\"2\" pp0=\"2\">in</leaf>"
+		);
+		assert_eq!(new(3, None), "<leaf name=\"1line\">in</leaf>");
+		// A shape of several runs, and other leaves, are not edited as shapes.
+		let two = xml::parse("<leaf name=\"1ray\" np=\"2\" id0=\"0\" pp0=\"1\" id1=\"1\" pp1=\"2\">in</leaf>")
+			.unwrap()
+			.root;
+		assert_eq!(shape_text(&two), None);
+		assert_eq!(shape_text(&leaf(TextStyle::Word, None, "in")), None);
+	}
+
+	#[test]
+	fn runs_end_where_pp_says() {
+		// TI's `ppK` count from the start of the leaf (tns-format 7.1): "abc" in three formats.
+		let e = xml::parse(
+			"<leaf name=\"1word\" np=\"3\" id0=\"0\" pp0=\"1\" id1=\"1\" pp1=\"2\" id2=\"0\" pp2=\"3\">abc</leaf>",
+		)
+		.unwrap()
+		.root;
+		let mut items = Vec::new();
+		read_inline(&e, &mut items);
+		let runs: Vec<(String, Option<u32>)> = items
+			.iter()
+			.filter_map(|i| match i {
+				Inline::Text(r) => Some((r.text.clone(), r.format)),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(
+			runs,
+			[
+				("a".to_owned(), Some(0)),
+				("b".to_owned(), Some(1)),
+				("c".to_owned(), Some(0))
+			]
+		);
 	}
 
 	#[test]

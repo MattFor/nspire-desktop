@@ -64,13 +64,13 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Shape",
 				&[
-					Off("Angle"),
-					Off("Triangle"),
-					Off("Circle"),
-					Off("Line"),
-					Off("Segment"),
-					Off("Ray"),
-					Off("Vector"),
+					Action("Angle", "notes-shape::Angle"),
+					Action("Triangle", "notes-shape::Triangle"),
+					Action("Circle", "notes-shape::Circle"),
+					Action("Line", "notes-shape::Line"),
+					Action("Segment", "notes-shape::Segment"),
+					Action("Ray", "notes-shape::Ray"),
+					Action("Vector", "notes-shape::Vector"),
 				],
 			),
 			Sub(

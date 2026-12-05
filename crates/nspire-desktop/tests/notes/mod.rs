@@ -1,7 +1,7 @@
 //! GUI cases for Notes formats, templates, comments and shapes (ui-reference 12.13, tns-format 7.1).
 
 use super::*;
-use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, Template, TextFormat};
+use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, SHAPES, Template, TextFormat, shape_text};
 
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
@@ -9,7 +9,128 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_fonts", editor_notes_fonts),
 	("editor_notes_templates", editor_notes_templates),
 	("editor_notes_comments", editor_notes_comments),
+	("editor_notes_shapes", editor_notes_shapes),
 ];
+
+/// The shapes of a note as stored, in order.
+fn stored_shapes(n: &Notes) -> Vec<String> {
+	n.paragraphs
+		.iter()
+		.flat_map(|p| &p.items)
+		.filter_map(|i| match i {
+			Inline::Other(e) if shape_text(e).is_some() => Some(e.to_xml()),
+			_ => None,
+		})
+		.collect()
+}
+
+/// Insert ▸ Shape (ui-reference 12.13.1): TI's keys for an Angle store TI's leaf and Right leaves the shape; all
+/// seven marks; Undo, Redo and a reopened copy; TI's own shapes stay as they are when their paragraph changes.
+fn editor_notes_shapes(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	// TI's run 6: "s1 ", Insert ▸ Shape ▸ Angle, "in", Right, " out".
+	c.h.xdotool(&["type", "s1 "])?;
+	c.h.pump(50);
+	activate_with(c, "notes-shape", "Angle")?;
+	c.wait("the shape has the keyboard", || {
+		v.shapes().first().is_some_and(|(k, e)| *k == 0 && e.has_focus())
+	})?;
+	for (how, what) in [("type", "in"), ("key", "Right"), ("type", " out")] {
+		c.h.xdotool(&[how, what])?;
+		c.h.pump(50);
+	}
+	for kind in 1..SHAPES.len() {
+		v.buffer().place_cursor(&v.buffer().end_iter());
+		v.insert_shape(kind).ok_or("no shape")?.set_text("in");
+	}
+	v.flush();
+	let n = stored_notes(&t)?;
+	let shapes = stored_shapes(&n);
+	// A page without a formatManager names no format, as its words do.
+	let ours = "<leaf name=\"1angle\" ef=\"0\">in</leaf>";
+	check(shapes.first().map(String::as_str) == Some(ours), || {
+		format!("{shapes:?}")
+	})?;
+	check(
+		shapes.len() == SHAPES.len()
+			&& shapes
+				.iter()
+				.zip(SHAPES)
+				.all(|(s, (leaf, _))| s.contains(&format!("name=\"{leaf}\""))),
+		|| format!("{shapes:?}"),
+	)?;
+	let words: String = runs(&n).into_iter().map(|(s, _)| s).collect();
+	check(words == "s1  out", || words.clone())?;
+	c.h.pump(100);
+	c.h.shot("notes-shapes.png")?;
+	keep_sample(&t, "notes-shapes")?;
+	w.activate("undo");
+	c.wait("shapes undone", || {
+		stored_notes(&t).is_ok_and(|n| stored_shapes(&n).len() < SHAPES.len())
+	})?;
+	w.activate("redo");
+	c.wait("shapes redone", || {
+		stored_notes(&t).is_ok_and(|n| stored_shapes(&n) == shapes)
+	})?;
+	let path = c.docs.join("Shapes.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("shapes shown", || {
+		t.notes_view().is_some_and(|v| v.shapes().len() == SHAPES.len())
+	})?;
+	let v = t.notes_view().ok_or("notes")?;
+	check(
+		v.shapes()
+			.iter()
+			.enumerate()
+			.all(|(i, (k, e))| *k == i && e.text() == "in"),
+		|| "the shapes were not reopened".into(),
+	)?;
+	check(stored_notes(&t).is_ok_and(|n| stored_shapes(&n) == shapes), || {
+		"the shapes were not saved".into()
+	})?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	// TI's file of run 6 (page 1.2: "s1 ", an Angle holding "in", " out"), where it is on this machine.
+	let ti_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_study/notes/docs/zzobs-notes6-2.tns");
+	if !ti_file.exists() {
+		return Ok(());
+	}
+	w.open_computer_document(ti_file);
+	c.wait("TI's file", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	t.go_to(nspire_doc::PageId { problem: 0, page: 1 });
+	c.wait("TI's Angle", || {
+		t.notes_view()
+			.is_some_and(|v| v.shapes().first().is_some_and(|(k, e)| *k == 0 && e.text() == "in"))
+	})?;
+	let mut before = stored_shapes(&stored_notes(&t)?);
+	let v = t.notes_view().ok_or("notes")?;
+	v.buffer().place_cursor(&v.buffer().end_iter());
+	v.buffer().insert_at_cursor("!");
+	// A new shape on TI's page is TI's leaf.
+	v.insert_shape(0).ok_or("no shape")?.set_text("in");
+	v.flush();
+	before.push("<leaf name=\"1angle\" np=\"1\" id0=\"0\" pp0=\"2\" ef=\"0\">in</leaf>".into());
+	let n = stored_notes(&t)?;
+	check(stored_shapes(&n) == before && n.plain_text().contains('!'), || {
+		format!("{:?} became {:?}", before, stored_shapes(&n))
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
 
 /// The first paragraph's text runs with their formats.
 fn runs(n: &Notes) -> Vec<(String, TextFormat)> {

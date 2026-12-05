@@ -3,7 +3,9 @@
 //! paragraphs from styled pieces, images for Notes pages, and Python syntax colouring.
 
 use nspire_cas::{CasError, Definition, Outcome};
-use nspire_doc::apps::{HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, TextStyle};
+use nspire_doc::apps::{
+	HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, TextStyle, shape, shape_text,
+};
 use nspire_doc::image::Image;
 use nspire_doc::sym::{self, VarKind, Variable};
 use nspire_doc::{Document, Edit, Layout, PageId};
@@ -276,7 +278,16 @@ pub enum Piece {
 		/// Evaluated (TI's Activate), or not (Deactivate).
 		active: bool,
 	},
-	/// Content the editor shows but does not change (images, chemistry boxes, shapes).
+	/// A shape (Insert ▸ Shape): its kind (index in `SHAPES`), its text and the leaf it came from.
+	Shape {
+		/// Index in `SHAPES`.
+		kind: usize,
+		/// The text typed in it.
+		text: String,
+		/// The leaf as loaded, kept while the text is unchanged.
+		original: Option<nspire_doc::xml::Element>,
+	},
+	/// Content the editor shows but does not change (images, chemistry boxes).
 	Keep(Inline),
 }
 
@@ -296,6 +307,11 @@ pub fn pieces_of(notes: &Notes, p: &Paragraph) -> Vec<Piece> {
 				original: Some(m.clone()),
 				active: m.active(),
 			},
+			Inline::Other(e) if let Some((kind, text)) = shape_text(e) => Piece::Shape {
+				kind,
+				text,
+				original: Some(e.clone()),
+			},
 			other => Piece::Keep(other.clone()),
 		})
 		.collect()
@@ -307,6 +323,7 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 	enum Key<'a> {
 		Text(String, TextFormat, TextStyle),
 		Math(&'a str, bool),
+		Shape(usize, &'a str),
 		Keep(&'a Inline),
 	}
 	fn key(ps: &[Piece]) -> Vec<Key<'_>> {
@@ -321,6 +338,9 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 				},
 				Piece::Text { .. } => {}
 				Piece::Math { text, active, .. } => out.push(Key::Math(text, *active)),
+				// An empty shape is not stored (TI's form for one is not observed).
+				Piece::Shape { text, .. } if text.is_empty() => {}
+				Piece::Shape { kind, text, .. } => out.push(Key::Shape(*kind, text)),
 				Piece::Keep(i) => out.push(Key::Keep(i)),
 			}
 		}
@@ -377,6 +397,11 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 				}
 				.with_active(*active),
 			)),
+			Piece::Shape { text, .. } if text.is_empty() => {}
+			Piece::Shape { kind, text, original } => {
+				// A new shape names the default format entry, as TI's do.
+				items.push(shape(original.as_ref(), *kind, text, default_id));
+			}
 			Piece::Keep(i) => items.push(i.clone()),
 		}
 	}

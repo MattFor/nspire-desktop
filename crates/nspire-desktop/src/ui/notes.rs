@@ -13,8 +13,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
 use nspire_doc::apps::{
-	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SIZES, Template,
-	TextFormat, TextStyle, chem_box, chem_text,
+	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
+	Template, TextFormat, TextStyle, chem_box, chem_text,
 };
 use nspire_doc::image::Image;
 use nspire_doc::{Edit, PaneId};
@@ -44,7 +44,42 @@ enum Anchor {
 		entry: gtk::Entry,
 		original: Option<nspire_doc::xml::Element>,
 	},
+	/// A shape: its kind (index in `SHAPES`), its text field and the leaf it came from.
+	Shape {
+		kind: usize,
+		entry: gtk::Text,
+		original: Option<nspire_doc::xml::Element>,
+	},
 	Keep(Inline),
+}
+
+/// The tag that sets a shape on the text's baseline; formats leave it alone.
+const SHAPE_RISE: &str = "shape-rise";
+
+/// The marks TI draws before the text of Angle, Triangle and Circle (ui-reference 12.13.1).
+const SHAPE_GLYPHS: [&str; 3] = ["\u{2220}", "\u{394}", "\u{2299}"];
+
+/// The mark over the text of a Line, Segment, Ray or Vector (`kind` 3–6): a bar, with arrowheads at both ends
+/// (Line) or at the right (Ray, Vector).
+fn draw_over_mark(a: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: i32, height: i32, kind: usize) {
+	let c = a.color();
+	cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), c.alpha().into());
+	cr.set_line_width(1.0);
+	let (w, y) = (f64::from(width) - 1.0, f64::from(height) / 2.0 + 0.5);
+	cr.move_to(1.0, y);
+	cr.line_to(w, y);
+	let head = |cr: &gtk::cairo::Context, x: f64, dx: f64| {
+		cr.move_to(x + dx, y - 3.0);
+		cr.line_to(x, y);
+		cr.line_to(x + dx, y + 3.0);
+	};
+	if kind == 3 {
+		head(cr, 1.0, 3.0);
+	}
+	if kind != 4 {
+		head(cr, w, -3.0);
+	}
+	let _ = cr.stroke();
 }
 
 /// A Notes pane. Clones share it.
@@ -484,6 +519,16 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		}
 	});
 	out.push(("notes-comment", a));
+	let a = gio::SimpleAction::new("notes-shape", Some(glib::VariantTy::STRING));
+	let weak = w.clone();
+	a.connect_activate(move |_, p| {
+		let name = p.and_then(glib::Variant::get::<String>);
+		let kind = name.and_then(|n| SHAPES.iter().position(|(_, m)| *m == n));
+		if let (Some(v), Some(kind)) = (current_view(&weak), kind) {
+			v.insert_shape(kind);
+		}
+	});
+	out.push(("notes-shape", a));
 	for (name, template) in TEMPLATES {
 		let a = gio::SimpleAction::new(name, None);
 		let w = w.clone();
@@ -532,6 +577,7 @@ pub fn enabled(notes: bool, template: Option<Template>) -> impl Iterator<Item = 
 		"notes-grow",
 		"notes-shrink",
 		"notes-comment",
+		"notes-shape",
 	]
 	.map(|n| (n, notes))
 	.into_iter()
@@ -789,7 +835,7 @@ impl NotesView {
 				Anchor::Math {
 					entry, result, active, ..
 				} => Some((entry.clone(), result.clone(), *active)),
-				Anchor::Chem { .. } | Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) => None,
 			})
 			.collect()
 	}
@@ -953,7 +999,11 @@ impl NotesView {
 	fn retag(&self, start: &gtk::TextIter, end: &gtk::TextIter, format: TextFormat, style: TextStyle, id: Option<u32>) {
 		let table = self.buffer.tag_table();
 		let mut stale = Vec::new();
-		table.foreach(|t| stale.push(t.clone()));
+		table.foreach(|t| {
+			if t.name().as_deref() != Some(SHAPE_RISE) {
+				stale.push(t.clone());
+			}
+		});
 		for t in stale {
 			self.buffer.remove_tag(&t, start, end);
 		}
@@ -1122,6 +1172,9 @@ impl NotesView {
 			Piece::Math { text, original, active } => {
 				self.insert_math(it, &text, original, active);
 			}
+			Piece::Shape { kind, text, original } => {
+				self.insert_shape_box(it, kind, &text, original);
+			}
 			Piece::Keep(Inline::Other(e)) if chem_text(&e).is_some() => {
 				self.insert_chem(it, Some(e));
 			}
@@ -1263,6 +1316,11 @@ impl NotesView {
 					Some(Anchor::Chem { entry, original }) => {
 						para.push(Piece::Keep(chem_box(original.as_ref(), &entry.text())));
 					}
+					Some(Anchor::Shape { kind, entry, original }) => para.push(Piece::Shape {
+						kind: *kind,
+						text: entry.text().into(),
+						original: original.clone(),
+					}),
 					Some(Anchor::Keep(i)) => para.push(Piece::Keep(i.clone())),
 					None => {}
 				}
@@ -1513,6 +1571,121 @@ impl NotesView {
 			},
 		));
 		entry
+	}
+
+	/// Insert ▸ Shape at the cursor: what is typed next goes into the shape, and Right leaves it
+	/// (ui-reference 12.13.1).
+	pub fn insert_shape(&self, kind: usize) -> Option<gtk::Text> {
+		let v = self.target();
+		if !Rc::ptr_eq(&v.0, &self.0) {
+			return v.insert_shape(kind);
+		}
+		if !self.view.is_editable() || self.in_box.get() {
+			return None;
+		}
+		let mut it = self.buffer.iter_at_mark(&self.buffer.get_insert());
+		self.buffer.place_cursor(&it);
+		let entry = self.insert_shape_box(&mut it, kind, "", None);
+		entry.grab_focus();
+		Some(entry)
+	}
+
+	/// A shape: its text in a field, with TI's mark before it (Angle, Triangle, Circle) or over it.
+	fn insert_shape_box(
+		&self,
+		it: &mut gtk::TextIter,
+		kind: usize,
+		text: &str,
+		original: Option<nspire_doc::xml::Element>,
+	) -> gtk::Text {
+		let anchor = self.buffer.create_child_anchor(it);
+		// A bare text field: an entry's padding would lift the text off the line.
+		let entry = gtk::Text::builder()
+			.text(text)
+			.editable(self.view.is_editable())
+			.build();
+		let fit = |e: &gtk::Text| e.set_width_chars(i32::try_from(e.text().chars().count()).unwrap_or(0).max(1));
+		fit(&entry);
+		let name = SHAPES.get(kind).map_or("Shape", |s| s.1);
+		entry.update_property(&[gtk::accessible::Property::Label(name)]);
+		let shape = if let Some(glyph) = SHAPE_GLYPHS.get(kind) {
+			let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+			b.append(&gtk::Label::new(Some(glyph)));
+			b
+		} else {
+			let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
+			let mark = gtk::DrawingArea::builder().content_height(7).build();
+			mark.set_draw_func(move |a, cr, w, h| draw_over_mark(a, cr, w, h, kind));
+			b.append(&mark);
+			b
+		};
+		shape.append(&entry);
+		self.view.add_child_at_anchor(&shape, &anchor);
+		// The view sets a widget's bottom on the baseline: lower the shape by the font's descent.
+		let table = self.buffer.tag_table();
+		let rise = table.lookup(SHAPE_RISE).unwrap_or_else(|| {
+			let descent = self.view.pango_context().metrics(None, None).descent();
+			let t = gtk::TextTag::builder().name(SHAPE_RISE).rise(-descent).build();
+			table.add(&t);
+			t
+		});
+		let mut end = self.buffer.iter_at_child_anchor(&anchor);
+		let start = end;
+		end.forward_char();
+		self.buffer.apply_tag(&rise, &start, &end);
+		// Right at the end of the text leaves the shape, as in TI.
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let (weak, e, a) = (Rc::downgrade(&self.0), entry.clone(), anchor.clone());
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let plain = !state.intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK);
+			let at_end = e.position() == i32::try_from(e.text().chars().count()).unwrap_or(-1);
+			if matches!(key, gdk::Key::Right | gdk::Key::KP_Right)
+				&& plain
+				&& at_end
+				&& e.selection_bounds().is_none()
+				&& let Some(v) = weak.upgrade().map(NotesView)
+				&& !a.is_deleted()
+			{
+				let mut after = v.buffer.iter_at_child_anchor(&a);
+				after.forward_char();
+				v.buffer.place_cursor(&after);
+				v.view.grab_focus();
+				return glib::Propagation::Stop;
+			}
+			glib::Propagation::Proceed
+		});
+		entry.add_controller(keys);
+		let weak = Rc::downgrade(&self.0);
+		entry.connect_changed(move |e| {
+			fit(e);
+			if let Some(v) = weak.upgrade().map(NotesView)
+				&& !v.loading.get()
+			{
+				v.schedule_flush();
+			}
+		});
+		self.anchors.borrow_mut().push((
+			anchor,
+			Anchor::Shape {
+				kind,
+				entry: entry.clone(),
+				original,
+			},
+		));
+		entry
+	}
+
+	/// The shapes in order, with their kind (tests type into them).
+	pub fn shapes(&self) -> Vec<(usize, gtk::Text)> {
+		self.anchors
+			.borrow()
+			.iter()
+			.filter_map(|(_, a)| match a {
+				Anchor::Shape { kind, entry, .. } => Some((*kind, entry.clone())),
+				_ => None,
+			})
+			.collect()
 	}
 
 	/// The chem boxes in order (tests type into them).
@@ -1926,7 +2099,9 @@ impl NotesView {
 			.map(|p| {
 				p.iter()
 					.map(|x| match x {
-						Piece::Text { text, .. } | Piece::Math { text, .. } => text.as_str(),
+						Piece::Text { text, .. } | Piece::Math { text, .. } | Piece::Shape { text, .. } => {
+							text.as_str()
+						}
 						Piece::Keep(_) => "",
 					})
 					.collect::<String>()
@@ -1951,7 +2126,7 @@ impl NotesView {
 							.unwrap_or_default(),
 					})
 				}
-				Anchor::Chem { .. } | Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) => None,
 			})
 			.collect()
 	}
@@ -1963,7 +2138,7 @@ impl NotesView {
 			.iter()
 			.filter_map(|(_, a)| match a {
 				Anchor::Math { entry, .. } => Some(entry.clone()),
-				Anchor::Chem { .. } | Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) => None,
 			})
 			.collect()
 	}
