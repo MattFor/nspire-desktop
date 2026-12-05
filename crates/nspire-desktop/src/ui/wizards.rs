@@ -94,6 +94,8 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 pub(super) enum Input {
 	/// Typed text, with the names its `▸` button offers.
 	Text(gtk::Entry, Vec<String>),
+	/// Typed text without the button (Lists & Spreadsheet's Sequence).
+	Plain(gtk::Entry),
 	/// A count.
 	Spin(gtk::SpinButton),
 	/// A choice and the values of its items.
@@ -105,7 +107,7 @@ pub(super) enum Input {
 impl Input {
 	fn value(&self) -> String {
 		match self {
-			Input::Text(e, _) => e.text().to_string(),
+			Input::Text(e, _) | Input::Plain(e) => e.text().to_string(),
 			Input::Spin(s) => s.value_as_int().to_string(),
 			Input::Pick(d, values) => values
 				.get(d.selected() as usize)
@@ -200,6 +202,7 @@ pub(super) async fn form(
 				continue;
 			}
 			Input::Text(e, names) => named(e, names.clone()),
+			Input::Plain(e) => e.clone().upcast(),
 			Input::Spin(s) => s.clone().upcast(),
 			Input::Pick(d, _) => d.clone().upcast(),
 		};

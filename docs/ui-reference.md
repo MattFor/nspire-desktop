@@ -2190,8 +2190,12 @@ Observed in TI 6.3.0.119 on a Handheld page at 313 % zoom (`_study/spreadsheet/r
 - Enter on a formula cell starts the edit with `=` already typed.
 - A formula with a syntax error opens the in-page dialog `Syntax Error` with the text `Syntax` and `OK`.
 - Pasted `a[]` becomes the column-reference template `a[⬚]`.
+- An empty row inside a named column shows `_`.
+- Naming a second column after a list a column of the page already holds opens `Link Error` with the text
+  `Cannot link to same list/variable twice` and `OK`. The column stays unnamed.
 
-**Application menu.** Walked with the cursor on the formula cell of column B. Deeper levels are in a later pass.
+**Application menu.** Walked with the cursor on the formula cell of column B; the second level on cell A2.
+Which items are grey depends on the cell: on A2, `Fill` is active and `Clear Data` grey.
 
 - `1:Actions` (lightning icon): `1:Move Column`, `2:Resize ▸`, `3:Select ▸`, `4:Go To (Ctrl+G)`,
   `5:Recalculate (Ctrl+R)`, `6:Sort`
@@ -2201,6 +2205,33 @@ Observed in TI 6.3.0.119 on a Handheld page at 313 % zoom (`_study/spreadsheet/r
   `6:List Math ▸`, `7:List Operations ▸`, `8:Summary Plot`, `9:Quick Graph` (grey)
 - `4:Statistics` (x̄): `1:Stat Calculations ▸`, `2:Distributions ▸`, `3:Confidence Intervals ▸`, `4:Stat Tests ▸`
 - `5:Table` (grid): `1:Switch to Table (Ctrl+T)`
+- `Actions ▸ Resize`: `1:Resize Column Width`, `2:Maximize Column Width`, `3:Minimize Column Width`,
+  `4:Resize Row Height` (grey)
+- `Actions ▸ Select`: `1:Select Row`, `2:Select Column`, `3:Select Formula Range` (grey)
+- `Data ▸ Data Capture`: `1:Automatic`, `2:Manual`
+- `Data ▸ Random`: `1:Number`, `2:Integer`, `3:Binomial`, `4:Normal`, `5:Sample` (no Seed)
+- `Data ▸ List Math`: `1:Minimum`, `2:Maximum`, `3:Mean`, `4:Median`, `5:Sum of Elements`,
+  `6:Product of Elements`, `7:Sample Standard Deviation`, `8:Sample Variance`, `9:Population Standard Deviation`,
+  `A:Population Variance`
+- `Data ▸ List Operations`: `1:Cumulative Sum List`, `2:Difference List`, `3:Augment`,
+  `4:Convert Matrix to List` (grey), `5:Left`, `6:Mid`, `7:Right`
+- `Statistics ▸ Stat Calculations`: the Calculator's list from `One-Variable Statistics...` to `Multiple Linear
+  Regression...`, without `Correlation Matrix`
+- `Statistics ▸ Distributions`, `Confidence Intervals`, `Stat Tests`: the Calculator's lists
+
+**Sequence** (`Data ▸ Generate Sequence`): fields `Formula: u(n)=`, `Initial Terms:`, `n0:` (1), `nMax:` (255),
+`nStep:` (1), `Ceiling Value:`, then `OK` and `Cancel`. An empty formula, n0 or nMax gives `Sequence Error` with
+the text `Type values for Formula, n0 and nMax.` (strings 130-131).
+
+**Statistics from the Lists menu.** `One-Variable Statistics` on B1 first asks `Num of Lists:` (a spin box), then
+shows `X1 List:` (`b[]`, the cursor's column), `Frequency List:` (1), `Category List:`, `Include Categories:` and
+`1st Result Column:` (`c[]`). The last field is not in the Calculator's dialog.
+
+**Sort** (`Actions ▸ Sort`, column A selected): `Range: a[]`, `Sort By:` (`a ▸`), `Sort:` (`Ascending ▸`), `OK`,
+`Cancel`.
+
+**Function table** (`Ctrl+T`): the page shows a function picker (`f1`) over an `x` column from −2. to 2. Its context
+menu: `1 Copy`, `2 Delete Column`, `3 Choose...`, `4 Edit Expression`, `5 Resize ▸`.
 
 **Context menus** (the Menu key; separators as `|`):
 

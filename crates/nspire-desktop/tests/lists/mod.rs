@@ -231,3 +231,75 @@ pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
 fn model_cell(s: &Spreadsheet, col: usize, row: u32) -> Option<String> {
 	s.columns.get(col)?.cell(row).map(|c| c.data.clone())
 }
+
+/// TI's menu: Generate Sequence, Fill with a relative reference, Go To in the entry line, and a List Math item
+/// typed into a cell.
+pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
+	use nspire_desktop::model::lists::Selection;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	check(w.action_enabled("lists-menu"), || "lists-menu is disabled".into())?;
+	let v = t.lists_view().ok_or("lists")?;
+	// Data ▸ Generate Sequence in column A: TI's dialog and the formula it writes.
+	activate_with(c, "lists-menu", "sequence")?;
+	let (dlg, text) = c.h.dialog("Sequence", 10)?;
+	check(text.contains("n0:") && text.contains("Ceiling Value:"), || text.clone())?;
+	let entry = |label: &str| {
+		find_named(dlg.upcast_ref(), label)
+			.and_then(|w| w.downcast::<gtk::Entry>().ok())
+			.ok_or_else(|| format!("no field {label}"))
+	};
+	entry("Formula: u(n)=")?.set_text("n^2");
+	entry("nMax:")?.set_text("5");
+	c.h.shot("lists-sequence.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	let seq = |s: &Spreadsheet| (s.columns[0].formula.clone(), data(s, 0));
+	c.wait("sequence", || {
+		stored(&t).is_ok_and(|s| {
+			s.columns[0].formula.as_deref() == Some("=seqgen(n^2,n,u,{1,5},{},1)") && data(&s, 0).len() == 5
+		})
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| seq(&s))))?;
+	// B1 reads A1; Data ▸ Fill over B1:B3 moves the reference down.
+	v.select(Selection::at(Pos::new(1, 1)));
+	focus_main(c)?;
+	type_keys(c, "=a1*10\r")?;
+	c.wait("B1", || stored(&t).is_ok_and(|s| data(&s, 1) == [(1, "10".into())]))?;
+	v.select(Selection {
+		cursor: Pos::new(1, 3),
+		anchor: Pos::new(1, 1),
+	});
+	activate_with(c, "lists-menu", "fill")?;
+	let filled = [(1, "10".into()), (2, "40".into()), (3, "90".into())];
+	c.wait("filled", || stored(&t).is_ok_and(|s| data(&s, 1) == filled))
+		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[1].cells.clone())))?;
+	check(
+		stored(&t)?.columns[1].cell(3).is_some_and(|c| c.formula == "=a3*10"),
+		|| "B3's formula".into(),
+	)?;
+	// Actions ▸ Go To: the entry line's cell box takes C4.
+	activate_with(c, "lists-menu", "goto")?;
+	c.h.pump(50);
+	type_keys(c, "c4\r")?;
+	c.wait("at C4", || v.selection().cursor == Pos::new(2, 4))
+		.map_err(|e| format!("{e}: {:?}", v.selection()))?;
+	// Data ▸ List Math ▸ Sum of Elements starts a formula; the list goes in the brackets.
+	activate_with(c, "lists-menu", "sum(▮)")?;
+	c.h.pump(50);
+	type_keys(c, "a[]\r")?;
+	c.wait("sum", || {
+		stored(&t).is_ok_and(|s| {
+			s.columns[2]
+				.cell(4)
+				.is_some_and(|x| x.formula == "=sum(a[])" && x.data == "55")
+		})
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[2].cells.clone())))?;
+	c.h.shot("lists-4-menus.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

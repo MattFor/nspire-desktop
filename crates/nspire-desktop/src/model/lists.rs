@@ -8,6 +8,8 @@ use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{COLUMNS, Cell, ListsEdit, MAX_ROWS, Spreadsheet};
 use nspire_math::format::DisplaySettings;
 
+use super::calcmenu::Item::{self, Insert, Off, Sub};
+
 /// The whole column is selected (Up from the name cell).
 pub const COLUMN_ROW: i32 = -2;
 /// The top cell: column letter and list name.
@@ -16,6 +18,105 @@ pub const NAME_ROW: i32 = -1;
 pub const FORMULA_ROW: i32 = 0;
 /// The last data row.
 pub const LAST_ROW: i32 = MAX_ROWS as i32;
+
+/// TI's application menu (ui-reference 12.16, labels and order as TI 6.3 shows them). Items with a plain word run
+/// that command on the page; items with [`super::calcmenu::CARET`] type their text into the cell; the rest are shown
+/// insensitive.
+pub const MENU: &[Item] = &[
+	Sub(
+		"Actions",
+		&[
+			Off("Move Column"),
+			Sub(
+				"Resize",
+				&[
+					Off("Resize Column Width"),
+					Off("Maximize Column Width"),
+					Off("Minimize Column Width"),
+					Off("Resize Row Height"),
+				],
+			),
+			Sub(
+				"Select",
+				&[
+					Insert("Select Row", "select-row"),
+					Insert("Select Column", "select-column"),
+					Off("Select Formula Range"),
+				],
+			),
+			Insert("Go To", "goto"),
+			Insert("Recalculate", "recalculate"),
+			Off("Sort"),
+		],
+	),
+	Sub(
+		"Insert",
+		&[
+			Insert("Insert Cell", "insert-cell"),
+			Insert("Insert Row", "insert-row"),
+			Insert("Insert Column", "insert-column"),
+		],
+	),
+	Sub(
+		"Data",
+		&[
+			Insert("Generate Sequence", "sequence"),
+			Sub("Data Capture", &[Off("Automatic"), Off("Manual")]),
+			Insert("Fill", "fill"),
+			Insert("Clear Data", "clear"),
+			Sub(
+				"Random",
+				&[
+					Insert("Number", "rand(▮)"),
+					Insert("Integer", "randInt(▮)"),
+					Insert("Binomial", "randBin(▮)"),
+					Insert("Normal", "randNorm(▮)"),
+					Insert("Sample", "randSamp(▮)"),
+				],
+			),
+			Sub(
+				"List Math",
+				&[
+					Insert("Minimum", "min(▮)"),
+					Insert("Maximum", "max(▮)"),
+					Insert("Mean", "mean(▮)"),
+					Insert("Median", "median(▮)"),
+					Insert("Sum of Elements", "sum(▮)"),
+					Insert("Product of Elements", "product(▮)"),
+					Insert("Sample Standard Deviation", "stDevSamp(▮)"),
+					Insert("Sample Variance", "varSamp(▮)"),
+					Insert("Population Standard Deviation", "stDevPop(▮)"),
+					Insert("Population Variance", "varPop(▮)"),
+				],
+			),
+			Sub(
+				"List Operations",
+				&[
+					Insert("Cumulative Sum List", "cumulativeSum(▮)"),
+					Insert("Difference List", "ΔList(▮)"),
+					Insert("Augment", "augment(▮)"),
+					Insert("Convert Matrix to List", "mat▶list(▮)"),
+					Insert("Left", "left(▮)"),
+					Insert("Mid", "mid(▮)"),
+					Insert("Right", "right(▮)"),
+				],
+			),
+			Off("Summary Plot"),
+			Off("Quick Graph"),
+		],
+	),
+	// ponytail: TI's Lists dialogs write their results into columns; no TI run has saved one yet.
+	Sub(
+		"Statistics",
+		&[
+			Off("Stat Calculations"),
+			Off("Distributions"),
+			Off("Confidence Intervals"),
+			Off("Stat Tests"),
+		],
+	),
+	Sub("Table", &[Off("Switch to Table")]),
+];
 /// The whole row is selected (Left from column A).
 pub const ROW_COL: i32 = -1;
 const LAST_COL: i32 = COLUMNS as i32 - 1;
@@ -254,6 +355,35 @@ fn cell_ref(s: &str) -> Option<(usize, u32, usize)> {
 	Some((usize::from(col), row, i))
 }
 
+/// The cell a typed reference names (`b12`, `$B$12`), for Go To.
+pub fn parse_ref(text: &str) -> Option<Pos> {
+	let t = text.trim();
+	let (col, row, len) = cell_ref(t)?;
+	(len == t.len()).then(|| Pos::new(col as i32, row as i32))
+}
+
+/// The column formula TI's Sequence dialog writes from its fields (formula, initial terms, n0, nMax, nStep,
+/// ceiling): `=seqgen(n^2,n,u,{1,5},{},1)`. `None` when the formula, n0 or nMax is empty.
+pub fn seqgen(fields: &[String]) -> Option<String> {
+	let f: Vec<&str> = fields.iter().map(|s| s.trim()).collect();
+	let [formula, init, n0, max, step, ceiling] = f[..] else {
+		return None;
+	};
+	if formula.is_empty() || n0.is_empty() || max.is_empty() {
+		return None;
+	}
+	let init = init.trim_start_matches('{').trim_end_matches('}');
+	let step = if step.is_empty() { "1" } else { step };
+	let ceiling = if ceiling.is_empty() {
+		String::new()
+	} else {
+		format!(",{ceiling}")
+	};
+	Some(format!(
+		"=seqgen({formula},n,u,{{{n0},{max}}},{{{init}}},{step}{ceiling})"
+	))
+}
+
 /// Rewrites a formula with every reference replaced by `value(reference)`; `'name` loses its quote mark (a
 /// variable, not a cell). Strings are left alone. Returns the text and the references in order.
 pub fn substitute(formula: &str, mut value: impl FnMut(Ref) -> String) -> (String, Vec<Ref>) {
@@ -403,18 +533,41 @@ impl Ref {
 	}
 }
 
-/// The cells to compute again after `changed` cells changed, each after the cells it reads: formula cells that
-/// read a changed cell, then the ones that read those. Cells in a cycle are left out.
-pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<(usize, u32)> {
-	let formulas: Vec<((usize, u32), Vec<Ref>)> = sheet
+/// Whether an edit would leave the page as it is: a cell set as it stands, or a column given the values it holds.
+pub fn unchanged(sheet: &Spreadsheet, edit: &ListsEdit) -> bool {
+	match edit {
+		ListsEdit::SetCell { column, cell } => sheet.columns.get(*column).and_then(|c| c.cell(cell.row)) == Some(cell),
+		ListsEdit::SetColumnValues { column, values } => sheet
+			.columns
+			.get(*column)
+			.is_some_and(|c| c.list_text() == format!("{{{}}}", values.join(","))),
+		_ => false,
+	}
+}
+
+/// Every formula cell and the references it reads.
+fn formula_refs(sheet: &Spreadsheet) -> Vec<((usize, u32), Vec<Ref>)> {
+	sheet
 		.columns
 		.iter()
 		.enumerate()
 		.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x)))
 		.filter(|(_, x)| x.formula.starts_with('='))
 		.map(|(at, x)| (at, substitute(&x.formula, |_| String::new()).1))
-		.filter(|(_, refs)| !refs.is_empty())
-		.collect();
+		.collect()
+}
+
+/// Every formula cell, each after the cells it reads (Actions ▸ Recalculate). Cells in a cycle are left out.
+pub fn formula_cells(sheet: &Spreadsheet) -> Vec<(usize, u32)> {
+	let formulas = formula_refs(sheet);
+	let todo = formulas.iter().map(|f| f.0).collect();
+	in_order(&formulas, todo)
+}
+
+/// The cells to compute again after `changed` cells changed, each after the cells it reads: formula cells that
+/// read a changed cell, then the ones that read those. Cells in a cycle are left out.
+pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<(usize, u32)> {
+	let formulas = formula_refs(sheet);
 	let mut dirty: Vec<(usize, u32)> = changed.to_vec();
 	let mut todo: Vec<(usize, u32)> = Vec::new();
 	let mut i = 0;
@@ -428,7 +581,11 @@ pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<(usize, 
 		}
 		i += 1;
 	}
-	// Order: a cell is ready once no other pending cell is one it reads.
+	in_order(&formulas, todo)
+}
+
+/// `todo` in an order where a cell is ready once no other pending cell is one it reads; a cycle stops it.
+fn in_order(formulas: &[((usize, u32), Vec<Ref>)], mut todo: Vec<(usize, u32)>) -> Vec<(usize, u32)> {
 	let mut order = Vec::new();
 	while !todo.is_empty() {
 		let ready = todo.iter().position(|at| {
@@ -601,6 +758,21 @@ mod tests {
 				},
 			]
 		);
+		// Data ▸ Generate Sequence: TI's formula for u(n)=n^2, n0 1, nMax 5.
+		let seq = compute(
+			&mut cas,
+			&[],
+			vec![Job::Column(4, "=seqgen(n^2,n,u,{1,5},{},1)".into())],
+			HashMap::new(),
+			&s,
+		);
+		assert_eq!(
+			seq.unwrap(),
+			[ListsEdit::SetColumnValues {
+				column: 4,
+				values: ["1", "4", "9", "16", "25"].map(String::from).to_vec()
+			}]
+		);
 		// A failing column formula fails as a whole.
 		assert!(compute(&mut cas, &names, vec![Job::Column(2, "=1+".into())], HashMap::new(), &s).is_err());
 		// A command (Done) leaves the column as it is.
@@ -652,6 +824,22 @@ mod tests {
 		assert_eq!(moved_formulas(&sheet, 0..=COLUMNS - 1, 3, -1), [set(0, 2, "=a2")]);
 		// Only column B moves down: b2 moves, a2's b1 stays.
 		assert_eq!(moved_formulas(&sheet, 1..=1, 1, 1), [set(0, 2, "=b2+1")]);
+	}
+
+	#[test]
+	fn sequence_and_go_to() {
+		let f = |v: [&str; 6]| seqgen(&v.map(String::from));
+		assert_eq!(
+			f(["n^2", "", "1", "5", "1", ""]).as_deref(),
+			Some("=seqgen(n^2,n,u,{1,5},{},1)")
+		);
+		assert_eq!(
+			f(["u(n-1)*2", "{3}", "1", "10", "", "100"]).as_deref(),
+			Some("=seqgen(u(n-1)*2,n,u,{1,10},{3},1,100)")
+		);
+		assert_eq!(f(["n", "", "", "5", "1", ""]), None);
+		assert_eq!(parse_ref(" $B$12 "), Some(Pos::new(1, 12)));
+		assert_eq!(parse_ref("b12x"), None);
 	}
 
 	#[test]

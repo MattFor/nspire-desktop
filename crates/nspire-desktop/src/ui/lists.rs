@@ -14,6 +14,7 @@ use nspire_doc::{Edit, PaneId};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
+use crate::model::calcmenu::CARET;
 use crate::model::lists::{self as model, COLUMN_ROW, FORMULA_ROW, NAME_ROW, Pos, ROW_COL, Selection};
 
 /// TI's warnings (tblt strings 138, 140, 148 and 150).
@@ -91,7 +92,7 @@ pub struct Inner {
 	overlay: gtk::Overlay,
 	vbar: gtk::Scrollbar,
 	/// TI's entry line under the grid: the current cell's name and its contents.
-	cell_ref: gtk::Label,
+	cell_ref: gtk::Entry,
 	contents: gtk::Label,
 	tab: WeakTab,
 	pane: PaneId,
@@ -146,10 +147,15 @@ impl ListsView {
 		let sheet_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 		sheet_row.append(&overlay);
 		sheet_row.append(&vbar);
-		let cell_ref = gtk::Label::builder()
+		let cell_ref = gtk::Entry::builder()
 			.width_chars(5)
+			.max_width_chars(5)
+			.has_frame(false)
+			.editable(false)
+			.can_focus(false)
 			.css_classes(["sheet-cell-ref", "heading"])
 			.build();
+		cell_ref.update_property(&[gtk::accessible::Property::Label("Go To")]);
 		let contents = gtk::Label::builder()
 			.xalign(0.0)
 			.hexpand(true)
@@ -196,6 +202,8 @@ impl ListsView {
 			}
 		}));
 		v.connect_input();
+		v.connect_go_to();
+		v.redraw();
 		v
 	}
 
@@ -429,7 +437,9 @@ impl ListsView {
 			(Some(c), _) => model::letter(c),
 			(None, _) => String::new(),
 		};
-		self.cell_ref.set_label(&name);
+		if !self.cell_ref.is_editable() {
+			self.cell_ref.set_text(&name);
+		}
 		self.contents.set_label(&if s.rows() || s.columns() {
 			String::new()
 		} else {
@@ -648,6 +658,8 @@ impl ListsView {
 				let row = if p.row >= 1 { NAME_ROW } else { 1 };
 				self.select(Selection::at(Pos::new(col, row)));
 			}
+			Key::g | Key::G if ctrl => self.go_to(),
+			Key::r | Key::R if ctrl => self.recalculate(),
 			Key::Return | Key::KP_Enter => self.begin_edit(None),
 			Key::Delete | Key::KP_Delete => self.clear_selection(),
 			Key::BackSpace => {
@@ -816,6 +828,12 @@ impl ListsView {
 				jobs.push(model::Job::Column(c, f));
 			}
 		}
+		self.run(&tab, sheet, jobs, edits);
+	}
+
+	/// Show `sheet` at once and compute `jobs` on the problem's engine; their results go into the document with
+	/// `edits` as one step, even when the view is gone by then (page changed). Edits that change nothing are dropped.
+	fn run(&self, tab: &DocTab, sheet: Spreadsheet, jobs: Vec<model::Job>, mut edits: Vec<ListsEdit>) {
 		let names: Vec<(usize, String)> = sheet
 			.columns
 			.iter()
@@ -833,7 +851,6 @@ impl ListsView {
 		let settings = tab.doc.borrow().display_settings();
 		let cas = tab.cas(self.pane.problem);
 		let (weak, tab, pane) = (self.weak(), self.tab.clone(), self.pane);
-		// The result goes into the document even when the view is gone by then (page changed).
 		glib::spawn_future_local(async move {
 			let results = cas
 				.call(move |c| model::compute(c, &names, jobs, values, &settings))
@@ -845,6 +862,14 @@ impl ListsView {
 			match results {
 				Ok(more) => {
 					edits.extend(more);
+					if let Ok(App::Lists(now)) = tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+						edits.retain(|e| !model::unchanged(&now, e));
+					}
+					if edits.is_empty()
+						&& let Some(v) = &view
+					{
+						v.reload(&tab);
+					}
 					commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits);
 				}
 				Err(msg) => {
@@ -857,6 +882,193 @@ impl ListsView {
 				}
 			}
 		});
+	}
+
+	/// Run an item of TI's menu ([`model::MENU`]): a command, or text to type into the cell.
+	pub fn menu(&self, command: &str) {
+		let p = self.sel.get().cursor;
+		let (col, row) = (p.col.max(0), p.row.max(1));
+		match command {
+			"select-row" => self.select(Selection::at(Pos::new(ROW_COL, row))),
+			"select-column" => self.select(Selection::at(Pos::new(col, COLUMN_ROW))),
+			"goto" => self.go_to(),
+			"recalculate" => self.recalculate(),
+			"insert-cell" if p.row >= 1 => self.insert_as(Selection::at(p)),
+			"insert-row" if p.row >= 1 => self.insert_as(Selection::at(Pos::new(ROW_COL, p.row))),
+			"insert-column" => self.insert_as(Selection::at(Pos::new(col, COLUMN_ROW))),
+			"sequence" => self.sequence(),
+			"fill" => self.fill(),
+			"clear" => self.clear_selection(),
+			text if text.contains(CARET) => self.type_text(text),
+			_ => {}
+		}
+	}
+
+	/// Type a menu item's text at the caret, starting a formula edit of the cell first; the caret stays at `▮`.
+	fn type_text(&self, spec: &str) {
+		if self.editing.get().is_none() {
+			let formula = self.sel.get().cursor.row == FORMULA_ROW;
+			self.begin_edit(Some(if formula { String::new() } else { "=".into() }));
+		}
+		if self.editing.get().is_none() {
+			return;
+		}
+		let (before, after) = spec.split_once(CARET).unwrap_or((spec, ""));
+		let mut pos = self.entry.position();
+		self.entry.insert_text(&format!("{before}{after}"), &mut pos);
+		self.entry.set_position(pos - after.chars().count() as i32);
+	}
+
+	/// Actions ▸ Go To (Ctrl+G): the cell box of the entry line takes a reference; Enter goes there.
+	pub fn go_to(&self) {
+		self.cell_ref.set_editable(true);
+		self.cell_ref.set_can_focus(true);
+		self.cell_ref.grab_focus();
+		self.cell_ref.select_region(0, -1);
+	}
+
+	fn connect_go_to(&self) {
+		let weak = self.weak();
+		self.cell_ref.connect_activate(move |_| {
+			if let Some(v) = weak.upgrade() {
+				ListsView(v).end_go_to(true);
+			}
+		});
+		let keys = gtk::EventControllerKey::new();
+		let weak = self.weak();
+		keys.connect_key_pressed(move |_, key, _, _| match (key, weak.upgrade()) {
+			(gdk::Key::Escape, Some(v)) => {
+				ListsView(v).end_go_to(false);
+				glib::Propagation::Stop
+			}
+			_ => glib::Propagation::Proceed,
+		});
+		self.cell_ref.add_controller(keys);
+		let focus = gtk::EventControllerFocus::new();
+		let weak = self.weak();
+		focus.connect_leave(move |_| {
+			if let Some(v) = weak.upgrade().map(ListsView).filter(|v| v.cell_ref.is_editable()) {
+				v.end_go_to(false);
+			}
+		});
+		self.cell_ref.add_controller(focus);
+	}
+
+	fn end_go_to(&self, go: bool) {
+		if !self.cell_ref.is_editable() {
+			return;
+		}
+		let text = self.cell_ref.text().to_string();
+		self.cell_ref.set_editable(false);
+		self.cell_ref.set_can_focus(false);
+		self.grid.grab_focus();
+		if !go {
+			self.redraw();
+			return;
+		}
+		match model::parse_ref(&text) {
+			Some(p) => self.select(Selection::at(p)),
+			None => {
+				self.redraw();
+				if let Some(win) = self.root.root().and_downcast::<gtk::Window>() {
+					glib::spawn_future_local(async move {
+						dialogs::ask(&win, "Go To", "Invalid reference. Please try again.", &["OK"], 0).await;
+					});
+				}
+			}
+		}
+	}
+
+	/// Actions ▸ Recalculate (Ctrl+R): every formula of the page again, cells after the cells they read, then the
+	/// column formulas.
+	pub fn recalculate(&self) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let sheet = self.sheet.borrow().clone();
+		let cells = model::formula_cells(&sheet).into_iter();
+		let mut jobs: Vec<model::Job> = cells
+			.filter_map(|(c, r)| Some(model::Job::Cell(c, r, model::cell(&sheet, c, r)?.formula.clone())))
+			.collect();
+		let columns = sheet.columns.iter().enumerate();
+		jobs.extend(columns.filter_map(|(c, col)| Some(model::Job::Column(c, col.formula.clone()?))));
+		self.run(&tab, sheet, jobs, Vec::new());
+	}
+
+	/// Data ▸ Generate Sequence: TI's Sequence dialog, then the column formula `seqgen(…)` it writes.
+	fn sequence(&self) {
+		let Some(column) = self.sel.get().cursor.column() else {
+			return;
+		};
+		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
+			return;
+		};
+		let field = |label: &str, text: &str| {
+			let e = gtk::Entry::builder().text(text).build();
+			(label.to_owned(), super::wizards::Input::Plain(e))
+		};
+		let rows = vec![
+			field("Formula: u(n)=", ""),
+			field("Initial Terms:", ""),
+			field("n0:", "1"),
+			field("nMax:", "255"),
+			field("nStep:", "1"),
+			field("Ceiling Value:", ""),
+		];
+		let weak = self.weak();
+		glib::spawn_future_local(async move {
+			let Some(v) = super::wizards::form(&win, "Sequence", rows, |_| Ok(())).await else {
+				return;
+			};
+			match model::seqgen(&v) {
+				Some(formula) => {
+					if let Some(view) = weak.upgrade().map(ListsView) {
+						view.store_cells(Vec::new(), vec![(column, Some(formula))]);
+					}
+				}
+				None => {
+					dialogs::ask(
+						&win,
+						"Sequence Error",
+						"Type values for Formula, n0 and nMax.",
+						&["OK"],
+						0,
+					)
+					.await;
+				}
+			}
+		});
+	}
+
+	/// Data ▸ Fill: the first cell of the selected range copied into the rest of it, its relative references moved
+	/// along.
+	// ponytail: the range is selected first; TI also lets the arrows pick it after Fill.
+	fn fill(&self) {
+		let (c0, c1, r0, r1) = self.sel.get().rect();
+		let (Ok(first), Ok(last)) = (u32::try_from(r0), u32::try_from(r1)) else {
+			return;
+		};
+		let source = match model::cell(&self.sheet.borrow(), c0.max(0) as usize, first) {
+			Some(c) if first >= 1 && (c0 != c1 || r0 != r1) => c.formula.clone(),
+			_ => return,
+		};
+		let (c0, c1) = (c0.max(0) as usize, c1.max(0) as usize);
+		let mut entries = Vec::new();
+		for c in c0..=c1 {
+			for r in first..=last {
+				if (c, r) == (c0, first) {
+					continue;
+				}
+				let text = if source.starts_with('=') {
+					let (dc, dr) = (c - c0, r - first);
+					model::move_refs(&source, |rc, rr, ac, ar| {
+						(if ac { rc } else { rc + dc }, if ar { rr } else { rr + dr })
+					})
+				} else {
+					source.clone()
+				};
+				entries.push((c, r, text));
+			}
+		}
+		self.store_cells(entries, Vec::new());
 	}
 
 	/// Delete: empties every cell of the selection, as one step.
@@ -886,7 +1098,11 @@ impl ListsView {
 
 	/// Insert a row (whole rows selected) or a column (whole columns selected) before the selection, else a cell.
 	pub fn insert(&self) {
-		let s = self.sel.get();
+		self.insert_as(self.sel.get());
+	}
+
+	/// Insert as if `s` were selected: a row, a column or a cell.
+	fn insert_as(&self, s: Selection) {
 		let (c0, _, r0, _) = s.rect();
 		let sheet = self.sheet.borrow().clone();
 		let mut formulas = Vec::new();

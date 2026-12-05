@@ -4018,6 +4018,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_lists", lists::editor_lists),
 		("editor_lists_variables", lists::editor_lists_variables),
 		("editor_lists_formulas", lists::editor_lists_formulas),
+		("editor_lists_menus", lists::editor_lists_menus),
 		("editor_corpus", editor_corpus),
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),

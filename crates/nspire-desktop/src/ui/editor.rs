@@ -1422,6 +1422,7 @@ impl DocTab {
 			AppKind::Notes => Some(calc_menu(crate::model::mathbox::MENU, "calc-menu")),
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
+			AppKind::Lists => Some(calc_menu(crate::model::lists::MENU, "lists-menu")),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {
