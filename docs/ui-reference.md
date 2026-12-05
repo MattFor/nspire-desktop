@@ -1948,6 +1948,26 @@ Drags on one page of each layout, at Fit in a 1500 × 950 window (page 1000 × 6
 - `File > Print...` with no printer installed shows only `No printer found. Before you can print, a printer
   must be specified.` (Wine has none), so TI's print dialog was not seen.
 
+#### Tiles, status bar Zoom and Boldness, more dividers (frame, TI 6.3 on 2026-12-05, second round)
+
+Driver `_study/frame/scripts/drv-split3.sh`, screenshots `_study/frame/run/s3-*.png`:
+
+- A tile's × closes its document. A changed document asks `Save Document` first; Escape keeps it open. A tile's
+  restore button goes back to the tabs with that document current. TI dims these two buttons on tiles that are
+  not current.
+- Zoom `−` and `+` step 10 %: Fit at 313 % gives 310, then 300; `+` from 300 gives 310, 320, 330. The Zoom combo
+  is an editable field. The fit toggle is pressed while Zoom is Fit; pressing it at 330 % went back to Fit, and
+  pressing it again kept 313 % as a fixed zoom.
+- Boldness is greyed in the Handheld preview. In the Computer preview it starts at 150 % and `−` and `+` step
+  10 %. The document stores it in `boldnessFactor` (130 after 150 → 160 → 150 → 140 → 130 and Ctrl+S). Its effect
+  on the page was not seen: the page had no text.
+- Dividers of layouts 4, 5 and 7 (`clay` 3, 4, 6): the values are in `tns-format.md` §6.3. A vertical drag that
+  started on the main divider of layout 5 at x 650 moved the top row's divider to x 650 instead.
+- `File > View Copyright Information` shows the document's rights record. TI's `Getting Started.tns` has a
+  `publicdomain` entry, `Getting Started Python.tns` two `copyright` entries. Nspire Desktop shows each entry, then its own
+  licence and notices (MIT, not affiliated with TI, Giac, MicroPython), so the item is enabled for every
+  document. TI disables it for a new document.
+
 ### 12.13 Notes
 
 **Menu [TI]** (labels `[str: phoenix/ntpd]`; the strings put a tab before a shortcut, `Math Box\t (Ctrl+M)`,
