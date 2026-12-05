@@ -378,10 +378,13 @@ impl<'a> Translator<'a> {
 					.collect::<Result<Vec<_>, CasError>>()?;
 				return Ok(format!("({})", parts.join(" and ")));
 			}
-			// A vertical line is `x=a`.
+			// A vertical line is `x=a`. The derivative is taken here: Giac 1.9 gives 0 for diff(f__,x__) inside tl__.
 			"tangentline" | "normalline" => {
 				let (f, x, a) = self.point_args(args)?;
-				return Ok(format!("tl__({f},{x},{a},{})", u8::from(lower == "normalline")));
+				return Ok(format!(
+					"tl__({f},diff({f},{x}),{x},{a},{})",
+					u8::from(lower == "normalline")
+				));
 			}
 			// polyEval(coefficients, list): each value separately.
 			"polyeval" if matches!(args, [_, MathNode::List(_)]) => {
