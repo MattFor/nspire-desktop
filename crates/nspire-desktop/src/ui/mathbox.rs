@@ -71,7 +71,7 @@ pub fn show(tab: &DocTab, view: &NotesView) {
 	});
 	let d = dlg.clone();
 	cancel.connect_clicked(move |_| d.close());
-	let keys = gtk::EventControllerKey::new();
+	let keys = super::keypad::controller();
 	let d = dlg.clone();
 	keys.connect_key_pressed(move |_, key, _, _| {
 		if key == gtk::gdk::Key::Escape {

@@ -74,6 +74,17 @@ impl Config {
 		self.save();
 	}
 
+	/// The Keypad tab's faceplate: `dark` (TI's default), `light` or `outline`.
+	pub fn keypad_faceplate(&self) -> String {
+		self.string("keypad-faceplate").unwrap_or_else(|| "dark".to_owned())
+	}
+
+	/// Set the keypad's faceplate.
+	pub fn set_keypad_faceplate(&mut self, id: &str) {
+		self.file.set_string(GROUP, "keypad-faceplate", id);
+		self.save();
+	}
+
 	/// Folder the Computer pane starts in (XDG Documents by default).
 	pub fn computer_folder(&self) -> PathBuf {
 		self.folder("computer-folder", glib::UserDirectory::Documents)

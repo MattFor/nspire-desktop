@@ -13,6 +13,7 @@ mod dragout;
 pub mod editor;
 pub mod finance;
 mod info;
+mod keypad;
 mod mathbox;
 mod mathview;
 pub mod notes;
@@ -78,6 +79,33 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .math-box.deactivated { background-color: alpha(currentColor, 0.15); }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }
+.keypad { padding: 10px 8px 12px 8px; border-radius: 12px; }
+.keypad-dark { background-color: #1d1e20; }
+.keypad-light { background-color: #e3e5e8; }
+.keypad-outline { background-color: transparent; border: 1px solid alpha(currentColor, 0.45); }
+.keypad button.keypad-key { min-height: 20px; min-width: 0; padding: 1px 2px; border-radius: 5px; font-size: 11px;
+	box-shadow: none; background-image: none; border: 1px solid transparent; }
+.keypad button.key-letter { min-height: 17px; font-size: 10px; }
+.keypad-above { font-size: 8px; min-height: 11px; }
+.keypad-dark button.key-general, .keypad-dark button.key-letter { background-color: #ececec; color: #141414; }
+.keypad-dark button.key-number { background-color: #575a60; color: #ffffff; }
+.keypad-dark .keypad-above { color: #ec8d84; }
+.keypad-dark .keypad-touchpad { background-color: #ececec; border-radius: 9px; }
+.keypad-light button.key-general, .keypad-light button.key-letter { background-color: #ffffff; color: #141414;
+	border-color: #b9bcc2; }
+.keypad-light button.key-number { background-color: #6d7178; color: #ffffff; }
+.keypad-light .keypad-above { color: #b23a31; }
+.keypad-light .keypad-touchpad { background-color: #ffffff; border: 1px solid #b9bcc2; border-radius: 9px; }
+.keypad-outline button.keypad-key { background-color: transparent; color: currentColor;
+	border-color: alpha(currentColor, 0.55); }
+.keypad-outline .keypad-touchpad { border: 1px solid alpha(currentColor, 0.55); border-radius: 9px; }
+.keypad button.key-ctrl { background-color: #c4443b; color: #ffffff; }
+.keypad button.key-arrow { background: none; border-color: transparent; color: #3a3a3a; font-size: 9px; }
+.keypad-outline button.key-arrow { color: currentColor; }
+.keypad button.keypad-key:active, .keypad button.keypad-key.latched { background-color: #e4a83c; color: #141414; }
+.keypad button.keypad-key:disabled { opacity: 0.45; }
+.keypad-popup button { padding: 1px 6px; min-height: 20px; }
+.keypad-popup button.keypad-sel { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
 .status-button { padding: 0 4px; min-height: 0; }
 .add-app { padding: 4px 16px; }
 ";

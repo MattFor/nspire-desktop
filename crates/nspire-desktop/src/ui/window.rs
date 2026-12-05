@@ -81,6 +81,8 @@ pub struct Inner {
 	toolbox: gtk::Stack,
 	toolbox_tabs: Vec<(&'static str, gtk::ToggleButton)>,
 	tools: gtk::Box,
+	/// The Keypad tab.
+	pub keypad: super::keypad::Keypad,
 	/// The Page Sorter list.
 	pub sorter: gtk::ListBox,
 	filling_sorter: Cell<bool>,
@@ -314,6 +316,14 @@ impl Window {
 		toolbox.set_vexpand(true);
 		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&tools).build(), Some("tools"));
 		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&sorter).build(), Some("sorter"));
+		let keypad = super::keypad::Keypad::new(&config.borrow().keypad_faceplate());
+		toolbox.add_named(
+			&gtk::ScrolledWindow::builder()
+				.child(&keypad.root)
+				.hscrollbar_policy(gtk::PolicyType::Never)
+				.build(),
+			Some("keypad"),
+		);
 		let utilities = gtk::Box::new(gtk::Orientation::Vertical, 4);
 		utilities.append(&super::mathview::template_palette());
 		for bar in super::calc::catalog_bars() {
@@ -328,6 +338,7 @@ impl Window {
 		for (name, icon, tip) in [
 			("tools", "applications-engineering-symbolic", "Document Tools"),
 			("sorter", "view-paged-symbolic", "Page Sorter"),
+			("keypad", "input-dialpad-symbolic", "Keypad"),
 			("utilities", "accessories-dictionary-symbolic", "Utilities"),
 			("explorer", "system-file-manager", "Content Explorer"),
 		] {
@@ -453,6 +464,7 @@ impl Window {
 			toolbox,
 			toolbox_tabs,
 			tools,
+			keypad,
 			sorter,
 			filling_sorter: Cell::new(false),
 			paned,
@@ -462,6 +474,7 @@ impl Window {
 			closing: Cell::new(false),
 		}));
 		w.setup_actions();
+		w.keypad.attach(&w);
 		// The page layout and preview keys; ui::set_accels holds the others.
 		for (action, keys) in [
 			("win.group", &["<Control>4"][..]),
@@ -520,6 +533,28 @@ impl Window {
 	}
 
 	/// Edit ▸ Page Layout: TI's eight layouts (TI's menu shows them as pictures), then TI's other items.
+	/// The keypad's `doc` popup: TI's Documents menu, made of the menu bar's File, Edit, View and Insert, the
+	/// Page Layout menu and Document Settings.
+	pub(super) fn doc_menu(&self) -> gio::Menu {
+		let bar = Self::menubar(&self.recent_menu, &self.docs_menu);
+		let m = gio::Menu::new();
+		for i in 0..bar.n_items() {
+			let label = bar
+				.item_attribute_value(i, gio::MENU_ATTRIBUTE_LABEL, Some(glib::VariantTy::STRING))
+				.and_then(|v| v.get::<String>())
+				.unwrap_or_default();
+			if let Some(sub) = bar
+				.item_link(i, gio::MENU_LINK_SUBMENU)
+				.filter(|_| ["File", "Edit", "View", "Insert"].contains(&label.replace('_', "").as_str()))
+			{
+				m.append_submenu(Some(&label.replace('_', "")), &sub);
+			}
+		}
+		m.append_submenu(Some("Page Layout"), &Self::layout_menu());
+		m.append(Some("Document Settings..."), Some("win.document-settings"));
+		m
+	}
+
 	fn layout_menu() -> gio::Menu {
 		let select = gio::Menu::new();
 		let layouts: Vec<gio::MenuItem> = LAYOUTS
@@ -645,6 +680,7 @@ impl Window {
 			section(&[
 				item("Document Tools", "win.show-tools", None),
 				item("Page Sorter", "win.show-sorter", None),
+				item("Keypad", "win.show-keypad", None),
 				item("Utilities", "win.show-utilities", None),
 				item("Content Explorer", "win.show-explorer", None),
 			]),
@@ -1038,6 +1074,20 @@ impl Window {
 		self.actions.borrow_mut().insert("python-menu", snippet);
 		self.add_action("show-tools", |w| w.show_toolbox("tools"));
 		self.add_action("show-sorter", |w| w.show_toolbox("sorter"));
+		self.add_action("show-keypad", |w| w.show_toolbox("keypad"));
+		let face = self.config.borrow().keypad_faceplate();
+		let faceplate =
+			gio::SimpleAction::new_stateful("keypad-faceplate", Some(glib::VariantTy::STRING), &face.to_variant());
+		let weak = self.downgrade();
+		faceplate.connect_activate(move |a, p| {
+			let (Some(w), Some(id)) = (weak.upgrade(), p.and_then(glib::Variant::get::<String>)) else {
+				return;
+			};
+			a.set_state(&id.to_variant());
+			w.keypad.set_faceplate(&id);
+			w.config.borrow_mut().set_keypad_faceplate(&id);
+		});
+		self.win.add_action(&faceplate);
 		self.add_action("show-utilities", |w| w.show_toolbox("utilities"));
 		let weak = self.downgrade();
 		self.sorter.connect_row_selected(move |_, row| {
@@ -2448,7 +2498,7 @@ impl Window {
 			.or_else(|| tab.notes_view().and_then(|v| v.insert_math_box()))
 	}
 
-	/// Select a Documents Toolbox tab (`tools`, `sorter`, `utilities`, `explorer`).
+	/// Select a Documents Toolbox tab (`tools`, `sorter`, `keypad`, `utilities`, `explorer`).
 	pub fn show_toolbox(&self, name: &str) {
 		self.sidebar.set_visible(true);
 		if let Some(a) = self.actions.borrow().get("autohide") {

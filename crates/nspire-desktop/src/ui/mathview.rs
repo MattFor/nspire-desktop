@@ -350,7 +350,7 @@ impl MathEdit {
 	}
 
 	/// A field that only shows `row` (a palette item).
-	fn display(row: Row) -> MathEdit {
+	pub(crate) fn display(row: Row) -> MathEdit {
 		let e = MathEdit::new();
 		e.imp().editor.borrow_mut().insert(row);
 		e.set_editable(false);
@@ -361,7 +361,7 @@ impl MathEdit {
 	}
 
 	fn connect_controllers(&self) {
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		let weak = self.downgrade();
 		keys.connect_key_pressed(move |_, key, _, state| {
 			weak.upgrade().map_or(glib::Propagation::Proceed, |e| e.key(key, state))
@@ -725,7 +725,7 @@ pub async fn wizard_size(parent: &impl IsA<gtk::Window>, wizard: Wizard) -> Opti
 	}
 	grid.attach(&bar, 0, 2, 2, 1);
 	win.set_child(Some(&grid));
-	let keys = gtk::EventControllerKey::new();
+	let keys = super::keypad::controller();
 	let w = win.clone();
 	keys.connect_key_pressed(move |_, key, _, _| {
 		if key == gdk::Key::Escape {

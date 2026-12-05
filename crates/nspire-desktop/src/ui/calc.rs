@@ -206,7 +206,7 @@ impl CalcView {
 				CalcView(v).evaluate(&e.text(), false);
 			}
 		});
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&v.0);
 		keys.connect_key_pressed(move |_, key, _, state| {
@@ -401,7 +401,18 @@ impl CalcView {
 	/// The Variables menu (also Actions ▸ Recall Definition): the problem's variables and functions by name;
 	/// choosing one inserts it. A grey `<none>` when the problem has none.
 	pub fn show_variables(&self) {
-		let Some(tab) = self.tab.upgrade() else { return };
+		self.vars.set_menu_model(Some(&self.variables_menu()));
+		if let Some(b) = self.entry.compute_bounds(&self.root) {
+			let r = gdk::Rectangle::new(b.x() as i32, b.y() as i32, b.width() as i32, b.height() as i32);
+			self.vars.set_pointing_to(Some(&r));
+		}
+		self.vars.popup();
+	}
+
+	/// The Variables menu's entries.
+	pub fn variables_menu(&self) -> gio::Menu {
+		let menu = gio::Menu::new();
+		let Some(tab) = self.tab.upgrade() else { return menu };
 		let mut names: Vec<String> = tab
 			.doc
 			.borrow()
@@ -413,7 +424,6 @@ impl CalcView {
 			.map(|v| v.name)
 			.collect();
 		names.sort_by_key(|n| n.to_lowercase());
-		let menu = gio::Menu::new();
 		for n in &names {
 			let i = gio::MenuItem::new(Some(n), None);
 			i.set_action_and_target_value(Some("win.calc-insert"), Some(&n.to_variant()));
@@ -422,12 +432,7 @@ impl CalcView {
 		if names.is_empty() {
 			menu.append(Some("<none>"), Some("win.unavailable"));
 		}
-		self.vars.set_menu_model(Some(&menu));
-		if let Some(b) = self.entry.compute_bounds(&self.root) {
-			let r = gdk::Rectangle::new(b.x() as i32, b.y() as i32, b.width() as i32, b.height() as i32);
-			self.vars.set_pointing_to(Some(&r));
-		}
-		self.vars.popup();
+		menu
 	}
 
 	fn scroll_to_end(&self) {

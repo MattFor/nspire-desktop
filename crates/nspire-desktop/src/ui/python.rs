@@ -1318,7 +1318,7 @@ impl ShellView {
 			submit(&tab, &line);
 		});
 		// Capture phase: the entry's text field would take the keys a running program reads.
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let (weak, entry) = (tab.downgrade(), v.entry.downgrade());
 		keys.connect_key_pressed(move |_, key, _, state| {
@@ -1365,7 +1365,7 @@ impl ShellView {
 				let _ = cr.paint();
 			}
 		});
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		let weak = tab.downgrade();
 		keys.connect_key_pressed(move |_, key, _, state| {
 			let Some(tab) = weak.upgrade() else {

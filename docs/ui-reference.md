@@ -744,6 +744,51 @@ The Keypad tab shows a full CX II keypad image (faceplate Dark / Light / Outline
 touchpad area accepts clicks and drags `[SS p.19-21, p.430-435]`. In the student software only the keypad is shown;
 the screen is the work area in Handheld preview, scale 100-200 % (default 150 %).
 
+Keys on an empty Calculator entry line, observed with `drv-keypad-pass.sh` (6.3, 2026-12-05). `[id]` marks a
+function known only from the key's id in TI's keypad image (`NSPIRE_KEY_<PLAIN>_<SHIFT>_<CTRL>`); nothing
+visible happened on the entry line.
+
+| Key       | Plain                                                      | shift                  | ctrl                                      |
+|-----------|------------------------------------------------------------|------------------------|-------------------------------------------|
+| `esc`     | Escape                                                     | Redo `[id]`            | Undo                                      |
+| `tab`     | next field                                                 | previous field `[id]`  | next application on the page `[id]`       |
+| `var`     | Variables popup                                            |                        | `Ans→`                                    |
+| `del`     | Backspace                                                  |                        | clear the line, also a one-line note      |
+| `doc`     | Documents popup                                            |                        | insert a page `[id]`                      |
+| `menu`    | application menu popup                                     |                        | context menu popup                        |
+| `◀` `▶`   | move                                                       | select `[id]`          | previous / next page `[id]`               |
+| `▲` `▼`   | move, select history                                       | select `[id]`          | page sorter inside the screen; `▼` `[id]` |
+| `=`       | `Ans=`                                                     |                        | relations popup `>` `<` `≠` `≥` `≤`       |
+| `trig`    | popup of the 12 trig functions                             |                        | hints (a page of TI's text)               |
+| `7 9 1 3` | digit                                                      |                        | Home, Page Up, End, Page Down `[id]`      |
+| `4` `6`   | digit                                                      |                        | group / ungroup pages `[id]`              |
+| `⊞`       | Math Templates popup                                       |                        | `:=`                                      |
+| `catalog` | Catalog popup                                              |                        | symbols popup                             |
+| `^`       | `Ans^()`, caret in the exponent                            |                        | nth root template                         |
+| `x²`      | `Ans^(2)`, caret after the 2                               |                        | square root template                      |
+| `×`       | `Ans*`                                                     |                        | `""` in the Calculator, `"` in Notes text |
+| `÷`       | `Ans/`: a plain slash, no fraction                         | `\`                    | fraction template                         |
+| `eˣ`      | U+F03F and an exponent                                     |                        | `ln()`                                    |
+| `10ˣ`     | `10^()`                                                    |                        | `log()`                                   |
+| `+` `−`   | `Ans+`, `Ans-`                                             | `∫(,)`, the derivative | contrast `[id]`                           |
+| `(` `)`   | `()`                                                       |                        | `[]`, `{}`                                |
+| `(−)`     | `−` (U+2212)                                               |                        | `Ans`                                     |
+| `enter`   | evaluate                                                   | `[id]`                 | approximate; `approx(` in Notes text      |
+| `EE`      | U+F000                                                     |                        | `[id]`                                    |
+| letters   | lower case                                                 | upper case             | the Ctrl+letter shortcut `[id]`           |
+| `↵`       | nothing in the Calculator, also on `12`; new line in Notes | column template `[id]` |                                           |
+| `space`   | space                                                      |                        | `_`                                       |
+| `⚑`       | nothing                                                    |                        | template palette `[id]`                   |
+| `on`      | home screen                                                | page bar `[id]`        | off `[id]`                                |
+| `scratch` | Scratchpad                                                 |                        | save `[id]`                               |
+| `●`       | click                                                      |                        | grab `[id]`                               |
+| `.`       | decimal point                                              |                        | data sample trigger `[id]`                |
+
+The popups are grids the keypad drives: arrows move, `enter` takes, `esc` closes. `trig` is 6 × 2 (`sin(` …
+`cot(`, then the `⁻¹` forms), `π▸` holds π, e, ∞, i, θ, °, ʳ, ᵍ and ′, `?!▸` 11 punctuation marks, and
+`ctrl catalog` 55 symbols in 11 columns. Menus (`menu`, `ctrl menu`, `doc`) take an item's number or letter.
+
+Nspire Desktop draws its own keypad (no TI faceplate) and replays each key on the field with the keyboard.
 A realistic later phase for us: a "Handheld view" pane that mirrors the real handheld's screen by repeated
 screenshots, with an on-screen keypad that sends key presses (the protocol has a key-press service, 0x4042, see
 the driver's `docs/protocol.md` §11). That gives the SmartView workflow without a document engine.

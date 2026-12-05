@@ -219,7 +219,7 @@ impl DocTab {
 		}));
 		t.place_content();
 		// Capture phase: text views and the notebook bind Ctrl+Tab themselves.
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = t.downgrade();
 		keys.connect_key_pressed(move |_, key, _, state| {
@@ -700,7 +700,7 @@ impl DocTab {
 				.build();
 			b.append(&button);
 		}
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		let weak = self.window.clone();
 		keys.connect_key_pressed(move |_, key, _, _| {
 			let action = match key.to_unicode().map(|c| c.to_ascii_lowercase()) {

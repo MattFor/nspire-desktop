@@ -4,6 +4,9 @@
 
 ### Added
 
+- Documents Toolbox ▸ Keypad (also Window ▸ Keypad): a CX II keypad with Dark, Light and Outline faceplates. Its
+  keys type into the page without taking the keyboard, with TI's shift and ctrl functions. `menu`, `doc`, `var`,
+  `trig`, `catalog`, the templates key and the symbol keys open TI's popups, which the keypad then drives.
 - The Calculator's entry line and Notes math boxes are 2D: `/` makes a fraction, `^` an exponent and `(` a pair of
   brackets as on the handheld; arrows, Tab, Up and Down move between template fields, Backspace removes a
   template, and Shift+arrows, Ctrl+X, Ctrl+C and Ctrl+V select, cut, copy and paste. Pasted text shows in 2D.

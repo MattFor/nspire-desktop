@@ -580,7 +580,7 @@ impl NotesView {
 			}
 		});
 		// Ctrl+Enter approximates; the field itself takes any Enter as `activate`.
-		let keys = gtk::EventControllerKey::new();
+		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
 		keys.connect_key_pressed(move |_, key, _, state| {

@@ -3286,6 +3286,187 @@ fn has_aspect_frame(w: &gtk::Widget) -> bool {
 	false
 }
 
+/// The Keypad tab: keys drive the field with the keyboard and never take it; popups follow the keys.
+fn editor_keypad(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	w.activate("show-keypad");
+	c.wait("keypad tab", || w.toolbox_page().as_deref() == Some("keypad"))?;
+	let kp = &w.keypad;
+	let key = |id: &str| kp.key(id).ok_or_else(|| format!("key {id}"));
+	// 1 on the new document's empty page picks the Calculator, as the page's numbered list says.
+	key("one")?.emit_clicked();
+	c.wait("1 inserts a Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("calculator")?;
+	let focus_is_entry = || GtkWindowExt::focus(&w.win).is_some_and(|f| &f == v.entry.upcast_ref::<gtk::Widget>());
+	c.wait("entry has the keyboard", focus_is_entry)?;
+	// A real click on a key types into the entry line, which keeps the keyboard.
+	c.h.pump(200);
+	let id = c.h.xdotool(&["search", "--name", "Nspire Desktop$"])?;
+	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("window id")?])?;
+	let two = key("two")?;
+	let pt = two
+		.compute_point(&w.win, &gtk::graphene::Point::new(6.0, 6.0))
+		.ok_or("key position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+	c.wait("click types 2", || v.entry.text() == "2")?;
+	check(focus_is_entry(), || "the click took the keyboard".into())?;
+	for id in ["plus", "three", "enter"] {
+		key(id)?.emit_clicked();
+	}
+	c.wait("2+3 evaluated", || {
+		v.rows().first().is_some_and(|(i, r)| i == "2+3" && r == "5")
+	})?;
+	// An operator on an empty line starts with Ans, as in TI; ctrl del clears the line.
+	key("plus")?.emit_clicked();
+	c.wait("Ans+", || v.entry.text() == "Ans+")?;
+	key("ctrl")?.emit_clicked();
+	check(key("ctrl")?.has_css_class("latched"), || "ctrl latched".into())?;
+	key("backspace")?.emit_clicked();
+	c.wait("cleared", || v.entry.text().is_empty())?;
+	check(!key("ctrl")?.has_css_class("latched"), || "ctrl released".into())?;
+	// Up selects the last result (the Calculator's capture-phase key), enter copies it.
+	key("up")?.emit_clicked();
+	key("enter")?.emit_clicked();
+	c.wait("history copied", || v.entry.text() == "5")?;
+	key("ctrl")?.emit_clicked();
+	key("backspace")?.emit_clicked();
+	// ctrl n reaches the window's shortcut, Ctrl+N.
+	key("ctrl")?.emit_clicked();
+	key("lcn")?.emit_clicked();
+	c.wait("ctrl n opens a document", || w.document_titles().len() == open + 2)?;
+	w.activate("close-document");
+	c.wait("the new document closed", || w.document_titles().len() == open + 1)?;
+	w.show_tab(&t);
+	// trig opens TI's grid; the arrows choose and enter types the function.
+	key("trigpopup")?.emit_clicked();
+	let items = kp.popup_items().ok_or("trig popup")?;
+	check(items.0.len() == 12 && items.0[0] == "sin(" && items.1 == 0, || {
+		format!("{items:?}")
+	})?;
+	key("right")?.emit_clicked();
+	check(kp.popup_items().is_some_and(|(_, s)| s == 1), || "right moves".into())?;
+	c.h.shot("40-keypad-trig.png")?;
+	key("enter")?.emit_clicked();
+	c.wait("cos( typed", || v.entry.text().starts_with("cos("))?;
+	check(kp.popup_items().is_none(), || "popup closed".into())?;
+	// A real click on a popup entry takes it (the popup is a surface of its own).
+	key("ctrl")?.emit_clicked();
+	key("backspace")?.emit_clicked();
+	key("trigpopup")?.emit_clicked();
+	c.h.pump(300);
+	let entry = kp.popup_entry(2).ok_or("tan( entry")?;
+	let pop = entry
+		.ancestor(gtk::Popover::static_type())
+		.and_downcast::<gtk::Popover>()
+		.ok_or("popover")?;
+	let p = entry
+		.compute_point(&pop, &gtk::graphene::Point::new(8.0, 8.0))
+		.ok_or("entry position")?;
+	let surface = pop.surface().and_downcast::<gtk::gdk::Popup>().ok_or("popup surface")?;
+	let (sx, sy) = pop.surface_transform();
+	let x = (f64::from(surface.position_x()) + sx + f64::from(p.x())).round() as i32;
+	let y = (f64::from(surface.position_y()) + sy + f64::from(p.y())).round() as i32;
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+	c.wait("click takes tan(", || v.entry.text().starts_with("tan("))?;
+	check(kp.popup_items().is_none(), || "popup closed after the click".into())?;
+	// menu opens the application's menu; a digit opens a submenu, esc goes back, esc again closes.
+	key("ctrl")?.emit_clicked();
+	key("backspace")?.emit_clicked();
+	key("menu")?.emit_clicked();
+	let (labels, _) = kp.popup_items().ok_or("menu popup")?;
+	check(labels.first().is_some_and(|l| l == "Actions"), || format!("{labels:?}"))?;
+	key("one")?.emit_clicked();
+	let (inner, _) = kp.popup_items().ok_or("Actions submenu")?;
+	check(inner != labels, || "submenu".into())?;
+	key("esc")?.emit_clicked();
+	check(kp.popup_items().is_some_and(|(l, _)| l == labels), || {
+		"back to the menu".into()
+	})?;
+	key("esc")?.emit_clicked();
+	check(kp.popup_items().is_none(), || "closed".into())?;
+	// ctrl template types :=; ctrl esc undoes.
+	key("ctrl")?.emit_clicked();
+	key("template")?.emit_clicked();
+	c.wait(":=", || v.entry.text() == ":=")?;
+	// ctrl × in the Calculator types a pair of quotes with the caret inside, as TI does.
+	key("ctrl")?.emit_clicked();
+	key("backspace")?.emit_clicked();
+	key("ctrl")?.emit_clicked();
+	key("multiply")?.emit_clicked();
+	key("lca")?.emit_clicked();
+	c.wait("\"a\"", || v.entry.text() == "\"a\"")?;
+	// ↵ leaves a Calculator line alone.
+	let rows = v.rows().len();
+	key("return")?.emit_clicked();
+	c.h.pump(100);
+	check(v.entry.text() == "\"a\"" && v.rows().len() == rows, || {
+		"↵ evaluated".into()
+	})?;
+	// Notes: letters, shift, the new-line key; ctrl × types a quote, ctrl enter `approx(`, ctrl del clears the line.
+	w.activate("insert-notes");
+	let n = t.notes_view().ok_or("notes")?;
+	c.wait("notes has the keyboard", || {
+		GtkWindowExt::focus(&w.win).is_some_and(|f| f.is_ancestor(&n.root) || &f == n.root.upcast_ref::<gtk::Widget>())
+	})?;
+	for id in ["lch", "lci", "return", "shift", "lca"] {
+		key(id)?.emit_clicked();
+	}
+	let text = || {
+		let b = n.buffer();
+		b.text(&b.start_iter(), &b.end_iter(), false).to_string()
+	};
+	c.wait("notes typed", || text().starts_with("hi\nA"))?;
+	key("ctrl")?.emit_clicked();
+	key("multiply")?.emit_clicked();
+	key("ctrl")?.emit_clicked();
+	key("enter")?.emit_clicked();
+	c.wait("quote and approx(", || text() == "hi\nA\"approx(")?;
+	key("ctrl")?.emit_clicked();
+	key("backspace")?.emit_clicked();
+	c.wait("line cleared", || text() == "hi\n")?;
+	key("ctrl")?.emit_clicked();
+	key("backspace")?.emit_clicked();
+	c.h.pump(100);
+	check(text() == "hi\n", || format!("an empty line stays: {:?}", text()))?;
+	// Letters reach a Python editor.
+	t.insert_app(NewApp::PythonEditor {
+		name: "kp".into(),
+		source: String::new(),
+	});
+	let py = t.python_view().ok_or("python")?;
+	for id in ["lcp", "lcr"] {
+		key(id)?.emit_clicked();
+	}
+	c.wait("python typed", || {
+		let b = py.buffer();
+		b.text(&b.start_iter(), &b.end_iter(), false) == "pr"
+	})?;
+	// Faceplates.
+	WidgetExt::activate_action(&w.win, "win.keypad-faceplate", Some(&"light".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.wait("light", || {
+		kp.root
+			.first_child()
+			.and_then(|b| b.next_sibling())
+			.is_some_and(|c| c.has_css_class("keypad-light"))
+	})?;
+	c.h.shot("41-keypad-light.png")?;
+	WidgetExt::activate_action(&w.win, "win.keypad-faceplate", Some(&"outline".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.h.shot("43-keypad-outline.png")?;
+	WidgetExt::activate_action(&w.win, "win.keypad-faceplate", Some(&"dark".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.h.shot("42-keypad-dark.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.activate("show-sorter");
+	Ok(())
+}
+
 fn editor_layouts(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -3539,7 +3720,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 47] = [
+	let list: [(&'static str, Test); 48] = [
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -3571,6 +3752,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_unsaved_prompt", editor_unsaved_prompt),
 		("editor_page_ops", editor_page_ops),
 		("editor_layouts", editor_layouts),
+		("editor_keypad", editor_keypad),
 		("editor_python_screen", editor_python_screen),
 		("editor_python_tools", editor_python_tools),
 		("editor_python_module", editor_python_module),

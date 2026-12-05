@@ -12,7 +12,7 @@ packages. The measurements behind it were taken on 2026-11-17/18; scripts and fu
 section 13.
 
 | Marker         | Meaning                                                                                                          |
-| -------------- | ---------------------------------------------------------------------------------------------------------------- |
+|----------------|------------------------------------------------------------------------------------------------------------------|
 | **[measured]** | produced by a script in this study (section 13), reproducible                                                    |
 | **[TI]**       | observed in TI-Nspire CX CAS Student Software 6.3.0.119, run under Wine on a private Xvfb display                |
 | **[guide]**    | TI's guidebooks: Student Software (`SS p.N`), CAS Reference Guide 2026 (`RG p.N`), Python Programming (`PY p.N`) |
@@ -39,7 +39,7 @@ section 13.
 ## 0. Decisions at a glance
 
 | Topic           | Decision                                                                                                                                                                                                                                                                          | Why (section)                                                                                                                                           |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|-----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
 | CAS engine      | Giac 2.0 (distro packages `giac`, `libgiac`; GPL-3) in a **separate process**, used in its TI-89 dialect (`maple_mode(3)`) **behind our own translation layer**. TI text never reaches Giac verbatim and Giac's printed output is never shown.                                    | In the TI dialect, Giac has 1-based indices and TI function names. Its TI parser and printer are TI-89, not Nspire, and they emit non-UTF-8 bytes (2.3) |
 | CAS fidelity    | Prototype (one day of work): 36 % of the reference guide's example rows display identically, 52 % give the right value. Estimate once the layer is complete: 70-80 % identical, 90-95 % right value. The rest is TI's own simplifier normal form, which no open engine reproduces | 2.2, 2.6                                                                                                                                                |
 | Engine boundary | The app talks to engine child processes through pipes. Phase 1 drives the stock `giac` CLI with a serializer prelude written in Giac's language. Phase 2 (optional) is a small GPL-3 C++ driver linked to libgiac, still a separate process. The MIT app links no GPL code        | 3                                                                                                                                                       |
@@ -54,33 +54,33 @@ section 13.
 
 ### 1.1 What "1:1" covers
 
-| Area                                        | Target                                                                               | Notes                                                                                                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Documents                                   | 1:1                                                                                  | Up to 30 problems × 50 pages × 4 apps; 8 page layouts; Group/Ungroup; handheld page 320×217, computer page ≥ 640×434; Convert to; Print / PDF `[guide SS p.36-51]` |
-| Page Sorter, tabs, tiles, Documents Toolbox | 1:1                                                                                  | `ui-reference.md` §1, §12                                                                                                                                          |
-| Handheld / computer preview                 | 1:1                                                                                  | Zoom 100-500 %/Fit in handheld view, Boldness in computer view                                                                                                     |
-| Document Settings                           | 1:1                                                                                  | All nine general settings and the Graphs & Geometry settings `[guide SS p.25-28]`; per-document storage in `Document.xml/settings` `[tns]`                         |
+| Area                                        | Target                                                                               | Notes                                                                                                                                                              |                          |
+|---------------------------------------------|--------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------|
+| Documents                                   | 1:1                                                                                  | Up to 30 problems × 50 pages × 4 apps; 8 page layouts; Group/Ungroup; handheld page 320×217, computer page ≥ 640×434; Convert to; Print / PDF `[guide SS p.36-51]` |                          |
+| Page Sorter, tabs, tiles, Documents Toolbox | 1:1                                                                                  | `ui-reference.md` §1, §12                                                                                                                                          |                          |
+| Handheld / computer preview                 | 1:1                                                                                  | Zoom 100-500 %/Fit in handheld view, Boldness in computer view                                                                                                     |                          |
+| Document Settings                           | 1:1                                                                                  | All nine general settings and the Graphs & Geometry settings `[guide SS p.25-28]`; per-document storage in `Document.xml/settings` `[tns]`                         |                          |
 | Variables                                   | 1:1                                                                                  | Problem-scoped; store/`:=`/Define; Link To / Unlink; Lock/UnLock; `Ans`; `                                                                                         | ` `[guide SS p.103-116]` |
-| Libraries                                   | 1:1                                                                                  | MyLib documents, problem 1, `Define LibPub/LibPriv`, `lib\fn`, Refresh Libraries, `libShortcut` `[guide SS p.425-429]`                                             |
-| Calculator                                  | 1:1 behaviour; CAS output "compatible" (section 2)                                   | History, templates, wizards, Catalog, units, Finance Solver, Math Actions                                                                                          |
-| Graphs (2D and 3D)                          | 1:1                                                                                  | Section 7                                                                                                                                                          |
-| Geometry                                    | 1:1                                                                                  | Section 7                                                                                                                                                          |
-| Lists & Spreadsheet                         | 1:1                                                                                  | Including statistics wizards and the function table                                                                                                                |
-| Data & Statistics                           | 1:1                                                                                  | Including drag-back into lists                                                                                                                                     |
-| Notes                                       | 1:1                                                                                  | Rich text, live math boxes, chem boxes, Q&A/Proof templates, images                                                                                                |
-| Vernier DataQuest                           | **offline scope only**                                                               | Manual and calculated columns, data sets, all analysis, replay, Send To. No sensors (7.8)                                                                          |
-| Widgets                                     | 1:1 insertion; running Lua widgets needs our Lua runtime (7.9)                       |                                                                                                                                                                    |
-| Program Editor + TI-Basic                   | 1:1                                                                                  | Including libraries and the CX II error messages `[guide RG p.259-260]`                                                                                            |
-| Python editor + shell                       | 1:1 except TI-Innovator hardware (stubbed)                                           | Section 6                                                                                                                                                          |
-| Script Editor (Lua)                         | later, with Widgets                                                                  | Not in the user's list, but every widget seen is Lua `[tns §7.11]`                                                                                                 |
-| Question pages                              | answer and display only                                                              | Authoring is Teacher Software `[guide SS p.16]`                                                                                                                    |
-| Handheld view                               | live mirror of a connected handheld plus our own keypad; not an OS emulator (8.5)    |                                                                                                                                                                    |
-| Left out                                    | Test Mode/Press-to-Test, Quick Poll/Navigator, lesson bundles, TI account, telemetry | Same list as `ui-reference.md` §13.3                                                                                                                               |
+| Libraries                                   | 1:1                                                                                  | MyLib documents, problem 1, `Define LibPub/LibPriv`, `lib\fn`, Refresh Libraries, `libShortcut` `[guide SS p.425-429]`                                             |                          |
+| Calculator                                  | 1:1 behaviour; CAS output "compatible" (section 2)                                   | History, templates, wizards, Catalog, units, Finance Solver, Math Actions                                                                                          |                          |
+| Graphs (2D and 3D)                          | 1:1                                                                                  | Section 7                                                                                                                                                          |                          |
+| Geometry                                    | 1:1                                                                                  | Section 7                                                                                                                                                          |                          |
+| Lists & Spreadsheet                         | 1:1                                                                                  | Including statistics wizards and the function table                                                                                                                |                          |
+| Data & Statistics                           | 1:1                                                                                  | Including drag-back into lists                                                                                                                                     |                          |
+| Notes                                       | 1:1                                                                                  | Rich text, live math boxes, chem boxes, Q&A/Proof templates, images                                                                                                |                          |
+| Vernier DataQuest                           | **offline scope only**                                                               | Manual and calculated columns, data sets, all analysis, replay, Send To. No sensors (7.8)                                                                          |                          |
+| Widgets                                     | 1:1 insertion; running Lua widgets needs our Lua runtime (7.9)                       |                                                                                                                                                                    |                          |
+| Program Editor + TI-Basic                   | 1:1                                                                                  | Including libraries and the CX II error messages `[guide RG p.259-260]`                                                                                            |                          |
+| Python editor + shell                       | 1:1 except TI-Innovator hardware (stubbed)                                           | Section 6                                                                                                                                                          |                          |
+| Script Editor (Lua)                         | later, with Widgets                                                                  | Not in the user's list, but every widget seen is Lua `[tns §7.11]`                                                                                                 |                          |
+| Question pages                              | answer and display only                                                              | Authoring is Teacher Software `[guide SS p.16]`                                                                                                                    |                          |
+| Handheld view                               | live mirror of a connected handheld plus our own keypad; not an OS emulator (8.5)    |                                                                                                                                                                    |                          |
+| Left out                                    | Test Mode/Press-to-Test, Quick Poll/Navigator, lesson bundles, TI account, telemetry | Same list as `ui-reference.md` §13.3                                                                                                                               |                          |
 
 ### 1.2 Limits to hard-code
 
 | Limit                                                  | Value                                            | Source                |
-| ------------------------------------------------------ | ------------------------------------------------ | --------------------- |
+|--------------------------------------------------------|--------------------------------------------------|-----------------------|
 | Problems / pages per problem / apps per page / layouts | 30 / 50 / 4 / 8                                  | `[guide SS p.45, 49]` |
 | Elements per list                                      | 2500                                             | `[guide SS p.249]`    |
 | Function family members                                | 16                                               | `[guide SS p.127]`    |
@@ -123,7 +123,7 @@ section 13.
 ### 2.2 Results
 
 | Run                               | identical  | same value, other form | different  | error     | untranslatable |
-| --------------------------------- | ---------- | ---------------------- | ---------- | --------- | -------------- |
+|-----------------------------------|------------|------------------------|------------|-----------|----------------|
 | A: Giac TI mode, TI text as typed | 16.6 %     | 17.3 %                 | 40.3 %     | 25.7 %    | –              |
 | B: translator → Xcas mode         | 28.9 %     | 19.8 %                 | 29.5 %     | 7.8 %     | 14.0 %         |
 | **C: translator → TI mode**       | **36.4 %** | **15.7 %**             | **25.9 %** | **8.0 %** | **14.0 %**     |
@@ -131,7 +131,7 @@ section 13.
 **Per command (run C), over the 341 entries that have examples:**
 
 | Result                                    | Entries |
-| ----------------------------------------- | ------- |
+|-------------------------------------------|---------|
 | 1:1                                       | 53      |
 | right value, different form               | 44      |
 | partial                                   | 118     |
@@ -147,22 +147,22 @@ section 13.
 
 Representative differences (TI from the guide or **[TI]**; Giac from run A/C):
 
-| Input                             | TI-Nspire                                                              | Giac                                                                         | Handled by                                           |
-| --------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `solve(x^2=2,x)`                  | `x=−√(2) or x=√(2)`                                                    | `(x=(-sqrt(2))) or (x=(sqrt(2)))` (TI mode), `list[-sqrt(2),sqrt(2)]` (Xcas) | formatter                                            |
-| `[[1,2][3,4]]`                    | matrix                                                                 | TI mode: `Error: Invalid dimension`                                          | translator                                           |
-| `subMat(m,2,1,3,2)`, `mRowAdd(…)` | 1-based                                                                | TI mode 1-based; Xcas mode 0-based or `Invalid dimension`                    | engine dialect                                       |
-| `ln(−3)` in Real mode             | `Error: Non-real result` **[TI]**                                      | `i*π+ln(3)`                                                                  | our real-mode rule                                   |
-| `cot(1)`                          | `1/(tan(1))` **[TI]**                                                  | `cos(1)/sin(1)`                                                              | formatter rewrite                                    |
-| `sign(0)`                         | `±1` **[TI]**                                                          | `0`                                                                          | own rule                                             |
-| `x≥3 and x≥4`                     | `x≥4` **[TI]**                                                         | `(x>=3) and (x>=4)`                                                          | own inequality simplifier (hard)                     |
-| `factor(x^5+4x^4+5x^3−6x−3,x)`    | `(x−0.964673)*(x+0.611649)*…` (Auto mode factors numerically) **[TI]** | polynomial unchanged                                                         | own rule: numeric factoring                          |
-| `charPoly(m,x)`, m 3×3            | `−x^3+5*x^2+7*x−35` (det(A − xI))                                      | `x^3-5*x^2-7*x+35`                                                           | template sign                                        |
+| Input                             | TI-Nspire                                                              | Giac                                                                         | Handled by                                           |                  |
+|-----------------------------------|------------------------------------------------------------------------|------------------------------------------------------------------------------|------------------------------------------------------|------------------|
+| `solve(x^2=2,x)`                  | `x=−√(2) or x=√(2)`                                                    | `(x=(-sqrt(2))) or (x=(sqrt(2)))` (TI mode), `list[-sqrt(2),sqrt(2)]` (Xcas) | formatter                                            |                  |
+| `[[1,2][3,4]]`                    | matrix                                                                 | TI mode: `Error: Invalid dimension`                                          | translator                                           |                  |
+| `subMat(m,2,1,3,2)`, `mRowAdd(…)` | 1-based                                                                | TI mode 1-based; Xcas mode 0-based or `Invalid dimension`                    | engine dialect                                       |                  |
+| `ln(−3)` in Real mode             | `Error: Non-real result` **[TI]**                                      | `i*π+ln(3)`                                                                  | our real-mode rule                                   |                  |
+| `cot(1)`                          | `1/(tan(1))` **[TI]**                                                  | `cos(1)/sin(1)`                                                              | formatter rewrite                                    |                  |
+| `sign(0)`                         | `±1` **[TI]**                                                          | `0`                                                                          | own rule                                             |                  |
+| `x≥3 and x≥4`                     | `x≥4` **[TI]**                                                         | `(x>=3) and (x>=4)`                                                          | own inequality simplifier (hard)                     |                  |
+| `factor(x^5+4x^4+5x^3−6x−3,x)`    | `(x−0.964673)*(x+0.611649)*…` (Auto mode factors numerically) **[TI]** | polynomial unchanged                                                         | own rule: numeric factoring                          |                  |
+| `charPoly(m,x)`, m 3×3            | `−x^3+5*x^2+7*x−35` (det(A − xI))                                      | `x^3-5*x^2-7*x+35`                                                           | template sign                                        |                  |
 | `d(x^3,x,3)                       | x=3`                                                                   | `6`                                                                          | `d(27,3,3)`: Giac substitutes before differentiating | constraint order |
-| `cos({0,50,100})` in Gradian mode | `{1,(√(2))/2,0}`                                                       | no gradian mode                                                              | convert at boundary                                  |
-| `0h7AC36 xor 0h3D5F` in Hex mode  | `0h79169`                                                              | `0` (boolean xor)                                                            | own bitwise ops                                      |
+| `cos({0,50,100})` in Gradian mode | `{1,(√(2))/2,0}`                                                       | no gradian mode                                                              | convert at boundary                                  |                  |
+| `0h7AC36 xor 0h3D5F` in Hex mode  | `0h79169`                                                              | `0` (boolean xor)                                                            | own bitwise ops                                      |                  |
 | `taylor(e^t,t,4)                  | t=√(x)`                                                                | `x^2/24+x^(3/2)/6+x/2+√(x)+1`                                                | ascending order plus `order_size(x)`                 | formatter        |
-| `R▶Pθ(3,2)`                       | `tan⁻¹(2/3)`, stored as `tan` U+F005 `(2/3)` **[TI]**                  | `(1-sign(2*i+3))*π/2` (via `arg`)                                            | template                                             |
+| `R▶Pθ(3,2)`                       | `tan⁻¹(2/3)`, stored as `tan` U+F005 `(2/3)` **[TI]**                  | `(1-sign(2*i+3))*π/2` (via `arg`)                                            | template                                             |                  |
 
 ### 2.3 Which Giac dialect
 
@@ -245,7 +245,7 @@ Every item below came out of the failing rows. Each is a work item for `nspire-c
 oracle showed `sp:ctxt ang="1" cplx="1" comp="1"` for the defaults Radian / Real / Auto **[TI]**.
 
 | TI setting                              | Element           | Engine side                                                                                                                                        |
-| --------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+|-----------------------------------------|-------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
 | Display Digits                          | `ddig`            | formatter only. Giac evaluates at ≥ 14 digits (`Digits:=14`)                                                                                       |
 | Angle Radian/Degree/Gradian             | `angf`            | Giac `angle_radian` 1/0, plus our gradian conversion                                                                                               |
 | Exponential Format                      | `expf`            | formatter                                                                                                                                          |
@@ -360,7 +360,7 @@ restart it (86 ms **[measured]**), and replay the problem's definitions from our
 The guide lists 24 templates `[guide RG p.1-7]` **[measured]**. These are the codecs:
 
 | Codec                          | Used by                                                                         | Notes                                                                                                                                                                             |
-| ------------------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|--------------------------------|---------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | TI linear text ↔ `MathNode`    | `sym` values, `sp:entr`/`sp:disp`, `tb:formula`, `pe:laststoredexpr`, clipboard | Parser with TI's 18 precedence levels `[guide RG p.257-258]`. `a(b+c)` is a call, not a product `[guide RG p.258]`                                                                |
 | r2dtotree `0el` ↔ `MathNode`   | Notes math boxes, `sp:intr`/`sp:auth`, `pe:editor`, Question                    | Structural nodes carry their own linear punctuation, so `itertext()` of a `0el` is valid linear text. `0paren data` = nesting depth, bit 31 on the closing bracket `[tns corpus]` |
 | `MathNode` → Giac input        | CAS calls                                                                       | Through the translation tables (2.4)                                                                                                                                              |
@@ -403,7 +403,7 @@ Math Operators, Unit Conversions, Libraries.
 Representative programs ran in Giac's TI mode (`tibasic/t1.txt`, output `t1.out`) **[measured]**:
 
 | Construct                                             | Result in Giac                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------- |
+|-------------------------------------------------------|---------------------------------------------------------------------|
 | `Func`/`Local`/`For`/`Return` (factorial)             | works                                                               |
 | `Loop`/`Exit`                                         | works (rewritten to repeat/until)                                   |
 | `Lbl`/`Goto`, `Cycle`                                 | works                                                               |
@@ -510,7 +510,7 @@ different end statement`, `Missing If..Then`, … `[guide RG p.259-260]`), and `
 - **Modules:**
 
   | Module                    | Implementation                                                                                                                                                                                                                         |
-  | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  |---------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
   | `ti_system`               | `recall_value`, `store_value`, `recall_list`, `store_list`, `eval_function` map to the problem's symbol table and CAS. `get_key` (with wait), `get_mouse`, `get_platform()` = `"dt"`, `clear_history`, `get_time_ms` `[guide PY p.40]` |
   | `ti_draw`                 | Draw ops on a 318×212 canvas (`get_screen_dim`), top-left origin, `set_window`, `use_buffer`/`paint_buffer` `[guide PY p.41-42]`. The host renders into a Cairo image surface at handheld resolution and scales it                     |
   | `ti_image`                | `new_image`, `load_image` (the document's BMP images, RGB565 `[tns §7.12]`), `copy_image`, pixel access, `show_image` `[guide PY p.43-44]`                                                                                             |
@@ -533,7 +533,7 @@ different end statement`, `Missing If..Then`, … `[guide RG p.259-260]`), and `
 Difficulty: S < 2 weeks, M 2-5, L 5-10, XL > 10 engineer-weeks, including tests.
 
 | App                 | Functional scope `[guide]`                                                                                                                                     | TNS XML status `[tns]` and corpus                                                                                                                                                                                                                                                          | Rendering                                     | Difficulty                   |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- | ---------------------------- |
+|---------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------|------------------------------|
 | Calculator          | Entry line and history, templates, wizards, Catalog, units, Define, Finance Solver, Math Actions (SS p.81-102)                                                 | Fully known: `sp:erow` with `entr`/`exct`/`rslt{disp,full,warn}`/`ctxt`/`intr`; `auth` is the entry line. `full` is absent for `Done`; errors are stored as `"Error: …"` in `disp` **[TI]**                                                                                                | `MathNode` widget rows                        | M (app) + XL (CAS layer, §2) |
 | Notes               | Rich text, live math boxes, chem boxes, Q&A/Proof templates, comments, shapes, images (SS p.345-366)                                                           | Known: r2dtotree in `np:fmtxt`; math box `mbox` + `0el`. **Unknown:** how an _evaluated_ box stores its result (every corpus `out` is `<err>0</err>`)                                                                                                                                      | Text layout with Pango, embedded math widgets | M-L                          |
 | Graphs              | Function/parametric/polar/scatter/sequence/relation/conic/diff-eq, Analyze Graph, Trace, Window/Zoom, Table, attributes, sliders, animation, 3D (SS p.117-203) | Partly decoded: `gg:fig/objs` is a Cabri-like dependency graph (`id`, `par`, constructor, fields), `axes_system` gives the window and coordinate mapping. Many classes are unseen (circles, polygons, conics, parametric/polar/sequence, sliders, 3D plots); colour byte order unconfirmed | Native sampler + Cairo/GSK on a canvas        | XL                           |
@@ -650,7 +650,7 @@ Turn `nspire-desktop` into a Cargo workspace. `nspire` and `nspire-tns` stay in 
 dependencies.
 
 | Crate                  | Role                                                                                                                                                                                                                   | Depends on                  |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------|
 | `nspire-doc`           | **Document model:** Document/Problem/Page/Pane, a lossless ordered XML DOM per widget, typed app views, `sym` symbol table, settings, the undo journal, load/save, r2dtotree codec, BMP (RGB565) images, library index | `nspire-tns`, `nspire-math` |
 | `nspire-math`          | `MathNode`, TI linear parser/printer, r2dtotree ↔ `MathNode`, TI display formatter, PUA table, units list, native numeric evaluator                                                                                    | —                           |
 | `nspire-cas`           | `Cas` trait; Giac backend (supervisor, framing, serializer prelude, translation tables); fast path; our own commands (finance, statistics with `stat.*`, bitwise, conversions, void handling); error catalogue         | `nspire-math`               |
@@ -699,7 +699,7 @@ dependencies.
 ### 8.3 Threads
 
 | Thread                                 | Owns                                                                                             |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+|----------------------------------------|--------------------------------------------------------------------------------------------------|
 | GTK main thread                        | UI state, applies results                                                                        |
 | One engine supervisor per open problem | the Giac child; the request queue is an `async-channel` received with `glib::spawn_future_local` |
 | Python runner (per run)                | the MicroPython child; draw ops batched to the UI at frame rate                                  |
@@ -720,8 +720,9 @@ dependencies.
 - **Not an OS emulator.** Running TI's OS needs TI's firmware images (copyright) and an emulator such as Firebird
   (GPL-3, needs ROM dumps). Out of scope.
 - **What we build instead:**
-  - **Handheld preview:** our own page rendering at 320×217 inside a handheld frame we draw ourselves, with an
-    on-screen keypad (our own artwork, no TI faceplate) that drives our document as TI-SmartView's keypad does.
+  - **Handheld preview:** our own page rendering at 320×217 inside a handheld frame we draw ourselves. The
+    on-screen keypad (our own artwork, no TI faceplate) is built: Documents Toolbox ▸ Keypad drives the document
+    as TI's Keypad tab does (2026-12-05, ui-reference 12.4).
   - **Live handheld view:** mirrors a connected handheld through repeated screenshots plus the key-press service
     (driver `protocol.md` §11).
 
@@ -730,7 +731,7 @@ dependencies.
 ### 9.1 Layers
 
 | Layer     | Tests                                                                                                                                                                                                                                                                         |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|-----------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Codecs    | Property tests: linear ↔ `MathNode` round trip; r2dtotree ↔ `MathNode` on every math box in the corpus; formatter tables                                                                                                                                                      |
 | CAS layer | **Golden suite**: the 1289 reference-guide rows (`results/matrix.json`) plus oracle-generated sets. Per-command status (identical / same value / differs / error) tracked as metrics, and CI fails on regressions. Record the Giac version, since distro updates move outputs |
 | TI-Basic  | Guide examples, `Programmingtools.tns` programs, the user's handheld documents; output compared with the oracle                                                                                                                                                               |
@@ -777,7 +778,7 @@ shorten the calendar, not integration and review.
 ### Milestone 1: connectivity, documents, Notes, Python, Calculator (28-35 weeks)
 
 | WP  | Work                                                                                                                                                                                                      | Weeks | Depends on           |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | -------------------- |
+|-----|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------|----------------------|
 | 1.1 | Connectivity workspace 1:1 (`ui-reference.md`)                                                                                                                                                            | 3-4   | driver               |
 | 1.2 | `nspire-doc`: lossless DOM, load/save, `sym`, settings, round-trip suite; document tabs, page frame, problems/pages/layouts, Page Sorter, handheld/computer preview; read-only preview of every page kind | 4-5   | `nspire-tns` raw API |
 | 1.3 | `nspire-math`: `MathNode`, linear and r2dtotree codecs, formatter core, 2D layout and structural editor widget, Utilities pane (templates, symbols, catalog)                                              | 5-6   | —                    |
@@ -796,7 +797,7 @@ shorten the calendar, not integration and review.
 ### Milestone 2: Graphs, Lists & Spreadsheet, Program Editor (20-26 weeks)
 
 | WP  | Work                                                                                                                                                                                                     | Weeks |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+|-----|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------|
 | 2.1 | Graphs 2D: all graph types, entry line and history, Window/Zoom, Trace, Analyze, Table, attributes, sliders, animation, direct manipulation; `gg:` save path for the decoded classes plus oracle samples | 8-10  |
 | 2.2 | Lists & Spreadsheet: grid, formulas, references, column formulas, list binding, Generate Sequence, capture, statistics wizards writing `stat.*`, function table                                          | 6-8   |
 | 2.3 | TI-Basic interpreter, Program Editor, libraries (MyLib index, Refresh Libraries, `lib\fn`, `libShortcut`), Draw commands                                                                                 | 6-8   |
@@ -809,18 +810,18 @@ shorten the calendar, not integration and review.
 ### Milestone 3: Data & Statistics, Geometry, Widgets (21-28 weeks)
 
 | WP  | Work                                                                                                  | Weeks |
-| --- | ----------------------------------------------------------------------------------------------------- | ----- |
+|-----|-------------------------------------------------------------------------------------------------------|-------|
 | 3.1 | Data & Statistics: plot types, properties, analysis overlays, drag-back                               | 6-8   |
 | 3.2 | Geometry kernel and tools; 3D graphing                                                                | 11-14 |
 | 3.3 | Widgets: insertion; Lua runtime with the TI Lua API subset for Stopwatch-class widgets; Script Editor | 4-6   |
 
 ### Milestone 4: Vernier DataQuest, handheld view (9-11 weeks)
 
-| WP  | Work                                                                             | Weeks |
-| --- | -------------------------------------------------------------------------------- | ----- |
-| 4.1 | DataQuest offline scope (7.8), after oracle samples decode the `vst` XML         | 5-6   |
-| 4.2 | Handheld preview with our keypad; live handheld view (screenshots + key presses) | 2-3   |
-| 4.3 | Question pages (answering)                                                       | 2     |
+| WP  | Work                                                                                         | Weeks |
+|-----|----------------------------------------------------------------------------------------------|-------|
+| 4.1 | DataQuest offline scope (7.8), after oracle samples decode the `vst` XML                     | 5-6   |
+| 4.2 | Handheld preview frame (the keypad is built); live handheld view (screenshots + key presses) | 2-3   |
+| 4.3 | Question pages (answering)                                                                   | 2     |
 
 **Cross-cutting, spread over all milestones:** Print/PDF, Convert page size, copy/paste between apps and documents,
 the shortcut list `[guide SS p.7-15]`, and accessibility labels. **Total:** 80-100 engineer-weeks.
@@ -854,17 +855,17 @@ the shortcut list `[guide SS p.7-15]`, and accessibility labels. **Total:** 80-1
 
 ## 12. Risks and open questions
 
-| #   | Risk                                                                                         | Mitigation                                                                                           |
-| --- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 1   | CAS display identity has a ceiling (2.6)                                                     | Formatter rules driven by the oracle; honest per-command status                                      |
-| 2   | Unknown XML for many Graphs/Geometry/D&S/DataQuest classes; cached values; colour byte order | Oracle corpus generation (9.3); preserve unknown elements; recompute caches                          |
-| 3   | Handheld acceptance of edited documents (stale caches, version stamps)                       | `tns-format.md` §8.7 hardware list, extended per app                                                 |
-| 4   | Effort: about two engineer-years                                                             | Milestones each ship standalone value                                                                |
-| 5   | Giac latency, crashes, version drift                                                         | Supervisor restart and replay; fast paths; golden suite pinned per Giac version; optional C++ driver |
-| 6   | Python sandbox build to maintain; TI's MicroPython version is only inferred                  | Vendored build with CI; confirm on hardware (f-strings, `sys.implementation`)                        |
-| 7   | TI Lua API size                                                                              | Subset first; widgets are milestone 3                                                                |
-| 8   | Legal: header key, trademark                                                                 | Owner decisions before release (11)                                                                  |
-| 9   | `nspire-tns` lacks raw/lossless access and embeds the key                                    | API request in 8.1                                                                                   |
+| # | Risk                                                                                         | Mitigation                                                                                           |
+|---|----------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
+| 1 | CAS display identity has a ceiling (2.6)                                                     | Formatter rules driven by the oracle; honest per-command status                                      |
+| 2 | Unknown XML for many Graphs/Geometry/D&S/DataQuest classes; cached values; colour byte order | Oracle corpus generation (9.3); preserve unknown elements; recompute caches                          |
+| 3 | Handheld acceptance of edited documents (stale caches, version stamps)                       | `tns-format.md` §8.7 hardware list, extended per app                                                 |
+| 4 | Effort: about two engineer-years                                                             | Milestones each ship standalone value                                                                |
+| 5 | Giac latency, crashes, version drift                                                         | Supervisor restart and replay; fast paths; golden suite pinned per Giac version; optional C++ driver |
+| 6 | Python sandbox build to maintain; TI's MicroPython version is only inferred                  | Vendored build with CI; confirm on hardware (f-strings, `sys.implementation`)                        |
+| 7 | TI Lua API size                                                                              | Subset first; widgets are milestone 3                                                                |
+| 8 | Legal: header key, trademark                                                                 | Owner decisions before release (11)                                                                  |
+| 9 | `nspire-tns` lacks raw/lossless access and embeds the key                                    | API request in 8.1                                                                                   |
 
 **Open questions for the owner:**
 
@@ -879,7 +880,7 @@ repository root, which git ignores: never commit TI's PDFs, screenshots, guide t
 The paths below are relative to that folder.
 
 | Path                                                        | Content                                                               |
-| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+|-------------------------------------------------------------|-----------------------------------------------------------------------|
 | `refguide-2026.pdf`, `refguide-layout.txt`                  | TI's CAS Reference Guide and its text                                 |
 | `python-guide.pdf/.txt`                                     | TI's Python Programming Guidebook                                     |
 | `scripts/parse_rg.py` → `entries.json`                      | 472 entries with syntax lines and example images                      |

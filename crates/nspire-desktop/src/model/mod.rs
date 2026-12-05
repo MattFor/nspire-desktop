@@ -1,6 +1,7 @@
 //! The app's logic without widgets, unit-tested on its own: formats, rows and sorting, names, transfer plans
 //! and drop decisions, error messages, screen capture naming, the OS update checks, document editing, the
-//! Calculator menu, the Catalog, the Finance Solver, the Notes math boxes and chem boxes and the Python menus.
+//! Calculator menu, the Catalog, the Finance Solver, the Notes math boxes and chem boxes, the Python menus and
+//! the keypad.
 
 pub mod calcmenu;
 pub mod capture;
@@ -10,6 +11,7 @@ pub mod errors;
 pub mod finance;
 pub mod format;
 pub mod handhelds;
+pub mod keypad;
 pub mod listing;
 pub mod mathbox;
 pub mod names;
