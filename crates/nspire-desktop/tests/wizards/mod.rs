@@ -62,6 +62,15 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	activate_with(c, "calc-dialog", "invNorm")?;
 	c.h.answer("Inverse Normal", "Cancel")?;
 	check(v.rows().len() == 3, || format!("{:?}", v.rows()))?;
+	// Clear a-z asks first, then deletes the one-letter variables.
+	activate_with(c, "calc-dialog", "ClearAZ")?;
+	let text = c.h.answer("Clear a-z", "OK")?;
+	check(text.contains("Clear 1-character variables a-z?"), || text.clone())?;
+	c.wait("ClearAZ row", || v.rows().len() == 4)?;
+	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	check(!vars.iter().any(|v| v.name == "a"), || {
+		vars.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" ")
+	})?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

@@ -1467,8 +1467,8 @@ fn editor_calculator_menu(c: &Ctx) -> Result<(), String> {
 	] {
 		find_label(root, label).ok_or_else(|| format!("no {label}"))?;
 	}
-	let clear_az = find_label(root, "4:Clear a-z...").ok_or("no Clear a-z")?;
-	check(!clear_az.is_sensitive(), || "Clear a-z... is sensitive".into())?;
+	let refresh = find_label(root, "1:Refresh Libraries").ok_or("no Refresh Libraries")?;
+	check(!refresh.is_sensitive(), || "Refresh Libraries is sensitive".into())?;
 	// Number ▸ Factor inserts `factor()` with the caret inside the bracket.
 	let factor = find_label(root, "3:Factor")
 		.and_then(|l| l.parent())

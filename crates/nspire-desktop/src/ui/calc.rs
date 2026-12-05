@@ -183,12 +183,30 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 /// A Calculator menu item with a dialog of its own (`win.calc-dialog`, the dialog's id): TI's statistics
 /// dialogs enter their command on OK and evaluate it.
 pub fn open_dialog(tab: &DocTab, id: &str) {
-	let (Some(v), Some(w), Some(d)) = (tab.calc_view(), tab.window(), wizards::find(id)) else {
+	let (Some(v), Some(w)) = (tab.calc_view(), tab.window()) else {
 		return;
 	};
-	let vars = v.dialog_vars();
 	let weak = Rc::downgrade(&v.0);
 	let parent: gtk::Window = w.win.clone().upcast();
+	if id == "ClearAZ" {
+		glib::spawn_future_local(async move {
+			let ok = super::dialogs::ask(
+				&parent,
+				"Clear a-z",
+				"Clear 1-character variables a-z?",
+				&["OK", "Cancel"],
+				0,
+			);
+			if ok.await == Some(0)
+				&& let Some(v) = weak.upgrade()
+			{
+				CalcView(v).evaluate("ClearAZ", false);
+			}
+		});
+		return;
+	}
+	let Some(d) = wizards::find(id) else { return };
+	let vars = v.dialog_vars();
 	glib::spawn_future_local(async move {
 		if let Some(command) = super::wizards::ask(&parent, d, &vars).await
 			&& let Some(v) = weak.upgrade()

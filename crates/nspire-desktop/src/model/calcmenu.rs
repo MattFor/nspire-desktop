@@ -164,7 +164,7 @@ pub const MENU: &[Item] = &[
 			Action("Recall Definition", "variables"),
 			Separator,
 			Insert("Delete Variable", "DelVar ▮"),
-			Off("Clear a-z..."),
+			Action("Clear a-z...", "calc-dialog::ClearAZ"),
 			Action("Clear History", "calc-clear-history"),
 			Separator,
 			Insert("Insert Comment", "©▮"),
@@ -773,9 +773,9 @@ mod tests {
 		}
 		let mut ids = Vec::new();
 		walk(MENU, &mut ids);
-		// The two Distributions menus share their items.
-		assert_eq!(ids.len(), 76);
-		for id in &ids {
+		// 76 statistics entries (the two Distributions menus share their items) and Clear a-z.
+		assert_eq!(ids.len(), 77);
+		for id in ids.iter().filter(|id| **id != "ClearAZ") {
 			assert!(crate::model::wizards::find(id).is_some(), "{id}");
 		}
 		for d in crate::model::wizards::DIALOGS {
