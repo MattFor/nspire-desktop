@@ -6,7 +6,10 @@
 //
 // MIT licence, part of Nspire Desktop.
 
+#define _GNU_SOURCE
 #include <errno.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -79,6 +82,24 @@ static mp_obj_t nshost_recv(void) {
 			}
 			pending = grown;
 			pending_cap = cap;
+		}
+		// SIGINT stays blocked except inside ppoll(): a Break that lands after the last bytecode check but
+		// before the wait would otherwise leave its KeyboardInterrupt pending until the next line arrives.
+		sigset_t intr, orig;
+		sigemptyset(&intr);
+		sigaddset(&intr, SIGINT);
+		sigprocmask(SIG_BLOCK, &intr, &orig);
+		struct pollfd pfd = {.fd = STDIN_FILENO, .events = POLLIN};
+		int ready = MP_STATE_THREAD(mp_pending_exception) != MP_OBJ_NULL ? 0 : ppoll(&pfd, 1, NULL, &orig);
+		int wait_errno = errno;
+		sigprocmask(SIG_SETMASK, &orig, NULL);
+		if (ready <= 0) {
+			if (ready < 0 && wait_errno != EINTR) {
+				exit(0);
+			}
+			// Break while waiting (input(), get_key(1)): raise the pending KeyboardInterrupt.
+			mp_handle_pending(MP_HANDLE_PENDING_CALLBACKS_AND_EXCEPTIONS);
+			continue;
 		}
 		ssize_t n = read(STDIN_FILENO, pending + pending_len, pending_cap - pending_len);
 		if (n < 0 && errno == EINTR) {
