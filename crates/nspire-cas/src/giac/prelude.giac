@@ -2,7 +2,7 @@ sx__(v__):={ local t__,f__,r__,k__; t__:=type(v__); if (t__==DOM_INT) { return s
 cd__(s__):={ local r__,k__; r__:="."; for k__ in asc(s__) do r__:=r__+string(k__)+"."; od; return r__; }:;
 ev__(n__,s__):={ local r__; try { r__:=expr(s__); } catch(er__) { return "@"+string(n__)+" E "+cd__(string(er__)); } return "@"+string(n__)+" O "+sx__(r__); }:;
 md__(a__,c__,x__):={ angle_radian:=a__; complex_mode:=c__; approx_mode(x__); return 1; }:;
-hc__(v__):={ local k__; if (type(v__)==DOM_COMPLEX) { return 1; } if (type(v__)==DOM_SYMBOLIC or type(v__)==DOM_LIST) { for k__ in [op(v__)] do if (hc__(k__)==1) { return 1; } od; } return 0; }:;
+hc__(v__):={ local k__,r__; if (type(v__)==DOM_COMPLEX) { return 1; } if (type(v__)==DOM_SYMBOLIC) { r__:=feuille(v__); if (type(r__)!=DOM_LIST) { return hc__(r__); } } else { if (type(v__)!=DOM_LIST) { return 0; } r__:=v__; } for k__ from 0 to size(r__)-1 do if (hc__(r__[k__])==1) { return 1; } od; return 0; }:;
 ah__(x__):={ local f__; if (type(x__)!=DOM_FLOAT and type(x__)!=DOM_COMPLEX and size(lname(x__))==0) { f__:=evalf(x__); if (type(f__)==DOM_FLOAT) { if (f__==0) { return 0; } if (f__<0) { return -'ah__'(-x__); } return 'ah__'(x__); } } return asinh(x__); }:;
 ch__(x__):={ local f__; if (type(x__)!=DOM_FLOAT and type(x__)!=DOM_COMPLEX and size(lname(x__))==0) { f__:=evalf(x__); if (type(f__)==DOM_FLOAT) { if (f__>1) { return 'ch__'(x__); } if (f__>=-1) { f__:=acos(x__); if (angle_radian==0) { f__:=f__*pi/180; } return i*f__; } return 'ch__'(-x__)+i*pi; } } return acosh(x__); }:;
 ap__(v__):=evalf(eval(subst(v__,['ah__'=asinh,'ch__'=acosh]))):;

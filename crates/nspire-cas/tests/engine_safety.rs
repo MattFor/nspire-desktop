@@ -38,6 +38,10 @@ fn document_text_runs_no_engine_code() {
 			start.elapsed()
 		);
 	}
+	// The function still gives TI's answer: our expr reads the text as TI syntax, never Giac's.
+	let e = nspire_math::parse(r#"g("1+2")"#).unwrap();
+	let shown = cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display));
+	assert_eq!(shown.as_deref().ok(), Some("3"), "{shown:?}");
 	// A string with a backslash is not sent to the engine; without it the string still shows.
 	let e = nspire_math::parse(r#""a\""#).unwrap();
 	let shown = cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display));

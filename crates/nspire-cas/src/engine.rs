@@ -46,6 +46,8 @@ pub struct GiacCas {
 	spelling: std::collections::HashMap<String, String>,
 	brk: BreakHandle,
 	timeout: Duration,
+	/// Nesting of user functions run here rather than in Giac (bounds a recursive one).
+	inlining: u32,
 }
 
 /// TI 6.3's message for a change to a locked variable (the guide lists code 980 as "Variable is protected").
@@ -80,6 +82,7 @@ impl GiacCas {
 			constants: (0, 0),
 			brk: BreakHandle::default(),
 			timeout: DEFAULT_TIMEOUT,
+			inlining: 0,
 		}
 	}
 
@@ -357,6 +360,9 @@ impl GiacCas {
 				self.expression(lhs, s)?,
 				self.expression(rhs, s)?,
 			));
+		}
+		if let Some(body) = self.expr_body(&n) {
+			return self.inlined(|me| me.expression(&body, s));
 		}
 		// An own command at the root is the whole answer; below the root its value feeds the rest.
 		let n = match &n {
@@ -1374,9 +1380,63 @@ impl GiacCas {
 
 	/// Evaluate our own commands and conversions bottom-up, leaving everything else for the fast path or Giac.
 	fn pre_evaluate(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		// In a function run here, when() takes only the branch its condition picks, as TI does (recursion ends).
+		if self.inlining > 0
+			&& let MathNode::Call { name, args } = n
+			&& name.eq_ignore_ascii_case("when")
+			&& (2..=4).contains(&args.len())
+			&& let Ok(Value::Bool(c)) = evaluate(&args[0], &Env { vars: &self.vars }, s)
+		{
+			return match args.get(if c { 1 } else { 2 }) {
+				Some(branch) => self.pre_evaluate(branch, s),
+				None => Ok(MathNode::Constant(Constant::Undef)),
+			};
+		}
 		let n = map_children(n, |c| self.pre_evaluate(c, s))?;
+		if let Some(body) = self.expr_body(&n) {
+			return self.inlined(|me| me.pre_evaluate(&body, s));
+		}
 		let mut host = EngineHost { cas: self, settings: s };
 		Ok(commands::call(&mut host, &n)?.unwrap_or(n))
+	}
+
+	/// The body of a call to a user function that calls expr(), its arguments put in. Such a function runs here, not
+	/// in Giac: Giac's expr reads Giac code, ours TI's.
+	fn expr_body(&self, n: &MathNode) -> Option<MathNode> {
+		let MathNode::Call { name, args } = n else { return None };
+		let Some(Definition::Function { params, body }) = self.find(name) else {
+			return None;
+		};
+		let mut calls_expr = false;
+		visit(
+			body,
+			&mut |c| calls_expr |= matches!(c, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("expr")),
+		);
+		if !calls_expr || params.len() != args.len() {
+			return None;
+		}
+		// Through placeholders, so an argument that names another parameter stays as it is.
+		let hold = |i: usize| format!("\u{1}{i}");
+		let body = params
+			.iter()
+			.enumerate()
+			.fold(body.clone(), |b, (i, p)| substitute(&b, p, &MathNode::Symbol(hold(i))));
+		Some(
+			args.iter()
+				.enumerate()
+				.fold(body, |b, (i, a)| substitute(&b, &hold(i), a)),
+		)
+	}
+
+	/// Runs an inlined function body, with a bound on the nesting (a recursive function).
+	fn inlined(&mut self, run: impl FnOnce(&mut Self) -> Result<MathNode, CasError>) -> Result<MathNode, CasError> {
+		if self.inlining >= 64 {
+			return Err(CasError::ti(670));
+		}
+		self.inlining += 1;
+		let r = run(self);
+		self.inlining -= 1;
+		r
 	}
 
 	/// A concrete value: fast path, else the engine with approximate numbers.

@@ -549,6 +549,27 @@ fn series_order_eigenvectors_and_platform() {
 }
 
 #[test]
+fn undefined_calls_and_expr_in_functions() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			// An undefined function stays a call, whatever its arguments.
+			("f(1,2)", "f(1,2)"),
+			("f({\"q\"},42)", "f({\"q\"},42)"),
+			// expr() in a function reads its text as TI syntax; when() takes only the branch it picks.
+			("Define g(s)=expr(s)", "Done"),
+			("g(\"1+2\")", "3"),
+			("g(\"x^2+x\")+1", "x^2+x+1"),
+			("Define r(n)=when(n<1,expr(\"1\"),r(n-1))", "Done"),
+			("r(2)", "1"),
+		],
+	);
+}
+
+#[test]
 fn factor_substitution_and_permutations() {
 	if !giac() {
 		return;
