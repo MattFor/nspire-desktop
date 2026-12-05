@@ -826,6 +826,7 @@ name = "nspire-doc"
 version = "0.1.0"
 dependencies = [
  "nspire-math",
+ "nspire-plot",
  "nspire-tns",
  "proptest",
 ]
@@ -852,6 +853,10 @@ dependencies = [
  "roxmltree",
  "serde_json",
 ]
+
+[[package]]
+name = "nspire-plot"
+version = "0.1.0"
 
 [[package]]
 name = "nspire-python"

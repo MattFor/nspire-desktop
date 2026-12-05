@@ -13,7 +13,7 @@ mod python;
 mod readonly;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
-pub use graphs::{COLOURS, Function, GraphObject, Graphs, GraphsEdit, Window, end_value_text, ti_number};
+pub use graphs::{COLOURS, Function, GraphObject, Graphs, GraphsEdit, Window, ti_number};
 pub use lists::{Cell, Column, ColumnKind, ListsEdit, Spreadsheet};
 pub use lua::{LuaEdit, LuaScript};
 pub use notes::{

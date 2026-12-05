@@ -52,6 +52,7 @@ next to this repo, as the path dependencies expect.
 | [nspire-desktop](../crates/nspire-desktop) | the GTK 4 app                                                             |
 | [nspire-doc](../crates/nspire-doc)         | `.tns` document model: lossless load and save, typed views, undo and redo |
 | [nspire-math](../crates/nspire-math)       | expression tree, codecs, display formatter, units, evaluator, 2D layout   |
+| [nspire-plot](../crates/nspire-plot)       | graph windows, axis ticks as TI places them, function sampling            |
 | [nspire-cas](../crates/nspire-cas)         | CAS layer: Giac in a separate process, TI's own finance and statistics    |
 | [nspire-python](../crates/nspire-python)   | sandboxed MicroPython runner with TI's `ti_*` modules                     |
 

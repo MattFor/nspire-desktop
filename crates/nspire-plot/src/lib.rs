@@ -1,0 +1,193 @@
+//! Plotting for TI-Nspire pages, without widgets: the window and its map onto a drawing area, axis ticks and end
+//! labels as TI places them, and function sampling that breaks at asymptotes, jumps and domain edges.
+//!
+//! Graphs draws with it; Data & Statistics and Quick Graph use the same window, ticks and sampling.
+
+mod sample;
+
+pub use sample::{Segment, sample};
+
+/// The part of the plane a graph shows, in graph units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+	/// Left end of the x axis.
+	pub xmin: f64,
+	/// Right end of the x axis.
+	pub xmax: f64,
+	/// Bottom of the y axis.
+	pub ymin: f64,
+	/// Top of the y axis.
+	pub ymax: f64,
+}
+
+impl Window {
+	/// Zoom - Standard on a handheld page: ±10 across, the same scale up (as TI stores it).
+	pub const STANDARD: Window = Window {
+		xmin: -10.0,
+		xmax: 10.0,
+		ymin: -6.666_666_666_666_7,
+		ymax: 6.666_666_666_666_7,
+	};
+
+	/// Finite, with each minimum below its maximum (TI refuses the rest: "Minimums must be smaller than
+	/// maximums").
+	pub fn is_valid(&self) -> bool {
+		[self.xmin, self.xmax, self.ymin, self.ymax]
+			.iter()
+			.all(|v| v.is_finite())
+			&& self.xmin < self.xmax
+			&& self.ymin < self.ymax
+	}
+}
+
+/// A window drawn on an area `width` × `height` pixels, y growing downwards.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+	/// What the area shows.
+	pub window: Window,
+	/// Area width in pixels.
+	pub width: f64,
+	/// Area height in pixels.
+	pub height: f64,
+}
+
+impl Viewport {
+	/// The pixel of a graph point.
+	pub fn to_px(&self, x: f64, y: f64) -> (f64, f64) {
+		let w = self.window;
+		(
+			(x - w.xmin) / (w.xmax - w.xmin) * self.width,
+			(w.ymax - y) / (w.ymax - w.ymin) * self.height,
+		)
+	}
+
+	/// The graph point of a pixel.
+	pub fn from_px(&self, px: f64, py: f64) -> (f64, f64) {
+		let w = self.window;
+		(
+			w.xmin + px / self.width * (w.xmax - w.xmin),
+			w.ymax - py / self.height * (w.ymax - w.ymin),
+		)
+	}
+}
+
+/// TI's automatic tick step for an axis `span` graph units long and `length` handheld pixels (a tenth of a page
+/// unit) on screen: the smallest 1-2-5 step whose marks are at least 8.5 pixels apart. TI took 8.9 and refused 8.2.
+// ponytail: fits TI's presets and typed windows, not its Zoom In (0.2 for a 10-wide window) or Out (1 for 40).
+pub fn tick_step(span: f64, length: f64) -> f64 {
+	const GAP: f64 = 8.5;
+	let usable = span > 0.0 && length > 0.0 && span.is_finite() && length.is_finite();
+	if !usable {
+		return 1.0;
+	}
+	let mut step = 10f64.powf((span / length * GAP).log10().floor());
+	loop {
+		for m in [1.0, 2.0, 5.0] {
+			if step * m * length / span >= GAP {
+				return step * m;
+			}
+		}
+		step *= 10.0;
+	}
+}
+
+/// The tick marks of `step` between `min` and `max`, the origin included; none for a step too fine to draw.
+pub fn ticks(min: f64, max: f64, step: f64) -> Vec<f64> {
+	let drawable = step > 0.0 && min.is_finite() && max.is_finite() && (max - min) / step <= 10_000.0;
+	if !drawable {
+		return Vec::new();
+	}
+	let (first, last) = ((min / step).ceil() as i64, (max / step).floor() as i64);
+	(first..=last).map(|k| k as f64 * step).collect()
+}
+
+/// An axis end label as TI shows it: two decimals at most, U+2212 for minus (`6.67`, `−13`, `107.02`).
+pub fn end_label(v: f64) -> String {
+	number((v * 100.0).round() / 100.0, 2)
+}
+
+/// A number with at most `decimals` decimals, trailing zeros dropped, U+2212 for minus.
+pub fn number(v: f64, decimals: usize) -> String {
+	let s = format!("{:.*}", decimals, v.abs());
+	let s = if s.contains('.') {
+		s.trim_end_matches('0').trim_end_matches('.')
+	} else {
+		&s
+	};
+	if v < 0.0 && s != "0" {
+		format!("\u{2212}{s}")
+	} else {
+		s.to_owned()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn tick_steps_are_tis() {
+		// (span, handheld pixels, TI's step): Zoom Standard, Trig, Quadrant 1, Decimal, Fit (y), typed windows.
+		for (span, length, step) in [
+			(20.0, 320.0, 1.0),
+			(40.0 / 3.0, 640.0 / 3.0, 1.0),
+			(4.0 * std::f64::consts::PI, 320.0, 0.5),
+			(8.377_580_409_572_8, 640.0 / 3.0, 0.5),
+			(24.0, 320.0, 1.0),
+			(63.9, 320.0, 2.0),
+			(42.6, 640.0 / 3.0, 2.0),
+			(120.020_988_320_058_2, 640.0 / 3.0, 5.0),
+			(13.0, 640.0 / 3.0, 1.0),
+			(1e-6, 320.0, 5e-8),
+		] {
+			let got = tick_step(span, length);
+			assert!((got - step).abs() <= step * 1e-12, "{span} over {length}: {got}");
+		}
+		assert_eq!(tick_step(0.0, 320.0), 1.0);
+	}
+
+	#[test]
+	fn ticks_cover_the_window() {
+		assert_eq!(ticks(-2.5, 2.0, 1.0), [-2.0, -1.0, 0.0, 1.0, 2.0]);
+		assert_eq!(ticks(0.1, 0.9, 1.0), Vec::<f64>::new());
+		assert!(ticks(-1.0, 1.0, 1e-9).is_empty(), "too fine to draw");
+	}
+
+	#[test]
+	fn labels_and_numbers() {
+		assert_eq!(end_label(20.0 / 3.0), "6.67");
+		assert_eq!(end_label(-13.001_213_789_806_7), "\u{2212}13");
+		assert_eq!(end_label(107.019_774_530_251_5), "107.02");
+		assert_eq!(end_label(-0.001), "0");
+		assert_eq!(number(-20.0 / 3.0, 13), "\u{2212}6.6666666666667");
+		assert_eq!(number(10.0, 13), "10");
+	}
+
+	#[test]
+	fn pixels_and_graph_points_map_both_ways() {
+		let v = Viewport {
+			window: Window::STANDARD,
+			width: 320.0,
+			height: 213.0,
+		};
+		assert_eq!(v.to_px(-10.0, Window::STANDARD.ymax), (0.0, 0.0));
+		assert_eq!(v.to_px(0.0, 0.0), (160.0, 106.5));
+		let (x, y) = v.from_px(240.0, 53.25);
+		assert!((x - 5.0).abs() < 1e-12 && (y - Window::STANDARD.ymax / 2.0).abs() < 1e-12);
+		assert!(Window::STANDARD.is_valid());
+		assert!(
+			!Window {
+				xmax: -10.0,
+				..Window::STANDARD
+			}
+			.is_valid()
+		);
+		assert!(
+			!Window {
+				ymin: f64::NAN,
+				..Window::STANDARD
+			}
+			.is_valid()
+		);
+	}
+}

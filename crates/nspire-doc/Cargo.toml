@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 nspire-math = { path = "../nspire-math" }
+nspire-plot = { path = "../nspire-plot" }
 nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
 
 [dev-dependencies]

@@ -12,6 +12,7 @@ use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
 use nspire_math::MathNode;
+pub use nspire_plot::Window;
 
 /// TI's function colours in the order new functions take them: (`sym` colour, the construction's colour).
 /// The construction writes each with one red step off, as observed (`0x0000FF` is stored as `0x0100FF`).
@@ -38,29 +39,6 @@ pub struct Graphs {
 	pub objects: Vec<GraphObject>,
 	/// Image entries shown on the page.
 	pub images: Vec<String>,
-}
-
-/// The window of the analytic axes (`axes_system` `umin`…`vmax`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Window {
-	/// Left end of the x axis.
-	pub xmin: f64,
-	/// Right end of the x axis.
-	pub xmax: f64,
-	/// Bottom of the y axis.
-	pub ymin: f64,
-	/// Top of the y axis.
-	pub ymax: f64,
-}
-
-impl Window {
-	/// Zoom - Standard on a handheld page: ±10 across, the same scale up (as TI stores it).
-	pub const STANDARD: Window = Window {
-		xmin: -10.0,
-		xmax: 10.0,
-		ymin: -6.666_666_666_666_7,
-		ymax: 6.666_666_666_666_7,
-	};
 }
 
 /// A function graph `name(x)=expr`.
@@ -115,13 +93,7 @@ pub enum GraphsEdit {
 
 /// A number as TI writes it in the construction: at most 13 decimals, U+2212 for minus.
 pub fn ti_number(v: f64) -> String {
-	let s = format!("{:.13}", v.abs());
-	let s = s.trim_end_matches('0').trim_end_matches('.');
-	if v < 0.0 && s != "0" {
-		format!("\u{2212}{s}")
-	} else {
-		s.to_owned()
-	}
+	nspire_plot::number(v, 13)
 }
 
 fn parse_number(s: &str) -> Option<f64> {
@@ -419,12 +391,6 @@ fn label_place(win: Window, name: &str, linear: &str) -> (String, String, String
 	(ti_number(t), ti_number(x), ti_number(y - 0.5), ti_number(width))
 }
 
-/// An axis end value as the axes show it: two decimals at most. (Only Zoom - Trig shows `2*π`; TI re-saved a
-/// window of ±2π set by value as `6.28`.)
-pub fn end_value_text(v: f64) -> String {
-	ti_number((v * 100.0).round() / 100.0)
-}
-
 /// Writes the window and what TI derives from it: the axis end values, the axes' page extents, the tick steps
 /// and each graph's sampling step.
 fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
@@ -449,8 +415,8 @@ fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
 	let sy = srfh / (win.ymax - win.ymin);
 	let ends = [win.xmax, win.xmin, win.ymax, win.ymin];
 	let ticks = [
-		auto_tick(win.xmax - win.xmin, srfw),
-		auto_tick(win.ymax - win.ymin, srfh),
+		nspire_plot::tick_step(win.xmax - win.xmin, srfw * 10.0),
+		nspire_plot::tick_step(win.ymax - win.ymin, srfh * 10.0),
 	];
 	let mut texts = Vec::new();
 	for e in objs.children.iter_mut().filter_map(Node::as_element_mut) {
@@ -469,7 +435,7 @@ fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
 					.and_then(|t| t.trim().parse::<usize>().ok())
 			};
 			let (value, text) = match (ty("axisval"), ty("axistic")) {
-				(Some(i), _) if i < 4 => (ends[i], end_value_text(ends[i])),
+				(Some(i), _) if i < 4 => (ends[i], nspire_plot::end_label(ends[i])),
 				(_, Some(i)) if i < 2 => (ticks[i], ti_number(ticks[i])),
 				_ => continue,
 			};
@@ -498,51 +464,4 @@ fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
 		}
 	}
 	Ok(())
-}
-
-/// The tick step for an axis `span` window units long over `page` page units: the smallest 1-2-5 step whose
-/// marks are at least 0.85 page units apart (TI took 0.889 and refused 0.82).
-// ponytail: fits TI's presets and typed windows, not its Zoom In (0.2 for a 10-wide window) or Out (1 for 40).
-fn auto_tick(span: f64, page: f64) -> f64 {
-	let mut step = 10f64.powf((span / page * 0.85).log10().floor());
-	loop {
-		for m in [1.0, 2.0, 5.0] {
-			if step * m * page / span >= 0.85 {
-				return step * m;
-			}
-		}
-		step *= 10.0;
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn tick_steps_are_tis() {
-		// (span, page units, TI's step): Zoom Standard, Trig, Quadrant 1, Decimal, Fit (y) and typed windows.
-		for (span, page, step) in [
-			(20.0, 32.0, 1.0),
-			(40.0 / 3.0, 64.0 / 3.0, 1.0),
-			(4.0 * std::f64::consts::PI, 32.0, 0.5),
-			(8.377_580_409_572_8, 64.0 / 3.0, 0.5),
-			(24.0, 32.0, 1.0),
-			(63.9, 32.0, 2.0),
-			(42.6, 64.0 / 3.0, 2.0),
-			(120.020_988_320_058_2, 64.0 / 3.0, 5.0),
-			(13.0, 64.0 / 3.0, 1.0),
-		] {
-			assert_eq!(auto_tick(span, page), step, "{span} over {page}");
-		}
-	}
-
-	#[test]
-	fn numbers_are_written_as_ti_writes_them() {
-		assert_eq!(ti_number(-20.0 / 3.0), "\u{2212}6.6666666666667");
-		assert_eq!(ti_number(10.0), "10");
-		assert_eq!(ti_number(-0.0), "0");
-		assert_eq!(end_value_text(107.019_774_530_251_5), "107.02");
-		assert_eq!(end_value_text(-13.001_213_789_806_7), "\u{2212}13");
-	}
 }
