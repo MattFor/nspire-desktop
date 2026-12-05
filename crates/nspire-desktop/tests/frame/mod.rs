@@ -133,6 +133,17 @@ pub(super) fn frame_zoom(c: &Ctx) -> Result<(), String> {
 	w.activate("preview-settings");
 	settings_choice(c, "Preview Settings", "Document Default Setting", "OK")?;
 	check(w.config.borrow().open_preview().is_none(), || "preview setting".into())?;
+	// Keypad Options: the faceplate the Keypad tab's ▾ also sets.
+	w.activate("keypad-options");
+	settings_choice(c, "Keypad Options", "Outline", "OK")?;
+	check(w.config.borrow().keypad_faceplate() == "outline", || {
+		"faceplate stored".into()
+	})?;
+	w.activate("keypad-options");
+	settings_choice(c, "Keypad Options", "Dark", "OK")?;
+	check(w.config.borrow().keypad_faceplate() == "dark", || {
+		"faceplate back to Dark".into()
+	})?;
 	for left in (open..open + 3).rev() {
 		w.activate("close-document");
 		c.wait("closed", || w.document_titles().len() == left)?;

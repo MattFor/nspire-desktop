@@ -115,6 +115,19 @@ pub fn preview_settings(w: &Window) {
 	);
 }
 
+/// File ▸ Settings ▸ Keypad Options...: the keypad's faceplate. TI's `TI-SmartView Folder:` is left out: the keypad
+/// is our own drawing.
+pub fn keypad_options(w: &Window) {
+	use super::keypad::FACEPLATES;
+	let current = w.config.borrow().keypad_faceplate();
+	let at = FACEPLATES.iter().position(|f| f.0 == current).unwrap_or(0);
+	let labels: Vec<&str> = FACEPLATES.iter().map(|f| f.1).collect();
+	choice_dialog(w, "Keypad Options", "Faceplate:", &labels, at, |w, i| {
+		let id = FACEPLATES[i].0.to_variant();
+		let _ = WidgetExt::activate_action(&w.win, "win.keypad-faceplate", Some(&id));
+	});
+}
+
 /// File ▸ Settings ▸ Page size Settings...: the page size of new documents.
 pub fn page_size_settings(w: &Window) {
 	let at = usize::from(w.config.borrow().new_page_size() == PageSize::Computer);

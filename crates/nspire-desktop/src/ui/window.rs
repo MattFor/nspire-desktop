@@ -603,6 +603,7 @@ impl Window {
 	fn menubar(recent: &gio::Menu, docs: &gio::Menu) -> gio::Menu {
 		let settings = section(&[
 			item("Document Settings...", "win.document-settings", None),
+			item("Keypad Options...", "win.keypad-options", None),
 			item("Preview Settings...", "win.preview-settings", None),
 			item("Page size Settings...", "win.page-size-settings", None),
 			item("Preferences...", "win.preferences", None),
@@ -877,6 +878,7 @@ impl Window {
 		self.add_action("new-handheld", |w| {
 			w.new_document_sized(nspire_doc::PageSize::Handheld);
 		});
+		self.add_action("keypad-options", prefs::keypad_options);
 		self.add_action("preview-settings", prefs::preview_settings);
 		self.add_action("page-size-settings", prefs::page_size_settings);
 		let zoom = self.config.borrow().zoom();
