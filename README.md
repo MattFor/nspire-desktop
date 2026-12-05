@@ -15,6 +15,7 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
 - Calculator pages with 2D math entry and templates, evaluated by Giac and shown in TI's forms.
 - Graphs pages that draw and trace functions in TI's colours, with TI's Window and Zoom items.
 - Lists & Spreadsheet pages with TI's cell entry, named columns and formulas.
+- Program Editor pages for TI-Basic programs, which the Calculator runs.
 - Notes pages with formatting and math boxes; Python pages run in a sandboxed MicroPython and show `ti_draw` and
   `ti_plotlib` drawings.
 - Lossless saving: what you did not edit is written back byte for byte. Other applications open read-only.
@@ -27,7 +28,7 @@ of TI's artwork, fonts or prose.
 
 - Graphs pages have no Analyze Graph, tables or other graph types than functions yet.
 - Lists & Spreadsheet pages have no Sort, statistics, Quick Graph, table view or data capture yet.
-- Geometry, Data & Statistics, the Program Editor and the rest cannot be edited.
+- Geometry, Data & Statistics and the rest cannot be edited.
 - Solve System, Derivative at a Point, the Differential Equation Solver and the Catalog's wizards are not available
   yet.
 - Utilities has no Libraries.

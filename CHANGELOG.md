@@ -79,6 +79,12 @@
   TI's keys; a named column is the list of that name. Formulas follow the cells and lists they read, also when
   rows move or another application stores the list. The menu has Go To, Recalculate, Select, Insert, Generate
   Sequence, Fill and the list functions.
+- Program Editor pages: Insert ▸ Program Editor ▸ New..., or key 9 on a new page, writes a TI-Basic program or
+  function with TI's header, line counter, auto-indent and colours. Check Syntax & Store (Ctrl+B) stores it or puts
+  the cursor on the error.
+- Calculator: programs and functions run from the entry line, with TI's Request, RequestStr and Text dialogs; Esc
+  breaks. Disp lines show above Done and are saved with the document. Library objects in `TI-Nspire/MyLib` are
+  called as `library\name` after Tools ▸ Refresh Libraries.
 - Python programs that use `ti_draw`, `ti_plotlib` or `ti_image` show their drawing in the Shell page; `get_key`
   and `get_mouse` read the keyboard and pointer there. F12 stops a running program.
 - Python editor: Check Syntax & Save (Ctrl+B) and Go to Shell. Python Shell: Rerun Last Program, Clear History,
