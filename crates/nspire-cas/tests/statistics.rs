@@ -2,9 +2,8 @@
 //!
 //! Every expected display below was produced by TI's own software (the oracle runs of `docs/editor-design.md`
 //! §9.2) for inputs written for these tests: the distributions, `OneVar`/`TwoVar`, the regressions with
-//! `stat.results`, every z/t test and interval, the proportion tests, χ² and the category/include rules. TI also
-//! lists an internal `stat.stat` function in `getVarInfo()`; this crate does not create it, so the expected
-//! listings leave it out. The exceptions are the `…_by_hand` tests, whose values were worked out from the textbook
+//! `stat.results`, every z/t test and interval, the proportion tests, χ² and the category/include rules, and
+//! `getVarInfo()` with TI's internal `stat.stat` function. The exceptions are the `…_by_hand` tests, whose values were worked out from the textbook
 //! formulas, and `iterative_fits_recover_exact_data`, whose values are the parameters of exact data.
 
 use nspire_cas::{Cas, GiacCas, locate_giac};
@@ -110,12 +109,12 @@ fn one_and_two_variable_statistics() {
 			("OneVar {1,2,3,4,5,6,7}", "Done"),
 			(
 				"getVarInfo()",
-				"[[stat.MaxX,\"NUM\",\"\",0][stat.MedianX,\"NUM\",\"\",0][stat.MinX,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.Q₁X,\"NUM\",\"\",0][stat.Q₃X,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.SSX,\"NUM\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.Σx,\"NUM\",\"\",0][stat.Σx²,\"NUM\",\"\",0][stat.σx,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
+				"[[stat.MaxX,\"NUM\",\"\",0][stat.MedianX,\"NUM\",\"\",0][stat.MinX,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.Q₁X,\"NUM\",\"\",0][stat.Q₃X,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.SSX,\"NUM\",\"\",0][stat.stat,\"FUNC\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.Σx,\"NUM\",\"\",0][stat.Σx²,\"NUM\",\"\",0][stat.σx,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
 			),
 			("TwoVar {1,2,3,4,5},{2,4,5,4,5}", "Done"),
 			(
 				"getVarInfo()",
-				"[[stat.MaxX,\"NUM\",\"\",0][stat.MaxY,\"NUM\",\"\",0][stat.MedianX,\"NUM\",\"\",0][stat.MedianY,\"NUM\",\"\",0][stat.MinX,\"NUM\",\"\",0][stat.MinY,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.Q₁X,\"NUM\",\"\",0][stat.Q₁Y,\"NUM\",\"\",0][stat.Q₃X,\"NUM\",\"\",0][stat.Q₃Y,\"NUM\",\"\",0][stat.r,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.SSX,\"NUM\",\"\",0][stat.SSY,\"NUM\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.sy,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.Σx,\"NUM\",\"\",0][stat.Σxy,\"NUM\",\"\",0][stat.Σx²,\"NUM\",\"\",0][stat.Σy,\"NUM\",\"\",0][stat.Σy²,\"NUM\",\"\",0][stat.σx,\"NUM\",\"\",0][stat.σy,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0][stat.\u{F004},\"NUM\",\"\",0]]",
+				"[[stat.MaxX,\"NUM\",\"\",0][stat.MaxY,\"NUM\",\"\",0][stat.MedianX,\"NUM\",\"\",0][stat.MedianY,\"NUM\",\"\",0][stat.MinX,\"NUM\",\"\",0][stat.MinY,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.Q₁X,\"NUM\",\"\",0][stat.Q₁Y,\"NUM\",\"\",0][stat.Q₃X,\"NUM\",\"\",0][stat.Q₃Y,\"NUM\",\"\",0][stat.r,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.SSX,\"NUM\",\"\",0][stat.SSY,\"NUM\",\"\",0][stat.stat,\"FUNC\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.sy,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.Σx,\"NUM\",\"\",0][stat.Σxy,\"NUM\",\"\",0][stat.Σx²,\"NUM\",\"\",0][stat.Σy,\"NUM\",\"\",0][stat.Σy²,\"NUM\",\"\",0][stat.σx,\"NUM\",\"\",0][stat.σy,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0][stat.\u{F004},\"NUM\",\"\",0]]",
 			),
 		],
 	);
@@ -196,7 +195,7 @@ fn one_sample_tests_and_intervals() {
 			),
 			(
 				"getVarInfo()",
-				"[[stat.n,\"NUM\",\"\",0][stat.PVal,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.z,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
+				"[[stat.n,\"NUM\",\"\",0][stat.PVal,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.stat,\"FUNC\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.z,\"NUM\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
 			),
 			("zTest 0.5,1,0.7,20,1", "Done"),
 			(
@@ -225,7 +224,7 @@ fn one_sample_tests_and_intervals() {
 			),
 			(
 				"getVarInfo()",
-				"[[stat.CLower,\"NUM\",\"\",0][stat.CUpper,\"NUM\",\"\",0][stat.df,\"NUM\",\"\",0][stat.ME,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
+				"[[stat.CLower,\"NUM\",\"\",0][stat.CUpper,\"NUM\",\"\",0][stat.df,\"NUM\",\"\",0][stat.ME,\"NUM\",\"\",0][stat.n,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.stat,\"FUNC\",\"\",0][stat.sx,\"NUM\",\"\",0][stat.values,\"MAT\",\"\",0][stat.\u{F003},\"NUM\",\"\",0]]",
 			),
 		],
 	);
@@ -317,7 +316,7 @@ fn proportion_tests_and_intervals() {
 			),
 			(
 				"getVarInfo()",
-				"[[stat.n1,\"NUM\",\"\",0][stat.n2,\"NUM\",\"\",0][stat.PVal,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.values,\"MAT\",\"\",0][stat.z,\"NUM\",\"\",0][stat.\u{F044},\"NUM\",\"\",0][stat.\u{F044}1,\"NUM\",\"\",0][stat.\u{F044}2,\"NUM\",\"\",0]]",
+				"[[stat.n1,\"NUM\",\"\",0][stat.n2,\"NUM\",\"\",0][stat.PVal,\"NUM\",\"\",0][stat.results,\"MAT\",\"\",0][stat.stat,\"FUNC\",\"\",0][stat.values,\"MAT\",\"\",0][stat.z,\"NUM\",\"\",0][stat.\u{F044},\"NUM\",\"\",0][stat.\u{F044}1,\"NUM\",\"\",0][stat.\u{F044}2,\"NUM\",\"\",0]]",
 			),
 		],
 	);

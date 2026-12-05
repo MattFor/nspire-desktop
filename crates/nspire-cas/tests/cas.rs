@@ -441,6 +441,39 @@ fn guide_style_extras() {
 }
 
 #[test]
+fn inverse_hyperbolic_functions() {
+	if !giac() {
+		return;
+	}
+	// TI keeps sinh⁻¹ and cosh⁻¹ of an exact number, writes csch⁻¹ and sech⁻¹ through them, and gives each list
+	// element its own exactness and branch.
+	session(
+		&DisplaySettings::default(),
+		&[
+			("sinh⁻¹(3)", "sinh⁻¹(3)"),
+			("csch⁻¹(1)", "sinh⁻¹(1)"),
+			("sinh⁻¹({0,1.5,2})", "{0,1.19476,sinh⁻¹(2)}"),
+			("cosh⁻¹({1,2.5,4})", "{0,1.5668,cosh⁻¹(4)}"),
+			("csch⁻¹({2,0.5})", "{sinh⁻¹(1/2),1.44364}"),
+			("coth⁻¹({-3,5})", "{(-ln(2))/2,(ln(3/2))/2}"),
+			("approx(sinh⁻¹(3))", "1.81845"),
+			("sinh⁻¹(3)*2.", "3.63689"),
+			("cosh⁻¹(1/2)", "Error: Non-real result"),
+		],
+	);
+	session(
+		&DisplaySettings {
+			complex: ComplexFormat::Rectangular,
+			..DisplaySettings::default()
+		},
+		&[
+			("tanh⁻¹({1,3})", "{undef,(ln(2))/2-π/2*@i}"),
+			("sech⁻¹(-2)", "(2*π)/3*@i"),
+		],
+	);
+}
+
+#[test]
 fn send_without_a_hub() {
 	// No hub: Send answers Done and keeps the text it would send, eval(…) parts filled in.
 	let mut cas = GiacCas::with_program(None);

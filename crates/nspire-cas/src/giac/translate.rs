@@ -535,7 +535,7 @@ impl<'a> Translator<'a> {
 				_ => format!("(ln({})/ln({}))", arg(0)?, arg(1)?),
 			},
 			"lim" => format!("limit({all})"),
-			"approx" => format!("evalf({all})"),
+			"approx" => format!("ap__({all})"),
 			"ceiling" => format!("ceil({all})"),
 			"int" => format!("floor({all})"),
 			"intdiv" => format!("iPart(({})/({}))", arg(0)?, arg(1)?),
@@ -682,15 +682,26 @@ impl<'a> Translator<'a> {
 		let [x] = args else {
 			return Err(CasError::ti(if args.is_empty() { 930 } else { 940 }));
 		};
+		// Each list element keeps its own exactness and branch.
+		if let MathNode::List(items) = x {
+			let parts = items
+				.iter()
+				.map(|i| self.inverse_trig(name, base, std::slice::from_ref(i)))
+				.collect::<Result<Vec<_>, _>>()?;
+			return Ok(format!("{{{}}}", parts.join(",")));
+		}
 		let x = if is_square(x) {
 			format!("evalf({})", self.expr(x)?)
 		} else {
 			self.expr(x)?
 		};
 		// Giac leaves acsch, asech, acoth, asec, acsc unevaluated: use the reciprocal identities.
+		// TI keeps sinh⁻¹ and cosh⁻¹ of an exact number (sinh⁻¹(3), not Giac's ln form): ah__, ch__.
 		let call = match base {
-			"csch" => format!("asinh(1/({x}))"),
-			"sech" => format!("acosh(1/({x}))"),
+			"sinh" => format!("ah__({x})"),
+			"cosh" => format!("ch__({x})"),
+			"csch" => format!("ah__(1/({x}))"),
+			"sech" => format!("ch__(1/({x}))"),
 			"coth" => format!("atanh(1/({x}))"),
 			// TI's branch: tanh⁻¹(x) for real |x|>1 has imaginary part −π/2 (x>1), undef at ±1.
 			"tanh" => format!("ath__({x})"),

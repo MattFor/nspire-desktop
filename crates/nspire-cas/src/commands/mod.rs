@@ -337,7 +337,12 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			if !args.is_empty() {
 				return Err(CasError::Unsupported("getVarInfo of a library".into()));
 			}
-			let vars = host.variables();
+			let mut vars = host.variables();
+			// TI's statistics commands also leave their internal helper stat.stat, a function.
+			if let Some(k) = vars.iter().position(|(n, _, _)| n.eq_ignore_ascii_case("stat.results")) {
+				let at = k + vars[k..].partition_point(|(n, _, _)| n.to_ascii_lowercase().as_str() < "stat.stat");
+				vars.insert(at, ("stat.stat".into(), "FUNC", false));
+			}
 			if vars.is_empty() {
 				return Ok(Some(MathNode::Str("NONE".into())));
 			}

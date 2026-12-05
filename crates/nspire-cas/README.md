@@ -68,17 +68,16 @@ software):
   session is one problem, as TI ran it.
 
 | Run (reference guide)                              | identical  | right value, other form | wrong     | error     | unmapped  |
-| -------------------------------------------------- | ---------- | ----------------------- | --------- | --------- | --------- |
+|----------------------------------------------------|------------|-------------------------|-----------|-----------|-----------|
 | Study prototype (translator → Giac TI mode, run C) | 36.4 %     | 15.7 %                  | 25.9 %    | 8.0 %     | 14.0 %    |
 | This crate, first working pipeline                 | 46.0 %     | 1.2 %¹                  | 35.5 %    | 8.7 %     | 8.5 %     |
 | This crate, round 1                                | 74.3 %     | 9.8 %                   | 10.4 %    | 2.7 %     | 2.8 %     |
-| **This crate, now** (Giac 2.0.0-21)                | **83.3 %** | **9.9 %**               | **4.7 %** | **1.1 %** | **1.0 %** |
+| **This crate, now** (Giac 2.0.0-21)                | **83.8 %** | **9.5 %**               | **4.7 %** | **1.1 %** | **1.0 %** |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-**Identical or right value: 93.2 %** of the reference guide (2026-11-28). The TI oracle set (363 rows since
-2026-11-28): **95.3 % identical, 98.6 % identical or right value**; the 265 rows it had before score 94.3 % and
-98.1 %, the 98 newer ones 98.0 % and 100 %. The newer rows cover what the set lacked: the statistics commands
+**Identical or right value: 93.3 %** of the reference guide (2026-12-05). The TI oracle set (363 rows since
+2026-11-28): **97.2 % identical, 100 % identical or right value**. Its 98 rows of 2026-11-28 cover what the set lacked: the statistics commands
 without a guide example, `corrMat`, unit arithmetic (`5_m+30_cm`), and relations TI leaves unevaluated (`x≠2`,
 `system(…)`). Of the iterative fits, `SinReg`'s row is an exact fit; `Logistic` and `LogisticD` agree with TI in
 all six digits shown, on data they do not fit exactly.
@@ -87,13 +86,15 @@ all six digits shown, on data they do not fit exactly.
 TI's private-use ₙ, `SSX := Σ(x-x̄)²`, the "Alternate Hyp" row, σ shown but not stored, `x̄Diff`, `p̂`), the `stat.*`
 names (`stat.Q₁X`, `stat.x̄`, `stat.p̂1`; Σx and σx are different variables), a new statistics command deleting the
 previous `stat.*`, `stat.RegEqn` as a function of x, `ResidTrans`, `stat.values` with 14-digit lists,
-`getVarInfo()` sorted by name with an empty library column, CpY defaulting to 1, TI's `F` (U+F021) in `FPdf`,
+`getVarInfo()` sorted by name with an empty library column and TI's internal `stat.stat` function after a
+statistics command, CpY defaulting to 1, TI's `F` (U+F021) in `FPdf`,
 "Variable is locked.", `Lock` of an undefined name, `Send` without a hub (`Done`, text in `iostr.SendAns`), arbitrary
 constants numbered through the problem (`c1, c2`, then `c3`), `3≤x≤4` chains, `cSolve` listing non-real solutions
 first with the real part leading (`−1/2+√(3)/2*𝒊`), TI's `F` (U+F021) in the F statistic's label and in the stored
 name of `FTest_2Samp`, unit results in SI units (`6.*_J`, `2.99792E8*(_m/_s)`), `x≠2` and `system(…)` left
 unevaluated, the order of factors and terms (`cos(θ)*r`, `ℯ^x*sin(x)`, `cos(x)+√(3)`, `x+y^2`), "Non-real result"
-for `ln` of a list (the guide's "Non-real calculation" is outdated), `▶DMS` without zero seconds.
+for `ln` of a list (the guide's "Non-real calculation" is outdated), `▶DMS` without zero seconds, `sinh⁻¹(3)`
+and `csch⁻¹(1)` kept as `sinh⁻¹(…)`.
 
 **What Giac cannot reach, and why:**
 
@@ -104,8 +105,7 @@ for `ln` of a list (the guide's "Non-real calculation" is outdated), `▶DMS` wi
 - Numeric factoring in Auto mode (`factor(x^5+4*x^4+…,x)` → real linear and quadratic factors): Giac factors over
   the rationals only.
 - `-(x-y)` and similar unexpanded negations: Giac normalises the input before the layer sees it.
-- TI's display of list results that mix exactness inside one element (`log({-3,1.2,5},10)`), and its internal
-  `stat.stat` helper in `getVarInfo()`.
+- TI's display of list results that mix exactness inside one element (`log({-3,1.2,5},10)`).
 - Not this crate: TI writes the seconds of `▶DMS` as two apostrophes (`45.''`), `nspire-math`'s printer as `"`.
 - The guide itself: `amortTbl`'s example predates TI 6.3's CpY default; some rows use `i` where the image shows TI's
   imaginary unit; hub rows (`Get`) need hardware.
@@ -123,8 +123,8 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
 - Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
-- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (83 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (95 %). Raise them as the layer improves, and look at the report first after a
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (83.5 %) or
+  `MIN_ORACLE_IDENTICAL_PERCENT` (96.5 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests

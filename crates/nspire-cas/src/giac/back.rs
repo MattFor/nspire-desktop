@@ -273,6 +273,11 @@ impl Back<'_> {
 			},
 			"!" | "factorial" => MathNode::postfix(PostfixOp::Factorial, one()?),
 			"of" => match args {
+				// The prelude's unevaluated sinh⁻¹ and cosh⁻¹ of an exact number.
+				[Tree::Ident(f), x] if f == "ah__" || f == "ch__" => MathNode::call(
+					if f == "ah__" { "sinh\u{F005}" } else { "cosh\u{F005}" },
+					vec![conv(x)?],
+				),
 				[Tree::Ident(f), rest] => {
 					let f = demangle(f).ok_or_else(|| odd(f))?;
 					let args = match rest {
