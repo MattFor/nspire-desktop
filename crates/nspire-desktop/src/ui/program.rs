@@ -245,13 +245,18 @@ pub async fn new_program(tab: super::editor::DocTab) {
 		2 => Some(LibraryAccess::Public),
 		_ => None,
 	};
-	if access.is_some() {
-		let pane = tab.active_pane();
-		tab.apply(nspire_doc::Edit::Program {
-			pane,
-			edit: nspire_doc::apps::ProgramEdit::SetAccess(access),
-		});
-	}
+	// TI stores the new, empty program at once (one empty body line); its header then shows no `*`.
+	let pane = tab.active_pane();
+	let edits = [
+		ProgramEdit::SetAccess(access),
+		ProgramEdit::SetBody {
+			params: String::new(),
+			body: vec![String::new()],
+		},
+		ProgramEdit::Store,
+	];
+	let edits = edits.into_iter().map(|edit| Edit::Program { pane, edit }).collect();
+	tab.transaction("New Program", edits, None, false);
 }
 
 /// Typing is stored after this pause.
@@ -436,7 +441,7 @@ impl ProgramView {
 		use gdk::Key;
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		match key {
-			Key::b | Key::B if ctrl => self.check(true),
+			Key::b | Key::B if ctrl => _ = self.check(true),
 			Key::r | Key::R if ctrl => self.run(),
 			Key::t | Key::T if ctrl => self.toggle_comment(),
 			Key::Return | Key::KP_Enter if !ctrl && self.view.has_focus() && self.view.is_editable() => self.new_line(),
@@ -448,11 +453,8 @@ impl ProgramView {
 	/// The body lines as typed.
 	pub fn body(&self) -> Vec<String> {
 		let (s, e) = self.buffer.bounds();
-		let text = self.buffer.text(&s, &e, false);
-		if text.is_empty() {
-			return Vec::new();
-		}
-		text.split('\n').map(str::to_owned).collect()
+		// An empty editor is one empty line, as TI stores it.
+		self.buffer.text(&s, &e, false).split('\n').map(str::to_owned).collect()
 	}
 
 	/// The program buffer (tests type through it).
@@ -617,14 +619,14 @@ impl ProgramView {
 	}
 
 	/// Check Syntax & Store (Ctrl+B), or Check Syntax alone: TI's message with the cursor on the line, else the
-	/// definition goes to the problem's variables.
-	pub fn check(&self, store: bool) {
-		let Some(tab) = self.tab.upgrade() else { return };
+	/// definition goes to the problem's variables. `true` when the program passed (and was stored).
+	pub fn check(&self, store: bool) -> bool {
+		let Some(tab) = self.tab.upgrade() else { return false };
 		if tab.is_read_only() {
-			return;
+			return false;
 		}
 		self.flush();
-		let Some(w) = tab.window() else { return };
+		let Some(w) = tab.window() else { return false };
 		match nspire_basic::compile(&self.body()) {
 			Err(e) => {
 				if let Some(it) = e
@@ -640,16 +642,22 @@ impl ProgramView {
 				let message = e.error.display();
 				let message = message.strip_prefix("Error: ").unwrap_or(&message).to_owned();
 				super::dialogs::show_error(w.win.upcast_ref(), message);
+				false
 			}
-			Ok(_) if !store => self.header.set_label(&format!("{}: No syntax errors found", self.name)),
+			Ok(_) if !store => {
+				self.header.set_label(&format!("{}: No syntax errors found", self.name));
+				true
+			}
 			Ok(_) => {
 				let edit = Edit::Program {
 					pane: self.pane,
 					edit: ProgramEdit::Store,
 				};
-				if tab.apply_from(edit, Some(self.pane)) {
+				let stored = tab.apply_from(edit, Some(self.pane));
+				if stored {
 					self.header.set_label(&format!("\"{}\" stored successfully", self.name));
 				}
+				stored
 			}
 		}
 	}
@@ -657,7 +665,9 @@ impl ProgramView {
 	/// Run (Ctrl+R): stores the program, then puts `name()` on the entry line of the page's Calculator, or of a
 	/// Calculator added on the next page.
 	pub fn run(&self) {
-		self.check(true);
+		if !self.check(true) {
+			return;
+		}
 		let Some(tab) = self.tab.upgrade() else { return };
 		let calc = tab.program_view().1.or_else(|| {
 			tab.insert_app(nspire_doc::NewApp::Calculator);

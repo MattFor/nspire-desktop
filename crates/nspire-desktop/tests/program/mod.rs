@@ -22,6 +22,11 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	c.wait("Program Editor", || t.program_view().0.is_some())?;
 	let v = t.program_view().0.ok_or("program")?;
 	let all = texts(v.root.upcast_ref()).join("\n");
+	// Stored at once, as TI does: no `*`, and the variable exists.
+	check(
+		!all.contains("*squares") && t.doc.borrow().problem(0).is_ok_and(|p| p.variable("squares").is_some()),
+		|| all.clone(),
+	)?;
 	check(all.contains("<b>squares</b>(") && all.contains("EndPrgm"), || {
 		all.clone()
 	})?;
@@ -52,7 +57,11 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	check(all.contains("4/4"), || all.clone())?;
 	w.activate("program-store");
 	c.wait("stored", || {
-		t.doc.borrow().problem(0).is_ok_and(|p| p.variable("squares").is_some())
+		t.doc.borrow().problem(0).is_ok_and(|p| {
+			p.variable("squares")
+				.and_then(|v| v.body_lines())
+				.is_some_and(|b| b.len() == 4)
+		})
 	})?;
 	c.h.shot("60-program-editor.png")?;
 	w.activate("program-run");

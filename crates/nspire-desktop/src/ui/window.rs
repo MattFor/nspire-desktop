@@ -1023,8 +1023,11 @@ impl Window {
 			w.spawn(|_| super::program::new_program(t));
 		});
 		for (name, run) in [
-			("program-store", (|v| v.check(true)) as fn(&super::program::ProgramView)),
-			("program-check", |v| v.check(false)),
+			(
+				"program-store",
+				(|v| _ = v.check(true)) as fn(&super::program::ProgramView),
+			),
+			("program-check", |v| _ = v.check(false)),
 			("program-run", |v| v.run()),
 			("program-comment", |v| v.toggle_comment()),
 		] {
