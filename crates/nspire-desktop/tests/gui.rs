@@ -3952,6 +3952,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_corpus", editor_corpus),
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),
+		("utilities_catalog", utilities::utilities_catalog),
 		("frame_zoom", frame::frame_zoom),
 		("qa_hostile_documents", qa::hostile_documents),
 	];

@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_doc::NewApp;
 
-use super::{Ctx, calc_keys, check, find_named, focus_main, type_keys};
+use super::{Ctx, calc_keys, check, find_label, find_named, focus_main, type_keys};
 
 /// Math Templates: TI's grid of equal icons, 7 to a row, each field a box that reads at once.
 pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
@@ -74,6 +74,70 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 	check(items.0.len() == cells.len(), || format!("{items:?}"))?;
 	c.h.shot("utilities-keypad-templates.png")?;
 	key("esc")?.emit_clicked();
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Catalog: TI's wand marks entries with a wizard; the selected entry's syntax shows in the box below, as does
+/// the selected template's name.
+pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.show_toolbox("utilities");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	let named = |name: &str| find_named(root, name).ok_or_else(|| format!("no {name}"));
+	// A closed expander holds its list outside the widget tree.
+	let catalog = find_label(root, "Catalog")
+		.and_then(|l| l.ancestor(gtk::Expander::static_type()))
+		.and_downcast::<gtk::Expander>()
+		.ok_or("Catalog bar")?;
+	catalog.set_expanded(true);
+	c.h.pump(200);
+	let row = |name: &str| {
+		named(name)?
+			.downcast::<gtk::ListBoxRow>()
+			.map_err(|_| format!("{name} is no row"))
+	};
+	check(
+		find_named(&row("catalog-ANOVA")?.upcast(), "wizard-mark").is_some(),
+		|| "ANOVA has no wand".into(),
+	)?;
+	check(
+		find_named(&row("catalog-abs(")?.upcast(), "wizard-mark").is_none(),
+		|| "abs( has a wand".into(),
+	)?;
+	let help = named("catalog-help")?
+		.downcast::<gtk::Label>()
+		.map_err(|_| "help box")?;
+	let list = row("catalog-abs(")?
+		.parent()
+		.and_downcast::<gtk::ListBox>()
+		.ok_or("list")?;
+	list.select_row(Some(&row("catalog-ANOVA")?));
+	row("catalog-ANOVA")?.grab_focus();
+	c.h.pump(200);
+	check(help.text().starts_with("ANOVA List1"), || help.text().to_string())?;
+	c.h.shot("utilities-catalog.png")?;
+	// The Math Templates box names the selected template.
+	let grid = named("template-21")?
+		.parent()
+		.and_downcast::<gtk::FlowBox>()
+		.ok_or("grid")?;
+	grid.select_child(
+		&named("template-21")?
+			.downcast::<gtk::FlowBoxChild>()
+			.map_err(|_| "cell")?,
+	);
+	let name = named("templates-help")?
+		.downcast::<gtk::Label>()
+		.map_err(|_| "templates box")?
+		.text();
+	check(name == "definite integral", || name.to_string())?;
+	catalog.set_expanded(false);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

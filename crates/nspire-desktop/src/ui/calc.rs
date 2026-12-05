@@ -68,7 +68,11 @@ pub fn catalog_bars() -> [gtk::Widget; 3] {
 fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: bool) -> gtk::Widget {
 	let list = gtk::ListBox::new();
 	list.set_activate_on_single_click(false);
+	list.add_css_class("utilities-list");
+	// TI marks entries with a wizard; the other names line up with them.
+	let wands = rows.iter().any(|r| r.wizard);
 	let mut inserts: Vec<Option<String>> = Vec::new();
+	let mut syntaxes: Vec<String> = Vec::new();
 	let mut category = String::new();
 	let heading = |text: &str, margin: i32| {
 		let head = gtk::Label::builder()
@@ -91,10 +95,12 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 			if !first.is_empty() && category.split(" ▸ ").next() != Some(first) {
 				list.append(&heading(first, 4));
 				inserts.push(None);
+				syntaxes.push(String::new());
 			}
 			if !second.is_empty() {
 				list.append(&heading(second, 16));
 				inserts.push(None);
+				syntaxes.push(String::new());
 			}
 			category.clone_from(&r.category);
 		}
@@ -103,6 +109,10 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 		line.set_margin_end(8);
 		// TI's private-use characters (ℯ, 𝒊, ᴇ, …) have no glyph in ordinary fonts.
 		let shown = nspire_math::chars::to_unicode;
+		if wands {
+			line.set_spacing(4);
+			line.append(&super::mathview::wizard_mark(r.wizard));
+		}
 		line.append(
 			&gtk::Label::builder()
 				.label(shown(&r.name))
@@ -127,7 +137,15 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 		}
 		list.append(&row);
 		inserts.push(Some(r.insert).filter(|i| !i.is_empty()));
+		syntaxes.push(shown(&r.syntax));
 	}
+	// TI shows the selected entry's syntax in a box below the list.
+	let help = super::mathview::help_box(&format!("{}help", if prefix.is_empty() { "units-" } else { prefix }));
+	let h = help.clone();
+	list.connect_row_selected(move |_, row| {
+		let i = row.and_then(|r| usize::try_from(r.index()).ok());
+		h.set_text(i.and_then(|i| syntaxes.get(i)).map_or("", String::as_str));
+	});
 	list.connect_row_activated(move |l, row| {
 		if let Some(Some(text)) = usize::try_from(row.index()).ok().and_then(|i| inserts.get(i)) {
 			// Disabled unless a Calculator or Notes page of an editable document is active.
@@ -145,7 +163,15 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 				.build(),
 		);
 	}
-	content.append(&list);
+	// As in TI the list scrolls on its own, so the box under it stays in view.
+	content.append(
+		&gtk::ScrolledWindow::builder()
+			.child(&list)
+			.hscrollbar_policy(gtk::PolicyType::Never)
+			.min_content_height(280)
+			.build(),
+	);
+	content.append(&help);
 	gtk::Expander::builder()
 		.label(title)
 		.expanded(describe)

@@ -1353,8 +1353,36 @@ Observed 2026-12-05 in 6.3 **[TI]** and compared with Nspire Desktop in Adwaita-
   `a₁`. Tab and Right both move from the base to the subscript. A letter in the subscript was not tried.
 
 Nspire Desktop draws its own icons from the 2D layout (`nspire_math::layout::layout_icon`): solid near-square
-fields, bold text, strokes on whole pixels, each template shrunk to fit one cell size. Not done yet: the name box,
-the dashed entry-line fields, the `log` and nth-derivative icon forms.
+fields, bold text, strokes on whole pixels, each template shrunk to fit one cell size. Not done yet: the dashed
+entry-line fields, the `log` and nth-derivative icon forms.
+
+#### 12.9.2 The other Utilities sections
+
+Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
+
+- **Accordion.** One section is open at a time. The bars of the sections above it stay at the top, the bars
+  below it go to the bottom. Every section has the checkbox `Wizards On` and, under it, a box that shows the
+  selected entry's name, syntax or description.
+- **Catalog.** The list scrolls on its own. A click shows the entry's full syntax text in the box, explanation
+  lines too (`ANOVA List1, List2 [,… [,List20]] [,Flag]`, then `Flag=0 for Data, Flag=1 for Stats`). With
+  `Wizards On` checked, a double-click on `ANOVA` opens an in-page dialog `ANOVA`: `Data Input Method:`
+  (`Data`, a ▸ picker), `Number of Groups:` (spin field, `2`), `OK`, `Cancel`.
+- **Math Operators.** Each category is a collapsed button with a ▾ mark. Opened, it lists its entries indented,
+  then its second-level categories as buttons of their own (`Number` ▸ `Convert to Decimal` … `Remainder`, then
+  `Fraction Tools`, `Number Tools`, `Complex Number Tools`).
+- **Unit Conversions.** At the top `Conversion Assistant` with an `Open` button and `Conversion Symbol (▶)` with
+  an `Insert` button; then the categories as collapsed buttons. An opened category lists only the unit names
+  (`_c`, `_Cc`, …); the description shows in the box.
+- **Libraries.** `Refresh Libraries` at the top, then one collapsed button per library: `Current Problem`, then
+  the libraries in MyLib (`linalgcas`, `numtheory` on this install).
+- **Symbols.** A grid of characters, 7 to a row, about 529 cells. It starts with the most used math characters
+  (`π`, `ℯ`, `𝒊`, the EE mark, `∞`, `θ`, `→`, `_`, `▶`, `°`, the radian and gradian marks, `'`, `∠`, `=`, `≠`, …),
+  then Greek, arrows, shapes, currency and math operators, TI's own icons, digits, then `A`-`Z` and `a`-`z`.
+
+Nspire Desktop now has the wand mark (its own drawing: a stick with a spark), the box under the Catalog, Math
+Operators and Unit Conversions lists and under the Math Templates grid, and lists that scroll on their own. Not
+done: the accordion, `Wizards On` and the wizards, the collapsed category buttons, the Unit Conversions buttons,
+Symbols, Libraries.
 
 ### 12.10 Finance Solver
 

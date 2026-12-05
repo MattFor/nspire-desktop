@@ -715,15 +715,69 @@ pub fn template_palette() -> gtk::Widget {
 		.margin_start(4)
 		.css_classes(["dim-label"])
 		.build();
+	// TI shows the selected template's name in a box below the grid.
+	let help = help_box("templates-help");
+	let h = help.clone();
+	flow.connect_selected_children_changed(move |f| {
+		let name = f.selected_children().first().and_then(WidgetExt::tooltip_text);
+		h.set_text(name.as_deref().unwrap_or(""));
+	});
 	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
 	content.append(&hint);
 	content.append(&flow);
+	content.append(&help);
 	gtk::Expander::builder()
 		.label("Math Templates")
 		.expanded(true)
 		.child(&content)
 		.build()
 		.upcast()
+}
+
+/// The box under a Utilities list that shows the selected entry's name or syntax, named `name`.
+pub(crate) fn help_box(name: &str) -> gtk::Label {
+	let l = gtk::Label::builder()
+		.xalign(0.0)
+		.yalign(0.0)
+		.wrap(true)
+		.wrap_mode(pango::WrapMode::WordChar)
+		.css_classes(["utilities-help"])
+		.build();
+	l.set_widget_name(name);
+	l
+}
+
+/// TI's marker for a Catalog entry with a wizard, drawn as a wand with a spark at its tip; `false` gives an empty
+/// slot of the same width, so the names line up.
+pub(crate) fn wizard_mark(wizard: bool) -> gtk::Widget {
+	let a = gtk::DrawingArea::builder()
+		.content_width(14)
+		.content_height(14)
+		.valign(gtk::Align::Center)
+		.build();
+	if !wizard {
+		return a.upcast();
+	}
+	a.set_widget_name("wizard-mark");
+	a.update_property(&[gtk::accessible::Property::Label("Wizard")]);
+	a.set_draw_func(|a, cr, w, h| {
+		let c = a.color();
+		cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), c.alpha().into());
+		let (w, h) = (f64::from(w), f64::from(h));
+		cr.set_line_width(2.0);
+		cr.move_to(1.5, h - 1.5);
+		cr.line_to(w * 0.6, h * 0.4);
+		let _ = cr.stroke();
+		let (x, y, r) = (w * 0.75, h * 0.25, w * 0.22);
+		cr.set_line_width(1.0);
+		for (dx, dy) in [(1.0, 0.0), (0.0, 1.0), (0.7, 0.7), (0.7, -0.7)] {
+			let k = if dx * dy == 0.0 { 1.0 } else { 0.6 };
+			cr.move_to(x - dx * r * k, y - dy * r * k);
+			cr.line_to(x + dx * r * k, y + dy * r * k);
+		}
+		let _ = cr.stroke();
+	});
+	a.upcast()
 }
 
 /// Ask for a template's size in TI's wizard dialog: (pieces, equations or rows; columns). `None` when cancelled.
