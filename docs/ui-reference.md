@@ -2254,7 +2254,45 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
 
 **Evaluate & Replace** **[TI]** (Notes `Actions`): the selection in a math box, or the whole box without one, is
 replaced by its result, which is left selected. The box keeps no result (`<out><err>0</err></out>`): `2+3` becomes
+
+### 12.18 Data & Statistics
+
+=======
 `5`, `1+2·3` with `2·3` selected becomes `1+6`.
+
+### 12.18 Data & Statistics
+
+=======
+
+### 12.18 Data & Statistics
+
+Observed 2026-12-05 on a Handheld page with default settings, with three lists stored from a Calculator page
+(`num2` numeric, `zcat` of strings). Labels as shown; `▸` opens a submenu; the items enabled depend on the plot.
+Strings: `[str: phoenix/dtst]`. Saved forms: `tns-format.md` §7.8.
+
+**Menu [TI].**
+
+- `1:Plot Type`: `1:Dot Plot`, `2:Box Plot`, `3:Histogram`, `4:Normal Probability Plot`, —, `5:Scatter Plot`,
+  `6:XY Line Plot`, —, `7:Dot Chart`, `8:Bar Chart`, `9:Pie Chart`. Each item has a small picture of its plot.
+- `2:Plot Properties`: `1:Connect Data Points`, `2:Histogram Properties ▸` (`1:Histogram Scale ▸`, `2:Bin
+  Settings ▸`), `3:Extend Box Plot Whiskers`, `4:Show All Labels`, —, `5:Add X Variable`, `6:Add X Summary List`,
+  `7:Remove X Variable`, `8:Add Y Variable`, `9:Add Y Summary List`, `A:Remove Y Variable`, —, `B:Force
+  Categorical X` (`Force Numeric X` for a string list), `C:Force Numeric Y`, `D:Split Categories by Variable`,
+  `E:Remove Split Variable`, —, `F:Clear All`.
+- `3:Actions`: `1:Remove`, `2:Hide Text`, `3:Insert Text`, `4:Insert Slider`, `5:Select All Points`, `6:Select
+  Image`, `7:Sort ▸`.
+- `4:Analyze`: `1:Remove`, —, `2:Add Movable Line`, `3:Lock Intercept at Zero`, `4:Plot Function`, `5:Shade Under
+  Function`, `6:Regression ▸`, `7:Residuals ▸`, —, `8:Plot Value`, `9:Show Normal PDF`, `A:Graph Trace`.
+- `5:Window/Zoom`: `1:Window Settings...`, `2:Zoom – Data`, `3:Zoom – In`, `4:Zoom – Out`.
+- `6:Settings...`: `1:Settings...`.
+
+**The page [TI].** A new page without lists in the problem shows `No lists in this problem` and `Click to add
+variable` under the horizontal axis and, turned bottom to top, beside the vertical one. Once the problem has
+lists, the page shows the case plot: one dot per case at a random place, labelled with its value of the caption
+list (`Caption: zcat` at the top left). A click on `Click to add variable` lists the problem's lists by name, each
+with a list icon, the first selected; without lists it holds only `<none>`. A numeric list on the horizontal axis gives a dot plot: blue dots with a
+black edge, equal values stacked, light grey grid lines at the ticks, the name boxed under the axis. A string
+list on the vertical axis of a numeric plot splits the plot by category, one row each.
 
 ## 13. Recommendation
 

@@ -1,32 +1,8 @@
-//! Read-only views of the applications whose XML is only partly decoded (spec sections 7.8–7.10): enough for
+//! Read-only views of the applications whose XML is only partly decoded (spec sections 7.9 and 7.10): enough for
 //! a preview and for the dependency graph. Their XML is never rewritten, so it survives every edit unchanged.
 
 use super::notes::r2d_plain_text;
 use crate::xml::{Element, Ns};
-
-/// Data & Statistics (`TI.DataGrapher`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DataStats {
-	/// The variable on the x axis.
-	pub x: Option<String>,
-	/// The variable on the y axis.
-	pub y: Option<String>,
-	/// The plots.
-	pub plots: Vec<Plot>,
-	/// Variables of the data source (`DG_DATASRC`).
-	pub attributes: Vec<String>,
-}
-
-/// One plot of a Data & Statistics page.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plot {
-	/// `PlotType`, as written.
-	pub kind: Option<String>,
-	/// `Caption`.
-	pub caption: Option<String>,
-	/// Expressions of overlaid functions (`LinRegMx  x,y`).
-	pub expressions: Vec<String>,
-}
 
 /// Question (`TI.QuestionApp`). Correct answers are part of the view; the UI hides them by default.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,33 +54,6 @@ pub(super) fn all_named<'e>(e: &'e Element, local: &str, out: &mut Vec<&'e Eleme
 			out.push(c);
 		}
 		all_named(c, local, out);
-	}
-}
-
-pub(crate) fn data_stats(w: &Element, ns: &Ns) -> DataStats {
-	let root = ns.child(w, "DG_WIDGET");
-	let graph = root.and_then(|r| ns.child(r, "DG_GRAPH"));
-	let mut plots = Vec::new();
-	if let Some(g) = graph {
-		for p in ns.children(g, "DG_PLOT") {
-			let mut exprs = Vec::new();
-			all_named(p, "Expression", &mut exprs);
-			plots.push(Plot {
-				kind: ns.text(p, "PlotType"),
-				caption: ns.text(p, "Caption"),
-				expressions: exprs.into_iter().map(Element::text).collect(),
-			});
-		}
-	}
-	let mut attrs = Vec::new();
-	if let Some(src) = root.and_then(|r| ns.child(r, "DG_DATASRC")) {
-		all_named(src, "AttrName", &mut attrs);
-	}
-	DataStats {
-		x: graph.and_then(|g| ns.text(g, "XAttr")),
-		y: graph.and_then(|g| ns.text(g, "YAttr")),
-		plots,
-		attributes: attrs.into_iter().map(Element::text).collect(),
 	}
 }
 

@@ -1,0 +1,627 @@
+//! Data & Statistics (`TI.DataGrapher`, tns-format 7.8): the variables on the axes, the plot type and the axis
+//! ranges of a page, read from `dg:DG_WIDGET`, and the edit that plots variables the way TI 6.3 writes the page.
+//! Elements the edit does not know keep their XML.
+
+use super::readonly::all_named;
+use crate::xml::{self, Element, Node, Ns};
+use crate::{Error, invalid, structure};
+
+/// Data & Statistics (`TI.DataGrapher`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataStats {
+	/// The variable on the x axis.
+	pub x: Option<String>,
+	/// The variable on the y axis.
+	pub y: Option<String>,
+	/// The plots.
+	pub plots: Vec<Plot>,
+	/// Variables of the data source (`DG_DATASRC`).
+	pub attributes: Vec<String>,
+	/// The axes, horizontal first when both are there.
+	pub axes: Vec<Axis>,
+}
+
+impl DataStats {
+	/// The plot type of the first plot.
+	pub fn kind(&self) -> Option<PlotKind> {
+		self.plots
+			.first()
+			.and_then(|p| p.plot_type)
+			.and_then(PlotKind::from_code)
+	}
+
+	/// The case plot's caption: the list whose values label the cases.
+	pub fn caption(&self) -> Option<&str> {
+		self.plots
+			.first()
+			.and_then(|p| p.caption.as_deref())
+			.map(str::trim)
+			.filter(|c| !c.is_empty())
+	}
+
+	/// The world range of the horizontal (`true`) or vertical axis.
+	pub fn range(&self, horizontal: bool) -> Option<[f64; 2]> {
+		let o = if horizontal { "horizontal" } else { "vertical" };
+		self.axes.iter().find(|a| a.orientation == o).and_then(|a| a.range)
+	}
+}
+
+/// One plot of a Data & Statistics page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plot {
+	/// `PlotType`, as written.
+	pub kind: Option<String>,
+	/// `PlotType2`: the plot type's number.
+	pub plot_type: Option<u32>,
+	/// `Caption`.
+	pub caption: Option<String>,
+	/// Expressions of overlaid functions (`LinRegMx  x,y`).
+	pub expressions: Vec<String>,
+	/// `MinWorldX`, `MaxWorldX`, `MinWorldY`, `MaxWorldY` (caches TI does not always refresh).
+	pub world: Option<[f64; 4]>,
+}
+
+/// One axis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Axis {
+	/// `Orientation`: `horizontal` or `vertical`.
+	pub orientation: String,
+	/// `WorldMin`, `WorldMax`.
+	pub range: Option<[f64; 2]>,
+}
+
+/// The plot types this crate writes, with TI's numbers (`PlotType2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlotKind {
+	/// The case plot of a page without variables (5).
+	Case,
+	/// Dot Plot (1).
+	Dot,
+	/// Histogram (2).
+	Histogram,
+	/// Box Plot (3).
+	Box,
+	/// Normal Probability Plot (6).
+	NormalProbability,
+}
+
+impl PlotKind {
+	/// TI's number.
+	pub fn code(self) -> u32 {
+		match self {
+			PlotKind::Case => 5,
+			PlotKind::Dot => 1,
+			PlotKind::Histogram => 2,
+			PlotKind::Box => 3,
+			PlotKind::NormalProbability => 6,
+		}
+	}
+
+	/// The kind of a number.
+	pub fn from_code(n: u32) -> Option<PlotKind> {
+		[
+			PlotKind::Case,
+			PlotKind::Dot,
+			PlotKind::Histogram,
+			PlotKind::Box,
+			PlotKind::NormalProbability,
+		]
+		.into_iter()
+		.find(|k| k.code() == n)
+	}
+
+	/// `PlotType`'s text: the number after `>`, except 1 for the normal probability plot (as TI writes it).
+	fn text(self) -> &'static str {
+		match self {
+			PlotKind::Case => ">0",
+			PlotKind::Dot | PlotKind::NormalProbability => ">1",
+			PlotKind::Histogram => ">2",
+			PlotKind::Box => ">3",
+		}
+	}
+
+	/// The width of the vertical axis band (handheld pixels).
+	fn band(self, split: bool) -> u32 {
+		match self {
+			PlotKind::Histogram => 40,
+			PlotKind::NormalProbability => 61,
+			_ if split => 41,
+			_ => 20,
+		}
+	}
+}
+
+/// A list on an axis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AxisVar {
+	/// The list's name.
+	pub name: String,
+	/// Its categories in order of first appearance; empty for a numeric list.
+	pub categories: Vec<String>,
+}
+
+/// What a page plots, as the edit writes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlotSpec {
+	/// The numeric list on the x axis (`None`: the case plot).
+	pub x: Option<AxisVar>,
+	/// A string list on the y axis that splits the plot by category.
+	pub y: Option<AxisVar>,
+	/// The plot type.
+	pub kind: PlotKind,
+	/// World range of the horizontal axis.
+	pub x_range: Option<[f64; 2]>,
+	/// World range of the vertical axis.
+	pub y_range: Option<[f64; 2]>,
+	/// Histogram bins: width, first edge, alignment.
+	pub bins: Option<[f64; 3]>,
+	/// Normal probability plot: mean and population standard deviation of the data.
+	pub normal: Option<[f64; 2]>,
+}
+
+/// Changes to a Data & Statistics page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DataStatsEdit {
+	/// Plots lists: the variables on the axes, the plot type and the axis ranges, as TI writes them after a click on
+	/// an axis or a Plot Type item.
+	Plot(PlotSpec),
+}
+
+/// TI's colours of categories, in order of first appearance; numeric lists take the first.
+pub const CATEGORY_COLOURS: [u32; 3] = [0x1E91FF, 0xFF9933, 0x008100];
+
+/// A DataGrapher number: `0.00000`, `1.000000000000000E+00000`, minus as `-` or U+2212.
+pub fn parse_number(s: &str) -> Option<f64> {
+	s.trim().replace('\u{2212}', "-").parse().ok()
+}
+
+/// A number as DataGrapher writes it: `%.15E` with five exponent digits, zero as `0.00000`.
+pub fn dg_number(v: f64) -> String {
+	if v == 0.0 || !v.is_finite() {
+		return "0.00000".into();
+	}
+	let s = format!("{v:.15e}");
+	let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
+	let exp: i32 = exp.parse().unwrap_or(0);
+	let esign = if exp < 0 { '-' } else { '+' };
+	format!("{mantissa}E{esign}{:05}", exp.abs())
+}
+
+/// A number with at most `digits` significant digits, trailing zeros dropped, U+2212 for minus.
+fn significant(v: f64, digits: usize) -> String {
+	if v == 0.0 || !v.is_finite() {
+		return "0".into();
+	}
+	let decimals = (digits as i32 - 1 - v.abs().log10().floor() as i32).max(0) as usize;
+	nspire_plot::number(v, decimals)
+}
+
+pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
+	let root = ns.child(w, "DG_WIDGET");
+	let graph = root.and_then(|r| ns.child(r, "DG_GRAPH"));
+	let num = |e: &Element, k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
+	let mut plots = Vec::new();
+	let mut axes = Vec::new();
+	if let Some(g) = graph {
+		for p in ns.children(g, "DG_PLOT") {
+			let mut exprs = Vec::new();
+			all_named(p, "Expression", &mut exprs);
+			let world = (|| {
+				Some([
+					num(p, "MinWorldX")?,
+					num(p, "MaxWorldX")?,
+					num(p, "MinWorldY")?,
+					num(p, "MaxWorldY")?,
+				])
+			})();
+			plots.push(Plot {
+				kind: ns.text(p, "PlotType"),
+				plot_type: ns.text(p, "PlotType2").and_then(|t| t.trim().parse().ok()),
+				caption: ns.text(p, "Caption"),
+				expressions: exprs.into_iter().map(Element::text).collect(),
+				world,
+			});
+		}
+		for a in ns.children(g, "DG_AXIS") {
+			axes.push(Axis {
+				orientation: a.attr("Orientation").map(|o| o.into_owned()).unwrap_or_default(),
+				range: num(a, "WorldMin").zip(num(a, "WorldMax")).map(|(lo, hi)| [lo, hi]),
+			});
+		}
+	}
+	let mut attrs = Vec::new();
+	if let Some(src) = root.and_then(|r| ns.child(r, "DG_DATASRC")) {
+		all_named(src, "AttrName", &mut attrs);
+	}
+	DataStats {
+		x: graph.and_then(|g| ns.text(g, "XAttr")),
+		y: graph.and_then(|g| ns.text(g, "YAttr")),
+		plots,
+		attributes: attrs.into_iter().map(Element::text).collect(),
+		axes,
+	}
+}
+
+/// A new, empty Data & Statistics page in the form TI 6.3 writes it on a handheld page.
+pub(crate) fn new_widget() -> Result<Element, Error> {
+	xml::parse(include_str!("datastats-empty.xml"))
+		.map(|d| d.root)
+		.map_err(|error| Error::Xml {
+			entry: "Data & Statistics".into(),
+			error,
+		})
+}
+
+fn child_mut<'e>(e: &'e mut Element, ns: &Ns, local: &str) -> Option<&'e mut Element> {
+	let (i, _) = ns.find(e, local)?;
+	e.children[i].as_element_mut()
+}
+
+fn need<'e>(e: &'e mut Element, ns: &Ns, local: &str) -> Result<&'e mut Element, Error> {
+	child_mut(e, ns, local).ok_or_else(|| structure(format!("Data & Statistics page without dg:{local}")))
+}
+
+/// Sets the text of child `local`, creating it after the last of `after` that exists (else at the end).
+fn put(e: &mut Element, ns: &Ns, local: &str, text: &str, after: &[&str]) {
+	if let Some(c) = child_mut(e, ns, local) {
+		if c.text() != text {
+			c.set_text(text);
+		}
+		return;
+	}
+	insert(e, ns, ns.text_element(local, text), after);
+}
+
+/// Inserts `child` after the last of `after` that exists, else at the end.
+fn insert(e: &mut Element, ns: &Ns, child: Element, after: &[&str]) {
+	let pos = after
+		.iter()
+		.filter_map(|a| ns.find(e, a).map(|(i, _)| i + 1))
+		.max()
+		.unwrap_or(e.children.len());
+	e.self_closing = false;
+	e.children.insert(pos, Node::Element(child));
+}
+
+fn remove(e: &mut Element, ns: &Ns, local: &str) {
+	e.children.retain(|c| c.as_element().is_none_or(|c| !ns.is(c, local)));
+}
+
+/// `XAttr` / `YAttr`: the list name with TI's place and role.
+fn attr_element(ns: &Ns, local: &str, name: &str, place: (&str, &str), role: (&str, &str)) -> Element {
+	ns.text_element(local, name)
+		.attr_with("intPlace", place.0)
+		.attr_with("place", place.1)
+		.attr_with("intRole", role.0)
+		.attr_with("role", role.1)
+}
+
+/// The data source entry of a list: its name and a colour per category (one for a numeric list).
+fn source_entry(ns: &Ns, v: &AxisVar) -> Element {
+	let mut e = Element::new(&ns.name("DG_ATTRIBUTE")).child_with(ns.text_element("AttrName", &v.name));
+	if v.categories.is_empty() {
+		e = e.child_with(Element::new(&ns.name("Color")).attr_with("value", &CATEGORY_COLOURS[0].to_string()));
+	}
+	for (i, c) in v.categories.iter().enumerate() {
+		let colour = CATEGORY_COLOURS[i % CATEGORY_COLOURS.len()];
+		e = e.child_with(ns.text_element("Color", c).attr_with("value", &colour.to_string()));
+	}
+	e
+}
+
+/// The fitted line of a normal probability plot, as TI writes it.
+fn normal_line(ns: &Ns, mean: f64, sd: f64) -> Element {
+	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let text = Element::new(&ns.name("TextDisplay"))
+		.child_with(t("TextLeft", "189"))
+		.child_with(t("TextTop", "93"))
+		.child_with(t("TextRight", "273"))
+		.child_with(t("TextBottom", "139"))
+		.child_with(t(
+			"TextLine1",
+			&format!("y = (x-{})/{}", significant(mean, 6), significant(sd, 6)),
+		))
+		.child_with(t("AutoPlacementDisabled", "0"))
+		.child_with(t("TextPositioned", "0"))
+		.child_with(t("TextEditable", "0"))
+		.child_with(t("TextPersistent", "0"));
+	Element::new(&ns.name("PlotElement"))
+		.attr_with("ElementType", "Function")
+		.child_with(t("FunctionType", "QuantileFunction").attr_with("value", "11"))
+		.child_with(t("FunctionSubType", "NormalQuantile").attr_with("value", "26"))
+		.child_with(Element::new(&ns.name("Association")))
+		.child_with(t(
+			"Expression",
+			// TI marks each approximate number with U+F000.
+			&format!(
+				"(zzz_dummy-{}\u{f000}+0)/{}\u{f000}+0",
+				significant(mean, 12),
+				significant(sd, 12)
+			),
+		))
+		.child_with(t("IndependentVar", "zzz_dummy"))
+		.child_with(t("Orientation", "horizontal"))
+		.child_with(text)
+		.child_with(t("TextFixed", "1"))
+		.child_with(t("DrawSquares", "0"))
+		.child_with(t("ColorPlotLine", "65536"))
+}
+
+fn histogram(ns: &Ns, [width, edge, alignment]: [f64; 3]) -> Element {
+	Element::new(&ns.name("Histogram"))
+		.child_with(ns.text_element("Orientation", "1"))
+		.child_with(ns.text_element("BinWidth", &dg_number(width)))
+		.child_with(ns.text_element("BinEdge", &dg_number(edge)))
+		.child_with(ns.text_element("BinAlignment", &dg_number(alignment)))
+		.child_with(Element::new(&ns.name("BinRanges")))
+}
+
+fn check(spec: &PlotSpec) -> Result<(), Error> {
+	let numeric = |v: &Option<AxisVar>| v.as_ref().is_some_and(|v| v.categories.is_empty());
+	let ok = match spec.kind {
+		PlotKind::Case => spec.x.is_none() && spec.y.is_none(),
+		PlotKind::Dot | PlotKind::Box => numeric(&spec.x) && spec.y.as_ref().is_none_or(|y| !y.categories.is_empty()),
+		PlotKind::Histogram => numeric(&spec.x) && spec.y.is_none() && spec.bins.is_some(),
+		PlotKind::NormalProbability => numeric(&spec.x) && spec.y.is_none() && spec.normal.is_some(),
+	};
+	let names_ok = [&spec.x, &spec.y]
+		.into_iter()
+		.flatten()
+		.all(|v| crate::sym::valid_name(&v.name) && v.categories.iter().all(|c| super::check_text(c).is_ok()));
+	if !ok || !names_ok {
+		return Err(invalid("this plot cannot be written yet"));
+	}
+	Ok(())
+}
+
+pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
+	let DataStatsEdit::Plot(spec) = edit;
+	check(&spec)?;
+	let root = need(w, ns, "DG_WIDGET")?;
+	// The data source keeps every list the page has used.
+	let src = need(root, ns, "DG_DATASRC")?;
+	for v in [&spec.x, &spec.y].into_iter().flatten() {
+		let known = src.elements().any(|a| {
+			ns.child(a, "AttrName")
+				.is_some_and(|n| crate::sym::same_name(&n.text(), &v.name))
+		});
+		if !known {
+			insert(src, ns, source_entry(ns, v), &["DG_ATTRIBUTE"]);
+		}
+	}
+	let graph = need(root, ns, "DG_GRAPH")?;
+	remove(graph, ns, "XAttr");
+	remove(graph, ns, "YAttr");
+	if let Some(x) = &spec.x {
+		let e = attr_element(ns, "XAttr", &x.name, ("1", "XAxis"), ("1", "PrimaryNumeric"));
+		insert(graph, ns, e, &["right"]);
+	}
+	if let Some(y) = &spec.y {
+		let e = attr_element(ns, "YAttr", &y.name, ("2", "YAxis"), ("6", "SplitNominal"));
+		insert(graph, ns, e, &["right", "XAttr"]);
+	}
+	let kind = spec.kind;
+	let bottom = if spec.x.is_some() { "170" } else { "192" };
+	let band = kind.band(spec.y.is_some()).to_string();
+	let x_range = spec.x_range.unwrap_or([0.0, 1.0]);
+	let y_range = spec.y_range.unwrap_or([0.0, 1.0]);
+	// The plot's world fields cache the axis ranges shown before (TI's own values carried over).
+	let shown: Vec<[String; 2]> = ns
+		.children(graph, "DG_AXIS")
+		.map(|a| {
+			[
+				ns.text(a, "WorldMin").unwrap_or_default(),
+				ns.text(a, "WorldMax").unwrap_or_default(),
+			]
+		})
+		.collect();
+	let plot = need(graph, ns, "DG_PLOT")?;
+	let ty = need(plot, ns, "PlotType")?;
+	ty.set_attr("galileoType", &kind.code().to_string());
+	// TI leaves `>` unescaped here.
+	ty.children = vec![Node::Text(kind.text().into())];
+	put(plot, ns, "PlotType2", &kind.code().to_string(), &["PlotType"]);
+	put(plot, ns, "bottom", bottom, &["top"]);
+	put(plot, ns, "left", &band, &["bottom"]);
+	if let [h, v] = shown.as_slice() {
+		if matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some() {
+			put(plot, ns, "MinWorldX", &h[0], &["sortOrder"]);
+			put(plot, ns, "MaxWorldX", &h[1], &["MinWorldX"]);
+		}
+		if spec.y.is_some() {
+			put(plot, ns, "MinWorldY", &v[0], &["MaxWorldX"]);
+			put(plot, ns, "MaxWorldY", &v[1], &["MinWorldY"]);
+		}
+	}
+	for old in ["WhiskerType", "Histogram", "PlotElement"] {
+		remove(plot, ns, old);
+	}
+	let extra = match kind {
+		PlotKind::Box => Some(ns.text_element("WhiskerType", "1")),
+		PlotKind::Histogram => spec.bins.map(|b| histogram(ns, b)),
+		PlotKind::NormalProbability => spec.normal.map(|[m, s]| normal_line(ns, m, s)),
+		_ => None,
+	};
+	if let Some(e) = extra {
+		insert(plot, ns, e, &["ShowMoveableLine"]);
+	}
+	let inst = need(plot, ns, "PlotInstance")?;
+	inst.set_attr("type", &kind.code().to_string());
+	let mut axes: Vec<&mut Element> = graph
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.filter(|e| ns.is(e, "DG_AXIS"))
+		.collect();
+	let [h, v] = axes.as_mut_slice() else {
+		return Err(structure("Data & Statistics page without its two axes"));
+	};
+	put(h, ns, "top", bottom, &["AXIS_DATA"]);
+	put(h, ns, "left", &band, &["bottom"]);
+	put(h, ns, "AxisMin", &band, &["right"]);
+	put(h, ns, "WorldMin", &dg_number(x_range[0]), &["AxisMax"]);
+	put(h, ns, "WorldMax", &dg_number(x_range[1]), &["WorldMin"]);
+	put(
+		h,
+		ns,
+		"TicsEnabled",
+		if spec.x.is_some() { "1" } else { "0" },
+		&["FrequencyAxis"],
+	);
+	put(
+		h,
+		ns,
+		"ScaleMode3",
+		if spec.x.is_some() { "5" } else { "3" },
+		&["ScaleMode2"],
+	);
+	match &spec.x {
+		Some(x) => put(h, ns, "Label", &x.name, &["LabelMode"]),
+		None => remove(h, ns, "Label"),
+	}
+	put(v, ns, "bottom", bottom, &["top"]);
+	put(v, ns, "right", &band, &["left"]);
+	put(v, ns, "AxisMax", bottom, &["AxisMin"]);
+	put(v, ns, "WorldMin", &dg_number(y_range[0]), &["AxisMax"]);
+	put(v, ns, "WorldMax", &dg_number(y_range[1]), &["WorldMin"]);
+	let locked = matches!(kind, PlotKind::Box | PlotKind::Histogram);
+	put(v, ns, "LockedZero", if locked { "1" } else { "0" }, &["WorldMax"]);
+	let frequency = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some();
+	put(
+		v,
+		ns,
+		"FrequencyAxis",
+		if frequency { "1" } else { "0" },
+		&["LockedZero"],
+	);
+	let ticks = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability);
+	put(v, ns, "TicsEnabled", if ticks { "1" } else { "0" }, &["FrequencyAxis"]);
+	let modes = match kind {
+		PlotKind::Histogram => ["0", "0", "0"],
+		PlotKind::NormalProbability => ["3", "4", "4"],
+		_ => ["3", "3", "3"],
+	};
+	put(v, ns, "ScaleMode", modes[0], &["TicsEnabled"]);
+	put(v, ns, "ScaleMode2", modes[1], &["ScaleMode"]);
+	put(v, ns, "ScaleMode3", modes[2], &["ScaleMode2"]);
+	let label = match (&spec.y, kind) {
+		(_, PlotKind::Histogram) => Some("Frequency"),
+		(Some(y), _) => Some(y.name.as_str()),
+		_ => None,
+	};
+	match label {
+		Some(l) => put(v, ns, "Label", l, &["LabelMode"]),
+		None => remove(v, ns, "Label"),
+	}
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn widget(dg: &str) -> Element {
+		let text = format!(
+			"<wdgt xmlns:dg=\"urn:TI.DataGrapher\" type=\"TI.DataGrapher\" ver=\"1.0\">{}<dg:mFlags>3072</dg:mFlags></wdgt>",
+			dg.trim_end()
+		);
+		xml::parse(&text).expect("parses").root
+	}
+
+	fn dg_widget(w: &Element) -> String {
+		w.elements().next().expect("DG_WIDGET").to_xml()
+	}
+
+	fn num(name: &str) -> Option<AxisVar> {
+		Some(AxisVar {
+			name: name.into(),
+			categories: Vec::new(),
+		})
+	}
+
+	/// TI's page after each step of run 1 (tns-format 7.8): the edit on one step's page gives the next one.
+	#[test]
+	fn plots_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let ti = |n: u32| match n {
+			11 => include_str!("../../tests/datastats/ti-11.xml"),
+			12 => include_str!("../../tests/datastats/ti-12.xml"),
+			13 => include_str!("../../tests/datastats/ti-13.xml"),
+			14 => include_str!("../../tests/datastats/ti-14.xml"),
+			_ => include_str!("../../tests/datastats/ti-15.xml"),
+		};
+		let dot = PlotSpec {
+			x: num("num2"),
+			y: None,
+			kind: PlotKind::Dot,
+			x_range: Some([0.4, 7.599_999_999_999_999]),
+			y_range: None,
+			bins: None,
+			normal: None,
+		};
+		let steps = [
+			(11, 12, dot.clone()),
+			(
+				12,
+				13,
+				PlotSpec {
+					kind: PlotKind::Box,
+					..dot.clone()
+				},
+			),
+			(
+				12,
+				14,
+				PlotSpec {
+					kind: PlotKind::Histogram,
+					x_range: Some([0.5, 9.5]),
+					y_range: Some([0.0, 2.3]),
+					bins: Some([1.0, 1.0, 0.0]),
+					..dot.clone()
+				},
+			),
+			(
+				12,
+				15,
+				PlotSpec {
+					kind: PlotKind::NormalProbability,
+					y_range: Some([-1.840_944_653_897_49, 1.840_944_653_897_49]),
+					normal: Some([3.875, 2.031_009_601_160_4]),
+					..dot.clone()
+				},
+			),
+		];
+		for (from, to, spec) in steps {
+			let mut w = widget(ti(from));
+			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
+			assert_eq!(dg_widget(&w), dg_widget(&widget(ti(to))), "{from} to {to}");
+		}
+		let page = read(&widget(ti(15)), &ns);
+		assert_eq!(page.kind(), Some(PlotKind::NormalProbability));
+		assert_eq!(page.x.as_deref(), Some("num2"));
+		assert_eq!(page.range(true), Some([0.4, 7.599_999_999_999_999]));
+		assert_eq!(read(&widget(ti(11)), &ns).caption(), Some("zcat"));
+	}
+
+	#[test]
+	fn numbers_are_written_as_ti_writes_them() {
+		for (v, text) in [
+			(0.4, "4.000000000000000E-00001"),
+			(7.6, "7.600000000000000E+00000"),
+			(1.0, "1.000000000000000E+00000"),
+			(0.5, "5.000000000000000E-00001"),
+			(9.5, "9.500000000000000E+00000"),
+			(2.3, "2.300000000000000E+00000"),
+			(-1.840_944_653_897_49, "-1.840944653897490E+00000"),
+			(0.0, "0.00000"),
+		] {
+			assert_eq!(dg_number(v), text);
+			assert_eq!(parse_number(text), Some(v));
+		}
+		// TI's own last digit can differ (it maps through pixels): read as written.
+		assert_eq!(parse_number("7.599999999999999E+00000"), Some(7.599_999_999_999_999));
+		assert_eq!(significant(2.031_009_601_160_4, 12), "2.03100960116");
+		assert_eq!(significant(2.031_009_601_160_4, 6), "2.03101");
+		assert_eq!(significant(3.875, 12), "3.875");
+	}
+}
