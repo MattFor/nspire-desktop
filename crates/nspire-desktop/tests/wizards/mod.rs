@@ -52,6 +52,7 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	c.wait("OneVar row", || v.rows().len() == 3)?;
 	let (input, result) = v.rows().pop().unwrap_or_default();
+	// TI enters `OneVar a,1: stat.results`; the history row shows it as the printer writes it.
 	check(input == "OneVar a,1:stat.results", || input.clone())?;
 	check(!result.starts_with("Error"), || result.clone())?;
 	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();

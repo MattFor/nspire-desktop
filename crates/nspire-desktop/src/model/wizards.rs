@@ -194,23 +194,40 @@ impl Dialog {
 	/// field that may not stay empty is an error naming it as TI's Input Error does: `Field # 2:\n  Upper Bound:`.
 	pub fn command(&self, stages: &[i32], values: &[String]) -> Result<String, String> {
 		let shown = self.shown(stages);
-		let mut args: Vec<&str> = Vec::new();
+		let (method, count) = self.chosen(stages);
+		let mut args: Vec<String> = Vec::new();
+		// TI's `OneVar n,X1,…,Xn` for more than one list.
+		if self.id == "OneVar" && count.is_some_and(|c| c > 1) {
+			args.extend(count.map(|c| c.to_string()));
+		}
 		let mut store = None;
-		let inputs = shown.iter().zip(values).filter(|(f, _)| f.kind != Kind::Note);
-		for (n, (f, v)) in (1..).zip(inputs) {
-			let v = v.trim();
-			if v.is_empty() && !f.optional {
+		let inputs: Vec<(&Shown, &str)> = shown
+			.iter()
+			.zip(values)
+			.filter(|(f, _)| f.kind != Kind::Note)
+			.map(|(f, v)| (f, v.trim()))
+			.collect();
+		// Include Categories needs a Category List.
+		let include = inputs
+			.iter()
+			.any(|(f, v)| f.label == "Include Categories:" && !v.is_empty());
+		for (n, (f, v)) in (1..).zip(&inputs) {
+			if v.is_empty() && (!f.optional || include && f.label == "Category List:") {
 				return Err(format!("Field # {n}:\n  {}", f.label));
 			}
 			match f.kind {
 				Kind::Note => {}
-				Kind::RegEqn => store = Some(v).filter(|v| !v.is_empty()),
-				_ => args.push(v),
+				Kind::RegEqn => store = Some(*v).filter(|v| !v.is_empty()),
+				_ => args.push((*v).to_owned()),
 			}
 		}
 		// Empty optional arguments at the end are left out.
-		while args.last().is_some_and(|a| a.is_empty()) {
+		while args.last().is_some_and(String::is_empty) {
 			args.pop();
+		}
+		// ponytail: TI's ANOVA flag 1 for summary stats, from TI's syntax; the dialog's own text is not seen yet.
+		if self.id == "ANOVA" && method == Some(1) {
+			args.push("1".into());
 		}
 		let args = args.join(",");
 		Ok(match self.command.strip_suffix('(') {
@@ -1066,6 +1083,36 @@ mod tests {
 		);
 		let b = find("binomPdf").unwrap();
 		assert_eq!(b.command(&[], &values(&["4", "0.5", ""])).unwrap(), "binomPdf(4,0.5)");
+	}
+
+	/// The entries TI 6.3 stored for these dialogs (`_study/calc-dialogs`, pilot 2).
+	#[test]
+	fn commands_as_ti_stores_them() {
+		let p = find("normPdf").unwrap();
+		assert_eq!(p.command(&[], &values(&["1.5", "0", "1"])).unwrap(), "normPdf(1.5,0,1)");
+		let one = find("OneVar").unwrap();
+		assert_eq!(
+			one.command(&[2], &values(&["a", "b"])).unwrap(),
+			"OneVar 2,a,b: stat.results"
+		);
+		assert_eq!(
+			one.command(&[1], &values(&["a", "1", "c", "{1}"])).unwrap(),
+			"OneVar a,1,c,{1}: stat.results"
+		);
+		assert_eq!(
+			one.command(&[1], &values(&["a", "1", "", ""])).unwrap(),
+			"OneVar a,1: stat.results"
+		);
+		let lin = find("LinRegMx").unwrap();
+		assert_eq!(
+			lin.command(&[], &values(&["3*a", "b", "f1", "1", "", ""])).unwrap(),
+			"LinRegMx 3*a,b,1: CopyVar stat.RegEqn,f1: stat.results"
+		);
+		// Include Categories without a Category List: TI's Input Error names field 5.
+		assert_eq!(
+			lin.command(&[], &values(&["a", "b", "", "1", "", "{1}"])),
+			Err("Field # 5:\n  Category List:".to_owned())
+		);
 	}
 
 	#[test]
