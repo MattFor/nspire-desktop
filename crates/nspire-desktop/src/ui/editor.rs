@@ -107,8 +107,10 @@ pub struct TabInner {
 	steps: RefCell<Steps>,
 	page: Cell<PageId>,
 	active: Cell<usize>,
-	/// The notebook page.
+	/// The document's page with its tab bar: in the notebook page `holder`, or in a tile.
 	pub root: gtk::Box,
+	/// The notebook page; holds `root` while the documents show as tabs.
+	pub holder: gtk::Box,
 	/// The name in the notebook tab.
 	pub tab_label: gtk::Label,
 	page_label: gtk::Label,
@@ -202,6 +204,8 @@ impl DocTab {
 		aspect.set_hexpand(true);
 		root.append(&header);
 		root.append(&page_area);
+		let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		holder.append(&root);
 		add_css();
 		let (open, zoom) = {
 			let c = window.config.borrow();
@@ -226,6 +230,7 @@ impl DocTab {
 			page: Cell::new(PageId { problem: 0, page: 0 }),
 			active: Cell::new(0),
 			root,
+			holder,
 			tab_label,
 			page_label,
 			title,

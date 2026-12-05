@@ -71,6 +71,10 @@ pub struct Inner {
 	/// The Page Sorter had the keyboard last: Edit ▸ Cut, Copy, Paste, Rename and Delete act on pages.
 	sorter_focus: Cell<bool>,
 	notebook: gtk::Notebook,
+	/// The work area: the notebook (`tabs`) or the tiles (`tiles`).
+	work: gtk::Stack,
+	tiles: super::tiles::Tiles,
+	tiles_menu: gio::Menu,
 	handheld_page: gtk::Box,
 	docs: RefCell<Vec<DocTab>>,
 	untitled: Cell<usize>,
@@ -222,6 +226,21 @@ fn tool_button(icon: &str, tooltip: &str, action: &str) -> gtk::Button {
 		.build()
 }
 
+/// TI's split button: `button` with a ▾ beside it that opens `menu`.
+fn split_button(button: &gtk::Button, tooltip: &str, menu: &gio::Menu) -> gtk::Box {
+	let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+	b.add_css_class("linked");
+	b.append(button);
+	b.append(
+		&gtk::MenuButton::builder()
+			.menu_model(menu)
+			.tooltip_text(tooltip)
+			.has_frame(false)
+			.build(),
+	);
+	b
+}
+
 fn status_label() -> gtk::Label {
 	gtk::Label::builder().xalign(0.0).build()
 }
@@ -248,11 +267,16 @@ impl Window {
 
 		let recent_menu = gio::Menu::new();
 		let docs_menu = gio::Menu::new();
-		let menubar = gtk::PopoverMenuBar::from_model(Some(&Self::menubar(&recent_menu, &docs_menu)));
+		let tiles_menu = section(&[item("Show Documents in Tiles", "win.tiles", None)]);
+		let menubar = gtk::PopoverMenuBar::from_model(Some(&Self::menubar(&recent_menu, &docs_menu, &tiles_menu)));
 
 		let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 		toolbar.add_css_class("toolbar");
-		toolbar.append(&tool_button("document-new", "New document", "win.new"));
+		toolbar.append(&split_button(
+			&tool_button("document-new", "New document", "win.new"),
+			"New document",
+			&Self::new_menu(),
+		));
 		toolbar.append(&tool_button("document-open", "Opens a document", "win.open"));
 		toolbar.append(&tool_button("document-save", "Saves a document", "win.save"));
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
@@ -290,23 +314,32 @@ impl Window {
 				.build(),
 		);
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		let capture = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-		capture.add_css_class("linked");
-		capture.append(&tool_button("camera-photo", "Take Screen Capture", "win.capture-page"));
 		let capture_menu = section(&[
 			item("Capture Page", "win.capture-page", Some("<Control>j")),
 			item("Capture Selected Handheld", "win.capture", None),
 		]);
-		let capture_more = gtk::MenuButton::builder()
-			.menu_model(&capture_menu)
-			.tooltip_text("Take Screen Capture")
-			.has_frame(false)
-			.build();
-		capture.append(&capture_more);
-		toolbar.append(&capture);
+		toolbar.append(&split_button(
+			&tool_button("camera-photo", "Take Screen Capture", "win.capture-page"),
+			"Take Screen Capture",
+			&capture_menu,
+		));
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		toolbar.append(&tool_button("go-previous", "Go to previous page", "win.prev-page"));
 		toolbar.append(&tool_button("go-next", "Go to next page", "win.next-page"));
+		// TI's Document Preview at the right end: handheld picture, text and ▾.
+		let preview_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		preview_label.append(&gtk::Image::from_icon_name("nspire-handheld-symbolic"));
+		preview_label.append(&gtk::Label::new(Some("Document Preview")));
+		toolbar.append(
+			&gtk::MenuButton::builder()
+				.child(&preview_label)
+				.menu_model(&Self::preview_menu())
+				.tooltip_text("Select document preview.")
+				.has_frame(false)
+				.halign(gtk::Align::End)
+				.hexpand(true)
+				.build(),
+		);
 
 		let computer = Pane::new(Side::Computer, "Computer", &options_menu(Side::Computer));
 		let handheld = Pane::new(Side::Handheld, "Connected Handhelds", &options_menu(Side::Handheld));
@@ -390,14 +423,28 @@ impl Window {
 			.tab_pos(gtk::PositionType::Bottom)
 			.scrollable(true)
 			.build();
+		// TI's ≡ at the right end of the document tabs: the open documents.
+		notebook.set_action_widget(
+			&gtk::MenuButton::builder()
+				.icon_name("view-list-symbolic")
+				.menu_model(&docs_menu)
+				.tooltip_text("Show List")
+				.has_frame(false)
+				.build(),
+			gtk::PackType::End,
+		);
 		let handheld_page = gtk::Box::new(gtk::Orientation::Vertical, 12);
 		let page_scroll = gtk::ScrolledWindow::builder().child(&handheld_page).build();
 		notebook.append_page(&page_scroll, Some(&gtk::Label::new(Some("Handheld"))));
+		let tiles = super::tiles::Tiles::default();
+		let work = gtk::Stack::new();
+		work.add_named(&notebook, Some("tabs"));
+		work.add_named(&tiles.root, Some("tiles"));
 
 		let paned = gtk::Paned::builder()
 			.orientation(gtk::Orientation::Horizontal)
 			.start_child(&sidebar)
-			.end_child(&notebook)
+			.end_child(&work)
 			.resize_start_child(false)
 			.shrink_start_child(false)
 			.position(config.borrow().sidebar_width())
@@ -481,6 +528,9 @@ impl Window {
 			page_clip: RefCell::new(None),
 			sorter_focus: Cell::new(false),
 			notebook,
+			work,
+			tiles,
+			tiles_menu,
 			handheld_page,
 			docs: RefCell::new(Vec::new()),
 			untitled: Cell::new(0),
@@ -565,7 +615,7 @@ impl Window {
 	/// The keypad's `doc` popup: TI's Documents menu, made of the menu bar's File, Edit, View and Insert, the
 	/// Page Layout menu and Document Settings.
 	pub(super) fn doc_menu(&self) -> gio::Menu {
-		let bar = Self::menubar(&self.recent_menu, &self.docs_menu);
+		let bar = Self::menubar(&self.recent_menu, &self.docs_menu, &self.tiles_menu);
 		let m = gio::Menu::new();
 		for i in 0..bar.n_items() {
 			let label = bar
@@ -605,7 +655,31 @@ impl Window {
 		])
 	}
 
-	fn menubar(recent: &gio::Menu, docs: &gio::Menu) -> gio::Menu {
+	/// File's two New items, also the toolbar New's ▾.
+	fn new_menu() -> gio::Menu {
+		section(&[
+			item(
+				"New TI-Nspire\u{2122} Document - Handheld Page Size",
+				"win.new-handheld",
+				None,
+			),
+			item(
+				"New TI-Nspire\u{2122} Document - Computer Page Size",
+				"win.new-computer",
+				None,
+			),
+		])
+	}
+
+	/// View ▸ Document Preview, also the toolbar's Document Preview ▾.
+	fn preview_menu() -> gio::Menu {
+		section(&[
+			item("Handheld", "win.preview::handheld", Some("<Alt><Shift>h")),
+			item("Computer", "win.preview::computer", Some("<Alt><Shift>c")),
+		])
+	}
+
+	fn menubar(recent: &gio::Menu, docs: &gio::Menu, tiles: &gio::Menu) -> gio::Menu {
 		let settings = section(&[
 			item("Document Settings...", "win.document-settings", None),
 			item("Keypad Options...", "win.keypad-options", None),
@@ -633,21 +707,11 @@ impl Window {
 				),
 			]),
 		);
+		let file_new = Self::new_menu();
+		file_new.append_item(&item("Open Document...", "win.open", Some("<Control>o")));
+		file_new.append_item(&item("Close", "win.close-document", Some("<Control>w")));
 		let file = menu(&[
-			section(&[
-				item(
-					"New TI-Nspire\u{2122} Document - Handheld Page Size",
-					"win.new-handheld",
-					None,
-				),
-				item(
-					"New TI-Nspire\u{2122} Document - Computer Page Size",
-					"win.new-computer",
-					None,
-				),
-				item("Open Document...", "win.open", Some("<Control>o")),
-				item("Close", "win.close-document", Some("<Control>w")),
-			]),
+			file_new,
 			section(&[
 				item("Save Document", "win.save", Some("<Control>s")),
 				item("Save As...", "win.save-as", None),
@@ -684,13 +748,7 @@ impl Window {
 		let filter = gio::Menu::new();
 		filter.append_submenu(Some("Filter by"), &filter_menu());
 		let preview = gio::Menu::new();
-		preview.append_submenu(
-			Some("Document Preview"),
-			&section(&[
-				item("Handheld", "win.preview::handheld", Some("<Alt><Shift>h")),
-				item("Computer", "win.preview::computer", Some("<Alt><Shift>c")),
-			]),
-		);
+		preview.append_submenu(Some("Document Preview"), &Self::preview_menu());
 		let zoom = gio::Menu::new();
 		zoom.append_submenu(Some("Zoom"), &zoom_menu());
 		let view = menu(&[
@@ -729,6 +787,7 @@ impl Window {
 				item("Content Explorer", "win.show-explorer", None),
 			]),
 			section(&[item("Autohide Documents Toolbox", "win.autohide", None)]),
+			tiles.clone(),
 			section(&[item("Screen Capture Window", "win.capture-window", None)]),
 			docs.clone(),
 		]);
@@ -1231,7 +1290,7 @@ impl Window {
 		self.sorter.add_controller(keys);
 		for (widget, sorter) in [
 			(self.sorter.upcast_ref::<gtk::Widget>(), true),
-			(self.notebook.upcast_ref(), false),
+			(self.work.upcast_ref(), false),
 		] {
 			let focus = gtk::EventControllerFocus::new();
 			let weak = self.downgrade();
@@ -1416,6 +1475,7 @@ impl Window {
 		});
 		self.win.add_action(&autohide);
 		self.actions.borrow_mut().insert("autohide", autohide);
+		self.add_action("tiles", |w| w.set_tiles(!w.tiled()));
 		self.add_action("capture-window", |w| {
 			w.hide_toast();
 			w.captures.present();
@@ -2364,7 +2424,10 @@ impl Window {
 			),
 			("preview", doc),
 			// TI enables Zoom in the Handheld preview only.
-			("zoom", tab.as_ref().is_some_and(|t| t.zoom_shown().is_some())),
+			(
+				"zoom",
+				!self.tiled() && tab.as_ref().is_some_and(|t| t.zoom_shown().is_some()),
+			),
 			// The library code that fills this in is not written yet.
 			("refresh-libraries", false),
 			("select-all", true),
@@ -2475,7 +2538,7 @@ impl Window {
 		self.docs
 			.borrow()
 			.iter()
-			.find(|d| d.root.upcast_ref::<gtk::Widget>() == &page)
+			.find(|d| d.holder.upcast_ref::<gtk::Widget>() == &page)
 			.cloned()
 	}
 
@@ -2550,8 +2613,8 @@ impl Window {
 		self.docs.borrow_mut().push(tab.clone());
 		// GTK (4.22, main too) never frees append_page's label, nor the default label it makes while tabs show.
 		self.notebook.set_show_tabs(false);
-		let n = self.notebook.append_page(&tab.root, gtk::Widget::NONE);
-		self.notebook.set_tab_label(&tab.root, Some(&label));
+		let n = self.notebook.append_page(&tab.holder, gtk::Widget::NONE);
+		self.notebook.set_tab_label(&tab.holder, Some(&label));
 		self.notebook.set_show_tabs(true);
 		// set_tab_label leaves screen readers with "Page N"; name the tab after the document, without "Close".
 		if let Some(t) = label.parent() {
@@ -2561,6 +2624,9 @@ impl Window {
 			self.remember_recent(&p);
 		}
 		self.rebuild_docs_menu();
+		if self.tiled() {
+			self.tiles.add(self, tab);
+		}
 		self.notebook.set_current_page(Some(n));
 		self.on_page_switched(n);
 		tab.focus_page();
@@ -2586,8 +2652,39 @@ impl Window {
 
 	/// Bring a document's tab to the front.
 	pub fn show_tab(&self, tab: &DocTab) {
-		if let Some(n) = self.notebook.page_num(&tab.root) {
+		if let Some(n) = self.notebook.page_num(&tab.holder) {
 			self.notebook.set_current_page(Some(n));
+		}
+	}
+
+	/// Whether Window ▸ Show Documents in Tiles is on.
+	pub fn tiled(&self) -> bool {
+		self.work.visible_child_name().as_deref() == Some("tiles")
+	}
+
+	/// Window ▸ Show Documents in Tiles (`true`) or in Tabs: TI names the item after what it switches to.
+	pub fn set_tiles(&self, on: bool) {
+		if on == self.tiled() {
+			return;
+		}
+		for t in self.tabs() {
+			if on {
+				self.tiles.add(self, &t);
+			} else {
+				self.tiles.remove(self, &t);
+			}
+		}
+		self.work.set_visible_child_name(if on { "tiles" } else { "tabs" });
+		let label = if on {
+			"Show Documents in Tabs"
+		} else {
+			"Show Documents in Tiles"
+		};
+		self.tiles_menu.remove_all();
+		self.tiles_menu.append_item(&item(label, "win.tiles", None));
+		self.on_page_switched(self.notebook.current_page().unwrap_or(0));
+		if let Some(t) = self.current_tab() {
+			t.focus_page();
 		}
 	}
 
@@ -2605,7 +2702,8 @@ impl Window {
 			return false;
 		}
 		self.release_focus(tab.root.upcast_ref());
-		if let Some(n) = self.notebook.page_num(&tab.root) {
+		self.tiles.remove(self, tab);
+		if let Some(n) = self.notebook.page_num(&tab.holder) {
 			self.notebook.remove_page(Some(n));
 		}
 		self.docs.borrow_mut().retain(|d| d != tab);
@@ -2732,7 +2830,7 @@ impl Window {
 	/// The status bar's Zoom: the current document's magnification, insensitive outside the Handheld preview.
 	pub fn zoom_shown(&self) {
 		let shown = self.current_tab().and_then(|t| t.zoom_shown());
-		self.status.zoom.set_sensitive(shown.is_some());
+		self.status.zoom.set_sensitive(shown.is_some() && !self.tiled());
 		let percent = shown.or_else(|| self.config.borrow().zoom()).unwrap_or(150);
 		self.status.zoom.set_label(&format!("{percent}%"));
 	}
@@ -2742,12 +2840,14 @@ impl Window {
 			self.docs
 				.borrow()
 				.iter()
-				.position(|d| d.root.upcast_ref::<gtk::Widget>() == &p)
+				.position(|d| d.holder.upcast_ref::<gtk::Widget>() == &p)
 		});
 		if let Some(a) = self.actions.borrow().get("document") {
 			let i = current.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1);
 			a.set_state(&i.to_variant());
 		}
+		self.tiles
+			.mark(current.and_then(|i| self.docs.borrow().get(i).cloned()).as_ref());
 		self.refresh_document_ui();
 	}
 

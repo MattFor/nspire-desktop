@@ -516,3 +516,146 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 	})?;
 	Ok(())
 }
+
+/// The label of the menu bar item that runs `action`.
+fn menu_label(c: &Ctx, action: &str) -> Option<String> {
+	fn find(m: &gio::MenuModel, action: &str) -> Option<String> {
+		let text = |i, key| {
+			m.item_attribute_value(i, key, Some(glib::VariantTy::STRING))
+				.and_then(|v| v.get::<String>())
+		};
+		(0..m.n_items()).find_map(|i| {
+			if text(i, "action").as_deref() == Some(action) {
+				return text(i, "label");
+			}
+			["section", "submenu"]
+				.iter()
+				.find_map(|link| m.item_link(i, link).and_then(|l| find(&l, action)))
+		})
+	}
+	let bar = find_type(c.w.win.upcast_ref(), "GtkPopoverMenuBar")?
+		.downcast::<gtk::PopoverMenuBar>()
+		.ok()?;
+	find(&bar.menu_model()?, action)
+}
+
+/// The widget of type `T` with tooltip `tip` below `w`.
+fn find_tooltip<T: IsA<gtk::Widget>>(w: &gtk::Widget, tip: &str) -> Option<T> {
+	if let Some(b) = w.downcast_ref::<T>()
+		&& b.tooltip_text().as_deref() == Some(tip)
+	{
+		return Some(b.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(b) = find_tooltip(&ch, tip) {
+			return Some(b);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+/// The item labels of the menu a toolbar or tab strip button with tooltip `tip` opens, sections flattened.
+fn button_menu(c: &Ctx, tip: &str) -> Vec<String> {
+	fn labels(m: &gio::MenuModel, out: &mut Vec<String>) {
+		for i in 0..m.n_items() {
+			match m.item_link(i, "section") {
+				Some(s) => labels(&s, out),
+				None => out.extend(
+					m.item_attribute_value(i, "label", Some(glib::VariantTy::STRING))
+						.and_then(|v| v.get::<String>()),
+				),
+			}
+		}
+	}
+	let mut out = Vec::new();
+	if let Some(m) = find_tooltip::<gtk::MenuButton>(c.w.win.upcast_ref(), tip).and_then(|b| b.menu_model()) {
+		labels(&m, &mut out);
+	}
+	out
+}
+
+pub(super) fn frame_tiles(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	// The toolbar's New and Document Preview drop-downs, as TI's.
+	let new = button_menu(c, "New document");
+	check(
+		new.len() == 2 && new.iter().all(|l| l.starts_with("New TI-Nspire")),
+		|| format!("{new:?}"),
+	)?;
+	let preview = button_menu(c, "Select document preview.");
+	check(preview == ["Handheld", "Computer"], || format!("{preview:?}"))?;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("first document", || w.document_titles().len() == open + 1)?;
+	let first = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || first.calc_view().is_some())?;
+	w.activate("new-handheld");
+	c.wait("second document", || w.document_titles().len() == open + 2)?;
+	let second = tab(c)?;
+	w.activate("insert-notes");
+	c.wait("Notes", || second.notes_view().is_some())?;
+	// The ≡ at the right end of the document tabs lists the open documents.
+	let list = button_menu(c, "Show List");
+	check(list.len() == w.document_titles().len(), || format!("{list:?}"))?;
+	let label = || menu_label(c, "win.tiles");
+	check(label().as_deref() == Some("Show Documents in Tiles"), || {
+		format!("{:?}", label())
+	})?;
+	// Window ▸ Show Documents in Tiles: each document live in a tile, the current one framed; Zoom greyed.
+	w.activate("tiles");
+	c.wait("tiles", || {
+		w.tiled() && first.root.is_mapped() && second.root.is_mapped()
+	})?;
+	check(label().as_deref() == Some("Show Documents in Tabs"), || {
+		format!("{:?}", label())
+	})?;
+	check(!w.action_enabled("zoom"), || "Zoom enabled in tiles".into())?;
+	let framed = |t: &DocTab| t.root.parent().is_some_and(|p| p.has_css_class("current"));
+	check(framed(&second) && !framed(&first), || {
+		"the second tile is not the framed one".into()
+	})?;
+	c.h.pump(300);
+	c.h.shot("frame-tiles.png")?;
+	// A click in the first tile makes its document current; typing and Insert ▸ Page go there.
+	focus_main(c)?;
+	let entry = first.calc_view().ok_or("no Calculator")?.entry.clone();
+	let pt = entry
+		.compute_point(&w.win, &gtk::graphene::Point::new(10.0, 5.0))
+		.ok_or("entry position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+	c.wait("first current", || {
+		w.current_tab().as_ref() == Some(&first) && framed(&first)
+	})?;
+	c.h.xdotool(&["type", "--delay", "20", "2+3"])?;
+	c.wait("typed into the first", || entry.text() == "2+3")?;
+	w.activate("insert-page");
+	c.wait("page 1.2 of the first", || first.page().page == 1)?;
+	check(second.page().page == 0, || format!("second on {:?}", second.page()))?;
+	// A tile's × closes its document, asking about the change first.
+	let tile = second.root.parent().ok_or("no tile")?;
+	find_tooltip::<gtk::Button>(&tile, "Close")
+		.ok_or("no Close")?
+		.emit_clicked();
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open + 1)?;
+	check(w.tiled(), || "the tiles went with the document".into())?;
+	// Back to tabs on the current document, its page in its tab.
+	w.activate("tiles");
+	c.wait("tabs", || !w.tiled())?;
+	check(
+		w.current_tab().as_ref() == Some(&first) && first.root.parent().as_ref() == Some(first.holder.upcast_ref()),
+		|| "the first document is not back in its tab".into(),
+	)?;
+	check(w.action_enabled("zoom"), || "Zoom disabled in tabs".into())?;
+	check(label().as_deref() == Some("Show Documents in Tiles"), || {
+		format!("{:?}", label())
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}

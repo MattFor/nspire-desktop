@@ -28,6 +28,7 @@ mod prefs;
 mod preview;
 pub mod print;
 pub mod python;
+mod tiles;
 mod window;
 pub mod wizards;
 mod zoom;
@@ -111,6 +112,10 @@ const CONTENT_CSS: &str = r"
 .paper *:not(label) { color: inherit; background-color: transparent; background-image: none; box-shadow: none;
 	border-color: alpha(currentColor, 0.25); outline-color: transparent; transition: none; }
 .paper separator { background-color: alpha(currentColor, 0.25); }
+.doc-tile { border: 2px solid alpha(currentColor, 0.15); }
+.doc-tile.current { border-color: @theme_selected_bg_color; }
+.doc-tile-title { padding: 1px 2px 1px 6px; background-color: alpha(currentColor, 0.08); }
+.doc-tile-title button { min-height: 18px; min-width: 18px; padding: 0; }
 .keypad box, .keypad grid { background-color: transparent; background-image: none; border: none; }
 .keypad { padding: 10px 8px 12px 8px; border-radius: 12px; }
 .keypad-dark { background-color: #1d1e20; }
