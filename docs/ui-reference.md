@@ -2139,7 +2139,13 @@ prompt.
 - Entering an expression with an undefined variable (`e^(x)` pasted as text) opens `Create Sliders`.
 
 **Zoom [TI].** In and Out need a click on the page: the click is the new centre, the window halves or doubles.
-Box needs two clicks. The others act at once. The window each item gives is in `tns-format.md` (Graphs).
+Box needs two clicks. The others act at once. The window each item gives is in `tns-format.md` (Graphs). A drag
+on the background pans: the graph follows the pointer.
+
+**Trace [TI].** `Graph Trace` puts a trace point (a circle crossed by an X) on f1 at x = 0 and shows
+`f1: ( 0 , 0 )` at the bottom right in the graph's colour, Float 4. Right and Left move by 0.3 on the standard
+window; Up goes to the next graph at the same x. Near a zero or extremum the point snaps to it and a tooltip
+says `zero` or `maximum`. Typing a number opens `x=` beside the point; Enter moves there. Escape ends the trace.
 
 ### 12.16 Lists & Spreadsheet
 

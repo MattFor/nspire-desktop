@@ -97,7 +97,8 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
 	eight_functions(c)?;
-	zoom(c)
+	zoom(c)?;
+	trace(c)
 }
 
 /// The eight functions of nspire-doc's `graphs-eight` sample, for a side-by-side look with TI's drawing of it:
@@ -134,6 +135,57 @@ fn eight_functions(c: &Ctx) -> Result<(), String> {
 	check(near(2, 0.5) && near(4, 2.0) && near(6, 1.0), || format!("{values:?}"))?;
 	c.h.pump(300);
 	c.h.shot("graphs-eight.png")?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	std::fs::remove_file(&path).map_err(|e| e.to_string())
+}
+
+/// Graph Trace on sin(x) and 1/(x-2), as TI 6.3 traced them: from x = 0 in steps of 0.3, Up to the next function,
+/// a typed x, Escape.
+fn trace(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let mut doc = Document::new(NewApp::Graphs);
+	let pane = PaneId {
+		problem: 0,
+		page: 0,
+		pane: 0,
+	};
+	for (name, e) in [("f1", "sin(x)"), ("f2", "1/(x-2)")] {
+		let edit = GraphsEdit::SetFunction {
+			name: name.into(),
+			expr: nspire_math::parse(e).map_err(|e| e.to_string())?,
+		};
+		doc.apply(Edit::Graphs { pane, edit }).map_err(|e| e.to_string())?;
+	}
+	let path = c.docs.join("graphs-trace.tns");
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path.clone());
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let v = tab(c)?.graphs_view().ok_or("no Graphs view")?;
+	c.wait("compiled", || v.values_at(0.0).iter().all(|f| f.2.is_some()))?;
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"graph-trace".to_variant()))
+		.map_err(|e| e.to_string())?;
+	let shows = |want: &str| -> Result<(), String> {
+		c.wait(want, || v.trace_text().as_deref() == Some(want))
+			.map_err(|e| format!("{e}; shows {:?}", v.trace_text()))
+	};
+	shows("f1: ( 0 , 0 )")?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Right"])?;
+	shows("f1: ( 0.3 , 0.2955 )")?;
+	c.h.xdotool(&["key", "Right", "Right", "Right", "Right"])?;
+	shows("f1: ( 1.5 , 0.9975 )")?;
+	c.h.xdotool(&["key", "Up"])?;
+	shows("f2: ( 1.5 , \u{2212}2 )")?;
+	c.h.pump(200);
+	c.h.shot("graphs-trace.png")?;
+	c.h.xdotool(&["key", "Down", "3"])?;
+	c.wait("x= entry", || v.trace_entry.is_visible())?;
+	c.h.xdotool(&["key", "Return"])?;
+	shows("f1: ( 3 , 0.1411 )")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("trace ended", || v.trace_text().is_none())?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
 	std::fs::remove_file(&path).map_err(|e| e.to_string())

@@ -69,7 +69,7 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Trace",
 		&[
-			Off("Graph Trace"),
+			Insert("Graph Trace", "graph-trace"),
 			Off("Trace All"),
 			Off("Trace Step..."),
 			Sub(

@@ -3,20 +3,7 @@
 use gtk::prelude::*;
 use nspire_doc::apps::{Window, ti_number};
 
-use super::graphs::GraphsView;
-
-/// A field's text as a number: any expression without variables (`2*π`, `-10`).
-fn value(text: &str) -> Option<f64> {
-	let e = nspire_math::parse(text).ok()?;
-	let f = nspire_math::eval::compile(
-		&e,
-		"x",
-		&nspire_math::eval::NoEnvironment,
-		nspire_math::format::AngleMode::Radian,
-	)
-	.ok()?;
-	Some(f.eval(0.0)).filter(|v| v.is_finite())
-}
+use super::graphs::{GraphsView, number};
 
 /// Show the dialog for `view`'s window.
 pub fn show(view: &GraphsView, parent: &gtk::Window) {
@@ -71,7 +58,7 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 	dlg.set_default_widget(Some(&ok));
 	let view = view.clone();
 	ok.connect_clicked(move |b| {
-		let v: Vec<Option<f64>> = fields.iter().map(|e| value(&e.text())).collect();
+		let v: Vec<Option<f64>> = fields.iter().map(|e| number(&e.text())).collect();
 		let win = match v[..] {
 			[Some(xmin), Some(xmax), Some(ymin), Some(ymax)] => Some(Window { xmin, xmax, ymin, ymax }),
 			_ => None,

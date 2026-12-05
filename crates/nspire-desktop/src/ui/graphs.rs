@@ -3,7 +3,8 @@
 //! page and as the problem's variable and hides the entry line; Ctrl+G shows it again with the next free name. Up
 //! and Down step through the functions, the box beside the name shows or hides the graph. Functions are compiled
 //! on the problem's CAS thread with its variables, so Calculator definitions work; what the numeric compiler cannot
-//! do the CAS simplifies first.
+//! do the CAS simplifies first. A drag pans, the Zoom items and Window Settings change the window, Graph Trace
+//! walks a point along a function.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -79,6 +80,13 @@ pub struct Inner {
 	tool: Cell<Tool>,
 	/// The pointer over the drawing, for Zoom – Box's rectangle.
 	pointer: Cell<Option<(f64, f64)>>,
+	/// Graph Trace: the traced curve (an index into `curves`) and x.
+	trace: Cell<Option<(usize, f64)>>,
+	/// `f1: ( 0.3 , 0.2955 )` at the bottom right while tracing.
+	trace_label: gtk::Label,
+	/// `x=` for a typed trace position.
+	pub trace_entry: gtk::Box,
+	trace_x: gtk::Entry,
 	curves: RefCell<Vec<Curve>>,
 	/// The function in the entry line: an index into `curves`, its length for a new one.
 	current: Cell<usize>,
@@ -130,6 +138,41 @@ fn next_name(curves: &[Curve]) -> String {
 		.map(|n| format!("f{n}"))
 		.find(|n| !curves.iter().any(|c| c.name.eq_ignore_ascii_case(n)))
 		.unwrap_or_default()
+}
+
+/// Typed text as a number: any expression without variables (`2*π`, `-10`).
+pub(super) fn number(text: &str) -> Option<f64> {
+	let e = nspire_math::parse(text).ok()?;
+	let f = nspire_math::eval::compile(
+		&e,
+		"x",
+		&nspire_math::eval::NoEnvironment,
+		nspire_math::format::AngleMode::Radian,
+	)
+	.ok()?;
+	Some(f.eval(0.0)).filter(|v| v.is_finite())
+}
+
+/// Trace Step Automatic: a 64th of the window's width to one significant digit (0.3 for −10…10, as TI 6.3).
+// ponytail: one TI sample; check another window width before relying on the 64.
+fn trace_step(w: &Window) -> f64 {
+	let raw = (w.xmax - w.xmin) / 64.0;
+	let unit = 10f64.powf(raw.log10().floor());
+	(raw / unit).round().max(1.0) * unit
+}
+
+/// A coordinate as Trace shows it: Float 4 without the Calculator's trailing point (`3`, not `3.`), `undef`
+/// where the function has no value.
+fn coordinate(v: f64) -> String {
+	if !v.is_finite() {
+		return "undef".into();
+	}
+	let s = nspire_math::format::DisplaySettings {
+		digits: nspire_math::format::DisplayDigits::FloatN(4),
+		..Default::default()
+	};
+	let text = nspire_math::to_linear(&nspire_math::format::format_float(v, &s));
+	text.strip_suffix('.').map(str::to_owned).unwrap_or(text)
 }
 
 /// The problem's definitions as the numeric compiler reads them.
@@ -214,10 +257,22 @@ impl GraphsView {
 			marks.put(&l, 0.0, 0.0);
 			l
 		});
+		let trace_label = gtk::Label::new(None);
+		trace_label.set_visible(false);
+		marks.put(&trace_label, 0.0, 0.0);
+		let trace_x = gtk::Entry::builder().width_chars(8).build();
+		trace_x.update_property(&[gtk::accessible::Property::Label("Trace x")]);
+		let trace_entry = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+		trace_entry.append(&gtk::Label::new(Some("x=")));
+		trace_entry.append(&trace_x);
+		trace_entry.set_halign(gtk::Align::Start);
+		trace_entry.set_valign(gtk::Align::Start);
+		trace_entry.set_visible(false);
 		let root = gtk::Overlay::new();
 		root.set_child(Some(&area));
 		root.add_overlay(&marks);
 		root.add_overlay(&entry_row);
+		root.add_overlay(&trace_entry);
 		let v = GraphsView(Rc::new(Inner {
 			root,
 			area,
@@ -233,6 +288,10 @@ impl GraphsView {
 			surface: Cell::new(None),
 			tool: Cell::new(Tool::Pointer),
 			pointer: Cell::new(None),
+			trace: Cell::new(None),
+			trace_label,
+			trace_entry,
+			trace_x,
 			curves: RefCell::new(Vec::new()),
 			current: Cell::new(0),
 			generation: Cell::new(0),
@@ -263,6 +322,31 @@ impl GraphsView {
 			}
 		});
 		v.add_pointer();
+		let weak = Rc::downgrade(&v.0);
+		v.trace_x.connect_activate(move |e| {
+			if let Some(v) = weak.upgrade().map(GraphsView) {
+				if let (Some((i, _)), Some(x)) = (v.trace.get(), number(&e.text())) {
+					v.trace.set(Some((i, x)));
+				}
+				v.trace_entry.set_visible(false);
+				v.area.grab_focus();
+				v.place_marks();
+				v.area.queue_draw();
+			}
+		});
+		let keys = super::keypad::controller();
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(
+			move |_, key, _, _| match weak.upgrade().filter(|_| key == gdk::Key::Escape) {
+				Some(v) => {
+					v.trace_entry.set_visible(false);
+					v.area.grab_focus();
+					glib::Propagation::Stop
+				}
+				None => glib::Propagation::Proceed,
+			},
+		);
+		v.trace_x.add_controller(keys);
 		for w in [v.entry.upcast_ref::<gtk::Widget>(), v.area.upcast_ref()] {
 			let keys = super::keypad::controller();
 			keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -472,6 +556,22 @@ impl GraphsView {
 			}
 			let _ = cr.stroke();
 		}
+		// The trace point: a circle crossed by an X, in the curve's colour.
+		if let Some((c, x, y)) = self.traced() {
+			let (px, py) = vp.to_px(x, y);
+			if py.is_finite() {
+				set(c.as_ref().unwrap_or(&fg));
+				cr.set_line_width(1.0);
+				let (r, arm) = (3.0 * HANDHELD, 6.0 * HANDHELD);
+				cr.new_sub_path();
+				cr.arc(px, py, r, 0.0, std::f64::consts::TAU);
+				for (dx, dy) in [(arm, arm), (arm, -arm)] {
+					cr.move_to(px - dx, py - dy);
+					cr.line_to(px + dx, py + dy);
+				}
+				let _ = cr.stroke();
+			}
+		}
 		if let (Tool::Box(Some((x0, y0))), Some((x1, y1))) = (self.tool.get(), self.pointer.get()) {
 			set(&fg);
 			cr.set_line_width(1.0);
@@ -521,6 +621,33 @@ impl GraphsView {
 				y.clamp(0.0, (vp.height - lh).max(0.0)),
 			);
 		}
+		// Trace's coordinates at the bottom right, in the traced function's colour.
+		self.trace_label.set_visible(false);
+		if let Some((i, x)) = self.trace.get() {
+			let curves = self.curves.borrow();
+			if let Some(c) = curves.get(i) {
+				let y = c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(x));
+				let hex = |v: f32| (v * 255.0).round() as u8;
+				let colour = c
+					.colour
+					.map(|c| format!("#{:02x}{:02x}{:02x}", hex(c.red()), hex(c.green()), hex(c.blue())))
+					.unwrap_or_default();
+				let text = format!("<b>{}:</b> ( {} , {} )", c.name, coordinate(x), coordinate(y));
+				let text = if colour.is_empty() {
+					text
+				} else {
+					format!("<span foreground=\"{colour}\">{text}</span>")
+				};
+				self.trace_label.set_markup(&text);
+				self.trace_label.set_visible(true);
+				let (lw, lh) = size(self.trace_label.upcast_ref());
+				self.marks.move_(
+					&self.trace_label,
+					(vp.width - lw - gap).max(0.0),
+					(vp.height - lh - gap).max(0.0),
+				);
+			}
+		}
 		// Each label hangs from its curve's point at t, so it follows a pan or zoom as in TI.
 		let unit = vp.width / self.surface.get().map_or(32.0, |s| s[2]);
 		for c in self.curves.borrow().iter() {
@@ -539,6 +666,93 @@ impl GraphsView {
 				self.marks.move_(&c.label, x, y);
 			}
 		}
+	}
+
+	/// The traced curve's colour and point, while tracing.
+	fn traced(&self) -> Option<(Option<gdk::RGBA>, f64, f64)> {
+		let (i, x) = self.trace.get()?;
+		let curves = self.curves.borrow();
+		let c = curves.get(i)?;
+		Some((c.colour, x, c.compiled.as_ref()?.eval(x)))
+	}
+
+	/// Graph Trace: on the first drawn function, at the middle of the window.
+	fn start_trace(&self) {
+		let Some(i) = self.traceable().first().copied() else {
+			return;
+		};
+		let w = self.window.get();
+		let step = trace_step(&w);
+		self.trace
+			.set(Some((i, ((w.xmin + w.xmax) / 2.0 / step).round() * step)));
+		self.show_entry(false, true);
+		self.place_marks();
+		self.area.queue_draw();
+	}
+
+	/// The functions Trace can be on: drawn and compiled.
+	fn traceable(&self) -> Vec<usize> {
+		let curves = self.curves.borrow();
+		(0..curves.len())
+			.filter(|&i| curves[i].visible && curves[i].compiled.is_some())
+			.collect()
+	}
+
+	/// Left / Right move by the trace step, Up / Down change function, a number moves to that x.
+	fn trace_key(&self, key: gdk::Key) -> bool {
+		use gdk::Key;
+		let Some((i, x)) = self.trace.get() else {
+			return false;
+		};
+		let w = self.window.get();
+		let step = trace_step(&w);
+		let next = |delta: isize| {
+			let list = self.traceable();
+			let at = list.iter().position(|&j| j == i).unwrap_or(0);
+			list.get((at as isize + delta).rem_euclid(list.len().max(1) as isize) as usize)
+				.copied()
+				.unwrap_or(i)
+		};
+		let to = match key {
+			// ponytail: stops at the window's edge; TI pans the window instead.
+			Key::Left | Key::KP_Left => (i, ((x - step) / step).round() * step),
+			Key::Right | Key::KP_Right => (i, ((x + step) / step).round() * step),
+			Key::Up | Key::KP_Up => (next(1), x),
+			Key::Down | Key::KP_Down => (next(-1), x),
+			Key::Escape => {
+				self.trace.set(None);
+				self.place_marks();
+				self.area.queue_draw();
+				return true;
+			}
+			_ => match key
+				.to_unicode()
+				.filter(|c| c.is_ascii_digit() || matches!(c, '-' | '.'))
+			{
+				Some(c) => {
+					let (px, py) = self.viewport().to_px(x, self.traced().map_or(0.0, |t| t.2));
+					self.trace_entry.set_margin_start((px + 4.0) as i32);
+					self.trace_entry.set_margin_top((py + 8.0).max(0.0) as i32);
+					self.trace_x.set_text(&c.to_string());
+					self.trace_entry.set_visible(true);
+					self.trace_x.grab_focus();
+					self.trace_x.set_position(-1);
+					return true;
+				}
+				None => return false,
+			},
+		};
+		self.trace.set(Some((to.0, to.1.clamp(w.xmin, w.xmax))));
+		self.place_marks();
+		self.area.queue_draw();
+		true
+	}
+
+	/// For tests: the trace coordinates as shown, while tracing.
+	pub fn trace_text(&self) -> Option<String> {
+		self.trace_label
+			.is_visible()
+			.then(|| self.trace_label.text().to_string())
 	}
 
 	/// The drawing's height over its width, as the page's axes have it.
@@ -713,6 +927,7 @@ impl GraphsView {
 		use gdk::Key;
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		match key {
+			_ if !self.entry_shown() && self.trace_key(key) => {}
 			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
@@ -802,6 +1017,7 @@ impl GraphsView {
 			"zoom-fit" => self.set_window(self.fit()),
 			"zoom-square" => self.set_window(self.window.get().square(self.aspect())),
 			"zoom-decimal" => self.set_window(Window::DECIMAL),
+			"graph-trace" => self.start_trace(),
 			_ => {}
 		}
 		if command.starts_with("zoom-") {
