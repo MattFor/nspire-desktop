@@ -93,3 +93,32 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	c.h.shot("61-program-run.png")?;
 	Ok(())
 }
+
+/// A library document in MyLib: after Tools ▸ Refresh Libraries, `zzlibtest\sq(4)` runs in any document.
+pub fn editor_program_library(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::sym::{FLAG_LIB_PUBLIC, VarKind, Variable};
+	let mut lib = Document::new(NewApp::Calculator);
+	let variable = Variable {
+		flags: FLAG_LIB_PUBLIC,
+		params: Some("x".into()),
+		..Variable::new("sq", VarKind::Function, "x*x")
+	};
+	lib.apply(Edit::SetVariable { problem: 0, variable })
+		.map_err(|e| e.to_string())?;
+	// Only inside the harness's scratch home, never a real MyLib folder.
+	let dir = nspire_desktop::libraries::folder();
+	check(
+		dir.starts_with(&c.h.home) && std::env::var_os("NSPIRE_GUI_CHILD").is_some(),
+		|| format!("{} is outside the scratch home", dir.display()),
+	)?;
+	let file = dir.join("zzlibtest.tns");
+	check(!file.exists(), || format!("{} exists", file.display()))?;
+	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+	std::fs::write(&file, lib.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.w.activate("refresh-libraries");
+	let (_, r) = calc_type(c, "zzlibtest\\sq(4)+1", false)?;
+	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+	check(r == "17", || r.clone())
+}

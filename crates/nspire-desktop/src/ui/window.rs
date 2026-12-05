@@ -1114,8 +1114,13 @@ impl Window {
 				w.activate_with("boldness", &step10(t.boldness(), dir, BOLDNESS).to_string());
 			});
 		}
-		// Tools ▸ Refresh Libraries: reads the library documents again once the app has libraries.
-		self.add_action("refresh-libraries", |_| {});
+		// Tools ▸ Refresh Libraries: reads the library documents again; engines restart with them.
+		self.add_action("refresh-libraries", |w| {
+			crate::libraries::refresh();
+			for t in w.tabs() {
+				t.restart_cas();
+			}
+		});
 		self.add_doc_action("cut-page", |w, t| w.cut_page(t));
 		self.add_doc_action("copy-page", |w, t| w.copy_page(t));
 		self.add_doc_action("paste-page", |w, t| w.paste_page(t));
@@ -2639,8 +2644,7 @@ impl Window {
 			("zoom-out", zoom),
 			("zoom-in", zoom),
 			("zoom-fit", zoom),
-			// The library code that fills this in is not written yet.
-			("refresh-libraries", false),
+			("refresh-libraries", true),
 			("select-all", true),
 			("refresh", true),
 			("save-to-computer", pane.side == Side::Handheld && in_folder && files),

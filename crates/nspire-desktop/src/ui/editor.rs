@@ -1396,6 +1396,11 @@ impl DocTab {
 			.collect()
 	}
 
+	/// Drops the problems' engines; the next evaluation starts fresh ones (Refresh Libraries).
+	pub fn restart_cas(&self) {
+		self.cas.borrow_mut().clear();
+	}
+
 	/// The Program Editor of the active pane, and the page's first Calculator (Run pastes there).
 	pub fn program_view(&self) -> (Option<program::ProgramView>, Option<calc::CalcView>) {
 		let views = self.views.borrow();

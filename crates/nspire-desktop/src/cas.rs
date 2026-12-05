@@ -30,7 +30,8 @@ impl CasWorker {
 			.stack_size(16 << 20)
 			.spawn(move || {
 				let settings = nspire_math::format::DisplaySettings::default();
-				for (name, def) in definitions {
+				// The MyLib objects (`library\name`) first: the problem's own variables come after them.
+				for (name, def) in crate::libraries::definitions().into_iter().chain(definitions) {
 					// A value TI stored but our layer cannot define stays out of the engine.
 					let _ = cas.define(&name, def, &settings);
 				}

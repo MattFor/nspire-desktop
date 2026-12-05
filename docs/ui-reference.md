@@ -2352,6 +2352,12 @@ its own, right-aligned and not italic, above the entry's result `Done`. An error
 with the message and TI's explanation. Not observed: where TI's Run (Ctrl+R) pastes the call; the app pastes
 `name()` into the page's Calculator, or into one on a new page.
 
+**Libraries [TI strings].** A library object is a `LibPub` or `LibPriv` definition in problem 1 of a document in
+the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check Syntax & Store. After
+`Tools ▸ Refresh Libraries` any document calls it as `library\name()`; only the Calculator runs programs. The app
+reads the folder on first use and again on Refresh Libraries; unqualified calls between objects of one library
+are not resolved yet.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

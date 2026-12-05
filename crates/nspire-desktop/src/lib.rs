@@ -6,5 +6,6 @@ pub mod backend;
 pub mod cas;
 pub mod config;
 pub mod devices;
+pub mod libraries;
 pub mod model;
 pub mod ui;
