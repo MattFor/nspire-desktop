@@ -1181,6 +1181,44 @@ fn write_samples() {
 		.unwrap();
 	write("nd-lists.tns", &lists);
 
+	// TI 6.3's forms: a named column with a gap, a formula column, typed and formula cells, a width, an insert.
+	let mut sheet = Document::new(NewApp::Lists);
+	let mut edit = |edit: ListsEdit| sheet.apply(Edit::Lists { pane, edit }).unwrap();
+	let cell = |column, row, formula: &str, data: &str| ListsEdit::SetCell {
+		column,
+		cell: nspire_doc::apps::Cell {
+			row,
+			formula: formula.into(),
+			data: data.into(),
+		},
+	};
+	for (row, v) in [(1, "1"), (2, "2"), (3, "_"), (4, "4")] {
+		edit(cell(0, row, v, v));
+	}
+	edit(ListsEdit::SetColumnName {
+		column: 0,
+		name: Some("xs".into()),
+	});
+	edit(ListsEdit::SetColumnFormula {
+		column: 2,
+		formula: Some("=xs*2".into()),
+	});
+	edit(ListsEdit::SetColumnValues {
+		column: 2,
+		values: ["2", "4", "_", "8"].map(String::from).to_vec(),
+	});
+	for (row, f, d) in [
+		(1, "=a1*2", "2"),
+		(2, "2+3", "2+3"),
+		(3, "\"abc\"", "\"abc\""),
+		(4, "−5", "−5"),
+	] {
+		edit(cell(3, row, f, d));
+	}
+	edit(ListsEdit::SetColumnWidth { column: 3, width: 100 });
+	edit(ListsEdit::InsertColumn { at: 1 });
+	write("nd-lists-forms.tns", &sheet);
+
 	let mut py = Document::new(NewApp::PythonEditor {
 		name: "hello".into(),
 		source: "print('Hello from nspire-doc')\nfor i in range(3):\n  print(i)\n".into(),
@@ -1282,4 +1320,152 @@ fn write_samples() {
 		})
 		.unwrap();
 	write("nd-multi.tns", &multi);
+}
+
+/// A named column is a list variable: cells store it, naming a column after a list shows the list, and a
+/// variable stored elsewhere (the Calculator) rewrites the bound columns, all in the edit's own undo step.
+#[test]
+fn named_columns_are_list_variables() {
+	use nspire_doc::apps::Cell;
+	let mut doc = Document::new(NewApp::Lists);
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(NewApp::Lists),
+	})
+	.unwrap();
+	let other = PaneId { page: 1, ..P0 };
+	let lists = |doc: &mut Document, pane, edit| doc.apply(Edit::Lists { pane, edit }).unwrap();
+	let cell = |row: u32, v: &str| Cell {
+		row,
+		formula: format!("={v}"),
+		data: v.into(),
+	};
+	for (row, v) in [(1, "1"), (3, "3")] {
+		lists(
+			&mut doc,
+			P0,
+			ListsEdit::SetCell {
+				column: 0,
+				cell: cell(row, v),
+			},
+		);
+	}
+	let var = |doc: &Document| doc.problem(0).unwrap().variable("xs").map(|v| v.value);
+	assert_eq!(var(&doc), None);
+	lists(
+		&mut doc,
+		P0,
+		ListsEdit::SetColumnName {
+			column: 0,
+			name: Some("xs".into()),
+		},
+	);
+	assert_eq!(var(&doc).as_deref(), Some("{1,_,3}"));
+	lists(
+		&mut doc,
+		P0,
+		ListsEdit::SetCell {
+			column: 0,
+			cell: cell(2, "2"),
+		},
+	);
+	assert_eq!(var(&doc).as_deref(), Some("{1,2,3}"));
+	// An empty column named after the list shows it.
+	lists(
+		&mut doc,
+		other,
+		ListsEdit::SetColumnName {
+			column: 1,
+			name: Some("XS".into()),
+		},
+	);
+	let App::Lists(s) = app(&doc, other) else { panic!() };
+	assert_eq!(s.columns[1].list_text(), "{1,2,3}");
+	// One page binds a list to one column only (TI's Link Error).
+	let twice = doc.apply(Edit::Lists {
+		pane: P0,
+		edit: ListsEdit::SetColumnName {
+			column: 2,
+			name: Some("Xs".into()),
+		},
+	});
+	assert!(twice.unwrap_err().to_string().contains(nspire_doc::apps::LINKED_TWICE));
+	// The Calculator stores the list: both columns follow in the same step.
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("xs", VarKind::List, "{7,−8}"),
+	})
+	.unwrap();
+	let back = reopen(&doc);
+	for (pane, col) in [(P0, 0), (other, 1)] {
+		let App::Lists(s) = app(&back, pane) else { panic!() };
+		assert_eq!(s.columns[col].cells, [cell(1, "7"), cell(2, "−8")]);
+	}
+	doc.undo();
+	let App::Lists(s) = app(&doc, P0) else { panic!() };
+	assert_eq!(s.columns[0].list_text(), "{1,2,3}");
+	// A cell with a formula in the source column keeps it: the column already holds the stored value.
+	lists(
+		&mut doc,
+		P0,
+		ListsEdit::SetCell {
+			column: 0,
+			cell: Cell {
+				row: 4,
+				formula: "=a1*4".into(),
+				data: "4".into(),
+			},
+		},
+	);
+	assert_eq!(var(&doc).as_deref(), Some("{1,2,3,4}"));
+	let App::Lists(s) = app(&doc, P0) else { panic!() };
+	assert_eq!(s.columns[0].cell(4).unwrap().formula, "=a1*4");
+}
+
+/// Clearing the last cell of a named column empties its list; a named formula column stores its values.
+#[test]
+fn cleared_columns_stay_empty() {
+	use nspire_doc::apps::Cell;
+	let mut doc = Document::new(NewApp::Lists);
+	let lists = |doc: &mut Document, edit| doc.apply(Edit::Lists { pane: P0, edit }).unwrap();
+	let cell = Cell {
+		row: 1,
+		formula: "=4".into(),
+		data: "4".into(),
+	};
+	lists(&mut doc, ListsEdit::SetCell { column: 0, cell });
+	lists(
+		&mut doc,
+		ListsEdit::SetColumnName {
+			column: 0,
+			name: Some("xs".into()),
+		},
+	);
+	lists(&mut doc, ListsEdit::ClearCell { column: 0, row: 1 });
+	let var = |doc: &Document, n: &str| doc.problem(0).unwrap().variable(n).map(|v| v.value);
+	assert_eq!(var(&doc, "xs").as_deref(), Some("{}"));
+	let App::Lists(s) = app(&doc, P0) else { panic!() };
+	assert!(s.columns[0].cells.is_empty());
+	lists(
+		&mut doc,
+		ListsEdit::SetColumnName {
+			column: 1,
+			name: Some("ys".into()),
+		},
+	);
+	lists(
+		&mut doc,
+		ListsEdit::SetColumnFormula {
+			column: 1,
+			formula: Some("=xs*2".into()),
+		},
+	);
+	lists(
+		&mut doc,
+		ListsEdit::SetColumnValues {
+			column: 1,
+			values: vec!["2".into(), "4".into()],
+		},
+	);
+	assert_eq!(var(&doc, "ys").as_deref(), Some("{2,4}"));
 }

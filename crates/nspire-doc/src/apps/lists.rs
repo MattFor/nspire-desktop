@@ -177,8 +177,8 @@ pub enum ListsEdit {
 		/// Column index.
 		at: usize,
 	},
-	/// Replaces a column's cells with values from row 1 on, each stored as its own formula (`=v`); a void item
-	/// (`_`) leaves its row empty. A bound column follows its list this way.
+	/// Replaces a column's cells with values from row 1 on, each stored as its own formula (`=v`); a void item is
+	/// the cell `_` / `_`, as TI writes it. A bound column follows its list this way.
 	SetColumnValues {
 		/// Column index.
 		column: usize,
@@ -463,14 +463,15 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 				.retain(|c| !c.as_element().is_some_and(|e| ns.is(e, "cell")));
 			for (row, v) in (1..).zip(values) {
 				let v = v.trim();
-				if v == "_" || v.is_empty() {
+				if v.is_empty() {
 					continue;
 				}
 				check_text(v)?;
+				let formula = if v == "_" { v.to_owned() } else { format!("={v}") };
 				cells.children.push(Node::Element(
 					Element::new(&ns.name("cell"))
 						.child_with(ns.text_element("rowId", &row.to_string()))
-						.child_with(ns.text_element("formula", &format!("={v}")))
+						.child_with(ns.text_element("formula", &formula))
 						.child_with(ns.text_element("data", v)),
 				));
 			}
@@ -506,6 +507,9 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 
 /// Widest column TI's Resize allows, in handheld pixels **\[inferred\]**.
 pub const MAX_WIDTH: u32 = 320;
+
+/// TI's message when a second column of a page is named after the same list.
+pub const LINKED_TWICE: &str = "Cannot link to same list/variable twice";
 
 /// Moves the cells at and below `at` down by `count` rows (dropping those past the last row), or deletes rows
 /// `at..at + count` and moves the rest up.

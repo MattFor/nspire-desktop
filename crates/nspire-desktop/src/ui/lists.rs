@@ -728,7 +728,21 @@ impl ListsView {
 		let Some(column) = p.column() else { return };
 		let opt = (!text.is_empty()).then(|| text.to_owned());
 		let edit = match p.row {
-			NAME_ROW => ListsEdit::SetColumnName { column, name: opt },
+			NAME_ROW => {
+				let twice = opt.as_deref().is_some_and(|n| {
+					let sheet = self.sheet.borrow();
+					let named =
+						|c: &nspire_doc::apps::Column| c.name.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(n));
+					sheet.columns.iter().enumerate().any(|(i, c)| i != column && named(c))
+				});
+				if let (true, Some(win)) = (twice, self.root.root().and_downcast::<gtk::Window>()) {
+					glib::spawn_future_local(async move {
+						dialogs::ask(&win, "Link Error", nspire_doc::apps::LINKED_TWICE, &["OK"], 0).await;
+					});
+					return;
+				}
+				ListsEdit::SetColumnName { column, name: opt }
+			}
 			FORMULA_ROW => ListsEdit::SetColumnFormula {
 				column,
 				formula: opt.map(|f| if f.starts_with('=') { f } else { format!("={f}") }),

@@ -567,7 +567,8 @@ impl Document {
 				{
 					return Err(invalid(format!("{} is locked", old.name)));
 				}
-				self.mutate_problem(problem, |root| sym::set(root, &variable))
+				self.mutate_problem(problem, |root| sym::set(root, &variable))?;
+				self.follow_list(problem, &variable)
 			}
 			Edit::DeleteVariable { problem, name } => {
 				let var = self
@@ -631,7 +632,34 @@ impl Document {
 			}
 			Edit::Lua { pane, edit } => self.edit_widget(pane, AppKind::Lua, |w, ns| apps::apply_lua(w, ns, edit)),
 			Edit::Lists { pane, edit } => {
-				self.edit_widget(pane, AppKind::Lists, |w, ns| apps::apply_lists(w, ns, edit))
+				// Which columns' lists the edit changes: `None` is every column.
+				let naming = matches!(edit, ListsEdit::SetColumnName { .. });
+				if let ListsEdit::SetColumnName {
+					column,
+					name: Some(name),
+				} = &edit
+					&& let apps::App::Lists(sheet) = self.pane(pane)?.app()?
+					&& sheet
+						.columns
+						.iter()
+						.enumerate()
+						.any(|(i, c)| i != *column && c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+				{
+					return Err(invalid(apps::LINKED_TWICE));
+				}
+				let touched = match &edit {
+					ListsEdit::SetCell { column, .. }
+					| ListsEdit::ClearCell { column, .. }
+					| ListsEdit::SetColumnValues { column, .. }
+					| ListsEdit::SetColumnName { column, .. } => Some(Some(*column)),
+					ListsEdit::InsertRows { column, .. } | ListsEdit::DeleteRows { column, .. } => Some(*column),
+					_ => None,
+				};
+				self.edit_widget(pane, AppKind::Lists, |w, ns| apps::apply_lists(w, ns, edit))?;
+				match touched {
+					Some(column) => self.store_lists(pane, column, naming),
+					None => Ok(()),
+				}
 			}
 			Edit::Program { pane, edit } => {
 				let path = self.pane_path(pane)?;
@@ -653,6 +681,68 @@ impl Document {
 			return Err(invalid(format!("pane is {:?}, not {kind:?}", p.kind())));
 		}
 		kind.ns(p.element())
+	}
+
+	/// A named column is a list variable of its problem: its values from row 1 to its last cell are stored under
+	/// its name. An empty cell column just `naming` a list that exists takes the list's values instead.
+	fn store_lists(&mut self, pane: PaneId, column: Option<usize>, naming: bool) -> Result<(), Error> {
+		let apps::App::Lists(sheet) = self.pane(pane)?.app()? else {
+			return Ok(());
+		};
+		for (i, c) in sheet.columns.iter().enumerate() {
+			let Some(name) = c.name.as_deref().filter(|_| column.is_none_or(|k| k == i)) else {
+				continue;
+			};
+			let value = c.list_text();
+			match self.problem(pane.problem)?.variable(name) {
+				Some(v) if v.value == value => {}
+				Some(v) if naming && v.kind == sym::VarKind::List && c.cells.is_empty() && c.formula.is_none() => {
+					self.follow_list(pane.problem, &v)?;
+				}
+				Some(v) if v.is_locked() => return Err(invalid(format!("{} is locked", v.name))),
+				old => {
+					let name = old.map_or_else(|| name.to_owned(), |v| v.name);
+					let variable = Variable::new(&name, sym::VarKind::List, &value);
+					self.mutate_problem(pane.problem, |root| sym::set(root, &variable))?;
+					self.follow_list(pane.problem, &variable)?;
+				}
+			}
+		}
+		Ok(())
+	}
+
+	/// Columns bound to a list variable show its new value (TI rewrites their cells). A column that already holds
+	/// these values, such as the one the list came from, keeps its cells and their formulas.
+	fn follow_list(&mut self, problem: usize, var: &Variable) -> Result<(), Error> {
+		let Some(items) = (var.kind == sym::VarKind::List)
+			.then(|| apps::list_items(&var.value))
+			.flatten()
+		else {
+			return Ok(());
+		};
+		let want: Vec<&str> = items.iter().map(|s| s.trim()).collect();
+		let mut targets = Vec::new();
+		for page in self.problem(problem)?.pages() {
+			for pane in page.panes() {
+				let Ok(apps::App::Lists(sheet)) = pane.app() else {
+					continue;
+				};
+				for (i, c) in sheet.columns.iter().enumerate() {
+					let bound = c.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&var.name));
+					let have = apps::list_items(&c.list_text()).unwrap_or_default();
+					if bound && c.formula.is_none() && have.iter().map(|s| s.trim()).ne(want.iter().copied()) {
+						targets.push((pane.id(), i));
+					}
+				}
+			}
+		}
+		for (pane, column) in targets {
+			let values = items.clone();
+			self.edit_widget(pane, AppKind::Lists, |w, ns| {
+				apps::apply_lists(w, ns, ListsEdit::SetColumnValues { column, values })
+			})?;
+		}
+		Ok(())
 	}
 
 	/// Runs `f` on a clone of the pane's widget and journals the difference.
