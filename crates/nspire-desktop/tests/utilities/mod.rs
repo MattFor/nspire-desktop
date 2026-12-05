@@ -192,6 +192,14 @@ pub fn utilities_symbols(c: &Ctx) -> Result<(), String> {
 	cells[0].activate();
 	type_keys(c, "2")?;
 	check(v.entry.text() == "π2", || v.entry.text())?;
+	// What ours inserts (TI's inserts were not recorded): an opening bracket comes with its pair.
+	let symbols = nspire_desktop::model::symbols::SYMBOLS;
+	for (ch, want) in [('(', "()"), ('/', "/"), ('√', "√")] {
+		v.entry.set_text("");
+		let i = symbols.chars().position(|c| c == ch).ok_or("symbol")?;
+		cells[i].activate();
+		check(v.entry.text() == want, || format!("{ch} inserts {:?}", v.entry.text()))?;
+	}
 	bar.set_expanded(false);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
@@ -234,14 +242,27 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 		!lcm.is_child_visible() && !heading("Fraction Tools")?.is_child_visible(),
 		|| "Number is open at first".into(),
 	)?;
-	heading("Number")?.activate();
-	c.h.pump(100);
+	// One real click opens a category, as in TI; a double-click opens it too, not open and shut.
+	let click = |text: &str, n: &str| -> Result<(), String> {
+		let pt = heading(text)?
+			.compute_point(&w.win, &gtk::graphene::Point::new(20.0, 6.0))
+			.ok_or("heading position")?;
+		let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "--repeat", n, "1"])?;
+		c.h.pump(300);
+		Ok(())
+	};
+	click("Number", "1")?;
 	check(
 		lcm.is_child_visible() && heading("Fraction Tools")?.is_child_visible(),
-		|| "Number did not open".into(),
+		|| "one click did not open Number".into(),
 	)?;
 	check(!row("math-Proper Fraction")?.is_child_visible(), || {
 		"Fraction Tools is open".into()
+	})?;
+	click("Fraction Tools", "2")?;
+	check(row("math-Proper Fraction")?.is_child_visible(), || {
+		"a double-click left Fraction Tools shut".into()
 	})?;
 	heading("Constants")?.activate();
 	c.h.pump(100);

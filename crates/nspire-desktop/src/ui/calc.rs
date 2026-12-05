@@ -93,6 +93,15 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) 
 			.build();
 		row.update_property(&[gtk::accessible::Property::Label(text)]);
 		row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
+		// One click opens or closes a category, as in TI; the list's double-click must not toggle it back.
+		let click = gtk::GestureClick::new();
+		click.connect_pressed(|g, n, _, _| {
+			g.set_state(gtk::EventSequenceState::Claimed);
+			if let Some(row) = g.widget().filter(|_| n == 1) {
+				row.activate();
+			}
+		});
+		row.add_controller(click);
 		row
 	};
 	for r in rows {
