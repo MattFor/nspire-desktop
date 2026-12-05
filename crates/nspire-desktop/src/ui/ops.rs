@@ -571,6 +571,10 @@ pub async fn open_dialog(w: Window) {
 	}
 }
 
+/// The largest `.tns` read: nspire-tns refuses a document over 128 MiB of entries, so a larger file is not read
+/// into memory whole (a FIFO or `/dev/zero` behind a `.tns` name never ends).
+const MAX_DOCUMENT: u64 = 256 << 20;
+
 /// Read and parse a `.tns` and open it in a document tab (or show its tab when it is open already).
 pub async fn open_document(w: Window, place: Place) {
 	if let Place::Computer(p) = &place
@@ -582,9 +586,30 @@ pub async fn open_document(w: Window, place: Place) {
 	let data = match &place {
 		Place::Computer(p) => {
 			let p = p.clone();
-			blocking(move || std::fs::read(p))
-				.await
-				.map_err(|e| errors::computer(Op::Send, &e))
+			blocking(move || {
+				use std::io::Read;
+				let too_large = || {
+					io::Error::new(
+						io::ErrorKind::FileTooLarge,
+						"The file is larger than any TI-Nspire document.",
+					)
+				};
+				let f = std::fs::File::open(p)?;
+				if f.metadata()?.len() > MAX_DOCUMENT {
+					return Err(too_large());
+				}
+				let mut data = Vec::new();
+				f.take(MAX_DOCUMENT + 1).read_to_end(&mut data)?;
+				if data.len() as u64 > MAX_DOCUMENT {
+					return Err(too_large());
+				}
+				Ok(data)
+			})
+			.await
+			.map_err(|e| match e.kind() {
+				io::ErrorKind::FileTooLarge => format!("The document could not be opened.\n{e}"),
+				_ => errors::computer(Op::Send, &e),
+			})
 		}
 		Place::Handheld { port, path } => {
 			let path = path.clone();

@@ -143,5 +143,13 @@ pub fn hostile_documents(c: &Ctx) -> Result<(), String> {
 	}
 	check(shown >= 20 && errors >= 1, || {
 		format!("{shown} shown, {errors} refused")
-	})
+	})?;
+	// A file larger than any document is refused without reading it whole (sparse: no disk used).
+	let huge = dir.join("huge.tns");
+	std::fs::File::create(&huge)
+		.and_then(|f| f.set_len(1 << 32))
+		.map_err(|e| e.to_string())?;
+	w.open_computer_document(huge);
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("larger than any"), || format!("the error says {said:?}"))
 }
