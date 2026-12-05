@@ -953,6 +953,18 @@ impl Window {
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("calc-menu", item);
+		let dialog = gio::SimpleAction::new("calc-dialog", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		dialog.connect_activate(move |_, p| {
+			if let (Some(t), Some(id)) = (
+				weak.upgrade().and_then(|w| w.current_tab()),
+				p.and_then(glib::Variant::get::<String>),
+			) {
+				super::calc::open_dialog(&t, &id);
+			}
+		});
+		self.win.add_action(&dialog);
+		self.actions.borrow_mut().insert("calc-dialog", dialog);
 		let var = gio::SimpleAction::new("calc-insert", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		var.connect_activate(move |_, p| {
@@ -2338,6 +2350,7 @@ impl Window {
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
 			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
 			("finance-solver", editable && is(nspire_doc::AppKind::Calculator)),
+			("calc-dialog", editable && is(nspire_doc::AppKind::Calculator)),
 			("unavailable", false),
 			("calc-insert", math),
 			("catalog-insert", math),

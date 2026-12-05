@@ -12,6 +12,7 @@ mod frame;
 mod notes;
 mod qa;
 mod utilities;
+mod wizards;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,7 +21,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use common::{Harness, check, texts};
+use common::{Harness, check, find_button, texts};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_desktop::backend::{Backend, Events};
@@ -3937,6 +3938,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_calculator_menu", editor_calculator_menu),
 		("editor_catalog", editor_catalog),
 		("editor_finance_solver", editor_finance_solver),
+		("editor_calc_dialogs", wizards::editor_calc_dialogs),
 		("editor_math_input", editor_math_input),
 		("editor_notes_tools", editor_notes_tools),
 		("editor_notes_math_box", editor_notes_math_box),

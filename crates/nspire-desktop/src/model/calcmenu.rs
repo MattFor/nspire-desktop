@@ -334,21 +334,21 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Stat Calculations",
 				&[
-					Off("One-Variable Statistics..."),
-					Off("Two-Variable Statistics..."),
-					Off("Linear Regression (mx+b)..."),
-					Off("Linear Regression (a+bx)..."),
-					Off("Median-Median Line..."),
-					Off("Quadratic Regression..."),
-					Off("Cubic Regression..."),
-					Off("Quartic Regression..."),
-					Off("Power Regression..."),
-					Off("Exponential Regression..."),
-					Off("Logarithmic Regression..."),
-					Off("Sinusoidal Regression..."),
-					Off("Logistic Regression (d=0)..."),
-					Off("Logistic Regression (d≠0)..."),
-					Off("Multiple Linear Regression..."),
+					Action("One-Variable Statistics...", "calc-dialog::OneVar"),
+					Action("Two-Variable Statistics...", "calc-dialog::TwoVar"),
+					Action("Linear Regression (mx+b)...", "calc-dialog::LinRegMx"),
+					Action("Linear Regression (a+bx)...", "calc-dialog::LinRegBx"),
+					Action("Median-Median Line...", "calc-dialog::MedMed"),
+					Action("Quadratic Regression...", "calc-dialog::QuadReg"),
+					Action("Cubic Regression...", "calc-dialog::CubicReg"),
+					Action("Quartic Regression...", "calc-dialog::QuartReg"),
+					Action("Power Regression...", "calc-dialog::PowerReg"),
+					Action("Exponential Regression...", "calc-dialog::ExpReg"),
+					Action("Logarithmic Regression...", "calc-dialog::LnReg"),
+					Action("Sinusoidal Regression...", "calc-dialog::SinReg"),
+					Action("Logistic Regression (d=0)...", "calc-dialog::Logistic"),
+					Action("Logistic Regression (d≠0)...", "calc-dialog::LogisticD"),
+					Action("Multiple Linear Regression...", "calc-dialog::MultReg"),
 					Insert("Correlation Matrix", "corrMat(▮)"),
 				],
 			),
@@ -389,32 +389,32 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Confidence Intervals",
 				&[
-					Off("z Interval..."),
-					Off("t Interval..."),
-					Off("2-Sample z Interval..."),
-					Off("2-Sample t Interval..."),
-					Off("1-Prop z Interval..."),
-					Off("2-Prop z Interval..."),
-					Off("Linear Reg t Intervals..."),
-					Off("Multiple Reg Intervals..."),
+					Action("z Interval...", "calc-dialog::zInterval"),
+					Action("t Interval...", "calc-dialog::tInterval"),
+					Action("2-Sample z Interval...", "calc-dialog::zInterval_2Samp"),
+					Action("2-Sample t Interval...", "calc-dialog::tInterval_2Samp"),
+					Action("1-Prop z Interval...", "calc-dialog::zInterval_1Prop"),
+					Action("2-Prop z Interval...", "calc-dialog::zInterval_2Prop"),
+					Action("Linear Reg t Intervals...", "calc-dialog::LinRegtIntervals"),
+					Action("Multiple Reg Intervals...", "calc-dialog::MultRegIntervals"),
 				],
 			),
 			Sub(
 				"Stat Tests",
 				&[
-					Off("z Test..."),
-					Off("t Test..."),
-					Off("2-Sample z Test..."),
-					Off("2-Sample t Test..."),
-					Off("1-Prop z Test..."),
-					Off("2-Prop z Test..."),
-					Off("χ² GOF..."),
-					Off("χ² 2-way Test..."),
-					Off("2-Sample \u{F021} Test..."),
-					Off("Linear Reg t Test..."),
-					Off("Multiple Reg Tests..."),
-					Off("ANOVA..."),
-					Off("ANOVA 2-Way..."),
+					Action("z Test...", "calc-dialog::zTest"),
+					Action("t Test...", "calc-dialog::tTest"),
+					Action("2-Sample z Test...", "calc-dialog::zTest_2Samp"),
+					Action("2-Sample t Test...", "calc-dialog::tTest_2Samp"),
+					Action("1-Prop z Test...", "calc-dialog::zTest_1Prop"),
+					Action("2-Prop z Test...", "calc-dialog::zTest_2Prop"),
+					Action("χ² GOF...", "calc-dialog::chi2GOF"),
+					Action("χ² 2-way Test...", "calc-dialog::chi22way"),
+					Action("2-Sample \u{F021} Test...", "calc-dialog::FTest_2Samp"),
+					Action("Linear Reg t Test...", "calc-dialog::LinRegtTest"),
+					Action("Multiple Reg Tests...", "calc-dialog::MultRegTests"),
+					Action("ANOVA...", "calc-dialog::ANOVA"),
+					Action("ANOVA 2-Way...", "calc-dialog::ANOVA2way"),
 				],
 			),
 		],
@@ -703,26 +703,26 @@ pub const MENU: &[Item] = &[
 ];
 
 const DISTRIBUTIONS: &[Item] = &[
-	Off("Normal Pdf..."),
-	Off("Normal Cdf..."),
-	Off("Inverse Normal..."),
-	Off("t Pdf..."),
-	Off("t Cdf..."),
-	Off("Inverse t..."),
-	Off("χ² Pdf..."),
-	Off("χ² Cdf..."),
-	Off("Inverse χ²..."),
-	Off("Binomial Pdf..."),
-	Off("Binomial Cdf..."),
-	Off("Inverse Binomial..."),
-	Off("Inverse Binomial N..."),
-	Off("\u{F021} Pdf..."),
-	Off("\u{F021} Cdf..."),
-	Off("Inverse \u{F021}..."),
-	Off("Geometric Pdf..."),
-	Off("Geometric Cdf..."),
-	Off("Poisson Pdf..."),
-	Off("Poisson Cdf..."),
+	Action("Normal Pdf...", "calc-dialog::normPdf"),
+	Action("Normal Cdf...", "calc-dialog::normCdf"),
+	Action("Inverse Normal...", "calc-dialog::invNorm"),
+	Action("t Pdf...", "calc-dialog::tPdf"),
+	Action("t Cdf...", "calc-dialog::tCdf"),
+	Action("Inverse t...", "calc-dialog::invt"),
+	Action("χ² Pdf...", "calc-dialog::chi2Pdf"),
+	Action("χ² Cdf...", "calc-dialog::chi2Cdf"),
+	Action("Inverse χ²...", "calc-dialog::invChi2"),
+	Action("Binomial Pdf...", "calc-dialog::binomPdf"),
+	Action("Binomial Cdf...", "calc-dialog::binomCdf"),
+	Action("Inverse Binomial...", "calc-dialog::invBinom"),
+	Action("Inverse Binomial N...", "calc-dialog::invBinomN"),
+	Action("\u{F021} Pdf...", "calc-dialog::FPdf"),
+	Action("\u{F021} Cdf...", "calc-dialog::FCdf"),
+	Action("Inverse \u{F021}...", "calc-dialog::invF"),
+	Action("Geometric Pdf...", "calc-dialog::geomPdf"),
+	Action("Geometric Cdf...", "calc-dialog::geomCdf"),
+	Action("Poisson Pdf...", "calc-dialog::poissPdf"),
+	Action("Poisson Cdf...", "calc-dialog::poissCdf"),
 ];
 
 const FRACTION_TOOLS: &[Item] = &[
@@ -758,6 +758,29 @@ mod tests {
 		assert_eq!(key(0), '1');
 		assert_eq!(key(9), 'A');
 		assert_eq!(key(19), 'K');
+	}
+
+	#[test]
+	fn every_dialog_has_its_menu_items() {
+		fn walk(items: &[Item], out: &mut Vec<&'static str>) {
+			for i in items {
+				match i {
+					Sub(_, sub) => walk(sub, out),
+					Action(_, a) => out.extend(a.strip_prefix("calc-dialog::")),
+					_ => {}
+				}
+			}
+		}
+		let mut ids = Vec::new();
+		walk(MENU, &mut ids);
+		// The two Distributions menus share their items.
+		assert_eq!(ids.len(), 76);
+		for id in &ids {
+			assert!(crate::model::wizards::find(id).is_some(), "{id}");
+		}
+		for d in crate::model::wizards::DIALOGS {
+			assert!(ids.contains(&d.id), "{}", d.id);
+		}
 	}
 
 	#[test]

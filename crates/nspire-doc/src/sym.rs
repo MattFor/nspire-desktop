@@ -159,14 +159,14 @@ pub fn same_name(a: &str, b: &str) -> bool {
 }
 
 /// Whether TI accepts `name` as a variable name: a letter first, then letters, digits or `_`, at most 16
-/// characters, optionally a `.` and a second part of at most 15 (`stat.RegEqn`, SS p. 110).
+/// characters, optionally a `.` and a second part of at most 15 (`stat.RegEqn`, SS p. 110). TI's own letters
+/// x̄, ȳ, F and p̂ (Private Use Area) count as letters: the statistics commands store `stat.x̄` and the like.
 pub fn valid_name(name: &str) -> bool {
+	let letter =
+		|c: char| c.is_alphabetic() || c == '_' || matches!(c, '\u{F003}' | '\u{F004}' | '\u{F021}' | '\u{F044}');
 	let part = |s: &str, max: usize| {
 		let n = s.chars().count();
-		n > 0
-			&& n <= max
-			&& s.starts_with(|c: char| c.is_alphabetic() || c == '_')
-			&& s.chars().all(|c| c.is_alphanumeric() || c == '_')
+		n > 0 && n <= max && s.starts_with(letter) && s.chars().all(|c| letter(c) || c.is_alphanumeric())
 	};
 	match name.split_once('.') {
 		Some((a, b)) => part(a, 16) && part(b, 15),
@@ -457,7 +457,15 @@ mod tests {
 
 	#[test]
 	fn names() {
-		for good in ["x", "stat.RegEqn", "θ1", "a_b", "abcdefghijklmnop"] {
+		for good in [
+			"x",
+			"stat.RegEqn",
+			"θ1",
+			"a_b",
+			"abcdefghijklmnop",
+			"stat.\u{F003}",
+			"stat.\u{F044}",
+		] {
 			assert!(valid_name(good), "{good}");
 		}
 		for bad in ["", "1a", "a b", "a.b.c", "abcdefghijklmnopq", "a-b", ".x"] {

@@ -1,0 +1,236 @@
+//! TI's statistics dialogs (`model::wizards`) as modal windows: the stages first when a dialog has any, then its
+//! fields. [`ask`] knows nothing of the Calculator, so other applications open the same dialogs and use the command.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gtk::glib;
+use gtk::prelude::*;
+
+use crate::model::wizards::{Choice, Dialog, Kind};
+
+/// TI's message for an empty field that may not stay empty.
+pub const EMPTY: &str = "Required field is empty!";
+
+/// The names a dialog offers in its list, matrix and function fields.
+#[derive(Debug, Default, Clone)]
+pub struct Vars {
+	/// List variables.
+	pub lists: Vec<String>,
+	/// Matrix variables.
+	pub matrices: Vec<String>,
+	/// Function names for `Save RegEqn to:`.
+	pub functions: Vec<String>,
+}
+
+/// Ask TI's dialog `d` over `parent`: its stages, then its fields. Resolves to the command TI enters
+/// (`normCdf(-∞,1.96,0,1)`), or `None` when it is cancelled.
+pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Option<String> {
+	let stages = if d.stages.is_empty() {
+		Vec::new()
+	} else {
+		let rows = d
+			.stages
+			.iter()
+			.map(|s| {
+				let (labels, values) = s.role.choices().into_iter().unzip();
+				(s.label.to_owned(), Input::Pick(choice(labels, 0), values))
+			})
+			.collect();
+		let values = form(parent, d.title, rows, |_| Ok(())).await?;
+		values.iter().map(|v| v.parse().unwrap_or(0)).collect()
+	};
+	let rows = d
+		.shown(&stages)
+		.into_iter()
+		.map(|f| {
+			let input = match f.kind {
+				Kind::Choice(c) => {
+					// TI starts on the two-sided hypothesis (value 0) where there is one.
+					let start = c.iter().position(|x| x.1 == 0).unwrap_or(0);
+					let (labels, values) = c.iter().map(|&(l, v): &Choice| (l.to_owned(), v)).unzip();
+					Input::Pick(choice(labels, start), values)
+				}
+				Kind::Note => Input::Note,
+				Kind::Value => Input::Text(entry(f.default), None),
+				Kind::List => Input::Text(entry(f.default), Some(vars.lists.clone())),
+				Kind::Matrix => Input::Text(entry(f.default), Some(vars.matrices.clone())),
+				Kind::RegEqn => Input::Text(entry(f.default), Some(vars.functions.clone())),
+			};
+			(f.label, input)
+		})
+		.collect();
+	let check = {
+		let stages = stages.clone();
+		move |v: &[String]| d.command(&stages, v).map(|_| ())
+	};
+	let values = form(parent, d.title, rows, check).await?;
+	d.command(&stages, &values).ok()
+}
+
+/// A field's widget and how to read it.
+enum Input {
+	/// Typed text, with the names its `▾` button offers.
+	Text(gtk::Entry, Option<Vec<String>>),
+	/// A choice and the values of its items.
+	Pick(gtk::DropDown, Vec<i32>),
+	/// A line of text without a value.
+	Note,
+}
+
+impl Input {
+	fn value(&self) -> String {
+		match self {
+			Input::Text(e, _) => e.text().to_string(),
+			Input::Pick(d, values) => values
+				.get(d.selected() as usize)
+				.copied()
+				.unwrap_or_default()
+				.to_string(),
+			Input::Note => String::new(),
+		}
+	}
+}
+
+fn entry(text: &str) -> gtk::Entry {
+	gtk::Entry::builder()
+		.text(text)
+		.width_chars(16)
+		.activates_default(true)
+		.build()
+}
+
+fn choice(labels: Vec<String>, selected: usize) -> gtk::DropDown {
+	let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+	let d = gtk::DropDown::from_strings(&refs);
+	d.set_selected(selected as u32);
+	d
+}
+
+/// An entry with a `▾` button listing `names`; choosing one fills the entry.
+fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
+	let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+	entry.set_hexpand(true);
+	row.append(entry);
+	let list = gtk::ListBox::new();
+	for n in &names {
+		list.append(&gtk::Label::builder().label(n).xalign(0.0).build());
+	}
+	let pop = gtk::Popover::builder().child(&list).build();
+	let button = gtk::MenuButton::builder()
+		.label("▾")
+		.popover(&pop)
+		.sensitive(!names.is_empty())
+		.build();
+	let e = entry.downgrade();
+	list.connect_row_activated(move |l, r| {
+		if let (Some(e), Some(n)) = (e.upgrade(), usize::try_from(r.index()).ok().and_then(|i| names.get(i))) {
+			e.set_text(n);
+		}
+		if let Some(p) = l.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+			p.popdown();
+		}
+	});
+	row.append(&button);
+	row.upcast()
+}
+
+/// A modal window of labelled rows with OK and Cancel. OK resolves to the rows' values when `check` passes;
+/// otherwise TI's input error names the empty field. Cancel, Escape and closing resolve to `None`.
+async fn form(
+	parent: &gtk::Window,
+	title: &str,
+	rows: Vec<(String, Input)>,
+	check: impl Fn(&[String]) -> Result<(), String> + 'static,
+) -> Option<Vec<String>> {
+	let win = gtk::Window::builder()
+		.title(title)
+		.transient_for(parent)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let grid = gtk::Grid::builder()
+		.row_spacing(6)
+		.column_spacing(12)
+		.margin_top(18)
+		.margin_bottom(12)
+		.margin_start(18)
+		.margin_end(18)
+		.build();
+	let mut inputs = Vec::new();
+	let mut first: Option<gtk::Widget> = None;
+	for (row, (text, input)) in rows.into_iter().enumerate() {
+		let row = row as i32;
+		let widget: gtk::Widget = match &input {
+			Input::Note => {
+				let l = gtk::Label::builder()
+					.label(&text)
+					.xalign(0.0)
+					.css_classes(["dim-label"])
+					.build();
+				grid.attach(&l, 1, row, 1, 1);
+				inputs.push(input);
+				continue;
+			}
+			Input::Text(e, None) => e.clone().upcast(),
+			Input::Text(e, Some(names)) => named(e, names.clone()),
+			Input::Pick(d, _) => d.clone().upcast(),
+		};
+		widget.set_widget_name(&text);
+		grid.attach(&gtk::Label::builder().label(&text).xalign(1.0).build(), 0, row, 1, 1);
+		grid.attach(&widget, 1, row, 1, 1);
+		first.get_or_insert(widget);
+		inputs.push(input);
+	}
+	let (tx, rx) = async_channel::bounded::<bool>(1);
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	bar.set_margin_top(12);
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	bar.append(&ok);
+	bar.append(&cancel);
+	grid.attach(&bar, 0, inputs.len() as i32, 2, 1);
+	win.set_child(Some(&grid));
+	win.set_default_widget(Some(&ok));
+	let values = Rc::new(RefCell::new(None));
+	let (v, t) = (values.clone(), tx.clone());
+	ok.connect_clicked(move |b| {
+		let got: Vec<String> = inputs.iter().map(Input::value).collect();
+		let Some(win) = b.root().and_downcast::<gtk::Window>() else {
+			return;
+		};
+		match check(&got) {
+			Ok(()) => {
+				*v.borrow_mut() = Some(got);
+				let _ = t.try_send(true);
+				win.close();
+			}
+			Err(field) => {
+				let message = format!("{EMPTY}\nField: {field}");
+				glib::spawn_future_local(async move {
+					super::dialogs::ask(&win, "Input Error", &message, &["OK"], 0).await;
+				});
+			}
+		}
+	});
+	let t = tx.clone();
+	cancel.connect_clicked(move |b| {
+		let _ = t.try_send(false);
+		super::dialogs::close_window(b);
+	});
+	win.connect_close_request(move |_| {
+		let _ = tx.try_send(false);
+		glib::Propagation::Proceed
+	});
+	super::dialogs::add_escape(&win);
+	win.present();
+	if let Some(w) = first {
+		w.grab_focus();
+	}
+	if rx.recv().await.unwrap_or(false) {
+		values.take()
+	} else {
+		None
+	}
+}

@@ -1,0 +1,1084 @@
+//! The Calculator's statistics dialogs (ui-reference 12.15): one table of TI's 56 dialogs, as TI keeps them in its
+//! own table (`SDD_StatDialog`), and one rule that turns the filled fields into the command TI enters. Distributions,
+//! Stat Calculations, Confidence Intervals and Stat Tests all go through it; the widget is `ui::wizards`.
+
+/// A choice: its label and the number the command gets.
+pub type Choice = (&'static str, i32);
+
+/// One dialog.
+#[derive(Debug)]
+pub struct Dialog {
+	/// The name the menus and the Catalog call it by (TI's ASCII alias where the command has `χ²` or TI's F).
+	pub id: &'static str,
+	/// Its title.
+	pub title: &'static str,
+	/// What its command starts with: a function (`normPdf(`) or a statement and its space (`OneVar `).
+	pub command: &'static str,
+	/// The choices asked first, in a dialog of their own (`Data Input Method:`, `Num of Lists:`).
+	pub stages: &'static [Stage],
+	/// The fields, in TI's order; which show depends on the stages.
+	pub fields: &'static [Field],
+}
+
+/// A choice asked before the fields.
+#[derive(Debug)]
+pub struct Stage {
+	/// Its label.
+	pub label: &'static str,
+	/// What it chooses.
+	pub role: Role,
+}
+
+/// What a stage chooses.
+#[derive(Debug, Clone, Copy)]
+pub enum Role {
+	/// Which fields show (`Data` 0 / `Stats` 1, `Slope` / `Response`, `Block` / `2 Factor, Eq Reps`).
+	Method(&'static [Choice]),
+	/// How many of the repeated fields show, from the first number to the second.
+	Count(i32, i32),
+}
+
+impl Role {
+	/// Its choices.
+	pub fn choices(self) -> Vec<(String, i32)> {
+		match self {
+			Role::Method(c) => c.iter().map(|&(l, v)| (l.to_owned(), v)).collect(),
+			Role::Count(a, b) => (a..=b).map(|v| (v.to_string(), v)).collect(),
+		}
+	}
+}
+
+/// What a field holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+	/// An expression typed in.
+	Value,
+	/// A list: a list variable of the problem, or one typed in.
+	List,
+	/// A matrix variable.
+	Matrix,
+	/// `Save RegEqn to:`, the function the fitted equation is copied to.
+	RegEqn,
+	/// A line of text without a value.
+	Note,
+	/// One of its choices.
+	Choice(&'static [Choice]),
+}
+
+/// One field of a dialog.
+#[derive(Debug, Clone, Copy)]
+pub struct Field {
+	/// Its label; `#` stands for the number of a repeated field.
+	pub label: &'static str,
+	/// What it holds.
+	pub kind: Kind,
+	/// Its value in a new dialog.
+	pub default: &'static str,
+	/// Whether it may stay empty.
+	pub optional: bool,
+	/// The method it shows for; `None`: every method.
+	pub method: Option<i32>,
+	/// Shown only while the count stage is 1.
+	pub single: bool,
+	/// Repeated this many times (`X1 List:` … `X20 List:`), up to the count stage.
+	pub repeat: u8,
+}
+
+const fn field(label: &'static str, kind: Kind) -> Field {
+	Field {
+		label,
+		kind,
+		default: "",
+		optional: false,
+		method: None,
+		single: false,
+		repeat: 0,
+	}
+}
+
+impl Field {
+	const fn default(self, text: &'static str) -> Field {
+		Field { default: text, ..self }
+	}
+
+	const fn optional(self) -> Field {
+		Field { optional: true, ..self }
+	}
+
+	const fn data(self) -> Field {
+		Field {
+			method: Some(0),
+			..self
+		}
+	}
+
+	const fn stats(self) -> Field {
+		Field {
+			method: Some(1),
+			..self
+		}
+	}
+
+	const fn single(self) -> Field {
+		Field { single: true, ..self }
+	}
+
+	const fn repeat(self, n: u8) -> Field {
+		Field { repeat: n, ..self }
+	}
+}
+
+/// A field as it shows for chosen stages: repeated fields are numbered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+	/// Its label.
+	pub label: String,
+	/// What it holds.
+	pub kind: Kind,
+	/// Its value in a new dialog.
+	pub default: &'static str,
+	/// Whether it may stay empty.
+	pub optional: bool,
+}
+
+/// The dialog called `id`.
+pub fn find(id: &str) -> Option<&'static Dialog> {
+	DIALOGS.iter().find(|d| d.id == id)
+}
+
+impl Dialog {
+	/// The method and the count the stages chose (`stages` in stage order); without such a stage, `None`.
+	fn chosen(&self, stages: &[i32]) -> (Option<i32>, Option<i32>) {
+		let mut out = (None, None);
+		for (s, v) in self.stages.iter().zip(stages) {
+			match s.role {
+				Role::Method(_) => out.0 = Some(*v),
+				Role::Count(..) => out.1 = Some(*v),
+			}
+		}
+		out
+	}
+
+	/// The fields that show for the chosen stages, in order.
+	pub fn shown(&self, stages: &[i32]) -> Vec<Shown> {
+		let (method, count) = self.chosen(stages);
+		let mut out = Vec::new();
+		for f in self.fields {
+			if f.method.is_some_and(|m| Some(m) != method) || (f.single && count.is_some_and(|c| c != 1)) {
+				continue;
+			}
+			let shown = |label: String| Shown {
+				label,
+				kind: f.kind,
+				default: f.default,
+				optional: f.optional,
+			};
+			if f.repeat == 0 {
+				out.push(shown(f.label.to_owned()));
+				continue;
+			}
+			let n = count.map_or(i32::from(f.repeat), |c| c.min(i32::from(f.repeat)));
+			out.extend((1..=n).map(|k| shown(f.label.replacen('#', &k.to_string(), 1))));
+		}
+		out
+	}
+
+	/// The command TI enters for these values (one per shown field, as typed; a choice as its number). An empty
+	/// field that may not stay empty is an error naming it.
+	pub fn command(&self, stages: &[i32], values: &[String]) -> Result<String, String> {
+		let shown = self.shown(stages);
+		let mut args: Vec<&str> = Vec::new();
+		let mut store = None;
+		for (f, v) in shown.iter().zip(values) {
+			let v = v.trim();
+			if v.is_empty() && !f.optional && f.kind != Kind::Note {
+				return Err(f.label.clone());
+			}
+			match f.kind {
+				Kind::Note => {}
+				Kind::RegEqn => store = Some(v).filter(|v| !v.is_empty()),
+				_ => args.push(v),
+			}
+		}
+		// Empty optional arguments at the end are left out.
+		while args.last().is_some_and(|a| a.is_empty()) {
+			args.pop();
+		}
+		let args = args.join(",");
+		Ok(match self.command.strip_suffix('(') {
+			Some(f) => format!("{f}({args})"),
+			None => {
+				let store = store.map(|f| format!(": CopyVar stat.RegEqn,{f}")).unwrap_or_default();
+				format!("{}{args}{store}: stat.results", self.command)
+			}
+		})
+	}
+}
+
+/// TI's dialogs in TI's table order.
+pub const DIALOGS: &[Dialog] = &[
+	Dialog {
+		id: "OneVar",
+		title: "One-Variable Statistics",
+		command: "OneVar ",
+		stages: &[Stage {
+			label: "Num of Lists:",
+			role: Role::Count(1, 20),
+		}],
+		fields: &[
+			field("X# List:", Kind::List).repeat(20),
+			field("Frequency List:", Kind::Value).default("1").single(),
+			field("Category List:", Kind::List).optional().single(),
+			field("Include Categories:", Kind::List).optional().single(),
+		],
+	},
+	Dialog {
+		id: "TwoVar",
+		title: "Two-Variable Statistics",
+		command: "TwoVar ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "CubicReg",
+		title: "Cubic Regression",
+		command: "CubicReg ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "ExpReg",
+		title: "Exponential Regression",
+		command: "ExpReg ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "LinRegMx",
+		title: "Linear Regression (mx+b)",
+		command: "LinRegMx ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "LinRegBx",
+		title: "Linear Regression (a+bx)",
+		command: "LinRegBx ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "LnReg",
+		title: "Logarithmic Regression",
+		command: "LnReg ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "LogisticD",
+		title: "Logistic Regression (d≠0)",
+		command: "LogisticD ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Iterations:", Kind::Value).default("64"),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "Logistic",
+		title: "Logistic Regression (d=0)",
+		command: "Logistic ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "MedMed",
+		title: "Median-Median Line",
+		command: "MedMed ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "MultReg",
+		title: "Multiple Linear Regression",
+		command: "MultReg ",
+		stages: &[Stage {
+			label: "Num of Ind Vars:",
+			role: Role::Count(1, 10),
+		}],
+		fields: &[
+			field("Y List:", Kind::List),
+			field("X# List:", Kind::List).repeat(10),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+		],
+	},
+	Dialog {
+		id: "PowerReg",
+		title: "Power Regression",
+		command: "PowerReg ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "QuadReg",
+		title: "Quadratic Regression",
+		command: "QuadReg ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "QuartReg",
+		title: "Quartic Regression",
+		command: "QuartReg ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "SinReg",
+		title: "Sinusoidal Regression",
+		command: "SinReg ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Iterations:", Kind::Value).default("8"),
+			field("Period:", Kind::Value).optional(),
+			field("Category List:", Kind::List).optional(),
+			field("Include Categories:", Kind::List).optional(),
+		],
+	},
+	Dialog {
+		id: "invNorm",
+		title: "Inverse Normal",
+		command: "invNorm(",
+		stages: &[],
+		fields: &[
+			field("Area:", Kind::Value),
+			field("μ:", Kind::Value).default("0"),
+			field("σ:", Kind::Value).default("1"),
+		],
+	},
+	Dialog {
+		id: "invt",
+		title: "Inverse t",
+		command: "invt(",
+		stages: &[],
+		fields: &[field("Area:", Kind::Value), field("Deg of Freedom, df:", Kind::Value)],
+	},
+	Dialog {
+		id: "invChi2",
+		title: "Inverse χ²",
+		command: "invχ²(",
+		stages: &[],
+		fields: &[field("Area:", Kind::Value), field("Deg of Freedom, df:", Kind::Value)],
+	},
+	Dialog {
+		id: "invF",
+		title: "Inverse F",
+		command: "inv\u{F021}(",
+		stages: &[],
+		fields: &[
+			field("Area:", Kind::Value),
+			field("Numerator df:", Kind::Value),
+			field("Denominator df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "normPdf",
+		title: "Normal Pdf",
+		command: "normPdf(",
+		stages: &[],
+		fields: &[
+			field("X Value:", Kind::Value),
+			field("μ:", Kind::Value).default("0"),
+			field("σ:", Kind::Value).default("1"),
+		],
+	},
+	Dialog {
+		id: "normCdf",
+		title: "Normal Cdf",
+		command: "normCdf(",
+		stages: &[],
+		fields: &[
+			field("Lower Bound:", Kind::Value).default("-∞"),
+			field("Upper Bound:", Kind::Value),
+			field("μ:", Kind::Value).default("0"),
+			field("σ:", Kind::Value).default("1"),
+		],
+	},
+	Dialog {
+		id: "tPdf",
+		title: "t Pdf",
+		command: "tPdf(",
+		stages: &[],
+		fields: &[
+			field("X Value:", Kind::Value),
+			field("Deg of Freedom, df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "tCdf",
+		title: "t Cdf",
+		command: "tCdf(",
+		stages: &[],
+		fields: &[
+			field("Lower Bound:", Kind::Value).default("-∞"),
+			field("Upper Bound:", Kind::Value),
+			field("Deg of Freedom, df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "chi2Pdf",
+		title: "χ² Pdf",
+		command: "χ²Pdf(",
+		stages: &[],
+		fields: &[
+			field("X Value:", Kind::Value),
+			field("Deg of Freedom, df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "chi2Cdf",
+		title: "χ² Cdf",
+		command: "χ²Cdf(",
+		stages: &[],
+		fields: &[
+			field("Lower Bound:", Kind::Value).default("0"),
+			field("Upper Bound:", Kind::Value),
+			field("Deg of Freedom, df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "FPdf",
+		title: "F Pdf",
+		command: "\u{F021}Pdf(",
+		stages: &[],
+		fields: &[
+			field("X Value:", Kind::Value),
+			field("Numerator df:", Kind::Value),
+			field("Denominator df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "FCdf",
+		title: "F Cdf",
+		command: "\u{F021}Cdf(",
+		stages: &[],
+		fields: &[
+			field("Lower Bound:", Kind::Value).default("0"),
+			field("Upper Bound:", Kind::Value),
+			field("Numerator df:", Kind::Value),
+			field("Denominator df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "binomPdf",
+		title: "Binomial Pdf",
+		command: "binomPdf(",
+		stages: &[],
+		fields: &[
+			field("Num Trials, n:", Kind::Value),
+			field("Prob Success, p:", Kind::Value),
+			field("X Value:", Kind::Value).optional(),
+		],
+	},
+	Dialog {
+		id: "binomCdf",
+		title: "Binomial Cdf",
+		command: "binomCdf(",
+		stages: &[],
+		fields: &[
+			field("Num Trials, n:", Kind::Value),
+			field("Prob Success, p:", Kind::Value),
+			field("Lower Bound:", Kind::Value).default("0").optional(),
+			field("Upper Bound:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "invBinom",
+		title: "Num Successes",
+		command: "invBinom(",
+		stages: &[],
+		fields: &[
+			field("Cumulative Prob:", Kind::Value),
+			field("Num Trials, n:", Kind::Value),
+			field("Prob Success, p:", Kind::Value),
+			// left out: Display Result: (not shown in the Calculator)
+		],
+	},
+	Dialog {
+		id: "invBinomN",
+		title: "Num Trials",
+		command: "invBinomN(",
+		stages: &[],
+		fields: &[
+			field("Cumulative Prob:", Kind::Value),
+			field("Prob Success, p:", Kind::Value),
+			field("Successes, x:", Kind::Value),
+			// left out: Display Result: (not shown in the Calculator)
+		],
+	},
+	Dialog {
+		id: "poissPdf",
+		title: "Poisson Pdf",
+		command: "poissPdf(",
+		stages: &[],
+		fields: &[field("λ:", Kind::Value), field("X Value:", Kind::Value)],
+	},
+	Dialog {
+		id: "poissCdf",
+		title: "Poisson Cdf",
+		command: "poissCdf(",
+		stages: &[],
+		fields: &[
+			field("λ:", Kind::Value),
+			field("Lower Bound:", Kind::Value).default("0"),
+			field("Upper Bound:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "geomPdf",
+		title: "Geometric Pdf",
+		command: "geomPdf(",
+		stages: &[],
+		fields: &[field("Prob Success, p:", Kind::Value), field("X Value:", Kind::Value)],
+	},
+	Dialog {
+		id: "geomCdf",
+		title: "Geometric Cdf",
+		command: "geomCdf(",
+		stages: &[],
+		fields: &[
+			field("Prob Success, p:", Kind::Value),
+			field("Lower Bound:", Kind::Value).default("1"),
+			field("Upper Bound:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "zTest",
+		title: "z Test",
+		command: "zTest ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("μ0:", Kind::Value),
+			field("σ:", Kind::Value),
+			field("List:", Kind::List).data(),
+			field("Frequency List:", Kind::Value).default("1").data(),
+			field("\u{F003}:", Kind::Value).stats(),
+			field("n:", Kind::Value).stats(),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: μ > μ0", 1), ("Ha: μ ≠ μ0", 0), ("Ha: μ < μ0", -1)]),
+			)
+			.optional(),
+		],
+	},
+	Dialog {
+		id: "tTest",
+		title: "t Test",
+		command: "tTest ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("μ0:", Kind::Value),
+			field("List:", Kind::List).data(),
+			field("Frequency List:", Kind::Value).default("1").data(),
+			field("\u{F003}:", Kind::Value).stats(),
+			field("Sx:", Kind::Value).stats(),
+			field("n:", Kind::Value).stats(),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: μ > μ0", 1), ("Ha: μ ≠ μ0", 0), ("Ha: μ < μ0", -1)]),
+			)
+			.optional(),
+		],
+	},
+	Dialog {
+		id: "zTest_2Samp",
+		title: "2-Sample z Test",
+		command: "zTest_2Samp ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("σ1:", Kind::Value),
+			field("σ2:", Kind::Value),
+			field("List #:", Kind::List).data().repeat(2),
+			field("Frequency 1:", Kind::Value).default("1").data(),
+			field("Frequency 2:", Kind::Value).default("1").data(),
+			field("\u{F003}1:", Kind::Value).stats(),
+			field("n1:", Kind::Value).stats(),
+			field("\u{F003}2:", Kind::Value).stats(),
+			field("n2:", Kind::Value).stats(),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: μ1 > μ2", 1), ("Ha: μ1 ≠ μ2", 0), ("Ha: μ1 < μ2", -1)]),
+			)
+			.optional(),
+		],
+	},
+	Dialog {
+		id: "tTest_2Samp",
+		title: "2-Sample t Test",
+		command: "tTest_2Samp ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("List #:", Kind::List).data().repeat(2),
+			field("Frequency 1:", Kind::Value).default("1").data(),
+			field("Frequency 2:", Kind::Value).default("1").data(),
+			field("\u{F003}1:", Kind::Value).stats(),
+			field("Sx1:", Kind::Value).stats(),
+			field("n1:", Kind::Value).stats(),
+			field("\u{F003}2:", Kind::Value).stats(),
+			field("Sx2:", Kind::Value).stats(),
+			field("n2:", Kind::Value).stats(),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: μ1 > μ2", 1), ("Ha: μ1 ≠ μ2", 0), ("Ha: μ1 < μ2", -1)]),
+			),
+			field("Pooled:", Kind::Choice(&[("No", 0), ("Yes", 1)])),
+		],
+	},
+	Dialog {
+		id: "zTest_1Prop",
+		title: "1-Prop z Test",
+		command: "zTest_1Prop ",
+		stages: &[],
+		fields: &[
+			field("P0:", Kind::Value),
+			field("Successes, x:", Kind::Value),
+			field("n:", Kind::Value),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: prop > p0", 1), ("Ha: prop ≠ p0", 0), ("Ha: prop < p0", -1)]),
+			)
+			.optional(),
+		],
+	},
+	Dialog {
+		id: "zTest_2Prop",
+		title: "2-Prop z Test",
+		command: "zTest_2Prop ",
+		stages: &[],
+		fields: &[
+			field("Successes, x1:", Kind::Value),
+			field("n1:", Kind::Value),
+			field("Successes, x2:", Kind::Value),
+			field("n2:", Kind::Value),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: p1 > p2", 1), ("Ha: p1 ≠ p2", 0), ("Ha: p1 < p2", -1)]),
+			)
+			.optional(),
+		],
+	},
+	Dialog {
+		id: "FTest_2Samp",
+		title: "2-Sample F Test",
+		command: "\u{F021}Test_2Samp ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("List #:", Kind::List).data().repeat(2),
+			field("Frequency 1:", Kind::Value).default("1").data(),
+			field("Frequency 2:", Kind::Value).default("1").data(),
+			field("Sx1:", Kind::Value).stats(),
+			field("n1:", Kind::Value).stats(),
+			field("Sx2:", Kind::Value).stats(),
+			field("n2:", Kind::Value).stats(),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: σ1 > σ2", 1), ("Ha: σ1 ≠ σ2", 0), ("Ha: σ1 < σ2", -1)]),
+			)
+			.optional(),
+		],
+	},
+	Dialog {
+		id: "LinRegtTest",
+		title: "Linear Reg t Test",
+		command: "LinRegtTest ",
+		stages: &[],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			field(
+				"Alternate Hyp:",
+				Kind::Choice(&[("Ha: β & ρ > 0", 1), ("Ha: β & ρ ≠ 0", 0), ("Ha: β & ρ < 0", -1)]),
+			)
+			.optional(),
+		],
+	},
+	Dialog {
+		id: "MultRegTests",
+		title: "Multiple Reg Tests",
+		command: "MultRegTests ",
+		stages: &[Stage {
+			label: "Num of Ind Vars:",
+			role: Role::Count(1, 10),
+		}],
+		fields: &[
+			field("Y List:", Kind::List),
+			field("X# List:", Kind::List).repeat(10),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+		],
+	},
+	Dialog {
+		id: "ANOVA",
+		title: "ANOVA",
+		command: "ANOVA ",
+		stages: &[
+			Stage {
+				label: "Data Input Method:",
+				role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+			},
+			Stage {
+				label: "Number of Groups:",
+				role: Role::Count(2, 20),
+			},
+		],
+		fields: &[
+			field("List #:", Kind::List).data().repeat(20),
+			field("{n,\u{2009}xbar,\u{2009}Sx}", Kind::Note).stats(),
+			field("Group # Stats:", Kind::List).stats().repeat(20),
+		],
+	},
+	Dialog {
+		id: "chi2GOF",
+		title: "χ² GOF",
+		command: "χ²GOF ",
+		stages: &[],
+		fields: &[
+			field("Observed List:", Kind::List),
+			field("Expected List:", Kind::List),
+			field("Deg of Freedom, df:", Kind::Value),
+		],
+	},
+	Dialog {
+		id: "chi22way",
+		title: "χ² 2-way Test",
+		command: "χ²2way ",
+		stages: &[],
+		fields: &[field("Observed Matrix:", Kind::Matrix)],
+	},
+	Dialog {
+		id: "ANOVA2way",
+		title: "ANOVA 2-Way",
+		command: "ANOVA2way ",
+		stages: &[
+			Stage {
+				label: "Design:",
+				role: Role::Method(&[("Block", 0), ("2 Factor, Eq Reps", 1)]),
+			},
+			Stage {
+				label: "Lvls of Col Factor:",
+				role: Role::Count(2, 10),
+			},
+		],
+		fields: &[
+			field("List #:", Kind::List).repeat(10),
+			field("Lvls of Row Factor:", Kind::Value).stats(),
+		],
+	},
+	Dialog {
+		id: "zInterval",
+		title: "z Interval",
+		command: "zInterval ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("σ:", Kind::Value),
+			field("List:", Kind::List).data(),
+			field("Frequency List:", Kind::Value).default("1").data(),
+			field("\u{F003}:", Kind::Value).stats(),
+			field("n:", Kind::Value).stats(),
+			field("C Level:", Kind::Value).default("0.95").optional(),
+		],
+	},
+	Dialog {
+		id: "tInterval",
+		title: "t Interval",
+		command: "tInterval ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("List:", Kind::List).data(),
+			field("Frequency List:", Kind::Value).default("1").data(),
+			field("\u{F003}:", Kind::Value).stats(),
+			field("Sx:", Kind::Value).stats(),
+			field("n:", Kind::Value).stats(),
+			field("C Level:", Kind::Value).default("0.95").optional(),
+		],
+	},
+	Dialog {
+		id: "zInterval_2Samp",
+		title: "2-Sample z Interval",
+		command: "zInterval_2Samp ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("σ1:", Kind::Value),
+			field("σ2:", Kind::Value),
+			field("List #:", Kind::List).data().repeat(2),
+			field("Frequency 1:", Kind::Value).default("1").data(),
+			field("Frequency 2:", Kind::Value).default("1").data(),
+			field("\u{F003}1:", Kind::Value).stats(),
+			field("n1:", Kind::Value).stats(),
+			field("\u{F003}2:", Kind::Value).stats(),
+			field("n2:", Kind::Value).stats(),
+			field("C Level:", Kind::Value).default("0.95").optional(),
+		],
+	},
+	Dialog {
+		id: "tInterval_2Samp",
+		title: "2-Sample t Interval",
+		command: "tInterval_2Samp ",
+		stages: &[Stage {
+			label: "Data Input Method:",
+			role: Role::Method(&[("Data", 0), ("Stats", 1)]),
+		}],
+		fields: &[
+			field("List #:", Kind::List).data().repeat(2),
+			field("Frequency 1:", Kind::Value).default("1").data(),
+			field("Frequency 2:", Kind::Value).default("1").data(),
+			field("\u{F003}1:", Kind::Value).stats(),
+			field("Sx1:", Kind::Value).stats(),
+			field("n1:", Kind::Value).stats(),
+			field("\u{F003}2:", Kind::Value).stats(),
+			field("Sx2:", Kind::Value).stats(),
+			field("n2:", Kind::Value).stats(),
+			field("C Level:", Kind::Value).default("0.95"),
+			field("Pooled:", Kind::Choice(&[("No", 0), ("Yes", 1)])),
+		],
+	},
+	Dialog {
+		id: "zInterval_1Prop",
+		title: "1-Prop z Interval",
+		command: "zInterval_1Prop ",
+		stages: &[],
+		fields: &[
+			field("Successes, x:", Kind::Value),
+			field("n:", Kind::Value),
+			field("C Level:", Kind::Value).default("0.95").optional(),
+		],
+	},
+	Dialog {
+		id: "zInterval_2Prop",
+		title: "2-Prop z Interval",
+		command: "zInterval_2Prop ",
+		stages: &[],
+		fields: &[
+			field("Successes, x1:", Kind::Value),
+			field("n1:", Kind::Value),
+			field("Successes, x2:", Kind::Value),
+			field("n2:", Kind::Value),
+			field("C Level:", Kind::Value).default("0.95").optional(),
+		],
+	},
+	Dialog {
+		id: "LinRegtIntervals",
+		title: "Linear Reg t Intervals",
+		command: "LinRegtIntervals ",
+		stages: &[Stage {
+			label: "Interval:",
+			role: Role::Method(&[("Slope", 0), ("Response", 1)]),
+		}],
+		fields: &[
+			field("X List:", Kind::List),
+			field("Y List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("Frequency List:", Kind::Value).default("1"),
+			// left out: Interval: (not shown in the Calculator)
+			field("X Value:", Kind::Value).stats(),
+			field("C Level:", Kind::Value).default("0.95").optional(),
+		],
+	},
+	Dialog {
+		id: "MultRegIntervals",
+		title: "Multiple Reg Intervals",
+		command: "MultRegIntervals ",
+		stages: &[Stage {
+			label: "Num of Ind Vars:",
+			role: Role::Count(1, 10),
+		}],
+		fields: &[
+			field("Y List:", Kind::List),
+			field("X# List:", Kind::List).repeat(10),
+			field("X Values List:", Kind::List),
+			field("Save RegEqn to:", Kind::RegEqn).optional(),
+			field("C Level:", Kind::Value).default("0.95").optional(),
+		],
+	},
+];
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn values(v: &[&str]) -> Vec<String> {
+		v.iter().map(|s| (*s).to_owned()).collect()
+	}
+
+	#[test]
+	fn table_has_every_dialog() {
+		assert_eq!(DIALOGS.len(), 56);
+		let mut ids: Vec<_> = DIALOGS.iter().map(|d| d.id).collect();
+		ids.sort_unstable();
+		ids.dedup();
+		assert_eq!(ids.len(), 56);
+	}
+
+	#[test]
+	fn stages_choose_the_fields() {
+		let z = find("zTest").unwrap();
+		let labels = |s: &[i32]| z.shown(s).into_iter().map(|f| f.label).collect::<Vec<_>>();
+		assert_eq!(
+			labels(&[0]),
+			["μ0:", "σ:", "List:", "Frequency List:", "Alternate Hyp:"]
+		);
+		assert_eq!(labels(&[1]), ["μ0:", "σ:", "\u{F003}:", "n:", "Alternate Hyp:"]);
+		let one = find("OneVar").unwrap();
+		assert_eq!(one.shown(&[1]).len(), 4);
+		let three: Vec<_> = one.shown(&[3]).into_iter().map(|f| f.label).collect();
+		assert_eq!(three, ["X1 List:", "X2 List:", "X3 List:"]);
+		let anova = find("ANOVA").unwrap();
+		assert_eq!(anova.shown(&[0, 3]).len(), 3);
+		assert_eq!(anova.shown(&[1, 2]).len(), 3);
+	}
+
+	#[test]
+	fn commands_take_the_fields_in_order() {
+		let n = find("normCdf").unwrap();
+		let v = n.shown(&[]).iter().map(|f| f.default.to_owned()).collect::<Vec<_>>();
+		assert_eq!(v, ["-∞", "", "0", "1"]);
+		assert_eq!(n.command(&[], &v), Err("Upper Bound:".to_owned()));
+		assert_eq!(
+			n.command(&[], &values(&["-∞", "1.96", "0", "1"])).unwrap(),
+			"normCdf(-∞,1.96,0,1)"
+		);
+		let b = find("binomPdf").unwrap();
+		assert_eq!(b.command(&[], &values(&["4", "0.5", ""])).unwrap(), "binomPdf(4,0.5)");
+	}
+
+	#[test]
+	fn every_command_parses() {
+		for d in DIALOGS {
+			let stages: Vec<i32> = d.stages.iter().map(|s| s.role.choices()[0].1).collect();
+			let v: Vec<String> = d
+				.shown(&stages)
+				.iter()
+				.map(|f| match f.kind {
+					Kind::Choice(c) => c[0].1.to_string(),
+					Kind::List => "l1".into(),
+					Kind::Matrix => "m1".into(),
+					Kind::RegEqn => "f1".into(),
+					Kind::Note => String::new(),
+					Kind::Value if f.default.is_empty() => "2".into(),
+					Kind::Value => f.default.to_owned(),
+				})
+				.collect();
+			let c = d.command(&stages, &v).unwrap();
+			assert!(nspire_math::parse(&c).is_ok(), "{}: {c}", d.id);
+		}
+	}
+}

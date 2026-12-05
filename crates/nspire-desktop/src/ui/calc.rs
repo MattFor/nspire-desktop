@@ -18,7 +18,7 @@ use nspire_math::format::CalculationMode;
 use super::editor::{DocTab, WeakTab};
 use super::mathview::{MathEdit, MathView};
 use crate::model::doc as model;
-use crate::model::{calcmenu, catalog};
+use crate::model::{calcmenu, catalog, wizards};
 
 /// A Calculator pane. Clones share it.
 #[derive(Clone)]
@@ -152,6 +152,24 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 		.child(&content)
 		.build()
 		.upcast()
+}
+
+/// A Calculator menu item with a dialog of its own (`win.calc-dialog`, the dialog's id): TI's statistics
+/// dialogs enter their command on OK and evaluate it.
+pub fn open_dialog(tab: &DocTab, id: &str) {
+	let (Some(v), Some(w), Some(d)) = (tab.calc_view(), tab.window(), wizards::find(id)) else {
+		return;
+	};
+	let vars = v.dialog_vars();
+	let weak = Rc::downgrade(&v.0);
+	let parent: gtk::Window = w.win.clone().upcast();
+	glib::spawn_future_local(async move {
+		if let Some(command) = super::wizards::ask(&parent, d, &vars).await
+			&& let Some(v) = weak.upgrade()
+		{
+			CalcView(v).evaluate(&command, false);
+		}
+	});
 }
 
 /// An expression in 2D, or the text as it is when it does not parse.
@@ -443,6 +461,29 @@ impl CalcView {
 			menu.append(Some("<none>"), Some("win.unavailable"));
 		}
 		menu
+	}
+
+	/// The problem's list and matrix variables, by name, for the dialogs' fields.
+	pub fn dialog_vars(&self) -> super::wizards::Vars {
+		use nspire_doc::sym::VarKind;
+		let mut out = super::wizards::Vars::default();
+		let Some(tab) = self.tab.upgrade() else { return out };
+		let vars = tab
+			.doc
+			.borrow()
+			.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default();
+		for v in vars.into_iter().filter(|v| !v.is_hidden()) {
+			match v.kind {
+				VarKind::List => out.lists.push(v.name),
+				VarKind::Matrix => out.matrices.push(v.name),
+				_ => {}
+			}
+		}
+		out.lists.sort_by_key(|n| n.to_lowercase());
+		out.matrices.sort_by_key(|n| n.to_lowercase());
+		out
 	}
 
 	fn scroll_to_end(&self) {

@@ -1,0 +1,65 @@
+//! GUI cases of the Calculator's dialogs (`ui::wizards`): TI's statistics dialogs enter their command.
+
+use super::*;
+
+/// Set the entry of the field labelled `label` in `win`.
+fn fill(win: &gtk::Window, label: &str, text: &str) -> Result<(), String> {
+	let w = find_named(win.upcast_ref(), label).ok_or_else(|| format!("no field {label}"))?;
+	let e = w
+		.clone()
+		.downcast::<gtk::Entry>()
+		.ok()
+		.or_else(|| w.first_child().and_then(|c| c.downcast::<gtk::Entry>().ok()))
+		.ok_or_else(|| format!("{label} is not an entry"))?;
+	e.set_text(text);
+	Ok(())
+}
+
+pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("calculator")?;
+	check(w.action_enabled("calc-dialog"), || "calc-dialog is disabled".into())?;
+	// A distribution: its defaults, an empty field refused by name, then the command evaluated.
+	activate_with(c, "calc-dialog", "normCdf")?;
+	let (dlg, text) = c.h.dialog("Normal Cdf", 10)?;
+	check(text.contains("Lower Bound:") && text.contains("μ:"), || text.clone())?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	let error = c.h.answer("Input Error", "OK")?;
+	check(error.contains("Upper Bound:"), || error.clone())?;
+	fill(&dlg, "Upper Bound:", "1.96")?;
+	c.h.shot("calc-dialog-normcdf.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("normCdf row", || v.rows().len() == 1)?;
+	let (input, result) = v.rows().pop().unwrap_or_default();
+	check(input == "normCdf(\u{2212}∞,1.96,0,1)", || input.clone())?;
+	check(result.starts_with("0.975"), || result.clone())?;
+	// A stats calculation: the stage first, then the list field offering the problem's lists.
+	calc_type(c, "a:={1,2,3,4,5}", false)?;
+	activate_with(c, "calc-dialog", "OneVar")?;
+	c.h.answer("One-Variable Statistics", "OK")?;
+	let (dlg, text) = c.h.dialog("One-Variable Statistics", 10)?;
+	check(text.contains("X1 List:") && text.contains("Frequency List:"), || {
+		text.clone()
+	})?;
+	fill(&dlg, "X1 List:", "a")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("OneVar row", || v.rows().len() == 3)?;
+	let (input, result) = v.rows().pop().unwrap_or_default();
+	check(input == "OneVar a,1:stat.results", || input.clone())?;
+	check(!result.starts_with("Error"), || result.clone())?;
+	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	check(vars.iter().any(|v| v.name == "stat.\u{F003}"), || {
+		vars.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" ")
+	})?;
+	// Cancel enters nothing.
+	activate_with(c, "calc-dialog", "invNorm")?;
+	c.h.answer("Inverse Normal", "Cancel")?;
+	check(v.rows().len() == 3, || format!("{:?}", v.rows()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
