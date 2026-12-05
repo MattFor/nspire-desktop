@@ -756,7 +756,7 @@ dependencies.
 6. Clean up:
    - `wineserver -k`;
    - stop the display;
-   - delete only the files the run created in `~/documents/ti-nspire-cx`. TI rewrites the bundled MyLib, PyLib and
+   - delete only the files the run created in TI's `ti-nspire-cx` documents folder. TI rewrites the bundled MyLib, PyLib and
      MyWidgets files at start-up with identical content;
    - TI also adds the document to its Recent Documents list.
 

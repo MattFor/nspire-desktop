@@ -14,7 +14,7 @@ All layouts are described in words and ASCII. No TI artwork, icons or screenshot
 | Tag               | Source                                                                                                                                                                                                                                                                        |
 |-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `[live]`          | TI-Nspire™ CX CAS Student Software **6.3.0.119**, run under Wine on 2026-11-17 on a private 1920×1080 display, menus and dialogs opened by hand. Wine cannot see a USB handheld, so every handheld-dependent item was seen only in its disabled or empty state.               |
-| `[SS p.N]`        | _TI-Nspire™ CX Student Software Guidebook_ (EN, © 2025), printed page N (`~/documents/TI-Nspire_CX_SS_Guidebook_EN.pdf`).                                                                                                                                                     |
+| `[SS p.N]`        | _TI-Nspire™ CX Student Software Guidebook_ (EN, © 2025), printed page N.                                                                                                                                                                                                      |
 | `[HH p.N]`        | _TI-Nspire™ CX II Handheld Guidebook_ (EN), printed page N.                                                                                                                                                                                                                   |
 | `[str: file key]` | English string bundles inside the installed program (`lib/pxconnect.jar` → `resources/pxconnect.properties`, `lib/docfw.jar` → `strings.properties`, `lib/upgrade.jar` → `upgrade.properties`). These are the exact strings the program shows. `{0}`, `{1}` are placeholders. |
 
@@ -324,8 +324,7 @@ The gear button and a right-click on the list open the **same** menu `[live]` (`
 | —                           |        |                        |                                                     |
 | `Filter By` ▸               |        |                        | `Show TI-Nspire™ content only` / `Show all content` |
 
-On the handheld pane, items that the handheld cannot do are disabled ("If you select a file type that is not
-supported on the handheld, some selections in Options menu are not active") `[SS p.29]`. Right-clicking a
+On the handheld pane, items that the handheld cannot do are disabled `[SS p.29]`. Right-clicking a
 handheld's name also offers `Check for OS Update` `[SS p.31-32]`. The guidebook's handheld table also lists
 `Save to Computer` (opens a `Save Selected Files` dialog) `[SS p.29]`; it was not visible in 6.3's menu without
 a handheld, so treat it as unverified.
