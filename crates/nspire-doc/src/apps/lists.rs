@@ -209,6 +209,8 @@ fn read_column(c: &Element, ns: &Ns) -> Column {
 					formula: ns.text(e, "formula").unwrap_or_default(),
 					data: ns.text(e, "data").unwrap_or_default(),
 				})
+				// A row outside TI's 1–2500 stays in the file but not here: `a[]` would list every row up to it.
+				.filter(|c| (1..=MAX_ROWS).contains(&c.row))
 				.collect()
 		})
 		.unwrap_or_default();
@@ -576,6 +578,20 @@ fn rows_of(cells: &Element, ns: &Ns) -> Vec<(usize, u32)> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn rows_outside_tis_range_are_not_read() {
+		let ns = Ns::fixed("tb", "urn:tabulator");
+		let w = new_widget(Element::new("wdgt").attr_with("xmlns:tb", "urn:tabulator"), &ns, "G");
+		let cell = |row: &str| {
+			format!("<tb:cell><tb:rowId>{row}</tb:rowId><tb:formula>1</tb:formula><tb:data>1</tb:data></tb:cell>")
+		};
+		let cells = format!("<tb:cells>{}{}{}</tb:cells>", cell("4000000000"), cell("0"), cell("2"));
+		let xml = w.to_xml().replacen("<tb:cells></tb:cells>", &cells, 1);
+		let w = crate::xml::parse(&xml).unwrap().root;
+		let rows: Vec<u32> = read(&w, &ns).columns[0].cells.iter().map(|c| c.row).collect();
+		assert_eq!(rows, [2]);
+	}
 
 	#[test]
 	fn cells_columns_and_letters() {
