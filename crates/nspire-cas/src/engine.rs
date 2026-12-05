@@ -402,10 +402,18 @@ impl GiacCas {
 			}
 		}
 		let top = top_call(n);
+		// TI keeps sinh⁻¹(x) and cosh⁻¹(x) of a free variable; Giac would write the logarithm.
+		if let (Some("sinh\u{F005}" | "cosh\u{F005}" | "sinh⁻¹" | "cosh⁻¹"), MathNode::Call { args, .. }) =
+			(top.as_deref(), n)
+			&& let [MathNode::Symbol(v)] = args.as_slice()
+			&& self.find(v).is_none()
+		{
+			return Ok(n.clone());
+		}
 		if let (Some("dominantterm"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, x @ MathNode::Symbol(_), rest @ ..] = args.as_slice()
 		{
-			return self.dominant_term(f, x, rest.first(), s);
+			return self.dominant_term(f, x, rest.first(), 0, s);
 		}
 		if let (Some("domain"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x)] = args.as_slice()
@@ -431,7 +439,32 @@ impl GiacCas {
 			let (lo, hi) = (bounds.first().cloned(), bounds.get(1).cloned());
 			return self.extremum(f, x, lo, hi, top.as_deref() == Some("fmax"), s);
 		}
-		let mut code = Translator::new(s).expr(n)?;
+		let mut t = Translator::new(s);
+		t.real_roots = s.complex == ComplexFormat::Real && matches!(top.as_deref(), Some("solve" | "zeros"));
+		// TI leaves series and taylor of an undefined function unevaluated, with the point: series(f(1/x),x,3,0).
+		if let (Some("series" | "taylor"), MathNode::Call { name, args }) = (top.as_deref(), n)
+			&& (3..=5).contains(&args.len())
+		{
+			let mut undefined = false;
+			visit(&args[0], &mut |c| {
+				if let MathNode::Call { name, args } = c
+					&& self.find(name).is_none()
+					&& t.call(name, args)
+						.is_ok_and(|g| g.starts_with(crate::giac::translate::PREFIX))
+				{
+					undefined = true;
+				}
+			});
+			if undefined {
+				// A fifth argument is the side a condition picked; TI shows the call as entered.
+				let mut args = args[..args.len().min(4)].to_vec();
+				if args.len() == 3 {
+					args.push(MathNode::int(0));
+				}
+				return Ok(MathNode::call(name, args));
+			}
+		}
+		let mut code = t.expr(n)?;
 		// Auto mode: any decimal number makes the whole result approximate.
 		// (Not across list elements: each element of a list keeps its own exactness.)
 		if s.calculation == CalculationMode::Auto
@@ -533,6 +566,85 @@ impl GiacCas {
 				});
 			}
 		}
+		// series and taylor list their terms in ascending powers of x-a (of 1/x at ±∞), as Giac gives them.
+		if let (Some("series" | "taylor"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let Some(MathNode::Symbol(x)) = args.get(1)
+		{
+			let at = args.get(3).cloned().unwrap_or(MathNode::int(0));
+			let infinite = matches!(&at, MathNode::Constant(Constant::Infinity))
+				|| matches!(&at, MathNode::Prefix { op: PrefixOp::Neg, arg } if **arg == MathNode::Constant(Constant::Infinity));
+			let mut terms = Vec::new();
+			signed_terms(&result, false, &mut terms);
+			let mut approx = *s;
+			approx.calculation = CalculationMode::Approximate;
+			let value_at = |t: &MathNode, h: u64| {
+				let point = if infinite {
+					MathNode::int(h)
+				} else {
+					MathNode::binary(BinaryOp::Add, at.clone(), MathNode::int(h))
+				};
+				let t = substitute(t, x, &point);
+				let t = free_names(&t)
+					.iter()
+					.fold(t, |t, name| substitute(&t, name, &MathNode::int(1)));
+				match evaluate(&t, &nspire_math::eval::NoEnvironment, &approx) {
+					Ok(Value::Number(v)) => Some(v.to_f64()).filter(|v| *v != 0.0 && v.is_finite()),
+					_ => None,
+				}
+			};
+			// The power of a term c*(x-a)^k is log2 of its ratio at a+2 and a+1.
+			let degree = |t: &MathNode| Some((value_at(t, 2)? / value_at(t, 1)?).abs().log2());
+			if terms.len() > 1
+				&& let Some(keys) = terms.iter().map(|(_, t)| degree(t)).collect::<Option<Vec<_>>>()
+			{
+				let mut keyed: Vec<_> = keys.into_iter().zip(terms).collect();
+				keyed.sort_by(|a, b| {
+					if infinite {
+						b.0.total_cmp(&a.0)
+					} else {
+						a.0.total_cmp(&b.0)
+					}
+				});
+				// At ∞ Giac writes c*(1/x)^k; TI writes c/x^k.
+				let mut ordered: Vec<_> = keyed
+					.into_iter()
+					.map(|(_, (neg, t))| {
+						let t = if infinite { inverse_powers(t) } else { t };
+						if crate::giac::back::leading_negative(&t) {
+							(!neg, crate::giac::back::negate_leading(t))
+						} else {
+							(neg, t)
+						}
+					})
+					.collect();
+				// A positive term leads rather than a minus sign (z-1).
+				if ordered.first().is_some_and(|(neg, _)| *neg)
+					&& let Some(k) = ordered.iter().position(|(neg, _)| !neg)
+				{
+					let t = ordered.remove(k);
+					ordered.insert(0, t);
+				}
+				let mut iter = ordered.into_iter();
+				if let Some((neg, first)) = iter.next() {
+					// TI puts a leading minus into the numerator: (-1)/x.
+					let start = match (neg, first) {
+						(
+							true,
+							MathNode::Binary {
+								op: BinaryOp::Div,
+								lhs,
+								rhs,
+							},
+						) => MathNode::binary(BinaryOp::Div, MathNode::negate(*lhs), *rhs),
+						(true, t) => MathNode::negate(t),
+						(false, t) => t,
+					};
+					result = iter.fold(start, |acc, (neg, t)| {
+						MathNode::binary(if neg { BinaryOp::Sub } else { BinaryOp::Add }, acc, t)
+					});
+				}
+			}
+		}
 		// zeros lists real numbers in ascending order.
 		if top.as_deref() == Some("zeros")
 			&& let MathNode::List(items) = &result
@@ -550,6 +662,54 @@ impl GiacCas {
 				keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
 				result = MathNode::List(keyed.into_iter().map(|(_, i)| i).collect());
 			}
+		}
+		// Systems: a listed variable no equation mentions is arbitrary (c1), and zeros sorts real rows in ascending
+		// order, symbols taken as 1.
+		if let (Some("zeros" | "czeros"), MathNode::Call { args, .. }, MathNode::Matrix(rows)) =
+			(top.as_deref(), n, &result)
+			&& let [eqs, MathNode::List(vars)] = args.as_slice()
+		{
+			let mut rows = rows.clone();
+			for v in vars {
+				if let MathNode::Symbol(name) = v
+					&& !free_names(eqs).contains(&name.to_lowercase())
+				{
+					let c = MathNode::Symbol(format!("{}{}0", nspire_math::chars::ARB_REAL, crate::giac::back::FRESH));
+					rows = rows
+						.iter()
+						.map(|r| r.iter().map(|e| substitute(e, name, &c)).collect())
+						.collect();
+				}
+			}
+			let mut approx = *s;
+			approx.calculation = CalculationMode::Approximate;
+			let key = |r: &Vec<MathNode>| -> Option<Vec<f64>> {
+				r.iter()
+					.map(|e| {
+						let e = free_names(e)
+							.iter()
+							.fold(e.clone(), |e, name| substitute(&e, name, &MathNode::int(1)));
+						match evaluate(&e, &nspire_math::eval::NoEnvironment, &approx) {
+							Ok(Value::Number(v)) => Some(v.to_f64()),
+							_ => None,
+						}
+					})
+					.collect()
+			};
+			if top.as_deref() == Some("zeros")
+				&& let Some(keys) = rows.iter().map(key).collect::<Option<Vec<_>>>()
+			{
+				let mut keyed: Vec<_> = keys.into_iter().zip(rows).collect();
+				keyed.sort_by(|a, b| {
+					a.0.iter()
+						.zip(&b.0)
+						.map(|(x, y)| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal))
+						.find(|o| o.is_ne())
+						.unwrap_or(std::cmp::Ordering::Equal)
+				});
+				rows = keyed.into_iter().map(|(_, r)| r).collect();
+			}
+			result = MathNode::Matrix(rows);
 		}
 		// nSolve gives one number, or TI's message when the search finds none.
 		if top.as_deref() == Some("nsolve") {
@@ -677,6 +837,42 @@ impl GiacCas {
 				return self.symbolic(&call, s);
 			}
 		}
+		// series and dominantTerm with x>a (or x<a) at the point a take that side.
+		if let MathNode::Call { name, args } = body
+			&& let Some(MathNode::Symbol(x)) = args.get(1)
+		{
+			let lower = name.to_lowercase();
+			let at = match lower.as_str() {
+				"series" | "taylor" if (3..=4).contains(&args.len()) => args.get(3),
+				"dominantterm" if (2..=3).contains(&args.len()) => args.get(2),
+				_ => None,
+			}
+			.cloned();
+			let point = at.clone().unwrap_or(MathNode::int(0));
+			let side = conds.iter().find_map(|c| match c {
+				MathNode::Binary { op, lhs, rhs }
+					if matches!(lhs.as_ref(), MathNode::Symbol(v) if v.eq_ignore_ascii_case(x)) && **rhs == point =>
+				{
+					match op {
+						BinaryOp::Gt | BinaryOp::Ge => Some(1),
+						BinaryOp::Lt | BinaryOp::Le => Some(-1),
+						_ => None,
+					}
+				}
+				_ => None,
+			});
+			if let Some(dir) = side
+				&& matches!(lower.as_str(), "series" | "taylor" | "dominantterm")
+			{
+				if lower == "dominantterm" {
+					return self.dominant_term(&args[0], &args[1], Some(&point), dir, s);
+				}
+				let mut a = args[..3].to_vec();
+				let d = MathNode::int(1);
+				a.extend([point, if dir > 0 { d } else { MathNode::negate(d) }]);
+				return self.symbolic(&MathNode::call(name, a), s);
+			}
+		}
 		let mut eqs = Vec::new();
 		let mut assumed: Vec<String> = Vec::new();
 		let mut t = Translator::new(s);
@@ -724,6 +920,7 @@ impl GiacCas {
 		f: &MathNode,
 		x: &MathNode,
 		point: Option<&MathNode>,
+		dir: i32,
 		s: &DisplaySettings,
 	) -> Result<MathNode, CasError> {
 		let a = point.cloned().unwrap_or(MathNode::int(0));
@@ -735,18 +932,55 @@ impl GiacCas {
 			keep_ln: false,
 			keep_order: false,
 		};
-		for k in [2, 4, 8, 12] {
-			let Ok(tree) = self.giac(&format!("series({fx},{xv}={av},{k})"), s) else {
-				break;
-			};
-			let mut terms = Vec::new();
-			match &tree {
-				Tree::Op(op, args) if op == "+" => terms.extend(args.iter()),
-				other => terms.push(other),
+		let leading = |me: &mut Self, dir: i32| -> Result<Option<MathNode>, CasError> {
+			let side = if dir == 0 { String::new() } else { format!(",{dir}") };
+			for k in [2, 4, 8, 12] {
+				let Ok(tree) = me.giac(&format!("series({fx},{xv}={av},{k}{side})"), s) else {
+					break;
+				};
+				let mut terms = Vec::new();
+				match &tree {
+					Tree::Op(op, args) if op == "+" => terms.extend(args.iter()),
+					other => terms.push(other),
+				}
+				if let Some(first) = terms.into_iter().find(|t| !tree_mentions(t, "order_size")) {
+					return back.node(&Tree::Op("+".into(), vec![first.clone()])).map(Some);
+				}
 			}
-			if let Some(first) = terms.into_iter().find(|t| !tree_mentions(t, "order_size")) {
-				let term = Tree::Op("+".into(), vec![first.clone()]);
-				return back.node(&term);
+			Ok(None)
+		};
+		if let Some(term) = leading(self, dir)? {
+			return Ok(term);
+		}
+		// Two sides with opposite constants: TI writes c*sign(x-a).
+		if dir == 0
+			&& let (Some(right), Some(left)) = (leading(self, 1)?, leading(self, -1)?)
+			&& free_names(&right).is_empty()
+		{
+			let mut approx = *s;
+			approx.calculation = CalculationMode::Approximate;
+			let value = |n: &MathNode| match evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
+				Ok(Value::Number(v)) => Some(v.to_f64()),
+				_ => None,
+			};
+			if let (Some(r), Some(l)) = (value(&right), value(&left))
+				&& r != 0.0
+				&& (r + l).abs() <= 1e-12 * r.abs()
+			{
+				let arg = if a == MathNode::int(0) {
+					x.clone()
+				} else {
+					MathNode::binary(BinaryOp::Sub, x.clone(), a.clone())
+				};
+				let sign = MathNode::call("sign", vec![arg]);
+				return Ok(match right {
+					MathNode::Binary {
+						op: BinaryOp::Div,
+						lhs,
+						rhs,
+					} => MathNode::binary(BinaryOp::Div, MathNode::binary(BinaryOp::Mul, *lhs, sign), *rhs),
+					other => MathNode::binary(BinaryOp::Mul, other, sign),
+				});
 			}
 		}
 		Ok(MathNode::call("dominantTerm", vec![f.clone(), x.clone(), a]))
@@ -765,15 +999,29 @@ impl GiacCas {
 		);
 		let solve = |me: &mut Self, rel: MathNode| me.symbolic(&MathNode::call("solve", vec![rel, var.clone()]), s);
 		let mut parts = Vec::new();
+		let mut excluded: Vec<MathNode> = Vec::new();
 		for (g, strict) in signs {
 			let op = if strict { BinaryOp::Gt } else { BinaryOp::Ge };
 			match solve(self, MathNode::binary(op, g, zero.clone()))? {
 				MathNode::Constant(Constant::True) => {}
 				MathNode::Constant(Constant::False) => return Ok(MathNode::Constant(Constant::False)),
+				// x<a or x>a is one excluded point (ln(x^2): x≠0).
+				MathNode::Binary {
+					op: BinaryOp::Or,
+					lhs,
+					rhs,
+				} if matches!((lhs.as_ref(), rhs.as_ref()),
+					(MathNode::Binary { op: BinaryOp::Lt, lhs: v, rhs: a }, MathNode::Binary { op: BinaryOp::Gt, lhs: w, rhs: b })
+					if v == w && a == b && matches!(v.as_ref(), MathNode::Symbol(_))) =>
+				{
+					let MathNode::Binary { rhs: a, .. } = *lhs else {
+						continue;
+					};
+					excluded.push(*a);
+				}
 				other => parts.push(other),
 			}
 		}
-		let mut excluded: Vec<MathNode> = Vec::new();
 		for g in nonzero {
 			let mut alts = Vec::new();
 			split_or(
@@ -793,7 +1041,14 @@ impl GiacCas {
 				}
 			}
 		}
-		// A point the bounds already leave out is not written again.
+		// A point the bounds already leave out is not written again; one on a closed bound makes it open.
+		excluded.retain(|a| {
+			let mut hit = false;
+			for p in parts.iter_mut() {
+				*p = open_bound(p, x, a, &mut hit);
+			}
+			!hit
+		});
 		let env = Env { vars: &self.vars };
 		excluded.retain(|a| {
 			!parts
@@ -805,6 +1060,10 @@ impl GiacCas {
 		let value = |a: &MathNode| match evaluate(a, &nspire_math::eval::NoEnvironment, &approx) {
 			Ok(Value::Number(v)) => Some(v.to_f64()),
 			_ => None,
+		};
+		// An expression of arbitrary integers (π/2+n1*π) is written as x≠…, as a number is.
+		let pointwise = |a: &MathNode| {
+			value(a).is_some() || free_names(a).iter().all(|n| n.starts_with(nspire_math::chars::ARB_INT))
 		};
 		if excluded.iter().all(|a| value(a).is_some()) {
 			excluded.sort_by(|a, b| value(a).unwrap_or(0.0).total_cmp(&value(b).unwrap_or(0.0)));
@@ -841,9 +1100,11 @@ impl GiacCas {
 		{
 			flatten_op(&merge_bounds(all), BinaryOp::And, &mut out);
 		}
-		let mut out: Vec<MathNode> = out.into_iter().map(interval).collect();
+		let intervals: Vec<MathNode> = out.into_iter().map(interval).collect();
+		// TI writes the excluded points before the intervals: x≠4 and 0≤x<∞.
+		let mut out = Vec::new();
 		match excluded.as_slice() {
-			[a] if out.is_empty() && value(a).is_none() => out.push(MathNode::binary(
+			[a] if intervals.is_empty() && !pointwise(a) => out.push(MathNode::binary(
 				BinaryOp::Or,
 				MathNode::binary(
 					BinaryOp::Lt,
@@ -862,6 +1123,7 @@ impl GiacCas {
 					.map(|a| MathNode::binary(BinaryOp::Ne, var.clone(), a)),
 			),
 		}
+		out.extend(intervals);
 		Ok(out
 			.into_iter()
 			.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
@@ -1403,11 +1665,24 @@ fn sort_solutions(result: MathNode, s: &DisplaySettings) -> MathNode {
 		}
 	};
 	let Some(mut keyed) = alts
-		.into_iter()
-		.map(|a| key(&a).map(|k| (k, a)))
+		.iter()
+		.map(|a| key(a).map(|k| (k, a.clone())))
 		.collect::<Option<Vec<_>>>()
 	else {
-		return result;
+		// Exact solutions come before the numeric ones TI's search adds (x=a or x=-0.567143).
+		let numeric = |a: &MathNode| {
+			let mut found = false;
+			visit(a, &mut |c| {
+				found |= matches!(c, MathNode::Number(nspire_math::Number::Float(_)))
+			});
+			found
+		};
+		let (exact, approx): (Vec<_>, Vec<_>) = alts.into_iter().partition(|a| !numeric(a));
+		return exact
+			.into_iter()
+			.chain(approx)
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+			.unwrap_or(result);
 	};
 	keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
 	keyed
@@ -1438,6 +1713,52 @@ fn signed_terms(n: &MathNode, neg: bool, out: &mut Vec<(bool, MathNode)>) {
 		}
 		other => out.push((neg, other.clone())),
 	}
+}
+
+/// `c*(1/x)^k/d` → `c/(d*x^k)`, as TI writes a series term at ∞.
+fn inverse_powers(t: MathNode) -> MathNode {
+	let (num, den) = match t {
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => (*lhs, Some(*rhs)),
+		other => (other, None),
+	};
+	let mut factors = Vec::new();
+	flatten_op(&num, BinaryOp::Mul, &mut factors);
+	let mut xk = None;
+	factors.retain(|f| match f {
+		MathNode::Binary {
+			op: BinaryOp::Pow,
+			lhs,
+			rhs: power,
+		} if xk.is_none() => match lhs.as_ref() {
+			MathNode::Binary {
+				op: BinaryOp::Div,
+				lhs: one,
+				rhs: x,
+			} if **one == MathNode::int(1) => {
+				xk = Some(MathNode::binary(
+					BinaryOp::Pow,
+					x.as_ref().clone(),
+					power.as_ref().clone(),
+				));
+				false
+			}
+			_ => true,
+		},
+		_ => true,
+	});
+	let Some(xk) = xk else {
+		return den.map_or(num.clone(), |d| MathNode::binary(BinaryOp::Div, num, d));
+	};
+	let num = factors
+		.into_iter()
+		.reduce(|a, b| MathNode::binary(BinaryOp::Mul, a, b))
+		.unwrap_or(MathNode::int(1));
+	let den = den.map_or(xk.clone(), |d| MathNode::binary(BinaryOp::Mul, d, xk));
+	MathNode::binary(BinaryOp::Div, num, den)
 }
 
 /// `ln(u)` → `log(u,b)` throughout.
@@ -1616,6 +1937,36 @@ fn split_or(n: &MathNode, out: &mut Vec<MathNode>) {
 	}
 }
 
+/// `p` with a closed bound of `x` at `a` made open (`x≥a` → `x>a`, `a≤x≤b` → `a<x≤b`); `hit` says one was.
+fn open_bound(p: &MathNode, x: &str, a: &MathNode, hit: &mut bool) -> MathNode {
+	match p {
+		MathNode::Binary {
+			op: op @ (BinaryOp::Le | BinaryOp::Ge),
+			lhs,
+			rhs,
+		} => {
+			let is_x = |n: &MathNode| matches!(n, MathNode::Symbol(v) if v.eq_ignore_ascii_case(x));
+			let lhs_x = is_x(lhs) || matches!(lhs.as_ref(), MathNode::Binary { rhs: inner, .. } if is_x(inner));
+			if (lhs_x && **rhs == *a) || (is_x(rhs) && **lhs == *a) {
+				*hit = true;
+				let strict = if *op == BinaryOp::Le {
+					BinaryOp::Lt
+				} else {
+					BinaryOp::Gt
+				};
+				return MathNode::binary(strict, lhs.as_ref().clone(), rhs.as_ref().clone());
+			}
+			MathNode::binary(*op, open_bound(lhs, x, a, hit), rhs.as_ref().clone())
+		}
+		MathNode::Binary { op, lhs, rhs }
+			if matches!(op, BinaryOp::And | BinaryOp::Or | BinaryOp::Lt | BinaryOp::Gt) =>
+		{
+			MathNode::binary(*op, open_bound(lhs, x, a, hit), open_bound(rhs, x, a, hit))
+		}
+		other => other.clone(),
+	}
+}
+
 /// What one node of `domain`'s expression asks: divisors that must not be 0, and arguments that must be ≥ 0 (or
 /// > 0, `true`) for even roots and logarithms.
 fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<(MathNode, bool)>) {
@@ -1647,6 +1998,8 @@ fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<
 		MathNode::Call { name, args } if args.len() == 1 => match name.to_lowercase().as_str() {
 			"sqrt" | "√" => signs.push((args[0].clone(), false)),
 			"ln" | "log" => signs.push((args[0].clone(), true)),
+			"tan" | "sec" => nonzero.push(MathNode::call("cos", args.clone())),
+			"cot" | "csc" => nonzero.push(MathNode::call("sin", args.clone())),
 			_ => {}
 		},
 		MathNode::Call { name, args } if args.len() == 2 && name.eq_ignore_ascii_case("root") && even(&args[1]) => {
@@ -1701,7 +2054,7 @@ fn complex_command(n: &MathNode) -> bool {
 		if let MathNode::Call { name, .. } = c {
 			found |= matches!(
 				name.to_lowercase().as_str(),
-				"cfactor" | "csolve" | "czeros" | "cpolyroots" | "eigvl" | "eigvc"
+				"cfactor" | "csolve" | "czeros" | "cpolyroots"
 			);
 		}
 	});
@@ -1800,7 +2153,6 @@ const FORM_COMMANDS: &[&str] = &[
 	"factor",
 	"cfactor",
 	"comdenom",
-	"comden",
 	"texpand",
 	"tcollect",
 	"completesquare",
@@ -1811,6 +2163,7 @@ const FORM_COMMANDS: &[&str] = &[
 const LIST_RESULTS: &[&str] = &[
 	"mat\u{25B6}list",
 	"polyroots",
+	"eigvl",
 	"cpolyroots",
 	"zeros",
 	"czeros",

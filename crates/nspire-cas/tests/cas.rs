@@ -511,6 +511,44 @@ fn domain_guesses_and_tolerances() {
 }
 
 #[test]
+fn series_order_eigenvectors_and_platform() {
+	if !giac() {
+		return;
+	}
+	// TI's answers to these inputs (oracle sessions of 2026-12-05).
+	session(
+		&DisplaySettings::default(),
+		&[
+			// Series in ascending powers, a positive term first, coefficients factored.
+			("series(@e^x,x,3)", "1+x+x^2/2+x^3/6"),
+			("series(ln(1+x),x,4,0)", "x-x^2/2+x^3/3-x^4/4"),
+			("taylor(cos(x),x,4)", "1-x^2/2+x^4/24"),
+			("series(√(x),x,2,1)", "1+(x-1)/2-(x-1)^2/8"),
+			("series(1/(x*(x+1)),x,2)", "1/x-1+x-x^2"),
+			("domain(1/x,x)", "x≠0"),
+			("domain(√(x)/(x-4),x)", "x≠4 and 0≤x<∞"),
+			("sinh⁻¹(x)", "sinh⁻¹(x)"),
+			("sinh(sinh⁻¹(3))", "3"),
+			("sinh⁻¹(-3)", "-sinh⁻¹(3)"),
+			("tanh⁻¹(1/2)", "ln(3)/2"),
+			("solve(x^(1/3)=-2,x)", "x=-8"),
+			// eigVl in ascending order; eigVc's signs and order follow LAPACK's 2×2 Schur rotation.
+			("eigVl([[1,2][3,4]])", "{-0.372281,5.37228}"),
+			("eigVc([[1,2][3,4]])", "[[-0.824565,-0.415974][0.565767,-0.909377]]"),
+			("eigVc([[-1,2][5,-4]])", "[[0.707107,-0.371391][0.707107,0.928477]]"),
+			("eigVl([[1,2][-2,1]])", "Error: Non-real result"),
+			("interpolate(1.5,{1,2,3},{2,4,6},{2,2,2})", "3."),
+			("interpolate({1.5,2.5},{1,2,3},{1,4,9},{2,4,6})", "{2.25,6.25}"),
+			("getPlatform()", "\"dt\""),
+			("warnCodes(1/3,w2)", "1/3"),
+			("w2", "{}"),
+			// TI 6.3 has no comden.
+			("comden(1/x+1/y)", "comden(1/x+1/y)"),
+		],
+	);
+}
+
+#[test]
 fn send_without_a_hub() {
 	// No hub: Send answers Done and keeps the text it would send, eval(…) parts filled in.
 	let mut cas = GiacCas::with_program(None);

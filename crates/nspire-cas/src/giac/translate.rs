@@ -66,6 +66,8 @@ pub(crate) fn demangle(name: &str) -> Option<String> {
 /// Translation of one entry under the document settings.
 pub(crate) struct Translator<'a> {
 	pub(crate) settings: &'a DisplaySettings,
+	/// u^(p/q) with q odd as the real root (Real-mode solve: x^(1/3)=-2 gives x=-8).
+	pub(crate) real_roots: bool,
 }
 
 type Res = Result<String, CasError>;
@@ -76,7 +78,10 @@ fn unsupported(what: &str) -> CasError {
 
 impl<'a> Translator<'a> {
 	pub(crate) fn new(settings: &'a DisplaySettings) -> Self {
-		Translator { settings }
+		Translator {
+			settings,
+			real_roots: false,
+		}
 	}
 
 	/// Giac text for an expression.
@@ -308,6 +313,19 @@ impl<'a> Translator<'a> {
 			// A list divisor divides element by element (Giac's `/` would invert the list).
 			Div if matches!(rhs, MathNode::List(_)) => format!("(({l})./({r}))"),
 			Div => format!("(({l})/({r}))"),
+			Pow if self.real_roots
+				&& let MathNode::Binary {
+					op: Div,
+					lhs: p,
+					rhs: q,
+				} = rhs
+				&& let (MathNode::Number(Number::Integer(_)), MathNode::Number(Number::Integer(q))) =
+					(p.as_ref(), q.as_ref())
+				&& q.bit(0)
+				&& *q > 1u32.into() =>
+			{
+				format!("(surd({l},{q})^({}))", self.expr(p)?)
+			}
 			Pow => format!("(({l})^({r}))"),
 			DotMul => format!("(({l}).*({r}))"),
 			DotDiv => format!("(({l})./({r}))"),
@@ -370,6 +388,21 @@ impl<'a> Translator<'a> {
 		let inverse = '\u{F005}';
 		if let Some(base) = lower.strip_suffix(inverse).or_else(|| lower.strip_suffix("⁻¹")) {
 			return self.inverse_trig(name, base, args);
+		}
+		// sinh(sinh⁻¹(u)) is u (the prelude keeps sinh⁻¹ of a number unevaluated).
+		if let [
+			MathNode::Call {
+				name: inner,
+				args: inner_args,
+			},
+		] = args
+			&& let [u] = inner_args.as_slice()
+			&& matches!(lower.as_str(), "sinh" | "cosh" | "tanh")
+		{
+			let inner = inner.to_lowercase();
+			if inner.strip_suffix(inverse).or_else(|| inner.strip_suffix("⁻¹")) == Some(lower.as_str()) {
+				return Ok(format!("({})", self.expr(u)?));
+			}
 		}
 		// Forms that need the argument trees, not just their text.
 		match lower.as_str() {
@@ -506,7 +539,15 @@ impl<'a> Translator<'a> {
 				} else {
 					a[2].clone()
 				};
-				format!("{lower}({},{}={point},{order})", a[0], a[1])
+				// A fifth argument is the side (1 or -1) that a condition x>a or x<a picked.
+				let side = a.get(4).map(|d| format!(",{d}")).unwrap_or_default();
+				let call = format!("{lower}({},{}={point},{order}{side})", a[0], a[1]);
+				// TI factors each coefficient of a power series: 2*ℯ*(ℯ+1)*(x-1).
+				if infinite {
+					call
+				} else {
+					format!("sf__({call},{},{point})", a[1])
+				}
 			}
 			"linsolve" => {
 				let mut eqs = Vec::new();
@@ -523,9 +564,9 @@ impl<'a> Translator<'a> {
 			}
 			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "dim" | "augment" | "simult"
 			| "string" | "left" | "right" | "mid" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac"
-			| "tcollect" | "comdenom" | "comden" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap"
-			| "rowadd" | "mrow" | "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact"
-			| "domain" | "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
+			| "tcollect" | "comdenom" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap" | "rowadd"
+			| "mrow" | "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain"
+			| "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
 			"√" | "sqrt" => one("sqrt")?,
 			"root" => match n {
 				1 => format!("sqrt({})", arg(0)?),
@@ -566,8 +607,9 @@ impl<'a> Translator<'a> {
 			"cumulativesum" => format!("cumSum({all})"),
 			"δlist" | "Δlist" | "deltalist" => format!("deltalist({all})"),
 			"charpoly" => format!("det(({0})-({1})*idn(rowdim({0})))", arg(0)?, arg(1)?),
-			"eigvl" => format!("eigenvals({all})"),
-			"eigvc" => format!("eigenvects({all})"),
+			// TI gives decimals in ascending order (real part, then imaginary).
+			"eigvl" => format!("so__(evalf([eigenvals({all})]))"),
+			"eigvc" => format!("evalf(eigenvects({all}))"),
 			"completesquare" => match n {
 				0 | 1 => return Err(CasError::ti(930)),
 				2 => format!("cs__({},{})", arg(0)?, arg(1)?),
@@ -804,10 +846,8 @@ const TI_ONLY: &[&str] = &[
 	"libshortcut",
 	"seqn",
 	"rk23",
-	"warncodes",
 	"getkey",
 	"randsamp",
-	"interpolate",
 ];
 
 fn is_relation_op(op: BinaryOp) -> bool {
@@ -842,7 +882,7 @@ fn giac_case(lower: &str) -> String {
 		"texpand" => "tExpand",
 		"getnum" => "getNum",
 		"getdenom" => "getDenom",
-		"comdenom" | "comden" => "comDenom",
+		"comdenom" => "comDenom",
 		"fmax" => "fMax",
 		"fmin" => "fMin",
 		"fpart" => "fPart",

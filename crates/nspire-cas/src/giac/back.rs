@@ -64,6 +64,31 @@ fn strip_neg(n: MathNode) -> MathNode {
 }
 
 /// A Giac float text (`0.5`, `1`, `-6.6e+19`, `0.1234567890123450e15`, `inf`) as a TI number.
+/// Lambert W of x (principal branch, or the -1 branch for -1/e≤x<0) by Halley's iteration; `None` outside its domain.
+fn lambert_w(x: f64, lower: bool) -> Option<f64> {
+	let e = std::f64::consts::E;
+	if x < -1.0 / e || (lower && x >= 0.0) || !x.is_finite() {
+		return None;
+	}
+	let mut w = if lower {
+		(-x).ln().min(-1.0) - 1.0
+	} else if x < 1.0 {
+		0.0
+	} else {
+		x.ln() - x.ln().ln().max(0.0)
+	};
+	for _ in 0..100 {
+		let ew = w.exp();
+		let f = w * ew - x;
+		let step = f / (ew * (w + 1.0) - (w + 2.0) * f / (2.0 * w + 2.0));
+		w -= step;
+		if step.abs() <= 1e-15 * (1.0 + w.abs()) {
+			break;
+		}
+	}
+	Some(w)
+}
+
 pub(crate) fn float_node(text: &str) -> Option<MathNode> {
 	let (neg, body) = match text.strip_prefix('-') {
 		Some(rest) => (true, rest),
@@ -349,6 +374,29 @@ impl Back<'_> {
 			"romberg" => call("nInt")?,
 			"fsolve" => call("nSolve")?,
 			"dominantTerm" | "erf" | "erfc" => call(name)?,
+			// TI has no Lambert W: its solve gives the number (x*ℯ^x=2: x=0.852606).
+			"LambertW" => {
+				let parts = all()?;
+				let mut approx = *self.settings;
+				approx.calculation = nspire_math::format::CalculationMode::Approximate;
+				let num =
+					|n: &MathNode| match nspire_math::eval::evaluate(n, &nspire_math::eval::NoEnvironment, &approx) {
+						Ok(nspire_math::eval::Value::Number(v)) => Some(v.to_f64()),
+						_ => None,
+					};
+				let (x, branch) = match parts.as_slice() {
+					[x] => (num(x), Some(0.0)),
+					[x, k] => (num(x), num(k)),
+					_ => (None, None),
+				};
+				match (x, branch) {
+					(Some(x), Some(k)) if (k == 0.0 || k == -1.0) => {
+						float_node(&format!("{:e}", lambert_w(x, k < 0.0).ok_or_else(|| odd(name))?))
+							.ok_or_else(|| odd(name))?
+					}
+					_ => return Err(odd(name)),
+				}
+			}
 			// Γ(u+1) is u!, as TI writes nCr and nPr of symbols.
 			"Gamma" => {
 				let [arg] = args else { return Err(odd(name)) };
@@ -636,6 +684,11 @@ fn factor_key(n: &MathNode) -> (u8, Option<(u8, String)>, u8) {
 			op: BinaryOp::Pow, lhs, ..
 		} if matches!(lhs.as_ref(), MathNode::Constant(Constant::E)) => 1,
 		MathNode::Call { .. } => 2,
+		// A sum of constants follows the constants it is built from: 2*ℯ*(ℯ+1).
+		MathNode::Binary {
+			op: BinaryOp::Add | BinaryOp::Sub,
+			..
+		} if first.is_none() => 1,
 		_ => 0,
 	};
 	(1 + u8::from(first.is_some()), first, kind)
@@ -746,7 +799,7 @@ fn fraction(num: MathNode, den: MathNode) -> MathNode {
 
 /// Negate a product or fraction the way TI writes it: the sign goes on the first factor of the numerator
 /// (`-2*x`, `(-x)/2`); sums and powers are negated as a whole (`-(x+1)`, `-x^2`).
-fn negate_leading(n: MathNode) -> MathNode {
+pub(crate) fn negate_leading(n: MathNode) -> MathNode {
 	match n {
 		MathNode::Binary {
 			op: op @ (BinaryOp::Mul | BinaryOp::Div),
@@ -854,7 +907,7 @@ fn order_conjugate_factors(factors: &mut [MathNode]) {
 }
 
 /// Whether a term starts with a minus sign (`-x`, `-2*x`, `(-3)/2`).
-fn leading_negative(n: &MathNode) -> bool {
+pub(crate) fn leading_negative(n: &MathNode) -> bool {
 	match n {
 		MathNode::Prefix {
 			op: nspire_math::PrefixOp::Neg,

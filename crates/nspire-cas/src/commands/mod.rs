@@ -129,6 +129,10 @@ const OWN: &[&str] = &[
 	"exp\u{25B6}list",
 	"euler",
 	"corrmat",
+	"getplatform",
+	"warncodes",
+	"interpolate",
+	"eigvc",
 ];
 
 /// One spelling per name: `χ2` and `χ²`, `Σ` and `∑`, `Δ` folded to the forms in [`OWN`].
@@ -243,6 +247,68 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			Ok(Some(MathNode::int(u64::from(m))))
 		}
 		"getlanginfo" => Ok(Some(MathNode::Str("en".into()))),
+		// The desktop software's answer ("hh" on a handheld).
+		"getplatform" => Ok(Some(MathNode::Str("dt".into()))),
+		// The layer raises no warnings, so the list it stores is empty.
+		"warncodes" => {
+			let [e, MathNode::Symbol(var)] = args else {
+				return Err(if args.len() == 2 {
+					CasError::ti(140)
+				} else {
+					arity(args, 2)
+				});
+			};
+			let v = host.evaluate(e)?;
+			host.store(var, MathNode::List(Vec::new()))?;
+			Ok(Some(v))
+		}
+		"interpolate" => {
+			let [x, xs, ys, ds] = args else {
+				return Err(arity(args, 4));
+			};
+			let (xs, ys, ds) = (num_list(host, xs)?, num_list(host, ys)?, num_list(host, ds)?);
+			if xs.len() < 2 || ys.len() != xs.len() || ds.len() != xs.len() {
+				return Err(CasError::ti(240));
+			}
+			// Cubic Hermite through (x, y) with slopes y' on the interval holding x (the end ones outside).
+			let at = |v: f64| {
+				let k = xs.windows(2).position(|w| v <= w[1]).unwrap_or(xs.len() - 2);
+				let (h, t) = (xs[k + 1] - xs[k], (v - xs[k]) / (xs[k + 1] - xs[k]));
+				let (t2, t3) = (t * t, t * t * t);
+				(2.0 * t3 - 3.0 * t2 + 1.0) * ys[k]
+					+ (t3 - 2.0 * t2 + t) * h * ds[k]
+					+ (-2.0 * t3 + 3.0 * t2) * ys[k + 1]
+					+ (t3 - t2) * h * ds[k + 1]
+			};
+			Ok(Some(match host.concrete(x)? {
+				Value::List(_) => MathNode::List(num_list(host, x)?.into_iter().map(|v| float(at(v))).collect()),
+				_ => float(at(num_arg(host, x)?)),
+			}))
+		}
+		"eigvc" => {
+			let [m] = args else { return Err(arity(args, 1)) };
+			let Ok(Value::Matrix(rows)) = host.concrete(m) else {
+				return Ok(None);
+			};
+			let cells: Option<Vec<f64>> = rows
+				.iter()
+				.flatten()
+				.map(|v| match v {
+					Value::Number(x) => Some(x.to_f64()),
+					_ => None,
+				})
+				.collect();
+			match cells
+				.as_deref()
+				.and_then(|c| if rows.len() == 2 { eigvc2(c) } else { None })
+			{
+				Some(v) => Ok(Some(MathNode::Matrix(
+					v.iter().map(|r| r.iter().map(|x| float(*x)).collect()).collect(),
+				))),
+				// Other sizes, and complex eigenvalues, go to Giac.
+				None => Ok(None),
+			}
+		}
 		"getlockinfo" => {
 			let [MathNode::Symbol(name)] = args else {
 				return Err(CasError::ti(140));
@@ -587,6 +653,40 @@ fn send_text(v: &MathNode) -> String {
 
 pub(crate) fn done() -> MathNode {
 	MathNode::Symbol("Done".into())
+}
+
+/// Unit eigenvectors (columns) of a real 2×2 matrix with real eigenvalues, as TI gives them: LAPACK's dlanv2
+/// Schur rotation fixes their order and signs. `None` for complex eigenvalues.
+fn eigvc2(m: &[f64]) -> Option<[[f64; 2]; 2]> {
+	let [mut a, mut b, c, mut d] = <[f64; 4]>::try_from(m).ok()?;
+	let (cs, sn);
+	if c == 0.0 {
+		(cs, sn) = (1.0, 0.0);
+	} else if b == 0.0 {
+		(cs, sn) = (0.0, 1.0);
+		std::mem::swap(&mut a, &mut d);
+		b = -c;
+	} else {
+		let p = 0.5 * (a - d);
+		let bcmax = b.abs().max(c.abs());
+		let bcmis = b.abs().min(c.abs()) * b.signum() * c.signum();
+		let scale = p.abs().max(bcmax);
+		let z = p / scale * p + bcmax / scale * bcmis;
+		if z < 4.0 * f64::EPSILON {
+			return None;
+		}
+		let z = p + (scale.sqrt() * z.sqrt()).copysign(p);
+		a = d + z;
+		d -= bcmax / z * bcmis;
+		let tau = c.hypot(z);
+		(cs, sn) = (z / tau, c / tau);
+		b -= c;
+	}
+	// Second vector: back-substitution in the triangular form, rotated back and scaled to length 1.
+	let x = if a == d { 0.0 } else { -b / (a - d) };
+	let (v0, v1) = (cs * x - sn, sn * x + cs);
+	let n = v0.hypot(v1);
+	Some([[cs, v0 / n], [sn, v1 / n]])
 }
 
 fn arity(args: &[MathNode], want: usize) -> CasError {

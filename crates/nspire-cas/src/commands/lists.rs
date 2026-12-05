@@ -351,8 +351,18 @@ pub(crate) fn seqn(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<Math
 
 /// `seqGen(expr, var, u, {start, end} [, initial terms])` for one sequence.
 pub(crate) fn seq_gen(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	if let [
+		MathNode::List(exprs),
+		MathNode::Symbol(var),
+		MathNode::List(deps),
+		range,
+		rest @ ..,
+	] = args
+	{
+		return system(host, exprs, var, deps, range, rest.first()).map(Some);
+	}
 	let [expr, MathNode::Symbol(var), MathNode::Symbol(dep), range, rest @ ..] = args else {
-		return Err(CasError::Unsupported("seqGen of a system".into()));
+		return Err(CasError::ti(40));
 	};
 	let MathNode::List(bounds) = range else {
 		return Err(CasError::ti(90));
@@ -393,6 +403,65 @@ fn recurrence(
 		terms.push(host.evaluate(&body)?);
 	}
 	Ok(MathNode::List(terms))
+}
+
+/// seqGen of a system: one row of terms per sequence, each step computed from the previous ones. Row i of the
+/// initial matrix gives sequence i's first terms; `_` leaves a term to its formula.
+fn system(
+	host: &mut dyn Host,
+	exprs: &[MathNode],
+	var: &str,
+	deps: &[MathNode],
+	range: &MathNode,
+	initial: Option<&MathNode>,
+) -> Result<MathNode, CasError> {
+	let deps = deps
+		.iter()
+		.map(|d| match d {
+			MathNode::Symbol(s) => Ok(s.as_str()),
+			_ => Err(CasError::ti(40)),
+		})
+		.collect::<Result<Vec<_>, _>>()?;
+	if exprs.len() != deps.len() {
+		return Err(CasError::ti(240));
+	}
+	let MathNode::List(bounds) = range else {
+		return Err(CasError::ti(90));
+	};
+	let [lo, hi] = bounds.as_slice() else {
+		return Err(CasError::ti(40));
+	};
+	let (lo, hi) = (int_arg(host, lo)?, int_arg(host, hi)?);
+	if hi < lo || hi - lo > 10_000 {
+		return Err(CasError::ti(260));
+	}
+	let init: Vec<Vec<MathNode>> = match initial {
+		None => vec![Vec::new(); deps.len()],
+		Some(MathNode::Matrix(rows)) => rows.clone(),
+		Some(MathNode::List(items)) => items.iter().map(|i| vec![i.clone()]).collect(),
+		Some(_) => return Err(CasError::ti(90)),
+	};
+	let mut terms: Vec<Vec<MathNode>> = vec![Vec::new(); deps.len()];
+	for (step, n) in (lo..=hi).enumerate() {
+		let mut next = Vec::new();
+		for (i, e) in exprs.iter().enumerate() {
+			if let Some(t) = init.get(i).and_then(|r| r.get(step))
+				&& *t != MathNode::Void
+			{
+				next.push(host.evaluate(t)?);
+				continue;
+			}
+			let mut body = e.clone();
+			for (j, dep) in deps.iter().enumerate() {
+				body = replace_dep(&body, var, dep, &terms[j])?;
+			}
+			next.push(host.evaluate(&substitute(&body, var, &integer(n)))?);
+		}
+		for (row, t) in terms.iter_mut().zip(next) {
+			row.push(t);
+		}
+	}
+	Ok(MathNode::Matrix(terms))
 }
 
 /// Replace `dep(var-k)` by the term computed `k` steps before the current one.
