@@ -2293,15 +2293,7 @@ empty matrix of the size asked: 2 rows, 3 columns copy as `[[,,][,,]]`.
 
 **Evaluate & Replace** **[TI]** (Notes `Actions`): the selection in a math box, or the whole box without one, is
 replaced by its result, which is left selected. The box keeps no result (`<out><err>0</err></out>`): `2+3` becomes
-
-### 12.18 Data & Statistics
-
-=======
 `5`, `1+2·3` with `2·3` selected becomes `1+6`.
-
-### 12.18 Data & Statistics
-
-=======
 
 ### 12.18 Data & Statistics
 
