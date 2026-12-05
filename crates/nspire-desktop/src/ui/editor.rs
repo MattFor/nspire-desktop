@@ -114,7 +114,7 @@ pub struct TabInner {
 	page_label: gtk::Label,
 	title: gtk::Label,
 	angle: gtk::Label,
-	content: gtk::Box,
+	pub(super) content: gtk::Box,
 	page_area: gtk::Box,
 	aspect: gtk::AspectFrame,
 	magnifier: super::zoom::Zoom,
@@ -125,7 +125,7 @@ pub struct TabInner {
 	/// A divider drag is being stored: the page keeps its views.
 	resizing: Cell<bool>,
 	/// Page Sorter pictures of pages shown before, taken when the page was left; dropped when the page changes.
-	thumbs: RefCell<HashMap<PageId, gtk::gdk::Paintable>>,
+	pub(super) thumbs: RefCell<HashMap<PageId, gtk::gdk::Paintable>>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,

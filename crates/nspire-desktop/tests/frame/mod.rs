@@ -391,12 +391,65 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 	let t = tab(c)?;
 	w.activate("insert-calculator");
 	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "6*7", false)?;
 	w.activate("insert-page");
 	c.wait("page 1.2", || t.page().page == 1)?;
 	w.activate("insert-notes");
 	w.activate("prev-page");
 	c.wait("page 1.1", || t.page().page == 0)?;
 	check(w.action_enabled("print"), || "Print disabled".into())?;
+	// White paper and dark text in a dark theme too.
+	let settings = gtk::Settings::default().ok_or("no settings")?;
+	let light = !settings.is_gtk_application_prefer_dark_theme();
+	settings.set_gtk_application_prefer_dark_theme(true);
+	c.h.pump(300);
+	let got = std::rc::Rc::new(std::cell::RefCell::new(None));
+	let (g, t2) = (got.clone(), t.clone());
+	glib::spawn_future_local(async move {
+		*g.borrow_mut() = Some(nspire_desktop::ui::print::sheets(&t2).await);
+	});
+	c.wait("sheets", || got.borrow().is_some())?;
+	let sheets = got.borrow_mut().take().unwrap_or_default();
+	// The page on screen follows the theme again.
+	c.h.pump(300);
+	let live = t.capture_page();
+	settings.set_gtk_application_prefer_dark_theme(!light);
+	let luma = |s: &nspire_link::Screenshot, x: usize, y: usize| {
+		let i = (y * usize::from(s.width) + x) * 3;
+		s.rgb[i..i + 3].iter().map(|&v| u32::from(v)).sum::<u32>() / 3
+	};
+	for (n, s) in sheets.iter().enumerate() {
+		let png = gtk::gdk::MemoryTexture::new(
+			i32::from(s.width),
+			i32::from(s.height),
+			gtk::gdk::MemoryFormat::R8g8b8,
+			&glib::Bytes::from(&s.rgb),
+			usize::from(s.width) * 3,
+		);
+		png.save_to_png(c.h.shots.join(format!("frame-print-sheet-{n}.png")))
+			.map_err(|e| e.to_string())?;
+	}
+	let first = sheets.first().ok_or("no sheets")?;
+	let dark = (0..usize::from(first.height))
+		.flat_map(|y| (0..usize::from(first.width)).map(move |x| (x, y)))
+		.filter(|&(x, y)| luma(first, x, y) < 100)
+		.count();
+	// Inside the pane's frame: the paper; the result 42 in the first sheet: dark text.
+	check(
+		sheets.len() == 2 && sheets.iter().all(|s| luma(s, 10, 30) > 245) && dark > 20,
+		|| {
+			format!(
+				"{} sheets, paper {}, {dark} dark pixels",
+				sheets.len(),
+				luma(first, 10, 30)
+			)
+		},
+	)?;
+	check(t.page().page == 0, || format!("left on {:?}", t.page()))?;
+	let live = live.ok_or("no picture of the page")?;
+	check(luma(&live, 10, 30) < 128, || {
+		format!("page on screen at {}", luma(&live, 10, 30))
+	})?;
 	// The dialog's Print to File, without the dialog: one sheet per page, back on the page shown before.
 	let pdf = c.h.shots.join("frame-print.pdf");
 	let _ = std::fs::remove_file(&pdf);

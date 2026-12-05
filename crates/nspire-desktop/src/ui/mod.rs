@@ -88,8 +88,9 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .add-app { padding: 4px 16px; }
 ";
 
-/// Content that must keep its look in any theme: the keypad (a drawing of the handheld) and the math box
-/// states. A user gtk.css (user priority) restyles every box, grid, button and entry, so this sits above it.
+/// Content that must keep its look in any theme: the keypad (a drawing of the handheld), the math box
+/// states and printed pages (`.paper`; labels keep their own colour, as graph labels have). A user gtk.css (user
+/// priority) restyles every box, grid, button and entry, so this sits above it.
 const CONTENT_CSS: &str = r"
 .math-box { border: 1px solid alpha(currentColor, 0.35); border-radius: 2px; padding: 0 2px; }
 .math-box.deactivated { background-color: alpha(currentColor, 0.15); }
@@ -106,6 +107,10 @@ const CONTENT_CSS: &str = r"
 .doc-tools button.flat:disabled { background-color: transparent; }
 .doc-tools expander-widget { background-color: transparent; }
 .doc-tools expander-widget > box > title { min-height: 24px; padding: 5px 4px; }
+.paper { background-color: #ffffff; color: #000000; }
+.paper *:not(label) { color: inherit; background-color: transparent; background-image: none; box-shadow: none;
+	border-color: alpha(currentColor, 0.25); outline-color: transparent; transition: none; }
+.paper separator { background-color: alpha(currentColor, 0.25); }
 .keypad box, .keypad grid { background-color: transparent; background-image: none; border: none; }
 .keypad { padding: 10px 8px 12px 8px; border-radius: 12px; }
 .keypad-dark { background-color: #1d1e20; }

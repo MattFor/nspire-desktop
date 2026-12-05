@@ -1,4 +1,5 @@
-//! File ▸ Print...: GTK's print dialog, one page of the document on each sheet, drawn as the work area shows it.
+//! File ▸ Print...: GTK's print dialog, one page of the document on each sheet, drawn as the work area shows it
+//! but on white paper with dark text, whatever the theme.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -40,18 +41,46 @@ async fn shown_page(t: &DocTab) -> Option<nspire_link::Screenshot> {
 	rx.recv().await.ok()
 }
 
+/// Each page of `t` as Print draws it: white paper, dark text. The tab is back on its page afterwards.
+pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
+	let back = t.page();
+	let pages = crate::model::doc::pages(&t.doc.borrow());
+	// Pictures taken on paper must not reach the Page Sorter.
+	let kept = t.thumbs.borrow().clone();
+	t.content.add_css_class("paper");
+	let win = t.root.root();
+	let focus = win.as_ref().and_then(RootExt::focus);
+	let mut sheets = Vec::new();
+	// A page has widgets to draw only while it is shown, so each one is shown in turn.
+	for &p in &pages {
+		t.go_to(p);
+		// No caret or focus ring on paper.
+		if let Some(w) = &win {
+			w.set_focus(None::<&gtk::Widget>);
+		}
+		let mut chrome = Vec::new();
+		hide_chrome(t.content.upcast_ref(), &mut chrome);
+		sheets.extend(shown_page(t).await);
+		for w in chrome {
+			w.set_visible(true);
+		}
+	}
+	t.go_to(back);
+	t.content.remove_css_class("paper");
+	*t.thumbs.borrow_mut() = kept;
+	match focus.filter(|f| f.root().is_some()) {
+		Some(f) => _ = f.grab_focus(),
+		None => t.focus_page(),
+	}
+	sheets
+}
+
 /// Print the document of `t`; with `pdf`, into that file without the dialog. Gives the number of sheets drawn by
 /// the time the dialog closes (the GUI tests).
 pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
 	let back = t.page();
 	let pages = crate::model::doc::pages(&t.doc.borrow());
-	let mut sheets = Vec::new();
-	// A page has widgets to draw only while it is shown, so each one is shown in turn.
-	for &p in &pages {
-		t.go_to(p);
-		sheets.extend(shown_page(&t).await.as_ref().and_then(surface));
-	}
-	t.go_to(back);
+	let sheets: Vec<_> = sheets(&t).await.iter().filter_map(surface).collect();
 	if sheets.is_empty() {
 		return 0;
 	}
@@ -92,6 +121,21 @@ pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
 		super::dialogs::show_error(w.win.upcast_ref(), format!("The document could not be printed: {e}"));
 	}
 	drawn.get()
+}
+
+/// Hide the controls a view draws inside its page (`page-chrome`, such as the Notes format bar): TI shows them
+/// outside the page. Gives them back in `hidden`.
+fn hide_chrome(w: &gtk::Widget, hidden: &mut Vec<gtk::Widget>) {
+	if w.has_css_class("page-chrome") && w.is_visible() {
+		w.set_visible(false);
+		hidden.push(w.clone());
+		return;
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		hide_chrome(&ch, hidden);
+		c = ch.next_sibling();
+	}
 }
 
 fn surface(s: &nspire_link::Screenshot) -> Option<cairo::ImageSurface> {

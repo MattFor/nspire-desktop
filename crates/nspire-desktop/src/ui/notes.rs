@@ -708,6 +708,7 @@ impl NotesView {
 					.child(&bar)
 					.vscrollbar_policy(gtk::PolicyType::Never)
 					.propagate_natural_height(true)
+					.css_classes(["page-chrome"])
 					.build(),
 			);
 		}
