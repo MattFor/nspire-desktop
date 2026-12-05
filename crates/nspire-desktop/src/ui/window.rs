@@ -1452,9 +1452,18 @@ impl Window {
 		self.app_clip.borrow().clone()
 	}
 
+	/// Whether Edit ▸ Paste puts the copied application on the current page: an empty page of an editable document.
+	fn app_paste_target(&self) -> bool {
+		self.app_clip.borrow().is_some()
+			&& self
+				.current_tab()
+				.is_some_and(|t| !t.is_read_only() && t.pane_count() == 0)
+	}
+
 	/// Keep `app` for Ctrl+V.
 	pub fn set_app_clip(&self, app: nspire_doc::AppClip) {
 		*self.app_clip.borrow_mut() = Some(app);
+		self.update_actions();
 	}
 
 	fn paste_page(&self, t: &DocTab) {
@@ -1508,13 +1517,24 @@ impl Window {
 				w.cut_page(&t);
 			}
 		});
-		self.add_action("copy", |w| match w.sorter_tab() {
-			Some(t) => w.copy_page(&t),
-			None => w.copy_selection(),
+		self.add_action("copy", |w| match (w.sorter_tab(), w.current_tab()) {
+			(Some(t), _) => w.copy_page(&t),
+			// After Select Application, Edit ▸ Copy copies the application, as Ctrl+C does.
+			(None, Some(t)) if t.app_selected() => {
+				if let Some(app) = t.copy_app() {
+					w.set_app_clip(app);
+				}
+			}
+			_ => w.copy_selection(),
 		});
-		self.add_action("paste", |w| match w.sorter_tab() {
-			Some(t) => w.paste_page(&t),
-			None => w.spawn(ops::paste),
+		self.add_action("paste", |w| match (w.sorter_tab(), w.current_tab()) {
+			(Some(t), _) => w.paste_page(&t),
+			(None, Some(t)) if w.app_paste_target() => {
+				if let Some(app) = w.app_clip() {
+					t.paste_app(app);
+				}
+			}
+			_ => w.spawn(ops::paste),
 		});
 		self.add_action("rename", |w| match w.sorter_tab() {
 			Some(t) => t.rename_problem(&w.sorter),
@@ -2533,13 +2553,20 @@ impl Window {
 				},
 			),
 			("cut", pages && editable),
-			("copy", if pages { doc } else { files }),
+			(
+				"copy",
+				if pages {
+					doc
+				} else {
+					files || tab.as_ref().is_some_and(DocTab::app_selected)
+				},
+			),
 			(
 				"paste",
 				if pages {
 					clip
 				} else {
-					!self.clipboard.borrow().is_empty() && self.drop_target(&pane).is_some()
+					self.app_paste_target() || !self.clipboard.borrow().is_empty() && self.drop_target(&pane).is_some()
 				},
 			),
 			("delete", if pages { editable } else { in_folder && files }),

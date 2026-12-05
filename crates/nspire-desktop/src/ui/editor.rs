@@ -525,6 +525,7 @@ impl DocTab {
 		if let Some(f) = self.frames.borrow().get(self.active.get()) {
 			f.add_css_class("selected-app");
 			self.app_selected.set(true);
+			self.refresh_window();
 		}
 	}
 
@@ -538,6 +539,7 @@ impl DocTab {
 			for f in self.frames.borrow().iter() {
 				f.remove_css_class("selected-app");
 			}
+			self.refresh_window();
 		}
 	}
 

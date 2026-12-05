@@ -724,6 +724,19 @@ pub(super) fn frame_select_app(c: &Ctx) -> Result<(), String> {
 	check(t.pane_count() == 1, || format!("{} applications", t.pane_count()))?;
 	w.activate("undo");
 	c.wait("paste undone", || t.pane_count() == 0)?;
+	// Edit ▸ Copy and Paste do the same as the keys.
+	w.activate("prev-page");
+	c.wait("page 1.1", || t.page().page == 0)?;
+	t.select_app();
+	check(w.action_enabled("copy"), || {
+		"Copy disabled after Select Application".into()
+	})?;
+	w.activate("copy");
+	w.activate("next-page");
+	c.wait("page 1.2 again", || t.page().page == 1)?;
+	check(w.action_enabled("paste"), || "Paste disabled on the empty page".into())?;
+	w.activate("paste");
+	c.wait("pasted from the menu", || t.pane_count() == 1 && xml(1) == xml(0))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
