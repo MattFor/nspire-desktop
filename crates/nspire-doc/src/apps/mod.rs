@@ -4,6 +4,7 @@
 //! the elements it is about, so everything else in the pane, including elements no view knows, stays as it was.
 
 mod calculator;
+mod graphs;
 mod lists;
 mod lua;
 mod notes;
@@ -12,6 +13,7 @@ mod python;
 mod readonly;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
+pub use graphs::{COLOURS, Function, GraphObject, Graphs, GraphsEdit, Window, end_value_text, ti_number};
 pub use lists::{Cell, Column, ColumnKind, ListsEdit, Spreadsheet};
 pub use lua::{LuaEdit, LuaScript};
 pub use notes::{
@@ -20,9 +22,10 @@ pub use notes::{
 };
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};
-pub use readonly::{Choice, DataStats, GraphObject, Graphs, Plot, Question, QuestionKind, Vernier, Window};
+pub use readonly::{Choice, DataStats, Plot, Question, QuestionKind, Vernier};
 
 pub(crate) use calculator::apply as apply_calculator;
+pub(crate) use graphs::apply as apply_graphs;
 pub(crate) use lists::apply as apply_lists;
 pub(crate) use lua::apply as apply_lua;
 pub(crate) use notes::apply as apply_notes;
@@ -133,7 +136,7 @@ pub enum App {
 	Lua(LuaScript),
 	/// Lists & Spreadsheet.
 	Lists(Spreadsheet),
-	/// Graphs & Geometry (read-only).
+	/// Graphs & Geometry.
 	Graphs(Graphs),
 	/// Data & Statistics (read-only).
 	DataStats(DataStats),
@@ -154,6 +157,8 @@ pub enum NewApp {
 	Calculator,
 	/// An empty Lists & Spreadsheet.
 	Lists,
+	/// An empty Graphs page.
+	Graphs,
 	/// A Python editor for a new program file.
 	PythonEditor {
 		/// Program file name, with or without `.py` (an ASCII identifier, at most 237 characters).
@@ -184,6 +189,7 @@ impl NewApp {
 			NewApp::Notes => AppKind::Notes,
 			NewApp::Calculator => AppKind::Calculator,
 			NewApp::Lists => AppKind::Lists,
+			NewApp::Graphs => AppKind::Graphs,
 			NewApp::PythonEditor { .. } => AppKind::PythonEditor,
 			NewApp::PythonShell => AppKind::PythonShell,
 			NewApp::Program { .. } => AppKind::ProgramEditor,
@@ -195,6 +201,9 @@ impl NewApp {
 /// The `wdgt` element of a new application, in the form TI writes (or Luna, for Lua).
 pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 	let kind = app.kind();
+	if *app == NewApp::Graphs {
+		return graphs::new_widget(guid);
+	}
 	let ns = kind.fixed_ns();
 	let ver = if kind == AppKind::Notes { "2.0" } else { "1.0" };
 	let w = Element::new("wdgt")
@@ -212,6 +221,7 @@ pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 			.child_with(t("value", "0"))
 			.child_with(t("auth", calculator::EMPTY_ENTRY_LINE)),
 		NewApp::Lists => lists::new_widget(w, &ns, guid),
+		NewApp::Graphs => unreachable!("written from TI's template above"),
 		NewApp::PythonEditor { name, .. } => {
 			let file = python::file_name(name)?;
 			w.child_with(
@@ -246,7 +256,7 @@ pub(crate) fn read(doc: &Document, w: &Element) -> Result<App, Error> {
 		AppKind::ProgramEditor => App::Program(program::read(w, &ns)?),
 		AppKind::Lua => App::Lua(lua::read(w, &ns)),
 		AppKind::Lists => App::Lists(lists::read(w, &ns)),
-		AppKind::Graphs => App::Graphs(readonly::graphs(w, &ns)),
+		AppKind::Graphs => App::Graphs(graphs::read(w, &ns)),
 		AppKind::DataStats => App::DataStats(readonly::data_stats(w, &ns)),
 		AppKind::Question => App::Question(readonly::question(w, &ns)),
 		AppKind::Vernier => App::Vernier(readonly::vernier(w, &ns)),

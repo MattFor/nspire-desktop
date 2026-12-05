@@ -268,6 +268,11 @@ impl Editor {
 		fragment_text(&self.row)
 	}
 
+	/// Every template spelled out (`((1)/(x-2))`, `x^(2)`): the form TI's Graphs store as `gg:expr`.
+	pub fn template_text(&self) -> String {
+		raw_text(&self.row)
+	}
+
 	fn current(&self) -> &Row {
 		row_at(&self.row, &self.caret.path)
 	}
@@ -1563,5 +1568,24 @@ mod tests {
 		assert_eq!(e.caret().path, [(0, 3)]);
 		let mut plain = typed("x");
 		assert!(!plain.add_matrix_row() && !plain.add_matrix_column());
+	}
+
+	#[test]
+	fn template_text_is_the_graphs_form() {
+		// TI's own gg:expr for each pasted function (Graphs, 2026-12-05).
+		for (typed, stored) in [
+			("x^2", "x^(2)"),
+			("1/(x-2)", "((1)/(x-2))"),
+			("x^3-2*x", "x^(3)-2*x"),
+			("√(x)", "√(x)"),
+			("abs(x)-3", "abs(x)-3"),
+			("2^(x)", "2^(x)"),
+			("x/2+1", "((x)/(2))+1"),
+			("x^2/4-5", "((x^(2))/(4))-5"),
+		] {
+			assert_eq!(Editor::from_text(typed).template_text(), stored, "{typed}");
+			let node = crate::parse(typed).expect("parses");
+			assert_eq!(Editor::from_node(&node).template_text(), stored, "{typed} as a node");
+		}
 	}
 }

@@ -1991,6 +1991,65 @@ Not looked at: the New Folder numbering, Remove Border on saved captures, comput
 read-only marker, Paste of pages and GUIDs, Convert to, renaming a problem, the Python drawing screen and keys,
 the Calculator's history keys and `Ans`.
 
+### 12.15 Graphs
+
+Observed 2026-12-05 on a Handheld page with default settings. Labels as shown; `▸` opens a submenu. Strings:
+`[str: phoenix/geog]`. Saved forms: `tns-format.md` (Graphs).
+
+**Menu [TI].**
+
+- `1:Actions`: `1:Pointer`, `2:Select ▸` (`1:Region`, `2:Image`, `3:Grid`), `3:Hide/Show`, `4:Attributes`,
+  `5:Set Conditions`, `6:Delete all`, `7:Text`, `8:Coordinates and Equations`, `9:Calculate`, `A:Redefine`,
+  `B:Insert Slider`, `C:MathDraw`.
+- `2:View`: `1:Graphing` (disabled while current), `2:Plane Geometry`, `3:3D Graphing`, `4:Hide Analytic Window`
+  (disabled), `5:Hide Axes`, `6:Grid ▸`, `7:Show Entry Line (Ctrl+G)`, `8:Hide Axes End Values`,
+  `9:Hide Object Selection Guides`.
+- `3:Graph Entry/Edit`: `1:Function`, `2:Relation`, `3:Equation Templates ▸`, `4:Parametric`, `5:Polar`,
+  `6:Scatter Plot`, `7:Sequence ▸` (`1:Sequence`, `2:Custom`), `8:Diff Eq`.
+- `Equation Templates ▸`: `1:Line ▸` (`y=m·x+b`, `x=c`, `a·x+b·y=c`), `2:Parabola ▸` (`y=a·(x-h)²+k`,
+  `y=a·x²+b·x+c`, `x=a·(y-k)²+h`, `x=a·y²+b·y+c`), `3:Circle ▸` (`(x-h)²+(y-k)²=r²`, `a·x²+a·y²+b·x+c·y+d=0`),
+  `4:Ellipse ▸` (not read), `5:Hyperbola ▸` (`(x-h)²/a²-(y-k)²/b²=1`, `(y-k)²/a²-(x-h)²/b²=1`), `6:Conic ▸`
+  (`a·x²+b·x·y+c·y²+d·x+e·y+f=0`). Each item has a small picture of its curve.
+- `4:Window / Zoom`: `1:Window Settings...`, `2:Zoom – Box`, `3:Zoom – In`, `4:Zoom – Out`, `5:Zoom – Standard`,
+  `6:Zoom – Quadrant 1`, `7:Zoom – User`, `8:Zoom – Trig`, `9:Zoom – Data`, `A:Zoom – Fit`, `B:Zoom – Square`,
+  `C:Zoom – Decimal`.
+- `5:Trace`: `1:Graph Trace`, `2:Trace All`, `3:Trace Step...`, `4:Path Plot ▸` (`1:Function`, `2:Parametric`,
+  `3:Polar`, `4:Path Setup...`), `5:Geometry Trace`, `6:Erase Geometry Trace` (disabled).
+- `6:Analyze Graph`: `1:Zero`, `2:Minimum`, `3:Maximum`, `4:Intersection`, `5:Inflection`, `6:dy/dx`,
+  `7:Integral`, `8:Bounded Area`, `9:Analyze Conics ▸` (`1:Center`, `2:Vertices`, `3:Foci`, `4:Axes of Symmetry`,
+  `5:Directrix`, `6:Asymptotes`, `7:Radius`, `8:Eccentricity`, `9:Latus Rectum`).
+- `7:Table`: `1:Split-screen Table (Ctrl+T)`, `2:Remove Table (Ctrl+T)` (disabled without a table).
+- `8:Geometry`: `1:Points & Lines ▸` (`1:Point`, `2:Point On`, `3:Point by Coordinates`, `4:Intersection
+  Point(s)`, `5:Line`, `6:Segment`, `7:Ray`, `8:Tangent`, `9:Vector`, `A:Circle arc`), `2:Shapes ▸` (`1:Circle`,
+  `2:Triangle`, `3:Rectangle`, `4:Polygon`, `5:Regular Polygon`, `6:Ellipse`, `7:Parabola`, `8:Hyperbola`,
+  `9:Conic by Five Points`), `3:Measurement ▸` (`1:Length`, `2:Area`, `3:Slope`, `4:Angle`, `5:Directed Angle`),
+  `4:Construction ▸` (`1:Perpendicular`, `2:Parallel`, `3:Perpendicular Bisector`, `4:Angle Bisector`,
+  `5:Midpoint`, `6:Locus`, `7:Compass`, `8:Measurement transfer`), `5:Transformation ▸` (`1:Symmetry`,
+  `2:Reflection`, `3:Translation`, `4:Rotation`, `5:Dilation`).
+- `9:Settings...`: `1:Settings...`.
+
+**Entry line [TI].** A new page shows the entry line at the top: a checkbox (show or hide the graph), the
+prompt `f1(x)=` and a list button at the right. Enter draws the graph, hides the entry line and selects the graph
+(drawn thick). Ctrl+G shows the entry line again; with a graph selected it holds that graph (`f1(x)=x²-3`).
+Graphs take seven colours in turn: blue, red, black, magenta, green, orange, brown. Each graph
+gets a label `f1(x)=x²` in its colour, as 2D math, next to the curve. The axes show the four end values (`10`,
+`−10`, `6.67`, `−6.67`) and the tick step next to the origin (`1`). Ctrl+A in the entry line also selects the
+prompt.
+
+**Dialogs [TI].**
+
+- `Window Settings`: `XMin:`, `XMax:`, `XScale:` (choice `Auto ▸`), `YMin:`, `YMax:`, `YScale:` (`Auto ▸`),
+  `OK`, `Cancel`. An inverted range gives `Error: Invalid value(s).  Minimums must be smaller than maximums`
+  `[str: phoenix/geog]`.
+- `Graphs & Geometry Settings` (`9:Settings...`): `Display Digits:` (`Float 4`), `Graphing Angle:` (`Auto`),
+  `Geometry Angle:` (`Degree`), `Grid:` (`No Grid`), checkboxes `Automatically hide plot labels` (clear) and
+  `Show axes end values` (checked), more below a scroll, `OK`, `Cancel`.
+- `Trace Step`: `Trace Step:` (`Automatic ▸`), `OK`, `Cancel`.
+- Entering an expression with an undefined variable (`e^(x)` pasted as text) opens `Create Sliders`.
+
+**Zoom [TI].** In and Out need a click on the page: the click is the new centre, the window halves or doubles.
+Box needs two clicks. The others act at once. The window each item gives is in `tns-format.md` (Graphs).
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

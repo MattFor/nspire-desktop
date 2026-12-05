@@ -1,7 +1,8 @@
 //! Every change the editor makes to a document, applied atomically and journaled for undo/redo.
 
 use crate::apps::{
-	self, AppKind, CalculatorEdit, EvalContext, ListsEdit, LuaEdit, NewApp, NotesEdit, ProgramEdit, PythonEdit,
+	self, AppKind, CalculatorEdit, EvalContext, GraphsEdit, ListsEdit, LuaEdit, NewApp, NotesEdit, ProgramEdit,
+	PythonEdit,
 };
 use crate::document::{
 	Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId, is_widget,
@@ -199,6 +200,13 @@ pub enum Edit {
 		/// The change.
 		edit: ListsEdit,
 	},
+	/// Changes a Graphs page (and the problem's variable of a function it defines).
+	Graphs {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: GraphsEdit,
+	},
 }
 
 impl Edit {
@@ -231,6 +239,7 @@ impl Edit {
 			Edit::Program { .. } => "Edit Program",
 			Edit::Lua { .. } => "Edit Script",
 			Edit::Lists { .. } => "Edit Spreadsheet",
+			Edit::Graphs { .. } => "Graph",
 		}
 	}
 }
@@ -630,6 +639,11 @@ impl Document {
 				self.mutate_problem(pane.problem, |root| apps::apply_program(root, path, &ns, edit))
 			}
 			Edit::Python { pane, edit } => self.edit_python(pane, edit),
+			Edit::Graphs { pane, edit } => {
+				let path = self.pane_path(pane)?;
+				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
+				self.mutate_problem(pane.problem, |root| apps::apply_graphs(root, path, &ns, edit))
+			}
 		}
 	}
 
@@ -702,7 +716,7 @@ impl Document {
 		if pane.pane > panes {
 			return Err(invalid(format!("no pane position {}", pane.pane)));
 		}
-		let guid = if app.kind() == AppKind::Lists {
+		let guid = if matches!(app.kind(), AppKind::Lists | AppKind::Graphs) {
 			self.fresh_guid()
 		} else {
 			String::new()

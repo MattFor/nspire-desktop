@@ -11,8 +11,8 @@
 //!   original bytes.
 
 use nspire_doc::apps::{
-	CalculatorEdit, Cell, HistoryEntry, Inline, ListsEdit, LuaEdit, MathBox, NotesEdit, Paragraph, ProgramEdit,
-	PythonEdit, TextRun, TextStyle,
+	CalculatorEdit, Cell, GraphsEdit, HistoryEntry, Inline, ListsEdit, LuaEdit, MathBox, NotesEdit, Paragraph,
+	ProgramEdit, PythonEdit, TextRun, TextStyle,
 };
 mod common;
 
@@ -191,6 +191,26 @@ fn edit_for(doc: &Document, id: PaneId) -> Option<(Edit, Vec<String>, Check)> {
 			let check: Check = Box::new(move |d| match app_of(d)? {
 				App::Lists(s) if s.columns[0].cells.last() == Some(&cell) => Ok(()),
 				_ => Err("cell missing".into()),
+			});
+			Some((edit, vec![problem_entry], check))
+		}
+		App::Graphs(g) if g.window.is_some() => {
+			let n = g.functions.len();
+			let edit = Edit::Graphs {
+				pane: id,
+				edit: GraphsEdit::SetFunction {
+					name: "f99".into(),
+					expr: nspire_math::parse("x^2/4-1").expect("parses"),
+				},
+			};
+			let check: Check = Box::new(move |d| match app_of(d)? {
+				App::Graphs(g) if g.functions.len() == n + 1 && g.functions[n].expr == "((x^(2))/(4))-1" => {
+					let var = d.problem(id.problem).ok().and_then(|p| p.variable("f99"));
+					(var.map(|v| v.value) == Some("x^2/4-1".into()))
+						.then_some(())
+						.ok_or("f99 not stored as a variable".into())
+				}
+				_ => Err("graph f99 missing".into()),
 			});
 			Some((edit, vec![problem_entry], check))
 		}

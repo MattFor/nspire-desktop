@@ -1,0 +1,199 @@
+//! Graphs pages: new pages in TI's form, functions defined, shown, hidden and windowed as TI writes them.
+//!
+//! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
+
+use nspire_doc::apps::{COLOURS, Graphs, GraphsEdit, Window};
+use nspire_doc::{App, Document, Edit, NewApp, PaneId};
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+fn graphs(doc: &Document) -> Graphs {
+	match doc.pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Graphs(g)) => g,
+		other => panic!("not a Graphs page: {other:?}"),
+	}
+}
+
+fn define(doc: &mut Document, name: &str, expr: &str) {
+	let expr = nspire_math::parse(expr).expect("parses");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetFunction {
+			name: name.into(),
+			expr,
+		},
+	})
+	.expect("defined");
+}
+
+fn keep(doc: &Document, name: &str) {
+	if let Some(dir) = std::env::var_os("NSPIRE_TI_SAMPLES") {
+		let path = std::path::Path::new(&dir).join(format!("{name}.tns"));
+		std::fs::write(&path, doc.save().expect("saves")).expect("sample written");
+	}
+}
+
+/// The problem XML as saved and reopened.
+fn problem_xml(doc: &Document) -> String {
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	back.problem(0).expect("problem").element().to_xml()
+}
+
+#[test]
+fn new_page_is_tis_empty_graphs_page() {
+	let doc = Document::new(NewApp::Graphs);
+	let g = graphs(&doc);
+	assert_eq!(g.window, Some(Window::STANDARD));
+	assert!(g.functions.is_empty());
+	assert_eq!(g.mode.as_deref(), Some("1"));
+	let xml = problem_xml(&doc);
+	assert!(xml.contains("<gg:gcid>-1</gg:gcid>"), "no function colour taken yet");
+	let guid = xml
+		.split("<gg:guid>")
+		.nth(1)
+		.and_then(|s| s.split('<').next())
+		.unwrap_or_default();
+	assert!(
+		guid.len() == 32 && guid.bytes().all(|b| b.is_ascii_hexdigit()),
+		"guid {guid:?}"
+	);
+}
+
+#[test]
+fn functions_take_tis_colours_and_stored_forms() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let list = [
+		("f1", "x^2", "x^(2)", "x^2"),
+		("f2", "sin(x)", "sin(x)", "sin(x)"),
+		("f3", "1/(x-2)", "((1)/(x-2))", "1/(x-2)"),
+		("f4", "x^3-2*x", "x^(3)-2*x", "x^3-2*x"),
+		("f5", "√(x)", "√(x)", "√(x)"),
+		("f6", "ln(x)", "ln(x)", "ln(x)"),
+		("f7", "abs(x)-3", "abs(x)-3", "abs(x)-3"),
+		("f8", "tan(x)", "tan(x)", "tan(x)"),
+	];
+	for (name, typed, _, _) in list {
+		define(&mut doc, name, typed);
+	}
+	let g = graphs(&doc);
+	assert_eq!(g.functions.len(), list.len());
+	let problem = doc.problem(0).expect("problem");
+	let xml = problem.element().to_xml();
+	for (i, ((name, _, stored, linear), f)) in list.iter().zip(&g.functions).enumerate() {
+		assert_eq!((f.name.as_str(), f.expr.as_str()), (*name, *stored));
+		// Seven colours, then round again (observed in TI 6.3 with twelve functions).
+		assert_eq!(f.colour, COLOURS[i % 7].1, "{name}");
+		assert!(f.visible);
+		let v = problem.variable(name).expect("variable");
+		assert_eq!((v.value.as_str(), v.params.as_deref()), (*linear, Some("x")));
+		let entry = format!("<e t=\"6\" f=\"0\" c=\"{}\"><n>{name}</n><p>x</p>", COLOURS[i % 7].0);
+		assert!(xml.contains(&entry), "{entry}");
+		assert!(xml.contains(&format!("<gg:chrs>1 1 3 0 0 0 {name}(x)={linear}\n</gg:chrs>")));
+	}
+	assert!(
+		xml.contains("<gg:gcid>0</gg:gcid>"),
+		"the eighth function took colour 0 again"
+	);
+	assert!(xml.contains("<gg:dhs>*f1**f2**f3**f4**f5**f6**f7**f8*</gg:dhs>"));
+	keep(&doc, "graphs-eight");
+}
+
+#[test]
+fn redefine_hide_and_window() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "x^2-3");
+	define(&mut doc, "f2", "x/2");
+	let saved = doc.save().expect("saves");
+	define(&mut doc, "f1", "x^3");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetVisible {
+			name: "f2".into(),
+			visible: false,
+		},
+	})
+	.expect("hidden");
+	let win = Window {
+		xmin: -2.0 * std::f64::consts::PI,
+		xmax: 2.0 * std::f64::consts::PI,
+		ymin: -3.0,
+		ymax: 10.0,
+	};
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetWindow(win),
+	})
+	.expect("windowed");
+	let g = graphs(&doc);
+	assert_eq!(g.functions.len(), 2);
+	assert_eq!(
+		(g.functions[0].expr.as_str(), g.functions[0].colour),
+		("x^(3)", COLOURS[0].1)
+	);
+	assert!(g.functions[0].visible && !g.functions[1].visible);
+	let w = g.window.expect("window");
+	assert!((w.xmax - win.xmax).abs() < 1e-12 && w.ymin == -3.0 && w.ymax == 10.0);
+	let xml = problem_xml(&doc);
+	assert!(xml.contains("<gg:umin>\u{2212}6.2831853071796</gg:umin>"));
+	assert!(
+		xml.contains("<gg:chrs>1 1 1 0 0 1 6.28\n</gg:chrs>"),
+		"x end value as TI writes it"
+	);
+	assert!(xml.contains("<gg:chrs>1 1 1 0 0 1 \u{2212}3\n</gg:chrs>"));
+	assert!(
+		xml.contains("<gg:chrs>1 1 1 0 0 1 0.5\n</gg:chrs>"),
+		"x tick step as TI shows it"
+	);
+	assert!(xml.contains("<gg:chrs>1 1 3 0 0 0 f1(x)=x^3\n</gg:chrs>"));
+	assert_eq!(
+		doc.problem(0).expect("problem").variable("f1").expect("f1").value,
+		"x^3"
+	);
+	keep(&doc, "graphs-window-hidden");
+	let bad = Window { xmin: 1.0, ..win };
+	assert!(
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::SetWindow(Window { xmax: 1.0, ..bad }),
+		})
+		.is_err()
+	);
+	// The refused window is not a step.
+	for _ in 0..3 {
+		doc.undo();
+	}
+	assert_eq!(doc.save().expect("saves"), saved, "undo gives back the saved bytes");
+}
+
+#[test]
+fn page_is_added_next_to_other_applications() {
+	let mut doc = Document::new(NewApp::Calculator);
+	doc.apply(Edit::AddPage {
+		at: nspire_doc::PageId { problem: 0, page: 1 },
+		app: Some(NewApp::Graphs),
+	})
+	.expect("page added");
+	let pane = PaneId {
+		problem: 0,
+		page: 1,
+		pane: 0,
+	};
+	doc.apply(Edit::Graphs {
+		pane,
+		edit: GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr: nspire_math::parse("2*x+1").expect("parses"),
+		},
+	})
+	.expect("defined");
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert!(matches!(back.pane(pane).and_then(|p| p.app()), Ok(App::Graphs(g)) if g.functions.len() == 1));
+	assert_eq!(
+		back.problem(0).expect("problem").variable("f1").expect("f1").value,
+		"2*x+1"
+	);
+}
