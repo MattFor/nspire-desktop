@@ -1,4 +1,4 @@
-//! The Calculator's statistics dialogs (ui-reference 12.15): one table of TI's 56 dialogs, as TI keeps them in its
+//! The Calculator's statistics dialogs (ui-reference 12.17): one table of TI's 56 dialogs, as TI keeps them in its
 //! own table (`SDD_StatDialog`), and one rule that turns the filled fields into the command TI enters. Distributions,
 //! Stat Calculations, Confidence Intervals and Stat Tests all go through it; the widget is `ui::wizards`.
 

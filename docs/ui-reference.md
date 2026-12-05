@@ -2178,6 +2178,35 @@ Observed in TI 6.3.0.119 on a Handheld page at 313 % zoom (`_study/spreadsheet/r
 - Column B selected: `1 Cut` (grey), `2 Copy` (grey), `3 Paste` | `4 Insert Column`, `5 Delete Column`,
   `6 Move Column`, `7 Resize`, `8 Data`, `9 Color`, more below.
 
+### 12.17 Calculator dialogs
+
+**Statistics dialogs.** `Probability ▸ Distributions`, `Statistics ▸ Stat Calculations`, `Confidence Intervals`
+and `Stat Tests` open 56 dialogs (76 menu items: the two Distributions menus share theirs). TI keeps all of them in
+one table in `phoenix.dll` (`SDD_StatDialog`, 69 records with aliases): title, command, fields with labels,
+defaults, choices and the rule that shows each field. Labels are `[str: phoenix/dlog]`. Nspire Desktop's copy of
+the table is `model/wizards.rs`. Seen in TI **[TI]**:
+
+- A modal dialog over the page: the title in bold inside it, right-aligned grey labels, `OK` (the default, framed)
+  and `Cancel` at the bottom right.
+- Every field is a text field with a `▸` button at its right edge. Choices (`Alternate Hyp:` `Ha: μ ≠ μ0`,
+  `Pooled:`) look the same; Space opens their list.
+- A dialog that needs a method or a count first asks for it in a small dialog of its own: `Data Input Method:`
+  (choice `Data`, `Stats`; typing `s` picks `Stats`) or `Num of Lists:` (spin field, `1`, `▲` `▼`). ANOVA asks
+  for both.
+- Defaults: `μ:` `0`, `σ:` `1`, `Lower Bound:` `-∞`, `Frequency List:` `1`, `Save RegEqn to:` `f1`. A cleared
+  `Save RegEqn to:` shows a grey `(optional)`.
+- Tab moves to the next field (the `▸` buttons take no focus); Up and Down move between controls too. Enter in a
+  field just typed in only selects its text; a second Enter, or Enter in an untouched field, presses `OK`.
+- An empty required field opens `Input Error`: `Required field is empty!`, `Field # 1:`, then the label indented
+  (`X Value:`), and `OK`. `Include Categories:` filled with `Category List:` empty gives `Field # 5:` /
+  `Category List:`.
+- `OK` enters the command in the history and evaluates it. Stored entries: `normPdf(1.5,0,1)`,
+  `OneVar a,1,c,{1}: stat.results`, `OneVar 2,a,b: stat.results` (the count leads when there are more lists),
+  `LinRegMx 3*a,b,1: CopyVar stat.RegEqn,f1: stat.results`. Empty optional fields at the end are left out.
+
+**Clear a-z** **[TI]**: `Actions ▸ Clear a-z...` asks `Clear a-z` / `Clear 1-character variables a-z?` with `OK`
+(default) and `Cancel`. `OK` enters `ClearAZ` (`Done`).
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1
