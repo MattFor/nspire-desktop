@@ -84,6 +84,10 @@ pub struct Inner {
 	trace: Cell<Option<(usize, f64)>>,
 	/// `f1: ( 0.3 , 0.2955 )` at the bottom right while tracing.
 	trace_label: gtk::Label,
+	/// `zero`, `maximum` beside a point Trace snapped to.
+	trace_tip: gtk::Label,
+	/// What Trace snapped to.
+	snapped: Cell<Option<nspire_plot::Interest>>,
 	/// `x=` for a typed trace position.
 	pub trace_entry: gtk::Box,
 	trace_x: gtk::Entry,
@@ -142,7 +146,8 @@ fn add_css() {
 		let p = gtk::CssProvider::new();
 		p.load_from_string(&format!(
 			"{css}.graphs-entry {{ background-color: @theme_base_color; border-bottom: 1px solid @borders; }}\n\
-			 .graphs-mark {{ font-size: 0.8em; }}"
+			 .graphs-mark {{ font-size: 0.8em; }}\n\
+			 .graphs-tip {{ background-color: #ffff99; color: black; border: 1px solid #808080; padding: 0 2px; }}"
 		));
 		gtk::style_context_add_provider_for_display(&display, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	}
@@ -276,6 +281,10 @@ impl GraphsView {
 		let trace_label = gtk::Label::new(None);
 		trace_label.set_visible(false);
 		marks.put(&trace_label, 0.0, 0.0);
+		let trace_tip = gtk::Label::new(None);
+		trace_tip.add_css_class("graphs-tip");
+		trace_tip.set_visible(false);
+		marks.put(&trace_tip, 0.0, 0.0);
 		let trace_x = gtk::Entry::builder().width_chars(8).build();
 		trace_x.update_property(&[gtk::accessible::Property::Label("Trace x")]);
 		let trace_entry = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -306,6 +315,8 @@ impl GraphsView {
 			pointer: Cell::new(None),
 			trace: Cell::new(None),
 			trace_label,
+			trace_tip,
+			snapped: Cell::new(None),
 			trace_entry,
 			trace_x,
 			curves: RefCell::new(Vec::new()),
@@ -342,13 +353,11 @@ impl GraphsView {
 		let weak = Rc::downgrade(&v.0);
 		v.trace_x.connect_activate(move |e| {
 			if let Some(v) = weak.upgrade().map(GraphsView) {
-				if let (Some((i, _)), Some(x)) = (v.trace.get(), number(&e.text())) {
-					v.trace.set(Some((i, x)));
-				}
 				v.trace_entry.set_visible(false);
 				v.area.grab_focus();
-				v.place_marks();
-				v.area.queue_draw();
+				if let (Some((i, _)), Some(x)) = (v.trace.get(), number(&e.text())) {
+					v.trace_to(i, x, None);
+				}
 			}
 		});
 		let keys = super::keypad::controller();
@@ -663,10 +672,26 @@ impl GraphsView {
 		}
 		// Trace's coordinates at the bottom right, in the traced function's colour.
 		self.trace_label.set_visible(false);
+		match self.traced().zip(self.trace_tip.is_visible().then_some(())) {
+			Some(((_, x, y), ())) if y.is_finite() => {
+				let (px, py) = vp.to_px(x, y);
+				let (lw, lh) = size(self.trace_tip.upcast_ref());
+				self.marks.move_(
+					&self.trace_tip,
+					(px + 3.0 * gap).clamp(0.0, (vp.width - lw).max(0.0)),
+					(py - lh / 2.0).clamp(0.0, (vp.height - lh).max(0.0)),
+				);
+			}
+			_ => self.trace_tip.set_visible(false),
+		}
 		if let Some((i, x)) = self.trace.get() {
 			let curves = self.curves.borrow();
 			if let Some(c) = curves.get(i) {
-				let y = c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(x));
+				let y = match self.snapped.get() {
+					// sin(π) is 1.2e-16; TI shows a zero as 0.
+					Some(nspire_plot::Interest::Zero) => 0.0,
+					_ => c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(x)),
+				};
 				let hex = |v: f32| (v * 255.0).round() as u8;
 				let colour = c
 					.colour
@@ -723,9 +748,49 @@ impl GraphsView {
 		};
 		let w = self.window.get();
 		let step = trace_step(&w);
-		self.trace
-			.set(Some((i, ((w.xmin + w.xmax) / 2.0 / step).round() * step)));
 		self.show_entry(false, true);
+		self.trace_on(i, ((w.xmin + w.xmax) / 2.0 / step).round() * step);
+	}
+
+	/// Trace arrives on curve `i` at `x` (start, Up, Down): a zero or extremum within half a step takes it.
+	fn trace_on(&self, i: usize, x: f64) {
+		let half = trace_step(&self.window.get()) / 2.0;
+		match self.interest(i, x - half, x + half) {
+			Some((p, kind)) => self.trace_to(i, p, Some(kind)),
+			None => self.trace_to(i, x, None),
+		}
+	}
+
+	/// The first zero or extremum of curve `i` after `from`, up to `to`. TI 6.3 does not snap to intersections.
+	fn interest(&self, i: usize, from: f64, to: f64) -> Option<(f64, nspire_plot::Interest)> {
+		let f = self.curves.borrow().get(i)?.compiled.clone()?;
+		nspire_plot::next_interest(&|x| f.eval(x), &[], from, to)
+	}
+
+	/// Put the trace point on curve `i` at `x`, named `tip` when it snapped. A point outside the window pans it
+	/// (one undo step) so the point is a tenth of the window inside the edge it passed, as TI does.
+	fn trace_to(&self, i: usize, x: f64, tip: Option<nspire_plot::Interest>) {
+		self.trace.set(Some((i, x)));
+		self.snapped.set(tip);
+		self.trace_tip.set_label(tip.map_or("", |k| k.name()));
+		self.trace_tip.set_visible(tip.is_some());
+		let w = self.window.get();
+		let y = self.traced().map_or(f64::NAN, |t| t.2);
+		let inside = |v: f64, lo: f64, hi: f64| {
+			let m = (hi - lo) / 10.0;
+			if v > hi {
+				v + m - hi
+			} else if v < lo {
+				v - m - lo
+			} else {
+				0.0
+			}
+		};
+		let dx = inside(x, w.xmin, w.xmax);
+		let dy = if y.is_finite() { inside(y, w.ymin, w.ymax) } else { 0.0 };
+		if dx != 0.0 || dy != 0.0 {
+			self.set_window(w.pan(dx, dy));
+		}
 		self.place_marks();
 		self.area.queue_draw();
 	}
@@ -753,17 +818,27 @@ impl GraphsView {
 				.copied()
 				.unwrap_or(i)
 		};
-		let to = match key {
-			// ponytail: stops at the window's edge; TI pans the window instead.
-			Key::Left | Key::KP_Left => (i, ((x - step) / step).round() * step),
-			Key::Right | Key::KP_Right => (i, ((x + step) / step).round() * step),
-			Key::Up | Key::KP_Up => (next(1), x),
-			Key::Down | Key::KP_Down => (next(-1), x),
+		match key {
+			Key::Left | Key::KP_Left | Key::Right | Key::KP_Right => {
+				let dir = if matches!(key, Key::Left | Key::KP_Left) {
+					-1.0
+				} else {
+					1.0
+				};
+				let to = ((x + dir * step) / step).round() * step;
+				// A zero or extremum on the way stops the step there.
+				match self.interest(i, x, to) {
+					Some((p, kind)) => self.trace_to(i, p, Some(kind)),
+					None => self.trace_to(i, to, None),
+				}
+			}
+			Key::Up | Key::KP_Up => self.trace_on(next(1), x),
+			Key::Down | Key::KP_Down => self.trace_on(next(-1), x),
 			Key::Escape => {
 				self.trace.set(None);
+				self.trace_tip.set_visible(false);
 				self.place_marks();
 				self.area.queue_draw();
-				return true;
 			}
 			_ => match key
 				.to_unicode()
@@ -781,11 +856,13 @@ impl GraphsView {
 				}
 				None => return false,
 			},
-		};
-		self.trace.set(Some((to.0, to.1.clamp(w.xmin, w.xmax))));
-		self.place_marks();
-		self.area.queue_draw();
+		}
 		true
+	}
+
+	/// For tests: the name beside a point Trace snapped to.
+	pub fn trace_tip(&self) -> Option<String> {
+		self.trace_tip.is_visible().then(|| self.trace_tip.text().to_string())
 	}
 
 	/// For tests: the trace coordinates as shown, while tracing.
@@ -950,14 +1027,20 @@ impl GraphsView {
 		}
 	}
 
-	/// Ctrl+G and View ▸ Show Entry Line: show or hide the entry line, saved in the page (`ToolGrapher/vis`).
-	fn set_entry(&self, shown: bool) {
-		let changed = self.entry_shown() != shown;
-		self.show_entry(shown, true);
-		if let Some(tab) = self.tab.upgrade().filter(|t| changed && !t.is_read_only()) {
+	/// Before a save: store whether the entry line shows (`ToolGrapher/vis`). TI's Ctrl+G is no undo step and
+	/// does not mark the document changed; the save writes it.
+	pub fn flush(&self) {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		let stored = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::Graphs(g)) => g.entry_line,
+			_ => return,
+		};
+		if stored != self.entry_shown() {
 			let edit = Edit::Graphs {
 				pane: self.pane,
-				edit: GraphsEdit::SetEntryLine(shown),
+				edit: GraphsEdit::SetEntryLine(self.entry_shown()),
 			};
 			tab.apply_from(edit, Some(self.pane));
 		}
@@ -985,7 +1068,7 @@ impl GraphsView {
 			_ if !self.entry_shown()
 				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
 				&& self.trace_key(key) => {}
-			Key::g | Key::G if ctrl => self.set_entry(!self.entry_shown()),
+			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
 			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => self.step(1),
@@ -1062,8 +1145,8 @@ impl GraphsView {
 	/// A `win.graphs-menu` command.
 	pub fn menu(&self, command: &str) {
 		match command {
-			"entry-line" => self.set_entry(!self.entry_shown()),
-			"function" => self.set_entry(true),
+			"entry-line" => self.show_entry(!self.entry_shown(), true),
+			"function" => self.show_entry(true, true),
 			"window-settings" => {
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
 					super::graphwindow::show(self, w.win.upcast_ref());

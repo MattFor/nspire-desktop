@@ -2164,8 +2164,18 @@ on the background pans: the graph follows the pointer.
 
 **Trace [TI].** `Graph Trace` puts a trace point (a circle crossed by an X) on f1 at x = 0 and shows
 `f1: ( 0 , 0 )` at the bottom right in the graph's colour, Float 4. Right and Left move by 0.3 on the standard
-window; Up goes to the next graph at the same x. Near a zero or extremum the point snaps to it and a tooltip
-says `zero` or `maximum`. Typing a number opens `x=` beside the point; Enter moves there. Escape ends the trace.
+window; Up goes to the next graph at the same x. A step that crosses a zero or an extremum of the traced graph
+stops there, and a yellow tooltip says `zero`, `minimum` or `maximum`; the next step goes on along the 0.3 grid.
+Intersections do not stop it. Arriving on a graph (start, Up, Down) within half a step of such a point snaps to
+it. A point outside the window pans the window so the point is a tenth of the window inside the edge it passed
+(x = 10.2 on −10…10 gives −7.8…12.2). Typing a number opens `x=` beside the point; Enter moves there. Escape
+ends the trace. Ctrl+G does not mark the document changed and is no undo step; the save writes `vis`.
+
+**Analyze Graph [TI].** A box at the bottom left asks `graph?` (the graph under the pointer is drawn thick and
+named, `graph f1`), then `lower bound?` and `upper bound?` (a dotted vertical line follows the pointer);
+Intersection and Bounded Area ask `2nd graph?`, dy/dx asks `position?`. The result is a black point with its
+coordinates `(3.142, 0)` below right of it; dy/dx, Integral and Bounded Area show a number, the last two over a
+grey area. Saved forms: `tns-format.md` (Graphs).
 
 ### 12.16 Lists & Spreadsheet
 

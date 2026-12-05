@@ -82,6 +82,8 @@ pub fn locate(kind: Interest, f: &dyn Fn(f64) -> f64, g: Option<&dyn Fn(f64) -> 
 		let b = flip(h(x1));
 		if a.is_finite() && b.is_finite() && (wanted(a, b) || (b == 0.0 && a != 0.0 && wanted(a, -a))) {
 			let x = bisect(&|x| flip(h(x)), x0, x1, a);
+			// Halving towards 0 would end at 1e-60; a point that close to the origin is the origin.
+			let x = if x.abs() < (hi - lo).abs() * 1e-12 { 0.0 } else { x };
 			// A pole or a jump changes sign without passing zero: the value there stays large.
 			if flip(h(x)).abs() <= a.abs().max(b.abs()) && f(x).is_finite() {
 				return Some(x);
@@ -158,6 +160,7 @@ mod tests {
 		// Bounds in either order; the point nearest the first one.
 		assert!(near(locate(Interest::Maximum, &f, None, -4.2, -5.3), -3.0 * FRAC_PI_2));
 		assert!(near(locate(Interest::Zero, &f, None, 7.0, -1.0), 2.0 * PI));
+		assert_eq!(locate(Interest::Zero, &f, None, -0.15, 0.15), Some(0.0));
 	}
 
 	#[test]

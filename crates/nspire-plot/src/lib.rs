@@ -75,26 +75,29 @@ impl Viewport {
 }
 
 /// TI's automatic tick step for an axis `span` graph units long and `length` handheld pixels (a tenth of a page
-/// unit) on screen: the smallest 1-2-5 step whose marks are at least 8.5 pixels apart. TI took 8.9 and refused 8.2.
-// ponytail: fits TI's presets and typed windows, not its Zoom In (0.2 for a 10-wide window) or Out (1 for 40).
+/// unit) on screen. With S the span scaled to a 320-pixel axis, TI 6.3 takes 1 for S up to 47.5, 2 up to 112.5,
+/// 5 up to 192.5, 10 up to 475, and so on by tens (0.5 from 11.25 to 19.25). Each break lies mid-way between the
+/// nearest spans TI was seen on either side of (45 and 50, 110 and 115, 19 and 19.5); no single minimum gap
+/// between marks fits them.
 pub fn tick_step(span: f64, length: f64) -> f64 {
-	const GAP: f64 = 8.5;
 	let usable = span > 0.0 && length > 0.0 && span.is_finite() && length.is_finite();
 	if !usable {
 		return 1.0;
 	}
-	let mut step = 10f64.powf((span / length * GAP).log10().floor());
-	// A span near f64's smallest value underflows to a zero step, which would never grow.
-	if !(step > 0.0 && step.is_finite()) {
+	let s = span * 320.0 / length;
+	// The power of ten that brings S into (19.25, 192.5].
+	let unit = 10f64.powf((s / 192.5).log10().ceil());
+	// Spans near f64's limits underflow or overflow.
+	if !(unit > 0.0 && unit.is_finite()) {
 		return 1.0;
 	}
-	loop {
-		for m in [1.0, 2.0, 5.0] {
-			if step * m * length / span >= GAP {
-				return step * m;
-			}
-		}
-		step *= 10.0;
+	let r = s / unit;
+	unit * if r <= 47.5 {
+		1.0
+	} else if r <= 112.5 {
+		2.0
+	} else {
+		5.0
 	}
 }
 
@@ -160,18 +163,35 @@ mod tests {
 
 	#[test]
 	fn tick_steps_are_tis() {
-		// (span, handheld pixels, TI's step): Zoom Standard, Trig, Quadrant 1, Decimal, Fit (y), typed windows.
+		// (span, handheld pixels, TI's step): Zoom Standard, Trig, Quadrant 1, Decimal, Fit (y), In, Out, typed
+		// windows (facts/graphs.md, round 2).
+		let y = 640.0 / 3.0;
 		for (span, length, step) in [
 			(20.0, 320.0, 1.0),
-			(40.0 / 3.0, 640.0 / 3.0, 1.0),
+			(40.0 / 3.0, y, 1.0),
 			(4.0 * std::f64::consts::PI, 320.0, 0.5),
-			(8.377_580_409_572_8, 640.0 / 3.0, 0.5),
+			(8.377_580_409_572_8, y, 0.5),
 			(24.0, 320.0, 1.0),
 			(63.9, 320.0, 2.0),
-			(42.6, 640.0 / 3.0, 2.0),
-			(120.020_988_320_058_2, 640.0 / 3.0, 5.0),
-			(13.0, 640.0 / 3.0, 1.0),
-			(1e-6, 320.0, 5e-8),
+			(42.6, y, 2.0),
+			(120.020_988_320_058_2, y, 5.0),
+			(13.0, y, 1.0),
+			(10.0, 320.0, 0.2),
+			(20.0 / 3.0, y, 0.2),
+			(40.0, 320.0, 1.0),
+			(80.0 / 3.0, y, 1.0),
+			(7.666_666_6, y, 0.5),
+			(12.0, 320.0, 0.5),
+			(13.3, 320.0, 0.5),
+			(15.0, 320.0, 0.5),
+			(18.0, 320.0, 0.5),
+			(12.666_666_6, y, 0.5),
+			(45.0, 320.0, 1.0),
+			(33.333_333, y, 2.0),
+			(55.0, 320.0, 2.0),
+			(110.0, 320.0, 2.0),
+			(80.0, y, 5.0),
+			(1e-6, 320.0, 2e-8),
 		] {
 			let got = tick_step(span, length);
 			assert!((got - step).abs() <= step * 1e-12, "{span} over {length}: {got}");

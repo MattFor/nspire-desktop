@@ -28,7 +28,11 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	let (_, r) = calc_type(c, "a:=2", false)?;
 	check(r == "2", || r.clone())?;
 	w.activate("insert-graphs");
-	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	// The page can be drawn twice as it comes up; use the view that stays.
+	c.wait("Graphs", || {
+		tab(c).is_ok_and(|t| t.graphs_view().is_some_and(|v| v.root.is_mapped()))
+	})?;
+	c.h.pump(300);
 	let t = tab(c)?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	check(v.entry_shown() && v.prompt.label() == "f1(x)=", || {
@@ -75,7 +79,9 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	// Up steps back through the functions; f1's box hides it.
 	c.h.xdotool(&["key", "ctrl+g"])?;
 	c.wait("entry line", || v.entry_shown())?;
-	check(graphs()?.entry_line, || "Ctrl+G saves the entry line shown".into())?;
+	check(!graphs()?.entry_line, || "Ctrl+G is no edit".into())?;
+	t.flush();
+	check(graphs()?.entry_line, || "a save stores the entry line shown".into())?;
 	c.h.xdotool(&["key", "Up", "Up"])?;
 	c.wait("f1 in the entry line", || v.prompt.label() == "f1(x)=")?;
 	check(v.entry.text() == "x^2-3" && v.check.is_active(), || v.entry.text())?;
@@ -186,18 +192,46 @@ fn trace(c: &Ctx) -> Result<(), String> {
 	shows("f1: ( 0.3 , 0.2955 )")?;
 	c.h.xdotool(&["key", "Right", "Right", "Right", "Right"])?;
 	shows("f1: ( 1.5 , 0.9975 )")?;
+	// The step to 1.8 crosses the maximum: Trace stops there and names it, then goes on to 1.8.
+	c.h.xdotool(&["key", "Right"])?;
+	shows("f1: ( 1.571 , 1 )")?;
+	check(v.trace_tip() == Some("maximum".into()), || {
+		format!("{:?}", v.trace_tip())
+	})?;
+	c.h.shot("graphs-trace-maximum.png")?;
+	c.h.xdotool(&["key", "Right"])?;
+	shows("f1: ( 1.8 , 0.9738 )")?;
+	check(v.trace_tip().is_none(), || format!("{:?}", v.trace_tip()))?;
+	// Going left it stops at the maximum too.
+	c.h.xdotool(&["key", "Left"])?;
+	shows("f1: ( 1.571 , 1 )")?;
 	c.h.xdotool(&["key", "Up"])?;
-	shows("f2: ( 1.5 , \u{2212}2 )")?;
+	shows("f2: ( 1.571 , \u{2212}2.33 )")?;
 	c.h.pump(200);
 	c.h.shot("graphs-trace.png")?;
-	c.h.xdotool(&["key", "Down", "3"])?;
+	// Down lands on f1 within half a step of its maximum: it snaps there (TI run 6, from x = 1.5).
+	c.h.xdotool(&["key", "Down"])?;
+	shows("f1: ( 1.571 , 1 )")?;
+	c.h.xdotool(&["key", "3"])?;
 	c.wait("x= entry", || v.trace_entry.is_visible())?;
 	c.h.xdotool(&["key", "Return"])?;
 	shows("f1: ( 3 , 0.1411 )")?;
+	c.h.xdotool(&["key", "Right"])?;
+	shows("f1: ( 3.142 , 0 )")?;
+	check(v.trace_tip() == Some("zero".into()), || format!("{:?}", v.trace_tip()))?;
+	// Past the right edge the window pans: the point a tenth of the width inside it (TI: −7.8…12.2).
+	c.h.xdotool(&["key", "9", "period", "9", "Return"])?;
+	shows("f1: ( 9.9 , \u{2212}0.4575 )")?;
+	c.h.xdotool(&["key", "Right"])?;
+	shows("f1: ( 10.2 , \u{2212}0.6999 )")?;
+	let win = v.window();
+	check((win.xmin + 7.8).abs() < 1e-9 && (win.xmax - 12.2).abs() < 1e-9, || {
+		format!("{win:?}")
+	})?;
 	// Ctrl+Right is not a trace step.
 	c.h.xdotool(&["key", "ctrl+Right"])?;
 	c.h.pump(200);
-	shows("f1: ( 3 , 0.1411 )")?;
+	shows("f1: ( 10.2 , \u{2212}0.6999 )")?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("trace ended", || v.trace_text().is_none())?;
 	// A read-only document cannot hide a graph: the box is insensitive.
@@ -225,7 +259,11 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	w.activate("new");
 	c.wait("new document", || w.document_titles().len() == open + 1)?;
 	w.activate("insert-graphs");
-	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	// The page can be drawn twice as it comes up; use the view that stays.
+	c.wait("Graphs", || {
+		tab(c).is_ok_and(|t| t.graphs_view().is_some_and(|v| v.root.is_mapped()))
+	})?;
+	c.h.pump(300);
 	let t = tab(c)?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	v.entry.set_text("x^2-3");

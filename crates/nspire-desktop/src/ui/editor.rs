@@ -71,6 +71,7 @@ impl View {
 			View::Python(v) => v.flush(),
 			View::Lists(v) => v.flush(),
 			View::Program(v) => v.flush(),
+			View::Graphs(v) => v.flush(),
 			_ => {}
 		}
 	}
@@ -621,11 +622,11 @@ impl DocTab {
 		self.flush_views(true);
 	}
 
-	/// Undo and Redo leave Calculator entry lines alone: storing one would become the step they act on.
+	/// Undo and Redo leave Calculator and Graphs entry lines alone: storing one would become the step they act on.
 	fn flush_views(&self, entry_lines: bool) {
 		let views = self.views.borrow().clone();
 		for v in views {
-			if entry_lines || !matches!(v, View::Calc(_)) {
+			if entry_lines || !matches!(v, View::Calc(_) | View::Graphs(_)) {
 				v.flush();
 			}
 		}
