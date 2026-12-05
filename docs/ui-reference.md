@@ -2222,6 +2222,13 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
   20 Stat Tests forms. Empty optional fields at the end are left out.
 - A command TI cannot evaluate (`Dimension mismatch`) leaves its text in the entry line under the error.
 
+**Find Roots of a Polynomial** **[TI]** (`Algebra ▸ Polynomial Tools`): a first dialog asks `Degree:` (spin field,
+`2`) and `Roots:` (`Real`, `Complex`). Then `Roots of a Polynomial` shows `a₂x² + a₁x + a₀ = 0` (from degree 3 on
+`a₁₂x¹² + . . . + a₁x + a₀ = 0`) and one field per coefficient, `a₂=` down to `a₀=`. `OK` pastes
+`polyRoots(x²+3·x+2,x)` (`cPolyRoots` for complex roots) into the entry line, unevaluated. An empty field gives
+`Input Error` with the fields numbered from `a₀`: `Field #10:` / `a₉:`. A field that is not a number gives
+`Error` / `Input argument must be numeric` / `Only inputs containing numeric values are allowed.`
+
 **Clear a-z** **[TI]**: `Actions ▸ Clear a-z...` asks `Clear a-z` / `Clear 1-character variables a-z?` with `OK`
 (default) and `Cancel`. `OK` enters `ClearAZ` (`Done`).
 

@@ -16,6 +16,7 @@ pub mod keypad;
 pub mod listing;
 pub mod lists;
 pub mod mathbox;
+pub mod mathwiz;
 pub mod names;
 pub mod osupdate;
 pub mod pymenu;

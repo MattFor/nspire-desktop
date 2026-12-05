@@ -80,14 +80,18 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 		.collect();
 	let check = {
 		let stages = stages.clone();
-		move |v: &[String]| d.command(&stages, v).map(|_| ())
+		move |v: &[String]| {
+			d.command(&stages, v)
+				.map(|_| ())
+				.map_err(|field| ("Input Error", format!("{EMPTY}\n{field}")))
+		}
 	};
 	let values = form(parent, d.title, rows, check).await?;
 	d.command(&stages, &values).ok()
 }
 
 /// A field's widget and how to read it.
-enum Input {
+pub(super) enum Input {
 	/// Typed text, with the names its `▸` button offers.
 	Text(gtk::Entry, Vec<String>),
 	/// A count.
@@ -113,7 +117,7 @@ impl Input {
 	}
 }
 
-fn entry(text: &str) -> gtk::Entry {
+pub(super) fn entry(text: &str) -> gtk::Entry {
 	gtk::Entry::builder()
 		.text(text)
 		.width_chars(16)
@@ -121,7 +125,7 @@ fn entry(text: &str) -> gtk::Entry {
 		.build()
 }
 
-fn choice(labels: Vec<String>, selected: usize) -> gtk::DropDown {
+pub(super) fn choice(labels: Vec<String>, selected: usize) -> gtk::DropDown {
 	let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
 	let d = gtk::DropDown::from_strings(&refs);
 	d.set_selected(selected as u32);
@@ -159,12 +163,12 @@ fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
 }
 
 /// A modal window of labelled rows with OK and Cancel. OK resolves to the rows' values when `check` passes;
-/// otherwise TI's input error names the empty field. Cancel, Escape and closing resolve to `None`.
-async fn form(
+/// otherwise it shows the error box `check` gives (title, text). Cancel, Escape and closing resolve to `None`.
+pub(super) async fn form(
 	parent: &gtk::Window,
 	title: &str,
 	rows: Vec<(String, Input)>,
-	check: impl Fn(&[String]) -> Result<(), String> + 'static,
+	check: impl Fn(&[String]) -> Result<(), (&'static str, String)> + 'static,
 ) -> Option<Vec<String>> {
 	let win = gtk::Window::builder()
 		.title(title)
@@ -234,10 +238,9 @@ async fn form(
 				let _ = t.try_send(true);
 				win.close();
 			}
-			Err(field) => {
-				let message = format!("{EMPTY}\n{field}");
+			Err((heading, message)) => {
 				glib::spawn_future_local(async move {
-					super::dialogs::ask(&win, "Input Error", &message, &["OK"], 0).await;
+					super::dialogs::ask(&win, heading, &message, &["OK"], 0).await;
 				});
 			}
 		}

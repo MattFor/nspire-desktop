@@ -72,6 +72,24 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	check(!vars.iter().any(|v| v.name == "a"), || {
 		vars.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" ")
 	})?;
+	// Find Roots of Polynomial: degree and kind, then the coefficients; TI leaves the command in the entry line.
+	activate_with(c, "calc-dialog", "polyRoots")?;
+	c.h.answer("Find Roots of a Polynomial", "OK")?;
+	let (dlg, text) = c.h.dialog("Roots of a Polynomial", 10)?;
+	check(text.contains("a₂x² + a₁x + a₀ = 0"), || text.clone())?;
+	for (label, value) in [("a₂=", "1"), ("a₁=", "3"), ("a₀=", "2")] {
+		fill(&dlg, label, value)?;
+	}
+	c.h.shot("calc-dialog-roots.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("roots pasted", || v.entry.text() == "polyRoots(x^2+3*x+2,x)")?;
+	check(v.rows().len() == 4, || format!("{:?}", v.rows()))?;
+	v.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("roots row", || v.rows().len() == 5)?;
+	let (_, result) = v.rows().pop().unwrap_or_default();
+	check(result.contains('2') && !result.starts_with("Error"), || result.clone())?;
 	// Notes ▸ Actions ▸ Evaluate & Replace: the whole box without a selection, else the selection.
 	t.insert_page();
 	t.insert_app(NewApp::Notes);

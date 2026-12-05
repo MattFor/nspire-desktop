@@ -20,6 +20,7 @@ mod keypad;
 pub mod lists;
 mod mathbox;
 mod mathview;
+mod mathwiz;
 pub mod notes;
 mod ops;
 mod osinstall;

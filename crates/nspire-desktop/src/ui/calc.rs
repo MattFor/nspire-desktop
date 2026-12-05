@@ -264,8 +264,19 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 		});
 		return;
 	}
-	let Some(d) = wizards::find(id) else { return };
 	let vars = v.dialog_vars();
+	// The math wizards put their command in the entry line; TI leaves it there unevaluated.
+	if id == "polyRoots" {
+		glib::spawn_future_local(async move {
+			if let Some(text) = super::mathwiz::find_roots(&parent, &vars).await
+				&& let Some(v) = weak.upgrade()
+			{
+				CalcView(v).insert_text(&text);
+			}
+		});
+		return;
+	}
+	let Some(d) = wizards::find(id) else { return };
 	glib::spawn_future_local(async move {
 		if let Some(command) = super::wizards::ask(&parent, d, &vars).await
 			&& let Some(v) = weak.upgrade()
