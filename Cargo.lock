@@ -788,6 +788,7 @@ name = "nspire-basic"
 version = "0.1.0"
 dependencies = [
  "nspire-cas",
+ "nspire-doc",
  "nspire-math",
 ]
 

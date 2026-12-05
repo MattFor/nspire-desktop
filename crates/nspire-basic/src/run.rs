@@ -333,6 +333,8 @@ struct Frame {
 	tries: Vec<usize>,
 	err: Option<Error>,
 	last: Option<MathNode>,
+	/// The library of the running object (`numtheory` in `numtheory\nextprime`): its own names need no prefix.
+	library: Option<String>,
 }
 
 impl Frame {
@@ -344,6 +346,7 @@ impl Frame {
 			tries: Vec::new(),
 			err: None,
 			last: None,
+			library: None,
 		}
 	}
 
@@ -558,6 +561,21 @@ impl<'a> Interpreter<'a> {
 		Ok(code)
 	}
 
+	/// Inside a library object, a name of its own library without the `library\` prefix.
+	fn resolve(&self, f: &Frame, name: &str) -> String {
+		match &f.library {
+			Some(lib) if !name.contains('\\') && f.local(name).is_none() => {
+				let qualified = format!("{lib}\\{name}");
+				if self.cas.definition(&qualified).is_some() {
+					qualified
+				} else {
+					name.to_owned()
+				}
+			}
+			_ => name.to_owned(),
+		}
+	}
+
 	/// Calls a stored `Func` or `Prgm` block with evaluated arguments; a function's value.
 	fn call(&mut self, name: &str, args: Vec<MathNode>) -> Result<Option<MathNode>, Halt> {
 		let Some(Definition::Program { kind, params, lines }) = self.cas.definition(name).cloned() else {
@@ -575,6 +593,7 @@ impl<'a> Interpreter<'a> {
 		let code = self.compiled(name, &lines)?;
 		let func = kind == BlockKind::Func;
 		let mut f = Frame::new(func, code.slots);
+		f.library = name.split_once('\\').map(|(l, _)| l.to_owned());
 		for (p, a) in params.iter().zip(args) {
 			f.set_local(p, Some(a));
 		}
@@ -840,12 +859,12 @@ impl<'a> Interpreter<'a> {
 				};
 				self.cas.evaluate(&define, &self.settings)?;
 			}
-			MathNode::Call { name, args } if self.program(name).is_some() => {
+			MathNode::Call { name, args } if self.program(&self.resolve(f, name)).is_some() => {
 				if f.func {
 					return Err(CasError::ti(580).into());
 				}
 				let args = args.iter().map(|a| self.eval(f, a)).collect::<Result<Vec<_>, _>>()?;
-				self.call(name, args)?;
+				self.call(&self.resolve(f, name), args)?;
 			}
 			MathNode::Statements(v) => v.iter().try_for_each(|s| self.statement(f, s))?,
 			// Commands take names (`DelVar a`): only their other arguments see the locals.
@@ -924,20 +943,24 @@ impl<'a> Interpreter<'a> {
 		match n {
 			MathNode::Symbol(s) if !skip.iter().any(|k| k.eq_ignore_ascii_case(s)) => Ok(match f.local(s) {
 				Some(Some(v)) => v.clone(),
-				_ => n.clone(),
+				_ => MathNode::Symbol(self.resolve(f, s)),
 			}),
 			MathNode::Call { name, args } => {
-				// `seq(k^2,k,1,n)`: a bare name after the first argument is bound by the call.
+				let name = &self.resolve(f, name);
+				let stored = f.local(name).is_none() && self.cas.definition(name).is_some();
+				// `seq(k^2,k,1,n)`: a bare name after the first argument of a built-in is bound by the call.
 				let mut inner = skip.to_vec();
-				inner.extend(args.iter().skip(1).filter_map(|a| match a {
-					MathNode::Symbol(s) => Some(s.clone()),
-					_ => None,
-				}));
+				if !stored {
+					inner.extend(args.iter().skip(1).filter_map(|a| match a {
+						MathNode::Symbol(s) => Some(s.clone()),
+						_ => None,
+					}));
+				}
 				let args = args
 					.iter()
 					.map(|a| self.prepare(f, a, &inner, expand))
 					.collect::<Result<Vec<_>, _>>()?;
-				let user_func = f.local(name).is_none()
+				let user_func = stored
 					&& matches!(
 						self.cas.definition(name),
 						Some(Definition::Program {

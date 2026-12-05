@@ -299,4 +299,19 @@ fn library_objects_by_qualified_name() {
 	assert_eq!(enter(&mut c, &mut io, "mylib\\sq(3)+1"), "10");
 	assert_eq!(enter(&mut c, &mut io, "mylib\\hi(2)"), "Done");
 	assert_eq!(io.lines, ["hi 2"]);
+	// Objects of one library call each other without the prefix.
+	define(&mut c, "Define LibPub mylib\\quad(x)=Func\nReturn sq(x)*sq(x)\nEndFunc");
+	define(&mut c, "Define LibPub mylib\\twice(n)=Prgm\nhi(n):hi(n+1)\nEndPrgm");
+	assert_eq!(enter(&mut c, &mut io, "mylib\\quad(2)"), "16");
+	assert_eq!(enter(&mut c, &mut io, "mylib\\twice(5)"), "Done");
+	assert_eq!(io.lines, ["hi 2", "hi 5", "hi 6"]);
+}
+
+#[test]
+fn later_arguments_of_stored_functions_see_locals() {
+	// numtheory's lib_msg passes its parameter on as a later argument; only built-ins like seq() bind names there.
+	let mut c = cas();
+	define(&mut c, "Define bf(m,b)=Func\nIf b:Return 1\nReturn 2\nEndFunc");
+	define(&mut c, "Define bg(m,b)=Func\nReturn bf(m,b)\nEndFunc");
+	assert_eq!(enter(&mut c, &mut Log::default(), "bg(\"x\",false)"), "2");
 }

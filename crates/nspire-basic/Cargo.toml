@@ -14,3 +14,6 @@ nspire-math = { path = "../nspire-math" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+nspire-doc = { path = "../nspire-doc" }
