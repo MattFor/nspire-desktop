@@ -1,0 +1,325 @@
+use super::*;
+
+fn close(a: Pt, b: Pt) -> bool {
+	a.dist(b) < 1e-9
+}
+
+fn pt(f: &Figure, id: Id) -> Pt {
+	match f.shapes()[id] {
+		Some(Shape::Point(p)) => p,
+		ref s => panic!("{id} is {s:?}"),
+	}
+}
+
+/// A figure with free points at the given places.
+fn points(ps: &[(f64, f64)]) -> (Figure, Vec<Id>) {
+	let mut f = Figure::new();
+	let ids = ps
+		.iter()
+		.map(|&(x, y)| f.add(Def::Point(Pt::new(x, y))).unwrap())
+		.collect();
+	(f, ids)
+}
+
+#[test]
+fn free_points_move_and_children_follow() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0)]);
+	let s = f.add(Def::Segment(p[0], p[1])).unwrap();
+	assert!(f.move_point(p[1], Pt::new(4.0, 3.0)));
+	assert_eq!(
+		f.shapes()[s],
+		Some(Shape::Segment(Pt::new(0.0, 0.0), Pt::new(4.0, 3.0)))
+	);
+	assert!(!f.move_point(s, Pt::new(1.0, 1.0)), "a segment is not a point");
+	assert_eq!(f.free_points(s), vec![p[0], p[1]]);
+}
+
+#[test]
+fn point_on_each_kind_of_object() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]);
+	let line = f.add(Def::Line(p[0], p[1])).unwrap();
+	let seg = f.add(Def::Segment(p[0], p[1])).unwrap();
+	let circle = f
+		.add(Def::Circle {
+			centre: p[0],
+			through: p[1],
+		})
+		.unwrap();
+	let tri = f.add(Def::Triangle(p[0], p[1], p[2])).unwrap();
+	// TI's pton_l: t page units from the line's first point.
+	let on_line = f.add(Def::PointOn { on: line, t: 6.0 }).unwrap();
+	let on_seg = f.add(Def::PointOn { on: seg, t: 0.25 }).unwrap();
+	let on_circle = f
+		.add(Def::PointOn {
+			on: circle,
+			t: std::f64::consts::FRAC_PI_2,
+		})
+		.unwrap();
+	// Perimeter 12: a quarter is 3 along the first side.
+	let on_tri = f.add(Def::PointOn { on: tri, t: 0.25 }).unwrap();
+	assert!(close(pt(&f, on_line), Pt::new(6.0, 0.0)));
+	assert!(close(pt(&f, on_seg), Pt::new(1.0, 0.0)));
+	assert!(close(pt(&f, on_circle), Pt::new(0.0, 4.0)));
+	assert!(close(pt(&f, on_tri), Pt::new(3.0, 0.0)));
+	// The parent moves: the point keeps its position on it.
+	f.move_point(p[1], Pt::new(8.0, 0.0));
+	assert!(close(pt(&f, on_seg), Pt::new(2.0, 0.0)));
+	assert!(close(pt(&f, on_circle), Pt::new(0.0, 8.0)));
+	// Dragged, it stays on its object.
+	assert!(f.move_point(on_circle, Pt::new(10.0, 10.0)));
+	let q = pt(&f, on_circle);
+	assert!((q.len() - 8.0).abs() < 1e-9 && (q.x - q.y).abs() < 1e-9);
+	assert!(f.move_point(on_seg, Pt::new(20.0, 5.0)));
+	assert!(close(pt(&f, on_seg), Pt::new(8.0, 0.0)), "clamped to the end");
+}
+
+#[test]
+fn point_on_an_arc_and_a_ray() {
+	let (mut f, p) = points(&[(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, 0.0)]);
+	let arc = f.add(Def::Arc(p[0], p[1], p[2])).unwrap();
+	let ray = f.add(Def::Ray(p[3], p[0])).unwrap();
+	let half = f.add(Def::PointOn { on: arc, t: 0.5 }).unwrap();
+	let back = f.add(Def::PointOn { on: ray, t: -2.0 }).unwrap();
+	assert!(close(pt(&f, half), Pt::new(0.0, 1.0)));
+	assert!(
+		close(pt(&f, back), Pt::new(0.0, 0.0)),
+		"a ray has no part behind its start"
+	);
+	assert!(f.move_point(half, Pt::new(0.0, -5.0)), "below: the nearer end");
+	let q = pt(&f, half);
+	assert!(close(q, Pt::new(1.0, 0.0)) || close(q, Pt::new(-1.0, 0.0)));
+}
+
+#[test]
+fn intersections() {
+	let (mut f, p) = points(&[(-5.0, 0.0), (5.0, 0.0), (0.0, -5.0), (0.0, 5.0), (0.0, 0.0), (3.0, 0.0)]);
+	let h = f.add(Def::Line(p[0], p[1])).unwrap();
+	let v = f.add(Def::Segment(p[2], p[3])).unwrap();
+	let c = f
+		.add(Def::Circle {
+			centre: p[4],
+			through: p[5],
+		})
+		.unwrap();
+	let c2 = f
+		.add(Def::CircleRadius {
+			centre: p[5],
+			radius: 3.0,
+		})
+		.unwrap();
+	let x = f.add(Def::Intersection { a: h, b: v, index: 0 }).unwrap();
+	let lc0 = f.add(Def::Intersection { a: h, b: c, index: 0 }).unwrap();
+	let lc1 = f.add(Def::Intersection { a: h, b: c, index: 1 }).unwrap();
+	let cc0 = f.add(Def::Intersection { a: c, b: c2, index: 0 }).unwrap();
+	let cc1 = f.add(Def::Intersection { a: c, b: c2, index: 1 }).unwrap();
+	assert!(close(pt(&f, x), Pt::new(0.0, 0.0)));
+	assert!(close(pt(&f, lc0), Pt::new(-3.0, 0.0)), "along the line first");
+	assert!(close(pt(&f, lc1), Pt::new(3.0, 0.0)));
+	let y = 27f64.sqrt() / 2.0;
+	assert!(close(pt(&f, cc0), Pt::new(1.5, y)), "left of centre to centre first");
+	assert!(close(pt(&f, cc1), Pt::new(1.5, -y)));
+	// The segment is lifted off the line: the crossing is undefined, not moved.
+	f.move_point(p[2], Pt::new(0.0, 1.0));
+	assert_eq!(f.shapes()[x], None);
+	f.move_point(p[2], Pt::new(0.0, -1.0));
+	assert!(close(pt(&f, x), Pt::new(0.0, 0.0)));
+}
+
+#[test]
+fn intersection_with_a_polygon_and_parallel_lines() {
+	let (mut f, p) = points(&[
+		(0.0, 0.0),
+		(4.0, 0.0),
+		(4.0, 4.0),
+		(-1.0, 2.0),
+		(6.0, 2.0),
+		(0.0, 1.0),
+		(4.0, 1.0),
+	]);
+	let tri = f.add(Def::Triangle(p[0], p[1], p[2])).unwrap();
+	let l = f.add(Def::Line(p[3], p[4])).unwrap();
+	let par = f.add(Def::Line(p[5], p[6])).unwrap();
+	let a = f.add(Def::Intersection { a: l, b: tri, index: 0 }).unwrap();
+	let b = f.add(Def::Intersection { a: l, b: tri, index: 1 }).unwrap();
+	let none = f.add(Def::Intersection { a: l, b: par, index: 0 }).unwrap();
+	assert!(close(pt(&f, a), Pt::new(2.0, 2.0)));
+	assert!(close(pt(&f, b), Pt::new(4.0, 2.0)));
+	assert_eq!(f.shapes()[none], None);
+}
+
+#[test]
+fn lines_segments_rays_vectors() {
+	let (mut f, p) = points(&[(1.0, 1.0), (3.0, 2.0)]);
+	let defs = [
+		Def::Line(p[0], p[1]),
+		Def::Segment(p[0], p[1]),
+		Def::Ray(p[0], p[1]),
+		Def::Vector(p[0], p[1]),
+	];
+	let ids: Vec<Id> = defs.into_iter().map(|d| f.add(d).unwrap()).collect();
+	let (a, b) = (Pt::new(1.0, 1.0), Pt::new(3.0, 2.0));
+	let s = f.shapes();
+	assert_eq!(s[ids[0]], Some(Shape::Line(a, b)));
+	assert_eq!(s[ids[1]], Some(Shape::Segment(a, b)));
+	assert_eq!(s[ids[2]], Some(Shape::Ray(a, b)));
+	assert_eq!(s[ids[3]], Some(Shape::Vector(a, b)));
+	// A line through one point twice is undefined.
+	f.move_point(p[1], a);
+	assert_eq!(f.shapes()[ids[0]], None);
+	assert_eq!(f.add(Def::Segment(p[0], p[0])), Err(Error::Degenerate));
+}
+
+#[test]
+fn tangent_is_perpendicular_to_the_radius() {
+	let (mut f, p) = points(&[(0.0, 0.0), (5.0, 0.0)]);
+	let c = f
+		.add(Def::Circle {
+			centre: p[0],
+			through: p[1],
+		})
+		.unwrap();
+	let on = f.add(Def::PointOn { on: c, t: 0.6 }).unwrap();
+	let t = f.add(Def::Tangent { to: c, at: on }).unwrap();
+	let Some(Shape::Line(a, b)) = f.shapes()[t].clone() else {
+		panic!()
+	};
+	let q = pt(&f, on);
+	assert!(close(a, q));
+	assert!((b - a).dot(q).abs() < 1e-9);
+	assert_eq!(f.add(Def::Tangent { to: p[1], at: on }), Err(Error::WrongKind(p[1])));
+}
+
+#[test]
+fn circles_and_arcs() {
+	let (mut f, p) = points(&[(1.0, 1.0), (4.0, 5.0), (2.0, 0.0), (0.0, 2.0), (-2.0, 0.0)]);
+	let c = f
+		.add(Def::Circle {
+			centre: p[0],
+			through: p[1],
+		})
+		.unwrap();
+	let r = f
+		.add(Def::CircleRadius {
+			centre: p[0],
+			radius: 2.5,
+		})
+		.unwrap();
+	let arc = f.add(Def::Arc(p[2], p[3], p[4])).unwrap();
+	let cw = f.add(Def::Arc(p[4], p[3], p[2])).unwrap();
+	let s = f.shapes();
+	assert_eq!(
+		s[c],
+		Some(Shape::Circle {
+			centre: Pt::new(1.0, 1.0),
+			radius: 5.0
+		})
+	);
+	assert_eq!(
+		s[r],
+		Some(Shape::Circle {
+			centre: Pt::new(1.0, 1.0),
+			radius: 2.5
+		})
+	);
+	let Some(Shape::Arc {
+		centre,
+		radius,
+		start,
+		sweep,
+	}) = s[arc]
+	else {
+		panic!()
+	};
+	assert!(close(centre, Pt::new(0.0, 0.0)) && (radius - 2.0).abs() < 1e-9);
+	assert!(
+		start.abs() < 1e-9 && (sweep - std::f64::consts::PI).abs() < 1e-9,
+		"over the top"
+	);
+	let Some(Shape::Arc { sweep, .. }) = s[cw] else {
+		panic!()
+	};
+	assert!(
+		(sweep + std::f64::consts::PI).abs() < 1e-9,
+		"clockwise, still over the top"
+	);
+	// Three points on a line make no arc.
+	f.move_point(p[3], Pt::new(0.0, 0.0));
+	assert_eq!(f.shapes()[arc], None);
+}
+
+#[test]
+fn polygons() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0), (1.0, 3.0), (2.0, 5.0)]);
+	let tri = f.add(Def::Triangle(p[0], p[1], p[2])).unwrap();
+	let rect = f.add(Def::Rectangle(p[0], p[1], p[2])).unwrap();
+	let poly = f.add(Def::Polygon(vec![p[0], p[1], p[3], p[2]])).unwrap();
+	let hex = f
+		.add(Def::RegularPolygon {
+			centre: p[0],
+			vertex: p[1],
+			sides: 6,
+		})
+		.unwrap();
+	let s = f.shapes();
+	assert_eq!(
+		s[tri],
+		Some(Shape::Polygon(vec![
+			Pt::new(0.0, 0.0),
+			Pt::new(4.0, 0.0),
+			Pt::new(1.0, 3.0)
+		]))
+	);
+	let Some(Shape::Polygon(r)) = &s[rect] else { panic!() };
+	let want = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)];
+	assert!(r.iter().zip(want).all(|(a, (x, y))| close(*a, Pt::new(x, y))));
+	assert!(matches!(&s[poly], Some(Shape::Polygon(v)) if v.len() == 4));
+	let Some(Shape::Polygon(h)) = &s[hex] else { panic!() };
+	assert_eq!(h.len(), 6);
+	assert!(h.iter().all(|v| (v.len() - 4.0).abs() < 1e-9));
+	assert!(close(h[1], Pt::new(2.0, 12f64.sqrt())));
+	assert!(s[tri].as_ref().unwrap().contains(Pt::new(1.0, 1.0)));
+	assert!(!s[tri].as_ref().unwrap().contains(Pt::new(3.9, 2.0)));
+	assert_eq!(f.add(Def::Polygon(vec![p[0], p[1]])), Err(Error::Degenerate));
+	assert_eq!(
+		f.add(Def::RegularPolygon {
+			centre: p[0],
+			vertex: p[1],
+			sides: 2
+		}),
+		Err(Error::Degenerate)
+	);
+}
+
+#[test]
+fn dependents_and_removal() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0), (9.0, 9.0)]);
+	let s = f.add(Def::Segment(p[0], p[1])).unwrap();
+	let on = f.add(Def::PointOn { on: s, t: 0.5 }).unwrap();
+	let c = f
+		.add(Def::Circle {
+			centre: on,
+			through: p[2],
+		})
+		.unwrap();
+	assert_eq!(f.dependents(p[0]), vec![s, on, c]);
+	assert_eq!(f.dependents(p[2]), vec![c]);
+	assert_eq!(f.free_points(c), vec![p[0], p[1], p[2]]);
+	assert_eq!(f.remove(s), vec![s, on, c]);
+	assert_eq!(f.shapes()[c], None);
+	assert!(f.get(p[1]).is_some());
+	assert_eq!(f.add(Def::Segment(p[0], s)), Err(Error::NoObject(s)));
+	assert_eq!(f.add(Def::Segment(p[0], 99)), Err(Error::NoObject(99)));
+}
+
+#[test]
+fn distances_for_hit_testing() {
+	let seg = Shape::Segment(Pt::new(0.0, 0.0), Pt::new(4.0, 0.0));
+	assert!((seg.distance(Pt::new(2.0, 1.0)) - 1.0).abs() < 1e-12);
+	assert!((seg.distance(Pt::new(7.0, 4.0)) - 5.0).abs() < 1e-12);
+	let c = Shape::Circle {
+		centre: Pt::new(0.0, 0.0),
+		radius: 2.0,
+	};
+	assert!((c.distance(Pt::new(0.0, 5.0)) - 3.0).abs() < 1e-12);
+	assert!(c.contains(Pt::new(1.0, 1.0)));
+}

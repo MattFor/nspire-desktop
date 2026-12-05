@@ -1,0 +1,361 @@
+//! TI-Nspire plane geometry without widgets. A [`Figure`] holds objects, each defined by its parents (two points
+//! for a segment, a circle and a point for a tangent); [`Figure::shapes`] works every object out again, so moving a
+//! free point moves everything built on it.
+//!
+//! Coordinates are TI's figure coordinates: page units, y up. Geometry pages draw with it; `nspire-doc` maps TI's
+//! saved constructions onto it.
+
+mod shape;
+
+pub use shape::{EPS, Pt, Shape, circumcircle, intersect};
+
+use std::f64::consts::TAU;
+
+/// An object's place in its figure.
+pub type Id = usize;
+
+/// How an object is built.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Def {
+	/// A free point.
+	Point(Pt),
+	/// A point on an object at position `t` ([`Shape::at`]).
+	PointOn {
+		/// The object.
+		on: Id,
+		/// Its position.
+		t: f64,
+	},
+	/// One crossing of two objects, the `index`th in [`intersect`]'s order.
+	Intersection {
+		/// First object.
+		a: Id,
+		/// Second object.
+		b: Id,
+		/// Which crossing.
+		index: usize,
+	},
+	/// The line through two points.
+	Line(Id, Id),
+	/// The segment between two points.
+	Segment(Id, Id),
+	/// The ray from a point through another.
+	Ray(Id, Id),
+	/// The vector from a point to another.
+	Vector(Id, Id),
+	/// The tangent to a circle or arc at a point on it.
+	Tangent {
+		/// The circle or arc.
+		to: Id,
+		/// The point.
+		at: Id,
+	},
+	/// A circle by its centre and a point on it.
+	Circle {
+		/// Centre point.
+		centre: Id,
+		/// A point on the circle.
+		through: Id,
+	},
+	/// A circle by its centre and a fixed radius.
+	CircleRadius {
+		/// Centre point.
+		centre: Id,
+		/// Radius in page units.
+		radius: f64,
+	},
+	/// The arc from the first point through the second to the third.
+	Arc(Id, Id, Id),
+	/// A triangle by its corners.
+	Triangle(Id, Id, Id),
+	/// A rectangle: one side from the first point to the second, the opposite side through the third point's level.
+	Rectangle(Id, Id, Id),
+	/// A polygon by its corners, at least three.
+	Polygon(Vec<Id>),
+	/// A regular polygon by its centre, one corner and its number of sides.
+	RegularPolygon {
+		/// Centre point.
+		centre: Id,
+		/// A corner.
+		vertex: Id,
+		/// Sides, at least three.
+		sides: u32,
+	},
+}
+
+/// What a definition needs of a parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Need {
+	Point,
+	Round,
+	Any,
+}
+
+impl Def {
+	/// The objects it is built on.
+	pub fn parents(&self) -> Vec<Id> {
+		self.needs().into_iter().map(|(id, _)| id).collect()
+	}
+
+	fn needs(&self) -> Vec<(Id, Need)> {
+		use Need::{Any, Point as P, Round};
+		match self {
+			Def::Point(_) => Vec::new(),
+			Def::PointOn { on, .. } => vec![(*on, Any)],
+			Def::Intersection { a, b, .. } => vec![(*a, Any), (*b, Any)],
+			Def::Line(a, b) | Def::Segment(a, b) | Def::Ray(a, b) | Def::Vector(a, b) => vec![(*a, P), (*b, P)],
+			Def::Tangent { to, at } => vec![(*to, Round), (*at, P)],
+			Def::Circle { centre, through } => vec![(*centre, P), (*through, P)],
+			Def::CircleRadius { centre, .. } => vec![(*centre, P)],
+			Def::Arc(a, b, c) | Def::Triangle(a, b, c) | Def::Rectangle(a, b, c) => vec![(*a, P), (*b, P), (*c, P)],
+			Def::Polygon(v) => v.iter().map(|&i| (i, P)).collect(),
+			Def::RegularPolygon { centre, vertex, .. } => vec![(*centre, P), (*vertex, P)],
+		}
+	}
+
+	/// Whether it makes a point.
+	pub fn is_point(&self) -> bool {
+		matches!(self, Def::Point(_) | Def::PointOn { .. } | Def::Intersection { .. })
+	}
+
+	fn is_round(&self) -> bool {
+		matches!(self, Def::Circle { .. } | Def::CircleRadius { .. } | Def::Arc(..))
+	}
+}
+
+/// Why an object cannot be added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+	/// A parent id that names no object (or a later one).
+	NoObject(Id),
+	/// A parent of the wrong kind, e.g. a circle where a point is needed.
+	WrongKind(Id),
+	/// Too few corners or sides, or the same point twice where two are needed.
+	Degenerate,
+}
+
+impl std::fmt::Display for Error {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Error::NoObject(id) => write!(f, "no object {id}"),
+			Error::WrongKind(id) => write!(f, "object {id} cannot be used here"),
+			Error::Degenerate => f.write_str("the object would be degenerate"),
+		}
+	}
+}
+
+impl std::error::Error for Error {}
+
+/// Objects in the order they were made; a parent always comes before its children.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Figure {
+	objects: Vec<Option<Def>>,
+}
+
+impl Figure {
+	/// An empty figure.
+	pub fn new() -> Figure {
+		Figure::default()
+	}
+
+	/// Adds an object built on earlier ones; returns its id.
+	pub fn add(&mut self, def: Def) -> Result<Id, Error> {
+		for (id, need) in def.needs() {
+			let parent = self.get(id).ok_or(Error::NoObject(id))?;
+			let fits = match need {
+				Need::Point => parent.is_point(),
+				Need::Round => parent.is_round(),
+				Need::Any => true,
+			};
+			if !fits {
+				return Err(Error::WrongKind(id));
+			}
+		}
+		let parents = def.parents();
+		let distinct = |n: usize| {
+			parents
+				.iter()
+				.take(n)
+				.enumerate()
+				.all(|(i, p)| !parents[..i].contains(p))
+		};
+		let ok = match &def {
+			Def::Polygon(v) => v.len() >= 3 && distinct(v.len()),
+			Def::RegularPolygon { sides, .. } => *sides >= 3 && distinct(2),
+			Def::Intersection { a, b, .. } => a != b,
+			Def::PointOn { .. } | Def::Tangent { .. } | Def::CircleRadius { .. } | Def::Point(_) => true,
+			_ => distinct(parents.len()),
+		};
+		if !ok {
+			return Err(Error::Degenerate);
+		}
+		self.objects.push(Some(def));
+		Ok(self.objects.len() - 1)
+	}
+
+	/// The definition of object `id`, unless it was removed.
+	pub fn get(&self, id: Id) -> Option<&Def> {
+		self.objects.get(id).and_then(Option::as_ref)
+	}
+
+	/// One more than the largest id.
+	pub fn len(&self) -> usize {
+		self.objects.len()
+	}
+
+	/// No objects were ever added.
+	pub fn is_empty(&self) -> bool {
+		self.objects.is_empty()
+	}
+
+	/// Every object worked out, by id: `None` for removed objects and for those that do not exist in the current
+	/// position (two parallel lines' crossing, a point on a removed object).
+	pub fn shapes(&self) -> Vec<Option<Shape>> {
+		let mut out: Vec<Option<Shape>> = Vec::with_capacity(self.objects.len());
+		for def in &self.objects {
+			let s = def.as_ref().and_then(|d| evaluate(d, &out));
+			out.push(s);
+		}
+		out
+	}
+
+	/// Moves a point the user drags: a free point goes to `to`, a point on an object to the nearest position on it.
+	/// Other points cannot be dragged; returns whether anything moved.
+	pub fn move_point(&mut self, id: Id, to: Pt) -> bool {
+		if !to.is_finite() {
+			return false;
+		}
+		let on = match self.get(id) {
+			Some(Def::PointOn { on, .. }) => *on,
+			Some(Def::Point(_)) => {
+				self.objects[id] = Some(Def::Point(to));
+				return true;
+			}
+			_ => return false,
+		};
+		let Some((t, _)) = self.shapes().get(on).cloned().flatten().and_then(|s| s.project(to)) else {
+			return false;
+		};
+		self.objects[id] = Some(Def::PointOn { on, t });
+		true
+	}
+
+	/// The free points an object rests on, itself included when it is one: what moves when it is dragged.
+	pub fn free_points(&self, id: Id) -> Vec<Id> {
+		let mut out = Vec::new();
+		let mut todo = vec![id];
+		while let Some(i) = todo.pop() {
+			match self.get(i) {
+				Some(Def::Point(_)) if !out.contains(&i) => out.push(i),
+				Some(d) => todo.extend(d.parents()),
+				None => {}
+			}
+		}
+		out.sort_unstable();
+		out
+	}
+
+	/// Every object built on `id`, directly or not, by id.
+	pub fn dependents(&self, id: Id) -> Vec<Id> {
+		let mut hit = vec![false; self.objects.len()];
+		if let Some(h) = hit.get_mut(id) {
+			*h = true;
+		}
+		let mut out = Vec::new();
+		for (i, def) in self.objects.iter().enumerate().skip(id + 1) {
+			if def.as_ref().is_some_and(|d| d.parents().iter().any(|&p| hit[p])) {
+				hit[i] = true;
+				out.push(i);
+			}
+		}
+		out
+	}
+
+	/// Removes an object and everything built on it; returns the removed ids.
+	pub fn remove(&mut self, id: Id) -> Vec<Id> {
+		if self.get(id).is_none() {
+			return Vec::new();
+		}
+		let mut gone = vec![id];
+		gone.extend(self.dependents(id));
+		for &i in &gone {
+			self.objects[i] = None;
+		}
+		gone
+	}
+}
+
+fn point(shapes: &[Option<Shape>], id: Id) -> Option<Pt> {
+	match shapes.get(id)? {
+		Some(Shape::Point(p)) => Some(*p),
+		_ => None,
+	}
+}
+
+fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
+	let p = |id| point(s, id);
+	let two = |a, b| -> Option<(Pt, Pt)> {
+		let (a, b) = (p(a)?, p(b)?);
+		(a.dist(b) > EPS).then_some((a, b))
+	};
+	Some(match def {
+		Def::Point(q) => Shape::Point(*q),
+		Def::PointOn { on, t } => Shape::Point(s.get(*on)?.as_ref()?.at(*t)?),
+		Def::Intersection { a, b, index } => {
+			Shape::Point(*intersect(s.get(*a)?.as_ref()?, s.get(*b)?.as_ref()?).get(*index)?)
+		}
+		Def::Line(a, b) => two(*a, *b).map(|(a, b)| Shape::Line(a, b))?,
+		Def::Ray(a, b) => two(*a, *b).map(|(a, b)| Shape::Ray(a, b))?,
+		Def::Segment(a, b) => Shape::Segment(p(*a)?, p(*b)?),
+		Def::Vector(a, b) => Shape::Vector(p(*a)?, p(*b)?),
+		Def::Tangent { to, at } => {
+			let (c, r) = s.get(*to)?.as_ref()?.round()?;
+			let q = c + (p(*at)? - c).unit()? * r;
+			Shape::Line(q, q + (q - c).perp())
+		}
+		Def::Circle { centre, through } => {
+			let (c, t) = two(*centre, *through)?;
+			Shape::Circle {
+				centre: c,
+				radius: c.dist(t),
+			}
+		}
+		Def::CircleRadius { centre, radius } => {
+			(radius.is_finite() && *radius > EPS).then_some(())?;
+			Shape::Circle {
+				centre: p(*centre)?,
+				radius: *radius,
+			}
+		}
+		Def::Arc(a, m, b) => {
+			let (a, m, b) = (p(*a)?, p(*m)?, p(*b)?);
+			let (c, r) = circumcircle(a, m, b)?;
+			let start = (a - c).angle();
+			let ccw = ((b - c).angle() - start).rem_euclid(TAU);
+			let to_mid = ((m - c).angle() - start).rem_euclid(TAU);
+			let sweep = if to_mid < ccw { ccw } else { ccw - TAU };
+			Shape::Arc {
+				centre: c,
+				radius: r,
+				start,
+				sweep,
+			}
+		}
+		Def::Triangle(a, b, c) => Shape::Polygon(vec![p(*a)?, p(*b)?, p(*c)?]),
+		Def::Rectangle(a, b, c) => {
+			let (a, b) = two(*a, *b)?;
+			let n = (b - a).unit()?.perp();
+			let h = n * (p(*c)? - a).dot(n);
+			Shape::Polygon(vec![a, b, b + h, a + h])
+		}
+		Def::Polygon(v) => Shape::Polygon(v.iter().map(|&i| p(i)).collect::<Option<_>>()?),
+		Def::RegularPolygon { centre, vertex, sides } => {
+			let (c, v) = two(*centre, *vertex)?;
+			let n = (*sides).max(3);
+			Shape::Polygon((0..n).map(|k| v.rotate(c, TAU * f64::from(k) / f64::from(n))).collect())
+		}
+	})
+}
+
+#[cfg(test)]
+mod tests;

@@ -833,6 +833,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nspire-geo"
+version = "0.1.0"
+
+[[package]]
 name = "nspire-link"
 version = "0.1.0"
 dependencies = [
