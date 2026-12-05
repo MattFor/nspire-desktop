@@ -146,6 +146,13 @@ pub fn find(id: &str) -> Option<&'static Dialog> {
 	DIALOGS.iter().find(|d| d.id == id)
 }
 
+/// The dialog of a Catalog entry with a wizard, for Wizards On: its inserted text (`normCdf(`, `χ²GOF `,
+/// `chi2GOF `).
+pub fn for_catalog(insert: &str) -> Option<&'static Dialog> {
+	let name = insert.trim_end_matches(['(', ' ']);
+	find(name).or_else(|| DIALOGS.iter().find(|d| d.command.trim_end_matches(['(', ' ']) == name))
+}
+
 impl Dialog {
 	/// The method and the count the stages chose (`stages` in stage order); without such a stage, `None`.
 	fn chosen(&self, stages: &[i32]) -> (Option<i32>, Option<i32>) {
@@ -1080,5 +1087,102 @@ mod tests {
 			let c = d.command(&stages, &v).unwrap();
 			assert!(nspire_math::parse(&c).is_ok(), "{}: {c}", d.id);
 		}
+	}
+
+	/// A value TI accepts in a field, by its label.
+	fn sample(label: &str, kind: Kind, default: &str, k: usize) -> String {
+		let lists = ["a", "b", "c", "d"];
+		match kind {
+			Kind::Choice(c) => c[0].1.to_string(),
+			Kind::List if label.starts_with("Group") => ["{5,3,1.2}", "{6,4,1.5}"][k % 2].into(),
+			// One x value per independent variable; the dialogs below are run with one.
+			Kind::List if label == "X Values List:" => "{3}".into(),
+			Kind::List
+				if ["Frequency", "Category", "Include"]
+					.iter()
+					.any(|p| label.starts_with(p)) =>
+			{
+				default.into()
+			}
+			Kind::List => lists[k % 4].into(),
+			Kind::Matrix => "m".into(),
+			Kind::RegEqn => "f1".into(),
+			Kind::Note => String::new(),
+			Kind::Value => match label {
+				l if l.contains("Prob") || l.starts_with("P0") => "0.3".into(),
+				"Area:" | "C Level:" => "0.95".into(),
+				l if l.starts_with("Successes") => "3".into(),
+				l if l.starts_with('n') => "20".into(),
+				"Lower Bound:" => "-1".into(),
+				_ if !default.is_empty() => default.into(),
+				_ => "2".into(),
+			},
+		}
+	}
+
+	/// Each dialog's command with sample values, evaluated by the CAS: no error. Needs giac.
+	#[test]
+	fn every_command_evaluates() {
+		use nspire_cas::Cas;
+		if nspire_cas::locate_giac().is_none() {
+			return;
+		}
+		let mut cas = nspire_cas::GiacCas::new();
+		let s = nspire_math::format::DisplaySettings::default();
+		let mut run = |text: &str| {
+			let e = nspire_math::parse(text).map_err(|e| e.to_string())?;
+			cas.evaluate(&e, &s).map(|_| ()).map_err(|e| e.display())
+		};
+		for line in [
+			"a:={1,2,3,4,5,6}",
+			"b:={2,4,5,4,6,7}",
+			"c:={1,3,2,5,4,6}",
+			"d:={3,5,4,6,8,9}",
+			"m:=[[10,20][30,40]]",
+		] {
+			run(line).unwrap();
+		}
+		let mut failed = Vec::new();
+		for d in DIALOGS {
+			let methods = match d.stages.first().map(|s| s.role) {
+				Some(Role::Method(m)) => m.iter().map(|c| c.1).collect(),
+				_ => vec![0],
+			};
+			for method in methods {
+				let mut stages: Vec<i32> = d.stages.iter().map(|s| s.role.choices()[0].1).collect();
+				if let (Some(s), Some(Role::Method(_))) = (stages.first_mut(), d.stages.first().map(|s| s.role)) {
+					*s = method;
+				}
+				let shown = d.shown(&stages);
+				let v: Vec<String> = shown
+					.iter()
+					.enumerate()
+					.map(|(k, f)| sample(&f.label, f.kind, f.default, k))
+					.collect();
+				let c = d.command(&stages, &v).unwrap();
+				if let Err(e) = run(&c) {
+					failed.push(format!("{c}  ->  {e}"));
+				}
+			}
+		}
+		assert!(failed.is_empty(), "{}", failed.join("\n"));
+	}
+
+	#[test]
+	fn catalog_entries_find_their_dialog() {
+		// TI's Catalog inserts with the wizard flag (catalog.tsv), both spellings.
+		for insert in [
+			"normCdf(",
+			"OneVar ",
+			"χ²GOF ",
+			"chi2GOF ",
+			"\u{F021}Test_2Samp ",
+			"invChi2(",
+			"zInterval_1Prop ",
+		] {
+			assert!(for_catalog(insert).is_some(), "{insert}");
+		}
+		assert_eq!(for_catalog("χ²Pdf(").map(|d| d.id), Some("chi2Pdf"));
+		assert!(for_catalog("factor(").is_none());
 	}
 }
