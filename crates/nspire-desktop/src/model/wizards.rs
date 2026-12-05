@@ -181,6 +181,9 @@ pub fn catalog_dialog(insert: &str) -> Option<&'static str> {
 	match insert.trim_end_matches(['(', ' ']) {
 		"ClearAZ" => Some("ClearAZ"),
 		"polyRoots" | "cPolyRoots" => Some("polyRoots"),
+		// The only solve wizards in TI's strings (phoenix/mwiz).
+		"solve" => Some("solveSystem"),
+		"linSolve" => Some("linSolveSystem"),
 		_ => for_catalog(insert).map(|d| d.id),
 	}
 }
@@ -1687,6 +1690,7 @@ mod tests {
 		assert_eq!(for_catalog("χ²Pdf(").map(|d| d.id), Some("chi2Pdf"));
 		assert_eq!(catalog_dialog("cPolyRoots("), Some("polyRoots"));
 		assert_eq!(catalog_dialog("ClearAZ"), Some("ClearAZ"));
+		assert_eq!(catalog_dialog("linSolve("), Some("linSolveSystem"));
 		assert_eq!(catalog_dialog("χ²GOF "), Some("chi2GOF"));
 		assert!(for_catalog("factor(").is_none());
 	}
