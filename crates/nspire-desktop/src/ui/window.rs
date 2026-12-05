@@ -68,6 +68,7 @@ pub struct Inner {
 	connectivity: Cell<bool>,
 	clipboard: RefCell<Vec<Item>>,
 	page_clip: RefCell<Option<nspire_doc::PageClip>>,
+	app_clip: RefCell<Option<nspire_doc::AppClip>>,
 	/// The Page Sorter had the keyboard last: Edit ▸ Cut, Copy, Paste, Rename and Delete act on pages.
 	sorter_focus: Cell<bool>,
 	notebook: gtk::Notebook,
@@ -526,6 +527,7 @@ impl Window {
 			connectivity: Cell::new(true),
 			clipboard: RefCell::new(Vec::new()),
 			page_clip: RefCell::new(None),
+			app_clip: RefCell::new(None),
 			sorter_focus: Cell::new(false),
 			notebook,
 			work,
@@ -644,6 +646,7 @@ impl Window {
 		menu(&[
 			select,
 			section(&[
+				item("Select Application", "win.select-app", Some("<Control>k")),
 				item("Swap Application", "win.swap-app", None),
 				item("Delete Application", "win.delete-app", None),
 				item("Delete Page", "win.delete-page", None),
@@ -974,6 +977,7 @@ impl Window {
 		for &(name, _, layout) in LAYOUTS {
 			self.add_doc_action(name, move |_, t| t.select_layout(layout));
 		}
+		self.add_doc_action("select-app", |_, t| t.select_app());
 		self.add_doc_action("swap-app", |_, t| t.swap_app());
 		self.add_doc_action("delete-app", |_, t| t.delete_app());
 		self.add_doc_action("group", |_, t| t.group());
@@ -1328,6 +1332,16 @@ impl Window {
 			*self.page_clip.borrow_mut() = Some(clip);
 			self.update_actions();
 		}
+	}
+
+	/// The application Ctrl+C copied after Select Application, for Ctrl+V on an empty page of any document.
+	pub fn app_clip(&self) -> Option<nspire_doc::AppClip> {
+		self.app_clip.borrow().clone()
+	}
+
+	/// Keep `app` for Ctrl+V.
+	pub fn set_app_clip(&self, app: nspire_doc::AppClip) {
+		*self.app_clip.borrow_mut() = Some(app);
 	}
 
 	fn paste_page(&self, t: &DocTab) {
@@ -2410,6 +2424,7 @@ impl Window {
 			("copy-page", doc),
 			("paste-page", clip),
 			("rename-problem", editable),
+			("select-app", panes >= 1),
 			("swap-app", editable && panes >= 2),
 			("delete-app", editable && panes >= 1),
 			("group", editable && next_panes.is_some_and(|m| panes + m <= 2)),

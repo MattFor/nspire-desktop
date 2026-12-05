@@ -173,6 +173,7 @@ pub fn set_accels(app: &gtk::Application) {
 		("win.undo", &["<Control>z"]),
 		("win.redo", &["<Control>y"]),
 		("win.insert-page", &["<Control>i"]),
+		("win.select-app", &["<Control>k"]),
 		// TI's Ctrl+Left/Right would take word moves from text fields; the guidebook's alternative.
 		("win.prev-page", &["<Control>Page_Up"]),
 		("win.next-page", &["<Control>Page_Down"]),

@@ -10,7 +10,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use nspire_doc::apps::{App, AppKind, NewApp};
-use nspire_doc::{Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
+use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
 
 use super::window::{WeakWindow, Window};
 use super::{calc, dialogs, graphs, lists, notes, preview, python};
@@ -126,6 +126,8 @@ pub struct TabInner {
 	pending: Cell<Option<Layout>>,
 	/// A divider drag is being stored: the page keeps its views.
 	resizing: Cell<bool>,
+	/// Select Application marked the active application: Ctrl+C copies it.
+	app_selected: Cell<bool>,
 	/// Page Sorter pictures of pages shown before, taken when the page was left; dropped when the page changes.
 	pub(super) thumbs: RefCell<HashMap<PageId, gtk::gdk::Paintable>>,
 	frames: RefCell<Vec<gtk::Frame>>,
@@ -243,6 +245,7 @@ impl DocTab {
 			preview: Cell::new(preview),
 			pending: Cell::new(None),
 			resizing: Cell::new(false),
+			app_selected: Cell::new(false),
 			thumbs: RefCell::default(),
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
@@ -258,15 +261,51 @@ impl DocTab {
 		keys.connect_key_pressed(move |_, key, _, state| {
 			use gtk::gdk::Key;
 			let tab = matches!(key, Key::Tab | Key::ISO_Left_Tab | Key::KP_Tab);
-			match weak.upgrade() {
-				Some(t) if tab && state.contains(gtk::gdk::ModifierType::CONTROL_MASK) => {
+			let ctrl = state.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+			let Some(t) = weak.upgrade() else {
+				return glib::Propagation::Proceed;
+			};
+			let w = t.window();
+			match key {
+				_ if tab && ctrl => {
 					let back = key == Key::ISO_Left_Tab || state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
 					t.cycle_pane(if back { -1 } else { 1 })
 				}
-				_ => glib::Propagation::Proceed,
+				Key::c | Key::C if ctrl && t.app_selected.get() => {
+					if let (Some(w), Some(app)) = (w, t.copy_app()) {
+						w.set_app_clip(app);
+					}
+					glib::Propagation::Stop
+				}
+				// TI pastes a copied application with Ctrl+V on an empty page.
+				Key::v | Key::V if ctrl && t.pane_count() == 0 => {
+					if w.and_then(|w| w.app_clip()).is_some_and(|app| t.paste_app(app)) {
+						glib::Propagation::Stop
+					} else {
+						glib::Propagation::Proceed
+					}
+				}
+				Key::Escape if t.app_selected.get() => {
+					t.unselect_app();
+					glib::Propagation::Stop
+				}
+				Key::Control_L | Key::Control_R | Key::Shift_L | Key::Shift_R => glib::Propagation::Proceed,
+				_ => {
+					t.unselect_app();
+					glib::Propagation::Proceed
+				}
 			}
 		});
 		t.root.add_controller(keys);
+		let click = gtk::GestureClick::new();
+		click.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = t.downgrade();
+		click.connect_pressed(move |_, _, _, _| {
+			if let Some(t) = weak.upgrade() {
+				t.unselect_app();
+			}
+		});
+		t.root.add_controller(click);
 		t.render();
 		t
 	}
@@ -455,6 +494,82 @@ impl DocTab {
 				f.remove_css_class("active-pane");
 			}
 		}
+	}
+
+	/// Edit ▸ Page Layout ▸ Select Application (Ctrl+K): the active application's frame turns dark, and Ctrl+C
+	/// copies the application. A key other than Ctrl+C, or a click, ends the selection.
+	pub fn select_app(&self) {
+		if let Some(f) = self.frames.borrow().get(self.active.get()) {
+			f.add_css_class("selected-app");
+			self.app_selected.set(true);
+		}
+	}
+
+	/// Whether Select Application marked an application.
+	pub fn app_selected(&self) -> bool {
+		self.app_selected.get()
+	}
+
+	fn unselect_app(&self) {
+		if self.app_selected.replace(false) {
+			for f in self.frames.borrow().iter() {
+				f.remove_css_class("selected-app");
+			}
+		}
+	}
+
+	/// The active application with what it needs, for Ctrl+V on an empty page of any open document.
+	pub fn copy_app(&self) -> Option<AppClip> {
+		self.flush();
+		self.doc.borrow().copy_app(self.active_pane()).ok()
+	}
+
+	/// A copied application into the page's next free pane; `false` when the page has none.
+	pub fn paste_app(&self, app: AppClip) -> bool {
+		if self.is_read_only() {
+			return false;
+		}
+		self.flush();
+		let p = self.page.get();
+		let n = self.pane_count();
+		let pane = PaneId {
+			problem: p.problem,
+			page: p.page,
+			pane: n,
+		};
+		let ok = match self.free_slots(n) {
+			Some((layout, slots)) => self.fill_slot(Edit::PasteApp { pane, app }, layout, slots, "Paste"),
+			None if n == 0 => self.apply(Edit::PasteApp { pane, app }),
+			None => false,
+		};
+		self.focus_page();
+		ok
+	}
+
+	/// The pending or stored layout of the current page and its pane count, when it has panes beyond the `n` filled.
+	fn free_slots(&self, n: usize) -> Option<(Layout, usize)> {
+		let (stored, _, _) = self.layout_info();
+		self.pending
+			.get()
+			.or((n > 0).then_some(stored))
+			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)))
+	}
+
+	/// Put an application into the next free pane with `edit`, keeping `layout` of `slots` panes. TI drops the
+	/// applications a card's layout has no slot for, and keeps empty slots.
+	fn fill_slot(&self, edit: Edit, layout: Layout, slots: usize, label: &str) -> bool {
+		let p = self.page.get();
+		let n = self.pane_count();
+		if n + 1 == slots {
+			self.pending.set(None);
+		}
+		let before = self.active.replace(n);
+		let ok = self.transaction(label, vec![edit, Edit::SetLayout { page: p, layout }], None, false);
+		if !ok {
+			self.active.set(before);
+			self.pending.set(Some(layout));
+		}
+		ok
 	}
 
 	/// Whether the frame of pane `pane` is marked as the active application.
@@ -676,6 +791,7 @@ impl DocTab {
 	/// Rebuild the current page's views. What they have not stored yet is lost: page and layout edits flush first.
 	pub fn render(&self) {
 		let page = self.page.get();
+		self.app_selected.set(false);
 		let old = std::mem::take(&mut *self.views.borrow_mut());
 		for v in &old {
 			v.detach();
@@ -907,34 +1023,14 @@ impl DocTab {
 		}
 		self.flush();
 		let p = self.page.get();
-		let (stored, n, _) = self.layout_info();
-		let pending = self
-			.pending
-			.get()
-			.or((n > 0).then_some(stored))
-			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)));
-		if let Some((layout, slots)) = pending {
-			// Into the next empty slot, the layout stored with it: TI drops the applications a card's layout has
-			// no slot for, and keeps empty slots.
-			let edits = vec![
-				Edit::InsertApp {
-					pane: PaneId {
-						problem: p.problem,
-						page: p.page,
-						pane: n,
-					},
-					app,
-				},
-				Edit::SetLayout { page: p, layout },
-			];
-			if n + 1 == slots {
-				self.pending.set(None);
-			}
-			let before = self.active.replace(n);
-			if !self.transaction("Add Application", edits, None, false) {
-				self.active.set(before);
-				self.pending.set(Some(layout));
-			}
+		let n = self.pane_count();
+		if let Some((layout, slots)) = self.free_slots(n) {
+			let pane = PaneId {
+				problem: p.problem,
+				page: p.page,
+				pane: n,
+			};
+			self.fill_slot(Edit::InsertApp { pane, app }, layout, slots, "Add Application");
 			self.focus_page();
 		} else if n == 0 {
 			self.apply(Edit::InsertApp {
@@ -1574,6 +1670,7 @@ fn add_css() {
 		let css = gtk::CssProvider::new();
 		css.load_from_string(
 			"frame.active-pane { border: 2px solid @theme_selected_bg_color; }\n\
+			 frame.selected-app { border: 2px solid @theme_fg_color; }\n\
 			 .calc-selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }",
 		);
 		gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);

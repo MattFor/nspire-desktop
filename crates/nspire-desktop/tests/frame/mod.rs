@@ -659,3 +659,56 @@ pub(super) fn frame_tiles(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)?;
 	Ok(())
 }
+
+pub(super) fn frame_select_app(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "6*7", false)?;
+	focus_main(c)?;
+	check(w.action_enabled("select-app"), || "Select Application disabled".into())?;
+	// Ctrl+K marks the application; a key other than Ctrl+C ends that.
+	c.h.xdotool(&["key", "ctrl+k"])?;
+	c.wait("selected", || t.app_selected())?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("unselected", || !t.app_selected())?;
+	c.h.xdotool(&["key", "ctrl+k"])?;
+	c.wait("selected again", || t.app_selected())?;
+	c.h.pump(200);
+	c.h.shot("frame-select-app.png")?;
+	c.h.xdotool(&["key", "ctrl+c"])?;
+	c.h.pump(200);
+	// Ctrl+I, then Ctrl+V on the empty page: the same Calculator, history included.
+	c.h.xdotool(&["key", "ctrl+i"])?;
+	c.wait("page 1.2", || t.page().page == 1 && t.pane_count() == 0)?;
+	c.h.xdotool(&["key", "ctrl+v"])?;
+	c.wait("pasted", || t.calc_view().is_some())?;
+	let xml = |page| {
+		t.doc
+			.borrow()
+			.pane(nspire_doc::PaneId {
+				problem: 0,
+				page,
+				pane: 0,
+			})
+			.map(|p| p.element().to_xml())
+			.unwrap_or_default()
+	};
+	check(xml(1).contains("6*7") && xml(1) == xml(0), || {
+		format!("{} vs {}", xml(1), xml(0))
+	})?;
+	// Ctrl+V on a page with an application is the view's own paste.
+	c.h.xdotool(&["key", "ctrl+v"])?;
+	c.h.pump(200);
+	check(t.pane_count() == 1, || format!("{} applications", t.pane_count()))?;
+	w.activate("undo");
+	c.wait("paste undone", || t.pane_count() == 0)?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
