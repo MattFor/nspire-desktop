@@ -197,10 +197,27 @@ pub fn show(w: &Window) -> gtk::Window {
 	});
 	grid.attach(&l, 0, 3, 1, 1);
 	grid.attach(&formats, 1, 3, 2, 1);
+	let l = gtk::Label::builder()
+		.label("Math Templates fields:")
+		.xalign(1.0)
+		.build();
+	let fields = gtk::DropDown::from_strings(&["TI-Nspire boxes", "Faint outlines"]);
+	fields.set_widget_name("template-fields");
+	fields.set_selected(u32::from(w.config.borrow().faint_template_fields()));
+	fields.set_halign(gtk::Align::Start);
+	let weak = w.downgrade();
+	fields.connect_selected_notify(move |d| {
+		if let Some(w) = weak.upgrade() {
+			w.config.borrow_mut().set_faint_template_fields(d.selected() == 1);
+			super::mathview::set_faint_fields(d.selected() == 1);
+		}
+	});
+	grid.attach(&l, 0, 4, 1, 1);
+	grid.attach(&fields, 1, 4, 2, 1);
 	let close = gtk::Button::with_label("Close");
 	close.set_halign(gtk::Align::End);
 	close.connect_clicked(super::dialogs::close_window);
-	grid.attach(&close, 2, 4, 1, 1);
+	grid.attach(&close, 2, 5, 1, 1);
 	win.set_child(Some(&grid));
 	win.present();
 	win

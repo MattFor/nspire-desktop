@@ -1355,8 +1355,11 @@ Observed 2026-12-05 in 6.3 **[TI]** and compared with Nspire Desktop in Adwaita-
   `a₁`. Tab and Right both move from the base to the subscript. A letter in the subscript was not tried.
 
 Nspire Desktop draws its own icons from the 2D layout (`nspire_math::layout::layout_icon`): fields of about
-0.54 × 0.7 em with an edge of 0.13 em (2 px at the icon size), bold text, strokes on whole pixels, each template shrunk to fit one cell size. Not done yet: the dashed
-entry-line fields, the `log` and nth-derivative icon forms.
+0.54 × 0.7 em with an edge of 0.13 em (2 px at the icon size), bold text, strokes on whole pixels, each
+template shrunk to fit one cell size. `File > Settings > Preferences...` has `Math Templates fields:` with
+`TI-Nspire boxes` (the default) and `Faint outlines`: the entry line's faint fields the size of a glyph, regular
+text. The change shows at once in the grid and in the keypad's Templates popup. TI has no such setting. Not
+done yet: the dashed entry-line fields, the `log` and nth-derivative icon forms.
 
 #### 12.9.2 The other Utilities sections
 
@@ -1377,15 +1380,16 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   (`_c`, `_Cc`, …); the description shows in the box.
 - **Libraries.** `Refresh Libraries` at the top, then one collapsed button per library: `Current Problem`, then
   the libraries in MyLib (`linalgcas`, `numtheory` on this install).
-- **Symbols.** A grid of 538 cells, 7 to a row: 530 characters and 8 of TI's own icons (U+F100 and up). It
+- **Symbols.** A grid of 543 cells, 7 to a row: 535 characters and 8 of TI's own icons (U+F100 and up). It
   starts with the most used math characters (`π`, `ℯ`, `𝒊`, the EE mark, `∞`, `θ`, `→`, `_`, `▶`, `°`, the
   radian and gradian marks, `'`, `∠`, `=`, `≠`, …). Then come Greek, arrows, shapes, currency, math operators,
   TI's icons, the digits, a blank cell, `A`-`Z`, `a`-`z`, Latin-1 and Latin Extended-A letters, then
-  superscripts, subscripts and punctuation. Some characters show twice (`π`, `θ`, `σ`, `→`, `▶`, `$`, `∠`).
+  superscripts, subscripts and punctuation. Some characters show twice (`π`, `θ`, `σ`, `→`, `▶`, `$`, `∠`, `²`,
+  `⁻¹`, `₁`).
 
 Nspire Desktop now has the wand mark (its own drawing: a stick with a spark), the box under the Catalog, Math
 Operators and Unit Conversions lists and under the Math Templates grid, and lists that scroll on their own. It
-has Symbols with TI's 530 characters in TI's order, without TI's 8 icons. The Math Operators and Unit
+has Symbols with TI's 535 characters in TI's order, without TI's 8 icons. The Math Operators and Unit
 Conversions categories open and close as in TI, all closed at first. Unit Conversions has TI's two buttons
 above its list; the units show only their names, the description shows in the box. Not done: the accordion,
 `Wizards On` and the wizards, the Conversion Assistant (its `Open` button is off), Libraries.

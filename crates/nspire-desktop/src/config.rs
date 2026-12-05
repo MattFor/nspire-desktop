@@ -86,6 +86,18 @@ impl Config {
 		self.save();
 	}
 
+	/// Preferences ▸ Math Templates fields: `true` draws them as faint outlines the size of a glyph, `false`
+	/// (the default) as TI's heavy boxes.
+	pub fn faint_template_fields(&self) -> bool {
+		self.file.boolean(GROUP, "faint-template-fields").unwrap_or(false)
+	}
+
+	/// Set the look of the Math Templates fields.
+	pub fn set_faint_template_fields(&mut self, on: bool) {
+		self.file.set_boolean(GROUP, "faint-template-fields", on);
+		self.save();
+	}
+
 	/// View ▸ Zoom in percent; `None` is Fit, TI's default.
 	pub fn zoom(&self) -> Option<u32> {
 		self.string("zoom").and_then(|z| z.parse().ok())

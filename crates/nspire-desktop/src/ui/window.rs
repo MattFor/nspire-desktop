@@ -237,6 +237,7 @@ impl Window {
 	/// Build the main window.
 	pub fn new(app: &gtk::Application, backend: Arc<dyn Backend>) -> Window {
 		let config = Rc::new(RefCell::new(Config::load()));
+		super::mathview::set_faint_fields(config.borrow().faint_template_fields());
 		let (width, height) = config.borrow().window_size();
 		let win = gtk::ApplicationWindow::builder()
 			.application(app)
@@ -339,6 +340,8 @@ impl Window {
 			Some("keypad"),
 		);
 		let utilities = gtk::Box::new(gtk::Orientation::Vertical, 4);
+		// The pane's overlay scrollbar covers its right edge: keep the grids and boxes clear of it.
+		utilities.set_margin_end(8);
 		utilities.append(&super::mathview::template_palette());
 		utilities.append(&super::mathview::symbol_palette());
 		for bar in super::calc::catalog_bars() {

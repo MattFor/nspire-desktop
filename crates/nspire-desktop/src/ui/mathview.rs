@@ -74,6 +74,8 @@ mod imp {
 		pub scroll: Cell<f64>,
 		/// A palette icon: a fixed cell, the template shrunk to fit and its fields drawn solid.
 		pub icon: Cell<bool>,
+		/// The field look the cached icon layout was made with (`set_faint_fields`).
+		pub faint: Cell<bool>,
 	}
 
 	impl Default for MathEdit {
@@ -85,6 +87,7 @@ mod imp {
 				loaded: RefCell::default(),
 				scroll: Cell::new(0.0),
 				icon: Cell::new(false),
+				faint: Cell::new(false),
 			}
 		}
 	}
@@ -150,7 +153,14 @@ mod imp {
 			if self.icon.get() {
 				let (width, height) = (f64::from(obj.width()), f64::from(obj.height()));
 				let top = (height - l.ascent - l.descent) / 2.0 + l.ascent;
-				draw(obj.upcast_ref(), snapshot, &l, (width - l.width) / 2.0, top, true);
+				draw(
+					obj.upcast_ref(),
+					snapshot,
+					&l,
+					(width - l.width) / 2.0,
+					top,
+					!self.faint.get(),
+				);
 				return;
 			}
 			let editor = self.editor.borrow();
@@ -277,10 +287,10 @@ fn font_px(w: &gtk::Widget) -> f64 {
 	if px > 1.0 { px * 1.15 } else { 16.0 }
 }
 
-/// Width and height of a palette icon's cell.
+/// Width and height of a palette icon's cell: 7 of them fit the Toolbox with room for its scrollbar.
 fn icon_cell(w: &gtk::Widget) -> (f64, f64) {
 	let px = font_px(w);
-	((px * 3.0).round(), (px * 2.6).round())
+	((px * 2.8).round(), (px * 2.6).round())
 }
 
 fn text_layout(w: &gtk::Widget, text: &str, style: TextStyle, size: f64, bold: bool) -> pango::Layout {
@@ -440,23 +450,34 @@ impl MathEdit {
 	}
 
 	fn layout(&self) -> Layout {
-		if let Some(l) = self.imp().layout.borrow().as_ref() {
+		let faint = FAINT_FIELDS.get();
+		let stale = self.imp().icon.get() && self.imp().faint.get() != faint;
+		if let Some(l) = self.imp().layout.borrow().as_ref().filter(|_| !stale) {
 			return l.clone();
 		}
 		let w: &gtk::Widget = self.upcast_ref();
 		let row = self.imp().editor.borrow().row().clone();
 		let l = if self.imp().icon.get() {
+			self.imp().faint.set(faint);
+			// The earlier look: the entry line's faint fields and regular text.
+			let lay = |size| {
+				if faint {
+					nspire_math::layout::layout_edit(&row, &Metrics(w, false), size)
+				} else {
+					nspire_math::layout::layout_icon(&row, &Metrics(w, true), size)
+				}
+			};
 			// Lay a large template out again at a smaller size until it fits the cell.
 			let (cw, ch) = icon_cell(w);
 			let mut size = font_px(w) * 1.1;
-			let mut l = nspire_math::layout::layout_icon(&row, &Metrics(w, true), size);
+			let mut l = lay(size);
 			for _ in 0..3 {
 				let fit = ((cw - 2.0 * PAD) / l.width).min((ch - 2.0 * PAD) / (l.ascent + l.descent));
 				if fit >= 1.0 {
 					break;
 				}
 				size *= fit * 0.98;
-				l = nspire_math::layout::layout_icon(&row, &Metrics(w, true), size);
+				l = lay(size);
 			}
 			l
 		} else {
@@ -780,6 +801,30 @@ pub fn symbol_palette() -> gtk::Widget {
 		.child(&content)
 		.build()
 		.upcast()
+}
+
+thread_local! {
+	static FAINT_FIELDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Preferences ▸ Math Templates fields: TI's heavy boxes (`false`, the default) or the earlier faint outlines the
+/// size of a glyph. Every template icon shown redraws at once; hidden ones when they next draw.
+pub fn set_faint_fields(on: bool) {
+	fn redraw(w: &gtk::Widget) {
+		if w.downcast_ref::<MathEdit>().is_some_and(|e| e.imp().icon.get()) {
+			w.queue_draw();
+		}
+		let mut c = w.first_child();
+		while let Some(ch) = c {
+			redraw(&ch);
+			c = ch.next_sibling();
+		}
+	}
+	if FAINT_FIELDS.replace(on) != on {
+		for w in gtk::Window::list_toplevels() {
+			redraw(&w);
+		}
+	}
 }
 
 /// The box under a Utilities list that shows the selected entry's name or syntax, named `name`.

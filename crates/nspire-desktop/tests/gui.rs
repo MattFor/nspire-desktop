@@ -3991,6 +3991,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("utilities_catalog", utilities::utilities_catalog),
 		("utilities_symbols", utilities::utilities_symbols),
 		("utilities_categories", utilities::utilities_categories),
+		("utilities_template_fields", utilities::utilities_template_fields),
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
 		("qa_hostile_documents", qa::hostile_documents),

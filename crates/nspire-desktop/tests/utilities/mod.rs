@@ -121,6 +121,16 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	row("catalog-ANOVA")?.grab_focus();
 	c.h.pump(200);
 	check(help.text().starts_with("ANOVA List1"), || help.text().to_string())?;
+	c.h.pump(200);
+	// The Toolbox now scrolls: its scrollbar covers the right 8 px, the 7th template stays clear of it.
+	let pane = root_scroller(&named("template-6")?).ok_or("Toolbox pane")?;
+	let right = named("template-6")?
+		.compute_bounds(&pane)
+		.map(|b| f64::from(b.x() + b.width()))
+		.ok_or("template 6 not shown")?;
+	check(right <= f64::from(pane.width()) - 8.0, || {
+		format!("template 6 ends at {right} in a {} px pane", pane.width())
+	})?;
 	c.h.shot("utilities-catalog.png")?;
 	// The Math Templates box names the selected template.
 	let grid = named("template-21")?
@@ -254,6 +264,103 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 	check(!lcm.is_child_visible(), || "Number did not close".into())?;
 	ops.set_expanded(false);
 	units.set_expanded(false);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// How much a widget draws: the sum of its pixels' alpha (its background is clear, so this is its ink).
+fn ink(w: &gtk::Widget) -> Result<u64, String> {
+	let paintable = gtk::WidgetPaintable::new(Some(w));
+	let snapshot = gtk::Snapshot::new();
+	paintable.snapshot(&snapshot, f64::from(w.width()), f64::from(w.height()));
+	let node = snapshot.to_node().ok_or("nothing drawn")?;
+	let renderer = w.native().and_then(|n| n.renderer()).ok_or("no renderer")?;
+	let mut d = gtk::gdk::TextureDownloader::new(&renderer.render_texture(&node, None));
+	d.set_format(gtk::gdk::MemoryFormat::R8g8b8a8);
+	let (bytes, _) = d.download_bytes();
+	Ok(bytes.iter().skip(3).step_by(4).map(|&a| u64::from(a)).sum())
+}
+
+/// The outermost scrolled pane around `w`.
+fn root_scroller(w: &gtk::Widget) -> Option<gtk::Widget> {
+	let mut found = None;
+	let mut p = w.parent();
+	while let Some(x) = p {
+		if x.is::<gtk::ScrolledWindow>() {
+			found = Some(x.clone());
+		}
+		p = x.parent();
+	}
+	found
+}
+
+/// The template icon in `w` (it or a descendant).
+fn icon_in(w: &gtk::Widget) -> Option<gtk::Widget> {
+	if w.has_css_class("template-icon") {
+		return Some(w.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(i) = icon_in(&ch) {
+			return Some(i);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+/// Preferences ▸ Math Templates fields switches TI's heavy boxes and the earlier faint outlines both ways, at
+/// once, in the Utilities grid and in the keypad's Templates popup.
+pub fn utilities_template_fields(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.show_toolbox("utilities");
+	c.h.pump(300);
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	let cell = find_named(root, "template-0")
+		.and_then(|c| c.downcast::<gtk::FlowBoxChild>().ok())
+		.and_then(|c| c.child())
+		.ok_or("template 0")?;
+	let grid_ti = ink(&cell)?;
+	w.activate("preferences");
+	let (prefs, _) = c.h.dialog("Preferences", 5)?;
+	let fields = find_named(prefs.upcast_ref(), "template-fields")
+		.and_downcast::<gtk::DropDown>()
+		.ok_or("Math Templates fields setting")?;
+	check(fields.selected() == 0, || "TI's boxes are not the default".into())?;
+	fields.set_selected(1);
+	c.h.pump(200);
+	let grid_faint = ink(&cell)?;
+	check(grid_faint * 4 < grid_ti * 3, || {
+		format!("grid ink: TI {grid_ti}, faint {grid_faint}")
+	})?;
+	c.h.shot("utilities-template-fields-faint.png")?;
+	// The keypad's Templates popup follows the setting while it is open.
+	w.activate("show-keypad");
+	let key = |id: &str| w.keypad.key(id).ok_or_else(|| format!("key {id}"));
+	key("template")?.emit_clicked();
+	c.h.pump(300);
+	let popup = w
+		.keypad
+		.popup_entry(0)
+		.and_then(|e| icon_in(&e))
+		.ok_or("popup entry 0")?;
+	let popup_faint = ink(&popup)?;
+	fields.set_selected(0);
+	c.h.pump(200);
+	let popup_ti = ink(&popup)?;
+	check(popup_faint * 4 < popup_ti * 3, || {
+		format!("popup ink: TI {popup_ti}, faint {popup_faint}")
+	})?;
+	key("esc")?.emit_clicked();
+	w.show_toolbox("utilities");
+	c.h.pump(200);
+	check(ink(&cell)? == grid_ti, || "TI's boxes did not come back".into())?;
+	prefs.close();
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
