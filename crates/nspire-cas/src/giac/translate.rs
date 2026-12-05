@@ -379,7 +379,12 @@ impl<'a> Translator<'a> {
 			&mut |c| branches |= matches!(c, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("when") || name.eq_ignore_ascii_case("piecewise")),
 		);
 		let sub = format!("subst({body},[{}])", subs.join(","));
-		Ok(if branches { format!("eval({sub})") } else { sub })
+		// TI simplifies after substituting (√(3)^3-2*√(3) is √(3)); sb__ keeps the shorter form.
+		Ok(if branches {
+			format!("sb__(eval({sub}))")
+		} else {
+			format!("sb__({sub})")
+		})
 	}
 
 	/// A TI function call.
@@ -497,6 +502,8 @@ impl<'a> Translator<'a> {
 				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
 			}
 			"factor" if matches!(args.first(), Some(MathNode::Number(_))) && n == 1 => format!("ifactor({})", a[0]),
+			// Without a variable TI factors over the rationals: x^2-3 stays (collect does not bring in √3).
+			"factor" if n == 1 => format!("collect({})", a[0]),
 			"expand" if n == 2 => format!("ex__({},{})", a[0], a[1]),
 			// A matrix gives the maximum (minimum) of each column.
 			"max" | "min" if n == 1 => format!("mx__({},{})", a[0], u8::from(lower == "min")),
@@ -597,7 +604,35 @@ impl<'a> Translator<'a> {
 			"real" => format!("re({all})"),
 			"imag" => format!("im({all})"),
 			"angle" => self.trig_result(format!("arg({all})")),
+			// TI multiplies out nCr(z,k) and nPr(z,k) for a whole k: z*(z-1)*(z-2), 1/((z+1)*(z+2)) for k<0.
+			"ncr"
+				if n == 2
+					&& !matches!(args[0], MathNode::Number(_))
+					&& let Some(k) = small_int(&args[1])
+					&& (1..=30).contains(&k) =>
+			{
+				let z = &a[0];
+				let p = (0..k).map(|j| format!("(({z})-{j})")).collect::<Vec<_>>().join("*");
+				format!("({p})/factorial({k})")
+			}
 			"ncr" => format!("comb({all})"),
+			"npr"
+				if n == 2
+					&& !matches!(args[0], MathNode::Number(_))
+					&& let Some(k) = small_int(&args[1])
+					&& k != 0
+					&& k.abs() <= 30 =>
+			{
+				let z = &a[0];
+				if k > 0 {
+					(0..k).map(|j| format!("(({z})-{j})")).collect::<Vec<_>>().join("*")
+				} else {
+					format!(
+						"1/({})",
+						(1..=-k).map(|j| format!("(({z})+{j})")).collect::<Vec<_>>().join("*")
+					)
+				}
+			}
 			"npr" => format!("perm({all})"),
 			"norm" => format!("frobenius_norm({all})"),
 			"identity" => format!("idn({all})"),
@@ -872,6 +907,16 @@ fn collect_and<'n>(n: &'n MathNode, out: &mut Vec<&'n MathNode>) {
 	}
 }
 
+/// A whole number written in the input (`3`, `-3`).
+fn small_int(n: &MathNode) -> Option<i64> {
+	use num_traits::ToPrimitive;
+	match n {
+		MathNode::Number(Number::Integer(v)) => v.to_i64(),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => small_int(arg).map(|v| -v),
+		_ => None,
+	}
+}
+
 /// Giac spells a few TI-89 names with other capitals.
 fn giac_case(lower: &str) -> String {
 	match lower {
@@ -999,6 +1044,6 @@ mod tests {
 		assert_eq!(tx("\"a\""), "\"a\"");
 		assert_eq!(tx("@i"), "(sqrt(-1))");
 		assert_eq!(tx("log(x)"), "log10(tZx)");
-		assert!(tx("d(x^3,x,3)|x=3").starts_with("subst(diff("));
+		assert!(tx("d(x^3,x,3)|x=3").starts_with("sb__(subst(diff("));
 	}
 }

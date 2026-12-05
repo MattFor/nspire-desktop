@@ -491,9 +491,9 @@ fn domain_guesses_and_tolerances() {
 			("solve(x^2+y^2=4 and y=x^3,{x=1,y})", "x=1.17422 and y=1.61901"),
 			("zeros({x^2+y^2-4,y-x^3},{x=1,y})", "[1.17422,1.61901]"),
 			("solve(x^3=x+1,x=1)", "x=1.32472"),
-			// det sets elements under the tolerance to 0 when the matrix has a decimal.
+			// det sets elements under the tolerance to 0 when the matrix has a decimal; a 0 after that is exact.
 			("det([[1.E15,1][0,1]],0.1)", "1.E15"),
-			("det([[1.E15,1][0,1]])", "0."),
+			("det([[1.E15,1][0,1]])", "0"),
 			("g.a:=1", "1"),
 			("g.b:=2", "2"),
 			("h:=3", "3"),
@@ -544,6 +544,44 @@ fn series_order_eigenvectors_and_platform() {
 			("w2", "{}"),
 			// TI 6.3 has no comden.
 			("comden(1/x+1/y)", "comden(1/x+1/y)"),
+		],
+	);
+}
+
+#[test]
+fn factor_substitution_and_permutations() {
+	if !giac() {
+		return;
+	}
+	// TI's answers (reference guide and oracle session of 2026-12-05).
+	session(
+		&DisplaySettings::default(),
+		&[
+			// factor without a variable stays over the rationals; a whole number gives its primes.
+			("factor(x^2-3)", "x^2-3"),
+			("factor(x^2-4)", "(x-2)*(x+2)"),
+			("factor(152417172689)", "123457*1234577"),
+			// nCr and nPr of a whole k multiply out, factors of one variable by their constant.
+			("nCr(z,3)", "(z*(z-2)*(z-1))/6"),
+			("nPr(z,3)", "z*(z-2)*(z-1)"),
+			("nPr(z,-3)", "1/((z+1)*(z+2)*(z+3))"),
+			("factor(x^3-x^2-4*x+4)", "(x-2)*(x-1)*(x+2)"),
+			// A substitution is simplified.
+			("x^3-2*x+7→f(x)", "Done"),
+			("f(x)|x=√(3)", "√(3)+7"),
+			// At ∞ series stops at 1/x^order.
+			("series(1/(1-x),x,3,∞)", "-1/x-1/x^2-1/x^3"),
+			("series(@e^(1/x),x,2,∞)", "1+1/x+1/(2*x^2)"),
+			// zeros of a system lists the rows in the reverse of solve's order.
+			("zeros({x^2-1,y-x},{x,y})", "[[1,1][-1,-1]]"),
+			(
+				"zeros({x^2+y^2-r^2,x-y},{x,y})",
+				"[[-√(2)*r/2,-√(2)*r/2][√(2)*r/2,√(2)*r/2]]",
+			),
+			(
+				"solve(x^2+y^2=r^2 and x=y,{x,y})",
+				"x=√(2)*r/2 and y=√(2)*r/2 or x=-√(2)*r/2 and y=-√(2)*r/2",
+			),
 		],
 	);
 }

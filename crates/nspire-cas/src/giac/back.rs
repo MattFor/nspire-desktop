@@ -483,6 +483,35 @@ impl Back<'_> {
 	}
 
 	fn product(&self, args: &[Tree], d: u32) -> Res {
+		// Giac multiplies whole numbers itself, so a product of them is ifactor's: TI writes -2^2*3.
+		let base = |a: &Tree| match a {
+			Tree::Op(n, x) if n == "^" => match x.as_slice() {
+				[Tree::Int(b), Tree::Int(_)] if b.is_positive() => Some(b.clone()),
+				_ => None,
+			},
+			Tree::Int(v) if v.is_positive() => Some(v.clone()),
+			_ => None,
+		};
+		let mut negative = false;
+		let mut primes = Vec::new();
+		for a in args {
+			match a {
+				Tree::Op(n, x) if n == "-" && x.len() == 1 && base(&x[0]).is_some() => {
+					negative = !negative;
+					primes.push(&x[0]);
+				}
+				a if base(a).is_some() => primes.push(a),
+				_ => break,
+			}
+		}
+		if args.len() > 1 && primes.len() == args.len() {
+			primes.sort_by_key(|a| base(a));
+			let mut product = self.convert(primes[0], d)?;
+			for a in &primes[1..] {
+				product = MathNode::binary(BinaryOp::Mul, product, self.convert(a, d)?);
+			}
+			return Ok(if negative { MathNode::negate(product) } else { product });
+		}
 		let mut f = Factors {
 			num_coef: BigInt::one(),
 			den_coef: BigInt::one(),
@@ -667,11 +696,27 @@ impl Back<'_> {
 /// TI's order of the factors of a product (oracle runs): constants first, then by the first variable a factor
 /// contains (`cos(θ)*r`, `a*sin(b)`, `sin(a)*b`, `ℯ^x*y`); a variable or its power before `ℯ^…`, and that before
 /// other functions of the same variable (`x*ln(x)`, `ℯ^x*sin(x)`). Equal keys keep Giac's order.
-fn factor_key(n: &MathNode) -> (u8, Option<(u8, String)>, u8) {
+type FactorKey = (u8, Option<(u8, String)>, u8, (u8, i64));
+
+fn factor_key(n: &MathNode) -> FactorKey {
 	// Arbitrary constants lead (𝑛1*π, 𝑐1*x).
 	if matches!(n, MathNode::Symbol(s) if is_arbitrary(s)) {
-		return (0, None, 0);
+		return (0, None, 0, (0, 0));
 	}
+	// Among factors of one variable: x, then x+c by c ascending (z*(z-2)*(z-1), (x-2)*(x-1)*(x+2)), then the rest.
+	let constant = |c: &MathNode| match c {
+		MathNode::Number(Number::Integer(v)) => i64::try_from(v.clone()).ok(),
+		_ => None,
+	};
+	let linear = match n {
+		MathNode::Symbol(_) => (0, 0),
+		MathNode::Binary { op, lhs, rhs } if matches!(lhs.as_ref(), MathNode::Symbol(_)) => match (op, constant(rhs)) {
+			(BinaryOp::Add, Some(c)) => (1, c),
+			(BinaryOp::Sub, Some(c)) => (1, -c),
+			_ => (2, 0),
+		},
+		_ => (2, 0),
+	};
 	let mut vars = Vec::new();
 	variables(n, &mut vars);
 	let first = vars.into_iter().min();
@@ -691,7 +736,7 @@ fn factor_key(n: &MathNode) -> (u8, Option<(u8, String)>, u8) {
 		} if first.is_none() => 1,
 		_ => 0,
 	};
-	(1 + u8::from(first.is_some()), first, kind)
+	(1 + u8::from(first.is_some()), first, kind, linear)
 }
 
 /// TI's arbitrary constants 𝑐1, 𝑛1 (or one still to be numbered).

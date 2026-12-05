@@ -72,12 +72,12 @@ software):
 | Study prototype (translator → Giac TI mode, run C) | 36.4 %     | 15.7 %                  | 25.9 %    | 8.0 %     | 14.0 %    |
 | This crate, first working pipeline                 | 46.0 %     | 1.2 %¹                  | 35.5 %    | 8.7 %     | 8.5 %     |
 | This crate, round 1                                | 74.3 %     | 9.8 %                   | 10.4 %    | 2.7 %     | 2.8 %     |
-| **This crate, now** (Giac 2.0.0-21)                | **86.3 %** | **9.1 %**               | **3.3 %** | **0.7 %** | **0.7 %** |
+| **This crate, now** (Giac 2.0.0-21)                | **87.0 %** | **8.3 %**               | **3.3 %** | **0.7 %** | **0.7 %** |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-**Identical or right value: 95.3 %** of the reference guide (2026-12-05). The TI oracle set (439 rows since
-2026-12-05): **96.1 % identical, 98.9 % identical or right value**. Its 76 rows of 2026-12-05 cover commands with
+**Identical or right value: 95.3 %** of the reference guide (2026-12-05). The TI oracle set (476 rows since
+2026-12-05): **96.2 % identical, 98.9 % identical or right value**. Its 113 rows of 2026-12-05 cover commands with
 no guide example (`eigVl`, `eigVc`, `interpolate`, `rk23`, `getPlatform`, `warnCodes`, `▶sin`, `▶cos`) and
 `domain`, `series` and the inverse hyperbolic functions. Its 98 rows of 2026-11-28 cover the statistics commands
 without a guide example, `corrMat`, unit arithmetic (`5_m+30_cm`), and relations TI leaves unevaluated (`x≠2`,
@@ -98,8 +98,9 @@ unevaluated, the order of factors and terms (`cos(θ)*r`, `ℯ^x*sin(x)`, `cos(x
 for `ln` of a list (the guide's "Non-real calculation" is outdated), `▶DMS` without zero seconds, `sinh⁻¹(3)`
 and `csch⁻¹(1)` kept as `sinh⁻¹(…)`, `sinh⁻¹(x)` kept, `domain` with the excluded points first
 (`x≠4 and 0≤x<∞`), series in ascending powers, `series` of an undefined function left as entered with its
-point, `eigVc` signs from LAPACK's Schur rotation, `getPlatform()` = `"dt"`, no `comden` in TI 6.3 (the guide's
-example is outdated).
+point, `series` at ∞ up to 1/x^order, `zeros` of a system in the reverse of `solve`'s order, an exact `0` from
+`det` after its tolerance, `eigVc` signs from LAPACK's Schur rotation, `getPlatform()` = `"dt"`, no `comden` in
+TI 6.3 (the guide's example is outdated).
 
 **What Giac cannot reach, and why:**
 
@@ -130,7 +131,7 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
 - Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
-- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (85.5 %) or
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (86.5 %) or
   `MIN_ORACLE_IDENTICAL_PERCENT` (95.0 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 

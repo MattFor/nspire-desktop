@@ -472,6 +472,8 @@ impl GiacCas {
 			&& !contains_list(n)
 			&& !matrix_per_element(n)
 			&& top.as_deref() != Some("exact")
+			// det of numbers is approximate already; TI's 0 after its tolerance is exact.
+			&& !(top.as_deref() == Some("det") && free_names(n).is_empty())
 		{
 			code = format!("ap__({code})");
 		}
@@ -605,6 +607,11 @@ impl GiacCas {
 						a.0.total_cmp(&b.0)
 					}
 				});
+				// At ∞ Giac gives terms past the order; TI stops at 1/x^order (oracle).
+				if infinite && let Some(MathNode::Number(nspire_math::Number::Integer(order))) = args.get(2) {
+					let order = order.to_string().parse::<f64>().unwrap_or(f64::INFINITY);
+					keyed.retain(|(k, _)| -k <= order + 1e-6);
+				}
 				// At ∞ Giac writes c*(1/x)^k; TI writes c/x^k.
 				let mut ordered: Vec<_> = keyed
 					.into_iter()
@@ -681,33 +688,24 @@ impl GiacCas {
 						.collect();
 				}
 			}
-			let mut approx = *s;
-			approx.calculation = CalculationMode::Approximate;
-			let key = |r: &Vec<MathNode>| -> Option<Vec<f64>> {
-				r.iter()
-					.map(|e| {
-						let e = free_names(e)
-							.iter()
-							.fold(e.clone(), |e, name| substitute(&e, name, &MathNode::int(1)));
-						match evaluate(&e, &nspire_math::eval::NoEnvironment, &approx) {
-							Ok(Value::Number(v)) => Some(v.to_f64()),
-							_ => None,
-						}
-					})
-					.collect()
-			};
-			if top.as_deref() == Some("zeros")
-				&& let Some(keys) = rows.iter().map(key).collect::<Option<Vec<_>>>()
-			{
-				let mut keyed: Vec<_> = keys.into_iter().zip(rows).collect();
-				keyed.sort_by(|a, b| {
-					a.0.iter()
-						.zip(&b.0)
-						.map(|(x, y)| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal))
-						.find(|o| o.is_ne())
-						.unwrap_or(std::cmp::Ordering::Equal)
-				});
-				rows = keyed.into_iter().map(|(_, r)| r).collect();
+			// TI's zeros lists the rows in the reverse of solve's order (oracle): solve sorts numeric
+			// alternatives by the first variable and keeps the engine's order otherwise.
+			if top.as_deref() == Some("zeros") {
+				let mut approx = *s;
+				approx.calculation = CalculationMode::Approximate;
+				let key = |r: &Vec<MathNode>| match r
+					.first()
+					.map(|e| evaluate(e, &nspire_math::eval::NoEnvironment, &approx))
+				{
+					Some(Ok(Value::Number(v))) => Some(v.to_f64()),
+					_ => None,
+				};
+				if let Some(keys) = rows.iter().map(key).collect::<Option<Vec<_>>>() {
+					let mut keyed: Vec<_> = keys.into_iter().zip(rows).collect();
+					keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+					rows = keyed.into_iter().map(|(_, r)| r).collect();
+				}
+				rows.reverse();
 			}
 			result = MathNode::Matrix(rows);
 		}
