@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+mod qa;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -3887,7 +3888,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 49] = [
+	let list: &[(&'static str, Test)] = &[
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -3940,6 +3941,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_notes_chem_box", editor_notes_chem_box),
 		("editor_notes_actions", editor_notes_actions),
 		("editor_corpus", editor_corpus),
+		("qa_ti_characters", qa::ti_characters),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var("NSPIRE_GUI_ONLY").ok();

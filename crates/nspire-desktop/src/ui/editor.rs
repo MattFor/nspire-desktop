@@ -1357,6 +1357,7 @@ fn calc_menu(items: &[crate::model::calcmenu::Item], insert: &str) -> gio::Menu 
 			Item::Action(label, action) => gio::MenuItem::new(Some(label), Some(&format!("win.{action}"))),
 			Item::Off(label) => gio::MenuItem::new(Some(label), Some("win.unavailable")),
 		};
+		item.set_label(Some(&nspire_math::chars::to_unicode(i.label())));
 		item.set_attribute_value("key", Some(&key(n).to_string().to_variant()));
 		n += 1;
 		section.append_item(&item);

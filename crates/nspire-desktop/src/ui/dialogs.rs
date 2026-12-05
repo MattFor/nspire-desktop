@@ -73,11 +73,12 @@ pub async fn ask(
 		bar.append(&b);
 		if i == default {
 			win.set_default_widget(Some(&b));
-			b.grab_focus();
 		}
 	}
 	body.append(&bar);
 	win.set_child(Some(&body));
+	// Else the selectable message takes the focus and shows all its text selected.
+	GtkWindowExt::set_focus(&win, GtkWindowExt::default_widget(&win).as_ref());
 	let close_tx = tx.clone();
 	win.connect_close_request(move |_| {
 		let _ = close_tx.try_send(None);

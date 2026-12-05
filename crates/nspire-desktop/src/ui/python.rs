@@ -755,7 +755,8 @@ fn colour_tags(buffer: &gtk::TextBuffer) {
 		gtk::TextTag::builder()
 			.name("py-field")
 			.background("#d3d7cf")
-			.foreground("#888a85")
+			// The field is a private-use character: a font that has a glyph there draws an icon, so hide it.
+			.foreground("#d3d7cf")
 			.build(),
 	] {
 		table.add(&tag);

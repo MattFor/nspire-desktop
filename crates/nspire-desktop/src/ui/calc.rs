@@ -101,9 +101,17 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 		let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
 		line.set_margin_start(if category.is_empty() { 4 } else { 16 + 12 * level });
 		line.set_margin_end(8);
-		line.append(&gtk::Label::builder().label(&r.name).xalign(0.0).hexpand(true).build());
+		// TI's private-use characters (ℯ, 𝒊, ᴇ, …) have no glyph in ordinary fonts.
+		let shown = nspire_math::chars::to_unicode;
+		line.append(
+			&gtk::Label::builder()
+				.label(shown(&r.name))
+				.xalign(0.0)
+				.hexpand(true)
+				.build(),
+		);
 		if describe && let Some(d) = r.syntax.lines().next().filter(|d| *d != r.name) {
-			let description = gtk::Label::new(Some(d));
+			let description = gtk::Label::new(Some(&shown(d)));
 			description.add_css_class("dim-label");
 			// Long descriptions end in … rather than widening the row past the pane.
 			description.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -115,7 +123,7 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 			.build();
 		row.set_widget_name(&format!("{prefix}{}", r.name));
 		if !r.syntax.is_empty() {
-			row.set_tooltip_text(Some(&r.syntax));
+			row.set_tooltip_text(Some(&shown(&r.syntax)));
 		}
 		list.append(&row);
 		inserts.push(Some(r.insert).filter(|i| !i.is_empty()));

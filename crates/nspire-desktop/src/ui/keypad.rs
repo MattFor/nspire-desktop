@@ -710,7 +710,7 @@ impl Keypad {
 						Some(k) => format!("{k}  {}{arrow}", item.label),
 						None => format!("{}{arrow}", item.label),
 					};
-					let l = gtk::Label::new(Some(&text));
+					let l = gtk::Label::new(Some(&nspire_math::chars::to_unicode(&text)));
 					l.set_xalign(if o.cols == 1 { 0.0 } else { 0.5 });
 					l.upcast()
 				}

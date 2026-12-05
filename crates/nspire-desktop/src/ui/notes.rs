@@ -542,6 +542,8 @@ impl NotesView {
 		entry.add_css_class("flat");
 		entry.update_property(&[gtk::accessible::Property::Label("Math Box")]);
 		let result = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		// A result drawn from the top of a taller box sat above the input.
+		result.set_valign(gtk::Align::Center);
 		let b = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		b.add_css_class("math-box");
 		if !active {
