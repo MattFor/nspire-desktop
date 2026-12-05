@@ -175,6 +175,29 @@ fn redefine_hide_and_window() {
 }
 
 #[test]
+fn entry_line_shown_or_hidden_is_saved() {
+	let mut doc = Document::new(NewApp::Graphs);
+	assert!(graphs(&doc).entry_line, "a new page shows the entry line");
+	let saved = doc.save().expect("saves");
+	let set = |doc: &mut Document, shown| {
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::SetEntryLine(shown),
+		})
+		.expect("set");
+	};
+	set(&mut doc, false);
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert!(!graphs(&back).entry_line);
+	assert!(problem_xml(&doc).contains("<gg:ToolGrapher><gg:vis>0</gg:vis>"));
+	set(&mut doc, true);
+	assert!(graphs(&doc).entry_line);
+	doc.undo();
+	doc.undo();
+	assert_eq!(doc.save().expect("saves"), saved);
+}
+
+#[test]
 fn page_is_added_next_to_other_applications() {
 	let mut doc = Document::new(NewApp::Calculator);
 	doc.apply(Edit::AddPage {

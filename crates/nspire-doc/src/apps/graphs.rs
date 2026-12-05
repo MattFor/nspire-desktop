@@ -96,6 +96,8 @@ pub enum GraphsEdit {
 	},
 	/// Sets the window (Window Settings, the Zoom items, panning).
 	SetWindow(Window),
+	/// Shows or hides the entry line (`ToolGrapher/vis`).
+	SetEntryLine(bool),
 }
 
 /// A number as TI writes it in the construction: at most 13 decimals, U+2212 for minus.
@@ -316,6 +318,15 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			}
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			set_window(w, ns, win)
+		}
+		GraphsEdit::SetEntryLine(shown) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			let tool = child_mut(w, ns, "fig")
+				.and_then(|f| child_mut(f, ns, "tool"))
+				.and_then(|t| child_mut(t, ns, "ToolGrapher"))
+				.ok_or_else(|| structure("Graphs page without gg:tool/gg:ToolGrapher"))?;
+			set_child_text(tool, ns, "vis", if shown { "1" } else { "0" }, &[]);
+			Ok(())
 		}
 	}
 }

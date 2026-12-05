@@ -108,6 +108,32 @@ pub fn ticks(min: f64, max: f64, step: f64) -> Vec<f64> {
 	(first..=last).map(|k| k as f64 * step).collect()
 }
 
+/// A TI colour `0xRRGGBB` as a page draws it: unchanged on a light page; on a dark one mixed towards white until
+/// it has 3:1 contrast with a #242424 page (WCAG's minimum for graphics; darker pages get more). TI's blue has
+/// 2.3:1 on near black. The document keeps TI's value.
+pub fn page_colour(rgb: u32, dark: bool) -> u32 {
+	// Relative luminance of #242424.
+	const PAGE: f64 = 0.0176;
+	let linear = |v: f64| {
+		if v <= 0.040_45 {
+			v / 12.92
+		} else {
+			((v + 0.055) / 1.055).powf(2.4)
+		}
+	};
+	let luminance = |c: [f64; 3]| 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
+	let c = [16, 8, 0].map(|s| f64::from((rgb >> s) & 0xFF) / 255.0);
+	if !dark {
+		return rgb;
+	}
+	(0..=20)
+		.map(|i| c.map(|v| v + (1.0 - v) * f64::from(i) / 20.0))
+		.find(|m| (luminance(*m) + 0.05) / (PAGE + 0.05) >= 3.0)
+		.map_or(0xFF_FFFF, |m| {
+			m.iter().fold(0, |acc, v| acc << 8 | (v * 255.0).round() as u32)
+		})
+}
+
 /// An axis end label as TI shows it: two decimals at most, U+2212 for minus (`6.67`, `−13`, `107.02`).
 pub fn end_label(v: f64) -> String {
 	number((v * 100.0).round() / 100.0, 2)
@@ -172,6 +198,20 @@ mod tests {
 		assert_eq!(end_label(-0.001), "0");
 		assert_eq!(number(-20.0 / 3.0, 13), "\u{2212}6.6666666666667");
 		assert_eq!(number(10.0, 13), "10");
+	}
+
+	#[test]
+	fn colours_on_light_and_dark_pages() {
+		// TI's seven, light page: as stored.
+		for c in [0x0000FF, 0xFF0000, 0x000000, 0xFF00FF, 0x008000, 0xFF9933, 0x993300] {
+			assert_eq!(page_colour(c, false), c);
+		}
+		// Dark page: blue and brown lightened, the rest kept.
+		assert_eq!(page_colour(0x0000FF, true), 0x5959FF);
+		assert_ne!(page_colour(0x993300, true), 0x993300);
+		for c in [0xFF0000, 0xFF00FF, 0x008000, 0xFF9933] {
+			assert_eq!(page_colour(c, true), c);
+		}
 	}
 
 	#[test]

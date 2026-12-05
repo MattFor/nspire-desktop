@@ -92,6 +92,8 @@ pub struct Inner {
 	current: Cell<usize>,
 	/// Bumped on every compile request; a late answer to an older one is dropped.
 	generation: Cell<u64>,
+	/// The page is dark: colours are drawn lighter.
+	dark: Cell<bool>,
 }
 
 impl std::ops::Deref for GraphsView {
@@ -102,16 +104,24 @@ impl std::ops::Deref for GraphsView {
 	}
 }
 
-/// TI's construction colour as drawn: the palette's own value, black as the theme's text colour.
-fn colour_of(stored: u32) -> Option<gdk::RGBA> {
+/// TI's construction colour as drawn: the palette's own value (lightened on a dark page), black as the theme's
+/// text colour.
+fn colour_of(stored: u32, dark: bool) -> Option<gdk::RGBA> {
 	let rgb = COLOURS.iter().find(|c| c.1 == stored).map_or(stored, |c| c.0);
-	(rgb != 0).then(|| {
-		let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
-		gdk::RGBA::new(c(16), c(8), c(0), 1.0)
-	})
+	if rgb == 0 {
+		return None;
+	}
+	let rgb = nspire_plot::page_colour(rgb, dark);
+	let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
+	Some(gdk::RGBA::new(c(16), c(8), c(0), 1.0))
 }
 
-/// CSS classes for the label colours (`graph-RRGGBB`).
+/// Light text means a dark page.
+fn is_dark(fg: &gdk::RGBA) -> bool {
+	0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5
+}
+
+/// CSS classes for the label colours (`graph-RRGGBB`), lightened inside `.graphs-dark`.
 fn add_css() {
 	thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
 	if DONE.replace(true) {
@@ -120,7 +130,13 @@ fn add_css() {
 	let css: String = COLOURS
 		.iter()
 		.filter(|c| c.0 != 0)
-		.map(|c| format!(".graph-{:06x} {{ color: #{:06x}; }}\n", c.0, c.0))
+		.map(|c| {
+			format!(
+				".graph-{0:06x} {{ color: #{0:06x}; }}\n.graphs-dark .graph-{0:06x} {{ color: #{1:06x}; }}\n",
+				c.0,
+				nspire_plot::page_colour(c.0, true)
+			)
+		})
 		.collect();
 	if let Some(display) = gdk::Display::default() {
 		let p = gtk::CssProvider::new();
@@ -295,6 +311,7 @@ impl GraphsView {
 			curves: RefCell::new(Vec::new()),
 			current: Cell::new(0),
 			generation: Cell::new(0),
+			dark: Cell::new(false),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, width, height| {
@@ -383,16 +400,29 @@ impl GraphsView {
 		};
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
 		self.surface.set(graphs.surface);
+		let dark = is_dark(&self.area.color());
+		self.dark.set(dark);
+		if dark {
+			self.root.add_css_class("graphs-dark");
+		} else {
+			self.root.remove_css_class("graphs-dark");
+		}
 		let old = std::mem::take(&mut *self.curves.borrow_mut());
 		for c in &old {
 			self.marks.remove(&c.label);
 		}
+		// Unchanged functions keep drawing until the CAS thread answers (a pan must not blank the trace).
+		let kept = |name: &str, body: &MathNode| {
+			old.iter()
+				.find(|c| c.name == name && c.body == *body)
+				.and_then(|c| c.compiled.clone())
+		};
 		let curves: Vec<Curve> = graphs
 			.functions
 			.iter()
 			.filter_map(|f| {
 				let body = nspire_math::parse(&f.expr).ok()?;
-				let colour = colour_of(f.colour);
+				let colour = colour_of(f.colour, dark);
 				let label = MathView::new(
 					nspire_math::parse(&format!("{}(x)={}", f.name, nspire_math::to_linear(&body)))
 						.ok()
@@ -405,11 +435,11 @@ impl GraphsView {
 				label.set_visible(f.visible);
 				self.marks.put(&label, 0.0, 0.0);
 				Some(Curve {
+					compiled: kept(&f.name, &body),
 					name: f.name.clone(),
 					body,
 					colour,
 					visible: f.visible,
-					compiled: None,
 					anchor: f.label,
 					label,
 				})
@@ -494,6 +524,16 @@ impl GraphsView {
 		};
 		let w = vp.window;
 		let fg = self.area.color();
+		// The theme is known once the page is on screen.
+		if is_dark(&fg) != self.dark.get() {
+			let weak = Rc::downgrade(&self.0);
+			self.dark.set(is_dark(&fg));
+			glib::idle_add_local_once(move || {
+				if let Some(v) = weak.upgrade() {
+					GraphsView(v).reload();
+				}
+			});
+		}
 		let set = |c: &gdk::RGBA| {
 			cr.set_source_rgba(
 				f64::from(c.red()),
@@ -910,6 +950,19 @@ impl GraphsView {
 		}
 	}
 
+	/// Ctrl+G and View ▸ Show Entry Line: show or hide the entry line, saved in the page (`ToolGrapher/vis`).
+	fn set_entry(&self, shown: bool) {
+		let changed = self.entry_shown() != shown;
+		self.show_entry(shown, true);
+		if let Some(tab) = self.tab.upgrade().filter(|t| changed && !t.is_read_only()) {
+			let edit = Edit::Graphs {
+				pane: self.pane,
+				edit: GraphsEdit::SetEntryLine(shown),
+			};
+			tab.apply_from(edit, Some(self.pane));
+		}
+	}
+
 	/// Whether the entry line shows.
 	pub fn entry_shown(&self) -> bool {
 		self.entry_row.is_visible()
@@ -932,7 +985,7 @@ impl GraphsView {
 			_ if !self.entry_shown()
 				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
 				&& self.trace_key(key) => {}
-			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
+			Key::g | Key::G if ctrl => self.set_entry(!self.entry_shown()),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
 			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => self.step(1),
@@ -973,7 +1026,11 @@ impl GraphsView {
 			pane: self.pane,
 			edit: GraphsEdit::SetFunction { name, expr },
 		};
-		if tab.transaction(edit.label(), vec![edit], Some(self.pane), true) {
+		let hide = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetEntryLine(false),
+		};
+		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
 			self.reload();
 			self.show_entry(false, true);
 		}
@@ -1005,8 +1062,8 @@ impl GraphsView {
 	/// A `win.graphs-menu` command.
 	pub fn menu(&self, command: &str) {
 		match command {
-			"entry-line" => self.show_entry(!self.entry_shown(), true),
-			"function" => self.show_entry(true, true),
+			"entry-line" => self.set_entry(!self.entry_shown()),
+			"function" => self.set_entry(true),
 			"window-settings" => {
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
 					super::graphwindow::show(self, w.win.upcast_ref());
@@ -1041,6 +1098,19 @@ impl GraphsView {
 			.borrow()
 			.iter()
 			.map(|c| (c.name.clone(), c.visible, c.compiled.as_ref().map(|f| f.eval(x))))
+			.collect()
+	}
+
+	/// For tests: each function's colour as drawn (`0xRRGGBB`), `None` for the theme's text colour.
+	pub fn drawn_colours(&self) -> Vec<Option<u32>> {
+		let byte = |v: f32| u32::from((v * 255.0).round() as u8);
+		self.curves
+			.borrow()
+			.iter()
+			.map(|c| {
+				c.colour
+					.map(|c| byte(c.red()) << 16 | byte(c.green()) << 8 | byte(c.blue()))
+			})
 			.collect()
 	}
 

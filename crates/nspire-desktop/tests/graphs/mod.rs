@@ -66,6 +66,7 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 		stored == [("f1", "x^(2)-3", COLOURS[0].1), ("f2", "a*x", COLOURS[1].1)],
 		|| format!("{stored:?}"),
 	)?;
+	check(!g.entry_line, || "Enter saves the entry line hidden".into())?;
 	let marks = v.mark_texts();
 	check(marks[..4] == ["\u{2212}10", "10", "6.67", "\u{2212}6.67"], || {
 		format!("{marks:?}")
@@ -74,6 +75,7 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	// Up steps back through the functions; f1's box hides it.
 	c.h.xdotool(&["key", "ctrl+g"])?;
 	c.wait("entry line", || v.entry_shown())?;
+	check(graphs()?.entry_line, || "Ctrl+G saves the entry line shown".into())?;
 	c.h.xdotool(&["key", "Up", "Up"])?;
 	c.wait("f1 in the entry line", || v.prompt.label() == "f1(x)=")?;
 	check(v.entry.text() == "x^2-3" && v.check.is_active(), || v.entry.text())?;
@@ -134,6 +136,14 @@ fn eight_functions(c: &Ctx) -> Result<(), String> {
 	let near = |i: usize, want: f64| values[i].2.is_some_and(|y| (y - want).abs() < 1e-9);
 	check(near(2, 0.5) && near(4, 2.0) && near(6, 1.0), || format!("{values:?}"))?;
 	c.h.pump(300);
+	// TI's blue on a light page; lighter on a dark one (MattFor's look), so it reads.
+	let fg = v.area.color();
+	let dark = 0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5;
+	let want = nspire_plot::page_colour(COLOURS[0].0, dark);
+	c.wait("f1's colour for the page", || {
+		v.drawn_colours().first() == Some(&Some(want))
+	})
+	.map_err(|e| format!("{e}: {:06x?}", v.drawn_colours()))?;
 	c.h.shot("graphs-eight.png")?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
