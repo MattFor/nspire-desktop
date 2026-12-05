@@ -44,7 +44,8 @@ pub mod xml;
 
 pub use apps::{App, AppKind, NewApp};
 pub use document::{
-	Change, Document, File, Layout, PageClip, PageId, PageRef, PageSize, PaneId, PaneRef, ProblemRef, Properties,
+	AppClip, Change, Document, File, Layout, PageClip, PageId, PageRef, PageSize, PaneId, PaneRef, ProblemRef,
+	Properties,
 };
 pub use edit::Edit;
 

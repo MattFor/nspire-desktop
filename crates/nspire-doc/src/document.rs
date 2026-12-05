@@ -286,6 +286,14 @@ pub struct PageClip {
 	pub(crate) files: Vec<(String, Vec<u8>)>,
 }
 
+/// An application copied out of a page ([`Document::copy_app`], TI's Select Application and Copy): its `wdgt`
+/// and the attachments it names. It pastes into the same or another document with [`crate::Edit::PasteApp`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppClip {
+	pub(crate) widget: Element,
+	pub(crate) files: Vec<(String, Vec<u8>)>,
+}
+
 /// `Document.xml/properties`: which software saved the document (absent in old, Luna and our new documents).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Properties {

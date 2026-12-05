@@ -272,6 +272,26 @@ fn corpus_round_trips_and_edits() {
 			if let Err(e) = pane.app() {
 				failures.push(format!("{name}: pane {id:?} ({:?}) does not read: {e}", pane.kind()));
 			}
+			// Select Application, Copy, then Paste on the empty page of a new document: the application arrives unchanged.
+			let first = PaneId {
+				problem: 0,
+				page: 0,
+				pane: 0,
+			};
+			let mut other = Document::empty();
+			let pasted = doc
+				.copy_app(id)
+				.and_then(|app| other.apply(Edit::PasteApp { pane: first, app }))
+				.and_then(|_| other.save())
+				.and_then(|out| Document::open(&out));
+			match pasted {
+				Ok(back) if back.pane(first).is_ok_and(|w| w.element() == pane.element()) => {}
+				Ok(_) => failures.push(format!("{name}: pane {id:?} ({:?}) pastes changed", pane.kind())),
+				Err(e) => failures.push(format!(
+					"{name}: pane {id:?} ({:?}) does not copy and paste: {e}",
+					pane.kind()
+				)),
+			}
 			let Some((edit, changed, check)) = edit_for(&doc, id) else {
 				continue;
 			};

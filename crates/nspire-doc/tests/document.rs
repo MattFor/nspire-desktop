@@ -1469,3 +1469,90 @@ fn cleared_columns_stay_empty() {
 	);
 	assert_eq!(var(&doc, "ys").as_deref(), Some("{2,4}"));
 }
+
+#[test]
+fn copy_and_paste_one_application() {
+	let pane = |page, pane| PaneId { problem: 0, page, pane };
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::Notes {
+		pane: P0,
+		edit: NotesEdit::SetText("first".into()),
+	})
+	.unwrap();
+	doc.apply(Edit::InsertApp {
+		pane: pane(0, 1),
+		app: NewApp::Lists,
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(NewApp::PythonEditor {
+			name: "prog".into(),
+			source: "1\n".into(),
+		}),
+	})
+	.unwrap();
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 2 },
+		app: None,
+	})
+	.unwrap();
+	let original = doc.save().unwrap();
+	let notes = doc.copy_app(pane(0, 0)).unwrap();
+	let lists = doc.copy_app(pane(0, 1)).unwrap();
+	let python = doc.copy_app(pane(1, 0)).unwrap();
+	assert!(doc.copy_app(pane(0, 2)).is_err());
+	assert!(doc.copy_app(pane(2, 0)).is_err());
+	// Same document: onto the empty page, then beside it; the Lists copy gets a fresh GUID.
+	doc.apply(Edit::PasteApp {
+		pane: pane(2, 0),
+		app: notes.clone(),
+	})
+	.unwrap();
+	doc.apply(Edit::PasteApp {
+		pane: pane(2, 1),
+		app: lists.clone(),
+	})
+	.unwrap();
+	let widget = |d: &Document, page, p| d.pane(pane(page, p)).unwrap().element().to_xml();
+	assert_eq!(widget(&doc, 0, 0), widget(&doc, 2, 0));
+	assert_ne!(widget(&doc, 0, 1), widget(&doc, 2, 1));
+	assert_eq!(widget(&doc, 0, 1).len(), widget(&doc, 2, 1).len());
+	let App::Notes(n) = app(&reopen(&doc), pane(2, 0)) else {
+		panic!()
+	};
+	assert_eq!(n.plain_text(), "first");
+	// A second program under the same file name and a position past the last are refused.
+	let before = doc.save().unwrap();
+	for (at, clip) in [(pane(2, 2), python.clone()), (pane(2, 3), notes.clone())] {
+		assert!(doc.apply(Edit::PasteApp { pane: at, app: clip }).is_err());
+	}
+	assert_eq!(doc.save().unwrap(), before);
+	doc.undo().unwrap();
+	doc.undo().unwrap();
+	assert_eq!(doc.save().unwrap(), original);
+	// Another document: the program brings its source and the format version Python needs.
+	let mut other = Document::new(NewApp::Calculator);
+	let fresh = other.save().unwrap();
+	other
+		.apply(Edit::PasteApp {
+			pane: PaneId { pane: 1, ..P0 },
+			app: python,
+		})
+		.unwrap();
+	other.apply(Edit::PasteApp { pane: P0, app: lists }).unwrap();
+	assert_eq!(other.version(), Some(*b"0901"));
+	let back = reopen(&other);
+	assert_eq!(back.file("prog.py").unwrap().data, b"1\n");
+	let kinds: Vec<_> = back
+		.problem(0)
+		.unwrap()
+		.page(0)
+		.unwrap()
+		.panes()
+		.map(|w| w.kind())
+		.collect();
+	assert_eq!(kinds, [AppKind::Lists, AppKind::Calculator, AppKind::PythonEditor]);
+	while other.undo().is_some() {}
+	assert_eq!(other.save().unwrap(), fresh);
+}

@@ -5,8 +5,8 @@ use crate::apps::{
 	PythonEdit,
 };
 use crate::document::{
-	Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId, is_widget,
-	new_card, new_problem, nth_named, nth_widget,
+	AppClip, Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId,
+	is_widget, new_card, new_problem, nth_named, nth_widget,
 };
 use crate::image::Image;
 use crate::sym::{self, FLAG_LOCKED, Variable};
@@ -117,6 +117,14 @@ pub enum Edit {
 		/// The application.
 		app: NewApp,
 	},
+	/// Puts a copied application (from this or another document) on a page at pane position `pane.pane`.
+	/// Attachments and application GUIDs as with [`Edit::PastePage`].
+	PasteApp {
+		/// Page and position.
+		pane: PaneId,
+		/// The application, from [`Document::copy_app`].
+		app: AppClip,
+	},
 	/// Removes an application from its page, with attachments only it referenced.
 	RemoveApp {
 		/// The pane.
@@ -221,7 +229,7 @@ impl Edit {
 			Edit::AddPage { .. } => "Insert Page",
 			Edit::DeletePage { .. } => "Delete Page",
 			Edit::MovePage { .. } => "Move Page",
-			Edit::PastePage { .. } => "Paste",
+			Edit::PastePage { .. } | Edit::PasteApp { .. } => "Paste",
 			Edit::SetLayout { .. } => "Page Layout",
 			Edit::SwapApps { .. } => "Swap Application",
 			Edit::GroupPages { .. } => "Group",
@@ -547,6 +555,7 @@ impl Document {
 				Ok(())
 			}),
 			Edit::InsertApp { pane, app } => self.insert_app(pane, app),
+			Edit::PasteApp { pane, app } => self.paste_app(pane, app),
 			Edit::RemoveApp { pane } => {
 				let [ci, wi] = self.pane_path(pane)?;
 				let widget = self.problems[pane.problem].dom.root.children[ci]
@@ -797,7 +806,8 @@ impl Document {
 		}
 	}
 
-	fn insert_app(&mut self, pane: PaneId, app: NewApp) -> Result<(), Error> {
+	/// The card of the page `pane` is on, once sure that page has room for an application at `pane.pane`.
+	fn app_room(&self, pane: PaneId) -> Result<usize, Error> {
 		let ci = self.card_index(pane.page_id())?;
 		let panes = self.problem(pane.problem)?.page(pane.page)?.pane_count();
 		if panes >= MAX_PANES {
@@ -806,6 +816,29 @@ impl Document {
 		if pane.pane > panes {
 			return Err(invalid(format!("no pane position {}", pane.pane)));
 		}
+		Ok(ci)
+	}
+
+	/// Put `widget` into card `ci` at pane position `pane.pane`.
+	fn put_widget(&mut self, pane: PaneId, ci: usize, widget: Element) -> Result<(), Error> {
+		self.mutate_problem(pane.problem, |root| {
+			let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+			let pos = match nth_widget(card, pane.pane) {
+				Some(i) => i,
+				None => card
+					.indexed_elements()
+					.filter(|(_, e)| is_widget(e))
+					.last()
+					.map_or(card.children.len(), |(i, _)| i + 1),
+			};
+			card.self_closing = false;
+			card.children.insert(pos, Node::Element(widget));
+			Ok(())
+		})
+	}
+
+	fn insert_app(&mut self, pane: PaneId, app: NewApp) -> Result<(), Error> {
+		let ci = self.app_room(pane)?;
 		let guid = if matches!(app.kind(), AppKind::Lists | AppKind::Graphs) {
 			self.fresh_guid()
 		} else {
@@ -823,20 +856,28 @@ impl Document {
 				self.set_version(Some(*b"0901"))?;
 			}
 		}
-		self.mutate_problem(pane.problem, |root| {
-			let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
-			let pos = match nth_widget(card, pane.pane) {
-				Some(i) => i,
-				None => card
-					.indexed_elements()
-					.filter(|(_, e)| is_widget(e))
-					.last()
-					.map_or(card.children.len(), |(i, _)| i + 1),
-			};
-			card.self_closing = false;
-			card.children.insert(pos, Node::Element(widget));
-			Ok(())
-		})
+		self.put_widget(pane, ci, widget)
+	}
+
+	/// An application and the attachments it names, for [`Edit::PasteApp`] (also from read-only documents).
+	///
+	/// # Errors
+	/// [`Error::InvalidEdit`] when the pane holds no application.
+	pub fn copy_app(&self, pane: PaneId) -> Result<AppClip, Error> {
+		let [ci, wi] = self.pane_path(pane)?;
+		let widget = self.problems[pane.problem].dom.root.children[ci]
+			.as_element()
+			.and_then(|c| c.children[wi].as_element())
+			.cloned()
+			.ok_or_else(|| structure("wdgt"))?;
+		let files = self.files_with_data(&widget);
+		Ok(AppClip { widget, files })
+	}
+
+	fn paste_app(&mut self, pane: PaneId, clip: AppClip) -> Result<(), Error> {
+		let ci = self.app_room(pane)?;
+		let widget = self.adopt(clip.widget, &clip.files)?;
+		self.put_widget(pane, ci, widget)
 	}
 
 	/// A page and the attachments it names, for [`Edit::PastePage`] (also from read-only documents).
@@ -849,12 +890,16 @@ impl Document {
 			.as_element()
 			.cloned()
 			.ok_or_else(|| structure("card"))?;
-		let files = self
-			.files_named_in(&card)
+		let files = self.files_with_data(&card);
+		Ok(PageClip { card, files })
+	}
+
+	/// The attachments `e` names, with their contents.
+	fn files_with_data(&self, e: &Element) -> Vec<(String, Vec<u8>)> {
+		self.files_named_in(e)
 			.into_iter()
 			.filter_map(|n| self.file(&n).map(|f| (n, f.data.clone())))
-			.collect();
-		Ok(PageClip { card, files })
+			.collect()
 	}
 
 	fn paste_page(&mut self, at: PageId, clip: PageClip) -> Result<(), Error> {
@@ -865,17 +910,32 @@ impl Document {
 		if count >= MAX_PAGES {
 			return Err(invalid(format!("a problem holds at most {MAX_PAGES} pages")));
 		}
-		for (name, data) in &clip.files {
+		let card = self.adopt(clip.card, &clip.files)?;
+		self.mutate_problem(at.problem, |root| {
+			let pos = page_insert_position(root, at.page);
+			root.children.insert(pos, Node::Element(card));
+			Ok(())
+		})
+	}
+
+	/// Take in a copied card or `wdgt` and its attachments: a same-named attachment is shared when identical,
+	/// except Python sources; GUIDs the document already has get fresh ones; Python raises the format version.
+	fn adopt(&mut self, card: Element, files: &[(String, Vec<u8>)]) -> Result<Element, Error> {
+		for (name, data) in files {
 			match self.file(name) {
 				Some(f) if f.data == *data && !(name.ends_with(".py") || name.ends_with(".pyt")) => {}
 				Some(_) => return Err(invalid(format!("the document already holds {name}"))),
 				None => self.set_file(name, Some(data.clone()))?,
 			}
 		}
-		let mut card = clip.card;
-		let taken: Vec<String> = card
-			.elements()
-			.filter(|e| is_widget(e))
+		let mut card = card;
+		let widgets: Vec<&Element> = if is_widget(&card) {
+			vec![&card]
+		} else {
+			card.elements().filter(|e| is_widget(e)).collect()
+		};
+		let taken: Vec<String> = widgets
+			.into_iter()
 			.filter_map(|w| w.elements().find(|e| e.local_name() == "guid").map(Element::text))
 			.filter(|g| !g.is_empty() && self.contains_text(g))
 			.collect();
@@ -892,17 +952,13 @@ impl Document {
 				})?
 				.root;
 		}
-		let python = card
-			.elements()
+		let python = std::iter::once(&card)
+			.chain(card.elements())
 			.any(|w| is_widget(w) && AppKind::of(w) == AppKind::PythonEditor);
 		if python && self.version().is_some_and(|v| version_number(v) < 0x0900) {
 			self.set_version(Some(*b"0901"))?;
 		}
-		self.mutate_problem(at.problem, |root| {
-			let pos = page_insert_position(root, at.page);
-			root.children.insert(pos, Node::Element(card));
-			Ok(())
-		})
+		Ok(card)
 	}
 
 	fn update_problem_count(&mut self) -> Result<(), Error> {
