@@ -224,6 +224,25 @@ pub fn shell_blocks(c: &Ctx) -> Result<(), String> {
 	enter("len(s)");
 	c.h.wait("len", 20, || t.python.transcript().ends_with("4\n"))
 		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	// ti_system.eval_function takes a function name only, not an expression to splice in.
+	enter("from ti_system import *");
+	c.h.wait("import", 20, || !t.python.running())?;
+	enter("print(eval_function('abs', -3))");
+	c.h.wait("eval_function", 20, || t.python.transcript().ends_with("3.0\n"))
+		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	for line in [
+		"try:",
+		"  eval_function('abs(-3)+abs', -3)",
+		"except Exception:",
+		"  print('refused')",
+		"",
+	] {
+		enter(line);
+	}
+	c.h.wait("expression refused", 20, || {
+		t.python.transcript().ends_with("refused\n")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

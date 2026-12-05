@@ -613,7 +613,10 @@ fn request(tab: &DocTab, r: Request) {
 			});
 		}
 		Request::EvalFunction { name, arg } => {
-			let Some(node) = ti_number(&arg).and_then(|a| nspire_math::parse(&format!("{name}({a})")).ok()) else {
+			// A name only (`f`, `lib\f`): other text would run as a whole expression (`Define`, `DelVar`).
+			let named = name.split('\\').all(nspire_doc::sym::valid_name) && name.matches('\\').count() <= 1;
+			let node = ti_number(&arg).and_then(|a| nspire_math::parse(&format!("{name}({a})")).ok());
+			let Some(node) = node.filter(|_| named) else {
 				reply(Err(missing(&name)));
 				return;
 			};
