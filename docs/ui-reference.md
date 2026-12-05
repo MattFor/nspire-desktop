@@ -2337,7 +2337,8 @@ none) and the line counter at the right: the caret's body line over the number o
 `0/1` while the caret is in the `Define` line). Below: `Define name(params)=` with the name in bold, `Prgm` or
 `Func`, the body, `EndPrgm` or `EndFunc`. Enter indents the new line one level inside `If…Then`, `For`, `While`,
 `Loop` and `Try` blocks; an end word, `Else` and `ElseIf` go back to the level of their opening line. Control and
-I/O words are blue, relational operators red, variables italic (the app does not colour yet).
+I/O words are blue, relational operators red, strings green, comments grey, variables italic. The app uses
+lighter shades of these colours in a dark theme.
 
 **Check Syntax & Store [TI].** Ctrl+B stores; the header then reads `"name" stored successfully`. `Check Syntax`
 alone reads `No syntax errors found`. An error opens a dialog with TI's message and puts the cursor on the line.

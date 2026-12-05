@@ -259,6 +259,46 @@ pub async fn new_program(tab: super::editor::DocTab) {
 	tab.transaction("New Program", edits, None, false);
 }
 
+/// Words TI's editor shows in blue: the block, control and I/O statements.
+const BLUE_WORDS: &[&str] = &[
+	"define",
+	"prgm",
+	"endprgm",
+	"func",
+	"endfunc",
+	"if",
+	"then",
+	"else",
+	"elseif",
+	"endif",
+	"for",
+	"endfor",
+	"while",
+	"endwhile",
+	"loop",
+	"endloop",
+	"try",
+	"endtry",
+	"cycle",
+	"exit",
+	"goto",
+	"lbl",
+	"return",
+	"stop",
+	"local",
+	"disp",
+	"dispat",
+	"request",
+	"requeststr",
+	"text",
+	"clrerr",
+	"passerr",
+	"delvar",
+	"input",
+	"inputstr",
+	"getkey",
+];
+
 /// Typing is stored after this pause.
 const FLUSH_DELAY: Duration = Duration::from_millis(600);
 /// One indent level of TI's CX II editor.
@@ -384,11 +424,20 @@ impl ProgramView {
 			detached: Cell::new(false),
 		}));
 		v.show_position();
+		v.colour();
 		let weak = Rc::downgrade(&v.0);
 		v.buffer.connect_changed(move |_| {
 			if let Some(v) = weak.upgrade().map(ProgramView) {
 				v.show_position();
+				v.colour();
 				v.schedule_flush();
+			}
+		});
+		// The theme's colours are known once the view is on screen.
+		let weak = Rc::downgrade(&v.0);
+		v.view.connect_map(move |_| {
+			if let Some(v) = weak.upgrade().map(ProgramView) {
+				v.colour();
 			}
 		});
 		let focus = gtk::EventControllerFocus::new();
@@ -460,6 +509,75 @@ impl ProgramView {
 	/// The program buffer (tests type through it).
 	pub fn buffer(&self) -> gtk::TextBuffer {
 		self.buffer.clone()
+	}
+
+	/// TI's colours: statement words blue, relations red, strings green, comments grey, names italic. A dark
+	/// theme gets lighter shades of the same colours.
+	fn colour(&self) {
+		let b = &self.buffer;
+		let table = b.tag_table();
+		let fg = self.view.color();
+		let dark = fg.red() + fg.green() + fg.blue() > 1.5;
+		let shade = |light, dark_shade| if dark { dark_shade } else { light };
+		for (name, colour) in [
+			("word", shade("#0000fe", "#7aa2ff")),
+			("relation", shade("#ff0001", "#ff6b6b")),
+			("string", shade("#008000", "#6fcf6f")),
+			("comment", shade("#808080", "#9a9a9a")),
+		] {
+			let tag = table.lookup(name).unwrap_or_else(|| {
+				let t = gtk::TextTag::new(Some(name));
+				table.add(&t);
+				t
+			});
+			tag.set_foreground(Some(colour));
+		}
+		if table.lookup("name").is_none() {
+			table.add(
+				&gtk::TextTag::builder()
+					.name("name")
+					.style(gtk::pango::Style::Italic)
+					.build(),
+			);
+		}
+		let (start, end) = b.bounds();
+		b.remove_all_tags(&start, &end);
+		for (line, text) in self.body().iter().enumerate() {
+			let chars: Vec<char> = text.chars().collect();
+			let mut i = 0;
+			while i < chars.len() {
+				let c = chars[i];
+				let (len, tag) = if c == '©' {
+					(chars.len() - i, Some("comment"))
+				} else if c == '"' {
+					let close = chars[i + 1..].iter().position(|&c| c == '"');
+					(close.map_or(chars.len() - i, |p| p + 2), Some("string"))
+				} else if c.is_alphabetic() || c == '_' {
+					let n = chars[i..]
+						.iter()
+						.take_while(|c| c.is_alphanumeric() || **c == '_')
+						.count();
+					let word = chars[i..i + n].iter().collect::<String>().to_lowercase();
+					(
+						n,
+						Some(if BLUE_WORDS.contains(&word.as_str()) {
+							"word"
+						} else {
+							"name"
+						}),
+					)
+				} else if "=<>≠≤≥".contains(c) {
+					(1, Some("relation"))
+				} else {
+					(1, None)
+				};
+				let at = |o: usize| b.iter_at_line_offset(line as i32, o as i32);
+				if let (Some(tag), Some(s), Some(e)) = (tag, at(i), at(i + len)) {
+					b.apply_tag_by_name(tag, &s, &e);
+				}
+				i += len;
+			}
+		}
 	}
 
 	/// TI's line counter: the caret's body line (`0` in the `Define` line) and the number of body lines.

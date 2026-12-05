@@ -52,6 +52,22 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	check(v.body() == ["For k,1,3", "  Disp k", "EndFor", ""], || {
 		format!("{:?}", v.body())
 	})?;
+	// TI's colours: `For` a statement word, `k` a name.
+	let tags_at = |line, offset| {
+		let b = v.buffer();
+		b.iter_at_line_offset(line, offset)
+			.map(|i| {
+				i.tags()
+					.iter()
+					.filter_map(|t| t.name())
+					.map(|n| n.to_string())
+					.collect::<Vec<_>>()
+			})
+			.unwrap_or_default()
+	};
+	check(tags_at(0, 0) == ["word"] && tags_at(0, 4) == ["name"], || {
+		format!("{:?} {:?}", tags_at(0, 0), tags_at(0, 4))
+	})?;
 	// TI's counter: caret line / body lines.
 	let all = texts(v.root.upcast_ref()).join("\n");
 	check(all.contains("4/4"), || all.clone())?;
