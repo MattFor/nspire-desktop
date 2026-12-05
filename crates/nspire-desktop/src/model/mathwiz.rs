@@ -176,6 +176,28 @@ pub fn derivative_at(variable: &str, value: &str, order: usize) -> Result<Row, R
 	row.extend(chars(&format!("|{variable}={value}")));
 	Ok(row)
 }
+
+/// Differential Equation Solver's OK: `deSolve(y'=2*y and y(0)=1,x,y)`, the conditions joined to the equation
+/// with `and`, empty ones left out.
+pub fn de_solve(equation: &str, independent: &str, dependent: &str, conditions: &[String]) -> Result<String, Refusal> {
+	let fields = [
+		("Equation", equation.trim()),
+		("Independent Var", independent.trim()),
+		("Dependent Var", dependent.trim()),
+	];
+	if let Some((n, (label, _))) = fields.iter().enumerate().find(|(_, (_, t))| t.is_empty()) {
+		// ponytail: TI's strings give the parts (phoenix/mwiz 88-91); the box itself is not seen yet.
+		return Err((
+			"Input Error",
+			format!("Required field is empty!\nField # {}:\n  {label}", n + 1),
+		));
+	}
+	let mut eq = fields[0].1.to_owned();
+	for c in conditions.iter().map(|c| c.trim()).filter(|c| !c.is_empty()) {
+		eq = format!("{eq} and {c}");
+	}
+	Ok(format!("deSolve({eq},{},{})", fields[1].1, fields[2].1))
+}
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -245,6 +267,24 @@ mod tests {
 		assert_eq!(
 			derivative_at("2", "1", 1).unwrap_err().1.lines().next(),
 			Some("2 Argument must be a variable name.")
+		);
+	}
+
+	/// TI's entry line after the wizard (`_study/calc-dialogs`, session e4).
+	#[test]
+	fn de_solve_as_ti_pastes_it() {
+		let cond = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		assert_eq!(
+			de_solve("y'=2*y", "x", "y", &cond(&["y(0)=1", ""])).unwrap(),
+			"deSolve(y'=2*y and y(0)=1,x,y)"
+		);
+		assert_eq!(
+			de_solve("y'=2*y", "x", "y", &cond(&["", ""])).unwrap(),
+			"deSolve(y'=2*y,x,y)"
+		);
+		assert_eq!(
+			de_solve("y'=2*y", "x", " ", &[]).unwrap_err().1,
+			"Required field is empty!\nField # 3:\n  Dependent Var"
 		);
 	}
 	#[test]

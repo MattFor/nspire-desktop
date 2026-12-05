@@ -2288,6 +2288,10 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
 empty expression; TI copies it as `(,x)|x=2`. A digit as variable gives `Input Error` /
 `2 Argument must be a variable name.` and the list of naming rules.
 
+**Differential Equation Solver** **[TI]** (`Calculus`): `Equation:` (`Example: y' = 2y` below), `Independent
+Var:`, `Dependent Var:`, two `Condition:` fields showing a grey `(Optional)`, then `Example: y(0) = 1`; all empty
+at first. `OK` pastes `deSolve(y'=2*y and y(0)=1,x,y)` (without a condition `deSolve(y'=2*y,x,y)`), unevaluated.
+
 **Solve System of Equations** and **Solve System of Linear Equations** **[TI]**: `Number of equations:` and
 `Variables:` (`Enter variable names separated by commas`). `OK` puts `solve(system(▮,▮),{x,y})` (`linSolve(…)`)
 in the entry line; TI copies it as `solve(system(,),{x,y})`. **Matrix...** (`Matrix & Vector ▸ Create`) puts an

@@ -114,6 +114,22 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	c.wait("derivative row", || v.rows().len() == rows + 1)?;
 	let (_, result) = v.rows().pop().unwrap_or_default();
 	check(result == "4", || result.clone())?;
+	// Differential Equation Solver: TI pastes deSolve(…) unevaluated.
+	v.entry.set_text("");
+	activate_with(c, "calc-dialog", "deSolve")?;
+	let (dlg, _) = c.h.dialog("Differential Equation Solver", 10)?;
+	for (label, value) in [
+		("Equation:", "y'=2*y"),
+		("Independent Var:", "x"),
+		("Dependent Var:", "y"),
+	] {
+		fill(&dlg, label, value)?;
+	}
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("deSolve pasted", || v.entry.text().starts_with("deSolve("))?;
+	let text = v.entry.text();
+	check(text.ends_with(",x,y)"), || text.clone())?;
+	v.entry.set_text("");
 	// Notes ▸ Actions ▸ Evaluate & Replace: the whole box without a selection, else the selection.
 	t.insert_page();
 	t.insert_app(NewApp::Notes);

@@ -266,9 +266,14 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 	}
 	let vars = v.dialog_vars();
 	// The math wizards put their command in the entry line; TI leaves it there unevaluated.
-	if id == "polyRoots" {
+	if let paste @ ("polyRoots" | "deSolve") = id {
+		let paste = paste.to_owned();
 		glib::spawn_future_local(async move {
-			if let Some(text) = super::mathwiz::find_roots(&parent, &vars).await
+			let text = match paste.as_str() {
+				"polyRoots" => super::mathwiz::find_roots(&parent, &vars).await,
+				_ => super::mathwiz::de_solve(&parent).await,
+			};
+			if let Some(text) = text
 				&& let Some(v) = weak.upgrade()
 			{
 				CalcView(v).insert_text(&text);

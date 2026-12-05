@@ -294,7 +294,7 @@ pub const MENU: &[Item] = &[
 					Insert("Dominant Term", "dominantTerm(▮)"),
 				],
 			),
-			Off("Differential Equation Solver..."),
+			Action("Differential Equation Solver...", "calc-dialog::deSolve"),
 			Insert("Implicit Differentiation", "impDif(▮)"),
 			Sub(
 				"Numerical Calculations",
@@ -775,7 +775,14 @@ mod tests {
 		let mut ids = Vec::new();
 		walk(MENU, &mut ids);
 		// 76 statistics entries (the two Distributions menus share their items), Clear a-z and the math wizards.
-		let others = ["ClearAZ", "polyRoots", "solveSystem", "linSolveSystem", "derivativeAt"];
+		let others = [
+			"ClearAZ",
+			"polyRoots",
+			"solveSystem",
+			"linSolveSystem",
+			"derivativeAt",
+			"deSolve",
+		];
 		assert_eq!(ids.len(), 76 + others.len());
 		for id in ids.iter().filter(|id| !others.contains(id)) {
 			assert!(crate::model::wizards::find(id).is_some(), "{id}");

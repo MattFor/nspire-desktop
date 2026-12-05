@@ -184,6 +184,7 @@ pub fn catalog_dialog(insert: &str) -> Option<&'static str> {
 		// The only solve wizards in TI's strings (phoenix/mwiz).
 		"solve" => Some("solveSystem"),
 		"linSolve" => Some("linSolveSystem"),
+		"deSolve" => Some("deSolve"),
 		_ => for_catalog(insert).map(|d| d.id),
 	}
 }

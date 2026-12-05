@@ -32,14 +32,13 @@ pub async fn find_roots(parent: &gtk::Window, vars: &Vars) -> Option<String> {
 /// Solve a System of Equations (`linear`: of Linear Equations): the number of equations and the variables.
 /// Resolves to both, the variables as TI writes them (`{x,y}`).
 pub async fn solve_system(parent: &gtk::Window, linear: bool) -> Option<(usize, String)> {
-	// ponytail: TI's range and defaults are not seen; Create a System of Equations' range, 2 and x,y.
+	// ponytail: TI's range and first count are not seen (the menu key lands there); 1 to 99, 2.
 	let count = gtk::SpinButton::with_range(1.0, 99.0, 1.0);
 	count.set_value(2.0);
-	let names = entry("x,y");
-	names.set_placeholder_text(Some("Enter variable names separated by commas"));
 	let rows = vec![
 		("Number of equations:".to_owned(), Input::Spin(count)),
-		("Variables:".to_owned(), Input::Plain(names)),
+		("Variables:".to_owned(), Input::Plain(entry("x,y"))),
+		("Enter variable names separated by commas".to_owned(), Input::Note),
 	];
 	let title = if linear {
 		"Solve a System of Linear Equations"
@@ -65,4 +64,29 @@ pub async fn derivative_at(parent: &gtk::Window) -> Option<nspire_math::edit::Ro
 	let check = move |v: &[String]| mathwiz::derivative_at(&v[0], &v[1], order(v)).map(|_| ());
 	let v = form(parent, "Derivative at a Point", rows, check).await?;
 	mathwiz::derivative_at(&v[0], &v[1], order(&v)).ok()
+}
+
+/// Differential Equation Solver: the equation, both variables and up to two conditions. Resolves to the
+/// `deSolve(…)` command TI pastes.
+pub async fn de_solve(parent: &gtk::Window) -> Option<String> {
+	let optional = || {
+		let e = entry("");
+		e.set_placeholder_text(Some("(Optional)"));
+		Input::Plain(e)
+	};
+	let rows = vec![
+		("Equation:".to_owned(), Input::Plain(entry(""))),
+		("Example: y' = 2y".to_owned(), Input::Note),
+		("Independent Var:".to_owned(), Input::Plain(entry(""))),
+		("Dependent Var:".to_owned(), Input::Plain(entry(""))),
+		("Condition:".to_owned(), optional()),
+		("Condition:".to_owned(), optional()),
+		("Example: y(0) = 1".to_owned(), Input::Note),
+	];
+	let command = |v: &[String]| mathwiz::de_solve(&v[0], &v[2], &v[3], &v[4..6]);
+	let v = form(parent, "Differential Equation Solver", rows, move |v| {
+		command(v).map(|_| ())
+	})
+	.await?;
+	command(&v).ok()
 }
