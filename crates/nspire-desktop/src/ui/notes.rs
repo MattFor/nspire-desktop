@@ -13,8 +13,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
 use nspire_doc::apps::{
-	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, TextFormat, TextStyle,
-	chem_box, chem_text,
+	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SIZES, TextFormat,
+	TextStyle, chem_box, chem_text,
 };
 use nspire_doc::image::Image;
 use nspire_doc::{Edit, PaneId};
@@ -89,6 +89,11 @@ struct Bar {
 	/// The fill colour button's face and the fill it shows (`fc`).
 	fill_face: gtk::DrawingArea,
 	fill: Rc<Cell<u32>>,
+	/// The font and size lists with the row each was last set to from the text, which is not the user's choice.
+	font: gtk::DropDown,
+	font_shown: Rc<Cell<u32>>,
+	size: gtk::DropDown,
+	size_shown: Rc<Cell<u32>>,
 }
 
 impl std::ops::Deref for NotesView {
@@ -385,20 +390,37 @@ fn palette_button(
 		.build()
 }
 
+/// The next size of TI's list above (`up`) or below `size`; the ends stay.
+fn step_size(size: u16, up: bool) -> u16 {
+	if up {
+		SIZES.iter().copied().find(|s| *s > size)
+	} else {
+		SIZES.iter().rev().copied().find(|s| *s < size)
+	}
+	.unwrap_or(size)
+}
+
+/// Restyles the current Notes page with `change`.
+fn restyle_current(w: &WeakWindow, change: impl Fn(TextFormat) -> TextFormat) {
+	if let Some(v) = w.upgrade().and_then(|w| w.current_tab()).and_then(|t| t.notes_view()) {
+		v.restyle(change);
+	}
+}
+
 /// The Notes actions the window registers through this module: `notes-text-color` and `notes-fill-color` (a
-/// palette name; their state is the colour at the caret, which checks it in Edit ▸ Color).
+/// palette name; their state is the colour at the caret, which checks it in Edit ▸ Color), `notes-font` (a font
+/// name), `notes-size` (a size of TI's list), `notes-grow` and `notes-shrink` (A+ and A−).
 pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 	let mut out = Vec::new();
 	for (name, fill, start) in [("notes-text-color", false, "Black"), ("notes-fill-color", true, "None")] {
 		let a = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &start.to_variant());
 		let w = w.clone();
 		a.connect_activate(move |_, p| {
-			let view = w.upgrade().and_then(|w| w.current_tab()).and_then(|t| t.notes_view());
-			let value = p
+			if let Some(value) = p
 				.and_then(glib::Variant::get::<String>)
-				.and_then(|c| color_value(&c, fill));
-			if let (Some(v), Some(value)) = (view, value) {
-				v.restyle(move |f| {
+				.and_then(|c| color_value(&c, fill))
+			{
+				restyle_current(&w, move |f| {
 					if fill {
 						TextFormat { fill: value, ..f }
 					} else {
@@ -409,12 +431,48 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		});
 		out.push((name, a));
 	}
+	let a = gio::SimpleAction::new("notes-font", Some(glib::VariantTy::STRING));
+	let weak = w.clone();
+	a.connect_activate(move |_, p| {
+		if let Some(font) = p.and_then(glib::Variant::get::<String>).and_then(|n| Font::of(&n)) {
+			restyle_current(&weak, move |f| TextFormat { font, ..f });
+		}
+	});
+	out.push(("notes-font", a));
+	let a = gio::SimpleAction::new("notes-size", Some(glib::VariantTy::STRING));
+	let weak = w.clone();
+	a.connect_activate(move |_, p| {
+		let size = p.and_then(glib::Variant::get::<String>).and_then(|s| s.parse().ok());
+		if let Some(size) = size.filter(|s| SIZES.contains(s)) {
+			restyle_current(&weak, move |f| TextFormat { size, ..f });
+		}
+	});
+	out.push(("notes-size", a));
+	for (name, up) in [("notes-grow", true), ("notes-shrink", false)] {
+		let a = gio::SimpleAction::new(name, None);
+		let w = w.clone();
+		a.connect_activate(move |_, _| {
+			restyle_current(&w, move |f| TextFormat {
+				size: step_size(f.size, up),
+				..f
+			});
+		});
+		out.push((name, a));
+	}
 	out
 }
 
 /// Whether each action of [`actions`] is enabled, `notes` being an editable Notes page.
-pub fn enabled(notes: bool) -> [(&'static str, bool); 2] {
-	[("notes-text-color", notes), ("notes-fill-color", notes)]
+pub fn enabled(notes: bool) -> [(&'static str, bool); 6] {
+	[
+		"notes-text-color",
+		"notes-fill-color",
+		"notes-font",
+		"notes-size",
+		"notes-grow",
+		"notes-shrink",
+	]
+	.map(|n| (n, notes))
 }
 
 impl NotesView {
@@ -444,7 +502,7 @@ impl NotesView {
 		if !answer_part {
 			let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 			bar.add_css_class("format-bar");
-			// TI's order: fill, line and text colour, then bold … strikethrough.
+			// TI's order: fill, line and text colour, font, size, A+, A−, then bold … strikethrough.
 			let (fill, color) = (Rc::new(Cell::new(NO_FILL)), Rc::new(Cell::new(BLACK)));
 			let fill_face = color_face(&fill, true);
 			bar.append(&palette_button(
@@ -475,13 +533,41 @@ impl NotesView {
 			face.append(&gtk::Label::new(Some("A")));
 			face.append(&text_face);
 			bar.append(&palette_button("Text Color", "notes-text-color", false, &face, &color));
+			let font = gtk::DropDown::from_strings(&[Font::Sans.name(), Font::Math.name()]);
+			let sizes = SIZES.map(|s| s.to_string());
+			let size = gtk::DropDown::from_strings(&sizes.each_ref().map(String::as_str));
+			size.set_selected(SIZES.iter().position(|s| *s == 11).unwrap_or(0) as u32);
+			let (font_shown, size_shown) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(size.selected())));
+			for (list, shown, tip, action) in [
+				(&font, &font_shown, "Font", "win.notes-font"),
+				(&size, &size_shown, "Font Size", "win.notes-size"),
+			] {
+				list.set_tooltip_text(Some(tip));
+				list.set_focus_on_click(false);
+				let shown = shown.clone();
+				// GTK can notify a row that sync set after sync returns, so a guard flag would miss it.
+				list.connect_selected_notify(move |list| {
+					let item = list.selected_item().and_downcast::<gtk::StringObject>();
+					if let (true, Some(item)) = (list.selected() != shown.get(), item) {
+						shown.set(list.selected());
+						let _ = list.activate_action(action, Some(&item.string().to_variant()));
+					}
+				});
+				bar.append(list);
+			}
 			controls = Some(Rc::new(Bar {
 				text_face,
 				color,
 				fill_face,
 				fill,
+				font,
+				font_shown,
+				size,
+				size_shown,
 			}));
 			for (icon, label, tip, action) in [
+				("", "A+", "Increase Font Size", "win.notes-grow"),
+				("", "A\u{2212}", "Decrease Font Size", "win.notes-shrink"),
 				("format-text-bold-symbolic", "", "Bold", "win.notes-bold"),
 				("format-text-italic-symbolic", "", "Italic", "win.notes-italic"),
 				("format-text-underline-symbolic", "", "Underline", "win.notes-underline"),
@@ -507,7 +593,14 @@ impl NotesView {
 				}
 				bar.append(&b);
 			}
-			root.append(&bar);
+			// TI's bar is wider than a page beside the toolbox: it scrolls rather than widening the window.
+			root.append(
+				&gtk::ScrolledWindow::builder()
+					.child(&bar)
+					.vscrollbar_policy(gtk::PolicyType::Never)
+					.propagate_natural_height(true)
+					.build(),
+			);
 		}
 		root.append(&gtk::ScrolledWindow::builder().child(&view).vexpand(true).build());
 		if let Some(a) = &answer {
@@ -549,12 +642,25 @@ impl NotesView {
 
 	/// Shows the format at the caret on the format bar and in the checked colours of Edit ▸ Color.
 	fn sync(&self) {
-		let (f, _, _) = self.typing.get();
+		// A selection shows the format of its first character, as TI's bar does.
+		let f = match self.buffer.selection_bounds() {
+			Some((start, _)) => attrs(&start).0,
+			None => self.typing.get().0,
+		};
 		if let Some(bar) = self.bar.borrow().as_ref() {
 			bar.color.set(f.color);
 			bar.fill.set(f.fill);
 			bar.text_face.queue_draw();
 			bar.fill_face.queue_draw();
+			let font = u32::from(f.font == Font::Math);
+			let size = SIZES
+				.iter()
+				.position(|s| *s == f.size)
+				.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32);
+			bar.font_shown.set(font);
+			bar.font.set_selected(font);
+			bar.size_shown.set(size);
+			bar.size.set_selected(size);
 		}
 		let Some(w) = self.tab.upgrade().and_then(|t| t.window()) else {
 			return;

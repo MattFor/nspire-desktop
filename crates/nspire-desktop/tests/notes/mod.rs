@@ -1,10 +1,13 @@
 //! GUI cases for Notes formats, templates, comments and shapes (ui-reference 12.13, tns-format 7.1).
 
 use super::*;
-use nspire_doc::apps::{BLACK, Inline, NO_FILL, Notes, PALETTE, TextFormat};
+use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, TextFormat};
 
 /// The cases of this file, run after those of `gui.rs`.
-pub(super) const TESTS: &[(&str, Test)] = &[("editor_notes_colors", editor_notes_colors)];
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("editor_notes_colors", editor_notes_colors),
+	("editor_notes_fonts", editor_notes_fonts),
+];
 
 /// The first paragraph's text runs with their formats.
 fn runs(n: &Notes) -> Vec<(String, TextFormat)> {
@@ -145,6 +148,121 @@ fn editor_notes_colors(c: &Ctx) -> Result<(), String> {
 	let v = t.notes_view().ok_or("notes")?;
 	v.flush();
 	check(!t.dirty(), || "showing the colours edited the page".into())?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// TI's two fonts and seven sizes from the format bar's lists, A+ and A− (which stop at 24 and 7), the lists
+/// following the caret, typing in a chosen size, Undo, Redo and a reopened copy.
+fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	let b = v.buffer();
+	b.insert_at_cursor("sans math big small");
+	v.flush();
+	let root = v.root.upcast_ref::<gtk::Widget>();
+	let list = |tip: &str| find_tip(root, tip).and_downcast::<gtk::DropDown>();
+	let (font, size) = (
+		list("Font").ok_or("no font list")?,
+		list("Font Size").ok_or("no size list")?,
+	);
+	let button = |tip: &str| -> Result<(), String> {
+		find_tip(root, tip)
+			.and_downcast::<gtk::Button>()
+			.ok_or(format!("no {tip} button"))?
+			.emit_clicked();
+		Ok(())
+	};
+	let shown = |list: &gtk::DropDown| {
+		list.selected_item()
+			.and_downcast::<gtk::StringObject>()
+			.map(|s| s.string().to_string())
+			.unwrap_or_default()
+	};
+	b.select_range(&b.iter_at_offset(5), &b.iter_at_offset(9));
+	font.set_selected(1);
+	// A+ walks TI's list 11, 12, 16, 24 and stays at 24.
+	b.select_range(&b.iter_at_offset(10), &b.iter_at_offset(13));
+	for _ in 0..4 {
+		button("Increase Font Size")?;
+	}
+	// 7 from the list, then A− stays at 7.
+	b.select_range(&b.iter_at_offset(14), &b.iter_at_offset(19));
+	size.set_selected(0);
+	button("Decrease Font Size")?;
+	// With no selection the size is that of what is typed next.
+	b.place_cursor(&b.end_iter());
+	size.set_selected(5);
+	b.insert_at_cursor(" x");
+	v.flush();
+	let sized =
+		|n: &Notes| -> Vec<(String, Font, u16)> { runs(n).into_iter().map(|(s, f)| (s, f.font, f.size)).collect() };
+	let want: Vec<(String, Font, u16)> = [
+		("sans ", Font::Sans, 11),
+		("math", Font::Math, 11),
+		(" ", Font::Sans, 11),
+		("big", Font::Sans, 24),
+		(" ", Font::Sans, 11),
+		("small", Font::Sans, 7),
+		(" x", Font::Sans, 16),
+	]
+	.map(|(s, f, z)| (s.to_owned(), f, z))
+	.into();
+	let n = stored_notes(&t)?;
+	check(sized(&n) == want, || format!("{:?}", sized(&n)))?;
+	check(n.formats.len() == 5, || format!("{} format entries", n.formats.len()))?;
+	// The lists show the caret's font and size; the drawing scales the text and uses another family for TI-Nspire.
+	b.place_cursor(&b.iter_at_offset(6));
+	c.h.pump(50);
+	check(shown(&font) == "TI-Nspire" && shown(&size) == "11", || {
+		format!("{} {}", shown(&font), shown(&size))
+	})?;
+	b.place_cursor(&b.iter_at_offset(11));
+	c.h.pump(50);
+	check(shown(&font) == "TI-Nspire Sans" && shown(&size) == "24", || {
+		format!("{} {}", shown(&font), shown(&size))
+	})?;
+	let look = |at: i32| {
+		b.iter_at_offset(at)
+			.tags()
+			.into_iter()
+			.find(|t| t.name().is_some_and(|n| n.starts_with("look:")))
+	};
+	check(
+		look(11).is_some_and(|t| (t.scale() - 24.0 / 11.0).abs() < 1e-6)
+			&& look(6).is_some_and(|t| t.is_family_set())
+			&& look(1).is_none(),
+		|| "fonts and sizes are not drawn".into(),
+	)?;
+	c.h.pump(100);
+	c.h.shot("notes-fonts.png")?;
+	keep_sample(&t, "notes-fonts")?;
+	w.activate("undo");
+	c.wait("sizes undone", || {
+		stored_notes(&t).is_ok_and(|n| runs(&n).iter().all(|(_, f)| f.size == 11 && f.font == Font::Sans))
+	})?;
+	w.activate("redo");
+	c.wait("sizes redone", || stored_notes(&t).is_ok_and(|n| sized(&n) == want))?;
+	let path = c.docs.join("Fonts.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	check(stored_notes(&t).is_ok_and(|n| sized(&n) == want), || {
+		format!("{:?}", stored_notes(&t).map(|n| sized(&n)))
+	})?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.flush();
+	check(!t.dirty(), || "showing the sizes edited the page".into())?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }
