@@ -1221,6 +1221,16 @@ impl Window {
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("geometry-menu", item);
+		let item = gio::SimpleAction::new("datastats-menu", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		item.connect_activate(move |_, p| {
+			let tab = weak.upgrade().and_then(|w| w.current_tab());
+			if let (Some(v), Some(command)) = (tab.and_then(|t| t.datastats_view()), p.and_then(glib::Variant::str)) {
+				v.menu(command);
+			}
+		});
+		self.win.add_action(&item);
+		self.actions.borrow_mut().insert("datastats-menu", item);
 		let dialog = gio::SimpleAction::new("calc-dialog", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		dialog.connect_activate(move |_, p| {
@@ -2700,6 +2710,7 @@ impl Window {
 			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			("lists-menu", editable && is(nspire_doc::AppKind::Lists)),
 			("geometry-menu", editable && is(nspire_doc::AppKind::Graphs)),
+			("datastats-menu", editable && is(nspire_doc::AppKind::DataStats)),
 			("finance-solver", editable && is(nspire_doc::AppKind::Calculator)),
 			("calc-dialog", editable && is(nspire_doc::AppKind::Calculator)),
 			("unavailable", false),

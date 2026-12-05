@@ -155,7 +155,7 @@ pub struct PlotSpec {
 	pub y_range: Option<[f64; 2]>,
 	/// Histogram bins: width, first edge, alignment.
 	pub bins: Option<[f64; 3]>,
-	/// Normal probability plot: mean and population standard deviation of the data.
+	/// Normal probability plot: mean and sample standard deviation of the data.
 	pub normal: Option<[f64; 2]>,
 }
 
@@ -374,9 +374,38 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 	Ok(())
 }
 
+/// The empty `D2EditorVtbl` children after `dg:value`: TI keeps 10 while a box plot, histogram or normal
+/// probability plot is shown and 7 otherwise.
+fn editor_states(w: &mut Element, ns: &Ns, kind: PlotKind) {
+	let want = if matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::NormalProbability) {
+		10
+	} else {
+		7
+	};
+	let is_state = |e: &Element| ns.is(e, "wdgt") && e.attr("type").as_deref() == Some("D2EditorVtbl");
+	let at: Vec<usize> = w
+		.indexed_elements()
+		.filter(|(_, e)| is_state(e))
+		.map(|(i, _)| i)
+		.collect();
+	let Some(&last) = at.last() else {
+		return;
+	};
+	for &i in at.iter().skip(want).rev() {
+		if w.children[i].as_element().is_some_and(|e| e.children.is_empty()) {
+			w.children.remove(i);
+		}
+	}
+	for k in at.len()..want {
+		let e = Element::new(&ns.name("wdgt")).attr_with("type", "D2EditorVtbl");
+		w.children.insert(last + 1 + (k - at.len()), Node::Element(e));
+	}
+}
+
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 	let DataStatsEdit::Plot(spec) = edit;
 	check(&spec)?;
+	editor_states(w, ns, spec.kind);
 	let root = need(w, ns, "DG_WIDGET")?;
 	// The data source keeps every list the page has used.
 	let src = need(root, ns, "DG_DATASRC")?;
@@ -423,6 +452,9 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	put(plot, ns, "PlotType2", &kind.code().to_string(), &["PlotType"]);
 	put(plot, ns, "bottom", bottom, &["top"]);
 	put(plot, ns, "left", &band, &["bottom"]);
+	// TI sorts the rows of a split box plot (it writes 1 on saving one).
+	let sorted = kind == PlotKind::Box && spec.y.is_some();
+	put(plot, ns, "sortOrder", if sorted { "1" } else { "0" }, &["right"]);
 	if let [h, v] = shown.as_slice() {
 		if matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some() {
 			put(plot, ns, "MinWorldX", &h[0], &["sortOrder"]);
@@ -486,7 +518,9 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	put(v, ns, "WorldMax", &dg_number(y_range[1]), &["WorldMin"]);
 	let locked = matches!(kind, PlotKind::Box | PlotKind::Histogram);
 	put(v, ns, "LockedZero", if locked { "1" } else { "0" }, &["WorldMax"]);
-	let frequency = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || spec.y.is_some();
+	// A split dot plot stacks counts; a split box plot does not.
+	let frequency = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability)
+		|| (spec.y.is_some() && kind == PlotKind::Dot);
 	put(
 		v,
 		ns,

@@ -19,6 +19,10 @@ fn page(doc: &Document) -> DataStats {
 	}
 }
 
+fn xml(doc: &Document) -> String {
+	doc.problem(0).expect("problem").element().to_xml()
+}
+
 fn keep(doc: &Document, name: &str) {
 	if let Some(dir) = std::env::var_os("NSPIRE_TI_SAMPLES") {
 		let path = std::path::Path::new(&dir).join(format!("{name}.tns"));
@@ -87,6 +91,7 @@ fn plots_survive_saving_and_undo() {
 	let before = doc.save().expect("saves");
 	plot(&mut doc, dot());
 	keep(&doc, "zzds-rt-dot");
+	assert_eq!(xml(&doc).matches("D2EditorVtbl").count(), 7);
 	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
 	let d = page(&back);
 	assert_eq!(d.x.as_deref(), Some("num2"));
@@ -102,7 +107,6 @@ fn plots_survive_saving_and_undo() {
 			name: "zcat".into(),
 			categories: vec!["a".into(), "b".into(), "c".into()],
 		}),
-		y_range: Some([0.0, 3.0]),
 		..dot()
 	};
 	plot(&mut doc, split);
@@ -110,6 +114,11 @@ fn plots_survive_saving_and_undo() {
 	let d = page(&doc);
 	assert_eq!((d.x.as_deref(), d.y.as_deref()), (Some("num2"), Some("zcat")));
 	assert_eq!(d.attributes, ["num2", "zcat"]);
+	// TI's own save of this page (round trip, tns-format 7.8): rows sorted, no frequency axis, 10 editor states.
+	let x = xml(&doc);
+	assert!(x.contains("<dg:sortOrder>1</dg:sortOrder>"));
+	assert!(x.contains("<dg:FrequencyAxis>0</dg:FrequencyAxis><dg:TicsEnabled>0</dg:TicsEnabled><dg:ScaleMode>3"));
+	assert_eq!(x.matches("D2EditorVtbl").count(), 10);
 
 	let mut hist = with_lists();
 	let spec = PlotSpec {

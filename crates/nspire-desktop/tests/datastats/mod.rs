@@ -76,6 +76,36 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		.count();
 	check(dots.len() == 8 && stacked == 2, || format!("{dots:?}"))?;
 	c.h.shot("datastats-dot-plot.png")?;
+	// Plot Type: box plot, histogram and normal probability plot, as TI writes them.
+	let plot_type = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.datastats-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	for (cmd, kind, rects, shot) in [
+		("box-plot", PlotKind::Box, 1, "datastats-box-plot.png"),
+		("histogram", PlotKind::Histogram, 7, "datastats-histogram.png"),
+		(
+			"normal-probability",
+			PlotKind::NormalProbability,
+			0,
+			"datastats-normal-probability.png",
+		),
+	] {
+		plot_type(cmd)?;
+		c.wait(cmd, || page().is_ok_and(|d| d.kind() == Some(kind)))?;
+		check(v.rects() == rects, || format!("{cmd}: {} boxes or bars", v.rects()))?;
+		c.h.shot(shot)?;
+	}
+	let d = page()?;
+	check(
+		d.range(false) == Some([-1.840_944_653_223_055, 1.840_944_653_223_055]),
+		|| format!("{d:?}"),
+	)?;
+	check(v.captions().1 == "Expected z", || format!("{:?}", v.captions()))?;
+	plot_type("dot-plot")?;
+	c.wait("dot plot again", || {
+		page().is_ok_and(|d| d.kind() == Some(PlotKind::Dot))
+	})?;
 	// A string list on the vertical axis: one row per category.
 	v.y_caption.emit_clicked();
 	c.wait("variable list", || v.picking())?;
@@ -84,6 +114,13 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	let colours: std::collections::BTreeSet<u32> = v.dots().iter().map(|d| d.2).collect();
 	check(colours.len() == 3, || format!("{:?}", v.dots()))?;
 	c.h.shot("datastats-split.png")?;
+	// A split box plot: one box per category, in its colour.
+	plot_type("box-plot")?;
+	c.wait("split box plot", || {
+		page().is_ok_and(|d| d.kind() == Some(PlotKind::Box))
+	})?;
+	check(v.rects() == 3, || format!("{} boxes", v.rects()))?;
+	c.h.shot("datastats-split-box.png")?;
 	keep_sample(&t, "datastats-ui")?;
 	// <none> takes the variable off; undo puts it back.
 	v.y_caption.emit_clicked();
@@ -95,8 +132,10 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	c.wait("split removed", || page().is_ok_and(|d| d.y.is_none()))?;
 	w.activate("undo");
 	c.wait("split back", || page().is_ok_and(|d| d.y.as_deref() == Some("zcat")))?;
-	w.activate("undo");
-	w.activate("undo");
+	// The split box plot, the split, four plot types and the list on x.
+	for _ in 0..7 {
+		w.activate("undo");
+	}
 	c.wait("case plot again", || page().is_ok_and(|d| d.x.is_none()))?;
 	// Undo draws the page anew.
 	let v = t.datastats_view().ok_or("no Data & Statistics view")?;

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{App, DataStats, DataStatsEdit};
+use nspire_doc::apps::{App, DataStats, DataStatsEdit, PlotKind, PlotSpec};
 use nspire_doc::{Edit, PaneId};
 
 use super::editor::{DocTab, WeakTab};
@@ -252,6 +252,12 @@ impl DataStatsView {
 			self.marks.put(&l, (x - lw / 2.0).clamp(0.0, (width - lw).max(0.0)), *y);
 			labels.push(l);
 		}
+		for (text, x, y) in &scene.y_texts {
+			let l = label(text, "datastats-mark");
+			let (lw, lh) = size(&l);
+			self.marks.put(&l, (x - lw).max(0.0), y - lh / 2.0);
+			labels.push(l);
+		}
 		for (text, x, y) in &scene.notes {
 			let l = label(text, "datastats-note");
 			let (_, lh) = size(&l);
@@ -299,6 +305,27 @@ impl DataStatsView {
 			cr.line_to(x1, y1);
 		}
 		let _ = cr.stroke();
+		for &(x, y, w, h, rgb) in &s.scene.rects {
+			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
+			cr.rectangle(x.round() + 0.5, y.round() + 0.5, w.round(), h.round());
+			cr.set_source_rgb(ch(16), ch(8), ch(0));
+			let _ = cr.fill_preserve();
+			ink(1.0);
+			let _ = cr.stroke();
+		}
+		// Whiskers and medians go over the boxes.
+		for &(x0, y0, x1, y1) in &s.scene.lines {
+			cr.move_to(x0, y0);
+			cr.line_to(x1, y1);
+		}
+		let _ = cr.stroke();
+		cr.set_line_width(2.0);
+		for &(x0, y0, x1, y1) in &s.scene.fits {
+			cr.move_to(x0, y0);
+			cr.line_to(x1, y1);
+		}
+		let _ = cr.stroke();
+		cr.set_line_width(1.0);
 		let r = s.scene.radius;
 		for &(x, y, rgb) in &s.scene.dots {
 			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
@@ -319,6 +346,7 @@ impl DataStatsView {
 			let s = self.state.borrow();
 			let x = s.page.as_ref().and_then(|p| p.x.clone());
 			let y = s.page.as_ref().and_then(|p| p.y.clone());
+			let kind = s.page.as_ref().and_then(DataStats::kind).unwrap_or(PlotKind::Case);
 			let current = if horizontal { &x } else { &y };
 			let none = current.is_some() || s.columns.is_empty();
 			let mut choices: Vec<String> = none.then(|| model::NONE.to_owned()).into_iter().collect();
@@ -332,7 +360,7 @@ impl DataStatsView {
 					} else {
 						(x.as_deref(), n)
 					};
-					s.columns.is_empty() || model::spec(&s.columns, x, y).is_some()
+					s.columns.is_empty() || model::spec(&s.columns, x, y, kind).is_some()
 				})
 				.collect();
 			(choices, usable)
@@ -430,9 +458,6 @@ impl DataStatsView {
 
 	/// Put `name` on an axis (or take the variable off) as one undo step, plotted as TI's quick plot does.
 	pub fn set_variable(&self, horizontal: bool, name: Option<String>) {
-		let Some(tab) = self.tab.upgrade() else {
-			return;
-		};
 		let spec = {
 			let s = self.state.borrow();
 			let mut x = s.page.as_ref().and_then(|p| p.x.clone());
@@ -442,9 +467,33 @@ impl DataStatsView {
 				return;
 			}
 			*axis = name;
-			model::spec(&s.columns, x.as_deref(), y.as_deref())
+			let kind = s.page.as_ref().and_then(DataStats::kind).unwrap_or(PlotKind::Case);
+			model::spec(&s.columns, x.as_deref(), y.as_deref(), kind)
 		};
-		let Some(spec) = spec else {
+		self.plot(spec);
+	}
+
+	/// A `win.datastats-menu` command: a Plot Type item.
+	pub fn menu(&self, command: &str) {
+		let kind = match command {
+			"dot-plot" => PlotKind::Dot,
+			"box-plot" => PlotKind::Box,
+			"histogram" => PlotKind::Histogram,
+			"normal-probability" => PlotKind::NormalProbability,
+			_ => return,
+		};
+		let spec = {
+			let s = self.state.borrow();
+			let x = s.page.as_ref().and_then(|p| p.x.clone());
+			let y = s.page.as_ref().and_then(|p| p.y.clone());
+			model::spec(&s.columns, x.as_deref(), y.as_deref(), kind).filter(|p| p.kind == kind)
+		};
+		self.plot(spec);
+	}
+
+	/// Write a plot as one undo step.
+	fn plot(&self, spec: Option<PlotSpec>) {
+		let (Some(tab), Some(spec)) = (self.tab.upgrade(), spec) else {
 			return;
 		};
 		let edit = Edit::DataStats {
@@ -464,6 +513,11 @@ impl DataStatsView {
 	/// For tests: the dots drawn, in pixels, with their fill.
 	pub fn dots(&self) -> Vec<(f64, f64, u32)> {
 		self.state.borrow().scene.dots.clone()
+	}
+
+	/// For tests: the number of boxes and bars drawn.
+	pub fn rects(&self) -> usize {
+		self.state.borrow().scene.rects.len()
 	}
 
 	/// For tests: the captions of the horizontal and vertical axes.
