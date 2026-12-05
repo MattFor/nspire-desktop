@@ -35,8 +35,11 @@ pub fn after_paint(w: &gtk::Widget, f: impl FnMut() -> bool + 'static) {
 async fn shown_page(t: &DocTab) -> Option<nspire_link::Screenshot> {
 	let (tx, rx) = async_channel::bounded(1);
 	let tab = t.clone();
+	let mut frames = 0;
 	after_paint(t.root.upcast_ref(), move || {
-		tab.capture_page().is_some_and(|shot| tx.try_send(shot).is_ok())
+		frames += 1;
+		// Views place some children after their first layout, in an idle (Graphs' axis marks).
+		frames >= 3 && tab.capture_page().is_some_and(|shot| tx.try_send(shot).is_ok())
 	});
 	rx.recv().await.ok()
 }

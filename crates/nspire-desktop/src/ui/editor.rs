@@ -668,7 +668,7 @@ impl DocTab {
 		(model::step(&d, p, -1).is_some(), model::step(&d, p, 1).is_some())
 	}
 
-	/// Rebuild the current page's views.
+	/// Rebuild the current page's views. What they have not stored yet is lost: page and layout edits flush first.
 	pub fn render(&self) {
 		let page = self.page.get();
 		let old = std::mem::take(&mut *self.views.borrow_mut());
@@ -872,6 +872,7 @@ impl DocTab {
 		if self.is_read_only() {
 			return;
 		}
+		self.flush();
 		let at = self.page.get().problem + 1;
 		if self.apply(Edit::AddProblem { at, app: None }) {
 			self.go_to(PageId { problem: at, page: 0 });
@@ -883,6 +884,7 @@ impl DocTab {
 		if self.is_read_only() {
 			return;
 		}
+		self.flush();
 		let p = self.page.get();
 		let at = PageId {
 			problem: p.problem,
@@ -898,6 +900,7 @@ impl DocTab {
 		if self.is_read_only() {
 			return;
 		}
+		self.flush();
 		let p = self.page.get();
 		let (stored, n, _) = self.layout_info();
 		let pending = self
@@ -955,6 +958,7 @@ impl DocTab {
 		if self.is_read_only() {
 			return;
 		}
+		self.flush();
 		let p = self.page.get();
 		let (pages, problems, panes) = {
 			let d = self.doc.borrow();
@@ -1000,6 +1004,7 @@ impl DocTab {
 
 	/// Move a page (Page Sorter drag): it ends up at `to`.
 	pub fn move_page(&self, page: PageId, to: PageId) {
+		self.flush();
 		if !self.is_read_only() && page != to && self.apply(Edit::MovePage { page, to }) {
 			self.go_to(to);
 		}
@@ -1036,6 +1041,7 @@ impl DocTab {
 		if self.is_read_only() {
 			return;
 		}
+		self.flush();
 		let p = self.page.get();
 		let at = PageId {
 			problem: p.problem,
@@ -1089,6 +1095,7 @@ impl DocTab {
 		if self.is_read_only() || slots < n {
 			return;
 		}
+		self.flush();
 		self.pending.set((slots > n).then_some(layout));
 		if slots == n && layout != current {
 			self.apply(Edit::SetLayout {
@@ -1106,6 +1113,7 @@ impl DocTab {
 		if self.is_read_only() || n < 2 {
 			return;
 		}
+		self.flush();
 		let a = self.active.get().min(n - 1);
 		let b = (a + 1) % n;
 		self.active.set(b);
@@ -1122,6 +1130,7 @@ impl DocTab {
 		if self.is_read_only() || n == 0 {
 			return;
 		}
+		self.flush();
 		let page = self.page.get();
 		let mut edits = vec![Edit::RemoveApp {
 			pane: PaneId {
@@ -1141,6 +1150,7 @@ impl DocTab {
 	/// Edit ▸ Page Layout ▸ Group: the next page's applications join the current page.
 	pub fn group(&self) {
 		if !self.is_read_only() {
+			self.flush();
 			self.apply(Edit::GroupPages { page: self.page.get() });
 		}
 	}
@@ -1148,6 +1158,7 @@ impl DocTab {
 	/// Edit ▸ Page Layout ▸ Ungroup: every application of the page on a page of its own.
 	pub fn ungroup(&self) {
 		if !self.is_read_only() {
+			self.flush();
 			self.active.set(0);
 			self.apply(Edit::UngroupPage { page: self.page.get() });
 		}
@@ -1155,6 +1166,7 @@ impl DocTab {
 
 	/// File ▸ Convert to: the page size the document is laid out for; the preview follows.
 	pub fn convert(&self, size: PageSize) {
+		self.flush();
 		let current = self.doc.borrow().page_size_kind();
 		if !self.is_read_only() && current != size && self.apply(Edit::SetPageSize { size }) {
 			self.set_preview(size);

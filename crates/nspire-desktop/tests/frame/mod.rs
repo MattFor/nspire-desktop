@@ -395,7 +395,39 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 	w.activate("insert-page");
 	c.wait("page 1.2", || t.page().page == 1)?;
 	w.activate("insert-notes");
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	// Typed straight before Insert ▸ Page, inside the Notes view's store delay: kept.
+	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("Paper");
+	w.activate("insert-page");
+	c.wait("page 1.3", || t.page().page == 2)?;
+	let notes = |t: &DocTab| {
+		t.notes_view().map(|v| {
+			let b = v.buffer();
+			b.text(&b.start_iter(), &b.end_iter(), false).to_string()
+		})
+	};
 	w.activate("prev-page");
+	c.wait("page 1.2", || t.page().page == 1)?;
+	check(notes(&t).as_deref() == Some("Paper"), || {
+		format!("Notes {:?}", notes(&t))
+	})?;
+	w.activate("next-page");
+	c.wait("page 1.3", || t.page().page == 2)?;
+	w.activate("insert-graphs");
+	w.activate("insert-page");
+	c.wait("page 1.4", || t.page().page == 3)?;
+	w.activate("insert-python");
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("ink");
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("Python editor", || t.python_view().is_some())?;
+	t.python_view()
+		.ok_or("python")?
+		.buffer()
+		.set_text("print('ink', 2 * 3)\n");
+	for _ in 0..3 {
+		w.activate("prev-page");
+	}
 	c.wait("page 1.1", || t.page().page == 0)?;
 	check(w.action_enabled("print"), || "Print disabled".into())?;
 	// White paper and dark text in a dark theme too.
@@ -429,21 +461,27 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 		png.save_to_png(c.h.shots.join(format!("frame-print-sheet-{n}.png")))
 			.map_err(|e| e.to_string())?;
 	}
-	let first = sheets.first().ok_or("no sheets")?;
-	let dark = (0..usize::from(first.height))
-		.flat_map(|y| (0..usize::from(first.width)).map(move |x| (x, y)))
-		.filter(|&(x, y)| luma(first, x, y) < 100)
-		.count();
-	// Inside the pane's frame: the paper; the result 42 in the first sheet: dark text.
+	let ink = |s: &nspire_link::Screenshot| {
+		(0..usize::from(s.height))
+			.flat_map(|y| (0..usize::from(s.width)).map(move |x| (x, y)))
+			.filter(|&(x, y)| luma(s, x, y) < 100)
+			.count()
+	};
+	// Graphs places its axis marks after the first layout: none is left in the top left corner.
+	let corner = sheets.get(2).map(|s| {
+		(0..8)
+			.flat_map(|y| (0..8).map(move |x| (x, y)))
+			.filter(|&(x, y)| luma(s, x + 4, y + 4) < 100)
+			.count()
+	});
+	check(corner == Some(0), || {
+		format!("{corner:?} dark pixels in the Graphs sheet's corner")
+	})?;
+	// Inside the pane's frame: the paper; 42, the Notes text, the axes and the program: dark ink.
+	let seen: Vec<_> = sheets.iter().map(|s| (luma(s, 10, 30), ink(s))).collect();
 	check(
-		sheets.len() == 2 && sheets.iter().all(|s| luma(s, 10, 30) > 245) && dark > 20,
-		|| {
-			format!(
-				"{} sheets, paper {}, {dark} dark pixels",
-				sheets.len(),
-				luma(first, 10, 30)
-			)
-		},
+		seen.len() == 4 && seen.iter().all(|&(paper, dark)| paper > 245 && dark > 20),
+		|| format!("paper and dark pixels of each sheet: {seen:?}"),
 	)?;
 	check(t.page().page == 0, || format!("left on {:?}", t.page()))?;
 	let live = live.ok_or("no picture of the page")?;
@@ -459,7 +497,7 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 		d.set(Some(nspire_desktop::ui::print::print(w2, t2, Some(p)).await));
 	});
 	c.wait("printed", || done.get().is_some())?;
-	check(done.get() == Some(2), || format!("{:?} sheets", done.get()))?;
+	check(done.get() == Some(4), || format!("{:?} sheets", done.get()))?;
 	check(t.page().page == 0, || format!("left on {:?}", t.page()))?;
 	let size = std::fs::metadata(&pdf).map_err(|e| e.to_string())?.len();
 	check(size > 1000, || format!("PDF of {size} bytes"))?;
