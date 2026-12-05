@@ -51,8 +51,16 @@
 - File ▸ Settings ▸ Preview Settings... picks the preview documents open in, and Page size Settings... the page
   size of new documents. Ctrl+N and the toolbar's New follow it.
 - Tools ▸ Screen Capture ▸ Capture Page (Ctrl+J) captures the current page into the Screen Capture window.
-  Capture Selected Handheld moves to Ctrl+G.
+  Capture Selected Handheld has no key, as in TI's software.
+- File ▸ Print... (Ctrl+P) prints the document, one page per sheet, as the work area shows it.
+- File ▸ Settings ▸ Keypad Options... picks the keypad's faceplate.
+- Notes: Templates ▸ Q&A, Proof and Default. Proof puts Statements beside Reasons, and Tab moves between them.
+  TI's warning comes first when the change would erase text.
 - File ▸ New Document - Computer Page Size, File ▸ Convert to, and View ▸ Document Preview (Handheld or Computer).
+- Graphs pages: Insert ▸ Graphs, or key 2 on a new page, adds one. A function typed in the entry line `f1(x)=`
+  draws in TI's colours with its label, on axes with TI's tick marks. Ctrl+G shows the entry line again, Up and
+  Down step through the functions, and the box beside a name shows or hides its graph. Functions use the
+  problem's variables and redraw when one changes. The other Graphs menu items are not available yet.
 - Python programs that use `ti_draw`, `ti_plotlib` or `ti_image` show their drawing in the Shell page; `get_key`
   and `get_mouse` read the keyboard and pointer there. F12 stops a running program.
 - Python editor: Check Syntax & Save (Ctrl+B) and Go to Shell. Python Shell: Rerun Last Program, Clear History,
@@ -74,7 +82,10 @@
   unevaluated, a `system(…)` shows its equations, and `cSolve` lists complex solutions first, as TI does.
 - Calculator: `domain(f,x)` answers in TI's interval form, and `solve`, `zeros` and `cZeros` take a starting guess
   (`x=2`). `det` of a decimal matrix uses TI's tolerance, `completeSquare` works in a power such as `x^3`,
-  `arcLen` takes a list, `comden` works and `DelVar g.` deletes a group. `sinh⁻¹(3)` and `cosh⁻¹(3)` stay exact.
+  `arcLen` takes a list and `DelVar g.` deletes a group. `sinh⁻¹(3)` and `cosh⁻¹(3)` stay exact.
+- Calculator: `series` lists its terms in TI's order and form, `eigVl` lists its values in ascending order and
+  `eigVc` of a 2 × 2 matrix answers as TI does. Real-mode `solve` takes odd roots as real. `interpolate`,
+  `getPlatform`, `warnCodes` and `seqGen` of a system are new.
 - Python: Document Tools shows the editor's and the Shell's whole menus with TI's numbering. Built-ins, Math,
   Random, TI PlotLib, TI Hub, TI Rover, More Modules and TI Draw insert their code at the cursor with the first
   empty field selected; the empty fields are kept in the saved program.

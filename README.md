@@ -13,6 +13,7 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
 - Screen capture from a handheld: copy to the clipboard, save as PNG or JPEG.
 - OS installation with checks before anything is sent, and Check for OS Update on the feed TI's Connect app uses.
 - Calculator pages with 2D math entry and templates, evaluated by Giac and shown in TI's forms.
+- Graphs pages that draw functions in TI's colours.
 - Notes pages with formatting and math boxes; Python pages run in a sandboxed MicroPython and show `ti_draw` and
   `ti_plotlib` drawings.
 - Lossless saving: what you did not edit is written back byte for byte. Other applications open read-only.
@@ -23,11 +24,12 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-- Graphs, Geometry, Lists & Spreadsheet, Data & Statistics, the Program Editor and the rest cannot be edited.
+- Graphs pages draw and edit functions only.
+- Geometry, Lists & Spreadsheet, Data & Statistics, the Program Editor and the rest cannot be edited.
 - Of the menu items that open a dialog of their own, only the Calculator's statistics dialogs work. Clear a-z,
   Evaluate & Replace, the solver dialogs and the Catalog's wizards are not available yet.
 - Utilities has no Symbols or Libraries.
-- Notes has no image resizing, Proof template, shapes or comments.
+- Notes has no image resizing, shapes or comments.
 
 Every difference from TI's software and the open issues are in the [app's README](crates/nspire-desktop/README.md).
 
