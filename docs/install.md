@@ -48,7 +48,7 @@ next to this repo, as the path dependencies expect.
 ## Crates
 
 | Crate                                      | What it is                                                                |
-| ------------------------------------------ | ------------------------------------------------------------------------- |
+|--------------------------------------------|---------------------------------------------------------------------------|
 | [nspire-desktop](../crates/nspire-desktop) | the GTK 4 app                                                             |
 | [nspire-doc](../crates/nspire-doc)         | `.tns` document model: lossless load and save, typed views, undo and redo |
 | [nspire-math](../crates/nspire-math)       | expression tree, codecs, display formatter, units, evaluator, 2D layout   |

@@ -89,7 +89,7 @@ def print(*args, sep=' ', end='\n', file=None):
 	else:
 		# A huge line goes in pieces: joined with end and repr'd whole, it needs two more full copies in the heap.
 		for i in range(0, len(s), 65536):
-			_send(repr(('o', s[i:i + 65536])))
+			_send(repr(('o', s[i : i + 65536])))
 		_send(repr(('o', end)))
 
 

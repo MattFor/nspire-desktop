@@ -73,7 +73,7 @@ TI's modules are compiled `.mpy` files with format version 4. That points to Mic
 TI adapted. We build a current MicroPython for its fixes and set it back to that language level:
 
 | Feature          | Decision                                                                              | Why                                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+|------------------|---------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------|
 | f-strings        | **Rejected** (`MICROPY_PY_FSTRINGS=0`): `SyntaxError: invalid syntax`                 | Added in MicroPython 1.17                                                                             |
 | `:=`             | **Rejected** (`MICROPY_PY_ASSIGN_EXPR=0`)                                             | Added in 1.13                                                                                         |
 | `async`/`await`  | **Rejected** (`MICROPY_PY_ASYNC_AWAIT=0`); the words stay valid identifiers           | Missing from TI's keyword list (guidebook p.47)                                                       |
@@ -169,7 +169,7 @@ API already allows: drawing, requesting variables, input.
 **Interpreter → host:** one line on stderr per message, `repr()` of a tuple, parsed by `src/protocol.rs`:
 
 | Message                  | Meaning                                                                                                              |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+|--------------------------|----------------------------------------------------------------------------------------------------------------------|
 | `('ready',)`             | boot done                                                                                                            |
 | `('s',)`                 | command started                                                                                                      |
 | `('o', text)`            | output                                                                                                               |
@@ -201,7 +201,7 @@ never appear. `ProgramError::line` is the innermost line in the program, or the 
 ## Modules
 
 | Module         | Notes                                                                                                                                                                                                                                                                                          |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|----------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `ti_system`    | `recall_value`, `store_value`, `recall_list`, `store_list` and `eval_function` go to the app (numbers and lists only, TI's messages: `Variable must be a number` / `Variable must be a list`). `get_key([wait])`, `get_mouse()`, `get_platform()` (`"dt"`), `clear_history()`, `get_time_ms()` |
 | `ti_draw`      | Every documented function. Screen 318×212, top-left origin. `set_window` gives a y-up mapping. `set_color(r,g,b)` or a tuple. `set_pen("thin"/"medium"/"thick", "solid"/"dotted"/"dashed")`. `use_buffer`/`paint_buffer`                                                                       |
 | `ti_image`     | `new_image(w,h,(r,g,b))`, `load_image(name or n)` from `Config::images`, `copy_image`. Methods `get_pixel`, `set_pixel`, `show_image`; attributes `w`, `h`, `name`. Error texts follow TI's module                                                                                             |

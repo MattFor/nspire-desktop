@@ -19,54 +19,60 @@ here=$(cd "$(dirname "$0")" && pwd)
 offline=0
 install_dir=
 while [ $# -gt 0 ]; do
-	case "$1" in
-		--offline) offline=1 ;;
-		--install) shift; install_dir=$1 ;;
-		*) echo "usage: $0 [--offline] [--install DIR]" >&2; exit 2 ;;
-	esac
-	shift
+    case "$1" in
+        --offline) offline=1 ;;
+        --install)
+            shift
+            install_dir=$1
+            ;;
+        *)
+            echo "usage: $0 [--offline] [--install DIR]" >&2
+            exit 2
+            ;;
+    esac
+    shift
 done
 
 cache=${NSPIRE_MICROPYTHON_CACHE:-$here/dl}
 tarball=${NSPIRE_MICROPYTHON_TARBALL:-$cache/micropython-$VERSION.tar.gz}
 if [ ! -f "$tarball" ]; then
-	if [ "$offline" = 1 ]; then
-		echo "missing $tarball (offline build)" >&2
-		exit 1
-	fi
-	mkdir -p "$cache"
-	curl -fsSL -o "$tarball.part" "$URL"
-	mv "$tarball.part" "$tarball"
+    if [ "$offline" = 1 ]; then
+        echo "missing $tarball (offline build)" >&2
+        exit 1
+    fi
+    mkdir -p "$cache"
+    curl -fsSL -o "$tarball.part" "$URL"
+    mv "$tarball.part" "$tarball"
 fi
 echo "$SHA256  $tarball" | sha256sum -c - >/dev/null || {
-	echo "checksum mismatch for $tarball" >&2
-	exit 1
+    echo "checksum mismatch for $tarball" >&2
+    exit 1
 }
 
 # Fresh tree every time the pin, the patch or the tarball changes; reused otherwise.
 src=$here/src/micropython-$VERSION
 stamp=$(cat "$here/patches/"*.patch | sha256sum | cut -d' ' -f1)-$SHA256
 if [ ! -f "$src/.nspire-stamp" ] || [ "$(cat "$src/.nspire-stamp")" != "$stamp" ]; then
-	rm -rf "$src"
-	mkdir -p "$here/src"
-	tar -xzf "$tarball" -C "$here/src"
-	for p in "$here/patches/"*.patch; do
-		patch -s -p1 -d "$src" < "$p"
-	done
-	echo "$stamp" > "$src/.nspire-stamp"
+    rm -rf "$src"
+    mkdir -p "$here/src"
+    tar -xzf "$tarball" -C "$here/src"
+    for p in "$here/patches/"*.patch; do
+        patch -s -p1 -d "$src" <"$p"
+    done
+    echo "$stamp" >"$src/.nspire-stamp"
 fi
 
 make -s -C "$src/ports/unix" -j"${JOBS:-6}" \
-	VARIANT_DIR="$here/nspire" \
-	BUILD="$here/build" \
-	USER_C_MODULES="$here/cmodules" \
-	PROG=nspire-micropython
+    VARIANT_DIR="$here/nspire" \
+    BUILD="$here/build" \
+    USER_C_MODULES="$here/cmodules" \
+    PROG=nspire-micropython
 
 mkdir -p "$here/out"
 cp "$here/build/nspire-micropython" "$here/out/nspire-micropython"
 strip "$here/out/nspire-micropython" 2>/dev/null || true
 if [ -n "$install_dir" ]; then
-	mkdir -p "$install_dir"
-	cp "$here/out/nspire-micropython" "$install_dir/"
+    mkdir -p "$install_dir"
+    cp "$here/out/nspire-micropython" "$install_dir/"
 fi
 echo "built $here/out/nspire-micropython (MicroPython $VERSION)"
