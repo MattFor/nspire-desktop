@@ -1385,8 +1385,10 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
 
 Nspire Desktop now has the wand mark (its own drawing: a stick with a spark), the box under the Catalog, Math
 Operators and Unit Conversions lists and under the Math Templates grid, and lists that scroll on their own. It
-has Symbols with TI's 530 characters in TI's order, without TI's 8 icons. Not done: the accordion, `Wizards On`
-and the wizards, the collapsed category buttons, the Unit Conversions buttons, Libraries.
+has Symbols with TI's 530 characters in TI's order, without TI's 8 icons. The Math Operators and Unit
+Conversions categories open and close as in TI, all closed at first. Unit Conversions has TI's two buttons
+above its list; the units show only their names, the description shows in the box. Not done: the accordion,
+`Wizards On` and the wizards, the Conversion Assistant (its `Open` button is off), Libraries.
 
 ### 12.10 Finance Solver
 
