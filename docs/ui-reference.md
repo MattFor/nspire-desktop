@@ -2283,6 +2283,11 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
 `Input Error` with the fields numbered from `a₀`: `Field #10:` / `a₉:`. A field that is not a number gives
 `Error` / `Input argument must be numeric` / `Only inputs containing numeric values are allowed.`
 
+**Solve System of Equations** and **Solve System of Linear Equations** **[TI]**: `Number of equations:` and
+`Variables:` (`Enter variable names separated by commas`). `OK` puts `solve(system(▮,▮),{x,y})` (`linSolve(…)`)
+in the entry line; TI copies it as `solve(system(,),{x,y})`. **Matrix...** (`Matrix & Vector ▸ Create`) puts an
+empty matrix of the size asked: 2 rows, 3 columns copy as `[[,,][,,]]`.
+
 **Clear a-z** **[TI]**: `Actions ▸ Clear a-z...` asks `Clear a-z` / `Clear 1-character variables a-z?` with `OK`
 (default) and `Cancel`. `OK` enters `ClearAZ` (`Done`).
 
