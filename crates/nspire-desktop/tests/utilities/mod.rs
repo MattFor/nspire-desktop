@@ -260,25 +260,45 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 	)?;
 	// One real click opens a category, as in TI; a double-click opens it too, not open and shut.
 	let click = |text: &str, n: &str| -> Result<(), String> {
-		let pt = heading(text)?
-			.compute_point(&w.win, &gtk::graphene::Point::new(20.0, 6.0))
-			.ok_or("heading position")?;
-		let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+		let target: gtk::Widget = heading(text)?.upcast();
+		// The rows get their place, and the pane its scroll, some frames after the bars open (later under load): a
+		// click at a stale place hit the Document Tools tab. Click once the heading is under its place, still for
+		// 200 ms.
+		let (mut at, mut last, mut since) = (None, None, std::time::Instant::now());
+		c.wait(&format!("{text} on screen"), || {
+			let pt = target
+				.compute_point(&w.win, &gtk::graphene::Point::new(20.0, 6.0))
+				.filter(|pt| {
+					w.win
+						.pick(f64::from(pt.x()), f64::from(pt.y()), gtk::PickFlags::DEFAULT)
+						.is_some_and(|p| p == target || p.is_ancestor(&target))
+				})
+				.map(|pt| (pt.x().round() as i32, pt.y().round() as i32));
+			if pt != last {
+				(last, since) = (pt, std::time::Instant::now());
+			}
+			at = pt.filter(|_| since.elapsed().as_millis() >= 200);
+			at.is_some()
+		})?;
+		let (x, y) = at.ok_or("heading position")?;
 		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "--repeat", n, "1"])?;
 		c.h.pump(300);
 		Ok(())
 	};
 	click("Number", "1")?;
-	check(
-		lcm.is_child_visible() && heading("Fraction Tools")?.is_child_visible(),
-		|| "one click did not open Number".into(),
-	)?;
+	let fraction = heading("Fraction Tools")?;
+	c.wait("one click opens Number", || {
+		lcm.is_child_visible() && fraction.is_child_visible()
+	})?;
 	check(!row("math-Proper Fraction")?.is_child_visible(), || {
 		"Fraction Tools is open".into()
 	})?;
 	click("Fraction Tools", "2")?;
-	check(row("math-Proper Fraction")?.is_child_visible(), || {
-		"a double-click left Fraction Tools shut".into()
+	let proper = row("math-Proper Fraction")?;
+	c.wait("a double-click opens Fraction Tools", || proper.is_child_visible())?;
+	c.h.pump(300);
+	check(proper.is_child_visible(), || {
+		"a double-click opened Fraction Tools and shut it".into()
 	})?;
 	heading("Constants")?.activate();
 	c.h.pump(100);
