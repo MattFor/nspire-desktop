@@ -1,7 +1,6 @@
 //! Math Box Options ▸ Math Box Attributes... on a Notes page (ui-reference 12.13): the attributes of the math box
 //! that last had the keyboard, stored in its `mbox/attr` as one undo step.
 
-use gtk::glib;
 use gtk::prelude::*;
 
 use super::editor::DocTab;
@@ -56,8 +55,8 @@ pub fn show(tab: &DocTab, view: &NotesView) {
 	body.append(&bar);
 	dlg.set_child(Some(&body));
 	dlg.set_default_widget(Some(&ok));
-	let (d, v) = (dlg.clone(), view.clone());
-	ok.connect_clicked(move |_| {
+	let v = view.clone();
+	ok.connect_clicked(move |b| {
 		let changes: Vec<(String, String)> = combos
 			.iter()
 			.filter_map(|(name, combo, choices, shown)| {
@@ -66,21 +65,10 @@ pub fn show(tab: &DocTab, view: &NotesView) {
 				(pos != *shown).then(|| ((*name).to_owned(), value.clone()))
 			})
 			.collect();
-		d.close();
+		super::dialogs::close_window(b);
 		v.set_attributes(&entry, &changes);
 	});
-	let d = dlg.clone();
-	cancel.connect_clicked(move |_| d.close());
-	let keys = super::keypad::controller();
-	let d = dlg.clone();
-	keys.connect_key_pressed(move |_, key, _, _| {
-		if key == gtk::gdk::Key::Escape {
-			d.close();
-			glib::Propagation::Stop
-		} else {
-			glib::Propagation::Proceed
-		}
-	});
-	dlg.add_controller(keys);
+	cancel.connect_clicked(super::dialogs::close_window);
+	super::dialogs::add_escape(&dlg);
 	dlg.present();
 }

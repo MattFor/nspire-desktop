@@ -96,8 +96,7 @@ pub fn dialog(parent: &impl IsA<gtk::Window>, info: &DeviceInfo) -> gtk::Window 
 	body.append(&grid(info));
 	let close = gtk::Button::with_label("Close");
 	close.set_halign(gtk::Align::End);
-	let w = win.clone();
-	close.connect_clicked(move |_| w.close());
+	close.connect_clicked(super::dialogs::close_window);
 	body.append(&close);
 	win.set_child(Some(&body));
 	win.set_default_widget(Some(&close));

@@ -9,6 +9,8 @@
 
 mod common;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, mpsc};
@@ -1529,6 +1531,27 @@ fn editor_catalog(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", abs.tooltip_text())
 	})?;
 	c.h.shot("32-catalog.png")?;
+	// Nothing in Utilities is wider than the pane: the template grid wraps, long descriptions end in ….
+	c.h.pump(200);
+	let fits = |w: &gtk::Widget| {
+		let scroll = w
+			.ancestor(gtk::ScrolledWindow::static_type())
+			.ok_or("no scrolled pane")?;
+		check(w.width() <= scroll.width(), || {
+			format!(
+				"{} is {} px wide in a {} px pane",
+				w.widget_name(),
+				w.width(),
+				scroll.width()
+			)
+		})
+	};
+	fits(
+		&find_named(root, "template-2")
+			.and_then(|t| t.parent())
+			.ok_or("template grid")?,
+	)?;
+	fits(&abs.parent().ok_or("catalog list")?)?;
 	abs.activate();
 	check(v.entry.text() == "abs()", || v.entry.text())?;
 	focus_main(c)?;
@@ -1620,7 +1643,11 @@ fn editor_finance_solver(c: &Ctx) -> Result<(), String> {
 		field(&dlg, "tvm.n")?.text() == "60" && field(&dlg, "tvm.pmt")?.text() == "\u{2212}1056.5636905448",
 		|| "stored values not shown".into(),
 	)?;
+	// The fields go with the dialog: their handlers must not hold them.
+	let entry = field(&dlg, "tvm.n")?.downgrade();
 	dlg.close();
+	drop(dlg);
+	c.wait("finance fields freed", || entry.upgrade().is_none())?;
 	// The store is one undo step.
 	w.activate("undo");
 	w.activate("undo");
@@ -2060,11 +2087,13 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	};
 	// Fix 2 and `=`: one undo step, the page drawn again with them.
 	w.activate("notes-math-attributes");
-	let (dlg, _) = c.h.dialog("Math Box Attributes (Current)", 10)?;
-	let digits = find_named(dlg.upcast_ref(), "digits")
-		.and_then(|d| d.downcast::<gtk::DropDown>().ok())
-		.ok_or("no digits")?;
-	check(digits.selected() == 0, || format!("digits at {}", digits.selected()))?;
+	{
+		let (dlg, _) = c.h.dialog("Math Box Attributes (Current)", 10)?;
+		let digits = find_named(dlg.upcast_ref(), "digits")
+			.and_then(|d| d.downcast::<gtk::DropDown>().ok())
+			.ok_or("no digits")?;
+		check(digits.selected() == 0, || format!("digits at {}", digits.selected()))?;
+	}
 	set("digits", 16)?;
 	set("symbol", 2)?;
 	c.h.shot("34-math-box-attributes.png")?;
@@ -3286,6 +3315,133 @@ fn has_aspect_frame(w: &gtk::Widget) -> bool {
 	false
 }
 
+/// Soak: rounds of documents, keypad typing, popups and menus in one process. Rounds 3 and 4 track every widget
+/// they show; a closed document must leave none of them alive (a handler holding its own widget keeps it). With
+/// `NSPIRE_GUI_SOAK=N` it runs N rounds and memory must level off once warm.
+fn editor_soak(c: &Ctx) -> Result<(), String> {
+	use glib::translate::ToGlibPtr;
+	let long = std::env::var("NSPIRE_GUI_SOAK")
+		.ok()
+		.and_then(|s| s.parse::<usize>().ok());
+	let n = long.unwrap_or(4).max(4);
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("show-keypad");
+	let kp = &w.keypad;
+	let key = |id: &str| kp.key(id).ok_or_else(|| format!("key {id}"));
+	// Resident memory in KB (statm counts 4 KB pages).
+	let rss = || {
+		std::fs::read_to_string("/proc/self/statm")
+			.ok()
+			.and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+			.unwrap_or(0)
+			* 4
+	};
+	// Widgets shown in the tracked rounds: index by address, a weak reference and the type name. A freed widget's
+	// address can come back as a new widget, which is then tracked too.
+	type Seen = (HashMap<usize, usize>, Vec<(glib::WeakRef<gtk::Widget>, String)>);
+	let seen = RefCell::new(Seen::default());
+	fn walk(w: &gtk::Widget, seen: &mut Seen) {
+		let p: *mut gtk::ffi::GtkWidget = w.to_glib_none().0;
+		if seen
+			.0
+			.get(&(p as usize))
+			.is_none_or(|&i| seen.1[i].0.upgrade().is_none())
+		{
+			seen.0.insert(p as usize, seen.1.len());
+			seen.1.push((w.downgrade(), w.type_().name().to_owned()));
+		}
+		let mut c = w.first_child();
+		while let Some(x) = c {
+			walk(&x, seen);
+			c = x.next_sibling();
+		}
+	}
+	let lost = || -> Vec<String> {
+		let s = seen.borrow();
+		let mut v: Vec<String> =
+			s.1.iter()
+				.filter(|(r, _)| r.upgrade().is_some_and(|x| x.root().is_none()))
+				.map(|(_, t)| t.clone())
+				.collect();
+		v.sort();
+		v
+	};
+	let (mut warm, mut lost3, start) = ((0, 0), Vec::new(), std::time::Instant::now());
+	for round in 1..=n {
+		let tracked = round == 3 || round == 4;
+		let click = |ids: &[&str]| {
+			ids.iter().try_for_each(|id| {
+				key(id)?.emit_clicked();
+				if tracked {
+					gtk::Window::list_toplevels()
+						.iter()
+						.for_each(|t| walk(t, &mut seen.borrow_mut()));
+				}
+				Ok::<(), String>(())
+			})
+		};
+		let t = w.new_document();
+		if round == 1 {
+			let tab = t.tab_label.parent().and_then(|b| b.parent()).ok_or("no tab widget")?;
+			check(
+				gtk::test_accessible_has_relation(&tab, gtk::AccessibleRelation::LabelledBy),
+				|| "the document tab has no accessible name".into(),
+			)?;
+		}
+		w.activate("insert-calculator");
+		c.wait("calculator", || t.calc_view().is_some())?;
+		let v = t.calc_view().ok_or("calculator")?;
+		click(&["two", "plus", "three", "enter"])?;
+		c.wait("evaluated", || v.rows().len() == 1)?;
+		drop(v);
+		click(&[
+			"trigpopup",
+			"right",
+			"enter",
+			"menu",
+			"one",
+			"esc",
+			"esc",
+			"catalog",
+			"esc",
+			"doc",
+			"esc",
+		])?;
+		click(&["ctrl", "catalog", "down", "enter", "var", "esc"])?;
+		w.activate("insert-notes");
+		click(&["lch", "lci", "return", "shift", "lca"])?;
+		drop(t);
+		w.activate("close-document");
+		c.h.answer("Save Document", "No")?;
+		c.wait("closed", || w.document_titles().len() == open)?;
+		c.h.pump(20);
+		if round == 3 {
+			lost3 = lost();
+		} else if round == 4 {
+			let lost4 = lost();
+			check(lost4.len() <= lost3.len(), || {
+				format!("a closed document left widgets alive: {lost4:?} (round 3: {lost3:?})")
+			})?;
+		}
+		if round == (n * 3 / 10).max(1) {
+			warm = (round, rss());
+		}
+		if long.is_some() && round % (n / 10).max(1) == 0 {
+			eprintln!(
+				"soak: round {round}/{n}, {} KB, {:.0} s",
+				rss(),
+				start.elapsed().as_secs_f64()
+			);
+		}
+	}
+	// ponytail: RSS is noisy in steps of a few hundred KB; below 100 rounds only the widget check counts.
+	let per_round = rss().saturating_sub(warm.1) / u64::try_from(n - warm.0).unwrap_or(1).max(1);
+	check(long.is_none_or(|n| n < 100) || per_round <= 16, || {
+		format!("memory grows {per_round} KB a round after round {}", warm.0)
+	})
+}
+
 /// The Keypad tab: keys drive the field with the keyboard and never take it; popups follow the keys.
 fn editor_keypad(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
@@ -3295,6 +3451,17 @@ fn editor_keypad(c: &Ctx) -> Result<(), String> {
 	c.wait("keypad tab", || w.toolbox_page().as_deref() == Some("keypad"))?;
 	let kp = &w.keypad;
 	let key = |id: &str| kp.key(id).ok_or_else(|| format!("key {id}"));
+	// A user gtk.css restyles every button and box at user priority; the keypad keeps its faceplate.
+	let hostile = gtk::CssProvider::new();
+	hostile.load_from_string("button, box, grid { color: rgb(1, 2, 3); background-color: rgb(1, 2, 3); }");
+	let display = gtk::prelude::WidgetExt::display(&w.win);
+	gtk::style_context_add_provider_for_display(&display, &hostile, gtk::STYLE_PROVIDER_PRIORITY_USER);
+	c.h.pump(100);
+	let ink = key("esc")?.color();
+	gtk::style_context_remove_provider_for_display(&display, &hostile);
+	check((ink.red() - 0x14 as f32 / 255.0).abs() < 0.01, || {
+		format!("esc text under a user gtk.css: {ink:?}")
+	})?;
 	// 1 on the new document's empty page picks the Calculator, as the page's numbered list says.
 	key("one")?.emit_clicked();
 	c.wait("1 inserts a Calculator", || t.calc_view().is_some())?;
@@ -3720,7 +3887,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		sim: std::cell::RefCell::new(new_sim()),
 		feed,
 	};
-	let list: [(&'static str, Test); 48] = [
+	let list: [(&'static str, Test); 49] = [
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
@@ -3753,6 +3920,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_page_ops", editor_page_ops),
 		("editor_layouts", editor_layouts),
 		("editor_keypad", editor_keypad),
+		("editor_soak", editor_soak),
 		("editor_python_screen", editor_python_screen),
 		("editor_python_tools", editor_python_tools),
 		("editor_python_module", editor_python_module),
@@ -3776,12 +3944,41 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var("NSPIRE_GUI_ONLY").ok();
 	let wanted = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
+	// Every window a test opens must be freed once it closes; a handler holding its own window keeps it.
+	let toplevels = gtk::Window::toplevels();
+	let opened: std::rc::Rc<RefCell<Vec<glib::WeakRef<gtk::Window>>>> = std::rc::Rc::default();
+	let o = opened.clone();
+	toplevels.connect_items_changed(move |m, pos, _, added| {
+		for i in pos..pos + added {
+			if let Some(w) = m.item(i).and_downcast::<gtk::Window>() {
+				o.borrow_mut().push(w.downgrade());
+			}
+		}
+	});
+	let kept = || {
+		let hidden = || -> Vec<String> {
+			opened
+				.borrow()
+				.iter()
+				.filter_map(glib::WeakRef::upgrade)
+				// The main window lives as long as the app (ui::run), so a destroyed one is not a leak.
+				.filter(|w| !w.is_visible() && !w.hides_on_close() && !w.is::<gtk::ApplicationWindow>())
+				.map(|w| w.title().unwrap_or_default().to_string())
+				.collect()
+		};
+		// Timers and futures of a closed dialog may still hold it for a moment.
+		let _ = c.h.wait("closed windows freed", 2, || hidden().is_empty());
+		let kept = hidden();
+		let mut open = opened.borrow_mut();
+		open.retain(|w| w.upgrade().is_some_and(|w| w.is_visible()));
+		check(kept.is_empty(), || format!("closed windows still in memory: {kept:?}"))
+	};
 	let mut out: Vec<(&'static str, Result<(), String>)> = list
 		.iter()
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
 			eprintln!("running {name}");
-			let r = f(&c);
+			let r = f(&c).and_then(|()| kept());
 			if let Err(e) = &r {
 				let _ = c.h.shot(&format!("FAILED-{name}.png"));
 				eprintln!("{name}: {e}");
@@ -3793,11 +3990,14 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.collect();
 	if wanted("watch_stream") {
 		eprintln!("running watch_stream");
-		out.push(("watch_stream", watch_stream(&c)));
+		out.push(("watch_stream", watch_stream(&c).and_then(|()| kept())));
 	}
 	if wanted("close_with_unsaved_captures") {
 		eprintln!("running close_with_unsaved_captures");
-		out.push(("close_with_unsaved_captures", close_with_unsaved_captures(&c)));
+		out.push((
+			"close_with_unsaved_captures",
+			close_with_unsaved_captures(&c).and_then(|()| kept()),
+		));
 	}
 	out
 }

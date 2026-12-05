@@ -102,8 +102,7 @@ pub fn show(w: &Window) -> gtk::Window {
 	grid.attach(&formats, 1, 3, 2, 1);
 	let close = gtk::Button::with_label("Close");
 	close.set_halign(gtk::Align::End);
-	let wc = win.clone();
-	close.connect_clicked(move |_| wc.close());
+	close.connect_clicked(super::dialogs::close_window);
 	grid.attach(&close, 2, 4, 1, 1);
 	win.set_child(Some(&grid));
 	win.present();

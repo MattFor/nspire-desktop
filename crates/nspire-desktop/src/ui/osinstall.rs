@@ -271,13 +271,12 @@ async fn license_dialog(w: &Window, release: &nspire_update::OsRelease) -> bool 
 	buttons.append(&cancel);
 	body.append(&buttons);
 	win.set_child(Some(&body));
-	let (t, a, wc) = (tx.clone(), accept.clone(), win.clone());
-	cont.connect_clicked(move |_| {
+	let (t, a) = (tx.clone(), accept.clone());
+	cont.connect_clicked(move |b| {
 		let _ = t.try_send(a.is_active());
-		wc.close();
+		super::dialogs::close_window(b);
 	});
-	let wc = win.clone();
-	cancel.connect_clicked(move |_| wc.close());
+	cancel.connect_clicked(super::dialogs::close_window);
 	win.connect_close_request(move |_| {
 		let _ = tx.try_send(false);
 		glib::Propagation::Proceed
@@ -298,17 +297,15 @@ async fn download(w: &Window, release: nspire_update::OsRelease) -> Option<PathB
 	let dialog = ProgressDialog::new(&w.win, "Downloading OS Update", true);
 	dialog.set_text("Downloading the latest OS. Please wait...", "Downloading...");
 	let (ptx, prx) = async_channel::unbounded::<Progress>();
-	let d = dialog.clone();
-	glib::spawn_future_local(async move {
-		while let Ok(p) = prx.recv().await {
-			d.set_fraction(p.done as f64 / p.total.max(1) as f64);
-		}
-	});
 	// The result, or `None` from Cancel: a stalled download must not hold the dialog until its timeout.
 	let (done_tx, done_rx) = async_channel::bounded(2);
 	let stop = Arc::new(AtomicBool::new(false));
+	// The bar is fed here, not by a future on `prx`: that would hold the dialog as long as a stalled download.
 	let (d, t, s) = (dialog.clone(), done_tx.clone(), stop.clone());
 	glib::timeout_add_local(Duration::from_millis(100), move || {
+		while let Ok(p) = prx.try_recv() {
+			d.set_fraction(p.done as f64 / p.total.max(1) as f64);
+		}
 		if d.cancelled() {
 			s.store(true, Ordering::Relaxed);
 			let _ = t.try_send(None);
@@ -390,13 +387,12 @@ async fn offer(w: &Window, new: &str, current: &str) -> Option<bool> {
 	buttons.append(&close);
 	body.append(&buttons);
 	win.set_child(Some(&body));
-	let (t, c, wc) = (tx.clone(), check.clone(), win.clone());
-	cont.connect_clicked(move |_| {
+	let (t, c) = (tx.clone(), check.clone());
+	cont.connect_clicked(move |b| {
 		let _ = t.try_send(Some(c.is_active()));
-		wc.close();
+		super::dialogs::close_window(b);
 	});
-	let wc = win.clone();
-	close.connect_clicked(move |_| wc.close());
+	close.connect_clicked(super::dialogs::close_window);
 	win.connect_close_request(move |_| {
 		let _ = tx.try_send(None);
 		glib::Propagation::Proceed

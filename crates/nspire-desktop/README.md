@@ -140,7 +140,12 @@ NSPIRE_GUI_ONLY=capture,preview cargo test -p nspire-desktop --test gui
 NSPIRE_DOC_CORPUS=/path/to/tns-folders NSPIRE_GUI_ONLY=editor_corpus cargo test -p nspire-desktop --test gui
 NSPIRE_HW=1 NSPIRE_HW_LOCK=/path/to/lock cargo test -p nspire-desktop --test hardware
 NSPIRE_TI_SAMPLES=/path/to/dir cargo test -p nspire-desktop --test gui   # also keep the documents to open in TI
+NSPIRE_GUI_THEME=Adwaita-dark NSPIRE_GUI_CSS=~/.config/gtk-4.0/gtk.css cargo test -p nspire-desktop --test gui
+NSPIRE_GUI_SOAK=600 NSPIRE_GUI_ONLY=editor_soak cargo test -p nspire-desktop --test gui   # memory over 600 documents
 ```
+
+The last line runs the suite in a user's look: `NSPIRE_GUI_THEME` becomes `GTK_THEME`, and `NSPIRE_GUI_CSS` is
+copied in as the scratch home's `gtk.css`.
 
 - **Unit tests** in `src/model` and `src/ui/preview.rs`.
 - **Editor steps of the GUI suite** (`editor_*`): a new document, Calculator entries typed with real keys
@@ -179,6 +184,9 @@ NSPIRE_TI_SAMPLES=/path/to/dir cargo test -p nspire-desktop --test gui   # also 
   numerator, dissolves a fraction with Backspace, cuts and pastes with Shift+Left and Ctrl+X/V, inserts a template
   from Utilities, and evaluates a 2D Notes math box. Entries with `/` or `^` in the other steps are set as text,
   since typed they would open templates.
+  `editor_soak` opens and closes documents with a Calculator, keypad typing, popups and Notes. A closed document
+  must leave no widget alive, and with `NSPIRE_GUI_SOAK=N` memory may grow at most 16 KB a round once warm. After
+  each case, every window it opened and closed must be freed.
   `NSPIRE_EDITOR_OUT`
   keeps the documents the steps write (one Notes and one Python document for the handheld check). The Python steps
   use `crates/nspire-python/micropython/out/nspire-micropython` (or `$NSPIRE_PYTHON_INTERPRETER`); Calculator

@@ -65,10 +65,10 @@ pub async fn ask(
 	bar.set_halign(gtk::Align::End);
 	for (i, label) in buttons.iter().enumerate() {
 		let b = gtk::Button::with_label(label);
-		let (tx, w) = (tx.clone(), win.clone());
-		b.connect_clicked(move |_| {
+		let tx = tx.clone();
+		b.connect_clicked(move |b| {
 			let _ = tx.try_send(Some(i));
-			w.close();
+			close_window(b);
 		});
 		bar.append(&b);
 		if i == default {
@@ -88,12 +88,23 @@ pub async fn ask(
 	rx.recv().await.ok().flatten()
 }
 
-fn add_escape(win: &gtk::Window) {
-	let keys = gtk::EventControllerKey::new();
-	let w = win.clone();
+/// Close the window `w` is in. Handlers inside a dialog close it through this, never through a clone of the
+/// dialog: a dialog held by a handler of its own child is a cycle that keeps it in memory after it closes.
+pub fn close_window(w: &impl IsA<gtk::Widget>) {
+	if let Some(win) = w.root().and_downcast::<gtk::Window>() {
+		win.close();
+	}
+}
+
+/// Escape closes `win`.
+pub fn add_escape(win: &gtk::Window) {
+	let keys = super::keypad::controller();
+	let w = win.downgrade();
 	keys.connect_key_pressed(move |_, key, _, _| {
 		if key == gtk::gdk::Key::Escape {
-			w.close();
+			if let Some(w) = w.upgrade() {
+				w.close();
+			}
 			glib::Propagation::Stop
 		} else {
 			glib::Propagation::Proceed
@@ -162,11 +173,11 @@ impl Progress {
 		if cancellable {
 			let b = gtk::Button::with_label("Cancel");
 			b.set_halign(gtk::Align::End);
-			let (c, b2) = (cancelled.clone(), b.clone());
-			b.connect_clicked(move |_| {
+			let c = cancelled.clone();
+			b.connect_clicked(move |b| {
 				c.set(true);
-				b2.set_label("Canceling");
-				b2.set_sensitive(false);
+				b.set_label("Canceling");
+				b.set_sensitive(false);
 			});
 			body.append(&b);
 		}

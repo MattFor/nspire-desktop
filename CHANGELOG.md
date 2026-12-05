@@ -66,5 +66,12 @@
 
 ### Fixed
 
+- Utilities: the Math Templates grid wraps to the pane's width, and long Catalog and unit descriptions end in …
+  instead of running past the pane's edge. A description that only repeats its name is not shown.
+- Empty template fields are easier to see on a dark theme.
+- The keypad keeps its faceplate, and deactivated math boxes keep their grey background, under a custom GTK
+  stylesheet.
+- Closed dialogs and document tabs no longer stay in memory. Opening and closing documents used about 85 KB each
+  time; it now uses about 4 KB.
 - Deleting an image from a Notes page also removes its picture from the document; Undo brings it back.
 - Group with an empty next page keeps a Top and Bottom layout.

@@ -78,6 +78,12 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 		"XDG_DOCUMENTS_DIR=\"$HOME/documents\"\nXDG_PICTURES_DIR=\"$HOME/pictures\"\nXDG_DOWNLOAD_DIR=\"$HOME/downloads\"\n",
 	)
 	.expect("user-dirs");
+	// A user's look: NSPIRE_GUI_CSS is copied in as the scratch home's gtk.css, NSPIRE_GUI_THEME becomes GTK_THEME.
+	if let Some(css) = std::env::var_os("NSPIRE_GUI_CSS") {
+		std::fs::create_dir_all(home.join(".config/gtk-4.0")).expect("gtk-4.0 folder");
+		std::fs::copy(&css, home.join(".config/gtk-4.0/gtk.css")).expect("NSPIRE_GUI_CSS");
+	}
+	let theme = std::env::var("NSPIRE_GUI_THEME").unwrap_or_default();
 	let n = free_display();
 	let xvfb = Command::new("Xvfb")
 		.args([
@@ -133,13 +139,18 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 		}
 	};
 	cmd.envs(env.iter().map(|(k, v)| (k, v)));
+	if theme.is_empty() {
+		cmd.env_remove("GTK_THEME");
+	} else {
+		cmd.env("GTK_THEME", &theme);
+	}
 	let status = cmd
 		.env(CHILD, "1")
 		.env("DISPLAY", format!(":{n}"))
 		.env_remove("WAYLAND_DISPLAY")
 		.env("GDK_BACKEND", "x11")
 		.env("GSK_RENDERER", "cairo")
-		.env("GTK_A11Y", "none")
+		.env("GTK_A11Y", "test")
 		.env("NO_AT_BRIDGE", "1")
 		.env("GSETTINGS_BACKEND", "memory")
 		.env("GTK_USE_PORTAL", "0")
@@ -274,8 +285,14 @@ impl Harness {
 		let (w, text) = self.dialog(title, 20)?;
 		let b =
 			find_button(w.upcast_ref(), label).ok_or_else(|| format!("no button {label:?} in {title:?}: {text}"))?;
+		let weak = w.downgrade();
 		b.emit_clicked();
+		drop((b, w));
 		self.pump(50);
+		// A closed dialog must be freed; a handler holding its own window keeps it and all its widgets forever.
+		if weak.upgrade().is_some_and(|w| !w.is_visible()) {
+			return Err(format!("{title:?} closed but is still in memory"));
+		}
 		Ok(text)
 	}
 

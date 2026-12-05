@@ -669,15 +669,15 @@ pub async fn new_program(tab: DocTab) {
 	body.append(&bar);
 	dlg.set_child(Some(&body));
 	dlg.set_default_widget(Some(&ok));
-	let (t, d, n) = (tx.clone(), dlg.clone(), name.clone());
-	ok.connect_clicked(move |_| {
+	let (t, n) = (tx.clone(), name.clone());
+	ok.connect_clicked(move |b| {
 		let _ = t.try_send(Some((n.text().trim().to_owned(), kind.selected())));
-		d.close();
+		super::dialogs::close_window(b);
 	});
-	let (t, d) = (tx.clone(), dlg.clone());
-	cancel.connect_clicked(move |_| {
+	let t = tx.clone();
+	cancel.connect_clicked(move |b| {
 		let _ = t.try_send(None);
-		d.close();
+		super::dialogs::close_window(b);
 	});
 	dlg.connect_close_request(move |_| {
 		let _ = tx.try_send(None);

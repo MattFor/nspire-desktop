@@ -5,8 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gtk::glib;
 use gtk::prelude::*;
-use gtk::{gdk, glib};
 
 use super::editor::DocTab;
 use crate::model::finance::{self, FIELDS};
@@ -128,8 +128,10 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 		.collect();
 	for (i, widget) in widgets.iter().enumerate() {
 		let focus = gtk::EventControllerFocus::new();
-		let fs = f.clone();
+		// Weak: the fields hold these entries, so a strong Rc in their handlers would keep them all alive.
+		let fs = Rc::downgrade(&f);
 		focus.connect_enter(move |_| {
+			let Some(fs) = fs.upgrade() else { return };
 			let line = FIELDS[i].status;
 			fs.status.set_label(&if i < 5 {
 				format!("Press ENTER to calculate\n{line}")
@@ -137,8 +139,9 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 				line.to_owned()
 			});
 		});
-		let fs = f.clone();
+		let fs = Rc::downgrade(&f);
 		focus.connect_leave(move |_| {
+			let Some(fs) = fs.upgrade() else { return };
 			// TI shows the solved value shorter once the field is left.
 			if let Some((s, full, short)) = fs.solved.borrow().as_ref()
 				&& *s == i
@@ -150,15 +153,18 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 		widget.add_controller(focus);
 	}
 	for (i, e) in f.entries.iter().enumerate() {
-		let fs = f.clone();
+		let fs = Rc::downgrade(&f);
 		e.connect_changed(move |_| {
+			let Some(fs) = fs.upgrade() else { return };
 			if !fs.filling.get() {
 				fs.status.set_label(FIELDS[i].editing);
 			}
 		});
-		let (fs, tab) = (f.clone(), tab.downgrade());
+		let (fs, tab) = (Rc::downgrade(&f), tab.downgrade());
 		e.connect_activate(move |e| {
-			let Some(tab) = tab.upgrade() else { return };
+			let (Some(fs), Some(tab)) = (fs.upgrade(), tab.upgrade()) else {
+				return;
+			};
 			let mut values = fs.values();
 			let Some(x) = finance::solve(&values, i) else { return };
 			values[i].clone_from(&x);
@@ -190,18 +196,13 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 			fs.status.set_label(finance::STORED);
 		});
 	}
-	let keys = gtk::EventControllerKey::new();
-	let d = dlg.clone();
-	keys.connect_key_pressed(move |_, key, _, _| {
-		if key == gdk::Key::Escape {
-			d.close();
-			glib::Propagation::Stop
-		} else {
-			glib::Propagation::Proceed
-		}
-	});
-	dlg.add_controller(keys);
+	super::dialogs::add_escape(&dlg);
 	dlg.present();
 	f.entries[0].grab_focus();
+	// The dialog owns the fields (its handlers hold them weakly); they go when the dialog does.
+	dlg.connect_close_request(move |_| {
+		let _ = &f;
+		glib::Propagation::Proceed
+	});
 	Some(dlg)
 }

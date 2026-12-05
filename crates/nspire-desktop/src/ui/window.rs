@@ -2418,7 +2418,15 @@ impl Window {
 		});
 		label.append(&close);
 		self.docs.borrow_mut().push(tab.clone());
-		let n = self.notebook.append_page(&tab.root, Some(&label));
+		// GTK (4.22, main too) never frees append_page's label, nor the default label it makes while tabs show.
+		self.notebook.set_show_tabs(false);
+		let n = self.notebook.append_page(&tab.root, gtk::Widget::NONE);
+		self.notebook.set_tab_label(&tab.root, Some(&label));
+		self.notebook.set_show_tabs(true);
+		// set_tab_label leaves screen readers with "Page N"; name the tab after the document, without "Close".
+		if let Some(t) = label.parent() {
+			t.update_relation(&[gtk::accessible::Relation::LabelledBy(&[tab.tab_label.upcast_ref()])]);
+		}
 		if let Some(p) = tab.path() {
 			self.remember_recent(&p);
 		}

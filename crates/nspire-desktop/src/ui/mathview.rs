@@ -211,7 +211,8 @@ fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64
 	let (width, height) = (f64::from(w.width()), f64::from(w.height()));
 	let cr = snapshot.append_cairo(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
 	for (points, lw, dim) in strokes {
-		let alpha = if dim { 0.4 } else { 1.0 };
+		// Empty fields: faint, but still readable on a dark background.
+		let alpha = if dim { 0.6 } else { 1.0 };
 		cr.set_source_rgba(
 			f64::from(color.red()),
 			f64::from(color.green()),
@@ -622,7 +623,8 @@ pub fn template_palette() -> gtk::Widget {
 	let flow = gtk::FlowBox::builder()
 		.selection_mode(gtk::SelectionMode::Single)
 		.activate_on_single_click(false)
-		.min_children_per_line(4)
+		// One per line at the least, so the grid wraps to the pane's width instead of running past it.
+		.min_children_per_line(1)
 		.max_children_per_line(8)
 		.row_spacing(2)
 		.column_spacing(2)
@@ -631,6 +633,7 @@ pub fn template_palette() -> gtk::Widget {
 		.build();
 	for (i, nspire_math::edit::Template { name, row, .. }) in nspire_math::edit::palette().into_iter().enumerate() {
 		let view = MathEdit::display(row);
+		view.add_css_class("template-icon");
 		view.set_halign(gtk::Align::Center);
 		view.set_valign(gtk::Align::Center);
 		let child = gtk::FlowBoxChild::builder().child(&view).tooltip_text(name).build();
@@ -712,11 +715,11 @@ pub async fn wizard_size(parent: &impl IsA<gtk::Window>, wizard: Wizard) -> Opti
 	bar.set_margin_top(12);
 	for (label, ok) in [("OK", true), ("Cancel", false)] {
 		let b = gtk::Button::with_label(label);
-		let (tx, w, rows, cols) = (tx.clone(), win.clone(), rows.clone(), cols.clone());
-		b.connect_clicked(move |_| {
+		let (tx, rows, cols) = (tx.clone(), rows.clone(), cols.clone());
+		b.connect_clicked(move |b| {
 			let size = |s: &gtk::SpinButton| usize::try_from(s.value_as_int()).unwrap_or(1);
 			let _ = tx.try_send(ok.then(|| (size(&rows), size(&cols))));
-			w.close();
+			super::dialogs::close_window(b);
 		});
 		if ok {
 			win.set_default_widget(Some(&b));
@@ -725,17 +728,7 @@ pub async fn wizard_size(parent: &impl IsA<gtk::Window>, wizard: Wizard) -> Opti
 	}
 	grid.attach(&bar, 0, 2, 2, 1);
 	win.set_child(Some(&grid));
-	let keys = super::keypad::controller();
-	let w = win.clone();
-	keys.connect_key_pressed(move |_, key, _, _| {
-		if key == gdk::Key::Escape {
-			w.close();
-			glib::Propagation::Stop
-		} else {
-			glib::Propagation::Proceed
-		}
-	});
-	win.add_controller(keys);
+	super::dialogs::add_escape(&win);
 	win.connect_close_request(move |_| {
 		let _ = tx.try_send(None);
 		glib::Propagation::Proceed

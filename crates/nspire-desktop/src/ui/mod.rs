@@ -75,10 +75,19 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .page-number { font-weight: bold; padding: 0 6px; }
 .calc-row { padding: 4px 8px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .calc-entry { border-radius: 0; }
-.math-box { border: 1px solid alpha(currentColor, 0.35); border-radius: 2px; padding: 0 2px; }
-.math-box.deactivated { background-color: alpha(currentColor, 0.15); }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }
+.status-button { padding: 0 4px; min-height: 0; }
+.add-app { padding: 4px 16px; }
+";
+
+/// Content that must keep its look in any theme: the keypad (a drawing of the handheld) and the math box
+/// states. A user gtk.css (user priority) restyles every box, grid, button and entry, so this sits above it.
+const CONTENT_CSS: &str = r"
+.math-box { border: 1px solid alpha(currentColor, 0.35); border-radius: 2px; padding: 0 2px; }
+.math-box.deactivated { background-color: alpha(currentColor, 0.15); }
+.template-icon { font-size: 1.2em; }
+.keypad box, .keypad grid { background-color: transparent; background-image: none; border: none; }
 .keypad { padding: 10px 8px 12px 8px; border-radius: 12px; }
 .keypad-dark { background-color: #1d1e20; }
 .keypad-light { background-color: #e3e5e8; }
@@ -104,10 +113,10 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .keypad-outline button.key-arrow { color: currentColor; }
 .keypad button.keypad-key:active, .keypad button.keypad-key.latched { background-color: #e4a83c; color: #141414; }
 .keypad button.keypad-key:disabled { opacity: 0.45; }
-.keypad-popup button { padding: 1px 6px; min-height: 20px; }
+.keypad-popup button { padding: 1px 6px; min-height: 20px; background: none; border-color: transparent; box-shadow: none;
+	color: currentColor; }
+.keypad-popup button:hover { background-color: alpha(currentColor, 0.12); }
 .keypad-popup button.keypad-sel { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
-.status-button { padding: 0 4px; min-height: 0; }
-.add-app { padding: 4px 16px; }
 ";
 
 /// Load our CSS and icons (handheld, OS image, app icon) into the display.
@@ -118,6 +127,9 @@ pub fn setup_display() {
 	let css = gtk::CssProvider::new();
 	css.load_from_string(CSS);
 	gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+	let content = gtk::CssProvider::new();
+	content.load_from_string(CONTENT_CSS);
+	gtk::style_context_add_provider_for_display(&display, &content, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
 	gtk::Window::set_default_icon_name(APP_ID);
 }
 

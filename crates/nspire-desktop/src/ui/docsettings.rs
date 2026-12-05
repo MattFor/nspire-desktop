@@ -1,7 +1,6 @@
 //! File ▸ Settings ▸ Document Settings...: TI's nine General Settings, stored in the document (`Document.xml`
 //! `settings`) as one undo step.
 
-use gtk::glib;
 use gtk::prelude::*;
 use nspire_doc::Edit;
 
@@ -116,8 +115,8 @@ pub fn show(tab: &DocTab) {
 			combo.set_selected(u32::try_from(pos).unwrap_or(0));
 		}
 	});
-	let (d, weak) = (dlg.clone(), tab.downgrade());
-	ok.connect_clicked(move |_| {
+	let weak = tab.downgrade();
+	ok.connect_clicked(move |b| {
 		let edits: Vec<Edit> = combos
 			.iter()
 			.filter_map(|(name, combo, choices, current)| {
@@ -131,20 +130,9 @@ pub fn show(tab: &DocTab) {
 		if let Some(t) = weak.upgrade() {
 			t.transaction("Change Settings", edits, None, false);
 		}
-		d.close();
+		super::dialogs::close_window(b);
 	});
-	let d = dlg.clone();
-	cancel.connect_clicked(move |_| d.close());
-	let keys = gtk::EventControllerKey::new();
-	let d = dlg.clone();
-	keys.connect_key_pressed(move |_, key, _, _| {
-		if key == gtk::gdk::Key::Escape {
-			d.close();
-			glib::Propagation::Stop
-		} else {
-			glib::Propagation::Proceed
-		}
-	});
-	dlg.add_controller(keys);
+	cancel.connect_clicked(super::dialogs::close_window);
+	super::dialogs::add_escape(&dlg);
 	dlg.present();
 }

@@ -102,9 +102,11 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 		line.set_margin_start(if category.is_empty() { 4 } else { 16 + 12 * level });
 		line.set_margin_end(8);
 		line.append(&gtk::Label::builder().label(&r.name).xalign(0.0).hexpand(true).build());
-		if describe && let Some(d) = r.syntax.lines().next() {
+		if describe && let Some(d) = r.syntax.lines().next().filter(|d| *d != r.name) {
 			let description = gtk::Label::new(Some(d));
 			description.add_css_class("dim-label");
+			// Long descriptions end in … rather than widening the row past the pane.
+			description.set_ellipsize(gtk::pango::EllipsizeMode::End);
 			line.append(&description);
 		}
 		let row = gtk::ListBoxRow::builder()
