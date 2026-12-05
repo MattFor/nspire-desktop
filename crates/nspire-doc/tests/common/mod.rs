@@ -159,7 +159,7 @@ pub fn random_edit(doc: &Document, kind: u8, a: u8, b: u8, text: &str) -> Option
 			let column = usize::from(b % 27);
 			Edit::Lists {
 				pane,
-				edit: match a % 3 {
+				edit: match a % 8 {
 					0 => ListsEdit::SetCell {
 						column,
 						cell: Cell {
@@ -172,9 +172,25 @@ pub fn random_edit(doc: &Document, kind: u8, a: u8, b: u8, text: &str) -> Option
 						column,
 						row: u32::from(b % 5) + 1,
 					},
-					_ => ListsEdit::SetColumnName {
+					2 => ListsEdit::SetColumnName {
 						column,
 						name: b.is_multiple_of(2).then(|| format!("l{}", b % 3)),
+					},
+					3 => ListsEdit::InsertRows {
+						column: b.is_multiple_of(2).then_some(column),
+						at: u32::from(b % 4) + 1,
+						count: u32::from(a % 3) + 1,
+					},
+					4 => ListsEdit::DeleteRows {
+						column: b.is_multiple_of(2).then_some(column),
+						at: u32::from(b % 4) + 1,
+						count: u32::from(a % 3) + 1,
+					},
+					5 => ListsEdit::InsertColumn { at: column },
+					6 => ListsEdit::DeleteColumn { at: column },
+					_ => ListsEdit::SetColumnWidth {
+						column,
+						width: u32::from(b) + 20,
 					},
 				},
 			}

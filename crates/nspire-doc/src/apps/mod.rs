@@ -14,7 +14,9 @@ mod readonly;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
 pub use graphs::{COLOURS, Function, GraphObject, Graphs, GraphsEdit, Window, ti_number};
-pub use lists::{Cell, Column, ColumnKind, ListsEdit, Spreadsheet};
+pub use lists::{
+	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet, list_items,
+};
 pub use lua::{LuaEdit, LuaScript};
 pub use notes::{
 	BLACK, Font, FormatEntry, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SIZES,

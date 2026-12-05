@@ -7,7 +7,10 @@ use crate::{Error, invalid, structure};
 
 /// Most rows a list holds (SS p. 249).
 pub const MAX_ROWS: u32 = 2500;
-const COLUMNS: usize = 26;
+/// Columns a page always has, `A` to `Z`.
+pub const COLUMNS: usize = 26;
+/// TI 6.3's column width on a new page, in handheld pixels (`tb:columnWidth`; older documents have 72).
+pub const DEFAULT_WIDTH: u32 = 68;
 
 /// A Lists & Spreadsheet page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +47,51 @@ pub struct Column {
 	pub formula: Option<String>,
 	/// Cells stored in the page (a bound column may have none: its data is the list in `sym`).
 	pub cells: Vec<Cell>,
+	/// Width in handheld pixels (`tb:columnWidth`).
+	pub width: u32,
+}
+
+impl Column {
+	/// The cell in row `row`, if stored.
+	pub fn cell(&self, row: u32) -> Option<&Cell> {
+		self.cells.iter().find(|c| c.row == row)
+	}
+
+	/// The list the column holds: its values from row 1 to its last cell, `_` (void) for empty rows.
+	pub fn list_text(&self) -> String {
+		let last = self.cells.iter().map(|c| c.row).max().unwrap_or(0);
+		let items: Vec<&str> = (1..=last)
+			.map(|r| {
+				self.cell(r)
+					.map_or("_", |c| if c.data.is_empty() { "_" } else { c.data.as_str() })
+			})
+			.collect();
+		format!("{{{}}}", items.join(","))
+	}
+}
+
+/// The elements of a list value `{a,b,…}` as written, split at its top-level commas; `None` when it is not a
+/// list.
+pub fn list_items(value: &str) -> Option<Vec<String>> {
+	let inner = value.trim().strip_prefix('{')?.strip_suffix('}')?;
+	if inner.trim().is_empty() {
+		return Some(Vec::new());
+	}
+	let (mut items, mut depth, mut quoted, mut start) = (Vec::new(), 0i32, false, 0);
+	for (i, ch) in inner.char_indices() {
+		match ch {
+			'"' => quoted = !quoted,
+			'(' | '[' | '{' if !quoted => depth += 1,
+			')' | ']' | '}' if !quoted => depth -= 1,
+			',' if !quoted && depth == 0 => {
+				items.push(inner[start..i].to_owned());
+				start = i + 1;
+			}
+			_ => {}
+		}
+	}
+	items.push(inner[start..].to_owned());
+	Some(items)
 }
 
 /// The `type` of a column.
@@ -99,6 +147,51 @@ pub enum ListsEdit {
 		/// Variable name.
 		name: Option<String>,
 	},
+	/// Inserts `count` empty rows before row `at`, in one column (TI's Insert Cell) or in all (Insert Row). Cells
+	/// pushed past row 2500 are lost.
+	InsertRows {
+		/// Column index, or `None` for every column.
+		column: Option<usize>,
+		/// First new row, from 1.
+		at: u32,
+		/// Number of rows.
+		count: u32,
+	},
+	/// Deletes `count` rows from row `at` on, in one column (Delete Cell) or in all (Delete Row); the cells below
+	/// move up.
+	DeleteRows {
+		/// Column index, or `None` for every column.
+		column: Option<usize>,
+		/// First deleted row, from 1.
+		at: u32,
+		/// Number of rows.
+		count: u32,
+	},
+	/// Inserts an empty column before column `at`. The page keeps 26 columns, so the last one is dropped.
+	InsertColumn {
+		/// Column index.
+		at: usize,
+	},
+	/// Deletes column `at`; an empty column is added after `Z`.
+	DeleteColumn {
+		/// Column index.
+		at: usize,
+	},
+	/// Replaces a column's cells with values from row 1 on, each stored as its own formula (`=v`); a void item
+	/// (`_`) leaves its row empty. A bound column follows its list this way.
+	SetColumnValues {
+		/// Column index.
+		column: usize,
+		/// Values as linear text.
+		values: Vec<String>,
+	},
+	/// Sets a column's width in handheld pixels.
+	SetColumnWidth {
+		/// Column index.
+		column: usize,
+		/// Width.
+		width: u32,
+	},
 }
 
 fn read_column(c: &Element, ns: &Ns) -> Column {
@@ -124,7 +217,55 @@ fn read_column(c: &Element, ns: &Ns) -> Column {
 		name: ns.text(c, "globalName"),
 		formula: ns.text(c, "formula"),
 		cells,
+		width: ns
+			.text(c, "columnWidth")
+			.and_then(|w| w.trim().parse().ok())
+			.unwrap_or(DEFAULT_WIDTH),
 	}
+}
+
+/// Column colours follow their columns: `tb:color/tb:columns` holds two hex digits a column, A to Z.
+// ponytail: tb:color/tb:cells (per-cell colours) is not decoded, so it stays as it is.
+fn shift_column_colors(w: &mut Element, ns: &Ns, at: usize, insert: bool) {
+	let Some(path) = ns
+		.find(w, "color")
+		.and_then(|(i, c)| Some([i, ns.find(c, "columns")?.0]))
+	else {
+		return;
+	};
+	let Some(colors) = w.element_mut(&path) else { return };
+	let mut hex = colors.text();
+	if hex.len() != 2 * COLUMNS || !hex.bytes().all(|b| b.is_ascii_hexdigit()) || at >= COLUMNS {
+		return;
+	}
+	if insert {
+		hex.insert_str(2 * at, "00");
+		hex.truncate(2 * COLUMNS);
+	} else {
+		hex.replace_range(2 * at..2 * at + 2, "");
+		hex.push_str("00");
+	}
+	colors.set_text(&hex);
+}
+
+/// An empty cell column as TI writes it.
+fn empty_column(ns: &Ns) -> Element {
+	width_fields(Element::new(&ns.name("column")).attr_with("type", "cell-column"), ns)
+		.child_with(Element::new(&ns.name("cells")))
+}
+
+/// TI's width fields at the default width, then `columnFlags` 0: native = width + 2, characters = (width − 4) / 8.
+fn width_fields(column: Element, ns: &Ns) -> Element {
+	let t = |local: &str, text: &str| ns.text_element(local, text);
+	column
+		.child_with(t("columnWidthNative", &(DEFAULT_WIDTH + 2).to_string()))
+		.child_with(t("columnWidth", &DEFAULT_WIDTH.to_string()))
+		.child_with(t("columnCharWidth", &char_width(DEFAULT_WIDTH)))
+		.child_with(t("columnFlags", "0"))
+}
+
+fn char_width(width: u32) -> String {
+	format!("{:.6}", (f64::from(width) - 4.0) / 8.0)
 }
 
 fn columns_path(w: &Element, ns: &Ns) -> Option<[usize; 2]> {
@@ -145,26 +286,22 @@ pub(crate) fn new_widget(w: Element, ns: &Ns, guid: &str) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
 	let mut columns = Element::new(&ns.name("columns"));
 	for _ in 0..COLUMNS {
-		columns = columns.child_with(
-			Element::new(&ns.name("column"))
-				.attr_with("type", "cell-column")
-				.child_with(t("columnWidth", "72"))
-				.child_with(t("columnFlags", "0"))
-				.child_with(Element::new(&ns.name("cells"))),
-		);
+		columns = columns.child_with(empty_column(ns));
 	}
 	let ft = Ns::fixed(ns.prefix(), "urn:TI.FunctionTable");
 	let f = |local: &str, text: &str| ft.text_element(local, text);
-	let ft_column = |ty: &str, width: &str| {
-		Element::new(&ft.name("column"))
-			.attr_with("type", ty)
-			.child_with(f("columnWidth", width))
-			.child_with(f("columnFlags", "0"))
-			.child_with(f("nvColumnWidth", "0"))
+	// The function table's columns as TI 6.3 writes them on a new page.
+	let ft_column = |ty: &str, native: &str, nv: &str| {
+		let c = width_fields(Element::new(&ft.name("column")).attr_with("type", ty), &ft);
+		let mut c = c.child_with(f("nvColumnWidth", nv));
+		if let Some(Node::Element(e)) = c.children.first_mut() {
+			e.set_text(native);
+		}
+		c
 	};
 	let function_table = Element::new(&ns.name("functiontable"))
 		.attr_with(&format!("xmlns:{}", ns.prefix()), "urn:TI.FunctionTable")
-		.child_with(f("defaultColumnWidth", "72"))
+		.child_with(f("defaultColumnWidth", &(DEFAULT_WIDTH + 2).to_string()))
 		.child_with(f("defaultIndependantStartValue", "0.0"))
 		.child_with(f("defaultIndependantStepValue", "1.0"))
 		.child_with(f("defaultIndependantAutoModeValue", "1"))
@@ -172,8 +309,10 @@ pub(crate) fn new_widget(w: Element, ns: &Ns, guid: &str) -> Element {
 		.child_with(
 			Element::new(&ft.name("table")).child_with(
 				Element::new(&ft.name("columns"))
-					.child_with(ft_column("function table independant column", "19").child_with(f("autoSize", "1")))
-					.child_with(ft_column("function table dependant column", "298")),
+					.child_with(
+						ft_column("function table independant column", "70", "45").child_with(f("autoSize", "1")),
+					)
+					.child_with(ft_column("function table dependant column", "234", "0")),
 			),
 		);
 	w.child_with(t("mFlags", "1024"))
@@ -199,18 +338,56 @@ pub(crate) fn new_widget(w: Element, ns: &Ns, guid: &str) -> Element {
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Error> {
 	let path = columns_path(w, ns).ok_or_else(|| structure("Lists & Spreadsheet page without tb:table/tb:columns"))?;
 	let cols = w.element_mut(&path).ok_or_else(|| structure("tb:columns"))?;
+	let at_of = |cols: &Element, index: usize| {
+		cols.indexed_elements()
+			.filter(|(_, c)| ns.is(c, "column"))
+			.nth(index)
+			.map(|(i, _)| i)
+			.ok_or_else(|| invalid(format!("no column {index}")))
+	};
 	let index = match &edit {
 		ListsEdit::SetCell { column, .. }
 		| ListsEdit::ClearCell { column, .. }
 		| ListsEdit::SetColumnFormula { column, .. }
-		| ListsEdit::SetColumnName { column, .. } => *column,
+		| ListsEdit::SetColumnName { column, .. }
+		| ListsEdit::SetColumnValues { column, .. }
+		| ListsEdit::SetColumnWidth { column, .. } => *column,
+		ListsEdit::InsertRows { column, at, count } | ListsEdit::DeleteRows { column, at, count } => {
+			if *at == 0 || *at > MAX_ROWS || *count == 0 {
+				return Err(invalid(format!("rows {at}+{count} are outside 1–{MAX_ROWS}")));
+			}
+			let insert = matches!(edit, ListsEdit::InsertRows { .. });
+			let targets: Vec<usize> = match column {
+				Some(c) => vec![at_of(cols, *c)?],
+				None => cols
+					.indexed_elements()
+					.filter(|(_, c)| ns.is(c, "column"))
+					.map(|(i, _)| i)
+					.collect(),
+			};
+			for i in targets {
+				if let Some(col) = cols.children[i].as_element_mut() {
+					shift_rows(cells_mut(col, ns), ns, *at, *count, insert);
+				}
+			}
+			return Ok(());
+		}
+		ListsEdit::InsertColumn { at } | ListsEdit::DeleteColumn { at } => {
+			let i = at_of(cols, *at)?;
+			let last = at_of(cols, COLUMNS - 1).unwrap_or(cols.children.len() - 1);
+			let insert = matches!(edit, ListsEdit::InsertColumn { .. });
+			if insert {
+				cols.children.remove(last);
+				cols.children.insert(i, Node::Element(empty_column(ns)));
+			} else {
+				cols.children.remove(i);
+				cols.children.insert(last, Node::Element(empty_column(ns)));
+			}
+			shift_column_colors(w, ns, *at, insert);
+			return Ok(());
+		}
 	};
-	let at = cols
-		.indexed_elements()
-		.filter(|(_, c)| ns.is(c, "column"))
-		.nth(index)
-		.map(|(i, _)| i)
-		.ok_or_else(|| invalid(format!("no column {index}")))?;
+	let at = at_of(cols, index)?;
 	let Some(col) = cols.children[at].as_element_mut() else {
 		unreachable!("found as element")
 	};
@@ -276,8 +453,98 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 				}
 			}
 		},
+		ListsEdit::SetColumnValues { values, .. } => {
+			if values.len() > MAX_ROWS as usize {
+				return Err(invalid(format!("{} values do not fit {MAX_ROWS} rows", values.len())));
+			}
+			let cells = cells_mut(col, ns);
+			cells
+				.children
+				.retain(|c| !c.as_element().is_some_and(|e| ns.is(e, "cell")));
+			for (row, v) in (1..).zip(values) {
+				let v = v.trim();
+				if v == "_" || v.is_empty() {
+					continue;
+				}
+				check_text(v)?;
+				cells.children.push(Node::Element(
+					Element::new(&ns.name("cell"))
+						.child_with(ns.text_element("rowId", &row.to_string()))
+						.child_with(ns.text_element("formula", &format!("={v}")))
+						.child_with(ns.text_element("data", v)),
+				));
+			}
+			cells.self_closing = false;
+		}
+		ListsEdit::SetColumnWidth { width, .. } => {
+			if !(1..=MAX_WIDTH).contains(&width) {
+				return Err(invalid(format!("column width {width} is outside 1–{MAX_WIDTH}")));
+			}
+			// TI keeps the three in step: native = width + 2, characters = (width − 4) / 8.
+			let after = ["globalName"];
+			if ns.find(col, "columnWidthNative").is_some() {
+				set_child_text(col, ns, "columnWidthNative", &(width + 2).to_string(), &after);
+			}
+			set_child_text(
+				col,
+				ns,
+				"columnWidth",
+				&width.to_string(),
+				&["globalName", "columnWidthNative"],
+			);
+			if ns.find(col, "columnCharWidth").is_some() {
+				set_child_text(col, ns, "columnCharWidth", &char_width(width), &after);
+			}
+		}
+		ListsEdit::InsertRows { .. }
+		| ListsEdit::DeleteRows { .. }
+		| ListsEdit::InsertColumn { .. }
+		| ListsEdit::DeleteColumn { .. } => unreachable!("handled above"),
 	}
 	Ok(())
+}
+
+/// Widest column TI's Resize allows, in handheld pixels **\[inferred\]**.
+pub const MAX_WIDTH: u32 = 320;
+
+/// Moves the cells at and below `at` down by `count` rows (dropping those past the last row), or deletes rows
+/// `at..at + count` and moves the rest up.
+fn shift_rows(cells: &mut Element, ns: &Ns, at: u32, count: u32, insert: bool) {
+	let end = at.saturating_add(count);
+	let mut i = 0;
+	while i < cells.children.len() {
+		let row = match cells.children[i].as_element() {
+			Some(c) if ns.is(c, "cell") => ns.text(c, "rowId").and_then(|r| r.trim().parse::<u32>().ok()),
+			_ => None,
+		};
+		let new = match row {
+			Some(r) if r < at => None,
+			Some(r) if insert => Some(r.saturating_add(count)),
+			Some(r) if r < end => {
+				cells.children.remove(i);
+				continue;
+			}
+			Some(r) => Some(r - count),
+			None => None,
+		};
+		match new {
+			Some(r) if r > MAX_ROWS => {
+				cells.children.remove(i);
+				continue;
+			}
+			Some(r) => {
+				if let Some(id) = cells.children[i].as_element_mut().and_then(|c| {
+					ns.find(c, "rowId")
+						.map(|(k, _)| k)
+						.and_then(|k| c.children[k].as_element_mut())
+				}) {
+					id.set_text(&r.to_string());
+				}
+			}
+			None => {}
+		}
+		i += 1;
+	}
 }
 
 /// The column's `tb:cells`, created when missing.
@@ -318,6 +585,23 @@ mod tests {
 				.is_none()
 		);
 		assert_eq!(read(&w, &ns).columns.len(), 26);
+		// TI 6.3's new page, as it saved one.
+		let xml = w.to_xml();
+		let column = "<tb:column type=\"cell-column\"><tb:columnWidthNative>70</tb:columnWidthNative><tb:columnWidth>68\
+		              </tb:columnWidth><tb:columnCharWidth>8.000000</tb:columnCharWidth><tb:columnFlags>0</tb:columnFlags>\
+		              <tb:cells></tb:cells></tb:column>";
+		assert_eq!(xml.matches(column).count(), COLUMNS, "{xml}");
+		let table = "<tb:defaultColumnWidth>70</tb:defaultColumnWidth><tb:defaultIndependantStartValue>0.0\
+		             </tb:defaultIndependantStartValue><tb:defaultIndependantStepValue>1.0</tb:defaultIndependantStepValue>\
+		             <tb:defaultIndependantAutoModeValue>1</tb:defaultIndependantAutoModeValue>\
+		             <tb:defaultDependantAutoModeValue>1</tb:defaultDependantAutoModeValue><tb:table><tb:columns>\
+		             <tb:column type=\"function table independant column\"><tb:columnWidthNative>70</tb:columnWidthNative>\
+		             <tb:columnWidth>68</tb:columnWidth><tb:columnCharWidth>8.000000</tb:columnCharWidth><tb:columnFlags>0\
+		             </tb:columnFlags><tb:nvColumnWidth>45</tb:nvColumnWidth><tb:autoSize>1</tb:autoSize></tb:column>\
+		             <tb:column type=\"function table dependant column\"><tb:columnWidthNative>234</tb:columnWidthNative>\
+		             <tb:columnWidth>68</tb:columnWidth><tb:columnCharWidth>8.000000</tb:columnCharWidth><tb:columnFlags>0\
+		             </tb:columnFlags><tb:nvColumnWidth>0</tb:nvColumnWidth></tb:column></tb:columns></tb:table>";
+		assert!(xml.contains(table), "{xml}");
 		let cell = |row: u32, v: &str| Cell {
 			row,
 			formula: format!("={v}"),
@@ -396,6 +680,69 @@ mod tests {
 			)
 			.is_err()
 		);
+		// Rows: insert one in column B before row 2, then two whole rows before row 1; delete them again.
+		let rows = |w: &Element, c: usize| read(w, &ns).columns[c].cells.iter().map(|c| c.row).collect::<Vec<_>>();
+		let ins = |column, at, count| ListsEdit::InsertRows { column, at, count };
+		apply(&mut w, &ns, ins(Some(1), 2, 1)).unwrap();
+		assert_eq!(rows(&w, 1), [1, 3]);
+		apply(&mut w, &ns, ins(None, 1, 2)).unwrap();
+		assert_eq!(rows(&w, 1), [3, 5]);
+		apply(
+			&mut w,
+			&ns,
+			ListsEdit::DeleteRows {
+				column: None,
+				at: 1,
+				count: 2,
+			},
+		)
+		.unwrap();
+		assert_eq!(rows(&w, 1), [1, 3]);
+		apply(
+			&mut w,
+			&ns,
+			ListsEdit::DeleteRows {
+				column: Some(1),
+				at: 1,
+				count: 1,
+			},
+		)
+		.unwrap();
+		assert_eq!(rows(&w, 1), [2]);
+		assert_eq!(read(&w, &ns).columns[1].cell(2).map(|c| c.data.as_str()), Some("22"));
+		assert_eq!(read(&w, &ns).columns[1].list_text(), "{_,22}");
+		apply(&mut w, &ns, ins(Some(1), 1, 2499)).unwrap();
+		assert!(rows(&w, 1).is_empty(), "pushed past row 2500");
+		assert!(apply(&mut w, &ns, ins(None, 0, 1)).is_err());
+		// Columns: insert before B moves B to C; deleting A moves everything left. Always 26.
+		apply(&mut w, &ns, ListsEdit::InsertColumn { at: 1 }).unwrap();
+		let names = |w: &Element| read(w, &ns).columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+		assert_eq!(names(&w)[2].as_deref(), Some("xs"));
+		apply(&mut w, &ns, ListsEdit::DeleteColumn { at: 0 }).unwrap();
+		assert_eq!(names(&w)[1].as_deref(), Some("xs"));
+		assert_eq!(names(&w).len(), COLUMNS);
+		assert!(apply(&mut w, &ns, ListsEdit::DeleteColumn { at: 26 }).is_err());
+		apply(&mut w, &ns, ListsEdit::SetColumnWidth { column: 1, width: 110 }).unwrap();
+		assert_eq!(read(&w, &ns).columns[1].width, 110);
+		assert_eq!(read(&w, &ns).columns[0].width, DEFAULT_WIDTH);
+		assert!(apply(&mut w, &ns, ListsEdit::SetColumnWidth { column: 1, width: 0 }).is_err());
+		// Column colours move with their columns.
+		let path = ns
+			.find(&w, "color")
+			.and_then(|(i, c)| Some([i, ns.find(c, "columns")?.0]))
+			.unwrap();
+		let zeros = "00".repeat(COLUMNS - 2);
+		w.element_mut(&path).unwrap().set_text(&format!("F886{zeros}"));
+		apply(&mut w, &ns, ListsEdit::InsertColumn { at: 1 }).unwrap();
+		assert_eq!(w.element_mut(&path).unwrap().text(), format!("F80086{}", &zeros[2..]));
+		apply(&mut w, &ns, ListsEdit::DeleteColumn { at: 0 }).unwrap();
+		assert_eq!(w.element_mut(&path).unwrap().text(), format!("0086{zeros}"));
+		assert_eq!(
+			list_items("{1,\"a,b\",{2,3},f(4,5),_}").unwrap(),
+			["1", "\"a,b\"", "{2,3}", "f(4,5)", "_"]
+		);
+		assert_eq!(list_items("{}").unwrap(), Vec::<String>::new());
+		assert!(list_items("[1,2]").is_none());
 		assert_eq!(
 			[0, 25, 26, 701].map(Spreadsheet::column_letter),
 			["A", "Z", "AA", "ZZ"].map(String::from)

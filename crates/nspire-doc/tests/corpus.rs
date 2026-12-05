@@ -11,7 +11,7 @@
 //!   original bytes.
 
 use nspire_doc::apps::{
-	CalculatorEdit, Cell, GraphsEdit, HistoryEntry, Inline, ListsEdit, LuaEdit, MathBox, NotesEdit, Paragraph,
+	CalculatorEdit, GraphsEdit, HistoryEntry, Inline, ListsEdit, LuaEdit, MAX_ROWS, MathBox, NotesEdit, Paragraph,
 	ProgramEdit, PythonEdit, TextRun, TextStyle,
 };
 mod common;
@@ -112,6 +112,42 @@ fn edit_for(doc: &Document, id: PaneId) -> Option<(Edit, Vec<String>, Check)> {
 			});
 			Some((edit, vec![problem_entry], check))
 		}
+		App::Lists(s) => {
+			// A whole row above row 1: every cell moves down one row.
+			let want: Vec<Vec<(u32, String)>> = s
+				.columns
+				.iter()
+				.map(|c| {
+					c.cells
+						.iter()
+						.filter(|x| x.row < MAX_ROWS)
+						.map(|x| (x.row + 1, x.data.clone()))
+						.collect()
+				})
+				.collect();
+			let edit = Edit::Lists {
+				pane: id,
+				edit: ListsEdit::InsertRows {
+					column: None,
+					at: 1,
+					count: 1,
+				},
+			};
+			let check: Check = Box::new(move |d| match app_of(d)? {
+				App::Lists(s) => {
+					let have: Vec<Vec<(u32, String)>> = s
+						.columns
+						.iter()
+						.map(|c| c.cells.iter().map(|x| (x.row, x.data.clone())).collect())
+						.collect();
+					(have == want)
+						.then_some(())
+						.ok_or_else(|| format!("cells after a row insert: {have:?}"))
+				}
+				_ => Err("not a Lists page".into()),
+			});
+			Some((edit, vec![problem_entry], check))
+		}
 		App::Calculator(c) => {
 			let n = c.entries.len();
 			let edit = Edit::Calculator {
@@ -172,25 +208,6 @@ fn edit_for(doc: &Document, id: PaneId) -> Option<(Edit, Vec<String>, Check)> {
 			let check: Check = Box::new(move |d| match app_of(d)? {
 				App::Lua(l) if l.source == want => Ok(()),
 				_ => Err("Lua source not as edited".into()),
-			});
-			Some((edit, vec![problem_entry], check))
-		}
-		App::Lists(s) if !s.columns.is_empty() => {
-			let cell = Cell {
-				row: 2500,
-				formula: "=42".into(),
-				data: "42".into(),
-			};
-			let edit = Edit::Lists {
-				pane: id,
-				edit: ListsEdit::SetCell {
-					column: 0,
-					cell: cell.clone(),
-				},
-			};
-			let check: Check = Box::new(move |d| match app_of(d)? {
-				App::Lists(s) if s.columns[0].cells.last() == Some(&cell) => Ok(()),
-				_ => Err("cell missing".into()),
 			});
 			Some((edit, vec![problem_entry], check))
 		}
