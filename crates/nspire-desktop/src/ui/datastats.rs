@@ -473,8 +473,19 @@ impl DataStatsView {
 		self.plot(spec);
 	}
 
-	/// A `win.datastats-menu` command: a Plot Type item.
+	/// A `win.datastats-menu` command: a Plot Type or Plot Properties item.
 	pub fn menu(&self, command: &str) {
+		match command {
+			"add-x" => return self.pick(true),
+			"add-y" => return self.pick(false),
+			"remove-x" => return self.set_variable(true, None),
+			"remove-y" => return self.set_variable(false, None),
+			"clear-all" => {
+				let spec = model::spec(&self.state.borrow().columns, None, None, PlotKind::Case);
+				return self.plot(spec);
+			}
+			_ => {}
+		}
 		let kind = match command {
 			"dot-plot" => PlotKind::Dot,
 			"box-plot" => PlotKind::Box,

@@ -140,6 +140,13 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	// Undo draws the page anew.
 	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
 	c.wait("prompt again", || v.captions().0 == prompt && v.dots().len() == 8)?;
+	// Plot Properties: Add X Variable opens the list; Clear All takes every variable off.
+	plot_type("add-x")?;
+	c.wait("variable list", || v.picking())?;
+	v.choose("num2");
+	c.wait("x again", || page().is_ok_and(|d| d.x.is_some()))?;
+	plot_type("clear-all")?;
+	c.wait("cleared", || page().is_ok_and(|d| d.x.is_none() && d.y.is_none()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
