@@ -697,6 +697,10 @@ fn stored_variables_complex_names_and_primes() {
 				"solve(x+@e^z*y=1 and x-y=sin(z),{x,y})",
 				"x=(@e^z*sin(z)+1)/(@e^z+1) and y=(-(sin(z)-1))/(@e^z+1)",
 			),
+			// Guide: csc keeps a rational denominator, a sum to n comes factored, a sum that is 0 is 0.
+			("csc({1,π/2,π/3})", "{1/(sin(1)),1,(2*√(3))/3}"),
+			("Σ(k^2,k,1,n)", "(n*(n+1)*(2*n+1))/6"),
+			("(c*x+d)*@e^(-x)-(c*x+d)*@e^(-x)", "0"),
 		],
 	);
 	// Guide: angle() in Degree mode is exact.

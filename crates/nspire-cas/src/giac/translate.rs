@@ -542,7 +542,9 @@ impl<'a> Translator<'a> {
 			}
 		};
 		Ok(match lower.as_str() {
-			"sin" | "cos" | "tan" | "sec" | "csc" => {
+			// TI writes csc(π/3) with a rational denominator: (2*√(3))/3.
+			"sec" | "csc" => format!("normal({lower}({}))", self.trig_arg(&arg(0)?)),
+			"sin" | "cos" | "tan" => {
 				let x = arg(0)?;
 				format!("{lower}({})", self.trig_arg(&x))
 			}
@@ -831,7 +833,14 @@ impl<'a> Translator<'a> {
 				_ => return Err(CasError::ti(if n < 2 { 930 } else { 940 })),
 			},
 			_ if lower == INTEGRAL || lower == "integral" => format!("integrate({all})"),
-			_ if lower == SUM || lower == "σ" || lower == "sumseq" => format!("sum({all})"),
+			// A closed form in a symbolic bound comes factored: n*(n+1)*(2*n+1)/6.
+			_ if lower == SUM || lower == "σ" || lower == "sumseq" => {
+				if args.get(3).is_some_and(|b| !matches!(b, MathNode::Number(_))) {
+					format!("factor(sum({all}))")
+				} else {
+					format!("sum({all})")
+				}
+			}
 			_ if lower == PRODUCT || lower == "π" || lower == "prodseq" => format!("product({all})"),
 			_ if lower == SQRT => one("sqrt")?,
 			_ if crate::commands::is_own(&lower) || TI_ONLY.contains(&lower.as_str()) => return Err(unsupported(name)),
