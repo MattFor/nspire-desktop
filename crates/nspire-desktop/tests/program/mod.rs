@@ -121,7 +121,16 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
 	check(r == "Error: Break", || r.clone())?;
 	c.h.shot("61-program-run.png")?;
-	Ok(())
+	close_unsaved(c)
+}
+
+/// Closes the current document without saving: a dirty one left open would ask first when a later case closes
+/// the window.
+fn close_unsaved(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || c.w.document_titles().len() + 1 == open)
 }
 
 /// The output lines of the newest entry in the page's Calculator.
@@ -163,5 +172,6 @@ pub fn editor_program_library(c: &Ctx) -> Result<(), String> {
 	c.w.activate("refresh-libraries");
 	let (_, r) = calc_type(c, "zzlibtest\\sq(4)+1", false)?;
 	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
-	check(r == "17", || r.clone())
+	check(r == "17", || r.clone())?;
+	close_unsaved(c)
 }
