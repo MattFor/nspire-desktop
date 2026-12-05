@@ -47,7 +47,7 @@ impl Backend for Hardware {
 
 fn run(h: &Harness) -> Result<(), String> {
 	let started = Instant::now();
-	let socket = std::env::var_os("NSPIRE_REAL_RUNTIME").map(|d| PathBuf::from(d).join(nspired::SOCKET_NAME));
+	let socket = std::env::var_os("NSPIRE_REAL_SOCKET").map(PathBuf::from);
 	let w = nspire_desktop::ui::new_window(&h.app, Arc::new(Hardware { socket }));
 	w.present();
 	h.wait("the handheld", 60, || w.selected_handheld().is_some())?;
@@ -132,14 +132,14 @@ fn main() -> ExitCode {
 		.map(PathBuf::from)
 		.or_else(|| runtime.as_ref().map(|r| r.join("nspire-hw.lock")))
 		.unwrap_or_else(|| std::env::temp_dir().join("nspire-hw.lock"));
-	if std::env::var_os("NSPIRE_REAL_RUNTIME").is_none()
-		&& let Some(r) = runtime
+	if std::env::var_os("NSPIRE_REAL_SOCKET").is_none()
+		&& let Some(s) = nspired::socket_path()
 	{
 		// Passed on to the child, which gets a scratch runtime dir.
 		return common::run_with(
 			"hardware",
 			&["flock".into(), lock.display().to_string()],
-			&[("NSPIRE_REAL_RUNTIME", r.display().to_string())],
+			&[("NSPIRE_REAL_SOCKET", s.display().to_string())],
 			tests,
 		);
 	}
