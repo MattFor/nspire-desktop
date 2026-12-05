@@ -69,11 +69,12 @@ pub fn sample_document() -> Document {
 /// An edit chosen by `kind` with parameters `a`, `b` and `text`; `None` when the document has nothing to edit.
 pub fn random_edit(doc: &Document, kind: u8, a: u8, b: u8, text: &str) -> Option<Edit> {
 	let problems = doc.problem_count();
-	let problem = usize::from(a) % problems;
+	// A damaged document can open with no problem or a problem without pages.
+	let problem = usize::from(a).checked_rem(problems)?;
 	let pages = doc.problem(problem).ok()?.page_count();
 	let page = PageId {
 		problem,
-		page: usize::from(b) % pages,
+		page: usize::from(b).checked_rem(pages)?,
 	};
 	let new_app = |n: u8| match n % 3 {
 		0 => NewApp::Notes,

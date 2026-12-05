@@ -92,3 +92,56 @@ pub fn ti_characters(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+#[path = "../../../nspire-doc/tests/mutate/mod.rs"]
+mod mutate;
+
+/// Damaged documents (their XML broken on purpose, also inside a Notes page's math) open with TI's error or show
+/// every page; the app never panics on them.
+pub fn hostile_documents(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let seed = mutate::seed();
+	let dir = c.h.home.join("hostile");
+	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+	// xorshift: the same documents every run.
+	let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+	let mut next = move || {
+		x ^= x << 13;
+		x ^= x >> 7;
+		x ^= x << 17;
+		x as usize
+	};
+	let refused = || c.h.window("Error").is_some();
+	let (mut shown, mut errors) = (0, 0);
+	for n in 0..48 {
+		let ops: Vec<(u8, usize, usize)> = (0..1 + next() % 4).map(|_| (next() as u8, next(), next())).collect();
+		let Some(data) = mutate::damaged(&seed, next(), &ops) else {
+			continue;
+		};
+		let path = dir.join(format!("hostile-{n}.tns"));
+		std::fs::write(&path, &data).map_err(|e| e.to_string())?;
+		w.open_computer_document(path);
+		c.wait("opened or refused", || w.document_titles().len() > open || refused())?;
+		if refused() {
+			errors += 1;
+			c.h.answer("Error", "OK")?;
+			continue;
+		}
+		shown += 1;
+		for _ in 0..8 {
+			w.activate("next-page");
+			c.h.pump(20);
+		}
+		w.activate("close-document");
+		c.h.pump(50);
+		// Views do not edit; a prompt here is a defect of its own.
+		check(c.h.window("Save Document").is_none(), || {
+			format!("hostile-{n} asks to save")
+		})?;
+		c.wait("closed", || w.document_titles().len() == open)?;
+	}
+	check(shown >= 20 && errors >= 1, || {
+		format!("{shown} shown, {errors} refused")
+	})
+}
