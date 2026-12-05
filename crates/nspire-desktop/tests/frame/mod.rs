@@ -1,5 +1,5 @@
-//! GUI cases of the frame: View ▸ Zoom, the File ▸ Settings dialogs, the Refresh Libraries hook and the pane
-//! dividers.
+//! GUI cases of the frame: View ▸ Zoom, the File ▸ Settings dialogs, the Refresh Libraries hook, the pane
+//! dividers, Page Sorter pictures, Capture Page and Print.
 
 use super::*;
 
@@ -375,6 +375,49 @@ pub(super) fn frame_capture_page(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)?;
 	check(open > 0 || !w.action_enabled("capture-page"), || {
 		"Capture Page without a document".into()
+	})?;
+	Ok(())
+}
+
+pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.activate("insert-page");
+	c.wait("page 1.2", || t.page().page == 1)?;
+	w.activate("insert-notes");
+	w.activate("prev-page");
+	c.wait("page 1.1", || t.page().page == 0)?;
+	check(w.action_enabled("print"), || "Print disabled".into())?;
+	// The dialog's Print to File, without the dialog: one sheet per page, back on the page shown before.
+	let pdf = c.h.shots.join("frame-print.pdf");
+	let _ = std::fs::remove_file(&pdf);
+	let done = std::rc::Rc::new(std::cell::Cell::new(None));
+	let (d, w2, t2, p) = (done.clone(), w.clone(), t.clone(), pdf.clone());
+	glib::spawn_future_local(async move {
+		d.set(Some(nspire_desktop::ui::print::print(w2, t2, Some(p)).await));
+	});
+	c.wait("printed", || done.get().is_some())?;
+	check(done.get() == Some(2), || format!("{:?} sheets", done.get()))?;
+	check(t.page().page == 0, || format!("left on {:?}", t.page()))?;
+	let size = std::fs::metadata(&pdf).map_err(|e| e.to_string())?.len();
+	check(size > 1000, || format!("PDF of {size} bytes"))?;
+	// The dialog itself is not opened: GTK 4.22 shows it through the desktop portal, outside the test display.
+	check(
+		w.win
+			.application()
+			.is_some_and(|a| a.accels_for_action("win.print") == ["<Control>p"]),
+		|| "Print is not on Ctrl+P".into(),
+	)?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	check(open > 0 || !w.action_enabled("print"), || {
+		"Print without a document".into()
 	})?;
 	Ok(())
 }

@@ -42,7 +42,7 @@ impl Shot {
 	}
 }
 
-fn texture(s: &Screenshot) -> gdk::Texture {
+pub(super) fn texture(s: &Screenshot) -> gdk::Texture {
 	gdk::MemoryTexture::new(
 		i32::from(s.width),
 		i32::from(s.height),

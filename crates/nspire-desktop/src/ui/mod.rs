@@ -24,6 +24,7 @@ mod pane;
 mod panes;
 mod prefs;
 mod preview;
+pub mod print;
 pub mod python;
 mod window;
 pub mod wizards;
@@ -161,6 +162,7 @@ pub fn set_accels(app: &gtk::Application) {
 		("win.python-run", &["<Control>r"]),
 		// Handheld capture has no key, as in TI: Ctrl+G belongs to Graphs' entry line and Python's Go to Line.
 		("win.capture-page", &["<Control>j"]),
+		("win.print", &["<Control>p"]),
 		("win.help", &["F1"]),
 		("win.quit", &["<Alt>F4"]),
 	] {

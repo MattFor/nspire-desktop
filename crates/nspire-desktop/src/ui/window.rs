@@ -649,6 +649,7 @@ impl Window {
 				item("Save to Handheld...", "win.save-to-handheld", None),
 			]),
 			file_convert,
+			section(&[item("Print...", "win.print", Some("<Control>p"))]),
 			file_settings,
 			file_recent,
 			section(&[item("Exit", "win.quit", Some("<Alt>F4"))]),
@@ -1357,19 +1358,16 @@ impl Window {
 
 		self.add_action("capture", |w| w.spawn(ops::capture));
 		self.add_doc_action("capture-page", |w, t| {
-			// After the next paint: a page still waiting for its layout draws nothing.
-			let Some(clock) = t.root.frame_clock() else { return };
-			let (w, tab, id) = (w.clone(), t.clone(), Rc::new(Cell::new(None)));
-			let handler = id.clone();
-			id.set(Some(clock.connect_after_paint(move |clock| {
-				if let Some(shot) = tab.capture_page() {
-					w.add_capture(shot);
-				}
-				if let Some(h) = handler.take() {
-					clock.disconnect(h);
-				}
-			})));
-			t.root.queue_draw();
+			let (w, tab) = (w.clone(), t.clone());
+			super::print::after_paint(t.root.upcast_ref(), move || {
+				tab.capture_page().map(|shot| w.add_capture(shot)).is_some()
+			});
+		});
+		self.add_doc_action("print", |w, t| {
+			let t = t.clone();
+			w.spawn(|w| async move {
+				super::print::print(w, t, None).await;
+			});
 		});
 		self.add_action("install-os", |w| {
 			if let Some(port) = w.selected_handheld() {
@@ -2363,6 +2361,7 @@ impl Window {
 			("save-to-computer", pane.side == Side::Handheld && in_folder && files),
 			("capture", handheld),
 			("capture-page", doc),
+			("print", doc),
 			("install-os", handheld),
 			("check-os-update", handheld),
 			("handheld-info", handheld),

@@ -1,0 +1,104 @@
+//! File ▸ Print...: GTK's print dialog, one page of the document on each sheet, drawn as the work area shows it.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gtk::cairo;
+use gtk::prelude::*;
+
+use super::editor::DocTab;
+use super::window::Window;
+
+/// Call `f` after each painted frame of `w` until it returns true, at most ten frames. Only then is the layout
+/// of a page just shown sure to be done: a widget waiting for its layout draws nothing.
+pub fn after_paint(w: &gtk::Widget, f: impl FnMut() -> bool + 'static) {
+	let Some(clock) = w.frame_clock() else { return };
+	let (f, left, widget) = (RefCell::new(f), Cell::new(10), w.clone());
+	let id = Rc::new(Cell::new(None));
+	let handler = id.clone();
+	id.set(Some(clock.connect_after_paint(move |clock| {
+		left.set(left.get() - 1);
+		if (f.borrow_mut())() || left.get() == 0 {
+			if let Some(h) = handler.take() {
+				clock.disconnect(h);
+			}
+		} else {
+			widget.queue_draw();
+		}
+	})));
+	w.queue_draw();
+}
+
+/// The page `t` shows, as Capture Page takes it.
+async fn shown_page(t: &DocTab) -> Option<nspire_link::Screenshot> {
+	let (tx, rx) = async_channel::bounded(1);
+	let tab = t.clone();
+	after_paint(t.root.upcast_ref(), move || {
+		tab.capture_page().is_some_and(|shot| tx.try_send(shot).is_ok())
+	});
+	rx.recv().await.ok()
+}
+
+/// Print the document of `t`; with `pdf`, into that file without the dialog. Gives the number of sheets drawn by
+/// the time the dialog closes (the GUI tests).
+pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
+	let back = t.page();
+	let pages = crate::model::doc::pages(&t.doc.borrow());
+	let mut sheets = Vec::new();
+	// A page has widgets to draw only while it is shown, so each one is shown in turn.
+	for &p in &pages {
+		t.go_to(p);
+		sheets.extend(shown_page(&t).await.as_ref().and_then(surface));
+	}
+	t.go_to(back);
+	if sheets.is_empty() {
+		return 0;
+	}
+	let drawn = Rc::new(Cell::new(0));
+	let count = drawn.clone();
+	let op = gtk::PrintOperation::new();
+	op.set_job_name(&t.display_name());
+	op.set_n_pages(i32::try_from(sheets.len()).unwrap_or(i32::MAX));
+	if let Some(i) = pages
+		.iter()
+		.position(|p| *p == back)
+		.and_then(|i| i32::try_from(i).ok())
+	{
+		op.set_current_page(i);
+	}
+	op.connect_draw_page(move |_, ctx, n| {
+		let Some(img) = usize::try_from(n).ok().and_then(|n| sheets.get(n)) else {
+			return;
+		};
+		let cr = ctx.cairo_context();
+		let k = (ctx.width() / f64::from(img.width())).min(ctx.height() / f64::from(img.height()));
+		cr.scale(k, k);
+		if cr.set_source_surface(img, 0.0, 0.0).is_ok() && cr.paint().is_ok() {
+			count.set(count.get() + 1);
+		}
+	});
+	let action = match pdf {
+		Some(path) => {
+			op.set_export_filename(path);
+			gtk::PrintOperationAction::Export
+		}
+		None => {
+			op.set_allow_async(true);
+			gtk::PrintOperationAction::PrintDialog
+		}
+	};
+	if let Err(e) = op.run(action, Some(&w.win)) {
+		super::dialogs::show_error(w.win.upcast_ref(), format!("The document could not be printed: {e}"));
+	}
+	drawn.get()
+}
+
+fn surface(s: &nspire_link::Screenshot) -> Option<cairo::ImageSurface> {
+	let t = super::capture::texture(s);
+	let mut img = cairo::ImageSurface::create(cairo::Format::ARgb32, t.width(), t.height()).ok()?;
+	let stride = usize::try_from(img.stride()).ok()?;
+	// gdk's download format is cairo's ARGB32.
+	t.download(&mut img.data().ok()?, stride);
+	Some(img)
+}
