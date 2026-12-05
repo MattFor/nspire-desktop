@@ -533,6 +533,23 @@ fn unsupported_skipped(c: &Ctx) -> Result<(), String> {
 	check(c.sim().file("/School/notes.txt").is_none(), || "not sent".into())
 }
 
+/// A document named like the one that ends Press-to-Test is never sent: the driver's `Device` refuses it.
+fn exit_test_mode_refused(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	std::fs::write(c.docs.join("Exit Test Mode.tns"), notes_doc()).unwrap();
+	w.set_active(Side::Computer);
+	w.activate("refresh");
+	c.select(&w.computer, &["Exit Test Mode.tns"])?;
+	w.activate("copy");
+	w.set_active(Side::Handheld);
+	w.activate("paste");
+	c.h.answer("Error", "OK")?;
+	std::fs::remove_file(c.docs.join("Exit Test Mode.tns")).unwrap();
+	check(c.sim().file("/School/Exit Test Mode.tns").is_none(), || {
+		"not sent".into()
+	})
+}
+
 fn receive_from_handheld(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	c.select(&w.handheld, &["hw.tns"])?;
@@ -3942,6 +3959,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("hotplug_and_browse", hotplug_and_browse),
 		("send_and_replace", send_and_replace),
 		("unsupported_skipped", unsupported_skipped),
+		("exit_test_mode_refused", exit_test_mode_refused),
 		("receive_from_handheld", receive_from_handheld),
 		("drops", drops),
 		("handheld_file_ops", handheld_file_ops),
