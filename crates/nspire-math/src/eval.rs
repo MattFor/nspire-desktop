@@ -18,6 +18,7 @@ use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
+use std::cell::Cell;
 use std::f64::consts::PI;
 use std::fmt;
 
@@ -100,6 +101,16 @@ const ARGUMENT: EvalError = EvalError::Ti {
 };
 const CAS: EvalError = EvalError::NeedsCas;
 
+/// User-function calls one evaluation or compilation may make. A document's functions can call each other twice
+/// each, 30 deep: 2^30 calls. Past this the CAS takes over, which has bounds of its own.
+const MAX_CALLS: u32 = 100_000;
+
+/// Counts a user-function call against [`MAX_CALLS`].
+fn count_call(calls: &Cell<u32>) -> Result<(), EvalError> {
+	calls.set(calls.get() + 1);
+	if calls.get() > MAX_CALLS { Err(CAS) } else { Ok(()) }
+}
+
 /// A user-defined function with a single-expression body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserFunction {
@@ -130,6 +141,7 @@ impl Environment for NoEnvironment {}
 /// Evaluate `node` under the document settings (angle mode, Auto/Approximate/Exact, Real/complex).
 pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettings) -> Result<Value, EvalError> {
 	let force = settings.calculation == CalculationMode::Approximate;
+	let calls = Cell::new(0);
 	Evaluator {
 		env,
 		s: settings,
@@ -137,6 +149,7 @@ pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettin
 		approx: force || (settings.calculation == CalculationMode::Auto && contains_float(node)),
 		locals: Vec::new(),
 		depth: 0,
+		calls: &calls,
 	}
 	.eval(node)
 }
@@ -262,6 +275,8 @@ struct Evaluator<'a> {
 	/// Bindings of function parameters, `seq` variables and `|` constraints, innermost last.
 	locals: Vec<(String, Value)>,
 	depth: u32,
+	/// User-function calls so far ([`MAX_CALLS`]).
+	calls: &'a Cell<u32>,
 }
 
 impl Evaluator<'_> {
@@ -581,6 +596,7 @@ impl Evaluator<'_> {
 					approx: true,
 					locals: self.locals.clone(),
 					depth: self.depth,
+					calls: self.calls,
 				};
 				return inner.eval(args.first().ok_or(ARGUMENT)?);
 			}
@@ -597,6 +613,7 @@ impl Evaluator<'_> {
 		if f.params.len() != vals.len() {
 			return Err(ARGUMENT);
 		}
+		count_call(self.calls)?;
 		let mark = self.locals.len();
 		self.locals.extend(f.params.iter().map(|p| p.to_lowercase()).zip(vals));
 		let v = self.eval(&f.body);
@@ -1405,12 +1422,14 @@ pub fn compile(
 	env: &dyn Environment,
 	angle: AngleMode,
 ) -> Result<CompiledFunction, EvalError> {
+	let calls = Cell::new(0);
 	let c = Compiler {
 		var: variable.to_lowercase(),
 		env,
 		angle,
 		params: Vec::new(),
 		depth: 0,
+		calls: &calls,
 	};
 	Ok(CompiledFunction(c.compile(node)?))
 }
@@ -1422,6 +1441,8 @@ struct Compiler<'a> {
 	/// Inlined user-function parameters, bound to compiled arguments by index into `args`.
 	params: Vec<(String, Shared)>,
 	depth: u32,
+	/// User functions inlined so far ([`MAX_CALLS`]).
+	calls: &'a Cell<u32>,
 }
 
 fn bool_f(b: bool) -> f64 {
@@ -1665,12 +1686,14 @@ impl Compiler<'_> {
 				if f.params.len() != args.len() {
 					return Err(ARGUMENT);
 				}
+				count_call(self.calls)?;
 				let mut inner = Compiler {
 					var: self.var.clone(),
 					env: self.env,
 					angle: self.angle,
 					params: self.params.clone(),
 					depth: self.depth + 1,
+					calls: self.calls,
 				};
 				for (p, a) in f.params.iter().zip(it) {
 					inner.params.push((p.to_lowercase(), std::sync::Arc::from(a)));
@@ -1946,5 +1969,44 @@ mod tests {
 		assert_eq!(run("100000!"), Err(EvalError::NeedsCas));
 		assert_eq!(run("seq(n,n,1,3000)"), Err(DIMENSION));
 		assert_eq!(run("0^0"), Err(EvalError::NeedsCas));
+	}
+
+	/// A document's functions that each call the next twice, 30 deep (2^30 calls), end at once: neither the
+	/// evaluator nor the graph compiler follows them all. Ten deep still computes.
+	#[test]
+	fn doubling_functions_stop_at_the_call_budget() {
+		let doubling = |n: usize| {
+			let mut funcs: HashMap<String, UserFunction> = (1..n)
+				.map(|i| {
+					let body = parse(&format!("a{}(x)+a{}(x)", i + 1, i + 1)).expect("valid");
+					(
+						format!("a{i}"),
+						UserFunction {
+							params: vec!["x".into()],
+							body,
+						},
+					)
+				})
+				.collect();
+			let body = parse("x").expect("valid");
+			funcs.insert(
+				format!("a{n}"),
+				UserFunction {
+					params: vec!["x".into()],
+					body,
+				},
+			);
+			Vars(HashMap::new(), funcs)
+		};
+		let (small, deep) = (doubling(10), doubling(30));
+		let s = DisplaySettings::default();
+		assert_eq!(run_with("a1(1)", &small, &s).as_deref(), Ok("512"));
+		let start = std::time::Instant::now();
+		assert_eq!(run_with("a1(1)", &deep, &s), Err(EvalError::NeedsCas));
+		let f = compile(&parse("a1(x)").expect("valid"), "x", &deep, AngleMode::Radian);
+		assert!(matches!(f, Err(EvalError::NeedsCas)));
+		assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+		let f = compile(&parse("a1(x)").expect("valid"), "x", &small, AngleMode::Radian).expect("compiles");
+		assert_eq!(f.eval(2.0), 1024.0);
 	}
 }
