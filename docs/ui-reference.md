@@ -1931,6 +1931,14 @@ Drags on one page of each layout, at Fit in a 1500 × 950 window (page 1000 × 6
   an empty new page pastes it.
 - `Capture Page` (Ctrl+J) copies the handheld screen as shown, at the zoom on screen, tab bar included: 1007 ×
   757 px at Fit (313 %). The clipboard offers PNG, BMP, JPEG and a Windows metafile.
+- `Window > Show Documents in Tiles` replaces the work area and its document tabs with one tile per open
+  document, left to right from the top left. A tile (about 340 × 300 px) has a title bar (document icon, name,
+  restore and × buttons) over the document's handheld screen, tab bar included, at about 100 %. The current
+  document's tile has a blue frame; a click on another tile makes that document current and keeps the tiles.
+  The menu item then reads `Show Documents in Tabs`. The status bar's Zoom is greyed. Driver
+  `_study/frame/scripts/drv-tiles.sh`, screenshots `_study/frame/run/t-*.png`.
+- `File > Print...` with no printer installed shows only `No printer found. Before you can print, a printer
+  must be specified.` (Wine has none), so TI's print dialog was not seen.
 
 ### 12.13 Notes
 
