@@ -82,6 +82,10 @@ pub fn tick_step(span: f64, length: f64) -> f64 {
 		return 1.0;
 	}
 	let mut step = 10f64.powf((span / length * GAP).log10().floor());
+	// A span near f64's smallest value underflows to a zero step, which would never grow.
+	if !(step > 0.0 && step.is_finite()) {
+		return 1.0;
+	}
 	loop {
 		for m in [1.0, 2.0, 5.0] {
 			if step * m * length / span >= GAP {
@@ -145,6 +149,10 @@ mod tests {
 			assert!((got - step).abs() <= step * 1e-12, "{span} over {length}: {got}");
 		}
 		assert_eq!(tick_step(0.0, 320.0), 1.0);
+		// A document can store any finite window: none may hang the drawing.
+		for span in [5e-324, 1e-323, 3e-322, 1e-300, 1e300, f64::MAX] {
+			assert!(tick_step(span, 320.0) > 0.0, "{span}");
+		}
 	}
 
 	#[test]
