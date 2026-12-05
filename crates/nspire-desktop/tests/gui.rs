@@ -1179,8 +1179,21 @@ fn close_with_unsaved_captures(c: &Ctx) -> Result<(), String> {
 	c.connect()?;
 	w.activate("capture");
 	c.wait("capture", || w.captures.unsaved())?;
+	// Earlier cases may leave documents open (a failed one always does): each would ask to be saved first.
+	close_documents(c);
+	check(w.document_titles().is_empty(), || {
+		format!("documents still open: {:?}", w.document_titles())
+	})?;
 	w.win.close();
-	let text = c.h.answer("Warning", "Cancel")?;
+	let text = c.h.answer("Warning", "Cancel").map_err(|e| {
+		let shown: Vec<String> = gtk::Window::list_toplevels()
+			.into_iter()
+			.filter_map(|t| t.downcast::<gtk::Window>().ok())
+			.filter(|t| t.is_visible())
+			.map(|t| t.title().unwrap_or_default().to_string())
+			.collect();
+		format!("{e}; windows shown: {shown:?}")
+	})?;
 	check(
 		text.contains("Screens that have been added have not been saved."),
 		|| text.clone(),
@@ -4066,7 +4079,6 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
 			eprintln!("running {name}");
-			let docs = c.w.tabs();
 			let r = f(&c).and_then(|()| kept());
 			if let Err(e) = &r {
 				let _ = c.h.shot(&format!("FAILED-{name}.png"));
@@ -4074,9 +4086,6 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 			}
 			// A failed test may leave a dialog open; close it so the next test starts clean.
 			close_dialogs(&c);
-			if r.is_err() {
-				close_documents(&c, &docs);
-			}
 			(*name, r)
 		})
 		.collect();
@@ -4094,17 +4103,15 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	out
 }
 
-/// Close, unsaved, the documents a failed test left open (not in `keep`): otherwise every later test that closes
-/// the window meets their Save Document prompt.
-fn close_documents(c: &Ctx, keep: &[DocTab]) {
+/// Close every open document unsaved.
+fn close_documents(c: &Ctx) {
 	for t in c.w.tabs() {
-		if keep.iter().any(|k| k.root == t.root) {
-			continue;
-		}
 		c.w.show_tab(&t);
 		c.w.activate("close-document");
-		c.h.pump(100);
-		if c.h.window("Save Document").is_some() {
+		let asked = c.h.wait("document closed or Save Document", 20, || {
+			c.h.window("Save Document").is_some() || !c.w.tabs().iter().any(|o| o.root == t.root)
+		});
+		if asked.is_ok() && c.h.window("Save Document").is_some() {
 			let _ = c.h.answer("Save Document", "No");
 		}
 		close_dialogs(c);
