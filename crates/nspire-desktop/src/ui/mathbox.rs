@@ -21,7 +21,22 @@ pub fn show(tab: &DocTab, view: &NotesView) {
 		.build();
 	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
 	let mut combos = Vec::new();
+	let mut checks = Vec::new();
 	for (row, (name, label, choices)) in (0i32..).zip(mathbox::fields()) {
+		// TI shows the two switches as check boxes below the lists (ui-reference 12.13).
+		let check = match name {
+			"wrap" => Some("Wrap expressions"),
+			"warn" => Some("Show warning indicator"),
+			_ => None,
+		};
+		if let Some(text) = check {
+			let on = current.setting(name).unwrap_or(mathbox::default(name)) == "true";
+			let b = gtk::CheckButton::builder().label(text).active(on).build();
+			b.set_widget_name(name);
+			grid.attach(&b, 0, row, 2, 1);
+			checks.push((name, b, on));
+			continue;
+		}
 		let l = gtk::Label::builder().label(label).xalign(1.0).build();
 		let texts: Vec<&str> = choices.iter().map(|(t, _)| t.as_str()).collect();
 		let combo = gtk::DropDown::from_strings(&texts);
@@ -64,6 +79,12 @@ pub fn show(tab: &DocTab, view: &NotesView) {
 				let value = &choices.get(pos)?.1;
 				(pos != *shown).then(|| ((*name).to_owned(), value.clone()))
 			})
+			.chain(
+				checks
+					.iter()
+					.filter(|(_, b, on)| b.is_active() != *on)
+					.map(|(name, b, _)| ((*name).to_owned(), b.is_active().to_string())),
+			)
 			.collect();
 		super::dialogs::close_window(b);
 		v.set_attributes(&entry, &changes);

@@ -2107,11 +2107,30 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	}
 	set("digits", 16)?;
 	set("symbol", 2)?;
+	// Wrap and the warning indicator are TI's check boxes, both on; wrap is turned off.
+	{
+		let (dlg, _) = c.h.dialog("Math Box Attributes (Current)", 10)?;
+		let boxes: Vec<gtk::CheckButton> = ["wrap", "warn"]
+			.iter()
+			.filter_map(|n| find_named(dlg.upcast_ref(), n).and_then(|d| d.downcast::<gtk::CheckButton>().ok()))
+			.collect();
+		let labels: Vec<String> = boxes
+			.iter()
+			.map(|b| b.label().unwrap_or_default().to_string())
+			.collect();
+		check(
+			labels == ["Wrap expressions", "Show warning indicator"] && boxes.iter().all(CheckButtonExt::is_active),
+			|| format!("{labels:?}"),
+		)?;
+		boxes[0].set_active(false);
+	}
 	c.h.shot("34-math-box-attributes.png")?;
 	c.h.answer("Math Box Attributes (Current)", "OK")?;
 	c.wait("Fix 2", || t.notes_view().is_some_and(|v| v.results() == ["0.67"]))?;
 	check(
-		attr(&t, "digits").as_deref() == Some("16") && attr(&t, "symbol").as_deref() == Some("2"),
+		attr(&t, "digits").as_deref() == Some("16")
+			&& attr(&t, "symbol").as_deref() == Some("2")
+			&& attr(&t, "wrap").as_deref() == Some("false"),
 		|| format!("{:?}", attrs(&t)),
 	)?;
 	let v = t.notes_view().ok_or("notes")?;
