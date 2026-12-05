@@ -248,7 +248,7 @@ impl Dialog {
 		while args.last().is_some_and(String::is_empty) {
 			args.pop();
 		}
-		// ponytail: TI's ANOVA flag 1 for summary stats, from TI's syntax; the dialog's own text is not seen yet.
+		// TI's ANOVA flag 1 for summary stats (`ANOVA {5,3,1.2},{6,4,1.5},1`).
 		if self.id == "ANOVA" && method == Some(1) {
 			args.push("1".into());
 		}
