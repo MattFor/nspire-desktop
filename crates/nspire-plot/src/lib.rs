@@ -3,9 +3,11 @@
 //!
 //! Graphs draws with it; Data & Statistics and Quick Graph use the same window, ticks and sampling.
 
+mod analyze;
 mod sample;
 mod zoom;
 
+pub use analyze::{Interest, locate, next_interest};
 pub use sample::{Segment, sample};
 
 /// The part of the plane a graph shows, in graph units.
