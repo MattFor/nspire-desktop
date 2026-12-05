@@ -276,7 +276,7 @@ pub const MENU: &[Item] = &[
 		"Calculus",
 		&[
 			Insert("Derivative", "\u{F008}(,▮)"),
-			Off("Derivative at a Point..."),
+			Action("Derivative at a Point...", "calc-dialog::derivativeAt"),
 			Insert("Integral", "∫(,,▮,)"),
 			Insert("Limit", "lim(,▮,)"),
 			Insert("Sum", "∑(,▮,,)"),
@@ -775,7 +775,7 @@ mod tests {
 		let mut ids = Vec::new();
 		walk(MENU, &mut ids);
 		// 76 statistics entries (the two Distributions menus share their items), Clear a-z and the math wizards.
-		let others = ["ClearAZ", "polyRoots", "solveSystem", "linSolveSystem"];
+		let others = ["ClearAZ", "polyRoots", "solveSystem", "linSolveSystem", "derivativeAt"];
 		assert_eq!(ids.len(), 76 + others.len());
 		for id in ids.iter().filter(|id| !others.contains(id)) {
 			assert!(crate::model::wizards::find(id).is_some(), "{id}");

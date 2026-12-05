@@ -144,6 +144,38 @@ pub fn roots(coeffs: &[String], complex: bool) -> Result<String, Refusal> {
 	Ok(format!("{f}({poly},x)"))
 }
 
+/// Derivative at a Point's OK: `d/dx(▮)|x=2` for TI's entry line, the caret going into the empty expression
+/// (`order` 2 and up adds the order to the template). TI checks the fields in order.
+pub fn derivative_at(variable: &str, value: &str, order: usize) -> Result<Row, Refusal> {
+	let (variable, value) = (variable.trim(), value.trim());
+	for (n, (label, text)) in [("Variable:", variable), ("Value:", value)].into_iter().enumerate() {
+		if text.is_empty() {
+			return Err((
+				"Input Error",
+				format!("Required field is empty!\nField #{}:\n  {label}", n + 1),
+			));
+		}
+	}
+	if !nspire_doc::sym::valid_name(variable) {
+		return Err(not_a_name(variable));
+	}
+	let chars = |s: &str| -> Row { s.chars().map(Elem::Char).collect() };
+	let mut d = Tpl::empty(
+		Kind::Call(nspire_math::DERIVATIVE.to_owned()),
+		if order > 1 { 3 } else { 2 },
+	);
+	d.slots[1] = chars(variable);
+	if order > 1 {
+		d.slots[2] = chars(&order.to_string());
+	}
+	let mut row = vec![Elem::Tpl(d)];
+	// A leading minus is TI's negation sign.
+	let value = value
+		.strip_prefix('-')
+		.map_or(value.to_owned(), |v| format!("\u{2212}{v}"));
+	row.extend(chars(&format!("|{variable}={value}")));
+	Ok(row)
+}
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -192,6 +224,29 @@ mod tests {
 		assert!(l.text().starts_with("linSolve("), "{}", l.text());
 	}
 
+	/// TI's entry line after the wizard (`_study/calc-dialogs`, session e3): d/dx(▮)|x=2, copied as `(,x)|x=2`.
+	#[test]
+	fn derivative_at_as_ti_inserts_it() {
+		let mut e = Editor::new();
+		e.insert(derivative_at("x", "2", 1).unwrap());
+		assert!(e.caret().path.len() == 1 && e.caret().pos == 0, "{:?}", e.caret());
+		e.type_char('x');
+		assert_eq!(e.text(), format!("{}(x,x)|x=2", nspire_math::DERIVATIVE));
+		let mut second = Editor::new();
+		second.insert(derivative_at("t", "-1", 2).unwrap());
+		assert!(second.text().ends_with("|t=\u{2212}1"), "{}", second.text());
+		assert_eq!(
+			derivative_at("x", "", 1),
+			Err((
+				"Input Error",
+				"Required field is empty!\nField #2:\n  Value:".to_owned()
+			))
+		);
+		assert_eq!(
+			derivative_at("2", "1", 1).unwrap_err().1.lines().next(),
+			Some("2 Argument must be a variable name.")
+		);
+	}
 	#[test]
 	fn roots_leave_out_zero_terms() {
 		assert_eq!(roots(&texts(&["1", "0", "1"]), true).unwrap(), "cPolyRoots(x^2+1,x)");

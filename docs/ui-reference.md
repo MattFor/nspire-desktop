@@ -2283,6 +2283,11 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
 `Input Error` with the fields numbered from `a₀`: `Field #10:` / `a₉:`. A field that is not a number gives
 `Error` / `Input argument must be numeric` / `Only inputs containing numeric values are allowed.`
 
+**Derivative at a Point** **[TI]** (`Calculus`): `Variable:` and `Value:` (plain fields, no `▸`) and
+`Derivative:` (`1st Derivative`, `2nd Derivative`, …). `OK` puts d/dx(▮)|x=2 in the entry line, the caret in the
+empty expression; TI copies it as `(,x)|x=2`. A digit as variable gives `Input Error` /
+`2 Argument must be a variable name.` and the list of naming rules.
+
 **Solve System of Equations** and **Solve System of Linear Equations** **[TI]**: `Number of equations:` and
 `Variables:` (`Enter variable names separated by commas`). `OK` puts `solve(system(▮,▮),{x,y})` (`linSolve(…)`)
 in the entry line; TI copies it as `solve(system(,),{x,y})`. **Matrix...** (`Matrix & Vector ▸ Create`) puts an

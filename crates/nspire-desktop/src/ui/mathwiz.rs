@@ -50,3 +50,19 @@ pub async fn solve_system(parent: &gtk::Window, linear: bool) -> Option<(usize, 
 	let v = form(parent, title, rows, check).await?;
 	Some((v[0].parse().unwrap_or(2), mathwiz::system_variables(&v[1]).ok()?))
 }
+
+/// Derivative at a Point: the variable, the value and the order. Resolves to the template TI puts in the entry
+/// line, `d/dx(▮)|x=2`.
+pub async fn derivative_at(parent: &gtk::Window) -> Option<nspire_math::edit::Row> {
+	// ponytail: TI's first defaults are not seen (the menu key lands in Variable); x and 1st Derivative.
+	let orders = vec!["1st Derivative".to_owned(), "2nd Derivative".to_owned()];
+	let rows = vec![
+		("Variable:".to_owned(), Input::Plain(entry("x"))),
+		("Value:".to_owned(), Input::Plain(entry(""))),
+		("Derivative:".to_owned(), Input::Pick(choice(orders, 0), vec![1, 2])),
+	];
+	let order = |v: &[String]| v[2].parse().unwrap_or(1);
+	let check = move |v: &[String]| mathwiz::derivative_at(&v[0], &v[1], order(v)).map(|_| ());
+	let v = form(parent, "Derivative at a Point", rows, check).await?;
+	mathwiz::derivative_at(&v[0], &v[1], order(&v)).ok()
+}

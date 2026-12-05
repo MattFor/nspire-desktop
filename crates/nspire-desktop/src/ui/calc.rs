@@ -290,6 +290,18 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 		});
 		return;
 	}
+	if id == "derivativeAt" {
+		glib::spawn_future_local(async move {
+			if let Some(row) = super::mathwiz::derivative_at(&parent).await
+				&& let Some(v) = weak.upgrade()
+				&& v.entry.is_editable()
+			{
+				v.entry.edit(|e| e.insert(row));
+				v.entry.grab_focus();
+			}
+		});
+		return;
+	}
 	let Some(d) = wizards::find(id) else { return };
 	glib::spawn_future_local(async move {
 		if let Some(command) = super::wizards::ask(&parent, d, &vars).await

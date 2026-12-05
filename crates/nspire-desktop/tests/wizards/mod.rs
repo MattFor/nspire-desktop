@@ -100,6 +100,20 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", v.entry.editor().caret())
 	})?;
 	v.entry.set_text("");
+	// Derivative at a Point: d/dx(▮)|x=2 with the caret in the expression, which our CAS then evaluates.
+	activate_with(c, "calc-dialog", "derivativeAt")?;
+	let (dlg, _) = c.h.dialog("Derivative at a Point", 10)?;
+	fill(&dlg, "Value:", "2")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("derivative inserted", || v.entry.text().ends_with("|x=2"))?;
+	let rows = v.rows().len();
+	v.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["type", "x*x"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("derivative row", || v.rows().len() == rows + 1)?;
+	let (_, result) = v.rows().pop().unwrap_or_default();
+	check(result == "4", || result.clone())?;
 	// Notes ▸ Actions ▸ Evaluate & Replace: the whole box without a selection, else the selection.
 	t.insert_page();
 	t.insert_app(NewApp::Notes);
