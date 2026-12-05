@@ -247,3 +247,49 @@ pub fn shell_blocks(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Every application's page fits the smallest window GTK allows, and that window fits a 1366×768 laptop screen
+/// less its panel. At 4K, run with `NSPIRE_GUI_SCREEN=3840x2160 GDK_SCALE=2`. Shots: qa-06-small-*, qa-06-large-*.
+pub fn window_sizes(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let before = (w.win.default_width(), w.win.default_height());
+	let screen = WidgetExt::display(&w.win)
+		.monitors()
+		.item(0)
+		.and_downcast::<gtk::gdk::Monitor>()
+		.map(|m| m.geometry())
+		.ok_or("monitor")?;
+	let t = w.new_document();
+	let apps = [
+		("calculator", NewApp::Calculator),
+		("notes", NewApp::Notes),
+		("graphs", NewApp::Graphs),
+		("lists", NewApp::Lists),
+		(
+			"python",
+			NewApp::PythonEditor {
+				name: "sizes.py".into(),
+				source: "print(1)\n".into(),
+			},
+		),
+	];
+	for (name, app) in apps {
+		t.insert_app(app);
+		w.win.set_default_size(1, 1);
+		c.h.pump(400);
+		let (mw, mh) = (w.win.width(), w.win.height());
+		eprintln!("qa_window_sizes: smallest window with {name}: {mw}×{mh}");
+		c.h.shot(&format!("qa-06-small-{name}.png"))?;
+		check(mw <= 1366 && mh <= 720, || {
+			format!("{name}: the smallest window is {mw}×{mh}")
+		})?;
+		w.win.set_default_size(screen.width(), screen.height());
+		c.h.pump(400);
+		c.h.shot(&format!("qa-06-large-{name}.png"))?;
+	}
+	w.win.set_default_size(before.0, before.1);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

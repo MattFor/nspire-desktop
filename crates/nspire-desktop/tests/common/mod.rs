@@ -84,13 +84,15 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 		std::fs::copy(&css, home.join(".config/gtk-4.0/gtk.css")).expect("NSPIRE_GUI_CSS");
 	}
 	let theme = std::env::var("NSPIRE_GUI_THEME").unwrap_or_default();
+	// NSPIRE_GUI_SCREEN (WxH) tries another screen: 3840x2160 with GDK_SCALE=2 is a 4K monitor.
+	let screen = std::env::var("NSPIRE_GUI_SCREEN").unwrap_or_else(|_| "1280x800".into());
 	let n = free_display();
 	let xvfb = Command::new("Xvfb")
 		.args([
 			format!(":{n}"),
 			"-screen".into(),
 			"0".into(),
-			"1280x800x24".into(),
+			format!("{screen}x24"),
 			"-nolisten".into(),
 			"tcp".into(),
 		])
