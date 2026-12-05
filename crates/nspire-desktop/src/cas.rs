@@ -21,16 +21,20 @@ impl CasWorker {
 		let (jobs, rx) = mpsc::channel::<Job>();
 		let mut cas = GiacCas::new();
 		let brk = cas.break_handle();
-		let spawned = thread::Builder::new().name("nspire-cas".into()).spawn(move || {
-			let settings = nspire_math::format::DisplaySettings::default();
-			for (name, def) in definitions {
-				// A value TI stored but our layer cannot define stays out of the engine.
-				let _ = cas.define(&name, def, &settings);
-			}
-			while let Ok(job) = rx.recv() {
-				job(&mut cas);
-			}
-		});
+		// Document text can nest calls 64 deep (a recursive function); a debug build needs more than 2 MiB for that.
+		let spawned = thread::Builder::new()
+			.name("nspire-cas".into())
+			.stack_size(16 << 20)
+			.spawn(move || {
+				let settings = nspire_math::format::DisplaySettings::default();
+				for (name, def) in definitions {
+					// A value TI stored but our layer cannot define stays out of the engine.
+					let _ = cas.define(&name, def, &settings);
+				}
+				while let Ok(job) = rx.recv() {
+					job(&mut cas);
+				}
+			});
 		if let Err(e) = spawned {
 			eprintln!("nspire-desktop: cannot start the CAS thread: {e}");
 		}

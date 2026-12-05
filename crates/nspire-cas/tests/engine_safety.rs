@@ -73,3 +73,33 @@ fn document_text_runs_no_engine_code() {
 	let _ = std::fs::remove_dir_all(&dir);
 	assert!(written.is_empty(), "the engine wrote {written:?}");
 }
+
+/// A function that calls expr() runs in our engine, nested at most 64 deep: a recursive one ends in an error, never
+/// in a stack overflow on the app's CAS thread (16 MiB, nspire-desktop's `cas.rs`; a debug build needs over 2).
+#[test]
+fn recursive_expr_functions_end_in_an_error() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let run = std::thread::Builder::new()
+		.stack_size(16 << 20)
+		.spawn(|| {
+			let mut cas = GiacCas::new();
+			let s = DisplaySettings::default();
+			let mut out = Vec::new();
+			for entry in [
+				r#"Define r(n)=expr("r(n)")"#,
+				"r(1)",
+				r#"Define t(n)=when(n>0,expr("t(n-1)")+1,0)"#,
+				"t(500)",
+			] {
+				let e = nspire_math::parse(entry).unwrap();
+				out.push(cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display)));
+			}
+			out
+		})
+		.unwrap();
+	let out = run.join().expect("the CAS thread survives");
+	assert!(out[1].is_err() && out[3].is_err(), "{out:?}");
+}
