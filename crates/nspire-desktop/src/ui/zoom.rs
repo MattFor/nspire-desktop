@@ -75,9 +75,11 @@ mod imp {
 			// A child that cannot shrink to the base size is laid out at its minimum.
 			let w = child.measure(gtk::Orientation::Horizontal, -1).0.max(BASE.0);
 			let h = child.measure(gtk::Orientation::Vertical, w).0.max(BASE.1);
+			let fit = (f64::from(width) / f64::from(w)).min(f64::from(height) / f64::from(h));
+			// A fixed zoom of a page larger than the base size still fits in the widget's fixed size.
 			let s = match self.fixed.get() {
-				s if s > 0.0 => s,
-				_ => (f64::from(width) / f64::from(w)).min(f64::from(height) / f64::from(h)),
+				s if s > 0.0 => s.min(fit),
+				_ => fit,
 			};
 			let x = (f64::from(width) - f64::from(w) * s) / 2.0;
 			let y = (f64::from(height) - f64::from(h) * s) / 2.0;

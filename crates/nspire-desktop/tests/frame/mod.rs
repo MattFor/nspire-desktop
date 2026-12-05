@@ -242,3 +242,60 @@ pub(super) fn frame_dividers(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)?;
 	Ok(())
 }
+
+/// The picture in Page Sorter row `name`: the paintable it shows, or `None` for a read-only rendering.
+fn thumb(c: &Ctx, name: &str) -> Result<(gtk::Widget, Option<gtk::gdk::Paintable>), String> {
+	let row = find_named(c.w.sorter.upcast_ref(), name).ok_or_else(|| format!("no sorter row {name}"))?;
+	let frame = find_named(&row, "thumb").ok_or_else(|| format!("no picture in {name}"))?;
+	let zoom = find_type(&frame, "NspireZoom").ok_or("no zoom")?;
+	let picture = zoom
+		.first_child()
+		.and_downcast::<gtk::Picture>()
+		.and_then(|p| p.paintable());
+	Ok((frame, picture))
+}
+
+pub(super) fn frame_thumbnails(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let (_, r) = calc_type(c, "2+3", false)?;
+	check(r == "5", || r.clone())?;
+	w.activate("insert-page");
+	c.wait("page 1.2", || t.page().page == 1)?;
+	w.activate("insert-notes");
+	c.wait("Notes", || t.notes_view().is_some())?;
+	w.show_toolbox("sorter");
+	c.h.pump(300);
+	// The page shown is drawn live; the page left keeps its picture.
+	let (_, live) = thumb(c, "page:0:1")?;
+	check(live.is_some_and(|p| p.is::<gtk::WidgetPaintable>()), || {
+		"page 1.2 not live".into()
+	})?;
+	let (_, kept) = thumb(c, "page:0:0")?;
+	check(
+		kept.is_some_and(|p| !p.is::<gtk::WidgetPaintable>() && p.intrinsic_width() > 0),
+		|| "page 1.1 kept no picture".into(),
+	)?;
+	// New page numbers drop the pictures: pages not shown since are drawn from what they store.
+	w.activate("insert-page");
+	c.wait("page 1.3", || t.page().page == 2)?;
+	c.h.pump(300);
+	let (frame, stored) = thumb(c, "page:0:0")?;
+	check(stored.is_none() && texts(&frame).iter().any(|s| s == "5"), || {
+		format!("page 1.1: {:?}", texts(&frame))
+	})?;
+	check(
+		thumb(c, "page:0:1")?.1.is_some_and(|p| !p.is::<gtk::WidgetPaintable>()),
+		|| "page 1.2 kept no picture".into(),
+	)?;
+	c.h.shot("frame-page-sorter.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}

@@ -118,6 +118,8 @@ pub struct TabInner {
 	pending: Cell<Option<Layout>>,
 	/// A divider drag is being stored: the page keeps its views.
 	resizing: Cell<bool>,
+	/// Page Sorter pictures of pages shown before, taken when the page was left; dropped when the page changes.
+	thumbs: RefCell<HashMap<PageId, gtk::gdk::Paintable>>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,
@@ -230,6 +232,7 @@ impl DocTab {
 			preview: Cell::new(preview),
 			pending: Cell::new(None),
 			resizing: Cell::new(false),
+			thumbs: RefCell::default(),
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
@@ -546,6 +549,20 @@ impl DocTab {
 		let mut rerender = false;
 		let mut variables = false;
 		for c in changes {
+			let mut thumbs = self.thumbs.borrow_mut();
+			match c {
+				// Page numbers moved, or every page looks different.
+				Change::Problems | Change::Pages(_) | Change::Settings => thumbs.clear(),
+				Change::Page(p) => _ = thumbs.remove(p),
+				Change::Pane(id) => {
+					_ = thumbs.remove(&PageId {
+						problem: id.problem,
+						page: id.page,
+					})
+				}
+				_ => {}
+			}
+			drop(thumbs);
 			match c {
 				Change::Problems => {
 					self.cas.borrow_mut().clear();
@@ -585,6 +602,10 @@ impl DocTab {
 		self.flush();
 		let p = model::clamp(&self.doc.borrow(), p);
 		if p != self.page.get() {
+			let picture = gtk::WidgetPaintable::new(Some(&self.content)).current_image();
+			if picture.intrinsic_width() > 0 {
+				self.thumbs.borrow_mut().insert(self.page.get(), picture);
+			}
 			self.page.set(p);
 			self.active.set(0);
 			self.pending.set(None);
@@ -1219,6 +1240,7 @@ impl DocTab {
 		let current = self.page.get();
 		let editable = !self.is_read_only();
 		let doc = self.doc.borrow();
+		let mut saved = None;
 		for problem in doc.problems() {
 			let stored = problem.name();
 			let label = if stored.is_empty() {
@@ -1274,7 +1296,10 @@ impl DocTab {
 				let kinds: Vec<&str> = page.panes().map(|p| app_name(&p.kind())).collect();
 				let text = format!("{}  {}", model::page_label(id), kinds.join(", "));
 				let l = gtk::Label::builder().label(&text).xalign(0.0).margin_start(16).build();
-				let row = gtk::ListBoxRow::builder().child(&l).build();
+				let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+				b.append(&l);
+				b.append(&self.thumbnail(id, page.layout(), &mut saved));
+				let row = gtk::ListBoxRow::builder().child(&b).build();
 				row.set_widget_name(&format!("page:{}:{}", id.problem, id.page));
 				if editable {
 					let drag = gtk::DragSource::new();
@@ -1300,6 +1325,55 @@ impl DocTab {
 				}
 			}
 		}
+	}
+
+	/// The Page Sorter's picture of page `id`: the page itself when it is the one shown, else the page as it was
+	/// when it was left, else a read-only rendering of what it stores (`stored`, read once per fill).
+	fn thumbnail(&self, id: PageId, layout: Layout, stored: &mut Option<Option<nspire_tns::Document>>) -> gtk::Widget {
+		let cached = self.thumbs.borrow().get(&id).cloned();
+		let inner: gtk::Widget = match cached {
+			_ if id == self.page.get() => {
+				gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(&self.content))).upcast()
+			}
+			Some(p) => gtk::Picture::for_paintable(&p).upcast(),
+			None => {
+				let doc = stored.get_or_insert_with(|| {
+					let bytes = self.doc.borrow().save().ok()?;
+					nspire_tns::Document::read(&bytes).ok()
+				});
+				let panes = doc
+					.as_ref()
+					.and_then(|d| d.problems.get(id.problem)?.pages.get(id.page))
+					.map(|p| p.panes.as_slice())
+					.unwrap_or_default();
+				let page = super::panes::Panes::new(layout, false);
+				for (i, pane) in panes.iter().enumerate() {
+					let content = preview::pane_content(&pane.content);
+					content.set_margin_top(8);
+					content.set_margin_start(8);
+					content.set_margin_end(8);
+					content.set_valign(gtk::Align::Start);
+					let frame = gtk::Frame::new(None);
+					frame.set_child(Some(&content));
+					page.attach(&frame, model::layout_cell(layout.code, panes.len(), i));
+				}
+				page.upcast()
+			}
+		};
+		// 50 %: 160 × 109 pixels for a handheld page.
+		let zoom = super::zoom::Zoom::default();
+		zoom.set_zoom(Some(50));
+		zoom.set_child(Some(&inner));
+		zoom.set_overflow(gtk::Overflow::Hidden);
+		zoom.set_can_target(false);
+		let frame = gtk::Frame::builder()
+			.child(&zoom)
+			.halign(gtk::Align::Start)
+			.margin_start(16)
+			.margin_bottom(4)
+			.build();
+		frame.set_widget_name("thumb");
+		frame.upcast()
 	}
 
 	/// A right-click menu on a Page Sorter row: goes to `page` first, as TI selects the row.

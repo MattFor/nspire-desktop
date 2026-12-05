@@ -3956,6 +3956,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("frame_zoom", frame::frame_zoom),
 		("qa_hostile_documents", qa::hostile_documents),
 		("frame_dividers", frame::frame_dividers),
+		("frame_thumbnails", frame::frame_thumbnails),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var("NSPIRE_GUI_ONLY").ok();
