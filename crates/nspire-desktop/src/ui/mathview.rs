@@ -734,6 +734,54 @@ pub fn template_palette() -> gtk::Widget {
 		.upcast()
 }
 
+/// Utilities ▸ Symbols: TI's character grid, 7 to a row, in a pane that scrolls on its own. Activating a cell
+/// (double-click, Enter) inserts its character into the current math field (`win.catalog-insert`).
+pub fn symbol_palette() -> gtk::Widget {
+	use crate::model::symbols::SYMBOLS;
+	let flow = gtk::FlowBox::builder()
+		.selection_mode(gtk::SelectionMode::Single)
+		.activate_on_single_click(false)
+		.homogeneous(true)
+		.min_children_per_line(1)
+		.max_children_per_line(7)
+		.css_classes(["template-grid", "symbol-grid"])
+		.build();
+	for (i, c) in SYMBOLS.chars().enumerate() {
+		let label = gtk::Label::new(Some(&nspire_math::chars::to_unicode(c.encode_utf8(&mut [0; 4]))));
+		let child = gtk::FlowBoxChild::builder().child(&label).build();
+		child.set_widget_name(&format!("symbol-{i}"));
+		flow.append(&child);
+	}
+	flow.connect_child_activated(|f, child| {
+		let c = usize::try_from(child.index()).ok().and_then(|i| SYMBOLS.chars().nth(i));
+		if let Some(c) = c {
+			let _ = f.activate_action("win.catalog-insert", Some(&c.to_string().to_variant()));
+		}
+	});
+	let hint = gtk::Label::builder()
+		.label("Double-click on icon to insert item")
+		.xalign(0.0)
+		.margin_start(4)
+		.css_classes(["dim-label"])
+		.build();
+	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+	content.append(&hint);
+	content.append(
+		&gtk::ScrolledWindow::builder()
+			.child(&flow)
+			.hscrollbar_policy(gtk::PolicyType::Never)
+			.min_content_height(280)
+			.margin_start(4)
+			.margin_end(4)
+			.build(),
+	);
+	gtk::Expander::builder()
+		.label("Symbols")
+		.child(&content)
+		.build()
+		.upcast()
+}
+
 /// The box under a Utilities list that shows the selected entry's name or syntax, named `name`.
 pub(crate) fn help_box(name: &str) -> gtk::Label {
 	let l = gtk::Label::builder()

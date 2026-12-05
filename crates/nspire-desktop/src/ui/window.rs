@@ -340,6 +340,7 @@ impl Window {
 		);
 		let utilities = gtk::Box::new(gtk::Orientation::Vertical, 4);
 		utilities.append(&super::mathview::template_palette());
+		utilities.append(&super::mathview::symbol_palette());
 		for bar in super::calc::catalog_bars() {
 			utilities.append(&bar);
 		}

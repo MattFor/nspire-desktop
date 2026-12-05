@@ -142,3 +142,48 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Symbols: TI's grid of characters, 7 to a row, every one drawn by a real glyph; a double-click inserts it.
+pub fn utilities_symbols(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.show_toolbox("utilities");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	let bar = find_label(root, "Symbols")
+		.and_then(|l| l.ancestor(gtk::Expander::static_type()))
+		.and_downcast::<gtk::Expander>()
+		.ok_or("Symbols bar")?;
+	bar.set_expanded(true);
+	c.h.pump(300);
+	let n = nspire_desktop::model::symbols::SYMBOLS.chars().count();
+	let cells: Vec<gtk::FlowBoxChild> = (0..n)
+		.map(|i| {
+			find_named(root, &format!("symbol-{i}"))
+				.and_downcast::<gtk::FlowBoxChild>()
+				.ok_or_else(|| format!("no symbol {i}"))
+		})
+		.collect::<Result<_, _>>()?;
+	for (i, cell) in cells.iter().enumerate() {
+		let label = cell.child().and_downcast::<gtk::Label>().ok_or("cell label")?;
+		let missing = label.layout().unknown_glyphs_count();
+		check(missing == 0, || format!("symbol {i} {:?} has no glyph", label.text()))?;
+	}
+	let y = |i: usize| cells[i].compute_bounds(root).map(|b| b.y().round());
+	check(y(0) == y(6) && y(7) > y(0), || {
+		format!("rows {:?} {:?} {:?}", y(0), y(6), y(7))
+	})?;
+	c.h.shot("utilities-symbols.png")?;
+	let v = t.calc_view().ok_or("calculator")?;
+	v.entry.set_text("");
+	focus_main(c)?;
+	cells[0].activate();
+	type_keys(c, "2")?;
+	check(v.entry.text() == "π2", || v.entry.text())?;
+	bar.set_expanded(false);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

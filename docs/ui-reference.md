@@ -1377,14 +1377,16 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   (`_c`, `_Cc`, …); the description shows in the box.
 - **Libraries.** `Refresh Libraries` at the top, then one collapsed button per library: `Current Problem`, then
   the libraries in MyLib (`linalgcas`, `numtheory` on this install).
-- **Symbols.** A grid of characters, 7 to a row, about 529 cells. It starts with the most used math characters
-  (`π`, `ℯ`, `𝒊`, the EE mark, `∞`, `θ`, `→`, `_`, `▶`, `°`, the radian and gradian marks, `'`, `∠`, `=`, `≠`, …),
-  then Greek, arrows, shapes, currency and math operators, TI's own icons, digits, then `A`-`Z` and `a`-`z`.
+- **Symbols.** A grid of 538 cells, 7 to a row: 530 characters and 8 of TI's own icons (U+F100 and up). It
+  starts with the most used math characters (`π`, `ℯ`, `𝒊`, the EE mark, `∞`, `θ`, `→`, `_`, `▶`, `°`, the
+  radian and gradian marks, `'`, `∠`, `=`, `≠`, …). Then come Greek, arrows, shapes, currency, math operators,
+  TI's icons, the digits, a blank cell, `A`-`Z`, `a`-`z`, Latin-1 and Latin Extended-A letters, then
+  superscripts, subscripts and punctuation. Some characters show twice (`π`, `θ`, `σ`, `→`, `▶`, `$`, `∠`).
 
 Nspire Desktop now has the wand mark (its own drawing: a stick with a spark), the box under the Catalog, Math
-Operators and Unit Conversions lists and under the Math Templates grid, and lists that scroll on their own. Not
-done: the accordion, `Wizards On` and the wizards, the collapsed category buttons, the Unit Conversions buttons,
-Symbols, Libraries.
+Operators and Unit Conversions lists and under the Math Templates grid, and lists that scroll on their own. It
+has Symbols with TI's 530 characters in TI's order, without TI's 8 icons. Not done: the accordion, `Wizards On`
+and the wizards, the collapsed category buttons, the Unit Conversions buttons, Libraries.
 
 ### 12.10 Finance Solver
 
