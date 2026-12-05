@@ -119,7 +119,10 @@ mod tests {
 		let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
 		let mut s = spawn(Path::new(program), &args, 1 << 20).unwrap();
 		// Scripts start with `read`: the limits are in place once spawn() has returned.
-		s.child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+		// A program that does not read stdin (cat with file arguments) may exit first.
+		if let Err(e) = s.child.stdin.take().unwrap().write_all(b"go\n") {
+			assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+		}
 		let (mut out, mut err) = (String::new(), String::new());
 		s.child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
 		s.child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
