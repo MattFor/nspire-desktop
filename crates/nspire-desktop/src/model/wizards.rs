@@ -1085,6 +1085,49 @@ mod tests {
 		assert_eq!(b.command(&[], &values(&["4", "0.5", ""])).unwrap(), "binomPdf(4,0.5)");
 	}
 
+	/// Each distribution with the values typed in TI and the defaults left alone, and the entry TI stored
+	/// (`_study/calc-dialogs`, session b; TI writes `−` where the default has `-`).
+	#[test]
+	fn distributions_as_ti_stores_them() {
+		for (id, typed, want) in [
+			("invNorm", &["0.95"][..], "invNorm(0.95,0,1)"),
+			("invt", &["0.95", "4"], "invt(0.95,4)"),
+			("invChi2", &["0.95", "4"], "invχ²(0.95,4)"),
+			("invF", &["0.95", "3", "10"], "inv\u{F021}(0.95,3,10)"),
+			("normPdf", &["3"], "normPdf(3,0,1)"),
+			("normCdf", &["", "5"], "normCdf(-∞,5,0,1)"),
+			("tPdf", &["3", "4"], "tPdf(3,4)"),
+			("tCdf", &["", "5", "4"], "tCdf(-∞,5,4)"),
+			("chi2Pdf", &["3", "4"], "χ²Pdf(3,4)"),
+			("chi2Cdf", &["", "5", "4"], "χ²Cdf(0,5,4)"),
+			("FPdf", &["3", "3", "10"], "\u{F021}Pdf(3,3,10)"),
+			("FCdf", &["", "5", "3", "10"], "\u{F021}Cdf(0,5,3,10)"),
+			("binomPdf", &["10", "0.3", "3"], "binomPdf(10,0.3,3)"),
+			("binomCdf", &["10", "0.3", "", "5"], "binomCdf(10,0.3,0,5)"),
+			("invBinom", &["0.6", "10", "0.3"], "invBinom(0.6,10,0.3)"),
+			("invBinomN", &["0.6", "0.3", "3"], "invBinomN(0.6,0.3,3)"),
+			("poissPdf", &["3.2", "3"], "poissPdf(3.2,3)"),
+			("poissCdf", &["3.2", "", "5"], "poissCdf(3.2,0,5)"),
+			("geomPdf", &["0.3", "3"], "geomPdf(0.3,3)"),
+			("geomCdf", &["0.3", "", "5"], "geomCdf(0.3,1,5)"),
+		] {
+			let d = find(id).unwrap();
+			let v: Vec<String> = d
+				.shown(&[])
+				.iter()
+				.enumerate()
+				.map(|(i, f)| {
+					typed
+						.get(i)
+						.filter(|t| !t.is_empty())
+						.map_or(f.default, |t| t)
+						.to_owned()
+				})
+				.collect();
+			assert_eq!(d.command(&[], &v).unwrap(), want, "{id}");
+		}
+	}
+
 	/// The entries TI 6.3 stored for these dialogs (`_study/calc-dialogs`, pilot 2).
 	#[test]
 	fn commands_as_ti_stores_them() {
