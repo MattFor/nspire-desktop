@@ -831,57 +831,12 @@ impl ListsView {
 		self.run(&tab, sheet, jobs, edits);
 	}
 
-	/// Show `sheet` at once and compute `jobs` on the problem's engine; their results go into the document with
-	/// `edits` as one step, even when the view is gone by then (page changed). Edits that change nothing are dropped.
-	fn run(&self, tab: &DocTab, sheet: Spreadsheet, jobs: Vec<model::Job>, mut edits: Vec<ListsEdit>) {
-		let names: Vec<(usize, String)> = sheet
-			.columns
-			.iter()
-			.enumerate()
-			.filter_map(|(i, c)| Some((i, c.name.clone()?)))
-			.collect();
-		let values: std::collections::HashMap<(usize, u32), String> = sheet
-			.columns
-			.iter()
-			.enumerate()
-			.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x.data.clone())))
-			.collect();
+	/// Show `sheet` at once and compute `jobs` on it ([`spawn`]).
+	fn run(&self, tab: &DocTab, sheet: Spreadsheet, jobs: Vec<model::Job>, edits: Vec<ListsEdit>) {
+		let job = model::Run::new(&sheet, jobs, edits);
 		*self.sheet.borrow_mut() = sheet;
 		self.redraw();
-		let settings = tab.doc.borrow().display_settings();
-		let cas = tab.cas(self.pane.problem);
-		let (weak, tab, pane) = (self.weak(), self.tab.clone(), self.pane);
-		glib::spawn_future_local(async move {
-			let results = cas
-				.call(move |c| model::compute(c, &names, jobs, values, &settings))
-				.await;
-			let (Some(tab), Some(results)) = (tab.upgrade(), results) else {
-				return;
-			};
-			let view = weak.upgrade().map(ListsView).filter(|v| !v.detached.get());
-			match results {
-				Ok(more) => {
-					edits.extend(more);
-					if let Ok(App::Lists(now)) = tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
-						edits.retain(|e| !model::unchanged(&now, e));
-					}
-					if edits.is_empty()
-						&& let Some(v) = &view
-					{
-						v.reload(&tab);
-					}
-					commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits);
-				}
-				Err(msg) => {
-					if let Some(v) = &view {
-						v.reload(&tab);
-					}
-					if let Some(w) = tab.window() {
-						dialogs::show_error(w.win.upcast_ref(), msg);
-					}
-				}
-			}
-		});
+		spawn(tab, self.pane, self.weak(), job);
 	}
 
 	/// Run an item of TI's menu ([`model::MENU`]): a command, or text to type into the cell.
@@ -1283,4 +1238,61 @@ fn commit(tab: &DocTab, pane: PaneId, view: Option<&ListsView>, label: &str, edi
 	} else if let Some(v) = view {
 		v.reload(tab);
 	}
+}
+
+/// A Lists page's formulas that read its bound columns, computed again after another application rewrote them (a
+/// list stored in the Calculator); the results are a step of their own.
+pub fn follow(tab: &DocTab, pane: PaneId) {
+	let Ok(App::Lists(sheet)) = tab.doc.borrow().pane(pane).and_then(|p| p.app()) else {
+		return;
+	};
+	let jobs = model::followers(&sheet);
+	if !jobs.is_empty() {
+		spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+	}
+}
+
+/// Computes a run on the problem's engine; its results go into the document with its edits as one step, even when
+/// the view is gone by then (page changed). Edits that change nothing are dropped.
+fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
+	let settings = tab.doc.borrow().display_settings();
+	let cas = tab.cas(pane.problem);
+	let tab = tab.downgrade();
+	let model::Run {
+		names,
+		jobs,
+		values,
+		mut edits,
+	} = job;
+	glib::spawn_future_local(async move {
+		let results = cas
+			.call(move |c| model::compute(c, &names, jobs, values, &settings))
+			.await;
+		let (Some(tab), Some(results)) = (tab.upgrade(), results) else {
+			return;
+		};
+		let view = weak.upgrade().map(ListsView).filter(|v| !v.detached.get());
+		match results {
+			Ok(more) => {
+				edits.extend(more);
+				if let Ok(App::Lists(now)) = tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+					edits.retain(|e| !model::unchanged(&now, e));
+				}
+				if edits.is_empty()
+					&& let Some(v) = &view
+				{
+					v.reload(&tab);
+				}
+				commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits);
+			}
+			Err(msg) => {
+				if let Some(v) = &view {
+					v.reload(&tab);
+				}
+				if let Some(w) = tab.window() {
+					dialogs::show_error(w.win.upcast_ref(), msg);
+				}
+			}
+		}
+	});
 }

@@ -199,6 +199,15 @@ pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
 	c.wait("name", || {
 		stored(&t).is_ok_and(|s| s.columns[0].name.as_deref() == Some("xs"))
 	})?;
+	// Formulas that read the list: column C by its name, D1 by a cell.
+	c.h.xdotool(&["key", "Right", "Right"])?;
+	type_keys(c, "=xs*2\r")?;
+	c.h.xdotool(&["key", "Right"])?;
+	type_keys(c, "=a1*10\r")?;
+	c.wait("formulas", || {
+		stored(&t).is_ok_and(|s| data(&s, 2).len() == 2 && data(&s, 3) == [(1, "10".into())])
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| (data(&s, 2), data(&s, 3)))))?;
 	t.insert_page();
 	t.insert_app(NewApp::Calculator);
 	c.wait("page 1.2", || {
@@ -213,6 +222,12 @@ pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
 		stored(&t).is_ok_and(|s| data(&s, 0) == [(1, "7".into()), (2, "8".into()), (3, "9".into())])
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 0))))?;
+	// The formulas that read it follow too.
+	let followed = [(1, "14".into()), (2, "16".into()), (3, "18".into())];
+	c.wait("the formulas follow", || {
+		stored(&t).is_ok_and(|s| data(&s, 2) == followed && data(&s, 3) == [(1, "70".into())])
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| (data(&s, 2), data(&s, 3)))))?;
 	let v = t.lists_view().ok_or("lists")?;
 	check(model_cell(&v.sheet(), 0, 3) == Some("9".into()), || {
 		"the view shows the new list".into()

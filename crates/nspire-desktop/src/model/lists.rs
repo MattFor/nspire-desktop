@@ -625,6 +625,58 @@ fn ref_value(r: Ref, values: &HashMap<(usize, u32), String>) -> String {
 	}
 }
 
+/// What one computation needs: the named columns, the jobs in order, the cells' values so far, and the edits that
+/// go into the document with its results.
+#[derive(Debug)]
+pub struct Run {
+	/// Named columns.
+	pub names: Vec<(usize, String)>,
+	/// Jobs, in order.
+	pub jobs: Vec<Job>,
+	/// Each cell's value.
+	pub values: HashMap<(usize, u32), String>,
+	/// Edits stored with the results.
+	pub edits: Vec<ListsEdit>,
+}
+
+impl Run {
+	/// The jobs on `sheet`.
+	pub fn new(sheet: &Spreadsheet, jobs: Vec<Job>, edits: Vec<ListsEdit>) -> Run {
+		let columns = sheet.columns.iter().enumerate();
+		Run {
+			names: columns
+				.clone()
+				.filter_map(|(i, c)| Some((i, c.name.clone()?)))
+				.collect(),
+			jobs,
+			values: columns
+				.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x.data.clone())))
+				.collect(),
+			edits,
+		}
+	}
+}
+
+/// The formulas that read bound columns, to compute after another application rewrote them: cells that read a cell
+/// of a named column (and the cells that read those), then formula columns that read one or its name.
+// ponytail: a cell that reads a list by its name only (`=sum(xs)`) waits for Recalculate.
+pub fn followers(sheet: &Spreadsheet) -> Vec<Job> {
+	let named: Vec<usize> = (0..sheet.columns.len())
+		.filter(|&c| sheet.columns[c].name.is_some())
+		.collect();
+	let cells: Vec<(usize, u32)> = named
+		.iter()
+		.flat_map(|&c| sheet.columns[c].cells.iter().map(move |x| (c, x.row)))
+		.collect();
+	let mut jobs: Vec<Job> = dependents(sheet, &cells)
+		.into_iter()
+		.filter_map(|(c, r)| Some(Job::Cell(c, r, cell(sheet, c, r)?.formula.clone())))
+		.collect();
+	let columns = column_dependents(sheet, &named).into_iter();
+	jobs.extend(columns.filter_map(|c| Some(Job::Column(c, sheet.columns[c].formula.clone()?))));
+	jobs
+}
+
 /// Something to compute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {

@@ -768,6 +768,20 @@ impl DocTab {
 				_ => {}
 			}
 		}
+		// A list stored elsewhere rewrote bound Lists columns: their formulas follow (TI recalculates them too).
+		let outside = origin.is_some_and(|o| self.doc.borrow().pane(o).is_ok_and(|p| p.kind() != AppKind::Lists));
+		for c in changes.iter().filter(|_| outside) {
+			if let Change::Pane(id) = *c
+				&& self.doc.borrow().pane(id).is_ok_and(|p| p.kind() == AppKind::Lists)
+			{
+				let tab = self.downgrade();
+				glib::idle_add_local_once(move || {
+					if let Some(t) = tab.upgrade() {
+						lists::follow(&t, id);
+					}
+				});
+			}
+		}
 		if rerender {
 			let clamped = model::clamp(&self.doc.borrow(), page);
 			self.page.set(clamped);
