@@ -1577,8 +1577,17 @@ fn editor_catalog(c: &Ctx) -> Result<(), String> {
 	v.entry.set_text("");
 	row("math-Least Common Multiple")?.activate();
 	check(v.entry.text() == "lcm()", || v.entry.text())?;
-	// Unit Conversions: TI's units with their descriptions.
-	find_label(root, "speed of light").ok_or("no _c description")?;
+	// Unit Conversions: TI's units; the selected one's description shows in the box below.
+	let c_row = row("_c")?;
+	c_row
+		.parent()
+		.and_downcast::<gtk::ListBox>()
+		.ok_or("units list")?
+		.select_row(Some(&c_row));
+	let help = find_named(root, "units-help")
+		.and_downcast::<gtk::Label>()
+		.ok_or("units box")?;
+	check(help.text().starts_with("speed of light"), || help.text().to_string())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -3981,6 +3990,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("utilities_math_templates", utilities::utilities_math_templates),
 		("utilities_catalog", utilities::utilities_catalog),
 		("utilities_symbols", utilities::utilities_symbols),
+		("utilities_categories", utilities::utilities_categories),
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
 		("qa_hostile_documents", qa::hostile_documents),

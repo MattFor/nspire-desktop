@@ -187,3 +187,74 @@ pub fn utilities_symbols(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Math Operators and Unit Conversions: TI's categories open and close, all closed at first; Unit Conversions
+/// has TI's two buttons above its list.
+pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.show_toolbox("utilities");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	let bar = |title: &str| {
+		find_label(root, title)
+			.and_then(|l| l.ancestor(gtk::Expander::static_type()))
+			.and_downcast::<gtk::Expander>()
+			.ok_or_else(|| format!("no {title} bar"))
+	};
+	let (ops, units) = (bar("Math Operators")?, bar("Unit Conversions")?);
+	ops.set_expanded(true);
+	units.set_expanded(true);
+	c.h.pump(200);
+	let row = |name: &str| {
+		find_named(root, name)
+			.and_downcast::<gtk::ListBoxRow>()
+			.ok_or_else(|| format!("no {name} row"))
+	};
+	let heading = |text: &str| {
+		find_label(root, text)
+			.and_then(|l| l.ancestor(gtk::ListBoxRow::static_type()))
+			.and_downcast::<gtk::ListBoxRow>()
+			.ok_or_else(|| format!("no {text} category"))
+	};
+	let lcm = row("math-Least Common Multiple")?;
+	check(
+		!lcm.is_child_visible() && !heading("Fraction Tools")?.is_child_visible(),
+		|| "Number is open at first".into(),
+	)?;
+	heading("Number")?.activate();
+	c.h.pump(100);
+	check(
+		lcm.is_child_visible() && heading("Fraction Tools")?.is_child_visible(),
+		|| "Number did not open".into(),
+	)?;
+	check(!row("math-Proper Fraction")?.is_child_visible(), || {
+		"Fraction Tools is open".into()
+	})?;
+	heading("Constants")?.activate();
+	c.h.pump(100);
+	check(row("_c")?.is_child_visible() && !row("_m")?.is_child_visible(), || {
+		"Constants only".into()
+	})?;
+	let open_button = find_named(root, "units-Conversion Assistant").ok_or("Open button")?;
+	let insert = find_named(root, "units-Conversion Symbol (▶)")
+		.and_downcast::<gtk::Button>()
+		.ok_or("Insert button")?;
+	check(!open_button.is_sensitive(), || "Open works without an assistant".into())?;
+	c.h.shot("utilities-categories.png")?;
+	let v = t.calc_view().ok_or("calculator")?;
+	v.entry.set_text("");
+	focus_main(c)?;
+	insert.emit_clicked();
+	check(v.entry.text() == "▶", || v.entry.text())?;
+	heading("Number")?.activate();
+	c.h.pump(100);
+	check(!lcm.is_child_visible(), || "Number did not close".into())?;
+	ops.set_expanded(false);
+	units.set_expanded(false);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

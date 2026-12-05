@@ -63,30 +63,37 @@ pub fn catalog_bars() -> [gtk::Widget; 3] {
 	]
 }
 
-/// One bar: headings where the category changes (` ▸ ` separates the second level), each row named
-/// `prefix` + its name, its syntax as the tooltip (and, for units, its description beside it).
-fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: bool) -> gtk::Widget {
+/// One bar: TI's categories as rows that open and close (all closed at first; ` ▸ ` separates the second level),
+/// each entry named `prefix` + its name, its syntax as the tooltip. For units, the entries without a category
+/// (Conversion Assistant, Conversion Symbol) are buttons above the list, as in TI.
+fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Widget {
 	let list = gtk::ListBox::new();
 	list.set_activate_on_single_click(false);
 	list.add_css_class("utilities-list");
+	let (top, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| units && r.category.is_empty());
 	// TI marks entries with a wizard; the other names line up with them.
 	let wands = rows.iter().any(|r| r.wizard);
 	let mut inserts: Vec<Option<String>> = Vec::new();
 	let mut syntaxes: Vec<String> = Vec::new();
+	// Per row: the categories that must be open for it to show, and the category it opens and closes.
+	let mut needs: Vec<Vec<String>> = Vec::new();
+	let mut toggles: Vec<Option<String>> = Vec::new();
 	let mut category = String::new();
 	let heading = |text: &str, margin: i32| {
-		let head = gtk::Label::builder()
-			.label(text)
-			.xalign(0.0)
-			.margin_start(margin)
-			.margin_top(4)
-			.css_classes(["heading"])
-			.build();
-		gtk::ListBoxRow::builder()
-			.child(&head)
-			.activatable(false)
+		let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		line.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
+		line.append(&gtk::Label::new(Some("▾")));
+		let row = gtk::ListBoxRow::builder()
+			.child(&line)
 			.selectable(false)
-			.build()
+			.margin_start(margin)
+			.margin_end(8)
+			.margin_top(4)
+			.css_classes(["utilities-category"])
+			.build();
+		row.update_property(&[gtk::accessible::Property::Label(text)]);
+		row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
+		row
 	};
 	for r in rows {
 		let level = i32::from(r.category.contains(" ▸ "));
@@ -96,14 +103,24 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 				list.append(&heading(first, 4));
 				inserts.push(None);
 				syntaxes.push(String::new());
+				needs.push(Vec::new());
+				toggles.push(Some(first.to_owned()));
 			}
 			if !second.is_empty() {
 				list.append(&heading(second, 16));
 				inserts.push(None);
 				syntaxes.push(String::new());
+				needs.push(vec![first.to_owned()]);
+				toggles.push(Some(r.category.clone()));
 			}
 			category.clone_from(&r.category);
 		}
+		needs.push(match category.split_once(" ▸ ") {
+			Some((first, _)) => vec![first.to_owned(), category.clone()],
+			None if category.is_empty() => Vec::new(),
+			None => vec![category.clone()],
+		});
+		toggles.push(None);
 		let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
 		line.set_margin_start(if category.is_empty() { 4 } else { 16 + 12 * level });
 		line.set_margin_end(8);
@@ -120,13 +137,6 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 				.hexpand(true)
 				.build(),
 		);
-		if describe && let Some(d) = r.syntax.lines().next().filter(|d| *d != r.name) {
-			let description = gtk::Label::new(Some(&shown(d)));
-			description.add_css_class("dim-label");
-			// Long descriptions end in … rather than widening the row past the pane.
-			description.set_ellipsize(gtk::pango::EllipsizeMode::End);
-			line.append(&description);
-		}
 		let row = gtk::ListBoxRow::builder()
 			.child(&line)
 			.activatable(!r.insert.is_empty())
@@ -146,14 +156,59 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 		let i = row.and_then(|r| usize::try_from(r.index()).ok());
 		h.set_text(i.and_then(|i| syntaxes.get(i)).map_or("", String::as_str));
 	});
+	let open: Rc<RefCell<std::collections::HashSet<String>>> = Rc::default();
+	let o = open.clone();
+	list.set_filter_func(move |row| {
+		let need = usize::try_from(row.index()).ok().and_then(|i| needs.get(i));
+		need.is_none_or(|n| n.iter().all(|c| o.borrow().contains(c)))
+	});
 	list.connect_row_activated(move |l, row| {
-		if let Some(Some(text)) = usize::try_from(row.index()).ok().and_then(|i| inserts.get(i)) {
+		let Some(i) = usize::try_from(row.index()).ok() else {
+			return;
+		};
+		if let Some(Some(c)) = toggles.get(i) {
+			let now = !open.borrow().contains(c);
+			if now {
+				open.borrow_mut().insert(c.clone());
+			} else {
+				open.borrow_mut().remove(c);
+			}
+			if let Some(mark) = row.child().and_then(|b| b.last_child()).and_downcast::<gtk::Label>() {
+				mark.set_text(if now { "▴" } else { "▾" });
+			}
+			row.update_state(&[gtk::accessible::State::Expanded(Some(now))]);
+			l.invalidate_filter();
+		} else if let Some(Some(text)) = inserts.get(i) {
 			// Disabled unless a Calculator or Notes page of an editable document is active.
 			let _ = l.activate_action("win.catalog-insert", Some(&text.to_variant()));
 		}
 	});
 	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
-	if prefix == "catalog-" {
+	// TI: `Conversion Assistant` [Open], `Conversion Symbol (▶)` [Insert].
+	let buttons = gtk::Grid::builder()
+		.column_spacing(12)
+		.row_spacing(6)
+		.margin_start(24)
+		.margin_top(6)
+		.margin_bottom(6)
+		.build();
+	for (y, r) in (0..).zip(&top) {
+		buttons.attach(&gtk::Label::builder().label(&r.name).xalign(0.0).build(), 0, y, 1, 1);
+		let button = gtk::Button::with_label(if r.insert.is_empty() { "Open" } else { "Insert" });
+		button.set_widget_name(&format!("units-{}", r.name));
+		if r.insert.is_empty() {
+			// ponytail: no Conversion Assistant dialog yet; the button stays off until there is one.
+			button.set_sensitive(false);
+		} else {
+			button.set_action_name(Some("win.catalog-insert"));
+			button.set_action_target_value(Some(&r.insert.to_variant()));
+		}
+		buttons.attach(&button, 1, y, 1, 1);
+	}
+	if !top.is_empty() {
+		content.append(&buttons);
+	}
+	if !units {
 		content.append(
 			&gtk::Label::builder()
 				.label("Double-click on icon to insert item")
@@ -172,12 +227,7 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, describe: boo
 			.build(),
 	);
 	content.append(&help);
-	gtk::Expander::builder()
-		.label(title)
-		.expanded(describe)
-		.child(&content)
-		.build()
-		.upcast()
+	gtk::Expander::builder().label(title).child(&content).build().upcast()
 }
 
 /// A Calculator menu item with a dialog of its own (`win.calc-dialog`, the dialog's id): TI's statistics
