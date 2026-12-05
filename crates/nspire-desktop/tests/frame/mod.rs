@@ -10,6 +10,13 @@ fn page_width(t: &DocTab) -> Option<f32> {
 	Some(content.compute_bounds(&t.root)?.width())
 }
 
+/// The page content's size on screen, in whole pixels.
+fn page_bounds(t: &DocTab) -> Option<(i32, i32)> {
+	let zoom = find_type(t.root.upcast_ref(), "NspireZoom")?;
+	let b = zoom.first_child()?.compute_bounds(&t.root)?;
+	Some((b.width().round() as i32, b.height().round() as i32))
+}
+
 fn find_type(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
 	if w.type_().name() == name {
 		return Some(w.clone());
@@ -202,10 +209,11 @@ pub(super) fn frame_dividers(c: &Ctx) -> Result<(), String> {
 	drag_divider(c, &t, 0, -1.0 / 6.0, 0.0)?;
 	c.wait("divider stored", || t.layout_info().0 != nspire_doc::Layout::LEFT_RIGHT)?;
 	let l = t.layout_info().0;
-	// TI writes the dragged divider in w1 and again in w2 (ui-reference 12.12).
-	check(l.code == 1 && (3000..=3700).contains(&l.w1) && l.w2 == l.w1, || {
-		format!("{l:?}")
-	})?;
+	// TI writes the dragged divider in w1 and again in w2, and 9500 for the heights (ui-reference 12.12).
+	check(
+		l.code == 1 && (3000..=3700).contains(&l.w1) && l.w2 == l.w1 && (l.h1, l.h2) == (9500, 9500),
+		|| format!("{l:?}"),
+	)?;
 	check(
 		t.calc_view()
 			.is_some_and(|v| v.entry == entry && v.entry.text() == "1+2"),
@@ -233,7 +241,8 @@ pub(super) fn frame_dividers(c: &Ctx) -> Result<(), String> {
 		t.layout_info().0 != nspire_doc::Layout::WIDE_TOP
 	})?;
 	let l = t.layout_info().0;
-	check(l.code == 3 && l.w2 > 6000 && l.w1 == 10_000 && l.h1 == 5000, || {
+	// TI writes 9500 for the top row, which has no divider of its own.
+	check(l.code == 3 && l.w2 > 6000 && l.w1 == 9500 && l.h1 == 5000, || {
 		format!("{l:?}")
 	})?;
 	c.h.shot("frame-divider-wide-top.png")?;
@@ -297,5 +306,64 @@ pub(super) fn frame_thumbnails(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+pub(super) fn frame_capture_page(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let before = w.captures.count();
+	w.activate("new-handheld");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let zoom =
+		|z: &str| WidgetExt::activate_action(&w.win, "win.zoom", Some(&z.to_variant())).map_err(|e| e.to_string());
+	zoom("100")?;
+	c.h.pump(300);
+	// Ctrl+J captures the page, as TI does, at the zoom shown: the handheld's 320 × 217 page at 100 %, in the
+	// Screen Capture window's border.
+	let b = i32::from(nspire_desktop::model::capture::BORDER) * 2;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+j"])?;
+	c.wait("a capture of the page", || w.captures.count() == before + 1)?;
+	check(w.toast_visible(), || "no toast".into())?;
+	let texture = w.win.clipboard().formats();
+	check(texture.contains_type(gtk::gdk::Texture::static_type()), || {
+		format!("clipboard {texture}")
+	})?;
+	let img = w.captures.texture(before).ok_or("no capture")?;
+	check((img.width(), img.height()) == (320 + b, 217 + b), || {
+		format!("{} × {}, page {:?}", img.width(), img.height(), page_bounds(&t))
+	})?;
+	zoom("fit")?;
+	calc_type(c, "6*7", false)?;
+	// Straight after typing, before the page is laid out again.
+	w.activate("capture-page");
+	c.wait("second capture", || w.captures.count() == before + 2)
+		.map_err(|e| {
+			format!(
+				"{e}: count {} of {before}, picture {}, page {:?}, mapped {}",
+				w.captures.count(),
+				t.capture_page().is_some(),
+				page_bounds(&t),
+				t.root.is_mapped()
+			)
+		})?;
+	let img = w.captures.texture(before + 1).ok_or("no capture")?;
+	let page = page_bounds(&t).ok_or("page bounds")?;
+	check(
+		(img.width() - b - page.0).abs() <= 1 && (img.height() - b - page.1).abs() <= 1,
+		|| format!("{} × {} for a page of {page:?}", img.width(), img.height()),
+	)?;
+	img.save_to_png(c.h.shots.join("frame-capture-page.png"))
+		.map_err(|e| e.to_string())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	check(open > 0 || !w.action_enabled("capture-page"), || {
+		"Capture Page without a document".into()
+	})?;
 	Ok(())
 }

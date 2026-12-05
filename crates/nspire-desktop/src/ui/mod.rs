@@ -158,7 +158,9 @@ pub fn set_accels(app: &gtk::Application) {
 		("win.notes-math-box", &["<Control>m"]),
 		("win.notes-chem-box", &["<Control>e"]),
 		("win.python-run", &["<Control>r"]),
-		("win.capture", &["<Control>j"]),
+		// TI's Ctrl+J captures the page; handheld capture gets Computer Link's Ctrl+G (ui-reference 13.1).
+		("win.capture-page", &["<Control>j"]),
+		("win.capture", &["<Control>g"]),
 		("win.help", &["F1"]),
 		("win.quit", &["<Alt>F4"]),
 	] {

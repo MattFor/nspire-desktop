@@ -405,6 +405,11 @@ impl Captures {
 		self.shots.borrow().len()
 	}
 
+	/// The image of capture `i`, as it is saved.
+	pub fn texture(&self, i: usize) -> Option<gdk::Texture> {
+		self.shots.borrow().get(i).map(Shot::texture)
+	}
+
 	/// Captions in order.
 	pub fn captions(&self) -> Vec<String> {
 		self.shots.borrow().iter().map(|s| s.caption.clone()).collect()

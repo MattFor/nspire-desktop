@@ -285,6 +285,40 @@ impl DocTab {
 		}
 	}
 
+	/// Capture Page: the page as shown, at the zoom shown and with its background, as TI captures it (TI's image
+	/// also holds the handheld's tab bar, which the app draws outside the page).
+	pub fn capture_page(&self) -> Option<nspire_link::Screenshot> {
+		// The window, which paints the background, cut to the page.
+		let area: gtk::Widget = self.content.root()?.upcast();
+		let b = self.content.compute_bounds(&area)?;
+		let (tw, th) = (b.width().round(), b.height().round());
+		if tw < 1.0 || th < 1.0 {
+			return None;
+		}
+		let snap = gtk::Snapshot::new();
+		snap.translate(&gtk::graphene::Point::new(-b.x(), -b.y()));
+		gtk::WidgetPaintable::new(Some(&area)).snapshot(&snap, f64::from(area.width()), f64::from(area.height()));
+		let node = snap.to_node()?;
+		let rect = gtk::graphene::Rect::new(0.0, 0.0, tw, th);
+		let texture = area.native()?.renderer()?.render_texture(node, Some(&rect));
+		let mut d = gtk::gdk::TextureDownloader::new(&texture);
+		d.set_format(gtk::gdk::MemoryFormat::R8g8b8);
+		let (bytes, stride) = d.download_bytes();
+		let (width, height) = (texture.width(), texture.height());
+		let row = usize::try_from(width).ok()? * 3;
+		let rgb = bytes
+			.chunks(stride)
+			.take(usize::try_from(height).ok()?)
+			.flat_map(|r| &r[..row])
+			.copied()
+			.collect();
+		Some(nspire_link::Screenshot {
+			width: u16::try_from(width).ok()?,
+			height: u16::try_from(height).ok()?,
+			rgb,
+		})
+	}
+
 	/// The zoom the Handheld preview shows, in percent; `None` in the Computer preview.
 	pub fn zoom_shown(&self) -> Option<u32> {
 		(self.preview.get() == PageSize::Handheld).then(|| super::zoom::percent(self.magnifier.shown()))

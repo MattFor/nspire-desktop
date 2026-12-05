@@ -291,8 +291,11 @@ impl Window {
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		let capture = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 		capture.add_css_class("linked");
-		capture.append(&tool_button("camera-photo", "Take Screen Capture", "win.capture"));
-		let capture_menu = section(&[item("Capture Selected Handheld", "win.capture", Some("<Control>j"))]);
+		capture.append(&tool_button("camera-photo", "Take Screen Capture", "win.capture-page"));
+		let capture_menu = section(&[
+			item("Capture Page", "win.capture-page", Some("<Control>j")),
+			item("Capture Selected Handheld", "win.capture", Some("<Control>g")),
+		]);
 		let capture_more = gtk::MenuButton::builder()
 			.menu_model(&capture_menu)
 			.tooltip_text("Take Screen Capture")
@@ -694,7 +697,10 @@ impl Window {
 		let capture = gio::Menu::new();
 		capture.append_submenu(
 			Some("Screen Capture"),
-			&section(&[item("Capture Selected Handheld", "win.capture", Some("<Control>j"))]),
+			&section(&[
+				item("Capture Page", "win.capture-page", Some("<Control>j")),
+				item("Capture Selected Handheld", "win.capture", Some("<Control>g")),
+			]),
 		);
 		let tools = menu(&[
 			capture,
@@ -1336,6 +1342,21 @@ impl Window {
 		self.actions.borrow_mut().insert("filter", filter);
 
 		self.add_action("capture", |w| w.spawn(ops::capture));
+		self.add_doc_action("capture-page", |w, t| {
+			// After the next paint: a page still waiting for its layout draws nothing.
+			let Some(clock) = t.root.frame_clock() else { return };
+			let (w, tab, id) = (w.clone(), t.clone(), Rc::new(Cell::new(None)));
+			let handler = id.clone();
+			id.set(Some(clock.connect_after_paint(move |clock| {
+				if let Some(shot) = tab.capture_page() {
+					w.add_capture(shot);
+				}
+				if let Some(h) = handler.take() {
+					clock.disconnect(h);
+				}
+			})));
+			t.root.queue_draw();
+		});
 		self.add_action("install-os", |w| {
 			if let Some(port) = w.selected_handheld() {
 				w.spawn(|w| osinstall::install(w, port, None));
@@ -2327,6 +2348,7 @@ impl Window {
 			("refresh", true),
 			("save-to-computer", pane.side == Side::Handheld && in_folder && files),
 			("capture", handheld),
+			("capture-page", doc),
 			("install-os", handheld),
 			("check-os-update", handheld),
 			("handheld-info", handheld),

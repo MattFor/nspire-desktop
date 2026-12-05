@@ -646,8 +646,9 @@ fn capture(c: &Ctx) -> Result<(), String> {
 	let id = c.h.xdotool(&["search", "--name", "^Nspire Desktop$"])?;
 	let id = id.lines().next().ok_or("window id")?.to_owned();
 	c.h.xdotool(&["windowfocus", "--sync", &id])?;
-	c.h.xdotool(&["key", "ctrl+j"])?;
-	c.wait("a capture from Ctrl+J", || w.captures.count() == 1)?;
+	// Ctrl+J is TI's Capture Page; handheld capture is on Ctrl+G (ui-reference 13.1).
+	c.h.xdotool(&["key", "ctrl+g"])?;
+	c.wait("a capture from Ctrl+G", || w.captures.count() == 1)?;
 	check(w.toast_visible(), || "Screen Capture taken. View it.".into())?;
 	let caption = &w.captures.captions()[0];
 	check(caption.ends_with(" Image001") && caption.len() == 19, || {
@@ -3957,6 +3958,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("qa_hostile_documents", qa::hostile_documents),
 		("frame_dividers", frame::frame_dividers),
 		("frame_thumbnails", frame::frame_thumbnails),
+		("frame_capture_page", frame::frame_capture_page),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
 	let only = std::env::var("NSPIRE_GUI_ONLY").ok();
