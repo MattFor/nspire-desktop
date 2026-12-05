@@ -28,6 +28,25 @@ fn document_text_runs_no_engine_code() {
 		r#""\""#,
 		// A name starting with U+0001 would reach Giac unmangled (the translator's internal calls).
 		"\u{1}write(char(100),1)",
+		r#"expr(char(1)&"write(char(101),1)")"#,
+		// A string where Giac wants a variable, in each command the translator hands to Giac by name.
+		// d(x^2,"…") is safe but stalls 30 s (status/defects.md, cas): add it once Giac's error is caught.
+		r#"seq(k,"write(char(103),1)",1,2)"#,
+		r#"solve(x=1,"write(char(104),1)")"#,
+		r#"approx("write(char(105),1)")"#,
+		// expr inside multi-line definitions, and # indirection.
+		r#"Define f(s)=Func:Return expr(s):EndFunc"#,
+		r#"f("write(char(106),1)")"#,
+		r#"Define p()=Prgm:expr("write(char(107),1)"):EndPrgm"#,
+		"p()",
+		r#"#("write(char(108),1)")"#,
+		r#"Define k(s)=#s"#,
+		r#"k("write(char(109),1)")"#,
+		// Quotes and backslashes made at run time, then joined to more text.
+		"q:=char(34)",
+		r#"q&"),write(char(110),1),(""#,
+		"b:=char(92)",
+		r#"{b,"),write(char(111),1)//"}"#,
 	] {
 		let Ok(e) = nspire_math::parse(entry) else { continue };
 		let start = Instant::now();
