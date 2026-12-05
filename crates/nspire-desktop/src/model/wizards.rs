@@ -530,7 +530,7 @@ pub const DIALOGS: &[Dialog] = &[
 		command: "normCdf(",
 		stages: &[],
 		fields: &[
-			field("Lower Bound:", Kind::Value).default("-∞"),
+			field("Lower Bound:", Kind::Value).default("−∞"),
 			field("Upper Bound:", Kind::Value),
 			field("μ:", Kind::Value).default("0"),
 			field("σ:", Kind::Value).default("1"),
@@ -552,7 +552,7 @@ pub const DIALOGS: &[Dialog] = &[
 		command: "tCdf(",
 		stages: &[],
 		fields: &[
-			field("Lower Bound:", Kind::Value).default("-∞"),
+			field("Lower Bound:", Kind::Value).default("−∞"),
 			field("Upper Bound:", Kind::Value),
 			field("Deg of Freedom, df:", Kind::Value),
 		],
@@ -1098,18 +1098,18 @@ mod tests {
 	fn commands_take_the_fields_in_order() {
 		let n = find("normCdf").unwrap();
 		let v = n.shown(&[]).iter().map(|f| f.default.to_owned()).collect::<Vec<_>>();
-		assert_eq!(v, ["-∞", "", "0", "1"]);
+		assert_eq!(v, ["−∞", "", "0", "1"]);
 		assert_eq!(n.command(&[], &v), Err("Field # 2:\n  Upper Bound:".to_owned()));
 		assert_eq!(
-			n.command(&[], &values(&["-∞", "1.96", "0", "1"])).unwrap(),
-			"normCdf(-∞,1.96,0,1)"
+			n.command(&[], &values(&["−∞", "1.96", "0", "1"])).unwrap(),
+			"normCdf(−∞,1.96,0,1)"
 		);
 		let b = find("binomPdf").unwrap();
 		assert_eq!(b.command(&[], &values(&["4", "0.5", ""])).unwrap(), "binomPdf(4,0.5)");
 	}
 
 	/// Each distribution with the values typed in TI and the defaults left alone, and the entry TI stored
-	/// (`_study/calc-dialogs`, session b; TI writes `−` where the default has `-`).
+	/// (`_study/calc-dialogs`, session b).
 	#[test]
 	fn distributions_as_ti_stores_them() {
 		for (id, typed, want) in [
@@ -1118,9 +1118,9 @@ mod tests {
 			("invChi2", &["0.95", "4"], "invχ²(0.95,4)"),
 			("invF", &["0.95", "3", "10"], "inv\u{F021}(0.95,3,10)"),
 			("normPdf", &["3"], "normPdf(3,0,1)"),
-			("normCdf", &["", "5"], "normCdf(-∞,5,0,1)"),
+			("normCdf", &["", "5"], "normCdf(−∞,5,0,1)"),
 			("tPdf", &["3", "4"], "tPdf(3,4)"),
-			("tCdf", &["", "5", "4"], "tCdf(-∞,5,4)"),
+			("tCdf", &["", "5", "4"], "tCdf(−∞,5,4)"),
 			("chi2Pdf", &["3", "4"], "χ²Pdf(3,4)"),
 			("chi2Cdf", &["", "5", "4"], "χ²Cdf(0,5,4)"),
 			("FPdf", &["3", "3", "10"], "\u{F021}Pdf(3,3,10)"),
