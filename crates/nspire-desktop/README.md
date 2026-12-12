@@ -234,9 +234,8 @@ copied in as the scratch home's `gtk.css`.
 
 ## Open issues
 
-- Cancel stops a file inside its transfer only when the handheld pauses; a flowing file is sent to its end.
-- Cancel while a computer document replaces one on the handheld can leave neither copy there: the stop ends the
-  write in the middle of the file.
+- Cancel stops a file inside its transfer only when the handheld pauses; a flowing file is sent to its end. A file
+  that replaces one on the handheld is always sent to its end, so the old file is never lost.
 - Inside a `Func` or `Prgm`, a bare name after a built-in call's first argument can keep its name instead of its
   value: `Local a,b:a:=7:b:=3:Return mod(a,b)` gives `7-b*floor(7/b)`, where TI gives 1. `d` and `solve` are
   fixed.

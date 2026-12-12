@@ -183,7 +183,7 @@
 
 - The status bar's Settings opens on a double-click, and the Page Sorter's right-click menus follow TI's.
 - A program's output keeps its newest 1000 lines.
-- Cancel stops a file inside its transfer when the handheld goes silent, not only between files.
+- Cancel stops a transfer inside a file when the handheld is slow, except a file that replaces one on the handheld.
 - Boldness changes the size of the Computer preview's page, as in TI's software, and new documents start at 150 %.
 
 ### Fixed
