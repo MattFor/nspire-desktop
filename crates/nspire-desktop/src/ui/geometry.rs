@@ -523,11 +523,13 @@ impl GeometryView {
 
 	/// Put names and measurement texts where TI stores them, points' names following their points.
 	fn place_marks(&self) {
-		for l in self.labels.borrow_mut().drain(..) {
-			self.marks.remove(&l);
-		}
+		// A drag moves the labels there are: no new widgets at each motion.
+		let mut old = std::mem::take(&mut *self.labels.borrow_mut()).into_iter();
 		let page = self.page.borrow();
-		let Some(page) = page.as_ref() else { return };
+		let Some(page) = page.as_ref() else {
+			old.for_each(|l| self.marks.remove(&l));
+			return;
+		};
 		let shapes = self.figure.borrow().shapes();
 		let ti = self.ti.borrow();
 		let index: HashMap<u32, usize> = ti.iter().enumerate().map(|(i, &t)| (t, i)).collect();
@@ -541,13 +543,29 @@ impl GeometryView {
 		let naming = self.naming.borrow();
 		// TI draws names in italics.
 		let mut put = |text: &str, at: Pt, name: bool| {
-			let l = gtk::Label::new(Some(text));
-			if name {
-				l.set_markup(&format!("<i>{}</i>", glib::markup_escape_text(text)));
-			}
-			let (x, y) = self.px_of(at);
+			let plain = glib::markup_escape_text(text);
+			let markup = if name {
+				format!("<i>{plain}</i>")
+			} else {
+				plain.to_string()
+			};
 			// TI stores a text's top left corner.
-			self.marks.put(&l, x, y);
+			let (x, y) = self.px_of(at);
+			let l = match old.next() {
+				Some(l) => {
+					if l.label() != markup {
+						l.set_markup(&markup);
+					}
+					self.marks.move_(&l, x, y);
+					l
+				}
+				None => {
+					let l = gtk::Label::new(None);
+					l.set_markup(&markup);
+					self.marks.put(&l, x, y);
+					l
+				}
+			};
 			labels.push(l);
 		};
 		if let Some((id, text)) = naming.as_ref()
@@ -610,6 +628,7 @@ impl GeometryView {
 			}
 		}
 		drop(put);
+		old.for_each(|l| self.marks.remove(&l));
 		*self.labels.borrow_mut() = labels;
 	}
 

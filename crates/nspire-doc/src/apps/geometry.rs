@@ -356,7 +356,9 @@ impl Measurement {
 			(Measurement::Length, [p @ Shape::Polygon(_)]) => {
 				p.edges().iter().map(|(a, b)| a.dist(*b)).sum::<f64>() / scale
 			}
-			(Measurement::Area, [Shape::Circle { radius, .. }]) => std::f64::consts::PI * radius * radius / (scale * scale),
+			(Measurement::Area, [Shape::Circle { radius, .. }]) => {
+				std::f64::consts::PI * radius * radius / (scale * scale)
+			}
 			(Measurement::Area, [p @ Shape::Polygon(_)]) => {
 				p.edges().iter().map(|(a, b)| a.cross(*b)).sum::<f64>().abs() / (2.0 * scale * scale)
 			}
