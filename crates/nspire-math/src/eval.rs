@@ -704,6 +704,10 @@ impl Evaluator<'_> {
 		};
 		let trig = |f: fn(f64) -> f64| {
 			map1(one()?, &|x| {
+				// TI keeps sin("a") as it is (session X).
+				if matches!(x, Value::Str(_)) {
+					return Err(CAS);
+				}
 				let n = x.as_num()?;
 				match n {
 					Num::Exact(r) if r.is_zero() && f(0.0) == 0.0 => Ok(x.clone()),
