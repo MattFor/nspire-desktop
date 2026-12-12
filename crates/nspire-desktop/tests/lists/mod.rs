@@ -182,13 +182,25 @@ pub fn editor_lists_formulas(c: &Ctx) -> Result<(), String> {
 		stored(&t).is_ok_and(|s| data(&s, 4) == [(1, "7".into())])
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 4))))?;
-	// A row inserted above row 1: D1 moves to D2 and reads A2, where its cell went (TI's Insert Row).
+	// A row inserted above row 1: D1 moves to D2 and reads A2, where its cell went (TI's Insert Row). The named
+	// column A and the formula column C get a void cell in the new row, the cell columns D and E none.
 	v.select(Selection::at(Pos::new(ROW_COL, 1)));
 	v.insert();
 	c.wait("references moved", || {
 		stored(&t).is_ok_and(|s| s.columns[3].cell(2).is_some_and(|c| c.formula == "=a2+10"))
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[3].cells.clone())))?;
+	let row1 = |s: &Spreadsheet| {
+		(0..5)
+			.map(|i| s.columns[i].cell(1).map(|c| c.formula.clone()))
+			.collect::<Vec<_>>()
+	};
+	let voids = stored(&t).map(|s| row1(&s));
+	let want = vec![Some("_".to_owned()), None, Some("_".into()), None, None];
+	check(voids.as_ref() == Ok(&want), || format!("row 1: {voids:?}"))?;
+	check(var().as_deref() == Some("{_,1,2,4}"), || {
+		format!("xs after Insert Row: {:?}", var())
+	})?;
 	// A column inserted before A: D2 moves to E2 and reads B2, where A2 went.
 	v.select(Selection::at(Pos::new(0, COLUMN_ROW)));
 	v.insert();
@@ -276,8 +288,8 @@ fn model_cell(s: &Spreadsheet, col: usize, row: u32) -> Option<String> {
 	s.columns.get(col)?.cell(row).map(|c| c.data.clone())
 }
 
-/// TI's menu: Generate Sequence, Fill with a relative reference, Go To in the entry line, and a List Math item
-/// typed into a cell.
+/// TI's menu: Generate Sequence, Fill with a relative reference, Go To in the entry line, a List Math item
+/// typed into a cell, Maximize and Minimize Column Width, and Data Capture's formula.
 pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	use nspire_desktop::model::lists::Selection;
 	let w = &c.w;
@@ -343,6 +355,24 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[2].cells.clone())))?;
 	c.h.shot("lists-4-menus.png")?;
+	// Actions ▸ Resize ▸ Maximize and Minimize Column Width: TI's 228 and 44.
+	activate_with(c, "lists-menu", "max-width")?;
+	v.select(Selection::at(Pos::new(1, 1)));
+	activate_with(c, "lists-menu", "min-width")?;
+	let widths = || stored(&t).map(|s| (s.columns[1].width, s.columns[2].width));
+	c.wait("widths", || widths() == Ok((44, 228)))
+		.map_err(|e| format!("{e}: {:?}", widths()))?;
+	// Data ▸ Data Capture ▸ Automatic: TI's text in D's formula cell, `var` selected for the name.
+	v.select(Selection::at(Pos::new(3, 2)));
+	activate_with(c, "lists-menu", "capture:1")?;
+	c.h.pump(50);
+	type_keys(c, "xs\r")?;
+	c.wait("capture formula", || {
+		stored(&t)
+			.is_ok_and(|s| s.columns[3].formula.as_deref() == Some("=capture(xs,1)") && s.columns[3].cells.is_empty())
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[3].formula.clone())))?;
+	c.h.shot("lists-9-resize-capture.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -481,8 +511,8 @@ pub fn editor_lists_statistics(c: &Ctx) -> Result<(), String> {
 		names().iter().any(|n| n == "stat1.n") && names().iter().any(|n| n == "stat.\u{F003}"),
 		|| names().join(" "),
 	)?;
-	// Again from A1: the list field starts on its name and the output right of it, over C: TI's Data Loss
-	// question; No keeps the columns.
+	// Again from A1: the list field starts on its letter, named or not, and the output right of it, over C (TI
+	// run 5): TI's Data Loss question; No keeps the columns.
 	v.select(Selection::at(Pos::new(0, 1)));
 	activate_with(c, "lists-menu", "stat:OneVar")?;
 	c.h.answer("One-Variable Statistics", "OK")?;
@@ -498,7 +528,7 @@ pub fn editor_lists_statistics(c: &Ctx) -> Result<(), String> {
 		field("X1 List:").map(|e| e.text().to_string()),
 		field("1st Result Column:").map(|e| e.text().to_string()),
 	);
-	check(texts == (Some("xs".into()), Some("b[]".into())), || {
+	check(texts == (Some("a[]".into()), Some("b[]".into())), || {
 		format!("{texts:?}")
 	})?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();

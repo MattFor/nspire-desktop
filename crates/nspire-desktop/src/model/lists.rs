@@ -32,8 +32,8 @@ pub const MENU: &[Item] = &[
 				"Resize",
 				&[
 					Off("Resize Column Width"),
-					Off("Maximize Column Width"),
-					Off("Minimize Column Width"),
+					Insert("Maximize Column Width", "max-width"),
+					Insert("Minimize Column Width", "min-width"),
 					Off("Resize Row Height"),
 				],
 			),
@@ -62,7 +62,10 @@ pub const MENU: &[Item] = &[
 		"Data",
 		&[
 			Insert("Generate Sequence", "sequence"),
-			Sub("Data Capture", &[Off("Automatic"), Off("Manual")]),
+			Sub(
+				"Data Capture",
+				&[Insert("Automatic", "capture:1"), Insert("Manual", "capture:0")],
+			),
 			Insert("Fill", "fill"),
 			Insert("Clear Data", "clear"),
 			Sub(
@@ -1205,6 +1208,16 @@ pub fn compute(
 	// A list is defined again only after its column changed.
 	let mut stale = vec![true; names.len()];
 	for job in jobs {
+		// ponytail: a Data Capture column keeps its cells; recording the variable's values is not built.
+		let capture = |f: &str| {
+			f.trim_start_matches('=')
+				.trim_start()
+				.to_lowercase()
+				.starts_with("capture(")
+		};
+		if matches!(&job, Job::Column(_, f) if capture(f)) {
+			continue;
+		}
 		let (formula, every) = match &job {
 			Job::Cell(_, _, f) => (f.clone(), false),
 			Job::Column(_, f) | Job::Results(_, f) => (f.clone(), true),
@@ -1273,13 +1286,22 @@ pub fn compute(
 				let node = result?;
 				let mut labels = None;
 				let items = match &node {
-					// A statistics command's column: the values of stat.results, its labels for the column before.
+					// A statistics command's column: the labels of stat.results for the column before, its values
+					// from stat.values, where a list is written out (TI's Resid), not `"{...}"` [TI].
 					nspire_math::MathNode::Matrix(rows) if stat => {
 						let at = |r: &Vec<nspire_math::MathNode>, i: usize| {
 							r.get(i).map(nspire_math::to_linear).unwrap_or_default()
 						};
 						labels = Some(rows.iter().map(|r| at(r, 0)).collect::<Vec<_>>());
-						rows.iter().map(|r| at(r, 1)).collect()
+						let full = nspire_math::parse("stat.values")
+							.ok()
+							.and_then(|n| cas.evaluate(&n, settings).ok());
+						match full.map(|o| o.full) {
+							Some(nspire_math::MathNode::Matrix(v)) if v.len() == rows.len() => {
+								v.iter().map(|r| at(r, 0)).collect()
+							}
+							_ => rows.iter().map(|r| at(r, 1)).collect(),
+						}
 					}
 					_ => {
 						let value = nspire_math::to_linear(&node);
@@ -1562,7 +1584,9 @@ mod tests {
 							&& labels.len() == items.len()
 							&& labels.len() > 2
 							&& labels[0] == "\"Title\""
-							&& items.iter().all(|x| !x.is_empty() && !x.starts_with("Error"))
+							&& items
+								.iter()
+								.all(|x| !x.is_empty() && !x.starts_with("Error") && x != "\"{...}\"")
 							&& (before == id || items[0] != title)
 					}
 					_ => false,
@@ -1589,6 +1613,8 @@ mod tests {
 			Job::Cell(1, 2, "=b1+1".into()),
 			Job::Column(2, "=xs*2".into()),
 			Job::Column(3, "=b[]+c1".into()),
+			// Data ▸ Data Capture's formula leaves its column alone.
+			Job::Column(4, "=capture(xs,1)".into()),
 		];
 		let out = compute(&mut cas, &names, jobs, values, &s).unwrap();
 		let cell = |row: u32, f: &str, d: &str| Cell {

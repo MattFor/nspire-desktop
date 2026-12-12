@@ -877,6 +877,22 @@ impl ListsView {
 			"fill" => self.fill(),
 			"sort" => self.sort(),
 			"quick-graph" => self.quick_graph(),
+			// TI run 5, on a column of one-digit numbers: 228 and 44 handheld pixels.
+			"max-width" => self.apply(ListsEdit::SetColumnWidth {
+				column: col as usize,
+				width: 228,
+			}),
+			"min-width" => self.apply(ListsEdit::SetColumnWidth {
+				column: col as usize,
+				width: 44,
+			}),
+			// TI types `=capture(var,1)` into the formula cell with `var` selected.
+			id if id.starts_with("capture:") => {
+				self.select(Selection::at(Pos::new(col, FORMULA_ROW)));
+				self.type_text(&format!("capture(var{CARET},{})", &id["capture:".len()..]));
+				let at = self.entry.position();
+				self.entry.select_region(at - 3, at);
+			}
 			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),
 			text if text.contains(CARET) => self.type_text(text),
@@ -1166,24 +1182,17 @@ impl ListsView {
 		let s = self.sel.get();
 		let p = s.cursor;
 		let col = p.col.max(0) as usize;
-		// The list fields start on the selected columns [TI], by name where they have one [inferred].
+		// The list fields start on the selected columns, by letter even when named; the output right of them, in A
+		// past Z [TI].
 		let (c0, c1) = if s.rows() {
 			(col, col)
 		} else {
 			let (c0, c1, _, _) = s.rect();
 			(c0.max(0) as usize, c1.max(0) as usize)
 		};
-		let columns: Vec<String> = (c0..=c1)
-			.map(|c| {
-				let name = self.sheet.borrow().columns.get(c).and_then(|x| x.name.clone());
-				name.unwrap_or_else(|| format!("{}[]", model::letter(c).to_lowercase()))
-			})
-			.collect();
-		// The output starts right of the selection, in column A past Z [TI].
-		let next = format!(
-			"{}[]",
-			model::letter((c1 + 1) % nspire_doc::apps::COLUMNS).to_lowercase()
-		);
+		let l = |c: usize| format!("{}[]", model::letter(c % nspire_doc::apps::COLUMNS).to_lowercase());
+		let columns: Vec<String> = (c0..=c1).map(l).collect();
+		let next = l(c1 + 1);
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
 			if !d.command.ends_with(' ') {
@@ -1274,6 +1283,7 @@ impl ListsView {
 		let (c0, _, r0, _) = s.rect();
 		let sheet = self.sheet.borrow().clone();
 		let formulas;
+		let mut voids = Vec::new();
 		// TI asks before data leaves column Z or row 2500.
 		let (edit, lost) = if s.columns() {
 			let z = sheet.columns.last();
@@ -1288,17 +1298,32 @@ impl ListsView {
 			let column = (!s.rows()).then_some(c0.max(0) as usize);
 			let moved = |cols| model::moved_formulas(&sheet, cols, at, 1);
 			formulas = column.map_or_else(|| moved(0..=nspire_doc::apps::COLUMNS - 1), |c| moved(c..=c));
-			let lost = sheet
-				.columns
-				.iter()
-				.enumerate()
-				.any(|(i, c)| column.is_none_or(|k| k == i) && c.cell(nspire_doc::apps::MAX_ROWS).is_some());
+			let targets = || {
+				sheet
+					.columns
+					.iter()
+					.enumerate()
+					.filter(move |(i, _)| column.is_none_or(|k| k == *i))
+			};
+			let lost = targets().any(|(_, c)| c.cell(nspire_doc::apps::MAX_ROWS).is_some());
+			// TI gives a named or formula column a void cell in the new row inside its list.
+			voids = targets()
+				.filter(|(_, c)| (c.name.is_some() || c.formula.is_some()) && c.cells.iter().any(|x| x.row >= at))
+				.map(|(column, _)| ListsEdit::SetCell {
+					column,
+					cell: nspire_doc::apps::Cell {
+						row: at,
+						formula: "_".into(),
+						data: "_".into(),
+					},
+				})
+				.collect();
 			(
 				ListsEdit::InsertRows { column, at, count: 1 },
 				lost.then_some(TOO_MANY_ROWS),
 			)
 		};
-		let edits: Vec<ListsEdit> = std::iter::once(edit).chain(formulas).collect();
+		let edits: Vec<ListsEdit> = std::iter::once(edit).chain(voids).chain(formulas).collect();
 		let Some((title, message)) = lost else {
 			self.apply_all("Insert", edits);
 			return;

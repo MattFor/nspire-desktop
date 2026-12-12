@@ -2301,20 +2301,33 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
 - `Draw:` and one check box show for 16 dialogs, from Lists only: `Plot pdf` (Normal, t, χ² and F Pdf),
   `Shade area` (Normal, t, χ² and F Cdf), `Shade P Value` (z Test, t Test, 2-Sample z and t Test, 1-Prop and 2-Prop
   z Test, χ² GOF, 2-Sample F Test). The Calculator shows neither field.
-- The list fields start on the selected columns, in order. A named column gives its name, an unnamed one its
-  letter and `[]` **[inferred]**. `1st Result Column:` starts on the column right of the cursor's column, and on
-  `a[]` right of Z. With more than one column selected, it starts right of the last one **[inferred]**.
+- The list fields start on the selected columns, in order, as letters: `a[]` for column A named `xs`.
+  `1st Result Column:` starts on the column right of the last selected column, and on `a[]` right of Z. TI run 5
+  showed both (`_study/spreadsheet/run/r5-*.png`).
 - The column formula is `=`, then the dialog's command with `(` for its first space and `)` before its first `:`
   (or at its end), then `: CopyVar Stat., StatN.`. The command has ` : CopyVar` before a `Save RegEqn to` name,
   so a regression reads `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat2.` (Getting Started
   has this form).
 - `N` comes from a counter that starts at 1 and skips a `StatN.` already in use; a failed command gives its
   number back.
-- The labels column is `mat▶list(subMat(Stat.results,1,1,,1))` evaluated once, stored as string cells; the values
-  are the second column of `stat.results`.
-- A distribution in an empty formula cell opens the Lists form (with `Draw:` where it has one). On one cell, the
-  eight Pdf and Cdf dialogs open the Lists form under a condition not read yet (a cell flag and its contents).
-  Every other case opens the Calculator's form, whose command goes into the cell.
+- The labels column is `mat▶list(subMat(Stat.results,1,1,,1))` evaluated once, stored as string cells. The values
+  are those of `stat.values`: a list result such as a regression's `Resid` is written out as a string, not as
+  `"{...}"` (TI run 5).
+- `Normal Pdf` opens the form with `Draw: Plot pdf` on an empty cell, an empty formula cell and a cell holding a
+  number. `Inverse Normal` on an empty cell opens its form without `Draw:` (TI run 5).
+
+#### 12.16.2 Other Lists menu items, TI run 5
+
+- `Actions ▸ Resize ▸ Maximize Column Width` sets the width to 228 handheld pixels, `Minimize Column Width` to 44.
+  Both were seen on columns of one-digit numbers.
+- `Actions ▸ Move Column` on column B, then Right twice and Enter, puts B after D. The columns between move one to
+  the left; the moved column keeps its name and width.
+- `Actions ▸ Select ▸ Select Formula Range` is grey on a value of a column formula.
+- `Data ▸ Data Capture ▸ Automatic` on an empty formula cell types `=capture(var,1)` with `var` selected. This app
+  types `=capture(var,0)` for `Manual` **[inferred]**, and does not yet record the values.
+- TI opened a page this app saved, with `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f1: CopyVar Stat., Stat1.` in D,
+  and computed the same two columns. The last digit of `b` differs (`1.6571428571428`, the engine gives
+  `…429`).
 
 ### 12.17 Calculator dialogs
 
