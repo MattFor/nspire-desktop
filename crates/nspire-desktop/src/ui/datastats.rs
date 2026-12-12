@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{App, DataStats, DataStatsEdit, NewApp, PlotKind, PlotSpec};
+use nspire_doc::apps::{App, DataStats, DataStatsEdit, NewApp, PlotKind, PlotSpec, line_text};
+use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PaneId};
 
 use super::editor::{DocTab, WeakTab};
@@ -539,6 +540,7 @@ impl DataStatsView {
 				let spec = model::spec(&self.state.borrow().columns, None, None, PlotKind::Case);
 				return self.plot(spec);
 			}
+			"movable-line" | "linreg-mx" => return self.analyze(command),
 			_ => {}
 		}
 		let kind = match command {
@@ -560,6 +562,87 @@ impl DataStatsView {
 			model::spec(&s.columns, x.as_deref(), y.as_deref(), kind).filter(|p| p.kind == kind)
 		};
 		self.plot(spec);
+	}
+
+	/// Analyze ▸ Add Movable Line or Regression ▸ Show Linear (mx+b) on a scatter plot, as one undo step. The movable
+	/// line is also stored as the function `m1` (the first free `mN`), as TI does.
+	fn analyze(&self, command: &str) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let edits = {
+			let s = self.state.borrow();
+			let Some(page) = s.page.as_ref().filter(|p| p.kind().is_some_and(PlotKind::two_lists)) else {
+				return;
+			};
+			let (Some(x), Some(y)) = (page.x.as_deref(), page.y.as_deref()) else {
+				return;
+			};
+			let pane = self.pane;
+			if command == "linreg-mx" {
+				let Some([m, b, r2]) = model::linear_fit(&s.columns, x, y) else {
+					return;
+				};
+				let edit = DataStatsEdit::Regression {
+					x: x.to_owned(),
+					y: y.to_owned(),
+					m,
+					b,
+					r2,
+				};
+				vec![Edit::DataStats { pane, edit }]
+			} else {
+				let Some(spec) = model::spec(&s.columns, Some(x), Some(y), PlotKind::Scatter) else {
+					return;
+				};
+				let (Some(xr), Some(yr)) = (spec.x_range, spec.y_range) else {
+					return;
+				};
+				let [m, b] = model::movable_line(xr, yr);
+				let taken = tab
+					.doc
+					.borrow()
+					.problem(pane.problem)
+					.map(|p| p.variables())
+					.unwrap_or_default();
+				// A second Add Movable Line resets the page's line and keeps its function's name.
+				let own = page
+					.plots
+					.first()
+					.and_then(|p| p.movable.as_ref())
+					.map(|(n, _)| n.clone());
+				let free = || {
+					(1..1000)
+						.map(|i| format!("m{i}"))
+						.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
+				};
+				let Some(name) = own.or_else(free) else {
+					return;
+				};
+				let function = Variable {
+					params: Some("x".into()),
+					..Variable::new(&name, VarKind::Function, &line_text(m, b, 11, ""))
+				};
+				vec![
+					Edit::DataStats {
+						pane,
+						edit: DataStatsEdit::MovableLine { name, m, b },
+					},
+					Edit::SetVariable {
+						problem: pane.problem,
+						variable: function,
+					},
+				]
+			}
+		};
+		let label = if command == "linreg-mx" {
+			"Show Linear (mx+b)"
+		} else {
+			"Add Movable Line"
+		};
+		if tab.transaction(label, edits, Some(self.pane), false) {
+			self.reload();
+		}
 	}
 
 	/// Write a plot as one undo step.

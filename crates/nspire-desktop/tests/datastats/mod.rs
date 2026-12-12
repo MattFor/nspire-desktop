@@ -166,6 +166,23 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		format!("{:?} {:?}", v.dots(), v.captions())
 	})?;
 	c.h.shot("datastats-scatter.png")?;
+	// Analyze ▸ Add Movable Line also stores the function m1; Regression ▸ Show Linear (mx+b) draws the fit.
+	plot_type("movable-line")?;
+	c.wait("movable line", || {
+		page().is_ok_and(|d| d.plots.first().is_some_and(|p| p.movable.is_some()))
+	})?;
+	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	check(vars.iter().any(|v| v.name == "m1"), || format!("{vars:?}"))?;
+	c.h.shot("datastats-movable-line.png")?;
+	plot_type("linreg-mx")?;
+	c.wait("regression", || {
+		page().is_ok_and(|d| {
+			d.plots
+				.first()
+				.is_some_and(|p| p.expressions.iter().any(|e| e.starts_with("LinRegMx")))
+		})
+	})?;
+	c.h.shot("datastats-regression.png")?;
 	plot_type("xy-line")?;
 	c.wait("X-Y line", || page().is_ok_and(|d| d.kind() == Some(PlotKind::XyLine)))?;
 	c.h.shot("datastats-xy-line.png")?;

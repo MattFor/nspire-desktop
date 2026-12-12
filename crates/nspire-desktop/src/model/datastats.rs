@@ -163,6 +163,41 @@ fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
 		.collect()
 }
 
+/// Show Linear (mx+b): slope, intercept and r² of the cases of `x` and `y`, from the `LinRegMx` command's own
+/// least squares.
+pub fn linear_fit(columns: &[Column], x: &str, y: &str) -> Option<[f64; 3]> {
+	let pts: Vec<stats::Point> = pairs(find(columns, Some(x))?, find(columns, Some(y))?)
+		.into_iter()
+		.map(|(x, y)| stats::Point { x, y, w: 1.0 })
+		.collect();
+	let c = stats::least_squares(&pts, &[&|t| t, &|_| 1.0])?;
+	let r = stats::correlation(&pts);
+	[c[0], c[1], r * r]
+		.iter()
+		.all(|v| v.is_finite())
+		.then_some([c[0], c[1], r * r])
+}
+
+/// Add Movable Line: TI's first line through the middle of the window, 1.25 times as steep as its diagonal.
+// ponytail: one observed page (run 3: 1.8056, −1.4306 in 0.1 to 10.9 by 0.7 to 16.3); TI's rule is not read.
+pub fn movable_line([x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> [f64; 2] {
+	let m = 1.25 * (y1 - y0) / (x1 - x0);
+	[m, (y0 + y1) / 2.0 - m * (x0 + x1) / 2.0]
+}
+
+/// The part of the line `m*x+b` inside the window, as its two ends.
+fn clip(m: f64, b: f64, [x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> Option<[f64; 4]> {
+	let (mut lo, mut hi) = (x0, x1);
+	if m != 0.0 {
+		let (a, c) = ((y0 - b) / m, (y1 - b) / m);
+		lo = lo.max(a.min(c));
+		hi = hi.min(a.max(c));
+	} else if b < y0 || b > y1 {
+		return None;
+	}
+	(lo < hi).then_some([lo, m * lo + b, hi, m * hi + b])
+}
+
 /// The value range of a numeric axis with TI's margin around the data: a tenth of the range at each end.
 pub fn data_range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
 	let (lo, hi) = values
@@ -362,6 +397,11 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 		_ => {}
 	}
 	Some(s)
+}
+
+/// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus.
+fn shown(text: &str) -> String {
+	text.replace('*', "\u{B7}").replace('-', "\u{2212}")
 }
 
 /// A number to six significant digits, as TI labels a fitted line (`2.03101`), minus as U+2212.
@@ -594,6 +634,38 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 			}
 			s.dots
 				.extend(p.iter().map(|&(a, b)| (px(a), py(b), CATEGORY_COLOURS[0])));
+			// Analyze, as run 3 showed it: the newest line thick with its label flush right in TI's text box; a
+			// regression thins the movable line and moves its label off the page.
+			let plot = page.and_then(|p| p.plots.first());
+			let ends =
+				|m: f64, b: f64| clip(m, b, [lo, hi], [vlo, vhi]).map(|[a, c, d, e]| (px(a), py(c), px(d), py(e)));
+			let fitted = plot.is_some_and(|p| p.expressions.iter().any(|e| e.starts_with("LinRegMx")));
+			let fit = fitted.then(|| linear_fit(columns, &x.name, &y.name)).flatten();
+			let label = |s: &mut Scene, text: String, middle: f64| {
+				s.anchored
+					.push((shown(&text), width - 2.0 * unit, middle * unit, 1.0, 0.5));
+			};
+			if let Some((name, [m, b])) = plot.and_then(|p| p.movable.as_ref()) {
+				let line = ends(*m, *b);
+				if fit.is_some() {
+					s.lines.extend(line);
+				} else {
+					s.fits.extend(line);
+					label(
+						&mut s,
+						format!("{name}(x):={}", nspire_doc::apps::line_text(*m, *b, 6, "")),
+						115.5,
+					);
+				}
+			}
+			if let Some([m, b, _]) = fit {
+				s.fits.extend(ends(m, b));
+				label(
+					&mut s,
+					format!("y = {}", nspire_doc::apps::line_text(m, b, 6, "")),
+					81.5,
+				);
+			}
 			return s;
 		}
 		PlotKind::Histogram => {
@@ -906,6 +978,7 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
+				movable: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -953,6 +1026,7 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
+				movable: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -980,6 +1054,29 @@ mod tests {
 	/// Run 4: a string list of 7 categories (d b a d c b d e f g) on x. Categories sort, each takes an equal slot
 	/// and its colour; the bar chart's axis reaches 1.1 times the highest count; the pie's radius is 0.35 of the
 	/// plot's height, its slices run clockwise from 3 o'clock.
+	/// Run 3: a1 and b1, its scatter window, Add Movable Line and Show Linear (mx+b).
+	#[test]
+	fn analyses_are_tis() {
+		let cols = columns(&[
+			Variable::new("a1", VarKind::List, "{1,2,2,3,3,3,4,5,10}"),
+			Variable::new("b1", VarKind::List, "{2,4,4,6,8,9,12,13,15}"),
+		]);
+		let [m, b, r2] = linear_fit(&cols, "a1", "b1").expect("fit");
+		let six = |v: f64| format!("{v:.5}");
+		assert_eq!([six(m), six(b), six(r2)], ["1.47024", "2.72024", "0.74314"]);
+		let s = spec(&cols, Some("a1"), Some("b1"), PlotKind::Scatter).expect("scatter");
+		let [m, b] = movable_line(s.x_range.expect("x"), s.y_range.expect("y"));
+		assert_eq!(
+			nspire_doc::apps::line_text(m, b, 11, " "),
+			"1.8055555556*x -1.4305555556"
+		);
+		// A line that misses the window is not drawn; a flat one inside it spans it.
+		assert_eq!(clip(0.0, 20.0, [0.0, 1.0], [0.0, 1.0]), None);
+		assert_eq!(clip(0.0, 0.5, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.5, 1.0, 0.5]));
+		assert_eq!(clip(2.0, 0.0, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.0, 0.5, 1.0]));
+		assert!(linear_fit(&cols, "a1", "a9").is_none());
+	}
+
 	#[test]
 	fn charts_are_tis() {
 		let cols = columns(&[
@@ -1017,6 +1114,7 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
+				movable: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1150,6 +1248,7 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
+				movable: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),

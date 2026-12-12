@@ -63,6 +63,8 @@ pub struct Plot {
 	pub world: Option<[f64; 4]>,
 	/// `LineBetweenPoints`: a scatter plot drawn as an X-Y line plot.
 	pub lines: bool,
+	/// The movable line (`PlotLine type="Movable"`): its function's name, slope and intercept.
+	pub movable: Option<(String, [f64; 2])>,
 }
 
 /// One axis.
@@ -209,8 +211,31 @@ pub struct PlotSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataStatsEdit {
 	/// Plots lists: the variables on the axes, the plot type and the axis ranges, as TI writes them after a click on
-	/// an axis or a Plot Type item.
+	/// an axis or a Plot Type item. Takes off the plot's movable line and regression.
 	Plot(PlotSpec),
+	/// Analyze ▸ Regression ▸ Show Linear (mx+b) on a scatter plot of `x` and `y`: TI's `LinRegMx` line, its
+	/// equation and r².
+	Regression {
+		/// The lists.
+		x: String,
+		/// The second list.
+		y: String,
+		/// Slope.
+		m: f64,
+		/// Intercept.
+		b: f64,
+		/// r².
+		r2: f64,
+	},
+	/// Analyze ▸ Add Movable Line: a line the problem also stores as the function `name` (TI's `m1`).
+	MovableLine {
+		/// The function's name.
+		name: String,
+		/// Slope.
+		m: f64,
+		/// Intercept.
+		b: f64,
+	},
 }
 
 /// TI's colours of categories, in their order (run 4); numeric lists take the first.
@@ -272,6 +297,11 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				expressions: exprs.into_iter().map(Element::text).collect(),
 				world,
 				lines: ns.text(p, "LineBetweenPoints").is_some_and(|t| t.trim() == "1"),
+				movable: ns
+					.children(p, "PlotLine")
+					.find(|l| l.attr("type").as_deref() == Some("Movable"))
+					.and_then(|l| Some((ns.text(l, "SymName")?, [num(l, "Slope")?, num(l, "Intercept")?])))
+					.filter(|(_, v)| v.iter().all(|x| x.is_finite())),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -399,6 +429,115 @@ fn normal_line(ns: &Ns, mean: f64, sd: f64) -> Element {
 		.child_with(t("ColorPlotLine", "65536"))
 }
 
+/// TI's text box of a fitted line: its place (as TI first placed it on run 3's page) and lines.
+fn text_display(ns: &Ns, place: [&str; 4], lines: &[(&str, String)]) -> Element {
+	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let mut e = Element::new(&ns.name("TextDisplay"));
+	for (local, v) in ["TextLeft", "TextTop", "TextRight", "TextBottom"]
+		.into_iter()
+		.zip(place)
+	{
+		e = e.child_with(t(local, v));
+	}
+	for (local, v) in lines {
+		e = e.child_with(t(local, v));
+	}
+	for local in [
+		"AutoPlacementDisabled",
+		"TextPositioned",
+		"TextEditable",
+		"TextPersistent",
+	] {
+		e = e.child_with(t(local, "0"));
+	}
+	e
+}
+
+/// The `LinRegMx` line of a scatter plot, as TI writes it (run 3).
+fn regression_line(ns: &Ns, x: &str, y: &str, m: f64, b: f64, r2: f64) -> Element {
+	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let text = text_display(
+		ns,
+		["164", "71", "318", "92"],
+		&[
+			("TextLine1", format!("y = {}", line_text(m, b, 6, ""))),
+			("TextLine3", format!("r\u{B2} = {}", significant(r2, 6))),
+		],
+	);
+	Element::new(&ns.name("PlotElement"))
+		.attr_with("ElementType", "Function")
+		// FunctionType and FunctionSubType numbers from phoenix.dll's tables (tns-format 7.8).
+		.child_with(t("FunctionType", "RegressionFunction").attr_with("value", "7"))
+		.child_with(t("FunctionSubType", "LeastSquares_mx").attr_with("value", "1"))
+		.child_with(Element::new(&ns.name("SubTypeHigh")).attr_with("value", "0").closed())
+		.child_with(t("Association", y))
+		.child_with(t("Expression", &format!("LinRegMx  {x},{y}")))
+		.child_with(t("Orientation", "horizontal"))
+		.child_with(text)
+		.child_with(t("TextFixed", "1"))
+		.child_with(t("DrawSquares", "0"))
+		.child_with(t("ColorPlotLine", "65536"))
+}
+
+/// `m*x+b` as TI's movable line shows it: `digits` significant digits, `+` or `-` before the intercept after
+/// `gap`.
+pub fn line_text(m: f64, b: f64, digits: usize, gap: &str) -> String {
+	let sign = if b < 0.0 { "-" } else { "+" };
+	format!(
+		"{}*x{gap}{sign}{}",
+		significant(m, digits),
+		significant(b.abs(), digits)
+	)
+}
+
+/// The movable line, as TI writes it (run 3).
+fn movable_line(ns: &Ns, name: &str, m: f64, b: f64) -> Element {
+	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let text = text_display(
+		ns,
+		["138", "105", "318", "126"],
+		&[("TextLine1", format!("{name}(x):={}", line_text(m, b, 6, "")))],
+	);
+	Element::new(&ns.name("PlotLine"))
+		.attr_with("type", "Movable")
+		.child_with(t("SymName", name))
+		.child_with(t("LineEquation", &format!("{name}(x) := {}", line_text(m, b, 11, " "))))
+		.child_with(t("Slope", &dg_number(m)))
+		.child_with(t("Intercept", &dg_number(b)))
+		.child_with(t("ColorLine", "65536"))
+		.child_with(t("LockIntercept", "0"))
+		.child_with(t("DrawSquares", "0"))
+		.child_with(text)
+}
+
+/// Adds a movable line or a regression to a scatter plot.
+fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
+	let numbers_ok = |v: &[f64]| v.iter().all(|x| x.is_finite());
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	let plot = need(graph, ns, "DG_PLOT")?;
+	let two = ns
+		.text(plot, "PlotType2")
+		.is_some_and(|t| t.trim() == PlotKind::Scatter.code().to_string());
+	match edit {
+		DataStatsEdit::Regression { x, y, m, b, r2 } if two && numbers_ok(&[m, b, r2]) => {
+			remove(plot, ns, "PlotElement");
+			insert(
+				plot,
+				ns,
+				regression_line(ns, &x, &y, m, b, r2),
+				&["ShowMoveableLine", "PlotLine"],
+			);
+		}
+		DataStatsEdit::MovableLine { name, m, b } if two && numbers_ok(&[m, b]) && crate::sym::valid_name(&name) => {
+			remove(plot, ns, "PlotLine");
+			put(plot, ns, "ShowMoveableLine", "1", &["ShowLeastSquareLine"]);
+			insert(plot, ns, movable_line(ns, &name, m, b), &["ShowMoveableLine"]);
+		}
+		_ => return Err(invalid("this page has no scatter plot to analyze")),
+	}
+	Ok(())
+}
+
 fn histogram(ns: &Ns, [width, edge, alignment]: [f64; 3]) -> Element {
 	Element::new(&ns.name("Histogram"))
 		.child_with(ns.text_element("Orientation", "1"))
@@ -518,7 +657,10 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 }
 
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
-	let DataStatsEdit::Plot(spec) = edit;
+	let spec = match edit {
+		DataStatsEdit::Plot(spec) => spec,
+		other => return analyze(w, ns, other),
+	};
 	check(&spec)?;
 	editor_states(w, ns, spec.kind);
 	let root = need(w, ns, "DG_WIDGET")?;
@@ -603,11 +745,13 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		"WhiskerType",
 		"Histogram",
 		"PlotElement",
+		"PlotLine",
 		"LineBetweenPoints",
 		"allLabelsShowing",
 	] {
 		remove(plot, ns, old);
 	}
+	put(plot, ns, "ShowMoveableLine", "0", &["ShowLeastSquareLine"]);
 	// Bar and pie charts show category labels only on demand (Plot Properties > Show All Labels).
 	let labels = matches!(kind, PlotKind::BarChart | PlotKind::PieChart);
 	if labels {
@@ -891,6 +1035,74 @@ mod tests {
 			assert_eq!(dg_widget(&w), want, "{kind:?}");
 			assert_eq!(read(&w, &ns).kind(), Some(kind));
 		}
+	}
+
+	/// Run 3: Analyze ▸ Add Movable Line on the scatter plot of a1 and b1, then Show Linear (mx+b).
+	#[test]
+	fn analyses_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let ti = |n: u32| match n {
+			31 => include_str!("../../tests/datastats/ti-31.xml"),
+			33 => include_str!("../../tests/datastats/ti-33.xml"),
+			_ => include_str!("../../tests/datastats/ti-34.xml"),
+		};
+		let mut w = widget(ti(31));
+		let (m, b) = (1.805_555_555_555_555, -1.430_555_555_555_556);
+		let movable = DataStatsEdit::MovableLine {
+			name: "m1".into(),
+			m,
+			b,
+		};
+		apply(&mut w, &ns, movable).expect("movable line");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(ti(33))));
+		assert_eq!(read(&w, &ns).plots[0].movable, Some(("m1".into(), [m, b])));
+		let fit = DataStatsEdit::Regression {
+			x: "a1".into(),
+			y: "b1".into(),
+			m: 1.470_238_095_238_1,
+			b: 2.720_238_095_238_1,
+			r2: 0.743_142_175_014_62,
+		};
+		apply(&mut w, &ns, fit).expect("regression");
+		// TI moves the movable line's label aside for the regression's; the app leaves it.
+		let want = dg_widget(&widget(ti(34))).replace(
+			"<dg:TextLeft>203</dg:TextLeft><dg:TextTop>105</dg:TextTop><dg:TextRight>383</dg:TextRight>",
+			"<dg:TextLeft>138</dg:TextLeft><dg:TextTop>105</dg:TextTop><dg:TextRight>318</dg:TextRight>",
+		);
+		assert_eq!(dg_widget(&w), want);
+		assert_eq!(read(&w, &ns).plots[0].expressions, ["LinRegMx  a1,b1"]);
+		// Neither fits another plot type.
+		let mut dot = widget(include_str!("../../tests/datastats/ti-12.xml"));
+		let fit = DataStatsEdit::MovableLine {
+			name: "m1".into(),
+			m,
+			b,
+		};
+		assert!(apply(&mut dot, &ns, fit).is_err());
+		// Falling data: TI's negation sign (U+2212) on the slope, a minus between the terms.
+		let fall = DataStatsEdit::MovableLine {
+			name: "m1".into(),
+			m: -2.5,
+			b: -0.25,
+		};
+		apply(&mut w, &ns, fall).expect("falling line");
+		let xml = dg_widget(&w);
+		assert!(
+			xml.contains("<dg:LineEquation>m1(x) := \u{2212}2.5*x -0.25</dg:LineEquation>"),
+			"{xml}"
+		);
+		assert!(
+			xml.contains("<dg:TextLine1>m1(x):=\u{2212}2.5*x-0.25</dg:TextLine1>"),
+			"{xml}"
+		);
+		assert!(nspire_math::parse(&line_text(-2.5, -0.25, 11, "")).is_ok());
+		// A foreign page's line that is not a number is not read.
+		let bad = xml.replace(
+			"<dg:Slope>-2.500000000000000E+00000</dg:Slope>",
+			"<dg:Slope>NaN</dg:Slope>",
+		);
+		assert_ne!(bad, xml);
+		assert_eq!(read(&widget(&bad), &ns).plots[0].movable, None);
 	}
 
 	#[test]
