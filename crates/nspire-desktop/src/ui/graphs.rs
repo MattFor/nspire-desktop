@@ -15,8 +15,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, COLOURS, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window, coordinate_text,
-	curve_names, point_text,
+	App, COLOURS, CURVE_RANGE, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window,
+	coordinate_text, curve_names, point_text,
 };
 use nspire_doc::{Edit, PaneId};
 use nspire_math::MathNode;
@@ -50,6 +50,8 @@ struct Curve {
 	label: MathView,
 	/// Where the label hangs: `[t, dx, dy]` from the page (`Function::label`).
 	anchor: Option<[f64; 3]>,
+	/// The graph object's id: Trace's Up and Down follow construction order.
+	id: u32,
 }
 
 /// A parametric or polar graph as drawn.
@@ -70,16 +72,19 @@ struct ParamCurve {
 	/// Where the label hangs: `[t, dx, dy]` (`ParamGraph::label`).
 	anchor: Option<[f64; 3]>,
 	label: MathView,
+	/// The graph object's id.
+	id: u32,
+	/// θ is in degrees: the document's angle is Degree (TI's Graphing Angle Auto follows it).
+	degrees: bool,
 }
 
 impl ParamCurve {
 	/// The curve's point at `t`, once compiled.
 	fn at(&self, t: f64) -> Option<(f64, f64)> {
-		// ponytail: θ is in radians, as on a page whose Graphing Angle is Radian (TI's default).
 		let (x, y) = match self.compiled.as_slice() {
 			[Some(r)] => {
-				let r = r.eval(t);
-				(r * t.cos(), r * t.sin())
+				let (r, a) = (r.eval(t), if self.degrees { t.to_radians() } else { t });
+				(r * a.cos(), r * a.sin())
 			}
 			[Some(fx), Some(fy)] => (fx.eval(t), fy.eval(t)),
 			_ => return None,
@@ -93,10 +98,56 @@ impl ParamCurve {
 		if self.compiled.iter().any(Option::is_none) {
 			return Vec::new();
 		}
-		let [t0, t1, step] = self.range;
-		let n = ((t1 - t0) / step * 8.0).abs().clamp(8.0, 4096.0) as usize;
+		let [t0, t1, _] = self.range;
+		let n = self.samples();
 		(0..=n).map(|i| self.at(t0 + (t1 - t0) * i as f64 / n as f64)).collect()
 	}
+
+	/// 8 samples for each of TI's steps, 8 to 4096.
+	fn samples(&self) -> usize {
+		let [t0, t1, step] = self.range;
+		((t1 - t0) / step * 8.0).abs().clamp(8.0, 4096.0) as usize
+	}
+
+	/// The `t` whose point is nearest pixel `(px, py)`: the nearest sample, then a golden-section search beside it
+	/// (Trace arriving from another graph, as TI does: round 5, e19).
+	fn nearest(&self, vp: &Viewport, (px, py): (f64, f64)) -> Option<f64> {
+		let [t0, t1, _] = self.range;
+		let gap = |t: f64| {
+			self.at(t).map_or(f64::INFINITY, |(x, y)| {
+				let (cx, cy) = vp.to_px(x, y);
+				(cx - px).hypot(cy - py)
+			})
+		};
+		let n = self.samples();
+		let t_of = |i: usize| t0 + (t1 - t0) * i as f64 / n as f64;
+		let best = (0..=n)
+			.map(|i| (i, gap(t_of(i))))
+			.filter(|(_, d)| d.is_finite())
+			.fold(None, |b: Option<(usize, f64)>, (i, d)| match b {
+				Some((_, bd)) if bd <= d => b,
+				_ => Some((i, d)),
+			})?
+			.0;
+		let (mut a, mut b) = (t_of(best.saturating_sub(1)), t_of((best + 1).min(n)));
+		let r = (5f64.sqrt() - 1.0) / 2.0;
+		for _ in 0..40 {
+			let (c, d) = (b - r * (b - a), a + r * (b - a));
+			if gap(c) <= gap(d) {
+				b = d;
+			} else {
+				a = c;
+			}
+		}
+		Some((a + b) / 2.0)
+	}
+}
+
+/// What Graph Trace is on: a function (an index into `curves`) or a parametric or polar graph (into `params`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Target {
+	Function(usize),
+	Curve(usize),
 }
 
 /// What the entry line defines.
@@ -212,6 +263,14 @@ pub struct Inner {
 	pub entry_row: gtk::Box,
 	/// The second row of a parametric entry: `y1(t)=` and its expression.
 	row2: gtk::Box,
+	/// A parametric or polar entry's last row: `0≤t≤6.28 tstep=0.13`, three fields.
+	range_row: gtk::Box,
+	/// tmin, tmax and tstep.
+	pub range_fields: [gtk::Entry; 3],
+	/// `≤t≤` and `tstep=` (θ for a polar entry).
+	range_marks: [gtk::Label; 2],
+	/// The range the fields show, exactly: a field left as shown keeps its value (6.28 stays 2π).
+	range: Cell<[f64; 3]>,
 	/// `y1(t)=`.
 	pub prompt2: gtk::Label,
 	/// The body of `y1(t)`.
@@ -241,8 +300,12 @@ pub struct Inner {
 	tool: Cell<Tool>,
 	/// The pointer over the drawing, for Zoom – Box's rectangle.
 	pointer: Cell<Option<(f64, f64)>>,
-	/// Graph Trace: the traced curve (an index into `curves`) and x.
-	trace: Cell<Option<(usize, f64)>>,
+	/// Graph Trace: the traced graph and x, or t for a parametric or polar graph.
+	trace: Cell<Option<(Target, f64)>>,
+	/// Where the last trace was: Graph Trace starts there again, as TI does (round 5, e36).
+	last_trace: Cell<Option<(Target, f64)>>,
+	/// `x=`, or `t=` / `θ=` beside the typed trace position.
+	trace_prompt: gtk::Label,
 	/// `f1: ( 0.3 , 0.2955 )` at the bottom right while tracing.
 	trace_label: gtk::Label,
 	/// `zero`, `maximum` beside a point Trace snapped to.
@@ -265,8 +328,9 @@ pub struct Inner {
 	/// What dy/dx, Integral and Bounded Area measured, each with its number.
 	measures: RefCell<Vec<(Measure, gtk::Label)>>,
 	curves: RefCell<Vec<Curve>>,
-	/// The function in the entry line: an index into `curves`, its length for a new one.
-	current: Cell<usize>,
+	/// The entry line's name slot, 1 to 99 (`f3`, `x3`/`y3`, `r3`): Up and Down step through them, defined or
+	/// not, as TI does (round 5, e01 to e05).
+	slot: Cell<u32>,
 	/// Bumped on every compile request; a late answer to an older one is dropped.
 	generation: Cell<u64>,
 	/// The page is dark: colours are drawn lighter.
@@ -328,12 +392,21 @@ fn add_css() {
 	}
 }
 
-/// The name for a new function: the first `fN` no function of the page uses.
-fn next_name(curves: &[Curve]) -> String {
-	(1..)
-		.map(|n| format!("f{n}"))
-		.find(|n| !curves.iter().any(|c| c.name.eq_ignore_ascii_case(n)))
-		.unwrap_or_default()
+/// The entry line's slots: `f1` to `f99`, as TI cycles through them.
+const SLOTS: u32 = 99;
+
+/// The slot of a new function: the first `fN` no function of the page uses.
+fn free_slot(curves: &[Curve]) -> u32 {
+	(1..=SLOTS)
+		.find(|n| !curves.iter().any(|c| c.name.eq_ignore_ascii_case(&format!("f{n}"))))
+		.unwrap_or(SLOTS)
+}
+
+/// The default range of a new parametric or polar graph: 0 to 2π in 48 steps, or 0 to 360 by 7.5 in Degree mode.
+// ponytail: TI's Degree range was not seen (round 5's Settings step missed); 360 and 7.5 are the radian range
+// converted.
+fn default_range(degrees: bool) -> [f64; 3] {
+	if degrees { [0.0, 360.0, 7.5] } else { CURVE_RANGE }
 }
 
 /// Typed text as a number: any expression without variables (`2*π`, `-10`).
@@ -354,9 +427,12 @@ fn value_of(e: &MathNode) -> Option<f64> {
 }
 
 /// Trace Step Automatic: a 64th of the window's width to one significant digit (0.3 for −10…10, as TI 6.3).
-// ponytail: one TI sample; check another window width before relying on the 64.
 fn trace_step(w: &Window) -> f64 {
-	let raw = (w.xmax - w.xmin) / 64.0;
+	one_digit((w.xmax - w.xmin) / 64.0)
+}
+
+/// A positive step to one significant digit, at least 1 in that digit (0.3125 is 0.3, 0.098 is 0.1).
+fn one_digit(raw: f64) -> f64 {
 	let unit = 10f64.powf(raw.log10().floor());
 	(raw / unit).round().max(1.0) * unit
 }
@@ -451,15 +527,34 @@ impl GraphsView {
 		entry2.update_property(&[gtk::accessible::Property::Label("Entry line, second row")]);
 		let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 		// Lined up under the first row's prompt.
-		prompt2.set_margin_start(check.preferred_size().1.width() + 6);
+		let indent = check.preferred_size().1.width() + 6;
+		prompt2.set_margin_start(indent);
 		row2.append(&prompt2);
 		row2.append(&entry2);
 		row2.set_visible(false);
+		let range_fields: [gtk::Entry; 3] = std::array::from_fn(|i| {
+			let e = gtk::Entry::builder().width_chars(5).max_width_chars(7).build();
+			e.set_widget_name(["tmin", "tmax", "tstep"][i]);
+			e.set_editable(!tab.is_read_only());
+			e.update_property(&[gtk::accessible::Property::Label(["Minimum", "Maximum", "Step"][i])]);
+			e
+		});
+		let range_marks = [gtk::Label::new(Some("≤t≤")), gtk::Label::new(Some("tstep="))];
+		let range_row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+		range_row.set_margin_start(indent);
+		for (i, f) in range_fields.iter().enumerate() {
+			range_row.append(f);
+			if let Some(l) = range_marks.get(i) {
+				range_row.append(l);
+			}
+		}
+		range_row.set_visible(false);
 		let entry_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
 		entry_box.add_css_class("graphs-entry");
 		entry_box.set_valign(gtk::Align::Start);
 		entry_box.append(&entry_row);
 		entry_box.append(&row2);
+		entry_box.append(&range_row);
 		let marks = gtk::Fixed::new();
 		marks.set_can_target(false);
 		let end_labels = std::array::from_fn(|_| {
@@ -478,7 +573,8 @@ impl GraphsView {
 		let trace_x = gtk::Entry::builder().width_chars(8).build();
 		trace_x.update_property(&[gtk::accessible::Property::Label("Trace x")]);
 		let trace_entry = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-		trace_entry.append(&gtk::Label::new(Some("x=")));
+		let trace_prompt = gtk::Label::new(Some("x="));
+		trace_entry.append(&trace_prompt);
 		trace_entry.append(&trace_x);
 		trace_entry.set_halign(gtk::Align::Start);
 		trace_entry.set_valign(gtk::Align::Start);
@@ -506,6 +602,10 @@ impl GraphsView {
 			entry_box,
 			entry_row,
 			row2,
+			range_row,
+			range_fields,
+			range_marks,
+			range: Cell::new(CURVE_RANGE),
 			prompt2,
 			entry2,
 			kind: Cell::new(EntryKind::Function),
@@ -524,6 +624,8 @@ impl GraphsView {
 			tool: Cell::new(Tool::Pointer),
 			pointer: Cell::new(None),
 			trace: Cell::new(None),
+			last_trace: Cell::new(None),
+			trace_prompt,
 			trace_label,
 			trace_tip,
 			snapped: Cell::new(None),
@@ -536,7 +638,7 @@ impl GraphsView {
 			points: RefCell::new(Vec::new()),
 			measures: RefCell::new(Vec::new()),
 			curves: RefCell::new(Vec::new()),
-			current: Cell::new(0),
+			slot: Cell::new(1),
 			generation: Cell::new(0),
 			dark: Cell::new(false),
 		}));
@@ -569,6 +671,32 @@ impl GraphsView {
 				}
 			}
 		});
+		for f in &v.range_fields {
+			let weak = Rc::downgrade(&v.0);
+			f.connect_activate(move |_| {
+				if let Some(v) = weak.upgrade().map(GraphsView) {
+					v.enter_curve();
+				}
+			});
+		}
+		// The y row: Up goes back to the x row, Down to the next graph.
+		let keys = super::keypad::controller();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(move |_, key, _, _| {
+			let Some(v) = weak.upgrade().map(GraphsView) else {
+				return glib::Propagation::Proceed;
+			};
+			match key {
+				gdk::Key::Up | gdk::Key::KP_Up if !v.entry2.move_vertically(true) => {
+					v.entry.grab_focus();
+				}
+				gdk::Key::Down | gdk::Key::KP_Down if !v.entry2.move_vertically(false) => v.step(1),
+				_ => return glib::Propagation::Proceed,
+			}
+			glib::Propagation::Stop
+		});
+		v.entry2.add_controller(keys);
 		let weak = Rc::downgrade(&v.0);
 		v.check.connect_toggled(move |c| {
 			if let Some(v) = weak.upgrade() {
@@ -581,8 +709,8 @@ impl GraphsView {
 			if let Some(v) = weak.upgrade().map(GraphsView) {
 				v.trace_entry.set_visible(false);
 				v.area.grab_focus();
-				if let (Some((i, _)), Some(x)) = (v.trace.get(), number(&e.text())) {
-					v.trace_to(i, x, None);
+				if let (Some((target, _)), Some(x)) = (v.trace.get(), number(&e.text())) {
+					v.trace_to(target, x, None);
 				}
 			}
 		});
@@ -640,6 +768,7 @@ impl GraphsView {
 		self.surface.set(graphs.surface);
 		let dark = is_dark(&self.area.color());
 		self.dark.set(dark);
+		let degrees = tab.doc.borrow().display_settings().angle == nspire_math::format::AngleMode::Degree;
 		if dark {
 			self.root.add_css_class("graphs-dark");
 		} else {
@@ -682,6 +811,7 @@ impl GraphsView {
 					style: f.style,
 					anchor: f.label,
 					label,
+					id: f.id.unwrap_or(0),
 				})
 			})
 			.collect();
@@ -734,6 +864,8 @@ impl GraphsView {
 					compiled,
 					anchor: c.label,
 					label,
+					id: c.id.unwrap_or(0),
+					degrees,
 				})
 			})
 			.collect();
@@ -767,9 +899,6 @@ impl GraphsView {
 			})
 			.collect();
 		*self.measures.borrow_mut() = measures;
-		if self.current.get() > self.curves.borrow().len() {
-			self.current.set(self.curves.borrow().len());
-		}
 		self.show_current(true);
 		self.recompile(&tab);
 		self.place_marks();
@@ -1115,34 +1244,24 @@ impl GraphsView {
 			}
 			_ => self.trace_tip.set_visible(false),
 		}
-		if let Some((i, x)) = self.trace.get() {
-			let curves = self.curves.borrow();
-			if let Some(c) = curves.get(i) {
-				let y = match self.snapped.get() {
-					// sin(π) is 1.2e-16; TI shows a zero as 0.
-					Some(nspire_plot::Interest::Zero) => 0.0,
-					_ => c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(x)),
-				};
-				let hex = |v: f32| (v * 255.0).round() as u8;
-				let colour = c
-					.colour
-					.map(|c| format!("#{:02x}{:02x}{:02x}", hex(c.red()), hex(c.green()), hex(c.blue())))
-					.unwrap_or_default();
-				let text = format!("<b>{}:</b> ( {} , {} )", c.name, coordinate(x), coordinate(y));
-				let text = if colour.is_empty() {
-					text
-				} else {
-					format!("<span foreground=\"{colour}\">{text}</span>")
-				};
-				self.trace_label.set_markup(&text);
-				self.trace_label.set_visible(true);
-				let (lw, lh) = size(self.trace_label.upcast_ref());
-				self.marks.move_(
-					&self.trace_label,
-					(vp.width - lw - gap).max(0.0),
-					(vp.height - lh - gap).max(0.0),
-				);
-			}
+		if let Some((colour, text)) = self.trace_text_now() {
+			let hex = |v: f32| (v * 255.0).round() as u8;
+			let colour = colour
+				.map(|c| format!("#{:02x}{:02x}{:02x}", hex(c.red()), hex(c.green()), hex(c.blue())))
+				.unwrap_or_default();
+			let text = if colour.is_empty() {
+				text
+			} else {
+				format!("<span foreground=\"{colour}\">{text}</span>")
+			};
+			self.trace_label.set_markup(&text);
+			self.trace_label.set_visible(true);
+			let (lw, lh) = size(self.trace_label.upcast_ref());
+			self.marks.move_(
+				&self.trace_label,
+				(vp.width - lw - gap).max(0.0),
+				(vp.height - lh - gap).max(0.0),
+			);
 		}
 		// Each label hangs from its curve's point at t, so it follows a pan or zoom as in TI.
 		let unit = vp.width / self.surface.get().map_or(32.0, |s| s[2]);
@@ -1211,12 +1330,69 @@ impl GraphsView {
 		}
 	}
 
-	/// The traced curve's colour and point, while tracing.
+	/// The traced graph's colour and point, while tracing.
 	fn traced(&self) -> Option<(Option<gdk::RGBA>, f64, f64)> {
-		let (i, x) = self.trace.get()?;
-		let curves = self.curves.borrow();
-		let c = curves.get(i)?;
-		Some((c.colour, x, c.compiled.as_ref()?.eval(x)))
+		let (target, v) = self.trace.get()?;
+		match target {
+			Target::Function(i) => {
+				let curves = self.curves.borrow();
+				let c = curves.get(i)?;
+				Some((c.colour, v, c.compiled.as_ref()?.eval(v)))
+			}
+			Target::Curve(i) => {
+				let params = self.params.borrow();
+				let c = params.get(i)?;
+				let (x, y) = c.at(v)?;
+				Some((c.colour, x, y))
+			}
+		}
+	}
+
+	/// Trace's coordinates as TI shows them (round 5, e15 to e19), as markup, and their colour: `f1: ( 0.3 ,
+	/// 0.2955 )`, `x1,y1: ( 0.9914 , 0.1305 ), t= 0.1309`, or a polar graph's `r1: ( 1.013 , 0.3465 rad )`.
+	fn trace_text_now(&self) -> Option<(Option<gdk::RGBA>, String)> {
+		let (target, v) = self.trace.get()?;
+		match target {
+			Target::Function(i) => {
+				let curves = self.curves.borrow();
+				let c = curves.get(i)?;
+				let y = match self.snapped.get() {
+					// sin(π) is 1.2e-16; TI shows a zero as 0.
+					Some(nspire_plot::Interest::Zero) => 0.0,
+					_ => c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(v)),
+				};
+				let text = format!("<b>{}:</b> ( {} , {} )", c.name, coordinate(v), coordinate(y));
+				Some((c.colour, text))
+			}
+			Target::Curve(i) => {
+				let params = self.params.borrow();
+				let c = params.get(i)?;
+				let text = match c.compiled.as_slice() {
+					[Some(r)] => {
+						// ponytail: TI's unit after θ in Degree mode was not seen; ° is assumed.
+						let unit = if c.degrees { "°" } else { " <i>rad</i>" };
+						format!(
+							"<b>{}:</b> ( {} , {}{unit} )",
+							c.names[0],
+							coordinate(r.eval(v)),
+							coordinate(v)
+						)
+					}
+					_ => {
+						let (x, y) = c.at(v).unwrap_or((f64::NAN, f64::NAN));
+						format!(
+							"<b>{}:</b> ( {} , {} ), <i>{}</i>= {}",
+							c.names.join(","),
+							coordinate(x),
+							coordinate(y),
+							c.var,
+							coordinate(v)
+						)
+					}
+				};
+				Some((c.colour, text))
+			}
+		}
 	}
 
 	/// The drawn curve nearest the pixel `(px, py)`, within a few pixels.
@@ -1299,14 +1475,25 @@ impl GraphsView {
 		}
 	}
 
-	/// An Analyze Graph item: ask for the graph.
+	/// An Analyze Graph item: ask for the graph. With one function graph drawn, an item on one graph takes it
+	/// without asking, as TI does (round 5, e21, e23); parametric and polar graphs are not analyzed.
 	fn start_analyze(&self, kind: Analysis) {
 		self.trace.set(None);
 		self.trace_tip.set_visible(false);
 		self.show_entry(false, true);
+		let shown: Vec<usize> = {
+			let curves = self.curves.borrow();
+			(0..curves.len())
+				.filter(|&i| curves[i].visible && curves[i].compiled.is_some())
+				.collect()
+		};
+		let first = match shown.as_slice() {
+			[only] if !kind.two_graphs() => Some(*only),
+			_ => None,
+		};
 		self.set_tool(Tool::Analyze {
 			kind,
-			graphs: [None; 2],
+			graphs: [first, None],
 			lower: None,
 		});
 		self.place_marks();
@@ -1510,24 +1697,46 @@ impl GraphsView {
 		self.points.borrow().iter().map(|(_, l)| l.text().to_string()).collect()
 	}
 
-	/// Graph Trace: on the first drawn function, at the middle of the window.
+	/// Graph Trace: where the last trace ended, as TI does (round 5, e36); else on the first drawn graph, at the
+	/// middle of the window.
 	fn start_trace(&self) {
 		self.set_tool(Tool::Pointer);
-		let Some(i) = self.traceable().first().copied() else {
+		let list = self.traceable();
+		let Some(&first) = list.first() else {
 			return;
 		};
+		self.show_entry(false, true);
+		if let Some((target, v)) = self.last_trace.get().filter(|(t, _)| list.contains(t)) {
+			return self.trace_to(target, v, None);
+		}
 		let w = self.window.get();
 		let step = self.trace_step.get().value().unwrap_or_else(|| trace_step(&w));
-		self.show_entry(false, true);
-		self.trace_on(i, ((w.xmin + w.xmax) / 2.0 / step).round() * step);
+		let middle = ((w.xmin + w.xmax) / 2.0 / step).round() * step;
+		self.arrive(first, (middle, (w.ymin + w.ymax) / 2.0));
+	}
+
+	/// Trace arrives on `target` from graph point `at` (start, Up, Down): a function at the same x, a parametric
+	/// or polar graph at its point nearest `at` (round 5, e15 to e20).
+	fn arrive(&self, target: Target, at: (f64, f64)) {
+		match target {
+			Target::Function(i) => self.trace_on(i, at.0),
+			Target::Curve(i) => {
+				let vp = self.viewport();
+				let pixel = vp.to_px(at.0, at.1);
+				let t = self.params.borrow().get(i).and_then(|c| c.nearest(&vp, pixel));
+				if let Some(t) = t {
+					self.trace_to(target, t, None);
+				}
+			}
+		}
 	}
 
 	/// Trace arrives on curve `i` at `x` (start, Up, Down): a zero or extremum within half a step takes it.
 	fn trace_on(&self, i: usize, x: f64) {
 		let half = trace_step(&self.window.get()) / 2.0;
 		match self.interest(i, x - half, x + half) {
-			Some((p, kind)) => self.trace_to(i, p, Some(kind)),
-			None => self.trace_to(i, x, None),
+			Some((p, kind)) => self.trace_to(Target::Function(i), p, Some(kind)),
+			None => self.trace_to(Target::Function(i), x, None),
 		}
 	}
 
@@ -1537,15 +1746,21 @@ impl GraphsView {
 		nspire_plot::next_interest(&|x| f.eval(x), &[], from, to)
 	}
 
-	/// Put the trace point on curve `i` at `x`, named `tip` when it snapped. A point outside the window pans it
-	/// (one undo step) so the point is a tenth of the window inside the edge it passed, as TI does.
-	fn trace_to(&self, i: usize, x: f64, tip: Option<nspire_plot::Interest>) {
-		self.trace.set(Some((i, x)));
+	/// Put the trace point on `target` at `x` (t on a parametric or polar graph), named `tip` when it snapped. A
+	/// point outside the window pans it (one undo step) so the point is a tenth of the window inside the edge it
+	/// passed, as TI does.
+	fn trace_to(&self, target: Target, x: f64, tip: Option<nspire_plot::Interest>) {
+		self.trace.set(Some((target, x)));
+		self.last_trace.set(Some((target, x)));
+		let Some((_, x, y)) = self.traced() else {
+			self.place_marks();
+			self.area.queue_draw();
+			return;
+		};
 		self.snapped.set(tip);
 		self.trace_tip.set_label(tip.map_or("", |k| k.name()));
 		self.trace_tip.set_visible(tip.is_some());
 		let w = self.window.get();
-		let y = self.traced().map_or(f64::NAN, |t| t.2);
 		let inside = |v: f64, lo: f64, hi: f64| {
 			let m = (hi - lo) / 10.0;
 			if v > hi {
@@ -1565,29 +1780,50 @@ impl GraphsView {
 		self.area.queue_draw();
 	}
 
-	/// The functions Trace can be on: drawn and compiled.
-	fn traceable(&self) -> Vec<usize> {
+	/// The graphs Trace can be on, drawn and compiled, in construction order as TI's Up takes them (round 5, e15
+	/// to e20).
+	fn traceable(&self) -> Vec<Target> {
 		let curves = self.curves.borrow();
-		(0..curves.len())
-			.filter(|&i| curves[i].visible && curves[i].compiled.is_some())
-			.collect()
+		let params = self.params.borrow();
+		let mut list: Vec<(u32, Target)> = curves
+			.iter()
+			.enumerate()
+			.filter(|(_, c)| c.visible && c.compiled.is_some())
+			.map(|(i, c)| (c.id, Target::Function(i)))
+			.chain(
+				params
+					.iter()
+					.enumerate()
+					.filter(|(_, c)| c.visible && c.compiled.iter().all(Option::is_some))
+					.map(|(i, c)| (c.id, Target::Curve(i))),
+			)
+			.collect();
+		list.sort_by_key(|t| t.0);
+		list.into_iter().map(|t| t.1).collect()
 	}
 
 	/// Left / Right move by the trace step, Up / Down change function, a number moves to that x.
 	fn trace_key(&self, key: gdk::Key) -> bool {
 		use gdk::Key;
-		let Some((i, x)) = self.trace.get() else {
+		let Some((target, x)) = self.trace.get() else {
 			return false;
 		};
 		let w = self.window.get();
-		let step = self.trace_step.get().value().unwrap_or_else(|| trace_step(&w));
+		// A parametric or polar graph steps in t on a 64th of its range (0.1 for 0 to 2π, as TI: round 5, e16).
+		let range = match target {
+			Target::Curve(i) => self.params.borrow().get(i).map(|c| c.range),
+			Target::Function(_) => None,
+		};
+		let auto = range.map_or_else(|| trace_step(&w), |[t0, t1, _]| one_digit((t1 - t0) / 64.0));
+		let step = self.trace_step.get().value().unwrap_or(auto);
 		let next = |delta: isize| {
 			let list = self.traceable();
-			let at = list.iter().position(|&j| j == i).unwrap_or(0);
+			let at = list.iter().position(|&j| j == target).unwrap_or(0);
 			list.get((at as isize + delta).rem_euclid(list.len().max(1) as isize) as usize)
 				.copied()
-				.unwrap_or(i)
+				.unwrap_or(target)
 		};
+		let here = self.traced().map_or((x, 0.0), |t| (t.1, t.2));
 		match key {
 			Key::Left | Key::KP_Left | Key::Right | Key::KP_Right => {
 				let dir = if matches!(key, Key::Left | Key::KP_Left) {
@@ -1596,14 +1832,19 @@ impl GraphsView {
 					1.0
 				};
 				let to = ((x + dir * step) / step).round() * step;
-				// A zero or extremum on the way stops the step there.
-				match self.interest(i, x, to) {
-					Some((p, kind)) => self.trace_to(i, p, Some(kind)),
-					None => self.trace_to(i, to, None),
+				match (target, range) {
+					// ponytail: TI's behaviour past tmin or tmax was not seen; the point stops there.
+					(_, Some([t0, t1, _])) => self.trace_to(target, to.clamp(t0, t1), None),
+					// A zero or extremum on the way stops the step there.
+					(Target::Function(i), None) => match self.interest(i, x, to) {
+						Some((p, kind)) => self.trace_to(target, p, Some(kind)),
+						None => self.trace_to(target, to, None),
+					},
+					(Target::Curve(_), None) => {}
 				}
 			}
-			Key::Up | Key::KP_Up => self.trace_on(next(1), x),
-			Key::Down | Key::KP_Down => self.trace_on(next(-1), x),
+			Key::Up | Key::KP_Up => self.arrive(next(1), here),
+			Key::Down | Key::KP_Down => self.arrive(next(-1), here),
 			Key::Escape => {
 				self.trace.set(None);
 				self.trace_tip.set_visible(false);
@@ -1615,7 +1856,13 @@ impl GraphsView {
 				.filter(|c| c.is_ascii_digit() || matches!(c, '-' | '.'))
 			{
 				Some(c) => {
-					let (px, py) = self.viewport().to_px(x, self.traced().map_or(0.0, |t| t.2));
+					let (px, py) = self.viewport().to_px(here.0, here.1);
+					// ponytail: TI's prompt for a typed t was not seen; `t=` follows its `x=`.
+					let var = match target {
+						Target::Curve(i) => self.params.borrow().get(i).map_or("t".into(), |c| c.var.clone()),
+						Target::Function(_) => "x".into(),
+					};
+					self.trace_prompt.set_label(&format!("{var}="));
 					self.trace_entry.set_margin_start((px + 4.0) as i32);
 					self.trace_entry.set_margin_top((py + 8.0).max(0.0) as i32);
 					self.trace_x.set_text(&c.to_string());
@@ -1849,10 +2096,12 @@ impl GraphsView {
 			return self.show_curve_entry(keep);
 		}
 		self.row2.set_visible(false);
+		self.range_row.set_visible(false);
+		let name = format!("f{}", self.slot.get());
 		let curves = self.curves.borrow();
-		let (name, text, visible) = match curves.get(self.current.get()) {
-			Some(c) => (c.name.clone(), nspire_math::to_linear(&c.body), c.visible),
-			None => (next_name(&curves), String::new(), false),
+		let (text, visible, defined) = match curves.iter().find(|c| c.name.eq_ignore_ascii_case(&name)) {
+			Some(c) => (nspire_math::to_linear(&c.body), c.visible, true),
+			None => (String::new(), false, false),
 		};
 		drop(curves);
 		let prompt = format!("{name}(x)=");
@@ -1861,16 +2110,92 @@ impl GraphsView {
 			self.entry.set_text(&text);
 		}
 		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		self.check
-			.set_sensitive(editable && self.current.get() < self.curves.borrow().len());
+		self.check.set_sensitive(editable && defined);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
 		}
 	}
 
-	/// A new parametric or polar graph in the entry line: `x1(t)=` over `y1(t)=`, or `r1(θ)=`.
+	/// The parametric or polar graph of the entry line's slot (`x3`, `r3`), an index into `params`.
+	fn slot_curve(&self) -> Option<usize> {
+		let polar = self.kind.get() == EntryKind::Polar;
+		let name = format!("{}{}", if polar { "r" } else { "x" }, self.slot.get());
+		self.params
+			.borrow()
+			.iter()
+			.position(|c| (c.names.len() == 1) == polar && c.names[0].eq_ignore_ascii_case(&name))
+	}
+
+	/// A parametric or polar graph in the entry line: `x3(t)=` over `y3(t)=`, or `r3(θ)=`, then its range.
 	fn show_curve_entry(&self, keep: bool) {
 		let polar = self.kind.get() == EntryKind::Polar;
+		let slot = self.slot.get();
+		let (var, step) = if polar { ("θ", "θstep=") } else { ("t", "tstep=") };
+		let prompt = if polar {
+			format!("r{slot}(θ)=")
+		} else {
+			format!("x{slot}(t)=")
+		};
+		let current = self.slot_curve();
+		let (bodies, visible, range) = match current.and_then(|i| {
+			self.params.borrow().get(i).map(|c| {
+				let bodies: Vec<String> = c.bodies.iter().map(nspire_math::to_linear).collect();
+				(bodies, c.visible, c.range)
+			})
+		}) {
+			Some(found) => found,
+			None => (Vec::new(), false, default_range(self.degrees())),
+		};
+		if !(keep && self.prompt.label() == prompt) {
+			self.prompt.set_label(&prompt);
+			self.entry.set_text(bodies.first().map_or("", String::as_str));
+			self.entry2.set_text(bodies.get(1).map_or("", String::as_str));
+			self.show_range(range);
+		}
+		self.prompt2.set_label(&format!("y{slot}(t)="));
+		self.range_marks[0].set_label(&format!("≤{var}≤"));
+		self.range_marks[1].set_label(step);
+		self.row2.set_visible(!polar);
+		self.range_row.set_visible(true);
+		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
+		self.check.set_sensitive(editable && current.is_some());
+		if self.check.is_active() != visible {
+			self.check.set_active(visible);
+		}
+	}
+
+	/// Whether the document's angle is Degree.
+	fn degrees(&self) -> bool {
+		self.tab
+			.upgrade()
+			.is_some_and(|t| t.doc.borrow().display_settings().angle == nspire_math::format::AngleMode::Degree)
+	}
+
+	/// Fill the range fields with two decimals, as TI shows them (`6.28`, `0.13`), and keep the exact values.
+	fn show_range(&self, range: [f64; 3]) {
+		self.range.set(range);
+		for (f, v) in self.range_fields.iter().zip(range) {
+			f.set_text(&nspire_plot::end_label(v));
+		}
+	}
+
+	/// The range as typed; a field left as shown keeps its exact value.
+	fn typed_range(&self) -> Option<[f64; 3]> {
+		let exact = self.range.get();
+		let mut out = [0.0; 3];
+		for ((f, v), o) in self.range_fields.iter().zip(exact).zip(&mut out) {
+			let text = f.text();
+			*o = if text == nspire_plot::end_label(v) {
+				v
+			} else {
+				number(&text.replace('\u{2212}', "-"))?
+			};
+		}
+		Some(out)
+	}
+
+	/// The first free slot of a parametric or polar graph among the problem's variables and the page's graphs.
+	fn free_curve_slot(&self, polar: bool) -> u32 {
 		let names = self.tab.upgrade().and_then(|tab| {
 			let doc = tab.doc.borrow();
 			let variables: Vec<String> = doc
@@ -1883,28 +2208,16 @@ impl GraphsView {
 				_ => None,
 			}
 		});
-		let names = names.unwrap_or_default();
-		let var = if polar { "θ" } else { "t" };
-		let prompt = names.first().map_or(String::new(), |n| format!("{n}({var})="));
-		if !(keep && self.prompt.label() == prompt) {
-			self.prompt.set_label(&prompt);
-			self.entry.set_text("");
-			self.entry2.set_text("");
-		}
-		self.prompt2
-			.set_label(&names.get(1).map_or(String::new(), |n| format!("{n}(t)=")));
-		self.row2.set_visible(!polar);
-		self.check.set_sensitive(false);
-		if !self.check.is_active() {
-			self.check.set_active(true);
-		}
+		names
+			.and_then(|n| n.first().and_then(|n| n[1..].parse().ok()))
+			.unwrap_or(1)
 	}
 
 	/// Graph Entry/Edit ▸ Parametric or Polar: the entry line with a new graph of that kind.
 	fn start_curve(&self, kind: EntryKind) {
 		self.set_tool(Tool::Pointer);
 		self.kind.set(kind);
-		self.current.set(self.curves.borrow().len());
+		self.slot.set(self.free_curve_slot(kind == EntryKind::Polar));
 		self.show_current(false);
 		self.entry_box.set_visible(true);
 		if let Some(tab) = self.tab.upgrade() {
@@ -1919,15 +2232,31 @@ impl GraphsView {
 			return;
 		};
 		let parse = |t: &str| nspire_math::parse(t).map_err(|e| format!("Syntax error: {e}"));
-		let edit = match self.kind.get() {
-			EntryKind::Parametric => parse(&self.entry.text()).and_then(|x| {
-				Ok(GraphsEdit::AddParametric {
-					x,
-					y: parse(&self.entry2.text())?,
-				})
+		let range = self.typed_range().ok_or_else(|| "Invalid value(s).".to_owned());
+		let name = self
+			.slot_curve()
+			.and_then(|i| self.params.borrow().get(i).map(|c| c.names[0].clone()));
+		let edit = range.and_then(|range| match (self.kind.get(), name) {
+			(EntryKind::Parametric, Some(name)) => Ok(GraphsEdit::SetCurve {
+				name,
+				exprs: vec![parse(&self.entry.text())?, parse(&self.entry2.text())?],
+				range,
 			}),
-			_ => parse(&self.entry.text()).map(GraphsEdit::AddPolar),
-		};
+			(EntryKind::Parametric, None) => Ok(GraphsEdit::AddParametric {
+				x: parse(&self.entry.text())?,
+				y: parse(&self.entry2.text())?,
+				range,
+			}),
+			(_, Some(name)) => Ok(GraphsEdit::SetCurve {
+				name,
+				exprs: vec![parse(&self.entry.text())?],
+				range,
+			}),
+			(_, None) => Ok(GraphsEdit::AddPolar {
+				r: parse(&self.entry.text())?,
+				range,
+			}),
+		});
 		let edit = match edit {
 			Ok(e) => e,
 			Err(message) => {
@@ -2012,7 +2341,7 @@ impl GraphsView {
 	pub fn show_entry(&self, shown: bool, focus: bool) {
 		if shown {
 			self.kind.set(EntryKind::Function);
-			self.current.set(self.curves.borrow().len());
+			self.slot.set(free_slot(&self.curves.borrow()));
 			self.show_current(false);
 		}
 		self.entry_box.set_visible(shown);
@@ -2073,20 +2402,26 @@ impl GraphsView {
 			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
-			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => self.step(1),
+			// A parametric entry's Down goes to its y row first (round 5, e09).
+			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => {
+				if self.kind.get() == EntryKind::Parametric {
+					self.entry2.grab_focus();
+				} else {
+					self.step(1);
+				}
+			}
 			_ => return glib::Propagation::Proceed,
 		}
 		glib::Propagation::Stop
 	}
 
-	/// Up / Down in the entry line: the previous or next function, then the new one.
+	/// Up / Down in the entry line: the previous or next slot of the same type, defined or not, f99 after f1
+	/// (round 5, e01 to e05).
 	fn step(&self, delta: isize) {
-		let n = self.curves.borrow().len();
-		let to = self.current.get().saturating_add_signed(delta).min(n);
-		if self.kind.replace(EntryKind::Function) != EntryKind::Function || to != self.current.get() {
-			self.current.set(to);
-			self.show_current(false);
-		}
+		let slot = (i64::from(self.slot.get()) - 1 + delta as i64).rem_euclid(i64::from(SLOTS)) + 1;
+		self.slot.set(slot as u32);
+		self.show_current(false);
+		self.entry.grab_focus();
 	}
 
 	/// Enter: define the function in the entry line, then hide the line.
@@ -2134,13 +2469,24 @@ impl GraphsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let Some(name) = self
-			.curves
-			.borrow()
-			.get(self.current.get())
-			.filter(|c| c.visible != visible)
-			.map(|c| c.name.clone())
-		else {
+		let name = match self.kind.get() {
+			EntryKind::Function => {
+				let name = format!("f{}", self.slot.get());
+				self.curves
+					.borrow()
+					.iter()
+					.find(|c| c.name.eq_ignore_ascii_case(&name) && c.visible != visible)
+					.map(|c| c.name.clone())
+			}
+			_ => self.slot_curve().and_then(|i| {
+				let params = self.params.borrow();
+				params
+					.get(i)
+					.filter(|c| c.visible != visible)
+					.map(|c| c.names[0].clone())
+			}),
+		};
+		let Some(name) = name else {
 			return;
 		};
 		let edit = Edit::Graphs {

@@ -71,7 +71,10 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 			// The dialog stays open for a correction.
 			None => {
 				if let Some(p) = b.root().and_downcast::<gtk::Window>() {
-					super::dialogs::show_error(&p, "Invalid value(s).  Minimums must be smaller than maximums".into());
+					super::dialogs::show_error(
+						&p,
+						"Error: Invalid value(s).  Minimums must be smaller than maximums".into(),
+					);
 				}
 			}
 		}

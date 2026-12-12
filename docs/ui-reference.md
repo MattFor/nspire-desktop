@@ -2219,6 +2219,19 @@ Intersection and Bounded Area ask `2nd graph?`, dy/dx asks `position?`. The resu
 coordinates `(3.142, 0)` below right of it; dy/dx, Integral and Bounded Area show a number, the last two over a
 grey area. Saved forms: `tns-format.md` (Graphs).
 
+**Entry line and Trace by graph type [TI].** Observed on 2026-12-12 (`_study/graphs/s6/`).
+
+- Up and Down step through the name slots of the entry line's type, defined or not: from `f2(x)=` Up shows f1,
+  then `f99(x)=`. They never cross to another type.
+- A parametric entry is `x1(t)=` over `y1(t)=` over `0≤t≤6.28 tstep=0.13`; a polar one `r1(θ)=` over
+  `0≤θ≤6.28 θstep=0.13`. The range shows two decimals. Down in the x row moves to the y row.
+- Trace's Up and Down go through all graph types in construction order. A parametric graph shows
+  `x1,y1: ( 0.9914 , 0.1305 ), t= 0.1309`, a polar one `r1: ( 1.013 , 0.3465 rad )`. Arriving on such a graph
+  takes its point nearest the trace point. Right moves t by a 64th of the range to one digit (0.1).
+- Graph Trace starts where the last trace ended.
+- With one function graph on the page, Zero and dy/dx take it without asking `graph?`. Parametric and polar
+  graphs are not analyzed. dy/dx ends after one result.
+
 ### 12.16 Lists & Spreadsheet
 
 Observed in TI 6.3.0.119 on a Handheld page at 313 % zoom (`_study/spreadsheet/run/`) **[TI]**.

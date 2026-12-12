@@ -3,7 +3,7 @@
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
 use nspire_doc::apps::{
-	COLOURS, Graphs, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window,
+	COLOURS, CURVE_RANGE, Graphs, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window,
 };
 use nspire_doc::{App, Document, Edit, NewApp, PaneId};
 
@@ -454,11 +454,16 @@ fn parametric_and_polar_are_saved_as_ti_writes_them() {
 		GraphsEdit::AddParametric {
 			x: parse("cos(t)"),
 			y: parse("sin(t)"),
+			range: CURVE_RANGE,
 		},
-		GraphsEdit::AddPolar(parse("2*cos(3*θ)")),
+		GraphsEdit::AddPolar {
+			r: parse("2*cos(3*θ)"),
+			range: CURVE_RANGE,
+		},
 		GraphsEdit::AddParametric {
 			x: parse("t"),
 			y: parse("t^2"),
+			range: CURVE_RANGE,
 		},
 	] {
 		doc.apply(Edit::Graphs { pane: PANE, edit }).expect("graph added");
@@ -514,12 +519,83 @@ fn parametric_and_polar_are_saved_as_ti_writes_them() {
 		edit: GraphsEdit::AddParametric {
 			x: parse("t"),
 			y: parse("1"),
+			range: CURVE_RANGE,
 		},
 	})
 	.expect("graph added");
 	assert_eq!(graphs(&doc).curves[3].names, ["x4", "y4"]);
 	assert!(doc.undo().is_some());
 	assert_eq!(graphs(&doc).curves.len(), 3);
+}
+
+/// The entry line redefines a parametric or polar graph in place: bodies, range, label and variables; the colour
+/// and the objects stay.
+#[test]
+fn parametric_and_polar_are_redefined_in_place() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let parse = |s: &str| nspire_math::parse(s).expect("parses");
+	for edit in [
+		GraphsEdit::AddParametric {
+			x: parse("cos(t)"),
+			y: parse("sin(t)"),
+			range: CURVE_RANGE,
+		},
+		GraphsEdit::AddPolar {
+			r: parse("2*cos(3*θ)"),
+			range: CURVE_RANGE,
+		},
+	] {
+		doc.apply(Edit::Graphs { pane: PANE, edit }).expect("graph added");
+	}
+	let before = graphs(&doc).objects.len();
+	let set = |name: &str, exprs: Vec<&str>, range: [f64; 3]| GraphsEdit::SetCurve {
+		name: name.into(),
+		exprs: exprs.into_iter().map(parse).collect(),
+		range,
+	};
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: set("x1", vec!["2*cos(t)", "sin(t)/2"], [-1.0, 3.0, 0.5]),
+	})
+	.expect("parametric redefined");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: set("r1", vec!["θ"], [0.0, 360.0, 7.5]),
+	})
+	.expect("polar redefined");
+	let g = graphs(&doc);
+	assert_eq!(g.objects.len(), before, "no object added");
+	assert_eq!(g.curves[0].exprs, ["2*cos(t)", "((sin(t))/(2))"]);
+	assert_eq!(g.curves[0].range, [-1.0, 3.0, 0.5]);
+	assert_eq!(
+		(g.curves[1].exprs[0].as_str(), g.curves[1].range),
+		("θ", [0.0, 360.0, 7.5])
+	);
+	assert_eq!(g.curves[0].colour, COLOURS[0].1, "the colour stays");
+	let xml = problem_xml(&doc);
+	for part in [
+		"<gg:graphp_e><gg:step>0.5</gg:step><gg:nmpt>7</gg:nmpt><gg:tmin>\u{2212}1</gg:tmin><gg:tmax>3</gg:tmax>",
+		"<gg:graphpol_e><gg:step>7.5</gg:step><gg:nmpt>47</gg:nmpt><gg:tmin>0</gg:tmin><gg:tmax>360</gg:tmax>",
+		"<gg:expression><gg:id>22</gg:id><gg:r_expr></gg:r_expr><gg:expr>2*cos(t)</gg:expr>",
+		"<gg:relv>((sin(t))/(2))</gg:relv><gg:lbl>y1</gg:lbl>",
+		"1 1 3 0 0 0 system(x1(t)=2*cos(t),y1(t)=sin(t)/2)\n",
+		"1 1 3 0 0 0 r1(θ)=θ\n",
+		"<e t=\"6\" f=\"0\" c=\"255\"><n>y1</n><p>t</p><v>sin(t)/2</v></e>",
+	] {
+		assert!(xml.contains(part), "missing {part}");
+	}
+	// A function name, a missing graph, a reversed range and a zero step are refused.
+	for edit in [
+		set("f1", vec!["t"], CURVE_RANGE),
+		set("x2", vec!["t", "t"], CURVE_RANGE),
+		set("x1", vec!["t", "t"], [3.0, 1.0, 0.1]),
+		set("r1", vec!["θ"], [0.0, 1.0, 0.0]),
+		set("x1", vec!["t"], CURVE_RANGE),
+	] {
+		assert!(doc.apply(Edit::Graphs { pane: PANE, edit }).is_err());
+	}
+	assert!(doc.undo().is_some());
+	assert_eq!(graphs(&doc).curves[1].exprs, ["2*cos(3*θ)"]);
 }
 
 #[test]

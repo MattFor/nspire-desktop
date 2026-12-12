@@ -100,6 +100,8 @@ pub struct ParamGraph {
 	/// Where its label hangs: `[t, dx, dy]`, the parameter's value (`θ` for a polar graph) and the offset in page
 	/// units from the curve's point there.
 	pub label: Option<[f64; 3]>,
+	/// The graph object's id; ids grow in construction order, which Trace's Up and Down follow.
+	pub id: Option<u32>,
 }
 
 /// What a [`Measure`] measured.
@@ -160,6 +162,8 @@ pub struct Function {
 	/// Where its label hangs (`lbl_g`): `[t, dx, dy]`, its top left corner `(dx, dy)` page units (y up) from the
 	/// curve's point at `x = t`.
 	pub label: Option<[f64; 3]>,
+	/// The graph object's id, as [`ParamGraph::id`].
+	pub id: Option<u32>,
 }
 
 /// One object of a construction.
@@ -214,16 +218,63 @@ pub enum GraphsEdit {
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
 	AddMeasure(Measure),
-	/// Adds a parametric graph `x(t)`, `y(t)` for t from 0 to 2π, named with the next free `xN`, `yN`. The
-	/// problem's variables `xN` and `yN` follow.
+	/// Adds a parametric graph `x(t)`, `y(t)`, named with the next free `xN`, `yN`. The problem's variables `xN`
+	/// and `yN` follow.
 	AddParametric {
 		/// The body of `xN(t)`.
 		x: MathNode,
 		/// The body of `yN(t)`.
 		y: MathNode,
+		/// tmin, tmax and tstep ([`CURVE_RANGE`] as TI starts it).
+		range: [f64; 3],
 	},
-	/// Adds a polar graph `r(θ)` for θ from 0 to 2π, named with the next free `rN`.
-	AddPolar(MathNode),
+	/// Adds a polar graph `r(θ)`, named with the next free `rN`.
+	AddPolar {
+		/// The body of `rN(θ)`.
+		r: MathNode,
+		/// θmin, θmax and θstep.
+		range: [f64; 3],
+	},
+	/// Redefines the parametric or polar graph whose first name is `name` (`x1`, `r1`): its bodies (two or one)
+	/// and its range. The problem's variables follow.
+	SetCurve {
+		/// `x1` or `r1`.
+		name: String,
+		/// The new bodies, in the graph's order.
+		exprs: Vec<MathNode>,
+		/// tmin, tmax and tstep.
+		range: [f64; 3],
+	},
+}
+
+/// The range TI 6.3 gives a new parametric or polar graph in radians: 0 to 2π in 48 steps (facts/graphs.md,
+/// round 3).
+pub const CURVE_RANGE: [f64; 3] = [0.0, std::f64::consts::TAU, std::f64::consts::TAU / 48.0];
+
+/// A parametric or polar range the page can draw: finite, the first value below the last, a positive step.
+fn check_range([t0, t1, step]: [f64; 3]) -> Result<(), Error> {
+	if [t0, t1, step].iter().all(|v| v.is_finite()) && t0 < t1 && step > 0.0 {
+		Ok(())
+	} else {
+		Err(invalid("Invalid value(s)."))
+	}
+}
+
+/// TI's `nmpt` for a range: the number of steps less one (47 for 48).
+fn nmpt([t0, t1, step]: [f64; 3]) -> u64 {
+	(((t1 - t0) / step).round() as u64).saturating_sub(1)
+}
+
+/// `graphp_e` / `graphpol_e` children for a range.
+fn range_xml(p: &str, range: [f64; 3]) -> String {
+	let [t0, t1, step] = range;
+	format!(
+		"<{p}:step>{}</{p}:step><{p}:nmpt>{}</{p}:nmpt><{p}:tmin>{}</{p}:tmin><{p}:tmax>{}</{p}:tmax>",
+		ti_number(step),
+		nmpt(range),
+		ti_number(t0),
+		ti_number(t1)
+	)
 }
 
 /// A number as TI writes it in the construction: at most 13 decimals, U+2212 for minus.
@@ -379,6 +430,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		.map(|o| {
 			function_graphs(o, ns)
 				.map(|(g, e)| Function {
+					id: id_of(g, ns),
 					label: label_of(g),
 					name: function_name(g, e, ns),
 					expr: ns.text(e, "expr").unwrap_or_default(),
@@ -636,15 +688,22 @@ fn curves_of(objs: &Element, ns: &Ns, labels: &HashMap<u32, &Element>) -> Vec<Pa
 				weight: attribute(g, ns, "apth"),
 				style: attribute(g, ns, "apst"),
 				label,
+				id: id_of(g, ns),
 			})
 		})
 		.collect()
 }
 
 /// Writes a parametric (two bodies) or polar (one) graph as TI 6.3 does (facts/graphs.md, round 3): its
-/// expressions, for a parametric one a `systexpression` of both, the `graphp` or `graphpol` over t from 0 to 2π
-/// in 48 steps, and its label at t = 0. Returns the `sym` colour.
-fn add_curve(w: &mut Element, ns: &Ns, names: &[String], bodies: &[(MathNode, String)]) -> Result<u32, Error> {
+/// expressions, for a parametric one a `systexpression` of both, the `graphp` or `graphpol` over `range`, and its
+/// label at t = 0. Returns the `sym` colour.
+fn add_curve(
+	w: &mut Element,
+	ns: &Ns,
+	names: &[String],
+	bodies: &[(MathNode, String)],
+	range: [f64; 3],
+) -> Result<u32, Error> {
 	let g = read(w, ns);
 	let page = Page::new(g.window, g.surface);
 	let polar = names.len() == 1;
@@ -678,12 +737,7 @@ fn add_curve(w: &mut Element, ns: &Ns, names: &[String], bodies: &[(MathNode, St
 			y = next + 1,
 		));
 	}
-	let tau = std::f64::consts::TAU;
-	let range = format!(
-		"<{p}:step>{step}</{p}:step><{p}:nmpt>47</{p}:nmpt><{p}:tmin>0</{p}:tmin><{p}:tmax>{tmax}</{p}:tmax>",
-		step = ti_number(tau / 48.0),
-		tmax = ti_number(tau),
-	);
+	let range = range_xml(p, range);
 	let escaped: Vec<String> = bodies.iter().map(|b| xml::escape(&b.1).into_owned()).collect();
 	let n: Vec<String> = names.iter().map(|n| xml::escape(n).into_owned()).collect();
 	let (tag, label_tag, exprs, anchor, label, height) = if polar {
@@ -695,7 +749,7 @@ fn add_curve(w: &mut Element, ns: &Ns, names: &[String], bodies: &[(MathNode, St
 				escaped[0], n[0]
 			),
 			format!("<{p}:thta>0</{p}:thta>"),
-			format!("{}(θ)={}", names[0], nspire_math::to_linear(&bodies[0].0)),
+			curve_label(names, bodies),
 			"2.2138364779874",
 		)
 	} else {
@@ -707,13 +761,7 @@ fn add_curve(w: &mut Element, ns: &Ns, names: &[String], bodies: &[(MathNode, St
 				escaped[0], escaped[1], n[0], n[1]
 			),
 			format!("<{p}:t>0</{p}:t>"),
-			format!(
-				"system({}(t)={},{}(t)={})",
-				names[0],
-				nspire_math::to_linear(&bodies[0].0),
-				names[1],
-				nspire_math::to_linear(&bodies[1].0)
-			),
+			curve_label(names, bodies),
 			"4.2264150943396",
 		)
 	};
@@ -1094,8 +1142,22 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_point(w, ns, &point)
 		}
-		GraphsEdit::AddParametric { x, y } => add_curve_edit(root, path, ns, &["x", "y"], vec![x, y]),
-		GraphsEdit::AddPolar(r) => add_curve_edit(root, path, ns, &["r"], vec![r]),
+		GraphsEdit::AddParametric { x, y, range } => add_curve_edit(root, path, ns, &["x", "y"], vec![x, y], range),
+		GraphsEdit::AddPolar { r, range } => add_curve_edit(root, path, ns, &["r"], vec![r], range),
+		GraphsEdit::SetCurve { name, exprs, range } => {
+			check_range(range)?;
+			let bodies = stored_bodies(exprs)?;
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			let (names, colour) = set_curve(w, ns, &name, &bodies, range)?;
+			let var = if names.len() == 1 { "θ" } else { "t" };
+			for (name, (e, _)) in names.iter().zip(&bodies) {
+				let mut v = Variable::new(name, VarKind::Function, &nspire_math::to_linear(e));
+				v.params = Some(var.into());
+				sym::set(root, &v)?;
+				set_sym_colour(root, name, colour);
+			}
+			Ok(())
+		}
 		GraphsEdit::AddMeasure(m) => {
 			let (graphs, points) = match m.kind {
 				MeasureKind::Slope => (1, 1),
@@ -1137,18 +1199,14 @@ fn add_curve_edit(
 	ns: &Ns,
 	prefixes: &[&str],
 	exprs: Vec<MathNode>,
+	range: [f64; 3],
 ) -> Result<(), Error> {
+	check_range(range)?;
 	let taken: Vec<String> = sym::read(root).into_iter().map(|v| v.name).collect();
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let names = curve_names(&taken, &read(w, ns), prefixes).ok_or_else(|| invalid("no free graph name"))?;
-	let mut bodies = Vec::new();
-	for e in exprs {
-		let stored = nspire_math::edit::Editor::from_node(&e).template_text();
-		check_text(&stored)?;
-		check_text(&nspire_math::to_linear(&e))?;
-		bodies.push((e, stored));
-	}
-	let colour = add_curve(w, ns, &names, &bodies)?;
+	let bodies = stored_bodies(exprs)?;
+	let colour = add_curve(w, ns, &names, &bodies, range)?;
 	let var = if names.len() == 1 { "θ" } else { "t" };
 	for (name, (e, _)) in names.iter().zip(&bodies) {
 		let mut v = Variable::new(name, VarKind::Function, &nspire_math::to_linear(e));
@@ -1157,6 +1215,101 @@ fn add_curve_edit(
 		set_sym_colour(root, name, colour);
 	}
 	Ok(())
+}
+
+/// Bodies with their stored form (templates spelled out), both checked as document text.
+fn stored_bodies(exprs: Vec<MathNode>) -> Result<Vec<(MathNode, String)>, Error> {
+	let mut bodies = Vec::new();
+	for e in exprs {
+		let stored = nspire_math::edit::Editor::from_node(&e).template_text();
+		check_text(&stored)?;
+		check_text(&nspire_math::to_linear(&e))?;
+		bodies.push((e, stored));
+	}
+	Ok(bodies)
+}
+
+/// A parametric or polar graph's label: `r1(θ)=…`, or `system(x1(t)=…,y1(t)=…)`.
+fn curve_label(names: &[String], bodies: &[(MathNode, String)]) -> String {
+	let var = if names.len() == 1 { "θ" } else { "t" };
+	let rows: Vec<String> = names
+		.iter()
+		.zip(bodies)
+		.map(|(n, b)| format!("{n}({var})={}", nspire_math::to_linear(&b.0)))
+		.collect();
+	match rows.as_slice() {
+		[one] => one.clone(),
+		_ => format!("system({})", rows.join(",")),
+	}
+}
+
+/// Redefines the parametric or polar graph whose first name is `name` in place: its expressions, the graph's
+/// bodies and range, and its label. Returns its names and `sym` colour.
+fn set_curve(
+	w: &mut Element,
+	ns: &Ns,
+	name: &str,
+	bodies: &[(MathNode, String)],
+	range: [f64; 3],
+) -> Result<(Vec<String>, u32), Error> {
+	let objs = objs_mut(w, ns)?;
+	let g = objs
+		.elements()
+		.filter(|g| ns.is(g, "graphp") || ns.is(g, "graphpol"))
+		.find(|g| {
+			ns.text(g, "preu")
+				.or_else(|| ns.text(g, "pre"))
+				.is_some_and(|n| sym::same_name(&n, name))
+		})
+		.ok_or_else(|| invalid(format!("no graph {name}")))?;
+	let polar = ns.is(g, "graphpol");
+	let keys: &[&str] = if polar { &["pre"] } else { &["preu", "prev"] };
+	let names: Vec<String> = keys.iter().filter_map(|k| ns.text(g, k)).collect();
+	let gid = id_of(g, ns).ok_or_else(|| structure("graph id"))?;
+	let colour = ns
+		.text(g, "alco")
+		.and_then(|c| c.trim().parse::<u32>().ok())
+		.unwrap_or(COLOURS[0].1);
+	// A polar graph is built on its expression; a parametric one on a `systexpression` of two.
+	let built_on = parents(g, ns).get(1).copied();
+	let expr_ids = if polar {
+		built_on.into_iter().collect()
+	} else {
+		let systems = by_id(objs, ns, "systexpression");
+		built_on
+			.and_then(|s| systems.get(&s).map(|s| parents(s, ns)))
+			.unwrap_or_default()
+	};
+	let label = by_parent(objs, ns, "label").get(&gid).and_then(|l| id_of(l, ns));
+	if names.len() != bodies.len() || expr_ids.len() != bodies.len() {
+		return Err(structure("a parametric or polar graph without its expressions"));
+	}
+	for (id, (_, stored)) in expr_ids.iter().zip(bodies) {
+		if let Some(e) = object_mut(objs, ns, *id) {
+			set_text(e, ns, "expr", stored);
+			set_text(e, ns, "relv", stored);
+		}
+	}
+	let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
+	let keys: &[&str] = if polar { &["exp"] } else { &["expu", "expv"] };
+	for (k, (_, stored)) in keys.iter().zip(bodies) {
+		set_text(g, ns, k, stored);
+	}
+	let [t0, t1, step] = range;
+	if let Some(e) = child_mut(g, ns, if polar { "graphpol_e" } else { "graphp_e" }) {
+		for (k, v) in [
+			("step", ti_number(step)),
+			("nmpt", nmpt(range).to_string()),
+			("tmin", ti_number(t0)),
+			("tmax", ti_number(t1)),
+		] {
+			set_text(e, ns, k, &v);
+		}
+	}
+	if let Some(l) = label.and_then(|l| object_mut(objs, ns, l)) {
+		set_text(l, ns, "chrs", &format!("1 1 3 0 0 0 {}\n", curve_label(&names, bodies)));
+	}
+	Ok((names, COLOURS.iter().find(|c| c.1 == colour).map_or(colour, |c| c.0)))
 }
 
 /// Writes the `sym` colour of a function (`c`, plain `0xRRGGBB` in decimal).
@@ -1408,7 +1561,10 @@ mod tests {
 			expr: nspire_math::parse("x").expect("parses"),
 		};
 		assert!(apply(&mut root, [0, 0], &ns, function).is_err());
-		let polar = GraphsEdit::AddPolar(nspire_math::parse("θ").expect("parses"));
+		let polar = GraphsEdit::AddPolar {
+			r: nspire_math::parse("θ").expect("parses"),
+			range: CURVE_RANGE,
+		};
 		assert!(apply(&mut root, [0, 0], &ns, polar).is_err());
 	}
 

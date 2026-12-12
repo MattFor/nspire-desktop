@@ -413,7 +413,9 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	super::common::find_button(dlg.upcast_ref(), "OK")
 		.ok_or("OK")?
 		.emit_clicked();
-	c.h.answer("Error", "OK")?;
+	// TI's text, "Error: " included (round 4, d09).
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("Error: Invalid value(s).  Minimums"), || said.clone())?;
 	field("xmin")?.set_text("-2*π");
 	field("xmax")?.set_text("3");
 	field("ymin")?.set_text("-1");
