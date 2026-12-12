@@ -447,3 +447,85 @@ pub fn utilities_template_fields(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Libraries: `Refresh Libraries`, then one closed category per library in MyLib with its `LibPub` objects by name;
+/// a double-click inserts `library\name()` as TI does (session u4), the box shows the object's help.
+pub fn utilities_libraries(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::sym::{FLAG_LIB_PRIVATE, FLAG_LIB_PUBLIC, VarKind, Variable};
+	use nspire_doc::{Document, Edit};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let mut lib = Document::new(NewApp::Calculator);
+	for (name, flags) in [("sq", FLAG_LIB_PUBLIC), ("hidden", FLAG_LIB_PRIVATE)] {
+		let variable = Variable {
+			flags,
+			params: Some("x".into()),
+			..Variable::new(name, VarKind::Function, "x*x")
+		};
+		lib.apply(Edit::SetVariable { problem: 0, variable })
+			.map_err(|e| e.to_string())?;
+	}
+	// Only inside the harness's scratch home, never a real MyLib folder.
+	let dir = nspire_desktop::libraries::folder();
+	check(
+		dir.starts_with(&c.h.home) && std::env::var_os("NSPIRE_GUI_CHILD").is_some(),
+		|| format!("{} is outside the scratch home", dir.display()),
+	)?;
+	let file = dir.join("zzlibpane.tns");
+	check(!file.exists(), || format!("{} exists", file.display()))?;
+	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+	std::fs::write(&file, lib.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	w.show_toolbox("utilities");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	let bar = find_label(root, "Libraries")
+		.and_then(|l| l.ancestor(gtk::Expander::static_type()))
+		.and_downcast::<gtk::Expander>()
+		.ok_or("Libraries bar")?;
+	// An earlier case may have left the section open: open it afresh, which reads the folder.
+	bar.set_expanded(false);
+	bar.set_expanded(true);
+	c.h.pump(300);
+	let row = |name: &str| {
+		find_named(root, name)
+			.and_downcast::<gtk::ListBoxRow>()
+			.ok_or_else(|| format!("no row {name}"))
+	};
+	check(find_named(root, "libs-hidden").is_none(), || "LibPriv listed".into())?;
+	let sq = row("libs-sq")?;
+	check(!sq.is_child_visible(), || "library open at first".into())?;
+	find_label(root, "zzlibpane")
+		.and_then(|l| l.ancestor(gtk::ListBoxRow::static_type()))
+		.and_downcast::<gtk::ListBoxRow>()
+		.ok_or("library row")?
+		.activate();
+	c.h.pump(200);
+	check(sq.is_child_visible(), || "library did not open".into())?;
+	let list = sq.parent().and_downcast::<gtk::ListBox>().ok_or("list")?;
+	list.select_row(Some(&sq));
+	c.h.pump(100);
+	let help = find_named(root, "libs-help")
+		.and_downcast::<gtk::Label>()
+		.ok_or("help box")?
+		.text();
+	check(help == "sq(x)", || help.to_string())?;
+	c.h.shot("utilities-libraries.png")?;
+	sq.activate();
+	c.h.pump(200);
+	let v = t.calc_view().ok_or("calculator")?;
+	check(v.entry.text() == "zzlibpane\\sq()", || v.entry.text())?;
+	// Refresh Libraries reads the folder again: the removed library goes.
+	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+	find_named(root, "libs-refresh")
+		.and_downcast::<gtk::Button>()
+		.ok_or("Refresh Libraries")?
+		.emit_clicked();
+	c.h.pump(200);
+	check(find_named(root, "libs-sq").is_none(), || "library still listed".into())?;
+	bar.set_expanded(false);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

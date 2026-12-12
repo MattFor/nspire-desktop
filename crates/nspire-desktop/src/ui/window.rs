@@ -421,6 +421,7 @@ impl Window {
 		for bar in super::calc::catalog_bars() {
 			utilities.append(&bar);
 		}
+		utilities.append(&super::calc::libraries_bar());
 		toolbox.add_named(
 			&gtk::ScrolledWindow::builder().child(&utilities).build(),
 			Some("utilities"),

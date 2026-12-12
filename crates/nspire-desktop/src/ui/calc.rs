@@ -63,10 +63,51 @@ pub fn catalog_bars() -> [gtk::Widget; 3] {
 	]
 }
 
+/// Utilities ▸ Libraries (ui-reference 12.9.2): `Refresh Libraries`, then one closed category per library in MyLib
+/// with its `LibPub` objects. The list is read again when the section opens and on Refresh.
+pub fn libraries_bar() -> gtk::Widget {
+	fn fill(holder: &gtk::Box) {
+		while let Some(c) = holder.first_child() {
+			holder.remove(&c);
+		}
+		let index = nspire_doc::sym::LibraryIndex::scan(&crate::libraries::folder());
+		holder.append(&catalog_content(catalog::library_rows(&index.objects), "libs-", false));
+	}
+	let refresh = gtk::Button::builder()
+		.label("Refresh Libraries")
+		.halign(gtk::Align::Start)
+		.css_classes(["flat"])
+		.build();
+	refresh.set_widget_name("libs-refresh");
+	let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+	content.append(&refresh);
+	content.append(&holder);
+	let h = holder.clone();
+	refresh.connect_clicked(move |b| {
+		// The engines restart with the objects read again.
+		let _ = b.activate_action("win.refresh-libraries", None);
+		fill(&h);
+	});
+	let bar = gtk::Expander::builder().label("Libraries").child(&content).build();
+	bar.connect_expanded_notify(move |e| {
+		if e.is_expanded() {
+			fill(&holder);
+		}
+	});
+	bar.upcast()
+}
+
 /// One bar: TI's categories as rows that open and close (all closed at first; ` ▸ ` separates the second level),
 /// each entry named `prefix` + its name, its syntax as the tooltip. For units, the entries without a category
 /// (Conversion Assistant, Conversion Symbol) are buttons above the list, as in TI.
 fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Widget {
+	let content = catalog_content(rows, prefix, units);
+	gtk::Expander::builder().label(title).child(&content).build().upcast()
+}
+
+/// A bar's list, the `Wizards On` check and the box under the list.
+fn catalog_content(rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Box {
 	let list = gtk::ListBox::new();
 	list.set_activate_on_single_click(false);
 	list.add_css_class("utilities-list");
@@ -240,7 +281,7 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) 
 	if !top.is_empty() {
 		content.append(&buttons);
 	}
-	if !units {
+	if matches!(prefix, "catalog-" | "math-") {
 		content.append(
 			&gtk::Label::builder()
 				.label("Double-click on icon to insert item")
@@ -260,7 +301,7 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) 
 	);
 	content.append(&wizards_on);
 	content.append(&help);
-	gtk::Expander::builder().label(title).child(&content).build().upcast()
+	content
 }
 
 /// A Calculator menu item with a dialog of its own (`win.calc-dialog`, the dialog's id): TI's statistics

@@ -56,9 +56,90 @@ pub fn catalog() -> Vec<Row> {
 	tab("All")
 }
 
+/// Utilities ▸ Libraries: each library's `LibPub` objects (TI's `LibPub (Show in Catalog)`) under the library's
+/// name; a function or program inserts `library\name(`. The box shows the object's help comment.
+pub fn library_rows(objects: &[nspire_doc::sym::LibraryObject]) -> Vec<Row> {
+	use nspire_doc::sym::VarKind;
+	// TI lists each library's objects by name.
+	let mut objects: Vec<_> = objects.iter().collect();
+	objects.sort_by_cached_key(|o| (o.library.to_lowercase(), o.name.to_lowercase()));
+	objects
+		.into_iter()
+		.filter(|o| o.access == nspire_math::LibraryAccess::Public)
+		.map(|o| {
+			let name = o.qualified_name();
+			let call = matches!(o.kind, VarKind::Function | VarKind::Program);
+			let params = o.params.as_ref().map(|p| format!("({p})")).unwrap_or_default();
+			Row {
+				tab: "Libs".into(),
+				category: o.library.clone(),
+				name: o.name.clone(),
+				insert: if call { format!("{name}(") } else { name },
+				wizard: false,
+				syntax: o.help.clone().unwrap_or_else(|| format!("{}{params}", o.name)),
+			}
+		})
+		.collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn library_rows_list_public_objects() {
+		use nspire_doc::sym::{FLAG_LIB_PRIVATE, FLAG_LIB_PUBLIC, LibraryObject, VarKind, Variable};
+		let object = |name: &str, kind, flags, help: Option<&str>| {
+			let params: Option<String> = (kind == VarKind::Function).then(|| "n".into());
+			let variable = Variable {
+				flags,
+				params: params.clone(),
+				..Variable::new(name, kind, "1")
+			};
+			LibraryObject {
+				library: "numtheory".into(),
+				name: name.into(),
+				kind,
+				access: variable.access().unwrap(),
+				params,
+				help: help.map(str::to_owned),
+				variable,
+			}
+		};
+		let rows = library_rows(&[
+			object(
+				"divisors",
+				VarKind::Function,
+				FLAG_LIB_PUBLIC,
+				Some("divisors(int): list of divisors"),
+			),
+			object("check", VarKind::Function, FLAG_LIB_PRIVATE, None),
+			object("table", VarKind::Number, FLAG_LIB_PUBLIC, None),
+		]);
+		let shown: Vec<(&str, &str, &str, &str)> = rows
+			.iter()
+			.map(|r| {
+				(
+					r.category.as_str(),
+					r.name.as_str(),
+					r.insert.as_str(),
+					r.syntax.as_str(),
+				)
+			})
+			.collect();
+		assert_eq!(
+			shown,
+			[
+				(
+					"numtheory",
+					"divisors",
+					"numtheory\\divisors(",
+					"divisors(int): list of divisors"
+				),
+				("numtheory", "table", "numtheory\\table", "table"),
+			]
+		);
+	}
 
 	#[test]
 	fn rows_per_tab() {

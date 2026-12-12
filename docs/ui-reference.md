@@ -1379,7 +1379,11 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   an `Insert` button; then the categories as collapsed buttons. An opened category lists only the unit names
   (`_c`, `_Cc`, …); the description shows in the box.
 - **Libraries.** `Refresh Libraries` at the top, then one collapsed button per library: `Current Problem`, then
-  the libraries in MyLib (`linalgcas`, `numtheory` on this install).
+  the libraries in MyLib (`linalgcas`, `numtheory` on this install). Opened (session u4 of 2026-12-12),
+  `numtheory` lists its `LibPub` objects by name (`bezout`, `contfrac2real`, `divisors`, … `sort_desc`); a click
+  shows the object's help comment in the box (`contfrac2real(list): contfrac▶num`), a double-click pastes
+  `numtheory\contfrac2real()`. What `Current Problem` lists was not seen; TI's string for an empty one is
+  `No public library variables defined`.
 - **Symbols.** A grid of 543 cells, 7 to a row: 535 characters and 8 of TI's own icons (U+F100 and up). It
   starts with the most used math characters (`π`, `ℯ`, `𝒊`, the EE mark, `∞`, `θ`, `→`, `_`, `▶`, `°`, the
   radian and gradian marks, `'`, `∠`, `=`, `≠`, …). Then come Greek, arrows, shapes, currency, math operators,
@@ -1394,7 +1398,9 @@ Conversions categories open and close as in TI, all closed at first. Unit Conver
 above its list; the units show only their names, the description shows in the box. `Wizards On` sits under the
 Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
 Calculator dialog (`normCdf(` opens `Normal Cdf`), and outside a Calculator page the text goes in as before.
-Not done: the accordion, the Conversion Assistant (its `Open` button is off), Libraries.
+Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
+the list is read again when the section opens and on Refresh. Not done: the accordion, the Conversion Assistant
+(its `Open` button is off), the `Current Problem` category.
 
 ### 12.10 Finance Solver
 
@@ -2406,8 +2412,8 @@ call; the app pastes `name()` into the page's Calculator, or into one on a new p
 **Libraries [TI strings].** A library object is a `LibPub` or `LibPriv` definition in problem 1 of a document in
 the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check Syntax & Store. After
 `Tools ▸ Refresh Libraries` any document calls it as `library\name()`; only the Calculator runs programs. The app
-reads the folder on first use and again on Refresh Libraries; unqualified calls between objects of one library
-are not resolved yet.
+reads the folder on first use and again on Refresh Libraries. Objects of one library call each other unqualified:
+`numtheory\divisors(12)` is `{1,2,3,4,6,12}` (it calls `check_type_arg` and `factorsmatrix`).
 
 ### 12.21 Geometry
 

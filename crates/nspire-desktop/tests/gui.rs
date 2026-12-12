@@ -4043,6 +4043,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),
 		("utilities_catalog", utilities::utilities_catalog),
+		("utilities_libraries", utilities::utilities_libraries),
 		("utilities_symbols", utilities::utilities_symbols),
 		("utilities_categories", utilities::utilities_categories),
 		("utilities_template_fields", utilities::utilities_template_fields),
