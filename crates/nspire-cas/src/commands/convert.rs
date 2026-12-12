@@ -578,7 +578,11 @@ pub fn format_number(x: f64, spec: &str) -> Option<String> {
 		digits.push(spec[i]);
 		i += 1;
 	}
-	let n: Option<usize> = digits.parse().ok();
+	// TI takes 0 to 12 digits; more is an argument error (and past 65535 Rust's format! would panic).
+	let n = match digits.as_str() {
+		"" => None,
+		d => Some(d.parse::<usize>().ok().filter(|n| *n <= 12)?),
+	};
 	let mut group = ',';
 	let mut radix = '.';
 	if kind == Some('g') && i < spec.len() && !spec[i].eq_ignore_ascii_case(&'r') {
@@ -682,5 +686,26 @@ mod tests {
 		assert_eq!(format_number(1.234567, "g3,r:").as_deref(), Some("1:235"));
 		assert_eq!(format_number(12345.0, "e2").as_deref(), Some("12.35E3"));
 		assert_eq!(format_number(1.0, "x").as_deref(), None);
+		assert_eq!(format_number(1.5, "f12").as_deref(), Some("1.500000000000"));
+	}
+
+	/// `format(1.5,"F70000")` once panicked and ended the CAS thread (review defect 98).
+	#[test]
+	fn format_with_a_huge_digit_count_does_not_panic() {
+		let mut panicked = Vec::new();
+		for spec in [
+			"F70000",
+			"S70000",
+			"E70000",
+			"G70000",
+			"F13",
+			"F99999999999999999999999",
+		] {
+			match std::panic::catch_unwind(|| format_number(1.5, spec)) {
+				Ok(text) => assert_eq!(text, None, "{spec}"),
+				Err(_) => panicked.push(spec),
+			}
+		}
+		assert!(panicked.is_empty(), "format(1.5, spec) panics for {panicked:?}");
 	}
 }
