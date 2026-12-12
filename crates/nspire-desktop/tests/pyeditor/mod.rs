@@ -76,6 +76,11 @@ fn editor_python_search(c: &Ctx) -> Result<(), String> {
 	let error = c.h.answer("Error", "OK")?;
 	check(error.contains("The text was not found"), || error)?;
 	c.h.answer("Find", "Cancel")?;
+	activate_with(c, "python-edit", "find")?;
+	fill_form(c, "Find", &[""], &[])?;
+	let error = c.h.answer("Error", "OK")?;
+	check(error.contains("Input Error. \"Find\" field is empty."), || error)?;
+	c.h.answer("Find", "Cancel")?;
 	c.h.xdotool(&["key", "ctrl+h"])?;
 	c.h.dialog("Replace", 10)?;
 	c.h.shot("python-replace.png")?;
@@ -88,17 +93,17 @@ fn editor_python_search(c: &Ctx) -> Result<(), String> {
 	let b = p.buffer();
 	c.wait("one undo step", || p.source() == program)
 		.map_err(|e| format!("{e}: {:?}", p.source()))?;
-	activate_with(c, "python-edit", "goto")?;
-	let (d, _) = c.h.dialog("Go to Line", 10)?;
+	// Go to Line by keys: the line number is selected, Enter answers OK.
+	c.h.xdotool(&["key", "ctrl+g"])?;
+	c.h.dialog("Go to Line", 10)?;
 	c.h.shot("python-goto.png")?;
-	all::<gtk::SpinButton>(d.upcast_ref())
-		.first()
-		.ok_or("spin")?
-		.set_value(3.0);
-	drop(d);
-	c.h.answer("Go to Line", "OK")?;
+	let id = c.h.xdotool(&["search", "--name", "^Go to Line$"])?;
+	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("dialog id")?])?;
+	c.h.xdotool(&["type", "3"])?;
+	c.h.xdotool(&["key", "Return"])?;
 	let line = || b.iter_at_mark(&b.get_insert()).line();
-	c.wait("line 3", || line() == 2)?;
+	c.wait("line 3", || line() == 2 && c.h.window("Go to Line").is_none())
+		.map_err(|e| format!("{e}: line {}", line()))?;
 	activate_with(c, "python-edit", "line-above")?;
 	check(p.source() == "abc=1\nAbc=2\n\nprint(abc+Abc)" && line() == 2, || {
 		format!("{:?} line {}", p.source(), line())
@@ -127,6 +132,10 @@ fn editor_python_search(c: &Ctx) -> Result<(), String> {
 	fill_form(c, "Rename", &["zzrenamed"], &[])?;
 	let error = c.h.answer("Error", "OK")?;
 	check(error.contains("Name already in use"), || error)?;
+	activate_with(c, "python-edit", "rename")?;
+	fill_form(c, "Rename", &[&"a".repeat(33)], &[])?;
+	let error = c.h.answer("Error", "OK")?;
+	check(error.contains("Name cannot be longer than 32 characters."), || error)?;
 	// The Shell: Run... lists the programs at the input line.
 	w.activate("python-go-shell");
 	c.wait("Shell page", || t.shell_view().is_some())?;
@@ -314,6 +323,13 @@ fn editor_python_fields(c: &Ctx) -> Result<(), String> {
 		source: String::new(),
 	});
 	let p = t.python_view().ok_or("python")?;
+	// An empty program: Insert Line Above inserts nothing and Find has nothing to search (ui-reference 12.11).
+	activate_with(c, "python-edit", "line-above")?;
+	activate_with(c, "python-edit", "find")?;
+	c.h.pump(200);
+	check(p.source().is_empty() && c.h.window("Find").is_none(), || {
+		format!("{:?}", p.source())
+	})?;
 	activate_with(c, "python-menu", "for \u{E008} in range(\u{E003}):\r@\u{E001}")?;
 	check(p.source() == "for \u{E008} in range(\u{E003}):\n  \u{E001}", || {
 		format!("{:?}", p.source())

@@ -450,6 +450,23 @@ pub fn edit(tab: &DocTab, what: &str) -> bool {
 	}
 }
 
+/// TI's message for a program name its New, Rename and Create Copy forms refuse (pyed 1, 9, 8).
+fn name_error(tab: &DocTab, name: &str) -> Option<&'static str> {
+	if !nspire_doc::apps::valid_python_name(name) {
+		Some(
+			"Invalid name.\n\nMake sure that the name:\n\u{25c6}  does not begin with a digit\n\u{25c6}  does not \
+			 contain spaces or special characters\n\u{25c6}  does not use period in invalid manner\n\u{25c6}  does not \
+			 exceed 256 characters including path and extension",
+		)
+	} else if name.chars().count() > 32 {
+		Some("Name cannot be longer than 32 characters.")
+	} else if programs(tab).iter().any(|p| p == name) {
+		Some("Name already in use. Choose a different name.")
+	} else {
+		None
+	}
+}
+
 /// The document's programs, by stem, sorted.
 fn programs(tab: &DocTab) -> Vec<String> {
 	let mut stems: Vec<String> = tab
@@ -917,8 +934,8 @@ pub async fn new_program(tab: DocTab) {
 	if name.is_empty() {
 		return;
 	}
-	if !nspire_doc::apps::valid_python_name(&name) {
-		super::dialogs::error(&w.win, "Invalid name").await;
+	if let Some(e) = name_error(&tab, &name) {
+		super::dialogs::error(&w.win, e).await;
 		return;
 	}
 	let source = TEMPLATES.get(kind as usize).map_or("", |(_, s)| *s).to_owned();
@@ -1318,12 +1335,8 @@ impl EditorView {
 		if name.is_empty() || rename && name == stem {
 			return;
 		}
-		if !nspire_doc::apps::valid_python_name(&name) {
-			super::dialogs::error(win, "Invalid name").await;
-			return;
-		}
-		if programs(&tab).contains(&name) {
-			super::dialogs::error(win, "Name already in use. Choose a different name.").await;
+		if let Some(e) = name_error(&tab, &name) {
+			super::dialogs::error(win, e).await;
 			return;
 		}
 		self.flush();
@@ -1356,6 +1369,11 @@ impl EditorView {
 				.map_or_else(|| b.iter_at_mark(&b.get_insert()), |(_, e)| e)
 				.offset();
 			let at = |o: usize| b.iter_at_offset(i32::try_from(o).unwrap_or(i32::MAX));
+			if s.find.is_empty() {
+				super::dialogs::error(win, "Input Error. \"Find\" field is empty.").await;
+				last = s;
+				continue;
+			}
 			let found = if s.all {
 				super::textsearch::find_all(&text, &s.find, s.case, s.whole)
 			} else {
@@ -1398,6 +1416,10 @@ impl EditorView {
 	pub fn edit(&self, what: &str) -> bool {
 		if !self.view.is_editable() {
 			return false;
+		}
+		// TI greys Find and Replace, and Insert Line Above inserts nothing, in an empty program (ui-reference 12.11).
+		if self.buffer.char_count() == 0 && matches!(what, "find" | "replace" | "line-above") {
+			return true;
 		}
 		if matches!(what, "find" | "replace" | "goto" | "paste-below" | "rename" | "copy") {
 			return self.edit_later(what);
