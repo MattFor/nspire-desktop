@@ -158,7 +158,7 @@ impl Back<'_> {
 		Ok(match name {
 			"pi" => MathNode::Constant(Constant::Pi),
 			// Unsigned (complex) infinity, as tan(π/2) gives, is TI's undef; signed ones are ±∞.
-			"infinity" | "undef" => MathNode::Constant(Constant::Undef),
+			"infinity" | "undef" | "ud__" => MathNode::Constant(Constant::Undef),
 			"+infinity" => MathNode::Constant(Constant::Infinity),
 			"-infinity" => MathNode::negate(MathNode::Constant(Constant::Infinity)),
 			"true" => MathNode::Constant(Constant::True),

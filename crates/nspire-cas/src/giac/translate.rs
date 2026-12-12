@@ -772,7 +772,8 @@ impl<'a> Translator<'a> {
 			}
 			"sum" | "product" => format!("{lower}({all})"),
 			"when" => match n {
-				2 => format!("when({},{},undef)", arg(0)?, arg(1)?),
+				// Not undef: Giac's own functions (ts__) fail on a when() that holds it. Back reads ud__ as undef.
+				2 => format!("when({},{},ud__)", arg(0)?, arg(1)?),
 				3 => format!("when({all})"),
 				_ => format!("when({},{},{})", arg(0)?, arg(1)?, arg(2)?),
 			},

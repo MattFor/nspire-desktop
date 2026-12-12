@@ -725,6 +725,10 @@ fn strings_where_a_variable_belongs() {
 			("piecewise(x,x>0)|x=\"a\"", "piecewise(\"a\",\"a\">0)"),
 			("when(x>0,x,0)|x=\"a\"", "piecewise(\"a\",\"a\">0,0,\"a\"≤0)"),
 			("when(x>0,x,0)|x=2", "2"),
+			// Two arguments: the guide's when(x<0,x+3)|x=5 is undef; alone it was Giac's Argument error.
+			("when(x<0,x+3)", "piecewise(x+3,x<0)"),
+			("when(x<0,x+3)|x=5", "undef"),
+			("when(x<0,x+3)|x=-1", "2"),
 		],
 	);
 	assert!(
