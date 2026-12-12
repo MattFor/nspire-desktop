@@ -198,6 +198,22 @@ fn entry_line_shown_or_hidden_is_saved() {
 }
 
 #[test]
+fn entry_line_is_set_outside_the_undo_journal() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "x^2");
+	doc.undo().expect("undone");
+	assert!(doc.can_redo());
+	assert!(doc.set_entry_line_unrecorded(PANE, false));
+	assert!(!graphs(&doc).entry_line);
+	assert!(!doc.can_undo() && doc.can_redo(), "no undo step, redo kept");
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert!(!graphs(&back).entry_line, "the save writes it");
+	doc.redo().expect("redone");
+	assert!(!graphs(&doc).entry_line);
+	assert_eq!(graphs(&doc).functions.len(), 1);
+}
+
+#[test]
 fn page_is_added_next_to_other_applications() {
 	let mut doc = Document::new(NewApp::Calculator);
 	doc.apply(Edit::AddPage {

@@ -1037,8 +1037,8 @@ impl GraphsView {
 		}
 	}
 
-	/// Before a save: store whether the entry line shows (`ToolGrapher/vis`). TI's Ctrl+G is no undo step and
-	/// does not mark the document changed; the save writes it.
+	/// Before a save or a page change: store whether the entry line shows (`ToolGrapher/vis`). TI's Ctrl+G is no
+	/// undo step and does not mark the document changed; the save writes it.
 	pub fn flush(&self) {
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
@@ -1047,10 +1047,11 @@ impl GraphsView {
 			Ok(App::Graphs(g)) => g.entry_line,
 			_ => return,
 		};
-		if stored != self.entry_shown() {
+		let shown = self.entry_shown();
+		if stored != shown && !tab.doc.borrow_mut().set_entry_line_unrecorded(self.pane, shown) {
 			let edit = Edit::Graphs {
 				pane: self.pane,
-				edit: GraphsEdit::SetEntryLine(self.entry_shown()),
+				edit: GraphsEdit::SetEntryLine(shown),
 			};
 			tab.apply_from(edit, Some(self.pane));
 		}

@@ -284,6 +284,22 @@ fn label_chrs(name: &str, linear: &str) -> String {
 	format!("1 1 3 0 0 0 {name}(x)={linear}\n")
 }
 
+/// Sets `ToolGrapher/vis` of widget `w` in place, the document's structure unchanged; `false` when there is no
+/// `vis` holding one text.
+pub(crate) fn set_vis_in_place(w: &mut Element, ns: &Ns, shown: bool) -> bool {
+	let vis = child_mut(w, ns, "fig")
+		.and_then(|f| child_mut(f, ns, "tool"))
+		.and_then(|t| child_mut(t, ns, "ToolGrapher"))
+		.and_then(|t| child_mut(t, ns, "vis"));
+	match vis {
+		Some(v) if matches!(v.children.as_slice(), [Node::Text(_)]) => {
+			v.set_text(if shown { "1" } else { "0" });
+			true
+		}
+		_ => false,
+	}
+}
+
 /// The problem root's Graphs widget at `path`, its namespace and the problem's `sym`.
 pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -> Result<(), Error> {
 	match edit {

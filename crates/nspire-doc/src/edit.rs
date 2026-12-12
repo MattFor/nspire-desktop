@@ -716,6 +716,23 @@ impl Document {
 		}
 	}
 
+	/// Shows or hides a Graphs page's entry line outside the undo journal, as TI's Ctrl+G does: no undo step, the
+	/// next save writes it. Only an existing `vis` text changes, so the journal's paths stay valid. `false` when it
+	/// cannot be set so (a read-only document, no such `vis`): use [`apps::GraphsEdit::SetEntryLine`] then.
+	pub fn set_entry_line_unrecorded(&mut self, pane: PaneId, shown: bool) -> bool {
+		if self.read_only() {
+			return false;
+		}
+		let (Ok(path), Ok(ns)) = (self.pane_path(pane), self.widget_ns(pane, &AppKind::Graphs)) else {
+			return false;
+		};
+		self.problems[pane.problem]
+			.dom
+			.root
+			.element_mut(&path)
+			.is_some_and(|w| apps::set_vis_in_place(w, &ns, shown))
+	}
+
 	fn widget_ns(&self, pane: PaneId, kind: &AppKind) -> Result<crate::xml::Ns, Error> {
 		let p = self.pane(pane)?;
 		if &p.kind() != kind {

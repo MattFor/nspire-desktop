@@ -36,6 +36,7 @@ pub(crate) use datastats::apply as apply_datastats;
 pub(crate) use datastats::share_sources as share_datastats_sources;
 pub(crate) use geometry::apply as apply_geometry;
 pub(crate) use graphs::apply as apply_graphs;
+pub(crate) use graphs::set_vis_in_place;
 pub(crate) use lists::apply as apply_lists;
 pub(crate) use lua::apply as apply_lua;
 pub(crate) use notes::apply as apply_notes;
