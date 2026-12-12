@@ -1,5 +1,8 @@
 //! GUI cases for Graphs pages.
 
+mod analyze;
+pub use analyze::editor_graphs_analyze;
+
 use gtk::prelude::*;
 use nspire_doc::apps::{App, COLOURS};
 use nspire_doc::apps::{GraphsEdit, Window};

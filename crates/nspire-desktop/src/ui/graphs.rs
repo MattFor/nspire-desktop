@@ -4,16 +4,16 @@
 //! and Down step through the functions, the box beside the name shows or hides the graph. Functions are compiled
 //! on the problem's CAS thread with its variables, so Calculator definitions work; what the numeric compiler cannot
 //! do the CAS simplifies first. A drag pans, the Zoom items and Window Settings change the window, Graph Trace
-//! walks a point along a function.
+//! walks a point along a function, Analyze Graph finds zeros, extrema, intersections and inflections.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{App, COLOURS, GraphsEdit, Window};
+use nspire_doc::apps::{App, COLOURS, GraphsEdit, Interest, PointOfInterest, Window, point_text};
 use nspire_doc::{Edit, PaneId};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, UserFunction, Value};
@@ -49,6 +49,36 @@ enum Tool {
 	Zoom(f64),
 	/// Zoom – Box: the first corner, once clicked.
 	Box(Option<(f64, f64)>),
+	/// An Analyze Graph item: the graphs picked (indices into `curves`) and the lower bound, once clicked.
+	Analyze {
+		kind: Interest,
+		graphs: [Option<usize>; 2],
+		lower: Option<f64>,
+	},
+}
+
+impl Tool {
+	/// What Analyze Graph asks for next (`[str: phoenix/geog]` 625-629).
+	fn prompt(self) -> Option<&'static str> {
+		let Tool::Analyze { kind, graphs, lower } = self else {
+			return None;
+		};
+		Some(match (graphs, lower) {
+			([None, _], _) => "graph?",
+			([Some(_), None], _) if kind == Interest::Intersection => "2nd graph?",
+			(_, None) => "lower bound?",
+			_ => "upper bound?",
+		})
+	}
+}
+
+/// TI's message when Analyze Graph finds nothing between the bounds (`[str: phoenix/geog]` 424-428).
+fn not_found(kind: Interest) -> String {
+	let what = match kind {
+		Interest::Inflection => "inflection",
+		k => k.name(),
+	};
+	format!("No {what} found within the specified bounds")
 }
 
 /// A Graphs pane. Clones share it.
@@ -91,6 +121,16 @@ pub struct Inner {
 	/// `x=` for a typed trace position.
 	pub trace_entry: gtk::Box,
 	trace_x: gtk::Entry,
+	/// Analyze Graph's question (`graph?`, `lower bound?`) or its message, at the bottom left.
+	ask: gtk::Label,
+	/// `graph f1` beside the pointer while Analyze Graph asks for a graph.
+	graph_tip: gtk::Label,
+	/// The curve under the pointer, drawn thick while Analyze Graph asks for a graph.
+	hover: Cell<Option<usize>>,
+	/// Bumped when Analyze Graph starts or ends; a late result of an older search is dropped.
+	search: Cell<u64>,
+	/// Points Analyze Graph found, each with its `(x, y)` label.
+	points: RefCell<Vec<(PointOfInterest, gtk::Label)>>,
 	curves: RefCell<Vec<Curve>>,
 	/// The function in the entry line: an index into `curves`, its length for a new one.
 	current: Cell<usize>,
@@ -147,7 +187,8 @@ fn add_css() {
 		p.load_from_string(&format!(
 			"{css}.graphs-entry {{ background-color: @theme_base_color; border-bottom: 1px solid @borders; }}\n\
 			 .graphs-mark {{ font-size: 0.8em; }}\n\
-			 .graphs-tip {{ background-color: #ffff99; color: black; border: 1px solid #808080; padding: 0 2px; }}"
+			 .graphs-tip {{ background-color: #ffff99; color: black; border: 1px solid #808080; padding: 0 2px; }}\n\
+			 .graphs-ask {{ background-color: @theme_base_color; color: @theme_fg_color; border: 1px solid @theme_fg_color; padding: 1px 4px; }}"
 		));
 		gtk::style_context_add_provider_for_display(&display, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	}
@@ -185,15 +226,11 @@ fn trace_step(w: &Window) -> f64 {
 /// A coordinate as Trace shows it: Float 4 without the Calculator's trailing point (`3`, not `3.`), `undef`
 /// where the function has no value.
 fn coordinate(v: f64) -> String {
-	if !v.is_finite() {
-		return "undef".into();
+	if v.is_finite() {
+		nspire_doc::apps::coordinate_text(v)
+	} else {
+		"undef".into()
 	}
-	let s = nspire_math::format::DisplaySettings {
-		digits: nspire_math::format::DisplayDigits::FloatN(4),
-		..Default::default()
-	};
-	let text = nspire_math::to_linear(&nspire_math::format::format_float(v, &s));
-	text.strip_suffix('.').map(str::to_owned).unwrap_or(text)
 }
 
 /// The problem's definitions as the numeric compiler reads them.
@@ -293,11 +330,23 @@ impl GraphsView {
 		trace_entry.set_halign(gtk::Align::Start);
 		trace_entry.set_valign(gtk::Align::Start);
 		trace_entry.set_visible(false);
+		let graph_tip = gtk::Label::new(None);
+		graph_tip.set_visible(false);
+		marks.put(&graph_tip, 0.0, 0.0);
+		let ask = gtk::Label::new(None);
+		ask.add_css_class("graphs-ask");
+		ask.set_halign(gtk::Align::Start);
+		ask.set_valign(gtk::Align::End);
+		ask.set_margin_start(6);
+		ask.set_margin_bottom(6);
+		ask.set_can_target(false);
+		ask.set_visible(false);
 		let root = gtk::Overlay::new();
 		root.set_child(Some(&area));
 		root.add_overlay(&marks);
 		root.add_overlay(&entry_row);
 		root.add_overlay(&trace_entry);
+		root.add_overlay(&ask);
 		let v = GraphsView(Rc::new(Inner {
 			root,
 			area,
@@ -319,6 +368,11 @@ impl GraphsView {
 			snapped: Cell::new(None),
 			trace_entry,
 			trace_x,
+			ask,
+			graph_tip,
+			hover: Cell::new(None),
+			search: Cell::new(0),
+			points: RefCell::new(Vec::new()),
 			curves: RefCell::new(Vec::new()),
 			current: Cell::new(0),
 			generation: Cell::new(0),
@@ -458,6 +512,19 @@ impl GraphsView {
 			})
 			.collect();
 		*self.curves.borrow_mut() = curves;
+		for (_, l) in self.points.take() {
+			self.marks.remove(&l);
+		}
+		let points = graphs
+			.points
+			.iter()
+			.map(|p| {
+				let l = gtk::Label::new(Some(&point_text(p.at, &self.window.get())));
+				self.marks.put(&l, 0.0, 0.0);
+				(p.clone(), l)
+			})
+			.collect();
+		*self.points.borrow_mut() = points;
 		if self.current.get() > self.curves.borrow().len() {
 			self.current.set(self.curves.borrow().len());
 		}
@@ -587,13 +654,18 @@ impl GraphsView {
 		cr.line_to(ox + a, 2.0 * a);
 		cr.close_path();
 		let _ = cr.fill();
-		cr.set_line_width(HANDHELD);
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
 		let limit = 4.0 * (width + height);
-		for c in self.curves.borrow().iter().filter(|c| c.visible) {
+		// Analyze Graph draws the graph under the pointer and the ones picked thick.
+		let thick = |i: usize| {
+			self.hover.get() == Some(i)
+				|| matches!(self.tool.get(), Tool::Analyze { graphs, .. } if graphs.contains(&Some(i)))
+		};
+		for (i, c) in self.curves.borrow().iter().enumerate().filter(|(_, c)| c.visible) {
 			let Some(f) = c.compiled.clone() else {
 				continue;
 			};
+			cr.set_line_width(if thick(i) { 2.0 * HANDHELD } else { HANDHELD });
 			set(c.colour.as_ref().unwrap_or(&fg));
 			for seg in nspire_plot::sample(|x| f.eval(x), &w, width as usize) {
 				for (i, &(x, y)) in seg.iter().enumerate() {
@@ -623,6 +695,23 @@ impl GraphsView {
 				}
 				let _ = cr.stroke();
 			}
+		}
+		// Analyze Graph's points: black dots.
+		set(&fg);
+		for (p, _) in self.points.borrow().iter() {
+			let (px, py) = vp.to_px(p.at[0], p.at[1]);
+			cr.new_sub_path();
+			cr.arc(px, py, 2.0 * HANDHELD, 0.0, std::f64::consts::TAU);
+		}
+		let _ = cr.fill();
+		// A bound to click: a dotted vertical line at the pointer.
+		if let (Some("lower bound?" | "upper bound?"), Some((x, _))) = (self.tool.get().prompt(), self.pointer.get()) {
+			cr.set_line_width(HANDHELD);
+			cr.set_dash(&[HANDHELD, 2.0 * HANDHELD], 0.0);
+			cr.move_to(x.round() + 0.5, 0.0);
+			cr.line_to(x.round() + 0.5, height);
+			let _ = cr.stroke();
+			cr.set_dash(&[], 0.0);
 		}
 		if let (Tool::Box(Some((x0, y0))), Some((x1, y1))) = (self.tool.get(), self.pointer.get()) {
 			set(&fg);
@@ -718,6 +807,20 @@ impl GraphsView {
 		}
 		// Each label hangs from its curve's point at t, so it follows a pan or zoom as in TI.
 		let unit = vp.width / self.surface.get().map_or(32.0, |s| s[2]);
+		// A point's coordinates: left edge at the point, 0.3 page units below it.
+		for (p, l) in self.points.borrow().iter() {
+			let (px, py) = vp.to_px(p.at[0], p.at[1]);
+			let inside = (0.0..=vp.width).contains(&px) && (0.0..=vp.height).contains(&py);
+			l.set_visible(inside);
+			if inside {
+				let (lw, lh) = size(l.upcast_ref());
+				self.marks.move_(
+					l,
+					px.min((vp.width - lw).max(0.0)),
+					(py + 0.3 * unit).min((vp.height - lh).max(0.0)),
+				);
+			}
+		}
 		for c in self.curves.borrow().iter() {
 			let spot = c
 				.compiled
@@ -744,8 +847,141 @@ impl GraphsView {
 		Some((c.colour, x, c.compiled.as_ref()?.eval(x)))
 	}
 
+	/// The drawn curve nearest the pixel `(px, py)`, within a few pixels.
+	fn curve_at(&self, px: f64, py: f64) -> Option<usize> {
+		let vp = self.viewport();
+		let reach = 6.0 * HANDHELD;
+		let curves = self.curves.borrow();
+		let distance = |f: &CompiledFunction| {
+			// Columns around the pointer, so a steep part counts too.
+			(-4..=4)
+				.map(|i| {
+					let x = px + f64::from(i) * HANDHELD;
+					let (cx, cy) = vp.to_px(vp.from_px(x, 0.0).0, f.eval(vp.from_px(x, 0.0).0));
+					(cx - px).hypot(cy - py)
+				})
+				.filter(|d| d.is_finite())
+				.fold(f64::INFINITY, f64::min)
+		};
+		(0..curves.len())
+			.filter(|&i| curves[i].visible)
+			.filter_map(|i| Some((i, distance(curves[i].compiled.as_deref()?))))
+			.filter(|&(_, d)| d <= reach)
+			.min_by(|a, b| a.1.total_cmp(&b.1))
+			.map(|(i, _)| i)
+	}
+
+	/// An Analyze Graph item: ask for the graph.
+	fn start_analyze(&self, kind: Interest) {
+		self.trace.set(None);
+		self.trace_tip.set_visible(false);
+		self.show_entry(false, true);
+		self.set_tool(Tool::Analyze {
+			kind,
+			graphs: [None; 2],
+			lower: None,
+		});
+		self.place_marks();
+	}
+
+	/// A click with an Analyze Graph item: a graph, then the bounds; the second bound starts the search.
+	fn analyze_click(&self, kind: Interest, graphs: [Option<usize>; 2], lower: Option<f64>, at: (f64, f64)) {
+		let x = self.viewport().from_px(at.0, at.1).0;
+		let next = match (graphs, lower) {
+			([None, _], _) => match self.curve_at(at.0, at.1) {
+				Some(i) => [Some(i), None],
+				None => return,
+			},
+			([Some(first), None], _) if kind == Interest::Intersection => match self.curve_at(at.0, at.1) {
+				Some(i) if i != first => [Some(first), Some(i)],
+				_ => return,
+			},
+			(_, None) => {
+				return self.set_tool(Tool::Analyze {
+					kind,
+					graphs,
+					lower: Some(x),
+				});
+			}
+			(_, Some(lo)) => return self.search(kind, graphs, [lo, x]),
+		};
+		self.hover.set(None);
+		self.set_tool(Tool::Analyze {
+			kind,
+			graphs: next,
+			lower: None,
+		});
+	}
+
+	/// Look for the point between the bounds off the GTK thread, then store it as one undo step.
+	fn search(&self, kind: Interest, graphs: [Option<usize>; 2], bounds: [f64; 2]) {
+		let (f, g, names) = {
+			let curves = self.curves.borrow();
+			let get = |i: Option<usize>| i.and_then(|i| curves.get(i));
+			let names: Vec<String> = graphs.iter().filter_map(|&i| get(i).map(|c| c.name.clone())).collect();
+			(
+				get(graphs[0]).and_then(|c| c.compiled.clone()),
+				get(graphs[1]).and_then(|c| c.compiled.clone()),
+				names,
+			)
+		};
+		self.set_tool(Tool::Pointer);
+		let Some(f) = f else {
+			return;
+		};
+		let search = self.search.get();
+		let weak = Rc::downgrade(&self.0);
+		glib::spawn_future_local(async move {
+			let found = gio::spawn_blocking(move || {
+				let other = |x: f64| g.as_ref().map_or(f64::NAN, |g| g.eval(x));
+				let g: Option<&dyn Fn(f64) -> f64> = if g.is_some() { Some(&other) } else { None };
+				nspire_plot::locate(kind, &|x| f.eval(x), g, bounds[0], bounds[1]).map(|x| [x, f.eval(x)])
+			})
+			.await;
+			let Some(v) = weak.upgrade().map(GraphsView).filter(|v| v.search.get() == search) else {
+				return;
+			};
+			let Ok(Some(at)) = found else {
+				v.ask.set_label(&not_found(kind));
+				v.ask.set_visible(true);
+				return;
+			};
+			let Some(tab) = v.tab.upgrade() else {
+				return;
+			};
+			let edit = Edit::Graphs {
+				pane: v.pane,
+				edit: GraphsEdit::AddPoint(PointOfInterest {
+					kind,
+					graphs: names,
+					bounds,
+					at,
+				}),
+			};
+			if tab.apply_from(edit, Some(v.pane)) {
+				v.reload();
+			}
+		});
+	}
+
+	/// For tests: Analyze Graph's question or message, while it shows.
+	pub fn analyze_prompt(&self) -> Option<String> {
+		self.ask.is_visible().then(|| self.ask.text().to_string())
+	}
+
+	/// For tests: the pixel of graph point `(x, y)` on the drawing.
+	pub fn pixel_of(&self, x: f64, y: f64) -> (f64, f64) {
+		self.viewport().to_px(x, y)
+	}
+
+	/// For tests: the labels of Analyze Graph's points.
+	pub fn point_texts(&self) -> Vec<String> {
+		self.points.borrow().iter().map(|(_, l)| l.text().to_string()).collect()
+	}
+
 	/// Graph Trace: on the first drawn function, at the middle of the window.
 	fn start_trace(&self) {
+		self.set_tool(Tool::Pointer);
 		let Some(i) = self.traceable().first().copied() else {
 			return;
 		};
@@ -908,6 +1144,10 @@ impl GraphsView {
 			if let Some(v) = weak.upgrade() {
 				v.area.grab_focus();
 				s.set(v.window.get());
+				// A message of Analyze Graph goes with the next click.
+				if v.tool.get().prompt().is_none() {
+					v.ask.set_visible(false);
+				}
 			}
 		});
 		let weak = Rc::downgrade(&self.0);
@@ -941,9 +1181,32 @@ impl GraphsView {
 		let motion = gtk::EventControllerMotion::new();
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
-			if let Some(v) = weak.upgrade().filter(|v| matches!(v.tool.get(), Tool::Box(Some(_)))) {
-				v.pointer.set(Some((x, y)));
-				v.area.queue_draw();
+			let Some(v) = weak.upgrade().map(GraphsView) else {
+				return;
+			};
+			match v.tool.get().prompt() {
+				Some("graph?" | "2nd graph?") => {
+					let hover = v.curve_at(x, y);
+					if hover != v.hover.get() {
+						v.hover.set(hover);
+						v.area.queue_draw();
+					}
+					let name = hover.and_then(|i| v.curves.borrow().get(i).map(|c| c.name.clone()));
+					v.graph_tip.set_visible(name.is_some());
+					if let Some(name) = name {
+						v.graph_tip.set_label(&format!("graph {name}"));
+						v.marks.move_(&v.graph_tip, x + 12.0, (y - 24.0).max(0.0));
+					}
+				}
+				Some(_) => {
+					v.pointer.set(Some((x, y)));
+					v.area.queue_draw();
+				}
+				None if matches!(v.tool.get(), Tool::Box(Some(_))) => {
+					v.pointer.set(Some((x, y)));
+					v.area.queue_draw();
+				}
+				None => {}
 			}
 		});
 		self.area.add_controller(motion);
@@ -968,6 +1231,7 @@ impl GraphsView {
 					self.set_window(w);
 				}
 			}
+			Tool::Analyze { kind, graphs, lower } => self.analyze_click(kind, graphs, lower, at),
 			Tool::Pointer => {}
 		}
 	}
@@ -975,6 +1239,11 @@ impl GraphsView {
 	fn set_tool(&self, tool: Tool) {
 		self.tool.set(tool);
 		self.pointer.set(None);
+		self.hover.set(None);
+		self.graph_tip.set_visible(false);
+		self.search.set(self.search.get() + 1);
+		self.ask.set_label(tool.prompt().unwrap_or_default());
+		self.ask.set_visible(tool.prompt().is_some());
 		self.area
 			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
 		self.area.queue_draw();
@@ -1173,6 +1442,11 @@ impl GraphsView {
 			"zoom-square" => self.set_window(self.window.get().square(self.aspect())),
 			"zoom-decimal" => self.set_window(Window::DECIMAL),
 			"graph-trace" => self.start_trace(),
+			"analyze-zero" => self.start_analyze(Interest::Zero),
+			"analyze-minimum" => self.start_analyze(Interest::Minimum),
+			"analyze-maximum" => self.start_analyze(Interest::Maximum),
+			"analyze-intersection" => self.start_analyze(Interest::Intersection),
+			"analyze-inflection" => self.start_analyze(Interest::Inflection),
 			_ => {}
 		}
 		if command.starts_with("zoom-") {

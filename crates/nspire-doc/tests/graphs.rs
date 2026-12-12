@@ -2,7 +2,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{COLOURS, Graphs, GraphsEdit, Window};
+use nspire_doc::apps::{COLOURS, Graphs, GraphsEdit, Interest, PointOfInterest, Window};
 use nspire_doc::{App, Document, Edit, NewApp, PaneId};
 
 const PANE: PaneId = PaneId {
@@ -211,6 +211,81 @@ fn entry_line_is_set_outside_the_undo_journal() {
 	doc.redo().expect("redone");
 	assert!(!graphs(&doc).entry_line);
 	assert_eq!(graphs(&doc).functions.len(), 1);
+}
+
+/// Analyze Graph's points as TI 6.3 wrote them for the same bounds (tns-format, Graphs: `out-analyze`).
+#[test]
+fn analyze_points_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "sin(x)");
+	define(&mut doc, "f2", "0.5");
+	let pi = std::f64::consts::PI;
+	let points = [
+		(
+			Interest::Zero,
+			vec!["f1"],
+			[2.893_081_761_006_3, 3.584_905_660_377_4],
+			[pi, -1.998_401_444_325_3e-13],
+		),
+		(
+			Interest::Intersection,
+			vec!["f1", "f2"],
+			[0.943_396_226_415_1, 0.188_679_245_283],
+			[pi / 6.0, 0.5],
+		),
+	];
+	for (kind, graphs, bounds, at) in &points {
+		let point = PointOfInterest {
+			kind: *kind,
+			graphs: graphs.iter().map(|g| g.to_string()).collect(),
+			bounds: *bounds,
+			at: *at,
+		};
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::AddPoint(point),
+		})
+		.expect("point added");
+	}
+	keep(&doc, "graphs-analyze");
+	let xml = problem_xml(&doc);
+	for part in [
+		"<gg:point><gg:id>28</gg:id><gg:par>23 </gg:par><gg:pgrng><gg:min>2.8930817610063</gg:min>\
+		 <gg:max>3.5849056603774</gg:max><gg:poi>1</gg:poi><gg:rgt>1</gg:rgt>",
+		// srfx + (π + 10) / 20 · srfw on our new page (TI's srfx differs a little: 33.925).
+		"<gg:x>54.9888123966871</gg:x>",
+		"<gg:number><gg:id>29</gg:id><gg:par>28 1 </gg:par><gg:coord_p><gg:ty>0</gg:ty></gg:coord_p>\
+		 <gg:num>3.1415926535898</gg:num>",
+		"<gg:text><gg:id>31</gg:id><gg:par>29 30 1 </gg:par><gg:an_text_><gg:dx>0</gg:dx><gg:dy>\u{2212}0.3</gg:dy>\
+		 <gg:t>0</gg:t><gg:px>3.1415926535898</gg:px><gg:py>\u{2212}0.1875000000002</gg:py></gg:an_text_>",
+		"<gg:chrs>4 1 2 1 0 0 (\n1 2 1 0 0 1 3.142\n5 3 2 1 0 0 ,\n2 4 1 0 0 2 0\n3 5 2 1 0 0 )\n</gg:chrs>",
+		"<gg:par>23 26 </gg:par><gg:pggrng><gg:min>0.188679245283</gg:min><gg:max>0.9433962264151</gg:max>\
+		 <gg:poi>5</gg:poi>",
+		"1 2 1 0 0 1 0.5236\n5 3 2 1 0 0 ,\n2 4 1 0 0 2 0.5\n",
+	] {
+		assert!(xml.contains(part), "missing {part}");
+	}
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let read = graphs(&back).points;
+	assert_eq!(read.len(), 2);
+	assert_eq!(read[1].kind, Interest::Intersection);
+	assert_eq!(read[1].graphs, ["f1", "f2"]);
+	assert_eq!(read[1].bounds, [0.188_679_245_283, 0.943_396_226_415_1], "lower first");
+	assert!((read[0].at[0] - pi).abs() < 1e-12 && read[0].at[1].abs() < 1e-12);
+	// A point needs its graphs.
+	let lonely = PointOfInterest {
+		kind: Interest::Intersection,
+		graphs: vec!["f1".into()],
+		bounds: [0.0, 1.0],
+		at: [0.5, 0.5],
+	};
+	assert!(
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::AddPoint(lonely)
+		})
+		.is_err()
+	);
 }
 
 #[test]

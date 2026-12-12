@@ -1,0 +1,147 @@
+//! GUI case for Analyze Graph on sin(x) and 0.5: the points TI 6.3 found with the same bounds (facts/graphs.md,
+//! round 2), each one undo step.
+
+use gtk::prelude::*;
+use nspire_doc::apps::{App, GraphsEdit, Interest, PointOfInterest};
+use nspire_doc::{Document, Edit, NewApp, PaneId};
+
+use crate::{Ctx, check, focus_main, tab};
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+/// Zero, Minimum, Maximum, Inflection and Intersection, then a search that finds nothing.
+pub fn editor_graphs_analyze(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let mut doc = Document::new(NewApp::Graphs);
+	for (name, e) in [("f1", "sin(x)"), ("f2", "0.5")] {
+		let edit = GraphsEdit::SetFunction {
+			name: name.into(),
+			expr: nspire_math::parse(e).map_err(|e| e.to_string())?,
+		};
+		doc.apply(Edit::Graphs { pane: PANE, edit })
+			.map_err(|e| e.to_string())?;
+	}
+	let path = c.docs.join("graphs-analyze.tns");
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path.clone());
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	c.wait("compiled", || v.values_at(0.0).iter().all(|f| f.2.is_some()))?;
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	let points = || -> Vec<PointOfInterest> {
+		match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+			Ok(App::Graphs(g)) => g.points,
+			_ => Vec::new(),
+		}
+	};
+	let asks = |want: &str| {
+		c.wait(want, || v.analyze_prompt().as_deref() == Some(want))
+			.map_err(|e| format!("{e}; asks {:?}", v.analyze_prompt()))
+	};
+	// The first graph with a real click on f1 at x = 3.
+	menu("analyze-zero")?;
+	asks("graph?")?;
+	let (px, py) = {
+		let at = v.pixel_of(3.0, 3f64.sin());
+		let pt = v
+			.area
+			.compute_point(&w.win, &gtk::graphene::Point::new(at.0 as f32, at.1 as f32))
+			.ok_or("area position")?;
+		(pt.x().round() as i32, pt.y().round() as i32)
+	};
+	focus_main(c)?;
+	c.h.xdotool(&["mousemove", &px.to_string(), &py.to_string()])?;
+	c.h.pump(150);
+	c.h.shot("graphs-analyze-graph.png")?;
+	c.h.xdotool(&["click", "1"])?;
+	asks("lower bound?")?;
+	v.click_at(2.9, 0.0);
+	asks("upper bound?")?;
+	v.click_at(3.6, 0.0);
+	c.wait("zero stored", || points().len() == 1)?;
+	// TI: (3.1415926535898, −1.9984014443253−13), shown (3.142, 0); TI's own x is good to about 1e-7.
+	let near = |p: &PointOfInterest, kind: Interest, x: f64, y: f64| {
+		p.kind == kind && (p.at[0] - x).abs() < 1e-7 && (p.at[1] - y).abs() < 1e-7
+	};
+	let pi = std::f64::consts::PI;
+	check(near(&points()[0], Interest::Zero, pi, 0.0), || {
+		format!("{:?}", points())
+	})?;
+	check(v.analyze_prompt().is_none(), || "a result ends the tool".into())?;
+	// Minimum, Maximum, Inflection on f1; Intersection of f1 and f2.
+	let cases = [
+		("analyze-minimum", Interest::Minimum, [4.0, 5.5], 1.5 * pi, -1.0),
+		("analyze-maximum", Interest::Maximum, [-5.3, -4.2], -1.5 * pi, 1.0),
+		("analyze-inflection", Interest::Inflection, [-4.0, -2.5], -pi, 0.0),
+		(
+			"analyze-intersection",
+			Interest::Intersection,
+			[0.2, 1.0],
+			pi / 6.0,
+			0.5,
+		),
+	];
+	for (i, (cmd, kind, [lo, hi], x, y)) in cases.into_iter().enumerate() {
+		menu(cmd)?;
+		asks("graph?")?;
+		v.click_at(1.0, 1f64.sin());
+		if kind == Interest::Intersection {
+			asks("2nd graph?")?;
+			v.click_at(-8.0, 0.5);
+		}
+		asks("lower bound?")?;
+		v.click_at(lo, 0.0);
+		asks("upper bound?")?;
+		v.click_at(hi, 0.0);
+		c.wait(cmd, || points().len() == i + 2)?;
+		check(near(&points()[i + 1], kind, x, y), || format!("{:?}", points()))?;
+	}
+	let names: Vec<_> = points().iter().map(|p| p.graphs.join(" ")).collect();
+	check(names == ["f1", "f1", "f1", "f1", "f1 f2"], || format!("{names:?}"))?;
+	c.wait("labels", || v.point_texts().len() == 5)?;
+	let texts = v.point_texts();
+	check(
+		texts
+			== [
+				"(3.142, 0)",
+				"(4.712, \u{2212}1)",
+				"(\u{2212}4.712, 1)",
+				"(\u{2212}3.142, 0)",
+				"(0.5236, 0.5)",
+			],
+		|| format!("{texts:?}"),
+	)?;
+	c.h.pump(200);
+	c.h.shot("graphs-analyze.png")?;
+	// Nothing between the bounds: TI's message, no point.
+	menu("analyze-zero")?;
+	v.click_at(1.0, 1f64.sin());
+	v.click_at(0.5, 0.0);
+	v.click_at(2.5, 0.0);
+	asks("No zero found within the specified bounds")?;
+	check(points().len() == 5, || format!("{:?}", points()))?;
+	// Escape ends a search half asked.
+	menu("analyze-maximum")?;
+	asks("graph?")?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("tool ended", || v.analyze_prompt().is_none())?;
+	// Each point is one undo step.
+	w.activate("undo");
+	c.wait("one point undone", || points().len() == 4)?;
+	let after = tab(c)?.graphs_view().ok_or("no Graphs view")?;
+	check(after.point_texts().len() == 4, || format!("{:?}", after.point_texts()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	std::fs::remove_file(&path).map_err(|e| e.to_string())
+}

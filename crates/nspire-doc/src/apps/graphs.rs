@@ -12,7 +12,7 @@ use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
 use nspire_math::MathNode;
-pub use nspire_plot::Window;
+pub use nspire_plot::{Interest, Window};
 
 /// TI's function colours in the order new functions take them: (`sym` colour, the construction's colour).
 /// The construction writes each with one red step off, as observed (`0x0000FF` is stored as `0x0100FF`).
@@ -43,6 +43,21 @@ pub struct Graphs {
 	pub entry_line: bool,
 	/// The axes' rectangle on the page (`srfx`, `srfy`, `srfw`, `srfh`; page units, y up).
 	pub surface: Option<[f64; 4]>,
+	/// Points Analyze Graph found.
+	pub points: Vec<PointOfInterest>,
+}
+
+/// A point Analyze Graph found (`point` built with `pgrng`, `pggrng` on two graphs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointOfInterest {
+	/// Zero, minimum, maximum, inflection or intersection.
+	pub kind: Interest,
+	/// The functions it lies on, by name (two for an intersection).
+	pub graphs: Vec<String>,
+	/// The search bounds as clicked, lower first.
+	pub bounds: [f64; 2],
+	/// The point, in graph units.
+	pub at: [f64; 2],
 }
 
 /// A function graph `name(x)=expr`.
@@ -98,6 +113,8 @@ pub enum GraphsEdit {
 	SetWindow(Window),
 	/// Shows or hides the entry line (`ToolGrapher/vis`).
 	SetEntryLine(bool),
+	/// Adds a point Analyze Graph found, with its coordinates below right of it.
+	AddPoint(PointOfInterest),
 }
 
 /// A number as TI writes it in the construction: at most 13 decimals, U+2212 for minus.
@@ -105,8 +122,46 @@ pub fn ti_number(v: f64) -> String {
 	nspire_plot::number(v, 13)
 }
 
+/// A number as TI writes it: U+2212 for minus, an exponent without `E` (`−1.9984014443253−13`).
 fn parse_number(s: &str) -> Option<f64> {
-	s.trim().replace('\u{2212}', "-").parse().ok()
+	let s = s.trim().replace('\u{2212}', "-");
+	s.parse().ok().or_else(|| {
+		let at = s.rfind(['-', '+']).filter(|&i| i > 0)?;
+		format!("{}e{}", &s[..at], &s[at..]).parse().ok()
+	})
+}
+
+/// TI's `poi` for a kind of point.
+fn poi(kind: Interest) -> u8 {
+	match kind {
+		Interest::Zero => 1,
+		Interest::Minimum => 2,
+		Interest::Maximum => 3,
+		Interest::Inflection => 4,
+		Interest::Intersection => 5,
+	}
+}
+
+/// A coordinate as the Graphs page shows it: Float 4, U+2212 for minus, no trailing point (`3.142`, `−1`).
+pub fn coordinate_text(v: f64) -> String {
+	let s = nspire_math::format::DisplaySettings {
+		digits: nspire_math::format::DisplayDigits::FloatN(4),
+		..Default::default()
+	};
+	let text = nspire_math::to_linear(&nspire_math::format::format_float(v, &s));
+	text.strip_suffix('.').map(str::to_owned).unwrap_or(text)
+}
+
+/// A point's coordinates as TI labels them, `(3.142, 0)`. A value under a billionth of the window's span shows
+/// as 0: TI labels a zero found at y = −2e−13 so.
+// ponytail: TI's own cut-off is not known; a billionth of the window is far below Float 4.
+pub fn point_text(at: [f64; 2], window: &Window) -> String {
+	let shown = |v: f64, span: f64| if v.abs() < span * 1e-9 { 0.0 } else { v };
+	format!(
+		"({}, {})",
+		coordinate_text(shown(at[0], window.xmax - window.xmin)),
+		coordinate_text(shown(at[1], window.ymax - window.ymin))
+	)
 }
 
 fn objs<'e>(w: &'e Element, ns: &Ns) -> Option<&'e Element> {
@@ -211,7 +266,9 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		.and_then(|t| ns.child(t, "ToolGrapher"))
 		.and_then(|t| ns.text(t, "vis"))
 		.is_none_or(|v| v.trim() != "0");
+	let points = objs.map(|o| points_of(o, ns)).unwrap_or_default();
 	Graphs {
+		points,
 		entry_line,
 		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
@@ -224,6 +281,127 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 			.filter_map(|e| find_named(e, "name").map(Element::text))
 			.collect(),
 	}
+}
+
+/// The Analyze Graph points of a construction: each `point` with `pgrng` or `pggrng`, its coordinates from the
+/// two `coord_p` numbers built on it.
+fn points_of(objs: &Element, ns: &Ns) -> Vec<PointOfInterest> {
+	let names: Vec<(u32, String)> = function_graphs(objs, ns)
+		.filter_map(|(g, e)| Some((id_of(g, ns)?, function_name(g, e, ns))))
+		.collect();
+	let coordinate = |pid: u32, ty: &str| {
+		objs.elements()
+			.filter(|n| ns.is(n, "number") && parents(n, ns) == [pid, 1])
+			.find(|n| {
+				ns.child(n, "coord_p")
+					.and_then(|c| ns.text(c, "ty"))
+					.is_some_and(|t| t.trim() == ty)
+			})
+			.and_then(|n| ns.text(n, "num"))
+			.and_then(|t| parse_number(&t))
+	};
+	objs.elements()
+		.filter(|e| ns.is(e, "point"))
+		.filter_map(|p| {
+			let range = ns.child(p, "pgrng").or_else(|| ns.child(p, "pggrng"))?;
+			let pid = id_of(p, ns)?;
+			let code: u8 = ns.text(range, "poi")?.trim().parse().ok()?;
+			let kind = [
+				Interest::Zero,
+				Interest::Minimum,
+				Interest::Maximum,
+				Interest::Inflection,
+				Interest::Intersection,
+			]
+			.into_iter()
+			.find(|&k| poi(k) == code)?;
+			let bound = |k| ns.text(range, k).and_then(|t| parse_number(&t));
+			Some(PointOfInterest {
+				kind,
+				graphs: parents(p, ns)
+					.iter()
+					.filter_map(|id| names.iter().find(|n| n.0 == *id).map(|n| n.1.clone()))
+					.collect(),
+				bounds: [bound("min")?, bound("max")?],
+				at: [coordinate(pid, "0")?, coordinate(pid, "1")?],
+			})
+		})
+		.collect()
+}
+
+/// Writes the four objects of an Analyze Graph point (tns-format, Graphs): the `point`, its x and y `number`s
+/// and the `text` `(x, y)` below right of it.
+fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Error> {
+	let g = read(w, ns);
+	let win = g.window.unwrap_or(Window::STANDARD);
+	let [sx, sy, sw, sh] = g
+		.surface
+		.unwrap_or([33.962_264_150_943_4, 38.691_823_899_371_1, 32.0, 64.0 / 3.0]);
+	let objs = objs_mut(w, ns)?;
+	let mut ids = String::new();
+	for name in &point.graphs {
+		let (gid, _, _) = function_ids(objs, ns, name).ok_or_else(|| invalid(format!("no graph {name}")))?;
+		ids.push_str(&format!("{gid} "));
+	}
+	let next = objs.elements().filter_map(|e| id_of(e, ns)).max().unwrap_or(0) + 1;
+	let (pid, nx, ny, tid) = (next, next + 1, next + 2, next + 3);
+	let p = ns.prefix();
+	let tail = format!(
+		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
+	);
+	let range = if point.graphs.len() > 1 { "pggrng" } else { "pgrng" };
+	let at = point.at;
+	let px = sx + (at[0] - win.xmin) / (win.xmax - win.xmin) * sw;
+	let py = sy + (at[1] - win.ymin) / (win.ymax - win.ymin) * sh;
+	let number = |id: u32, ty: u8, v: f64| {
+		format!(
+			"<{p}:number><{p}:id>{id}</{p}:id><{p}:par>{pid} 1 </{p}:par><{p}:coord_p><{p}:ty>{ty}</{p}:ty></{p}:coord_p>\
+			<{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>4</{p}:apre><{p}:aloc>0</{p}:aloc>\
+			<{p}:asho>1</{p}:asho><{p}:acol>65536</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl>\
+			<{p}:stat>16</{p}:stat>{tail}</{p}:number>",
+			v = ti_number(v)
+		)
+	};
+	let text = point_text(at, &win);
+	let (xs, ys) = text[1..text.len() - 1].split_once(", ").unwrap_or_default();
+	let chrs = format!("4 1 2 1 0 0 (\n1 2 1 0 0 1 {xs}\n5 3 2 1 0 0 ,\n2 4 1 0 0 2 {ys}\n3 5 2 1 0 0 )\n");
+	// TI measures the text again on open; this is near its width for TI's font.
+	let width = 0.704 * (xs.chars().count() + ys.chars().count() + 3) as f64 + 0.7;
+	let [lo, hi] = point.bounds;
+	let xml_text = format!(
+		"<objs xmlns:{p}=\"{uri}\">\
+		<{p}:point><{p}:id>{pid}</{p}:id><{p}:par>{ids}</{p}:par><{p}:{range}><{p}:min>{lo}</{p}:min><{p}:max>{hi}</{p}:max>\
+		<{p}:poi>{kind}</{p}:poi><{p}:rgt>1</{p}:rgt><{p}:frtx>0</{p}:frtx><{p}:frty>0</{p}:frty><{p}:scdx>0</{p}:scdx>\
+		<{p}:scdy>0</{p}:scdy></{p}:{range}><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:acol>65536</{p}:acol><{p}:adst>0</{p}:adst>\
+		<{p}:ansy>0</{p}:ansy><{p}:asho>1</{p}:asho><{p}:aloc>0</{p}:aloc><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:point>\
+		{n0}{n1}\
+		<{p}:text><{p}:id>{tid}</{p}:id><{p}:par>{nx} {ny} 1 </{p}:par><{p}:an_text_><{p}:dx>0</{p}:dx><{p}:dy>\u{2212}0.3</{p}:dy>\
+		<{p}:t>0</{p}:t><{p}:px>{ax}</{p}:px><{p}:py>{tpy}</{p}:py></{p}:an_text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta>\
+		<{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{ty}</{p}:y><{p}:w>{width}</{p}:w><{p}:h>2.2138364779874</{p}:h>\
+		<{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr>\
+		<{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:text></objs>",
+		uri = ns.uri(),
+		kind = poi(point.kind),
+		lo = ti_number(lo.min(hi)),
+		hi = ti_number(lo.max(hi)),
+		x = ti_number(px),
+		y = ti_number(py),
+		n0 = number(nx, 0, at[0]),
+		n1 = number(ny, 1, at[1]),
+		ax = ti_number(at[0]),
+		tpy = ti_number(at[1] - 0.3 * (win.ymax - win.ymin) / sh),
+		ty = ti_number(py - 0.3),
+		width = ti_number(width),
+		chrs = xml::escape(&chrs),
+	);
+	let parsed = xml::parse(&xml_text).map_err(|error| Error::Xml {
+		entry: "Graphs".into(),
+		error,
+	})?;
+	objs.self_closing = false;
+	objs.children
+		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	Ok(())
 }
 
 fn find_named<'e>(e: &'e Element, local: &str) -> Option<&'e Element> {
@@ -343,6 +521,15 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 				.ok_or_else(|| structure("Graphs page without gg:tool/gg:ToolGrapher"))?;
 			set_child_text(tool, ns, "vis", if shown { "1" } else { "0" }, &[]);
 			Ok(())
+		}
+		GraphsEdit::AddPoint(point) => {
+			let usable = point.graphs.len() == if point.kind == Interest::Intersection { 2 } else { 1 }
+				&& point.bounds.iter().chain(&point.at).all(|v| v.is_finite());
+			if !usable {
+				return Err(invalid("not a point of interest"));
+			}
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			add_point(w, ns, &point)
 		}
 	}
 }
@@ -549,4 +736,32 @@ fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
 		}
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn numbers_as_ti_writes_them() {
+		assert_eq!(
+			parse_number("\u{2212}1.9984014443253\u{2212}13"),
+			Some(-1.998_401_444_325_3e-13)
+		);
+		assert_eq!(parse_number("1.9984014443253\u{2212}13"), Some(1.998_401_444_325_3e-13));
+		assert_eq!(parse_number("2.5+20"), Some(2.5e20));
+		assert_eq!(parse_number("\u{2212}6.6666666666667"), Some(-6.666_666_666_666_7));
+		assert_eq!(parse_number("\u{2212}"), None);
+	}
+
+	#[test]
+	fn point_labels() {
+		let w = Window::STANDARD;
+		assert_eq!(point_text([std::f64::consts::PI, -1.998e-13], &w), "(3.142, 0)");
+		assert_eq!(point_text([-4.712_388_980_345, 1.0], &w), "(\u{2212}4.712, 1)");
+		assert_eq!(
+			point_text([std::f64::consts::FRAC_PI_6, 0.499_999_999_999_7], &w),
+			"(0.5236, 0.5)"
+		);
+	}
 }

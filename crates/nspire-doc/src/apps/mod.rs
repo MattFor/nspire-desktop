@@ -17,7 +17,10 @@ mod readonly;
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
 pub use datastats::{Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Plot, PlotKind, PlotSpec, dg_number};
 pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Takes};
-pub use graphs::{COLOURS, Function, GraphObject, Graphs, GraphsEdit, Window, ti_number};
+pub use graphs::{
+	COLOURS, Function, GraphObject, Graphs, GraphsEdit, Interest, PointOfInterest, Window, coordinate_text, point_text,
+	ti_number,
+};
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet,
 	list_items,
