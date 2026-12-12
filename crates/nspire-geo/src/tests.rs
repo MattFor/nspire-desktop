@@ -246,6 +246,81 @@ fn big_polygons_and_image_chains_come_quickly() {
 	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
 
+/// A locus: the midpoint of a fixed point and a point running round a circle traces a circle of half the size; on
+/// a segment it traces a segment, there and back. Many loci over a long chain stay quick.
+#[test]
+fn loci_trace_their_point() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0), (0.0, 4.0)]);
+	let circle = f
+		.add(Def::CircleRadius {
+			centre: p[0],
+			radius: 2.0,
+		})
+		.unwrap();
+	let on = f.add(Def::PointOn { on: circle, t: 0.5 }).unwrap();
+	let half = f.add(Def::Segment(on, p[1])).unwrap();
+	let mid = f.add(Def::Midpoint(half)).unwrap();
+	let locus = f
+		.add(Def::Locus {
+			driver: on,
+			traced: mid,
+		})
+		.unwrap();
+	let seg = f.add(Def::Segment(p[0], p[1])).unwrap();
+	let on2 = f.add(Def::PointOn { on: seg, t: 0.5 }).unwrap();
+	let half2 = f.add(Def::Segment(on2, p[2])).unwrap();
+	let mid2 = f.add(Def::Midpoint(half2)).unwrap();
+	let open = f
+		.add(Def::Locus {
+			driver: on2,
+			traced: mid2,
+		})
+		.unwrap();
+	assert_eq!(
+		f.add(Def::Locus {
+			driver: p[0],
+			traced: mid
+		}),
+		Err(Error::Degenerate)
+	);
+	let s = f.shapes();
+	let Some(Shape::Polygon(round)) = &s[locus] else {
+		panic!("{:?}", s[locus])
+	};
+	assert_eq!(round.len(), crate::LOCUS_POINTS);
+	assert!(round.iter().all(|q| (q.dist(Pt::new(2.0, 0.0)) - 1.0).abs() < 1e-9));
+	let Some(Shape::Polygon(line)) = &s[open] else {
+		panic!("{:?}", s[open])
+	};
+	assert_eq!(line.len(), 2 * crate::LOCUS_POINTS - 2);
+	assert!(close(line[0], Pt::new(0.0, 2.0)) && close(line[crate::LOCUS_POINTS - 1], Pt::new(2.0, 2.0)));
+	// 2000 loci over a 2000-point chain: the budget stops them quickly.
+	let (mut f, p) = points(&[(0.0, 0.0)]);
+	let circle = f
+		.add(Def::CircleRadius {
+			centre: p[0],
+			radius: 1.0,
+		})
+		.unwrap();
+	let on = f.add(Def::PointOn { on: circle, t: 0.0 }).unwrap();
+	let mut last = on;
+	for _ in 0..2000 {
+		let s = f.add(Def::Segment(last, p[0])).unwrap();
+		last = f.add(Def::Midpoint(s)).unwrap();
+	}
+	for _ in 0..2000 {
+		f.add(Def::Locus {
+			driver: on,
+			traced: last,
+		})
+		.unwrap();
+	}
+	let start = std::time::Instant::now();
+	let s = f.shapes();
+	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+	assert!(s.last().unwrap().is_none() && s[s.len() - 2000].is_some());
+}
+
 /// A directed angle's mark turns counter-clockwise from the first arm: TI's 281.31° and 78.69° of run 5.
 #[test]
 fn directed_angle_marks_turn_counter_clockwise() {

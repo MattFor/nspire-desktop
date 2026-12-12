@@ -309,6 +309,10 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 			"polygon",
 			&[(44.0, 59.0), (50.0, 59.0), (51.0, 56.0), (45.0, 56.5), (44.0, 59.0)],
 		),
+		// Locus: the midpoint of B and the point on the circle, then that point.
+		("segment", &[(58.0, 55.0), (48.0, 50.0)]),
+		("midpoint", &[(53.0, 52.5)]),
+		("locus", &[(53.0, 52.5), (58.0, 55.0)]),
 	];
 	for (tool, clicks) in steps {
 		w.activate_with("geometry-menu", tool);
@@ -366,6 +370,9 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 		"point_",
 		"point_",
 		"pol_pts",
+		"seg_pp",
+		"midpt_s",
+		"locus_pt",
 		"point_",
 		"point_",
 		"pol_reg",
@@ -382,6 +389,16 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 			.and_then(|o| o.at)
 			.map(|[x, y]| ((x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0))
 	};
+	let (fig, ti) = g.figure();
+	let locus = g.objects.iter().find(|o| o.constructor == "locus_pt").map(|o| o.id);
+	let path = locus
+		.and_then(|id| ti.iter().position(|&t| t == id))
+		.and_then(|i| fig.shapes()[i].clone());
+	check(
+		matches!(&path, Some(Shape::Polygon(v)) if v.len() == 40
+			&& v.iter().all(|q| (q.dist(Pt::new(53.0, 51.0)) - 1.5).abs() < 1e-6)),
+		|| format!("locus {path:?}"),
+	)?;
 	let square: Vec<_> = (2..5).map(|k| at("vx_pol", k)).collect();
 	check(
 		square == [Some((37.0, 53.0)), Some((35.0, 55.0)), Some((37.0, 57.0))],

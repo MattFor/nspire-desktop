@@ -74,6 +74,8 @@ pub enum Tool {
 	DirAngle,
 	/// Shapes ▸ Regular Polygon: the centre, a corner, then the pointer sets the sides; a click or Return ends it.
 	RegularPolygon,
+	/// Construction ▸ Locus: the point whose path it is, then the point on a circle or segment that drives it.
+	Locus,
 	/// Points & Lines ▸ Point On: the object, then the place.
 	PointOn,
 	/// Points & Lines ▸ Tangent: the circle, then the place.
@@ -153,7 +155,7 @@ impl Tool {
 			Tool::Intersection => &[Takes::Path, Takes::Path],
 			Tool::Polygon => &[Takes::Point],
 			Tool::Tangent => &[Takes::Circle],
-			Tool::Rectangle | Tool::RegularPolygon => &[Takes::Point, Takes::Point],
+			Tool::Rectangle | Tool::RegularPolygon | Tool::Locus => &[Takes::Point, Takes::Point],
 			// TI's Compass takes the radius first; its object lists the centre first.
 			Tool::Compass => &[Takes::Segment, Takes::Point],
 			_ => self
@@ -637,7 +639,12 @@ impl GeometryView {
 					.then(|| shapes.iter().enumerate().rev())
 					.into_iter()
 					.flatten()
-					.find(|(i, s)| s.as_ref().is_some_and(|s| s.contains(at)) && self.shown(ti[*i]))
+					// A locus is a path, not an area.
+					.find(|(i, s)| {
+						s.as_ref().is_some_and(|s| s.contains(at))
+							&& self.shown(ti[*i])
+							&& self.class(ti[*i]).as_deref() != Some("polyline")
+					})
 					.map(|(i, _)| ti[i])
 			})
 	}
@@ -773,8 +780,10 @@ impl GeometryView {
 		if self.typing.borrow().is_some() {
 			return;
 		}
-		// A transformation's centre is a point that is there already.
-		if tool.transform().is_some() && tool.takes().get(self.taken.borrow().len()) == Some(&Takes::Point) {
+		// A transformation's centre and Locus's points are points that are there already.
+		if (tool == Tool::Locus || tool.transform().is_some())
+			&& tool.takes().get(self.taken.borrow().len()) == Some(&Takes::Point)
+		{
 			if let Some(id) = self.hit(x, y, true) {
 				self.take(id);
 			}
@@ -918,6 +927,10 @@ impl GeometryView {
 					at: [0.0, 0.0],
 				},
 			);
+		} else if let (Tool::Locus, &[traced, driver]) = (tool, taken.as_slice()) {
+			taken.clear();
+			drop(taken);
+			self.apply("Locus", GeometryEdit::AddLocus { traced, driver });
 		} else if let (Tool::Intersection, &[a, b]) = (tool, taken.as_slice()) {
 			taken.clear();
 			drop(taken);
@@ -1252,6 +1265,7 @@ impl GeometryView {
 			"angle" => Tool::Angle,
 			"directed-angle" => Tool::DirAngle,
 			"regular-polygon" => Tool::RegularPolygon,
+			"locus" => Tool::Locus,
 			"point-on" => Tool::PointOn,
 			"tangent" => Tool::Tangent,
 			"circle-arc" => Tool::Arc,

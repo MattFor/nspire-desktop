@@ -96,7 +96,7 @@ pub const MENU: &[Item] = &[
 			Insert("Angle Bisector", "angle-bisector"),
 			Insert("Midpoint", "midpoint"),
 			Separator,
-			Off("Locus"),
+			Insert("Locus", "locus"),
 			Insert("Compass", "compass"),
 			Off("Measurement transfer"),
 		],

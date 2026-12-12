@@ -11,10 +11,10 @@
 //!
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
 //! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides, `r` a star's step), `compass_ps`
-//! (centre, segment); crossings: `point_ll` of two straight objects, the `sequence` `pts_lc` or `pts_cc` with its
-//! `obj_seq` points. Transformations name the object first: `symm_po`, `refl_lo`,
-//! `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points a shape makes
-//! (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64.
+//! (centre, segment), `locus_pt` (driving point, then traced point). Crossings: `point_ll` of two straight
+//! objects, the `sequence` `pts_lc` or `pts_cc` with its `obj_seq` points. Transformations name the object first:
+//! `symm_po`, `refl_lo`, `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points
+//! a shape makes (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64. Free texts: `text_` without `par`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -189,6 +189,7 @@ impl Geometry {
 						step: r as u32,
 					}),
 				"point_ll" => pp().map(|(a, b)| Def::Intersection { a, b, index: 0 }),
+				"locus_pt" => pp().map(|(driver, traced)| Def::Locus { driver, traced }),
 				// A crossing hangs on its sequence; the sequence names the two objects.
 				"obj_seq" => o
 					.parents
@@ -858,6 +859,14 @@ pub enum GeometryEdit {
 		vertex: u32,
 		/// 3 to 1000.
 		sides: u32,
+	},
+	/// Construction ▸ Locus: the path of point `traced` while point `driver`, a point on a circle or segment,
+	/// runs along it.
+	AddLocus {
+		/// The point whose path it is.
+		traced: u32,
+		/// A point on a circle or segment that `traced` is built on.
+		driver: u32,
 	},
 	/// Actions ▸ Text: one line of text with its top left corner at `at` (page units, y up), on no object.
 	AddText {
@@ -1579,6 +1588,28 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				)
 				.replace(&format!("<{p}:stat>0</{p}:stat>"), &format!("<{p}:stat>64</{p}:stat>"));
 			}
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::AddLocus { traced, driver } => {
+			let fig_id = |id: u32| ti.iter().position(|&t| t == id);
+			let mut fig = fig;
+			fig_id(driver)
+				.zip(fig_id(traced))
+				.and_then(|(d, t)| fig.add(Def::Locus { driver: d, traced: t }).ok())
+				.filter(|&i| fig.shapes()[i].is_some())
+				.ok_or_else(|| {
+					invalid("Locus takes a point built on a point on a circle or segment, then that point")
+				})?;
+			// Run 3: `par` the driving point first, 40 places, `stat` 1024.
+			let body = format!(
+				"<{p}:polyline><{p}:id>{next}</{p}:id>{par}<{p}:locus_pt><{p}:step>0</{p}:step><{p}:nmpt>{n}</{p}:nmpt>\
+				</{p}:locus_pt><{p}:alco>0</{p}:alco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>\
+				<{p}:adsc>0</{p}:adsc><{p}:adst>2</{p}:adst><{p}:ansy>2</{p}:ansy><{p}:lbl></{p}:lbl><{p}:stat>1024</{p}:stat>\
+				{t}</{p}:polyline>",
+				par = par_xml(&p, &[driver, traced]),
+				n = nspire_geo::LOCUS_POINTS,
+				t = tail(&p),
+			);
 			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::AddText { at, text } => {

@@ -901,6 +901,74 @@ fn texts_are_tis_free_texts() {
 	assert_eq!(doc.save().expect("saves"), before);
 }
 
+/// Run 3's form: Locus names the driving point first, 40 places, `stat` 1024. The path follows its points.
+#[test]
+fn loci_are_tis_forms_and_follow() {
+	let (mut doc, [a, b, ..]) = triangle();
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: a, radius: 2.0 });
+	let on = edit(
+		&mut doc,
+		GeometryEdit::AddPointOn {
+			on: circle,
+			at: [42.0, 30.0],
+		},
+	);
+	let seg = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Segment,
+			parents: vec![on, b],
+		},
+	);
+	let mid = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Midpoint,
+			parents: vec![seg],
+		},
+	);
+	let locus = edit(
+		&mut doc,
+		GeometryEdit::AddLocus {
+			traced: mid,
+			driver: on,
+		},
+	);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	let want = format!(
+		"<gg:polyline><gg:id>{locus}</gg:id><gg:par>{on} {mid} </gg:par><gg:locus_pt><gg:step>0</gg:step><gg:nmpt>40</gg:nmpt>\
+		</gg:locus_pt><gg:alco>0</gg:alco><gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:adsc>0</gg:adsc>\
+		<gg:adst>2</gg:adst><gg:ansy>2</gg:ansy><gg:lbl></gg:lbl><gg:stat>1024</gg:stat>"
+	);
+	assert!(xml.contains(&want), "{want}\n{xml}");
+	let path = |doc: &Document| {
+		let g = page(doc);
+		let (fig, ti) = g.figure();
+		match fig.shapes()[ti.iter().position(|&t| t == locus).expect("drawn")].clone() {
+			Some(Shape::Polygon(v)) => v,
+			s => panic!("{s:?}"),
+		}
+	};
+	assert!(
+		path(&doc)
+			.iter()
+			.all(|q| (q.dist(Pt::new(44.0, 30.0)) - 1.0).abs() < 1e-9)
+	);
+	keep(&doc, "zzgeo-rt-locus");
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [48.0, 34.0])]));
+	assert!(
+		path(&doc)
+			.iter()
+			.all(|q| (q.dist(Pt::new(44.0, 32.0)) - 1.0).abs() < 1e-9)
+	);
+	let before = doc.save().expect("saves");
+	for (traced, driver) in [(mid, a), (on, mid), (mid, mid)] {
+		let bad = GeometryEdit::AddLocus { traced, driver };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+	}
+	assert_eq!(doc.save().expect("saves"), before);
+}
+
 /// A pan moves the visible part's top left corner (`vpx`, `vpy`); the figure stays where it is.
 #[test]
 fn a_pan_moves_the_view_only() {

@@ -121,6 +121,14 @@ pub enum Def {
 	AngleMark(Id, Id, Id),
 	/// The mark of the directed angle at the second point: [`dir_angle_mark`].
 	DirAngleMark(Id, Id, Id),
+	/// The path of point `traced` while point `driver`, a point on a circle or segment, runs along it: the
+	/// positions at [`LOCUS_POINTS`] places as a closed polygon (on a segment it goes there and back).
+	Locus {
+		/// A point on a circle or segment.
+		driver: Id,
+		/// A point built on it.
+		traced: Id,
+	},
 	/// A circle by its centre and a segment's length (TI's Compass).
 	CircleSeg {
 		/// Centre point.
@@ -271,6 +279,7 @@ impl Def {
 		use Need::{Any, Point as P, Round, Segment as Seg, Straight};
 		match self {
 			Def::Point(_) => Vec::new(),
+			Def::Locus { driver, traced } => vec![(*driver, P), (*traced, P)],
 			Def::PointOn { on, .. } => vec![(*on, Any)],
 			Def::Intersection { a, b, .. } => vec![(*a, Any), (*b, Any)],
 			Def::Line(a, b) | Def::Segment(a, b) | Def::Ray(a, b) | Def::Vector(a, b) => vec![(*a, P), (*b, P)],
@@ -405,6 +414,7 @@ impl Figure {
 			Def::Polygon(v) => v.len() >= 3 && distinct(v.len()),
 			Def::RegularPolygon { sides, step, .. } => *sides >= 3 && (1..*sides).contains(step) && distinct(2),
 			Def::Intersection { a, b, .. } => a != b,
+			Def::Locus { driver, traced } => driver < traced && matches!(self.get(*driver), Some(Def::PointOn { .. })),
 			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
 			Def::RectSide { height, .. } => height.is_finite() && height.abs() > EPS && distinct(2),
 			Def::CircleSeg { .. } | Def::Vertex { .. } => true,
@@ -453,11 +463,57 @@ impl Figure {
 	/// position (two parallel lines' crossing, a point on a removed object).
 	pub fn shapes(&self) -> Vec<Option<Shape>> {
 		let mut out: Vec<Option<Shape>> = Vec::with_capacity(self.objects.len());
+		// ponytail: a foreign file can hold many loci over long chains; past this many evaluations they stay undrawn.
+		let mut budget: usize = 4_000_000;
 		for def in &self.objects {
-			let s = def.as_ref().and_then(|d| evaluate(d, &out));
+			let s = match def {
+				Some(Def::Locus { driver, traced }) => self.locus(*driver, *traced, &out, &mut budget),
+				d => d.as_ref().and_then(|d| evaluate(d, &out)),
+			};
 			out.push(s);
 		}
 		out
+	}
+
+	/// A locus: point `traced` worked out again with `driver` at each of [`LOCUS_POINTS`] places on its path.
+	fn locus(&self, driver: Id, traced: Id, out: &[Option<Shape>], budget: &mut usize) -> Option<Shape> {
+		let Some(Def::PointOn { on, .. }) = self.get(driver) else {
+			return None;
+		};
+		let path = out.get(*on)?.as_ref()?;
+		let n = LOCUS_POINTS;
+		let ts: Vec<f64> = match path {
+			Shape::Circle { .. } => (0..n).map(|k| TAU * k as f64 / n as f64).collect(),
+			Shape::Segment(..) => (0..n).map(|k| k as f64 / (n - 1) as f64).collect(),
+			_ => return None,
+		};
+		let cost = (traced + 1).checked_add(n.checked_mul(traced.checked_sub(driver)?)?)?;
+		*budget = budget.checked_sub(cost)?;
+		let mut tmp = out.get(..=traced)?.to_vec();
+		let mut pts = Vec::with_capacity(n);
+		for t in ts {
+			tmp[driver] = path.at(t).map(Shape::Point);
+			for j in driver + 1..=traced {
+				tmp[j] = match &self.objects[j] {
+					Some(Def::Locus { .. }) | None => None,
+					Some(d) => evaluate(d, &tmp),
+				};
+			}
+			if let Some(Shape::Point(p)) = tmp[traced] {
+				pts.push(p);
+			}
+		}
+		if matches!(path, Shape::Segment(..)) {
+			let back: Vec<Pt> = pts
+				.iter()
+				.rev()
+				.skip(1)
+				.take(pts.len().saturating_sub(2))
+				.copied()
+				.collect();
+			pts.extend(back);
+		}
+		(pts.len() >= 2).then_some(Shape::Polygon(pts))
 	}
 
 	/// Moves a point the user drags: a free point goes to `to`, a point on an object to the nearest position on it.
@@ -545,6 +601,8 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 		(a.dist(b) > EPS).then_some((a, b))
 	};
 	Some(match def {
+		// Worked out by Figure::locus, which knows the definitions between its points.
+		Def::Locus { .. } => return None,
 		Def::Point(q) => Shape::Point(*q),
 		Def::PointOn { on, t } => Shape::Point(s.get(*on)?.as_ref()?.at(*t)?),
 		Def::Intersection { a, b, index } => {
@@ -678,6 +736,9 @@ pub fn angle_mark(a: Pt, v: Pt, c: Pt) -> Option<Shape> {
 		sweep: u.cross(w).atan2(u.dot(w)),
 	})
 }
+
+/// How many places a locus is worked out at (TI's `nmpt`).
+pub const LOCUS_POINTS: usize = 40;
 
 /// The mark of the directed angle at `v` from `a` to `c`: the arc of radius [`ANGLE_MARK`] from the side of `a`
 /// counter-clockwise (y up) to the side of `c`, 0 to 2π.
