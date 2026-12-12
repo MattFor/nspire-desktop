@@ -717,6 +717,32 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
 
+	// A handler of 300 ms under a 10 ms timer stays inside the time limit; the app rests four times as long
+	// between ticks, so the main loop is free most of the time.
+	let path = c.docs.join("zzluaslow.tns");
+	let source = "timer.start(0.01)\nfunction on.timer()\n  local t = timer.getMilliSecCounter()\n  \
+		while timer.getMilliSecCounter() - t < 300 do end\nend\n";
+	let bytes = Document::new(NewApp::Lua { source: source.into() })
+		.save()
+		.map_err(|e| e.to_string())?;
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("Lua document", || w.document_titles().len() == open + 1)?;
+	let (start, mut blocked) = (std::time::Instant::now(), std::time::Duration::ZERO);
+	while start.elapsed() < std::time::Duration::from_secs(3) {
+		let t = std::time::Instant::now();
+		c.wait("a turn", || true)?;
+		if t.elapsed() > std::time::Duration::from_millis(100) {
+			blocked += t.elapsed();
+		}
+	}
+	check(blocked < std::time::Duration::from_millis(1200), || {
+		format!("main loop blocked {blocked:?} of 3 s")
+	})?;
+	check(lua_hosts() == before + 1, || "the slow script was stopped".into())?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+
 	// on.paint fails inside the draw function: the error page still takes the page's place.
 	let path = c.docs.join("zzluapaint.tns");
 	let source = "function on.paint(gc)\n  gc:drawString('x', 1, 1)\n  local t = nil\n  t.x = 1\nend\n";

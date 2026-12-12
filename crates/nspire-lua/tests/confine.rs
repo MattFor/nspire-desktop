@@ -188,6 +188,7 @@ fn the_host_cannot_read_files() {
 	let r = start(&mut s, "print(type(io))").unwrap();
 	assert_eq!(printed(&r), "nil");
 	assert!(s.report.rlimits, "{:?}", s.report);
+	assert!(s.report.landlock.is_some(), "Landlock not enforced: {:?}", s.report);
 }
 
 #[test]
@@ -271,4 +272,18 @@ fn one_paint_cannot_send_unbounded_drawing() {
 		errors(&r)
 	);
 	assert!(r.ops.len() < 600, "{}", r.ops.len());
+	// Cheap calls stop at 5000 a paint.
+	let mut s = session();
+	start(
+		&mut s,
+		"function on.paint(gc) for i = 1, 20000 do gc:fillRect(0, 0, 2000, 2000) end end",
+	)
+	.unwrap();
+	let r = paint(&mut s);
+	assert!(
+		errors(&r).iter().any(|e| e.contains("too many drawing calls")),
+		"{:?}",
+		errors(&r)
+	);
+	assert_eq!(r.ops.len(), 5000);
 }

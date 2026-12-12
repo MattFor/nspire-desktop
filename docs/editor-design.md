@@ -662,7 +662,9 @@ script in a child process. The app talks to it in tab-separated lines on stdin a
   `package` or `debug`. `load` and `loadstring` take text only.
 - **Break and time:** a count hook every 10 000 instructions ends a request after 1 s with an error. A script
   stuck in one C call does not reach the hook, so the app kills the host when a request takes 2 s. Break is the
-  same kill, so it acts at once.
+  same kill, so it acts at once. After a timer handler the app waits four times as long as it took before the
+  next tick. One paint sends at most 5000 calls and 512 KiB; the app draws at most a full turn of an arc and
+  4096 points of a polygon, and drops NUL from text.
 - **Messages:** the app sends `start` (page size, source), `paint` (page size) and `ev` (handler name and
   arguments). The host answers with drawing calls, `print`, errors with the line number, timer start and stop and
   invalidate, then `done`. An error stops the host; the page shows TI's error page with the line and message.

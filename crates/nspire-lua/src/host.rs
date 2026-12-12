@@ -14,7 +14,7 @@ use crate::protocol::{self, DrawOp};
 /// Memory for the Lua state.
 pub const MEMORY: usize = 64 << 20;
 /// Drawing calls in one `on.paint`.
-const MAX_OPS: usize = 100_000;
+const MAX_OPS: usize = 5_000;
 /// Bytes of drawing calls in one `on.paint`: the app replays them on its GUI thread, so they must stay cheap.
 const MAX_OP_BYTES: usize = 512 << 10;
 /// Characters of one `drawString`: more can never show on a page, and each costs the app a glyph.

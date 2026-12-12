@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
@@ -24,6 +24,8 @@ struct State {
 	error: glib::WeakRef<gtk::Label>,
 	/// `1.1`: the page's number, for TI's error page.
 	page: String,
+	/// No timer tick before this: a slow handler leaves the GUI thread free four times as long as it took.
+	rest_until: Cell<Option<Instant>>,
 }
 
 impl Drop for State {
@@ -110,7 +112,12 @@ fn tick(weak: &Weak<State>) -> glib::ControlFlow {
 	let Some(st) = weak.upgrade() else {
 		return glib::ControlFlow::Break;
 	};
+	let t0 = Instant::now();
+	if st.rest_until.get().is_some_and(|t| t0 < t) {
+		return glib::ControlFlow::Continue;
+	}
 	st.handler("timer", &[]);
+	st.rest_until.set(Some(Instant::now() + t0.elapsed() * 4));
 	if st.session.borrow().is_some() {
 		glib::ControlFlow::Continue
 	} else {
@@ -121,6 +128,8 @@ fn tick(weak: &Weak<State>) -> glib::ControlFlow {
 
 /// TI's text for a script error on page `page`: `Line N:` and Lua's message, or TI's memory notice.
 pub fn error_page(page: &str, message: &str) -> String {
+	// A label refuses a NUL; a script can put one in its message.
+	let message = &message.replace('\0', "");
 	if message == "not enough memory" {
 		return "Insufficient Memory\n\nThis application was stopped because of insufficient available memory.".into();
 	}
@@ -175,6 +184,7 @@ pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
 		area: area.downgrade(),
 		error: error.downgrade(),
 		page: format!("{}.{}", pane.problem + 1, pane.page + 1),
+		rest_until: Cell::new(None),
 	});
 	let s = st.clone();
 	area.connect_resize(move |_, w, h| {
@@ -244,6 +254,9 @@ pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
 }
 
 /// Draws the recorded calls from TI's defaults: black, sans-serif 12, a thin solid pen.
+/// Points of one polygon drawn: plenty for a 318 x 212 page.
+const MAX_POINTS: usize = 4096;
+
 fn render(cr: &cairo::Context, ops: &[DrawOp]) {
 	cr.set_source_rgb(0.0, 0.0, 0.0);
 	cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
@@ -286,7 +299,8 @@ fn render(cr: &cairo::Context, ops: &[DrawOp]) {
 					_ => y + fe.ascent(),
 				};
 				cr.move_to(*x, base);
-				let _ = cr.show_text(text);
+				// cairo panics on a NUL, which would abort the app inside GTK's draw callback.
+				let _ = cr.show_text(&text.replace('\0', ""));
 			}
 			DrawOp::Rect { x, y, w, h, fill } => {
 				cr.rectangle(*x, *y, *w, *h);
@@ -298,7 +312,7 @@ fn render(cr: &cairo::Context, ops: &[DrawOp]) {
 				let _ = cr.stroke();
 			}
 			DrawOp::Poly { points, fill } => {
-				for (i, (x, y)) in points.iter().enumerate() {
+				for (i, (x, y)) in points.iter().take(MAX_POINTS).enumerate() {
 					if i == 0 { cr.move_to(*x, *y) } else { cr.line_to(*x, *y) }
 				}
 				if *fill {
@@ -314,6 +328,12 @@ fn render(cr: &cairo::Context, ops: &[DrawOp]) {
 				sweep,
 				fill,
 			} => {
+				// cairo draws every turn of a huge sweep, up to 65 536 of them.
+				let sweep = if sweep.is_finite() {
+					sweep.clamp(-360.0, 360.0)
+				} else {
+					0.0
+				};
 				let (cx, cy) = (x + w / 2.0, y + h / 2.0);
 				let (a0, a1) = (-start * PI / 180.0, -(start + sweep) * PI / 180.0);
 				cr.save().ok();
@@ -324,7 +344,7 @@ fn render(cr: &cairo::Context, ops: &[DrawOp]) {
 				} else {
 					cr.new_path();
 				}
-				if *sweep >= 0.0 {
+				if sweep >= 0.0 {
 					cr.arc_negative(0.0, 0.0, 1.0, a0, a1)
 				} else {
 					cr.arc(0.0, 0.0, 1.0, a0, a1)
@@ -352,5 +372,38 @@ mod tests {
 			format!("{head}the script ran too long")
 		);
 		assert!(error_page("1.1", "not enough memory").starts_with("Insufficient Memory\n\n"));
+		assert!(error_page("1.1", "script:2: a\0b").ends_with("Line 2:\nab"));
+	}
+
+	#[test]
+	fn one_paint_stays_cheap() {
+		use nspire_lua::DrawOp;
+		let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 318, 212).unwrap();
+		let cr = gtk::cairo::Context::new(&surface).unwrap();
+		let arc = DrawOp::Arc {
+			rect: [0.0, 0.0, 200.0, 200.0],
+			start: 0.0,
+			sweep: 1e9,
+			fill: false,
+		};
+		let ops: Vec<DrawOp> = std::iter::repeat_n(arc, 1000)
+			.chain([
+				DrawOp::Text {
+					text: "a\0b".into(),
+					x: 0.0,
+					y: 0.0,
+					align: "top".into(),
+				},
+				DrawOp::Poly {
+					points: (0..1_000_000)
+						.map(|i| (f64::from(i % 300), f64::from(i % 200)))
+						.collect(),
+					fill: true,
+				},
+			])
+			.collect();
+		let t = std::time::Instant::now();
+		super::render(&cr, &ops);
+		assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
 	}
 }
