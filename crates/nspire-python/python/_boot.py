@@ -26,6 +26,21 @@ def _main(lib_names):
 	import sys
 	import builtins
 
+	# Locals, so a Shell name (`str = 'a'`, `def repr`) never stands in for what the runner calls.
+	b = builtins
+	repr, eval, exec, compile, str, len, range, sorted, type = (
+		b.repr,
+		b.eval,
+		b.exec,
+		b.compile,
+		b.str,
+		b.len,
+		b.range,
+		b.sorted,
+		b.type,
+	)
+	BaseException, SystemExit, KeyboardInterrupt = b.BaseException, b.SystemExit, b.KeyboardInterrupt
+	ImportError, RuntimeError, SyntaxError = b.ImportError, b.RuntimeError, b.SyntaxError
 	send = _nshost.send
 	recv = _nshost.recv
 	new_module = _nshost.new_module

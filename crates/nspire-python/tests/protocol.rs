@@ -288,6 +288,25 @@ fn user_code_cannot_reach_the_runner() {
 	assert_eq!(o.ok(), "[]\n");
 }
 
+/// A program may name its variables `str` or `sorted` (they killed the runner, which looked its names up in the
+/// Shell's), and a `repr` of the Shell's own never sees a command's secret.
+#[test]
+fn shell_names_leave_the_runner_alone() {
+	let mut h = Host::start();
+	let o = h.run(
+		"list = [1]\nstr = 'a'\nlen = 3\nrepr = 0\nsorted = 1\ntype = 2\nrange = 4\neval = 5\nexec = 6\ncompile = \
+		 7\nisinstance = 8\nprint('x', 1)",
+	);
+	assert_eq!(o.ok(), "x 1\n");
+	assert!(o.globals.contains(&"sorted".to_owned()), "{:?}", o.globals);
+	assert_eq!(h.exec("[1, 2]").ok(), "[1, 2]\n");
+	assert_eq!(h.exec("1/0").err().kind, "ZeroDivisionError");
+	assert_eq!(h.exec("import nothing_here").err().kind, "ImportError");
+	h.exec("def repr(o):\n    global t\n    t = o\n    return 'r'\n").ok();
+	assert_eq!(h.exec("print(1)").ok(), "1\n");
+	assert_eq!(h.exec("'t' in globals()").ok(), "False\n");
+}
+
 /// `s`, `f` and `e` carry the command's secret: a program that sends them itself neither ends its command early
 /// (which made Break do nothing) nor lists forged names.
 #[test]

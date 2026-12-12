@@ -163,6 +163,9 @@ never reaches stderr. The runner keeps nothing that user code can reach:
 - The boot code's names are locals of one function. `__main__`, and so each function's `__globals__`, is the
   Shell's own namespace, as on the handheld. TI's Python has no `__globals__` at all **[TI: no such qstr in
   phoenix.dll]**.
+- The builtins the runner calls (`repr`, `eval`, `exec`, `str`, `sorted`, the exception classes) are locals too. A
+  Shell variable named `str` or `sorted` used to stand in for them and end the interpreter; a Shell `def repr` saw
+  each command's token.
 - The import hook refuses `_nshost`. The bundled modules get `_call`, `_msg` and `utime`, not the raw import.
 - A program can still reach the raw channel: `del builtins.__import__` gives back MicroPython's own import, and
   `_nshost` is a built-in module. Closing that needs a change to the C module and a rebuild of every installed
