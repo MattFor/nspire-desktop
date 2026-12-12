@@ -21,6 +21,7 @@ use nspire_doc::apps::{
 use nspire_doc::{Edit, PaneId};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, UserFunction, Value};
+use nspire_math::format::AngleMode;
 use nspire_plot::Viewport;
 
 use super::editor::{DocTab, WeakTab};
@@ -74,18 +75,15 @@ struct ParamCurve {
 	label: MathView,
 	/// The graph object's id.
 	id: u32,
-	/// θ is in degrees: the document's angle is Degree (TI's Graphing Angle Auto follows it).
-	degrees: bool,
+	/// θ's unit: the document's angle, which the body is compiled in too (TI's Graphing Angle Auto follows it).
+	angle: AngleMode,
 }
 
 impl ParamCurve {
 	/// The curve's point at `t`, once compiled.
 	fn at(&self, t: f64) -> Option<(f64, f64)> {
 		let (x, y) = match self.compiled.as_slice() {
-			[Some(r)] => {
-				let (r, a) = (r.eval(t), if self.degrees { t.to_radians() } else { t });
-				(r * a.cos(), r * a.sin())
-			}
+			[Some(r)] => polar_point(r.eval(t), t, self.angle),
 			[Some(fx), Some(fy)] => (fx.eval(t), fy.eval(t)),
 			_ => return None,
 		};
@@ -402,11 +400,27 @@ fn free_slot(curves: &[Curve]) -> u32 {
 		.unwrap_or(SLOTS)
 }
 
-/// The default range of a new parametric or polar graph: 0 to 2π in 48 steps, or 0 to 360 by 7.5 in Degree mode.
-// ponytail: TI's Degree range was not seen (round 5's Settings step missed); 360 and 7.5 are the radian range
-// converted.
-fn default_range(degrees: bool) -> [f64; 3] {
-	if degrees { [0.0, 360.0, 7.5] } else { CURVE_RANGE }
+/// One turn in `angle`: 2π, 360 or 400.
+fn turn(angle: AngleMode) -> f64 {
+	match angle {
+		AngleMode::Radian => std::f64::consts::TAU,
+		AngleMode::Degree => 360.0,
+		AngleMode::Gradian => 400.0,
+	}
+}
+
+/// The point at distance `r` and angle `t` in `angle`'s unit.
+fn polar_point(r: f64, t: f64, angle: AngleMode) -> (f64, f64) {
+	let a = t * std::f64::consts::TAU / turn(angle);
+	(r * a.cos(), r * a.sin())
+}
+
+/// The default range of a new parametric or polar graph: one turn in 48 steps, 0 to 2π ([`CURVE_RANGE`]), 360 or
+/// 400.
+// ponytail: TI's Degree and Gradian ranges were not seen (round 5's Settings step missed); one turn is assumed.
+fn default_range(angle: AngleMode) -> [f64; 3] {
+	let t = turn(angle);
+	[0.0, t, t / 48.0]
 }
 
 /// Typed text as a number: any expression without variables (`2*π`, `-10`).
@@ -416,13 +430,7 @@ pub(super) fn number(text: &str) -> Option<f64> {
 
 /// A result without variables as a number.
 fn value_of(e: &MathNode) -> Option<f64> {
-	let f = nspire_math::eval::compile(
-		e,
-		"x",
-		&nspire_math::eval::NoEnvironment,
-		nspire_math::format::AngleMode::Radian,
-	)
-	.ok()?;
+	let f = nspire_math::eval::compile(e, "x", &nspire_math::eval::NoEnvironment, AngleMode::Radian).ok()?;
 	Some(f.eval(0.0)).filter(|v| v.is_finite())
 }
 
@@ -768,7 +776,7 @@ impl GraphsView {
 		self.surface.set(graphs.surface);
 		let dark = is_dark(&self.area.color());
 		self.dark.set(dark);
-		let degrees = tab.doc.borrow().display_settings().angle == nspire_math::format::AngleMode::Degree;
+		let angle = tab.doc.borrow().display_settings().angle;
 		if dark {
 			self.root.add_css_class("graphs-dark");
 		} else {
@@ -865,7 +873,7 @@ impl GraphsView {
 					anchor: c.label,
 					label,
 					id: c.id.unwrap_or(0),
-					degrees,
+					angle,
 				})
 			})
 			.collect();
@@ -1369,8 +1377,12 @@ impl GraphsView {
 				let c = params.get(i)?;
 				let text = match c.compiled.as_slice() {
 					[Some(r)] => {
-						// ponytail: TI's unit after θ in Degree mode was not seen; ° is assumed.
-						let unit = if c.degrees { "°" } else { " <i>rad</i>" };
+						// ponytail: TI's unit after θ in Degree and Gradian mode was not seen; ° and ᵍ are assumed.
+						let unit = match c.angle {
+							AngleMode::Radian => " <i>rad</i>",
+							AngleMode::Degree => "°",
+							AngleMode::Gradian => "ᵍ",
+						};
 						format!(
 							"<b>{}:</b> ( {} , {}{unit} )",
 							c.names[0],
@@ -2147,7 +2159,7 @@ impl GraphsView {
 			})
 		}) {
 			Some(found) => found,
-			None => (Vec::new(), false, default_range(self.degrees())),
+			None => (Vec::new(), false, default_range(self.angle())),
 		};
 		if !(keep && self.prompt.label() == prompt) {
 			self.prompt.set_label(&prompt);
@@ -2167,11 +2179,11 @@ impl GraphsView {
 		}
 	}
 
-	/// Whether the document's angle is Degree.
-	fn degrees(&self) -> bool {
+	/// The document's angle.
+	fn angle(&self) -> AngleMode {
 		self.tab
 			.upgrade()
-			.is_some_and(|t| t.doc.borrow().display_settings().angle == nspire_math::format::AngleMode::Degree)
+			.map_or(AngleMode::Radian, |t| t.doc.borrow().display_settings().angle)
 	}
 
 	/// Fill the range fields with two decimals, as TI shows them (`6.28`, `0.13`), and keep the exact values.
@@ -2594,5 +2606,27 @@ impl GraphsView {
 	/// For tests: the end values and tick labels as shown.
 	pub fn mark_texts(&self) -> Vec<String> {
 		self.end_labels.iter().map(|l| l.label().to_string()).collect()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Body, turn and default range share the document's angle (defects row 78): a quarter turn points up and the
+	/// range ends after one turn in each mode.
+	#[test]
+	fn polar_graphs_use_one_angle_unit() {
+		for (angle, quarter) in [
+			(AngleMode::Radian, std::f64::consts::FRAC_PI_2),
+			(AngleMode::Degree, 90.0),
+			(AngleMode::Gradian, 100.0),
+		] {
+			let (x, y) = polar_point(2.0, quarter, angle);
+			assert!(x.abs() < 1e-12 && (y - 2.0).abs() < 1e-12, "{angle:?}");
+			assert_eq!(default_range(angle)[1], 4.0 * quarter, "{angle:?}");
+		}
+		assert_eq!(default_range(AngleMode::Radian), CURVE_RANGE);
+		assert_eq!(default_range(AngleMode::Degree), [0.0, 360.0, 7.5]);
 	}
 }

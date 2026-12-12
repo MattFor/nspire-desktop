@@ -84,13 +84,11 @@ pub fn locate(kind: Interest, f: &dyn Fn(f64) -> f64, g: Option<&dyn Fn(f64) -> 
 			let x = bisect(&|x| flip(h(x)), x0, x1, a);
 			// Halving towards 0 would end at 1e-60; a point that close to the origin is the origin.
 			let x = if x.abs() < (hi - lo).abs() * 1e-12 { 0.0 } else { x };
-			// A pole or a jump changes sign without passing zero: beside the point the value stays near the size
-			// of a and b (a pole: above it), where a zero's falls far below.
-			let beside = [x.next_down(), x, x.next_up()]
-				.into_iter()
-				.map(|v| flip(h(v)).abs())
-				.fold(0.0, f64::max);
-			if beside <= 1e-3 * a.abs().max(b.abs()) && f(x).is_finite() {
+			// A pole or a jump changes sign without passing zero. A zero's value shrinks towards the point, even
+			// a ninth root's; a jump's stays the same and a pole's grows.
+			let size = |at: [f64; 3]| at.into_iter().map(|v| flip(h(v)).abs()).fold(0.0, f64::max);
+			let e = (d.abs() * 1e-6).max(x.abs() * 1e-12);
+			if size([x.next_down(), x, x.next_up()]) <= 0.5 * size([x - e, x, x + e]) && f(x).is_finite() {
 				return Some(x);
 			}
 		}
@@ -194,6 +192,21 @@ mod tests {
 		let floor = |x: f64| x.floor();
 		let half = |_: f64| 0.5;
 		assert_eq!(locate(Interest::Intersection, &floor, Some(&half), 0.5, 1.5), None);
+		// sign(x) jumps at 0 (TI's sign(0) is ±1); tan has a pole at π/2 and no zero in 1…2.
+		assert_eq!(locate(Interest::Zero, &f64::signum, None, -1.0, 1.0), None);
+		assert_eq!(locate(Interest::Zero, &f64::tan, None, 1.0, 2.0), None);
+		assert_eq!(locate(Interest::Zero, &|x: f64| 1.0 / x, None, -1.0, 1.0), None);
+	}
+
+	/// Zeros steeper than a cube root are still zeros (defects row 79): fifth, seventh and ninth roots of x − 2,
+	/// and tan at π.
+	#[test]
+	fn steep_zeros() {
+		for n in [5, 7, 9] {
+			let root = move |x: f64| (x - 2.0).signum() * (x - 2.0).abs().powf(1.0 / f64::from(n));
+			assert!(near(locate(Interest::Zero, &root, None, 1.5, 2.6), 2.0), "root {n}");
+		}
+		assert!(near(locate(Interest::Zero, &f64::tan, None, 3.0, 3.3), PI));
 		assert_eq!(locate(Interest::Minimum, &|_| 1.0, None, 1.0, 3.0), None, "flat");
 	}
 
