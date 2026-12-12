@@ -197,6 +197,29 @@ fn entry_line_shown_or_hidden_is_saved() {
 	assert_eq!(doc.save().expect("saves"), saved);
 }
 
+/// Trace Step as TI 6.3 wrote it: `−1` for Automatic, else the step (`0.1`).
+#[test]
+fn trace_step_is_saved_as_ti_writes_it() {
+	let mut doc = Document::new(NewApp::Graphs);
+	assert_eq!(graphs(&doc).trace_step, None);
+	assert!(problem_xml(&doc).contains("<gg:trst>\u{2212}1</gg:trst>"));
+	let set = |doc: &mut Document, step| {
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::SetTraceStep(step),
+		})
+	};
+	assert!(set(&mut doc, Some(0.0)).is_err(), "a step must be positive");
+	set(&mut doc, Some(0.1)).expect("set");
+	assert!(problem_xml(&doc).contains("<gg:trst>0.1</gg:trst>"));
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert_eq!(graphs(&back).trace_step, Some(0.1));
+	set(&mut doc, None).expect("set");
+	assert!(problem_xml(&doc).contains("<gg:trst>\u{2212}1</gg:trst>"));
+	doc.undo().expect("undone");
+	assert_eq!(graphs(&doc).trace_step, Some(0.1));
+}
+
 #[test]
 fn entry_line_is_set_outside_the_undo_journal() {
 	let mut doc = Document::new(NewApp::Graphs);

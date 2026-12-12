@@ -1,4 +1,4 @@
-//! Graphs ▸ Window / Zoom ▸ Window Settings...: TI's six fields; the window is one undo step.
+//! Graphs ▸ Window / Zoom ▸ Window Settings... (TI's six fields) and Trace ▸ Trace Step...; each is one undo step.
 
 use gtk::prelude::*;
 use nspire_doc::apps::{Window, ti_number};
@@ -68,13 +68,71 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 				view.set_window(win);
 				super::dialogs::close_window(b);
 			}
+			// The dialog stays open for a correction.
 			None => {
 				if let Some(p) = b.root().and_downcast::<gtk::Window>() {
 					super::dialogs::show_error(&p, "Invalid value(s).  Minimums must be smaller than maximums".into());
 				}
 			}
 		}
-		super::dialogs::close_window(b);
+	});
+	cancel.connect_clicked(super::dialogs::close_window);
+	super::dialogs::add_escape(&dlg);
+	dlg.present();
+}
+
+/// Trace ▸ Trace Step...: `Automatic` or a positive step in x, as in TI.
+// ponytail: TI's field has a drop-down that offers Automatic; here it is typed (or the field left empty).
+pub fn trace_step(view: &GraphsView, parent: &gtk::Window) {
+	let dlg = gtk::Window::builder()
+		.title("Trace Step")
+		.transient_for(parent)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let text = view.trace_step().map_or_else(|| "Automatic".to_owned(), ti_number);
+	let entry = gtk::Entry::builder().text(text).activates_default(true).build();
+	entry.set_widget_name("trace-step");
+	entry.update_property(&[gtk::accessible::Property::Label("Trace Step")]);
+	let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+	row.append(&gtk::Label::new(Some("Trace Step:")));
+	row.append(&entry);
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_homogeneous(true);
+	bar.set_halign(gtk::Align::End);
+	bar.append(&ok);
+	bar.append(&cancel);
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&row);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.set_default_widget(Some(&ok));
+	let view = view.clone();
+	ok.connect_clicked(move |b| {
+		let t = entry.text();
+		let step = if t.trim().is_empty() || t.trim().eq_ignore_ascii_case("automatic") {
+			Some(None)
+		} else {
+			number(&t).filter(|s| s.is_finite() && *s > 0.0).map(Some)
+		};
+		match step {
+			Some(step) => {
+				view.set_trace_step(step);
+				super::dialogs::close_window(b);
+			}
+			// ponytail: TI's message for a bad step was not observed.
+			None => {
+				if let Some(p) = b.root().and_downcast::<gtk::Window>() {
+					super::dialogs::show_error(&p, "Invalid input".into());
+				}
+			}
+		}
 	});
 	cancel.connect_clicked(super::dialogs::close_window);
 	super::dialogs::add_escape(&dlg);

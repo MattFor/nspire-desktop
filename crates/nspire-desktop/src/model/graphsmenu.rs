@@ -71,7 +71,7 @@ pub const MENU: &[Item] = &[
 		&[
 			Insert("Graph Trace", "graph-trace"),
 			Off("Trace All"),
-			Off("Trace Step..."),
+			Insert("Trace Step...", "trace-step"),
 			Sub(
 				"Path Plot",
 				&[Off("Function"), Off("Parametric"), Off("Polar"), Off("Path Setup...")],

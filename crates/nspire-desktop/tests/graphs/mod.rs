@@ -238,6 +238,46 @@ fn trace(c: &Ctx) -> Result<(), String> {
 	shows("f1: ( 10.2 , \u{2212}0.6999 )")?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("trace ended", || v.trace_text().is_none())?;
+	// Trace Step 0.5: one undo step, saved as trst; Right goes on by 0.5.
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"trace-step".to_variant()))
+		.map_err(|e| e.to_string())?;
+	let (dlg, text) = c.h.dialog("Trace Step", 10)?;
+	let field = super::find_named(dlg.upcast_ref(), "trace-step")
+		.and_then(|w| w.downcast::<gtk::Entry>().ok())
+		.ok_or("no trace-step field")?;
+	check(text.contains("Trace Step:") && field.text() == "Automatic", || {
+		text.clone()
+	})?;
+	field.set_text("0");
+	super::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.h.answer("Error", "OK")?;
+	field.set_text("0.5");
+	super::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.wait("trace step set", || v.trace_step() == Some(0.5))?;
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"graph-trace".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.wait("trace again", || v.trace_text().is_some())?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "4"])?;
+	c.wait("x= entry", || v.trace_entry.is_visible())?;
+	c.h.xdotool(&["key", "Return"])?;
+	shows("f1: ( 4 , \u{2212}0.7568 )")?;
+	c.h.xdotool(&["key", "Right"])?;
+	shows("f1: ( 4.5 , \u{2212}0.9775 )")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("trace ended", || v.trace_text().is_none())?;
+	// The undo builds the page's views again.
+	w.activate("undo");
+	c.wait("trace step undone", || {
+		tab(c)
+			.ok()
+			.and_then(|t| t.graphs_view())
+			.is_some_and(|v| v.trace_step().is_none())
+	})?;
 	// A read-only document cannot hide a graph: the box is insensitive.
 	tab(c)?.apply(Edit::SetSetting {
 		name: "readOnlyMode".into(),

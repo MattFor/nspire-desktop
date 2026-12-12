@@ -49,6 +49,8 @@ pub struct Graphs {
 	pub measures: Vec<Measure>,
 	/// Parametric and polar graphs.
 	pub curves: Vec<ParamGraph>,
+	/// Trace Step (`gg:fig/gg:trst`); `None` is Automatic, which TI writes as −1.
+	pub trace_step: Option<f64>,
 }
 
 /// A parametric (`graphp`, `x1(t)` and `y1(t)`) or polar (`graphpol`, `r1(θ)`) graph.
@@ -161,6 +163,8 @@ pub enum GraphsEdit {
 	SetWindow(Window),
 	/// Shows or hides the entry line (`ToolGrapher/vis`).
 	SetEntryLine(bool),
+	/// Trace Step: a positive step in x, or `None` for Automatic.
+	SetTraceStep(Option<f64>),
 	/// Adds a point Analyze Graph found, with its coordinates below right of it.
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
@@ -331,7 +335,12 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let page = Page::new(window, surface);
 	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
 	let curves = objs.map(|o| curves_of(o, ns)).unwrap_or_default();
+	let trace_step = fig
+		.and_then(|f| ns.text(f, "trst"))
+		.and_then(|t| parse_number(&t))
+		.filter(|s| *s > 0.0);
 	Graphs {
+		trace_step,
 		points,
 		measures,
 		curves,
@@ -963,6 +972,16 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 				.and_then(|t| child_mut(t, ns, "ToolGrapher"))
 				.ok_or_else(|| structure("Graphs page without gg:tool/gg:ToolGrapher"))?;
 			set_child_text(tool, ns, "vis", if shown { "1" } else { "0" }, &[]);
+			Ok(())
+		}
+		GraphsEdit::SetTraceStep(step) => {
+			if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
+				return Err(invalid("the trace step must be a positive number"));
+			}
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			let fig = child_mut(w, ns, "fig").ok_or_else(|| structure("Graphs page without gg:fig"))?;
+			let text = step.map_or_else(|| "\u{2212}1".to_owned(), ti_number);
+			set_child_text(fig, ns, "trst", &text, &["mode"]);
 			Ok(())
 		}
 		GraphsEdit::AddPoint(point) => {

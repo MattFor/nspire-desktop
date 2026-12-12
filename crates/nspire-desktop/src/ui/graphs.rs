@@ -184,6 +184,8 @@ pub struct Inner {
 	kind: Cell<EntryKind>,
 	/// Parametric and polar graphs.
 	params: RefCell<Vec<ParamCurve>>,
+	/// Trace Step; `None` is Automatic.
+	trace_step: Cell<Option<f64>>,
 	/// Shows or hides the function in the entry line.
 	pub check: gtk::CheckButton,
 	/// `f1(x)=`.
@@ -469,6 +471,7 @@ impl GraphsView {
 			entry2,
 			kind: Cell::new(EntryKind::Function),
 			params: RefCell::new(Vec::new()),
+			trace_step: Cell::new(None),
 			check,
 			prompt,
 			entry,
@@ -667,6 +670,7 @@ impl GraphsView {
 			})
 			.collect();
 		*self.params.borrow_mut() = params;
+		self.trace_step.set(graphs.trace_step);
 		for (_, l) in self.points.take() {
 			self.marks.remove(&l);
 		}
@@ -1414,7 +1418,7 @@ impl GraphsView {
 			return;
 		};
 		let w = self.window.get();
-		let step = trace_step(&w);
+		let step = self.trace_step.get().unwrap_or_else(|| trace_step(&w));
 		self.show_entry(false, true);
 		self.trace_on(i, ((w.xmin + w.xmax) / 2.0 / step).round() * step);
 	}
@@ -1477,7 +1481,7 @@ impl GraphsView {
 			return false;
 		};
 		let w = self.window.get();
-		let step = trace_step(&w);
+		let step = self.trace_step.get().unwrap_or_else(|| trace_step(&w));
 		let next = |delta: isize| {
 			let list = self.traceable();
 			let at = list.iter().position(|&j| j == i).unwrap_or(0);
@@ -1818,6 +1822,25 @@ impl GraphsView {
 		}
 	}
 
+	/// Trace Step; `None` is Automatic.
+	pub fn trace_step(&self) -> Option<f64> {
+		self.trace_step.get()
+	}
+
+	/// Set Trace Step as one undo step.
+	pub fn set_trace_step(&self, step: Option<f64>) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let edit = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetTraceStep(step),
+		};
+		if tab.apply_from(edit, Some(self.pane)) {
+			self.trace_step.set(step);
+		}
+	}
+
 	/// For tests: whether Hide/Show is on.
 	pub fn hide_show(&self) -> bool {
 		self.tool.get() == Tool::HideShow
@@ -1992,6 +2015,11 @@ impl GraphsView {
 			}
 			"parametric" => self.start_curve(EntryKind::Parametric),
 			"polar" => self.start_curve(EntryKind::Polar),
+			"trace-step" => {
+				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+					super::graphwindow::trace_step(self, w.win.upcast_ref());
+				}
+			}
 			"window-settings" => {
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
 					super::graphwindow::show(self, w.win.upcast_ref());
