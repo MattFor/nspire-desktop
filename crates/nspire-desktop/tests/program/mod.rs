@@ -236,6 +236,20 @@ pub fn editor_program_keys(c: &Ctx) -> Result<(), String> {
 		_ => None,
 	};
 	check(saved.is_some_and(|s| s.len() > 1500), || "saved whole".into())?;
+	// Fractions and lists are saved as TI's templates and read back as linear text.
+	calc_type(c, "Disp 1/3,{1,2}", false)?;
+	let shown = calc_output(&t);
+	check(shown == ["1/3\u{2009}{1,2}"], || format!("{shown:?}"))?;
+	let saved = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Calculator(c)) => c.entries.last().and_then(|e| e.output.clone()),
+		_ => None,
+	};
+	check(
+		saved
+			.as_deref()
+			.is_some_and(|s| s.contains("0fraction") && s.contains("0list")),
+		|| format!("{saved:?}"),
+	)?;
 	c.h.pump(300);
 	c.h.shot("66-program-long-line.png")?;
 	entry.set_text("Text mid(string(2^20000),1,5000)");

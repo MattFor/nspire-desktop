@@ -2486,7 +2486,8 @@ the program under the new name and deletes the old variable. Its refusals: `"Ren
 its own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or
 `Text` (`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1 (session S3); an entry
 that mixes echoes with `Disp` lines keeps them right-aligned in the app (TI's rule not observed). The lines are
-saved with the entry, so the history shows them again when the document opens; the app writes them in TI's form.
+saved with the entry, so the history shows them again when the document opens; the app writes them in TI's form,
+fractions and lists as TI's `0fraction` and `0list` templates (session S3).
 An error opens an
 in-page dialog `Error` with the message and TI's explanation (buttons `View`, `Edit`, `Cancel` for an error in a
 called program).

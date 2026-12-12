@@ -3,7 +3,7 @@
 //! the items of a line one thin space (U+2009) apart.
 
 use crate::run::{MAX_VALUE, size};
-use nspire_math::{MathNode, to_linear};
+use nspire_math::{BinaryOp, MathNode, to_linear};
 use std::collections::VecDeque;
 
 /// The lines one history entry keeps, the newest (defect row 48: TI's own cap is not known).
@@ -145,15 +145,7 @@ pub fn output_tree(lines: &[Vec<MathNode>], left: bool) -> Option<String> {
 				v => {
 					word_leaf(&mut body, &mut refs, &word, false);
 					word.clear();
-					// ponytail: the value is written as linear text, which TI parses on load; templates (fractions)
-					// would need nspire_math::r2d with TI's format attributes.
-					let text = to_linear(v);
-					refs += 2;
-					body.push_str(&format!(
-						r#"<node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="{}">{}</leaf></node>"#,
-						text.chars().count(),
-						escape(&text)
-					));
+					body.push_str(&value_row(v, &mut refs));
 				}
 			}
 		}
@@ -164,6 +156,71 @@ pub fn output_tree(lines: &[Vec<MathNode>], left: bool) -> Option<String> {
 	Some(format!(
 		r#"<r2dtotree version="1"><formatManager tableSize="1" capacity="10"><formatEntry entryIndex="0" entryID="0" entryRefCnt="{refs}" tc="1" fc="268435199" fs="11" fst="0" cc="0" fest="0" feun="0" fesub="0" fesup="0" fn0="TI-Nspire"></formatEntry></formatManager><node name="1doc">{body}</node></r2dtotree>"#
 	))
+}
+
+/// A value of a line as TI saves it: fractions and lists as its `0fraction` and `0list` templates (session S3), the
+/// rest as linear text, which TI reads on load.
+fn value_row(v: &MathNode, refs: &mut usize) -> String {
+	let template = match v {
+		MathNode::Binary { op: BinaryOp::Div, .. } | MathNode::List(_) => formatted(&nspire_math::r2d::to_xml(v)),
+		_ => None,
+	};
+	if let Some((row, n)) = template {
+		*refs += n;
+		return row;
+	}
+	let text = to_linear(v);
+	*refs += 2;
+	format!(
+		r#"<node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="{}">{}</leaf></node>"#,
+		text.chars().count(),
+		escape(&text)
+	)
+}
+
+/// An r2d row with TI's format attributes (`id0` on every element, `np` and `pp0` on text, `flags="16"` on the
+/// row) and the number of elements; `None` for what TI's saved trees did not show: other leaves (`0paren`) and the
+/// encoder's escapes beyond `&<>`.
+fn formatted(row: &str) -> Option<(String, usize)> {
+	let mut out = String::with_capacity(row.len() * 2);
+	let mut n = 0;
+	let mut rest = row;
+	while let Some(at) = rest.find('<') {
+		out.push_str(&rest[..at]);
+		rest = &rest[at..];
+		if let Some(r) = rest.strip_prefix(r#"<leaf name="0text"/>"#) {
+			out.push_str(r#"<leaf name="0text" np="1" id0="0" pp0="0"/>"#);
+			rest = r;
+		} else if let Some(r) = rest.strip_prefix(r#"<leaf name="0text">"#) {
+			let end = r.find("</leaf>")?;
+			let text = &r[..end];
+			if text.contains(['\\', '"']) || text.contains("&quot;") || text.contains("&#") {
+				return None;
+			}
+			let chars = text
+				.replace("&lt;", "<")
+				.replace("&gt;", ">")
+				.replace("&amp;", "&")
+				.chars()
+				.count();
+			out.push_str(&format!(
+				r#"<leaf name="0text" np="1" id0="0" pp0="{chars}">{text}</leaf>"#
+			));
+			rest = &r[end + "</leaf>".len()..];
+		} else if let Some(r) = rest.strip_prefix(r#"<node name=""#) {
+			let end = r.find("\">")?;
+			let flags = if n == 0 { r#" flags="16""# } else { "" };
+			out.push_str(&format!(r#"<node name="{}"{flags} id0="0">"#, &r[..end]));
+			rest = &r[end + 2..];
+		} else {
+			rest = rest.strip_prefix("</node>")?;
+			out.push_str("</node>");
+			continue;
+		}
+		n += 1;
+	}
+	out.push_str(rest);
+	Some((out, n))
 }
 
 fn to_text(v: &MathNode) -> String {
@@ -199,24 +256,63 @@ pub fn output_lines(tree: &str) -> Vec<String> {
 		.iter()
 		.map(|para| {
 			let mut text = String::new();
-			let mut tag = false;
-			for c in para.chars() {
-				match c {
-					'<' => tag = true,
-					'>' => tag = false,
-					c if !tag => text.push(c),
-					_ => {}
+			let mut rest = *para;
+			// A value with a template (TI's 1/3, {1,2}) reads as linear text; plain values as they are.
+			while let Some(at) = rest.find(r#"<node name="0el""#) {
+				text.push_str(&plain(&rest[..at]));
+				let row = &rest[at..at + row_len(&rest[at..])];
+				let nested = row[1..].contains("<node");
+				match nspire_math::r2d::from_xml(row) {
+					Ok(Some(n)) if nested => text.push_str(&to_linear(&n)),
+					_ => text.push_str(&plain(row)),
 				}
+				rest = &rest[at + row.len()..];
 			}
-			let text = text
-				.replace("&lt;", "<")
-				.replace("&gt;", ">")
-				.replace("&quot;", "\"")
-				.replace("&apos;", "'")
-				.replace("&amp;", "&");
+			text.push_str(&plain(rest));
 			cut(&text, LINE_CHARS).into_owned()
 		})
 		.collect()
+}
+
+/// The text of XML without its tags.
+fn plain(xml: &str) -> String {
+	let mut text = String::new();
+	let mut tag = false;
+	for c in xml.chars() {
+		match c {
+			'<' => tag = true,
+			'>' => tag = false,
+			c if !tag => text.push(c),
+			_ => {}
+		}
+	}
+	text.replace("&lt;", "<")
+		.replace("&gt;", ">")
+		.replace("&quot;", "\"")
+		.replace("&apos;", "'")
+		.replace("&amp;", "&")
+}
+
+/// Bytes of the `<node>` element `xml` starts with, its end tag included; all of `xml` when it is not closed.
+fn row_len(xml: &str) -> usize {
+	let mut depth = 0usize;
+	let mut at = 0;
+	while let Some(i) = xml[at..].find('<') {
+		at += i;
+		if xml[at..].starts_with("</node>") {
+			depth = depth.saturating_sub(1);
+			at += "</node>".len();
+			if depth == 0 {
+				return at;
+			}
+		} else {
+			if xml[at..].starts_with("<node") && !xml[at..].split('>').next().is_some_and(|t| t.ends_with('/')) {
+				depth += 1;
+			}
+			at += 1;
+		}
+	}
+	xml.len()
 }
 
 #[cfg(test)]
@@ -240,6 +336,29 @@ mod tests {
 		);
 		assert_eq!(output_lines(&t), ["5\u{2009}a<b"]);
 		assert_eq!(output_tree(&[], false), None);
+	}
+
+	#[test]
+	fn writes_templates_as_ti_does() {
+		// `Disp 1/3,0.5,x+1,{1,2}` as TI 6.3 saved it (session S3), the thin spaces written as escapes here.
+		let ti = r#"<r2dtotree version="1"><formatManager tableSize="1" capacity="10"><formatEntry entryIndex="0" entryID="0" entryRefCnt="24" tc="1" fc="268435199" fs="11" fst="0" cc="0" fest="0" feun="0" fesub="0" fesup="0" fn0="TI-Nspire"></formatEntry></formatManager><node name="1doc"><node name="1para"><node name="1rtline"><leaf name="1word" np="1" id0="0" pp0="0"/><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="0"/><node name="0fraction" id0="0">((<node name="0el" id0="0"><leaf name="0text" np="1" id0="0" pp0="1">1</leaf></node>)/(<node name="0el" id0="0"><leaf name="0text" np="1" id0="0" pp0="1">3</leaf></node>))</node><leaf name="0text" np="1" id0="0" pp0="0"/></node><leaf name="1word" np="1" id0="0" pp0="1">THIN</leaf><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="3">0.5</leaf></node><leaf name="1word" np="1" id0="0" pp0="1">THIN</leaf><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="3">x+1</leaf></node><leaf name="1word" np="1" id0="0" pp0="1">THIN</leaf><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="0"/><node name="0list" id0="0">{<node name="0el" id0="0"><leaf name="0text" np="1" id0="0" pp0="3">1,2</leaf></node>}</node><leaf name="0text" np="1" id0="0" pp0="0"/></node><leaf name="1word" np="1" id0="0" pp0="0"><cursor index="0"/></leaf></node></node></node></r2dtotree>"#
+			.replace("THIN", "\u{2009}");
+		let p = |s| nspire_math::parse(s).unwrap();
+		let line = vec![
+			MathNode::binary(BinaryOp::Div, MathNode::int(1), MathNode::int(3)),
+			p("0.5"),
+			p("x+1"),
+			MathNode::List(vec![MathNode::int(1), MathNode::int(2)]),
+		];
+		assert_eq!(output_tree(&[line], false), Some(ti.clone()));
+		assert_eq!(output_lines(&ti), ["1/3\u{2009}0.5\u{2009}x+1\u{2009}{1,2}"]);
+		// A fraction with a bracket is written as linear text.
+		let t = output_tree(&[vec![p("sin(x)/2")]], false).unwrap();
+		assert!(
+			t.contains(r#"pp0="8">sin(x)/2</leaf>"#) && !t.contains("0fraction"),
+			"{t}"
+		);
+		assert_eq!(output_lines(&t), ["sin(x)/2"]);
 	}
 
 	#[test]
