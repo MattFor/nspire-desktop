@@ -2,7 +2,7 @@
 //! and opens it here; Edit Script opens the active Lua page. The window edits the script's text; File ▸ Set
 //! Script stores it in the document. Running scripts is not built yet, so Debug and the tool panels are grey.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -112,7 +112,15 @@ pub struct Inner {
 	/// The text the document holds.
 	saved: RefCell<String>,
 	tab: WeakTab,
-	pane: PaneId,
+	/// Where the page was last seen; pages inserted, deleted or moved since shift it.
+	pane: Cell<PaneId>,
+	/// The page's `sc:guid`; pages without one are found by the text the document holds.
+	guid: Option<String>,
+}
+
+/// Script text compared as the document stores it.
+fn stored_form(s: &str) -> String {
+	s.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 impl std::ops::Deref for ScriptEditor {
@@ -140,12 +148,52 @@ impl ScriptEditor {
 			.set_title(Some(&format!("Script Editor - {}", self.title.borrow())));
 	}
 
+	/// The editor's page now: the same GUID, or without one the same stored text, at the last place first. `None`
+	/// when it is gone or two pages match.
+	fn locate(&self, tab: &DocTab) -> Option<PaneId> {
+		let doc = tab.doc.borrow();
+		let saved = stored_form(&self.saved.borrow());
+		let ours = |p: nspire_doc::PaneRef| match p.app() {
+			Ok(App::Lua(s)) => match &self.guid {
+				Some(g) => s.guid.as_ref() == Some(g),
+				None => s.guid.is_none() && stored_form(&s.source) == saved,
+			},
+			_ => false,
+		};
+		let last = self.pane.get();
+		if doc.pane(last).is_ok_and(ours) {
+			return Some(last);
+		}
+		let mut found = Vec::new();
+		for problem in doc.problems() {
+			for page in problem.pages() {
+				found.extend(page.panes().filter(|p| ours(*p)).map(|p| p.id()));
+			}
+		}
+		let [one] = found[..] else { return None };
+		self.pane.set(one);
+		Some(one)
+	}
+
+	/// The page for an edit, or a message when it is gone.
+	fn target(&self, tab: &DocTab) -> Option<PaneId> {
+		let pane = self.locate(tab);
+		if pane.is_none() {
+			let win = self.win.clone();
+			glib::spawn_future_local(async move {
+				dialogs::error(&win, "The page of this script is no longer in the document.").await
+			});
+		}
+		pane
+	}
+
 	/// File ▸ Set Script: stores the text in the page.
 	pub fn set_script(&self) -> bool {
 		let Some(tab) = self.tab.upgrade() else { return false };
+		let Some(pane) = self.target(&tab) else { return false };
 		let text = self.text();
 		let ok = tab.apply(Edit::Lua {
-			pane: self.pane,
+			pane,
 			edit: LuaEdit::SetSource(text.clone()),
 		});
 		if ok {
@@ -161,8 +209,9 @@ impl ScriptEditor {
 		let Some(title) = ask_title(&self.win, &current).await else {
 			return;
 		};
+		let Some(pane) = self.target(&tab) else { return };
 		if tab.apply(Edit::Lua {
-			pane: self.pane,
+			pane,
 			edit: LuaEdit::SetTitle(title.clone()),
 		}) {
 			*self.title.borrow_mut() = title;
@@ -286,7 +335,8 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 		title: RefCell::new(script.title.clone().unwrap_or_default()),
 		saved: RefCell::new(script.source.clone()),
 		tab: tab.downgrade(),
-		pane,
+		pane: Cell::new(pane),
+		guid: script.guid.clone(),
 	}));
 	ed.retitle();
 	let group = gio::SimpleActionGroup::new();
@@ -319,9 +369,10 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 		"focus-script",
 		Box::new(|e| {
 			if let Some(t) = e.tab.upgrade() {
+				let Some(pane) = e.target(&t) else { return };
 				t.go_to(nspire_doc::PageId {
-					problem: e.pane.problem,
-					page: e.pane.page,
+					problem: pane.problem,
+					page: pane.page,
 				});
 				if let Some(w) = t.window() {
 					w.win.present();

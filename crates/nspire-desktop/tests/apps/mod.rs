@@ -436,6 +436,31 @@ pub fn editor_script(c: &Ctx) -> Result<(), String> {
 		b.text(&b.start_iter(), &b.end_iter(), false).contains("drawString"),
 		|| "text not loaded".into(),
 	)?;
+	// A page put in front moves the script's page; Set Script still finds it.
+	check(
+		t.apply(nspire_doc::Edit::AddPage {
+			at: nspire_doc::PageId { problem: 0, page: 0 },
+			app: None,
+		}),
+		|| "page not added".into(),
+	)?;
+	b.insert(&mut b.end_iter(), "-- moved\n");
+	gtk::prelude::WidgetExt::activate_action(&ed, "script.set-script", None).map_err(|e| e.to_string())?;
+	let moved = match t
+		.doc
+		.borrow()
+		.pane(PaneId {
+			problem: 0,
+			page: 1,
+			pane: 0,
+		})
+		.and_then(|p| p.app())
+	{
+		Ok(App::Lua(s)) => s.source,
+		other => return Err(format!("{other:?}")),
+	};
+	check(moved.contains("-- moved"), || moved.clone())?;
+	drop((tv, b));
 	ed.close();
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
@@ -476,7 +501,10 @@ pub fn editor_widget(c: &Ctx) -> Result<(), String> {
 		.map_err(|e| e.to_string())?;
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let file = dir.join("zzclock.tns");
-	std::fs::write(&file, widget.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let bytes = widget.save().map_err(|e| e.to_string())?;
+	std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
+	let second = dir.join("zzdial.tns");
+	std::fs::write(&second, &bytes).map_err(|e| e.to_string())?;
 	let w = &c.w;
 	let open = w.document_titles().len();
 	w.activate("new");
@@ -486,10 +514,12 @@ pub fn editor_widget(c: &Ctx) -> Result<(), String> {
 	let before = pages();
 	w.activate("insert-widget");
 	let (_, text) = c.h.dialog("Widgets", 20)?;
-	check(text.contains("zzclock"), || text.clone())?;
+	check(text.contains("zzclock") && text.contains("zzdial"), || text.clone())?;
 	c.h.shot("widget-dialog.png")?;
 	c.h.answer("Widgets", "Add")?;
-	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+	for f in [&file, &second] {
+		std::fs::remove_file(f).map_err(|e| e.to_string())?;
+	}
 	c.wait("widget page", || pages() == before + 1)?;
 	let added = match t
 		.doc

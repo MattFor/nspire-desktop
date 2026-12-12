@@ -69,6 +69,7 @@ pub async fn insert_widget(tab: DocTab) {
 			.default_height(320)
 			.build();
 		let rows = gtk::ListBox::new();
+		rows.add_css_class("widget-list");
 		rows.update_property(&[gtk::accessible::Property::Label("Widgets")]);
 		for (name, _) in &widgets {
 			let l = gtk::Label::new(Some(name));
