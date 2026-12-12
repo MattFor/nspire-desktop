@@ -20,6 +20,10 @@ pub trait Io {
 	fn request(&mut self, prompt: &str, string: bool) -> Option<String>;
 	/// `Text`: shows the message and waits for OK.
 	fn text(&mut self, prompt: &str);
+	/// The echo of a `Request` (prompt and answer) or `Text` in the history: see [`crate::Shown::push_echo`].
+	fn echo(&mut self, words: &[String]) {
+		self.disp(&[MathNode::Str(words.concat())]);
+	}
 	/// `DispAt`: the values on `line` (1 to 8) of this run's output, in place of what was there.
 	fn disp_at(&mut self, line: usize, values: &[MathNode]) {
 		let _ = line;
@@ -873,7 +877,7 @@ impl<'a> Interpreter<'a> {
 				self.io.text(&prompt);
 				self.broken()?;
 				if self.shows(f, flag.as_ref())? {
-					self.io.disp(&[MathNode::Str(prompt)]);
+					self.io.echo(&[prompt]);
 				}
 			}
 			Op::Fail(e) => return Err(e.clone().into()),
@@ -947,7 +951,7 @@ impl<'a> Interpreter<'a> {
 			if shows {
 				// TI 6.3 shows `Width 7` (session S3); the guide's `Request "Radius: ",r` shows `Radius: 6/2`.
 				let gap = if prompt.ends_with(char::is_whitespace) { "" } else { " " };
-				self.io.disp(&[MathNode::Str(format!("{prompt}{gap}{text}"))]);
+				self.io.echo(&[format!("{prompt}{gap}"), text.clone()]);
 			}
 		}
 		if let Some(s) = status {

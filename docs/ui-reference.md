@@ -2433,8 +2433,11 @@ gives `If ▮ Then`, an empty line, `Else`, an empty line, `EndIf`; `For...EndFo
 `EndFor`; `Try...Else...EndTry` gives `Try`, `▮`, `Else`, an empty line, `EndTry`. The app has Hub and Draw off.
 
 **Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of
-its own, right-aligned and not italic, above the entry's result `Done`. The lines are saved with the entry, so
-the history shows them again when the document opens; the app writes them in TI's form. An error opens an
+its own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or
+`Text` (`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1 (session S3); an entry
+that mixes echoes with `Disp` lines keeps them right-aligned in the app (TI's rule not observed). The lines are
+saved with the entry, so the history shows them again when the document opens; the app writes them in TI's form.
+An error opens an
 in-page dialog `Error` with the message and TI's explanation (buttons `View`, `Edit`, `Cancel` for an error in a
 called program).
 

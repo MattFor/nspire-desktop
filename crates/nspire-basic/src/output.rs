@@ -29,6 +29,8 @@ pub struct Shown {
 	bytes: usize,
 	/// Lines dropped from the front, so `DispAt` still finds its line.
 	dropped: usize,
+	/// A `Disp` or `DispAt` line was shown: the lines stay right-aligned.
+	plain: bool,
 }
 
 fn bytes(values: &[MathNode]) -> usize {
@@ -38,6 +40,40 @@ fn bytes(values: &[MathNode]) -> usize {
 impl Shown {
 	/// Adds a line and drops the oldest past the caps.
 	pub fn push(&mut self, values: &[MathNode]) {
+		self.make_plain();
+		self.add(values);
+	}
+
+	/// Adds the echo of a `Request` or `Text`: TI saves its words as they are, with no thin space between them.
+	pub fn push_echo(&mut self, words: &[String]) {
+		let line: Vec<MathNode> = match self.plain {
+			true => vec![MathNode::Str(words.concat())],
+			false => words.iter().cloned().map(MathNode::Str).collect(),
+		};
+		self.add(&line);
+	}
+
+	/// Once a `Disp` line comes, the lines are written right-aligned with thin spaces between items: each echo kept
+	/// so far becomes one string, so `Width 7` gains no thin space.
+	fn make_plain(&mut self) {
+		if std::mem::replace(&mut self.plain, true) {
+			return;
+		}
+		for (line, _) in &mut self.lines {
+			if line.len() > 1 {
+				let text: String = line.iter().map(to_text).collect();
+				*line = vec![MathNode::Str(text)];
+			}
+		}
+	}
+
+	/// Whether the lines are left-aligned, as TI shows and saves (`sp:left` 1) the echoes of `Request` and `Text`
+	/// (session S3). TI's rule for echoes mixed with `Disp` lines is not known: the app keeps those right-aligned.
+	pub fn left(&self) -> bool {
+		!self.plain && !self.lines.is_empty()
+	}
+
+	fn add(&mut self, values: &[MathNode]) {
 		let n = bytes(values);
 		self.lines.push_back((values.to_vec(), n));
 		self.bytes += n;
@@ -47,12 +83,13 @@ impl Shown {
 	/// `DispAt`: the line at `line` (from 1) of the run's output, after empty lines when the output is shorter
 	/// (TI's reference guide: line 1 is the first line after the command).
 	pub fn set(&mut self, line: usize, values: &[MathNode]) {
+		self.make_plain();
 		// ponytail: a line already dropped past the caps is not shown again.
 		let Some(i) = line.saturating_sub(1).checked_sub(self.dropped) else {
 			return;
 		};
 		while self.lines.len() < i {
-			self.push(&[]);
+			self.add(&[]);
 		}
 		let n = bytes(values);
 		match self.lines.get_mut(i) {
@@ -61,7 +98,7 @@ impl Shown {
 				*slot = (values.to_vec(), n);
 				self.trim();
 			}
-			None => self.push(values),
+			None => self.add(values),
 		}
 	}
 
@@ -80,8 +117,9 @@ impl Shown {
 	}
 }
 
-/// TI's r2dtotree for the lines an entry showed; `None` when it showed none.
-pub fn output_tree(lines: &[Vec<MathNode>]) -> Option<String> {
+/// TI's r2dtotree for the lines an entry showed; `None` when it showed none. `left` lines (echoes, see
+/// [`Shown::left`]) are words written as they are, without thin spaces.
+pub fn output_tree(lines: &[Vec<MathNode>], left: bool) -> Option<String> {
 	if lines.is_empty() {
 		return None;
 	}
@@ -92,6 +130,13 @@ pub fn output_tree(lines: &[Vec<MathNode>]) -> Option<String> {
 		body.push_str(r#"<node name="1para"><node name="1rtline">"#);
 		let mut word = String::new();
 		for (j, item) in line.iter().enumerate() {
+			if left {
+				if j > 0 {
+					word_leaf(&mut body, &mut refs, &word, false);
+				}
+				word = to_text(item);
+				continue;
+			}
 			if j > 0 {
 				word.push('\u{2009}');
 			}
@@ -119,6 +164,13 @@ pub fn output_tree(lines: &[Vec<MathNode>]) -> Option<String> {
 	Some(format!(
 		r#"<r2dtotree version="1"><formatManager tableSize="1" capacity="10"><formatEntry entryIndex="0" entryID="0" entryRefCnt="{refs}" tc="1" fc="268435199" fs="11" fst="0" cc="0" fest="0" feun="0" fesub="0" fesup="0" fn0="TI-Nspire"></formatEntry></formatManager><node name="1doc">{body}</node></r2dtotree>"#
 	))
+}
+
+fn to_text(v: &MathNode) -> String {
+	match v {
+		MathNode::Str(s) => s.clone(),
+		v => to_linear(v),
+	}
 }
 
 fn word_leaf(out: &mut String, refs: &mut usize, text: &str, caret: bool) {
@@ -178,16 +230,46 @@ mod tests {
 		// TI puts a thin space between the items of a line.
 		let ti = ti.replace("k= ", "k=\u{2009}");
 		let k = |n| vec![MathNode::Str("k=".into()), MathNode::int(n)];
-		assert_eq!(output_tree(&[k(1), k(2)]), Some(ti.clone()));
+		assert_eq!(output_tree(&[k(1), k(2)], false), Some(ti.clone()));
 		assert_eq!(output_lines(&ti), ["k=\u{2009}1", "k=\u{2009}2"]);
 		// `Disp 5,"a"`: TI writes an empty word first and the count 5.
-		let t = output_tree(&[vec![MathNode::int(5), MathNode::Str("a<b".into())]]).unwrap();
+		let t = output_tree(&[vec![MathNode::int(5), MathNode::Str("a<b".into())]], false).unwrap();
 		assert!(
 			t.contains(r#"entryRefCnt="5""#) && t.contains("pp0=\"4\">\u{2009}a&lt;b<cursor"),
 			"{t}"
 		);
 		assert_eq!(output_lines(&t), ["5\u{2009}a<b"]);
-		assert_eq!(output_tree(&[]), None);
+		assert_eq!(output_tree(&[], false), None);
+	}
+
+	#[test]
+	fn writes_echoes_as_ti_does() {
+		// `Request "Width",wd` answered 7 and `Text "hi"`, as TI 6.3 saved them (session S3, `sp:left` 1).
+		let head = |refs| {
+			format!(
+				r#"<r2dtotree version="1"><formatManager tableSize="1" capacity="10"><formatEntry entryIndex="0" entryID="0" entryRefCnt="{refs}" tc="1" fc="268435199" fs="11" fst="0" cc="0" fest="0" feun="0" fesub="0" fesup="0" fn0="TI-Nspire"></formatEntry></formatManager><node name="1doc"><node name="1para"><node name="1rtline">"#
+			)
+		};
+		let end = "</node></node></node></r2dtotree>";
+		let width = head(3)
+			+ r#"<leaf name="1word" np="1" id0="0" pp0="6">Width </leaf><leaf name="1word" np="1" id0="0" pp0="1">7<cursor index="0"/></leaf>"#
+			+ end;
+		let hi = head(2) + r#"<leaf name="1word" np="1" id0="0" pp0="2">hi<cursor index="0"/></leaf>"# + end;
+		let mut s = Shown::default();
+		s.push_echo(&["Width ".into(), "7".into()]);
+		assert!(s.left());
+		assert_eq!(output_tree(&s.into_lines(), true), Some(width));
+		let mut s = Shown::default();
+		s.push_echo(&["hi".into()]);
+		assert_eq!(output_tree(&s.into_lines(), true), Some(hi));
+		// Echoes mixed with Disp lines stay right-aligned (TI's rule is not known), and keep their text.
+		let mut s = Shown::default();
+		s.push_echo(&["Width ".into(), "7".into()]);
+		s.push(&[MathNode::int(1)]);
+		s.push_echo(&["Width ".into(), "8".into()]);
+		assert!(!s.left() && !Shown::default().left());
+		let shown = output_lines(&output_tree(&s.into_lines(), false).unwrap());
+		assert_eq!(shown, ["Width 7", "1", "Width 8"]);
 	}
 
 	#[test]
@@ -207,11 +289,11 @@ mod tests {
 		assert!(matches!(&lines.last().unwrap()[0], MathNode::Str(t) if t.starts_with("99x")));
 		// A saved tree shows its newest lines only.
 		let many: Vec<Vec<MathNode>> = (0..1500).map(|i| vec![MathNode::int(i)]).collect();
-		let shown = output_lines(&output_tree(&many).unwrap());
+		let shown = output_lines(&output_tree(&many, false).unwrap());
 		assert_eq!((shown.len(), shown[0].as_str()), (MAX_LINES, "500"));
 		// Row 58: a long line is shown cut, and saved whole.
 		let long = vec![vec![MathNode::Str("é".repeat(5000))]];
-		let tree = output_tree(&long).unwrap();
+		let tree = output_tree(&long, false).unwrap();
 		assert!(tree.contains(&"é".repeat(5000)));
 		let shown = output_lines(&tree);
 		assert_eq!(shown[0].chars().count(), LINE_CHARS + 1);
@@ -236,6 +318,6 @@ mod tests {
 		let lines = s.into_lines();
 		assert_eq!(lines, [vec![], vec![], hello]);
 		// Saved as three paragraphs, the first two empty.
-		assert_eq!(output_lines(&output_tree(&lines).unwrap()), ["", "", "Hello"]);
+		assert_eq!(output_lines(&output_tree(&lines, false).unwrap()), ["", "", "Hello"]);
 	}
 }

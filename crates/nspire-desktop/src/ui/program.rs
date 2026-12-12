@@ -117,6 +117,10 @@ impl nspire_basic::Io for ProgramIo {
 		self.lines.set(line, values);
 	}
 
+	fn echo(&mut self, words: &[String]) {
+		self.lines.push_echo(words);
+	}
+
 	fn request(&mut self, prompt: &str, _string: bool) -> Option<String> {
 		let (reply, rx) = mpsc::channel();
 		let d = Dialog::Request {

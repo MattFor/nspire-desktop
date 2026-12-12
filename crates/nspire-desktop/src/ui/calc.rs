@@ -537,6 +537,11 @@ impl CalcView {
 		// Tests and accessibility read the row's texts from its name.
 		row.set_widget_name(&format!("{}\u{1}{}", e.input, e.display));
 		let shown = e.output.as_deref().map(nspire_basic::output_lines).unwrap_or_default();
+		// TI shows the echoes of Request and Text left-aligned on their own line, under the entry.
+		let left = e.left && !shown.is_empty();
+		if left {
+			row.set_orientation(gtk::Orientation::Vertical);
+		}
 		for (text, align) in [(&e.input, gtk::Align::Start), (&e.display, gtk::Align::End)] {
 			let w = math_or_text(text);
 			// A program's lines stand above its result, right-aligned like TI's.
@@ -544,7 +549,7 @@ impl CalcView {
 				let lines = gtk::Box::new(gtk::Orientation::Vertical, 4);
 				for line in &shown {
 					let l = gtk::Label::new(Some(line));
-					l.set_halign(gtk::Align::End);
+					l.set_halign(if left { gtk::Align::Start } else { gtk::Align::End });
 					// A long line ends at the page's edge; it must not widen the page.
 					l.set_ellipsize(gtk::pango::EllipsizeMode::End);
 					lines.append(&l);
@@ -555,7 +560,11 @@ impl CalcView {
 			} else {
 				w
 			};
-			w.set_halign(align);
+			w.set_halign(if left && align == gtk::Align::End {
+				gtk::Align::Fill
+			} else {
+				align
+			});
 			w.set_valign(if shown.is_empty() {
 				gtk::Align::Center
 			} else {
@@ -773,7 +782,7 @@ impl CalcView {
 					c.set_ans(ans);
 					let before = c.definitions();
 					let r = nspire_basic::run_entry(c, &n, &settings, &mut io).map_err(|e| model::error_text(&e.error));
-					(r, before, c.definitions(), io.lines.into_lines())
+					(r, before, c.definitions(), io.lines)
 				})
 				.await;
 			v.busy.set(false);
@@ -783,12 +792,13 @@ impl CalcView {
 					Err("Error: Internal error".to_owned()),
 					Vec::new(),
 					Vec::new(),
-					Vec::new(),
+					nspire_basic::Shown::default(),
 				)
 			});
 			let mut entry = model::history_entry(&text, Some(&node), &r);
 			// What a program showed (Disp, Text), saved with the entry as TI does.
-			entry.output = nspire_basic::output_tree(&lines);
+			entry.left = lines.left();
+			entry.output = nspire_basic::output_tree(&lines.into_lines(), entry.left);
 			v.commit(&tab, entry, &before, &after);
 		});
 	}

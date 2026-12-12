@@ -35,6 +35,8 @@ pub struct HistoryEntry {
 	pub executed: String,
 	/// The lines a program showed (`Disp`, `Text`), as an r2dtotree (`sp:intr`); TI saves none for other entries.
 	pub output: Option<String>,
+	/// `output` is left-aligned (`sp:left` 1): TI's for the echoes of `Request` and `Text`.
+	pub left: bool,
 	/// The result as displayed (`sp:disp`), e.g. `0.333333`, `Done`, `Error: Non-real result`.
 	pub display: String,
 	/// The result at full precision (`sp:full`); TI leaves it out for `Done`.
@@ -52,6 +54,7 @@ impl HistoryEntry {
 			input: input.to_owned(),
 			executed: input.to_owned(),
 			output: None,
+			left: false,
 			display: display.to_owned(),
 			full: None,
 			warnings: Vec::new(),
@@ -135,6 +138,7 @@ fn read_entry(e: &Element, ns: &Ns) -> HistoryEntry {
 		input: ns.text(e, "entr").unwrap_or_default(),
 		executed: ns.text(e, "exct").unwrap_or_default(),
 		output: ns.text(e, "intr"),
+		left: ns.text(e, "left").is_some_and(|t| t.trim() == "1"),
 		display: rslt.and_then(|r| ns.text(r, "disp")).unwrap_or_default(),
 		full: rslt.and_then(|r| ns.text(r, "full")),
 		warnings: rslt.map(|r| warnings_of(r, ns)).unwrap_or_default(),
@@ -176,7 +180,7 @@ fn entry_element(ns: &Ns, e: &HistoryEntry, default: EvalContext) -> Result<Elem
 	if let Some(intr) = &e.output {
 		row = row
 			.child_with(ns.text_element("intr", intr))
-			.child_with(ns.text_element("left", "0"));
+			.child_with(ns.text_element("left", if e.left { "1" } else { "0" }));
 	}
 	let c = e.context.unwrap_or(default);
 	Ok(row
@@ -331,6 +335,12 @@ mod tests {
 			calc.entries.iter().map(|e| e.input.as_str()).collect::<Vec<_>>(),
 			["a", "Define f(x)=x"]
 		);
+		// A `Text` echo is saved left-aligned, as TI saves it.
+		let mut text = HistoryEntry::new("Text \"hi\"", "Done");
+		(text.output, text.left, text.context) = (Some("t".into()), true, Some(CTX));
+		apply(&mut w, &ns, CalculatorEdit::Push(text.clone()), CTX).unwrap();
+		assert!(w.to_xml().contains("<sp:intr>t</sp:intr><sp:left>1</sp:left>"));
+		assert_eq!(read(&w, &ns).entries[2], text);
 		apply(&mut w, &ns, CalculatorEdit::Clear, CTX).unwrap();
 		assert!(read(&w, &ns).entries.is_empty());
 		assert!(apply(&mut w, &ns, CalculatorEdit::Remove(0), CTX).is_err());

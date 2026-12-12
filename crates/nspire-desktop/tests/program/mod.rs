@@ -143,6 +143,15 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 			.problem(0)
 			.is_ok_and(|p| p.variable("wd").is_some_and(|v| v.value == "7"))
 	})?;
+	// TI shows and saves the echo left-aligned (sp:left 1).
+	c.wait("echo", || calc_output(&t) == ["Width 7"])?;
+	let left = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Calculator(c)) => c.entries.last().is_some_and(|e| e.left),
+		_ => false,
+	};
+	check(left, || "echo saved left-aligned".into())?;
+	c.h.pump(200);
+	c.h.shot("67-program-echo.png")?;
 	// Break (Esc) stops an endless loop.
 	calc_type(c, "Define spin()=Prgm:Loop:EndLoop:EndPrgm", false)?;
 	let rows = calc_rows(c).len();
