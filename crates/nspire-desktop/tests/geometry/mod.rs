@@ -462,6 +462,14 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 	v.click_page(53.0, 42.0);
 	check(shown()? == Some(true), || "the rectangle stays hidden".into())?;
 	keep_sample(&t, "geometry-shapes")?;
+	// Delete all leaves the hidden analytic window; Hide Scale hides the bar.
+	w.activate_with("geometry-menu", "delete-all");
+	w.activate_with("geometry-menu", "scale");
+	let g = figure(&t.doc.borrow())?;
+	check(g.objects.len() == 21 && !g.scale_bar, || {
+		format!("{} objects, scale bar {}", g.objects.len(), g.scale_bar)
+	})?;
+	c.h.shot("geometry-delete-all.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

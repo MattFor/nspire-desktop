@@ -14,7 +14,7 @@ pub const MENU: &[Item] = &[
 			Separator,
 			Off("Attributes"),
 			Off("Set Conditions"),
-			Off("Delete all"),
+			Insert("Delete all", "delete-all"),
 			Separator,
 			Insert("Text", "text"),
 			Off("Calculate"),
@@ -32,7 +32,8 @@ pub const MENU: &[Item] = &[
 			Off("3D Graphing"),
 			Separator,
 			Off("Show Analytic Window"),
-			Off("Hide Scale"),
+			// ponytail: the label stays "Hide Scale"; TI shows "Show Scale" while the bar is hidden.
+			Insert("Hide Scale", "scale"),
 			Separator,
 			Off("Hide Object Selection Guides"),
 		],

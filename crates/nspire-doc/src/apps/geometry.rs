@@ -881,6 +881,10 @@ pub enum GeometryEdit {
 	},
 	/// Deletes objects and everything built on them.
 	Delete(Vec<u32>),
+	/// Actions ▸ Delete All: every object but the hidden analytic window, its axes' names and numbers.
+	DeleteAll,
+	/// View ▸ Hide Scale and Show Scale: whether the scale bar shows (`ToolScale/vis`).
+	ScaleBar(bool),
 	/// Shapes ▸ Regular Polygon about point `centre` with point `vertex` as its first corner, the others following
 	/// clockwise as TI numbers them.
 	AddRegularPolygon {
@@ -1685,7 +1689,42 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			set_text(e, ns, "asho", if shown { "1" } else { "0" });
 			Ok(())
 		}
-		GeometryEdit::Delete(ids) => {
+		GeometryEdit::ScaleBar(shown) => {
+			let child = |e: &mut Element, local: &str| -> Option<usize> { ns.find(e, local).map(|(i, _)| i) };
+			let fig = child(w, "fig").and_then(|i| w.children[i].as_element_mut());
+			let tool = fig.and_then(|f| child(f, "tool").and_then(|i| f.children[i].as_element_mut()));
+			let scale = tool.and_then(|t| child(t, "ToolScale").and_then(|i| t.children[i].as_element_mut()));
+			let scale = scale
+				.filter(|s| ns.find(s, "vis").is_some())
+				.ok_or_else(|| structure("Geometry page without gg:tool/gg:ToolScale/gg:vis"))?;
+			set_text(scale, ns, "vis", if shown { "1" } else { "0" });
+			Ok(())
+		}
+		edit @ (GeometryEdit::Delete(_) | GeometryEdit::DeleteAll) => {
+			// Delete All keeps the hidden analytic window: its objects, axis names, axis numbers and their texts.
+			let frame: HashSet<u32> = page
+				.objects
+				.iter()
+				.filter(|o| {
+					ANALYTIC.contains(&o.class.as_str())
+						|| matches!(o.constructor.as_str(), "lbl_a" | "axisval" | "axistic")
+				})
+				.map(|o| o.id)
+				.collect();
+			let ids: HashSet<u32> = match edit {
+				GeometryEdit::Delete(ids) => ids.into_iter().collect(),
+				_ => page
+					.objects
+					.iter()
+					.filter(|o| {
+						!frame.contains(&o.id)
+							&& !(o.constructor == "text_"
+								&& !o.parents.is_empty()
+								&& o.parents.iter().all(|p| frame.contains(p)))
+					})
+					.map(|o| o.id)
+					.collect(),
+			};
 			// Everything whose parents include a deleted object goes too (file order puts parents first).
 			let mut gone: HashSet<u32> = HashSet::new();
 			for o in &page.objects {

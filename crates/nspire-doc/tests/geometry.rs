@@ -969,6 +969,39 @@ fn loci_are_tis_forms_and_follow() {
 	assert_eq!(doc.save().expect("saves"), before);
 }
 
+/// Delete All takes every object but the hidden analytic window; Hide Scale writes `ToolScale/vis`.
+#[test]
+fn delete_all_keeps_the_window_and_the_scale_bar_toggles() {
+	let (mut doc, [a, ..]) = triangle();
+	edit(
+		&mut doc,
+		GeometryEdit::AddText {
+			at: [30.0, 60.0],
+			text: "note".into(),
+		},
+	);
+	edit(&mut doc, GeometryEdit::AddCircle { centre: a, radius: 2.0 });
+	let window: Vec<u32> = (1..=21).collect();
+	assert!(page(&doc).objects.len() > window.len());
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::DeleteAll,
+	})
+	.expect("deletes");
+	let left: Vec<u32> = page(&doc).objects.iter().map(|o| o.id).collect();
+	assert_eq!(left, window);
+	keep(&doc, "zzgeo-rt-delete-all");
+	assert!(page(&doc).scale_bar);
+	for shown in [false, true] {
+		doc.apply(Edit::Geometry {
+			pane: PANE,
+			edit: GeometryEdit::ScaleBar(shown),
+		})
+		.expect("toggles");
+		assert_eq!(page(&doc).scale_bar, shown);
+	}
+}
+
 /// A pan moves the visible part's top left corner (`vpx`, `vpy`); the figure stays where it is.
 #[test]
 fn a_pan_moves_the_view_only() {

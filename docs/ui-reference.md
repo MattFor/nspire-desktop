@@ -2522,6 +2522,9 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   the number of sides: about 360° over the angle swept, at least 3 (`{12}` at 31°, `{4}` at 90°). Moving it
   counter-clockwise makes a star (`{15/2}`). Return ends it. This app ends it on Return or a click; it makes no
   stars (counter-clockwise counts as clockwise) and at most 60 sides.
+- This app: Actions ▸ Delete all removes every object but the hidden analytic window (axes, their names and
+  numbers); View ▸ Hide Scale shows or hides the scale bar (`ToolScale/vis`), and its label stays "Hide Scale".
+  TI's forms of both were not observed.
 - This app: a drag on empty space with the pointer pans the page and saves the view (`vpx`, `vpy`); TI's pan was
   not observed.
 - Actions ▸ Text: a click, then the text, then Return. The text's top left corner is the click; it hangs on no

@@ -1252,6 +1252,19 @@ impl GeometryView {
 	/// A `win.geometry-menu` command.
 	pub fn menu(&self, command: &str) {
 		let tool = match command {
+			"delete-all" => {
+				self.set_tool(Tool::Pointer);
+				self.apply("Delete All", GeometryEdit::DeleteAll);
+				return;
+			}
+			"scale" => {
+				let shown = self.page.borrow().as_ref().is_some_and(|p| p.scale_bar);
+				self.apply(
+					if shown { "Hide Scale" } else { "Show Scale" },
+					GeometryEdit::ScaleBar(!shown),
+				);
+				return;
+			}
 			"pointer" => Tool::Pointer,
 			"hide-show" => Tool::HideShow,
 			"text" => Tool::Text,
