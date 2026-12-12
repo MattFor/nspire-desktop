@@ -88,9 +88,9 @@ pub const MENU: &[Item] = &[
 			Insert("Maximum", "analyze-maximum"),
 			Insert("Intersection", "analyze-intersection"),
 			Insert("Inflection", "analyze-inflection"),
-			Off("dy/dx"),
-			Off("Integral"),
-			Off("Bounded Area"),
+			Insert("dy/dx", "analyze-dydx"),
+			Insert("Integral", "analyze-integral"),
+			Insert("Bounded Area", "analyze-bounded-area"),
 			Sub(
 				"Analyze Conics",
 				&[

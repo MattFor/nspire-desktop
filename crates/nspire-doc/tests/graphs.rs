@@ -2,7 +2,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{COLOURS, Graphs, GraphsEdit, Interest, PointOfInterest, Window};
+use nspire_doc::apps::{COLOURS, Graphs, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, Window};
 use nspire_doc::{App, Document, Edit, NewApp, PaneId};
 
 const PANE: PaneId = PaneId {
@@ -283,6 +283,98 @@ fn analyze_points_are_saved_as_ti_writes_them() {
 		doc.apply(Edit::Graphs {
 			pane: PANE,
 			edit: GraphsEdit::AddPoint(lonely)
+		})
+		.is_err()
+	);
+}
+
+/// dy/dx, Integral and Bounded Area as TI 6.3 wrote them for the same clicks (tns-format, Graphs: `out-analyze`).
+#[test]
+fn measures_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "sin(x)");
+	define(&mut doc, "f2", "0.5");
+	let pi = std::f64::consts::PI;
+	let on = |x: f64| [x, x.sin()];
+	let measures = [
+		(
+			MeasureKind::Slope,
+			vec!["f1"],
+			vec![on(-1.026_384_911_366_2)],
+			0.517_914_686_005_5,
+		),
+		(
+			MeasureKind::Integral,
+			vec!["f1"],
+			vec![[-pi, 0.0], [-1.509_433_962_264_2, 0.0]],
+			-1.061_323_863_421_2,
+		),
+		(
+			MeasureKind::Area,
+			vec!["f1", "f2"],
+			vec![on(0.949_619_644_316_5), on(2.222_167_991_635)],
+			0.551_996_057_162_9,
+		),
+	];
+	for (kind, graphs, points, value) in &measures {
+		let mid = (points[0][0] + points[points.len() - 1][0]) / 2.0;
+		let m = Measure {
+			kind: *kind,
+			graphs: graphs.iter().map(|g| g.to_string()).collect(),
+			points: points.clone(),
+			value: *value,
+			at: on(mid),
+		};
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::AddMeasure(m),
+		})
+		.expect("measure added");
+	}
+	keep(&doc, "graphs-measures");
+	let xml = problem_xml(&doc);
+	for part in [
+		"<gg:point><gg:id>28</gg:id><gg:par>23 </gg:par><gg:pton_g><gg:t>\u{2212}1.0263849113662</gg:t><gg:rstv>0</gg:rstv>\
+		 <gg:eqnm>1</gg:eqnm>",
+		"<gg:number><gg:id>29</gg:id><gg:par>23 28 </gg:par><gg:dydx_g></gg:dydx_g><gg:num>0.5179146860055</gg:num>",
+		"<gg:text><gg:id>30</gg:id><gg:par>29 </gg:par><gg:text_><gg:dx>0</gg:dx><gg:dy>0</gg:dy><gg:t>0</gg:t></gg:text_>\
+		 <gg:chrs>1 1 1 0 0 1 0.5179\n</gg:chrs>",
+		"<gg:point><gg:id>31</gg:id><gg:par>2 </gg:par><gg:pton_a><gg:type>1</gg:type><gg:t>\u{2212}3.1415926535898</gg:t>",
+		"<gg:number><gg:id>33</gg:id><gg:par>23 31 32 </gg:par><gg:intg_g></gg:intg_g><gg:num>\u{2212}1.0613238634212</gg:num>",
+		"<gg:t>0.5</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 \u{2212}1.061\n</gg:chrs>",
+		"<gg:integral_hint><gg:id>35</gg:id><gg:par>23 31 32 33 </gg:par><gg:intg_hint></gg:intg_hint><gg:alco>65536</gg:alco>\
+		 <gg:afco>12632512</gg:afco>",
+		"<gg:point><gg:id>36</gg:id><gg:par>23 </gg:par><gg:pton_g><gg:t>0.9496196443165</gg:t>",
+		"<gg:number><gg:id>38</gg:id><gg:par>23 26 36 37 </gg:par><gg:area_gg></gg:area_gg><gg:num>0.5519960571629</gg:num>",
+		"<gg:area_hint><gg:id>40</gg:id><gg:par>23 26 36 37 38 </gg:par><gg:area_gg_hint></gg:area_gg_hint>",
+	] {
+		assert!(xml.contains(part), "missing {part}");
+	}
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let read = graphs(&back).measures;
+	assert_eq!(read.len(), 3);
+	for (r, (kind, graphs, points, value)) in read.iter().zip(&measures) {
+		assert_eq!(
+			(r.kind, &r.graphs),
+			(*kind, &graphs.iter().map(|g| g.to_string()).collect::<Vec<_>>())
+		);
+		assert!((r.value - value).abs() < 1e-12);
+		assert_eq!(r.points.len(), points.len());
+		for (a, b) in r.points.iter().zip(points) {
+			assert!((a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-9, "{a:?} {b:?}");
+		}
+	}
+	let wrong = Measure {
+		kind: MeasureKind::Area,
+		graphs: vec!["f1".into()],
+		points: vec![[0.0, 0.0], [1.0, 0.0]],
+		value: 1.0,
+		at: [0.0, 0.0],
+	};
+	assert!(
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::AddMeasure(wrong)
 		})
 		.is_err()
 	);

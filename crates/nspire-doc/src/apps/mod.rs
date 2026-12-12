@@ -21,8 +21,8 @@ pub use datastats::{
 };
 pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Takes};
 pub use graphs::{
-	COLOURS, Function, GraphObject, Graphs, GraphsEdit, Interest, PointOfInterest, Window, coordinate_text, point_text,
-	ti_number,
+	COLOURS, Function, GraphObject, Graphs, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, Window,
+	coordinate_text, point_text, ti_number,
 };
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet,

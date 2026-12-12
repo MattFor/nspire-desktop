@@ -4,7 +4,8 @@
 //! and Down step through the functions, the box beside the name shows or hides the graph. Functions are compiled
 //! on the problem's CAS thread with its variables, so Calculator definitions work; what the numeric compiler cannot
 //! do the CAS simplifies first. A drag pans, the Zoom items and Window Settings change the window, Graph Trace
-//! walks a point along a function, Analyze Graph finds zeros, extrema, intersections and inflections.
+//! walks a point along a function, Analyze Graph finds zeros, extrema, intersections and inflections and measures
+//! dy/dx, integrals and bounded areas.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,7 +14,9 @@ use std::sync::Arc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{App, COLOURS, GraphsEdit, Interest, PointOfInterest, Window, point_text};
+use nspire_doc::apps::{
+	App, COLOURS, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, Window, coordinate_text, point_text,
+};
 use nspire_doc::{Edit, PaneId};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, UserFunction, Value};
@@ -51,10 +54,29 @@ enum Tool {
 	Box(Option<(f64, f64)>),
 	/// An Analyze Graph item: the graphs picked (indices into `curves`) and the lower bound, once clicked.
 	Analyze {
-		kind: Interest,
+		kind: Analysis,
 		graphs: [Option<usize>; 2],
 		lower: Option<f64>,
 	},
+}
+
+/// An Analyze Graph item.
+#[derive(Clone, Copy, PartialEq)]
+enum Analysis {
+	/// Zero, Minimum, Maximum, Intersection, Inflection.
+	Point(Interest),
+	/// dy/dx.
+	Slope,
+	/// Integral.
+	Integral,
+	/// Bounded Area.
+	Area,
+}
+
+impl Analysis {
+	fn two_graphs(self) -> bool {
+		matches!(self, Analysis::Point(Interest::Intersection) | Analysis::Area)
+	}
 }
 
 impl Tool {
@@ -65,7 +87,8 @@ impl Tool {
 		};
 		Some(match (graphs, lower) {
 			([None, _], _) => "graph?",
-			([Some(_), None], _) if kind == Interest::Intersection => "2nd graph?",
+			([Some(_), None], _) if kind.two_graphs() => "2nd graph?",
+			_ if kind == Analysis::Slope => "position?",
 			(_, None) => "lower bound?",
 			_ => "upper bound?",
 		})
@@ -131,6 +154,8 @@ pub struct Inner {
 	search: Cell<u64>,
 	/// Points Analyze Graph found, each with its `(x, y)` label.
 	points: RefCell<Vec<(PointOfInterest, gtk::Label)>>,
+	/// What dy/dx, Integral and Bounded Area measured, each with its number.
+	measures: RefCell<Vec<(Measure, gtk::Label)>>,
 	curves: RefCell<Vec<Curve>>,
 	/// The function in the entry line: an index into `curves`, its length for a new one.
 	current: Cell<usize>,
@@ -204,9 +229,13 @@ fn next_name(curves: &[Curve]) -> String {
 
 /// Typed text as a number: any expression without variables (`2*π`, `-10`).
 pub(super) fn number(text: &str) -> Option<f64> {
-	let e = nspire_math::parse(text).ok()?;
+	value_of(&nspire_math::parse(text).ok()?)
+}
+
+/// A result without variables as a number.
+fn value_of(e: &MathNode) -> Option<f64> {
 	let f = nspire_math::eval::compile(
-		&e,
+		e,
 		"x",
 		&nspire_math::eval::NoEnvironment,
 		nspire_math::format::AngleMode::Radian,
@@ -373,6 +402,7 @@ impl GraphsView {
 			hover: Cell::new(None),
 			search: Cell::new(0),
 			points: RefCell::new(Vec::new()),
+			measures: RefCell::new(Vec::new()),
 			curves: RefCell::new(Vec::new()),
 			current: Cell::new(0),
 			generation: Cell::new(0),
@@ -525,6 +555,19 @@ impl GraphsView {
 			})
 			.collect();
 		*self.points.borrow_mut() = points;
+		for (_, l) in self.measures.take() {
+			self.marks.remove(&l);
+		}
+		let measures = graphs
+			.measures
+			.iter()
+			.map(|m| {
+				let l = gtk::Label::new(Some(&coordinate_text(m.value)));
+				self.marks.put(&l, 0.0, 0.0);
+				(m.clone(), l)
+			})
+			.collect();
+		*self.measures.borrow_mut() = measures;
 		if self.current.get() > self.curves.borrow().len() {
 			self.current.set(self.curves.borrow().len());
 		}
@@ -621,6 +664,40 @@ impl GraphsView {
 				f64::from(c.alpha()),
 			)
 		};
+		let limit = 4.0 * (width + height);
+		// Integrals and bounded areas: TI's grey (lighter on a dark page) under the curves and axes.
+		if self.dark.get() {
+			cr.set_source_rgba(0.75, 0.75, 0.75, 0.35);
+		} else {
+			cr.set_source_rgb(0.75, 0.75, 0.75);
+		}
+		for (m, _) in self
+			.measures
+			.borrow()
+			.iter()
+			.filter(|(m, _)| m.kind != MeasureKind::Slope)
+		{
+			let (Some(f), [a, b, ..]) = (self.function(m.graphs.first()), m.points.as_slice()) else {
+				continue;
+			};
+			let g = self.function(m.graphs.get(1));
+			if m.kind == MeasureKind::Area && g.is_none() {
+				continue;
+			}
+			let lower = |x: f64| g.as_ref().map_or(0.0, |g| g.eval(x));
+			let n = (width as usize).max(2);
+			let xs: Vec<f64> = (0..=n).map(|i| a[0] + (b[0] - a[0]) * i as f64 / n as f64).collect();
+			let ys = xs
+				.iter()
+				.map(|&x| (x, f.eval(x)))
+				.chain(xs.iter().rev().map(|&x| (x, lower(x))));
+			for (x, y) in ys.filter(|(_, y)| y.is_finite()) {
+				let (px, py) = vp.to_px(x, y);
+				cr.line_to(px, py.clamp(-limit, limit));
+			}
+			cr.close_path();
+			let _ = cr.fill();
+		}
 		// Axes through the origin, or along the nearer edge when the origin is outside the window.
 		let (ox, oy) = vp.to_px(0.0f64.clamp(w.xmin, w.xmax), 0.0f64.clamp(w.ymin, w.ymax));
 		let (ox, oy) = (ox.round() + 0.5, oy.round() + 0.5);
@@ -655,7 +732,6 @@ impl GraphsView {
 		cr.close_path();
 		let _ = cr.fill();
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
-		let limit = 4.0 * (width + height);
 		// Analyze Graph draws the graph under the pointer and the ones picked thick.
 		let thick = |i: usize| {
 			self.hover.get() == Some(i)
@@ -698,8 +774,14 @@ impl GraphsView {
 		}
 		// Analyze Graph's points: black dots.
 		set(&fg);
-		for (p, _) in self.points.borrow().iter() {
-			let (px, py) = vp.to_px(p.at[0], p.at[1]);
+		let measured = self
+			.measures
+			.borrow()
+			.iter()
+			.flat_map(|(m, _)| self.spots(m).0)
+			.collect::<Vec<_>>();
+		for [x, y] in self.points.borrow().iter().map(|(p, _)| p.at).chain(measured) {
+			let (px, py) = vp.to_px(x, y);
 			cr.new_sub_path();
 			cr.arc(px, py, 2.0 * HANDHELD, 0.0, std::f64::consts::TAU);
 		}
@@ -807,9 +889,16 @@ impl GraphsView {
 		}
 		// Each label hangs from its curve's point at t, so it follows a pan or zoom as in TI.
 		let unit = vp.width / self.surface.get().map_or(32.0, |s| s[2]);
-		// A point's coordinates: left edge at the point, 0.3 page units below it.
-		for (p, l) in self.points.borrow().iter() {
-			let (px, py) = vp.to_px(p.at[0], p.at[1]);
+		// A point's coordinates: left edge at the point, 0.3 page units below it. A measured number: its top left
+		// corner at its spot.
+		let points = self.points.borrow();
+		let measures = self.measures.borrow();
+		let labels = points
+			.iter()
+			.map(|(p, l)| (p.at, 0.3 * unit, l))
+			.chain(measures.iter().map(|(m, l)| (self.spots(m).1, 0.0, l)));
+		for ([x, y], below, l) in labels {
+			let (px, py) = vp.to_px(x, y);
 			let inside = (0.0..=vp.width).contains(&px) && (0.0..=vp.height).contains(&py);
 			l.set_visible(inside);
 			if inside {
@@ -817,10 +906,11 @@ impl GraphsView {
 				self.marks.move_(
 					l,
 					px.min((vp.width - lw).max(0.0)),
-					(py + 0.3 * unit).min((vp.height - lh).max(0.0)),
+					(py + below).min((vp.height - lh).max(0.0)),
 				);
 			}
 		}
+		drop((points, measures));
 		for c in self.curves.borrow().iter() {
 			let spot = c
 				.compiled
@@ -871,8 +961,30 @@ impl GraphsView {
 			.map(|(i, _)| i)
 	}
 
+	/// The compiled function named `name`.
+	fn function(&self, name: Option<&String>) -> Option<Arc<CompiledFunction>> {
+		let name = name?;
+		self.curves.borrow().iter().find(|c| c.name == *name)?.compiled.clone()
+	}
+
+	/// A measured number's dots and the spot of its number, from the functions as they are now: dy/dx at its
+	/// point on the graph; an integral's bounds on the x axis, an area's on the first graph, the number over the
+	/// middle of the region (TI's `t` 0.5).
+	fn spots(&self, m: &Measure) -> (Vec<[f64; 2]>, [f64; 2]) {
+		let Some(f) = self.function(m.graphs.first()) else {
+			return (m.points.clone(), m.at);
+		};
+		let on = |x: f64| [x, f.eval(x)];
+		match (m.kind, m.points.as_slice()) {
+			(MeasureKind::Slope, [p, ..]) => (vec![on(p[0])], on(p[0])),
+			(MeasureKind::Integral, [a, b, ..]) => (vec![[a[0], 0.0], [b[0], 0.0]], on((a[0] + b[0]) / 2.0)),
+			(MeasureKind::Area, [a, b, ..]) => (vec![on(a[0]), on(b[0])], on((a[0] + b[0]) / 2.0)),
+			_ => (m.points.clone(), m.at),
+		}
+	}
+
 	/// An Analyze Graph item: ask for the graph.
-	fn start_analyze(&self, kind: Interest) {
+	fn start_analyze(&self, kind: Analysis) {
 		self.trace.set(None);
 		self.trace_tip.set_visible(false);
 		self.show_entry(false, true);
@@ -885,17 +997,18 @@ impl GraphsView {
 	}
 
 	/// A click with an Analyze Graph item: a graph, then the bounds; the second bound starts the search.
-	fn analyze_click(&self, kind: Interest, graphs: [Option<usize>; 2], lower: Option<f64>, at: (f64, f64)) {
+	fn analyze_click(&self, kind: Analysis, graphs: [Option<usize>; 2], lower: Option<f64>, at: (f64, f64)) {
 		let x = self.viewport().from_px(at.0, at.1).0;
 		let next = match (graphs, lower) {
 			([None, _], _) => match self.curve_at(at.0, at.1) {
 				Some(i) => [Some(i), None],
 				None => return,
 			},
-			([Some(first), None], _) if kind == Interest::Intersection => match self.curve_at(at.0, at.1) {
+			([Some(first), None], _) if kind.two_graphs() => match self.curve_at(at.0, at.1) {
 				Some(i) if i != first => [Some(first), Some(i)],
 				_ => return,
 			},
+			_ if kind == Analysis::Slope => return self.measure(MeasureKind::Slope, graphs, [x, x]),
 			(_, None) => {
 				return self.set_tool(Tool::Analyze {
 					kind,
@@ -903,7 +1016,13 @@ impl GraphsView {
 					lower: Some(x),
 				});
 			}
-			(_, Some(lo)) => return self.search(kind, graphs, [lo, x]),
+			(_, Some(lo)) => {
+				return match kind {
+					Analysis::Point(k) => self.search(k, graphs, [lo, x]),
+					Analysis::Area => self.measure(MeasureKind::Area, graphs, [lo, x]),
+					_ => self.measure(MeasureKind::Integral, graphs, [lo, x]),
+				};
+			}
 		};
 		self.hover.set(None);
 		self.set_tool(Tool::Analyze {
@@ -962,6 +1081,88 @@ impl GraphsView {
 				v.reload();
 			}
 		});
+	}
+
+	/// dy/dx at `xs[0]`, or the integral or bounded area from `xs[0]` to `xs[1]`: the value from the problem's CAS
+	/// in Approximate mode, off the GTK thread, then one undo step.
+	fn measure(&self, kind: MeasureKind, graphs: [Option<usize>; 2], xs: [f64; 2]) {
+		let picked: Vec<(String, MathNode)> = {
+			let curves = self.curves.borrow();
+			graphs
+				.iter()
+				.flatten()
+				.filter_map(|&i| curves.get(i).map(|c| (c.name.clone(), c.body.clone())))
+				.collect()
+		};
+		self.set_tool(Tool::Pointer);
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let body = |i: usize| picked.get(i).map(|p| format!("({})", nspire_math::to_linear(&p.1)));
+		let entry = match (kind, body(0), body(1)) {
+			(MeasureKind::Slope, Some(f), _) => format!("d({f},x)|x=({})", xs[0]),
+			(MeasureKind::Integral, Some(f), _) => format!("nInt({f},x,({}),({}))", xs[0], xs[1]),
+			(MeasureKind::Area, Some(f), Some(g)) => format!("nInt(abs({f}-{g}),x,({}),({}))", xs[0], xs[1]),
+			_ => return,
+		};
+		let Ok(entry) = nspire_math::parse(&entry) else {
+			return;
+		};
+		let mut settings = tab.doc.borrow().display_settings();
+		settings.calculation = nspire_math::format::CalculationMode::Approximate;
+		let cas = tab.cas(self.pane.problem);
+		let search = self.search.get();
+		let weak = Rc::downgrade(&self.0);
+		glib::spawn_future_local(async move {
+			let answer = cas.call(move |c| c.evaluate(&entry, &settings).map(|o| o.value)).await;
+			let Some(v) = weak.upgrade().map(GraphsView).filter(|v| v.search.get() == search) else {
+				return;
+			};
+			let value = match answer {
+				Some(Ok(n)) => value_of(&n),
+				Some(Err(e)) => {
+					v.ask.set_label(&format!("Error: {e}"));
+					v.ask.set_visible(true);
+					return;
+				}
+				None => None,
+			};
+			let (Some(value), Some(tab)) = (value, v.tab.upgrade()) else {
+				return;
+			};
+			let names: Vec<String> = picked.into_iter().map(|p| p.0).collect();
+			let points = match kind {
+				MeasureKind::Slope => vec![[xs[0], 0.0]],
+				_ => vec![[xs[0], 0.0], [xs[1], 0.0]],
+			};
+			let mut m = Measure {
+				kind,
+				graphs: names,
+				points,
+				value,
+				at: [0.0; 2],
+			};
+			// The page positions TI stores: the points on the graph, the number at its spot.
+			let (dots, at) = v.spots(&m);
+			m.points = dots;
+			m.at = at;
+			let edit = Edit::Graphs {
+				pane: v.pane,
+				edit: GraphsEdit::AddMeasure(m),
+			};
+			if tab.apply_from(edit, Some(v.pane)) {
+				v.reload();
+			}
+		});
+	}
+
+	/// For tests: dy/dx, integrals and bounded areas as shown.
+	pub fn measure_texts(&self) -> Vec<String> {
+		self.measures
+			.borrow()
+			.iter()
+			.map(|(_, l)| l.text().to_string())
+			.collect()
 	}
 
 	/// For tests: Analyze Graph's question or message, while it shows.
@@ -1442,11 +1643,14 @@ impl GraphsView {
 			"zoom-square" => self.set_window(self.window.get().square(self.aspect())),
 			"zoom-decimal" => self.set_window(Window::DECIMAL),
 			"graph-trace" => self.start_trace(),
-			"analyze-zero" => self.start_analyze(Interest::Zero),
-			"analyze-minimum" => self.start_analyze(Interest::Minimum),
-			"analyze-maximum" => self.start_analyze(Interest::Maximum),
-			"analyze-intersection" => self.start_analyze(Interest::Intersection),
-			"analyze-inflection" => self.start_analyze(Interest::Inflection),
+			"analyze-zero" => self.start_analyze(Analysis::Point(Interest::Zero)),
+			"analyze-minimum" => self.start_analyze(Analysis::Point(Interest::Minimum)),
+			"analyze-maximum" => self.start_analyze(Analysis::Point(Interest::Maximum)),
+			"analyze-intersection" => self.start_analyze(Analysis::Point(Interest::Intersection)),
+			"analyze-inflection" => self.start_analyze(Analysis::Point(Interest::Inflection)),
+			"analyze-dydx" => self.start_analyze(Analysis::Slope),
+			"analyze-integral" => self.start_analyze(Analysis::Integral),
+			"analyze-bounded-area" => self.start_analyze(Analysis::Area),
 			_ => {}
 		}
 		if command.starts_with("zoom-") {

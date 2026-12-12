@@ -1,8 +1,8 @@
-//! GUI case for Analyze Graph on sin(x) and 0.5: the points TI 6.3 found with the same bounds (facts/graphs.md,
-//! round 2), each one undo step.
+//! GUI case for Analyze Graph on sin(x) and 0.5: the points and numbers TI 6.3 found with the same bounds
+//! (facts/graphs.md, round 2), each one undo step.
 
 use gtk::prelude::*;
-use nspire_doc::apps::{App, GraphsEdit, Interest, PointOfInterest};
+use nspire_doc::apps::{App, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest};
 use nspire_doc::{Document, Edit, NewApp, PaneId};
 
 use crate::{Ctx, check, focus_main, tab};
@@ -129,15 +129,61 @@ pub fn editor_graphs_analyze(c: &Ctx) -> Result<(), String> {
 	v.click_at(2.5, 0.0);
 	asks("No zero found within the specified bounds")?;
 	check(points().len() == 5, || format!("{:?}", points()))?;
+	// dy/dx, Integral and Bounded Area with TI's clicks: 0.5179146860055, −1.0613238634212, 0.5519960571629.
+	let measures = || -> Vec<Measure> {
+		match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+			Ok(App::Graphs(g)) => g.measures,
+			_ => Vec::new(),
+		}
+	};
+	menu("analyze-dydx")?;
+	v.click_at(1.0, 1f64.sin());
+	asks("position?")?;
+	v.click_at(-1.026_384_911_366_2, 0.0);
+	c.wait("dy/dx", || measures().len() == 1)?;
+	menu("analyze-integral")?;
+	v.click_at(1.0, 1f64.sin());
+	asks("lower bound?")?;
+	v.click_at(-pi, 0.0);
+	v.click_at(-1.509_433_962_264_2, 0.0);
+	c.wait("integral", || measures().len() == 2)?;
+	menu("analyze-bounded-area")?;
+	v.click_at(1.0, 1f64.sin());
+	asks("2nd graph?")?;
+	v.click_at(-8.0, 0.5);
+	v.click_at(0.949_619_644_316_5, 0.0);
+	v.click_at(2.222_167_991_635, 0.0);
+	c.wait("bounded area", || measures().len() == 3)?;
+	let got: Vec<(MeasureKind, f64)> = measures().iter().map(|m| (m.kind, m.value)).collect();
+	let want = [
+		(MeasureKind::Slope, 0.517_914_686_005_5),
+		(MeasureKind::Integral, -1.061_323_863_421_2),
+		(MeasureKind::Area, 0.551_996_057_162_9),
+	];
+	check(
+		got.iter()
+			.zip(want)
+			.all(|(g, w)| g.0 == w.0 && (g.1 - w.1).abs() < 1e-6),
+		|| format!("{got:?}"),
+	)?;
+	c.wait("numbers shown", || v.measure_texts().len() == 3)?;
+	let texts = v.measure_texts();
+	check(texts == ["0.5179", "\u{2212}1.061", "0.552"], || format!("{texts:?}"))?;
+	c.h.pump(200);
+	c.h.shot("graphs-analyze-measures.png")?;
 	// Escape ends a search half asked.
 	menu("analyze-maximum")?;
 	asks("graph?")?;
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("tool ended", || v.analyze_prompt().is_none())?;
-	// Each point is one undo step.
-	w.activate("undo");
-	c.wait("one point undone", || points().len() == 4)?;
+	// Each point and number is one undo step.
+	for _ in 0..4 {
+		w.activate("undo");
+	}
+	c.wait("three numbers and a point undone", || {
+		measures().is_empty() && points().len() == 4
+	})?;
 	let after = tab(c)?.graphs_view().ok_or("no Graphs view")?;
 	check(after.point_texts().len() == 4, || format!("{:?}", after.point_texts()))?;
 	w.activate("close-document");

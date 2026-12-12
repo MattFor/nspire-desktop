@@ -45,6 +45,35 @@ pub struct Graphs {
 	pub surface: Option<[f64; 4]>,
 	/// Points Analyze Graph found.
 	pub points: Vec<PointOfInterest>,
+	/// Numbers Analyze Graph measured: dy/dx, integrals, bounded areas.
+	pub measures: Vec<Measure>,
+}
+
+/// What a [`Measure`] measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeasureKind {
+	/// dy/dx at a point of a graph (`dydx_g`).
+	Slope,
+	/// The integral of a graph between two bounds on the x axis (`intg_g`, grey under the graph).
+	Integral,
+	/// The area between two graphs (`area_gg`, grey between them).
+	Area,
+}
+
+/// A number Analyze Graph measured, shown at its spot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measure {
+	/// Slope, integral or bounded area.
+	pub kind: MeasureKind,
+	/// The functions, by name: two for a bounded area.
+	pub graphs: Vec<String>,
+	/// The points that define it, in graph units: dy/dx's point on the graph; the bounds, on the x axis
+	/// (Integral) or on the first graph (Bounded Area). Read back, `y` comes from the page position.
+	pub points: Vec<[f64; 2]>,
+	/// The value.
+	pub value: f64,
+	/// The top left corner of the number, in graph units.
+	pub at: [f64; 2],
 }
 
 /// A point Analyze Graph found (`point` built with `pgrng`, `pggrng` on two graphs).
@@ -115,6 +144,8 @@ pub enum GraphsEdit {
 	SetEntryLine(bool),
 	/// Adds a point Analyze Graph found, with its coordinates below right of it.
 	AddPoint(PointOfInterest),
+	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
+	AddMeasure(Measure),
 }
 
 /// A number as TI writes it in the construction: at most 13 decimals, U+2212 for minus.
@@ -267,8 +298,11 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		.and_then(|t| ns.text(t, "vis"))
 		.is_none_or(|v| v.trim() != "0");
 	let points = objs.map(|o| points_of(o, ns)).unwrap_or_default();
+	let page = Page::new(window, surface);
+	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
 	Graphs {
 		points,
+		measures,
 		entry_line,
 		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
@@ -404,6 +438,193 @@ fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Er
 	Ok(())
 }
 
+/// Graph units against page units: the window over the axes' rectangle (y up in both).
+struct Page {
+	win: Window,
+	s: [f64; 4],
+}
+
+impl Page {
+	fn new(win: Option<Window>, surface: Option<[f64; 4]>) -> Page {
+		Page {
+			win: win.unwrap_or(Window::STANDARD),
+			s: surface.unwrap_or([33.962_264_150_943_4, 38.691_823_899_371_1, 32.0, 64.0 / 3.0]),
+		}
+	}
+
+	fn to_page(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+		let (w, s) = (self.win, self.s);
+		[
+			s[0] + (x - w.xmin) / (w.xmax - w.xmin) * s[2],
+			s[1] + (y - w.ymin) / (w.ymax - w.ymin) * s[3],
+		]
+	}
+
+	fn to_graph(&self, [px, py]: [f64; 2]) -> [f64; 2] {
+		let (w, s) = (self.win, self.s);
+		[
+			w.xmin + (px - s[0]) / s[2] * (w.xmax - w.xmin),
+			w.ymin + (py - s[1]) / s[3] * (w.ymax - w.ymin),
+		]
+	}
+}
+
+/// The constructor element of a measured number and its kind.
+const MEASURES: [(&str, MeasureKind); 3] = [
+	("dydx_g", MeasureKind::Slope),
+	("intg_g", MeasureKind::Integral),
+	("area_gg", MeasureKind::Area),
+];
+
+/// dy/dx, integrals and bounded areas: `number`s built with `dydx_g`, `intg_g`, `area_gg` on their graphs and
+/// points, each shown by a `text` built on it.
+fn measures_of(objs: &Element, ns: &Ns, page: &Page) -> Vec<Measure> {
+	let names: Vec<(u32, String)> = function_graphs(objs, ns)
+		.filter_map(|(g, e)| Some((id_of(g, ns)?, function_name(g, e, ns))))
+		.collect();
+	let num = |e: &Element, k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
+	let position = |e: &Element| Some(page.to_graph([num(e, "x")?, num(e, "y")?]));
+	// A point on a graph or on the x axis keeps its x in `t`; a snapped one only its page position.
+	let point = |id: u32| {
+		let p = objs
+			.elements()
+			.find(|e| ns.is(e, "point") && id_of(e, ns) == Some(id))?;
+		let [x, y] = position(p)?;
+		let t = ns
+			.child(p, "pton_g")
+			.or_else(|| ns.child(p, "pton_a"))
+			.and_then(|c| num(c, "t"));
+		Some([t.unwrap_or(x), y])
+	};
+	objs.elements()
+		.filter(|e| ns.is(e, "number"))
+		.filter_map(|n| {
+			let kind = MEASURES.iter().find(|m| ns.child(n, m.0).is_some())?.1;
+			let par = parents(n, ns);
+			let graphs: Vec<String> = par
+				.iter()
+				.filter_map(|id| names.iter().find(|g| g.0 == *id).map(|g| g.1.clone()))
+				.collect();
+			let points: Vec<[f64; 2]> = par.iter().filter_map(|&id| point(id)).collect();
+			let nid = id_of(n, ns)?;
+			let at = objs
+				.elements()
+				.find(|t| ns.is(t, "text") && parents(t, ns) == [nid])
+				.and_then(position)
+				.or_else(|| points.first().copied())?;
+			Some(Measure {
+				kind,
+				graphs,
+				points,
+				value: num(n, "num")?,
+				at,
+			})
+		})
+		.collect()
+}
+
+/// Writes dy/dx, an integral or a bounded area as TI 6.3 does (tns-format, Graphs): its points (`pton_g` on the
+/// graph, `pton_a` on the x axis), the `number`, the `text` showing it and, for the last two, the grey hint.
+fn add_measure(w: &mut Element, ns: &Ns, m: &Measure) -> Result<(), Error> {
+	let g = read(w, ns);
+	let page = Page::new(g.window, g.surface);
+	let objs = objs_mut(w, ns)?;
+	let mut graphs = String::new();
+	for name in &m.graphs {
+		let (gid, _, _) = function_ids(objs, ns, name).ok_or_else(|| invalid(format!("no graph {name}")))?;
+		graphs.push_str(&format!("{gid} "));
+	}
+	let xaxis = objs
+		.elements()
+		.find(|e| ns.is(e, "axis") && ns.child(e, "xaxis").is_some())
+		.and_then(|e| id_of(e, ns))
+		.unwrap_or(2);
+	let first = graphs.split(' ').next().unwrap_or_default().to_owned();
+	let next = objs.elements().filter_map(|e| id_of(e, ns)).max().unwrap_or(0) + 1;
+	let p = ns.prefix();
+	let tail = format!(
+		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
+	);
+	let mut body = String::new();
+	let mut points = String::new();
+	for (i, at) in m.points.iter().enumerate() {
+		let id = next + i as u32;
+		let t = ti_number(at[0]);
+		let (par, ctor) = if m.kind == MeasureKind::Integral {
+			(
+				xaxis.to_string(),
+				format!(
+					"<{p}:pton_a><{p}:type>1</{p}:type><{p}:t>{t}</{p}:t><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
+					<{p}:sg>0</{p}:sg></{p}:pton_a>"
+				),
+			)
+		} else {
+			(
+				first.clone(),
+				format!(
+					"<{p}:pton_g><{p}:t>{t}</{p}:t><{p}:rstv>0</{p}:rstv><{p}:eqnm>1</{p}:eqnm><{p}:gcrx>0</{p}:gcrx>\
+					<{p}:gcry>0</{p}:gcry><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb><{p}:sg>0</{p}:sg></{p}:pton_g>"
+				),
+			)
+		};
+		let [x, y] = page.to_page(*at);
+		body.push_str(&format!(
+			"<{p}:point><{p}:id>{id}</{p}:id><{p}:par>{par} </{p}:par>{ctor}<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
+			<{p}:acol>65536</{p}:acol><{p}:adst>0</{p}:adst><{p}:ansy>0</{p}:ansy><{p}:asho>1</{p}:asho><{p}:aloc>0</{p}:aloc>\
+			<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:point>",
+			x = ti_number(x),
+			y = ti_number(y),
+		));
+		points.push_str(&format!("{id} "));
+	}
+	let nid = next + m.points.len() as u32;
+	let tag = MEASURES.iter().find(|k| k.1 == m.kind).map_or("dydx_g", |k| k.0);
+	let shown = coordinate_text(m.value);
+	let [tx, ty] = page.to_page(m.at);
+	// TI measures the text again on open; this is near its width for TI's font.
+	let width = 0.704 * shown.chars().count() as f64 + 0.4;
+	body.push_str(&format!(
+		"<{p}:number><{p}:id>{nid}</{p}:id><{p}:par>{graphs}{points}</{p}:par><{p}:{tag}></{p}:{tag}><{p}:num>{v}</{p}:num>\
+		<{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>4</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho>\
+		<{p}:acol>0</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tail}</{p}:number>\
+		<{p}:text><{p}:id>{tid}</{p}:id><{p}:par>{nid} </{p}:par><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>{t}</{p}:t>\
+		</{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
+		<{p}:w>{width}</{p}:w><{p}:h>2.2138364779874</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho>\
+		<{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl>\
+		<{p}:stat>0</{p}:stat>{tail}</{p}:text>",
+		v = ti_number(m.value),
+		tid = nid + 1,
+		t = if m.kind == MeasureKind::Slope { "0" } else { "0.5" },
+		chrs = xml::escape(&format!("1 1 1 0 0 1 {shown}\n")),
+		x = ti_number(tx),
+		y = ti_number(ty),
+		width = ti_number(width),
+	));
+	let hint = match m.kind {
+		MeasureKind::Slope => None,
+		MeasureKind::Integral => Some(("integral_hint", "intg_hint")),
+		MeasureKind::Area => Some(("area_hint", "area_gg_hint")),
+	};
+	if let Some((hint, inner)) = hint {
+		body.push_str(&format!(
+			"<{p}:{hint}><{p}:id>{hid}</{p}:id><{p}:par>{graphs}{points}{nid} </{p}:par><{p}:{inner}></{p}:{inner}>\
+			<{p}:alco>65536</{p}:alco><{p}:afco>12632512</{p}:afco><{p}:apst>0</{p}:apst><{p}:avst>0</{p}:avst>\
+			<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:{hint}>",
+			hid = nid + 2,
+		));
+	}
+	let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
+		Error::Xml {
+			entry: "Graphs".into(),
+			error,
+		}
+	})?;
+	objs.self_closing = false;
+	objs.children
+		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	Ok(())
+}
+
 fn find_named<'e>(e: &'e Element, local: &str) -> Option<&'e Element> {
 	e.elements()
 		.find(|c| c.local_name() == local)
@@ -530,6 +751,25 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			}
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_point(w, ns, &point)
+		}
+		GraphsEdit::AddMeasure(m) => {
+			let (graphs, points) = match m.kind {
+				MeasureKind::Slope => (1, 1),
+				MeasureKind::Integral => (1, 2),
+				MeasureKind::Area => (2, 2),
+			};
+			let finite = m
+				.points
+				.iter()
+				.flatten()
+				.chain(&m.at)
+				.chain([&m.value])
+				.all(|v| v.is_finite());
+			if m.graphs.len() != graphs || m.points.len() != points || !finite {
+				return Err(invalid("not a measurement"));
+			}
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			add_measure(w, ns, &m)
 		}
 	}
 }
