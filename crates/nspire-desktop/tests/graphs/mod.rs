@@ -297,6 +297,17 @@ fn trace(c: &Ctx) -> Result<(), String> {
 	c.wait("read-only page", || {
 		tab(c).is_ok_and(|t| t.is_read_only() && t.graphs_view().is_some_and(|v| !v.check.is_sensitive()))
 	})?;
+	// Nor take a trace step or line attributes.
+	let v = tab(c)?.graphs_view().ok_or("no Graphs view")?;
+	v.set_trace_step(Some(1.0));
+	v.set_attributes("f1".into(), 2, 2);
+	let f1 = match tab(c)?.doc.borrow().pane(pane).and_then(|p| p.app()) {
+		Ok(App::Graphs(g)) => g.functions.first().map(|f| (f.weight, f.style)),
+		_ => None,
+	};
+	check(v.trace_step().is_none() && f1 == Some((0, 0)), || {
+		format!("{:?} {f1:?}", v.trace_step())
+	})?;
 	w.activate("close-document");
 	c.h.pump(300);
 	if c.h.window("Save Document").is_some() {

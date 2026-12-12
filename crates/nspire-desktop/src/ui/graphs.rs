@@ -1765,7 +1765,7 @@ impl GraphsView {
 				let Some((name, visible)) = self.any_graph_at(at.0, at.1) else {
 					return;
 				};
-				let Some(tab) = self.tab.upgrade() else {
+				let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 					return;
 				};
 				let edit = Edit::Graphs {
@@ -1949,7 +1949,7 @@ impl GraphsView {
 
 	/// Set Trace Step (`None`: Automatic) as one undo step.
 	pub fn set_trace_step(&self, step: Option<f64>) {
-		let Some(tab) = self.tab.upgrade() else {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
 		let step = step.map_or(TraceStep::Automatic, TraceStep::Fixed);
@@ -1974,7 +1974,7 @@ impl GraphsView {
 
 	/// Set a graph's line weight and style as one undo step.
 	pub fn set_attributes(&self, name: String, weight: u8, style: u8) {
-		let Some(tab) = self.tab.upgrade() else {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
 		let edit = Edit::Graphs {
