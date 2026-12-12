@@ -30,6 +30,16 @@ const TOO_MANY_ROWS: (&str, &str) = (
 	"This application supports a maximum of 2500 rows. Continuing with this action may result in loss of some of \
 	 your data. Do you wish to continue?",
 );
+/// TI's error when a statistics output column is left of a column the command reads.
+const INVALID_OUTPUT: (&str, &str) = (
+	"Invalid output columns",
+	"Output columns are not to the right of all input columns",
+);
+/// TI's question before output overwrites columns.
+const DATA_LOSS: (&str, &str) = (
+	"Data Loss",
+	"This operation may overwrite data in the current column(s). Do you wish to proceed?",
+);
 /// TI's question before Sort replaces formulas with their values.
 const SORT_OVERWRITES: &str =
 	"This operation will overwrite expressions referencing other cells or globals. Do you wish to proceed?";
@@ -864,6 +874,7 @@ impl ListsView {
 			"sequence" => self.sequence(),
 			"fill" => self.fill(),
 			"sort" => self.sort(),
+			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),
 			text if text.contains(CARET) => self.type_text(text),
 			_ => {}
@@ -1099,6 +1110,78 @@ impl ListsView {
 				view.store_cells(entries, formulas.into_iter().map(|c| (c, None)).collect());
 			}
 		});
+	}
+
+	/// Statistics ▸ …: the Calculator's dialog `id`. A command (One-Variable Statistics, an interval, a test) asks
+	/// TI's `1st Result Column:` too, then writes its labels into that column and its results, as TI's column formula,
+	/// into the next; a distribution goes into the cursor's cell or column formula.
+	fn statistics(&self, id: &str) {
+		let (Some(d), Some(tab)) = (
+			crate::model::wizards::DIALOGS.iter().find(|d| d.id == id),
+			self.tab.upgrade(),
+		) else {
+			return;
+		};
+		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
+			return;
+		};
+		let vars = super::wizards::Vars::of(&tab, self.pane.problem);
+		let p = self.sel.get().cursor;
+		let col = p.col.max(0) as usize;
+		let l = |c: usize| format!("{}[]", model::letter(c).to_lowercase());
+		let (column, next) = (l(col), l(col + 1));
+		let weak = self.weak();
+		glib::spawn_future_local(async move {
+			if !d.command.ends_with(' ') {
+				// ponytail: [inferred] TI's Lists form of a distribution is not observed; it goes where the cursor is.
+				let Some(command) = super::wizards::ask(&win, d, &vars).await else {
+					return;
+				};
+				let Some(view) = weak.upgrade().map(ListsView) else {
+					return;
+				};
+				match p.row {
+					FORMULA_ROW => view.store_cells(Vec::new(), vec![(col, Some(format!("={command}")))]),
+					r if r >= 1 => view.store_cells(vec![(col, r as u32, format!("={command}"))], Vec::new()),
+					_ => {}
+				}
+				return;
+			}
+			let Some((command, result)) = super::wizards::ask_lists(&win, d, &vars, &column, &next).await else {
+				return;
+			};
+			let Some(view) = weak.upgrade().map(ListsView) else {
+				return;
+			};
+			let sheet = view.sheet.borrow().clone();
+			let Some((r, formula)) = model::stat_output(&sheet, d, &command, &result) else {
+				dialogs::ask(&win, INVALID_OUTPUT.0, INVALID_OUTPUT.1, &["OK"], 0).await;
+				return;
+			};
+			let used = sheet.columns.get(r..=r + 1).into_iter().flatten();
+			if used.clone().any(|c| !c.cells.is_empty() || c.formula.is_some())
+				&& dialogs::ask(&win, DATA_LOSS.0, DATA_LOSS.1, &["Yes", "No"], 0).await != Some(0)
+			{
+				return;
+			}
+			view.write_results(r, formula);
+		});
+	}
+
+	/// A statistics dialog's output: column `r` loses its formula and gets the labels, `r + 1` gets `formula` and
+	/// its values ([`model::Job::Results`]).
+	fn write_results(&self, r: usize, formula: String) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let mut sheet = self.sheet.borrow().clone();
+		let formulas = [(r, None), (r + 1, Some(formula.clone()))];
+		let mut edits = Vec::new();
+		for (column, formula) in formulas {
+			if let Some(col) = sheet.columns.get_mut(column) {
+				col.formula.clone_from(&formula);
+			}
+			edits.push(ListsEdit::SetColumnFormula { column, formula });
+		}
+		self.run(&tab, sheet, vec![model::Job::Results(r + 1, formula)], edits);
 	}
 
 	/// Delete: empties every cell of the selection, as one step.

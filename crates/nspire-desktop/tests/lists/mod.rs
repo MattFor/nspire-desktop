@@ -1,7 +1,7 @@
 //! Lists & Spreadsheet GUI cases (pulled into `gui.rs`).
 
 use super::*;
-use nspire_desktop::model::lists::{NAME_ROW, Pos};
+use nspire_desktop::model::lists::{NAME_ROW, Pos, Selection};
 use nspire_doc::apps::Spreadsheet;
 
 fn stored(t: &DocTab) -> Result<Spreadsheet, String> {
@@ -351,7 +351,7 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 /// Actions ▸ Sort: TI's dialog over a selected column, ascending; then two columns by the first, descending, where a
 /// formula keeps only its value after TI's question.
 pub fn editor_lists_sort(c: &Ctx) -> Result<(), String> {
-	use nspire_desktop::model::lists::{COLUMN_ROW, Selection};
+	use nspire_desktop::model::lists::COLUMN_ROW;
 	let w = &c.w;
 	let open = w.document_titles().len();
 	let t = w.new_document();
@@ -407,6 +407,79 @@ pub fn editor_lists_sort(c: &Ctx) -> Result<(), String> {
 	);
 	c.wait("sorted down", || stored(&t).is_ok_and(|s| down(&s) == want))
 		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| down(&s))))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Statistics ▸ Stat Calculations ▸ One-Variable Statistics from B1 on column A named xs: TI's run 4 output, labels in
+/// C and the column formula `=OneVar(xs,1): CopyVar Stat., Stat1.` with its values in D.
+pub fn editor_lists_statistics(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(Selection::at(Pos::new(0, NAME_ROW)));
+	focus_main(c)?;
+	type_keys(c, "xs\r")?;
+	c.wait("name xs", || {
+		stored(&t).is_ok_and(|s| s.columns[0].name.as_deref() == Some("xs"))
+	})?;
+	v.select(Selection::at(Pos::new(0, 1)));
+	focus_main(c)?;
+	type_keys(c, "1\r2\r3\r4\r")?;
+	c.wait("column A", || stored(&t).is_ok_and(|s| s.columns[0].cells.len() == 4))?;
+	v.select(Selection::at(Pos::new(1, 1)));
+	activate_with(c, "lists-menu", "stat:OneVar")?;
+	c.h.answer("One-Variable Statistics", "OK")?;
+	let (dlg, text) = c.h.dialog("One-Variable Statistics", 10)?;
+	check(text.contains("X1 List:") && text.contains("1st Result Column:"), || {
+		text.clone()
+	})?;
+	let entry = |label: &str| {
+		let w = find_named(dlg.upcast_ref(), label).ok_or_else(|| format!("no field {label}"))?;
+		w.clone()
+			.downcast::<gtk::Entry>()
+			.ok()
+			.or_else(|| w.first_child().and_then(|c| c.downcast::<gtk::Entry>().ok()))
+			.ok_or_else(|| format!("{label} is not an entry"))
+	};
+	// TI's defaults: the cursor's column and the next.
+	check(entry("X1 List:")?.text() == "b[]", || "X1 List: b[]".into())?;
+	check(entry("1st Result Column:")?.text() == "c[]", || {
+		"1st Result Column: c[]".into()
+	})?;
+	entry("X1 List:")?.set_text("xs");
+	c.h.shot("lists-7-onevar.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	let formula = "=OneVar(xs,1): CopyVar Stat., Stat1.";
+	let done = |s: &Spreadsheet| {
+		s.columns.len() > 3
+			&& s.columns[3].formula.as_deref() == Some(formula)
+			&& data(s, 2).first().is_some_and(|x| x.1 == "\"Title\"")
+			&& data(s, 3).get(..2) == Some(&[(1, "\"One-Variable Statistics\"".into()), (2, "2.5".into())])
+	};
+	c.wait("output columns", || stored(&t).is_ok_and(|s| done(&s)))
+		.map_err(|e| {
+			format!(
+				"{e}: {:?}",
+				stored(&t).map(|s| (
+					s.columns.get(3).map(|c| c.formula.clone()),
+					s.columns.iter().map(|c| c.cells.len()).collect::<Vec<_>>()
+				))
+			)
+		})?;
+	c.h.shot("lists-8-onevar-output.png")?;
+	// The column follows its list: a fifth value changes n.
+	v.select(Selection::at(Pos::new(0, 5)));
+	focus_main(c)?;
+	type_keys(c, "10\r")?;
+	c.wait("n follows", || {
+		stored(&t).is_ok_and(|s| data(&s, 3).get(6).is_some_and(|x| x.1 == "5."))
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 3))))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

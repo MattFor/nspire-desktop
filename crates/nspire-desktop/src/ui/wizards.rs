@@ -25,9 +25,58 @@ pub struct Vars {
 	pub functions: Vec<String>,
 }
 
+impl Vars {
+	/// The variables of `tab`'s problem `problem`, by kind, sorted.
+	pub fn of(tab: &super::editor::DocTab, problem: usize) -> Self {
+		use nspire_doc::sym::VarKind;
+		let mut out = Vars::default();
+		let vars = tab
+			.doc
+			.borrow()
+			.problem(problem)
+			.map(|p| p.variables())
+			.unwrap_or_default();
+		for v in vars.into_iter().filter(|v| !v.is_hidden()) {
+			match v.kind {
+				VarKind::Number => out.numbers.push(v.name),
+				VarKind::List => out.lists.push(v.name),
+				VarKind::Matrix => out.matrices.push(v.name),
+				VarKind::Function => out.functions.push(v.name),
+				_ => {}
+			}
+		}
+		for names in [&mut out.numbers, &mut out.lists, &mut out.matrices, &mut out.functions] {
+			names.sort_by_key(|n| n.to_lowercase());
+		}
+		out
+	}
+}
+
 /// Ask TI's dialog `d` over `parent`: its stages, then its fields. Resolves to the command TI enters
 /// (`normCdf(-∞,1.96,0,1)`), or `None` when it is cancelled.
 pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Option<String> {
+	ask_in(parent, d, vars, None).await.map(|(command, _)| command)
+}
+
+/// The dialog as Lists & Spreadsheet shows it: the first list field starts on `column` (`b[]`) and a last field,
+/// `1st Result Column:`, on `result` (`c[]`). Resolves to the command and that field's text.
+pub async fn ask_lists(
+	parent: &gtk::Window,
+	d: &'static Dialog,
+	vars: &Vars,
+	column: &str,
+	result: &str,
+) -> Option<(String, String)> {
+	let (command, result) = ask_in(parent, d, vars, Some((column, result))).await?;
+	Some((command, result.unwrap_or_default()))
+}
+
+async fn ask_in(
+	parent: &gtk::Window,
+	d: &'static Dialog,
+	vars: &Vars,
+	lists: Option<(&str, &str)>,
+) -> Option<(String, Option<String>)> {
 	let stages = if d.stages.is_empty() {
 		Vec::new()
 	} else {
@@ -54,7 +103,8 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 		.flatten()
 		.cloned()
 		.collect();
-	let rows = d
+	let mut first_list = lists.map(|l| l.0);
+	let mut rows: Vec<(String, Input)> = d
 		.shown(&stages)
 		.into_iter()
 		.map(|f| {
@@ -67,7 +117,7 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 				}
 				Kind::Note => Input::Note,
 				Kind::Value => Input::Text(entry(f.default), vars.numbers.clone()),
-				Kind::List => Input::Text(entry(f.default), vars.lists.clone()),
+				Kind::List => Input::Text(entry(first_list.take().unwrap_or(f.default)), vars.lists.clone()),
 				Kind::Matrix => Input::Text(entry(f.default), vars.matrices.clone()),
 				// TI offers the next function name not taken: f1, then f2, …
 				Kind::RegEqn => Input::Text(entry(&free_function(&taken)), vars.functions.clone()),
@@ -78,16 +128,21 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 			(f.label, input)
 		})
 		.collect();
+	let fields = rows.len();
+	if let Some((_, result)) = lists {
+		rows.push(("1st Result Column:".into(), Input::Plain(entry(result))));
+	}
 	let check = {
 		let stages = stages.clone();
 		move |v: &[String]| {
-			d.command(&stages, v)
+			d.command(&stages, &v[..fields.min(v.len())])
 				.map(|_| ())
 				.map_err(|field| ("Input Error", format!("{EMPTY}\n{field}")))
 		}
 	};
 	let values = form(parent, d.title, rows, check).await?;
-	d.command(&stages, &values).ok()
+	let command = d.command(&stages, &values[..fields.min(values.len())]).ok()?;
+	Some((command, values.get(fields).cloned()))
 }
 
 /// A field's widget and how to read it.

@@ -9,6 +9,7 @@ use nspire_doc::apps::{COLUMNS, Cell, ListsEdit, MAX_ROWS, Spreadsheet};
 use nspire_math::format::DisplaySettings;
 
 use super::calcmenu::Item::{self, Insert, Off, Sub};
+use super::wizards::{DIALOGS, Dialog};
 
 /// The whole column is selected (Up from the name cell).
 pub const COLUMN_ROW: i32 = -2;
@@ -105,14 +106,86 @@ pub const MENU: &[Item] = &[
 			Off("Quick Graph"),
 		],
 	),
-	// ponytail: TI's Lists dialogs write their results into columns; no TI run has saved one yet.
+	// The Calculator's dialogs (`stat:` and the dialog's id), Stat Calculations without Correlation Matrix.
 	Sub(
 		"Statistics",
 		&[
-			Off("Stat Calculations"),
-			Off("Distributions"),
-			Off("Confidence Intervals"),
-			Off("Stat Tests"),
+			Sub(
+				"Stat Calculations",
+				&[
+					Insert("One-Variable Statistics...", "stat:OneVar"),
+					Insert("Two-Variable Statistics...", "stat:TwoVar"),
+					Insert("Linear Regression (mx+b)...", "stat:LinRegMx"),
+					Insert("Linear Regression (a+bx)...", "stat:LinRegBx"),
+					Insert("Median-Median Line...", "stat:MedMed"),
+					Insert("Quadratic Regression...", "stat:QuadReg"),
+					Insert("Cubic Regression...", "stat:CubicReg"),
+					Insert("Quartic Regression...", "stat:QuartReg"),
+					Insert("Power Regression...", "stat:PowerReg"),
+					Insert("Exponential Regression...", "stat:ExpReg"),
+					Insert("Logarithmic Regression...", "stat:LnReg"),
+					Insert("Sinusoidal Regression...", "stat:SinReg"),
+					Insert("Logistic Regression (d=0)...", "stat:Logistic"),
+					Insert("Logistic Regression (d≠0)...", "stat:LogisticD"),
+					Insert("Multiple Linear Regression...", "stat:MultReg"),
+				],
+			),
+			Sub(
+				"Distributions",
+				&[
+					Insert("Normal Pdf...", "stat:normPdf"),
+					Insert("Normal Cdf...", "stat:normCdf"),
+					Insert("Inverse Normal...", "stat:invNorm"),
+					Insert("t Pdf...", "stat:tPdf"),
+					Insert("t Cdf...", "stat:tCdf"),
+					Insert("Inverse t...", "stat:invt"),
+					Insert("χ² Pdf...", "stat:chi2Pdf"),
+					Insert("χ² Cdf...", "stat:chi2Cdf"),
+					Insert("Inverse χ²...", "stat:invChi2"),
+					Insert("Binomial Pdf...", "stat:binomPdf"),
+					Insert("Binomial Cdf...", "stat:binomCdf"),
+					Insert("Inverse Binomial...", "stat:invBinom"),
+					Insert("Inverse Binomial N...", "stat:invBinomN"),
+					Insert("\u{F021} Pdf...", "stat:FPdf"),
+					Insert("\u{F021} Cdf...", "stat:FCdf"),
+					Insert("Inverse \u{F021}...", "stat:invF"),
+					Insert("Geometric Pdf...", "stat:geomPdf"),
+					Insert("Geometric Cdf...", "stat:geomCdf"),
+					Insert("Poisson Pdf...", "stat:poissPdf"),
+					Insert("Poisson Cdf...", "stat:poissCdf"),
+				],
+			),
+			Sub(
+				"Confidence Intervals",
+				&[
+					Insert("z Interval...", "stat:zInterval"),
+					Insert("t Interval...", "stat:tInterval"),
+					Insert("2-Sample z Interval...", "stat:zInterval_2Samp"),
+					Insert("2-Sample t Interval...", "stat:tInterval_2Samp"),
+					Insert("1-Prop z Interval...", "stat:zInterval_1Prop"),
+					Insert("2-Prop z Interval...", "stat:zInterval_2Prop"),
+					Insert("Linear Reg t Intervals...", "stat:LinRegtIntervals"),
+					Insert("Multiple Reg Intervals...", "stat:MultRegIntervals"),
+				],
+			),
+			Sub(
+				"Stat Tests",
+				&[
+					Insert("z Test...", "stat:zTest"),
+					Insert("t Test...", "stat:tTest"),
+					Insert("2-Sample z Test...", "stat:zTest_2Samp"),
+					Insert("2-Sample t Test...", "stat:tTest_2Samp"),
+					Insert("1-Prop z Test...", "stat:zTest_1Prop"),
+					Insert("2-Prop z Test...", "stat:zTest_2Prop"),
+					Insert("χ² GOF...", "stat:chi2GOF"),
+					Insert("χ² 2-way Test...", "stat:chi22way"),
+					Insert("2-Sample \u{F021} Test...", "stat:FTest_2Samp"),
+					Insert("Linear Reg t Test...", "stat:LinRegtTest"),
+					Insert("Multiple Reg Tests...", "stat:MultRegTests"),
+					Insert("ANOVA...", "stat:ANOVA"),
+					Insert("ANOVA 2-Way...", "stat:ANOVA2way"),
+				],
+			),
 		],
 	),
 	Sub("Table", &[Off("Switch to Table")]),
@@ -266,7 +339,8 @@ pub fn shown(data: &str, settings: &DisplaySettings) -> String {
 		};
 	}
 	match data.strip_prefix('"').and_then(|d| d.strip_suffix('"')) {
-		Some(s) if !s.contains('"') => s.to_owned(),
+		// TI's private glyphs (x̄ is U+F003 in OneVar's labels) as Unicode.
+		Some(s) if !s.contains('"') => nspire_math::chars::to_unicode(s),
 		_ => nspire_math::parse(data).map_or_else(
 			|_| data.to_owned(),
 			|n| nspire_math::to_linear(&nspire_math::format::format_result(&n, settings)),
@@ -964,6 +1038,85 @@ pub enum Job {
 	Cell(usize, u32, String),
 	/// A column formula.
 	Column(usize, String),
+	/// A statistics dialog's column formula: its values, and their labels into the column before it.
+	Results(usize, String),
+}
+
+/// Where a statistics dialog's output goes and TI's column formula for it
+/// (`=OneVar(xs,1): CopyVar Stat., Stat1.`, the next free `StatN.`): the labels in column `result` (`c[]`), the
+/// values in the next. `None` when an output column is past the page or not right of every column the command reads
+/// (TI's "Invalid output columns").
+pub fn stat_output(sheet: &Spreadsheet, d: &Dialog, command: &str, result: &str) -> Option<(usize, String)> {
+	let r = parse_ref(&format!("{}1", result.trim().trim_end_matches("[]").to_lowercase()))?.column()?;
+	let taken = sheet.columns.iter().filter_map(|c| {
+		let f = c.formula.as_deref()?.to_lowercase();
+		let at = f.find("copyvar stat., stat")? + "copyvar stat., stat".len();
+		f[at..].split('.').next()?.parse::<usize>().ok()
+	});
+	let (head, rest) = (d.command.strip_suffix(' ')?, command.strip_prefix(d.command)?);
+	let rest = rest.strip_suffix(": stat.results")?;
+	// Arguments stay as typed (TI's run: `OneVar(xs,1)`); the function's name gets TI's quote mark (`'f2`), as
+	// `f2` alone is a cell.
+	let (args, store) = match rest.split_once(": CopyVar stat.RegEqn,") {
+		Some((a, f)) => (a, format!(": CopyVar Stat.RegEqn,'{}", f.trim_start_matches('\''))),
+		None => (rest, String::new()),
+	};
+	let n = taken.max().unwrap_or(0) + 1;
+	let formula = format!("={head}({args}){store}: CopyVar Stat., Stat{n}.");
+	let (_, refs) = substitute(&formula, |_| String::new());
+	let named = sheet
+		.columns
+		.iter()
+		.enumerate()
+		.filter(|(_, c)| c.name.as_deref().is_some_and(|n| mentions(&formula, n)));
+	let left = refs.iter().all(|x| (r..COLUMNS).all(|k| !x.reads_column(k))) && named.into_iter().all(|(c, _)| c < r);
+	(r + 1 < COLUMNS && left).then_some((r, formula))
+}
+
+/// The engine's form of TI's statistics column formula: `OneVar(xs,1): CopyVar Stat., Stat1.` runs as
+/// `OneVar xs,1: stat.results`, and `stat1` is the group its results are copied to.
+fn stat_statement(text: &str) -> Option<(String, Option<String>)> {
+	let t = text.trim_start();
+	let open = t.find('(')?;
+	let head = t[..open].trim_end();
+	let statement = |d: &Dialog| {
+		d.command
+			.strip_suffix(' ')
+			.is_some_and(|c| c.eq_ignore_ascii_case(head))
+	};
+	DIALOGS.iter().find(|d| statement(d))?;
+	let (mut depth, mut quoted, mut close) = (0, false, None);
+	for (i, ch) in t[open..].char_indices() {
+		match ch {
+			'"' => quoted = !quoted,
+			'(' if !quoted => depth += 1,
+			')' if !quoted => {
+				depth -= 1;
+				if depth == 0 {
+					close = Some(open + i);
+					break;
+				}
+			}
+			_ => {}
+		}
+	}
+	let close = close?;
+	let (mut tail, mut group) = (String::new(), None);
+	for part in t[close + 1..].split(':').map(str::trim).filter(|p| !p.is_empty()) {
+		let squeezed: String = part
+			.chars()
+			.filter(|c| !c.is_whitespace())
+			.collect::<String>()
+			.to_lowercase();
+		match squeezed.strip_prefix("copyvarstat.,").and_then(|g| g.strip_suffix('.')) {
+			Some(g) => group = Some(g.to_owned()),
+			None => {
+				tail.push_str(": ");
+				tail.push_str(part);
+			}
+		}
+	}
+	Some((format!("{head} {}{tail}: stat.results", &t[open + 1..close]), group))
 }
 
 /// Formula columns other than `changed` whose formula reads a cell of a changed column, or its list name.
@@ -1011,8 +1164,9 @@ pub fn compute(
 	for job in jobs {
 		let (formula, every) = match &job {
 			Job::Cell(_, _, f) => (f.clone(), false),
-			Job::Column(_, f) => (f.clone(), true),
+			Job::Column(_, f) | Job::Results(_, f) => (f.clone(), true),
 		};
+		let mut stat = false;
 		for ((c, name), stale) in names.iter().zip(&mut stale) {
 			if *stale && (every || mentions(&formula, name)) {
 				if let Ok(n) = nspire_math::parse(&ref_value(Ref::Column(*c), &values, &last)) {
@@ -1034,14 +1188,31 @@ pub fn compute(
 			Err(nspire_cas::CasError::ti(TOO_BIG).display())
 		} else {
 			let (text, _) = substitute(&formula, |r| ref_value(r, &values, &last));
-			nspire_math::parse(&text)
+			let (text, group) = match stat_statement(&text) {
+				Some((t, g)) => {
+					stat = true;
+					(t, g)
+				}
+				None => (text, None),
+			};
+			let result = nspire_math::parse(&text)
 				.map_err(|e| format!("Error: {}", e.message))
 				.and_then(|n| cas.evaluate(&n, settings).map_err(|e| e.display()))
-				.map(|o| nspire_math::to_linear(&o.full))
+				.map(|o| o.full);
+			// TI's `CopyVar Stat., Stat1.`: every stat. variable copied to stat1.
+			if let (Ok(_), Some(group)) = (&result, group) {
+				for (name, d) in cas.definitions() {
+					if let Some(rest) = name.to_lowercase().strip_prefix("stat.") {
+						let _ = cas.define(&format!("{group}.{rest}"), d, settings);
+					}
+				}
+			}
+			result
 		};
+		let results = matches!(job, Job::Results(..));
 		match job {
 			Job::Cell(column, row, formula) => {
-				let data = result.unwrap_or_else(|e| e);
+				let data = result.map_or_else(|e| e, |n| nspire_math::to_linear(&n));
 				values.insert((column, row), data.clone());
 				let l = last.entry(column).or_default();
 				*l = (*l).max(row);
@@ -1055,18 +1226,40 @@ pub fn compute(
 					cell: Cell { row, formula, data },
 				});
 			}
-			Job::Column(column, _) => {
-				let value = result?;
-				// ponytail: a statistics command (`QuadReg …`) gives Done; TI's results table waits for slice 6, so
-				// the column keeps what it shows.
-				if value == "Done" {
-					continue;
-				}
-				let items = if value.starts_with('{') {
-					nspire_doc::apps::list_items(&value).unwrap_or_default()
-				} else {
-					vec![value.clone()]
+			Job::Column(column, _) | Job::Results(column, _) => {
+				let node = result?;
+				let mut labels = None;
+				let items = match &node {
+					// A statistics command's column: the values of stat.results, its labels for the column before.
+					nspire_math::MathNode::Matrix(rows) if stat => {
+						let at = |r: &Vec<nspire_math::MathNode>, i: usize| {
+							r.get(i).map(nspire_math::to_linear).unwrap_or_default()
+						};
+						labels = Some(rows.iter().map(|r| at(r, 0)).collect::<Vec<_>>());
+						rows.iter().map(|r| at(r, 1)).collect()
+					}
+					_ => {
+						let value = nspire_math::to_linear(&node);
+						// Another command (`Define …`) leaves the column as it is.
+						if value == "Done" {
+							continue;
+						}
+						if value.starts_with('{') {
+							nspire_doc::apps::list_items(&value).unwrap_or_default()
+						} else {
+							vec![value]
+						}
+					}
 				};
+				if let (true, Some(labels), Some(before)) = (results, labels, column.checked_sub(1)) {
+					values.retain(|k, _| k.0 != before);
+					values.extend((1..).zip(&labels).map(|(row, v)| ((before, row), v.clone())));
+					last.insert(before, u32::try_from(labels.len()).unwrap_or(u32::MAX));
+					out.push(ListsEdit::SetColumnValues {
+						column: before,
+						values: labels,
+					});
+				}
 				values.retain(|k, _| k.0 != column);
 				values.extend((1..).zip(&items).map(|(row, v)| ((column, row), v.trim().to_owned())));
 				last.insert(column, u32::try_from(items.len()).unwrap_or(u32::MAX));
@@ -1086,6 +1279,98 @@ pub fn compute(
 mod tests {
 	use super::*;
 	use nspire_doc::apps::{Column, ColumnKind};
+
+	/// Lists' Statistics menu is the Calculator's (ui-reference 12.16), Stat Calculations without Correlation Matrix.
+	#[test]
+	fn statistics_menu_is_the_calculators() {
+		fn dialogs(items: &[Item], prefix: &str, out: &mut Vec<(String, String)>) {
+			for i in items {
+				match i {
+					Sub(_, sub) => dialogs(sub, prefix, out),
+					Item::Action(l, a) | Insert(l, a) if a.starts_with(prefix) => {
+						out.push(((*l).to_owned(), a[prefix.len()..].to_owned()));
+					}
+					_ => {}
+				}
+			}
+		}
+		let sub = |menu: &'static [Item], name: &str| match menu.iter().find(|i| i.label() == name) {
+			Some(Sub(_, s)) => *s,
+			_ => panic!("no {name}"),
+		};
+		let (calc, lists) = (sub(super::super::calcmenu::MENU, "Statistics"), sub(MENU, "Statistics"));
+		for name in [
+			"Stat Calculations",
+			"Distributions",
+			"Confidence Intervals",
+			"Stat Tests",
+		] {
+			let (mut want, mut got) = (Vec::new(), Vec::new());
+			dialogs(sub(calc, name), "calc-dialog::", &mut want);
+			dialogs(sub(lists, name), "stat:", &mut got);
+			assert!(!want.is_empty() && got == want, "{name}: {got:?}");
+		}
+	}
+
+	/// Statistics from the Lists menu: TI's column formula, its output columns, its labels and values [TI].
+	#[test]
+	fn statistics_write_two_columns() {
+		let one = DIALOGS.iter().find(|d| d.id == "OneVar").expect("OneVar");
+		let quad = DIALOGS.iter().find(|d| d.id == "QuadReg").expect("QuadReg");
+		let xs = Column {
+			name: Some("xs".into()),
+			..col(Vec::new())
+		};
+		let mut sheet = Spreadsheet {
+			columns: vec![xs, col(Vec::new())],
+		};
+		let first = stat_output(&sheet, one, "OneVar xs,1: stat.results", "c[]");
+		let formula = "=OneVar(xs,1): CopyVar Stat., Stat1.";
+		assert_eq!(first, Some((2, formula.into())));
+		sheet.columns[1].formula = Some(formula.into());
+		let quad_cmd = "QuadReg a[],b[],1: CopyVar stat.RegEqn,f2: stat.results";
+		assert_eq!(
+			stat_output(&sheet, quad, quad_cmd, "C"),
+			Some((
+				2,
+				"=QuadReg(a[],b[],1): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat2.".into()
+			))
+		);
+		// Output left of an input column, or past the page.
+		assert_eq!(stat_output(&sheet, quad, quad_cmd, "b[]"), None);
+		assert_eq!(stat_output(&sheet, one, "OneVar xs,1: stat.results", "a[]"), None);
+		assert_eq!(stat_output(&sheet, one, "OneVar xs,1: stat.results", "z[]"), None);
+
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		let values: HashMap<(usize, u32), String> = (1..=4).map(|r| ((0, r), r.to_string())).collect();
+		let names = [(0, "xs".to_owned())];
+		let out = compute(
+			&mut cas,
+			&names,
+			vec![Job::Results(2, formula.into())],
+			values.clone(),
+			&s,
+		);
+		let Ok(
+			[
+				ListsEdit::SetColumnValues { column: 1, values: l },
+				ListsEdit::SetColumnValues { column: 2, values: v },
+			],
+		) = out.as_deref()
+		else {
+			panic!("{out:?}");
+		};
+		assert_eq!(v[..3], ["\"One-Variable Statistics\"", "2.5", "10."]);
+		assert_eq!(l[..3], ["\"Title\"", "\"\u{f003}\"", "\"Σx\""]);
+		assert!(cas.definition("stat1.n").is_some());
+		// Computing the column again leaves the labels alone.
+		let again = compute(&mut cas, &names, vec![Job::Column(2, formula.into())], values, &s);
+		assert!(matches!(
+			again.as_deref(),
+			Ok([ListsEdit::SetColumnValues { column: 2, .. }])
+		));
+	}
 
 	#[test]
 	fn computes_cells_and_columns() {
@@ -1158,7 +1443,7 @@ mod tests {
 		jobs.into_iter()
 			.map(|j| match j {
 				Job::Cell(c, r, _) => (c, r),
-				Job::Column(..) => unreachable!("cells only"),
+				Job::Column(..) | Job::Results(..) => unreachable!("cells only"),
 			})
 			.collect()
 	}
@@ -1535,6 +1820,7 @@ mod tests {
 		assert_eq!(edit_text(&c("=a1*2", "2")), "=a1*2");
 		let s = DisplaySettings::default();
 		assert_eq!(shown("\"Title\"", &s), "Title");
+		assert_eq!(shown("\"sx := s\u{F043}₋₁x\"", &s), "sx := sₙ₋₁x");
 		assert_eq!(shown("−4.8986173004293", &s), "−4.89862");
 		assert_eq!(shown("2/4", &s), "1/2");
 		assert_eq!(shown("2+3", &s), "2+3");
