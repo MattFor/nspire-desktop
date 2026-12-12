@@ -704,7 +704,14 @@ impl Document {
 				self.mutate_problem(pane.problem, |root| apps::apply_geometry(root, path, &ns, edit))
 			}
 			Edit::DataStats { pane, edit } => {
-				self.edit_widget(pane, AppKind::DataStats, |w, ns| apps::apply_datastats(w, ns, edit))
+				let path = self.pane_path(pane)?;
+				let ns = self.widget_ns(pane, &AppKind::DataStats)?;
+				self.mutate_problem(pane.problem, |root| {
+					let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+					apps::apply_datastats(w, &ns, edit)?;
+					apps::share_datastats_sources(root, &ns);
+					Ok(())
+				})
 			}
 		}
 	}

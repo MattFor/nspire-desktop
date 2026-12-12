@@ -4,7 +4,7 @@
 
 use nspire_doc::apps::{AxisVar, DataStats, DataStatsEdit, PlotKind, PlotSpec};
 use nspire_doc::sym::{VarKind, Variable};
-use nspire_doc::{App, Document, Edit, NewApp, PaneId};
+use nspire_doc::{App, Document, Edit, NewApp, PageId, PaneId};
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -66,6 +66,42 @@ fn dot() -> PlotSpec {
 		y_range: None,
 		bins: None,
 		normal: None,
+	}
+}
+
+/// TI keeps the data source per problem: a list one page plots shows up in the other pages' sources too, in order
+/// of first use.
+#[test]
+fn data_source_is_shared_by_the_problem() {
+	let mut doc = with_lists();
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(NewApp::DataStats),
+	})
+	.expect("second page");
+	plot(&mut doc, dot());
+	let second = PaneId {
+		problem: 0,
+		page: 1,
+		pane: 0,
+	};
+	let split = PlotSpec {
+		y: Some(AxisVar {
+			name: "zcat".into(),
+			categories: vec!["a".into(), "b".into(), "c".into()],
+		}),
+		..dot()
+	};
+	doc.apply(Edit::DataStats {
+		pane: second,
+		edit: DataStatsEdit::Plot(split),
+	})
+	.expect("plotted");
+	for pane in [PANE, second] {
+		match doc.pane(pane).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => assert_eq!(d.attributes, ["num2", "zcat"], "{pane:?}"),
+			other => panic!("{other:?}"),
+		}
 	}
 }
 

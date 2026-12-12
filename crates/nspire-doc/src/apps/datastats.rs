@@ -184,7 +184,7 @@ pub enum DataStatsEdit {
 }
 
 /// TI's colours of categories, in order of first appearance; numeric lists take the first.
-pub const CATEGORY_COLOURS: [u32; 3] = [0x1E91FF, 0xFF9933, 0x008100];
+pub const CATEGORY_COLOURS: [u32; 3] = [0x1E91FF, 0xFF9A33, 0x008100];
 
 /// A DataGrapher number: `0.00000`, `1.000000000000000E+00000`, minus as `-` or U+2212.
 pub fn parse_number(s: &str) -> Option<f64> {
@@ -417,6 +417,46 @@ fn editor_states(w: &mut Element, ns: &Ns, kind: PlotKind) {
 	for k in at.len()..want {
 		let e = Element::new(&ns.name("wdgt")).attr_with("type", "D2EditorVtbl");
 		w.children.insert(last + 1 + (k - at.len()), Node::Element(e));
+	}
+}
+
+/// TI keeps one data source per problem: every Data & Statistics page lists each list that any of them used, in
+/// order of first use. Adds to each page the lists it lacks, after its own.
+pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
+	let is_page = |e: &Element| e.local_name() == "wdgt" && e.attr("type").as_deref() == Some("TI.DataGrapher");
+	let name = |a: &Element| ns.child(a, "AttrName").map(Element::text);
+	let known = |list: &[Element], n: &str| {
+		list.iter()
+			.any(|b| name(b).is_some_and(|m| crate::sym::same_name(&m, n)))
+	};
+	let mut all: Vec<Element> = Vec::new();
+	for w in root.elements().flat_map(Element::elements).filter(|e| is_page(e)) {
+		let Some(src) = ns.child(w, "DG_WIDGET").and_then(|r| ns.child(r, "DG_DATASRC")) else {
+			continue;
+		};
+		for a in src.elements().filter(|a| ns.is(a, "DG_ATTRIBUTE")) {
+			if name(a).is_some_and(|n| !known(&all, &n)) {
+				all.push(a.clone());
+			}
+		}
+	}
+	for card in root.children.iter_mut().filter_map(Node::as_element_mut) {
+		for w in card
+			.children
+			.iter_mut()
+			.filter_map(Node::as_element_mut)
+			.filter(|e| is_page(e))
+		{
+			let Some(src) = child_mut(w, ns, "DG_WIDGET").and_then(|r| child_mut(r, ns, "DG_DATASRC")) else {
+				continue;
+			};
+			for a in &all {
+				let own: Vec<Element> = src.elements().cloned().collect();
+				if name(a).is_some_and(|n| !known(&own, &n)) {
+					insert(src, ns, a.clone(), &["DG_ATTRIBUTE"]);
+				}
+			}
+		}
 	}
 }
 

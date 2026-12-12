@@ -163,24 +163,92 @@ pub fn data_range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
 	Some((lo - pad, hi + pad))
 }
 
-/// Histogram bins as TI chooses them: width, first edge and the number of bins that hold data.
-pub fn bins(values: &[f64]) -> Option<(f64, f64, usize)> {
+/// More bins than this are not drawn.
+const MAX_BINS: usize = 10_000;
+
+/// `v` rounded down to 1, 2 or 5 × 10ⁿ; 0 gives 1 (TI's rule, tns-format 7.8).
+fn nice_floor(v: f64) -> f64 {
+	if v == 0.0 {
+		return 1.0;
+	}
+	let p = 10f64.powf(v.log10().floor());
+	let m = v / p;
+	// A hair of slack: 2 × 10ⁿ must not read as 1.999… × 10ⁿ.
+	let lead = if m >= 5.0 - 1e-9 {
+		5.0
+	} else if m >= 2.0 - 1e-9 {
+		2.0
+	} else {
+		1.0
+	};
+	lead * p
+}
+
+/// TI's default histogram bins (tns-format 7.8): width, first edge and alignment. The width is a tenth of the data
+/// range (floored first for whole numbers) rounded down to 1, 2 or 5 × 10ⁿ, and the bins start at the lowest
+/// value; one distinct value gets one bin centred on it. `None` without data or with more than `MAX_BINS` bins.
+pub fn bins(values: &[f64]) -> Option<[f64; 3]> {
 	let (lo, hi) = values
 		.iter()
+		.filter(|v| v.is_finite())
 		.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
 	if lo > hi {
 		return None;
 	}
-	// ponytail: a 1-2-5 width near a sixth of the data range fits TI's one observed case (1 to 7: width 1, edge 1);
-	// replace with TI's rule once run 3 shows more data.
-	let width = if hi > lo {
-		nspire_plot::tick_step(hi - lo, 8.5 * 6.0)
+	// ponytail: TI's per-value test behind this flag is not identified; whole numbers fit its observed pages.
+	let whole = values.iter().all(|v| v.fract() == 0.0);
+	let (a, b, parts) = if hi > lo {
+		(lo, hi, 10.0)
 	} else {
-		1.0
+		let pad = if lo.abs() >= 50.0 {
+			lo.abs() * 0.05
+		} else if lo.fract() == 0.0 {
+			0.5
+		} else {
+			5.0
+		};
+		(lo - pad, hi + pad, 1.0)
 	};
-	let edge = lo;
-	let count = ((hi - edge) / width).floor() as usize + 1;
-	Some((width, edge, count))
+	let raw = (b - a) / parts;
+	let width = nice_floor(if whole { raw.floor() } else { raw });
+	if !(width > 0.0 && width.is_finite()) || (b - a) / width > MAX_BINS as f64 {
+		return None;
+	}
+	if hi == lo {
+		let edge = (a + b) * 0.5 - width * 0.5;
+		return Some([width, edge, edge]);
+	}
+	let mut align = lo - width;
+	if lo >= 0.0 && align < 0.0 && !(whole && width == 1.0) {
+		align = 0.0;
+	}
+	// The last edge align + k × width at or below the lowest value (TI steps there one width at a time).
+	let mut edge = align + ((lo - align) / width).floor() * width;
+	if edge + width <= lo {
+		edge += width;
+	} else if lo < edge {
+		edge -= width;
+	}
+	Some([width, edge, align])
+}
+
+/// The bin of `v`, if it is one of the first `MAX_BINS` from `edge`.
+fn bin_of(v: f64, width: f64, edge: f64) -> Option<usize> {
+	// A value on an edge belongs to the bin it starts, also after rounding (4.1 − 0.5 is 17.999… widths of 0.2).
+	let b = ((v - edge) / width + 1e-9).floor();
+	(b >= 0.0 && b < MAX_BINS as f64).then_some(b as usize)
+}
+
+/// Cases per bin, from `edge` to the last bin with data.
+fn counts(values: &[f64], width: f64, edge: f64) -> Vec<usize> {
+	let mut out = Vec::new();
+	for b in values.iter().filter_map(|&v| bin_of(v, width, edge)) {
+		if b >= out.len() {
+			out.resize(b + 1, 0);
+		}
+		out[b] += 1;
+	}
+	out
 }
 
 /// The plot of type `kind` for these variables, as the edit writes it: the case plot without variables, else a
@@ -231,15 +299,18 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	s.x_range = Some([lo, hi]);
 	match s.kind {
 		PlotKind::Histogram if y.is_none() => {
-			let (width, edge, count) = bins(&values)?;
-			let highest = (0..count)
-				.map(|b| values.iter().filter(|&&v| bin_of(v, width, edge) == b).count())
-				.max()
-				.unwrap_or(0);
-			// The bins with one empty bin after them, half a bin of margin at each end.
-			s.x_range = Some([edge - width / 2.0, edge + (count as f64 + 1.5) * width]);
+			let [width, edge, align] = bins(&values)?;
+			let n = counts(&values, width, edge);
+			let highest = n.iter().copied().max().unwrap_or(0).max(1);
+			// One bin of margin at each end, half a unit to the right for whole numbers (fits TI's four pages).
+			let shift = if values.iter().all(|v| v.fract() == 0.0) {
+				0.5
+			} else {
+				0.0
+			};
+			s.x_range = Some([edge - width + shift, edge + (n.len() as f64 + 1.0) * width + shift]);
 			s.y_range = Some([0.0, highest as f64 * 1.15]);
-			s.bins = Some([width, edge, 0.0]);
+			s.bins = Some([width, edge, align]);
 		}
 		PlotKind::NormalProbability if y.is_none() => {
 			let n = values.len() as f64;
@@ -267,10 +338,6 @@ fn significant(v: f64) -> String {
 	}
 	let decimals = (5 - v.abs().log10().floor() as i32).max(0) as usize;
 	nspire_plot::number(v, decimals)
-}
-
-fn bin_of(v: f64, width: f64, edge: f64) -> usize {
-	((v - edge) / width).floor().max(0.0) as usize
 }
 
 /// What the page draws, in pixels of the drawing area.
@@ -319,9 +386,67 @@ fn spread(i: usize, k: u64) -> f64 {
 	(z % 10_000) as f64 / 10_000.0
 }
 
-/// TI's marks stand at least about 30 handheld px apart (step 1 for 7.2 over 298 px and for 9 over 278).
-fn step(span: f64, length: f64) -> f64 {
-	nspire_plot::tick_step(span, length * 8.5 / 30.0)
+/// TI's height of an axis label, and its width of a digit and of a point, in handheld pixels (fit to its pages).
+const LABEL_HEIGHT: f64 = 20.0;
+const DIGIT: f64 = 8.0;
+const POINT: f64 = 4.0;
+
+/// `v` with `decimals` decimals, minus as U+2212, as TI labels an axis (`0.0`, `−0.8`).
+fn fixed(v: f64, decimals: usize) -> String {
+	let s = format!("{:.*}", decimals, v);
+	match s.trim_start_matches('-').trim_matches(|c| c == '0' || c == '.') {
+		"" => s.trim_start_matches('-').to_owned(),
+		_ => s.replace('-', "\u{2212}"),
+	}
+}
+
+/// TI's marks on an axis from `lo` to `hi`, `length` handheld pixels long (tns-format 7.8): a mark every eighth of
+/// the span rounded down to 1, 2 or 5 × 10ⁿ (on a frequency axis a whole number), a label on every `skip + 1`-th
+/// mark so labels do not overlap. Labels count from 0 when the axis shows it. Each mark's value and its label
+/// (empty for an unlabelled mark).
+fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f64, String)> {
+	let span = hi - lo;
+	if !(span > 0.0 && span.is_finite() && length > 0.0) {
+		return Vec::new();
+	}
+	let raw = span / 8.0;
+	let minor = nice_floor(if whole { raw.floor() } else { raw });
+	let decimals = if minor < 1.0 {
+		(-minor.log10()).ceil() as usize
+	} else {
+		0
+	};
+	let px = (length * minor / span).round().max(1.0);
+	let skip = if (length / px).floor() < 3.0 {
+		0.0
+	} else if horizontal {
+		let width = |v: f64| {
+			fixed(v, decimals)
+				.chars()
+				.map(|c| if c == '.' { POINT } else { DIGIT })
+				.sum::<f64>()
+		};
+		((width(lo).max(width(hi)).max(1.0) * 1.25 / px).ceil() - 1.0).max(0.0)
+	} else {
+		(LABEL_HEIGHT / px).ceil()
+	};
+	let every = skip as i64 + 1;
+	let first = (lo / minor).ceil() as i64;
+	let last = (hi / minor + 1e-9).floor() as i64;
+	// Off the origin TI starts counting at the first mark, so its first label is mark skip − 1.
+	let phase = if lo <= 0.0 && hi >= 0.0 {
+		0
+	} else {
+		first.saturating_add((skip as i64 - 1).max(0))
+	};
+	(first..=last)
+		.take(1000)
+		.map(|k| {
+			let v = k as f64 * minor;
+			let labelled = k.saturating_sub(phase).rem_euclid(every) == 0;
+			(v, if labelled { fixed(v, decimals) } else { String::new() })
+		})
+		.collect()
 }
 
 /// The page's plot for an area of `width` x `height` pixels: the case plot without variables, else a dot plot,
@@ -376,27 +501,17 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 	};
 	let px = |v: f64| left + (v - lo) / (hi - lo) * (width - left);
 	s.lines.push((left, bottom + 0.5, width, bottom + 0.5));
-	let step_x = match spec.bins {
-		// Histogram marks fall on bin edges.
-		Some([w, ..]) => w * (step(hi - lo, (width - left) / unit) / w).ceil().max(1.0),
-		None => step(hi - lo, (width - left) / unit),
-	};
 	let two = spec.kind.two_lists();
-	// ponytail: whole-number data of one list gets marks between the values (TI's 0.5, 1.5, … for 1 to 7); other
-	// data is not observed yet and gets marks on multiples of the step.
-	let shift = if !two && spec.bins.is_none() && step_x >= 1.0 && x.numbers().all(|v| v.fract() == 0.0) {
-		step_x / 2.0
-	} else {
-		0.0
-	};
-	for t in nspire_plot::ticks(lo - shift, hi - shift, step_x)
-		.into_iter()
-		.map(|t| t + shift)
-	{
+	// Grid lines and long marks at the labels, short marks between them.
+	for (t, text) in marks(lo, hi, (width - left) / unit, true, false) {
 		let x = px(t).round() + 0.5;
-		s.grid.push((x, 0.0, x, bottom));
-		s.lines.push((x, bottom, x, bottom + 3.0 * unit));
-		s.texts.push((nspire_plot::number(t, 6), x, bottom + 3.0 * unit));
+		let long = !text.is_empty();
+		if long {
+			s.grid.push((x, 0.0, x, bottom));
+			s.texts.push((text, x, bottom + 3.0 * unit));
+		}
+		s.lines
+			.push((x, bottom, x, bottom + if long { 3.0 } else { 1.5 } * unit));
 	}
 	// The vertical scale of a histogram, normal probability plot or scatter plot.
 	let [vlo, vhi] = spec.y_range.unwrap_or([0.0, 1.0]);
@@ -408,18 +523,15 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 			_ => {}
 		}
 		s.lines.push((left - 0.5, 0.0, left - 0.5, bottom));
-		// ponytail: 1-2-5 steps; TI's scatter plot of 0.7 to 16.3 marks 2, 5, 8, 11, 14 and its normal plot steps
-		// 0.8 (its tick rule is not read yet).
-		let mut step_y = step(vhi - vlo, bottom / unit);
-		if spec.kind == PlotKind::Histogram {
-			// Counts are whole numbers.
-			step_y = step_y.max(1.0);
-		}
-		for t in nspire_plot::ticks(vlo, vhi, step_y) {
+		let counts = spec.kind == PlotKind::Histogram;
+		for (t, text) in marks(vlo, vhi, bottom / unit, false, counts) {
 			let y = py(t).round() + 0.5;
-			s.grid.push((left, y, width, y));
-			s.lines.push((left - 3.0 * unit, y, left, y));
-			s.y_texts.push((nspire_plot::number(t, 6), left - 4.0 * unit, y));
+			let long = !text.is_empty();
+			if long {
+				s.grid.push((left, y, width, y));
+				s.y_texts.push((text, left - 4.0 * unit, y));
+			}
+			s.lines.push((left - if long { 3.0 } else { 1.5 } * unit, y, left, y));
 		}
 	}
 	let values: Vec<f64> = x.numbers().collect();
@@ -443,9 +555,7 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 			let Some([w, edge, _]) = spec.bins else {
 				return s;
 			};
-			let count = values.iter().map(|&v| bin_of(v, w, edge)).max().map_or(0, |b| b + 1);
-			for b in 0..count {
-				let n = values.iter().filter(|&&v| bin_of(v, w, edge) == b).count();
+			for (b, &n) in counts(&values, w, edge).iter().enumerate() {
 				if n > 0 {
 					let (x0, x1) = (px(edge + b as f64 * w), px(edge + (b + 1) as f64 * w));
 					s.rects
@@ -755,6 +865,70 @@ mod tests {
 		assert!(spec(&cols, Some("num2"), Some("zcat"), PlotKind::Histogram).is_none());
 		let s = spec(&cols, Some("num2"), Some("zcat"), PlotKind::Box).expect("split box plot");
 		assert_eq!(s.kind, PlotKind::Box);
+	}
+
+	/// TI's default bins (read from its code, checked against its four pages): width, first edge, alignment, and the
+	/// histogram's horizontal range.
+	#[test]
+	fn bins_are_tis() {
+		let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+		for (list, want, range) in [
+			("{2,3,1,4,5,3,6,7}", [1.0, 1.0, 0.0], [0.5, 9.5]),
+			("{1,2,2,3,3,3,4,5,10}", [1.0, 1.0, 0.0], [0.5, 12.5]),
+			("{0.5,1.7,2.2,3.9,4.1}", [0.2, 0.5, 0.3], [0.3, 4.5]),
+			("{12,15,22,37,41,48,55,61,77,80}", [5.0, 12.0, 7.0], [7.5, 87.5]),
+		] {
+			let cols = columns(&[Variable::new("h", VarKind::List, list)]);
+			let s = spec(&cols, Some("h"), None, PlotKind::Histogram).expect(list);
+			let [w, e, a] = s.bins.expect("bins");
+			assert!(
+				near([w, e], [want[0], want[1]]) && (a - want[2]).abs() < 1e-9,
+				"{list}: {w} {e} {a}"
+			);
+			assert!(near(s.x_range.expect("range"), range), "{list}: {:?}", s.x_range);
+		}
+		// One value: one bin centred on it.
+		assert_eq!(bins(&[3.0, 3.0]), Some([1.0, 2.5, 2.5]));
+		assert_eq!(bins(&[100.0]), Some([10.0, 95.0, 95.0]));
+		assert_eq!(bins(&[]), None);
+		// Foreign data: no width of zero, no endless bins.
+		assert!(bins(&[0.0, 1e-320]).is_none_or(|[w, ..]| w > 0.0));
+		assert!(bins(&[-1e308, 1e308]).is_none_or(|[w, ..]| w.is_finite()));
+	}
+
+	/// TI's axis labels (rule read from its code): 0.4 to 7.6 over 298 px, 0.1 to 10.9 over 270, 0.7 to 16.3 and
+	/// ±1.84 over 170 upright, 7.5 to 87.5 over 278, counts 0 to 2.3.
+	#[test]
+	fn marks_are_tis() {
+		let labels = |lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool| -> Vec<String> {
+			marks(lo, hi, length, horizontal, whole)
+				.into_iter()
+				.map(|m| m.1)
+				.filter(|t| !t.is_empty())
+				.collect()
+		};
+		assert_eq!(
+			labels(0.4, 7.6, 298.0, true, false),
+			["0.5", "1.5", "2.5", "3.5", "4.5", "5.5", "6.5", "7.5"]
+		);
+		assert_eq!(
+			labels(0.1, 10.9, 270.0, true, false),
+			["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+		);
+		assert_eq!(labels(0.7, 16.3, 170.0, false, false), ["2", "5", "8", "11", "14"]);
+		assert_eq!(
+			labels(-1.840_944_653_897_49, 1.840_944_653_897_49, 170.0, false, false),
+			["\u{2212}1.6", "\u{2212}0.8", "0.0", "0.8", "1.6"]
+		);
+		assert_eq!(
+			labels(7.5, 87.5, 278.0, true, false),
+			["10", "20", "30", "40", "50", "60", "70", "80"]
+		);
+		assert_eq!(labels(0.0, 2.3, 170.0, false, true), ["0", "1", "2"]);
+		// Unlabelled marks lie between: the scatter plot's y has one every 1.
+		assert_eq!(marks(0.7, 16.3, 170.0, false, false).len(), 16);
+		assert!(marks(0.0, f64::INFINITY, 170.0, false, false).is_empty());
+		assert!(marks(1e300, 1e300 + 1e290, 170.0, true, false).len() <= 1000);
 	}
 
 	#[test]
