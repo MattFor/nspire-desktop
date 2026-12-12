@@ -753,3 +753,27 @@ fn equal_lists_make_a_matrix() {
 		assert_eq!(nspire_math::to_linear(&out.display), want, "{input}");
 	}
 }
+
+/// TI 6.3, oracle session W: after x:=3 the calculus commands take x free; d(), the indefinite ∫, series and
+/// taylor put 3 back into their result, zeros and arcLen do not. `%` stays exact.
+#[test]
+fn stored_variable_and_percent_as_ti() {
+	let mut cas = GiacCas::new();
+	let s = DisplaySettings::default();
+	for (input, want) in [
+		("x%", "x/100"),
+		("50%*x", "x/2"),
+		("(1/3)%", "1/300"),
+		("x:=3", "3"),
+		("∫(x^2,x)", "9"),
+		("series(sin(x),x,3)", "−3/2"),
+		("taylor(sin(x),x,3)", "−3/2"),
+		("zeros(x^2-4,x)", "{−2,2}"),
+		("solve(x^2=4,x)", "x=−2 or x=2"),
+		("x", "3"),
+		("DelVar x", "Done"),
+	] {
+		let out = cas.evaluate(&parse(input).unwrap(), &s).unwrap();
+		assert_eq!(nspire_math::to_linear(&out.display), want, "{input}");
+	}
+}

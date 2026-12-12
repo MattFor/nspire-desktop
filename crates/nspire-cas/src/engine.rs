@@ -503,10 +503,12 @@ impl GiacCas {
 		let held = self.held_variables(n);
 		let mut code = t.expr(n)?;
 		// d(), tangentLine and normalLine take their variable free, then put its stored value into the result (guide,
-		// d(): x:=3 then tangentLine(x^2,x,1) is 5).
-		for (v, value) in &held {
+		// d(): x:=3 then tangentLine(x^2,x,1) is 5). zeros and the like only take it free.
+		for (v, value, put_back) in &held {
 			let _ = self.raw(&format!("purge({})", mangle(v)));
-			code = format!("subst({code},{}=({}))", mangle(v), t.expr(value)?);
+			if *put_back {
+				code = format!("subst({code},{}=({}))", mangle(v), t.expr(value)?);
+			}
 		}
 		// Auto mode: any decimal number makes the whole result approximate.
 		// (Not across list elements: each element of a list keeps its own exactness.)
@@ -547,7 +549,7 @@ impl GiacCas {
 		self.purge_unbound(&bound);
 		let tree = self.giac(&code, s);
 		self.purge_unbound(&bound);
-		for (v, value) in held {
+		for (v, value, _) in held {
 			if let Some(code) = giac_definition(&name_key(&v), &Definition::Value(value), s) {
 				let _ = self.raw(&code);
 			}
@@ -1551,16 +1553,22 @@ impl GiacCas {
 		}
 	}
 
-	/// Stored variables that d(), tangentLine or normalLine in `n` differentiate by, with their values.
-	fn held_variables(&self, n: &MathNode) -> Vec<(String, MathNode)> {
-		let mut held: Vec<(String, MathNode)> = Vec::new();
+	/// Stored variables that a command in `n` takes free, with their values and whether the result gets the value
+	/// back. TI 6.3 (oracle session W), after x:=3: d(), tangentLine, normalLine, the indefinite ∫, series and
+	/// taylor put it back (∫(x^2,x) is 9); zeros, cZeros, arcLen and nInt do not (zeros(x^2-4,x) is {−2,2}).
+	/// ponytail: dominantTerm (TI: 3) has its own path and still answers sin(3).
+	fn held_variables(&self, n: &MathNode) -> Vec<(String, MathNode, bool)> {
+		let mut held: Vec<(String, MathNode, bool)> = Vec::new();
 		visit(n, &mut |c| {
 			let MathNode::Call { name, args } = c else { return };
 			let lower = name.to_lowercase();
 			let derivative = lower == nspire_math::DERIVATIVE || lower == "derivative" || lower == "d";
 			let line = matches!(lower.as_str(), "tangentline" | "normalline");
+			let indefinite = (lower == nspire_math::INTEGRAL || lower == "integral") && args.len() == 2;
+			let put_back = derivative || line || indefinite || matches!(lower.as_str(), "series" | "taylor");
+			let free = matches!(lower.as_str(), "zeros" | "czeros" | "arclen" | "nint");
 			let var = match args.as_slice() {
-				[_, MathNode::Symbol(v), ..] if derivative || line => v,
+				[_, MathNode::Symbol(v), ..] if put_back || free => v,
 				[
 					_,
 					MathNode::Binary {
@@ -1573,9 +1581,9 @@ impl GiacCas {
 				_ => return,
 			};
 			if let Some(Definition::Value(value)) = self.find(var)
-				&& !held.iter().any(|(h, _)| name_key(h) == name_key(var))
+				&& !held.iter().any(|(h, ..)| name_key(h) == name_key(var))
 			{
-				held.push((var.clone(), value.clone()));
+				held.push((var.clone(), value.clone(), put_back));
 			}
 		});
 		held

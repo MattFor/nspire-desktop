@@ -125,7 +125,8 @@ impl<'a> Translator<'a> {
 				let a = self.expr(arg)?;
 				match op {
 					PostfixOp::Factorial => format!("(({a})!)"),
-					PostfixOp::Percent => format!("(({a})*0.01)"),
+					// Exact, as TI: x% is x/100 (oracle session W).
+					PostfixOp::Percent => format!("(({a})/100)"),
 					PostfixOp::Degree => self.angle_from(&a, AngleMode::Degree),
 					PostfixOp::Radian => self.angle_from(&a, AngleMode::Radian),
 					PostfixOp::Gradian => self.angle_from(&a, AngleMode::Gradian),
