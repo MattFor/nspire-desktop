@@ -38,13 +38,17 @@ impl State {
 	/// Stops the script and puts TI's error page in place of the page **[TI]**.
 	fn fail(&self, message: &str) {
 		self.stop();
-		if let Some(a) = self.area.upgrade() {
-			a.set_visible(false);
-		}
-		if let Some(l) = self.error.upgrade() {
-			l.set_text(&error_page(&self.page, message));
-			l.set_visible(true);
-		}
+		let (area, label, text) = (self.area.clone(), self.error.clone(), error_page(&self.page, message));
+		// on.paint fails inside the draw function, where GTK ignores the switch: make it once GTK is out.
+		glib::idle_add_local_once(move || {
+			if let Some(a) = area.upgrade() {
+				a.set_visible(false);
+			}
+			if let Some(l) = label.upgrade() {
+				l.set_text(&text);
+				l.set_visible(true);
+			}
+		});
 	}
 
 	/// Sends `req`; a script that ran too long or died stops for good, as Break does.

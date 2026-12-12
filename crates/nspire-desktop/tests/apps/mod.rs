@@ -704,6 +704,7 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 			.any(|s| s.ends_with("the script ran too long"))
 	})?;
 	c.wait("host stopped by the overrun", || lua_hosts() == before)?;
+	check(shown_error(root.upcast_ref()), || "error page not shown".into())?;
 	// Five quick turns of the main loop: no tick blocks it any more.
 	let t0 = std::time::Instant::now();
 	for _ in 0..5 {
@@ -714,5 +715,42 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 	})?;
 	drop(root);
 	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+
+	// on.paint fails inside the draw function: the error page still takes the page's place.
+	let path = c.docs.join("zzluapaint.tns");
+	let source = "function on.paint(gc)\n  gc:drawString('x', 1, 1)\n  local t = nil\n  t.x = 1\nend\n";
+	let bytes = Document::new(NewApp::Lua { source: source.into() })
+		.save()
+		.map_err(|e| e.to_string())?;
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("Lua document", || w.document_titles().len() == open + 1)?;
+	let root = tab(c)?.window().ok_or("no window")?.win.clone();
+	c.wait("paint error page shown", || shown_error(root.upcast_ref()))?;
+	check(
+		super::common::texts(root.upcast_ref())
+			.iter()
+			.any(|s| s.ends_with("Line 4:\nattempt to index local 't' (a nil value)")),
+		|| "paint error text".into(),
+	)?;
+	c.h.shot("lua-paint-error.png")?;
+	drop(root);
+	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Whether TI's error page of a Lua page shows below `w`.
+fn shown_error(w: &gtk::Widget) -> bool {
+	if w.has_css_class("lua-error") {
+		return w.is_mapped();
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if shown_error(&ch) {
+			return true;
+		}
+		c = ch.next_sibling();
+	}
+	false
 }
