@@ -2261,6 +2261,9 @@ grey area. Saved forms: `tns-format.md` (Graphs).
   only.
 - Actions ▸ Delete all asks `Delete all` / `Are you sure you want to delete everything?` with `Yes` (default) and
   `No`. Yes removes every graph and object and the graphs' variables; the grid and the window stay.
+- Trace ▸ Trace All draws a dotted vertical line at the traced x and a trace point on every function graph. The
+  bottom right lists one line per graph in its colour: `f1: ( 0.3 , 0.2955 )` over `f2: ( 0.3 , 0.5 )`. Right
+  and Left move x by the trace step.
 
 ### 12.16 Lists & Spreadsheet
 

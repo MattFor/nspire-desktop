@@ -3,10 +3,12 @@
 mod analyze;
 mod curves;
 mod table;
+mod trace_all;
 mod view;
 pub use analyze::editor_graphs_analyze;
 pub use curves::editor_graphs_curves;
 pub use table::editor_graphs_table;
+pub use trace_all::editor_graphs_trace_all;
 pub use view::editor_graphs_view;
 
 use gtk::prelude::*;

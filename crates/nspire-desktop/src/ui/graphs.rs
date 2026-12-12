@@ -303,6 +303,8 @@ pub struct Inner {
 	trace: Cell<Option<(Target, f64)>>,
 	/// Where the last trace was: Graph Trace starts there again, as TI does (round 5, e36).
 	last_trace: Cell<Option<(Target, f64)>>,
+	/// Trace All: the trace's x on every function graph at once.
+	trace_all: Cell<bool>,
 	/// `x=`, or `t=` / `θ=` beside the typed trace position.
 	trace_prompt: gtk::Label,
 	/// `f1: ( 0.3 , 0.2955 )` at the bottom right while tracing.
@@ -638,6 +640,7 @@ impl GraphsView {
 			pointer: Cell::new(None),
 			trace: Cell::new(None),
 			last_trace: Cell::new(None),
+			trace_all: Cell::new(false),
 			trace_prompt,
 			trace_label,
 			trace_tip,
@@ -1392,8 +1395,24 @@ impl GraphsView {
 			let _ = cr.stroke();
 		}
 		pen(cr, 0, 0, false);
-		// The trace point: a circle crossed by an X, in the curve's colour.
-		if let Some((c, x, y)) = self.traced() {
+		// The trace point: a circle crossed by an X, in the curve's colour; Trace All has one per function and a
+		// dotted line at x (TI, session I).
+		let all = self.traced_all();
+		if let Some(&(_, x, _)) = all.first() {
+			let (px, _) = vp.to_px(x, 0.0);
+			set(&fg);
+			cr.set_line_width(1.0);
+			cr.set_dash(&[2.0 * HANDHELD, 2.0 * HANDHELD], 0.0);
+			cr.move_to(px, 0.0);
+			cr.line_to(px, vp.height);
+			let _ = cr.stroke();
+			cr.set_dash(&[], 0.0);
+		}
+		for (c, x, y) in if all.is_empty() {
+			self.traced().into_iter().collect()
+		} else {
+			all
+		} {
 			let (px, py) = vp.to_px(x, y);
 			if py.is_finite() {
 				set(c.as_ref().unwrap_or(&fg));
@@ -1496,16 +1515,39 @@ impl GraphsView {
 			}
 			_ => self.trace_tip.set_visible(false),
 		}
-		if let Some((colour, text)) = self.trace_text_now() {
+		let lines = match self.traced_all() {
+			all if all.is_empty() => self.trace_text_now().into_iter().collect::<Vec<_>>(),
+			all => all
+				.into_iter()
+				.zip(
+					self.curves
+						.borrow()
+						.iter()
+						.filter(|c| c.visible && c.compiled.is_some()),
+				)
+				.map(|((colour, x, y), c)| {
+					(
+						colour,
+						format!("<b>{}:</b> ( {} , {} )", c.name, coordinate(x), coordinate(y)),
+					)
+				})
+				.collect(),
+		};
+		if !lines.is_empty() {
 			let hex = |v: f32| (v * 255.0).round() as u8;
-			let colour = colour
-				.map(|c| format!("#{:02x}{:02x}{:02x}", hex(c.red()), hex(c.green()), hex(c.blue())))
-				.unwrap_or_default();
-			let text = if colour.is_empty() {
-				text
-			} else {
-				format!("<span foreground=\"{colour}\">{text}</span>")
-			};
+			let text = lines
+				.into_iter()
+				.map(|(colour, text)| match colour {
+					Some(c) => format!(
+						"<span foreground=\"#{:02x}{:02x}{:02x}\">{text}</span>",
+						hex(c.red()),
+						hex(c.green()),
+						hex(c.blue())
+					),
+					None => text,
+				})
+				.collect::<Vec<_>>()
+				.join("\n");
 			self.trace_label.set_markup(&text);
 			self.trace_label.set_visible(true);
 			let (lw, lh) = size(self.trace_label.upcast_ref());
@@ -1598,6 +1640,19 @@ impl GraphsView {
 				Some((c.colour, x, y))
 			}
 		}
+	}
+
+	/// Trace All's points: every shown function graph at the trace's x, in construction order.
+	fn traced_all(&self) -> Vec<(Option<gdk::RGBA>, f64, f64)> {
+		let Some((Target::Function(_), x)) = self.trace.get().filter(|_| self.trace_all.get()) else {
+			return Vec::new();
+		};
+		let curves = self.curves.borrow();
+		curves
+			.iter()
+			.filter(|c| c.visible)
+			.filter_map(|c| Some((c.colour, x, c.compiled.as_ref()?.eval(x))))
+			.collect()
 	}
 
 	/// Trace's coordinates as TI shows them (round 5, e15 to e19), as markup, and their colour: `f1: ( 0.3 ,
@@ -1735,6 +1790,7 @@ impl GraphsView {
 	/// without asking, as TI does (round 5, e21, e23); parametric and polar graphs are not analyzed.
 	fn start_analyze(&self, kind: Analysis) {
 		self.trace.set(None);
+		self.trace_all.set(false);
 		self.trace_tip.set_visible(false);
 		self.show_entry(false, true);
 		let shown: Vec<usize> = {
@@ -1955,12 +2011,18 @@ impl GraphsView {
 
 	/// Graph Trace: where the last trace ended, as TI does (round 5, e36); else on the first drawn graph, at the
 	/// middle of the window.
-	fn start_trace(&self) {
+	fn start_trace(&self, all: bool) {
 		self.set_tool(Tool::Pointer);
-		let list = self.traceable();
+		// ponytail: Trace All takes function graphs only, as TI's shot shows; parametric and polar were not seen.
+		let list: Vec<Target> = self
+			.traceable()
+			.into_iter()
+			.filter(|t| !all || matches!(t, Target::Function(_)))
+			.collect();
 		let Some(&first) = list.first() else {
 			return;
 		};
+		self.trace_all.set(all);
 		self.show_entry(false, true);
 		if let Some((target, v)) = self.last_trace.get().filter(|(t, _)| list.contains(t)) {
 			return self.trace_to(target, v, None);
@@ -2091,6 +2153,8 @@ impl GraphsView {
 				match (target, range) {
 					// ponytail: TI's behaviour past tmin or tmax was not seen; the point stops there.
 					(_, Some([t0, t1, _])) => self.trace_to(target, to.clamp(t0, t1), None),
+					// Trace All steps by the trace step only (TI, session I: 0 to 0.3).
+					(Target::Function(_), None) if self.trace_all.get() => self.trace_to(target, to, None),
 					// A zero or extremum on the way stops the step there.
 					(Target::Function(i), None) => match self.interest(i, x, to) {
 						Some((p, kind)) => self.trace_to(target, p, Some(kind)),
@@ -2099,10 +2163,12 @@ impl GraphsView {
 					(Target::Curve(_), None) => {}
 				}
 			}
+			Key::Up | Key::KP_Up | Key::Down | Key::KP_Down if self.trace_all.get() => {}
 			Key::Up | Key::KP_Up => self.arrive(next(1), here),
 			Key::Down | Key::KP_Down => self.arrive(next(-1), here),
 			Key::Escape => {
 				self.trace.set(None);
+				self.trace_all.set(false);
 				self.trace_tip.set_visible(false);
 				self.place_marks();
 				self.area.queue_draw();
@@ -2812,7 +2878,8 @@ impl GraphsView {
 				}
 				self.set_window_and(Window::DECIMAL, &[GraphsEdit::SetTraceStep(TraceStep::Decimal)]);
 			}
-			"graph-trace" => self.start_trace(),
+			"graph-trace" => self.start_trace(false),
+			"trace-all" => self.start_trace(true),
 			"analyze-zero" => self.start_analyze(Analysis::Point(Interest::Zero)),
 			"analyze-minimum" => self.start_analyze(Analysis::Point(Interest::Minimum)),
 			"analyze-maximum" => self.start_analyze(Analysis::Point(Interest::Maximum)),
