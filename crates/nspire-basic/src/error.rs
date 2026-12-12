@@ -29,6 +29,7 @@ pub(crate) const EXPECTED_ENDTRY: CasError = ti(730, "Expected EndTry but found 
 pub(crate) const BLOCK: CasError = ti(730, "Missing start or end of block syntax");
 pub(crate) const INVALID_LABEL: CasError = ti(1020, "Invalid label");
 pub(crate) const RECURSION: CasError = ti(860, "Recursion too deep");
+pub(crate) const LOW_MEMORY: CasError = ti(670, "Low Memory");
 
 /// A parse error as TI shows it: its own `Missing …` messages, anything else `Syntax error`.
 pub(crate) fn syntax(message: &str) -> CasError {

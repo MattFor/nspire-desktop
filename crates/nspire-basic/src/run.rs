@@ -6,7 +6,7 @@ use crate::parse::{self, Kind, Stmt};
 use nspire_cas::{Cas, CasError, Definition, Outcome};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{DisplaySettings, format_full, format_result};
-use nspire_math::{BinaryOp, BlockKind, Constant, DERIVATIVE, INTEGRAL, MathNode, PRODUCT, SUM};
+use nspire_math::{BinaryOp, BlockKind, Constant, DERIVATIVE, INTEGRAL, MathNode, Number, PRODUCT, SUM};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -39,6 +39,52 @@ impl Io for NoIo {
 
 /// Deepest chain of function and program calls before TI's `Recursion too deep`.
 const MAX_DEPTH: usize = 64;
+
+/// Estimated bytes a value, and the lines one run shows, may take before TI's `Low Memory`: a program from a
+/// document could otherwise double a string until the machine runs out.
+const MAX_VALUE: usize = 16 << 20;
+
+/// The estimated bytes `n` takes (about 64 a node, plus its text and digits); `None` past `cap`.
+fn size(n: &MathNode, cap: usize) -> Option<usize> {
+	let mut left = cap;
+	let mut todo = vec![n];
+	while let Some(n) = todo.pop() {
+		let own = match n {
+			MathNode::Symbol(s) | MathNode::Str(s) | MathNode::Unit(s) => s.len(),
+			MathNode::Number(Number::Integer(v) | Number::Based { value: v, .. }) => (v.bits() / 8) as usize,
+			MathNode::Number(Number::Float(d)) => (d.digits.bits() / 8) as usize,
+			MathNode::Call { name, .. } | MathNode::Command { name, .. } => name.len(),
+			MathNode::Block { lines, .. } => lines.iter().map(String::len).sum(),
+			_ => 0,
+		};
+		left = left.checked_sub(64 + own)?;
+		// Every child takes a node: refuse before queueing more than can fit.
+		let fits = |k: usize| (k.saturating_mul(64) <= left).then_some(());
+		match n {
+			MathNode::List(v)
+			| MathNode::Statements(v)
+			| MathNode::Call { args: v, .. }
+			| MathNode::Command { args: v, .. } => {
+				fits(v.len())?;
+				todo.extend(v);
+			}
+			MathNode::Matrix(rows) => {
+				fits(rows.iter().map(Vec::len).sum())?;
+				todo.extend(rows.iter().flatten());
+			}
+			MathNode::Index { base, indices } => {
+				fits(indices.len() + 1)?;
+				todo.push(base);
+				todo.extend(indices);
+			}
+			MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => todo.push(arg),
+			MathNode::Binary { lhs, rhs, .. } => todo.extend([&**lhs, &**rhs]),
+			MathNode::Define { target, body, .. } => todo.extend([&**target, &**body]),
+			_ => {}
+		}
+	}
+	Some(cap - left)
+}
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -370,6 +416,8 @@ pub struct Interpreter<'a> {
 	io: &'a mut dyn Io,
 	settings: DisplaySettings,
 	depth: usize,
+	/// Estimated bytes of the lines shown so far (`Disp`, dialog echoes), against [`MAX_VALUE`].
+	shown: usize,
 	/// Compiled bodies by lowercase name, kept while the body is unchanged.
 	cache: HashMap<String, (Vec<String>, Rc<Code>)>,
 }
@@ -509,6 +557,7 @@ impl<'a> Interpreter<'a> {
 			io,
 			settings: *settings,
 			depth: 0,
+			shown: 0,
 			cache: HashMap::new(),
 		}
 	}
@@ -529,7 +578,7 @@ impl<'a> Interpreter<'a> {
 			}
 			_ => {
 				let p = self.prepare(f, n, &[], true)?;
-				Ok(self.cas.evaluate(&p, &self.settings)?)
+				self.evaluate(&p)
 			}
 		}
 	}
@@ -656,7 +705,7 @@ impl<'a> Interpreter<'a> {
 			Op::Expr(n) => self.statement(f, n)?,
 			Op::Disp(args) => {
 				let values = args.iter().map(|a| self.shown(f, a)).collect::<Result<Vec<_>, _>>()?;
-				self.io.disp(&values);
+				self.disp(&values)?;
 			}
 			Op::Local(names) => names.iter().for_each(|n| f.set_local(n, None)),
 			Op::JumpUnless(cond, to) => {
@@ -727,7 +776,7 @@ impl<'a> Interpreter<'a> {
 				let prompt = self.text_of(f, prompt)?;
 				self.io.text(&prompt);
 				if self.shows(f, flag.as_ref())? {
-					self.io.disp(&[MathNode::Str(prompt)]);
+					self.disp(&[MathNode::Str(prompt)])?;
 				}
 			}
 			Op::Fail(e) => return Err(e.clone().into()),
@@ -794,11 +843,11 @@ impl<'a> Interpreter<'a> {
 						target: Box::new(target.clone()),
 						body: Box::new(body),
 					};
-					self.cas.evaluate(&define, &self.settings)?;
+					self.evaluate(&define)?;
 				}
 			}
 			if shows {
-				self.io.disp(&[MathNode::Str(format!("{prompt}{text}"))]);
+				self.disp(&[MathNode::Str(format!("{prompt}{text}"))])?;
 			}
 		}
 		if let Some(s) = status {
@@ -857,7 +906,7 @@ impl<'a> Interpreter<'a> {
 					target: target.clone(),
 					body: Box::new(body),
 				};
-				self.cas.evaluate(&define, &self.settings)?;
+				self.evaluate(&define)?;
 			}
 			MathNode::Call { name, args } if self.program(&self.resolve(f, name)).is_some() => {
 				if f.func {
@@ -880,7 +929,7 @@ impl<'a> Interpreter<'a> {
 					name: name.clone(),
 					args,
 				};
-				self.cas.evaluate(&c, &self.settings)?;
+				self.evaluate(&c)?;
 			}
 			_ => f.last = Some(self.eval(f, n)?),
 		}
@@ -905,6 +954,7 @@ impl<'a> Interpreter<'a> {
 					.collect::<Result<Vec<_>, _>>()?;
 				let current = f.local(name).cloned().flatten().ok_or(CasError::ti(960))?;
 				let updated = set_element(current, &idx, v.clone())?;
+				size(&updated, MAX_VALUE).ok_or(error::LOW_MEMORY)?;
 				f.set_local(name, Some(updated));
 				f.last = Some(v);
 			}
@@ -925,22 +975,38 @@ impl<'a> Interpreter<'a> {
 					t => t.clone(),
 				};
 				let st = MathNode::binary(BinaryOp::Store, value, target);
-				f.last = Some(self.cas.evaluate(&st, &self.settings)?.value);
+				f.last = Some(self.evaluate(&st)?.value);
 			}
 		}
+		Ok(())
+	}
+
+	/// [`Cas::evaluate`], with TI's `Low Memory` for a value past [`MAX_VALUE`].
+	fn evaluate(&mut self, n: &MathNode) -> Result<Outcome, Halt> {
+		let o = self.cas.evaluate(n, &self.settings)?;
+		size(&o.value, MAX_VALUE).ok_or(error::LOW_MEMORY)?;
+		Ok(o)
+	}
+
+	/// One shown line; TI's `Low Memory` once a run has shown more than [`MAX_VALUE`].
+	fn disp(&mut self, values: &[MathNode]) -> Result<(), Halt> {
+		for v in values {
+			self.shown += size(v, MAX_VALUE - self.shown).ok_or(error::LOW_MEMORY)?;
+		}
+		self.io.disp(values);
 		Ok(())
 	}
 
 	/// Evaluates an expression with the frame's locals and the stored functions it calls.
 	fn eval(&mut self, f: &Frame, n: &MathNode) -> Result<MathNode, Halt> {
 		let p = self.prepare(f, n, &[], true)?;
-		Ok(self.cas.evaluate(&p, &self.settings)?.value)
+		Ok(self.evaluate(&p)?.value)
 	}
 
 	/// A value as the history shows it (`Disp`): rounded to the display digits.
 	fn shown(&mut self, f: &Frame, n: &MathNode) -> Result<MathNode, Halt> {
 		let p = self.prepare(f, n, &[], true)?;
-		Ok(self.cas.evaluate(&p, &self.settings)?.display)
+		Ok(self.evaluate(&p)?.display)
 	}
 
 	/// Puts the locals' values in (except names in `skip`, which a call binds) and, with `expand`, replaces calls
@@ -979,7 +1045,7 @@ impl<'a> Interpreter<'a> {
 				if expand && user_func {
 					let values = args
 						.iter()
-						.map(|a| Ok(self.cas.evaluate(a, &self.settings)?.value))
+						.map(|a| Ok(self.evaluate(a)?.value))
 						.collect::<Result<Vec<_>, Halt>>()?;
 					// ponytail: a Func inside seq()/solve() runs once on the symbolic argument, not per value.
 					return self.call(name, values).map(|v| v.unwrap_or_else(done));

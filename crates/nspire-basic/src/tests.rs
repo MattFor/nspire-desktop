@@ -295,6 +295,15 @@ fn symbolic_with_giac() {
 	assert_eq!(enter(&mut c, &mut io, "sm(2)"), "10");
 	define(&mut c, "Define dd(p)=Func\nLocal x\nx:=3\nReturn d(x^p,x)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut io, "dd(2)"), "2*x");
+	// A long string comes back from the engine (it hung for 30 s and gave Break past about 1000 characters).
+	define(
+		&mut c,
+		"Define dbl()=Prgm\ns:=\"ab\"\nFor i,1,11\ns:=s&s\nEndFor\nDisp dim(s)\nEndPrgm",
+	);
+	let t = std::time::Instant::now();
+	assert_eq!(enter(&mut c, &mut io, "dbl()"), "Done");
+	assert_eq!(io.lines.last().map(String::as_str), Some("4096"));
+	assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
 }
 
 #[test]
@@ -349,4 +358,30 @@ fn later_arguments_of_stored_functions_see_locals() {
 	define(&mut c, "Define bf(m,b)=Func\nIf b:Return 1\nReturn 2\nEndFunc");
 	define(&mut c, "Define bg(m,b)=Func\nReturn bf(m,b)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut Log::default(), "bg(\"x\",false)"), "2");
+}
+
+#[test]
+fn values_and_output_end_in_low_memory() {
+	// Defect row 27: a document's program doubles a string 31 times; it ends with TI's memory error, at once.
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define dbl()=Prgm\ns:=\"ab\"\nFor i,1,31\ns:=s&s\nEndFor\nEndPrgm",
+	);
+	define(
+		&mut c,
+		"Define dl()=Func\nLocal s\ns:={1}\nLoop\ns:=augment(s,s)\nEndLoop\nEndFunc",
+	);
+	define(
+		&mut c,
+		"Define sp()=Prgm\nLocal s\ns:=\"abcdefgh\"\nFor i,1,12\ns:=s&s\nEndFor\nLoop\nDisp s\nEndLoop\nEndPrgm",
+	);
+	let mut io = Log::default();
+	let t = std::time::Instant::now();
+	assert_eq!(enter(&mut c, &mut io, "dbl()"), "Error: Low Memory");
+	assert_eq!(enter(&mut c, &mut io, "dl()"), "Error: Low Memory");
+	// Endless output stops too: 32 KiB a line, 16 MiB in all.
+	assert_eq!(enter(&mut c, &mut io, "sp()"), "Error: Low Memory");
+	assert_eq!(io.lines.len(), 511);
+	assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
 }
