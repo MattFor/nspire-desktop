@@ -2401,11 +2401,12 @@ outside, its radius 0.35 of the plot's shorter side [TI code]. An X-Y Line Plot 
 also when x is not sorted. Every page's caption is the problem's string list, plotted or not.
 
 **Analyze [TI].** Observed 2026-12-12 on a scatter plot of `a1` = 1, 2, 2, 3, 3, 3, 4, 5, 10 and `b1` = 2, 4, 4,
-6, 8, 9, 12, 13, 15. `Add Movable Line` draws a thin line through the middle of the window, 1.25 times as steep as
-its diagonal (one page seen), and stores it as the function `m1`. Its label `m1(x):=1.80556·x−1.43056` stands at
-the right. `Regression ▸ Show Linear (mx+b)` runs `LinRegMx a1,b1`, draws the fit thick and labels it
-`y = 1.47024·x+2.72024`; the page also keeps `r² = 0.743142`. Labels give six significant digits. TI also stores
-the `stat.` results of the fit. The Regression menu has 12 fits, from `Show Linear (mx+b)` to
+6, 8, 9, 12, 13, 15. `Add Movable Line` draws a thick line through the middle of the window, 1.25 times as steep
+as its diagonal (one page seen), and stores it as the function `m1`. Its label `m1(x):=1.80556·x−1.43056` ends at
+the page's right edge. `Regression ▸ Show Linear (mx+b)` runs `LinRegMx a1,b1`, draws the fit thick with the label
+`y = 1.47024·x+2.72024` at the right edge; the page also keeps `r² = 0.743142`. In that shot the movable line is
+thin and its label is gone (saved at 203 to 383, past the page). Labels give six significant digits. TI also
+stores the `stat.` results of the fit. The Regression menu has 12 fits, from `Show Linear (mx+b)` to
 `Show Logistic (d≠0)` [TI code].
 
 ### 12.19 Program Editor (TI-Basic)
