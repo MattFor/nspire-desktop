@@ -214,7 +214,30 @@ pub fn editor_program_library(c: &Ctx) -> Result<(), String> {
 	t.insert_app(NewApp::Calculator);
 	c.w.activate("refresh-libraries");
 	let (_, r) = calc_type(c, "zzlibtest\\sq(4)+1", false)?;
-	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
 	check(r == "17", || r.clone())?;
+	// Preferences ▸ Library folder moves MyLib: the library there runs, the default one no longer does.
+	c.w.activate("preferences");
+	let (prefs, text) = c.h.dialog("Preferences", 10)?;
+	check(
+		text.contains("Library folder (MyLib):") && text.contains(&*dir.to_string_lossy()),
+		|| text.clone(),
+	)?;
+	c.h.shot("62-preferences-library.png")?;
+	prefs.close();
+	let moved = c.h.home.join("libs");
+	std::fs::create_dir_all(&moved).map_err(|e| e.to_string())?;
+	std::fs::rename(&file, moved.join("zzlibmv.tns")).map_err(|e| e.to_string())?;
+	c.w.config.borrow_mut().set_library_folder(&moved);
+	check(nspire_desktop::libraries::folder() == moved, || {
+		"folder not moved".into()
+	})?;
+	c.w.activate("refresh-libraries");
+	let (_, r) = calc_type(c, "zzlibmv\\sq(5)", false)?;
+	check(r == "25", || r.clone())?;
+	let (_, r) = calc_type(c, "zzlibtest\\sq(4)", false)?;
+	check(r != "16", || r.clone())?;
+	std::fs::remove_file(moved.join("zzlibmv.tns")).map_err(|e| e.to_string())?;
+	c.w.config.borrow_mut().set_library_folder(&dir);
+	c.w.activate("refresh-libraries");
 	close_unsaved(c)
 }

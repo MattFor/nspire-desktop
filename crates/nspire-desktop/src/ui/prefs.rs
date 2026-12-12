@@ -1,5 +1,5 @@
 //! File ▸ Settings ▸ Preferences...: the folders TI keeps under `Documents\TI-Nspire CX` (start folder,
-//! screen captures, OS files) and the capture image format. Changes apply at once.
+//! screen captures, OS files), the library folder (MyLib) and the capture image format. Changes apply at once.
 
 use std::path::{Path, PathBuf};
 
@@ -161,7 +161,12 @@ pub fn show(w: &Window) -> gtk::Window {
 		.margin_end(16)
 		.build();
 	let c = w.config.borrow();
-	let (start, captures, os) = (c.computer_folder(), c.capture_folder(), c.os_folder());
+	let (start, captures, os, lib) = (
+		c.computer_folder(),
+		c.capture_folder(),
+		c.os_folder(),
+		c.library_folder(),
+	);
 	let format = c.capture_format();
 	drop(c);
 	folder_row(
@@ -181,6 +186,11 @@ pub fn show(w: &Window) -> gtk::Window {
 		Config::set_capture_folder,
 	);
 	folder_row(w, &grid, 2, "OS file folder:", os, Config::set_os_folder);
+	// New engines see the new folder's libraries at once.
+	folder_row(w, &grid, 3, "Library folder (MyLib):", lib, |c, p| {
+		c.set_library_folder(p);
+		crate::libraries::refresh();
+	});
 	let l = gtk::Label::builder()
 		.label("Screen capture format:")
 		.xalign(1.0)
@@ -195,8 +205,8 @@ pub fn show(w: &Window) -> gtk::Window {
 			w.config.borrow_mut().set_capture_format(f);
 		}
 	});
-	grid.attach(&l, 0, 3, 1, 1);
-	grid.attach(&formats, 1, 3, 2, 1);
+	grid.attach(&l, 0, 4, 1, 1);
+	grid.attach(&formats, 1, 4, 2, 1);
 	let l = gtk::Label::builder()
 		.label("Math Templates fields:")
 		.xalign(1.0)
@@ -212,12 +222,12 @@ pub fn show(w: &Window) -> gtk::Window {
 			super::mathview::set_faint_fields(d.selected() == 1);
 		}
 	});
-	grid.attach(&l, 0, 4, 1, 1);
-	grid.attach(&fields, 1, 4, 2, 1);
+	grid.attach(&l, 0, 5, 1, 1);
+	grid.attach(&fields, 1, 5, 2, 1);
 	let close = gtk::Button::with_label("Close");
 	close.set_halign(gtk::Align::End);
 	close.connect_clicked(super::dialogs::close_window);
-	grid.attach(&close, 2, 5, 1, 1);
+	grid.attach(&close, 2, 6, 1, 1);
 	win.set_child(Some(&grid));
 	win.present();
 	win

@@ -4,18 +4,14 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use gtk::glib;
 use nspire_cas::Definition;
 use nspire_doc::sym::LibraryIndex;
 
 static OBJECTS: Mutex<Option<Vec<(String, Definition)>>> = Mutex::new(None);
 
-/// The library folder: `TI-Nspire/MyLib` in the user's documents, TI's default.
+/// The library folder of Preferences: `TI-Nspire/MyLib` in the user's documents by default, TI's place.
 pub fn folder() -> PathBuf {
-	glib::user_special_dir(glib::UserDirectory::Documents)
-		.unwrap_or_else(glib::home_dir)
-		.join("TI-Nspire")
-		.join("MyLib")
+	crate::config::Config::load().library_folder()
 }
 
 /// Reads the library folder again; engines started after this have the new objects.

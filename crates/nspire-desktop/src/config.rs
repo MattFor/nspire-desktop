@@ -191,6 +191,20 @@ impl Config {
 		self.set_folder("os-folder", p);
 	}
 
+	/// The library folder (MyLib): `TI-Nspire/MyLib` in the documents folder by default, where TI's software
+	/// keeps it; a folder that no longer exists falls back to that.
+	pub fn library_folder(&self) -> PathBuf {
+		self.string("library-folder")
+			.map(PathBuf::from)
+			.filter(|p| p.is_dir())
+			.unwrap_or_else(|| special(glib::UserDirectory::Documents).join("TI-Nspire").join("MyLib"))
+	}
+
+	/// Set the library folder.
+	pub fn set_library_folder(&mut self, p: &Path) {
+		self.set_folder("library-folder", p);
+	}
+
 	/// Where Open Document starts: the last folder a document was opened from, else the Computer pane's folder.
 	pub fn open_folder(&self) -> PathBuf {
 		self.string("open-folder")
