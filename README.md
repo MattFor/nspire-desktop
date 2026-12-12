@@ -9,18 +9,13 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
 
 ## Features
 
-- Content Explorer: browse, copy, rename and delete on the computer and on connected handhelds, with drag and drop.
-- Screen capture from a handheld: copy to the clipboard, save as PNG or JPEG.
-- OS installation with checks before anything is sent, and Check for OS Update on the feed TI's Connect app uses.
-- Calculator pages with 2D math entry and templates, evaluated by Giac and shown in TI's forms.
-- Graphs pages that draw and trace functions in TI's colours, with TI's Window and Zoom items.
-- Geometry pages with points, segments, lines, rays, vectors, circles and triangles, and Data & Statistics pages
-  with dot plots.
-- Lists & Spreadsheet pages with TI's cell entry, named columns and formulas.
-- Program Editor pages for TI-Basic programs, which the Calculator runs.
-- Notes pages with formatting and math boxes; Python pages run in a sandboxed MicroPython and show `ti_draw` and
-  `ti_plotlib` drawings.
-- Lossless saving: what you did not edit is written back byte for byte. Other applications open read-only.
+- Content Explorer for the computer and connected handhelds, screen capture, and OS installation with checks
+  before anything is sent.
+- Calculator, Notes, Graphs, Geometry, Lists & Spreadsheet, Data & Statistics and Program Editor pages with TI's
+  menus and dialogs. Results come from Giac, shown in TI's forms.
+- Python pages in a sandboxed MicroPython, and Lua pages and widgets in a confined Lua 5.1.
+- Question pages that can be answered, and DataQuest pages on their recorded runs.
+- Lossless saving: what you did not edit is written back byte for byte.
 - A GTK 4 window in TI's classic layout that follows the system theme.
 
 TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by TI, and uses none
@@ -28,16 +23,16 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-- Graphs pages have no Analyze Graph, tables or other graph types than functions yet.
-- Lists & Spreadsheet pages have no Sort, statistics, Quick Graph, table view or data capture yet.
-- Geometry pages have no measurements, transformations or other shapes yet. Data & Statistics pages have no menu,
-  so no box plots, histograms or other plot types.
-- DataQuest, Question pages and Widgets cannot be edited.
-- Most of the Catalog's wizards are not available yet.
-- Utilities has no Libraries.
-- Notes has no image resizing.
+About 70 % of TI-Nspire CX CAS Student Software 6.3 works as in TI's software, counted over its menu items and
+weighted by use.
 
-Every difference from TI's software and the open issues are in the [app's README](crates/nspire-desktop/README.md).
+- Graphs has no tables, scatter plots, sequences or relations. Geometry has no traces, conics or sliders.
+- DataQuest counts cells that TI marks as struck, so the figures of a run with struck data differ from TI's.
+- A Lua script that runs too long blocks the window for about a second before it is stopped.
+- Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
+
+The count per application, every difference from TI's software and the open issues are in the
+[app's README](crates/nspire-desktop/README.md).
 
 ![The Content Explorer with a folder of documents on the computer and the Maths folder of a connected handheld](docs/images/content-explorer.png)
 
