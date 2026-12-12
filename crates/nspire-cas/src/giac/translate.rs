@@ -6,7 +6,7 @@
 //! arguments and substitutes TI's definitions where Giac's differ.
 
 use crate::error::CasError;
-use nspire_math::format::{AngleMode, CalculationMode, DisplaySettings};
+use nspire_math::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
 use nspire_math::{
 	BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, PrefixOp, SQRT, SUM,
 };
@@ -318,13 +318,15 @@ impl<'a> Translator<'a> {
 			Div if matches!(rhs, MathNode::List(_)) => format!("(({l})./({r}))"),
 			Div => format!("(({l})/({r}))"),
 			Pow => {
-				// An odd root in real mode (x^(1/3)): Giac's surd keeps negative bases real.
+				// An odd root in real mode (x^(1/3)): Giac's surd keeps negative bases real. Of a symbol only in
+				// solve and zeros, where a real answer is wanted: elsewhere surd hides Giac's power rules.
+				let real = self.real_roots || (self.settings.complex == ComplexFormat::Real && !has_symbol(lhs));
 				let root = match rhs {
 					MathNode::Binary {
 						op: Div,
 						lhs: p,
 						rhs: q,
-					} if self.real_roots => match (p.as_ref(), q.as_ref()) {
+					} if real => match (p.as_ref(), q.as_ref()) {
 						(MathNode::Number(Number::Integer(_)), MathNode::Number(Number::Integer(q)))
 							if q.bit(0) && *q > 1u32.into() =>
 						{
@@ -372,7 +374,15 @@ impl<'a> Translator<'a> {
 	fn with(&mut self, lhs: &MathNode, rhs: &MathNode) -> Res {
 		let mut eqs = Vec::new();
 		collect_and(rhs, &mut eqs);
-		let body = self.expr(lhs)?;
+		// Numbers put into an odd root keep it real: root(b,3)|b=−8 is −2 in Real mode, as in TI.
+		let held = self.real_roots;
+		self.real_roots |= self.settings.complex == ComplexFormat::Real
+			&& eqs
+				.iter()
+				.all(|c| matches!(c, MathNode::Binary { op: BinaryOp::Eq, rhs, .. } if !has_symbol(rhs)));
+		let body = self.expr(lhs);
+		self.real_roots = held;
+		let body = body?;
 		let mut subs = Vec::new();
 		for c in eqs {
 			match c {
@@ -1074,6 +1084,13 @@ fn exact_decimal(d: &Decimal) -> String {
 	} else {
 		format!("({}/{})", d.digits, BigUint::from(10u32).pow((-d.exponent) as u32))
 	}
+}
+
+/// Whether a name appears in `n`.
+fn has_symbol(n: &MathNode) -> bool {
+	let mut found = false;
+	crate::engine::visit(n, &mut |c| found |= matches!(c, MathNode::Symbol(_)));
+	found
 }
 
 #[cfg(test)]

@@ -800,3 +800,17 @@ fn degree_mode_survives_a_failed_angle() {
 		],
 	);
 }
+
+/// Defect row 47: in Real mode an odd root of a negative decimal, or of a number put in with |, is real as in TI.
+#[test]
+fn odd_roots_of_numbers_are_real() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("(-8.)^(1/3)", "−2."),
+			("b^(1/3)|b=-8", "−2"),
+			("root(b,3)|b=-8", "−2"),
+			("(x^(1/3))^3", "x"),
+		],
+	);
+}
