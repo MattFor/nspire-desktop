@@ -1988,11 +1988,16 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
 - Boldness offers 100, 125, 150, 175 and 200 % (`BoldnessStatusBarItem`); the range is 100-200 %
   (`DocumentMode`, `getMinBoldness`, `getMaxBoldness`). The Zoom list is 100-500 % in steps of 50.
 - Boldness acts in the Computer preview only. The page's applications get a page of width ÷ b by height ÷ b and
-  are drawn scaled by b (`CardViewer.resizeCard`, the rendering scale). At 150 % text and lines are 1.5 times as
-  large and the page holds less.
+  are drawn scaled by b (`CardViewer.resizeCard`, the rendering scale). So at 150 % text and lines are 1.5 times
+  as large as at 100 % and the page holds less **[inferred]**: the on-screen result was not compared. The app's
+  normal boldness is 150 % (`ADocumentApplication`).
 - Page Sorter, right-click on a page: `Cut`, `Copy`, `Paste`, a separator, `Page`, `Problem` (the Insert items), a
   separator, `Delete` (`CardTreeMenu`). On a problem: the same, then `Rename` before `Delete`
   (`ProblemTreeMenu`). Keys: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+I, F2, Delete.
+- The status bar's `Settings` opens Document Settings on a double-click only (`SettingsStatusBarItem`); its
+  tooltip is the mode summary. The Zoom and Boldness fields read a typed value as: trim, drop a trailing `%`,
+  parse a number, round; a bad text keeps the value; the result is clamped to the range
+  (`AdjustableStatusBarItem`).
 - Print draws each page into its cell on the sheet, scaled to fit (`CardSheet.paint`): in the Handheld preview from
   the 320 × 217 page (240 less the 23 px tab bar), in the Computer preview from the size the work area shows. So
   the size on paper follows the sheet layout, not the zoom on screen. Nspire Desktop also scales each page to the
