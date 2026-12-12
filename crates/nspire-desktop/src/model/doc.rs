@@ -4,7 +4,7 @@
 
 use nspire_cas::{CasError, Definition, Outcome};
 use nspire_doc::apps::{
-	HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, TextStyle, shape, shape_text,
+	HistoryEntry, Inline, MathBox, Notes, Paragraph, TextFormat, TextRun, TextStyle, new_format_id, shape, shape_text,
 };
 use nspire_doc::image::Image;
 use nspire_doc::sym::{self, VarKind, Variable};
@@ -376,13 +376,13 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 				} else if let Some((i, _)) = added.iter().find(|(_, f)| f == format) {
 					Some(*i)
 				} else {
-					let next = notes
+					let ids: Vec<u32> = notes
 						.formats
 						.iter()
 						.map(|f| f.id)
 						.chain(added.iter().map(|(i, _)| *i))
-						.max()
-						.map_or(1, |m| m + 1);
+						.collect();
+					let next = new_format_id(&ids).unwrap_or(1);
 					added.push((next, *format));
 					Some(next)
 				};
@@ -695,6 +695,18 @@ mod tests {
 		assert!(matches!(&p.items[2], Inline::Text(r) if r.format == Some(1)));
 		let p = paragraph_of(&pieces, &notes, &mut added, true);
 		assert!(matches!(&p.items[0], Inline::Text(r) if r.format == Some(0)));
+		// A foreign note whose only entry id is u32::MAX: the new format takes the lowest free id.
+		let foreign = Notes {
+			formats: vec![nspire_doc::apps::FormatEntry {
+				id: u32::MAX,
+				format: TextFormat::default(),
+				plain: true,
+			}],
+			..notes.clone()
+		};
+		let mut more = Vec::new();
+		paragraph_of(&[text("b", bold)], &foreign, &mut more, false);
+		assert_eq!(more, [(0, bold)]);
 		let a = [text("ab", bold), text("", TextFormat::default())];
 		let b = [text("a", bold), text("b", bold)];
 		assert!(same_pieces(&a, &b));

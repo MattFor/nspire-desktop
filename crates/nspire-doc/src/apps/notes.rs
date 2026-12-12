@@ -1157,6 +1157,16 @@ fn set_template(w: &mut Element, ns: &Ns, template: Template) -> Result<(), Erro
 	Ok(())
 }
 
+/// An id for a new format entry beside `ids`: one past the highest, else (past `u32::MAX`, a foreign file) the
+/// lowest free one. `None` without ids.
+pub fn new_format_id(ids: &[u32]) -> Option<u32> {
+	let max = *ids.iter().max()?;
+	Some(
+		max.checked_add(1)
+			.unwrap_or_else(|| (0..u32::MAX).find(|i| !ids.contains(i)).unwrap_or(u32::MAX)),
+	)
+}
+
 /// Appends the paragraphs of the part `second` to the part `first`. The format entries they use move to
 /// `first`'s table: an equal entry is reused, another is added under a new id.
 fn merge_part(first: &mut Element, second: &Element) -> Result<(), Error> {
@@ -1181,11 +1191,8 @@ fn merge_part(first: &mut Element, second: &Element) -> Result<(), Error> {
 		let new = match ours.iter().find(|f| key(f) == key(&e)).and_then(&id) {
 			Some(i) => i,
 			None => {
-				let next = ours
-					.iter()
-					.filter_map(|f| id(f)?.parse::<u32>().ok())
-					.max()
-					.map_or(0, |m| m + 1);
+				let ids: Vec<u32> = ours.iter().filter_map(|f| id(f)?.parse().ok()).collect();
+				let next = new_format_id(&ids).unwrap_or(0);
 				push_entry(table_mut(first)?, e, next);
 				next.to_string()
 			}
@@ -2106,6 +2113,48 @@ mod tests {
 		assert!(read(&plain, &ns).unwrap().answer.is_none());
 		let answer = NotesEdit::Answer(Box::new(NotesEdit::SetText("So.".into())));
 		assert!(apply(&mut plain, &ns, answer).is_err());
+	}
+
+	#[test]
+	fn format_ids_past_u32_max() {
+		assert_eq!(new_format_id(&[]), None);
+		assert_eq!(new_format_id(&[1, 3]), Some(4));
+		assert_eq!(new_format_id(&[u32::MAX, 0, 1]), Some(2));
+		// A foreign Q&A page whose bold entry is u32::MAX: Default moves the answer's italic to a free id.
+		let entry = |i: u32, fst: u32| {
+			format!(
+				"<formatEntry entryIndex=\"{i}\" entryID=\"{i}\" entryRefCnt=\"2\" tc=\"1\" fc=\"268435199\" fs=\"11\" \
+				 fst=\"{fst}\" cc=\"0\" fest=\"0\" feun=\"0\" fesub=\"0\" fesup=\"0\" fn0=\"TI-Nspire Sans\"></formatEntry>"
+			)
+		};
+		let part = |entries: &str, id: u32| {
+			format!(
+				"<r2dtotree version=\"1\"><formatManager tableSize=\"2\" capacity=\"10\">{entries}</formatManager><node \
+				 name=\"1doc\"><node name=\"1para\"><node name=\"1rtline\"><leaf name=\"1word\" np=\"1\" id0=\"{id}\" \
+				 pp0=\"1\">x</leaf></node></node></node></r2dtotree>"
+			)
+		};
+		let ns = Ns::fixed("np", "urn:TI.Notepad");
+		let mut w = Element::new("wdgt")
+			.attr_with("xmlns:np", "urn:TI.Notepad")
+			.child_with(ns.text_element("fmqatq", &part(&(entry(0, 0) + &entry(u32::MAX, 1)), u32::MAX)))
+			.child_with(
+				ns.text_element("fmqata", &part(&(entry(0, 0) + &entry(1, 2)), 1))
+					.attr_with("qah", "0"),
+			);
+		let ns = Ns::of(&w, "urn:TI.Notepad").unwrap();
+		apply(&mut w, &ns, NotesEdit::Template(Template::Default)).unwrap();
+		let n = read(&w, &ns).unwrap();
+		let runs: Vec<(Option<u32>, bool, bool)> = n
+			.paragraphs
+			.iter()
+			.flat_map(|p| &p.items)
+			.filter_map(|i| match i {
+				Inline::Text(r) => Some((r.format, n.format_of(r.format).bold, n.format_of(r.format).italic)),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(runs, [(Some(u32::MAX), true, false), (Some(1), false, true)]);
 	}
 
 	#[test]
