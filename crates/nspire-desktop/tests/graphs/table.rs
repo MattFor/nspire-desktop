@@ -4,7 +4,7 @@ use gtk::prelude::*;
 use nspire_doc::apps::GraphsEdit;
 use nspire_doc::{Document, Edit, NewApp, PaneId};
 
-use crate::{Ctx, check, focus_main, tab};
+use crate::{Ctx, activate_with, check, focus_main, tab};
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -65,6 +65,19 @@ pub fn editor_graphs_table(c: &Ctx) -> Result<(), String> {
 	c.wait("table undone", || t.pane_count() == 1)?;
 	w.activate("redo");
 	c.wait("table redone", || t.pane_count() == 2 && row(3).starts_with("1.|0.84"))?;
+	// The table pane takes the Lists menu; its commands leave the function table alone.
+	let g = t.graphs_view().ok_or("no Graphs view")?;
+	t.set_active(1);
+	c.wait("table pane active", || {
+		t.active_kind() == Some(nspire_doc::AppKind::Lists)
+	})?;
+	activate_with(c, "lists-menu", "fill")?;
+	c.h.pump(200);
+	let rows3 = || g.table_rows().get(3).cloned().unwrap_or_default();
+	check(t.pane_count() == 2 && rows3().starts_with("1.|0.84"), || {
+		format!("table after a Lists command: {:?}", g.table_rows())
+	})?;
+	t.set_active(0);
 	// Ctrl+T on the page removes the table, one undo step.
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	v.area.grab_focus();
