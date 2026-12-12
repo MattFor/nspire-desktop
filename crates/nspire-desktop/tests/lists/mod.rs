@@ -167,14 +167,36 @@ pub fn editor_lists_formulas(c: &Ctx) -> Result<(), String> {
 	check(var().as_deref() == Some("{1,2,3}"), || {
 		format!("xs after undo: {:?}", var())
 	})?;
+	// E1 reads the list by name and follows a change of A3 at once, without Recalculate.
+	use nspire_desktop::model::lists::{COLUMN_ROW, ROW_COL, Selection};
+	let v = t.lists_view().ok_or("lists after undo")?;
+	v.select(Selection::at(Pos::new(4, 1)));
+	focus_main(c)?;
+	v.focus();
+	type_keys(c, "=sum(xs)\r")?;
+	c.wait("E1", || stored(&t).is_ok_and(|s| data(&s, 4) == [(1, "6".into())]))
+		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 4))))?;
+	v.select(Selection::at(Pos::new(0, 3)));
+	type_keys(c, "4\r")?;
+	c.wait("E1 follows", || {
+		stored(&t).is_ok_and(|s| data(&s, 4) == [(1, "7".into())])
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 4))))?;
 	// A row inserted above row 1: D1 moves to D2 and reads A2, where its cell went (TI's Insert Row).
-	use nspire_desktop::model::lists::{ROW_COL, Selection};
 	v.select(Selection::at(Pos::new(ROW_COL, 1)));
 	v.insert();
 	c.wait("references moved", || {
 		stored(&t).is_ok_and(|s| s.columns[3].cell(2).is_some_and(|c| c.formula == "=a2+10"))
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[3].cells.clone())))?;
+	// A column inserted before A: D2 moves to E2 and reads B2, where A2 went.
+	v.select(Selection::at(Pos::new(0, COLUMN_ROW)));
+	v.insert();
+	c.wait("column references moved", || {
+		stored(&t).is_ok_and(|s| s.columns[4].cell(2).is_some_and(|c| c.formula == "=b2+10"))
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[4].cells.clone())))?;
+	c.h.shot("lists-5-moved.png")?;
 	keep_sample(&t, "lists-formulas")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
@@ -199,15 +221,19 @@ pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
 	c.wait("name", || {
 		stored(&t).is_ok_and(|s| s.columns[0].name.as_deref() == Some("xs"))
 	})?;
-	// Formulas that read the list: column C by its name, D1 by a cell.
+	// Formulas that read the list: column C by its name, D1 by a cell; E1 reads ys, a Calculator variable.
 	c.h.xdotool(&["key", "Right", "Right"])?;
 	type_keys(c, "=xs*2\r")?;
 	c.h.xdotool(&["key", "Right"])?;
 	type_keys(c, "=a1*10\r")?;
+	c.h.xdotool(&["key", "Right", "Up"])?;
+	type_keys(c, "=sum(ys)\r")?;
 	c.wait("formulas", || {
-		stored(&t).is_ok_and(|s| data(&s, 2).len() == 2 && data(&s, 3) == [(1, "10".into())])
+		stored(&t).is_ok_and(|s| {
+			data(&s, 2).len() == 2 && data(&s, 3) == [(1, "10".into())] && s.columns[4].cell(1).is_some()
+		})
 	})
-	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| (data(&s, 2), data(&s, 3)))))?;
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| (data(&s, 2), data(&s, 3), data(&s, 4)))))?;
 	t.insert_page();
 	t.insert_app(NewApp::Calculator);
 	c.wait("page 1.2", || {
@@ -216,18 +242,21 @@ pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
 	let (_, sum) = calc_type(c, "sum(xs)", false)?;
 	check(sum == "3", || format!("the Calculator reads the column: {sum}"))?;
 	calc_type(c, "xs:={7,8,9}", false)?;
+	calc_type(c, "ys:={1,2}", false)?;
 	t.go_to(PageId { problem: 0, page: 0 });
 	c.wait("Lists page again", || t.lists_view().is_some())?;
 	c.wait("the column follows", || {
 		stored(&t).is_ok_and(|s| data(&s, 0) == [(1, "7".into()), (2, "8".into()), (3, "9".into())])
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 0))))?;
-	// The formulas that read it follow too.
+	// The formulas that read it follow too, and so does E1.
 	let followed = [(1, "14".into()), (2, "16".into()), (3, "18".into())];
 	c.wait("the formulas follow", || {
-		stored(&t).is_ok_and(|s| data(&s, 2) == followed && data(&s, 3) == [(1, "70".into())])
+		stored(&t).is_ok_and(|s| {
+			data(&s, 2) == followed && data(&s, 3) == [(1, "70".into())] && data(&s, 4) == [(1, "3".into())]
+		})
 	})
-	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| (data(&s, 2), data(&s, 3)))))?;
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| (data(&s, 2), data(&s, 3), data(&s, 4)))))?;
 	let v = t.lists_view().ok_or("lists")?;
 	check(model_cell(&v.sheet(), 0, 3) == Some("9".into()), || {
 		"the view shows the new list".into()

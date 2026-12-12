@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, pango};
 use nspire_doc::apps::{App, DEFAULT_WIDTH, ListsEdit, MAX_WIDTH, Spreadsheet};
-use nspire_doc::{Edit, PaneId};
+use nspire_doc::{Change, Edit, PaneId};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
@@ -1053,15 +1053,14 @@ impl ListsView {
 	fn insert_as(&self, s: Selection) {
 		let (c0, _, r0, _) = s.rect();
 		let sheet = self.sheet.borrow().clone();
-		let mut formulas = Vec::new();
+		let formulas;
 		// TI asks before data leaves column Z or row 2500.
 		let (edit, lost) = if s.columns() {
 			let z = sheet.columns.last();
 			let lost = z.is_some_and(|z| z.name.is_some() || z.formula.is_some() || !z.cells.is_empty());
-			(
-				ListsEdit::InsertColumn { at: c0.max(0) as usize },
-				lost.then_some(TOO_MANY_COLUMNS),
-			)
+			let at = c0.max(0) as usize;
+			formulas = model::moved_columns(&sheet, at, 1);
+			(ListsEdit::InsertColumn { at }, lost.then_some(TOO_MANY_COLUMNS))
 		} else {
 			let Some(at) = u32::try_from(r0).ok().filter(|&r| r >= 1) else {
 				return;
@@ -1101,10 +1100,13 @@ impl ListsView {
 		let s = self.sel.get();
 		let (c0, c1, r0, r1) = s.rect();
 		let edits: Vec<ListsEdit> = if s.columns() {
-			(c0..=c1)
+			let mut edits: Vec<ListsEdit> = (c0..=c1)
 				.rev()
 				.map(|c| ListsEdit::DeleteColumn { at: c as usize })
-				.collect()
+				.collect();
+			let (from, count) = (c1 as usize + 1, (c1 - c0 + 1) as isize);
+			edits.extend(model::moved_columns(&self.sheet.borrow(), from, -count));
+			edits
 		} else {
 			let Some(at) = u32::try_from(r0).ok().filter(|&r| r >= 1) else {
 				return;
@@ -1239,15 +1241,56 @@ fn commit(tab: &DocTab, pane: PaneId, view: Option<&ListsView>, label: &str, edi
 	}
 }
 
-/// A Lists page's formulas that read its bound columns, computed again after another application rewrote them (a
-/// list stored in the Calculator); the results are a step of their own.
-pub fn follow(tab: &DocTab, pane: PaneId) {
-	let Ok(App::Lists(sheet)) = tab.doc.borrow().pane(pane).and_then(|p| p.app()) else {
-		return;
-	};
-	let jobs = model::followers(&sheet);
-	if !jobs.is_empty() {
-		spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+/// After another application changed the document (a list or variable stored in the Calculator): the formulas of each
+/// Lists page that read a bound column it rewrote, or a variable it stored, compute again. Each page's results are a
+/// step of their own.
+pub fn follow(tab: &DocTab, changes: &[Change]) {
+	let (mut stored, mut rewritten) = (Vec::new(), Vec::new());
+	for c in changes {
+		match c {
+			Change::Pane(id) => rewritten.push(*id),
+			Change::Variables { problem, names } => stored.extend(names.iter().map(|n| (*problem, n.clone()))),
+			_ => {}
+		}
+	}
+	let mut runs = Vec::new();
+	{
+		let doc = tab.doc.borrow();
+		let mut problems: Vec<usize> = stored
+			.iter()
+			.map(|s| s.0)
+			.chain(rewritten.iter().map(|p| p.problem))
+			.collect();
+		problems.sort_unstable();
+		problems.dedup();
+		let panes = problems.iter().filter_map(|&p| doc.problem(p).ok());
+		for pane in panes.flat_map(|p| {
+			p.pages()
+				.flat_map(|page| page.panes().collect::<Vec<_>>())
+				.collect::<Vec<_>>()
+		}) {
+			let (id, Ok(App::Lists(sheet))) = (pane.id(), pane.app()) else {
+				continue;
+			};
+			let mut names: Vec<String> = stored
+				.iter()
+				.filter(|s| s.0 == id.problem)
+				.map(|s| s.1.clone())
+				.collect();
+			// A rewritten page follows all its bound columns.
+			if rewritten.contains(&id) {
+				names.extend(sheet.columns.iter().filter_map(|c| c.name.clone()));
+			}
+			if !names.is_empty() {
+				runs.push((id, sheet, names));
+			}
+		}
+	}
+	for (pane, sheet, names) in runs {
+		let jobs = model::followers(&sheet, &names);
+		if !jobs.is_empty() {
+			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+		}
 	}
 }
 

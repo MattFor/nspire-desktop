@@ -414,7 +414,6 @@ pub fn move_refs(formula: &str, to: impl Fn(usize, u32, bool, bool) -> (usize, u
 /// The cell and column formula edits that keep references on the same cells when rows of `columns` from row
 /// `from` on move by `by` rows: an insert before `from`, or a delete of the rows just above it. Cells are addressed
 /// where they are after the move; formula cells in deleted rows are left out.
-// ponytail: inserted and deleted columns do not move references yet (TI's form for that is unobserved).
 pub fn moved_formulas(sheet: &Spreadsheet, columns: RangeInclusive<usize>, from: u32, by: i32) -> Vec<ListsEdit> {
 	let moves = |c: usize, r: u32| columns.contains(&c) && r >= from;
 	let at = |c: usize, r: u32| if moves(c, r) { r.saturating_add_signed(by) } else { r };
@@ -447,6 +446,50 @@ pub fn moved_formulas(sheet: &Spreadsheet, columns: RangeInclusive<usize>, from:
 			});
 		}
 	}
+	out
+}
+
+/// The cell and column formula edits that keep references on the same columns when the columns from `from` on move
+/// by `by`: an insert before `from`, or a delete of the columns just before it. Formulas are addressed where they are
+/// after the move; those in deleted columns are left out.
+// ponytail: TI's form is unobserved; this moves columns as TI moves rows, `a[]` and `$` references included.
+pub fn moved_columns(sheet: &Spreadsheet, from: usize, by: isize) -> Vec<ListsEdit> {
+	let at = |c: usize| if c >= from { c.saturating_add_signed(by) } else { c };
+	let gone = |c: usize| by < 0 && c < from && c >= from.saturating_add_signed(by);
+	let rewrite = |f: &str, to: &dyn Fn(usize) -> usize| {
+		let cells = move_refs(f, |c, r, _, _| (to(c), r));
+		let (text, _) = scan(&cells, true, |r, t| match r {
+			Ref::Column(c) => format!("{}[]", letter(to(c).min(COLUMNS - 1)).to_lowercase()),
+			_ => t.to_owned(),
+		});
+		format!("={text}")
+	};
+	// Comparing with an unmoved rewrite ignores the case and spacing the rewrite changes.
+	let moved = |f: &str| {
+		let new = rewrite(f, &at);
+		(new != rewrite(f, &|c| c)).then_some(new)
+	};
+	let mut out = Vec::new();
+	for (c, col) in sheet.columns.iter().enumerate().filter(|(c, _)| !gone(*c)) {
+		for cell in col.cells.iter().filter(|x| x.formula.starts_with('=')) {
+			if let Some(formula) = moved(&cell.formula) {
+				let cell = Cell {
+					row: cell.row,
+					formula,
+					data: cell.data.clone(),
+				};
+				out.push(ListsEdit::SetCell { column: at(c), cell });
+			}
+		}
+		if let Some(formula) = col.formula.as_deref().and_then(moved) {
+			out.push(ListsEdit::SetColumnFormula {
+				column: at(c),
+				formula: Some(formula),
+			});
+		}
+	}
+	// Past column Z after an insert: the page drops it.
+	out.retain(|e| !matches!(e, ListsEdit::SetCell { column, .. } | ListsEdit::SetColumnFormula { column, .. } if *column >= COLUMNS));
 	out
 }
 
@@ -581,10 +624,17 @@ fn area(r: Ref) -> usize {
 	}
 }
 
+/// Whether a formula names `name` (any case): a list or variable it reads by name.
+fn mentions(formula: &str, name: &str) -> bool {
+	formula
+		.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+		.any(|w| w.eq_ignore_ascii_case(name))
+}
+
 /// A page's formula cells and what each reads, as nodes of one binary tree over the rows of each column (a
-/// segment tree): a cell is a leaf, a range a few nodes a column, a whole column the root. A cell's ancestors are the
-/// nodes that hold it, so finding and ordering the formulas that read changed cells costs the size of the formulas,
-/// never the size of their ranges.
+/// segment tree): a cell is a leaf, a range a few nodes a column, a whole column or its list name the root. A cell's
+/// ancestors are the nodes that hold it, so finding and ordering the formulas that read changed cells costs the size
+/// of the formulas, never the size of their ranges.
 struct Formulas<'a> {
 	/// Column, row and formula of each formula cell; a foreign page can hold two at one row.
 	cells: Vec<(usize, u32, &'a str)>,
@@ -594,17 +644,39 @@ struct Formulas<'a> {
 	readers: HashMap<(usize, usize), Vec<usize>>,
 }
 
+/// The column a variable stored outside the page stands for in [`Formulas`]: `k` past the page's last column.
+fn outside_column(sheet: &Spreadsheet, k: usize) -> usize {
+	sheet.columns.len().max(COLUMNS) + k
+}
+
 impl<'a> Formulas<'a> {
-	fn new(sheet: &'a Spreadsheet) -> Formulas<'a> {
+	/// The formulas of `sheet`; a formula that names a list of the page reads its column, one that names a variable
+	/// of `outside` reads a column of its own past the page.
+	fn new(sheet: &'a Spreadsheet, outside: &[String]) -> Formulas<'a> {
 		let mut f = Formulas {
 			cells: Vec::new(),
 			reads: Vec::new(),
 			readers: HashMap::new(),
 		};
+		let mut names: HashMap<String, usize> = outside
+			.iter()
+			.enumerate()
+			.map(|(k, n)| (n.to_lowercase(), outside_column(sheet, k)))
+			.collect();
+		let columns = sheet.columns.iter().enumerate();
+		names.extend(columns.filter_map(|(c, col)| Some((col.name.as_deref()?.to_lowercase(), c))));
 		for (c, col) in sheet.columns.iter().enumerate() {
 			for x in col.cells.iter().filter(|x| x.formula.starts_with('=')) {
 				let refs = substitute(&x.formula, |_| String::new()).1;
 				let mut nodes = Vec::new();
+				let words = x
+					.formula
+					.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'));
+				for w in words.filter(|w| !w.is_empty() && !names.is_empty()) {
+					if let Some(&c) = names.get(&w.to_lowercase()) {
+						nodes.push((c, 1));
+					}
+				}
 				// Past the cap the formula is an error whatever its cells hold, so it reads nothing.
 				if refs.iter().map(|&r| area(r)).sum::<usize>() <= MAX_READ {
 					for r in refs {
@@ -700,14 +772,14 @@ impl<'a> Formulas<'a> {
 
 /// Every formula cell as a job, each after the cells it reads (Actions ▸ Recalculate). Cells in a cycle are left out.
 pub fn formula_cells(sheet: &Spreadsheet) -> Vec<Job> {
-	let f = Formulas::new(sheet);
+	let f = Formulas::new(sheet, &[]);
 	f.order(&vec![true; f.cells.len()])
 }
 
 /// The cells to compute again after `changed` cells changed, as jobs, each after the cells it reads: formula cells
 /// that read a changed cell, then the ones that read those. Cells in a cycle are left out.
 pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<Job> {
-	let f = Formulas::new(sheet);
+	let f = Formulas::new(sheet, &[]);
 	f.order(&f.reach(changed))
 }
 
@@ -779,20 +851,37 @@ impl Run {
 	}
 }
 
-/// The formulas that read bound columns, to compute after another application rewrote them: cells that read a cell
-/// of a named column (and the cells that read those), then formula columns that read one or its name.
-// ponytail: a cell that reads a list by its name only (`=sum(xs)`) waits for Recalculate.
-pub fn followers(sheet: &Spreadsheet) -> Vec<Job> {
-	let named: Vec<usize> = (0..sheet.columns.len())
-		.filter(|&c| sheet.columns[c].name.is_some())
+/// The formulas to compute after another application stored the variables `names` (empty: not known): cells that
+/// read a column bound to one, or one by name (and the cells that read those), then formula columns that read a
+/// bound column or a name.
+pub fn followers(sheet: &Spreadsheet, names: &[String]) -> Vec<Job> {
+	let stored = |n: &str| names.is_empty() || names.iter().any(|m| m.eq_ignore_ascii_case(n));
+	let bound: Vec<usize> = (0..sheet.columns.len())
+		.filter(|&c| sheet.columns[c].name.as_deref().is_some_and(stored))
 		.collect();
-	let cells: Vec<(usize, u32)> = named
+	// Row 1 reaches the readers of the whole column, also when the list is empty now.
+	let cells: Vec<(usize, u32)> = bound
 		.iter()
-		.flat_map(|&c| sheet.columns[c].cells.iter().map(move |x| (c, x.row)))
+		.flat_map(|&c| sheet.columns[c].cells.iter().map(move |x| (c, x.row)).chain([(c, 1)]))
+		.chain((0..names.len()).map(|k| (outside_column(sheet, k), 1)))
 		.collect();
-	let mut jobs = dependents(sheet, &cells);
-	let columns = column_dependents(sheet, &named).into_iter();
-	jobs.extend(columns.filter_map(|c| Some(Job::Column(c, sheet.columns[c].formula.clone()?))));
+	let f = Formulas::new(sheet, names);
+	let mut jobs = f.order(&f.reach(&cells));
+	let mut columns = column_dependents(sheet, &bound);
+	for (c, col) in sheet.columns.iter().enumerate() {
+		let reads = col
+			.formula
+			.as_deref()
+			.is_some_and(|f| names.iter().any(|n| mentions(f, n)));
+		if reads && !columns.contains(&c) && !bound.contains(&c) {
+			columns.push(c);
+		}
+	}
+	jobs.extend(
+		columns
+			.into_iter()
+			.filter_map(|c| Some(Job::Column(c, sheet.columns[c].formula.clone()?))),
+	);
 	jobs
 }
 
@@ -807,9 +896,9 @@ pub enum Job {
 
 /// Formula columns other than `changed` whose formula reads a cell of a changed column, or its list name.
 pub fn column_dependents(sheet: &Spreadsheet, changed: &[usize]) -> Vec<usize> {
-	let names: Vec<String> = changed
+	let names: Vec<&str> = changed
 		.iter()
-		.filter_map(|&k| sheet.columns.get(k)?.name.as_deref().map(str::to_lowercase))
+		.filter_map(|&k| sheet.columns.get(k)?.name.as_deref())
 		.collect();
 	let mut out = Vec::new();
 	for (i, col) in sheet.columns.iter().enumerate() {
@@ -817,9 +906,8 @@ pub fn column_dependents(sheet: &Spreadsheet, changed: &[usize]) -> Vec<usize> {
 			continue;
 		};
 		let (_, refs) = substitute(f, |_| String::new());
-		let reads = refs.iter().any(|r| changed.iter().any(|&k| r.reads_column(k)))
-			|| f.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-				.any(|w| names.contains(&w.to_lowercase()));
+		let reads =
+			refs.iter().any(|r| changed.iter().any(|&k| r.reads_column(k))) || names.iter().any(|n| mentions(f, n));
 		if reads {
 			out.push(i);
 		}
@@ -829,7 +917,8 @@ pub fn column_dependents(sheet: &Spreadsheet, changed: &[usize]) -> Vec<usize> {
 
 /// Computes in order on `cas`: each formula with its references replaced by the values so far. A cell's value is
 /// the engine's full-precision result or its error text; a column formula fills the column from row 1 and fails
-/// as a whole. Before a column formula, the `names` of columns are defined as their lists so far. A formula that
+/// as a whole. Before a column formula, and before a cell formula that names one, the `names` of columns are defined
+/// as their lists so far. A formula that
 /// reads too much ([`MAX_READ`]) gives TI's memory error before anything is expanded.
 pub fn compute(
 	cas: &mut impl Cas,
@@ -845,18 +934,21 @@ pub fn compute(
 	}
 	let mut spent = 0;
 	let mut out = Vec::new();
+	// A list is defined again only after its column changed.
+	let mut stale = vec![true; names.len()];
 	for job in jobs {
-		let formula = match &job {
-			Job::Cell(_, _, f) => f.clone(),
-			Job::Column(_, f) => {
-				for (c, name) in names {
-					if let Ok(n) = nspire_math::parse(&ref_value(Ref::Column(*c), &values, &last)) {
-						let _ = cas.define(name, Definition::Value(n), settings);
-					}
-				}
-				f.clone()
-			}
+		let (formula, every) = match &job {
+			Job::Cell(_, _, f) => (f.clone(), false),
+			Job::Column(_, f) => (f.clone(), true),
 		};
+		for ((c, name), stale) in names.iter().zip(&mut stale) {
+			if *stale && (every || mentions(&formula, name)) {
+				if let Ok(n) = nspire_math::parse(&ref_value(Ref::Column(*c), &values, &last)) {
+					let _ = cas.define(name, Definition::Value(n), settings);
+				}
+				*stale = false;
+			}
+		}
 		let (_, refs) = substitute(&formula, |_| String::new());
 		let size = |refs: &[Ref]| -> usize {
 			let cells = refs.iter().flat_map(|&r| cells_of(r, &last));
@@ -881,6 +973,11 @@ pub fn compute(
 				values.insert((column, row), data.clone());
 				let l = last.entry(column).or_default();
 				*l = (*l).max(row);
+				names
+					.iter()
+					.zip(&mut stale)
+					.filter(|(n, _)| n.0 == column)
+					.for_each(|(_, s)| *s = true);
 				out.push(ListsEdit::SetCell {
 					column,
 					cell: Cell { row, formula, data },
@@ -901,6 +998,11 @@ pub fn compute(
 				values.retain(|k, _| k.0 != column);
 				values.extend((1..).zip(&items).map(|(row, v)| ((column, row), v.trim().to_owned())));
 				last.insert(column, u32::try_from(items.len()).unwrap_or(u32::MAX));
+				names
+					.iter()
+					.zip(&mut stale)
+					.filter(|(n, _)| n.0 == column)
+					.for_each(|(_, s)| *s = true);
 				out.push(ListsEdit::SetColumnValues { column, values: items });
 			}
 		}
@@ -1119,6 +1221,91 @@ mod tests {
 		assert_eq!(moved_formulas(&sheet, 0..=COLUMNS - 1, 3, -1), [set(0, 2, "=a2")]);
 		// Only column B moves down: b2 moves, a2's b1 stays.
 		assert_eq!(moved_formulas(&sheet, 1..=1, 1, 1), [set(0, 2, "=b2+1")]);
+	}
+
+	/// A formula that reads a list by name follows its column, or a variable stored elsewhere, at once; the list is
+	/// defined on the engine before the formula computes.
+	#[test]
+	fn lists_read_by_name() {
+		let cell = |row: u32, f: &str| Cell {
+			row,
+			formula: f.into(),
+			data: String::new(),
+		};
+		let mut xs = col(vec![cell(1, "1"), cell(2, "2")]);
+		xs.name = Some("XS".into());
+		let mut d = col(Vec::new());
+		d.formula = Some("=ys*2".into());
+		let sheet = Spreadsheet {
+			columns: vec![
+				xs,
+				col(vec![cell(1, "=sum(xs)"), cell(2, "=b1+1")]),
+				col(vec![cell(1, "=sum('ys)")]),
+				d,
+			],
+		};
+		assert_eq!(at(dependents(&sheet, &[(0, 2)])), [(1, 1), (1, 2)]);
+		// The Calculator stored ys: C1 and column D follow; xs did not change.
+		let jobs = followers(&sheet, &["ys".into()]);
+		assert_eq!(
+			jobs,
+			[Job::Cell(2, 1, "=sum('ys)".into()), Job::Column(3, "=ys*2".into())]
+		);
+		// It stored xs: the column's readers follow, also through B2.
+		assert_eq!(at(followers(&sheet, &["xs".into()])), [(1, 1), (1, 2)]);
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		let values: HashMap<(usize, u32), String> = [((0, 1), "1".into()), ((0, 2), "5".into())].into();
+		let jobs = vec![
+			Job::Cell(1, 1, "=sum(xs)".into()),
+			Job::Cell(0, 3, "=4".into()),
+			Job::Cell(1, 2, "=sum(xs)".into()),
+		];
+		let out = compute(&mut cas, &[(0, "xs".into())], jobs, values, &s).unwrap();
+		let data: Vec<&str> = out
+			.iter()
+			.map(|e| match e {
+				ListsEdit::SetCell { cell, .. } => cell.data.as_str(),
+				_ => unreachable!("cells only"),
+			})
+			.collect();
+		assert_eq!(data, ["6", "4", "10"]);
+	}
+
+	/// Inserted and deleted columns move the references to the columns after them, as rows do.
+	#[test]
+	fn columns_move_references() {
+		let cell = |row: u32, f: &str| Cell {
+			row,
+			formula: f.into(),
+			data: String::new(),
+		};
+		let mut a = col(vec![cell(1, "=b1+a2+sum(B[])+$c$2*'b1"), cell(2, "7")]);
+		a.formula = None;
+		let mut c = col(vec![cell(3, "=a1")]);
+		c.formula = Some("=b[]*2".into());
+		let sheet = Spreadsheet {
+			columns: vec![a, col(vec![cell(1, "=c3")]), c],
+		};
+		let set = |column, row, f: &str| ListsEdit::SetCell {
+			column,
+			cell: cell(row, f),
+		};
+		let formula = |column, f: &str| ListsEdit::SetColumnFormula {
+			column,
+			formula: Some(f.into()),
+		};
+		// Insert before B: B and C move right, and so do the references to them.
+		assert_eq!(
+			moved_columns(&sheet, 1, 1),
+			[
+				set(0, 1, "=c1+a2+sum(c[])+$d$2*'b1"),
+				set(2, 1, "=d3"),
+				formula(3, "=c[]*2")
+			]
+		);
+		// Delete B: C moves left with its formulas; A's reference to B now names the column that took its place.
+		assert_eq!(moved_columns(&sheet, 2, -1), [set(0, 1, "=b1+a2+sum(b[])+$b$2*'b1")]);
 	}
 
 	#[test]
