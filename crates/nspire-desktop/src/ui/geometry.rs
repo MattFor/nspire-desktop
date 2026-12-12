@@ -82,6 +82,8 @@ pub enum Tool {
 	Tangent,
 	/// Points & Lines ▸ Circle arc: three points.
 	Arc,
+	/// Shapes ▸ Ellipse: the two foci, then a point on it.
+	Ellipse,
 	/// Shapes ▸ Rectangle: two corners, then the third corner's level.
 	Rectangle,
 	/// Construction ▸ Compass: the segment, then the centre.
@@ -121,6 +123,7 @@ impl Tool {
 			Tool::AngleBisector => Construct::AngleBisector,
 			Tool::Midpoint => Construct::Midpoint,
 			Tool::Arc => Construct::Arc,
+			Tool::Ellipse => Construct::Ellipse,
 			Tool::Compass => Construct::Compass,
 			_ => return None,
 		})
@@ -1432,6 +1435,7 @@ impl GeometryView {
 			"point-on" => Tool::PointOn,
 			"tangent" => Tool::Tangent,
 			"circle-arc" => Tool::Arc,
+			"ellipse" => Tool::Ellipse,
 			"rectangle" => Tool::Rectangle,
 			"compass" => Tool::Compass,
 			"intersection" => Tool::Intersection,

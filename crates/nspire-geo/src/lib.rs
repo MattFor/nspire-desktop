@@ -80,6 +80,8 @@ pub enum Def {
 	},
 	/// The arc from the first point through the second to the third.
 	Arc(Id, Id, Id),
+	/// The ellipse with the first two points as foci through the third, as [`ELLIPSE_POINTS`] corners.
+	Ellipse(Id, Id, Id),
 	/// A triangle by its corners.
 	Triangle(Id, Id, Id),
 	/// A rectangle: one side from the first point to the second, the opposite side through the third point's level.
@@ -304,6 +306,7 @@ impl Def {
 			Def::CircleRadius { centre, .. } => vec![(*centre, P)],
 			Def::LineDir { point, .. } | Def::RayDir { point, .. } => vec![(*point, P)],
 			Def::Arc(a, b, c)
+			| Def::Ellipse(a, b, c)
 			| Def::Triangle(a, b, c)
 			| Def::Rectangle(a, b, c)
 			| Def::AngleBisector(a, b, c)
@@ -643,6 +646,10 @@ fn point(shapes: &[Option<Shape>], id: Id) -> Option<Pt> {
 	}
 }
 
+/// The corners an ellipse is drawn and measured with.
+// ponytail: a polygon of corners, not a curve; Point On and crossings land on its sides (within 0.04 % of the axis).
+pub const ELLIPSE_POINTS: usize = 120;
+
 /// How much work [`Figure::shapes`] does at most, in corners read and made.
 const WORK: usize = 4_000_000;
 
@@ -663,6 +670,7 @@ fn charged(def: &Def, s: &[Option<Shape>], budget: &mut usize) -> Option<Shape> 
 	// An image of a polygon makes as many corners as it reads: paid in `read`.
 	let made = match def {
 		Def::RegularPolygon { sides, .. } => *sides as usize,
+		Def::Ellipse(..) => ELLIPSE_POINTS,
 		_ => 1,
 	};
 	match budget.checked_sub(read.saturating_add(made)) {
@@ -727,6 +735,23 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 				start,
 				sweep,
 			}
+		}
+		Def::Ellipse(f, g, t) => {
+			let (f, g, t) = (p(*f)?, p(*g)?, p(*t)?);
+			// Half the axes: a from the sum of the distances to the foci, b from a and the half focal distance.
+			let a = (t.dist(f) + t.dist(g)) / 2.0;
+			let b = (a * a - f.dist(g).powi(2) / 4.0).sqrt();
+			let u = (g - f).unit()?;
+			let m = (f + g) * 0.5;
+			(b > EPS && a.is_finite()).then_some(())?;
+			Shape::Polygon(
+				(0..ELLIPSE_POINTS)
+					.map(|k| {
+						let (s, c) = (TAU * k as f64 / ELLIPSE_POINTS as f64).sin_cos();
+						m + u * (a * c) + u.perp() * (b * s)
+					})
+					.collect(),
+			)
 		}
 		Def::Triangle(a, b, c) => Shape::Polygon(vec![p(*a)?, p(*b)?, p(*c)?]),
 		Def::Rectangle(a, b, c) => {

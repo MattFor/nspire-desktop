@@ -72,7 +72,7 @@ pub const MENU: &[Item] = &[
 			Insert("Rectangle", "rectangle"),
 			Insert("Polygon", "polygon"),
 			Insert("Regular Polygon", "regular-polygon"),
-			Off("Ellipse"),
+			Insert("Ellipse", "ellipse"),
 			Off("Parabola"),
 			Off("Hyperbola"),
 			Off("Conic by Five Points"),

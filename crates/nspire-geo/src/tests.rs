@@ -837,3 +837,35 @@ fn regular_sides_follow_ti_s_turns() {
 		assert_eq!(crate::regular_sides(turn), None, "{turn}°");
 	}
 }
+
+#[test]
+fn ellipse_keeps_the_sum_of_its_focal_distances_and_follows_its_points() {
+	let (mut f, p) = points(&[(-3.0, 0.0), (3.0, 0.0), (0.0, 4.0)]);
+	let e = f.add(Def::Ellipse(p[0], p[1], p[2])).unwrap();
+	let corners = |f: &Figure| match &f.shapes()[e] {
+		Some(Shape::Polygon(v)) => v.clone(),
+		s => panic!("{s:?}"),
+	};
+	let v = corners(&f);
+	assert_eq!(v.len(), ELLIPSE_POINTS);
+	// Through (0, 4): every corner is 10 from the foci together; corner 0 is the vertex (5, 0).
+	assert!(close(v[0], Pt::new(5.0, 0.0)), "{:?}", v[0]);
+	for q in &v {
+		assert!((q.dist(Pt::new(-3.0, 0.0)) + q.dist(Pt::new(3.0, 0.0)) - 10.0).abs() < 1e-9);
+	}
+	assert!(v.iter().any(|q| close(*q, Pt::new(0.0, 4.0))));
+	assert!(f.move_point(p[1], Pt::new(-3.0, 6.0)));
+	let v = corners(&f);
+	// Foci (−3, 0) and (−3, 6), 5 and √13 from (0, 4): the vertex is a = (5 + √13) / 2 above the centre (−3, 3).
+	assert!(
+		close(v[0], Pt::new(-3.0, 3.0 + (5.0 + 13f64.sqrt()) / 2.0)),
+		"{:?}",
+		v[0]
+	);
+	// The third point on the line between the foci: no ellipse; the foci on one place: refused.
+	assert!(f.move_point(p[2], Pt::new(-3.0, 2.0)));
+	assert_eq!(f.shapes()[e], None);
+	assert_eq!(f.add(Def::Ellipse(p[0], p[0], p[2])), Err(Error::Degenerate));
+	assert!(f.move_point(p[2], Pt::new(f64::MAX, 1.0)));
+	assert_eq!(f.shapes()[e], None);
+}

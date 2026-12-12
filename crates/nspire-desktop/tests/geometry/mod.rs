@@ -16,6 +16,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_shapes", editor_geometry_shapes),
 	("editor_geometry_transformations", editor_geometry_transformations),
 	("editor_geometry_attributes", editor_geometry_attributes),
+	("editor_geometry_ellipse", editor_geometry_ellipse),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1031,5 +1032,60 @@ pub fn editor_geometry_mouse(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+/// Shapes ▸ Ellipse: two foci and a point, clicked on empty page, make three points and TI's `el_ffp`; a dragged
+/// focus takes the ellipse with it; undo and redo take it away and back.
+pub fn editor_geometry_ellipse(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let ellipse = || {
+		figure(&t.doc.borrow())
+			.ok()
+			.and_then(|g| g.objects.iter().find(|o| o.constructor == "el_ffp").cloned())
+	};
+	w.activate_with("geometry-menu", "ellipse");
+	for (x, y) in [(40.0, 50.0), (46.0, 50.0), (43.0, 54.0)] {
+		v.click_page(x, y);
+	}
+	c.wait("ellipse", || ellipse().is_some())?;
+	let e = ellipse().ok_or("no ellipse")?;
+	check(e.class == "geoellipse" && e.parents.len() == 3, || format!("{e:?}"))?;
+	// Foci 6 apart through a point 5 from each: a = 5, so the first corner is 5 right of the centre (43, 50).
+	let first = || {
+		let (fig, ti) = figure(&t.doc.borrow()).ok()?.figure();
+		let i = ti.iter().position(|&id| id == e.id)?;
+		match fig.shapes().get(i)? {
+			Some(Shape::Polygon(v)) => v.first().copied(),
+			_ => None,
+		}
+	};
+	check(first().is_some_and(|p| p.dist(Pt::new(48.0, 50.0)) < 1e-9), || {
+		format!("{:?}", first())
+	})?;
+	c.h.pump(100);
+	c.h.shot("geometry-ellipse.png")?;
+	// The pointer drags the second focus 2 up: the ellipse turns with its foci.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("pointer", || v.tool() == Tool::Pointer)?;
+	v.drag_page((46.0, 50.0), (46.0, 52.0));
+	c.wait("ellipse turned", || first().is_some_and(|p| p.y > 50.5))?;
+	w.activate("undo");
+	c.wait("focus back", || {
+		first().is_some_and(|p| p.dist(Pt::new(48.0, 50.0)) < 1e-9)
+	})?;
+	w.activate("undo");
+	c.wait("no ellipse", || ellipse().is_none())?;
+	w.activate("redo");
+	c.wait("ellipse again", || ellipse().is_some())?;
 	Ok(())
 }

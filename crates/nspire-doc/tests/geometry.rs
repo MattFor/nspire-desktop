@@ -2063,3 +2063,64 @@ fn measurements_follow_display_digits_and_geometry_angle() {
 	);
 	keep(&doc, "geometry-settings");
 }
+
+/// Shapes ▸ Ellipse: TI's `geoellipse` `el_ffp` on the two foci and a point, written as TI 6.3 writes its conics
+/// (run 9 and 10). It follows a moved focus, reads back, and a point between the foci or a focus twice is refused.
+#[test]
+fn ellipses_are_tis_form_and_follow() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let e = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Ellipse,
+			parents: vec![a, b, c],
+		},
+	);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	let want = format!(
+		"<gg:geoellipse><gg:id>{e}</gg:id><gg:par>{a} {b} {c} </gg:par><gg:el_ffp></gg:el_ffp><gg:alco>65536</gg:alco>\
+		<gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:lbl></gg:lbl>\
+		<gg:stat>0</gg:stat><gg:gpid>0</gg:gpid>"
+	);
+	assert!(xml.contains(&want), "{want}\n{xml}");
+	keep(&doc, "zzgeo-rt-ellipse");
+	let corners = |doc: &Document| {
+		let g = page(doc);
+		let (fig, ti) = g.figure();
+		let i = ti.iter().position(|&t| t == e).expect("in the figure");
+		match fig.shapes()[i].clone() {
+			Some(Shape::Polygon(v)) => v,
+			s => panic!("{s:?}"),
+		}
+	};
+	// Foci (40, 30) and (48, 30) through (44, 36): a = √52, its first corner the vertex right of the centre.
+	assert!(corners(&doc)[0].dist(Pt::new(44.0 + 52f64.sqrt(), 30.0)) < 1e-9);
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [52.0, 30.0])]));
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	// Foci (40, 30) and (52, 30), √52 and 10 from (44, 36): the vertex a = (√52 + 10) / 2 right of (46, 30).
+	let a2 = (52f64.sqrt() + 10.0) / 2.0;
+	assert!(
+		corners(&back)[0].dist(Pt::new(46.0 + a2, 30.0)) < 1e-9,
+		"{:?}",
+		corners(&back)[0]
+	);
+	let mid = edit(&mut doc, GeometryEdit::AddPoint { at: [44.0, 30.0] });
+	for bad in [
+		GeometryEdit::Add {
+			kind: Construct::Ellipse,
+			parents: vec![a, b, mid],
+		},
+		GeometryEdit::Add {
+			kind: Construct::Ellipse,
+			parents: vec![a, a, c],
+		},
+		GeometryEdit::Add {
+			kind: Construct::Ellipse,
+			parents: vec![a, s, c],
+		},
+	] {
+		let before = doc.save().expect("saves");
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+		assert_eq!(doc.save().expect("saves"), before);
+	}
+}

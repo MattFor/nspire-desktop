@@ -14,8 +14,10 @@
 //!
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
 //! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides, `r` a star's step), `compass_ps`
-//! (centre, segment), `locus_pt` (driving point, then traced point). Crossings: `point_ll` of two straight
-//! objects, the `sequence` `pts_lc` or `pts_cc` with its `obj_seq` points. Transformations name the object first:
+//! (centre, segment), `locus_pt` (driving point, then traced point), the `geoellipse` `el_ffp` (two foci, a point on
+//! it; TI's conics `geohyperbola` `hyperb_ffp` and `geoparabola` `pab_fv`, `pab_fd` carry the same attributes).
+//! Crossings: `point_ll` of two straight objects, the `sequence` `pts_lc` or `pts_cc` with its `obj_seq` points.
+//! Transformations name the object first:
 //! `symm_po`, `refl_lo`, `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points
 //! a shape makes (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64. Free texts: `text_` without `par`.
 
@@ -923,6 +925,8 @@ pub enum Construct {
 	Arc,
 	/// Construction ▸ Compass: the centre and a segment whose length is the radius (clicked the other way round).
 	Compass,
+	/// Shapes ▸ Ellipse: the two foci, then a point on it.
+	Ellipse,
 }
 
 /// What a tool takes at one click.
@@ -947,7 +951,8 @@ pub enum Takes {
 	Length,
 	/// A circle, triangle or polygon: what Area measures.
 	Closed,
-	/// A line, segment, ray, vector, circle, arc, triangle, polygon or locus: what has a line weight and style.
+	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus or ellipse: what has a line weight and
+	/// style.
 	Lined,
 	/// A ray: what Measurement transfer puts a value on.
 	Ray,
@@ -971,7 +976,16 @@ impl Takes {
 			Takes::Closed => matches!(class, "circle" | "triangle" | "polygon"),
 			Takes::Lined => matches!(
 				class,
-				"line" | "segment" | "ray" | "vector" | "circle" | "circle_arc" | "triangle" | "polygon" | "polyline"
+				"line"
+					| "segment"
+					| "ray"
+					| "vector"
+					| "circle"
+					| "circle_arc"
+					| "triangle"
+					| "polygon"
+					| "polyline"
+					| "geoellipse"
 			),
 			Takes::Ray => class == "ray",
 		}
@@ -979,7 +993,8 @@ impl Takes {
 }
 
 impl Construct {
-	const ALL: [Construct; 13] = [
+	const ALL: [Construct; 14] = [
+		Construct::Ellipse,
 		Construct::Line,
 		Construct::Ray,
 		Construct::Arc,
@@ -1011,6 +1026,7 @@ impl Construct {
 			Construct::Ray => "Ray",
 			Construct::Arc => "Circle Arc",
 			Construct::Compass => "Compass",
+			Construct::Ellipse => "Ellipse",
 		}
 	}
 
@@ -1019,7 +1035,7 @@ impl Construct {
 		use Takes::{Point as P, Segment as S, Straight as L};
 		match self {
 			Construct::Segment | Construct::Vector | Construct::Circle | Construct::Line | Construct::Ray => &[P, P],
-			Construct::Triangle | Construct::AngleBisector | Construct::Arc => &[P, P, P],
+			Construct::Triangle | Construct::AngleBisector | Construct::Arc | Construct::Ellipse => &[P, P, P],
 			Construct::Compass => &[P, S],
 			Construct::Perpendicular | Construct::Parallel => &[L, P],
 			Construct::PerpBisector | Construct::Midpoint => &[S],
@@ -1042,6 +1058,7 @@ impl Construct {
 			Construct::Ray => ("ray", "ray_pp"),
 			Construct::Arc => ("circle_arc", "carc_ppp"),
 			Construct::Compass => ("circle", "compass_ps"),
+			Construct::Ellipse => ("geoellipse", "el_ffp"),
 		}
 	}
 
@@ -1062,6 +1079,7 @@ impl Construct {
 			(Construct::Line, [a, b]) => Def::Line(*a, *b),
 			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
 			(Construct::Arc, [a, b, c]) => Def::Arc(*a, *b, *c),
+			(Construct::Ellipse, [f, g, t]) => Def::Ellipse(*f, *g, *t),
 			(Construct::Compass, [c, s]) => Def::CircleSeg {
 				centre: *c,
 				segment: *s,
@@ -1755,6 +1773,10 @@ pub(crate) fn apply(
 			let Some(built) = built.filter(|_| fits && distinct) else {
 				return Err(invalid(format!("{} cannot be built on these objects", kind.title())));
 			};
+			// A flat ellipse (its point between the foci) is a segment, not a shape.
+			if kind == Construct::Ellipse && fig.shapes()[built].is_none() {
+				return Err(invalid("Ellipse: the point lies between the foci"));
+			}
 			let (class, ctor) = kind.ti();
 			let ctor_xml = format!("<{p}:{ctor}></{p}:{ctor}>");
 			if class == "point" {
@@ -1780,6 +1802,11 @@ pub(crate) fn apply(
 				),
 				"circle_arc" => format!(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
+				),
+				// As TI 6.3 writes a hyperbola and a parabola (run 9).
+				"geoellipse" => format!(
+					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
+					<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
 				// TI keeps a constructed line's extent itself (smrt 1).
 				"line" | "ray" => straight(1),
