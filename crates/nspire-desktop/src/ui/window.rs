@@ -169,7 +169,7 @@ fn menu(sections: &[gio::Menu]) -> gio::Menu {
 	m
 }
 
-/// The Zoom range in percent: TI's list.
+/// The Zoom range in percent **\[TI\]** (`NspireApplication.getMin/MaxHandheldScaling`), the ends of the list.
 const ZOOM_RANGE: (u32, u32) = (super::zoom::ZOOMS[0], super::zoom::ZOOMS[super::zoom::ZOOMS.len() - 1]);
 
 /// The Boldness range in percent **\[TI\]** (`DocumentMode`); its list steps 25, its − and + step 10.
