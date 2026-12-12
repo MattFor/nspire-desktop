@@ -2683,6 +2683,21 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   `Symmetry: Click the object, and then the point of symmetry`. A point first and a segment second makes nothing.
 - Saved forms: the module comment of `crates/nspire-doc/src/apps/geometry.rs`.
 
+#### Conics, Trace, Redefine (2026-12-12, runs 9 and 10)
+
+**Tools [TI].** From TI's tool hints `[str: phoenix/geog]` and observation runs 9 and 10:
+
+- Ellipse takes both foci, then a point on it; Hyperbola the same. Parabola takes the focus, then a line as the
+  directrix or a click for the vertex. Conic by Five Points takes five points. A click on nothing makes a point.
+  Each conic is one smooth curve; TI draws a parabola out to the window's edge.
+- Trace ▸ Geometry Trace takes a point; while the tool is on, each step of a drag of that point leaves a copy of
+  it. The copies are not saved. Erase Geometry Trace takes them away.
+- Actions ▸ Redefine takes a point, then where it goes: a click on a segment puts it on the segment. TI then saves
+  the point after the segment and gives the objects new ids.
+- View ▸ Show Analytic Window shows the axes on the page (`ToolGrapher/vis` 1, `gg:mode` 0).
+- This app draws an ellipse with 120 corners and a parabola 100 units to each side; Point On, crossings and
+  measurements do not take conics yet. Geometry Trace traces points only.
+
 ### 12.25 Question (student side)
 
 Observed 2026-12-12 in 6.3.0.119 on crafted documents (Handheld page size); menu and strings read from

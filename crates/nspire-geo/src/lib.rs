@@ -82,6 +82,15 @@ pub enum Def {
 	Arc(Id, Id, Id),
 	/// The ellipse with the first two points as foci through the third, as [`ELLIPSE_POINTS`] corners.
 	Ellipse(Id, Id, Id),
+	/// The parabola with the first point as focus and the second as vertex: [`parabola`].
+	Parabola(Id, Id),
+	/// The parabola with a point as focus and a straight object as directrix: [`parabola`].
+	ParabolaLine {
+		/// The focus.
+		focus: Id,
+		/// The line, segment, ray or vector.
+		line: Id,
+	},
 	/// A triangle by its corners.
 	Triangle(Id, Id, Id),
 	/// A rectangle: one side from the first point to the second, the opposite side through the third point's level.
@@ -305,6 +314,8 @@ impl Def {
 			Def::Circle { centre, through } => vec![(*centre, P), (*through, P)],
 			Def::CircleRadius { centre, .. } => vec![(*centre, P)],
 			Def::LineDir { point, .. } | Def::RayDir { point, .. } => vec![(*point, P)],
+			Def::Parabola(f, v) => vec![(*f, P), (*v, P)],
+			Def::ParabolaLine { focus, line } => vec![(*focus, P), (*line, Straight)],
 			Def::Arc(a, b, c)
 			| Def::Ellipse(a, b, c)
 			| Def::Triangle(a, b, c)
@@ -463,6 +474,7 @@ impl Figure {
 				_ => true,
 			},
 			Def::PointOn { .. }
+			| Def::ParabolaLine { .. }
 			| Def::Tangent { .. }
 			| Def::CircleRadius { .. }
 			| Def::Point(_)
@@ -646,6 +658,33 @@ fn point(shapes: &[Option<Shape>], id: Id) -> Option<Pt> {
 	}
 }
 
+/// The corners of one side of a parabola.
+pub const PARABOLA_POINTS: usize = 241;
+
+/// The parabola with focus `f` and vertex `v` as a path there and back (a [`Shape::Polygon`] that encloses
+/// nothing): [`PARABOLA_POINTS`] corners, closer near the vertex, at most 100 units to each side and 1000 along
+/// the axis. `None` when the focus is on the vertex.
+// ponytail: a finite path, not a curve to the page's edge; TI draws it out to the window.
+pub fn parabola(f: Pt, v: Pt) -> Option<Shape> {
+	let p = f.dist(v);
+	let axis = (f - v).unit()?;
+	let side = axis.perp();
+	let reach = (4.0 * p * 1000.0).sqrt().min(100.0);
+	if !(p.is_finite() && reach > EPS && v.is_finite()) {
+		return None;
+	}
+	let n = PARABOLA_POINTS;
+	let pts: Vec<Pt> = (0..n)
+		.map(|k| {
+			let t = 2.0 * k as f64 / (n - 1) as f64 - 1.0;
+			let s = reach * t * t * t;
+			v + side * s + axis * (s * s / (4.0 * p))
+		})
+		.collect();
+	let back: Vec<Pt> = pts.iter().rev().skip(1).take(n - 2).copied().collect();
+	Some(Shape::Polygon(pts.into_iter().chain(back).collect()))
+}
+
 /// The corners an ellipse is drawn and measured with.
 // ponytail: a polygon of corners, not a curve; Point On and crossings land on its sides (within 0.04 % of the axis).
 pub const ELLIPSE_POINTS: usize = 120;
@@ -671,6 +710,7 @@ fn charged(def: &Def, s: &[Option<Shape>], budget: &mut usize) -> Option<Shape> 
 	let made = match def {
 		Def::RegularPolygon { sides, .. } => *sides as usize,
 		Def::Ellipse(..) => ELLIPSE_POINTS,
+		Def::Parabola(..) | Def::ParabolaLine { .. } => 2 * PARABOLA_POINTS,
 		_ => 1,
 	};
 	match budget.checked_sub(read.saturating_add(made)) {
@@ -752,6 +792,15 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 					})
 					.collect(),
 			)
+		}
+		Def::Parabola(f, v) => parabola(p(*f)?, p(*v)?)?,
+		Def::ParabolaLine { focus, line } => {
+			let f = p(*focus)?;
+			let (a, b, ..) = s.get(*line)?.as_ref()?.linear()?;
+			let d = (b - a).unit()?;
+			// The vertex halves the way from the focus to its foot on the directrix.
+			let foot = a + d * (f - a).dot(d);
+			parabola(f, (f + foot) * 0.5)?
 		}
 		Def::Triangle(a, b, c) => Shape::Polygon(vec![p(*a)?, p(*b)?, p(*c)?]),
 		Def::Rectangle(a, b, c) => {

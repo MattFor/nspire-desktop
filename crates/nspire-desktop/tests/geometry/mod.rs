@@ -18,6 +18,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_attributes", editor_geometry_attributes),
 	("editor_geometry_ellipse", editor_geometry_ellipse),
 	("editor_geometry_trace", editor_geometry_trace),
+	("editor_geometry_parabola", editor_geometry_parabola),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1124,7 +1125,16 @@ pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
 	] {
 		v.drag_page(from, to);
 	}
-	c.wait("three copies", || v.trace_marks() == 3)?;
+	// A copy where each step started; the point itself is at the end.
+	c.wait("three copies", || v.trace_marks().len() == 3)?;
+	let marks = v.trace_marks();
+	check(
+		marks
+			.iter()
+			.zip([(40.0, 50.0), (42.0, 51.0), (44.0, 52.0)])
+			.all(|(m, (x, y))| m.dist(Pt::new(x, y)) < 1e-9),
+		|| format!("{marks:?}"),
+	)?;
 	let b = built();
 	check(
 		b.len() == 1
@@ -1137,6 +1147,48 @@ pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
 	c.h.pump(100);
 	c.h.shot("geometry-trace.png")?;
 	w.activate_with("geometry-menu", "erase-trace");
-	c.wait("erased", || v.trace_marks() == 0)?;
+	c.wait("erased", || v.trace_marks().is_empty())?;
+	Ok(())
+}
+
+/// Shapes ▸ Parabola: the focus, then a click on a line makes TI's `pab_fd` on that directrix; the focus, then a click
+/// on nothing makes the vertex point and `pab_fv` (run 9).
+pub fn editor_geometry_parabola(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let built = || {
+		figure(&t.doc.borrow()).map_or(Vec::new(), |g| {
+			g.objects
+				.iter()
+				.filter(|o| o.id > 21)
+				.map(|o| o.constructor.clone())
+				.collect::<Vec<_>>()
+		})
+	};
+	w.activate_with("geometry-menu", "line");
+	v.click_page(38.0, 46.0);
+	v.click_page(50.0, 46.0);
+	c.wait("line", || built().len() == 2)?;
+	w.activate_with("geometry-menu", "parabola");
+	v.click_page(44.0, 49.0);
+	v.click_page(46.0, 46.0);
+	c.wait("parabola on the line", || built().len() == 4)?;
+	v.click_page(44.0, 49.0);
+	v.click_page(44.0, 51.0);
+	c.wait("parabola by its vertex", || built().len() == 6)?;
+	let b = built();
+	check(
+		b == ["point_", "line_p", "point_", "pab_fd", "point_", "pab_fv"],
+		|| format!("{b:?}"),
+	)?;
+	c.h.pump(100);
+	c.h.shot("geometry-parabola.png")?;
 	Ok(())
 }

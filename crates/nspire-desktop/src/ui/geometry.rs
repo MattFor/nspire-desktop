@@ -88,6 +88,8 @@ pub enum Tool {
 	Arc,
 	/// Shapes ▸ Ellipse: the two foci, then a point on it.
 	Ellipse,
+	/// Shapes ▸ Parabola: the focus, then the vertex or a line as the directrix.
+	Parabola,
 	/// Shapes ▸ Rectangle: two corners, then the third corner's level.
 	Rectangle,
 	/// Construction ▸ Compass: the segment, then the centre.
@@ -128,6 +130,7 @@ impl Tool {
 			Tool::Midpoint => Construct::Midpoint,
 			Tool::Arc => Construct::Arc,
 			Tool::Ellipse => Construct::Ellipse,
+			Tool::Parabola => Construct::Parabola,
 			Tool::Compass => Construct::Compass,
 			_ => return None,
 		})
@@ -992,6 +995,23 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
+		// Parabola's second click on a line takes it as the directrix (TI's `pab_fd`, run 9), not a point on it.
+		let focus = (tool == Tool::Parabola)
+			.then(|| self.taken.borrow().first().copied())
+			.flatten();
+		if let (Some(focus), None, Some(line)) = (focus, self.hit(x, y, true), self.hit_fitting(x, y, Takes::Straight))
+		{
+			self.taken.borrow_mut().clear();
+			self.apply(
+				"Parabola",
+				GeometryEdit::Add {
+					kind: Construct::ParabolaLine,
+					parents: vec![focus, line],
+				},
+			);
+			self.area.queue_draw();
+			return;
+		}
 		// An existing point, a new point on the line under the pointer, or a free point.
 		let point = self.hit(x, y, true).or_else(|| {
 			let on = self
@@ -1162,17 +1182,30 @@ impl GeometryView {
 		}
 		let delta = now - d.start;
 		let mut fig = self.figure.borrow_mut();
+		// Geometry Trace marks the place each traced point leaves (run 10: a copy at the drag's start too).
+		let at = |shapes: &[Option<Shape>], t: u32| match self.fig_id(t).and_then(|i| shapes.get(i)) {
+			Some(Some(Shape::Point(q))) => Some(*q),
+			_ => None,
+		};
+		let tracing = self.tool.get() == Tool::Trace && !self.traced.borrow().is_empty();
+		let before: Vec<Option<Pt>> = if tracing {
+			let shapes = fig.shapes();
+			self.traced.borrow().iter().map(|&t| at(&shapes, t)).collect()
+		} else {
+			Vec::new()
+		};
 		for &(_, i, p) in &d.points {
 			fig.move_point(i, p + delta);
 		}
-		if self.tool.get() == Tool::Trace {
+		if tracing {
 			let shapes = fig.shapes();
 			let mut trail = self.trail.borrow_mut();
-			for &t in self.traced.borrow().iter() {
-				if let Some(Some(Shape::Point(q))) = self.fig_id(t).and_then(|i| shapes.get(i))
+			for (&t, was) in self.traced.borrow().iter().zip(before) {
+				if let Some(was) = was
+					&& at(&shapes, t) != Some(was)
 					&& trail.len() < TRAIL
 				{
-					trail.push(*q);
+					trail.push(was);
 				}
 			}
 		}
@@ -1480,6 +1513,7 @@ impl GeometryView {
 			"tangent" => Tool::Tangent,
 			"circle-arc" => Tool::Arc,
 			"ellipse" => Tool::Ellipse,
+			"parabola" => Tool::Parabola,
 			"rectangle" => Tool::Rectangle,
 			"compass" => Tool::Compass,
 			"intersection" => Tool::Intersection,
@@ -1519,8 +1553,8 @@ impl GeometryView {
 	}
 
 	/// For tests: the copies Geometry Trace has left.
-	pub fn trace_marks(&self) -> usize {
-		self.trail.borrow().len()
+	pub fn trace_marks(&self) -> Vec<Pt> {
+		self.trail.borrow().clone()
 	}
 
 	/// For tests: the names and measurements shown.

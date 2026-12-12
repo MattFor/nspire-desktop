@@ -74,7 +74,7 @@ pub const MENU: &[Item] = &[
 			Insert("Polygon", "polygon"),
 			Insert("Regular Polygon", "regular-polygon"),
 			Insert("Ellipse", "ellipse"),
-			Off("Parabola"),
+			Insert("Parabola", "parabola"),
 			Off("Hyperbola"),
 			Off("Conic by Five Points"),
 		],

@@ -2124,3 +2124,129 @@ fn ellipses_are_tis_form_and_follow() {
 		assert_eq!(doc.save().expect("saves"), before);
 	}
 }
+
+/// Shapes ▸ Parabola: TI's `geoparabola`, `pab_fd` on a focus and a directrix or `pab_fv` on a focus and a vertex
+/// (run 9). It follows its focus and reads back; a focus on its directrix or a vertex on its focus is refused.
+#[test]
+fn parabolas_are_tis_forms_and_follow() {
+	let (mut doc, [a, b, c, s, t]) = triangle();
+	let by_line = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::ParabolaLine,
+			parents: vec![c, s],
+		},
+	);
+	let by_vertex = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Parabola,
+			parents: vec![c, a],
+		},
+	);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for (id, par, ctor) in [
+		(by_line, format!("{c} {s}"), "pab_fd"),
+		(by_vertex, format!("{c} {a}"), "pab_fv"),
+	] {
+		let want = format!(
+			"<gg:geoparabola><gg:id>{id}</gg:id><gg:par>{par} </gg:par><gg:{ctor}></gg:{ctor}><gg:alco>65536</gg:alco>\
+			<gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:lbl></gg:lbl>"
+		);
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	keep(&doc, "zzgeo-rt-parabola");
+	let through = |doc: &Document, id: u32, q: Pt| {
+		let g = page(doc);
+		let (fig, ti) = g.figure();
+		let i = ti.iter().position(|&t| t == id).expect("in the figure");
+		matches!(&fig.shapes()[i], Some(Shape::Polygon(v)) if v.iter().any(|p| p.dist(q) < 1e-9))
+	};
+	// Focus (44, 36) over AB at y 30: the vertex is (44, 33).
+	assert!(through(&doc, by_line, Pt::new(44.0, 33.0)));
+	assert!(through(&doc, by_vertex, Pt::new(40.0, 30.0)));
+	edit(&mut doc, GeometryEdit::Move(vec![(c, [44.0, 40.0])]));
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert!(through(&back, by_line, Pt::new(44.0, 35.0)));
+	for bad in [
+		GeometryEdit::Add {
+			kind: Construct::ParabolaLine,
+			parents: vec![b, s],
+		},
+		GeometryEdit::Add {
+			kind: Construct::Parabola,
+			parents: vec![a, a],
+		},
+		GeometryEdit::Add {
+			kind: Construct::ParabolaLine,
+			parents: vec![c, t],
+		},
+	] {
+		let before = doc.save().expect("saves");
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+		assert_eq!(doc.save().expect("saves"), before);
+	}
+}
+
+/// TI's conic forms in a foreign file with wrong parents, a focus twice, NaN and huge positions: nothing panics,
+/// what cannot be built is left out or undrawn, and every drawn corner is finite.
+#[test]
+fn hostile_conics_stay_undrawn_or_finite() {
+	let o = |id: u32, class: &str, ctor: &str, parents: &[u32], at: Option<[f64; 2]>| FigObject {
+		id,
+		class: class.into(),
+		constructor: ctor.into(),
+		parents: parents.to_vec(),
+		at,
+		shown: true,
+		..FigObject::default()
+	};
+	let objects = vec![
+		o(22, "point", "point_", &[], Some([f64::NAN, 1.0])),
+		o(23, "point", "point_", &[], Some([0.0, 0.0])),
+		o(24, "point", "point_", &[], Some([1e308, 0.0])),
+		o(25, "point", "point_", &[], Some([0.0, 1.0])),
+		o(26, "line", "line_pp", &[23, 25], None),
+		o(27, "geoellipse", "el_ffp", &[22, 23, 25], None),
+		o(28, "geoellipse", "el_ffp", &[23, 23, 25], None),
+		o(29, "geoellipse", "el_ffp", &[23, 24, 25], None),
+		o(30, "geoellipse", "el_ffp", &[23, 25], None),
+		o(31, "geoellipse", "el_ffp", &[26, 23, 25], None),
+		o(32, "geoparabola", "pab_fv", &[23, 23], None),
+		o(33, "geoparabola", "pab_fd", &[23, 23], None),
+		o(34, "geoparabola", "pab_fd", &[25, 26], None),
+		o(35, "geoparabola", "pab_fv", &[22, 23], None),
+		o(36, "geoparabola", "pab_fv", &[23, 24], None),
+		o(37, "geoparabola", "pab_fd", &[24, 26, 25], None),
+	];
+	let g = Geometry {
+		scale: 1.0,
+		unit: "cm".into(),
+		view: None,
+		scale_bar: false,
+		objects,
+		digits: 4,
+		angle: 2,
+	};
+	let (fig, ti) = g.figure();
+	let shapes = fig.shapes();
+	// Built: the huge conics and a focus on its directrix (undrawn or finite); not: a conic on the NaN point, a
+	// focus twice, too few or too many parents, a line as a focus, a point as a directrix.
+	for id in [29, 34, 36] {
+		assert!(ti.contains(&id), "{id} built");
+	}
+	for id in [27, 28, 30, 31, 32, 33, 35, 37] {
+		assert!(!ti.contains(&id), "{id} left out");
+	}
+	let at = |id: u32| &shapes[ti.iter().position(|&t| t == id).expect("built")];
+	for id in [29, 34] {
+		assert_eq!(at(id), &None, "{id} undrawn");
+	}
+	assert!(shapes.iter().flatten().all(|s| match s {
+		Shape::Point(p) => p.is_finite(),
+		Shape::Line(a, b) => a.is_finite() && b.is_finite(),
+		Shape::Polygon(v) => v.iter().all(|p| p.is_finite()),
+		_ => false,
+	}));
+	assert!(matches!(at(36), Some(Shape::Polygon(_))));
+}

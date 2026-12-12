@@ -839,6 +839,39 @@ fn regular_sides_follow_ti_s_turns() {
 }
 
 #[test]
+fn parabolas_are_as_far_from_the_focus_as_from_the_directrix() {
+	let (mut f, p) = points(&[(0.0, 1.0), (0.0, 0.0), (-5.0, -1.0), (5.0, -1.0)]);
+	let by_vertex = f.add(Def::Parabola(p[0], p[1])).unwrap();
+	let d = f.add(Def::Line(p[2], p[3])).unwrap();
+	let by_line = f.add(Def::ParabolaLine { focus: p[0], line: d }).unwrap();
+	let sh = f.shapes();
+	for id in [by_vertex, by_line] {
+		let Some(Shape::Polygon(v)) = &sh[id] else {
+			panic!("{:?}", sh[id]);
+		};
+		// There and back: the far end once, the start once.
+		assert_eq!(v.len(), 2 * PARABOLA_POINTS - 2);
+		assert!(v.iter().any(|q| close(*q, Pt::new(0.0, 0.0))));
+		for q in v {
+			assert!((q.dist(Pt::new(0.0, 1.0)) - (q.y + 1.0)).abs() < 1e-6, "{q:?}");
+		}
+	}
+	// The focus on the directrix: nothing drawn. A focus far off: a finite path.
+	assert!(f.move_point(p[0], Pt::new(1.0, -1.0)));
+	assert_eq!(f.shapes()[by_line], None);
+	assert!(f.move_point(p[0], Pt::new(f64::MAX, 0.0)));
+	assert!(matches!(&f.shapes()[by_vertex], Some(Shape::Polygon(v)) if v.iter().all(|q| q.is_finite())));
+	assert_eq!(f.add(Def::Parabola(p[1], p[1])), Err(Error::Degenerate));
+	assert_eq!(
+		f.add(Def::ParabolaLine {
+			focus: p[1],
+			line: p[2]
+		}),
+		Err(Error::WrongKind(p[2]))
+	);
+}
+
+#[test]
 fn ellipse_keeps_the_sum_of_its_focal_distances_and_follows_its_points() {
 	let (mut f, p) = points(&[(-3.0, 0.0), (3.0, 0.0), (0.0, 4.0)]);
 	let e = f.add(Def::Ellipse(p[0], p[1], p[2])).unwrap();

@@ -927,6 +927,10 @@ pub enum Construct {
 	Compass,
 	/// Shapes ▸ Ellipse: the two foci, then a point on it.
 	Ellipse,
+	/// Shapes ▸ Parabola: the focus, then the vertex.
+	Parabola,
+	/// Shapes ▸ Parabola: the focus, then a straight object as the directrix.
+	ParabolaLine,
 }
 
 /// What a tool takes at one click.
@@ -951,8 +955,8 @@ pub enum Takes {
 	Length,
 	/// A circle, triangle or polygon: what Area measures.
 	Closed,
-	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus or ellipse: what has a line weight and
-	/// style.
+	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus, ellipse or parabola: what has a line
+	/// weight and style.
 	Lined,
 	/// A ray: what Measurement transfer puts a value on.
 	Ray,
@@ -986,6 +990,7 @@ impl Takes {
 					| "polygon"
 					| "polyline"
 					| "geoellipse"
+					| "geoparabola"
 			),
 			Takes::Ray => class == "ray",
 		}
@@ -993,8 +998,10 @@ impl Takes {
 }
 
 impl Construct {
-	const ALL: [Construct; 14] = [
+	const ALL: [Construct; 16] = [
 		Construct::Ellipse,
+		Construct::Parabola,
+		Construct::ParabolaLine,
 		Construct::Line,
 		Construct::Ray,
 		Construct::Arc,
@@ -1027,6 +1034,7 @@ impl Construct {
 			Construct::Arc => "Circle Arc",
 			Construct::Compass => "Compass",
 			Construct::Ellipse => "Ellipse",
+			Construct::Parabola | Construct::ParabolaLine => "Parabola",
 		}
 	}
 
@@ -1034,7 +1042,13 @@ impl Construct {
 	pub fn takes(self) -> &'static [Takes] {
 		use Takes::{Point as P, Segment as S, Straight as L};
 		match self {
-			Construct::Segment | Construct::Vector | Construct::Circle | Construct::Line | Construct::Ray => &[P, P],
+			Construct::Segment
+			| Construct::Vector
+			| Construct::Circle
+			| Construct::Line
+			| Construct::Ray
+			| Construct::Parabola => &[P, P],
+			Construct::ParabolaLine => &[P, L],
 			Construct::Triangle | Construct::AngleBisector | Construct::Arc | Construct::Ellipse => &[P, P, P],
 			Construct::Compass => &[P, S],
 			Construct::Perpendicular | Construct::Parallel => &[L, P],
@@ -1059,6 +1073,8 @@ impl Construct {
 			Construct::Arc => ("circle_arc", "carc_ppp"),
 			Construct::Compass => ("circle", "compass_ps"),
 			Construct::Ellipse => ("geoellipse", "el_ffp"),
+			Construct::Parabola => ("geoparabola", "pab_fv"),
+			Construct::ParabolaLine => ("geoparabola", "pab_fd"),
 		}
 	}
 
@@ -1080,6 +1096,8 @@ impl Construct {
 			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
 			(Construct::Arc, [a, b, c]) => Def::Arc(*a, *b, *c),
 			(Construct::Ellipse, [f, g, t]) => Def::Ellipse(*f, *g, *t),
+			(Construct::Parabola, [f, v]) => Def::Parabola(*f, *v),
+			(Construct::ParabolaLine, [f, l]) => Def::ParabolaLine { focus: *f, line: *l },
 			(Construct::Compass, [c, s]) => Def::CircleSeg {
 				centre: *c,
 				segment: *s,
@@ -1773,9 +1791,9 @@ pub(crate) fn apply(
 			let Some(built) = built.filter(|_| fits && distinct) else {
 				return Err(invalid(format!("{} cannot be built on these objects", kind.title())));
 			};
-			// A flat ellipse (its point between the foci) is a segment, not a shape.
-			if kind == Construct::Ellipse && fig.shapes()[built].is_none() {
-				return Err(invalid("Ellipse: the point lies between the foci"));
+			// A flat ellipse (its point between the foci) or a parabola whose focus is on its directrix is no shape.
+			if matches!(kind, Construct::Ellipse | Construct::ParabolaLine) && fig.shapes()[built].is_none() {
+				return Err(invalid(format!("{}: no shape on these objects", kind.title())));
 			}
 			let (class, ctor) = kind.ti();
 			let ctor_xml = format!("<{p}:{ctor}></{p}:{ctor}>");
@@ -1804,7 +1822,7 @@ pub(crate) fn apply(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
 				// As TI 6.3 writes a hyperbola and a parabola (run 9).
-				"geoellipse" => format!(
+				"geoellipse" | "geoparabola" => format!(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
