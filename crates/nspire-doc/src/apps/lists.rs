@@ -1,7 +1,7 @@
 //! Lists & Spreadsheet (`tabulator`, spec section 7.6): columns A–Z with their list binding, column formula and
 //! cells. Cell `data` and bound lists in `sym` are cached results the engine refreshes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{check_text, set_child_text};
 use crate::xml::{Element, Node, Ns};
@@ -370,13 +370,14 @@ fn cell_element(ns: &Ns, cell: &Cell) -> Result<Element, Error> {
 		.child_with(ns.text_element("data", &cell.data)))
 }
 
-/// Stores cells where [`ListsEdit::SetCell`] one by one would put them, in one pass over each column.
-fn set_cells(w: &mut Element, ns: &Ns, by_column: BTreeMap<usize, Vec<Cell>>) -> Result<(), Error> {
+/// Stores cells (`None` clears the row) where [`ListsEdit::SetCell`] and [`ListsEdit::ClearCell`] one by one would,
+/// in one pass over each column.
+fn set_cells(w: &mut Element, ns: &Ns, by_column: BTreeMap<usize, Vec<(u32, Option<Cell>)>>) -> Result<(), Error> {
 	for (column, mut new) in by_column {
 		// The last edit of a row wins.
 		new.reverse();
-		new.sort_by_key(|c| c.row);
-		new.dedup_by_key(|c| c.row);
+		new.sort_by_key(|c| c.0);
+		new.dedup_by_key(|c| c.0);
 		let cols = columns_mut(w, ns)?;
 		let i = column_at(cols, ns, column)?;
 		let Some(col) = cols.children[i].as_element_mut() else {
@@ -389,14 +390,18 @@ fn set_cells(w: &mut Element, ns: &Ns, by_column: BTreeMap<usize, Vec<Cell>>) ->
 		for &(k, r) in rows.iter().rev() {
 			first.insert(r, k);
 		}
-		let mut add = Vec::new();
-		for c in new {
-			match first.get(&c.row) {
-				Some(&k) => cells.children[k] = Node::Element(cell_element(ns, &c)?),
-				None => add.push(cell_element(ns, &c).map(|e| (c.row, e))?),
+		let (mut add, mut gone) = (Vec::new(), HashSet::new());
+		for (row, c) in new {
+			match (first.get(&row), c) {
+				(Some(&k), Some(c)) => cells.children[k] = Node::Element(cell_element(ns, &c)?),
+				(Some(&k), None) => {
+					gone.insert(k);
+				}
+				(None, Some(c)) => add.push((row, cell_element(ns, &c)?)),
+				(None, None) => {}
 			}
 		}
-		if add.is_empty() {
+		if add.is_empty() && gone.is_empty() {
 			continue;
 		}
 		// A new cell goes before the first cell of a later row, else after the last cell.
@@ -408,7 +413,9 @@ fn set_cells(w: &mut Element, ns: &Ns, by_column: BTreeMap<usize, Vec<Cell>>) ->
 			while let Some((_, e)) = add.next_if(|(r, _)| k == end || *r < before) {
 				cells.children.push(Node::Element(e));
 			}
-			cells.children.push(node);
+			if !gone.contains(&k) {
+				cells.children.push(node);
+			}
 		}
 		cells.children.extend(add.map(|(_, e)| Node::Element(e)));
 	}
@@ -417,11 +424,12 @@ fn set_cells(w: &mut Element, ns: &Ns, by_column: BTreeMap<usize, Vec<Cell>>) ->
 
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Error> {
 	if let ListsEdit::Batch(edits) = edit {
-		// A SetCell scans its whole column, so cells wait and go in a column at a time.
-		let mut cells: BTreeMap<usize, Vec<Cell>> = BTreeMap::new();
+		// A SetCell or ClearCell scans its whole column, so cells wait and go in a column at a time.
+		let mut cells: BTreeMap<usize, Vec<(u32, Option<Cell>)>> = BTreeMap::new();
 		for e in edits {
 			match e {
-				ListsEdit::SetCell { column, cell } => cells.entry(column).or_default().push(cell),
+				ListsEdit::SetCell { column, cell } => cells.entry(column).or_default().push((cell.row, Some(cell))),
+				ListsEdit::ClearCell { column, row } => cells.entry(column).or_default().push((row, None)),
 				e => {
 					set_cells(w, ns, std::mem::take(&mut cells))?;
 					apply(w, ns, e)?;
@@ -709,6 +717,9 @@ mod tests {
 			set(0, 3, "f"),
 			ListsEdit::ClearCell { column: 0, row: 5 },
 			set(0, 6, "g"),
+			set(1, 4, "x"),
+			ListsEdit::ClearCell { column: 1, row: 4 },
+			ListsEdit::ClearCell { column: 1, row: 8 },
 			ListsEdit::InsertRows {
 				column: None,
 				at: 1,
@@ -734,6 +745,12 @@ mod tests {
 				.iter()
 				.all(|c| c.cells.len() == MAX_ROWS as usize && c.cells[0].row == 1)
 		);
+		// Clear Data over the whole page: one pass a column too.
+		let all = (0..COLUMNS).flat_map(|column| (1..=MAX_ROWS).map(move |row| ListsEdit::ClearCell { column, row }));
+		let t = std::time::Instant::now();
+		apply(&mut full, &ns, ListsEdit::Batch(all.collect())).unwrap();
+		assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+		assert!(read(&full, &ns).columns.iter().all(|c| c.cells.is_empty()));
 		assert!(apply(&mut full, &ns, ListsEdit::Batch(vec![set(0, 0, "x")])).is_err());
 	}
 
