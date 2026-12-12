@@ -347,3 +347,67 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Actions ▸ Sort: TI's dialog over a selected column, ascending; then two columns by the first, descending, where a
+/// formula keeps only its value after TI's question.
+pub fn editor_lists_sort(c: &Ctx) -> Result<(), String> {
+	use nspire_desktop::model::lists::{COLUMN_ROW, Selection};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	focus_main(c)?;
+	type_keys(c, "3\r1\r2\r")?;
+	c.wait("column A", || stored(&t).is_ok_and(|s| s.columns[0].cells.len() == 3))?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(Selection::at(Pos::new(0, COLUMN_ROW)));
+	activate_with(c, "lists-menu", "sort")?;
+	let (dlg, text) = c.h.dialog("Sort", 10)?;
+	check(text.contains("Range:") && text.contains("Sort By:"), || text.clone())?;
+	let range = find_named(dlg.upcast_ref(), "Range:").and_then(|w| w.downcast::<gtk::Label>().ok());
+	check(range.is_some_and(|l| l.text() == "a[]"), || "Range: a[]".into())?;
+	c.h.shot("lists-6-sort.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	let up = [(1, "1".into()), (2, "2".into()), (3, "3".into())];
+	c.wait("sorted", || stored(&t).is_ok_and(|s| data(&s, 0) == up))
+		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 0))))?;
+	// B reads A: sorting A:B descending keeps B's values only.
+	v.select(Selection::at(Pos::new(1, 1)));
+	focus_main(c)?;
+	type_keys(c, "=a1*10\r7\r8\r")?;
+	c.wait("column B", || {
+		stored(&t).is_ok_and(|s| data(&s, 1) == [(1, "10".into()), (2, "7".into()), (3, "8".into())])
+	})?;
+	v.select(Selection {
+		cursor: Pos::new(1, COLUMN_ROW),
+		anchor: Pos::new(0, COLUMN_ROW),
+	});
+	activate_with(c, "lists-menu", "sort")?;
+	let (dlg, _) = c.h.dialog("Sort", 10)?;
+	let pick = |label: &str, at: u32| {
+		find_named(dlg.upcast_ref(), label)
+			.and_then(|w| w.downcast::<gtk::DropDown>().ok())
+			.map(|d| d.set_selected(at))
+			.ok_or_else(|| format!("no field {label}"))
+	};
+	pick("Sort By:", 0)?;
+	pick("Sort:", 1)?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.h.answer("Sort", "Yes")?;
+	let down = |s: &Spreadsheet| {
+		(
+			data(s, 0),
+			s.columns[1].cells.iter().map(|x| x.formula.clone()).collect::<Vec<_>>(),
+		)
+	};
+	let want = (
+		vec![(1, "3".into()), (2, "2".into()), (3, "1".into())],
+		vec!["8".to_owned(), "7".into(), "10".into()],
+	);
+	c.wait("sorted down", || stored(&t).is_ok_and(|s| down(&s) == want))
+		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| down(&s))))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

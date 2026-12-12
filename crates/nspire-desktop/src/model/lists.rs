@@ -46,7 +46,7 @@ pub const MENU: &[Item] = &[
 			),
 			Insert("Go To", "goto"),
 			Insert("Recalculate", "recalculate"),
-			Off("Sort"),
+			Insert("Sort", "sort"),
 		],
 	),
 	Sub(
@@ -283,6 +283,78 @@ pub fn is_number(data: &str) -> bool {
 		&& !d.contains(|c: char| c.is_ascii_alphabetic() && c != 'E')
 		&& d.replace('−', "-").parse::<f64>().is_ok_and(f64::is_finite);
 	decimal || d.split_once('/').is_some_and(|(a, b)| integer(a) && integer(b))
+}
+
+/// Where a value sorts: numbers by size, then text, then empty and void cells (last either way, as TI's `SortA`).
+fn sort_key(data: &str) -> (u8, f64, &str) {
+	let n = data.replace('−', "-");
+	let number = match n.split_once('/') {
+		Some((a, b)) => a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).map(|(a, b)| a / b),
+		None => n.parse::<f64>().ok(),
+	};
+	match number.filter(|x| x.is_finite()) {
+		_ if data.is_empty() || data == "_" => (2, 0.0, ""),
+		Some(x) => (0, x, ""),
+		None => (1, 0.0, data),
+	}
+}
+
+/// Actions ▸ Sort: rows `rows` of `columns` reordered by the values of column `key`, the other columns along. Returns
+/// the entries to store (empty text clears a cell), the column formulas to remove and whether a formula is
+/// overwritten: a cell that computes keeps its value only, and a formula column keeps its values as typed cells.
+pub fn sort(
+	sheet: &Spreadsheet,
+	columns: RangeInclusive<usize>,
+	rows: RangeInclusive<u32>,
+	key: usize,
+	descending: bool,
+) -> (Vec<(usize, u32, String)>, Vec<usize>, bool) {
+	let cols: Vec<usize> = columns.filter(|&c| c < sheet.columns.len()).collect();
+	let by_row: Vec<HashMap<u32, &Cell>> = cols
+		.iter()
+		.map(|&c| sheet.columns[c].cells.iter().rev().map(|x| (x.row, x)).collect())
+		.collect();
+	let k = cols.iter().position(|&c| c == key).unwrap_or(0);
+	let mut lines: Vec<(u32, Vec<Option<&Cell>>)> = rows
+		.clone()
+		.map(|r| (r, by_row.iter().map(|m| m.get(&r).copied()).collect()))
+		.collect();
+	fn value<'c>(line: &(u32, Vec<Option<&'c Cell>>), k: usize) -> &'c str {
+		line.1.get(k).copied().flatten().map_or("", |x| x.data.as_str())
+	}
+	lines.sort_by(|a, b| {
+		let (x, y) = (sort_key(value(a, k)), sort_key(value(b, k)));
+		let o = x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)).then(x.2.cmp(y.2));
+		if descending && x.0 == y.0 && x.0 < 2 {
+			o.reverse()
+		} else {
+			o
+		}
+	});
+	let formulas: Vec<usize> = cols
+		.iter()
+		.copied()
+		.filter(|&c| sheet.columns[c].formula.is_some())
+		.collect();
+	let mut overwrites = !formulas.is_empty();
+	let mut out = Vec::new();
+	for (row, (from, line)) in rows.zip(lines) {
+		for (i, (&c, cell)) in cols.iter().zip(line).enumerate() {
+			let computes = cell.is_some_and(|x| x.formula.starts_with('=') && edit_text(x) == x.formula);
+			overwrites |= computes;
+			// An unmoved value, or nothing moving onto nothing, changes nothing.
+			if (from == row && !computes) || (cell.is_none() && !by_row[i].contains_key(&row)) {
+				continue;
+			}
+			let text = match cell {
+				Some(x) if computes => x.data.clone(),
+				Some(x) => edit_text(x),
+				None => String::new(),
+			};
+			out.push((c, row, text));
+		}
+	}
+	(out, formulas, overwrites)
 }
 
 /// The text a cell's editor starts with: the value when the cell only stores it (`=0.5` holding `0.5`), else
@@ -1306,6 +1378,52 @@ mod tests {
 		);
 		// Delete B: C moves left with its formulas; A's reference to B now names the column that took its place.
 		assert_eq!(moved_columns(&sheet, 2, -1), [set(0, 1, "=b1+a2+sum(b[])+$b$2*'b1")]);
+	}
+
+	/// Actions ▸ Sort: numbers by size, then text, voids last; the other columns move along, formulas keep values.
+	#[test]
+	fn sorts_rows_by_a_column() {
+		let cell = |row: u32, f: &str, d: &str| Cell {
+			row,
+			formula: f.into(),
+			data: d.into(),
+		};
+		let a = col(vec![
+			cell(1, "3", "3"),
+			cell(2, "1", "1"),
+			cell(3, "_", "_"),
+			cell(4, "\"b\"", "\"b\""),
+			cell(5, "−2", "−2"),
+			cell(6, "=a1+1", "4"),
+		]);
+		let b = col(["x", "y", "z", "", "w", "v"]
+			.iter()
+			.zip(1..)
+			.filter(|(v, _)| !v.is_empty())
+			.map(|(v, r)| cell(r, v, v))
+			.collect());
+		let sheet = Spreadsheet { columns: vec![a, b] };
+		let e = |c, r, t: &str| (c, r, t.to_owned());
+		let (entries, formulas, overwrites) = sort(&sheet, 0..=1, 1..=6, 0, false);
+		assert_eq!(
+			entries,
+			[
+				e(0, 1, "−2"),
+				e(1, 1, "w"),
+				e(0, 3, "3"),
+				e(1, 3, "x"),
+				e(0, 4, "4"),
+				e(1, 4, "v"),
+				e(0, 5, "\"b\""),
+				e(1, 5, ""),
+				e(0, 6, "_"),
+				e(1, 6, "z"),
+			]
+		);
+		assert!(formulas.is_empty() && overwrites);
+		let (entries, _, _) = sort(&sheet, 0..=0, 1..=6, 0, true);
+		let order: Vec<&str> = entries.iter().map(|x| x.2.as_str()).collect();
+		assert_eq!(order, ["4", "3", "1", "−2", "\"b\"", "_"]);
 	}
 
 	#[test]

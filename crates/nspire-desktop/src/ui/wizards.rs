@@ -102,6 +102,8 @@ pub(super) enum Input {
 	Pick(gtk::DropDown, Vec<i32>),
 	/// A line of text without a value.
 	Note,
+	/// A value shown as text (Sort's `Range:`).
+	Shown(gtk::Label),
 }
 
 impl Input {
@@ -115,6 +117,7 @@ impl Input {
 				.unwrap_or_default()
 				.to_string(),
 			Input::Note => String::new(),
+			Input::Shown(l) => l.text().to_string(),
 		}
 	}
 }
@@ -205,6 +208,7 @@ pub(super) async fn form(
 			Input::Plain(e) => e.clone().upcast(),
 			Input::Spin(s) => s.clone().upcast(),
 			Input::Pick(d, _) => d.clone().upcast(),
+			Input::Shown(l) => l.clone().upcast(),
 		};
 		widget.set_widget_name(&text);
 		let label = gtk::Label::builder()

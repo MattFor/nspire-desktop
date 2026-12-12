@@ -4,6 +4,7 @@
 //! is one undo step in the document.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
@@ -14,6 +15,7 @@ use nspire_doc::{Change, Edit, PaneId};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
+use super::wizards::Input;
 use crate::model::calcmenu::CARET;
 use crate::model::lists::{self as model, COLUMN_ROW, FORMULA_ROW, NAME_ROW, Pos, ROW_COL, Selection};
 
@@ -28,6 +30,9 @@ const TOO_MANY_ROWS: (&str, &str) = (
 	"This application supports a maximum of 2500 rows. Continuing with this action may result in loss of some of \
 	 your data. Do you wish to continue?",
 );
+/// TI's question before Sort replaces formulas with their values.
+const SORT_OVERWRITES: &str =
+	"This operation will overwrite expressions referencing other cells or globals. Do you wish to proceed?";
 
 mod imp {
 	use super::*;
@@ -782,11 +787,20 @@ impl ListsView {
 			}
 			edits.push(ListsEdit::SetColumnFormula { column, formula });
 		}
+		// One pass a column: a sort or fill can store a whole page.
+		let mut stored: HashMap<usize, HashSet<u32>> = HashMap::new();
+		for (column, row, _) in &entries {
+			stored.entry(*column).or_default().insert(*row);
+		}
+		for (column, rows) in &stored {
+			if let Some(col) = sheet.columns.get_mut(*column) {
+				col.cells.retain(|c| !rows.contains(&c.row));
+			}
+		}
 		for (column, row, text) in &entries {
 			let Some(col) = sheet.columns.get_mut(*column) else {
 				continue;
 			};
-			col.cells.retain(|c| c.row != *row);
 			match model::entry(text) {
 				Some(formula) if formula.starts_with('=') => {
 					// Shown empty, and read so by the next entry, until the engine's value arrives.
@@ -849,6 +863,7 @@ impl ListsView {
 			"insert-column" => self.insert_as(Selection::at(Pos::new(col, COLUMN_ROW))),
 			"sequence" => self.sequence(),
 			"fill" => self.fill(),
+			"sort" => self.sort(),
 			"clear" => self.clear_selection(),
 			text if text.contains(CARET) => self.type_text(text),
 			_ => {}
@@ -1017,6 +1032,73 @@ impl ListsView {
 			}
 		}
 		self.store_cells(entries, Vec::new());
+	}
+
+	/// Actions ▸ Sort: TI's dialog (Range, Sort By, Sort) over the selected columns or cells, else the cursor's
+	/// column; the rows move along with the column sorted by. Formulas in the range keep only their values, after
+	/// TI's question.
+	// ponytail: TI's More button (a second key, `Then:`) is left out.
+	fn sort(&self) {
+		let s = self.sel.get();
+		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {
+			return;
+		};
+		let sheet = self.sheet.borrow().clone();
+		let (c0, c1, r0, r1) = s.rect();
+		let whole = s.columns() || r0 < 1 || (c0 == c1 && r0 == r1);
+		let (c0, c1) = (c0.max(0) as usize, c1.max(0) as usize);
+		let last = sheet
+			.columns
+			.get(c0..=c1)
+			.into_iter()
+			.flatten()
+			.flat_map(|c| c.cells.iter().map(|x| x.row))
+			.max();
+		let rows = match (whole, last) {
+			(true, Some(last)) => 1..=last,
+			(false, _) => r0 as u32..=r1 as u32,
+			(true, None) => return,
+		};
+		let l = |c: usize| model::letter(c).to_lowercase();
+		// ponytail: the Range text for several columns or cells is inferred; TI was seen with one column only.
+		let range = match (whole, c0 == c1) {
+			(true, true) => format!("{}[]", l(c0)),
+			(true, false) => format!("{}[]:{}[]", l(c0), l(c1)),
+			(false, _) => format!("{}{}:{}{}", l(c0), rows.start(), l(c1), rows.end()),
+		};
+		let cursor = (s.cursor.col.max(0) as usize).clamp(c0, c1);
+		let text = gtk::Label::builder().label(range).xalign(0.0).build();
+		let pick =
+			|labels: Vec<String>, at: usize, values: Vec<i32>| Input::Pick(super::wizards::choice(labels, at), values);
+		let fields = vec![
+			("Range:".to_owned(), Input::Shown(text)),
+			(
+				"Sort By:".to_owned(),
+				pick(
+					(c0..=c1).map(l).collect(),
+					cursor - c0,
+					(c0..=c1).map(|c| c as i32).collect(),
+				),
+			),
+			(
+				"Sort:".to_owned(),
+				pick(vec!["Ascending".into(), "Descending".into()], 0, vec![0, 1]),
+			),
+		];
+		let weak = self.weak();
+		glib::spawn_future_local(async move {
+			let Some(v) = super::wizards::form(&win, "Sort", fields, |_| Ok(())).await else {
+				return;
+			};
+			let key = v[1].parse().unwrap_or(c0);
+			let (entries, formulas, overwrites) = model::sort(&sheet, c0..=c1, rows, key, v[2] == "1");
+			if overwrites && dialogs::ask(&win, "Sort", SORT_OVERWRITES, &["Yes", "No"], 0).await != Some(0) {
+				return;
+			}
+			if let Some(view) = weak.upgrade().map(ListsView) {
+				view.store_cells(entries, formulas.into_iter().map(|c| (c, None)).collect());
+			}
+		});
 	}
 
 	/// Delete: empties every cell of the selection, as one step.
