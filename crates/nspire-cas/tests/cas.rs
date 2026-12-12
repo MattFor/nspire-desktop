@@ -973,3 +973,27 @@ fn powers_and_factors_as_ti() {
 		],
 	);
 }
+
+#[test]
+fn numeric_engine_evaluates_long_sums() {
+	let handle = std::thread::Builder::new()
+		.stack_size(8 << 20)
+		.spawn(|| {
+			let mut cas = GiacCas::with_program(None);
+			let s = DisplaySettings {
+				cas: nspire_math::format::CasMode::Off,
+				..DisplaySettings::default()
+			};
+			let sum = parse(&vec!["1"; 900].join("+")).expect("parses");
+			let out = cas.evaluate(&sum, &s).expect("evaluates without Giac");
+			assert_eq!(nspire_math::to_linear(&out.display), "900");
+			let with_ans = parse(&format!("Ans+{}", vec!["1"; 899].join("+"))).expect("parses");
+			let out = cas.evaluate(&with_ans, &s).expect("evaluates Ans chain");
+			assert_eq!(nspire_math::to_linear(&out.display), "1799");
+			let with_call = parse(&format!("abs(-1)+{}", vec!["1"; 899].join("+"))).expect("parses");
+			let out = cas.evaluate(&with_call, &s).expect("evaluates call chain");
+			assert_eq!(nspire_math::to_linear(&out.display), "900");
+		})
+		.expect("thread");
+	handle.join().expect("no stack overflow");
+}

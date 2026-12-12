@@ -1742,7 +1742,32 @@ impl GiacCas {
 
 	/// `Ans` → the last answer, `#"name"` → `name`.
 	fn resolve(&self, n: &MathNode) -> Result<MathNode, CasError> {
-		Ok(match n {
+		let mut needed = false;
+		visit(n, &mut |c| {
+			needed |= matches!(c, MathNode::Symbol(s) if s.eq_ignore_ascii_case("ans"))
+				|| matches!(
+					c,
+					MathNode::Prefix {
+						op: PrefixOp::Indirection,
+						..
+					}
+				)
+				|| matches!(c, MathNode::Binary { op, lhs, .. }
+					if is_relation(*op) && matches!(lhs.as_ref(), MathNode::Binary { op: inner, .. } if is_relation(*inner)));
+		});
+		if !needed {
+			return Ok(n.clone());
+		}
+		// Peel non-chained binary left spines iteratively so tall sums (up to parser MAX_HEIGHT) stay off the stack.
+		let mut spine = Vec::new();
+		let mut cur = n;
+		while let MathNode::Binary { op, lhs, rhs } = cur
+			&& !(is_relation(*op) && matches!(lhs.as_ref(), MathNode::Binary { op: inner, .. } if is_relation(*inner)))
+		{
+			spine.push((*op, rhs.as_ref()));
+			cur = lhs;
+		}
+		let mut acc = match cur {
 			MathNode::Symbol(s) if s.eq_ignore_ascii_case("ans") => {
 				self.ans.clone().ok_or_else(|| CasError::ti(380))?
 			}
@@ -1787,29 +1812,64 @@ impl GiacCas {
 				MathNode::binary(BinaryOp::And, first, second)
 			}
 			other => map_children(other, |c| self.resolve(c))?,
-		})
+		};
+		for (op, rhs) in spine.into_iter().rev() {
+			acc = MathNode::binary(op, acc, self.resolve(rhs)?);
+		}
+		Ok(acc)
 	}
 
 	/// Evaluate our own commands and conversions bottom-up, leaving everything else for the fast path or Giac.
 	fn pre_evaluate(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let mut needed = false;
+		visit(n, &mut |c| {
+			needed |= matches!(
+				c,
+				MathNode::Call { .. }
+					| MathNode::Matrix(_)
+					| MathNode::Prefix { op: PrefixOp::Not, .. }
+					| MathNode::Binary {
+						op: BinaryOp::Convert | BinaryOp::And | BinaryOp::Or | BinaryOp::Xor,
+						..
+					}
+			);
+		});
+		if !needed {
+			return Ok(n.clone());
+		}
+		// Peel ordinary binary left spines iteratively so tall sums stay within the stack budget.
+		let mut spine = Vec::new();
+		let mut cur = n;
+		while let MathNode::Binary { op, lhs, rhs } = cur
+			&& !matches!(op, BinaryOp::Convert | BinaryOp::And | BinaryOp::Or | BinaryOp::Xor)
+		{
+			spine.push((*op, rhs.as_ref()));
+			cur = lhs;
+		}
 		// In a function run here, when() takes only the branch its condition picks, as TI does (recursion ends).
-		if self.inlining > 0
-			&& let MathNode::Call { name, args } = n
+		let mut acc = if self.inlining > 0
+			&& let MathNode::Call { name, args } = cur
 			&& name.eq_ignore_ascii_case("when")
 			&& (2..=4).contains(&args.len())
 			&& let Ok(Value::Bool(c)) = evaluate(&args[0], &Env { vars: &self.vars }, s)
 		{
-			return match args.get(if c { 1 } else { 2 }) {
-				Some(branch) => self.pre_evaluate(branch, s),
-				None => Ok(MathNode::Constant(Constant::Undef)),
-			};
+			match args.get(if c { 1 } else { 2 }) {
+				Some(branch) => self.pre_evaluate(branch, s)?,
+				None => MathNode::Constant(Constant::Undef),
+			}
+		} else {
+			let cur = map_children(cur, |c| self.pre_evaluate(c, s))?;
+			if let Some(body) = self.expr_body(&cur) {
+				self.inlined(|me| me.pre_evaluate(&body, s))?
+			} else {
+				let mut host = EngineHost { cas: self, settings: s };
+				commands::call(&mut host, &cur)?.unwrap_or(cur)
+			}
+		};
+		for (op, rhs) in spine.into_iter().rev() {
+			acc = MathNode::binary(op, acc, self.pre_evaluate(rhs, s)?);
 		}
-		let n = map_children(n, |c| self.pre_evaluate(c, s))?;
-		if let Some(body) = self.expr_body(&n) {
-			return self.inlined(|me| me.pre_evaluate(&body, s));
-		}
-		let mut host = EngineHost { cas: self, settings: s };
-		Ok(commands::call(&mut host, &n)?.unwrap_or(n))
+		Ok(acc)
 	}
 
 	/// The body of a call to a user function that calls expr(), its arguments put in. Such a function runs here, not
@@ -3039,27 +3099,34 @@ fn spells_engine_name(n: &MathNode) -> bool {
 
 /// Call `f` on every node.
 pub(crate) fn visit<'n>(n: &'n MathNode, f: &mut dyn FnMut(&'n MathNode)) {
-	f(n);
-	match n {
-		MathNode::List(items) | MathNode::Call { args: items, .. } | MathNode::Statements(items) => {
-			items.iter().for_each(|i| visit(i, f))
+	let mut stack = vec![n];
+	while let Some(cur) = stack.pop() {
+		f(cur);
+		match cur {
+			MathNode::List(items) | MathNode::Call { args: items, .. } | MathNode::Statements(items) => {
+				stack.extend(items.iter().rev());
+			}
+			MathNode::Command { args, .. } => stack.extend(args.iter().rev()),
+			MathNode::Matrix(rows) => {
+				for row in rows.iter().rev() {
+					stack.extend(row.iter().rev());
+				}
+			}
+			MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => stack.push(arg),
+			MathNode::Binary { lhs, rhs, .. } => {
+				stack.push(rhs);
+				stack.push(lhs);
+			}
+			MathNode::Index { base, indices } => {
+				stack.extend(indices.iter().rev());
+				stack.push(base);
+			}
+			MathNode::Define { target, body, .. } => {
+				stack.push(body);
+				stack.push(target);
+			}
+			_ => {}
 		}
-		MathNode::Command { args, .. } => args.iter().for_each(|i| visit(i, f)),
-		MathNode::Matrix(rows) => rows.iter().flatten().for_each(|i| visit(i, f)),
-		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => visit(arg, f),
-		MathNode::Binary { lhs, rhs, .. } => {
-			visit(lhs, f);
-			visit(rhs, f);
-		}
-		MathNode::Index { base, indices } => {
-			visit(base, f);
-			indices.iter().for_each(|i| visit(i, f));
-		}
-		MathNode::Define { target, body, .. } => {
-			visit(target, f);
-			visit(body, f);
-		}
-		_ => {}
 	}
 }
 

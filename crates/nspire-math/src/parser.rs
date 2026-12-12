@@ -150,7 +150,7 @@ const MAX_NESTING: usize = 64;
 
 /// Tallest tree the parser builds (`1+1+1+…` is as deep as it is long): the walkers recurse, and clone, compare and
 /// print overflow a 2 MiB debug stack between 1500 and 2000.
-const MAX_HEIGHT: usize = 1000;
+pub(crate) const MAX_HEIGHT: usize = 1000;
 
 struct Parser<'a> {
 	toks: Vec<Token>,

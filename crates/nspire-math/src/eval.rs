@@ -433,7 +433,28 @@ impl Evaluator<'_> {
 		if matches!(op, Store | Assign | Convert) {
 			return Err(CAS);
 		}
-		let (a, b) = (self.eval(lhs)?, self.eval(rhs)?);
+		// 1+1+… is a left spine as tall as it is long (parser MAX_HEIGHT): fold it in a loop, not on the stack.
+		let mut spine = vec![(op, rhs)];
+		let mut bottom = lhs;
+		while let MathNode::Binary { op, lhs, rhs } = bottom
+			&& !matches!(op, With | Store | Assign | Convert)
+		{
+			spine.push((*op, rhs));
+			bottom = lhs;
+		}
+		if spine.len() >= crate::parser::MAX_HEIGHT {
+			return Err(CAS);
+		}
+		let mut acc = self.eval(bottom)?;
+		for (op, rhs) in spine.into_iter().rev() {
+			let b = self.eval(rhs)?;
+			acc = self.apply_binary(op, acc, b)?;
+		}
+		Ok(acc)
+	}
+
+	fn apply_binary(&self, op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {
+		use BinaryOp::*;
 		match op {
 			Add => add_values(a, b),
 			Sub => add_values(a, map1(b, &neg)?),
@@ -1987,6 +2008,49 @@ mod tests {
 		assert_eq!(run("100000!"), Err(EvalError::NeedsCas));
 		assert_eq!(run("seq(n,n,1,3000)"), Err(DIMENSION));
 		assert_eq!(run("0^0"), Err(EvalError::NeedsCas));
+	}
+
+	#[test]
+	fn long_sums_up_to_parser_height_evaluate_on_small_stack() {
+		let handle = std::thread::Builder::new()
+			.stack_size(2 << 20)
+			.spawn(|| {
+				assert_eq!(run(&vec!["1"; 900].join("+")).as_deref(), Ok("900"));
+				assert_eq!(
+					run(&vec!["1"; crate::parser::MAX_HEIGHT].join("+")).as_deref(),
+					Ok("1000")
+				);
+				let mut tall = MathNode::int(1);
+				for _ in 0..crate::parser::MAX_HEIGHT {
+					tall = MathNode::binary(BinaryOp::Add, tall, MathNode::int(1));
+				}
+				assert_eq!(
+					evaluate(&tall, &NoEnvironment, &DisplaySettings::default()),
+					Err(EvalError::NeedsCas)
+				);
+			})
+			.expect("thread");
+		handle.join().expect("no stack overflow");
+	}
+
+	/// A recursive function past the depth bound hands over to the CAS within a 2 MiB debug stack (the bound counts
+	/// every nested evaluation, so a deeper recursion never reaches the stack's end).
+	#[test]
+	fn deep_recursion_stops_within_a_small_stack() {
+		let handle = std::thread::Builder::new()
+			.stack_size(2 << 20)
+			.spawn(|| {
+				let f = UserFunction {
+					params: vec!["n".into()],
+					body: parse("when(n<1,0,f(n-1)+1)").expect("valid"),
+				};
+				let env = Vars(HashMap::new(), HashMap::from([("f".to_string(), f)]));
+				let s = DisplaySettings::default();
+				assert_eq!(run_with("f(20)", &env, &s).as_deref(), Ok("20"));
+				assert_eq!(run_with("f(500)", &env, &s), Err(EvalError::NeedsCas));
+			})
+			.expect("thread");
+		handle.join().expect("no stack overflow");
 	}
 
 	/// A document's functions that each call the next twice, 30 deep (2^30 calls), end at once: neither the
