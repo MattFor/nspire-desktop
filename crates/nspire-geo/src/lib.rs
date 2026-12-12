@@ -663,8 +663,8 @@ pub const PARABOLA_POINTS: usize = 241;
 
 /// The parabola with focus `f` and vertex `v` as a path there and back (a [`Shape::Polygon`] that encloses
 /// nothing): [`PARABOLA_POINTS`] corners, closer near the vertex, at most 100 units to each side and 1000 along
-/// the axis. `None` when the focus is on the vertex.
-// ponytail: a finite path, not a curve to the page's edge; TI draws it out to the window.
+/// the axis. `None` when the focus is on the vertex. Pages draw [`parabola_pieces`] instead, out to the window.
+// ponytail: hit tests and crossings use this finite path: a click on the drawn curve beyond 100 units misses it.
 pub fn parabola(f: Pt, v: Pt) -> Option<Shape> {
 	let p = f.dist(v);
 	let axis = (f - v).unit()?;
@@ -685,7 +685,135 @@ pub fn parabola(f: Pt, v: Pt) -> Option<Shape> {
 	Some(Shape::Polygon(pts.into_iter().chain(back).collect()))
 }
 
-/// The corners an ellipse is drawn and measured with.
+/// A conic's exact curve, for drawing. [`Figure::shapes`] keeps conics as corners for hit tests and measures.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Conic {
+	/// The points `centre + u·cos t + v·sin t`: `u` and `v` are the half axes as vectors.
+	Ellipse {
+		/// Centre.
+		centre: Pt,
+		/// The half axis through the foci.
+		u: Pt,
+		/// The other half axis.
+		v: Pt,
+	},
+	/// The parabola with this focus and vertex.
+	Parabola {
+		/// Focus.
+		focus: Pt,
+		/// Vertex.
+		vertex: Pt,
+	},
+}
+
+impl Figure {
+	/// The exact conic that object `id` is (an ellipse, a parabola or an image of one), from `shapes` as
+	/// [`Figure::shapes`] made them; `None` for other objects and for a conic that is not drawn.
+	pub fn conic(&self, id: Id, shapes: &[Option<Shape>]) -> Option<Conic> {
+		shapes.get(id)?.as_ref()?;
+		let p = |id| point(shapes, id);
+		// Down the chain of images to the conic itself; a parent always has a smaller id.
+		let mut maps = Vec::new();
+		let mut at = id;
+		let conic = loop {
+			match self.get(at)? {
+				Def::Image { of, by } if *of < at => {
+					maps.push(Affine::of(by, shapes)?);
+					at = *of;
+				}
+				Def::Ellipse(f, g, t) => {
+					let (f, g, t) = (p(*f)?, p(*g)?, p(*t)?);
+					let a = (t.dist(f) + t.dist(g)) / 2.0;
+					let b = (a * a - f.dist(g).powi(2) / 4.0).sqrt();
+					let u = (g - f).unit()?;
+					break Conic::Ellipse {
+						centre: (f + g) * 0.5,
+						u: u * a,
+						v: u.perp() * b,
+					};
+				}
+				Def::Parabola(f, v) => {
+					break Conic::Parabola {
+						focus: p(*f)?,
+						vertex: p(*v)?,
+					};
+				}
+				Def::ParabolaLine { focus, line } => {
+					let f = p(*focus)?;
+					let (a, b, ..) = shapes.get(*line)?.as_ref()?.linear()?;
+					let d = (b - a).unit()?;
+					break Conic::Parabola {
+						focus: f,
+						vertex: (f + a + d * (f - a).dot(d)) * 0.5,
+					};
+				}
+				_ => return None,
+			}
+		};
+		Some(maps.iter().rev().fold(conic, |c, m| match c {
+			Conic::Ellipse { centre, u, v } => {
+				let o = m.apply(centre);
+				Conic::Ellipse {
+					centre: o,
+					u: m.apply(centre + u) - o,
+					v: m.apply(centre + v) - o,
+				}
+			}
+			Conic::Parabola { focus, vertex } => Conic::Parabola {
+				focus: m.apply(focus),
+				vertex: m.apply(vertex),
+			},
+		}))
+	}
+}
+
+/// Quadratic Bézier pieces `[start, control, end]` of the parabola with focus `f` and vertex `v` that hold all of it
+/// inside the box from `lo` to `hi` (corners, either order): exact, and no larger than a few times the box, so a
+/// drawing reaches the box's edges however far the vertex is. Empty when none of it is inside or a value is not
+/// finite.
+pub fn parabola_pieces(f: Pt, v: Pt, lo: Pt, hi: Pt) -> Vec<[Pt; 3]> {
+	let p = f.dist(v);
+	let Some(axis) = (f - v).unit() else {
+		return Vec::new();
+	};
+	let side = axis.perp();
+	// The curve is v + side·s + axis·s²/(4p). A point of the box has s and the height along the axis in these ranges.
+	let corners = [lo, hi, Pt::new(lo.x, hi.y), Pt::new(hi.x, lo.y)];
+	let range = |d: Pt| {
+		corners
+			.iter()
+			.map(|c| (*c - v).dot(d))
+			.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)))
+	};
+	let ((s_lo, s_hi), (h_lo, h_hi)) = (range(side), range(axis));
+	if !(p.is_finite()
+		&& p > EPS
+		&& s_lo.is_finite()
+		&& s_hi.is_finite()
+		&& h_lo.is_finite()
+		&& h_hi.is_finite()
+		&& h_hi >= 0.0)
+	{
+		return Vec::new();
+	}
+	let (inner, outer) = ((4.0 * p * h_lo.max(0.0)).sqrt(), (4.0 * p * h_hi).sqrt());
+	let at = |s: f64| v + side * s + axis * (s * s / (4.0 * p));
+	let spans: &[(f64, f64)] = if inner > 0.0 {
+		&[(-outer, -inner), (inner, outer)]
+	} else {
+		&[(-outer, outer)]
+	};
+	spans
+		.iter()
+		.map(|&(a, b)| (a.max(s_lo), b.min(s_hi)))
+		.filter(|(a, b)| a < b)
+		// The control point is where the tangents at both ends meet.
+		.map(|(a, b)| [at(a), at(a) + (side + axis * (a / (2.0 * p))) * ((b - a) / 2.0), at(b)])
+		.filter(|q| q.iter().all(|x| x.is_finite()))
+		.collect()
+}
+
+/// The corners an ellipse is measured and hit-tested with; [`Figure::conic`] gives the curve that is drawn.
 // ponytail: a polygon of corners, not a curve; Point On and crossings land on its sides (within 0.04 % of the axis).
 pub const ELLIPSE_POINTS: usize = 120;
 

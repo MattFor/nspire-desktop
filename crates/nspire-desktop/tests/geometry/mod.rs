@@ -19,6 +19,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_ellipse", editor_geometry_ellipse),
 	("editor_geometry_trace", editor_geometry_trace),
 	("editor_geometry_parabola", editor_geometry_parabola),
+	("editor_geometry_smooth_conics", editor_geometry_smooth_conics),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1190,5 +1191,48 @@ pub fn editor_geometry_parabola(c: &Ctx) -> Result<(), String> {
 	)?;
 	c.h.pump(100);
 	c.h.shot("geometry-parabola.png")?;
+	Ok(())
+}
+
+/// An ellipse and a parabola are smooth curves at 100 % and at 500 %; the parabola runs out to the page's edges.
+/// The shots are for a look: the curve tests are the unit tests in `ui/geometry.rs`.
+pub fn editor_geometry_smooth_conics(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let built = || {
+		figure(&t.doc.borrow()).map_or(Vec::new(), |g| {
+			g.objects
+				.iter()
+				.filter(|o| o.id > 21)
+				.map(|o| o.constructor.clone())
+				.collect::<Vec<_>>()
+		})
+	};
+	w.activate_with("geometry-menu", "ellipse");
+	for (x, y) in [(46.0, 49.0), (54.0, 49.0), (50.0, 52.0)] {
+		v.click_page(x, y);
+	}
+	c.wait("ellipse", || built().len() == 4)?;
+	w.activate_with("geometry-menu", "parabola");
+	v.click_page(50.0, 46.0);
+	v.click_page(50.0, 45.0);
+	c.wait("parabola", || built().len() == 7)?;
+	let zoom =
+		|z: &str| WidgetExt::activate_action(&w.win, "win.zoom", Some(&z.to_variant())).map_err(|e| e.to_string());
+	for z in [100, 500] {
+		zoom(&z.to_string())?;
+		c.wait(&format!("zoom {z}%"), || t.zoom_shown() == Some(z))?;
+		c.h.pump(200);
+		c.h.shot(&format!("geometry-conics-{z}.png"))?;
+	}
+	zoom("fit")?;
+	c.wait("Fit", || w.config.borrow().zoom().is_none())?;
 	Ok(())
 }

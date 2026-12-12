@@ -2714,8 +2714,9 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 - Actions ▸ Redefine takes a point, then where it goes: a click on a segment puts it on the segment. TI then saves
   the point after the segment and gives the objects new ids.
 - View ▸ Show Analytic Window shows the axes on the page (`ToolGrapher/vis` 1, `gg:mode` 0).
-- This app draws an ellipse with 120 corners and a parabola 100 units to each side; Point On, crossings and
-  measurements do not take conics yet. Geometry Trace traces points only.
+- This app draws ellipses and parabolas as exact curves at every zoom, the parabola out to the window's edges.
+  Clicks find a parabola only within 100 units of its vertex. Point On, crossings and measurements do not take
+  conics yet. Geometry Trace traces points only.
 
 ### 12.25 Question (student side)
 

@@ -902,3 +902,141 @@ fn ellipse_keeps_the_sum_of_its_focal_distances_and_follows_its_points() {
 	assert!(f.move_point(p[2], Pt::new(f64::MAX, 1.0)));
 	assert_eq!(f.shapes()[e], None);
 }
+
+/// The drawn curves are the conics themselves: an ellipse's points keep the sum of their focal distances, a
+/// parabola piece's points are as far from the focus as from the directrix, and an image maps the curve.
+#[test]
+fn conics_draw_as_exact_curves() {
+	let (mut f, p) = points(&[(-3.0, 1.0), (3.0, 1.0), (0.0, 5.0), (2.0, -1.0)]);
+	let e = f.add(Def::Ellipse(p[0], p[1], p[2])).unwrap();
+	let par = f.add(Def::Parabola(p[3], p[0])).unwrap();
+	let img = f
+		.add(Def::Image {
+			of: e,
+			by: Map::Turn {
+				centre: p[3],
+				degrees: 30.0,
+			},
+		})
+		.unwrap();
+	let s = f.shapes();
+	let sum = 10.0;
+	for (id, foci) in [
+		(e, (pt(&f, p[0]), pt(&f, p[1]))),
+		(img, {
+			let r = |q: Pt| q.rotate(pt(&f, p[3]), 30f64.to_radians());
+			(r(pt(&f, p[0])), r(pt(&f, p[1])))
+		}),
+	] {
+		let Some(Conic::Ellipse { centre, u, v }) = f.conic(id, &s) else {
+			panic!("{id}: {:?}", f.conic(id, &s))
+		};
+		for k in 0..36 {
+			let (sn, cs) = (TAU * f64::from(k) / 36.0).sin_cos();
+			let q = centre + u * cs + v * sn;
+			assert!((q.dist(foci.0) + q.dist(foci.1) - sum).abs() < 1e-9, "{id} {k}");
+		}
+	}
+	let Some(Conic::Parabola { focus, vertex }) = f.conic(par, &s) else {
+		panic!()
+	};
+	assert!(close(focus, pt(&f, p[3])) && close(vertex, pt(&f, p[0])));
+	// The directrix crosses the axis at 2·vertex − focus.
+	let (axis, foot) = ((focus - vertex).unit().unwrap(), vertex * 2.0 - focus);
+	let pieces = parabola_pieces(focus, vertex, Pt::new(-20.0, -20.0), Pt::new(20.0, 20.0));
+	assert!(!pieces.is_empty());
+	for [a, c, b] in &pieces {
+		for k in 0..=20 {
+			let t = f64::from(k) / 20.0;
+			let q = *a * ((1.0 - t) * (1.0 - t)) + *c * (2.0 * t * (1.0 - t)) + *b * (t * t);
+			assert!((q.dist(focus) - (q - foot).dot(axis)).abs() < 1e-9, "{q:?}");
+		}
+	}
+	assert_eq!(f.conic(p[0], &s), None);
+}
+
+/// The pieces cover every point of the parabola inside the box, wherever the box is, and stay near it.
+#[test]
+fn parabola_pieces_reach_the_edges_of_any_box() {
+	let cases = [
+		(
+			Pt::new(0.0, 1.0),
+			Pt::new(0.0, 0.0),
+			Pt::new(-16.0, -11.0),
+			Pt::new(16.0, 11.0),
+		),
+		(
+			Pt::new(0.0, 1.0),
+			Pt::new(0.0, 0.0),
+			Pt::new(80.0, 1700.0),
+			Pt::new(100.0, 2400.0),
+		),
+		(
+			Pt::new(5.0, 3.0),
+			Pt::new(5.2, 2.0),
+			Pt::new(-60.0, 700.0),
+			Pt::new(-20.0, 1000.0),
+		),
+		(
+			Pt::new(1e6, 1e6),
+			Pt::new(1e6 + 1e-3, 1e6),
+			Pt::new(-10.0, -10.0),
+			Pt::new(10.0, 10.0),
+		),
+		(
+			Pt::new(0.0, 1e-6),
+			Pt::new(0.0, 0.0),
+			Pt::new(-16.0, -11.0),
+			Pt::new(16.0, 11.0),
+		),
+	];
+	for (focus, vertex, lo, hi) in cases {
+		let pieces = parabola_pieces(focus, vertex, lo, hi);
+		let p = focus.dist(vertex);
+		let (axis, side) = (
+			(focus - vertex).unit().unwrap(),
+			(focus - vertex).unit().unwrap().perp(),
+		);
+		let diag = lo.dist(hi);
+		let mid = (lo + hi) * 0.5;
+		for q in pieces.iter().flatten() {
+			assert!(q.dist(mid) < 4.0 * diag, "{q:?} far from the box {lo:?} {hi:?}");
+		}
+		// Every point of the curve in the box has its s inside one piece's span.
+		let spans: Vec<(f64, f64)> = pieces
+			.iter()
+			.map(|[a, _, b]| ((*a - vertex).dot(side), (*b - vertex).dot(side)))
+			.collect();
+		let reach = 4.0 * diag + (focus.dist(mid) + diag) * 4.0;
+		for k in -100_000..=100_000 {
+			let s = reach * f64::from(k) / 100_000.0;
+			let q = vertex + side * s + axis * (s * s / (4.0 * p));
+			if (lo.x..=hi.x).contains(&q.x) && (lo.y..=hi.y).contains(&q.y) {
+				assert!(
+					spans.iter().any(|&(a, b)| (a - 1e-9..=b + 1e-9).contains(&s)),
+					"s {s} of {focus:?} {vertex:?} not drawn"
+				);
+			}
+		}
+	}
+	// None of it in the box, or nothing finite: nothing to draw.
+	assert!(
+		parabola_pieces(
+			Pt::new(0.0, 1.0),
+			Pt::new(0.0, 0.0),
+			Pt::new(-5.0, -9.0),
+			Pt::new(5.0, -1.0)
+		)
+		.is_empty()
+	);
+	let nan = Pt::new(f64::NAN, 0.0);
+	assert!(parabola_pieces(nan, Pt::new(0.0, 0.0), Pt::new(-5.0, -5.0), Pt::new(5.0, 5.0)).is_empty());
+	assert!(parabola_pieces(Pt::new(0.0, 1.0), Pt::new(0.0, 0.0), nan, Pt::new(5.0, 5.0)).is_empty());
+	let huge = Pt::new(1e300, 1e300);
+	assert!(
+		parabola_pieces(huge, Pt::new(0.0, 0.0), Pt::new(-5.0, -5.0), Pt::new(5.0, 5.0))
+			.iter()
+			.flatten()
+			.all(|q| q.is_finite())
+	);
+}

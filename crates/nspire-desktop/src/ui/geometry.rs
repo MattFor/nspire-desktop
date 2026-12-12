@@ -17,7 +17,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
 use nspire_doc::{Edit, PaneId};
-use nspire_geo::{Figure, Id, Pt, Shape};
+use nspire_geo::{Conic, Figure, Id, Pt, Shape, parabola_pieces};
 
 use super::editor::{DocTab, WeakTab};
 
@@ -253,6 +253,77 @@ fn colour_of(stored: Option<u32>, fg: &gdk::RGBA) -> gdk::RGBA {
 	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
 }
 
+/// Farther than this from the widget, in pixels, cairo's fixed-point coordinates no longer hold a curve.
+const FAR: f64 = 1e6;
+
+/// The widget pixel of page point `p` when the page's top left corner is `view`.
+fn px(view: [f64; 2], p: Pt) -> (f64, f64) {
+	((p.x - view[0]) * K, (view[1] - p.y) * K)
+}
+
+/// Puts a closed path through corners `v` on cairo's path, in widget pixels.
+fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], view: [f64; 2]) {
+	for (k, p) in v.iter().enumerate() {
+		let (x, y) = px(view, *p);
+		if k == 0 {
+			cr.move_to(x, y);
+		} else {
+			cr.line_to(x, y);
+		}
+	}
+	cr.close_path();
+}
+
+/// Puts conic `c` on cairo's path as its exact curve, in widget pixels of a `w` × `h` widget showing the page from
+/// `view`: an ellipse as the unit circle under a transform, the parabola as one Bézier piece per stretch inside the
+/// widget. `false` when cairo cannot hold the curve; the path is then unchanged.
+fn conic_path(cr: &gtk::cairo::Context, c: Conic, view: [f64; 2], w: f64, h: f64) -> bool {
+	match c {
+		Conic::Ellipse { centre, u, v } => {
+			let (x, y) = px(view, centre);
+			// y grows downwards on screen.
+			let m = gtk::cairo::Matrix::new(u.x * K, -u.y * K, v.x * K, -v.y * K, x, y);
+			let det = m.xx() * m.yy() - m.xy() * m.yx();
+			let far = [m.xx(), m.yx(), m.xy(), m.yy(), x, y]
+				.iter()
+				.any(|n| !n.is_finite() || n.abs() > FAR);
+			// A matrix cairo cannot invert would stop all drawing on the context.
+			if far || det.abs() <= 1e-6 {
+				return false;
+			}
+			let _ = cr.save();
+			cr.transform(m);
+			cr.new_sub_path();
+			cr.arc(0.0, 0.0, 1.0, 0.0, std::f64::consts::TAU);
+			let _ = cr.restore();
+			true
+		}
+		Conic::Parabola { focus, vertex } => {
+			// The widget in page units, with room for a thick line.
+			let page = |x: f64, y: f64| Pt::new(view[0] + x / K, view[1] - y / K);
+			let pieces = parabola_pieces(focus, vertex, page(-10.0, h + 10.0), page(w + 10.0, -10.0));
+			let pieces: Vec<[(f64, f64); 3]> = pieces.iter().map(|q| q.map(|p| px(view, p))).collect();
+			if pieces
+				.iter()
+				.flatten()
+				.any(|(x, y)| !(x.abs() <= FAR && y.abs() <= FAR))
+			{
+				return false;
+			}
+			for [(ax, ay), (qx, qy), (bx, by)] in pieces {
+				// The quadratic piece raised to a cubic.
+				let (c1, c2) = (
+					(ax + (qx - ax) * 2.0 / 3.0, ay + (qy - ay) * 2.0 / 3.0),
+					(bx + (qx - bx) * 2.0 / 3.0, by + (qy - by) * 2.0 / 3.0),
+				);
+				cr.move_to(ax, ay);
+				cr.curve_to(c1.0, c1.1, c2.0, c2.1, bx, by);
+			}
+			true
+		}
+	}
+}
+
 impl GeometryView {
 	/// The Geometry pane `pane` of `tab`'s document.
 	pub fn new(tab: &DocTab, pane: PaneId) -> GeometryView {
@@ -378,8 +449,7 @@ impl GeometryView {
 
 	/// The widget pixel of a page point.
 	pub fn px_of(&self, p: Pt) -> (f64, f64) {
-		let [vx, vy] = self.view();
-		((p.x - vx) * K, (vy - p.y) * K)
+		px(self.view(), p)
 	}
 
 	/// The page point of a widget pixel.
@@ -393,7 +463,8 @@ impl GeometryView {
 		let fg = self.area.color();
 		let page = self.page.borrow();
 		let Some(page) = page.as_ref() else { return };
-		let shapes = self.figure.borrow().shapes();
+		let figure = self.figure.borrow();
+		let shapes = figure.shapes();
 		let ti = self.ti.borrow();
 		let set = |c: &gdk::RGBA, alpha: f64| {
 			cr.set_source_rgba(f64::from(c.red()), f64::from(c.green()), f64::from(c.blue()), alpha);
@@ -494,17 +565,14 @@ impl GeometryView {
 						}
 					}
 					Shape::Polygon(v) => {
-						for (k, p) in v.iter().enumerate() {
-							let (x, y) = self.px_of(*p);
-							if k == 0 {
-								cr.move_to(x, y);
-							} else {
-								cr.line_to(x, y);
-							}
+						// Conics are drawn as exact curves; their corners only when cairo cannot take the curve.
+						let conic = figure.conic(i, &shapes);
+						if !conic.is_some_and(|c| conic_path(cr, c, self.view(), w, h)) {
+							polygon_path(cr, v, self.view());
 						}
-						cr.close_path();
-						// A fill flips bit 8, not 16; above 24 bits (TI's 268435199) it is no fill.
+						// A fill flips bit 8, not 16; above 24 bits (TI's 268435199) it is no fill. A parabola has none.
 						let fill = o.fill.filter(|f| *f <= 0xFF_FFFF).map(|f| f ^ 0x100);
+						let fill = fill.filter(|_| !matches!(conic, Some(Conic::Parabola { .. })));
 						if let Some(rgb) = fill.filter(|f| *f != 0xFF_FFFF) {
 							let fc = colour_of(Some(rgb ^ 0x01_0000), &fg);
 							set(&fc, 0.35 * alpha);
@@ -1652,4 +1720,227 @@ fn settings(tab: &DocTab, (digits, angle): (u8, u8)) {
 	cancel.connect_clicked(super::dialogs::close_window);
 	super::dialogs::add_escape(&dlg);
 	dlg.present();
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use gtk::cairo::{Context, Format, ImageSurface, PathSegment};
+
+	/// The widget the tests draw in, and the view of a new Geometry page.
+	const W: f64 = 480.0;
+	const H: f64 = 326.0;
+	const VIEW: [f64; 2] = [33.9622641509434, 59.9245283018868];
+
+	/// The drawn path of conic `c` at magnification `z`, flattened by cairo to its tolerance, in widget pixels; true
+	/// where a piece starts.
+	fn drawn(c: Conic, z: f64, view: [f64; 2]) -> Vec<(f64, f64, bool)> {
+		let s = ImageSurface::create(Format::ARgb32, 4, 4).unwrap();
+		let cr = Context::new(&s).unwrap();
+		cr.scale(z, z);
+		assert!(conic_path(&cr, c, view, W, H));
+		let path = cr.copy_path_flat().unwrap();
+		path.iter()
+			.filter_map(|seg| match seg {
+				PathSegment::MoveTo((x, y)) => Some((x, y, true)),
+				PathSegment::LineTo((x, y)) => Some((x, y, false)),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// How far widget pixel `q` is from conic `c`, in page units (an upper bound).
+	fn off(c: Conic, view: [f64; 2], q: (f64, f64)) -> f64 {
+		let p = Pt::new(view[0] + q.0 / K, view[1] - q.1 / K);
+		match c {
+			Conic::Ellipse { centre, u, v } => {
+				// Back onto the unit circle, then the point of the ellipse at that angle.
+				let d = p - centre;
+				let det = u.x * v.y - v.x * u.y;
+				let (a, b) = ((d.x * v.y - v.x * d.y) / det, (u.x * d.y - d.x * u.y) / det);
+				let t = b.atan2(a);
+				p.dist(centre + u * t.cos() + v * t.sin())
+			}
+			Conic::Parabola { focus, vertex } => {
+				let fp = focus.dist(vertex);
+				let axis = (focus - vertex).unit().unwrap();
+				let (s, h) = ((p - vertex).dot(axis.perp()), (p - vertex).dot(axis));
+				let across = (h - s * s / (4.0 * fp)).abs();
+				let along = (s.abs() - (4.0 * fp * h.max(0.0)).sqrt()).abs();
+				across.min(along)
+			}
+		}
+	}
+
+	fn conics() -> [Conic; 4] {
+		let turn = |deg: f64, l: f64| Pt::new(deg.to_radians().cos(), deg.to_radians().sin()) * l;
+		[
+			Conic::Ellipse {
+				centre: Pt::new(48.0, 50.0),
+				u: turn(30.0, 4.0),
+				v: turn(120.0, 2.5),
+			},
+			Conic::Ellipse {
+				centre: Pt::new(40.0, 45.0),
+				u: turn(-10.0, 30.0),
+				v: turn(80.0, 0.3),
+			},
+			Conic::Parabola {
+				focus: Pt::new(50.0, 49.0),
+				vertex: Pt::new(50.0, 48.0),
+			},
+			Conic::Parabola {
+				focus: Pt::new(44.0, 52.0),
+				vertex: Pt::new(45.5, 53.0),
+			},
+		]
+	}
+
+	/// At 100 %, 150 %, 300 % and 500 % every point cairo draws of a conic lies on it within one screen pixel.
+	#[test]
+	fn drawn_conics_lie_on_the_curve_at_every_zoom() {
+		for z in [100, 150, 300, 500].map(crate::ui::zoom::scale) {
+			for c in conics() {
+				let pts = drawn(c, z, VIEW);
+				assert!(pts.len() > 8, "{c:?} at {z}: {} points", pts.len());
+				for (x, y, _) in pts {
+					let q = (x, y);
+					let d = off(c, VIEW, q) * K * z;
+					assert!(d < 1.0, "{c:?} at {z}: {q:?} is {d} px off");
+				}
+			}
+		}
+	}
+
+	/// A parabola reaches the widget's edges however the page is panned: every point of it inside the widget is
+	/// within a pixel of what is drawn, and the drawing stays near the widget.
+	#[test]
+	fn drawn_parabolas_reach_the_window_edges() {
+		for view in [VIEW, [20.0, 80.0], [45.0, 140.0], [-30.0, 1000.0]] {
+			let mut crossed = 0;
+			for c in conics() {
+				let Conic::Parabola { focus, vertex } = c else { continue };
+				let pts = drawn(c, 1.0, view);
+				let lines: Vec<Shape> = pts
+					.windows(2)
+					.filter(|p| !p[1].2)
+					.map(|p| Shape::Segment(Pt::new(p[0].0, p[0].1), Pt::new(p[1].0, p[1].1)))
+					.collect();
+				assert!(
+					pts.iter().all(|(x, y, _)| x.abs() < 10.0 * W && y.abs() < 10.0 * H),
+					"{view:?}"
+				);
+				let fp = focus.dist(vertex);
+				let axis = (focus - vertex).unit().unwrap();
+				for k in -200_000..=200_000 {
+					let s = f64::from(k) / 100.0;
+					let (x, y) = px(view, vertex + axis.perp() * s + axis * (s * s / (4.0 * fp)));
+					if (0.0..=W).contains(&x) && (0.0..=H).contains(&y) {
+						crossed += 1;
+						let near = lines.iter().map(|l| l.distance(Pt::new(x, y)));
+						assert!(
+							near.fold(f64::INFINITY, f64::min) < 1.0,
+							"{view:?} {c:?}: ({x}, {y}) not drawn"
+						);
+					}
+				}
+			}
+			assert!(crossed > 0, "{view:?}: no parabola crosses the widget");
+		}
+	}
+
+	/// Degenerate, huge and NaN conics leave the path alone or keep it finite; cairo stays usable.
+	#[test]
+	fn hostile_conics_leave_cairo_usable() {
+		let s = ImageSurface::create(Format::ARgb32, 4, 4).unwrap();
+		let cr = Context::new(&s).unwrap();
+		let n = f64::NAN;
+		let bad = [
+			Conic::Ellipse {
+				centre: Pt::new(40.0, 50.0),
+				u: Pt::new(3.0, 0.0),
+				v: Pt::new(6.0, 0.0),
+			},
+			Conic::Ellipse {
+				centre: Pt::new(n, 50.0),
+				u: Pt::new(3.0, 0.0),
+				v: Pt::new(0.0, 1.0),
+			},
+			Conic::Ellipse {
+				centre: Pt::new(40.0, 50.0),
+				u: Pt::new(1e300, 0.0),
+				v: Pt::new(0.0, 1e300),
+			},
+			Conic::Ellipse {
+				centre: Pt::new(1e12, 50.0),
+				u: Pt::new(3.0, 0.0),
+				v: Pt::new(0.0, 1.0),
+			},
+		];
+		for c in bad {
+			assert!(!conic_path(&cr, c, VIEW, W, H), "{c:?}");
+		}
+		for c in [
+			Conic::Parabola {
+				focus: Pt::new(n, 1.0),
+				vertex: Pt::new(40.0, 50.0),
+			},
+			Conic::Parabola {
+				focus: Pt::new(40.0, 50.0),
+				vertex: Pt::new(40.0, 50.0),
+			},
+			Conic::Parabola {
+				focus: Pt::new(1e300, 1e300),
+				vertex: Pt::new(40.0, 50.0),
+			},
+		] {
+			conic_path(&cr, c, VIEW, W, H);
+		}
+		conic_path(&cr, conics()[0], [n, 1e300], W, H);
+		assert!(cr.copy_path_flat().unwrap().iter().all(|seg| match seg {
+			PathSegment::MoveTo((x, y)) | PathSegment::LineTo((x, y)) => x.is_finite() && y.is_finite(),
+			_ => true,
+		}));
+		cr.stroke().unwrap();
+		assert_eq!(cr.status(), Ok(()));
+	}
+
+	/// Draw time of a page with 200 conics, as corners and as curves (run with `--ignored --nocapture`).
+	#[test]
+	#[ignore]
+	fn draw_time_of_200_conics() {
+		let mut f = Figure::new();
+		let mut ids = Vec::new();
+		for k in 0..100 {
+			let (x, y) = (35.0 + f64::from(k % 10) * 3.0, 40.0 + f64::from(k / 10) * 2.0);
+			let p = |dx: f64, dy: f64, f: &mut Figure| f.add(nspire_geo::Def::Point(Pt::new(x + dx, y + dy))).unwrap();
+			let (a, b, c) = (p(-1.0, 0.0, &mut f), p(1.0, 0.2, &mut f), p(0.0, 1.5, &mut f));
+			ids.push(f.add(nspire_geo::Def::Ellipse(a, b, c)).unwrap());
+			let (fo, v) = (p(0.0, 0.5, &mut f), p(0.1, 0.0, &mut f));
+			ids.push(f.add(nspire_geo::Def::Parabola(fo, v)).unwrap());
+		}
+		for z in [1.0, crate::ui::zoom::scale(500)] {
+			let s = ImageSurface::create(Format::ARgb32, (W * z) as i32, (H * z) as i32).unwrap();
+			for smooth in [false, true] {
+				let cr = Context::new(&s).unwrap();
+				cr.scale(z, z);
+				let start = std::time::Instant::now();
+				for _ in 0..20 {
+					let shapes = f.shapes();
+					for &i in &ids {
+						let Some(Shape::Polygon(v)) = &shapes[i] else { panic!() };
+						if !(smooth && f.conic(i, &shapes).is_some_and(|c| conic_path(&cr, c, VIEW, W, H))) {
+							polygon_path(&cr, v, VIEW);
+						}
+						cr.stroke().unwrap();
+					}
+				}
+				let ms = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+				println!(
+					"zoom {z:.2}: {} {ms:.2} ms a page",
+					if smooth { "curves" } else { "corners" }
+				);
+			}
+		}
+	}
 }
