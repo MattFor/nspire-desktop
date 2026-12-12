@@ -2,7 +2,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{AxisVar, DataStats, DataStatsEdit, PlotKind, PlotSpec, Regression};
+use nspire_doc::apps::{AxisVar, DataStats, DataStatsEdit, Movable, PlotKind, PlotSpec, Regression};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{App, Document, Edit, NewApp, PageId, PaneId};
 
@@ -234,11 +234,12 @@ fn numeric(name: &str) -> Option<AxisVar> {
 fn movable(doc: &mut Document, pane: PaneId, name: &str, m: f64, b: f64) {
 	doc.apply(Edit::DataStats {
 		pane,
-		edit: DataStatsEdit::MovableLine {
+		edit: DataStatsEdit::MovableLine(Movable {
 			name: name.into(),
 			m,
 			b,
-		},
+			locked: false,
+		}),
 	})
 	.expect("movable line");
 	let function = Variable {
@@ -347,5 +348,25 @@ fn pages_with_analyses_and_charts_reopen() {
 		other => panic!("{other:?}"),
 	};
 	assert_eq!(first.plots[0].expressions, ["LinRegMx  a1,b1"]);
-	assert!(first.plots[0].movable.is_some());
+	assert_eq!(first.plots[0].movables.len(), 1);
+	// An X-Y line plot of the same lists keeps the line and the fit (run 5); another plot type takes them off.
+	let page0 = |doc: &Document| match doc.pane(pane(0)).and_then(|p| p.app()) {
+		Ok(App::DataStats(d)) => (d.plots[0].movables.len(), d.plots[0].expressions.clone()),
+		other => panic!("{other:?}"),
+	};
+	let mut spec = scatter("a1", "b1", [0.1, 10.9], [0.7, 16.3]);
+	for kind in [PlotKind::XyLine, PlotKind::Scatter] {
+		spec.kind = kind;
+		let edit = DataStatsEdit::Plot(spec.clone());
+		doc.apply(Edit::DataStats { pane: pane(0), edit }).expect("plot type");
+		assert_eq!(page0(&doc), (1, vec!["LinRegMx  a1,b1".to_owned()]), "{kind:?}");
+	}
+	spec.kind = PlotKind::Dot;
+	spec.y = None;
+	doc.apply(Edit::DataStats {
+		pane: pane(0),
+		edit: DataStatsEdit::Plot(spec),
+	})
+	.expect("dot plot");
+	assert_eq!(page0(&doc), (0, Vec::new()));
 }

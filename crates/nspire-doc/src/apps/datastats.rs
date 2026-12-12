@@ -63,11 +63,48 @@ pub struct Plot {
 	pub world: Option<[f64; 4]>,
 	/// `LineBetweenPoints`: a scatter plot drawn as an X-Y line plot.
 	pub lines: bool,
-	/// The movable line (`PlotLine type="Movable"`): its function's name, slope and intercept.
-	pub movable: Option<(String, [f64; 2])>,
+	/// The movable lines (`PlotLine type="Movable"`), the newest last.
+	pub movables: Vec<Movable>,
 	/// The fits shown (`PlotElement`s of `FunctionType` 7, by `FunctionSubType`), the newest last.
 	pub regressions: Vec<Regression>,
 }
+
+/// A movable line: the problem also stores it as the function `name` (TI's `m1`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Movable {
+	/// The function's name.
+	pub name: String,
+	/// Slope.
+	pub m: f64,
+	/// Intercept (0 while locked).
+	pub b: f64,
+	/// Analyze ▸ Lock Intercept at Zero (`LockIntercept`).
+	pub locked: bool,
+}
+
+impl Movable {
+	/// The function's body as TI stores it (`1.8055555556*x-1.4305555556`, `1.8055555556*x` while locked).
+	pub fn function(&self) -> String {
+		if self.locked {
+			format!("{}*x", significant(self.m, 11))
+		} else {
+			line_text(self.m, self.b, 11, "")
+		}
+	}
+
+	/// The label TI draws (`m1(x):=1.80556*x-1.43056`).
+	pub fn label(&self) -> String {
+		let body = if self.locked {
+			format!("{}*x", significant(self.m, 6))
+		} else {
+			line_text(self.m, self.b, 6, "")
+		};
+		format!("{}(x):={body}", self.name)
+	}
+}
+
+/// A foreign page's movable lines read at most; TI's own limit is not observed.
+const MAX_MOVABLES: usize = 99;
 
 /// One axis.
 #[derive(Debug, Clone, PartialEq)]
@@ -337,7 +374,8 @@ pub struct PlotSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataStatsEdit {
 	/// Plots lists: the variables on the axes, the plot type and the axis ranges, as TI writes them after a click on
-	/// an axis or a Plot Type item. Takes off the plot's movable line and regression.
+	/// an axis or a Plot Type item. Takes off the movable lines and fits, except between a scatter plot and an X-Y
+	/// line plot of the same lists, as TI.
 	Plot(PlotSpec),
 	/// Analyze ▸ Regression ▸ Show …: a fit of the scatter plot of `x` and `y`, with the equation and r² the
 	/// statistics command gave. Fits add up, as in TI; the same fit again replaces its own.
@@ -355,15 +393,11 @@ pub enum DataStatsEdit {
 	},
 	/// Analyze ▸ Regression ▸ Hide …: takes the fit off.
 	HideRegression(Regression),
-	/// Analyze ▸ Add Movable Line: a line the problem also stores as the function `name` (TI's `m1`).
-	MovableLine {
-		/// The function's name.
-		name: String,
-		/// Slope.
-		m: f64,
-		/// Intercept.
-		b: f64,
-	},
+	/// Analyze ▸ Add Movable Line, a drag or Lock Intercept at Zero: the line of that name, else a new one after the
+	/// others, as TI adds them (run 5).
+	MovableLine(Movable),
+	/// Analyze ▸ Remove Movable Line.
+	RemoveMovableLine(String),
 }
 
 /// TI's colours of categories, in their order (run 4); numeric lists take the first.
@@ -434,11 +468,19 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				expressions: exprs.into_iter().map(Element::text).collect(),
 				world,
 				lines: ns.text(p, "LineBetweenPoints").is_some_and(|t| t.trim() == "1"),
-				movable: ns
+				movables: ns
 					.children(p, "PlotLine")
-					.find(|l| l.attr("type").as_deref() == Some("Movable"))
-					.and_then(|l| Some((ns.text(l, "SymName")?, [num(l, "Slope")?, num(l, "Intercept")?])))
-					.filter(|(_, v)| v.iter().all(|x| x.is_finite())),
+					.filter(|l| l.attr("type").as_deref() == Some("Movable"))
+					.filter_map(|l| {
+						Some(Movable {
+							name: ns.text(l, "SymName").filter(|n| crate::sym::valid_name(n))?,
+							m: num(l, "Slope").filter(|v| v.is_finite())?,
+							b: num(l, "Intercept").filter(|v| v.is_finite())?,
+							locked: ns.text(l, "LockIntercept").is_some_and(|t| t.trim() == "1"),
+						})
+					})
+					.take(MAX_MOVABLES)
+					.collect(),
 				// One entry per fit (at most 12), whatever a foreign page repeats.
 				regressions: ns.children(p, "PlotElement").filter_map(|e| fit_of(e, ns)).fold(
 					Vec::new(),
@@ -634,33 +676,33 @@ pub fn line_text(m: f64, b: f64, digits: usize, gap: &str) -> String {
 	)
 }
 
-/// The movable line's `LineEquation` as TI writes it (strings 194 and 195, runs 3 and 5): ASCII minus,
-/// `m*x + b` or `m*x -b`.
-fn line_equation(m: f64, b: f64) -> String {
+/// The movable line's `LineEquation` as TI writes it (strings 194 to 196, runs 3 and 5): ASCII minus,
+/// `m*x + b`, `m*x -b`, or `m*x` while locked.
+fn line_equation(line: &Movable) -> String {
 	let n = |v: f64| significant(v, 11).replace('\u{2212}', "-");
-	if b < 0.0 {
+	let (m, b) = (line.m, line.b);
+	if line.locked {
+		format!("{}*x", n(m))
+	} else if b < 0.0 {
 		format!("{}*x {}", n(m), n(b))
 	} else {
 		format!("{}*x + {}", n(m), n(b))
 	}
 }
 
-/// The movable line, as TI writes it (run 3).
-fn movable_line(ns: &Ns, name: &str, m: f64, b: f64) -> Element {
+/// The movable line, as TI writes it (runs 3 and 5).
+fn movable_line(ns: &Ns, line: &Movable) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
-	let text = text_display(
-		ns,
-		["138", "105", "318", "126"],
-		&[("TextLine1", format!("{name}(x):={}", line_text(m, b, 6, "")))],
-	);
+	let text = text_display(ns, ["138", "105", "318", "126"], &[("TextLine1", line.label())]);
+	let name = &line.name;
 	Element::new(&ns.name("PlotLine"))
 		.attr_with("type", "Movable")
 		.child_with(t("SymName", name))
-		.child_with(t("LineEquation", &format!("{name}(x) := {}", line_equation(m, b))))
-		.child_with(t("Slope", &dg_number(m)))
-		.child_with(t("Intercept", &dg_number(b)))
+		.child_with(t("LineEquation", &format!("{name}(x) := {}", line_equation(line))))
+		.child_with(t("Slope", &dg_number(line.m)))
+		.child_with(t("Intercept", &dg_number(line.b)))
 		.child_with(t("ColorLine", "65536"))
-		.child_with(t("LockIntercept", "0"))
+		.child_with(t("LockIntercept", if line.locked { "1" } else { "0" }))
 		.child_with(t("DrawSquares", "0"))
 		.child_with(text)
 }
@@ -676,6 +718,11 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 	let names_ok = |n: &[&str]| n.iter().all(|n| crate::sym::valid_name(n));
 	let text_ok = |t: &[&str]| t.iter().all(|t| super::check_text(t).is_ok());
 	let is_fit = |c: &Node, fit: Regression| c.as_element().is_some_and(|e| fit_of(e, ns) == Some(fit));
+	let is_line = |c: &Node, name: &str| {
+		c.as_element().is_some_and(|e| {
+			ns.is(e, "PlotLine") && ns.text(e, "SymName").is_some_and(|n| crate::sym::same_name(&n, name))
+		})
+	};
 	match edit {
 		DataStatsEdit::Regression {
 			fit,
@@ -689,10 +736,37 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 			insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]);
 		}
 		DataStatsEdit::HideRegression(fit) => plot.children.retain(|c| !is_fit(c, fit)),
-		DataStatsEdit::MovableLine { name, m, b } if two && numbers_ok(&[m, b]) && crate::sym::valid_name(&name) => {
-			remove(plot, ns, "PlotLine");
+		DataStatsEdit::MovableLine(line)
+			if two && numbers_ok(&[line.m, line.b]) && crate::sym::valid_name(&line.name) =>
+		{
+			let line = Movable {
+				b: if line.locked { 0.0 } else { line.b },
+				..line
+			};
 			put(plot, ns, "ShowMoveableLine", "1", &["ShowLeastSquareLine"]);
-			insert(plot, ns, movable_line(ns, &name, m, b), &["ShowMoveableLine"]);
+			let at = plot.children.iter().position(|c| is_line(c, &line.name));
+			match at.and_then(|i| plot.children[i].as_element_mut()) {
+				// A line already there keeps the rest (DrawSquares, its colour, its label's place).
+				Some(e) => {
+					let equation = format!("{}(x) := {}", line.name, line_equation(&line));
+					let lock = if line.locked { "1" } else { "0" };
+					put(e, ns, "LineEquation", &equation, &["SymName"]);
+					put(e, ns, "Slope", &dg_number(line.m), &["LineEquation"]);
+					put(e, ns, "Intercept", &dg_number(line.b), &["Slope"]);
+					put(e, ns, "LockIntercept", lock, &["ColorLine", "Intercept"]);
+					match child_mut(e, ns, "TextDisplay") {
+						Some(text) => put(text, ns, "TextLine1", &line.label(), &["TextBottom"]),
+						None => *e = movable_line(ns, &line),
+					}
+				}
+				None => insert(plot, ns, movable_line(ns, &line), &["ShowMoveableLine", "PlotLine"]),
+			}
+		}
+		DataStatsEdit::RemoveMovableLine(name) => {
+			plot.children.retain(|c| !is_line(c, &name));
+			if ns.child(plot, "PlotLine").is_none() {
+				put(plot, ns, "ShowMoveableLine", "0", &["ShowLeastSquareLine"]);
+			}
 		}
 		_ => return Err(invalid("this page has no scatter plot to analyze")),
 	}
@@ -818,6 +892,45 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Plot(spec) => spec,
 		other => return analyze(w, ns, other),
 	};
+	// Scatter plot to X-Y line plot and back on the same lists keeps every movable line and fit (run 5).
+	let before = read(w, ns);
+	let same = |a: &Option<String>, b: &Option<AxisVar>| {
+		a.as_deref()
+			.zip(b.as_ref())
+			.is_some_and(|(a, b)| crate::sym::same_name(a, &b.name))
+	};
+	let keep = before.kind().is_some_and(PlotKind::two_lists)
+		&& spec.kind.two_lists()
+		&& same(&before.x, &spec.x)
+		&& same(&before.y, &spec.y);
+	let kept: Vec<Element> = match keep.then(|| plot_of(w, ns)).flatten() {
+		Some(plot) => plot
+			.elements()
+			.filter(|e| ns.is(e, "PlotLine") || fit_of(e, ns).is_some())
+			.cloned()
+			.collect(),
+		None => Vec::new(),
+	};
+	plot_page(w, ns, spec)?;
+	if let (false, Some(plot)) = (kept.is_empty(), plot_of(w, ns)) {
+		if kept.iter().any(|e| ns.is(e, "PlotLine")) {
+			put(plot, ns, "ShowMoveableLine", "1", &["ShowLeastSquareLine"]);
+		}
+		for e in kept {
+			insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]);
+		}
+	}
+	Ok(())
+}
+
+/// The page's plot (`DG_PLOT`).
+fn plot_of<'a>(w: &'a mut Element, ns: &Ns) -> Option<&'a mut Element> {
+	let graph = need(need(w, ns, "DG_WIDGET").ok()?, ns, "DG_GRAPH").ok()?;
+	need(graph, ns, "DG_PLOT").ok()
+}
+
+/// Plots lists on the page, as [`DataStatsEdit::Plot`].
+fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	check(&spec)?;
 	editor_states(w, ns, spec.kind);
 	let root = need(w, ns, "DG_WIDGET")?;
@@ -1205,14 +1318,43 @@ mod tests {
 		};
 		let mut w = widget(ti(31));
 		let (m, b) = (1.805_555_555_555_555, -1.430_555_555_555_556);
-		let movable = DataStatsEdit::MovableLine {
-			name: "m1".into(),
+		let line = |name: &str, m, b, locked| Movable {
+			name: name.into(),
 			m,
 			b,
+			locked,
 		};
-		apply(&mut w, &ns, movable).expect("movable line");
+		apply(&mut w, &ns, DataStatsEdit::MovableLine(line("m1", m, b, false))).expect("movable line");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(ti(33))));
-		assert_eq!(read(&w, &ns).plots[0].movable, Some(("m1".into(), [m, b])));
+		assert_eq!(read(&w, &ns).plots[0].movables, [line("m1", m, b, false)]);
+		// Run 5: another line goes after the first; Lock Intercept at Zero writes string 196's form.
+		let mut two = w.clone();
+		apply(&mut two, &ns, DataStatsEdit::MovableLine(line("m3", m, b, true))).expect("second line");
+		let names: Vec<String> = read(&two, &ns).plots[0]
+			.movables
+			.iter()
+			.map(|l| l.name.clone())
+			.collect();
+		assert_eq!(names, ["m1", "m3"]);
+		let xml = dg_widget(&two);
+		for want in [
+			"<dg:LineEquation>m3(x) := 1.8055555556*x</dg:LineEquation>",
+			"<dg:Intercept>0.00000</dg:Intercept>",
+			"<dg:LockIntercept>1</dg:LockIntercept>",
+			"<dg:TextLine1>m3(x):=1.80556*x</dg:TextLine1>",
+		] {
+			assert!(xml.contains(want), "{want}: {xml}");
+		}
+		assert_eq!(line("m3", m, 5.0, true).function(), "1.8055555556*x");
+		// Remove takes off one line; the last one also clears ShowMoveableLine.
+		apply(&mut two, &ns, DataStatsEdit::RemoveMovableLine("M1".into())).expect("remove");
+		assert_eq!(read(&two, &ns).plots[0].movables, [line("m3", m, 0.0, true)]);
+		apply(&mut two, &ns, DataStatsEdit::RemoveMovableLine("m3".into())).expect("remove");
+		let xml = dg_widget(&two);
+		assert!(
+			xml.contains("<dg:ShowMoveableLine>0</dg:ShowMoveableLine>") && !xml.contains("PlotLine"),
+			"{xml}"
+		);
 		let fit = |fit, equation: &str, r2: Option<&str>| DataStatsEdit::Regression {
 			fit,
 			x: "a1".into(),
@@ -1268,19 +1410,12 @@ mod tests {
 		assert!(apply(&mut w, &ns, fit(Regression::Cubic, "x\u{0}", None)).is_err());
 		// Neither fits another plot type.
 		let mut dot = widget(include_str!("../../tests/datastats/ti-12.xml"));
-		let fit = DataStatsEdit::MovableLine {
-			name: "m1".into(),
-			m,
-			b,
-		};
+		let fit = DataStatsEdit::MovableLine(line("m1", m, b, false));
 		assert!(apply(&mut dot, &ns, fit).is_err());
-		// Falling data: TI's negation sign (U+2212) on the slope, a minus between the terms.
-		let fall = DataStatsEdit::MovableLine {
-			name: "m1".into(),
-			m: -2.5,
-			b: -0.25,
-		};
-		apply(&mut w, &ns, fall).expect("falling line");
+		// Falling data: TI's negation sign (U+2212) on the slope, a minus between the terms. The same name replaces
+		// its line (a drag).
+		apply(&mut w, &ns, DataStatsEdit::MovableLine(line("m1", -2.5, -0.25, false))).expect("falling line");
+		assert_eq!(read(&w, &ns).plots[0].movables.len(), 1);
 		let xml = dg_widget(&w);
 		assert!(
 			xml.contains("<dg:LineEquation>m1(x) := -2.5*x -0.25</dg:LineEquation>"),
@@ -1291,13 +1426,37 @@ mod tests {
 			"{xml}"
 		);
 		assert!(nspire_math::parse(&line_text(-2.5, -0.25, 11, "")).is_ok());
+		// A drag keeps what else the line has (here Show Residual Squares' DrawSquares, run 6).
+		let mut squares = widget(&xml.replace(
+			"<dg:DrawSquares>0</dg:DrawSquares>",
+			"<dg:DrawSquares>1</dg:DrawSquares>",
+		));
+		apply(
+			&mut squares,
+			&ns,
+			DataStatsEdit::MovableLine(line("m1", -2.0, 1.0, false)),
+		)
+		.expect("drag");
+		let dragged = dg_widget(&squares);
+		for want in [
+			"<dg:DrawSquares>1</dg:DrawSquares>",
+			"<dg:LineEquation>m1(x) := -2*x + 1</dg:LineEquation>",
+			"<dg:TextLine1>m1(x):=\u{2212}2*x+1</dg:TextLine1>",
+		] {
+			assert!(dragged.contains(want), "{want}: {dragged}");
+		}
 		// A foreign page's line that is not a number is not read.
 		let bad = xml.replace(
 			"<dg:Slope>-2.500000000000000E+00000</dg:Slope>",
 			"<dg:Slope>NaN</dg:Slope>",
 		);
 		assert_ne!(bad, xml);
-		assert_eq!(read(&widget(&bad), &ns).plots[0].movable, None);
+		assert_eq!(read(&widget(&bad), &ns).plots[0].movables, []);
+		// A foreign page with very many lines reads a bounded number.
+		let one = xml.find("<dg:PlotLine").expect("line");
+		let end = one + xml[one..].find("</dg:PlotLine>").expect("end") + "</dg:PlotLine>".len();
+		let many = format!("{}{}{}", &xml[..one], xml[one..end].repeat(5000), &xml[one..]);
+		assert_eq!(read(&widget(&many), &ns).plots[0].movables.len(), MAX_MOVABLES);
 	}
 
 	#[test]

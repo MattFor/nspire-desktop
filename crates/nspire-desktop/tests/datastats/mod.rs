@@ -189,7 +189,7 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	// Analyze ▸ Add Movable Line also stores the function m1; Regression ▸ Show Linear (mx+b) draws the fit.
 	plot_type("movable-line")?;
 	c.wait("movable line", || {
-		page().is_ok_and(|d| d.plots.first().is_some_and(|p| p.movable.is_some()))
+		page().is_ok_and(|d| d.plots.first().is_some_and(|p| p.movables.len() == 1))
 	})?;
 	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
 	check(vars.iter().any(|v| v.name == "m1"), || format!("{vars:?}"))?;
@@ -240,8 +240,83 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	// Undo builds the page's view again.
 	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
 	c.wait("both fits drawn", || v.fit_label().is_some())?;
+	// Add Movable Line again adds m2 (run 5); it is selected, so Remove and Lock act on it.
+	plot_type("movable-line")?;
+	let lines = || -> Vec<(String, f64, f64, bool)> {
+		page()
+			.ok()
+			.and_then(|d| d.plots.into_iter().next())
+			.map(|p| p.movables.into_iter().map(|l| (l.name, l.m, l.b, l.locked)).collect())
+			.unwrap_or_default()
+	};
+	c.wait("second line", || lines().len() == 2)?;
+	check(lines()[1].0 == "m2", || format!("{:?}", lines()))?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().any(|l| l == "Remove Movable Line"), || {
+		format!("{labels:?}")
+	})?;
+	// A drag by the middle moves m2; by its end it turns (run 6). One undo step each.
+	let drag = |t_along: f64, dy: i32| -> Result<(), String> {
+		let (ax, ay) = v.line_point("m2", t_along).ok_or("m2 not drawn")?;
+		let pt = v
+			.area
+			.compute_point(&w.win, &gtk::graphene::Point::new(ax as f32, ay as f32))
+			.ok_or("area position")?;
+		let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+		c.h.pump(150);
+		c.h.xdotool(&["mousedown", "1"])?;
+		c.h.pump(150);
+		for i in 1..=10 {
+			c.h.xdotool(&["mousemove", &x.to_string(), &(y + dy * i / 10).to_string()])?;
+			c.h.pump(30);
+		}
+		c.h.xdotool(&["mouseup", "1"])?;
+		Ok(())
+	};
+	let (_, m0, b0, _) = lines()[1].clone();
+	drag(0.5, -30)?;
+	c.wait("moved", || lines()[1].2 > b0 + 1e-6)?;
+	check((lines()[1].1 - m0).abs() < 1e-9, || format!("{:?}", lines()))?;
+	let (_, m1, _, _) = lines()[1].clone();
+	drag(0.95, -30)?;
+	c.wait("turned", || (lines()[1].1 - m1).abs() > 1e-6)?;
+	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	let m2 = vars.iter().find(|v| v.name == "m2").map(|v| v.value.clone());
+	let want = nspire_doc::apps::Movable {
+		name: "m2".into(),
+		m: lines()[1].1,
+		b: lines()[1].2,
+		locked: false,
+	};
+	check(m2.as_deref() == Some(want.function().as_str()), || format!("{m2:?}"))?;
+	c.h.shot("datastats-movable-drag.png")?;
+	plot_type("lock-intercept")?;
+	c.wait("locked", || lines()[1].3 && lines()[1].2 == 0.0)?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().any(|l| l == "Unlock Movable Line Intercept"), || {
+		format!("{labels:?}")
+	})?;
+	plot_type("remove")?;
+	c.wait("removed", || lines().len() == 1)?;
+	let gone = !t
+		.doc
+		.borrow()
+		.problem(0)
+		.is_ok_and(|p| p.variables().iter().any(|v| v.name == "m2"));
+	check(gone, || "m2 still defined".into())?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().any(|l| l == "Remove"), || format!("{labels:?}"))?;
+	w.activate("undo");
+	c.wait("undo brings m2 back", || lines().len() == 2)?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	// Plot Type ▸ XY Line Plot keeps the lines and fits (run 5).
 	plot_type("xy-line")?;
 	c.wait("X-Y line", || page().is_ok_and(|d| d.kind() == Some(PlotKind::XyLine)))?;
+	check(lines().len() == 2 && fits().is_ok_and(|e| e.len() == 2), || {
+		format!("{:?}", lines())
+	})?;
+	c.wait("fit drawn on the X-Y line", || v.fit_label().is_some())?;
 	c.h.shot("datastats-xy-line.png")?;
 	// A string list on x: TI's dot chart, then Plot Type ▸ Bar Chart and Pie Chart, each category in its colour.
 	plot_type("clear-all")?;

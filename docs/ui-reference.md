@@ -2479,6 +2479,12 @@ another (`m3`, `m4`: the first free name). `Lock Intercept at Zero` sets the new
 (`m4(x):=1.80556·x`). XY Line Plot and back keep every fit and line. `Analyze ▸ 1:Remove` is greyed while nothing
 is selected.
 
+**Movable line drag [TI].** Observed 2026-12-12 (run 6) on `x3` = 1 to 5, `y3` = 9, 7, 6, 4, 2 with `m2` =
+−1.5x + 8.25. A drag by the middle of the line moves it: the slope stays. A drag near an end turns it about its
+far visible end (here the window's left edge, x = 0.6). Each drag is one change of the line and its function
+`m2`. With the line selected the Analyze menu reads `1:Remove Movable Line`; it removes the line and deletes `m2`.
+Where the middle part ends is not read from TI: the app takes the middle third.
+
 ### 12.19 Program Editor (TI-Basic)
 
 **New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`

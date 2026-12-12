@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use nspire_doc::apps::{App, DataStats, DataStatsEdit, NewApp, PlotKind, PlotSpec, Regression, line_text};
+use nspire_doc::apps::{App, DataStats, DataStatsEdit, Movable, NewApp, PlotKind, PlotSpec, Regression};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PaneId};
 
@@ -63,32 +63,52 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			_ => None,
 		},
 	);
-	let shown = page
-		.and_then(|p| Some(p.plots.first()?.regressions.clone()))
+	let (lines, fits) = page
+		.and_then(|p| p.plots.into_iter().next())
+		.map(|p| (p.movables, p.regressions))
 		.unwrap_or_default();
-	if !shown.is_empty() {
-		hide_shown(&menu, &shown);
-	}
+	let selected = view.and_then(|v| v.state.borrow().selected.clone());
+	let line = view.and_then(DataStatsView::lock_target);
+	// Run 3: with a fit selected, item 1 reads its Hide.
+	let remove = match selected {
+		Some(model::Selected::Line(n)) if lines.iter().any(|l| nspire_doc::sym::same_name(&l.name, &n)) => {
+			("Remove Movable Line".to_owned(), true)
+		}
+		Some(model::Selected::Fit(f)) if fits.contains(&f) => (format!("Hide {}", f.name()), true),
+		_ => ("Remove".to_owned(), false),
+	};
+	// TI's labels follow the page: strings 33, 38 and the Hide of each fit shown (95 to 117).
+	patch(&menu, &|command| match command {
+		"remove" => Some(remove.clone()),
+		"lock-intercept" => Some(match &line {
+			Some(l) if l.locked => ("Unlock Movable Line Intercept".to_owned(), true),
+			l => ("Lock Intercept at Zero".to_owned(), l.is_some()),
+		}),
+		c => c
+			.strip_prefix("regression-")
+			.and_then(|n| Regression::ALL.get(n.parse::<usize>().ok()?))
+			.filter(|f| fits.contains(f))
+			.map(|f| (format!("Hide {}", f.name()), true)),
+	});
 	menu
 }
 
-/// Relabels the Regression items of the fits shown, in `menu` and its sections and submenus.
-fn hide_shown(menu: &gio::Menu, shown: &[Regression]) {
+/// Relabels or greys items of `menu`, its sections and submenus: `patch` takes an item's command and gives its
+/// label and whether it can be used, or none to leave it.
+fn patch(menu: &gio::Menu, patch: &dyn Fn(&str) -> Option<(String, bool)>) {
 	for i in 0..menu.n_items() {
 		for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
 			if let Some(sub) = menu.item_link(i, link).and_downcast::<gio::Menu>() {
-				hide_shown(&sub, shown);
+				self::patch(&sub, patch);
 			}
 		}
 		let target = menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_TARGET, Some(glib::VariantTy::STRING));
-		let fit = target
-			.and_then(|t| t.get::<String>())
-			.and_then(|t| t.strip_prefix("regression-")?.parse::<usize>().ok())
-			.and_then(|n| Regression::ALL.get(n).copied())
-			.filter(|f| shown.contains(f));
-		if let Some(fit) = fit {
+		if let Some((label, on)) = target.and_then(|t| t.get::<String>()).and_then(|t| patch(&t)) {
 			let item = gio::MenuItem::from_model(menu, i);
-			item.set_label(Some(&format!("Hide {}", fit.name())));
+			item.set_label(Some(&label));
+			if !on {
+				item.set_action_and_target_value(Some("win.unavailable"), None);
+			}
 			menu.remove(i);
 			menu.insert_item(i, &item);
 		}
@@ -141,8 +161,40 @@ struct State {
 	choices: Vec<String>,
 	/// The fits shown, as the engine computed them for the current lists.
 	fits: Vec<model::Fit>,
+	/// The line or fit drawn thick with its label, which Remove and Lock act on.
+	selected: Option<model::Selected>,
+	/// A movable line being dragged.
+	drag: Option<Drag>,
 	/// Counts engine runs: a result older than the newest is dropped.
 	runs: u64,
+}
+
+/// A movable line being dragged: its place among the page's lines, the line before the drag, how it was taken,
+/// where the drag began (a point of the plot) and the line now.
+struct Drag {
+	index: usize,
+	line: Movable,
+	grip: model::Grip,
+	from: (f64, f64),
+	now: [f64; 2],
+}
+
+/// The edits that put `line` on the page and its function in the problem.
+fn line_edits(pane: PaneId, line: Movable) -> Vec<Edit> {
+	let function = Variable {
+		params: Some("x".into()),
+		..Variable::new(&line.name, VarKind::Function, &line.function())
+	};
+	vec![
+		Edit::DataStats {
+			pane,
+			edit: DataStatsEdit::MovableLine(line),
+		},
+		Edit::SetVariable {
+			problem: pane.problem,
+			variable: function,
+		},
+	]
 }
 
 impl std::ops::Deref for DataStatsView {
@@ -254,6 +306,27 @@ impl DataStatsView {
 				DataStatsView(v).draw(cr);
 			}
 		});
+		// Dragging a movable line; on the overlay, as its labels lie over the drawing.
+		let drag = gtk::GestureDrag::new();
+		let weak = Rc::downgrade(&v.0);
+		drag.connect_drag_begin(move |g, x, y| {
+			if !weak.upgrade().is_some_and(|v| DataStatsView(v).begin_drag(x, y)) {
+				g.set_state(gtk::EventSequenceState::Denied);
+			}
+		});
+		let weak = Rc::downgrade(&v.0);
+		drag.connect_drag_update(move |g, dx, dy| {
+			if let (Some(v), Some((x, y))) = (weak.upgrade(), g.start_point()) {
+				DataStatsView(v).update_drag(x + dx, y + dy);
+			}
+		});
+		let weak = Rc::downgrade(&v.0);
+		drag.connect_drag_end(move |_, _, _| {
+			if let Some(v) = weak.upgrade() {
+				DataStatsView(v).end_drag();
+			}
+		});
+		v.root.add_controller(drag);
 		let weak = Rc::downgrade(&v.0);
 		v.area.connect_resize(move |_, _, _| {
 			if let Some(v) = weak.upgrade() {
@@ -294,6 +367,18 @@ impl DataStatsView {
 		let fits = page.as_ref().and_then(fits_of);
 		let run = {
 			let mut s = self.state.borrow_mut();
+			// A selection the page no longer has (undo, Hide, another plot) goes.
+			let plot = page.as_ref().and_then(|p| p.plots.first());
+			let kept = match &s.selected {
+				Some(model::Selected::Line(n)) => {
+					plot.is_some_and(|p| p.movables.iter().any(|l| nspire_doc::sym::same_name(&l.name, n)))
+				}
+				Some(model::Selected::Fit(f)) => plot.is_some_and(|p| p.regressions.contains(f)),
+				None => true,
+			};
+			if !kept {
+				s.selected = None;
+			}
 			s.page = page;
 			s.columns = columns;
 			s.runs += 1;
@@ -336,7 +421,15 @@ impl DataStatsView {
 		let height = f64::from(self.area.height().max(1));
 		let scene = {
 			let s = self.state.borrow();
-			model::layout(&s.columns, s.page.as_ref(), &s.fits, width, height)
+			// A line being dragged is drawn where the pointer has it.
+			let dragged = s.drag.as_ref().and_then(|d| {
+				let mut page = s.page.clone()?;
+				let line = page.plots.first_mut()?.movables.get_mut(d.index)?;
+				[line.m, line.b] = d.now;
+				Some(page)
+			});
+			let page = dragged.as_ref().or(s.page.as_ref());
+			model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height)
 		};
 		self.x_caption
 			.set_label(scene.x_caption.as_deref().unwrap_or(model::ADD_VARIABLE));
@@ -625,6 +718,8 @@ impl DataStatsView {
 				return self.plot(spec);
 			}
 			"movable-line" => return self.add_movable_line(),
+			"remove" => return self.remove(),
+			"lock-intercept" => return self.lock(),
 			_ => {}
 		}
 		let fit = command
@@ -684,39 +779,183 @@ impl DataStatsView {
 					.problem(pane.problem)
 					.map(|p| p.variables())
 					.unwrap_or_default();
-				// A second Add Movable Line resets the page's line and keeps its function's name.
-				let own = page
-					.plots
-					.first()
-					.and_then(|p| p.movable.as_ref())
-					.map(|(n, _)| n.clone());
-				let free = || {
-					(1..1000)
-						.map(|i| format!("m{i}"))
-						.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
-				};
-				let Some(name) = own.or_else(free) else {
+				// Each Add makes another line under the first free name (run 5: m3, then m4).
+				let Some(name) = (1..1000)
+					.map(|i| format!("m{i}"))
+					.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
+				else {
 					return;
 				};
-				let function = Variable {
-					params: Some("x".into()),
-					..Variable::new(&name, VarKind::Function, &line_text(m, b, 11, ""))
+				let line = Movable {
+					name,
+					m,
+					b,
+					locked: false,
 				};
+				line_edits(pane, line)
+			}
+		};
+		let name = match edits.first() {
+			Some(Edit::DataStats {
+				edit: DataStatsEdit::MovableLine(l),
+				..
+			}) => l.name.clone(),
+			_ => return,
+		};
+		if tab.transaction("Add Movable Line", edits, Some(self.pane), false) {
+			self.select(Some(model::Selected::Line(name)));
+			self.reload();
+		}
+	}
+
+	/// The selected line or fit; the menu follows it.
+	fn select(&self, selected: Option<model::Selected>) {
+		self.state.borrow_mut().selected = selected;
+		self.relayout();
+		if let Some(tab) = self.tab.upgrade()
+			&& let Some(w) = tab.window()
+		{
+			w.document_changed(&tab);
+		}
+	}
+
+	/// The movable line Lock Intercept at Zero acts on: the selected one, else the newest.
+	fn lock_target(&self) -> Option<Movable> {
+		let s = self.state.borrow();
+		let lines = &s.page.as_ref()?.plots.first()?.movables;
+		match &s.selected {
+			Some(model::Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n)),
+			_ => lines.last(),
+		}
+		.cloned()
+	}
+
+	/// Analyze ▸ Lock Intercept at Zero, or Unlock Movable Line Intercept (TI's string 38): the intercept goes to 0
+	/// and stays there; the slope stays (run 5).
+	fn lock(&self) {
+		let (Some(tab), Some(line)) = (self.tab.upgrade(), self.lock_target()) else {
+			return;
+		};
+		let label = if line.locked {
+			"Unlock Movable Line Intercept"
+		} else {
+			"Lock Intercept at Zero"
+		};
+		let line = Movable {
+			locked: !line.locked,
+			b: 0.0,
+			..line
+		};
+		let name = line.name.clone();
+		if tab.transaction(label, line_edits(self.pane, line), Some(self.pane), false) {
+			self.select(Some(model::Selected::Line(name)));
+			self.reload();
+		}
+	}
+
+	/// Analyze ▸ Remove Movable Line (also deletes its function, run 5) or Hide of the fit, on the selection.
+	fn remove(&self) {
+		let (Some(tab), Some(selected)) = (self.tab.upgrade(), self.state.borrow().selected.clone()) else {
+			return;
+		};
+		let pane = self.pane;
+		let (label, edits) = match selected {
+			model::Selected::Line(name) => (
+				"Remove Movable Line".to_owned(),
 				vec![
 					Edit::DataStats {
 						pane,
-						edit: DataStatsEdit::MovableLine { name, m, b },
+						edit: DataStatsEdit::RemoveMovableLine(name.clone()),
 					},
-					Edit::SetVariable {
+					Edit::DeleteVariable {
 						problem: pane.problem,
-						variable: function,
+						name,
 					},
-				]
-			}
+				],
+			),
+			model::Selected::Fit(fit) => (
+				format!("Hide {}", fit.name()),
+				vec![Edit::DataStats {
+					pane,
+					edit: DataStatsEdit::HideRegression(fit),
+				}],
+			),
 		};
-		if tab.transaction("Add Movable Line", edits, Some(self.pane), false) {
+		if tab.transaction(&label, edits, Some(pane), false) {
+			self.select(None);
 			self.reload();
 		}
+	}
+
+	/// A press on the plot: takes the movable line under it, if any (true), and selects it.
+	fn begin_drag(&self, x: f64, y: f64) -> bool {
+		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
+			return false;
+		}
+		let taken = {
+			let s = self.state.borrow();
+			let lines = s
+				.page
+				.as_ref()
+				.and_then(|p| p.plots.first())
+				.map(|p| p.movables.clone());
+			let lines = lines.unwrap_or_default();
+			model::grip(&s.scene, &lines, x, y).and_then(|(i, grip)| {
+				let from = model::world(&s.scene, x, y)?;
+				let line = lines.get(i)?.clone();
+				Some(Drag {
+					index: i,
+					now: [line.m, line.b],
+					line,
+					grip,
+					from,
+				})
+			})
+		};
+		let Some(drag) = taken else {
+			return false;
+		};
+		let name = drag.line.name.clone();
+		self.state.borrow_mut().drag = Some(drag);
+		self.select(Some(model::Selected::Line(name)));
+		true
+	}
+
+	/// The pointer of a drag is at `(x, y)`: the line follows it.
+	fn update_drag(&self, x: f64, y: f64) {
+		{
+			let mut s = self.state.borrow_mut();
+			let (Some(to), Some(window)) = (model::world(&s.scene, x, y), s.scene.frame) else {
+				return;
+			};
+			let Some(d) = s.drag.as_mut() else {
+				return;
+			};
+			let window = [window[0], window[1], window[2], window[3]];
+			if let Some(now) = model::dragged(&d.line, d.grip, d.from, to, window) {
+				d.now = now;
+			}
+		}
+		self.relayout();
+	}
+
+	/// The drag ends: the line and its function change as one undo step.
+	fn end_drag(&self) {
+		let Some(d) = self.state.borrow_mut().drag.take() else {
+			return;
+		};
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		if d.now != [d.line.m, d.line.b] {
+			let line = Movable {
+				m: d.now[0],
+				b: d.now[1],
+				..d.line
+			};
+			tab.transaction("Move Movable Line", line_edits(self.pane, line), Some(self.pane), false);
+		}
+		self.reload();
 	}
 
 	/// Analyze ▸ Regression ▸ Show …: TI's statistics command runs on the problem's engine, then the fit and the
@@ -804,6 +1043,7 @@ impl DataStatsView {
 				return undo(before).await;
 			}
 			if let Some(v) = view.upgrade().map(DataStatsView) {
+				v.state.borrow_mut().selected = Some(model::Selected::Fit(fit));
 				v.reload();
 			}
 		});
@@ -831,6 +1071,21 @@ impl DataStatsView {
 	/// For tests: the dots drawn, in pixels, with their fill.
 	pub fn dots(&self) -> Vec<(f64, f64, u32)> {
 		self.state.borrow().scene.dots.clone()
+	}
+
+	/// For tests: the point at `t` (0 to 1) along the visible part of movable line `name`, in the drawing's pixels.
+	pub fn line_point(&self, name: &str, t: f64) -> Option<(f64, f64)> {
+		let s = self.state.borrow();
+		let line = s
+			.page
+			.as_ref()?
+			.plots
+			.first()?
+			.movables
+			.iter()
+			.find(|l| l.name == name)?;
+		let [x0, y0, x1, y1] = model::segment(&s.scene, line)?;
+		Some((x0 + t * (x1 - x0), y0 + t * (y1 - y0)))
 	}
 
 	/// For tests: the label of the newest fit drawn.

@@ -3,7 +3,7 @@
 use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{AxisVar, CATEGORY_COLOURS, DataStats, PlotKind, PlotSpec, Regression};
+use nspire_doc::apps::{AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Regression};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value};
@@ -168,6 +168,8 @@ fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
 /// A fit as the page shows it: its curve and TI's label lines.
 #[derive(Debug)]
 pub struct Fit {
+	/// Which fit.
+	pub fit: Regression,
 	/// The fitted function of x (`stat.RegEqn`).
 	pub curve: CompiledFunction,
 	/// `1.47024*x+2.72024`, six significant digits.
@@ -179,6 +181,85 @@ pub struct Fit {
 
 /// The engine's `stat.` variables.
 pub type StatVars = Vec<(String, Definition)>;
+
+/// The line or fit last added, shown or dragged: TI draws it thick with its label.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Selected {
+	/// A movable line, by its function's name.
+	Line(String),
+	/// A fit.
+	Fit(Regression),
+}
+
+/// How a drag takes a movable line: by the middle it moves, by an outer part it turns (run 6).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Grip {
+	/// Moves the line: the slope stays.
+	Move,
+	/// Turns the line about its far visible end (about the origin while its intercept is locked).
+	Turn,
+}
+
+/// The movable line (index into `lines`) a press at pixel `(x, y)` takes, and how; none within 6 px.
+// ponytail: TI's zones are not read; the middle third moves (run 6: 0.37 of the line moved it, 0.92 turned it).
+pub fn grip(scene: &Scene, lines: &[Movable], x: f64, y: f64) -> Option<(usize, Grip)> {
+	lines.iter().enumerate().rev().find_map(|(i, l)| {
+		let [x0, y0, x1, y1] = segment(scene, l)?;
+		let (dx, dy) = (x1 - x0, y1 - y0);
+		let len2 = dx * dx + dy * dy;
+		if len2 <= 0.0 {
+			return None;
+		}
+		let t = (((x - x0) * dx + (y - y0) * dy) / len2).clamp(0.0, 1.0);
+		let near = (x0 + t * dx - x).hypot(y0 + t * dy - y) <= 6.0;
+		let middle = (1.0 / 3.0..=2.0 / 3.0).contains(&t) && !l.locked;
+		near.then_some((i, if middle { Grip::Move } else { Grip::Turn }))
+	})
+}
+
+/// The visible part of `line` in pixels: `[x0, y0, x1, y1]`.
+pub fn segment(scene: &Scene, line: &Movable) -> Option<[f64; 4]> {
+	let [lo, hi, vlo, vhi, left, right, bottom] = scene.frame?;
+	let px = |v: f64| left + (v - lo) / (hi - lo) * (right - left);
+	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
+	let [a, c, d, e] = clip(line.m, line.b, [lo, hi], [vlo, vhi])?;
+	Some([px(a), py(c), px(d), py(e)])
+}
+
+/// The point of the plot at pixel `(x, y)`.
+pub fn world(scene: &Scene, x: f64, y: f64) -> Option<(f64, f64)> {
+	let [lo, hi, vlo, vhi, left, right, bottom] = scene.frame?;
+	(right > left && bottom > 0.0).then(|| {
+		(
+			lo + (x - left) / (right - left) * (hi - lo),
+			vlo + (bottom - y) / bottom * (vhi - vlo),
+		)
+	})
+}
+
+/// The slope and intercept of `line` dragged from `from` to `to` (world points) with `grip`, in the window
+/// `[xmin, xmax, ymin, ymax]`; none when the drag gives no line.
+pub fn dragged(line: &Movable, grip: Grip, from: (f64, f64), to: (f64, f64), window: [f64; 4]) -> Option<[f64; 2]> {
+	let out = match grip {
+		Grip::Move => [line.m, line.b + (to.1 - from.1) - line.m * (to.0 - from.0)],
+		Grip::Turn => {
+			let pivot = if line.locked {
+				(0.0, 0.0)
+			} else {
+				let [a, c, d, e] = clip(line.m, line.b, [window[0], window[1]], [window[2], window[3]])?;
+				// The end farther from where the drag began stays.
+				if (a - from.0).hypot(c - from.1) >= (d - from.0).hypot(e - from.1) {
+					(a, c)
+				} else {
+					(d, e)
+				}
+			};
+			let m = (to.1 - pivot.1) / (to.0 - pivot.0);
+			[m, if line.locked { 0.0 } else { pivot.1 - m * pivot.0 }]
+		}
+	};
+	out.iter().all(|v| v.is_finite()).then_some(out)
+}
 
 fn stat_vars(cas: &impl Cas) -> StatVars {
 	cas.definitions()
@@ -250,6 +331,7 @@ fn fit_now(cas: &mut impl Cas, fit: Regression, x: &str, y: &str, settings: &Dis
 		&six,
 	);
 	Ok(Fit {
+		fit,
 		curve: compiled,
 		equation,
 		r2,
@@ -569,6 +651,9 @@ pub struct Scene {
 	pub caption: Option<String>,
 	/// The problem has no list.
 	pub empty: bool,
+	/// A scatter plot's window `[xmin, xmax, ymin, ymax]` and where it lies: left, right and bottom in pixels (top
+	/// 0).
+	pub frame: Option<[f64; 7]>,
 }
 
 /// A spread of the cases over the plot, the same on every redraw (TI places them at random).
@@ -647,7 +732,14 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 
 /// The page's plot for an area of `width` x `height` pixels: the case plot without variables, else a dot plot,
 /// box plot, histogram or normal probability plot of a numeric list on x, in rows by a string list on y.
-pub fn layout(columns: &[Column], page: Option<&DataStats>, fits: &[Fit], width: f64, height: f64) -> Scene {
+pub fn layout(
+	columns: &[Column],
+	page: Option<&DataStats>,
+	fits: &[Fit],
+	selected: Option<&Selected>,
+	width: f64,
+	height: f64,
+) -> Scene {
 	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
 	let x = find(columns, page.and_then(|p| p.x.as_deref()));
 	let y = find(columns, page.and_then(|p| p.y.as_deref()));
@@ -752,27 +844,22 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, fits: &[Fit], width:
 			}
 			s.dots
 				.extend(p.iter().map(|&(a, b)| (px(a), py(b), CATEGORY_COLOURS[0])));
-			// Analyze, as runs 3 and 5 showed it: the newest line thick with its label flush right in TI's text box;
-			// a fit thins the movable line and the older fits, and moves their labels off the page.
-			let plot = page.and_then(|p| p.plots.first());
+			// Analyze, as runs 3 and 5 showed it: the selected line or fit thick with its label flush right in TI's
+			// text box, the others thin with their labels off the page. With nothing selected (a page just opened)
+			// every line is thin and the newest fit, else the newest line, keeps its label.
+			s.frame = Some([lo, hi, vlo, vhi, left, width, bottom]);
+			let lines = page
+				.and_then(|p| p.plots.first())
+				.map_or(&[][..], |p| p.movables.as_slice());
 			let ends =
 				|m: f64, b: f64| clip(m, b, [lo, hi], [vlo, vhi]).map(|[a, c, d, e]| (px(a), py(c), px(d), py(e)));
-			let fit = fits.last();
-			let label = |s: &mut Scene, text: String, middle: f64| {
-				s.anchored
-					.push((shown(&text), width - 2.0 * unit, middle * unit, 1.0, 0.5));
-			};
-			if let Some((name, [m, b])) = plot.and_then(|p| p.movable.as_ref()) {
-				let line = ends(*m, *b);
-				if fit.is_some() {
-					s.lines.extend(line);
+			let is_line = |n: &str| matches!(selected, Some(Selected::Line(s)) if nspire_doc::sym::same_name(s, n));
+			let is_fit = |f: Regression| matches!(selected, Some(Selected::Fit(s)) if *s == f);
+			for l in lines {
+				if is_line(&l.name) {
+					s.fits.extend(ends(l.m, l.b));
 				} else {
-					s.fits.extend(line);
-					label(
-						&mut s,
-						format!("{name}(x):={}", nspire_doc::apps::line_text(*m, *b, 6, "")),
-						115.5,
-					);
+					s.lines.extend(ends(l.m, l.b));
 				}
 			}
 			let window = nspire_plot::Window {
@@ -782,25 +869,34 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, fits: &[Fit], width:
 				ymax: vhi,
 			};
 			let columns = ((width - left) as usize).clamp(2, 4000);
-			for (i, f) in fits.iter().enumerate() {
+			for f in fits {
 				let segments = nspire_plot::sample(|t| f.curve.eval(t), &window, columns);
 				let pieces = segments
 					.iter()
 					.flat_map(|seg| seg.windows(2).map(|w| (px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1))));
-				if i + 1 == fits.len() {
+				if is_fit(f.fit) {
 					s.fits.extend(pieces);
 				} else {
 					s.lines.extend(pieces);
 				}
 			}
-			// TI's r² line sits right under the equation, both flush left (run 5).
-			if let Some(f) = fit {
-				let (text, first) = match &f.r2 {
-					Some(r2) => (format!("y = {}\n{r2}", f.equation), 0.25),
-					None => (format!("y = {}", f.equation), 0.5),
-				};
-				s.anchored
-					.push((shown(&text), width - 2.0 * unit, 81.5 * unit, 1.0, first));
+			let labelled = match selected {
+				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == *f).map(Ok),
+				Some(Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n)).map(Err),
+				None => fits.last().map(Ok).or_else(|| lines.last().map(Err)),
+			};
+			let right = width - 2.0 * unit;
+			match labelled {
+				// TI's r² line sits right under the equation, both flush left (run 5).
+				Some(Ok(f)) => {
+					let (text, first) = match &f.r2 {
+						Some(r2) => (format!("y = {}\n{r2}", f.equation), 0.25),
+						None => (format!("y = {}", f.equation), 0.5),
+					};
+					s.anchored.push((shown(&text), right, 81.5 * unit, 1.0, first));
+				}
+				Some(Err(l)) => s.anchored.push((shown(&l.label()), right, 115.5 * unit, 1.0, 0.5)),
+				None => {}
 			}
 			return s;
 		}
@@ -1114,7 +1210,7 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
-				movable: None,
+				movables: Vec::new(),
 				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
@@ -1125,13 +1221,13 @@ mod tests {
 			s.x_range.map(|r| r.map(|v| (v * 10.0).round() / 10.0)),
 			Some([0.9, 2.1])
 		);
-		let scatter = layout(&cols, Some(&page(0)), &[], 636.0, 424.0);
+		let scatter = layout(&cols, Some(&page(0)), &[], None, 636.0, 424.0);
 		assert_eq!(scatter.dots.len(), 2);
 		assert_eq!(scatter.y_caption.as_deref(), Some("v"));
 		assert!(!scatter.y_texts.is_empty(), "the vertical axis has a scale");
 		let mut line = page(0);
 		line.plots[0].lines = true;
-		let joined = layout(&cols, Some(&line), &[], 636.0, 424.0);
+		let joined = layout(&cols, Some(&line), &[], None, 636.0, 424.0);
 		assert_eq!(
 			joined.lines.len(),
 			scatter.lines.len() + 1,
@@ -1163,28 +1259,28 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
-				movable: None,
+				movables: Vec::new(),
 				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
 		let start = std::time::Instant::now();
-		let case = layout(&cols, Some(&page(None, None, 5)), &[], 636.0, 424.0);
+		let case = layout(&cols, Some(&page(None, None, 5)), &[], None, 636.0, 424.0);
 		assert_eq!((case.dots.len(), case.notes.len()), (n as usize, 0));
-		let split = layout(&cols, Some(&page(Some("big"), Some("cat"), 1)), &[], 636.0, 424.0);
+		let split = layout(&cols, Some(&page(Some("big"), Some("cat"), 1)), &[], None, 636.0, 424.0);
 		assert_eq!(
 			(split.dots.len(), split.rows.len()),
 			(n as usize, 0),
 			"rows too thin for names"
 		);
-		let boxes = layout(&cols, Some(&page(Some("big"), Some("cat"), 3)), &[], 636.0, 424.0);
+		let boxes = layout(&cols, Some(&page(Some("big"), Some("cat"), 3)), &[], None, 636.0, 424.0);
 		assert_eq!(boxes.rects.len(), 2500);
-		let dots = layout(&cols, Some(&page(Some("cat"), None, 7)), &[], 636.0, 424.0);
+		let dots = layout(&cols, Some(&page(Some("cat"), None, 7)), &[], None, 636.0, 424.0);
 		assert_eq!((dots.dots.len(), dots.texts.len()), (n as usize, 0));
-		let bars = layout(&cols, Some(&page(Some("cat"), None, 8)), &[], 636.0, 424.0);
+		let bars = layout(&cols, Some(&page(Some("cat"), None, 8)), &[], None, 636.0, 424.0);
 		assert_eq!((bars.rects.len(), bars.texts.len()), (2500, 0));
-		let pie = layout(&cols, Some(&page(Some("cat"), None, 9)), &[], 636.0, 424.0);
+		let pie = layout(&cols, Some(&page(Some("cat"), None, 9)), &[], None, 636.0, 424.0);
 		assert_eq!((pie.wedges.len(), pie.anchored.len()), (2500, 0));
 		assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 	}
@@ -1209,6 +1305,95 @@ mod tests {
 		assert_eq!(clip(0.0, 20.0, [0.0, 1.0], [0.0, 1.0]), None);
 		assert_eq!(clip(0.0, 0.5, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.5, 1.0, 0.5]));
 		assert_eq!(clip(2.0, 0.0, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.0, 0.5, 1.0]));
+	}
+
+	/// Run 6: page 1.3 (x3, y3 in 0.6..5.4 by 1.3..9.7). The middle of m2 moves it; its right end turns it about
+	/// its left visible end (TI: −1.5x + 8.82118 became −1.25119x + 8.67189, both through x = 0.6).
+	#[test]
+	fn movable_lines_drag_as_tis() {
+		let cols = columns(&[
+			Variable::new("x3", VarKind::List, "{1,2,3,4,5}"),
+			Variable::new("y3", VarKind::List, "{9,7,6,4,2}"),
+		]);
+		let spec = spec(&cols, Some("x3"), Some("y3"), PlotKind::Scatter).expect("scatter");
+		let line = |name: &str, m, b, locked| Movable {
+			name: name.into(),
+			m,
+			b,
+			locked,
+		};
+		let mut page = DataStats {
+			x: Some("x3".into()),
+			y: Some("y3".into()),
+			plots: vec![nspire_doc::apps::Plot {
+				kind: None,
+				plot_type: Some(PlotKind::Scatter.code()),
+				caption: None,
+				expressions: Vec::new(),
+				world: None,
+				lines: false,
+				movables: vec![line("m1", 1.0, 2.0, false), line("m2", -1.5, 8.82118, false)],
+				regressions: Vec::new(),
+			}],
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		page.axes = vec![
+			nspire_doc::apps::Axis {
+				orientation: "horizontal".into(),
+				range: spec.x_range,
+			},
+			nspire_doc::apps::Axis {
+				orientation: "vertical".into(),
+				range: spec.y_range,
+			},
+		];
+		let selected = Selected::Line("m2".into());
+		let s = layout(&cols, Some(&page), &[], Some(&selected), 636.0, 424.0);
+		let window = [0.6, 5.4, 1.3, 9.7];
+		// The selected line is thick with its label; the other thin without one.
+		assert_eq!(
+			(s.fits.len(), s.lines.iter().filter(|l| l.0 > 0.0).count() > 0),
+			(1, true)
+		);
+		assert!(
+			s.anchored.iter().any(|a| a.0 == "m2(x):=\u{2212}1.5\u{B7}x+8.82118"),
+			"{:?}",
+			s.anchored
+		);
+		let lines = &page.plots[0].movables;
+		let [x0, y0, x1, y1] = segment(&s, &lines[1]).expect("visible");
+		let at = |t: f64| (x0 + t * (x1 - x0), y0 + t * (y1 - y0));
+		let (mx, my) = at(0.37);
+		assert_eq!(grip(&s, lines, mx, my + 3.0), Some((1, Grip::Move)));
+		assert_eq!(grip(&s, lines, mx, my + 40.0), None);
+		let (ex, ey) = at(0.92);
+		assert_eq!(grip(&s, lines, ex, ey), Some((1, Grip::Turn)));
+		// A move keeps the slope; a turn keeps the left visible end.
+		let from = world(&s, ex, ey).expect("world");
+		let moved = dragged(&lines[1], Grip::Move, from, (from.0, from.1 + 0.5), window).expect("moved");
+		assert!(
+			(moved[0] + 1.5).abs() < 1e-12 && (moved[1] - 9.32118).abs() < 1e-9,
+			"{moved:?}"
+		);
+		let turned = dragged(&lines[1], Grip::Turn, from, (from.0, from.1 + 0.5), window).expect("turned");
+		let y_at = |l: [f64; 2], x: f64| l[0] * x + l[1];
+		assert!(
+			(y_at(turned, 0.6) - y_at([-1.5, 8.82118], 0.6)).abs() < 1e-9,
+			"{turned:?}"
+		);
+		assert!(turned[0] > -1.5);
+		// A locked line turns about the origin and keeps intercept 0.
+		let locked = line("m3", 2.0, 0.0, true);
+		assert_eq!(
+			dragged(&locked, Grip::Turn, (1.0, 2.0), (2.0, 2.0), window),
+			Some([1.0, 0.0])
+		);
+		assert_eq!(dragged(&locked, Grip::Turn, (1.0, 2.0), (0.0, 2.0), window), None);
+		// With nothing selected every line is thin and the newest keeps its label.
+		let s = layout(&cols, Some(&page), &[], None, 636.0, 424.0);
+		assert!(s.fits.is_empty());
+		assert!(s.anchored.iter().any(|a| a.0.starts_with("m2(x):=")));
 	}
 
 	/// Run 5: each fit as TI's command stores it and TI's label shows it (a1, b1 of run 3).
@@ -1321,7 +1506,7 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
-				movable: None,
+				movables: Vec::new(),
 				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
@@ -1329,7 +1514,7 @@ mod tests {
 		};
 		// The handheld page: 1 px a handheld pixel; the plot is 20 to 318 by 0 to 171.
 		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
-		let dots = layout(&cols, Some(&page(7)), &[], 318.0, 212.0);
+		let dots = layout(&cols, Some(&page(7)), &[], None, 318.0, 212.0);
 		let slot = 298.0 / 7.0;
 		assert_eq!(dots.dots.len(), 10);
 		assert!(near(dots.dots[0].0, 20.0 + slot / 2.0) && dots.dots[0].2 == CATEGORY_COLOURS[0]);
@@ -1340,12 +1525,12 @@ mod tests {
 		);
 		let names: Vec<&str> = dots.texts.iter().map(|t| t.0.as_str()).collect();
 		assert_eq!(names, ["a", "b", "c", "d", "e", "f", "g"]);
-		let bars = layout(&cols, Some(&page(8)), &[], 318.0, 212.0);
+		let bars = layout(&cols, Some(&page(8)), &[], None, 318.0, 212.0);
 		let slot = 278.0 / 7.0;
 		let r = bars.rects[3];
 		assert!(near(r.2, 0.8 * slot) && near(r.0 + r.2 / 2.0, 40.0 + 3.5 * slot) && near(r.3, 171.0 / 1.1));
 		assert_eq!(bars.y_caption.as_deref(), Some("Frequency"));
-		let pie = layout(&cols, Some(&page(9)), &[], 318.0, 212.0);
+		let pie = layout(&cols, Some(&page(9)), &[], None, 318.0, 212.0);
 		assert_eq!(pie.wedges.len(), 7);
 		let (cx, cy, r, a0, a1, rgb) = pie.wedges[0];
 		assert!(near(cx, 169.0) && near(cy, 96.0) && near(r, 67.0) && near(a0, 0.0));
@@ -1456,22 +1641,22 @@ mod tests {
 				expressions: Vec::new(),
 				world: None,
 				lines: false,
-				movable: None,
+				movables: Vec::new(),
 				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
-		let s = layout(&cols, Some(&page(3)), &[], 636.0, 424.0);
+		let s = layout(&cols, Some(&page(3)), &[], None, 636.0, 424.0);
 		assert_eq!((s.rects.len(), s.dots.len()), (1, 0), "one box, no outliers");
-		let s = layout(&cols, Some(&page(2)), &[], 636.0, 424.0);
+		let s = layout(&cols, Some(&page(2)), &[], None, 636.0, 424.0);
 		assert_eq!(s.rects.len(), 7, "seven bins from 1, the third holding both 3s");
 		assert_eq!(s.y_caption.as_deref(), Some("Frequency"));
 		let ticks: Vec<&str> = s.texts.iter().map(|t| t.0.as_str()).collect();
 		assert_eq!(ticks, ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 		let counts: Vec<&str> = s.y_texts.iter().map(|t| t.0.as_str()).collect();
 		assert_eq!(counts, ["0", "1", "2"]);
-		let s = layout(&cols, Some(&page(6)), &[], 636.0, 424.0);
+		let s = layout(&cols, Some(&page(6)), &[], None, 636.0, 424.0);
 		assert_eq!(s.dots.len(), 8);
 		assert_eq!(s.y_caption.as_deref(), Some("Expected z"));
 		assert_eq!(
@@ -1490,7 +1675,7 @@ mod tests {
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
-		let s = layout(&cols, Some(&page(Some("num2"), None)), &[], 636.0, 424.0);
+		let s = layout(&cols, Some(&page(Some("num2"), None)), &[], None, 636.0, 424.0);
 		assert_eq!(s.dots.len(), 8);
 		let at3: Vec<f64> = s.dots.iter().filter(|d| d.0 == s.dots[3].0).map(|d| d.1).collect();
 		assert_eq!(at3.len(), 2, "the two 3s stack");
@@ -1501,12 +1686,12 @@ mod tests {
 			["0.5", "1.5", "2.5", "3.5", "4.5", "5.5", "6.5", "7.5"],
 			"TI's ticks for 1 to 7"
 		);
-		let s = layout(&cols, Some(&page(Some("num2"), Some("zcat"))), &[], 636.0, 424.0);
+		let s = layout(&cols, Some(&page(Some("num2"), Some("zcat"))), &[], None, 636.0, 424.0);
 		let rows: Vec<&str> = s.rows.iter().map(|r| r.0.as_str()).collect();
 		assert_eq!(rows, ["a", "b", "c"]);
 		let fills: std::collections::BTreeSet<u32> = s.dots.iter().map(|d| d.2).collect();
 		assert_eq!(fills.len(), 3);
-		let s = layout(&cols, Some(&page(None, None)), &[], 636.0, 424.0);
+		let s = layout(&cols, Some(&page(None, None)), &[], None, 636.0, 424.0);
 		assert_eq!(
 			(s.dots.len(), s.notes.len(), s.caption.as_deref()),
 			(8, 8, Some("num2"))

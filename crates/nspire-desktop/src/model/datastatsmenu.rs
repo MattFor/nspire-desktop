@@ -59,10 +59,11 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Analyze",
 		&[
-			Off("Remove"),
+			// The app relabels and greys these for the page (ui::datastats::tools_menu).
+			Insert("Remove", "remove"),
 			Separator,
 			Insert("Add Movable Line", "movable-line"),
-			Off("Lock Intercept at Zero"),
+			Insert("Lock Intercept at Zero", "lock-intercept"),
 			Off("Plot Function"),
 			Off("Shade Under Function"),
 			Sub(
