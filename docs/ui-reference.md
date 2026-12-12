@@ -1358,8 +1358,9 @@ Nspire Desktop draws its own icons from the 2D layout (`nspire_math::layout::lay
 0.54 × 0.7 em with an edge of 0.13 em (2 px at the icon size), bold text, strokes on whole pixels, each
 template shrunk to fit one cell size. `File > Settings > Preferences...` has `Math Templates fields:` with
 `TI-Nspire boxes` (the default) and `Faint outlines`: the entry line's faint fields the size of a glyph, regular
-text. The change shows at once in the grid and in the keypad's Templates popup. TI has no such setting. Not
-done yet: the dashed entry-line fields, the `log` and nth-derivative icon forms.
+text. The change shows at once in the grid and in the keypad's Templates popup. TI has no such setting. The
+`log` icon has no brackets and the derivative icons put the order over `d` only (`dⁿ/d□`), as TI's do. Not done
+yet: the dashed entry-line fields.
 
 #### 12.9.2 The other Utilities sections
 

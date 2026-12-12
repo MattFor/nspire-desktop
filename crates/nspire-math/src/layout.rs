@@ -548,6 +548,11 @@ impl Ctx<'_> {
 	/// `d/dvar` (with a smaller order as `dⁿ/dvarⁿ`) before the body.
 	fn derivative(self, var: LBox, order: Option<LBox>, body: LBox) -> LBox {
 		let (num, den) = match order {
+			// TI's palette icons write the order over `d` only: `d²/d□`, `dⁿ/d□`.
+			Some(n) if self.icon => (
+				LBox::row(&[self.plain("d"), raise(n, self.size * 0.45)]),
+				LBox::row(&[self.plain("d"), var]),
+			),
 			Some(n) => {
 				let sup = |b: LBox, n: LBox| LBox::row(&[b, raise(n, self.size * 0.45)]);
 				(
@@ -589,7 +594,13 @@ impl Ctx<'_> {
 			..LBox::default()
 		};
 		base.place(0.0, base.a * 0.6, &mut lowered);
-		LBox::row(&[self.plain("log"), lowered, self.bracketed(argument, '(', ')')])
+		// TI's palette icon has no brackets: `log□ □`.
+		let argument = if self.icon {
+			LBox::row(&[self.space(0.15), argument])
+		} else {
+			self.bracketed(argument, '(', ')')
+		};
+		LBox::row(&[self.plain("log"), lowered, argument])
 	}
 
 	fn matrix(self, rows: &[Vec<LBox>]) -> LBox {
@@ -821,7 +832,13 @@ impl Ctx<'_> {
 					field(self, 0),
 				),
 				(DERIVATIVE, 2 | 3) => {
-					self.derivative(field(self, 1), (n == 3).then(|| field(small, 2)), field(self, 0))
+					// The nth derivative's icon names its empty order `n`.
+					let order = match t.slots.get(2) {
+						Some(r) if r.is_empty() && self.icon => Some(small.plain("n")),
+						Some(_) => Some(field(small, 2)),
+						None => None,
+					};
+					self.derivative(field(self, 1), order, field(self, 0))
 				}
 				(INTEGRAL, 2 | 4) => self.integral(
 					(n == 4).then(|| (field(small, 2), field(small, 3))),
@@ -1222,6 +1239,35 @@ mod tests {
 				"{points:?} {width}"
 			);
 		}
+	}
+
+	/// TI's icons: `log□ □` without brackets, `dⁿ/d□ □` with `n` as the order and none under the line.
+	#[test]
+	fn log_and_derivative_icons_as_ti_draws_them() {
+		let palette = crate::edit::palette();
+		let texts = |name: &str| {
+			let t = palette.iter().find(|t| t.name == name).unwrap();
+			let l = layout_icon(&t.row, &Mono, 20.0);
+			l.items
+				.iter()
+				.filter_map(|i| match i {
+					Item::Text { text, .. } => Some(text.clone()),
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+				.concat()
+		};
+		assert_eq!(texts("log to any base"), "log");
+		// Brackets are 9-point arcs; the log icon has only its two field boxes.
+		let log = palette.iter().find(|t| t.name == "log to any base").unwrap();
+		let lines = layout_icon(&log.row, &Mono, 20.0)
+			.items
+			.iter()
+			.filter(|i| matches!(i, Item::Polyline { .. }))
+			.count();
+		assert_eq!(lines, 2);
+		assert_eq!(texts("nth derivative"), "dnd");
+		assert_eq!(texts("2nd derivative"), "d2d");
 	}
 
 	#[test]
