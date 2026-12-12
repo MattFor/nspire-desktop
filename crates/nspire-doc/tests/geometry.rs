@@ -603,6 +603,7 @@ fn hostile_measurements_stay_as_saved() {
 		unit: "cm".into(),
 		view: None,
 		scale_bar: false,
+		analytic: false,
 		objects: vec![
 			o(22, "point", "point_", &[], None, None),
 			o(23, "point", "point_", &[], None, None),
@@ -762,6 +763,7 @@ fn star_polygons_put_corners_where_ti_does() {
 		unit: "cm".into(),
 		view: None,
 		scale_bar: false,
+		analytic: false,
 		objects: vec![
 			o(61, "point_", &[], &[], Some([62.440251572327, 41.3081761006289])),
 			o(62, "point_", &[], &[], Some([64.0503144654088, 41.3081761006289])),
@@ -1483,6 +1485,7 @@ fn a_hostile_figure_reads_quickly_and_draws_only_finite_shapes() {
 		unit: "cm".into(),
 		view: None,
 		scale_bar: false,
+		analytic: false,
 		objects,
 		digits: 4,
 		angle: 2,
@@ -1522,6 +1525,7 @@ fn hostile_crossings_stars_and_directed_marks_stay_undrawn() {
 		unit: "cm".into(),
 		view: None,
 		scale_bar: false,
+		analytic: false,
 		objects: vec![
 			o(1, "point", "point_", &[], &[]),
 			o(2, "point", "point_", &[], &[]),
@@ -1639,6 +1643,7 @@ fn amplifying_figures_stay_quick() {
 		unit: "cm".into(),
 		view: None,
 		scale_bar: false,
+		analytic: false,
 		objects,
 		digits: 4,
 		angle: 2,
@@ -1955,6 +1960,7 @@ fn a_rotation_by_a_measured_angle_reads_it_in_geometry_angle() {
 			unit: "cm".into(),
 			view: None,
 			scale_bar: false,
+			analytic: false,
 			digits: 4,
 			angle,
 			objects: vec![
@@ -2224,6 +2230,7 @@ fn hostile_conics_stay_undrawn_or_finite() {
 		unit: "cm".into(),
 		view: None,
 		scale_bar: false,
+		analytic: false,
 		objects,
 		digits: 4,
 		angle: 2,
@@ -2249,4 +2256,41 @@ fn hostile_conics_stay_undrawn_or_finite() {
 		_ => false,
 	}));
 	assert!(matches!(at(36), Some(Shape::Polygon(_))));
+}
+
+/// Runs 9 and 11: View ▸ Show Analytic Window on a new page writes `mode` 0, `ToolGrapher/vis` 1 and the lowest y's
+/// text one handheld pixel lower, byte for byte as TI 6.3 does; Hide Analytic Window and undo give back the original
+/// bytes; the page reopens with the window shown.
+#[test]
+fn the_analytic_window_shows_and_hides_as_ti_writes_it() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let xml = |doc: &Document| doc.pane(PANE).expect("pane").element().to_xml();
+	let before = xml(&doc);
+	assert!(!page(&doc).analytic);
+	let window = |shown| Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AnalyticWindow(shown),
+	};
+	doc.apply(window(true)).expect("shows");
+	let ti = before
+		.replace("<gg:y>45.6352201257862</gg:y>", "<gg:y>45.5345911949686</gg:y>")
+		.replace(
+			"<gg:ToolGrapher><gg:vis>0</gg:vis>",
+			"<gg:ToolGrapher><gg:vis>1</gg:vis>",
+		)
+		.replace("<gg:mode>2</gg:mode>", "<gg:mode>0</gg:mode>");
+	assert_ne!(ti, before);
+	assert_eq!(xml(&doc), ti);
+	keep(&doc, "zzgeo-rt-analytic");
+	let reopened = Document::open(&doc.save().expect("saves")).expect("opens");
+	assert!(page(&reopened).analytic);
+	assert!(doc.apply(window(true)).is_err(), "shown twice");
+	doc.apply(window(false)).expect("hides");
+	assert_eq!(xml(&doc), before);
+	doc.undo().expect("undoes the hide");
+	assert_eq!(xml(&doc), ti);
+	doc.undo().expect("undoes the show");
+	assert_eq!(xml(&doc), before);
+	doc.redo().expect("redoes");
+	assert_eq!(xml(&doc), ti);
 }

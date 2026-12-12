@@ -233,6 +233,8 @@ pub struct Inner {
 	/// The points Geometry Trace follows (TI ids) and the copies their drags left; TI saves neither (run 10).
 	traced: RefCell<Vec<u32>>,
 	trail: RefCell<Vec<Pt>>,
+	/// View ▸ Show Analytic Window: the axes' rectangle on the page (`srfx` … `srfh`) and the window it shows.
+	analytic: RefCell<Option<([f64; 4], nspire_doc::apps::Window)>>,
 }
 
 impl std::ops::Deref for GeometryView {
@@ -387,6 +389,7 @@ impl GeometryView {
 			labels: RefCell::new(Vec::new()),
 			traced: RefCell::new(Vec::new()),
 			trail: RefCell::new(Vec::new()),
+			analytic: RefCell::new(None),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, _, _| {
@@ -412,6 +415,12 @@ impl GeometryView {
 			return;
 		};
 		let page = tab.doc.borrow().pane(self.pane).and_then(|p| Geometry::of(&p)).ok();
+		*self.analytic.borrow_mut() = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(nspire_doc::apps::App::Graphs(g)) if page.as_ref().is_some_and(|p| p.analytic) => {
+				g.surface.zip(g.window)
+			}
+			_ => None,
+		};
 		let (figure, ti) = page.as_ref().map(Geometry::figure).unwrap_or_default();
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
@@ -471,6 +480,9 @@ impl GeometryView {
 		};
 		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
+		if let Some((srf, win)) = *self.analytic.borrow() {
+			self.draw_window(cr, srf, win, page);
+		}
 		// Geometry Trace's copies, under the figure.
 		set(&fg, 1.0);
 		for p in self.trail.borrow().iter() {
@@ -622,6 +634,76 @@ impl GeometryView {
 		}
 	}
 
+	/// The analytic window as TI shows it on a Geometry page: a frame round the axes' rectangle, the axes with
+	/// arrows at the right and top ends and a tick at each step; the end values are labels (`place_marks`).
+	fn draw_window(
+		&self,
+		cr: &gtk::cairo::Context,
+		[sx, sy, sw, sh]: [f64; 4],
+		win: nspire_doc::apps::Window,
+		page: &Geometry,
+	) {
+		let (du, dv) = (win.xmax - win.xmin, win.ymax - win.ymin);
+		if ![sx, sy, sw, sh, win.xmin, win.ymin, du, dv]
+			.iter()
+			.all(|v| v.is_finite())
+			|| sw <= 0.0
+			|| sh <= 0.0
+			|| du <= 0.0
+			|| dv <= 0.0
+		{
+			return;
+		}
+		let at = |u: f64, v: f64| self.px_of(Pt::new(sx + (u - win.xmin) / du * sw, sy + (v - win.ymin) / dv * sh));
+		let fg = self.area.color();
+		cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 1.0);
+		cr.set_line_width(HH);
+		let ((x0, y0), (x1, y1)) = (at(win.xmin, win.ymax), at(win.xmax, win.ymin));
+		cr.rectangle(x0, y0, x1 - x0, y1 - y0);
+		let _ = cr.stroke();
+		let step = |ty: f64| {
+			page.objects
+				.iter()
+				.find(|o| o.constructor == "axistic" && o.param("ty") == Some(ty))
+				.and_then(|o| o.value)
+				.filter(|s| s.is_finite() && *s > 0.0)
+		};
+		let len = 3.0 * HH;
+		for (x_axis, lo, hi, step) in [
+			(true, win.xmin, win.xmax, step(0.0)),
+			(false, win.ymin, win.ymax, step(1.0)),
+		] {
+			let (other_lo, other_hi) = if x_axis {
+				(win.ymin, win.ymax)
+			} else {
+				(win.xmin, win.xmax)
+			};
+			if !(other_lo..=other_hi).contains(&0.0) {
+				continue;
+			}
+			let p = |t: f64| if x_axis { at(t, 0.0) } else { at(0.0, t) };
+			let ((ax, ay), (bx, by)) = (p(lo), p(hi));
+			cr.move_to(ax, ay);
+			cr.line_to(bx, by);
+			// The arrow head at the far end.
+			let (ux, uy) = if x_axis { (1.0, 0.0) } else { (0.0, -1.0) };
+			cr.move_to(bx - ux * 2.0 * len - uy * len, by - uy * 2.0 * len + ux * len);
+			cr.line_to(bx, by);
+			cr.line_to(bx - ux * 2.0 * len + uy * len, by - uy * 2.0 * len - ux * len);
+			// At most 200 ticks: a hostile step could ask for millions.
+			if let Some(s) = step.filter(|s| (hi - lo) / s <= 200.0) {
+				let mut k = (lo / s).ceil();
+				while k * s <= hi {
+					let (tx, ty) = p(k * s);
+					cr.move_to(tx - uy * len, ty + ux * len);
+					cr.line_to(tx + uy * len, ty - ux * len);
+					k += 1.0;
+				}
+			}
+		}
+		let _ = cr.stroke();
+	}
+
 	/// Put names and measurement texts where TI stores them, points' names following their points.
 	fn place_marks(&self) {
 		// A drag moves the labels there are: no new widgets at each motion.
@@ -716,15 +798,16 @@ impl GeometryView {
 			if o.constructor == "lbl_p" && o.parents.first().is_some_and(|&p| !self.shown(p)) {
 				continue;
 			}
-			// Names, measurements and free texts; the analytic window's labels belong to Graphs.
+			// Names, measurements and free texts; the analytic window's labels only while it shows.
 			let owner = o.parents.first().and_then(|p| self.object(page, *p));
 			let free = o.class == "text" && o.parents.is_empty();
-			if !free
+			let frame = !free
 				&& owner.is_none_or(|q| {
 					nspire_doc::apps::ANALYTIC.contains(&q.class.as_str())
 						|| q.class == "number" && q.constructor == "axisval"
 						|| q.constructor == "axistic"
-				}) {
+				});
+			if frame && !page.analytic {
 				continue;
 			}
 			// A name hangs at its point plus its offset; other texts stay where TI put them.
@@ -734,7 +817,8 @@ impl GeometryView {
 			};
 			if let Some(at) = at {
 				let faint = !o.shown || owner.is_some_and(|q| !q.shown);
-				put(text, at, o.constructor == "lbl_p", Some(o.id), faint);
+				// The window's labels take no clicks: a page keeps its 21 analytic objects.
+				put(text, at, o.constructor == "lbl_p", (!frame).then_some(o.id), faint);
 			}
 		}
 		drop(put);
@@ -1538,6 +1622,18 @@ impl GeometryView {
 				if let Some(tab) = self.tab.upgrade() {
 					settings(&tab, now);
 				}
+				return;
+			}
+			"analytic-window" => {
+				let shown = self.page.borrow().as_ref().is_some_and(|p| p.analytic);
+				self.apply(
+					if shown {
+						"Hide Analytic Window"
+					} else {
+						"Show Analytic Window"
+					},
+					GeometryEdit::AnalyticWindow(!shown),
+				);
 				return;
 			}
 			"scale" => {

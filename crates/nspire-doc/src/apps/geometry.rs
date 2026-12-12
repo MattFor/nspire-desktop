@@ -39,6 +39,8 @@ pub struct Geometry {
 	pub view: Option<[f64; 2]>,
 	/// Whether the scale bar shows (`ToolScale/vis`).
 	pub scale_bar: bool,
+	/// View ▸ Show Analytic Window is on (`mode` 0, TI's Plane Geometry view with the analytic window).
+	pub analytic: bool,
 	/// The construction in file order, the analytic window's objects included.
 	pub objects: Vec<FigObject>,
 	/// Settings ▸ Display Digits for new measurements: significant digits (Float 4 unless the document says).
@@ -140,6 +142,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		unit: fig.and_then(|f| ns.text(f, "geou")).unwrap_or_else(|| "cm".into()),
 		view: f("vpx").zip(f("vpy")).map(|(x, y)| [x, y]),
 		scale_bar,
+		analytic: f("mode") == Some(0.0),
 		objects,
 		digits: 4,
 		angle: 2,
@@ -1211,6 +1214,9 @@ pub enum GeometryEdit {
 	DeleteAll,
 	/// View ▸ Hide Scale and Show Scale: whether the scale bar shows (`ToolScale/vis`).
 	ScaleBar(bool),
+	/// View ▸ Show Analytic Window and Hide Analytic Window: `mode` 0 or 2, `ToolGrapher/vis` 1 or 0, and the
+	/// text of the window's lowest y one handheld pixel lower or back (runs 9 and 11).
+	AnalyticWindow(bool),
 	/// Shapes ▸ Regular Polygon about point `centre` with point `vertex` as its first corner, the others following
 	/// clockwise as TI numbers them; a star `{sides/step}` when `step` is above 1.
 	AddRegularPolygon {
@@ -2256,6 +2262,45 @@ pub(crate) fn apply(
 				.filter(|s| ns.find(s, "vis").is_some())
 				.ok_or_else(|| structure("Geometry page without gg:tool/gg:ToolScale/gg:vis"))?;
 			set_text(scale, ns, "vis", if shown { "1" } else { "0" });
+			Ok(())
+		}
+		GeometryEdit::AnalyticWindow(shown) => {
+			if shown == page.analytic {
+				return Err(invalid(if shown {
+					"the analytic window shows"
+				} else {
+					"the analytic window is hidden"
+				}));
+			}
+			// The text of the end value `axisval` `ty` 3 (the window's lowest y).
+			let ymin = page
+				.objects
+				.iter()
+				.find(|o| o.constructor == "axisval" && o.param("ty") == Some(3.0));
+			let text = ymin.and_then(|n| {
+				page.objects
+					.iter()
+					.find(|o| o.constructor == "text_" && o.parents == [n.id])
+			});
+			let step = if shown { -16.0 } else { 16.0 } / 159.0;
+			let moved = text.and_then(|t| Some((t.id, t.at?[1] + step)));
+			let child = |e: &mut Element, local: &str| -> Option<usize> { ns.find(e, local).map(|(i, _)| i) };
+			let fig = child(w, "fig")
+				.and_then(|i| w.children[i].as_element_mut())
+				.filter(|f| ns.find(f, "mode").is_some())
+				.ok_or_else(|| structure("Geometry page without gg:fig/gg:mode"))?;
+			let tool = child(fig, "tool").and_then(|i| fig.children[i].as_element_mut());
+			let grapher = tool.and_then(|t| child(t, "ToolGrapher").and_then(|i| t.children[i].as_element_mut()));
+			let grapher = grapher
+				.filter(|g| ns.find(g, "vis").is_some())
+				.ok_or_else(|| structure("Geometry page without gg:tool/gg:ToolGrapher/gg:vis"))?;
+			set_text(grapher, ns, "vis", if shown { "1" } else { "0" });
+			set_text(fig, ns, "mode", if shown { "0" } else { "2" });
+			if let Some((id, y)) = moved
+				&& let Some(t) = object_mut(objs_mut(w, ns)?, ns, id)
+			{
+				set_text(t, ns, "y", &n(y));
+			}
 			Ok(())
 		}
 		edit @ (GeometryEdit::Delete(_) | GeometryEdit::DeleteAll) => {

@@ -20,6 +20,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_trace", editor_geometry_trace),
 	("editor_geometry_parabola", editor_geometry_parabola),
 	("editor_geometry_smooth_conics", editor_geometry_smooth_conics),
+	("editor_geometry_analytic_window", editor_geometry_analytic_window),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1234,5 +1235,56 @@ pub fn editor_geometry_smooth_conics(c: &Ctx) -> Result<(), String> {
 	}
 	zoom("fit")?;
 	c.wait("Fit", || w.config.borrow().zoom().is_none())?;
+	Ok(())
+}
+
+/// View ▸ Show Analytic Window keeps the Geometry view and shows the window's frame, axes and end values, saved as
+/// TI writes it (`mode` 0); undo and redo take it away and back. A document saved so reopens as a Geometry page
+/// with the window, as TI's does (run 11).
+pub fn editor_geometry_analytic_window(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let shown = || figure(&t.doc.borrow()).is_ok_and(|g| g.analytic);
+	let ends = |v: &GeometryView| v.mark_texts().iter().any(|m| m == "6.67");
+	check(!ends(&v), || format!("{:?}", v.mark_texts()))?;
+	w.activate_with("geometry-menu", "analytic-window");
+	c.wait("window shown", shown)?;
+	let xml = t.doc.borrow().pane(PAGE).map_err(|e| e.to_string())?.element().to_xml();
+	check(
+		xml.contains("<gg:mode>0</gg:mode>") && xml.contains("<gg:ToolGrapher><gg:vis>1</gg:vis>"),
+		|| "TI's stored form".into(),
+	)?;
+	let v = t.geometry_view().ok_or("no Geometry view after the command")?;
+	c.wait("end values", || ends(&v))?;
+	c.h.pump(100);
+	c.h.shot("geometry-analytic.png")?;
+	// Hide/Show on the end value 6.67 leaves the window's objects alone.
+	v.menu("hide-show");
+	v.click_page(41.3, 50.3);
+	c.h.pump(300);
+	v.menu("pointer");
+	let now = t.doc.borrow().pane(PAGE).map_err(|e| e.to_string())?.element().to_xml();
+	check(now == xml, || "the window's label took a click".into())?;
+	w.activate("undo");
+	c.wait("hidden by undo", || !shown())?;
+	c.wait("no end values", || !t.geometry_view().is_some_and(|v| ends(&v)))?;
+	w.activate("redo");
+	c.wait("shown by redo", shown)?;
+	let path = c.docs.join("geometry-analytic.tns");
+	std::fs::write(&path, t.doc.borrow().save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let open = w.document_titles().len();
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("a Geometry page with the window", || {
+		t.geometry_view().is_some_and(|v| ends(&v))
+	})?;
 	Ok(())
 }

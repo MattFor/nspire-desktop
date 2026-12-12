@@ -934,7 +934,8 @@ impl DocTab {
 				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
 				Ok(App::PythonEditor(p)) => View::Python(python::EditorView::new(self, id, &p)),
 				Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
-				Ok(App::Graphs(g)) if g.mode.as_deref() == Some("2") => {
+				// Mode 0 is TI's Plane Geometry view with the analytic window shown (run 11).
+				Ok(App::Graphs(g)) if matches!(g.mode.as_deref(), Some("2" | "0")) => {
 					View::Geometry(geometry::GeometryView::new(self, id))
 				}
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),

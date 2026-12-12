@@ -2713,7 +2713,13 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   it. The copies are not saved. Erase Geometry Trace takes them away.
 - Actions ▸ Redefine takes a point, then where it goes: a click on a segment puts it on the segment. TI then saves
   the point after the segment and gives the objects new ids.
-- View ▸ Show Analytic Window shows the axes on the page (`ToolGrapher/vis` 1, `gg:mode` 0).
+- View ▸ Show Analytic Window keeps the Plane Geometry view and shows the analytic window in its small rectangle
+  on the page: a frame, the axes, the end values. It also shows the entry line `f1(x)=`, and the menu turns into
+  the Graphs menu with `8:Geometry` (View: `4:Hide Analytic Window`, `5:Hide Axes`, `6:Grid`, `7:Hide Entry Line`,
+  `8:Hide Axes End Values`). TI saves `ToolGrapher/vis` 1, `gg:mode` 0 and the lowest y's text one handheld pixel
+  lower. A saved page reopens the same way. Hide Analytic Window writes it all back (runs 9 and 11).
+- This app shows the window's frame, axes, ticks and end values and saves TI's form. The entry line, graphs in the
+  window and the Graphs menu are not there yet; the menu label stays "Show Analytic Window".
 - This app draws ellipses and parabolas as exact curves at every zoom, the parabola out to the window's edges.
   Clicks find a parabola only within 100 units of its vertex. Point On, crossings and measurements do not take
   conics yet. Geometry Trace traces points only.

@@ -31,7 +31,8 @@ pub const MENU: &[Item] = &[
 			Off("Plane Geometry"),
 			Off("3D Graphing"),
 			Separator,
-			Off("Show Analytic Window"),
+			// ponytail: the label stays; TI's reads "Hide Analytic Window" while the window shows.
+			Insert("Show Analytic Window", "analytic-window"),
 			// ponytail: the label stays "Hide Scale"; TI shows "Show Scale" while the bar is hidden.
 			Insert("Hide Scale", "scale"),
 			Separator,
