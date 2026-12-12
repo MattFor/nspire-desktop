@@ -38,6 +38,9 @@ struct Curve {
 	/// `None`: the theme's text colour (TI's black, readable on a dark theme too).
 	colour: Option<gdk::RGBA>,
 	visible: bool,
+	/// Line weight and style (`Function::weight`, `Function::style`).
+	weight: u8,
+	style: u8,
 	compiled: Option<Arc<CompiledFunction>>,
 	label: MathView,
 	/// Where the label hangs: `[t, dx, dy]` from the page (`Function::label`).
@@ -56,6 +59,8 @@ struct ParamCurve {
 	range: [f64; 3],
 	colour: Option<gdk::RGBA>,
 	visible: bool,
+	weight: u8,
+	style: u8,
 	compiled: Vec<Option<Arc<CompiledFunction>>>,
 	/// Where the label hangs: `[t, dx, dy]` (`ParamGraph::label`).
 	anchor: Option<[f64; 3]>,
@@ -117,6 +122,29 @@ enum Tool {
 	},
 	/// Actions ▸ Hide/Show: hidden graphs show faint, a click hides or shows one.
 	HideShow,
+	/// Actions ▸ Attributes: a click on a graph asks for its line weight and style.
+	Attributes,
+}
+
+/// A graph's line (Actions ▸ Attributes): thin, medium or thick; continuous, dotted or dashed. `hover` doubles it.
+// ponytail: widths and dash lengths are matched to TI's screenshots by eye (round 4, d12, d13).
+fn pen(cr: &gtk::cairo::Context, weight: u8, style: u8, hover: bool) {
+	let w = HANDHELD * f64::from(1 + weight.min(2)) * if hover { 2.0 } else { 1.0 };
+	cr.set_line_width(w);
+	match style {
+		1 => {
+			cr.set_line_cap(gtk::cairo::LineCap::Round);
+			cr.set_dash(&[0.0, 3.0 * w], 0.0);
+		}
+		2 => {
+			cr.set_line_cap(gtk::cairo::LineCap::Butt);
+			cr.set_dash(&[5.0 * w, 3.0 * w], 0.0);
+		}
+		_ => {
+			cr.set_line_cap(gtk::cairo::LineCap::Butt);
+			cr.set_dash(&[], 0.0);
+		}
+	}
 }
 
 /// An Analyze Graph item.
@@ -644,6 +672,8 @@ impl GraphsView {
 					body,
 					colour,
 					visible: f.visible,
+					weight: f.weight,
+					style: f.style,
 					anchor: f.label,
 					label,
 				})
@@ -693,6 +723,8 @@ impl GraphsView {
 					range: c.range,
 					colour: colour_of(c.colour, dark),
 					visible: c.visible,
+					weight: c.weight,
+					style: c.style,
 					compiled,
 					anchor: c.label,
 					label,
@@ -936,7 +968,7 @@ impl GraphsView {
 			let Some(f) = c.compiled.clone() else {
 				continue;
 			};
-			cr.set_line_width(if thick(i) { 2.0 * HANDHELD } else { HANDHELD });
+			pen(cr, c.weight, c.style, thick(i));
 			set(&colour(c.colour.as_ref(), c.visible));
 			for seg in nspire_plot::sample(|x| f.eval(x), &w, width as usize) {
 				for (i, &(x, y)) in seg.iter().enumerate() {
@@ -952,8 +984,8 @@ impl GraphsView {
 			let _ = cr.stroke();
 		}
 		// Parametric and polar graphs.
-		cr.set_line_width(HANDHELD);
 		for c in self.params.borrow().iter().filter(|c| c.visible || hide_show) {
+			pen(cr, c.weight, c.style, false);
 			set(&colour(c.colour.as_ref(), c.visible));
 			let mut pen = false;
 			for p in c.points() {
@@ -972,6 +1004,7 @@ impl GraphsView {
 			}
 			let _ = cr.stroke();
 		}
+		pen(cr, 0, 0, false);
 		// The trace point: a circle crossed by an X, in the curve's colour.
 		if let Some((c, x, y)) = self.traced() {
 			let (px, py) = vp.to_px(x, y);
@@ -1734,6 +1767,28 @@ impl GraphsView {
 					self.reload();
 				}
 			}
+			Tool::Attributes => {
+				let Some((name, _)) = self.any_graph_at(at.0, at.1) else {
+					return;
+				};
+				let now = self
+					.curves
+					.borrow()
+					.iter()
+					.find(|c| c.name == name)
+					.map(|c| (c.weight, c.style))
+					.or_else(|| {
+						let params = self.params.borrow();
+						params
+							.iter()
+							.find(|c| c.names.first() == Some(&name))
+							.map(|c| (c.weight, c.style))
+					})
+					.unwrap_or_default();
+				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+					super::graphwindow::attributes(self, w.win.upcast_ref(), name, now);
+				}
+			}
 			Tool::Pointer => {}
 		}
 	}
@@ -1904,9 +1959,23 @@ impl GraphsView {
 		}
 	}
 
-	/// For tests: whether Hide/Show is on.
-	pub fn hide_show(&self) -> bool {
-		self.tool.get() == Tool::HideShow
+	/// Set a graph's line weight and style as one undo step.
+	pub fn set_attributes(&self, name: String, weight: u8, style: u8) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let edit = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetAttributes { name, weight, style },
+		};
+		if tab.apply_from(edit, Some(self.pane)) {
+			self.reload();
+		}
+	}
+
+	/// For tests: whether a tool (Hide/Show, Attributes, a zoom or an Analyze item) is on.
+	pub fn tool_on(&self) -> bool {
+		self.tool.get() != Tool::Pointer
 	}
 
 	/// For tests: the parametric and polar graphs that are compiled, by their first name.
@@ -2068,6 +2137,10 @@ impl GraphsView {
 		match command {
 			"entry-line" => self.show_entry(!self.entry_shown(), true),
 			"function" => self.show_entry(true, true),
+			"attributes" => {
+				self.show_entry(false, true);
+				self.set_tool(Tool::Attributes);
+			}
 			"hide-show" => {
 				self.show_entry(false, true);
 				self.set_tool(if self.tool.get() == Tool::HideShow {

@@ -68,6 +68,32 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 	)?;
 	c.h.pump(200);
 	c.h.shot("graphs-curves.png")?;
+	// Attributes: a click on the circle where the rose is far, then medium and dotted (TI: apth 1, apst 1).
+	let pens = || -> Vec<(u8, u8)> {
+		match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+			Ok(App::Graphs(g)) => g.curves.iter().map(|c| (c.weight, c.style)).collect(),
+			_ => Vec::new(),
+		}
+	};
+	menu("attributes")?;
+	v.click_at(-1.0, 0.0);
+	let (dlg, text) = c.h.dialog("Attributes", 10)?;
+	check(text.contains("x1") && text.contains("Line weight:"), || text.clone())?;
+	for name in ["line-weight", "line-style"] {
+		crate::find_named(dlg.upcast_ref(), name)
+			.and_then(|w| w.downcast::<gtk::DropDown>().ok())
+			.ok_or_else(|| format!("no {name}"))?
+			.set_selected(1);
+	}
+	crate::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.wait("circle medium and dotted", || pens() == [(1, 1), (0, 0)])?;
+	c.h.pump(200);
+	c.h.shot("graphs-attributes.png")?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("Attributes off", || !v.tool_on())?;
 	// Hide/Show: a click on the circle where the rose is far hides it; it stays faint until Escape.
 	let shown = || -> Vec<bool> {
 		match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
@@ -76,7 +102,7 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 		}
 	};
 	menu("hide-show")?;
-	check(v.hide_show(), || "Hide/Show is on".into())?;
+	check(v.tool_on(), || "Hide/Show is on".into())?;
 	v.click_at(-1.0, 0.0);
 	c.wait("circle hidden", || shown() == [false, true])?;
 	c.h.pump(200);
@@ -87,15 +113,17 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 	c.wait("circle hidden again", || shown() == [false, true])?;
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Escape"])?;
-	c.wait("Hide/Show off", || !v.hide_show())?;
+	c.wait("Hide/Show off", || !v.tool_on())?;
 	c.h.xdotool(&["key", "ctrl+g"])?;
 	c.wait("entry line back", || v.entry_shown())?;
 	check(v.prompt.label() == "f1(x)=", || v.prompt.label().to_string())?;
-	// Three visibility steps and the polar graph.
-	for _ in 0..4 {
+	// Three visibility steps, the attributes and the polar graph.
+	for _ in 0..5 {
 		w.activate("undo");
 	}
-	c.wait("polar undone", || stored().len() == 1 && shown() == [true])?;
+	c.wait("polar undone", || {
+		stored().len() == 1 && shown() == [true] && pens() == [(0, 0)]
+	})?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

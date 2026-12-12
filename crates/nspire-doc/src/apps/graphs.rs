@@ -91,6 +91,10 @@ pub struct ParamGraph {
 	pub colour: u32,
 	/// Whether the graph is drawn.
 	pub visible: bool,
+	/// Line weight as [`Function::weight`].
+	pub weight: u8,
+	/// Line style as [`Function::style`].
+	pub style: u8,
 	/// Where its label hangs: `[t, dx, dy]`, the parameter's value (`θ` for a polar graph) and the offset in page
 	/// units from the curve's point there.
 	pub label: Option<[f64; 3]>,
@@ -147,6 +151,10 @@ pub struct Function {
 	pub colour: u32,
 	/// Whether the graph is drawn (its box in the entry line is ticked).
 	pub visible: bool,
+	/// Line weight (`apth`): 0 thin, 1 medium, 2 thick.
+	pub weight: u8,
+	/// Line style (`apst`): 0 continuous, 1 dotted, 2 dashed.
+	pub style: u8,
 	/// Where its label hangs (`lbl_g`): `[t, dx, dy]`, its top left corner `(dx, dy)` page units (y up) from the
 	/// curve's point at `x = t`.
 	pub label: Option<[f64; 3]>,
@@ -184,6 +192,15 @@ pub enum GraphsEdit {
 		name: String,
 		/// Drawn or not.
 		visible: bool,
+	},
+	/// Actions ▸ Attributes: a graph's line weight and style (0 to 2, as [`Function`]).
+	SetAttributes {
+		/// Function name, or a parametric or polar graph's first name.
+		name: String,
+		/// 0 thin, 1 medium, 2 thick.
+		weight: u8,
+		/// 0 continuous, 1 dotted, 2 dashed.
+		style: u8,
 	},
 	/// Sets the window (Window Settings, the Zoom items, panning).
 	SetWindow(Window),
@@ -346,6 +363,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 						.and_then(|c| c.trim().parse().ok())
 						.unwrap_or(COLOURS[0].1),
 					visible: ns.text(g, "asho").is_none_or(|s| s.trim() != "0"),
+					weight: attribute(g, ns, "apth"),
+					style: attribute(g, ns, "apst"),
 				})
 				.collect()
 		})
@@ -541,6 +560,28 @@ impl Page {
 }
 
 /// The parametric and polar graphs of a construction.
+/// A line attribute (`apth`, `apst`): 0 to 2, 0 when missing.
+fn attribute(g: &Element, ns: &Ns, key: &str) -> u8 {
+	ns.text(g, key)
+		.and_then(|t| t.trim().parse().ok())
+		.filter(|v| *v <= 2)
+		.unwrap_or(0)
+}
+
+/// The graph object of function `name`, or of the parametric or polar graph whose first name it is.
+fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
+	function_ids(objs, ns, name).map(|ids| ids.0).or_else(|| {
+		objs.elements()
+			.filter(|g| ns.is(g, "graphp") || ns.is(g, "graphpol"))
+			.find(|g| {
+				ns.text(g, "preu")
+					.or_else(|| ns.text(g, "pre"))
+					.is_some_and(|n| sym::same_name(&n, name))
+			})
+			.and_then(|g| id_of(g, ns))
+	})
+}
+
 fn curves_of(objs: &Element, ns: &Ns) -> Vec<ParamGraph> {
 	objs.elements()
 		.filter_map(|g| {
@@ -570,6 +611,8 @@ fn curves_of(objs: &Element, ns: &Ns) -> Vec<ParamGraph> {
 				range: [v("tmin")?, v("tmax")?, v("step")?],
 				colour: text("alco").and_then(|c| c.trim().parse().ok()).unwrap_or(COLOURS[0].1),
 				visible: text("asho").is_none_or(|s| s.trim() != "0"),
+				weight: attribute(g, ns, "apth"),
+				style: attribute(g, ns, "apst"),
 				label,
 			})
 		})
@@ -978,20 +1021,21 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 		GraphsEdit::SetVisible { name, visible } => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let objs = objs_mut(w, ns)?;
-			// A function's graph, else a parametric or polar graph by its first name.
-			let gid = function_ids(objs, ns, &name).map(|ids| ids.0).or_else(|| {
-				objs.elements()
-					.filter(|g| ns.is(g, "graphp") || ns.is(g, "graphpol"))
-					.find(|g| {
-						ns.text(g, "preu")
-							.or_else(|| ns.text(g, "pre"))
-							.is_some_and(|n| sym::same_name(&n, &name))
-					})
-					.and_then(|g| id_of(g, ns))
-			});
-			let gid = gid.ok_or_else(|| invalid(format!("no graph {name}")))?;
+			let gid = graph_id(objs, ns, &name).ok_or_else(|| invalid(format!("no graph {name}")))?;
 			let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
 			set_text(g, ns, "asho", if visible { "1" } else { "0" });
+			Ok(())
+		}
+		GraphsEdit::SetAttributes { name, weight, style } => {
+			if weight > 2 || style > 2 {
+				return Err(invalid("no such line weight or style"));
+			}
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			let objs = objs_mut(w, ns)?;
+			let gid = graph_id(objs, ns, &name).ok_or_else(|| invalid(format!("no graph {name}")))?;
+			let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
+			set_text(g, ns, "apth", &weight.to_string());
+			set_text(g, ns, "apst", &style.to_string());
 			Ok(())
 		}
 		GraphsEdit::SetWindow(win) => {

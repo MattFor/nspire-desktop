@@ -81,6 +81,60 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 	dlg.present();
 }
 
+/// Actions ▸ Attributes for graph `name`: line weight and style, set together as one undo step.
+// ponytail: TI changes them in a picker beside the graph (round 4, d11); a dialog is simpler. Label style and the
+// fourth row are not offered.
+pub fn attributes(view: &GraphsView, parent: &gtk::Window, name: String, now: (u8, u8)) {
+	let dlg = gtk::Window::builder()
+		.title("Attributes")
+		.transient_for(parent)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
+	let row = |r: i32, label: &str, values: &[&str], at: u8| {
+		let l = gtk::Label::builder().label(label).xalign(1.0).build();
+		let d = gtk::DropDown::from_strings(values);
+		d.set_selected(u32::from(at));
+		d.set_widget_name(&label.trim_end_matches(':').to_lowercase().replace(' ', "-"));
+		d.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
+		grid.attach(&l, 0, r, 1, 1);
+		grid.attach(&d, 1, r, 1, 1);
+		d
+	};
+	let weight = row(0, "Line weight:", &["Thin", "Medium", "Thick"], now.0);
+	let style = row(1, "Line style:", &["Continuous", "Dotted", "Dashed"], now.1);
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_homogeneous(true);
+	bar.set_halign(gtk::Align::End);
+	bar.append(&ok);
+	bar.append(&cancel);
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&gtk::Label::builder().label(&name).xalign(0.0).build());
+	body.append(&grid);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.set_default_widget(Some(&ok));
+	let view = view.clone();
+	ok.connect_clicked(move |b| {
+		let pick = |d: &gtk::DropDown| u8::try_from(d.selected()).unwrap_or(0).min(2);
+		let set = (pick(&weight), pick(&style));
+		if set != now {
+			view.set_attributes(name.clone(), set.0, set.1);
+		}
+		super::dialogs::close_window(b);
+	});
+	cancel.connect_clicked(super::dialogs::close_window);
+	super::dialogs::add_escape(&dlg);
+	dlg.present();
+}
+
 /// Trace ▸ Trace Step...: `Automatic` or a positive step in x, as in TI.
 // ponytail: TI's field has a drop-down that offers Automatic; here it is typed (or the field left empty).
 pub fn trace_step(view: &GraphsView, parent: &gtk::Window) {

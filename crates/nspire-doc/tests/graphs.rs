@@ -234,6 +234,32 @@ fn trace_step_is_saved_as_ti_writes_it() {
 	assert_eq!(graphs(&doc).trace_step, TraceStep::Decimal);
 }
 
+/// Actions ▸ Attributes as TI 6.3 wrote medium and dotted for `f1` (round 4, `d-attr`).
+#[test]
+fn attributes_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "sin(x)");
+	let set = |doc: &mut Document, weight, style| {
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::SetAttributes {
+				name: "f1".into(),
+				weight,
+				style,
+			},
+		})
+	};
+	assert!(set(&mut doc, 3, 0).is_err(), "three weights");
+	set(&mut doc, 1, 1).expect("set");
+	assert!(problem_xml(&doc).contains("<gg:apst>1</gg:apst><gg:apth>1</gg:apth>"));
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let f = &graphs(&back).functions[0];
+	assert_eq!((f.weight, f.style), (1, 1));
+	doc.undo().expect("undone");
+	let f = &graphs(&doc).functions[0];
+	assert_eq!((f.weight, f.style), (0, 0));
+}
+
 #[test]
 fn entry_line_is_set_outside_the_undo_journal() {
 	let mut doc = Document::new(NewApp::Graphs);
