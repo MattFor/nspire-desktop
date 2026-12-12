@@ -779,6 +779,14 @@ impl DocTab {
 				Change::Pane(id) => {
 					rerender |= id.problem == page.problem && id.page == page.page && Some(*id) != origin;
 				}
+				// A program's text is a file: Undo of typing changes no widget.
+				Change::File(name) => {
+					rerender |= self
+						.views
+						.borrow()
+						.iter()
+						.any(|v| matches!(v, View::Python(p) if p.stale(name, origin)));
+				}
 				Change::Variables { problem, .. } => {
 					variables = true;
 					self.vars_changed.set(true);

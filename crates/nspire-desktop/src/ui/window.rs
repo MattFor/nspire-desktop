@@ -1440,6 +1440,18 @@ impl Window {
 		});
 		self.win.add_action(&snippet);
 		self.actions.borrow_mut().insert("python-menu", snippet);
+		let edit = gio::SimpleAction::new("python-edit", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		edit.connect_activate(move |_, p| {
+			if let (Some(t), Some(what)) = (
+				weak.upgrade().and_then(|w| w.current_tab()),
+				p.and_then(glib::Variant::get::<String>),
+			) {
+				python::edit(&t, &what);
+			}
+		});
+		self.win.add_action(&edit);
+		self.actions.borrow_mut().insert("python-edit", edit);
 		self.add_action("show-tools", |w| w.show_toolbox("tools"));
 		self.add_action("show-sorter", |w| w.show_toolbox("sorter"));
 		self.add_action("show-keypad", |w| w.show_toolbox("keypad"));
@@ -2769,6 +2781,10 @@ impl Window {
 			("python-rerun", editable && is(nspire_doc::AppKind::PythonShell)),
 			("python-clear-history", editable && is(nspire_doc::AppKind::PythonShell)),
 			("python-var", editable && is(nspire_doc::AppKind::PythonShell)),
+			(
+				"python-edit",
+				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
+			),
 			(
 				"python-menu",
 				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),

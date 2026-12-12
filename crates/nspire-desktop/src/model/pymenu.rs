@@ -33,9 +33,9 @@ pub const EDITOR: &[Item] = &[
 	Sub(
 		"Edit",
 		&[
-			Off("Indent (TAB)"),
-			Off("Dedent (Shift +TAB)"),
-			Off("Comment/Uncomment (Ctrl+T)"),
+			Action("Indent (TAB)", "python-edit::indent"),
+			Action("Dedent (Shift +TAB)", "python-edit::dedent"),
+			Action("Comment/Uncomment (Ctrl+T)", "python-edit::comment"),
 			Insert("Insert Multi-line String", "\"\"\"\r\u{E011}\r\"\"\""),
 			Separator,
 			Off("Find... (Ctrl+F)"),
@@ -44,7 +44,7 @@ pub const EDITOR: &[Item] = &[
 			Off("Go to Line... (Ctrl+G)"),
 			Off("Insert Line Above"),
 			Off("Paste Line Below"),
-			Off("Go to Next Line (Ctrl+Enter)"),
+			Action("Go to Next Line (Ctrl+Enter)", "python-edit::next-line"),
 		],
 	),
 	BUILT_INS,
@@ -77,14 +77,14 @@ pub const SHELL: &[Item] = &[
 	Sub(
 		"Edit",
 		&[
-			Off("Indent (TAB)"),
-			Off("Dedent (Shift +TAB)"),
-			Off("Comment/Uncomment (Ctrl+T)"),
+			Action("Indent (TAB)", "python-edit::indent"),
+			Action("Dedent (Shift +TAB)", "python-edit::dedent"),
+			Action("Comment/Uncomment (Ctrl+T)", "python-edit::comment"),
 			Separator,
-			Off("Beginning of Line (Ctrl+8)"),
-			Off("End of Line (Ctrl+2)"),
-			Off("Jump to Top (Ctrl+7)"),
-			Off("Jump to Bottom (Ctrl+1)"),
+			Action("Beginning of Line (Ctrl+8)", "python-edit::line-start"),
+			Action("End of Line (Ctrl+2)", "python-edit::line-end"),
+			Action("Jump to Top (Ctrl+7)", "python-edit::top"),
+			Action("Jump to Bottom (Ctrl+1)", "python-edit::bottom"),
 		],
 	),
 	BUILT_INS,
@@ -299,6 +299,27 @@ const HINTS: &[(char, &str)] = &[
 	('\u{E0B6}', "unit"),
 	('\u{E0B7}', "angle"),
 ];
+
+/// One line's change for Edit ▸ Indent (`indent`), Dedent (`dedent`) or Comment/Uncomment (`comment`) on `lines`:
+/// the character offset, how many characters go there and the text put in their place. Indent is two spaces, as
+/// in TI's snippets. A comment's `#` goes at the line's start (TI shows `#▮` on an empty line; on a line with text
+/// [inferred]); it comes off when every line with text has one. Blank lines of several take no `#`.
+pub fn line_edits(lines: &[&str], what: &str) -> Vec<Option<(usize, usize, &'static str)>> {
+	let lead = |l: &str| l.chars().take_while(|&c| c == ' ').count();
+	let commented = |l: &str| l.trim_start_matches(' ').starts_with('#');
+	let blank = |l: &str| l.trim().is_empty();
+	let uncomment = lines.iter().any(|l| !blank(l)) && lines.iter().all(|l| blank(l) || commented(l));
+	lines
+		.iter()
+		.map(|&l| match what {
+			"indent" => Some((0, 0, "  ")),
+			"dedent" => Some((0, lead(l).min(2), "")).filter(|e| e.1 > 0),
+			"comment" if uncomment => commented(l).then(|| (lead(l), 1, "")),
+			"comment" => (lines.len() == 1 || !blank(l)).then_some((0, 0, "#")),
+			_ => None,
+		})
+		.collect()
+}
 
 /// A snippet's text for a caret on a line indented by `indent`, and the selection in it (character offsets): the
 /// first empty field, else the space of `( )`, else the end (before a single trailing line break).
@@ -981,6 +1002,31 @@ const TI_DRAW: &[Item] = &[
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn indent_dedent_and_comment_lines() {
+		let apply = |lines: &[&str], what| -> Vec<String> {
+			lines
+				.iter()
+				.zip(line_edits(lines, what))
+				.map(|(l, e)| {
+					let mut c: Vec<char> = l.chars().collect();
+					if let Some((at, n, ins)) = e {
+						c.splice(at..at + n, ins.chars());
+					}
+					c.into_iter().collect()
+				})
+				.collect()
+		};
+		assert_eq!(apply(&[""], "indent"), ["  "]);
+		assert_eq!(apply(&["x=1", "  y"], "indent"), ["  x=1", "    y"]);
+		assert_eq!(apply(&["   x", " y", "z"], "dedent"), [" x", "y", "z"]);
+		assert_eq!(apply(&[""], "comment"), ["#"]);
+		assert_eq!(apply(&["x", "", "  y"], "comment"), ["#x", "", "#  y"]);
+		assert_eq!(apply(&["#x", "", "#  y"], "comment"), ["x", "", "  y"]);
+		assert_eq!(apply(&["  # a", "b"], "comment"), ["#  # a", "#b"]);
+		assert_eq!(apply(&["  # a"], "comment"), ["   a"]);
+	}
 
 	/// What a snippet leaves in an empty program, the selection shown as 12.11 writes it: `▮` for the caret or the
 	/// selected field, `⏎` for a line break.

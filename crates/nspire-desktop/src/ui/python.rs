@@ -89,6 +89,8 @@ pub struct PythonState {
 	drawing: Cell<bool>,
 	/// The program Run last ran, for Rerun Last Program.
 	last: RefCell<Option<String>>,
+	/// The caret of a Python editor whose page is drawn again (Undo), for the new view.
+	caret: Cell<Option<(PaneId, i32)>>,
 	/// The Shell's global names after the last command, for Variables ▸ Vars: All.
 	globals: RefCell<Vec<String>>,
 	/// The global names when the last program run ended, for Variables ▸ Vars: Last Run Program.
@@ -389,6 +391,43 @@ pub fn insert_snippet(tab: &DocTab, template: &str) {
 		v.insert_snippet(template);
 	} else if let Some(s) = tab.shell_view() {
 		s.insert_snippet(tab, template);
+	}
+}
+
+/// Edit ▸ Indent, Dedent, Comment/Uncomment and Go to Next Line in the Python editor; Indent, Dedent,
+/// Comment/Uncomment, Beginning and End of Line, Jump to Top and Bottom in the Shell (`model::pymenu`). `false` when
+/// the view has no such item.
+pub fn edit(tab: &DocTab, what: &str) -> bool {
+	if let Some(v) = tab.python_view() {
+		v.edit(what)
+	} else if let Some(s) = tab.shell_view() {
+		s.edit(what)
+	} else {
+		false
+	}
+}
+
+/// The Edit item of a key [TI labels]: Tab, Shift+Tab, Ctrl+T, Ctrl+Enter, Ctrl+8, Ctrl+2, Ctrl+7, Ctrl+1.
+fn edit_key(key: gdk::Key, state: gdk::ModifierType) -> Option<&'static str> {
+	use gdk::{Key as K, ModifierType as M};
+	if state.intersects(M::ALT_MASK | M::SUPER_MASK) {
+		return None;
+	}
+	let ctrl = state.contains(M::CONTROL_MASK);
+	match key {
+		K::ISO_Left_Tab if !ctrl => Some("dedent"),
+		K::Tab | K::KP_Tab if !ctrl => Some(if state.contains(M::SHIFT_MASK) {
+			"dedent"
+		} else {
+			"indent"
+		}),
+		K::t | K::T if ctrl => Some("comment"),
+		K::Return | K::KP_Enter if ctrl => Some("next-line"),
+		K::_8 | K::KP_8 if ctrl => Some("line-start"),
+		K::_2 | K::KP_2 if ctrl => Some("line-end"),
+		K::_7 | K::KP_7 if ctrl => Some("top"),
+		K::_1 | K::KP_1 if ctrl => Some("bottom"),
+		_ => None,
 	}
 }
 
@@ -996,7 +1035,22 @@ impl EditorView {
 		insert_program(&view, &mut buffer.start_iter(), py.source.as_deref().unwrap_or(""));
 		buffer.set_enable_undo(false);
 		colour(&buffer);
-		buffer.place_cursor(&buffer.start_iter());
+		// Drawn again (Undo): the caret stays where it was.
+		let caret = tab
+			.python
+			.caret
+			.take()
+			.filter(|&(p, _)| p == pane)
+			.map_or(0, |(_, c)| c);
+		buffer.place_cursor(&buffer.iter_at_offset(caret));
+		if caret > 0 {
+			let v = view.downgrade();
+			glib::idle_add_local_once(move || {
+				if let Some(v) = v.upgrade() {
+					v.scroll_mark_onscreen(&v.buffer().get_insert());
+				}
+			});
+		}
 		view.set_editable(!tab.is_read_only());
 		view.add_css_class("python-editor");
 		let header = gtk::Label::builder().label(&py.name).xalign(0.0).build();
@@ -1029,7 +1083,78 @@ impl EditorView {
 			}
 		});
 		v.view.add_controller(focus);
+		// Before the text view, which would put a tab character in.
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(move |_, key, _, state| {
+			match (weak.upgrade().map(EditorView), edit_key(key, state)) {
+				(Some(v), Some(what)) if v.edit(what) => glib::Propagation::Stop,
+				_ => glib::Propagation::Proceed,
+			}
+		});
+		v.view.add_controller(keys);
 		v
+	}
+
+	/// Edit ▸ Indent, Dedent and Comment/Uncomment on the lines of the selection, else the caret's line; Go to Next
+	/// Line: a new line under the caret's, at its indent. One undo step each.
+	pub fn edit(&self, what: &str) -> bool {
+		if !self.view.is_editable() {
+			return false;
+		}
+		// Typing before it is a step of its own.
+		self.flush();
+		let b = &self.buffer;
+		let caret = b.iter_at_mark(&b.get_insert());
+		let (start, end) = b.selection_bounds().unwrap_or((caret, caret));
+		let line = |n: i32| {
+			let s = b.iter_at_line(n)?;
+			let mut e = s;
+			if !e.ends_line() {
+				e.forward_to_line_end();
+			}
+			Some(b.slice(&s, &e, true).to_string())
+		};
+		if what == "next-line" {
+			let indent: String = line(caret.line())
+				.unwrap_or_default()
+				.chars()
+				.take_while(|&c| c == ' ')
+				.collect();
+			let mut at = caret;
+			if !at.ends_line() {
+				at.forward_to_line_end();
+			}
+			b.insert(&mut at, &format!("\n{indent}"));
+			b.place_cursor(&at);
+		} else {
+			let first = start.line();
+			let last = if end.line() > first && end.starts_line() {
+				end.line() - 1
+			} else {
+				end.line()
+			};
+			let lines: Vec<String> = (first..=last).filter_map(line).collect();
+			let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+			let edits = crate::model::pymenu::line_edits(&lines, what);
+			if edits.iter().all(Option::is_none) {
+				return matches!(what, "indent" | "dedent" | "comment");
+			}
+			for (n, e) in (first..).zip(edits) {
+				let Some((at, gone, put)) = e else { continue };
+				let Some(mut a) = b.iter_at_line_offset(n, i32::try_from(at).unwrap_or(0)) else {
+					continue;
+				};
+				let mut z = a;
+				z.forward_chars(i32::try_from(gone).unwrap_or(0));
+				b.delete(&mut a, &mut z);
+				b.insert(&mut a, put);
+			}
+		}
+		self.view.grab_focus();
+		self.flush();
+		true
 	}
 
 	fn schedule_flush(&self) {
@@ -1057,9 +1182,20 @@ impl EditorView {
 		out
 	}
 
-	/// The page is re-rendered: this view never stores again.
+	/// Whether a change of the document's `file` that this view did not make (`origin`) leaves it out of date.
+	pub fn stale(&self, file: &str, origin: Option<PaneId>) -> bool {
+		self.name == file && origin != Some(self.pane)
+	}
+
+	/// The page is re-rendered: this view never stores again; a new view of its pane takes its caret.
 	pub fn detach(&self) {
 		self.detached.set(true);
+		if let Some(tab) = self.tab.upgrade() {
+			let b = &self.buffer;
+			tab.python
+				.caret
+				.set(Some((self.pane, b.iter_at_mark(&b.get_insert()).offset())));
+		}
 		if let Some(t) = self.timer.borrow_mut().take() {
 			t.remove();
 		}
@@ -1542,7 +1678,7 @@ impl ShellView {
 		// Capture phase: the entry's text field would take the keys a running program reads.
 		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-		let (weak, entry) = (tab.downgrade(), v.entry.downgrade());
+		let (weak, entry, shell) = (tab.downgrade(), v.entry.downgrade(), Rc::downgrade(&v.0));
 		keys.connect_key_pressed(move |_, key, _, state| {
 			let (Some(tab), Some(entry)) = (weak.upgrade(), entry.upgrade()) else {
 				return glib::Propagation::Proceed;
@@ -1560,7 +1696,12 @@ impl ShellView {
 			let line = match key {
 				gdk::Key::Up | gdk::Key::KP_Up => tab.python.inputs.borrow_mut().older().map(str::to_owned),
 				gdk::Key::Down | gdk::Key::KP_Down => Some(tab.python.inputs.borrow_mut().newer().to_owned()),
-				_ => return glib::Propagation::Proceed,
+				_ => {
+					return match (shell.upgrade().map(ShellView), edit_key(key, state)) {
+						(Some(s), Some(what)) if s.edit(what) => glib::Propagation::Stop,
+						_ => glib::Propagation::Proceed,
+					};
+				}
 			};
 			if let Some(line) = line {
 				entry.set_text(&line);
@@ -1666,6 +1807,41 @@ impl ShellView {
 		if a == z {
 			self.entry.set_position(n(a));
 		}
+	}
+
+	/// Edit ▸ Indent, Dedent and Comment/Uncomment on the input line; Beginning and End of Line; Jump to Top and
+	/// Bottom of the transcript. `false` for an item the Shell does not have.
+	pub fn edit(&self, what: &str) -> bool {
+		let e = &self.entry;
+		match what {
+			"line-start" | "line-end" => {
+				e.grab_focus_without_selecting();
+				e.set_position(if what == "line-start" { 0 } else { -1 });
+			}
+			"top" => self.scroll.vadjustment().set_value(0.0),
+			"bottom" => self.scroll_to_end(),
+			"indent" | "dedent" | "comment" => {
+				if !e.is_editable() {
+					return false;
+				}
+				let text = e.text();
+				if let Some(Some((at, gone, put))) = crate::model::pymenu::line_edits(&[&text], what).pop() {
+					let caret = e.position();
+					let (at, gone) = (i32::try_from(at).unwrap_or(0), i32::try_from(gone).unwrap_or(0));
+					e.delete_text(at, at + gone);
+					let mut end = at;
+					e.insert_text(put, &mut end);
+					e.grab_focus_without_selecting();
+					e.set_position(if caret >= at + gone {
+						caret - gone + (end - at)
+					} else {
+						end
+					});
+				}
+			}
+			_ => return false,
+		}
+		true
 	}
 
 	/// Give the keyboard to the input line, or to the drawing screen while it shows.
