@@ -36,6 +36,8 @@ pub enum Tool {
 	Pointer,
 	/// Actions ▸ Hide/Show: a click hides or shows an object; hidden objects show faint while it is on.
 	HideShow,
+	/// Actions ▸ Text: a click, then the typed text and Return.
+	Text,
 	/// Points & Lines ▸ Point.
 	Point,
 	/// Points & Lines ▸ Segment.
@@ -518,7 +520,9 @@ impl GeometryView {
 			put(text, p, true);
 		}
 		if let Some((at, text)) = self.typing.borrow().as_ref() {
-			put(&format!("{text}|"), *at + Pt::new(0.0, 0.5), false);
+			// A typed value shows half a unit above the click, a text at it.
+			let lift = if self.tool.get() == Tool::Text { 0.0 } else { 0.5 };
+			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false);
 		}
 		for o in page
 			.objects
@@ -536,13 +540,15 @@ impl GeometryView {
 			if naming.as_ref().is_some_and(|(id, _)| o.parents == [*id]) {
 				continue;
 			}
-			// Names and measurements only; the analytic window's labels belong to Graphs.
+			// Names, measurements and free texts; the analytic window's labels belong to Graphs.
 			let owner = o.parents.first().and_then(|p| self.object(page, *p));
-			if owner.is_none_or(|q| {
-				nspire_doc::apps::ANALYTIC.contains(&q.class.as_str())
-					|| q.class == "number" && q.constructor == "axisval"
-					|| q.constructor == "axistic"
-			}) {
+			let free = o.class == "text" && o.parents.is_empty();
+			if !free
+				&& owner.is_none_or(|q| {
+					nspire_doc::apps::ANALYTIC.contains(&q.class.as_str())
+						|| q.class == "number" && q.constructor == "axisval"
+						|| q.constructor == "axistic"
+				}) {
 				continue;
 			}
 			// A name hangs at its point plus its offset; other texts stay where TI put them.
@@ -668,6 +674,13 @@ impl GeometryView {
 			return;
 		}
 		let at = self.page_at(x, y);
+		if tool == Tool::Text {
+			if self.typing.borrow().is_none() {
+				*self.typing.borrow_mut() = Some((at, String::new()));
+				self.place_marks();
+			}
+			return;
+		}
 		// The second click of Circle, Line and Ray: a point it goes through (a circle), or else a radius or a
 		// direction; TI keeps no new point there.
 		let two_step = matches!(tool, Tool::Circle | Tool::Line | Tool::Ray);
@@ -1033,9 +1046,10 @@ impl GeometryView {
 					None
 				}
 				_ => {
+					let text_tool = self.tool.get() == Tool::Text;
 					if let Some(c) = key
 						.to_unicode()
-						.filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-'))
+						.filter(|c| (text_tool && !c.is_control()) || c.is_ascii_digit() || matches!(c, '.' | '-'))
 					{
 						text.push(c);
 					}
@@ -1046,7 +1060,11 @@ impl GeometryView {
 		if let Some((at, text)) = done {
 			let taken = std::mem::take(&mut *self.taken.borrow_mut());
 			let tool = self.tool.get();
-			if let (Some(kind), &[first, second], Ok(value)) = (
+			if tool == Tool::Text {
+				if !text.trim().is_empty() {
+					self.apply("Text", GeometryEdit::AddText { at: [at.x, at.y], text });
+				}
+			} else if let (Some(kind), &[first, second], Ok(value)) = (
 				tool.transform(),
 				taken.as_slice(),
 				text.replace('\u{2212}', "-").parse::<f64>(),
@@ -1118,6 +1136,7 @@ impl GeometryView {
 		let tool = match command {
 			"pointer" => Tool::Pointer,
 			"hide-show" => Tool::HideShow,
+			"text" => Tool::Text,
 			"point" => Tool::Point,
 			"segment" => Tool::Segment,
 			"line" => Tool::Line,

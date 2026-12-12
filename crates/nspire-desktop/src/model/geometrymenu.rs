@@ -16,7 +16,7 @@ pub const MENU: &[Item] = &[
 			Off("Set Conditions"),
 			Off("Delete all"),
 			Separator,
-			Off("Text"),
+			Insert("Text", "text"),
 			Off("Calculate"),
 			Off("Redefine"),
 			Off("Insert Slider"),

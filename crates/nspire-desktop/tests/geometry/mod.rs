@@ -243,6 +243,13 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		"length_pp",
 	];
 	check(numbers == ctors, || format!("{numbers:?}"))?;
+	// Actions ▸ Text: a click, the text, Return.
+	w.activate_with("geometry-menu", "text");
+	v.click_page(56.0, 58.0);
+	focus_main(c)?;
+	c.h.xdotool(&["type", "base AB"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the text", || v.mark_texts().iter().any(|m| m == "base AB"))?;
 	c.h.shot("geometry-measurement.png")?;
 	// B dragged: the length and the angle change, live and in the document.
 	w.activate_with("geometry-menu", "pointer");

@@ -837,6 +837,13 @@ pub enum GeometryEdit {
 	},
 	/// Deletes objects and everything built on them.
 	Delete(Vec<u32>),
+	/// Actions ▸ Text: one line of text with its top left corner at `at` (page units, y up), on no object.
+	AddText {
+		/// Page units, y up.
+		at: [f64; 2],
+		/// The text, without line breaks.
+		text: String,
+	},
 	/// Actions ▸ Hide/Show: hides or shows one object (`asho`); what is built on it stays as it is.
 	Show {
 		/// The object's id.
@@ -1495,6 +1502,27 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				}
 			}
 			Ok(())
+		}
+		GeometryEdit::AddText { at, text } => {
+			let at = finite(at).ok_or_else(|| invalid("a text needs a finite place"))?;
+			if text.trim().is_empty() || text.chars().any(char::is_control) {
+				return Err(invalid("a text is one line that is not empty"));
+			}
+			// Run 3: `chrs` type 2, unattached.
+			let body = format!(
+				"<{p}:text><{p}:id>{next}</{p}:id><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>0</{p}:t></{p}:text_>\
+				<{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>0</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
+				<{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho>\
+				<{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb>\
+				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:text>",
+				chrs = xml::escape(&format!("1 1 2 0 0 0 {text}\n")),
+				x = n(at.x),
+				y = n(at.y),
+				w = n(text_width(&text)),
+				h = n(LINE_H),
+				t = tail(&p),
+			);
+			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::Show { id, shown } => {
 			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;

@@ -781,6 +781,35 @@ fn star_polygons_put_corners_where_ti_does() {
 	}
 }
 
+/// Run 3: Actions ▸ Text writes a `text` on no object, `chrs` type 2, unattached; it reads back where it was put.
+#[test]
+fn texts_are_tis_free_texts() {
+	let (mut doc, _) = triangle();
+	let id = edit(
+		&mut doc,
+		GeometryEdit::AddText {
+			at: [50.0, 40.0],
+			text: "a < b".into(),
+		},
+	);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	let want = format!(
+		"<gg:text><gg:id>{id}</gg:id><gg:text_><gg:dx>0</gg:dx><gg:dy>0</gg:dy><gg:t>0</gg:t></gg:text_>\
+		<gg:chrs>1 1 2 0 0 0 a &lt; b\n</gg:chrs><gg:deta>1</gg:deta><gg:atta>0</gg:atta><gg:x>50</gg:x><gg:y>40</gg:y>"
+	);
+	assert!(xml.contains(&want), "{want}\n{xml}");
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let g = page(&back);
+	let o = g.objects.iter().find(|o| o.id == id).expect("the text");
+	assert_eq!((o.text.as_deref(), o.at), (Some("a < b"), Some([50.0, 40.0])));
+	let before = doc.save().expect("saves");
+	for (at, text) in [([50.0, 40.0], ""), ([50.0, 40.0], "a\nb"), ([f64::NAN, 40.0], "a")] {
+		let bad = GeometryEdit::AddText { at, text: text.into() };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+	}
+	assert_eq!(doc.save().expect("saves"), before);
+}
+
 /// Run 5: Hide/Show sets the object's `asho`; what is built on a hidden object stays drawn and follows it.
 #[test]
 fn hide_show_sets_asho_and_keeps_what_hangs_on_it() {
