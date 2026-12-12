@@ -842,8 +842,38 @@ fn long_strings_reach_the_engine_quickly() {
 	let mut cas = GiacCas::new();
 	let big = "ab".repeat(1 << 18);
 	let start = Instant::now();
-	cas.define("s", Definition::Value(MathNode::Str(big)), &s).expect("defines");
+	cas.define("s", Definition::Value(MathNode::Str(big)), &s)
+		.expect("defines");
 	session_step(&mut cas, &s, "dim(s)", "524288");
 	session_step(&mut cas, &s, "left(s,3)", "\"aba\"");
+	// part() is the engine's: the string goes there and comes back.
+	cas.evaluate(&parse("part(s)").expect("parses"), &s).expect("part");
 	assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+}
+
+/// Defect row 56: a program that doubles a string 31 times ends in Low Memory at once with the engine too (each
+/// store sent the string to Giac and back: Break after about 43 s).
+#[test]
+fn long_values_wait_for_the_engine() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::new();
+	session_step(&mut cas, &s, "\"ab\"→t", "\"ab\"");
+	let start = Instant::now();
+	for _ in 0..20 {
+		cas.evaluate(&parse("t&t→t").expect("parses"), &s).expect("doubles");
+	}
+	assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+	session_step(&mut cas, &s, "dim(t)", "2097152");
+	// The engine gets the long values before it evaluates (a list of 49152 numbers): stale ones gave x=4/3.
+	session_step(&mut cas, &s, "seq(k,k,1,3)→l", "{1,2,3}");
+	for _ in 0..14 {
+		cas.evaluate(&parse("augment(l,l)→l").expect("parses"), &s)
+			.expect("augments");
+	}
+	session_step(&mut cas, &s, "factor(x^2-l[4])", "(x-1)*(x+1)");
+	session_step(&mut cas, &s, "expand((x+l[2])^2)", "x^2+4*x+4");
+	session_step(&mut cas, &s, "solve(x*dim(l)=dim(t),x)", "x=128/3");
 }

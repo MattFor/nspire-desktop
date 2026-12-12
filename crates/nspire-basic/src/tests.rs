@@ -323,8 +323,10 @@ fn symbolic_with_giac() {
 		&mut c,
 		"Define sv(a)=Prgm\nLocal x,y\nx:=5\ny:=6\nDisp solve(x+y=a and x-y=0,x,y)\nEndPrgm",
 	);
-	// ponytail: TI says "Argument must be a variable name"; the engine's message is calc's (status note).
-	assert!(enter(&mut c, &mut io, "sv(4)").starts_with("Error: "));
+	assert_eq!(
+		enter(&mut c, &mut io, "sv(4)"),
+		"Error: Argument must be a variable name."
+	);
 	// An unassigned local stays a name.
 	define(&mut c, "Define su()=Func\nLocal x\nReturn solve(x+1=0,x)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut io, "su()"), "x=\u{2212}1");
@@ -414,7 +416,7 @@ fn values_end_in_low_memory() {
 
 #[test]
 fn break_stops_an_engine_step_at_once() {
-	// Defect row 27: Break must not wait for a long engine step (a doubled string takes seconds a step in Giac).
+	// Defect row 27: Break must not wait for a long engine step (a double integral takes seconds in Giac).
 	if nspire_cas::locate_giac().is_none() {
 		eprintln!("skipped: giac not installed");
 		return;
@@ -422,7 +424,7 @@ fn break_stops_an_engine_step_at_once() {
 	let mut c = GiacCas::new();
 	define(
 		&mut c,
-		"Define dbl()=Prgm\ns:=\"ab\"\nFor i,1,31\ns:=s&s\nEndFor\nEndPrgm",
+		"Define dbl()=Prgm\nLoop\nDisp nInt(nInt(@e^(-x*y)/√(x^2-y^2),y,-x,x),x,0,1)\nEndLoop\nEndPrgm",
 	);
 	// As the desktop's Break: its own flag, checked between statements, and the engine's.
 	let (brk, stop) = (

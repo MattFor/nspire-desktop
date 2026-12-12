@@ -29,6 +29,9 @@ use std::time::Duration;
 /// Default time limit for one engine evaluation.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Definition code longer than this goes to the engine only when an evaluation needs it.
+const LONG_VALUE: usize = 64 * 1024;
+
 /// TI-Nspire CAS semantics on top of a Giac child process. One instance per problem.
 pub struct GiacCas {
 	program: Option<PathBuf>,
@@ -37,6 +40,9 @@ pub struct GiacCas {
 	vars: Vec<(String, Definition)>,
 	/// Mode last sent to the current process: (angle_radian, complex_mode, approx_mode).
 	sent_mode: Option<(u8, u8, u8)>,
+	/// Long values not yet in the engine, by lowercase name, with their definition code: sent before the next
+	/// engine evaluation, so a program that doubles a string does not send it at each store.
+	unsent: Vec<(String, String)>,
 	ans: Option<MathNode>,
 	/// Locked variable names (`Lock`), lowercase.
 	locked: Vec<String>,
@@ -80,6 +86,7 @@ impl GiacCas {
 			process: None,
 			vars: Vec::new(),
 			sent_mode: None,
+			unsent: Vec::new(),
 			ans: None,
 			locked: Vec::new(),
 			spelling: std::collections::HashMap::new(),
@@ -136,10 +143,26 @@ impl GiacCas {
 		let settings = DisplaySettings::default();
 		let defs: Vec<(String, Definition)> = self.vars.clone();
 		for (name, def) in defs {
+			if self.unsent.iter().any(|(k, _)| *k == name) {
+				continue;
+			}
 			if let Some(code) = giac_definition(&name, &def, &settings) {
 				// A definition Giac rejects stays ours only (TI may accept forms Giac cannot represent).
 				let _ = self.raw(&code);
 			}
+		}
+		Ok(())
+	}
+
+	/// Define the long values a store put off.
+	fn send_unsent(&mut self) -> Result<(), CasError> {
+		while let Some((_, code)) = self.unsent.first().cloned() {
+			match self.raw(&format!("size([{code}])")) {
+				Ok(_) | Err(CasError::Unsupported(_)) => {}
+				Err(CasError::Ti(e)) if e.code != 180 => {}
+				Err(e) => return Err(e),
+			}
+			self.unsent.remove(0);
 		}
 		Ok(())
 	}
@@ -173,6 +196,7 @@ impl GiacCas {
 			self.raw(&format!("md__({},{},{})", mode.0, mode.1, mode.2))?;
 			self.sent_mode = Some(mode);
 		}
+		self.send_unsent()?;
 		let reply = self.raw(code);
 		// A request that failed half way may leave the mode switched (ag__ works in radians): send it again.
 		if reply.is_err() {
@@ -433,6 +457,10 @@ impl GiacCas {
 	fn symbolic(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		if let Some(Definition::Program { .. }) = called_program(n, &self.vars) {
 			return Err(CasError::ti(580));
+		}
+		// Before a variable is taken free (d(), solve()) and put back.
+		if s.cas != CasMode::Off {
+			self.send_unsent()?;
 		}
 		if let MathNode::Binary {
 			op: BinaryOp::With,
@@ -1693,12 +1721,23 @@ impl Cas for GiacCas {
 		if self.locked.contains(&key) {
 			return Err(CasError::Ti(LOCKED));
 		}
+		self.unsent.retain(|(k, _)| *k != key);
 		if let Some(code) = giac_definition(&key, &definition, settings)
 			&& self.program.is_some()
 			&& settings.cas != CasMode::Off
 		{
-			// Mirror into the engine; a value Giac cannot represent stays ours only. Break is the user's.
-			match self.raw(&code) {
+			if code.len() > LONG_VALUE {
+				self.unsent.push((key.clone(), code));
+				self.spelling.insert(key.clone(), name.to_owned());
+				match self.vars.iter_mut().find(|(k, _)| *k == key) {
+					Some(slot) => slot.1 = definition,
+					None => self.vars.push((key, definition)),
+				}
+				return Ok(());
+			}
+			// Mirror into the engine; a value Giac cannot represent stays ours only. Break is the user's. The
+			// reply is one number: the value itself came back coded (seconds for a long string in a program).
+			match self.raw(&format!("size([{code}])")) {
 				Ok(_) | Err(CasError::Unsupported(_)) => {}
 				Err(CasError::Ti(e)) if e.code != 180 => {}
 				Err(e) => return Err(e),
@@ -1721,6 +1760,7 @@ impl Cas for GiacCas {
 		}
 		let before = self.vars.len();
 		self.vars.retain(|(k, _)| *k != key);
+		self.unsent.retain(|(k, _)| *k != key);
 		self.spelling.remove(&key);
 		if self.process.is_some() {
 			self.raw(&format!("purge({})", mangle(&key)))?;
@@ -1748,6 +1788,7 @@ impl Cas for GiacCas {
 		self.ans = None;
 		self.process = None;
 		self.sent_mode = None;
+		self.unsent.clear();
 	}
 }
 
@@ -2461,17 +2502,23 @@ fn string_for_variable(n: &MathNode) -> bool {
 			_ if lower == nspire_math::DERIVATIVE => 1,
 			_ => return,
 		};
-		found |= args.iter().skip(1).take(vars).any(not_a_name);
+		// A number too in the solvers; TI leaves d(9,3) as it is (program session S3).
+		let solver = matches!(
+			lower.as_str(),
+			"solve" | "csolve" | "zeros" | "czeros" | "nsolve" | "linsolve"
+		);
+		found |= args.iter().skip(1).take(vars).any(|a| not_a_name(a, solver));
 	});
 	found
 }
 
-/// A string or a number where a variable belongs (`solve(x=1,2)`, `solve({x+y=2},{1,2})`).
-fn not_a_name(a: &MathNode) -> bool {
+/// A string, or with `numbers` a number, where a variable belongs (`solve(x=1,2)`, `solve({x+y=2},{1,2})`).
+fn not_a_name(a: &MathNode, numbers: bool) -> bool {
 	match a {
-		MathNode::Str(_) | MathNode::Number(_) => true,
-		MathNode::Prefix { op: PrefixOp::Neg, arg } => matches!(arg.as_ref(), MathNode::Number(_)),
-		MathNode::List(items) => items.iter().any(not_a_name),
+		MathNode::Str(_) => true,
+		MathNode::Number(_) => numbers,
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => numbers && matches!(arg.as_ref(), MathNode::Number(_)),
+		MathNode::List(items) => items.iter().any(|i| not_a_name(i, numbers)),
 		_ => false,
 	}
 }
