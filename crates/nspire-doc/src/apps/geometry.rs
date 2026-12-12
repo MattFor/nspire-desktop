@@ -446,18 +446,39 @@ struct Measured {
 	kind: Measure,
 	value: f64,
 	text: String,
-	parents: Vec<Shape>,
+	/// TI ids of the objects measured.
+	parents: Vec<u32>,
+}
+
+/// Corners read for measurements and their texts at most: a foreign file can measure one huge polygon many times.
+const WORK: usize = 4_000_000;
+
+/// What measuring a shape costs: its corners.
+fn corners(s: &Shape) -> usize {
+	match s {
+		Shape::Polygon(v) => v.len(),
+		_ => 1,
+	}
+}
+
+/// Takes `cost` from `budget`; false once it is spent.
+fn pay(budget: &mut usize, cost: usize) -> bool {
+	budget.checked_sub(cost).map(|left| *budget = left).is_some()
+}
+
+fn by_ti<'s>(shapes: &'s [Option<Shape>], ti: &[u32]) -> HashMap<u32, &'s Shape> {
+	ti.iter()
+		.zip(shapes)
+		.filter_map(|(t, s)| Some((*t, s.as_ref()?)))
+		.collect()
 }
 
 impl Geometry {
 	/// Every measurement whose objects are drawn, by the number's id. Only one whose stored text this code writes
 	/// again from its stored value is live: another precision or angle unit stays as TI saved it.
 	fn measured(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, Measured> {
-		let by_ti: HashMap<u32, &Shape> = ti
-			.iter()
-			.zip(shapes)
-			.filter_map(|(t, s)| Some((*t, s.as_ref()?)))
-			.collect();
+		let by_ti = by_ti(shapes, ti);
+		let mut budget = WORK;
 		let shown: HashMap<u32, &str> = self
 			.objects
 			.iter()
@@ -485,6 +506,9 @@ impl Geometry {
 			else {
 				continue;
 			};
+			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
+				break;
+			}
 			if let Some(value) = kind.value(&parents, self.scale) {
 				out.insert(
 					o.id,
@@ -492,7 +516,7 @@ impl Geometry {
 						kind,
 						value,
 						text: kind.text(value, &self.unit),
-						parents: parents.into_iter().cloned().collect(),
+						parents: o.parents.clone(),
 					},
 				);
 			}
@@ -504,17 +528,24 @@ impl Geometry {
 	/// id, as [`Geometry::figure`] numbers them).
 	pub fn texts(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, (String, Pt)> {
 		let measured = self.measured(shapes, ti);
-		self.objects
-			.iter()
-			.filter(|o| o.constructor == "text_")
-			.filter_map(|o| {
-				let m = measured.get(o.parents.first()?)?;
-				let parents: Vec<&Shape> = m.parents.iter().collect();
-				let at = m.kind.anchor(&parents, o.param("t").unwrap_or(0.0))?;
-				let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
-				Some((o.id, (m.text.clone(), at + d)))
-			})
-			.collect()
+		let by_ti = by_ti(shapes, ti);
+		let mut budget = WORK;
+		let mut out = HashMap::new();
+		for o in self.objects.iter().filter(|o| o.constructor == "text_") {
+			let Some(m) = o.parents.first().and_then(|p| measured.get(p)) else {
+				continue;
+			};
+			let parents: Vec<&Shape> = m.parents.iter().filter_map(|p| by_ti.get(p).copied()).collect();
+			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
+				break;
+			}
+			let Some(at) = m.kind.anchor(&parents, o.param("t").unwrap_or(0.0)) else {
+				continue;
+			};
+			let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
+			out.insert(o.id, (m.text.clone(), at + d));
+		}
+		out
 	}
 }
 

@@ -585,6 +585,10 @@ impl GeometryView {
 			if naming.as_ref().is_some_and(|(id, _)| o.parents == [*id]) {
 				continue;
 			}
+			// A name goes with its hidden point.
+			if o.constructor == "lbl_p" && o.parents.first().is_some_and(|&p| !self.shown(p)) {
+				continue;
+			}
 			// Names, measurements and free texts; the analytic window's labels belong to Graphs.
 			let owner = o.parents.first().and_then(|p| self.object(page, *p));
 			let free = o.class == "text" && o.parents.is_empty();
@@ -649,7 +653,8 @@ impl GeometryView {
 			})
 	}
 
-	/// The shown object nearest widget pixel `(x, y)` that a tool step can take.
+	/// The shown object nearest widget pixel `(x, y)` that a tool step can take; a point near enough wins over a
+	/// line through it, as in [`Self::hit`].
 	fn hit_fitting(&self, x: f64, y: f64, want: Takes) -> Option<u32> {
 		let at = self.page_at(x, y);
 		let shapes = self.figure.borrow().shapes();
@@ -661,10 +666,10 @@ impl GeometryView {
 			.enumerate()
 			.filter_map(|(i, s)| Some((ti[i], s.as_ref()?)))
 			.filter(|(t, _)| self.object(page, *t).is_some_and(|o| o.shown && want.fits(&o.class)))
-			.map(|(t, s)| (t, s.distance(at) * K))
-			.filter(|(_, d)| *d <= NEAR)
-			.min_by(|a, b| a.1.total_cmp(&b.1))
-			.map(|(t, _)| t)
+			.map(|(t, s)| (t, !matches!(s, Shape::Point(_)), s.distance(at) * K))
+			.filter(|(_, _, d)| *d <= NEAR)
+			.min_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)))
+			.map(|(t, _, _)| t)
 	}
 
 	fn class(&self, ti: u32) -> Option<String> {
@@ -1084,7 +1089,8 @@ impl GeometryView {
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		let plain = !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
-		if self.typing.borrow().is_some() {
+		// Ctrl and Alt keys stay the app's shortcuts while a value or text is typed.
+		if plain && self.typing.borrow().is_some() {
 			self.type_value(key);
 			return glib::Propagation::Stop;
 		}
@@ -1228,6 +1234,8 @@ impl GeometryView {
 		self.area
 			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
 		self.area.grab_focus();
+		// Hide/Show shows hidden names while it is on.
+		self.place_marks();
 		self.area.queue_draw();
 	}
 

@@ -413,7 +413,11 @@ impl Figure {
 		let ok = match &def {
 			Def::Polygon(v) => v.len() >= 3 && distinct(v.len()),
 			Def::RegularPolygon { sides, step, .. } => *sides >= 3 && (1..*sides).contains(step) && distinct(2),
-			Def::Intersection { a, b, .. } => a != b,
+			// One of them straight or round: two polygons would cross every side with every side.
+			Def::Intersection { a, b, .. } => {
+				let path = |id: Id| self.kind(id).is_some_and(|d| d.is_straight() || d.is_round());
+				a != b && (path(*a) || path(*b))
+			}
 			Def::Locus { driver, traced } => driver < traced && matches!(self.get(*driver), Some(Def::PointOn { .. })),
 			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
 			Def::RectSide { height, .. } => height.is_finite() && height.abs() > EPS && distinct(2),
@@ -463,12 +467,14 @@ impl Figure {
 	/// position (two parallel lines' crossing, a point on a removed object).
 	pub fn shapes(&self) -> Vec<Option<Shape>> {
 		let mut out: Vec<Option<Shape>> = Vec::with_capacity(self.objects.len());
-		// ponytail: a foreign file can hold many loci over long chains; past this many evaluations they stay undrawn.
-		let mut budget: usize = 4_000_000;
+		// A foreign file can make small objects into big work (many big polygons, their images, loci over them):
+		// past this many corners read and made, the rest stays undrawn.
+		let mut budget: usize = WORK;
 		for def in &self.objects {
 			let s = match def {
 				Some(Def::Locus { driver, traced }) => self.locus(*driver, *traced, &out, &mut budget),
-				d => d.as_ref().and_then(|d| evaluate(d, &out)),
+				Some(d) => charged(d, &out, &mut budget),
+				None => None,
 			};
 			out.push(s);
 		}
@@ -487,8 +493,7 @@ impl Figure {
 			Shape::Segment(..) => (0..n).map(|k| k as f64 / (n - 1) as f64).collect(),
 			_ => return None,
 		};
-		let cost = (traced + 1).checked_add(n.checked_mul(traced.checked_sub(driver)?)?)?;
-		*budget = budget.checked_sub(cost)?;
+		*budget = budget.checked_sub(traced + 1)?;
 		let mut tmp = out.get(..=traced)?.to_vec();
 		let mut pts = Vec::with_capacity(n);
 		for t in ts {
@@ -496,7 +501,13 @@ impl Figure {
 			for j in driver + 1..=traced {
 				tmp[j] = match &self.objects[j] {
 					Some(Def::Locus { .. }) | None => None,
-					Some(d) => evaluate(d, &tmp),
+					Some(d) => {
+						let s = charged(d, &tmp, budget);
+						if *budget == 0 {
+							return None;
+						}
+						s
+					}
 				};
 			}
 			if let Some(Shape::Point(p)) = tmp[traced] {
@@ -592,6 +603,38 @@ fn point(shapes: &[Option<Shape>], id: Id) -> Option<Pt> {
 		Some(Shape::Point(p)) => Some(*p),
 		_ => None,
 	}
+}
+
+/// How much work [`Figure::shapes`] does at most, in corners read and made.
+const WORK: usize = 4_000_000;
+
+/// The corners a shape holds: what reading or making it costs.
+fn size(s: &Option<Shape>) -> usize {
+	match s {
+		Some(Shape::Polygon(v)) => v.len(),
+		_ => 1,
+	}
+}
+
+/// [`evaluate`], paid from `budget` by the corners it reads and makes; nothing once the budget is spent.
+fn charged(def: &Def, s: &[Option<Shape>], budget: &mut usize) -> Option<Shape> {
+	if *budget == 0 {
+		return None;
+	}
+	let read: usize = def.parents().iter().map(|&p| s.get(p).map_or(1, size)).sum();
+	// An image of a polygon makes as many corners as it reads: paid in `read`.
+	let made = match def {
+		Def::RegularPolygon { sides, .. } => *sides as usize,
+		_ => 1,
+	};
+	match budget.checked_sub(read.saturating_add(made)) {
+		Some(left) => *budget = left,
+		None => {
+			*budget = 0;
+			return None;
+		}
+	}
+	evaluate(def, s)
 }
 
 fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {

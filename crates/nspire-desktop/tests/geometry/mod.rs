@@ -203,13 +203,18 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		("area", &[(46.0, 47.0), (50.0, 46.0)]),
 		("length", &[(46.0, 47.0), (50.0, 44.0)]),
 		("length", &[(44.0, 42.0), (44.0, 40.5)]),
-		("length", &[(40.0, 50.0), (44.0, 44.0), (36.0, 53.0)]),
+		("length", &[(40.2, 50.0), (44.0, 44.0), (36.0, 53.0)]),
 		("directed-angle", &[(48.0, 50.0), (40.0, 50.0), (44.0, 44.0)]),
 	];
 	for (tool, clicks) in steps {
 		w.activate_with("geometry-menu", tool);
 		for &(x, y) in *clicks {
-			v.click_page(x, y);
+			// The one real click: 3 px off A along AB, it takes A, not the segment or the triangle.
+			if (x, y) == (40.2, 50.0) {
+				click(c, &v, x, y)?;
+			} else {
+				v.click_page(x, y);
+			}
 		}
 	}
 	let shown = || v.mark_texts();
@@ -629,6 +634,18 @@ pub fn editor_geometry_transformations(c: &Ctx) -> Result<(), String> {
 		|| format!("{before:?} to {after:?}"),
 	)?;
 	c.h.shot("geometry-panned.png")?;
+	// Hide/Show: a hidden point's name goes with it, and shows faint while the tool is on.
+	let b = point(&figure(&t.doc.borrow())?, "B").ok_or("no B")?;
+	w.activate_with("geometry-menu", "hide-show");
+	v.click_page(b[0], b[1]);
+	check(v.mark_texts().iter().any(|m| m == "B"), || {
+		format!("{:?}", v.mark_texts())
+	})?;
+	w.activate_with("geometry-menu", "pointer");
+	check(!v.mark_texts().iter().any(|m| m == "B"), || {
+		format!("{:?}", v.mark_texts())
+	})?;
+	c.h.shot("geometry-hidden-name.png")?;
 	keep_sample(&t, "geometry-transformations")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

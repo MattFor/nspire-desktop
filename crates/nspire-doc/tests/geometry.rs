@@ -1491,6 +1491,95 @@ fn hostile_crossings_stars_and_directed_marks_stay_undrawn() {
 	}));
 }
 
+/// Foreign files that make small objects into big work: many 1000-sided regular polygons, crossings of huge
+/// polygons, many measurements of one huge polygon, a locus over big polygons. Reading, drawing and the texts
+/// stay quick.
+#[test]
+fn amplifying_figures_stay_quick() {
+	let o = |id: u32, class: &str, ctor: &str, parents: Vec<u32>, params: &[(&str, &str)]| FigObject {
+		id,
+		class: class.into(),
+		constructor: ctor.into(),
+		parents,
+		params: params.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+		at: (ctor == "point_").then_some([f64::from(id % 997), f64::from(id % 991)]),
+		text: (class == "text").then(|| "1 cm".into()),
+		value: (class == "number").then_some(1.0),
+		shown: true,
+		..FigObject::default()
+	};
+	let mut objects = vec![
+		o(1, "point", "point_", vec![], &[]),
+		o(2, "point", "point_", vec![], &[]),
+	];
+	let mut id = 10;
+	let mut next = || {
+		id += 1;
+		id
+	};
+	// Two 20k-corner polygons, their crossings both ways, 20k perimeters of one.
+	let corners: Vec<u32> = (0..20_000).map(|_| next()).collect();
+	objects.extend(corners.iter().map(|&c| o(c, "point", "point_", vec![], &[])));
+	let (p1, p2) = (next(), next());
+	objects.push(o(p1, "polygon", "pol_pts", corners.clone(), &[]));
+	objects.push(o(
+		p2,
+		"polygon",
+		"pol_pts",
+		corners.iter().rev().copied().collect(),
+		&[],
+	));
+	objects.push(o(next(), "point", "point_ll", vec![p1, p2], &[]));
+	let seq = next();
+	objects.push(o(seq, "sequence", "pts_lc", vec![p1, p2], &[]));
+	objects.push(o(next(), "point", "obj_seq", vec![seq], &[("i", "0")]));
+	for _ in 0..20_000 {
+		let n = next();
+		objects.push(o(n, "number", "perim_pol", vec![p1], &[]));
+		objects.push(o(next(), "text", "text_", vec![n], &[("t", "3.5")]));
+	}
+	// 50k regular polygons of 1000 sides.
+	for _ in 0..50_000 {
+		objects.push(o(
+			next(),
+			"polygon",
+			"pol_reg",
+			vec![1, 2],
+			&[("s", "1000"), ("r", "1")],
+		));
+	}
+	// A locus whose driver comes before the big polygons.
+	let circle = next();
+	objects.insert(2, o(circle, "circle", "circle_p", vec![1], &[("r", "2")]));
+	let driver = next();
+	objects.insert(3, o(driver, "point", "pton_c", vec![circle], &[("t", "1")]));
+	let last = next();
+	objects.push(o(
+		last,
+		"polygon",
+		"pol_reg",
+		vec![driver, 2],
+		&[("s", "1000"), ("r", "1")],
+	));
+	let traced = next();
+	objects.push(o(traced, "point", "vx_pol", vec![last], &[("i", "5")]));
+	objects.push(o(next(), "polyline", "locus_pt", vec![driver, traced], &[]));
+	let g = Geometry {
+		scale: 1.0,
+		unit: "cm".into(),
+		view: None,
+		scale_bar: false,
+		objects,
+	};
+	let start = std::time::Instant::now();
+	let (fig, ti) = g.figure();
+	let shapes = fig.shapes();
+	let texts = g.texts(&shapes, &ti);
+	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+	// Some of the perimeters show, not all.
+	assert!((1..20_000).contains(&texts.len()), "{}", texts.len());
+}
+
 #[test]
 fn a_circle_is_a_centre_and_a_radius() {
 	let (mut doc, [a, ..]) = triangle();
