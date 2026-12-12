@@ -462,6 +462,10 @@ fn parametric_and_polar_are_saved_as_ti_writes_them() {
 		]
 	);
 	assert!((curves[0].range[1] - std::f64::consts::TAU).abs() < 1e-9 && curves[0].visible);
+	assert!(
+		curves.iter().all(|c| c.label == Some([0.0, 0.0, 0.0])),
+		"labels at t = 0 and θ = 0"
+	);
 	// A function named x3 makes the next parametric graph x4, y4.
 	let mut doc = back;
 	define(&mut doc, "x3", "1");

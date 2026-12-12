@@ -57,32 +57,35 @@ struct ParamCurve {
 	colour: Option<gdk::RGBA>,
 	visible: bool,
 	compiled: Vec<Option<Arc<CompiledFunction>>>,
+	/// Where the label hangs: `[t, dx, dy]` (`ParamGraph::label`).
+	anchor: Option<[f64; 3]>,
+	label: MathView,
 }
 
 impl ParamCurve {
+	/// The curve's point at `t`, once compiled.
+	fn at(&self, t: f64) -> Option<(f64, f64)> {
+		// ponytail: θ is in radians, as on a page whose Graphing Angle is Radian (TI's default).
+		let (x, y) = match self.compiled.as_slice() {
+			[Some(r)] => {
+				let r = r.eval(t);
+				(r * t.cos(), r * t.sin())
+			}
+			[Some(fx), Some(fy)] => (fx.eval(t), fy.eval(t)),
+			_ => return None,
+		};
+		(x.is_finite() && y.is_finite()).then_some((x, y))
+	}
+
 	/// The curve in graph units, 8 samples for each of TI's steps; `None` breaks the line. A document's range can
 	/// be anything: at most 4097 samples, none for NaN.
 	fn points(&self) -> Vec<Option<(f64, f64)>> {
-		let Some(fs) = self.compiled.iter().cloned().collect::<Option<Vec<_>>>() else {
+		if self.compiled.iter().any(Option::is_none) {
 			return Vec::new();
-		};
+		}
 		let [t0, t1, step] = self.range;
 		let n = ((t1 - t0) / step * 8.0).abs().clamp(8.0, 4096.0) as usize;
-		(0..=n)
-			.map(|i| {
-				let t = t0 + (t1 - t0) * i as f64 / n as f64;
-				// ponytail: θ is in radians, as on a page whose Graphing Angle is Radian (TI's default).
-				let (x, y) = match fs.as_slice() {
-					[r] => {
-						let r = r.eval(t);
-						(r * t.cos(), r * t.sin())
-					}
-					[fx, fy, ..] => (fx.eval(t), fy.eval(t)),
-					[] => return None,
-				};
-				(x.is_finite() && y.is_finite()).then_some((x, y))
-			})
-			.collect()
+		(0..=n).map(|i| self.at(t0 + (t1 - t0) * i as f64 / n as f64)).collect()
 	}
 }
 
@@ -645,6 +648,9 @@ impl GraphsView {
 			.collect();
 		*self.curves.borrow_mut() = curves;
 		let old = self.params.take();
+		for c in &old {
+			self.marks.remove(&c.label);
+		}
 		let params = graphs
 			.curves
 			.iter()
@@ -654,6 +660,25 @@ impl GraphsView {
 					.iter()
 					.map(|e| nspire_math::parse(e).ok())
 					.collect::<Option<_>>()?;
+				// TI's label: `r1(θ)=…`, or `x1(t)=…` over `y1(t)=…` in a system template.
+				let rows: Vec<String> = c
+					.names
+					.iter()
+					.zip(&bodies)
+					.map(|(n, b)| format!("{n}({})={}", c.var, nspire_math::to_linear(b)))
+					.collect();
+				let text = if rows.len() == 1 {
+					rows[0].clone()
+				} else {
+					format!("system({})", rows.join(","))
+				};
+				let label = MathView::new(nspire_math::parse(&text).ok().as_ref());
+				let rgb = COLOURS.iter().find(|k| k.1 == c.colour).map_or(c.colour, |k| k.0);
+				if rgb != 0 {
+					label.add_css_class(&format!("graph-{rgb:06x}"));
+				}
+				label.set_visible(false);
+				self.marks.put(&label, 0.0, 0.0);
 				let compiled = old
 					.iter()
 					.find(|o| o.names == c.names && o.bodies == bodies && o.var == c.var)
@@ -666,6 +691,8 @@ impl GraphsView {
 					colour: colour_of(c.colour, dark),
 					visible: c.visible,
 					compiled,
+					anchor: c.label,
+					label,
 				})
 			})
 			.collect();
@@ -1102,6 +1129,20 @@ impl GraphsView {
 				.filter(|_| c.visible)
 				.map(|(f, [t, dx, dy])| (vp.to_px(t, f.eval(t)), dx, dy))
 				.filter(|((_, py), ..)| py.is_finite());
+			c.label.set_visible(spot.is_some());
+			if let Some(((px, py), dx, dy)) = spot {
+				let (lw, lh) = size(c.label.upcast_ref());
+				let x = (px + dx * unit).clamp(0.0, (vp.width - lw).max(0.0));
+				let y = (py - dy * unit).clamp(0.0, (vp.height - lh).max(0.0));
+				self.marks.move_(&c.label, x, y);
+			}
+		}
+		for c in self.params.borrow().iter() {
+			let spot = c
+				.anchor
+				.filter(|_| c.visible)
+				.and_then(|[t, dx, dy]| Some((c.at(t)?, dx, dy)))
+				.map(|((x, y), dx, dy)| (vp.to_px(x, y), dx, dy));
 			c.label.set_visible(spot.is_some());
 			if let Some(((px, py), dx, dy)) = spot {
 				let (lw, lh) = size(c.label.upcast_ref());

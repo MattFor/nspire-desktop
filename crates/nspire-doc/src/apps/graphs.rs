@@ -68,6 +68,9 @@ pub struct ParamGraph {
 	pub colour: u32,
 	/// Whether the graph is drawn.
 	pub visible: bool,
+	/// Where its label hangs: `[t, dx, dy]`, the parameter's value (`θ` for a polar graph) and the offset in page
+	/// units from the curve's point there.
+	pub label: Option<[f64; 3]>,
 }
 
 /// What a [`Measure`] measured.
@@ -527,6 +530,12 @@ fn curves_of(objs: &Element, ns: &Ns) -> Vec<ParamGraph> {
 				return None;
 			};
 			let v = |k| ns.text(range, k).and_then(|t| parse_number(&t));
+			let label = id_of(g, ns).and_then(|gid| {
+				let l = objs.elements().find(|l| ns.is(l, "label") && parents(l, ns) == [gid])?;
+				let at = ns.child(l, "lbl_gp").or_else(|| ns.child(l, "lbl_gpol"))?;
+				let v = |k| ns.text(at, k).and_then(|t| parse_number(&t));
+				Some([v("t").or_else(|| v("thta"))?, v("dx")?, v("dy")?])
+			});
 			Some(ParamGraph {
 				names,
 				exprs,
@@ -534,6 +543,7 @@ fn curves_of(objs: &Element, ns: &Ns) -> Vec<ParamGraph> {
 				range: [v("tmin")?, v("tmax")?, v("step")?],
 				colour: text("alco").and_then(|c| c.trim().parse().ok()).unwrap_or(COLOURS[0].1),
 				visible: text("asho").is_none_or(|s| s.trim() != "0"),
+				label,
 			})
 		})
 		.collect()
