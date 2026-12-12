@@ -548,6 +548,33 @@ impl GiacCas {
 			let (lo, hi) = (bounds.first().cloned(), bounds.get(1).cloned());
 			return self.extremum(f, x, lo, hi, top.as_deref() == Some("fmax"), s);
 		}
+		if let MathNode::Call { name, args } = n
+			&& name == nspire_math::INTEGRAL
+			&& let [f, x @ MathNode::Symbol(v)] = args.as_slice()
+			&& self.find(v).is_none()
+		{
+			return self.integral_terms(f, x, v, s);
+		}
+		// A definite ∫ through erf, Si or Ei: TI gives the number, or keeps the ∫ when a name is left.
+		if let MathNode::Call { name, args } = n
+			&& name == nspire_math::INTEGRAL
+			&& let [f, x @ MathNode::Symbol(_), a, b] = args.as_slice()
+		{
+			let exact = self.symbolic(&MathNode::call("integral", args.clone()), s);
+			match &exact {
+				Ok(r) if !mentions_call(r, "erf") && !mentions_call(r, "erfc") => return exact,
+				Err(CasError::Unsupported(what)) if what.starts_with("engine result") => {}
+				Ok(_) => {}
+				Err(_) => return exact,
+			}
+			if free_names(&MathNode::List(vec![a.clone(), b.clone()])).is_empty() {
+				return self.symbolic(
+					&MathNode::call("nInt", vec![f.clone(), x.clone(), a.clone(), b.clone()]),
+					s,
+				);
+			}
+			return Ok(n.clone());
+		}
 		// solve(f≠g,x) of polynomials: x≠ each root of f=g, as TI writes it (oracle W: x≠−3 and x≠3).
 		if let (Some("solve"), MathNode::Call { name, args }) = (top.as_deref(), n)
 			&& let [
@@ -664,7 +691,7 @@ impl GiacCas {
 			let MathNode::Call { name, args } = c else { return };
 			let lower = name.to_lowercase();
 			let solved = matches!(lower.as_str(), "solve" | "zeros" | "csolve" | "czeros");
-			if name == nspire_math::INTEGRAL
+			if (name == nspire_math::INTEGRAL || name == "integral")
 				&& let [_, MathNode::Symbol(v), _, _] = args.as_slice()
 			{
 				bound.push(v.clone());
@@ -981,6 +1008,56 @@ impl GiacCas {
 			result = conditioned(result, (!cmd.starts_with('c')).then_some(&cond));
 		}
 		Ok(merge_bounds(self.number_constants(result)))
+	}
+
+	/// `∫(f,x)`. TI has no erf, Si or Ei: a term without an elementary antiderivative keeps its ∫, its constant
+	/// factors outside (oracle W: ∫(b*e^(−x^2)+a/(x^2+a^2),x) is b*∫(e^(−x^2),x)+tan⁻¹(x/a)).
+	fn integral_terms(
+		&mut self,
+		f: &MathNode,
+		x: &MathNode,
+		v: &str,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		// The engine's own name for ∫ does not come back here.
+		let whole = self.symbolic(&MathNode::call("integral", vec![f.clone(), x.clone()]), s);
+		match &whole {
+			Ok(r) if !mentions_call(r, "erf") && !mentions_call(r, "erfc") => return whole,
+			Err(CasError::Unsupported(what)) if what.starts_with("engine result") => {}
+			Ok(_) => {}
+			Err(_) => return whole,
+		}
+		let mut terms = Vec::new();
+		signed_terms(f, false, &mut terms);
+		if let [(false, MathNode::Prefix { op: PrefixOp::Neg, arg })] = terms.as_slice() {
+			return Ok(MathNode::negate(self.integral_terms(arg, x, v, s)?));
+		}
+		if let [(false, term)] = terms.as_slice() {
+			let mut factors = Vec::new();
+			flatten_op(term, BinaryOp::Mul, &mut factors);
+			let key = name_key(v);
+			let (inner, outer): (Vec<MathNode>, Vec<MathNode>) =
+				factors.into_iter().partition(|c| free_names(c).contains(&key));
+			let product = |items: Vec<MathNode>| items.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Mul, a, b));
+			let kept = MathNode::call(
+				nspire_math::INTEGRAL,
+				vec![product(inner).unwrap_or(MathNode::int(1)), x.clone()],
+			);
+			return Ok(match product(outer) {
+				Some(c) => MathNode::binary(BinaryOp::Mul, c, kept),
+				None => kept,
+			});
+		}
+		let mut sum: Option<MathNode> = None;
+		for (neg, term) in terms {
+			let part = self.symbolic(&MathNode::call(nspire_math::INTEGRAL, vec![term, x.clone()]), s)?;
+			sum = Some(match sum {
+				None if neg => MathNode::negate(part),
+				None => part,
+				Some(acc) => MathNode::binary(if neg { BinaryOp::Sub } else { BinaryOp::Add }, acc, part),
+			});
+		}
+		sum.ok_or_else(|| CasError::ti(40))
 	}
 
 	/// `v|conds` for each relation under the `and` and `or` of `v`; `true` and `false` drop out as in TI. A

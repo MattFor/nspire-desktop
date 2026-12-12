@@ -913,3 +913,20 @@ fn parameters_conditions_and_substitution_as_ti() {
 		],
 	);
 }
+
+/// TI 6.3 (oracle W): TI has no erf, Si or Ei. A term with no elementary antiderivative keeps its ∫; a definite
+/// one is a number, or stays when a name is left.
+#[test]
+fn integrals_without_elementary_antiderivative_stay() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("∫(@e^(-x^2),x)", "∫(@e^(-x^2),x)"),
+			("∫(sin(x)/x,x)", "∫(sin(x)/x,x)"),
+			("∫(b*@e^(-x^2)+a/(x^2+a^2),x)", "b*∫(@e^(-x^2),x)+tan⁻¹(x/a)"),
+			("∫(@e^(-x^2),x,0,1)", "0.746824"),
+			("∫(@e^(-x^2),x,0,a)", "∫(@e^(-x^2),x,0,a)"),
+			("∫(x^2,x)", "(x^3)/3"),
+		],
+	);
+}
