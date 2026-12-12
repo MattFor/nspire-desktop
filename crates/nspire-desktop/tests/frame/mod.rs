@@ -915,6 +915,25 @@ pub(super) fn frame_status_zoom(c: &Ctx) -> Result<(), String> {
 			state("zoom") == format!("'{zoom}'") && field.text() == format!("{zoom}%")
 		})?;
 	}
+	// The same with the keyboard: click into the field, type, Return.
+	focus_main(c)?;
+	let pt = field
+		.compute_point(&w.win, &gtk::graphene::Point::new(10.0, 5.0))
+		.ok_or("Zoom field position")?;
+	c.h.xdotool(&[
+		"mousemove",
+		&pt.x().round().to_string(),
+		&pt.y().round().to_string(),
+		"click",
+		"1",
+	])?;
+	c.wait("the Zoom field focused", || field.focus_child().is_some())?;
+	c.h.xdotool(&["key", "ctrl+a"])?;
+	c.h.xdotool(&["type", "--delay", "30", "250"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("zoom typed with keys", || {
+		state("zoom") == "'250'" && field.text() == "250%"
+	})?;
 	w.activate_with("zoom", "fit");
 	// The status bar's Settings opens the document settings on a double-click only, as TI's.
 	focus_main(c)?;
@@ -1042,6 +1061,7 @@ pub fn frame_unplug_focused_row(c: &Ctx) -> Result<(), String> {
 	if w.selected_handheld().is_none() {
 		c.connect()?;
 	}
+	w.show_toolbox("explorer");
 	c.go(p, c.handheld_root())?;
 	w.set_active(Side::Handheld);
 	p.view.grab_focus();
@@ -1056,7 +1076,34 @@ pub fn frame_unplug_focused_row(c: &Ctx) -> Result<(), String> {
 	c.wait("unplugged", || w.selected_handheld().is_none())?;
 	c.h.pump(500);
 	check(p.empty_text().is_some(), || "no text in the empty pane".into())?;
-	c.connect()
+	// Replugged, the list leaves the focus where the user put it meanwhile.
+	let other = &w.computer;
+	c.go(other, Location::Folder(Place::Computer(c.docs.clone())))?;
+	other.view.grab_focus();
+	c.connect()?;
+	c.wait("the handheld list", || !p.rows().is_empty())?;
+	c.h.pump(300);
+	let focus_in = |v: &gtk::ColumnView| v.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(v));
+	check(focus_in(&other.view), || "the replugged list took the focus".into())?;
+	// The content filter drops a focused row too.
+	let mut row = find_label(other.view.upcast_ref(), "notes.txt").ok_or("notes.txt")?;
+	while row.type_().name() != "GtkColumnViewRowWidget" {
+		row = row.parent().ok_or("no row around notes.txt")?;
+	}
+	row.grab_focus();
+	c.wait("notes.txt focused", || {
+		row.root()
+			.and_then(|r| r.focus())
+			.is_some_and(|f| f == row || f.is_ancestor(&row))
+	})?;
+	let filter =
+		|v: &str| WidgetExt::activate_action(&w.win, "win.filter", Some(&v.to_variant())).map_err(|e| e.to_string());
+	filter("ti")?;
+	c.h.pump(500);
+	filter("all")?;
+	c.wait("notes.txt back", || {
+		other.rows().iter().any(|r| r.entry.name == "notes.txt")
+	})
 }
 
 /// The entry under `w` whose tooltip is `tip`.

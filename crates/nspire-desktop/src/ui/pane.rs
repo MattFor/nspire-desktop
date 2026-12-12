@@ -562,14 +562,16 @@ impl Pane {
 	pub fn set_rows(&self, rows: Vec<Row>) {
 		let objs: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
 		// GTK 4.22 frees a focused row it drops and then reads it when the empty text takes the focus: a crash.
+		// The list was losing the focus anyway; a navigation gives it back below.
 		if let Some(root) = self.view.root()
 			&& root.focus().is_some_and(|f| f.is_ancestor(&self.view))
 		{
 			root.set_focus(None::<&gtk::Widget>);
-			self.refocus.set(true);
 		}
 		self.store.splice(0, self.store.n_items(), &objs);
-		if !objs.is_empty() && self.refocus.replace(false) {
+		// Back to the list, unless the user put the focus elsewhere meanwhile (a replugged handheld).
+		let free = |r: gtk::Root| r.focus().is_none_or(|f| f.is_ancestor(&self.root));
+		if !objs.is_empty() && self.refocus.replace(false) && self.view.root().is_some_and(free) {
 			self.view.grab_focus();
 		}
 	}
