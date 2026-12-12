@@ -380,6 +380,81 @@ fn measures_are_saved_as_ti_writes_them() {
 	);
 }
 
+/// Parametric and polar graphs as TI 6.3 wrote `x1(t)=cos(t)`, `y1(t)=sin(t)` and `r1(θ)=2*cos(3*θ)`
+/// (facts/graphs.md, round 3).
+#[test]
+fn parametric_and_polar_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "sin(x)");
+	let parse = |s: &str| nspire_math::parse(s).expect("parses");
+	for edit in [
+		GraphsEdit::AddParametric {
+			x: parse("cos(t)"),
+			y: parse("sin(t)"),
+		},
+		GraphsEdit::AddPolar(parse("2*cos(3*θ)")),
+		GraphsEdit::AddParametric {
+			x: parse("t"),
+			y: parse("t^2"),
+		},
+	] {
+		doc.apply(Edit::Graphs { pane: PANE, edit }).expect("graph added");
+	}
+	keep(&doc, "graphs-curves");
+	let xml = problem_xml(&doc);
+	for part in [
+		"<gg:expression><gg:id>25</gg:id><gg:r_expr></gg:r_expr><gg:expr>cos(t)</gg:expr><gg:prms>t</gg:prms><gg:xtpe>1</gg:xtpe>\
+		 <gg:acol>65791</gg:acol><gg:relv>cos(t)</gg:relv><gg:lbl>x1</gg:lbl><gg:stat>8208</gg:stat>",
+		"<gg:systexpression><gg:id>27</gg:id><gg:par>25 26 </gg:par><gg:r_systexpr></gg:r_systexpr><gg:lbl></gg:lbl>\
+		 <gg:stat>16</gg:stat>",
+		"<gg:graphp><gg:id>28</gg:id><gg:par>1 27 </gg:par><gg:graphp_e><gg:step>0.1308996938996</gg:step><gg:nmpt>47</gg:nmpt>\
+		 <gg:tmin>0</gg:tmin><gg:tmax>6.2831853071796</gg:tmax></gg:graphp_e><gg:expu>cos(t)</gg:expu><gg:expv>sin(t)</gg:expv>\
+		 <gg:preu>x1</gg:preu><gg:prev>y1</gg:prev><gg:pvar>t</gg:pvar><gg:alco>65791</gg:alco>",
+		"<gg:lbl_gp><gg:t>0</gg:t><gg:dx>0</gg:dx><gg:dy>0</gg:dy></gg:lbl_gp><gg:chrs>1 1 3 0 0 0 system(x1(t)=cos(t),y1(t)=sin(t))\n",
+		"<gg:expression><gg:id>30</gg:id><gg:r_expr></gg:r_expr><gg:expr>2*cos(3*θ)</gg:expr><gg:prms>θ</gg:prms>",
+		"<gg:graphpol><gg:id>31</gg:id><gg:par>1 30 </gg:par><gg:graphpol_e><gg:step>0.1308996938996</gg:step>",
+		"<gg:exp>2*cos(3*θ)</gg:exp><gg:pre>r1</gg:pre><gg:pvar>θ</gg:pvar><gg:alco>65791</gg:alco>",
+		"<gg:adsp>0</gg:adsp><gg:apcs>0</gg:apcs><gg:alps>0</gg:alps>",
+		"<gg:chrs>1 1 3 0 0 0 r1(θ)=2*cos(3*θ)\n",
+		"<gg:expu>t</gg:expu><gg:expv>t^(2)</gg:expv><gg:preu>x2</gg:preu><gg:prev>y2</gg:prev>",
+		"<gg:phs>*x1;y1**x2;y2*</gg:phs><gg:pohs>*r1*</gg:pohs>",
+		"<e t=\"6\" f=\"0\" c=\"255\"><n>r1</n><p>θ</p><v>2*cos(3*θ)</v></e>",
+		"<e t=\"6\" f=\"0\" c=\"255\"><n>x1</n><p>t</p><v>cos(t)</v></e>",
+	] {
+		assert!(xml.contains(part), "missing {part}");
+	}
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let curves = graphs(&back).curves;
+	let read: Vec<(Vec<String>, Vec<String>, String)> = curves
+		.iter()
+		.map(|c| (c.names.clone(), c.exprs.clone(), c.var.clone()))
+		.collect();
+	let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+	assert_eq!(
+		read,
+		[
+			(s(&["x1", "y1"]), s(&["cos(t)", "sin(t)"]), "t".to_string()),
+			(s(&["r1"]), s(&["2*cos(3*θ)"]), "θ".to_string()),
+			(s(&["x2", "y2"]), s(&["t", "t^(2)"]), "t".to_string()),
+		]
+	);
+	assert!((curves[0].range[1] - std::f64::consts::TAU).abs() < 1e-9 && curves[0].visible);
+	// A function named x3 makes the next parametric graph x4, y4.
+	let mut doc = back;
+	define(&mut doc, "x3", "1");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::AddParametric {
+			x: parse("t"),
+			y: parse("1"),
+		},
+	})
+	.expect("graph added");
+	assert_eq!(graphs(&doc).curves[3].names, ["x4", "y4"]);
+	assert!(doc.undo().is_some());
+	assert_eq!(graphs(&doc).curves.len(), 3);
+}
+
 #[test]
 fn page_is_added_next_to_other_applications() {
 	let mut doc = Document::new(NewApp::Calculator);

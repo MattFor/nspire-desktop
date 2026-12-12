@@ -4056,6 +4056,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
 		("editor_graphs_analyze", graphs::editor_graphs_analyze),
+		("editor_graphs_curves", graphs::editor_graphs_curves),
 		("editor_datastats", datastats::editor_datastats),
 		("editor_question", apps::editor_question),
 		("qa_hostile_documents", qa::hostile_documents),

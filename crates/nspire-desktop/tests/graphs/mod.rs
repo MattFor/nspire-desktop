@@ -1,7 +1,9 @@
 //! GUI cases for Graphs pages.
 
 mod analyze;
+mod curves;
 pub use analyze::editor_graphs_analyze;
+pub use curves::editor_graphs_curves;
 
 use gtk::prelude::*;
 use nspire_doc::apps::{App, COLOURS};

@@ -5,7 +5,7 @@
 //! on the problem's CAS thread with its variables, so Calculator definitions work; what the numeric compiler cannot
 //! do the CAS simplifies first. A drag pans, the Zoom items and Window Settings change the window, Graph Trace
 //! walks a point along a function, Analyze Graph finds zeros, extrema, intersections and inflections and measures
-//! dy/dx, integrals and bounded areas.
+//! dy/dx, integrals and bounded areas. Parametric and polar graphs are drawn and entered too.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,7 +15,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, COLOURS, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, Window, coordinate_text, point_text,
+	App, COLOURS, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, Window, coordinate_text, curve_names,
+	point_text,
 };
 use nspire_doc::{Edit, PaneId};
 use nspire_math::MathNode;
@@ -41,6 +42,32 @@ struct Curve {
 	label: MathView,
 	/// Where the label hangs: `[t, dx, dy]` from the page (`Function::label`).
 	anchor: Option<[f64; 3]>,
+}
+
+/// A parametric or polar graph as drawn.
+struct ParamCurve {
+	/// `x1` and `y1`, or `r1`.
+	names: Vec<String>,
+	/// Their bodies in `var`.
+	bodies: Vec<MathNode>,
+	/// `t` or `θ`.
+	var: String,
+	/// First and last value of `var` and TI's step.
+	range: [f64; 3],
+	colour: Option<gdk::RGBA>,
+	visible: bool,
+	compiled: Vec<Option<Arc<CompiledFunction>>>,
+}
+
+/// What the entry line defines.
+#[derive(Clone, Copy, PartialEq)]
+enum EntryKind {
+	/// `f1(x)=`.
+	Function,
+	/// `x1(t)=` over `y1(t)=`.
+	Parametric,
+	/// `r1(θ)=`.
+	Polar,
 }
 
 /// What a click on the drawing does.
@@ -114,8 +141,20 @@ pub struct Inner {
 	pub root: gtk::Overlay,
 	/// The drawing.
 	pub area: gtk::DrawingArea,
+	/// The entry line: its row, and the second row of a parametric entry.
+	entry_box: gtk::Box,
 	/// The entry line's row: box, prompt, expression.
 	pub entry_row: gtk::Box,
+	/// The second row of a parametric entry: `y1(t)=` and its expression.
+	row2: gtk::Box,
+	/// `y1(t)=`.
+	pub prompt2: gtk::Label,
+	/// The body of `y1(t)`.
+	pub entry2: MathEdit,
+	/// What the entry line defines.
+	kind: Cell<EntryKind>,
+	/// Parametric and polar graphs.
+	params: RefCell<Vec<ParamCurve>>,
 	/// Shows or hides the function in the entry line.
 	pub check: gtk::CheckButton,
 	/// `f1(x)=`.
@@ -296,15 +335,16 @@ impl Environment for Definitions {
 fn compile(
 	cas: &mut impl Cas,
 	body: &MathNode,
+	var: &str,
 	settings: &nspire_math::format::DisplaySettings,
 ) -> Option<CompiledFunction> {
 	let env = Definitions(cas.definitions());
-	match nspire_math::eval::compile(body, "x", &env, settings.angle) {
+	match nspire_math::eval::compile(body, var, &env, settings.angle) {
 		Ok(f) => Some(f),
 		Err(EvalError::NeedsCas) => {
 			let simplified = cas.evaluate(body, settings).ok()?.value;
 			let env = Definitions(cas.definitions());
-			nspire_math::eval::compile(&simplified, "x", &env, settings.angle).ok()
+			nspire_math::eval::compile(&simplified, var, &env, settings.angle).ok()
 		}
 		Err(_) => None,
 	}
@@ -327,8 +367,6 @@ impl GraphsView {
 		entry.set_editable(!tab.is_read_only());
 		entry.update_property(&[gtk::accessible::Property::Label("Entry line")]);
 		let entry_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-		entry_row.add_css_class("graphs-entry");
-		entry_row.set_valign(gtk::Align::Start);
 		for w in [
 			check.upcast_ref::<gtk::Widget>(),
 			prompt.upcast_ref(),
@@ -336,6 +374,22 @@ impl GraphsView {
 		] {
 			entry_row.append(w);
 		}
+		let prompt2 = gtk::Label::new(None);
+		let entry2 = MathEdit::new();
+		entry2.set_hexpand(true);
+		entry2.set_editable(!tab.is_read_only());
+		entry2.update_property(&[gtk::accessible::Property::Label("Entry line, second row")]);
+		let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+		// Lined up under the first row's prompt.
+		prompt2.set_margin_start(check.preferred_size().1.width() + 6);
+		row2.append(&prompt2);
+		row2.append(&entry2);
+		row2.set_visible(false);
+		let entry_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+		entry_box.add_css_class("graphs-entry");
+		entry_box.set_valign(gtk::Align::Start);
+		entry_box.append(&entry_row);
+		entry_box.append(&row2);
 		let marks = gtk::Fixed::new();
 		marks.set_can_target(false);
 		let end_labels = std::array::from_fn(|_| {
@@ -373,13 +427,19 @@ impl GraphsView {
 		let root = gtk::Overlay::new();
 		root.set_child(Some(&area));
 		root.add_overlay(&marks);
-		root.add_overlay(&entry_row);
+		root.add_overlay(&entry_box);
 		root.add_overlay(&trace_entry);
 		root.add_overlay(&ask);
 		let v = GraphsView(Rc::new(Inner {
 			root,
 			area,
+			entry_box,
 			entry_row,
+			row2,
+			prompt2,
+			entry2,
+			kind: Cell::new(EntryKind::Function),
+			params: RefCell::new(Vec::new()),
 			check,
 			prompt,
 			entry,
@@ -425,6 +485,16 @@ impl GraphsView {
 		v.entry.connect_activate(move |e| {
 			if let Some(v) = weak.upgrade() {
 				GraphsView(v).enter(&e.text());
+			}
+		});
+		let weak = Rc::downgrade(&v.0);
+		v.entry2.connect_activate(move |_| {
+			if let Some(v) = weak.upgrade().map(GraphsView) {
+				if v.entry.text().trim().is_empty() {
+					v.entry.grab_focus();
+				} else {
+					v.enter_curve();
+				}
 			}
 		});
 		let weak = Rc::downgrade(&v.0);
@@ -542,6 +612,32 @@ impl GraphsView {
 			})
 			.collect();
 		*self.curves.borrow_mut() = curves;
+		let old = self.params.take();
+		let params = graphs
+			.curves
+			.iter()
+			.filter_map(|c| {
+				let bodies: Vec<MathNode> = c
+					.exprs
+					.iter()
+					.map(|e| nspire_math::parse(e).ok())
+					.collect::<Option<_>>()?;
+				let compiled = old
+					.iter()
+					.find(|o| o.names == c.names && o.bodies == bodies && o.var == c.var)
+					.map_or_else(|| vec![None; bodies.len()], |o| o.compiled.clone());
+				Some(ParamCurve {
+					names: c.names.clone(),
+					bodies,
+					var: c.var.clone(),
+					range: c.range,
+					colour: colour_of(c.colour, dark),
+					visible: c.visible,
+					compiled,
+				})
+			})
+			.collect();
+		*self.params.borrow_mut() = params;
 		for (_, l) in self.points.take() {
 			self.marks.remove(&l);
 		}
@@ -587,6 +683,12 @@ impl GraphsView {
 			.iter()
 			.map(|c| (c.name.clone(), c.body.clone()))
 			.collect();
+		let params: Vec<(String, MathNode)> = self
+			.params
+			.borrow()
+			.iter()
+			.flat_map(|c| c.bodies.iter().map(|b| (c.var.clone(), b.clone())))
+			.collect();
 		let settings = tab.doc.borrow().display_settings();
 		let cas = tab.cas(self.pane.problem);
 		let weak = Rc::downgrade(&self.0);
@@ -601,13 +703,18 @@ impl GraphsView {
 						};
 						let _ = c.define(name, def, &settings);
 					}
-					bodies
+					let functions = bodies
 						.iter()
-						.map(|(_, b)| compile(c, b, &settings).map(Arc::new))
-						.collect::<Vec<_>>()
+						.map(|(_, b)| compile(c, b, "x", &settings).map(Arc::new))
+						.collect::<Vec<_>>();
+					let params = params
+						.iter()
+						.map(|(var, b)| compile(c, b, var, &settings).map(Arc::new))
+						.collect::<Vec<_>>();
+					(functions, params)
 				})
 				.await;
-			let (Some(v), Some(compiled)) = (weak.upgrade().map(GraphsView), compiled) else {
+			let (Some(v), Some((compiled, params))) = (weak.upgrade().map(GraphsView), compiled) else {
 				return;
 			};
 			if v.generation.get() != generation {
@@ -615,6 +722,10 @@ impl GraphsView {
 			}
 			for (c, f) in v.curves.borrow_mut().iter_mut().zip(compiled) {
 				c.compiled = f;
+			}
+			let mut params = params.into_iter();
+			for c in v.params.borrow_mut().iter_mut() {
+				c.compiled = c.bodies.iter().map(|_| params.next().flatten()).collect();
 			}
 			v.place_marks();
 			v.area.queue_draw();
@@ -759,6 +870,43 @@ impl GraphsView {
 						cr.line_to(px, py);
 					}
 				}
+			}
+			let _ = cr.stroke();
+		}
+		// Parametric and polar graphs, 8 samples for each of TI's steps; a document's range can be anything.
+		cr.set_line_width(HANDHELD);
+		for c in self.params.borrow().iter().filter(|c| c.visible) {
+			let Some(fs) = c.compiled.iter().cloned().collect::<Option<Vec<_>>>() else {
+				continue;
+			};
+			let [t0, t1, step] = c.range;
+			// NaN becomes 0 samples.
+			let n = ((t1 - t0) / step * 8.0).abs().clamp(8.0, 4096.0) as usize;
+			set(c.colour.as_ref().unwrap_or(&fg));
+			let mut pen = false;
+			for i in 0..=n {
+				let t = t0 + (t1 - t0) * i as f64 / n as f64;
+				// ponytail: θ is in radians, as on a page whose Graphing Angle is Radian (TI's default).
+				let (x, y) = match fs.as_slice() {
+					[r] => {
+						let r = r.eval(t);
+						(r * t.cos(), r * t.sin())
+					}
+					[fx, fy, ..] => (fx.eval(t), fy.eval(t)),
+					[] => break,
+				};
+				if !(x.is_finite() && y.is_finite()) {
+					pen = false;
+					continue;
+				}
+				let (px, py) = vp.to_px(x, y);
+				let (px, py) = (px.clamp(-limit, limit), py.clamp(-limit, limit));
+				if pen {
+					cr.line_to(px, py);
+				} else {
+					cr.move_to(px, py);
+				}
+				pen = true;
 			}
 			let _ = cr.stroke();
 		}
@@ -1487,6 +1635,10 @@ impl GraphsView {
 	/// Fill the entry line with the current function, or an empty one with the next free name. `keep`: a redraw
 	/// (theme, variables, window) leaves what is typed for the same function alone.
 	fn show_current(&self, keep: bool) {
+		if self.kind.get() != EntryKind::Function {
+			return self.show_curve_entry(keep);
+		}
+		self.row2.set_visible(false);
 		let curves = self.curves.borrow();
 		let (name, text, visible) = match curves.get(self.current.get()) {
 			Some(c) => (c.name.clone(), nspire_math::to_linear(&c.body), c.visible),
@@ -1506,13 +1658,105 @@ impl GraphsView {
 		}
 	}
 
+	/// A new parametric or polar graph in the entry line: `x1(t)=` over `y1(t)=`, or `r1(θ)=`.
+	fn show_curve_entry(&self, keep: bool) {
+		let polar = self.kind.get() == EntryKind::Polar;
+		let names = self.tab.upgrade().and_then(|tab| {
+			let doc = tab.doc.borrow();
+			let variables: Vec<String> = doc
+				.problems()
+				.nth(self.pane.problem)
+				.map(|p| p.variables().into_iter().map(|v| v.name).collect())
+				.unwrap_or_default();
+			match doc.pane(self.pane).and_then(|p| p.app()) {
+				Ok(App::Graphs(g)) => curve_names(&variables, &g, if polar { &["r"] } else { &["x", "y"] }),
+				_ => None,
+			}
+		});
+		let names = names.unwrap_or_default();
+		let var = if polar { "θ" } else { "t" };
+		let prompt = names.first().map_or(String::new(), |n| format!("{n}({var})="));
+		if !(keep && self.prompt.label() == prompt) {
+			self.prompt.set_label(&prompt);
+			self.entry.set_text("");
+			self.entry2.set_text("");
+		}
+		self.prompt2
+			.set_label(&names.get(1).map_or(String::new(), |n| format!("{n}(t)=")));
+		self.row2.set_visible(!polar);
+		self.check.set_sensitive(false);
+		if !self.check.is_active() {
+			self.check.set_active(true);
+		}
+	}
+
+	/// Graph Entry/Edit ▸ Parametric or Polar: the entry line with a new graph of that kind.
+	fn start_curve(&self, kind: EntryKind) {
+		self.set_tool(Tool::Pointer);
+		self.kind.set(kind);
+		self.current.set(self.curves.borrow().len());
+		self.show_current(false);
+		self.entry_box.set_visible(true);
+		if let Some(tab) = self.tab.upgrade() {
+			tab.entry_lines.borrow_mut().insert(self.pane, true);
+		}
+		self.entry.grab_focus();
+	}
+
+	/// Enter on a parametric or polar entry: add the graph, then hide the line.
+	fn enter_curve(&self) {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		let parse = |t: &str| nspire_math::parse(t).map_err(|e| format!("Syntax error: {e}"));
+		let edit = match self.kind.get() {
+			EntryKind::Parametric => parse(&self.entry.text()).and_then(|x| {
+				Ok(GraphsEdit::AddParametric {
+					x,
+					y: parse(&self.entry2.text())?,
+				})
+			}),
+			_ => parse(&self.entry.text()).map(GraphsEdit::AddPolar),
+		};
+		let edit = match edit {
+			Ok(e) => e,
+			Err(message) => {
+				if let Some(w) = tab.window() {
+					super::dialogs::show_error(w.win.upcast_ref(), message);
+				}
+				return;
+			}
+		};
+		let edit = Edit::Graphs { pane: self.pane, edit };
+		let hide = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetEntryLine(false),
+		};
+		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
+			self.kind.set(EntryKind::Function);
+			self.reload();
+			self.show_entry(false, true);
+		}
+	}
+
+	/// For tests: the parametric and polar graphs that are compiled, by their first name.
+	pub fn curve_names(&self) -> Vec<String> {
+		self.params
+			.borrow()
+			.iter()
+			.filter(|c| c.compiled.iter().all(Option::is_some))
+			.filter_map(|c| c.names.first().cloned())
+			.collect()
+	}
+
 	/// Ctrl+G: show the entry line with a new function, or hide it.
 	pub fn show_entry(&self, shown: bool, focus: bool) {
 		if shown {
+			self.kind.set(EntryKind::Function);
 			self.current.set(self.curves.borrow().len());
 			self.show_current(false);
 		}
-		self.entry_row.set_visible(shown);
+		self.entry_box.set_visible(shown);
 		if let Some(tab) = self.tab.upgrade() {
 			tab.entry_lines.borrow_mut().insert(self.pane, shown);
 		}
@@ -1547,7 +1791,7 @@ impl GraphsView {
 
 	/// Whether the entry line shows.
 	pub fn entry_shown(&self) -> bool {
-		self.entry_row.is_visible()
+		self.entry_box.is_visible()
 	}
 
 	/// Give the keyboard to the page: the entry line when it shows.
@@ -1580,7 +1824,7 @@ impl GraphsView {
 	fn step(&self, delta: isize) {
 		let n = self.curves.borrow().len();
 		let to = self.current.get().saturating_add_signed(delta).min(n);
-		if to != self.current.get() {
+		if self.kind.replace(EntryKind::Function) != EntryKind::Function || to != self.current.get() {
 			self.current.set(to);
 			self.show_current(false);
 		}
@@ -1593,6 +1837,14 @@ impl GraphsView {
 		};
 		if tab.is_read_only() || text.trim().is_empty() {
 			return;
+		}
+		match self.kind.get() {
+			EntryKind::Function => {}
+			EntryKind::Parametric if self.entry2.text().trim().is_empty() => {
+				self.entry2.grab_focus();
+				return;
+			}
+			_ => return self.enter_curve(),
 		}
 		let name = self.prompt.label().trim_end_matches("(x)=").to_owned();
 		let expr = match nspire_math::parse(text) {
@@ -1646,6 +1898,8 @@ impl GraphsView {
 		match command {
 			"entry-line" => self.show_entry(!self.entry_shown(), true),
 			"function" => self.show_entry(true, true),
+			"parametric" => self.start_curve(EntryKind::Parametric),
+			"polar" => self.start_curve(EntryKind::Polar),
 			"window-settings" => {
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
 					super::graphwindow::show(self, w.win.upcast_ref());

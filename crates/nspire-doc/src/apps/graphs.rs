@@ -47,6 +47,25 @@ pub struct Graphs {
 	pub points: Vec<PointOfInterest>,
 	/// Numbers Analyze Graph measured: dy/dx, integrals, bounded areas.
 	pub measures: Vec<Measure>,
+	/// Parametric and polar graphs.
+	pub curves: Vec<ParamGraph>,
+}
+
+/// A parametric (`graphp`, `x1(t)` and `y1(t)`) or polar (`graphpol`, `r1(θ)`) graph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParamGraph {
+	/// `x1` and `y1`, or `r1` alone for a polar graph.
+	pub names: Vec<String>,
+	/// Their bodies as TI stores them, templates spelled out.
+	pub exprs: Vec<String>,
+	/// The parameter: `t`, or `θ` for a polar graph.
+	pub var: String,
+	/// The parameter's first and last value and the step between samples.
+	pub range: [f64; 3],
+	/// The colour as TI stores it (`alco`).
+	pub colour: u32,
+	/// Whether the graph is drawn.
+	pub visible: bool,
 }
 
 /// What a [`Measure`] measured.
@@ -146,6 +165,16 @@ pub enum GraphsEdit {
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
 	AddMeasure(Measure),
+	/// Adds a parametric graph `x(t)`, `y(t)` for t from 0 to 2π, named with the next free `xN`, `yN`. The
+	/// problem's variables `xN` and `yN` follow.
+	AddParametric {
+		/// The body of `xN(t)`.
+		x: MathNode,
+		/// The body of `yN(t)`.
+		y: MathNode,
+	},
+	/// Adds a polar graph `r(θ)` for θ from 0 to 2π, named with the next free `rN`.
+	AddPolar(MathNode),
 }
 
 /// A number as TI writes it in the construction: at most 13 decimals, U+2212 for minus.
@@ -301,9 +330,11 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let points = objs.map(|o| points_of(o, ns)).unwrap_or_default();
 	let page = Page::new(window, surface);
 	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
+	let curves = objs.map(|o| curves_of(o, ns)).unwrap_or_default();
 	Graphs {
 		points,
 		measures,
+		curves,
 		entry_line,
 		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
@@ -468,6 +499,174 @@ impl Page {
 			w.ymin + (py - s[1]) / s[3] * (w.ymax - w.ymin),
 		]
 	}
+}
+
+/// The parametric and polar graphs of a construction.
+fn curves_of(objs: &Element, ns: &Ns) -> Vec<ParamGraph> {
+	objs.elements()
+		.filter_map(|g| {
+			let text = |k| ns.text(g, k);
+			let (names, exprs, range) = if ns.is(g, "graphp") {
+				(
+					vec![text("preu")?, text("prev")?],
+					vec![text("expu")?, text("expv")?],
+					ns.child(g, "graphp_e")?,
+				)
+			} else if ns.is(g, "graphpol") {
+				(vec![text("pre")?], vec![text("exp")?], ns.child(g, "graphpol_e")?)
+			} else {
+				return None;
+			};
+			let v = |k| ns.text(range, k).and_then(|t| parse_number(&t));
+			Some(ParamGraph {
+				names,
+				exprs,
+				var: text("pvar").unwrap_or_else(|| "t".into()),
+				range: [v("tmin")?, v("tmax")?, v("step")?],
+				colour: text("alco").and_then(|c| c.trim().parse().ok()).unwrap_or(COLOURS[0].1),
+				visible: text("asho").is_none_or(|s| s.trim() != "0"),
+			})
+		})
+		.collect()
+}
+
+/// Writes a parametric (two bodies) or polar (one) graph as TI 6.3 does (facts/graphs.md, round 3): its
+/// expressions, for a parametric one a `systexpression` of both, the `graphp` or `graphpol` over t from 0 to 2π
+/// in 48 steps, and its label at t = 0. Returns the `sym` colour.
+fn add_curve(w: &mut Element, ns: &Ns, names: &[String], bodies: &[(MathNode, String)]) -> Result<u32, Error> {
+	let g = read(w, ns);
+	let page = Page::new(g.window, g.surface);
+	let polar = names.len() == 1;
+	let var = if polar { "θ" } else { "t" };
+	// ponytail: TI gave the first parametric and the first polar graph blue after two functions; one sample.
+	let same = g.curves.iter().filter(|c| (c.names.len() == 1) == polar).count();
+	let (sym_colour, colour) = COLOURS[same % COLOURS.len()];
+	let objs = objs_mut(w, ns)?;
+	let count = if polar { 3 } else { 5 };
+	let next = free_ids(objs, ns, count)?;
+	let p = ns.prefix();
+	let tail = format!(
+		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
+	);
+	let mut body = String::new();
+	for (i, (name, (_, stored))) in names.iter().zip(bodies).enumerate() {
+		let (s, n) = (xml::escape(stored), xml::escape(name));
+		body.push_str(&format!(
+			"<{p}:expression><{p}:id>{id}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{s}</{p}:expr><{p}:prms>{var}</{p}:prms>\
+			<{p}:xtpe>1</{p}:xtpe><{p}:acol>{colour}</{p}:acol><{p}:relv>{s}</{p}:relv><{p}:lbl>{n}</{p}:lbl>\
+			<{p}:stat>8208</{p}:stat>{tail}</{p}:expression>",
+			id = next + i as u32,
+		));
+	}
+	let (sid, gid) = if polar { (next, next + 1) } else { (next + 2, next + 3) };
+	let lid = gid + 1;
+	if !polar {
+		body.push_str(&format!(
+			"<{p}:systexpression><{p}:id>{sid}</{p}:id><{p}:par>{next} {y} </{p}:par><{p}:r_systexpr></{p}:r_systexpr>\
+			<{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tail}</{p}:systexpression>",
+			y = next + 1,
+		));
+	}
+	let tau = std::f64::consts::TAU;
+	let range = format!(
+		"<{p}:step>{step}</{p}:step><{p}:nmpt>47</{p}:nmpt><{p}:tmin>0</{p}:tmin><{p}:tmax>{tmax}</{p}:tmax>",
+		step = ti_number(tau / 48.0),
+		tmax = ti_number(tau),
+	);
+	let escaped: Vec<String> = bodies.iter().map(|b| xml::escape(&b.1).into_owned()).collect();
+	let n: Vec<String> = names.iter().map(|n| xml::escape(n).into_owned()).collect();
+	let (tag, label_tag, exprs, anchor, label, height) = if polar {
+		(
+			"graphpol",
+			"lbl_gpol",
+			format!(
+				"<{p}:exp>{}</{p}:exp><{p}:pre>{}</{p}:pre><{p}:pvar>θ</{p}:pvar>",
+				escaped[0], n[0]
+			),
+			format!("<{p}:thta>0</{p}:thta>"),
+			format!("{}(θ)={}", names[0], nspire_math::to_linear(&bodies[0].0)),
+			"2.2138364779874",
+		)
+	} else {
+		(
+			"graphp",
+			"lbl_gp",
+			format!(
+				"<{p}:expu>{}</{p}:expu><{p}:expv>{}</{p}:expv><{p}:preu>{}</{p}:preu><{p}:prev>{}</{p}:prev><{p}:pvar>t</{p}:pvar>",
+				escaped[0], escaped[1], n[0], n[1]
+			),
+			format!("<{p}:t>0</{p}:t>"),
+			format!(
+				"system({}(t)={},{}(t)={})",
+				names[0],
+				nspire_math::to_linear(&bodies[0].0),
+				names[1],
+				nspire_math::to_linear(&bodies[1].0)
+			),
+			"4.2264150943396",
+		)
+	};
+	let extra = if polar {
+		format!("<{p}:apcs>0</{p}:apcs>")
+	} else {
+		String::new()
+	};
+	// The label hangs at t = 0: x(0), y(0), or (r(0), 0) for a polar graph.
+	let at0 = |b: &MathNode| {
+		nspire_math::eval::compile(
+			b,
+			var,
+			&nspire_math::eval::NoEnvironment,
+			nspire_math::format::AngleMode::Radian,
+		)
+		.ok()
+		.map(|f| f.eval(0.0))
+		.filter(|v| v.is_finite())
+		.unwrap_or(0.0)
+	};
+	let start = if polar {
+		[at0(&bodies[0].0), 0.0]
+	} else {
+		[at0(&bodies[0].0), at0(&bodies[1].0)]
+	};
+	// TI measures the label again on open; a parametric one shows as two lines in a brace.
+	let width = names
+		.iter()
+		.zip(bodies)
+		.map(|(n, b)| (n.chars().count() + 4 + nspire_math::to_linear(&b.0).chars().count()) as f64 * 0.661)
+		.fold(0.0, f64::max)
+		+ if polar { 0.0 } else { 0.9 };
+	let [lx, ly] = page.to_page(start);
+	body.push_str(&format!(
+		"<{p}:{tag}><{p}:id>{gid}</{p}:id><{p}:par>1 {sid} </{p}:par><{p}:{tag}_e>{range}</{p}:{tag}_e>{exprs}\
+		<{p}:alco>{colour}</{p}:alco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:adsp>0</{p}:adsp>\
+		{extra}<{p}:alps>0</{p}:alps><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:{tag}>\
+		<{p}:label><{p}:id>{lid}</{p}:id><{p}:par>{gid} </{p}:par><{p}:{label_tag}>{anchor}<{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
+		</{p}:{label_tag}><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x>\
+		<{p}:y>{y}</{p}:y><{p}:w>{lw}</{p}:w><{p}:h>{height}</{p}:h><{p}:atco>{colour}</{p}:atco><{p}:afon>0</{p}:afon>\
+		<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
+		<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:label>",
+		chrs = xml::escape(&format!("1 1 3 0 0 0 {label}\n")),
+		x = ti_number(lx),
+		y = ti_number(ly),
+		lw = ti_number(width),
+	));
+	let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
+		Error::Xml {
+			entry: "Graphs".into(),
+			error,
+		}
+	})?;
+	objs.self_closing = false;
+	objs.children
+		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	let fig = child_mut(w, ns, "fig").ok_or_else(|| structure("gg:fig"))?;
+	if let Some(tool) = child_mut(fig, ns, "tool").and_then(|t| child_mut(t, ns, "ToolGrapher")) {
+		let (key, after) = if polar { ("pohs", "phs") } else { ("phs", "dhs") };
+		let history = format!("{}*{}*", ns.text(tool, key).unwrap_or_default(), names.join(";"));
+		set_child_text(tool, ns, key, &history, &["vis", after]);
+	}
+	Ok(sym_colour)
 }
 
 /// The constructor element of a measured number and its kind.
@@ -764,6 +963,8 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_point(w, ns, &point)
 		}
+		GraphsEdit::AddParametric { x, y } => add_curve_edit(root, path, ns, &["x", "y"], vec![x, y]),
+		GraphsEdit::AddPolar(r) => add_curve_edit(root, path, ns, &["r"], vec![r]),
 		GraphsEdit::AddMeasure(m) => {
 			let (graphs, points) = match m.kind {
 				MeasureKind::Slope => (1, 1),
@@ -784,6 +985,47 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			add_measure(w, ns, &m)
 		}
 	}
+}
+
+/// The names a new parametric (`["x", "y"]`) or polar (`["r"]`) graph gets: the first index free for every prefix
+/// among the problem's variables and the page's graphs (`x1`, `y1`).
+pub fn curve_names(variables: &[String], page: &Graphs, prefixes: &[&str]) -> Option<Vec<String>> {
+	let used = |n: &str| {
+		variables.iter().any(|t| sym::same_name(t, n))
+			|| page.functions.iter().any(|f| sym::same_name(&f.name, n))
+			|| page.curves.iter().flat_map(|c| &c.names).any(|c| sym::same_name(c, n))
+	};
+	let index = (1..=99).find(|i| prefixes.iter().all(|p| !used(&format!("{p}{i}"))))?;
+	Some(prefixes.iter().map(|p| format!("{p}{index}")).collect())
+}
+
+/// A new parametric or polar graph under the next index free for every prefix (`x1`, `y1`), and its variables.
+fn add_curve_edit(
+	root: &mut Element,
+	path: [usize; 2],
+	ns: &Ns,
+	prefixes: &[&str],
+	exprs: Vec<MathNode>,
+) -> Result<(), Error> {
+	let taken: Vec<String> = sym::read(root).into_iter().map(|v| v.name).collect();
+	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+	let names = curve_names(&taken, &read(w, ns), prefixes).ok_or_else(|| invalid("no free graph name"))?;
+	let mut bodies = Vec::new();
+	for e in exprs {
+		let stored = nspire_math::edit::Editor::from_node(&e).template_text();
+		check_text(&stored)?;
+		check_text(&nspire_math::to_linear(&e))?;
+		bodies.push((e, stored));
+	}
+	let colour = add_curve(w, ns, &names, &bodies)?;
+	let var = if names.len() == 1 { "θ" } else { "t" };
+	for (name, (e, _)) in names.iter().zip(&bodies) {
+		let mut v = Variable::new(name, VarKind::Function, &nspire_math::to_linear(e));
+		v.params = Some(var.into());
+		sym::set(root, &v)?;
+		set_sym_colour(root, name, colour);
+	}
+	Ok(())
 }
 
 /// Writes the `sym` colour of a function (`c`, plain `0xRRGGBB` in decimal).
