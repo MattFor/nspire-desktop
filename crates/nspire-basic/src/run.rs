@@ -59,10 +59,20 @@ impl Io for NoIo {
 const HUB: &[&str] = &["Send", "Get", "GetStr", "RefreshProbeVars"];
 
 /// Deepest chain of function and program calls before TI's `Recursion too deep`. TI 6.3 runs 101 nested calls and
-/// refuses 255 (session S4); the app stops at 64: 128 calls, each inside 60 nested `abs(…)`, overflow the CAS
-/// thread's 16 MiB stack even in a release build.
-// ponytail: a depth count bounds the stack only roughly; a check of the stack used would allow TI's 101.
+/// refuses 255 (session S4); the app stops at 64. [`MAX_STACK`] keeps the stack safe whatever the count.
+// ponytail: 64, not TI's 101, until MattFor decides; MAX_STACK makes a higher count safe.
 const MAX_DEPTH: usize = 64;
+
+/// Stack that calls and nested expressions together may take before TI's `Recursion too deep`. The work after the
+/// last check (the engine on a tree up to 1000 tall) needs the rest of the CAS thread's 16 MiB; a debug build takes
+/// about 10 KiB for each level of an expression, so a call count alone cannot bound it.
+const MAX_STACK: usize = 8 << 20;
+
+/// Address of a local: how far the stack reaches now.
+fn stack_here() -> usize {
+	let x = 0u8;
+	std::hint::black_box(&x) as *const u8 as usize
+}
 
 /// Estimated bytes a value may take before TI's `Low Memory`: a program from a document could otherwise double a
 /// string until the machine runs out.
@@ -444,6 +454,8 @@ pub struct Interpreter<'a> {
 	io: &'a mut dyn Io,
 	settings: DisplaySettings,
 	depth: usize,
+	/// [`stack_here`] when the run started.
+	base: usize,
 	/// Compiled bodies by lowercase name, kept while the body is unchanged.
 	cache: HashMap<String, (Vec<String>, Rc<Code>)>,
 }
@@ -588,7 +600,8 @@ fn needs_interpreter(cas: &dyn Cas, n: &MathNode) -> bool {
 }
 
 /// Evaluates a Calculator entry as TI does: programs and `Func` blocks it calls run in the interpreter, `Disp`
-/// lines and dialogs go to `io`; any other entry goes straight to [`Cas::evaluate`].
+/// lines and dialogs go to `io`; any other entry goes straight to [`Cas::evaluate`]. Needs a 16 MiB stack, as the
+/// desktop's CAS thread has ([`MAX_STACK`]).
 ///
 /// # Errors
 /// TI's error, with the program line when a program or function failed.
@@ -627,6 +640,7 @@ impl<'a> Interpreter<'a> {
 			io,
 			settings: *settings,
 			depth: 0,
+			base: stack_here(),
 			cache: HashMap::new(),
 		}
 	}
@@ -709,6 +723,7 @@ impl<'a> Interpreter<'a> {
 		if self.depth >= MAX_DEPTH {
 			return Err(error::RECURSION.into());
 		}
+		self.room()?;
 		let code = self.compiled(name, &lines)?;
 		let func = kind == BlockKind::Func;
 		let mut f = Frame::new(func, code.slots);
@@ -724,6 +739,14 @@ impl<'a> Interpreter<'a> {
 			_ if func => f.last.map(Some).ok_or_else(|| CasError::ti(10).into()),
 			_ => Ok(None),
 		}
+	}
+
+	/// TI's `Recursion too deep` once the run took [`MAX_STACK`].
+	fn room(&self) -> Result<(), Halt> {
+		if self.base.abs_diff(stack_here()) > MAX_STACK {
+			return Err(error::RECURSION.into());
+		}
+		Ok(())
 	}
 
 	/// TI's `Break` once the user asked for it.
@@ -1112,6 +1135,7 @@ impl<'a> Interpreter<'a> {
 	/// Puts the locals' values in (except names in `skip`, which a call binds) and, with `expand`, replaces calls
 	/// of stored `Func` blocks by their values.
 	fn prepare(&mut self, f: &Frame, n: &MathNode, skip: &[String], expand: bool) -> Result<MathNode, Halt> {
+		self.room()?;
 		match n {
 			MathNode::Symbol(s) if !skip.iter().any(|k| k.eq_ignore_ascii_case(s)) => Ok(match f.local(s) {
 				Some(Some(v)) => v.clone(),

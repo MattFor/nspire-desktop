@@ -566,3 +566,61 @@ fn get_key_and_hub_commands() {
 	assert!(c.definition("v").is_none() && c.definition("s").is_none());
 	assert_eq!(enter(&mut c, &mut io, "Send \"SET LIGHT ON\""), "Done");
 }
+
+#[test]
+fn deep_recursion_ends_in_an_error() {
+	let mut c = cas();
+	let sum = |k: usize| vec!["1"; k].join("+");
+	let abs = |inner: &str| format!("{}{inner}{}", "abs(".repeat(60), ")".repeat(60));
+	define(
+		&mut c,
+		&format!(
+			"Define zzw(n)=Func\nIf n=0:Return 0\nReturn {}\nEndFunc",
+			abs("zzw(n-1)+1")
+		),
+	);
+	// Deeper for each call: the call at the bottom of a sum 900 tall.
+	define(
+		&mut c,
+		&format!(
+			"Define zzv(n)=Func\nIf n=0:Return 0\nReturn zzv(n-1)+{}\nEndFunc",
+			sum(900)
+		),
+	);
+	// A tall evaluation at the deepest call, for each depth up to the limit.
+	define(
+		&mut c,
+		&format!(
+			"Define zzb(n)=Func\nIf n=0:Return {}\nReturn {}\nEndFunc",
+			sum(190),
+			abs("zzb(n-1)")
+		),
+	);
+	// On a stack smaller than the CAS thread's 16 MiB: no shape may overflow it.
+	std::thread::scope(|s| {
+		std::thread::Builder::new()
+			.stack_size(12 << 20)
+			.spawn_scoped(s, || {
+				let mut io = Log::default();
+				for t in ["zzw(127)", "zzv(127)"] {
+					assert_eq!(enter(&mut c, &mut io, t), "Error: Recursion too deep", "{t}");
+				}
+				// No call: debug builds stop in the interpreter, release builds in the engine.
+				let r = enter(&mut c, &mut io, &format!("Disp {}", sum(990)));
+				assert!(r.starts_with("Error: "), "{r}");
+				let all: Vec<String> = (1..=64).map(|n| enter(&mut c, &mut io, &format!("zzb({n})"))).collect();
+				assert!(
+					all.iter()
+						.all(|r| ["190", "Error: Recursion too deep"].contains(&r.as_str())),
+					"{all:?}"
+				);
+				assert_eq!(
+					(all[0].as_str(), all[63].as_str()),
+					("190", "Error: Recursion too deep")
+				);
+			})
+			.unwrap()
+			.join()
+			.unwrap();
+	});
+}
