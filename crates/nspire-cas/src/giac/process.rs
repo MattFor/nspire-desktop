@@ -6,9 +6,11 @@
 //! the reader only has to find the line that starts with `"@<id> `. The tree and the message are pure ASCII
 //! (strings travel as byte codes), so no quoting or encoding issues can reach us. A second line, `"!<id>"`, follows
 //! each request: the CLI reads it only once the request is done, so its echo ends the wait even when Giac returned
-//! an error that `ev__`'s `catch` never saw.
+//! an error that `ev__`'s `catch` never saw. The CLI prints a long string as `Done`, so `ev__` print()s a long
+//! reply as one unquoted line on stderr and returns `@<id> L`; the reader then waits for that line, which can come
+//! after the end line.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
@@ -62,36 +64,48 @@ impl GiacProcess {
 		let mut child = Command::new(program)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
-			.stderr(Stdio::null())
+			.stderr(Stdio::piped())
 			// English messages, no user configuration.
 			.env("LANG", "C")
 			.env("LC_ALL", "C")
 			.env_remove("LANGUAGE")
 			.spawn()
 			.map_err(|e| Failure::Spawn(format!("cannot start {}: {e}", program.display())))?;
-		let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+		let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
+		else {
 			let _ = child.kill();
 			let _ = child.wait();
 			return Err(Failure::Spawn("no pipes to the engine".into()));
 		};
 		let (tx, rx) = channel();
-		std::thread::Builder::new()
-			.name("giac-reader".into())
-			.spawn(move || {
-				let mut reader = BufReader::new(stdout);
-				loop {
-					let mut line = Vec::new();
-					match reader.read_until(b'\n', &mut line) {
-						Ok(0) | Err(_) => break,
-						Ok(_) => {
-							if tx.send(line).is_err() {
-								break;
+		let read = |stream: Box<dyn Read + Send>, tx: std::sync::mpsc::Sender<Vec<u8>>, replies: bool| {
+			std::thread::Builder::new()
+				.name("giac-reader".into())
+				.spawn(move || {
+					let mut reader = BufReader::new(stream);
+					loop {
+						let mut line = Vec::new();
+						match reader.read_until(b'\n', &mut line) {
+							Ok(0) | Err(_) => break,
+							// stderr carries only print()ed replies; its diagnostics are not ours.
+							Ok(_) if !replies || line.starts_with(b"@") => {
+								if tx.send(line).is_err() {
+									break;
+								}
 							}
+							Ok(_) => {}
 						}
 					}
-				}
-			})
-			.map_err(|e| Failure::Spawn(format!("cannot start the reader thread: {e}")))?;
+				})
+				.map(drop)
+				.map_err(|e| Failure::Spawn(format!("cannot start the reader thread: {e}")))
+		};
+		let started = read(Box::new(stdout), tx.clone(), false).and_then(|()| read(Box::new(stderr), tx, true));
+		if let Err(e) = started {
+			let _ = child.kill();
+			let _ = child.wait();
+			return Err(e);
+		}
 		let mut process = GiacProcess {
 			child,
 			stdin,
@@ -130,10 +144,12 @@ impl GiacProcess {
 		self.next_id += 1;
 		let line = format!("ev__({id},\"{}\")\n\"!{id}\"\n", code.replace('"', "\"\""));
 		self.write_raw(&line)?;
-		let tag = format!("\"@{id} ");
+		let tag = format!("@{id} ");
 		let end = format!("\"!{id}\"");
 		// What the CLI printed for this request in place of a reply.
 		let mut printed = Vec::new();
+		// The reply is long and comes on stderr.
+		let mut long = false;
 		let deadline = Instant::now() + timeout;
 		loop {
 			if brk.load(Ordering::Relaxed) {
@@ -149,14 +165,15 @@ impl GiacProcess {
 				Ok(bytes) => {
 					let text = String::from_utf8_lossy(&bytes);
 					let text = text.trim_end();
-					if let Some(rest) = text.strip_prefix(&tag) {
-						let rest = rest.strip_suffix('"').unwrap_or(rest);
-						return parse_reply(rest);
+					// The CLI prints a long result as `Done`: the prelude print()s those, without quotes.
+					let unquoted = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+					match unquoted.unwrap_or(text).strip_prefix(&tag) {
+						Some("L") => long = true,
+						Some(rest) => return parse_reply(rest),
+						None if text == end && !long => return Ok(Reply::Err(escaped_error(&printed))),
+						None if text != end => printed.push(text.to_owned()),
+						None => {}
 					}
-					if text == end {
-						return Ok(Reply::Err(escaped_error(&printed)));
-					}
-					printed.push(text.to_owned());
 				}
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => {
@@ -299,6 +316,14 @@ mod tests {
 		assert!(matches!(g.request("normal(\"a\">0)", t, &no), Ok(Reply::Err(_))));
 		assert!(start.elapsed() < Duration::from_secs(5));
 		assert_eq!(g.request("3+2", t, &no), Ok(Reply::Ok("5".into())));
+		// A long result arrives at once (the CLI printed `Done` in its place and the request timed out), and the
+		// framing stays in step after it.
+		for _ in 0..20 {
+			let start = Instant::now();
+			assert!(matches!(g.request("expand((x+1)^400)", t, &no), Ok(Reply::Ok(tree)) if tree.len() > 10_000));
+			assert!(start.elapsed() < Duration::from_secs(5));
+			assert_eq!(g.request("3+3", t, &no), Ok(Reply::Ok("6".into())));
+		}
 		// Many round trips keep the framing in step.
 		for k in 0..200 {
 			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));
