@@ -2002,7 +2002,10 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
   shows its text at two thirds of that size, as TI's 100 % does.
 - Page Sorter, right-click on a page: `Cut`, `Copy`, `Paste`, a separator, `Page`, `Problem` (the Insert items), a
   separator, `Delete` (`CardTreeMenu`). On a problem: the same, then `Rename` before `Delete`
-  (`ProblemTreeMenu`). Keys: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+I, F2, Delete.
+  (`ProblemTreeMenu`). Keys: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+I, F2, Delete. In Nspire Desktop the problem menu's Cut,
+  Copy, Paste and Delete act on the whole problem with its variables, one undo step each; a document keeps its last
+  problem. One clipboard holds a page or a problem; a problem pastes after the current one **[inferred]**: TI's
+  paste position was not observed.
 - The status bar's `Settings` opens Document Settings on a double-click only (`SettingsStatusBarItem`); its
   tooltip is the mode summary. The Zoom and Boldness fields read a typed value as: trim, drop a trailing `%`,
   parse a number, round; a bad text keeps the value; the result is clamped to the range

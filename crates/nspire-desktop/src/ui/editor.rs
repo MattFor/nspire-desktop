@@ -10,7 +10,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use nspire_doc::apps::{App, AppKind, NewApp};
-use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId};
+use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId, ProblemClip};
 
 use super::window::{WeakWindow, Window};
 use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python};
@@ -1288,6 +1288,34 @@ impl DocTab {
 		}
 	}
 
+	/// Copy on a Page Sorter problem: the current problem with its pages, variables and attachments.
+	pub fn copy_problem(&self) -> Option<ProblemClip> {
+		self.flush();
+		self.doc.borrow().copy_problem(self.page.get().problem).ok()
+	}
+
+	/// Paste in the Page Sorter with a problem copied: the problem goes after the current one.
+	pub fn paste_problem(&self, clip: ProblemClip) {
+		if self.is_read_only() {
+			return;
+		}
+		self.flush();
+		let at = self.page.get().problem + 1;
+		if self.apply(Edit::PasteProblem { at, problem: clip }) {
+			self.go_to(PageId { problem: at, page: 0 });
+		}
+	}
+
+	/// Delete on a Page Sorter problem: the current problem; a document keeps its last one.
+	pub fn delete_problem(&self) {
+		if self.is_read_only() || self.doc.borrow().problem_count() < 2 {
+			return;
+		}
+		self.flush();
+		let problem = self.page.get().problem;
+		self.apply(Edit::DeleteProblem { problem });
+	}
+
 	/// Edit ▸ Rename in the Page Sorter: the current problem's name is edited in its row; Enter stores, Esc
 	/// cancels.
 	pub fn rename_problem(&self, list: &gtk::ListBox) {
@@ -1664,8 +1692,20 @@ impl DocTab {
 					glib::Propagation::Stop
 				});
 				entry.add_controller(keys);
-				// TI's problem menu also cuts, copies, pastes and deletes a whole problem; we have no such actions.
-				self.add_menu(&row, first, &[INSERT_ITEMS, &[("Rename", "win.rename-problem")]]);
+				// TI's problem menu (ProblemTreeMenu); one clipboard holds a page or a problem, so Paste is shared.
+				self.add_menu(
+					&row,
+					first,
+					&[
+						&[
+							("Cut", "win.cut-problem"),
+							("Copy", "win.copy-problem"),
+							("Paste", "win.paste-page"),
+						],
+						INSERT_ITEMS,
+						&[("Rename", "win.rename-problem"), ("Delete", "win.delete-problem")],
+					],
+				);
 			}
 			list.append(&row);
 			for page in problem.pages() {
@@ -1783,6 +1823,15 @@ impl DocTab {
 			let pop = gtk::PopoverMenu::from_model(Some(&m));
 			pop.set_parent(&row);
 			pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+			// Unparent the menu after its action ran; until then the row lives on, though a refill drops it (GTK
+			// warns of a row finalized with its menu still inside).
+			pop.connect_closed(move |p| {
+				let (p, row) = (p.clone(), row.clone());
+				glib::idle_add_local_once(move || {
+					p.unparent();
+					drop(row);
+				});
+			});
 			pop.popup();
 		});
 		row.add_controller(menu);

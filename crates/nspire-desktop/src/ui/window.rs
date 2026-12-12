@@ -71,6 +71,8 @@ pub struct Inner {
 	connectivity: Cell<bool>,
 	clipboard: RefCell<Vec<Item>>,
 	page_clip: RefCell<Option<nspire_doc::PageClip>>,
+	/// A problem copied in the Page Sorter; a copied page replaces it and the other way round.
+	problem_clip: RefCell<Option<nspire_doc::ProblemClip>>,
 	app_clip: RefCell<Option<nspire_doc::AppClip>>,
 	/// The Page Sorter had the keyboard last: Edit ▸ Cut, Copy, Paste, Rename and Delete act on pages.
 	sorter_focus: Cell<bool>,
@@ -660,6 +662,7 @@ impl Window {
 			connectivity: Cell::new(true),
 			clipboard: RefCell::new(Vec::new()),
 			page_clip: RefCell::new(None),
+			problem_clip: RefCell::new(None),
 			app_clip: RefCell::new(None),
 			sorter_focus: Cell::new(false),
 			notebook,
@@ -1215,6 +1218,9 @@ impl Window {
 		self.add_doc_action("cut-page", |w, t| w.cut_page(t));
 		self.add_doc_action("copy-page", |w, t| w.copy_page(t));
 		self.add_doc_action("paste-page", |w, t| w.paste_page(t));
+		self.add_doc_action("cut-problem", |w, t| w.cut_problem(t));
+		self.add_doc_action("copy-problem", |w, t| w.copy_problem(t));
+		self.add_doc_action("delete-problem", |w, t| w.delete_problem(t));
 		self.add_doc_action("rename-problem", |w, t| t.rename_problem(&w.sorter));
 		for &(name, _, layout) in LAYOUTS {
 			self.add_doc_action(name, move |_, t| t.select_layout(layout));
@@ -1636,7 +1642,31 @@ impl Window {
 	fn copy_page(&self, t: &DocTab) {
 		if let Some(clip) = t.copy_page() {
 			*self.page_clip.borrow_mut() = Some(clip);
+			self.problem_clip.take();
 			self.update_actions();
+		}
+	}
+
+	fn copy_problem(&self, t: &DocTab) {
+		if let Some(clip) = t.copy_problem() {
+			*self.problem_clip.borrow_mut() = Some(clip);
+			self.page_clip.take();
+			self.update_actions();
+		}
+	}
+
+	fn delete_problem(&self, t: &DocTab) {
+		let keep = self.sorter_focus.get();
+		t.delete_problem();
+		if keep {
+			self.focus_sorter();
+		}
+	}
+
+	fn cut_problem(&self, t: &DocTab) {
+		if !t.is_read_only() && t.doc.borrow().problem_count() > 1 {
+			self.copy_problem(t);
+			self.delete_problem(t);
 		}
 	}
 
@@ -1660,13 +1690,15 @@ impl Window {
 	}
 
 	fn paste_page(&self, t: &DocTab) {
-		let clip = self.page_clip.borrow().clone();
+		let (page, problem) = (self.page_clip.borrow().clone(), self.problem_clip.borrow().clone());
 		let keep = self.sorter_focus.get();
-		if let Some(clip) = clip {
-			t.paste_page(clip);
-			if keep {
-				self.focus_sorter();
-			}
+		match (page, problem) {
+			(_, Some(clip)) => t.paste_problem(clip),
+			(Some(clip), None) => t.paste_page(clip),
+			(None, None) => return,
+		}
+		if keep {
+			self.focus_sorter();
 		}
 	}
 
@@ -2720,7 +2752,9 @@ impl Window {
 				.and_then(DocTab::notes_view)
 				.is_some_and(|v| v.in_math_box());
 		let pages = self.sorter_tab().is_some();
-		let clip = editable && self.page_clip.borrow().is_some();
+		let clip = editable && (self.page_clip.borrow().is_some() || self.problem_clip.borrow().is_some());
+		// A document keeps its last problem.
+		let problems = editable && tab.as_ref().is_some_and(|t| t.doc.borrow().problem_count() > 1);
 		let (layout, panes, next_panes) = tab
 			.as_ref()
 			.map_or((nspire_doc::Layout::SINGLE, 0, None), DocTab::layout_info);
@@ -2770,6 +2804,9 @@ impl Window {
 			("copy-page", doc),
 			("paste-page", clip),
 			("rename-problem", editable),
+			("cut-problem", problems),
+			("copy-problem", doc),
+			("delete-problem", problems),
 			("select-app", panes >= 1),
 			("swap-app", editable && panes >= 2),
 			("delete-app", editable && panes >= 1),

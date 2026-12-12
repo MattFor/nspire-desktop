@@ -286,6 +286,14 @@ pub struct PageClip {
 	pub(crate) files: Vec<(String, Vec<u8>)>,
 }
 
+/// A problem copied out of a document ([`Document::copy_problem`]): its pages, its variables and the attachments
+/// they name. It pastes into the same or another document with [`crate::Edit::PasteProblem`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProblemClip {
+	pub(crate) problem: XmlDoc,
+	pub(crate) files: Vec<(String, Vec<u8>)>,
+}
+
 /// An application copied out of a page ([`Document::copy_app`], TI's Select Application and Copy): its `wdgt`
 /// and the attachments it names. It pastes into the same or another document with [`crate::Edit::PasteApp`].
 #[derive(Debug, Clone, PartialEq)]

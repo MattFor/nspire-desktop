@@ -6,7 +6,7 @@ use crate::apps::{
 };
 use crate::document::{
 	AppClip, Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId,
-	is_widget, new_card, new_problem, nth_named, nth_widget,
+	ProblemClip, is_widget, new_card, new_problem, nth_named, nth_widget,
 };
 use crate::image::Image;
 use crate::sym::{self, FLAG_LOCKED, Variable};
@@ -77,6 +77,14 @@ pub enum Edit {
 		at: PageId,
 		/// The page, from [`Document::copy_page`].
 		page: PageClip,
+	},
+	/// Inserts a copied problem (from this or another document) with its variables and the attachments its pages
+	/// name. Attachments and application GUIDs as with [`Edit::PastePage`].
+	PasteProblem {
+		/// Position (`problem_count` appends).
+		at: usize,
+		/// The problem, from [`Document::copy_problem`].
+		problem: ProblemClip,
 	},
 	/// Changes a page's layout.
 	SetLayout {
@@ -257,7 +265,7 @@ impl Edit {
 			Edit::AddPage { .. } => "Insert Page",
 			Edit::DeletePage { .. } => "Delete Page",
 			Edit::MovePage { .. } => "Move Page",
-			Edit::PastePage { .. } | Edit::PasteApp { .. } => "Paste",
+			Edit::PastePage { .. } | Edit::PasteProblem { .. } | Edit::PasteApp { .. } => "Paste",
 			Edit::SetLayout { .. } => "Page Layout",
 			Edit::SwapApps { .. } => "Swap Application",
 			Edit::GroupPages { .. } => "Group",
@@ -474,6 +482,18 @@ impl Document {
 				})
 			}
 			Edit::PastePage { at, page } => self.paste_page(at, page),
+			Edit::PasteProblem { at, problem } => {
+				if at > self.problems.len() {
+					return Err(invalid(format!("cannot insert a problem at {at}")));
+				}
+				if self.problems.len() >= MAX_PROBLEMS {
+					return Err(invalid(format!("a document holds at most {MAX_PROBLEMS} problems")));
+				}
+				let mut dom = problem.problem;
+				dom.root = self.adopt(dom.root, &problem.files)?;
+				self.insert_problem(at, dom)?;
+				self.update_problem_count()
+			}
 			Edit::SwapApps { page, a, b } => {
 				let ci = self.card_index(page)?;
 				self.mutate_problem(page.problem, |root| {
@@ -973,6 +993,22 @@ impl Document {
 		Ok(PageClip { card, files })
 	}
 
+	/// A problem with its variables and the attachments it names, for [`Edit::PasteProblem`] (also from read-only
+	/// documents).
+	///
+	/// # Errors
+	/// [`Error::InvalidEdit`] when the problem does not exist.
+	pub fn copy_problem(&self, problem: usize) -> Result<ProblemClip, Error> {
+		let p = self
+			.problems
+			.get(problem)
+			.ok_or_else(|| invalid(format!("no problem {problem}")))?;
+		Ok(ProblemClip {
+			problem: p.dom.clone(),
+			files: self.files_with_data(&p.dom.root),
+		})
+	}
+
 	/// The attachments `e` names, with their contents.
 	fn files_with_data(&self, e: &Element) -> Vec<(String, Vec<u8>)> {
 		self.files_named_in(e)
@@ -997,8 +1033,9 @@ impl Document {
 		})
 	}
 
-	/// Take in a copied card or `wdgt` and its attachments: a same-named attachment is shared when identical,
-	/// except Python sources; GUIDs the document already has get fresh ones; Python raises the format version.
+	/// Take in a copied problem, card or `wdgt` and its attachments: a same-named attachment is shared when
+	/// identical, except Python sources; GUIDs the document already has get fresh ones; Python raises the format
+	/// version.
 	fn adopt(&mut self, card: Element, files: &[(String, Vec<u8>)]) -> Result<Element, Error> {
 		for (name, data) in files {
 			match self.file(name) {
@@ -1011,8 +1048,17 @@ impl Document {
 		let widgets: Vec<&Element> = if is_widget(&card) {
 			vec![&card]
 		} else {
-			card.elements().filter(|e| is_widget(e)).collect()
+			// A problem's widgets are one level further down, in its cards.
+			card.elements()
+				.chain(
+					card.elements()
+						.filter(|e| e.local_name() == "card")
+						.flat_map(Element::elements),
+				)
+				.filter(|e| is_widget(e))
+				.collect()
 		};
+		let python = widgets.iter().any(|w| AppKind::of(w) == AppKind::PythonEditor);
 		let taken: Vec<String> = widgets
 			.into_iter()
 			.filter_map(|w| w.elements().find(|e| e.local_name() == "guid").map(Element::text))
@@ -1031,9 +1077,6 @@ impl Document {
 				})?
 				.root;
 		}
-		let python = std::iter::once(&card)
-			.chain(card.elements())
-			.any(|w| is_widget(w) && AppKind::of(w) == AppKind::PythonEditor);
 		if python && self.version().is_some_and(|v| version_number(v) < 0x0900) {
 			self.set_version(Some(*b"0901"))?;
 		}

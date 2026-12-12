@@ -1302,3 +1302,87 @@ pub fn frame_help_menu(c: &Ctx) -> Result<(), String> {
 		"Visit education.ti.com is off".into()
 	})
 }
+
+/// The Page Sorter's problem menu as TI's (`ProblemTreeMenu`): Cut, Copy and Paste move a whole problem with its
+/// variables; Delete is one undo step; a document keeps its last problem.
+pub fn frame_problem_menu(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let (_, r) = calc_type(c, "a:=5", false)?;
+	check(r == "5", || r.clone())?;
+	w.show_toolbox("sorter");
+	c.h.pump(300);
+	let problems = || t.doc.borrow().problem_count();
+	check(
+		w.action_enabled("copy-problem") && !w.action_enabled("cut-problem") && !w.action_enabled("delete-problem"),
+		|| "one problem: Copy only".into(),
+	)?;
+	focus_main(c)?;
+	let row = find_named(w.sorter.upcast_ref(), "problem:0").ok_or("no problem row")?;
+	let pt = row
+		.compute_point(&w.win, &gtk::graphene::Point::new(40.0, 8.0))
+		.ok_or("row position")?;
+	c.h.xdotool(&[
+		"mousemove",
+		&pt.x().round().to_string(),
+		&pt.y().round().to_string(),
+		"click",
+		"3",
+	])?;
+	let items = || {
+		find_named(w.sorter.upcast_ref(), "problem:0")
+			.and_then(|r| find_type(&r, "GtkPopoverMenu"))
+			.filter(gtk::Widget::is_visible)
+			.map(|p| texts(&p))
+			.unwrap_or_default()
+	};
+	c.wait("the problem menu", || !items().is_empty())?;
+	c.h.shot("frame-problem-menu.png")?;
+	let shown: Vec<String> = items().into_iter().filter(|s| !s.starts_with("Ctrl")).collect();
+	check(
+		shown == ["Cut", "Copy", "Paste", "Page", "Problem", "Rename", "Delete"],
+		|| format!("{shown:?}"),
+	)?;
+	// Copy from the menu; the menu leaves its row once closed (no row finalized with a menu inside).
+	let copy = find_named(w.sorter.upcast_ref(), "problem:0")
+		.and_then(|r| find_type(&r, "GtkPopoverMenu"))
+		.and_then(|p| super::find_label(&p, "Copy"))
+		.and_then(|l| l.ancestor(glib::Type::from_name("GtkModelButton")?))
+		.ok_or("no Copy item")?;
+	check(copy.activate(), || "Copy does not activate".into())?;
+	c.wait("copied", || w.action_enabled("paste-page"))?;
+	c.wait("menu gone", || {
+		find_named(w.sorter.upcast_ref(), "problem:0").is_some_and(|r| find_type(&r, "GtkPopoverMenu").is_none())
+	})?;
+	// Paste: problem 2 after problem 1, with its page and variable.
+	w.activate("paste-page");
+	c.wait("problem 2", || problems() == 2 && t.page().problem == 1)?;
+	check(
+		t.doc
+			.borrow()
+			.problem(1)
+			.is_ok_and(|p| p.page_count() == 1 && p.variable("a").is_some()),
+		|| "problem 2 lacks its page or variable a".into(),
+	)?;
+	c.wait("its row", || find_named(w.sorter.upcast_ref(), "problem:1").is_some())?;
+	check(w.action_enabled("delete-problem"), || {
+		"Delete off with two problems".into()
+	})?;
+	// Cut keeps the problem for Paste.
+	w.activate("cut-problem");
+	c.wait("cut", || problems() == 1)?;
+	w.activate("paste-page");
+	c.wait("pasted again", || problems() == 2)?;
+	w.activate("delete-problem");
+	c.wait("deleted", || problems() == 1)?;
+	w.activate("undo");
+	c.wait("undone", || problems() == 2)?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

@@ -843,6 +843,70 @@ fn copied_pages_bring_only_their_own_attachments() {
 }
 
 #[test]
+fn copied_problems_paste_with_pages_variables_and_attachments() {
+	let page = |page| PageId { problem: 0, page };
+	let mut doc = Document::new(NewApp::Lists);
+	doc.apply(Edit::AddPage {
+		at: page(1),
+		app: Some(NewApp::PythonEditor {
+			name: "prog".into(),
+			source: "1\n".into(),
+		}),
+	})
+	.unwrap();
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("a", VarKind::Number, "5"),
+	})
+	.unwrap();
+	doc.apply(Edit::RenameProblem {
+		problem: 0,
+		name: "first".into(),
+	})
+	.unwrap();
+	let clip = doc.copy_problem(0).unwrap();
+	assert!(doc.copy_problem(1).is_err());
+	// Into another document: pages, variables, name and program come along; one undo step takes it all back.
+	let mut other = Document::new(NewApp::Notes);
+	let empty = other.save().unwrap();
+	assert!(
+		other
+			.apply(Edit::PasteProblem {
+				at: 2,
+				problem: clip.clone(),
+			})
+			.is_err()
+	);
+	other
+		.apply(Edit::PasteProblem {
+			at: 1,
+			problem: clip.clone(),
+		})
+		.unwrap();
+	assert_eq!(other.undo_label(), Some("Paste"));
+	let back = reopen(&other);
+	assert_eq!(back.problem_count(), 2);
+	let p = back.problem(1).unwrap();
+	assert_eq!((p.page_count(), p.name()), (2, "first".to_owned()));
+	assert_eq!(p.variable("a").map(|v| v.value), Some("5".into()));
+	assert_eq!(back.file("prog.py").unwrap().data, b"1\n");
+	other.undo().unwrap();
+	assert_eq!(other.save().unwrap(), empty);
+	// Into the same document: the program's file name is taken, so the paste is refused and changes nothing.
+	let before = doc.save().unwrap();
+	assert!(doc.apply(Edit::PasteProblem { at: 1, problem: clip }).is_err());
+	assert_eq!(doc.save().unwrap(), before);
+	// Without a program: the copy's application gets a fresh GUID.
+	doc.apply(Edit::DeletePage { page: page(1) }).unwrap();
+	let clip = doc.copy_problem(0).unwrap();
+	doc.apply(Edit::PasteProblem { at: 0, problem: clip }).unwrap();
+	let widget = |d: &Document, problem| d.pane(PaneId { problem, ..P0 }).unwrap().element().to_xml();
+	assert_ne!(widget(&doc, 0), widget(&doc, 1));
+	assert_eq!(widget(&doc, 0).len(), widget(&doc, 1).len());
+	assert_eq!(reopen(&doc).problem_count(), 2);
+}
+
+#[test]
 fn copy_paste_group_and_page_size() {
 	let page = |page| PageId { problem: 0, page };
 	let mut doc = Document::new(NewApp::Notes);
