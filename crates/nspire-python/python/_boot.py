@@ -154,7 +154,7 @@ def _main(lib_names):
 		while True:
 			try:
 				if err is None:
-					msg('f', token, sorted([k for k in shell if k[0] != '_']))
+					msg('f', token, sorted([k for k in shell if type(k) is str and k[:1] != '_']))
 				else:
 					msg('e', token, type(err).__name__, format_exc(err))
 				return

@@ -10,34 +10,42 @@ pub const NOT_FOUND: &str = "The text was not found";
 /// Char offsets of the first match of `needle` at or after char `from`, else the first from the start. `case` is
 /// Match case; `whole` is Find whole words only: no letter, digit or `_` on either side.
 pub fn find(text: &str, needle: &str, from: usize, case: bool, whole: bool) -> Option<(usize, usize)> {
-	let t: Vec<char> = text.chars().collect();
-	let n: Vec<char> = needle.chars().collect();
-	if n.is_empty() || n.len() > t.len() {
-		return None;
-	}
-	let same = |a: char, b: char| a == b || !case && a.to_lowercase().eq(b.to_lowercase());
-	let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
-	let hit = |i: usize| {
-		n.iter().zip(&t[i..]).all(|(&a, &b)| same(a, b))
-			&& (!whole || !word(i.checked_sub(1).and_then(|j| t.get(j))) && !word(t.get(i + n.len())))
-	};
-	let last = t.len() - n.len();
-	let from = from.min(last + 1);
-	(from..=last).chain(0..from).find(|&i| hit(i)).map(|i| (i, i + n.len()))
+	let (t, n) = (chars(text), chars(needle));
+	let from = from.min(t.len());
+	(from..t.len())
+		.chain(0..from)
+		.find(|&i| hit(&t, &n, i, case, whole))
+		.map(|i| (i, i + n.len()))
 }
 
-/// Every match of `needle`, left to right and not overlapping, as char ranges.
+/// Every match of `needle`, left to right and not overlapping, as char ranges, in one pass (defect row 76).
 pub fn find_all(text: &str, needle: &str, case: bool, whole: bool) -> Vec<(usize, usize)> {
-	let mut out: Vec<(usize, usize)> = Vec::new();
-	let mut from = 0;
-	while let Some(m) = find(text, needle, from, case, whole) {
-		if out.last().is_some_and(|l| m.0 < l.1) || out.first() == Some(&m) {
-			break;
+	let (t, n) = (chars(text), chars(needle));
+	let mut out = Vec::new();
+	let mut i = 0;
+	while i < t.len() {
+		if hit(&t, &n, i, case, whole) {
+			out.push((i, i + n.len()));
+			i += n.len();
+		} else {
+			i += 1;
 		}
-		from = m.1;
-		out.push(m);
 	}
 	out
+}
+
+fn chars(s: &str) -> Vec<char> {
+	s.chars().collect()
+}
+
+/// Whether `n` (not empty) matches `t` at `i`.
+fn hit(t: &[char], n: &[char], i: usize, case: bool, whole: bool) -> bool {
+	let same = |a: char, b: char| a == b || !case && a.to_lowercase().eq(b.to_lowercase());
+	let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+	!n.is_empty()
+		&& t.len() - i >= n.len()
+		&& n.iter().zip(&t[i..]).all(|(&a, &b)| same(a, b))
+		&& (!whole || !word(i.checked_sub(1).and_then(|j| t.get(j))) && !word(t.get(i + n.len())))
 }
 
 /// TI's Find and Replace form: `Find:` (and `Replace:`), Match case, Find whole words only (and Replace All).
@@ -201,5 +209,9 @@ mod tests {
 		);
 		assert_eq!(find_all("aaaa", "aa", false, false), [(0, 2), (2, 4)]);
 		assert!(find_all(text, "zzz", false, false).is_empty());
+		assert!(find_all(text, "", false, false).is_empty());
+		// One pass: 300 000 characters with 30 000 matches.
+		let big = "x".repeat(10).repeat(30_000);
+		assert_eq!(find_all(&big, "xxxxxxxxxx", true, false).len(), 30_000);
 	}
 }

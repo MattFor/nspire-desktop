@@ -305,6 +305,10 @@ fn shell_names_leave_the_runner_alone() {
 	h.exec("def repr(o):\n    global t\n    t = o\n    return 'r'\n").ok();
 	assert_eq!(h.exec("print(1)").ok(), "1\n");
 	assert_eq!(h.exec("'t' in globals()").ok(), "False\n");
+	// Keys that are no names: the finished command lists only names.
+	let o = h.exec("globals()[''] = 1\nglobals()[1] = 2\ny = 3");
+	assert!(o.globals.contains(&"y".to_owned()), "{:?}", o.globals);
+	assert_eq!(h.exec("print(4)").ok(), "4\n");
 }
 
 /// `s`, `f` and `e` carry the command's secret: a program that sends them itself neither ends its command early
