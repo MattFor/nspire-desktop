@@ -324,6 +324,8 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 /// answer's heading is grey.
 fn answer_heading(label: gtk::Label, hidden: bool) -> gtk::Box {
 	label.set_hexpand(true);
+	// The row draws the heading's band, under the chevron too.
+	label.remove_css_class("format-bar");
 	if hidden {
 		label.add_css_class("dim-label");
 	}
@@ -634,10 +636,12 @@ pub fn enabled(notes: bool, template: Option<Template>) -> impl Iterator<Item = 
 impl NotesView {
 	/// The view of `notes` on `pane`; a Q&A page gets its answer below the question.
 	pub fn new(tab: &DocTab, pane: PaneId, notes: &Notes) -> NotesView {
+		// A read-only document cannot show a hidden answer through the menu: it shows it, as before qah was read.
+		let hidden = notes.answer_hidden && !tab.is_read_only();
 		let answer = notes
 			.answer
 			.as_deref()
-			.filter(|_| !notes.answer_hidden)
+			.filter(|_| !hidden)
 			.map(|a| NotesView::build(tab, pane, a, true, None));
 		NotesView::build(tab, pane, notes, false, answer)
 	}
@@ -808,7 +812,7 @@ impl NotesView {
 			answer_part,
 			answer,
 			answer_focus: Cell::new(false),
-			answer_hidden: notes.answer_hidden,
+			answer_hidden: notes.answer_hidden && !tab.is_read_only(),
 			anchors: RefCell::new(Vec::new()),
 			default_format: Cell::new(notes.format_of(None)),
 			typing: Cell::new((notes.format_of(None), TextStyle::Word, None)),
@@ -846,8 +850,9 @@ impl NotesView {
 			bar.fill.set(f.fill);
 			bar.text_face.queue_draw();
 			bar.fill_face.queue_draw();
-			// ponytail: TI empties the size box for a selection of several sizes; GtkDropDown's selection
-			// selects a row again when set to none, so this shows the first character's. Needs an own list widget.
+			// ponytail: TI empties the size box for a selection of several sizes. GtkDropDown ignores
+			// set_selected(INVALID_LIST_POSITION) (GTK 4.22: its selection cannot unselect), so this shows the
+			// first character's size. Needs a widget that can show no row.
 			let font = u32::from(f.font == Font::Math);
 			let size = SIZES
 				.iter()
@@ -1344,20 +1349,25 @@ impl NotesView {
 				g.set_state(gtk::EventSequenceState::Denied);
 			}
 		});
-		let size = |(w, h, right, bottom): Grip, dx: f64, dy: f64| {
-			let grow = |v: i32, d: f64, on: bool| {
+		// At most the text's width and the page's height, so the page does not grow sideways.
+		let text = self.view.downgrade();
+		let size = Rc::new(move |(w, h, right, bottom): Grip, dx: f64, dy: f64| {
+			let most = text.upgrade().map_or((w, h), |t| {
+				(t.width() - t.left_margin() - t.right_margin() - 2, super::zoom::BASE.1)
+			});
+			let grow = |v: i32, d: f64, on: bool, most: i32| {
 				if on {
-					(f64::from(v) + d).round().max(4.0) as i32
+					((f64::from(v) + d).round() as i32).min(most.max(v)).max(4)
 				} else {
 					v
 				}
 			};
-			(grow(w, dx, right), grow(h, dy, bottom))
-		};
-		let (pic, s) = (p.clone(), start.clone());
+			(grow(w, dx, right, most.0), grow(h, dy, bottom, most.1))
+		});
+		let (pic, s, sz) = (p.clone(), start.clone(), size.clone());
 		drag.connect_drag_update(move |_, dx, dy| {
 			if let Some(from) = s.get() {
-				let (w, h) = size(from, dx, dy);
+				let (w, h) = sz(from, dx, dy);
 				pic.set_size_request(w, h);
 			}
 		});

@@ -64,8 +64,28 @@ fn editor_notes_hide_answer(c: &Ctx) -> Result<(), String> {
 			.and_then(|v| v.answer())
 			.is_some_and(|a| a.text() == "Because.")
 	})?;
+	// The Templates menu of Document Tools has the item, sensitive on a Q&A page.
+	w.show_toolbox("tools");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	expand_all(root);
+	let item = find_label(root, "4:Hide Answer (Q&A)").ok_or("no Hide Answer in Document Tools")?;
+	check(item.parent().is_some_and(|b| b.is_sensitive()), || {
+		"Hide Answer insensitive".into()
+	})?;
+	c.h.pump(100);
+	c.h.shot("notes-show-answer.png")?;
 	w.activate("undo");
 	c.wait("hidden again", || t.notes_view().is_some_and(|v| v.answer().is_none()))?;
+	// A read-only document shows a hidden answer: its menu item cannot show it there.
+	t.apply(Edit::SetSetting {
+		name: "readOnlyMode".into(),
+		value: "1".into(),
+	});
+	c.wait("read-only shows the answer", || {
+		t.notes_view()
+			.and_then(|v| v.answer())
+			.is_some_and(|a| a.text() == "Because.")
+	})?;
 	let dirty = t.dirty();
 	w.activate("close-document");
 	if dirty {
@@ -140,6 +160,25 @@ fn editor_notes_image_resize(c: &Ctx) -> Result<(), String> {
 	let before = shown(&t).ok_or("size")?;
 	drag(&p, (pw - 2.0, ph / 2.0), (-30.0, 20.0))?;
 	c.wait("edge drag stored", || near(shown(&t), (before.0 - 20, before.1)))
+		.map_err(|e| format!("{e}: {:?}", shown(&t)))?;
+	// Past the text's right edge and to nothing: the image stays inside the text, at least 4 page units.
+	let p = t.notes_view().and_then(|v| v.pictures().pop()).ok_or("picture")?;
+	let (pw, ph) = (f64::from(p.width()), f64::from(p.height()));
+	drag(&p, (pw - 2.0, ph - 2.0), (900.0, -400.0))?;
+	let v = t.notes_view().ok_or("notes")?;
+	let room = v.view.width() - v.view.left_margin() - v.view.right_margin();
+	let page = |px: u32| i32::try_from(px * 3 / 2).unwrap_or(i32::MAX);
+	c.wait("clamped", || {
+		shown(&t).is_some_and(|(w, h)| (page(w) - room).abs() <= 4 && page(h) <= 6)
+	})
+	.map_err(|e| format!("{e}: {:?}, room {room}", shown(&t)))?;
+	let p = t.notes_view().and_then(|v| v.pictures().pop()).ok_or("picture")?;
+	check(p.width() > 0 && p.width() <= room, || {
+		format!("picture {}x{}, room {room}", p.width(), p.height())
+	})?;
+	c.h.shot("notes-image-resize-wide.png")?;
+	w.activate("undo");
+	c.wait("wide drag undone", || near(shown(&t), (before.0 - 20, before.1)))
 		.map_err(|e| format!("{e}: {:?}", shown(&t)))?;
 	// A drag inside the image changes nothing.
 	let p = t.notes_view().and_then(|v| v.pictures().pop()).ok_or("picture")?;
