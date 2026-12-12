@@ -496,14 +496,19 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		ListsEdit::Batch(_) => unreachable!("handled above"),
 		ListsEdit::InsertColumn { at } | ListsEdit::DeleteColumn { at } => {
 			let i = at_of(cols, *at)?;
-			let last = at_of(cols, COLUMNS - 1).unwrap_or(cols.children.len() - 1);
+			// A page from another tool may store fewer than 26 columns: then no column drops off the end.
+			let last = at_of(cols, COLUMNS - 1).ok();
 			let insert = matches!(edit, ListsEdit::InsertColumn { .. });
 			if insert {
-				cols.children.remove(last);
+				if let Some(last) = last {
+					cols.children.remove(last);
+				}
 				cols.children.insert(i, Node::Element(empty_column(ns)));
 			} else {
 				cols.children.remove(i);
-				cols.children.insert(last, Node::Element(empty_column(ns)));
+				if let Some(last) = last {
+					cols.children.insert(last, Node::Element(empty_column(ns)));
+				}
 			}
 			shift_column_colors(w, ns, *at, insert);
 			return Ok(());

@@ -1675,3 +1675,52 @@ fn rights_records() {
 	);
 	assert!(r[1].public_domain && r[1].author == "B. Writer" && r[1].year.is_empty());
 }
+
+/// A Lists & Spreadsheet page from another tool may store fewer than TI's 26 `column` elements (the reader takes any
+/// number). Insert Column and Delete Column keep every other column's data there (defect row 96).
+#[test]
+fn lists_insert_column_keeps_data_with_few_columns() {
+	use nspire_doc::apps::Cell;
+	let mut doc = Document::new(NewApp::Lists);
+	let cell = Cell {
+		row: 1,
+		formula: "7".into(),
+		data: "7".into(),
+	};
+	doc.apply(Edit::Lists {
+		pane: P0,
+		edit: ListsEdit::SetCell { column: 2, cell },
+	})
+	.unwrap();
+	let mut pkg = nspire_tns::Package::read(&doc.save().unwrap()).unwrap();
+	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
+	let xml = e.xml().unwrap();
+	// Keep columns A to C: cut from the fourth column's start tag to the end of the last column.
+	let starts: Vec<usize> = xml
+		.match_indices("column type=")
+		.map(|(i, _)| xml[..i].rfind('<').unwrap())
+		.collect();
+	assert!(starts.len() >= 26, "{} columns written", starts.len());
+	let end = starts[3] + xml[starts[3]..].find("</tb:columns>").unwrap();
+	let cut = format!("{}{}", &xml[..starts[3]], &xml[end..]);
+	e.set_xml(&cut, None).unwrap();
+	let mut doc = Document::open(&pkg.write().unwrap()).unwrap();
+	let cells = |doc: &Document| match doc.pane(P0).unwrap().app().unwrap() {
+		App::Lists(s) => (s.columns.len(), s.columns.iter().map(|c| c.cells.len()).sum::<usize>()),
+		_ => panic!("not Lists"),
+	};
+	assert_eq!(cells(&doc), (3, 1), "the cut page");
+	doc.apply(Edit::Lists {
+		pane: P0,
+		edit: ListsEdit::InsertColumn { at: 0 },
+	})
+	.unwrap();
+	assert_eq!(cells(&doc), (4, 1), "Insert Column at A on a 3-column page");
+	doc.apply(Edit::Lists {
+		pane: P0,
+		edit: ListsEdit::DeleteColumn { at: 0 },
+	})
+	.unwrap();
+	assert_eq!(cells(&doc), (3, 1), "Delete Column at A on a 4-column page");
+	doc.save().unwrap();
+}

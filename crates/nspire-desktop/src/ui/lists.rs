@@ -1385,7 +1385,8 @@ impl ListsView {
 		let mut voids = Vec::new();
 		// TI asks before data leaves column Z or row 2500.
 		let (edit, lost) = if s.columns() {
-			let z = sheet.columns.last();
+			// A page with fewer than 26 columns (another tool's) loses nothing.
+			let z = sheet.columns.get(nspire_doc::apps::COLUMNS - 1);
 			let lost = z.is_some_and(|z| z.name.is_some() || z.formula.is_some() || !z.cells.is_empty());
 			let at = c0.max(0) as usize;
 			formulas = model::moved_columns(&sheet, at, 1);
