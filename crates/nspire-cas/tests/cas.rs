@@ -830,3 +830,20 @@ fn odd_roots_of_numbers_are_real() {
 		],
 	);
 }
+
+/// A string of 512 K characters goes to the engine and back in a few seconds: its coding was quadratic and ran
+/// into the 30 s timeout (a program that doubles a string 18 times).
+#[test]
+fn long_strings_reach_the_engine_quickly() {
+	if !giac() {
+		return;
+	}
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::new();
+	let big = "ab".repeat(1 << 18);
+	let start = Instant::now();
+	cas.define("s", Definition::Value(MathNode::Str(big)), &s).expect("defines");
+	session_step(&mut cas, &s, "dim(s)", "524288");
+	session_step(&mut cas, &s, "left(s,3)", "\"aba\"");
+	assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+}
