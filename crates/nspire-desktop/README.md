@@ -234,9 +234,18 @@ copied in as the scratch home's `gtk.css`.
 
 ## Open issues
 
-- A transfer cancelled during a large file finishes that file first: `Calculator` has no abort.
+- Cancel stops a file inside its transfer only when the handheld pauses; a flowing file is sent to its end.
+- Cancel while a computer document replaces one on the handheld can leave neither copy there: the stop ends the
+  write in the middle of the file.
+- Inside a `Func` or `Prgm`, a bare name after a built-in call's first argument can keep its name instead of its
+  value: `Local a,b:a:=7:b:=3:Return mod(a,b)` gives `7-b*floor(7/b)`, where TI gives 1. `d` and `solve` are
+  fixed.
+- A Lua page's slow `on.paint` still blocks the window for about a second at each paint; a slow timer handler is
+  rested.
+- Python code can still send drawing messages without argument checks through the bundled modules (for example
+  `ti_draw._msg`) and calls through `ti_system._call`. The host bounds both.
 - TI's `Processing Request...` wait dialog is not shown; listings fill when the reply arrives.
-- Copies made for handheld files dragged to the file manager stay in `$XDG_RUNTIME_DIR` until logout: the file
+- Copies made for handheld files dragged to the file manager stay in `$XDG_RUNTIME_DIR` for an hour: the file
   manager reads them after the drop, so they cannot be removed right away.
 - Cancel during an OS download returns at once, but the download thread stops only at its next 64 KB chunk (or at
   the 30 s timeout when the connection hangs): `nspire-update` has no cancel API, so the app unwinds out of its
