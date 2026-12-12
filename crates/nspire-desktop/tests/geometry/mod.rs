@@ -17,6 +17,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_transformations", editor_geometry_transformations),
 	("editor_geometry_attributes", editor_geometry_attributes),
 	("editor_geometry_ellipse", editor_geometry_ellipse),
+	("editor_geometry_trace", editor_geometry_trace),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1087,5 +1088,55 @@ pub fn editor_geometry_ellipse(c: &Ctx) -> Result<(), String> {
 	c.wait("no ellipse", || ellipse().is_none())?;
 	w.activate("redo");
 	c.wait("ellipse again", || ellipse().is_some())?;
+	Ok(())
+}
+
+/// Trace ▸ Geometry Trace: a click on a point, then drags of it, leave a copy at each step; the document keeps only
+/// the point's new place, as TI's does (run 10). Erase Geometry Trace takes the copies away.
+pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let built = || {
+		figure(&t.doc.borrow()).map_or(Vec::new(), |g| {
+			g.objects
+				.iter()
+				.filter(|o| o.id > 21)
+				.map(|o| (o.constructor.clone(), o.at))
+				.collect()
+		})
+	};
+	w.activate_with("geometry-menu", "point");
+	v.click_page(40.0, 50.0);
+	c.wait("a point", || built().len() == 1)?;
+	w.activate_with("geometry-menu", "geometry-trace");
+	v.click_page(40.0, 50.0);
+	for (from, to) in [
+		((40.0, 50.0), (42.0, 51.0)),
+		((42.0, 51.0), (44.0, 52.0)),
+		((44.0, 52.0), (46.0, 53.0)),
+	] {
+		v.drag_page(from, to);
+	}
+	c.wait("three copies", || v.trace_marks() == 3)?;
+	let b = built();
+	check(
+		b.len() == 1
+			&& b[0].0 == "point_"
+			&& b[0]
+				.1
+				.is_some_and(|[x, y]| Pt::new(x, y).dist(Pt::new(46.0, 53.0)) < 1e-9),
+		|| format!("{b:?}"),
+	)?;
+	c.h.pump(100);
+	c.h.shot("geometry-trace.png")?;
+	w.activate_with("geometry-menu", "erase-trace");
+	c.wait("erased", || v.trace_marks() == 0)?;
 	Ok(())
 }

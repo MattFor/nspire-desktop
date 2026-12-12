@@ -28,6 +28,8 @@ const K: f64 = 1.5 * 159.0 / 16.0;
 const HH: f64 = 1.5;
 /// How near the pointer must be to take an object, in widget pixels.
 const NEAR: f64 = 7.0;
+/// The most copies Geometry Trace keeps.
+const TRAIL: usize = 100_000;
 
 /// What a click on the page does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +38,8 @@ pub enum Tool {
 	Pointer,
 	/// Actions ▸ Hide/Show: a click hides or shows an object; hidden objects show faint while it is on.
 	HideShow,
+	/// Trace ▸ Geometry Trace: a click on a point traces it; dragging it leaves a copy at each step (not saved).
+	Trace,
 	/// Actions ▸ Text: a click, then the typed text and Return.
 	Text,
 	/// Points & Lines ▸ Point.
@@ -223,6 +227,9 @@ pub struct Inner {
 	naming: RefCell<Option<(u32, String)>>,
 	/// The labels over the drawing and the text object each shows (none for a typed value or a name being typed).
 	labels: RefCell<Vec<(gtk::Label, Option<u32>)>>,
+	/// The points Geometry Trace follows (TI ids) and the copies their drags left; TI saves neither (run 10).
+	traced: RefCell<Vec<u32>>,
+	trail: RefCell<Vec<Pt>>,
 }
 
 impl std::ops::Deref for GeometryView {
@@ -304,6 +311,8 @@ impl GeometryView {
 			typing: RefCell::new(None),
 			naming: RefCell::new(None),
 			labels: RefCell::new(Vec::new()),
+			traced: RefCell::new(Vec::new()),
+			trail: RefCell::new(Vec::new()),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, _, _| {
@@ -388,6 +397,14 @@ impl GeometryView {
 		};
 		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
+		// Geometry Trace's copies, under the figure.
+		set(&fg, 1.0);
+		for p in self.trail.borrow().iter() {
+			let (x, y) = self.px_of(*p);
+			cr.new_sub_path();
+			cr.arc(x, y, hh * 2.5, 0.0, std::f64::consts::TAU);
+		}
+		let _ = cr.fill();
 		// Shapes first, points over them.
 		for pass in [false, true] {
 			for (i, s) in shapes.iter().enumerate() {
@@ -777,6 +794,13 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
+		if tool == Tool::Trace {
+			// ponytail: points only; TI also traces lines and shapes (forms of their copies not seen).
+			if let Some(id) = self.hit(x, y, true).filter(|id| !self.traced.borrow().contains(id)) {
+				self.traced.borrow_mut().push(id);
+			}
+			return;
+		}
 		if tool == Tool::HideShow {
 			// A point first (its name's box starts on it), then texts and names, then the rest.
 			let point = self
@@ -797,7 +821,9 @@ impl GeometryView {
 			let hit = self.hit_fitting(x, y, Takes::Lined).and_then(|id| {
 				let o = self.object(page.as_ref()?, id)?;
 				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
-				(!mark).then(|| (id, o.class.clone(), (o.weight.min(2), o.style.min(2))))
+				// TI names a conic without its class's `geo` (`ellipse`, [str: phoenix/geog] 305).
+				let name = o.class.trim_start_matches("geo").to_string();
+				(!mark).then(|| (id, name, (o.weight.min(2), o.style.min(2))))
 			});
 			drop(page);
 			if let (Some((id, class, now)), Some(w)) = (hit, self.tab.upgrade().and_then(|t| t.window())) {
@@ -1081,7 +1107,7 @@ impl GeometryView {
 	/// Start a drag at widget pixel `(x, y)`: on a point or object with the pointer, the free points it rests on.
 	fn drag_begin(&self, x: f64, y: f64) {
 		self.area.grab_focus();
-		if self.tool.get() != Tool::Pointer {
+		if !matches!(self.tool.get(), Tool::Pointer | Tool::Trace) {
 			return;
 		}
 		let Some(ti) = self.hit(x, y, false) else {
@@ -1138,6 +1164,17 @@ impl GeometryView {
 		let mut fig = self.figure.borrow_mut();
 		for &(_, i, p) in &d.points {
 			fig.move_point(i, p + delta);
+		}
+		if self.tool.get() == Tool::Trace {
+			let shapes = fig.shapes();
+			let mut trail = self.trail.borrow_mut();
+			for &t in self.traced.borrow().iter() {
+				if let Some(Some(Shape::Point(q))) = self.fig_id(t).and_then(|i| shapes.get(i))
+					&& trail.len() < TRAIL
+				{
+					trail.push(*q);
+				}
+			}
 		}
 		drop(fig);
 		drop(drag);
@@ -1410,8 +1447,15 @@ impl GeometryView {
 				);
 				return;
 			}
+			"erase-trace" => {
+				self.traced.borrow_mut().clear();
+				self.trail.borrow_mut().clear();
+				self.area.queue_draw();
+				return;
+			}
 			"pointer" => Tool::Pointer,
 			"hide-show" => Tool::HideShow,
+			"geometry-trace" => Tool::Trace,
 			"text" => Tool::Text,
 			"point" => Tool::Point,
 			"segment" => Tool::Segment,
@@ -1472,6 +1516,11 @@ impl GeometryView {
 	/// For tests: the selected object.
 	pub fn selected(&self) -> Option<u32> {
 		self.selected.get()
+	}
+
+	/// For tests: the copies Geometry Trace has left.
+	pub fn trace_marks(&self) -> usize {
+		self.trail.borrow().len()
 	}
 
 	/// For tests: the names and measurements shown.

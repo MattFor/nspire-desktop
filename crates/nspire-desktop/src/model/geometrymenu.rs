@@ -45,8 +45,9 @@ pub const MENU: &[Item] = &[
 				"Path Plot",
 				&[Off("Function"), Off("Parametric"), Off("Polar"), Off("Path Setup...")],
 			),
-			Off("Geometry Trace"),
-			Off("Erase Geometry Trace"),
+			Insert("Geometry Trace", "geometry-trace"),
+			// ponytail: always on; TI greys it out until a trace exists.
+			Insert("Erase Geometry Trace", "erase-trace"),
 		],
 	),
 	Sub(
