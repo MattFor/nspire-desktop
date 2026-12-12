@@ -4127,6 +4127,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
 			eprintln!("running {name}");
+			common::case_started();
 			let r = f(&c).and_then(|()| kept());
 			if let Err(e) = &r {
 				let _ = c.h.shot(&format!("FAILED-{name}.png"));

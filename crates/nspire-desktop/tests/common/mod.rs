@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
@@ -207,15 +208,29 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 	}
 }
 
+static CHILD_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+/// Seconds after [`CHILD_START`] at which the running case started.
+static CASE_START: AtomicU64 = AtomicU64::new(0);
+
+/// Call when a case starts: the child's time limit counts from here, not from the start of the whole run.
+pub fn case_started() {
+	if let Some(s) = CHILD_START.get() {
+		CASE_START.store(s.elapsed().as_secs(), Ordering::Relaxed);
+	}
+}
+
 fn child(tests: Tests) -> ExitCode {
-	// A hung test must not keep the display and the bus alive: give up after five minutes.
+	// A hung case must not keep the display and the bus alive: give up after five minutes on one case.
 	let limit = std::env::var("NSPIRE_GUI_TIMEOUT")
 		.ok()
 		.and_then(|s| s.parse().ok())
 		.unwrap_or(300);
+	let start = *CHILD_START.get_or_init(Instant::now);
 	std::thread::spawn(move || {
-		std::thread::sleep(Duration::from_secs(limit));
-		eprintln!("test child: timed out after {limit} s");
+		while start.elapsed().as_secs() < CASE_START.load(Ordering::Relaxed) + limit {
+			std::thread::sleep(Duration::from_secs(1));
+		}
+		eprintln!("test child: one case ran for {limit} s");
 		std::process::abort();
 	});
 	gtk::init().expect("GTK on the private display");
