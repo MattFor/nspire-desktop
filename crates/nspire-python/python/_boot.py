@@ -21,8 +21,7 @@
 # command comes in its line and stays in a local, so a program cannot end its own command early (and so lose Break).
 
 
-def _main(lib_names):
-	import _nshost
+def _main(lib_names, host):
 	import sys
 	import builtins
 
@@ -41,10 +40,8 @@ def _main(lib_names):
 	)
 	BaseException, SystemExit, KeyboardInterrupt = b.BaseException, b.SystemExit, b.KeyboardInterrupt
 	ImportError, RuntimeError, SyntaxError = b.ImportError, b.RuntimeError, b.SyntaxError
-	send = _nshost.send
-	recv = _nshost.recv
-	new_module = _nshost.new_module
-	format_exc = _nshost.format_exc
+	# The host functions, which `_nshost.take()` gave the bootstrap once: they live only in these locals.
+	send, recv, new_module, format_exc = host
 	native_import = builtins.__import__
 	utime = native_import('utime')
 	errors = {'NameError': NameError, 'ValueError': ValueError, 'TypeError': TypeError}
@@ -169,4 +166,4 @@ def _main(lib_names):
 			pass
 
 
-_main(_LIB)
+_main(_LIB, _t)

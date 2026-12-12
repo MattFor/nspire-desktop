@@ -4,7 +4,7 @@ line-length = 120
 # ruff's oldest target; MicroPython takes a subset of Python 3 syntax.
 target-version = "py37"
 # Set by the host before the modules run (see _boot.py).
-builtins = ["_msg", "_call", "_utime", "_LIB"]
+builtins = ["_msg", "_call", "_utime", "_LIB", "_t"]
 
 [format]
 indent-style = "tab"

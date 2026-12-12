@@ -1,0 +1,21 @@
+--- a/py/objfun.c
++++ b/py/objfun.c
+@@ -36,6 +36,9 @@
+ #include "py/bc.h"
+ #include "py/cstack.h"
+ 
++// Nspire Desktop: set by `_nshost.take()`, so user code finds no function __globals__ (TI's Python has none).
++bool mp_fun_globals_off;
++
+ #if MICROPY_DEBUG_VERBOSE // print debugging info
+ #define DEBUG_PRINT (1)
+ #else // don't print debugging info
+@@ -362,7 +365,7 @@
+     if (attr == MP_QSTR___name__) {
+         dest[0] = MP_OBJ_NEW_QSTR(mp_obj_fun_bc_get_name(self));
+     }
+-    if (attr == MP_QSTR___globals__) {
++    if (attr == MP_QSTR___globals__ && !mp_fun_globals_off) {
+         dest[0] = MP_OBJ_FROM_PTR(self->context->module.globals);
+     }
+     #if MICROPY_PY_FUNCTION_ATTRS_CODE

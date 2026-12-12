@@ -28,7 +28,8 @@ crates/nspire-python/micropython/build.sh --install /app/libexec/nspire-desktop
 1. Fetches the pinned GitHub release tarball `v1.29.0`. It is 9.5 MB and has no submodules; none are needed. The
    tarball goes to `micropython/dl/`, or comes from `$NSPIRE_MICROPYTHON_TARBALL`.
 2. Checks its SHA-256 and stops on a mismatch.
-3. Extracts it to `micropython/src/` and applies `patches/nspire-config.patch`.
+3. Extracts it to `micropython/src/` and applies `patches/*.patch`: `nspire-config.patch` (config switches) and
+   `no-function-globals.patch` (a switch that `_nshost.take()` sets to hide function `__globals__`).
 4. Builds the unix port with `make -j${JOBS:-6}`:
    - variant `micropython/nspire/`;
    - our C module `micropython/cmodules/nshost/` (`_nshost`, the interpreter's only I/O).
@@ -117,8 +118,8 @@ A `.tns` someone sends you must never run commands or touch files. Three layers 
   as source over the protocol and compiled in memory. `sys.path` does nothing.
 - No `.mpy` or `marshal` loading, no native or viper code, no `ffi`, sockets, threads, `termios`, `select`, `machine`
   or `uctypes`. So there is no raw memory access and no syscalls.
-- No `sys.stdin`/`stdout`/`stderr`. The only I/O is `_nshost.send`/`recv` on fds 2 and 0, and `print` goes through
-  `send`.
+- No `sys.stdin`/`stdout`/`stderr`. The only I/O is `send`/`recv` on fds 2 and 0, which the bootstrap takes once
+  with `_nshost.take()`, and `print` goes through `send`.
 - At start, before `main`, `_nshost` closes every inherited descriptor above 2 (`close_range`).
 
 **2. The process is confined.** This is done from Rust, without `unsafe` (`src/sandbox.rs`):
@@ -160,16 +161,16 @@ A `.tns` someone sends you must never run commands or touch files. Three layers 
 **Forging messages.** Protocol lines are `repr()` tuples, so no printed text can span or forge a line, and `print`
 never reaches stderr. The runner keeps nothing that user code can reach:
 
-- The boot code's names are locals of one function. `__main__`, and so each function's `__globals__`, is the
-  Shell's own namespace, as on the handheld. TI's Python has no `__globals__` at all **[TI: no such qstr in
-  phoenix.dll]**.
+- The boot code's names are locals of one function. `__main__` is the Shell's own namespace, as on the handheld.
+  Functions have no `__globals__`, as in TI's Python **[TI: no such qstr in phoenix.dll]**.
 - The builtins the runner calls (`repr`, `eval`, `exec`, `str`, `sorted`, the exception classes) are locals too. A
   Shell variable named `str` or `sorted` used to stand in for them and end the interpreter; a Shell `def repr` saw
   each command's token.
 - The import hook refuses `_nshost`. The bundled modules get `_call`, `_msg` and `utime`, not the raw import.
-- A program can still reach the raw channel: `del builtins.__import__` gives back MicroPython's own import, and
-  `_nshost` is a built-in module. Closing that needs a change to the C module and a rebuild of every installed
-  interpreter. Until then the host is the boundary.
+- `del builtins.__import__` gives back MicroPython's own import, and `_nshost` is a built-in module. But
+  `_nshost.take()` gave `send`, `recv`, `new_module` and `format_exc` to the bootstrap once; after that the module
+  holds only `take`, which raises, and functions lose `__globals__`. An app with this bootstrap needs an interpreter
+  with `take`; an older app never calls it and runs as before.
 
 **The host treats every line as hostile.**
 

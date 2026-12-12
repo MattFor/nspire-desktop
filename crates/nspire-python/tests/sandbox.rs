@@ -74,7 +74,7 @@ fn no_file_access_builtins() {
 	] {
 		let o = run(call);
 		assert!(
-			matches!(o.err().kind.as_str(), "NameError" | "KeyError"),
+			matches!(o.err().kind.as_str(), "NameError" | "KeyError" | "AttributeError"),
 			"{call}: {:#?}",
 			o.error
 		);

@@ -244,8 +244,8 @@ fn a_slow_reader_holds_the_program_back() {
 	assert!((printed..=printed + 1).contains(&o.output.lines().count()));
 }
 
-/// The one way left from user code to the raw channel: `import _nshost` is refused by the runner's import hook,
-/// and deleting the hook gives back MicroPython's own import (closing that needs the C module, README).
+/// How user code reaches the built-in `_nshost`: the runner's import hook refuses it, and deleting the hook gives
+/// back MicroPython's own import. The boot code has taken its functions (`take`), so it offers nothing.
 const CHANNEL: &str =
 	"import builtins\ntry:\n    del builtins.__import__\nexcept KeyError:\n    pass\nimport _nshost\n";
 
@@ -253,24 +253,18 @@ const CHANNEL: &str =
 /// stays up. Lines longer than the heap allows are tested in `session::tests`.
 #[test]
 fn hostile_protocol_lines_leave_the_host_up() {
-	let mut h = Host::start();
-	// Nesting deeper than the host's stack (it aborted the app).
-	assert_eq!(
-		h.run(&format!("{CHANNEL}_nshost.send('(' * 200000)\nprint('after')"))
-			.ok(),
-		"after\n"
-	);
-	// Junk lines as long as the heap allows, many times.
-	let o = h.run(&format!(
-		"{CHANNEL}for i in range(20):\n  _nshost.send('x' * 2000000)\nprint('after')"
-	));
-	assert_eq!(o.ok(), "after\n");
-	// A request for image number -2**63 (the host computed n - 1).
-	let o = h.run(&format!(
-		"{CHANNEL}_nshost.send(repr(('c', 1, 'image', -2**63)))\nprint('after')"
-	));
-	assert_eq!(o.ok(), "after\n");
-	assert_eq!(h.run("print('still')").ok(), "still\n");
+	// User code no longer reaches the pipe (`_nshost.take`), so a stand-in interpreter writes the lines.
+	let dir = tempfile::tempdir().unwrap();
+	let body = "read -r cmd\nt=${cmd%, )}\nt=${t##*, }\necho \"('s', $t)\"\ndeep='('\nwhile [ ${#deep} -lt 200000 ]; do \
+	            deep=$deep$deep; done\necho \"$deep\"\njunk=x\nwhile [ ${#junk} -lt 2000000 ]; do junk=$junk$junk; \
+	            done\ni=0\nwhile [ $i -lt 20 ]; do echo \"$junk\"; i=$((i+1)); done\necho \"('c', 1, 'image', \
+	            -9223372036854775808)\"\necho \"('o', 'after\\\\n')\"\necho \"('f', $t, [])\"\nwhile :; do read -r cmd \
+	            || exit 0; done";
+	let mut h = Host::with(fake_child(&dir, body));
+	// Nesting deeper than the host's stack (it aborted the app), junk lines as long as the heap allows (many
+	// times), and a request for image number -2**63 (the host computed n - 1).
+	h.session.exec("x").unwrap();
+	assert_eq!(h.collect().ok(), "after\n");
 }
 
 /// The runner keeps nothing user code can reach: TI's Python has no `_nshost`, and `__main__` (also each
@@ -280,12 +274,24 @@ fn user_code_cannot_reach_the_runner() {
 	let mut h = Host::start();
 	assert_eq!(h.run("import _nshost").err().kind, "ImportError");
 	assert_eq!(h.run("__import__('_nshost')").err().kind, "ImportError");
-	let o = h.run("x = 1\nimport __main__\nprint(sorted(__main__.__dict__), sorted(print.__globals__))");
-	assert_eq!(o.ok(), "['__main__', '__name__', 'x'] ['__main__', '__name__', 'x']\n");
+	let o = h.run("x = 1\nimport __main__\nprint(sorted(__main__.__dict__))");
+	assert_eq!(o.ok(), "['__main__', '__name__', 'x']\n");
 	assert_eq!(h.exec("__main__.x").ok(), "1\n", "the Shell's names, as on TI");
+	assert_eq!(h.run("print.__globals__").err().kind, "AttributeError");
 	let o =
 		h.run("import ti_system, time\nprint([n for n in dir(ti_system) + dir(time) if n in ('_builtin', '_nshost')])");
 	assert_eq!(o.ok(), "[]\n");
+	// The built-in itself (defect row 75): the boot code took its functions, so it gives nothing more.
+	let o = h.run(&format!(
+		"{CHANNEL}print([n for n in ('send', 'recv', 'new_module', 'format_exc') if hasattr(_nshost, n)])"
+	));
+	assert_eq!(o.ok(), "[]\n");
+	assert_eq!(h.run(&format!("{CHANNEL}_nshost.take()")).err().kind, "RuntimeError");
+	assert_eq!(
+		h.run(&format!("{CHANNEL}_nshost.__getattr__('send')")).err().kind,
+		"AttributeError"
+	);
+	assert_eq!(h.run("print('still')").ok(), "still\n");
 }
 
 /// A program may name its variables `str` or `sorted` (they killed the runner, which looked its names up in the
@@ -325,7 +331,7 @@ fn a_program_cannot_end_its_own_command() {
 	h.session
 		.run(
 			"prog",
-			&format!("{CHANNEL}_nshost.send(repr(('f', 1, [])))\nwhile True:\n    pass"),
+			"import ti_system\nti_system._msg('f', 1, [])\nwhile True:\n    pass",
 		)
 		.unwrap();
 	std::thread::sleep(Duration::from_millis(300));

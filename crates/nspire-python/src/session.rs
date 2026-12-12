@@ -32,7 +32,7 @@ const MAX_BATCH: usize = 1024;
 /// How long the host waits for the interpreter to read what it writes. The boot code reads whenever the host
 /// writes, so a child that stops reading is hostile and is killed: the app's thread must never block on it.
 const STALL: Duration = Duration::from_secs(3);
-const BOOTSTRAP: &str = "import _nshost\nexec(compile(eval(_nshost.recv()),'<boot>','exec'))";
+const BOOTSTRAP: &str = "import _nshost\n_t=_nshost.take()\nexec(compile(eval(_t[1]()),'<boot>','exec'))";
 
 /// Python modules bundled with the runner, served to `import` by name.
 const LIB: &[(&str, &str)] = &[

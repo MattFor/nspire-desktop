@@ -130,14 +130,53 @@ static mp_obj_t nshost_format_exc(mp_obj_t exc) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(nshost_format_exc_obj, nshost_format_exc);
 
-static const mp_rom_map_elem_t nshost_globals_table[] = {
+static mp_obj_t nshost_take(void);
+static MP_DEFINE_CONST_FUN_OBJ_0(nshost_take_obj, nshost_take);
+
+// Fixed (user code cannot add to it) but not const: take() cuts it to its first two entries.
+static mp_rom_map_elem_t nshost_globals_table[] = {
 	{ MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR__nshost) },
+	{ MP_ROM_QSTR(MP_QSTR_take), MP_ROM_PTR(&nshost_take_obj) },
 	{ MP_ROM_QSTR(MP_QSTR_send), MP_ROM_PTR(&nshost_send_obj) },
 	{ MP_ROM_QSTR(MP_QSTR_recv), MP_ROM_PTR(&nshost_recv_obj) },
 	{ MP_ROM_QSTR(MP_QSTR_new_module), MP_ROM_PTR(&nshost_new_module_obj) },
 	{ MP_ROM_QSTR(MP_QSTR_format_exc), MP_ROM_PTR(&nshost_format_exc_obj) },
 };
-static MP_DEFINE_CONST_DICT(nshost_globals, nshost_globals_table);
+static mp_obj_dict_t nshost_globals = {
+	.base = { &mp_type_dict },
+	.map = {
+		.all_keys_are_qstrs = 1,
+		.is_fixed = 1,
+		.is_ordered = 1,
+		.used = MP_ARRAY_SIZE(nshost_globals_table),
+		.alloc = MP_ARRAY_SIZE(nshost_globals_table),
+		.table = (mp_map_elem_t *)nshost_globals_table,
+	},
+};
+
+extern bool mp_fun_globals_off;
+
+// send, recv, new_module and format_exc, once, for the bootstrap. After that the module holds only take, which
+// raises, and functions lose __globals__: user code can still import `_nshost` (a built-in), but it cannot write on
+// the protocol pipe or read the host's lines. An app from before take() never calls it and keeps the old names.
+static mp_obj_t nshost_take(void) {
+	if (nshost_globals.map.alloc == 2) {
+		mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("already taken"));
+	}
+	mp_obj_t fns[] = {
+		MP_OBJ_FROM_PTR(&nshost_send_obj),
+		MP_OBJ_FROM_PTR(&nshost_recv_obj),
+		MP_OBJ_FROM_PTR(&nshost_new_module_obj),
+		MP_OBJ_FROM_PTR(&nshost_format_exc_obj),
+	};
+	for (size_t i = 2; i < MP_ARRAY_SIZE(nshost_globals_table); i++) {
+		nshost_globals.map.table[i].value = mp_const_none;
+	}
+	// alloc too: the attribute lookup cache and dict iteration go by alloc.
+	nshost_globals.map.used = nshost_globals.map.alloc = 2;
+	mp_fun_globals_off = true;
+	return mp_obj_new_tuple(MP_ARRAY_SIZE(fns), fns);
+}
 
 const mp_obj_module_t nshost_module = {
 	.base = { &mp_type_module },
