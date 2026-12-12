@@ -318,6 +318,16 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 }
 
 /// An image as a picture at its own size.
+/// Handheld pixels in the page's units: the page is laid out at 150 % of the handheld's (`zoom::BASE`).
+fn to_page(px: u32) -> i32 {
+	i32::try_from(px.saturating_mul(3) / 2).unwrap_or(i32::MAX)
+}
+
+/// Page units in handheld pixels.
+fn from_page(units: i32) -> u32 {
+	(u32::try_from(units.max(1)).unwrap_or(1) * 2 + 1) / 3
+}
+
 fn picture(image: &Image) -> gtk::Picture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
@@ -795,8 +805,8 @@ impl NotesView {
 			bar.fill.set(f.fill);
 			bar.text_face.queue_draw();
 			bar.fill_face.queue_draw();
-			// ponytail: TI empties a list for a selection of several sizes; a DropDown cannot show no row, so
-			// this shows the first character's. A custom list widget would be needed to match.
+			// ponytail: TI empties the size box for a selection of several sizes; GtkDropDown's selection
+			// selects a row again when set to none, so this shows the first character's. Needs an own list widget.
 			let font = u32::from(f.font == Font::Math);
 			let size = SIZES
 				.iter()
@@ -1216,7 +1226,17 @@ impl NotesView {
 	fn insert_keep(&self, it: &mut gtk::TextIter, inline: Inline, image: Option<&Image>) -> gtk::TextChildAnchor {
 		let anchor = self.buffer.create_child_anchor(it);
 		let w: gtk::Widget = match (&inline, image) {
-			(Inline::Image(_), Some(img)) => picture(img).upcast(),
+			(Inline::Image(i), Some(img)) => {
+				let p = picture(img);
+				let (w, h) = i.shown_size();
+				p.set_can_shrink(true);
+				p.set_content_fit(gtk::ContentFit::Fill);
+				p.set_size_request(to_page(w), to_page(h));
+				if self.view.is_editable() {
+					self.resizable(&p, &anchor);
+				}
+				p.upcast()
+			}
 			_ => {
 				let text = match &inline {
 					Inline::Image(i) => format!("[{}]", i.name),
@@ -1230,6 +1250,81 @@ impl NotesView {
 		self.view.add_child_at_anchor(&w, &anchor);
 		self.anchors.borrow_mut().push((anchor.clone(), Anchor::Keep(inline)));
 		anchor
+	}
+
+	/// TI's image resize: a drag from the right edge changes the width, from the bottom edge the height, from the
+	/// corner both (ui-reference 12.13.1). TI draws no handles; the pointer shows the edge.
+	fn resizable(&self, p: &gtk::Picture, anchor: &gtk::TextChildAnchor) {
+		/// Width, height and the edges a drag holds.
+		type Grip = (i32, i32, bool, bool);
+		const EDGE: f64 = 8.0;
+		let edges =
+			|p: &gtk::Picture, x: f64, y: f64| (x > f64::from(p.width()) - EDGE, y > f64::from(p.height()) - EDGE);
+		let motion = gtk::EventControllerMotion::new();
+		let pic = p.clone();
+		motion.connect_motion(move |_, x, y| {
+			let cursor = match edges(&pic, x, y) {
+				(true, true) => Some("se-resize"),
+				(true, false) => Some("e-resize"),
+				(false, true) => Some("s-resize"),
+				(false, false) => None,
+			};
+			pic.set_cursor_from_name(cursor);
+		});
+		p.add_controller(motion);
+		let drag = gtk::GestureDrag::new();
+		let start: Rc<Cell<Option<Grip>>> = Rc::default();
+		let (pic, s) = (p.clone(), start.clone());
+		drag.connect_drag_begin(move |g, x, y| {
+			let (right, bottom) = edges(&pic, x, y);
+			if right || bottom {
+				g.set_state(gtk::EventSequenceState::Claimed);
+				s.set(Some((pic.width(), pic.height(), right, bottom)));
+			} else {
+				g.set_state(gtk::EventSequenceState::Denied);
+			}
+		});
+		let size = |(w, h, right, bottom): Grip, dx: f64, dy: f64| {
+			let grow = |v: i32, d: f64, on: bool| {
+				if on {
+					(f64::from(v) + d).round().max(4.0) as i32
+				} else {
+					v
+				}
+			};
+			(grow(w, dx, right), grow(h, dy, bottom))
+		};
+		let (pic, s) = (p.clone(), start.clone());
+		drag.connect_drag_update(move |_, dx, dy| {
+			if let Some(from) = s.get() {
+				let (w, h) = size(from, dx, dy);
+				pic.set_size_request(w, h);
+			}
+		});
+		let (weak, a) = (Rc::downgrade(&self.0), anchor.clone());
+		drag.connect_drag_end(move |_, dx, dy| {
+			let (Some(from), Some(v)) = (start.take(), weak.upgrade().map(NotesView)) else {
+				return;
+			};
+			let (w, h) = size(from, dx, dy);
+			v.resize_image(&a, from_page(w), from_page(h));
+		});
+		p.add_controller(drag);
+	}
+
+	/// Stores the image at `anchor` shown at `width` × `height` handheld pixels.
+	fn resize_image(&self, anchor: &gtk::TextChildAnchor, width: u32, height: u32) {
+		{
+			let mut anchors = self.anchors.borrow_mut();
+			let Some((_, Anchor::Keep(Inline::Image(i)))) = anchors.iter_mut().find(|(a, _)| a == anchor) else {
+				return;
+			};
+			if i.shown_size() == (width, height) {
+				return;
+			}
+			*i = i.with_size(width, height);
+		}
+		self.store();
 	}
 
 	fn insert_math(&self, it: &mut gtk::TextIter, text: &str, original: Option<MathBox>, active: bool) -> MathEdit {

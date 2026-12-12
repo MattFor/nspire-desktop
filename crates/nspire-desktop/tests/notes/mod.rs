@@ -11,7 +11,88 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_comments", editor_notes_comments),
 	("editor_notes_shapes", editor_notes_shapes),
 	("editor_notes_reopen_results", editor_notes_reopen_results),
+	("editor_notes_image_resize", editor_notes_image_resize),
 ];
+
+/// A real drag from a corner of an image resizes it, from its right edge only its width (ui-reference 12.13.1); one
+/// undo step each, stored as TI's `baseWidth` and `baseHeight`.
+fn editor_notes_image_resize(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	let png = c.docs.join("resize.png");
+	let rgba: Vec<u8> = (0..64 * 48).flat_map(|i| [40, (i % 256) as u8, 200, 255]).collect();
+	gdk::MemoryTexture::new(64, 48, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from(&rgba), 256)
+		.save_to_png(&png)
+		.map_err(|e| e.to_string())?;
+	check(v.insert_image(nspire_desktop::ui::notes::load_image(&png)?), || {
+		"image not inserted".into()
+	})?;
+	c.wait("picture", || v.pictures().len() == 1)?;
+	let shown = |t: &DocTab| {
+		stored_notes(t).ok().and_then(|n| {
+			n.paragraphs.iter().flat_map(|p| p.items.iter()).find_map(|i| match i {
+				Inline::Image(r) => Some(r.shown_size()),
+				_ => None,
+			})
+		})
+	};
+	check(shown(&t) == Some((64, 48)), || format!("{:?}", shown(&t)))?;
+	// The page is laid out at 150 % of the handheld: 64 × 48 pixels take 96 × 72.
+	let p = v.pictures().pop().ok_or("picture")?;
+	c.wait("laid out", || (p.width(), p.height()) == (96, 72))
+		.map_err(|e| format!("{e}: {}x{}", p.width(), p.height()))?;
+	let drag = |p: &gtk::Picture, (x0, y0): (f64, f64), (dx, dy): (f64, f64)| -> Result<(), String> {
+		let at = |x: f64, y: f64| {
+			p.compute_point(&c.w.win, &gtk::graphene::Point::new(x as f32, y as f32))
+				.map(|q| (q.x().round() as i32, q.y().round() as i32))
+				.ok_or("image position")
+		};
+		let (sx, sy) = at(x0, y0)?;
+		let (ex, ey) = at(x0 + dx, y0 + dy)?;
+		c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string()])?;
+		c.h.pump(150);
+		c.h.xdotool(&["mousedown", "1"])?;
+		c.h.pump(100);
+		for i in 1..=10 {
+			let (x, y) = (sx + (ex - sx) * i / 10, sy + (ey - sy) * i / 10);
+			c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+			c.h.pump(30);
+		}
+		c.h.xdotool(&["mouseup", "1"])?;
+		c.h.pump(150);
+		Ok(())
+	};
+	// The corner, 30 × 18 page units: 20 × 12 handheld pixels.
+	drag(&p, (94.0, 70.0), (30.0, 18.0))?;
+	let near = |got: Option<(u32, u32)>, want: (u32, u32)| {
+		got.is_some_and(|(a, b)| a.abs_diff(want.0) <= 1 && b.abs_diff(want.1) <= 1)
+	};
+	c.wait("corner drag stored", || near(shown(&t), (84, 60)))
+		.map_err(|e| format!("{e}: {:?}", shown(&t)))?;
+	c.h.shot("notes-image-resize.png")?;
+	// The right edge: the height stays.
+	let p = t.notes_view().and_then(|v| v.pictures().pop()).ok_or("picture")?;
+	let (pw, ph) = (f64::from(p.width()), f64::from(p.height()));
+	let before = shown(&t).ok_or("size")?;
+	drag(&p, (pw - 2.0, ph / 2.0), (-30.0, 20.0))?;
+	c.wait("edge drag stored", || near(shown(&t), (before.0 - 20, before.1)))
+		.map_err(|e| format!("{e}: {:?}", shown(&t)))?;
+	// A drag inside the image changes nothing.
+	let p = t.notes_view().and_then(|v| v.pictures().pop()).ok_or("picture")?;
+	let after = shown(&t);
+	drag(&p, (10.0, 10.0), (20.0, 20.0))?;
+	check(shown(&t) == after, || format!("{:?}", shown(&t)))?;
+	w.activate("undo");
+	c.wait("edge drag undone", || shown(&t) == Some(before))
+		.map_err(|e| format!("{e}: {:?}", shown(&t)))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
 
 /// The handheld's round trips notes-variables and notes-attributes: a box stored as `a+1` before `a:=5` on page 1.2
 /// shows `6` once the document is opened again, and a box never evaluated (`comp="1"`) shows no result. What is

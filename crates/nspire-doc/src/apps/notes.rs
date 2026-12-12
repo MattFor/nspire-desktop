@@ -813,6 +813,47 @@ impl ImageRef {
 		}
 	}
 
+	/// The size the page shows the image at (`baseWidth` × `baseHeight`); its own size until it is resized.
+	pub fn shown_size(&self) -> (u32, u32) {
+		let get = |k: &str| {
+			self.element
+				.as_ref()
+				.and_then(|e| e.attr(k))
+				.and_then(|v| v.trim().parse().ok())
+				.filter(|&v| v > 0)
+		};
+		(
+			get("baseWidth").unwrap_or(self.width),
+			get("baseHeight").unwrap_or(self.height),
+		)
+	}
+
+	/// The image shown at `width` × `height`, stored as TI stores a resize: `baseWidth` and `baseHeight`, the scale
+	/// against its own size and the share of the 305 × 212 text area; its own size and crop stay **[files]**.
+	pub fn with_size(&self, width: u32, height: u32) -> ImageRef {
+		let (width, height) = (width.max(1), height.max(1));
+		let mut leaf = self.write();
+		leaf.set_attr("baseWidth", &width.to_string());
+		leaf.set_attr("baseHeight", &height.to_string());
+		let ratio = |a: u32, b: u32| format!("{:.6}", f64::from(a) / f64::from(b.max(1)));
+		if let Some(w) = child_mut(&mut leaf, "wdgt") {
+			for (k, v) in [
+				("scfactorw", ratio(width, self.width)),
+				("scfactorh", ratio(height, self.height)),
+				("ratiow", ratio(width, 305)),
+				("ratioh", ratio(height, 212)),
+			] {
+				if let Some(c) = child_mut(w, k) {
+					c.set_text(&v);
+				}
+			}
+		}
+		ImageRef {
+			element: Some(leaf),
+			..self.clone()
+		}
+	}
+
 	fn write(&self) -> Element {
 		if let Some(e) = &self.element {
 			return e.clone();
@@ -1494,6 +1535,34 @@ mod tests {
 		assert!(m.expr().is_some());
 		assert!(matches!(&notes.paragraphs[1].items[0], Inline::Image(i) if i.name == "AB.BMP" && i.width == 4));
 		assert_eq!(notes.plain_text(), "Big Tx < a+1\n");
+	}
+
+	#[test]
+	fn image_resize_as_ti_stores_it() {
+		// TI's corner drag of a 64 × 48 image (_study/notes zzobs-notes6, facts/notes.md run 6).
+		let i = ImageRef::new("A.BMP", 64, 48);
+		assert_eq!(i.shown_size(), (64, 48));
+		let r = i.with_size(81, 60);
+		assert_eq!((r.shown_size(), r.width, r.height), ((81, 60), 64, 48));
+		let xml = r.write().to_xml();
+		for part in [
+			"baseWidth=\"81\"",
+			"baseHeight=\"60\"",
+			"<width>64</width>",
+			"<crop x=\"0\" y=\"0\" w=\"64\" h=\"48\"/>",
+			"<scfactorw>1.265625</scfactorw>",
+			"<scfactorh>1.250000</scfactorh>",
+			"<ratiow>0.265574</ratiow>",
+			"<ratioh>0.283019</ratioh>",
+		] {
+			assert!(xml.contains(part), "{part}: {xml}");
+		}
+		// A drag of the right edge: only the width fields change.
+		let e = i.with_size(81, 48).write().to_xml();
+		assert!(
+			e.contains("<scfactorh>1.000000</scfactorh>") && e.contains("baseHeight=\"48\""),
+			"{e}"
+		);
 	}
 
 	#[test]
