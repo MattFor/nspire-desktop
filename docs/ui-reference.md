@@ -2250,6 +2250,18 @@ grey area. Saved forms: `tns-format.md` (Graphs).
 - With one function graph on the page, Zero and dy/dx take it without asking `graph?`. Parametric and polar
   graphs are not analyzed. dy/dx ends after one result.
 
+**Table, View items and Delete all [TI].** Observed on 2026-12-12 (`_study/graphs/s5/`, `s7/`).
+
+- Ctrl+T splits the page: the graph at the left, a function table at the right. Its head row reads `x,t,θ` and
+  `f1(x):=` with a `▾`, the body `sin(x)` below in the graph's colour. Rows show `1.` `0.841471` (Float 6). A
+  second Ctrl+T joins the page again.
+- View ▸ `6:Grid ▸` lists `1:No Grid`, `2:Dot Grid`, `3:Lined Grid`; the current one is grey. The grid is light
+  grey at the tick steps.
+- View ▸ Hide Axes hides the axes, their end values and tick steps. Hide Axes End Values hides the four end values
+  only.
+- Actions ▸ Delete all asks `Delete all` / `Are you sure you want to delete everything?` with `Yes` (default) and
+  `No`. Yes removes every graph and object and the graphs' variables; the grid and the window stay.
+
 ### 12.16 Lists & Spreadsheet
 
 Observed in TI 6.3.0.119 on a Handheld page at 313 % zoom (`_study/spreadsheet/run/`) **[TI]**.

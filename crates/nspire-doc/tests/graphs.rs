@@ -803,3 +803,101 @@ fn hostile_function_tables_are_read_safely() {
 	let many = "<tb:column><tb:formula>f1(x):=x</tb:formula></tb:column>".repeat(5000);
 	assert_eq!(read("0", &many).expect("a table").columns.len(), MAX_TABLE_COLUMNS);
 }
+
+/// The text objects of the end values (`axisval`) and tick steps (`axistic`) with one field, from the saved XML.
+fn axis_texts(xml: &str, field: &str) -> Vec<String> {
+	[8, 10, 12, 14, 16, 18]
+		.iter()
+		.map(|id| {
+			let at = xml.find(&format!("<gg:text><gg:id>{id}</gg:id>")).expect("axis text");
+			let rest = &xml[at..];
+			let rest = &rest[..rest.find("</gg:text>").expect("closed")];
+			let open = format!("<gg:{field}>");
+			let v = &rest[rest.find(&open).expect("field") + open.len()..];
+			v[..v.find('<').expect("text")].to_owned()
+		})
+		.collect()
+}
+
+#[test]
+fn axes_end_values_and_grid_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let g = graphs(&doc);
+	assert!(g.axes && g.end_values && g.grid == 0);
+	let view = |doc: &mut Document, edit: GraphsEdit| doc.apply(Edit::Graphs { pane: PANE, edit }).expect("applied");
+	// Session I (s7): Hide Axes hides the axes, their end values and tick steps.
+	view(&mut doc, GraphsEdit::SetAxes(false));
+	let xml = problem_xml(&doc);
+	assert!(!graphs(&doc).axes);
+	assert!(
+		xml.contains("<gg:aazm>4</gg:aazm><gg:apth>1</gg:apth><gg:asho>0</gg:asho>"),
+		"{xml}"
+	);
+	assert_eq!(axis_texts(&xml, "asho"), ["0"; 6]);
+	view(&mut doc, GraphsEdit::SetAxes(true));
+	assert_eq!(axis_texts(&problem_xml(&doc), "asho"), ["1"; 6]);
+	// Hide Axes End Values: aalh 1, the four end values' stat 16.
+	view(&mut doc, GraphsEdit::SetEndValues(false));
+	let xml = problem_xml(&doc);
+	assert!(!graphs(&doc).end_values && xml.contains("<gg:aalh>1</gg:aalh>"));
+	assert_eq!(axis_texts(&xml, "stat"), ["16", "16", "16", "16", "0", "0"]);
+	for (style, agst, asho, stat) in [(1, "1", "1", "0"), (2, "2", "1", "0"), (0, "0", "0", "16")] {
+		view(&mut doc, GraphsEdit::SetGrid(style));
+		assert_eq!(graphs(&doc).grid, style);
+		let want = format!(
+			"<gg:agst>{agst}</gg:agst><gg:apth>0</gg:apth><gg:aptx>4</gg:aptx><gg:apst>0</gg:apst><gg:asho>{asho}</gg:asho>\
+			 <gg:lbl></gg:lbl><gg:stat>{stat}</gg:stat>"
+		);
+		assert!(problem_xml(&doc).contains(&want), "{want}");
+	}
+	assert!(
+		doc.apply(Edit::Graphs {
+			pane: PANE,
+			edit: GraphsEdit::SetGrid(3)
+		})
+		.is_err()
+	);
+}
+
+#[test]
+fn delete_all_keeps_a_new_pages_objects() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let fresh = graphs(&doc).objects.len();
+	define(&mut doc, "f1", "sin(x)");
+	define(&mut doc, "f2", "0.5");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::AddPolar {
+			r: nspire_math::parse("2").expect("parses"),
+			range: CURVE_RANGE,
+			slot: None,
+		},
+	})
+	.expect("polar");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetGrid(2),
+	})
+	.expect("grid");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetEndValues(false),
+	})
+	.expect("ends");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::DeleteAll,
+	})
+	.expect("deleted");
+	let g = graphs(&doc);
+	assert_eq!(g.objects.len(), fresh, "{:?}", g.objects);
+	assert!(g.functions.is_empty() && g.curves.is_empty());
+	assert_eq!(
+		(g.grid, g.end_values),
+		(2, true),
+		"TI keeps the grid and shows the end values again"
+	);
+	assert!(problem_xml(&doc).contains("<sym></sym>") || !problem_xml(&doc).contains("<n>f1</n>"));
+	doc.undo().expect("undone");
+	assert_eq!(graphs(&doc).functions.len(), 2);
+}

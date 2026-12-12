@@ -1,0 +1,73 @@
+//! GUI case for View ▸ Hide Axes, Grid, Hide Axes End Values and Actions ▸ Delete all on a Graphs page.
+
+use gtk::prelude::*;
+use nspire_doc::apps::{App, Graphs, GraphsEdit};
+use nspire_doc::{Document, Edit, NewApp, PaneId};
+
+use crate::{Ctx, check, tab};
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+/// Each View item is one undo step saved as TI writes it (facts/graphs.md, session I) and drawn at once; Delete
+/// all asks first and leaves an empty page with its grid.
+pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.docs.join("graphs-view.tns");
+	let mut doc = Document::new(NewApp::Graphs);
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr: nspire_math::parse("sin(x)").map_err(|e| e.to_string())?,
+		},
+	})
+	.map_err(|e| e.to_string())?;
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path.clone());
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	let stored = || -> Result<Graphs, String> {
+		match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+			Ok(App::Graphs(g)) => Ok(g),
+			other => Err(format!("{other:?}")),
+		}
+	};
+	let state = || t.graphs_view().map(|v| v.view_state());
+	menu("hide-axes")?;
+	c.wait("axes hidden", || state() == Some((false, true, 0)))?;
+	check(!stored()?.axes, || "Hide Axes is saved".into())?;
+	menu("grid-dots")?;
+	c.wait("dot grid", || state() == Some((false, true, 1)))?;
+	c.h.pump(150);
+	c.h.shot("graphs-dot-grid-no-axes.png")?;
+	menu("hide-axes")?;
+	menu("grid-lines")?;
+	menu("hide-end-values")?;
+	c.wait("lined grid, no end values", || state() == Some((true, false, 2)))?;
+	let g = stored()?;
+	check(g.axes && !g.end_values && g.grid == 2, || {
+		format!("{} {} {}", g.axes, g.end_values, g.grid)
+	})?;
+	c.h.pump(150);
+	c.h.shot("graphs-lined-grid.png")?;
+	w.activate("undo");
+	c.wait("end values back", || state() == Some((true, true, 2)))?;
+	menu("delete-all")?;
+	c.h.answer("Delete all", "Yes")?;
+	c.wait("page emptied", || stored().is_ok_and(|g| g.functions.is_empty()))?;
+	check(stored()?.grid == 2, || "Delete all keeps the grid".into())?;
+	w.activate("undo");
+	c.wait("f1 back", || stored().is_ok_and(|g| g.functions.len() == 1))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

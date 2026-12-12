@@ -53,6 +53,12 @@ pub struct Graphs {
 	pub curves: Vec<ParamGraph>,
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
+	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
+	pub axes: bool,
+	/// View ▸ Hide Axes End Values: the end values show (`axes_system/aalh` not 1).
+	pub end_values: bool,
+	/// View ▸ Grid: 0 no grid, 1 dots, 2 lines (`grid/agst` while its `asho` is 1).
+	pub grid: u8,
 }
 
 /// Graph Trace's step as TI saves it (facts/graphs.md, Trace Step).
@@ -248,6 +254,14 @@ pub enum GraphsEdit {
 		/// tmin, tmax and tstep.
 		range: [f64; 3],
 	},
+	/// View ▸ Hide Axes / Show Axes: the axes with their end values and tick steps.
+	SetAxes(bool),
+	/// View ▸ Hide Axes End Values and its undo.
+	SetEndValues(bool),
+	/// View ▸ Grid: 0 No Grid, 1 Dot Grid, 2 Lined Grid.
+	SetGrid(u8),
+	/// Actions ▸ Delete all: every object a new page does not have, and the problem's variables of the graphs.
+	DeleteAll,
 }
 
 /// The range TI 6.3 gives a new parametric or polar graph in radians: 0 to 2π in 48 steps (facts/graphs.md,
@@ -467,7 +481,17 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		(_, Some(s)) if s > 0.0 => TraceStep::Fixed(s),
 		_ => TraceStep::Automatic,
 	};
+	let flag = |e: Option<&Element>, k: &str| e.and_then(|e| ns.text(e, k)).map(|t| t.trim().to_owned());
+	let axes_system = objs.and_then(|o| ns.child(o, "axes_system"));
+	let grid = objs.and_then(|o| ns.child(o, "grid"));
 	Graphs {
+		axes: flag(axes_system, "asho").as_deref() != Some("0"),
+		end_values: flag(axes_system, "aalh").as_deref() != Some("1"),
+		grid: match (flag(grid, "asho").as_deref(), flag(grid, "agst").as_deref()) {
+			(Some("1"), Some("1")) => 1,
+			(Some("1"), Some("2")) => 2,
+			_ => 0,
+		},
 		trace_step,
 		points,
 		measures,
@@ -1188,6 +1212,81 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			}
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_measure(w, ns, &m)
+		}
+		GraphsEdit::SetAxes(shown) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			set_axes_view(objs_mut(w, ns)?, ns, Some(shown), None);
+			Ok(())
+		}
+		GraphsEdit::SetEndValues(shown) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			set_axes_view(objs_mut(w, ns)?, ns, None, Some(shown));
+			Ok(())
+		}
+		GraphsEdit::SetGrid(style) => {
+			if style > 2 {
+				return Err(invalid("no such grid"));
+			}
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			let objs = objs_mut(w, ns)?;
+			let grid = child_mut(objs, ns, "grid").ok_or_else(|| structure("Graphs page without gg:grid"))?;
+			// TI: No Grid agst 0, asho 0, stat 16; Dot Grid agst 1, Lined Grid agst 2, both asho 1, stat 0 (s7, I).
+			set_text(grid, ns, "agst", &style.to_string());
+			set_text(grid, ns, "asho", if style == 0 { "0" } else { "1" });
+			set_text(grid, ns, "stat", if style == 0 { "16" } else { "0" });
+			Ok(())
+		}
+		GraphsEdit::DeleteAll => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			let g = read(w, ns);
+			let objs = objs_mut(w, ns)?;
+			// A new page's objects are 1 to 21 (facts/graphs.md); TI keeps those, its grid and window too (s7, I).
+			objs.children
+				.retain(|n| n.as_element().is_none_or(|e| id_of(e, ns).is_some_and(|id| id <= 21)));
+			set_axes_view(objs, ns, None, Some(true));
+			let names = g
+				.functions
+				.iter()
+				.map(|f| f.name.clone())
+				.chain(g.curves.into_iter().flat_map(|c| c.names));
+			for name in names.collect::<Vec<_>>() {
+				sym::remove(root, &name);
+			}
+			Ok(())
+		}
+	}
+}
+
+/// The axes' `asho` and `aalh` with the texts of their end values (`axisval`) and tick steps (`axistic`): Hide Axes
+/// hides all of them (`asho` 0), Hide Axes End Values sets `aalh` 1 and the end values' `stat` 16 (s7, I).
+fn set_axes_view(objs: &mut Element, ns: &Ns, axes: Option<bool>, ends: Option<bool>) {
+	let of_kind = |kind: &str| -> Vec<u32> {
+		objs.elements()
+			.filter(|e| ns.is(e, "number") && ns.child(e, kind).is_some())
+			.filter_map(|e| id_of(e, ns))
+			.collect()
+	};
+	let (ends_ids, ticks) = (of_kind("axisval"), of_kind("axistic"));
+	for e in objs.children.iter_mut().filter_map(Node::as_element_mut) {
+		if ns.is(e, "axes_system") {
+			if let Some(shown) = axes {
+				set_text(e, ns, "asho", if shown { "1" } else { "0" });
+			}
+			if let Some(shown) = ends {
+				set_text(e, ns, "aalh", if shown { "0" } else { "1" });
+			}
+			continue;
+		}
+		let p = parents(e, ns);
+		let end = p.len() == 1 && ends_ids.contains(&p[0]);
+		if !ns.is(e, "text") || !(end || p.len() == 1 && ticks.contains(&p[0])) {
+			continue;
+		}
+		if let Some(shown) = axes {
+			set_text(e, ns, "asho", if shown { "1" } else { "0" });
+		}
+		if let (Some(shown), true) = (ends, end) {
+			set_text(e, ns, "stat", if shown { "0" } else { "16" });
 		}
 	}
 }

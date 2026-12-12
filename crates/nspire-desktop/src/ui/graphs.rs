@@ -336,6 +336,8 @@ pub struct Inner {
 	dark: Cell<bool>,
 	/// The split-screen table beside the page: its pane, what the document says it shows, its widget.
 	table: RefCell<Option<(PaneId, FunctionTable, functable::Table)>>,
+	/// View ▸ Hide Axes, Hide Axes End Values and Grid as the page stores them: axes, end values, grid style.
+	view: Cell<(bool, bool, u8)>,
 }
 
 impl std::ops::Deref for GraphsView {
@@ -653,6 +655,7 @@ impl GraphsView {
 			generation: Cell::new(0),
 			dark: Cell::new(false),
 			table: RefCell::new(None),
+			view: Cell::new((true, true, 0)),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, width, height| {
@@ -778,6 +781,7 @@ impl GraphsView {
 		};
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
 		self.surface.set(graphs.surface);
+		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
 		let dark = is_dark(&self.area.color());
 		self.dark.set(dark);
 		let angle = tab.doc.borrow().display_settings().angle;
@@ -1063,6 +1067,43 @@ impl GraphsView {
 		table.fill(&var, &xs.iter().map(|&x| number(x)).collect::<Vec<_>>(), &columns);
 	}
 
+	/// A View item as one undo step; the page draws again when the document answers.
+	fn set_view(&self, edit: GraphsEdit) {
+		if let Some(tab) = self.tab.upgrade() {
+			tab.apply_from(Edit::Graphs { pane: self.pane, edit }, Some(self.pane));
+			self.reload();
+		}
+	}
+
+	/// Actions ▸ Delete all, after TI's question (s7, session I: `Delete all`, Yes is the default).
+	fn delete_all(&self) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let Some(w) = tab.window() else {
+			return;
+		};
+		let (weak, win) = (Rc::downgrade(&self.0), w.win.clone());
+		glib::spawn_future_local(async move {
+			let answer = super::dialogs::ask(
+				&win,
+				"Delete all",
+				"Are you sure you want to delete everything?",
+				&["Yes", "No"],
+				0,
+			)
+			.await;
+			if let (Some(0), Some(v)) = (answer, weak.upgrade().map(GraphsView)) {
+				v.set_view(GraphsEdit::DeleteAll);
+			}
+		});
+	}
+
+	/// For tests: the page's axes, end values and grid as drawn.
+	pub fn view_state(&self) -> (bool, bool, u8) {
+		self.view.get()
+	}
+
 	/// For tests: the table's rows, cells joined by `|`.
 	pub fn table_rows(&self) -> Vec<String> {
 		self.table
@@ -1213,39 +1254,82 @@ impl GraphsView {
 			cr.close_path();
 			let _ = cr.fill();
 		}
+		let (axes, _, grid) = self.view.get();
+		let (sx, sy) = self.steps(&vp);
+		// View ▸ Grid: TI's light grey (0xDADADA) dots or lines at the tick steps, under the axes.
+		if grid > 0 {
+			if self.dark.get() {
+				set(&fg.with_alpha(0.25));
+			} else {
+				cr.set_source_rgb(0xDA as f64 / 255.0, 0xDA as f64 / 255.0, 0xDA as f64 / 255.0);
+			}
+			cr.set_line_width(1.0);
+			let px = |t: f64, x: bool| {
+				let (a, b) = if x { vp.to_px(t, 0.0) } else { vp.to_px(0.0, t) };
+				if x { a.round() + 0.5 } else { b.round() + 0.5 }
+			};
+			let xs: Vec<f64> = nspire_plot::ticks(w.xmin, w.xmax, sx)
+				.into_iter()
+				.map(|t| px(t, true))
+				.collect();
+			let ys: Vec<f64> = nspire_plot::ticks(w.ymin, w.ymax, sy)
+				.into_iter()
+				.map(|t| px(t, false))
+				.collect();
+			// ponytail: a foreign window with thousands of steps each way gets no dots (lines still draw).
+			if grid == 2 {
+				for &x in &xs {
+					cr.move_to(x, 0.0);
+					cr.line_to(x, height);
+				}
+				for &y in &ys {
+					cr.move_to(0.0, y);
+					cr.line_to(width, y);
+				}
+				let _ = cr.stroke();
+			} else if xs.len() * ys.len() <= 40_000 {
+				for &x in &xs {
+					for &y in &ys {
+						cr.rectangle(x - HANDHELD / 2.0, y - HANDHELD / 2.0, HANDHELD, HANDHELD);
+					}
+				}
+				let _ = cr.fill();
+			}
+		}
 		// Axes through the origin, or along the nearer edge when the origin is outside the window.
 		let (ox, oy) = vp.to_px(0.0f64.clamp(w.xmin, w.xmax), 0.0f64.clamp(w.ymin, w.ymax));
 		let (ox, oy) = (ox.round() + 0.5, oy.round() + 0.5);
-		set(&fg);
-		cr.set_line_width(1.0);
-		cr.move_to(0.0, oy);
-		cr.line_to(width, oy);
-		cr.move_to(ox, 0.0);
-		cr.line_to(ox, height);
-		let (sx, sy) = self.steps(&vp);
-		let half = 2.0 * HANDHELD;
-		for t in nspire_plot::ticks(w.xmin, w.xmax, sx) {
-			let x = vp.to_px(t, 0.0).0.round() + 0.5;
-			cr.move_to(x, oy - half);
-			cr.line_to(x, oy + half);
+		if axes {
+			set(&fg);
+			cr.set_line_width(1.0);
+			cr.move_to(0.0, oy);
+			cr.line_to(width, oy);
+			cr.move_to(ox, 0.0);
+			cr.line_to(ox, height);
+			let half = 2.0 * HANDHELD;
+			for t in nspire_plot::ticks(w.xmin, w.xmax, sx) {
+				let x = vp.to_px(t, 0.0).0.round() + 0.5;
+				cr.move_to(x, oy - half);
+				cr.line_to(x, oy + half);
+			}
+			for t in nspire_plot::ticks(w.ymin, w.ymax, sy) {
+				let y = vp.to_px(0.0, t).1.round() + 0.5;
+				cr.move_to(ox - half, y);
+				cr.line_to(ox + half, y);
+			}
+			let _ = cr.stroke();
+			// Arrowheads at the positive ends.
+			let a = 3.0 * HANDHELD;
+			cr.move_to(width, oy);
+			cr.line_to(width - 2.0 * a, oy - a);
+			cr.line_to(width - 2.0 * a, oy + a);
+			cr.close_path();
+			cr.move_to(ox, 0.0);
+			cr.line_to(ox - a, 2.0 * a);
+			cr.line_to(ox + a, 2.0 * a);
+			cr.close_path();
+			let _ = cr.fill();
 		}
-		for t in nspire_plot::ticks(w.ymin, w.ymax, sy) {
-			let y = vp.to_px(0.0, t).1.round() + 0.5;
-			cr.move_to(ox - half, y);
-			cr.line_to(ox + half, y);
-		}
-		let _ = cr.stroke();
-		// Arrowheads at the positive ends.
-		let a = 3.0 * HANDHELD;
-		cr.move_to(width, oy);
-		cr.line_to(width - 2.0 * a, oy - a);
-		cr.line_to(width - 2.0 * a, oy + a);
-		cr.close_path();
-		cr.move_to(ox, 0.0);
-		cr.line_to(ox - a, 2.0 * a);
-		cr.line_to(ox + a, 2.0 * a);
-		cr.close_path();
-		let _ = cr.fill();
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
 		// Analyze Graph draws the graph under the pointer and the ones picked thick.
 		let thick = |i: usize| {
@@ -1379,8 +1463,10 @@ impl GraphsView {
 			nspire_plot::number(sx, 6),
 			nspire_plot::number(sy, 6),
 		];
+		let (axes, ends, _) = self.view.get();
 		for (i, (l, t)) in self.end_labels.iter().zip(texts).enumerate() {
 			l.set_label(&t);
+			l.set_visible(axes && (ends || i >= 4));
 			let (lw, lh) = size(l.upcast_ref());
 			let (x, y) = match i {
 				0 => (0.0, oy + gap),
@@ -2691,6 +2777,12 @@ impl GraphsView {
 					Tool::HideShow
 				});
 			}
+			"hide-axes" => self.set_view(GraphsEdit::SetAxes(!self.view.get().0)),
+			"hide-end-values" => self.set_view(GraphsEdit::SetEndValues(!self.view.get().1)),
+			"grid-none" => self.set_view(GraphsEdit::SetGrid(0)),
+			"grid-dots" => self.set_view(GraphsEdit::SetGrid(1)),
+			"grid-lines" => self.set_view(GraphsEdit::SetGrid(2)),
+			"delete-all" => self.delete_all(),
 			"split-table" if self.table.borrow().is_none() => self.toggle_table(),
 			"remove-table" if self.table.borrow().is_some() => self.toggle_table(),
 			"parametric" => self.start_curve(EntryKind::Parametric),
