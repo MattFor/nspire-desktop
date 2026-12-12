@@ -56,6 +56,42 @@ pub fn catalog() -> Vec<Row> {
 	tab("All")
 }
 
+/// The Unit Conversion Assistant's categories: the Units tab's, without Constants.
+pub fn conversion_categories() -> Vec<String> {
+	let mut out: Vec<String> = Vec::new();
+	for r in tab("Units") {
+		if !r.category.is_empty() && r.category != "Constants" && !out.contains(&r.category) {
+			out.push(r.category);
+		}
+	}
+	out
+}
+
+/// One category's units as the Assistant lists them (`_m`, `m (meter)`), and the one it starts on: the unit of
+/// size 1 (TI starts Length on `m`), else the first.
+pub fn conversion_units(category: &str) -> (Vec<(String, String)>, usize) {
+	let units: Vec<(String, String)> = tab("Units")
+		.into_iter()
+		.filter(|r| r.category == category)
+		.map(|r| {
+			let about = r.syntax.split('\n').next().unwrap_or_default().to_owned();
+			let label = format!("{} ({about})", r.name.trim_start_matches('_'));
+			(r.insert, label)
+		})
+		.collect();
+	let start = units
+		.iter()
+		.position(|(n, _)| nspire_math::units::quantity(n.trim_start_matches('_')).is_some_and(|(f, _)| f == 1.0))
+		.unwrap_or(0);
+	(units, start)
+}
+
+/// What the Assistant's OK inserts (TI 6.3, session u5): `_m▶_µm` after `Ans ` on an empty line, else after a
+/// space (`3 _m▶_µm`); [`crate::model::calcmenu::apply`] drops the `Ans`.
+pub fn conversion_text(from: &str, to: &str) -> String {
+	format!("Ans {from}▶{to}")
+}
+
 /// Utilities ▸ Libraries: each library's `LibPub` objects (TI's `LibPub (Show in Catalog)`) under the library's
 /// name; a function or program inserts `library\name(`. The box shows the object's help comment.
 pub fn library_rows(objects: &[nspire_doc::sym::LibraryObject]) -> Vec<Row> {
@@ -85,6 +121,26 @@ pub fn library_rows(objects: &[nspire_doc::sym::LibraryObject]) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// TI 6.3, session u5: Length starts on `m (meter)`; OK with To `µm` gives `Ans _m▶_µm`, `3 _m▶_µm` after a 3.
+	#[test]
+	fn conversion_assistant_as_ti() {
+		use crate::model::calcmenu::{apply, catalog_spec};
+		let categories = conversion_categories();
+		assert_eq!(categories.first().map(String::as_str), Some("Length"));
+		assert!(!categories.iter().any(|c| c == "Constants"));
+		let (units, start) = conversion_units("Length");
+		assert_eq!(units[start].1, "m (meter)");
+		assert!(units.iter().any(|u| u.1 == "µm (micron)"));
+		let text = conversion_text("_m", "_µm");
+		let mut e = nspire_math::edit::Editor::new();
+		apply(&mut e, &catalog_spec(&text));
+		assert_eq!(e.text(), "Ans _m▶_µm");
+		let mut e = nspire_math::edit::Editor::from_text("3");
+		e.end();
+		apply(&mut e, &catalog_spec(&text));
+		assert_eq!(e.text(), "3 _m▶_µm");
+	}
 
 	#[test]
 	fn library_rows_list_public_objects() {

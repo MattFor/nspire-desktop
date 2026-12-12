@@ -65,7 +65,8 @@ pub fn apply(e: &mut Editor, spec: &str) {
 	}
 	let (before, after) = spec.split_once(CARET).unwrap_or((spec, ""));
 	let before = match before.strip_prefix("Ans") {
-		Some(op) if !e.is_empty() && op.starts_with(['▶', '!', '.', TRANSPOSE]) => op,
+		// `Ans _m▶_ft` is the Conversion Assistant's.
+		Some(op) if !e.is_empty() && op.starts_with(['▶', '!', '.', TRANSPOSE, ' ']) => op,
 		_ => before,
 	};
 	if after == ")" && before.ends_with('(') && e.selection().is_some() {

@@ -1378,7 +1378,10 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   `Fraction Tools`, `Number Tools`, `Complex Number Tools`).
 - **Unit Conversions.** At the top `Conversion Assistant` with an `Open` button and `Conversion Symbol (▶)` with
   an `Insert` button; then the categories as collapsed buttons. An opened category lists only the unit names
-  (`_c`, `_Cc`, …); the description shows in the box.
+  (`_c`, `_Cc`, …); the description shows in the box. `Open` shows `Unit Conversion Assistant`: `Category:`
+  (`Length`), `From:` and `To:` (`m (meter)`; the list reads `Å (angstrom)`, `au (astronomical unit)`, `cm
+  (centimeter)`, … in the Catalog's order), `OK`, `Cancel`. With To `µm`, OK puts `Ans _m▶_µm` on an empty
+  Calculator line and `3 _m▶_µm` after a `3` (session u5 of 2026-12-12).
 - **Libraries.** `Refresh Libraries` at the top, then one collapsed button per library: `Current Problem`, then
   the libraries in MyLib (`linalgcas`, `numtheory` on this install). Opened (session u4 of 2026-12-12),
   `numtheory` lists its `LibPub` objects by name (`bezout`, `contfrac2real`, `divisors`, … `sort_desc`); a click
@@ -1400,8 +1403,9 @@ above its list; the units show only their names, the description shows in the bo
 Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
 Calculator dialog (`normCdf(` opens `Normal Cdf`), and outside a Calculator page the text goes in as before.
 Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
-the list is read again when the section opens and on Refresh. Not done: the accordion, the Conversion Assistant
-(its `Open` button is off), the `Current Problem` category.
+the list is read again when the section opens and on Refresh. The Conversion Assistant has TI's three fields;
+a category's list starts on its unit of size 1 (TI's start was seen for Length only), and Constants is not a
+category. Not done: the accordion, the `Current Problem` category.
 
 ### 12.10 Finance Solver
 

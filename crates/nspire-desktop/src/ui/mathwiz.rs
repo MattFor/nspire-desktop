@@ -90,3 +90,51 @@ pub async fn de_solve(parent: &gtk::Window) -> Option<String> {
 	.await?;
 	command(&v).ok()
 }
+
+/// Unit Conversions ▸ Conversion Assistant (TI 6.3, sessions U2 and u5): `Category:` (Length at first), `From:` and
+/// `To:` (the category's units, `m (meter)` at first). OK gives the two units, `_m` and `_µm`.
+pub async fn conversion_assistant(parent: &gtk::Window) -> Option<(String, String)> {
+	use crate::model::catalog::{conversion_categories, conversion_units};
+	let categories = conversion_categories();
+	let start = categories.iter().position(|c| c == "Length").unwrap_or(0);
+	let labels = |c: &str| {
+		let (units, first) = conversion_units(c);
+		(units.into_iter().map(|u| u.1).collect::<Vec<_>>(), first)
+	};
+	let (names, first) = labels(categories.get(start)?);
+	let from = choice(names.clone(), first);
+	let to = choice(names, first);
+	let category = choice(categories.clone(), start);
+	let (f, t, c) = (from.clone(), to.clone(), categories.clone());
+	category.connect_selected_notify(move |d| {
+		let Some(cat) = c.get(d.selected() as usize) else {
+			return;
+		};
+		let (names, first) = labels(cat);
+		let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+		for field in [&f, &t] {
+			field.set_model(Some(&gtk::StringList::new(&refs)));
+			field.set_selected(first as u32);
+		}
+	});
+	// The pickers give their row numbers; the longest category bounds them.
+	let most = categories
+		.iter()
+		.map(|c| conversion_units(c).0.len())
+		.max()
+		.unwrap_or(0);
+	let rows: Vec<i32> = (0..most as i32).collect();
+	let fields = vec![
+		(
+			"Category:".to_owned(),
+			Input::Pick(category, (0..categories.len() as i32).collect()),
+		),
+		("From:".to_owned(), Input::Pick(from, rows.clone())),
+		("To:".to_owned(), Input::Pick(to, rows)),
+	];
+	let v = form(parent, "Unit Conversion Assistant", fields, |_| Ok(())).await?;
+	let at = |s: &String| s.parse::<usize>().ok();
+	let (units, _) = conversion_units(categories.get(at(&v[0])?)?);
+	let unit = |s: &String| at(s).and_then(|i| units.get(i)).map(|u| u.0.clone());
+	Some((unit(&v[1])?, unit(&v[2])?))
+}

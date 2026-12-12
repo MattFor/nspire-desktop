@@ -270,8 +270,19 @@ fn catalog_content(rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::B
 		let button = gtk::Button::with_label(if r.insert.is_empty() { "Open" } else { "Insert" });
 		button.set_widget_name(&format!("units-{}", r.name));
 		if r.insert.is_empty() {
-			// ponytail: no Conversion Assistant dialog yet; the button stays off until there is one.
-			button.set_sensitive(false);
+			// The Conversion Assistant: OK inserts `_m▶_ft` where `win.catalog-insert` would.
+			button.connect_clicked(|b| {
+				let Some(parent) = b.root().and_downcast::<gtk::Window>() else {
+					return;
+				};
+				let b = b.clone();
+				glib::spawn_future_local(async move {
+					if let Some((from, to)) = super::mathwiz::conversion_assistant(&parent).await {
+						let text = catalog::conversion_text(&from, &to);
+						let _ = b.activate_action("win.catalog-insert", Some(&text.to_variant()));
+					}
+				});
+			});
 		} else {
 			button.set_action_name(Some("win.catalog-insert"));
 			button.set_action_target_value(Some(&r.insert.to_variant()));

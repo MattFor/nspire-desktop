@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_doc::NewApp;
 
-use super::{Ctx, calc_keys, check, find_label, find_named, focus_main, type_keys};
+use super::{Ctx, calc_keys, check, find_button, find_label, find_named, focus_main, type_keys};
 
 /// Math Templates: TI's grid of equal icons, 7 to a row, each field a box that reads at once.
 pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
@@ -334,13 +334,48 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 	let insert = find_named(root, "units-Conversion Symbol (▶)")
 		.and_downcast::<gtk::Button>()
 		.ok_or("Insert button")?;
-	check(!open_button.is_sensitive(), || "Open works without an assistant".into())?;
 	c.h.shot("utilities-categories.png")?;
 	let v = t.calc_view().ok_or("calculator")?;
 	v.entry.set_text("");
 	focus_main(c)?;
 	insert.emit_clicked();
 	check(v.entry.text() == "▶", || v.entry.text())?;
+	// The Conversion Assistant (TI, session u5): Length, m to µm; OK puts `Ans _m▶_µm` on an empty line.
+	v.entry.set_text("");
+	open_button
+		.downcast::<gtk::Button>()
+		.map_err(|_| "Open is no button")?
+		.emit_clicked();
+	let (dlg, text) = c.h.dialog("Unit Conversion Assistant", 10)?;
+	check(text.contains("Category:") && text.contains("To:"), || text.clone())?;
+	let pick = |name: &str| {
+		find_named(dlg.upcast_ref(), name)
+			.and_downcast::<gtk::DropDown>()
+			.ok_or_else(|| format!("no {name}"))
+	};
+	let selected = |d: &gtk::DropDown| {
+		d.selected_item()
+			.and_downcast::<gtk::StringObject>()
+			.map(|s| s.string().to_string())
+			.unwrap_or_default()
+	};
+	let (category, to) = (pick("Category:")?, pick("To:")?);
+	check(selected(&category) == "Length" && selected(&to) == "m (meter)", || {
+		format!("{} / {}", selected(&category), selected(&to))
+	})?;
+	let names = to.model().ok_or("To list")?;
+	let micron = (0..names.n_items())
+		.find(|&i| {
+			names
+				.item(i)
+				.and_downcast::<gtk::StringObject>()
+				.is_some_and(|s| s.string() == "µm (micron)")
+		})
+		.ok_or("no µm")?;
+	to.set_selected(micron);
+	c.h.shot("utilities-conversion-assistant.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("conversion inserted", || v.entry.text() == "Ans _m▶_µm")?;
 	heading("Number")?.activate();
 	c.h.pump(100);
 	check(!lcm.is_child_visible(), || "Number did not close".into())?;
