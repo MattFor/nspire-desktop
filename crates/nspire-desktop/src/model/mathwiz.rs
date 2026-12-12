@@ -198,9 +198,46 @@ pub fn de_solve(equation: &str, independent: &str, dependent: &str, conditions: 
 	}
 	Ok(format!("deSolve({eq},{},{})", fields[1].1, fields[2].1))
 }
+
+/// Functions & Programs ▸ Add New Line (TI, session s4): in an entry of several lines (`Func`…`EndFunc`), a new
+/// line `:  ` after the caret's line, the caret on it. A one-line entry is left as it is (`false`).
+pub fn add_new_line(e: &mut Editor) -> bool {
+	let row = e.row();
+	if !row.contains(&Elem::Char('\n')) {
+		return false;
+	}
+	let caret = e.caret();
+	let at = caret.path.first().map_or(caret.pos, |&(i, _)| i);
+	let end = row
+		.iter()
+		.skip(at)
+		.position(|x| *x == Elem::Char('\n'))
+		.map_or(row.len(), |k| at + k);
+	e.set_caret(Caret {
+		path: Vec::new(),
+		pos: end,
+	});
+	e.insert("\n:  ".chars().map(Elem::Char).collect());
+	true
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// TI: `Func`, `a`, Add New Line, `b` copies as `Func⏎:  a⏎:  b⏎:EndFunc`; `1+2` takes no new line.
+	#[test]
+	fn add_new_line_as_ti() {
+		let mut e = Editor::new();
+		crate::model::calcmenu::apply(&mut e, "Func\n:  ▮\n:EndFunc");
+		e.type_char('a');
+		assert!(add_new_line(&mut e));
+		e.type_char('b');
+		assert_eq!(e.text(), "Func\n:  a\n:  b\n:EndFunc");
+		let mut one = Editor::from_text("1+2");
+		assert!(!add_new_line(&mut one));
+		assert_eq!(one.text(), "1+2");
+	}
 
 	fn texts(v: &[&str]) -> Vec<String> {
 		v.iter().map(|s| (*s).to_owned()).collect()

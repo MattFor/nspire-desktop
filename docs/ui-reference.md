@@ -2301,8 +2301,10 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
   its number), `ANOVA {5,3,1.2},{6,4,1.5},1: stat.results` (`1` for Stats input),
   `LinRegtIntervals a,d,1,0,0.95: CopyVar stat.RegEqn,f9: stat.results` (the interval kind from the first
   dialog follows the frequency), `LogisticD a,d,64,1: …`, `SinReg a,d,8: …`. Checked: all 20 distributions, all
-  20 Stat Tests forms, 21 Stat Calculations and Confidence Intervals forms. Empty optional fields at the end are
-  left out.
+  20 Stat Tests forms, 21 Stat Calculations and Confidence Intervals forms. Session s4 (2026-12-12) added
+  `TwoVar a,d,1: stat.results`, `CubicReg a,d,1: CopyVar stat.RegEqn,f1: stat.results` (`ExpReg`, `LinRegBx`
+  alike), `LinRegtIntervals a,d,1,1,3,0.95: …` for `Response` with `X Value:` 3, and `Alternate Hyp:`
+  `Ha: μ < μ0` as `−1` (U+2212), `Ha: μ > μ0` as `1`. Empty optional fields at the end are left out.
 - A command TI cannot evaluate (`Dimension mismatch`) leaves its text in the entry line under the error.
 
 **Find Roots of a Polynomial** **[TI]** (`Algebra ▸ Polynomial Tools`): a first dialog asks `Degree:` (spin field,
@@ -2332,6 +2334,15 @@ empty matrix of the size asked: 2 rows, 3 columns copy as `[[,,][,,]]`.
 **Evaluate & Replace** **[TI]** (Notes `Actions`): the selection in a math box, or the whole box without one, is
 replaced by its result, which is left selected. The box keeps no result (`<out><err>0</err></out>`): `2+3` becomes
 `5`, `1+2·3` with `2·3` selected becomes `1+6`.
+
+**Add New Line** **[TI]** (`Functions & Programs`, session s4 of 2026-12-12): in an entry of several lines it adds
+a line `:  ` after the caret's line and puts the caret on it: `Func`, `a`, Add New Line, `b` copies as
+`Func⏎:  a⏎:  b⏎:EndFunc`. On a one-line entry it does nothing.
+
+**A list of equal lists** **[TI]** (oracle session X): TI stores `{{1,2},{3,4}}` as the matrix `[[1,2][3,4]]`, so
+`colDim`, `dim` and indexing treat it as one (`mm[2]` is `[[3,4]]`). `{{1,2},{3}}` is refused at entry. Nspire
+Desktop also makes a computed list of equal lists a matrix (`{base,ex}` in `numtheory\factorsmatrix`, so
+`numtheory\divisors(12)` is `{1,2,3,4,6,12}`; `seq({k,k^2},k,1,3)`); TI was not asked about those yet.
 
 ### 12.18 Data & Statistics
 

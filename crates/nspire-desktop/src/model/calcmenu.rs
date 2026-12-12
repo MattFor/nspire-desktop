@@ -127,7 +127,7 @@ pub fn inserts() -> Vec<(String, &'static str, &'static str)> {
 const LIBRARY: Item = Sub(
 	"Library",
 	&[
-		Off("Refresh Libraries"),
+		Action("Refresh Libraries", "refresh-libraries"),
 		Insert("Insert \"\\\" character", "\\▮"),
 		Insert("Create Library Shortcut", "libShortcut(▮)"),
 		Insert("Define LibPriv", "Define LibPriv ▮"),
@@ -698,7 +698,7 @@ pub const MENU: &[Item] = &[
 					Insert("Get Platform Info", "getPlatform(▮)"),
 				],
 			),
-			Off("Add New Line"),
+			Action("Add New Line", "calc-dialog::addNewLine"),
 		],
 	),
 ];
@@ -774,9 +774,11 @@ mod tests {
 		}
 		let mut ids = Vec::new();
 		walk(MENU, &mut ids);
-		// 76 statistics entries (the two Distributions menus share their items), Clear a-z and the math wizards.
+		// 76 statistics entries (the two Distributions menus share their items), Clear a-z, the math wizards and
+		// Add New Line.
 		let others = [
 			"ClearAZ",
+			"addNewLine",
 			"polyRoots",
 			"solveSystem",
 			"linSolveSystem",

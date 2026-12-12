@@ -2051,6 +2051,11 @@ impl NotesView {
 	/// Actions ▸ Evaluate Selection: the selected part of the math box that last had the keyboard is replaced by its
 	/// result (approximated with `approx`).
 	pub fn evaluate_selection(&self, approx: bool) {
+		self.replace_selection(approx, false);
+	}
+
+	/// The selection replaced by its result; `select` leaves the result selected (Evaluate & Replace in TI).
+	fn replace_selection(&self, approx: bool, select: bool) {
 		let Some(entry) = mathview::last_focused() else { return };
 		if self.part_of(&entry).is_none() {
 			return;
@@ -2074,7 +2079,21 @@ impl NotesView {
 		let cas = tab.cas(self.pane.problem);
 		glib::spawn_future_local(async move {
 			match cas.call(move |c| c.evaluate(&node, &settings)).await {
-				Some(Ok(o)) => entry.insert_text(&nspire_math::to_linear(&o.display)),
+				Some(Ok(o)) => {
+					let start = entry
+						.editor()
+						.selection()
+						.map_or(entry.editor().caret().pos, |(a, _)| a);
+					entry.insert_text(&nspire_math::to_linear(&o.display));
+					let end = entry.editor().caret().pos;
+					if select {
+						entry.edit(|e| {
+							for _ in start..end {
+								e.left(true);
+							}
+						});
+					}
+				}
 				Some(Err(e)) => fail(model::error_text(&e)),
 				None => fail("Error: Internal error".to_owned()),
 			}
@@ -2082,7 +2101,7 @@ impl NotesView {
 	}
 
 	/// Actions ▸ Evaluate & Replace: the selection, or else the whole math box that last had the keyboard, is
-	/// replaced by its result; the box shows no result after it (ui-reference 12.17).
+	/// replaced by its result, which stays selected; the box shows no result after it (ui-reference 12.17).
 	pub fn evaluate_replace(&self) {
 		let Some(entry) = mathview::last_focused() else { return };
 		if self.part_of(&entry).is_none() {
@@ -2092,7 +2111,7 @@ impl NotesView {
 			entry.set_position(0);
 			entry.edit(|e| while e.right(true) {});
 		}
-		self.evaluate_selection(false);
+		self.replace_selection(false, true);
 	}
 
 	/// The box an anchored math field stands for, as the document will store it.

@@ -269,6 +269,12 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 	let (Some(v), Some(w)) = (tab.calc_view(), tab.window()) else {
 		return;
 	};
+	if id == "addNewLine" {
+		if v.entry.is_editable() && v.entry.edit(crate::model::mathwiz::add_new_line) {
+			v.entry.grab_focus();
+		}
+		return;
+	}
 	let weak = Rc::downgrade(&v.0);
 	let parent: gtk::Window = w.win.clone().upcast();
 	if id == "ClearAZ" {

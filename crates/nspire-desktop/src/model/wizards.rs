@@ -1200,6 +1200,19 @@ mod tests {
 				&[("μ0:", "3"), ("σ:", "1"), ("\u{F003}:", "2.5"), ("n:", "20"), hyp],
 				"zTest 3,1,2.5,20,0: stat.results",
 			),
+			// Session s4: the second and third choices (TI stores −1 with its own minus).
+			(
+				"zTest",
+				&[0],
+				&[("μ0:", "3"), ("σ:", "1"), ("List:", "a"), ("Alternate Hyp:", "-1")],
+				"zTest 3,1,a,1,-1: stat.results",
+			),
+			(
+				"zTest",
+				&[0],
+				&[("μ0:", "3"), ("σ:", "1"), ("List:", "a"), ("Alternate Hyp:", "1")],
+				"zTest 3,1,a,1,1: stat.results",
+			),
 			(
 				"tTest",
 				&[0],
@@ -1351,6 +1364,32 @@ mod tests {
 		let xy = [("X List:", "a"), ("Y List:", "d")];
 		let reg = |f: &'static str| [("X List:", "a"), ("Y List:", "d"), ("Save RegEqn to:", f)];
 		for (id, stages, typed, want) in [
+			// Session s4 (2026-12-12).
+			("TwoVar", &[][..], &xy[..], "TwoVar a,d,1: stat.results"),
+			(
+				"CubicReg",
+				&[],
+				&reg("f1"),
+				"CubicReg a,d,1: CopyVar stat.RegEqn,f1: stat.results",
+			),
+			(
+				"ExpReg",
+				&[],
+				&reg("f2"),
+				"ExpReg a,d,1: CopyVar stat.RegEqn,f2: stat.results",
+			),
+			(
+				"LinRegBx",
+				&[],
+				&reg("f3"),
+				"LinRegBx a,d,1: CopyVar stat.RegEqn,f3: stat.results",
+			),
+			(
+				"LinRegtIntervals",
+				&[1],
+				&[xy[0], xy[1], ("Save RegEqn to:", "f4"), ("X Value:", "3")],
+				"LinRegtIntervals a,d,1,1,3,0.95: CopyVar stat.RegEqn,f4: stat.results",
+			),
 			(
 				"LnReg",
 				&[][..],

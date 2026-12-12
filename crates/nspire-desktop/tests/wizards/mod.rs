@@ -114,6 +114,12 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	c.wait("derivative row", || v.rows().len() == rows + 1)?;
 	let (_, result) = v.rows().pop().unwrap_or_default();
 	check(result == "4", || result.clone())?;
+	// Functions & Programs ▸ Add New Line: a new line in a Func block, as TI.
+	v.entry.set_text("");
+	v.entry
+		.edit(|e| nspire_desktop::model::calcmenu::apply(e, "Func\n:  ▮\n:EndFunc"));
+	activate_with(c, "calc-dialog", "addNewLine")?;
+	c.wait("new line", || v.entry.text() == "Func\n:  \n:  \n:EndFunc")?;
 	// Differential Equation Solver: TI pastes deSolve(…) unevaluated.
 	v.entry.set_text("");
 	activate_with(c, "calc-dialog", "deSolve")?;
@@ -147,11 +153,27 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	check(n.results().iter().all(String::is_empty), || {
 		format!("{:?}", n.results())
 	})?;
+	// TI leaves the result selected.
+	check(m.editor().copy().as_deref() == Some("5"), || {
+		format!("{:?}", m.editor().selection())
+	})?;
+	c.h.xdotool(&["key", "End"])?;
 	type_keys(c, "+2*3")?;
 	c.h.xdotool(&["key", "shift+Left", "shift+Left", "shift+Left"])?;
 	c.h.pump(100);
 	w.activate("notes-evaluate-replace");
 	c.wait("selection replaced", || m.text() == "5+6")?;
+	check(m.editor().copy().as_deref() == Some("6"), || {
+		format!("{:?}", m.editor().selection())
+	})?;
+	// A fraction comes back as a template, selected whole.
+	m.set_text("1/2+1/3");
+	w.activate("notes-evaluate-replace");
+	c.wait("fraction replaced", || m.text() == "5/6")?;
+	check(m.editor().copy().as_deref() == Some("5/6"), || {
+		format!("{:?}", m.editor().selection())
+	})?;
+	c.h.shot("notes-evaluate-replace.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
