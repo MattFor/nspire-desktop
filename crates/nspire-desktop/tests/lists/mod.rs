@@ -484,3 +484,43 @@ pub fn editor_lists_statistics(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Data ▸ Quick Graph: an unnamed column gives TI's error; two named columns split the page with a Data & Statistics
+/// scatter plot of them.
+pub fn editor_lists_quick_graph(c: &Ctx) -> Result<(), String> {
+	use nspire_desktop::model::lists::COLUMN_ROW;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	for (col, name, cells) in [(0, "xs", "1\r2\r3\r4\r"), (1, "ys", "2\r4\r5\r8\r")] {
+		v.select(Selection::at(Pos::new(col, NAME_ROW)));
+		focus_main(c)?;
+		type_keys(c, &format!("{name}\r"))?;
+		v.select(Selection::at(Pos::new(col, 1)));
+		focus_main(c)?;
+		type_keys(c, cells)?;
+		c.wait(name, || {
+			stored(&t).is_ok_and(|s| s.columns.get(col as usize).is_some_and(|x| x.cells.len() == 4))
+		})?;
+	}
+	v.select(Selection::at(Pos::new(2, COLUMN_ROW)));
+	activate_with(c, "lists-menu", "quick-graph")?;
+	let text = c.h.answer("Quick Graph", "OK")?;
+	check(
+		text.contains("The left hand column of the selection must be named."),
+		|| text.clone(),
+	)?;
+	v.select(Selection {
+		cursor: Pos::new(1, COLUMN_ROW),
+		anchor: Pos::new(0, COLUMN_ROW),
+	});
+	activate_with(c, "lists-menu", "quick-graph")?;
+	c.wait("Data & Statistics pane", || t.pane_count() == 2)?;
+	c.h.shot("lists-9-quick-graph.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

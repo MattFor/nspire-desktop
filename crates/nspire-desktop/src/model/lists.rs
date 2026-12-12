@@ -102,8 +102,9 @@ pub const MENU: &[Item] = &[
 					Insert("Right", "right(▮)"),
 				],
 			),
+			// ponytail: Data & Statistics has no summary plot yet.
 			Off("Summary Plot"),
-			Off("Quick Graph"),
+			Insert("Quick Graph", "quick-graph"),
 		],
 	),
 	// The Calculator's dialogs (`stat:` and the dialog's id), Stat Calculations without Correlation Matrix.

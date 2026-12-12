@@ -4033,6 +4033,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_lists_menus", lists::editor_lists_menus),
 		("editor_lists_sort", lists::editor_lists_sort),
 		("editor_lists_statistics", lists::editor_lists_statistics),
+		("editor_lists_quick_graph", lists::editor_lists_quick_graph),
 		("editor_corpus", editor_corpus),
 		("editor_program", program::editor_program),
 		("editor_program_library", program::editor_program_library),

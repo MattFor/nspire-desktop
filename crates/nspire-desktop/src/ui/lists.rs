@@ -30,6 +30,8 @@ const TOO_MANY_ROWS: (&str, &str) = (
 	"This application supports a maximum of 2500 rows. Continuing with this action may result in loss of some of \
 	 your data. Do you wish to continue?",
 );
+/// TI's error when Quick Graph's columns have no list name.
+const UNNAMED: &str = "The left hand column of the selection must be named.";
 /// TI's error when a statistics output column is left of a column the command reads.
 const INVALID_OUTPUT: (&str, &str) = (
 	"Invalid output columns",
@@ -874,6 +876,7 @@ impl ListsView {
 			"sequence" => self.sequence(),
 			"fill" => self.fill(),
 			"sort" => self.sort(),
+			"quick-graph" => self.quick_graph(),
 			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),
 			text if text.contains(CARET) => self.type_text(text),
@@ -1110,6 +1113,32 @@ impl ListsView {
 				view.store_cells(entries, formulas.into_iter().map(|c| (c, None)).collect());
 			}
 		});
+	}
+
+	/// Data ▸ Quick Graph: the selected column's list, or the first two's, plotted in a Data & Statistics pane that
+	/// splits the page. The left column must be named, and a second one too.
+	// ponytail: a page that already has two applications gets nothing; TI's behaviour there is not observed.
+	fn quick_graph(&self) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let (c0, c1, _, _) = self.sel.get().rect();
+		let c0 = c0.max(0) as usize;
+		let names: Vec<Option<String>> = {
+			let sheet = self.sheet.borrow();
+			(c0..=(c1.max(0) as usize).min(c0 + 1))
+				.map(|c| sheet.columns.get(c).and_then(|x| x.name.clone()))
+				.collect()
+		};
+		match &names[..] {
+			[Some(x)] => _ = super::datastats::quick_graph(&tab, x, None),
+			[Some(x), Some(y)] => _ = super::datastats::quick_graph(&tab, x, Some(y)),
+			_ => {
+				if let Some(win) = self.root.root().and_downcast::<gtk::Window>() {
+					glib::spawn_future_local(async move {
+						dialogs::ask(&win, "Quick Graph", UNNAMED, &["OK"], 0).await;
+					});
+				}
+			}
+		}
 	}
 
 	/// Statistics ▸ …: the Calculator's dialog `id`. A command (One-Variable Statistics, an interval, a test) asks
