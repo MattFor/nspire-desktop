@@ -2695,8 +2695,15 @@ the Edit items Undo to Paste work. Debug, the tool panels, Find, Replace, Goto L
 gutter are not built yet.
 
 **Lua pages.** A Lua page runs its script (editor-design 7.9.1): `on.paint` draws on a white page, the timer,
-keys and clicks reach the `on.*` handlers, and an error shows in red under the page as `script:LINE: message`.
-TI's Stopwatch runs. `var.store` and `var.recall` keep values inside the script; they do not reach the
+keys and clicks reach the `on.*` handlers. An error stops the script and puts TI's error page in place of the
+page. TI's Stopwatch runs.
+
+**Error page [TI].** Observed in 6.3 with a script that indexes a nil local: bold black text on white, `Error`,
+`Page 1.1 has encountered an error.`, `Please contact the author with the following information.`, then
+`Line 5:` and Lua's message `attempt to index local 't' (a nil value)`. No buttons showed. The fault was on line
+4 of the stored script, so TI's line can be one higher than Lua's (one case seen); this app shows Lua's line.
+The strings also hold `Insufficient Memory`, `This application was stopped because of insufficient available
+memory.`, `Recover` and `Restart Script`; this app shows the memory text for a script out of memory. `var.store` and `var.recall` keep values inside the script; they do not reach the
 document's variables yet.
 
 ### 12.28 Insert ▸ Widget

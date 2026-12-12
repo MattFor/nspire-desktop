@@ -665,7 +665,7 @@ script in a child process. The app talks to it in tab-separated lines on stdin a
   same kill, so it acts at once.
 - **Messages:** the app sends `start` (page size, source), `paint` (page size) and `ev` (handler name and
   arguments). The host answers with drawing calls, `print`, errors with the line number, timer start and stop and
-  invalidate, then `done`.
+  invalidate, then `done`. An error stops the host; the page shows TI's error page with the line and message.
 - **Drawing:** `on.paint(gc)` records `gc` calls in the host; the app replays them with cairo. The `gc` is a
   table whose metatable holds the methods, so scripts can add their own, as the Stopwatch does. String widths
   are 0.6 em a character for now.

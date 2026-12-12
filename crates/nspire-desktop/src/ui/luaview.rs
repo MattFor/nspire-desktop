@@ -22,6 +22,8 @@ struct State {
 	timer: RefCell<Option<glib::SourceId>>,
 	area: glib::WeakRef<gtk::DrawingArea>,
 	error: glib::WeakRef<gtk::Label>,
+	/// `1.1`: the page's number, for TI's error page.
+	page: String,
 }
 
 impl Drop for State {
@@ -33,9 +35,14 @@ impl Drop for State {
 }
 
 impl State {
+	/// Stops the script and puts TI's error page in place of the page **[TI]**.
 	fn fail(&self, message: &str) {
+		self.stop();
+		if let Some(a) = self.area.upgrade() {
+			a.set_visible(false);
+		}
 		if let Some(l) = self.error.upgrade() {
-			l.set_text(message);
+			l.set_text(&error_page(&self.page, message));
 			l.set_visible(true);
 		}
 	}
@@ -108,8 +115,23 @@ fn tick(weak: &Weak<State>) -> glib::ControlFlow {
 	}
 }
 
-/// The page for `script`.
-pub fn new(script: &LuaScript) -> gtk::Widget {
+/// TI's text for a script error on page `page`: `Line N:` and Lua's message, or TI's memory notice.
+pub fn error_page(page: &str, message: &str) -> String {
+	if message == "not enough memory" {
+		return "Insufficient Memory\n\nThis application was stopped because of insufficient available memory.".into();
+	}
+	let detail = message
+		.strip_prefix("script:")
+		.and_then(|m| m.split_once(": "))
+		.filter(|(line, _)| line.parse::<u32>().is_ok())
+		.map_or_else(|| message.to_owned(), |(line, m)| format!("Line {line}:\n{m}"));
+	format!(
+		"Error\n\nPage {page} has encountered an error.\nPlease contact the author with the following information.\n\n{detail}"
+	)
+}
+
+/// The page for `script` on `pane`.
+pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
 	let Some(host) = nspire_lua::locate_host() else {
 		let l = gtk::Label::new(Some(
 			"Lua scripts need nspire-lua-host next to nspire-desktop; it is not installed.",
@@ -124,11 +146,12 @@ pub fn new(script: &LuaScript) -> gtk::Widget {
 	area.update_property(&[gtk::accessible::Property::Label("Lua page")]);
 	let error = gtk::Label::new(None);
 	error.set_xalign(0.0);
+	error.set_yalign(0.0);
 	error.set_wrap(true);
 	error.set_selectable(true);
 	error.set_visible(false);
-	error.add_css_class("error");
-	error.set_margin_start(4);
+	error.set_vexpand(true);
+	error.add_css_class("lua-error");
 	let root = gtk::Box::new(gtk::Orientation::Vertical, 2);
 	root.append(&area);
 	root.append(&error);
@@ -147,6 +170,7 @@ pub fn new(script: &LuaScript) -> gtk::Widget {
 		timer: RefCell::new(None),
 		area: area.downgrade(),
 		error: error.downgrade(),
+		page: format!("{}.{}", pane.problem + 1, pane.page + 1),
 	});
 	let s = st.clone();
 	area.connect_resize(move |_, w, h| {
@@ -305,5 +329,24 @@ fn render(cr: &cairo::Context, ops: &[DrawOp]) {
 				let _ = if *fill { cr.fill() } else { cr.stroke() };
 			}
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::error_page;
+
+	#[test]
+	fn error_page_as_ti_shows_it() {
+		let head = "Error\n\nPage 2.3 has encountered an error.\nPlease contact the author with the following information.\n\n";
+		assert_eq!(
+			error_page("2.3", "script:4: attempt to index local 't' (a nil value)"),
+			format!("{head}Line 4:\nattempt to index local 't' (a nil value)")
+		);
+		assert_eq!(
+			error_page("2.3", "the script ran too long"),
+			format!("{head}the script ran too long")
+		);
+		assert!(error_page("1.1", "not enough memory").starts_with("Insufficient Memory\n\n"));
 	}
 }

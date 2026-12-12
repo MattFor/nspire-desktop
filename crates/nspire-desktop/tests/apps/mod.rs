@@ -613,7 +613,7 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 		function on.paint(gc)\n  gc:setColorRGB(0, 90, 160)\n  gc:fillRect(10, 10, 120, 40)\n  \
 		gc:setColorRGB(255, 255, 255)\n  gc:setFont('sansserif', 'b', 16)\n  gc:drawString('ticks ' .. n, 18, 30, 'middle')\n  \
 		gc:setColorRGB(0, 0, 0)\n  gc:drawArc(150, 10, 40, 40, 0, 270)\n  gc:fillPolygon({200,50, 240,10, 240,50})\nend\n\
-		function on.timer()\n  n = n + 1\n  platform.window:invalidate()\n  if n == 3 then timer.stop(); error('three ticks') end\nend\n\
+		function on.timer()\n  n = n + 1\n  platform.window:invalidate()\n  if n == 40 then timer.stop(); error('forty ticks') end\nend\n\
 		timer.start(0.05)\n";
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -627,13 +627,19 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 	c.wait("Lua document", || w.document_titles().len() == open + 1)?;
 	let t = tab(c)?;
 	let root = t.window().ok_or("no window")?.win.clone();
-	c.wait("script error under the page", || {
-		super::common::texts(root.upcast_ref())
-			.iter()
-			.any(|s| s == "script:15: three ticks")
-	})?;
+	// The script errors after 40 ticks of 50 ms: the page draws until then.
+	let t0 = std::time::Instant::now();
+	c.wait("first ticks", || t0.elapsed() > std::time::Duration::from_millis(400))?;
 	check(lua_hosts() == before + 1, || format!("{} hosts", lua_hosts()))?;
 	c.h.shot("lua-page.png")?;
+	// TI's error page takes the page's place and the script stops.
+	c.wait("TI's error page", || {
+		super::common::texts(root.upcast_ref()).iter().any(|s| {
+			s.starts_with("Error\n\nPage 1.1 has encountered an error.") && s.ends_with("Line 15:\nforty ticks")
+		})
+	})?;
+	c.wait("host stopped by the error", || lua_hosts() == before)?;
+	c.h.shot("lua-error.png")?;
 	drop((t, root));
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
