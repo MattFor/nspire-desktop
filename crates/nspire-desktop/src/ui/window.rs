@@ -1581,6 +1581,15 @@ impl Window {
 		self.win.add_action(&faceplate);
 		self.add_action("show-utilities", |w| w.show_toolbox("utilities"));
 		let weak = self.downgrade();
+		self.toolbox.connect_visible_child_name_notify(move |s| {
+			if let Some(w) = weak
+				.upgrade()
+				.filter(|_| s.visible_child_name().as_deref() == Some("sorter"))
+			{
+				w.refresh_document_ui();
+			}
+		});
+		let weak = self.downgrade();
 		self.sorter.connect_row_selected(move |_, row| {
 			let (Some(w), Some(row)) = (weak.upgrade(), row) else {
 				return;
@@ -3257,7 +3266,10 @@ impl Window {
 				}
 				self.status.page.set_label(&crate::model::doc::page_label(t.page()));
 				self.status.angle.set_label(super::editor::angle_text(&t.doc.borrow()));
-				t.fill_sorter(&self.sorter);
+				// A hidden sorter is filled when it shows: a fill builds a thumbnail of every page (defect row 92).
+				if self.toolbox_page().as_deref() == Some("sorter") {
+					t.fill_sorter(&self.sorter);
+				}
 				match t.tools_menu() {
 					_ if keep => {}
 					Some(m) => {

@@ -2542,9 +2542,10 @@ fn editor_pages(c: &Ctx) -> Result<(), String> {
 	c.wait("page 1.2", || t.page() == PageId { problem: 0, page: 1 })?;
 	w.activate("insert-problem");
 	c.wait("page 2.1", || t.page() == PageId { problem: 1, page: 0 })?;
+	// A hidden Page Sorter is filled when it shows.
+	w.show_toolbox("sorter");
 	let all = texts(w.win.upcast_ref()).join("\n");
 	check(all.contains("Problem 2") && all.contains("2.1"), || all.clone())?;
-	w.show_toolbox("sorter");
 	c.h.shot("23-page-sorter.png")?;
 	w.activate("prev-page");
 	c.wait("back to 1.2", || t.page() == PageId { problem: 0, page: 1 })?;

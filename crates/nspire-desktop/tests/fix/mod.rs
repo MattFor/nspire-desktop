@@ -12,6 +12,9 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("fix_calc_history_rows", fix_calc_history_rows),
 	("fix_notes_control_char", fix_notes_control_char),
 	("fix_python_colour_per_key", fix_python_colour_per_key),
+	("fix_program_control_char", fix_program_control_char),
+	("fix_sorter_long_history_per_edit", fix_sorter_long_history_per_edit),
+	("fix_sorter_refill_per_edit", fix_sorter_refill_per_edit),
 ];
 
 const PANE: PaneId = PaneId {
@@ -200,5 +203,144 @@ fn fix_python_colour_per_key(c: &Ctx) -> Result<(), String> {
 	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)?;
 	check(per_key < Duration::from_millis(100) && coloured, || {
 		format!("one typed character in a {LINES}-line program took {per_key:?}; string coloured: {coloured}")
+	})
+}
+
+/// Row 90 in the Program Editor: a form feed pasted into a saved program is dropped, so the lines after it are
+/// stored and the tab is dirty.
+fn fix_program_control_char(c: &Ctx) -> Result<(), String> {
+	for text in ["\nDisp 2\nDisp 3", "\nDisp 2\u{c}\nDisp 3"] {
+		let (stored, dirty) = program_after_paste(c, text)?;
+		check(stored.contains("Disp 3") && !stored.contains('\u{c}') && dirty, || {
+			format!("{text:?}: the program holds {stored:?}, dirty {dirty}")
+		})?;
+	}
+	Ok(())
+}
+
+/// A saved program `Disp 1`, then `text` typed after it and stored: the stored body and whether the tab is dirty.
+fn program_after_paste(c: &Ctx, text: &str) -> Result<(String, bool), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	w.activate("insert-program");
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("ff");
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("Program Editor", || t.program_view().0.is_some())?;
+	let v = t.program_view().0.ok_or("program")?;
+	let b = v.buffer();
+	b.insert_at_cursor("Disp 1");
+	v.flush();
+	w.save_tab_to(&t, &c.docs.join("fix-program.tns"))?;
+	check(!t.dirty(), || "dirty right after Save".into())?;
+	b.insert_at_cursor(text);
+	v.flush();
+	c.h.pump(300);
+	close_dialogs(c);
+	let stored = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(App::Program(p)) => p.body.join("\n"),
+		_ => String::new(),
+	};
+	let dirty = t.dirty();
+	drop((v, t));
+	let open = w.document_titles().len();
+	w.activate("close-document");
+	if dirty {
+		c.h.answer("Save Document", "No")?;
+	}
+	c.h.wait("closed", 60, || w.document_titles().len() + 1 == open)?;
+	Ok((stored, dirty))
+}
+
+/// Page 1.2 is a Calculator with 60 000 entries, never visited: an edit on 1.1 no longer rebuilds its thumbnail
+/// while the Page Sorter is hidden (rows 92, 99), and the sorter, once shown, has its rows.
+fn fix_sorter_long_history_per_edit(c: &Ctx) -> Result<(), String> {
+	const ROWS: usize = 60_000;
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::AddPage {
+		at: PageId { problem: 0, page: 1 },
+		app: Some(NewApp::Calculator),
+	})
+	.map_err(|e| e.to_string())?;
+	doc.apply(Edit::Calculator {
+		pane: PaneId { page: 1, ..PANE },
+		edit: CalculatorEdit::Push(HistoryEntry::new("1+1", "2")),
+	})
+	.map_err(|e| e.to_string())?;
+	let mut pkg = nspire_tns::Package::read(&doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let e = pkg
+		.entries
+		.iter_mut()
+		.find(|e| e.name == "Problem1.xml")
+		.ok_or("Problem1.xml")?;
+	let xml = e.xml().map_err(|e| e.to_string())?;
+	let (start, end) = (
+		xml.find("<sp:erow").ok_or("no erow")?,
+		xml.find("</sp:erow>").ok_or("no erow end")? + "</sp:erow>".len(),
+	);
+	let xml = format!("{}{}{}", &xml[..start], xml[start..end].repeat(ROWS), &xml[end..]);
+	let header = e.cipher_header();
+	e.set_xml(&xml, header).map_err(|e| e.to_string())?;
+	let bytes = pkg.write().map_err(|e| e.to_string())?;
+	c.w.show_toolbox("explorer");
+	open_timed(c, "fix-sorter-history.tns", &bytes, |t| t.notes_view().is_some())?;
+	c.h.pump(500);
+	let t = c.w.current_tab().ok_or("tab")?;
+	let v = t.notes_view().ok_or("notes on 1.1")?;
+	let start = Instant::now();
+	v.buffer().insert_at_cursor("x");
+	v.flush();
+	let edit = start.elapsed();
+	c.h.pump(200);
+	c.w.show_toolbox("sorter");
+	c.wait("sorter rows", || {
+		find_named(c.w.sorter.upcast_ref(), "page:0:1").is_some()
+	})?;
+	c.w.show_toolbox("explorer");
+	drop((v, t));
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)?;
+	check(edit < Duration::from_millis(500), || {
+		format!("one stored edit on page 1.1 took {edit:?} beside an unvisited {ROWS}-entry Calculator on 1.2")
+	})
+}
+
+/// A stored edit in a 50-page document of 40 KB Notes pages costs little while the Page Sorter is hidden (row 92).
+fn fix_sorter_refill_per_edit(c: &Ctx) -> Result<(), String> {
+	let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(700);
+	let mut doc = Document::new(NewApp::Notes);
+	for page in 0..50 {
+		if page > 0 {
+			doc.apply(Edit::AddPage {
+				at: PageId { problem: 0, page },
+				app: Some(NewApp::Notes),
+			})
+			.map_err(|e| e.to_string())?;
+		}
+		doc.apply(Edit::Notes {
+			pane: PaneId { page, ..PANE },
+			edit: NotesEdit::SetText(long.clone()),
+		})
+		.map_err(|e| e.to_string())?;
+	}
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	c.w.show_toolbox("explorer");
+	open_timed(c, "fix-sorter-50.tns", &bytes, |t| t.notes_view().is_some())?;
+	c.h.pump(500);
+	let v = c.w.current_tab().and_then(|t| t.notes_view()).ok_or("notes")?;
+	let start = Instant::now();
+	v.buffer().insert_at_cursor("x");
+	v.flush();
+	let edit = start.elapsed();
+	c.h.pump(200);
+	drop(v);
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)?;
+	check(edit < Duration::from_millis(500), || {
+		format!("one stored edit on page 1.1 of a 50-page document of 40 KB pages took {edit:?}")
 	})
 }

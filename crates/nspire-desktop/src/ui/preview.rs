@@ -53,6 +53,9 @@ pub fn rich_markup(t: &RichText) -> String {
 		.join("\n")
 }
 
+/// Calculator history entries a read-only view or thumbnail builds: two labels each.
+const PREVIEW_ROWS: usize = 50;
+
 /// The read-only view of a pane the editor cannot edit yet.
 pub fn pane_content(content: &PageContent) -> gtk::Widget {
 	match content {
@@ -63,7 +66,8 @@ pub fn pane_content(content: &PageContent) -> gtk::Widget {
 		}
 		PageContent::Calculator(entries) => {
 			let g = gtk::Grid::builder().column_spacing(24).row_spacing(6).build();
-			for (row, e) in (0i32..).zip(entries) {
+			// A page shows about a screenful; a document can hold any number of entries (defect row 99).
+			for (row, e) in (0i32..).zip(entries.iter().take(PREVIEW_ROWS)) {
 				let input = label(&e.input);
 				input.add_css_class("monospace");
 				let result = label(&e.result);
