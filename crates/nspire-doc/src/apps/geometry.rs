@@ -278,7 +278,7 @@ impl Geometry {
 
 /// Geometry ▸ Measurement tools: a number object, the text that shows it, and for an angle its mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Measure {
+pub enum Measurement {
 	/// The length of a segment, the distance between two points, the circumference of a circle or the perimeter of
 	/// a triangle or polygon.
 	Length,
@@ -292,15 +292,15 @@ pub enum Measure {
 	DirAngle,
 }
 
-impl Measure {
+impl Measurement {
 	/// TI's name of the tool, for the undo label.
 	pub fn title(self) -> &'static str {
 		match self {
-			Measure::Length => "Length",
-			Measure::Area => "Area",
-			Measure::Slope => "Slope",
-			Measure::Angle => "Angle",
-			Measure::DirAngle => "Directed Angle",
+			Measurement::Length => "Length",
+			Measurement::Area => "Area",
+			Measurement::Slope => "Slope",
+			Measurement::Angle => "Angle",
+			Measurement::DirAngle => "Directed Angle",
 		}
 	}
 
@@ -308,42 +308,42 @@ impl Measure {
 	/// more click: where the result goes.
 	pub fn takes(self) -> &'static [Takes] {
 		match self {
-			Measure::Length => &[Takes::Length],
-			Measure::Area => &[Takes::Closed],
-			Measure::Slope => &[Takes::Straight],
-			Measure::Angle | Measure::DirAngle => &[Takes::Point, Takes::Point, Takes::Point],
+			Measurement::Length => &[Takes::Length],
+			Measurement::Area => &[Takes::Closed],
+			Measurement::Slope => &[Takes::Straight],
+			Measurement::Angle | Measurement::DirAngle => &[Takes::Point, Takes::Point, Takes::Point],
 		}
 	}
 
 	/// Whether a click places the result (TI puts an angle's text by its mark).
 	pub fn placed(self) -> bool {
-		!matches!(self, Measure::Angle | Measure::DirAngle)
+		!matches!(self, Measurement::Angle | Measurement::DirAngle)
 	}
 
 	/// TI's constructor for a measurement of objects of these classes, if the tool measures them.
 	fn ctor(self, classes: &[&str]) -> Option<&'static str> {
 		Some(match (self, classes) {
-			(Measure::Length, ["segment"]) => "length_s",
-			(Measure::Length, ["point", "point"]) => "length_pp",
-			(Measure::Length, ["circle"]) => "perim_c",
-			(Measure::Length, ["triangle" | "polygon"]) => "perim_pol",
-			(Measure::Area, ["circle"]) => "area_c",
-			(Measure::Area, ["triangle" | "polygon"]) => "area_pol",
-			(Measure::Slope, ["line" | "segment" | "ray" | "vector"]) => "slope_l",
-			(Measure::Angle, ["point", "point", "point"]) => "angle_ppp",
-			(Measure::DirAngle, ["point", "point", "point"]) => "dirangle_ppp",
+			(Measurement::Length, ["segment"]) => "length_s",
+			(Measurement::Length, ["point", "point"]) => "length_pp",
+			(Measurement::Length, ["circle"]) => "perim_c",
+			(Measurement::Length, ["triangle" | "polygon"]) => "perim_pol",
+			(Measurement::Area, ["circle"]) => "area_c",
+			(Measurement::Area, ["triangle" | "polygon"]) => "area_pol",
+			(Measurement::Slope, ["line" | "segment" | "ray" | "vector"]) => "slope_l",
+			(Measurement::Angle, ["point", "point", "point"]) => "angle_ppp",
+			(Measurement::DirAngle, ["point", "point", "point"]) => "dirangle_ppp",
 			_ => return None,
 		})
 	}
 
 	/// The tool that made a number of TI's constructor `ctor`.
-	fn of_ctor(ctor: &str) -> Option<Measure> {
+	fn of_ctor(ctor: &str) -> Option<Measurement> {
 		Some(match ctor {
-			"length_s" | "length_pp" | "perim_c" | "perim_pol" => Measure::Length,
-			"area_c" | "area_pol" => Measure::Area,
-			"slope_l" => Measure::Slope,
-			"angle_ppp" => Measure::Angle,
-			"dirangle_ppp" => Measure::DirAngle,
+			"length_s" | "length_pp" | "perim_c" | "perim_pol" => Measurement::Length,
+			"area_c" | "area_pol" => Measurement::Area,
+			"slope_l" => Measurement::Slope,
+			"angle_ppp" => Measurement::Angle,
+			"dirangle_ppp" => Measurement::DirAngle,
 			_ => return None,
 		})
 	}
@@ -351,24 +351,24 @@ impl Measure {
 	/// The value from the parents' shapes, in the page's unit (`scale` page units each).
 	fn value(self, s: &[&Shape], scale: f64) -> Option<f64> {
 		let v = match (self, s) {
-			(Measure::Length, [Shape::Segment(a, b)] | [Shape::Point(a), Shape::Point(b)]) => a.dist(*b) / scale,
-			(Measure::Length, [Shape::Circle { radius, .. }]) => std::f64::consts::TAU * radius / scale,
-			(Measure::Length, [p @ Shape::Polygon(_)]) => {
+			(Measurement::Length, [Shape::Segment(a, b)] | [Shape::Point(a), Shape::Point(b)]) => a.dist(*b) / scale,
+			(Measurement::Length, [Shape::Circle { radius, .. }]) => std::f64::consts::TAU * radius / scale,
+			(Measurement::Length, [p @ Shape::Polygon(_)]) => {
 				p.edges().iter().map(|(a, b)| a.dist(*b)).sum::<f64>() / scale
 			}
-			(Measure::Area, [Shape::Circle { radius, .. }]) => std::f64::consts::PI * radius * radius / (scale * scale),
-			(Measure::Area, [p @ Shape::Polygon(_)]) => {
+			(Measurement::Area, [Shape::Circle { radius, .. }]) => std::f64::consts::PI * radius * radius / (scale * scale),
+			(Measurement::Area, [p @ Shape::Polygon(_)]) => {
 				p.edges().iter().map(|(a, b)| a.cross(*b)).sum::<f64>().abs() / (2.0 * scale * scale)
 			}
-			(Measure::Slope, [l]) => {
+			(Measurement::Slope, [l]) => {
 				let (a, b, ..) = l.linear()?;
 				(b.y - a.y) / (b.x - a.x)
 			}
-			(Measure::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+			(Measurement::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
 				let (u, w) = ((*a - *v).unit()?, (*c - *v).unit()?);
 				u.cross(w).abs().atan2(u.dot(w)).to_degrees()
 			}
-			(Measure::DirAngle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+			(Measurement::DirAngle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
 				let (u, w) = ((*a - *v).unit()?, (*c - *v).unit()?);
 				u.cross(w).atan2(u.dot(w)).to_degrees().rem_euclid(360.0)
 			}
@@ -392,10 +392,10 @@ impl Measure {
 			trimmed.replace('-', "\u{2212}")
 		};
 		match self {
-			Measure::Length => format!("{s} {unit}"),
-			Measure::Area => format!("{s} {unit}\u{b2}"),
-			Measure::Slope => s,
-			Measure::Angle | Measure::DirAngle => format!("{s}\u{b0}"),
+			Measurement::Length => format!("{s} {unit}"),
+			Measurement::Area => format!("{s} {unit}\u{b2}"),
+			Measurement::Slope => s,
+			Measurement::Angle | Measurement::DirAngle => format!("{s}\u{b0}"),
 		}
 	}
 
@@ -403,10 +403,10 @@ impl Measure {
 	/// it; for two points along from the first to the second), or on an angle's mark.
 	fn anchor(self, s: &[&Shape], t: f64) -> Option<Pt> {
 		match (self, s) {
-			(Measure::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+			(Measurement::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
 				nspire_geo::angle_mark(*a, *v, *c)?.at(t)
 			}
-			(Measure::DirAngle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+			(Measurement::DirAngle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
 				nspire_geo::dir_angle_mark(*a, *v, *c)?.at(t)
 			}
 			(_, [Shape::Point(a), Shape::Point(b)]) => Shape::Segment(*a, *b).at(t),
@@ -443,7 +443,7 @@ impl Measure {
 
 /// A measurement worked out from the figure.
 struct Measured {
-	kind: Measure,
+	kind: Measurement,
 	value: f64,
 	text: String,
 	/// TI ids of the objects measured.
@@ -488,7 +488,7 @@ impl Geometry {
 		let class: HashMap<u32, &str> = self.objects.iter().map(|o| (o.id, o.class.as_str())).collect();
 		let mut out = HashMap::new();
 		for o in self.objects.iter().filter(|o| o.class == "number") {
-			let Some(kind) = Measure::of_ctor(&o.constructor) else {
+			let Some(kind) = Measurement::of_ctor(&o.constructor) else {
 				continue;
 			};
 			let classes: Option<Vec<&str>> = o.parents.iter().map(|p| class.get(p).copied()).collect();
@@ -820,11 +820,11 @@ pub enum GeometryEdit {
 		/// The ids of what it takes ([`Construct::takes`]), in order.
 		parents: Vec<u32>,
 	},
-	/// A measurement of objects ([`Measure::takes`]), its text with its top left corner at `at` (page units, y
+	/// A measurement of objects ([`Measurement::takes`]), its text with its top left corner at `at` (page units, y
 	/// up); without `at`, or for an angle, where TI puts it.
 	Measure {
 		/// What to measure.
-		kind: Measure,
+		kind: Measurement,
 		/// The measured objects' ids.
 		of: Vec<u32>,
 		/// Where the text goes.
@@ -1015,14 +1015,14 @@ fn point_xml(p: &str, id: u32, parents: &[u32], ctor: &str, at: Pt) -> String {
 #[test]
 fn measurement_texts_have_four_significant_digits() {
 	for (kind, v, text) in [
-		(Measure::Length, 8.7755120626407, "8.776 cm"),
-		(Measure::Angle, 67.3801350519596, "67.38\u{b0}"),
-		(Measure::Slope, -0.1484375, "\u{2212}0.1484"),
-		(Measure::Area, 21.5051405505967, "21.51 cm\u{b2}"),
-		(Measure::Length, 15.9999937190998, "16 cm"),
-		(Measure::Slope, 0.0, "0"),
-		(Measure::Slope, -0.000_012_344, "\u{2212}0.00001234"),
-		(Measure::Slope, 12345.6, "12346"),
+		(Measurement::Length, 8.7755120626407, "8.776 cm"),
+		(Measurement::Angle, 67.3801350519596, "67.38\u{b0}"),
+		(Measurement::Slope, -0.1484375, "\u{2212}0.1484"),
+		(Measurement::Area, 21.5051405505967, "21.51 cm\u{b2}"),
+		(Measurement::Length, 15.9999937190998, "16 cm"),
+		(Measurement::Slope, 0.0, "0"),
+		(Measurement::Slope, -0.000_012_344, "\u{2212}0.00001234"),
+		(Measurement::Slope, 12345.6, "12346"),
 	] {
 		assert_eq!(kind.text(v, "cm"), text, "{v}");
 	}
@@ -1447,7 +1447,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			// TI's angle text sits by the start of its mark; another goes where the user put it.
 			let (t, d) = match (kind, at.and_then(finite)) {
 				// ponytail: TI put a directed angle's text at `t` 1 once (run 5); the rule is not known.
-				(Measure::Angle | Measure::DirAngle, _) => (0.0, Pt::new(-0.4, 0.0)),
+				(Measurement::Angle | Measurement::DirAngle, _) => (0.0, Pt::new(-0.4, 0.0)),
 				(_, Some(q)) => {
 					let (t, a) = kind
 						.place(&parents, q)
@@ -1496,8 +1496,8 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			);
 			// The mark: an angle's (`apst` 1), a directed angle's green with an arrow (run 5).
 			let mark = match kind {
-				Measure::Angle => Some(("arcofa", LINE_COLOUR, 1)),
-				Measure::DirAngle => Some(("dirangle_ca", 98_304, 0)),
+				Measurement::Angle => Some(("arcofa", LINE_COLOUR, 1)),
+				Measurement::DirAngle => Some(("dirangle_ca", 98_304, 0)),
 				_ => None,
 			};
 			if let Some((mark, colour, style)) = mark {

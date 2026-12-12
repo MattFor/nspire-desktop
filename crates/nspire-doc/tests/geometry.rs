@@ -4,7 +4,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure, Transform};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Transform};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
 use nspire_geo::{Pt, Shape};
 
@@ -480,7 +480,7 @@ fn constructions_are_written_as_ti_writes_them_and_follow_a_move() {
 #[test]
 fn measurements_are_tis_numbers_and_texts_and_follow_a_move() {
 	let (mut doc, [a, b, c, s, _]) = triangle();
-	let measure = |doc: &mut Document, kind: Measure, of: Vec<u32>, at: Option<[f64; 2]>| {
+	let measure = |doc: &mut Document, kind: Measurement, of: Vec<u32>, at: Option<[f64; 2]>| {
 		edit(doc, GeometryEdit::Measure { kind, of, at })
 	};
 	let text_of = |doc: &Document, id: u32| {
@@ -488,9 +488,9 @@ fn measurements_are_tis_numbers_and_texts_and_follow_a_move() {
 		let o = g.objects.iter().find(|o| o.id == id).expect("text").clone();
 		(o.text.unwrap_or_default(), o.at)
 	};
-	let length = measure(&mut doc, Measure::Length, vec![s], Some([47.0, 32.0]));
+	let length = measure(&mut doc, Measurement::Length, vec![s], Some([47.0, 32.0]));
 	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
-	let area = measure(&mut doc, Measure::Area, vec![circle], Some([44.0, 39.0]));
+	let area = measure(&mut doc, Measurement::Area, vec![circle], Some([44.0, 39.0]));
 	let line = edit(
 		&mut doc,
 		GeometryEdit::AddLine {
@@ -499,8 +499,8 @@ fn measurements_are_tis_numbers_and_texts_and_follow_a_move() {
 			ray: false,
 		},
 	);
-	let slope = measure(&mut doc, Measure::Slope, vec![line], Some([42.0, 33.0]));
-	let arc = measure(&mut doc, Measure::Angle, vec![b, a, c], None);
+	let slope = measure(&mut doc, Measurement::Slope, vec![line], Some([42.0, 33.0]));
+	let arc = measure(&mut doc, Measurement::Angle, vec![b, a, c], None);
 	let angle = arc - 1;
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	// TI 6.3's forms (run 2 of 2026-12-05).
@@ -568,13 +568,13 @@ fn measurements_are_tis_numbers_and_texts_and_follow_a_move() {
 		},
 	);
 	for (kind, of) in [
-		(Measure::Length, vec![vertical]),
-		(Measure::Length, vec![a, s]),
-		(Measure::Area, vec![s]),
-		(Measure::Area, vec![a]),
-		(Measure::Angle, vec![a, a, c]),
-		(Measure::Slope, vec![vertical]),
-		(Measure::Length, vec![s, s]),
+		(Measurement::Length, vec![vertical]),
+		(Measurement::Length, vec![a, s]),
+		(Measurement::Area, vec![s]),
+		(Measurement::Area, vec![a]),
+		(Measurement::Angle, vec![a, a, c]),
+		(Measurement::Slope, vec![vertical]),
+		(Measurement::Length, vec![s, s]),
 	] {
 		let before = doc.save().expect("saves");
 		let bad = GeometryEdit::Measure { kind, of, at: None };
@@ -635,7 +635,7 @@ fn hostile_measurements_stay_as_saved() {
 	let length = edit(
 		&mut doc,
 		GeometryEdit::Measure {
-			kind: Measure::Length,
+			kind: Measurement::Length,
 			of: vec![s],
 			at: None,
 		},
@@ -650,7 +650,7 @@ fn hostile_measurements_stay_as_saved() {
 	let slope = edit(
 		&mut doc,
 		GeometryEdit::Measure {
-			kind: Measure::Slope,
+			kind: Measurement::Slope,
 			of: vec![parallel],
 			at: None,
 		},
@@ -790,7 +790,7 @@ fn directed_angles_are_tis_forms_and_follow() {
 		edit(
 			doc,
 			GeometryEdit::Measure {
-				kind: Measure::DirAngle,
+				kind: Measurement::DirAngle,
 				of,
 				at: None,
 			},
@@ -1026,14 +1026,14 @@ fn hide_show_sets_asho_and_keeps_what_hangs_on_it() {
 #[test]
 fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
 	let (mut doc, [a, _, c, _, t]) = triangle();
-	let measure = |doc: &mut Document, kind: Measure, of: Vec<u32>, at: [f64; 2]| {
+	let measure = |doc: &mut Document, kind: Measurement, of: Vec<u32>, at: [f64; 2]| {
 		edit(doc, GeometryEdit::Measure { kind, of, at: Some(at) })
 	};
-	let perimeter = measure(&mut doc, Measure::Length, vec![t], [44.0, 29.0]);
-	let area = measure(&mut doc, Measure::Area, vec![t], [46.0, 34.0]);
+	let perimeter = measure(&mut doc, Measurement::Length, vec![t], [44.0, 29.0]);
+	let area = measure(&mut doc, Measurement::Area, vec![t], [46.0, 34.0]);
 	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
-	let round = measure(&mut doc, Measure::Length, vec![circle], [47.0, 36.0]);
-	let distance = measure(&mut doc, Measure::Length, vec![a, c], [41.0, 34.0]);
+	let round = measure(&mut doc, Measurement::Length, vec![circle], [47.0, 36.0]);
+	let distance = measure(&mut doc, Measurement::Length, vec![a, c], [41.0, 34.0]);
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	for want in [
 		format!("<gg:par>{t} </gg:par><gg:perim_pol></gg:perim_pol><gg:num>22.422205101856</gg:num>"),

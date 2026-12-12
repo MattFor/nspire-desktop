@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure, Takes, Transform};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Figure, Id, Pt, Shape};
 
@@ -121,13 +121,13 @@ impl Tool {
 	}
 
 	/// What the tool measures.
-	fn measure(self) -> Option<Measure> {
+	fn measure(self) -> Option<Measurement> {
 		Some(match self {
-			Tool::Length => Measure::Length,
-			Tool::Area => Measure::Area,
-			Tool::Slope => Measure::Slope,
-			Tool::Angle => Measure::Angle,
-			Tool::DirAngle => Measure::DirAngle,
+			Tool::Length => Measurement::Length,
+			Tool::Area => Measurement::Area,
+			Tool::Slope => Measurement::Slope,
+			Tool::Angle => Measurement::Angle,
+			Tool::DirAngle => Measurement::DirAngle,
 			_ => return None,
 		})
 	}
@@ -161,7 +161,7 @@ impl Tool {
 			_ => self
 				.build()
 				.map(Construct::takes)
-				.or_else(|| self.measure().map(Measure::takes))
+				.or_else(|| self.measure().map(Measurement::takes))
 				.unwrap_or_default(),
 		}
 	}
