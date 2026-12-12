@@ -2690,6 +2690,9 @@ Into, Step Over. View: Restore Editor to Defaults, Zoom ▸, Title in Document V
 **Close [TI].** With changed text, Close asks `You have unsaved content in {title}. Do you want to save before
 this script is closed?` (title `Save Script`).
 
+This app asks the same question when the document closes or the app quits with an editor open; Cancel keeps
+both open. Save Document stores only what Set Script stored, as the page holds it.
+
 **This app.** Insert Script, Edit Script, Set Script, Set Script Title, Close with its question, Focus Script and
 the Edit items Undo to Paste work. Debug, the tool panels, Find, Replace, Goto Line, Zoom and the line-number
 gutter are not built yet.

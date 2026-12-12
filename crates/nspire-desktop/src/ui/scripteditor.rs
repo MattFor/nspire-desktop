@@ -219,8 +219,8 @@ impl ScriptEditor {
 		}
 	}
 
-	/// File ▸ Close: asks to set the script first when it changed, as TI does.
-	pub async fn close(&self) {
+	/// File ▸ Close: asks to set the script first when it changed, as TI does. `false` when it stays open.
+	pub async fn close(&self) -> bool {
 		if self.dirty() {
 			let message = format!(
 				"You have unsaved content in {}. Do you want to save before this script is closed?",
@@ -229,16 +229,40 @@ impl ScriptEditor {
 			match dialogs::ask(&self.win, "Save Script", &message, &["Yes", "No", "Cancel"], 0).await {
 				Some(0) => {
 					if !self.set_script() {
-						return;
+						return false;
 					}
 				}
 				Some(1) => {}
-				_ => return,
+				_ => return false,
 			}
 		}
 		*self.saved.borrow_mut() = self.text();
 		self.win.close();
+		true
 	}
+}
+
+thread_local! {
+	/// The open editors, for their question when the document closes.
+	static OPEN: RefCell<Vec<std::rc::Weak<Inner>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Before `tab` closes or the app quits: each Script Editor of the document asks about text not yet set, as its
+/// Close does, and closes. `false` when the user cancelled.
+pub async fn close_all(tab: &DocTab) -> bool {
+	let open: Vec<ScriptEditor> = OPEN.with_borrow_mut(|v| {
+		v.retain(|e| e.strong_count() > 0);
+		v.iter().filter_map(std::rc::Weak::upgrade).map(ScriptEditor).collect()
+	});
+	for e in open {
+		if e.tab.upgrade().is_some_and(|t| &t == tab) {
+			e.win.present();
+			if !e.close().await {
+				return false;
+			}
+		}
+	}
+	true
 }
 
 /// The Script Title dialog: TI's prompt, an input line, OK and Cancel. `None` when cancelled.
@@ -354,7 +378,9 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 		"close",
 		Box::new(|e| {
 			let e = e.clone();
-			glib::spawn_future_local(async move { e.close().await });
+			glib::spawn_future_local(async move {
+				e.close().await;
+			});
 		}),
 	);
 	add("set-script", Box::new(|e| _ = e.set_script()));
@@ -416,7 +442,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 			let e = keep.borrow().clone();
 			glib::spawn_future_local(async move {
 				if let Some(e) = e {
-					e.close().await
+					e.close().await;
 				}
 			});
 			return glib::Propagation::Stop;
@@ -424,6 +450,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 		drop(keep.borrow_mut().take());
 		glib::Propagation::Proceed
 	});
+	OPEN.with_borrow_mut(|v| v.push(Rc::downgrade(&ed.0)));
 	ed.win.present();
 	ed.view.grab_focus();
 	Some(ed)

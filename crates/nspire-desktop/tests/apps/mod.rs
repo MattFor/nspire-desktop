@@ -528,11 +528,28 @@ pub fn editor_script(c: &Ctx) -> Result<(), String> {
 		other => return Err(format!("{other:?}")),
 	};
 	check(moved.contains("-- moved"), || moved.clone())?;
+	// Text not yet set: closing the document asks the editor's question first. Cancel keeps both open; Yes
+	// sets the script, then the document asks to be saved.
+	b.insert(&mut b.end_iter(), "-- unset\n");
 	drop((tv, b));
-	ed.close();
 	w.activate("close-document");
+	c.h.answer("Save Script", "Cancel")?;
+	check(w.document_titles().len() == open + 1, || "closed after Cancel".into())?;
+	w.activate("close-document");
+	c.h.answer("Save Script", "Yes")?;
+	let set = match t.doc.borrow().pane(PaneId {
+		problem: 0,
+		page: 1,
+		pane: 0,
+	}) {
+		Ok(p) => matches!(p.app(), Ok(App::Lua(s)) if s.source.contains("-- unset")),
+		Err(_) => false,
+	};
+	check(set, || "script not set".into())?;
+	drop(t);
 	c.h.answer("Save Document", "No")?;
-	c.wait("closed", || w.document_titles().len() == open)
+	c.wait("closed", || w.document_titles().len() == open)?;
+	c.wait("editor closed", || !ed.is_visible())
 }
 
 fn find_text_view(w: &gtk::Widget) -> Option<gtk::TextView> {

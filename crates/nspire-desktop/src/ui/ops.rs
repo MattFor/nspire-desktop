@@ -713,6 +713,9 @@ pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
 
 /// TI's question before a document with unsaved content closes. `false` when the user cancelled.
 pub async fn confirm_close(w: &Window, tab: &DocTab) -> bool {
+	if !super::scripteditor::close_all(tab).await {
+		return false;
+	}
 	tab.flush();
 	if !tab.dirty() {
 		return true;
