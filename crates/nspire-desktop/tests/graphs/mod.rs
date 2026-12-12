@@ -28,11 +28,7 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 	let (_, r) = calc_type(c, "a:=2", false)?;
 	check(r == "2", || r.clone())?;
 	w.activate("insert-graphs");
-	// The page can be drawn twice as it comes up; use the view that stays.
-	c.wait("Graphs", || {
-		tab(c).is_ok_and(|t| t.graphs_view().is_some_and(|v| v.root.is_mapped()))
-	})?;
-	c.h.pump(300);
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
 	let t = tab(c)?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	check(v.entry_shown() && v.prompt.label() == "f1(x)=", || {
@@ -46,6 +42,10 @@ pub fn editor_graphs(c: &Ctx) -> Result<(), String> {
 		focus_main(c)?;
 		c.h.xdotool(&["key", "Return"]).map(|_| ())
 	};
+	// A redraw (the theme known at the first draw, a variable) keeps what is typed.
+	v.entry.set_text("x^2-");
+	v.reload();
+	check(v.entry.text() == "x^2-", || v.entry.text())?;
 	enter("x^2-3")?;
 	c.wait("f1 drawn", || at("f1", 2.0) == Some(1.0))?;
 	check(!v.entry_shown(), || "Enter hides the entry line".into())?;
@@ -141,7 +141,6 @@ fn eight_functions(c: &Ctx) -> Result<(), String> {
 	let values = v.values_at(4.0);
 	let near = |i: usize, want: f64| values[i].2.is_some_and(|y| (y - want).abs() < 1e-9);
 	check(near(2, 0.5) && near(4, 2.0) && near(6, 1.0), || format!("{values:?}"))?;
-	c.h.pump(300);
 	// TI's blue on a light page; lighter on a dark one (MattFor's look), so it reads.
 	let fg = v.area.color();
 	let dark = 0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5;
@@ -259,11 +258,7 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	w.activate("new");
 	c.wait("new document", || w.document_titles().len() == open + 1)?;
 	w.activate("insert-graphs");
-	// The page can be drawn twice as it comes up; use the view that stays.
-	c.wait("Graphs", || {
-		tab(c).is_ok_and(|t| t.graphs_view().is_some_and(|v| v.root.is_mapped()))
-	})?;
-	c.h.pump(300);
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
 	let t = tab(c)?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	v.entry.set_text("x^2-3");
@@ -365,6 +360,9 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	check(v.mark_texts()[..4] == ["\u{2212}6.28", "3", "8", "\u{2212}1"], || {
 		format!("{:?}", v.mark_texts())
 	})?;
+	// Ctrl+G is no undo step, and an undo of another step keeps the entry line it showed (TI, round 2).
+	menu("entry-line")?;
+	check(v.entry_shown(), || "Ctrl+G shows the entry line".into())?;
 	// Window Settings, the pan, In, Trig and Fit are one undo step each.
 	for _ in 0..5 {
 		w.activate("undo");
@@ -373,8 +371,9 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 	c.wait("standard again", || {
 		stored().is_some_and(|s| near(s, [-10.0, 10.0, -20.0 / 3.0, 20.0 / 3.0], 1e-9))
 	})?;
-	let shown = tab(c)?.graphs_view().ok_or("no Graphs view")?.window();
-	check(stored() == Some(shown), || format!("{shown:?}"))?;
+	let after = tab(c)?.graphs_view().ok_or("no Graphs view")?;
+	check(stored() == Some(after.window()), || format!("{:?}", after.window()))?;
+	check(after.entry_shown(), || "an undo hid the entry line".into())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

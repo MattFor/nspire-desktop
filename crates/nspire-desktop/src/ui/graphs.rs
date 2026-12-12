@@ -384,16 +384,19 @@ impl GraphsView {
 			w.add_controller(keys);
 		}
 		v.reload();
-		let shown = tab
-			.doc
-			.borrow()
-			.pane(pane)
-			.ok()
-			.and_then(|p| p.app().ok())
-			.is_some_and(|a| match a {
-				App::Graphs(g) => g.entry_line,
-				_ => true,
-			});
+		// A view rebuilt by an undo keeps what Ctrl+G did.
+		let kept = tab.entry_lines.borrow().get(&pane).copied();
+		let shown = kept.unwrap_or_else(|| {
+			tab.doc
+				.borrow()
+				.pane(pane)
+				.ok()
+				.and_then(|p| p.app().ok())
+				.is_some_and(|a| match a {
+					App::Graphs(g) => g.entry_line,
+					_ => true,
+				})
+		});
 		v.show_entry(shown, false);
 		v
 	}
@@ -458,7 +461,7 @@ impl GraphsView {
 		if self.current.get() > self.curves.borrow().len() {
 			self.current.set(self.curves.borrow().len());
 		}
-		self.show_current();
+		self.show_current(true);
 		self.recompile(&tab);
 		self.place_marks();
 		self.area.queue_draw();
@@ -993,16 +996,20 @@ impl GraphsView {
 		}))
 	}
 
-	/// Fill the entry line with the current function, or an empty one with the next free name.
-	fn show_current(&self) {
+	/// Fill the entry line with the current function, or an empty one with the next free name. `keep`: a redraw
+	/// (theme, variables, window) leaves what is typed for the same function alone.
+	fn show_current(&self, keep: bool) {
 		let curves = self.curves.borrow();
 		let (name, text, visible) = match curves.get(self.current.get()) {
 			Some(c) => (c.name.clone(), nspire_math::to_linear(&c.body), c.visible),
 			None => (next_name(&curves), String::new(), false),
 		};
 		drop(curves);
-		self.prompt.set_label(&format!("{name}(x)="));
-		self.entry.set_text(&text);
+		let prompt = format!("{name}(x)=");
+		if !(keep && self.prompt.label() == prompt) {
+			self.prompt.set_label(&prompt);
+			self.entry.set_text(&text);
+		}
 		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		self.check
 			.set_sensitive(editable && self.current.get() < self.curves.borrow().len());
@@ -1015,9 +1022,12 @@ impl GraphsView {
 	pub fn show_entry(&self, shown: bool, focus: bool) {
 		if shown {
 			self.current.set(self.curves.borrow().len());
-			self.show_current();
+			self.show_current(false);
 		}
 		self.entry_row.set_visible(shown);
+		if let Some(tab) = self.tab.upgrade() {
+			tab.entry_lines.borrow_mut().insert(self.pane, shown);
+		}
 		if focus {
 			if shown {
 				self.entry.grab_focus();
@@ -1083,7 +1093,7 @@ impl GraphsView {
 		let to = self.current.get().saturating_add_signed(delta).min(n);
 		if to != self.current.get() {
 			self.current.set(to);
-			self.show_current();
+			self.show_current(false);
 		}
 	}
 

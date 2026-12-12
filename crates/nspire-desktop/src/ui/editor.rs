@@ -144,6 +144,8 @@ pub struct TabInner {
 	cas: RefCell<HashMap<usize, CasWorker>>,
 	/// Set once a variable changed: math box results stored before may be out of date.
 	pub vars_changed: Cell<bool>,
+	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
+	pub(super) entry_lines: RefCell<HashMap<PaneId, bool>>,
 	/// The document's Python session, transcript and Shell state.
 	pub python: python::PythonState,
 }
@@ -260,6 +262,7 @@ impl DocTab {
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
 			vars_changed: Cell::new(false),
+			entry_lines: RefCell::default(),
 			python: python::PythonState::default(),
 		}));
 		t.place_content();
@@ -757,6 +760,10 @@ impl DocTab {
 				_ => {}
 			}
 			drop(thumbs);
+			// Pane ids may now name other panes.
+			if matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_)) {
+				self.entry_lines.borrow_mut().clear();
+			}
 			match c {
 				Change::Problems => {
 					self.cas.borrow_mut().clear();
