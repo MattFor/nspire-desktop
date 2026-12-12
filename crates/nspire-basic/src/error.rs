@@ -10,8 +10,8 @@ const fn ti(code: u16, message: &'static str) -> CasError {
 	CasError::Ti(TiError { code, message })
 }
 
-/// TI's message (string table `phoenix/math` 1326); its error code is not known.
-pub(crate) const DISPAT_LINE: CasError = ti(260, "DispAt line number must be between 1 and 8.");
+/// TI's message (string table `phoenix/math` 1326) and errCode (session S3).
+pub(crate) const DISPAT_LINE: CasError = ti(1390, "DispAt line number must be between 1 and 8.");
 pub(crate) const CONDITION: CasError = ti(20, "A conditional statement did not resolve to TRUE or FALSE");
 pub(crate) const ELSE_OUTSIDE: CasError = ti(280, "Else invalid outside of blocks: If..Then..EndIf or Try..EndTry");
 pub(crate) const ELSEIF_OUTSIDE: CasError = ti(280, "ElseIf invalid outside of block: If..Then..EndIf");

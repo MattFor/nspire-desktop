@@ -6,7 +6,7 @@ use crate::parse::{self, Kind, Stmt};
 use nspire_cas::{Cas, CasError, Definition, Outcome};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{DisplaySettings, format_full, format_result};
-use nspire_math::{BinaryOp, BlockKind, Constant, DERIVATIVE, INTEGRAL, MathNode, Number, PRODUCT, SUM};
+use nspire_math::{BinaryOp, BlockKind, Constant, MathNode, Number, PRODUCT, SUM};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -899,7 +899,9 @@ impl<'a> Interpreter<'a> {
 				}
 			}
 			if shows {
-				self.io.disp(&[MathNode::Str(format!("{prompt}{text}"))]);
+				// TI 6.3 shows `Width 7` (session S3); the guide's `Request "Radius: ",r` shows `Radius: 6/2`.
+				let gap = if prompt.ends_with(char::is_whitespace) { "" } else { " " };
+				self.io.disp(&[MathNode::Str(format!("{prompt}{gap}{text}"))]);
 			}
 		}
 		if let Some(s) = status {
@@ -1066,10 +1068,9 @@ impl<'a> Interpreter<'a> {
 				// `seq(k^2,k,1,n)`: the call binds k in its expression and its variable argument only.
 				let var = |i: usize| !stored && binds(name, i);
 				let mut inner = skip.to_vec();
-				args.iter()
-					.enumerate()
-					.filter(|&(i, _)| var(i))
-					.for_each(|(_, a)| bound_names(a, &mut inner));
+				if let Some(MathNode::Symbol(k)) = args.get(1).filter(|_| var(1)) {
+					inner.push(k.clone());
+				}
 				let args = args
 					.iter()
 					.enumerate()
@@ -1101,29 +1102,10 @@ impl<'a> Interpreter<'a> {
 	}
 }
 
-/// Whether argument `i` of a built-in names a variable the call binds (TI's reference guide: `seq(Expr, Var, …)`,
-/// `deSolve(ODE, Var, depVar)`, `solve(System, Var1, Var2, …)`); other arguments see the locals.
+/// Whether argument `i` of a built-in is a variable the call binds: the index of `seq`, Σ and Π. TI 6.3 binds
+/// Σ's but gives `d(x^p,x)` and `solve(…,x,y)` the locals' values (session S3), so other calls see the locals.
 fn binds(name: &str, i: usize) -> bool {
-	match name.to_lowercase().as_str() {
-		"solve" | "csolve" | "linsolve" => i >= 1,
-		"desolve" | "impdif" | "seqgen" | "euler" | "rk23" => i == 1 || i == 2,
-		"seq" | "nsolve" | "zeros" | "czeros" | "limit" | "fmin" | "fmax" | "nfmin" | "nfmax" | "nint" | "arclen"
-		| "avgrc" | "centraldiff" | "nderivative" | "taylor" | "series" | "dominantterm" | "tangentline"
-		| "normalline" | "domain" | "polyroots" | "cpolyroots" | "completesquare" => i == 1,
-		n => i == 1 && [DERIVATIVE, INTEGRAL, SUM, PRODUCT].contains(&n),
-	}
-}
-
-/// The names a variable argument binds: `k`, `x=guess`, `{x,y}`.
-fn bound_names(a: &MathNode, out: &mut Vec<String>) {
-	match a {
-		MathNode::Symbol(s) => out.push(s.clone()),
-		MathNode::Binary {
-			op: BinaryOp::Eq, lhs, ..
-		} => bound_names(lhs, out),
-		MathNode::List(v) => v.iter().for_each(|x| bound_names(x, out)),
-		_ => {}
-	}
+	i == 1 && (name.eq_ignore_ascii_case("seq") || [SUM, PRODUCT].contains(&name))
 }
 
 /// The parameter names of a function header `f(x,y)`.

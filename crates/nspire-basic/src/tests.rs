@@ -222,6 +222,13 @@ fn dialogs() {
 	assert_eq!(io.texts, ["bye"]);
 	assert_eq!(enter(&mut c, &mut io, "nm"), "\"Ann\"");
 	assert_eq!(enter(&mut c, &mut io, "ok"), "0");
+	// TI 6.3 echoes `Request "Width",wd` as `Width 7` (session S3).
+	let mut io = Log {
+		answers: vec![Some("7".into())],
+		..Log::default()
+	};
+	assert_eq!(enter(&mut c, &mut io, "Request \"Width\",wd"), "Done");
+	assert_eq!(io.lines, ["Width 7"]);
 	define(&mut c, "Define rf()=Func\nRequest \"x\",x\nEndFunc");
 	assert_eq!(
 		enter(&mut c, &mut io, "rf()"),
@@ -306,18 +313,21 @@ fn symbolic_with_giac() {
 	assert_eq!(enter(&mut c, &mut io, "dp()"), "Done");
 	assert_eq!(io.lines, ["a^2+2*a+1", "3"]);
 	assert_eq!(enter(&mut c, &mut io, "seq(sq(k),k,1,4)"), "{1,4,9,16}");
-	// Σ and d() bind their variable over a local's value (defect row 26).
+	// Σ binds its index over a local's value; d() and solve() take the locals' values (TI 6.3, session S3:
+	// zzsm(4) 10, zzdd(2) d(9,3), zzs(4) "Argument must be a variable name"; defect row 26).
 	define(&mut c, "Define sm(n)=Func\nLocal k\nk:=2\nReturn Σ(k,k,1,n*k)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut io, "sm(2)"), "10");
 	define(&mut c, "Define dd(p)=Func\nLocal x\nx:=3\nReturn d(x^p,x)\nEndFunc");
-	assert_eq!(enter(&mut c, &mut io, "dd(2)"), "2*x");
-	// solve() binds every variable after its system.
+	assert_eq!(enter(&mut c, &mut io, "dd(2)"), "\u{f008}(9,3)");
 	define(
 		&mut c,
 		"Define sv(a)=Prgm\nLocal x,y\nx:=5\ny:=6\nDisp solve(x+y=a and x-y=0,x,y)\nEndPrgm",
 	);
-	assert_eq!(enter(&mut c, &mut io, "sv(4)"), "Done");
-	assert_eq!(io.lines.last().map(String::as_str), Some("x=2 and y=2"));
+	// ponytail: TI says "Argument must be a variable name"; the engine's message is calc's (status note).
+	assert!(enter(&mut c, &mut io, "sv(4)").starts_with("Error: "));
+	// An unassigned local stays a name.
+	define(&mut c, "Define su()=Func\nLocal x\nReturn solve(x+1=0,x)\nEndFunc");
+	assert_eq!(enter(&mut c, &mut io, "su()"), "x=\u{2212}1");
 	// A long string comes back from the engine (it hung for 30 s and gave Break past about 1000 characters).
 	define(
 		&mut c,
