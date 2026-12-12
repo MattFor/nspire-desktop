@@ -2385,6 +2385,14 @@ with a list icon, the first selected; without lists it holds only `<none>`. A nu
 black edge, equal values stacked, light grey grid lines at the ticks, the name boxed under the axis. A string
 list on the vertical axis of a numeric plot splits the plot by category, one row each.
 
+**String lists [TI].** Observed 2026-12-12 with `e1` = d, b, a, d, c, b, d, e, f, g. Categories sort (a to g), in
+the rows of a split plot (a at the top) and along the horizontal axis, each in an equal slot. Their colours, in
+that order: blue, orange, green, red, yellow, magenta, dark blue (`DG_DATASRC`). A string list on the horizontal
+axis gives a dot chart: a stack of dots per category, its name under the axis. `Bar Chart` draws the counts, the
+`Frequency` axis to 1.1 times the highest; `Pie Chart` draws shares clockwise from 3 o'clock with the names
+outside, its radius 0.35 of the plot's shorter side [TI code]. An X-Y Line Plot joins the cases in list order,
+also when x is not sorted. Every page's caption is the problem's string list, plotted or not.
+
 ### 12.19 Program Editor (TI-Basic)
 
 **New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`

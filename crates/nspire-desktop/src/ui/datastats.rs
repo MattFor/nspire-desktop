@@ -303,6 +303,12 @@ impl DataStatsView {
 			self.marks.put(&l, *x, y - lh / 2.0);
 			labels.push(l);
 		}
+		for (text, x, y, ax, ay) in &scene.anchored {
+			let l = label(text, "datastats-mark");
+			let (lw, lh) = size(&l);
+			self.marks.put(&l, x - ax * lw, y - ay * lh);
+			labels.push(l);
+		}
 		for (text, x, y) in &scene.rows {
 			let l = label(text, "datastats-mark");
 			self.marks.put(&l, 0.0, 0.0);
@@ -347,6 +353,16 @@ impl DataStatsView {
 		for &(x, y, w, h, rgb) in &s.scene.rects {
 			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
 			cr.rectangle(x.round() + 0.5, y.round() + 0.5, w.round(), h.round());
+			cr.set_source_rgb(ch(16), ch(8), ch(0));
+			let _ = cr.fill_preserve();
+			ink(1.0);
+			let _ = cr.stroke();
+		}
+		for &(cx, cy, r, a0, a1, rgb) in &s.scene.wedges {
+			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
+			cr.move_to(cx, cy);
+			cr.arc(cx, cy, r, a0, a1);
+			cr.close_path();
 			cr.set_source_rgb(ch(16), ch(8), ch(0));
 			let _ = cr.fill_preserve();
 			ink(1.0);
@@ -532,6 +548,9 @@ impl DataStatsView {
 			"normal-probability" => PlotKind::NormalProbability,
 			"scatter" => PlotKind::Scatter,
 			"xy-line" => PlotKind::XyLine,
+			"dot-chart" => PlotKind::DotChart,
+			"bar-chart" => PlotKind::BarChart,
+			"pie-chart" => PlotKind::PieChart,
 			_ => return,
 		};
 		let spec = {
@@ -570,6 +589,11 @@ impl DataStatsView {
 	/// For tests: the number of boxes and bars drawn.
 	pub fn rects(&self) -> usize {
 		self.state.borrow().scene.rects.len()
+	}
+
+	/// For tests: the number of pie slices drawn.
+	pub fn wedges(&self) -> usize {
+		self.state.borrow().scene.wedges.len()
 	}
 
 	/// For tests: the captions of the horizontal and vertical axes.

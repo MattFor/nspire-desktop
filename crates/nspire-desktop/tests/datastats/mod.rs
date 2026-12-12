@@ -169,6 +169,32 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	plot_type("xy-line")?;
 	c.wait("X-Y line", || page().is_ok_and(|d| d.kind() == Some(PlotKind::XyLine)))?;
 	c.h.shot("datastats-xy-line.png")?;
+	// A string list on x: TI's dot chart, then Plot Type ▸ Bar Chart and Pie Chart, each category in its colour.
+	plot_type("clear-all")?;
+	c.wait("cleared", || page().is_ok_and(|d| d.x.is_none() && d.y.is_none()))?;
+	plot_type("add-x")?;
+	c.wait("variable list", || v.picking())?;
+	v.choose("zcat");
+	c.wait("dot chart", || {
+		page().is_ok_and(|d| d.kind() == Some(PlotKind::DotChart))
+	})?;
+	let colours: std::collections::BTreeSet<u32> = v.dots().iter().map(|d| d.2).collect();
+	check(v.dots().len() == 8 && colours.len() == 3, || format!("{:?}", v.dots()))?;
+	c.h.shot("datastats-dot-chart.png")?;
+	plot_type("bar-chart")?;
+	c.wait("bar chart", || {
+		page().is_ok_and(|d| d.kind() == Some(PlotKind::BarChart))
+	})?;
+	check(v.rects() == 3 && v.captions().1 == "Frequency", || {
+		format!("{} bars, {:?}", v.rects(), v.captions())
+	})?;
+	c.h.shot("datastats-bar-chart.png")?;
+	plot_type("pie-chart")?;
+	c.wait("pie chart", || {
+		page().is_ok_and(|d| d.kind() == Some(PlotKind::PieChart))
+	})?;
+	check(v.wedges() == 3, || format!("{} slices", v.wedges()))?;
+	c.h.shot("datastats-pie-chart.png")?;
 	// Quick Graph of Lists & Spreadsheet: the Calculator page gets a Data & Statistics pane on its right.
 	t.go_to(nspire_doc::PageId { problem: 0, page: 0 });
 	c.wait("first page", || t.page().page == 0)?;

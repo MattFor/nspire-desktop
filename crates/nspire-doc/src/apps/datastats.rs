@@ -52,7 +52,8 @@ impl DataStats {
 pub struct Plot {
 	/// `PlotType`, as written.
 	pub kind: Option<String>,
-	/// `PlotType2`: the plot type's number.
+	/// The plot type's number: `galileoType` where TI writes it (it tells the charts of a string list apart), else
+	/// `PlotType2`.
 	pub plot_type: Option<u32>,
 	/// `Caption`.
 	pub caption: Option<String>,
@@ -90,18 +91,34 @@ pub enum PlotKind {
 	Scatter,
 	/// X-Y Line Plot: a scatter plot with `LineBetweenPoints` 1.
 	XyLine,
+	/// Dot Chart of a string list (`galileoType` 7, `PlotType2` 1).
+	DotChart,
+	/// Bar Chart of a string list (8).
+	BarChart,
+	/// Pie Chart of a string list (9).
+	PieChart,
 }
 
 impl PlotKind {
-	/// TI's number.
+	/// TI's number (`PlotType2`).
 	pub fn code(self) -> u32 {
 		match self {
 			PlotKind::Case => 5,
-			PlotKind::Dot => 1,
+			PlotKind::Dot | PlotKind::DotChart | PlotKind::BarChart | PlotKind::PieChart => 1,
 			PlotKind::Histogram => 2,
 			PlotKind::Box => 3,
 			PlotKind::NormalProbability => 6,
 			PlotKind::Scatter | PlotKind::XyLine => 0,
+		}
+	}
+
+	/// TI's number in `galileoType`: the charts' own, else `code`.
+	pub fn galileo(self) -> u32 {
+		match self {
+			PlotKind::DotChart => 7,
+			PlotKind::BarChart => 8,
+			PlotKind::PieChart => 9,
+			k => k.code(),
 		}
 	}
 
@@ -110,7 +127,12 @@ impl PlotKind {
 		matches!(self, PlotKind::Scatter | PlotKind::XyLine)
 	}
 
-	/// The kind of a number.
+	/// Charts of a string list on x.
+	pub fn chart(self) -> bool {
+		matches!(self, PlotKind::DotChart | PlotKind::BarChart | PlotKind::PieChart)
+	}
+
+	/// The kind of a `galileoType` number.
 	pub fn from_code(n: u32) -> Option<PlotKind> {
 		[
 			PlotKind::Case,
@@ -119,16 +141,24 @@ impl PlotKind {
 			PlotKind::Box,
 			PlotKind::NormalProbability,
 			PlotKind::Scatter,
+			PlotKind::DotChart,
+			PlotKind::BarChart,
+			PlotKind::PieChart,
 		]
 		.into_iter()
-		.find(|k| k.code() == n)
+		.find(|k| k.galileo() == n)
 	}
 
-	/// `PlotType`'s text: the number after `>`, except 1 for the normal probability plot (as TI writes it).
+	/// `PlotType`'s text: the number after `>`, except 1 for the normal probability plot and the charts (as TI
+	/// writes it).
 	fn text(self) -> &'static str {
 		match self {
 			PlotKind::Case | PlotKind::Scatter | PlotKind::XyLine => ">0",
-			PlotKind::Dot | PlotKind::NormalProbability => ">1",
+			PlotKind::Dot
+			| PlotKind::NormalProbability
+			| PlotKind::DotChart
+			| PlotKind::BarChart
+			| PlotKind::PieChart => ">1",
 			PlotKind::Histogram => ">2",
 			PlotKind::Box => ">3",
 		}
@@ -137,7 +167,7 @@ impl PlotKind {
 	/// The width of the vertical axis band (handheld pixels).
 	fn band(self, split: bool) -> u32 {
 		match self {
-			PlotKind::Histogram => 40,
+			PlotKind::Histogram | PlotKind::BarChart => 40,
 			PlotKind::NormalProbability => 61,
 			// ponytail: TI sizes the band to the widest y label; 48 fits two-digit labels.
 			PlotKind::Scatter | PlotKind::XyLine => 48,
@@ -152,14 +182,14 @@ impl PlotKind {
 pub struct AxisVar {
 	/// The list's name.
 	pub name: String,
-	/// Its categories in order of first appearance; empty for a numeric list.
+	/// Its categories in TI's order (sorted); empty for a numeric list.
 	pub categories: Vec<String>,
 }
 
 /// What a page plots, as the edit writes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlotSpec {
-	/// The numeric list on the x axis (`None`: the case plot).
+	/// The list on the x axis (`None`: the case plot): numeric, or a string list for a chart.
 	pub x: Option<AxisVar>,
 	/// The list on the y axis: a string list splits the plot by category, a numeric one makes a scatter plot.
 	pub y: Option<AxisVar>,
@@ -183,8 +213,9 @@ pub enum DataStatsEdit {
 	Plot(PlotSpec),
 }
 
-/// TI's colours of categories, in order of first appearance; numeric lists take the first.
-pub const CATEGORY_COLOURS: [u32; 3] = [0x1E91FF, 0xFF9A33, 0x008100];
+/// TI's colours of categories, in their order (run 4); numeric lists take the first.
+// ponytail: TI's colour of an eighth category is not observed; the colours repeat here.
+pub const CATEGORY_COLOURS: [u32; 7] = [0x1E91FF, 0xFF9A33, 0x008100, 0xFF0100, 0xFFFE00, 0xFF01FF, 0x0001FF];
 
 /// A DataGrapher number: `0.00000`, `1.000000000000000E+00000`, minus as `-` or U+2212.
 pub fn parse_number(s: &str) -> Option<f64> {
@@ -232,7 +263,11 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 			})();
 			plots.push(Plot {
 				kind: ns.text(p, "PlotType"),
-				plot_type: ns.text(p, "PlotType2").and_then(|t| t.trim().parse().ok()),
+				plot_type: ns
+					.child(p, "PlotType")
+					.and_then(|t| t.attr("galileoType"))
+					.and_then(|t| t.trim().parse().ok())
+					.or_else(|| ns.text(p, "PlotType2").and_then(|t| t.trim().parse().ok())),
 				caption: ns.text(p, "Caption"),
 				expressions: exprs.into_iter().map(Element::text).collect(),
 				world,
@@ -381,6 +416,9 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 		PlotKind::Histogram => numeric(&spec.x) && spec.y.is_none() && spec.bins.is_some(),
 		PlotKind::NormalProbability => numeric(&spec.x) && spec.y.is_none() && spec.normal.is_some(),
 		PlotKind::Scatter | PlotKind::XyLine => numeric(&spec.x) && numeric(&spec.y),
+		PlotKind::DotChart | PlotKind::BarChart | PlotKind::PieChart => {
+			spec.x.as_ref().is_some_and(|x| !x.categories.is_empty()) && spec.y.is_none()
+		}
 	};
 	let names_ok = [&spec.x, &spec.y]
 		.into_iter()
@@ -392,10 +430,13 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 	Ok(())
 }
 
-/// The empty `D2EditorVtbl` children after `dg:value`: TI keeps 10 while a box plot, histogram or normal
-/// probability plot is shown and 7 otherwise.
+/// The empty `D2EditorVtbl` children after `dg:value`: TI keeps 10 while a box plot, histogram, normal
+/// probability plot, bar chart or pie chart is shown and 7 otherwise.
 fn editor_states(w: &mut Element, ns: &Ns, kind: PlotKind) {
-	let want = if matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::NormalProbability) {
+	let want = if matches!(
+		kind,
+		PlotKind::Box | PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart | PlotKind::PieChart
+	) {
 		10
 	} else {
 		7
@@ -421,8 +462,15 @@ fn editor_states(w: &mut Element, ns: &Ns, kind: PlotKind) {
 }
 
 /// TI keeps one data source per problem: every Data & Statistics page lists each list that any of them used, in
-/// order of first use. Adds to each page the lists it lacks, after its own.
+/// order of first use. Adds to each page the lists it lacks, after its own. TI also captions every page's plot with
+/// the problem's first string list, plotted or not (runs 1, 3 and 4).
 pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
+	// ponytail: which of two string lists TI takes is not observed; the first by name here.
+	let caption = crate::sym::read(root)
+		.into_iter()
+		.filter(|v| v.kind == crate::sym::VarKind::List && v.value.trim_start().starts_with("{\""))
+		.map(|v| v.name)
+		.min_by_key(|n| n.to_lowercase());
 	let is_page = |e: &Element| e.local_name() == "wdgt" && e.attr("type").as_deref() == Some("TI.DataGrapher");
 	let name = |a: &Element| ns.child(a, "AttrName").map(Element::text);
 	let known = |list: &[Element], n: &str| {
@@ -447,7 +495,16 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 			.filter_map(Node::as_element_mut)
 			.filter(|e| is_page(e))
 		{
-			let Some(src) = child_mut(w, ns, "DG_WIDGET").and_then(|r| child_mut(r, ns, "DG_DATASRC")) else {
+			let Some(root) = child_mut(w, ns, "DG_WIDGET") else {
+				continue;
+			};
+			if let (Some(c), Some(plot)) = (
+				&caption,
+				child_mut(root, ns, "DG_GRAPH").and_then(|g| child_mut(g, ns, "DG_PLOT")),
+			) {
+				put(plot, ns, "Caption", c, &["MaxWorldY"]);
+			}
+			let Some(src) = child_mut(root, ns, "DG_DATASRC") else {
 				continue;
 			};
 			for a in &all {
@@ -479,8 +536,14 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	let graph = need(root, ns, "DG_GRAPH")?;
 	remove(graph, ns, "XAttr");
 	remove(graph, ns, "YAttr");
+	let categorical = spec.x.as_ref().is_some_and(|x| !x.categories.is_empty());
 	if let Some(x) = &spec.x {
-		let e = attr_element(ns, "XAttr", &x.name, ("1", "XAxis"), ("1", "PrimaryNumeric"));
+		let role = if categorical {
+			("4", "PrimaryNominal")
+		} else {
+			("1", "PrimaryNumeric")
+		};
+		let e = attr_element(ns, "XAttr", &x.name, ("1", "XAxis"), role);
 		insert(graph, ns, e, &["right"]);
 	}
 	if let Some(y) = &spec.y {
@@ -493,7 +556,12 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		insert(graph, ns, e, &["right", "XAttr"]);
 	}
 	let kind = spec.kind;
-	let bottom = if spec.x.is_some() { "170" } else { "192" };
+	// TI's axis band is a pixel higher under category names.
+	let bottom = match (&spec.x, categorical) {
+		(None, _) => "192",
+		(Some(_), true) => "171",
+		(Some(_), false) => "170",
+	};
 	let band = kind.band(spec.y.is_some()).to_string();
 	let x_range = spec.x_range.unwrap_or([0.0, 1.0]);
 	let y_range = spec.y_range.unwrap_or([0.0, 1.0]);
@@ -509,11 +577,13 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		.collect();
 	let plot = need(graph, ns, "DG_PLOT")?;
 	let ty = need(plot, ns, "PlotType")?;
-	ty.set_attr("galileoType", &kind.code().to_string());
+	ty.set_attr("galileoType", &kind.galileo().to_string());
 	// TI leaves `>` unescaped here.
 	ty.children = vec![Node::Text(kind.text().into())];
 	put(plot, ns, "PlotType2", &kind.code().to_string(), &["PlotType"]);
-	put(plot, ns, "bottom", bottom, &["top"]);
+	// A pie chart has no axes: its plot reaches the page's foot.
+	let plot_bottom = if kind == PlotKind::PieChart { "192" } else { bottom };
+	put(plot, ns, "bottom", plot_bottom, &["top"]);
 	put(plot, ns, "left", &band, &["bottom"]);
 	// TI sorts the rows of a split box plot (it writes 1 on saving one).
 	let sorted = kind == PlotKind::Box && spec.y.is_some();
@@ -529,8 +599,24 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 			put(plot, ns, "MaxWorldY", &v[1], &["MinWorldY"]);
 		}
 	}
-	for old in ["WhiskerType", "Histogram", "PlotElement", "LineBetweenPoints"] {
+	for old in [
+		"WhiskerType",
+		"Histogram",
+		"PlotElement",
+		"LineBetweenPoints",
+		"allLabelsShowing",
+	] {
 		remove(plot, ns, old);
+	}
+	// Bar and pie charts show category labels only on demand (Plot Properties > Show All Labels).
+	let labels = matches!(kind, PlotKind::BarChart | PlotKind::PieChart);
+	if labels {
+		insert(
+			plot,
+			ns,
+			ns.text_element("allLabelsShowing", "0"),
+			&["ShowMoveableLine"],
+		);
 	}
 	if kind.two_lists() {
 		let lines = if kind == PlotKind::XyLine { "1" } else { "0" };
@@ -551,9 +637,11 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		insert(plot, ns, e, &["ShowMoveableLine"]);
 	}
 	let inst = need(plot, ns, "PlotInstance")?;
-	inst.set_attr("type", &kind.code().to_string());
+	inst.set_attr("type", &kind.galileo().to_string());
 	inst.self_closing = false;
-	inst.children = if kind.two_lists() {
+	inst.children = if labels {
+		vec![Node::Element(ns.text_element("allLabelsShowing", "0"))]
+	} else if kind.two_lists() {
 		let flag = |local: &str| {
 			Element::new(&ns.name(local))
 				.attr_with("value", "0")
@@ -584,20 +672,15 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	put(h, ns, "AxisMin", &band, &["right"]);
 	put(h, ns, "WorldMin", &dg_number(x_range[0]), &["AxisMax"]);
 	put(h, ns, "WorldMax", &dg_number(x_range[1]), &["WorldMin"]);
+	let numeric_x = spec.x.is_some() && !categorical;
 	put(
 		h,
 		ns,
 		"TicsEnabled",
-		if spec.x.is_some() { "1" } else { "0" },
+		if numeric_x { "1" } else { "0" },
 		&["FrequencyAxis"],
 	);
-	put(
-		h,
-		ns,
-		"ScaleMode3",
-		if spec.x.is_some() { "5" } else { "3" },
-		&["ScaleMode2"],
-	);
+	put(h, ns, "ScaleMode3", if numeric_x { "5" } else { "3" }, &["ScaleMode2"]);
 	match &spec.x {
 		Some(x) => put(h, ns, "Label", &x.name, &["LabelMode"]),
 		None => remove(h, ns, "Label"),
@@ -607,11 +690,13 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	put(v, ns, "AxisMax", bottom, &["AxisMin"]);
 	put(v, ns, "WorldMin", &dg_number(y_range[0]), &["AxisMax"]);
 	put(v, ns, "WorldMax", &dg_number(y_range[1]), &["WorldMin"]);
-	let locked = matches!(kind, PlotKind::Box | PlotKind::Histogram);
+	let locked = matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::BarChart);
 	put(v, ns, "LockedZero", if locked { "1" } else { "0" }, &["WorldMax"]);
 	// A split dot plot stacks counts; a split box plot does not.
-	let frequency = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability)
-		|| (spec.y.is_some() && kind == PlotKind::Dot);
+	let frequency = matches!(
+		kind,
+		PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
+	) || (spec.y.is_some() && kind == PlotKind::Dot);
 	put(
 		v,
 		ns,
@@ -619,10 +704,13 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		if frequency { "1" } else { "0" },
 		&["LockedZero"],
 	);
-	let ticks = matches!(kind, PlotKind::Histogram | PlotKind::NormalProbability) || kind.two_lists();
+	let ticks = matches!(
+		kind,
+		PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
+	) || kind.two_lists();
 	put(v, ns, "TicsEnabled", if ticks { "1" } else { "0" }, &["FrequencyAxis"]);
 	let modes = match kind {
-		PlotKind::Histogram => ["0", "0", "0"],
+		PlotKind::Histogram | PlotKind::BarChart => ["0", "0", "0"],
 		PlotKind::NormalProbability => ["3", "4", "4"],
 		PlotKind::Scatter | PlotKind::XyLine => ["3", "3", "5"],
 		_ => ["3", "3", "3"],
@@ -631,7 +719,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	put(v, ns, "ScaleMode2", modes[1], &["ScaleMode"]);
 	put(v, ns, "ScaleMode3", modes[2], &["ScaleMode2"]);
 	let label = match (&spec.y, kind) {
-		(_, PlotKind::Histogram) => Some("Frequency"),
+		(_, PlotKind::Histogram | PlotKind::BarChart) => Some("Frequency"),
 		(Some(y), _) => Some(y.name.as_str()),
 		_ => None,
 	};
@@ -760,6 +848,49 @@ mod tests {
 		assert_eq!(page.x.as_deref(), Some("num2"));
 		assert_eq!(page.range(true), Some([0.4, 7.599_999_999_999_999]));
 		assert_eq!(read(&widget(ti(11)), &ns).caption(), Some("zcat"));
+	}
+
+	/// Run 4: a string list of 7 categories on x of a new page gives TI's dot chart, bar chart and pie chart.
+	#[test]
+	fn charts_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let dot = PlotSpec {
+			x: Some(AxisVar {
+				name: "e1".into(),
+				categories: ["a", "b", "c", "d", "e", "f", "g"].map(String::from).into(),
+			}),
+			y: None,
+			kind: PlotKind::DotChart,
+			x_range: None,
+			y_range: None,
+			bins: None,
+			normal: None,
+		};
+		let bar = PlotSpec {
+			kind: PlotKind::BarChart,
+			y_range: Some([0.0, 3.3]),
+			..dot.clone()
+		};
+		let pie = PlotSpec {
+			kind: PlotKind::PieChart,
+			..dot.clone()
+		};
+		for (spec, ti) in [
+			(dot, include_str!("../../tests/datastats/ti-41.xml")),
+			(bar, include_str!("../../tests/datastats/ti-42.xml")),
+			(pie, include_str!("../../tests/datastats/ti-43.xml")),
+		] {
+			let kind = spec.kind;
+			let mut w = new_widget().expect("new page");
+			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
+			// TI's 1.1 × 3 is one digit lower than ours: compare it as a number. The caption is the problem's
+			// (`share_sources`).
+			let want = dg_widget(&widget(ti))
+				.replace("3.299999999999999E+00000", &dg_number(3.3))
+				.replace("<dg:Caption>e1<", "<dg:Caption> <");
+			assert_eq!(dg_widget(&w), want, "{kind:?}");
+			assert_eq!(read(&w, &ns).kind(), Some(kind));
+		}
 	}
 
 	#[test]

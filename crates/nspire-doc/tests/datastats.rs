@@ -70,7 +70,7 @@ fn dot() -> PlotSpec {
 }
 
 /// TI keeps the data source per problem: a list one page plots shows up in the other pages' sources too, in order
-/// of first use.
+/// of first use. Every page's caption is the problem's string list, plotted or not.
 #[test]
 fn data_source_is_shared_by_the_problem() {
 	let mut doc = with_lists();
@@ -99,7 +99,10 @@ fn data_source_is_shared_by_the_problem() {
 	.expect("plotted");
 	for pane in [PANE, second] {
 		match doc.pane(pane).and_then(|p| p.app()) {
-			Ok(App::DataStats(d)) => assert_eq!(d.attributes, ["num2", "zcat"], "{pane:?}"),
+			Ok(App::DataStats(d)) => {
+				assert_eq!(d.attributes, ["num2", "zcat"], "{pane:?}");
+				assert_eq!(d.caption(), Some("zcat"), "{pane:?}");
+			}
 			other => panic!("{other:?}"),
 		}
 	}

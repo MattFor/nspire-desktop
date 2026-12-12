@@ -16,9 +16,9 @@ pub const MENU: &[Item] = &[
 			Insert("Scatter Plot", "scatter"),
 			Insert("XY Line Plot", "xy-line"),
 			Separator,
-			Off("Dot Chart"),
-			Off("Bar Chart"),
-			Off("Pie Chart"),
+			Insert("Dot Chart", "dot-chart"),
+			Insert("Bar Chart", "bar-chart"),
+			Insert("Pie Chart", "pie-chart"),
 		],
 	),
 	Sub(

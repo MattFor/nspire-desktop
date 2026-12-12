@@ -49,13 +49,29 @@ impl Column {
 		})
 	}
 
-	/// The categories in order of first appearance.
+	/// The categories in TI's order: sorted (run 4: d b a c e f g plots as a to g).
+	// ponytail: TI's order for upper and lower case or numbers among strings is not observed; byte order here.
 	pub fn categories(&self) -> Vec<String> {
-		let mut seen = std::collections::HashSet::new();
 		(0..self.items.len())
 			.filter_map(|i| self.text(i))
-			.filter(|t| !t.is_empty() && seen.insert(t.clone()))
+			.filter(|t| !t.is_empty())
+			.collect::<std::collections::BTreeSet<_>>()
+			.into_iter()
 			.collect()
+	}
+
+	/// The categories and the cases in each.
+	fn tally(&self) -> (Vec<String>, Vec<usize>) {
+		let names = self.categories();
+		let index: std::collections::HashMap<&str, usize> =
+			names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+		let mut counts = vec![0; names.len()];
+		for t in (0..self.items.len()).filter_map(|i| self.text(i)) {
+			if let Some(&i) = index.get(t.as_str()) {
+				counts[i] += 1;
+			}
+		}
+		(names, counts)
 	}
 
 	fn axis_var(&self) -> AxisVar {
@@ -120,9 +136,11 @@ pub const NO_LISTS: &str = "No lists in this problem";
 pub const NONE: &str = "<none>";
 /// The handheld page in pixels; the plot sits above and right of the axis bands.
 const PAGE: (f64, f64) = (318.0, 212.0);
-/// An axis band without a variable, and the horizontal band with one (TI's 20 and 42 px).
+/// An axis band without a variable, and the horizontal band with a numeric list or with categories (TI's 20, 42
+/// and 41 px).
 const BAND: f64 = 20.0;
 const BAND_X: f64 = 42.0;
+const BAND_CATEGORIES: f64 = 41.0;
 /// The vertical band beside rows of categories.
 const BAND_SPLIT: f64 = 41.0;
 /// The vertical band beside the value labels of a scatter plot (TI's 48 for two-digit labels).
@@ -271,7 +289,22 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 		return y.is_none().then_some(s);
 	};
 	if !x.is_numeric() {
-		return None;
+		// A string list: TI's quick plot is a dot chart.
+		// ponytail: a second list beside a string list on x (TI's split charts) is not drawn yet.
+		let (names, counts) = x.tally();
+		if y.is_some() || names.is_empty() {
+			return None;
+		}
+		s.x = Some(x.axis_var());
+		s.kind = match kind {
+			PlotKind::BarChart | PlotKind::PieChart => kind,
+			_ => PlotKind::DotChart,
+		};
+		if s.kind == PlotKind::BarChart {
+			let highest = counts.into_iter().max().unwrap_or(1);
+			s.y_range = Some([0.0, 1.1 * highest as f64]);
+		}
+		return Some(s);
 	}
 	s.x = Some(x.axis_var());
 	s.y = y.map(Column::axis_var);
@@ -291,7 +324,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	}
 	let values: Vec<f64> = x.numbers().collect();
 	let (lo, hi) = data_range(values.iter().copied())?;
-	s.kind = if kind == PlotKind::Case || kind.two_lists() {
+	s.kind = if kind == PlotKind::Case || kind.two_lists() || kind.chart() {
 		PlotKind::Dot
 	} else {
 		kind
@@ -353,6 +386,11 @@ pub struct Scene {
 	pub fits: Vec<(f64, f64, f64, f64)>,
 	/// Boxes and bars: `(x, y, width, height)` and the fill colour.
 	pub rects: Vec<(f64, f64, f64, f64, u32)>,
+	/// Pie slices: centre, radius, start and end angle (radians clockwise from 3 o'clock) and the fill colour.
+	pub wedges: Vec<(f64, f64, f64, f64, f64, u32)>,
+	/// Texts placed by a point: text, the point, and where the point lies on the text as fractions of its width
+	/// and height (0, 0: its top left).
+	pub anchored: Vec<(String, f64, f64, f64, f64)>,
 	/// Data points with their fill colour.
 	pub dots: Vec<(f64, f64, u32)>,
 	/// Their radius.
@@ -465,15 +503,21 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 		..Scene::default()
 	};
 	let spec = spec(columns, x.map(|c| c.name.as_str()), y.map(|c| c.name.as_str()), kind);
-	let band = match spec.as_ref().map(|s| s.kind) {
-		Some(PlotKind::Histogram) => 40.0,
+	let kind = spec.as_ref().map(|s| s.kind);
+	let band = match kind {
+		Some(PlotKind::Histogram | PlotKind::BarChart) => 40.0,
 		Some(PlotKind::NormalProbability) => 61.0,
 		Some(PlotKind::Scatter | PlotKind::XyLine) => BAND_SCATTER,
 		_ if split.is_some() => BAND_SPLIT,
 		_ => BAND,
 	};
 	let left = band * unit;
-	let bottom = height - if x.is_some() { BAND_X } else { BAND } * unit;
+	let foot = match (x, kind) {
+		(None, _) | (_, Some(PlotKind::PieChart)) => BAND,
+		(_, Some(k)) if k.chart() => BAND_CATEGORIES,
+		_ => BAND_X,
+	};
+	let bottom = height - foot * unit;
 	s.bands.push((0.0, 0.0, left, bottom));
 	s.bands.push((0.0, bottom, width, height - bottom));
 	if x.is_none() && y.is_none() {
@@ -496,6 +540,9 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 	let (Some(spec), Some(x)) = (spec, x) else {
 		return s;
 	};
+	if spec.kind.chart() {
+		return chart(s, x, &spec, left, bottom, width, unit);
+	}
 	let Some([lo, hi]) = spec.x_range else {
 		return s;
 	};
@@ -522,17 +569,15 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 			PlotKind::NormalProbability => s.y_caption = Some("Expected z".into()),
 			_ => {}
 		}
-		s.lines.push((left - 0.5, 0.0, left - 0.5, bottom));
-		let counts = spec.kind == PlotKind::Histogram;
-		for (t, text) in marks(vlo, vhi, bottom / unit, false, counts) {
-			let y = py(t).round() + 0.5;
-			let long = !text.is_empty();
-			if long {
-				s.grid.push((left, y, width, y));
-				s.y_texts.push((text, left - 4.0 * unit, y));
-			}
-			s.lines.push((left - if long { 3.0 } else { 1.5 } * unit, y, left, y));
-		}
+		vertical_axis(
+			&mut s,
+			[vlo, vhi],
+			left,
+			width,
+			bottom,
+			unit,
+			spec.kind == PlotKind::Histogram,
+		);
 	}
 	let values: Vec<f64> = x.numbers().collect();
 	match spec.kind {
@@ -541,7 +586,7 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 				return s;
 			};
 			let p = pairs(x, y);
-			// ponytail: X-Y line plots join the cases in list order; TI's order for unsorted x is not observed.
+			// TI joins the cases in list order, also for unsorted x (run 4).
 			if spec.kind == PlotKind::XyLine {
 				for w in p.windows(2) {
 					s.lines.push((px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1)));
@@ -677,6 +722,85 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 	s
 }
 
+/// The vertical axis from `lo` to `hi`: its line, TI's marks, grid lines and labels (`counts`: whole numbers).
+fn vertical_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bottom: f64, unit: f64, counts: bool) {
+	s.lines.push((left - 0.5, 0.0, left - 0.5, bottom));
+	for (t, text) in marks(lo, hi, bottom / unit, false, counts) {
+		let y = (bottom - (t - lo) / (hi - lo) * bottom).round() + 0.5;
+		let long = !text.is_empty();
+		if long {
+			s.grid.push((left, y, width, y));
+			s.y_texts.push((text, left - 4.0 * unit, y));
+		}
+		s.lines.push((left - if long { 3.0 } else { 1.5 } * unit, y, left, y));
+	}
+}
+
+/// A string list on x (run 4): a dot chart stacks a dot per case over its category, a bar chart draws the counts,
+/// a pie chart their shares. Categories in TI's order and colours, each in an equal slot across the plot.
+fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, width: f64, unit: f64) -> Scene {
+	let (names, counts) = x.tally();
+	let colour = |i: usize| CATEGORY_COLOURS[i % CATEGORY_COLOURS.len()];
+	if spec.kind == PlotKind::PieChart {
+		let total = counts.iter().sum::<usize>().max(1) as f64;
+		let (cx, cy) = ((left + width) / 2.0, bottom / 2.0);
+		// TI's radius: 0.35 of the plot's shorter side, in whole handheld pixels (phoenix.dll).
+		let r = (0.35 * ((width - left) / unit).min(bottom / unit)).trunc() * unit;
+		// Slices run clockwise from 3 o'clock; a name sits just outside the middle of its slice.
+		let mut a = 0.0;
+		for (i, &n) in counts.iter().enumerate() {
+			let sweep = std::f64::consts::TAU * n as f64 / total;
+			s.wedges.push((cx, cy, r, a, a + sweep, colour(i)));
+			let (c, sn) = ((a + sweep / 2.0).cos(), (a + sweep / 2.0).sin());
+			// ponytail: names of slices thinner than a line of text are left out (TI's rule is not observed).
+			if sweep * r >= 8.0 * unit {
+				let d = r + 6.0 * unit;
+				s.anchored.push((
+					names[i].clone(),
+					cx + d * c,
+					cy + d * sn,
+					(1.0 - c) / 2.0,
+					(1.0 - sn) / 2.0,
+				));
+			}
+			a += sweep;
+		}
+		return s;
+	}
+	let slot = (width - left) / names.len().max(1) as f64;
+	let mid = |i: usize| left + slot * (i as f64 + 0.5);
+	s.lines.push((left, bottom + 0.5, width, bottom + 0.5));
+	if slot >= 8.0 * unit {
+		for (i, name) in names.iter().enumerate() {
+			s.texts.push((name.clone(), mid(i), bottom + 3.0 * unit));
+		}
+	}
+	if spec.kind == PlotKind::BarChart {
+		let Some([lo, hi]) = spec.y_range else {
+			return s;
+		};
+		s.y_caption = Some("Frequency".into());
+		vertical_axis(&mut s, [lo, hi], left, width, bottom, unit, true);
+		// ponytail: 0.8 of the slot, at most 200 handheld px, fits TI's bars for 7 categories and for 1.
+		let w = (0.8 * slot).min(200.0 * unit);
+		for (i, &n) in counts.iter().enumerate() {
+			let top = bottom - n as f64 / (hi - lo) * bottom;
+			s.rects.push((mid(i) - w / 2.0, top, w, bottom - top, colour(i)));
+		}
+		return s;
+	}
+	// The dot chart: dots shrink so the highest stack fits; a stack stops at the top of the plot.
+	let highest = counts.iter().copied().max().unwrap_or(1).max(1) as f64;
+	let r = s.radius.min((bottom - 4.0 * unit) / (2.0 * highest)).max(unit);
+	s.radius = r;
+	for (i, &n) in counts.iter().enumerate() {
+		let y = |level: usize| bottom - r - unit - level as f64 * 2.0 * r;
+		s.dots
+			.extend((0..n).take_while(|&l| y(l) > -r).map(|l| (mid(i), y(l), colour(i))));
+	}
+	s
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -732,9 +856,9 @@ mod tests {
 			spec(&cols, None, None, PlotKind::Case).map(|s| s.kind),
 			Some(PlotKind::Case)
 		);
-		assert!(
-			spec(&cols, Some("zcat"), None, PlotKind::Case).is_none(),
-			"categorical x is not drawn yet"
+		assert_eq!(
+			spec(&cols, Some("zcat"), None, PlotKind::Case).map(|s| s.kind),
+			Some(PlotKind::DotChart)
 		);
 	}
 
@@ -844,7 +968,83 @@ mod tests {
 		);
 		let boxes = layout(&cols, Some(&page(Some("big"), Some("cat"), 3)), 636.0, 424.0);
 		assert_eq!(boxes.rects.len(), 2500);
+		let dots = layout(&cols, Some(&page(Some("cat"), None, 7)), 636.0, 424.0);
+		assert_eq!((dots.dots.len(), dots.texts.len()), (n as usize, 0));
+		let bars = layout(&cols, Some(&page(Some("cat"), None, 8)), 636.0, 424.0);
+		assert_eq!((bars.rects.len(), bars.texts.len()), (2500, 0));
+		let pie = layout(&cols, Some(&page(Some("cat"), None, 9)), 636.0, 424.0);
+		assert_eq!((pie.wedges.len(), pie.anchored.len()), (2500, 0));
 		assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+	}
+
+	/// Run 4: a string list of 7 categories (d b a d c b d e f g) on x. Categories sort, each takes an equal slot
+	/// and its colour; the bar chart's axis reaches 1.1 times the highest count; the pie's radius is 0.35 of the
+	/// plot's height, its slices run clockwise from 3 o'clock.
+	#[test]
+	fn charts_are_tis() {
+		let cols = columns(&[
+			Variable::new(
+				"e1",
+				VarKind::List,
+				"{\"d\",\"b\",\"a\",\"d\",\"c\",\"b\",\"d\",\"e\",\"f\",\"g\"}",
+			),
+			Variable::new("n1", VarKind::List, "{1,2,3,4,5,6,7,8,9,10}"),
+		]);
+		let s = spec(&cols, Some("e1"), None, PlotKind::Case).expect("dot chart");
+		assert_eq!(s.kind, PlotKind::DotChart);
+		assert_eq!(s.x.map(|x| x.categories.concat()).as_deref(), Some("abcdefg"));
+		let bar = spec(&cols, Some("e1"), None, PlotKind::BarChart).expect("bar chart");
+		assert_eq!((bar.kind, bar.y_range), (PlotKind::BarChart, Some([0.0, 1.1 * 3.0])));
+		assert_eq!(
+			spec(&cols, Some("e1"), None, PlotKind::Histogram).map(|s| s.kind),
+			Some(PlotKind::DotChart)
+		);
+		assert_eq!(
+			spec(&cols, Some("n1"), None, PlotKind::PieChart).map(|s| s.kind),
+			Some(PlotKind::Dot)
+		);
+		assert!(
+			spec(&cols, Some("e1"), Some("n1"), PlotKind::Case).is_none(),
+			"not drawn yet"
+		);
+		let page = |galileo: u32| DataStats {
+			x: Some("e1".into()),
+			y: None,
+			plots: vec![nspire_doc::apps::Plot {
+				kind: None,
+				plot_type: Some(galileo),
+				caption: None,
+				expressions: Vec::new(),
+				world: None,
+				lines: false,
+			}],
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		// The handheld page: 1 px a handheld pixel; the plot is 20 to 318 by 0 to 171.
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+		let dots = layout(&cols, Some(&page(7)), 318.0, 212.0);
+		let slot = 298.0 / 7.0;
+		assert_eq!(dots.dots.len(), 10);
+		assert!(near(dots.dots[0].0, 20.0 + slot / 2.0) && dots.dots[0].2 == CATEGORY_COLOURS[0]);
+		let d: Vec<_> = dots.dots.iter().filter(|p| p.2 == CATEGORY_COLOURS[3]).collect();
+		assert!(
+			d.len() == 3 && near(d[0].0, 20.0 + 3.5 * slot) && near(d[0].1 - d[1].1, 12.0),
+			"{d:?}"
+		);
+		let names: Vec<&str> = dots.texts.iter().map(|t| t.0.as_str()).collect();
+		assert_eq!(names, ["a", "b", "c", "d", "e", "f", "g"]);
+		let bars = layout(&cols, Some(&page(8)), 318.0, 212.0);
+		let slot = 278.0 / 7.0;
+		let r = bars.rects[3];
+		assert!(near(r.2, 0.8 * slot) && near(r.0 + r.2 / 2.0, 40.0 + 3.5 * slot) && near(r.3, 171.0 / 1.1));
+		assert_eq!(bars.y_caption.as_deref(), Some("Frequency"));
+		let pie = layout(&cols, Some(&page(9)), 318.0, 212.0);
+		assert_eq!(pie.wedges.len(), 7);
+		let (cx, cy, r, a0, a1, rgb) = pie.wedges[0];
+		assert!(near(cx, 169.0) && near(cy, 96.0) && near(r, 67.0) && near(a0, 0.0));
+		assert!(near(a1, std::f64::consts::TAU / 10.0) && rgb == CATEGORY_COLOURS[0]);
+		assert_eq!(pie.anchored.len(), 7);
 	}
 
 	/// TI's histogram and normal probability plot of 1 to 7 (run 1): bins of 1 from 1, 0.5 to 9.5 by 0 to 2.3;
@@ -927,6 +1127,12 @@ mod tests {
 		assert_eq!(labels(0.0, 2.3, 170.0, false, true), ["0", "1", "2"]);
 		// Unlabelled marks lie between: the scatter plot's y has one every 1.
 		assert_eq!(marks(0.7, 16.3, 170.0, false, false).len(), 16);
+		// Run 4's X-Y line of 1 to 4 (axes 0.7 to 4.3, its band 52 px): every second mark labelled.
+		assert_eq!(
+			labels(0.7, 4.3, 266.0, true, false),
+			["0.8", "1.2", "1.6", "2.0", "2.4", "2.8", "3.2", "3.6", "4.0"]
+		);
+		assert_eq!(labels(0.7, 4.3, 170.0, false, false), ["1.2", "2.0", "2.8", "3.6"]);
 		assert!(marks(0.0, f64::INFINITY, 170.0, false, false).is_empty());
 		assert!(marks(1e300, 1e300 + 1e290, 170.0, true, false).len() <= 1000);
 	}
