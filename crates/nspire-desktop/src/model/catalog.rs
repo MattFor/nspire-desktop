@@ -56,34 +56,47 @@ pub fn catalog() -> Vec<Row> {
 	tab("All")
 }
 
-/// The Unit Conversion Assistant's categories: the Units tab's, without Constants.
+/// The Unit Conversion Assistant's categories and the unit each starts on (TI 6.3, session Y of 2026-12-12). TI
+/// offers no Constants, Luminous Intensity, Amount of Substance or category after Pressure.
+const ASSISTANT: [(&str, &str); 11] = [
+	("Length", "_m"),
+	("Area", "_m^2"),
+	("Volume", "_m^3"),
+	("Time", "_s"),
+	("Velocity", "_m/_s"),
+	("Temperature", "_°C"),
+	("Mass", "_kg"),
+	("Force", "_N"),
+	("Energy", "_J"),
+	("Power", "_W"),
+	("Pressure", "_Pa"),
+];
+
+/// The Unit Conversion Assistant's categories, in TI's order.
 pub fn conversion_categories() -> Vec<String> {
-	let mut out: Vec<String> = Vec::new();
-	for r in tab("Units") {
-		if !r.category.is_empty() && r.category != "Constants" && !out.contains(&r.category) {
-			out.push(r.category);
-		}
-	}
-	out
+	ASSISTANT.iter().map(|(c, _)| (*c).to_owned()).collect()
 }
 
-/// One category's units as the Assistant lists them (`_m`, `m (meter)`), and the one it starts on: the unit of
-/// size 1 (TI starts Length on `m`), else the first.
+/// One category's units as the Assistant lists them (`_m`, `m (meter)`), and the one it starts on (TI's).
 pub fn conversion_units(category: &str) -> (Vec<(String, String)>, usize) {
-	let units: Vec<(String, String)> = tab("Units")
+	let start = ASSISTANT.iter().find(|(c, _)| *c == category).map_or("", |(_, s)| s);
+	let mut units: Vec<(String, String)> = tab("Units")
 		.into_iter()
-		.filter(|r| r.category == category)
+		.filter(|r| r.category == category && r.insert.starts_with('_'))
 		.map(|r| {
-			let about = r.syntax.split('\n').next().unwrap_or_default().to_owned();
-			let label = format!("{} ({about})", r.name.trim_start_matches('_'));
-			(r.insert, label)
+			let about = r.syntax.split('\n').next().unwrap_or_default();
+			// TI: `°C (Celsius)`, not the Catalog's `degrees Celsius temperature`.
+			let about = about.trim_start_matches("degrees ").trim_end_matches(" temperature");
+			(r.insert, format!("{} ({about})", r.name.trim_start_matches('_')))
 		})
 		.collect();
-	let start = units
-		.iter()
-		.position(|(n, _)| nspire_math::units::quantity(n.trim_start_matches('_')).is_some_and(|(f, _)| f == 1.0))
-		.unwrap_or(0);
-	(units, start)
+	// TI lists m², m³ and m/s, which the Catalog has not, without a description.
+	if !start.is_empty() && !units.iter().any(|(i, _)| i == start) {
+		let label = start.replace("^2", "²").replace("^3", "³").replace('_', "");
+		units.insert(0, (start.to_owned(), label));
+	}
+	let at = units.iter().position(|(i, _)| i == start).unwrap_or(0);
+	(units, at)
 }
 
 /// What the Assistant's OK inserts (TI 6.3, session u5): `_m▶_µm` after `Ans ` on an empty line, else after a
@@ -92,18 +105,47 @@ pub fn conversion_text(from: &str, to: &str) -> String {
 	format!("Ans {from}▶{to}")
 }
 
-/// Utilities ▸ Libraries: each library's `LibPub` objects (TI's `LibPub (Show in Catalog)`) under the library's
-/// name; a function or program inserts `library\name(`. The box shows the object's help comment.
+/// The Libraries category of the current problem's own objects (TI: `Current Problem`, always first).
+pub const CURRENT_PROBLEM: &str = "Current Problem";
+/// TI's grey line in `Current Problem` when the problem has no `LibPub` object.
+pub const NO_PUBLIC_OBJECTS: &str = "No public library variables defined";
+
+/// Utilities ▸ Libraries: `Current Problem` with the problem's own `LibPub` objects, inserted by name, or TI's grey
+/// line; then each library's `LibPub` objects (TI's `LibPub (Show in Catalog)`) under the library's name, a
+/// function or program inserting `library\name(`. The box shows the object's help comment. TI reads the list from
+/// its engine **[TI]** (`CatalogLibraryGadget`: library 0 is the current problem, `NoSymbols` when it has none).
 pub fn library_rows(objects: &[nspire_doc::sym::LibraryObject]) -> Vec<Row> {
 	use nspire_doc::sym::VarKind;
 	// TI lists each library's objects by name.
-	let mut objects: Vec<_> = objects.iter().collect();
-	objects.sort_by_cached_key(|o| (o.library.to_lowercase(), o.name.to_lowercase()));
-	objects
-		.into_iter()
+	let mut objects: Vec<_> = objects
+		.iter()
 		.filter(|o| o.access == nspire_math::LibraryAccess::Public)
-		.map(|o| {
-			let name = o.qualified_name();
+		.collect();
+	objects.sort_by_cached_key(|o| {
+		(
+			o.library != CURRENT_PROBLEM,
+			o.library.to_lowercase(),
+			o.name.to_lowercase(),
+		)
+	});
+	let none = Row {
+		tab: "Libs".into(),
+		category: CURRENT_PROBLEM.into(),
+		name: NO_PUBLIC_OBJECTS.into(),
+		insert: String::new(),
+		wizard: false,
+		syntax: String::new(),
+	};
+	let empty = objects.first().is_none_or(|o| o.library != CURRENT_PROBLEM);
+	empty
+		.then_some(none)
+		.into_iter()
+		.chain(objects.into_iter().map(|o| {
+			let name = if o.library == CURRENT_PROBLEM {
+				o.name.clone()
+			} else {
+				o.qualified_name()
+			};
 			let call = matches!(o.kind, VarKind::Function | VarKind::Program);
 			let params = o.params.as_ref().map(|p| format!("({p})")).unwrap_or_default();
 			Row {
@@ -114,7 +156,7 @@ pub fn library_rows(objects: &[nspire_doc::sym::LibraryObject]) -> Vec<Row> {
 				wizard: false,
 				syntax: o.help.clone().unwrap_or_else(|| format!("{}{params}", o.name)),
 			}
-		})
+		}))
 		.collect()
 }
 
@@ -131,6 +173,31 @@ mod tests {
 		assert!(!categories.iter().any(|c| c == "Constants"));
 		let (units, start) = conversion_units("Length");
 		assert_eq!(units[start].1, "m (meter)");
+		// Session Y: eleven categories, each with TI's start unit.
+		let starts: Vec<String> = categories
+			.iter()
+			.map(|c| {
+				let (units, start) = conversion_units(c);
+				units[start].1.clone()
+			})
+			.collect();
+		assert_eq!(
+			starts,
+			[
+				"m (meter)",
+				"m²",
+				"m³",
+				"s (second)",
+				"m/s",
+				"°C (Celsius)",
+				"kg (kilogram)",
+				"N (newton)",
+				"J (joule)",
+				"W (watt)",
+				"Pa (pascal)"
+			]
+		);
+		assert!(!conversion_units("Temperature").0.iter().any(|u| u.0.starts_with("tmp")));
 		assert!(units.iter().any(|u| u.1 == "µm (micron)"));
 		let text = conversion_text("_m", "_µm");
 		let mut e = nspire_math::edit::Editor::new();
@@ -186,6 +253,7 @@ mod tests {
 		assert_eq!(
 			shown,
 			[
+				(CURRENT_PROBLEM, NO_PUBLIC_OBJECTS, "", ""),
 				(
 					"numtheory",
 					"divisors",
@@ -195,6 +263,12 @@ mod tests {
 				("numtheory", "table", "numtheory\\table", "table"),
 			]
 		);
+		// The current problem's objects come first, by name, without the grey line.
+		let mut own = object("cube", VarKind::Function, FLAG_LIB_PUBLIC, None);
+		own.library = CURRENT_PROBLEM.into();
+		let rows = library_rows(&[object("table", VarKind::Number, FLAG_LIB_PUBLIC, None), own]);
+		let firsts: Vec<(&str, &str)> = rows.iter().map(|r| (r.name.as_str(), r.insert.as_str())).collect();
+		assert_eq!(firsts, [("cube", "cube("), ("table", "numtheory\\table")]);
 	}
 
 	#[test]

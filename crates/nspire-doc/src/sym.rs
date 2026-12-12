@@ -343,7 +343,14 @@ impl LibraryObject {
 
 /// The library objects a document offers under `library` (its file name): problem 1's library definitions.
 pub fn library_objects(doc: &Document, library: &str) -> Vec<LibraryObject> {
-	let Ok(problem) = doc.problem(0) else { return Vec::new() };
+	problem_objects(doc, 0, library)
+}
+
+/// The library definitions of problem `index` (0-based), under `library`.
+pub fn problem_objects(doc: &Document, index: usize, library: &str) -> Vec<LibraryObject> {
+	let Ok(problem) = doc.problem(index) else {
+		return Vec::new();
+	};
 	problem
 		.variables()
 		.into_iter()

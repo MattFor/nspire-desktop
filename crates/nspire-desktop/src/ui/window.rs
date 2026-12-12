@@ -481,7 +481,12 @@ impl Window {
 		for bar in super::calc::catalog_bars() {
 			utilities.append(&bar);
 		}
-		utilities.append(&super::calc::libraries_bar());
+		// Libraries ▸ Current Problem reads the current tab's problem once the window exists.
+		let this: Rc<RefCell<Option<WeakWindow>>> = Rc::default();
+		let t = this.clone();
+		utilities.append(&super::calc::libraries_bar(move || {
+			t.borrow().as_ref().and_then(WeakWindow::upgrade)?.current_tab()
+		}));
 		toolbox.add_named(
 			&gtk::ScrolledWindow::builder().child(&utilities).build(),
 			Some("utilities"),
@@ -697,6 +702,7 @@ impl Window {
 		w.setup_toast_actions();
 		w.setup_window_signals();
 		let ti_only = w.config.borrow().ti_only();
+		*this.borrow_mut() = Some(w.downgrade());
 		w.set_filter(ti_only);
 		w.rebuild_recent_menu();
 		let start = w.config.borrow().computer_folder();

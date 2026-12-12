@@ -1383,13 +1383,17 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   (`_c`, `_Cc`, …); the description shows in the box. `Open` shows `Unit Conversion Assistant`: `Category:`
   (`Length`), `From:` and `To:` (`m (meter)`; the list reads `Å (angstrom)`, `au (astronomical unit)`, `cm
   (centimeter)`, … in the Catalog's order), `OK`, `Cancel`. With To `µm`, OK puts `Ans _m▶_µm` on an empty
-  Calculator line and `3 _m▶_µm` after a `3` (session u5 of 2026-12-12).
+  Calculator line and `3 _m▶_µm` after a `3` (session u5 of 2026-12-12). `Category:` has 11 entries: `Length`,
+  `Area`, `Volume`, `Time`, `Velocity`, `Temperature`, `Mass`, `Force`, `Energy`, `Power`, `Pressure`. Each starts
+  From and To on `m (meter)`, `m²`, `m³`, `s (second)`, `m/s`, `°C (Celsius)`, `kg (kilogram)`, `N (newton)`,
+  `J (joule)`, `W (watt)`, `Pa (pascal)` (session Y of 2026-12-12).
 - **Libraries.** `Refresh Libraries` at the top, then one collapsed button per library: `Current Problem`, then
   the libraries in MyLib (`linalgcas`, `numtheory` on this install). Opened (session u4 of 2026-12-12),
   `numtheory` lists its `LibPub` objects by name (`bezout`, `contfrac2real`, `divisors`, … `sort_desc`); a click
   shows the object's help comment in the box (`contfrac2real(list): contfrac▶num`), a double-click pastes
-  `numtheory\contfrac2real()`. What `Current Problem` lists was not seen; TI's string for an empty one is
-  `No public library variables defined`.
+  `numtheory\contfrac2real()`. `Current Problem` is library 0 of TI's engine **[TI]** (`CatalogLibraryGadget`):
+  its `LibPub` objects, or the grey line `No public library variables defined`. In session Y of 2026-12-12 it
+  showed the grey line after `Define LibPub f(x)=x^2` on a Calculator page of that problem.
 - **Symbols.** A grid of 543 cells, 7 to a row: 535 characters and 8 of TI's own icons (U+F100 and up). It
   starts with the most used math characters (`π`, `ℯ`, `𝒊`, the EE mark, `∞`, `θ`, `→`, `_`, `▶`, `°`, the
   radian and gradian marks, `'`, `∠`, `=`, `≠`, …). Then come Greek, arrows, shapes, currency, math operators,
@@ -1406,8 +1410,9 @@ Catalog and Math Operators lists, off at first; checked, a double-click on an en
 Calculator dialog (`normCdf(` opens `Normal Cdf`), and outside a Calculator page the text goes in as before.
 Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
 the list is read again when the section opens and on Refresh. The Conversion Assistant has TI's three fields;
-a category's list starts on its unit of size 1 (TI's start was seen for Length only), and Constants is not a
-category. Not done: the accordion, the `Current Problem` category.
+TI's 11 categories each start on TI's unit. `Current Problem` comes first, closed: the current problem's `LibPub`
+objects by name (a function inserts `f(`), else TI's grey line. Not done: the accordion. TI did not list a
+`Define LibPub` made on the Calculator page; Nspire Desktop lists every `LibPub` object of the problem.
 
 ### 12.10 Finance Solver
 

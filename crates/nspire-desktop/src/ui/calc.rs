@@ -63,16 +63,21 @@ pub fn catalog_bars() -> [gtk::Widget; 3] {
 	]
 }
 
-/// Utilities ▸ Libraries (ui-reference 12.9.2): `Refresh Libraries`, then one closed category per library in MyLib
-/// with its `LibPub` objects. The list is read again when the section opens and on Refresh.
-pub fn libraries_bar() -> gtk::Widget {
-	fn fill(holder: &gtk::Box) {
+/// Utilities ▸ Libraries (ui-reference 12.9.2): `Refresh Libraries`, then `Current Problem` with the `LibPub`
+/// objects of `current`'s problem, then one closed category per library in MyLib with its `LibPub` objects. The
+/// list is read again when the section opens and on Refresh.
+pub fn libraries_bar(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Widget {
+	let fill = move |holder: &gtk::Box| {
 		while let Some(c) = holder.first_child() {
 			holder.remove(&c);
 		}
-		let index = nspire_doc::sym::LibraryIndex::scan(&crate::libraries::folder());
-		holder.append(&catalog_content(catalog::library_rows(&index.objects), "libs-", false));
-	}
+		let mut objects = current()
+			.map(|t| nspire_doc::sym::problem_objects(&t.doc.borrow(), t.page().problem, catalog::CURRENT_PROBLEM))
+			.unwrap_or_default();
+		objects.extend(nspire_doc::sym::LibraryIndex::scan(&crate::libraries::folder()).objects);
+		holder.append(&catalog_content(catalog::library_rows(&objects), "libs-", false));
+	};
+	let fill = Rc::new(fill);
 	let refresh = gtk::Button::builder()
 		.label("Refresh Libraries")
 		.halign(gtk::Align::Start)
@@ -83,16 +88,16 @@ pub fn libraries_bar() -> gtk::Widget {
 	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
 	content.append(&refresh);
 	content.append(&holder);
-	let h = holder.clone();
+	let (h, f) = (holder.clone(), fill.clone());
 	refresh.connect_clicked(move |b| {
 		// The engines restart with the objects read again.
 		let _ = b.activate_action("win.refresh-libraries", None);
-		fill(&h);
+		f(&h);
 	});
 	let bar = gtk::Expander::builder().label("Libraries").child(&content).build();
 	bar.connect_expanded_notify(move |e| {
 		if e.is_expanded() {
-			fill(&holder);
+			(*fill)(&holder);
 		}
 	});
 	bar.upcast()
@@ -180,16 +185,21 @@ fn catalog_content(rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::B
 			line.set_spacing(4);
 			line.append(&super::mathview::wizard_mark(r.wizard));
 		}
-		line.append(
-			&gtk::Label::builder()
-				.label(shown(&r.name))
-				.xalign(0.0)
-				.hexpand(true)
-				.build(),
-		);
+		// TI greys its line for a problem without public objects; it cannot be chosen.
+		let none = r.name == catalog::NO_PUBLIC_OBJECTS;
+		let label = gtk::Label::builder()
+			.label(shown(&r.name))
+			.xalign(0.0)
+			.hexpand(true)
+			.build();
+		if none {
+			label.add_css_class("dim-label");
+		}
+		line.append(&label);
 		let row = gtk::ListBoxRow::builder()
 			.child(&line)
 			.activatable(!r.insert.is_empty())
+			.selectable(!none)
 			.build();
 		row.set_widget_name(&format!("{prefix}{}", r.name));
 		if !r.syntax.is_empty() {

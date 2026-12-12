@@ -529,6 +529,22 @@ pub fn utilities_libraries(c: &Ctx) -> Result<(), String> {
 			.ok_or_else(|| format!("no row {name}"))
 	};
 	check(find_named(root, "libs-hidden").is_none(), || "LibPriv listed".into())?;
+	// Current Problem comes first, closed; opened, TI's grey line for a problem without LibPub objects (session Y).
+	let none = row("libs-No public library variables defined")?;
+	check(!none.is_child_visible(), || "Current Problem open at first".into())?;
+	let current = find_label(root, "Current Problem")
+		.and_then(|l| l.ancestor(gtk::ListBoxRow::static_type()))
+		.and_downcast::<gtk::ListBoxRow>()
+		.ok_or("Current Problem row")?;
+	check(current.index() == 0, || {
+		format!("Current Problem at {}", current.index())
+	})?;
+	current.activate();
+	c.h.pump(200);
+	check(none.is_child_visible() && !none.is_selectable(), || {
+		"no grey line".into()
+	})?;
+	c.h.shot("utilities-current-problem.png")?;
 	let sq = row("libs-sq")?;
 	check(!sq.is_child_visible(), || "library open at first".into())?;
 	find_label(root, "zzlibpane")
@@ -559,6 +575,22 @@ pub fn utilities_libraries(c: &Ctx) -> Result<(), String> {
 		.emit_clicked();
 	c.h.pump(200);
 	check(find_named(root, "libs-sq").is_none(), || "library still listed".into())?;
+	// A LibPub object of the problem itself is listed by name in place of the grey line.
+	let variable = Variable {
+		flags: FLAG_LIB_PUBLIC,
+		params: Some("x".into()),
+		..Variable::new("cube", VarKind::Function, "x^3")
+	};
+	check(t.apply(Edit::SetVariable { problem: 0, variable }), || {
+		"cube not stored".into()
+	})?;
+	bar.set_expanded(false);
+	bar.set_expanded(true);
+	c.h.pump(300);
+	check(row("libs-cube").is_ok(), || "cube not listed".into())?;
+	check(row("libs-No public library variables defined").is_err(), || {
+		"grey line beside cube".into()
+	})?;
 	bar.set_expanded(false);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
