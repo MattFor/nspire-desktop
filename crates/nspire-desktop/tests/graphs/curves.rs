@@ -12,8 +12,8 @@ const PANE: PaneId = PaneId {
 	pane: 0,
 };
 
-/// Parametric `x1(t)=cos(t)`, `y1(t)=sin(t)` and polar `r1(θ)=2*cos(3*θ)`, each one undo step; Ctrl+G is back
-/// to functions.
+/// Parametric `x1(t)=cos(t)`, `y1(t)=sin(t)` and polar `r1(θ)=2*cos(3*θ)`, each one undo step; Hide/Show hides
+/// and shows the circle by a click; Ctrl+G is back to functions.
 pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -68,11 +68,34 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 	)?;
 	c.h.pump(200);
 	c.h.shot("graphs-curves.png")?;
+	// Hide/Show: a click on the circle where the rose is far hides it; it stays faint until Escape.
+	let shown = || -> Vec<bool> {
+		match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+			Ok(App::Graphs(g)) => g.curves.iter().map(|c| c.visible).collect(),
+			_ => Vec::new(),
+		}
+	};
+	menu("hide-show")?;
+	check(v.hide_show(), || "Hide/Show is on".into())?;
+	v.click_at(-1.0, 0.0);
+	c.wait("circle hidden", || shown() == [false, true])?;
+	c.h.pump(200);
+	c.h.shot("graphs-hide-show.png")?;
+	v.click_at(-1.0, 0.0);
+	c.wait("circle shown", || shown() == [true, true])?;
+	v.click_at(-1.0, 0.0);
+	c.wait("circle hidden again", || shown() == [false, true])?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("Hide/Show off", || !v.hide_show())?;
 	c.h.xdotool(&["key", "ctrl+g"])?;
 	c.wait("entry line back", || v.entry_shown())?;
 	check(v.prompt.label() == "f1(x)=", || v.prompt.label().to_string())?;
-	w.activate("undo");
-	c.wait("polar undone", || stored().len() == 1)?;
+	// Three visibility steps and the polar graph.
+	for _ in 0..4 {
+		w.activate("undo");
+	}
+	c.wait("polar undone", || stored().len() == 1 && shown() == [true])?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

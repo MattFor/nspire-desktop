@@ -10,7 +10,7 @@ pub const MENU: &[Item] = &[
 		&[
 			Off("Pointer"),
 			Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
-			Off("Hide/Show"),
+			Insert("Hide/Show", "hide-show"),
 			Off("Attributes"),
 			Off("Set Conditions"),
 			Off("Delete all"),

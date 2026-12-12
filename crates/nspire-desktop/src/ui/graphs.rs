@@ -59,6 +59,33 @@ struct ParamCurve {
 	compiled: Vec<Option<Arc<CompiledFunction>>>,
 }
 
+impl ParamCurve {
+	/// The curve in graph units, 8 samples for each of TI's steps; `None` breaks the line. A document's range can
+	/// be anything: at most 4097 samples, none for NaN.
+	fn points(&self) -> Vec<Option<(f64, f64)>> {
+		let Some(fs) = self.compiled.iter().cloned().collect::<Option<Vec<_>>>() else {
+			return Vec::new();
+		};
+		let [t0, t1, step] = self.range;
+		let n = ((t1 - t0) / step * 8.0).abs().clamp(8.0, 4096.0) as usize;
+		(0..=n)
+			.map(|i| {
+				let t = t0 + (t1 - t0) * i as f64 / n as f64;
+				// ponytail: θ is in radians, as on a page whose Graphing Angle is Radian (TI's default).
+				let (x, y) = match fs.as_slice() {
+					[r] => {
+						let r = r.eval(t);
+						(r * t.cos(), r * t.sin())
+					}
+					[fx, fy, ..] => (fx.eval(t), fy.eval(t)),
+					[] => return None,
+				};
+				(x.is_finite() && y.is_finite()).then_some((x, y))
+			})
+			.collect()
+	}
+}
+
 /// What the entry line defines.
 #[derive(Clone, Copy, PartialEq)]
 enum EntryKind {
@@ -85,6 +112,8 @@ enum Tool {
 		graphs: [Option<usize>; 2],
 		lower: Option<f64>,
 	},
+	/// Actions ▸ Hide/Show: hidden graphs show faint, a click hides or shows one.
+	HideShow,
 }
 
 /// An Analyze Graph item.
@@ -854,12 +883,24 @@ impl GraphsView {
 			self.hover.get() == Some(i)
 				|| matches!(self.tool.get(), Tool::Analyze { graphs, .. } if graphs.contains(&Some(i)))
 		};
-		for (i, c) in self.curves.borrow().iter().enumerate().filter(|(_, c)| c.visible) {
+		// Hide/Show draws hidden graphs faint.
+		let hide_show = self.tool.get() == Tool::HideShow;
+		let colour = |c: Option<&gdk::RGBA>, visible: bool| {
+			let c = *c.unwrap_or(&fg);
+			if visible { c } else { c.with_alpha(0.3) }
+		};
+		for (i, c) in self
+			.curves
+			.borrow()
+			.iter()
+			.enumerate()
+			.filter(|(_, c)| c.visible || hide_show)
+		{
 			let Some(f) = c.compiled.clone() else {
 				continue;
 			};
 			cr.set_line_width(if thick(i) { 2.0 * HANDHELD } else { HANDHELD });
-			set(c.colour.as_ref().unwrap_or(&fg));
+			set(&colour(c.colour.as_ref(), c.visible));
 			for seg in nspire_plot::sample(|x| f.eval(x), &w, width as usize) {
 				for (i, &(x, y)) in seg.iter().enumerate() {
 					let (px, py) = vp.to_px(x, y);
@@ -873,32 +914,16 @@ impl GraphsView {
 			}
 			let _ = cr.stroke();
 		}
-		// Parametric and polar graphs, 8 samples for each of TI's steps; a document's range can be anything.
+		// Parametric and polar graphs.
 		cr.set_line_width(HANDHELD);
-		for c in self.params.borrow().iter().filter(|c| c.visible) {
-			let Some(fs) = c.compiled.iter().cloned().collect::<Option<Vec<_>>>() else {
-				continue;
-			};
-			let [t0, t1, step] = c.range;
-			// NaN becomes 0 samples.
-			let n = ((t1 - t0) / step * 8.0).abs().clamp(8.0, 4096.0) as usize;
-			set(c.colour.as_ref().unwrap_or(&fg));
+		for c in self.params.borrow().iter().filter(|c| c.visible || hide_show) {
+			set(&colour(c.colour.as_ref(), c.visible));
 			let mut pen = false;
-			for i in 0..=n {
-				let t = t0 + (t1 - t0) * i as f64 / n as f64;
-				// ponytail: θ is in radians, as on a page whose Graphing Angle is Radian (TI's default).
-				let (x, y) = match fs.as_slice() {
-					[r] => {
-						let r = r.eval(t);
-						(r * t.cos(), r * t.sin())
-					}
-					[fx, fy, ..] => (fx.eval(t), fy.eval(t)),
-					[] => break,
-				};
-				if !(x.is_finite() && y.is_finite()) {
+			for p in c.points() {
+				let Some((x, y)) = p else {
 					pen = false;
 					continue;
-				}
+				};
 				let (px, py) = vp.to_px(x, y);
 				let (px, py) = (px.clamp(-limit, limit), py.clamp(-limit, limit));
 				if pen {
@@ -1092,7 +1117,41 @@ impl GraphsView {
 	}
 
 	/// The drawn curve nearest the pixel `(px, py)`, within a few pixels.
+	/// Hide/Show: the graph under the pointer, hidden ones too, by name, and whether it shows.
+	fn any_graph_at(&self, px: f64, py: f64) -> Option<(String, bool)> {
+		let vp = self.viewport();
+		let reach = 6.0 * HANDHELD;
+		let function = self.curve_near(px, py, true).map(|i| {
+			let c = &self.curves.borrow()[i];
+			(c.name.clone(), c.visible)
+		});
+		let near = |p: &ParamCurve| {
+			p.points()
+				.into_iter()
+				.flatten()
+				.map(|(x, y)| {
+					let (cx, cy) = vp.to_px(x, y);
+					(cx - px).hypot(cy - py)
+				})
+				.fold(f64::INFINITY, f64::min)
+		};
+		let param = self
+			.params
+			.borrow()
+			.iter()
+			.map(|p| (p, near(p)))
+			.filter(|(_, d)| *d <= reach)
+			.min_by(|a, b| a.1.total_cmp(&b.1))
+			.and_then(|(p, _)| Some((p.names.first()?.clone(), p.visible)));
+		function.or(param)
+	}
+
 	fn curve_at(&self, px: f64, py: f64) -> Option<usize> {
+		self.curve_near(px, py, false)
+	}
+
+	/// The function graph nearest the pointer within reach; hidden ones too when `hidden`.
+	fn curve_near(&self, px: f64, py: f64, hidden: bool) -> Option<usize> {
 		let vp = self.viewport();
 		let reach = 6.0 * HANDHELD;
 		let curves = self.curves.borrow();
@@ -1108,7 +1167,7 @@ impl GraphsView {
 				.fold(f64::INFINITY, f64::min)
 		};
 		(0..curves.len())
-			.filter(|&i| curves[i].visible)
+			.filter(|&i| curves[i].visible || hidden)
 			.filter_map(|i| Some((i, distance(curves[i].compiled.as_deref()?))))
 			.filter(|&(_, d)| d <= reach)
 			.min_by(|a, b| a.1.total_cmp(&b.1))
@@ -1601,6 +1660,24 @@ impl GraphsView {
 				}
 			}
 			Tool::Analyze { kind, graphs, lower } => self.analyze_click(kind, graphs, lower, at),
+			Tool::HideShow => {
+				let Some((name, visible)) = self.any_graph_at(at.0, at.1) else {
+					return;
+				};
+				let Some(tab) = self.tab.upgrade() else {
+					return;
+				};
+				let edit = Edit::Graphs {
+					pane: self.pane,
+					edit: GraphsEdit::SetVisible {
+						name,
+						visible: !visible,
+					},
+				};
+				if tab.apply_from(edit, Some(self.pane)) {
+					self.reload();
+				}
+			}
 			Tool::Pointer => {}
 		}
 	}
@@ -1739,6 +1816,11 @@ impl GraphsView {
 			self.reload();
 			self.show_entry(false, true);
 		}
+	}
+
+	/// For tests: whether Hide/Show is on.
+	pub fn hide_show(&self) -> bool {
+		self.tool.get() == Tool::HideShow
 	}
 
 	/// For tests: the parametric and polar graphs that are compiled, by their first name.
@@ -1900,6 +1982,14 @@ impl GraphsView {
 		match command {
 			"entry-line" => self.show_entry(!self.entry_shown(), true),
 			"function" => self.show_entry(true, true),
+			"hide-show" => {
+				self.show_entry(false, true);
+				self.set_tool(if self.tool.get() == Tool::HideShow {
+					Tool::Pointer
+				} else {
+					Tool::HideShow
+				});
+			}
 			"parametric" => self.start_curve(EntryKind::Parametric),
 			"polar" => self.start_curve(EntryKind::Polar),
 			"window-settings" => {

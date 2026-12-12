@@ -932,7 +932,18 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 		GraphsEdit::SetVisible { name, visible } => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let objs = objs_mut(w, ns)?;
-			let (gid, _, _) = function_ids(objs, ns, &name).ok_or_else(|| invalid(format!("no graph {name}")))?;
+			// A function's graph, else a parametric or polar graph by its first name.
+			let gid = function_ids(objs, ns, &name).map(|ids| ids.0).or_else(|| {
+				objs.elements()
+					.filter(|g| ns.is(g, "graphp") || ns.is(g, "graphpol"))
+					.find(|g| {
+						ns.text(g, "preu")
+							.or_else(|| ns.text(g, "pre"))
+							.is_some_and(|n| sym::same_name(&n, &name))
+					})
+					.and_then(|g| id_of(g, ns))
+			});
+			let gid = gid.ok_or_else(|| invalid(format!("no graph {name}")))?;
 			let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
 			set_text(g, ns, "asho", if visible { "1" } else { "0" });
 			Ok(())

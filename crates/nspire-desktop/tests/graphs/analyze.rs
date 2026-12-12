@@ -128,7 +128,9 @@ pub fn editor_graphs_analyze(c: &Ctx) -> Result<(), String> {
 	v.click_at(0.5, 0.0);
 	v.click_at(2.5, 0.0);
 	let said = c.h.answer("Error", "OK")?;
-	check(said.contains("No zero found within the specified bounds"), || said.clone())?;
+	check(said.contains("No zero found within the specified bounds"), || {
+		said.clone()
+	})?;
 	check(points().len() == 5, || format!("{:?}", points()))?;
 	// dy/dx, Integral and Bounded Area with TI's clicks: 0.5179146860055, −1.0613238634212, 0.5519960571629.
 	let measures = || -> Vec<Measure> {
