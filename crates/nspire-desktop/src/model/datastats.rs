@@ -201,6 +201,30 @@ pub fn run_fit(
 		return Err("Invalid list name".into());
 	}
 	let before = stat_vars(cas);
+	match fit_now(cas, fit, x, y, settings) {
+		Ok(f) => {
+			let after = stat_vars(cas);
+			Ok((f, before, after))
+		}
+		Err(e) => {
+			restore_stats(cas, &before, settings);
+			Err(e)
+		}
+	}
+}
+
+/// Puts the engine's `stat.` variables back to `saved` (a result the document will not take).
+pub fn restore_stats(cas: &mut impl Cas, saved: &StatVars, settings: &DisplaySettings) {
+	for (n, _) in stat_vars(cas) {
+		let _ = cas.delete(&n);
+	}
+	for (n, d) in saved {
+		let _ = cas.define(n, d.clone(), settings);
+	}
+}
+
+/// [`run_fit`] without the bookkeeping.
+fn fit_now(cas: &mut impl Cas, fit: Regression, x: &str, y: &str, settings: &DisplaySettings) -> Result<Fit, String> {
 	let entry = nspire_math::parse(&format!("{} {x},{y}", fit.command())).map_err(|e| e.to_string())?;
 	cas.evaluate(&entry, settings).map_err(|e| e.to_string())?;
 	let curve = match cas.definition("stat.regeqn") {
@@ -225,13 +249,11 @@ pub fn run_fit(
 		cas,
 		&six,
 	);
-	let fit = Fit {
+	Ok(Fit {
 		curve: compiled,
 		equation,
 		r2,
-	};
-	let after = stat_vars(cas);
-	Ok((fit, before, after))
+	})
 }
 
 /// TI's equation text of a fit: each `{a}` of `template` is the value of `stat.a` as TI shows a number (`3.`,
@@ -264,12 +286,7 @@ pub fn redraw_fits(cas: &mut impl Cas, fits: &[Regression], x: &str, y: &str, se
 		.iter()
 		.filter_map(|&f| run_fit(cas, f, x, y, settings).ok().map(|r| r.0))
 		.collect();
-	for (n, _) in stat_vars(cas) {
-		let _ = cas.delete(&n);
-	}
-	for (n, d) in saved {
-		let _ = cas.define(&n, d, settings);
-	}
+	restore_stats(cas, &saved, settings);
 	out
 }
 
@@ -496,9 +513,13 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 
 /// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus.
 fn shown(text: &str) -> String {
+	// ponytail: TI sets every power raised (run 5); the label raises only the polynomial's x², x³, x⁴.
 	text.replace('*', "\u{B7}")
 		.replace('-', "\u{2212}")
 		.replace(nspire_math::chars::EULER, "e")
+		.replace("x^2", "x\u{B2}")
+		.replace("x^3", "x\u{B3}")
+		.replace("x^4", "x\u{2074}")
 }
 
 /// A number to six significant digits, as TI labels a fitted line (`2.03101`), minus as U+2212.

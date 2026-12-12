@@ -439,7 +439,16 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					.find(|l| l.attr("type").as_deref() == Some("Movable"))
 					.and_then(|l| Some((ns.text(l, "SymName")?, [num(l, "Slope")?, num(l, "Intercept")?])))
 					.filter(|(_, v)| v.iter().all(|x| x.is_finite())),
-				regressions: ns.children(p, "PlotElement").filter_map(|e| fit_of(e, ns)).collect(),
+				// One entry per fit (at most 12), whatever a foreign page repeats.
+				regressions: ns.children(p, "PlotElement").filter_map(|e| fit_of(e, ns)).fold(
+					Vec::new(),
+					|mut v, f| {
+						if !v.contains(&f) {
+							v.push(f);
+						}
+						v
+					},
+				),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -1242,6 +1251,11 @@ mod tests {
 		]
 		.map(|t| xml.find(t));
 		assert!(order.windows(2).all(|p| p[0] < p[1]), "{xml}");
+		// A foreign page that repeats a fit reads it once.
+		let one = xml.find("<dg:PlotElement").expect("fit");
+		let end = one + xml[one..].find("</dg:PlotElement>").expect("end") + "</dg:PlotElement>".len();
+		let many = format!("{}{}{}", &xml[..one], xml[one..end].repeat(2000), &xml[one..]);
+		assert_eq!(read(&widget(&many), &ns).plots[0].regressions.len(), 2);
 		apply(&mut w, &ns, DataStatsEdit::HideRegression(Regression::LinearMx)).expect("hide");
 		assert_eq!(read(&w, &ns).plots[0].regressions, [Regression::MedianMedian]);
 		apply(&mut w, &ns, DataStatsEdit::HideRegression(Regression::MedianMedian)).expect("hide");

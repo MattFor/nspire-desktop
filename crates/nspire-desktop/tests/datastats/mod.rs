@@ -225,7 +225,9 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		fits().is_ok_and(|e| e == ["LinRegMx  num2,num3", "QuadReg  num2,num3"])
 	})?;
 	check(names(&t).contains(&"stat.a".to_owned()), || format!("{:?}", names(&t)))?;
-	c.wait("quadratic drawn", || v.fit_label().is_some_and(|l| l.contains("x^2")))?;
+	c.wait("quadratic drawn", || {
+		v.fit_label().is_some_and(|l| l.contains("x\u{B2}"))
+	})?;
 	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
 	for want in ["Hide Linear (mx+b)", "Hide Quadratic", "Show Cubic"] {
 		check(labels.iter().any(|l| l == want), || format!("{want}: {labels:?}"))?;

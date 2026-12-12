@@ -745,6 +745,9 @@ impl DataStatsView {
 			}
 			return;
 		}
+		if tab.is_read_only() {
+			return;
+		}
 		let settings = tab.doc.borrow().display_settings();
 		let cas = tab.cas(pane.problem);
 		let weak = tab.downgrade();
@@ -773,8 +776,12 @@ impl DataStatsView {
 				}
 				_ => false,
 			};
+			// A result the document does not take leaves the engine as the document is.
+			let undo = |before: model::StatVars| async move {
+				let _ = cas.call(move |c| model::restore_stats(c, &before, &settings)).await;
+			};
 			if !same || tab.is_read_only() {
-				return;
+				return undo(before).await;
 			}
 			let vars = tab
 				.doc
@@ -793,9 +800,10 @@ impl DataStatsView {
 				},
 			}];
 			edits.extend(crate::model::doc::variable_edits(pane.problem, &vars, &before, &after));
-			if tab.transaction(&format!("Show {}", fit.name()), edits, Some(pane), false)
-				&& let Some(v) = view.upgrade().map(DataStatsView)
-			{
+			if !tab.transaction(&format!("Show {}", fit.name()), edits, Some(pane), false) {
+				return undo(before).await;
+			}
+			if let Some(v) = view.upgrade().map(DataStatsView) {
 				v.reload();
 			}
 		});
