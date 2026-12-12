@@ -452,15 +452,16 @@ pub fn edit(tab: &DocTab, what: &str) -> bool {
 
 /// TI's message for a program name its New, Rename and Create Copy forms refuse (pyed 1, 9, 8).
 fn name_error(tab: &DocTab, name: &str) -> Option<&'static str> {
+	let stem = name.strip_suffix(".py").unwrap_or(name);
 	if !nspire_doc::apps::valid_python_name(name) {
 		Some(
 			"Invalid name.\n\nMake sure that the name:\n\u{25c6}  does not begin with a digit\n\u{25c6}  does not \
 			 contain spaces or special characters\n\u{25c6}  does not use period in invalid manner\n\u{25c6}  does not \
 			 exceed 256 characters including path and extension",
 		)
-	} else if name.chars().count() > 32 {
+	} else if stem.chars().count() > 32 {
 		Some("Name cannot be longer than 32 characters.")
-	} else if programs(tab).iter().any(|p| p == name) {
+	} else if programs(tab).iter().any(|p| p == stem) {
 		Some("Name already in use. Choose a different name.")
 	} else {
 		None
