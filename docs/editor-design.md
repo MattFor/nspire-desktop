@@ -642,28 +642,33 @@ Go Direct driver is possible only if Vernier's protocol documentation and licenc
 - **Plan:** a subset that runs the Stopwatch-class widgets first.
 - **Storage:** Luna's minimal page form for writing `[tns §7.5]`. Protected scripts (`sc:cry` ≠ 0) are refused.
 - **Script Editor (built):** Insert ▸ Script Editor ▸ Insert Script and Edit Script open a window with TI's menu
-  bar; Set Script stores the text and Set Script Title the `TITLE` entry. Debug and the tool panels wait for the
-  runner.
+  bar; Set Script stores the text and Set Script Title the `TITLE` entry. Debug and the tool panels are not built.
 
-#### 7.9.1 Lua runner (design, not built)
+#### 7.9.1 Lua runner
 
-The runner follows `nspire-python`: a crate `nspire-lua` with a host binary that runs one script in a child
-process. The app talks to it over framed messages on stdin and stdout.
+Built: the crate, the confinement, Break as a kill, the drawing calls, timers, keys, clicks and TI's Stopwatch.
+Not built: the font metrics from the app, `var` linked to the document, `math.eval`, `image`, `D2Editor`, and
+`toolpalette` menus.
+
+The runner follows `nspire-python`: the crate `nspire-lua` has a host binary, `nspire-lua-host`, that runs one
+script in a child process. The app talks to it in tab-separated lines on stdin and stdout (`protocol.rs`).
 
 - **Runtime:** `mlua` with features `lua51` and `vendored` (TI's scripts are Lua 5.1). `mlua` and the vendored
-  Lua sources are MIT; nothing GPL is linked. `cargo deny check` must pass before the dependency lands.
-- **Confinement:** the `nspire-python` sandbox (`sandbox.rs`): Landlock with no file-system access and, on
-  ABI 4 and later, no TCP; `rlimit` caps on address space (256 MiB) and CPU time. The Lua state opens only
-  `base` (without `dofile`, `loadfile`, `require`), `string`, `table` and `math`; no `io`, `os`, `package`
-  or `debug`. `load` takes text only.
-- **Break and time:** a count hook every 10 000 instructions checks a Break flag and the event's time budget.
-  When the child does not answer within 200 ms, the app kills it. Break therefore acts at once.
-- **Messages:** the app sends Start (source, API level, page size, font metrics), events (`paint`, `timer`,
-  keys, mouse, `resize`, `varChange`) and variable values. The child sends draw lists, variable requests,
-  timer start and stop, invalidate, console lines and errors with the line number.
-- **Drawing:** `on.paint(gc)` records `gc` calls in the child; the app replays them with cairo, as
-  `nspire-python`'s `canvas.rs` does. String widths come from the metrics sent at Start, so `gc:getStringWidth`
-  needs no round trip.
+  Lua sources are MIT; nothing GPL is linked. `cargo deny check bans licenses sources` passes.
+- **Confinement:** the `nspire-python` sandbox, copied into `sandbox.rs`: empty environment, Landlock with no
+  file-system access beyond the system libraries and no TCP, and `rlimit` caps on address space (Lua heap
+  64 MiB plus 256 MiB), open files, processes and file writes. The Lua state opens only `base` (without
+  `dofile`, `loadfile`, `require`, `module`), `string` (without `dump`), `table` and `math`; no `io`, `os`,
+  `package` or `debug`. `load` and `loadstring` take text only.
+- **Break and time:** a count hook every 10 000 instructions ends a request after 1 s with an error. A script
+  stuck in one C call does not reach the hook, so the app kills the host when a request takes 2 s. Break is the
+  same kill, so it acts at once.
+- **Messages:** the app sends `start` (page size, source), `paint` (page size) and `ev` (handler name and
+  arguments). The host answers with drawing calls, `print`, errors with the line number, timer start and stop and
+  invalidate, then `done`.
+- **Drawing:** `on.paint(gc)` records `gc` calls in the host; the app replays them with cairo. The `gc` is a
+  table whose metatable holds the methods, so scripts can add their own, as the Stopwatch does. String widths
+  are 0.6 em a character for now.
 - **API order:** by use in the Stopwatch, the only script in the corpus (it defines `math.round` itself):
   `gc:setColorRGB`, `gc:setFont`, `gc:drawString`, `platform.window`, `var.monitor`, `gc:fillPolygon`,
   `gc:drawPolyLine`, `var.store`, `timer.getMilliSecCounter`, `gc:fillRect`, `gc:drawRect`, `var.recall`,

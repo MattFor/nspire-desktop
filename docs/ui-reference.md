@@ -2550,8 +2550,13 @@ Into, Step Over. View: Restore Editor to Defaults, Zoom ▸, Title in Document V
 this script is closed?` (title `Save Script`).
 
 **This app.** Insert Script, Edit Script, Set Script, Set Script Title, Close with its question, Focus Script and
-the Edit items Undo to Paste work. Running scripts, Debug, the tool panels, Find, Replace, Goto Line, Zoom and
-the line-number gutter are not built yet.
+the Edit items Undo to Paste work. Debug, the tool panels, Find, Replace, Goto Line, Zoom and the line-number
+gutter are not built yet.
+
+**Lua pages.** A Lua page runs its script (editor-design 7.9.1): `on.paint` draws on a white page, the timer,
+keys and clicks reach the `on.*` handlers, and an error shows in red under the page as `script:LINE: message`.
+TI's Stopwatch runs. `var.store` and `var.recall` keep values inside the script; they do not reach the
+document's variables yet.
 
 ### 12.28 Insert ▸ Widget
 
