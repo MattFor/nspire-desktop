@@ -373,7 +373,10 @@ Behaviour of the actions `[SS p.29-30]` `[str: pxconnect]`:
 - **Progress dialog**: title `Preparing to Transfer` while counting, then `Copying {0} of {1}`; body
   `Copying <file>` / `From <source> to <destination>`; a Cancel button. Cancel ends with `Operation was canceled.`
   Nspire Desktop stops between files, and inside a file once the handheld stays silent for a quarter second
-  (the driver's `Calculator::set_cancel`); a file that flows without pauses still runs to its end.
+  (the driver's `Calculator::set_cancel`). A file that flows without such pauses runs to its end and is kept
+  whole; `Operation was canceled.` then means the files after it. A receive stopped inside a file writes nothing
+  on the computer. A send stopped inside a file leaves nothing on the simulator; what a real handheld keeps was
+  not checked.
 - An OS file must be sent alone: `An operating system file must be sent independently.`
 
 ### 2.6 Lesson bundles

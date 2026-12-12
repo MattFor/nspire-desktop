@@ -1382,6 +1382,22 @@ pub fn frame_problem_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("deleted", || problems() == 1)?;
 	w.activate("undo");
 	c.wait("undone", || problems() == 2)?;
+	// A read-only document: Copy only; Cut, Paste and Delete stay off and change nothing.
+	t.apply(nspire_doc::Edit::SetSetting {
+		name: "readOnlyMode".into(),
+		value: "1".into(),
+	});
+	c.wait("read-only", || t.is_read_only() && !w.action_enabled("delete-problem"))?;
+	check(
+		w.action_enabled("copy-problem") && !w.action_enabled("cut-problem") && !w.action_enabled("paste-page"),
+		|| "read-only: Copy only".into(),
+	)?;
+	t.delete_problem();
+	if let Some(clip) = t.copy_problem() {
+		t.paste_problem(clip);
+	}
+	c.h.pump(200);
+	check(problems() == 2, || format!("{} problems", problems()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -1464,18 +1480,57 @@ pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 	}
 	let big: Vec<u8> = (0..96 * 1024u32).map(|i| (i * 7 % 251) as u8).collect();
 	std::fs::write(c.docs.join("frame-big.tns"), &big).map_err(|e| e.to_string())?;
+	let sim = c.sim();
+	sim.add_file("/School/frame-big-hh.tns", &big)
+		.map_err(|e| format!("add_file: {e}"))?;
 	c.go(&w.handheld, c.handheld_at("/School"))?;
 	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
-	c.select(&w.computer, &["frame-big.tns"])?;
+	// Send: a slow handheld whose every acknowledgement comes 0.6 s late. The simulator keeps no part of it.
+	let sent = stop_inside(
+		c,
+		&w.computer,
+		"frame-big.tns",
+		Side::Handheld,
+		nspire_sim::Fault::DelayAcks {
+			delay: Duration::from_millis(600),
+			count: 1_000_000,
+		},
+	);
+	let kept = sim.file("/School/frame-big.tns").map(|d| d.len());
+	// Receive: a slow handheld whose file replies come 0.6 s late. Nothing is written on the computer.
+	let received = sent.and_then(|()| {
+		stop_inside(
+			c,
+			&w.handheld,
+			"frame-big-hh.tns",
+			Side::Computer,
+			nspire_sim::Fault::SlowReplies {
+				service: 0x4060,
+				delay: Duration::from_millis(600),
+				count: 1_000_000,
+			},
+		)
+	});
+	let local = c.docs.join("frame-big-hh.tns").exists();
+	let _ = std::fs::remove_file(c.docs.join("frame-big.tns"));
+	let _ = std::fs::remove_file(c.docs.join("frame-big-hh.tns"));
+	received?;
+	check(kept.is_none(), || {
+		format!("the handheld kept {kept:?} bytes of a stopped send")
+	})?;
+	check(!local, || "a stopped receive left a file on the computer".into())
+}
+
+/// Copy `name` from `from` to the other side under `fault`, press Cancel once the file is under way, and check
+/// that the transfer ends within 3 s with TI's message.
+fn stop_inside(c: &Ctx, from: &Pane, name: &str, to: Side, fault: nspire_sim::Fault) -> Result<(), String> {
+	let w = &c.w;
+	c.select(from, &[name])?;
 	w.activate("copy");
-	// A slow handheld: every acknowledgement comes 0.6 s late, so the file takes minutes.
 	let sim = c.sim();
 	sim.set_real_time(true);
-	sim.inject(nspire_sim::Fault::DelayAcks {
-		delay: Duration::from_millis(600),
-		count: 1_000_000,
-	});
-	w.set_active(Side::Handheld);
+	sim.inject(fault);
+	w.set_active(to);
 	w.activate("paste");
 	let started = || {
 		c.h.window("Copying 1 of 1")
@@ -1497,11 +1552,5 @@ pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 	});
 	sim.clear_faults();
 	sim.set_real_time(false);
-	let kept = sim.file("/School/frame-big.tns").map(|d| d.len());
-	eprintln!(
-		"frame_cancel_inside_file: the handheld kept {kept:?} of {} bytes",
-		big.len()
-	);
-	let _ = std::fs::remove_file(c.docs.join("frame-big.tns"));
-	r
+	r.map_err(|e| format!("{name}: {e}"))
 }

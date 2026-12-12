@@ -867,7 +867,14 @@ fn copied_problems_paste_with_pages_variables_and_attachments() {
 	let clip = doc.copy_problem(0).unwrap();
 	assert!(doc.copy_problem(1).is_err());
 	// Into another document: pages, variables, name and program come along; one undo step takes it all back.
+	// Its own problem keeps its variable of the same name: each problem has its own.
 	let mut other = Document::new(NewApp::Notes);
+	other
+		.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new("a", VarKind::Number, "7"),
+		})
+		.unwrap();
 	let empty = other.save().unwrap();
 	assert!(
 		other
@@ -889,6 +896,10 @@ fn copied_problems_paste_with_pages_variables_and_attachments() {
 	let p = back.problem(1).unwrap();
 	assert_eq!((p.page_count(), p.name()), (2, "first".to_owned()));
 	assert_eq!(p.variable("a").map(|v| v.value), Some("5".into()));
+	assert_eq!(
+		back.problem(0).unwrap().variable("a").map(|v| v.value),
+		Some("7".into())
+	);
 	assert_eq!(back.file("prog.py").unwrap().data, b"1\n");
 	other.undo().unwrap();
 	assert_eq!(other.save().unwrap(), empty);
@@ -904,6 +915,23 @@ fn copied_problems_paste_with_pages_variables_and_attachments() {
 	assert_ne!(widget(&doc, 0), widget(&doc, 1));
 	assert_eq!(widget(&doc, 0).len(), widget(&doc, 1).len());
 	assert_eq!(reopen(&doc).problem_count(), 2);
+	// A document keeps its last problem; a read-only one takes no paste.
+	doc.apply(Edit::DeleteProblem { problem: 1 }).unwrap();
+	assert!(doc.apply(Edit::DeleteProblem { problem: 0 }).is_err());
+	let clip = doc.copy_problem(0).unwrap();
+	doc.apply(Edit::SetSetting {
+		name: "readOnlyMode".into(),
+		value: "1".into(),
+	})
+	.unwrap();
+	let mut locked = Document::open(&doc.save().unwrap()).unwrap();
+	assert!(locked.read_only());
+	assert!(
+		locked.copy_problem(0).is_ok(),
+		"copying from a read-only document works"
+	);
+	assert!(locked.apply(Edit::PasteProblem { at: 1, problem: clip }).is_err());
+	assert!(locked.apply(Edit::DeleteProblem { problem: 0 }).is_err());
 }
 
 #[test]
