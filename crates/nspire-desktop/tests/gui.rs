@@ -4047,6 +4047,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_program", program::editor_program),
 		("editor_program_library", program::editor_program_library),
 		("editor_program_keys", program::editor_program_keys),
+		("editor_program_actions", program::editor_program_actions),
 		("qa_ti_characters", qa::ti_characters),
 		("utilities_math_templates", utilities::utilities_math_templates),
 		("utilities_catalog", utilities::utilities_catalog),

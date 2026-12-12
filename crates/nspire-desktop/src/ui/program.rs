@@ -284,7 +284,7 @@ pub async fn new_program(tab: super::editor::DocTab) {
 		.build();
 	let name = gtk::Entry::builder().hexpand(true).activates_default(true).build();
 	let kind = gtk::DropDown::from_strings(&["Program", "Function"]);
-	let access = gtk::DropDown::from_strings(&["None", "LibPriv", "LibPub (Show in Catalog)"]);
+	let access = gtk::DropDown::from_strings(&ACCESS);
 	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(8).build();
 	for (i, (label, widget)) in [
 		("Name:", name.upcast_ref::<gtk::Widget>()),
@@ -357,11 +357,7 @@ pub async fn new_program(tab: super::editor::DocTab) {
 	}
 	let kind = if kind == 1 { BlockKind::Func } else { BlockKind::Prgm };
 	tab.insert_app(nspire_doc::NewApp::Program { name, kind });
-	let access = match access {
-		1 => Some(LibraryAccess::Private),
-		2 => Some(LibraryAccess::Public),
-		_ => None,
-	};
+	let access = access_of(access);
 	// TI stores the new, empty program at once (one empty body line); its header then shows no `*`.
 	let pane = tab.active_pane();
 	let edits = [
@@ -374,6 +370,127 @@ pub async fn new_program(tab: super::editor::DocTab) {
 	];
 	let edits = edits.into_iter().map(|edit| Edit::Program { pane, edit }).collect();
 	tab.transaction("New Program", edits, None, false);
+}
+
+/// TI's Library Access choices, in the order of its drop-down.
+const ACCESS: [&str; 3] = ["None", "LibPriv", "LibPub (Show in Catalog)"];
+
+fn access_index(a: Option<LibraryAccess>) -> u32 {
+	match a {
+		None => 0,
+		Some(LibraryAccess::Private) => 1,
+		Some(LibraryAccess::Public) => 2,
+	}
+}
+
+fn access_of(i: u32) -> Option<LibraryAccess> {
+	match i {
+		1 => Some(LibraryAccess::Private),
+		2 => Some(LibraryAccess::Public),
+		_ => None,
+	}
+}
+
+/// TI's message for a name it refuses in Rename (`pged` 306).
+const INVALID_NAME: &str = "Invalid name.\n\nMake sure that the name:\n◆  does not begin with a digit\n◆  does not \
+	contain spaces or special characters\n◆  does not use underscore or period in invalid manner\n◆  does not exceed \
+	the maximum length\n◆  is not a reserved name or a system variable \n\nSee the Calculator section in the \
+	documentation for more details.";
+
+/// Find ignores case, as TI-Basic names do **[inferred]**.
+const SEARCH: gtk::TextSearchFlags = gtk::TextSearchFlags::CASE_INSENSITIVE.union(gtk::TextSearchFlags::TEXT_ONLY);
+
+/// The Actions menu items that ask in a dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+	/// Find (Ctrl+F).
+	Find,
+	/// Find and Replace (Ctrl+H).
+	Replace,
+	/// Go to Line (Ctrl+G).
+	Line,
+	/// Change Library Access.
+	Access,
+	/// Rename.
+	Rename,
+}
+
+/// A Program Editor dialog: a label and entry per field (the first `fixed` read-only), a `Library Access:` choice
+/// when `access` is given, then `buttons` and `Cancel`. Resolves to the button clicked, the fields' texts and the
+/// choice; `None` for Cancel or Esc.
+async fn form(
+	parent: &gtk::Window,
+	title: &str,
+	fields: &[(&str, &str)],
+	fixed: usize,
+	access: Option<u32>,
+	buttons: &[&str],
+) -> Option<(usize, Vec<String>, u32)> {
+	let (tx, rx) = async_channel::bounded(1);
+	let dlg = gtk::Window::builder()
+		.title(title)
+		.transient_for(parent)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(8).build();
+	let label = |text: &str| gtk::Label::builder().label(text).xalign(0.0).build();
+	let mut entries = Vec::new();
+	for (row, (name, text)) in (0..).zip(fields) {
+		let e = gtk::Entry::builder()
+			.text(*text)
+			.hexpand(true)
+			.activates_default(true)
+			.editable(entries.len() >= fixed)
+			.can_focus(entries.len() >= fixed)
+			.build();
+		grid.attach(&label(name), 0, row, 1, 1);
+		grid.attach(&e, 1, row, 1, 1);
+		entries.push(e);
+	}
+	let choice = access.map(|a| {
+		let d = gtk::DropDown::from_strings(&ACCESS);
+		d.set_selected(a);
+		let row = i32::try_from(fields.len()).unwrap_or(0);
+		grid.attach(&label("Library Access:"), 0, row, 1, 1);
+		grid.attach(&d, 1, row, 1, 1);
+		d
+	});
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	for (i, text) in buttons.iter().chain(&["Cancel"]).enumerate() {
+		let b = gtk::Button::with_label(text);
+		let (tx, entries, choice) = (tx.clone(), entries.clone(), choice.clone());
+		let cancel = i == buttons.len();
+		b.connect_clicked(move |b| {
+			let texts = entries.iter().map(|e| e.text().to_string()).collect();
+			let picked = choice.as_ref().map_or(0, gtk::DropDown::selected);
+			let _ = tx.try_send((!cancel).then_some((i, texts, picked)));
+			super::dialogs::close_window(b);
+		});
+		if i == 0 {
+			dlg.set_default_widget(Some(&b));
+		}
+		bar.append(&b);
+	}
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&grid);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.connect_close_request(move |_| {
+		let _ = tx.try_send(None);
+		glib::Propagation::Proceed
+	});
+	super::dialogs::add_escape(&dlg);
+	dlg.present();
+	if let Some(e) = entries.get(fixed) {
+		e.grab_focus();
+	}
+	rx.recv().await.ok().flatten()
 }
 
 /// Words TI's editor shows in blue: the block, control and I/O statements.
@@ -634,6 +751,9 @@ impl ProgramView {
 			Key::b | Key::B if ctrl => _ = self.check(true),
 			Key::r | Key::R if ctrl => self.run(),
 			Key::t | Key::T if ctrl => self.toggle_comment(),
+			Key::f | Key::F if ctrl => self.ask(Ask::Find),
+			Key::h | Key::H if ctrl => self.ask(Ask::Replace),
+			Key::g | Key::G if ctrl => self.ask(Ask::Line),
 			Key::Return | Key::KP_Enter if !ctrl && self.view.has_focus() && self.view.is_editable() => self.new_line(),
 			_ => return glib::Propagation::Proceed,
 		}
@@ -957,6 +1077,208 @@ impl ProgramView {
 			c.entry.grab_focus();
 		}
 	}
+
+	/// messages (`pged` 25–52, 301–307), not their layout.
+	pub fn ask(&self, what: Ask) {
+		let v = self.clone();
+		glib::spawn_future_local(async move {
+			let Some(win) = v
+				.tab
+				.upgrade()
+				.and_then(|t| t.window())
+				.map(|w| w.win.clone().upcast::<gtk::Window>())
+			else {
+				return;
+			};
+			match what {
+				Ask::Find | Ask::Replace => v.find_dialog(&win, what == Ask::Replace).await,
+				Ask::Line => v.line_dialog(&win).await,
+				Ask::Access => v.access_dialog(&win).await,
+				Ask::Rename => v.rename_dialog(&win).await,
+			}
+			v.view.grab_focus();
+		});
+	}
+
+	/// Find and Replace: from the caret on, then from the top; the search ignores case, as TI-Basic names do.
+	async fn find_dialog(&self, win: &gtk::Window, replace: bool) {
+		let b = &self.buffer;
+		if replace && !self.view.is_editable() {
+			return;
+		}
+		let selected = b
+			.selection_bounds()
+			.map(|(s, e)| b.text(&s, &e, false).to_string())
+			.unwrap_or_default();
+		let fields = [("Find:", selected.as_str()), ("Replace:", "")];
+		let (title, fields, buttons): (&str, &[(&str, &str)], &[&str]) = if replace {
+			("Find and Replace", &fields, &["Replace", "Replace All"])
+		} else {
+			("Find", &fields[..1], &["OK"])
+		};
+		let Some((button, texts, _)) = form(win, title, fields, 0, None, buttons).await else {
+			return;
+		};
+		let what = texts.first().map_or("", String::as_str);
+		let with = replace.then(|| texts.get(1).map_or("", String::as_str));
+		if what.is_empty() {
+			super::dialogs::ask(win, "Input Error", "Input Error. \"Find\" field is empty.", &["OK"], 0).await;
+			return;
+		}
+		let found = match with {
+			Some(with) if button == 1 => self.replace_all(what, with),
+			_ => self.find_next(what, with),
+		};
+		if !found {
+			super::dialogs::ask(win, "Error", "The text was not found", &["OK"], 0).await;
+		}
+	}
+
+	/// Selects the next `what` from the caret, else from the top; with `with`, puts it in that place first (from the
+	/// selection's start, so the text Find selected is the one replaced).
+	fn find_next(&self, what: &str, with: Option<&str>) -> bool {
+		let b = &self.buffer;
+		let from = match (b.selection_bounds(), with) {
+			(Some((s, _)), Some(_)) => s,
+			(Some((_, e)), None) => e,
+			(None, _) => b.iter_at_mark(&b.get_insert()),
+		};
+		let Some((mut s, mut e)) = from
+			.forward_search(what, SEARCH, None)
+			.or_else(|| b.start_iter().forward_search(what, SEARCH, None))
+		else {
+			return false;
+		};
+		if let Some(with) = with {
+			let at = s.offset();
+			b.begin_user_action();
+			b.delete(&mut s, &mut e);
+			b.insert(&mut s, with);
+			b.end_user_action();
+			(s, e) = (b.iter_at_offset(at), s);
+		}
+		b.select_range(&s, &e);
+		self.view.scroll_to_iter(&mut s, 0.1, false, 0.0, 0.0);
+		true
+	}
+
+	/// Replace All; `false` when `what` is nowhere.
+	fn replace_all(&self, what: &str, with: &str) -> bool {
+		let b = &self.buffer;
+		let mut from = b.start_iter();
+		let mut any = false;
+		b.begin_user_action();
+		while let Some((mut s, mut e)) = from.forward_search(what, SEARCH, None) {
+			b.delete(&mut s, &mut e);
+			b.insert(&mut s, with);
+			// Go on after the new text: it is never searched again.
+			from = s;
+			any = true;
+		}
+		b.end_user_action();
+		any
+	}
+
+	/// Go to Line: the caret to the start of a body line; past the end, the last line. Other text goes nowhere.
+	async fn line_dialog(&self, win: &gtk::Window) {
+		let Some((_, texts, _)) = form(win, "Go to Line", &[("Line Number:", "")], 0, None, &["OK"]).await else {
+			return;
+		};
+		let Some(n) = texts
+			.first()
+			.and_then(|t| t.trim().parse::<i32>().ok())
+			.filter(|n| *n >= 1)
+		else {
+			return;
+		};
+		if let Some(it) = self.buffer.iter_at_line((n - 1).min(self.buffer.line_count() - 1)) {
+			self.buffer.place_cursor(&it);
+			self.view
+				.scroll_to_mark(&self.buffer.get_insert(), 0.1, false, 0.0, 0.0);
+		}
+	}
+
+	/// The program as the document holds it, and its tab; `None` in a read-only document.
+	fn stored(&self) -> Option<(DocTab, Program)> {
+		let tab = self.tab.upgrade().filter(|t| !t.is_read_only())?;
+		self.flush();
+		let p = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(App::Program(p)) => p,
+			_ => return None,
+		};
+		Some((tab, p))
+	}
+
+	/// Change Library Access: the program then has changes to store, as after an edit.
+	async fn access_dialog(&self, win: &gtk::Window) {
+		let Some((tab, p)) = self.stored() else { return };
+		let Some((_, _, picked)) = form(
+			win,
+			"Change Library Access",
+			&[],
+			0,
+			Some(access_index(p.access)),
+			&["OK"],
+		)
+		.await
+		else {
+			return;
+		};
+		if access_of(picked) != p.access {
+			let edit = Edit::Program {
+				pane: self.pane,
+				edit: ProgramEdit::SetAccess(access_of(picked)),
+			};
+			tab.apply_from(edit, Some(self.pane));
+			self.refresh_header();
+		}
+	}
+
+	/// Rename: the program's variable takes the new name; the editor's text is stored under it.
+	async fn rename_dialog(&self, win: &gtk::Window) {
+		let Some((tab, p)) = self.stored() else { return };
+		let fields = [("Name:", p.name.as_str()), ("Rename As:", "")];
+		let Some((_, texts, picked)) = form(win, "Rename", &fields, 1, Some(access_index(p.access)), &["OK"]).await
+		else {
+			return;
+		};
+		let name = texts.get(1).map_or("", |t| t.trim());
+		let problem = self.pane.problem;
+		let taken = |n: &str| {
+			tab.doc
+				.borrow()
+				.problem(problem)
+				.is_ok_and(|pr| pr.variable(n).is_some())
+		};
+		let refusal = if name.is_empty() {
+			Some("\"Rename As\" field is empty")
+		} else if !nspire_doc::sym::valid_name(name) {
+			Some(INVALID_NAME)
+		} else if !nspire_doc::sym::same_name(name, &p.name) && taken(name) {
+			Some("Renamed as name already in use.")
+		} else {
+			None
+		};
+		if let Some(message) = refusal {
+			super::dialogs::ask(win, "Input Error", message, &["OK"], 0).await;
+			return;
+		}
+		let program = |edit| Edit::Program { pane: self.pane, edit };
+		let mut edits = vec![
+			program(ProgramEdit::Rename(name.to_owned())),
+			program(ProgramEdit::SetAccess(access_of(picked))),
+		];
+		if taken(&p.name) {
+			edits.push(program(ProgramEdit::Store));
+			if !nspire_doc::sym::same_name(name, &p.name) {
+				edits.push(Edit::DeleteVariable {
+					problem,
+					name: p.name.clone(),
+				});
+			}
+		}
+		tab.transaction("Rename", edits, None, false);
+	}
 }
 
 /// The header above the editor: the name, and `*` while the editor holds changes not stored.
@@ -972,7 +1294,7 @@ macro_rules! mode {
 }
 
 /// The Program Editor's menu, in TI's order (phoenix menu tree, `_study/program/menu-program-editor.tsv`). Hub and
-/// Draw keep their keys but are off: the editor does not run their commands.
+/// Draw keep their keys but are off: the Hub is left out (ui-reference 13.3), Draw commands do not run yet.
 pub const MENU: &[Item] = &[
 	Sub(
 		"Actions",
@@ -983,13 +1305,13 @@ pub const MENU: &[Item] = &[
 			Off("View..."),
 			Separator,
 			Off("Create Copy..."),
-			Off("Rename..."),
-			Off("Change Library Access..."),
+			Action("Rename...", "program-rename"),
+			Action("Change Library Access...", "program-access"),
 			Separator,
 			Action("Comment/Uncomment (Ctrl+T)", "program-comment"),
-			Off("Find... (Ctrl+F)"),
-			Off("Find and Replace... (Ctrl+H)"),
-			Off("Go to Line... (Ctrl+G)"),
+			Action("Find... (Ctrl+F)", "program-find"),
+			Action("Find and Replace... (Ctrl+H)", "program-replace"),
+			Action("Go to Line... (Ctrl+G)", "program-line"),
 			Separator,
 			Off("Go Back"),
 			Separator,

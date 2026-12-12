@@ -2432,6 +2432,15 @@ alone reads `No syntax errors found`. An error opens a dialog with TI's message 
 gives `If ▮ Then`, an empty line, `Else`, an empty line, `EndIf`; `For...EndFor` gives `For ▮,,`, an empty line,
 `EndFor`; `Try...Else...EndTry` gives `Try`, `▮`, `Else`, an empty line, `EndTry`. The app has Hub and Draw off.
 
+**Actions [TI strings; layout inferred].** `Find...` (Ctrl+F) asks `Find:` and selects the next match after the
+caret, then from the top; the app ignores case. An empty field gives `Input Error. "Find" field is empty.`, no
+match `The text was not found`. `Find and Replace...` (Ctrl+H) adds `Replace:` and the buttons `Replace` (the
+selected match, else the next) and `Replace All`. `Go to Line...` (Ctrl+G) asks `Line Number:` and puts the caret at
+the start of that body line. `Change Library Access...` offers `None`, `LibPriv`, `LibPub (Show in Catalog)`; the
+program then has changes to store. `Rename...` shows `Name:`, asks `Rename As:` and `Library Access:`, then stores
+the program under the new name and deletes the old variable. Its refusals: `"Rename As" field is empty`, TI's
+`Invalid name.` text, `Renamed as name already in use.`. Open, Import, View, Create Copy, Go Back and Close are off.
+
 **Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of
 its own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or
 `Text` (`hi`) stands left-aligned on its own line under the entry, saved with `sp:left` 1 (session S3); an entry

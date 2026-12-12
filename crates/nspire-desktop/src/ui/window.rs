@@ -1107,6 +1107,11 @@ impl Window {
 			("program-check", |v| _ = v.check(false)),
 			("program-run", |v| v.run()),
 			("program-comment", |v| v.toggle_comment()),
+			("program-find", |v| v.ask(super::program::Ask::Find)),
+			("program-replace", |v| v.ask(super::program::Ask::Replace)),
+			("program-line", |v| v.ask(super::program::Ask::Line)),
+			("program-access", |v| v.ask(super::program::Ask::Access)),
+			("program-rename", |v| v.ask(super::program::Ask::Rename)),
 		] {
 			self.add_doc_action(name, move |_, t| {
 				if let Some(v) = t.program_view().0 {
@@ -2853,6 +2858,11 @@ impl Window {
 			("program-check", editable && is(nspire_doc::AppKind::ProgramEditor)),
 			("program-run", editable && is(nspire_doc::AppKind::ProgramEditor)),
 			("program-comment", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-find", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-replace", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-line", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-access", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-rename", editable && is(nspire_doc::AppKind::ProgramEditor)),
 			("program-menu", editable && is(nspire_doc::AppKind::ProgramEditor)),
 			("python-run", editable && is(nspire_doc::AppKind::PythonEditor)),
 			("python-reinit", editable && is(nspire_doc::AppKind::PythonShell)),

@@ -263,6 +263,126 @@ pub fn editor_program_keys(c: &Ctx) -> Result<(), String> {
 	close_unsaved(c)
 }
 
+/// Actions ▸ Find, Find and Replace, Go to Line, Change Library Access and Rename in the Program Editor.
+pub fn editor_program_actions(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	w.activate("insert-program");
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("acts");
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("Program Editor", || t.program_view().0.is_some())?;
+	let v = t.program_view().0.ok_or("program")?;
+	let b = v.buffer();
+	b.set_text("Disp 1\nDISP 2\nLocal a\nDisp 3");
+	b.place_cursor(&b.start_iter());
+	let selected = |b: &gtk::TextBuffer| {
+		b.selection_bounds()
+			.map(|(s, e)| (s.line(), s.line_offset(), b.text(&s, &e, false).to_string()))
+	};
+	let ok = |dlg: &gtk::Window, label: &str| -> Result<(), String> {
+		common::find_button(dlg.upcast_ref(), label)
+			.ok_or(label.to_owned())?
+			.emit_clicked();
+		Ok(())
+	};
+	// Find goes on from the caret and ignores case.
+	w.activate("program-find");
+	let (dlg, text) = c.h.dialog("Find", 10)?;
+	check(text.contains("Find:"), || text.clone())?;
+	find_entry(dlg.upcast_ref()).ok_or("find entry")?.set_text("disp");
+	c.h.shot("68-program-find.png")?;
+	ok(&dlg, "OK")?;
+	c.wait("first match", || selected(&b) == Some((0, 0, "Disp".into())))?;
+	w.activate("program-find");
+	let (dlg, _) = c.h.dialog("Find", 10)?;
+	ok(&dlg, "OK")?;
+	c.wait("second match", || selected(&b) == Some((1, 0, "DISP".into())))?;
+	w.activate("program-find");
+	let (dlg, _) = c.h.dialog("Find", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("find entry")?.set_text("nowhere");
+	ok(&dlg, "OK")?;
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("The text was not found"), || text.clone())?;
+	// Replace puts the new text over the match Find selected; Replace All in every place.
+	w.activate("program-replace");
+	let (dlg, text) = c.h.dialog("Find and Replace", 10)?;
+	check(text.contains("Replace:"), || text.clone())?;
+	let fields = entries(dlg.upcast_ref());
+	fields.get(1).ok_or("replace entry")?.set_text("Text");
+	ok(&dlg, "Replace")?;
+	c.wait("replaced once", || {
+		v.body() == ["Disp 1", "Text 2", "Local a", "Disp 3"]
+	})?;
+	w.activate("program-replace");
+	let (dlg, _) = c.h.dialog("Find and Replace", 10)?;
+	let fields = entries(dlg.upcast_ref());
+	fields.first().ok_or("find entry")?.set_text("disp");
+	fields.get(1).ok_or("replace entry")?.set_text("Text");
+	ok(&dlg, "Replace All")?;
+	c.wait("replaced", || v.body() == ["Text 1", "Text 2", "Local a", "Text 3"])?;
+	// Go to Line puts the caret at the start of the line.
+	w.activate("program-line");
+	let (dlg, text) = c.h.dialog("Go to Line", 10)?;
+	check(text.contains("Line Number:"), || text.clone())?;
+	find_entry(dlg.upcast_ref()).ok_or("line entry")?.set_text("3");
+	ok(&dlg, "OK")?;
+	c.wait("line 3", || b.iter_at_mark(&b.get_insert()).line() == 2)?;
+	// The shortcut, with a real key.
+	v.view.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+g"])?;
+	let (dlg, _) = c.h.dialog("Go to Line", 10)?;
+	ok(&dlg, "Cancel")?;
+	// Change Library Access marks the program to store again.
+	let program = || match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Program(p)) => Some(p),
+		_ => None,
+	};
+	w.activate("program-access");
+	let (dlg, _) = c.h.dialog("Change Library Access", 10)?;
+	find_dropdown(dlg.upcast_ref()).ok_or("access")?.set_selected(2);
+	ok(&dlg, "OK")?;
+	c.wait("LibPub", || {
+		program().is_some_and(|p| p.access == Some(nspire_math::LibraryAccess::Public) && p.dirty)
+	})?;
+	// Rename stores the program under the new name and drops the old variable.
+	w.activate("program-rename");
+	let (dlg, text) = c.h.dialog("Rename", 10)?;
+	check(text.contains("Rename As:"), || text.clone())?;
+	ok(&dlg, "OK")?;
+	let text = c.h.answer("Input Error", "OK")?;
+	check(text.contains("\"Rename As\" field is empty"), || text.clone())?;
+	w.activate("program-rename");
+	let (dlg, _) = c.h.dialog("Rename", 10)?;
+	entries(dlg.upcast_ref())
+		.get(1)
+		.ok_or("rename entry")?
+		.set_text("acts2");
+	c.h.shot("69-program-rename.png")?;
+	ok(&dlg, "OK")?;
+	let vars = |n: &str| t.doc.borrow().problem(0).is_ok_and(|p| p.variable(n).is_some());
+	c.wait("renamed", || vars("acts2") && !vars("acts"))?;
+	check(program().is_some_and(|p| p.name == "acts2" && !p.dirty), || {
+		"renamed program".into()
+	})?;
+	close_unsaved(c)
+}
+
+/// The entries of a dialog, in order.
+fn entries(w: &gtk::Widget) -> Vec<gtk::Entry> {
+	let mut out = Vec::new();
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		match ch.downcast_ref::<gtk::Entry>() {
+			Some(e) => out.push(e.clone()),
+			None => out.extend(entries(&ch)),
+		}
+		c = ch.next_sibling();
+	}
+	out
+}
+
 /// Closes the current document without saving: a dirty one left open would ask first when a later case closes
 /// the window.
 fn close_unsaved(c: &Ctx) -> Result<(), String> {
