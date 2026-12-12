@@ -5,9 +5,18 @@
 
 use crate::Value;
 
-/// Parses one `repr()` line. `None` for anything that is not a well-formed literal.
+/// The deepest nesting a line may have. User code can write any line on the channel, and each level is a
+/// recursion on the host's stack.
+const MAX_DEPTH: usize = 64;
+
+/// Parses one `repr()` line. `None` for anything that is not a well-formed literal, or nested deeper than
+/// `MAX_DEPTH`.
 pub(crate) fn parse(line: &str) -> Option<Value> {
-	let mut p = Parser { s: line, i: 0 };
+	let mut p = Parser {
+		s: line,
+		i: 0,
+		depth: 0,
+	};
 	let v = p.value()?;
 	p.ws();
 	(p.i == line.len()).then_some(v)
@@ -16,6 +25,7 @@ pub(crate) fn parse(line: &str) -> Option<Value> {
 struct Parser<'a> {
 	s: &'a str,
 	i: usize,
+	depth: usize,
 }
 
 impl Parser<'_> {
@@ -54,6 +64,9 @@ impl Parser<'_> {
 	}
 
 	fn seq(&mut self, close: u8) -> Option<Value> {
+		if self.depth == MAX_DEPTH {
+			return None;
+		}
 		self.i += 1;
 		let mut items = Vec::new();
 		loop {
@@ -62,7 +75,10 @@ impl Parser<'_> {
 				self.i += 1;
 				return Some(Value::List(items));
 			}
-			items.push(self.value()?);
+			self.depth += 1;
+			let item = self.value();
+			self.depth -= 1;
+			items.push(item?);
 			self.ws();
 			match self.peek()? {
 				b',' => self.i += 1,
@@ -236,6 +252,18 @@ mod tests {
 		] {
 			assert_eq!(parse(bad), None, "{bad:?}");
 		}
+	}
+
+	#[test]
+	fn nesting_stops_at_max_depth() {
+		let nested = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+		assert!(parse(&nested(MAX_DEPTH)).is_some());
+		assert_eq!(parse(&nested(MAX_DEPTH + 1)), None);
+		assert_eq!(parse(&"(".repeat(200_000)), None);
+		assert_eq!(
+			parse(&format!("({}1{})", "[".repeat(100_000), "]".repeat(100_000))),
+			None
+		);
 	}
 
 	#[test]

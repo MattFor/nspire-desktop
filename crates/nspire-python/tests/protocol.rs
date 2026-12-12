@@ -241,3 +241,23 @@ fn a_slow_reader_holds_the_program_back() {
 	// Break may land between print(n) and n += 1.
 	assert!((printed..=printed + 1).contains(&o.output.lines().count()));
 }
+
+/// Every line from the interpreter is hostile. User code reaches `_nshost` (`import _nshost`, `import __main__`,
+/// `print.__globals__`), so a program can write any line on the protocol pipe; the host stays up. Lines longer than
+/// the heap allows are tested in `session::tests`.
+#[test]
+fn hostile_protocol_lines_leave_the_host_up() {
+	let mut h = Host::start();
+	// Nesting deeper than the host's stack (it aborted the app).
+	assert_eq!(
+		h.run("import _nshost\n_nshost.send('(' * 200000)\nprint('after')").ok(),
+		"after\n"
+	);
+	// Junk lines as long as the heap allows, many times.
+	let o = h.run("import _nshost\nfor i in range(20):\n  _nshost.send('x' * 2000000)\nprint('after')");
+	assert_eq!(o.ok(), "after\n");
+	// A request for image number -2**63 (the host computed n - 1).
+	let o = h.run("import _nshost\n_nshost.send(repr(('c', 1, 'image', -2**63)))\nprint('after')");
+	assert_eq!(o.ok(), "after\n");
+	assert_eq!(h.run("print('still')").ok(), "still\n");
+}

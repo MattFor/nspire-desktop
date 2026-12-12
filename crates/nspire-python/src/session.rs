@@ -20,6 +20,11 @@ const MAX_QUEUED_KEYS: usize = 64;
 /// Bounded queues: an app that reads slower than a program prints holds the program back (the pipes fill up)
 /// instead of buffering without limit.
 const QUEUE: usize = 64;
+/// The longest line the interpreter can mean: its heap is 4 MiB. User code can write any bytes on the channel, so
+/// a longer line is dropped unread instead of held.
+const MAX_LINE: u64 = 8 << 20;
+/// What a crash report keeps of the lines that were no message.
+const MAX_DIAGNOSTIC: usize = 64 << 10;
 const BOOTSTRAP: &str = "import _nshost\nexec(compile(eval(_nshost.recv()),'<boot>','exec'))";
 
 /// Python modules bundled with the runner, served to `import` by name.
@@ -476,17 +481,39 @@ fn read_lines(pipe: impl Read + Send + 'static, tx: SyncSender<Msg>) {
 	std::thread::spawn(move || {
 		let mut reader = BufReader::new(pipe);
 		let mut buf = Vec::new();
-		while matches!(reader.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
-			if buf.last() == Some(&b'\n') {
+		let mut read = |buf: &mut Vec<u8>| {
+			buf.clear();
+			matches!(reader.by_ref().take(MAX_LINE).read_until(b'\n', buf), Ok(n) if n > 0)
+		};
+		while read(&mut buf) {
+			let line = if buf.last() == Some(&b'\n') {
 				buf.pop();
-			}
-			if tx.send(Msg::Line(String::from_utf8_lossy(&buf).into_owned())).is_err() {
+				String::from_utf8_lossy(&buf).into_owned()
+			} else if buf.len() as u64 == MAX_LINE {
+				while read(&mut buf) && buf.last() != Some(&b'\n') {}
+				format!("(a line over {MAX_LINE} bytes was dropped)")
+			} else {
+				String::from_utf8_lossy(&buf).into_owned()
+			};
+			if tx.send(Msg::Line(line)).is_err() {
 				return;
 			}
-			buf.clear();
 		}
 		let _ = tx.send(Msg::Closed);
 	});
+}
+
+/// Keeps `line` for a crash report, up to `MAX_DIAGNOSTIC` bytes in all.
+fn note(diagnostic: &mut String, line: &str) {
+	let room = MAX_DIAGNOSTIC.saturating_sub(diagnostic.len());
+	let mut end = line.len().min(room);
+	while !line.is_char_boundary(end) {
+		end -= 1;
+	}
+	if end > 0 {
+		diagnostic.push_str(&line[..end]);
+		diagnostic.push('\n');
+	}
 }
 
 fn read_raw(mut pipe: impl Read + Send + 'static, tx: SyncSender<Msg>) {
@@ -509,10 +536,7 @@ fn wait_ready(rx: &Receiver<Msg>, diagnostic: &mut String) -> bool {
 	loop {
 		match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
 			Ok(Msg::Line(l)) if l == "('ready',)" => return true,
-			Ok(Msg::Line(l) | Msg::Raw(l)) => {
-				diagnostic.push_str(&l);
-				diagnostic.push('\n');
-			}
+			Ok(Msg::Line(l) | Msg::Raw(l)) => note(diagnostic, &l),
 			Ok(Msg::Closed) => {}
 			Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return false,
 		}
@@ -552,10 +576,7 @@ impl Pump {
 				Msg::Raw(text) => self.emit(Event::Output(text)),
 				Msg::Line(line) => match protocol::parse(&line) {
 					Some(Value::List(items)) => self.dispatch(items),
-					_ => {
-						self.diagnostic.push_str(&line);
-						self.diagnostic.push('\n');
-					}
+					_ => note(&mut self.diagnostic, &line),
 				},
 			}
 		}
@@ -632,7 +653,10 @@ impl Pump {
 			}
 			"image" => {
 				let image = match args.first() {
-					Some(Value::Int(n)) => usize::try_from(*n - 1).ok().and_then(|i| self.config.images.get(i)),
+					Some(Value::Int(n)) => n
+						.checked_sub(1)
+						.and_then(|i| usize::try_from(i).ok())
+						.and_then(|i| self.config.images.get(i)),
 					Some(Value::Str(name)) => self.config.images.iter().find(|i| &i.name == name),
 					_ => None,
 				};
@@ -772,6 +796,32 @@ fn program_error(kind: &str, traceback: &str, file: &str) -> ProgramError {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn overlong_lines_are_dropped_and_diagnostics_bounded() {
+		let long = usize::try_from(MAX_LINE).unwrap() + 10;
+		let mut input = b"('o', 'a')\n".to_vec();
+		input.resize(input.len() + long, b'(');
+		input.extend_from_slice(b"\n('o', 'b')\ntail");
+		let (tx, rx) = mpsc::sync_channel(QUEUE);
+		read_lines(std::io::Cursor::new(input), tx);
+		let lines: Vec<String> = rx
+			.iter()
+			.map_while(|m| match m {
+				Msg::Line(l) => Some(l),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(lines.len(), 4);
+		assert_eq!(lines[0], "('o', 'a')");
+		assert!(lines[1].starts_with("(a line over") && lines[1].len() < 100);
+		assert_eq!(lines[2..], ["('o', 'b')", "tail"]);
+		let mut diagnostic = String::new();
+		for _ in 0..100 {
+			note(&mut diagnostic, &"é".repeat(1000));
+		}
+		assert!(diagnostic.len() <= MAX_DIAGNOSTIC + 1);
+	}
 
 	#[test]
 	fn traceback_drops_runner_frames_and_finds_the_program_line() {
