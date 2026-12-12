@@ -444,7 +444,16 @@ fn label_width(name: &str) -> f64 {
 pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit) -> Result<(), Error> {
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let page = read(w, ns);
-	let next = page.objects.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+	// Up to three objects at a time (a measurement, its text and its mark); TI's ids are 32 bits.
+	let next = page
+		.objects
+		.iter()
+		.map(|o| o.id)
+		.max()
+		.unwrap_or(0)
+		.checked_add(1)
+		.filter(|n| n.checked_add(2).is_some())
+		.ok_or_else(|| invalid("the page has no free object id"))?;
 	let (fig, ti) = page.figure();
 	let shapes = fig.shapes();
 	let shape_of = |id: u32| ti.iter().position(|&t| t == id).and_then(|i| shapes[i].clone());
@@ -704,4 +713,26 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 			set_text(e, ns, "y", &n(q.y + dy));
 		}
 	}
+}
+
+#[cfg(test)]
+#[test]
+fn ids_at_the_top_of_their_range_refuse_new_objects() {
+	let w = new_widget("g").expect("a new page");
+	let mut root = xml::parse(&format!("<r><s>{}</s></r>", w.to_xml()))
+		.expect("parses")
+		.root;
+	let page = root.element_mut(&[0, 0]).expect("page");
+	let ns = AppKind::Graphs.ns(page).expect("namespace");
+	let p = ns.prefix().to_owned();
+	let point = point_xml(
+		&p,
+		u32::MAX - 1,
+		&[],
+		&format!("<{p}:point_></{p}:point_>"),
+		Pt::new(1.0, 1.0),
+	);
+	append(objs_mut(page, &ns).expect("objects"), &ns, &point).expect("appends");
+	let add = GeometryEdit::AddPoint { at: [0.0, 0.0] };
+	assert!(apply(&mut root, [0, 0], &ns, add).is_err());
 }

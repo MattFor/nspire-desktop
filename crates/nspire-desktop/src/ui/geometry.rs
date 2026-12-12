@@ -74,10 +74,10 @@ impl Tool {
 	}
 }
 
-/// A drag in progress: the points that move and where they started.
+/// A drag in progress: the points that move (TI id, figure id) and where they started.
 struct Drag {
 	start: Pt,
-	points: Vec<(u32, Pt)>,
+	points: Vec<(u32, Id, Pt)>,
 	moved: bool,
 }
 
@@ -395,7 +395,8 @@ impl GeometryView {
 		let Some(page) = page.as_ref() else { return };
 		let shapes = self.figure.borrow().shapes();
 		let ti = self.ti.borrow();
-		let point_at = |id: u32| match ti.iter().position(|&t| t == id).map(|i| &shapes[i]) {
+		let index: HashMap<u32, usize> = ti.iter().enumerate().map(|(i, &t)| (t, i)).collect();
+		let point_at = |id: u32| match index.get(&id).map(|&i| &shapes[i]) {
 			Some(Some(Shape::Point(p))) => Some(*p),
 			_ => None,
 		};
@@ -652,7 +653,7 @@ impl GeometryView {
 		let points = movers
 			.into_iter()
 			.filter_map(|i| match shapes.get(i)? {
-				Some(Shape::Point(p)) => Some((ids[i], *p)),
+				Some(Shape::Point(p)) => Some((ids[i], i, *p)),
 				_ => None,
 			})
 			.collect();
@@ -670,10 +671,8 @@ impl GeometryView {
 		d.moved = true;
 		let delta = now - d.start;
 		let mut fig = self.figure.borrow_mut();
-		for (ti, p) in &d.points {
-			if let Some(i) = self.fig_id(*ti) {
-				fig.move_point(i, *p + delta);
-			}
+		for &(_, i, p) in &d.points {
+			fig.move_point(i, p + delta);
 		}
 		drop(fig);
 		drop(drag);
@@ -691,8 +690,8 @@ impl GeometryView {
 		let moves = d
 			.points
 			.iter()
-			.filter_map(|(ti, _)| match shapes.get(self.fig_id(*ti)?)? {
-				Some(Shape::Point(p)) => Some((*ti, [p.x, p.y])),
+			.filter_map(|&(ti, i, _)| match shapes.get(i)? {
+				Some(Shape::Point(p)) => Some((ti, [p.x, p.y])),
 				_ => None,
 			})
 			.collect();

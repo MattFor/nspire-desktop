@@ -313,11 +313,16 @@ impl Figure {
 
 	/// The free points an object rests on, itself included when it is one: what moves when it is dragged.
 	pub fn free_points(&self, id: Id) -> Vec<Id> {
+		let mut seen = vec![false; self.objects.len()];
 		let mut out = Vec::new();
 		let mut todo = vec![id];
 		while let Some(i) = todo.pop() {
+			// Each object once: a figure can reach one point along many paths.
+			if seen.get_mut(i).is_none_or(|s| std::mem::replace(s, true)) {
+				continue;
+			}
 			match self.get(i) {
-				Some(Def::Point(_)) if !out.contains(&i) => out.push(i),
+				Some(Def::Point(_)) => out.push(i),
 				Some(d) => todo.extend(d.parents()),
 				None => {}
 			}

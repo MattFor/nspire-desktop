@@ -76,6 +76,19 @@ fn constructions_follow_their_parents() {
 	assert!(close(pt(&f, mid), Pt::new(0.0, 0.0)));
 }
 
+/// A figure that reaches its free points along 2^40 paths: each object is walked once.
+#[test]
+fn free_points_of_a_deep_figure_come_quickly() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0)]);
+	let mut s = f.add(Def::Segment(p[0], p[1])).unwrap();
+	for _ in 0..40 {
+		let a = f.add(Def::PointOn { on: s, t: 0.25 }).unwrap();
+		let b = f.add(Def::PointOn { on: s, t: 0.75 }).unwrap();
+		s = f.add(Def::Segment(a, b)).unwrap();
+	}
+	assert_eq!(f.free_points(s), vec![p[0], p[1]]);
+}
+
 #[test]
 fn free_points_move_and_children_follow() {
 	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0)]);
