@@ -525,8 +525,14 @@ impl Figure {
 			Shape::Segment(..) => (0..n).map(|k| k as f64 / (n - 1) as f64).collect(),
 			_ => return None,
 		};
-		*budget = budget.checked_sub(traced + 1)?;
-		let mut tmp = out.get(..=traced)?.to_vec();
+		// The copy below costs every corner before `traced`.
+		let copy = out.get(..=traced)?.iter().map(size).fold(0, usize::saturating_add);
+		let Some(left) = budget.checked_sub(copy) else {
+			*budget = 0;
+			return None;
+		};
+		*budget = left;
+		let mut tmp = out[..=traced].to_vec();
 		let mut pts = Vec::with_capacity(n);
 		for t in ts {
 			tmp[driver] = path.at(t).map(Shape::Point);

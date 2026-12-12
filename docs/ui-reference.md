@@ -2583,7 +2583,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   0° to 360°; its mark is green and ends in an arrow.
 - A result shows `Display Digits` (Float 4: four significant digits) and the unit: `8.776 cm`, `21.51 cm²`,
   `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move. The
-  text of two points' distance stays where it was put (`atta` 0, run 7).
+  text of two points' distance hangs where the click falls along them (`t`, clamped to the two points) and stays
+  where it was put when they move (`atta` 0, runs 4 and 7).
 - Point On takes the object, then the place on it: one click makes nothing. Tangent takes a circle, then the
   place: it puts a point on the circle there and a short tangent with arrows.
 - Intersection Point(s) of a line and a circle, or of two circles, makes both crossings at once; two lines or
@@ -2601,27 +2602,29 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   object (`atta` 0).
 - Actions ▸ Hide/Show: a click hides an object or shows it again (`asho` 0 or 1). While the tool is on, hidden
   objects show faint; what is built on a hidden object stays shown. This app also hides and shows texts, names
-  and measurement texts.
+  and measurement texts (this app; a click on a point takes the point before its name).
 - Actions ▸ Attributes takes a line, segment, ray, vector, circle, arc, triangle or polygon. TI steps through
   `(1/3) Line weight` (thin, medium, thick: `apth` 0 to 2) and `(2/3) Line style` (continuous, dotted: `apst` 0,
   1) with Left and Right (run 6). This app asks for both in a dialog, as Graphs does.
-- Actions ▸ Calculate takes a free text that reads as an expression (`a*2`), then a value for each variable in the
-  order the expression names them, then the place of the result. TI saves an `expression`, a `text_ref`, the
-  result (`number` `calc`) and its text (run 6). The result follows its values; it shows with Display Digits.
+- Actions ▸ Calculate takes a free text that reads as an expression (`a*2`), then a value for each variable, then
+  the place of the result. TI saves an `expression`, a `text_ref`, the result (`number` `calc`) and its text (run
+  6, one variable). The result follows its values. This app asks for the variables in the order the expression
+  names them (TI's order with two or more was not seen) and takes arithmetic and scalar functions only.
 - Construction ▸ Measurement transfer takes a value's text, then a ray. The new point lies that many units along
   the ray from its start and follows the value (`point` `meastr_r`, run 6). This app transfers onto rays only.
 - Settings ▸ Settings... opens `Graphs & Geometry Settings` (12.15). `Display Digits` lists `Auto`, `Float`,
   `Float 1` to `Float 12` and more; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8). OK
-  changes every measurement at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`, an angle in gradians `50 grad`
-  (TI stores the angle in gradians, `apre` the digits; `gg_ddig` 7 and `gg_geomang` 3 in the document). This app
-  offers Float 1 to Float 12 and Radian, Degree, Gradian only.
+  changes every measurement's digits at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`; an angle in gradians
+  shows `50 grad` (TI stores it in gradians, `apre` the digits; `gg_ddig` 7 and `gg_geomang` 3 in the document).
+  This app offers Float 1 to Float 12 and Radian, Degree, Gradian only, and converts angles already on the page to
+  the new unit (TI changed the unit on an empty page only). A rotation's typed angle stays in degrees.
 - Locus takes the point whose path it is, then the point on a circle or segment that drives it (run 3). TI saves
   40 places (`nmpt`). This app draws loci of points on circles and segments only.
 - Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the
   radius (a segment), then the centre. Line and Ray whose second click is on a point go through that point.
 - Transformations: Symmetry, Rotation and Dilation take the object, then the centre; Reflection takes the line,
-  then the object; Translation takes the object, then the vector. Points, lines, segments, rays, vectors, circles,
-  arcs, triangles and polygons have images. Rotation's angle (degrees, counter-clockwise)
+  then the object; Translation takes the object, then the vector. This app also makes images of lines, rays,
+  vectors and arcs; TI's saved forms of those were not seen. Rotation's angle (degrees, counter-clockwise)
   and Dilation's factor are typed after the clicks and end with Return; the value shows half a unit above the
   last click. A named point's image is named with a prime: `A '`.
 - With two points TI takes the second click as the object and the first as the centre, against its hint

@@ -270,7 +270,19 @@ impl Geometry {
 				}),
 				"rot_ao" | "rot_pno" => p(0)
 					.zip(p(2))
-					.zip(o.parents.get(1).and_then(|n| by_id.get(n)).and_then(|n| n.value))
+					.zip(o.parents.get(1).and_then(|n| by_id.get(n)).and_then(|n| {
+						// A measured angle is in Geometry Angle's unit; a typed one in degrees, as this app writes it.
+						let measured = matches!(
+							Measurement::of_ctor(&n.constructor),
+							Some(Measurement::Angle | Measurement::DirAngle)
+						);
+						let unit = if measured {
+							Measurement::Angle.in_unit(1.0, self.angle)
+						} else {
+							1.0
+						};
+						Some(n.value? / unit)
+					}))
 					.map(|((of, centre), v)| Def::Image {
 						of,
 						by: if o.constructor == "rot_ao" {
@@ -492,11 +504,11 @@ impl Measurement {
 		}
 	}
 
-	/// Where on the measured object a text placed at `q` is anchored: `t` and the point there. Length of two points
-	/// is anchored at the second (TI's `t` 1).
+	/// Where on the measured object a text placed at `q` is anchored: `t` and the point there.
 	fn place(self, s: &[&Shape], q: Pt) -> Option<(f64, Pt)> {
 		match s {
-			[Shape::Point(_), Shape::Point(b)] => Some((1.0, *b)),
+			// Run 4 (`t` 1, the click past B) and run 7 (`t` 0.59): the click's place along A to B.
+			[Shape::Point(a), Shape::Point(b)] => Shape::Segment(*a, *b).project(q),
 			[p @ Shape::Polygon(_)] => p
 				.edges()
 				.iter()
@@ -558,6 +570,9 @@ fn calculate(expr: &str, values: &[f64]) -> Option<(Vec<String>, Option<f64>)> {
 		return None;
 	}
 	let node = nspire_math::parse(&expr.replace('\u{2212}', "-")).ok()?;
+	if !scalar(&node) {
+		return None;
+	}
 	let env = Vars {
 		names: std::cell::RefCell::new(Vec::new()),
 		values,
@@ -573,6 +588,54 @@ fn calculate(expr: &str, values: &[f64]) -> Option<(Vec<String>, Option<f64>)> {
 	Some((env.names.into_inner(), value))
 }
 
+/// Whether Calculate evaluates `n`: numbers, names, arithmetic and scalar functions. Lists, sequences, sums,
+/// stores and user functions are refused: a foreign file must not start an evaluation that runs for minutes.
+fn scalar(n: &nspire_math::MathNode) -> bool {
+	use nspire_math::{BinaryOp, MathNode, PostfixOp};
+	const CALLS: [&str; 17] = [
+		"sin",
+		"cos",
+		"tan",
+		"sin⁻¹",
+		"cos⁻¹",
+		"tan⁻¹",
+		"sinh",
+		"cosh",
+		"tanh",
+		"ln",
+		"log",
+		"exp",
+		"abs",
+		"sqrt",
+		nspire_math::SQRT,
+		"min",
+		"max",
+	];
+	let mut stack = vec![n];
+	while let Some(n) = stack.pop() {
+		match n {
+			MathNode::Number(_) | MathNode::Symbol(_) | MathNode::Constant(_) => {}
+			MathNode::Prefix { arg, .. } => stack.push(arg),
+			// No factorial: 2000! is exact and slow.
+			MathNode::Postfix {
+				op: PostfixOp::Percent | PostfixOp::Degree | PostfixOp::Radian | PostfixOp::Gradian,
+				arg,
+			} => stack.push(arg),
+			MathNode::Binary {
+				op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow,
+				lhs,
+				rhs,
+			} => {
+				stack.push(lhs);
+				stack.push(rhs);
+			}
+			MathNode::Call { name, args } if CALLS.iter().any(|c| c.eq_ignore_ascii_case(name)) => stack.extend(args),
+			_ => return false,
+		}
+	}
+	true
+}
+
 #[cfg(test)]
 #[test]
 fn calculate_finds_the_variables_in_order() {
@@ -583,8 +646,27 @@ fn calculate_finds_the_variables_in_order() {
 		(vec!["b".to_owned(), "a".to_owned(), "c".to_owned()], Some(8.0))
 	);
 	assert_eq!(calculate("3+", &[]), None);
-	assert_eq!(calculate("\"x\"", &[]), Some((Vec::new(), None)));
+	let v = calculate("sin(a)+√(b)^2", &[0.0, 3.0]).and_then(|r| r.1);
+	assert!(v.is_some_and(|v| (v - 3.0).abs() < 1e-12), "{v:?}");
+	// Nested sequences would run for hours; a store would change a variable.
+	for refused in [
+		"seq(seq(seq(1,i,1,2500),j,1,2500),k,1,2500)",
+		"5→a",
+		"2000!",
+		"{1,2}",
+		"f(a)",
+		"\"x\"",
+	] {
+		assert_eq!(calculate(refused, &[]), None, "{refused}");
+	}
 	assert_eq!(float(19.320754716981, 4), "19.32");
+	// The work limit lets a page evaluate WORK / 1000 results: each of the longest must stay quick.
+	let long = format!("{}a", "sin(a)^2.5+".repeat(90));
+	let start = std::time::Instant::now();
+	for _ in 0..WORK / 2000 {
+		assert!(calculate(&long, &[1.0]).is_some_and(|r| r.1.is_some()));
+	}
+	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
 
 /// A measurement worked out from the figure, or a Calculate result worked out from numbers.
@@ -651,7 +733,8 @@ impl Geometry {
 				if o.value.map(|v| float(v, o.precision.unwrap_or(4))).as_deref() != shown.get(&o.id).copied() {
 					continue;
 				}
-				if !pay(&mut budget, expr.len() + vars.len()) {
+				// A parse and an evaluation each: at most a few thousand results stay live.
+				if !pay(&mut budget, 1000 + expr.len() + vars.len()) {
 					break;
 				}
 				let values: Option<Vec<f64>> = vars
@@ -2042,14 +2125,19 @@ pub(crate) fn apply(
 				.filter_map(|o| Some((*o.parents.first()?, o.id)))
 				.collect();
 			let mut new_texts = HashMap::new();
+			// Run 8: a change of Display Digits gives every number the new digits; another change keeps each its own.
+			let new_digits = digits != page.digits;
 			for o in after.objects.iter_mut().filter(|o| live.contains_key(&o.id)) {
 				let kind = live[&o.id].kind;
 				let v = o.value.unwrap_or_default();
 				// Back to degrees, then into the new unit.
 				let v = kind.map_or(v, |k| k.in_unit(v / k.in_unit(1.0, page.angle), angle));
 				o.value = Some(v);
-				o.precision = Some(digits);
-				let text = kind.map_or_else(|| float(v, digits), |k| k.text(v, &page.unit, digits, angle));
+				if new_digits {
+					o.precision = Some(digits);
+				}
+				let d = o.precision.unwrap_or(4);
+				let text = kind.map_or_else(|| float(v, d), |k| k.text(v, &page.unit, d, angle));
 				if let Some(&t) = texts.get(&o.id) {
 					new_texts.insert(t, text);
 				}
@@ -2060,7 +2148,7 @@ pub(crate) fn apply(
 				}
 			}
 			let objs = objs_mut(w, ns)?;
-			for id in live.keys() {
+			for id in live.keys().filter(|_| new_digits) {
 				if let Some(e) = object_mut(objs, ns, *id) {
 					set_text(e, ns, "apre", &digits.to_string());
 				}

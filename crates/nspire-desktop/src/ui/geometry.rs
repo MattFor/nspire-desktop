@@ -775,8 +775,11 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::HideShow {
-			// Texts and names lie over the drawing: they come first.
-			let id = self.hit_label(x, y).or_else(|| self.hit(x, y, false));
+			// A point first (its name's box starts on it), then texts and names, then the rest.
+			let point = self
+				.hit(x, y, false)
+				.filter(|&id| self.class(id).as_deref() == Some("point"));
+			let id = point.or_else(|| self.hit_label(x, y)).or_else(|| self.hit(x, y, false));
 			let page = self.page.borrow();
 			let hit = id.and_then(|id| Some((id, self.object(page.as_ref()?, id)?.shown)));
 			drop(page);
@@ -1546,11 +1549,14 @@ fn settings(tab: &DocTab, (digits, angle): (u8, u8)) {
 					})
 					.collect()
 			};
-			for (name, value) in [("gg_ddig", d + 1), ("gg_geomang", a)] {
-				edits.push(Edit::SetSetting {
-					name: name.to_owned(),
-					value: value.to_string(),
-				});
+			// Only what changed: a document's Auto or Fix digits stay when only the angle changes.
+			for (name, value, changed) in [("gg_ddig", d + 1, d != digits), ("gg_geomang", a, a != angle)] {
+				if changed {
+					edits.push(Edit::SetSetting {
+						name: name.to_owned(),
+						value: value.to_string(),
+					});
+				}
 			}
 			t.transaction("Change Settings", edits, None, false);
 		}

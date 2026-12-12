@@ -246,6 +246,48 @@ fn big_polygons_and_image_chains_come_quickly() {
 	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
 
+/// A locus pays for the corners it copies: big regular polygons before it leave room for few loci (defects row 71).
+#[test]
+fn loci_pay_for_the_polygons_before_them() {
+	let (mut f, p) = points(&[(0.0, 0.0), (1.0, 0.0)]);
+	for _ in 0..1000 {
+		f.add(Def::RegularPolygon {
+			centre: p[0],
+			vertex: p[1],
+			sides: 1000,
+			step: 1,
+		})
+		.unwrap();
+	}
+	let circle = f
+		.add(Def::CircleRadius {
+			centre: p[0],
+			radius: 2.0,
+		})
+		.unwrap();
+	let on = f.add(Def::PointOn { on: circle, t: 0.5 }).unwrap();
+	let image = f
+		.add(Def::Image {
+			of: on,
+			by: crate::Map::HalfTurn(p[0]),
+		})
+		.unwrap();
+	let loci: Vec<Id> = (0..50)
+		.map(|_| {
+			f.add(Def::Locus {
+				driver: on,
+				traced: image,
+			})
+			.unwrap()
+		})
+		.collect();
+	let start = std::time::Instant::now();
+	let s = f.shapes();
+	let drawn = loci.iter().filter(|&&l| s[l].is_some()).count();
+	assert!((1..5).contains(&drawn), "{drawn}");
+	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}
+
 /// A locus: the midpoint of a fixed point and a point running round a circle traces a circle of half the size; on
 /// a segment it traces a segment, there and back. Many loci over a long chain stay quick.
 #[test]
@@ -785,6 +827,7 @@ fn regular_sides_follow_ti_s_turns() {
 		(-150.11, (12, 5)),
 		(-169.7, (15, 7)),
 		(-21.8, (15, 2)),
+		// Run 5 showed 14 corners; its denominator was cut off by the page edge.
 		(-126.9, (14, 5)),
 	];
 	for (turn, want) in seen {

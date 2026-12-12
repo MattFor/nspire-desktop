@@ -1099,7 +1099,7 @@ fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
 	let area = measure(&mut doc, Measurement::Area, vec![t], [46.0, 34.0]);
 	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
 	let round = measure(&mut doc, Measurement::Length, vec![circle], [47.0, 36.0]);
-	let distance = measure(&mut doc, Measurement::Length, vec![a, c], [41.0, 34.0]);
+	let distance = measure(&mut doc, Measurement::Length, vec![a, c], [47.0, 38.0]);
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	for want in [
 		format!("<gg:par>{t} </gg:par><gg:perim_pol></gg:perim_pol><gg:num>22.422205101856</gg:num>"),
@@ -1113,7 +1113,7 @@ fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
 			.to_owned(),
 		"<gg:t>1.6153846153846</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 24 cm²\n".to_owned(),
 		"<gg:t>0</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 12.57 cm\n".to_owned(),
-		"<gg:dx>−3</gg:dx><gg:dy>−2</gg:dy><gg:t>1</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 7.211 cm\n</gg:chrs>\
+		"<gg:dx>3</gg:dx><gg:dy>2</gg:dy><gg:t>1</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 7.211 cm\n</gg:chrs>\
 		<gg:deta>1</gg:deta><gg:atta>0</gg:atta>"
 			.to_owned(),
 	] {
@@ -1133,7 +1133,7 @@ fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
 		// 8/13 along B to C, then (6/13, 4/13).
 		(area, "40 cm\u{b2}", [46.0, 30.0 + 84.0 / 13.0]),
 		(round, "12.57 cm", [47.0, 40.0]),
-		(distance, "10.77 cm", [41.0, 34.0]),
+		(distance, "10.77 cm", [47.0, 38.0]),
 	] {
 		let (s, p) = shown(id);
 		assert!(s == text && near(p, at), "{id}: {s} {p:?}, want {text} {at:?}");
@@ -1926,8 +1926,52 @@ fn images_of_lines_rays_vectors_and_arcs() {
 		.iter()
 		.position(|&t| Some(t) == arc_image)
 		.expect("the arc's image is in the figure");
-	assert!(matches!(shapes[i], Some(Shape::Arc { .. })));
+	// The arc runs from A through C to B; its image's middle is C mirrored in AB.
+	let middle = match &shapes[i] {
+		Some(s @ Shape::Arc { .. }) => s.at(0.5),
+		s => panic!("{s:?}"),
+	};
+	assert!(middle.is_some_and(|m| m.dist(Pt::new(44.0, 24.0)) < 1e-9), "{middle:?}");
 	keep(&doc, "geometry-images");
+}
+
+/// A rotation by a measured angle (a foreign file's form) keeps its image in every Geometry Angle: TI stores the
+/// angle in the unit it shows.
+#[test]
+fn a_rotation_by_a_measured_angle_reads_it_in_geometry_angle() {
+	let o = |id: u32, class: &str, ctor: &str, parents: &[u32], at: Option<[f64; 2]>, value: Option<f64>| FigObject {
+		id,
+		class: class.into(),
+		constructor: ctor.into(),
+		parents: parents.to_vec(),
+		at,
+		value,
+		shown: true,
+		..FigObject::default()
+	};
+	for (angle, v) in [(2, 90.0), (3, 100.0), (1, std::f64::consts::FRAC_PI_2)] {
+		let g = Geometry {
+			scale: 1.0,
+			unit: "cm".into(),
+			view: None,
+			scale_bar: false,
+			digits: 4,
+			angle,
+			objects: vec![
+				o(1, "point", "point_", &[], Some([0.0, 0.0]), None),
+				o(2, "point", "point_", &[], Some([1.0, 0.0]), None),
+				o(3, "point", "point_", &[], Some([0.0, 1.0]), None),
+				o(4, "number", "angle_ppp", &[2, 1, 3], None, Some(v)),
+				o(5, "point", "rot_ao", &[2, 4, 1], None, None),
+			],
+		};
+		let (fig, ti) = g.figure();
+		let i = ti.iter().position(|&t| t == 5).expect("the image");
+		match fig.shapes()[i] {
+			Some(Shape::Point(p)) => assert!(p.dist(Pt::new(0.0, 1.0)) < 1e-9, "{angle}: {p:?}"),
+			ref s => panic!("{s:?}"),
+		}
+	}
 }
 
 /// Settings ▸ Display Digits Float 6 and Geometry Angle Gradian, as TI 6.3 changed them in run 8: the page's
@@ -1948,6 +1992,13 @@ fn measurements_follow_display_digits_and_geometry_angle() {
 	};
 	measure(&mut doc, Measurement::Length, vec![a, c]);
 	measure(&mut doc, Measurement::Angle, vec![a, b, c]);
+	// The text of two points hangs where the click falls along A to C (run 7): (1, 4) on (4, 6) is 28/52.
+	let t = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.constructor == "text_" && o.text.as_deref() == Some("7.211 cm"))
+		.and_then(|o| o.param("t"));
+	assert!(t.is_some_and(|t| (t - 28.0 / 52.0).abs() < 1e-9), "{t:?}");
 	let shown = |doc: &Document| -> Vec<(String, u8)> {
 		let g = page(doc);
 		g.objects
@@ -1996,6 +2047,13 @@ fn measurements_follow_display_digits_and_geometry_angle() {
 	);
 	measure(&mut doc, Measurement::Length, vec![s]);
 	assert_eq!(shown(&doc).last(), Some(&("8 cm".to_owned(), 6)));
+	// Geometry Angle alone keeps each number's digits.
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Settings { digits: 6, angle: 2 },
+	})
+	.expect("applies");
+	assert_eq!(shown(&doc)[1], ("63.4349\u{b0}".to_owned(), 6));
 	assert!(
 		doc.apply(Edit::Geometry {
 			pane: PANE,

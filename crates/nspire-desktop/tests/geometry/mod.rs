@@ -335,6 +335,14 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string()])?;
 	c.wait("{4}", || v.mark_texts().iter().any(|m| m == "{4}"))?;
 	c.h.shot("geometry-regular-polygon.png")?;
+	// Counter-clockwise makes a star: 135° shows `{8/3}` (TI, run 7); then back to the quarter turn.
+	let (qx, qy) = screen(c, &v, 37.0 - 2f64.sqrt(), 55.0 + 2f64.sqrt())?;
+	c.h.xdotool(&["mousemove", &qx.to_string(), &qy.to_string()])?;
+	c.wait("{8/3}", || v.mark_texts().iter().any(|m| m == "{8/3}"))?;
+	c.h.pump(100);
+	c.h.shot("geometry-star-polygon.png")?;
+	c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string()])?;
+	c.wait("{4} again", || v.mark_texts().iter().any(|m| m == "{4}"))?;
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("the square", || {
 		figure(&t.doc.borrow()).is_ok_and(|g| g.objects.iter().any(|o| o.constructor == "pol_reg"))
@@ -465,6 +473,9 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 	keep_sample(&t, "geometry-shapes")?;
 	// Delete all asks first, then leaves the hidden analytic window; Hide Scale hides the bar.
 	w.activate_with("geometry-menu", "delete-all");
+	c.h.dialog("Delete all", 10)?;
+	c.h.pump(100);
+	c.h.shot("geometry-delete-all-ask.png")?;
 	c.h.answer("Delete all", "Yes")?;
 	w.activate_with("geometry-menu", "scale");
 	let g = figure(&t.doc.borrow())?;
@@ -891,10 +902,22 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 	check(v.mark_texts().iter().any(|m| m == "a*2"), || {
 		format!("{:?}", v.mark_texts())
 	})?;
+	c.h.pump(100);
+	c.h.shot("geometry-hidden-text.png")?;
 	w.activate_with("geometry-menu", "pointer");
 	check(!v.mark_texts().iter().any(|m| m == "a*2"), || {
 		format!("{:?}", v.mark_texts())
 	})?;
+	// An angle now shows in gradians: B, A and the ray's start make a right angle.
+	w.activate_with("geometry-menu", "angle");
+	for (x, y) in [(47.0, 54.0), (40.0, 54.0), (40.0, 46.0)] {
+		click(c, &v, x, y)?;
+	}
+	c.wait("an angle in gradians", || {
+		v.mark_texts().iter().any(|m| m.ends_with(" grad"))
+	})?;
+	c.h.pump(100);
+	c.h.shot("geometry-angle-grad.png")?;
 	keep_sample(&t, "geometry-attributes")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
@@ -1000,6 +1023,8 @@ pub fn editor_geometry_mouse(c: &Ctx) -> Result<(), String> {
 	// The page shown after Redo takes clicks.
 	let v = tab(c)?.geometry_view().ok_or("no Geometry view")?;
 	w.activate_with("geometry-menu", "point");
+	c.wait("the Point tool", || v.tool() == Tool::Point)?;
+	c.h.pump(100);
 	click(c, &v, 46.0, 46.0)?;
 	c.wait("a point after Redo", || count("point") == 2)?;
 	w.activate("close-document");
