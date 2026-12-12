@@ -1292,16 +1292,19 @@ impl Window {
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("graphs-menu", item);
-		let item = gio::SimpleAction::new("lists-menu", Some(glib::VariantTy::STRING));
-		let weak = self.downgrade();
-		item.connect_activate(move |_, p| {
-			let tab = weak.upgrade().and_then(|w| w.current_tab());
-			if let (Some(v), Some(command)) = (tab.and_then(|t| t.lists_view()), p.and_then(glib::Variant::str)) {
-				v.menu(command);
-			}
-		});
-		self.win.add_action(&item);
-		self.actions.borrow_mut().insert("lists-menu", item);
+		// `lists-menu` runs any item; the menu's items use one action per enable rule.
+		for name in std::iter::once("lists-menu").chain(crate::model::lists::ACTIONS) {
+			let item = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+			let weak = self.downgrade();
+			item.connect_activate(move |_, p| {
+				let tab = weak.upgrade().and_then(|w| w.current_tab());
+				if let (Some(v), Some(command)) = (tab.and_then(|t| t.lists_view()), p.and_then(glib::Variant::str)) {
+					v.menu(command);
+				}
+			});
+			self.win.add_action(&item);
+			self.actions.borrow_mut().insert(name, item);
+		}
 		let item = gio::SimpleAction::new("data-capture", None);
 		let weak = self.downgrade();
 		item.connect_activate(move |_, _| {
@@ -2952,8 +2955,9 @@ impl Window {
 		});
 		let template = tab.as_ref().and_then(|t| t.notes_view()).map(|v| v.template());
 		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes), template);
+		let lists = super::lists::enabled(tab.as_ref().filter(|_| editable).and_then(DocTab::lists_view));
 		let actions = self.actions.borrow();
-		for (name, on) in enable.into_iter().chain(layouts).chain(notes) {
+		for (name, on) in enable.into_iter().chain(layouts).chain(notes).chain(lists) {
 			if let Some(a) = actions.get(name) {
 				a.set_enabled(on);
 			}

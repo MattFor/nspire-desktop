@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::RangeInclusive;
 
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{COLUMNS, Cell, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet};
+use nspire_doc::apps::{COLUMNS, Cell, DEFAULT_WIDTH, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet};
 use nspire_math::format::DisplaySettings;
 
 use super::calcmenu::Item::{self, Insert, Off, Sub};
@@ -660,6 +660,119 @@ pub fn resize_step(width: u32, wider: bool) -> u32 {
 		(w + 8).min(MAX_RESIZE).max(w)
 	} else {
 		w.saturating_sub(8).max(MIN_RESIZE).min(w)
+	}
+}
+
+/// The window actions of the menu items that grey with the selection, one per enable rule ([`enabled`]).
+pub const ACTIONS: [&str; 16] = [
+	"lists-any",
+	"lists-recalculate",
+	"lists-single",
+	"lists-max-width",
+	"lists-min-width",
+	"lists-select-row",
+	"lists-select-column",
+	"lists-sort",
+	"lists-insert-cell",
+	"lists-insert-row",
+	"lists-fill",
+	"lists-typed",
+	"lists-never",
+	"lists-quick-graph",
+	"lists-stat",
+	"lists-dist",
+];
+
+/// The Distributions submenu's dialogs, the `stat:` ids that follow TI's distribution rule.
+const DISTRIBUTIONS: [&str; 20] = [
+	"normPdf",
+	"normCdf",
+	"invNorm",
+	"tPdf",
+	"tCdf",
+	"invt",
+	"chi2Pdf",
+	"chi2Cdf",
+	"invChi2",
+	"binomPdf",
+	"binomCdf",
+	"invBinom",
+	"invBinomN",
+	"FPdf",
+	"FCdf",
+	"invF",
+	"geomPdf",
+	"geomCdf",
+	"poissPdf",
+	"poissCdf",
+];
+
+/// The action ([`ACTIONS`]) of a [`MENU`] item's command.
+pub fn action(command: &str) -> &'static str {
+	match command {
+		"recalculate" => "lists-recalculate",
+		"resize-width" | "insert-column" | "sequence" => "lists-single",
+		"max-width" => "lists-max-width",
+		"min-width" => "lists-min-width",
+		"select-row" => "lists-select-row",
+		"select-column" => "lists-select-column",
+		"sort" => "lists-sort",
+		"insert-cell" => "lists-insert-cell",
+		"insert-row" => "lists-insert-row",
+		"fill" => "lists-fill",
+		"quick-graph" => "lists-quick-graph",
+		"mat▶list(▮)" => "lists-never",
+		c if c.starts_with("capture:") => "lists-single",
+		c if c.contains(super::calcmenu::CARET) => "lists-typed",
+		c if c.strip_prefix("stat:").is_some_and(|d| DISTRIBUTIONS.contains(&d)) => "lists-dist",
+		c if c.starts_with("stat:") => "lists-stat",
+		_ => "lists-any",
+	}
+}
+
+/// Whether the menu items of `action` are active on `sheet` with `s` selected, `editing` a cell: TI's switch
+/// `FUN_180a4d520` and its state query (facts "Enable rules", rule 7). TI's kinds: rows, columns, a cell range (one
+/// cell is a range of one), the formula cell, the name cell.
+pub fn enabled(action: &str, s: &Selection, editing: bool, sheet: &Spreadsheet) -> bool {
+	let (c0, c1, r0, r1) = s.rect();
+	let (rows, columns) = (s.rows(), s.columns());
+	let header = !rows && !columns && s.anchor == s.cursor && matches!(s.cursor.row, NAME_ROW | FORMULA_ROW);
+	let range = !rows && !columns && !header;
+	// TI counts columns on columns and ranges, rows on rows and ranges.
+	let wide = (columns || range) && c1 > c0;
+	let tall = (rows || range) && r1 > r0;
+	let cell = range && !wide && !tall;
+	// One column, one cell, the name or formula cell, no rows: the Resize, Insert Column and Data Capture rule.
+	let single = !rows && !wide && !tall;
+	let width = || sheet.columns.get(c0.max(0) as usize).map_or(DEFAULT_WIDTH, |c| c.width);
+	let named = || {
+		let c = sheet.columns.get(c0.max(0) as usize);
+		c.and_then(|c| c.name.as_deref()).is_some_and(|n| !n.is_empty())
+	};
+	// While a cell is edited TI keeps only these active.
+	if editing
+		&& !matches!(
+			action,
+			"lists-recalculate" | "lists-fill" | "lists-typed" | "lists-dist"
+		) {
+		return false;
+	}
+	match action {
+		"lists-any" | "lists-recalculate" => true,
+		"lists-single" => single,
+		"lists-max-width" => single && width() < MAX_RESIZE,
+		"lists-min-width" => single && width() > MIN_RESIZE,
+		"lists-select-row" => cell,
+		"lists-select-column" => cell || header,
+		"lists-sort" => columns || header || ((rows || range) && r1 > r0),
+		"lists-insert-cell" => cell,
+		"lists-insert-row" => cell || (rows && !tall),
+		"lists-fill" => range,
+		"lists-typed" => cell || header || (columns && !wide),
+		"lists-quick-graph" => (columns || cell || header) && named(),
+		"lists-stat" => !rows && !tall,
+		"lists-dist" => cell || (header && s.cursor.row == FORMULA_ROW),
+		_ => false,
 	}
 }
 
@@ -1545,6 +1658,83 @@ mod tests {
 		assert!(one_column(&range(Pos::new(2, 1), Pos::new(2, 5))));
 		assert!(!one_column(&range(Pos::new(1, 1), Pos::new(2, 1))));
 		assert!(!one_column(&Selection::at(Pos::new(ROW_COL, 3))));
+	}
+
+	/// The enable rules against TI's switch (facts "Enable rules", `FUN_180a4d520`): one row per action, one column per
+	/// selection kind: cell, cell range, one column, two columns, row, two rows, name cell, formula cell, a cell edited.
+	#[test]
+	fn menu_items_grey_as_tis() {
+		let table = [
+			("lists-any", "111111110"),
+			("lists-recalculate", "111111111"),
+			("lists-single", "101000110"),
+			("lists-max-width", "101000110"),
+			("lists-min-width", "101000110"),
+			("lists-select-row", "100000000"),
+			("lists-select-column", "100000110"),
+			("lists-sort", "011101110"),
+			("lists-insert-cell", "100000000"),
+			("lists-insert-row", "100010000"),
+			("lists-fill", "110000001"),
+			("lists-typed", "101000111"),
+			("lists-never", "000000000"),
+			// The left column of A:B is not named.
+			("lists-quick-graph", "101000110"),
+			("lists-stat", "101100110"),
+			("lists-dist", "100000011"),
+		];
+		assert_eq!(table.map(|(a, _)| a), ACTIONS, "one row per action, in order");
+		let range = |a: Pos, b: Pos| Selection { cursor: b, anchor: a };
+		let kinds = [
+			(Selection::at(Pos::new(1, 4)), false),
+			(range(Pos::new(1, 2), Pos::new(2, 4)), false),
+			(Selection::at(Pos::new(1, COLUMN_ROW)), false),
+			(range(Pos::new(0, COLUMN_ROW), Pos::new(1, COLUMN_ROW)), false),
+			(Selection::at(Pos::new(ROW_COL, 3)), false),
+			(range(Pos::new(ROW_COL, 3), Pos::new(ROW_COL, 4)), false),
+			(Selection::at(Pos::new(1, NAME_ROW)), false),
+			(Selection::at(Pos::new(1, FORMULA_ROW)), false),
+			(Selection::at(Pos::new(1, 4)), true),
+		];
+		// Column B is named and at the default width.
+		let mut sheet = Spreadsheet {
+			columns: vec![col(Vec::new()), col(Vec::new())],
+		};
+		sheet.columns[1].name = Some("ys".into());
+		for (action, row) in table {
+			let got: String = kinds
+				.iter()
+				.map(|(s, editing)| if enabled(action, s, *editing, &sheet) { '1' } else { '0' })
+				.collect();
+			assert_eq!(got, row, "{action}");
+		}
+		// Each menu item has one of the actions; Convert Matrix to List is grey, a distribution follows its own rule.
+		assert_eq!(action("mat▶list(▮)"), "lists-never");
+		assert_eq!(action("stat:normCdf"), "lists-dist");
+		assert_eq!(action("stat:zTest"), "lists-stat");
+		assert_eq!(action("capture:1"), "lists-single");
+		assert_eq!(action("sum(▮)"), "lists-typed");
+		assert_eq!(action("goto"), "lists-any");
+		// Maximize and Minimize grey at their own width (TI's state query); Quick Graph on an unnamed column.
+		let b = Selection::at(Pos::new(1, COLUMN_ROW));
+		sheet.columns[1].width = MAX_RESIZE;
+		assert!(!enabled("lists-max-width", &b, false, &sheet));
+		assert!(enabled("lists-min-width", &b, false, &sheet));
+		sheet.columns[1].width = MIN_RESIZE;
+		assert!(enabled("lists-max-width", &b, false, &sheet));
+		assert!(!enabled("lists-min-width", &b, false, &sheet));
+		assert!(!enabled(
+			"lists-quick-graph",
+			&Selection::at(Pos::new(0, 3)),
+			false,
+			&sheet
+		));
+		// Columns past the page and hostile corners do not panic.
+		let far = range(Pos::new(LAST_COL, LAST_ROW), Pos::new(LAST_COL, COLUMN_ROW));
+		for a in ACTIONS {
+			enabled(a, &far, false, &sheet);
+			enabled(a, &Selection::at(Pos::new(i32::MAX, i32::MIN)), true, &sheet);
+		}
 	}
 
 	/// Lists' Statistics menu is the Calculator's (ui-reference 12.16), Stat Calculations without Correlation Matrix.

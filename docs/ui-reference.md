@@ -2374,7 +2374,7 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
 - `Actions ▸ Resize ▸ Resize Column Width` selects the column. Right widens and Left narrows it by one character
   (8 handheld pixels); Enter keeps the width, Escape restores it (TI run 6). This app stays between 44 and 228 and
   stores the width as one undo step **[inferred]**. TI greys the three width items on rows and on more than one
-  column (TI code); this app ignores them there.
+  column (TI code); so does this app (12.16.3).
 - `Actions ▸ Move Column` on column B, then Right twice and Enter, puts B after D. The columns between move one to
   the left; the moved column keeps its name and width. In this app a bar marks where the column goes, Escape
   leaves it, and cell references follow the columns **[inferred]**.
@@ -2391,6 +2391,32 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
 - TI opened a page this app saved, with `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f1: CopyVar Stat., Stat1.` in D,
   and computed the same two columns. The last digit of `b` differs (`1.6571428571428`, the engine gives
   `…429`).
+
+#### 12.16.3 Which menu items are grey, read from TI's code
+
+TI's enable switch (`phoenix.dll` `FUN_180a4d520`) and state query **[TI]**. Kinds: one cell (a range of one), a cell
+range, whole columns, whole rows, the name cell, the formula cell. This app greys the items by the same rules.
+
+| Items                                                               | Active on                                                         |
+|---------------------------------------------------------------------|-------------------------------------------------------------------|
+| Move Column, Go To, Clear Data                                      | anything                                                          |
+| Recalculate                                                         | anything, also while a cell is edited                             |
+| Resize Column Width, Insert Column, Generate Sequence, Data Capture | one cell, one column, the name or formula cell                    |
+| Maximize / Minimize Column Width                                    | as Resize Column Width, and the column not at 228 / 44            |
+| Select Row, Insert Cell                                             | one cell                                                          |
+| Select Column                                                       | one cell, the name or formula cell                                |
+| Insert Row                                                          | one cell, one row                                                 |
+| Sort                                                                | columns, the name or formula cell, two or more rows or range rows |
+| Fill                                                                | a cell or a cell range, also while a cell is edited               |
+| Random, List Math, List Operations                                  | one cell, one column, the name or formula cell; also editing      |
+| Convert Matrix to List                                              | never                                                             |
+| Quick Graph                                                         | columns, one cell, the name or formula cell, left column named    |
+| Stat Calculations, Confidence Intervals, Stat Tests                 | not on rows, not on more than one row                             |
+| Distributions                                                       | one cell or the formula cell, also while a cell is edited         |
+
+- While a cell is edited, only Recalculate, Fill, the typed functions and the distributions stay active.
+- Not built: TI's problem flag (`+0xcc`), which also greys Data Capture, Generate Sequence and some List
+  Operations; its meaning is not known.
 
 ### 12.17 Calculator dialogs
 

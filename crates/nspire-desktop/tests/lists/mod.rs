@@ -812,3 +812,64 @@ pub fn editor_lists_resize(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Menu items that do not apply to the selection are grey, as TI's (facts "Enable rules"): the Document Tools items on
+/// a cell, on two columns (Shift+Right from a column), on a row and while a cell is edited, after each change.
+pub fn editor_lists_greying(c: &Ctx) -> Result<(), String> {
+	use nspire_desktop::model::lists::{COLUMN_ROW, ROW_COL};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	w.show_toolbox("tools");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	expand_all(root);
+	let items = [
+		"1:Resize Column Width",
+		"1:Insert Cell",
+		"2:Insert Row",
+		"3:Fill",
+		"1:Normal Pdf...",
+		"1:One-Variable Statistics...",
+		"4:Convert Matrix to List",
+	];
+	let shown = || -> Result<String, String> {
+		items
+			.iter()
+			.map(|l| {
+				let item = find_label(root, l).ok_or_else(|| format!("no {l}"))?;
+				Ok(if item.is_sensitive() { '1' } else { '0' })
+			})
+			.collect()
+	};
+	let expect = |c: &Ctx, kind: &str, want: &str| {
+		c.wait(kind, || shown().is_ok_and(|s| s == want))
+			.map_err(|e| format!("{e}: {:?}", shown()))
+	};
+	v.select(Selection::at(Pos::new(1, 2)));
+	expect(c, "cell", "1111110")?;
+	v.select(Selection::at(Pos::new(0, COLUMN_ROW)));
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "shift+Right"])?;
+	c.wait("A:B", || {
+		let s = v.selection();
+		s.columns() && s.rect().0 == 0 && s.rect().1 == 1
+	})
+	.map_err(|e| format!("{e}: {:?}", v.selection()))?;
+	expect(c, "two columns", "0000010")?;
+	v.select(Selection::at(Pos::new(ROW_COL, 3)));
+	expect(c, "row", "0010000")?;
+	c.h.shot("lists-greying-row.png")?;
+	// While a cell is edited TI keeps Fill and the distributions.
+	v.select(Selection::at(Pos::new(0, 1)));
+	v.begin_edit(Some("1".into()));
+	expect(c, "editing", "0001100")?;
+	v.end_edit(false);
+	expect(c, "cell", "1111110")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

@@ -1609,7 +1609,10 @@ impl DocTab {
 				Some(calc_menu(crate::model::geometrymenu::MENU, "geometry-menu"))
 			}
 			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
-			AppKind::Lists => Some(calc_menu(crate::model::lists::MENU, "lists-menu")),
+			// Each item's action greys with the selection as TI's (facts "Enable rules").
+			AppKind::Lists => Some(action_menu(crate::model::lists::MENU, &|c| {
+				crate::model::lists::action(c).into()
+			})),
 			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),
 			AppKind::DataStats => Some(datastats::tools_menu(self.datastats_view().as_ref())),
 			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),
@@ -1875,6 +1878,11 @@ impl DocTab {
 /// `win.<insert>`. Each item carries its TI key in a `key` attribute; items the app does not have use
 /// `win.unavailable`, which is never enabled.
 pub(super) fn calc_menu(items: &[crate::model::calcmenu::Item], insert: &str) -> gio::Menu {
+	action_menu(items, &|_| insert.into())
+}
+
+/// [`calc_menu`] with each insert item's action named by `action` from its text, so items can grey one by one.
+pub(super) fn action_menu(items: &[crate::model::calcmenu::Item], action: &dyn Fn(&str) -> String) -> gio::Menu {
 	use crate::model::calcmenu::{Item, key};
 	let m = gio::Menu::new();
 	let mut section = gio::Menu::new();
@@ -1886,10 +1894,10 @@ pub(super) fn calc_menu(items: &[crate::model::calcmenu::Item], insert: &str) ->
 				section = gio::Menu::new();
 				continue;
 			}
-			Item::Sub(label, sub) => gio::MenuItem::new_submenu(Some(label), &calc_menu(sub, insert)),
+			Item::Sub(label, sub) => gio::MenuItem::new_submenu(Some(label), &action_menu(sub, action)),
 			Item::Insert(label, text) => {
 				let item = gio::MenuItem::new(Some(label), None);
-				item.set_action_and_target_value(Some(&format!("win.{insert}")), Some(&text.to_variant()));
+				item.set_action_and_target_value(Some(&format!("win.{}", action(text))), Some(&text.to_variant()));
 				item
 			}
 			Item::Action(label, action) => gio::MenuItem::new(Some(label), Some(&format!("win.{action}"))),

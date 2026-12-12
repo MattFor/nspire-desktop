@@ -127,6 +127,8 @@ pub struct Inner {
 	/// Actions ▸ Resize ▸ Resize Column Width under way: the column and the width it shows.
 	widening: Cell<Option<(usize, u32)>>,
 	detached: Cell<bool>,
+	/// The window's menu waits for an update to the selection ([`ListsView::menu_changed`]).
+	menu_due: Cell<bool>,
 }
 
 impl std::ops::Deref for ListsView {
@@ -216,6 +218,7 @@ impl ListsView {
 			moving: Cell::new(None),
 			widening: Cell::new(None),
 			detached: Cell::new(false),
+			menu_due: Cell::new(false),
 		}));
 		adj.set_value(f64::from(top));
 		let weak = Rc::downgrade(&v.0);
@@ -613,6 +616,7 @@ impl ListsView {
 		self.moving.set(None);
 		self.widening.set(None);
 		self.sel.set(s);
+		self.menu_changed();
 		let m = self.metrics();
 		let rows = self.visible_rows(&m);
 		let r = s.cursor.row;
@@ -801,6 +805,7 @@ impl ListsView {
 			text.insert(0, '=');
 		}
 		self.editing.set(Some(p));
+		self.menu_changed();
 		self.entry.set_text(&text);
 		self.entry.set_margin_start(x as i32);
 		self.entry.set_margin_top(self.row_y(&m, p.row) as i32);
@@ -814,6 +819,7 @@ impl ListsView {
 	/// Leave the editor, storing what was typed (`store`) or not.
 	pub fn end_edit(&self, store: bool) {
 		let Some(p) = self.editing.take() else { return };
+		self.menu_changed();
 		let mut text = self.entry.text().to_string();
 		if p.row == FORMULA_ROW && text.trim() == "=" {
 			text.clear();
@@ -1538,7 +1544,23 @@ impl ListsView {
 		if let Ok(App::Lists(s)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
 			*self.sheet.borrow_mut() = s;
 		}
+		self.menu_changed();
 		self.redraw();
+	}
+
+	/// Let the window grey its menu items for the new selection, edit state or contents, once the page is in place.
+	fn menu_changed(&self) {
+		if self.menu_due.replace(true) {
+			return;
+		}
+		let weak = self.weak();
+		glib::idle_add_local_once(move || {
+			let Some(v) = weak.upgrade().map(ListsView) else { return };
+			v.menu_due.set(false);
+			if let Some(w) = v.tab.upgrade().and_then(|t| t.window()) {
+				w.update_actions();
+			}
+		});
 	}
 
 	/// The page as the view shows it.
@@ -1646,6 +1668,18 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
 		}
 	}
+}
+
+/// Whether each action of [`model::ACTIONS`] is enabled, `view` being the Lists page of an editable document.
+pub fn enabled(view: Option<ListsView>) -> impl Iterator<Item = (&'static str, bool)> {
+	model::ACTIONS
+		.map(|a| {
+			let on = view
+				.as_ref()
+				.is_some_and(|v| model::enabled(a, &v.sel.get(), v.editing.get().is_some(), &v.sheet.borrow()));
+			(a, on)
+		})
+		.into_iter()
 }
 
 /// Ctrl+. (TI's Data Capture key): each Manual capture column of the active problem records its variable's value into
