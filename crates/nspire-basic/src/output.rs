@@ -17,20 +17,49 @@ const MAX_SHOWN: usize = 1 << 20;
 pub struct Shown {
 	lines: VecDeque<(Vec<MathNode>, usize)>,
 	bytes: usize,
+	/// Lines dropped from the front, so `DispAt` still finds its line.
+	dropped: usize,
+}
+
+fn bytes(values: &[MathNode]) -> usize {
+	values.iter().map(|v| size(v, MAX_VALUE).unwrap_or(MAX_VALUE)).sum()
 }
 
 impl Shown {
 	/// Adds a line and drops the oldest past the caps.
 	pub fn push(&mut self, values: &[MathNode]) {
-		let n = values
-			.iter()
-			.map(|v| size(v, MAX_VALUE).unwrap_or(MAX_VALUE))
-			.sum::<usize>();
+		let n = bytes(values);
 		self.lines.push_back((values.to_vec(), n));
 		self.bytes += n;
+		self.trim();
+	}
+
+	/// `DispAt`: the line at `line` (from 1) of the run's output, after empty lines when the output is shorter
+	/// (TI's reference guide: line 1 is the first line after the command).
+	pub fn set(&mut self, line: usize, values: &[MathNode]) {
+		// ponytail: a line already dropped past the caps is not shown again.
+		let Some(i) = line.saturating_sub(1).checked_sub(self.dropped) else {
+			return;
+		};
+		while self.lines.len() < i {
+			self.push(&[]);
+		}
+		let n = bytes(values);
+		match self.lines.get_mut(i) {
+			Some(slot) => {
+				self.bytes = self.bytes - slot.1 + n;
+				*slot = (values.to_vec(), n);
+				self.trim();
+			}
+			None => self.push(values),
+		}
+	}
+
+	fn trim(&mut self) {
 		while self.lines.len() > 1 && (self.lines.len() > MAX_LINES || self.bytes > MAX_SHOWN) {
 			if let Some((_, old)) = self.lines.pop_front() {
 				self.bytes -= old;
+				self.dropped += 1;
 			}
 		}
 	}
@@ -168,5 +197,22 @@ mod tests {
 		let many: Vec<Vec<MathNode>> = (0..1500).map(|i| vec![MathNode::int(i)]).collect();
 		let shown = output_lines(&output_tree(&many).unwrap());
 		assert_eq!((shown.len(), shown[0].as_str()), (MAX_LINES, "500"));
+	}
+
+	#[test]
+	fn dispat_replaces_its_line() {
+		// The reference guide's z(): `DispAt 1,"N:",n` and `Disp "Hello"` three times.
+		let mut s = Shown::default();
+		for n in 1..=3 {
+			s.set(1, &[MathNode::Str("N:".into()), MathNode::int(n)]);
+			s.push(&[MathNode::Str("Hello".into())]);
+		}
+		let n = |i| vec![MathNode::Str("N:".into()), MathNode::int(i)];
+		let hello = vec![MathNode::Str("Hello".into())];
+		assert_eq!(s.into_lines(), [n(3), hello.clone(), hello.clone(), hello.clone()]);
+		// A line past the end comes after empty lines.
+		let mut s = Shown::default();
+		s.set(3, &hello);
+		assert_eq!(s.into_lines(), [vec![], vec![], hello]);
 	}
 }

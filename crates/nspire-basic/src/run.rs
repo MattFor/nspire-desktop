@@ -9,6 +9,7 @@ use nspire_math::format::{DisplaySettings, format_full, format_result};
 use nspire_math::{BinaryOp, BlockKind, Constant, DERIVATIVE, INTEGRAL, MathNode, Number, PRODUCT, SUM};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// What a running program asks of the application.
 pub trait Io {
@@ -19,6 +20,11 @@ pub trait Io {
 	fn request(&mut self, prompt: &str, string: bool) -> Option<String>;
 	/// `Text`: shows the message and waits for OK.
 	fn text(&mut self, prompt: &str);
+	/// `DispAt`: the values on `line` (1 to 8) of this run's output, in place of what was there.
+	fn disp_at(&mut self, line: usize, values: &[MathNode]) {
+		let _ = line;
+		self.disp(values);
+	}
 	/// Whether the user asked for Break; checked before every statement.
 	fn interrupted(&self) -> bool {
 		false
@@ -121,6 +127,8 @@ enum Op {
 		string: bool,
 	},
 	Text(MathNode, Option<MathNode>),
+	Wait(MathNode),
+	DispAt(Vec<MathNode>),
 	Fail(CasError),
 	Nop,
 }
@@ -328,6 +336,8 @@ impl Compiler {
 				)
 			}
 			Kind::Text(p, f) => _ = self.emit(line, Op::Text(p.clone(), f.clone())),
+			Kind::Wait(t) => _ = self.emit(line, Op::Wait(t.clone())),
+			Kind::DispAt(v) => _ = self.emit(line, Op::DispAt(v.clone())),
 		}
 		Ok(())
 	}
@@ -471,6 +481,14 @@ fn map(n: &MathNode, f: &mut dyn FnMut(&MathNode) -> Result<MathNode, Halt>) -> 
 	})
 }
 
+/// The number `v` stands for; TI's `Invalid Data type` for anything else.
+fn number(v: &MathNode, settings: &DisplaySettings) -> Result<f64, CasError> {
+	match evaluate(v, &NoEnvironment, settings) {
+		Ok(Value::Number(n)) => Ok(n.to_f64()),
+		_ => Err(CasError::ti(210)),
+	}
+}
+
 /// A whole, positive number.
 fn index(v: &MathNode, settings: &DisplaySettings) -> Result<usize, CasError> {
 	match evaluate(v, &NoEnvironment, settings) {
@@ -506,7 +524,9 @@ fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode
 fn needs_interpreter(cas: &dyn Cas, n: &MathNode) -> bool {
 	let here = match n {
 		MathNode::Call { name, .. } => matches!(cas.definition(name), Some(Definition::Program { .. })),
-		MathNode::Command { name, .. } => ["Disp", "Request", "RequestStr", "Text"].contains(&name.as_str()),
+		MathNode::Command { name, .. } => {
+			["Disp", "Request", "RequestStr", "Text", "Wait", "DispAt"].contains(&name.as_str())
+		}
 		_ => false,
 	};
 	let mut any = here;
@@ -710,6 +730,32 @@ impl<'a> Interpreter<'a> {
 			Op::Disp(args) => {
 				let values = args.iter().map(|a| self.shown(f, a)).collect::<Result<Vec<_>, _>>()?;
 				self.io.disp(&values);
+			}
+			// TI: 0 to 100 seconds, rounded up to 0.1 s; not in a function. Break ends it.
+			Op::Wait(t) => {
+				if f.func {
+					return Err(CasError::ti(450).into());
+				}
+				let s = number(&self.shown(f, t)?, &self.settings)?;
+				if !(0.0..=100.0).contains(&s) {
+					return Err(CasError::ti(260).into());
+				}
+				let end = Instant::now() + Duration::from_millis((s * 10.0 - 1e-9).ceil().max(0.0) as u64 * 100);
+				while let Some(left) = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
+					self.broken()?;
+					std::thread::sleep(left.min(Duration::from_millis(20)));
+				}
+			}
+			Op::DispAt(args) => {
+				let Some((at, values)) = args.split_first() else {
+					return Err(CasError::ti(930).into());
+				};
+				let at = number(&self.shown(f, at)?, &self.settings)?;
+				if at.fract() != 0.0 || !(1.0..=8.0).contains(&at) {
+					return Err(error::DISPAT_LINE.into());
+				}
+				let values = values.iter().map(|a| self.shown(f, a)).collect::<Result<Vec<_>, _>>()?;
+				self.io.disp_at(at as usize, &values);
 			}
 			Op::Local(names) => names.iter().for_each(|n| f.set_local(n, None)),
 			Op::JumpUnless(cond, to) => {

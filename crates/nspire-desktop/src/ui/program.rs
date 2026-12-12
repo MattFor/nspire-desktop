@@ -66,6 +66,10 @@ impl nspire_basic::Io for ProgramIo {
 		self.lines.push(values);
 	}
 
+	fn disp_at(&mut self, line: usize, values: &[MathNode]) {
+		self.lines.set(line, values);
+	}
+
 	fn request(&mut self, prompt: &str, _string: bool) -> Option<String> {
 		let (reply, rx) = mpsc::channel();
 		let d = Dialog::Request {

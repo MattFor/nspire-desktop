@@ -119,6 +119,15 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	check(shown == ["1", "2", "3"], || format!("{shown:?}"))?;
 	let all = texts(t.calc_view().ok_or("calculator")?.root.upcast_ref()).join("\n");
 	check(all.contains("1\n2\n3"), || all.clone())?;
+	// DispAt rewrites its line of the run's output (the reference guide's z()).
+	calc_type(
+		c,
+		"Define dz()=Prgm:For n,1,2:DispAt 1,\"N:\",n:Disp \"Hello\":EndFor:EndPrgm",
+		false,
+	)?;
+	calc_type(c, "dz()", false)?;
+	let shown = calc_output(&t);
+	check(shown == ["N:\u{2009}2", "Hello", "Hello"], || format!("{shown:?}"))?;
 	// Request asks in a dialog; the answer is stored.
 	let entry = t.calc_view().ok_or("calculator")?.entry.clone();
 	entry.set_text("Request \"Width\",wd");

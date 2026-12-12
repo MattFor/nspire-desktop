@@ -52,6 +52,10 @@ pub(crate) enum Kind {
 		string: bool,
 	},
 	Text(MathNode, Option<MathNode>),
+	/// `Wait seconds`.
+	Wait(MathNode),
+	/// `DispAt line, values…`.
+	DispAt(Vec<MathNode>),
 }
 
 /// A statement as text.
@@ -127,6 +131,8 @@ fn keyword(text: &str) -> Option<String> {
 		"request",
 		"requeststr",
 		"text",
+		"wait",
+		"dispat",
 		"endprgm",
 		"endfunc",
 	];
@@ -425,6 +431,16 @@ impl Parser {
 				arity(line, &args, 1, 2)?;
 				let mut a = args.into_iter();
 				Kind::Text(a.next().unwrap_or(MathNode::Void), a.next())
+			}
+			Some("wait") => {
+				let args = command_args(line, &text)?;
+				arity(line, &args, 1, 1)?;
+				Kind::Wait(args.into_iter().next().unwrap_or(MathNode::Void))
+			}
+			Some("dispat") => {
+				let args = command_args(line, &text)?;
+				arity(line, &args, 2, usize::MAX)?;
+				Kind::DispAt(args)
 			}
 			_ if is_block_define(&text) => Kind::Expr(self.define_block(line, text)?),
 			_ => Kind::Expr(expr(line, &text)?),

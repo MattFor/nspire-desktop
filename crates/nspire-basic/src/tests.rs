@@ -37,6 +37,13 @@ impl Io for Log {
 		self.texts.push(prompt.to_owned());
 	}
 
+	fn disp_at(&mut self, line: usize, values: &[MathNode]) {
+		self.disp(values);
+		if let Some(l) = self.lines.last_mut() {
+			*l = format!("@{line} {l}");
+		}
+	}
+
 	fn interrupted(&self) -> bool {
 		if self
 			.stop
@@ -425,4 +432,54 @@ fn break_stops_an_engine_step_at_once() {
 	assert_eq!(enter(&mut c, &mut io, "dbl()"), "Error: Break");
 	assert!(t.elapsed().as_millis() < 3500, "{:?}", t.elapsed());
 	presser.join().unwrap();
+}
+
+#[test]
+fn wait_and_dispat() {
+	// TI's reference guide: Wait takes 0 to 100 seconds, rounded up to 0.1 s, in a program only; DispAt takes a
+	// line from 1 to 8 and the values.
+	let mut c = cas();
+	define(&mut c, "Define w(t)=Prgm\nWait t\nDisp t\nEndPrgm");
+	let mut io = Log::default();
+	let t = std::time::Instant::now();
+	assert_eq!(enter(&mut c, &mut io, "w(0.25)"), "Done");
+	let ms = t.elapsed().as_millis();
+	assert!((300..1000).contains(&ms), "{ms} ms");
+	assert_eq!(enter(&mut c, &mut io, "w(0)"), "Done");
+	assert_eq!(enter(&mut c, &mut io, "w(101)"), "Error: Domain error");
+	assert_eq!(enter(&mut c, &mut io, "w(-1)"), "Error: Domain error");
+	assert_eq!(enter(&mut c, &mut io, "w(\"a\")"), "Error: Invalid Data type");
+	define(&mut c, "Define wf()=Func\nWait 1\nReturn 1\nEndFunc");
+	assert_eq!(
+		enter(&mut c, &mut io, "wf()"),
+		"Error: Invalid in a function or current expression"
+	);
+	// Break ends a long Wait at once.
+	let mut io = Log {
+		break_after: Some(std::cell::Cell::new(10)),
+		..Log::default()
+	};
+	let t = std::time::Instant::now();
+	assert_eq!(enter(&mut c, &mut io, "w(100)"), "Error: Break");
+	assert!(t.elapsed().as_secs() < 2, "{:?}", t.elapsed());
+
+	define(
+		&mut c,
+		"Define z()=Prgm\nFor n,1,2\nDispAt 1,\"N:\",n\nDisp \"Hello\"\nEndFor\nEndPrgm",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "z()"), "Done");
+	assert_eq!(io.lines, ["@1 N: 1", "Hello", "@1 N: 2", "Hello"]);
+	define(&mut c, "Define za(k)=Prgm\nDispAt k,\"x\"\nEndPrgm");
+	assert_eq!(enter(&mut c, &mut io, "za(8)"), "Done");
+	for bad in ["za(0)", "za(9)", "za(1.5)"] {
+		assert_eq!(
+			enter(&mut c, &mut io, bad),
+			"Error: DispAt line number must be between 1 and 8.",
+			"{bad}"
+		);
+	}
+	assert_eq!(enter(&mut c, &mut io, "za(\"a\")"), "Error: Invalid Data type");
+	let e = compile(&["DispAt 1".to_owned()]).unwrap_err();
+	assert_eq!(e.error.display(), "Error: Too few arguments");
 }
