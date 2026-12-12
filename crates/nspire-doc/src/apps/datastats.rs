@@ -67,6 +67,8 @@ pub struct Plot {
 	pub movables: Vec<Movable>,
 	/// The fits shown (`PlotElement`s of `FunctionType` 7, by `FunctionSubType`), the newest last.
 	pub regressions: Vec<Regression>,
+	/// The fits that show residual squares (`DrawSquares` 1).
+	pub fit_squares: Vec<Regression>,
 }
 
 /// A movable line: the problem also stores it as the function `name` (TI's `m1`).
@@ -411,6 +413,13 @@ pub enum DataStatsEdit {
 	MovableLine(Movable),
 	/// Analyze ▸ Remove Movable Line.
 	RemoveMovableLine(String),
+	/// Analyze ▸ Residuals ▸ Show Residual Squares (`Some`: the sum of squares) or Hide on a fit shown.
+	FitSquares {
+		/// The fit.
+		fit: Regression,
+		/// The sum its label shows, or none to hide the squares.
+		sum: Option<f64>,
+	},
 }
 
 /// TI's colours of categories, in their order (run 4); numeric lists take the first.
@@ -501,6 +510,16 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					})
 					.take(MAX_MOVABLES)
 					.collect(),
+				fit_squares: ns
+					.children(p, "PlotElement")
+					.filter(|e| ns.text(e, "DrawSquares").is_some_and(|t| t.trim() == "1"))
+					.filter_map(|e| fit_of(e, ns))
+					.fold(Vec::new(), |mut v, f| {
+						if !v.contains(&f) {
+							v.push(f);
+						}
+						v
+					}),
 				// One entry per fit (at most 12), whatever a foreign page repeats.
 				regressions: ns.children(p, "PlotElement").filter_map(|e| fit_of(e, ns)).fold(
 					Vec::new(),
@@ -736,15 +755,15 @@ fn movable_line(ns: &Ns, line: &Movable) -> Element {
 }
 
 /// Shows (`Some`) or takes off the label's sum of squares line of a `TextDisplay`, growing or shrinking the box as
-/// TI does (run 6).
-fn squares_line(text: &mut Element, ns: &Ns, squares: Option<f64>) {
+/// TI does: `[top, bottom]` move by `grow` (a line's box 20 up and 7 down, run 6; a fit's 27 down, run 7).
+fn squares_line(text: &mut Element, ns: &Ns, squares: Option<f64>, grow: [i64; 2]) {
 	let had = ns.child(text, "TextLine2").is_some();
 	let by = match (had, squares) {
 		(false, Some(_)) => 1,
 		(true, None) => -1,
 		_ => 0,
 	};
-	for (local, step) in [("TextTop", -20), ("TextBottom", 7)] {
+	for (local, step) in [("TextTop", grow[0]), ("TextBottom", grow[1])] {
 		if let Some(v) = ns.text(text, local).and_then(|t| t.trim().parse::<i64>().ok()) {
 			put(text, ns, local, &(v + by * step).to_string(), &[]);
 		}
@@ -811,12 +830,31 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 					match child_mut(e, ns, "TextDisplay") {
 						Some(text) => {
 							put(text, ns, "TextLine1", &line.label(), &["TextBottom"]);
-							squares_line(text, ns, line.squares);
+							squares_line(text, ns, line.squares, [-20, 7]);
 						}
 						None => *e = movable_line(ns, &line),
 					}
 				}
 				None => insert(plot, ns, movable_line(ns, &line), &["ShowMoveableLine", "PlotLine"]),
+			}
+		}
+		// Run 7: DrawSquares 1 and TextLine2 between the equation and r².
+		DataStatsEdit::FitSquares { fit, sum } => {
+			let e = plot
+				.children
+				.iter_mut()
+				.filter_map(Node::as_element_mut)
+				.find(|e| fit_of(e, ns) == Some(fit))
+				.ok_or_else(|| invalid("this fit is not shown"))?;
+			put(
+				e,
+				ns,
+				"DrawSquares",
+				if sum.is_some() { "1" } else { "0" },
+				&["TextFixed"],
+			);
+			if let Some(text) = child_mut(e, ns, "TextDisplay") {
+				squares_line(text, ns, sum, [0, 27]);
 			}
 		}
 		DataStatsEdit::RemoveMovableLine(name) => {
@@ -1395,6 +1433,30 @@ mod tests {
 		assert_eq!(dg_widget(&w), dg_widget(&widget(before)));
 		assert_eq!(squares_text(f64::INFINITY), "Sum of squares = undef");
 		assert_eq!(squares_text(0.0), "Sum of squares = 0");
+		// On a fit (run 7): the sum goes between the equation and r², the box grows 27 down; Hide gives the page back.
+		let mut w = widget(include_str!("../../tests/datastats/ti-31.xml"));
+		let squares = |fit, sum| DataStatsEdit::FitSquares { fit, sum };
+		assert!(apply(&mut w.clone(), &ns, squares(Regression::LinearMx, Some(1.0))).is_err());
+		let linear = DataStatsEdit::Regression {
+			fit: Regression::LinearMx,
+			x: "a1".into(),
+			y: "b1".into(),
+			equation: "1.47024*x+2.72024".into(),
+			r2: Some("r\u{B2} = 0.743142".into()),
+		};
+		apply(&mut w, &ns, linear).expect("fit");
+		let shown = w.clone();
+		apply(&mut w, &ns, squares(Regression::LinearMx, Some(41.839_3))).expect("squares");
+		assert_eq!(read(&w, &ns).plots[0].fit_squares, [Regression::LinearMx]);
+		let xml = dg_widget(&w);
+		assert!(
+			xml.contains(
+				"<dg:TextTop>71</dg:TextTop><dg:TextRight>318</dg:TextRight><dg:TextBottom>119</dg:TextBottom><dg:TextLine1>y = 1.47024*x+2.72024</dg:TextLine1><dg:TextLine2>Sum of squares = 41.8393</dg:TextLine2><dg:TextLine3>r² = 0.743142</dg:TextLine3>"
+			) && xml.contains("<dg:DrawSquares>1</dg:DrawSquares>"),
+			"{xml}"
+		);
+		apply(&mut w, &ns, squares(Regression::LinearMx, None)).expect("hide");
+		assert_eq!(dg_widget(&w), dg_widget(&shown));
 	}
 
 	/// Run 3: Analyze ▸ Add Movable Line on the scatter plot of a1 and b1, then Show Linear (mx+b).

@@ -24,7 +24,7 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Plot Properties",
 		&[
-			Off("Connect Data Points"),
+			Insert("Connect Data Points", "connect-points"),
 			Sub("Histogram Properties", &[Off("Histogram Scale"), Off("Bin Settings")]),
 			Off("Extend Box Plot Whiskers"),
 			Off("Show All Labels"),

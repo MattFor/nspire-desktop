@@ -177,6 +177,18 @@ fn residual_sum(points: &[(f64, f64)], m: f64, b: f64) -> f64 {
 	points.iter().map(|&(a, c)| (c - (m * a + b)).powi(2)).sum()
 }
 
+/// The sum of the squared residuals of lists `x` and `y` about the curve of `fit`.
+pub fn fit_squares(columns: &[Column], x: &str, y: &str, fit: &Fit) -> f64 {
+	let (Some(x), Some(y)) = (find(columns, Some(x)), find(columns, Some(y))) else {
+		return 0.0;
+	};
+	fit_sum(&pairs(x, y), fit)
+}
+
+fn fit_sum(points: &[(f64, f64)], fit: &Fit) -> f64 {
+	points.iter().map(|&(a, c)| (c - fit.curve.eval(a)).powi(2)).sum()
+}
+
 /// A fit as the page shows it: its curve and TI's label lines.
 #[derive(Debug)]
 pub struct Fit {
@@ -869,29 +881,31 @@ pub fn layout(
 				|m: f64, b: f64| clip(m, b, [lo, hi], [vlo, vhi]).map(|[a, c, d, e]| (px(a), py(c), px(d), py(e)));
 			let is_line = |n: &str| matches!(selected, Some(Selected::Line(s)) if nspire_doc::sym::same_name(s, n));
 			let is_fit = |f: Regression| matches!(selected, Some(Selected::Fit(s)) if *s == f);
+			// Run 6: a square from point (a, c) to the curve's value `at` there, on the side where it stays clear of
+			// the curve (`slope` there), cut to the plot.
+			let square = |a: f64, c: f64, at: f64, slope: f64| {
+				let (x0, y0, y1) = (px(a), py(c), py(at));
+				let side = (y1 - y0).abs();
+				let x1 = if (c - at) * slope <= 0.0 { x0 + side } else { x0 - side };
+				let [x0, x1] = [x0.min(x1).max(left), x0.max(x1).min(width)];
+				let [y0, y1] = [y0.min(y1).max(0.0), y0.max(y1).min(bottom)];
+				(x1 > x0 && y1 > y0 && side.is_finite()).then_some((x0, y0, x1 - x0, y1 - y0))
+			};
 			for l in lines {
 				if is_line(&l.name) {
 					s.fits.extend(ends(l.m, l.b));
 				} else {
 					s.lines.extend(ends(l.m, l.b));
 				}
-				if l.squares.is_none() {
-					continue;
-				}
-				// Run 6: a square from each point to the line, on the side where it stays clear of the line, cut to
-				// the plot.
-				for &(a, c) in &p {
-					let (x0, y0, y1) = (px(a), py(c), py(l.m * a + l.b));
-					let side = (y1 - y0).abs();
-					let right = (c - (l.m * a + l.b)) * l.m <= 0.0;
-					let x1 = if right { x0 + side } else { x0 - side };
-					let [x0, x1] = [x0.min(x1).max(left), x0.max(x1).min(width)];
-					let [y0, y1] = [y0.min(y1).max(0.0), y0.max(y1).min(bottom)];
-					if x1 > x0 && y1 > y0 && side.is_finite() {
-						s.squares.push((x0, y0, x1 - x0, y1 - y0));
-					}
+				if l.squares.is_some() {
+					s.squares
+						.extend(p.iter().filter_map(|&(a, c)| square(a, c, l.m * a + l.b, l.m)));
 				}
 			}
+			let squared = |f: Regression| {
+				page.and_then(|p| p.plots.first())
+					.is_some_and(|p| p.fit_squares.contains(&f))
+			};
 			let window = nspire_plot::Window {
 				xmin: lo,
 				xmax: hi,
@@ -909,6 +923,13 @@ pub fn layout(
 				} else {
 					s.lines.extend(pieces);
 				}
+				if squared(f.fit) {
+					let h = ((hi - lo) * 1e-6).max(1e-12);
+					s.squares.extend(p.iter().filter_map(|&(a, c)| {
+						let slope = (f.curve.eval(a + h) - f.curve.eval(a - h)) / (2.0 * h);
+						square(a, c, f.curve.eval(a), slope)
+					}));
+				}
 			}
 			let labelled = match selected {
 				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == *f).map(Ok),
@@ -918,11 +939,15 @@ pub fn layout(
 			let right = width - 2.0 * unit;
 			match labelled {
 				// TI's r² line sits right under the equation, both flush left (run 5).
+				// Run 7: while squares show, the sum takes r²'s place.
 				Some(Ok(f)) => {
-					let (text, first) = match &f.r2 {
-						Some(r2) => (format!("y = {}\n{r2}", f.equation), 0.25),
-						None => (format!("y = {}", f.equation), 0.5),
-					};
+					let mut text = format!("y = {}", f.equation);
+					if squared(f.fit) {
+						text = format!("{text}\n{}", squares_text(fit_sum(&p, f)));
+					} else if let Some(r2) = &f.r2 {
+						text = format!("{text}\n{r2}");
+					}
+					let first = 0.5 / text.lines().count() as f64;
 					s.anchored.push((shown(&text), right, 81.5 * unit, 1.0, first));
 				}
 				Some(Err(l)) => {
@@ -1251,6 +1276,7 @@ mod tests {
 				lines: false,
 				movables: Vec::new(),
 				regressions: Vec::new(),
+				fit_squares: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1300,6 +1326,7 @@ mod tests {
 				lines: false,
 				movables: Vec::new(),
 				regressions: Vec::new(),
+				fit_squares: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1374,6 +1401,7 @@ mod tests {
 				lines: false,
 				movables: vec![line("m1", 1.0, 2.0, false), line("m2", -1.5, 8.82118, false)],
 				regressions: Vec::new(),
+				fit_squares: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1543,6 +1571,59 @@ mod tests {
 		assert_eq!(stat_vars(&cas), kept);
 		assert!((fits[0].curve.eval(10.0) - 17.4226190476).abs() < 1e-6);
 		assert!(run_fit(&mut cas, Regression::LinearMx, "a1", "a9", &s).is_err());
+		// Residual squares on the linear fit (run 7): a square per point, the sum in r²'s place.
+		let cols = columns(&[
+			Variable::new("a1", VarKind::List, "{1,2,2,3,3,3,4,5,10}"),
+			Variable::new("b1", VarKind::List, "{2,4,4,6,8,9,12,13,15}"),
+		]);
+		let sum = fit_squares(&cols, "a1", "b1", &fits[0]);
+		let by_hand: f64 = [
+			(1.0, 2.0),
+			(2.0, 4.0),
+			(2.0, 4.0),
+			(3.0, 6.0),
+			(3.0, 8.0),
+			(3.0, 9.0),
+			(4.0, 12.0),
+		]
+		.into_iter()
+		.chain([(5.0, 13.0), (10.0, 15.0)])
+		.map(|(x, y): (f64, f64)| (y - (1.470_238_095_238_095 * x + 2.720_238_095_238_095)).powi(2))
+		.sum();
+		assert!((sum - by_hand).abs() < 1e-6, "{sum} {by_hand}");
+		let spec = spec(&cols, Some("a1"), Some("b1"), PlotKind::Scatter).expect("scatter");
+		let page = DataStats {
+			x: Some("a1".into()),
+			y: Some("b1".into()),
+			plots: vec![nspire_doc::apps::Plot {
+				kind: None,
+				plot_type: Some(PlotKind::Scatter.code()),
+				caption: None,
+				expressions: Vec::new(),
+				world: None,
+				lines: false,
+				movables: Vec::new(),
+				regressions: vec![Regression::LinearMx],
+				fit_squares: vec![Regression::LinearMx],
+			}],
+			attributes: Vec::new(),
+			axes: vec![
+				nspire_doc::apps::Axis {
+					orientation: "horizontal".into(),
+					range: spec.x_range,
+				},
+				nspire_doc::apps::Axis {
+					orientation: "vertical".into(),
+					range: spec.y_range,
+				},
+			],
+		};
+		let fit = Selected::Fit(Regression::LinearMx);
+		let scene = layout(&cols, Some(&page), &fits[..1], Some(&fit), 636.0, 424.0);
+		assert_eq!(scene.squares.len(), 9, "{:?}", scene.squares);
+		assert_eq!(squares_text(sum), "Sum of squares = 41.8393");
+		let want = format!("y = 1.47024\u{B7}x+2.72024\n{}", squares_text(sum));
+		assert!(scene.anchored.iter().any(|a| a.0 == want), "{:?}", scene.anchored);
 	}
 
 	#[test]
@@ -1584,6 +1665,7 @@ mod tests {
 				lines: false,
 				movables: Vec::new(),
 				regressions: Vec::new(),
+				fit_squares: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1719,6 +1801,7 @@ mod tests {
 				lines: false,
 				movables: Vec::new(),
 				regressions: Vec::new(),
+				fit_squares: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),

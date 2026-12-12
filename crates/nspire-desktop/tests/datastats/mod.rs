@@ -186,6 +186,17 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		format!("{:?} {:?}", v.dots(), v.captions())
 	})?;
 	c.h.shot("datastats-scatter.png")?;
+	// Plot Properties ▸ Connect Data Points joins the cases as XY Line Plot does; then it reads Hide Connecting Lines.
+	plot_type("connect-points")?;
+	c.wait("connected", || page().is_ok_and(|d| d.kind() == Some(PlotKind::XyLine)))?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().any(|l| l == "Hide Connecting Lines"), || {
+		format!("{labels:?}")
+	})?;
+	plot_type("connect-points")?;
+	c.wait("lines hidden", || {
+		page().is_ok_and(|d| d.kind() == Some(PlotKind::Scatter))
+	})?;
 	// Analyze ▸ Add Movable Line also stores the function m1; Regression ▸ Show Linear (mx+b) draws the fit.
 	plot_type("movable-line")?;
 	c.wait("movable line", || {
@@ -233,6 +244,25 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		check(labels.iter().any(|l| l == want), || format!("{want}: {labels:?}"))?;
 	}
 	c.h.shot("datastats-two-fits.png")?;
+	// Residuals ▸ Show Residual Squares on the selected quadratic fit; undo takes them off.
+	let fit_squares = || {
+		page()
+			.ok()
+			.and_then(|d| d.plots.into_iter().next())
+			.map(|p| p.fit_squares)
+			.unwrap_or_default()
+	};
+	plot_type("residual-squares")?;
+	c.wait("fit squares", || {
+		fit_squares() == [nspire_doc::apps::Regression::Quadratic]
+	})?;
+	c.wait("fit squares drawn", || {
+		let (n, label) = v.residual_squares_drawn();
+		n > 0 && label.is_some()
+	})?;
+	c.h.shot("datastats-fit-squares.png")?;
+	w.activate("undo");
+	c.wait("fit squares undone", || fit_squares().is_empty())?;
 	plot_type("regression-0")?;
 	c.wait("linear hidden", || fits().is_ok_and(|e| e == ["QuadReg  num2,num3"]))?;
 	w.activate("undo");

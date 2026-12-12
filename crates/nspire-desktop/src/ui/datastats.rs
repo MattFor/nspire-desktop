@@ -63,9 +63,10 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			_ => None,
 		},
 	);
-	let (lines, fits) = page
+	let kind = page.as_ref().and_then(DataStats::kind);
+	let (lines, fits, squared) = page
 		.and_then(|p| p.plots.into_iter().next())
-		.map(|p| (p.movables, p.regressions))
+		.map(|p| (p.movables, p.regressions, p.fit_squares))
 		.unwrap_or_default();
 	let selected = view.and_then(|v| v.state.borrow().selected.clone());
 	let line = view.and_then(DataStatsView::lock_target);
@@ -78,14 +79,22 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		_ => ("Remove".to_owned(), false),
 	};
 	// TI's labels follow the page: strings 33, 38 and the Hide of each fit shown (95 to 117).
-	// Run 5: Residuals acts on the selected movable line only; strings 42 and 43.
+	// Run 5: Residuals needs a selected line or fit; strings 42 and 43.
 	let squares = match view.and_then(|v| v.state.borrow().selected.clone()) {
-		Some(model::Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, &n)),
-		_ => None,
-	}
-	.map(|l| l.squares.is_some());
+		Some(model::Selected::Line(n)) => lines
+			.iter()
+			.find(|l| nspire_doc::sym::same_name(&l.name, &n))
+			.map(|l| l.squares.is_some()),
+		Some(model::Selected::Fit(f)) => fits.contains(&f).then(|| squared.contains(&f)),
+		None => None,
+	};
 	patch(&menu, &|command| match command {
 		"remove" => Some(remove.clone()),
+		// Strings 12 and 13: an X-Y line plot is a scatter plot with connecting lines.
+		"connect-points" => Some(match kind {
+			Some(PlotKind::XyLine) => ("Hide Connecting Lines".to_owned(), true),
+			k => ("Connect Data Points".to_owned(), k == Some(PlotKind::Scatter)),
+		}),
 		"residual-squares" => Some(match squares {
 			Some(true) => ("Hide Residual Squares".to_owned(), true),
 			on => ("Show Residual Squares".to_owned(), on.is_some()),
@@ -735,6 +744,15 @@ impl DataStatsView {
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
 			"residual-squares" => return self.residual_squares(),
+			// Plot Properties ▸ Connect Data Points sets what XY Line Plot sets (LineBetweenPoints).
+			"connect-points" => {
+				let kind = self.state.borrow().page.as_ref().and_then(DataStats::kind);
+				return match kind {
+					Some(PlotKind::Scatter) => self.menu("xy-line"),
+					Some(PlotKind::XyLine) => self.menu("scatter"),
+					_ => {}
+				};
+			}
 			_ => {}
 		}
 		let fit = command
@@ -880,40 +898,58 @@ impl DataStatsView {
 		Movable { squares, ..line }
 	}
 
-	/// Analyze ▸ Residuals ▸ Show Residual Squares or Hide Residual Squares on the selected movable line (run 6),
-	/// as one undo step.
+	/// Analyze ▸ Residuals ▸ Show Residual Squares or Hide Residual Squares on the selected movable line (run 6) or
+	/// fit, as one undo step.
 	fn residual_squares(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let line = {
+		let pane = self.pane;
+		let (selected, shown, edits) = {
 			let s = self.state.borrow();
-			let Some(model::Selected::Line(name)) = &s.selected else {
+			let (Some(selected), Some(page)) = (s.selected.clone(), s.page.as_ref()) else {
 				return;
 			};
-			let lines = s
-				.page
-				.as_ref()
-				.and_then(|p| p.plots.first())
-				.map(|p| p.movables.clone());
-			lines
-				.unwrap_or_default()
-				.into_iter()
-				.find(|l| nspire_doc::sym::same_name(&l.name, name))
+			let Some(plot) = page.plots.first() else {
+				return;
+			};
+			match &selected {
+				model::Selected::Line(name) => {
+					let Some(line) = plot
+						.movables
+						.iter()
+						.find(|l| nspire_doc::sym::same_name(&l.name, name))
+						.cloned()
+					else {
+						return;
+					};
+					let shown = line.squares.is_some();
+					let line = self.with_sum(Movable {
+						squares: (!shown).then_some(0.0),
+						..line
+					});
+					(selected, shown, line_edits(pane, line))
+				}
+				&model::Selected::Fit(fit) => {
+					let shown = plot.fit_squares.contains(&fit);
+					let computed = s.fits.iter().find(|f| f.fit == fit);
+					let sum = match (shown, page.x.as_deref().zip(page.y.as_deref()), computed) {
+						(true, ..) => None,
+						(false, Some((x, y)), Some(f)) => Some(model::fit_squares(&s.columns, x, y, f)),
+						_ => return,
+					};
+					let edit = DataStatsEdit::FitSquares { fit, sum };
+					(selected, shown, vec![Edit::DataStats { pane, edit }])
+				}
+			}
 		};
-		let Some(line) = line else {
-			return;
-		};
-		let label = if line.squares.is_some() {
+		let label = if shown {
 			"Hide Residual Squares"
 		} else {
 			"Show Residual Squares"
 		};
-		let squares = if line.squares.is_some() { None } else { Some(0.0) };
-		let line = self.with_sum(Movable { squares, ..line });
-		let name = line.name.clone();
-		if tab.transaction(label, line_edits(self.pane, line), Some(self.pane), false) {
-			self.select(Some(model::Selected::Line(name)));
+		if tab.transaction(label, edits, Some(pane), false) {
+			self.select(Some(selected));
 			self.reload();
 		}
 	}

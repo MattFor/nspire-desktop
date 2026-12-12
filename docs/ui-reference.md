@@ -2529,8 +2529,11 @@ Where the middle part ends is not read from TI: the app takes the middle third.
 Residual Squares` draws a black square outline per point. Its vertical side runs from the point to the line; it
 lies on the side where it stays clear of the line (right of a point above a falling line, left of one below).
 The squares are under the dots. The label gets a second line `Sum of squares = 4.63774` (string 172), and the
-item then reads `Hide Residual Squares` (string 43). A drag or Lock updates the sum. Squares on a fit are not
-observed: the app offers Residuals only for a selected movable line.
+item then reads `Hide Residual Squares` (string 43). A drag or Lock updates the sum. Run 7 (same day, `a1`,
+`b1` with Linear (mx+b) selected): the squares follow the same side rule about the fit, a square that leaves the
+plot is cut at its edge, and the label shows `y = …` and `Sum of squares = 41.8393` without its r² line (the
+document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 12) sets only `LineBetweenPoints`
+1, as XY Line Plot does; the item then reads `Hide Connecting Lines` (string 13).
 
 ### 12.19 Program Editor (TI-Basic)
 
