@@ -7,6 +7,7 @@
 // A test binary without the libtest harness: clippy.toml's allow-unwrap-in-tests does not reach it.
 #![allow(clippy::unwrap_used)]
 
+mod apps;
 mod common;
 mod datastats;
 mod frame;
@@ -4051,6 +4052,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_graphs", graphs::editor_graphs),
 		("editor_graphs_analyze", graphs::editor_graphs_analyze),
 		("editor_datastats", datastats::editor_datastats),
+		("editor_question", apps::editor_question),
 		("qa_hostile_documents", qa::hostile_documents),
 		("qa_shell_blocks", qa::shell_blocks),
 		("qa_window_sizes", qa::window_sizes),

@@ -33,6 +33,7 @@ mod preview;
 pub mod print;
 pub mod program;
 pub mod python;
+pub mod question;
 mod tiles;
 mod window;
 pub mod wizards;

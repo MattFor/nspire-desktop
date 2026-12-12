@@ -12,6 +12,7 @@ mod lua;
 mod notes;
 mod program;
 mod python;
+mod question;
 mod readonly;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
@@ -32,7 +33,8 @@ pub use notes::{
 };
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};
-pub use readonly::{Choice, Question, QuestionKind, Vernier};
+pub use question::{Answer, Choice, MAX_TEXT, Question, QuestionEdit, QuestionKind};
+pub use readonly::Vernier;
 
 pub(crate) use calculator::apply as apply_calculator;
 pub(crate) use datastats::apply as apply_datastats;
@@ -45,6 +47,7 @@ pub(crate) use lua::apply as apply_lua;
 pub(crate) use notes::apply as apply_notes;
 pub(crate) use program::apply as apply_program;
 pub(crate) use python::{file_name as python_file_name, normalise_source, set_dirf};
+pub(crate) use question::apply as apply_question;
 
 use crate::document::Document;
 use crate::xml::{Element, Ns};
@@ -154,7 +157,7 @@ pub enum App {
 	Graphs(Graphs),
 	/// Data & Statistics.
 	DataStats(DataStats),
-	/// Question (read-only).
+	/// Question.
 	Question(Question),
 	/// Vernier DataQuest (read-only).
 	Vernier(Vernier),
@@ -282,7 +285,7 @@ pub(crate) fn read(doc: &Document, w: &Element) -> Result<App, Error> {
 		AppKind::Lists => App::Lists(lists::read(w, &ns)),
 		AppKind::Graphs => App::Graphs(graphs::read(w, &ns)),
 		AppKind::DataStats => App::DataStats(datastats::read(w, &ns)),
-		AppKind::Question => App::Question(readonly::question(w, &ns)),
+		AppKind::Question => App::Question(question::read(w, &ns)),
 		AppKind::Vernier => App::Vernier(readonly::vernier(w, &ns)),
 		AppKind::Unknown(t) => App::Unknown(t),
 	})

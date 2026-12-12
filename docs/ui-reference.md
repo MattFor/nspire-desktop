@@ -2457,6 +2457,36 @@ constrains the segment to 15° increments`; `Circle: Click the center location (
 coordinates) then click to define the radius (or enter the radius); SHIFT constrains the radius to integer
 increments`. A name typed right after a point is placed labels it.
 
+### 12.25 Question (student side)
+
+Observed 2026-12-12 in 6.3.0.119 on crafted documents (Handheld page size); menu and strings read from
+`phoenix.dll` **[TI]**. Saved forms: the module comment of `crates/nspire-doc/src/apps/question.rs`.
+
+**Page.** The question text sits in a grey band at the top. Below it is the answer area: round buttons for
+one choice, check boxes for several, a white box with a blue border for typed answers. Tab moves from the
+question to the answer area, Down moves between choices, Enter selects one.
+
+**Menu [TI].**
+
+| Menu          | Items                      |
+|---------------|----------------------------|
+| Clear Answers | Current Question, Document |
+| Check Answer  | Check Answer               |
+| Insert        | Expression Box, Chem Box   |
+| Format        | Format text...             |
+
+The context menu holds Check Answer and Clear Answer in Question. The Check Answer submenu shows in exam
+documents too. Its item works only in a self-check document once an answer is selected (TI's help text).
+
+**Check Answer [TI].** A right answer gives `Your current answer is correct.` with OK. A wrong one gives
+`Your current answer is incorrect.` with Show Correct Answer and Try Again. Show Correct Answer marks the
+right choices with a check mark; an open response shows its suggested answer at the bottom of the page. The
+marks stay until the document is opened again.
+
+**This app.** Multiple choice, multiple response, open response and chemistry answers are stored as TI stores
+them. Expression, equation, points and lists questions show their text and are not answered yet. Authoring
+(Teacher Software) is left out.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

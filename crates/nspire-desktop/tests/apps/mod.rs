@@ -1,0 +1,233 @@
+//! GUI cases for Question, DataQuest, Widget and Lua pages.
+
+use gtk::prelude::*;
+use nspire_desktop::ui::question::{CORRECT, INCORRECT};
+use nspire_doc::apps::{Answer, App, Question};
+use nspire_doc::{Document, PageId, PaneId};
+
+use super::{Ctx, check, tab};
+
+fn r2d(text: &str) -> String {
+	let words: Vec<String> = text.split(' ').map(str::to_owned).collect();
+	let leaves: String = words
+		.iter()
+		.enumerate()
+		.map(|(i, w)| {
+			let sp = if i + 1 < words.len() { " " } else { "" };
+			format!("&lt;leaf name=&quot;1word&quot;&gt;{w}{sp}&lt;/leaf&gt;")
+		})
+		.collect();
+	format!(
+		"&lt;r2dtotree&gt;&lt;node name=&quot;1doc&quot;&gt;&lt;node name=&quot;1para&quot;&gt;&lt;node \
+		 name=&quot;1rtline&quot;&gt;{leaves}&lt;/node&gt;&lt;/node&gt;&lt;/node&gt;&lt;/r2dtotree&gt;"
+	)
+}
+
+fn card(schk: bool, tmpl: u32, body: &str) -> String {
+	format!(
+		"<card clay=\"0\" h1=\"10000\" h2=\"10000\" w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard><flag>0\
+		 </flag><wdgt xmlns:qn=\"urn:TI.QuestionApp\" type=\"TI.QuestionApp\" ver=\"1.0\"><qn:mFlags>0</qn:mFlags>\
+		 <qn:value>7</qn:value><qn:cry>0</qn:cry><qn:legal>none</qn:legal><qn:schk>{schk}</qn:schk><qn:ques \
+		 tmpl=\"{tmpl}\" vers=\"2.0\">{body}<qn:lout><qn:pcnt>0.000000</qn:pcnt><qn:ornt>0</qn:ornt></qn:lout>\
+		 </qn:ques></wdgt></card>"
+	)
+}
+
+fn choices(kind: u32, prompt: &str, list: &[(&str, bool)]) -> String {
+	let labels: String = list
+		.iter()
+		.enumerate()
+		.map(|(i, (t, right))| {
+			let crct = if *right { " crct=\"true\"" } else { "" };
+			format!("<qn:rlbl idnt=\"{}\"{crct}>{}</qn:rlbl>", i + 1, r2d(t))
+		})
+		.collect();
+	format!(
+		"<qn:mltc type=\"{kind}\"><qn:mtxt>{}</qn:mtxt>{labels}</qn:mltc>",
+		r2d(prompt)
+	)
+}
+
+/// A self-check document as TI 6.3 saves one (zzq-a, 2026-12-12): one choice, several choices, open response.
+/// The second page has no GUID, as in a document from older software.
+fn question_doc() -> Vec<u8> {
+	let mut pkg = nspire_tns::Package::read(&nspire_tns::notes("", "x").unwrap()).unwrap();
+	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
+	let open = format!(
+		"<qn:open case=\"0\"><qn:mtxt>{}</qn:mtxt><qn:rstr>text(\"\")</qn:rstr><qn:rsft>text(\"\")</qn:rsft>\
+		 </qn:open>",
+		r2d("Name a colour")
+	);
+	let first = card(
+		true,
+		2,
+		&choices(
+			1,
+			"Pick one colour",
+			&[("red", false), ("green", true), ("blue", false)],
+		),
+	)
+	.replace(
+		"<qn:ques",
+		"<qn:guid>33F7C25075CC47B2A03B3C86D18DDF8A</qn:guid><qn:ques",
+	);
+	let xml = format!(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\" ver=\"1.0\" pbname=\"\"><sym>\
+		 </sym>{first}{}{}</prob>",
+		card(
+			true,
+			2,
+			&choices(2, "Pick the vowels", &[("a", true), ("b", false), ("e", true)])
+		),
+		card(true, 1, &open),
+	);
+	let header = e.cipher_header();
+	e.set_xml(&xml, header).unwrap();
+	pkg.write().unwrap()
+}
+
+fn pane(page: usize) -> PaneId {
+	PaneId {
+		problem: 0,
+		page,
+		pane: 0,
+	}
+}
+
+fn stored(doc: &Document, page: usize) -> Result<Question, String> {
+	match doc.pane(pane(page)).and_then(|p| p.app()) {
+		Ok(App::Question(q)) => Ok(q),
+		other => Err(format!("{other:?}")),
+	}
+}
+
+/// A teacher's self-check document. The student picks a choice, ticks several, types an answer: each is stored
+/// as TI stores it, with its hidden variable. Check Answer says whether the choice is right and can show the right
+/// one; Clear Answers ▸ Current Question and ▸ Document take answers off; Undo puts them back. Saving keeps them.
+pub fn editor_question(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.docs.join("zzquestion.tns");
+	std::fs::write(&path, question_doc()).map_err(|e| e.to_string())?;
+	w.open_computer_document(path.clone());
+	c.wait("Question document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Question page", || t.question_view().is_some())?;
+	let v = t.question_view().ok_or("no Question view")?;
+	check(v.prompt.text() == "Pick one colour" && v.choices.len() == 3, || {
+		format!("{:?} {}", v.prompt.text(), v.choices.len())
+	})?;
+	check(!v.can_check(), || "Check Answer works without an answer".into())?;
+	c.h.shot("question-choice.png")?;
+
+	// One choice: `choice(2)` and the hidden list `{2}`.
+	v.choices[1].set_active(true);
+	c.wait("answer stored", || {
+		stored(&t.doc.borrow(), 0).is_ok_and(|q| q.response.as_deref() == Some("choice(2)"))
+	})?;
+	let var = stored(&t.doc.borrow(), 0)?.variable.ok_or("no answer variable")?;
+	check(var.starts_with("q33F7C25075CC47B.q") && var.ends_with("_mcl"), || {
+		var.clone()
+	})?;
+	let hidden = t
+		.doc
+		.borrow()
+		.problem(0)
+		.map(|p| p.variables())
+		.unwrap_or_default()
+		.into_iter()
+		.find(|x| x.name == var.to_lowercase())
+		.ok_or("no hidden variable")?;
+	check(hidden.is_hidden() && hidden.value == "{2}", || format!("{hidden:?}"))?;
+
+	// Check Answer: right, then wrong with Show Correct Answer.
+	check(v.can_check(), || "Check Answer does not work with an answer".into())?;
+	w.activate_with("question-menu", "check");
+	let text = c.h.answer("Check Answer", "OK")?;
+	check(text.contains(CORRECT), || text.clone())?;
+	v.choices[0].set_active(true);
+	c.wait("new answer", || {
+		stored(&t.doc.borrow(), 0).is_ok_and(|q| q.response.as_deref() == Some("choice(1)"))
+	})?;
+	w.activate_with("question-menu", "check");
+	let (_, text) = c.h.dialog("Check Answer", 20)?;
+	check(text.contains(INCORRECT) && text.contains("Try Again"), || text.clone())?;
+	c.h.shot("question-check-incorrect.png")?;
+	c.h.answer("Check Answer", "Show Correct Answer")?;
+	check(v.choices[1].label().is_some_and(|l| l.ends_with('\u{2713}')), || {
+		format!("{:?}", v.choices[1].label())
+	})?;
+	c.h.shot("question-correct-shown.png")?;
+
+	// Clear Answers ▸ Current Question removes the answer and its variable; Undo brings both back.
+	w.activate_with("question-menu", "clear");
+	c.wait("cleared", || {
+		stored(&t.doc.borrow(), 0).is_ok_and(|q| q.response.is_none())
+	})?;
+	let gone = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+	check(gone.iter().all(|x| x.name != var.to_lowercase()), || {
+		format!("{gone:?}")
+	})?;
+	let v = t.question_view().ok_or("no view after clear")?;
+	check(v.choices.iter().all(|b| !b.is_active()), || {
+		"a choice is still on".into()
+	})?;
+	w.activate("undo");
+	c.wait("undo", || {
+		stored(&t.doc.borrow(), 0).is_ok_and(|q| q.response.as_deref() == Some("choice(1)"))
+	})?;
+
+	// Several choices: `choices({1,3})`; the page without a GUID gets one.
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("page 2", || {
+		t.question_view().is_some_and(|v| v.prompt.text() == "Pick the vowels")
+	})?;
+	let v = t.question_view().ok_or("no view on page 2")?;
+	v.choices[2].set_active(true);
+	v.choices[0].set_active(true);
+	c.wait("two choices", || {
+		stored(&t.doc.borrow(), 1).is_ok_and(|q| q.response.as_deref() == Some("choices({1,3})"))
+	})?;
+	check(v.verdict() == Some(true), || format!("{:?}", v.verdict()))?;
+
+	// Open response: typed text is stored when the box loses the keyboard.
+	t.go_to(PageId { problem: 0, page: 2 });
+	c.wait("page 3", || t.question_view().is_some_and(|v| v.text.is_some()))?;
+	let v = t.question_view().ok_or("no view on page 3")?;
+	let tv = v.text.clone().ok_or("no text box")?;
+	tv.grab_focus();
+	tv.buffer().set_text("green \"leaf\"");
+	c.h.shot("question-open.png")?;
+	v.flush();
+	let q = stored(&t.doc.borrow(), 2)?;
+	check(q.answer() == Some(Answer::Text("green \"leaf\"".into())), || {
+		format!("{q:?}")
+	})?;
+	// The teacher left no answer to compare with: Check Answer has nothing to say.
+	check(v.verdict().is_none(), || format!("{:?}", v.verdict()))?;
+
+	// Saving keeps every answer; Clear Answers ▸ Document takes all of them off in one step.
+	t.save_to(&path)?;
+	let back = Document::open(&std::fs::read(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let answers: Vec<_> = (0..3).map(|p| stored(&back, p).ok().and_then(|q| q.response)).collect();
+	check(
+		answers
+			== [
+				Some("choice(1)".into()),
+				Some("choices({1,3})".into()),
+				Some("text(\"green \"\"leaf\"\"\")".into()),
+			],
+		|| format!("{answers:?}"),
+	)?;
+	w.activate_with("question-menu", "clear-document");
+	c.wait("all cleared", || {
+		(0..3).all(|p| stored(&t.doc.borrow(), p).is_ok_and(|q| q.response.is_none()))
+	})?;
+	w.activate("undo");
+	c.wait("undo all", || {
+		(0..3).all(|p| stored(&t.doc.borrow(), p).is_ok_and(|q| q.response.is_some()))
+	})?;
+	// Undo went back to the saved state: the document closes without asking.
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}

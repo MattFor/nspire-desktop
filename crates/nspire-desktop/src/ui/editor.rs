@@ -46,6 +46,7 @@ enum View {
 	Lists(lists::ListsView),
 	Program(program::ProgramView),
 	DataStats(datastats::DataStatsView),
+	Question(super::question::QuestionView),
 	Other(gtk::Widget),
 }
 
@@ -61,6 +62,7 @@ impl View {
 			View::Lists(v) => v.root.clone().upcast(),
 			View::Program(v) => v.root.clone().upcast(),
 			View::DataStats(v) => v.root.clone().upcast(),
+			View::Question(v) => v.root.clone().upcast(),
 			View::Other(w) => w.clone(),
 		}
 	}
@@ -74,6 +76,7 @@ impl View {
 			View::Lists(v) => v.flush(),
 			View::Program(v) => v.flush(),
 			View::Graphs(v) => v.flush(),
+			View::Question(v) => v.flush(),
 			_ => {}
 		}
 	}
@@ -86,6 +89,7 @@ impl View {
 			View::Python(v) => v.detach(),
 			View::Lists(v) => v.detach(),
 			View::Program(v) => v.detach(),
+			View::Question(v) => v.detach(),
 			_ => {}
 		}
 	}
@@ -901,6 +905,7 @@ impl DocTab {
 				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s)),
 				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 				Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
+				Ok(App::Question(q)) => View::Question(super::question::QuestionView::new(self, id, &q)),
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};
@@ -986,6 +991,7 @@ impl DocTab {
 			Some(View::Geometry(v)) => v.focus(),
 			Some(View::Lists(v)) => v.focus(),
 			Some(View::DataStats(v)) => v.focus(),
+			Some(View::Question(v)) => v.focus(),
 			_ => {}
 		}
 	}
@@ -1420,6 +1426,14 @@ impl DocTab {
 		}
 	}
 
+	/// The active Question view, if it is one.
+	pub fn question_view(&self) -> Option<super::question::QuestionView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Question(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
 	/// The Shell views on the current page.
 	pub fn shell_views(&self) -> Vec<python::ShellView> {
 		self.views
@@ -1507,6 +1521,7 @@ impl DocTab {
 			AppKind::Lists => Some(calc_menu(crate::model::lists::MENU, "lists-menu")),
 			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),
 			AppKind::DataStats => Some(calc_menu(crate::model::datastatsmenu::MENU, "datastats-menu")),
+			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {
