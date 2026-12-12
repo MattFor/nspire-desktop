@@ -480,12 +480,12 @@ impl Document {
 					name: name.to_owned(),
 					..s.raw.clone()
 				};
-				let header = if s.raw.method == METHOD_TI {
-					s.raw.cipher_header()
+				if s.raw.method == METHOD_TI {
+					raw.set_xml(&xml, s.raw.cipher_header())?;
 				} else {
-					None
-				};
-				raw.set_xml(&xml, header)?;
+					// Another tool's plain entry stays plain: TIXC cannot carry its free tag spacing (defect row 86).
+					raw.set_file(xml.as_bytes())?;
+				}
 				raw
 			}
 			None => RawEntry::new_xml(name, &xml, None)?,
