@@ -12,7 +12,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{cairo, gdk, gio, glib, pango};
+use gtk::subclass::prelude::*;
+use gtk::{cairo, gdk, gio, glib, graphene, pango};
 use nspire_cas::Cas;
 use nspire_doc::apps::{App, AppKind, NewApp, PythonEdit, PythonEditor};
 use nspire_doc::sym::{VarKind, Variable};
@@ -804,12 +805,6 @@ fn colour_tags(buffer: &gtk::TextBuffer) {
 			.foreground("#888a85")
 			.build(),
 		gtk::TextTag::builder().name("py-number").foreground("#c4a000").build(),
-		gtk::TextTag::builder()
-			.name("py-field")
-			.background("#d3d7cf")
-			// The field is a private-use character: a font that has a glyph there draws an icon, so hide it.
-			.foreground("#d3d7cf")
-			.build(),
 	] {
 		table.add(&tag);
 	}
@@ -817,19 +812,11 @@ fn colour_tags(buffer: &gtk::TextBuffer) {
 
 fn colour(buffer: &gtk::TextBuffer) {
 	let (start, end) = buffer.bounds();
-	for n in ["py-keyword", "py-string", "py-comment", "py-number", "py-field"] {
+	for n in ["py-keyword", "py-string", "py-comment", "py-number"] {
 		buffer.remove_tag_by_name(n, &start, &end);
 	}
-	let text = buffer.text(&start, &end, false);
-	// Empty snippet fields: grey boxes where TI draws grey hint words.
-	for (i, c) in text.chars().enumerate() {
-		if crate::model::pymenu::is_field(c) {
-			let at = buffer.iter_at_offset(i32::try_from(i).unwrap_or(i32::MAX));
-			let mut next = at;
-			next.forward_char();
-			buffer.apply_tag_by_name("py-field", &at, &next);
-		}
-	}
+	// The slice holds a character for each field, so its offsets are the buffer's.
+	let text = buffer.slice(&start, &end, true);
 	for (s, e, tok) in model::python_tokens(&text) {
 		let name = match tok {
 			Token::Keyword => "py-keyword",
@@ -845,16 +832,167 @@ fn colour(buffer: &gtk::TextBuffer) {
 	}
 }
 
+mod imp {
+	use super::*;
+
+	/// An empty snippet field: TI's grey hint word, standing for the field's character.
+	#[derive(Default)]
+	pub struct Field {
+		pub ch: Cell<char>,
+		pub layout: RefCell<Option<pango::Layout>>,
+		pub colour: Cell<Option<gdk::RGBA>>,
+	}
+
+	#[glib::object_subclass]
+	impl ObjectSubclass for Field {
+		const NAME: &'static str = "NspirePythonField";
+		type Type = super::Field;
+		type Interfaces = (gdk::Paintable,);
+	}
+
+	impl ObjectImpl for Field {}
+
+	impl gdk::subclass::paintable::PaintableImpl for Field {
+		fn flags(&self) -> gdk::PaintableFlags {
+			gdk::PaintableFlags::STATIC_SIZE | gdk::PaintableFlags::STATIC_CONTENTS
+		}
+
+		fn intrinsic_width(&self) -> i32 {
+			self.layout.borrow().as_ref().map_or(1, |l| l.pixel_size().0.max(1))
+		}
+
+		// The text view puts a paintable on the baseline: the word's ascent, its descent drawn below.
+		fn intrinsic_height(&self) -> i32 {
+			self.layout
+				.borrow()
+				.as_ref()
+				.map_or(1, |l| (l.baseline() / pango::SCALE).max(1))
+		}
+
+		fn snapshot(&self, snapshot: &gdk::Snapshot, _width: f64, _height: f64) {
+			if let (Some(s), Some(l), Some(c)) = (
+				snapshot.downcast_ref::<gtk::Snapshot>(),
+				self.layout.borrow().as_ref(),
+				self.colour.get(),
+			) {
+				s.append_layout(l, &c);
+			}
+		}
+	}
+
+	/// The editor's text view: a grey diamond on each leading space, as TI draws indentation.
+	#[derive(Default)]
+	pub struct ProgramText;
+
+	#[glib::object_subclass]
+	impl ObjectSubclass for ProgramText {
+		const NAME: &'static str = "NspirePythonText";
+		type Type = super::ProgramText;
+		type ParentType = gtk::TextView;
+	}
+
+	impl ObjectImpl for ProgramText {}
+
+	impl WidgetImpl for ProgramText {}
+
+	impl TextViewImpl for ProgramText {
+		fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
+			if layer == gtk::TextViewLayer::AboveText {
+				super::draw_indent(self.obj().upcast_ref(), &snapshot);
+			}
+			self.parent_snapshot_layer(layer, snapshot);
+		}
+	}
+}
+
+glib::wrapper! {
+	/// An empty snippet field as the editor shows it.
+	pub struct Field(ObjectSubclass<imp::Field>) @implements gdk::Paintable;
+}
+
+glib::wrapper! {
+	/// The Python editor's text view.
+	pub struct ProgramText(ObjectSubclass<imp::ProgramText>)
+		@extends gtk::TextView, gtk::Widget,
+		@implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Scrollable;
+}
+
+impl Field {
+	/// The field `ch` in the font and a faint colour of `view`.
+	fn new(view: &gtk::TextView, ch: char) -> Field {
+		let f: Field = glib::Object::new();
+		let imp = f.imp();
+		imp.ch.set(ch);
+		let word = crate::model::pymenu::hint(ch).unwrap_or(" ");
+		imp.layout.replace(Some(view.create_pango_layout(Some(word))));
+		imp.colour.set(Some(faint(view)));
+		f
+	}
+}
+
+/// The grey of TI's hint words and indentation marks: the text colour of `view`, faint.
+fn faint(view: &gtk::TextView) -> gdk::RGBA {
+	let c = view.color();
+	gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * 0.45)
+}
+
+/// `text` at `at` in the editor of `view`, each empty snippet field as its hint word.
+fn insert_program(view: &gtk::TextView, at: &mut gtk::TextIter, text: &str) {
+	let b = view.buffer();
+	let mut rest = text;
+	while let Some((i, ch)) = rest.char_indices().find(|&(_, c)| crate::model::pymenu::is_field(c)) {
+		b.insert(at, &rest[..i]);
+		b.insert_paintable(at, &Field::new(view, ch));
+		rest = &rest[i + ch.len_utf8()..];
+	}
+	b.insert(at, rest);
+}
+
+/// TI's indentation marks: a grey diamond in each leading space of the lines in view.
+fn draw_indent(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
+	let r = view.visible_rect();
+	let (mut line, _) = view.line_at_y(r.y());
+	let (end, _) = view.line_at_y(r.y() + r.height());
+	let grey = faint(view);
+	line.set_line_offset(0);
+	loop {
+		let mut it = line;
+		while it.char() == ' ' {
+			let cell = view.iter_location(&it);
+			let (w, h) = (cell.width() as f32, cell.height() as f32);
+			let d = w * 0.45;
+			snapshot.save();
+			snapshot.translate(&graphene::Point::new(
+				cell.x() as f32 + w / 2.0,
+				cell.y() as f32 + h * 0.55,
+			));
+			snapshot.rotate(45.0);
+			snapshot.append_color(&grey, &graphene::Rect::new(-d / 2.0, -d / 2.0, d, d));
+			snapshot.restore();
+			it.forward_char();
+		}
+		if line.line() >= end.line() || !line.forward_line() {
+			break;
+		}
+	}
+}
+
 impl EditorView {
 	/// The view of `py` on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, py: &PythonEditor) -> EditorView {
 		let buffer = gtk::TextBuffer::new(None);
 		colour_tags(&buffer);
-		buffer.set_text(py.source.as_deref().unwrap_or(""));
+		let view: gtk::TextView = glib::Object::builder::<ProgramText>()
+			.property("buffer", &buffer)
+			.property("monospace", true)
+			.property("top-margin", 6)
+			.property("left-margin", 6)
+			.build()
+			.upcast();
+		insert_program(&view, &mut buffer.start_iter(), py.source.as_deref().unwrap_or(""));
 		buffer.set_enable_undo(false);
 		colour(&buffer);
 		buffer.place_cursor(&buffer.start_iter());
-		let view = monospace_view(&buffer);
 		view.set_editable(!tab.is_read_only());
 		view.add_css_class("python-editor");
 		let header = gtk::Label::builder().label(&py.name).xalign(0.0).build();
@@ -904,10 +1042,15 @@ impl EditorView {
 		*self.timer.borrow_mut() = Some(id);
 	}
 
-	/// The program text.
+	/// The program text, each field as its character.
 	pub fn source(&self) -> String {
-		let (s, e) = self.buffer.bounds();
-		self.buffer.text(&s, &e, false).to_string()
+		let (mut it, end) = self.buffer.bounds();
+		let mut out = String::new();
+		for c in self.buffer.slice(&it, &end, true).chars() {
+			out.push(it.paintable().and_downcast::<Field>().map_or(c, |f| f.imp().ch.get()));
+			it.forward_char();
+		}
+		out
 	}
 
 	/// The page is re-rendered: this view never stores again.
@@ -959,11 +1102,14 @@ impl EditorView {
 		let indent: String = b.text(&line, &at, false).chars().take_while(|&c| c == ' ').collect();
 		let (text, a, z) = crate::model::pymenu::snippet(template, &indent);
 		let offset = at.offset();
-		b.insert(&mut at, &text);
+		insert_program(&self.view, &mut at, &text);
 		let iter = |n: usize| b.iter_at_offset(offset + i32::try_from(n).unwrap_or(0));
 		b.select_range(&iter(a), &iter(z));
 		self.view.grab_focus();
-		self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+		// A view not laid out yet shows its top; scrolled before that it kept the first line out of view.
+		if self.view.height() > 0 {
+			self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+		}
 	}
 
 	/// The program buffer (tests type through it).

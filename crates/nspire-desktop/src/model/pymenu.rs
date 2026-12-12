@@ -103,6 +103,203 @@ pub fn is_field(c: char) -> bool {
 	('\u{E000}'..='\u{F8FF}').contains(&c)
 }
 
+/// The grey hint word TI draws for an empty field **[TI]** (`_study/rea/facts/python-placeholders.tsv`: phoenix.dll's
+/// table of field characters and pyed strings).
+pub fn hint(c: char) -> Option<&'static str> {
+	HINTS
+		.binary_search_by_key(&c, |&(k, _)| k)
+		.ok()
+		.and_then(|i| HINTS.get(i))
+		.map(|&(_, h)| h)
+}
+
+/// Field character and hint, sorted by character.
+const HINTS: &[(char, &str)] = &[
+	('\u{E000}', "BooleanExpr"),
+	('\u{E001}', "block"),
+	('\u{E002}', "var"),
+	('\u{E003}', "size"),
+	('\u{E004}', "start"),
+	('\u{E005}', "stop"),
+	('\u{E006}', "step"),
+	('\u{E007}', "list"),
+	('\u{E008}', "index"),
+	('\u{E009}', "value"),
+	('\u{E00A}', "base"),
+	('\u{E00B}', "min"),
+	('\u{E00C}', "max"),
+	('\u{E00D}', "sequence"),
+	('\u{E00E}', "integer"),
+	('\u{E00F}', "function"),
+	('\u{E010}', "argument"),
+	('\u{E011}', "comment"),
+	('\u{E012}', "item"),
+	('\u{E013}', "delimiter"),
+	('\u{E014}', "unit"),
+	('\u{E015}', "unit"),
+	('\u{E016}', "unit"),
+	('\u{E017}', "rate"),
+	('\u{E018}', "port"),
+	('\u{E019}', "port"),
+	('\u{E01A}', "bb_port"),
+	('\u{E01B}', "vernier"),
+	('\u{E01C}', "mark"),
+	('\u{E01D}', "mode"),
+	('\u{E01E}', "size"),
+	('\u{E01F}', "style"),
+	('\u{E020}', "red"),
+	('\u{E021}', "green"),
+	('\u{E022}', "blue"),
+	('\u{E023}', "time"),
+	('\u{E024}', "frequency"),
+	('\u{E025}', "frequency"),
+	('\u{E026}', "note"),
+	('\u{E027}', "type"),
+	('\u{E028}', "seconds"),
+	('\u{E029}', "row"),
+	('\u{E02A}', "text"),
+	('\u{E02B}', "align"),
+	('\u{E02C}', "duty"),
+	('\u{E02D}', "speed"),
+	('\u{E02E}', "pos"),
+	('\u{E02F}', "frequency"),
+	('\u{E030}', "value"),
+	('\u{E031}', "value"),
+	('\u{E032}', "value"),
+	('\u{E033}', "value"),
+	('\u{E034}', "led_position"),
+	('\u{E035}', "radius"),
+	('\u{E036}', "tick1"),
+	('\u{E037}', "tick2"),
+	('\u{E038}', "real"),
+	('\u{E039}', "imag"),
+	('\u{E03A}', "modulus"),
+	('\u{E03B}', "name"),
+	('\u{E03C}', "list"),
+	('\u{E03D}', "name"),
+	('\u{E03E}', "value"),
+	('\u{E03F}', "mask"),
+	('\u{E040}', "x-list"),
+	('\u{E041}', "y-list"),
+	('\u{E042}', "yScale"),
+	('\u{E043}', "xScale"),
+	('\u{E044}', "ymin"),
+	('\u{E045}', "ymax"),
+	('\u{E046}', "xmin"),
+	('\u{E047}', "xmax"),
+	('\u{E048}', "x"),
+	('\u{E049}', "y"),
+	('\u{E04A}', "x-label"),
+	('\u{E04B}', "y-label"),
+	('\u{E04C}', "title"),
+	('\u{E04D}', "x1"),
+	('\u{E04E}', "y1"),
+	('\u{E04F}', "x2"),
+	('\u{E050}', "y2"),
+	('\u{E051}', "display"),
+	('\u{E052}', "align"),
+	('\u{E053}', "row"),
+	('\u{E054}', "text"),
+	('\u{E055}', "mode"),
+	('\u{E056}', "style"),
+	('\u{E057}', "width"),
+	('\u{E058}', "height"),
+	('\u{E059}', "radius"),
+	('\u{E05A}', "exprOrString"),
+	('\u{E05B}', "startAngle"),
+	('\u{E05C}', "arcAngle"),
+	('\u{E05D}', "shape"),
+	('\u{E05E}', "thickness"),
+	('\u{E05F}', "x3"),
+	('\u{E060}', "y3"),
+	('\u{E061}', "port"),
+	('\u{E062}', "port"),
+	('\u{E063}', "port"),
+	('\u{E064}', "max"),
+	('\u{E065}', "min"),
+	('\u{E066}', "name"),
+	('\u{E067}', "distance"),
+	('\u{E068}', "distance"),
+	('\u{E069}', "angle"),
+	('\u{E06A}', "angle"),
+	('\u{E06B}', "theta"),
+	('\u{E06C}', "heading"),
+	('\u{E06D}', "scale_value"),
+	('\u{E06E}', "power"),
+	('\u{E06F}', "left_wheel"),
+	('\u{E070}', "right_wheel"),
+	('\u{E071}', "left_dir"),
+	('\u{E072}', "right_dir"),
+	('\u{E073}', "x-value"),
+	('\u{E074}', "y-value"),
+	('\u{E075}', "a"),
+	('\u{E076}', "b"),
+	('\u{E077}', "name"),
+	('\u{E078}', "width"),
+	('\u{E079}', "height"),
+	('\u{E07A}', "var"),
+	('\u{E07B}', "x"),
+	('\u{E07C}', "y"),
+	('\u{E07D}', "angle"),
+	('\u{E07E}', "port"),
+	('\u{E07F}', "x-row"),
+	('\u{E080}', "y-row"),
+	('\u{E081}', "speed"),
+	('\u{E082}', "milliseconds"),
+	('\u{E083}', "pin"),
+	('\u{E084}', "tempo"),
+	('\u{E085}', "brightness"),
+	('\u{E086}', "x"),
+	('\u{E087}', "y"),
+	('\u{E088}', "song"),
+	('\u{E089}', "duration"),
+	('\u{E08A}', "BPM"),
+	('\u{E08B}', "sound"),
+	('\u{E08C}', "event"),
+	('\u{E08D}', "gesture"),
+	('\u{E08E}', "state"),
+	('\u{E08F}', "value"),
+	('\u{E090}', "color"),
+	('\u{E091}', "var_x"),
+	('\u{E092}', "var_y"),
+	('\u{E093}', "var_z"),
+	('\u{E094}', "ssid"),
+	('\u{E095}', "pswd"),
+	('\u{E096}', "loT message"),
+	('\u{E097}', "speed"),
+	('\u{E098}', "pad ID"),
+	('\u{E099}', "distance"),
+	('\u{E09A}', "visibility"),
+	('\u{E09B}', "x"),
+	('\u{E09C}', "y"),
+	('\u{E09D}', "z"),
+	('\u{E09E}', "z"),
+	('\u{E0A0}', "image"),
+	('\u{E0A1}', "note"),
+	('\u{E0A2}', "octave"),
+	('\u{E0A3}', "write key"),
+	('\u{E0A4}', "read key"),
+	('\u{E0A5}', "button"),
+	('\u{E0A6}', "pixels"),
+	('\u{E0A7}', "sensor ID"),
+	('\u{E0A8}', "sample rate"),
+	('\u{E0A9}', "sensor channel"),
+	('\u{E0AA}', "sensor"),
+	('\u{E0AB}', "pixels"),
+	('\u{E0AC}', "color"),
+	('\u{E0AD}', "sound"),
+	('\u{E0AE}', "light"),
+	('\u{E0AF}', "pattern"),
+	('\u{E0B0}', "direction"),
+	('\u{E0B1}', "speed"),
+	('\u{E0B2}', "unit"),
+	('\u{E0B3}', "unit"),
+	('\u{E0B4}', "loudness"),
+	('\u{E0B5}', "positions"),
+	('\u{E0B6}', "unit"),
+	('\u{E0B7}', "angle"),
+];
+
 /// A snippet's text for a caret on a line indented by `indent`, and the selection in it (character offsets): the
 /// first empty field, else the space of `( )`, else the end (before a single trailing line break).
 pub fn snippet(template: &str, indent: &str) -> (String, usize, usize) {
@@ -859,6 +1056,11 @@ mod tests {
 			// The fields stay in the text, in the template's order.
 			let fields = |s: &str| s.chars().filter(|&c| is_field(c)).collect::<String>();
 			assert_eq!(fields(&text), fields(template), "{path} {label}");
+			// Each field has TI's hint word.
+			assert!(
+				text.chars().filter(|&c| is_field(c)).all(|c| hint(c).is_some()),
+				"{path} {label}"
+			);
 			let want = template.replace("\r\n", "\n").replace('\r', "\n").replace('@', "  ");
 			assert_eq!(text, want, "{path} {label}");
 			match text.chars().position(is_field) {
@@ -867,6 +1069,15 @@ mod tests {
 				None => assert_eq!(a, z, "{path} {label}"),
 			}
 		}
+	}
+
+	#[test]
+	fn hints_as_ti_draws_them() {
+		assert!(HINTS.windows(2).all(|w| w[0].0 < w[1].0));
+		assert_eq!(hint('\u{E003}'), Some("size"));
+		assert_eq!(hint('\u{E001}'), Some("block"));
+		assert_eq!(hint('\u{E000}'), Some("BooleanExpr"));
+		assert_eq!(hint('a'), None);
 	}
 
 	#[test]
