@@ -26,6 +26,8 @@ pub enum Dialog {
 		prompt: String,
 		/// The answer.
 		reply: mpsc::Sender<Option<String>>,
+		/// Break (F12 in the dialog): set, and the dialog cancels.
+		stop: Arc<AtomicBool>,
 	},
 	/// `Text`: the message, answered when the user clicks OK.
 	Text {
@@ -33,14 +35,16 @@ pub enum Dialog {
 		prompt: String,
 		/// Sent when the dialog closes.
 		reply: mpsc::Sender<()>,
+		/// Break, as for `Request`.
+		stop: Arc<AtomicBool>,
 	},
 }
 
 /// The [`nspire_basic::Io`] of one run, on the CAS thread: `Disp` lines are collected for the history, dialogs go
 /// to the main loop.
 pub struct ProgramIo {
-	/// `Disp` lines in order.
-	pub lines: Vec<Vec<MathNode>>,
+	/// `Disp` lines in order, the newest kept.
+	pub lines: nspire_basic::Shown,
 	dialogs: async_channel::Sender<Dialog>,
 	stop: Arc<AtomicBool>,
 }
@@ -50,7 +54,7 @@ impl ProgramIo {
 	pub fn new(dialogs: async_channel::Sender<Dialog>, stop: Arc<AtomicBool>) -> ProgramIo {
 		stop.store(false, Ordering::Relaxed);
 		ProgramIo {
-			lines: Vec::new(),
+			lines: nspire_basic::Shown::default(),
 			dialogs,
 			stop,
 		}
@@ -59,7 +63,7 @@ impl ProgramIo {
 
 impl nspire_basic::Io for ProgramIo {
 	fn disp(&mut self, values: &[MathNode]) {
-		self.lines.push(values.to_vec());
+		self.lines.push(values);
 	}
 
 	fn request(&mut self, prompt: &str, _string: bool) -> Option<String> {
@@ -67,6 +71,7 @@ impl nspire_basic::Io for ProgramIo {
 		let d = Dialog::Request {
 			prompt: prompt.to_owned(),
 			reply,
+			stop: self.stop.clone(),
 		};
 		self.dialogs.send_blocking(d).ok()?;
 		rx.recv().ok().flatten()
@@ -77,6 +82,7 @@ impl nspire_basic::Io for ProgramIo {
 		let d = Dialog::Text {
 			prompt: prompt.to_owned(),
 			reply,
+			stop: self.stop.clone(),
 		};
 		if self.dialogs.send_blocking(d).is_ok() {
 			let _ = rx.recv();
@@ -93,11 +99,11 @@ pub fn serve_dialogs(parent: gtk::Window, rx: async_channel::Receiver<Dialog>) {
 	glib::spawn_future_local(async move {
 		while let Ok(d) = rx.recv().await {
 			match d {
-				Dialog::Request { prompt, reply } => {
-					let _ = reply.send(request(&parent, &prompt).await);
+				Dialog::Request { prompt, reply, stop } => {
+					let _ = reply.send(dialog(&parent, "Request", &prompt, true, &stop).await);
 				}
-				Dialog::Text { prompt, reply } => {
-					super::dialogs::ask(&parent, "Text", &prompt, &["OK"], 0).await;
+				Dialog::Text { prompt, reply, stop } => {
+					dialog(&parent, "Text", &prompt, false, &stop).await;
 					let _ = reply.send(());
 				}
 			}
@@ -105,18 +111,27 @@ pub fn serve_dialogs(parent: gtk::Window, rx: async_channel::Receiver<Dialog>) {
 	});
 }
 
-/// The `Request` dialog: the prompt, an input line, OK and Cancel.
-async fn request(parent: &gtk::Window, prompt: &str) -> Option<String> {
+/// The `Request` dialog (the prompt, an input line, OK and Cancel; the typed text) or the `Text` one (the message
+/// and OK). F12, TI's Break on a computer, sets `stop` and cancels, so a dialog in an endless loop can be broken.
+async fn dialog(
+	parent: &gtk::Window,
+	title: &str,
+	prompt: &str,
+	input: bool,
+	stop: &Arc<AtomicBool>,
+) -> Option<String> {
 	let (tx, rx) = async_channel::bounded::<Option<String>>(1);
 	let win = gtk::Window::builder()
-		.title("Request")
+		.title(title)
 		.transient_for(parent)
 		.modal(true)
 		.resizable(false)
 		.build();
-	let input = gtk::Entry::builder().activates_default(true).width_chars(30).build();
+	let entry = gtk::Entry::builder().activates_default(true).width_chars(30).build();
+	entry.set_visible(input);
 	let ok = gtk::Button::with_label("OK");
 	let cancel = gtk::Button::with_label("Cancel");
+	cancel.set_visible(input);
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 	bar.set_halign(gtk::Align::End);
 	bar.append(&ok);
@@ -127,11 +142,24 @@ async fn request(parent: &gtk::Window, prompt: &str) -> Option<String> {
 	body.set_margin_start(12);
 	body.set_margin_end(12);
 	body.append(&gtk::Label::builder().label(prompt).xalign(0.0).build());
-	body.append(&input);
+	body.append(&entry);
 	body.append(&bar);
 	win.set_child(Some(&body));
 	win.set_default_widget(Some(&ok));
-	let (t, i) = (tx.clone(), input.clone());
+	let keys = gtk::EventControllerKey::new();
+	let (w, s) = (win.downgrade(), stop.clone());
+	keys.connect_key_pressed(move |_, key, _, _| {
+		if key != gdk::Key::F12 {
+			return glib::Propagation::Proceed;
+		}
+		s.store(true, Ordering::Relaxed);
+		if let Some(w) = w.upgrade() {
+			w.close();
+		}
+		glib::Propagation::Stop
+	});
+	win.add_controller(keys);
+	let (t, i) = (tx.clone(), entry.clone());
 	ok.connect_clicked(move |b| {
 		let _ = t.try_send(Some(i.text().to_string()));
 		super::dialogs::close_window(b);
@@ -147,7 +175,11 @@ async fn request(parent: &gtk::Window, prompt: &str) -> Option<String> {
 	});
 	super::dialogs::add_escape(&win);
 	win.present();
-	input.grab_focus();
+	if input {
+		entry.grab_focus();
+	} else {
+		ok.grab_focus();
+	}
 	rx.recv().await.ok().flatten()
 }
 

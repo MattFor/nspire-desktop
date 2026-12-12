@@ -2,7 +2,44 @@
 //! in the entry's `sp:intr` as an r2dtotree: one `1para` per line, strings as `1word` text, values as `0el` rows,
 //! the items of a line one thin space (U+2009) apart.
 
+use crate::run::{MAX_VALUE, size};
 use nspire_math::{MathNode, to_linear};
+use std::collections::VecDeque;
+
+/// The lines one history entry keeps, the newest (defect row 48: TI's own cap is not known).
+pub const MAX_LINES: usize = 1000;
+/// About the bytes those lines may take.
+const MAX_SHOWN: usize = 1 << 20;
+
+/// The lines a running program shows: the newest [`MAX_LINES`], within about 1 MiB (the newest line always stays),
+/// so an endless `Disp` loop keeps its memory until Break.
+#[derive(Debug, Default)]
+pub struct Shown {
+	lines: VecDeque<(Vec<MathNode>, usize)>,
+	bytes: usize,
+}
+
+impl Shown {
+	/// Adds a line and drops the oldest past the caps.
+	pub fn push(&mut self, values: &[MathNode]) {
+		let n = values
+			.iter()
+			.map(|v| size(v, MAX_VALUE).unwrap_or(MAX_VALUE))
+			.sum::<usize>();
+		self.lines.push_back((values.to_vec(), n));
+		self.bytes += n;
+		while self.lines.len() > 1 && (self.lines.len() > MAX_LINES || self.bytes > MAX_SHOWN) {
+			if let Some((_, old)) = self.lines.pop_front() {
+				self.bytes -= old;
+			}
+		}
+	}
+
+	/// The kept lines, oldest first.
+	pub fn into_lines(self) -> Vec<Vec<MathNode>> {
+		self.lines.into_iter().map(|(l, _)| l).collect()
+	}
+}
 
 /// TI's r2dtotree for the lines an entry showed; `None` when it showed none.
 pub fn output_tree(lines: &[Vec<MathNode>]) -> Option<String> {
@@ -63,10 +100,12 @@ fn escape(s: &str) -> String {
 	s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// The lines of a saved output tree as text, to show them again.
+/// The lines of a saved output tree as text, to show them again: the newest [`MAX_LINES`] (a document's tree may
+/// hold any number).
 pub fn output_lines(tree: &str) -> Vec<String> {
-	tree.split(r#"<node name="1para">"#)
-		.skip(1)
+	let paras: Vec<&str> = tree.split(r#"<node name="1para">"#).skip(1).collect();
+	paras[paras.len().saturating_sub(MAX_LINES)..]
+		.iter()
 		.map(|para| {
 			let mut text = String::new();
 			let mut tag = false;
@@ -108,5 +147,26 @@ mod tests {
 		);
 		assert_eq!(output_lines(&t), ["5\u{2009}a<b"]);
 		assert_eq!(output_tree(&[]), None);
+	}
+
+	#[test]
+	fn keeps_the_newest_lines() {
+		// Defect row 48: `For i,1,100000:Disp i` keeps the last 1000 lines, a long string the last few.
+		let mut s = Shown::default();
+		(1..=100_000).for_each(|i| s.push(&[MathNode::int(i)]));
+		let lines = s.into_lines();
+		assert_eq!(
+			(lines.len(), lines.last()),
+			(MAX_LINES, Some(&vec![MathNode::int(100_000)]))
+		);
+		let mut s = Shown::default();
+		(0..100).for_each(|i| s.push(&[MathNode::Str(format!("{i}{}", "x".repeat(100_000)))]));
+		let lines = s.into_lines();
+		assert!((1..=10).contains(&lines.len()), "{}", lines.len());
+		assert!(matches!(&lines.last().unwrap()[0], MathNode::Str(t) if t.starts_with("99x")));
+		// A saved tree shows its newest lines only.
+		let many: Vec<Vec<MathNode>> = (0..1500).map(|i| vec![MathNode::int(i)]).collect();
+		let shown = output_lines(&output_tree(&many).unwrap());
+		assert_eq!((shown.len(), shown[0].as_str()), (MAX_LINES, "500"));
 	}
 }

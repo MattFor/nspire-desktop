@@ -12,7 +12,8 @@ use std::rc::Rc;
 
 /// What a running program asks of the application.
 pub trait Io {
-	/// One `Disp` line: the values in order, strings as [`MathNode::Str`] (TI separates them with thin spaces).
+	/// One `Disp` line: the values in order, strings as [`MathNode::Str`] (TI separates them with thin spaces). An
+	/// endless loop can show lines without end: keep them in a [`crate::Shown`].
 	fn disp(&mut self, values: &[MathNode]);
 	/// `Request` (`string` false) or `RequestStr`: the text typed, `None` for Cancel.
 	fn request(&mut self, prompt: &str, string: bool) -> Option<String>;
@@ -40,12 +41,12 @@ impl Io for NoIo {
 /// Deepest chain of function and program calls before TI's `Recursion too deep`.
 const MAX_DEPTH: usize = 64;
 
-/// Estimated bytes a value, and the lines one run shows, may take before TI's `Low Memory`: a program from a
-/// document could otherwise double a string until the machine runs out.
-const MAX_VALUE: usize = 16 << 20;
+/// Estimated bytes a value may take before TI's `Low Memory`: a program from a document could otherwise double a
+/// string until the machine runs out.
+pub(crate) const MAX_VALUE: usize = 16 << 20;
 
 /// The estimated bytes `n` takes (about 64 a node, plus its text and digits); `None` past `cap`.
-fn size(n: &MathNode, cap: usize) -> Option<usize> {
+pub(crate) fn size(n: &MathNode, cap: usize) -> Option<usize> {
 	let mut left = cap;
 	let mut todo = vec![n];
 	while let Some(n) = todo.pop() {
@@ -416,8 +417,6 @@ pub struct Interpreter<'a> {
 	io: &'a mut dyn Io,
 	settings: DisplaySettings,
 	depth: usize,
-	/// Estimated bytes of the lines shown so far (`Disp`, dialog echoes), against [`MAX_VALUE`].
-	shown: usize,
 	/// Compiled bodies by lowercase name, kept while the body is unchanged.
 	cache: HashMap<String, (Vec<String>, Rc<Code>)>,
 }
@@ -557,7 +556,6 @@ impl<'a> Interpreter<'a> {
 			io,
 			settings: *settings,
 			depth: 0,
-			shown: 0,
 			cache: HashMap::new(),
 		}
 	}
@@ -656,12 +654,18 @@ impl<'a> Interpreter<'a> {
 		}
 	}
 
+	/// TI's `Break` once the user asked for it.
+	fn broken(&self) -> Result<(), Halt> {
+		if self.io.interrupted() {
+			return Err(CasError::ti(180).into());
+		}
+		Ok(())
+	}
+
 	fn exec(&mut self, code: &Code, f: &mut Frame, name: Option<&str>) -> Result<Flow, Halt> {
 		let mut ip = 0;
 		while let Some(ins) = code.ins.get(ip) {
-			if self.io.interrupted() {
-				return Err(CasError::ti(180).into());
-			}
+			self.broken()?;
 			match self.step(code, f, ip) {
 				Ok(Next::Go(to)) => {
 					// A jump out of a Try block drops its handler.
@@ -705,7 +709,7 @@ impl<'a> Interpreter<'a> {
 			Op::Expr(n) => self.statement(f, n)?,
 			Op::Disp(args) => {
 				let values = args.iter().map(|a| self.shown(f, a)).collect::<Result<Vec<_>, _>>()?;
-				self.disp(&values)?;
+				self.io.disp(&values);
 			}
 			Op::Local(names) => names.iter().for_each(|n| f.set_local(n, None)),
 			Op::JumpUnless(cond, to) => {
@@ -775,8 +779,9 @@ impl<'a> Interpreter<'a> {
 				}
 				let prompt = self.text_of(f, prompt)?;
 				self.io.text(&prompt);
+				self.broken()?;
 				if self.shows(f, flag.as_ref())? {
-					self.disp(&[MathNode::Str(prompt)])?;
+					self.io.disp(&[MathNode::Str(prompt)]);
 				}
 			}
 			Op::Fail(e) => return Err(e.clone().into()),
@@ -827,6 +832,7 @@ impl<'a> Interpreter<'a> {
 		let prompt = self.text_of(f, prompt)?;
 		let shows = self.shows(f, flag)?;
 		let answer = self.io.request(&prompt, string);
+		self.broken()?;
 		if let Some(text) = &answer {
 			match target {
 				MathNode::Symbol(name) if string => self.set_var(f, name, MathNode::Str(text.clone()))?,
@@ -847,7 +853,7 @@ impl<'a> Interpreter<'a> {
 				}
 			}
 			if shows {
-				self.disp(&[MathNode::Str(format!("{prompt}{text}"))])?;
+				self.io.disp(&[MathNode::Str(format!("{prompt}{text}"))]);
 			}
 		}
 		if let Some(s) = status {
@@ -986,15 +992,6 @@ impl<'a> Interpreter<'a> {
 		let o = self.cas.evaluate(n, &self.settings)?;
 		size(&o.value, MAX_VALUE).ok_or(error::LOW_MEMORY)?;
 		Ok(o)
-	}
-
-	/// One shown line; TI's `Low Memory` once a run has shown more than [`MAX_VALUE`].
-	fn disp(&mut self, values: &[MathNode]) -> Result<(), Halt> {
-		for v in values {
-			self.shown += size(v, MAX_VALUE - self.shown).ok_or(error::LOW_MEMORY)?;
-		}
-		self.io.disp(values);
-		Ok(())
 	}
 
 	/// Evaluates an expression with the frame's locals and the stored functions it calls.

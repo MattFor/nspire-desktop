@@ -423,7 +423,8 @@ impl CalcView {
 			Key::Return | Key::KP_Enter if state.contains(gdk::ModifierType::CONTROL_MASK) => {
 				self.evaluate(&self.entry.text(), true);
 			}
-			Key::Escape if self.busy.get() => {
+			// F12 is TI's Break on a computer.
+			Key::Escape | Key::F12 if self.busy.get() => {
 				if let Some(t) = self.tab.upgrade() {
 					t.cas(self.pane.problem).interrupt();
 				}
@@ -730,7 +731,7 @@ impl CalcView {
 					c.set_ans(ans);
 					let before = c.definitions();
 					let r = nspire_basic::run_entry(c, &n, &settings, &mut io).map_err(|e| model::error_text(&e.error));
-					(r, before, c.definitions(), io.lines)
+					(r, before, c.definitions(), io.lines.into_lines())
 				})
 				.await;
 			v.busy.set(false);

@@ -377,7 +377,7 @@ fn later_arguments_of_stored_functions_see_locals() {
 }
 
 #[test]
-fn values_and_output_end_in_low_memory() {
+fn values_end_in_low_memory() {
 	// Defect row 27: a document's program doubles a string 31 times; it ends with TI's memory error, at once.
 	let mut c = cas();
 	define(
@@ -388,17 +388,10 @@ fn values_and_output_end_in_low_memory() {
 		&mut c,
 		"Define dl()=Func\nLocal s\ns:={1}\nLoop\ns:=augment(s,s)\nEndLoop\nEndFunc",
 	);
-	define(
-		&mut c,
-		"Define sp()=Prgm\nLocal s\ns:=\"abcdefgh\"\nFor i,1,12\ns:=s&s\nEndFor\nLoop\nDisp s\nEndLoop\nEndPrgm",
-	);
 	let mut io = Log::default();
 	let t = std::time::Instant::now();
 	assert_eq!(enter(&mut c, &mut io, "dbl()"), "Error: Low Memory");
 	assert_eq!(enter(&mut c, &mut io, "dl()"), "Error: Low Memory");
-	// Endless output stops too: 32 KiB a line, 16 MiB in all.
-	assert_eq!(enter(&mut c, &mut io, "sp()"), "Error: Low Memory");
-	assert_eq!(io.lines.len(), 511);
 	assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
 }
 

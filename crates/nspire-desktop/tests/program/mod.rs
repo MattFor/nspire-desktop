@@ -120,6 +120,24 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	c.h.wait("Break", 20, || calc_rows(c).len() == rows + 1)?;
 	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
 	check(r == "Error: Break", || r.clone())?;
+	// F12, TI's Break on a computer, works in a program's dialog: a Text in an endless loop stops.
+	calc_type(c, "Define nag()=Prgm:Loop:Text \"hi\":EndLoop:EndPrgm", false)?;
+	let rows = calc_rows(c).len();
+	let entry = t.calc_view().ok_or("calculator")?.entry.clone();
+	entry.set_text("nag()");
+	entry.emit_activate();
+	let (_, text) = c.h.dialog("Text", 20)?;
+	check(text.contains("hi"), || text.clone())?;
+	let id = c.h.xdotool(&["search", "--name", "^Text$"])?;
+	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("dialog id")?])?;
+	c.h.pump(100);
+	c.h.xdotool(&["key", "F12"])?;
+	c.h.wait("Break from the dialog", 20, || calc_rows(c).len() == rows + 1)?;
+	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
+	check(r == "Error: Break", || r.clone())?;
+	// The broken dialog's text is not added to the history.
+	let shown = calc_output(&t);
+	check(shown.is_empty(), || format!("{shown:?}"))?;
 	c.h.shot("61-program-run.png")?;
 	close_unsaved(c)
 }
