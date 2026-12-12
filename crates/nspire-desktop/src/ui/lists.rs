@@ -124,6 +124,8 @@ pub struct Inner {
 	resizing: Cell<Option<(usize, u32)>>,
 	/// Actions ▸ Move Column under way: the column and where it goes.
 	moving: Cell<Option<(usize, usize)>>,
+	/// Actions ▸ Resize ▸ Resize Column Width under way: the column and the width it shows.
+	widening: Cell<Option<(usize, u32)>>,
 	detached: Cell<bool>,
 }
 
@@ -212,6 +214,7 @@ impl ListsView {
 			editing: Cell::new(None),
 			resizing: Cell::new(None),
 			moving: Cell::new(None),
+			widening: Cell::new(None),
 			detached: Cell::new(false),
 		}));
 		adj.set_value(f64::from(top));
@@ -383,7 +386,10 @@ impl ListsView {
 	}
 
 	fn col_width(&self, m: &Metrics, c: usize) -> f64 {
-		let w = self.sheet.borrow().columns.get(c).map_or(DEFAULT_WIDTH, |c| c.width);
+		let w = match self.widening.get() {
+			Some((col, w)) if col == c => w,
+			_ => self.sheet.borrow().columns.get(c).map_or(DEFAULT_WIDTH, |c| c.width),
+		};
 		(f64::from(w) * m.k).round()
 	}
 
@@ -603,8 +609,9 @@ impl ListsView {
 
 	/// Select and scroll the cursor into view.
 	pub fn select(&self, s: Selection) {
-		// Any other move ends Move Column; its own steps set it again.
+		// Any other move ends Move Column and Resize Column Width (storing nothing); their own steps set them again.
 		self.moving.set(None);
+		self.widening.set(None);
 		self.sel.set(s);
 		let m = self.metrics();
 		let rows = self.visible_rows(&m);
@@ -670,6 +677,35 @@ impl ListsView {
 		let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		let page = self.visible_rows(&self.metrics());
+		// Resize Column Width: Left and Right show the width, Enter stores it as one step, Escape leaves it.
+		if let Some((column, width)) = self.widening.get() {
+			match key {
+				Key::Left | Key::KP_Left | Key::Right | Key::KP_Right => {
+					let wider = matches!(key, Key::Right | Key::KP_Right);
+					self.widening.set(Some((column, model::resize_step(width, wider))));
+					self.redraw();
+				}
+				Key::Return | Key::KP_Enter => {
+					self.widening.set(None);
+					let old = self
+						.sheet
+						.borrow()
+						.columns
+						.get(column)
+						.map_or(DEFAULT_WIDTH, |c| c.width);
+					if old != width {
+						self.apply_all("Resize Column Width", vec![ListsEdit::SetColumnWidth { column, width }]);
+					}
+					self.redraw();
+				}
+				Key::Escape => {
+					self.widening.set(None);
+					self.redraw();
+				}
+				_ => return glib::Propagation::Proceed,
+			}
+			return glib::Propagation::Stop;
+		}
 		// Move Column: Left and Right pick the place, Enter moves, Escape leaves it.
 		if let Some((from, to)) = self.moving.get() {
 			let at = |to: usize| {
@@ -917,15 +953,26 @@ impl ListsView {
 				self.select(Selection::at(Pos::new(col, COLUMN_ROW)));
 				self.moving.set(Some((col as usize, col as usize)));
 			}
-			// TI run 5 gave 228 and 44 handheld pixels on columns of one-digit numbers; other contents [inferred].
+			// TI greys the Resize items on rows and on more than one column.
+			"max-width" | "min-width" | "resize-width" if !model::one_column(&self.sel.get()) => {}
 			"max-width" => self.apply(ListsEdit::SetColumnWidth {
 				column: col as usize,
-				width: 228,
+				width: model::MAX_RESIZE,
 			}),
 			"min-width" => self.apply(ListsEdit::SetColumnWidth {
 				column: col as usize,
-				width: 44,
+				width: model::MIN_RESIZE,
 			}),
+			"resize-width" => {
+				let width = self
+					.sheet
+					.borrow()
+					.columns
+					.get(col as usize)
+					.map_or(DEFAULT_WIDTH, |c| c.width);
+				self.select(Selection::at(Pos::new(col, COLUMN_ROW)));
+				self.widening.set(Some((col as usize, width.clamp(1, MAX_WIDTH))));
+			}
 			// TI types `=capture(var,1)` into the formula cell with `var` selected; here the caret waits there.
 			id if id.starts_with("capture:") => {
 				self.select(Selection::at(Pos::new(col, FORMULA_ROW)));

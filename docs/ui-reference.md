@@ -2355,7 +2355,11 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
 #### 12.16.2 Other Lists menu items, TI run 5
 
 - `Actions ▸ Resize ▸ Maximize Column Width` sets the width to 228 handheld pixels, `Minimize Column Width` to 44.
-  Both were seen on columns of one-digit numbers.
+  Both were seen on columns of one-digit numbers; TI run 6 gave the same on wider contents.
+- `Actions ▸ Resize ▸ Resize Column Width` selects the column. Right widens and Left narrows it by one character
+  (8 handheld pixels); Enter keeps the width, Escape restores it (TI run 6). This app stays between 44 and 228 and
+  stores the width as one undo step **[inferred]**. TI greys the three width items on rows and on more than one
+  column (TI code); this app ignores them there.
 - `Actions ▸ Move Column` on column B, then Right twice and Enter, puts B after D. The columns between move one to
   the left; the moved column keeps its name and width. In this app a bar marks where the column goes, Escape
   leaves it, and cell references follow the columns **[inferred]**.

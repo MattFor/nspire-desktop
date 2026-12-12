@@ -668,3 +668,74 @@ pub fn editor_lists_fill_page(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Actions ▸ Resize ▸ Resize Column Width: Right three times and Enter widens A from 68 to 92 as one undo step (TI run
+/// 6); Escape and a click elsewhere store nothing; two selected columns leave the item without effect.
+pub fn editor_lists_resize(c: &Ctx) -> Result<(), String> {
+	use nspire_desktop::model::lists::COLUMN_ROW;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	let width = |col: usize| stored(&t).map(|s| s.columns.get(col).map_or(0, |c| c.width));
+	let start = width(0)?;
+	check(start == 68, || format!("A starts at {start}"))?;
+	activate_with(c, "lists-menu", "resize-width")?;
+	check(v.selection() == Selection::at(Pos::new(0, COLUMN_ROW)), || {
+		format!("{:?}", v.selection())
+	})?;
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "Right", "Right", "Right"])?;
+	c.h.pump(50);
+	c.h.shot("lists-resize-width.png")?;
+	check(width(0) == Ok(68), || "stored before Enter".into())?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("92", || width(0) == Ok(92))
+		.map_err(|e| format!("{e}: {:?}", width(0)))?;
+	t.undo();
+	c.wait("undo", || width(0) == Ok(68))
+		.map_err(|e| format!("{e}: {:?}", width(0)))?;
+	t.redo();
+	c.wait("redo", || width(0) == Ok(92))?;
+	// Undo and redo draw the page again: a new view.
+	let v = t.lists_view().ok_or("lists")?;
+	// Escape restores; a click elsewhere ends the mode; then arrows move the cursor again.
+	activate_with(c, "lists-menu", "resize-width")?;
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "Left", "Escape"])?;
+	c.h.pump(50);
+	check(v.selection() == Selection::at(Pos::new(0, COLUMN_ROW)), || {
+		format!("after Escape {:?}", v.selection())
+	})?;
+	activate_with(c, "lists-menu", "resize-width")?;
+	v.select(Selection::at(Pos::new(1, 1)));
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "Left"])?;
+	c.wait("Left moves", || v.selection() == Selection::at(Pos::new(0, 1)))
+		.map_err(|e| format!("{e}: {:?}", v.selection()))?;
+	check(width(0) == Ok(92) && width(1) == Ok(68), || {
+		format!("{:?} {:?}", width(0), width(1))
+	})?;
+	// Two columns selected: TI greys Resize; here it does nothing.
+	v.select(Selection {
+		cursor: Pos::new(1, COLUMN_ROW),
+		anchor: Pos::new(0, COLUMN_ROW),
+	});
+	activate_with(c, "lists-menu", "min-width")?;
+	activate_with(c, "lists-menu", "resize-width")?;
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "Right", "Return"])?;
+	c.h.pump(50);
+	check(width(0) == Ok(92) && width(1) == Ok(68), || {
+		format!("{:?} {:?}", width(0), width(1))
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

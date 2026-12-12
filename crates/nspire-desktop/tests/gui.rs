@@ -4047,6 +4047,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_lists_statistics", lists::editor_lists_statistics),
 		("editor_lists_quick_graph", lists::editor_lists_quick_graph),
 		("editor_lists_fill_page", lists::editor_lists_fill_page),
+		("editor_lists_resize", lists::editor_lists_resize),
 		("editor_corpus", editor_corpus),
 		("editor_program", program::editor_program),
 		("editor_program_library", program::editor_program_library),

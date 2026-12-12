@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::RangeInclusive;
 
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{COLUMNS, Cell, ListsEdit, MAX_ROWS, Spreadsheet};
+use nspire_doc::apps::{COLUMNS, Cell, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet};
 use nspire_math::format::DisplaySettings;
 
 use super::calcmenu::Item::{self, Insert, Off, Sub};
@@ -31,7 +31,7 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Resize",
 				&[
-					Off("Resize Column Width"),
+					Insert("Resize Column Width", "resize-width"),
 					Insert("Maximize Column Width", "max-width"),
 					Insert("Minimize Column Width", "min-width"),
 					Off("Resize Row Height"),
@@ -608,6 +608,28 @@ pub fn moved_formulas(sheet: &Spreadsheet, columns: RangeInclusive<usize>, from:
 		}
 	}
 	out
+}
+
+/// Actions ▸ Resize ▸ Maximize and Minimize Column Width: TI's 228 and 44 handheld pixels on any contents (TI run 6).
+pub const MAX_RESIZE: u32 = 228;
+/// See [`MAX_RESIZE`].
+pub const MIN_RESIZE: u32 = 44;
+
+/// Resize Column Width: Right widens and Left narrows a column by one character, 8 handheld pixels (TI run 6), within
+/// Minimize's and Maximize's widths; a width outside them (a drag, a document) only moves towards them.
+pub fn resize_step(width: u32, wider: bool) -> u32 {
+	let w = width.clamp(1, MAX_WIDTH);
+	if wider {
+		(w + 8).min(MAX_RESIZE).max(w)
+	} else {
+		w.saturating_sub(8).max(MIN_RESIZE).min(w)
+	}
+}
+
+/// Whether the Resize items act on the selection: one column, not rows (TI's enable rule).
+pub fn one_column(s: &Selection) -> bool {
+	let (c0, c1, ..) = s.rect();
+	!s.rows() && c0 == c1 && c0 >= 0
 }
 
 /// The cell and column formula edits that keep references on the same columns when the columns from `from` on move
@@ -1362,6 +1384,31 @@ pub fn compute(
 mod tests {
 	use super::*;
 	use nspire_doc::apps::{Column, ColumnKind};
+
+	/// Resize Column Width: 8 pixels a press between 44 and 228 (TI run 6); a document's width never panics.
+	#[test]
+	fn resize_steps_by_one_character() {
+		assert_eq!((0..3).fold(68, |w, _| resize_step(w, true)), 92);
+		assert_eq!(resize_step(68, false), 60);
+		assert_eq!(resize_step(224, true), 228);
+		assert_eq!(resize_step(228, true), 228);
+		assert_eq!(resize_step(48, false), 44);
+		assert_eq!(resize_step(44, false), 44);
+		// Outside TI's range: no jump, and nothing past what the document takes.
+		assert_eq!(resize_step(300, true), 300);
+		assert_eq!(resize_step(300, false), 292);
+		assert_eq!(resize_step(20, false), 20);
+		assert_eq!(resize_step(0, true), 9);
+		assert_eq!(resize_step(u32::MAX, true), MAX_WIDTH);
+		assert_eq!(resize_step(u32::MAX, false), MAX_WIDTH - 8);
+		// One column: a cell, a column, a range in it; not rows or two columns.
+		let range = |a: Pos, b: Pos| Selection { cursor: b, anchor: a };
+		assert!(one_column(&Selection::at(Pos::new(1, 4))));
+		assert!(one_column(&Selection::at(Pos::new(1, COLUMN_ROW))));
+		assert!(one_column(&range(Pos::new(2, 1), Pos::new(2, 5))));
+		assert!(!one_column(&range(Pos::new(1, 1), Pos::new(2, 1))));
+		assert!(!one_column(&Selection::at(Pos::new(ROW_COL, 3))));
+	}
 
 	/// Lists' Statistics menu is the Calculator's (ui-reference 12.16), Stat Calculations without Correlation Matrix.
 	#[test]
