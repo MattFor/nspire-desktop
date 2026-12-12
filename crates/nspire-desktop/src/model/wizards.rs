@@ -163,6 +163,15 @@ pub fn free_function(taken: &[String]) -> String {
 		.unwrap_or_default()
 }
 
+/// A choice's value as TI writes it in the command: `−1` with TI's minus (session s4).
+pub fn choice_value(v: i32) -> String {
+	if v < 0 {
+		format!("−{}", v.unsigned_abs())
+	} else {
+		v.to_string()
+	}
+}
+
 /// The dialog called `id`.
 pub fn find(id: &str) -> Option<&'static Dialog> {
 	DIALOGS.iter().find(|d| d.id == id)
@@ -1186,6 +1195,14 @@ mod tests {
 	/// their first item).
 	#[test]
 	fn stat_tests_as_ti_stores_them() {
+		// Session s4: `Ha: μ < μ0` is −1, `Ha: μ > μ0` is 1.
+		let z = find("zTest").unwrap().shown(&[0]);
+		let Some(Kind::Choice(c)) = z.iter().find(|f| f.label == "Alternate Hyp:").map(|f| f.kind) else {
+			panic!("no Alternate Hyp");
+		};
+		let value = |label: &str| c.iter().find(|x| x.0 == label).map(|x| choice_value(x.1));
+		assert_eq!(value("Ha: μ < μ0").as_deref(), Some("−1"));
+		assert_eq!(value("Ha: μ > μ0").as_deref(), Some("1"));
 		let hyp = ("Alternate Hyp:", "0");
 		for (id, stages, typed, want) in [
 			(
@@ -1200,12 +1217,12 @@ mod tests {
 				&[("μ0:", "3"), ("σ:", "1"), ("\u{F003}:", "2.5"), ("n:", "20"), hyp],
 				"zTest 3,1,2.5,20,0: stat.results",
 			),
-			// Session s4: the second and third choices (TI stores −1 with its own minus).
+			// Session s4: the second and third choices (TI writes −1 with its own minus).
 			(
 				"zTest",
 				&[0],
-				&[("μ0:", "3"), ("σ:", "1"), ("List:", "a"), ("Alternate Hyp:", "-1")],
-				"zTest 3,1,a,1,-1: stat.results",
+				&[("μ0:", "3"), ("σ:", "1"), ("List:", "a"), ("Alternate Hyp:", "−1")],
+				"zTest 3,1,a,1,−1: stat.results",
 			),
 			(
 				"zTest",

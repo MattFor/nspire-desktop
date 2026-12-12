@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 
-use crate::model::wizards::{Choice, Dialog, Kind, Role, free_function};
+use crate::model::wizards::{Choice, Dialog, Kind, Role, choice_value, free_function};
 
 /// TI's message for an empty field that may not stay empty.
 pub const EMPTY: &str = "Required field is empty!";
@@ -166,11 +166,7 @@ impl Input {
 		match self {
 			Input::Text(e, _) | Input::Plain(e) => e.text().to_string(),
 			Input::Spin(s) => s.value_as_int().to_string(),
-			Input::Pick(d, values) => values
-				.get(d.selected() as usize)
-				.copied()
-				.unwrap_or_default()
-				.to_string(),
+			Input::Pick(d, values) => choice_value(values.get(d.selected() as usize).copied().unwrap_or_default()),
 			Input::Note => String::new(),
 			Input::Shown(l) => l.text().to_string(),
 		}
