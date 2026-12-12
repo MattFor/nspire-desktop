@@ -923,8 +923,8 @@ impl Field {
 		let f: Field = glib::Object::new();
 		let imp = f.imp();
 		imp.ch.set(ch);
-		let word = crate::model::pymenu::hint(ch).unwrap_or(" ");
-		imp.layout.replace(Some(view.create_pango_layout(Some(word))));
+		imp.layout
+			.replace(Some(view.create_pango_layout(crate::model::pymenu::hint(ch))));
 		imp.colour.set(Some(faint(view)));
 		f
 	}
@@ -936,11 +936,15 @@ fn faint(view: &gtk::TextView) -> gdk::RGBA {
 	gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * 0.45)
 }
 
-/// `text` at `at` in the editor of `view`, each empty snippet field as its hint word.
+/// `text` at `at` in the editor of `view`, each empty snippet field as its hint word. Other private-use characters
+/// stay text.
 fn insert_program(view: &gtk::TextView, at: &mut gtk::TextIter, text: &str) {
 	let b = view.buffer();
 	let mut rest = text;
-	while let Some((i, ch)) = rest.char_indices().find(|&(_, c)| crate::model::pymenu::is_field(c)) {
+	while let Some((i, ch)) = rest
+		.char_indices()
+		.find(|&(_, c)| crate::model::pymenu::hint(c).is_some())
+	{
 		b.insert(at, &rest[..i]);
 		b.insert_paintable(at, &Field::new(view, ch));
 		rest = &rest[i + ch.len_utf8()..];

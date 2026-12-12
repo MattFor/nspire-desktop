@@ -47,6 +47,17 @@ fn editor_python_fields(c: &Ctx) -> Result<(), String> {
 		other => return Err(format!("{other:?}")),
 	};
 	check(stored == p.source(), || format!("{stored:?}"))?;
+	// Drawn again from the document, as when it is opened: the hints keep their room.
+	t.render();
+	c.h.pump(200);
+	let p = t.python_view().ok_or("python again")?;
+	let b = p.buffer();
+	let width = |offset: i32| p.view.iter_location(&b.iter_at_offset(offset)).width();
+	let (letter, size) = (width(0), width(15));
+	check(p.source() == stored && (size - 4 * letter).abs() <= 1, || {
+		format!("field {size} px, letter {letter} px, {:?}", p.source())
+	})?;
+	c.h.shot("python-fields-reopened.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
