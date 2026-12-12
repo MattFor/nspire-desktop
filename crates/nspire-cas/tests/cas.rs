@@ -354,6 +354,10 @@ fn break_timeout_and_crash_recover_with_definitions() {
 	session_step(&mut cas, &s, "h(y)", "3*y");
 	cas.reset();
 	session_step(&mut cas, &s, "k", "k");
+	// Break reaches a definition too (a program's store): it was taken as a value Giac cannot hold.
+	cas.break_handle().trigger();
+	let r = cas.define("k", Definition::Value(parse("7").expect("parses")), &s);
+	assert_eq!(r.map_err(|e| e.code()), Err(180));
 }
 
 fn session_step(cas: &mut GiacCas, s: &DisplaySettings, input: &str, want: &str) {
@@ -721,6 +725,18 @@ fn strings_where_a_variable_belongs() {
 			("solve(x=1,\"a\")", "Error: Argument must be a variable name."),
 			("d(x^2,\"a\")", "Error: Argument must be a variable name."),
 			("zeros(x^2-1,\"a\")", "Error: Argument must be a variable name."),
+			// A number there too (Giac's linsolve answered an engine result we could not read).
+			("solve(x=1,2)", "Error: Argument must be a variable name."),
+			("solve({x+y=2,x-y=0},{1,2})", "Error: Argument must be a variable name."),
+			(
+				"linSolve({x+y=2,x-y=0},{x,2})",
+				"Error: Argument must be a variable name.",
+			),
+			// Giac read an equation under and as false; TI keeps it.
+			("x=2 and y=2", "x=2 and y=2"),
+			("x=2 or y=2", "x=2 or y=2"),
+			("x=2 and 1=2", "false"),
+			("x=2 and 1=1", "x=2"),
 			("approx(\"a\")", "\"a\""),
 			("piecewise(x,x>0)|x=\"a\"", "piecewise(\"a\",\"a\">0)"),
 			("when(x>0,x,0)|x=\"a\"", "piecewise(\"a\",\"a\">0,0,\"a\"≤0)"),

@@ -347,6 +347,30 @@ impl GiacCas {
 		if string_for_variable(&n) {
 			return Err(CasError::ti(140));
 		}
+		// Giac reads an equation under `and`/`or` as false; TI keeps x=2 and y=2. Each side is evaluated alone.
+		if let MathNode::Binary {
+			op: op @ (BinaryOp::And | BinaryOp::Or),
+			lhs,
+			rhs,
+		} = &n
+			&& logic_equation(&n)
+		{
+			let (a, b) = (self.expression(lhs, s)?, self.expression(rhs, s)?);
+			let truth = |v: &MathNode| match v {
+				MathNode::Constant(Constant::True) => Some(true),
+				MathNode::Constant(Constant::False) => Some(false),
+				_ => None,
+			};
+			let and = *op == BinaryOp::And;
+			return Ok(match (truth(&a), truth(&b)) {
+				(Some(x), _) | (_, Some(x)) if x != and => {
+					MathNode::Constant(if and { Constant::False } else { Constant::True })
+				}
+				(Some(_), _) => b,
+				(_, Some(_)) => a,
+				_ => MathNode::binary(*op, a, b),
+			});
+		}
 		let n = rewrite_constraint(n);
 		if let Some(v) = commands::convert::unit_arithmetic(&n) {
 			return Ok(v);
@@ -1673,9 +1697,10 @@ impl Cas for GiacCas {
 			&& self.program.is_some()
 			&& settings.cas != CasMode::Off
 		{
-			// Mirror into the engine; a value Giac cannot represent stays ours only.
+			// Mirror into the engine; a value Giac cannot represent stays ours only. Break is the user's.
 			match self.raw(&code) {
-				Ok(_) | Err(CasError::Ti(_)) | Err(CasError::Unsupported(_)) => {}
+				Ok(_) | Err(CasError::Unsupported(_)) => {}
+				Err(CasError::Ti(e)) if e.code != 180 => {}
 				Err(e) => return Err(e),
 			}
 		} else if self.process.is_some() {
@@ -2406,8 +2431,21 @@ const LIST_RESULTS: &[&str] = &[
 	"linsolve",
 ];
 
-/// A string where a command takes its variable (`solve(x=1,"a")`, `d(x^2,"a")`): TI's "Argument must be a
-/// variable name". Giac would take the string, or fail with its own message.
+/// Whether an equation stands under `and`/`or`/`xor` (`x=2 and y=2`).
+fn logic_equation(n: &MathNode) -> bool {
+	match n {
+		MathNode::Binary { op: BinaryOp::Eq, .. } => true,
+		MathNode::Binary {
+			op: BinaryOp::And | BinaryOp::Or | BinaryOp::Xor,
+			lhs,
+			rhs,
+		} => logic_equation(lhs) || logic_equation(rhs),
+		_ => false,
+	}
+}
+
+/// A string or number where a command takes its variable (`solve(x=1,"a")`, `d(x^2,"a")`, `solve(x=1,2)`): TI's
+/// "Argument must be a variable name". Giac would take it, or fail with its own message.
 fn string_for_variable(n: &MathNode) -> bool {
 	let mut found = false;
 	visit(n, &mut |c| {
@@ -2419,13 +2457,23 @@ fn string_for_variable(n: &MathNode) -> bool {
 			"solve" | "csolve" | "zeros" | "czeros" | "nsolve" | "d" | "derivative" | "∫" | "integral" | "limit"
 			| "lim" | "seq" | "sumseq" | "∑" | "prodseq" | "∏" | "taylor" | "series" | "fmin" | "fmax" | "nderiv"
 			| "nint" | "arclen" | "tangentline" | "normalline" | "dominantterm" | "domain" | "factor" | "cfactor"
-			| "expand" | "comdenom" | "propfrac" => 1,
+			| "expand" | "comdenom" | "propfrac" | "linsolve" => 1,
 			_ if lower == nspire_math::DERIVATIVE => 1,
 			_ => return,
 		};
-		found |= args.iter().skip(1).take(vars).any(|a| matches!(a, MathNode::Str(_)));
+		found |= args.iter().skip(1).take(vars).any(not_a_name);
 	});
 	found
+}
+
+/// A string or a number where a variable belongs (`solve(x=1,2)`, `solve({x+y=2},{1,2})`).
+fn not_a_name(a: &MathNode) -> bool {
+	match a {
+		MathNode::Str(_) | MathNode::Number(_) => true,
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => matches!(arg.as_ref(), MathNode::Number(_)),
+		MathNode::List(items) => items.iter().any(not_a_name),
+		_ => false,
+	}
 }
 
 fn top_call(n: &MathNode) -> Option<String> {
