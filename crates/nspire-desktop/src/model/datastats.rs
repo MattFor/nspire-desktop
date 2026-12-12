@@ -153,6 +153,10 @@ const RADIUS: f64 = 6.0;
 // ponytail: TI's behaviour with many cases is not observed; a label per case past this is unreadable anyway.
 const MAX_NOTES: usize = 200;
 
+/// Residual squares drawn at most, over all lines and fits of a page.
+// ponytail: TI's limit is not observed; past this a page of many lines and cases stays fast to draw.
+const MAX_SQUARES: usize = 20_000;
+
 /// The cases where both lists hold a number, in list order (a longer list's extra cases are left out).
 fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
 	x.items
@@ -909,8 +913,12 @@ pub fn layout(
 					s.lines.extend(ends(l.m, l.b));
 				}
 				if l.squares.is_some() {
-					s.squares
-						.extend(p.iter().filter_map(|&(a, c)| square(a, c, l.m * a + l.b, l.m)));
+					let room = MAX_SQUARES.saturating_sub(s.squares.len());
+					s.squares.extend(
+						p.iter()
+							.take(room)
+							.filter_map(|&(a, c)| square(a, c, l.m * a + l.b, l.m)),
+					);
 				}
 			}
 			let squared = |f: Regression| {
@@ -936,7 +944,8 @@ pub fn layout(
 				}
 				if squared(f.fit) {
 					let h = ((hi - lo) * 1e-6).max(1e-12);
-					s.squares.extend(p.iter().filter_map(|&(a, c)| {
+					let room = MAX_SQUARES.saturating_sub(s.squares.len());
+					s.squares.extend(p.iter().take(room).filter_map(|&(a, c)| {
 						let slope = (f.curve.eval(a + h) - f.curve.eval(a - h)) / (2.0 * h);
 						square(a, c, f.curve.eval(a), slope)
 					}));
@@ -1359,6 +1368,19 @@ mod tests {
 		assert_eq!((bars.rects.len(), bars.texts.len()), (2500, 0));
 		let pie = layout(&cols, Some(&page(Some("cat"), None, 9)), &[], None, 636.0, 424.0);
 		assert_eq!((pie.wedges.len(), pie.anchored.len()), (2500, 0));
+		// 99 movable lines with residual squares over 50,000 cases draw at most MAX_SQUARES.
+		let mut scatter = page(Some("big"), Some("big"), 0);
+		scatter.plots[0].movables = (1..=99)
+			.map(|i| Movable {
+				name: format!("m{i}"),
+				m: 0.5,
+				b: f64::from(i),
+				locked: false,
+				squares: Some(0.0),
+			})
+			.collect();
+		let squares = layout(&cols, Some(&scatter), &[], None, 636.0, 424.0).squares;
+		assert!((1..=MAX_SQUARES).contains(&squares.len()), "{}", squares.len());
 		assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 	}
 

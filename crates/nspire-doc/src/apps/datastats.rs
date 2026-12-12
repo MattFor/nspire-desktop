@@ -765,7 +765,7 @@ fn squares_line(text: &mut Element, ns: &Ns, squares: Option<f64>, grow: [i64; 2
 	};
 	for (local, step) in [("TextTop", grow[0]), ("TextBottom", grow[1])] {
 		if let Some(v) = ns.text(text, local).and_then(|t| t.trim().parse::<i64>().ok()) {
-			put(text, ns, local, &(v + by * step).to_string(), &[]);
+			put(text, ns, local, &v.saturating_add(by * step).to_string(), &[]);
 		}
 	}
 	match squares {
@@ -1457,6 +1457,14 @@ mod tests {
 		);
 		apply(&mut w, &ns, squares(Regression::LinearMx, None)).expect("hide");
 		assert_eq!(dg_widget(&w), dg_widget(&shown));
+		// TI's own page of run 7 reads back; a foreign box at the end of i64 does not overflow.
+		let ti = widget(include_str!("../../tests/datastats/ti-71.xml"));
+		assert_eq!(read(&ti, &ns).plots[0].fit_squares, [Regression::LinearMx]);
+		let max = format!("<dg:TextBottom>{}</dg:TextBottom>", i64::MAX);
+		let mut far = widget(&dg_widget(&shown).replacen("<dg:TextBottom>92</dg:TextBottom>", &max, 1));
+		assert!(dg_widget(&far).contains(&max));
+		apply(&mut far, &ns, squares(Regression::LinearMx, Some(1.0))).expect("show");
+		assert!(dg_widget(&far).contains(&format!("<dg:TextBottom>{}</dg:TextBottom>", i64::MAX)));
 	}
 
 	/// Run 3: Analyze ▸ Add Movable Line on the scatter plot of a1 and b1, then Show Linear (mx+b).
