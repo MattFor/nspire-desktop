@@ -440,6 +440,14 @@ fn to_page(px: u32) -> i32 {
 	i32::try_from(px.saturating_mul(3) / 2).unwrap_or(i32::MAX)
 }
 
+/// The page size of an image shown at `w` × `h` handheld pixels: at most four text areas (305 × 212) each way, its
+/// shape kept. A foreign document can ask for 2^32 (defect row 74); what is stored stays as it is.
+fn image_size(w: u32, h: u32) -> (i32, i32) {
+	let k = (1220.0 / f64::from(w.max(1))).min(848.0 / f64::from(h.max(1))).min(1.0);
+	let fit = |v: u32| to_page((f64::from(v) * k).round().max(1.0) as u32);
+	(fit(w), fit(h))
+}
+
 /// Page units in handheld pixels.
 fn from_page(units: i32) -> u32 {
 	(u32::try_from(units.max(1)).unwrap_or(1) * 2 + 1) / 3
@@ -1386,10 +1394,10 @@ impl NotesView {
 		let w: gtk::Widget = match (&inline, image) {
 			(Inline::Image(i), Some(img)) => {
 				let p = picture(img);
-				let (w, h) = i.shown_size();
+				let (w, h) = image_size(i.shown_size().0, i.shown_size().1);
 				p.set_can_shrink(true);
 				p.set_content_fit(gtk::ContentFit::Fill);
-				p.set_size_request(to_page(w), to_page(h));
+				p.set_size_request(w, h);
 				if self.view.is_editable() {
 					self.resizable(&p, &anchor);
 				}
@@ -2543,5 +2551,18 @@ pub async fn insert_image_dialog(tab: DocTab) {
 			}
 		}
 		Err(msg) => dialogs::error(&w.win, &msg).await,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn foreign_image_sizes_are_capped() {
+		assert_eq!(image_size(64, 48), (96, 72));
+		assert_eq!(image_size(u32::MAX, u32::MAX), (1272, 1272));
+		assert_eq!(image_size(u32::MAX, 1), (1830, 1));
+		assert_eq!(image_size(0, 0), (1, 1));
 	}
 }
