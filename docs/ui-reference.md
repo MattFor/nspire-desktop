@@ -2507,8 +2507,10 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 
 - Perpendicular and Parallel take a straight object, then the point the new line goes through. Perpendicular
   Bisector and Midpoint take a segment. Angle Bisector takes three points, the vertex second.
-- Length, Area and Slope take an object; the next click places the result. Angle takes three points, the vertex
-  second, and puts its text by the angle's mark (an arc of 0.9 units inside the angle).
+- Length, Area and Slope take an object; the next click places the result. Length takes a segment, a circle (its
+  circumference), a triangle or polygon (its perimeter), or two points. Area takes a circle, triangle or polygon.
+  Angle takes three points, the vertex second, and puts its text by the angle's mark (an arc of 0.9 units inside
+  the angle).
 - A result shows `Display Digits` (Float 4: four significant digits) and the unit: `8.776 cm`, `21.51 cm²`,
   `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move.
 - Point On takes the object, then the place on it: one click makes nothing. Tangent takes a circle, then the

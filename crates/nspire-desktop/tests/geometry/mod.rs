@@ -177,8 +177,8 @@ pub fn editor_geometry_constructions(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
-/// Length, Area and Slope take an object and a click that places the result; Angle takes three points. The texts
-/// show TI's four digits and follow a drag.
+/// Length, Area and Slope take an object and a click that places the result; Length also takes two points, a circle
+/// or a triangle, Area a triangle. Angle takes three points. The texts show TI's four digits and follow a drag.
 pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -198,6 +198,12 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		("line", &[(40.0, 50.0), (44.0, 53.0)]),
 		("slope", &[(36.0, 47.0), (35.0, 46.0)]),
 		("angle", &[(48.0, 50.0), (40.0, 50.0), (44.0, 44.0)]),
+		// Run 4: a triangle's area and perimeter, a circle's circumference, the distance between two points.
+		("triangle", &[(40.0, 50.0), (48.0, 50.0), (44.0, 44.0)]),
+		("area", &[(46.0, 47.0), (50.0, 46.0)]),
+		("length", &[(46.0, 47.0), (50.0, 44.0)]),
+		("length", &[(44.0, 42.0), (44.0, 40.5)]),
+		("length", &[(40.0, 50.0), (44.0, 44.0), (36.0, 53.0)]),
 	];
 	for (tool, clicks) in steps {
 		w.activate_with("geometry-menu", tool);
@@ -206,7 +212,16 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		}
 	}
 	let shown = || v.mark_texts();
-	let want = ["8 cm", "12.57 cm\u{b2}", "0.75", "56.31\u{b0}"];
+	let want = [
+		"8 cm",
+		"12.57 cm\u{b2}",
+		"0.75",
+		"56.31\u{b0}",
+		"24 cm\u{b2}",
+		"22.42 cm",
+		"12.57 cm",
+		"7.211 cm",
+	];
 	check(want.iter().all(|m| shown().iter().any(|s| s == m)), || {
 		format!("{:?}", shown())
 	})?;
@@ -217,17 +232,25 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		.filter(|o| o.class == "number" && o.id > 21)
 		.map(|o| o.constructor.as_str())
 		.collect();
-	check(numbers == ["length_s", "area_c", "slope_l", "angle_ppp"], || {
-		format!("{numbers:?}")
-	})?;
+	let ctors = [
+		"length_s",
+		"area_c",
+		"slope_l",
+		"angle_ppp",
+		"area_pol",
+		"perim_pol",
+		"perim_c",
+		"length_pp",
+	];
+	check(numbers == ctors, || format!("{numbers:?}"))?;
 	c.h.shot("geometry-measurement.png")?;
 	// B dragged: the length and the angle change, live and in the document.
 	w.activate_with("geometry-menu", "pointer");
 	v.drag_page((48.0, 50.0), (48.0, 54.0));
-	check(
-		shown().iter().any(|s| s == "8.944 cm") && shown().iter().any(|s| s == "82.87\u{b0}"),
-		|| format!("{:?}", shown()),
-	)?;
+	let moved = ["8.944 cm", "82.87\u{b0}", "32 cm\u{b2}", "26.93 cm", "7.211 cm"];
+	check(moved.iter().all(|m| shown().iter().any(|s| s == m)), || {
+		format!("{:?}", shown())
+	})?;
 	let g = figure(&t.doc.borrow())?;
 	check(g.objects.iter().any(|o| o.text.as_deref() == Some("8.944 cm")), || {
 		"the document keeps the old length".into()

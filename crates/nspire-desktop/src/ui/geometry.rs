@@ -706,8 +706,8 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
-		if !matches!(tool, Tool::Polygon) && !tool.takes().is_empty() && self.taken.borrow().len() == tool.takes().len()
-		{
+		let steps = self.steps(self.taken.borrow().first().copied());
+		if !matches!(tool, Tool::Polygon) && !steps.is_empty() && self.taken.borrow().len() == steps.len() {
 			let taken = std::mem::take(&mut *self.taken.borrow_mut());
 			let place = [at.x, at.y];
 			let edit = match (tool, taken.as_slice()) {
@@ -732,7 +732,7 @@ impl GeometryView {
 			return;
 		}
 		// A step that takes a line, a segment or a circle: a click elsewhere does nothing.
-		let want = tool.takes().get(self.taken.borrow().len()).copied();
+		let want = steps.get(self.taken.borrow().len()).copied();
 		if let Some(want) = want.filter(|w| *w != Takes::Point) {
 			if let Some(id) = self.hit_fitting(x, y, want) {
 				self.take(id);
@@ -769,6 +769,15 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
+	/// What the tool takes, `first` the object it took first: Length of a point takes a second point.
+	fn steps(&self, first: Option<u32>) -> &'static [Takes] {
+		let tool = self.tool.get();
+		if tool == Tool::Length && first.is_some_and(|id| self.class(id).as_deref() == Some("point")) {
+			return &[Takes::Point, Takes::Point];
+		}
+		tool.takes()
+	}
+
 	/// A building or measuring tool takes object `id`; with all it needs, it builds or measures (a measurement
 	/// that is placed waits for the next click).
 	fn take(&self, id: u32) {
@@ -781,7 +790,8 @@ impl GeometryView {
 			self.apply("Polygon", GeometryEdit::AddPolygon(corners));
 			return;
 		}
-		if tool.takes().is_empty() || taken.contains(&id) {
+		let steps = self.steps(taken.first().or(Some(&id)).copied());
+		if steps.is_empty() || taken.contains(&id) {
 			return;
 		}
 		if tool == Tool::Polygon {
@@ -789,7 +799,7 @@ impl GeometryView {
 			return;
 		}
 		taken.push(id);
-		if taken.len() < tool.takes().len() {
+		if taken.len() < steps.len() {
 			return;
 		}
 		if let Some(kind) = tool.build() {

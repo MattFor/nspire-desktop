@@ -3,9 +3,10 @@
 //! [`super::Graphs`] view; this one keeps what plane geometry needs: each object's class (`point`), constructor
 //! (`point_`, `pton_l`, `seg_pp`, `circle_p` with its radius `r`), parents, parameters and attributes, and the page's scale.
 //!
-//! A measurement is a `number` (`length_s`, `area_c`, `slope_l`, `angle_ppp`; `num` the value, `apre` 4 digits)
-//! and a `text` on it (`text_`: `t` the place on the measured object or on the angle's mark, `dx dy` from there to
-//! the text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` on the number. TI 6.3 forms.
+//! A measurement is a `number` (`length_s`, `length_pp`, `perim_c`, `perim_pol`, `area_c`, `area_pol`, `slope_l`,
+//! `angle_ppp`; `num` the value, `apre` 4 digits) and a `text` on it (`text_`: `t` the place on the measured object,
+//! on a polygon the side's index plus the fraction along it, or on the angle's mark; `dx dy` from there to the
+//! text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` on the number. TI 6.3 forms.
 //!
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
 //! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides), `compass_ps` (centre, segment), the
@@ -273,9 +274,10 @@ impl Geometry {
 /// Geometry ▸ Measurement tools: a number object, the text that shows it, and for an angle its mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Measure {
-	/// The length of a segment.
+	/// The length of a segment, the distance between two points, the circumference of a circle or the perimeter of
+	/// a triangle or polygon.
 	Length,
-	/// The area of a circle.
+	/// The area of a circle, triangle or polygon.
 	Area,
 	/// The slope of a line, segment, ray or vector.
 	Slope,
@@ -284,8 +286,6 @@ pub enum Measure {
 }
 
 impl Measure {
-	const ALL: [Measure; 4] = [Measure::Length, Measure::Area, Measure::Slope, Measure::Angle];
-
 	/// TI's name of the tool, for the undo label.
 	pub fn title(self) -> &'static str {
 		match self {
@@ -296,11 +296,12 @@ impl Measure {
 		}
 	}
 
-	/// What it takes, click by click. Length, Area and Slope then take one more click: where the result goes.
+	/// What it takes, click by click; Length of a point takes a second point. Length, Area and Slope then take one
+	/// more click: where the result goes.
 	pub fn takes(self) -> &'static [Takes] {
 		match self {
-			Measure::Length => &[Takes::Segment],
-			Measure::Area => &[Takes::Circle],
+			Measure::Length => &[Takes::Length],
+			Measure::Area => &[Takes::Closed],
 			Measure::Slope => &[Takes::Straight],
 			Measure::Angle => &[Takes::Point, Takes::Point, Takes::Point],
 		}
@@ -311,20 +312,44 @@ impl Measure {
 		self != Measure::Angle
 	}
 
-	fn ctor(self) -> &'static str {
-		match self {
-			Measure::Length => "length_s",
-			Measure::Area => "area_c",
-			Measure::Slope => "slope_l",
-			Measure::Angle => "angle_ppp",
-		}
+	/// TI's constructor for a measurement of objects of these classes, if the tool measures them.
+	fn ctor(self, classes: &[&str]) -> Option<&'static str> {
+		Some(match (self, classes) {
+			(Measure::Length, ["segment"]) => "length_s",
+			(Measure::Length, ["point", "point"]) => "length_pp",
+			(Measure::Length, ["circle"]) => "perim_c",
+			(Measure::Length, ["triangle" | "polygon"]) => "perim_pol",
+			(Measure::Area, ["circle"]) => "area_c",
+			(Measure::Area, ["triangle" | "polygon"]) => "area_pol",
+			(Measure::Slope, ["line" | "segment" | "ray" | "vector"]) => "slope_l",
+			(Measure::Angle, ["point", "point", "point"]) => "angle_ppp",
+			_ => return None,
+		})
+	}
+
+	/// The tool that made a number of TI's constructor `ctor`.
+	fn of_ctor(ctor: &str) -> Option<Measure> {
+		Some(match ctor {
+			"length_s" | "length_pp" | "perim_c" | "perim_pol" => Measure::Length,
+			"area_c" | "area_pol" => Measure::Area,
+			"slope_l" => Measure::Slope,
+			"angle_ppp" => Measure::Angle,
+			_ => return None,
+		})
 	}
 
 	/// The value from the parents' shapes, in the page's unit (`scale` page units each).
 	fn value(self, s: &[&Shape], scale: f64) -> Option<f64> {
 		let v = match (self, s) {
-			(Measure::Length, [Shape::Segment(a, b)]) => a.dist(*b) / scale,
+			(Measure::Length, [Shape::Segment(a, b)] | [Shape::Point(a), Shape::Point(b)]) => a.dist(*b) / scale,
+			(Measure::Length, [Shape::Circle { radius, .. }]) => std::f64::consts::TAU * radius / scale,
+			(Measure::Length, [p @ Shape::Polygon(_)]) => {
+				p.edges().iter().map(|(a, b)| a.dist(*b)).sum::<f64>() / scale
+			}
 			(Measure::Area, [Shape::Circle { radius, .. }]) => std::f64::consts::PI * radius * radius / (scale * scale),
+			(Measure::Area, [p @ Shape::Polygon(_)]) => {
+				p.edges().iter().map(|(a, b)| a.cross(*b)).sum::<f64>().abs() / (2.0 * scale * scale)
+			}
 			(Measure::Slope, [l]) => {
 				let (a, b, ..) = l.linear()?;
 				(b.y - a.y) / (b.x - a.x)
@@ -360,13 +385,40 @@ impl Measure {
 		}
 	}
 
-	/// The point a text's `t` names: on the measured object, or on an angle's mark.
+	/// The point a text's `t` names: on the measured object (on a polygon the side's index plus the fraction along
+	/// it; for two points along from the first to the second), or on an angle's mark.
 	fn anchor(self, s: &[&Shape], t: f64) -> Option<Pt> {
 		match (self, s) {
 			(Measure::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
 				nspire_geo::angle_mark(*a, *v, *c)?.at(t)
 			}
+			(_, [Shape::Point(a), Shape::Point(b)]) => Shape::Segment(*a, *b).at(t),
+			(_, [p @ Shape::Polygon(_)]) => {
+				let edges = p.edges();
+				let side = t.floor();
+				let (a, b) = edges.get((side.rem_euclid(edges.len().max(1) as f64)) as usize)?;
+				Shape::Segment(*a, *b).at(t - side)
+			}
 			(_, [s]) => s.at(t),
+			_ => None,
+		}
+	}
+
+	/// Where on the measured object a text placed at `q` is anchored: `t` and the point there. Length of two points
+	/// is anchored at the second (TI's `t` 1).
+	fn place(self, s: &[&Shape], q: Pt) -> Option<(f64, Pt)> {
+		match s {
+			[Shape::Point(_), Shape::Point(b)] => Some((1.0, *b)),
+			[p @ Shape::Polygon(_)] => p
+				.edges()
+				.iter()
+				.enumerate()
+				.filter_map(|(i, (a, b))| {
+					let (f, at) = Shape::Segment(*a, *b).project(q)?;
+					Some((i as f64 + f, at))
+				})
+				.min_by(|x, y| x.1.dist(q).total_cmp(&y.1.dist(q))),
+			[s] => s.project(q),
 			_ => None,
 		}
 	}
@@ -395,11 +447,16 @@ impl Geometry {
 			.filter(|o| o.constructor == "text_")
 			.filter_map(|o| Some((*o.parents.first()?, o.text.as_deref()?)))
 			.collect();
+		let class: HashMap<u32, &str> = self.objects.iter().map(|o| (o.id, o.class.as_str())).collect();
 		let mut out = HashMap::new();
 		for o in self.objects.iter().filter(|o| o.class == "number") {
-			let Some(kind) = Measure::ALL.into_iter().find(|m| m.ctor() == o.constructor) else {
+			let Some(kind) = Measure::of_ctor(&o.constructor) else {
 				continue;
 			};
+			let classes: Option<Vec<&str>> = o.parents.iter().map(|p| class.get(p).copied()).collect();
+			if classes.and_then(|c| kind.ctor(&c)) != Some(o.constructor.as_str()) {
+				continue;
+			}
 			if o.value.map(|v| kind.text(v, &self.unit)).as_deref() != shown.get(&o.id).copied() {
 				continue;
 			}
@@ -560,6 +617,10 @@ pub enum Takes {
 	Vector,
 	/// A point, segment or circle: what the transformations make an image of.
 	Image,
+	/// A point, segment, circle, triangle or polygon: what Length measures.
+	Length,
+	/// A circle, triangle or polygon: what Area measures.
+	Closed,
 }
 
 impl Takes {
@@ -573,6 +634,8 @@ impl Takes {
 			Takes::Path => matches!(class, "line" | "segment" | "ray" | "vector" | "circle"),
 			Takes::Vector => class == "vector",
 			Takes::Image => matches!(class, "point" | "segment" | "circle"),
+			Takes::Length => matches!(class, "point" | "segment" | "circle" | "triangle" | "polygon"),
+			Takes::Closed => matches!(class, "circle" | "triangle" | "polygon"),
 		}
 	}
 }
@@ -1247,11 +1310,12 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::Measure { kind, of, at } => {
-			let fits = of.len() == kind.takes().len()
-				&& of
-					.iter()
-					.zip(kind.takes())
-					.all(|(id, t)| page.objects.iter().any(|o| o.id == *id && t.fits(&o.class)));
+			let classes: Option<Vec<&str>> = of
+				.iter()
+				.map(|id| page.objects.iter().find(|o| o.id == *id).map(|o| o.class.as_str()))
+				.collect();
+			let ctor = classes.and_then(|c| kind.ctor(&c));
+			let fits = ctor.is_some();
 			let distinct = of.iter().enumerate().all(|(i, id)| !of[..i].contains(id));
 			let shapes: Option<Vec<Shape>> = of.iter().map(|id| shape_of(*id)).collect();
 			let parents: Vec<&Shape> = shapes.iter().flatten().collect();
@@ -1264,7 +1328,9 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			let (t, d) = match (kind, at.and_then(finite)) {
 				(Measure::Angle, _) => (0.0, Pt::new(-0.4, 0.0)),
 				(_, Some(q)) => {
-					let (t, a) = parents[0].project(q).ok_or_else(|| invalid("no place on the object"))?;
+					let (t, a) = kind
+						.place(&parents, q)
+						.ok_or_else(|| invalid("no place on the object"))?;
 					(t, q - a)
 				}
 				(_, None) => (0.0, Pt::new(0.0, LINE_H)),
@@ -1274,18 +1340,20 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				.map(|a| a + d)
 				.ok_or_else(|| invalid("no place for the text"))?;
 			let text = kind.text(value, &page.unit);
-			let params = if kind == Measure::Length {
+			let ctor = ctor.unwrap_or_default();
+			let params = if matches!(ctor, "length_s" | "length_pp") {
 				format!("<{p}:untx>0</{p}:untx><{p}:unty>0</{p}:unty>")
 			} else {
 				String::new()
 			};
-			let ctor = kind.ctor();
+			// TI leaves the text of two points' distance unattached.
+			let atta = u8::from(ctor != "length_pp");
 			let mut body = format!(
 				"<{p}:number><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}>{params}</{p}:{ctor}><{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr>\
 				<{p}:anst>0</{p}:anst><{p}:apre>4</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol>\
 				<{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
 				<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:text_><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
-				<{p}:t>{t}</{p}:t></{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
+				<{p}:t>{t}</{p}:t></{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>{atta}</{p}:atta>\
 				<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{tw}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon>\
 				<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
 				<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",

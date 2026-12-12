@@ -557,9 +557,8 @@ fn measurements_are_tis_numbers_and_texts_and_follow_a_move() {
 		"{left:?}"
 	);
 	assert!(left.contains(&area));
-	// What a tool cannot measure is refused and changes nothing. Not done yet: TI's Length of a circle, a polygon or
-	// two points, and Area of a polygon.
-	let (mut doc, [a, _, c, s, t]) = triangle();
+	// What a tool cannot measure is refused and changes nothing.
+	let (mut doc, [a, _, c, s, _]) = triangle();
 	let vertical = edit(
 		&mut doc,
 		GeometryEdit::AddLine {
@@ -569,8 +568,10 @@ fn measurements_are_tis_numbers_and_texts_and_follow_a_move() {
 		},
 	);
 	for (kind, of) in [
-		(Measure::Length, vec![t]),
+		(Measure::Length, vec![vertical]),
+		(Measure::Length, vec![a, s]),
 		(Measure::Area, vec![s]),
+		(Measure::Area, vec![a]),
 		(Measure::Angle, vec![a, a, c]),
 		(Measure::Slope, vec![vertical]),
 		(Measure::Length, vec![s, s]),
@@ -618,6 +619,8 @@ fn hostile_measurements_stay_as_saved() {
 			o(39, "number", "length_s", &[24], Some(f64::NAN), None),
 			o(40, "text", "text_", &[39], None, Some("NaN cm")),
 			o(41, "text", "text_", &[], None, Some("hi")),
+			o(42, "number", "perim_c", &[24], Some(1.0), None),
+			o(43, "text", "text_", &[42], None, Some("1 cm")),
 		],
 	};
 	let (fig, ti) = g.figure();
@@ -666,6 +669,70 @@ fn hostile_measurements_stay_as_saved() {
 	assert_eq!(text(&doc, length).as_deref(), Some("0 cm"));
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	assert!(!xml.contains("NaN") && !xml.contains("inf"), "{xml}");
+}
+
+/// Run 4's forms: the perimeter of a triangle, the area of a triangle, the circumference of a circle and the
+/// distance between two points. A polygon's text names a side and the fraction along it; the distance's text hangs
+/// on the second point, unattached.
+#[test]
+fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
+	let (mut doc, [a, _, c, _, t]) = triangle();
+	let measure = |doc: &mut Document, kind: Measure, of: Vec<u32>, at: [f64; 2]| {
+		edit(doc, GeometryEdit::Measure { kind, of, at: Some(at) })
+	};
+	let perimeter = measure(&mut doc, Measure::Length, vec![t], [44.0, 29.0]);
+	let area = measure(&mut doc, Measure::Area, vec![t], [46.0, 34.0]);
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
+	let round = measure(&mut doc, Measure::Length, vec![circle], [47.0, 36.0]);
+	let distance = measure(&mut doc, Measure::Length, vec![a, c], [41.0, 34.0]);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for want in [
+		format!("<gg:par>{t} </gg:par><gg:perim_pol></gg:perim_pol><gg:num>22.422205101856</gg:num>"),
+		format!("<gg:par>{t} </gg:par><gg:area_pol></gg:area_pol><gg:num>24</gg:num>"),
+		format!("<gg:par>{circle} </gg:par><gg:perim_c></gg:perim_c><gg:num>12.5663706143592</gg:num>"),
+		format!(
+			"<gg:par>{a} {c} </gg:par><gg:length_pp><gg:untx>0</gg:untx><gg:unty>0</gg:unty></gg:length_pp>\
+			<gg:num>7.211102550928</gg:num>"
+		),
+		"<gg:text_><gg:dx>0</gg:dx><gg:dy>−1</gg:dy><gg:t>0.5</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 22.42 cm\n"
+			.to_owned(),
+		"<gg:t>1.6153846153846</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 24 cm²\n".to_owned(),
+		"<gg:t>0</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 12.57 cm\n".to_owned(),
+		"<gg:dx>−3</gg:dx><gg:dy>−2</gg:dy><gg:t>1</gg:t></gg:text_><gg:chrs>1 1 1 0 0 1 7.211 cm\n</gg:chrs>\
+		<gg:deta>1</gg:deta><gg:atta>0</gg:atta>"
+			.to_owned(),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	keep(&doc, "zzgeo-rt-perimeters");
+	// C moves up 4: each text keeps its side, fraction and offset.
+	edit(&mut doc, GeometryEdit::Move(vec![(c, [44.0, 40.0])]));
+	let g = page(&doc);
+	let shown = |id: u32| {
+		let o = g.objects.iter().find(|o| o.id == id).expect("text");
+		(o.text.clone().unwrap_or_default(), o.at.unwrap_or_default())
+	};
+	let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9;
+	for (id, text, at) in [
+		(perimeter, "29.54 cm", [44.0, 29.0]),
+		// 8/13 along B to C, then (6/13, 4/13).
+		(area, "40 cm\u{b2}", [46.0, 30.0 + 84.0 / 13.0]),
+		(round, "12.57 cm", [47.0, 40.0]),
+		(distance, "10.77 cm", [41.0, 38.0]),
+	] {
+		let (s, p) = shown(id);
+		assert!(s == text && near(p, at), "{id}: {s} {p:?}, want {text} {at:?}");
+	}
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert_eq!(
+		page(&back)
+			.objects
+			.iter()
+			.find(|o| o.id == area)
+			.and_then(|o| o.text.clone())
+			.as_deref(),
+		Some("40 cm\u{b2}")
+	);
 }
 
 /// Run 3's forms: Line to a point, Point On a circle, Tangent, Circle arc, Rectangle with its corner points,
