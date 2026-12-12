@@ -73,6 +73,10 @@ pub fn handheld(op: Op, e: &Error) -> String {
 		(Op::InstallOs { .. }, Error::Refused(why)) if why.contains("type") => {
 			"Wrong handheld type for the OS being sent."
 		}
+		// The driver's "install OS: battery too low" (the handheld's code 08); not TI's wording.
+		(Op::InstallOs { .. }, Error::Refused(why)) if why.contains("battery") => {
+			"The handheld's battery is too low to install the OS. Charge the handheld and try again."
+		}
 		(Op::InstallOs { .. }, Error::Refused(_)) => {
 			"The operating system file is corrupt or invalid.\nPlease go to education.ti.com to get a new OS file."
 		}
@@ -214,6 +218,8 @@ mod tests {
 		assert_eq!(handheld(op, &wrong), "Wrong handheld type for the OS being sent.");
 		let corrupt = Error::Refused("install OS: OS installation failed (image corrupted or unsuitable)".into());
 		assert!(handheld(op, &corrupt).starts_with("The operating system file is corrupt or invalid."));
+		let battery = Error::Refused("install OS: battery too low".into());
+		assert!(handheld(op, &battery).starts_with("The handheld's battery is too low"));
 		assert!(handheld(op, &Error::Busy("leased".into())).contains("busy"));
 		let exam = "/a.tns: ends Press-to-Test";
 		for e in [Error::NotAllowed(exam.into()), Error::Refused(exam.into())] {
