@@ -122,12 +122,13 @@ pub fn editor_graphs_analyze(c: &Ctx) -> Result<(), String> {
 	)?;
 	c.h.pump(200);
 	c.h.shot("graphs-analyze.png")?;
-	// Nothing between the bounds: TI's message, no point.
+	// Nothing between the bounds: TI's Error dialog, no point.
 	menu("analyze-zero")?;
 	v.click_at(1.0, 1f64.sin());
 	v.click_at(0.5, 0.0);
 	v.click_at(2.5, 0.0);
-	asks("No zero found within the specified bounds")?;
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("No zero found within the specified bounds"), || said.clone())?;
 	check(points().len() == 5, || format!("{:?}", points()))?;
 	// dy/dx, Integral and Bounded Area with TI's clicks: 0.5179146860055, −1.0613238634212, 0.5519960571629.
 	let measures = || -> Vec<Measure> {

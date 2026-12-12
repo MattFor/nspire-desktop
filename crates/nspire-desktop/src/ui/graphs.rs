@@ -1214,9 +1214,11 @@ impl GraphsView {
 			let Some(v) = weak.upgrade().map(GraphsView).filter(|v| v.search.get() == search) else {
 				return;
 			};
+			// TI says so in its Error dialog (facts/graphs.md, round 3).
 			let Ok(Some(at)) = found else {
-				v.ask.set_label(&not_found(kind));
-				v.ask.set_visible(true);
+				if let Some(w) = v.tab.upgrade().and_then(|t| t.window()) {
+					super::dialogs::show_error(w.win.upcast_ref(), not_found(kind));
+				}
 				return;
 			};
 			let Some(tab) = v.tab.upgrade() else {
