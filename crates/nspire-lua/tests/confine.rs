@@ -189,3 +189,48 @@ fn the_host_cannot_read_files() {
 	assert_eq!(printed(&r), "nil");
 	assert!(s.report.rlimits, "{:?}", s.report);
 }
+
+#[test]
+fn ti_helpers_work_as_the_stopwatch_uses_them() {
+	let mut s = session();
+	let r = start(
+		&mut s,
+		"local mt = platform.withGC(getmetatable)\n\
+		 mt.box = function(gc, w) gc:fillRect(0, 0, w, w) end\n\
+		 Shape = class()\nfunction Shape:init(w) self.w = w end\nfunction Shape:area() return self.w * self.w end\n\
+		 Square = class(Shape)\nlocal q = Square(3)\nprint(q:area(), platform.hw() > 3, var.recall('x'))\n\
+		 var.store('x', 5)\nprint(var.recall('X'))\nplatform.window:setBackgroundColor(0x102030)\n\
+		 function on.paint(gc) gc:box(4) end",
+	)
+	.unwrap();
+	assert!(errors(&r).is_empty(), "{r:?}");
+	assert_eq!(printed(&r), "9\ttrue\tnil\n5");
+	let r = s.request(Request::Paint { width: 20, height: 10 }, BUDGET).unwrap();
+	assert_eq!(r.ops[0], DrawOp::Color(0x10, 0x20, 0x30));
+	assert!(
+		matches!(
+			r.ops[1],
+			DrawOp::Rect {
+				w: 20.0,
+				h: 10.0,
+				fill: true,
+				..
+			}
+		),
+		"{:?}",
+		r.ops
+	);
+	assert!(
+		matches!(
+			r.ops.last(),
+			Some(DrawOp::Rect {
+				w: 4.0,
+				h: 4.0,
+				fill: true,
+				..
+			})
+		),
+		"{:?}",
+		r.ops
+	);
+}

@@ -1,7 +1,6 @@
 //! The child process: one Lua 5.1 state with `string`, `table`, `math` and the safe part of the base library, and
 //! the subset of TI's API built so far. It reads requests on stdin and answers on stdout (see `protocol`).
 
-use std::cell::Cell;
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
 
@@ -27,6 +26,12 @@ struct Out {
 	ops: usize,
 	width: f64,
 	height: f64,
+	/// The gc in use records drawing calls (`on.paint`) rather than only measuring.
+	record: bool,
+	/// Its font size.
+	size: f64,
+	/// `platform.window:setBackgroundColor`, painted before `on.paint`.
+	background: Option<(u8, u8, u8)>,
 }
 
 struct Deadline(Instant);
@@ -51,27 +56,20 @@ fn message(e: &Error) -> String {
 	}
 }
 
-/// `gc`: records drawing calls when `record`, only measures otherwise (`platform.withGC`).
-struct Gc {
-	record: bool,
-	size: Cell<f64>,
-}
-
-impl Gc {
-	fn op(&self, lua: &Lua, op: DrawOp) -> mlua::Result<()> {
-		if !self.record {
-			return Ok(());
-		}
-		let mut out = lua.app_data_mut::<Out>().ok_or_else(|| Error::runtime("no output"))?;
-		out.ops += 1;
-		if out.ops > MAX_OPS {
-			return Err(Error::runtime("too many drawing calls in one paint"));
-		}
-		let mut parts = vec!["op".to_string()];
-		parts.extend(op.encode());
-		out.lines.push(protocol::line(&parts));
-		Ok(())
+/// Records one drawing call, unless the gc only measures (`platform.withGC`).
+fn op(lua: &Lua, op: DrawOp) -> mlua::Result<()> {
+	let mut out = lua.app_data_mut::<Out>().ok_or_else(|| Error::runtime("no output"))?;
+	if !out.record {
+		return Ok(());
 	}
+	out.ops += 1;
+	if out.ops > MAX_OPS {
+		return Err(Error::runtime("too many drawing calls in one paint"));
+	}
+	let mut parts = vec!["op".to_string()];
+	parts.extend(op.encode());
+	out.lines.push(protocol::line(&parts));
+	Ok(())
 }
 
 fn byte(v: f64) -> u8 {
@@ -83,9 +81,18 @@ fn points(t: &Table) -> mlua::Result<Vec<(f64, f64)>> {
 	Ok(v.as_chunks::<2>().0.iter().map(|&[x, y]| (x, y)).collect())
 }
 
-impl UserData for Gc {
-	fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
-		m.add_method("setColorRGB", |lua, gc, (r, g, b): (f64, Option<f64>, Option<f64>)| {
+fn size(lua: &Lua) -> f64 {
+	lua.app_data_ref::<Out>().map_or(DEFAULT_SIZE, |o| o.size)
+}
+
+/// The `gc` metatable. The methods live in it (`__index` is itself), so scripts can add their own, as TI's
+/// Stopwatch does through `platform.withGC(getmetatable)`.
+fn gc_metatable(lua: &Lua) -> mlua::Result<Table> {
+	let mt = lua.create_table()?;
+	mt.raw_set("__index", mt.clone())?;
+	mt.raw_set(
+		"setColorRGB",
+		lua.create_function(|lua, (_, r, g, b): (Value, f64, Option<f64>, Option<f64>)| {
 			let (r, g, b) = match (g, b) {
 				(Some(g), Some(b)) => (byte(r), byte(g), byte(b)),
 				_ => {
@@ -93,11 +100,16 @@ impl UserData for Gc {
 					((v >> 16) as u8, (v >> 8) as u8, v as u8)
 				}
 			};
-			gc.op(lua, DrawOp::Color(r, g, b))
-		});
-		m.add_method("setFont", |lua, gc, (family, style, size): (String, String, f64)| {
-			gc.size.set(size);
-			gc.op(
+			op(lua, DrawOp::Color(r, g, b))
+		})?,
+	)?;
+	mt.raw_set(
+		"setFont",
+		lua.create_function(|lua, (_, family, style, size): (Value, String, String, f64)| {
+			if let Some(mut out) = lua.app_data_mut::<Out>() {
+				out.size = size;
+			}
+			op(
 				lua,
 				DrawOp::Font {
 					serif: family == "serif",
@@ -106,65 +118,89 @@ impl UserData for Gc {
 					size,
 				},
 			)
-		});
-		m.add_method("setPen", |lua, gc, (size, style): (Option<String>, Option<String>)| {
+		})?,
+	)?;
+	mt.raw_set(
+		"setPen",
+		lua.create_function(|lua, (_, size, style): (Value, Option<String>, Option<String>)| {
 			let width = match size.as_deref() {
 				Some("medium") => 2.0,
 				Some("thick") => 3.0,
 				_ => 1.0,
 			};
 			let broken = matches!(style.as_deref(), Some("dotted" | "dashed"));
-			gc.op(lua, DrawOp::Pen { width, broken })
-		});
-		m.add_method(
-			"drawString",
-			|lua, gc, (text, x, y, align): (String, f64, f64, Option<String>)| {
+			op(lua, DrawOp::Pen { width, broken })
+		})?,
+	)?;
+	mt.raw_set(
+		"drawString",
+		lua.create_function(
+			|lua, (_, text, x, y, align): (Value, String, f64, f64, Option<String>)| {
 				let align = align.unwrap_or_else(|| "top".into());
-				gc.op(lua, DrawOp::Text { text, x, y, align })
+				op(lua, DrawOp::Text { text, x, y, align })
 			},
-		);
-		for (name, fill) in [("drawRect", false), ("fillRect", true)] {
-			m.add_method(name, move |lua, gc, (x, y, w, h): (f64, f64, f64, f64)| {
-				gc.op(lua, DrawOp::Rect { x, y, w, h, fill })
-			});
-		}
-		m.add_method("drawLine", |lua, gc, (a, b, c, d): (f64, f64, f64, f64)| {
-			gc.op(lua, DrawOp::Line(a, b, c, d))
-		});
-		for (name, fill) in [("drawPolyLine", false), ("fillPolygon", true)] {
-			m.add_method(name, move |lua, gc, t: Table| {
-				gc.op(
+		)?,
+	)?;
+	for (name, fill) in [("drawRect", false), ("fillRect", true)] {
+		let f = lua.create_function(move |lua, (_, x, y, w, h): (Value, f64, f64, f64, f64)| {
+			op(lua, DrawOp::Rect { x, y, w, h, fill })
+		})?;
+		mt.raw_set(name, f)?;
+	}
+	mt.raw_set(
+		"drawLine",
+		lua.create_function(|lua, (_, a, b, c, d): (Value, f64, f64, f64, f64)| op(lua, DrawOp::Line(a, b, c, d)))?,
+	)?;
+	for (name, fill) in [("drawPolyLine", false), ("fillPolygon", true)] {
+		let f = lua.create_function(move |lua, (_, t): (Value, Table)| {
+			op(
+				lua,
+				DrawOp::Poly {
+					points: points(&t)?,
+					fill,
+				},
+			)
+		})?;
+		mt.raw_set(name, f)?;
+	}
+	for (name, fill) in [("drawArc", false), ("fillArc", true)] {
+		let f = lua.create_function(
+			move |lua, (_, x, y, w, h, start, sweep): (Value, f64, f64, f64, f64, f64, f64)| {
+				op(
 					lua,
-					DrawOp::Poly {
-						points: points(&t)?,
+					DrawOp::Arc {
+						rect: [x, y, w, h],
+						start,
+						sweep,
 						fill,
 					},
 				)
-			});
-		}
-		for (name, fill) in [("drawArc", false), ("fillArc", true)] {
-			m.add_method(
-				name,
-				move |lua, gc, (x, y, w, h, start, sweep): (f64, f64, f64, f64, f64, f64)| {
-					gc.op(
-						lua,
-						DrawOp::Arc {
-							rect: [x, y, w, h],
-							start,
-							sweep,
-							fill,
-						},
-					)
-				},
-			);
-		}
-		// ponytail: fixed metrics (0.6 em per character); send the app's font metrics at start when layouts need them.
-		m.add_method("getStringWidth", |_, gc, s: String| {
-			Ok((s.chars().count() as f64 * gc.size.get() * 0.6).round())
-		});
-		m.add_method("getStringHeight", |_, gc, _: String| Ok((gc.size.get() * 1.4).round()));
-		m.add_method("clipRect", |_, _, _: MultiValue| Ok(()));
+			},
+		)?;
+		mt.raw_set(name, f)?;
 	}
+	// ponytail: fixed metrics (0.6 em per character); send the app's font metrics at start when layouts need them.
+	mt.raw_set(
+		"getStringWidth",
+		lua.create_function(|lua, (_, s): (Value, String)| Ok((s.chars().count() as f64 * size(lua) * 0.6).round()))?,
+	)?;
+	mt.raw_set(
+		"getStringHeight",
+		lua.create_function(|lua, _: MultiValue| Ok((size(lua) * 1.4).round()))?,
+	)?;
+	mt.raw_set("clipRect", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
+	Ok(mt)
+}
+
+/// A fresh `gc`: TI's defaults, recording when `record`.
+fn new_gc(lua: &Lua, record: bool) -> mlua::Result<Table> {
+	if let Some(mut out) = lua.app_data_mut::<Out>() {
+		out.record = record;
+		out.size = DEFAULT_SIZE;
+	}
+	let gc = lua.create_table()?;
+	gc.set_metatable(Some(lua.named_registry_value::<Table>("nspire.gc")?))?;
+	Ok(gc)
 }
 
 struct Window;
@@ -182,6 +218,13 @@ impl UserData for Window {
 			Ok(())
 		});
 		m.add_method("setFocus", |_, _, _: MultiValue| Ok(()));
+		m.add_method("setBackgroundColor", |lua, _, c: f64| {
+			let v = c.clamp(0.0, f64::from(0xff_ffff_u32)) as u32;
+			if let Some(mut out) = lua.app_data_mut::<Out>() {
+				out.background = Some(((v >> 16) as u8, (v >> 8) as u8, v as u8));
+			}
+			Ok(())
+		});
 	}
 }
 
@@ -248,14 +291,16 @@ pub fn state() -> mlua::Result<Lua> {
 	platform.raw_set(
 		"withGC",
 		lua.create_function(|lua, (f, rest): (mlua::Function, MultiValue)| {
-			let gc = lua.create_userdata(Gc {
-				record: false,
-				size: Cell::new(DEFAULT_SIZE),
-			})?;
-			let mut args = MultiValue::new();
-			args.extend(rest);
-			args.push_back(Value::UserData(gc));
-			f.call::<MultiValue>(args)
+			let (record, size) = lua
+				.app_data_ref::<Out>()
+				.map_or((false, DEFAULT_SIZE), |o| (o.record, o.size));
+			let mut args = rest;
+			args.push_back(Value::Table(new_gc(lua, false)?));
+			let result = f.call::<MultiValue>(args);
+			if let Some(mut out) = lua.app_data_mut::<Out>() {
+				(out.record, out.size) = (record, size);
+			}
+			result
 		})?,
 	)?;
 	g.raw_set("platform", platform)?;
@@ -284,13 +329,46 @@ pub fn state() -> mlua::Result<Lua> {
 		})?,
 	)?;
 	g.raw_set("timer", timer)?;
-	let cursor = lua.create_table()?;
-	for name in ["set", "show", "hide"] {
-		cursor.raw_set(name, lua.create_function(|_, _: MultiValue| Ok(()))?)?;
-	}
-	g.raw_set("cursor", cursor)?;
+	lua.set_named_registry_value("nspire.gc", gc_metatable(&lua)?)?;
+	lua.load(PRELUDE).set_name("=prelude").exec()?;
 	Ok(lua)
 }
+
+/// TI's calls that need nothing from the app yet.
+// ponytail: var keeps values inside the script and math.eval answers nil; link both to the document's variables and
+// the CAS when a script needs them shared.
+const PRELUDE: &str = r#"
+local values = {}
+var = {
+  store = function(name, value) values[string.lower(name)] = value end,
+  recall = function(name) return values[string.lower(name)] end,
+  monitor = function() end,
+  unmonitor = function() end,
+  list = function() local t = {} for k in pairs(values) do t[#t + 1] = k end return t end,
+}
+math.eval = function() return nil end
+platform.hw = function() return 7 end
+platform.isDeviceModeRendering = function() return false end
+platform.isTabletModeRendering = function() return false end
+local none = function() end
+toolpalette = { register = none, enable = none, enableCopy = none, enableCut = none, enablePaste = none }
+cursor = { set = none, show = none, hide = none }
+-- TI's class(): instances of c look keys up in c, then in its parent; calling c makes one and runs its init.
+function class(parent)
+  local c = {}
+  c.__index = function(_, k)
+    local v = rawget(c, k)
+    if v == nil and parent then v = parent[k] end
+    return v
+  end
+  c.__call = function(cls, ...)
+    local o = setmetatable({}, cls)
+    if o.init then o:init(...) end
+    return o
+  end
+  return setmetatable(c, c)
+end
+"#;
 
 fn call_on(lua: &Lua, name: &str, args: MultiValue) -> mlua::Result<()> {
 	let on: Table = lua.globals().get("on")?;
@@ -325,11 +403,29 @@ pub fn handle(lua: &Lua, f: &[String]) -> mlua::Result<()> {
 		}
 		Some("paint") => {
 			set_size(lua, f.get(1), f.get(2));
-			let gc = lua.create_userdata(Gc {
-				record: true,
-				size: Cell::new(DEFAULT_SIZE),
-			})?;
-			call_on(lua, "paint", (gc,).into_lua_multi(lua)?)
+			let gc = new_gc(lua, true)?;
+			let (bg, w, h) = lua
+				.app_data_ref::<Out>()
+				.map_or((None, 0.0, 0.0), |o| (o.background, o.width, o.height));
+			if let Some((r, g, b)) = bg {
+				op(lua, DrawOp::Color(r, g, b))?;
+				op(
+					lua,
+					DrawOp::Rect {
+						x: 0.0,
+						y: 0.0,
+						w,
+						h,
+						fill: true,
+					},
+				)?;
+				op(lua, DrawOp::Color(0, 0, 0))?;
+			}
+			let result = call_on(lua, "paint", (gc,).into_lua_multi(lua)?);
+			if let Some(mut out) = lua.app_data_mut::<Out>() {
+				out.record = false;
+			}
+			result
 		}
 		Some("ev") => {
 			let Some(name) = f.get(1) else { return Ok(()) };

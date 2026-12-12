@@ -187,6 +187,7 @@ pub fn new(script: &LuaScript) -> gtk::Widget {
 			gdk::Key::Escape => ("escapeKey", Vec::new()),
 			gdk::Key::Tab => ("tabKey", Vec::new()),
 			gdk::Key::BackSpace => ("backspaceKey", Vec::new()),
+			gdk::Key::Delete => ("deleteKey", Vec::new()),
 			gdk::Key::Up => arrow("up"),
 			gdk::Key::Down => arrow("down"),
 			gdk::Key::Left => arrow("left"),
