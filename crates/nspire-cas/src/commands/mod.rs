@@ -52,6 +52,10 @@ pub(crate) trait Host {
 	fn variables(&self) -> Vec<(String, &'static str, bool)>;
 }
 
+/// The most elements a command builds from a number in the document (a frequency, a step count); past it TI's
+/// `Low Memory`. ponytail: a fixed count stands in for TI's memory limit; raise it if a real use needs more.
+pub(crate) const MAX_ITEMS: f64 = 1e6;
+
 /// Whether a function name (lowercase) is one of our own commands.
 pub(crate) fn is_own(lower: &str) -> bool {
 	OWN.contains(&canonical(lower).as_str())
@@ -590,7 +594,11 @@ fn euler(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
 			})
 			.collect()
 	};
-	let steps = ((tmax - t0) / h + 1e-9).floor() as usize;
+	let steps = ((tmax - t0) / h + 1e-9).floor();
+	if steps * sub.floor() > MAX_ITEMS {
+		return Err(CasError::ti(670));
+	}
+	let steps = steps.max(0.0) as usize;
 	let mut rows = vec![vec![float(t0)]];
 	rows.extend(y.iter().map(|v| vec![float(*v)]));
 	let dh = h / sub.floor();
@@ -1126,7 +1134,8 @@ fn cash_flows(host: &mut dyn Host, list: &MathNode, freq: Option<&MathNode>) -> 
 		.into_iter()
 		.zip(freqs)
 		.map(|(c, f)| {
-			if f >= 0.0 && f.fract() == 0.0 {
+			// Reference Guide (npv, irr, mirr): integers < 10,000.
+			if (0.0..10_000.0).contains(&f) && f.fract() == 0.0 {
 				Ok((c, f as u64))
 			} else {
 				Err(CasError::ti(260))

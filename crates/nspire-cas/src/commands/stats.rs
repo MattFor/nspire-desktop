@@ -70,34 +70,67 @@ pub fn sample_sd(xs: &[(f64, f64)]) -> f64 {
 	(xs.iter().map(|p| p.1 * (p.0 - m).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
 }
 
-/// Five-number summary pieces with TI's rule: Q1 and Q3 are the medians of the lower and upper halves, the median
-/// itself excluded when the count is odd. Integer frequencies repeat values.
-pub fn quartiles(values: &[(f64, f64)]) -> (f64, f64, f64, f64, f64) {
-	let mut v: Vec<f64> = Vec::new();
-	for &(x, w) in values {
-		v.extend(std::iter::repeat_n(x, w.round().max(0.0) as usize));
+/// A frequency as a count of copies: rounded, negative as 0, a huge one saturated (never expanded into copies).
+fn count(w: f64) -> u128 {
+	w.round().max(0.0) as u128
+}
+
+/// Values sorted with their counts, as if each value were repeated count times.
+struct Ranked(Vec<(f64, u128)>);
+
+impl Ranked {
+	fn new(mut v: Vec<(f64, u128)>) -> Self {
+		v.retain(|&(_, c)| c > 0);
+		v.sort_by(|a, b| a.0.total_cmp(&b.0));
+		Ranked(v)
 	}
-	v.sort_by(f64::total_cmp);
-	let med = |s: &[f64]| -> f64 {
-		if s.is_empty() {
+
+	fn len(&self) -> u128 {
+		self.0.iter().fold(0u128, |n, &(_, c)| n.saturating_add(c))
+	}
+
+	/// The value at 0-based rank `k` of the repeated list.
+	fn at(&self, k: u128) -> f64 {
+		let mut end = 0u128;
+		for &(x, c) in &self.0 {
+			end = end.saturating_add(c);
+			if k < end {
+				return x;
+			}
+		}
+		f64::NAN
+	}
+
+	/// The median of ranks `lo..hi`.
+	fn median(&self, lo: u128, hi: u128) -> f64 {
+		let n = hi.saturating_sub(lo);
+		if n == 0 {
 			return f64::NAN;
 		}
-		let m = s.len() / 2;
-		if s.len() % 2 == 1 {
-			s[m]
+		let m = lo + n / 2;
+		if n % 2 == 1 {
+			self.at(m)
 		} else {
-			(s[m - 1] + s[m]) / 2.0
+			(self.at(m - 1) + self.at(m)) / 2.0
 		}
-	};
+	}
+}
+
+/// Five-number summary pieces with TI's rule: Q1 and Q3 are the medians of the lower and upper halves, the median
+/// itself excluded when the count is odd. Integer frequencies count as copies of their value.
+pub fn quartiles(values: &[(f64, f64)]) -> (f64, f64, f64, f64, f64) {
+	let v = Ranked::new(values.iter().map(|&(x, w)| (x, count(w))).collect());
 	let n = v.len();
 	if n == 0 {
 		return (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN);
 	}
 	let half = n / 2;
-	let lower = &v[..half];
-	let upper = &v[n - half..];
-	let (q1, q3) = if n == 1 { (v[0], v[0]) } else { (med(lower), med(upper)) };
-	(v[0], q1, med(&v), q3, v[n - 1])
+	let (q1, q3) = if n == 1 {
+		(v.at(0), v.at(0))
+	} else {
+		(v.median(0, half), v.median(n - half, n))
+	};
+	(v.at(0), q1, v.median(0, n), q3, v.at(n - 1))
 }
 
 /// Weighted least squares for `y = Σ cₖ·fₖ(x)`; coefficients in the order of `basis`.
@@ -154,12 +187,13 @@ pub fn correlation(points: &[Point]) -> f64 {
 
 /// The median-median line `(m, b)`.
 pub fn med_med(points: &[Point]) -> Option<(f64, f64)> {
-	let mut v: Vec<(f64, f64)> = Vec::new();
-	for p in points {
-		v.extend(std::iter::repeat_n((p.x, p.y), p.w.round().max(0.0) as usize));
-	}
+	let mut v: Vec<(f64, f64, u128)> = points
+		.iter()
+		.map(|p| (p.x, p.y, count(p.w)))
+		.filter(|p| p.2 > 0)
+		.collect();
 	v.sort_by(|a, b| a.0.total_cmp(&b.0));
-	let n = v.len();
+	let n = v.iter().fold(0u128, |n, p| n.saturating_add(p.2));
 	if n < 3 {
 		return None;
 	}
@@ -169,22 +203,22 @@ pub fn med_med(points: &[Point]) -> Option<(f64, f64)> {
 		1 => (n / 3, n / 3 + 1),
 		_ => (n / 3 + 1, n / 3),
 	};
-	let med = |s: &[f64]| -> f64 {
-		let mut s = s.to_vec();
-		s.sort_by(f64::total_cmp);
-		let m = s.len() / 2;
-		if s.len() % 2 == 1 {
-			s[m]
-		} else {
-			(s[m - 1] + s[m]) / 2.0
+	// The points of ranks lo..hi of the x-sorted repeated list, each with the copies that fall in the range.
+	let group = |lo: u128, hi: u128| {
+		let (mut xs, mut ys, mut start) = (Vec::new(), Vec::new(), 0u128);
+		for &(x, y, c) in &v {
+			let end = start.saturating_add(c);
+			let inside = end.min(hi).saturating_sub(start.max(lo));
+			if inside > 0 {
+				xs.push((x, inside));
+				ys.push((y, inside));
+			}
+			start = end;
 		}
+		let (xs, ys) = (Ranked::new(xs), Ranked::new(ys));
+		(xs.median(0, xs.len()), ys.median(0, ys.len()))
 	};
-	let group = |r: std::ops::Range<usize>| {
-		let xs: Vec<f64> = v[r.clone()].iter().map(|p| p.0).collect();
-		let ys: Vec<f64> = v[r].iter().map(|p| p.1).collect();
-		(med(&xs), med(&ys))
-	};
-	let (a, b, c) = (group(0..g1), group(g1..g1 + g2), group(g1 + g2..n));
+	let (a, b, c) = (group(0, g1), group(g1, g1 + g2), group(g1 + g2, n));
 	let m = (c.1 - a.1) / (c.0 - a.0);
 	let intercept = (a.1 + b.1 + c.1 - m * (a.0 + b.0 + c.0)) / 3.0;
 	Some((m, intercept))
@@ -1683,6 +1717,61 @@ mod tests {
 		let v: Vec<(f64, f64)> = [1.0, 2.0, 3.0, 4.0].iter().map(|&x| (x, 1.0)).collect();
 		assert_eq!(quartiles(&v), (1.0, 1.5, 2.5, 3.5, 4.0));
 		assert_eq!(quartiles(&[(5.0, 3.0)]), (5.0, 5.0, 5.0, 5.0, 5.0));
+	}
+
+	/// The old way: every value copied as often as its frequency.
+	fn expanded(values: &[(f64, f64)]) -> Vec<f64> {
+		let mut v: Vec<f64> = Vec::new();
+		for &(x, w) in values {
+			v.extend(std::iter::repeat_n(x, w.round().max(0.0) as usize));
+		}
+		v
+	}
+
+	#[test]
+	fn frequencies_count_without_copies() {
+		// Small frequencies, a fractional and a negative one: as many copies would give.
+		let sets: [&[(f64, f64)]; 4] = [
+			&[(3.0, 2.0), (1.0, 3.0), (7.0, 1.0), (2.0, 4.0)],
+			&[(1.0, 2.4), (5.0, 0.6), (9.0, 1.5), (4.0, -2.0)],
+			&[(2.0, 1.0), (8.0, 0.0), (6.0, 5.0)],
+			&[(4.0, 1.0), (4.0, 2.0), (-1.0, 3.0), (10.0, 2.0)],
+		];
+		for values in sets {
+			let mut copies: Vec<(f64, f64)> = expanded(values).into_iter().map(|x| (x, 1.0)).collect();
+			copies.sort_by(|a, b| a.0.total_cmp(&b.0));
+			assert_eq!(quartiles(values), quartiles(&copies), "{values:?}");
+			let points: Vec<Point> = values.iter().map(|&(x, w)| Point { x, y: x * x - w, w }).collect();
+			let mut one_each = Vec::new();
+			for p in &points {
+				for _ in 0..p.w.round().max(0.0) as usize {
+					one_each.push(Point { w: 1.0, ..*p });
+				}
+			}
+			assert_eq!(med_med(&points), med_med(&one_each), "{values:?}");
+		}
+		// Frequencies of 1E12 and 1E20 need no memory (OneVar {1,2},{1E12,1} used to ask for 8 TB).
+		assert_eq!(quartiles(&[(1.0, 1e12), (2.0, 1.0)]), (1.0, 1.0, 1.0, 1.0, 2.0));
+		assert_eq!(quartiles(&[(1.0, 1.0), (2.0, 1e20)]), (1.0, 2.0, 2.0, 2.0, 2.0));
+		assert_eq!(quartiles(&[(1.0, f64::INFINITY), (3.0, 1.0)]).0, 1.0);
+		let line = med_med(&[
+			Point {
+				x: 1.0,
+				y: 2.0,
+				w: 1e20,
+			},
+			Point {
+				x: 2.0,
+				y: 4.0,
+				w: 1e20,
+			},
+			Point {
+				x: 3.0,
+				y: 6.0,
+				w: 1e20,
+			},
+		]);
+		assert_eq!(line, Some((2.0, 0.0)));
 	}
 
 	#[test]

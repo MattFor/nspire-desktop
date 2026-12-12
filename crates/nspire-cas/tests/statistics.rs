@@ -30,7 +30,11 @@ fn session(cas: &mut GiacCas, rows: &[(&str, &str)]) {
 			Ok(o) => plain(&o.display),
 			Err(e) => e.display(),
 		};
-		let want = parse(want).map(|n| plain(&n)).unwrap_or_else(|_| (*want).to_owned());
+		let want = if want.starts_with("Error:") {
+			(*want).to_owned()
+		} else {
+			parse(want).map(|n| plain(&n)).unwrap_or_else(|_| (*want).to_owned())
+		};
 		if got != want {
 			failures.push(format!("{input}\n  got  {got}\n  want {want}"));
 		}
@@ -81,6 +85,32 @@ fn distributions_need_no_engine() {
 			("geomCdf(0.2,4)", "0.5904"),
 			("normPdf(1/2)", "0.352065"),
 			("binomPdf(4,1/2,2)", "0.375"),
+		],
+	);
+}
+
+/// Frequencies of a billion and more cost no memory (defect: OneVar {1,2},{1E12,1} aborted the app).
+#[test]
+fn huge_frequencies() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("OneVar {1,2},{1E12,1}", "Done"),
+			("stat.MedianX", "1."),
+			("stat.MaxX", "2."),
+			("FiveNumSummary {1,2},{1,1E20}", "Done"),
+			("stat.Q₁X", "2."),
+			("TwoVar {1,2},{3,4},{1E9,1}", "Done"),
+			("stat.MedianY", "3."),
+			("MedMed {1,2,3},{2,4,6},{1E20,1E20,1E20}", "Done"),
+			("stat.m", "2."),
+			("freqTable▶list({1,2},{2,1})", "{1,1,2}"),
+			("freqTable▶list({1},{1E12})", "Error: Low Memory"),
+			("freqTable▶list({1},{1E20})", "Error: Low Memory"),
+			("freqTable▶list({1},{1.5})", "Error: Domain error"),
+			("freqTable▶list({1},{-1})", "Error: Domain error"),
+			("npv(10,-100,{50,60},{2,1E12})", "Error: Domain error"),
 		],
 	);
 }

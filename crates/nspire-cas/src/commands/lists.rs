@@ -101,11 +101,14 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 			if freq.len() != items.len() {
 				return Err(CasError::ti(240));
 			}
+			if freq.iter().any(|f| *f < 0.0 || f.fract() != 0.0) {
+				return Err(CasError::ti(260));
+			}
+			if freq.iter().sum::<f64>() > super::MAX_ITEMS {
+				return Err(CasError::ti(670));
+			}
 			let mut out = Vec::new();
 			for (it, f) in items.into_iter().zip(freq) {
-				if f < 0.0 || f.fract() != 0.0 {
-					return Err(CasError::ti(260));
-				}
 				out.extend(std::iter::repeat_n(it, f as usize));
 			}
 			MathNode::List(out)
