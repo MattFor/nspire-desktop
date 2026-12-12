@@ -11,6 +11,7 @@
 
 use super::translate::demangle;
 use super::tree::{LIST_SUBTYPE, Tree};
+use crate::engine::visit;
 use crate::error::CasError;
 use nspire_math::format::{AngleMode, DisplaySettings};
 use nspire_math::{BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, SQRT, SUM};
@@ -966,28 +967,42 @@ fn numerator_sign(n: MathNode) -> MathNode {
 	}))
 }
 
-/// TI writes the factor `(a-b)` before its conjugate `(a+b)`.
+/// TI writes the factor `(a-b)` before its conjugate `(a+b)`, but `(x+√(3))` before `(x-√(3))` when the
+/// term holds a root (guide and oracle session W: factor(x^2-3,x), cFactor(x^2+3,x), factor(x^2-2*x-1,x)).
 fn order_conjugate_factors(factors: &mut [MathNode]) {
 	for i in 0..factors.len() {
 		for j in i + 1..factors.len() {
-			if let (
-				MathNode::Binary {
-					op: BinaryOp::Add,
-					lhs: a,
-					rhs: b,
-				},
-				MathNode::Binary {
-					op: BinaryOp::Sub,
-					lhs: c,
-					rhs: d,
-				},
-			) = (&factors[i], &factors[j])
-				&& a == c
-				&& b == d
+			if plus_conjugate(&factors[i], &factors[j]) == Some((false, true))
+				|| plus_conjugate(&factors[j], &factors[i]).is_some_and(|(root, _)| root)
 			{
 				factors.swap(i, j);
 			}
 		}
+	}
+}
+
+/// Whether `p` is `q` with one term's − turned into +: (the term holds a root, it is the outermost term).
+fn plus_conjugate(p: &MathNode, q: &MathNode) -> Option<(bool, bool)> {
+	let (MathNode::Binary { op: o1, lhs: a, rhs: b }, MathNode::Binary { op: o2, lhs: c, rhs: d }) = (p, q) else {
+		return None;
+	};
+	if b != d {
+		return None;
+	}
+	match (o1, o2) {
+		(BinaryOp::Add, BinaryOp::Sub) if a == c => {
+			let mut root = false;
+			visit(b, &mut |n| {
+				root |= matches!(n, MathNode::Call { name, .. } if name == SQRT)
+					|| matches!(n, MathNode::Binary { op: BinaryOp::Pow, rhs, .. }
+						if matches!(rhs.as_ref(), MathNode::Binary { op: BinaryOp::Div, .. }));
+			});
+			Some((root, true))
+		}
+		(BinaryOp::Add, BinaryOp::Add) | (BinaryOp::Sub, BinaryOp::Sub) => {
+			plus_conjugate(a, c).map(|(root, _)| (root, false))
+		}
+		_ => None,
 	}
 }
 

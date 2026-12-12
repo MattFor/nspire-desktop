@@ -776,6 +776,10 @@ fn stored_variable_and_percent_as_ti() {
 		("solve(x^2=4,x)", "x=−2 or x=2"),
 		("x", "3"),
 		("DelVar x", "Done"),
+		// Conjugate factors: (x-1) first, but (x+√(3)) first.
+		("factor(x^2-1)", "(x-1)*(x+1)"),
+		("factor(x^2-3,x)", "(x+√(3))*(x-√(3))"),
+		("factor(x^2-2*x-1,x)", "(x+√(2)-1)*(x-√(2)-1)"),
 	] {
 		let out = cas.evaluate(&parse(input).unwrap(), &s).unwrap();
 		assert_eq!(nspire_math::to_linear(&out.display), want, "{input}");
