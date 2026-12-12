@@ -10,6 +10,7 @@
 mod apps;
 mod common;
 mod datastats;
+mod fix;
 mod frame;
 mod geometry;
 mod graphs;
@@ -4134,6 +4135,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.iter()
 		.chain(notes::TESTS)
 		.chain(geometry::TESTS)
+		.chain(fix::TESTS)
 		.chain(pyeditor::TESTS)
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {

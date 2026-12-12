@@ -42,6 +42,8 @@ pub struct Inner {
 	/// The entry line as the document has it.
 	stored: RefCell<String>,
 	detached: Cell<bool>,
+	/// History entries before the first row: a long history from a document shows its newest [`MAX_ROWS`].
+	hidden: Cell<usize>,
 }
 
 impl std::ops::Deref for CalcView {
@@ -422,6 +424,10 @@ fn math_or_text(text: &str) -> gtk::Widget {
 	}
 }
 
+/// History rows built when a page opens: each is a dozen widgets made on the GTK thread, and a document can hold any
+/// number of entries (defect row 85). ponytail: older entries stay in the document unseen; a ListView would show all.
+const MAX_ROWS: usize = 1000;
+
 impl CalcView {
 	/// The view of `calc` on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, calc: &Calculator) -> CalcView {
@@ -460,8 +466,9 @@ impl CalcView {
 			selected: Cell::new(None),
 			stored: RefCell::new(stored),
 			detached: Cell::new(false),
+			hidden: Cell::new(calc.entries.len().saturating_sub(MAX_ROWS)),
 		}));
-		for e in &calc.entries {
+		for e in &calc.entries[v.hidden.get()..] {
 			v.add_row(e);
 		}
 		v.scroll_to_end();
@@ -666,7 +673,7 @@ impl CalcView {
 		}
 		let edit = Edit::Calculator {
 			pane: self.pane,
-			edit: CalculatorEdit::Remove(s / 2),
+			edit: CalculatorEdit::Remove(self.hidden.get() + s / 2),
 		};
 		let Some(row) = self.row_widget(s / 2) else { return };
 		self.select(None);
@@ -891,6 +898,7 @@ impl CalcView {
 		};
 		self.select(None);
 		if t.apply_from(edit, Some(self.pane)) {
+			self.hidden.set(0);
 			while let Some(c) = self.list.first_child() {
 				self.list.remove(&c);
 			}

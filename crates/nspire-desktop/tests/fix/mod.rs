@@ -1,0 +1,136 @@
+//! Fixes of wave 2 (2026-12-12): hostile documents that a page must open without a stall or unbounded memory. The
+//! cases are the reviewer's proofs (agent/rev-desktop), kept as regression tests.
+
+use super::*;
+use nspire_doc::apps::{App, CalculatorEdit, HistoryEntry, ImageRef, Inline, NotesEdit, Paragraph};
+use nspire_doc::image::Image;
+use std::time::Instant;
+
+/// The cases of this file, run after those of `gui.rs`.
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("fix_notes_image_copies", fix_notes_image_copies),
+	("fix_calc_history_rows", fix_calc_history_rows),
+];
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+/// Resident memory in MB.
+fn rss_mb() -> u64 {
+	std::fs::read_to_string("/proc/self/statm")
+		.ok()
+		.and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+		.unwrap_or(0)
+		* 4
+		/ 1024
+}
+
+/// Writes `bytes` to the test folder and opens them; the time until `ready` holds.
+fn open_timed(c: &Ctx, name: &str, bytes: &[u8], ready: impl Fn(&DocTab) -> bool) -> Result<Duration, String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.docs.join(name);
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	let start = Instant::now();
+	w.open_computer_document(path);
+	c.h.wait("opened", 300, || {
+		w.document_titles().len() == open + 1 && w.current_tab().is_some_and(|t| ready(&t))
+	})?;
+	Ok(start.elapsed())
+}
+
+fn close_current(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)
+}
+
+/// One 1000 × 1000 image shown 40 times on a Notes page shares one decoded texture (defect row 84): before, each
+/// reference decoded the attachment again and kept its own 4 MB texture.
+fn fix_notes_image_copies(c: &Ctx) -> Result<(), String> {
+	const SIDE: u32 = 1000;
+	const REFS: usize = 40;
+	let mut doc = Document::new(NewApp::Notes);
+	let image = Image {
+		width: SIDE,
+		height: SIDE,
+		rgba: (0..SIDE * SIDE).flat_map(|i| [(i % 251) as u8, 90, 200, 255]).collect(),
+	};
+	let name = doc.next_image_name(&image).map_err(|e| e.to_string())?;
+	doc.apply(Edit::AddImage { image }).map_err(|e| e.to_string())?;
+	let items = vec![Inline::Image(ImageRef::new(&name, SIDE, SIDE)); REFS];
+	doc.apply(Edit::Notes {
+		pane: PANE,
+		edit: NotesEdit::SetParagraph {
+			index: 0,
+			paragraph: Paragraph::new(items),
+		},
+	})
+	.map_err(|e| e.to_string())?;
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	let before = rss_mb();
+	open_timed(c, "fix-images.tns", &bytes, |t| {
+		t.notes_view().is_some_and(|v| v.pictures().len() == REFS)
+	})?;
+	c.h.pump(500);
+	let grown = rss_mb().saturating_sub(before);
+	close_current(c)?;
+	// One decoded copy is 4 MB; shared, 40 references cost little more than that.
+	check(grown < 64, || {
+		format!("{REFS} references to one {SIDE}x{SIDE} image grew memory by {grown} MB: one texture per reference")
+	})
+}
+
+/// A Calculator page with 50 000 history entries (about 6 MB of XML) opens at once and shows its newest 1000
+/// (defect row 85); Delete on the newest shown row removes the document's last entry, not one 49 000 earlier.
+fn fix_calc_history_rows(c: &Ctx) -> Result<(), String> {
+	const ROWS: usize = 50_000;
+	let mut doc = Document::new(NewApp::Calculator);
+	doc.apply(Edit::Calculator {
+		pane: PANE,
+		edit: CalculatorEdit::Push(HistoryEntry::new("1+1", "2")),
+	})
+	.map_err(|e| e.to_string())?;
+	let mut pkg = nspire_tns::Package::read(&doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let e = pkg
+		.entries
+		.iter_mut()
+		.find(|e| e.name == "Problem1.xml")
+		.ok_or("Problem1.xml")?;
+	let xml = e.xml().map_err(|e| e.to_string())?;
+	let (start, end) = (
+		xml.find("<sp:erow").ok_or("no erow")?,
+		xml.find("</sp:erow>").ok_or("no erow end")? + "</sp:erow>".len(),
+	);
+	let xml = format!("{}{}{}", &xml[..start], xml[start..end].repeat(ROWS), &xml[end..]);
+	let header = e.cipher_header();
+	e.set_xml(&xml, header).map_err(|e| e.to_string())?;
+	let bytes = pkg.write().map_err(|e| e.to_string())?;
+	let took = open_timed(c, "fix-history.tns", &bytes, |t| t.calc_view().is_some())?;
+	c.h.pump(200);
+	let t = c.w.current_tab().ok_or("no tab")?;
+	let v = t.calc_view().ok_or("calc view")?;
+	let shown = v.rows().len();
+	let entries = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Calculator(calc)) => calc.entries.len(),
+		_ => 0,
+	};
+	check(took < Duration::from_secs(5) && shown == 1000, || {
+		format!("a {ROWS}-entry history took {took:?} to open, {shown} rows built on the GTK thread")
+	})?;
+	// The newest result, then Delete: the document loses its last entry.
+	v.entry.grab_focus();
+	c.h.xdotool(&["key", "Up"])?;
+	c.wait("selected", || v.selected() == Some(1999))?;
+	c.h.xdotool(&["key", "Delete"])?;
+	c.wait("deleted", || entries() == ROWS - 1)?;
+	check(v.rows().len() == 999, || format!("{} rows", v.rows().len()))?;
+	drop((v, t));
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)
+}

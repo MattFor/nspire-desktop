@@ -5,7 +5,7 @@
 //! keep their XML.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -453,19 +453,17 @@ fn from_page(units: i32) -> u32 {
 	(u32::try_from(units.max(1)).unwrap_or(1) * 2 + 1) / 3
 }
 
-fn picture(image: &Image) -> gtk::Picture {
+fn texture(image: &Image) -> gdk::Texture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
-	let texture = gdk::MemoryTexture::new(
+	gdk::MemoryTexture::new(
 		w,
 		h,
 		gdk::MemoryFormat::R8g8b8a8,
 		&glib::Bytes::from(&image.rgba),
 		image.width as usize * 4,
-	);
-	let p = gtk::Picture::for_paintable(&texture);
-	p.set_can_shrink(false);
-	p
+	)
+	.upcast()
 }
 
 /// Fills the drawing area with the colour `v` (`fill`: [`NO_FILL`] draws an empty square crossed out) inside a frame
@@ -1339,6 +1337,8 @@ impl NotesView {
 		self.loading.set(true);
 		self.buffer.set_text("");
 		self.anchors.borrow_mut().clear();
+		// One decoded texture per attachment: a page may name one image thousands of times (defect row 84).
+		let mut textures = HashMap::new();
 		for (i, p) in notes.paragraphs.iter().enumerate() {
 			let mut end = self.buffer.end_iter();
 			if i > 0 {
@@ -1346,14 +1346,14 @@ impl NotesView {
 			}
 			for piece in model::pieces_of(notes, p) {
 				let mut end = self.buffer.end_iter();
-				self.insert_piece(&mut end, piece);
+				self.insert_piece(&mut end, piece, &mut textures);
 			}
 		}
 		self.buffer.place_cursor(&self.buffer.start_iter());
 		self.loading.set(false);
 	}
 
-	fn insert_piece(&self, it: &mut gtk::TextIter, piece: Piece) {
+	fn insert_piece(&self, it: &mut gtk::TextIter, piece: Piece, textures: &mut HashMap<String, Option<gdk::Texture>>) {
 		match piece {
 			Piece::Text {
 				text,
@@ -1376,11 +1376,16 @@ impl NotesView {
 			}
 			Piece::Keep(inline) => {
 				let image = match (&inline, self.tab.upgrade()) {
-					(Inline::Image(i), Some(tab)) => tab
-						.doc
-						.borrow()
-						.file(&i.name)
-						.and_then(|f| Image::from_bmp(&f.data).ok()),
+					(Inline::Image(i), Some(tab)) => textures
+						.entry(i.name.clone())
+						.or_insert_with(|| {
+							let doc = tab.doc.borrow();
+							doc.file(&i.name)
+								.and_then(|f| Image::from_bmp(&f.data).ok())
+								.as_ref()
+								.map(texture)
+						})
+						.clone(),
 					_ => None,
 				};
 				self.insert_keep(it, inline, image.as_ref());
@@ -1389,11 +1394,16 @@ impl NotesView {
 	}
 
 	/// Content shown but not edited: an image (drawn when its attachment decodes), chemistry boxes, shapes.
-	fn insert_keep(&self, it: &mut gtk::TextIter, inline: Inline, image: Option<&Image>) -> gtk::TextChildAnchor {
+	fn insert_keep(
+		&self,
+		it: &mut gtk::TextIter,
+		inline: Inline,
+		image: Option<&gdk::Texture>,
+	) -> gtk::TextChildAnchor {
 		let anchor = self.buffer.create_child_anchor(it);
 		let w: gtk::Widget = match (&inline, image) {
 			(Inline::Image(i), Some(img)) => {
-				let p = picture(img);
+				let p = gtk::Picture::for_paintable(img);
 				let (w, h) = image_size(i.shown_size().0, i.shown_size().1);
 				p.set_can_shrink(true);
 				p.set_content_fit(gtk::ContentFit::Fill);
@@ -2025,7 +2035,7 @@ impl NotesView {
 		};
 		let mut it = self.buffer.iter_at_mark(&self.buffer.get_insert());
 		let inline = Inline::Image(ImageRef::new(&name, image.width, image.height));
-		let anchor = self.insert_keep(&mut it, inline, Some(&image));
+		let anchor = self.insert_keep(&mut it, inline, Some(&texture(&image)));
 		self.pending.borrow_mut().push(Edit::AddImage { image });
 		if self.store() {
 			return true;
