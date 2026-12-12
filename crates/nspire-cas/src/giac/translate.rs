@@ -657,9 +657,11 @@ impl<'a> Translator<'a> {
 			}
 			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "dim" | "augment" | "simult"
 			| "string" | "left" | "right" | "mid" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac"
-			| "tcollect" | "comdenom" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap" | "rowadd"
-			| "mrow" | "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain"
+			| "comdenom" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap" | "rowadd" | "mrow"
+			| "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain"
 			| "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
+			// TI's tCollect answers over one denominator: (cos(2*x)+1)/2.
+			"tcollect" => format!("comDenom(tCollect({all}))"),
 			"√" | "sqrt" => one("sqrt")?,
 			"root" => match n {
 				1 => format!("sqrt({})", arg(0)?),

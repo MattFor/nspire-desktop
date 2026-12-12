@@ -997,3 +997,20 @@ fn numeric_engine_evaluates_long_sums() {
 		.expect("thread");
 	handle.join().expect("no stack overflow");
 }
+
+/// Terms that share a factor ℯ^u are collected, and tCollect answers over one denominator (oracle sessions D and X,
+/// guide tCollect()).
+#[test]
+fn shared_exponentials_and_tcollect_as_ti() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("∫(x*@e^x,x)", "(x-1)*@e^x"),
+			("x^2*@e^x+x*@e^x", "(x^2+x)*@e^x"),
+			("x*@e^x+sin(x)", "sin(x)+x*@e^x"),
+			("@e^x-@e^(-x)", "@e^x-@e^(-x)"),
+			("tCollect((cos(x))^2)", "(cos(2*x)+1)/2"),
+			("tCollect((sin(x))^2)", "−(cos(2*x)-1)/2"),
+		],
+	);
+}
