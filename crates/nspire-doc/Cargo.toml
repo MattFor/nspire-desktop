@@ -4,6 +4,7 @@ description = "TI-Nspire document model for Nspire Desktop: lossless load/save o
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

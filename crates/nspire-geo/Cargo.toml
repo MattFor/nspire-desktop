@@ -4,6 +4,7 @@ description = "TI-Nspire plane geometry without widgets: objects defined by thei
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

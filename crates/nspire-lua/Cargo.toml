@@ -4,6 +4,7 @@ description = "Sandboxed Lua 5.1 runner for Nspire Desktop: TI-Nspire Lua script
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

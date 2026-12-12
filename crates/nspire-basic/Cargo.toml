@@ -4,6 +4,7 @@ description = "TI-Basic for Nspire Desktop: parser, syntax check with TI's messa
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
