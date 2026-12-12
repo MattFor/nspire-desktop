@@ -455,15 +455,18 @@ fn parametric_and_polar_are_saved_as_ti_writes_them() {
 			x: parse("cos(t)"),
 			y: parse("sin(t)"),
 			range: CURVE_RANGE,
+			slot: None,
 		},
 		GraphsEdit::AddPolar {
 			r: parse("2*cos(3*θ)"),
 			range: CURVE_RANGE,
+			slot: None,
 		},
 		GraphsEdit::AddParametric {
 			x: parse("t"),
 			y: parse("t^2"),
 			range: CURVE_RANGE,
+			slot: None,
 		},
 	] {
 		doc.apply(Edit::Graphs { pane: PANE, edit }).expect("graph added");
@@ -520,12 +523,27 @@ fn parametric_and_polar_are_saved_as_ti_writes_them() {
 			x: parse("t"),
 			y: parse("1"),
 			range: CURVE_RANGE,
+			slot: None,
 		},
 	})
 	.expect("graph added");
 	assert_eq!(graphs(&doc).curves[3].names, ["x4", "y4"]);
 	assert!(doc.undo().is_some());
 	assert_eq!(graphs(&doc).curves.len(), 3);
+	// The entry line's slot names the graph; a slot in use or out of 1…99 is refused.
+	let add = |slot| Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::AddPolar {
+			r: parse("1"),
+			range: CURVE_RANGE,
+			slot: Some(slot),
+		},
+	};
+	doc.apply(add(7)).expect("polar graph in slot 7");
+	assert_eq!(graphs(&doc).curves[3].names, ["r7"]);
+	for slot in [1, 7, 0, 100] {
+		assert!(doc.apply(add(slot)).is_err(), "slot {slot}");
+	}
 }
 
 /// The entry line redefines a parametric or polar graph in place: bodies, range, label and variables; the colour
@@ -539,10 +557,12 @@ fn parametric_and_polar_are_redefined_in_place() {
 			x: parse("cos(t)"),
 			y: parse("sin(t)"),
 			range: CURVE_RANGE,
+			slot: None,
 		},
 		GraphsEdit::AddPolar {
 			r: parse("2*cos(3*θ)"),
 			range: CURVE_RANGE,
+			slot: None,
 		},
 	] {
 		doc.apply(Edit::Graphs { pane: PANE, edit }).expect("graph added");

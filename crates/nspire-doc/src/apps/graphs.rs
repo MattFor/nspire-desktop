@@ -218,8 +218,7 @@ pub enum GraphsEdit {
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
 	AddMeasure(Measure),
-	/// Adds a parametric graph `x(t)`, `y(t)`, named with the next free `xN`, `yN`. The problem's variables `xN`
-	/// and `yN` follow.
+	/// Adds a parametric graph `x(t)`, `y(t)`, named `xN`, `yN`. The problem's variables `xN` and `yN` follow.
 	AddParametric {
 		/// The body of `xN(t)`.
 		x: MathNode,
@@ -227,13 +226,17 @@ pub enum GraphsEdit {
 		y: MathNode,
 		/// tmin, tmax and tstep ([`CURVE_RANGE`] as TI starts it).
 		range: [f64; 3],
+		/// N, 1 to 99, as the entry line showed it; `None` takes the first free N.
+		slot: Option<u32>,
 	},
-	/// Adds a polar graph `r(θ)`, named with the next free `rN`.
+	/// Adds a polar graph `r(θ)`, named `rN`.
 	AddPolar {
 		/// The body of `rN(θ)`.
 		r: MathNode,
 		/// θmin, θmax and θstep.
 		range: [f64; 3],
+		/// N as for [`GraphsEdit::AddParametric`].
+		slot: Option<u32>,
 	},
 	/// Redefines the parametric or polar graph whose first name is `name` (`x1`, `r1`): its bodies (two or one)
 	/// and its range. The problem's variables follow.
@@ -1142,8 +1145,10 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_point(w, ns, &point)
 		}
-		GraphsEdit::AddParametric { x, y, range } => add_curve_edit(root, path, ns, &["x", "y"], vec![x, y], range),
-		GraphsEdit::AddPolar { r, range } => add_curve_edit(root, path, ns, &["r"], vec![r], range),
+		GraphsEdit::AddParametric { x, y, range, slot } => {
+			add_curve_edit(root, path, ns, (&["x", "y"], slot), vec![x, y], range)
+		}
+		GraphsEdit::AddPolar { r, range, slot } => add_curve_edit(root, path, ns, (&["r"], slot), vec![r], range),
 		GraphsEdit::SetCurve { name, exprs, range } => {
 			check_range(range)?;
 			let bodies = stored_bodies(exprs)?;
@@ -1180,31 +1185,36 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 	}
 }
 
-/// The names a new parametric (`["x", "y"]`) or polar (`["r"]`) graph gets: the first index free for every prefix
-/// among the problem's variables and the page's graphs (`x1`, `y1`).
-pub fn curve_names(variables: &[String], page: &Graphs, prefixes: &[&str]) -> Option<Vec<String>> {
+/// The names a new parametric (`["x", "y"]`) or polar (`["r"]`) graph gets (`x1`, `y1`): index `slot` if it is
+/// free for every prefix among the problem's variables and the page's graphs, or with no slot the first free index.
+pub fn curve_names(variables: &[String], page: &Graphs, prefixes: &[&str], slot: Option<u32>) -> Option<Vec<String>> {
 	let used = |n: &str| {
 		variables.iter().any(|t| sym::same_name(t, n))
 			|| page.functions.iter().any(|f| sym::same_name(&f.name, n))
 			|| page.curves.iter().flat_map(|c| &c.names).any(|c| sym::same_name(c, n))
 	};
-	let index = (1..=99).find(|i| prefixes.iter().all(|p| !used(&format!("{p}{i}"))))?;
+	let free = |i: &u32| (1..=99).contains(i) && prefixes.iter().all(|p| !used(&format!("{p}{i}")));
+	let index = match slot {
+		Some(i) => Some(i).filter(free)?,
+		None => (1..=99).find(free)?,
+	};
 	Some(prefixes.iter().map(|p| format!("{p}{index}")).collect())
 }
 
-/// A new parametric or polar graph under the next index free for every prefix (`x1`, `y1`), and its variables.
+/// A new parametric or polar graph under the slot's index or the first one free for every prefix (`x1`, `y1`), and
+/// its variables.
 fn add_curve_edit(
 	root: &mut Element,
 	path: [usize; 2],
 	ns: &Ns,
-	prefixes: &[&str],
+	(prefixes, slot): (&[&str], Option<u32>),
 	exprs: Vec<MathNode>,
 	range: [f64; 3],
 ) -> Result<(), Error> {
 	check_range(range)?;
 	let taken: Vec<String> = sym::read(root).into_iter().map(|v| v.name).collect();
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-	let names = curve_names(&taken, &read(w, ns), prefixes).ok_or_else(|| invalid("no free graph name"))?;
+	let names = curve_names(&taken, &read(w, ns), prefixes, slot).ok_or_else(|| invalid("no free graph name"))?;
 	let bodies = stored_bodies(exprs)?;
 	let colour = add_curve(w, ns, &names, &bodies, range)?;
 	let var = if names.len() == 1 { "θ" } else { "t" };
@@ -1564,6 +1574,7 @@ mod tests {
 		let polar = GraphsEdit::AddPolar {
 			r: nspire_math::parse("θ").expect("parses"),
 			range: CURVE_RANGE,
+			slot: None,
 		};
 		assert!(apply(&mut root, [0, 0], &ns, polar).is_err());
 	}

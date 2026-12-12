@@ -189,6 +189,32 @@ pub fn editor_graphs_analyze(c: &Ctx) -> Result<(), String> {
 	})?;
 	let after = tab(c)?.graphs_view().ok_or("no Graphs view")?;
 	check(after.point_texts().len() == 4, || format!("{:?}", after.point_texts()))?;
+	// With f2 hidden, Zero takes f1 without asking for the graph; Intersection still asks (TI: e21, e22).
+	tab(c)?.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetVisible {
+			name: "f2".into(),
+			visible: false,
+		},
+	});
+	let v = tab(c)?.graphs_view().ok_or("no Graphs view")?;
+	c.wait("f2 hidden", || {
+		let f = v.values_at(0.0);
+		f.iter().any(|f| f.0 == "f2" && !f.1) && f.iter().all(|f| f.2.is_some())
+	})?;
+	let asks = |want: &str| {
+		c.wait(want, || v.analyze_prompt().as_deref() == Some(want))
+			.map_err(|e| format!("{e}; asks {:?}", v.analyze_prompt()))
+	};
+	menu("analyze-zero")?;
+	asks("lower bound?")?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("tool ended", || v.analyze_prompt().is_none())?;
+	menu("analyze-intersection")?;
+	asks("graph?")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("tool ended", || v.analyze_prompt().is_none())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

@@ -2204,7 +2204,7 @@ impl GraphsView {
 				.map(|p| p.variables().into_iter().map(|v| v.name).collect())
 				.unwrap_or_default();
 			match doc.pane(self.pane).and_then(|p| p.app()) {
-				Ok(App::Graphs(g)) => curve_names(&variables, &g, if polar { &["r"] } else { &["x", "y"] }),
+				Ok(App::Graphs(g)) => curve_names(&variables, &g, if polar { &["r"] } else { &["x", "y"] }, None),
 				_ => None,
 			}
 		});
@@ -2246,6 +2246,7 @@ impl GraphsView {
 				x: parse(&self.entry.text())?,
 				y: parse(&self.entry2.text())?,
 				range,
+				slot: Some(self.slot.get()),
 			}),
 			(_, Some(name)) => Ok(GraphsEdit::SetCurve {
 				name,
@@ -2255,6 +2256,7 @@ impl GraphsView {
 			(_, None) => Ok(GraphsEdit::AddPolar {
 				r: parse(&self.entry.text())?,
 				range,
+				slot: Some(self.slot.get()),
 			}),
 		});
 		let edit = match edit {

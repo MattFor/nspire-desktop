@@ -2,7 +2,7 @@
 
 use gtk::prelude::*;
 use nspire_doc::apps::{App, coordinate_text};
-use nspire_doc::{Document, NewApp, PaneId};
+use nspire_doc::{Document, Edit, NewApp, PaneId};
 
 use crate::{Ctx, check, focus_main, tab};
 
@@ -160,6 +160,12 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 		v.entry.text() == "cos(t)" && v.entry2.text() == "sin(t)" && range() == ["0", "6.28", "0.13"],
 		|| format!("{:?} {:?} {:?}", v.entry.text(), v.entry2.text(), range()),
 	)?;
+	// Its box, unticked since Hide/Show hid it, shows and hides it.
+	check(v.check.is_sensitive() && !v.check.is_active(), || "x1's box".into())?;
+	v.check.set_active(true);
+	c.wait("x1 shown by its box", || shown() == [true, true])?;
+	v.check.set_active(false);
+	c.wait("x1 hidden by its box", || shown() == [false, true])?;
 	v.entry2.set_text("2*sin(t)");
 	v.range_fields[1].set_text("3.5");
 	v.entry2.set_position(-1);
@@ -183,14 +189,47 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 			.is_some_and(|r| r[..2] == [0.0, 3.5] && (r[2] - tau / 48.0).abs() < 1e-12),
 		|| format!("{:?}", ranges()),
 	)?;
-	// The redefinition, three visibility steps, the attributes and the polar graph.
-	for _ in 0..6 {
+	// Down from the y row goes to the next slot, x2; Down again to x3. A graph entered there is x3, y3 (TI e09).
+	menu("parametric")?;
+	check(v.prompt.label() == "x2(t)=", || v.prompt.label().to_string())?;
+	check(!v.check.is_sensitive(), || "a new slot's box".into())?;
+	v.entry2.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Down"])?;
+	c.wait("x3 in the entry line", || v.prompt.label() == "x3(t)=")?;
+	v.entry.set_text("t");
+	v.entry2.set_text("t^2");
+	v.entry2.set_position(-1);
+	v.entry2.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("x3 drawn", || v.curve_names() == ["x1", "r1", "x3"])?;
+	check(stored()[2].0 == s(&["x3", "y3"]), || format!("{:?}", stored()))?;
+	// x3, the redefinition, five visibility steps, the attributes and the polar graph.
+	for _ in 0..9 {
 		w.activate("undo");
 	}
 	c.wait("polar undone", || {
 		stored().len() == 1 && shown() == [true] && pens() == [(0, 0)]
 	})?;
 	check(stored()[0].1 == s(&["cos(t)", "sin(t)"]), || format!("{:?}", stored()))?;
+	// A read-only page takes no redefinition, from the y row or a range field, and its box is insensitive.
+	t.apply(Edit::SetSetting {
+		name: "readOnlyMode".into(),
+		value: "1".into(),
+	});
+	c.wait("read-only", || t.is_read_only() && !v.check.is_sensitive())?;
+	menu("parametric")?;
+	v.entry.set_text("t");
+	v.entry2.set_text("9");
+	v.range_fields[1].set_text("1");
+	v.range_fields[1].emit_activate();
+	v.entry2.emit_by_name::<()>("activate", &[]);
+	c.h.pump(300);
+	check(
+		stored().len() == 1 && stored()[0].1 == s(&["cos(t)", "sin(t)"]) && (ranges()[0][1] - tau).abs() < 1e-12,
+		|| format!("{:?} {:?}", stored(), ranges()),
+	)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

@@ -84,8 +84,13 @@ pub fn locate(kind: Interest, f: &dyn Fn(f64) -> f64, g: Option<&dyn Fn(f64) -> 
 			let x = bisect(&|x| flip(h(x)), x0, x1, a);
 			// Halving towards 0 would end at 1e-60; a point that close to the origin is the origin.
 			let x = if x.abs() < (hi - lo).abs() * 1e-12 { 0.0 } else { x };
-			// A pole or a jump changes sign without passing zero: the value there stays large.
-			if flip(h(x)).abs() <= a.abs().max(b.abs()) && f(x).is_finite() {
+			// A pole or a jump changes sign without passing zero: beside the point the value stays near the size
+			// of a and b (a pole: above it), where a zero's falls far below.
+			let beside = [x.next_down(), x, x.next_up()]
+				.into_iter()
+				.map(|v| flip(h(v)).abs())
+				.fold(0.0, f64::max);
+			if beside <= 1e-3 * a.abs().max(b.abs()) && f(x).is_finite() {
 				return Some(x);
 			}
 		}
@@ -181,6 +186,14 @@ mod tests {
 		let pole = |x: f64| 1.0 / (x - 2.0);
 		assert_eq!(locate(Interest::Zero, &pole, None, 1.0, 3.0), None);
 		assert_eq!(locate(Interest::Zero, &|_| f64::NAN, None, 1.0, 3.0), None);
+		// Nor does a jump (defects row 73): floor(x) − 0.5, a step from −1e-6 to 1, floor(x) against 0.5.
+		let step = |x: f64| x.floor() - 0.5;
+		assert_eq!(locate(Interest::Zero, &step, None, 0.5, 1.5), None);
+		let small = |x: f64| if x < 1.0 { -1e-6 } else { 1.0 };
+		assert_eq!(locate(Interest::Zero, &small, None, 0.5, 1.5), None);
+		let floor = |x: f64| x.floor();
+		let half = |_: f64| 0.5;
+		assert_eq!(locate(Interest::Intersection, &floor, Some(&half), 0.5, 1.5), None);
 		assert_eq!(locate(Interest::Minimum, &|_| 1.0, None, 1.0, 3.0), None, "flat");
 	}
 
