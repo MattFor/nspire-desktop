@@ -1058,6 +1058,7 @@ pub fn stat_output(sheet: &Spreadsheet, d: &Dialog, command: &str, result: &str)
 	let rest = rest.strip_suffix(": stat.results")?;
 	// Arguments stay as typed (TI's run: `OneVar(xs,1)`); the function's name gets TI's quote mark (`'f2`), as
 	// `f2` alone is a cell.
+	// ponytail: a list named like a cell (`l1`) is read as the cell; TI's form for one is not observed.
 	let (args, store) = match rest.split_once(": CopyVar stat.RegEqn,") {
 		Some((a, f)) => (a, format!(": CopyVar Stat.RegEqn,'{}", f.trim_start_matches('\''))),
 		None => (rest, String::new()),
@@ -1072,6 +1073,15 @@ pub fn stat_output(sheet: &Spreadsheet, d: &Dialog, command: &str, result: &str)
 		.filter(|(_, c)| c.name.as_deref().is_some_and(|n| mentions(&formula, n)));
 	let left = refs.iter().all(|x| (r..COLUMNS).all(|k| !x.reads_column(k))) && named.into_iter().all(|(c, _)| c < r);
 	(r + 1 < COLUMNS && left).then_some((r, formula))
+}
+
+/// A variable a statistics command or its copy stores: `stat.n`, `stat1.n`.
+pub fn stat_variable(name: &str) -> bool {
+	let n = name.to_lowercase();
+	n.split_once('.').is_some_and(|(g, _)| {
+		g.strip_prefix("stat")
+			.is_some_and(|k| k.chars().all(|c| c.is_ascii_digit()))
+	})
 }
 
 /// The engine's form of TI's statistics column formula: `OneVar(xs,1): CopyVar Stat., Stat1.` runs as
@@ -1109,7 +1119,13 @@ fn stat_statement(text: &str) -> Option<(String, Option<String>)> {
 			.filter(|c| !c.is_whitespace())
 			.collect::<String>()
 			.to_lowercase();
-		match squeezed.strip_prefix("copyvarstat.,").and_then(|g| g.strip_suffix('.')) {
+		// The group is a name of letters and digits (`stat1`); anything else goes to the engine as written.
+		let named = |g: &&str| !g.is_empty() && g.chars().all(|c| c.is_alphanumeric() || c == '_');
+		match squeezed
+			.strip_prefix("copyvarstat.,")
+			.and_then(|g| g.strip_suffix('.'))
+			.filter(named)
+		{
 			Some(g) => group = Some(g.to_owned()),
 			None => {
 				tail.push_str(": ");
@@ -1344,7 +1360,7 @@ mod tests {
 
 		let mut cas = nspire_cas::GiacCas::with_program(None);
 		let s = DisplaySettings::default();
-		let values: HashMap<(usize, u32), String> = (1..=4).map(|r| ((0, r), r.to_string())).collect();
+		let values: HashMap<(usize, u32), String> = (1..=5).map(|r| ((0, r), r.to_string())).collect();
 		let names = [(0, "xs".to_owned())];
 		let out = compute(
 			&mut cas,
@@ -1362,9 +1378,42 @@ mod tests {
 		else {
 			panic!("{out:?}");
 		};
-		assert_eq!(v[..3], ["\"One-Variable Statistics\"", "2.5", "10."]);
-		assert_eq!(l[..3], ["\"Title\"", "\"\u{f003}\"", "\"Σx\""]);
+		// TI's saved run 4 (`_study/spreadsheet/decoded/zzls-run4-2`), the same five values.
+		let ti_values = [
+			"\"One-Variable Statistics\"",
+			"3.",
+			"15.",
+			"55.",
+			"1.5811388300842",
+			"1.4142135623731",
+		];
+		let ti_values = [&ti_values[..], &["5.", "1.", "1.5", "3.", "4.5", "5.", "10."]].concat();
+		assert_eq!(v, &ti_values);
+		let ti_labels = [
+			"\"Title\"",
+			"\"\u{f003}\"",
+			"\"Σx\"",
+			"\"Σx²\"",
+			"\"sx\u{a0}:= s\u{f043}₋₁x\"",
+			"\"σx\u{a0}:= σ\u{f043}x\"",
+			"\"n\"",
+			"\"MinX\"",
+			"\"Q₁X\"",
+			"\"MedianX\"",
+			"\"Q₃X\"",
+			"\"MaxX\"",
+			"\"SSX\u{a0}:= Σ(x-\u{f003})²\"",
+		];
+		assert_eq!(l, &ti_labels);
 		assert!(cas.definition("stat1.n").is_some());
+		assert!(stat_variable("stat1.n") && stat_variable("Stat.RegEqn") && !stat_variable("status.n"));
+		// A copy group that is not a name goes to the engine as written, and fails there.
+		let odd = "=OneVar(xs,1): CopyVar Stat., Stat(1).";
+		let bad = compute(&mut cas, &names, vec![Job::Results(2, odd.into())], values.clone(), &s);
+		assert!(
+			bad.is_err() || !cas.definitions().iter().any(|(n, _)| n.contains('(')),
+			"{bad:?}"
+		);
 		// Computing the column again leaves the labels alone.
 		let again = compute(&mut cas, &names, vec![Job::Column(2, formula.into())], values, &s);
 		assert!(matches!(

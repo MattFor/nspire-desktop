@@ -1187,8 +1187,8 @@ impl ListsView {
 				dialogs::ask(&win, INVALID_OUTPUT.0, INVALID_OUTPUT.1, &["OK"], 0).await;
 				return;
 			};
-			let used = sheet.columns.get(r..=r + 1).into_iter().flatten();
-			if used.clone().any(|c| !c.cells.is_empty() || c.formula.is_some())
+			let mut used = [r, r + 1].into_iter().filter_map(|c| sheet.columns.get(c));
+			if used.any(|c| !c.cells.is_empty() || c.formula.is_some())
 				&& dialogs::ask(&win, DATA_LOSS.0, DATA_LOSS.1, &["Yes", "No"], 0).await != Some(0)
 			{
 				return;
@@ -1378,7 +1378,7 @@ impl ListsView {
 
 	fn apply_all(&self, label: &str, edits: Vec<ListsEdit>) {
 		if let Some(tab) = self.tab.upgrade() {
-			commit(&tab, self.pane, Some(self), label, edits);
+			commit(&tab, self.pane, Some(self), label, edits, Vec::new());
 		}
 	}
 
@@ -1413,9 +1413,16 @@ impl ListsView {
 	}
 }
 
-/// Apply `edits` to the page as one step; `view`, when it still shows the page, reads it back (the others render
-/// again from the change).
-fn commit(tab: &DocTab, pane: PaneId, view: Option<&ListsView>, label: &str, edits: Vec<ListsEdit>) {
+/// Apply `edits` to the page, and `variables` to the problem, as one step; `view`, when it still shows the page,
+/// reads it back (the others render again from the change).
+fn commit(
+	tab: &DocTab,
+	pane: PaneId,
+	view: Option<&ListsView>,
+	label: &str,
+	edits: Vec<ListsEdit>,
+	variables: Vec<Edit>,
+) {
 	if tab.is_read_only() || edits.is_empty() {
 		return;
 	}
@@ -1425,7 +1432,8 @@ fn commit(tab: &DocTab, pane: PaneId, view: Option<&ListsView>, label: &str, edi
 	} else {
 		ListsEdit::Batch(edits)
 	};
-	let edits = vec![Edit::Lists { pane, edit }];
+	let mut edits = vec![Edit::Lists { pane, edit }];
+	edits.extend(variables);
 	if tab.transaction(label, edits, view.map(|_| pane), false) {
 		if let Some(v) = view {
 			v.reload(tab);
@@ -1502,10 +1510,24 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 	} = job;
 	glib::spawn_future_local(async move {
 		let results = cas
-			.call(move |c| model::compute(c, &names, jobs, values, &settings))
+			.call(move |c| {
+				// A statistics column stores stat. and its StatN. copy in the problem, as TI does.
+				let stats = |c: &mut _| -> Vec<_> {
+					let all: Vec<(String, nspire_cas::Definition)> = nspire_cas::Cas::definitions(c);
+					all.into_iter().filter(|(n, _)| model::stat_variable(n)).collect()
+				};
+				let before = stats(c);
+				let r = model::compute(c, &names, jobs, values, &settings);
+				(r, before, stats(c))
+			})
 			.await;
-		let (Some(tab), Some(results)) = (tab.upgrade(), results) else {
+		let (Some(tab), Some((results, before, after))) = (tab.upgrade(), results) else {
 			return;
+		};
+		let variables = {
+			let doc = tab.doc.borrow();
+			let vars = doc.problem(pane.problem).map(|p| p.variables()).unwrap_or_default();
+			crate::model::doc::variable_edits(pane.problem, &vars, &before, &after)
 		};
 		let view = weak.upgrade().map(ListsView).filter(|v| !v.detached.get());
 		match results {
@@ -1519,7 +1541,7 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 				{
 					v.reload(&tab);
 				}
-				commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits);
+				commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits, variables);
 			}
 			Err(msg) => {
 				if let Some(v) = &view {

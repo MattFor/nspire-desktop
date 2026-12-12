@@ -472,6 +472,28 @@ pub fn editor_lists_statistics(c: &Ctx) -> Result<(), String> {
 			)
 		})?;
 	c.h.shot("lists-8-onevar-output.png")?;
+	// The problem holds stat. and its Stat1. copy, as TI's run 4 saves them.
+	let names = || {
+		let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+		vars.into_iter().map(|v| v.name).collect::<Vec<_>>()
+	};
+	check(
+		names().iter().any(|n| n == "stat1.n") && names().iter().any(|n| n == "stat.\u{F003}"),
+		|| names().join(" "),
+	)?;
+	// Again into C: TI's Data Loss question; No keeps the columns.
+	activate_with(c, "lists-menu", "stat:OneVar")?;
+	c.h.answer("One-Variable Statistics", "OK")?;
+	let (dlg, _) = c.h.dialog("One-Variable Statistics", 10)?;
+	let x1 = find_named(dlg.upcast_ref(), "X1 List:").and_then(|w| w.first_child()?.downcast::<gtk::Entry>().ok());
+	x1.ok_or("X1 List:")?.set_text("xs");
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	let text = c.h.answer("Data Loss", "No")?;
+	check(text.contains("may overwrite data"), || text.clone())?;
+	check(
+		stored(&t).is_ok_and(|s| s.columns[3].formula.as_deref() == Some(formula)),
+		|| "D kept".into(),
+	)?;
 	// The column follows its list: a fifth value changes n.
 	v.select(Selection::at(Pos::new(0, 5)));
 	focus_main(c)?;
