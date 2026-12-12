@@ -237,6 +237,10 @@ pub fn integral(run: &str, x: &DataColumn, y: &DataColumn, range: (f64, f64)) ->
 
 /// A number in TI's boxes: 9 decimals, U+2212 for minus.
 fn nine(v: f64) -> String {
+	// ponytail: TI's text for an undefined figure (r of a constant run) was not observed; "undef" is its CAS word.
+	if !v.is_finite() {
+		return "undef".into();
+	}
 	format!("{v:.9}").replace('-', "\u{2212}")
 }
 
@@ -344,7 +348,11 @@ fn line(p: &[(f64, f64)]) -> Option<(f64, f64)> {
 /// equations stay well conditioned; TI's Quadratic, Cubic and Quartic figures come out to the last digit.
 fn poly(p: &[(f64, f64)], degree: usize) -> Option<Vec<f64>> {
 	let k = degree + 1;
-	if p.len() < k {
+	// Fewer distinct x than coefficients leave the fit open: any curve through them would do.
+	let mut xs: Vec<f64> = p.iter().map(|q| q.0).collect();
+	xs.sort_by(f64::total_cmp);
+	xs.dedup();
+	if xs.len() < k {
 		return None;
 	}
 	let c = p.iter().map(|q| q.0).sum::<f64>() / p.len() as f64;
@@ -1186,6 +1194,13 @@ mod tests {
 		assert!((f.at(4.0) - 5.0 / std::f64::consts::E).abs() < 1e-9);
 		assert_eq!(lines[7..], ["r: \u{2212}1.000000000", "r²: 1.000000000"]);
 		assert!(curve_fit(FitKind::Power, 1, "run1", &col("Time", &[0.0, 1.0]), &xs, (0.0, 5.0)).is_none());
+		// Two distinct x cannot fix a parabola; a constant run has no r.
+		let two = col("Time", &[1.0, 1.0, 2.0, 2.0]);
+		let ys = col("Temperature", &[1.0, 2.0, 3.0, 4.0]);
+		assert!(curve_fit(FitKind::Quadratic, 1, "run1", &two, &ys, (0.0, 5.0)).is_none());
+		let flat = col("Temperature", &[3.0, 3.0, 3.0, 3.0, 3.0]);
+		let (_, lines) = curve_fit(FitKind::Linear, 1, "run1", &xs, &flat, (0.0, 5.0)).unwrap();
+		assert_eq!(lines[7..], ["r: undef", "r²: undef"]);
 		// Trapezoids over x 1..4: (2+4)/2 + (4+4)/2 + (4+4)/2 = 11. TI gives 52171.265644940 on Getting Started's
 		// run2, and so does this.
 		assert_eq!(
