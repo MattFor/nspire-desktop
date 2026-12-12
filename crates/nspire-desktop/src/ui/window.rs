@@ -29,11 +29,11 @@ struct Status {
 	spacer: gtk::Box,
 	size: gtk::Label,
 	page: gtk::Label,
-	settings: gtk::Button,
+	settings: gtk::Label,
 	angle: gtk::Label,
-	zoom: gtk::MenuButton,
+	zoom: StatusCombo,
 	zoom_fit: gtk::ToggleButton,
-	boldness: gtk::MenuButton,
+	boldness: StatusCombo,
 	boldness_label: gtk::Label,
 	doc_items: gtk::Box,
 	handheld: gtk::Label,
@@ -169,13 +169,15 @@ fn menu(sections: &[gio::Menu]) -> gio::Menu {
 	m
 }
 
-/// View ▸ Zoom: TI's percentages and Fit.
-/// The Boldness range in percent **\[inferred\]**: TI's list did not open in the session that saw its 10 % steps.
+/// The Zoom range in percent: TI's list.
+const ZOOM_RANGE: (u32, u32) = (super::zoom::ZOOMS[0], super::zoom::ZOOMS[super::zoom::ZOOMS.len() - 1]);
+
+/// The Boldness range in percent **\[TI\]** (`DocumentMode`); its list steps 25, its − and + step 10.
 const BOLDNESS: (u32, u32) = (100, 200);
 
 fn boldness_menu() -> gio::Menu {
 	let m = gio::Menu::new();
-	for b in (BOLDNESS.0..=BOLDNESS.1).step_by(10) {
+	for b in (BOLDNESS.0..=BOLDNESS.1).step_by(25) {
 		m.append(Some(&format!("{b}%")), Some(&format!("win.boldness::{b}")));
 	}
 	m
@@ -284,6 +286,64 @@ pub fn step10(percent: u32, dir: i32, range: (u32, u32)) -> u32 {
 
 fn status_label() -> gtk::Label {
 	gtk::Label::builder().xalign(0.0).build()
+}
+
+/// TI's editable combo of Zoom and Boldness: type a percent and press Enter, or pick one from the list.
+#[derive(Debug)]
+struct StatusCombo {
+	root: gtk::Box,
+	entry: gtk::Entry,
+	shown: Rc<Cell<u32>>,
+}
+
+impl StatusCombo {
+	fn new(menu: &gio::Menu, tooltip: &str, action: &'static str, range: (u32, u32)) -> Self {
+		let entry = gtk::Entry::builder()
+			.width_chars(5)
+			.max_width_chars(5)
+			.tooltip_text(tooltip)
+			.css_classes(["status-entry"])
+			.build();
+		let list = gtk::MenuButton::builder()
+			.menu_model(menu)
+			.tooltip_text(tooltip)
+			.css_classes(["flat", "status-button"])
+			.build();
+		let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		root.add_css_class("linked");
+		root.append(&entry);
+		root.append(&list);
+		let shown = Rc::new(Cell::new(0));
+		let s = shown.clone();
+		entry.connect_activate(move |e| {
+			if let Some(v) = typed_percent(&e.text(), range) {
+				let _ = e.activate_action(action, Some(&v.to_string().to_variant()));
+			}
+			e.set_text(&format!("{}%", s.get()));
+		});
+		// Text typed without Enter is not applied: leaving the field shows the value again.
+		let leave = gtk::EventControllerFocus::new();
+		let (e, s) = (entry.clone(), shown.clone());
+		leave.connect_leave(move |_| e.set_text(&format!("{}%", s.get())));
+		entry.add_controller(leave);
+		Self { root, entry, shown }
+	}
+
+	fn show(&self, percent: u32, sensitive: bool) {
+		self.root.set_sensitive(sensitive);
+		self.shown.set(percent);
+		if self.entry.focus_child().is_none() {
+			self.entry.set_text(&format!("{percent}%"));
+		}
+	}
+}
+
+/// A typed Zoom or Boldness as TI reads it: an optional `%`, rounded, kept in `range`. `None` keeps the value.
+fn typed_percent(text: &str, range: (u32, u32)) -> Option<u32> {
+	let t = text.trim();
+	let v: f32 = t.strip_suffix('%').unwrap_or(t).trim().parse().ok()?;
+	// NaN gives 0 and infinity u32::MAX, as Java's Math.round; both end at a limit.
+	Some((v.round() as u32).clamp(range.0, range.1))
 }
 
 fn place_text(w: &Window, p: &Place) -> String {
@@ -500,30 +560,16 @@ impl Window {
 			spacer: gtk::Box::new(gtk::Orientation::Horizontal, 0),
 			size: status_label(),
 			page: status_label(),
-			settings: gtk::Button::builder()
-				.label("Settings")
-				.action_name("win.document-settings")
-				.css_classes(["flat", "status-button"])
-				.build(),
+			settings: gtk::Label::builder().label("Settings").name("status-settings").build(),
 			angle: status_label(),
-			zoom: gtk::MenuButton::builder()
-				.menu_model(&zoom_menu())
-				.has_frame(false)
-				.css_classes(["status-button"])
-				.tooltip_text("Zoom")
-				.build(),
+			zoom: StatusCombo::new(&zoom_menu(), "Zoom", "win.zoom", ZOOM_RANGE),
 			zoom_fit: gtk::ToggleButton::builder()
 				.icon_name("zoom-fit-best-symbolic")
 				.action_name("win.zoom-fit")
 				.tooltip_text("Zoom to Fit")
 				.css_classes(["flat", "status-button"])
 				.build(),
-			boldness: gtk::MenuButton::builder()
-				.menu_model(&boldness_menu())
-				.has_frame(false)
-				.css_classes(["status-button"])
-				.tooltip_text("Boldness")
-				.build(),
+			boldness: StatusCombo::new(&boldness_menu(), "Boldness", "win.boldness", BOLDNESS),
 			boldness_label: gtk::Label::new(Some("Boldness:")),
 			doc_items: doc_items.clone(),
 			// Gives way in a narrow window, after the empty part under the sidebar.
@@ -541,6 +587,14 @@ impl Window {
 		status
 			.storage
 			.set_tooltip_text(Some("Space used of the storage capacity"));
+		// TI opens the document settings on a double-click only.
+		let open = gtk::GestureClick::new();
+		open.connect_pressed(|g, n, _, _| {
+			if let Some(w) = g.widget().filter(|_| n == 2) {
+				let _ = w.activate_action("win.document-settings", None);
+			}
+		});
+		status.settings.add_controller(open);
 		// The empty part under the sidebar, as TI's; it gives way first in a narrow window.
 		statusbar.append(
 			&gtk::ScrolledWindow::builder()
@@ -559,13 +613,13 @@ impl Window {
 		doc_items.append(&status.angle);
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		doc_items.append(&gtk::Label::new(Some("Zoom:")));
-		doc_items.append(&status.zoom);
+		doc_items.append(&status.zoom.root);
 		doc_items.append(&status_step("\u{2212}", "Zoom Out", "win.zoom-out"));
 		doc_items.append(&status_step("+", "Zoom In", "win.zoom-in"));
 		doc_items.append(&status.zoom_fit);
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		doc_items.append(&status.boldness_label);
-		doc_items.append(&status.boldness);
+		doc_items.append(&status.boldness.root);
 		doc_items.append(&status_step("\u{2212}", "Less Bold", "win.boldness-down"));
 		doc_items.append(&status_step("+", "Bolder", "win.boldness-up"));
 		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
@@ -1089,10 +1143,9 @@ impl Window {
 		self.actions.borrow_mut().insert("zoom", zoom);
 		// The status bar's − and + step 10 %, as TI's; the fit toggle keeps the zoom shown when it goes off.
 		let shown = |w: &Window| w.current_tab().and_then(|t| t.zoom_shown()).unwrap_or(150);
-		let range = (super::zoom::ZOOMS[0], super::zoom::ZOOMS[super::zoom::ZOOMS.len() - 1]);
 		for (name, dir) in [("zoom-out", -1), ("zoom-in", 1)] {
 			self.add_action(name, move |w| {
-				w.activate_with("zoom", &step10(shown(w), dir, range).to_string());
+				w.activate_with("zoom", &step10(shown(w), dir, ZOOM_RANGE).to_string());
 			});
 		}
 		let fit = gio::SimpleAction::new_stateful("zoom-fit", None, &zoom_fit_state(&state).to_variant());
@@ -3131,17 +3184,15 @@ impl Window {
 	pub fn zoom_shown(&self) {
 		let tab = self.current_tab();
 		let shown = tab.as_ref().and_then(|t| t.zoom_shown());
-		self.status.zoom.set_sensitive(shown.is_some() && !self.tiled());
 		let percent = shown.or_else(|| self.config.borrow().zoom()).unwrap_or(150);
-		self.status.zoom.set_label(&format!("{percent}%"));
+		self.status.zoom.show(percent, shown.is_some() && !self.tiled());
 		let computer = tab
 			.as_ref()
 			.is_some_and(|t| t.preview() == nspire_doc::PageSize::Computer);
 		self.status.boldness_label.set_sensitive(computer && !self.tiled());
-		self.status.boldness.set_sensitive(computer && !self.tiled());
 		self.status
 			.boldness
-			.set_label(&format!("{}%", tab.map_or(150, |t| t.boldness())));
+			.show(tab.map_or(150, |t| t.boldness()), computer && !self.tiled());
 	}
 
 	fn on_page_switched(&self, n: u32) {
@@ -3282,7 +3333,18 @@ fn list_computer(dir: &Path) -> std::io::Result<Vec<Row>> {
 
 #[cfg(test)]
 mod tests {
-	use super::step10;
+	use super::{step10, typed_percent};
+
+	#[test]
+	fn typed_percents() {
+		let r = (100, 500);
+		assert_eq!(typed_percent(" 333% ", r), Some(333));
+		assert_eq!(typed_percent("212.5", r), Some(213));
+		assert_eq!(typed_percent("50", r), Some(100));
+		assert_eq!(typed_percent("9000 %", r), Some(500));
+		assert_eq!(typed_percent("big", r), None);
+		assert_eq!(typed_percent("", r), None);
+	}
 
 	#[test]
 	fn status_steps() {

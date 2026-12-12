@@ -318,6 +318,33 @@ pub(super) fn frame_thumbnails(c: &Ctx) -> Result<(), String> {
 		|| "page 1.2 kept no picture".into(),
 	)?;
 	c.h.shot("frame-page-sorter.png")?;
+	// A right-click on a page: TI's menu, Cut, Copy, Paste | Page, Problem | Delete.
+	focus_main(c)?;
+	let row = find_named(w.sorter.upcast_ref(), "page:0:0").ok_or("no row 1.1")?;
+	let pt = row
+		.compute_point(&w.win, &gtk::graphene::Point::new(40.0, 8.0))
+		.ok_or("row position")?;
+	c.h.xdotool(&[
+		"mousemove",
+		&pt.x().round().to_string(),
+		&pt.y().round().to_string(),
+		"click",
+		"3",
+	])?;
+	let items = || {
+		find_named(w.sorter.upcast_ref(), "page:0:0")
+			.and_then(|r| find_type(&r, "GtkPopoverMenu"))
+			.filter(gtk::Widget::is_visible)
+			.map(|p| texts(&p))
+			.unwrap_or_default()
+	};
+	c.wait("the page menu", || !items().is_empty())?;
+	c.h.shot("frame-page-sorter-menu.png")?;
+	let shown: Vec<String> = items().into_iter().filter(|s| !s.starts_with("Ctrl")).collect();
+	check(shown == ["Cut", "Copy", "Paste", "Page", "Problem", "Delete"], || {
+		format!("{shown:?}")
+	})?;
+	c.h.xdotool(&["key", "Escape"])?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
@@ -879,7 +906,32 @@ pub(super) fn frame_status_zoom(c: &Ctx) -> Result<(), String> {
 	let shown = t.zoom_shown().ok_or("no zoom")?;
 	w.activate("zoom-fit");
 	c.wait("fixed", || state("zoom") == format!("'{shown}'"))?;
+	// The Zoom field takes a typed percent on Enter, kept within the list's range; other text changes nothing.
+	let field = tip_entry(w.win.upcast_ref(), "Zoom").ok_or("Zoom field")?;
+	for (typed, zoom) in [("333%", "333"), (" 9000 ", "500"), ("big", "500")] {
+		field.set_text(typed);
+		field.emit_activate();
+		c.wait(&format!("zoom typed {typed:?}"), || {
+			state("zoom") == format!("'{zoom}'") && field.text() == format!("{zoom}%")
+		})?;
+	}
 	w.activate_with("zoom", "fit");
+	// The status bar's Settings opens the document settings on a double-click only, as TI's.
+	focus_main(c)?;
+	let settings = find_named(w.win.upcast_ref(), "status-settings").ok_or("Settings")?;
+	let pt = settings
+		.compute_point(&w.win, &gtk::graphene::Point::new(5.0, 5.0))
+		.ok_or("Settings position")?;
+	let (x, y) = (pt.x().round().to_string(), pt.y().round().to_string());
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	c.h.pump(600);
+	check(c.h.window("Document Settings").is_none(), || {
+		"one click opened the settings".into()
+	})?;
+	c.h.xdotool(&["mousemove", &x, &y, "click", "--repeat", "2", "--delay", "80", "1"])?;
+	c.h.pump(300);
+	c.h.shot("frame-status-settings.png")?;
+	c.h.answer("Document Settings", "Cancel")?;
 	// Boldness: Computer preview only, stored in the document.
 	check(!w.action_enabled("boldness-up"), || {
 		"Boldness enabled in the Handheld preview".into()
@@ -894,6 +946,18 @@ pub(super) fn frame_status_zoom(c: &Ctx) -> Result<(), String> {
 	c.wait("bolder", || t.boldness() == step(before))?;
 	c.h.pump(200);
 	c.h.shot("frame-status-boldness.png")?;
+	w.activate("undo");
+	c.wait("undone", || t.boldness() == before)?;
+	let field = tip_entry(w.win.upcast_ref(), "Boldness").ok_or("Boldness field")?;
+	field.set_text("175");
+	field.emit_activate();
+	c.wait("typed boldness", || t.boldness() == 175 && field.text() == "175%")?;
+	// The handheld's keys: Ctrl+Esc undoes, Shift+Esc redoes.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+Escape"])?;
+	c.wait("Ctrl+Esc undid", || t.boldness() == before)?;
+	c.h.xdotool(&["key", "shift+Escape"])?;
+	c.wait("Shift+Esc redid", || t.boldness() == 175)?;
 	w.activate("undo");
 	c.wait("undone", || t.boldness() == before)?;
 	w.activate_with("preview", "handheld");
@@ -993,4 +1057,22 @@ pub fn frame_unplug_focused_row(c: &Ctx) -> Result<(), String> {
 	c.h.pump(500);
 	check(p.empty_text().is_some(), || "no text in the empty pane".into())?;
 	c.connect()
+}
+
+/// The entry under `w` whose tooltip is `tip`.
+fn tip_entry(w: &gtk::Widget, tip: &str) -> Option<gtk::Entry> {
+	if let Some(e) = w
+		.downcast_ref::<gtk::Entry>()
+		.filter(|e| e.tooltip_text().as_deref() == Some(tip))
+	{
+		return Some(e.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(e) = tip_entry(&ch, tip) {
+			return Some(e);
+		}
+		c = ch.next_sibling();
+	}
+	None
 }

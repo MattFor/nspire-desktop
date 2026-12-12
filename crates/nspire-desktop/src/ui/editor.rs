@@ -17,6 +17,9 @@ use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, p
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
 
+/// The Insert items of TI's Page Sorter menus **\[TI\]** (`CardTreeMenu`, `ProblemTreeMenu`).
+const INSERT_ITEMS: &[(&str, &str)] = &[("Page", "win.insert-page"), ("Problem", "win.insert-problem")];
+
 /// TI's name of an application, as the Page Sorter and Insert menu show it.
 pub fn app_name(kind: &AppKind) -> &'static str {
 	match kind {
@@ -1620,7 +1623,8 @@ impl DocTab {
 					glib::Propagation::Stop
 				});
 				entry.add_controller(keys);
-				self.add_menu(&row, first, &[("Rename", "win.rename-problem")]);
+				// TI's problem menu also cuts, copies, pastes and deletes a whole problem; we have no such actions.
+				self.add_menu(&row, first, &[INSERT_ITEMS, &[("Rename", "win.rename-problem")]]);
 			}
 			list.append(&row);
 			for page in problem.pages() {
@@ -1645,10 +1649,13 @@ impl DocTab {
 					&row,
 					id,
 					&[
-						("Cut", "win.cut-page"),
-						("Copy", "win.copy-page"),
-						("Paste", "win.paste-page"),
-						("Delete Page", "win.delete-page"),
+						&[
+							("Cut", "win.cut-page"),
+							("Copy", "win.copy-page"),
+							("Paste", "win.paste-page"),
+						],
+						INSERT_ITEMS,
+						&[("Delete", "win.delete-page")],
 					],
 				);
 				list.append(&row);
@@ -1708,8 +1715,13 @@ impl DocTab {
 		frame.upcast()
 	}
 
-	/// A right-click menu on a Page Sorter row: goes to `page` first, as TI selects the row.
-	fn add_menu(&self, row: &gtk::ListBoxRow, page: PageId, items: &'static [(&'static str, &'static str)]) {
+	/// A right-click menu on a Page Sorter row, in `sections`: goes to `page` first, as TI selects the row.
+	fn add_menu(
+		&self,
+		row: &gtk::ListBoxRow,
+		page: PageId,
+		sections: &'static [&'static [(&'static str, &'static str)]],
+	) {
 		let menu = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
 		let (weak, name) = (self.downgrade(), row.widget_name());
 		menu.connect_pressed(move |_, _, x, y| {
@@ -1720,8 +1732,12 @@ impl DocTab {
 			// Going to the page refilled the sorter: the menu belongs to the new row.
 			let Some(row) = find_row(&w.sorter, &name) else { return };
 			let m = gio::Menu::new();
-			for (label, action) in items {
-				m.append(Some(label), Some(action));
+			for items in sections {
+				let s = gio::Menu::new();
+				for (label, action) in *items {
+					s.append(Some(label), Some(action));
+				}
+				m.append_section(None, &s);
 			}
 			let pop = gtk::PopoverMenu::from_model(Some(&m));
 			pop.set_parent(&row);

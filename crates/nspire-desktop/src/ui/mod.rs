@@ -92,6 +92,7 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .status-button { padding: 0 4px; min-height: 0; }
+.status-entry { padding: 0 4px; min-height: 0; }
 .add-app { padding: 4px 16px; }
 ";
 
@@ -120,6 +121,7 @@ const CONTENT_CSS: &str = r"
 .paper separator { background-color: alpha(currentColor, 0.25); }
 .doc-tile { border: 2px solid alpha(currentColor, 0.15); }
 .doc-tile.current { border-color: @theme_selected_bg_color; }
+.doc-tile:not(.current) .doc-tile-title button { opacity: 0.45; }
 .doc-tile-title { padding: 1px 2px 1px 6px; background-color: alpha(currentColor, 0.08); }
 .doc-tile-title button { min-height: 18px; min-width: 18px; padding: 0; }
 .keypad box, .keypad grid { background-color: transparent; background-image: none; border: none; }
@@ -176,8 +178,9 @@ pub fn set_accels(app: &gtk::Application) {
 		("win.open", &["<Control>o"]),
 		("win.close-document", &["<Control>w"]),
 		("win.save", &["<Control>s"]),
-		("win.undo", &["<Control>z"]),
-		("win.redo", &["<Control>y"]),
+		// Ctrl+Esc and Shift+Esc: the handheld's Undo and Redo keys.
+		("win.undo", &["<Control>z", "<Control>Escape"]),
+		("win.redo", &["<Control>y", "<Shift>Escape"]),
 		("win.insert-page", &["<Control>i"]),
 		("win.select-app", &["<Control>k"]),
 		// TI's Ctrl+Left/Right would take word moves from text fields; the guidebook's alternative.
