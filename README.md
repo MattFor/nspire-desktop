@@ -23,8 +23,8 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-About 70 % of TI-Nspire CX CAS Student Software 6.3 works as in TI's software, counted over its menu items and
-weighted by use.
+The app matches about 70 % of TI-Nspire CX CAS Student Software 6.3, counted over its menu items and weighted by
+how much each application is used.
 
 - Graphs has no tables, scatter plots, sequences or relations. Geometry has no traces, conics or sliders.
 - DataQuest counts cells that TI marks as struck, so the figures of a run with struck data differ from TI's.

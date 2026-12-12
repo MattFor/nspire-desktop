@@ -59,9 +59,9 @@ follows the system theme (Adwaita, Greybird, Breeze, ...) and icon theme.
 
 ## Parity with TI-Nspire™ CX CAS Student Software 6.3
 
-About 70 % of TI's software works as in TI's software: each application's share of TI's menu and page items that
-work the same, weighted by how much a student uses it (Calculator 13, Graphs 18, Lists & Spreadsheet 9, the rest
-less). A partial item counts half. CAS answers are scored against the rows of TI's Reference Guide.
+The app matches about 70 % of TI's software. Each application's share of TI's menu and page items that work the
+same is weighted by how much a student uses it (Calculator 13, Graphs 18, Lists & Spreadsheet 9, the rest less).
+A partial item counts half. CAS answers are scored against the rows of TI's Reference Guide.
 
 | Application                   | TI's items | Done | Partial |
 |-------------------------------|------------|------|---------|
