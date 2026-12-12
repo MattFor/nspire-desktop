@@ -8,7 +8,7 @@
 mod calc;
 mod capture;
 mod copyright;
-mod datastats;
+pub mod datastats;
 mod dialogs;
 mod docsettings;
 mod dragout;

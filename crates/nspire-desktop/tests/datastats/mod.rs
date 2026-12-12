@@ -147,6 +147,47 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	c.wait("x again", || page().is_ok_and(|d| d.x.is_some()))?;
 	plot_type("clear-all")?;
 	c.wait("cleared", || page().is_ok_and(|d| d.x.is_none() && d.y.is_none()))?;
+	// Two numeric lists: the quick plot is a scatter plot; Plot Type ▸ XY Line Plot joins the cases.
+	t.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("num3", VarKind::List, "{1,4,2,5,3,6,8,7}"),
+	});
+	for (cmd, list) in [("add-x", "num2"), ("add-y", "num3")] {
+		plot_type(cmd)?;
+		c.wait("variable list", || v.picking())?;
+		v.choose(list);
+		c.wait(list, || {
+			page().is_ok_and(|d| [&d.x, &d.y].contains(&&Some(list.to_owned())))
+		})?;
+	}
+	let d = page()?;
+	check(d.kind() == Some(PlotKind::Scatter), || format!("{d:?}"))?;
+	check(v.dots().len() == 8 && v.captions().1 == "num3", || {
+		format!("{:?} {:?}", v.dots(), v.captions())
+	})?;
+	c.h.shot("datastats-scatter.png")?;
+	plot_type("xy-line")?;
+	c.wait("X-Y line", || page().is_ok_and(|d| d.kind() == Some(PlotKind::XyLine)))?;
+	c.h.shot("datastats-xy-line.png")?;
+	// Quick Graph of Lists & Spreadsheet: the Calculator page gets a Data & Statistics pane on its right.
+	t.go_to(nspire_doc::PageId { problem: 0, page: 0 });
+	c.wait("first page", || t.page().page == 0)?;
+	check(
+		nspire_desktop::ui::datastats::quick_graph(&t, "num2", Some("num3")),
+		|| "quick graph".into(),
+	)?;
+	let beside = PaneId {
+		problem: 0,
+		page: 0,
+		pane: 1,
+	};
+	c.wait("quick graph", || {
+		match t.doc.borrow().pane(beside).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => d.kind() == Some(PlotKind::Scatter),
+			_ => false,
+		}
+	})?;
+	c.h.shot("datastats-quick-graph.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

@@ -51,14 +51,11 @@ impl Column {
 
 	/// The categories in order of first appearance.
 	pub fn categories(&self) -> Vec<String> {
-		let mut out: Vec<String> = Vec::new();
-		for i in 0..self.items.len() {
-			match self.text(i) {
-				Some(t) if !t.is_empty() && !out.contains(&t) => out.push(t),
-				_ => {}
-			}
-		}
-		out
+		let mut seen = std::collections::HashSet::new();
+		(0..self.items.len())
+			.filter_map(|i| self.text(i))
+			.filter(|t| !t.is_empty() && seen.insert(t.clone()))
+			.collect()
 	}
 
 	fn axis_var(&self) -> AxisVar {
@@ -128,8 +125,25 @@ const BAND: f64 = 20.0;
 const BAND_X: f64 = 42.0;
 /// The vertical band beside rows of categories.
 const BAND_SPLIT: f64 = 41.0;
+/// The vertical band beside the value labels of a scatter plot (TI's 48 for two-digit labels).
+const BAND_SCATTER: f64 = 48.0;
 /// TI's dot radius for a few cases, in handheld pixels.
 const RADIUS: f64 = 6.0;
+/// The case plot labels its dots only up to this many cases.
+// ponytail: TI's behaviour with many cases is not observed; a label per case past this is unreadable anyway.
+const MAX_NOTES: usize = 200;
+
+/// The cases where both lists hold a number, in list order (a longer list's extra cases are left out).
+fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
+	x.items
+		.iter()
+		.zip(&y.items)
+		.filter_map(|p| match p {
+			(Item::Num(a), Item::Num(b)) => Some((*a, *b)),
+			_ => None,
+		})
+		.collect()
+}
 
 /// The value range of a numeric axis with TI's margin around the data: a tenth of the range at each end.
 pub fn data_range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
@@ -170,9 +184,10 @@ pub fn bins(values: &[f64]) -> Option<(f64, f64, usize)> {
 }
 
 /// The plot of type `kind` for these variables, as the edit writes it: the case plot without variables, else a
-/// one-variable plot of a numeric x (a dot plot for the case plot's kind), split by a string list on y. `None` for
-/// what the page cannot draw yet: a string list on x, a numeric one on y, a split histogram or normal probability
-/// plot, a normal probability plot of fewer than two different values.
+/// one-variable plot of a numeric x (a dot plot for the case plot's kind), split by a string list on y, or a
+/// scatter or X-Y line plot of two numeric lists. `None` for what the page cannot draw yet: a string list on x, a
+/// split histogram or normal probability plot, a normal probability plot of fewer than two different values, a
+/// one-variable plot type for two numeric lists.
 pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind) -> Option<PlotSpec> {
 	let mut s = PlotSpec {
 		x: None,
@@ -187,14 +202,32 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	let Some(x) = x else {
 		return y.is_none().then_some(s);
 	};
-	if !x.is_numeric() || y.is_some_and(Column::is_numeric) {
+	if !x.is_numeric() {
 		return None;
+	}
+	s.x = Some(x.axis_var());
+	s.y = y.map(Column::axis_var);
+	if let Some(y) = y.filter(|c| c.is_numeric()) {
+		// Two numeric lists: TI's quick plot is a scatter plot.
+		s.kind = match kind {
+			PlotKind::Case | PlotKind::Dot | PlotKind::Scatter => PlotKind::Scatter,
+			PlotKind::XyLine => PlotKind::XyLine,
+			_ => return None,
+		};
+		let p = pairs(x, y);
+		let (xlo, xhi) = data_range(p.iter().map(|p| p.0))?;
+		let (ylo, yhi) = data_range(p.iter().map(|p| p.1))?;
+		s.x_range = Some([xlo, xhi]);
+		s.y_range = Some([ylo, yhi]);
+		return Some(s);
 	}
 	let values: Vec<f64> = x.numbers().collect();
 	let (lo, hi) = data_range(values.iter().copied())?;
-	s.x = Some(x.axis_var());
-	s.y = y.map(Column::axis_var);
-	s.kind = if kind == PlotKind::Case { PlotKind::Dot } else { kind };
+	s.kind = if kind == PlotKind::Case || kind.two_lists() {
+		PlotKind::Dot
+	} else {
+		kind
+	};
 	s.x_range = Some([lo, hi]);
 	match s.kind {
 		PlotKind::Histogram if y.is_none() => {
@@ -213,7 +246,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 			let weighted: Vec<(f64, f64)> = values.iter().map(|&v| (v, 1.0)).collect();
 			let mean = stats::mean(&weighted);
 			// TI fits the line with the sample standard deviation (sx).
-			let sd = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+			let sd = stats::sample_sd(&weighted);
 			if sd.is_nan() || sd <= 0.0 {
 				return None;
 			}
@@ -310,6 +343,7 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 	let band = match spec.as_ref().map(|s| s.kind) {
 		Some(PlotKind::Histogram) => 40.0,
 		Some(PlotKind::NormalProbability) => 61.0,
+		Some(PlotKind::Scatter | PlotKind::XyLine) => BAND_SCATTER,
 		_ if split.is_some() => BAND_SPLIT,
 		_ => BAND,
 	};
@@ -323,11 +357,12 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 		s.caption = caption.map(|c| c.name.clone());
 		let n = columns.iter().map(|c| c.items.len()).max().unwrap_or(0);
 		let r = s.radius;
+		let labelled = caption.filter(|_| n <= MAX_NOTES);
 		for i in 0..n {
 			let px = left + r + spread(i, 1) * (width - left - 4.0 * r - 12.0 * unit);
 			let py = 16.0 * unit + r + spread(i, 2) * (bottom - 18.0 * unit - 2.0 * r);
 			s.dots.push((px, py, CATEGORY_COLOURS[0]));
-			if let Some(t) = caption.and_then(|c| c.text(i)).filter(|t| !t.is_empty()) {
+			if let Some(t) = labelled.and_then(|c| c.text(i)).filter(|t| !t.is_empty()) {
 				s.notes.push((t, px + r + 2.0 * unit, py));
 			}
 		}
@@ -346,9 +381,10 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 		Some([w, ..]) => w * (step(hi - lo, (width - left) / unit) / w).ceil().max(1.0),
 		None => step(hi - lo, (width - left) / unit),
 	};
-	// ponytail: whole-number data gets marks between the values (TI's 0.5, 1.5, … for 1 to 7); other data is not
-	// observed yet and gets marks on multiples of the step.
-	let shift = if spec.bins.is_none() && step_x >= 1.0 && x.numbers().all(|v| v.fract() == 0.0) {
+	let two = spec.kind.two_lists();
+	// ponytail: whole-number data of one list gets marks between the values (TI's 0.5, 1.5, … for 1 to 7); other
+	// data is not observed yet and gets marks on multiples of the step.
+	let shift = if !two && spec.bins.is_none() && step_x >= 1.0 && x.numbers().all(|v| v.fract() == 0.0) {
 		step_x / 2.0
 	} else {
 		0.0
@@ -362,19 +398,18 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 		s.lines.push((x, bottom, x, bottom + 3.0 * unit));
 		s.texts.push((nspire_plot::number(t, 6), x, bottom + 3.0 * unit));
 	}
-	// The vertical scale of a histogram or normal probability plot.
+	// The vertical scale of a histogram, normal probability plot or scatter plot.
 	let [vlo, vhi] = spec.y_range.unwrap_or([0.0, 1.0]);
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
-	if matches!(spec.kind, PlotKind::Histogram | PlotKind::NormalProbability) {
-		s.y_caption = Some(
-			if spec.kind == PlotKind::Histogram {
-				"Frequency"
-			} else {
-				"Expected z"
-			}
-			.into(),
-		);
+	if matches!(spec.kind, PlotKind::Histogram | PlotKind::NormalProbability) || two {
+		match spec.kind {
+			PlotKind::Histogram => s.y_caption = Some("Frequency".into()),
+			PlotKind::NormalProbability => s.y_caption = Some("Expected z".into()),
+			_ => {}
+		}
 		s.lines.push((left - 0.5, 0.0, left - 0.5, bottom));
+		// ponytail: 1-2-5 steps; TI's scatter plot of 0.7 to 16.3 marks 2, 5, 8, 11, 14 and its normal plot steps
+		// 0.8 (its tick rule is not read yet).
 		let mut step_y = step(vhi - vlo, bottom / unit);
 		if spec.kind == PlotKind::Histogram {
 			// Counts are whole numbers.
@@ -389,6 +424,21 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 	}
 	let values: Vec<f64> = x.numbers().collect();
 	match spec.kind {
+		PlotKind::Scatter | PlotKind::XyLine => {
+			let Some(y) = y else {
+				return s;
+			};
+			let p = pairs(x, y);
+			// ponytail: X-Y line plots join the cases in list order; TI's order for unsorted x is not observed.
+			if spec.kind == PlotKind::XyLine {
+				for w in p.windows(2) {
+					s.lines.push((px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1)));
+				}
+			}
+			s.dots
+				.extend(p.iter().map(|&(a, b)| (px(a), py(b), CATEGORY_COLOURS[0])));
+			return s;
+		}
 		PlotKind::Histogram => {
 			let Some([w, edge, _]) = spec.bins else {
 				return s;
@@ -427,12 +477,16 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 		}
 		_ => {}
 	}
-	// One row per category of the split list, the first at the top.
+	// One row per category of the split list, the first at the top; names only where a row is high enough.
 	let names = split.map(Column::categories).unwrap_or_default();
 	let row_h = bottom / names.len().max(1) as f64;
-	for (r, name) in names.iter().enumerate() {
-		s.rows.push((name.clone(), left * 0.72, row_h * (r as f64 + 0.5)));
+	if row_h >= 8.0 * unit {
+		for (r, name) in names.iter().enumerate() {
+			s.rows.push((name.clone(), left * 0.72, row_h * (r as f64 + 0.5)));
+		}
 	}
+	let row_of: std::collections::HashMap<&str, usize> =
+		names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
 	let mut cases: Vec<(usize, f64)> = x
 		.items
 		.iter()
@@ -442,7 +496,7 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 				return None;
 			};
 			let row = match split {
-				Some(c) => names.iter().position(|n| Some(n) == c.text(i).as_ref())?,
+				Some(c) => *row_of.get(c.text(i)?.as_str())?,
 				None => 0,
 			};
 			Some((row, *v))
@@ -458,12 +512,15 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 	};
 	if spec.kind == PlotKind::Box {
 		// A modified box plot: whiskers to the last values within 1.5 IQR of the box, the rest as dots.
-		for row in 0..names.len().max(1) {
-			let v: Vec<(f64, f64)> = cases.iter().filter(|c| c.0 == row).map(|c| (c.1, 1.0)).collect();
+		let mut rows: Vec<Vec<(f64, f64)>> = vec![Vec::new(); names.len().max(1)];
+		for c in &cases {
+			rows[c.0].push((c.1, 1.0));
+		}
+		for (row, v) in rows.iter().enumerate() {
 			if v.is_empty() {
 				continue;
 			}
-			let (_, q1, med, q3, _) = stats::quartiles(&v);
+			let (_, q1, med, q3, _) = stats::quartiles(v);
 			let fence = 1.5 * (q3 - q1);
 			let inside: Vec<f64> = v
 				.iter()
@@ -569,10 +626,115 @@ mod tests {
 			spec(&cols, Some("zcat"), None, PlotKind::Case).is_none(),
 			"categorical x is not drawn yet"
 		);
-		assert!(
-			spec(&cols, Some("num2"), Some("num2"), PlotKind::Case).is_none(),
-			"scatter is not drawn yet"
+	}
+
+	/// TI's scatter plot of run 3 (a1 against b1): both axes span the data with a tenth of its range added at each
+	/// end; Plot Type ▸ XY Line Plot keeps the ranges.
+	#[test]
+	fn scatter_and_xy_line_are_tis() {
+		let cols = columns(&[
+			Variable::new("a1", VarKind::List, "{1,2,2,3,3,3,4,5,10}"),
+			Variable::new("b1", VarKind::List, "{2,4,4,6,8,9,12,13,15}"),
+			Variable::new("c", VarKind::List, "{\"x\",\"y\"}"),
+		]);
+		let s = spec(&cols, Some("a1"), Some("b1"), PlotKind::Dot).expect("scatter");
+		assert_eq!(s.kind, PlotKind::Scatter);
+		let [x0, x1] = s.x_range.expect("x");
+		let [y0, y1] = s.y_range.expect("y");
+		for (got, want) in [(x0, 0.1), (x1, 10.9), (y0, 0.7), (y1, 16.3)] {
+			assert!((got - want).abs() < 1e-12, "{got} {want}");
+		}
+		let s = spec(&cols, Some("a1"), Some("b1"), PlotKind::XyLine).expect("X-Y line");
+		assert_eq!((s.kind, s.y_range), (PlotKind::XyLine, Some([y0, y1])));
+		for kind in [PlotKind::Box, PlotKind::Histogram, PlotKind::NormalProbability] {
+			assert!(spec(&cols, Some("a1"), Some("b1"), kind).is_none(), "{kind:?}");
+		}
+		// Without y, or with a string list on y, a scatter plot falls back to a dot plot.
+		let one = spec(&cols, Some("a1"), None, PlotKind::Scatter).map(|s| s.kind);
+		let split = spec(&cols, Some("a1"), Some("c"), PlotKind::XyLine).map(|s| s.kind);
+		assert_eq!((one, split), (Some(PlotKind::Dot), Some(PlotKind::Dot)));
+	}
+
+	/// Lists of different lengths pair case by case; a void on either side leaves the case out.
+	#[test]
+	fn scatter_pairs_cases() {
+		let cols = columns(&[
+			Variable::new("u", VarKind::List, "{1,2,_,4,5}"),
+			Variable::new("v", VarKind::List, "{10,20,30,_}"),
+		]);
+		let page = |plot_type: u32| DataStats {
+			x: Some("u".into()),
+			y: Some("v".into()),
+			plots: vec![nspire_doc::apps::Plot {
+				kind: None,
+				plot_type: Some(plot_type),
+				caption: None,
+				expressions: Vec::new(),
+				world: None,
+				lines: false,
+			}],
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		let s = spec(&cols, Some("u"), Some("v"), PlotKind::Scatter).expect("scatter");
+		assert_eq!(
+			s.x_range.map(|r| r.map(|v| (v * 10.0).round() / 10.0)),
+			Some([0.9, 2.1])
 		);
+		let scatter = layout(&cols, Some(&page(0)), 636.0, 424.0);
+		assert_eq!(scatter.dots.len(), 2);
+		assert_eq!(scatter.y_caption.as_deref(), Some("v"));
+		assert!(!scatter.y_texts.is_empty(), "the vertical axis has a scale");
+		let mut line = page(0);
+		line.plots[0].lines = true;
+		let joined = layout(&cols, Some(&line), 636.0, 424.0);
+		assert_eq!(
+			joined.lines.len(),
+			scatter.lines.len() + 1,
+			"one segment joins the two cases"
+		);
+	}
+
+	/// A document is foreign input: 50,000 cases or 2,500 categories must lay out at once, without a label per case.
+	#[test]
+	fn long_lists_lay_out() {
+		let n: u32 = 50_000;
+		let cols = vec![
+			Column {
+				name: "big".into(),
+				items: (0..n).map(|i| Item::Num(f64::from(i % 977))).collect(),
+			},
+			Column {
+				name: "cat".into(),
+				items: (0..n).map(|i| Item::Cat(format!("c{}", i % 2500))).collect(),
+			},
+		];
+		let page = |x: Option<&str>, y: Option<&str>, plot_type: u32| DataStats {
+			x: x.map(Into::into),
+			y: y.map(Into::into),
+			plots: vec![nspire_doc::apps::Plot {
+				kind: None,
+				plot_type: Some(plot_type),
+				caption: None,
+				expressions: Vec::new(),
+				world: None,
+				lines: false,
+			}],
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		let start = std::time::Instant::now();
+		let case = layout(&cols, Some(&page(None, None, 5)), 636.0, 424.0);
+		assert_eq!((case.dots.len(), case.notes.len()), (n as usize, 0));
+		let split = layout(&cols, Some(&page(Some("big"), Some("cat"), 1)), 636.0, 424.0);
+		assert_eq!(
+			(split.dots.len(), split.rows.len()),
+			(n as usize, 0),
+			"rows too thin for names"
+		);
+		let boxes = layout(&cols, Some(&page(Some("big"), Some("cat"), 3)), 636.0, 424.0);
+		assert_eq!(boxes.rects.len(), 2500);
+		assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 	}
 
 	/// TI's histogram and normal probability plot of 1 to 7 (run 1): bins of 1 from 1, 0.5 to 9.5 by 0 to 2.3;

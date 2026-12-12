@@ -63,6 +63,13 @@ pub fn mean(xs: &[(f64, f64)]) -> f64 {
 	xs.iter().map(|p| p.0 * p.1).sum::<f64>() / n
 }
 
+/// Weighted sample standard deviation sx (n − 1 in the denominator).
+pub fn sample_sd(xs: &[(f64, f64)]) -> f64 {
+	let n: f64 = xs.iter().map(|p| p.1).sum();
+	let m = mean(xs);
+	(xs.iter().map(|p| p.1 * (p.0 - m).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()
+}
+
 /// Five-number summary pieces with TI's rule: Q1 and Q3 are the medians of the lower and upper halves, the median
 /// itself excluded when the count is odd. Integer frequencies repeat values.
 pub fn quartiles(values: &[(f64, f64)]) -> (f64, f64, f64, f64, f64) {
@@ -852,9 +859,7 @@ fn sample(host: &mut dyn Host, list: &MathNode, freq: Option<&MathNode>) -> Resu
 	let (rows, _) = data(host, &args, false)?;
 	let v: Vec<(f64, f64)> = rows.iter().flatten().map(|p| (p.x, p.w)).collect();
 	let n: f64 = v.iter().map(|p| p.1).sum();
-	let m = mean(&v);
-	let ss: f64 = v.iter().map(|p| p.1 * (p.0 - m).powi(2)).sum();
-	Ok((m, (ss / (n - 1.0)).sqrt(), n))
+	Ok((mean(&v), sample_sd(&v), n))
 }
 
 fn is_list(host: &mut dyn Host, n: &MathNode) -> bool {

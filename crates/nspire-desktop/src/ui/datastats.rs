@@ -7,11 +7,50 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{App, DataStats, DataStatsEdit, PlotKind, PlotSpec};
-use nspire_doc::{Edit, PaneId};
+use nspire_doc::apps::{App, DataStats, DataStatsEdit, NewApp, PlotKind, PlotSpec};
+use nspire_doc::{Edit, Layout, PaneId};
 
 use super::editor::{DocTab, WeakTab};
 use crate::model::datastats::{self as model, Column, Scene};
+
+/// Lists & Spreadsheet's Quick Graph: the current page, holding one application, gets a Data & Statistics pane
+/// on its right that plots `x` (and `y`) as TI's quick plot does: a dot plot of one numeric list, a scatter plot of
+/// two, a dot plot split by a string list on `y`. One undo step. `false` when the page has more than one
+/// application, the document is read-only, or the lists cannot be plotted.
+pub fn quick_graph(tab: &DocTab, x: &str, y: Option<&str>) -> bool {
+	let page = tab.page();
+	if tab.is_read_only() || tab.pane_count() != 1 {
+		return false;
+	}
+	let spec = {
+		let doc = tab.doc.borrow();
+		let vars = doc.problem(page.problem).map(|p| p.variables()).unwrap_or_default();
+		model::spec(&model::columns(&vars), Some(x), y, PlotKind::Case)
+	};
+	let Some(spec) = spec else {
+		return false;
+	};
+	let pane = PaneId {
+		problem: page.problem,
+		page: page.page,
+		pane: 1,
+	};
+	let edits = vec![
+		Edit::InsertApp {
+			pane,
+			app: NewApp::DataStats,
+		},
+		Edit::SetLayout {
+			page,
+			layout: Layout::LEFT_RIGHT,
+		},
+		Edit::DataStats {
+			pane,
+			edit: DataStatsEdit::Plot(spec),
+		},
+	];
+	tab.transaction("Quick Graph", edits, None, false)
+}
 
 /// A Data & Statistics pane. Clones share it.
 #[derive(Clone)]
@@ -491,6 +530,8 @@ impl DataStatsView {
 			"box-plot" => PlotKind::Box,
 			"histogram" => PlotKind::Histogram,
 			"normal-probability" => PlotKind::NormalProbability,
+			"scatter" => PlotKind::Scatter,
+			"xy-line" => PlotKind::XyLine,
 			_ => return,
 		};
 		let spec = {
