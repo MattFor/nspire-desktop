@@ -173,11 +173,14 @@
   from the MyWidgets folder beside the library folder.
 - The status bar takes a typed Zoom or Boldness percent, and Boldness offers TI's 100 % to 200 %. Ctrl+Esc undoes
   and Shift+Esc redoes.
+- The app has its own icon: a square-root sign over an empty slot.
+- Help ▸ Visit education.ti.com opens TI's site.
 
 ### Changed
 
 - The status bar's Settings opens on a double-click, and the Page Sorter's right-click menus follow TI's.
 - A program's output keeps its newest 1000 lines.
+- Boldness changes the size of the Computer preview's page, as in TI's software, and new documents start at 150 %.
 
 ### Fixed
 
@@ -209,9 +212,10 @@
 - A send the handheld refuses shows the reason, and an OS install refused for a low battery says so.
 - Files dragged out of the handheld are removed after an hour, not at logout.
 - A replugged handheld no longer takes the keyboard focus.
+- A page or list that drops the widget with the keyboard focus no longer crashes the app.
 - Big Lists pages stay responsive, and Graphs and Geometry pages with many objects open at once.
 - A Python or Lua script can no longer stall or crash the app, for example with a NUL in drawn text, a huge image
-  or a slow timer.
+  or a slow timer. A Python program can no longer reach the app's own channel.
 - A program that grows a string or list past 16 MiB ends in Low Memory, and deep recursion ends in Recursion too
   deep instead of closing the app. Long results show at once instead of after a 30 s wait.
 - More CAS answers in TI's form: an integral with no elementary antiderivative stays ∫, `solve` with a parameter
