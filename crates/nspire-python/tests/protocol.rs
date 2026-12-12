@@ -281,6 +281,24 @@ fn user_code_cannot_reach_the_runner() {
 	let o =
 		h.run("import ti_system, time\nprint([n for n in dir(ti_system) + dir(time) if n in ('_builtin', '_nshost')])");
 	assert_eq!(o.ok(), "[]\n");
+	// The bundled modules' raw host calls (defect row 83): only their own functions reach them.
+	let o = h.run(
+		"import ti_draw, ti_system, ti_image, ti_plotlib\n\
+		 print([n for n in ('_msg', '_call') for m in (ti_draw, ti_system, ti_image, ti_plotlib, ti_plotlib._d) if hasattr(m, n)])",
+	);
+	assert_eq!(o.ok(), "[]\n");
+	assert_eq!(
+		h.run("import ti_draw\nti_draw._msg('d', 'frect', 0, 0, 9, 9)")
+			.err()
+			.kind,
+		"AttributeError"
+	);
+	assert_eq!(
+		h.run("import ti_draw\nprint(ti_draw.fill_rect.__defaults__)")
+			.err()
+			.kind,
+		"AttributeError"
+	);
 	// The built-in itself (defect row 75): the boot code took its functions, so it gives nothing more.
 	let o = h.run(&format!(
 		"{CHANNEL}print([n for n in ('send', 'recv', 'new_module', 'format_exc') if hasattr(_nshost, n)])"
@@ -317,21 +335,21 @@ fn shell_names_leave_the_runner_alone() {
 	assert_eq!(h.exec("print(4)").ok(), "4\n");
 }
 
-/// `s`, `f` and `e` carry the command's secret: a program that sends them itself neither ends its command early
-/// (which made Break do nothing) nor lists forged names.
+/// `s`, `f` and `e` end a command: a program cannot send them (the bundled modules' `_msg` is out of its reach, row
+/// 83), so it neither ends its command early (which made Break do nothing) nor lists forged names.
 #[test]
 fn a_program_cannot_end_its_own_command() {
 	let mut h = Host::start();
 	let o = h.run(
-		"import ti_system\nti_system._msg('f', 0, ['forged'])\nti_system._msg('e', 0, 'X', 'y')\nti_system._msg('s', \
-		 0)\nprint('after')\ny = 2",
+		"import ti_system\ntry:\n    ti_system._msg('f', 0, ['forged'])\nexcept AttributeError:\n    \
+		 print('no _msg')\ny = 2",
 	);
-	assert_eq!(o.ok(), "after\n");
+	assert_eq!(o.ok(), "no _msg\n");
 	assert_eq!(o.globals, ["ti_system", "y"]);
 	h.session
 		.run(
 			"prog",
-			"import ti_system\nti_system._msg('f', 1, [])\nwhile True:\n    pass",
+			"import ti_system\ntry:\n    ti_system._msg('f', 1, [])\nexcept AttributeError:\n    pass\nwhile True:\n    pass",
 		)
 		.unwrap();
 	std::thread::sleep(Duration::from_millis(300));

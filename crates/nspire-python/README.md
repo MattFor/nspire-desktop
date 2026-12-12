@@ -166,7 +166,9 @@ never reaches stderr. The runner keeps nothing that user code can reach:
 - The builtins the runner calls (`repr`, `eval`, `exec`, `str`, `sorted`, the exception classes) are locals too. A
   Shell variable named `str` or `sorted` used to stand in for them and end the interpreter; a Shell `def repr` saw
   each command's token.
-- The import hook refuses `_nshost`. The bundled modules get `_call`, `_msg` and `utime`, not the raw import.
+- The import hook refuses `_nshost`. The bundled modules get `_call`, `_msg` and `utime`, not the raw import. A
+  module that uses `_call` or `_msg` runs in a dict of its own, so only its functions reach them: `ti_draw._msg`
+  does not exist.
 - `del builtins.__import__` gives back MicroPython's own import, and `_nshost` is a built-in module. But
   `_nshost.take()` gave `send`, `recv`, `new_module` and `format_exc` to the bootstrap once; after that the module
   holds only `take`, which raises, and functions lose `__globals__`. An app with this bootstrap needs an interpreter

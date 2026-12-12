@@ -68,15 +68,23 @@ def _main(lib_names, host):
 	def load(name, src, bundled):
 		m = new_module(name)
 		d = m.__dict__
+		g = d
 		if bundled:
-			d['_call'] = call
-			d['_msg'] = msg
 			d['_utime'] = utime
+			# A module that talks to the host runs in a dict of its own, which its functions keep as globals (they have
+			# no __globals__), so user code finds no `ti_draw._msg`. Its names are copied out once, so it must not
+			# change a public global later (ti_plotlib does, and needs no host).
+			if '_msg' in src or '_call' in src:
+				g = {'__name__': name, '_utime': utime, '_msg': msg, '_call': call}
 		try:
-			exec(compile(src, name + '.py', 'exec'), d)
+			exec(compile(src, name + '.py', 'exec'), g)
 		except BaseException:
 			del sys.modules[name]
 			raise
+		if g is not d:
+			for k in g:
+				if k != '_msg' and k != '_call':
+					d[k] = g[k]
 		return m
 
 	def __import__(name, globals=None, locals=None, fromlist=(), level=0):
