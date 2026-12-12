@@ -602,6 +602,16 @@ pub fn editor_geometry_transformations(c: &Ctx) -> Result<(), String> {
 		|| format!("{:?} {:?}", point(&g, "A '"), point(&g, "B '")),
 	)?;
 	c.h.shot("geometry-transformations-dragged.png")?;
+	// A drag on nothing pans the page 2 units right; the document keeps the new view.
+	let view = |g: &nspire_doc::apps::Geometry| g.view.unwrap_or_default();
+	let before = view(&g);
+	v.drag_page((62.0, 57.0), (60.0, 57.0));
+	let after = view(&figure(&t.doc.borrow())?);
+	check(
+		(after[0] - before[0] - 2.0).abs() < 1e-9 && (after[1] - before[1]).abs() < 1e-9,
+		|| format!("{before:?} to {after:?}"),
+	)?;
+	c.h.shot("geometry-panned.png")?;
 	keep_sample(&t, "geometry-transformations")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

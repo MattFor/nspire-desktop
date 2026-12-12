@@ -901,6 +901,24 @@ fn texts_are_tis_free_texts() {
 	assert_eq!(doc.save().expect("saves"), before);
 }
 
+/// A pan moves the visible part's top left corner (`vpx`, `vpy`); the figure stays where it is.
+#[test]
+fn a_pan_moves_the_view_only() {
+	let (mut doc, [a, ..]) = triangle();
+	edit(&mut doc, GeometryEdit::Pan([30.0, 62.5]));
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	assert!(
+		xml.contains("<gg:vpx>30</gg:vpx>") && xml.contains("<gg:vpy>62.5</gg:vpy>"),
+		"{xml}"
+	);
+	assert_eq!(page(&doc).view, Some([30.0, 62.5]));
+	assert_eq!(point_at(&doc, a), Pt::new(40.0, 30.0));
+	let before = doc.save().expect("saves");
+	let bad = GeometryEdit::Pan([f64::NAN, 0.0]);
+	assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+	assert_eq!(doc.save().expect("saves"), before);
+}
+
 /// Run 5: Hide/Show sets the object's `asho`; what is built on a hidden object stays drawn and follows it.
 #[test]
 fn hide_show_sets_asho_and_keeps_what_hangs_on_it() {

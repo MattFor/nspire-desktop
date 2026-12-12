@@ -170,6 +170,8 @@ struct Drag {
 	start: Pt,
 	points: Vec<(u32, Id, Pt)>,
 	moved: bool,
+	/// A drag on nothing pans: the view and the pixel it started at.
+	pan: Option<([f64; 2], (f64, f64))>,
 }
 
 /// A Geometry pane. Clones share it.
@@ -933,7 +935,18 @@ impl GeometryView {
 		if self.tool.get() != Tool::Pointer {
 			return;
 		}
-		let Some(ti) = self.hit(x, y, false) else { return };
+		let Some(ti) = self.hit(x, y, false) else {
+			let view = self.page.borrow().as_ref().and_then(|p| p.view);
+			if let Some(view) = view {
+				*self.drag.borrow_mut() = Some(Drag {
+					start: self.page_at(x, y),
+					points: Vec::new(),
+					moved: false,
+					pan: Some((view, (x, y))),
+				});
+			}
+			return;
+		};
 		let fig = self.figure.borrow();
 		let shapes = fig.shapes();
 		let ids = self.ti.borrow();
@@ -954,6 +967,7 @@ impl GeometryView {
 			start: self.page_at(x, y),
 			points,
 			moved: false,
+			pan: None,
 		});
 	}
 
@@ -962,6 +976,15 @@ impl GeometryView {
 		let mut drag = self.drag.borrow_mut();
 		let Some(d) = drag.as_mut() else { return };
 		d.moved = true;
+		if let Some(([vx, vy], (x0, y0))) = d.pan {
+			drop(drag);
+			if let Some(p) = self.page.borrow_mut().as_mut() {
+				p.view = Some([vx - (x - x0) / K, vy + (y - y0) / K]);
+			}
+			self.place_marks();
+			self.area.queue_draw();
+			return;
+		}
 		let delta = now - d.start;
 		let mut fig = self.figure.borrow_mut();
 		for &(_, i, p) in &d.points {
@@ -977,6 +1000,13 @@ impl GeometryView {
 	fn drag_end(&self) {
 		let Some(d) = self.drag.borrow_mut().take() else { return };
 		if !d.moved {
+			return;
+		}
+		if d.pan.is_some() {
+			let view = self.page.borrow().as_ref().and_then(|p| p.view);
+			if let Some(to) = view {
+				self.apply("Pan", GeometryEdit::Pan(to));
+			}
 			return;
 		}
 		let shapes = self.figure.borrow().shapes();

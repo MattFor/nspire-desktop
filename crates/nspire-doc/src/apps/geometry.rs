@@ -866,6 +866,8 @@ pub enum GeometryEdit {
 		/// The text, without line breaks.
 		text: String,
 	},
+	/// Pans the page: the visible part's top left corner goes to `to` (`vpx`, `vpy`; page units, y up).
+	Pan([f64; 2]),
 	/// Actions ▸ Hide/Show: hides or shows one object (`asho`); what is built on it stays as it is.
 	Show {
 		/// The object's id.
@@ -1599,6 +1601,19 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				t = tail(&p),
 			);
 			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::Pan(to) => {
+			let to = finite(to).ok_or_else(|| invalid("a view needs a finite place"))?;
+			let (i, _) = ns
+				.find(w, "fig")
+				.ok_or_else(|| structure("Geometry page without gg:fig"))?;
+			let fig = w.children[i].as_element_mut().ok_or_else(|| structure("gg:fig"))?;
+			if ns.find(fig, "vpx").is_none() || ns.find(fig, "vpy").is_none() {
+				return Err(invalid("the page keeps no view"));
+			}
+			set_text(fig, ns, "vpx", &n(to.x));
+			set_text(fig, ns, "vpy", &n(to.y));
+			Ok(())
 		}
 		GeometryEdit::Show { id, shown } => {
 			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
