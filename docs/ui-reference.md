@@ -2321,10 +2321,12 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
 - `Actions ▸ Resize ▸ Maximize Column Width` sets the width to 228 handheld pixels, `Minimize Column Width` to 44.
   Both were seen on columns of one-digit numbers.
 - `Actions ▸ Move Column` on column B, then Right twice and Enter, puts B after D. The columns between move one to
-  the left; the moved column keeps its name and width.
+  the left; the moved column keeps its name and width. In this app a bar marks where the column goes, Escape
+  leaves it, and cell references follow the columns **[inferred]**.
 - `Actions ▸ Select ▸ Select Formula Range` is grey on a value of a column formula.
 - `Data ▸ Data Capture ▸ Automatic` on an empty formula cell types `=capture(var,1)` with `var` selected. This app
-  types `=capture(var,0)` for `Manual` **[inferred]**, and does not yet record the values.
+  types `=capture(,1)` with the caret before the comma, `=capture(,0)` for `Manual` **[inferred]**, and does not
+  yet record the values.
 - TI opened a page this app saved, with `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f1: CopyVar Stat., Stat1.` in D,
   and computed the same two columns. The last digit of `b` differs (`1.6571428571428`, the engine gives
   `…429`).

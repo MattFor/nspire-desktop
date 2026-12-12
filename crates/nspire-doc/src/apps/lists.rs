@@ -181,6 +181,14 @@ pub enum ListsEdit {
 		/// Column index.
 		at: usize,
 	},
+	/// Moves column `from` to index `to` with its name, width and color; the columns between move one place
+	/// toward `from` (TI's Move Column).
+	MoveColumn {
+		/// Column index.
+		from: usize,
+		/// Its index after the move.
+		to: usize,
+	},
 	/// Replaces a column's cells with values from row 1 on, each stored as its own formula (`=v`); a void item is
 	/// the cell `_` / `_`, as TI writes it. A bound column follows its list this way.
 	SetColumnValues {
@@ -254,6 +262,24 @@ fn shift_column_colors(w: &mut Element, ns: &Ns, at: usize, insert: bool) {
 		hex.replace_range(2 * at..2 * at + 2, "");
 		hex.push_str("00");
 	}
+	colors.set_text(&hex);
+}
+
+/// The color of column `from` moves to `to`, as [`ListsEdit::MoveColumn`] moves the column.
+fn move_column_color(w: &mut Element, ns: &Ns, from: usize, to: usize) {
+	let Some(path) = ns
+		.find(w, "color")
+		.and_then(|(i, c)| Some([i, ns.find(c, "columns")?.0]))
+	else {
+		return;
+	};
+	let Some(colors) = w.element_mut(&path) else { return };
+	let mut hex = colors.text();
+	if hex.len() != 2 * COLUMNS || !hex.bytes().all(|b| b.is_ascii_hexdigit()) || from.max(to) >= COLUMNS {
+		return;
+	}
+	let pair: String = hex.drain(2 * from..2 * from + 2).collect();
+	hex.insert_str(2 * to, &pair);
 	colors.set_text(&hex);
 }
 
@@ -482,6 +508,13 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			shift_column_colors(w, ns, *at, insert);
 			return Ok(());
 		}
+		ListsEdit::MoveColumn { from, to } => {
+			let (i, j) = (at_of(cols, *from)?, at_of(cols, *to)?);
+			let column = cols.children.remove(i);
+			cols.children.insert(j, column);
+			move_column_color(w, ns, *from, *to);
+			return Ok(());
+		}
 	};
 	let at = at_of(cols, index)?;
 	let Some(col) = cols.children[at].as_element_mut() else {
@@ -591,6 +624,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		| ListsEdit::DeleteRows { .. }
 		| ListsEdit::InsertColumn { .. }
 		| ListsEdit::DeleteColumn { .. }
+		| ListsEdit::MoveColumn { .. }
 		| ListsEdit::Batch(_) => unreachable!("handled above"),
 	}
 	Ok(())
@@ -918,6 +952,22 @@ mod tests {
 		assert_eq!(w.element_mut(&path).unwrap().text(), format!("F80086{}", &zeros[2..]));
 		apply(&mut w, &ns, ListsEdit::DeleteColumn { at: 0 }).unwrap();
 		assert_eq!(w.element_mut(&path).unwrap().text(), format!("0086{zeros}"));
+		// Move Column: B (xs, width 110, color 86) to D, as TI's run 5; C and D move left. And back.
+		apply(&mut w, &ns, ListsEdit::MoveColumn { from: 1, to: 3 }).unwrap();
+		let page = read(&w, &ns);
+		assert_eq!(
+			(page.columns[3].name.as_deref(), page.columns[3].width),
+			(Some("xs"), 110)
+		);
+		assert!(page.columns[1].name.is_none() && page.columns.len() == COLUMNS);
+		assert_eq!(
+			w.element_mut(&path).unwrap().text(),
+			format!("00000086{}", "00".repeat(COLUMNS - 4))
+		);
+		apply(&mut w, &ns, ListsEdit::MoveColumn { from: 3, to: 1 }).unwrap();
+		assert_eq!(read(&w, &ns).columns[1].name.as_deref(), Some("xs"));
+		assert_eq!(w.element_mut(&path).unwrap().text(), format!("0086{zeros}"));
+		assert!(apply(&mut w, &ns, ListsEdit::MoveColumn { from: 1, to: 26 }).is_err());
 		assert_eq!(
 			list_items("{1,\"a,b\",{2,3},f(4,5),_}").unwrap(),
 			["1", "\"a,b\"", "{2,3}", "f(4,5)", "_"]

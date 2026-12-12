@@ -122,6 +122,8 @@ pub struct Inner {
 	editing: Cell<Option<Pos>>,
 	/// Column border being dragged: column and its width when the drag began.
 	resizing: Cell<Option<(usize, u32)>>,
+	/// Actions ▸ Move Column under way: the column and where it goes.
+	moving: Cell<Option<(usize, usize)>>,
 	detached: Cell<bool>,
 }
 
@@ -209,6 +211,7 @@ impl ListsView {
 			left: Cell::new(left),
 			editing: Cell::new(None),
 			resizing: Cell::new(None),
+			moving: Cell::new(None),
 			detached: Cell::new(false),
 		}));
 		adj.set_value(f64::from(top));
@@ -564,6 +567,14 @@ impl ListsView {
 			}
 			s.append_color(&line, &rect(x + cw, 0.0, 1.0, height));
 		}
+		// Move Column: a bar where the column goes.
+		if let Some((from, to)) = self.moving.get()
+			&& from != to
+			&& let Some((x, cw)) = self.col_x(&m, to)
+		{
+			let x = if to > from { x + cw - 1.0 } else { x - 1.0 };
+			s.append_color(&tint(0.9), &rect(x, 0.0, 3.0, height));
+		}
 		// The cursor: a frame around the current cell.
 		let p = sel.cursor;
 		if let (Some(c), true) = (p.column(), p.row >= NAME_ROW)
@@ -657,6 +668,32 @@ impl ListsView {
 		let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
 		let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
 		let page = self.visible_rows(&self.metrics());
+		// Move Column: Left and Right pick the place, Enter moves, Escape leaves it.
+		if let Some((from, to)) = self.moving.get() {
+			let at = |to: usize| {
+				self.moving.set(Some((from, to)));
+				self.select(Selection::at(Pos::new(to as i32, COLUMN_ROW)));
+			};
+			match key {
+				Key::Left | Key::KP_Left => at(to.saturating_sub(1)),
+				Key::Right | Key::KP_Right => at((to + 1).min(nspire_doc::apps::COLUMNS - 1)),
+				Key::Return | Key::KP_Enter => {
+					self.moving.set(None);
+					if from != to {
+						let edits = std::iter::once(ListsEdit::MoveColumn { from, to });
+						let moved = model::moved_column(&self.sheet.borrow(), from, to);
+						self.apply_all("Move Column", edits.chain(moved).collect());
+					}
+					self.redraw();
+				}
+				Key::Escape => {
+					self.moving.set(None);
+					self.select(Selection::at(Pos::new(from as i32, COLUMN_ROW)));
+				}
+				_ => return glib::Propagation::Proceed,
+			}
+			return glib::Propagation::Stop;
+		}
 		match key {
 			Key::Up | Key::KP_Up => self.step(0, -1, shift),
 			Key::Down | Key::KP_Down => self.step(0, 1, shift),
@@ -877,6 +914,10 @@ impl ListsView {
 			"fill" => self.fill(),
 			"sort" => self.sort(),
 			"quick-graph" => self.quick_graph(),
+			"move-column" => {
+				self.moving.set(Some((col as usize, col as usize)));
+				self.select(Selection::at(Pos::new(col, COLUMN_ROW)));
+			}
 			// TI run 5, on a column of one-digit numbers: 228 and 44 handheld pixels.
 			"max-width" => self.apply(ListsEdit::SetColumnWidth {
 				column: col as usize,
@@ -886,12 +927,10 @@ impl ListsView {
 				column: col as usize,
 				width: 44,
 			}),
-			// TI types `=capture(var,1)` into the formula cell with `var` selected.
+			// TI types `=capture(var,1)` into the formula cell with `var` selected; here the caret waits there.
 			id if id.starts_with("capture:") => {
 				self.select(Selection::at(Pos::new(col, FORMULA_ROW)));
-				self.type_text(&format!("capture(var{CARET},{})", &id["capture:".len()..]));
-				let at = self.entry.position();
-				self.entry.select_region(at - 3, at);
+				self.type_text(&format!("capture({CARET},{})", &id["capture:".len()..]));
 			}
 			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),

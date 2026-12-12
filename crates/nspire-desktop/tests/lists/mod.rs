@@ -289,7 +289,7 @@ fn model_cell(s: &Spreadsheet, col: usize, row: u32) -> Option<String> {
 }
 
 /// TI's menu: Generate Sequence, Fill with a relative reference, Go To in the entry line, a List Math item
-/// typed into a cell, Maximize and Minimize Column Width, and Data Capture's formula.
+/// typed into a cell, Maximize and Minimize Column Width, Data Capture's formula and Move Column.
 pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	use nspire_desktop::model::lists::Selection;
 	let w = &c.w;
@@ -362,7 +362,7 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	let widths = || stored(&t).map(|s| (s.columns[1].width, s.columns[2].width));
 	c.wait("widths", || widths() == Ok((44, 228)))
 		.map_err(|e| format!("{e}: {:?}", widths()))?;
-	// Data ▸ Data Capture ▸ Automatic: TI's text in D's formula cell, `var` selected for the name.
+	// Data ▸ Data Capture ▸ Automatic: TI's text in D's formula cell, the caret where the name goes.
 	v.select(Selection::at(Pos::new(3, 2)));
 	activate_with(c, "lists-menu", "capture:1")?;
 	c.h.pump(50);
@@ -373,6 +373,27 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[3].formula.clone())))?;
 	c.h.shot("lists-9-resize-capture.png")?;
+	// Actions ▸ Move Column on B, Right twice, Enter: B goes after D with its cells and width (TI run 5).
+	v.select(Selection::at(Pos::new(1, 1)));
+	activate_with(c, "lists-menu", "move-column")?;
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "Right", "Right"])?;
+	c.h.pump(50);
+	c.h.shot("lists-10-move-column.png")?;
+	c.h.xdotool(&["key", "Return"])?;
+	let order = |s: &Spreadsheet| {
+		let f = |i: usize| {
+			s.columns[i]
+				.formula
+				.clone()
+				.or_else(|| s.columns[i].cell(1).map(|c| c.formula.clone()))
+		};
+		(f(1), f(2), f(3), s.columns[3].width)
+	};
+	let want = (None, Some("=capture(xs,1)".to_owned()), Some("=a1*10".to_owned()), 44);
+	c.wait("moved", || stored(&t).is_ok_and(|s| order(&s) == want))
+		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| order(&s))))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

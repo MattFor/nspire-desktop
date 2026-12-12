@@ -27,7 +27,7 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Actions",
 		&[
-			Off("Move Column"),
+			Insert("Move Column", "move-column"),
 			Sub(
 				"Resize",
 				&[
@@ -617,6 +617,24 @@ pub fn moved_formulas(sheet: &Spreadsheet, columns: RangeInclusive<usize>, from:
 pub fn moved_columns(sheet: &Spreadsheet, from: usize, by: isize) -> Vec<ListsEdit> {
 	let at = |c: usize| if c >= from { c.saturating_add_signed(by) } else { c };
 	let gone = |c: usize| by < 0 && c < from && c >= from.saturating_add_signed(by);
+	remapped(sheet, &at, &gone)
+}
+
+/// The formula edits that keep references on the same columns after Move Column puts column `from` at `to`
+/// ([`ListsEdit::MoveColumn`]).
+// ponytail: TI's form is unobserved; references follow the column, as for Insert and Delete Column.
+pub fn moved_column(sheet: &Spreadsheet, from: usize, to: usize) -> Vec<ListsEdit> {
+	let at = |c: usize| match c {
+		_ if c == from => to,
+		_ if from < to && c > from && c <= to => c - 1,
+		_ if to < from && c >= to && c < from => c + 1,
+		_ => c,
+	};
+	remapped(sheet, &at, &|_| false)
+}
+
+/// Formula edits for columns that move to `at(c)`; columns that are `gone` are left out.
+fn remapped(sheet: &Spreadsheet, at: &dyn Fn(usize) -> usize, gone: &dyn Fn(usize) -> bool) -> Vec<ListsEdit> {
 	let rewrite = |f: &str, to: &dyn Fn(usize) -> usize| {
 		let cells = move_refs(f, |c, r, _, _| (to(c), r));
 		let (text, _) = scan(&cells, true, |r, t| match r {
@@ -627,7 +645,7 @@ pub fn moved_columns(sheet: &Spreadsheet, from: usize, by: isize) -> Vec<ListsEd
 	};
 	// Comparing with an unmoved rewrite ignores the case and spacing the rewrite changes.
 	let moved = |f: &str| {
-		let new = rewrite(f, &at);
+		let new = rewrite(f, at);
 		(new != rewrite(f, &|c| c)).then_some(new)
 	};
 	let mut out = Vec::new();
@@ -1895,6 +1913,14 @@ mod tests {
 		);
 		// Delete B: C moves left with its formulas; A's reference to B now names the column that took its place.
 		assert_eq!(moved_columns(&sheet, 2, -1), [set(0, 1, "=b1+a2+sum(b[])+$b$2*'b1")]);
+		// Move B after C: B and C swap places, and so do the references to them.
+		let swapped = [
+			set(0, 1, "=c1+a2+sum(c[])+$b$2*'b1"),
+			set(2, 1, "=b3"),
+			formula(1, "=c[]*2"),
+		];
+		assert_eq!(moved_column(&sheet, 1, 2), swapped);
+		assert!(moved_column(&sheet, 1, 1).is_empty());
 	}
 
 	/// Actions ▸ Sort: numbers by size, then text, voids last; the other columns move along, formulas keep values.
