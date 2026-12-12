@@ -37,6 +37,7 @@ pub mod python;
 pub mod question;
 pub mod scripteditor;
 mod tiles;
+pub mod widgets;
 mod window;
 pub mod wizards;
 mod zoom;

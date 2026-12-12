@@ -455,3 +455,63 @@ fn find_text_view(w: &gtk::Widget) -> Option<gtk::TextView> {
 	}
 	None
 }
+
+/// Insert ▸ Widget lists the documents in MyWidgets (beside the library folder) in TI's `Widgets` dialog; Add puts
+/// page 1 of the chosen one after the current page. Undo takes it off again.
+pub fn editor_widget(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{LuaEdit, NewApp};
+	let dir = nspire_desktop::ui::widgets::folder();
+	check(
+		dir.starts_with(&c.h.home) && std::env::var_os("NSPIRE_GUI_CHILD").is_some(),
+		|| format!("{} is outside the scratch home", dir.display()),
+	)?;
+	let mut widget = Document::new(NewApp::Lua {
+		source: "function on.paint(gc) gc:drawString(\"0:00:00\", 10, 20) end\n".into(),
+	});
+	widget
+		.apply(nspire_doc::Edit::Lua {
+			pane: pane(0),
+			edit: LuaEdit::SetTitle("Clock".into()),
+		})
+		.map_err(|e| e.to_string())?;
+	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+	let file = dir.join("zzclock.tns");
+	std::fs::write(&file, widget.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let pages = || t.doc.borrow().problem(0).map(|p| p.page_count()).unwrap_or(0);
+	let before = pages();
+	w.activate("insert-widget");
+	let (_, text) = c.h.dialog("Widgets", 20)?;
+	check(text.contains("zzclock"), || text.clone())?;
+	c.h.shot("widget-dialog.png")?;
+	c.h.answer("Widgets", "Add")?;
+	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+	c.wait("widget page", || pages() == before + 1)?;
+	let added = match t
+		.doc
+		.borrow()
+		.pane(PaneId {
+			problem: 0,
+			page: before,
+			pane: 0,
+		})
+		.and_then(|p| p.app())
+	{
+		Ok(App::Lua(s)) => s,
+		other => return Err(format!("{other:?}")),
+	};
+	check(
+		added.title.as_deref() == Some("Clock") && added.source.contains("0:00:00"),
+		|| format!("{added:?}"),
+	)?;
+	check(t.page().page == before, || format!("{:?}", t.page()))?;
+	w.activate("undo");
+	c.wait("undo", || pages() == before)?;
+	// Undo went back to the new, unchanged document: it closes without asking.
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}

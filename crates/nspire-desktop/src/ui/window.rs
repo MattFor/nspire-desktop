@@ -748,6 +748,7 @@ impl Window {
 				item("Lists & Spreadsheet", "win.insert-lists", None),
 				item("Data & Statistics", "win.insert-datastats", None),
 				item("Notes", "win.insert-notes", None),
+				item("Widget", "win.insert-widget", None),
 			]),
 			section(&[item("Image...", "win.insert-image", None)]),
 			py,
@@ -1094,6 +1095,10 @@ impl Window {
 			w.spawn(|_| async move { _ = super::scripteditor::insert_script(t).await });
 		});
 		self.add_doc_action("edit-script", |_, t| _ = super::scripteditor::edit_script(t));
+		self.add_doc_action("insert-widget", |w, t| {
+			let t = t.clone();
+			w.spawn(|_| super::widgets::insert_widget(t));
+		});
 		for (name, run) in [
 			(
 				"program-store",
@@ -2806,6 +2811,7 @@ impl Window {
 			("insert-python", doc && editable),
 			("insert-program", doc && editable),
 			("insert-script", doc && editable),
+			("insert-widget", doc && editable),
 			("edit-script", editable && is(nspire_doc::AppKind::Lua)),
 			("insert-shell", doc && editable),
 			("delete-page", doc && editable),

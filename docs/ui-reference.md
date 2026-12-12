@@ -2553,6 +2553,19 @@ this script is closed?` (title `Save Script`).
 the Edit items Undo to Paste work. Running scripts, Debug, the tool panels, Find, Replace, Goto Line, Zoom and
 the line-number gutter are not built yet.
 
+### 12.28 Insert ▸ Widget
+
+Observed 2026-12-12 in 6.3.0.119 with `stopwatch.tns` in MyWidgets.
+
+**Dialog [TI].** Insert ▸ Widget (after Vernier DataQuest™ in the Insert menu) opens `Widgets`: a list of the
+documents in MyWidgets by file name without `.tns` (`stopwatch`), the first one chosen, and the buttons Add and
+Cancel. Add puts page 1 of the widget document after the current page and shows it. TI gives the new page's
+application a fresh GUID and sets `sc:schk` to the document's type.
+
+**This app.** The same dialog and Add. MyWidgets sits beside the library folder set in Preferences, as in TI's
+own document folder (`MyLib` and `MyWidgets` side by side). An application GUID the document already has gets
+a fresh one; a new GUID for every insert is not done.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

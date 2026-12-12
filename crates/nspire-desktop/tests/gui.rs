@@ -4061,6 +4061,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_question", apps::editor_question),
 		("editor_dataquest", apps::editor_dataquest),
 		("editor_script", apps::editor_script),
+		("editor_widget", apps::editor_widget),
 		("qa_hostile_documents", qa::hostile_documents),
 		("qa_shell_blocks", qa::shell_blocks),
 		("qa_window_sizes", qa::window_sizes),
