@@ -2,7 +2,9 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{COLOURS, Graphs, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, Window};
+use nspire_doc::apps::{
+	COLOURS, Graphs, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window,
+};
 use nspire_doc::{App, Document, Edit, NewApp, PaneId};
 
 const PANE: PaneId = PaneId {
@@ -197,27 +199,39 @@ fn entry_line_shown_or_hidden_is_saved() {
 	assert_eq!(doc.save().expect("saves"), saved);
 }
 
-/// Trace Step as TI 6.3 wrote it: `−1` for Automatic, else the step (`0.1`).
+/// Trace Step as TI 6.3 wrote it (round 4, `d-step`, `d-dec`): Automatic `−1` and 0, a typed step and 1,
+/// Zoom – Decimal's 0.1 and 2.
 #[test]
 fn trace_step_is_saved_as_ti_writes_it() {
 	let mut doc = Document::new(NewApp::Graphs);
-	assert_eq!(graphs(&doc).trace_step, None);
-	assert!(problem_xml(&doc).contains("<gg:trst>\u{2212}1</gg:trst>"));
+	assert_eq!(graphs(&doc).trace_step, TraceStep::Automatic);
+	let saved = |doc: &Document, trst: &str, trmd: &str| {
+		let xml = problem_xml(doc);
+		assert!(
+			xml.contains(&format!("<gg:trst>{trst}</gg:trst><gg:trmd>{trmd}</gg:trmd>")),
+			"trst {trst}, trmd {trmd}"
+		);
+	};
+	saved(&doc, "\u{2212}1", "0");
 	let set = |doc: &mut Document, step| {
 		doc.apply(Edit::Graphs {
 			pane: PANE,
 			edit: GraphsEdit::SetTraceStep(step),
 		})
 	};
-	assert!(set(&mut doc, Some(0.0)).is_err(), "a step must be positive");
-	set(&mut doc, Some(0.1)).expect("set");
-	assert!(problem_xml(&doc).contains("<gg:trst>0.1</gg:trst>"));
-	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
-	assert_eq!(graphs(&back).trace_step, Some(0.1));
-	set(&mut doc, None).expect("set");
-	assert!(problem_xml(&doc).contains("<gg:trst>\u{2212}1</gg:trst>"));
+	assert!(set(&mut doc, TraceStep::Fixed(0.0)).is_err(), "a step must be positive");
+	for (step, trst, trmd) in [
+		(TraceStep::Fixed(0.25), "0.25", "1"),
+		(TraceStep::Decimal, "0.1", "2"),
+		(TraceStep::Automatic, "\u{2212}1", "0"),
+	] {
+		set(&mut doc, step).expect("set");
+		saved(&doc, trst, trmd);
+		let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+		assert_eq!(graphs(&back).trace_step, step);
+	}
 	doc.undo().expect("undone");
-	assert_eq!(graphs(&doc).trace_step, Some(0.1));
+	assert_eq!(graphs(&doc).trace_step, TraceStep::Decimal);
 }
 
 #[test]

@@ -270,24 +270,25 @@ fn trace(c: &Ctx) -> Result<(), String> {
 	shows("f1: ( 4.5 , \u{2212}0.9775 )")?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("trace ended", || v.trace_text().is_none())?;
-	// The undo builds the page's views again.
-	w.activate("undo");
-	c.wait("trace step undone", || {
-		tab(c)
-			.ok()
-			.and_then(|t| t.graphs_view())
-			.is_some_and(|v| v.trace_step().is_none())
-	})?;
-	// Zoom – Decimal sets Trace Step 0.1 with the window, one undo step (TI: z-decimal).
-	let v = tab(c)?.graphs_view().ok_or("no Graphs view")?;
-	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"zoom-decimal".to_variant()))
-		.map_err(|e| e.to_string())?;
+	// Zoom – Decimal sets Trace Step 0.1 with the window; Zoom – Standard brings 0.5 back (TI: d-dec, d-decstd).
+	let zoom = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	zoom("zoom-decimal")?;
 	c.wait("decimal", || v.trace_step() == Some(0.1) && v.window().xmax == 31.95)?;
-	w.activate("undo");
-	c.wait("decimal undone", || {
-		let v = tab(c).ok().and_then(|t| t.graphs_view());
-		v.is_some_and(|v| v.trace_step().is_none() && v.window().xmax != 31.95)
-	})?;
+	zoom("zoom-standard")?;
+	c.wait("standard", || v.trace_step() == Some(0.5) && v.window().xmax == 10.0)?;
+	// The undos build the page's views again: the zooms and the step, one step each.
+	for (i, want) in [Some(0.1), Some(0.5), None].into_iter().enumerate() {
+		w.activate("undo");
+		c.wait(&format!("undo {i}"), || {
+			tab(c)
+				.ok()
+				.and_then(|t| t.graphs_view())
+				.is_some_and(|v| v.trace_step() == want)
+		})?;
+	}
 	// A read-only document cannot hide a graph: the box is insensitive.
 	tab(c)?.apply(Edit::SetSetting {
 		name: "readOnlyMode".into(),

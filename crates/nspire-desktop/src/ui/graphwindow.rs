@@ -126,10 +126,10 @@ pub fn trace_step(view: &GraphsView, parent: &gtk::Window) {
 				view.set_trace_step(step);
 				super::dialogs::close_window(b);
 			}
-			// ponytail: TI's message for a bad step was not observed.
+			// TI's message (facts/graphs.md, Trace Step); the dialog stays for a correction.
 			None => {
 				if let Some(p) = b.root().and_downcast::<gtk::Window>() {
-					super::dialogs::show_error(&p, "Invalid input".into());
+					super::dialogs::show_error(&p, "Trace step must be positive".into());
 				}
 			}
 		}

@@ -49,8 +49,31 @@ pub struct Graphs {
 	pub measures: Vec<Measure>,
 	/// Parametric and polar graphs.
 	pub curves: Vec<ParamGraph>,
-	/// Trace Step (`gg:fig/gg:trst`); `None` is Automatic, which TI writes as −1.
-	pub trace_step: Option<f64>,
+	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
+	pub trace_step: TraceStep,
+}
+
+/// Graph Trace's step as TI saves it (facts/graphs.md, Trace Step).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum TraceStep {
+	/// From the window: `trst` −1, `trmd` 0.
+	#[default]
+	Automatic,
+	/// Typed in Trace ▸ Trace Step: the step, `trmd` 1.
+	Fixed(f64),
+	/// Set by Zoom – Decimal: 0.1, `trmd` 2.
+	Decimal,
+}
+
+impl TraceStep {
+	/// The step in x; `None` for Automatic.
+	pub fn value(self) -> Option<f64> {
+		match self {
+			TraceStep::Automatic => None,
+			TraceStep::Fixed(s) => Some(s),
+			TraceStep::Decimal => Some(0.1),
+		}
+	}
 }
 
 /// A parametric (`graphp`, `x1(t)` and `y1(t)`) or polar (`graphpol`, `r1(θ)`) graph.
@@ -166,8 +189,8 @@ pub enum GraphsEdit {
 	SetWindow(Window),
 	/// Shows or hides the entry line (`ToolGrapher/vis`).
 	SetEntryLine(bool),
-	/// Trace Step: a positive step in x, or `None` for Automatic.
-	SetTraceStep(Option<f64>),
+	/// Trace Step; a fixed step must be positive.
+	SetTraceStep(TraceStep),
 	/// Adds a point Analyze Graph found, with its coordinates below right of it.
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
@@ -338,10 +361,14 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let page = Page::new(window, surface);
 	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
 	let curves = objs.map(|o| curves_of(o, ns)).unwrap_or_default();
-	let trace_step = fig
-		.and_then(|f| ns.text(f, "trst"))
-		.and_then(|t| parse_number(&t))
-		.filter(|s| *s > 0.0);
+	let trace_step = match (
+		fig.and_then(|f| ns.text(f, "trmd")).as_deref().map(str::trim),
+		fig.and_then(|f| ns.text(f, "trst")).and_then(|t| parse_number(&t)),
+	) {
+		(Some("2"), _) => TraceStep::Decimal,
+		(_, Some(s)) if s > 0.0 => TraceStep::Fixed(s),
+		_ => TraceStep::Automatic,
+	};
 	Graphs {
 		trace_step,
 		points,
@@ -985,13 +1012,16 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsE
 			Ok(())
 		}
 		GraphsEdit::SetTraceStep(step) => {
-			if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
-				return Err(invalid("the trace step must be a positive number"));
-			}
+			let (trst, trmd) = match step {
+				TraceStep::Automatic => ("\u{2212}1".to_owned(), "0"),
+				TraceStep::Fixed(s) if s.is_finite() && s > 0.0 => (ti_number(s), "1"),
+				TraceStep::Fixed(_) => return Err(invalid("the trace step must be a positive number")),
+				TraceStep::Decimal => ("0.1".to_owned(), "2"),
+			};
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let fig = child_mut(w, ns, "fig").ok_or_else(|| structure("Graphs page without gg:fig"))?;
-			let text = step.map_or_else(|| "\u{2212}1".to_owned(), ti_number);
-			set_child_text(fig, ns, "trst", &text, &["mode"]);
+			set_child_text(fig, ns, "trst", &trst, &["mode"]);
+			set_child_text(fig, ns, "trmd", trmd, &["trst"]);
 			Ok(())
 		}
 		GraphsEdit::AddPoint(point) => {

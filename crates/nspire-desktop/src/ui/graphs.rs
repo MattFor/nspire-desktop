@@ -15,8 +15,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, COLOURS, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, Window, coordinate_text, curve_names,
-	point_text,
+	App, COLOURS, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window, coordinate_text,
+	curve_names, point_text,
 };
 use nspire_doc::{Edit, PaneId};
 use nspire_math::MathNode;
@@ -187,8 +187,10 @@ pub struct Inner {
 	kind: Cell<EntryKind>,
 	/// Parametric and polar graphs.
 	params: RefCell<Vec<ParamCurve>>,
-	/// Trace Step; `None` is Automatic.
-	trace_step: Cell<Option<f64>>,
+	/// Trace Step.
+	trace_step: Cell<TraceStep>,
+	/// The step Zoom – Decimal replaced; a later zoom brings it back, as TI does (it keeps it in memory only).
+	before_decimal: Cell<TraceStep>,
 	/// Shows or hides the function in the entry line.
 	pub check: gtk::CheckButton,
 	/// `f1(x)=`.
@@ -474,7 +476,8 @@ impl GraphsView {
 			entry2,
 			kind: Cell::new(EntryKind::Function),
 			params: RefCell::new(Vec::new()),
-			trace_step: Cell::new(None),
+			trace_step: Cell::new(TraceStep::Automatic),
+			before_decimal: Cell::new(TraceStep::Automatic),
 			check,
 			prompt,
 			entry,
@@ -914,11 +917,14 @@ impl GraphsView {
 			self.hover.get() == Some(i)
 				|| matches!(self.tool.get(), Tool::Analyze { graphs, .. } if graphs.contains(&Some(i)))
 		};
-		// Hide/Show draws hidden graphs faint.
+		// Hide/Show draws hidden graphs light grey, as TI does (round 4, d19).
 		let hide_show = self.tool.get() == Tool::HideShow;
 		let colour = |c: Option<&gdk::RGBA>, visible: bool| {
-			let c = *c.unwrap_or(&fg);
-			if visible { c } else { c.with_alpha(0.3) }
+			if visible {
+				*c.unwrap_or(&fg)
+			} else {
+				fg.with_alpha(0.35)
+			}
 		};
 		for (i, c) in self
 			.curves
@@ -1459,7 +1465,7 @@ impl GraphsView {
 			return;
 		};
 		let w = self.window.get();
-		let step = self.trace_step.get().unwrap_or_else(|| trace_step(&w));
+		let step = self.trace_step.get().value().unwrap_or_else(|| trace_step(&w));
 		self.show_entry(false, true);
 		self.trace_on(i, ((w.xmin + w.xmax) / 2.0 / step).round() * step);
 	}
@@ -1522,7 +1528,7 @@ impl GraphsView {
 			return false;
 		};
 		let w = self.window.get();
-		let step = self.trace_step.get().unwrap_or_else(|| trace_step(&w));
+		let step = self.trace_step.get().value().unwrap_or_else(|| trace_step(&w));
 		let next = |delta: isize| {
 			let list = self.traceable();
 			let at = list.iter().position(|&j| j == i).unwrap_or(0);
@@ -1697,7 +1703,7 @@ impl GraphsView {
 		match tool {
 			Tool::Zoom(factor) => {
 				self.set_tool(Tool::Pointer);
-				self.set_window(self.window.get().zoom(factor, point));
+				self.zoom(self.window.get().zoom(factor, point));
 			}
 			Tool::Box(None) => {
 				self.pointer.set(Some(at));
@@ -1706,7 +1712,7 @@ impl GraphsView {
 			Tool::Box(Some(first)) => {
 				self.set_tool(Tool::Pointer);
 				if let Some(w) = Window::boxed(vp.from_px(first.0, first.1), point) {
-					self.set_window(w);
+					self.zoom(w);
 				}
 			}
 			Tool::Analyze { kind, graphs, lower } => self.analyze_click(kind, graphs, lower, at),
@@ -1868,22 +1874,33 @@ impl GraphsView {
 		}
 	}
 
-	/// Trace Step; `None` is Automatic.
+	/// Trace Step in x; `None` is Automatic.
 	pub fn trace_step(&self) -> Option<f64> {
-		self.trace_step.get()
+		self.trace_step.get().value()
 	}
 
-	/// Set Trace Step as one undo step.
+	/// Set Trace Step (`None`: Automatic) as one undo step.
 	pub fn set_trace_step(&self, step: Option<f64>) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
+		let step = step.map_or(TraceStep::Automatic, TraceStep::Fixed);
 		let edit = Edit::Graphs {
 			pane: self.pane,
 			edit: GraphsEdit::SetTraceStep(step),
 		};
 		if tab.apply_from(edit, Some(self.pane)) {
 			self.trace_step.set(step);
+		}
+	}
+
+	/// A zoom: the window, and the step Zoom – Decimal replaced back, as one undo step.
+	// ponytail: TI was seen bringing the step back after Zoom – Standard only; the other zooms are assumed alike.
+	fn zoom(&self, w: Window) {
+		if self.trace_step.get() == TraceStep::Decimal {
+			self.set_window_and(w, &[GraphsEdit::SetTraceStep(self.before_decimal.take())]);
+		} else {
+			self.set_window(w);
 		}
 	}
 
@@ -2074,13 +2091,18 @@ impl GraphsView {
 			"zoom-box" => self.set_tool(Tool::Box(None)),
 			"zoom-in" => self.set_tool(Tool::Zoom(0.5)),
 			"zoom-out" => self.set_tool(Tool::Zoom(2.0)),
-			"zoom-standard" => self.set_window(Window::STANDARD),
-			"zoom-quadrant-1" => self.set_window(Window::QUADRANT_1),
-			"zoom-trig" => self.set_window(Window::trig(self.aspect())),
-			"zoom-fit" => self.set_window(self.fit()),
-			"zoom-square" => self.set_window(self.window.get().square(self.aspect())),
-			// TI's Zoom – Decimal sets Trace Step to 0.1 too (z-decimal: trst 0.1).
-			"zoom-decimal" => self.set_window_and(Window::DECIMAL, &[GraphsEdit::SetTraceStep(Some(0.1))]),
+			"zoom-standard" => self.zoom(Window::STANDARD),
+			"zoom-quadrant-1" => self.zoom(Window::QUADRANT_1),
+			"zoom-trig" => self.zoom(Window::trig(self.aspect())),
+			"zoom-fit" => self.zoom(self.fit()),
+			"zoom-square" => self.zoom(self.window.get().square(self.aspect())),
+			// TI's Zoom – Decimal sets Trace Step to 0.1 too (z-decimal, d-dec).
+			"zoom-decimal" => {
+				if self.trace_step.get() != TraceStep::Decimal {
+					self.before_decimal.set(self.trace_step.get());
+				}
+				self.set_window_and(Window::DECIMAL, &[GraphsEdit::SetTraceStep(TraceStep::Decimal)]);
+			}
 			"graph-trace" => self.start_trace(),
 			"analyze-zero" => self.start_analyze(Analysis::Point(Interest::Zero)),
 			"analyze-minimum" => self.start_analyze(Analysis::Point(Interest::Minimum)),
