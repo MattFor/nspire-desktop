@@ -1123,3 +1123,64 @@ fn tip_entry(w: &gtk::Widget, tip: &str) -> Option<gtk::Entry> {
 	}
 	None
 }
+
+/// A foreign document's image shown at 4 000 000 000 pixels (`baseWidth`, `baseHeight`): GTK allocated it a
+/// negative size and drew nothing. It shows at the Notes view's cap, four text areas (1272 page units).
+pub fn frame_notes_huge_image(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{Inline, NotesEdit, Paragraph};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	let png = c.docs.join("huge.png");
+	gdk::MemoryTexture::new(8, 8, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from(&[90u8; 256]), 32)
+		.save_to_png(&png)
+		.map_err(|e| e.to_string())?;
+	check(v.insert_image(nspire_desktop::ui::notes::load_image(&png)?), || {
+		"image not inserted".into()
+	})?;
+	c.wait("picture", || v.pictures().len() == 1)?;
+	v.flush();
+	let pane = t.active_pane();
+	let notes = stored_notes(&t)?;
+	// The file another program wrote.
+	let mut doc = Document::open(&t.doc.borrow().save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	let is_image = |i: &Inline| matches!(i, Inline::Image(_));
+	let index = notes
+		.paragraphs
+		.iter()
+		.position(|p| p.items.iter().any(is_image))
+		.ok_or("no image paragraph")?;
+	let mut items = notes.paragraphs[index].items.clone();
+	for i in &mut items {
+		if let Inline::Image(r) = i {
+			*r = r.with_size(4_000_000_000, 4_000_000_000);
+		}
+	}
+	let paragraph = Paragraph::new(items);
+	doc.apply(Edit::Notes {
+		pane,
+		edit: NotesEdit::SetParagraph { index, paragraph },
+	})
+	.map_err(|e| e.to_string())?;
+	let path = c.docs.join("huge-image.tns");
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let size = || {
+		t.notes_view()
+			.and_then(|v| v.pictures().pop())
+			.map(|p| (p.width(), p.height()))
+	};
+	c.wait("drawn at the cap", || size() == Some((1272, 1272)))
+		.map_err(|e| format!("{e}: {:?}", size()))?;
+	c.h.shot("notes-huge-image.png")?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
