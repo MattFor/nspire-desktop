@@ -560,3 +560,48 @@ pub fn editor_lists_quick_graph(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Data ▸ Fill over whole columns A to Z, first with a value, then with a formula: 64 999 cells each. The GUI
+/// thread's part (fill, store, commit) stays short; the formulas compute on the CAS thread.
+pub fn editor_lists_fill_page(c: &Ctx) -> Result<(), String> {
+	use nspire_desktop::model::lists::COLUMN_ROW;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	let columns = |a: i32, b: i32| Selection {
+		cursor: Pos::new(a, COLUMN_ROW),
+		anchor: Pos::new(b, COLUMN_ROW),
+	};
+	for (text, last, check_cell) in [("7\r", 25, "7"), ("=2*3\r", 25, "6")] {
+		v.select(Selection::at(Pos::new(0, 1)));
+		focus_main(c)?;
+		type_keys(c, text)?;
+		c.wait("A1", || {
+			stored(&t).is_ok_and(|s| s.columns[0].cells.first().is_some_and(|x| x.data == check_cell))
+		})?;
+		v.select(columns(0, last));
+		let start = std::time::Instant::now();
+		activate_with(c, "lists-menu", "fill")?;
+		let gui = start.elapsed();
+		let full = |s: &Spreadsheet| {
+			s.columns[..=last as usize]
+				.iter()
+				.all(|col| col.cells.len() == 2500 && col.cells.iter().all(|x| x.data == check_cell))
+		};
+		c.h.wait("filled", 300, || stored(&t).is_ok_and(|s| full(&s)))?;
+		let all = start.elapsed();
+		eprintln!(
+			"fill {text:?} over {} columns: GUI thread {gui:?}, stored {all:?}",
+			last + 1
+		);
+		check(gui < std::time::Duration::from_secs(5), || {
+			format!("GUI thread {gui:?}")
+		})?;
+	}
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
