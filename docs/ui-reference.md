@@ -2647,16 +2647,31 @@ area under the run stays shaded and an `Integral:` part shows in the details.
 **Curve Fit [TI].** Analyze ▸ Curve Fit ▸ Linear, Quadratic, Cubic, Quartic, Power (ax^b), Exponential (ab^x),
 Logarithmic, Sinusoidal, Logistic (d ≠ 0), Natural Exponential, Proportional. The box is titled `Fit: Linear`,
 then `Fit2: …` and `Fit3: …` for the next fits. Its lines: `Curve Fit on run2.Temperature` (`Curve Fit2 …`), the
-kind, `Range`, `Samples`, the form (`mx + b`, `ax² + bx + c`, `ab^x`), the coefficients with nine digits and a
-U+2212 minus, and `r` for Linear and Exponential. Exponential fits ln y (TI's figures match to the last digit).
-After OK the fit stays drawn in black and listed in the details. Analyze ▸ Remove lists each fit (`Fit1:
-Linear`, `Fit2: …`) and `Remove All`.
+kind, `Range`, `Samples`, the form, the coefficients with nine digits and a U+2212 minus, then `r` and `r²`.
+
+| Kind                | Form                       | Last lines | How TI's figures come out                                    |
+|---------------------|----------------------------|------------|--------------------------------------------------------------|
+| Linear              | `mx + b`                   | `r`, `r²`  | least squares                                                |
+| Quadratic           | `ax² + bx + c`             | `r²`       | least squares; `r²` is 1 − SSE/SST                           |
+| Cubic               | `ax³ + bx² + cx + d`       | `r²`       | the same                                                     |
+| Quartic             | `ax⁴ + bx³ + cx² + dx + e` | `r²`       | the same                                                     |
+| Power (ax^b)        | `ax^b`                     | `r`, `r²`  | a line through (ln x, ln y)                                  |
+| Exponential (ab^x)  | `ab^x`                     | `r`, `r²`  | a line through (x, ln y)                                     |
+| Logarithmic         | `a + b*ln(x)`              | `r`, `r²`  | a line through (ln x, y)                                     |
+| Natural Exponential | `a * e ^ (−c * x)`         | `r`, `r²`  | as Exponential, c = −ln b                                    |
+| Proportional        | `a * x`                    | `RMSE`     | not least squares through 0: TI's a differs in the 9th digit |
+
+All figures in rows 1 to 8 match TI's on Getting Started's run2 to the last digit. `RMSE: 1478.41190` is √SSE,
+with five decimals. After OK the fit stays drawn in black and listed in the details. Analyze ▸ Remove lists each
+fit (`Fit1: Linear`, `Fit2: …`) and `Remove All`.
 
 **This app.** The three views, View ▸ Meter, Graph and Table (stored in the page as TI does), Analyze ▸
-Statistics, Integral, Curve Fit ▸ Linear, Quadratic and Exponential (ab^x), and Remove ▸ Remove All work on
-recorded runs. Remove has only Remove All, and it also takes the Integral away. The details list each fit's
-form and coefficients, which TI's details were not seen to show. Items that record data stay grey without a
-sensor. Strike Data, Restore Data, manual entry, the other fits and the graph tools are not built yet.
+Statistics, Integral, Curve Fit (the first eight kinds of the table), and Remove ▸ Remove All work on recorded
+runs. Remove has only Remove All, and it also takes the Integral away. The details list each fit's form and
+coefficients, which TI's details were not seen to show. A fit on logarithms refuses data with x or y not above
+
+0. Items that record data stay grey without a sensor. Strike Data, Restore Data, manual entry, Sinusoidal,
+Logistic, Proportional and the graph tools are not built yet.
 
 ### 12.27 Script Editor
 

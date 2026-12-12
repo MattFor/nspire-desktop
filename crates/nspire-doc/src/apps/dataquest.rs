@@ -214,7 +214,8 @@ pub(crate) fn vernier(w: &Element, ns: &Ns) -> Vernier {
 }
 
 /// `0-1;"1.000000000",0-1;"2.000000000"`: one cell per comma, the value quoted after `;`.
-// ponytail: the part before `;` is always `0-1` in the files seen; its meaning (struck data?) is not decoded.
+// ponytail: `1-1` before `;` marks a struck cell **[TI]**; read as a plain value, so struck rows still count in graphs
+// and analysis. Saving keeps the prefix, as the cells are never written back.
 fn cells(text: &str) -> Vec<Option<f64>> {
 	text.split(',')
 		.filter(|c| !c.is_empty())

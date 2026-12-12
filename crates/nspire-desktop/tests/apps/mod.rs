@@ -387,9 +387,14 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	let (_, text) = c.h.dialog("Fit2: Exponential (ab^x)", 20)?;
 	check(text.contains("Curve Fit2 on run1.Temperature"), || text.clone())?;
 	c.h.answer("Fit2: Exponential (ab^x)", "OK")?;
+	// Power has no value at x = 0, where the graph starts: the curve starts at the first finite point.
+	w.activate_with("dataquest-menu", "fit-power");
+	let (_, text) = c.h.dialog("Fit3: Power (ax^b)", 20)?;
+	check(text.contains("ax^b") && text.contains("r²: "), || text.clone())?;
+	c.h.answer("Fit3: Power (ax^b)", "OK")?;
 	let listed = |t: &str| super::common::texts(v.root.upcast_ref()).iter().any(|s| s == t);
 	c.wait("fits beside the graph", || {
-		listed("Fit: Linear") && listed("Fit2: Exponential (ab^x)")
+		listed("Fit: Linear") && listed("Fit2: Exponential (ab^x)") && listed("Fit3: Power (ax^b)")
 	})?;
 	c.h.shot("dataquest-fits.png")?;
 	w.activate_with("dataquest-menu", "remove-all");

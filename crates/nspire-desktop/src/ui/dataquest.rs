@@ -106,14 +106,14 @@ pub const MENU: &[Item] = &[
 				&[
 					Insert("Linear", "fit-linear"),
 					Insert("Quadratic", "fit-quadratic"),
-					Off("Cubic"),
-					Off("Quartic"),
-					Off("Power (ax^b)"),
+					Insert("Cubic", "fit-cubic"),
+					Insert("Quartic", "fit-quartic"),
+					Insert("Power (ax^b)", "fit-power"),
 					Insert("Exponential (ab^x)", "fit-exponential"),
-					Off("Logarithmic"),
+					Insert("Logarithmic", "fit-logarithmic"),
 					Off("Sinusoidal"),
 					Off("Logistic (d ≠ 0)"),
-					Off("Natural Exponential"),
+					Insert("Natural Exponential", "fit-natural"),
 					Off("Proportional"),
 				],
 			),
@@ -247,8 +247,35 @@ pub enum FitKind {
 	Linear,
 	/// `ax² + bx + c`.
 	Quadratic,
+	/// `ax³ + bx² + cx + d`.
+	Cubic,
+	/// `ax⁴ + bx³ + cx² + dx + e`.
+	Quartic,
+	/// `ax^b`, fitted to ln y against ln x.
+	Power,
 	/// `ab^x`, fitted to ln y.
 	Exponential,
+	/// `a + b*ln(x)`.
+	Logarithmic,
+	/// `a * e ^ (−c * x)`, fitted to ln y.
+	NaturalExponential,
+}
+
+impl FitKind {
+	/// The kind for a menu command (`fit-linear` …).
+	pub fn from_command(command: &str) -> Option<FitKind> {
+		Some(match command.strip_prefix("fit-")? {
+			"linear" => FitKind::Linear,
+			"quadratic" => FitKind::Quadratic,
+			"cubic" => FitKind::Cubic,
+			"quartic" => FitKind::Quartic,
+			"power" => FitKind::Power,
+			"exponential" => FitKind::Exponential,
+			"logarithmic" => FitKind::Logarithmic,
+			"natural" => FitKind::NaturalExponential,
+			_ => return None,
+		})
+	}
 }
 
 /// A fitted curve: its kind and coefficients (`m, b`; `a, b, c`; `a, b`).
@@ -264,9 +291,13 @@ impl Fit {
 	/// The fitted value at `x`.
 	pub fn at(&self, x: f64) -> f64 {
 		match (self.kind, &self.coef[..]) {
-			(FitKind::Linear, [m, b]) => m * x + b,
-			(FitKind::Quadratic, [a, b, c]) => (a * x + b) * x + c,
+			(FitKind::Linear | FitKind::Quadratic | FitKind::Cubic | FitKind::Quartic, c) => {
+				c.iter().fold(0.0, |acc, k| acc * x + k)
+			}
+			(FitKind::Power, [a, b]) => a * x.powf(*b),
 			(FitKind::Exponential, [a, b]) => a * b.powf(x),
+			(FitKind::Logarithmic, [a, b]) => a + b * x.ln(),
+			(FitKind::NaturalExponential, [a, c]) => a * (-c * x).exp(),
 			_ => f64::NAN,
 		}
 	}
@@ -276,7 +307,12 @@ impl Fit {
 		match self.kind {
 			FitKind::Linear => "Linear",
 			FitKind::Quadratic => "Quadratic",
+			FitKind::Cubic => "Cubic",
+			FitKind::Quartic => "Quartic",
+			FitKind::Power => "Power (ax^b)",
 			FitKind::Exponential => "Exponential (ab^x)",
+			FitKind::Logarithmic => "Logarithmic",
+			FitKind::NaturalExponential => "Natural Exponential",
 		}
 	}
 }
@@ -304,28 +340,76 @@ fn line(p: &[(f64, f64)]) -> Option<(f64, f64)> {
 	(sxx > 0.0).then(|| (sxy / sxx, my - sxy / sxx * mx))
 }
 
-/// Least squares `ax² + bx + c` through the normal equations (Cramer's rule).
-fn parabola(p: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
-	let s = |k: i32| p.iter().map(|q| q.0.powi(k)).sum::<f64>();
-	let t = |k: i32| p.iter().map(|q| q.0.powi(k) * q.1).sum::<f64>();
-	let m = [[s(4), s(3), s(2)], [s(3), s(2), s(1)], [s(2), s(1), p.len() as f64]];
-	let r = [t(2), t(1), t(0)];
-	let det = |m: [[f64; 3]; 3]| {
-		m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-			+ m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-	};
-	let d = det(m);
-	if d.abs() < f64::MIN_POSITIVE {
+/// Least squares polynomial of `degree`, highest power first. x is centred and scaled first so that the normal
+/// equations stay well conditioned; TI's Quadratic, Cubic and Quartic figures come out to the last digit.
+fn poly(p: &[(f64, f64)], degree: usize) -> Option<Vec<f64>> {
+	let k = degree + 1;
+	if p.len() < k {
 		return None;
 	}
-	let col = |i: usize| {
-		let mut c = m;
-		for (row, v) in c.iter_mut().zip(r) {
-			row[i] = v;
+	let c = p.iter().map(|q| q.0).sum::<f64>() / p.len() as f64;
+	let s = p.iter().map(|q| (q.0 - c).abs()).fold(0.0, f64::max);
+	if s <= 0.0 {
+		return None;
+	}
+	// The augmented normal equations in u = (x − c) / s.
+	let mut a = vec![vec![0.0; k + 1]; k];
+	for &(x, y) in p {
+		let u = (x - c) / s;
+		let pw: Vec<f64> = (0..2 * k).map(|i| u.powi(i as i32)).collect();
+		for (i, row) in a.iter_mut().enumerate() {
+			for (j, v) in row[..k].iter_mut().enumerate() {
+				*v += pw[i + j];
+			}
+			row[k] += pw[i] * y;
 		}
-		det(c) / d
+	}
+	for col in 0..k {
+		let piv = (col..k).max_by(|&r, &t| a[r][col].abs().total_cmp(&a[t][col].abs()))?;
+		a.swap(col, piv);
+		if a[col][col].abs() < 1e-300 {
+			return None;
+		}
+		let top = a[col].clone();
+		for row in &mut a[col + 1..] {
+			let f = row[col] / top[col];
+			for (v, t) in row[col..].iter_mut().zip(&top[col..]) {
+				*v -= f * t;
+			}
+		}
+	}
+	let mut q = vec![0.0; k];
+	for i in (0..k).rev() {
+		let known: f64 = (i + 1..k).map(|j| a[i][j] * q[j]).sum();
+		q[i] = (a[i][k] - known) / a[i][i];
+	}
+	// Back to powers of x: Σ q_i ((x − c) / s)^i, expanded with binomial coefficients.
+	let mut out = vec![0.0; k];
+	for (i, qi) in q.iter().enumerate() {
+		let mut binom = 1.0;
+		for (j, o) in out.iter_mut().enumerate().take(i + 1) {
+			if j > 0 {
+				binom = binom * (i - j + 1) as f64 / j as f64;
+			}
+			*o += qi * binom * (-c).powi((i - j) as i32) / s.powi(i as i32);
+		}
+	}
+	out.reverse();
+	Some(out)
+}
+
+/// The points with ln taken of x and or y; `None` when one of those is not positive.
+fn logs(p: &[(f64, f64)], ln_x: bool, ln_y: bool) -> Option<Vec<(f64, f64)>> {
+	let ln = |v: f64, on: bool| {
+		if !on {
+			Some(v)
+		} else if v > 0.0 {
+			Some(v.ln())
+		} else {
+			None
+		}
 	};
-	Some((col(0), col(1), col(2)))
+	p.iter().map(|&(x, y)| Some((ln(x, ln_x)?, ln(y, ln_y)?))).collect()
 }
 
 /// Analyze ▸ Curve Fit on `y` against `x` over `range` **[TI]**: the fit and the lines of TI's box. `number` is the
@@ -356,31 +440,47 @@ pub fn curve_fit(
 	let fit = match kind {
 		FitKind::Linear => {
 			let (m, b) = line(&pts)?;
+			let r = pearson(&pts);
 			lines.extend(["mx + b".into(), format!("m: {}", nine(m)), format!("b: {}", nine(b))]);
-			lines.push(format!("r: {}", nine(pearson(&pts))));
+			lines.extend([format!("r: {}", nine(r)), format!("r²: {}", nine(r * r))]);
 			Fit { kind, coef: vec![m, b] }
 		}
-		FitKind::Quadratic => {
-			let (a, b, c) = parabola(&pts)?;
-			lines.extend([
-				"ax² + bx + c".into(),
-				format!("a: {}", nine(a)),
-				format!("b: {}", nine(b)),
-				format!("c: {}", nine(c)),
-			]);
-			Fit {
-				kind,
-				coef: vec![a, b, c],
-			}
+		FitKind::Quadratic | FitKind::Cubic | FitKind::Quartic => {
+			let (degree, form) = match kind {
+				FitKind::Quadratic => (2, "ax² + bx + c"),
+				FitKind::Cubic => (3, "ax³ + bx² + cx + d"),
+				_ => (4, "ax⁴ + bx³ + cx² + dx + e"),
+			};
+			let coef = poly(&pts, degree)?;
+			lines.push(form.into());
+			lines.extend(coef.iter().zip('a'..).map(|(v, l)| format!("{l}: {}", nine(*v))));
+			let fit = Fit { kind, coef };
+			// r² is 1 − SSE/SST here, as TI gives it.
+			let my = pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64;
+			let sse: f64 = pts.iter().map(|&(x, y)| (y - fit.at(x)).powi(2)).sum();
+			let sst: f64 = pts.iter().map(|&(_, y)| (y - my).powi(2)).sum();
+			lines.push(format!("r²: {}", nine(1.0 - sse / sst)));
+			fit
 		}
-		FitKind::Exponential => {
-			let logs: Option<Vec<(f64, f64)>> = pts.iter().map(|&(x, y)| (y > 0.0).then(|| (x, y.ln()))).collect();
-			let logs = logs?;
-			let (slope, icpt) = line(&logs)?;
-			let (a, b) = (icpt.exp(), slope.exp());
-			lines.extend(["ab^x".into(), format!("a: {}", nine(a)), format!("b: {}", nine(b))]);
-			lines.push(format!("r: {}", nine(pearson(&logs))));
-			Fit { kind, coef: vec![a, b] }
+		FitKind::Power | FitKind::Exponential | FitKind::Logarithmic | FitKind::NaturalExponential => {
+			let (ln_x, ln_y) = match kind {
+				FitKind::Power => (true, true),
+				FitKind::Logarithmic => (true, false),
+				_ => (false, true),
+			};
+			let t = logs(&pts, ln_x, ln_y)?;
+			let (slope, icpt) = line(&t)?;
+			let (form, names, coef) = match kind {
+				FitKind::Power => ("ax^b", ["a", "b"], vec![icpt.exp(), slope]),
+				FitKind::Logarithmic => ("a + b*ln(x)", ["a", "b"], vec![icpt, slope]),
+				FitKind::Exponential => ("ab^x", ["a", "b"], vec![icpt.exp(), slope.exp()]),
+				_ => ("a * e ^ (\u{2212}c * x)", ["a", "c"], vec![icpt.exp(), -slope]),
+			};
+			lines.push(form.into());
+			lines.extend(names.iter().zip(&coef).map(|(l, v)| format!("{l}: {}", nine(*v))));
+			let r = pearson(&t);
+			lines.extend([format!("r: {}", nine(r)), format!("r²: {}", nine(r * r))]);
+			Fit { kind, coef }
 		}
 	};
 	lines[1] = fit.name().into();
@@ -834,11 +934,9 @@ impl DataQuestView {
 					dialogs::ask(&parent, "Stats", &text, &["OK"], 0).await;
 				});
 			}
-			"fit-linear" | "fit-quadratic" | "fit-exponential" => {
-				let kind = match command {
-					"fit-linear" => FitKind::Linear,
-					"fit-quadratic" => FitKind::Quadratic,
-					_ => FitKind::Exponential,
+			_ if command.starts_with("fit-") => {
+				let Some(kind) = FitKind::from_command(command) else {
+					return;
 				};
 				if self.view() != GRAPH {
 					self.set_view(GRAPH);
@@ -855,7 +953,8 @@ impl DataQuestView {
 				let weak = Rc::downgrade(&self.0);
 				glib::spawn_future_local(async move {
 					let Some((fit, lines)) = fitted else {
-						dialogs::ask(&parent, "Curve Fit", "No data in the graph's range.", &["OK"], 0).await;
+						let text = "This fit cannot be found for the data in the graph's range.";
+						dialogs::ask(&parent, "Curve Fit", text, &["OK"], 0).await;
 						return;
 					};
 					dialogs::ask(&parent, &fit_title(number, &fit), &lines.join("\n"), &["OK"], 0).await;
@@ -1034,19 +1133,56 @@ mod tests {
 		assert_eq!(lines[..2], ["Curve Fit2 on run1.Temperature", "Linear"]);
 		assert_eq!(
 			lines[4..],
-			["mx + b", "m: 2.000000000", "b: \u{2212}1.000000000", "r: 1.000000000"]
+			[
+				"mx + b",
+				"m: 2.000000000",
+				"b: \u{2212}1.000000000",
+				"r: 1.000000000",
+				"r²: 1.000000000"
+			]
 		);
 		assert_eq!(f.at(10.0), 19.0);
 		let (f, lines) = fit(FitKind::Quadratic, |x| x * x - 3.0 * x + 2.0);
 		assert_eq!(
 			lines[5..],
-			["a: 1.000000000", "b: \u{2212}3.000000000", "c: 2.000000000"]
+			[
+				"a: 1.000000000",
+				"b: \u{2212}3.000000000",
+				"c: 2.000000000",
+				"r²: 1.000000000"
+			]
 		);
 		assert!((f.at(5.0) - 12.0).abs() < 1e-9);
 		let (f, lines) = fit(FitKind::Exponential, |x| 3.0 * 2f64.powf(x));
-		assert_eq!(lines[5..], ["a: 3.000000000", "b: 2.000000000", "r: 1.000000000"]);
+		assert_eq!(
+			lines[5..],
+			["a: 3.000000000", "b: 2.000000000", "r: 1.000000000", "r²: 1.000000000"]
+		);
 		assert!((f.at(5.0) - 96.0).abs() < 1e-9);
 		assert_eq!(fit_title(1, &f), "Fit: Exponential (ab^x)");
+		let (f, lines) = fit(FitKind::Quartic, |x| x.powi(4) - 2.0 * x.powi(3) + 0.5 * x - 7.0);
+		assert_eq!(lines[4], "ax⁴ + bx³ + cx² + dx + e");
+		assert!((f.at(6.0) - (1296.0 - 432.0 + 3.0 - 7.0)).abs() < 1e-6, "{}", f.at(6.0));
+		// The fits on logarithms need x or y above 0: x from 1.
+		let xs = col("Time", &[1.0, 2.0, 3.0, 4.0, 5.0]);
+		let fit = |k, f: fn(f64) -> f64| {
+			let v: Vec<f64> = xs.values.iter().map(|v| f(v.unwrap_or(0.0))).collect();
+			curve_fit(k, 1, "run1", &xs, &col("Temperature", &v), (0.0, 5.0)).unwrap()
+		};
+		let (f, lines) = fit(FitKind::Power, |x| 2.0 * x.powf(-0.5));
+		assert_eq!(lines[4..7], ["ax^b", "a: 2.000000000", "b: \u{2212}0.500000000"]);
+		assert!((f.at(16.0) - 0.5).abs() < 1e-9);
+		let (f, lines) = fit(FitKind::Logarithmic, |x| 4.0 - 3.0 * x.ln());
+		assert_eq!(lines[4..7], ["a + b*ln(x)", "a: 4.000000000", "b: \u{2212}3.000000000"]);
+		assert!((f.at(1.0) - 4.0).abs() < 1e-9);
+		let (f, lines) = fit(FitKind::NaturalExponential, |x| 5.0 * (-0.25 * x).exp());
+		assert_eq!(
+			lines[4..7],
+			["a * e ^ (\u{2212}c * x)", "a: 5.000000000", "c: 0.250000000"]
+		);
+		assert!((f.at(4.0) - 5.0 / std::f64::consts::E).abs() < 1e-9);
+		assert_eq!(lines[7..], ["r: \u{2212}1.000000000", "r²: 1.000000000"]);
+		assert!(curve_fit(FitKind::Power, 1, "run1", &col("Time", &[0.0, 1.0]), &xs, (0.0, 5.0)).is_none());
 		// Trapezoids over x 1..4: (2+4)/2 + (4+4)/2 + (4+4)/2 = 11. TI gives 52171.265644940 on Getting Started's
 		// run2, and so does this.
 		assert_eq!(
