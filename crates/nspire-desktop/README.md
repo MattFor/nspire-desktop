@@ -61,7 +61,8 @@ follows the system theme (Adwaita, Greybird, Breeze, ...) and icon theme.
 
 The app matches about 70 % of TI's software. Each application's share of TI's menu and page items that work the
 same is weighted by how much a student uses it (Calculator 13, Graphs 18, Lists & Spreadsheet 9, the rest less).
-A partial item counts half. CAS answers are scored against the rows of TI's Reference Guide.
+A partial item counts half. CAS answers are scored against the rows of TI's Reference Guide. On 573 answers
+recorded in TI's own software, 92.0 % are identical and 94.6 % identical or the right value.
 
 | Application                   | TI's items | Done | Partial |
 |-------------------------------|------------|------|---------|
@@ -80,7 +81,7 @@ A partial item counts half. CAS answers are scored against the rows of TI's Refe
 | DataQuest                     | 71         | 14   | 0       |
 | Question                      | 19         | 7    | 0       |
 | Widgets and Lua scripts       | 54         | 13   | 0       |
-| CAS answers (Reference Guide) | 1138       | 1011 | 79      |
+| CAS answers (Reference Guide) | 1138       | 1014 | 79      |
 
 The Program Editor count includes TI's 278 TI-Innovator Hub items, which the app leaves out. The table below
 compares each part in detail.

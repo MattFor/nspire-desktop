@@ -69,17 +69,19 @@ software):
   every statistics command with `stat.results`, `getVarInfo()`, ordering probes, mode-free algebra. Each oracle
   session is one problem, as TI ran it.
 
-| Run (reference guide)                              | identical  | right value, other form | wrong     | error     | unmapped  |
-|----------------------------------------------------|------------|-------------------------|-----------|-----------|-----------|
-| Study prototype (translator → Giac TI mode, run C) | 36.4 %     | 15.7 %                  | 25.9 %    | 8.0 %     | 14.0 %    |
-| This crate, first working pipeline                 | 46.0 %     | 1.2 %¹                  | 35.5 %    | 8.7 %     | 8.5 %     |
-| This crate, round 1                                | 74.3 %     | 9.8 %                   | 10.4 %    | 2.7 %     | 2.8 %     |
-| **This crate, now** (Giac 2.0.0-21)                | **87.0 %** | **8.3 %**               | **3.3 %** | **0.7 %** | **0.7 %** |
+| Run (reference guide)                              | identical | right value, other form | wrong  | error | unmapped |
+|----------------------------------------------------|-----------|-------------------------|--------|-------|----------|
+| Study prototype (translator → Giac TI mode, run C) | 36.4 %    | 15.7 %                  | 25.9 % | 8.0 % | 14.0 %   |
+| This crate, first working pipeline                 | 46.0 %    | 1.2 %¹                  | 35.5 % | 8.7 % | 8.5 %    |
+| This crate, round 1                                | 74.3 %    | 9.8 %                   | 10.4 % | 2.7 % | 2.8 %    |
+| This crate, 2026-12-05 (Giac 2.0.0-21)             | 87.0 %    | 8.3 %                   | 3.3 %  | 0.7 % | 0.7 %    |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-**Identical or right value: 95.3 %** of the reference guide (2026-12-05). The TI oracle set (476 rows since
-2026-12-05): **96.2 % identical, 98.9 % identical or right value**. Its 113 rows of 2026-12-05 cover commands with
+On 2026-12-12 the reference guide is **89.1 % identical (1014 of 1138), 96.0 % identical or right value**. The TI
+oracle set (573 rows since 2026-12-12) is **92.0 % identical, 94.6 % identical or right value**. Its newest rows
+come from three sessions with forms the layer does not have yet; the 476 rows before them were 97.7 % identical.
+Its 113 rows of 2026-12-05 cover commands with
 no guide example (`eigVl`, `eigVc`, `interpolate`, `rk23`, `getPlatform`, `warnCodes`, `▶sin`, `▶cos`) and
 `domain`, `series` and the inverse hyperbolic functions. Its 98 rows of 2026-11-28 cover the statistics commands
 without a guide example, `corrMat`, unit arithmetic (`5_m+30_cm`), and relations TI leaves unevaluated (`x≠2`,
@@ -133,8 +135,8 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
 - Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
-- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (86.5 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (96.0 %). Raise them as the layer improves, and look at the report first after a
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (88.0 %) or
+  `MIN_ORACLE_IDENTICAL_PERCENT` (91.0 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests
