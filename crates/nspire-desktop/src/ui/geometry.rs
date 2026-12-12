@@ -70,6 +70,8 @@ pub enum Tool {
 	Slope,
 	/// Measurement ▸ Angle.
 	Angle,
+	/// Measurement ▸ Directed Angle.
+	DirAngle,
 	/// Points & Lines ▸ Point On: the object, then the place.
 	PointOn,
 	/// Points & Lines ▸ Tangent: the circle, then the place.
@@ -121,6 +123,7 @@ impl Tool {
 			Tool::Area => Measure::Area,
 			Tool::Slope => Measure::Slope,
 			Tool::Angle => Measure::Angle,
+			Tool::DirAngle => Measure::DirAngle,
 			_ => return None,
 		})
 	}
@@ -383,6 +386,15 @@ impl GeometryView {
 				let alpha = if o.shown { 1.0 } else { 0.35 };
 				cr.set_line_width(hh * if selected { 2.0 } else { 1.0 });
 				set(&colour, alpha);
+				// An arrow head at pixel (x, y) pointing along screen angle `ang`.
+				let arrow = |x: f64, y: f64, ang: f64| {
+					let len = 6.0 * hh;
+					cr.move_to(x, y);
+					cr.line_to(x - len * (ang - 0.4).cos(), y - len * (ang - 0.4).sin());
+					cr.line_to(x - len * (ang + 0.4).cos(), y - len * (ang + 0.4).sin());
+					cr.close_path();
+					let _ = cr.fill();
+				};
 				match s {
 					Shape::Point(p) => {
 						let (x, y) = self.px_of(*p);
@@ -406,14 +418,6 @@ impl GeometryView {
 						cr.move_to(x0, y0);
 						cr.line_to(x1, y1);
 						let _ = cr.stroke();
-						let arrow = |x: f64, y: f64, ang: f64| {
-							let len = 6.0 * hh;
-							cr.move_to(x, y);
-							cr.line_to(x - len * (ang - 0.4).cos(), y - len * (ang - 0.4).sin());
-							cr.line_to(x - len * (ang + 0.4).cos(), y - len * (ang + 0.4).sin());
-							cr.close_path();
-							let _ = cr.fill();
-						};
 						let ang = (y1 - y0).atan2(x1 - x0);
 						if matches!(s, Shape::Vector(..)) || tangent {
 							arrow(x1, y1, ang);
@@ -443,6 +447,12 @@ impl GeometryView {
 							cr.arc(x, y, radius * k, -start, -(start + sweep));
 						}
 						let _ = cr.stroke();
+						// A directed angle's mark ends in an arrow, as in TI.
+						if o.constructor == "dirangle_ca" {
+							let end = start + sweep;
+							let (ex, ey) = (x + radius * k * end.cos(), y - radius * k * end.sin());
+							arrow(ex, ey, (-end.cos()).atan2(-end.sin()));
+						}
 					}
 					Shape::Polygon(v) => {
 						for (k, p) in v.iter().enumerate() {
@@ -1153,6 +1163,7 @@ impl GeometryView {
 			"area" => Tool::Area,
 			"slope" => Tool::Slope,
 			"angle" => Tool::Angle,
+			"directed-angle" => Tool::DirAngle,
 			"point-on" => Tool::PointOn,
 			"tangent" => Tool::Tangent,
 			"circle-arc" => Tool::Arc,

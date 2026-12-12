@@ -84,7 +84,7 @@ pub const MENU: &[Item] = &[
 			Insert("Area", "area"),
 			Insert("Slope", "slope"),
 			Insert("Angle", "angle"),
-			Off("Directed Angle"),
+			Insert("Directed Angle", "directed-angle"),
 		],
 	),
 	Sub(

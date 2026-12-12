@@ -119,6 +119,8 @@ pub enum Def {
 	Midpoint(Id),
 	/// The mark of the angle at the second point: [`angle_mark`].
 	AngleMark(Id, Id, Id),
+	/// The mark of the directed angle at the second point: [`dir_angle_mark`].
+	DirAngleMark(Id, Id, Id),
 	/// A circle by its centre and a segment's length (TI's Compass).
 	CircleSeg {
 		/// Centre point.
@@ -280,7 +282,8 @@ impl Def {
 			| Def::Triangle(a, b, c)
 			| Def::Rectangle(a, b, c)
 			| Def::AngleBisector(a, b, c)
-			| Def::AngleMark(a, b, c) => {
+			| Def::AngleMark(a, b, c)
+			| Def::DirAngleMark(a, b, c) => {
 				vec![(*a, P), (*b, P), (*c, P)]
 			}
 			Def::Perpendicular { to, through } | Def::Parallel { to, through } => vec![(*to, Straight), (*through, P)],
@@ -651,6 +654,7 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			Shape::Point((a + b) * 0.5)
 		}
 		Def::AngleMark(a, v, c) => angle_mark(p(*a)?, p(*v)?, p(*c)?)?,
+		Def::DirAngleMark(a, v, c) => dir_angle_mark(p(*a)?, p(*v)?, p(*c)?)?,
 		Def::AngleBisector(a, v, c) => {
 			let (a, v, c) = (p(*a)?, p(*v)?, p(*c)?);
 			let (u, w) = ((a - v).unit()?, (c - v).unit()?);
@@ -672,6 +676,18 @@ pub fn angle_mark(a: Pt, v: Pt, c: Pt) -> Option<Shape> {
 		radius: ANGLE_MARK,
 		start: u.angle(),
 		sweep: u.cross(w).atan2(u.dot(w)),
+	})
+}
+
+/// The mark of the directed angle at `v` from `a` to `c`: the arc of radius [`ANGLE_MARK`] from the side of `a`
+/// counter-clockwise (y up) to the side of `c`, 0 to 2π.
+pub fn dir_angle_mark(a: Pt, v: Pt, c: Pt) -> Option<Shape> {
+	let (u, w) = ((a - v).unit()?, (c - v).unit()?);
+	Some(Shape::Arc {
+		centre: v,
+		radius: ANGLE_MARK,
+		start: u.angle(),
+		sweep: u.cross(w).atan2(u.dot(w)).rem_euclid(TAU),
 	})
 }
 

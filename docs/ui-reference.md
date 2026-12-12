@@ -2510,7 +2510,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 - Length, Area and Slope take an object; the next click places the result. Length takes a segment, a circle (its
   circumference), a triangle or polygon (its perimeter), or two points. Area takes a circle, triangle or polygon.
   Angle takes three points, the vertex second, and puts its text by the angle's mark (an arc of 0.9 units inside
-  the angle).
+  the angle). Directed Angle takes the same clicks and turns counter-clockwise from the first arm to the second,
+  0° to 360°; its mark is green and ends in an arrow.
 - A result shows `Display Digits` (Float 4: four significant digits) and the unit: `8.776 cm`, `21.51 cm²`,
   `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move.
 - Point On takes the object, then the place on it: one click makes nothing. Tangent takes a circle, then the

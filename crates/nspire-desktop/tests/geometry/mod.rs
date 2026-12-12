@@ -204,6 +204,7 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		("length", &[(46.0, 47.0), (50.0, 44.0)]),
 		("length", &[(44.0, 42.0), (44.0, 40.5)]),
 		("length", &[(40.0, 50.0), (44.0, 44.0), (36.0, 53.0)]),
+		("directed-angle", &[(48.0, 50.0), (40.0, 50.0), (44.0, 44.0)]),
 	];
 	for (tool, clicks) in steps {
 		w.activate_with("geometry-menu", tool);
@@ -221,6 +222,7 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		"22.42 cm",
 		"12.57 cm",
 		"7.211 cm",
+		"303.7\u{b0}",
 	];
 	check(want.iter().all(|m| shown().iter().any(|s| s == m)), || {
 		format!("{:?}", shown())
@@ -241,6 +243,7 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 		"perim_pol",
 		"perim_c",
 		"length_pp",
+		"dirangle_ppp",
 	];
 	check(numbers == ctors, || format!("{numbers:?}"))?;
 	// Actions ▸ Text: a click, the text, Return.
@@ -254,7 +257,14 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 	// B dragged: the length and the angle change, live and in the document.
 	w.activate_with("geometry-menu", "pointer");
 	v.drag_page((48.0, 50.0), (48.0, 54.0));
-	let moved = ["8.944 cm", "82.87\u{b0}", "32 cm\u{b2}", "26.93 cm", "7.211 cm"];
+	let moved = [
+		"8.944 cm",
+		"82.87\u{b0}",
+		"32 cm\u{b2}",
+		"26.93 cm",
+		"7.211 cm",
+		"277.1\u{b0}",
+	];
 	check(moved.iter().all(|m| shown().iter().any(|s| s == m)), || {
 		format!("{:?}", shown())
 	})?;

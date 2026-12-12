@@ -246,6 +246,19 @@ fn big_polygons_and_image_chains_come_quickly() {
 	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }
 
+/// A directed angle's mark turns counter-clockwise from the first arm: TI's 281.31° and 78.69° of run 5.
+#[test]
+fn directed_angle_marks_turn_counter_clockwise() {
+	let (a, v, c) = (Pt::new(46.44, 56.5), Pt::new(36.78, 56.5), Pt::new(38.39, 48.45));
+	let sweep = |a, c| match crate::dir_angle_mark(a, v, c) {
+		Some(Shape::Arc { sweep, .. }) => sweep.to_degrees(),
+		s => panic!("{s:?}"),
+	};
+	assert!((sweep(a, c) - 281.3099).abs() < 1e-3, "{}", sweep(a, c));
+	assert!((sweep(c, a) - 78.6901).abs() < 1e-3, "{}", sweep(c, a));
+	assert!(crate::dir_angle_mark(v, v, c).is_none());
+}
+
 /// An angle's mark lies inside the angle whichever arm is given first, and starts on the first arm.
 #[test]
 fn angle_marks_lie_inside_their_angle() {

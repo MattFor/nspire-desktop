@@ -4,9 +4,10 @@
 //! (`point_`, `pton_l`, `seg_pp`, `circle_p` with its radius `r`), parents, parameters and attributes, and the page's scale.
 //!
 //! A measurement is a `number` (`length_s`, `length_pp`, `perim_c`, `perim_pol`, `area_c`, `area_pol`, `slope_l`,
-//! `angle_ppp`; `num` the value, `apre` 4 digits) and a `text` on it (`text_`: `t` the place on the measured object,
-//! on a polygon the side's index plus the fraction along it, or on the angle's mark; `dx dy` from there to the
-//! text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` on the number. TI 6.3 forms.
+//! `angle_ppp`, `dirangle_ppp`; `num` the value, `apre` 4 digits) and a `text` on it (`text_`: `t` the place on
+//! the measured object, on a polygon the side's index plus the fraction along it, or on the angle's mark; `dx dy`
+//! from there to the text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` (`dirangle_ca`
+//! for a directed angle) on the number. TI 6.3 forms.
 //!
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
 //! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides, `r` a star's step), `compass_ps`
@@ -240,15 +241,14 @@ impl Geometry {
 				}),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
 				// An angle's mark hangs on its number; the figure builds it on the number's three points.
-				"arcofa" => o
-					.parents
-					.first()
-					.and_then(|n| by_id.get(n))
-					.filter(|n| n.constructor == "angle_ppp")
-					.and_then(|n| {
-						let q = |i: usize| n.parents.get(i).and_then(|t| map.get(t)).copied();
-						Some(Def::AngleMark(q(0)?, q(1)?, q(2)?))
-					}),
+				"arcofa" | "dirangle_ca" => o.parents.first().and_then(|n| by_id.get(n)).and_then(|n| {
+					let q = |i: usize| n.parents.get(i).and_then(|t| map.get(t)).copied();
+					match (o.constructor.as_str(), n.constructor.as_str()) {
+						("arcofa", "angle_ppp") => Some(Def::AngleMark(q(0)?, q(1)?, q(2)?)),
+						("dirangle_ca", "dirangle_ppp") => Some(Def::DirAngleMark(q(0)?, q(1)?, q(2)?)),
+						_ => None,
+					}
+				}),
 				"triangle_ppp" => pp().zip(p(2)).map(|((a, b), c)| Def::Triangle(a, b, c)),
 				_ => Construct::ALL.iter().find(|c| c.ti().1 == o.constructor).and_then(|c| {
 					c.def(
@@ -287,6 +287,8 @@ pub enum Measure {
 	Slope,
 	/// The angle at the second of three points, in degrees.
 	Angle,
+	/// The angle at the second of three points from the first arm counter-clockwise to the second, 0° to 360°.
+	DirAngle,
 }
 
 impl Measure {
@@ -297,6 +299,7 @@ impl Measure {
 			Measure::Area => "Area",
 			Measure::Slope => "Slope",
 			Measure::Angle => "Angle",
+			Measure::DirAngle => "Directed Angle",
 		}
 	}
 
@@ -307,13 +310,13 @@ impl Measure {
 			Measure::Length => &[Takes::Length],
 			Measure::Area => &[Takes::Closed],
 			Measure::Slope => &[Takes::Straight],
-			Measure::Angle => &[Takes::Point, Takes::Point, Takes::Point],
+			Measure::Angle | Measure::DirAngle => &[Takes::Point, Takes::Point, Takes::Point],
 		}
 	}
 
 	/// Whether a click places the result (TI puts an angle's text by its mark).
 	pub fn placed(self) -> bool {
-		self != Measure::Angle
+		!matches!(self, Measure::Angle | Measure::DirAngle)
 	}
 
 	/// TI's constructor for a measurement of objects of these classes, if the tool measures them.
@@ -327,6 +330,7 @@ impl Measure {
 			(Measure::Area, ["triangle" | "polygon"]) => "area_pol",
 			(Measure::Slope, ["line" | "segment" | "ray" | "vector"]) => "slope_l",
 			(Measure::Angle, ["point", "point", "point"]) => "angle_ppp",
+			(Measure::DirAngle, ["point", "point", "point"]) => "dirangle_ppp",
 			_ => return None,
 		})
 	}
@@ -338,6 +342,7 @@ impl Measure {
 			"area_c" | "area_pol" => Measure::Area,
 			"slope_l" => Measure::Slope,
 			"angle_ppp" => Measure::Angle,
+			"dirangle_ppp" => Measure::DirAngle,
 			_ => return None,
 		})
 	}
@@ -362,6 +367,10 @@ impl Measure {
 				let (u, w) = ((*a - *v).unit()?, (*c - *v).unit()?);
 				u.cross(w).abs().atan2(u.dot(w)).to_degrees()
 			}
+			(Measure::DirAngle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+				let (u, w) = ((*a - *v).unit()?, (*c - *v).unit()?);
+				u.cross(w).atan2(u.dot(w)).to_degrees().rem_euclid(360.0)
+			}
 			_ => return None,
 		};
 		v.is_finite().then_some(v)
@@ -385,7 +394,7 @@ impl Measure {
 			Measure::Length => format!("{s} {unit}"),
 			Measure::Area => format!("{s} {unit}\u{b2}"),
 			Measure::Slope => s,
-			Measure::Angle => format!("{s}\u{b0}"),
+			Measure::Angle | Measure::DirAngle => format!("{s}\u{b0}"),
 		}
 	}
 
@@ -395,6 +404,9 @@ impl Measure {
 		match (self, s) {
 			(Measure::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
 				nspire_geo::angle_mark(*a, *v, *c)?.at(t)
+			}
+			(Measure::DirAngle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+				nspire_geo::dir_angle_mark(*a, *v, *c)?.at(t)
 			}
 			(_, [Shape::Point(a), Shape::Point(b)]) => Shape::Segment(*a, *b).at(t),
 			(_, [p @ Shape::Polygon(_)]) => {
@@ -1382,7 +1394,8 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				.ok_or_else(|| invalid(format!("{} cannot measure these objects", kind.title())))?;
 			// TI's angle text sits by the start of its mark; another goes where the user put it.
 			let (t, d) = match (kind, at.and_then(finite)) {
-				(Measure::Angle, _) => (0.0, Pt::new(-0.4, 0.0)),
+				// ponytail: TI put a directed angle's text at `t` 1 once (run 5); the rule is not known.
+				(Measure::Angle | Measure::DirAngle, _) => (0.0, Pt::new(-0.4, 0.0)),
 				(_, Some(q)) => {
 					let (t, a) = kind
 						.place(&parents, q)
@@ -1397,10 +1410,13 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				.ok_or_else(|| invalid("no place for the text"))?;
 			let text = kind.text(value, &page.unit);
 			let ctor = ctor.unwrap_or_default();
-			let params = if matches!(ctor, "length_s" | "length_pp") {
-				format!("<{p}:untx>0</{p}:untx><{p}:unty>0</{p}:unty>")
-			} else {
-				String::new()
+			let params = match ctor {
+				"length_s" | "length_pp" => format!("<{p}:untx>0</{p}:untx><{p}:unty>0</{p}:unty>"),
+				// The mark's colours, clockwise and counter-clockwise (red and green, stored as TI stores them).
+				"dirangle_ppp" => {
+					format!("<{p}:dira>0</{p}:dira><{p}:ckws>16646144</{p}:ckws><{p}:ctcw>98304</{p}:ctcw>")
+				}
+				_ => String::new(),
 			};
 			// TI leaves the text of two points' distance unattached.
 			let atta = u8::from(ctor != "length_pp");
@@ -1426,10 +1442,16 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				h = n(LINE_H),
 				tl = tail(&p),
 			);
-			if kind == Measure::Angle {
+			// The mark: an angle's (`apst` 1), a directed angle's green with an arrow (run 5).
+			let mark = match kind {
+				Measure::Angle => Some(("arcofa", LINE_COLOUR, 1)),
+				Measure::DirAngle => Some(("dirangle_ca", 98_304, 0)),
+				_ => None,
+			};
+			if let Some((mark, colour, style)) = mark {
 				body += &format!(
-					"<{p}:circle_arc><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:arcofa></{p}:arcofa>\
-					<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>1</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>\
+					"<{p}:circle_arc><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:{mark}></{p}:{mark}>\
+					<{p}:alco>{colour}</{p}:alco><{p}:apst>{style}</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>\
 					<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:circle_arc>",
 					id = next + 2,
 					tl = tail(&p),

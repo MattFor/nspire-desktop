@@ -781,6 +781,57 @@ fn star_polygons_put_corners_where_ti_does() {
 	}
 }
 
+/// Run 5: Directed Angle turns counter-clockwise from the first arm, 0° to 360°; its mark is a green
+/// `dirangle_ca`. Both follow a move.
+#[test]
+fn directed_angles_are_tis_forms_and_follow() {
+	let (mut doc, [a, b, c, _, _]) = triangle();
+	let measure = |doc: &mut Document, of: Vec<u32>| {
+		edit(
+			doc,
+			GeometryEdit::Measure {
+				kind: Measure::DirAngle,
+				of,
+				at: None,
+			},
+		)
+	};
+	let up = measure(&mut doc, vec![b, a, c]);
+	let down = measure(&mut doc, vec![c, a, b]);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for want in [
+		format!(
+			"<gg:number><gg:id>{}</gg:id><gg:par>{b} {a} {c} </gg:par><gg:dirangle_ppp><gg:dira>0</gg:dira>\
+			<gg:ckws>16646144</gg:ckws><gg:ctcw>98304</gg:ctcw></gg:dirangle_ppp><gg:num>56.3099324740202</gg:num>",
+			up - 2
+		),
+		format!(
+			"<gg:circle_arc><gg:id>{up}</gg:id><gg:par>{} </gg:par><gg:dirangle_ca></gg:dirangle_ca><gg:alco>98304</gg:alco>\
+			<gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho>",
+			up - 2
+		),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	let text = |doc: &Document, id: u32| {
+		page(doc)
+			.objects
+			.iter()
+			.find(|o| o.id == id)
+			.and_then(|o| o.text.clone())
+	};
+	assert_eq!(text(&doc, up - 1).as_deref(), Some("56.31\u{b0}"));
+	assert_eq!(text(&doc, down - 1).as_deref(), Some("303.7\u{b0}"));
+	let g = page(&doc);
+	let (fig, ti) = g.figure();
+	let mark = fig.shapes()[ti.iter().position(|&t| t == down).expect("the mark is drawn")].clone();
+	assert!(matches!(mark, Some(Shape::Arc { sweep, .. }) if (sweep.to_degrees() - 303.69).abs() < 0.01));
+	// C below AB: the first turns past 180°.
+	edit(&mut doc, GeometryEdit::Move(vec![(c, [44.0, 24.0])]));
+	assert_eq!(text(&doc, up - 1).as_deref(), Some("303.7\u{b0}"));
+	assert_eq!(text(&doc, down - 1).as_deref(), Some("56.31\u{b0}"));
+}
+
 /// Run 3: Actions ▸ Text writes a `text` on no object, `chrs` type 2, unattached; it reads back where it was put.
 #[test]
 fn texts_are_tis_free_texts() {
