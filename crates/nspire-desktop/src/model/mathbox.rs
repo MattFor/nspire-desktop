@@ -86,7 +86,7 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Format",
 		&[
-			Off("Format text..."),
+			Action("Format text...", "notes-format-text"),
 			Off("Line color"),
 			Sub("Fill color", FILL_COLORS),
 			Sub("Text color", TEXT_COLORS),

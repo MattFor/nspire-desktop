@@ -13,6 +13,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_reopen_results", editor_notes_reopen_results),
 	("editor_notes_image_resize", editor_notes_image_resize),
 	("editor_notes_hide_answer", editor_notes_hide_answer),
+	("editor_notes_format_text", editor_notes_format_text),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through
@@ -659,6 +660,54 @@ fn editor_notes_templates(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
+/// Format ▸ Format text...: TI's palette applies the font, a size and each style to the selection at once.
+fn editor_notes_format_text(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.view.grab_focus();
+	let b = v.buffer();
+	b.insert_at_cursor("abc");
+	v.flush();
+	b.select_range(&b.start_iter(), &b.end_iter());
+	w.activate("notes-format-text");
+	let (d, _) = c.h.dialog("Format Text", 10)?;
+	c.h.shot("notes-format-text.png")?;
+	let root = d.upcast_ref::<gtk::Widget>();
+	find_tip(root, "Bold")
+		.and_downcast::<gtk::Button>()
+		.ok_or("no Bold")?
+		.emit_clicked();
+	find_tip(root, "Subscript")
+		.and_downcast::<gtk::Button>()
+		.ok_or("no Subscript")?
+		.emit_clicked();
+	find_tip(root, "Font")
+		.and_downcast::<gtk::DropDown>()
+		.ok_or("no Font")?
+		.set_selected(1);
+	let size = find_tip(root, "Font Size")
+		.and_downcast::<gtk::MenuButton>()
+		.ok_or("no Font Size")?;
+	let list = size.popover().and_then(|p| p.child()).and_downcast::<gtk::ListBox>();
+	list.and_then(|l| l.row_at_index(6)).ok_or("no size row")?.activate();
+	v.flush();
+	let format = || stored_notes(&t).ok().and_then(|n| runs(&n).into_iter().next());
+	c.wait("formatted", || {
+		format().is_some_and(|(s, f)| {
+			s == "abc" && f.bold && f.subscript && !f.italic && f.font == Font::Math && f.size == 24
+		})
+	})
+	.map_err(|e| format!("{e}: {:?}", format()))?;
+	d.close();
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
 /// TI's two fonts and seven sizes from the format bar's lists, A+ and A− (which stop at 24 and 7), the lists
 /// following the caret, typing in a chosen size, Undo, Redo and a reopened copy.
 fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
@@ -674,11 +723,29 @@ fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
 	b.insert_at_cursor("sans math big small");
 	v.flush();
 	let root = v.root.upcast_ref::<gtk::Widget>();
-	let list = |tip: &str| find_tip(root, tip).and_downcast::<gtk::DropDown>();
-	let (font, size) = (
-		list("Font").ok_or("no font list")?,
-		list("Font Size").ok_or("no size list")?,
-	);
+	let font = find_tip(root, "Font")
+		.and_downcast::<gtk::DropDown>()
+		.ok_or("no font list")?;
+	let size = find_tip(root, "Font Size")
+		.and_downcast::<gtk::MenuButton>()
+		.ok_or("no size box")?;
+	// A size from the box's list; the signal alone, as a row's activation would take the keyboard from the page.
+	let pick = |i: i32| -> Result<(), String> {
+		let list = size
+			.popover()
+			.and_then(|p| p.child())
+			.and_downcast::<gtk::ListBox>()
+			.ok_or("no size list")?;
+		let row = list.row_at_index(i).ok_or("no size row")?;
+		list.emit_by_name::<()>("row-activated", &[&row]);
+		Ok(())
+	};
+	let size_text = || {
+		size.child()
+			.and_downcast::<gtk::Label>()
+			.map(|l| l.text().to_string())
+			.unwrap_or_default()
+	};
 	let button = |tip: &str| -> Result<(), String> {
 		find_tip(root, tip)
 			.and_downcast::<gtk::Button>()
@@ -701,15 +768,16 @@ fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
 	}
 	// 7 from the list, then A− stays at 7.
 	b.select_range(&b.iter_at_offset(14), &b.iter_at_offset(19));
-	size.set_selected(0);
+	pick(0)?;
 	button("Decrease Font Size")?;
 	// With no selection the size is that of what is typed next.
 	b.place_cursor(&b.end_iter());
-	size.set_selected(5);
+	pick(5)?;
 	b.insert_at_cursor(" x");
-	// On a selection of two sizes A+ changes nothing (ui-reference 12.13.1).
+	// On a selection of two sizes A+ changes nothing (ui-reference 12.13.1), and the size box is blank.
 	b.select_range(&b.iter_at_offset(14), &b.iter_at_offset(21));
 	button("Increase Font Size")?;
+	check(size_text().is_empty(), || format!("size box shows {:?}", size_text()))?;
 	// A new paragraph keeps the font of the text before it, at the default size.
 	b.place_cursor(&b.end_iter());
 	font.set_selected(1);
@@ -747,13 +815,13 @@ fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
 	// The lists show the caret's font and size; the drawing scales the text and uses another family for TI-Nspire.
 	b.place_cursor(&b.iter_at_offset(6));
 	c.h.pump(50);
-	check(shown(&font) == "TI-Nspire" && shown(&size) == "11", || {
-		format!("{} {}", shown(&font), shown(&size))
+	check(shown(&font) == "TI-Nspire" && size_text() == "11", || {
+		format!("{} {}", shown(&font), size_text())
 	})?;
 	b.place_cursor(&b.iter_at_offset(11));
 	c.h.pump(50);
-	check(shown(&font) == "TI-Nspire Sans" && shown(&size) == "24", || {
-		format!("{} {}", shown(&font), shown(&size))
+	check(shown(&font) == "TI-Nspire Sans" && size_text() == "24", || {
+		format!("{} {}", shown(&font), size_text())
 	})?;
 	let look = |at: i32| {
 		b.iter_at_offset(at)
@@ -773,9 +841,15 @@ fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("sizes undone", || {
 		stored_notes(&t).is_ok_and(|n| runs(&n).iter().all(|(_, f)| f.size == 11 && f.font == Font::Sans))
-	})?;
+	})
+	.map_err(|e| format!("{e}: {:?}", stored_notes(&t).map(|n| sized(&n))))?;
 	w.activate("redo");
 	c.wait("sizes redone", || stored_notes(&t).is_ok_and(|n| sized(&n) == want))?;
+	let v = t.notes_view().ok_or("notes")?;
+	let b = v.buffer();
+	b.select_range(&b.iter_at_offset(14), &b.iter_at_offset(21));
+	c.h.pump(100);
+	c.h.shot("notes-fonts-mixed.png")?;
 	let path = c.docs.join("Fonts.tns");
 	w.save_tab_to(&t, &path)?;
 	w.activate("close-document");

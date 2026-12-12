@@ -341,8 +341,6 @@ pub fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
 				},
 				Piece::Text { .. } => {}
 				Piece::Math { text, active, .. } => out.push(Key::Math(text, *active)),
-				// An empty shape is not stored (TI's form for one is not observed).
-				Piece::Shape { text, .. } if text.is_empty() => {}
 				Piece::Shape { kind, text, .. } => out.push(Key::Shape(*kind, text)),
 				Piece::Keep(i) => out.push(Key::Keep(i)),
 			}
@@ -400,7 +398,7 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 				}
 				.with_active(*active),
 			)),
-			Piece::Shape { text, .. } if text.is_empty() => {}
+			// An empty one too: TI keeps it as a self-closed leaf (TI session r2).
 			Piece::Shape { kind, text, original } => {
 				// A new shape names the default format entry, as TI's do.
 				items.push(shape(original.as_ref(), *kind, text, default_id));
@@ -707,6 +705,15 @@ mod tests {
 		let mut more = Vec::new();
 		paragraph_of(&[text("b", bold)], &foreign, &mut more, false);
 		assert_eq!(more, [(0, bold)]);
+		// An empty Triangle is kept, as TI keeps it (session r2).
+		let empty = [Piece::Shape {
+			kind: 1,
+			text: String::new(),
+			original: None,
+		}];
+		let p = paragraph_of(&empty, &notes, &mut added, true);
+		assert!(matches!(&p.items[..], [Inline::Other(e)] if e.attr("name").as_deref() == Some("1tri")));
+		assert!(!same_pieces(&empty, &[]));
 		let a = [text("ab", bold), text("", TextFormat::default())];
 		let b = [text("a", bold), text("b", bold)];
 		assert!(same_pieces(&a, &b));

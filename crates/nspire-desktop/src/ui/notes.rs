@@ -132,11 +132,103 @@ struct Bar {
 	/// The fill colour button's face and the fill it shows (`fc`).
 	fill_face: gtk::DrawingArea,
 	fill: Rc<Cell<u32>>,
-	/// The font and size lists with the row each was last set to from the text, which is not the user's choice.
+	/// The font list with the row it was last set to from the text, which is not the user's choice.
 	font: gtk::DropDown,
 	font_shown: Rc<Cell<u32>>,
-	size: gtk::DropDown,
-	size_shown: Rc<Cell<u32>>,
+	/// The size box's text.
+	size: gtk::Label,
+}
+
+/// The format bar's size box: TI's sizes in a list, and blank for a selection of several sizes, which a
+/// GtkDropDown cannot show.
+fn size_box() -> (gtk::MenuButton, gtk::Label) {
+	let list = gtk::ListBox::new();
+	for s in SIZES {
+		list.append(&gtk::Label::new(Some(&s.to_string())));
+	}
+	let text = gtk::Label::builder().label("11").width_chars(2).xalign(0.0).build();
+	let shown = text.downgrade();
+	list.connect_row_activated(move |l, row| {
+		let size = usize::try_from(row.index()).ok().and_then(|i| SIZES.get(i));
+		let pop = l.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>();
+		if let (Some(size), Some(pop)) = (size, pop) {
+			if pop.is_visible() {
+				pop.popdown();
+			}
+			if let Some(t) = shown.upgrade() {
+				t.set_label(&size.to_string());
+			}
+			let _ = pop.activate_action("win.notes-size", Some(&size.to_string().to_variant()));
+		}
+	});
+	let pop = gtk::Popover::builder().child(&list).has_arrow(false).build();
+	let button = gtk::MenuButton::builder()
+		.child(&text)
+		.popover(&pop)
+		.always_show_arrow(true)
+		.tooltip_text("Font Size")
+		.focus_on_click(false)
+		.build();
+	(button, text)
+}
+
+/// Format ▸ Format text...: TI's Format Text palette (corpus run o6), which applies each choice at once: font and
+/// size, then bold, italic, underline, superscript, subscript and strikethrough.
+fn format_text(w: &super::window::Window) {
+	let Some(v) = current_view(&w.downgrade()).map(|v| v.target()) else {
+		return;
+	};
+	let dlg = gtk::Window::builder()
+		.title("Format Text")
+		.transient_for(&w.win)
+		.resizable(false)
+		.build();
+	dlg.insert_action_group("win", Some(&w.win));
+	let font = gtk::DropDown::from_strings(&[Font::Sans.name(), Font::Math.name()]);
+	font.set_selected(u32::from(v.shown_format().font == Font::Math));
+	font.set_tooltip_text(Some("Font"));
+	font.connect_selected_notify(|d| {
+		if let Some(item) = d.selected_item().and_downcast::<gtk::StringObject>() {
+			let _ = d.activate_action("win.notes-font", Some(&item.string().to_variant()));
+		}
+	});
+	let (size, text) = size_box();
+	size.set_halign(gtk::Align::Start);
+	text.set_label(&v.uniform(|f| f.size).map(|s| s.to_string()).unwrap_or_default());
+	let grid = gtk::Grid::builder()
+		.row_spacing(4)
+		.column_spacing(4)
+		.column_homogeneous(true)
+		.build();
+	for (i, (markup, tip, action)) in (0..).zip([
+		("<b>B</b>", "Bold", "win.notes-bold"),
+		("<i>I</i>", "Italic", "win.notes-italic"),
+		("<u>U</u>", "Underline", "win.notes-underline"),
+		("A<sup>a</sup>", "Superscript", "win.notes-superscript"),
+		("A<sub>a</sub>", "Subscript", "win.notes-subscript"),
+		("<s>ABC</s>", "Strikethrough", "win.notes-strike"),
+	]) {
+		let label = gtk::Label::builder().label(markup).use_markup(true).build();
+		let b = gtk::Button::builder()
+			.child(&label)
+			.tooltip_text(tip)
+			.action_name(action)
+			.css_classes(["flat"])
+			.focus_on_click(false)
+			.build();
+		grid.attach(&b, i % 3, i / 3, 1, 1);
+	}
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&font);
+	body.append(&size);
+	body.append(&grid);
+	dlg.set_child(Some(&body));
+	super::dialogs::add_escape(&dlg);
+	dlg.present();
 }
 
 impl std::ops::Deref for NotesView {
@@ -568,6 +660,14 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		}
 	});
 	out.push(("notes-shape", a));
+	let a = gio::SimpleAction::new("notes-format-text", None);
+	let weak = w.clone();
+	a.connect_activate(move |_, _| {
+		if let Some(w) = weak.upgrade() {
+			format_text(&w);
+		}
+	});
+	out.push(("notes-format-text", a));
 	for (name, template) in TEMPLATES {
 		let a = gio::SimpleAction::new(name, None);
 		let w = w.clone();
@@ -626,6 +726,7 @@ pub fn enabled(notes: bool, template: Option<Template>) -> impl Iterator<Item = 
 		"notes-shrink",
 		"notes-comment",
 		"notes-shape",
+		"notes-format-text",
 	]
 	.map(|n| (n, notes))
 	.into_iter()
@@ -695,27 +796,21 @@ impl NotesView {
 			face.append(&text_face);
 			bar.append(&palette_button("Text Color", "notes-text-color", false, &face, &color));
 			let font = gtk::DropDown::from_strings(&[Font::Sans.name(), Font::Math.name()]);
-			let sizes = SIZES.map(|s| s.to_string());
-			let size = gtk::DropDown::from_strings(&sizes.each_ref().map(String::as_str));
-			size.set_selected(SIZES.iter().position(|s| *s == 11).unwrap_or(0) as u32);
-			let (font_shown, size_shown) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(size.selected())));
-			for (list, shown, tip, action) in [
-				(&font, &font_shown, "Font", "win.notes-font"),
-				(&size, &size_shown, "Font Size", "win.notes-size"),
-			] {
-				list.set_tooltip_text(Some(tip));
-				list.set_focus_on_click(false);
-				let shown = shown.clone();
-				// GTK can notify a row that sync set after sync returns, so a guard flag would miss it.
-				list.connect_selected_notify(move |list| {
-					let item = list.selected_item().and_downcast::<gtk::StringObject>();
-					if let (true, Some(item)) = (list.selected() != shown.get(), item) {
-						shown.set(list.selected());
-						let _ = list.activate_action(action, Some(&item.string().to_variant()));
-					}
-				});
-				bar.append(list);
-			}
+			let font_shown = Rc::new(Cell::new(0));
+			font.set_tooltip_text(Some("Font"));
+			font.set_focus_on_click(false);
+			let shown = font_shown.clone();
+			// GTK can notify a row that sync set after sync returns, so a guard flag would miss it.
+			font.connect_selected_notify(move |list| {
+				let item = list.selected_item().and_downcast::<gtk::StringObject>();
+				if let (true, Some(item)) = (list.selected() != shown.get(), item) {
+					shown.set(list.selected());
+					let _ = list.activate_action("win.notes-font", Some(&item.string().to_variant()));
+				}
+			});
+			bar.append(&font);
+			let (size_button, size) = size_box();
+			bar.append(&size_button);
 			controls = Some(Rc::new(Bar {
 				text_face,
 				color,
@@ -724,7 +819,6 @@ impl NotesView {
 				font,
 				font_shown,
 				size,
-				size_shown,
 			}));
 			for (icon, label, tip, action) in [
 				("", "A+", "Increase Font Size", "win.notes-grow"),
@@ -838,30 +932,29 @@ impl NotesView {
 		v
 	}
 
-	/// Shows the format at the caret on the format bar and in the checked colours of Edit ▸ Color.
-	fn sync(&self) {
-		// A selection shows the format of its first character, as TI's bar does.
-		let f = match self.buffer.selection_bounds() {
+	/// The format the bar shows: that of the selection's first character, as TI's bar does, else of what is typed
+	/// next.
+	fn shown_format(&self) -> TextFormat {
+		match self.buffer.selection_bounds() {
 			Some((start, _)) => attrs(&start).0,
 			None => self.typing.get().0,
-		};
+		}
+	}
+
+	/// Shows the format at the caret on the format bar and in the checked colours of Edit ▸ Color.
+	fn sync(&self) {
+		let f = self.shown_format();
 		if let Some(bar) = self.bar.borrow().as_ref() {
 			bar.color.set(f.color);
 			bar.fill.set(f.fill);
 			bar.text_face.queue_draw();
 			bar.fill_face.queue_draw();
-			// ponytail: TI empties the size box for a selection of several sizes. GtkDropDown ignores
-			// set_selected(INVALID_LIST_POSITION) (GTK 4.22: its selection cannot unselect), so this shows the
-			// first character's size. Needs a widget that can show no row.
 			let font = u32::from(f.font == Font::Math);
-			let size = SIZES
-				.iter()
-				.position(|s| *s == f.size)
-				.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32);
 			bar.font_shown.set(font);
 			bar.font.set_selected(font);
-			bar.size_shown.set(size);
-			bar.size.set_selected(size);
+			// TI empties the size box for a selection of several sizes.
+			bar.size
+				.set_label(&self.uniform(|f| f.size).map(|s| s.to_string()).unwrap_or_default());
 		}
 		let Some(w) = self.tab.upgrade().and_then(|t| t.window()) else {
 			return;
