@@ -153,9 +153,10 @@ pub fn ti_number(v: f64) -> String {
 	nspire_plot::number(v, 13)
 }
 
-/// A number as TI writes it: U+2212 for minus, an exponent without `E` (`−1.9984014443253−13`).
+/// A number as TI writes it: U+2212 for minus, U+F000 (TI's EE) before an exponent (`−1.9984014443253`
+/// U+F000 `−13`).
 fn parse_number(s: &str) -> Option<f64> {
-	let s = s.trim().replace('\u{2212}', "-");
+	let s = s.trim().replace('\u{2212}', "-").replace('\u{F000}', "e");
 	s.parse().ok().or_else(|| {
 		let at = s.rfind(['-', '+']).filter(|&i| i > 0)?;
 		format!("{}e{}", &s[..at], &s[at..]).parse().ok()
@@ -377,7 +378,7 @@ fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Er
 		let (gid, _, _) = function_ids(objs, ns, name).ok_or_else(|| invalid(format!("no graph {name}")))?;
 		ids.push_str(&format!("{gid} "));
 	}
-	let next = objs.elements().filter_map(|e| id_of(e, ns)).max().unwrap_or(0) + 1;
+	let next = free_ids(objs, ns, 4)?;
 	let (pid, nx, ny, tid) = (next, next + 1, next + 2, next + 3);
 	let p = ns.prefix();
 	let tail = format!(
@@ -540,7 +541,7 @@ fn add_measure(w: &mut Element, ns: &Ns, m: &Measure) -> Result<(), Error> {
 		.and_then(|e| id_of(e, ns))
 		.unwrap_or(2);
 	let first = graphs.split(' ').next().unwrap_or_default().to_owned();
-	let next = objs.elements().filter_map(|e| id_of(e, ns)).max().unwrap_or(0) + 1;
+	let next = free_ids(objs, ns, 5)?;
 	let p = ns.prefix();
 	let tail = format!(
 		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
@@ -623,6 +624,17 @@ fn add_measure(w: &mut Element, ns: &Ns, m: &Measure) -> Result<(), Error> {
 	objs.children
 		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
 	Ok(())
+}
+
+/// The first of `count` new object ids after the largest one; TI's ids are 32 bits.
+fn free_ids(objs: &Element, ns: &Ns, count: u32) -> Result<u32, Error> {
+	objs.elements()
+		.filter_map(|e| id_of(e, ns))
+		.max()
+		.unwrap_or(0)
+		.checked_add(1)
+		.filter(|n| n.checked_add(count - 1).is_some())
+		.ok_or_else(|| invalid("the page has no free object id"))
 }
 
 fn find_named<'e>(e: &'e Element, local: &str) -> Option<&'e Element> {
@@ -824,7 +836,7 @@ fn set_function(
 	}
 	let index = usize::try_from(gcid + 1).unwrap_or(0) % COLOURS.len();
 	let (sym_colour, colour) = COLOURS[index];
-	let next = objs.elements().filter_map(|e| id_of(e, ns)).max().unwrap_or(0) + 1;
+	let next = free_ids(objs, ns, 3)?;
 	let p = ns.prefix();
 	let tail = format!(
 		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
@@ -985,8 +997,12 @@ mod tests {
 	#[test]
 	fn numbers_as_ti_writes_them() {
 		assert_eq!(
-			parse_number("\u{2212}1.9984014443253\u{2212}13"),
+			parse_number("\u{2212}1.9984014443253\u{F000}\u{2212}13"),
 			Some(-1.998_401_444_325_3e-13)
+		);
+		assert_eq!(
+			parse_number("1.9984014443253\u{F000}\u{2212}13"),
+			Some(1.998_401_444_325_3e-13)
 		);
 		assert_eq!(parse_number("1.9984014443253\u{2212}13"), Some(1.998_401_444_325_3e-13));
 		assert_eq!(parse_number("2.5+20"), Some(2.5e20));

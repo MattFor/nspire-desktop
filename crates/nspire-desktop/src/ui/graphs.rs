@@ -685,8 +685,14 @@ impl GraphsView {
 				continue;
 			}
 			let lower = |x: f64| g.as_ref().map_or(0.0, |g| g.eval(x));
+			// Only the part in the window, one sample a pixel; a foreign document's bounds can be anything.
+			let (lo, hi) = (a[0].min(b[0]).max(w.xmin), a[0].max(b[0]).min(w.xmax));
+			// min and max skip NaN, so a NaN bound gives lo == hi here.
+			if lo >= hi {
+				continue;
+			}
 			let n = (width as usize).max(2);
-			let xs: Vec<f64> = (0..=n).map(|i| a[0] + (b[0] - a[0]) * i as f64 / n as f64).collect();
+			let xs: Vec<f64> = (0..=n).map(|i| lo + (hi - lo) * i as f64 / n as f64).collect();
 			let ys = xs
 				.iter()
 				.map(|&x| (x, f.eval(x)))
@@ -1086,6 +1092,13 @@ impl GraphsView {
 	/// dy/dx at `xs[0]`, or the integral or bounded area from `xs[0]` to `xs[1]`: the value from the problem's CAS
 	/// in Approximate mode, off the GTK thread, then one undo step.
 	fn measure(&self, kind: MeasureKind, graphs: [Option<usize>; 2], xs: [f64; 2]) {
+		// An area is never negative. ponytail: an integral keeps the click order; TI's sign for bounds clicked
+		// right to left is not observed.
+		let xs = if kind == MeasureKind::Area {
+			[xs[0].min(xs[1]), xs[0].max(xs[1])]
+		} else {
+			xs
+		};
 		let picked: Vec<(String, MathNode)> = {
 			let curves = self.curves.borrow();
 			graphs
@@ -1127,7 +1140,12 @@ impl GraphsView {
 				}
 				None => None,
 			};
-			let (Some(value), Some(tab)) = (value, v.tab.upgrade()) else {
+			let Some(value) = value else {
+				v.ask.set_label("undef");
+				v.ask.set_visible(true);
+				return;
+			};
+			let Some(tab) = v.tab.upgrade() else {
 				return;
 			};
 			let names: Vec<String> = picked.into_iter().map(|p| p.0).collect();
