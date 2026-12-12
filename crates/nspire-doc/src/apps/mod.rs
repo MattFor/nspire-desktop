@@ -28,8 +28,9 @@ pub use datastats::{
 };
 pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
 pub use graphs::{
-	COLOURS, CURVE_RANGE, Function, GraphObject, Graphs, GraphsEdit, Interest, Measure, MeasureKind, ParamGraph,
-	PointOfInterest, TraceStep, Window, coordinate_text, curve_names, point_text, ti_number,
+	COLOURS, CURVE_RANGE, Function, FunctionTable, GraphObject, Graphs, GraphsEdit, Interest, MAX_TABLE_COLUMNS,
+	Measure, MeasureKind, ParamGraph, PointOfInterest, TableColumn, TraceStep, Window, coordinate_text, curve_names,
+	function_table, point_text, ti_number,
 };
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet,

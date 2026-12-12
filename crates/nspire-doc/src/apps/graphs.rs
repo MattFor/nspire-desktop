@@ -1067,8 +1067,15 @@ pub(crate) fn set_vis_in_place(w: &mut Element, ns: &Ns, shown: bool) -> bool {
 	}
 }
 
-/// The problem root's Graphs widget at `path`, its namespace and the problem's `sym`.
+/// The problem root's Graphs widget at `path`, its namespace and the problem's `sym`; a split-screen table on
+/// the page follows the graphs.
 pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -> Result<(), Error> {
+	apply_edit(root, path, ns, edit)?;
+	sync_tables(root, path, ns);
+	Ok(())
+}
+
+fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -> Result<(), Error> {
 	match edit {
 		GraphsEdit::SetFunction { name, expr } => {
 			if !sym::valid_name(&name) {
@@ -1524,6 +1531,216 @@ fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
 		}
 	}
 	Ok(())
+}
+
+/// The most function-table columns read or written; a page with more graphs tabulates the first ones.
+pub const MAX_TABLE_COLUMNS: usize = 99;
+
+/// A Graphs page's split-screen table: a `tabulator` widget beside it that shows its function table
+/// (`showingLnS` 0), one column `name(var):=body` per graph in construction order (TI 6.3, `s5/dump/d-table`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionTable {
+	/// `defaultIndependantStartValue`: the first row's x.
+	pub start: f64,
+	/// `defaultIndependantStepValue`: x from one row to the next.
+	pub step: f64,
+	/// The dependent columns.
+	pub columns: Vec<TableColumn>,
+}
+
+/// A dependent column of a [`FunctionTable`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableColumn {
+	/// The graph's name (`f1`).
+	pub name: String,
+	/// Its variable (`x`, `t`, `θ`).
+	pub var: String,
+	/// Its body in linear form (`sin(x)`).
+	pub body: String,
+	/// `color`: the `sym` colour with its lowest bit flipped (254 for blue, 16711681 for red, as TI writes them).
+	pub colour: u32,
+}
+
+impl TableColumn {
+	fn formula(&self) -> String {
+		format!("{}({}):={}", self.name, self.var, self.body)
+	}
+}
+
+fn field(e: &Element, local: &str) -> Option<String> {
+	e.elements().find(|c| c.local_name() == local).map(Element::text)
+}
+
+fn sub<'e>(e: &'e Element, local: &str) -> Option<&'e Element> {
+	e.elements().find(|c| c.local_name() == local)
+}
+
+fn sub_mut<'e>(e: &'e mut Element, local: &str) -> Option<&'e mut Element> {
+	e.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.find(|c| c.local_name() == local)
+}
+
+/// The function table `w` shows, when it is a `tabulator` widget showing one; `None` for a spreadsheet.
+pub fn function_table(w: &Element) -> Option<FunctionTable> {
+	if w.attr("type").as_deref() != Some("tabulator") || field(w, "showingLnS")?.trim() != "0" {
+		return None;
+	}
+	let ft = sub(w, "functiontable")?;
+	let number = |local| {
+		field(ft, local)
+			.and_then(|t| parse_number(&t))
+			.filter(|v| v.is_finite())
+	};
+	let columns = sub(ft, "table")
+		.and_then(|t| sub(t, "columns"))
+		.into_iter()
+		.flat_map(Element::elements)
+		.filter_map(|c| {
+			let formula = field(c, "formula")?;
+			// TI's later saves write `=f1(x):=sin(x)` (session H, out-rt).
+			let (head, body) = formula.trim().strip_prefix('=').unwrap_or(&formula).split_once(":=")?;
+			let (name, var) = head
+				.trim()
+				.strip_suffix(')')?
+				.split_once('(')
+				.filter(|(n, _)| !n.trim().is_empty())?;
+			let colour = sub(c, "columnSpecifics")
+				.and_then(|s| field(s, "color"))
+				.and_then(|t| t.trim().parse().ok())
+				.unwrap_or(COLOURS[0].0 ^ 1);
+			Some(TableColumn {
+				name: name.trim().into(),
+				var: var.trim().into(),
+				body: body.trim().into(),
+				colour,
+			})
+		})
+		.take(MAX_TABLE_COLUMNS)
+		.collect();
+	Some(FunctionTable {
+		start: number("defaultIndependantStartValue").unwrap_or(0.0),
+		step: number("defaultIndependantStepValue")
+			.filter(|&s| s != 0.0)
+			.unwrap_or(1.0),
+		columns,
+	})
+}
+
+/// The columns a table of page `g` shows: every named graph, x1 before y1, in construction order.
+fn table_columns(g: &Graphs) -> Vec<TableColumn> {
+	let linear = |e: &str| nspire_math::parse(e).map_or_else(|_| e.to_owned(), |n| nspire_math::to_linear(&n));
+	// The construction's colour is one red step off the `sym` colour, the table's one blue step.
+	let column = |name: &str, var: &str, body: &str, colour: u32| TableColumn {
+		name: name.into(),
+		var: var.into(),
+		body: linear(body),
+		colour: colour ^ 0x01_0001,
+	};
+	let mut cols: Vec<(u32, TableColumn)> = g
+		.functions
+		.iter()
+		.filter(|f| !f.name.is_empty())
+		.map(|f| (f.id.unwrap_or(u32::MAX), column(&f.name, "x", &f.expr, f.colour)))
+		.collect();
+	for c in &g.curves {
+		for (n, e) in c.names.iter().zip(&c.exprs) {
+			cols.push((c.id.unwrap_or(u32::MAX), column(n, &c.var, e, c.colour)));
+		}
+	}
+	cols.sort_by_key(|(id, _)| *id);
+	cols.into_iter().map(|(_, c)| c).take(MAX_TABLE_COLUMNS).collect()
+}
+
+/// TI's function-table columns: the independent one, one per graph, then an empty one.
+fn table_column_elements(ft: &Ns, columns: &[TableColumn]) -> Element {
+	let t = |local: &str, text: &str| ft.text_element(local, text);
+	let base = |ty: &str, nv: &str| {
+		Element::new(&ft.name("column"))
+			.attr_with("type", ty)
+			.child_with(t("columnWidthNative", "70"))
+			.child_with(t("columnWidth", "68"))
+			.child_with(t("columnCharWidth", "8.000000"))
+			.child_with(t("columnFlags", "0"))
+			.child_with(t("nvColumnWidth", nv))
+	};
+	let dependent = "function table dependant column";
+	let mut all = Element::new(&ft.name("columns"))
+		.child_with(base("function table independant column", "45").child_with(t("autoSize", "1")));
+	for c in columns {
+		let mut specifics = Element::new(&ft.name("columnSpecifics"))
+			.child_with(t("scrollDelta", "0"))
+			.child_with(t("color", &c.colour.to_string()));
+		// Seven `askCell`s 1 to 7 on every column TI wrote; their use is not known.
+		for i in 1..=7 {
+			specifics = specifics.child_with(t("askCell", &i.to_string()));
+		}
+		all = all.child_with(
+			base(dependent, "0")
+				.child_with(t("formula", &c.formula()))
+				.child_with(specifics),
+		);
+	}
+	all.child_with(base(dependent, "0"))
+}
+
+impl crate::Document {
+	/// A split-screen table for the Graphs page on `pane`, to paste beside it ([`crate::Edit::PasteApp`]).
+	///
+	/// # Errors
+	/// [`Error::InvalidEdit`] when `pane` holds no Graphs page.
+	pub fn function_table_clip(&self, pane: crate::PaneId) -> Result<crate::AppClip, Error> {
+		let p = self.pane(pane)?;
+		let super::App::Graphs(g) = p.app()? else {
+			return Err(invalid("not a Graphs page"));
+		};
+		// A GUID the document holds: pasting gives the table a fresh one.
+		let guid = field(p.element(), "guid")
+			.filter(|g| !g.trim().is_empty())
+			.unwrap_or_else(|| "0".repeat(32));
+		let mut w = super::new_widget(&super::NewApp::Lists, &guid)?;
+		let ns = Ns::fixed("tb", "urn:tabulator");
+		set_text(&mut w, &ns, "showingLnS", "0");
+		let ft = Ns::fixed("tb", "urn:TI.FunctionTable");
+		let table = sub_mut(&mut w, "functiontable")
+			.and_then(|f| child_mut(f, &ft, "table"))
+			.ok_or_else(|| structure("function table"))?;
+		table.children = vec![Node::Element(table_column_elements(&ft, &table_columns(&g)))];
+		Ok(crate::AppClip {
+			widget: w,
+			files: Vec::new(),
+		})
+	}
+}
+
+/// Rewrites the columns of the split-screen tables on the Graphs page's card (`path[0]`) when its graphs changed,
+/// so a table never holds a definition the page no longer has.
+fn sync_tables(root: &mut Element, path: [usize; 2], ns: &Ns) {
+	let Some(card) = root.element_mut(&[path[0]]) else {
+		return;
+	};
+	// Most pages have no table: read the page only for one.
+	if !card.elements().any(|w| function_table(w).is_some()) {
+		return;
+	}
+	let Some(g) = card.element(&[path[1]]).map(|w| read(w, ns)) else {
+		return;
+	};
+	let wanted = table_columns(&g);
+	for w in card.children.iter_mut().filter_map(Node::as_element_mut) {
+		if function_table(w).is_none_or(|t| t.columns == wanted) {
+			continue;
+		}
+		let Some(ft) = sub_mut(w, "functiontable") else {
+			continue;
+		};
+		let prefix = ft.name.split_once(':').map_or("", |(p, _)| p).to_owned();
+		let fns = Ns::fixed(&prefix, "urn:TI.FunctionTable");
+		if let Some(table) = sub_mut(ft, "table") {
+			table.children = vec![Node::Element(table_column_elements(&fns, &wanted))];
+		}
+	}
 }
 
 #[cfg(test)]

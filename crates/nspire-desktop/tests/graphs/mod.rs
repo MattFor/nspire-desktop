@@ -2,8 +2,10 @@
 
 mod analyze;
 mod curves;
+mod table;
 pub use analyze::editor_graphs_analyze;
 pub use curves::editor_graphs_curves;
+pub use table::editor_graphs_table;
 
 use gtk::prelude::*;
 use nspire_doc::apps::{App, COLOURS};

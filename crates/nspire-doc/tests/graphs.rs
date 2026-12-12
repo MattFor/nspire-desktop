@@ -3,9 +3,10 @@
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
 use nspire_doc::apps::{
-	COLOURS, CURVE_RANGE, Graphs, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window,
+	COLOURS, CURVE_RANGE, FunctionTable, Graphs, GraphsEdit, Interest, MAX_TABLE_COLUMNS, Measure, MeasureKind,
+	PointOfInterest, TraceStep, Window, function_table,
 };
-use nspire_doc::{App, Document, Edit, NewApp, PaneId};
+use nspire_doc::{App, Document, Edit, Layout, NewApp, PageId, PaneId};
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -645,4 +646,160 @@ fn page_is_added_next_to_other_applications() {
 		back.problem(0).expect("problem").variable("f1").expect("f1").value,
 		"2*x+1"
 	);
+}
+
+const TABLE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 1,
+};
+
+/// Ctrl+T as the app runs it: the table pasted beside the graph and the page split in halves, one undo step.
+fn split_table(doc: &mut Document) {
+	let clip = doc.function_table_clip(PANE).expect("a table for the page");
+	let page = PageId { problem: 0, page: 0 };
+	let layout = Layout {
+		code: 1,
+		h1: 10_000,
+		h2: 10_000,
+		w1: 5_000,
+		w2: 5_000,
+	};
+	doc.begin("Split-screen Table");
+	doc.apply(Edit::PasteApp { pane: TABLE, app: clip })
+		.expect("table pasted");
+	doc.apply(Edit::SetLayout { page, layout }).expect("page split");
+	doc.commit();
+}
+
+fn table(doc: &Document) -> Option<FunctionTable> {
+	function_table(doc.pane(TABLE).ok()?.element())
+}
+
+fn formulas(doc: &Document) -> Vec<String> {
+	table(doc)
+		.map(|t| {
+			t.columns
+				.iter()
+				.map(|c| format!("{}({}):={} {}", c.name, c.var, c.body, c.colour))
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
+#[test]
+fn split_screen_table_is_saved_as_ti_writes_it() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "sin(x)");
+	let parse = |s: &str| nspire_math::parse(s).expect("parses");
+	for edit in [
+		GraphsEdit::AddParametric {
+			x: parse("cos(t)"),
+			y: parse("sin(t)"),
+			range: CURVE_RANGE,
+			slot: None,
+		},
+		GraphsEdit::AddPolar {
+			r: parse("2*cos(3*θ)"),
+			range: CURVE_RANGE,
+			slot: None,
+		},
+	] {
+		doc.apply(Edit::Graphs { pane: PANE, edit }).expect("graph added");
+	}
+	split_table(&mut doc);
+	keep(&doc, "graphs-table");
+	// TI's d-table page: one column per graph in construction order, blue as 254.
+	assert_eq!(
+		formulas(&doc),
+		[
+			"f1(x):=sin(x) 254",
+			"x1(t):=cos(t) 254",
+			"y1(t):=sin(t) 254",
+			"r1(θ):=2*cos(3*θ) 254"
+		]
+	);
+	let xml = problem_xml(&doc);
+	assert!(
+		xml.contains("<card clay=\"1\" h1=\"10000\" h2=\"10000\" w1=\"5000\" w2=\"5000\">"),
+		"{xml}"
+	);
+	for part in [
+		"<tb:showingLnS>0</tb:showingLnS>",
+		"<tb:column type=\"function table dependant column\"><tb:columnWidthNative>70</tb:columnWidthNative>\
+		 <tb:columnWidth>68</tb:columnWidth><tb:columnCharWidth>8.000000</tb:columnCharWidth><tb:columnFlags>0</tb:columnFlags>\
+		 <tb:nvColumnWidth>0</tb:nvColumnWidth><tb:formula>f1(x):=sin(x)</tb:formula><tb:columnSpecifics>\
+		 <tb:scrollDelta>0</tb:scrollDelta><tb:color>254</tb:color><tb:askCell>1</tb:askCell>",
+		"<tb:nvColumnWidth>0</tb:nvColumnWidth></tb:column></tb:columns></tb:table></tb:functiontable></wdgt></card>",
+	] {
+		assert!(xml.contains(part), "{part} missing in {xml}");
+	}
+	let guids: Vec<&str> = xml
+		.split("guid>")
+		.skip(1)
+		.step_by(2)
+		.map(|s| s.split('<').next().unwrap_or(""))
+		.collect();
+	assert_eq!(guids.len(), 2, "{guids:?}");
+	assert_ne!(guids[0], guids[1], "the table has a GUID of its own");
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert_eq!(table(&back), table(&doc), "read back as written");
+	// A new graph and a redefinition reach the table in the same undo step; the second, red, as 16711681.
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::AddParametric {
+			x: parse("t"),
+			y: parse("t^2"),
+			range: CURVE_RANGE,
+			slot: None,
+		},
+	})
+	.expect("graph added");
+	assert_eq!(formulas(&doc)[4..], ["x2(t):=t 16711681", "y2(t):=t^2 16711681"]);
+	define(&mut doc, "f1", "x^2");
+	assert_eq!(formulas(&doc)[0], "f1(x):=x^2 254");
+	doc.undo().expect("undone");
+	assert_eq!(formulas(&doc)[0], "f1(x):=sin(x) 254");
+	doc.undo().expect("undone");
+	doc.undo().expect("table removed");
+	assert_eq!(table(&doc), None);
+	assert_eq!(
+		doc.problem(0).and_then(|p| p.page(0)).map(|p| p.layout().code).ok(),
+		Some(0)
+	);
+	doc.redo().expect("redone");
+	assert_eq!(formulas(&doc).len(), 4);
+}
+
+#[test]
+fn hostile_function_tables_are_read_safely() {
+	let widget = |showing: &str, columns: &str| {
+		format!(
+			"<wdgt xmlns:tb=\"urn:tabulator\" type=\"tabulator\" ver=\"1.0\"><tb:showingLnS>{showing}</tb:showingLnS>\
+			 <tb:functiontable xmlns:tb=\"urn:TI.FunctionTable\"><tb:defaultIndependantStartValue>\u{2212}2.5</tb:defaultIndependantStartValue>\
+			 <tb:defaultIndependantStepValue>0</tb:defaultIndependantStepValue><tb:table><tb:columns>{columns}</tb:columns></tb:table>\
+			 </tb:functiontable></wdgt>"
+		)
+	};
+	let read = |showing: &str, columns: &str| {
+		function_table(&nspire_doc::xml::parse(&widget(showing, columns)).expect("parses").root)
+	};
+	assert_eq!(read("1", ""), None, "a spreadsheet");
+	assert_eq!(read("2", ""), None);
+	let t = read(
+		"0",
+		"<tb:column><tb:formula>f1(x)=x</tb:formula></tb:column><tb:column><tb:formula>(:=</tb:formula></tb:column>\
+		 <tb:column><tb:formula>=g(x):=x</tb:formula><tb:columnSpecifics><tb:color>-7</tb:color></tb:columnSpecifics></tb:column>",
+	)
+	.expect("a table");
+	assert_eq!((t.start, t.step), (-2.5, 1.0), "a zero step reads as 1");
+	assert_eq!(t.columns.len(), 1, "formulas without := or a name are skipped");
+	assert_eq!(
+		(t.columns[0].name.as_str(), t.columns[0].body.as_str()),
+		("g", "x"),
+		"TI's later `=` is read"
+	);
+	assert_eq!(t.columns[0].colour, 254);
+	let many = "<tb:column><tb:formula>f1(x):=x</tb:formula></tb:column>".repeat(5000);
+	assert_eq!(read("0", &many).expect("a table").columns.len(), MAX_TABLE_COLUMNS);
 }

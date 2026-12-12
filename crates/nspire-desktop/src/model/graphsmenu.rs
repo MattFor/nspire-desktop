@@ -107,7 +107,13 @@ pub const MENU: &[Item] = &[
 			),
 		],
 	),
-	Sub("Table", &[Off("Split-screen Table"), Off("Remove Table")]),
+	Sub(
+		"Table",
+		&[
+			Insert("Split-screen Table", "split-table"),
+			Insert("Remove Table", "remove-table"),
+		],
+	),
 	Sub(
 		"Geometry",
 		&[

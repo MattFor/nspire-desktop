@@ -892,7 +892,10 @@ impl DocTab {
 			match doc.problem(page.problem).and_then(|p| p.page(page.page)) {
 				Ok(pg) => (
 					pg.panes()
-						.map(|p| (p.id(), p.app().map_err(|e| e.to_string())))
+						.map(|p| {
+							let table = nspire_doc::apps::function_table(p.element());
+							(p.id(), p.app().map_err(|e| e.to_string()), table)
+						})
 						.collect::<Vec<_>>(),
 					pg.layout(),
 				),
@@ -920,7 +923,12 @@ impl DocTab {
 		});
 		let mut views = Vec::new();
 		let mut frames = Vec::new();
-		for (i, (id, app)) in apps.into_iter().enumerate() {
+		for (i, (id, app, table)) in apps.into_iter().enumerate() {
+			// A Graphs page's split-screen table is drawn by the page beside it.
+			let graphs = views.iter().find_map(|v| match v {
+				View::Graphs(g) => Some(g.clone()),
+				_ => None,
+			});
 			let view = match app {
 				Ok(App::Calculator(c)) => View::Calc(calc::CalcView::new(self, id, &c)),
 				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
@@ -930,7 +938,10 @@ impl DocTab {
 					View::Geometry(geometry::GeometryView::new(self, id))
 				}
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
-				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s)),
+				Ok(App::Lists(s)) => match table.zip(graphs) {
+					Some((t, g)) => View::Other(g.attach_table(id, t)),
+					None => View::Lists(lists::ListsView::new(self, id, &s)),
+				},
 				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 				Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
 				Ok(App::Question(q)) => View::Question(super::question::QuestionView::new(self, id, &q)),
