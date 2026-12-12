@@ -1,7 +1,7 @@
 //! Lists & Spreadsheet without widgets: the cursor and selection as TI moves them, what a cell shows and what its
 //! editor starts with, and what a typed entry stores.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::RangeInclusive;
 
 use nspire_cas::{Cas, Definition};
@@ -533,95 +533,217 @@ impl Ref {
 	}
 }
 
-/// Whether an edit would leave the page as it is: a cell set as it stands, or a column given the values it holds.
-pub fn unchanged(sheet: &Spreadsheet, edit: &ListsEdit) -> bool {
-	match edit {
-		ListsEdit::SetCell { column, cell } => sheet.columns.get(*column).and_then(|c| c.cell(cell.row)) == Some(cell),
-		ListsEdit::SetColumnValues { column, values } => sheet
-			.columns
-			.get(*column)
-			.is_some_and(|c| c.list_text() == format!("{{{}}}", values.join(","))),
-		_ => false,
-	}
-}
-
-/// Every formula cell and the references it reads.
-fn formula_refs(sheet: &Spreadsheet) -> Vec<((usize, u32), Vec<Ref>)> {
-	sheet
+/// Drops the edits that would leave the page as it is: a cell set as it stands, or a column given the values it
+/// holds.
+pub fn drop_unchanged(sheet: &Spreadsheet, edits: &mut Vec<ListsEdit>) {
+	// Reversed, so the first of two cells at one row wins, as in `Column::cell`.
+	let cells: HashMap<(usize, u32), &Cell> = sheet
 		.columns
 		.iter()
 		.enumerate()
-		.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x)))
-		.filter(|(_, x)| x.formula.starts_with('='))
-		.map(|(at, x)| (at, substitute(&x.formula, |_| String::new()).1))
-		.collect()
+		.flat_map(|(c, col)| col.cells.iter().rev().map(move |x| ((c, x.row), x)))
+		.collect();
+	edits.retain(|edit| match edit {
+		ListsEdit::SetCell { column, cell } => cells.get(&(*column, cell.row)) != Some(&cell),
+		ListsEdit::SetColumnValues { column, values } => !sheet
+			.columns
+			.get(*column)
+			.is_some_and(|c| c.list_text() == format!("{{{}}}", values.join(","))),
+		_ => true,
+	});
 }
 
-/// Every formula cell, each after the cells it reads (Actions ▸ Recalculate). Cells in a cycle are left out.
-pub fn formula_cells(sheet: &Spreadsheet) -> Vec<(usize, u32)> {
-	let formulas = formula_refs(sheet);
-	let todo = formulas.iter().map(|f| f.0).collect();
-	in_order(&formulas, todo)
+/// Leaves of the row tree of a column ([`Formulas`]): a power of two above [`MAX_ROWS`].
+const LEAVES: usize = 4096;
+
+/// The row-tree nodes `(column, node)` that cover rows `r0..=r1` of column `c`: at most two a level.
+fn cover(c: usize, r0: u32, r1: u32, out: &mut Vec<(usize, usize)>) {
+	let (mut l, mut r) = (r0 as usize + LEAVES, r1 as usize + LEAVES + 1);
+	while l < r {
+		if l % 2 == 1 {
+			out.push((c, l));
+			l += 1;
+		}
+		if r % 2 == 1 {
+			r -= 1;
+			out.push((c, r));
+		}
+		(l, r) = (l / 2, r / 2);
+	}
 }
 
-/// The cells to compute again after `changed` cells changed, each after the cells it reads: formula cells that
-/// read a changed cell, then the ones that read those. Cells in a cycle are left out.
-pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<(usize, u32)> {
-	let formulas = formula_refs(sheet);
-	let mut dirty: Vec<(usize, u32)> = changed.to_vec();
-	let mut todo: Vec<(usize, u32)> = Vec::new();
-	let mut i = 0;
-	while i < dirty.len() {
-		let (c, r) = dirty[i];
-		for (at, refs) in &formulas {
-			if refs.iter().any(|x| x.reads(c, r)) && !dirty.contains(at) {
-				dirty.push(*at);
-				todo.push(*at);
+/// The cells a reference may read: a whole column counts as [`MAX_ROWS`].
+fn area(r: Ref) -> usize {
+	match r {
+		Ref::Cell(..) => 1,
+		Ref::Range(c0, r0, c1, r1) => (c0.abs_diff(c1) + 1) * (r0.abs_diff(r1) as usize + 1),
+		Ref::Column(_) => MAX_ROWS as usize,
+	}
+}
+
+/// A page's formula cells and what each reads, as nodes of one binary tree over the rows of each column (a
+/// segment tree): a cell is a leaf, a range a few nodes a column, a whole column the root. A cell's ancestors are the
+/// nodes that hold it, so finding and ordering the formulas that read changed cells costs the size of the formulas,
+/// never the size of their ranges.
+struct Formulas<'a> {
+	/// Column, row and formula of each formula cell; a foreign page can hold two at one row.
+	cells: Vec<(usize, u32, &'a str)>,
+	/// The nodes each formula reads.
+	reads: Vec<Vec<(usize, usize)>>,
+	/// The formulas that read each node.
+	readers: HashMap<(usize, usize), Vec<usize>>,
+}
+
+impl<'a> Formulas<'a> {
+	fn new(sheet: &'a Spreadsheet) -> Formulas<'a> {
+		let mut f = Formulas {
+			cells: Vec::new(),
+			reads: Vec::new(),
+			readers: HashMap::new(),
+		};
+		for (c, col) in sheet.columns.iter().enumerate() {
+			for x in col.cells.iter().filter(|x| x.formula.starts_with('=')) {
+				let refs = substitute(&x.formula, |_| String::new()).1;
+				let mut nodes = Vec::new();
+				// Past the cap the formula is an error whatever its cells hold, so it reads nothing.
+				if refs.iter().map(|&r| area(r)).sum::<usize>() <= MAX_READ {
+					for r in refs {
+						match r {
+							Ref::Cell(c, r) => nodes.push((c, r as usize + LEAVES)),
+							Ref::Range(c0, r0, c1, r1) => {
+								for c in c0.min(c1)..=c0.max(c1) {
+									cover(c, r0.min(r1), r0.max(r1), &mut nodes);
+								}
+							}
+							Ref::Column(c) => nodes.push((c, 1)),
+						}
+					}
+				}
+				nodes.sort_unstable();
+				nodes.dedup();
+				for &n in &nodes {
+					f.readers.entry(n).or_default().push(f.cells.len());
+				}
+				f.cells.push((c, x.row, &x.formula));
+				f.reads.push(nodes);
 			}
 		}
-		i += 1;
+		f
 	}
-	in_order(&formulas, todo)
+
+	/// The formulas that read a `changed` cell, then the ones that read those; changed cells are not among them.
+	fn reach(&self, changed: &[(usize, u32)]) -> Vec<bool> {
+		let skip: HashSet<(usize, u32)> = changed.iter().copied().collect();
+		let mut dirty = vec![false; self.cells.len()];
+		let mut seen = HashSet::new();
+		let mut queue = changed.to_vec();
+		while let Some((c, r)) = queue.pop() {
+			// A node seen before has its readers marked, and so has every node above it.
+			let mut n = r as usize + LEAVES;
+			while n >= 1 && seen.insert((c, n)) {
+				for &j in self.readers.get(&(c, n)).into_iter().flatten() {
+					let (jc, jr, _) = self.cells[j];
+					if !dirty[j] && !skip.contains(&(jc, jr)) {
+						dirty[j] = true;
+						queue.push((jc, jr));
+					}
+				}
+				n /= 2;
+			}
+		}
+		dirty
+	}
+
+	/// The `todo` formulas as jobs, each after the `todo` formulas it reads (Kahn's algorithm). A node waits for the
+	/// `todo` cells below it; cells in a cycle, and cells that wait for one, are left out.
+	fn order(&self, todo: &[bool]) -> Vec<Job> {
+		let up = |c: usize, r: u32| {
+			std::iter::successors(Some(r as usize + LEAVES), |n| Some(n / 2).filter(|&n| n >= 1)).map(move |n| (c, n))
+		};
+		let mut pending: HashMap<(usize, usize), u32> = HashMap::new();
+		for (i, &(c, r, _)) in self.cells.iter().enumerate() {
+			if todo[i] {
+				for n in up(c, r) {
+					*pending.entry(n).or_default() += 1;
+				}
+			}
+		}
+		let mut waits: Vec<usize> = self
+			.reads
+			.iter()
+			.map(|nodes| nodes.iter().filter(|n| pending.contains_key(n)).count())
+			.collect();
+		let mut ready: VecDeque<usize> = (0..self.cells.len()).filter(|&i| todo[i] && waits[i] == 0).collect();
+		let mut jobs = Vec::new();
+		while let Some(i) = ready.pop_front() {
+			let (c, r, formula) = self.cells[i];
+			jobs.push(Job::Cell(c, r, formula.to_owned()));
+			for n in up(c, r) {
+				let left = pending.get_mut(&n).map_or(0, |p| {
+					*p -= 1;
+					*p
+				});
+				if left > 0 {
+					continue;
+				}
+				for &j in self.readers.get(&n).into_iter().flatten().filter(|&&j| todo[j]) {
+					waits[j] -= 1;
+					if waits[j] == 0 {
+						ready.push_back(j);
+					}
+				}
+			}
+		}
+		jobs
+	}
 }
 
-/// `todo` in an order where a cell is ready once no other pending cell is one it reads; a cycle stops it.
-fn in_order(formulas: &[((usize, u32), Vec<Ref>)], mut todo: Vec<(usize, u32)>) -> Vec<(usize, u32)> {
-	let mut order = Vec::new();
-	while !todo.is_empty() {
-		let ready = todo.iter().position(|at| {
-			let refs = &formulas.iter().find(|(a, _)| a == at).map(|(_, r)| r);
-			todo.iter()
-				.all(|o| o == at || !refs.is_some_and(|refs| refs.iter().any(|x| x.reads(o.0, o.1))))
-		});
-		match ready {
-			Some(k) => order.push(todo.remove(k)),
-			None => break,
-		}
-	}
-	order
+/// Every formula cell as a job, each after the cells it reads (Actions ▸ Recalculate). Cells in a cycle are left out.
+pub fn formula_cells(sheet: &Spreadsheet) -> Vec<Job> {
+	let f = Formulas::new(sheet);
+	f.order(&vec![true; f.cells.len()])
+}
+
+/// The cells to compute again after `changed` cells changed, as jobs, each after the cells it reads: formula cells
+/// that read a changed cell, then the ones that read those. Cells in a cycle are left out.
+pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<Job> {
+	let f = Formulas::new(sheet);
+	f.order(&f.reach(changed))
+}
+
+/// Most cells one formula may read, and most text its references may expand to: one full page. Past either the
+/// formula gives TI's memory error **\[inferred\]**; so does a computation past [`MAX_RUN_TEXT`].
+pub const MAX_READ: usize = COLUMNS * MAX_ROWS as usize;
+/// See [`MAX_READ`]: a page of 14-digit numbers is about 1.5 MB.
+pub const MAX_TEXT: usize = 8 << 20;
+/// Most text all the formulas of one computation may expand to (see [`MAX_READ`]).
+pub const MAX_RUN_TEXT: usize = 32 * MAX_TEXT;
+/// TI's error code past [`MAX_READ`] **\[inferred\]**: 670 Low Memory.
+const TOO_BIG: u16 = 670;
+
+/// The cells a reference reads, row by row; a column reads to its last stored row (`last`).
+fn cells_of(r: Ref, last: &HashMap<usize, u32>) -> Vec<(usize, u32)> {
+	let (c0, r0, c1, r1) = match r {
+		Ref::Cell(c, row) => (c, row, c, row),
+		Ref::Range(c0, r0, c1, r1) => (c0.min(c1), r0.min(r1), c0.max(c1), r0.max(r1)),
+		Ref::Column(c) => (c, 1, c, last.get(&c).copied().unwrap_or(0)),
+	};
+	(r0..=r1).flat_map(|row| (c0..=c1).map(move |c| (c, row))).collect()
 }
 
 /// The text a reference stands for in an expression: a value in brackets, a list for a range or column, `_` for
 /// an empty cell.
-fn ref_value(r: Ref, values: &HashMap<(usize, u32), String>) -> String {
-	let one = |c: usize, row: u32| match values.get(&(c, row)).filter(|v| !v.is_empty()) {
-		Some(v) => format!("({v})"),
-		None => "_".to_owned(),
-	};
+fn ref_value(r: Ref, values: &HashMap<(usize, u32), String>, last: &HashMap<usize, u32>) -> String {
+	let items: Vec<String> = cells_of(r, last)
+		.into_iter()
+		.map(|k| match values.get(&k).filter(|v| !v.is_empty()) {
+			Some(v) => format!("({v})"),
+			None => "_".to_owned(),
+		})
+		.collect();
 	match r {
-		Ref::Cell(c, row) => one(c, row),
-		Ref::Range(c0, r0, c1, r1) => {
-			let items: Vec<String> = (r0.min(r1)..=r0.max(r1))
-				.flat_map(|row| (c0.min(c1)..=c0.max(c1)).map(move |c| (c, row)))
-				.map(|(c, row)| one(c, row))
-				.collect();
-			format!("{{{}}}", items.join(","))
-		}
-		Ref::Column(c) => {
-			let last = values.keys().filter(|k| k.0 == c).map(|k| k.1).max().unwrap_or(0);
-			let items: Vec<String> = (1..=last).map(|row| one(c, row)).collect();
-			format!("{{{}}}", items.join(","))
-		}
+		Ref::Cell(..) => items.concat(),
+		_ => format!("{{{}}}", items.join(",")),
 	}
 }
 
@@ -668,10 +790,7 @@ pub fn followers(sheet: &Spreadsheet) -> Vec<Job> {
 		.iter()
 		.flat_map(|&c| sheet.columns[c].cells.iter().map(move |x| (c, x.row)))
 		.collect();
-	let mut jobs: Vec<Job> = dependents(sheet, &cells)
-		.into_iter()
-		.filter_map(|(c, r)| Some(Job::Cell(c, r, cell(sheet, c, r)?.formula.clone())))
-		.collect();
+	let mut jobs = dependents(sheet, &cells);
 	let columns = column_dependents(sheet, &named).into_iter();
 	jobs.extend(columns.filter_map(|c| Some(Job::Column(c, sheet.columns[c].formula.clone()?))));
 	jobs
@@ -710,7 +829,8 @@ pub fn column_dependents(sheet: &Spreadsheet, changed: &[usize]) -> Vec<usize> {
 
 /// Computes in order on `cas`: each formula with its references replaced by the values so far. A cell's value is
 /// the engine's full-precision result or its error text; a column formula fills the column from row 1 and fails
-/// as a whole. Before a column formula, the `names` of columns are defined as their lists so far.
+/// as a whole. Before a column formula, the `names` of columns are defined as their lists so far. A formula that
+/// reads too much ([`MAX_READ`]) gives TI's memory error before anything is expanded.
 pub fn compute(
 	cas: &mut impl Cas,
 	names: &[(usize, String)],
@@ -718,28 +838,49 @@ pub fn compute(
 	mut values: HashMap<(usize, u32), String>,
 	settings: &DisplaySettings,
 ) -> Result<Vec<ListsEdit>, String> {
+	let mut last: HashMap<usize, u32> = HashMap::new();
+	for &(c, r) in values.keys() {
+		let l = last.entry(c).or_default();
+		*l = (*l).max(r);
+	}
+	let mut spent = 0;
 	let mut out = Vec::new();
 	for job in jobs {
 		let formula = match &job {
 			Job::Cell(_, _, f) => f.clone(),
 			Job::Column(_, f) => {
 				for (c, name) in names {
-					if let Ok(n) = nspire_math::parse(&ref_value(Ref::Column(*c), &values)) {
+					if let Ok(n) = nspire_math::parse(&ref_value(Ref::Column(*c), &values, &last)) {
 						let _ = cas.define(name, Definition::Value(n), settings);
 					}
 				}
 				f.clone()
 			}
 		};
-		let (text, _) = substitute(&formula, |r| ref_value(r, &values));
-		let result = nspire_math::parse(&text)
-			.map_err(|e| format!("Error: {}", e.message))
-			.and_then(|n| cas.evaluate(&n, settings).map_err(|e| e.display()))
-			.map(|o| nspire_math::to_linear(&o.full));
+		let (_, refs) = substitute(&formula, |_| String::new());
+		let size = |refs: &[Ref]| -> usize {
+			let cells = refs.iter().flat_map(|&r| cells_of(r, &last));
+			cells.map(|k| values.get(&k).map_or(2, |v| v.len() + 3)).sum()
+		};
+		let result = if refs.iter().map(|&r| area(r)).sum::<usize>() > MAX_READ || {
+			let n = size(&refs);
+			spent += n;
+			n > MAX_TEXT || spent > MAX_RUN_TEXT
+		} {
+			Err(nspire_cas::CasError::ti(TOO_BIG).display())
+		} else {
+			let (text, _) = substitute(&formula, |r| ref_value(r, &values, &last));
+			nspire_math::parse(&text)
+				.map_err(|e| format!("Error: {}", e.message))
+				.and_then(|n| cas.evaluate(&n, settings).map_err(|e| e.display()))
+				.map(|o| nspire_math::to_linear(&o.full))
+		};
 		match job {
 			Job::Cell(column, row, formula) => {
 				let data = result.unwrap_or_else(|e| e);
 				values.insert((column, row), data.clone());
+				let l = last.entry(column).or_default();
+				*l = (*l).max(row);
 				out.push(ListsEdit::SetCell {
 					column,
 					cell: Cell { row, formula, data },
@@ -759,6 +900,7 @@ pub fn compute(
 				};
 				values.retain(|k, _| k.0 != column);
 				values.extend((1..).zip(&items).map(|(row, v)| ((column, row), v.trim().to_owned())));
+				last.insert(column, u32::try_from(items.len()).unwrap_or(u32::MAX));
 				out.push(ListsEdit::SetColumnValues { column, values: items });
 			}
 		}
@@ -838,6 +980,106 @@ mod tests {
 		assert_eq!(done, Ok(Vec::new()));
 	}
 
+	fn at(jobs: Vec<Job>) -> Vec<(usize, u32)> {
+		jobs.into_iter()
+			.map(|j| match j {
+				Job::Cell(c, r, _) => (c, r),
+				Job::Column(..) => unreachable!("cells only"),
+			})
+			.collect()
+	}
+
+	fn col(cells: Vec<Cell>) -> Column {
+		Column {
+			kind: ColumnKind::Cell,
+			name: None,
+			formula: None,
+			cells,
+			width: 72,
+		}
+	}
+
+	/// Finding and ordering dependents costs the size of the formulas, never their count squared (2026-12-05, in a
+	/// release build: 11.2 s for the first page, 9.6 s for the chain; a debug build is about ten times slower).
+	#[test]
+	fn dependents_scale() {
+		let cell = |row: u32, f: String| Cell {
+			row,
+			formula: f,
+			data: String::new(),
+		};
+		let rows = || 1..=MAX_ROWS;
+		let t = std::time::Instant::now();
+		// 25 columns × 2500 rows of `=a1`.
+		let wide = Spreadsheet {
+			columns: (0..COLUMNS)
+				.map(|c| {
+					col(if c == 0 {
+						Vec::new()
+					} else {
+						rows().map(|r| cell(r, "=a1".into())).collect()
+					})
+				})
+				.collect(),
+		};
+		assert_eq!(dependents(&wide, &[(0, 1)]).len(), 25 * 2500);
+		assert_eq!(formula_cells(&wide).len(), 25 * 2500);
+		// Column b reads down (b_r = a1 + b_(r+1)), stored in reverse.
+		let chain = Spreadsheet {
+			columns: vec![
+				col(Vec::new()),
+				col(rows().rev().map(|r| cell(r, format!("=a1+b{}", r + 1))).collect()),
+			],
+		};
+		let order = at(dependents(&chain, &[(0, 1)]));
+		assert_eq!((order.len(), order[0], order[2499]), (2500, (1, 2500), (1, 1)));
+		// Column a reads up (a_r = a_(r-1)); every cell of b sums all of a, so b waits for a.
+		let ranges = Spreadsheet {
+			columns: vec![
+				col((2..=MAX_ROWS).map(|r| cell(r, format!("=a{}", r - 1))).collect()),
+				col(rows().map(|r| cell(r, "=sum(a1:a2500)".into())).collect()),
+			],
+		};
+		let order = at(dependents(&ranges, &[(0, 1)]));
+		assert_eq!(order.len(), 2499 + 2500);
+		assert!(order[..2499].iter().zip(2..).all(|(&p, r)| p == (0, r)));
+		assert!(order[2499..].iter().all(|p| p.0 == 1));
+		// The view drops the results that change nothing in one pass too.
+		let mut edits: Vec<ListsEdit> = rows()
+			.map(|row| ListsEdit::SetCell {
+				column: 1,
+				cell: cell(row, "=a1".into()),
+			})
+			.collect();
+		drop_unchanged(&wide, &mut edits);
+		assert!(edits.is_empty());
+		assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+	}
+
+	/// A formula that reads more than a page, or whose references expand to too much text, is TI's memory error
+	/// before anything is expanded.
+	#[test]
+	fn reading_too_much_is_an_error() {
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		let big = "1".repeat(MAX_TEXT / 4);
+		let values: HashMap<(usize, u32), String> = [((0, 1), big), ((1, 1), "2".into())].into();
+		let jobs = vec![
+			Job::Cell(2, 1, "=sum(a1:z2500)+a1".into()),
+			Job::Cell(2, 2, "=a1+a1+a1+a1+a1".into()),
+			Job::Cell(2, 3, "=b1*2".into()),
+		];
+		let out = compute(&mut cas, &[], jobs, values, &s).unwrap();
+		let data: Vec<&str> = out
+			.iter()
+			.map(|e| match e {
+				ListsEdit::SetCell { cell, .. } => cell.data.as_str(),
+				_ => unreachable!("cells only"),
+			})
+			.collect();
+		assert_eq!(data, ["Error: Low Memory", "Error: Low Memory", "4"]);
+	}
+
 	#[test]
 	fn dependents_in_order() {
 		let cell = |row: u32, f: &str| Cell {
@@ -859,7 +1101,8 @@ mod tests {
 			],
 		};
 		// b1 reads a1; a2 reads b1; b2 reads a1:a2, so it waits for a2.
-		assert_eq!(dependents(&sheet, &[(0, 1)]), [(1, 1), (0, 2), (1, 2)]);
+		assert_eq!(at(dependents(&sheet, &[(0, 1)])), [(1, 1), (0, 2), (1, 2)]);
+		assert_eq!(at(formula_cells(&sheet)), [(0, 1), (1, 1), (0, 2), (1, 2)]);
 		// a3 reads itself: a cycle, left out.
 		assert!(dependents(&sheet, &[(0, 3)]).is_empty());
 		// A row inserted at 2 in every column: b2's range grows, a3 moves to a4 and reads itself there; a2 moves
@@ -1080,5 +1323,14 @@ mod tests {
 		};
 		assert!(dependents(&sheet, &[(2, 1)]).is_empty());
 		assert_eq!(column_dependents(&sheet, &[0]), [1]);
+		// Two formula cells at one row (a foreign file): both are computed, after the cells they read.
+		let sheet = Spreadsheet {
+			columns: vec![super::tests::col(vec![
+				cell(1, "=c1"),
+				cell(1, "=c1*2"),
+				cell(2, "=a1"),
+			])],
+		};
+		assert_eq!(at(dependents(&sheet, &[(2, 1)])), [(0, 1), (0, 1), (0, 2)]);
 	}
 }

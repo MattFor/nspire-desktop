@@ -1,6 +1,8 @@
 //! Lists & Spreadsheet (`tabulator`, spec section 7.6): columns A–Z with their list binding, column formula and
 //! cells. Cell `data` and bound lists in `sym` are cached results the engine refreshes.
 
+use std::collections::{BTreeMap, HashMap};
+
 use super::{check_text, set_child_text};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, invalid, structure};
@@ -59,13 +61,15 @@ impl Column {
 
 	/// The list the column holds: its values from row 1 to its last cell, `_` (void) for empty rows.
 	pub fn list_text(&self) -> String {
-		let last = self.cells.iter().map(|c| c.row).max().unwrap_or(0);
-		let items: Vec<&str> = (1..=last)
-			.map(|r| {
-				self.cell(r)
-					.map_or("_", |c| if c.data.is_empty() { "_" } else { c.data.as_str() })
-			})
-			.collect();
+		let mut cells: Vec<&Cell> = self.cells.iter().filter(|c| c.row >= 1).collect();
+		// Stable: the first of two cells at one row wins, as in `cell`.
+		cells.sort_by_key(|c| c.row);
+		cells.dedup_by_key(|c| c.row);
+		let mut items: Vec<&str> = Vec::new();
+		for c in cells {
+			items.resize(c.row as usize - 1, "_");
+			items.push(if c.data.is_empty() { "_" } else { &c.data });
+		}
 		format!("{{{}}}", items.join(","))
 	}
 }
@@ -192,6 +196,9 @@ pub enum ListsEdit {
 		/// Width.
 		width: u32,
 	},
+	/// Several edits in order as one change of the page (a computation's results); cells are stored a column at a
+	/// time. Its column names are not checked against each other.
+	Batch(Vec<ListsEdit>),
 }
 
 fn read_column(c: &Element, ns: &Ns) -> Column {
@@ -337,16 +344,94 @@ pub(crate) fn new_widget(w: Element, ns: &Ns, guid: &str) -> Element {
 		.child_with(function_table)
 }
 
-pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Error> {
+/// The child index of column `index` in `tb:columns`.
+fn column_at(cols: &Element, ns: &Ns, index: usize) -> Result<usize, Error> {
+	cols.indexed_elements()
+		.filter(|(_, c)| ns.is(c, "column"))
+		.nth(index)
+		.map(|(i, _)| i)
+		.ok_or_else(|| invalid(format!("no column {index}")))
+}
+
+fn columns_mut<'w>(w: &'w mut Element, ns: &Ns) -> Result<&'w mut Element, Error> {
 	let path = columns_path(w, ns).ok_or_else(|| structure("Lists & Spreadsheet page without tb:table/tb:columns"))?;
-	let cols = w.element_mut(&path).ok_or_else(|| structure("tb:columns"))?;
-	let at_of = |cols: &Element, index: usize| {
-		cols.indexed_elements()
-			.filter(|(_, c)| ns.is(c, "column"))
-			.nth(index)
-			.map(|(i, _)| i)
-			.ok_or_else(|| invalid(format!("no column {index}")))
-	};
+	w.element_mut(&path).ok_or_else(|| structure("tb:columns"))
+}
+
+fn cell_element(ns: &Ns, cell: &Cell) -> Result<Element, Error> {
+	if cell.row == 0 || cell.row > MAX_ROWS {
+		return Err(invalid(format!("row {} is outside 1–{MAX_ROWS}", cell.row)));
+	}
+	check_text(&cell.formula)?;
+	check_text(&cell.data)?;
+	Ok(Element::new(&ns.name("cell"))
+		.child_with(ns.text_element("rowId", &cell.row.to_string()))
+		.child_with(ns.text_element("formula", &cell.formula))
+		.child_with(ns.text_element("data", &cell.data)))
+}
+
+/// Stores cells where [`ListsEdit::SetCell`] one by one would put them, in one pass over each column.
+fn set_cells(w: &mut Element, ns: &Ns, by_column: BTreeMap<usize, Vec<Cell>>) -> Result<(), Error> {
+	for (column, mut new) in by_column {
+		// The last edit of a row wins.
+		new.reverse();
+		new.sort_by_key(|c| c.row);
+		new.dedup_by_key(|c| c.row);
+		let cols = columns_mut(w, ns)?;
+		let i = column_at(cols, ns, column)?;
+		let Some(col) = cols.children[i].as_element_mut() else {
+			unreachable!("found as element")
+		};
+		let cells = cells_mut(col, ns);
+		cells.self_closing = false;
+		let rows = rows_of(cells, ns);
+		let mut first = HashMap::new();
+		for &(k, r) in rows.iter().rev() {
+			first.insert(r, k);
+		}
+		let mut add = Vec::new();
+		for c in new {
+			match first.get(&c.row) {
+				Some(&k) => cells.children[k] = Node::Element(cell_element(ns, &c)?),
+				None => add.push(cell_element(ns, &c).map(|e| (c.row, e))?),
+			}
+		}
+		if add.is_empty() {
+			continue;
+		}
+		// A new cell goes before the first cell of a later row, else after the last cell.
+		let row_at: HashMap<usize, u32> = rows.iter().copied().collect();
+		let end = rows.last().map_or(cells.children.len(), |(k, _)| k + 1);
+		let mut add = add.into_iter().peekable();
+		for (k, node) in std::mem::take(&mut cells.children).into_iter().enumerate() {
+			let before = row_at.get(&k).copied().unwrap_or(0);
+			while let Some((_, e)) = add.next_if(|(r, _)| k == end || *r < before) {
+				cells.children.push(Node::Element(e));
+			}
+			cells.children.push(node);
+		}
+		cells.children.extend(add.map(|(_, e)| Node::Element(e)));
+	}
+	Ok(())
+}
+
+pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Error> {
+	if let ListsEdit::Batch(edits) = edit {
+		// A SetCell scans its whole column, so cells wait and go in a column at a time.
+		let mut cells: BTreeMap<usize, Vec<Cell>> = BTreeMap::new();
+		for e in edits {
+			match e {
+				ListsEdit::SetCell { column, cell } => cells.entry(column).or_default().push(cell),
+				e => {
+					set_cells(w, ns, std::mem::take(&mut cells))?;
+					apply(w, ns, e)?;
+				}
+			}
+		}
+		return set_cells(w, ns, cells);
+	}
+	let cols = columns_mut(w, ns)?;
+	let at_of = |cols: &Element, index: usize| column_at(cols, ns, index);
 	let index = match &edit {
 		ListsEdit::SetCell { column, .. }
 		| ListsEdit::ClearCell { column, .. }
@@ -374,6 +459,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			}
 			return Ok(());
 		}
+		ListsEdit::Batch(_) => unreachable!("handled above"),
 		ListsEdit::InsertColumn { at } | ListsEdit::DeleteColumn { at } => {
 			let i = at_of(cols, *at)?;
 			let last = at_of(cols, COLUMNS - 1).unwrap_or(cols.children.len() - 1);
@@ -395,18 +481,12 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 	};
 	match edit {
 		ListsEdit::SetCell { cell, .. } => {
-			if cell.row == 0 || cell.row > MAX_ROWS {
-				return Err(invalid(format!("row {} is outside 1–{MAX_ROWS}", cell.row)));
-			}
-			check_text(&cell.formula)?;
-			check_text(&cell.data)?;
-			let e = Element::new(&ns.name("cell"))
-				.child_with(ns.text_element("rowId", &cell.row.to_string()))
-				.child_with(ns.text_element("formula", &cell.formula))
-				.child_with(ns.text_element("data", &cell.data));
+			let e = cell_element(ns, &cell)?;
 			let cells = cells_mut(col, ns);
 			let rows = rows_of(cells, ns);
-			match rows.iter().find(|(_, r)| *r >= cell.row) {
+			// A column out of row order (a foreign file) gets no second cell at a row.
+			let same = rows.iter().find(|(_, r)| *r == cell.row);
+			match same.or_else(|| rows.iter().find(|(_, r)| *r > cell.row)) {
 				Some(&(i, r)) if r == cell.row => cells.children[i] = Node::Element(e),
 				Some(&(i, _)) => cells.children.insert(i, Node::Element(e)),
 				None => {
@@ -502,7 +582,8 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		ListsEdit::InsertRows { .. }
 		| ListsEdit::DeleteRows { .. }
 		| ListsEdit::InsertColumn { .. }
-		| ListsEdit::DeleteColumn { .. } => unreachable!("handled above"),
+		| ListsEdit::DeleteColumn { .. }
+		| ListsEdit::Batch(_) => unreachable!("handled above"),
 	}
 	Ok(())
 }
@@ -591,6 +672,69 @@ mod tests {
 		let w = crate::xml::parse(&xml).unwrap().root;
 		let rows: Vec<u32> = read(&w, &ns).columns[0].cells.iter().map(|c| c.row).collect();
 		assert_eq!(rows, [2]);
+	}
+
+	/// A batch stores what its edits one by one store, also in a foreign column out of row order, and a full page
+	/// of cells in one pass.
+	#[test]
+	fn batch_is_its_edits_in_one_pass() {
+		let ns = Ns::fixed("tb", "urn:tabulator");
+		let new = new_widget(Element::new("wdgt").attr_with("xmlns:tb", "urn:tabulator"), &ns, "G");
+		let cell = |row: &str| {
+			format!("<tb:cell><tb:rowId>{row}</tb:rowId><tb:formula>=1</tb:formula><tb:data>1</tb:data></tb:cell>")
+		};
+		let cells = format!(
+			"<tb:cells>{} {}{}{} </tb:cells>",
+			cell("5"),
+			cell("2"),
+			cell("9"),
+			cell("2")
+		);
+		let xml = new.to_xml().replacen("<tb:cells></tb:cells>", &cells, 1);
+		let foreign = crate::xml::parse(&xml).unwrap().root;
+		let set = |column, row, v: &str| ListsEdit::SetCell {
+			column,
+			cell: Cell {
+				row,
+				formula: format!("={v}"),
+				data: v.to_owned(),
+			},
+		};
+		let edits = vec![
+			set(0, 3, "a"),
+			set(1, 7, "b"),
+			set(0, 2, "c"),
+			set(0, 12, "d"),
+			set(0, 1, "e"),
+			set(0, 3, "f"),
+			ListsEdit::ClearCell { column: 0, row: 5 },
+			set(0, 6, "g"),
+			ListsEdit::InsertRows {
+				column: None,
+				at: 1,
+				count: 1,
+			},
+			set(1, 1, "h"),
+		];
+		let (mut one, mut batch) = (foreign.clone(), foreign);
+		for e in edits.clone() {
+			apply(&mut one, &ns, e).unwrap();
+		}
+		apply(&mut batch, &ns, ListsEdit::Batch(edits)).unwrap();
+		assert_eq!(batch.to_xml(), one.to_xml());
+		let mut full = new;
+		let all = (0..COLUMNS).flat_map(|c| (1..=MAX_ROWS).rev().map(move |r| set(c, r, "=a1")));
+		let t = std::time::Instant::now();
+		apply(&mut full, &ns, ListsEdit::Batch(all.collect())).unwrap();
+		assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+		let sheet = read(&full, &ns);
+		assert!(
+			sheet
+				.columns
+				.iter()
+				.all(|c| c.cells.len() == MAX_ROWS as usize && c.cells[0].row == 1)
+		);
+		assert!(apply(&mut full, &ns, ListsEdit::Batch(vec![set(0, 0, "x")])).is_err());
 	}
 
 	#[test]

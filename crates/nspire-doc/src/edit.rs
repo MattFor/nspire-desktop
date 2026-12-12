@@ -678,6 +678,7 @@ impl Document {
 					| ListsEdit::SetColumnValues { column, .. }
 					| ListsEdit::SetColumnName { column, .. } => Some(Some(*column)),
 					ListsEdit::InsertRows { column, .. } | ListsEdit::DeleteRows { column, .. } => Some(*column),
+					ListsEdit::Batch(_) => Some(None),
 					_ => None,
 				};
 				self.edit_widget(pane, AppKind::Lists, |w, ns| apps::apply_lists(w, ns, edit))?;

@@ -813,11 +813,7 @@ impl ListsView {
 			}
 		}
 		let changed: Vec<(usize, u32)> = entries.iter().map(|(c, r, _)| (*c, *r)).collect();
-		for (c, r) in model::dependents(&sheet, &changed) {
-			if let Some(cell) = model::cell(&sheet, c, r) {
-				jobs.push(model::Job::Cell(c, r, cell.formula.clone()));
-			}
-		}
+		jobs.extend(model::dependents(&sheet, &changed));
 		// ponytail: one pass; cells that read a recomputed formula column wait for their own next edit.
 		let mut columns: Vec<usize> = formulas.iter().filter(|f| f.1.is_some()).map(|f| f.0).collect();
 		let touched: Vec<usize> = changed.iter().map(|c| c.0).chain(columns.iter().copied()).collect();
@@ -939,10 +935,7 @@ impl ListsView {
 	pub fn recalculate(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let sheet = self.sheet.borrow().clone();
-		let cells = model::formula_cells(&sheet).into_iter();
-		let mut jobs: Vec<model::Job> = cells
-			.filter_map(|(c, r)| Some(model::Job::Cell(c, r, model::cell(&sheet, c, r)?.formula.clone())))
-			.collect();
+		let mut jobs = model::formula_cells(&sheet);
 		let columns = sheet.columns.iter().enumerate();
 		jobs.extend(columns.filter_map(|(c, col)| Some(model::Job::Column(c, col.formula.clone()?))));
 		self.run(&tab, sheet, jobs, Vec::new());
@@ -1230,7 +1223,13 @@ fn commit(tab: &DocTab, pane: PaneId, view: Option<&ListsView>, label: &str, edi
 	if tab.is_read_only() || edits.is_empty() {
 		return;
 	}
-	let edits = edits.into_iter().map(|edit| Edit::Lists { pane, edit }).collect();
+	// One change of the page: each edit alone would copy the whole problem (65 ms on a full page).
+	let edit = if edits.len() == 1 {
+		edits.into_iter().next().expect("one edit")
+	} else {
+		ListsEdit::Batch(edits)
+	};
+	let edits = vec![Edit::Lists { pane, edit }];
 	if tab.transaction(label, edits, view.map(|_| pane), false) {
 		if let Some(v) = view {
 			v.reload(tab);
@@ -1276,7 +1275,7 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 			Ok(more) => {
 				edits.extend(more);
 				if let Ok(App::Lists(now)) = tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
-					edits.retain(|e| !model::unchanged(&now, e));
+					model::drop_unchanged(&now, &mut edits);
 				}
 				if edits.is_empty()
 					&& let Some(v) = &view
