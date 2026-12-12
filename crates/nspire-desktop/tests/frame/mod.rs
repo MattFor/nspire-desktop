@@ -970,3 +970,27 @@ fn find_class(w: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
 	}
 	None
 }
+
+/// Unplug the handheld while a row of its list has the focus. GTK 4.22 freed the row, then the pane's selectable
+/// "No handheld" text took the focus and read the freed row: a crash.
+pub fn frame_unplug_focused_row(c: &Ctx) -> Result<(), String> {
+	let (w, p) = (&c.w, &c.w.handheld);
+	if w.selected_handheld().is_none() {
+		c.connect()?;
+	}
+	c.go(p, c.handheld_root())?;
+	w.set_active(Side::Handheld);
+	p.view.grab_focus();
+	let focused = || {
+		p.view
+			.root()
+			.and_then(|r| r.focus())
+			.is_some_and(|f| f.is_ancestor(&p.view))
+	};
+	c.wait("a handheld row with the focus", focused)?;
+	c.backend.detach(PORT);
+	c.wait("unplugged", || w.selected_handheld().is_none())?;
+	c.h.pump(500);
+	check(p.empty_text().is_some(), || "no text in the empty pane".into())?;
+	c.connect()
+}

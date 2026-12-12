@@ -561,6 +561,13 @@ impl Pane {
 	/// Replace the rows.
 	pub fn set_rows(&self, rows: Vec<Row>) {
 		let objs: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
+		// GTK 4.22 frees a focused row it drops and then reads it when the empty text takes the focus: a crash.
+		if let Some(root) = self.view.root()
+			&& root.focus().is_some_and(|f| f.is_ancestor(&self.view))
+		{
+			root.set_focus(None::<&gtk::Widget>);
+			self.refocus.set(true);
+		}
 		self.store.splice(0, self.store.n_items(), &objs);
 		if !objs.is_empty() && self.refocus.replace(false) {
 			self.view.grab_focus();

@@ -4065,6 +4065,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("frame_narrow_window", frame::frame_narrow_window),
 		("frame_copyright", frame::frame_copyright),
 		("frame_status_zoom", frame::frame_status_zoom),
+		("frame_unplug_focused_row", frame::frame_unplug_focused_row),
 		("frame_paste_app_in_pane", frame::frame_paste_app_in_pane),
 	];
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
