@@ -2535,7 +2535,8 @@ and pastes `zzsq()` with the caret between the brackets. Not observed: a Calcula
 an unstored program. `getKey()` on an entry line gives `""`. With no TI-Innovator Hub, `Send`, `Get`, `GetStr` and
 `RefreshProbeVars` raise no error and store nothing. `DrawLine` on a handheld-size page switches to TI's graphics
 screen (header `Finished`). `Define` takes 256 nested `If…Then` blocks; the app refuses more than 32 (its parser
-recurses per block). `Recursion too deep` comes between 101 and 255 nested calls; the app stops at 64 (its stack).
+recurses per block). `Recursion too deep` comes between 101 and 255 nested calls; the app stops at 64 by choice (an 8 MiB stack budget
+guards it with `Recursion too deep`).
 A run keeps all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 1000.
 
 **Keys while a program runs (app).** F12 is Break, and Esc too until the program calls `getKey()`; after that Esc

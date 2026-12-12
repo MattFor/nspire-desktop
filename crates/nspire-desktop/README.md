@@ -33,7 +33,10 @@ Settings live in `$XDG_CONFIG_HOME/nspire-desktop/settings.ini`.
 
 The editor's Calculator and Notes math boxes evaluate with Giac (`giac` on `PATH`, see `crates/nspire-cas`);
 without it only numeric entries work. Python pages need `nspire-micropython` next to the executable or in
-`$NSPIRE_PYTHON_INTERPRETER` (see `crates/nspire-python`).
+`$NSPIRE_PYTHON_INTERPRETER` (see `crates/nspire-python`). Lua pages and widgets need `nspire-lua-host` next to
+the executable or in `$NSPIRE_LUA_HOST`. `cargo build` in the workspace builds it, but
+`cargo run -p nspire-desktop` alone does not. Without either program, the page says so.
+[docs/install.md](../../docs/install.md) has the install line for all three programs.
 
 **Why no libadwaita.** TI's frame is a classic menu bar, toolbar and status bar. libadwaita is built around header
 bars and replaces the user's GTK theme with its own stylesheet. Plain GTK 4 gives the classic layout, and the app
