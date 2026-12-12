@@ -728,6 +728,13 @@ impl Window {
 			Some("Program Editor"),
 			&section(&[item("New...", "win.insert-program", None)]),
 		);
+		py.append_submenu(
+			Some("Script Editor"),
+			&section(&[
+				item("Insert Script", "win.insert-script", None),
+				item("Edit Script", "win.edit-script", None),
+			]),
+		);
 		py.append_submenu(Some("Python"), &python);
 		menu(&[
 			section(&[
@@ -1082,6 +1089,11 @@ impl Window {
 			let t = t.clone();
 			w.spawn(|_| super::program::new_program(t));
 		});
+		self.add_doc_action("insert-script", |w, t| {
+			let t = t.clone();
+			w.spawn(|_| async move { _ = super::scripteditor::insert_script(t).await });
+		});
+		self.add_doc_action("edit-script", |_, t| _ = super::scripteditor::edit_script(t));
 		for (name, run) in [
 			(
 				"program-store",
@@ -2793,6 +2805,8 @@ impl Window {
 			("insert-datastats", doc && editable),
 			("insert-python", doc && editable),
 			("insert-program", doc && editable),
+			("insert-script", doc && editable),
+			("edit-script", editable && is(nspire_doc::AppKind::Lua)),
 			("insert-shell", doc && editable),
 			("delete-page", doc && editable),
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),

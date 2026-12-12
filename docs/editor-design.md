@@ -641,6 +641,36 @@ Go Direct driver is possible only if Vernier's protocol documentation and licenc
     Lua API reference.
 - **Plan:** a subset that runs the Stopwatch-class widgets first.
 - **Storage:** Luna's minimal page form for writing `[tns §7.5]`. Protected scripts (`sc:cry` ≠ 0) are refused.
+- **Script Editor (built):** Insert ▸ Script Editor ▸ Insert Script and Edit Script open a window with TI's menu
+  bar; Set Script stores the text and Set Script Title the `TITLE` entry. Debug and the tool panels wait for the
+  runner.
+
+#### 7.9.1 Lua runner (design, not built)
+
+The runner follows `nspire-python`: a crate `nspire-lua` with a host binary that runs one script in a child
+process. The app talks to it over framed messages on stdin and stdout.
+
+- **Runtime:** `mlua` with features `lua51` and `vendored` (TI's scripts are Lua 5.1). `mlua` and the vendored
+  Lua sources are MIT; nothing GPL is linked. `cargo deny check` must pass before the dependency lands.
+- **Confinement:** the `nspire-python` sandbox (`sandbox.rs`): Landlock with no file-system access and, on
+  ABI 4 and later, no TCP; `rlimit` caps on address space (256 MiB) and CPU time. The Lua state opens only
+  `base` (without `dofile`, `loadfile`, `require`), `string`, `table` and `math`; no `io`, `os`, `package`
+  or `debug`. `load` takes text only.
+- **Break and time:** a count hook every 10 000 instructions checks a Break flag and the event's time budget.
+  When the child does not answer within 200 ms, the app kills it. Break therefore acts at once.
+- **Messages:** the app sends Start (source, API level, page size, font metrics), events (`paint`, `timer`,
+  keys, mouse, `resize`, `varChange`) and variable values. The child sends draw lists, variable requests,
+  timer start and stop, invalidate, console lines and errors with the line number.
+- **Drawing:** `on.paint(gc)` records `gc` calls in the child; the app replays them with cairo, as
+  `nspire-python`'s `canvas.rs` does. String widths come from the metrics sent at Start, so `gc:getStringWidth`
+  needs no round trip.
+- **API order:** by use in the Stopwatch, the only script in the corpus (it defines `math.round` itself):
+  `gc:setColorRGB`, `gc:setFont`, `gc:drawString`, `platform.window`, `var.monitor`, `gc:fillPolygon`,
+  `gc:drawPolyLine`, `var.store`, `timer.getMilliSecCounter`, `gc:fillRect`, `gc:drawRect`, `var.recall`,
+  `timer.start`/`stop`, `on.varChange`, `on.resize`, `math.eval`, `gc:setPen`, the `getString*` measures,
+  `cursor.set`, then `toolpalette.register`, `platform.withGC`, `platform.hw`, `platform.apilevel` and the
+  mouse and key events.
+- **Limits:** at most 100 000 draw calls a frame, timers no faster than 10 ms, one runner per visible Lua page.
 
 ## 8. Architecture
 

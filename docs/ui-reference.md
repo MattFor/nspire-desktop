@@ -2532,6 +2532,27 @@ columns under a run header.
 Statistics work on recorded runs. Items that record data stay grey without a sensor. Strike Data, Restore Data,
 manual entry, curve fits and the graph tools are not built yet.
 
+### 12.27 Script Editor
+
+Read from `docfw.jar` (`LuaIdeMenuBar`, `strings.properties`) **[TI]**; not opened in TI yet.
+
+**Opening.** Insert ▸ Script Editor ▸ Insert Script asks `Enter title for this script.` and refuses a title
+over 32 characters (`The script name must not exceed 32 characters.`). Edit Script opens the script of the
+active Lua page.
+
+**Menu bar [TI].** File: Close Ctrl+W, Set Script Ctrl+S, Print Ctrl+P, Focus Script, Set Minimum API, Set
+Permissions, Exit. Edit: Undo Ctrl+Z, Redo Ctrl+Y, Cut, Copy, Paste, Find Ctrl+F, Replace Ctrl+R, Goto Line
+Ctrl+G, Set Script Title. Debug: Suspend Script, Resume Script, Enable Breakpoints, Disable Breakpoints, Step
+Into, Step Over. View: Restore Editor to Defaults, Zoom ▸, Title in Document View, Toolbar Text Labels, Tools ▸
+(Show Tools Panel, Callstack, Globals, Console, Locals, Resources). Help: TI-Nspire™ Script Editor API.
+
+**Close [TI].** With changed text, Close asks `You have unsaved content in {title}. Do you want to save before
+this script is closed?` (title `Save Script`).
+
+**This app.** Insert Script, Edit Script, Set Script, Set Script Title, Close with its question, Focus Script and
+the Edit items Undo to Paste work. Running scripts, Debug, the tool panels, Find, Replace, Goto Line, Zoom and
+the line-number gutter are not built yet.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

@@ -364,3 +364,94 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Insert ▸ Script Editor ▸ Insert Script: TI's title prompt refuses a long title, then a Lua page with the title
+/// opens in the Script Editor. Set Script stores the text; Close on changed text asks to save first. Edit Script
+/// opens the page again with what was stored.
+pub fn editor_script(c: &Ctx) -> Result<(), String> {
+	use nspire_desktop::ui::scripteditor::{TITLE_PROMPT, TITLE_TOO_LONG};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let lua = || match t
+		.doc
+		.borrow()
+		.pane(PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		})
+		.and_then(|p| p.app())
+	{
+		Ok(App::Lua(s)) => Some(s),
+		_ => None,
+	};
+	let typed = |title: &str| -> Result<String, String> {
+		let (d, text) = c.h.dialog("Script Title", 20)?;
+		let e = super::find_entry(d.upcast_ref()).ok_or("no title field")?;
+		e.set_text(title);
+		drop((e, d));
+		c.h.answer("Script Title", "OK")?;
+		Ok(text)
+	};
+	w.activate("insert-script");
+	let text = typed(&"x".repeat(33))?;
+	check(text.contains(TITLE_PROMPT), || text.clone())?;
+	let refused = c.h.answer("Error", "OK")?;
+	check(refused.contains(TITLE_TOO_LONG), || refused.clone())?;
+	typed("Stopwatch")?;
+	c.wait("Lua page", || {
+		lua().is_some_and(|s| s.title.as_deref() == Some("Stopwatch"))
+	})?;
+	let ed =
+		c.h.window("Script Editor - Stopwatch")
+			.ok_or("no Script Editor window")?;
+	let view = super::common::texts(ed.upcast_ref());
+	let tv = find_text_view(ed.upcast_ref()).ok_or("no script text")?;
+	tv.buffer()
+		.set_text("function on.paint(gc)\n  gc:drawString(\"hi\", 10, 10)\nend\n");
+	c.h.shot("script-editor.png")?;
+	gtk::prelude::WidgetExt::activate_action(&ed, "script.set-script", None).map_err(|e| e.to_string())?;
+	c.wait("script stored", || {
+		lua().is_some_and(|s| s.source.contains("gc:drawString"))
+	})?;
+	// Changed text: Close asks; No keeps the stored script.
+	tv.buffer().insert_at_cursor("-- more\n");
+	gtk::prelude::WidgetExt::activate_action(&ed, "script.close", None).map_err(|e| e.to_string())?;
+	let asked = c.h.answer("Save Script", "No")?;
+	check(asked.contains("unsaved content in Stopwatch"), || asked.clone())?;
+	c.wait("editor closed", || c.h.window("Script Editor - Stopwatch").is_none())?;
+	check(lua().is_some_and(|s| !s.source.contains("-- more")), || {
+		format!("{:?}", lua())
+	})?;
+	drop((ed, view));
+	w.activate("edit-script");
+	c.wait("editor again", || c.h.window("Script Editor - Stopwatch").is_some())?;
+	let ed = c.h.window("Script Editor - Stopwatch").ok_or("no editor")?;
+	let tv = find_text_view(ed.upcast_ref()).ok_or("no script text")?;
+	let b = tv.buffer();
+	check(
+		b.text(&b.start_iter(), &b.end_iter(), false).contains("drawString"),
+		|| "text not loaded".into(),
+	)?;
+	ed.close();
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn find_text_view(w: &gtk::Widget) -> Option<gtk::TextView> {
+	if let Ok(t) = w.clone().downcast::<gtk::TextView>() {
+		return Some(t);
+	}
+	let mut c = w.first_child();
+	while let Some(child) = c {
+		if let Some(t) = find_text_view(&child) {
+			return Some(t);
+		}
+		c = child.next_sibling();
+	}
+	None
+}

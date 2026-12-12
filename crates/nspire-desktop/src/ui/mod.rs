@@ -35,6 +35,7 @@ pub mod print;
 pub mod program;
 pub mod python;
 pub mod question;
+pub mod scripteditor;
 mod tiles;
 mod window;
 pub mod wizards;

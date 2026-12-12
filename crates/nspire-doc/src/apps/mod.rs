@@ -34,7 +34,7 @@ pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet,
 	list_items,
 };
-pub use lua::{LuaEdit, LuaScript};
+pub use lua::{LuaEdit, LuaScript, MAX_TITLE};
 pub use notes::{
 	BLACK, Font, FormatEntry, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
 	Template, TextFormat, TextRun, TextStyle, chem_box, chem_text, new_format_id, r2d_plain_text, shape, shape_text,

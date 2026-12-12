@@ -27,7 +27,15 @@ pub struct LuaScript {
 pub enum LuaEdit {
 	/// Replaces the source (stored in CDATA as TI does; line ends normalised to LF).
 	SetSource(String),
+	/// Edit ▸ Set Script Title: the `TITLE` metadata, at most [`MAX_TITLE`] characters.
+	SetTitle(String),
 }
+
+/// TI's limit: "The script name must not exceed 32 characters." **[TI]**
+pub const MAX_TITLE: usize = 32;
+
+/// The `prop` TI writes on the `TITLE` entry (Stopwatch) **[files]**.
+const TITLE_PROP: &str = "2147549184";
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> LuaScript {
 	let meta = |key: &str| {
@@ -84,7 +92,10 @@ pub(crate) fn new_widget(w: Element, ns: &Ns, source: &str) -> Result<Element, E
 }
 
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error> {
-	let LuaEdit::SetSource(source) = edit;
+	let source = match edit {
+		LuaEdit::SetSource(s) => s,
+		LuaEdit::SetTitle(title) => return set_title(w, ns, &title),
+	};
 	let source = normalise(&source);
 	check_text(&source)?;
 	let (i, _) = ns
@@ -98,9 +109,60 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error
 	Ok(())
 }
 
+fn set_title(w: &mut Element, ns: &Ns, title: &str) -> Result<(), Error> {
+	let title = title.trim();
+	if title.is_empty() || title.chars().count() > MAX_TITLE {
+		return Err(crate::invalid("The script name must not exceed 32 characters."));
+	}
+	check_text(title)?;
+	// `sc:md` goes before `sc:script`, as TI writes it.
+	let md = match ns.find(w, "md") {
+		Some((i, _)) => i,
+		None => {
+			let at = ns.find(w, "script").map_or(w.children.len(), |(i, _)| i);
+			w.children.insert(at, Node::Element(Element::new(&ns.name("md"))));
+			at
+		}
+	};
+	let md = w.children[md].as_element_mut().ok_or_else(|| structure("sc:md"))?;
+	md.self_closing = false;
+	let found = md
+		.indexed_elements()
+		.find(|(_, e)| ns.is(e, "mde") && e.attr("name").as_deref() == Some("TITLE"))
+		.map(|(i, _)| i);
+	match found {
+		Some(i) => md.children[i]
+			.as_element_mut()
+			.ok_or_else(|| structure("sc:mde"))?
+			.set_text(title),
+		None => md.children.push(Node::Element(
+			ns.text_element("mde", title)
+				.attr_with("name", "TITLE")
+				.attr_with("prop", TITLE_PROP),
+		)),
+	}
+	Ok(())
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn title_is_stored_as_ti_writes_it() {
+		let ns = Ns::fixed("sc", "urn:TI.ScriptApp");
+		let mut w = new_widget(Element::new("wdgt"), &ns, "x = 1").unwrap();
+		apply(&mut w, &ns, LuaEdit::SetTitle(" Stopwatch ".into())).unwrap();
+		let xml = w.to_xml();
+		assert!(
+			xml.contains("<sc:md><sc:mde name=\"TITLE\" prop=\"2147549184\">Stopwatch</sc:mde></sc:md><sc:script"),
+			"{xml}"
+		);
+		apply(&mut w, &ns, LuaEdit::SetTitle("Clock".into())).unwrap();
+		assert_eq!(read(&w, &ns).title.as_deref(), Some("Clock"));
+		assert!(apply(&mut w, &ns, LuaEdit::SetTitle("x".repeat(MAX_TITLE + 1))).is_err());
+		assert!(apply(&mut w, &ns, LuaEdit::SetTitle("  ".into())).is_err());
+	}
 
 	#[test]
 	fn source_round_trips_through_cdata() {
