@@ -234,7 +234,7 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 
 /// A DataQuest page over one recorded run, laid out as Getting Started 5.7: Time against Temperature from a
 /// temperature sensor, 1 sample/s for 20 s.
-fn dataquest_doc() -> (Vec<u8>, Vec<f64>) {
+fn dataquest_doc(runs: usize) -> (Vec<u8>, Vec<f64>) {
 	let mut pkg = nspire_tns::Package::read(&nspire_tns::notes("", "x").unwrap()).unwrap();
 	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
 	let temps: Vec<f64> = (1..=20).map(|t| 70.0 + 90.0 * (-f64::from(t) / 5.0).exp()).collect();
@@ -262,16 +262,24 @@ fn dataquest_doc() -> (Vec<u8>, Vec<f64>) {
 			cels(v)
 		)
 	};
+	let run = |i: usize| {
+		format!(
+			"<vst:dataSetPrettyName>run{}</vst:dataSetPrettyName><vst:dataSet type=\"16\"><vst:stamp>{}</vst:stamp>\
+			 {}{}</vst:dataSet>",
+			i + 1,
+			237 + i,
+			column("Time", 431, 0, "s", &times),
+			column("Temperature", 428, 1, "°F", &temps),
+		)
+	};
 	let controller = format!(
-		"<controller><controller xmlns:vst=\"urn:vstController\" type=\"3\"><vst:dataWorld type=\"4\">\
-		 <vst:dataSetPrettyName>run1</vst:dataSetPrettyName><vst:dataSet type=\"16\"><vst:stamp>237</vst:stamp>{}{}\
-		 </vst:dataSet></vst:dataWorld><vst:snsw type=\"5\"><vst:snsr type=\"8\"><vst:col>428</vst:col>\
+		"<controller><controller xmlns:vst=\"urn:vstController\" type=\"3\"><vst:dataWorld type=\"4\">{}\
+		 </vst:dataWorld><vst:snsw type=\"5\"><vst:snsr type=\"8\"><vst:col>428</vst:col>\
 		 <vst:sensorcolnamelng>Temperature</vst:sensorcolnamelng><vst:sensorcolnameshrt>Temp</vst:sensorcolnameshrt>\
 		 <vst:sensordispunit>°F</vst:sensordispunit></vst:snsr></vst:snsw><vst:dataCollection type=\"28\">\
 		 <vst:mode>1</vst:mode><vst:tbi>1.0000000000000000</vst:tbi><vst:tbd>20.0000000000000000</vst:tbd>\
 		 </vst:dataCollection></controller></controller>",
-		column("Time", 431, 0, "s", &times),
-		column("Temperature", 428, 1, "°F", &temps),
+		(0..runs).map(run).collect::<String>(),
 	);
 	let page = format!(
 		"<card clay=\"0\" h1=\"10000\" h2=\"10000\" w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard><flag>0\
@@ -299,7 +307,7 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
 	let path = c.docs.join("zzdataquest.tns");
-	let (bytes, temps) = dataquest_doc();
+	let (bytes, temps) = dataquest_doc(1);
 	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
 	w.open_computer_document(path);
 	c.wait("DataQuest document", || w.document_titles().len() == open + 1)?;
@@ -403,6 +411,23 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	// Statistics went back to Graph, one step; Undo returns to Table.
 	w.activate("undo");
 	c.wait("undo view", || stored().as_deref() == Some("3"))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+
+	// 40 runs of two columns: the Table shows the first 32 columns of all runs together.
+	let path = c.docs.join("zzdataquest-runs.tns");
+	std::fs::write(&path, dataquest_doc(40).0).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("DataQuest document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("DataQuest page", || t.dataquest_view().is_some())?;
+	let v = t.dataquest_view().ok_or("no DataQuest view")?;
+	w.activate_with("dataquest-menu", "table");
+	c.wait("Table", || v.view() == TABLE)?;
+	let n = v.table.columns().n_items();
+	check(n == 32, || format!("{n} columns"))?;
+	drop((v, t));
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
