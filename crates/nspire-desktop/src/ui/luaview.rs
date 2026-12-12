@@ -24,8 +24,11 @@ struct State {
 	error: glib::WeakRef<gtk::Label>,
 	/// `1.1`: the page's number, for TI's error page.
 	page: String,
-	/// No timer tick before this: a slow handler leaves the GUI thread free four times as long as it took.
+	/// No timer tick or redraw before this: a slow handler or paint leaves the GUI thread free four times as long as
+	/// it took.
 	rest_until: Cell<Option<Instant>>,
+	/// A redraw waits for the rest to end.
+	redraw_due: Cell<bool>,
 }
 
 impl Drop for State {
@@ -83,11 +86,7 @@ impl State {
 		for e in events {
 			match e {
 				Event::Error(m) => self.fail(&m),
-				Event::Invalidate => {
-					if let Some(a) = self.area.upgrade() {
-						a.queue_draw();
-					}
-				}
+				Event::Invalidate => self.redraw(),
 				Event::Timer(period) => {
 					if let Some(id) = self.timer.take() {
 						id.remove();
@@ -106,6 +105,34 @@ impl State {
 	fn handler(self: &Rc<Self>, name: &str, args: &[String]) {
 		self.send(Request::Handler { name, args });
 	}
+
+	/// Rests four times as long as the work since `t0` took; an earlier, longer rest stays.
+	fn rest(&self, t0: Instant) {
+		let until = Instant::now() + t0.elapsed() * 4;
+		self.rest_until
+			.set(Some(self.rest_until.get().map_or(until, |t| t.max(until))));
+	}
+
+	/// Redraws now, or once when the rest ends (an `on.paint` that invalidates would redraw at once again).
+	fn redraw(self: &Rc<Self>) {
+		let wait = self
+			.rest_until
+			.get()
+			.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+		if wait.is_zero() {
+			if let Some(a) = self.area.upgrade() {
+				a.queue_draw();
+			}
+		} else if !self.redraw_due.replace(true) {
+			let weak = Rc::downgrade(self);
+			glib::timeout_add_local_once(wait, move || {
+				if let Some(st) = weak.upgrade() {
+					st.redraw_due.set(false);
+					st.redraw();
+				}
+			});
+		}
+	}
 }
 
 fn tick(weak: &Weak<State>) -> glib::ControlFlow {
@@ -117,7 +144,7 @@ fn tick(weak: &Weak<State>) -> glib::ControlFlow {
 		return glib::ControlFlow::Continue;
 	}
 	st.handler("timer", &[]);
-	st.rest_until.set(Some(Instant::now() + t0.elapsed() * 4));
+	st.rest(t0);
 	if st.session.borrow().is_some() {
 		glib::ControlFlow::Continue
 	} else {
@@ -185,6 +212,7 @@ pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
 		error: error.downgrade(),
 		page: format!("{}.{}", pane.problem + 1, pane.page + 1),
 		rest_until: Cell::new(None),
+		redraw_due: Cell::new(false),
 	});
 	let s = st.clone();
 	area.connect_resize(move |_, w, h| {
@@ -207,11 +235,13 @@ pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
 		if !s.started.get() {
 			return;
 		}
+		let t0 = Instant::now();
 		let ops = s.send(Request::Paint {
 			width: w.max(0) as u32,
 			height: h.max(0) as u32,
 		});
 		render(cr, &ops);
+		s.rest(t0);
 	});
 	let keys = gtk::EventControllerKey::new();
 	let s = st.clone();

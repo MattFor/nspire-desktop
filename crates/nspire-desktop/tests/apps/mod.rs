@@ -743,6 +743,33 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
 
+	// The same for a paint of 300 ms that a 10 ms timer and the paint itself invalidate (defect row 64): the draw
+	// function runs on.paint on the GTK thread, so a redraw rests too.
+	let path = c.docs.join("zzluaslowpaint.tns");
+	let source = "timer.start(0.01)\nfunction on.timer() platform.window:invalidate() end\n\
+		function on.paint(gc)\n  local t = timer.getMilliSecCounter()\n  \
+		while timer.getMilliSecCounter() - t < 300 do end\n  platform.window:invalidate()\nend\n";
+	let bytes = Document::new(NewApp::Lua { source: source.into() })
+		.save()
+		.map_err(|e| e.to_string())?;
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("Lua document", || w.document_titles().len() == open + 1)?;
+	let (start, mut blocked) = (std::time::Instant::now(), std::time::Duration::ZERO);
+	while start.elapsed() < std::time::Duration::from_secs(3) {
+		let t = std::time::Instant::now();
+		c.wait("a turn", || true)?;
+		if t.elapsed() > std::time::Duration::from_millis(100) {
+			blocked += t.elapsed();
+		}
+	}
+	check(blocked < std::time::Duration::from_millis(1200), || {
+		format!("main loop blocked {blocked:?} of 3 s by a slow paint")
+	})?;
+	check(lua_hosts() == before + 1, || "the slow painter was stopped".into())?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+
 	// on.paint fails inside the draw function: the error page still takes the page's place.
 	let path = c.docs.join("zzluapaint.tns");
 	let source = "function on.paint(gc)\n  gc:drawString('x', 1, 1)\n  local t = nil\n  t.x = 1\nend\n";
