@@ -349,6 +349,17 @@ pub fn shown(data: &str, settings: &DisplaySettings) -> String {
 	}
 }
 
+/// A stored number as Rust reads it: TI's minus and exponent signs (U+2212, U+F000 `ᴇ`) in ASCII.
+fn ascii_number(data: &str) -> String {
+	data.chars()
+		.map(|c| match c {
+			'−' => '-',
+			'\u{F000}' | 'ᴇ' => 'e',
+			c => c,
+		})
+		.collect()
+}
+
 /// Whether TI shows a value right-aligned, as a number: a decimal or a fraction of integers. Text and
 /// expressions (`2+3`, `x+1`) are left-aligned.
 pub fn is_number(data: &str) -> bool {
@@ -356,13 +367,13 @@ pub fn is_number(data: &str) -> bool {
 	let integer = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
 	let decimal = d.starts_with(|c: char| c.is_ascii_digit() || c == '.')
 		&& !d.contains(|c: char| c.is_ascii_alphabetic() && c != 'E')
-		&& d.replace('−', "-").parse::<f64>().is_ok_and(f64::is_finite);
+		&& ascii_number(d).parse::<f64>().is_ok_and(f64::is_finite);
 	decimal || d.split_once('/').is_some_and(|(a, b)| integer(a) && integer(b))
 }
 
 /// Where a value sorts: numbers by size, then text, then empty and void cells (last either way, as TI's `SortA`).
 fn sort_key(data: &str) -> (u8, f64, &str) {
-	let n = data.replace('−', "-");
+	let n = ascii_number(data);
 	let number = match n.split_once('/') {
 		Some((a, b)) => a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).map(|(a, b)| a / b),
 		None => n.parse::<f64>().ok(),
@@ -1730,8 +1741,9 @@ mod tests {
 			cell(4, "\"b\"", "\"b\""),
 			cell(5, "−2", "−2"),
 			cell(6, "=a1+1", "4"),
+			cell(7, "2.8\u{F000}−10", "2.8\u{F000}−10"),
 		]);
-		let b = col(["x", "y", "z", "", "w", "v"]
+		let b = col(["x", "y", "z", "", "w", "v", "u"]
 			.iter()
 			.zip(1..)
 			.filter(|(v, _)| !v.is_empty())
@@ -1739,26 +1751,31 @@ mod tests {
 			.collect());
 		let sheet = Spreadsheet { columns: vec![a, b] };
 		let e = |c, r, t: &str| (c, r, t.to_owned());
-		let (entries, formulas, overwrites) = sort(&sheet, 0..=1, 1..=6, 0, false);
+		let (entries, formulas, overwrites) = sort(&sheet, 0..=1, 1..=7, 0, false);
 		assert_eq!(
 			entries,
 			[
 				e(0, 1, "−2"),
 				e(1, 1, "w"),
-				e(0, 3, "3"),
-				e(1, 3, "x"),
-				e(0, 4, "4"),
-				e(1, 4, "v"),
-				e(0, 5, "\"b\""),
-				e(1, 5, ""),
-				e(0, 6, "_"),
-				e(1, 6, "z"),
+				e(0, 2, "2.8\u{F000}−10"),
+				e(1, 2, "u"),
+				e(0, 3, "1"),
+				e(1, 3, "y"),
+				e(0, 4, "3"),
+				e(1, 4, "x"),
+				e(0, 5, "4"),
+				e(1, 5, "v"),
+				e(0, 6, "\"b\""),
+				e(1, 6, ""),
+				e(0, 7, "_"),
+				e(1, 7, "z"),
 			]
 		);
 		assert!(formulas.is_empty() && overwrites);
-		let (entries, _, _) = sort(&sheet, 0..=0, 1..=6, 0, true);
+		let (entries, _, _) = sort(&sheet, 0..=0, 1..=7, 0, true);
 		let order: Vec<&str> = entries.iter().map(|x| x.2.as_str()).collect();
-		assert_eq!(order, ["4", "3", "1", "−2", "\"b\"", "_"]);
+		// −2 stays in row 5.
+		assert_eq!(order, ["4", "3", "1", "2.8\u{F000}−10", "\"b\"", "_"]);
 	}
 
 	#[test]
@@ -1879,6 +1896,8 @@ mod tests {
 			("1/3", true),
 			("−5", true),
 			("1.5E−3", true),
+			("2.8\u{F000}−10", true),
+			("6.02\u{F000}23", true),
 			("2+3", false),
 			("x+1", false),
 			("inf", false),
