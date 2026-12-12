@@ -316,6 +316,19 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 			v.click_page(x, y);
 		}
 	}
+	// Regular Polygon: centre, corner, the pointer a quarter turn clockwise shows `{4}`, Return makes it.
+	w.activate_with("geometry-menu", "regular-polygon");
+	v.click_page(37.0, 55.0);
+	v.click_page(39.0, 55.0);
+	focus_main(c)?;
+	let (sx, sy) = screen(c, &v, 37.0, 53.0)?;
+	c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string()])?;
+	c.wait("{4}", || v.mark_texts().iter().any(|m| m == "{4}"))?;
+	c.h.shot("geometry-regular-polygon.png")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the square", || {
+		figure(&t.doc.borrow()).is_ok_and(|g| g.objects.iter().any(|o| o.constructor == "pol_reg"))
+	})?;
 	let g = figure(&t.doc.borrow())?;
 	let built: Vec<&str> = g
 		.objects
@@ -353,6 +366,12 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 		"point_",
 		"point_",
 		"pol_pts",
+		"point_",
+		"point_",
+		"pol_reg",
+		"vx_pol",
+		"vx_pol",
+		"vx_pol",
 	];
 	check(built == want, || format!("{built:?}"))?;
 	let at = |ctor: &str, k: usize| {
@@ -363,6 +382,11 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 			.and_then(|o| o.at)
 			.map(|[x, y]| ((x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0))
 	};
+	let square: Vec<_> = (2..5).map(|k| at("vx_pol", k)).collect();
+	check(
+		square == [Some((37.0, 53.0)), Some((35.0, 55.0)), Some((37.0, 57.0))],
+		|| format!("square {square:?}"),
+	)?;
 	check(at("pton_c", 0) == Some((58.0, 55.0)), || {
 		format!("top {:?}", at("pton_c", 0))
 	})?;

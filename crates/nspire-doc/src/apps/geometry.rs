@@ -849,6 +849,16 @@ pub enum GeometryEdit {
 	},
 	/// Deletes objects and everything built on them.
 	Delete(Vec<u32>),
+	/// Shapes ▸ Regular Polygon about point `centre` with point `vertex` as its first corner, the others following
+	/// clockwise as TI numbers them.
+	AddRegularPolygon {
+		/// The centre point.
+		centre: u32,
+		/// The first corner, a point.
+		vertex: u32,
+		/// 3 to 1000.
+		sides: u32,
+	},
 	/// Actions ▸ Text: one line of text with its top left corner at `at` (page units, y up), on no object.
 	AddText {
 		/// Page units, y up.
@@ -1524,6 +1534,50 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				}
 			}
 			Ok(())
+		}
+		GeometryEdit::AddRegularPolygon { centre, vertex, sides } => {
+			let fig_id = |id: u32| {
+				ti.iter()
+					.position(|&t| t == id)
+					.filter(|_| page.objects.iter().any(|o| o.id == id && o.class == "point"))
+			};
+			let mut fig = fig;
+			let corners = fig_id(centre)
+				.zip(fig_id(vertex))
+				.filter(|_| (3..=1000).contains(&sides) && next.checked_add(sides).is_some())
+				.and_then(|(c, v)| {
+					fig.add(Def::RegularPolygon {
+						centre: c,
+						vertex: v,
+						sides,
+						step: 1,
+					})
+					.ok()
+				})
+				.and_then(|i| match fig.shapes()[i].clone() {
+					Some(Shape::Polygon(v)) => Some(v),
+					_ => None,
+				})
+				.ok_or_else(|| invalid("Regular Polygon takes a centre, a corner and 3 to 1000 sides"))?;
+			// Run 4: `s` sides, `r` 1; the given corner is corner 0, the others `vx_pol` points of their own.
+			let mut body = format!(
+				"<{p}:polygon><{p}:id>{next}</{p}:id>{par}<{p}:pol_reg><{p}:s>{sides}</{p}:s><{p}:r>1</{p}:r></{p}:pol_reg>\
+				<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst><{p}:avst>0</{p}:avst>\
+				<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:polygon>",
+				par = par_xml(&p, &[centre, vertex]),
+				t = tail(&p),
+			);
+			for (k, q) in (0..).zip(corners).skip(1) {
+				body += &point_xml(
+					&p,
+					next + k,
+					&[next],
+					&format!("<{p}:vx_pol><{p}:i>{k}</{p}:i></{p}:vx_pol>"),
+					q,
+				)
+				.replace(&format!("<{p}:stat>0</{p}:stat>"), &format!("<{p}:stat>64</{p}:stat>"));
+			}
+			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::AddText { at, text } => {
 			let at = finite(at).ok_or_else(|| invalid("a text needs a finite place"))?;

@@ -832,6 +832,46 @@ fn directed_angles_are_tis_forms_and_follow() {
 	assert_eq!(text(&doc, down - 1).as_deref(), Some("56.31\u{b0}"));
 }
 
+/// Run 4's form: Regular Polygon names the centre and the corner, `s` and `r` 1, and its other corners are `vx_pol`
+/// points numbered clockwise; they follow the corner.
+#[test]
+fn regular_polygons_are_tis_forms_and_follow() {
+	let (mut doc, [a, b, _, s, _]) = triangle();
+	let last = edit(
+		&mut doc,
+		GeometryEdit::AddRegularPolygon {
+			centre: a,
+			vertex: b,
+			sides: 6,
+		},
+	);
+	let hex = last - 5;
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for want in [
+		format!(
+			"<gg:polygon><gg:id>{hex}</gg:id><gg:par>{a} {b} </gg:par><gg:pol_reg><gg:s>6</gg:s><gg:r>1</gg:r></gg:pol_reg>\
+			<gg:alco>65536</gg:alco><gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:avst>0</gg:avst><gg:apth>0</gg:apth>\
+			<gg:asho>1</gg:asho><gg:lbl></gg:lbl><gg:stat>0</gg:stat>"
+		),
+		format!(
+			"<gg:point><gg:id>{}</gg:id><gg:par>{hex} </gg:par><gg:vx_pol><gg:i>3</gg:i></gg:vx_pol><gg:x>32</gg:x><gg:y>30</gg:y>",
+			hex + 3
+		),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	assert!(point_at(&doc, hex + 1).dist(Pt::new(44.0, 30.0 - 48f64.sqrt())) < 1e-9);
+	keep(&doc, "zzgeo-rt-regular-polygon");
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [40.0, 38.0])]));
+	assert!(point_at(&doc, hex + 3).dist(Pt::new(40.0, 22.0)) < 1e-9);
+	let before = doc.save().expect("saves");
+	for (centre, vertex, sides) in [(a, b, 2), (a, b, 1001), (a, a, 5), (s, b, 5)] {
+		let bad = GeometryEdit::AddRegularPolygon { centre, vertex, sides };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+	}
+	assert_eq!(doc.save().expect("saves"), before);
+}
+
 /// Run 3: Actions ▸ Text writes a `text` on no object, `chrs` type 2, unattached; it reads back where it was put.
 #[test]
 fn texts_are_tis_free_texts() {
@@ -1305,6 +1345,62 @@ fn a_hostile_figure_reads_quickly_and_draws_only_finite_shapes() {
 	assert!(shapes.iter().flatten().all(|s| match s {
 		Shape::Point(p) => p.is_finite(),
 		Shape::Segment(a, b) => a.is_finite() && b.is_finite(),
+		_ => false,
+	}));
+}
+
+/// Run 5's forms in a foreign file with wrong parents and out-of-range numbers: nothing panics, nothing that
+/// cannot be built is drawn, and every drawn shape is finite.
+#[test]
+fn hostile_crossings_stars_and_directed_marks_stay_undrawn() {
+	let o = |id: u32, class: &str, ctor: &str, parents: &[u32], params: &[(&str, &str)]| FigObject {
+		id,
+		class: class.into(),
+		constructor: ctor.into(),
+		parents: parents.to_vec(),
+		params: params.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+		at: (ctor == "point_").then_some([f64::from(id), 0.0]),
+		shown: true,
+		..FigObject::default()
+	};
+	let g = Geometry {
+		scale: 1.0,
+		unit: "cm".into(),
+		view: None,
+		scale_bar: false,
+		objects: vec![
+			o(1, "point", "point_", &[], &[]),
+			o(2, "point", "point_", &[], &[]),
+			o(3, "circle", "circle_p", &[1], &[("r", "2")]),
+			o(4, "point", "point_ll", &[3, 3], &[]),
+			o(5, "point", "point_ll", &[1, 2], &[]),
+			o(6, "sequence", "pts_cc", &[1, 2], &[]),
+			o(7, "point", "obj_seq", &[6], &[("i", "0")]),
+			o(8, "polygon", "pol_reg", &[1, 2], &[("s", "5"), ("r", "0")]),
+			o(9, "polygon", "pol_reg", &[1, 2], &[("s", "5"), ("r", "7")]),
+			o(10, "polygon", "pol_reg", &[1, 2], &[("s", "5"), ("r", "NaN")]),
+			o(11, "point", "vx_pol", &[8], &[("i", "1")]),
+			o(12, "number", "length_s", &[1], &[]),
+			o(13, "circle_arc", "dirangle_ca", &[12], &[]),
+			o(14, "polygon", "pol_reg", &[1, 2], &[("s", "5"), ("r", "2")]),
+			o(15, "point", "vx_pol", &[14], &[("i", "999")]),
+			o(16, "sequence", "pts_cc", &[3, 3], &[]),
+			o(17, "point", "obj_seq", &[16], &[("i", "1")]),
+		],
+	};
+	let (fig, ti) = g.figure();
+	let shapes = fig.shapes();
+	let drawn: Vec<u32> = ti
+		.iter()
+		.zip(&shapes)
+		.filter(|(_, s)| s.is_some())
+		.map(|(t, _)| *t)
+		.collect();
+	assert_eq!(drawn, [1, 2, 3, 14], "{drawn:?}");
+	assert!(shapes.iter().flatten().all(|s| match s {
+		Shape::Point(p) => p.is_finite(),
+		Shape::Circle { centre, radius } => centre.is_finite() && radius.is_finite(),
+		Shape::Polygon(v) => v.iter().all(|p| p.is_finite()),
 		_ => false,
 	}));
 }

@@ -72,6 +72,8 @@ pub enum Tool {
 	Angle,
 	/// Measurement ▸ Directed Angle.
 	DirAngle,
+	/// Shapes ▸ Regular Polygon: the centre, a corner, then the pointer sets the sides; a click or Return ends it.
+	RegularPolygon,
 	/// Points & Lines ▸ Point On: the object, then the place.
 	PointOn,
 	/// Points & Lines ▸ Tangent: the circle, then the place.
@@ -151,7 +153,7 @@ impl Tool {
 			Tool::Intersection => &[Takes::Path, Takes::Path],
 			Tool::Polygon => &[Takes::Point],
 			Tool::Tangent => &[Takes::Circle],
-			Tool::Rectangle => &[Takes::Point, Takes::Point],
+			Tool::Rectangle | Tool::RegularPolygon => &[Takes::Point, Takes::Point],
 			// TI's Compass takes the radius first; its object lists the centre first.
 			Tool::Compass => &[Takes::Segment, Takes::Point],
 			_ => self
@@ -484,7 +486,27 @@ impl GeometryView {
 			let (x, y) = self.px_of(p);
 			set(&fg, 0.6);
 			cr.set_line_width(hh);
-			if self.tool.get() == Tool::Circle {
+			let taken = self.taken.borrow().clone();
+			let polygon = match (self.tool.get(), taken.as_slice()) {
+				(Tool::RegularPolygon, &[centre, vertex]) => self
+					.sides(centre, vertex, self.page_at(px, py))
+					.zip(self.point_at(centre))
+					.map(|(n, c)| {
+						(0..n).map(move |k| p.rotate(c, -std::f64::consts::TAU * f64::from(k) / f64::from(n)))
+					}),
+				_ => None,
+			};
+			if let Some(corners) = polygon {
+				for (k, q) in corners.enumerate() {
+					let (qx, qy) = self.px_of(q);
+					if k == 0 {
+						cr.move_to(qx, qy);
+					} else {
+						cr.line_to(qx, qy);
+					}
+				}
+				cr.close_path();
+			} else if self.tool.get() == Tool::Circle {
 				cr.new_sub_path();
 				cr.arc(x, y, (px - x).hypot(py - y), 0.0, std::f64::consts::TAU);
 			} else {
@@ -528,6 +550,15 @@ impl GeometryView {
 			&& let Some(p) = point_at(*id)
 		{
 			put(text, p, true);
+		}
+		// Regular Polygon's sides by the pointer, as TI shows them: `{8}`.
+		if let (Tool::RegularPolygon, &[centre, vertex], Some((px, py))) =
+			(self.tool.get(), self.taken.borrow().as_slice(), self.pointer.get())
+		{
+			let at = self.page_at(px, py);
+			if let Some(n) = self.sides(centre, vertex, at) {
+				put(&format!("{{{n}}}"), at + Pt::new(0.4, 0.4), false);
+			}
 		}
 		if let Some((at, text)) = self.typing.borrow().as_ref() {
 			// A typed value shows half a unit above the click, a text at it.
@@ -756,6 +787,12 @@ impl GeometryView {
 				(Tool::PointOn, &[on]) => Some(("Point On", GeometryEdit::AddPointOn { on, at: place })),
 				(Tool::Tangent, &[on]) => Some(("Tangent", GeometryEdit::AddTangent { on, at: place })),
 				(Tool::Rectangle, &[a, b]) => Some(("Rectangle", GeometryEdit::AddRectangle { a, b, at: place })),
+				(Tool::RegularPolygon, &[centre, vertex]) => self.sides(centre, vertex, at).map(|sides| {
+					(
+						"Regular Polygon",
+						GeometryEdit::AddRegularPolygon { centre, vertex, sides },
+					)
+				}),
 				_ => tool.measure().map(|kind| {
 					(
 						kind.title(),
@@ -993,6 +1030,9 @@ impl GeometryView {
 				if !v.taken.borrow().is_empty() {
 					v.area.queue_draw();
 				}
+				if v.tool.get() == Tool::RegularPolygon && v.taken.borrow().len() == 2 {
+					GeometryView(v.clone()).place_marks();
+				}
 			}
 		});
 		self.area.add_controller(motion);
@@ -1017,7 +1057,14 @@ impl GeometryView {
 			self.place_marks();
 			return glib::Propagation::Stop;
 		}
+		let polygon = self.tool.get() == Tool::RegularPolygon && self.taken.borrow().len() == 2;
 		match key {
+			// Return ends Regular Polygon with the sides the pointer shows.
+			gdk::Key::Return | gdk::Key::KP_Enter if polygon => {
+				if let Some((x, y)) = self.pointer.get() {
+					self.click(x, y);
+				}
+			}
 			gdk::Key::Return | gdk::Key::KP_Enter => self.commit_name(),
 			gdk::Key::BackSpace if self.naming.borrow().is_some() => {
 				if let Some((_, t)) = self.naming.borrow_mut().as_mut() {
@@ -1101,6 +1148,16 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
+	/// Regular Polygon's sides for the pointer at `at`: about 360° over the angle it has turned clockwise from the
+	/// corner about the centre, at least 3 (TI, run 5). Counter-clockwise turns count the same way.
+	// ponytail: TI makes a star when the pointer turns counter-clockwise ({15/2}); its rule is not known. At most 60.
+	fn sides(&self, centre: u32, vertex: u32, at: Pt) -> Option<u32> {
+		let (c, v) = (self.point_at(centre)?, self.point_at(vertex)?);
+		let turn = ((v - c).angle() - (at - c).angle()).rem_euclid(std::f64::consts::TAU);
+		let turn = turn.min(std::f64::consts::TAU - turn).to_degrees();
+		Some((360.0 / turn.max(1.0)).round().clamp(3.0, 60.0) as u32)
+	}
+
 	/// The position of point `ti` now.
 	fn point_at(&self, ti: u32) -> Option<Pt> {
 		let i = self.fig_id(ti)?;
@@ -1164,6 +1221,7 @@ impl GeometryView {
 			"slope" => Tool::Slope,
 			"angle" => Tool::Angle,
 			"directed-angle" => Tool::DirAngle,
+			"regular-polygon" => Tool::RegularPolygon,
 			"point-on" => Tool::PointOn,
 			"tangent" => Tool::Tangent,
 			"circle-arc" => Tool::Arc,
