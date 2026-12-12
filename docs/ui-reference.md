@@ -2525,6 +2525,13 @@ far visible end (here the window's left edge, x = 0.6). Each drag is one change 
 `m2`. With the line selected the Analyze menu reads `1:Remove Movable Line`; it removes the line and deletes `m2`.
 Where the middle part ends is not read from TI: the app takes the middle third.
 
+**Residual squares [TI].** Observed 2026-12-12 (run 6), same page, `m2` selected. `Analyze ▸ Residuals ▸ Show
+Residual Squares` draws a black square outline per point. Its vertical side runs from the point to the line; it
+lies on the side where it stays clear of the line (right of a point above a falling line, left of one below).
+The squares are under the dots. The label gets a second line `Sum of squares = 4.63774` (string 172), and the
+item then reads `Hide Residual Squares` (string 43). A drag or Lock updates the sum. Squares on a fit are not
+observed: the app offers Residuals only for a selected movable line.
+
 ### 12.19 Program Editor (TI-Basic)
 
 **New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`

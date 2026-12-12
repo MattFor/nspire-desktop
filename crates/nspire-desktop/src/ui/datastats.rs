@@ -78,8 +78,18 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		_ => ("Remove".to_owned(), false),
 	};
 	// TI's labels follow the page: strings 33, 38 and the Hide of each fit shown (95 to 117).
+	// Run 5: Residuals acts on the selected movable line only; strings 42 and 43.
+	let squares = match view.and_then(|v| v.state.borrow().selected.clone()) {
+		Some(model::Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, &n)),
+		_ => None,
+	}
+	.map(|l| l.squares.is_some());
 	patch(&menu, &|command| match command {
 		"remove" => Some(remove.clone()),
+		"residual-squares" => Some(match squares {
+			Some(true) => ("Hide Residual Squares".to_owned(), true),
+			on => ("Show Residual Squares".to_owned(), on.is_some()),
+		}),
 		"lock-intercept" => Some(match &line {
 			Some(l) if l.locked => ("Unlock Movable Line Intercept".to_owned(), true),
 			l => ("Lock Intercept at Zero".to_owned(), l.is_some()),
@@ -559,6 +569,10 @@ impl DataStatsView {
 		}
 		let _ = cr.stroke();
 		cr.set_line_width(1.0);
+		for &(x, y, w, h) in &s.scene.squares {
+			cr.rectangle(x, y, w, h);
+		}
+		let _ = cr.stroke();
 		let r = s.scene.radius;
 		for &(x, y, rgb) in &s.scene.dots {
 			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
@@ -720,6 +734,7 @@ impl DataStatsView {
 			"movable-line" => return self.add_movable_line(),
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
+			"residual-squares" => return self.residual_squares(),
 			_ => {}
 		}
 		let fit = command
@@ -791,6 +806,7 @@ impl DataStatsView {
 					m,
 					b,
 					locked: false,
+					squares: None,
 				};
 				line_edits(pane, line)
 			}
@@ -841,11 +857,60 @@ impl DataStatsView {
 		} else {
 			"Lock Intercept at Zero"
 		};
-		let line = Movable {
+		let line = self.with_sum(Movable {
 			locked: !line.locked,
 			b: 0.0,
 			..line
+		});
+		let name = line.name.clone();
+		if tab.transaction(label, line_edits(self.pane, line), Some(self.pane), false) {
+			self.select(Some(model::Selected::Line(name)));
+			self.reload();
+		}
+	}
+
+	/// `line` with its sum of squares worked out for the page's lists, while it shows residual squares.
+	fn with_sum(&self, line: Movable) -> Movable {
+		let s = self.state.borrow();
+		let lists = s.page.as_ref().and_then(|p| p.x.as_deref().zip(p.y.as_deref()));
+		let squares = line
+			.squares
+			.and(lists)
+			.map(|(x, y)| model::line_squares(&s.columns, x, y, line.m, line.b));
+		Movable { squares, ..line }
+	}
+
+	/// Analyze ▸ Residuals ▸ Show Residual Squares or Hide Residual Squares on the selected movable line (run 6),
+	/// as one undo step.
+	fn residual_squares(&self) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
 		};
+		let line = {
+			let s = self.state.borrow();
+			let Some(model::Selected::Line(name)) = &s.selected else {
+				return;
+			};
+			let lines = s
+				.page
+				.as_ref()
+				.and_then(|p| p.plots.first())
+				.map(|p| p.movables.clone());
+			lines
+				.unwrap_or_default()
+				.into_iter()
+				.find(|l| nspire_doc::sym::same_name(&l.name, name))
+		};
+		let Some(line) = line else {
+			return;
+		};
+		let label = if line.squares.is_some() {
+			"Hide Residual Squares"
+		} else {
+			"Show Residual Squares"
+		};
+		let squares = if line.squares.is_some() { None } else { Some(0.0) };
+		let line = self.with_sum(Movable { squares, ..line });
 		let name = line.name.clone();
 		if tab.transaction(label, line_edits(self.pane, line), Some(self.pane), false) {
 			self.select(Some(model::Selected::Line(name)));
@@ -948,11 +1013,11 @@ impl DataStatsView {
 			return;
 		};
 		if d.now != [d.line.m, d.line.b] {
-			let line = Movable {
+			let line = self.with_sum(Movable {
 				m: d.now[0],
 				b: d.now[1],
 				..d.line
-			};
+			});
 			tab.transaction("Move Movable Line", line_edits(self.pane, line), Some(self.pane), false);
 		}
 		self.reload();
@@ -1096,6 +1161,17 @@ impl DataStatsView {
 			.iter()
 			.map(|a| a.0.clone())
 			.find(|t| t.starts_with("y = "))
+	}
+
+	/// For tests: the residual squares drawn and the label line with their sum.
+	pub fn residual_squares_drawn(&self) -> (usize, Option<String>) {
+		let s = self.state.borrow();
+		let sum = s
+			.scene
+			.anchored
+			.iter()
+			.find_map(|a| a.0.lines().find(|l| l.starts_with("Sum of squares")).map(str::to_owned));
+		(s.scene.squares.len(), sum)
 	}
 
 	/// For tests: the number of boxes and bars drawn.

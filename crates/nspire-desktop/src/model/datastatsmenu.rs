@@ -84,7 +84,13 @@ pub const MENU: &[Item] = &[
 					Insert("Show Logistic (d≠0)", "regression-11"),
 				],
 			),
-			Off("Residuals"),
+			Sub(
+				"Residuals",
+				&[
+					Insert("Show Residual Squares", "residual-squares"),
+					Off("Show Residual Plot"),
+				],
+			),
 			Separator,
 			Off("Plot Value"),
 			Off("Show Normal PDF"),

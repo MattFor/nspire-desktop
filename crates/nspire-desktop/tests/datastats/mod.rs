@@ -288,11 +288,53 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		m: lines()[1].1,
 		b: lines()[1].2,
 		locked: false,
+		squares: None,
 	};
 	check(m2.as_deref() == Some(want.function().as_str()), || format!("{m2:?}"))?;
 	c.h.shot("datastats-movable-drag.png")?;
+	// Residuals ▸ Show Residual Squares on the selected m2: a square per case and the sum in its label (run 6).
+	let squares = || {
+		page()
+			.ok()
+			.and_then(|d| d.plots.into_iter().next())
+			.and_then(|p| p.movables.into_iter().find(|l| l.name == "m2"))
+			.and_then(|l| l.squares)
+	};
+	let sum = |m: f64, b: f64| -> f64 {
+		let (xs, ys) = (
+			[2.0, 3.0, 1.0, 4.0, 5.0, 3.0, 6.0, 7.0],
+			[1.0, 4.0, 2.0, 5.0, 3.0, 6.0, 8.0, 7.0],
+		);
+		xs.iter().zip(ys).map(|(x, y)| (y - (m * x + b)).powi(2)).sum()
+	};
+	plot_type("residual-squares")?;
+	c.wait("residual squares", || squares().is_some())?;
+	let (_, m, b, _) = lines()[1].clone();
+	// The page keeps the sum as its label shows it, six digits.
+	let text = nspire_doc::apps::squares_text;
+	check(squares().is_some_and(|s| text(s) == text(sum(m, b))), || {
+		format!("{:?} {}", squares(), sum(m, b))
+	})?;
+	c.wait("squares drawn", || {
+		let (n, label) = v.residual_squares_drawn();
+		n > 0 && label.is_some_and(|l| l.starts_with("Sum of squares = "))
+	})?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().any(|l| l == "Hide Residual Squares"), || {
+		format!("{labels:?}")
+	})?;
+	c.h.shot("datastats-residual-squares.png")?;
+	w.activate("undo");
+	c.wait("undo hides the squares", || squares().is_none() && lines().len() == 2)?;
+	w.activate("redo");
+	c.wait("redo shows them", || squares().is_some())?;
 	plot_type("lock-intercept")?;
 	c.wait("locked", || lines()[1].3 && lines()[1].2 == 0.0)?;
+	// The sum follows the line.
+	check(
+		squares().is_some_and(|s| text(s) == text(sum(lines()[1].1, 0.0))),
+		|| format!("{:?}", squares()),
+	)?;
 	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
 	check(labels.iter().any(|l| l == "Unlock Movable Line Intercept"), || {
 		format!("{labels:?}")

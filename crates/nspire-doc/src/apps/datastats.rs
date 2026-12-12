@@ -80,6 +80,8 @@ pub struct Movable {
 	pub b: f64,
 	/// Analyze ▸ Lock Intercept at Zero (`LockIntercept`).
 	pub locked: bool,
+	/// Analyze ▸ Residuals ▸ Show Residual Squares (`DrawSquares` 1): the sum of squares its label shows.
+	pub squares: Option<f64>,
 }
 
 impl Movable {
@@ -101,6 +103,17 @@ impl Movable {
 		};
 		format!("{}(x):={body}", self.name)
 	}
+}
+
+/// The label's second line while residual squares show (string 172).
+// ponytail: TI's text for a sum that overflows is not observed; `undef` here.
+pub fn squares_text(sum: f64) -> String {
+	let v = if sum.is_finite() {
+		significant(sum, 6)
+	} else {
+		"undef".into()
+	};
+	format!("Sum of squares = {v}")
 }
 
 /// A foreign page's movable lines read at most; TI's own limit is not observed.
@@ -477,6 +490,13 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 							m: num(l, "Slope").filter(|v| v.is_finite())?,
 							b: num(l, "Intercept").filter(|v| v.is_finite())?,
 							locked: ns.text(l, "LockIntercept").is_some_and(|t| t.trim() == "1"),
+							squares: ns.text(l, "DrawSquares").is_some_and(|t| t.trim() == "1").then(|| {
+								ns.child(l, "TextDisplay")
+									.and_then(|d| ns.text(d, "TextLine2"))
+									.and_then(|t| t.rsplit_once("= ").and_then(|(_, v)| parse_number(v)))
+									.filter(|v| v.is_finite())
+									.unwrap_or(0.0)
+							}),
 						})
 					})
 					.take(MAX_MOVABLES)
@@ -690,10 +710,18 @@ fn line_equation(line: &Movable) -> String {
 	}
 }
 
-/// The movable line, as TI writes it (runs 3 and 5).
+/// The movable line, as TI writes it (runs 3, 5 and 6).
 fn movable_line(ns: &Ns, line: &Movable) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
-	let text = text_display(ns, ["138", "105", "318", "126"], &[("TextLine1", line.label())]);
+	let mut lines = vec![("TextLine1", line.label())];
+	lines.extend(line.squares.map(|s| ("TextLine2", squares_text(s))));
+	// Run 6: the second line grows the box 20 up and 7 down.
+	let place = if line.squares.is_some() {
+		["138", "85", "318", "133"]
+	} else {
+		["138", "105", "318", "126"]
+	};
+	let text = text_display(ns, place, &lines);
 	let name = &line.name;
 	Element::new(&ns.name("PlotLine"))
 		.attr_with("type", "Movable")
@@ -703,8 +731,28 @@ fn movable_line(ns: &Ns, line: &Movable) -> Element {
 		.child_with(t("Intercept", &dg_number(line.b)))
 		.child_with(t("ColorLine", "65536"))
 		.child_with(t("LockIntercept", if line.locked { "1" } else { "0" }))
-		.child_with(t("DrawSquares", "0"))
+		.child_with(t("DrawSquares", if line.squares.is_some() { "1" } else { "0" }))
 		.child_with(text)
+}
+
+/// Shows (`Some`) or takes off the label's sum of squares line of a `TextDisplay`, growing or shrinking the box as
+/// TI does (run 6).
+fn squares_line(text: &mut Element, ns: &Ns, squares: Option<f64>) {
+	let had = ns.child(text, "TextLine2").is_some();
+	let by = match (had, squares) {
+		(false, Some(_)) => 1,
+		(true, None) => -1,
+		_ => 0,
+	};
+	for (local, step) in [("TextTop", -20), ("TextBottom", 7)] {
+		if let Some(v) = ns.text(text, local).and_then(|t| t.trim().parse::<i64>().ok()) {
+			put(text, ns, local, &(v + by * step).to_string(), &[]);
+		}
+	}
+	match squares {
+		Some(s) => put(text, ns, "TextLine2", &squares_text(s), &["TextLine1"]),
+		None => remove(text, ns, "TextLine2"),
+	}
 }
 
 /// Adds a movable line or a regression to a scatter plot.
@@ -751,11 +799,20 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 					let equation = format!("{}(x) := {}", line.name, line_equation(&line));
 					let lock = if line.locked { "1" } else { "0" };
 					put(e, ns, "LineEquation", &equation, &["SymName"]);
-					put(e, ns, "Slope", &dg_number(line.m), &["LineEquation"]);
-					put(e, ns, "Intercept", &dg_number(line.b), &["Slope"]);
+					// An unchanged number keeps TI's digits (its last one can differ from ours).
+					for (local, v, after) in [("Slope", line.m, "LineEquation"), ("Intercept", line.b, "Slope")] {
+						if ns.text(e, local).and_then(|t| parse_number(&t)) != Some(v) {
+							put(e, ns, local, &dg_number(v), &[after]);
+						}
+					}
 					put(e, ns, "LockIntercept", lock, &["ColorLine", "Intercept"]);
+					let squares = if line.squares.is_some() { "1" } else { "0" };
+					put(e, ns, "DrawSquares", squares, &["LockIntercept"]);
 					match child_mut(e, ns, "TextDisplay") {
-						Some(text) => put(text, ns, "TextLine1", &line.label(), &["TextBottom"]),
+						Some(text) => {
+							put(text, ns, "TextLine1", &line.label(), &["TextBottom"]);
+							squares_line(text, ns, line.squares);
+						}
 						None => *e = movable_line(ns, &line),
 					}
 				}
@@ -1307,6 +1364,39 @@ mod tests {
 		}
 	}
 
+	/// Run 6: Residuals ▸ Show Residual Squares on m2 of page 1.3, then Hide; X-Y Line Plot keeps them.
+	#[test]
+	fn residual_squares_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let before = include_str!("../../tests/datastats/ti-62.xml");
+		let after = include_str!("../../tests/datastats/ti-63.xml");
+		let mut w = widget(before);
+		let mut line = read(&w, &ns).plots[0].movables[0].clone();
+		assert_eq!(line.squares, None);
+		line.squares = Some(4.637_74);
+		apply(&mut w, &ns, DataStatsEdit::MovableLine(line.clone())).expect("squares");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(after)));
+		assert_eq!(read(&widget(after), &ns).plots[0].movables, [line.clone()]);
+		let xy = PlotSpec {
+			x: num("x3"),
+			y: num("y3"),
+			kind: PlotKind::XyLine,
+			x_range: Some([0.6, 5.4]),
+			y_range: Some([1.3, 9.7]),
+			bins: None,
+			normal: None,
+		};
+		let mut joined = w.clone();
+		apply(&mut joined, &ns, DataStatsEdit::Plot(xy)).expect("xy line");
+		assert_eq!(read(&joined, &ns).plots[0].movables, [line.clone()]);
+		assert!(dg_widget(&joined).contains("<dg:TextLine2>Sum of squares = 4.63774</dg:TextLine2>"));
+		line.squares = None;
+		apply(&mut w, &ns, DataStatsEdit::MovableLine(line)).expect("hide");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(before)));
+		assert_eq!(squares_text(f64::INFINITY), "Sum of squares = undef");
+		assert_eq!(squares_text(0.0), "Sum of squares = 0");
+	}
+
 	/// Run 3: Analyze ▸ Add Movable Line on the scatter plot of a1 and b1, then Show Linear (mx+b).
 	#[test]
 	fn analyses_are_written_as_ti_writes_them() {
@@ -1323,6 +1413,7 @@ mod tests {
 			m,
 			b,
 			locked,
+			squares: None,
 		};
 		apply(&mut w, &ns, DataStatsEdit::MovableLine(line("m1", m, b, false))).expect("movable line");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(ti(33))));
@@ -1426,20 +1517,17 @@ mod tests {
 			"{xml}"
 		);
 		assert!(nspire_math::parse(&line_text(-2.5, -0.25, 11, "")).is_ok());
-		// A drag keeps what else the line has (here Show Residual Squares' DrawSquares, run 6).
-		let mut squares = widget(&xml.replace(
-			"<dg:DrawSquares>0</dg:DrawSquares>",
-			"<dg:DrawSquares>1</dg:DrawSquares>",
-		));
-		apply(
-			&mut squares,
-			&ns,
-			DataStatsEdit::MovableLine(line("m1", -2.0, 1.0, false)),
-		)
-		.expect("drag");
+		// A drag with residual squares shown writes the new sum (run 6).
+		let mut squares = widget(&xml);
+		let moved = Movable {
+			squares: Some(2.5),
+			..line("m1", -2.0, 1.0, false)
+		};
+		apply(&mut squares, &ns, DataStatsEdit::MovableLine(moved)).expect("drag");
 		let dragged = dg_widget(&squares);
 		for want in [
 			"<dg:DrawSquares>1</dg:DrawSquares>",
+			"<dg:TextLine2>Sum of squares = 2.5</dg:TextLine2>",
 			"<dg:LineEquation>m1(x) := -2*x + 1</dg:LineEquation>",
 			"<dg:TextLine1>m1(x):=\u{2212}2*x+1</dg:TextLine1>",
 		] {

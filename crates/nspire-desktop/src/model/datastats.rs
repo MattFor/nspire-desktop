@@ -3,7 +3,7 @@
 use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Regression};
+use nspire_doc::apps::{AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Regression, squares_text};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value};
@@ -163,6 +163,18 @@ fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
 			_ => None,
 		})
 		.collect()
+}
+
+/// The sum of the squared residuals of lists `x` and `y` about the line `m*x+b`: what Show Residual Squares labels.
+pub fn line_squares(columns: &[Column], x: &str, y: &str, m: f64, b: f64) -> f64 {
+	let (Some(x), Some(y)) = (find(columns, Some(x)), find(columns, Some(y))) else {
+		return 0.0;
+	};
+	residual_sum(&pairs(x, y), m, b)
+}
+
+fn residual_sum(points: &[(f64, f64)], m: f64, b: f64) -> f64 {
+	points.iter().map(|&(a, c)| (c - (m * a + b)).powi(2)).sum()
 }
 
 /// A fit as the page shows it: its curve and TI's label lines.
@@ -624,6 +636,8 @@ pub struct Scene {
 	pub lines: Vec<(f64, f64, f64, f64)>,
 	/// Fitted lines, drawn thick.
 	pub fits: Vec<(f64, f64, f64, f64)>,
+	/// Residual squares, drawn as outlines: `(x, y, width, height)`.
+	pub squares: Vec<(f64, f64, f64, f64)>,
 	/// Boxes and bars: `(x, y, width, height)` and the fill colour.
 	pub rects: Vec<(f64, f64, f64, f64, u32)>,
 	/// Pie slices: centre, radius, start and end angle (radians clockwise from 3 o'clock) and the fill colour.
@@ -861,6 +875,22 @@ pub fn layout(
 				} else {
 					s.lines.extend(ends(l.m, l.b));
 				}
+				if l.squares.is_none() {
+					continue;
+				}
+				// Run 6: a square from each point to the line, on the side where it stays clear of the line, cut to
+				// the plot.
+				for &(a, c) in &p {
+					let (x0, y0, y1) = (px(a), py(c), py(l.m * a + l.b));
+					let side = (y1 - y0).abs();
+					let right = (c - (l.m * a + l.b)) * l.m <= 0.0;
+					let x1 = if right { x0 + side } else { x0 - side };
+					let [x0, x1] = [x0.min(x1).max(left), x0.max(x1).min(width)];
+					let [y0, y1] = [y0.min(y1).max(0.0), y0.max(y1).min(bottom)];
+					if x1 > x0 && y1 > y0 && side.is_finite() {
+						s.squares.push((x0, y0, x1 - x0, y1 - y0));
+					}
+				}
 			}
 			let window = nspire_plot::Window {
 				xmin: lo,
@@ -895,7 +925,16 @@ pub fn layout(
 					};
 					s.anchored.push((shown(&text), right, 81.5 * unit, 1.0, first));
 				}
-				Some(Err(l)) => s.anchored.push((shown(&l.label()), right, 115.5 * unit, 1.0, 0.5)),
+				Some(Err(l)) => {
+					let (text, first) = match l.squares {
+						Some(_) => (
+							format!("{}\n{}", l.label(), squares_text(residual_sum(&p, l.m, l.b))),
+							0.25,
+						),
+						None => (l.label(), 0.5),
+					};
+					s.anchored.push((shown(&text), right, 115.5 * unit, 1.0, first));
+				}
 				None => {}
 			}
 			return s;
@@ -1321,6 +1360,7 @@ mod tests {
 			m,
 			b,
 			locked,
+			squares: None,
 		};
 		let mut page = DataStats {
 			x: Some("x3".into()),
@@ -1394,6 +1434,42 @@ mod tests {
 		let s = layout(&cols, Some(&page), &[], None, 636.0, 424.0);
 		assert!(s.fits.is_empty());
 		assert!(s.anchored.iter().any(|a| a.0.starts_with("m2(x):=")));
+		// Run 6: Show Residual Squares on m2 after the turn: TI's sum, a square per point; above the falling line
+		// the square lies right of the point, below it left.
+		let (m, b) = (-1.251_190_150_478_795, 8.671_890_560_875_51);
+		let sum = line_squares(&cols, "x3", "y3", m, b);
+		assert_eq!(squares_text(sum), "Sum of squares = 4.63774");
+		page.plots[0].movables[1] = Movable {
+			squares: Some(sum),
+			..line("m2", m, b, false)
+		};
+		let s = layout(&cols, Some(&page), &[], Some(&selected), 636.0, 424.0);
+		assert_eq!(s.squares.len(), 5, "{:?}", s.squares);
+		let dot = s.dots[0];
+		assert!((s.squares[0].0 - dot.0).abs() < 1e-9 && (s.squares[0].1 - dot.1).abs() < 1e-9);
+		let last = s.squares[4];
+		assert!((last.0 + last.2 - s.dots[4].0).abs() < 1e-9, "{last:?}");
+		assert!((s.squares[0].2 - s.squares[0].3).abs() < 1e-9);
+		assert!(
+			s.anchored
+				.iter()
+				.any(|a| a.0 == "m2(x):=\u{2212}1.25119\u{B7}x+8.67189\nSum of squares = 4.63774"),
+			"{:?}",
+			s.anchored
+		);
+		// Hostile values: a line far off the page draws only what lies on the plot; huge values give no NaN square.
+		page.plots[0].movables[1] = Movable {
+			squares: Some(0.0),
+			..line("m2", 0.0, 1e300, false)
+		};
+		let s = layout(&cols, Some(&page), &[], Some(&selected), 636.0, 424.0);
+		assert!(
+			s.squares
+				.iter()
+				.all(|r| r.0.is_finite() && r.1 >= 0.0 && r.1 + r.3 <= 424.0)
+		);
+		assert!(line_squares(&cols, "x3", "y3", 0.0, 1e300).is_infinite());
+		assert_eq!(line_squares(&cols, "x3", "nope", 1.0, 0.0), 0.0);
 	}
 
 	/// Run 5: each fit as TI's command stores it and TI's label shows it (a1, b1 of run 3).
