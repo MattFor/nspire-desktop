@@ -4136,7 +4136,11 @@ fn close_dialogs(c: &Ctx) {
 		if let Ok(win) = t.downcast::<gtk::Window>() {
 			let title = win.title().map(|s| s.to_string()).unwrap_or_default();
 			if win.is_visible() && win.is_modal() && !title.is_empty() {
-				win.destroy();
+				// close, not destroy: the dialog's close handler ends the future that waits on it.
+				win.close();
+				if win.is_visible() {
+					win.destroy();
+				}
 			}
 		}
 	}

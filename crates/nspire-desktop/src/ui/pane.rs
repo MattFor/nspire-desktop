@@ -102,6 +102,8 @@ pub struct Inner {
 	location: RefCell<Location>,
 	ti_only: Rc<Cell<bool>>,
 	cells: RefCell<HashMap<String, NameCell>>,
+	/// A rename asked for before the list bound the row's cell.
+	pending_rename: RefCell<Option<String>>,
 	generation: Cell<u64>,
 	refocus: Cell<bool>,
 	on_rename: RefCell<Option<RenameFn>>,
@@ -250,6 +252,7 @@ impl Pane {
 			location: RefCell::new(Location::Handhelds),
 			ti_only,
 			cells: RefCell::new(HashMap::new()),
+			pending_rename: RefCell::new(None),
 			generation: Cell::new(0),
 			refocus: Cell::new(false),
 			on_rename: RefCell::new(None),
@@ -362,8 +365,18 @@ impl Pane {
 					label.set_label(&r.entry.name);
 					cells.insert(r.entry.name.clone(), cell.clone());
 				}
+				drop(cells);
 				if !cell.editing.get() {
 					cell.stack.set_visible_child_name("label");
+				}
+				// After the bind: a focus grab here would run inside GTK's update of the list.
+				if row.as_ref().map(|r| &r.entry.name) == p.pending_rename.borrow().as_ref() {
+					let weak = p.downgrade();
+					glib::idle_add_local_once(move || {
+						if let Some(p) = weak.upgrade() {
+							p.try_rename();
+						}
+					});
 				}
 				*bound.borrow_mut() = row;
 			});
@@ -503,34 +516,28 @@ impl Pane {
 			gtk::ListScrollFlags::NONE,
 			None,
 		);
-		self.try_rename(name.to_owned(), 20);
+		*self.pending_rename.borrow_mut() = Some(name.to_owned());
+		self.try_rename();
 		true
 	}
 
-	/// The row's cell exists once the list has bound it, which can take a frame after a scroll or a reload.
-	fn try_rename(&self, name: String, tries: u32) {
-		let cell = self.cells.borrow().get(&name).cloned();
-		match cell {
-			Some(cell) => {
-				cell.entry.set_text(&name);
-				cell.editing.set(true);
-				cell.stack.set_visible_child_name("entry");
-				cell.entry.grab_focus();
-				// Select the name without its extension, as file managers do.
-				let stem = name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len());
-				cell.entry
-					.select_region(0, i32::try_from(name[..stem].chars().count()).unwrap_or(-1));
-			}
-			None if tries > 0 => {
-				let weak = self.downgrade();
-				glib::timeout_add_local_once(std::time::Duration::from_millis(25), move || {
-					if let Some(p) = weak.upgrade() {
-						p.try_rename(name, tries - 1);
-					}
-				});
-			}
-			None => {}
-		}
+	/// Start the pending rename once the list has bound the row's cell (a frame or more after a scroll or reload).
+	fn try_rename(&self) {
+		let Some(name) = self.pending_rename.borrow().clone() else {
+			return;
+		};
+		let Some(cell) = self.cells.borrow().get(&name).cloned() else {
+			return;
+		};
+		self.pending_rename.take();
+		cell.entry.set_text(&name);
+		cell.editing.set(true);
+		cell.stack.set_visible_child_name("entry");
+		cell.entry.grab_focus();
+		// Select the name without its extension, as file managers do.
+		let stem = name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len());
+		cell.entry
+			.select_region(0, i32::try_from(name[..stem].chars().count()).unwrap_or(-1));
 	}
 
 	/// The entry of an inline rename in progress (for tests and focus checks).
@@ -545,6 +552,7 @@ impl Pane {
 	/// Empty the list for a new folder, remembering whether it had the keyboard focus (removing the focused
 	/// row moves the focus elsewhere; [`Pane::set_rows`] brings it back).
 	pub fn clear_for_navigation(&self) {
+		self.pending_rename.take();
 		self.refocus
 			.set(self.refocus.get() || self.root.focus_child().is_some());
 		self.set_rows(Vec::new());

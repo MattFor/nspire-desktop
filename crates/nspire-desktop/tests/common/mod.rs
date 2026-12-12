@@ -292,9 +292,11 @@ impl Harness {
 		drop((b, w));
 		self.pump(50);
 		// A closed dialog must be freed; a handler holding its own window keeps it and all its widgets forever.
-		if weak.upgrade().is_some_and(|w| !w.is_visible()) {
-			return Err(format!("{title:?} closed but is still in memory"));
-		}
+		// Its timers and futures may hold it a moment longer, more so on a loaded machine.
+		self.wait(&format!("{title:?} freed once closed"), 5, || {
+			weak.upgrade().is_none_or(|w| w.is_visible())
+		})
+		.map_err(|_| format!("{title:?} closed but is still in memory"))?;
 		Ok(text)
 	}
 

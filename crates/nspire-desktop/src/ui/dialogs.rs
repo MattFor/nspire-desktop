@@ -215,8 +215,8 @@ impl Progress {
 		self.cancelled.get()
 	}
 
-	/// Close the dialog.
-	pub fn close(&self) {
+	/// Close the dialog. It takes `self`: a closed dialog the caller still held would stay in memory.
+	pub fn close(self) {
 		self.window.destroy();
 	}
 }

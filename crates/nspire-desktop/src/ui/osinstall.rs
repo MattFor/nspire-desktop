@@ -331,14 +331,17 @@ async fn download(w: &Window, release: nspire_update::OsRelease) -> Option<PathB
 		let _ = done_tx.send(Some(job.await)).await;
 	});
 	let result = done_rx.recv().await.ok().flatten();
+	let cancelled = dialog.cancelled();
 	dialog.close();
+	// The bar's timer holds the dialog until this channel closes.
+	drop(done_rx);
 	match result {
-		Some(Ok(Ok(path))) if !dialog.cancelled() => Some(path),
-		Some(Ok(Err(nspire_update::Error::Network { .. }))) if !dialog.cancelled() => {
+		Some(Ok(Ok(path))) if !cancelled => Some(path),
+		Some(Ok(Err(nspire_update::Error::Network { .. }))) if !cancelled => {
 			dialogs::ask(&w.win, "Connection Error", CONNECTION_ERROR, &["Close"], 0).await;
 			None
 		}
-		Some(Ok(Err(e))) if !dialog.cancelled() => {
+		Some(Ok(Err(e))) if !cancelled => {
 			dialogs::error(&w.win, &e.to_string()).await;
 			None
 		}
