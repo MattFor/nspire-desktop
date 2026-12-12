@@ -1970,6 +1970,23 @@ Driver `_study/frame/scripts/drv-split3.sh`, screenshots `_study/frame/run/s3-*.
   licence and notices (MIT, not affiliated with TI, Giac, MicroPython), so the item is enabled for every
   document. TI disables it for a new document.
 
+#### Boldness, Page Sorter menus, print size (frame, static reading of TI 6.3's `docfw.jar`, 2026-12-12)
+
+Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
+
+- Boldness offers 100, 125, 150, 175 and 200 % (`BoldnessStatusBarItem`); the range is 100-200 %
+  (`DocumentMode`, `getMinBoldness`, `getMaxBoldness`). The Zoom list is 100-500 % in steps of 50.
+- Boldness acts in the Computer preview only. The page's applications get a page of width ÷ b by height ÷ b and
+  are drawn scaled by b (`CardViewer.resizeCard`, the rendering scale). At 150 % text and lines are 1.5 times as
+  large and the page holds less.
+- Page Sorter, right-click on a page: `Cut`, `Copy`, `Paste`, a separator, `Page`, `Problem` (the Insert items), a
+  separator, `Delete` (`CardTreeMenu`). On a problem: the same, then `Rename` before `Delete`
+  (`ProblemTreeMenu`). Keys: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+I, F2, Delete.
+- Print draws each page into its cell on the sheet, scaled to fit (`CardSheet.paint`): in the Handheld preview from
+  the 320 × 217 page (240 less the 23 px tab bar), in the Computer preview from the size the work area shows. So
+  the size on paper follows the sheet layout, not the zoom on screen. Nspire Desktop also scales each page to the
+  printable area; only the picture's resolution follows the zoom shown.
+
 ### 12.13 Notes
 
 **Menu [TI]** (labels `[str: phoenix/ntpd]`; the strings put a tab before a shortcut, `Math Box\t (Ctrl+M)`,
