@@ -4,10 +4,13 @@
 //! (`point_`, `pton_l`, `seg_pp`, `circle_p` with its radius `r`), parents, parameters and attributes, and the page's scale.
 //!
 //! A measurement is a `number` (`length_s`, `length_pp`, `perim_c`, `perim_pol`, `area_c`, `area_pol`, `slope_l`,
-//! `angle_ppp`, `dirangle_ppp`; `num` the value, `apre` 4 digits) and a `text` on it (`text_`: `t` the place on
-//! the measured object, on a polygon the side's index plus the fraction along it, or on the angle's mark; `dx dy`
-//! from there to the text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` (`dirangle_ca`
-//! for a directed angle) on the number. TI 6.3 forms.
+//! `angle_ppp`, `dirangle_ppp`; `num` the value, an angle in Geometry Angle's unit; `apre` the digits, Display
+//! Digits) and a `text` on it (`text_`: `t` the place on the measured object, on a polygon the side's index plus the
+//! fraction along it, or on the angle's mark; `dx dy` from there to the text's top left corner; `atta` 0 keeps it
+//! where it is); an angle also has its mark, a `circle_arc` `arcofa` (`dirangle_ca` for a directed angle) on the
+//! number. Calculate: `expression` `r_expr` (`expr`), `text_ref` from the free text to it, and a `number` `calc`
+//! (`par` the expression, then a number for each variable) with its `text_`. Measurement transfer: `point`
+//! `meastr_r` (`par` the ray, then the number). Attributes: `apth` weight, `apst` style. TI 6.3 forms.
 //!
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
 //! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides, `r` a star's step), `compass_ps`
@@ -21,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure};
-use nspire_geo::{Def, Figure, Id, Map, Pt, Shape};
+use nspire_geo::{Def, Distance, Figure, Id, Map, Pt, Shape};
 
 /// A Geometry page's figure.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +39,21 @@ pub struct Geometry {
 	pub scale_bar: bool,
 	/// The construction in file order, the analytic window's objects included.
 	pub objects: Vec<FigObject>,
+	/// Settings ▸ Display Digits for new measurements: significant digits (Float 4 unless the document says).
+	pub digits: u8,
+	/// Settings ▸ Geometry Angle: 1 radian, 2 degree (unless the document says), 3 gradian.
+	pub angle: u8,
+}
+
+/// The document's Graphs & Geometry Settings that measurements follow: Display Digits as significant digits (Float n
+/// is `gg_ddig` n + 1, run 8; other choices give 4) and Geometry Angle (`gg_geomang` 1 radian, 2 degree, 3 gradian;
+/// Auto, 0, takes the document's Angle).
+// ponytail: Auto, Float and Fix n are not mapped; TI's measurement digits for them were not seen.
+pub(crate) fn settings(doc: &crate::Document) -> (u8, u8) {
+	let n = |k: &str| doc.setting(k).and_then(|v| v.trim().parse::<u8>().ok());
+	let digits = n("gg_ddig").filter(|d| (2..=13).contains(d)).map_or(4, |d| d - 1);
+	let unit = |k: &str| n(k).filter(|a| (1..=3).contains(a));
+	(digits, unit("gg_geomang").or_else(|| unit("angf")).unwrap_or(2))
 }
 
 /// One object of a construction.
@@ -55,7 +73,8 @@ pub struct FigObject {
 	pub at: Option<[f64; 2]>,
 	/// The name (`lbl`), when not empty.
 	pub name: Option<String>,
-	/// A label's or text's characters (`chrs` after its six format numbers), without the line break.
+	/// A label's or text's characters (`chrs` after its six format numbers), without the line break; an
+	/// expression's (`expr`).
 	pub text: Option<String>,
 	/// Stored colour: `alco` (lines), `acol` (points, numbers) or `atco` (labels, texts).
 	pub colour: Option<u32>,
@@ -63,8 +82,16 @@ pub struct FigObject {
 	pub fill: Option<u32>,
 	/// Drawn (`asho` is not 0).
 	pub shown: bool,
+	/// A text that stays where it was put (`atta` 0), as two points' distance does (run 7).
+	pub detached: bool,
+	/// Line weight (`apth`): 0 thin, 1 medium, 2 thick.
+	pub weight: u8,
+	/// Line style (`apst`): 0 continuous, 1 dotted, 2 dashed.
+	pub style: u8,
 	/// A measurement's value (`num`).
 	pub value: Option<f64>,
+	/// A number's significant digits (`apre`, 1 to 12).
+	pub precision: Option<u8>,
 }
 
 impl FigObject {
@@ -88,7 +115,9 @@ impl Geometry {
 		if pane.kind() != AppKind::Graphs {
 			return Err(structure("not a Graphs & Geometry pane"));
 		}
-		Ok(read(w, &AppKind::Graphs.ns(w)?))
+		let mut page = read(w, &AppKind::Graphs.ns(w)?);
+		(page.digits, page.angle) = settings(pane.document());
+		Ok(page)
 	}
 }
 
@@ -110,6 +139,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		view: f("vpx").zip(f("vpy")).map(|(x, y)| [x, y]),
 		scale_bar,
 		objects,
+		digits: 4,
+		angle: 2,
 	}
 }
 
@@ -133,18 +164,41 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.unwrap_or_default(),
 		at: num("x").zip(num("y")).map(|(x, y)| [x, y]),
 		name: text("lbl").filter(|l| !l.is_empty()),
-		text: text("chrs").map(|c| {
-			let body = c.splitn(7, ' ').nth(6).unwrap_or_default();
-			body.strip_suffix('\n').unwrap_or(body).to_owned()
-		}),
+		text: text("chrs")
+			.map(|c| {
+				let body = c.splitn(7, ' ').nth(6).unwrap_or_default();
+				body.strip_suffix('\n').unwrap_or(body).to_owned()
+			})
+			.or_else(|| text("expr")),
 		colour: colour("alco").or_else(|| colour("acol")).or_else(|| colour("atco")),
 		fill: colour("afco"),
 		shown: text("asho").is_none_or(|s| s.trim() != "0"),
+		detached: text("atta").is_some_and(|s| s.trim() == "0"),
+		weight: text("apth").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
+		style: text("apst").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
 		value: num("num"),
+		precision: text("apre")
+			.and_then(|t| t.trim().parse().ok())
+			.filter(|d| (1..=12).contains(d)),
 	}
 }
 
 impl Geometry {
+	/// The characters of free text `id` (Actions ▸ Text, on no object).
+	fn free_text(&self, id: u32) -> Option<&str> {
+		self.objects
+			.iter()
+			.find(|o| o.id == id && o.class == "text" && o.parents.is_empty())?
+			.text
+			.as_deref()
+	}
+
+	/// Actions ▸ Calculate: the variables of free text `id` read as an expression, in the order Calculate asks for
+	/// their values; none when it is no expression.
+	pub fn variables(&self, id: u32) -> Option<Vec<String>> {
+		calculate(self.free_text(id)?, &[]).map(|(names, _)| names)
+	}
+
 	/// The figure as `nspire-geo` builds it, and the TI id of each of its objects by figure id. A point whose
 	/// constructor this crate does not know stays where TI stored it; other unknown objects are left out.
 	pub fn figure(&self) -> (Figure, Vec<u32>) {
@@ -241,6 +295,21 @@ impl Geometry {
 					}
 				}),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
+				// A length moves its point with the measured objects; another number stays at its value.
+				"meastr_r" => p(0)
+					.zip(o.parents.get(1).and_then(|n| by_id.get(n)))
+					.and_then(|(on, n)| {
+						let by = match Measurement::of_ctor(&n.constructor) {
+							Some(Measurement::Length) => Distance::Length(
+								n.parents
+									.iter()
+									.map(|t| map.get(t).copied())
+									.collect::<Option<Vec<_>>>()?,
+							),
+							_ => Distance::Fixed(n.value? * self.scale),
+						};
+						Some(Def::Transfer { on, by })
+					}),
 				// An angle's mark hangs on its number; the figure builds it on the number's three points.
 				"arcofa" | "dirangle_ca" => o.parents.first().and_then(|n| by_id.get(n)).and_then(|n| {
 					let q = |i: usize| n.parents.get(i).and_then(|t| map.get(t)).copied();
@@ -351,11 +420,10 @@ impl Measurement {
 	/// The value from the parents' shapes, in the page's unit (`scale` page units each).
 	fn value(self, s: &[&Shape], scale: f64) -> Option<f64> {
 		let v = match (self, s) {
-			(Measurement::Length, [Shape::Segment(a, b)] | [Shape::Point(a), Shape::Point(b)]) => a.dist(*b) / scale,
-			(Measurement::Length, [Shape::Circle { radius, .. }]) => std::f64::consts::TAU * radius / scale,
-			(Measurement::Length, [p @ Shape::Polygon(_)]) => {
-				p.edges().iter().map(|(a, b)| a.dist(*b)).sum::<f64>() / scale
-			}
+			(
+				Measurement::Length,
+				[Shape::Segment(..) | Shape::Circle { .. } | Shape::Polygon(_)] | [Shape::Point(_), Shape::Point(_)],
+			) => nspire_geo::length(s)? / scale,
 			(Measurement::Area, [Shape::Circle { radius, .. }]) => {
 				std::f64::consts::PI * radius * radius / (scale * scale)
 			}
@@ -379,25 +447,26 @@ impl Measurement {
 		v.is_finite().then_some(v)
 	}
 
-	/// The text TI shows: four significant digits (`apre` 4) and the unit.
-	fn text(self, v: f64, unit: &str) -> String {
-		let mag = if v == 0.0 { 0 } else { v.abs().log10().floor() as i32 };
-		let raw = format!("{:.*}", (3 - mag).max(0) as usize, v);
-		let trimmed = if raw.contains('.') {
-			raw.trim_end_matches('0').trim_end_matches('.')
-		} else {
-			raw.as_str()
-		};
-		let s = if trimmed == "-0" {
-			"0".to_owned()
-		} else {
-			trimmed.replace('-', "\u{2212}")
-		};
-		match self {
-			Measurement::Length => format!("{s} {unit}"),
-			Measurement::Area => format!("{s} {unit}\u{b2}"),
-			Measurement::Slope => s,
-			Measurement::Angle | Measurement::DirAngle => format!("{s}\u{b0}"),
+	/// The text TI shows: `digits` significant digits (`apre`) and the unit; an angle in Geometry Angle `angle`'s
+	/// unit (run 8: `50 grad`).
+	fn text(self, v: f64, unit: &str, digits: u8, angle: u8) -> String {
+		let s = float(v, digits);
+		match (self, angle) {
+			(Measurement::Length, _) => format!("{s} {unit}"),
+			(Measurement::Area, _) => format!("{s} {unit}\u{b2}"),
+			(Measurement::Slope, _) => s,
+			(Measurement::Angle | Measurement::DirAngle, 1) => format!("{s} rad"),
+			(Measurement::Angle | Measurement::DirAngle, 3) => format!("{s} grad"),
+			(Measurement::Angle | Measurement::DirAngle, _) => format!("{s}\u{b0}"),
+		}
+	}
+
+	/// A value from [`Measurement::value`] in Geometry Angle `angle`'s unit: TI stores an angle as it shows it.
+	fn in_unit(self, v: f64, angle: u8) -> f64 {
+		match (self, angle) {
+			(Measurement::Angle | Measurement::DirAngle, 1) => v.to_radians(),
+			(Measurement::Angle | Measurement::DirAngle, 3) => v * 400.0 / 360.0,
+			_ => v,
 		}
 	}
 
@@ -443,9 +512,85 @@ impl Measurement {
 	}
 }
 
-/// A measurement worked out from the figure.
+/// A value as TI shows a measurement: `digits` significant digits (`apre`, Float 4 by default), TI's minus sign.
+fn float(v: f64, digits: u8) -> String {
+	let mag = if v == 0.0 { 0 } else { v.abs().log10().floor() as i32 };
+	let raw = format!("{:.*}", (i32::from(digits.clamp(1, 12)) - 1 - mag).max(0) as usize, v);
+	let trimmed = if raw.contains('.') {
+		raw.trim_end_matches('0').trim_end_matches('.')
+	} else {
+		raw.as_str()
+	};
+	if trimmed == "-0" {
+		"0".to_owned()
+	} else {
+		trimmed.replace('-', "\u{2212}")
+	}
+}
+
+/// Where Calculate's variables get their values: each name in the order the evaluation asks for it, and the value
+/// given for it (1 for a name without one, so that one pass meets every name).
+struct Vars<'v> {
+	names: std::cell::RefCell<Vec<String>>,
+	values: &'v [f64],
+}
+
+impl nspire_math::eval::Environment for Vars<'_> {
+	fn variable(&self, name: &str) -> Option<nspire_math::eval::Value> {
+		let mut names = self.names.borrow_mut();
+		let i = match names.iter().position(|n| n.eq_ignore_ascii_case(name)) {
+			Some(i) => i,
+			None => {
+				names.push(name.to_owned());
+				names.len() - 1
+			}
+		};
+		let v = self.values.get(i).copied().unwrap_or(1.0);
+		Some(nspire_math::eval::Value::Number(nspire_math::eval::Num::Approx(v)))
+	}
+}
+
+/// Actions ▸ Calculate of the text `expr`: its variables in the order TI asks for them, and its value with `values`
+/// given to them in that order (none when it is not one real number).
+fn calculate(expr: &str, values: &[f64]) -> Option<(Vec<String>, Option<f64>)> {
+	// TI's expressions are short; a foreign one is not parsed past this.
+	if expr.len() > 1000 {
+		return None;
+	}
+	let node = nspire_math::parse(&expr.replace('\u{2212}', "-")).ok()?;
+	let env = Vars {
+		names: std::cell::RefCell::new(Vec::new()),
+		values,
+	};
+	let settings = nspire_math::format::DisplaySettings {
+		calculation: nspire_math::format::CalculationMode::Approximate,
+		..Default::default()
+	};
+	let value = match nspire_math::eval::evaluate(&node, &env, &settings) {
+		Ok(nspire_math::eval::Value::Number(n)) => Some(n.to_f64()).filter(|v| v.is_finite()),
+		_ => None,
+	};
+	Some((env.names.into_inner(), value))
+}
+
+#[cfg(test)]
+#[test]
+fn calculate_finds_the_variables_in_order() {
+	assert_eq!(calculate("a*2", &[9.66]), Some((vec!["a".to_owned()], Some(19.32))));
+	let (names, v) = calculate("b-a/c", &[10.0, 4.0, 2.0]).expect("parses");
+	assert_eq!(
+		(names, v),
+		(vec!["b".to_owned(), "a".to_owned(), "c".to_owned()], Some(8.0))
+	);
+	assert_eq!(calculate("3+", &[]), None);
+	assert_eq!(calculate("\"x\"", &[]), Some((Vec::new(), None)));
+	assert_eq!(float(19.320754716981, 4), "19.32");
+}
+
+/// A measurement worked out from the figure, or a Calculate result worked out from numbers.
 struct Measured {
-	kind: Measurement,
+	/// The tool; none for Calculate.
+	kind: Option<Measurement>,
 	value: f64,
 	text: String,
 	/// TI ids of the objects measured.
@@ -488,8 +633,47 @@ impl Geometry {
 			.filter_map(|o| Some((*o.parents.first()?, o.text.as_deref()?)))
 			.collect();
 		let class: HashMap<u32, &str> = self.objects.iter().map(|o| (o.id, o.class.as_str())).collect();
-		let mut out = HashMap::new();
+		let by_id: HashMap<u32, &FigObject> = self.objects.iter().map(|o| (o.id, o)).collect();
+		let mut out: HashMap<u32, Measured> = HashMap::new();
 		for o in self.objects.iter().filter(|o| o.class == "number") {
+			// Calculate: an expression, then a number for each variable; earlier results are live already.
+			if o.constructor == "calc" {
+				let Some((expr, vars)) = o.parents.split_first() else {
+					continue;
+				};
+				let Some(expr) = by_id
+					.get(expr)
+					.filter(|e| e.class == "expression")
+					.and_then(|e| e.text.as_deref())
+				else {
+					continue;
+				};
+				if o.value.map(|v| float(v, o.precision.unwrap_or(4))).as_deref() != shown.get(&o.id).copied() {
+					continue;
+				}
+				if !pay(&mut budget, expr.len() + vars.len()) {
+					break;
+				}
+				let values: Option<Vec<f64>> = vars
+					.iter()
+					.map(|v| out.get(v).map(|m| m.value).or_else(|| by_id.get(v)?.value))
+					.collect();
+				if let Some((names, Some(value))) = values.and_then(|v| calculate(expr, &v))
+					&& names.len() == vars.len()
+				{
+					let text = float(value, o.precision.unwrap_or(4));
+					out.insert(
+						o.id,
+						Measured {
+							kind: None,
+							value,
+							text,
+							parents: o.parents.clone(),
+						},
+					);
+				}
+				continue;
+			}
 			let Some(kind) = Measurement::of_ctor(&o.constructor) else {
 				continue;
 			};
@@ -497,7 +681,8 @@ impl Geometry {
 			if classes.and_then(|c| kind.ctor(&c)) != Some(o.constructor.as_str()) {
 				continue;
 			}
-			if o.value.map(|v| kind.text(v, &self.unit)).as_deref() != shown.get(&o.id).copied() {
+			let digits = o.precision.unwrap_or(4);
+			if o.value.map(|v| kind.text(v, &self.unit, digits, self.angle)).as_deref() != shown.get(&o.id).copied() {
 				continue;
 			}
 			let Some(parents) = o
@@ -511,13 +696,13 @@ impl Geometry {
 			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
 				break;
 			}
-			if let Some(value) = kind.value(&parents, self.scale) {
+			if let Some(value) = kind.value(&parents, self.scale).map(|v| kind.in_unit(v, self.angle)) {
 				out.insert(
 					o.id,
 					Measured {
-						kind,
+						kind: Some(kind),
 						value,
-						text: kind.text(value, &self.unit),
+						text: kind.text(value, &self.unit, digits, self.angle),
 						parents: o.parents.clone(),
 					},
 				);
@@ -537,11 +722,18 @@ impl Geometry {
 			let Some(m) = o.parents.first().and_then(|p| measured.get(p)) else {
 				continue;
 			};
+			// A Calculate result and an unattached text stay where they were put.
+			let Some(kind) = m.kind.filter(|_| !o.detached) else {
+				if let Some([x, y]) = o.at {
+					out.insert(o.id, (m.text.clone(), Pt::new(x, y)));
+				}
+				continue;
+			};
 			let parents: Vec<&Shape> = m.parents.iter().filter_map(|p| by_ti.get(p).copied()).collect();
 			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
 				break;
 			}
-			let Some(at) = m.kind.anchor(&parents, o.param("t").unwrap_or(0.0)) else {
+			let Some(at) = kind.anchor(&parents, o.param("t").unwrap_or(0.0)) else {
 				continue;
 			};
 			let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
@@ -665,12 +857,17 @@ pub enum Takes {
 	Path,
 	/// A vector.
 	Vector,
-	/// A point, segment, circle, triangle or polygon: what the transformations make an image of.
+	/// A point, line, segment, ray, vector, circle, arc, triangle or polygon: what the transformations make an
+	/// image of.
 	Image,
 	/// A point, segment, circle, triangle or polygon: what Length measures.
 	Length,
 	/// A circle, triangle or polygon: what Area measures.
 	Closed,
+	/// A line, segment, ray, vector, circle, arc, triangle, polygon or locus: what has a line weight and style.
+	Lined,
+	/// A ray: what Measurement transfer puts a value on.
+	Ray,
 }
 
 impl Takes {
@@ -683,9 +880,17 @@ impl Takes {
 			Takes::Circle => class == "circle",
 			Takes::Path => matches!(class, "line" | "segment" | "ray" | "vector" | "circle"),
 			Takes::Vector => class == "vector",
-			Takes::Image => matches!(class, "point" | "segment" | "circle" | "triangle" | "polygon"),
+			Takes::Image => matches!(
+				class,
+				"point" | "segment" | "circle" | "triangle" | "polygon" | "line" | "ray" | "vector" | "circle_arc"
+			),
 			Takes::Length => matches!(class, "point" | "segment" | "circle" | "triangle" | "polygon"),
 			Takes::Closed => matches!(class, "circle" | "triangle" | "polygon"),
+			Takes::Lined => matches!(
+				class,
+				"line" | "segment" | "ray" | "vector" | "circle" | "circle_arc" | "triangle" | "polygon" | "polyline"
+			),
+			Takes::Ray => class == "ray",
 		}
 	}
 }
@@ -888,7 +1093,7 @@ pub enum GeometryEdit {
 	/// View ▸ Hide Scale and Show Scale: whether the scale bar shows (`ToolScale/vis`).
 	ScaleBar(bool),
 	/// Shapes ▸ Regular Polygon about point `centre` with point `vertex` as its first corner, the others following
-	/// clockwise as TI numbers them.
+	/// clockwise as TI numbers them; a star `{sides/step}` when `step` is above 1.
 	AddRegularPolygon {
 		/// The centre point.
 		centre: u32,
@@ -896,6 +1101,8 @@ pub enum GeometryEdit {
 		vertex: u32,
 		/// 3 to 1000.
 		sides: u32,
+		/// 1 to below half the sides (`r`).
+		step: u32,
 	},
 	/// Construction ▸ Locus: the path of point `traced` while point `driver`, a point on a circle or segment,
 	/// runs along it.
@@ -920,6 +1127,43 @@ pub enum GeometryEdit {
 		id: u32,
 		/// Shown, not hidden.
 		shown: bool,
+	},
+	/// Actions ▸ Attributes of a line, segment, ray, vector, circle, arc or shape: its line weight (`apth`: 0 thin,
+	/// 1 medium, 2 thick) and style (`apst`: 0 continuous, 1 dotted, 2 dashed).
+	Attributes {
+		/// The object's id.
+		id: u32,
+		/// 0 to 2.
+		weight: u8,
+		/// 0 to 2.
+		style: u8,
+	},
+	/// Settings: Display Digits and Geometry Angle become `digits` (1 to 12) and `angle` (1 radian, 2 degree,
+	/// 3 gradian) for every measurement and Calculate result on the page, as TI changes them (run 8). Apply it
+	/// before the document's `gg_ddig` and `gg_geomang` change: the values are converted from the old unit.
+	Settings {
+		/// Significant digits.
+		digits: u8,
+		/// Angle unit.
+		angle: u8,
+	},
+	/// Actions ▸ Calculate: the value of free text `text` as an expression, its variables taking the numbers
+	/// `values` in the order [`Geometry::variables`] lists them; the result's text has its top left corner at `at`.
+	Calculate {
+		/// The free text.
+		text: u32,
+		/// A number for each variable: measurements, typed values, results.
+		values: Vec<u32>,
+		/// Page units, y up.
+		at: [f64; 2],
+	},
+	/// Construction ▸ Measurement transfer: the point on ray `on` whose distance from the ray's start is number
+	/// `value` (a measurement or a typed value), in the page's length unit.
+	Transfer {
+		/// The number.
+		value: u32,
+		/// The ray.
+		on: u32,
 	},
 }
 
@@ -1030,8 +1274,15 @@ fn measurement_texts_have_four_significant_digits() {
 		(Measurement::Slope, -0.000_012_344, "\u{2212}0.00001234"),
 		(Measurement::Slope, 12345.6, "12346"),
 	] {
-		assert_eq!(kind.text(v, "cm"), text, "{v}");
+		assert_eq!(kind.text(v, "cm", 4, 2), text, "{v}");
 	}
+	// Run 8: Float 6 and Float 2, an angle in gradians.
+	assert_eq!(Measurement::Length.text(9.6603773584906, "cm", 6, 2), "9.66038 cm");
+	assert_eq!(Measurement::Length.text(9.6603773584906, "cm", 2, 2), "9.7 cm");
+	assert_eq!(
+		Measurement::Angle.text(Measurement::Angle.in_unit(45.0, 3), "cm", 6, 3),
+		"50 grad"
+	);
 }
 
 /// The width TI gives a measurement's text.
@@ -1046,9 +1297,18 @@ fn label_width(name: &str) -> f64 {
 	name.chars().count() as f64 * 11.0 * PX
 }
 
-pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit) -> Result<(), Error> {
+/// Applies `edit` to the Geometry pane at `path`; `settings` are the document's Display Digits and Geometry Angle
+/// ([`settings`]).
+pub(crate) fn apply(
+	root: &mut Element,
+	path: [usize; 2],
+	ns: &Ns,
+	edit: GeometryEdit,
+	settings: (u8, u8),
+) -> Result<(), Error> {
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-	let page = read(w, ns);
+	let mut page = read(w, ns);
+	(page.digits, page.angle) = settings;
 	// Up to five objects at a time (a typed value, its text, an image and its two ends; a polygon's image checks
 	// its corners itself); TI's ids are 32 bits.
 	let next = page
@@ -1115,6 +1375,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 						kind: Construct::Triangle,
 						parents: corners,
 					},
+					settings,
 				);
 			}
 			let points = corners.iter().all(|&c| {
@@ -1237,16 +1498,28 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			};
 			match shape {
 				Shape::Point(q) => body += &point_xml(&p, id, &parents, &ctor, q),
-				Shape::Segment(a, b) => {
+				// ponytail: run 4 saw a segment's image; a vector's is written as a segment's, a line's and a ray's
+				// without end points (TI's forms not seen).
+				Shape::Segment(a, b) | Shape::Vector(a, b) | Shape::Line(a, b) | Shape::Ray(a, b) => {
+					let class = class(of).unwrap_or("segment");
+					let smart = u8::from(matches!(shape, Shape::Line(..) | Shape::Ray(..)));
 					body += &format!(
-						"<{p}:segment><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:smrt>0</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1>\
+						"<{p}:{class}><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:smrt>{smart}</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1>\
 						<{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst>\
 						<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>\
-						{t}</{p}:segment>"
+						{t}</{p}:{class}>"
 					);
-					for (k, q) in [(0, a), (1, b)] {
-						body += &part(k, format!("<{p}:vx_subl><{p}:i>{k}</{p}:i></{p}:vx_subl>"), q);
+					if smart == 0 {
+						for (k, q) in [(0, a), (1, b)] {
+							body += &part(k, format!("<{p}:vx_subl><{p}:i>{k}</{p}:i></{p}:vx_subl>"), q);
+						}
 					}
+				}
+				Shape::Arc { .. } => {
+					body += &format!(
+						"<{p}:circle_arc><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>0</{p}:apst>\
+						<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:circle_arc>"
+					);
 				}
 				Shape::Circle { centre, .. } => {
 					body += &format!(
@@ -1275,7 +1548,6 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 						body += &part(k, format!("<{p}:vx_pol><{p}:i>{k}</{p}:i></{p}:vx_pol>"), q);
 					}
 				}
-				_ => return Err(invalid(format!("{} cannot be applied to this object", kind.title()))),
 			}
 			append(objs_mut(w, ns)?, ns, &body)?;
 			// A named point's image takes its name and a prime, as TI writes it: `A '`.
@@ -1293,6 +1565,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 						id,
 						name: format!("{name} '"),
 					},
+					settings,
 				),
 				None => Ok(()),
 			}
@@ -1366,7 +1639,8 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			let dir = (to - a)
 				.unit()
 				.ok_or_else(|| invalid("a line needs two different places"))?;
-			let (class, sm2) = if ray { ("ray", 6.0) } else { ("line", a.dist(to)) };
+			// Both keep the click's distance in `sm2` (runs 1 and 6).
+			let (class, sm2) = (if ray { "ray" } else { "line" }, a.dist(to));
 			let body = format!(
 				"<{p}:{class}><{p}:id>{next}</{p}:id><{p}:par>{from} </{p}:par><{p}:{class}_p><{p}:ux>{ux}</{p}:ux>\
 				<{p}:uy>{uy}</{p}:uy></{p}:{class}_p><{p}:smrt>1</{p}:smrt><{p}:sm1>0</{p}:sm1><{p}:sm2>{sm2}</{p}:sm2>\
@@ -1449,6 +1723,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				.as_ref()
 				.filter(|_| fits && distinct)
 				.and_then(|_| kind.value(&parents, page.scale))
+				.map(|v| kind.in_unit(v, page.angle))
 				.ok_or_else(|| invalid(format!("{} cannot measure these objects", kind.title())))?;
 			// TI's angle text sits by the start of its mark; another goes where the user put it.
 			let (t, d) = match (kind, at.and_then(finite)) {
@@ -1466,7 +1741,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				.anchor(&parents, t)
 				.map(|a| a + d)
 				.ok_or_else(|| invalid("no place for the text"))?;
-			let text = kind.text(value, &page.unit);
+			let text = kind.text(value, &page.unit, page.digits, page.angle);
 			let ctor = ctor.unwrap_or_default();
 			let params = match ctor {
 				"length_s" | "length_pp" => format!("<{p}:untx>0</{p}:untx><{p}:unty>0</{p}:unty>"),
@@ -1480,7 +1755,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			let atta = u8::from(ctor != "length_pp");
 			let mut body = format!(
 				"<{p}:number><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}>{params}</{p}:{ctor}><{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr>\
-				<{p}:anst>0</{p}:anst><{p}:apre>4</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol>\
+				<{p}:anst>0</{p}:anst><{p}:apre>{d}</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol>\
 				<{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
 				<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:text_><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
 				<{p}:t>{t}</{p}:t></{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>{atta}</{p}:atta>\
@@ -1488,6 +1763,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
 				<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
 				par = par_xml(&p, &of),
+				d = page.digits,
 				v = n(value),
 				id = next + 1,
 				dx = n(d.x),
@@ -1583,7 +1859,12 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			}
 			Ok(())
 		}
-		GeometryEdit::AddRegularPolygon { centre, vertex, sides } => {
+		GeometryEdit::AddRegularPolygon {
+			centre,
+			vertex,
+			sides,
+			step,
+		} => {
 			let fig_id = |id: u32| {
 				ti.iter()
 					.position(|&t| t == id)
@@ -1592,13 +1873,14 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			let mut fig = fig;
 			let corners = fig_id(centre)
 				.zip(fig_id(vertex))
-				.filter(|_| (3..=1000).contains(&sides) && next.checked_add(sides).is_some())
+				.filter(|_| (3..=1000).contains(&sides) && (1..sides.div_ceil(2)).contains(&step))
+				.filter(|_| next.checked_add(sides).is_some())
 				.and_then(|(c, v)| {
 					fig.add(Def::RegularPolygon {
 						centre: c,
 						vertex: v,
 						sides,
-						step: 1,
+						step,
 					})
 					.ok()
 				})
@@ -1606,10 +1888,12 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 					Some(Shape::Polygon(v)) => Some(v),
 					_ => None,
 				})
-				.ok_or_else(|| invalid("Regular Polygon takes a centre, a corner and 3 to 1000 sides"))?;
-			// Run 4: `s` sides, `r` 1; the given corner is corner 0, the others `vx_pol` points of their own.
+				.ok_or_else(|| {
+					invalid("Regular Polygon takes a centre, a corner, 3 to 1000 sides and a step below half of them")
+				})?;
+			// Run 4: `s` sides, `r` the star's step (run 5); the given corner is corner 0, the others `vx_pol` points.
 			let mut body = format!(
-				"<{p}:polygon><{p}:id>{next}</{p}:id>{par}<{p}:pol_reg><{p}:s>{sides}</{p}:s><{p}:r>1</{p}:r></{p}:pol_reg>\
+				"<{p}:polygon><{p}:id>{next}</{p}:id>{par}<{p}:pol_reg><{p}:s>{sides}</{p}:s><{p}:r>{step}</{p}:r></{p}:pol_reg>\
 				<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst><{p}:avst>0</{p}:avst>\
 				<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:polygon>",
 				par = par_xml(&p, &[centre, vertex]),
@@ -1690,6 +1974,145 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			}
 			set_text(e, ns, "asho", if shown { "1" } else { "0" });
 			Ok(())
+		}
+		GeometryEdit::Calculate { text, values, at } => {
+			let at = finite(at).ok_or_else(|| invalid("a result needs a finite place"))?;
+			let numbers: Option<Vec<f64>> = values
+				.iter()
+				.map(|v| page.objects.iter().find(|o| o.id == *v && o.class == "number")?.value)
+				.collect();
+			let expr = page.free_text(text);
+			let (names, value) = expr
+				.zip(numbers)
+				.and_then(|(e, v)| calculate(e, &v))
+				.filter(|(names, _)| names.len() == values.len())
+				.and_then(|(names, v)| Some((names, v?)))
+				.ok_or_else(|| invalid("Calculate takes an expression and a number for each of its variables"))?;
+			let expr = xml::escape(expr.unwrap_or_default());
+			let each = |s: &str| s.repeat(names.len());
+			let shown = float(value, page.digits);
+			let mut parents = vec![next];
+			parents.extend(&values);
+			// Run 6: the expression, its link to the text, the result and the result's text.
+			let body = format!(
+				"<{p}:expression><{p}:id>{next}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{expr}</{p}:expr><{p}:prms></{p}:prms>\
+				<{p}:xtpe>6</{p}:xtpe><{p}:acol>{POINT_COLOUR}</{p}:acol><{p}:relv>{expr}</{p}:relv><{p}:lbl></{p}:lbl>\
+				<{p}:stat>73744</{p}:stat>{tl}</{p}:expression>\
+				<{p}:text_ref><{p}:id>{r}</{p}:id><{p}:par>{text} {next} </{p}:par><{p}:r_textref></{p}:r_textref><{p}:tid>1</{p}:tid>\
+				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text_ref>\
+				<{p}:number><{p}:id>{c}</{p}:id>{par}<{p}:calc><{p}:vars>{vars}</{p}:vars><{p}:type>{types}</{p}:type>\
+				<{p}:iobj>{iobj}</{p}:iobj><{p}:varl></{p}:varl><{p}:isgm>1</{p}:isgm></{p}:calc><{p}:num>{v}</{p}:num>\
+				<{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>{d}</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho>\
+				<{p}:acol>0</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
+				<{p}:text><{p}:id>{tid}</{p}:id><{p}:par>{c} </{p}:par><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>0</{p}:t>\
+				</{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
+				<{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis>\
+				<{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl>\
+				<{p}:stat>0</{p}:stat>{tl}</{p}:text>",
+				r = next + 1,
+				c = next + 2,
+				tid = next + 3,
+				par = par_xml(&p, &parents),
+				vars = xml::escape(&names.iter().map(|n| format!("{n} ")).collect::<String>()),
+				types = each("0 "),
+				iobj = each("1 "),
+				d = page.digits,
+				v = n(value),
+				chrs = xml::escape(&format!("1 1 1 0 0 1 {shown}\n")),
+				x = n(at.x),
+				y = n(at.y),
+				w = n(text_width(&shown)),
+				h = n(LINE_H),
+				tl = tail(&p),
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::Settings { digits, angle } => {
+			if !(1..=12).contains(&digits) || !(1..=3).contains(&angle) {
+				return Err(invalid("Display Digits is 1 to 12, Geometry Angle 1 to 3"));
+			}
+			// What follows the settings now; the rest keeps its digits.
+			let live = page.measured(&shapes, &ti);
+			let mut after = page.clone();
+			after.angle = angle;
+			let texts: HashMap<u32, u32> = page
+				.objects
+				.iter()
+				.filter(|o| o.constructor == "text_")
+				.filter_map(|o| Some((*o.parents.first()?, o.id)))
+				.collect();
+			let mut new_texts = HashMap::new();
+			for o in after.objects.iter_mut().filter(|o| live.contains_key(&o.id)) {
+				let kind = live[&o.id].kind;
+				let v = o.value.unwrap_or_default();
+				// Back to degrees, then into the new unit.
+				let v = kind.map_or(v, |k| k.in_unit(v / k.in_unit(1.0, page.angle), angle));
+				o.value = Some(v);
+				o.precision = Some(digits);
+				let text = kind.map_or_else(|| float(v, digits), |k| k.text(v, &page.unit, digits, angle));
+				if let Some(&t) = texts.get(&o.id) {
+					new_texts.insert(t, text);
+				}
+			}
+			for o in after.objects.iter_mut() {
+				if let Some(t) = new_texts.remove(&o.id) {
+					o.text = Some(t);
+				}
+			}
+			let objs = objs_mut(w, ns)?;
+			for id in live.keys() {
+				if let Some(e) = object_mut(objs, ns, *id) {
+					set_text(e, ns, "apre", &digits.to_string());
+				}
+			}
+			write_positions(objs, ns, &after, &fig, &ti);
+			Ok(())
+		}
+		GeometryEdit::Attributes { id, weight, style } => {
+			let lined = page.objects.iter().any(|o| {
+				o.id == id && Takes::Lined.fits(&o.class) && !matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca")
+			});
+			if !lined || weight > 2 || style > 2 {
+				return Err(invalid("Attributes sets the line of lines, circles, arcs and shapes"));
+			}
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			if ns.find(e, "apth").is_none() || ns.find(e, "apst").is_none() {
+				return Err(invalid(format!("object {id} has no line attributes")));
+			}
+			set_text(e, ns, "apth", &weight.to_string());
+			set_text(e, ns, "apst", &style.to_string());
+			Ok(())
+		}
+		GeometryEdit::Transfer { value, on } => {
+			let fig_id = |id: u32| ti.iter().position(|&t| t == id);
+			let number = page
+				.objects
+				.iter()
+				.find(|o| o.id == value && o.class == "number" && o.value.is_some());
+			let ray = page.objects.iter().any(|o| o.id == on && o.class == "ray");
+			// The same definition the figure reads back from the saved form.
+			let by = match number {
+				Some(n) if Measurement::of_ctor(&n.constructor) == Some(Measurement::Length) => n
+					.parents
+					.iter()
+					.map(|&t| fig_id(t))
+					.collect::<Option<Vec<_>>>()
+					.map(Distance::Length),
+				Some(n) => n.value.map(|v| Distance::Fixed(v * page.scale)),
+				None => None,
+			};
+			let mut fig = fig;
+			let at = by
+				.zip(fig_id(on))
+				.filter(|_| ray)
+				.and_then(|(by, on)| fig.add(Def::Transfer { on, by }).ok())
+				.and_then(|i| match fig.shapes()[i] {
+					Some(Shape::Point(q)) => Some(q),
+					_ => None,
+				})
+				.ok_or_else(|| invalid("Measurement transfer takes a value, then a ray"))?;
+			let ctor = format!("<{p}:meastr_r></{p}:meastr_r>");
+			append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &[on, value], &ctor, at))
 		}
 		GeometryEdit::ScaleBar(shown) => {
 			let child = |e: &mut Element, local: &str| -> Option<usize> { ns.find(e, local).map(|(i, _)| i) };
@@ -1848,5 +2271,5 @@ fn ids_at_the_top_of_their_range_refuse_new_objects() {
 	);
 	append(objs_mut(page, &ns).expect("objects"), &ns, &point).expect("appends");
 	let add = GeometryEdit::AddPoint { at: [0.0, 0.0] };
-	assert!(apply(&mut root, [0, 0], &ns, add).is_err());
+	assert!(apply(&mut root, [0, 0], &ns, add, (4, 2)).is_err());
 }

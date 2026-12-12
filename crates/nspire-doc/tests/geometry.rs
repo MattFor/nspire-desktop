@@ -622,6 +622,8 @@ fn hostile_measurements_stay_as_saved() {
 			o(42, "number", "perim_c", &[24], Some(1.0), None),
 			o(43, "text", "text_", &[42], None, Some("1 cm")),
 		],
+		digits: 4,
+		angle: 2,
 	};
 	let (fig, ti) = g.figure();
 	assert!(!ti.contains(&36), "a mark needs an angle");
@@ -767,6 +769,8 @@ fn star_polygons_put_corners_where_ti_does() {
 			o(64, "vx_pol", &[63], &[("i", "1")], None),
 			o(77, "vx_pol", &[63], &[("i", "14")], None),
 		],
+		digits: 4,
+		angle: 2,
 	};
 	let (fig, ti) = g.figure();
 	let at = |id: u32| match fig.shapes()[ti.iter().position(|&t| t == id).expect("drawn")] {
@@ -843,6 +847,7 @@ fn regular_polygons_are_tis_forms_and_follow() {
 			centre: a,
 			vertex: b,
 			sides: 6,
+			step: 1,
 		},
 	);
 	let hex = last - 5;
@@ -865,11 +870,39 @@ fn regular_polygons_are_tis_forms_and_follow() {
 	edit(&mut doc, GeometryEdit::Move(vec![(b, [40.0, 38.0])]));
 	assert!(point_at(&doc, hex + 3).dist(Pt::new(40.0, 22.0)) < 1e-9);
 	let before = doc.save().expect("saves");
-	for (centre, vertex, sides) in [(a, b, 2), (a, b, 1001), (a, a, 5), (s, b, 5)] {
-		let bad = GeometryEdit::AddRegularPolygon { centre, vertex, sides };
+	for (centre, vertex, sides, step) in [
+		(a, b, 2, 1),
+		(a, b, 1001, 1),
+		(a, a, 5, 1),
+		(s, b, 5, 1),
+		(a, b, 5, 3),
+		(a, b, 5, 0),
+	] {
+		let bad = GeometryEdit::AddRegularPolygon {
+			centre,
+			vertex,
+			sides,
+			step,
+		};
 		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
 	}
 	assert_eq!(doc.save().expect("saves"), before);
+	// Run 5's star {15/2}: `r` 2, corner 1 two fifteenths of a turn clockwise from the corner.
+	let last = edit(
+		&mut doc,
+		GeometryEdit::AddRegularPolygon {
+			centre: a,
+			vertex: b,
+			sides: 15,
+			step: 2,
+		},
+	);
+	let star = last - 14;
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	assert!(xml.contains("<gg:s>15</gg:s><gg:r>2</gg:r>"), "{xml}");
+	let (c, v) = (point_at(&doc, a), point_at(&doc, b));
+	let turned = v.rotate(c, -std::f64::consts::TAU * 2.0 / 15.0);
+	assert!(point_at(&doc, star + 1).dist(turned) < 1e-9);
 }
 
 /// Run 3: Actions ▸ Text writes a `text` on no object, `chrs` type 2, unattached; it reads back where it was put.
@@ -1054,8 +1087,8 @@ fn hide_show_sets_asho_and_keeps_what_hangs_on_it() {
 }
 
 /// Run 4's forms: the perimeter of a triangle, the area of a triangle, the circumference of a circle and the
-/// distance between two points. A polygon's text names a side and the fraction along it; the distance's text hangs
-/// on the second point, unattached.
+/// distance between two points. A polygon's text names a side and the fraction along it; the distance's text is
+/// unattached and stays where it was put when a point moves (run 7).
 #[test]
 fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
 	let (mut doc, [a, _, c, _, t]) = triangle();
@@ -1087,7 +1120,7 @@ fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
 		assert!(xml.contains(&want), "{want}\n{xml}");
 	}
 	keep(&doc, "zzgeo-rt-perimeters");
-	// C moves up 4: each text keeps its side, fraction and offset.
+	// C moves up 4: each attached text keeps its side, fraction and offset.
 	edit(&mut doc, GeometryEdit::Move(vec![(c, [44.0, 40.0])]));
 	let g = page(&doc);
 	let shown = |id: u32| {
@@ -1100,7 +1133,7 @@ fn perimeters_areas_and_distances_are_tis_forms_and_follow() {
 		// 8/13 along B to C, then (6/13, 4/13).
 		(area, "40 cm\u{b2}", [46.0, 30.0 + 84.0 / 13.0]),
 		(round, "12.57 cm", [47.0, 40.0]),
-		(distance, "10.77 cm", [41.0, 38.0]),
+		(distance, "10.77 cm", [41.0, 34.0]),
 	] {
 		let (s, p) = shown(id);
 		assert!(s == text && near(p, at), "{id}: {s} {p:?}, want {text} {at:?}");
@@ -1411,7 +1444,7 @@ fn transformations_are_tis_images_and_follow() {
 		image(Transform::Symmetry, a, a, None, [0.0, 0.0]),
 		image(Transform::Translation, s, s, None, [0.0, 0.0]),
 		image(Transform::Rotation, b, a, None, [0.0, 0.0]),
-		image(Transform::Symmetry, line, c, None, [0.0, 0.0]),
+		image(Transform::Symmetry, c, line, None, [0.0, 0.0]),
 		image(Transform::Dilation, s, c, Some(0.0), [0.0, 0.0]),
 		image(Transform::Reflection, circle, c, None, [0.0, 0.0]),
 	] {
@@ -1451,6 +1484,8 @@ fn a_hostile_figure_reads_quickly_and_draws_only_finite_shapes() {
 		view: None,
 		scale_bar: false,
 		objects,
+		digits: 4,
+		angle: 2,
 	};
 	let start = std::time::Instant::now();
 	let (fig, ti) = g.figure();
@@ -1506,6 +1541,8 @@ fn hostile_crossings_stars_and_directed_marks_stay_undrawn() {
 			o(16, "sequence", "pts_cc", &[3, 3], &[]),
 			o(17, "point", "obj_seq", &[16], &[("i", "1")]),
 		],
+		digits: 4,
+		angle: 2,
 	};
 	let (fig, ti) = g.figure();
 	let shapes = fig.shapes();
@@ -1603,6 +1640,8 @@ fn amplifying_figures_stay_quick() {
 		view: None,
 		scale_bar: false,
 		objects,
+		digits: 4,
+		angle: 2,
 	};
 	let start = std::time::Instant::now();
 	let (fig, ti) = g.figure();
@@ -1634,4 +1673,335 @@ fn a_circle_is_a_centre_and_a_radius() {
 		})
 	);
 	keep(&doc, "zzgeo-rt-circle");
+}
+
+/// Measurement transfer puts a point on a ray at the length's distance (run 6's `meastr_r`, the ray then the
+/// number) and the point follows the segment; Attributes writes `apth` and `apst`. Other objects are refused.
+#[test]
+fn measurement_transfer_and_attributes_as_ti_writes_them() {
+	let (mut doc, [a, b, _, s, t]) = triangle();
+	let text = edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measurement::Length,
+			of: vec![s],
+			at: Some([44.0, 29.0]),
+		},
+	);
+	let number = text - 1;
+	let start = edit(&mut doc, GeometryEdit::AddPoint { at: [30.0, 40.0] });
+	let ray = edit(
+		&mut doc,
+		GeometryEdit::AddLine {
+			from: start,
+			toward: [30.0, 43.0],
+			ray: true,
+		},
+	);
+	let p = edit(&mut doc, GeometryEdit::Transfer { value: number, on: ray });
+	let g = page(&doc);
+	let o = g.objects.iter().find(|o| o.id == p).expect("the point");
+	assert_eq!(
+		(o.class.as_str(), o.constructor.as_str(), o.parents.as_slice()),
+		("point", "meastr_r", &[ray, number][..])
+	);
+	assert_eq!(o.at, Some([30.0, 48.0]));
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Move(vec![(b, [50.0, 30.0])]),
+	})
+	.expect("moves");
+	assert!(point_at(&doc, p).dist(Pt::new(30.0, 50.0)) < 1e-9);
+	assert_eq!(
+		page(&doc).objects.iter().find(|o| o.id == p).and_then(|o| o.at),
+		Some([30.0, 50.0])
+	);
+	edit(
+		&mut doc,
+		GeometryEdit::Attributes {
+			id: t,
+			weight: 1,
+			style: 2,
+		},
+	);
+	let tri = page(&doc)
+		.objects
+		.into_iter()
+		.find(|o| o.id == t)
+		.expect("the triangle");
+	assert_eq!((tri.weight, tri.style), (1, 2));
+	for bad in [
+		GeometryEdit::Transfer { value: number, on: s },
+		GeometryEdit::Transfer { value: a, on: ray },
+		GeometryEdit::Attributes {
+			id: a,
+			weight: 1,
+			style: 0,
+		},
+		GeometryEdit::Attributes {
+			id: s,
+			weight: 3,
+			style: 0,
+		},
+	] {
+		assert!(
+			doc.apply(Edit::Geometry {
+				pane: PANE,
+				edit: bad.clone()
+			})
+			.is_err(),
+			"{bad:?}"
+		);
+	}
+	keep(&doc, "geometry-transfer");
+}
+
+/// Calculate of a free text with the length of AB for its variable: TI 6.3's four objects (run 6), a result that
+/// follows a drag, and refusals for a missing value or a text that is no expression.
+#[test]
+fn calculate_writes_ti_s_objects_and_follows_the_figure() {
+	let (mut doc, [_, b, _, s, _]) = triangle();
+	let text = edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measurement::Length,
+			of: vec![s],
+			at: Some([44.0, 29.0]),
+		},
+	);
+	let number = text - 1;
+	let expr = edit(
+		&mut doc,
+		GeometryEdit::AddText {
+			at: [30.0, 40.0],
+			text: "a*2".into(),
+		},
+	);
+	let bad = edit(
+		&mut doc,
+		GeometryEdit::AddText {
+			at: [30.0, 45.0],
+			text: "3+".into(),
+		},
+	);
+	assert_eq!(page(&doc).variables(expr), Some(vec!["a".to_owned()]));
+	assert_eq!(page(&doc).variables(bad), None);
+	let last = edit(
+		&mut doc,
+		GeometryEdit::Calculate {
+			text: expr,
+			values: vec![number],
+			at: [50.0, 57.0],
+		},
+	);
+	let g = page(&doc);
+	let made: Vec<(&str, &str, &[u32])> = g
+		.objects
+		.iter()
+		.filter(|o| o.id > bad)
+		.map(|o| (o.class.as_str(), o.constructor.as_str(), o.parents.as_slice()))
+		.collect();
+	let e = bad + 1;
+	assert_eq!(
+		made,
+		[
+			("expression", "r_expr", &[][..]),
+			("text_ref", "r_textref", &[expr, e][..]),
+			("number", "calc", &[e, number][..]),
+			("text", "text_", &[e + 2][..]),
+		]
+	);
+	let result = |doc: &Document| {
+		let g = page(doc);
+		let n = g.objects.iter().find(|o| o.constructor == "calc").and_then(|o| o.value);
+		let t = g.objects.iter().find(|o| o.id == last).and_then(|o| o.text.clone());
+		(n, t)
+	};
+	assert_eq!(result(&doc), (Some(16.0), Some("16".to_owned())));
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Move(vec![(b, [50.0, 30.0])]),
+	})
+	.expect("moves");
+	assert_eq!(result(&doc), (Some(20.0), Some("20".to_owned())));
+	for bad in [
+		GeometryEdit::Calculate {
+			text: expr,
+			values: Vec::new(),
+			at: [0.0, 0.0],
+		},
+		GeometryEdit::Calculate {
+			text: bad,
+			values: Vec::new(),
+			at: [0.0, 0.0],
+		},
+		GeometryEdit::Calculate {
+			text: number,
+			values: vec![number],
+			at: [0.0, 0.0],
+		},
+	] {
+		assert!(
+			doc.apply(Edit::Geometry {
+				pane: PANE,
+				edit: bad.clone()
+			})
+			.is_err(),
+			"{bad:?}"
+		);
+	}
+	keep(&doc, "geometry-calculate");
+}
+
+/// Images of a line, a ray, a vector and an arc keep their class; a vector's image has its two ends as points, as a
+/// segment's has. Each is drawn where the map puts it.
+#[test]
+fn images_of_lines_rays_vectors_and_arcs() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let line = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Line,
+			parents: vec![a, c],
+		},
+	);
+	let ray = edit(
+		&mut doc,
+		GeometryEdit::AddLine {
+			from: b,
+			toward: [48.0, 35.0],
+			ray: true,
+		},
+	);
+	let vector = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Vector,
+			parents: vec![b, c],
+		},
+	);
+	let arc = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Arc,
+			parents: vec![a, c, b],
+		},
+	);
+	for (of, class) in [(line, "line"), (ray, "ray"), (vector, "vector"), (arc, "circle_arc")] {
+		let before = page(&doc).objects.len();
+		edit(
+			&mut doc,
+			GeometryEdit::Transform {
+				kind: Transform::Reflection,
+				of,
+				by: s,
+				value: None,
+				at: [0.0, 0.0],
+			},
+		);
+		let g = page(&doc);
+		let made: Vec<(&str, &str)> = g.objects[before..]
+			.iter()
+			.map(|o| (o.class.as_str(), o.constructor.as_str()))
+			.collect();
+		let mut want = vec![(class, "refl_lo")];
+		if class == "vector" {
+			want.extend([("point", "vx_subl"), ("point", "vx_subl")]);
+		}
+		assert_eq!(made, want);
+	}
+	// The vector's image runs from B to C mirrored in AB: (48, 30) to (44, 24).
+	let g = page(&doc);
+	let ends: Vec<[f64; 2]> = g
+		.objects
+		.iter()
+		.filter(|o| o.constructor == "vx_subl")
+		.filter_map(|o| o.at)
+		.collect();
+	assert_eq!(ends, [[48.0, 30.0], [44.0, 24.0]]);
+	let (fig, ti) = g.figure();
+	let shapes = fig.shapes();
+	let arc_image = g.objects.iter().rev().find(|o| o.class == "circle_arc").map(|o| o.id);
+	let i = ti
+		.iter()
+		.position(|&t| Some(t) == arc_image)
+		.expect("the arc's image is in the figure");
+	assert!(matches!(shapes[i], Some(Shape::Arc { .. })));
+	keep(&doc, "geometry-images");
+}
+
+/// Settings ▸ Display Digits Float 6 and Geometry Angle Gradian, as TI 6.3 changed them in run 8: the page's
+/// measurements take six digits (`apre` 6) and the angle is stored and shown in gradians. A drag and a new
+/// measurement follow the new settings.
+#[test]
+fn measurements_follow_display_digits_and_geometry_angle() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let measure = |doc: &mut Document, kind, of| {
+		edit(
+			doc,
+			GeometryEdit::Measure {
+				kind,
+				of,
+				at: Some([41.0, 34.0]),
+			},
+		)
+	};
+	measure(&mut doc, Measurement::Length, vec![a, c]);
+	measure(&mut doc, Measurement::Angle, vec![a, b, c]);
+	let shown = |doc: &Document| -> Vec<(String, u8)> {
+		let g = page(doc);
+		g.objects
+			.iter()
+			.filter(|o| o.class == "number" && o.constructor != "axisval" && o.constructor != "axistic")
+			.map(|o| {
+				let text = g
+					.objects
+					.iter()
+					.find(|t| t.constructor == "text_" && t.parents == [o.id]);
+				(
+					text.and_then(|t| t.text.clone()).unwrap_or_default(),
+					o.precision.unwrap_or(0),
+				)
+			})
+			.collect()
+	};
+	assert_eq!(shown(&doc), [("7.211 cm".to_owned(), 4), ("56.31\u{b0}".to_owned(), 4)]);
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Settings { digits: 6, angle: 3 },
+	})
+	.expect("applies");
+	for (name, value) in [("gg_ddig", "7"), ("gg_geomang", "3")] {
+		doc.apply(Edit::SetSetting {
+			name: name.into(),
+			value: value.into(),
+		})
+		.expect("sets");
+	}
+	assert_eq!((page(&doc).digits, page(&doc).angle), (6, 3));
+	assert_eq!(
+		shown(&doc),
+		[("7.2111 cm".to_owned(), 6), ("62.5666 grad".to_owned(), 6)]
+	);
+	let angle = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.constructor == "angle_ppp")
+		.and_then(|o| o.value);
+	assert!(angle.is_some_and(|v| (v - 62.566_591_6).abs() < 1e-6), "{angle:?}");
+	edit(&mut doc, GeometryEdit::Move(vec![(c, [44.0, 38.0])]));
+	assert_eq!(
+		shown(&doc),
+		[("8.94427 cm".to_owned(), 6), ("70.4833 grad".to_owned(), 6)]
+	);
+	measure(&mut doc, Measurement::Length, vec![s]);
+	assert_eq!(shown(&doc).last(), Some(&("8 cm".to_owned(), 6)));
+	assert!(
+		doc.apply(Edit::Geometry {
+			pane: PANE,
+			edit: GeometryEdit::Settings { digits: 13, angle: 2 },
+		})
+		.is_err()
+	);
+	keep(&doc, "geometry-settings");
 }

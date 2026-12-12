@@ -84,10 +84,10 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 	dlg.present();
 }
 
-/// Actions ▸ Attributes for graph `name`: line weight and style, set together as one undo step.
+/// Actions ▸ Attributes for graph `name` (Graphs and Geometry): line weight and style, given together to `set`.
 // ponytail: TI changes them in a picker beside the graph (round 4, d11); a dialog is simpler. Label style and the
 // fourth row are not offered.
-pub fn attributes(view: &GraphsView, parent: &gtk::Window, name: String, now: (u8, u8)) {
+pub fn attributes(parent: &gtk::Window, name: String, now: (u8, u8), set: impl Fn(u8, u8) + 'static) {
 	let dlg = gtk::Window::builder()
 		.title("Attributes")
 		.transient_for(parent)
@@ -124,12 +124,11 @@ pub fn attributes(view: &GraphsView, parent: &gtk::Window, name: String, now: (u
 	body.append(&bar);
 	dlg.set_child(Some(&body));
 	dlg.set_default_widget(Some(&ok));
-	let view = view.clone();
 	ok.connect_clicked(move |b| {
 		let pick = |d: &gtk::DropDown| u8::try_from(d.selected()).unwrap_or(0).min(2);
-		let set = (pick(&weight), pick(&style));
-		if set != now {
-			view.set_attributes(name.clone(), set.0, set.1);
+		let chosen = (pick(&weight), pick(&style));
+		if chosen != now {
+			set(chosen.0, chosen.1);
 		}
 		super::dialogs::close_window(b);
 	});

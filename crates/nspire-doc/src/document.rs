@@ -1307,6 +1307,11 @@ impl<'a> PaneRef<'a> {
 	pub fn app(&self) -> Result<App, Error> {
 		apps::read(self.doc, self.widget)
 	}
+
+	/// The document the pane is in.
+	pub(crate) fn document(&self) -> &'a Document {
+		self.doc
+	}
 }
 
 pub(crate) fn is_widget(e: &Element) -> bool {

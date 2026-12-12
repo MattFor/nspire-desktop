@@ -159,6 +159,22 @@ pub enum Def {
 		/// The transformation.
 		by: Map,
 	},
+	/// The point a distance along a straight object from its first point (TI's Measurement transfer onto a ray).
+	Transfer {
+		/// The ray, line, segment or vector.
+		on: Id,
+		/// The distance.
+		by: Distance,
+	},
+}
+
+/// A distance in page units: fixed, or a length on the figure that changes with it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Distance {
+	/// Page units.
+	Fixed(f64),
+	/// [`length`] of these objects.
+	Length(Vec<Id>),
 }
 
 /// A transformation of the plane, by the objects that define it.
@@ -302,6 +318,13 @@ impl Def {
 			Def::CircleSeg { centre, segment } => vec![(*centre, P), (*segment, Seg)],
 			Def::RectSide { a, b, .. } => vec![(*a, P), (*b, P)],
 			Def::Vertex { of, .. } => vec![(*of, Any)],
+			Def::Transfer { on, by } => {
+				let mut v = vec![(*on, Straight)];
+				if let Distance::Length(ids) = by {
+					v.extend(ids.iter().map(|&i| (i, Any)));
+				}
+				v
+			}
 			Def::Image { of, by } => {
 				let mut v = vec![(*of, Any)];
 				v.push(match *by {
@@ -317,7 +340,12 @@ impl Def {
 	pub fn is_point(&self) -> bool {
 		matches!(
 			self,
-			Def::Point(_) | Def::PointOn { .. } | Def::Intersection { .. } | Def::Midpoint(_) | Def::Vertex { .. }
+			Def::Point(_)
+				| Def::PointOn { .. }
+				| Def::Intersection { .. }
+				| Def::Midpoint(_)
+				| Def::Vertex { .. }
+				| Def::Transfer { .. }
 		)
 	}
 
@@ -422,6 +450,10 @@ impl Figure {
 			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
 			Def::RectSide { height, .. } => height.is_finite() && height.abs() > EPS && distinct(2),
 			Def::CircleSeg { .. } | Def::Vertex { .. } => true,
+			Def::Transfer { by, .. } => match by {
+				Distance::Fixed(d) => d.is_finite(),
+				Distance::Length(ids) => (1..=2).contains(&ids.len()) && distinct(parents.len()),
+			},
 			Def::Image { by, .. } => match by {
 				Map::Turn { degrees, .. } => degrees.is_finite(),
 				Map::Scale { factor, .. } => factor.is_finite() && *factor != 0.0,
@@ -711,11 +743,19 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 		},
 		Def::Vertex { of, index } => Shape::Point(match (s.get(*of)?.as_ref()?, index) {
 			(Shape::Polygon(v), _) => *v.get(*index)?,
-			(Shape::Segment(a, _), 0) | (Shape::Circle { centre: a, .. }, 0) => *a,
-			(Shape::Segment(_, b), 1) => *b,
+			(Shape::Segment(a, _) | Shape::Vector(a, _), 0) | (Shape::Circle { centre: a, .. }, 0) => *a,
+			(Shape::Segment(_, b) | Shape::Vector(_, b), 1) => *b,
 			_ => return None,
 		}),
 		Def::Image { of, by } => Affine::of(by, s)?.shape(s.get(*of)?.as_ref()?)?,
+		Def::Transfer { on, by } => {
+			let (a, b, ..) = s.get(*on)?.as_ref()?.linear()?;
+			let d = match by {
+				Distance::Fixed(d) => *d,
+				Distance::Length(ids) => length(&ids.iter().map(|&i| s.get(i)?.as_ref()).collect::<Option<Vec<_>>>()?)?,
+			};
+			Shape::Point(a + (b - a).unit()? * d)
+		}
 		Def::Polygon(v) => Shape::Polygon(v.iter().map(|&i| p(i)).collect::<Option<_>>()?),
 		Def::RegularPolygon {
 			centre,
@@ -763,6 +803,46 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			Shape::Line(v, v + (u + w).unit().unwrap_or_else(|| u.perp()))
 		}
 	})
+}
+
+/// Regular Polygon's sides and step for the pointer `turn` degrees round the centre from the first corner,
+/// clockwise positive, −180 to 180 (TI 6.3, runs 5 and 7). Clockwise: about 360° / turn sides, 3 to 16, step 1.
+/// Counter-clockwise: a star `{n/k}` whose k/n is nearest turn / 360, n at most 16, k at least 2, n and k without a
+/// common factor, the larger n on a tie. Nothing within 15° of the corner (TI showed nothing at 10°, a polygon at 20°).
+pub fn regular_sides(turn: f64) -> Option<(u32, u32)> {
+	const MOST: u32 = 16;
+	if !turn.is_finite() || turn.abs() < 15.0 {
+		return None;
+	}
+	if turn > 0.0 {
+		return Some(((360.0 / turn).round().clamp(3.0, f64::from(MOST)) as u32, 1));
+	}
+	let r = -turn / 360.0;
+	let gcd = |mut a: u32, mut b: u32| {
+		while b != 0 {
+			(a, b) = (b, a % b);
+		}
+		a
+	};
+	(5..=MOST)
+		.flat_map(|n| (2..n.div_ceil(2)).map(move |k| (n, k)))
+		.filter(|&(n, k)| gcd(n, k) == 1)
+		.map(|(n, k)| ((r - f64::from(k) / f64::from(n)).abs(), n, k))
+		.min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
+		.map(|(_, n, k)| (n, k))
+}
+
+/// What Length measures, in page units: a segment's or vector's length, the distance between two points, a circle's
+/// circumference, an arc's length, a polygon's perimeter.
+pub fn length(of: &[&Shape]) -> Option<f64> {
+	let l = match of {
+		[Shape::Segment(a, b) | Shape::Vector(a, b)] | [Shape::Point(a), Shape::Point(b)] => a.dist(*b),
+		[Shape::Circle { radius, .. }] => TAU * radius,
+		[Shape::Arc { radius, sweep, .. }] => radius * sweep.abs(),
+		[p @ Shape::Polygon(_)] => p.edges().iter().map(|(a, b)| a.dist(*b)).sum(),
+		_ => return None,
+	};
+	l.is_finite().then_some(l)
 }
 
 /// The radius of an angle's mark, page units (TI 6.3 places the angle's text from it).

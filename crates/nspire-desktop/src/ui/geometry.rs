@@ -100,6 +100,12 @@ pub enum Tool {
 	Rotation,
 	/// Transformation ▸ Dilation: the object, the centre, then the factor typed.
 	Dilation,
+	/// Actions ▸ Attributes: a click on a line or shape asks for its line weight and style.
+	Attributes,
+	/// Construction ▸ Measurement transfer: a value's text, then a ray.
+	Transfer,
+	/// Actions ▸ Calculate: a free text that is an expression, a value's text for each variable, then the place.
+	Calculate,
 }
 
 impl Tool {
@@ -212,7 +218,8 @@ pub struct Inner {
 	typing: RefCell<Option<(Pt, String)>>,
 	/// A name being typed for a point.
 	naming: RefCell<Option<(u32, String)>>,
-	labels: RefCell<Vec<gtk::Label>>,
+	/// The labels over the drawing and the text object each shows (none for a typed value or a name being typed).
+	labels: RefCell<Vec<(gtk::Label, Option<u32>)>>,
 }
 
 impl std::ops::Deref for GeometryView {
@@ -390,7 +397,10 @@ impl GeometryView {
 				let colour = colour_of(o.colour, &fg);
 				let selected = self.selected.get() == Some(o.id);
 				let alpha = if o.shown { 1.0 } else { 0.35 };
-				cr.set_line_width(hh * if selected { 2.0 } else { 1.0 });
+				// An angle's mark keeps its line: its `apst` is no line style.
+				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
+				let (weight, style) = if mark { (0, 0) } else { (o.weight, o.style) };
+				super::graphs::pen(cr, weight, style, selected);
 				set(&colour, alpha);
 				// An arrow head at pixel (x, y) pointing along screen angle `ang`.
 				let arrow = |x: f64, y: f64, ang: f64| {
@@ -495,8 +505,8 @@ impl GeometryView {
 				(Tool::RegularPolygon, &[centre, vertex]) => self
 					.sides(centre, vertex, self.page_at(px, py))
 					.zip(self.point_at(centre))
-					.map(|(n, c)| {
-						(0..n).map(move |k| p.rotate(c, -std::f64::consts::TAU * f64::from(k) / f64::from(n)))
+					.map(|((n, step), c)| {
+						(0..n).map(move |i| p.rotate(c, -std::f64::consts::TAU * f64::from(i * step) / f64::from(n)))
 					}),
 				_ => None,
 			};
@@ -527,7 +537,7 @@ impl GeometryView {
 		let mut old = std::mem::take(&mut *self.labels.borrow_mut()).into_iter();
 		let page = self.page.borrow();
 		let Some(page) = page.as_ref() else {
-			old.for_each(|l| self.marks.remove(&l));
+			old.for_each(|(l, _)| self.marks.remove(&l));
 			return;
 		};
 		let shapes = self.figure.borrow().shapes();
@@ -542,7 +552,7 @@ impl GeometryView {
 		let mut labels = Vec::new();
 		let naming = self.naming.borrow();
 		// TI draws names in italics.
-		let mut put = |text: &str, at: Pt, name: bool| {
+		let mut put = |text: &str, at: Pt, name: bool, id: Option<u32>, faint: bool| {
 			let plain = glib::markup_escape_text(text);
 			let markup = if name {
 				format!("<i>{plain}</i>")
@@ -552,7 +562,7 @@ impl GeometryView {
 			// TI stores a text's top left corner.
 			let (x, y) = self.px_of(at);
 			let l = match old.next() {
-				Some(l) => {
+				Some((l, _)) => {
 					if l.label() != markup {
 						l.set_markup(&markup);
 					}
@@ -566,31 +576,39 @@ impl GeometryView {
 					l
 				}
 			};
-			labels.push(l);
+			l.set_opacity(if faint { 0.35 } else { 1.0 });
+			labels.push((l, id));
 		};
 		if let Some((id, text)) = naming.as_ref()
 			&& let Some(p) = point_at(*id)
 		{
-			put(text, p, true);
+			put(text, p, true, None, false);
 		}
 		// Regular Polygon's sides by the pointer, as TI shows them: `{8}`.
 		if let (Tool::RegularPolygon, &[centre, vertex], Some((px, py))) =
 			(self.tool.get(), self.taken.borrow().as_slice(), self.pointer.get())
 		{
 			let at = self.page_at(px, py);
-			if let Some(n) = self.sides(centre, vertex, at) {
-				put(&format!("{{{n}}}"), at + Pt::new(0.4, 0.4), false);
+			if let Some((n, step)) = self.sides(centre, vertex, at) {
+				let text = if step == 1 {
+					format!("{{{n}}}")
+				} else {
+					format!("{{{n}/{step}}}")
+				};
+				put(&text, at + Pt::new(0.4, 0.4), false, None, false);
 			}
 		}
 		if let Some((at, text)) = self.typing.borrow().as_ref() {
 			// A typed value shows half a unit above the click, a text at it.
 			let lift = if self.tool.get() == Tool::Text { 0.0 } else { 0.5 };
-			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false);
+			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false);
 		}
+		// Hide/Show shows hidden texts and names faint.
+		let all = self.tool.get() == Tool::HideShow;
 		for o in page
 			.objects
 			.iter()
-			.filter(|o| o.shown && matches!(o.class.as_str(), "label" | "text"))
+			.filter(|o| (o.shown || all) && matches!(o.class.as_str(), "label" | "text"))
 		{
 			let live = measured.get(&o.id);
 			let Some(text) = live
@@ -624,12 +642,33 @@ impl GeometryView {
 				_ => live.map(|(_, at)| *at).or(o.at.map(|[x, y]| Pt::new(x, y))),
 			};
 			if let Some(at) = at {
-				put(text, at, o.constructor == "lbl_p");
+				let faint = !o.shown || owner.is_some_and(|q| !q.shown);
+				put(text, at, o.constructor == "lbl_p", Some(o.id), faint);
 			}
 		}
 		drop(put);
-		old.for_each(|l| self.marks.remove(&l));
+		old.for_each(|(l, _)| self.marks.remove(&l));
 		*self.labels.borrow_mut() = labels;
+	}
+
+	/// The text or name under widget pixel `(x, y)` (TI id).
+	fn hit_label(&self, x: f64, y: f64) -> Option<u32> {
+		self.labels.borrow().iter().find_map(|(l, id)| {
+			let (lx, ly) = self.marks.child_position(l);
+			let inside =
+				(lx..=lx + f64::from(l.width())).contains(&x) && (ly..=ly + f64::from(l.height())).contains(&y);
+			id.filter(|_| inside)
+		})
+	}
+
+	/// The number whose text is under widget pixel `(x, y)`: a measurement, a typed value or a result.
+	fn hit_number(&self, x: f64, y: f64) -> Option<u32> {
+		let page = self.page.borrow();
+		let text = self.object(page.as_ref()?, self.hit_label(x, y)?)?;
+		text.parents
+			.first()
+			.filter(|&&n| self.class(n).as_deref() == Some("number"))
+			.copied()
 	}
 
 	/// The shown object under widget pixel `(x, y)` (TI id): a point first, then an outline, then a filled shape.
@@ -736,13 +775,75 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::HideShow {
+			// Texts and names lie over the drawing: they come first.
+			let id = self.hit_label(x, y).or_else(|| self.hit(x, y, false));
 			let page = self.page.borrow();
-			let hit = self
-				.hit(x, y, false)
-				.and_then(|id| Some((id, self.object(page.as_ref()?, id)?.shown)));
+			let hit = id.and_then(|id| Some((id, self.object(page.as_ref()?, id)?.shown)));
 			drop(page);
 			if let Some((id, shown)) = hit {
 				self.apply("Hide/Show", GeometryEdit::Show { id, shown: !shown });
+			}
+			self.area.queue_draw();
+			return;
+		}
+		if tool == Tool::Attributes {
+			let page = self.page.borrow();
+			let hit = self.hit_fitting(x, y, Takes::Lined).and_then(|id| {
+				let o = self.object(page.as_ref()?, id)?;
+				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
+				(!mark).then(|| (id, o.class.clone(), (o.weight.min(2), o.style.min(2))))
+			});
+			drop(page);
+			if let (Some((id, class, now)), Some(w)) = (hit, self.tab.upgrade().and_then(|t| t.window())) {
+				let v = self.clone();
+				super::graphwindow::attributes(w.win.upcast_ref(), class, now, move |weight, style| {
+					v.apply("Attributes", GeometryEdit::Attributes { id, weight, style });
+				});
+			}
+			return;
+		}
+		if tool == Tool::Calculate {
+			let taken = self.taken.borrow().clone();
+			let vars = |id: u32| {
+				self.page
+					.borrow()
+					.as_ref()
+					.and_then(|p| p.variables(id))
+					.map(|v| v.len())
+			};
+			match taken.first().and_then(|&t| vars(t)) {
+				None => {
+					if let Some(text) = self.hit_label(x, y).filter(|&t| vars(t).is_some()) {
+						*self.taken.borrow_mut() = vec![text];
+					}
+				}
+				Some(n) if taken.len() <= n => self.taken.borrow_mut().extend(self.hit_number(x, y)),
+				Some(_) => {
+					let at = self.page_at(x, y);
+					self.taken.borrow_mut().clear();
+					self.apply(
+						"Calculate",
+						GeometryEdit::Calculate {
+							text: taken[0],
+							values: taken[1..].to_vec(),
+							at: [at.x, at.y],
+						},
+					);
+				}
+			}
+			self.area.queue_draw();
+			return;
+		}
+		if tool == Tool::Transfer {
+			let value = self.taken.borrow().first().copied();
+			match value {
+				None => self.taken.borrow_mut().extend(self.hit_number(x, y)),
+				Some(value) => {
+					if let Some(on) = self.hit_fitting(x, y, Takes::Ray) {
+						self.taken.borrow_mut().clear();
+						self.apply("Measurement transfer", GeometryEdit::Transfer { value, on });
+					}
+				}
 			}
 			self.area.queue_draw();
 			return;
@@ -822,10 +923,15 @@ impl GeometryView {
 				(Tool::PointOn, &[on]) => Some(("Point On", GeometryEdit::AddPointOn { on, at: place })),
 				(Tool::Tangent, &[on]) => Some(("Tangent", GeometryEdit::AddTangent { on, at: place })),
 				(Tool::Rectangle, &[a, b]) => Some(("Rectangle", GeometryEdit::AddRectangle { a, b, at: place })),
-				(Tool::RegularPolygon, &[centre, vertex]) => self.sides(centre, vertex, at).map(|sides| {
+				(Tool::RegularPolygon, &[centre, vertex]) => self.sides(centre, vertex, at).map(|(sides, step)| {
 					(
 						"Regular Polygon",
-						GeometryEdit::AddRegularPolygon { centre, vertex, sides },
+						GeometryEdit::AddRegularPolygon {
+							centre,
+							vertex,
+							sides,
+							step,
+						},
 					)
 				}),
 				_ => tool.measure().map(|kind| {
@@ -1216,14 +1322,12 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
-	/// Regular Polygon's sides for the pointer at `at`: about 360° over the angle it has turned clockwise from the
-	/// corner about the centre, at least 3 (TI, run 5). Counter-clockwise turns count the same way.
-	// ponytail: TI makes a star when the pointer turns counter-clockwise ({15/2}); its rule is not known. At most 60.
-	fn sides(&self, centre: u32, vertex: u32, at: Pt) -> Option<u32> {
+	/// Regular Polygon's sides and star step for the pointer at `at`, by the angle it has turned about the centre
+	/// from the corner ([`nspire_geo::regular_sides`]).
+	fn sides(&self, centre: u32, vertex: u32, at: Pt) -> Option<(u32, u32)> {
 		let (c, v) = (self.point_at(centre)?, self.point_at(vertex)?);
-		let turn = ((v - c).angle() - (at - c).angle()).rem_euclid(std::f64::consts::TAU);
-		let turn = turn.min(std::f64::consts::TAU - turn).to_degrees();
-		Some((360.0 / turn.max(1.0)).round().clamp(3.0, 60.0) as u32)
+		let turn = ((v - c).angle() - (at - c).angle()).to_degrees();
+		nspire_geo::regular_sides((turn + 180.0).rem_euclid(360.0) - 180.0)
 	}
 
 	/// The position of point `ti` now.
@@ -1273,7 +1377,23 @@ impl GeometryView {
 		let tool = match command {
 			"delete-all" => {
 				self.set_tool(Tool::Pointer);
-				self.apply("Delete All", GeometryEdit::DeleteAll);
+				// TI asks first (run 7).
+				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+					let v = self.clone();
+					glib::spawn_future_local(async move {
+						let question = "Are you sure you want to delete everything?";
+						if super::dialogs::ask(&w.win, "Delete all", question, &["Yes", "No"], 0).await == Some(0) {
+							v.apply("Delete All", GeometryEdit::DeleteAll);
+						}
+					});
+				}
+				return;
+			}
+			"settings" => {
+				let now = self.page.borrow().as_ref().map_or((4, 2), |p| (p.digits, p.angle));
+				if let Some(tab) = self.tab.upgrade() {
+					settings(&tab, now);
+				}
 				return;
 			}
 			"scale" => {
@@ -1318,6 +1438,9 @@ impl GeometryView {
 			"translation" => Tool::Translation,
 			"rotation" => Tool::Rotation,
 			"dilation" => Tool::Dilation,
+			"attributes" => Tool::Attributes,
+			"measurement-transfer" => Tool::Transfer,
+			"calculate" => Tool::Calculate,
 			_ => return,
 		};
 		self.set_tool(tool);
@@ -1346,6 +1469,94 @@ impl GeometryView {
 
 	/// For tests: the names and measurements shown.
 	pub fn mark_texts(&self) -> Vec<String> {
-		self.labels.borrow().iter().map(|l| l.text().to_string()).collect()
+		self.labels.borrow().iter().map(|(l, _)| l.text().to_string()).collect()
 	}
+}
+
+/// Settings ▸ Settings...: TI's Graphs & Geometry Settings, here Display Digits (Float 1 to Float 12) and Geometry
+/// Angle. OK changes every Graphs & Geometry page's measurements, then the document's settings, as one step.
+// ponytail: TI's Auto, Float and Fix digits, Graphing Angle, Grid and the check boxes are not offered.
+fn settings(tab: &DocTab, (digits, angle): (u8, u8)) {
+	let Some(w) = tab.window() else { return };
+	let dlg = gtk::Window::builder()
+		.title("Graphs & Geometry Settings")
+		.transient_for(&w.win)
+		.modal(true)
+		.resizable(false)
+		.build();
+	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
+	let floats: Vec<String> = (1..=12).map(|n| format!("Float {n}")).collect();
+	let floats: Vec<&str> = floats.iter().map(String::as_str).collect();
+	let rows = [
+		(
+			"display-digits",
+			"Display Digits:",
+			&floats[..],
+			u32::from(digits.clamp(1, 12)) - 1,
+		),
+		(
+			"geometry-angle",
+			"Geometry Angle:",
+			&["Radian", "Degree", "Gradian"][..],
+			u32::from(angle.clamp(1, 3)) - 1,
+		),
+	];
+	let mut lists = Vec::new();
+	for (row, (name, label, items, selected)) in (0..).zip(rows) {
+		let list = gtk::DropDown::from_strings(items);
+		list.set_widget_name(name);
+		list.set_selected(selected);
+		list.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
+		grid.attach(&gtk::Label::builder().label(label).xalign(1.0).build(), 0, row, 1, 1);
+		grid.attach(&list, 1, row, 1, 1);
+		lists.push(list);
+	}
+	let ok = gtk::Button::with_label("OK");
+	let cancel = gtk::Button::with_label("Cancel");
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	bar.append(&ok);
+	bar.append(&cancel);
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(&grid);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.set_default_widget(Some(&ok));
+	let weak = tab.downgrade();
+	ok.connect_clicked(move |b| {
+		let pick = |i: usize| u8::try_from(lists[i].selected()).unwrap_or(0) + 1;
+		let (d, a) = (pick(0), pick(1));
+		if let Some(t) = weak.upgrade()
+			&& (d, a) != (digits, angle)
+		{
+			// The pages first: they convert their angles from the unit the document still holds.
+			let mut edits: Vec<Edit> = {
+				let doc = t.doc.borrow();
+				doc.problems()
+					.flat_map(|p| p.pages().collect::<Vec<_>>())
+					.flat_map(|p| p.panes().collect::<Vec<_>>())
+					.filter(|p| Geometry::of(p).is_ok())
+					.map(|p| Edit::Geometry {
+						pane: p.id(),
+						edit: GeometryEdit::Settings { digits: d, angle: a },
+					})
+					.collect()
+			};
+			for (name, value) in [("gg_ddig", d + 1), ("gg_geomang", a)] {
+				edits.push(Edit::SetSetting {
+					name: name.to_owned(),
+					value: value.to_string(),
+				});
+			}
+			t.transaction("Change Settings", edits, None, false);
+		}
+		super::dialogs::close_window(b);
+	});
+	cancel.connect_clicked(super::dialogs::close_window);
+	super::dialogs::add_escape(&dlg);
+	dlg.present();
 }

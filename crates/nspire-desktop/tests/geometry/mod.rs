@@ -15,6 +15,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_measurement", editor_geometry_measurement),
 	("editor_geometry_shapes", editor_geometry_shapes),
 	("editor_geometry_transformations", editor_geometry_transformations),
+	("editor_geometry_attributes", editor_geometry_attributes),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -462,8 +463,9 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 	v.click_page(53.0, 42.0);
 	check(shown()? == Some(true), || "the rectangle stays hidden".into())?;
 	keep_sample(&t, "geometry-shapes")?;
-	// Delete all leaves the hidden analytic window; Hide Scale hides the bar.
+	// Delete all asks first, then leaves the hidden analytic window; Hide Scale hides the bar.
 	w.activate_with("geometry-menu", "delete-all");
+	c.h.answer("Delete all", "Yes")?;
 	w.activate_with("geometry-menu", "scale");
 	let g = figure(&t.doc.borrow())?;
 	check(g.objects.len() == 21 && !g.scale_bar, || {
@@ -676,6 +678,227 @@ fn click(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
 	let (sx, sy) = screen(c, v, x, y)?;
 	c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "1"])?;
 	c.h.pump(100);
+	Ok(())
+}
+
+/// One real click at widget pixel `(x, y)` of the page.
+fn click_px(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
+	let pt = v
+		.area
+		.compute_point(&c.w.win, &gtk::graphene::Point::new(x as f32, y as f32))
+		.ok_or("page position")?;
+	let (sx, sy) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "1"])?;
+	c.h.pump(100);
+	Ok(())
+}
+
+/// With the mouse: a segment and its length, a ray (its `sm2` the click's distance, run 6), Measurement transfer of
+/// the length onto the ray (the point follows the segment), Calculate of a text with the length for its variable
+/// (the result follows too), and Attributes making the segment thick and dotted.
+pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let count =
+		|ctor: &str| figure(&t.doc.borrow()).map_or(0, |g| g.objects.iter().filter(|o| o.constructor == ctor).count());
+	let steps: &[(&str, &[(f64, f64)])] = &[
+		("segment", &[(40.0, 54.0), (46.0, 54.0)]),
+		("length", &[(43.0, 54.0), (43.0, 56.0)]),
+		("ray", &[(40.0, 46.0), (44.0, 46.0)]),
+	];
+	for (tool, clicks) in steps {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in *clicks {
+			click(c, &v, x, y)?;
+		}
+	}
+	c.wait("the ray", || count("ray_p") == 1)?;
+	let g = figure(&t.doc.borrow())?;
+	let ray_id = g.objects.iter().find(|o| o.constructor == "ray_p").ok_or("no ray")?.id;
+	// `sm2` is a field of the object, not of its constructor: read it from the XML after `ray_p`.
+	let xml = t.doc.borrow().pane(PAGE).map_err(|e| e.to_string())?.element().to_xml();
+	let sm2 = xml
+		.split_once("ray_p>")
+		.and_then(|(_, s)| s.split_once("sm2>"))
+		.and_then(|(_, s)| s.split('<').next())
+		.and_then(|s| s.parse::<f64>().ok());
+	check(sm2.is_some_and(|d| (d - 4.0).abs() < 0.1), || {
+		format!("ray sm2 {sm2:?}")
+	})?;
+	// A real click inside the length's text.
+	let click_length = || -> Result<(), String> {
+		let g = figure(&t.doc.borrow())?;
+		let length = g
+			.objects
+			.iter()
+			.find(|o| o.constructor == "length_s")
+			.ok_or("no length")?
+			.id;
+		let text = g
+			.objects
+			.iter()
+			.find(|o| o.constructor == "text_" && o.parents == [length])
+			.and_then(|o| o.at)
+			.ok_or("no length text")?;
+		let (tx, ty) = v.px_of(Pt::new(text[0], text[1]));
+		click_px(c, &v, tx + 6.0, ty + 6.0)
+	};
+	// Measurement transfer: the length's text, then the ray.
+	w.activate_with("geometry-menu", "measurement-transfer");
+	click_length()?;
+	click(c, &v, 42.0, 46.0)?;
+	c.wait("the transferred point", || count("meastr_r") == 1)?;
+	let moved = |g: &Geometry| {
+		g.objects
+			.iter()
+			.find(|o| o.constructor == "meastr_r")
+			.and_then(|o| o.at)
+	};
+	let at = moved(&figure(&t.doc.borrow())?);
+	check(
+		at.is_some_and(|[x, y]| Pt::new(x, y).dist(Pt::new(46.0, 46.0)) < 0.1),
+		|| format!("{at:?}"),
+	)?;
+	let par = figure(&t.doc.borrow())?
+		.objects
+		.iter()
+		.find(|o| o.constructor == "meastr_r")
+		.map(|o| o.parents.clone());
+	check(
+		par.as_ref().is_some_and(|p| p.first() == Some(&ray_id) && p.len() == 2),
+		|| format!("{par:?}"),
+	)?;
+	// The segment longer by 2: the point moves 2 along the ray.
+	w.activate_with("geometry-menu", "pointer");
+	v.drag_page((46.0, 54.0), (48.0, 54.0));
+	let at = moved(&figure(&t.doc.borrow())?);
+	check(
+		at.is_some_and(|[x, y]| Pt::new(x, y).dist(Pt::new(48.0, 46.0)) < 0.1),
+		|| format!("after the drag {at:?}"),
+	)?;
+	// Calculate: the text a*2, then the length's text for a, then the place; the result follows a drag.
+	w.activate_with("geometry-menu", "text");
+	click(c, &v, 52.0, 58.0)?;
+	focus_main(c)?;
+	c.h.xdotool(&["type", "a*2"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the text", || v.mark_texts().iter().any(|m| m == "a*2"))?;
+	w.activate_with("geometry-menu", "calculate");
+	let (ex, ey) = v.px_of(Pt::new(52.0, 58.0));
+	click_px(c, &v, ex + 6.0, ey + 6.0)?;
+	click_length()?;
+	click(c, &v, 52.0, 52.0)?;
+	// The result is twice the length, and its text shows on the page.
+	let doubled = || {
+		figure(&t.doc.borrow()).ok().and_then(|g| {
+			let length = g.objects.iter().find(|o| o.constructor == "length_s")?.value?;
+			let calc = g.objects.iter().find(|o| o.constructor == "calc")?;
+			let text = g.objects.iter().find(|o| o.parents == [calc.id])?.text.clone()?;
+			let value = calc.value?;
+			((value - 2.0 * length).abs() < 1e-9).then_some((value, text))
+		})
+	};
+	c.wait("the result", || {
+		doubled().is_some_and(|(_, s)| v.mark_texts().contains(&s))
+	})?;
+	let before = doubled().map(|(x, _)| x);
+	w.activate_with("geometry-menu", "pointer");
+	v.drag_page((48.0, 54.0), (47.0, 54.0));
+	c.wait("the result follows", || {
+		doubled().is_some_and(|(x, s)| Some(x) != before && v.mark_texts().contains(&s))
+	})?;
+	check(count("calc") == 1 && count("r_expr") == 1, || "no calc".into())?;
+	// Settings: Float 6 and Gradian reach the page's numbers and the document as one step.
+	w.activate_with("geometry-menu", "settings");
+	let (dlg, body) = c.h.dialog("Graphs & Geometry Settings", 10)?;
+	check(body.contains("Geometry Angle:"), || body.clone())?;
+	for (name, at) in [("display-digits", 5), ("geometry-angle", 2)] {
+		crate::find_named(dlg.upcast_ref(), name)
+			.and_then(|w| w.downcast::<gtk::DropDown>().ok())
+			.ok_or_else(|| format!("no {name}"))?
+			.set_selected(at);
+	}
+	c.h.pump(200);
+	c.h.shot("geometry-settings.png")?;
+	crate::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.wait("six digits", || {
+		figure(&t.doc.borrow()).is_ok_and(|g| {
+			g.digits == 6
+				&& g.angle == 3
+				&& g.objects
+					.iter()
+					.any(|o| o.constructor == "length_s" && o.precision == Some(6))
+		})
+	})?;
+	check(t.doc.borrow().setting("gg_geomang").as_deref() == Some("3"), || {
+		"gg_geomang".into()
+	})?;
+	// A change of the document's settings builds the page's view again.
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	// Attributes: a click on the segment, then thick and dotted.
+	w.activate_with("geometry-menu", "attributes");
+	click(c, &v, 41.0, 54.0)?;
+	let (dlg, body) = c.h.dialog("Attributes", 10)?;
+	check(body.contains("Line weight:"), || body.clone())?;
+	for (name, at) in [("line-weight", 2), ("line-style", 1)] {
+		crate::find_named(dlg.upcast_ref(), name)
+			.and_then(|w| w.downcast::<gtk::DropDown>().ok())
+			.ok_or_else(|| format!("no {name}"))?
+			.set_selected(at);
+	}
+	crate::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	let pen = || {
+		figure(&t.doc.borrow()).ok().and_then(|g| {
+			g.objects
+				.iter()
+				.find(|o| o.class == "segment")
+				.map(|o| (o.weight, o.style))
+		})
+	};
+	c.wait("thick and dotted", || pen() == Some((2, 1)))?;
+	// Reflection of the ray in the segment: the image is a ray.
+	w.activate_with("geometry-menu", "reflection");
+	click(c, &v, 41.0, 54.0)?;
+	click(c, &v, 43.0, 46.0)?;
+	c.wait("the ray's image", || {
+		figure(&t.doc.borrow()).is_ok_and(|g| g.objects.iter().any(|o| o.class == "ray" && o.constructor == "refl_lo"))
+	})?;
+	c.h.pump(200);
+	c.h.shot("geometry-attributes.png")?;
+	// Hide/Show takes a text: it stays faint while the tool is on.
+	w.activate_with("geometry-menu", "hide-show");
+	click_px(c, &v, ex + 6.0, ey + 6.0)?;
+	let free = || {
+		figure(&t.doc.borrow()).ok().and_then(|g| {
+			g.objects
+				.iter()
+				.find(|o| o.class == "text" && o.text.as_deref() == Some("a*2"))
+				.map(|o| o.shown)
+		})
+	};
+	c.wait("the text hidden", || free() == Some(false))?;
+	check(v.mark_texts().iter().any(|m| m == "a*2"), || {
+		format!("{:?}", v.mark_texts())
+	})?;
+	w.activate_with("geometry-menu", "pointer");
+	check(!v.mark_texts().iter().any(|m| m == "a*2"), || {
+		format!("{:?}", v.mark_texts())
+	})?;
+	keep_sample(&t, "geometry-attributes")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
 	Ok(())
 }
 

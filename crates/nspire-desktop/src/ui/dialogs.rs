@@ -16,7 +16,7 @@ pub const INFORMATION: &str = "Information";
 
 fn icon_for(title: &str) -> &'static str {
 	match title {
-		WARNING | "Save Document" | "Delete Page" => "dialog-warning",
+		WARNING | "Save Document" | "Delete Page" | "Delete all" => "dialog-warning",
 		ERROR => "dialog-error",
 		_ => "dialog-information",
 	}

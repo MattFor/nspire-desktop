@@ -46,7 +46,7 @@ pub use question::{Answer, Choice, MAX_TEXT, Question, QuestionEdit, QuestionKin
 pub(crate) use calculator::apply as apply_calculator;
 pub(crate) use datastats::apply as apply_datastats;
 pub(crate) use datastats::share_sources as share_datastats_sources;
-pub(crate) use geometry::apply as apply_geometry;
+pub(crate) use geometry::{apply as apply_geometry, settings as geometry_settings};
 pub(crate) use graphs::apply as apply_graphs;
 pub(crate) use graphs::set_vis_in_place;
 pub(crate) use lists::apply as apply_lists;

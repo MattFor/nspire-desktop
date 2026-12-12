@@ -2582,30 +2582,46 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   the angle). Directed Angle takes the same clicks and turns counter-clockwise from the first arm to the second,
   0° to 360°; its mark is green and ends in an arrow.
 - A result shows `Display Digits` (Float 4: four significant digits) and the unit: `8.776 cm`, `21.51 cm²`,
-  `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move.
+  `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move. The
+  text of two points' distance stays where it was put (`atta` 0, run 7).
 - Point On takes the object, then the place on it: one click makes nothing. Tangent takes a circle, then the
   place: it puts a point on the circle there and a short tangent with arrows.
 - Intersection Point(s) of a line and a circle, or of two circles, makes both crossings at once; two lines or
   segments make their one crossing. Polygon takes corners until the first is clicked again; three corners save as
   a triangle. Regular Polygon takes the centre and a corner. Moving the pointer clockwise round the centre sets
-  the number of sides: about 360° over the angle swept, at least 3 (`{12}` at 31°, `{4}` at 90°). Moving it
-  counter-clockwise makes a star (`{15/2}`). Return ends it. This app ends it on Return or a click; it makes no
-  stars (counter-clockwise counts as clockwise) and at most 60 sides.
-- This app: Actions ▸ Delete all removes every object but the hidden analytic window (axes, their names and
-  numbers); View ▸ Hide Scale shows or hides the scale bar (`ToolScale/vis`), and its label stays "Hide Scale".
-  TI's forms of both were not observed.
-- This app: a drag on empty space with the pointer pans the page and saves the view (`vpx`, `vpy`); TI's pan was
-  not observed.
+  the number of sides: about 360° over the angle swept, 3 to 16 (`{12}` at 31°, `{4}` at 90°, `{16}` at 20°).
+  Counter-clockwise makes a star `{n/k}`: k/n is the fraction nearest angle / 360° with n at most 16, k at least 2
+  and no common factor (`{15/2}` at 30°, `{15/4}` at 90°, `{8/3}` at 135°, `{12/5}` at 150°; runs 5 and 7). Within
+  about 15° of the corner it shows nothing. Return ends it; this app also ends it on a click.
+- Actions ▸ Delete all asks `Are you sure you want to delete everything?` (`Yes`, `No`), then removes every object
+  but the hidden analytic window; the view stays (run 8). View ▸ Hide Scale hides the scale bar (`ToolScale/vis`
+  0, run 7). TI's label is then "Show Scale"; this app's label stays "Hide Scale".
+- A drag on empty space with the pointer pans the page; TI saves the view as `vpx`, `vpy` (run 8).
 - Actions ▸ Text: a click, then the text, then Return. The text's top left corner is the click; it hangs on no
   object (`atta` 0).
 - Actions ▸ Hide/Show: a click hides an object or shows it again (`asho` 0 or 1). While the tool is on, hidden
-  objects show faint; what is built on a hidden object stays shown.
+  objects show faint; what is built on a hidden object stays shown. This app also hides and shows texts, names
+  and measurement texts.
+- Actions ▸ Attributes takes a line, segment, ray, vector, circle, arc, triangle or polygon. TI steps through
+  `(1/3) Line weight` (thin, medium, thick: `apth` 0 to 2) and `(2/3) Line style` (continuous, dotted: `apst` 0,
+  1) with Left and Right (run 6). This app asks for both in a dialog, as Graphs does.
+- Actions ▸ Calculate takes a free text that reads as an expression (`a*2`), then a value for each variable in the
+  order the expression names them, then the place of the result. TI saves an `expression`, a `text_ref`, the
+  result (`number` `calc`) and its text (run 6). The result follows its values; it shows with Display Digits.
+- Construction ▸ Measurement transfer takes a value's text, then a ray. The new point lies that many units along
+  the ray from its start and follows the value (`point` `meastr_r`, run 6). This app transfers onto rays only.
+- Settings ▸ Settings... opens `Graphs & Geometry Settings` (12.15). `Display Digits` lists `Auto`, `Float`,
+  `Float 1` to `Float 12` and more; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8). OK
+  changes every measurement at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`, an angle in gradians `50 grad`
+  (TI stores the angle in gradians, `apre` the digits; `gg_ddig` 7 and `gg_geomang` 3 in the document). This app
+  offers Float 1 to Float 12 and Radian, Degree, Gradian only.
 - Locus takes the point whose path it is, then the point on a circle or segment that drives it (run 3). TI saves
   40 places (`nmpt`). This app draws loci of points on circles and segments only.
 - Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the
   radius (a segment), then the centre. Line and Ray whose second click is on a point go through that point.
 - Transformations: Symmetry, Rotation and Dilation take the object, then the centre; Reflection takes the line,
-  then the object; Translation takes the object, then the vector. Rotation's angle (degrees, counter-clockwise)
+  then the object; Translation takes the object, then the vector. Points, lines, segments, rays, vectors, circles,
+  arcs, triangles and polygons have images. Rotation's angle (degrees, counter-clockwise)
   and Dilation's factor are typed after the clicks and end with Return; the value shows half a unit above the
   last click. A named point's image is named with a prime: `A '`.
 - With two points TI takes the second click as the object and the first as the centre, against its hint

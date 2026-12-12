@@ -716,3 +716,81 @@ fn lines_and_rays_with_a_fixed_direction_follow_their_point() {
 	assert_eq!(s[line], Some(Shape::Line(Pt::new(2.0, 2.0), Pt::new(3.0, 2.0))));
 	assert_eq!(s[ray], Some(Shape::Ray(Pt::new(2.0, 2.0), Pt::new(2.0, 1.0))));
 }
+
+#[test]
+fn a_transferred_length_follows_its_segment_along_the_ray() {
+	let (mut f, p) = points(&[(0.0, 0.0), (3.0, 4.0), (10.0, 0.0), (11.0, 0.0)]);
+	let seg = f.add(Def::Segment(p[0], p[1])).expect("segment");
+	let ray = f.add(Def::Ray(p[2], p[3])).expect("ray");
+	let t = f
+		.add(Def::Transfer {
+			on: ray,
+			by: Distance::Length(vec![seg]),
+		})
+		.expect("transfer");
+	assert!(close(pt(&f, t), Pt::new(15.0, 0.0)));
+	f.move_point(p[1], Pt::new(0.0, 2.0));
+	assert!(close(pt(&f, t), Pt::new(12.0, 0.0)));
+	let fixed = f
+		.add(Def::Transfer {
+			on: ray,
+			by: Distance::Fixed(-1.0),
+		})
+		.expect("a fixed distance");
+	assert!(close(pt(&f, fixed), Pt::new(9.0, 0.0)));
+	assert_eq!(
+		f.add(Def::Transfer {
+			on: seg,
+			by: Distance::Fixed(f64::NAN)
+		}),
+		Err(Error::Degenerate)
+	);
+	assert_eq!(
+		f.add(Def::Transfer {
+			on: p[0],
+			by: Distance::Fixed(1.0)
+		}),
+		Err(Error::WrongKind(p[0]))
+	);
+	let circle = f
+		.add(Def::Circle {
+			centre: p[0],
+			through: p[1],
+		})
+		.expect("circle");
+	assert!(
+		length(&[f.shapes()[circle].as_ref().expect("drawn")])
+			.is_some_and(|l| (l - 4.0 * std::f64::consts::PI).abs() < 1e-9)
+	);
+}
+
+/// Regular Polygon's sides as TI 6.3 showed them for each pointer turn (runs 5 and 7; the turns as the shots were
+/// taken, clockwise positive).
+#[test]
+fn regular_sides_follow_ti_s_turns() {
+	let seen = [
+		(31.0, (12, 1)),
+		(59.0, (6, 1)),
+		(90.0, (4, 1)),
+		(127.0, (3, 1)),
+		(180.0, (3, 1)),
+		(40.0, (9, 1)),
+		(20.08, (16, 1)),
+		(-30.17, (15, 2)),
+		(-60.11, (13, 2)),
+		(-90.0, (15, 4)),
+		(-105.0, (7, 2)),
+		(-119.9, (16, 5)),
+		(-135.0, (8, 3)),
+		(-150.11, (12, 5)),
+		(-169.7, (15, 7)),
+		(-21.8, (15, 2)),
+		(-126.9, (14, 5)),
+	];
+	for (turn, want) in seen {
+		assert_eq!(crate::regular_sides(turn), Some(want), "{turn}°");
+	}
+	for turn in [10.0, -10.0, 0.0, f64::NAN] {
+		assert_eq!(crate::regular_sides(turn), None, "{turn}°");
+	}
+}

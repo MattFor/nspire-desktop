@@ -184,7 +184,7 @@ enum Tool {
 
 /// A graph's line (Actions ▸ Attributes): thin, medium or thick; continuous, dotted or dashed. `hover` doubles it.
 // ponytail: widths and dash lengths are matched to TI's screenshots by eye (round 4, d12, d13).
-fn pen(cr: &gtk::cairo::Context, weight: u8, style: u8, hover: bool) {
+pub(crate) fn pen(cr: &gtk::cairo::Context, weight: u8, style: u8, hover: bool) {
 	let w = HANDHELD * f64::from(1 + weight.min(2)) * if hover { 2.0 } else { 1.0 };
 	cr.set_line_width(w);
 	match style {
@@ -2052,7 +2052,10 @@ impl GraphsView {
 					})
 					.unwrap_or_default();
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
-					super::graphwindow::attributes(self, w.win.upcast_ref(), name, now);
+					let view = self.clone();
+					super::graphwindow::attributes(w.win.upcast_ref(), name.clone(), now, move |weight, style| {
+						view.set_attributes(name.clone(), weight, style);
+					});
 				}
 			}
 			Tool::Pointer => {}
