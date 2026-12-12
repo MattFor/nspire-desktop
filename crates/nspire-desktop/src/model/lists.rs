@@ -1557,9 +1557,9 @@ mod tests {
 					.enumerate()
 					.map(|(k, f)| sample(&f.label, f.kind, f.default, k))
 					.collect();
-				let command = d.command(&stages, &v).unwrap();
-				runs += 1;
 				if !d.command.ends_with(' ') {
+					let command = d.command(&stages, &v).unwrap();
+					runs += 1;
 					// A distribution goes into the cell, as `=normPdf(…)`.
 					let job = Job::Cell(5, 1, format!("={command}"));
 					let numbers = |d: &str| {
@@ -1573,51 +1573,66 @@ mod tests {
 					}
 					continue;
 				}
-				let Some((r, formula)) = stat_output(&sheet, d, &command, "f[]", &[]) else {
-					failed.push(format!("{command}: no output columns"));
-					continue;
-				};
-				let out = compute(
-					&mut cas,
-					&names,
-					vec![Job::Results(r + 1, formula.clone())],
-					values.clone(),
-					&s,
-				);
-				let ok = match out.as_deref() {
-					Ok(
-						[
-							ListsEdit::SetColumnValues {
-								column: l,
-								values: labels,
-							},
-							ListsEdit::SetColumnValues {
-								column: v,
-								values: items,
-							},
-						],
-					) => {
-						*l == r
-							&& *v == r + 1
-							&& labels.len() == items.len()
-							&& labels.len() > 2
-							&& labels[0] == "\"Title\""
-							&& items
-								.iter()
-								.all(|x| !x.is_empty() && !x.starts_with("Error") && x != "\"{...}\"")
-							&& (before == id || items[0] != title)
+				// The dialog fills the list fields with column letters (`a[]`, TI run 5); typed names work too.
+				let letters: Vec<String> = v
+					.iter()
+					.map(|x| {
+						if ["a", "b", "c", "d"].contains(&x.as_str()) {
+							format!("{x}[]")
+						} else {
+							x.clone()
+						}
+					})
+					.collect();
+				for v in [&v, &letters] {
+					let command = d.command(&stages, v).unwrap();
+					runs += 1;
+					let Some((r, formula)) = stat_output(&sheet, d, &command, "f[]", &[]) else {
+						failed.push(format!("{command}: no output columns"));
+						continue;
+					};
+					let out = compute(
+						&mut cas,
+						&names,
+						vec![Job::Results(r + 1, formula.clone())],
+						values.clone(),
+						&s,
+					);
+					let ok = match out.as_deref() {
+						Ok(
+							[
+								ListsEdit::SetColumnValues {
+									column: l,
+									values: labels,
+								},
+								ListsEdit::SetColumnValues {
+									column: v,
+									values: items,
+								},
+							],
+						) => {
+							*l == r
+								&& *v == r + 1
+								&& labels.len() == items.len()
+								&& labels.len() > 2
+								&& labels[0] == "\"Title\""
+								&& items
+									.iter()
+									.all(|x| !x.is_empty() && !x.starts_with("Error") && x != "\"{...}\"")
+								&& (before == id || items[0] != title)
+						}
+						_ => false,
+					};
+					if let (true, Ok([_, ListsEdit::SetColumnValues { values, .. }])) = (ok, out.as_deref()) {
+						(before, title) = (id.to_owned(), values[0].clone());
 					}
-					_ => false,
-				};
-				if let (true, Ok([_, ListsEdit::SetColumnValues { values, .. }])) = (ok, out.as_deref()) {
-					(before, title) = (id.to_owned(), values[0].clone());
-				}
-				if !ok {
-					failed.push(format!("{formula} -> {out:?}"));
+					if !ok {
+						failed.push(format!("{formula} -> {out:?}"));
+					}
 				}
 			}
 		}
-		assert!(runs > 60 && failed.is_empty(), "{runs} runs\n{}", failed.join("\n"));
+		assert!(runs > 100 && failed.is_empty(), "{runs} runs\n{}", failed.join("\n"));
 	}
 
 	#[test]

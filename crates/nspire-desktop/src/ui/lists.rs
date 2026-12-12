@@ -603,6 +603,8 @@ impl ListsView {
 
 	/// Select and scroll the cursor into view.
 	pub fn select(&self, s: Selection) {
+		// Any other move ends Move Column; its own steps set it again.
+		self.moving.set(None);
 		self.sel.set(s);
 		let m = self.metrics();
 		let rows = self.visible_rows(&m);
@@ -671,8 +673,8 @@ impl ListsView {
 		// Move Column: Left and Right pick the place, Enter moves, Escape leaves it.
 		if let Some((from, to)) = self.moving.get() {
 			let at = |to: usize| {
-				self.moving.set(Some((from, to)));
 				self.select(Selection::at(Pos::new(to as i32, COLUMN_ROW)));
+				self.moving.set(Some((from, to)));
 			};
 			match key {
 				Key::Left | Key::KP_Left => at(to.saturating_sub(1)),
@@ -686,10 +688,7 @@ impl ListsView {
 					}
 					self.redraw();
 				}
-				Key::Escape => {
-					self.moving.set(None);
-					self.select(Selection::at(Pos::new(from as i32, COLUMN_ROW)));
-				}
+				Key::Escape => self.select(Selection::at(Pos::new(from as i32, COLUMN_ROW))),
 				_ => return glib::Propagation::Proceed,
 			}
 			return glib::Propagation::Stop;
@@ -915,10 +914,10 @@ impl ListsView {
 			"sort" => self.sort(),
 			"quick-graph" => self.quick_graph(),
 			"move-column" => {
-				self.moving.set(Some((col as usize, col as usize)));
 				self.select(Selection::at(Pos::new(col, COLUMN_ROW)));
+				self.moving.set(Some((col as usize, col as usize)));
 			}
-			// TI run 5, on a column of one-digit numbers: 228 and 44 handheld pixels.
+			// TI run 5 gave 228 and 44 handheld pixels on columns of one-digit numbers; other contents [inferred].
 			"max-width" => self.apply(ListsEdit::SetColumnWidth {
 				column: col as usize,
 				width: 228,
@@ -1235,8 +1234,8 @@ impl ListsView {
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
 			if !d.command.ends_with(' ') {
-				// ponytail: TI's code [TI] opens a Lists form (with Draw) in an empty formula cell and puts the
-				// Calculator form's text into the cell's editor elsewhere; this stores it at once. Match it after a TI run.
+				// ponytail: TI opens its Lists form (Draw: Plot pdf for Normal Pdf on any cell, TI run 5) and what its
+				// OK writes is not observed; this stores the command in the cell or column formula at once.
 				let Some(command) = super::wizards::ask(&win, d, &vars).await else {
 					return;
 				};

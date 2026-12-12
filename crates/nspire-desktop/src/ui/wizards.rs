@@ -59,7 +59,7 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 }
 
 /// The dialog as Lists & Spreadsheet shows it: the data list fields start on the selected `columns` in order
-/// (`xs`, `b[]`) and a last field, `1st Result Column:`, on `result` (`c[]`). Resolves to the command and that
+/// (`a[]`, `b[]`) and a last field, `1st Result Column:`, on `result` (`c[]`). Resolves to the command and that
 /// field's text.
 pub async fn ask_lists(
 	parent: &gtk::Window,

@@ -395,6 +395,16 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	let want = (None, Some("=capture(xs,1)".to_owned()), Some("=a1*10".to_owned()), 44);
 	c.wait("moved", || stored(&t).is_ok_and(|s| order(&s) == want))
 		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| order(&s))))?;
+	// A click elsewhere ends Move Column: typing then edits the cell, and no column moves.
+	activate_with(c, "lists-menu", "move-column")?;
+	v.select(Selection::at(Pos::new(4, 1)));
+	focus_main(c)?;
+	v.focus();
+	type_keys(c, "5\r")?;
+	c.wait("E1 typed", || {
+		stored(&t).is_ok_and(|s| model_cell(&s, 4, 1).as_deref() == Some("5"))
+	})?;
+	check(stored(&t).is_ok_and(|s| order(&s) == want), || "a column moved".into())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -613,8 +623,8 @@ pub fn editor_lists_quick_graph(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
-/// Data ▸ Fill over whole columns A to Z, first with a value, then with a formula: 64 999 cells each. The GUI
-/// thread's part (fill, store, commit) stays short; the formulas compute on the CAS thread.
+/// Data ▸ Fill over whole columns A to Z, first with a value, then with a formula: 64 999 cells each. The store,
+/// commit included, stays short; the formulas compute on the CAS thread.
 pub fn editor_lists_fill_page(c: &Ctx) -> Result<(), String> {
 	use nspire_desktop::model::lists::COLUMN_ROW;
 	let w = &c.w;
@@ -637,7 +647,7 @@ pub fn editor_lists_fill_page(c: &Ctx) -> Result<(), String> {
 		v.select(columns(0, last));
 		let start = std::time::Instant::now();
 		activate_with(c, "lists-menu", "fill")?;
-		let gui = start.elapsed();
+		let menu = start.elapsed();
 		let full = |s: &Spreadsheet| {
 			s.columns[..=last as usize]
 				.iter()
@@ -646,11 +656,12 @@ pub fn editor_lists_fill_page(c: &Ctx) -> Result<(), String> {
 		c.h.wait("filled", 300, || stored(&t).is_ok_and(|s| full(&s)))?;
 		let all = start.elapsed();
 		eprintln!(
-			"fill {text:?} over {} columns: GUI thread {gui:?}, stored {all:?}",
+			"fill {text:?} over {} columns: menu item {menu:?}, stored {all:?}",
 			last + 1
 		);
-		check(gui < std::time::Duration::from_secs(5), || {
-			format!("GUI thread {gui:?}")
+		// The bound is the whole store, the commit on the GUI thread included (1.1 s and 2.4 s on an idle PC).
+		check(all < std::time::Duration::from_secs(60), || {
+			format!("stored in {all:?}")
 		})?;
 	}
 	w.activate("close-document");
