@@ -1009,6 +1009,7 @@ fn shared_exponentials_and_tcollect_as_ti() {
 			("x^2*@e^x+x*@e^x", "(x^2+x)*@e^x"),
 			("x*@e^x+sin(x)", "sin(x)+x*@e^x"),
 			("@e^x-@e^(-x)", "@e^x-@e^(-x)"),
+			("sin(@e^x)*@e^x+x*@e^x", "@e^x*sin(@e^x)+x*@e^x"),
 			("tCollect((cos(x))^2)", "(cos(2*x)+1)/2"),
 			("tCollect((sin(x))^2)", "−(cos(2*x)-1)/2"),
 			("sin(\"a\")", "sin(\"a\")"),
