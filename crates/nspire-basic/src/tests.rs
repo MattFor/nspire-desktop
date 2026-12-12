@@ -13,6 +13,8 @@ struct Log {
 	texts: Vec<String>,
 	/// Break after this many checks.
 	break_after: Option<std::cell::Cell<usize>>,
+	/// Break once set (the desktop's flag, set with the engine's own).
+	stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Io for Log {
@@ -36,6 +38,13 @@ impl Io for Log {
 	}
 
 	fn interrupted(&self) -> bool {
+		if self
+			.stop
+			.as_ref()
+			.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+		{
+			return true;
+		}
 		self.break_after.as_ref().is_some_and(|n| {
 			let left = n.get();
 			n.set(left.saturating_sub(1));
@@ -295,6 +304,13 @@ fn symbolic_with_giac() {
 	assert_eq!(enter(&mut c, &mut io, "sm(2)"), "10");
 	define(&mut c, "Define dd(p)=Func\nLocal x\nx:=3\nReturn d(x^p,x)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut io, "dd(2)"), "2*x");
+	// solve() binds every variable after its system.
+	define(
+		&mut c,
+		"Define sv(a)=Prgm\nLocal x,y\nx:=5\ny:=6\nDisp solve(x+y=a and x-y=0,x,y)\nEndPrgm",
+	);
+	assert_eq!(enter(&mut c, &mut io, "sv(4)"), "Done");
+	assert_eq!(io.lines.last().map(String::as_str), Some("x=2 and y=2"));
 	// A long string comes back from the engine (it hung for 30 s and gave Break past about 1000 characters).
 	define(
 		&mut c,
@@ -384,4 +400,36 @@ fn values_and_output_end_in_low_memory() {
 	assert_eq!(enter(&mut c, &mut io, "sp()"), "Error: Low Memory");
 	assert_eq!(io.lines.len(), 511);
 	assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+}
+
+#[test]
+fn break_stops_an_engine_step_at_once() {
+	// Defect row 27: Break must not wait for a long engine step (a doubled string takes seconds a step in Giac).
+	if nspire_cas::locate_giac().is_none() {
+		eprintln!("skipped: giac not installed");
+		return;
+	}
+	let mut c = GiacCas::new();
+	define(
+		&mut c,
+		"Define dbl()=Prgm\ns:=\"ab\"\nFor i,1,31\ns:=s&s\nEndFor\nEndPrgm",
+	);
+	// As the desktop's Break: its own flag, checked between statements, and the engine's.
+	let (brk, stop) = (
+		c.break_handle(),
+		std::sync::Arc::<std::sync::atomic::AtomicBool>::default(),
+	);
+	let mut io = Log {
+		stop: Some(stop.clone()),
+		..Log::default()
+	};
+	let t = std::time::Instant::now();
+	let presser = std::thread::spawn(move || {
+		std::thread::sleep(std::time::Duration::from_secs(2));
+		stop.store(true, std::sync::atomic::Ordering::Relaxed);
+		brk.trigger();
+	});
+	assert_eq!(enter(&mut c, &mut io, "dbl()"), "Error: Break");
+	assert!(t.elapsed().as_millis() < 3500, "{:?}", t.elapsed());
+	presser.join().unwrap();
 }

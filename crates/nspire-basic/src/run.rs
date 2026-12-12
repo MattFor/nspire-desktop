@@ -1021,18 +1021,16 @@ impl<'a> Interpreter<'a> {
 				let name = &self.resolve(f, name);
 				let stored = f.local(name).is_none() && self.cas.definition(name).is_some();
 				// `seq(k^2,k,1,n)`: the call binds k in its expression and its variable argument only.
-				let vars = if stored { &[][..] } else { bound_args(name) };
+				let var = |i: usize| !stored && binds(name, i);
 				let mut inner = skip.to_vec();
-				vars.iter()
-					.filter_map(|&i| args.get(i))
-					.for_each(|a| bound_names(a, &mut inner));
+				args.iter()
+					.enumerate()
+					.filter(|&(i, _)| var(i))
+					.for_each(|(_, a)| bound_names(a, &mut inner));
 				let args = args
 					.iter()
 					.enumerate()
-					.map(|(i, a)| {
-						let bound = i == 0 || vars.contains(&i);
-						self.prepare(f, a, if bound { &inner } else { skip }, expand)
-					})
+					.map(|(i, a)| self.prepare(f, a, if i == 0 || var(i) { &inner } else { skip }, expand))
 					.collect::<Result<Vec<_>, _>>()?;
 				let user_func = stored
 					&& matches!(
@@ -1060,16 +1058,16 @@ impl<'a> Interpreter<'a> {
 	}
 }
 
-/// The arguments of a built-in that name the variable it binds (TI's reference guide: `seq(Expr, Var, …)`,
-/// `deSolve(ODE, Var, depVar)`); other commands see the locals in every argument.
-fn bound_args(name: &str) -> &'static [usize] {
+/// Whether argument `i` of a built-in names a variable the call binds (TI's reference guide: `seq(Expr, Var, …)`,
+/// `deSolve(ODE, Var, depVar)`, `solve(System, Var1, Var2, …)`); other arguments see the locals.
+fn binds(name: &str, i: usize) -> bool {
 	match name.to_lowercase().as_str() {
-		"seq" | "solve" | "csolve" | "nsolve" | "zeros" | "czeros" | "limit" | "fmin" | "fmax" | "nfmin" | "nfmax"
-		| "nint" | "arclen" | "avgrc" | "centraldiff" | "nderivative" | "taylor" | "series" | "dominantterm"
-		| "tangentline" | "normalline" | "domain" | "polyroots" | "cpolyroots" | "completesquare" => &[1],
-		"desolve" | "impdif" | "seqgen" | "euler" | "rk23" => &[1, 2],
-		n if [DERIVATIVE, INTEGRAL, SUM, PRODUCT].contains(&n) => &[1],
-		_ => &[],
+		"solve" | "csolve" | "linsolve" => i >= 1,
+		"desolve" | "impdif" | "seqgen" | "euler" | "rk23" => i == 1 || i == 2,
+		"seq" | "nsolve" | "zeros" | "czeros" | "limit" | "fmin" | "fmax" | "nfmin" | "nfmax" | "nint" | "arclen"
+		| "avgrc" | "centraldiff" | "nderivative" | "taylor" | "series" | "dominantterm" | "tangentline"
+		| "normalline" | "domain" | "polyroots" | "cpolyroots" | "completesquare" => i == 1,
+		n => i == 1 && [DERIVATIVE, INTEGRAL, SUM, PRODUCT].contains(&n),
 	}
 }
 
