@@ -584,6 +584,11 @@ impl<'a> Translator<'a> {
 			"factor" if matches!(args.first(), Some(MathNode::Number(_))) && n == 1 => format!("ifactor({})", a[0]),
 			// Without a variable TI factors over the rationals: x^2-3 stays (collect does not bring in √3).
 			"factor" if n == 1 => format!("collect({})", a[0]),
+			// With a variable TI splits each factor at its real roots (oracle sessions R and W): a quadratic over
+			// √ of its discriminant when that is a positive number or monomial (`(2*x+√(5)+1)*(2*x-√(5)+1)/4`,
+			// `(x+√(a))*(x-√(a))`), x^3-c and x^4-c at their radical roots, degree 5 and up at decimal roots.
+			// Other factors keep Giac's own factor (prelude fq__).
+			"factor" if n == 2 && matches!(args[1], MathNode::Symbol(_)) => format!("fq__({},{})", a[0], a[1]),
 			"expand" if n == 2 => format!("ex__({},{})", a[0], a[1]),
 			// A matrix gives the maximum (minimum) of each column.
 			"max" | "min" if n == 1 => format!("mx__({},{})", a[0], u8::from(lower == "min")),

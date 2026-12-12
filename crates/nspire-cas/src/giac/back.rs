@@ -551,6 +551,7 @@ impl Back<'_> {
 			num.push(int(&f.num_coef));
 		}
 		let mut factors = f.num;
+		merge_half_powers(&mut factors);
 		if !self.keep_order {
 			factors.sort_by_key(factor_key);
 		}
@@ -561,6 +562,7 @@ impl Back<'_> {
 			den.push(int(&f.den_coef));
 		}
 		let mut factors = f.den;
+		merge_half_powers(&mut factors);
 		if !self.keep_order {
 			factors.sort_by_key(factor_key);
 		}
@@ -708,6 +710,20 @@ impl Back<'_> {
 		}
 		if matches!(exp, Tree::Int(v) if v.is_one()) {
 			return self.convert(base, d);
+		}
+		// Giac writes 2^(2/3) as (2^(1/3))^2; TI as 2^(2/3).
+		if let (Tree::Int(k), Tree::Op(o, inner)) = (exp, base)
+			&& o == "^"
+			&& let [b, Tree::Rat(one, n)] = inner.as_slice()
+			&& one.is_one()
+			&& k.is_positive()
+		{
+			let exponent = MathNode::binary(
+				BinaryOp::Div,
+				self.convert(&Tree::Int(k.clone()), d)?,
+				self.convert(&Tree::Int(n.clone()), d)?,
+			);
+			return Ok(MathNode::binary(BinaryOp::Pow, self.convert(b, d)?, exponent));
 		}
 		Ok(MathNode::binary(
 			BinaryOp::Pow,
@@ -965,6 +981,53 @@ fn numerator_sign(n: MathNode) -> MathNode {
 	MathNode::negate(it.fold(first, |acc, (neg, t)| {
 		MathNode::binary(if neg { BinaryOp::Add } else { BinaryOp::Sub }, acc, t)
 	}))
+}
+
+/// TI keeps `x^(3/2)` where Giac writes `x*√(x)` (oracle row `x^(1/2)*x`, guide taylor row): the root of a base
+/// with a variable joins that base's whole power in the same product. A number keeps its root (`2*√(2)`).
+fn merge_half_powers(factors: &mut Vec<MathNode>) {
+	let mut i = 0;
+	while i < factors.len() {
+		let base = match &factors[i] {
+			MathNode::Call { name, args } if name == SQRT && args.len() == 1 => args[0].clone(),
+			_ => {
+				i += 1;
+				continue;
+			}
+		};
+		let mut symbolic = false;
+		visit(&base, &mut |c| symbolic |= matches!(c, MathNode::Symbol(_)));
+		let power = |g: &MathNode| -> Option<BigUint> {
+			match g {
+				g if *g == base => Some(BigUint::one()),
+				MathNode::Binary {
+					op: BinaryOp::Pow,
+					lhs,
+					rhs,
+				} if **lhs == base => match rhs.as_ref() {
+					MathNode::Number(Number::Integer(n)) => Some(n.clone()),
+					_ => None,
+				},
+				_ => None,
+			}
+		};
+		let Some((j, n)) = factors.iter().enumerate().find_map(|(j, g)| power(g).map(|n| (j, n))) else {
+			i += 1;
+			continue;
+		};
+		if !symbolic {
+			i += 1;
+			continue;
+		}
+		let half = MathNode::binary(
+			BinaryOp::Div,
+			MathNode::Number(Number::Integer(n * 2u32 + 1u32)),
+			MathNode::int(2),
+		);
+		factors[j] = MathNode::binary(BinaryOp::Pow, base, half);
+		factors.remove(i);
+		i = 0;
+	}
 }
 
 /// TI writes the factor `(a-b)` before its conjugate `(a+b)`, but `(x+√(3))` before `(x-√(3))` when the

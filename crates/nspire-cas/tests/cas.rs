@@ -937,3 +937,39 @@ fn integrals_without_elementary_antiderivative_stay() {
 		],
 	);
 }
+
+/// Powers as TI keeps them (oracle sessions R and W, session Y).
+#[test]
+fn powers_and_factors_as_ti() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("x^(1/2)*x", "x^(3/2)"),
+			("x*√(x)", "x^(3/2)"),
+			("1/(x*√(x))", "1/x^(3/2)"),
+			("√(2)*2", "2*√(2)"),
+			("2^(2/3)", "2^(2/3)"),
+			("factor(x^2-a,x)", "(x+√(a))*(x-√(a))"),
+			("factor(x^2-3,x)", "(x+√(3))*(x-√(3))"),
+			("factor(x^2+1,x)", "x^2+1"),
+			("factor(x^3-2,x)", "(x-2^(1/3))*(x^2+2^(1/3)*x+2^(2/3))"),
+			(
+				"factor(x^5+4*x^4+5*x^3-6*x-3,x)",
+				"(x-0.964673)*(x+0.611649)*(x+2.12543)*(x^2+2.22759*x+2.39217)",
+			),
+			("Define LibPub f(x)=x^2", "Done"),
+			("Define LibPriv g(x)=x", "Done"),
+			("v:=5", "5"),
+			(
+				"getVarInfo()",
+				"[[f,\"FUNC\",\"LibPub \",0][g,\"FUNC\",\"LibPriv \",0][v,\"NUM\",\"\",0]]",
+			),
+			("Define f(x)=x^3", "Done"),
+			(
+				"getVarInfo()",
+				"[[f,\"FUNC\",\"\",0][g,\"FUNC\",\"LibPriv \",0][v,\"NUM\",\"\",0]]",
+			),
+			("getVarInfo(w)", "Error: Argument must be a string"),
+		],
+	);
+}

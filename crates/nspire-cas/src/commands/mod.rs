@@ -48,8 +48,8 @@ pub(crate) trait Host {
 	fn type_of(&self, name: &str) -> &'static str;
 	/// Copy a definition (`CopyVar`), functions included.
 	fn copy(&mut self, from: &str, to: &str) -> Result<(), CasError>;
-	/// Every variable: name, `getType` name, locked.
-	fn variables(&self) -> Vec<(String, &'static str, bool)>;
+	/// Every variable: name, `getType` name, library access (`LibPub `, `LibPriv ` or empty), locked.
+	fn variables(&self) -> Vec<(String, &'static str, &'static str, bool)>;
 }
 
 /// The most elements a command builds from a number in the document (a frequency, a step count); past it TI's
@@ -404,25 +404,31 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		"euler" => euler(host, args).map(Some),
 		"corrmat" => stats::corr_mat(host, args).map(Some),
 		"getvarinfo" => {
-			if !args.is_empty() {
-				return Err(CasError::Unsupported("getVarInfo of a library".into()));
+			match args.first() {
+				None => {}
+				Some(MathNode::Str(_)) => return Err(CasError::Unsupported("getVarInfo of a library".into())),
+				// Reference Guide: getVarInfo(tmp3) is `Argument must be a string`.
+				Some(_) => return Err(CasError::ti(130)),
 			}
 			let mut vars = host.variables();
 			// TI's statistics commands also leave their internal helper stat.stat, a function.
-			if let Some(k) = vars.iter().position(|(n, _, _)| n.eq_ignore_ascii_case("stat.results")) {
-				let at = k + vars[k..].partition_point(|(n, _, _)| n.to_ascii_lowercase().as_str() < "stat.stat");
-				vars.insert(at, ("stat.stat".into(), "FUNC", false));
+			if let Some(k) = vars
+				.iter()
+				.position(|(n, _, _, _)| n.eq_ignore_ascii_case("stat.results"))
+			{
+				let at = k + vars[k..].partition_point(|(n, _, _, _)| n.to_ascii_lowercase().as_str() < "stat.stat");
+				vars.insert(at, ("stat.stat".into(), "FUNC", "", false));
 			}
 			if vars.is_empty() {
 				return Ok(Some(MathNode::Str("NONE".into())));
 			}
 			Ok(Some(MathNode::Matrix(
 				vars.into_iter()
-					.map(|(name, t, locked)| {
+					.map(|(name, t, access, locked)| {
 						vec![
 							MathNode::Symbol(name),
 							MathNode::Str(t.into()),
-							MathNode::Str(String::new()),
+							MathNode::Str(access.into()),
 							MathNode::int(u64::from(locked)),
 						]
 					})

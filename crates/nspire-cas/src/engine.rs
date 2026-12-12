@@ -50,6 +50,8 @@ pub struct GiacCas {
 	constants: (u32, u32),
 	/// Each name as it was written when defined (getVarInfo shows `stat.MaxX`), by lowercase name.
 	spelling: std::collections::HashMap<String, String>,
+	/// `Define LibPub` / `Define LibPriv` access, by lowercase name; a new definition drops it.
+	access: std::collections::HashMap<String, nspire_math::LibraryAccess>,
 	brk: BreakHandle,
 	timeout: Duration,
 	/// Nesting of user functions run here rather than in Giac (bounds a recursive one), and how many ran in this
@@ -90,6 +92,7 @@ impl GiacCas {
 			ans: None,
 			locked: Vec::new(),
 			spelling: std::collections::HashMap::new(),
+			access: std::collections::HashMap::new(),
 			constants: (0, 0),
 			brk: BreakHandle::default(),
 			timeout: DEFAULT_TIMEOUT,
@@ -216,8 +219,11 @@ impl GiacCas {
 				}
 				Ok(last)
 			}
-			MathNode::Define { target, body, .. } => {
+			MathNode::Define { target, body, access } => {
 				self.define_target(target, body, s)?;
+				if let (Some(a), MathNode::Call { name, .. } | MathNode::Symbol(name)) = (access, target.as_ref()) {
+					self.access.insert(name_key(name), *a);
+				}
 				Ok(done())
 			}
 			MathNode::Binary {
@@ -2009,6 +2015,7 @@ impl Cas for GiacCas {
 		if matches!(&definition, Definition::Value(v) if nested_list(v)) {
 			return Err(CasError::ti(INVALID_LIST));
 		}
+		self.access.remove(&name_key(name));
 		let key = name_key(name);
 		if self.locked.contains(&key) {
 			return Err(CasError::Ti(LOCKED));
@@ -2054,6 +2061,7 @@ impl Cas for GiacCas {
 		self.vars.retain(|(k, _)| *k != key);
 		self.unsent.retain(|(k, _)| *k != key);
 		self.spelling.remove(&key);
+		self.access.remove(&key);
 		if self.process.is_some() {
 			self.raw(&format!("purge({})", mangle(&key)))?;
 		}
@@ -2111,8 +2119,8 @@ impl Host for EngineHost<'_> {
 		self.cas.define(to, def, &s)
 	}
 
-	fn variables(&self) -> Vec<(String, &'static str, bool)> {
-		let mut out: Vec<(String, &'static str, bool)> = self
+	fn variables(&self) -> Vec<(String, &'static str, &'static str, bool)> {
+		let mut out: Vec<(String, &'static str, &'static str, bool)> = self
 			.cas
 			.vars
 			.iter()
@@ -2120,12 +2128,18 @@ impl Host for EngineHost<'_> {
 				(
 					self.cas.spelling.get(k).cloned().unwrap_or_else(|| k.clone()),
 					commands::type_of_definition(Some(d)),
+					// TI's own spelling, with its space (session Y).
+					match self.cas.access.get(k) {
+						Some(nspire_math::LibraryAccess::Public) => "LibPub ",
+						Some(nspire_math::LibraryAccess::Private) => "LibPriv ",
+						None => "",
+					},
 					self.cas.locked.contains(k),
 				)
 			})
 			.collect();
 		// TI lists them by name, ignoring ASCII case.
-		out.sort_by_key(|(n, _, _)| n.to_ascii_lowercase());
+		out.sort_by_key(|(n, _, _, _)| n.to_ascii_lowercase());
 		out
 	}
 
