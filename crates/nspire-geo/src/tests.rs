@@ -76,6 +76,176 @@ fn constructions_follow_their_parents() {
 	assert!(close(pt(&f, mid), Pt::new(0.0, 0.0)));
 }
 
+/// TI's Rectangle (a side and a signed height), its corners as points, and Compass follow their parents.
+#[test]
+fn rectangles_corners_and_compass_circles_follow() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0), (1.0, 1.0)]);
+	let r = f
+		.add(Def::RectSide {
+			a: p[0],
+			b: p[1],
+			height: -2.0,
+		})
+		.unwrap();
+	let c = f.add(Def::Vertex { of: r, index: 2 }).unwrap();
+	let s = f.add(Def::Segment(p[0], p[1])).unwrap();
+	let k = f
+		.add(Def::CircleSeg {
+			centre: p[2],
+			segment: s,
+		})
+		.unwrap();
+	assert_eq!(f.shapes()[c], Some(Shape::Point(Pt::new(4.0, -2.0))));
+	f.move_point(p[1], Pt::new(0.0, 4.0));
+	let shapes = f.shapes();
+	assert_eq!(shapes[c], Some(Shape::Point(Pt::new(2.0, 4.0))));
+	assert_eq!(
+		shapes[k],
+		Some(Shape::Circle {
+			centre: Pt::new(1.0, 1.0),
+			radius: 4.0
+		})
+	);
+	assert_eq!(f.free_points(c), vec![p[0], p[1]]);
+	assert!(
+		f.add(Def::RectSide {
+			a: p[0],
+			b: p[1],
+			height: 0.0
+		})
+		.is_err()
+	);
+	assert!(
+		f.add(Def::CircleSeg {
+			centre: p[2],
+			segment: r
+		})
+		.is_err()
+	);
+	let far = f.add(Def::Vertex { of: r, index: 9 }).unwrap();
+	assert_eq!(f.shapes()[far], None);
+}
+
+/// Symmetry, Rotation, Reflection, Translation and Dilation images follow their object and what defines the map.
+#[test]
+fn images_follow_their_object_and_map() {
+	use crate::Map;
+	let (mut f, p) = points(&[(1.0, 0.0), (3.0, 0.0), (0.0, 0.0), (0.0, 2.0)]);
+	let s = f.add(Def::Segment(p[0], p[1])).unwrap();
+	let half = f
+		.add(Def::Image {
+			of: p[0],
+			by: Map::HalfTurn(p[2]),
+		})
+		.unwrap();
+	let turn = f
+		.add(Def::Image {
+			of: s,
+			by: Map::Turn {
+				centre: p[2],
+				degrees: 90.0,
+			},
+		})
+		.unwrap();
+	let axis = f.add(Def::Line(p[2], p[3])).unwrap();
+	let mirror = f
+		.add(Def::Image {
+			of: s,
+			by: Map::Mirror(axis),
+		})
+		.unwrap();
+	let v = f.add(Def::Vector(p[2], p[3])).unwrap();
+	let c = f
+		.add(Def::CircleRadius {
+			centre: p[0],
+			radius: 1.0,
+		})
+		.unwrap();
+	let shifted = f
+		.add(Def::Image {
+			of: c,
+			by: Map::Shift(v),
+		})
+		.unwrap();
+	let big = f
+		.add(Def::Image {
+			of: c,
+			by: Map::Scale {
+				centre: p[2],
+				factor: -2.0,
+			},
+		})
+		.unwrap();
+	let end = f.add(Def::Vertex { of: turn, index: 1 }).unwrap();
+	// An image of a segment is a segment to the tools.
+	let mid = f.add(Def::Midpoint(turn)).unwrap();
+	let sh = f.shapes();
+	let pt = |i: usize| match &sh[i] {
+		Some(Shape::Point(q)) => *q,
+		s => panic!("{s:?}"),
+	};
+	assert!(close(pt(half), Pt::new(-1.0, 0.0)));
+	assert!(close(pt(end), Pt::new(0.0, 3.0)));
+	assert!(close(pt(mid), Pt::new(0.0, 2.0)));
+	assert!(
+		matches!(&sh[mirror], Some(Shape::Segment(a, b)) if close(*a, Pt::new(-1.0, 0.0)) && close(*b, Pt::new(-3.0, 0.0)))
+	);
+	assert!(
+		matches!(&sh[shifted], Some(Shape::Circle { centre, radius }) if close(*centre, Pt::new(1.0, 2.0)) && (*radius - 1.0).abs() < 1e-12)
+	);
+	assert!(
+		matches!(&sh[big], Some(Shape::Circle { centre, radius }) if close(*centre, Pt::new(-2.0, 0.0)) && (*radius - 2.0).abs() < 1e-12)
+	);
+	f.move_point(p[1], Pt::new(5.0, 0.0));
+	assert!(matches!(f.shapes()[end], Some(Shape::Point(q)) if close(q, Pt::new(0.0, 5.0))));
+	assert_eq!(
+		f.add(Def::Image {
+			of: s,
+			by: Map::Scale {
+				centre: p[2],
+				factor: 0.0
+			}
+		}),
+		Err(Error::Degenerate)
+	);
+	assert_eq!(
+		f.add(Def::Image {
+			of: s,
+			by: Map::Mirror(c)
+		}),
+		Err(Error::WrongKind(c))
+	);
+	let not_a_vector = f
+		.add(Def::Image {
+			of: s,
+			by: Map::Shift(s),
+		})
+		.unwrap();
+	assert_eq!(f.shapes()[not_a_vector], None);
+}
+
+/// Foreign figures: a polygon of many corners and a long chain of images add and draw in linear time.
+#[test]
+fn big_polygons_and_image_chains_come_quickly() {
+	let n = 100_000;
+	let ps: Vec<(f64, f64)> = (0..n).map(|i| (f64::from(i), f64::from(i % 7))).collect();
+	let (mut f, p) = points(&ps);
+	let start = std::time::Instant::now();
+	f.add(Def::Polygon(p.clone())).unwrap();
+	let mut last = f.add(Def::Segment(p[0], p[1])).unwrap();
+	for _ in 0..n {
+		last = f
+			.add(Def::Image {
+				of: last,
+				by: crate::Map::HalfTurn(p[2]),
+			})
+			.unwrap();
+	}
+	f.add(Def::Midpoint(last)).unwrap();
+	assert!(f.shapes().iter().all(Option::is_some));
+	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}
+
 /// An angle's mark lies inside the angle whichever arm is given first, and starts on the first arm.
 #[test]
 fn angle_marks_lie_inside_their_angle() {
@@ -360,7 +530,7 @@ fn polygons() {
 	let Some(Shape::Polygon(h)) = &s[hex] else { panic!() };
 	assert_eq!(h.len(), 6);
 	assert!(h.iter().all(|v| (v.len() - 4.0).abs() < 1e-9));
-	assert!(close(h[1], Pt::new(2.0, 12f64.sqrt())));
+	assert!(close(h[1], Pt::new(2.0, -(12f64.sqrt()))));
 	assert!(s[tri].as_ref().unwrap().contains(Pt::new(1.0, 1.0)));
 	assert!(!s[tri].as_ref().unwrap().contains(Pt::new(3.9, 2.0)));
 	assert_eq!(f.add(Def::Polygon(vec![p[0], p[1]])), Err(Error::Degenerate));

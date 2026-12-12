@@ -25,7 +25,7 @@ pub use dataquest::{
 pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Plot, PlotKind, PlotSpec, dg_number, line_text,
 };
-pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Measure, Takes};
+pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Measure, Takes, Transform};
 pub use graphs::{
 	COLOURS, Function, GraphObject, Graphs, GraphsEdit, Interest, Measure, MeasureKind, ParamGraph, PointOfInterest,
 	TraceStep, Window, coordinate_text, curve_names, point_text, ti_number,

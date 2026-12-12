@@ -4,7 +4,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure, Transform};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
 use nspire_geo::{Pt, Shape};
 
@@ -323,8 +323,9 @@ fn edits_refuse_what_ti_cannot_build() {
 			ray: false,
 		},
 		GeometryEdit::AddPoint { at: [f64::NAN, 0.0] },
+		// TI puts points on segments too (run 3), not on points.
 		GeometryEdit::AddPointOn {
-			on: s,
+			on: a,
 			at: [44.0, 30.0],
 		},
 		GeometryEdit::Delete(vec![999]),
@@ -665,6 +666,295 @@ fn hostile_measurements_stay_as_saved() {
 	assert_eq!(text(&doc, length).as_deref(), Some("0 cm"));
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	assert!(!xml.contains("NaN") && !xml.contains("inf"), "{xml}");
+}
+
+/// Run 3's forms: Line to a point, Point On a circle, Tangent, Circle arc, Rectangle with its corner points,
+/// Compass. Each follows a move and reads back.
+#[test]
+fn points_on_tangents_arcs_rectangles_and_compass_are_tis_forms() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let line = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Line,
+			parents: vec![a, b],
+		},
+	);
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
+	let top = edit(
+		&mut doc,
+		GeometryEdit::AddPointOn {
+			on: circle,
+			at: [44.0, 39.0],
+		},
+	);
+	let tangent = edit(
+		&mut doc,
+		GeometryEdit::AddTangent {
+			on: circle,
+			at: [44.0, 30.0],
+		},
+	);
+	let arc = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Arc,
+			parents: vec![a, c, b],
+		},
+	);
+	let corner3 = edit(&mut doc, GeometryEdit::AddRectangle { a, b, at: [48.0, 28.0] });
+	let rect = corner3 - 2;
+	let compass = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Compass,
+			parents: vec![c, s],
+		},
+	);
+	let quad = edit(&mut doc, GeometryEdit::AddPolygon(vec![a, b, c, top]));
+	let tri = edit(&mut doc, GeometryEdit::AddPolygon(vec![a, b, c]));
+	let second = edit(&mut doc, GeometryEdit::AddIntersection { a: compass, b: line });
+	let seq = second - 2;
+	assert!(point_at(&doc, seq + 1).dist(Pt::new(44.0 - 28f64.sqrt(), 30.0)) < 1e-9);
+	assert!(point_at(&doc, second).dist(Pt::new(44.0 + 28f64.sqrt(), 30.0)) < 1e-9);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for want in [
+		format!("<gg:line><gg:id>{line}</gg:id><gg:par>{a} {b} </gg:par><gg:line_pp></gg:line_pp><gg:smrt>1</gg:smrt>"),
+		format!("<gg:point><gg:id>{top}</gg:id><gg:par>{circle} </gg:par><gg:pton_c><gg:t>1.5707963267949</gg:t>"),
+		format!(
+			"<gg:point><gg:id>{}</gg:id><gg:par>{circle} </gg:par><gg:pton_c><gg:t>4.7123889803847</gg:t>",
+			tangent - 1
+		),
+		format!(
+			"<gg:line><gg:id>{tangent}</gg:id><gg:par>{} </gg:par><gg:tgline_p></gg:tgline_p><gg:smrt>1</gg:smrt>\
+			<gg:sm1>\u{2212}3</gg:sm1><gg:sm2>3</gg:sm2><gg:alco>65536</gg:alco><gg:acst>1</gg:acst>",
+			tangent - 1
+		),
+		format!(
+			"<gg:circle_arc><gg:id>{arc}</gg:id><gg:par>{a} {c} {b} </gg:par><gg:carc_ppp></gg:carc_ppp><gg:alco>65536</gg:alco>\
+			<gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:lbl></gg:lbl><gg:stat>0</gg:stat>"
+		),
+		format!(
+			"<gg:polygon><gg:id>{rect}</gg:id><gg:par>{a} {b} </gg:par><gg:rect_pp><gg:d>\u{2212}2</gg:d><gg:ux>0</gg:ux>\
+			<gg:uy>1</gg:uy></gg:rect_pp><gg:alco>65536</gg:alco><gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:avst>0</gg:avst>"
+		),
+		format!(
+			"<gg:point><gg:id>{}</gg:id><gg:par>{rect} </gg:par><gg:vx_pol><gg:i>2</gg:i></gg:vx_pol><gg:x>48</gg:x><gg:y>28</gg:y>",
+			rect + 1
+		),
+		format!(
+			"<gg:circle><gg:id>{compass}</gg:id><gg:par>{c} {s} </gg:par><gg:compass_ps></gg:compass_ps><gg:alco>65536</gg:alco>"
+		),
+		format!(
+			"<gg:polygon><gg:id>{quad}</gg:id><gg:par>{a} {b} {c} {top} </gg:par><gg:pol_pts></gg:pol_pts><gg:alco>65536</gg:alco>\
+			<gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:avst>0</gg:avst><gg:apth>0</gg:apth><gg:asho>1</gg:asho>"
+		),
+		format!("<gg:triangle><gg:id>{tri}</gg:id><gg:par>{a} {b} {c} </gg:par><gg:triangle_ppp></gg:triangle_ppp>"),
+		format!(
+			"<gg:sequence><gg:id>{seq}</gg:id><gg:par>{line} {compass} </gg:par><gg:pts_lc></gg:pts_lc><gg:lbl></gg:lbl>\
+			<gg:stat>16</gg:stat><gg:gpid>0</gg:gpid>"
+		),
+		format!(
+			"<gg:point><gg:id>{second}</gg:id><gg:par>{seq} </gg:par><gg:obj_seq><gg:i>1</gg:i></gg:obj_seq><gg:x>"
+		),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	// Corner 3, made by the rectangle.
+	assert!(xml.contains(
+		"<gg:x>40</gg:x><gg:y>28</gg:y><gg:acol>65536</gg:acol><gg:adst>0</gg:adst><gg:ansy>0</gg:ansy><gg:asho>1</gg:asho>\
+		<gg:aloc>0</gg:aloc><gg:lbl></gg:lbl><gg:stat>64</gg:stat>"
+	));
+	keep(&doc, "zzgeo-rt-shapes");
+	// B moves: the rectangle turns with its side, the compass takes AB's new length.
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [48.0, 34.0])]));
+	let corner = point_at(&doc, rect + 1);
+	assert!(
+		corner.dist(Pt::new(48.0 + 0.4 * 5f64.sqrt(), 34.0 - 0.8 * 5f64.sqrt())) < 1e-9,
+		"{corner:?}"
+	);
+	let g = page(&doc);
+	let o = g.objects.iter().find(|o| o.id == rect).expect("rectangle");
+	assert!(
+		(o.param("ux").unwrap() + 1.0 / 5f64.sqrt()).abs() < 1e-12
+			&& (o.param("uy").unwrap() - 2.0 / 5f64.sqrt()).abs() < 1e-12
+	);
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let g = page(&back);
+	let (fig, ti) = g.figure();
+	for id in [
+		line,
+		top,
+		tangent,
+		arc,
+		rect,
+		rect + 1,
+		corner3,
+		compass,
+		quad,
+		tri,
+		seq + 1,
+		second,
+	] {
+		assert!(ti.contains(&id), "{id} read back");
+	}
+	let i = ti.iter().position(|&t| t == compass).unwrap();
+	assert!(matches!(fig.shapes()[i], Some(Shape::Circle { radius, .. }) if (radius - 80f64.sqrt()).abs() < 1e-9));
+	// What TI's tools refuse changes nothing.
+	for bad in [
+		GeometryEdit::AddTangent {
+			on: s,
+			at: [44.0, 30.0],
+		},
+		GeometryEdit::AddRectangle {
+			a,
+			b: a,
+			at: [44.0, 30.0],
+		},
+		GeometryEdit::AddRectangle { a, b, at: [44.0, 32.0] },
+		GeometryEdit::AddPointOn {
+			on: rect,
+			at: [44.0, 30.0],
+		},
+		GeometryEdit::Add {
+			kind: Construct::Compass,
+			parents: vec![c, line],
+		},
+		GeometryEdit::Add {
+			kind: Construct::Line,
+			parents: vec![a, a],
+		},
+		GeometryEdit::AddIntersection { a: line, b: s },
+		GeometryEdit::AddPolygon(vec![a, b]),
+		GeometryEdit::AddPolygon(vec![a, b, a, c]),
+	] {
+		let before = doc.save().expect("saves");
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+		assert_eq!(doc.save().expect("saves"), before);
+	}
+}
+
+/// Runs 2 to 4's forms: Symmetry, Translation, Reflection, Rotation and Dilation of points, segments and circles,
+/// a typed value as a number with its text, a named point's image named with a prime. Images follow a move.
+#[test]
+fn transformations_are_tis_images_and_follow() {
+	let (mut doc, [a, b, c, s, t]) = triangle();
+	edit(
+		&mut doc,
+		GeometryEdit::Rename {
+			id: a,
+			name: "A".into(),
+		},
+	);
+	let image = |kind, of, by, value: Option<f64>, at: [f64; 2]| GeometryEdit::Transform {
+		kind,
+		of,
+		by,
+		value,
+		at,
+	};
+	let half = edit(&mut doc, image(Transform::Symmetry, a, c, None, [0.0, 0.0])) - 1;
+	let v = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Vector,
+			parents: vec![a, b],
+		},
+	);
+	let shifted = edit(&mut doc, image(Transform::Translation, s, v, None, [0.0, 0.0])) - 2;
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
+	let line = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Line,
+			parents: vec![a, b],
+		},
+	);
+	let mirrored = edit(&mut doc, image(Transform::Reflection, circle, line, None, [0.0, 0.0])) - 1;
+	let turned = edit(&mut doc, image(Transform::Rotation, b, a, Some(90.0), [40.0, 30.0]));
+	let scaled = edit(&mut doc, image(Transform::Dilation, s, c, Some(0.5), [44.0, 36.0])) - 2;
+	assert_eq!(point_at(&doc, half), Pt::new(48.0, 42.0));
+	let g = page(&doc);
+	let o = |id: u32| g.objects.iter().find(|o| o.id == id).expect("object").clone();
+	assert_eq!(o(half).name.as_deref(), Some("A '"));
+	assert!(g.objects.iter().any(|l| l.class == "label" && l.parents == [half]));
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for want in [
+		format!(
+			"<gg:point><gg:id>{half}</gg:id><gg:par>{a} {c} </gg:par><gg:symm_po></gg:symm_po><gg:x>48</gg:x><gg:y>42</gg:y>"
+		),
+		format!(
+			"<gg:segment><gg:id>{shifted}</gg:id><gg:par>{s} {v} </gg:par><gg:transl_vo></gg:transl_vo><gg:smrt>0</gg:smrt>"
+		),
+		format!(
+			"<gg:point><gg:id>{}</gg:id><gg:par>{shifted} </gg:par><gg:vx_subl><gg:i>1</gg:i></gg:vx_subl><gg:x>56</gg:x>\
+			<gg:y>30</gg:y><gg:acol>65536</gg:acol><gg:adst>0</gg:adst><gg:ansy>0</gg:ansy><gg:asho>1</gg:asho><gg:aloc>0</gg:aloc>\
+			<gg:lbl></gg:lbl><gg:stat>64</gg:stat>",
+			shifted + 2
+		),
+		format!(
+			"<gg:circle><gg:id>{mirrored}</gg:id><gg:par>{circle} {line} </gg:par><gg:refl_lo></gg:refl_lo><gg:alco>65536</gg:alco>"
+		),
+		format!(
+			"<gg:point><gg:id>{}</gg:id><gg:par>{mirrored} </gg:par><gg:center_c></gg:center_c><gg:x>44</gg:x><gg:y>24</gg:y>",
+			mirrored + 1
+		),
+		format!(
+			"<gg:number><gg:id>{}</gg:id><gg:num_><gg:rstv>0</gg:rstv><gg:aani>0</gg:aani><gg:aanb>0</gg:aanb><gg:sg>0</gg:sg>\
+			</gg:num_><gg:num>90</gg:num><gg:cpr>1</gg:cpr><gg:anst>0</gg:anst><gg:apre>9</gg:apre><gg:aloc>0</gg:aloc>\
+			<gg:asho>1</gg:asho><gg:acol>0</gg:acol><gg:tge>90</gg:tge><gg:anfc>1</gg:anfc><gg:lbl></gg:lbl><gg:stat>16</gg:stat>",
+			turned - 2
+		),
+		format!(
+			"<gg:text><gg:id>{}</gg:id><gg:par>{} </gg:par><gg:text_><gg:dx>0</gg:dx><gg:dy>0</gg:dy><gg:t>0</gg:t></gg:text_>\
+			<gg:chrs>1 1 1 0 0 1 90\n</gg:chrs><gg:deta>1</gg:deta><gg:atta>1</gg:atta><gg:x>40</gg:x><gg:y>30.5</gg:y>",
+			turned - 1,
+			turned - 2
+		),
+		format!(
+			"<gg:point><gg:id>{turned}</gg:id><gg:par>{b} {} {a} </gg:par><gg:rot_ao></gg:rot_ao><gg:x>40</gg:x><gg:y>38</gg:y>",
+			turned - 2
+		),
+		format!(
+			"<gg:segment><gg:id>{scaled}</gg:id><gg:par>{s} {} {c} </gg:par><gg:rot_pno></gg:rot_pno>",
+			scaled - 2
+		),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	keep(&doc, "zzgeo-rt-transformations");
+	// C moves: what hangs on it follows.
+	edit(&mut doc, GeometryEdit::Move(vec![(c, [44.0, 38.0])]));
+	assert_eq!(point_at(&doc, half), Pt::new(48.0, 46.0));
+	assert_eq!(point_at(&doc, scaled + 1), Pt::new(42.0, 34.0));
+	assert_eq!(point_at(&doc, mirrored + 1), Pt::new(44.0, 22.0));
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let (_, ti) = page(&back).figure();
+	for id in [
+		half,
+		shifted,
+		shifted + 2,
+		mirrored,
+		mirrored + 1,
+		turned,
+		scaled,
+		scaled + 2,
+	] {
+		assert!(ti.contains(&id), "{id} read back");
+	}
+	// What the tools cannot make changes nothing.
+	for bad in [
+		image(Transform::Symmetry, a, a, None, [0.0, 0.0]),
+		image(Transform::Translation, s, s, None, [0.0, 0.0]),
+		image(Transform::Rotation, b, a, None, [0.0, 0.0]),
+		image(Transform::Symmetry, t, c, None, [0.0, 0.0]),
+		image(Transform::Dilation, s, c, Some(0.0), [0.0, 0.0]),
+		image(Transform::Reflection, circle, c, None, [0.0, 0.0]),
+	] {
+		let before = doc.save().expect("saves");
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+		assert_eq!(doc.save().expect("saves"), before);
+	}
 }
 
 /// A `.tns` is foreign input: parents that come later or form a cycle, a NaN position and many objects must

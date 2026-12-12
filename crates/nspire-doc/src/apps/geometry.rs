@@ -6,13 +6,19 @@
 //! A measurement is a `number` (`length_s`, `area_c`, `slope_l`, `angle_ppp`; `num` the value, `apre` 4 digits)
 //! and a `text` on it (`text_`: `t` the place on the measured object or on the angle's mark, `dx dy` from there to
 //! the text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` on the number. TI 6.3 forms.
+//!
+//! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
+//! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides), `compass_ps` (centre, segment), the
+//! `sequence` `pts_lc` with its `obj_seq` points. Transformations name the object first: `symm_po`, `refl_lo`,
+//! `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points a shape makes
+//! (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure};
-use nspire_geo::{Def, Figure, Id, Pt, Shape};
+use nspire_geo::{Def, Figure, Id, Map, Pt, Shape};
 
 /// A Geometry page's figure.
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +148,7 @@ impl Geometry {
 		let mut fig = Figure::new();
 		let mut ti = Vec::new();
 		let mut map: HashMap<u32, Id> = HashMap::new();
+		let by_id: HashMap<u32, &FigObject> = self.objects.iter().map(|o| (o.id, o)).collect();
 		for o in &self.objects {
 			let p = |i: usize| o.parents.get(i).and_then(|t| map.get(t)).copied();
 			let pp = || Some((p(0)?, p(1)?));
@@ -150,7 +157,71 @@ impl Geometry {
 					o.at.filter(|a| a.iter().all(|v| v.is_finite()))
 						.map(|[x, y]| Def::Point(Pt::new(x, y)))
 				}
-				"pton_l" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
+				"pton_l" | "pton_c" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
+				// A tangent hangs on its point; the circle is that point's parent.
+				"tgline_p" => p(0).and_then(|at| {
+					let point = by_id.get(o.parents.first()?)?;
+					Some(Def::Tangent {
+						to: *map.get(point.parents.first()?)?,
+						at,
+					})
+				}),
+				"rect_pp" => pp()
+					.zip(o.param("d"))
+					.map(|((a, b), height)| Def::RectSide { a, b, height }),
+				"pol_pts" => o
+					.parents
+					.iter()
+					.map(|t| map.get(t).copied())
+					.collect::<Option<Vec<_>>>()
+					.map(Def::Polygon),
+				"pol_reg" => {
+					pp().zip(o.param("s").filter(|s| (3.0..=1000.0).contains(s)))
+						.map(|((centre, vertex), s)| Def::RegularPolygon {
+							centre,
+							vertex,
+							sides: s as u32,
+						})
+				}
+				// A crossing hangs on its sequence; the sequence names the two objects.
+				"obj_seq" => o
+					.parents
+					.first()
+					.and_then(|s| by_id.get(s))
+					.filter(|s| s.constructor == "pts_lc")
+					.and_then(|s| {
+						let q = |i: usize| s.parents.get(i).and_then(|t| map.get(t)).copied();
+						Some(Def::Intersection {
+							a: q(0)?,
+							b: q(1)?,
+							index: o.param("i").filter(|i| *i == 0.0 || *i == 1.0)? as usize,
+						})
+					}),
+				// Images: the object first, then a centre, a line or a vector; a rotation or dilation names its
+				// number between them.
+				"symm_po" | "refl_lo" | "transl_vo" => pp().map(|(of, x)| Def::Image {
+					of,
+					by: match o.constructor.as_str() {
+						"symm_po" => Map::HalfTurn(x),
+						"refl_lo" => Map::Mirror(x),
+						_ => Map::Shift(x),
+					},
+				}),
+				"rot_ao" | "rot_pno" => p(0)
+					.zip(p(2))
+					.zip(o.parents.get(1).and_then(|n| by_id.get(n)).and_then(|n| n.value))
+					.map(|((of, centre), v)| Def::Image {
+						of,
+						by: if o.constructor == "rot_ao" {
+							Map::Turn { centre, degrees: v }
+						} else {
+							Map::Scale { centre, factor: v }
+						},
+					}),
+				"center_c" => p(0).map(|of| Def::Vertex { of, index: 0 }),
+				"vx_pol" | "vx_subl" => p(0)
+					.zip(o.param("i").filter(|i| (0.0..64.0).contains(i)))
+					.map(|(of, i)| Def::Vertex { of, index: i as usize }),
 				"circle_p" => p(0)
 					.zip(o.param("r"))
 					.map(|(centre, radius)| Def::CircleRadius { centre, radius }),
@@ -164,10 +235,11 @@ impl Geometry {
 				}),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
 				// An angle's mark hangs on its number; the figure builds it on the number's three points.
-				"arcofa" => self
-					.objects
-					.iter()
-					.find(|n| Some(&n.id) == o.parents.first() && n.constructor == "angle_ppp")
+				"arcofa" => o
+					.parents
+					.first()
+					.and_then(|n| by_id.get(n))
+					.filter(|n| n.constructor == "angle_ppp")
 					.and_then(|n| {
 						let q = |i: usize| n.parents.get(i).and_then(|t| map.get(t)).copied();
 						Some(Def::AngleMark(q(0)?, q(1)?, q(2)?))
@@ -372,6 +444,74 @@ impl Geometry {
 	}
 }
 
+/// Geometry ▸ Transformation tools: the image of an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transform {
+	/// A half-turn about a point.
+	Symmetry,
+	/// A mirror in a line, segment, ray or vector.
+	Reflection,
+	/// A shift by a vector.
+	Translation,
+	/// A turn about a point by a typed angle in degrees.
+	Rotation,
+	/// A scale about a point by a typed factor.
+	Dilation,
+}
+
+impl Transform {
+	/// TI's name of the tool, for the undo label.
+	pub fn title(self) -> &'static str {
+		match self {
+			Transform::Symmetry => "Symmetry",
+			Transform::Reflection => "Reflection",
+			Transform::Translation => "Translation",
+			Transform::Rotation => "Rotation",
+			Transform::Dilation => "Dilation",
+		}
+	}
+
+	/// What defines it besides the object.
+	pub fn by(self) -> Takes {
+		match self {
+			Transform::Reflection => Takes::Straight,
+			Transform::Translation => Takes::Vector,
+			_ => Takes::Point,
+		}
+	}
+
+	/// Whether it takes a typed value.
+	pub fn valued(self) -> bool {
+		matches!(self, Transform::Rotation | Transform::Dilation)
+	}
+
+	fn ctor(self) -> &'static str {
+		match self {
+			Transform::Symmetry => "symm_po",
+			Transform::Reflection => "refl_lo",
+			Transform::Translation => "transl_vo",
+			Transform::Rotation => "rot_ao",
+			Transform::Dilation => "rot_pno",
+		}
+	}
+
+	fn map(self, by: Id, value: f64) -> Map {
+		match self {
+			Transform::Symmetry => Map::HalfTurn(by),
+			Transform::Reflection => Map::Mirror(by),
+			Transform::Translation => Map::Shift(by),
+			Transform::Rotation => Map::Turn {
+				centre: by,
+				degrees: value,
+			},
+			Transform::Dilation => Map::Scale {
+				centre: by,
+				factor: value,
+			},
+		}
+	}
+}
+
 /// What the tools build on objects they take one click at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Construct {
@@ -393,6 +533,14 @@ pub enum Construct {
 	AngleBisector,
 	/// Construction ▸ Midpoint of a segment.
 	Midpoint,
+	/// Line through two points (the Line tool's second click on a point).
+	Line,
+	/// Ray from a point through another (the Ray tool's second click on a point).
+	Ray,
+	/// Circle arc through three points.
+	Arc,
+	/// Construction ▸ Compass: the centre and a segment whose length is the radius (clicked the other way round).
+	Compass,
 }
 
 /// What a tool takes at one click.
@@ -406,6 +554,12 @@ pub enum Takes {
 	Segment,
 	/// A circle.
 	Circle,
+	/// A line, segment, ray, vector or circle: what a point can be put on.
+	Path,
+	/// A vector.
+	Vector,
+	/// A point, segment or circle: what the transformations make an image of.
+	Image,
 }
 
 impl Takes {
@@ -416,12 +570,19 @@ impl Takes {
 			Takes::Straight => matches!(class, "line" | "segment" | "ray" | "vector"),
 			Takes::Segment => class == "segment",
 			Takes::Circle => class == "circle",
+			Takes::Path => matches!(class, "line" | "segment" | "ray" | "vector" | "circle"),
+			Takes::Vector => class == "vector",
+			Takes::Image => matches!(class, "point" | "segment" | "circle"),
 		}
 	}
 }
 
 impl Construct {
-	const ALL: [Construct; 9] = [
+	const ALL: [Construct; 13] = [
+		Construct::Line,
+		Construct::Ray,
+		Construct::Arc,
+		Construct::Compass,
 		Construct::Segment,
 		Construct::Vector,
 		Construct::Circle,
@@ -445,6 +606,10 @@ impl Construct {
 			Construct::PerpBisector => "Perpendicular Bisector",
 			Construct::AngleBisector => "Angle Bisector",
 			Construct::Midpoint => "Midpoint",
+			Construct::Line => "Line",
+			Construct::Ray => "Ray",
+			Construct::Arc => "Circle Arc",
+			Construct::Compass => "Compass",
 		}
 	}
 
@@ -452,8 +617,9 @@ impl Construct {
 	pub fn takes(self) -> &'static [Takes] {
 		use Takes::{Point as P, Segment as S, Straight as L};
 		match self {
-			Construct::Segment | Construct::Vector | Construct::Circle => &[P, P],
-			Construct::Triangle | Construct::AngleBisector => &[P, P, P],
+			Construct::Segment | Construct::Vector | Construct::Circle | Construct::Line | Construct::Ray => &[P, P],
+			Construct::Triangle | Construct::AngleBisector | Construct::Arc => &[P, P, P],
+			Construct::Compass => &[P, S],
 			Construct::Perpendicular | Construct::Parallel => &[L, P],
 			Construct::PerpBisector | Construct::Midpoint => &[S],
 		}
@@ -471,6 +637,10 @@ impl Construct {
 			Construct::PerpBisector => ("line", "perpbis_s"),
 			Construct::AngleBisector => ("line", "anglebis_ppp"),
 			Construct::Midpoint => ("point", "midpt_s"),
+			Construct::Line => ("line", "line_pp"),
+			Construct::Ray => ("ray", "ray_pp"),
+			Construct::Arc => ("circle_arc", "carc_ppp"),
+			Construct::Compass => ("circle", "compass_ps"),
 		}
 	}
 
@@ -488,6 +658,13 @@ impl Construct {
 			(Construct::PerpBisector, [s]) => Def::PerpBisector(*s),
 			(Construct::AngleBisector, [a, v, c]) => Def::AngleBisector(*a, *v, *c),
 			(Construct::Midpoint, [s]) => Def::Midpoint(*s),
+			(Construct::Line, [a, b]) => Def::Line(*a, *b),
+			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
+			(Construct::Arc, [a, b, c]) => Def::Arc(*a, *b, *c),
+			(Construct::Compass, [c, s]) => Def::CircleSeg {
+				centre: *c,
+				segment: *s,
+			},
 			_ => return None,
 		})
 	}
@@ -541,6 +718,45 @@ pub enum GeometryEdit {
 		of: Vec<u32>,
 		/// Where the text goes.
 		at: Option<[f64; 2]>,
+	},
+	/// Points & Lines ▸ Tangent: a point on circle `on` nearest `at`, and the tangent there.
+	AddTangent {
+		/// The circle.
+		on: u32,
+		/// Page units, y up.
+		at: [f64; 2],
+	},
+	/// Shapes ▸ Rectangle on the side from point `a` to point `b`, its third corner level with `at`.
+	AddRectangle {
+		/// First corner.
+		a: u32,
+		/// Second corner.
+		b: u32,
+		/// The third click, page units, y up.
+		at: [f64; 2],
+	},
+	/// Shapes ▸ Polygon by its corners: three make a triangle, as in TI.
+	AddPolygon(Vec<u32>),
+	/// Points & Lines ▸ Intersection Point(s) of a line, segment or ray and a circle: both crossings.
+	AddIntersection {
+		/// One object.
+		a: u32,
+		/// The other.
+		b: u32,
+	},
+	/// The image of object `of` ([`Takes::Image`]) under a transformation defined by object `by`. Rotation and
+	/// Dilation take a typed value, which becomes a number whose text sits at `at` (page units, y up).
+	Transform {
+		/// The transformation.
+		kind: Transform,
+		/// The object.
+		of: u32,
+		/// The centre, line or vector.
+		by: u32,
+		/// Rotation's angle in degrees, Dilation's factor.
+		value: Option<f64>,
+		/// Where the typed value was typed.
+		at: [f64; 2],
 	},
 	/// Moves points: a free point to its position, a point on an object to the nearest position on it.
 	Move(Vec<(u32, [f64; 2])>),
@@ -623,6 +839,20 @@ fn par_xml(p: &str, parents: &[u32]) -> String {
 	format!("<{p}:par>{ids}</{p}:par>")
 }
 
+/// A point on an object's constructor: `pton_c` with `t` an angle on a circle (TI's 0 to 2π), else `pton_l`.
+fn point_on_xml(p: &str, class: &str, t: f64) -> String {
+	let (ctor, t) = if class == "circle" {
+		("pton_c", t.rem_euclid(std::f64::consts::TAU))
+	} else {
+		("pton_l", t)
+	};
+	format!(
+		"<{p}:{ctor}><{p}:t>{t}</{p}:t><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
+		<{p}:sg>0</{p}:sg></{p}:{ctor}>",
+		t = n(t)
+	)
+}
+
 fn point_xml(p: &str, id: u32, parents: &[u32], ctor: &str, at: Pt) -> String {
 	format!(
 		"<{p}:point><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:acol>{POINT_COLOUR}</{p}:acol>\
@@ -667,7 +897,7 @@ fn label_width(name: &str) -> f64 {
 pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit) -> Result<(), Error> {
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let page = read(w, ns);
-	// Up to three objects at a time (a measurement, its text and its mark); TI's ids are 32 bits.
+	// Up to five objects at a time (a typed value, its text, an image and its two ends); TI's ids are 32 bits.
 	let next = page
 		.objects
 		.iter()
@@ -675,7 +905,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 		.max()
 		.unwrap_or(0)
 		.checked_add(1)
-		.filter(|n| n.checked_add(2).is_some())
+		.filter(|n| n.checked_add(4).is_some())
 		.ok_or_else(|| invalid("the page has no free object id"))?;
 	let (fig, ti) = page.figure();
 	let shapes = fig.shapes();
@@ -698,16 +928,223 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				.iter()
 				.find(|o| o.id == on)
 				.ok_or_else(|| invalid(format!("no object {on}")))?;
-			let shape = shape_of(on).filter(|_| line.class == "line");
+			let shape = shape_of(on).filter(|_| Takes::Path.fits(&line.class));
 			let (t, q) = shape
 				.and_then(|s| s.project(at))
-				.ok_or_else(|| invalid("points can be put on lines only"))?;
-			let ctor = format!(
-				"<{p}:pton_l><{p}:t>{t}</{p}:t><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
-				<{p}:sg>0</{p}:sg></{p}:pton_l>",
-				t = n(t)
-			);
+				.ok_or_else(|| invalid("points can be put on lines, segments, rays, vectors and circles only"))?;
+			let ctor = point_on_xml(&p, &line.class, t);
 			append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &[on], &ctor, q))
+		}
+		GeometryEdit::AddTangent { on, at } => {
+			let at = finite(at).ok_or_else(|| invalid("a tangent needs a finite position"))?;
+			let (t, q) = shape_of(on)
+				.filter(|_| page.objects.iter().any(|o| o.id == on && o.class == "circle"))
+				.and_then(|s| s.project(at))
+				.ok_or_else(|| invalid("a tangent needs a circle"))?;
+			let mut body = point_xml(&p, next, &[on], &point_on_xml(&p, "circle", t), q);
+			body += &format!(
+				"<{p}:line><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:tgline_p></{p}:tgline_p><{p}:smrt>1</{p}:smrt>\
+				<{p}:sm1>\u{2212}3</{p}:sm1><{p}:sm2>3</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:acst>1</{p}:acst>\
+				<{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales><{p}:lbl></{p}:lbl>\
+				<{p}:stat>0</{p}:stat>{t}</{p}:line>",
+				id = next + 1,
+				t = tail(&p),
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::AddPolygon(corners) => {
+			if corners.len() == 3 {
+				return apply(
+					root,
+					path,
+					ns,
+					GeometryEdit::Add {
+						kind: Construct::Triangle,
+						parents: corners,
+					},
+				);
+			}
+			let points = corners.iter().all(|&c| {
+				page.objects.iter().any(|o| o.id == c && o.class == "point")
+					&& matches!(shape_of(c), Some(Shape::Point(_)))
+			});
+			let distinct = corners.iter().enumerate().all(|(i, c)| !corners[..i].contains(c));
+			if corners.len() < 3 || !points || !distinct {
+				return Err(invalid("a polygon needs three or more points"));
+			}
+			let body = format!(
+				"<{p}:polygon><{p}:id>{next}</{p}:id>{par}<{p}:pol_pts></{p}:pol_pts><{p}:alco>{LINE_COLOUR}</{p}:alco>\
+				<{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst><{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth>\
+				<{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:polygon>",
+				par = par_xml(&p, &corners),
+				t = tail(&p),
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::AddIntersection { a, b } => {
+			let class = |id: u32| page.objects.iter().find(|o| o.id == id).map(|o| o.class.as_str());
+			// TI names the straight object first.
+			let (l, c) = if class(a) == Some("circle") { (b, a) } else { (a, b) };
+			let crossings = (Takes::Straight.fits(class(l).unwrap_or_default()) && class(c) == Some("circle"))
+				.then(|| shape_of(l).zip(shape_of(c)))
+				.flatten()
+				.map(|(l, c)| nspire_geo::intersect(&l, &c))
+				.filter(|x| x.len() == 2)
+				.ok_or_else(|| invalid("Intersection Point(s) needs a line that crosses a circle"))?;
+			let mut body = format!(
+				"<{p}:sequence><{p}:id>{next}</{p}:id>{par}<{p}:pts_lc></{p}:pts_lc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>\
+				{t}</{p}:sequence>",
+				par = par_xml(&p, &[l, c]),
+				t = tail(&p),
+			);
+			for (i, q) in crossings.into_iter().enumerate() {
+				let ctor = format!("<{p}:obj_seq><{p}:i>{i}</{p}:i></{p}:obj_seq>");
+				body += &point_xml(&p, next + 1 + i as u32, &[next], &ctor, q);
+			}
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::Transform {
+			kind,
+			of,
+			by,
+			value,
+			at,
+		} => {
+			let class = |id: u32| page.objects.iter().find(|o| o.id == id).map(|o| o.class.as_str());
+			let fits = class(of).is_some_and(|c| Takes::Image.fits(c))
+				&& class(by).is_some_and(|c| kind.by().fits(c))
+				&& of != by
+				&& value.is_some() == kind.valued();
+			let fig_id = |id: u32| ti.iter().position(|&t| t == id);
+			let mut fig = fig;
+			let shape = fig_id(of)
+				.zip(fig_id(by))
+				.filter(|_| fits)
+				.and_then(|(o, b)| {
+					fig.add(Def::Image {
+						of: o,
+						by: kind.map(b, value.unwrap_or(0.0)),
+					})
+					.ok()
+				})
+				.and_then(|i| fig.shapes()[i].clone())
+				.ok_or_else(|| invalid(format!("{} cannot be applied to these objects", kind.title())))?;
+			let mut body = String::new();
+			let mut id = next;
+			let mut parents = vec![of];
+			if let Some(v) = value {
+				let at = finite(at).ok_or_else(|| invalid("a value needs a finite place"))?;
+				let typed = n(v);
+				body += &format!(
+					"<{p}:number><{p}:id>{id}</{p}:id><{p}:num_><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
+					<{p}:sg>0</{p}:sg></{p}:num_><{p}:num>{typed}</{p}:num><{p}:cpr>1</{p}:cpr><{p}:anst>0</{p}:anst>\
+					<{p}:apre>9</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol><{p}:tge>{typed}</{p}:tge>\
+					<{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
+					<{p}:text><{p}:id>{text}</{p}:id><{p}:par>{id} </{p}:par><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
+					<{p}:t>0</{p}:t></{p}:text_><{p}:chrs>1 1 1 0 0 1 {typed}\n</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
+					<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon>\
+					<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
+					<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
+					text = id + 1,
+					// TI puts the typed value half a unit above where it was typed.
+					x = n(at.x),
+					y = n(at.y + 0.5),
+					w = n(text_width(&typed)),
+					h = n(LINE_H),
+					tl = tail(&p),
+				);
+				parents.push(id);
+				id += 2;
+			}
+			parents.push(by);
+			let ctor = format!("<{p}:{c}></{p}:{c}>", c = kind.ctor());
+			let par = par_xml(&p, &parents);
+			let t = tail(&p);
+			// Segment and circle images carry their ends or centre as points of their own (`stat` 64).
+			let part = |k: u32, ctor: String, q: Pt| {
+				point_xml(&p, id + 1 + k, &[id], &ctor, q)
+					.replace(&format!("<{p}:stat>0</{p}:stat>"), &format!("<{p}:stat>64</{p}:stat>"))
+			};
+			match shape {
+				Shape::Point(q) => body += &point_xml(&p, id, &parents, &ctor, q),
+				Shape::Segment(a, b) => {
+					body += &format!(
+						"<{p}:segment><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:smrt>0</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1>\
+						<{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst>\
+						<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>\
+						{t}</{p}:segment>"
+					);
+					for (k, q) in [(0, a), (1, b)] {
+						body += &part(k, format!("<{p}:vx_subl><{p}:i>{k}</{p}:i></{p}:vx_subl>"), q);
+					}
+				}
+				Shape::Circle { centre, .. } => {
+					body += &format!(
+						"<{p}:circle><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco>\
+						<{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:aces>0</{p}:aces><{p}:lbl></{p}:lbl>\
+						<{p}:stat>0</{p}:stat>{t}</{p}:circle>"
+					);
+					body += &part(0, format!("<{p}:center_c></{p}:center_c>"), centre);
+				}
+				_ => return Err(invalid(format!("{} cannot be applied to this object", kind.title()))),
+			}
+			append(objs_mut(w, ns)?, ns, &body)?;
+			// A named point's image takes its name and a prime, as TI writes it: `A '`.
+			match page
+				.objects
+				.iter()
+				.find(|o| o.id == of && o.class == "point")
+				.and_then(|o| o.name.clone())
+			{
+				Some(name) => apply(
+					root,
+					path,
+					ns,
+					GeometryEdit::Rename {
+						id,
+						name: format!("{name} '"),
+					},
+				),
+				None => Ok(()),
+			}
+		}
+		GeometryEdit::AddRectangle { a, b, at } => {
+			let corner = |id: u32| match shape_of(id) {
+				Some(Shape::Point(q)) if page.objects.iter().any(|o| o.id == id && o.class == "point") => Some(q),
+				_ => None,
+			};
+			let (pa, pb) = corner(a)
+				.zip(corner(b))
+				.filter(|_| a != b)
+				.ok_or_else(|| invalid("a rectangle needs two points"))?;
+			let at = finite(at).ok_or_else(|| invalid("a rectangle needs a finite corner"))?;
+			let u = (pb - pa)
+				.unit()
+				.ok_or_else(|| invalid("a rectangle needs two points apart"))?
+				.perp();
+			let d = (at - pa).dot(u);
+			if d.abs() <= 1e-9 {
+				return Err(invalid("a rectangle needs a height"));
+			}
+			let h = u * d;
+			let mut body = format!(
+				"<{p}:polygon><{p}:id>{next}</{p}:id>{par}<{p}:rect_pp><{p}:d>{d}</{p}:d><{p}:ux>{ux}</{p}:ux><{p}:uy>{uy}</{p}:uy>\
+				</{p}:rect_pp><{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
+				<{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>\
+				{t}</{p}:polygon>",
+				par = par_xml(&p, &[a, b]),
+				d = n(d),
+				ux = n(u.x),
+				uy = n(u.y),
+				t = tail(&p),
+			);
+			// Corners 2 and 3 are points of their own (`stat` 64: made by the rectangle).
+			for (k, q) in [(2u32, pb + h), (3, pa + h)] {
+				let ctor = format!("<{p}:vx_pol><{p}:i>{k}</{p}:i></{p}:vx_pol>");
+				body += &point_xml(&p, next + k - 1, &[next], &ctor, q)
+					.replace(&format!("<{p}:stat>0</{p}:stat>"), &format!("<{p}:stat>64</{p}:stat>"));
+			}
+			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::AddCircle { centre, radius } => {
 			if !page.objects.iter().any(|o| o.id == centre && o.class == "point") {
@@ -795,8 +1232,11 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:aces>0</{p}:aces>"
 				),
+				"circle_arc" => format!(
+					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
+				),
 				// TI keeps a constructed line's extent itself (smrt 1).
-				"line" => straight(1),
+				"line" | "ray" => straight(1),
 				_ => straight(0),
 			};
 			let body = format!(
@@ -1009,13 +1449,28 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 		{
 			set_text(e, ns, "x", &n(q.x));
 			set_text(e, ns, "y", &n(q.y));
-			if let (Some(i), "pton_l") = (index.get(&o.id), o.constructor.as_str())
+			if let (Some(i), ctor @ ("pton_l" | "pton_c")) = (index.get(&o.id), o.constructor.as_str())
 				&& let Some(Def::PointOn { t, .. }) = fig.get(*i)
-				&& let Some((k, _)) = ns.find(e, "pton_l")
+				&& let Some((k, _)) = ns.find(e, ctor)
 				&& let Some(c) = e.children[k].as_element_mut()
 			{
-				set_text(c, ns, "t", &n(*t));
+				// TI keeps a circle's angle between 0 and 2π.
+				let t = if ctor == "pton_c" {
+					t.rem_euclid(std::f64::consts::TAU)
+				} else {
+					*t
+				};
+				set_text(c, ns, "t", &n(t));
 			}
+		} else if o.constructor == "rect_pp"
+			&& let Some(Some(Shape::Polygon(v))) = index.get(&o.id).map(|&i| &shapes[i])
+			&& let Some(u) = v.get(1).zip(v.first()).and_then(|(b, a)| (*b - *a).unit())
+			&& let Some((k, _)) = ns.find(e, "rect_pp")
+			&& let Some(c) = e.children[k].as_element_mut()
+		{
+			// TI keeps the height's direction: the first side turned +90°.
+			set_text(c, ns, "ux", &n(u.perp().x));
+			set_text(c, ns, "uy", &n(u.perp().y));
 		} else if o.class == "label"
 			&& o.constructor == "lbl_p"
 			&& let Some(q) = o.parents.first().and_then(|p| at.get(p))

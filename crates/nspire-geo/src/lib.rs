@@ -117,6 +117,134 @@ pub enum Def {
 	Midpoint(Id),
 	/// The mark of the angle at the second point: [`angle_mark`].
 	AngleMark(Id, Id, Id),
+	/// A circle by its centre and a segment's length (TI's Compass).
+	CircleSeg {
+		/// Centre point.
+		centre: Id,
+		/// The segment whose length is the radius.
+		segment: Id,
+	},
+	/// A rectangle on the side from `a` to `b`, `height` away along that side turned +90° (TI's Rectangle).
+	RectSide {
+		/// First corner.
+		a: Id,
+		/// Second corner.
+		b: Id,
+		/// Signed height, page units.
+		height: f64,
+	},
+	/// Corner `index` of a polygon, counted from 0; end 0 or 1 of a segment; the centre (0) of a circle.
+	Vertex {
+		/// The polygon, triangle, rectangle, segment or circle.
+		of: Id,
+		/// Which corner.
+		index: usize,
+	},
+	/// The image of an object under a transformation (TI's Transformation menu).
+	Image {
+		/// The object: a point, a straight object, a circle, an arc or a polygon.
+		of: Id,
+		/// The transformation.
+		by: Map,
+	},
+}
+
+/// A transformation of the plane, by the objects that define it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Map {
+	/// A half-turn about a point (Symmetry).
+	HalfTurn(Id),
+	/// A mirror in a line, segment, ray or vector (Reflection).
+	Mirror(Id),
+	/// A shift by a vector (Translation).
+	Shift(Id),
+	/// A turn about a point, in degrees counter-clockwise (Rotation).
+	Turn {
+		/// Centre point.
+		centre: Id,
+		/// The angle.
+		degrees: f64,
+	},
+	/// A scale about a point (Dilation).
+	Scale {
+		/// Centre point.
+		centre: Id,
+		/// The factor, not 0.
+		factor: f64,
+	},
+}
+
+/// An affine map `p ↦ m·p + t`.
+struct Affine {
+	m: [f64; 4],
+	t: Pt,
+}
+
+impl Affine {
+	fn of(by: &Map, s: &[Option<Shape>]) -> Option<Affine> {
+		let p = |id| point(s, id);
+		let about = |c: Pt, m: [f64; 4]| Affine {
+			m,
+			t: c - Pt::new(m[0] * c.x + m[1] * c.y, m[2] * c.x + m[3] * c.y),
+		};
+		Some(match *by {
+			Map::HalfTurn(c) => about(p(c)?, [-1.0, 0.0, 0.0, -1.0]),
+			Map::Mirror(l) => {
+				let (a, b, ..) = s.get(l)?.as_ref()?.linear()?;
+				let u = (b - a).unit()?;
+				let (xx, xy, yy) = (u.x * u.x, u.x * u.y, u.y * u.y);
+				about(a, [2.0 * xx - 1.0, 2.0 * xy, 2.0 * xy, 2.0 * yy - 1.0])
+			}
+			Map::Shift(v) => match s.get(v)?.as_ref()? {
+				Shape::Vector(a, b) => Affine {
+					m: [1.0, 0.0, 0.0, 1.0],
+					t: *b - *a,
+				},
+				_ => return None,
+			},
+			Map::Turn { centre, degrees } => {
+				let (sin, cos) = degrees.to_radians().sin_cos();
+				about(p(centre)?, [cos, -sin, sin, cos])
+			}
+			Map::Scale { centre, factor } => about(p(centre)?, [factor, 0.0, 0.0, factor]),
+		})
+	}
+
+	fn apply(&self, q: Pt) -> Pt {
+		Pt::new(self.m[0] * q.x + self.m[1] * q.y, self.m[2] * q.x + self.m[3] * q.y) + self.t
+	}
+
+	/// The image of a shape: a circle's radius scales, a mirror turns an arc the other way.
+	fn shape(&self, shape: &Shape) -> Option<Shape> {
+		let f = |q: &Pt| self.apply(*q);
+		let det = self.m[0] * self.m[3] - self.m[1] * self.m[2];
+		Some(match shape {
+			Shape::Point(q) => Shape::Point(f(q)),
+			Shape::Line(a, b) => Shape::Line(f(a), f(b)),
+			Shape::Ray(a, b) => Shape::Ray(f(a), f(b)),
+			Shape::Segment(a, b) => Shape::Segment(f(a), f(b)),
+			Shape::Vector(a, b) => Shape::Vector(f(a), f(b)),
+			Shape::Polygon(v) => Shape::Polygon(v.iter().map(f).collect()),
+			Shape::Circle { centre, radius } => Shape::Circle {
+				centre: f(centre),
+				radius: radius * det.abs().sqrt(),
+			},
+			Shape::Arc {
+				centre,
+				radius,
+				start,
+				sweep,
+			} => {
+				let c = f(centre);
+				Shape::Arc {
+					centre: c,
+					radius: radius * det.abs().sqrt(),
+					start: (f(&(*centre + Pt::new(start.cos(), start.sin()) * *radius)) - c).angle(),
+					sweep: sweep * det.signum(),
+				}
+			}
+		})
+	}
 }
 
 /// What a definition needs of a parent.
@@ -157,6 +285,17 @@ impl Def {
 			Def::PerpBisector(s) | Def::Midpoint(s) => vec![(*s, Seg)],
 			Def::Polygon(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::RegularPolygon { centre, vertex, .. } => vec![(*centre, P), (*vertex, P)],
+			Def::CircleSeg { centre, segment } => vec![(*centre, P), (*segment, Seg)],
+			Def::RectSide { a, b, .. } => vec![(*a, P), (*b, P)],
+			Def::Vertex { of, .. } => vec![(*of, Any)],
+			Def::Image { of, by } => {
+				let mut v = vec![(*of, Any)];
+				v.push(match *by {
+					Map::HalfTurn(c) | Map::Turn { centre: c, .. } | Map::Scale { centre: c, .. } => (c, P),
+					Map::Mirror(l) | Map::Shift(l) => (l, Straight),
+				});
+				v
+			}
 		}
 	}
 
@@ -164,7 +303,7 @@ impl Def {
 	pub fn is_point(&self) -> bool {
 		matches!(
 			self,
-			Def::Point(_) | Def::PointOn { .. } | Def::Intersection { .. } | Def::Midpoint(_)
+			Def::Point(_) | Def::PointOn { .. } | Def::Intersection { .. } | Def::Midpoint(_) | Def::Vertex { .. }
 		)
 	}
 
@@ -186,7 +325,10 @@ impl Def {
 	}
 
 	fn is_round(&self) -> bool {
-		matches!(self, Def::Circle { .. } | Def::CircleRadius { .. } | Def::Arc(..))
+		matches!(
+			self,
+			Def::Circle { .. } | Def::CircleRadius { .. } | Def::CircleSeg { .. } | Def::Arc(..)
+		)
 	}
 }
 
@@ -217,6 +359,8 @@ impl std::error::Error for Error {}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Figure {
 	objects: Vec<Option<Def>>,
+	/// For each object, the one whose kind it has: itself, or for an image what it is an image of.
+	base: Vec<Id>,
 }
 
 impl Figure {
@@ -225,10 +369,16 @@ impl Figure {
 		Figure::default()
 	}
 
+	/// What an object is: an image is what its object is.
+	fn kind(&self, id: Id) -> Option<&Def> {
+		self.get(id)?;
+		self.get(*self.base.get(id)?)
+	}
+
 	/// Adds an object built on earlier ones; returns its id.
 	pub fn add(&mut self, def: Def) -> Result<Id, Error> {
 		for (id, need) in def.needs() {
-			let parent = self.get(id).ok_or(Error::NoObject(id))?;
+			let parent = self.kind(id).ok_or(Error::NoObject(id))?;
 			let fits = match need {
 				Need::Point => parent.is_point(),
 				Need::Round => parent.is_round(),
@@ -241,18 +391,23 @@ impl Figure {
 			}
 		}
 		let parents = def.parents();
+		// Linear: a foreign polygon can have many corners.
 		let distinct = |n: usize| {
-			parents
-				.iter()
-				.take(n)
-				.enumerate()
-				.all(|(i, p)| !parents[..i].contains(p))
+			let mut seen = std::collections::HashSet::new();
+			parents.iter().take(n).all(|p| seen.insert(*p))
 		};
 		let ok = match &def {
 			Def::Polygon(v) => v.len() >= 3 && distinct(v.len()),
 			Def::RegularPolygon { sides, .. } => *sides >= 3 && distinct(2),
 			Def::Intersection { a, b, .. } => a != b,
 			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
+			Def::RectSide { height, .. } => height.is_finite() && height.abs() > EPS && distinct(2),
+			Def::CircleSeg { .. } | Def::Vertex { .. } => true,
+			Def::Image { by, .. } => match by {
+				Map::Turn { degrees, .. } => degrees.is_finite(),
+				Map::Scale { factor, .. } => factor.is_finite() && *factor != 0.0,
+				_ => true,
+			},
 			Def::PointOn { .. }
 			| Def::Tangent { .. }
 			| Def::CircleRadius { .. }
@@ -266,6 +421,10 @@ impl Figure {
 		if !ok {
 			return Err(Error::Degenerate);
 		}
+		self.base.push(match &def {
+			Def::Image { of, .. } => self.base[*of],
+			_ => self.objects.len(),
+		});
 		self.objects.push(Some(def));
 		Ok(self.objects.len() - 1)
 	}
@@ -432,11 +591,35 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			let h = n * (p(*c)? - a).dot(n);
 			Shape::Polygon(vec![a, b, b + h, a + h])
 		}
+		Def::RectSide { a, b, height } => {
+			let (a, b) = two(*a, *b)?;
+			let h = (b - a).unit()?.perp() * *height;
+			Shape::Polygon(vec![a, b, b + h, a + h])
+		}
+		Def::CircleSeg { centre, segment } => match s.get(*segment)?.as_ref()? {
+			Shape::Segment(a, b) if a.dist(*b) > EPS => Shape::Circle {
+				centre: p(*centre)?,
+				radius: a.dist(*b),
+			},
+			_ => return None,
+		},
+		Def::Vertex { of, index } => Shape::Point(match (s.get(*of)?.as_ref()?, index) {
+			(Shape::Polygon(v), _) => *v.get(*index)?,
+			(Shape::Segment(a, _), 0) | (Shape::Circle { centre: a, .. }, 0) => *a,
+			(Shape::Segment(_, b), 1) => *b,
+			_ => return None,
+		}),
+		Def::Image { of, by } => Affine::of(by, s)?.shape(s.get(*of)?.as_ref()?)?,
 		Def::Polygon(v) => Shape::Polygon(v.iter().map(|&i| p(i)).collect::<Option<_>>()?),
 		Def::RegularPolygon { centre, vertex, sides } => {
 			let (c, v) = two(*centre, *vertex)?;
 			let n = (*sides).max(3);
-			Shape::Polygon((0..n).map(|k| v.rotate(c, TAU * f64::from(k) / f64::from(n))).collect())
+			// Clockwise from the given corner, as TI numbers a regular polygon's corners.
+			Shape::Polygon(
+				(0..n)
+					.map(|k| v.rotate(c, -TAU * f64::from(k) / f64::from(n)))
+					.collect(),
+			)
 		}
 		Def::Perpendicular { to, through } | Def::Parallel { to, through } => {
 			let (a, b, ..) = s.get(*to)?.as_ref()?.linear()?;

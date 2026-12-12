@@ -3,8 +3,11 @@
 //! points it rests on); the Point, Segment, Line, Ray, Vector, Circle and Triangle tools build objects with clicks
 //! as TI's do, taking a point under the pointer or making a new one. The Circle tool takes a centre, then a click
 //! for the radius. The Construction tools take a line or segment and points: Perpendicular, Parallel,
-//! Perpendicular Bisector, Angle Bisector and Midpoint. A name typed right after a point is placed labels it. Every
-//! finished action is one undo step in the document.
+//! Perpendicular Bisector, Angle Bisector, Midpoint and Compass. Point On, Tangent, Rectangle and the Measurement
+//! tools end on a click that places the point, the third corner or the result; Polygon ends on its first corner.
+//! The Transformation tools take the object and a centre, line or vector; Rotation and Dilation then take a typed
+//! value. A name typed right after a point is placed labels it. Every finished action is one undo step in the
+//! document.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -12,7 +15,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure, Takes};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure, Takes, Transform};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Figure, Id, Pt, Shape};
 
@@ -63,6 +66,30 @@ pub enum Tool {
 	Slope,
 	/// Measurement ▸ Angle.
 	Angle,
+	/// Points & Lines ▸ Point On: the object, then the place.
+	PointOn,
+	/// Points & Lines ▸ Tangent: the circle, then the place.
+	Tangent,
+	/// Points & Lines ▸ Circle arc: three points.
+	Arc,
+	/// Shapes ▸ Rectangle: two corners, then the third corner's level.
+	Rectangle,
+	/// Construction ▸ Compass: the segment, then the centre.
+	Compass,
+	/// Points & Lines ▸ Intersection Point(s): a line, segment or ray and a circle.
+	Intersection,
+	/// Shapes ▸ Polygon: corners until the first is clicked again.
+	Polygon,
+	/// Transformation ▸ Symmetry: the object, then the centre.
+	Symmetry,
+	/// Transformation ▸ Reflection: the line, then the object.
+	Reflection,
+	/// Transformation ▸ Translation: the object, then the vector.
+	Translation,
+	/// Transformation ▸ Rotation: the object, the centre, then the angle typed.
+	Rotation,
+	/// Transformation ▸ Dilation: the object, the centre, then the factor typed.
+	Dilation,
 }
 
 impl Tool {
@@ -77,6 +104,8 @@ impl Tool {
 			Tool::PerpBisector => Construct::PerpBisector,
 			Tool::AngleBisector => Construct::AngleBisector,
 			Tool::Midpoint => Construct::Midpoint,
+			Tool::Arc => Construct::Arc,
+			Tool::Compass => Construct::Compass,
 			_ => return None,
 		})
 	}
@@ -92,12 +121,38 @@ impl Tool {
 		})
 	}
 
+	/// The transformation it makes an image with.
+	fn transform(self) -> Option<Transform> {
+		Some(match self {
+			Tool::Symmetry => Transform::Symmetry,
+			Tool::Reflection => Transform::Reflection,
+			Tool::Translation => Transform::Translation,
+			Tool::Rotation => Transform::Rotation,
+			Tool::Dilation => Transform::Dilation,
+			_ => return None,
+		})
+	}
+
 	/// What a building or measuring tool takes, click by click.
 	fn takes(self) -> &'static [Takes] {
-		self.build()
-			.map(Construct::takes)
-			.or_else(|| self.measure().map(Measure::takes))
-			.unwrap_or_default()
+		match self {
+			Tool::Symmetry | Tool::Rotation | Tool::Dilation => &[Takes::Image, Takes::Point],
+			// TI's hint: the line of reflection, then the object.
+			Tool::Reflection => &[Takes::Straight, Takes::Image],
+			Tool::Translation => &[Takes::Image, Takes::Vector],
+			Tool::PointOn => &[Takes::Path],
+			Tool::Intersection => &[Takes::Path, Takes::Path],
+			Tool::Polygon => &[Takes::Point],
+			Tool::Tangent => &[Takes::Circle],
+			Tool::Rectangle => &[Takes::Point, Takes::Point],
+			// TI's Compass takes the radius first; its object lists the centre first.
+			Tool::Compass => &[Takes::Segment, Takes::Point],
+			_ => self
+				.build()
+				.map(Construct::takes)
+				.or_else(|| self.measure().map(Measure::takes))
+				.unwrap_or_default(),
+		}
 	}
 }
 
@@ -140,6 +195,8 @@ pub struct Inner {
 	drag: RefCell<Option<Drag>>,
 	/// The point placed last, which a typed name labels.
 	placed: Cell<Option<u32>>,
+	/// Rotation's angle or Dilation's factor being typed, and where.
+	typing: RefCell<Option<(Pt, String)>>,
 	/// A name being typed for a point.
 	naming: RefCell<Option<(u32, String)>>,
 	labels: RefCell<Vec<gtk::Label>>,
@@ -221,6 +278,7 @@ impl GeometryView {
 			pointer: Cell::new(None),
 			drag: RefCell::new(None),
 			placed: Cell::new(None),
+			typing: RefCell::new(None),
 			naming: RefCell::new(None),
 			labels: RefCell::new(Vec::new()),
 		}));
@@ -328,7 +386,10 @@ impl GeometryView {
 						let _ = cr.fill();
 					}
 					Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
+						// TI draws a tangent 3 units each side of its point, with arrows at both ends.
+						let tangent = o.constructor == "tgline_p";
 						let (lo, hi): (f64, f64) = match s {
+							Shape::Line(..) if tangent => (-3.0 / a.dist(*b).max(1e-9), 3.0 / a.dist(*b).max(1e-9)),
 							Shape::Line(..) => (-1e4, 1e4),
 							Shape::Ray(..) => (0.0, 1e4),
 							_ => (0.0, 1.0),
@@ -340,14 +401,20 @@ impl GeometryView {
 						cr.move_to(x0, y0);
 						cr.line_to(x1, y1);
 						let _ = cr.stroke();
-						if matches!(s, Shape::Vector(..)) {
-							let ang = (y1 - y0).atan2(x1 - x0);
+						let arrow = |x: f64, y: f64, ang: f64| {
 							let len = 6.0 * hh;
-							cr.move_to(x1, y1);
-							cr.line_to(x1 - len * (ang - 0.4).cos(), y1 - len * (ang - 0.4).sin());
-							cr.line_to(x1 - len * (ang + 0.4).cos(), y1 - len * (ang + 0.4).sin());
+							cr.move_to(x, y);
+							cr.line_to(x - len * (ang - 0.4).cos(), y - len * (ang - 0.4).sin());
+							cr.line_to(x - len * (ang + 0.4).cos(), y - len * (ang + 0.4).sin());
 							cr.close_path();
 							let _ = cr.fill();
+						};
+						let ang = (y1 - y0).atan2(x1 - x0);
+						if matches!(s, Shape::Vector(..)) || tangent {
+							arrow(x1, y1, ang);
+						}
+						if tangent {
+							arrow(x0, y0, ang + std::f64::consts::PI);
 						}
 					}
 					Shape::Circle { centre, radius } => {
@@ -446,6 +513,9 @@ impl GeometryView {
 			&& let Some(p) = point_at(*id)
 		{
 			put(text, p, true);
+		}
+		if let Some((at, text)) = self.typing.borrow().as_ref() {
+			put(&format!("{text}|"), *at + Pt::new(0.0, 0.5), false);
 		}
 		for o in page
 			.objects
@@ -588,6 +658,14 @@ impl GeometryView {
 			let on = self.hit(x, y, true).filter(|p| *p != from);
 			let c = self.fig_id(from).and_then(|i| self.figure.borrow().shapes()[i].clone());
 			let edit = match (tool, on, c) {
+				(Tool::Line | Tool::Ray, Some(p), _) => Some(GeometryEdit::Add {
+					kind: if tool == Tool::Line {
+						Construct::Line
+					} else {
+						Construct::Ray
+					},
+					parents: vec![from, p],
+				}),
 				(Tool::Circle, Some(p), _) => Some(GeometryEdit::Add {
 					kind: Construct::Circle,
 					parents: vec![from, p],
@@ -614,18 +692,42 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
-		// Length, Area and Slope have their object: this click places the result.
-		let done = self.taken.borrow().len() == tool.takes().len();
-		if let Some(kind) = tool.measure().filter(|m| m.placed() && done) {
-			let of = std::mem::take(&mut *self.taken.borrow_mut());
-			self.apply(
-				kind.title(),
-				GeometryEdit::Measure {
-					kind,
-					of,
-					at: Some([at.x, at.y]),
-				},
-			);
+		// The tool has its objects: this click places Length, Area or Slope's result, Point On's point, the
+		// Tangent's point or the Rectangle's third corner.
+		// Rotation and Dilation wait for their typed value.
+		if self.typing.borrow().is_some() {
+			return;
+		}
+		// A transformation's centre is a point that is there already.
+		if tool.transform().is_some() && tool.takes().get(self.taken.borrow().len()) == Some(&Takes::Point) {
+			if let Some(id) = self.hit(x, y, true) {
+				self.take(id);
+			}
+			self.area.queue_draw();
+			return;
+		}
+		if !matches!(tool, Tool::Polygon) && !tool.takes().is_empty() && self.taken.borrow().len() == tool.takes().len()
+		{
+			let taken = std::mem::take(&mut *self.taken.borrow_mut());
+			let place = [at.x, at.y];
+			let edit = match (tool, taken.as_slice()) {
+				(Tool::PointOn, &[on]) => Some(("Point On", GeometryEdit::AddPointOn { on, at: place })),
+				(Tool::Tangent, &[on]) => Some(("Tangent", GeometryEdit::AddTangent { on, at: place })),
+				(Tool::Rectangle, &[a, b]) => Some(("Rectangle", GeometryEdit::AddRectangle { a, b, at: place })),
+				_ => tool.measure().map(|kind| {
+					(
+						kind.title(),
+						GeometryEdit::Measure {
+							kind,
+							of: taken.clone(),
+							at: Some(place),
+						},
+					)
+				}),
+			};
+			if let Some((title, edit)) = edit {
+				self.apply(title, edit);
+			}
 			self.area.queue_draw();
 			return;
 		}
@@ -672,7 +774,18 @@ impl GeometryView {
 	fn take(&self, id: u32) {
 		let tool = self.tool.get();
 		let mut taken = self.taken.borrow_mut();
+		// Polygon: the first corner again closes it.
+		if tool == Tool::Polygon && taken.len() >= 3 && taken.first() == Some(&id) {
+			let corners = std::mem::take(&mut *taken);
+			drop(taken);
+			self.apply("Polygon", GeometryEdit::AddPolygon(corners));
+			return;
+		}
 		if tool.takes().is_empty() || taken.contains(&id) {
+			return;
+		}
+		if tool == Tool::Polygon {
+			taken.push(id);
 			return;
 		}
 		taken.push(id);
@@ -680,9 +793,44 @@ impl GeometryView {
 			return;
 		}
 		if let Some(kind) = tool.build() {
-			let parents = std::mem::take(&mut *taken);
+			let mut parents = std::mem::take(&mut *taken);
 			drop(taken);
+			if kind == Construct::Compass {
+				parents.reverse();
+			}
 			self.apply(kind.title(), GeometryEdit::Add { kind, parents });
+		} else if let (Some(kind), &[first, second]) = (tool.transform(), taken.as_slice()) {
+			// Two points: TI takes the first as the centre. Reflection takes the line first.
+			let point = |id: u32| self.class(id).as_deref() == Some("point");
+			let (of, by) = if kind == Transform::Reflection || (point(first) && point(second)) {
+				(second, first)
+			} else {
+				(first, second)
+			};
+			if kind.valued() {
+				// The value is typed where the second click was.
+				let at = self.point_at(second).unwrap_or_default();
+				*self.typing.borrow_mut() = Some((at, String::new()));
+				drop(taken);
+				self.place_marks();
+				return;
+			}
+			taken.clear();
+			drop(taken);
+			self.apply(
+				kind.title(),
+				GeometryEdit::Transform {
+					kind,
+					of,
+					by,
+					value: None,
+					at: [0.0, 0.0],
+				},
+			);
+		} else if let (Tool::Intersection, &[a, b]) = (tool, taken.as_slice()) {
+			taken.clear();
+			drop(taken);
+			self.apply("Intersection Point(s)", GeometryEdit::AddIntersection { a, b });
 		} else if let Some(kind) = tool.measure().filter(|m| !m.placed()) {
 			let of = std::mem::take(&mut *taken);
 			drop(taken);
@@ -801,6 +949,10 @@ impl GeometryView {
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		let plain = !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+		if self.typing.borrow().is_some() {
+			self.type_value(key);
+			return glib::Propagation::Stop;
+		}
 		if let (Some(id), Some(c), true) = (self.placed.get(), key.to_unicode(), plain)
 			&& (c.is_alphanumeric() || c == '\'')
 		{
@@ -835,6 +987,72 @@ impl GeometryView {
 		glib::Propagation::Stop
 	}
 
+	/// A key while Rotation's angle or Dilation's factor is typed: Return makes the image, Escape lets it go.
+	fn type_value(&self, key: gdk::Key) {
+		let done = {
+			let mut typing = self.typing.borrow_mut();
+			let Some((_, text)) = typing.as_mut() else { return };
+			match key {
+				gdk::Key::Return | gdk::Key::KP_Enter => typing.take(),
+				gdk::Key::Escape => {
+					*typing = None;
+					self.taken.borrow_mut().clear();
+					None
+				}
+				gdk::Key::BackSpace => {
+					text.pop();
+					None
+				}
+				_ => {
+					if let Some(c) = key
+						.to_unicode()
+						.filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-'))
+					{
+						text.push(c);
+					}
+					None
+				}
+			}
+		};
+		if let Some((at, text)) = done {
+			let taken = std::mem::take(&mut *self.taken.borrow_mut());
+			let tool = self.tool.get();
+			if let (Some(kind), &[first, second], Ok(value)) = (
+				tool.transform(),
+				taken.as_slice(),
+				text.replace('\u{2212}', "-").parse::<f64>(),
+			) {
+				let point = |id: u32| self.class(id).as_deref() == Some("point");
+				let (of, by) = if point(first) && point(second) {
+					(second, first)
+				} else {
+					(first, second)
+				};
+				self.apply(
+					kind.title(),
+					GeometryEdit::Transform {
+						kind,
+						of,
+						by,
+						value: Some(value),
+						at: [at.x, at.y],
+					},
+				);
+			}
+		}
+		self.place_marks();
+		self.area.queue_draw();
+	}
+
+	/// The position of point `ti` now.
+	fn point_at(&self, ti: u32) -> Option<Pt> {
+		let i = self.fig_id(ti)?;
+		match self.figure.borrow().shapes().get(i)? {
+			Some(Shape::Point(p)) => Some(*p),
+			_ => None,
+		}
+	}
+
 	/// The typed name goes to its point as one step.
 	fn commit_name(&self) {
 		self.placed.set(None);
@@ -849,6 +1067,7 @@ impl GeometryView {
 		self.commit_name();
 		self.tool.set(tool);
 		self.taken.borrow_mut().clear();
+		self.typing.borrow_mut().take();
 		self.area
 			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
 		self.area.grab_focus();
@@ -885,6 +1104,18 @@ impl GeometryView {
 			"area" => Tool::Area,
 			"slope" => Tool::Slope,
 			"angle" => Tool::Angle,
+			"point-on" => Tool::PointOn,
+			"tangent" => Tool::Tangent,
+			"circle-arc" => Tool::Arc,
+			"rectangle" => Tool::Rectangle,
+			"compass" => Tool::Compass,
+			"intersection" => Tool::Intersection,
+			"polygon" => Tool::Polygon,
+			"symmetry" => Tool::Symmetry,
+			"reflection" => Tool::Reflection,
+			"translation" => Tool::Translation,
+			"rotation" => Tool::Rotation,
+			"dilation" => Tool::Dilation,
 			_ => return,
 		};
 		self.set_tool(tool);

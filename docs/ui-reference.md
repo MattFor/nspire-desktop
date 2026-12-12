@@ -2513,9 +2513,17 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move.
 - Point On takes the object, then the place on it: one click makes nothing. Tangent takes a circle, then the
   place: it puts a point on the circle there and a short tangent with arrows.
-- Transformations of a point about a point: TI takes the second click as the object and the first as the
-  centre, against its hint `Symmetry: Click the object, and then the point of symmetry`. Seen for Symmetry,
-  Rotation and Dilation.
+- Intersection Point(s) of a line and a circle makes both crossings at once. Polygon takes corners until the
+  first is clicked again; three corners save as a triangle. Regular Polygon takes the centre and a corner; moving
+  the pointer sets the number of sides (`{8}` shows) and Return ends it.
+- Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the
+  radius (a segment), then the centre. Line and Ray whose second click is on a point go through that point.
+- Transformations: Symmetry, Rotation and Dilation take the object, then the centre; Reflection takes the line,
+  then the object; Translation takes the object, then the vector. Rotation's angle (degrees, counter-clockwise)
+  and Dilation's factor are typed after the clicks and end with Return; the value shows half a unit above the
+  last click. A named point's image is named with a prime: `A '`.
+- With two points TI takes the second click as the object and the first as the centre, against its hint
+  `Symmetry: Click the object, and then the point of symmetry`. A point first and a segment second makes nothing.
 - Saved forms: the module comment of `crates/nspire-doc/src/apps/geometry.rs`.
 
 ### 12.25 Question (student side)

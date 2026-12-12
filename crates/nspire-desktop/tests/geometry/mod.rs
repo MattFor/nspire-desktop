@@ -13,6 +13,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_mouse", editor_geometry_mouse),
 	("editor_geometry_constructions", editor_geometry_constructions),
 	("editor_geometry_measurement", editor_geometry_measurement),
+	("editor_geometry_shapes", editor_geometry_shapes),
+	("editor_geometry_transformations", editor_geometry_transformations),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -232,6 +234,248 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.shot("geometry-measurement-dragged.png")?;
 	keep_sample(&t, "geometry-measurement")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+/// Line to a point, Point On a segment and a circle, Tangent, Circle arc, Rectangle and Compass, clicked as in TI
+/// and saved in TI 6.3's forms; the compass circle follows its segment.
+pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let steps: &[(&str, &[(f64, f64)])] = &[
+		("point", &[(40.0, 50.0), (48.0, 50.0), (44.0, 44.0)]),
+		("line", &[(40.0, 50.0), (48.0, 50.0)]),
+		("segment", &[(40.0, 50.0), (44.0, 44.0)]),
+		// One click on the segment makes nothing: Point On takes the object, then the place.
+		("point-on", &[(42.0, 47.0), (42.5, 47.2)]),
+		("circle", &[(58.0, 52.0), (61.0, 52.0)]),
+		("point-on", &[(61.0, 52.0), (58.0, 55.5)]),
+		("tangent", &[(55.0, 52.0), (58.0, 48.0)]),
+		("circle-arc", &[(36.0, 40.0), (39.0, 42.0), (42.0, 40.0)]),
+		("rectangle", &[(50.0, 42.0), (56.0, 42.0), (56.0, 40.0)]),
+		("compass", &[(43.0, 45.5), (48.0, 50.0)]),
+		("intersection", &[(36.0, 50.0), (61.0, 52.0)]),
+		(
+			"polygon",
+			&[(44.0, 59.0), (50.0, 59.0), (51.0, 56.0), (45.0, 56.5), (44.0, 59.0)],
+		),
+	];
+	for (tool, clicks) in steps {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in *clicks {
+			v.click_page(x, y);
+		}
+	}
+	let g = figure(&t.doc.borrow())?;
+	let built: Vec<&str> = g
+		.objects
+		.iter()
+		.filter(|o| o.id > 21)
+		.map(|o| o.constructor.as_str())
+		.collect();
+	let want = [
+		"point_",
+		"point_",
+		"point_",
+		"line_pp",
+		"seg_pp",
+		"pton_l",
+		"point_",
+		"circle_p",
+		"pton_c",
+		"pton_c",
+		"tgline_p",
+		"point_",
+		"point_",
+		"point_",
+		"carc_ppp",
+		"point_",
+		"point_",
+		"rect_pp",
+		"vx_pol",
+		"vx_pol",
+		"compass_ps",
+		"pts_lc",
+		"obj_seq",
+		"obj_seq",
+		"point_",
+		"point_",
+		"point_",
+		"point_",
+		"pol_pts",
+	];
+	check(built == want, || format!("{built:?}"))?;
+	let at = |ctor: &str, k: usize| {
+		g.objects
+			.iter()
+			.filter(|o| o.constructor == ctor)
+			.nth(k)
+			.and_then(|o| o.at)
+			.map(|[x, y]| ((x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0))
+	};
+	check(at("pton_c", 0) == Some((58.0, 55.0)), || {
+		format!("top {:?}", at("pton_c", 0))
+	})?;
+	check(at("pton_c", 1) == Some((58.0, 49.0)), || {
+		format!("bottom {:?}", at("pton_c", 1))
+	})?;
+	check(
+		at("vx_pol", 0) == Some((56.0, 40.0)) && at("vx_pol", 1) == Some((50.0, 40.0)),
+		|| format!("corners {:?} {:?}", at("vx_pol", 0), at("vx_pol", 1)),
+	)?;
+	let near = |p: Option<(f64, f64)>, x: f64| p.is_some_and(|(a, b)| (a - x).abs() < 2e-3 && (b - 50.0).abs() < 2e-3);
+	let crossings = (at("obj_seq", 0), at("obj_seq", 1));
+	check(
+		near(crossings.0, 58.0 - 5f64.sqrt()) && near(crossings.1, 58.0 + 5f64.sqrt()),
+		|| format!("crossings {crossings:?}"),
+	)?;
+	let tangent_t = g
+		.objects
+		.iter()
+		.filter(|o| o.constructor == "pton_c")
+		.nth(1)
+		.and_then(|o| o.param("t"));
+	check(
+		tangent_t.is_some_and(|t| (t - 1.5 * std::f64::consts::PI).abs() < 1e-9),
+		|| format!("t {tangent_t:?}"),
+	)?;
+	c.h.shot("geometry-shapes.png")?;
+	// C dragged down: segment AC grows and the compass circle with it.
+	w.activate_with("geometry-menu", "pointer");
+	v.drag_page((44.0, 44.0), (44.0, 42.0));
+	let g = figure(&t.doc.borrow())?;
+	let (fig, ti) = g.figure();
+	let compass = g.objects.iter().find(|o| o.constructor == "compass_ps").map(|o| o.id);
+	let radius = compass
+		.and_then(|id| ti.iter().position(|&t| t == id))
+		.and_then(|i| match fig.shapes()[i] {
+			Some(Shape::Circle { radius, .. }) => Some(radius),
+			_ => None,
+		});
+	check(radius.is_some_and(|r| (r - 80f64.sqrt()).abs() < 1e-9), || {
+		format!("radius {radius:?}")
+	})?;
+	c.h.shot("geometry-shapes-dragged.png")?;
+	keep_sample(&t, "geometry-shapes")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+/// Symmetry of a point (two points: the first is the centre), Reflection of a circle in a line, Translation and
+/// Rotation of a segment, Dilation of a point with a typed factor; named images get a prime; images follow a drag.
+pub fn editor_geometry_transformations(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	v.menu("point");
+	for (x, y, name) in [(40.0, 50.0, "A"), (48.0, 50.0, "B"), (44.0, 44.0, "C")] {
+		v.click_page(x, y);
+		focus_main(c)?;
+		c.h.xdotool(&["type", name])?;
+		c.wait(name, || v.mark_texts().iter().any(|m| m == name))?;
+	}
+	let steps: &[(&str, &[(f64, f64)])] = &[
+		("segment", &[(40.0, 50.0), (48.0, 50.0)]),
+		("vector", &[(36.0, 40.0), (36.0, 42.0)]),
+		("circle", &[(56.0, 44.0), (58.0, 44.0)]),
+		("line", &[(40.0, 50.0), (44.0, 44.0)]),
+		("symmetry", &[(44.0, 44.0), (40.0, 50.0)]),
+		("reflection", &[(42.0, 47.0), (58.0, 44.0)]),
+		("translation", &[(44.0, 50.0), (36.0, 41.0)]),
+		("rotation", &[(44.0, 50.0), (44.0, 44.0)]),
+	];
+	for (tool, clicks) in steps {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in *clicks {
+			v.click_page(x, y);
+		}
+	}
+	focus_main(c)?;
+	c.h.xdotool(&["type", "90"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	// The keys reach the page only while the test waits.
+	c.wait("90", || v.mark_texts().iter().any(|m| m == "90"))?;
+	w.activate_with("geometry-menu", "dilation");
+	v.click_page(44.0, 44.0);
+	v.click_page(48.0, 50.0);
+	focus_main(c)?;
+	c.h.xdotool(&["type", "0.5"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("B '", || v.mark_texts().iter().any(|m| m == "B '"))?;
+	let g = figure(&t.doc.borrow())?;
+	let built: Vec<&str> = g
+		.objects
+		.iter()
+		.filter(|o| o.id > 21 && o.constructor != "lbl_p")
+		.map(|o| o.constructor.as_str())
+		.collect();
+	let want = [
+		"point_",
+		"point_",
+		"point_",
+		"seg_pp",
+		"point_",
+		"point_",
+		"vector_pp",
+		"point_",
+		"circle_p",
+		"line_pp",
+		"symm_po",
+		"refl_lo",
+		"center_c",
+		"transl_vo",
+		"vx_subl",
+		"vx_subl",
+		"num_",
+		"text_",
+		"rot_ao",
+		"vx_subl",
+		"vx_subl",
+		"num_",
+		"text_",
+		"rot_pno",
+	];
+	check(built == want, || format!("{built:?}"))?;
+	check(point(&g, "A '") == Some([48.0, 38.0]), || {
+		format!("A' {:?}", point(&g, "A '"))
+	})?;
+	check(point(&g, "B '") == Some([46.0, 47.0]), || {
+		format!("B' {:?}", point(&g, "B '"))
+	})?;
+	let shown = v.mark_texts();
+	check(
+		["A '", "90", "0.5"].iter().all(|m| shown.iter().any(|s| s == m)),
+		|| format!("{shown:?}"),
+	)?;
+	c.h.shot("geometry-transformations.png")?;
+	// C dragged: the images about it follow.
+	w.activate_with("geometry-menu", "pointer");
+	v.drag_page((44.0, 44.0), (44.0, 42.0));
+	let g = figure(&t.doc.borrow())?;
+	check(
+		point(&g, "A '") == Some([48.0, 34.0]) && point(&g, "B '") == Some([46.0, 46.0]),
+		|| format!("{:?} {:?}", point(&g, "A '"), point(&g, "B '")),
+	)?;
+	c.h.shot("geometry-transformations-dragged.png")?;
+	keep_sample(&t, "geometry-transformations")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
