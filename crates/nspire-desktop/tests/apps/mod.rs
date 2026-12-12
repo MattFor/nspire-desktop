@@ -643,5 +643,34 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 	drop((t, root));
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
-	c.wait("host stopped", || lua_hosts() == before)
+	c.wait("host stopped", || lua_hosts() == before)?;
+
+	// A timer handler that never returns: the first overrun stops the script for good, so the window does not
+	// stall again on every tick.
+	let path = c.docs.join("zzlualoop.tns");
+	let source = "timer.start(0.01)\nfunction on.timer() while true do end end\n";
+	let bytes = Document::new(NewApp::Lua { source: source.into() })
+		.save()
+		.map_err(|e| e.to_string())?;
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("Lua document", || w.document_titles().len() == open + 1)?;
+	let root = tab(c)?.window().ok_or("no window")?.win.clone();
+	c.wait("overrun on TI's error page", || {
+		super::common::texts(root.upcast_ref())
+			.iter()
+			.any(|s| s.ends_with("the script ran too long"))
+	})?;
+	c.wait("host stopped by the overrun", || lua_hosts() == before)?;
+	// Five quick turns of the main loop: no tick blocks it any more.
+	let t0 = std::time::Instant::now();
+	for _ in 0..5 {
+		c.wait("a turn", || true)?;
+	}
+	check(t0.elapsed() < std::time::Duration::from_millis(500), || {
+		format!("{:?}", t0.elapsed())
+	})?;
+	drop(root);
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
 }

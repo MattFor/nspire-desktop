@@ -15,6 +15,10 @@ use crate::protocol::{self, DrawOp};
 pub const MEMORY: usize = 64 << 20;
 /// Drawing calls in one `on.paint`.
 const MAX_OPS: usize = 100_000;
+/// Bytes of drawing calls in one `on.paint`: the app replays them on its GUI thread, so they must stay cheap.
+const MAX_OP_BYTES: usize = 512 << 10;
+/// Characters of one `drawString`: more can never show on a page, and each costs the app a glyph.
+const MAX_TEXT: usize = 1024;
 /// A request that runs longer ends with an error; the app kills the process a little later.
 const SOFT_LIMIT: Duration = Duration::from_secs(1);
 /// TI's default font size.
@@ -24,6 +28,7 @@ const DEFAULT_SIZE: f64 = 12.0;
 struct Out {
 	lines: Vec<String>,
 	ops: usize,
+	op_bytes: usize,
 	width: f64,
 	height: f64,
 	/// The gc in use records drawing calls (`on.paint`) rather than only measuring.
@@ -68,7 +73,12 @@ fn op(lua: &Lua, op: DrawOp) -> mlua::Result<()> {
 	}
 	let mut parts = vec!["op".to_string()];
 	parts.extend(op.encode());
-	out.lines.push(protocol::line(&parts));
+	let line = protocol::line(&parts);
+	out.op_bytes += line.len();
+	if out.op_bytes > MAX_OP_BYTES {
+		return Err(Error::runtime("too much drawing in one paint"));
+	}
+	out.lines.push(line);
 	Ok(())
 }
 
@@ -135,7 +145,10 @@ fn gc_metatable(lua: &Lua) -> mlua::Result<Table> {
 	mt.raw_set(
 		"drawString",
 		lua.create_function(
-			|lua, (_, text, x, y, align): (Value, String, f64, f64, Option<String>)| {
+			|lua, (_, mut text, x, y, align): (Value, String, f64, f64, Option<String>)| {
+				if let Some((cut, _)) = text.char_indices().nth(MAX_TEXT) {
+					text.truncate(cut);
+				}
 				let align = align.unwrap_or_else(|| "top".into());
 				op(lua, DrawOp::Text { text, x, y, align })
 			},
@@ -389,7 +402,7 @@ fn set_size(lua: &Lua, w: Option<&String>, h: Option<&String>) {
 pub fn handle(lua: &Lua, f: &[String]) -> mlua::Result<()> {
 	lua.set_app_data(Deadline(Instant::now() + SOFT_LIMIT));
 	if let Some(mut out) = lua.app_data_mut::<Out>() {
-		out.ops = 0;
+		(out.ops, out.op_bytes) = (0, 0);
 	}
 	match f.first().map(String::as_str) {
 		Some("start") => {

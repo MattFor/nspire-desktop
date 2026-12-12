@@ -234,3 +234,41 @@ fn ti_helpers_work_as_the_stopwatch_uses_them() {
 		r.ops
 	);
 }
+
+#[test]
+fn one_paint_cannot_send_unbounded_drawing() {
+	let mut s = session();
+	let paint = |s: &mut Session| {
+		s.request(
+			Request::Paint {
+				width: 318,
+				height: 212,
+			},
+			BUDGET,
+		)
+		.unwrap()
+	};
+	// 20 MB of text arrives as one string of 1024 characters.
+	start(
+		&mut s,
+		"function on.paint(gc) gc:drawString(string.rep('x', 2e7), 0, 0) end",
+	)
+	.unwrap();
+	let r = paint(&mut s);
+	assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+	assert!(matches!(&r.ops[..], [DrawOp::Text { text, .. }] if text.chars().count() == 1024));
+	// Many long strings stop at the paint's byte cap, with an error.
+	let mut s = session();
+	start(
+		&mut s,
+		"function on.paint(gc) for i = 1, 5000 do gc:drawString(string.rep('y', 2000), 0, i) end end",
+	)
+	.unwrap();
+	let r = paint(&mut s);
+	assert!(
+		errors(&r).iter().any(|e| e.contains("too much drawing")),
+		"{:?}",
+		errors(&r)
+	);
+	assert!(r.ops.len() < 600, "{}", r.ops.len());
+}
