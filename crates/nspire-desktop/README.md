@@ -29,8 +29,7 @@ install -Dm644 data/com.mattfor.NspireDesktop.svg /usr/share/icons/hicolor/scala
 install -Dm644 data/com.mattfor.NspireDesktop.metainfo.xml /usr/share/metainfo/com.mattfor.NspireDesktop.metainfo.xml
 ```
 
-The app icon is a placeholder (marked TODO in the SVG) until the real logo is designed. Settings live in
-`$XDG_CONFIG_HOME/nspire-desktop/settings.ini`.
+Settings live in `$XDG_CONFIG_HOME/nspire-desktop/settings.ini`.
 
 The editor's Calculator and Notes math boxes evaluate with Giac (`giac` on `PATH`, see `crates/nspire-cas`);
 without it only numeric entries work. Python pages need `nspire-micropython` next to the executable or in

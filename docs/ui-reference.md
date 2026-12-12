@@ -155,26 +155,26 @@ State notes are for that situation.
 
 **Help** (`15-menu-Help.png`)
 
-| Item                                       | Shortcut | Notes                                                                                                                                                        |
-|--------------------------------------------|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `Online Help`                              | F1       | guidebook also lists F2 "Online Help" `[SS p.7]`, but F2 is Rename in the menus                                                                              |
-| `Download latest Guidebook`                |          | opens a web page                                                                                                                                             |
-| —                                          |          |                                                                                                                                                              |
-| `Visit education.ti.com`                   |          |                                                                                                                                                              |
-| `Visit Activities Exchange`                |          |                                                                                                                                                              |
-| `Explore Online Troubleshooting`           |          |                                                                                                                                                              |
-| —                                          |          |                                                                                                                                                              |
-| `Product Improvements...`                  |          | telemetry opt-in                                                                                                                                             |
-| —                                          |          |                                                                                                                                                              |
-| `Check for Upgrades and Notifications`     |          | software self-update                                                                                                                                         |
-| `Check for OS Updates`                     |          | disabled until a handheld is selected `[live]`; guidebooks call it "Check for Handheld OS Update" / "Check for Handheld/Lab Cradle OS Update" `[HH p.84-85]` |
-| `Check TI-Innovator Hub...`                |          |                                                                                                                                                              |
-| —                                          |          |                                                                                                                                                              |
-| `About TI-Nspire™ CX CAS Student Software` |          |                                                                                                                                                              |
-| —                                          |          |                                                                                                                                                              |
-| `License Info`                             |          |                                                                                                                                                              |
-| —                                          |          |                                                                                                                                                              |
-| `Sign Out`                                 |          | TI account                                                                                                                                                   |
+| Item                                       | Shortcut | Notes                                                                                                                                                                                |
+|--------------------------------------------|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Online Help`                              | F1       | guidebook also lists F2 "Online Help" `[SS p.7]`, but F2 is Rename in the menus                                                                                                      |
+| `Download latest Guidebook`                |          | opens a web page                                                                                                                                                                     |
+| —                                          |          |                                                                                                                                                                                      |
+| `Visit education.ti.com`                   |          | mnemonic U; opens `http://education.ti.com/go/en` (`ti.education.home` in `upgrade.jar` `links/links.properties`, `/go/de` etc. for other languages) in the default browser **[TI]** |
+| `Visit Activities Exchange`                |          |                                                                                                                                                                                      |
+| `Explore Online Troubleshooting`           |          |                                                                                                                                                                                      |
+| —                                          |          |                                                                                                                                                                                      |
+| `Product Improvements...`                  |          | telemetry opt-in                                                                                                                                                                     |
+| —                                          |          |                                                                                                                                                                                      |
+| `Check for Upgrades and Notifications`     |          | software self-update                                                                                                                                                                 |
+| `Check for OS Updates`                     |          | disabled until a handheld is selected `[live]`; guidebooks call it "Check for Handheld OS Update" / "Check for Handheld/Lab Cradle OS Update" `[HH p.84-85]`                         |
+| `Check TI-Innovator Hub...`                |          |                                                                                                                                                                                      |
+| —                                          |          |                                                                                                                                                                                      |
+| `About TI-Nspire™ CX CAS Student Software` |          |                                                                                                                                                                                      |
+| —                                          |          |                                                                                                                                                                                      |
+| `License Info`                             |          |                                                                                                                                                                                      |
+| —                                          |          |                                                                                                                                                                                      |
+| `Sign Out`                                 |          | TI account                                                                                                                                                                           |
 
 ### 1.4 Main toolbar
 
@@ -2845,7 +2845,8 @@ a fresh one; a new GUID for every insert is not done.
   `Free Space`, `Battery Status`).
 - **Handheld names**: show the handheld's own name from `DeviceInfo.name` plus a short ID suffix when several are
   connected (TI's format: `TI-Nspire™ CAS (...0189)`).
-- **Help**: `Online Help` (F1) opens our docs URL; About via `GtkAboutDialog` (or `AdwAboutWindow` if libadwaita is
+- **Help**: `Online Help` (F1) opens our docs URL; `Visit education.ti.com` opens TI's English page, as TI's
+  item does (vault decision of 2026-12-12); About via `GtkAboutDialog` (or `AdwAboutWindow` if libadwaita is
   used) with name, version, MIT licence, credits and a "not affiliated with Texas Instruments" line.
 
 ### 13.3 Leave out

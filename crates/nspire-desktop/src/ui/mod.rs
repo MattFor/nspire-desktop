@@ -65,6 +65,9 @@ pub const APP_ID: &str = "com.mattfor.NspireDesktop";
 pub const NAME: &str = "Nspire Desktop";
 /// Project home, opened by Help ▸ Online Help.
 pub const HOME_URL: &str = "https://github.com/MattFor/nspire-desktop";
+/// Help ▸ Visit education.ti.com: TI's English link `ti.education.home` **\[TI\]** (`upgrade.jar`
+/// `links/links.properties`).
+pub const TI_URL: &str = "http://education.ti.com/go/en";
 
 const CSS: &str = r"
 .toolbox-header { font-weight: bold; padding: 4px; background-color: alpha(currentColor, 0.10); }

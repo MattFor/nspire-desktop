@@ -1259,3 +1259,46 @@ pub fn frame_boldness(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Help ▸ Visit education.ti.com sits where TI has it, under Online Help (the browser is not started here).
+pub fn frame_help_menu(c: &Ctx) -> Result<(), String> {
+	fn labels(m: &gio::MenuModel, out: &mut Vec<String>) {
+		for i in 0..m.n_items() {
+			match m.item_link(i, "section") {
+				Some(s) => labels(&s, out),
+				None => out.extend(
+					m.item_attribute_value(i, "label", Some(glib::VariantTy::STRING))
+						.and_then(|v| v.get::<String>()),
+				),
+			}
+		}
+	}
+	let bar = find_type(c.w.win.upcast_ref(), "GtkPopoverMenuBar")
+		.and_then(|b| b.downcast::<gtk::PopoverMenuBar>().ok())
+		.and_then(|b| b.menu_model())
+		.ok_or("menu bar")?;
+	let help = (0..bar.n_items())
+		.find(|&i| {
+			bar.item_attribute_value(i, "label", Some(glib::VariantTy::STRING))
+				.and_then(|v| v.get::<String>())
+				.as_deref()
+				== Some("Help")
+		})
+		.and_then(|i| bar.item_link(i, "submenu"))
+		.ok_or("Help menu")?;
+	let mut items = Vec::new();
+	labels(&help, &mut items);
+	check(
+		items
+			.iter()
+			.take(2)
+			.eq(["Online Help", "Visit education.ti.com"].iter()),
+		|| format!("{items:?}"),
+	)?;
+	check(menu_label(c, "win.visit-ti").is_some(), || {
+		"no win.visit-ti item".into()
+	})?;
+	check(c.w.action_enabled("visit-ti"), || {
+		"Visit education.ti.com is off".into()
+	})
+}

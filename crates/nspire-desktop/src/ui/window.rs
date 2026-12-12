@@ -945,6 +945,7 @@ impl Window {
 		]);
 		let help = menu(&[
 			section(&[item("Online Help", "win.help", Some("F1"))]),
+			section(&[item("Visit education.ti.com", "win.visit-ti", None)]),
 			section(&[item("Check for OS Updates", "win.check-os-update", None)]),
 			section(&[item("About Nspire Desktop", "win.about", None)]),
 		]);
@@ -1837,9 +1838,11 @@ impl Window {
 		self.win.add_action(&document);
 		self.actions.borrow_mut().insert("document", document);
 
-		self.add_action("help", |w| {
-			gtk::UriLauncher::new(super::HOME_URL).launch(Some(&w.win), None::<&gio::Cancellable>, |_| {});
-		});
+		for (name, url) in [("help", super::HOME_URL), ("visit-ti", super::TI_URL)] {
+			self.add_action(name, move |w| {
+				gtk::UriLauncher::new(url).launch(Some(&w.win), None::<&gio::Cancellable>, |_| {});
+			});
+		}
 		self.add_action("about", |w| info::about(&w.win));
 	}
 
