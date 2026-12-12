@@ -195,7 +195,7 @@ fn function_rules() {
 		enter(&mut c, &mut io, "cond(2)"),
 		"Error: A conditional statement did not resolve to TRUE or FALSE"
 	);
-	// On a stack as large as the desktop's CAS thread: TI runs 101 nested calls (session S4).
+	// On a stack as large as the desktop's CAS thread: 63 nested calls run (TI runs 101, session S4).
 	define(
 		&mut c,
 		"Define zzr(n)=Func\nIf n=0:Return 0\nReturn zzr(n-1)+1\nEndFunc",
@@ -205,13 +205,13 @@ fn function_rules() {
 			.stack_size(16 << 20)
 			.spawn_scoped(s, || {
 				let mut io = Log::default();
-				(enter(&mut c, &mut io, "deep(1)"), enter(&mut c, &mut io, "zzr(101)"))
+				(enter(&mut c, &mut io, "deep(1)"), enter(&mut c, &mut io, "zzr(63)"))
 			})
 			.unwrap()
 			.join()
 			.unwrap()
 	});
-	assert_eq!((deep.as_str(), zzr.as_str()), ("Error: Recursion too deep", "101"));
+	assert_eq!((deep.as_str(), zzr.as_str()), ("Error: Recursion too deep", "63"));
 	assert_eq!(enter(&mut c, &mut io, "fact(10)"), "3628800");
 	assert_eq!(enter(&mut c, &mut io, "last(1)"), "2");
 	assert_eq!(enter(&mut c, &mut io, "fact(1,2)"), "Error: Too many arguments");

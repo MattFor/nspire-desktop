@@ -360,6 +360,25 @@ pub fn editor_program_actions(c: &Ctx) -> Result<(), String> {
 	c.wait("LibPub", || {
 		program().is_some_and(|p| p.access == Some(nspire_math::LibraryAccess::Public) && p.dirty)
 	})?;
+	c.wait("Define line", || {
+		t.program_view()
+			.0
+			.is_some_and(|v| texts(v.root.upcast_ref()).join("\n").contains("Define LibPub "))
+	})?;
+	// Rename checks the text before it stores it under the new name.
+	let v = t.program_view().0.ok_or("program")?;
+	v.buffer().set_text("For k,1,3");
+	w.activate("program-rename");
+	let (dlg, _) = c.h.dialog("Rename", 10)?;
+	entries(dlg.upcast_ref())
+		.get(1)
+		.ok_or("rename entry")?
+		.set_text("acts2");
+	ok(&dlg, "OK")?;
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("EndFor"), || text.clone())?;
+	check(program().is_some_and(|p| p.name == "acts"), || "not renamed".into())?;
+	v.buffer().set_text("Text 1\nText 2\nLocal a\nText 3");
 	// Rename stores the program under the new name and drops the old variable.
 	w.activate("program-rename");
 	let (dlg, text) = c.h.dialog("Rename", 10)?;

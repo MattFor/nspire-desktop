@@ -1209,7 +1209,8 @@ impl ProgramView {
 		Some((tab, p))
 	}
 
-	/// Change Library Access: the program then has changes to store, as after an edit.
+	/// Change Library Access: the program then has changes to store, as after an edit. The page is drawn again, so
+	/// its `Define` line shows the new access.
 	async fn access_dialog(&self, win: &gtk::Window) {
 		let Some((tab, p)) = self.stored() else { return };
 		let Some((_, _, picked)) = form(
@@ -1229,8 +1230,7 @@ impl ProgramView {
 				pane: self.pane,
 				edit: ProgramEdit::SetAccess(access_of(picked)),
 			};
-			tab.apply_from(edit, Some(self.pane));
-			self.refresh_header();
+			tab.apply_from(edit, None);
 		}
 	}
 
@@ -1261,6 +1261,10 @@ impl ProgramView {
 		};
 		if let Some(message) = refusal {
 			super::dialogs::ask(win, "Input Error", message, &["OK"], 0).await;
+			return;
+		}
+		// The store under the new name checks the text first, as Ctrl+B does.
+		if taken(&p.name) && !self.check(false) {
 			return;
 		}
 		let program = |edit| Edit::Program { pane: self.pane, edit };

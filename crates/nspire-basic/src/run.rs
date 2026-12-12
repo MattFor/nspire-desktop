@@ -58,9 +58,11 @@ impl Io for NoIo {
 /// S4); the app never has one (ui-reference 13.3).
 const HUB: &[&str] = &["Send", "Get", "GetStr", "RefreshProbeVars"];
 
-/// Deepest chain of function and program calls before TI's `Recursion too deep`: TI 6.3 runs 101 nested calls and
-/// refuses 255 (session S4); the app's CAS thread has the stack for this many.
-const MAX_DEPTH: usize = 128;
+/// Deepest chain of function and program calls before TI's `Recursion too deep`. TI 6.3 runs 101 nested calls and
+/// refuses 255 (session S4); the app stops at 64: 128 calls, each inside 60 nested `abs(…)`, overflow the CAS
+/// thread's 16 MiB stack even in a release build.
+// ponytail: a depth count bounds the stack only roughly; a check of the stack used would allow TI's 101.
+const MAX_DEPTH: usize = 64;
 
 /// Estimated bytes a value may take before TI's `Low Memory`: a program from a document could otherwise double a
 /// string until the machine runs out.
