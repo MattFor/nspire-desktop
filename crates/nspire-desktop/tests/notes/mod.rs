@@ -13,8 +13,9 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_reopen_results", editor_notes_reopen_results),
 ];
 
-/// The handheld's round trip notes-variables: a box stored as `a+1` before `a:=5` on page 1.2 shows `6` once the
-/// document is opened again. What is shown is not stored: the reopened document saves unchanged.
+/// The handheld's round trips notes-variables and notes-attributes: a box stored as `a+1` before `a:=5` on page 1.2
+/// shows `6` once the document is opened again, and a box never evaluated (`comp="1"`) shows no result. What is
+/// shown is not stored: the reopened document saves unchanged.
 fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -27,6 +28,9 @@ fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("a+1 stored", || v.results() == ["a+1"])?;
+	v.buffer().place_cursor(&v.buffer().end_iter());
+	v.insert_math_box().ok_or("no second box")?.set_text("2/3.");
+	v.flush();
 	t.insert_page();
 	t.insert_app(NewApp::Calculator);
 	c.wait("page 1.2", || t.calc_view().is_some())?;
@@ -34,8 +38,10 @@ fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
 	t.go_to(PageId { problem: 0, page: 0 });
 	c.wait("Notes page again", || t.notes_view().is_some())?;
 	let v = t.notes_view().ok_or("notes")?;
-	c.wait("the new value", || v.results() == ["6"])
-		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	c.wait("the new value, no result for the box never evaluated", || {
+		v.results() == ["6"]
+	})
+	.map_err(|e| format!("{e}: {:?}", v.results()))?;
 	let path = c.h.home.join("reopen-results.tns");
 	w.save_tab_to(&t, &path)?;
 	w.activate("close-document");

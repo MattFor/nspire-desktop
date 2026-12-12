@@ -425,6 +425,12 @@ impl MathBox {
 		!self.settings.iter().any(|(k, v)| k == "active" && v == "false")
 	}
 
+	/// Whether the box was evaluated (Enter, Ctrl+Enter): `comp` other than `1`, the value of a box never evaluated
+	/// (tns-format 7.1). TI shows no result for such a box until Enter.
+	pub fn evaluated(&self) -> bool {
+		self.setting("comp") != Some("1")
+	}
+
 	/// The box activated or deactivated. A box read from a document keeps the rest of its XML.
 	pub fn with_active(self, active: bool) -> MathBox {
 		if self.active() == active {
@@ -457,9 +463,13 @@ impl MathBox {
 	}
 
 	/// The box holding new text: its settings and other XML stay, its stored result goes (`comp="1"`, never
-	/// evaluated, as tns-format 7.1 records such a box).
+	/// evaluated, as tns-format 7.1 records such a box). Text that reads as the box's own (`2/3.` typed, `2/(3.)`
+	/// stored) changes nothing.
 	pub fn with_text(&self, text: &str) -> MathBox {
 		let new = MathBox::from_text(text);
+		if new.text == self.text {
+			return self.clone();
+		}
 		let row = new
 			.write()
 			.ok()
@@ -1797,6 +1807,12 @@ mod tests {
 		let m = MathBox::from_text("2+3").with_result(&num("5"), &num("5"), false);
 		let xml = m.write().unwrap().to_xml();
 		assert!(xml.contains("comp=\"2\""), "{xml}");
+		assert!(m.evaluated() && !MathBox::from_text("2+3").evaluated());
+		assert!(!m.without_result().evaluated());
+		// The typed text of an evaluated box (`2/3.`, stored as `2/(3.)`) keeps the result; new text drops it.
+		let f = MathBox::from_text("2/3.").with_result(&num("0.666667"), &num("0.666667"), false);
+		assert!(f.text() != "2/3." && f.with_text("2/3.").evaluated() && f.with_text("2/3.").result().is_some());
+		assert!(!f.with_text("2/4.").evaluated());
 		assert!(
 			xml.contains("<out><full>5</full><warn>{}</warn><err>0</err></out>"),
 			"{xml}"

@@ -820,9 +820,9 @@ impl NotesView {
 		}
 	}
 
-	/// Each box shows its stored result. An active box is evaluated again (shown, not stored) when it has no stored
-	/// result, reads a variable of the problem or a variable changed: TI evaluates such a box when it opens the
-	/// document (the handheld's round trip notes-variables).
+	/// Each box shows its stored result. An active box evaluated before is evaluated again (shown, not stored) when
+	/// it has no stored result, reads a variable of the problem or a variable changed: TI evaluates such a box when
+	/// it opens the document (the handheld's round trip notes-variables). A box never evaluated shows no result.
 	fn show_results(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let stale = tab.vars_changed.get();
@@ -837,7 +837,7 @@ impl NotesView {
 			.collect();
 		for (entry, result, active) in self.boxes() {
 			let stored = self.show_stored(&entry, &result);
-			let Some(m) = self.box_of(&entry).filter(|_| active) else {
+			let Some(m) = self.box_of(&entry).filter(|m| active && m.evaluated()) else {
 				continue;
 			};
 			if !stored || stale || m.expr().is_some_and(|e| !symbols(e).is_disjoint(&names)) {
@@ -2127,14 +2127,36 @@ impl NotesView {
 	/// Math Box Attributes...: stores `changes` (attribute, value) in the box of `entry` as one undo step; the page
 	/// is then drawn again from the document. `false` when nothing was stored.
 	pub fn set_attributes(&self, entry: &MathEdit, changes: &[(String, String)]) -> bool {
-		// A result for other digits or angle, or under No Calculation, goes; the redrawn box is evaluated again.
-		let reset = changes
-			.iter()
-			.any(|(n, v)| matches!((n.as_str(), v.as_str()), ("digits" | "angle", _) | ("iomode", "4")));
-		self.change_box(entry, "Math Box Attributes", true, |m| {
-			let m = changes.iter().fold(m, |m, (name, value)| m.with_setting(name, value));
-			if reset { m.without_result() } else { m }
-		})
+		const LABEL: &str = "Math Box Attributes";
+		let rescale = changes.iter().any(|(n, _)| matches!(n.as_str(), "digits" | "angle"));
+		let changes = changes.to_vec();
+		let apply = move |m: MathBox| changes.iter().fold(m, |m, (name, value)| m.with_setting(name, value));
+		let Some(new) = self.box_of(entry).map(&apply) else {
+			return false;
+		};
+		// No Calculation leaves the box never evaluated (tns-format 7.1).
+		if new.setting("iomode") == Some("4") {
+			return self.change_box(entry, LABEL, true, |m| apply(m).without_result());
+		}
+		let Some(tab) = self.tab.upgrade().filter(|_| rescale && new.evaluated()) else {
+			return self.change_box(entry, LABEL, true, apply);
+		};
+		let approx = new.setting("comp") == Some("3");
+		let Ok((cas, node, settings)) = self.evaluation(&tab, &entry.text(), &new, approx) else {
+			return self.change_box(entry, LABEL, true, apply);
+		};
+		// An evaluated box shows its result in the new digits or angle: evaluated first, stored with them as one step.
+		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
+		glib::spawn_future_local(async move {
+			let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
+			if let Some(v) = weak.upgrade().map(NotesView) {
+				v.change_box(&e, LABEL, true, |m| match out {
+					Some(Ok(o)) => apply(m).with_result(&o.display, &o.full, approx),
+					_ => apply(m),
+				});
+			}
+		});
+		true
 	}
 
 	/// The text with math boxes as their linear text (tests read it).

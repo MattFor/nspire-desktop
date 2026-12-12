@@ -2170,8 +2170,11 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	c.h.shot("34-math-box-attributes.png")?;
 	c.h.answer("Math Box Attributes (Current)", "OK")?;
 	c.wait("Fix 2", || t.notes_view().is_some_and(|v| v.results() == ["0.67"]))?;
+	c.h.shot("34-math-box-fix-2.png")?;
+	// The result is stored with the new digits: the handheld shows it too (round trip notes-attributes).
 	check(
-		attr(&t, "digits").as_deref() == Some("16")
+		attr(&t, "comp").as_deref() == Some("2")
+			&& attr(&t, "digits").as_deref() == Some("16")
 			&& attr(&t, "symbol").as_deref() == Some("2")
 			&& attr(&t, "wrap").as_deref() == Some("false"),
 		|| format!("{:?}", attrs(&t)),
