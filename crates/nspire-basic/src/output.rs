@@ -10,6 +10,16 @@ use std::collections::VecDeque;
 pub const MAX_LINES: usize = 1000;
 /// About the bytes those lines may take.
 const MAX_SHOWN: usize = 1 << 20;
+/// Characters of one line the history shows; the saved tree keeps the whole line (defect row 58).
+pub const LINE_CHARS: usize = 1000;
+
+/// `text` cut to `max` characters, `…` after a cut: a label gets no more (a program's string can hold 16 MiB).
+pub fn cut(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
+	match text.char_indices().nth(max) {
+		Some((at, _)) => format!("{}…", &text[..at]).into(),
+		None => text.into(),
+	}
+}
 
 /// The lines a running program shows: the newest [`MAX_LINES`], within about 1 MiB (the newest line always stays),
 /// so an endless `Disp` loop keeps its memory until Break.
@@ -130,7 +140,7 @@ fn escape(s: &str) -> String {
 }
 
 /// The lines of a saved output tree as text, to show them again: the newest [`MAX_LINES`] (a document's tree may
-/// hold any number).
+/// hold any number), each cut to [`LINE_CHARS`].
 pub fn output_lines(tree: &str) -> Vec<String> {
 	let paras: Vec<&str> = tree.split(r#"<node name="1para">"#).skip(1).collect();
 	paras[paras.len().saturating_sub(MAX_LINES)..]
@@ -146,11 +156,13 @@ pub fn output_lines(tree: &str) -> Vec<String> {
 					_ => {}
 				}
 			}
-			text.replace("&lt;", "<")
+			let text = text
+				.replace("&lt;", "<")
 				.replace("&gt;", ">")
 				.replace("&quot;", "\"")
 				.replace("&apos;", "'")
-				.replace("&amp;", "&")
+				.replace("&amp;", "&");
+			cut(&text, LINE_CHARS).into_owned()
 		})
 		.collect()
 }
@@ -197,6 +209,14 @@ mod tests {
 		let many: Vec<Vec<MathNode>> = (0..1500).map(|i| vec![MathNode::int(i)]).collect();
 		let shown = output_lines(&output_tree(&many).unwrap());
 		assert_eq!((shown.len(), shown[0].as_str()), (MAX_LINES, "500"));
+		// Row 58: a long line is shown cut, and saved whole.
+		let long = vec![vec![MathNode::Str("é".repeat(5000))]];
+		let tree = output_tree(&long).unwrap();
+		assert!(tree.contains(&"é".repeat(5000)));
+		let shown = output_lines(&tree);
+		assert_eq!(shown[0].chars().count(), LINE_CHARS + 1);
+		assert!(shown[0].ends_with("é…"));
+		assert_eq!(cut("abc", 3), "abc");
 	}
 
 	#[test]

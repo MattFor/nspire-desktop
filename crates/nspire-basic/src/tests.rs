@@ -229,10 +229,27 @@ fn dialogs() {
 	};
 	assert_eq!(enter(&mut c, &mut io, "Request \"Width\",wd"), "Done");
 	assert_eq!(io.lines, ["Width 7"]);
-	define(&mut c, "Define rf()=Func\nRequest \"x\",x\nEndFunc");
+	// A function may not ask: TI 6.3 refuses it at Define (session S3).
+	for body in [
+		"Request \"x\",x",
+		"RequestStr \"x\",x",
+		"Text \"x\"",
+		"If 1=1 Then\rWait 1\rEndIf",
+	] {
+		let src = format!("Define rf()=Func\r{body}\rReturn 1\rEndFunc").replace('\r', "\r:");
+		assert_eq!(
+			enter(&mut c, &mut io, &src),
+			"Error: Invalid in a function or current expression",
+			"{body}"
+		);
+	}
+	let e = crate::check(nspire_math::BlockKind::Func, &["Disp 1".into(), "Wait 1".into()]).unwrap_err();
+	assert_eq!((e.line, e.error.code()), (Some(1), 450));
+	assert!(crate::check(nspire_math::BlockKind::Prgm, &["Wait 1".into()]).is_ok());
+	// A syntax error in a Define is refused at once, as TI's Check Syntax.
 	assert_eq!(
-		enter(&mut c, &mut io, "rf()"),
-		"Error: Invalid in a function or current expression"
+		enter(&mut c, &mut io, "Define bad()=Prgm\r:For k,1\r:EndFor\r:EndPrgm"),
+		"Error: Too few arguments"
 	);
 }
 
@@ -461,11 +478,6 @@ fn wait_and_dispat() {
 	assert_eq!(enter(&mut c, &mut io, "w(101)"), "Error: Domain error");
 	assert_eq!(enter(&mut c, &mut io, "w(-1)"), "Error: Domain error");
 	assert_eq!(enter(&mut c, &mut io, "w(\"a\")"), "Error: Invalid Data type");
-	define(&mut c, "Define wf()=Func\nWait 1\nReturn 1\nEndFunc");
-	assert_eq!(
-		enter(&mut c, &mut io, "wf()"),
-		"Error: Invalid in a function or current expression"
-	);
 	// Break ends a long Wait at once.
 	let mut io = Log {
 		break_after: Some(std::cell::Cell::new(10)),

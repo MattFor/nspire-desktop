@@ -17,9 +17,9 @@ mod parse;
 mod run;
 
 pub use error::Error;
-pub use output::{MAX_LINES, Shown, output_lines, output_tree};
+pub use output::{LINE_CHARS, MAX_LINES, Shown, cut, output_lines, output_tree};
 pub use parse::indent_levels;
-pub use run::{Code, Interpreter, Io, NoIo, compile, run_entry};
+pub use run::{Code, Interpreter, Io, NoIo, check, compile, run_entry};
 
 #[cfg(test)]
 mod tests;

@@ -145,12 +145,12 @@ async fn dialog(
 	body.set_margin_bottom(12);
 	body.set_margin_start(12);
 	body.set_margin_end(12);
-	// A program's string can be long: wrapped, and scrolled past 400 px.
+	// A program's string can be long: wrapped, scrolled past 400 px, and cut (defect row 58).
 	body.append(
 		&gtk::ScrolledWindow::builder()
 			.child(
 				&gtk::Label::builder()
-					.label(prompt)
+					.label(nspire_basic::cut(prompt, PROMPT_CHARS))
 					.wrap(true)
 					.wrap_mode(gtk::pango::WrapMode::WordChar)
 					.max_width_chars(60)
@@ -352,6 +352,8 @@ const BLUE_WORDS: &[&str] = &[
 	"getkey",
 ];
 
+/// Characters of a `Request` or `Text` prompt the dialog shows: a few screens.
+const PROMPT_CHARS: usize = 4000;
 /// Typing is stored after this pause.
 const FLUSH_DELAY: Duration = Duration::from_millis(600);
 /// One indent level of TI's CX II editor.
@@ -375,6 +377,7 @@ pub struct ViewInner {
 	tab: WeakTab,
 	pane: PaneId,
 	name: String,
+	kind: BlockKind,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
 	/// The first and last line edited since the last colouring.
@@ -475,6 +478,7 @@ impl ProgramView {
 			tab: tab.downgrade(),
 			pane,
 			name: p.name.clone(),
+			kind: p.kind,
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
 			edited: Cell::new(None),
@@ -828,7 +832,7 @@ impl ProgramView {
 		}
 		self.flush();
 		let Some(w) = tab.window() else { return false };
-		match nspire_basic::compile(&self.body()) {
+		match nspire_basic::check(self.kind, &self.body()) {
 			Err(e) => {
 				if let Some(it) = e
 					.line

@@ -520,6 +520,36 @@ fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode
 	}
 }
 
+/// TI's Check Syntax for a `Func` or `Prgm` body: [`compile`], and a function may not hold `Request`,
+/// `RequestStr`, `Text` or `Wait` (TI 6.3 refuses them at `Define`, session S3).
+///
+/// # Errors
+/// TI's message and the line it is on.
+pub fn check(kind: BlockKind, lines: &[String]) -> Result<(), Error> {
+	let code = compile(lines)?;
+	let dialog = |i: &&Ins| matches!(i.op, Op::Request { .. } | Op::Text(..) | Op::Wait(_));
+	match code.ins.iter().find(dialog) {
+		Some(i) if kind == BlockKind::Func => Err(Error {
+			error: CasError::ti(450),
+			line: Some(i.line),
+			program: None,
+		}),
+		_ => Ok(()),
+	}
+}
+
+/// A `Define` of a `Func` or `Prgm` block is checked first, as TI does.
+fn check_define(n: &MathNode) -> Result<(), Error> {
+	match n {
+		MathNode::Define { body, .. } => match &**body {
+			MathNode::Block { kind, lines } => check(*kind, lines),
+			_ => Ok(()),
+		},
+		MathNode::Statements(v) => v.iter().try_for_each(check_define),
+		_ => Ok(()),
+	}
+}
+
 /// Whether an entry needs the interpreter: it calls a stored `Func`/`Prgm` block or uses an I/O command.
 fn needs_interpreter(cas: &dyn Cas, n: &MathNode) -> bool {
 	let here = match n {
@@ -548,6 +578,7 @@ pub fn run_entry(
 	settings: &DisplaySettings,
 	io: &mut dyn Io,
 ) -> Result<Outcome, Error> {
+	check_define(entry)?;
 	if !needs_interpreter(cas, entry) {
 		return cas.evaluate(entry, settings).map_err(Error::from);
 	}
@@ -953,6 +984,8 @@ impl<'a> Interpreter<'a> {
 				if f.func {
 					return Err(CasError::ti(450).into());
 				}
+				// The error is at this statement's line, not the inner body's.
+				check_define(n).map_err(|e| Halt::from(e.error))?;
 				let skip = params_of(target);
 				let body = self.prepare(f, body, &skip, false)?;
 				let define = MathNode::Define {
