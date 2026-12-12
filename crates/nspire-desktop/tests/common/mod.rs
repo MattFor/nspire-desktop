@@ -29,18 +29,46 @@ impl Drop for Guard {
 	}
 }
 
-/// A display between :90 and :99 without a socket whose lock file is missing or names a dead process (X servers
-/// replace stale locks). The socket matters: a server started with `-displayfd` leaves no lock file.
-fn free_display() -> u32 {
-	(90..100)
-		.find(|n| {
-			!Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
-				&& match std::fs::read_to_string(format!("/tmp/.X{n}-lock")) {
-					Err(_) => true,
-					Ok(pid) => !Path::new(&format!("/proc/{}", pid.trim())).exists(),
-				}
-		})
-		.expect("a free display between :90 and :99")
+/// Display `n` has no socket, and its lock file is missing or names a dead process (X servers replace stale
+/// locks). The socket matters: a server started with `-displayfd` (ours, `xlab`'s) leaves no lock file.
+fn looks_free(n: u32) -> bool {
+	!Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+		&& match std::fs::read_to_string(format!("/tmp/.X{n}-lock")) {
+			Err(_) => true,
+			Ok(pid) => !Path::new(&format!("/proc/{}", pid.trim())).exists(),
+		}
+}
+
+/// Xvfb on the first display between :90 and :99 it can take. Another server may start on the same display
+/// between the check and the start; `-displayfd` settles it: Xvfb writes the number once it accepts clients, or
+/// exits when the display is taken, and the next one is tried.
+fn start_xvfb(screen: &str) -> (u32, Guard) {
+	use std::io::BufRead;
+	for n in (90..100).filter(|&n| looks_free(n)) {
+		let mut xvfb = Command::new("Xvfb")
+			.args([
+				format!(":{n}"),
+				"-screen".into(),
+				"0".into(),
+				format!("{screen}x24"),
+				"-nolisten".into(),
+				"tcp".into(),
+				"-displayfd".into(),
+				"1".into(),
+			])
+			.stdout(Stdio::piped())
+			.stderr(Stdio::null())
+			.spawn()
+			.expect("Xvfb");
+		let mut ready = String::new();
+		let out = xvfb.stdout.take().expect("Xvfb stdout");
+		let _ = std::io::BufReader::new(out).read_line(&mut ready);
+		let guard = Guard(xvfb);
+		if ready.trim() == n.to_string() {
+			return (n, guard);
+		}
+	}
+	panic!("no free display between :90 and :99");
 }
 
 /// The test list a binary runs in its child.
@@ -86,34 +114,22 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 	let theme = std::env::var("NSPIRE_GUI_THEME").unwrap_or_default();
 	// NSPIRE_GUI_SCREEN (WxH) tries another screen: 3840x2160 with GDK_SCALE=2 is a 4K monitor.
 	let screen = std::env::var("NSPIRE_GUI_SCREEN").unwrap_or_else(|_| "1280x800".into());
-	let n = free_display();
-	let xvfb = Command::new("Xvfb")
-		.args([
-			format!(":{n}"),
-			"-screen".into(),
-			"0".into(),
-			format!("{screen}x24"),
-			"-nolisten".into(),
-			"tcp".into(),
-		])
-		.stdout(Stdio::null())
-		.stderr(Stdio::null())
-		.spawn()
-		.expect("Xvfb");
-	let mut xvfb = Guard(xvfb);
-	let start = Instant::now();
-	while !Path::new(&format!("/tmp/.X11-unix/X{n}")).exists() {
-		assert!(start.elapsed() < Duration::from_secs(10), "Xvfb :{n} did not start");
-		std::thread::sleep(Duration::from_millis(50));
-	}
-	// Our Xvfb gone means another server holds :n; never run the tests on someone else's display.
-	std::thread::sleep(Duration::from_millis(300));
-	assert!(
-		matches!(xvfb.0.try_wait(), Ok(None)),
-		"display :{n} belongs to another X server"
-	);
+	let (n, _xvfb) = start_xvfb(&screen);
+	eprintln!("{name}: display :{n}");
+	// The child's and the bus's: a service the bus starts (a portal dialog) shows on the private display and
+	// reads the scratch home, never the user's.
+	let private = [
+		("DISPLAY", PathBuf::from(format!(":{n}"))),
+		("HOME", home.clone()),
+		("XDG_CONFIG_HOME", home.join(".config")),
+		("XDG_DATA_HOME", home.join(".local/share")),
+		("XDG_CACHE_HOME", home.join(".cache")),
+		("XDG_RUNTIME_DIR", home.join("runtime")),
+	];
 	let mut dbus = Command::new("dbus-daemon")
 		.args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
+		.envs(private.iter().map(|(k, v)| (k, v)))
+		.env_remove("WAYLAND_DISPLAY")
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null())
 		.spawn()
@@ -148,7 +164,7 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 	}
 	let status = cmd
 		.env(CHILD, "1")
-		.env("DISPLAY", format!(":{n}"))
+		.envs(private.iter().map(|(k, v)| (k, v)))
 		.env_remove("WAYLAND_DISPLAY")
 		.env("GDK_BACKEND", "x11")
 		.env("GSK_RENDERER", "cairo")
@@ -157,11 +173,6 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 		.env("GSETTINGS_BACKEND", "memory")
 		.env("GTK_USE_PORTAL", "0")
 		.env("DBUS_SESSION_BUS_ADDRESS", address.trim())
-		.env("HOME", &home)
-		.env("XDG_CONFIG_HOME", home.join(".config"))
-		.env("XDG_DATA_HOME", home.join(".local/share"))
-		.env("XDG_CACHE_HOME", home.join(".cache"))
-		.env("XDG_RUNTIME_DIR", home.join("runtime"))
 		.env("NSPIRE_SHOTS", &shots)
 		.env("NSPIRE_DISPLAY", format!(":{n}"))
 		.status()
