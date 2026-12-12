@@ -41,8 +41,27 @@ fn looks_free(n: u32) -> bool {
 
 /// Xvfb on the first display between :90 and :99 it can take. Another server may start on the same display
 /// between the check and the start; `-displayfd` settles it: Xvfb writes the number once it accepts clients, or
-/// exits when the display is taken, and the next one is tried.
+/// exits when the display is taken, and the next one is tried. While all ten are taken (other suites, `xlab`),
+/// it waits up to 15 minutes for one.
 fn start_xvfb(screen: &str) -> (u32, Guard) {
+	const WAIT: Duration = Duration::from_secs(15 * 60);
+	let start = Instant::now();
+	for round in 0.. {
+		if let Some(started) = try_xvfb(screen) {
+			return started;
+		}
+		if start.elapsed() > WAIT {
+			break;
+		}
+		if round == 0 {
+			eprintln!("gui: displays :90 to :99 are all taken; waiting for one");
+		}
+		std::thread::sleep(Duration::from_secs(3));
+	}
+	panic!("no free display between :90 and :99 for 15 minutes")
+}
+
+fn try_xvfb(screen: &str) -> Option<(u32, Guard)> {
 	use std::io::BufRead;
 	for n in (90..100).filter(|&n| looks_free(n)) {
 		let mut xvfb = Command::new("Xvfb")
@@ -65,10 +84,10 @@ fn start_xvfb(screen: &str) -> (u32, Guard) {
 		let _ = std::io::BufReader::new(out).read_line(&mut ready);
 		let guard = Guard(xvfb);
 		if ready.trim() == n.to_string() {
-			return (n, guard);
+			return Some((n, guard));
 		}
 	}
-	panic!("no free display between :90 and :99");
+	None
 }
 
 /// The test list a binary runs in its child.
