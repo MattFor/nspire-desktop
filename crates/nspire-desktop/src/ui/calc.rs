@@ -165,6 +165,14 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) 
 		let i = row.and_then(|r| usize::try_from(r.index()).ok());
 		h.set_text(i.and_then(|i| syntaxes.get(i)).map_or("", String::as_str));
 	});
+	// TI: with `Wizards On` checked, an entry with a wizard opens its dialog in place of inserting text.
+	let wizards_on = gtk::CheckButton::builder()
+		.label("Wizards On")
+		.margin_start(4)
+		.visible(wands)
+		.build();
+	wizards_on.set_widget_name(&format!("{}wizards", if prefix.is_empty() { "units-" } else { prefix }));
+	let on = wizards_on.clone();
 	let open: Rc<RefCell<std::collections::HashSet<String>>> = Rc::default();
 	let o = open.clone();
 	list.set_filter_func(move |row| {
@@ -188,8 +196,23 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) 
 			row.update_state(&[gtk::accessible::State::Expanded(Some(now))]);
 			l.invalidate_filter();
 		} else if let Some(Some(text)) = inserts.get(i) {
-			// Disabled unless a Calculator or Notes page of an editable document is active.
-			let _ = l.activate_action("win.catalog-insert", Some(&text.to_variant()));
+			// The dialogs belong to the Calculator; elsewhere the text goes in as with Wizards On cleared.
+			let dialog = wizards::catalog_dialog(text).filter(|_| {
+				on.is_active()
+					&& l.root()
+						.and_downcast::<gtk::ApplicationWindow>()
+						.and_then(|w| w.lookup_action("calc-dialog"))
+						.is_some_and(|a| a.is_enabled())
+			});
+			match dialog {
+				Some(id) => {
+					let _ = l.activate_action("win.calc-dialog", Some(&id.to_variant()));
+				}
+				// Disabled unless a Calculator or Notes page of an editable document is active.
+				None => {
+					let _ = l.activate_action("win.catalog-insert", Some(&text.to_variant()));
+				}
+			}
 		}
 	});
 	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -235,6 +258,7 @@ fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) 
 			.min_content_height(280)
 			.build(),
 	);
+	content.append(&wizards_on);
 	content.append(&help);
 	gtk::Expander::builder().label(title).child(&content).build().upcast()
 }

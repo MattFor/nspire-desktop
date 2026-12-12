@@ -1391,8 +1391,10 @@ Nspire Desktop now has the wand mark (its own drawing: a stick with a spark), th
 Operators and Unit Conversions lists and under the Math Templates grid, and lists that scroll on their own. It
 has Symbols with TI's 535 characters in TI's order, without TI's 8 icons. The Math Operators and Unit
 Conversions categories open and close as in TI, all closed at first. Unit Conversions has TI's two buttons
-above its list; the units show only their names, the description shows in the box. Not done: the accordion,
-`Wizards On` and the wizards, the Conversion Assistant (its `Open` button is off), Libraries.
+above its list; the units show only their names, the description shows in the box. `Wizards On` sits under the
+Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
+Calculator dialog (`normCdf(` opens `Normal Cdf`), and outside a Calculator page the text goes in as before.
+Not done: the accordion, the Conversion Assistant (its `Open` button is off), Libraries.
 
 ### 12.10 Finance Solver
 

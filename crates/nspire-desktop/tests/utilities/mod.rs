@@ -122,6 +122,21 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	c.h.pump(200);
 	check(help.text().starts_with("ANOVA List1"), || help.text().to_string())?;
 	c.h.pump(200);
+	// Wizards On (off at first): an entry with a wizard opens its dialog; off, it goes in as text.
+	let wizards = named("catalog-wizards")?
+		.downcast::<gtk::CheckButton>()
+		.map_err(|_| "Wizards On")?;
+	check(!wizards.is_active(), || "Wizards On starts checked".into())?;
+	wizards.set_active(true);
+	row("catalog-normCdf(")?.activate();
+	c.h.answer("Normal Cdf", "Cancel")?;
+	let v = t.calc_view().ok_or("calculator")?;
+	check(v.entry.text().is_empty(), || v.entry.text())?;
+	wizards.set_active(false);
+	row("catalog-normCdf(")?.activate();
+	c.h.pump(200);
+	check(v.entry.text().starts_with("normCdf("), || v.entry.text())?;
+	v.entry.set_text("");
 	// The Toolbox now scrolls: its scrollbar covers the right 8 px, the 7th template stays clear of it.
 	let pane = root_scroller(&named("template-6")?).ok_or("Toolbox pane")?;
 	let right = named("template-6")?
