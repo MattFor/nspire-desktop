@@ -867,7 +867,10 @@ fn preview(c: &Ctx) -> Result<(), String> {
 	check(w.win.title().as_deref() == Some("Python Demo - Nspire Desktop"), || {
 		format!("{:?}", w.win.title())
 	})?;
+	// A hidden Page Sorter is filled when it shows.
+	w.show_toolbox("sorter");
 	let all = texts(w.win.upcast_ref()).join("\n");
+	w.show_toolbox("explorer");
 	check(all.contains("1.1  Python"), || "Page Sorter".into())?;
 	let src = w
 		.current_tab()
