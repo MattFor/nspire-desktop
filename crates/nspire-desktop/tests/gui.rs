@@ -4201,13 +4201,14 @@ fn main() -> ExitCode {
 	let wrap: Vec<String> = std::env::var("NSPIRE_GUI_WRAP")
 		.map(|w| w.split_whitespace().map(str::to_owned).collect())
 		.unwrap_or_default();
-	// The Lua pages run nspire-lua-host from the same target directory (this binary is in debug/build/*/*/out).
+	// The Lua pages run nspire-lua-host from the same target directory: this binary is in debug/deps (cargo 1.92)
+	// or debug/build/*/*/out (newer cargo), so take the first folder up that holds the host.
 	let lua = std::env::var("NSPIRE_LUA_HOST").unwrap_or_else(|_| {
 		let exe = std::env::current_exe().unwrap_or_default();
 		exe.ancestors()
-			.nth(5)
-			.unwrap_or(&exe)
-			.join(nspire_lua::HOST_NAME)
+			.map(|d| d.join(nspire_lua::HOST_NAME))
+			.find(|p| p.is_file())
+			.unwrap_or_default()
 			.display()
 			.to_string()
 	});
