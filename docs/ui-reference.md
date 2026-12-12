@@ -788,6 +788,8 @@ The popups are grids the keypad drives: arrows move, `enter` takes, `esc` closes
 `ctrl catalog` 55 symbols in 11 columns. Menus (`menu`, `ctrl menu`, `doc`) take an item's number or letter.
 
 Nspire Desktop draws its own keypad (no TI faceplate) and replays each key on the field with the keyboard.
+`ctrl ▲` shows the Page Sorter pane. Keys with no desktop counterpart stay without a function: `on` (drawn
+off), `scratch`, `ctrl trig`, `ctrl ▼`, `shift on`, `ctrl on`, `ctrl ●`, `ctrl .`, `shift ↵`, `ctrl +`/`−`.
 A realistic later phase for us: a "Handheld view" pane that mirrors the real handheld's screen by repeated
 screenshots, with an on-screen keypad that sends key presses (the protocol has a key-press service, 0x4042, see
 the driver's `docs/protocol.md` §11). That gives the SmartView workflow without a document engine.

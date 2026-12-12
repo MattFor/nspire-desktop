@@ -233,7 +233,7 @@ pub const KEYS: &[Key] = &[
 	key("tab", "tab", "", "Next field; shift: previous; ctrl: next application", (Top, 0, 2, 1), General, K(Tab, false, false), K(Tab, true, false), K(Tab, false, true)),
 	key("ctrl", "ctrl", "", "Ctrl: the function above the next key", (Top, 0, 3, 1), Ctrl, Act::Ctrl, Act::Ctrl, Act::Ctrl),
 	key("shift", "shift", "CAPS", "Shift; ctrl: Caps Lock", (Top, 1, 3, 1), General, Act::Shift, Act::Shift, Act::Caps),
-	key("up", "▲", "", "Up", (Top, 3, 0, 1), Arrow, K(Up, false, false), K(Up, true, false), Act::Later),
+	key("up", "▲", "", "Up; ctrl: Page Sorter", (Top, 3, 0, 1), Arrow, K(Up, false, false), K(Up, true, false), Action("show-sorter")),
 	key("left", "◀", "", "Left; ctrl: previous page", (Top, 2, 1, 1), Arrow, K(Left, false, false), K(Left, true, false), Action("prev-page")),
 	key("centerclick", "●", "", "Click", (Top, 3, 1, 1), Arrow, Act::Click, Act::Click, Act::None),
 	key("right", "▶", "", "Right; ctrl: next page", (Top, 4, 1, 1), Arrow, K(Right, false, false), K(Right, true, false), Action("next-page")),
@@ -354,6 +354,8 @@ mod tests {
 		// Only keys whose functions the app lacks are drawn insensitive.
 		let off: Vec<&str> = KEYS.iter().filter(|k| !k.available()).map(|k| k.id).collect();
 		assert_eq!(off, ["home"]);
+		// TI's ctrl ▲ shows the page sorter inside the screen; here the Page Sorter pane.
+		assert_eq!(KEYS.iter().find(|k| k.id == "up").unwrap().ctrl, Action("show-sorter"));
 		// Templates point at the palette entries they name.
 		let palette = nspire_math::edit::palette();
 		for (id, name) in [

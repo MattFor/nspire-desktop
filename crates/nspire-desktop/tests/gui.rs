@@ -3716,7 +3716,12 @@ fn editor_keypad(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
-	w.activate("show-sorter");
+	// ctrl ▲ shows the Page Sorter, as TI's shows its page sorter.
+	key("ctrl")?.emit_clicked();
+	key("up")?.emit_clicked();
+	c.wait("ctrl up shows the sorter", || {
+		w.toolbox_page().as_deref() == Some("sorter")
+	})?;
 	Ok(())
 }
 
