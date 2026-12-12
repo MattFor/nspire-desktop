@@ -22,6 +22,61 @@ fn points(ps: &[(f64, f64)]) -> (Figure, Vec<Id>) {
 }
 
 #[test]
+fn constructions_follow_their_parents() {
+	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0), (1.0, 3.0)]);
+	let s = f.add(Def::Segment(p[0], p[1])).unwrap();
+	let perp = f.add(Def::Perpendicular { to: s, through: p[2] }).unwrap();
+	let para = f
+		.add(Def::Parallel {
+			to: perp,
+			through: p[1],
+		})
+		.unwrap();
+	let bis = f.add(Def::PerpBisector(s)).unwrap();
+	let mid = f.add(Def::Midpoint(s)).unwrap();
+	let ang = f.add(Def::AngleBisector(p[1], p[0], p[2])).unwrap();
+	let sh = f.shapes();
+	let dir = |id: Id| match sh[id] {
+		Some(Shape::Line(a, b)) => (a, (b - a).unit().unwrap()),
+		ref s => panic!("{id} is {s:?}"),
+	};
+	assert_eq!(dir(perp), (Pt::new(1.0, 3.0), Pt::new(0.0, 1.0)));
+	assert_eq!(dir(para), (Pt::new(4.0, 0.0), Pt::new(0.0, 1.0)));
+	assert_eq!(dir(bis), (Pt::new(2.0, 0.0), Pt::new(0.0, 1.0)));
+	assert!(close(pt(&f, mid), Pt::new(2.0, 0.0)));
+	// Half of the angle at A between AB (along x) and AC.
+	let (v, u) = dir(ang);
+	assert!(close(v, Pt::new(0.0, 0.0)));
+	assert!((u.angle() - 3f64.atan2(1.0) / 2.0).abs() < 1e-12);
+	// B moves: everything built on the segment turns with it.
+	f.move_point(p[1], Pt::new(0.0, 4.0));
+	assert!(close(pt(&f, mid), Pt::new(0.0, 2.0)));
+	let sh = f.shapes();
+	assert!(matches!(sh[perp], Some(Shape::Line(a, b)) if close(a, Pt::new(1.0, 3.0)) && close(b, Pt::new(0.0, 3.0))));
+	// A straight angle is bisected by the perpendicular at the vertex.
+	let (mut g, q) = points(&[(-1.0, 0.0), (0.0, 0.0), (2.0, 0.0)]);
+	let straight = g.add(Def::AngleBisector(q[0], q[1], q[2])).unwrap();
+	assert!(
+		matches!(g.shapes()[straight], Some(Shape::Line(a, b)) if close(a, Pt::default()) && (b - a).x.abs() < 1e-12)
+	);
+	// They take what TI's tools take.
+	assert_eq!(f.add(Def::Midpoint(perp)), Err(Error::WrongKind(perp)));
+	assert_eq!(
+		f.add(Def::Perpendicular {
+			to: p[0],
+			through: p[2]
+		}),
+		Err(Error::WrongKind(p[0]))
+	);
+	assert_eq!(f.add(Def::AngleBisector(p[0], p[0], p[2])), Err(Error::Degenerate));
+	// A segment shrunk to a point has no direction, but still a midpoint.
+	f.move_point(p[1], Pt::new(0.0, 0.0));
+	let sh = f.shapes();
+	assert_eq!((sh[perp].clone(), sh[bis].clone()), (None, None));
+	assert!(close(pt(&f, mid), Pt::new(0.0, 0.0)));
+}
+
+#[test]
 fn free_points_move_and_children_follow() {
 	let (mut f, p) = points(&[(0.0, 0.0), (4.0, 0.0)]);
 	let s = f.add(Def::Segment(p[0], p[1])).unwrap();

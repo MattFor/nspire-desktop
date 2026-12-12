@@ -142,7 +142,10 @@ impl Geometry {
 			let p = |i: usize| o.parents.get(i).and_then(|t| map.get(t)).copied();
 			let pp = || Some((p(0)?, p(1)?));
 			let def = match o.constructor.as_str() {
-				"point_" => o.at.map(|[x, y]| Def::Point(Pt::new(x, y))),
+				"point_" => {
+					o.at.filter(|a| a.iter().all(|v| v.is_finite()))
+						.map(|[x, y]| Def::Point(Pt::new(x, y)))
+				}
 				"pton_l" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
 				"circle_p" => p(0)
 					.zip(o.param("r"))
@@ -170,6 +173,7 @@ impl Geometry {
 				(o.class == "point")
 					.then_some(o.at)
 					.flatten()
+					.filter(|a| a.iter().all(|v| v.is_finite()))
 					.map(|[x, y]| Def::Point(Pt::new(x, y)))
 			});
 			if let Some(Ok(id)) = def.map(|d| fig.add(d)) {
@@ -181,7 +185,7 @@ impl Geometry {
 	}
 }
 
-/// What the tools build on points.
+/// What the tools build on objects they take one click at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Construct {
 	/// Between two points.
@@ -192,14 +196,51 @@ pub enum Construct {
 	Circle,
 	/// Three corners.
 	Triangle,
+	/// Construction ▸ Perpendicular: a straight object, then the point it goes through.
+	Perpendicular,
+	/// Construction ▸ Parallel: a straight object, then the point it goes through.
+	Parallel,
+	/// Construction ▸ Perpendicular Bisector of a segment.
+	PerpBisector,
+	/// Construction ▸ Angle Bisector: three points, the vertex second.
+	AngleBisector,
+	/// Construction ▸ Midpoint of a segment.
+	Midpoint,
+}
+
+/// What a tool takes at one click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+	/// A point; a click elsewhere makes one.
+	Point,
+	/// A line, segment, ray or vector.
+	Straight,
+	/// A segment.
+	Segment,
+}
+
+impl Takes {
+	/// Whether an object of TI's class `class` fits.
+	pub fn fits(self, class: &str) -> bool {
+		match self {
+			Takes::Point => class == "point",
+			Takes::Straight => matches!(class, "line" | "segment" | "ray" | "vector"),
+			Takes::Segment => class == "segment",
+		}
+	}
 }
 
 impl Construct {
-	const ALL: [Construct; 4] = [
+	const ALL: [Construct; 9] = [
 		Construct::Segment,
 		Construct::Vector,
 		Construct::Circle,
 		Construct::Triangle,
+		Construct::Perpendicular,
+		Construct::Parallel,
+		Construct::PerpBisector,
+		Construct::AngleBisector,
+		Construct::Midpoint,
 	];
 
 	/// TI's name of the tool, for the undo label.
@@ -209,12 +250,23 @@ impl Construct {
 			Construct::Vector => "Vector",
 			Construct::Circle => "Circle",
 			Construct::Triangle => "Triangle",
+			Construct::Perpendicular => "Perpendicular",
+			Construct::Parallel => "Parallel",
+			Construct::PerpBisector => "Perpendicular Bisector",
+			Construct::AngleBisector => "Angle Bisector",
+			Construct::Midpoint => "Midpoint",
 		}
 	}
 
-	/// How many points it takes.
-	pub fn points(self) -> usize {
-		if self == Construct::Triangle { 3 } else { 2 }
+	/// What it takes, click by click.
+	pub fn takes(self) -> &'static [Takes] {
+		use Takes::{Point as P, Segment as S, Straight as L};
+		match self {
+			Construct::Segment | Construct::Vector | Construct::Circle => &[P, P],
+			Construct::Triangle | Construct::AngleBisector => &[P, P, P],
+			Construct::Perpendicular | Construct::Parallel => &[L, P],
+			Construct::PerpBisector | Construct::Midpoint => &[S],
+		}
 	}
 
 	/// (class, constructor) as TI writes them.
@@ -224,6 +276,11 @@ impl Construct {
 			Construct::Vector => ("vector", "vector_pp"),
 			Construct::Circle => ("circle", "circle_pp"),
 			Construct::Triangle => ("triangle", "triangle_ppp"),
+			Construct::Perpendicular => ("line", "perpline_lp"),
+			Construct::Parallel => ("line", "paraline_lp"),
+			Construct::PerpBisector => ("line", "perpbis_s"),
+			Construct::AngleBisector => ("line", "anglebis_ppp"),
+			Construct::Midpoint => ("point", "midpt_s"),
 		}
 	}
 
@@ -236,6 +293,11 @@ impl Construct {
 				through: *t,
 			},
 			(Construct::Triangle, [a, b, c]) => Def::Triangle(*a, *b, *c),
+			(Construct::Perpendicular, [l, p]) => Def::Perpendicular { to: *l, through: *p },
+			(Construct::Parallel, [l, p]) => Def::Parallel { to: *l, through: *p },
+			(Construct::PerpBisector, [s]) => Def::PerpBisector(*s),
+			(Construct::AngleBisector, [a, v, c]) => Def::AngleBisector(*a, *v, *c),
+			(Construct::Midpoint, [s]) => Def::Midpoint(*s),
 			_ => return None,
 		})
 	}
@@ -273,11 +335,11 @@ pub enum GeometryEdit {
 		/// A ray, not a line.
 		ray: bool,
 	},
-	/// An object built on points.
+	/// An object built on others.
 	Add {
 		/// What to build.
 		kind: Construct,
-		/// Point ids, as many as it takes.
+		/// The ids of what it takes ([`Construct::takes`]), in order.
 		parents: Vec<u32>,
 	},
 	/// Moves points: a free point to its position, a point on an object to the nearest position on it.
@@ -352,11 +414,21 @@ fn append(objs: &mut Element, ns: &Ns, body: &str) -> Result<(), Error> {
 	Ok(())
 }
 
-fn point_xml(p: &str, id: u32, ctor: &str, at: Pt) -> String {
+/// `par` with each id followed by a space, as TI writes it; nothing without parents.
+fn par_xml(p: &str, parents: &[u32]) -> String {
+	if parents.is_empty() {
+		return String::new();
+	}
+	let ids: String = parents.iter().map(|id| format!("{id} ")).collect();
+	format!("<{p}:par>{ids}</{p}:par>")
+}
+
+fn point_xml(p: &str, id: u32, parents: &[u32], ctor: &str, at: Pt) -> String {
 	format!(
-		"<{p}:point><{p}:id>{id}</{p}:id>{ctor}<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:acol>{POINT_COLOUR}</{p}:acol>\
+		"<{p}:point><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:acol>{POINT_COLOUR}</{p}:acol>\
 		<{p}:adst>0</{p}:adst><{p}:ansy>0</{p}:ansy><{p}:asho>1</{p}:asho><{p}:aloc>0</{p}:aloc>\
 		<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:point>",
+		par = par_xml(p, parents),
 		x = n(at.x),
 		y = n(at.y),
 		t = tail(p),
@@ -384,7 +456,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			append(
 				objs_mut(w, ns)?,
 				ns,
-				&point_xml(&p, next, &format!("<{p}:point_></{p}:point_>"), at),
+				&point_xml(&p, next, &[], &format!("<{p}:point_></{p}:point_>"), at),
 			)
 		}
 		GeometryEdit::AddPointOn { on, at } => {
@@ -403,12 +475,7 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 				<{p}:sg>0</{p}:sg></{p}:pton_l>",
 				t = n(t)
 			);
-			let body = point_xml(&p, next, &ctor, q).replacen(
-				&format!("<{p}:id>{next}</{p}:id>"),
-				&format!("<{p}:id>{next}</{p}:id><{p}:par>{on} </{p}:par>"),
-				1,
-			);
-			append(objs_mut(w, ns)?, ns, &body)
+			append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &[on], &ctor, q))
 		}
 		GeometryEdit::AddCircle { centre, radius } => {
 			if !page.objects.iter().any(|o| o.id == centre && o.class == "point") {
@@ -455,36 +522,54 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::Add { kind, parents } => {
-			let points = parents
-				.iter()
-				.all(|id| page.objects.iter().any(|o| o.id == *id && o.class == "point"));
+			let takes = kind.takes();
+			let fits = parents.len() == takes.len()
+				&& parents
+					.iter()
+					.zip(takes)
+					.all(|(id, t)| page.objects.iter().any(|o| o.id == *id && t.fits(&o.class)));
 			let distinct = parents.iter().enumerate().all(|(i, id)| !parents[..i].contains(id));
-			if parents.len() != kind.points() || !points || !distinct {
-				return Err(invalid(format!(
-					"{} needs {} different points",
-					kind.title(),
-					kind.points()
-				)));
-			}
+			// The figure must hold it too, so that it can be drawn and its cached position written.
+			let mut fig = fig;
+			let built = parents
+				.iter()
+				.map(|id| ti.iter().position(|t| t == id))
+				.collect::<Option<Vec<_>>>()
+				.and_then(|ids| kind.def(&ids))
+				.and_then(|d| fig.add(d).ok());
+			let Some(built) = built.filter(|_| fits && distinct) else {
+				return Err(invalid(format!("{} cannot be built on these objects", kind.title())));
+			};
 			let (class, ctor) = kind.ti();
-			let par: String = parents.iter().map(|id| format!("{id} ")).collect();
-			let attrs = match kind {
-				Construct::Triangle => format!(
+			let ctor_xml = format!("<{p}:{ctor}></{p}:{ctor}>");
+			if class == "point" {
+				let Some(Shape::Point(at)) = fig.shapes()[built] else {
+					return Err(invalid(format!("{} has no position here", kind.title())));
+				};
+				return append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &parents, &ctor_xml, at));
+			}
+			let straight = |smart: u8| {
+				format!(
+					"<{p}:smrt>{smart}</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1><{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco>\
+					<{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales>"
+				)
+			};
+			let attrs = match class {
+				"triangle" => format!(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
-				Construct::Circle => format!(
+				"circle" => format!(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:aces>0</{p}:aces>"
 				),
-				Construct::Segment | Construct::Vector => format!(
-					"<{p}:smrt>0</{p}:smrt><{p}:sm1>\u{2212}6</{p}:sm1><{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco>\
-					<{p}:acst>0</{p}:acst><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales>"
-				),
+				// TI keeps a constructed line's extent itself (smrt 1).
+				"line" => straight(1),
+				_ => straight(0),
 			};
 			let body = format!(
-				"<{p}:{class}><{p}:id>{next}</{p}:id><{p}:par>{par}</{p}:par><{p}:{ctor}></{p}:{ctor}>{attrs}\
-				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:{class}>",
+				"<{p}:{class}><{p}:id>{next}</{p}:id>{par}{ctor_xml}{attrs}<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:{class}>",
+				par = par_xml(&p, &parents),
 				t = tail(&p)
 			);
 			append(objs_mut(w, ns)?, ns, &body)

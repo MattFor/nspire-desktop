@@ -90,11 +90,11 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Construction",
 		&[
-			Off("Perpendicular"),
-			Off("Parallel"),
-			Off("Perpendicular Bisector"),
-			Off("Angle Bisector"),
-			Off("Midpoint"),
+			Insert("Perpendicular", "perpendicular"),
+			Insert("Parallel", "parallel"),
+			Insert("Perpendicular Bisector", "perpendicular-bisector"),
+			Insert("Angle Bisector", "angle-bisector"),
+			Insert("Midpoint", "midpoint"),
 			Separator,
 			Off("Locus"),
 			Off("Compass"),

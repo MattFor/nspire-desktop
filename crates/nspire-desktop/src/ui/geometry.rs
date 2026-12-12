@@ -2,15 +2,17 @@
 //! as labels over it. The pointer selects objects and drags points (a dragged segment, line or shape moves the free
 //! points it rests on); the Point, Segment, Line, Ray, Vector, Circle and Triangle tools build objects with clicks
 //! as TI's do, taking a point under the pointer or making a new one. The Circle tool takes a centre, then a click
-//! for the radius. A name typed right after a point is placed labels it. Every finished action is one undo step in
-//! the document.
+//! for the radius. The Construction tools take a line or segment and points: Perpendicular, Parallel,
+//! Perpendicular Bisector, Angle Bisector and Midpoint. A name typed right after a point is placed labels it. Every
+//! finished action is one undo step in the document.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{Construct, Geometry, GeometryEdit};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Takes};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Figure, Id, Pt, Shape};
 
@@ -43,15 +45,30 @@ pub enum Tool {
 	Circle,
 	/// Shapes ▸ Triangle.
 	Triangle,
+	/// Construction ▸ Perpendicular.
+	Perpendicular,
+	/// Construction ▸ Parallel.
+	Parallel,
+	/// Construction ▸ Perpendicular Bisector.
+	PerpBisector,
+	/// Construction ▸ Angle Bisector.
+	AngleBisector,
+	/// Construction ▸ Midpoint.
+	Midpoint,
 }
 
 impl Tool {
-	/// Points the tool takes, and what it builds from them.
-	fn build(self) -> Option<(usize, Construct)> {
+	/// What the tool builds from the objects it takes.
+	fn build(self) -> Option<Construct> {
 		Some(match self {
-			Tool::Segment => (2, Construct::Segment),
-			Tool::Vector => (2, Construct::Vector),
-			Tool::Triangle => (3, Construct::Triangle),
+			Tool::Segment => Construct::Segment,
+			Tool::Vector => Construct::Vector,
+			Tool::Triangle => Construct::Triangle,
+			Tool::Perpendicular => Construct::Perpendicular,
+			Tool::Parallel => Construct::Parallel,
+			Tool::PerpBisector => Construct::PerpBisector,
+			Tool::AngleBisector => Construct::AngleBisector,
+			Tool::Midpoint => Construct::Midpoint,
 			Tool::Pointer | Tool::Point | Tool::Circle | Tool::Line | Tool::Ray => return None,
 		})
 	}
@@ -83,6 +100,8 @@ pub struct Inner {
 	tab: WeakTab,
 	pane: PaneId,
 	page: RefCell<Option<Geometry>>,
+	/// Each object's place in the page's object list, by TI id.
+	index: RefCell<HashMap<u32, usize>>,
 	figure: RefCell<Figure>,
 	/// TI's id of each figure object, by figure id.
 	ti: RefCell<Vec<u32>>,
@@ -166,6 +185,7 @@ impl GeometryView {
 			tab: tab.downgrade(),
 			pane,
 			page: RefCell::new(None),
+			index: RefCell::new(HashMap::new()),
 			figure: RefCell::new(Figure::new()),
 			ti: RefCell::new(Vec::new()),
 			tool: Cell::new(Tool::Pointer),
@@ -211,6 +231,10 @@ impl GeometryView {
 			self.unit
 				.set_markup(&format!("1 <i>{}</i>", glib::markup_escape_text(&p.unit)));
 		}
+		*self.index.borrow_mut() = page
+			.iter()
+			.flat_map(|p| p.objects.iter().enumerate().map(|(i, o)| (o.id, i)))
+			.collect();
 		*self.page.borrow_mut() = page;
 		if self.selected.get().is_some_and(|s| self.fig_id(s).is_none()) {
 			self.selected.set(None);
@@ -221,6 +245,11 @@ impl GeometryView {
 
 	fn fig_id(&self, ti: u32) -> Option<Id> {
 		self.ti.borrow().iter().position(|&t| t == ti)
+	}
+
+	/// The object with TI id `id`.
+	fn object<'p>(&self, page: &'p Geometry, id: u32) -> Option<&'p FigObject> {
+		self.index.borrow().get(&id).and_then(|&i| page.objects.get(i))
 	}
 
 	fn view(&self) -> [f64; 2] {
@@ -254,7 +283,7 @@ impl GeometryView {
 		// Shapes first, points over them.
 		for pass in [false, true] {
 			for (i, s) in shapes.iter().enumerate() {
-				let (Some(s), Some(o)) = (s, page.objects.iter().find(|o| o.id == ti[i])) else {
+				let (Some(s), Some(o)) = (s, self.object(page, ti[i])) else {
 					continue;
 				};
 				if !o.shown || matches!(s, Shape::Point(_)) != pass {
@@ -400,7 +429,7 @@ impl GeometryView {
 				continue;
 			}
 			// Names and measurements only; the analytic window's labels belong to Graphs.
-			let owner = o.parents.first().and_then(|p| page.objects.iter().find(|q| q.id == *p));
+			let owner = o.parents.first().and_then(|p| self.object(page, *p));
 			if owner.is_none_or(|q| {
 				nspire_doc::apps::ANALYTIC.contains(&q.class.as_str())
 					|| q.class == "number" && q.constructor == "axisval"
@@ -456,21 +485,32 @@ impl GeometryView {
 			})
 	}
 
+	/// The shown object nearest widget pixel `(x, y)` that a tool step can take.
+	fn hit_fitting(&self, x: f64, y: f64, want: Takes) -> Option<u32> {
+		let at = self.page_at(x, y);
+		let shapes = self.figure.borrow().shapes();
+		let ti = self.ti.borrow();
+		let page = self.page.borrow();
+		let page = page.as_ref()?;
+		shapes
+			.iter()
+			.enumerate()
+			.filter_map(|(i, s)| Some((ti[i], s.as_ref()?)))
+			.filter(|(t, _)| self.object(page, *t).is_some_and(|o| o.shown && want.fits(&o.class)))
+			.map(|(t, s)| (t, s.distance(at) * K))
+			.filter(|(_, d)| *d <= NEAR)
+			.min_by(|a, b| a.1.total_cmp(&b.1))
+			.map(|(t, _)| t)
+	}
+
 	fn class(&self, ti: u32) -> Option<String> {
 		let page = self.page.borrow();
-		page.as_ref()?
-			.objects
-			.iter()
-			.find(|o| o.id == ti)
-			.map(|o| o.class.clone())
+		self.object(page.as_ref()?, ti).map(|o| o.class.clone())
 	}
 
 	fn shown(&self, ti: u32) -> bool {
-		self.page
-			.borrow()
-			.as_ref()
-			.and_then(|p| p.objects.iter().find(|o| o.id == ti))
-			.is_some_and(|o| o.shown)
+		let page = self.page.borrow();
+		page.as_ref().and_then(|p| self.object(p, ti)).is_some_and(|o| o.shown)
 	}
 
 	fn apply(&self, label: &str, edit: GeometryEdit) -> Option<u32> {
@@ -539,6 +579,17 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
+		// A step that takes a line or a segment: a click elsewhere does nothing.
+		let want = tool
+			.build()
+			.and_then(|k| k.takes().get(self.taken.borrow().len()).copied());
+		if let Some(want) = want.filter(|w| *w != Takes::Point) {
+			if let Some(id) = self.hit_fitting(x, y, want) {
+				self.take(id);
+			}
+			self.area.queue_draw();
+			return;
+		}
 		// An existing point, a new point on the line under the pointer, or a free point.
 		let point = self.hit(x, y, true).or_else(|| {
 			let on = self
@@ -564,18 +615,22 @@ impl GeometryView {
 		if two_step {
 			self.taken.borrow_mut().push(point);
 		}
-		if let Some((n, kind)) = tool.build() {
-			let mut taken = self.taken.borrow_mut();
-			if !taken.contains(&point) {
-				taken.push(point);
-			}
-			if taken.len() == n {
-				let parents = std::mem::take(&mut *taken);
-				drop(taken);
-				self.apply(kind.title(), GeometryEdit::Add { kind, parents });
-			}
-		}
+		self.take(point);
 		self.area.queue_draw();
+	}
+
+	/// A building tool takes object `id`; with all it needs, it builds.
+	fn take(&self, id: u32) {
+		let Some(kind) = self.tool.get().build() else { return };
+		let mut taken = self.taken.borrow_mut();
+		if !taken.contains(&id) {
+			taken.push(id);
+		}
+		if taken.len() == kind.takes().len() {
+			let parents = std::mem::take(&mut *taken);
+			drop(taken);
+			self.apply(kind.title(), GeometryEdit::Add { kind, parents });
+		}
 	}
 
 	/// Start a drag at widget pixel `(x, y)`: on a point or object with the pointer, the free points it rests on.
@@ -766,6 +821,11 @@ impl GeometryView {
 			"vector" => Tool::Vector,
 			"circle" => Tool::Circle,
 			"triangle" => Tool::Triangle,
+			"perpendicular" => Tool::Perpendicular,
+			"parallel" => Tool::Parallel,
+			"perpendicular-bisector" => Tool::PerpBisector,
+			"angle-bisector" => Tool::AngleBisector,
+			"midpoint" => Tool::Midpoint,
 			_ => return,
 		};
 		self.set_tool(tool);

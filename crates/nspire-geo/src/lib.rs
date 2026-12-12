@@ -95,6 +95,26 @@ pub enum Def {
 		/// Sides, at least three.
 		sides: u32,
 	},
+	/// The line through a point at right angles to a straight object.
+	Perpendicular {
+		/// The line, segment, ray or vector.
+		to: Id,
+		/// The point.
+		through: Id,
+	},
+	/// The line through a point parallel to a straight object.
+	Parallel {
+		/// The line, segment, ray or vector.
+		to: Id,
+		/// The point.
+		through: Id,
+	},
+	/// The perpendicular bisector of a segment.
+	PerpBisector(Id),
+	/// The line that halves the angle at the second point.
+	AngleBisector(Id, Id, Id),
+	/// The midpoint of a segment.
+	Midpoint(Id),
 }
 
 /// What a definition needs of a parent.
@@ -102,6 +122,8 @@ pub enum Def {
 enum Need {
 	Point,
 	Round,
+	Straight,
+	Segment,
 	Any,
 }
 
@@ -112,7 +134,7 @@ impl Def {
 	}
 
 	fn needs(&self) -> Vec<(Id, Need)> {
-		use Need::{Any, Point as P, Round};
+		use Need::{Any, Point as P, Round, Segment as Seg, Straight};
 		match self {
 			Def::Point(_) => Vec::new(),
 			Def::PointOn { on, .. } => vec![(*on, Any)],
@@ -122,7 +144,11 @@ impl Def {
 			Def::Circle { centre, through } => vec![(*centre, P), (*through, P)],
 			Def::CircleRadius { centre, .. } => vec![(*centre, P)],
 			Def::LineDir { point, .. } | Def::RayDir { point, .. } => vec![(*point, P)],
-			Def::Arc(a, b, c) | Def::Triangle(a, b, c) | Def::Rectangle(a, b, c) => vec![(*a, P), (*b, P), (*c, P)],
+			Def::Arc(a, b, c) | Def::Triangle(a, b, c) | Def::Rectangle(a, b, c) | Def::AngleBisector(a, b, c) => {
+				vec![(*a, P), (*b, P), (*c, P)]
+			}
+			Def::Perpendicular { to, through } | Def::Parallel { to, through } => vec![(*to, Straight), (*through, P)],
+			Def::PerpBisector(s) | Def::Midpoint(s) => vec![(*s, Seg)],
 			Def::Polygon(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::RegularPolygon { centre, vertex, .. } => vec![(*centre, P), (*vertex, P)],
 		}
@@ -130,7 +156,27 @@ impl Def {
 
 	/// Whether it makes a point.
 	pub fn is_point(&self) -> bool {
-		matches!(self, Def::Point(_) | Def::PointOn { .. } | Def::Intersection { .. })
+		matches!(
+			self,
+			Def::Point(_) | Def::PointOn { .. } | Def::Intersection { .. } | Def::Midpoint(_)
+		)
+	}
+
+	fn is_straight(&self) -> bool {
+		matches!(
+			self,
+			Def::Line(..)
+				| Def::Segment(..)
+				| Def::Ray(..)
+				| Def::Vector(..)
+				| Def::LineDir { .. }
+				| Def::RayDir { .. }
+				| Def::Tangent { .. }
+				| Def::Perpendicular { .. }
+				| Def::Parallel { .. }
+				| Def::PerpBisector(_)
+				| Def::AngleBisector(..)
+		)
 	}
 
 	fn is_round(&self) -> bool {
@@ -180,6 +226,8 @@ impl Figure {
 			let fits = match need {
 				Need::Point => parent.is_point(),
 				Need::Round => parent.is_round(),
+				Need::Straight => parent.is_straight(),
+				Need::Segment => matches!(parent, Def::Segment(..)),
 				Need::Any => true,
 			};
 			if !fits {
@@ -199,7 +247,14 @@ impl Figure {
 			Def::RegularPolygon { sides, .. } => *sides >= 3 && distinct(2),
 			Def::Intersection { a, b, .. } => a != b,
 			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
-			Def::PointOn { .. } | Def::Tangent { .. } | Def::CircleRadius { .. } | Def::Point(_) => true,
+			Def::PointOn { .. }
+			| Def::Tangent { .. }
+			| Def::CircleRadius { .. }
+			| Def::Point(_)
+			| Def::Perpendicular { .. }
+			| Def::Parallel { .. }
+			| Def::PerpBisector(_)
+			| Def::Midpoint(_) => true,
 			_ => distinct(parents.len()),
 		};
 		if !ok {
@@ -371,6 +426,34 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			let (c, v) = two(*centre, *vertex)?;
 			let n = (*sides).max(3);
 			Shape::Polygon((0..n).map(|k| v.rotate(c, TAU * f64::from(k) / f64::from(n))).collect())
+		}
+		Def::Perpendicular { to, through } | Def::Parallel { to, through } => {
+			let (a, b, ..) = s.get(*to)?.as_ref()?.linear()?;
+			let d = (b - a).unit()?;
+			let q = p(*through)?;
+			Shape::Line(
+				q,
+				q + if matches!(def, Def::Perpendicular { .. }) {
+					d.perp()
+				} else {
+					d
+				},
+			)
+		}
+		Def::PerpBisector(seg) => {
+			let (a, b, ..) = s.get(*seg)?.as_ref()?.linear()?;
+			let m = (a + b) * 0.5;
+			Shape::Line(m, m + (b - a).unit()?.perp())
+		}
+		Def::Midpoint(seg) => {
+			let (a, b, ..) = s.get(*seg)?.as_ref()?.linear()?;
+			Shape::Point((a + b) * 0.5)
+		}
+		Def::AngleBisector(a, v, c) => {
+			let (a, v, c) = (p(*a)?, p(*v)?, p(*c)?);
+			let (u, w) = ((a - v).unit()?, (c - v).unit()?);
+			// A straight angle's two directions cancel: its bisector is the perpendicular at the vertex.
+			Shape::Line(v, v + (u + w).unit().unwrap_or_else(|| u.perp()))
 		}
 	})
 }

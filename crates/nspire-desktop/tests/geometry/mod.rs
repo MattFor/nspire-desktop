@@ -11,6 +11,7 @@ use super::{Ctx, Test, check, focus_main, keep_sample, tab};
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry", editor_geometry),
 	("editor_geometry_mouse", editor_geometry_mouse),
+	("editor_geometry_constructions", editor_geometry_constructions),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -102,6 +103,71 @@ pub fn editor_geometry(c: &Ctx) -> Result<(), String> {
 	c.wait("A back", || {
 		figure(&t.doc.borrow()).is_ok_and(|g| point(&g, "A") == Some([40.0, 50.0]))
 	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+/// The Construction tools build on a segment, a line and points as TI's do, and what they build follows a drag.
+pub fn editor_geometry_constructions(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let steps: &[(&str, &[(f64, f64)])] = &[
+		("point", &[(40.0, 50.0), (48.0, 50.0), (45.0, 44.0)]),
+		("segment", &[(40.0, 50.0), (48.0, 50.0)]),
+		// A click off a line or segment takes nothing: the perpendicular waits for its line.
+		("perpendicular", &[(30.0, 40.0), (41.5, 50.0), (45.0, 44.0)]),
+		("parallel", &[(45.0, 47.0), (40.0, 50.0)]),
+		("perpendicular-bisector", &[(46.5, 50.0)]),
+		("angle-bisector", &[(48.0, 50.0), (40.0, 50.0), (45.0, 44.0)]),
+		("midpoint", &[(42.5, 50.0)]),
+	];
+	for (tool, clicks) in steps {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in *clicks {
+			v.click_page(x, y);
+		}
+	}
+	let g = figure(&t.doc.borrow())?;
+	let built: Vec<(&str, &str)> = g.objects[21..]
+		.iter()
+		.map(|o| (o.class.as_str(), o.constructor.as_str()))
+		.collect();
+	check(
+		built
+			== [
+				("point", "point_"),
+				("point", "point_"),
+				("point", "point_"),
+				("segment", "seg_pp"),
+				("line", "perpline_lp"),
+				("line", "paraline_lp"),
+				("line", "perpbis_s"),
+				("line", "anglebis_ppp"),
+				("point", "midpt_s"),
+			],
+		|| format!("{built:?}"),
+	)?;
+	let mid = |g: &Geometry| g.objects.iter().find(|o| o.constructor == "midpt_s").and_then(|o| o.at);
+	check(mid(&g) == Some([44.0, 50.0]), || format!("{:?}", mid(&g)))?;
+	c.h.shot("geometry-constructions.png")?;
+	w.activate_with("geometry-menu", "pointer");
+	v.drag_page((48.0, 50.0), (48.0, 52.0));
+	let g = figure(&t.doc.borrow())?;
+	check(
+		mid(&g).is_some_and(|[x, y]| Pt::new(x, y).dist(Pt::new(44.0, 51.0)) < 1e-9),
+		|| format!("{:?}", mid(&g)),
+	)?;
+	c.h.shot("geometry-constructions-dragged.png")?;
+	keep_sample(&t, "geometry-constructions")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

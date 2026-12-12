@@ -4,7 +4,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{Construct, Geometry, GeometryEdit};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
 use nspire_geo::{Pt, Shape};
 
@@ -408,6 +408,119 @@ fn corpus_figures_read_and_undo_to_the_original() {
 		}
 	}
 	eprintln!("{panes} Graphs & Geometry panes");
+}
+
+#[test]
+fn constructions_are_written_as_ti_writes_them_and_follow_a_move() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let add = |doc: &mut Document, kind: Construct, parents: Vec<u32>| edit(doc, GeometryEdit::Add { kind, parents });
+	let perp = add(&mut doc, Construct::Perpendicular, vec![s, c]);
+	let para = add(&mut doc, Construct::Parallel, vec![perp, a]);
+	let bis = add(&mut doc, Construct::PerpBisector, vec![s]);
+	let ang = add(&mut doc, Construct::AngleBisector, vec![b, a, c]);
+	let mid = add(&mut doc, Construct::Midpoint, vec![s]);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	// TI 6.3's forms (run 2 of 2026-12-05).
+	let line = |id: u32, par: &str, ctor: &str| {
+		format!(
+			"<gg:line><gg:id>{id}</gg:id><gg:par>{par}</gg:par><gg:{ctor}></gg:{ctor}><gg:smrt>1</gg:smrt>\
+			<gg:sm1>\u{2212}6</gg:sm1><gg:sm2>6</gg:sm2><gg:alco>65536</gg:alco><gg:acst>0</gg:acst><gg:apst>0</gg:apst>\
+			<gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:ales>0</gg:ales><gg:lbl></gg:lbl><gg:stat>0</gg:stat>"
+		)
+	};
+	for want in [
+		line(perp, &format!("{s} {c} "), "perpline_lp"),
+		line(para, &format!("{perp} {a} "), "paraline_lp"),
+		line(bis, &format!("{s} "), "perpbis_s"),
+		line(ang, &format!("{b} {a} {c} "), "anglebis_ppp"),
+		format!(
+			"<gg:point><gg:id>{mid}</gg:id><gg:par>{s} </gg:par><gg:midpt_s></gg:midpt_s><gg:x>44</gg:x><gg:y>30</gg:y>"
+		),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	keep(&doc, "zzgeo-rt-constructions");
+	// B moves: the midpoint's cached place follows, and so does every line.
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [48.0, 34.0])]));
+	assert_eq!(
+		page(&doc).objects.iter().find(|o| o.id == mid).and_then(|o| o.at),
+		Some([44.0, 32.0])
+	);
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let g = page(&back);
+	let (fig, ti) = g.figure();
+	assert_eq!(ti.len(), 10, "every object is in the figure");
+	let shape = |id: u32| fig.shapes()[ti.iter().position(|&t| t == id).expect("in the figure")].clone();
+	let Some(Shape::Line(p, q)) = shape(perp) else {
+		panic!("{:?}", shape(perp))
+	};
+	assert!(p.dist(Pt::new(44.0, 36.0)) < 1e-9 && (q - p).dot(Pt::new(8.0, 4.0)).abs() < 1e-9);
+	assert!(matches!(shape(bis), Some(Shape::Line(m, _)) if m.dist(Pt::new(44.0, 32.0)) < 1e-9));
+	// The tools take only what TI's do.
+	for (kind, parents) in [
+		(Construct::Perpendicular, vec![a, c]),
+		(Construct::Midpoint, vec![perp]),
+		(Construct::PerpBisector, vec![a]),
+		(Construct::AngleBisector, vec![a, a, c]),
+		(Construct::Parallel, vec![s]),
+	] {
+		let before = doc.save().expect("saves");
+		assert!(
+			doc.apply(Edit::Geometry {
+				pane: PANE,
+				edit: GeometryEdit::Add { kind, parents }
+			})
+			.is_err()
+		);
+		assert_eq!(doc.save().expect("saves"), before);
+	}
+}
+
+/// A `.tns` is foreign input: parents that come later or form a cycle, a NaN position and many objects must
+/// neither hang nor give a position that is not finite.
+#[test]
+fn a_hostile_figure_reads_quickly_and_draws_only_finite_shapes() {
+	let o = |id: u32, class: &str, ctor: &str, parents: &[u32], at: Option<[f64; 2]>| FigObject {
+		id,
+		class: class.into(),
+		constructor: ctor.into(),
+		parents: parents.to_vec(),
+		at,
+		shown: true,
+		..FigObject::default()
+	};
+	let mut objects = vec![
+		o(22, "point", "point_", &[], Some([f64::NAN, 1.0])),
+		o(23, "segment", "seg_pp", &[24, 25], None),
+		o(24, "point", "pton_l", &[24], Some([1.0, 1.0])),
+		o(25, "segment", "seg_pp", &[26, 24], None),
+		o(26, "segment", "seg_pp", &[25, 24], None),
+		o(27, "point", "midpt_s", &[27], Some([f64::INFINITY, 0.0])),
+	];
+	let n = 40_000;
+	objects.extend((0..n).map(|i| o(100 + i, "point", "point_", &[], Some([f64::from(i), 0.0]))));
+	objects.extend((1..n).map(|i| o(100 + n + i, "segment", "seg_pp", &[100 + i - 1, 100 + i], None)));
+	let g = Geometry {
+		scale: 1.0,
+		unit: "cm".into(),
+		view: None,
+		scale_bar: false,
+		objects,
+	};
+	let start = std::time::Instant::now();
+	let (fig, ti) = g.figure();
+	let shapes = fig.shapes();
+	assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+	assert_eq!(
+		ti.len() as u32,
+		1 + 2 * n - 1,
+		"only 24 (as a free point) and the chain"
+	);
+	assert!(shapes.iter().flatten().all(|s| match s {
+		Shape::Point(p) => p.is_finite(),
+		Shape::Segment(a, b) => a.is_finite() && b.is_finite(),
+		_ => false,
+	}));
 }
 
 #[test]
