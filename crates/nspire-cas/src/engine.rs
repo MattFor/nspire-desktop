@@ -371,6 +371,29 @@ impl GiacCas {
 		if string_for_variable(&n) {
 			return Err(CasError::ti(140));
 		}
+		// TI evaluates first, then substitutes; Giac's subst reads the equations under `and`/`or` as false
+		// (x=a or x=b|a=1). Each relation of the evaluated left side gets the values.
+		if let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = &n
+			&& (matches!(
+				lhs.as_ref(),
+				MathNode::Binary {
+					op: BinaryOp::And | BinaryOp::Or,
+					..
+				}
+			) && logic_equation(lhs)
+				|| matches!(top_call(lhs).as_deref(), Some("solve" | "csolve")))
+		{
+			let mut conds = Vec::new();
+			split_and(rhs, &mut conds);
+			if conds.iter().all(|c| is_equation(c)) {
+				let value = self.expression(lhs, s)?;
+				return self.substitute_relations(&value, rhs, s);
+			}
+		}
 		// Giac reads an equation under `and`/`or` as false; TI keeps x=2 and y=2. Each side is evaluated alone.
 		if let MathNode::Binary {
 			op: op @ (BinaryOp::And | BinaryOp::Or),
@@ -484,9 +507,19 @@ impl GiacCas {
 			return Ok(n.clone());
 		}
 		if let (Some("dominantterm"), MathNode::Call { args, .. }) = (top.as_deref(), n)
-			&& let [f, x @ MathNode::Symbol(_), rest @ ..] = args.as_slice()
+			&& let [f, x @ MathNode::Symbol(v), rest @ ..] = args.as_slice()
 		{
-			return self.dominant_term(f, x, rest.first(), 0, s);
+			// A stored x is taken free, then put into the term (oracle W: x:=3, dominantTerm(sin(x),x) is 3).
+			let Some(Definition::Value(value)) = self.find(v).cloned() else {
+				return self.dominant_term(f, x, rest.first(), 0, s);
+			};
+			let _ = self.raw(&format!("purge({})", mangle(v)));
+			let term = self.dominant_term(f, x, rest.first(), 0, s);
+			if let Some(code) = giac_definition(&name_key(v), &Definition::Value(value.clone()), s) {
+				let _ = self.raw(&code);
+			}
+			let put = MathNode::binary(BinaryOp::Eq, x.clone(), value);
+			return self.symbolic(&MathNode::binary(BinaryOp::With, term?, put), s);
 		}
 		if let (Some("domain"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x)] = args.as_slice()
@@ -515,6 +548,48 @@ impl GiacCas {
 			let (lo, hi) = (bounds.first().cloned(), bounds.get(1).cloned());
 			return self.extremum(f, x, lo, hi, top.as_deref() == Some("fmax"), s);
 		}
+		// solve(f≠g,x) of polynomials: x≠ each root of f=g, as TI writes it (oracle W: x≠−3 and x≠3).
+		if let (Some("solve"), MathNode::Call { name, args }) = (top.as_deref(), n)
+			&& let [
+				MathNode::Binary {
+					op: BinaryOp::Ne,
+					lhs,
+					rhs,
+				},
+				x @ MathNode::Symbol(v),
+			] = args.as_slice()
+			&& is_polynomial(lhs, v)
+			&& is_polynomial(rhs, v)
+		{
+			let eq = MathNode::binary(BinaryOp::Eq, lhs.as_ref().clone(), rhs.as_ref().clone());
+			let mut alts = Vec::new();
+			split_or(
+				&self.symbolic(&MathNode::call(name, vec![eq, x.clone()]), s)?,
+				&mut alts,
+			);
+			let roots = alts
+				.iter()
+				.map(|a| match a {
+					MathNode::Binary {
+						op: BinaryOp::Eq,
+						lhs,
+						rhs,
+					} if **lhs == *x => Some(MathNode::binary(BinaryOp::Ne, x.clone(), rhs.as_ref().clone())),
+					_ => None,
+				})
+				.collect::<Option<Vec<_>>>();
+			match alts.as_slice() {
+				[MathNode::Constant(Constant::False)] => return Ok(MathNode::Constant(Constant::True)),
+				[MathNode::Constant(Constant::True)] => return Ok(MathNode::Constant(Constant::False)),
+				_ => {
+					if let Some(r) =
+						roots.and_then(|r| r.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)))
+					{
+						return Ok(r);
+					}
+				}
+			}
+		}
 		let mut t = Translator::new(s);
 		t.real_roots = s.complex == ComplexFormat::Real && matches!(top.as_deref(), Some("solve" | "zeros"));
 		// TI leaves series and taylor of an undefined function unevaluated, with the point: series(f(1/x),x,3,0).
@@ -541,7 +616,7 @@ impl GiacCas {
 			}
 		}
 		// A stored ODE (`…→ode`, then deSolve(ode and y(0)=0,x,y)) reaches deSolve as written: its y' a derivative.
-		let inlined = self.inline_desolve(n);
+		let inlined = self.inline_numeric_with(&self.inline_desolve(n), s);
 		let n = &inlined;
 		// TI's names that end in _ are complex: real(z_) stays real(z_).
 		let mut complex = Vec::new();
@@ -812,12 +887,18 @@ impl GiacCas {
 			if top.as_deref() == Some("zeros") {
 				let mut approx = *s;
 				approx.calculation = CalculationMode::Approximate;
-				let key = |r: &Vec<MathNode>| match r
-					.first()
-					.map(|e| evaluate(e, &nspire_math::eval::NoEnvironment, &approx))
-				{
-					Some(Ok(Value::Number(v))) => Some(v.to_f64()),
-					_ => None,
+				// By the first column, ties by the next (oracle W: [[1,2][1,−2][−1,2][−1,−2]]).
+				let key = |r: &Vec<MathNode>| {
+					let value = |e: &MathNode| match evaluate(e, &nspire_math::eval::NoEnvironment, &approx) {
+						Ok(Value::Number(v)) => Some(v.to_f64()),
+						_ => None,
+					};
+					let first = value(r.first()?)?;
+					Some(
+						std::iter::once(first)
+							.chain(r.iter().skip(1).map(|e| value(e).unwrap_or(0.0)))
+							.collect::<Vec<f64>>(),
+					)
 				};
 				if let Some(keys) = rows.iter().map(key).collect::<Option<Vec<_>>>() {
 					let mut keyed: Vec<_> = keys.into_iter().zip(rows).collect();
@@ -889,7 +970,111 @@ impl GiacCas {
 		if s.complex == ComplexFormat::Real && has_imaginary(&result) && !has_imaginary(n) && !complex_command(n) {
 			return Err(CasError::ti(800));
 		}
+		// cSolve and cZeros take TI's order of the roots, without the condition (oracle W).
+		if let (Some(cmd @ ("solve" | "zeros" | "csolve" | "czeros")), MathNode::Call { args, .. }) =
+			(top.as_deref(), n)
+			&& (s.complex == ComplexFormat::Real || cmd.starts_with('c'))
+			&& let [eq, MathNode::Symbol(x)] = args.as_slice()
+			&& self.find(x).is_none()
+			&& let Some(cond) = self.even_power_condition(eq, x, s)
+		{
+			result = conditioned(result, (!cmd.starts_with('c')).then_some(&cond));
+		}
 		Ok(merge_bounds(self.number_constants(result)))
+	}
+
+	/// `v|conds` for each relation under the `and` and `or` of `v`; `true` and `false` drop out as in TI. A
+	/// condition that fails comes first: x=√(b) and b≥0|b=−4 is false, not Non-real.
+	fn substitute_relations(
+		&mut self,
+		v: &MathNode,
+		conds: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<MathNode, CasError> {
+		let MathNode::Binary {
+			op: op @ (BinaryOp::And | BinaryOp::Or),
+			lhs,
+			rhs,
+		} = v
+		else {
+			let r = self.expression(&MathNode::binary(BinaryOp::With, v.clone(), conds.clone()), s)?;
+			// Numbers on both sides: the truth value (x=1|x=1 is true).
+			if matches!(&r, MathNode::Binary { op, .. } if is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
+				&& free_names(&r).is_empty()
+				&& let Ok(t @ Value::Bool(_)) = evaluate(&r, &nspire_math::eval::NoEnvironment, s)
+			{
+				return Ok(t.to_node());
+			}
+			return Ok(r);
+		};
+		let (unit, zero) = match op {
+			BinaryOp::And => (Constant::True, Constant::False),
+			_ => (Constant::False, Constant::True),
+		};
+		let b = self.substitute_relations(rhs, conds, s)?;
+		if b == MathNode::Constant(zero) {
+			return Ok(b);
+		}
+		let a = self.substitute_relations(lhs, conds, s)?;
+		Ok(match (&a, &b) {
+			(MathNode::Constant(c), _) if *c == zero => a,
+			(MathNode::Constant(c), _) if *c == unit => b,
+			(_, MathNode::Constant(c)) if *c == unit => a,
+			_ => MathNode::binary(*op, a, b),
+		})
+	}
+
+	/// The condition TI puts on the real roots of `x^n=R` (n even, a name in R, the equation as written): `R≥0`
+	/// without a positive number factor (oracle T, W: zeros(x^2-4*a,x) asks a≥0, solve(a*x^2=1,x) 1/a≥0).
+	fn even_power_condition(&mut self, eq: &MathNode, x: &str, s: &DisplaySettings) -> Option<MathNode> {
+		let f = match eq {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} => MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
+			MathNode::Binary { op, .. } if is_relation(*op) || matches!(op, BinaryOp::Ne) => return None,
+			other => other.clone(),
+		};
+		if !is_polynomial(&f, x) {
+			return None;
+		}
+		let (fx, xv) = (Translator::new(s).expr(&f).ok()?, mangle(x));
+		let (lead, zero) = (format!("lcoeff({fx},{xv})"), format!("subst({fx},{xv}=0)"));
+		let code =
+			format!("[degree({fx},{xv}),normal({fx}-{lead}*{xv}^degree({fx},{xv})-{zero}),normal(-{zero}/{lead})]");
+		let tree = self.giac(&code, s).ok()?;
+		let back = Back {
+			settings: s,
+			flat_is_vector: false,
+			keep_ln: false,
+			keep_order: false,
+		};
+		let MathNode::List(parts) = back.node(&tree).ok()? else {
+			return None;
+		};
+		let [MathNode::Number(nspire_math::Number::Integer(n)), rest, r] = parts.as_slice() else {
+			return None;
+		};
+		let even_power = matches!(r, MathNode::Binary { op: BinaryOp::Pow, rhs, .. }
+			if matches!(rhs.as_ref(), MathNode::Number(nspire_math::Number::Integer(k)) if !k.bit(0)));
+		if n.bit(0) || *n < 2u32.into() || *rest != MathNode::int(0) || free_names(r).is_empty() || even_power {
+			return None;
+		}
+		let r = match r {
+			MathNode::Binary {
+				op: BinaryOp::Mul,
+				lhs,
+				rhs,
+			} if matches!(lhs.as_ref(), MathNode::Number(_)) => rhs.as_ref().clone(),
+			MathNode::Binary {
+				op: BinaryOp::Div,
+				lhs,
+				rhs,
+			} if matches!(rhs.as_ref(), MathNode::Number(_)) => lhs.as_ref().clone(),
+			other => other.clone(),
+		};
+		Some(MathNode::binary(BinaryOp::Ge, r, MathNode::int(0)))
 	}
 
 	/// Number Giac's fresh arbitrary constants after the ones this problem has shown.
@@ -1589,31 +1774,55 @@ impl GiacCas {
 		)
 	}
 
+	/// `n` with the stored values of its names put in (one level).
+	fn recall(&self, n: &MathNode) -> MathNode {
+		match n {
+			MathNode::Symbol(s) => match self.find(s) {
+				Some(Definition::Value(v)) => v.clone(),
+				_ => n.clone(),
+			},
+			other => map_children(other, |c| Ok(self.recall(c))).unwrap_or_else(|_| other.clone()),
+		}
+	}
+
 	/// The deSolve calls in `n` with the stored values in their equations put in.
 	fn inline_desolve(&self, n: &MathNode) -> MathNode {
-		fn recall(me: &GiacCas, n: &MathNode) -> MathNode {
-			match n {
-				MathNode::Symbol(s) => match me.find(s) {
-					Some(Definition::Value(v)) => v.clone(),
-					_ => n.clone(),
-				},
-				other => map_children(other, |c| Ok(recall(me, c))).unwrap_or_else(|_| other.clone()),
-			}
-		}
 		match n {
 			MathNode::Call { name, args } if name.eq_ignore_ascii_case("desolve") && !args.is_empty() => {
 				let mut args = args.clone();
-				args[0] = recall(self, &args[0]);
+				args[0] = self.recall(&args[0]);
 				MathNode::call(name, args)
 			}
 			other => map_children(other, |c| Ok(self.inline_desolve(c))).unwrap_or_else(|_| other.clone()),
 		}
 	}
 
+	/// `expr|v=number` in Real mode with the stored values of `expr` put in, so the translator sees a stored odd
+	/// root and keeps it real (defect row 47: root(b,3)→r, then r|b=−8 is −2 in TI).
+	fn inline_numeric_with(&self, n: &MathNode, s: &DisplaySettings) -> MathNode {
+		let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			rhs,
+		} = n
+		else {
+			return n.clone();
+		};
+		let mut conds = Vec::new();
+		split_and(rhs, &mut conds);
+		let numeric = conds
+			.iter()
+			.all(|c| matches!(c, MathNode::Binary { op: BinaryOp::Eq, rhs, .. } if free_names(rhs).is_empty()));
+		if s.complex != ComplexFormat::Real || !numeric {
+			return n.clone();
+		}
+		MathNode::binary(BinaryOp::With, self.recall(lhs), rhs.as_ref().clone())
+	}
+
 	/// Stored variables that a command in `n` takes free, with their values and whether the result gets the value
 	/// back. TI 6.3 (oracle session W), after x:=3: d(), tangentLine, normalLine, the indefinite ∫, series and
 	/// taylor put it back (∫(x^2,x) is 9); zeros, cZeros, arcLen and nInt do not (zeros(x^2-4,x) is {−2,2}).
-	/// ponytail: dominantTerm (TI: 3) has its own path and still answers sin(3).
+	/// dominantTerm has its own path in `symbolic` and puts it back too (TI: 3).
 	fn held_variables(&self, n: &MathNode) -> Vec<(String, MathNode, bool)> {
 		let mut held: Vec<(String, MathNode, bool)> = Vec::new();
 		visit(n, &mut |c| {
@@ -2061,6 +2270,66 @@ fn inverse_powers(t: MathNode) -> MathNode {
 		.unwrap_or(MathNode::int(1));
 	let den = den.map_or(xk.clone(), |d| MathNode::binary(BinaryOp::Mul, d, xk));
 	MathNode::binary(BinaryOp::Div, num, den)
+}
+
+/// Roots of `x^n=R` under TI's condition, if any: zeros gives `piecewise(root,cond)`, solve `x=root and cond`.
+/// Of a pair ±r, TI lists −r first, but k*r before −k*r for a number k≠1 (oracle T, W).
+fn conditioned(result: MathNode, cond: Option<&MathNode>) -> MathNode {
+	let under = |r: MathNode| match cond {
+		Some(c) => MathNode::binary(BinaryOp::And, r, c.clone()),
+		None => r,
+	};
+	let pair = |a: MathNode, b: MathNode| -> Vec<MathNode> {
+		let (neg, pos) = match (
+			crate::giac::back::leading_negative(&a),
+			crate::giac::back::leading_negative(&b),
+		) {
+			(true, false) => (a, b),
+			(false, true) => (b, a),
+			_ => return vec![a, b],
+		};
+		let scaled = matches!(&pos, MathNode::Binary { op: BinaryOp::Mul, lhs, .. }
+			if matches!(lhs.as_ref(), MathNode::Number(k) if *k != nspire_math::Number::Integer(1u32.into())));
+		if scaled { vec![pos, neg] } else { vec![neg, pos] }
+	};
+	let ordered = |items: Vec<MathNode>| match <[MathNode; 2]>::try_from(items) {
+		Ok([a, b]) => pair(a, b),
+		Err(items) => items,
+	};
+	match result {
+		MathNode::List(items) => MathNode::List(
+			ordered(items)
+				.into_iter()
+				.map(|r| match cond {
+					Some(c) => MathNode::call("piecewise", vec![r, c.clone()]),
+					None => r,
+				})
+				.collect(),
+		),
+		other => {
+			let mut alts = Vec::new();
+			split_or(&other, &mut alts);
+			if !alts
+				.iter()
+				.all(|a| matches!(a, MathNode::Binary { op: BinaryOp::Eq, .. }))
+			{
+				return other;
+			}
+			let (x, roots): (Vec<MathNode>, Vec<MathNode>) = alts
+				.into_iter()
+				.filter_map(|a| match a {
+					MathNode::Binary { lhs, rhs, .. } => Some((*lhs, *rhs)),
+					_ => None,
+				})
+				.unzip();
+			let Some(x) = x.first().cloned() else { return other };
+			ordered(roots)
+				.into_iter()
+				.map(|r| under(MathNode::binary(BinaryOp::Eq, x.clone(), r)))
+				.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+				.unwrap_or(other)
+		}
+	}
 }
 
 /// `ln(u)` → `log(u,b)` throughout.

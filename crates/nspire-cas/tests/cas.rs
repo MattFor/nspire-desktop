@@ -827,6 +827,10 @@ fn odd_roots_of_numbers_are_real() {
 			("b^(1/3)|b=-8", "−2"),
 			("root(b,3)|b=-8", "−2"),
 			("(x^(1/3))^3", "x"),
+			// A stored odd root too.
+			("root(b,3)→r", "b^(1/3)"),
+			("r|b=-8", "−2"),
+			("(r+1)|b=-27", "−2"),
 		],
 	);
 }
@@ -876,4 +880,36 @@ fn long_values_wait_for_the_engine() {
 	session_step(&mut cas, &s, "factor(x^2-l[4])", "(x-1)*(x+1)");
 	session_step(&mut cas, &s, "expand((x+l[2])^2)", "x^2+4*x+4");
 	session_step(&mut cas, &s, "solve(x*dim(l)=dim(t),x)", "x=128/3");
+}
+
+/// TI 6.3 (oracle T and W): the real roots of x^n=R (n even) carry the condition R≥0; solve of ≠ lists the
+/// excluded roots; values put into an `or` of equations go into each equation; a stored x goes back into
+/// dominantTerm; system rows sort by every column.
+#[test]
+fn parameters_conditions_and_substitution_as_ti() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("solve(x^2=a,x)", "x=−√(a) and a≥0 or x=√(a) and a≥0"),
+			("solve(a*x^2=1,x)", "x=−1/(√(a)) and 1/a≥0 or x=1/(√(a)) and 1/a≥0"),
+			("zeros(x^2-a,x)", "{piecewise(−√(a),a≥0),piecewise(√(a),a≥0)}"),
+			("zeros(x^2-4*a,x)", "{piecewise(2*√(a),a≥0),piecewise(−2*√(a),a≥0)}"),
+			("zeros(x^3-a,x)", "{a^(1/3)}"),
+			("cSolve(x^2=a,x)", "x=−√(a) or x=√(a)"),
+			("solve(x^2≠9,x)", "x≠−3 and x≠3"),
+			("solve(x^2=b,x)|b=4", "x=−2 or x=2"),
+			("solve(x^2=b,x)|b=-4", "false"),
+			("(x=a or x=b)|a=1", "x=1 or x=b"),
+			("(x=1 or x=2)|x=1", "true"),
+			(
+				"solve(a*x^2+b*x+c=0,x)",
+				"x=(√(b^2-4*a*c)-b)/(2*a) or x=(-(√(b^2-4*a*c)+b))/(2*a)",
+			),
+			("Ans|a=1 and b=1 and c=1", "Error: Non-real result"),
+			("zeros({x^2-1,y^2-4},{x,y})", "[[1,2][1,−2][−1,2][−1,−2]]"),
+			("x:=3", "3"),
+			("dominantTerm(sin(x),x)", "3"),
+			("x", "3"),
+		],
+	);
 }
