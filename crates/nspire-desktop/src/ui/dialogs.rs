@@ -1,8 +1,8 @@
 //! TI-style message dialogs (title `Warning`, `Error` or `Information`, a message, a row of buttons) and the
 //! progress dialog of transfers, deletes and OS installs.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::prelude::*;
 use gtk::{glib, pango};
@@ -143,7 +143,7 @@ pub struct Progress {
 	heading: gtk::Label,
 	detail: gtk::Label,
 	bar: gtk::ProgressBar,
-	cancelled: Rc<Cell<bool>>,
+	cancelled: Arc<AtomicBool>,
 }
 
 impl Progress {
@@ -170,13 +170,13 @@ impl Progress {
 		body.append(&heading);
 		body.append(&detail);
 		body.append(&bar);
-		let cancelled = Rc::new(Cell::new(false));
+		let cancelled = Arc::new(AtomicBool::new(false));
 		if cancellable {
 			let b = gtk::Button::with_label("Cancel");
 			b.set_halign(gtk::Align::End);
 			let c = cancelled.clone();
 			b.connect_clicked(move |b| {
-				c.set(true);
+				c.store(true, Ordering::Relaxed);
 				b.set_label("Canceling");
 				b.set_sensitive(false);
 			});
@@ -212,7 +212,13 @@ impl Progress {
 
 	/// Whether Cancel was pressed.
 	pub fn cancelled(&self) -> bool {
-		self.cancelled.get()
+		self.cancelled.load(Ordering::Relaxed)
+	}
+
+	/// A check for [`nspire_link::Calculator::set_cancel`]: Cancel stops a request on the handheld, mid-file too.
+	pub fn stop_check(&self) -> nspire_link::Cancel {
+		let c = self.cancelled.clone();
+		Arc::new(move |_| c.load(Ordering::Relaxed))
 	}
 
 	/// Close the dialog. It takes `self`: a closed dialog the caller still held would stay in memory.

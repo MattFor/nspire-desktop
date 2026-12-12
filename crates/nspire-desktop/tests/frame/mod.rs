@@ -1453,3 +1453,55 @@ pub fn frame_save_to_handheld_columns(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Cancel stops a file inside its transfer when the handheld is slow: the driver checks Cancel whenever the
+/// handheld stays silent for a quarter second, so the file ends at once instead of after minutes. (A link that
+/// flows without such pauses is checked only between files.)
+pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if w.selected_handheld().is_none() {
+		c.connect()?;
+	}
+	let big: Vec<u8> = (0..96 * 1024u32).map(|i| (i * 7 % 251) as u8).collect();
+	std::fs::write(c.docs.join("frame-big.tns"), &big).map_err(|e| e.to_string())?;
+	c.go(&w.handheld, c.handheld_at("/School"))?;
+	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
+	c.select(&w.computer, &["frame-big.tns"])?;
+	w.activate("copy");
+	// A slow handheld: every acknowledgement comes 0.6 s late, so the file takes minutes.
+	let sim = c.sim();
+	sim.set_real_time(true);
+	sim.inject(nspire_sim::Fault::DelayAcks {
+		delay: Duration::from_millis(600),
+		count: 1_000_000,
+	});
+	w.set_active(Side::Handheld);
+	w.activate("paste");
+	let started = || {
+		c.h.window("Copying 1 of 1")
+			.and_then(|d| find_type(d.upcast_ref(), "GtkProgressBar"))
+			.and_downcast::<gtk::ProgressBar>()
+			.is_some_and(|b| b.fraction() > 0.0)
+	};
+	let r = c.wait("the file under way", started).and_then(|()| {
+		let dlg = c.h.window("Copying 1 of 1").ok_or("no progress")?;
+		find_button(dlg.upcast_ref(), "Cancel")
+			.ok_or("no Cancel")?
+			.emit_clicked();
+		let at = std::time::Instant::now();
+		c.h.wait("the transfer stopped", 5, || c.h.window("Copying 1 of 1").is_none())?;
+		let took = at.elapsed();
+		let text = c.h.answer("Information", "OK")?;
+		check(text.contains(transfer::CANCELED), || text.clone())?;
+		check(took < Duration::from_secs(3), || format!("stopped after {took:?}"))
+	});
+	sim.clear_faults();
+	sim.set_real_time(false);
+	let kept = sim.file("/School/frame-big.tns").map(|d| d.len());
+	eprintln!(
+		"frame_cancel_inside_file: the handheld kept {kept:?} of {} bytes",
+		big.len()
+	);
+	let _ = std::fs::remove_file(c.docs.join("frame-big.tns"));
+	r
+}

@@ -372,6 +372,8 @@ Behaviour of the actions `[SS p.29-30]` `[str: pxconnect]`:
   `[SS p.31]`.
 - **Progress dialog**: title `Preparing to Transfer` while counting, then `Copying {0} of {1}`; body
   `Copying <file>` / `From <source> to <destination>`; a Cancel button. Cancel ends with `Operation was canceled.`
+  Nspire Desktop stops between files, and inside a file once the handheld stays silent for a quarter second
+  (the driver's `Calculator::set_cancel`); a file that flows without pauses still runs to its end.
 - An OS file must be sent alone: `An operating system file must be sent independently.`
 
 ### 2.6 Lesson bundles

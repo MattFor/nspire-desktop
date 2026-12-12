@@ -41,6 +41,24 @@ async fn on_handheld<T: Send + 'static>(
 	}
 }
 
+/// [`on_handheld`] that Cancel in `dialog` stops within about a quarter second, also inside a file.
+async fn on_handheld_until<T: Send + 'static>(
+	w: &Window,
+	port: &str,
+	op: Op,
+	dialog: &ProgressDialog,
+	f: impl FnOnce(&mut dyn Calculator) -> Result<T, LinkError> + Send + 'static,
+) -> Result<T, String> {
+	let stop = dialog.stop_check();
+	on_handheld(w, port, op, move |c| {
+		c.set_cancel(Some(stop));
+		let r = f(c);
+		c.set_cancel(None);
+		r
+	})
+	.await
+}
+
 fn walk_computer(top: &Path, rel: &str, out: &mut Vec<Walked>, depth: u32) -> io::Result<()> {
 	let meta = std::fs::metadata(top)?;
 	out.push(Walked {
@@ -176,7 +194,7 @@ async fn make_dir(w: &Window, p: &Place) -> Result<(), String> {
 	}
 }
 
-/// Copy one file; progress goes to the dialog. `Ok(false)`: cancelled before anything was written.
+/// Copy one file; progress goes to the dialog. `Ok(false)`: cancelled, before the file or inside it.
 async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog) -> Result<bool, String> {
 	let (ptx, prx) = async_channel::unbounded::<Progress>();
 	let bar = dialog.clone();
@@ -202,15 +220,23 @@ async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog)
 				.map_err(|e| errors::computer(Op::Send, &e))?;
 			let path = path.clone();
 			let mut report = report;
-			on_handheld(w, port, Op::Send, move |c| c.write_file(&path, &data, &mut report)).await?;
+			let r = on_handheld_until(w, port, Op::Send, dialog, move |c| {
+				c.write_file(&path, &data, &mut report)
+			})
+			.await;
+			if r.is_err() && dialog.cancelled() {
+				return Ok(false);
+			}
+			r?;
 		}
 		(Place::Handheld { port, path }, Place::Computer(b)) => {
 			let path = path.clone();
 			let mut report = report;
-			let data = on_handheld(w, port, Op::Receive, move |c| c.read_file(&path, &mut report)).await?;
+			let r = on_handheld_until(w, port, Op::Receive, dialog, move |c| c.read_file(&path, &mut report)).await;
 			if dialog.cancelled() {
 				return Ok(false);
 			}
+			let data = r?;
 			let b = b.clone();
 			blocking(move || std::fs::write(b, data))
 				.await
@@ -218,18 +244,27 @@ async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog)
 		}
 		(Place::Handheld { port: pa, path: a }, Place::Handheld { port: pb, path: b }) if pa == pb => {
 			let (a, b) = (a.clone(), b.clone());
-			on_handheld(w, pa, Op::Copy, move |c| c.copy_file(&a, &b, true)).await?;
+			let r = on_handheld_until(w, pa, Op::Copy, dialog, move |c| c.copy_file(&a, &b, true)).await;
+			if r.is_err() && dialog.cancelled() {
+				return Ok(false);
+			}
+			r?;
 		}
 		(Place::Handheld { port: pa, path: a }, Place::Handheld { port: pb, path: b }) => {
 			let a = a.clone();
 			let mut report1 = report.clone();
-			let data = on_handheld(w, pa, Op::Receive, move |c| c.read_file(&a, &mut report1)).await?;
+			let r = on_handheld_until(w, pa, Op::Receive, dialog, move |c| c.read_file(&a, &mut report1)).await;
 			if dialog.cancelled() {
 				return Ok(false);
 			}
+			let data = r?;
 			let b = b.clone();
 			let mut report = report;
-			on_handheld(w, pb, Op::Send, move |c| c.write_file(&b, &data, &mut report)).await?;
+			let r = on_handheld_until(w, pb, Op::Send, dialog, move |c| c.write_file(&b, &data, &mut report)).await;
+			if r.is_err() && dialog.cancelled() {
+				return Ok(false);
+			}
+			r?;
 		}
 	}
 	Ok(true)
