@@ -427,6 +427,20 @@ pub fn insert_snippet(tab: &DocTab, template: &str) {
 /// Comment/Uncomment, Beginning and End of Line, Jump to Top and Bottom in the Shell (`model::pymenu`). `false` when
 /// the view has no such item.
 pub fn edit(tab: &DocTab, what: &str) -> bool {
+	if let Some(s) = tab.shell_view().filter(|_| !tab.is_read_only()) {
+		match what {
+			"dir" => {
+				s.insert_snippet(tab, "dir()");
+				return true;
+			}
+			"go-editor" => return go_to_editor(tab),
+			"run" | "import" => {
+				pick_program(tab, &s, what == "run");
+				return true;
+			}
+			_ => {}
+		}
+	}
 	if let Some(v) = tab.python_view() {
 		v.edit(what)
 	} else if let Some(s) = tab.shell_view() {
@@ -434,6 +448,94 @@ pub fn edit(tab: &DocTab, what: &str) -> bool {
 	} else {
 		false
 	}
+}
+
+/// The document's programs, by stem, sorted.
+fn programs(tab: &DocTab) -> Vec<String> {
+	let mut stems: Vec<String> = tab
+		.doc
+		.borrow()
+		.files()
+		.iter()
+		.filter_map(|f| f.name.strip_suffix(".py").map(str::to_owned))
+		.collect();
+	stems.sort();
+	stems
+}
+
+/// Tools ▸ Run... and From PROGRAM import *...: TI lists the document's programs at the input line **[TI
+/// session r2]**; Run runs the one picked, import puts `from NAME import *` in the input line.
+fn pick_program(tab: &DocTab, shell: &ShellView, run_it: bool) {
+	let list = gtk::ListBox::new();
+	for stem in programs(tab) {
+		let row = gtk::Label::builder().label(format!("{stem}.py")).xalign(0.0).build();
+		row.set_widget_name(&stem);
+		list.append(&row);
+	}
+	let pop = gtk::Popover::builder().child(&list).has_arrow(false).build();
+	pop.set_parent(&shell.entry);
+	let weak = tab.downgrade();
+	let entry = shell.entry.downgrade();
+	list.connect_row_activated(move |l, row| {
+		let stem = row.child().map(|c| c.widget_name().to_string()).unwrap_or_default();
+		if let Some(p) = l.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+			p.popdown();
+		}
+		let Some(tab) = weak.upgrade() else { return };
+		if run_it {
+			tab.flush();
+			let source = tab
+				.doc
+				.borrow()
+				.file(&format!("{stem}.py"))
+				.map(|f| String::from_utf8_lossy(&f.data).into_owned());
+			if let Some(source) = source {
+				run(&tab, &stem, &source);
+			}
+		} else if let (Some(s), Some(_)) = (tab.shell_view(), entry.upgrade()) {
+			s.insert_snippet(&tab, &format!("from {stem} import *"));
+		}
+	});
+	pop.connect_closed(|p| p.unparent());
+	pop.popup();
+	if let Some(first) = list.row_at_index(0) {
+		list.select_row(Some(&first));
+		first.grab_focus();
+	}
+}
+
+/// Tools ▸ Go to Python Editor: the page of the program Run ran last, else the nearest editor page before the
+/// Shell's, in its problem.
+fn go_to_editor(tab: &DocTab) -> bool {
+	let here = tab.page();
+	let target = {
+		let doc = tab.doc.borrow();
+		let Ok(problem) = doc.problem(here.problem) else {
+			return false;
+		};
+		let last = tab.python.last.borrow().as_ref().map(|s| format!("{s}.py"));
+		let editor = |page: usize| {
+			problem.page(page).ok()?.panes().find_map(|p| match p.app() {
+				Ok(App::PythonEditor(e)) => Some(e.name),
+				_ => None,
+			})
+		};
+		let pages: Vec<(usize, String)> = (0..problem.page_count())
+			.filter_map(|n| editor(n).map(|e| (n, e)))
+			.collect();
+		pages
+			.iter()
+			.find(|(_, name)| Some(name) == last.as_ref())
+			.or_else(|| pages.iter().rev().find(|(n, _)| *n < here.page))
+			.or(pages.first())
+			.map(|(n, _)| *n)
+	};
+	let Some(page) = target else { return false };
+	tab.go_to(PageId {
+		problem: here.problem,
+		page,
+	});
+	true
 }
 
 /// The Edit item of a key [TI labels]: Tab, Shift+Tab, Ctrl+T, Ctrl+Enter, Ctrl+8, Ctrl+2, Ctrl+7, Ctrl+1.
@@ -445,12 +547,11 @@ fn edit_key(key: gdk::Key, state: gdk::ModifierType) -> Option<&'static str> {
 	let ctrl = state.contains(M::CONTROL_MASK);
 	match key {
 		K::ISO_Left_Tab if !ctrl => Some("dedent"),
-		K::Tab | K::KP_Tab if !ctrl => Some(if state.contains(M::SHIFT_MASK) {
-			"dedent"
-		} else {
-			"indent"
-		}),
+		K::Tab | K::KP_Tab if !ctrl => Some(if state.contains(M::SHIFT_MASK) { "dedent" } else { "tab" }),
 		K::t | K::T if ctrl => Some("comment"),
+		K::f | K::F if ctrl => Some("find"),
+		K::h | K::H if ctrl => Some("replace"),
+		K::g | K::G if ctrl => Some("goto"),
 		K::Return | K::KP_Enter if ctrl => Some("next-line"),
 		K::_8 | K::KP_8 if ctrl => Some("line-start"),
 		K::_2 | K::KP_2 if ctrl => Some("line-end"),
@@ -852,6 +953,7 @@ pub struct EditorInner {
 	name: String,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
+	last_search: RefCell<super::textsearch::Search>,
 }
 
 impl std::ops::Deref for EditorView {
@@ -1100,6 +1202,7 @@ impl EditorView {
 			name: py.name.clone(),
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
+			last_search: RefCell::default(),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.buffer.connect_changed(move |b| {
@@ -1130,11 +1233,177 @@ impl EditorView {
 		v
 	}
 
+	/// Tab selects the next empty snippet field after the caret, as in TI's editor **[TI session r2]**.
+	fn next_field(&self) -> bool {
+		let b = &self.buffer;
+		let mut at = b
+			.selection_bounds()
+			.map_or_else(|| b.iter_at_mark(&b.get_insert()), |(_, e)| e);
+		while !at.is_end() {
+			if at.paintable().and_downcast::<Field>().is_some() {
+				let mut z = at;
+				z.forward_char();
+				b.select_range(&at, &z);
+				self.view.scroll_to_mark(&b.get_insert(), 0.0, false, 0.0, 0.0);
+				return true;
+			}
+			at.forward_char();
+		}
+		false
+	}
+
+	/// Edit ▸ Find, Replace and Go to Line (TI's forms), Insert Line Above and Paste Line Below.
+	fn edit_later(&self, what: &str) -> bool {
+		let Some(win) = self
+			.tab
+			.upgrade()
+			.and_then(|t| t.window())
+			.map(|w| w.win.clone().upcast::<gtk::Window>())
+		else {
+			return false;
+		};
+		let v = self.clone();
+		let what = what.to_owned();
+		glib::spawn_future_local(async move {
+			match what.as_str() {
+				"goto" => {
+					let b = &v.buffer;
+					let line = b.iter_at_mark(&b.get_insert()).line();
+					let n = |l: i32| u32::try_from(l + 1).unwrap_or(1);
+					if let Some(to) = super::textsearch::line_number(&win, n(line), n(b.line_count() - 1)).await {
+						let at = b
+							.iter_at_line(i32::try_from(to).unwrap_or(1) - 1)
+							.unwrap_or_else(|| b.end_iter());
+						b.place_cursor(&at);
+						v.view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
+						v.view.grab_focus();
+					}
+				}
+				"paste-below" => {
+					let Ok(Some(text)) = v.view.clipboard().read_text_future().await else {
+						return;
+					};
+					if !text.is_empty() {
+						v.flush();
+						let b = &v.buffer;
+						let mut at = b.iter_at_mark(&b.get_insert());
+						if !at.ends_line() {
+							at.forward_to_line_end();
+						}
+						b.insert(&mut at, &format!("\n{}", text.trim_end_matches('\n')));
+						b.place_cursor(&at);
+						v.view.grab_focus();
+						v.flush();
+					}
+				}
+				"rename" | "copy" => v.name_as(&win, what == "rename").await,
+				_ => v.search(&win, what == "replace").await,
+			}
+		});
+		true
+	}
+
+	/// Actions ▸ Rename... and Create Copy...: a name form (pyed 6), checked with TI's messages (pyed 8); the copy
+	/// is a new editor page. The forms' titles are inferred from the menu items.
+	async fn name_as(&self, win: &gtk::Window, rename: bool) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let stem = self.stem();
+		let entry = gtk::Entry::builder().text(&stem).activates_default(true).build();
+		let title = if rename { "Rename" } else { "Create Copy" };
+		if !super::textsearch::form(win, title, &[("Name:", entry.clone().upcast())], &[]).await {
+			return;
+		}
+		let text = entry.text();
+		let name = text.trim().trim_end_matches(".py").to_owned();
+		if name.is_empty() || rename && name == stem {
+			return;
+		}
+		if !nspire_doc::apps::valid_python_name(&name) {
+			super::dialogs::error(win, "Invalid name").await;
+			return;
+		}
+		if programs(&tab).contains(&name) {
+			super::dialogs::error(win, "Name already in use. Choose a different name.").await;
+			return;
+		}
+		self.flush();
+		if rename {
+			tab.apply(Edit::Python {
+				pane: self.pane,
+				edit: PythonEdit::Rename(name),
+			});
+		} else {
+			tab.insert_app(NewApp::PythonEditor {
+				name,
+				source: self.source(),
+			});
+		}
+	}
+
+	/// Find or Replace from the caret (after the selection), wrapping; TI keeps the form open over its error when
+	/// nothing is found.
+	async fn search(&self, win: &gtk::Window, replace: bool) {
+		let b = &self.buffer;
+		let picked = b.selection_bounds().map(|(s, e)| b.slice(&s, &e, true).to_string());
+		let mut last = self.last_search.take();
+		last.find = picked.filter(|p| !p.contains('\n')).unwrap_or(last.find);
+		last.replace = replace.then(|| last.replace.clone().unwrap_or_default());
+		while let Some(s) = super::textsearch::search(win, &last).await {
+			let (start, end) = b.bounds();
+			let text = b.slice(&start, &end, true).to_string();
+			let caret = b
+				.selection_bounds()
+				.map_or_else(|| b.iter_at_mark(&b.get_insert()), |(_, e)| e)
+				.offset();
+			let at = |o: usize| b.iter_at_offset(i32::try_from(o).unwrap_or(i32::MAX));
+			let found = if s.all {
+				super::textsearch::find_all(&text, &s.find, s.case, s.whole)
+			} else {
+				let from = usize::try_from(caret).unwrap_or(0);
+				super::textsearch::find(&text, &s.find, from, s.case, s.whole)
+					.into_iter()
+					.collect()
+			};
+			if found.is_empty() {
+				super::dialogs::error(win, super::textsearch::NOT_FOUND).await;
+				last = s;
+				continue;
+			}
+			self.flush();
+			if let Some(with) = &s.replace {
+				for &(a, z) in found.iter().rev() {
+					let (mut a, mut z) = (at(a), at(z));
+					b.delete(&mut a, &mut z);
+					b.insert(&mut a, with);
+				}
+				let (a, _) = found[0];
+				let n = with.chars().count();
+				b.select_range(&at(a + n), &at(a));
+				self.flush();
+			} else {
+				let (a, z) = found[0];
+				b.select_range(&at(z), &at(a));
+			}
+			self.view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
+			self.view.grab_focus();
+			last = s;
+			break;
+		}
+		self.last_search.replace(last);
+	}
+
 	/// Edit ▸ Indent, Dedent and Comment/Uncomment on the lines of the selection, else the caret's line; Go to Next
-	/// Line: a new line under the caret's, at its indent. One undo step each.
+	/// Line: a new line under the caret's, at its indent; Insert Line Above: an empty line over the caret's
+	/// **[TI session r2]**. One undo step each.
 	pub fn edit(&self, what: &str) -> bool {
 		if !self.view.is_editable() {
 			return false;
+		}
+		if matches!(what, "find" | "replace" | "goto" | "paste-below" | "rename" | "copy") {
+			return self.edit_later(what);
+		}
+		if what == "tab" {
+			return self.next_field() || self.edit("indent");
 		}
 		// Typing before it is a step of its own.
 		self.flush();
@@ -1160,6 +1429,12 @@ impl EditorView {
 				at.forward_to_line_end();
 			}
 			b.insert(&mut at, &format!("\n{indent}"));
+			b.place_cursor(&at);
+		} else if what == "line-above" {
+			let mut at = caret;
+			at.set_line_offset(0);
+			b.insert(&mut at, "\n");
+			at.backward_char();
 			b.place_cursor(&at);
 		} else {
 			let first = start.line();
@@ -1854,6 +2129,21 @@ impl ShellView {
 			}
 			"top" => self.scroll.vadjustment().set_value(0.0),
 			"bottom" => self.scroll_to_end(),
+			"tab" => {
+				let from = e.selection_bounds().map_or_else(|| e.position(), |(_, z)| z);
+				let field = e
+					.text()
+					.chars()
+					.skip(usize::try_from(from).unwrap_or(0))
+					.position(crate::model::pymenu::is_field);
+				match field {
+					Some(i) => {
+						let at = from + i32::try_from(i).unwrap_or(0);
+						e.select_region(at, at + 1);
+					}
+					None => return self.edit("indent"),
+				}
+			}
 			"indent" | "dedent" | "comment" => {
 				if !e.is_editable() {
 					return false;

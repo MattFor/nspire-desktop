@@ -37,6 +37,7 @@ pub mod program;
 pub mod python;
 pub mod question;
 pub mod scripteditor;
+pub mod textsearch;
 mod tiles;
 pub mod widgets;
 mod window;

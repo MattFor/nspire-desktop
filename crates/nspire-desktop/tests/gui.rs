@@ -2850,9 +2850,12 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 		find_label(root, label).ok_or_else(|| format!("no {label}"))?;
 	}
 	let editor_item = find_label(root, "2:Go to Python Editor").ok_or("no Go to Python Editor")?;
-	check(!editor_item.is_sensitive(), || {
-		"Go to Python Editor is sensitive".into()
+	check(editor_item.is_sensitive(), || {
+		"Go to Python Editor is insensitive".into()
 	})?;
+	// TI greys it in the Shell too (session r2).
+	let install = find_label(root, "8:Install as Python module").ok_or("no Install")?;
+	check(!install.is_sensitive(), || "Install is sensitive".into())?;
 	activate_with(c, "python-menu", "len(\u{E007})")?;
 	check(
 		shell.entry.text() == "len(\u{E007})" && shell.entry.selection_bounds() == Some((4, 5)),

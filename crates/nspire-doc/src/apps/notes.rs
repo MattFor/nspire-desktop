@@ -2033,6 +2033,14 @@ mod tests {
 			"<leaf name=\"1vector\" np=\"1\" id0=\"2\" pp0=\"2\">in</leaf>"
 		);
 		assert_eq!(new(3, None), "<leaf name=\"1line\">in</leaf>");
+		// TI's empty Triangle (session r2): self-closed, `pp0` 0.
+		let Inline::Other(e) = shape(None, 1, "", Some(0)) else {
+			panic!()
+		};
+		assert_eq!(
+			e.to_xml(),
+			"<leaf name=\"1tri\" np=\"1\" id0=\"0\" pp0=\"0\" ef=\"0\"/>"
+		);
 		// A shape of several runs, and other leaves, are not edited as shapes.
 		let two = xml::parse("<leaf name=\"1ray\" np=\"2\" id0=\"0\" pp0=\"1\" id1=\"1\" pp1=\"2\">in</leaf>")
 			.unwrap()

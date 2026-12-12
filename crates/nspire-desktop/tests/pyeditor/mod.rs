@@ -7,7 +7,172 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_python_fields", editor_python_fields),
 	("editor_python_edit", editor_python_edit),
 	("editor_python_undo", editor_python_undo),
+	("editor_python_search", editor_python_search),
 ];
+
+/// The widgets of type `T` under `w`, in order.
+fn all<T: IsA<gtk::Widget>>(w: &gtk::Widget) -> Vec<T> {
+	let mut out: Vec<T> = w.downcast_ref::<T>().cloned().into_iter().collect();
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		out.extend(all::<T>(&ch));
+		c = ch.next_sibling();
+	}
+	out
+}
+
+/// Fill the form `title`'s entries with `texts`, tick `checks` and press OK.
+fn fill_form(c: &Ctx, title: &str, texts: &[&str], checks: &[&str]) -> Result<String, String> {
+	let (d, text) = c.h.dialog(title, 10)?;
+	for (e, s) in all::<gtk::Entry>(d.upcast_ref()).iter().zip(texts) {
+		e.set_text(s);
+	}
+	for l in checks {
+		find_check(d.upcast_ref(), l)
+			.ok_or_else(|| format!("no {l:?} in {text}"))?
+			.set_active(true);
+	}
+	drop(d);
+	c.h.answer(title, "OK")?;
+	Ok(text)
+}
+
+/// Edit ▸ Find, Replace, Go to Line, Insert Line Above and Paste Line Below, and Tab to the next snippet field, as
+/// in TI's editor (session r2); Actions ▸ Rename... and Create Copy...; the Shell's Run..., dir(), From PROGRAM
+/// import *... and Go to Python Editor.
+fn editor_python_search(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	let program = "abc=1\nAbc=2\nprint(abc+Abc)";
+	t.insert_app(NewApp::PythonEditor {
+		name: "zzobsa".into(),
+		source: program.into(),
+	});
+	let p = t.python_view().ok_or("python")?;
+	let b = p.buffer();
+	c.h.pump(200);
+	p.view.grab_focus();
+	focus_main(c)?;
+	let picked = || b.selection_bounds().map(|(s, e)| (s.offset(), e.offset()));
+	b.place_cursor(&b.start_iter());
+	c.h.xdotool(&["key", "ctrl+f"])?;
+	c.h.dialog("Find", 10)?;
+	c.h.shot("python-find.png")?;
+	let form = fill_form(c, "Find", &["abc"], &[])?;
+	check(form.contains("Find whole words only"), || form)?;
+	c.wait("first match", || picked() == Some((0, 3)))?;
+	// The selection fills Find; the search goes on after it, any case, then in the case of Abc.
+	activate_with(c, "python-edit", "find")?;
+	fill_form(c, "Find", &[], &[])?;
+	c.wait("Abc", || picked() == Some((6, 9)))
+		.map_err(|e| format!("{e}: {:?}", picked()))?;
+	activate_with(c, "python-edit", "find")?;
+	fill_form(c, "Find", &[], &["Match case"])?;
+	c.wait("the last Abc", || picked() == Some((22, 25)))
+		.map_err(|e| format!("{e}: {:?}", picked()))?;
+	activate_with(c, "python-edit", "find")?;
+	fill_form(c, "Find", &["zzz"], &[])?;
+	let error = c.h.answer("Error", "OK")?;
+	check(error.contains("The text was not found"), || error)?;
+	c.h.answer("Find", "Cancel")?;
+	c.h.xdotool(&["key", "ctrl+h"])?;
+	c.h.dialog("Replace", 10)?;
+	c.h.shot("python-replace.png")?;
+	fill_form(c, "Replace", &["abc", "q"], &["Replace All"])?;
+	// Match case stays on from Find.
+	c.wait("all replaced", || p.source() == "q=1\nAbc=2\nprint(q+Abc)")
+		.map_err(|e| format!("{e}: {:?}", p.source()))?;
+	w.activate("undo");
+	let p = t.python_view().ok_or("python")?;
+	let b = p.buffer();
+	c.wait("one undo step", || p.source() == program)
+		.map_err(|e| format!("{e}: {:?}", p.source()))?;
+	activate_with(c, "python-edit", "goto")?;
+	let (d, _) = c.h.dialog("Go to Line", 10)?;
+	c.h.shot("python-goto.png")?;
+	all::<gtk::SpinButton>(d.upcast_ref())
+		.first()
+		.ok_or("spin")?
+		.set_value(3.0);
+	drop(d);
+	c.h.answer("Go to Line", "OK")?;
+	let line = || b.iter_at_mark(&b.get_insert()).line();
+	c.wait("line 3", || line() == 2)?;
+	activate_with(c, "python-edit", "line-above")?;
+	check(p.source() == "abc=1\nAbc=2\n\nprint(abc+Abc)" && line() == 2, || {
+		format!("{:?} line {}", p.source(), line())
+	})?;
+	p.view.clipboard().set_text("pasted");
+	activate_with(c, "python-edit", "paste-below")?;
+	c.wait("pasted below", || {
+		p.source() == "abc=1\nAbc=2\n\npasted\nprint(abc+Abc)"
+	})
+	.map_err(|e| format!("{e}: {:?}", p.source()))?;
+	check(line() == 3, || format!("line {}", line()))?;
+	c.h.shot("python-search.png")?;
+	b.set_text(program);
+	p.flush();
+	// Rename, Create Copy, and a name in use.
+	activate_with(c, "python-edit", "rename")?;
+	fill_form(c, "Rename", &["zzrenamed"], &[])?;
+	let file = |n: &str| t.doc.borrow().file(n).is_some();
+	c.wait("renamed", || file("zzrenamed.py") && !file("zzobsa.py"))?;
+	activate_with(c, "python-edit", "copy")?;
+	fill_form(c, "Create Copy", &["zzcopy"], &[])?;
+	c.wait("copied", || {
+		file("zzcopy.py") && t.python_view().is_some_and(|v| v.source() == program)
+	})?;
+	activate_with(c, "python-edit", "rename")?;
+	fill_form(c, "Rename", &["zzrenamed"], &[])?;
+	let error = c.h.answer("Error", "OK")?;
+	check(error.contains("Name already in use"), || error)?;
+	// The Shell: Run... lists the programs at the input line.
+	w.activate("python-go-shell");
+	c.wait("Shell page", || t.shell_view().is_some())?;
+	let s = t.shell_view().ok_or("shell")?;
+	activate_with(c, "python-edit", "dir")?;
+	check(s.entry.text() == "dir()", || s.entry.text().to_string())?;
+	s.entry.set_text("");
+	let rows = || all::<gtk::ListBoxRow>(s.entry.upcast_ref());
+	activate_with(c, "python-edit", "run")?;
+	c.wait("program list", || rows().len() == 2)?;
+	c.h.shot("python-shell-run.png")?;
+	rows()[1].activate();
+	c.h.wait("ran", 20, || {
+		t.python.transcript().contains("from zzrenamed import *\n3\n")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	activate_with(c, "python-edit", "import")?;
+	c.wait("program list", || rows().len() == 2)?;
+	rows()[0].activate();
+	c.wait("import line", || s.entry.text() == "from zzcopy import *")
+		.map_err(|e| format!("{e}: {:?}", s.entry.text()))?;
+	activate_with(c, "python-edit", "go-editor")?;
+	c.wait("the program run last", || {
+		t.page().page == 0 && t.python_view().is_some()
+	})?;
+	// Tab goes to the next empty field of a snippet.
+	let p = t.python_view().ok_or("python")?;
+	let b = p.buffer();
+	b.insert(&mut b.end_iter(), "\n");
+	b.place_cursor(&b.end_iter());
+	p.view.grab_focus();
+	focus_main(c)?;
+	activate_with(c, "python-menu", "for \u{E008} in range(\u{E003}):\r@\u{E001}")?;
+	c.h.xdotool(&["type", "i"])?;
+	c.h.xdotool(&["key", "Tab"])?;
+	c.h.xdotool(&["type", "9"])?;
+	c.h.xdotool(&["key", "Tab"])?;
+	c.h.xdotool(&["type", "x"])?;
+	c.wait("fields filled by Tab", || {
+		p.source().ends_with("\nfor i in range(9):\n  x")
+	})
+	.map_err(|e| format!("{e}: {:?}", p.source()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
 
 /// A real Ctrl+Z in a long program shows the undone text with the caret's line in view and the keyboard still in
 /// the editor; text typed just before Tab stays when the Tab is undone.
