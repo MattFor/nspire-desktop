@@ -70,17 +70,18 @@ pub fn editor_lists(c: &Ctx) -> Result<(), String> {
 	c.wait("B1 cleared", || {
 		stored(&t).is_ok_and(|s| data(&s, 1) == [(2, "7".into()), (3, "2+3".into()), (4, "−5".into())])
 	})?;
-	// Whole row 1: insert a row before it; column A moves down.
+	// Whole row 1: insert a row before it; column A moves down, its list `xs` gets a void first (TI run 3).
 	c.h.xdotool(&["key", "Left", "Left"])?;
 	c.h.pump(50);
 	check(v.selection().rows(), || format!("{:?}", v.selection()))?;
 	v.insert();
 	c.wait("row inserted", || {
-		stored(&t).is_ok_and(|s| s.columns[0].cells[0].row == 2)
-	})?;
+		stored(&t).is_ok_and(|s| data(&s, 0).get(..2) == Some(&[(1, "_".into()), (2, "1".into())]))
+	})
+	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| data(&s, 0))))?;
 	v.delete();
 	c.wait("row deleted", || {
-		stored(&t).is_ok_and(|s| s.columns[0].cells[0].row == 1)
+		stored(&t).is_ok_and(|s| data(&s, 0).first() == Some(&(1, "1".into())))
 	})?;
 	// Whole column A: insert a column; the named list moves to B.
 	c.h.xdotool(&["key", "Right", "Up", "Up", "Up"])?;
