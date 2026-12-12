@@ -6,6 +6,8 @@
 //! (`par` = axes and expression, `asho` shown) and its `label`. The problem's `sym` holds the same function as a
 //! variable with its colour in `c`, so the Calculator sees it.
 
+use std::collections::HashMap;
+
 use super::readonly::all_named;
 use super::{check_text, set_child_text};
 use crate::sym::{self, VarKind, Variable};
@@ -286,17 +288,39 @@ fn parents(e: &Element, ns: &Ns) -> Vec<u32> {
 		.unwrap_or_default()
 }
 
+/// The first object named `local` for each id: one pass, so a foreign page of many objects reads in linear time.
+fn by_id<'e>(objs: &'e Element, ns: &Ns, local: &str) -> HashMap<u32, &'e Element> {
+	let mut map = HashMap::new();
+	for e in objs.elements().filter(|e| ns.is(e, local)) {
+		if let Some(id) = id_of(e, ns) {
+			map.entry(id).or_insert(e);
+		}
+	}
+	map
+}
+
+/// The first object named `local` built on each single parent (a graph's `label`, a number's `text`).
+fn by_parent<'e>(objs: &'e Element, ns: &Ns, local: &str) -> HashMap<u32, &'e Element> {
+	let mut map = HashMap::new();
+	for e in objs.elements().filter(|e| ns.is(e, local)) {
+		if let [p] = parents(e, ns)[..] {
+			map.entry(p).or_insert(e);
+		}
+	}
+	map
+}
+
 /// The function graphs: a `graph` of `type` 0 over the axes and an `expression`.
 fn function_graphs<'e>(objs: &'e Element, ns: &'e Ns) -> impl Iterator<Item = (&'e Element, &'e Element)> + 'e {
+	let exprs = by_id(objs, ns, "expression");
 	objs.elements().filter(|e| ns.is(e, "graph")).filter_map(move |g| {
 		if ns.text(g, "type").is_some_and(|t| t.trim() != "0") {
 			return None;
 		}
-		let p = parents(g, ns);
-		let expr = objs
-			.elements()
-			.find(|e| ns.is(e, "expression") && p.len() == 2 && id_of(e, ns) == Some(p[1]))?;
-		Some((g, expr))
+		match parents(g, ns)[..] {
+			[_, e] => Some((g, *exprs.get(&e)?)),
+			_ => None,
+		}
 	})
 }
 
@@ -344,9 +368,9 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let surface = objs
 		.and_then(|o| ns.child(o, "axes_system"))
 		.and_then(|a| numbers(a, ["srfx", "srfy", "srfw", "srfh"]));
-	let label_of = |objs: &Element, g: &Element| {
-		let gid = id_of(g, ns)?;
-		let l = objs.elements().find(|l| ns.is(l, "label") && parents(l, ns) == [gid])?;
+	let labels = objs.map(|o| by_parent(o, ns, "label")).unwrap_or_default();
+	let label_of = |g: &Element| {
+		let l = labels.get(&id_of(g, ns)?)?;
 		let at = ns.child(l, "lbl_g")?;
 		let v = |k| ns.text(at, k).and_then(|t| parse_number(&t));
 		Some([v("t")?, v("dx")?, v("dy")?])
@@ -355,7 +379,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		.map(|o| {
 			function_graphs(o, ns)
 				.map(|(g, e)| Function {
-					label: label_of(o, g),
+					label: label_of(g),
 					name: function_name(g, e, ns),
 					expr: ns.text(e, "expr").unwrap_or_default(),
 					colour: ns
@@ -379,7 +403,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let points = objs.map(|o| points_of(o, ns)).unwrap_or_default();
 	let page = Page::new(window, surface);
 	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
-	let curves = objs.map(|o| curves_of(o, ns)).unwrap_or_default();
+	let curves = objs.map(|o| curves_of(o, ns, &labels)).unwrap_or_default();
 	let trace_step = match (
 		fig.and_then(|f| ns.text(f, "trmd")).as_deref().map(str::trim),
 		fig.and_then(|f| ns.text(f, "trst")).and_then(|t| parse_number(&t)),
@@ -410,20 +434,21 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 /// The Analyze Graph points of a construction: each `point` with `pgrng` or `pggrng`, its coordinates from the
 /// two `coord_p` numbers built on it.
 fn points_of(objs: &Element, ns: &Ns) -> Vec<PointOfInterest> {
-	let names: Vec<(u32, String)> = function_graphs(objs, ns)
+	let names: HashMap<u32, String> = function_graphs(objs, ns)
 		.filter_map(|(g, e)| Some((id_of(g, ns)?, function_name(g, e, ns))))
 		.collect();
-	let coordinate = |pid: u32, ty: &str| {
-		objs.elements()
-			.filter(|n| ns.is(n, "number") && parents(n, ns) == [pid, 1])
-			.find(|n| {
-				ns.child(n, "coord_p")
-					.and_then(|c| ns.text(c, "ty"))
-					.is_some_and(|t| t.trim() == ty)
-			})
-			.and_then(|n| ns.text(n, "num"))
-			.and_then(|t| parse_number(&t))
-	};
+	// The first `coord_p` number of each (point, 0 for x or 1 for y), in one pass.
+	let mut coordinates: HashMap<(u32, u8), Option<f64>> = HashMap::new();
+	for n in objs.elements().filter(|n| ns.is(n, "number")) {
+		let (Some(c), &[pid, 1]) = (ns.child(n, "coord_p"), parents(n, ns).as_slice()) else {
+			continue;
+		};
+		if let Some(ty) = ns.text(c, "ty").and_then(|t| t.trim().parse().ok()) {
+			let value = ns.text(n, "num").and_then(|t| parse_number(&t));
+			coordinates.entry((pid, ty)).or_insert(value);
+		}
+	}
+	let coordinate = |pid: u32, ty: u8| coordinates.get(&(pid, ty)).copied().flatten();
 	objs.elements()
 		.filter(|e| ns.is(e, "point"))
 		.filter_map(|p| {
@@ -442,12 +467,9 @@ fn points_of(objs: &Element, ns: &Ns) -> Vec<PointOfInterest> {
 			let bound = |k| ns.text(range, k).and_then(|t| parse_number(&t));
 			Some(PointOfInterest {
 				kind,
-				graphs: parents(p, ns)
-					.iter()
-					.filter_map(|id| names.iter().find(|n| n.0 == *id).map(|n| n.1.clone()))
-					.collect(),
+				graphs: parents(p, ns).iter().filter_map(|id| names.get(id).cloned()).collect(),
 				bounds: [bound("min")?, bound("max")?],
-				at: [coordinate(pid, "0")?, coordinate(pid, "1")?],
+				at: [coordinate(pid, 0)?, coordinate(pid, 1)?],
 			})
 		})
 		.collect()
@@ -582,7 +604,7 @@ fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 	})
 }
 
-fn curves_of(objs: &Element, ns: &Ns) -> Vec<ParamGraph> {
+fn curves_of(objs: &Element, ns: &Ns, labels: &HashMap<u32, &Element>) -> Vec<ParamGraph> {
 	objs.elements()
 		.filter_map(|g| {
 			let text = |k| ns.text(g, k);
@@ -599,7 +621,7 @@ fn curves_of(objs: &Element, ns: &Ns) -> Vec<ParamGraph> {
 			};
 			let v = |k| ns.text(range, k).and_then(|t| parse_number(&t));
 			let label = id_of(g, ns).and_then(|gid| {
-				let l = objs.elements().find(|l| ns.is(l, "label") && parents(l, ns) == [gid])?;
+				let l = labels.get(&gid)?;
 				let at = ns.child(l, "lbl_gp").or_else(|| ns.child(l, "lbl_gpol"))?;
 				let v = |k| ns.text(at, k).and_then(|t| parse_number(&t));
 				Some([v("t").or_else(|| v("thta"))?, v("dx")?, v("dy")?])
@@ -768,16 +790,15 @@ const MEASURES: [(&str, MeasureKind); 3] = [
 /// dy/dx, integrals and bounded areas: `number`s built with `dydx_g`, `intg_g`, `area_gg` on their graphs and
 /// points, each shown by a `text` built on it.
 fn measures_of(objs: &Element, ns: &Ns, page: &Page) -> Vec<Measure> {
-	let names: Vec<(u32, String)> = function_graphs(objs, ns)
+	let names: HashMap<u32, String> = function_graphs(objs, ns)
 		.filter_map(|(g, e)| Some((id_of(g, ns)?, function_name(g, e, ns))))
 		.collect();
 	let num = |e: &Element, k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
 	let position = |e: &Element| Some(page.to_graph([num(e, "x")?, num(e, "y")?]));
+	let (point_objs, texts) = (by_id(objs, ns, "point"), by_parent(objs, ns, "text"));
 	// A point on a graph or on the x axis keeps its x in `t`; a snapped one only its page position.
 	let point = |id: u32| {
-		let p = objs
-			.elements()
-			.find(|e| ns.is(e, "point") && id_of(e, ns) == Some(id))?;
+		let p = point_objs.get(&id)?;
 		let [x, y] = position(p)?;
 		let t = ns
 			.child(p, "pton_g")
@@ -790,16 +811,12 @@ fn measures_of(objs: &Element, ns: &Ns, page: &Page) -> Vec<Measure> {
 		.filter_map(|n| {
 			let kind = MEASURES.iter().find(|m| ns.child(n, m.0).is_some())?.1;
 			let par = parents(n, ns);
-			let graphs: Vec<String> = par
-				.iter()
-				.filter_map(|id| names.iter().find(|g| g.0 == *id).map(|g| g.1.clone()))
-				.collect();
+			let graphs: Vec<String> = par.iter().filter_map(|id| names.get(id).cloned()).collect();
 			let points: Vec<[f64; 2]> = par.iter().filter_map(|&id| point(id)).collect();
 			let nid = id_of(n, ns)?;
-			let at = objs
-				.elements()
-				.find(|t| ns.is(t, "text") && parents(t, ns) == [nid])
-				.and_then(position)
+			let at = texts
+				.get(&nid)
+				.and_then(|t| position(t))
 				.or_else(|| points.first().copied())?;
 			Some(Measure {
 				kind,
@@ -1364,6 +1381,70 @@ mod tests {
 		assert_eq!(parse_number("2.5+20"), Some(2.5e20));
 		assert_eq!(parse_number("\u{2212}6.6666666666667"), Some(-6.666_666_666_666_7));
 		assert_eq!(parse_number("\u{2212}"), None);
+	}
+
+	/// A new page inside a problem root, with `extra` objects appended to its construction.
+	fn page_with(extra: &str) -> (Element, Ns) {
+		let w = new_widget("g").expect("a new page");
+		let mut root = xml::parse(&format!("<r><s>{}</s></r>", w.to_xml()))
+			.expect("parses")
+			.root;
+		let page = root.element_mut(&[0, 0]).expect("page");
+		let ns = crate::AppKind::Graphs.ns(page).expect("namespace");
+		let p = ns.prefix().to_owned();
+		let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{}\">{extra}</objs>", ns.uri())).expect("objects parse");
+		objs_mut(page, &ns)
+			.expect("objects")
+			.children
+			.extend(parsed.root.children);
+		(root, ns)
+	}
+
+	#[test]
+	fn ids_at_the_top_of_their_range_refuse_new_objects() {
+		let (mut root, ns) = page_with(&format!("<gg:text><gg:id>{}</gg:id></gg:text>", u32::MAX - 1));
+		let function = GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr: nspire_math::parse("x").expect("parses"),
+		};
+		assert!(apply(&mut root, [0, 0], &ns, function).is_err());
+		let polar = GraphsEdit::AddPolar(nspire_math::parse("θ").expect("parses"));
+		assert!(apply(&mut root, [0, 0], &ns, polar).is_err());
+	}
+
+	/// Row 52 of the review: each point's numbers were found by a scan of the whole page.
+	#[test]
+	fn many_analyze_points_read_in_linear_time() {
+		let n = 4000;
+		let objects: String = (0..n)
+			.map(|i| {
+				let id = 100 + 3 * i;
+				let number = |k: u32, ty: u32, v: u32| {
+					format!(
+						"<gg:number><gg:id>{k}</gg:id><gg:par>{id} 1 </gg:par><gg:coord_p><gg:ty>{ty}</gg:ty></gg:coord_p>\
+						<gg:num>{v}</gg:num></gg:number>"
+					)
+				};
+				format!(
+					"<gg:point><gg:id>{id}</gg:id><gg:par>9 </gg:par><gg:pgrng><gg:min>0</gg:min><gg:max>1</gg:max>\
+					<gg:poi>1</gg:poi></gg:pgrng></gg:point>{}{}",
+					number(id + 1, 0, i),
+					number(id + 2, 1, 2 * i)
+				)
+			})
+			.collect();
+		let (mut root, ns) = page_with(&objects);
+		let page = root.element_mut(&[0, 0]).expect("page");
+		let start = std::time::Instant::now();
+		let g = read(page, &ns);
+		// A scan of the page per point made this about 1.6e8 element checks.
+		assert!(
+			start.elapsed() < std::time::Duration::from_secs(5),
+			"{:?}",
+			start.elapsed()
+		);
+		assert_eq!(g.points.len(), n as usize);
+		assert_eq!(g.points[7].at, [7.0, 14.0]);
 	}
 
 	#[test]

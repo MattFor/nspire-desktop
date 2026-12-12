@@ -30,6 +30,11 @@ use super::mathview::{MathEdit, MathView};
 /// pixels.
 const HANDHELD: f64 = 1.5;
 
+/// Analyze Graph's points and measured numbers the page shows, each kind: a foreign document can hold any number,
+/// and each gets a label. The rest stay in the document.
+// ponytail: past 200 results the page shows the first 200 only; no class page comes near it.
+const MAX_MARKS: usize = 200;
+
 /// One function as the page draws it.
 struct Curve {
 	name: String,
@@ -740,6 +745,7 @@ impl GraphsView {
 		let points = graphs
 			.points
 			.iter()
+			.take(MAX_MARKS)
 			.map(|p| {
 				let l = gtk::Label::new(Some(&point_text(p.at, &self.window.get())));
 				self.marks.put(&l, 0.0, 0.0);
@@ -753,6 +759,7 @@ impl GraphsView {
 		let measures = graphs
 			.measures
 			.iter()
+			.take(MAX_MARKS)
 			.map(|m| {
 				let l = gtk::Label::new(Some(&coordinate_text(m.value)));
 				self.marks.put(&l, 0.0, 0.0);
