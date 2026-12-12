@@ -437,12 +437,16 @@ pub fn data_range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
 /// More bins than this are not drawn.
 const MAX_BINS: usize = 10_000;
 
-/// `v` rounded down to 1, 2 or 5 × 10ⁿ; 0 gives 1 (TI's rule, tns-format 7.8).
+/// `v` rounded down to 1, 2 or 5 × 10ⁿ; 0 gives 1 (TI's rule, tns-format 7.8). A `v` so small that 10ⁿ underflows
+/// gives 0, which callers refuse.
 fn nice_floor(v: f64) -> f64 {
 	if v == 0.0 {
 		return 1.0;
 	}
 	let p = 10f64.powf(v.log10().floor());
+	if !(p > 0.0 && p.is_finite()) {
+		return 0.0;
+	}
 	let m = v / p;
 	// A hair of slack: 2 × 10ⁿ must not read as 1.999… × 10ⁿ.
 	let lead = if m >= 5.0 - 1e-9 {
@@ -634,8 +638,11 @@ fn significant(v: f64) -> String {
 		return "0".into();
 	}
 	let decimals = (5 - v.abs().log10().floor() as i32).max(0) as usize;
-	nspire_plot::number(v, decimals)
+	nspire_plot::number(v, decimals.min(MAX_DECIMALS))
 }
+
+/// More decimals than a label of the smallest f64 needs are never formatted (`format!` refuses past u16::MAX).
+const MAX_DECIMALS: usize = 330;
 
 /// What the page draws, in pixels of the drawing area.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -700,7 +707,7 @@ const POINT: f64 = 4.0;
 
 /// `v` with `decimals` decimals, minus as U+2212, as TI labels an axis (`0.0`, `−0.8`).
 fn fixed(v: f64, decimals: usize) -> String {
-	let s = format!("{:.*}", decimals, v);
+	let s = format!("{:.*}", decimals.min(MAX_DECIMALS), v);
 	match s.trim_start_matches('-').trim_matches(|c| c == '0' || c == '.') {
 		"" => s.trim_start_matches('-').to_owned(),
 		_ => s.replace('-', "\u{2212}"),
@@ -718,8 +725,12 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 	}
 	let raw = span / 8.0;
 	let minor = nice_floor(if whole { raw.floor() } else { raw });
+	// Defect 95: a span near the bottom of f64 gives no step; such an axis gets no marks.
+	if !(minor > 0.0 && minor.is_finite()) {
+		return Vec::new();
+	}
 	let decimals = if minor < 1.0 {
-		(-minor.log10()).ceil() as usize
+		((-minor.log10()).ceil() as usize).min(MAX_DECIMALS)
 	} else {
 		0
 	};
@@ -1747,6 +1758,47 @@ mod tests {
 
 	/// TI's axis labels (rule read from its code): 0.4 to 7.6 over 298 px, 0.1 to 10.9 over 270, 0.7 to 16.3 and
 	/// ±1.84 over 170 upright, 7.5 to 87.5 over 278, counts 0 to 2.3.
+	/// Defect 95: a stored list with 0 and a value near the smallest f64 aborted the app when plotted (the mark step
+	/// underflowed to 0, its decimals became usize::MAX and `format!` panicked in the draw callback).
+	#[test]
+	fn datastats_tiny_span_does_not_panic() {
+		let stored =
+			["{0,3.5E-323}", "{0,4E-323}", "{0,2.5\u{F000}-323}", "{0,7*5E-324}"].map(|v| items(v).unwrap_or_default());
+		let direct = [3.5e-323, 4e-323, 2.5e-323, f64::MIN_POSITIVE].map(|v| vec![Item::Num(0.0), Item::Num(v)]);
+		for read in stored.into_iter().chain(direct) {
+			let columns = [Column {
+				name: "a".into(),
+				items: read.clone(),
+			}];
+			for plot_type in [None, Some(1), Some(2), Some(3), Some(6)] {
+				let page = DataStats {
+					x: Some("a".into()),
+					y: None,
+					plots: plot_type
+						.map(|t| nspire_doc::apps::Plot {
+							kind: None,
+							plot_type: Some(t),
+							caption: None,
+							expressions: Vec::new(),
+							world: None,
+							lines: false,
+							movables: Vec::new(),
+							regressions: Vec::new(),
+							fit_squares: Vec::new(),
+						})
+						.into_iter()
+						.collect(),
+					attributes: Vec::new(),
+					axes: Vec::new(),
+				};
+				let s = layout(&columns, Some(&page), &[], None, 640.0, 436.0);
+				assert!(s.texts.iter().all(|t| t.0.len() < 400), "{read:?} {plot_type:?}");
+			}
+		}
+		assert!(marks(0.0, 4.4e-323, 300.0, true, false).is_empty());
+		assert_eq!(fixed(1.0, usize::MAX).len(), 2 + MAX_DECIMALS);
+	}
+
 	#[test]
 	fn marks_are_tis() {
 		let labels = |lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool| -> Vec<String> {
