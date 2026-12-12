@@ -99,7 +99,7 @@ pub const MENU: &[Item] = &[
 			Off("Interpolate"),
 			Off("Tangent"),
 			Off("Examine Settings..."),
-			Off("Integral"),
+			Insert("Integral", "integral"),
 			Insert("Statistics", "statistics"),
 			Off("Curve Fit"),
 			Off("Model"),
@@ -193,6 +193,33 @@ pub fn statistics(run: &str, x: &DataColumn, y: &DataColumn, range: (f64, f64)) 
 	])
 }
 
+/// Analyze ▸ Integral on `y` against `x` over `range` of x **[TI]**: the lines of TI's box, the trapezoid area
+/// under the samples in the range.
+pub fn integral(run: &str, x: &DataColumn, y: &DataColumn, range: (f64, f64)) -> Option<Vec<String>> {
+	let (lo, hi) = (range.0.min(range.1), range.0.max(range.1));
+	let mut pts: Vec<(f64, f64)> = x
+		.values
+		.iter()
+		.zip(&y.values)
+		.filter_map(|(x, y)| Some((*x.as_ref()?, *y.as_ref()?)))
+		.filter(|(x, _)| (lo..=hi).contains(x))
+		.collect();
+	if pts.is_empty() {
+		return None;
+	}
+	pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+	let area: f64 = pts
+		.windows(2)
+		.map(|w| (w[1].0 - w[0].0) * (w[0].1 + w[1].1) / 2.0)
+		.sum();
+	Some(vec![
+		format!("Integral: on {run}.{}", y.name),
+		format!("Range: [{}, {}]", plain(lo), plain(hi)),
+		format!("Samples: {}", pts.len()),
+		format!("Area: {area:.9}"),
+	])
+}
+
 /// A DataQuest pane. Clones share it.
 #[derive(Clone)]
 pub struct DataQuestView(Rc<Inner>);
@@ -216,6 +243,8 @@ pub struct Inner {
 	tab: WeakTab,
 	pane: PaneId,
 	quiet: Cell<bool>,
+	/// Analyze ▸ Integral shades the area under the run.
+	shaded: Cell<bool>,
 }
 
 impl std::ops::Deref for DataQuestView {
@@ -318,6 +347,7 @@ impl DataQuestView {
 			tab: tab.downgrade(),
 			pane,
 			quiet: Cell::new(true),
+			shaded: Cell::new(false),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, w, h| {
@@ -387,6 +417,14 @@ impl DataQuestView {
 		} else {
 			for r in &self.world.runs {
 				self.details.append(&label(&r.name, "dataquest-run"));
+			}
+			if let Some(area) = self
+				.integral()
+				.filter(|_| self.shaded.get())
+				.and_then(|l| l.last().cloned())
+			{
+				self.details.append(&label("Integral:", "dataquest-detail-head"));
+				self.details.append(&label(&area, ""));
 			}
 		}
 	}
@@ -520,14 +558,26 @@ impl DataQuestView {
 		// The run: a line, and a pentagon on every eighth of its points as TI marks run 1.
 		cr.rectangle(left, top, right - left, bottom - top);
 		cr.clip();
-		cr.set_source_rgb(0.1, 0.25, 0.95);
-		cr.set_line_width(1.5);
 		let points: Vec<(f64, f64)> = x
 			.values
 			.iter()
 			.zip(&y.values)
 			.filter_map(|(a, b)| Some((px((*a)?), py((*b)?))))
 			.collect();
+		if self.shaded.get()
+			&& let (Some(first), Some(last)) = (points.first(), points.last())
+		{
+			cr.move_to(first.0, py(0.0));
+			for &(a, b) in &points {
+				cr.line_to(a, b);
+			}
+			cr.line_to(last.0, py(0.0));
+			cr.close_path();
+			cr.set_source_rgba(0.1, 0.25, 0.95, 0.3);
+			let _ = cr.fill();
+		}
+		cr.set_source_rgb(0.1, 0.25, 0.95);
+		cr.set_line_width(1.5);
 		for (i, &(a, b)) in points.iter().enumerate() {
 			if i == 0 { cr.move_to(a, b) } else { cr.line_to(a, b) }
 		}
@@ -546,6 +596,13 @@ impl DataQuestView {
 			cr.close_path();
 			let _ = cr.stroke();
 		}
+	}
+
+	/// The lines Analyze ▸ Integral shows for the graph's run over the horizontal axis's range.
+	pub fn integral(&self) -> Option<Vec<String>> {
+		let (run, x, y) = self.plotted()?;
+		let (range, _) = self.ranges()?;
+		integral(run, x, y, range)
 	}
 
 	/// The lines Analyze ▸ Statistics shows for the graph's run over the horizontal axis's range.
@@ -574,6 +631,31 @@ impl DataQuestView {
 				let parent = win.win.clone();
 				glib::spawn_future_local(async move {
 					dialogs::ask(&parent, "Stats", &text, &["OK"], 0).await;
+				});
+			}
+			"integral" => {
+				if self.view() != GRAPH {
+					self.set_view(GRAPH);
+				}
+				let Some(win) = self.tab.upgrade().and_then(|t| t.window()) else {
+					return;
+				};
+				let lines = self.integral();
+				let text = lines
+					.as_ref()
+					.map_or_else(|| "No data in the graph's range.".to_owned(), |l| l.join("\n"));
+				let parent = win.win.clone();
+				let weak = Rc::downgrade(&self.0);
+				glib::spawn_future_local(async move {
+					dialogs::ask(&parent, "Integral", &text, &["OK"], 0).await;
+					// After OK the area stays shaded and its value shows beside the graph, as in TI.
+					if let Some(v) = weak.upgrade().map(DataQuestView)
+						&& lines.is_some()
+					{
+						v.shaded.set(true);
+						v.show(GRAPH);
+						v.area.queue_draw();
+					}
 				});
 			}
 			_ => {}
@@ -700,6 +782,17 @@ mod tests {
 			]
 		);
 		assert_eq!(statistics("run2", &x, &y, (10.0, 20.0)), None);
+		// Trapezoids over x 1..4: (2+4)/2 + (4+4)/2 + (4+4)/2 = 11. TI gives 52171.265644940 on Getting Started's
+		// run2, and so does this.
+		assert_eq!(
+			integral("run2", &x, &y, (0.0, 4.0)).unwrap(),
+			[
+				"Integral: on run2.Temperature",
+				"Range: [0, 4]",
+				"Samples: 4",
+				"Area: 11.000000000"
+			]
+		);
 		assert_eq!(
 			(plain(600.0), plain(0.5), plain(-0.0)),
 			("600".into(), "0.5".into(), "0".into())

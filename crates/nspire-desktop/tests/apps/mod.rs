@@ -357,6 +357,23 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Stats", "OK")?;
 	check(v.view() == GRAPH, || "Statistics shows the graph".into())?;
 
+	// Integral: TI's box; after OK the area stays shaded and its value shows beside the graph.
+	w.activate_with("dataquest-menu", "integral");
+	let (_, text) = c.h.dialog("Integral", 20)?;
+	// The page stores the readings with 9 decimals.
+	let readings: Vec<f64> = temps.iter().map(|t| format!("{t:.9}").parse().unwrap_or(0.0)).collect();
+	let area: f64 = readings.windows(2).map(|p| (p[0] + p[1]) / 2.0).sum();
+	let want = format!("Area: {area:.9}");
+	check(
+		text.contains("Integral: on run1.Temperature") && text.contains("Samples: 20") && text.contains(&want),
+		|| text.clone(),
+	)?;
+	c.h.answer("Integral", "OK")?;
+	c.wait("area beside the graph", || {
+		super::common::texts(v.root.upcast_ref()).contains(&want)
+	})?;
+	c.h.shot("dataquest-integral.png")?;
+
 	// Statistics went back to Graph, one step; Undo returns to Table.
 	w.activate("undo");
 	c.wait("undo view", || stored().as_deref() == Some("3"))?;
