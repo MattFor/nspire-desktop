@@ -2515,9 +2515,11 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move.
 - Point On takes the object, then the place on it: one click makes nothing. Tangent takes a circle, then the
   place: it puts a point on the circle there and a short tangent with arrows.
-- Intersection Point(s) of a line and a circle makes both crossings at once. Polygon takes corners until the
-  first is clicked again; three corners save as a triangle. Regular Polygon takes the centre and a corner; moving
-  the pointer sets the number of sides (`{8}` shows) and Return ends it.
+- Intersection Point(s) of a line and a circle, or of two circles, makes both crossings at once; two lines or
+  segments make their one crossing. Polygon takes corners until the first is clicked again; three corners save as
+  a triangle. Regular Polygon takes the centre and a corner. Moving the pointer clockwise round the centre sets
+  the number of sides: about 360° over the angle swept, at least 3 (`{12}` at 31°, `{4}` at 90°). Moving it
+  counter-clockwise makes a star (`{15/2}`). Return ends it.
 - Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the
   radius (a segment), then the centre. Line and Ray whose second click is on a point go through that point.
 - Transformations: Symmetry, Rotation and Dilation take the object, then the centre; Reflection takes the line,

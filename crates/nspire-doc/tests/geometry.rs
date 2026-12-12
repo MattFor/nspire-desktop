@@ -671,6 +671,116 @@ fn hostile_measurements_stay_as_saved() {
 	assert!(!xml.contains("NaN") && !xml.contains("inf"), "{xml}");
 }
 
+/// Run 5's forms: two lines or segments cross in one `point_ll`; two circles in a `pts_cc` sequence, the crossing
+/// left of the line from the first centre to the second first. Both follow a move; what does not cross is refused.
+#[test]
+fn crossings_of_lines_and_of_circles_are_tis_forms() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let d = edit(&mut doc, GeometryEdit::AddPoint { at: [44.0, 26.0] });
+	let cd = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Line,
+			parents: vec![c, d],
+		},
+	);
+	let x = edit(&mut doc, GeometryEdit::AddIntersection { a: s, b: cd });
+	let one = edit(&mut doc, GeometryEdit::AddCircle { centre: a, radius: 5.0 });
+	let two = edit(&mut doc, GeometryEdit::AddCircle { centre: b, radius: 5.0 });
+	let last = edit(&mut doc, GeometryEdit::AddIntersection { a: one, b: two });
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	for want in [
+		format!(
+			"<gg:point><gg:id>{x}</gg:id><gg:par>{s} {cd} </gg:par><gg:point_ll></gg:point_ll><gg:x>44</gg:x><gg:y>30</gg:y>\
+			<gg:acol>65536</gg:acol><gg:adst>0</gg:adst><gg:ansy>0</gg:ansy><gg:asho>1</gg:asho><gg:aloc>0</gg:aloc><gg:lbl></gg:lbl>\
+			<gg:stat>0</gg:stat>"
+		),
+		format!(
+			"<gg:sequence><gg:id>{}</gg:id><gg:par>{one} {two} </gg:par><gg:pts_cc></gg:pts_cc><gg:lbl></gg:lbl><gg:stat>16</gg:stat>",
+			last - 2
+		),
+		format!(
+			"<gg:point><gg:id>{}</gg:id><gg:par>{} </gg:par><gg:obj_seq><gg:i>0</gg:i></gg:obj_seq><gg:x>44</gg:x><gg:y>33</gg:y>",
+			last - 1,
+			last - 2
+		),
+		format!(
+			"<gg:point><gg:id>{last}</gg:id><gg:par>{} </gg:par><gg:obj_seq><gg:i>1</gg:i></gg:obj_seq><gg:x>44</gg:x><gg:y>27</gg:y>",
+			last - 2
+		),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	keep(&doc, "zzgeo-rt-crossings");
+	// D moves right: the lines' crossing follows; B moves: so do the circles'.
+	edit(&mut doc, GeometryEdit::Move(vec![(d, [47.0, 26.0]), (b, [46.0, 30.0])]));
+	assert!(point_at(&doc, x).dist(Pt::new(45.8, 30.0)) < 1e-9);
+	assert_eq!(point_at(&doc, last - 1), Pt::new(43.0, 34.0));
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert!([x, last - 1, last].iter().all(|id| page(&back).figure().1.contains(id)));
+	// Parallel lines, segments that miss each other, a circle with itself: refused, nothing changes.
+	let parallel = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Parallel,
+			parents: vec![s, c],
+		},
+	);
+	let e = edit(&mut doc, GeometryEdit::AddPoint { at: [60.0, 40.0] });
+	let ce = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Segment,
+			parents: vec![c, e],
+		},
+	);
+	let before = doc.save().expect("saves");
+	for (a, b) in [(s, parallel), (ce, s), (one, one), (a, one)] {
+		let bad = GeometryEdit::AddIntersection { a, b };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err(), "{a} {b}");
+	}
+	assert_eq!(doc.save().expect("saves"), before);
+}
+
+/// Run 5: TI's `{15/2}` star (`pol_reg` `s 15 r 2`) puts its corner points where TI saved them.
+#[test]
+fn star_polygons_put_corners_where_ti_does() {
+	let o = |id: u32, ctor: &str, parents: &[u32], params: &[(&str, &str)], at: Option<[f64; 2]>| FigObject {
+		id,
+		class: if ctor == "pol_reg" { "polygon" } else { "point" }.into(),
+		constructor: ctor.into(),
+		parents: parents.to_vec(),
+		params: params.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+		at,
+		shown: true,
+		..FigObject::default()
+	};
+	let g = Geometry {
+		scale: 1.0,
+		unit: "cm".into(),
+		view: None,
+		scale_bar: false,
+		objects: vec![
+			o(61, "point_", &[], &[], Some([62.440251572327, 41.3081761006289])),
+			o(62, "point_", &[], &[], Some([64.0503144654088, 41.3081761006289])),
+			o(63, "pol_reg", &[61, 62], &[("s", "15"), ("r", "2")], None),
+			o(64, "vx_pol", &[63], &[("i", "1")], None),
+			o(77, "vx_pol", &[63], &[("i", "14")], None),
+		],
+	};
+	let (fig, ti) = g.figure();
+	let at = |id: u32| match fig.shapes()[ti.iter().position(|&t| t == id).expect("drawn")] {
+		Some(Shape::Point(p)) => p,
+		ref s => panic!("{s:?}"),
+	};
+	for (id, want) in [
+		(64, Pt::new(63.5175939322507, 40.1116661929421)),
+		(77, Pt::new(63.5175939322507, 42.5046860083158)),
+	] {
+		assert!(at(id).dist(want) < 1e-9, "{id}: {:?}", at(id));
+	}
+}
+
 /// Run 4's forms: the perimeter of a triangle, the area of a triangle, the circumference of a circle and the
 /// distance between two points. A polygon's text names a side and the fraction along it; the distance's text hangs
 /// on the second point, unattached.
@@ -938,6 +1048,7 @@ fn transformations_are_tis_images_and_follow() {
 		},
 	);
 	let mirrored = edit(&mut doc, image(Transform::Reflection, circle, line, None, [0.0, 0.0])) - 1;
+	let flipped = edit(&mut doc, image(Transform::Reflection, t, line, None, [0.0, 0.0])) - 3;
 	let turned = edit(&mut doc, image(Transform::Rotation, b, a, Some(90.0), [40.0, 30.0]));
 	let scaled = edit(&mut doc, image(Transform::Dilation, s, c, Some(0.5), [44.0, 36.0])) - 2;
 	assert_eq!(point_at(&doc, half), Pt::new(48.0, 42.0));
@@ -965,6 +1076,17 @@ fn transformations_are_tis_images_and_follow() {
 		format!(
 			"<gg:point><gg:id>{}</gg:id><gg:par>{mirrored} </gg:par><gg:center_c></gg:center_c><gg:x>44</gg:x><gg:y>24</gg:y>",
 			mirrored + 1
+		),
+		// Run 5: a triangle's image, object first, and its corners from 0.
+		format!(
+			"<gg:triangle><gg:id>{flipped}</gg:id><gg:par>{t} {line} </gg:par><gg:refl_lo></gg:refl_lo><gg:alco>65536</gg:alco>\
+			<gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:avst>0</gg:avst><gg:apth>0</gg:apth><gg:asho>1</gg:asho>"
+		),
+		format!(
+			"<gg:point><gg:id>{}</gg:id><gg:par>{flipped} </gg:par><gg:vx_pol><gg:i>2</gg:i></gg:vx_pol><gg:x>44</gg:x>\
+			<gg:y>24</gg:y><gg:acol>65536</gg:acol><gg:adst>0</gg:adst><gg:ansy>0</gg:ansy><gg:asho>1</gg:asho><gg:aloc>0</gg:aloc>\
+			<gg:lbl></gg:lbl><gg:stat>64</gg:stat>",
+			flipped + 3
 		),
 		format!(
 			"<gg:number><gg:id>{}</gg:id><gg:num_><gg:rstv>0</gg:rstv><gg:aani>0</gg:aani><gg:aanb>0</gg:aanb><gg:sg>0</gg:sg>\
@@ -995,6 +1117,7 @@ fn transformations_are_tis_images_and_follow() {
 	assert_eq!(point_at(&doc, half), Pt::new(48.0, 46.0));
 	assert_eq!(point_at(&doc, scaled + 1), Pt::new(42.0, 34.0));
 	assert_eq!(point_at(&doc, mirrored + 1), Pt::new(44.0, 22.0));
+	assert_eq!(point_at(&doc, flipped + 3), Pt::new(44.0, 22.0));
 	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
 	let (_, ti) = page(&back).figure();
 	for id in [
@@ -1003,6 +1126,8 @@ fn transformations_are_tis_images_and_follow() {
 		shifted + 2,
 		mirrored,
 		mirrored + 1,
+		flipped,
+		flipped + 3,
 		turned,
 		scaled,
 		scaled + 2,
@@ -1014,7 +1139,7 @@ fn transformations_are_tis_images_and_follow() {
 		image(Transform::Symmetry, a, a, None, [0.0, 0.0]),
 		image(Transform::Translation, s, s, None, [0.0, 0.0]),
 		image(Transform::Rotation, b, a, None, [0.0, 0.0]),
-		image(Transform::Symmetry, t, c, None, [0.0, 0.0]),
+		image(Transform::Symmetry, line, c, None, [0.0, 0.0]),
 		image(Transform::Dilation, s, c, Some(0.0), [0.0, 0.0]),
 		image(Transform::Reflection, circle, c, None, [0.0, 0.0]),
 	] {

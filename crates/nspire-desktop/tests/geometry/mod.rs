@@ -397,7 +397,8 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 }
 
 /// Symmetry of a point (two points: the first is the centre), Reflection of a circle in a line, Translation and
-/// Rotation of a segment, Dilation of a point with a typed factor; named images get a prime; images follow a drag.
+/// Rotation of a segment, Dilation of a point with a typed factor, Translation of a triangle; named images get a
+/// prime; images follow a drag. Intersection Point(s) of two circles and of two lines.
 pub fn editor_geometry_transformations(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -443,6 +444,22 @@ pub fn editor_geometry_transformations(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["type", "0.5"])?;
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("B '", || v.mark_texts().iter().any(|m| m == "B '"))?;
+	// Run 5: a triangle's image; the crossings of two circles and of two lines.
+	let steps: &[(&str, &[(f64, f64)])] = &[
+		("triangle", &[(52.0, 54.0), (58.0, 54.0), (55.0, 57.0)]),
+		("translation", &[(55.0, 54.0), (36.0, 41.0)]),
+		("circle", &[(59.0, 44.0), (61.0, 44.0)]),
+		("intersection", &[(54.0, 44.0), (61.0, 44.0)]),
+		("line", &[(60.0, 40.0), (64.0, 46.0)]),
+		("line", &[(60.0, 46.0), (64.0, 40.0)]),
+		("intersection", &[(61.0, 41.5), (63.0, 41.5)]),
+	];
+	for (tool, clicks) in steps {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in *clicks {
+			v.click_page(x, y);
+		}
+	}
 	let g = figure(&t.doc.borrow())?;
 	let built: Vec<&str> = g
 		.objects
@@ -475,8 +492,45 @@ pub fn editor_geometry_transformations(c: &Ctx) -> Result<(), String> {
 		"num_",
 		"text_",
 		"rot_pno",
+		"point_",
+		"point_",
+		"point_",
+		"triangle_ppp",
+		"transl_vo",
+		"vx_pol",
+		"vx_pol",
+		"vx_pol",
+		"point_",
+		"circle_p",
+		"pts_cc",
+		"obj_seq",
+		"obj_seq",
+		// A Line's second click on nothing gives a direction.
+		"point_",
+		"line_p",
+		"point_",
+		"line_p",
+		"point_ll",
 	];
 	check(built == want, || format!("{built:?}"))?;
+	let at = |ctor: &str| -> Vec<[f64; 2]> {
+		g.objects
+			.iter()
+			.filter(|o| o.constructor == ctor)
+			.filter_map(|o| o.at)
+			.collect()
+	};
+	check(at("vx_pol") == [[52.0, 56.0], [58.0, 56.0], [55.0, 59.0]], || {
+		format!("{:?}", at("vx_pol"))
+	})?;
+	let h = 1.75f64.sqrt();
+	let near = |p: &[[f64; 2]], q: &[[f64; 2]]| {
+		p.len() == q.len() && p.iter().zip(q).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9)
+	};
+	check(
+		near(&at("obj_seq"), &[[57.5, 44.0 + h], [57.5, 44.0 - h]]) && near(&at("point_ll"), &[[62.0, 43.0]]),
+		|| format!("{:?} {:?}", at("obj_seq"), at("point_ll")),
+	)?;
 	check(point(&g, "A '") == Some([48.0, 38.0]), || {
 		format!("A' {:?}", point(&g, "A '"))
 	})?;

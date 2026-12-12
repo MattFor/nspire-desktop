@@ -86,7 +86,7 @@ pub enum Def {
 	Rectangle(Id, Id, Id),
 	/// A polygon by its corners, at least three.
 	Polygon(Vec<Id>),
-	/// A regular polygon by its centre, one corner and its number of sides.
+	/// A regular polygon by its centre, one corner and its number of sides; a star when `step` is above 1.
 	RegularPolygon {
 		/// Centre point.
 		centre: Id,
@@ -94,6 +94,8 @@ pub enum Def {
 		vertex: Id,
 		/// Sides, at least three.
 		sides: u32,
+		/// How many of the `sides` equal turns lie between neighbouring corners: 1 to `sides − 1` (TI's `r`).
+		step: u32,
 	},
 	/// The line through a point at right angles to a straight object.
 	Perpendicular {
@@ -398,7 +400,7 @@ impl Figure {
 		};
 		let ok = match &def {
 			Def::Polygon(v) => v.len() >= 3 && distinct(v.len()),
-			Def::RegularPolygon { sides, .. } => *sides >= 3 && distinct(2),
+			Def::RegularPolygon { sides, step, .. } => *sides >= 3 && (1..*sides).contains(step) && distinct(2),
 			Def::Intersection { a, b, .. } => a != b,
 			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
 			Def::RectSide { height, .. } => height.is_finite() && height.abs() > EPS && distinct(2),
@@ -611,13 +613,18 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 		}),
 		Def::Image { of, by } => Affine::of(by, s)?.shape(s.get(*of)?.as_ref()?)?,
 		Def::Polygon(v) => Shape::Polygon(v.iter().map(|&i| p(i)).collect::<Option<_>>()?),
-		Def::RegularPolygon { centre, vertex, sides } => {
+		Def::RegularPolygon {
+			centre,
+			vertex,
+			sides,
+			step,
+		} => {
 			let (c, v) = two(*centre, *vertex)?;
 			let n = (*sides).max(3);
 			// Clockwise from the given corner, as TI numbers a regular polygon's corners.
 			Shape::Polygon(
 				(0..n)
-					.map(|k| v.rotate(c, -TAU * f64::from(k) / f64::from(n)))
+					.map(|k| v.rotate(c, -TAU * f64::from(k) * f64::from(*step) / f64::from(n)))
 					.collect(),
 			)
 		}

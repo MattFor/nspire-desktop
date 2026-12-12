@@ -512,6 +512,16 @@ fn polygons() {
 			centre: p[0],
 			vertex: p[1],
 			sides: 6,
+			step: 1,
+		})
+		.unwrap();
+	// TI's {15/2} star: corner 1 is two fifteenths of a turn clockwise from corner 0.
+	let star = f
+		.add(Def::RegularPolygon {
+			centre: p[0],
+			vertex: p[1],
+			sides: 15,
+			step: 2,
 		})
 		.unwrap();
 	let s = f.shapes();
@@ -531,6 +541,9 @@ fn polygons() {
 	assert_eq!(h.len(), 6);
 	assert!(h.iter().all(|v| (v.len() - 4.0).abs() < 1e-9));
 	assert!(close(h[1], Pt::new(2.0, -(12f64.sqrt()))));
+	let Some(Shape::Polygon(st)) = &s[star] else { panic!() };
+	let a = -std::f64::consts::TAU * 2.0 / 15.0;
+	assert!(st.len() == 15 && close(st[1], Pt::new(4.0 * a.cos(), 4.0 * a.sin())));
 	assert!(s[tri].as_ref().unwrap().contains(Pt::new(1.0, 1.0)));
 	assert!(!s[tri].as_ref().unwrap().contains(Pt::new(3.9, 2.0)));
 	assert_eq!(f.add(Def::Polygon(vec![p[0], p[1]])), Err(Error::Degenerate));
@@ -538,7 +551,17 @@ fn polygons() {
 		f.add(Def::RegularPolygon {
 			centre: p[0],
 			vertex: p[1],
-			sides: 2
+			sides: 2,
+			step: 1,
+		}),
+		Err(Error::Degenerate)
+	);
+	assert_eq!(
+		f.add(Def::RegularPolygon {
+			centre: p[0],
+			vertex: p[1],
+			sides: 5,
+			step: 5,
 		}),
 		Err(Error::Degenerate)
 	);

@@ -9,8 +9,9 @@
 //! text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` on the number. TI 6.3 forms.
 //!
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
-//! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides), `compass_ps` (centre, segment), the
-//! `sequence` `pts_lc` with its `obj_seq` points. Transformations name the object first: `symm_po`, `refl_lo`,
+//! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides, `r` a star's step), `compass_ps`
+//! (centre, segment); crossings: `point_ll` of two straight objects, the `sequence` `pts_lc` or `pts_cc` with its
+//! `obj_seq` points. Transformations name the object first: `symm_po`, `refl_lo`,
 //! `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points a shape makes
 //! (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64.
 
@@ -176,20 +177,23 @@ impl Geometry {
 					.map(|t| map.get(t).copied())
 					.collect::<Option<Vec<_>>>()
 					.map(Def::Polygon),
-				"pol_reg" => {
-					pp().zip(o.param("s").filter(|s| (3.0..=1000.0).contains(s)))
-						.map(|((centre, vertex), s)| Def::RegularPolygon {
-							centre,
-							vertex,
-							sides: s as u32,
-						})
-				}
+				// `r`, a star's step, is missing in no file seen; 1 then.
+				"pol_reg" => pp()
+					.zip(o.param("s").filter(|s| (3.0..=1000.0).contains(s)))
+					.zip(Some(o.param("r").unwrap_or(1.0)).filter(|r| (1.0..1000.0).contains(r)))
+					.map(|(((centre, vertex), s), r)| Def::RegularPolygon {
+						centre,
+						vertex,
+						sides: s as u32,
+						step: r as u32,
+					}),
+				"point_ll" => pp().map(|(a, b)| Def::Intersection { a, b, index: 0 }),
 				// A crossing hangs on its sequence; the sequence names the two objects.
 				"obj_seq" => o
 					.parents
 					.first()
 					.and_then(|s| by_id.get(s))
-					.filter(|s| s.constructor == "pts_lc")
+					.filter(|s| matches!(s.constructor.as_str(), "pts_lc" | "pts_cc"))
 					.and_then(|s| {
 						let q = |i: usize| s.parents.get(i).and_then(|t| map.get(t)).copied();
 						Some(Def::Intersection {
@@ -221,7 +225,7 @@ impl Geometry {
 					}),
 				"center_c" => p(0).map(|of| Def::Vertex { of, index: 0 }),
 				"vx_pol" | "vx_subl" => p(0)
-					.zip(o.param("i").filter(|i| (0.0..64.0).contains(i)))
+					.zip(o.param("i").filter(|i| (0.0..1000.0).contains(i)))
 					.map(|(of, i)| Def::Vertex { of, index: i as usize }),
 				"circle_p" => p(0)
 					.zip(o.param("r"))
@@ -615,7 +619,7 @@ pub enum Takes {
 	Path,
 	/// A vector.
 	Vector,
-	/// A point, segment or circle: what the transformations make an image of.
+	/// A point, segment, circle, triangle or polygon: what the transformations make an image of.
 	Image,
 	/// A point, segment, circle, triangle or polygon: what Length measures.
 	Length,
@@ -633,7 +637,7 @@ impl Takes {
 			Takes::Circle => class == "circle",
 			Takes::Path => matches!(class, "line" | "segment" | "ray" | "vector" | "circle"),
 			Takes::Vector => class == "vector",
-			Takes::Image => matches!(class, "point" | "segment" | "circle"),
+			Takes::Image => matches!(class, "point" | "segment" | "circle" | "triangle" | "polygon"),
 			Takes::Length => matches!(class, "point" | "segment" | "circle" | "triangle" | "polygon"),
 			Takes::Closed => matches!(class, "circle" | "triangle" | "polygon"),
 		}
@@ -800,7 +804,8 @@ pub enum GeometryEdit {
 	},
 	/// Shapes ▸ Polygon by its corners: three make a triangle, as in TI.
 	AddPolygon(Vec<u32>),
-	/// Points & Lines ▸ Intersection Point(s) of a line, segment or ray and a circle: both crossings.
+	/// Points & Lines ▸ Intersection Point(s) of two lines, segments, rays or vectors (one crossing), or of one of
+	/// them and a circle or of two circles (both crossings).
 	AddIntersection {
 		/// One object.
 		a: u32,
@@ -960,7 +965,8 @@ fn label_width(name: &str) -> f64 {
 pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit) -> Result<(), Error> {
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let page = read(w, ns);
-	// Up to five objects at a time (a typed value, its text, an image and its two ends); TI's ids are 32 bits.
+	// Up to five objects at a time (a typed value, its text, an image and its two ends; a polygon's image checks
+	// its corners itself); TI's ids are 32 bits.
 	let next = page
 		.objects
 		.iter()
@@ -1046,18 +1052,35 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 		}
 		GeometryEdit::AddIntersection { a, b } => {
 			let class = |id: u32| page.objects.iter().find(|o| o.id == id).map(|o| o.class.as_str());
-			// TI names the straight object first.
-			let (l, c) = if class(a) == Some("circle") { (b, a) } else { (a, b) };
-			let crossings = (Takes::Straight.fits(class(l).unwrap_or_default()) && class(c) == Some("circle"))
-				.then(|| shape_of(l).zip(shape_of(c)))
-				.flatten()
-				.map(|(l, c)| nspire_geo::intersect(&l, &c))
-				.filter(|x| x.len() == 2)
-				.ok_or_else(|| invalid("Intersection Point(s) needs a line that crosses a circle"))?;
+			let straight = |id: u32| class(id).is_some_and(|c| Takes::Straight.fits(c));
+			let circle = |id: u32| class(id) == Some("circle");
+			// Two straight objects cross once, in a point of their own; a straight object and a circle, or two
+			// circles, cross twice, in a sequence (TI names the straight object first).
+			let (first, second, seq, count) = match (straight(a), straight(b), circle(a), circle(b)) {
+				(true, true, ..) => (a, b, "", 1),
+				(true, _, _, true) => (a, b, "pts_lc", 2),
+				(_, true, true, _) => (b, a, "pts_lc", 2),
+				(.., true, true) if a != b => (a, b, "pts_cc", 2),
+				_ => {
+					return Err(invalid(
+						"Intersection Point(s) takes lines, segments, rays, vectors and circles",
+					));
+				}
+			};
+			let crossings = shape_of(first)
+				.zip(shape_of(second))
+				.map(|(x, y)| nspire_geo::intersect(&x, &y))
+				.filter(|x| x.len() == count)
+				.ok_or_else(|| invalid("the objects do not cross"))?;
+			if seq.is_empty() {
+				let ctor = format!("<{p}:point_ll></{p}:point_ll>");
+				let body = point_xml(&p, next, &[first, second], &ctor, crossings[0]);
+				return append(objs_mut(w, ns)?, ns, &body);
+			}
 			let mut body = format!(
-				"<{p}:sequence><{p}:id>{next}</{p}:id>{par}<{p}:pts_lc></{p}:pts_lc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>\
+				"<{p}:sequence><{p}:id>{next}</{p}:id>{par}<{p}:{seq}></{p}:{seq}><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>\
 				{t}</{p}:sequence>",
-				par = par_xml(&p, &[l, c]),
+				par = par_xml(&p, &[first, second]),
 				t = tail(&p),
 			);
 			for (i, q) in crossings.into_iter().enumerate() {
@@ -1148,6 +1171,25 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 						<{p}:stat>0</{p}:stat>{t}</{p}:circle>"
 					);
 					body += &part(0, format!("<{p}:center_c></{p}:center_c>"), centre);
+				}
+				// A triangle's or polygon's image has its class and its corners from 0 (run 5).
+				Shape::Polygon(corners) => {
+					if u32::try_from(corners.len())
+						.ok()
+						.and_then(|k| id.checked_add(k))
+						.is_none()
+					{
+						return Err(invalid("the page has no free object id"));
+					}
+					let class = class(of).unwrap_or("polygon");
+					body += &format!(
+						"<{p}:{class}><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:alco>{LINE_COLOUR}</{p}:alco>\
+						<{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst><{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth>\
+						<{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:{class}>"
+					);
+					for (k, q) in (0..).zip(corners) {
+						body += &part(k, format!("<{p}:vx_pol><{p}:i>{k}</{p}:i></{p}:vx_pol>"), q);
+					}
 				}
 				_ => return Err(invalid(format!("{} cannot be applied to this object", kind.title()))),
 			}
