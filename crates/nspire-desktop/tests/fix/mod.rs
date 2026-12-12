@@ -11,6 +11,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("fix_notes_image_copies", fix_notes_image_copies),
 	("fix_calc_history_rows", fix_calc_history_rows),
 	("fix_notes_control_char", fix_notes_control_char),
+	("fix_python_colour_per_key", fix_python_colour_per_key),
 ];
 
 const PANE: PaneId = PaneId {
@@ -163,4 +164,41 @@ fn fix_notes_control_char(c: &Ctx) -> Result<(), String> {
 	c.w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)
+}
+
+/// A Python editor page with a 20 000-line program: a typed character costs little on the GTK thread, and the
+/// colours follow once typing pauses (defect row 91). Before, each change tokenized and tagged the whole program.
+fn fix_python_colour_per_key(c: &Ctx) -> Result<(), String> {
+	const LINES: usize = 20_000;
+	let source = "x = 1  # count\nif x > 0: print('ok', 2.5)\n".repeat(LINES / 2);
+	let doc = Document::new(NewApp::PythonEditor {
+		name: "big.py".into(),
+		source,
+	});
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	open_timed(c, "fix-python.tns", &bytes, |t| t.python_view().is_some())?;
+	c.h.pump(300);
+	let b =
+		c.w.current_tab()
+			.and_then(|t| t.python_view())
+			.ok_or("python view")?
+			.buffer();
+	let mut it = b.start_iter();
+	let start = Instant::now();
+	for _ in 0..5 {
+		b.insert(&mut it, "y");
+	}
+	let per_key = start.elapsed() / 5;
+	b.insert(&mut it, " = 'z' ");
+	c.h.pump(600);
+	// `yyyyy = 'z' x = 1`: the new string is coloured once typing paused.
+	let string = b.tag_table().lookup("py-string").ok_or("py-string tag")?;
+	let coloured = b.iter_at_offset(9).has_tag(&string);
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)?;
+	check(per_key < Duration::from_millis(100) && coloured, || {
+		format!("one typed character in a {LINES}-line program took {per_key:?}; string coloured: {coloured}")
+	})
 }

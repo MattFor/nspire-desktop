@@ -1224,8 +1224,19 @@ impl EditorView {
 		}));
 		super::notes::keep_xml_chars(&v.buffer);
 		let weak = Rc::downgrade(&v.0);
+		let pause: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
 		v.buffer.connect_changed(move |b| {
-			colour(b);
+			// Colour once typing pauses: tagging a long program at every key made typing lag (defect row 91).
+			if let Some(id) = pause.take() {
+				id.remove();
+			}
+			let (b, p) = (b.downgrade(), pause.clone());
+			*pause.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(150), move || {
+				p.take();
+				if let Some(b) = b.upgrade() {
+					colour(&b);
+				}
+			}));
 			if let Some(v) = weak.upgrade().map(EditorView) {
 				v.schedule_flush();
 			}
