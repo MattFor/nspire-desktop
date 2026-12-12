@@ -4033,7 +4033,6 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("utilities_template_fields", utilities::utilities_template_fields),
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
-		("editor_geometry", geometry::editor_geometry),
 		("editor_datastats", datastats::editor_datastats),
 		("qa_hostile_documents", qa::hostile_documents),
 		("qa_shell_blocks", qa::shell_blocks),
@@ -4084,6 +4083,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	let mut out: Vec<(&'static str, Result<(), String>)> = list
 		.iter()
 		.chain(notes::TESTS)
+		.chain(geometry::TESTS)
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
 			eprintln!("running {name}");

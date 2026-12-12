@@ -1,10 +1,17 @@
 //! GUI cases for Geometry pages.
 
+use gtk::prelude::*;
+use nspire_desktop::ui::geometry::{GeometryView, Tool};
 use nspire_doc::apps::Geometry;
 use nspire_doc::{Document, PaneId};
-use nspire_geo::Pt;
+use nspire_geo::{Pt, Shape};
 
-use super::{Ctx, check, focus_main, keep_sample, tab};
+use super::{Ctx, Test, check, focus_main, keep_sample, tab};
+
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("editor_geometry", editor_geometry),
+	("editor_geometry_mouse", editor_geometry_mouse),
+];
 
 const PAGE: PaneId = PaneId {
 	problem: 0,
@@ -95,6 +102,130 @@ pub fn editor_geometry(c: &Ctx) -> Result<(), String> {
 	c.wait("A back", || {
 		figure(&t.doc.borrow()).is_ok_and(|g| point(&g, "A") == Some([40.0, 50.0]))
 	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+/// The screen pixel of page point `(x, y)`.
+fn screen(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(i32, i32), String> {
+	let (px, py) = v.px_of(Pt::new(x, y));
+	let pt = v
+		.area
+		.compute_point(&c.w.win, &gtk::graphene::Point::new(px as f32, py as f32))
+		.ok_or("page position")?;
+	Ok((pt.x().round() as i32, pt.y().round() as i32))
+}
+
+/// One real click on the page at page point `(x, y)`.
+fn click(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
+	let (sx, sy) = screen(c, v, x, y)?;
+	c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "1"])?;
+	c.h.pump(100);
+	Ok(())
+}
+
+/// The Point tool puts a point where the mouse clicks, and the Line tool takes a point and a direction; the
+/// pointer drags the point with the mouse and the line follows. Undo and Redo step through the drag and the line.
+pub fn editor_geometry_mouse(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let count =
+		|class: &str| figure(&t.doc.borrow()).map_or(0, |g| g.objects.iter().filter(|o| o.class == class).count());
+	let a_at = || figure(&t.doc.borrow()).ok().and_then(|g| point(&g, "A"));
+	w.activate_with("geometry-menu", "point");
+	click(c, &v, 40.0, 50.0)?;
+	c.wait("a point", || count("point") == 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["type", "A"])?;
+	c.wait("name A", || v.mark_texts().iter().any(|m| m == "A"))?;
+	// A widget pixel is 1/15 of a page unit.
+	w.activate_with("geometry-menu", "line");
+	c.wait("A stored", || a_at().is_some())?;
+	let a = a_at();
+	check(
+		a.is_some_and(|[x, y]| Pt::new(x, y).dist(Pt::new(40.0, 50.0)) < 0.1),
+		|| format!("{a:?}"),
+	)?;
+	// Line: the point A, then a click that gives the direction and makes no point.
+	click(c, &v, 40.0, 50.0)?;
+	click(c, &v, 44.0, 53.0)?;
+	c.wait("line", || count("line") == 1)?;
+	let g = figure(&t.doc.borrow())?;
+	let line = g.objects.iter().find(|o| o.class == "line").ok_or("no line")?.clone();
+	let a_id = g
+		.objects
+		.iter()
+		.find(|o| o.name.as_deref() == Some("A"))
+		.map(|o| o.id)
+		.ok_or("no A")?;
+	check(
+		line.constructor == "line_p"
+			&& line.parents == [a_id]
+			&& line.param("ux").is_some_and(|u| (u - 0.8).abs() < 0.02)
+			&& line.param("uy").is_some_and(|u| (u - 0.6).abs() < 0.02)
+			&& count("point") == 1,
+		|| format!("{line:?}"),
+	)?;
+	// Escape takes the pointer back; a real drag moves A, and the line with it.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("pointer", || v.tool() == Tool::Pointer)?;
+	let (x0, y0) = screen(c, &v, 40.0, 50.0)?;
+	let (x1, y1) = screen(c, &v, 42.0, 51.0)?;
+	c.h.xdotool(&["mousemove", &x0.to_string(), &y0.to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(150);
+	for i in 1..=10 {
+		let (x, y) = (x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10);
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+		c.h.pump(30);
+	}
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.wait("A dragged", || {
+		a_at().is_some_and(|[x, y]| Pt::new(x, y).dist(Pt::new(42.0, 51.0)) < 0.1)
+	})?;
+	let at = a_at().ok_or("A")?;
+	let (fig, _) = figure(&t.doc.borrow())?.figure();
+	let through = fig.shapes().into_iter().flatten().find_map(|s| match s {
+		Shape::Line(p, q) => Some((p, q)),
+		_ => None,
+	});
+	check(
+		through
+			.is_some_and(|(p, q)| p.dist(Pt::new(at[0], at[1])) < 1e-9 && ((q - p).y / (q - p).x - 0.75).abs() < 0.05),
+		|| format!("{through:?} {at:?}"),
+	)?;
+	c.h.shot("geometry-mouse.png")?;
+	// Undo puts A back and Redo moves it again; the line undone and redone comes back as it was.
+	w.activate("undo");
+	c.wait("undo the drag", || a_at() == a)?;
+	w.activate("redo");
+	c.wait("redo the drag", || a_at() == Some(at))?;
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("undo the line", || count("line") == 0 && a_at() == a)?;
+	w.activate("redo");
+	c.wait("redo the line", || count("line") == 1)?;
+	let again = figure(&t.doc.borrow())?;
+	let redone = again.objects.iter().find(|o| o.class == "line").ok_or("no line")?;
+	check(*redone == line, || format!("{redone:?} after {line:?}"))?;
+	w.activate("redo");
+	c.wait("redo the drag again", || a_at() == Some(at))?;
+	// The page shown after Redo takes clicks.
+	let v = tab(c)?.geometry_view().ok_or("no Geometry view")?;
+	w.activate_with("geometry-menu", "point");
+	click(c, &v, 46.0, 46.0)?;
+	c.wait("a point after Redo", || count("point") == 2)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
