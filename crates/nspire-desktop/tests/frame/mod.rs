@@ -1217,3 +1217,45 @@ pub fn frame_dropped_focus(c: &Ctx) -> Result<(), String> {
 	notebook.set_current_page(shown);
 	check(GtkWindowExt::focus(&w.win).is_some(), || "no focus".into())
 }
+
+/// Boldness draws the Computer preview at boldness ÷ 150, as TI lays the page out at the view's size ÷ boldness
+/// and magnifies it: a new document has 150 %, the app's own size. Undo takes the drawing back too.
+pub fn frame_boldness(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "12+3", false)?;
+	check(t.boldness() == 150, || format!("new document at {} %", t.boldness()))?;
+	w.activate_with("preview", "computer");
+	// On-screen width over laid-out width: the magnification.
+	let scale = || {
+		let content = find_type(t.root.upcast_ref(), "NspireZoom")?.first_child()?;
+		let b = content.compute_bounds(&t.root)?;
+		Some(f64::from(b.width()) / f64::from(content.width()))
+	};
+	let at = |want: f64| move || scale().is_some_and(|s| (s - want).abs() < 0.01);
+	c.wait("150 % at the app's size", at(1.0))
+		.map_err(|e| format!("{e}: {:?}", scale()))?;
+	c.h.shot("frame-boldness-150.png")?;
+	w.activate_with("boldness", "200");
+	c.wait("200 %", at(4.0 / 3.0))
+		.map_err(|e| format!("{e}: {:?}", scale()))?;
+	c.h.shot("frame-boldness-200.png")?;
+	w.activate_with("boldness", "100");
+	c.wait("100 %", at(2.0 / 3.0))
+		.map_err(|e| format!("{e}: {:?}", scale()))?;
+	c.h.shot("frame-boldness-100.png")?;
+	w.activate("undo");
+	c.wait("undone to 200 %", at(4.0 / 3.0))
+		.map_err(|e| format!("{e}: {:?}", scale()))?;
+	// The Handheld preview has no Boldness: Zoom draws it.
+	w.activate_with("preview", "handheld");
+	c.wait("Handheld preview", || t.zoom_shown().is_some())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

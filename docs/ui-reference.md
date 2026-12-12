@@ -1997,7 +1997,9 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
 - Boldness acts in the Computer preview only. The page's applications get a page of width ÷ b by height ÷ b and
   are drawn scaled by b (`CardViewer.resizeCard`, the rendering scale). So at 150 % text and lines are 1.5 times
   as large as at 100 % and the page holds less **[inferred]**: the on-screen result was not compared. The app's
-  normal boldness is 150 % (`ADocumentApplication`).
+  normal boldness is 150 % (`ADocumentApplication`). Nspire Desktop draws the Computer preview at boldness ÷ 150,
+  so 150 % is its own size, and new documents store 150 (vault decision of 2026-12-12). A document stored at 100
+  shows its text at two thirds of that size, as TI's 100 % does.
 - Page Sorter, right-click on a page: `Cut`, `Copy`, `Paste`, a separator, `Page`, `Problem` (the Insert items), a
   separator, `Delete` (`CardTreeMenu`). On a problem: the same, then `Rename` before `Delete`
   (`ProblemTreeMenu`). Keys: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+I, F2, Delete.

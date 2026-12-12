@@ -35,6 +35,9 @@ mod imp {
 		pub fixed: Cell<f64>,
 		pub shown: Cell<f64>,
 		pub on_scale: RefCell<Option<Callback>>,
+		/// Boldness in the Computer preview: the child fills the widget, laid out at its size ÷ this and drawn
+		/// magnified by it; 0 is off.
+		pub bold: Cell<f64>,
 	}
 
 	#[glib::object_subclass]
@@ -54,6 +57,15 @@ mod imp {
 
 	impl WidgetImpl for Zoom {
 		fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+			let bold = self.bold.get();
+			if bold > 0.0 {
+				let (min, nat) = self.child.borrow().as_ref().map_or((0, 0), |c| {
+					let (min, nat, _, _) = c.measure(orientation, -1);
+					(min, nat)
+				});
+				let scaled = |v: i32| (f64::from(v) * bold).ceil() as i32;
+				return (scaled(min), scaled(nat), -1, -1);
+			}
 			let base = if orientation == gtk::Orientation::Horizontal {
 				BASE.0
 			} else {
@@ -72,6 +84,13 @@ mod imp {
 			let Some(child) = self.child.borrow().clone() else {
 				return;
 			};
+			let bold = self.bold.get();
+			if bold > 0.0 {
+				let w = ((f64::from(width) / bold) as i32).max(child.measure(gtk::Orientation::Horizontal, -1).0);
+				let h = ((f64::from(height) / bold) as i32).max(child.measure(gtk::Orientation::Vertical, w).0);
+				child.allocate(w, h, -1, Some(gsk::Transform::new().scale(bold as f32, bold as f32)));
+				return;
+			}
 			// A child that cannot shrink to the base size is laid out at its minimum.
 			let w = child.measure(gtk::Orientation::Horizontal, -1).0.max(BASE.0);
 			let h = child.measure(gtk::Orientation::Vertical, w).0.max(BASE.1);
@@ -132,6 +151,15 @@ impl Zoom {
 	pub fn set_zoom(&self, percent: Option<u32>) {
 		self.imp().fixed.set(percent.map_or(0.0, scale));
 		self.queue_resize();
+	}
+
+	/// Boldness: the child fills the widget, laid out at its size ÷ `scale` and drawn magnified by it; `None` goes
+	/// back to the zoom.
+	pub fn set_bold(&self, scale: Option<f64>) {
+		let s = scale.unwrap_or(0.0);
+		if self.imp().bold.replace(s) != s {
+			self.queue_resize();
+		}
 	}
 
 	/// The magnification shown.

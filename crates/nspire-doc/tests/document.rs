@@ -66,6 +66,8 @@ fn new_documents_open_as_created() {
 		assert_eq!(back.problem(0).unwrap().page(0).unwrap().kind(), Some(a.kind()));
 		assert_eq!(back.page_size(), Some((320, 217)));
 		assert_eq!(back.setting("casAndExactMode").as_deref(), Some("1"));
+		// TI's new document: Boldness 150 %.
+		assert_eq!(back.setting("boldnessFactor").as_deref(), Some("150"));
 		assert!(back.properties().is_none());
 		// nspire-tns's own previewer reads it too.
 		let preview = nspire_tns::Document::read(&bytes).unwrap();

@@ -368,7 +368,6 @@ impl DocTab {
 	}
 
 	/// Store Boldness in the document, as TI does.
-	// ponytail: stored only; how TI draws it was not observable (an empty page). Scale the Computer preview once seen.
 	pub fn set_boldness(&self, percent: u32) {
 		if !self.is_read_only() {
 			self.apply(Edit::SetSetting {
@@ -412,6 +411,15 @@ impl DocTab {
 		})
 	}
 
+	/// The Computer preview at the document's Boldness: TI lays the page out at the view's size ÷ boldness and
+	/// draws it magnified by it **\[TI\]**; 150 % is the app's own size.
+	pub fn show_boldness(&self) {
+		let (low, high) = super::window::BOLDNESS;
+		let scale = f64::from(self.boldness().clamp(low, high)) / 150.0;
+		self.magnifier
+			.set_bold((self.preview.get() == PageSize::Computer).then_some(scale));
+	}
+
 	/// The zoom the Handheld preview shows, in percent; `None` in the Computer preview.
 	pub fn zoom_shown(&self) -> Option<u32> {
 		(self.preview.get() == PageSize::Handheld).then(|| super::zoom::percent(self.magnifier.shown()))
@@ -429,11 +437,18 @@ impl DocTab {
 		while let Some(c) = self.page_area.first_child() {
 			self.page_area.remove(&c);
 		}
-		if self.preview.get() == PageSize::Computer {
-			self.page_area.append(&self.content);
+		self.show_boldness();
+		self.magnifier.set_child(Some(&self.content));
+		// The Computer preview's page fills the work area.
+		let computer = self.preview.get() == PageSize::Computer;
+		self.magnifier.set_hexpand(computer);
+		self.magnifier.set_vexpand(computer);
+		if computer {
+			self.magnifier.set_halign(gtk::Align::Fill);
+			self.magnifier.set_valign(gtk::Align::Fill);
+			self.page_area.append(&self.magnifier);
 			return;
 		}
-		self.magnifier.set_child(Some(&self.content));
 		if self.zoom.get().is_some() {
 			// A fixed zoom keeps its size: centred, scrolled when larger than the work area.
 			self.magnifier.set_halign(gtk::Align::Center);

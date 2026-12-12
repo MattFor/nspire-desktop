@@ -173,7 +173,7 @@ fn menu(sections: &[gio::Menu]) -> gio::Menu {
 const ZOOM_RANGE: (u32, u32) = (super::zoom::ZOOMS[0], super::zoom::ZOOMS[super::zoom::ZOOMS.len() - 1]);
 
 /// The Boldness range in percent **\[TI\]** (`DocumentMode`); its list steps 25, its − and + step 10.
-const BOLDNESS: (u32, u32) = (100, 200);
+pub(super) const BOLDNESS: (u32, u32) = (100, 200);
 
 fn boldness_menu() -> gio::Menu {
 	let m = gio::Menu::new();
@@ -3237,6 +3237,9 @@ impl Window {
 			.as_ref()
 			.is_some_and(|t| t.preview() == nspire_doc::PageSize::Computer);
 		self.status.boldness_label.set_sensitive(computer && !self.tiled());
+		if let Some(t) = &tab {
+			t.show_boldness();
+		}
 		self.status
 			.boldness
 			.show(tab.map_or(150, |t| t.boldness()), computer && !self.tiled());

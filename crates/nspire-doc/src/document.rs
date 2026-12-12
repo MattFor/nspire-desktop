@@ -32,7 +32,7 @@ const NEW_DOCUMENT: &str = "<doc ver=\"1.0\"><settings><assessmentMode>0</assess
 	<gg_tooltipfunman>0</gg_tooltipfunman><gg_autopoi>1</gg_autopoi><gg_calcmenu>0</gg_calcmenu>\
 	<gg_integerangles>0</gg_integerangles><gg_grid>0</gg_grid><gg_autolabeling>0</gg_autolabeling>\
 	<ds_dispdig>0</ds_dispdig><ds_diagnostics>0</ds_diagnostics><gg_hideplotlabels>0</gg_hideplotlabels>\
-	<boldnessFactor>100</boldnessFactor><examCode>0</examCode></settings><cardIntendedData>\
+	<boldnessFactor>150</boldnessFactor><examCode>0</examCode></settings><cardIntendedData>\
 	<cardIntendedWidth>320</cardIntendedWidth><cardIntendedHeight>217</cardIntendedHeight>\
 	<cardIntendedDensity>125.000000</cardIntendedDensity></cardIntendedData><rights></rights><nps>1</nps>\
 	<imgsize>0</imgsize></doc>";
