@@ -210,8 +210,14 @@ mod tests {
 		assert_eq!(find_all("aaaa", "aa", false, false), [(0, 2), (2, 4)]);
 		assert!(find_all(text, "zzz", false, false).is_empty());
 		assert!(find_all(text, "", false, false).is_empty());
-		// One pass: 300 000 characters with 30 000 matches.
+		// One pass: 300 000 characters with 30 000 matches took about 10^10 steps when each match rescanned.
 		let big = "x".repeat(10).repeat(30_000);
+		let start = std::time::Instant::now();
 		assert_eq!(find_all(&big, "xxxxxxxxxx", true, false).len(), 30_000);
+		assert!(
+			start.elapsed() < std::time::Duration::from_secs(2),
+			"{:?}",
+			start.elapsed()
+		);
 	}
 }
