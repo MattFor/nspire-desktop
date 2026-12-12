@@ -344,6 +344,41 @@ pub(super) fn frame_capture_page(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "ctrl+j"])?;
 	c.wait("a capture of the page", || w.captures.count() == before + 1)?;
 	check(w.toast_visible(), || "no toast".into())?;
+	// A capture taken while the toast shows does not hold it. In the Computer preview the page fills the work
+	// area, so the toast is over it.
+	w.activate_with("preview", "computer");
+	c.h.pump(300);
+	let toast = find_class(w.win.upcast_ref(), "toast").ok_or("toast")?;
+	let over = toast
+		.compute_bounds(&t.content)
+		.ok_or("toast bounds")?
+		.intersection(&t.content.compute_bounds(&t.content).ok_or("page bounds")?)
+		.ok_or("the toast is not over the page")?;
+	w.activate("capture-page");
+	c.wait("a capture under the toast", || w.captures.count() == before + 2)?;
+	check(w.toast_visible(), || "no toast for the new capture".into())?;
+	w.activate("hide-toast");
+	c.h.pump(300);
+	let without = t.capture_page().ok_or("no picture")?;
+	let with = w.captures.texture(before + 1).ok_or("no capture")?;
+	let stride = with.width() as usize * 4;
+	let mut argb = vec![0; stride * with.height() as usize];
+	with.download(&mut argb, stride);
+	let bd = usize::from(nspire_desktop::model::capture::BORDER);
+	let (x0, y0) = (over.x().max(0.0) as usize, over.y().max(0.0) as usize);
+	let (x1, y1) = ((over.x() + over.width()) as usize, (over.y() + over.height()) as usize);
+	let differ = (y0..y1.min(usize::from(without.height)))
+		.flat_map(|y| (x0..x1.min(usize::from(without.width))).map(move |x| (x, y)))
+		.filter(|&(x, y)| {
+			let a = (y + bd) * stride + (x + bd) * 4;
+			let b = (y * usize::from(without.width) + x) * 3;
+			// gdk's download format is cairo's ARGB32: B, G, R, A in memory.
+			[argb[a + 2], argb[a + 1], argb[a]] != without.rgb[b..b + 3]
+		})
+		.count();
+	check(differ == 0, || format!("{differ} pixels of the toast in the capture"))?;
+	w.activate_with("preview", "handheld");
+	c.h.pump(300);
 	let texture = w.win.clipboard().formats();
 	check(texture.contains_type(gtk::gdk::Texture::static_type()), || {
 		format!("clipboard {texture}")
@@ -356,7 +391,7 @@ pub(super) fn frame_capture_page(c: &Ctx) -> Result<(), String> {
 	calc_type(c, "6*7", false)?;
 	// Straight after typing, before the page is laid out again.
 	w.activate("capture-page");
-	c.wait("second capture", || w.captures.count() == before + 2)
+	c.wait("third capture", || w.captures.count() == before + 3)
 		.map_err(|e| {
 			format!(
 				"{e}: count {} of {before}, picture {}, page {:?}, mapped {}",
@@ -366,7 +401,7 @@ pub(super) fn frame_capture_page(c: &Ctx) -> Result<(), String> {
 				t.root.is_mapped()
 			)
 		})?;
-	let img = w.captures.texture(before + 1).ok_or("no capture")?;
+	let img = w.captures.texture(before + 2).ok_or("no capture")?;
 	let page = page_bounds(&t).ok_or("page bounds")?;
 	check(
 		(img.width() - b - page.0).abs() <= 1 && (img.height() - b - page.1).abs() <= 1,
@@ -434,13 +469,16 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 	let settings = gtk::Settings::default().ok_or("no settings")?;
 	let light = !settings.is_gtk_application_prefer_dark_theme();
 	settings.set_gtk_application_prefer_dark_theme(true);
-	c.h.pump(300);
+	// The capture popup lies over the page; Print hides it first.
+	w.activate("capture-page");
+	c.wait("the capture popup", || w.toast_visible())?;
 	let got = std::rc::Rc::new(std::cell::RefCell::new(None));
 	let (g, t2) = (got.clone(), t.clone());
 	glib::spawn_future_local(async move {
 		*g.borrow_mut() = Some(nspire_desktop::ui::print::sheets(&t2).await);
 	});
 	c.wait("sheets", || got.borrow().is_some())?;
+	check(!w.toast_visible(), || "the capture popup over the printed pages".into())?;
 	let sheets = got.borrow_mut().take().unwrap_or_default();
 	// The page on screen follows the theme again.
 	c.h.pump(300);
@@ -477,17 +515,25 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 	check(corner == Some(0), || {
 		format!("{corner:?} dark pixels in the Graphs sheet's corner")
 	})?;
-	// Inside the pane's frame: the paper; 42, the Notes text, the axes and the program: dark ink.
-	let seen: Vec<_> = sheets.iter().map(|s| (luma(s, 10, 30), ink(s))).collect();
+	// Share of the pixels in percent whose luma passes `f`.
+	let share = |s: &nspire_link::Screenshot, f: &dyn Fn(u32) -> bool| {
+		let all = usize::from(s.width) * usize::from(s.height);
+		let n = (0..usize::from(s.height))
+			.flat_map(|y| (0..usize::from(s.width)).map(move |x| (x, y)))
+			.filter(|&(x, y)| f(luma(s, x, y)))
+			.count();
+		n * 100 / all.max(1)
+	};
+	// Mostly paper; 42, the Notes text, the axes and the program: dark ink.
+	let seen: Vec<_> = sheets.iter().map(|s| (share(s, &|l| l > 245), ink(s))).collect();
 	check(
-		seen.len() == 4 && seen.iter().all(|&(paper, dark)| paper > 245 && dark > 20),
-		|| format!("paper and dark pixels of each sheet: {seen:?}"),
+		seen.len() == 4 && seen.iter().all(|&(paper, dark)| paper > 50 && dark > 20),
+		|| format!("paper % and dark pixels of each sheet: {seen:?}"),
 	)?;
 	check(t.page().page == 0, || format!("left on {:?}", t.page()))?;
 	let live = live.ok_or("no picture of the page")?;
-	check(luma(&live, 10, 30) < 128, || {
-		format!("page on screen at {}", luma(&live, 10, 30))
-	})?;
+	let dark = share(&live, &|l| l < 128);
+	check(dark > 50, || format!("page on screen {dark} % dark"))?;
 	// The dialog's Print to File, without the dialog: one sheet per page, back on the page shown before.
 	let pdf = c.h.shots.join("frame-print.pdf");
 	let _ = std::fs::remove_file(&pdf);
@@ -909,4 +955,18 @@ pub(super) fn frame_paste_app_in_pane(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+fn find_class(w: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
+	if w.has_css_class(class) {
+		return Some(w.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(f) = find_class(&ch, class) {
+			return Some(f);
+		}
+		c = ch.next_sibling();
+	}
+	None
 }

@@ -48,6 +48,9 @@ async fn shown_page(t: &DocTab) -> Option<nspire_link::Screenshot> {
 pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
 	let back = t.page();
 	let pages = crate::model::doc::pages(&t.doc.borrow());
+	if let Some(w) = t.window() {
+		w.hide_toast();
+	}
 	// Pictures taken on paper must not reach the Page Sorter.
 	let kept = t.thumbs.borrow().clone();
 	t.content.add_css_class("paper");

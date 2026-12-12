@@ -77,6 +77,12 @@ pub fn handheld(op: Op, e: &Error) -> String {
 			"The operating system file is corrupt or invalid.\nPlease go to education.ti.com to get a new OS file."
 		}
 		(_, Error::Busy(_)) => "The handheld is in use by another program. Try again when it is free.",
+		// The driver's reason, such as a document name that ends Press-to-Test (a daemon older than NotAllowed
+		// sends that as Refused).
+		(Op::Send | Op::Copy, Error::NotAllowed(why) | Error::Refused(why)) => {
+			return format!("The file could not be transferred.\n{why}");
+		}
+		(_, Error::NotAllowed(why)) => return why.clone(),
 		(Op::List, Error::NotFound(_)) => {
 			"The folder was not found.\nPlease perform a \"refresh\" to update your File Browser."
 		}
@@ -209,6 +215,14 @@ mod tests {
 		let corrupt = Error::Refused("install OS: OS installation failed (image corrupted or unsuitable)".into());
 		assert!(handheld(op, &corrupt).starts_with("The operating system file is corrupt or invalid."));
 		assert!(handheld(op, &Error::Busy("leased".into())).contains("busy"));
+		let exam = "/a.tns: ends Press-to-Test";
+		for e in [Error::NotAllowed(exam.into()), Error::Refused(exam.into())] {
+			assert_eq!(
+				handheld(Op::Send, &e),
+				format!("The file could not be transferred.\n{exam}")
+			);
+		}
+		assert_eq!(handheld(Op::Rename, &Error::NotAllowed(exam.into())), exam);
 	}
 
 	#[test]

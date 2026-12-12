@@ -547,7 +547,10 @@ fn exit_test_mode_refused(c: &Ctx) -> Result<(), String> {
 	w.activate("copy");
 	w.set_active(Side::Handheld);
 	w.activate("paste");
-	c.h.answer("Error", "OK")?;
+	c.h.dialog("Error", 20)?;
+	c.h.shot("05-exit-test-mode-refused.png")?;
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("Press-to-Test"), || text.clone())?;
 	std::fs::remove_file(c.docs.join("Exit Test Mode.tns")).unwrap();
 	check(c.sim().file("/School/Exit Test Mode.tns").is_none(), || {
 		"not sent".into()

@@ -952,7 +952,8 @@ impl Window {
 		*self.toast.timer.borrow_mut() = Some(id);
 	}
 
-	fn hide_toast(&self) {
+	/// Hide the capture popup; it lies over the page, so before a picture of it.
+	pub fn hide_toast(&self) {
 		if let Some(t) = self.toast.timer.borrow_mut().take() {
 			t.remove();
 		}
@@ -1650,6 +1651,7 @@ impl Window {
 
 		self.add_action("capture", |w| w.spawn(ops::capture));
 		self.add_doc_action("capture-page", |w, t| {
+			w.hide_toast();
 			let (w, tab) = (w.clone(), t.clone());
 			super::print::after_paint(t.root.upcast_ref(), move || {
 				tab.capture_page().map(|shot| w.add_capture(shot)).is_some()

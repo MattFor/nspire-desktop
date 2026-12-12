@@ -125,7 +125,8 @@ pub struct TabInner {
 	page_label: gtk::Label,
 	title: gtk::Label,
 	angle: gtk::Label,
-	pub(super) content: gtk::Box,
+	/// The page: what Capture Page takes.
+	pub content: gtk::Box,
 	page_area: gtk::Box,
 	aspect: gtk::AspectFrame,
 	magnifier: super::zoom::Zoom,
