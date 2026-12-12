@@ -278,6 +278,16 @@ fn trace(c: &Ctx) -> Result<(), String> {
 			.and_then(|t| t.graphs_view())
 			.is_some_and(|v| v.trace_step().is_none())
 	})?;
+	// Zoom – Decimal sets Trace Step 0.1 with the window, one undo step (TI: z-decimal).
+	let v = tab(c)?.graphs_view().ok_or("no Graphs view")?;
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"zoom-decimal".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.wait("decimal", || v.trace_step() == Some(0.1) && v.window().xmax == 31.95)?;
+	w.activate("undo");
+	c.wait("decimal undone", || {
+		let v = tab(c).ok().and_then(|t| t.graphs_view());
+		v.is_some_and(|v| v.trace_step().is_none() && v.window().xmax != 31.95)
+	})?;
 	// A read-only document cannot hide a graph: the box is insensitive.
 	tab(c)?.apply(Edit::SetSetting {
 		name: "readOnlyMode".into(),

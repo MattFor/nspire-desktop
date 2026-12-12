@@ -1555,14 +1555,19 @@ impl GraphsView {
 
 	/// Show `w` and store it in the page as one undo step.
 	pub fn set_window(&self, w: Window) {
+		self.set_window_and(w, &[]);
+	}
+
+	/// The window and other page settings as one undo step.
+	fn set_window_and(&self, w: Window, more: &[GraphsEdit]) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let edit = Edit::Graphs {
-			pane: self.pane,
-			edit: GraphsEdit::SetWindow(w),
-		};
-		tab.transaction("Window", vec![edit], Some(self.pane), true);
+		let edits = std::iter::once(GraphsEdit::SetWindow(w))
+			.chain(more.iter().cloned())
+			.map(|edit| Edit::Graphs { pane: self.pane, edit })
+			.collect();
+		tab.transaction("Window", edits, Some(self.pane), true);
 		self.reload();
 	}
 
@@ -2033,7 +2038,8 @@ impl GraphsView {
 			"zoom-trig" => self.set_window(Window::trig(self.aspect())),
 			"zoom-fit" => self.set_window(self.fit()),
 			"zoom-square" => self.set_window(self.window.get().square(self.aspect())),
-			"zoom-decimal" => self.set_window(Window::DECIMAL),
+			// TI's Zoom – Decimal sets Trace Step to 0.1 too (z-decimal: trst 0.1).
+			"zoom-decimal" => self.set_window_and(Window::DECIMAL, &[GraphsEdit::SetTraceStep(Some(0.1))]),
 			"graph-trace" => self.start_trace(),
 			"analyze-zero" => self.start_analyze(Analysis::Point(Interest::Zero)),
 			"analyze-minimum" => self.start_analyze(Analysis::Point(Interest::Minimum)),
