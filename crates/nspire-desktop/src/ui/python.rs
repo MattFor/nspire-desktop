@@ -1222,6 +1222,7 @@ impl EditorView {
 			detached: Cell::new(false),
 			last_search: RefCell::default(),
 		}));
+		super::notes::keep_xml_chars(&v.buffer);
 		let weak = Rc::downgrade(&v.0);
 		v.buffer.connect_changed(move |b| {
 			colour(b);

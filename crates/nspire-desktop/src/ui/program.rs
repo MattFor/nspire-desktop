@@ -666,6 +666,7 @@ impl ProgramView {
 		}));
 		v.show_position();
 		v.colour(0, i32::MAX);
+		super::notes::keep_xml_chars(&v.buffer);
 		// Only the lines an edit touched are coloured again (defect row 49).
 		let weak = Rc::downgrade(&v.0);
 		v.buffer.connect_insert_text(move |_, at, text| {

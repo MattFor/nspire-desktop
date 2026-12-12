@@ -10,6 +10,7 @@ use std::time::Instant;
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("fix_notes_image_copies", fix_notes_image_copies),
 	("fix_calc_history_rows", fix_calc_history_rows),
+	("fix_notes_control_char", fix_notes_control_char),
 ];
 
 const PANE: PaneId = PaneId {
@@ -128,6 +129,35 @@ fn fix_calc_history_rows(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Delete"])?;
 	c.wait("deleted", || entries() == ROWS - 1)?;
 	check(v.rows().len() == 999, || format!("{} rows", v.rows().len()))?;
+	drop((v, t));
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)
+}
+
+/// A form feed pasted into a saved Notes page is dropped as it comes in (defect row 90): before, every store of the
+/// page was refused, the tab stayed clean, and Close lost what was typed after it without a question.
+fn fix_notes_control_char(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.buffer().insert_at_cursor("Saved text. ");
+	v.flush();
+	w.save_tab_to(&t, &c.docs.join("fix-control.tns"))?;
+	check(!t.dirty(), || "dirty right after Save".into())?;
+	v.buffer().insert_at_cursor("Pasted\u{c}text.\u{b} Typed after it.");
+	v.flush();
+	c.h.pump(300);
+	close_dialogs(c);
+	let stored = stored_notes(&t).map(|n| n.plain_text()).unwrap_or_default();
+	let (dirty, shown) = (t.dirty(), v.text());
+	check(
+		stored.contains("Pastedtext. Typed after it.") && dirty && !shown.contains(['\u{b}', '\u{c}']),
+		|| format!("the page shows {shown:?}, the document holds {stored:?}, dirty {dirty}"),
+	)?;
 	drop((v, t));
 	let open = c.w.document_titles().len();
 	c.w.activate("close-document");

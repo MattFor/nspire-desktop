@@ -453,6 +453,18 @@ fn from_page(units: i32) -> u32 {
 	(u32::try_from(units.max(1)).unwrap_or(1) * 2 + 1) / 3
 }
 
+/// Drops the characters XML cannot carry (a form feed pasted from a PDF) as text comes in: the page could not be
+/// stored with them, and what was typed after them was lost (defect row 90). Connect it before other handlers.
+pub(super) fn keep_xml_chars(buffer: &gtk::TextBuffer) {
+	buffer.connect_insert_text(|b, it, text| {
+		if !text.chars().all(nspire_doc::xml::is_xml_char) {
+			let clean: String = text.chars().filter(|&c| nspire_doc::xml::is_xml_char(c)).collect();
+			b.stop_signal_emission_by_name("insert-text");
+			b.insert(it, &clean);
+		}
+	});
+}
+
 fn texture(image: &Image) -> gdk::Texture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
@@ -1029,6 +1041,7 @@ impl NotesView {
 	}
 
 	fn connect_signals(&self) {
+		keep_xml_chars(&self.buffer);
 		let weak = Rc::downgrade(&self.0);
 		self.buffer.connect_insert_text(move |_, it, text| {
 			if let Some(v) = weak.upgrade() {
