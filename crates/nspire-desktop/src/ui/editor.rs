@@ -1556,7 +1556,7 @@ impl DocTab {
 			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
 			AppKind::Lists => Some(calc_menu(crate::model::lists::MENU, "lists-menu")),
 			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),
-			AppKind::DataStats => Some(calc_menu(crate::model::datastatsmenu::MENU, "datastats-menu")),
+			AppKind::DataStats => Some(datastats::tools_menu(self.datastats_view().as_ref())),
 			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),
 			AppKind::Vernier => Some(super::dataquest::tools_menu()),
 			AppKind::PythonShell => {

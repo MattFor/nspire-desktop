@@ -2468,6 +2468,17 @@ thin and its label is gone (saved at 203 to 383, past the page). Labels give six
 stores the `stat.` results of the fit. The Regression menu has 12 fits, from `Show Linear (mx+b)` to
 `Show Logistic (d≠0)` [TI code].
 
+**Fits [TI].** Observed 2026-12-12 (run 5), same lists. Fits add up: each `Show …` runs its command (`LinRegBx`,
+`MedMed`, `QuadReg`, `CubicReg`, `QuartReg`, `PowerReg`, `ExpReg`, `LnReg`, `SinReg`, `Logistic`, `LogisticD`) and
+draws the new fit thick with its label; older fits turn thin and their labels leave the page. The Regression
+submenu then reads `Hide <name>` for each fit shown; `Hide` removes only that fit. Labels: `y = ` and the fit's
+form with six significant digits, a whole number as `3.`, a negative term after `+` (`y = 3.·x+−1.66667`). The
+second line is `r² = …` for the linear, power, exponential and logarithmic fits, `R² = …` for the three
+polynomials, and none for Median-Median, Sinusoidal and both logistics. `Add Movable Line` with a line present adds
+another (`m3`, `m4`: the first free name). `Lock Intercept at Zero` sets the newest line's intercept to 0
+(`m4(x):=1.80556·x`). XY Line Plot and back keep every fit and line. `Analyze ▸ 1:Remove` is greyed while nothing
+is selected.
+
 ### 12.19 Program Editor (TI-Basic)
 
 **New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`

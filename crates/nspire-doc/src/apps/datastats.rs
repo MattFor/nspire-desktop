@@ -65,6 +65,8 @@ pub struct Plot {
 	pub lines: bool,
 	/// The movable line (`PlotLine type="Movable"`): its function's name, slope and intercept.
 	pub movable: Option<(String, [f64; 2])>,
+	/// The fits shown (`PlotElement`s of `FunctionType` 7, by `FunctionSubType`), the newest last.
+	pub regressions: Vec<Regression>,
 }
 
 /// One axis.
@@ -179,6 +181,130 @@ impl PlotKind {
 	}
 }
 
+/// Analyze ▸ Regression: TI's twelve fits, in menu order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Regression {
+	/// Linear (mx+b), `LinRegMx`.
+	LinearMx,
+	/// Linear (a+bx), `LinRegBx`.
+	LinearBx,
+	/// Median-Median, `MedMed`.
+	MedianMedian,
+	/// Quadratic, `QuadReg`.
+	Quadratic,
+	/// Cubic, `CubicReg`.
+	Cubic,
+	/// Quartic, `QuartReg`.
+	Quartic,
+	/// Power, `PowerReg`.
+	Power,
+	/// Exponential, `ExpReg`.
+	Exponential,
+	/// Logarithmic, `LnReg`.
+	Logarithmic,
+	/// Sinusoidal, `SinReg`.
+	Sinusoidal,
+	/// Logistic (d=0), `Logistic`.
+	Logistic,
+	/// Logistic (d≠0), `LogisticD`.
+	LogisticD,
+}
+
+impl Regression {
+	/// All, in menu order.
+	pub const ALL: [Regression; 12] = [
+		Regression::LinearMx,
+		Regression::LinearBx,
+		Regression::MedianMedian,
+		Regression::Quadratic,
+		Regression::Cubic,
+		Regression::Quartic,
+		Regression::Power,
+		Regression::Exponential,
+		Regression::Logarithmic,
+		Regression::Sinusoidal,
+		Regression::Logistic,
+		Regression::LogisticD,
+	];
+
+	/// The name after Show and Hide in TI's menu.
+	pub fn name(self) -> &'static str {
+		[
+			"Linear (mx+b)",
+			"Linear (a+bx)",
+			"Median-Median",
+			"Quadratic",
+			"Cubic",
+			"Quartic",
+			"Power",
+			"Exponential",
+			"Logarithmic",
+			"Sinusoidal",
+			"Logistic (d=0)",
+			"Logistic (d\u{2260}0)",
+		][self as usize]
+	}
+
+	/// TI's statistics command.
+	pub fn command(self) -> &'static str {
+		[
+			"LinRegMx",
+			"LinRegBx",
+			"MedMed",
+			"QuadReg",
+			"CubicReg",
+			"QuartReg",
+			"PowerReg",
+			"ExpReg",
+			"LnReg",
+			"SinReg",
+			"Logistic",
+			"LogisticD",
+		][self as usize]
+	}
+
+	/// `FunctionSubType`: its value and text (phoenix.dll's table, tns-format 7.8).
+	fn subtype(self) -> (u32, &'static str) {
+		match self {
+			Regression::LinearMx => (1, "LeastSquares_mx"),
+			Regression::LinearBx => (2, "LeastSquares_bx"),
+			Regression::MedianMedian => (3, "Median-Median"),
+			Regression::Quadratic => (4, "Quadratic"),
+			Regression::Cubic => (5, "Cubic"),
+			Regression::Quartic => (6, "Quartic"),
+			Regression::Power => (7, "Power"),
+			Regression::Exponential => (8, "Exponential"),
+			Regression::Logarithmic => (9, "Logarithmic"),
+			Regression::Sinusoidal => (10, "Sinusoidal"),
+			Regression::LogisticD => (11, "Logistic"),
+			Regression::Logistic => (12, "Logistic_d0"),
+		}
+	}
+
+	/// TI's equation text (`TextLine1` after `y = `, run 5): `{a}` is the `stat.a` value as TI shows a number
+	/// (`3.`, `−1.66667`), `{-b}` its negation.
+	pub fn template(self) -> &'static str {
+		match self {
+			Regression::LinearMx | Regression::MedianMedian => "{m}*x+{b}",
+			Regression::LinearBx => "{a}+{b}*x",
+			Regression::Quadratic => "{a}*x^2+{b}*x+{c}",
+			Regression::Cubic => "{a}*x^3+{b}*x^2+{c}*x+{d}",
+			Regression::Quartic => "{a}*x^4+{b}*x^3+{c}*x^2+{d}*x+{e}",
+			Regression::Power => "{a}*x^({b})",
+			Regression::Exponential => "{a}*({b})^x",
+			Regression::Logarithmic => "{a}+{b}*ln(x)",
+			Regression::Sinusoidal => "{a}*sin({b}*x+{c})+{d}",
+			Regression::Logistic => "{c}/(1.+{a}*\u{F03F}^({-b}*x))",
+			Regression::LogisticD => "{c}/(1.+{a}*\u{F03F}^({-b}*x))+{d}",
+		}
+	}
+
+	/// The fit of a `FunctionSubType` value.
+	pub fn from_subtype(value: u32) -> Option<Regression> {
+		Regression::ALL.into_iter().find(|r| r.subtype().0 == value)
+	}
+}
+
 /// A list on an axis.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AxisVar {
@@ -213,20 +339,22 @@ pub enum DataStatsEdit {
 	/// Plots lists: the variables on the axes, the plot type and the axis ranges, as TI writes them after a click on
 	/// an axis or a Plot Type item. Takes off the plot's movable line and regression.
 	Plot(PlotSpec),
-	/// Analyze ▸ Regression ▸ Show Linear (mx+b) on a scatter plot of `x` and `y`: TI's `LinRegMx` line, its
-	/// equation and r².
+	/// Analyze ▸ Regression ▸ Show …: a fit of the scatter plot of `x` and `y`, with the equation and r² the
+	/// statistics command gave. Fits add up, as in TI; the same fit again replaces its own.
 	Regression {
-		/// The lists.
+		/// The fit.
+		fit: Regression,
+		/// The list on x.
 		x: String,
-		/// The second list.
+		/// The list on y.
 		y: String,
-		/// Slope.
-		m: f64,
-		/// Intercept.
-		b: f64,
-		/// r².
-		r2: f64,
+		/// The right side of the equation, six significant digits (`1.47024*x+2.72024`).
+		equation: String,
+		/// `r² = 0.743142` or `R² = …`, for the fits that have one.
+		r2: Option<String>,
 	},
+	/// Analyze ▸ Regression ▸ Hide …: takes the fit off.
+	HideRegression(Regression),
 	/// Analyze ▸ Add Movable Line: a line the problem also stores as the function `name` (TI's `m1`).
 	MovableLine {
 		/// The function's name.
@@ -260,12 +388,21 @@ pub fn dg_number(v: f64) -> String {
 }
 
 /// A number with at most `digits` significant digits, trailing zeros dropped, U+2212 for minus.
-fn significant(v: f64, digits: usize) -> String {
+pub fn significant(v: f64, digits: usize) -> String {
 	if v == 0.0 || !v.is_finite() {
 		return "0".into();
 	}
 	let decimals = (digits as i32 - 1 - v.abs().log10().floor() as i32).max(0) as usize;
 	nspire_plot::number(v, decimals)
+}
+
+/// The fit of a `PlotElement`, if it is one (`FunctionType` 7).
+fn fit_of(e: &Element, ns: &Ns) -> Option<Regression> {
+	let value = |local: &str| -> Option<u32> { ns.child(e, local)?.attr("value")?.trim().parse().ok() };
+	(value("FunctionType")? == 7)
+		.then(|| value("FunctionSubType"))
+		.flatten()
+		.and_then(Regression::from_subtype)
 }
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
@@ -302,6 +439,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					.find(|l| l.attr("type").as_deref() == Some("Movable"))
 					.and_then(|l| Some((ns.text(l, "SymName")?, [num(l, "Slope")?, num(l, "Intercept")?])))
 					.filter(|(_, v)| v.iter().all(|x| x.is_finite())),
+				regressions: ns.children(p, "PlotElement").filter_map(|e| fit_of(e, ns)).collect(),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -354,13 +492,13 @@ fn put(e: &mut Element, ns: &Ns, local: &str, text: &str, after: &[&str]) {
 	insert(e, ns, ns.text_element(local, text), after);
 }
 
-/// Inserts `child` after the last of `after` that exists, else at the end.
+/// Inserts `child` after the last child named in `after`, else at the end.
 fn insert(e: &mut Element, ns: &Ns, child: Element, after: &[&str]) {
-	let pos = after
-		.iter()
-		.filter_map(|a| ns.find(e, a).map(|(i, _)| i + 1))
-		.max()
-		.unwrap_or(e.children.len());
+	let pos = e
+		.indexed_elements()
+		.filter(|(_, c)| after.iter().any(|a| ns.is(c, a)))
+		.last()
+		.map_or(e.children.len(), |(i, _)| i + 1);
 	e.self_closing = false;
 	e.children.insert(pos, Node::Element(child));
 }
@@ -453,25 +591,22 @@ fn text_display(ns: &Ns, place: [&str; 4], lines: &[(&str, String)]) -> Element 
 	e
 }
 
-/// The `LinRegMx` line of a scatter plot, as TI writes it (run 3).
-fn regression_line(ns: &Ns, x: &str, y: &str, m: f64, b: f64, r2: f64) -> Element {
+/// A fit of a scatter plot, as TI writes it (runs 3 and 5).
+// ponytail: TI places each new label anew and pushes older ones aside; the app writes TI's first place (run 3).
+fn regression_line(ns: &Ns, fit: Regression, x: &str, y: &str, equation: &str, r2: Option<&str>) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
-	let text = text_display(
-		ns,
-		["164", "71", "318", "92"],
-		&[
-			("TextLine1", format!("y = {}", line_text(m, b, 6, ""))),
-			("TextLine3", format!("r\u{B2} = {}", significant(r2, 6))),
-		],
-	);
+	let mut lines = vec![("TextLine1", format!("y = {equation}"))];
+	lines.extend(r2.map(|r| ("TextLine3", r.to_owned())));
+	let text = text_display(ns, ["164", "71", "318", "92"], &lines);
+	let (value, name) = fit.subtype();
 	Element::new(&ns.name("PlotElement"))
 		.attr_with("ElementType", "Function")
 		// FunctionType and FunctionSubType numbers from phoenix.dll's tables (tns-format 7.8).
 		.child_with(t("FunctionType", "RegressionFunction").attr_with("value", "7"))
-		.child_with(t("FunctionSubType", "LeastSquares_mx").attr_with("value", "1"))
+		.child_with(t("FunctionSubType", name).attr_with("value", &value.to_string()))
 		.child_with(Element::new(&ns.name("SubTypeHigh")).attr_with("value", "0").closed())
 		.child_with(t("Association", y))
-		.child_with(t("Expression", &format!("LinRegMx  {x},{y}")))
+		.child_with(t("Expression", &format!("{}  {x},{y}", fit.command())))
 		.child_with(t("Orientation", "horizontal"))
 		.child_with(text)
 		.child_with(t("TextFixed", "1"))
@@ -490,6 +625,17 @@ pub fn line_text(m: f64, b: f64, digits: usize, gap: &str) -> String {
 	)
 }
 
+/// The movable line's `LineEquation` as TI writes it (strings 194 and 195, runs 3 and 5): ASCII minus,
+/// `m*x + b` or `m*x -b`.
+fn line_equation(m: f64, b: f64) -> String {
+	let n = |v: f64| significant(v, 11).replace('\u{2212}', "-");
+	if b < 0.0 {
+		format!("{}*x {}", n(m), n(b))
+	} else {
+		format!("{}*x + {}", n(m), n(b))
+	}
+}
+
 /// The movable line, as TI writes it (run 3).
 fn movable_line(ns: &Ns, name: &str, m: f64, b: f64) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
@@ -501,7 +647,7 @@ fn movable_line(ns: &Ns, name: &str, m: f64, b: f64) -> Element {
 	Element::new(&ns.name("PlotLine"))
 		.attr_with("type", "Movable")
 		.child_with(t("SymName", name))
-		.child_with(t("LineEquation", &format!("{name}(x) := {}", line_text(m, b, 11, " "))))
+		.child_with(t("LineEquation", &format!("{name}(x) := {}", line_equation(m, b))))
 		.child_with(t("Slope", &dg_number(m)))
 		.child_with(t("Intercept", &dg_number(b)))
 		.child_with(t("ColorLine", "65536"))
@@ -518,16 +664,22 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 	let two = ns
 		.text(plot, "PlotType2")
 		.is_some_and(|t| t.trim() == PlotKind::Scatter.code().to_string());
+	let names_ok = |n: &[&str]| n.iter().all(|n| crate::sym::valid_name(n));
+	let text_ok = |t: &[&str]| t.iter().all(|t| super::check_text(t).is_ok());
+	let is_fit = |c: &Node, fit: Regression| c.as_element().is_some_and(|e| fit_of(e, ns) == Some(fit));
 	match edit {
-		DataStatsEdit::Regression { x, y, m, b, r2 } if two && numbers_ok(&[m, b, r2]) => {
-			remove(plot, ns, "PlotElement");
-			insert(
-				plot,
-				ns,
-				regression_line(ns, &x, &y, m, b, r2),
-				&["ShowMoveableLine", "PlotLine"],
-			);
+		DataStatsEdit::Regression {
+			fit,
+			x,
+			y,
+			equation,
+			r2,
+		} if two && names_ok(&[&x, &y]) && text_ok(&[&equation, r2.as_deref().unwrap_or("")]) => {
+			plot.children.retain(|c| !is_fit(c, fit));
+			let e = regression_line(ns, fit, &x, &y, &equation, r2.as_deref());
+			insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]);
 		}
+		DataStatsEdit::HideRegression(fit) => plot.children.retain(|c| !is_fit(c, fit)),
 		DataStatsEdit::MovableLine { name, m, b } if two && numbers_ok(&[m, b]) && crate::sym::valid_name(&name) => {
 			remove(plot, ns, "PlotLine");
 			put(plot, ns, "ShowMoveableLine", "1", &["ShowLeastSquareLine"]);
@@ -611,19 +763,17 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 		.map(|v| v.name)
 		.min_by_key(|n| n.to_lowercase());
 	let is_page = |e: &Element| e.local_name() == "wdgt" && e.attr("type").as_deref() == Some("TI.DataGrapher");
-	let name = |a: &Element| ns.child(a, "AttrName").map(Element::text);
-	let known = |list: &[Element], n: &str| {
-		list.iter()
-			.any(|b| name(b).is_some_and(|m| crate::sym::same_name(&m, n)))
-	};
-	let mut all: Vec<Element> = Vec::new();
+	// Names compare case-insensitively (`sym::same_name`); sets keep a foreign problem of many pages linear.
+	let name = |a: &Element| ns.child(a, "AttrName").map(|n| n.text().to_lowercase());
+	let mut all: Vec<(String, Element)> = Vec::new();
+	let mut seen = std::collections::HashSet::new();
 	for w in root.elements().flat_map(Element::elements).filter(|e| is_page(e)) {
 		let Some(src) = ns.child(w, "DG_WIDGET").and_then(|r| ns.child(r, "DG_DATASRC")) else {
 			continue;
 		};
 		for a in src.elements().filter(|a| ns.is(a, "DG_ATTRIBUTE")) {
-			if name(a).is_some_and(|n| !known(&all, &n)) {
-				all.push(a.clone());
+			if let Some(n) = name(a).filter(|n| seen.insert(n.clone())) {
+				all.push((n, a.clone()));
 			}
 		}
 	}
@@ -646,11 +796,9 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 			let Some(src) = child_mut(root, ns, "DG_DATASRC") else {
 				continue;
 			};
-			for a in &all {
-				let own: Vec<Element> = src.elements().cloned().collect();
-				if name(a).is_some_and(|n| !known(&own, &n)) {
-					insert(src, ns, a.clone(), &["DG_ATTRIBUTE"]);
-				}
+			let own: std::collections::HashSet<String> = src.elements().filter_map(name).collect();
+			for (_, a) in all.iter().filter(|(n, _)| !own.contains(n)) {
+				insert(src, ns, a.clone(), &["DG_ATTRIBUTE"]);
 			}
 		}
 	}
@@ -1056,14 +1204,15 @@ mod tests {
 		apply(&mut w, &ns, movable).expect("movable line");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(ti(33))));
 		assert_eq!(read(&w, &ns).plots[0].movable, Some(("m1".into(), [m, b])));
-		let fit = DataStatsEdit::Regression {
+		let fit = |fit, equation: &str, r2: Option<&str>| DataStatsEdit::Regression {
+			fit,
 			x: "a1".into(),
 			y: "b1".into(),
-			m: 1.470_238_095_238_1,
-			b: 2.720_238_095_238_1,
-			r2: 0.743_142_175_014_62,
+			equation: equation.into(),
+			r2: r2.map(str::to_owned),
 		};
-		apply(&mut w, &ns, fit).expect("regression");
+		let linear = fit(Regression::LinearMx, "1.47024*x+2.72024", Some("r\u{B2} = 0.743142"));
+		apply(&mut w, &ns, linear.clone()).expect("regression");
 		// TI moves the movable line's label aside for the regression's; the app leaves it.
 		let want = dg_widget(&widget(ti(34))).replace(
 			"<dg:TextLeft>203</dg:TextLeft><dg:TextTop>105</dg:TextTop><dg:TextRight>383</dg:TextRight>",
@@ -1071,6 +1220,38 @@ mod tests {
 		);
 		assert_eq!(dg_widget(&w), want);
 		assert_eq!(read(&w, &ns).plots[0].expressions, ["LinRegMx  a1,b1"]);
+		// Run 5: fits add up in the order shown; the same fit again replaces its own; Hide takes one off.
+		apply(&mut w, &ns, fit(Regression::MedianMedian, "3.*x+\u{2212}1.66667", None)).expect("medmed");
+		apply(&mut w, &ns, linear).expect("again");
+		let page = read(&w, &ns);
+		assert_eq!(
+			page.plots[0].regressions,
+			[Regression::MedianMedian, Regression::LinearMx]
+		);
+		assert_eq!(page.plots[0].expressions, ["MedMed  a1,b1", "LinRegMx  a1,b1"]);
+		let xml = dg_widget(&w);
+		assert!(
+			xml.contains("<dg:FunctionSubType value=\"3\">Median-Median</dg:FunctionSubType>"),
+			"{xml}"
+		);
+		let order = [
+			"ShowMoveableLine>",
+			"PlotLine type",
+			"PlotElement",
+			"LineBetweenPoints>",
+		]
+		.map(|t| xml.find(t));
+		assert!(order.windows(2).all(|p| p[0] < p[1]), "{xml}");
+		apply(&mut w, &ns, DataStatsEdit::HideRegression(Regression::LinearMx)).expect("hide");
+		assert_eq!(read(&w, &ns).plots[0].regressions, [Regression::MedianMedian]);
+		apply(&mut w, &ns, DataStatsEdit::HideRegression(Regression::MedianMedian)).expect("hide");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(ti(33))));
+		// Each fit's FunctionSubType reads back as the same fit.
+		for f in Regression::ALL {
+			assert_eq!(Regression::from_subtype(f.subtype().0), Some(f));
+		}
+		// A label that does not fit the document's text is refused.
+		assert!(apply(&mut w, &ns, fit(Regression::Cubic, "x\u{0}", None)).is_err());
 		// Neither fits another plot type.
 		let mut dot = widget(include_str!("../../tests/datastats/ti-12.xml"));
 		let fit = DataStatsEdit::MovableLine {
@@ -1088,7 +1269,7 @@ mod tests {
 		apply(&mut w, &ns, fall).expect("falling line");
 		let xml = dg_widget(&w);
 		assert!(
-			xml.contains("<dg:LineEquation>m1(x) := \u{2212}2.5*x -0.25</dg:LineEquation>"),
+			xml.contains("<dg:LineEquation>m1(x) := -2.5*x -0.25</dg:LineEquation>"),
 			"{xml}"
 		);
 		assert!(

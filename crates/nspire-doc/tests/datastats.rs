@@ -2,7 +2,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{AxisVar, DataStats, DataStatsEdit, PlotKind, PlotSpec};
+use nspire_doc::apps::{AxisVar, DataStats, DataStatsEdit, PlotKind, PlotSpec, Regression};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{App, Document, Edit, NewApp, PageId, PaneId};
 
@@ -221,4 +221,131 @@ fn plots_the_page_cannot_write_are_refused() {
 		);
 	}
 	assert_eq!(doc.save().expect("saves"), before);
+}
+
+fn numeric(name: &str) -> Option<AxisVar> {
+	Some(AxisVar {
+		name: name.into(),
+		categories: Vec::new(),
+	})
+}
+
+/// A movable line as the app adds it: the page's line and the problem's function.
+fn movable(doc: &mut Document, pane: PaneId, name: &str, m: f64, b: f64) {
+	doc.apply(Edit::DataStats {
+		pane,
+		edit: DataStatsEdit::MovableLine {
+			name: name.into(),
+			m,
+			b,
+		},
+	})
+	.expect("movable line");
+	let function = Variable {
+		params: Some("x".into()),
+		..Variable::new(name, VarKind::Function, &nspire_doc::apps::line_text(m, b, 11, ""))
+	};
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: function,
+	})
+	.expect("function");
+}
+
+/// Three pages of one problem: a scatter plot with a movable line and Show Linear (mx+b), a pie chart, a scatter
+/// plot with a falling movable line that crosses the y axis above 0. Each page lists all five lists in the order the
+/// pages used them. With `NSPIRE_TI_SAMPLES` this is the document opened in TI's software (tns-format 7.8).
+#[test]
+fn pages_with_analyses_and_charts_reopen() {
+	let mut doc = Document::new(NewApp::DataStats);
+	for (name, value) in [
+		("a1", "{1,2,2,3,3,3,4,5,10}"),
+		("b1", "{2,4,4,6,8,9,12,13,15}"),
+		("e1", "{\"d\",\"b\",\"a\",\"d\",\"c\",\"b\",\"d\",\"e\",\"f\",\"g\"}"),
+		("x3", "{1,2,3,4,5}"),
+		("y3", "{9,7,6,4,2}"),
+	] {
+		doc.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new(name, VarKind::List, value),
+		})
+		.expect("stored");
+	}
+	let pane = |page: usize| PaneId {
+		problem: 0,
+		page,
+		pane: 0,
+	};
+	for page in [1, 2] {
+		doc.apply(Edit::AddPage {
+			at: PageId { problem: 0, page },
+			app: Some(NewApp::DataStats),
+		})
+		.expect("page");
+	}
+	let scatter = |x: &str, y: &str, xr: [f64; 2], yr: [f64; 2]| PlotSpec {
+		x: numeric(x),
+		y: numeric(y),
+		kind: PlotKind::Scatter,
+		x_range: Some(xr),
+		y_range: Some(yr),
+		bins: None,
+		normal: None,
+	};
+	let steps = [
+		(0, scatter("a1", "b1", [0.1, 10.9], [0.7, 16.3])),
+		(
+			1,
+			PlotSpec {
+				x: Some(AxisVar {
+					name: "e1".into(),
+					categories: ["a", "b", "c", "d", "e", "f", "g"].map(String::from).into(),
+				}),
+				y: None,
+				kind: PlotKind::PieChart,
+				x_range: None,
+				y_range: None,
+				bins: None,
+				normal: None,
+			},
+		),
+		(2, scatter("x3", "y3", [0.6, 5.4], [1.3, 9.7])),
+	];
+	for (page, spec) in steps {
+		doc.apply(Edit::DataStats {
+			pane: pane(page),
+			edit: DataStatsEdit::Plot(spec),
+		})
+		.expect("plotted");
+	}
+	movable(&mut doc, pane(0), "m1", 1.805_555_555_555_555, -1.430_555_555_555_556);
+	doc.apply(Edit::DataStats {
+		pane: pane(0),
+		edit: DataStatsEdit::Regression {
+			fit: Regression::LinearMx,
+			x: "a1".into(),
+			y: "b1".into(),
+			equation: "1.47024*x+2.72024".into(),
+			r2: Some("r\u{B2} = 0.743142".into()),
+		},
+	})
+	.expect("regression");
+	movable(&mut doc, pane(2), "m2", -1.5, 8.25);
+	keep(&doc, "zzds-rt-analyses");
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	for page in 0..3 {
+		match back.pane(pane(page)).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => {
+				assert_eq!(d.attributes, ["a1", "b1", "e1", "x3", "y3"], "page {page}");
+				assert_eq!(d.caption(), Some("e1"), "page {page}");
+			}
+			other => panic!("{other:?}"),
+		}
+	}
+	let first = match back.pane(pane(0)).and_then(|p| p.app()) {
+		Ok(App::DataStats(d)) => d,
+		other => panic!("{other:?}"),
+	};
+	assert_eq!(first.plots[0].expressions, ["LinRegMx  a1,b1"]);
+	assert!(first.plots[0].movable.is_some());
 }

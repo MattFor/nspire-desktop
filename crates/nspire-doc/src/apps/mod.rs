@@ -23,7 +23,8 @@ pub use dataquest::{
 	data_world,
 };
 pub use datastats::{
-	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Plot, PlotKind, PlotSpec, dg_number, line_text,
+	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Plot, PlotKind, PlotSpec, Regression, dg_number,
+	line_text, significant,
 };
 pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
 pub use graphs::{

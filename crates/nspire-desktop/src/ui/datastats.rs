@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gdk, glib};
-use nspire_doc::apps::{App, DataStats, DataStatsEdit, NewApp, PlotKind, PlotSpec, line_text};
+use gtk::{gdk, gio, glib};
+use nspire_doc::apps::{App, DataStats, DataStatsEdit, NewApp, PlotKind, PlotSpec, Regression, line_text};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PaneId};
 
@@ -53,6 +53,55 @@ pub fn quick_graph(tab: &DocTab, x: &str, y: Option<&str>) -> bool {
 	tab.transaction("Quick Graph", edits, None, false)
 }
 
+/// The Data & Statistics menu as TI shows it for the page: each fit shown reads `Hide …` (TI's strings 95 to 117).
+pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
+	let menu = super::editor::calc_menu(crate::model::datastatsmenu::MENU, "datastats-menu");
+	// From the document, not the view's copy: the menu is rebuilt before the view reloads.
+	let page = view.and_then(
+		|v| match v.tab.upgrade()?.doc.borrow().pane(v.pane).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => Some(d),
+			_ => None,
+		},
+	);
+	let shown = page
+		.and_then(|p| Some(p.plots.first()?.regressions.clone()))
+		.unwrap_or_default();
+	if !shown.is_empty() {
+		hide_shown(&menu, &shown);
+	}
+	menu
+}
+
+/// Relabels the Regression items of the fits shown, in `menu` and its sections and submenus.
+fn hide_shown(menu: &gio::Menu, shown: &[Regression]) {
+	for i in 0..menu.n_items() {
+		for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
+			if let Some(sub) = menu.item_link(i, link).and_downcast::<gio::Menu>() {
+				hide_shown(&sub, shown);
+			}
+		}
+		let target = menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_TARGET, Some(glib::VariantTy::STRING));
+		let fit = target
+			.and_then(|t| t.get::<String>())
+			.and_then(|t| t.strip_prefix("regression-")?.parse::<usize>().ok())
+			.and_then(|n| Regression::ALL.get(n).copied())
+			.filter(|f| shown.contains(f));
+		if let Some(fit) = fit {
+			let item = gio::MenuItem::from_model(menu, i);
+			item.set_label(Some(&format!("Hide {}", fit.name())));
+			menu.remove(i);
+			menu.insert_item(i, &item);
+		}
+	}
+}
+
+/// The fits a scatter or X-Y line plot shows, and its lists.
+fn fits_of(page: &DataStats) -> Option<(Vec<Regression>, String, String)> {
+	let fits = page.plots.first()?.regressions.clone();
+	page.kind().filter(|k| k.two_lists() && !fits.is_empty())?;
+	Some((fits, page.x.clone()?, page.y.clone()?))
+}
+
 /// A Data & Statistics pane. Clones share it.
 #[derive(Clone)]
 pub struct DataStatsView(Rc<Inner>);
@@ -90,6 +139,10 @@ struct State {
 	picking: bool,
 	/// The rows of that list.
 	choices: Vec<String>,
+	/// The fits shown, as the engine computed them for the current lists.
+	fits: Vec<model::Fit>,
+	/// Counts engine runs: a result older than the newest is dropped.
+	runs: u64,
 }
 
 impl std::ops::Deref for DataStatsView {
@@ -238,12 +291,43 @@ impl DataStatsView {
 				.unwrap_or_default();
 			(page, model::columns(&vars))
 		};
-		{
+		let fits = page.as_ref().and_then(fits_of);
+		let run = {
 			let mut s = self.state.borrow_mut();
 			s.page = page;
 			s.columns = columns;
-		}
+			s.runs += 1;
+			if fits.is_none() {
+				s.fits.clear();
+			}
+			s.runs
+		};
 		self.relayout();
+		// The fits follow the lists: the engine computes them again, then the page draws them.
+		if let Some((fits, x, y)) = fits {
+			let settings = tab.doc.borrow().display_settings();
+			let weak = Rc::downgrade(&self.0);
+			let cas = tab.cas(self.pane.problem);
+			glib::spawn_future_local(async move {
+				let out = cas
+					.call(move |c| model::redraw_fits(c, &fits, &x, &y, &settings))
+					.await
+					.unwrap_or_default();
+				if let Some(v) = weak.upgrade().map(DataStatsView) {
+					let current = {
+						let mut s = v.state.borrow_mut();
+						let current = s.runs == run;
+						if current {
+							s.fits = out;
+						}
+						current
+					};
+					if current {
+						v.relayout();
+					}
+				}
+			});
+		}
 	}
 
 	/// Lay the plot out for the current size and move the captions and labels.
@@ -252,7 +336,7 @@ impl DataStatsView {
 		let height = f64::from(self.area.height().max(1));
 		let scene = {
 			let s = self.state.borrow();
-			model::layout(&s.columns, s.page.as_ref(), width, height)
+			model::layout(&s.columns, s.page.as_ref(), &s.fits, width, height)
 		};
 		self.x_caption
 			.set_label(scene.x_caption.as_deref().unwrap_or(model::ADD_VARIABLE));
@@ -540,8 +624,15 @@ impl DataStatsView {
 				let spec = model::spec(&self.state.borrow().columns, None, None, PlotKind::Case);
 				return self.plot(spec);
 			}
-			"movable-line" | "linreg-mx" => return self.analyze(command),
+			"movable-line" => return self.add_movable_line(),
 			_ => {}
+		}
+		let fit = command
+			.strip_prefix("regression-")
+			.and_then(|n| n.parse::<usize>().ok())
+			.and_then(|i| Regression::ALL.get(i));
+		if let Some(&fit) = fit {
+			return self.show_fit(fit);
 		}
 		let kind = match command {
 			"dot-plot" => PlotKind::Dot,
@@ -564,9 +655,9 @@ impl DataStatsView {
 		self.plot(spec);
 	}
 
-	/// Analyze ▸ Add Movable Line or Regression ▸ Show Linear (mx+b) on a scatter plot, as one undo step. The movable
-	/// line is also stored as the function `m1` (the first free `mN`), as TI does.
-	fn analyze(&self, command: &str) {
+	/// Analyze ▸ Add Movable Line on a scatter plot, as one undo step. The movable line is also stored as the
+	/// function `m1` (the first free `mN`), as TI does.
+	fn add_movable_line(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
@@ -579,19 +670,7 @@ impl DataStatsView {
 				return;
 			};
 			let pane = self.pane;
-			if command == "linreg-mx" {
-				let Some([m, b, r2]) = model::linear_fit(&s.columns, x, y) else {
-					return;
-				};
-				let edit = DataStatsEdit::Regression {
-					x: x.to_owned(),
-					y: y.to_owned(),
-					m,
-					b,
-					r2,
-				};
-				vec![Edit::DataStats { pane, edit }]
-			} else {
+			{
 				let Some(spec) = model::spec(&s.columns, Some(x), Some(y), PlotKind::Scatter) else {
 					return;
 				};
@@ -635,14 +714,91 @@ impl DataStatsView {
 				]
 			}
 		};
-		let label = if command == "linreg-mx" {
-			"Show Linear (mx+b)"
-		} else {
-			"Add Movable Line"
-		};
-		if tab.transaction(label, edits, Some(self.pane), false) {
+		if tab.transaction("Add Movable Line", edits, Some(self.pane), false) {
 			self.reload();
 		}
+	}
+
+	/// Analyze ▸ Regression ▸ Show …: TI's statistics command runs on the problem's engine, then the fit and the
+	/// `stat.` variables it stored go into the document as one undo step. Fits add up; Hide takes one off.
+	fn show_fit(&self, fit: Regression) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let Some((shown, x, y)) = self.state.borrow().page.as_ref().and_then(|p| {
+			p.kind().filter(|k| k.two_lists())?;
+			let shown = p.plots.first().is_some_and(|q| q.regressions.contains(&fit));
+			Some((shown, p.x.clone()?, p.y.clone()?))
+		}) else {
+			return;
+		};
+		let pane = self.pane;
+		if shown {
+			let edit = DataStatsEdit::HideRegression(fit);
+			if tab.transaction(
+				&format!("Hide {}", fit.name()),
+				vec![Edit::DataStats { pane, edit }],
+				Some(pane),
+				false,
+			) {
+				self.reload();
+			}
+			return;
+		}
+		let settings = tab.doc.borrow().display_settings();
+		let cas = tab.cas(pane.problem);
+		let weak = tab.downgrade();
+		let view = Rc::downgrade(&self.0);
+		glib::spawn_future_local(async move {
+			let (lx, ly) = (x.clone(), y.clone());
+			let out = cas.call(move |c| model::run_fit(c, fit, &lx, &ly, &settings)).await;
+			let (Some(tab), Some(out)) = (weak.upgrade(), out) else {
+				return;
+			};
+			let (f, before, after) = match out {
+				Ok(r) => r,
+				Err(msg) => {
+					if let Some(w) = tab.window() {
+						super::dialogs::show_error(w.win.upcast_ref(), msg);
+					}
+					return;
+				}
+			};
+			// The page may have changed while the engine ran: the fit belongs to these lists only.
+			let same = match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+				Ok(App::DataStats(d)) => {
+					d.kind().is_some_and(PlotKind::two_lists)
+						&& d.x.as_deref() == Some(&x)
+						&& d.y.as_deref() == Some(&y)
+				}
+				_ => false,
+			};
+			if !same || tab.is_read_only() {
+				return;
+			}
+			let vars = tab
+				.doc
+				.borrow()
+				.problem(pane.problem)
+				.map(|p| p.variables())
+				.unwrap_or_default();
+			let mut edits = vec![Edit::DataStats {
+				pane,
+				edit: DataStatsEdit::Regression {
+					fit,
+					x,
+					y,
+					equation: f.equation,
+					r2: f.r2,
+				},
+			}];
+			edits.extend(crate::model::doc::variable_edits(pane.problem, &vars, &before, &after));
+			if tab.transaction(&format!("Show {}", fit.name()), edits, Some(pane), false)
+				&& let Some(v) = view.upgrade().map(DataStatsView)
+			{
+				v.reload();
+			}
+		});
 	}
 
 	/// Write a plot as one undo step.
@@ -667,6 +823,16 @@ impl DataStatsView {
 	/// For tests: the dots drawn, in pixels, with their fill.
 	pub fn dots(&self) -> Vec<(f64, f64, u32)> {
 		self.state.borrow().scene.dots.clone()
+	}
+
+	/// For tests: the label of the newest fit drawn.
+	pub fn fit_label(&self) -> Option<String> {
+		let s = self.state.borrow();
+		s.scene
+			.anchored
+			.iter()
+			.map(|a| a.0.clone())
+			.find(|t| t.starts_with("y = "))
 	}
 
 	/// For tests: the number of boxes and bars drawn.

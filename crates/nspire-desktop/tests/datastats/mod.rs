@@ -17,6 +17,26 @@ const PAGE: PaneId = PaneId {
 /// on the horizontal axis's prompt lists the lists, and choosing the numeric one draws its dot plot (quick plot)
 /// with equal values stacked. A string list on the vertical axis splits the plot into rows in the category colours.
 /// Undo takes each variable off again.
+/// Every item label of `menu`, its sections and submenus.
+fn menu_labels(menu: &gtk::gio::Menu) -> Vec<String> {
+	fn walk(m: &gtk::gio::MenuModel, out: &mut Vec<String>) {
+		for i in 0..m.n_items() {
+			out.extend(
+				m.item_attribute_value(i, "label", Some(gtk::glib::VariantTy::STRING))
+					.and_then(|v| v.get::<String>()),
+			);
+			for link in ["section", "submenu"] {
+				if let Some(sub) = m.item_link(i, link) {
+					walk(&sub, out);
+				}
+			}
+		}
+	}
+	let mut out = Vec::new();
+	walk(menu.upcast_ref(), &mut out);
+	out
+}
+
 pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -174,15 +194,50 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
 	check(vars.iter().any(|v| v.name == "m1"), || format!("{vars:?}"))?;
 	c.h.shot("datastats-movable-line.png")?;
-	plot_type("linreg-mx")?;
-	c.wait("regression", || {
-		page().is_ok_and(|d| {
-			d.plots
-				.first()
-				.is_some_and(|p| p.expressions.iter().any(|e| e.starts_with("LinRegMx")))
-		})
-	})?;
+	// Regression ▸ Show Linear (mx+b) runs TI's LinRegMx on the problem's engine: its stat. variables are stored.
+	plot_type("regression-0")?;
+	let fits = || page().map(|d| d.plots.first().map(|p| p.expressions.clone()).unwrap_or_default());
+	c.wait("regression", || fits().is_ok_and(|e| e == ["LinRegMx  num2,num3"]))?;
+	let names = |t: &nspire_desktop::ui::editor::DocTab| -> Vec<String> {
+		let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+		vars.into_iter()
+			.map(|v| v.name)
+			.filter(|n| n.starts_with("stat."))
+			.collect()
+	};
+	let stats = names(&t);
+	for want in [
+		"stat.m",
+		"stat.b",
+		"stat.r",
+		"stat.r\u{B2}",
+		"stat.regeqn",
+		"stat.resid",
+		"stat.xreg",
+	] {
+		check(stats.iter().any(|n| n == want), || format!("{want}: {stats:?}"))?;
+	}
+	c.wait("fit drawn", || v.fit_label().is_some_and(|l| l.starts_with("y = ")))?;
 	c.h.shot("datastats-regression.png")?;
+	// A second fit adds up, as TI's; the menu reads Hide for each fit shown; Hide takes only its own off.
+	plot_type("regression-3")?;
+	c.wait("quadratic", || {
+		fits().is_ok_and(|e| e == ["LinRegMx  num2,num3", "QuadReg  num2,num3"])
+	})?;
+	check(names(&t).contains(&"stat.a".to_owned()), || format!("{:?}", names(&t)))?;
+	c.wait("quadratic drawn", || v.fit_label().is_some_and(|l| l.contains("x^2")))?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	for want in ["Hide Linear (mx+b)", "Hide Quadratic", "Show Cubic"] {
+		check(labels.iter().any(|l| l == want), || format!("{want}: {labels:?}"))?;
+	}
+	c.h.shot("datastats-two-fits.png")?;
+	plot_type("regression-0")?;
+	c.wait("linear hidden", || fits().is_ok_and(|e| e == ["QuadReg  num2,num3"]))?;
+	w.activate("undo");
+	c.wait("undo brings it back", || fits().is_ok_and(|e| e.len() == 2))?;
+	// Undo builds the page's view again.
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("both fits drawn", || v.fit_label().is_some())?;
 	plot_type("xy-line")?;
 	c.wait("X-Y line", || page().is_ok_and(|d| d.kind() == Some(PlotKind::XyLine)))?;
 	c.h.shot("datastats-xy-line.png")?;

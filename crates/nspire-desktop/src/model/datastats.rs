@@ -2,10 +2,12 @@
 
 use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
-use nspire_doc::apps::{AxisVar, CATEGORY_COLOURS, DataStats, PlotKind, PlotSpec};
+use nspire_cas::{Cas, Definition};
+use nspire_doc::apps::{AxisVar, CATEGORY_COLOURS, DataStats, PlotKind, PlotSpec, Regression};
 use nspire_doc::sym::{VarKind, Variable};
-use nspire_math::eval::{NoEnvironment, Value};
-use nspire_math::format::DisplaySettings;
+use nspire_math::MathNode;
+use nspire_math::eval::{CompiledFunction, NoEnvironment, Value};
+use nspire_math::format::{DisplayDigits, DisplaySettings};
 
 /// One case of a list.
 #[derive(Debug, Clone, PartialEq)]
@@ -163,19 +165,112 @@ fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
 		.collect()
 }
 
-/// Show Linear (mx+b): slope, intercept and r² of the cases of `x` and `y`, from the `LinRegMx` command's own
-/// least squares.
-pub fn linear_fit(columns: &[Column], x: &str, y: &str) -> Option<[f64; 3]> {
-	let pts: Vec<stats::Point> = pairs(find(columns, Some(x))?, find(columns, Some(y))?)
+/// A fit as the page shows it: its curve and TI's label lines.
+#[derive(Debug)]
+pub struct Fit {
+	/// The fitted function of x (`stat.RegEqn`).
+	pub curve: CompiledFunction,
+	/// `1.47024*x+2.72024`, six significant digits.
+	pub equation: String,
+	/// `r² = 0.743142`, `R²` for the polynomial fits; `None` for fits without one (Median-Median, Sinusoidal,
+	/// Logistic).
+	pub r2: Option<String>,
+}
+
+/// The engine's `stat.` variables.
+pub type StatVars = Vec<(String, Definition)>;
+
+fn stat_vars(cas: &impl Cas) -> StatVars {
+	cas.definitions()
 		.into_iter()
-		.map(|(x, y)| stats::Point { x, y, w: 1.0 })
-		.collect();
-	let c = stats::least_squares(&pts, &[&|t| t, &|_| 1.0])?;
-	let r = stats::correlation(&pts);
-	[c[0], c[1], r * r]
+		.filter(|(n, _)| n.starts_with("stat."))
+		.collect()
+}
+
+/// Analyze ▸ Regression ▸ Show: runs TI's command of `fit` (`LinRegMx a1,b1`) on the problem's engine, so its
+/// `stat.` variables are those of TI's command. The fit, and the `stat.` variables before and after (the
+/// document stores the difference); TI's error message when the command fails.
+pub fn run_fit(
+	cas: &mut impl Cas,
+	fit: Regression,
+	x: &str,
+	y: &str,
+	settings: &DisplaySettings,
+) -> Result<(Fit, StatVars, StatVars), String> {
+	if !(nspire_doc::sym::valid_name(x) && nspire_doc::sym::valid_name(y)) {
+		return Err("Invalid list name".into());
+	}
+	let before = stat_vars(cas);
+	let entry = nspire_math::parse(&format!("{} {x},{y}", fit.command())).map_err(|e| e.to_string())?;
+	cas.evaluate(&entry, settings).map_err(|e| e.to_string())?;
+	let curve = match cas.definition("stat.regeqn") {
+		Some(Definition::Function { body, .. }) => body.clone(),
+		_ => return Err("Invalid data type".into()),
+	};
+	let six = DisplaySettings {
+		digits: DisplayDigits::FloatN(6),
+		..*settings
+	};
+	let equation = fill(fit.template(), cas, &six).ok_or_else(|| "Invalid data type".to_owned())?;
+	let compiled =
+		nspire_math::eval::compile(&curve, "x", &NoEnvironment, settings.angle).map_err(|e| e.to_string())?;
+	// TI's second label line (run 5): R² for the polynomials, r² where the command stores it, else none.
+	let polynomial = matches!(fit, Regression::Quadratic | Regression::Cubic | Regression::Quartic);
+	let r2 = fill(
+		if polynomial {
+			"R\u{B2} = {r\u{B2}}"
+		} else {
+			"r\u{B2} = {r\u{B2}}"
+		},
+		cas,
+		&six,
+	);
+	let fit = Fit {
+		curve: compiled,
+		equation,
+		r2,
+	};
+	let after = stat_vars(cas);
+	Ok((fit, before, after))
+}
+
+/// TI's equation text of a fit: each `{a}` of `template` is the value of `stat.a` as TI shows a number (`3.`,
+/// `−1.66667`), `{-b}` the negation of `stat.b`.
+fn fill(template: &str, cas: &impl Cas, six: &DisplaySettings) -> Option<String> {
+	let mut out = String::new();
+	let mut rest = template;
+	while let Some(i) = rest.find('{') {
+		out.push_str(&rest[..i]);
+		let end = i + rest[i..].find('}')?;
+		let key = &rest[i + 1..end];
+		let (negate, name) = key.strip_prefix('-').map_or((false, key), |n| (true, n));
+		let Some(Definition::Value(v)) = cas.definition(&format!("stat.{name}")) else {
+			return None;
+		};
+		let v = if negate { MathNode::negate(v.clone()) } else { v.clone() };
+		out.push_str(&nspire_math::to_linear(&nspire_math::format::format_result(&v, six)));
+		rest = &rest[end + 1..];
+	}
+	out.push_str(rest);
+	Some(out)
+}
+
+/// The fits for a redraw (the lists may have changed): each as [`run_fit`], a fit that fails left out; then the
+/// engine's `stat.` variables go back to what the document holds, so drawing changes no variable.
+// ponytail: TI also stores the new stat. results when it fits again (run 5); the app stores them only on Show.
+pub fn redraw_fits(cas: &mut impl Cas, fits: &[Regression], x: &str, y: &str, settings: &DisplaySettings) -> Vec<Fit> {
+	let saved = stat_vars(cas);
+	let out = fits
 		.iter()
-		.all(|v| v.is_finite())
-		.then_some([c[0], c[1], r * r])
+		.filter_map(|&f| run_fit(cas, f, x, y, settings).ok().map(|r| r.0))
+		.collect();
+	for (n, _) in stat_vars(cas) {
+		let _ = cas.delete(&n);
+	}
+	for (n, d) in saved {
+		let _ = cas.define(&n, d, settings);
+	}
+	out
 }
 
 /// Add Movable Line: TI's first line through the middle of the window, 1.25 times as steep as its diagonal.
@@ -401,7 +496,9 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 
 /// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus.
 fn shown(text: &str) -> String {
-	text.replace('*', "\u{B7}").replace('-', "\u{2212}")
+	text.replace('*', "\u{B7}")
+		.replace('-', "\u{2212}")
+		.replace(nspire_math::chars::EULER, "e")
 }
 
 /// A number to six significant digits, as TI labels a fitted line (`2.03101`), minus as U+2212.
@@ -529,7 +626,7 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 
 /// The page's plot for an area of `width` x `height` pixels: the case plot without variables, else a dot plot,
 /// box plot, histogram or normal probability plot of a numeric list on x, in rows by a string list on y.
-pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: f64) -> Scene {
+pub fn layout(columns: &[Column], page: Option<&DataStats>, fits: &[Fit], width: f64, height: f64) -> Scene {
 	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
 	let x = find(columns, page.and_then(|p| p.x.as_deref()));
 	let y = find(columns, page.and_then(|p| p.y.as_deref()));
@@ -634,13 +731,12 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 			}
 			s.dots
 				.extend(p.iter().map(|&(a, b)| (px(a), py(b), CATEGORY_COLOURS[0])));
-			// Analyze, as run 3 showed it: the newest line thick with its label flush right in TI's text box; a
-			// regression thins the movable line and moves its label off the page.
+			// Analyze, as runs 3 and 5 showed it: the newest line thick with its label flush right in TI's text box;
+			// a fit thins the movable line and the older fits, and moves their labels off the page.
 			let plot = page.and_then(|p| p.plots.first());
 			let ends =
 				|m: f64, b: f64| clip(m, b, [lo, hi], [vlo, vhi]).map(|[a, c, d, e]| (px(a), py(c), px(d), py(e)));
-			let fitted = plot.is_some_and(|p| p.expressions.iter().any(|e| e.starts_with("LinRegMx")));
-			let fit = fitted.then(|| linear_fit(columns, &x.name, &y.name)).flatten();
+			let fit = fits.last();
 			let label = |s: &mut Scene, text: String, middle: f64| {
 				s.anchored
 					.push((shown(&text), width - 2.0 * unit, middle * unit, 1.0, 0.5));
@@ -658,13 +754,32 @@ pub fn layout(columns: &[Column], page: Option<&DataStats>, width: f64, height: 
 					);
 				}
 			}
-			if let Some([m, b, _]) = fit {
-				s.fits.extend(ends(m, b));
-				label(
-					&mut s,
-					format!("y = {}", nspire_doc::apps::line_text(m, b, 6, "")),
-					81.5,
-				);
+			let window = nspire_plot::Window {
+				xmin: lo,
+				xmax: hi,
+				ymin: vlo,
+				ymax: vhi,
+			};
+			let columns = ((width - left) as usize).clamp(2, 4000);
+			for (i, f) in fits.iter().enumerate() {
+				let segments = nspire_plot::sample(|t| f.curve.eval(t), &window, columns);
+				let pieces = segments
+					.iter()
+					.flat_map(|seg| seg.windows(2).map(|w| (px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1))));
+				if i + 1 == fits.len() {
+					s.fits.extend(pieces);
+				} else {
+					s.lines.extend(pieces);
+				}
+			}
+			// TI's r² line sits right under the equation, both flush left (run 5).
+			if let Some(f) = fit {
+				let (text, first) = match &f.r2 {
+					Some(r2) => (format!("y = {}\n{r2}", f.equation), 0.25),
+					None => (format!("y = {}", f.equation), 0.5),
+				};
+				s.anchored
+					.push((shown(&text), width - 2.0 * unit, 81.5 * unit, 1.0, first));
 			}
 			return s;
 		}
@@ -979,6 +1094,7 @@ mod tests {
 				world: None,
 				lines: false,
 				movable: None,
+				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -988,13 +1104,13 @@ mod tests {
 			s.x_range.map(|r| r.map(|v| (v * 10.0).round() / 10.0)),
 			Some([0.9, 2.1])
 		);
-		let scatter = layout(&cols, Some(&page(0)), 636.0, 424.0);
+		let scatter = layout(&cols, Some(&page(0)), &[], 636.0, 424.0);
 		assert_eq!(scatter.dots.len(), 2);
 		assert_eq!(scatter.y_caption.as_deref(), Some("v"));
 		assert!(!scatter.y_texts.is_empty(), "the vertical axis has a scale");
 		let mut line = page(0);
 		line.plots[0].lines = true;
-		let joined = layout(&cols, Some(&line), 636.0, 424.0);
+		let joined = layout(&cols, Some(&line), &[], 636.0, 424.0);
 		assert_eq!(
 			joined.lines.len(),
 			scatter.lines.len() + 1,
@@ -1027,26 +1143,27 @@ mod tests {
 				world: None,
 				lines: false,
 				movable: None,
+				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
 		let start = std::time::Instant::now();
-		let case = layout(&cols, Some(&page(None, None, 5)), 636.0, 424.0);
+		let case = layout(&cols, Some(&page(None, None, 5)), &[], 636.0, 424.0);
 		assert_eq!((case.dots.len(), case.notes.len()), (n as usize, 0));
-		let split = layout(&cols, Some(&page(Some("big"), Some("cat"), 1)), 636.0, 424.0);
+		let split = layout(&cols, Some(&page(Some("big"), Some("cat"), 1)), &[], 636.0, 424.0);
 		assert_eq!(
 			(split.dots.len(), split.rows.len()),
 			(n as usize, 0),
 			"rows too thin for names"
 		);
-		let boxes = layout(&cols, Some(&page(Some("big"), Some("cat"), 3)), 636.0, 424.0);
+		let boxes = layout(&cols, Some(&page(Some("big"), Some("cat"), 3)), &[], 636.0, 424.0);
 		assert_eq!(boxes.rects.len(), 2500);
-		let dots = layout(&cols, Some(&page(Some("cat"), None, 7)), 636.0, 424.0);
+		let dots = layout(&cols, Some(&page(Some("cat"), None, 7)), &[], 636.0, 424.0);
 		assert_eq!((dots.dots.len(), dots.texts.len()), (n as usize, 0));
-		let bars = layout(&cols, Some(&page(Some("cat"), None, 8)), 636.0, 424.0);
+		let bars = layout(&cols, Some(&page(Some("cat"), None, 8)), &[], 636.0, 424.0);
 		assert_eq!((bars.rects.len(), bars.texts.len()), (2500, 0));
-		let pie = layout(&cols, Some(&page(Some("cat"), None, 9)), 636.0, 424.0);
+		let pie = layout(&cols, Some(&page(Some("cat"), None, 9)), &[], 636.0, 424.0);
 		assert_eq!((pie.wedges.len(), pie.anchored.len()), (2500, 0));
 		assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 	}
@@ -1061,9 +1178,6 @@ mod tests {
 			Variable::new("a1", VarKind::List, "{1,2,2,3,3,3,4,5,10}"),
 			Variable::new("b1", VarKind::List, "{2,4,4,6,8,9,12,13,15}"),
 		]);
-		let [m, b, r2] = linear_fit(&cols, "a1", "b1").expect("fit");
-		let six = |v: f64| format!("{v:.5}");
-		assert_eq!([six(m), six(b), six(r2)], ["1.47024", "2.72024", "0.74314"]);
 		let s = spec(&cols, Some("a1"), Some("b1"), PlotKind::Scatter).expect("scatter");
 		let [m, b] = movable_line(s.x_range.expect("x"), s.y_range.expect("y"));
 		assert_eq!(
@@ -1074,7 +1188,79 @@ mod tests {
 		assert_eq!(clip(0.0, 20.0, [0.0, 1.0], [0.0, 1.0]), None);
 		assert_eq!(clip(0.0, 0.5, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.5, 1.0, 0.5]));
 		assert_eq!(clip(2.0, 0.0, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.0, 0.5, 1.0]));
-		assert!(linear_fit(&cols, "a1", "a9").is_none());
+	}
+
+	/// Run 5: each fit as TI's command stores it and TI's label shows it (a1, b1 of run 3).
+	#[test]
+	fn fits_are_tis_commands() {
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		for entry in ["a1:={1,2,2,3,3,3,4,5,10}", "b1:={2,4,4,6,8,9,12,13,15}"] {
+			cas.evaluate(&nspire_math::parse(entry).expect("parse"), &s)
+				.expect("define");
+		}
+		let label = |cas: &mut nspire_cas::GiacCas, fit| {
+			let (f, before, after) = run_fit(cas, fit, "a1", "b1", &s).expect("fit");
+			(f.equation, f.r2, before.len(), after.len())
+		};
+		let (eq, r2, before, after) = label(&mut cas, Regression::LinearMx);
+		assert_eq!(eq, "1.47024*x+2.72024");
+		assert_eq!(r2.as_deref(), Some("r\u{B2} = 0.743142"));
+		assert_eq!(before, 0);
+		// stat.m, b, r, r², regeqn, resid, results, values, xreg, yreg, freqreg.
+		assert_eq!(after, 11);
+		let cases: [(Regression, &str, Option<&str>); 10] = [
+			(
+				Regression::Cubic,
+				"\u{2212}0.044435*x^3+0.401573*x^2+2.00357*x+\u{2212}0.778766",
+				Some("R\u{B2} = 0.955636"),
+			),
+			(
+				Regression::Quartic,
+				"0.047443*x^4+\u{2212}0.930099*x^3+5.5539*x^2+\u{2212}9.1252*x+6.53475",
+				Some("R\u{B2} = 0.968538"),
+			),
+			(
+				Regression::Logistic,
+				"14.911/(1.+22.7545*\u{F03F}^(\u{2212}1.07071*x))",
+				None,
+			),
+			(
+				Regression::LogisticD,
+				"13.9741/(1.+36.483*\u{F03F}^(\u{2212}1.19364*x))+0.798836",
+				None,
+			),
+			// Not SinReg: TI gives 9.77829*sin(−0.372737*x+−1.92743)+8.60763, the engine another local fit.
+			(Regression::MedianMedian, "3.*x+\u{2212}1.66667", None),
+			(
+				Regression::Quadratic,
+				"\u{2212}0.283973*x^2+4.70551*x+\u{2212}3.5576",
+				Some("R\u{B2} = 0.944811"),
+			),
+			(Regression::Power, "2.33493*x^(0.967916)", Some("r\u{B2} = 0.878372")),
+			(
+				Regression::Exponential,
+				"3.34907*(1.21453)^x",
+				Some("r\u{B2} = 0.595965"),
+			),
+			(
+				Regression::Logarithmic,
+				"0.794574+6.59778*ln(x)",
+				Some("r\u{B2} = 0.889394"),
+			),
+			(Regression::LinearBx, "2.72024+1.47024*x", Some("r\u{B2} = 0.743142")),
+		];
+		for (fit, eq, r2) in cases {
+			let (e, r, _, _) = label(&mut cas, fit);
+			assert_eq!((e.as_str(), r.as_deref()), (eq, r2), "{fit:?}");
+		}
+		// The fit drawn for a redraw leaves the engine's stat. variables as they were.
+		let kept = stat_vars(&cas);
+		let fits = redraw_fits(&mut cas, &[Regression::LinearMx, Regression::Cubic], "a1", "b1", &s);
+		assert_eq!(fits.len(), 2);
+		assert_eq!(stat_vars(&cas), kept);
+		assert!((fits[0].curve.eval(10.0) - 17.4226190476).abs() < 1e-6);
+		assert!(run_fit(&mut cas, Regression::LinearMx, "a1", "a9", &s).is_err());
 	}
 
 	#[test]
@@ -1115,13 +1301,14 @@ mod tests {
 				world: None,
 				lines: false,
 				movable: None,
+				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
 		// The handheld page: 1 px a handheld pixel; the plot is 20 to 318 by 0 to 171.
 		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
-		let dots = layout(&cols, Some(&page(7)), 318.0, 212.0);
+		let dots = layout(&cols, Some(&page(7)), &[], 318.0, 212.0);
 		let slot = 298.0 / 7.0;
 		assert_eq!(dots.dots.len(), 10);
 		assert!(near(dots.dots[0].0, 20.0 + slot / 2.0) && dots.dots[0].2 == CATEGORY_COLOURS[0]);
@@ -1132,12 +1319,12 @@ mod tests {
 		);
 		let names: Vec<&str> = dots.texts.iter().map(|t| t.0.as_str()).collect();
 		assert_eq!(names, ["a", "b", "c", "d", "e", "f", "g"]);
-		let bars = layout(&cols, Some(&page(8)), 318.0, 212.0);
+		let bars = layout(&cols, Some(&page(8)), &[], 318.0, 212.0);
 		let slot = 278.0 / 7.0;
 		let r = bars.rects[3];
 		assert!(near(r.2, 0.8 * slot) && near(r.0 + r.2 / 2.0, 40.0 + 3.5 * slot) && near(r.3, 171.0 / 1.1));
 		assert_eq!(bars.y_caption.as_deref(), Some("Frequency"));
-		let pie = layout(&cols, Some(&page(9)), 318.0, 212.0);
+		let pie = layout(&cols, Some(&page(9)), &[], 318.0, 212.0);
 		assert_eq!(pie.wedges.len(), 7);
 		let (cx, cy, r, a0, a1, rgb) = pie.wedges[0];
 		assert!(near(cx, 169.0) && near(cy, 96.0) && near(r, 67.0) && near(a0, 0.0));
@@ -1249,20 +1436,21 @@ mod tests {
 				world: None,
 				lines: false,
 				movable: None,
+				regressions: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
-		let s = layout(&cols, Some(&page(3)), 636.0, 424.0);
+		let s = layout(&cols, Some(&page(3)), &[], 636.0, 424.0);
 		assert_eq!((s.rects.len(), s.dots.len()), (1, 0), "one box, no outliers");
-		let s = layout(&cols, Some(&page(2)), 636.0, 424.0);
+		let s = layout(&cols, Some(&page(2)), &[], 636.0, 424.0);
 		assert_eq!(s.rects.len(), 7, "seven bins from 1, the third holding both 3s");
 		assert_eq!(s.y_caption.as_deref(), Some("Frequency"));
 		let ticks: Vec<&str> = s.texts.iter().map(|t| t.0.as_str()).collect();
 		assert_eq!(ticks, ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 		let counts: Vec<&str> = s.y_texts.iter().map(|t| t.0.as_str()).collect();
 		assert_eq!(counts, ["0", "1", "2"]);
-		let s = layout(&cols, Some(&page(6)), 636.0, 424.0);
+		let s = layout(&cols, Some(&page(6)), &[], 636.0, 424.0);
 		assert_eq!(s.dots.len(), 8);
 		assert_eq!(s.y_caption.as_deref(), Some("Expected z"));
 		assert_eq!(
@@ -1281,7 +1469,7 @@ mod tests {
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
-		let s = layout(&cols, Some(&page(Some("num2"), None)), 636.0, 424.0);
+		let s = layout(&cols, Some(&page(Some("num2"), None)), &[], 636.0, 424.0);
 		assert_eq!(s.dots.len(), 8);
 		let at3: Vec<f64> = s.dots.iter().filter(|d| d.0 == s.dots[3].0).map(|d| d.1).collect();
 		assert_eq!(at3.len(), 2, "the two 3s stack");
@@ -1292,12 +1480,12 @@ mod tests {
 			["0.5", "1.5", "2.5", "3.5", "4.5", "5.5", "6.5", "7.5"],
 			"TI's ticks for 1 to 7"
 		);
-		let s = layout(&cols, Some(&page(Some("num2"), Some("zcat"))), 636.0, 424.0);
+		let s = layout(&cols, Some(&page(Some("num2"), Some("zcat"))), &[], 636.0, 424.0);
 		let rows: Vec<&str> = s.rows.iter().map(|r| r.0.as_str()).collect();
 		assert_eq!(rows, ["a", "b", "c"]);
 		let fills: std::collections::BTreeSet<u32> = s.dots.iter().map(|d| d.2).collect();
 		assert_eq!(fills.len(), 3);
-		let s = layout(&cols, Some(&page(None, None)), 636.0, 424.0);
+		let s = layout(&cols, Some(&page(None, None)), &[], 636.0, 424.0);
 		assert_eq!(
 			(s.dots.len(), s.notes.len(), s.caption.as_deref()),
 			(8, 8, Some("num2"))
