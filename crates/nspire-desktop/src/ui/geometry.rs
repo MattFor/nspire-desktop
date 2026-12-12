@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Takes};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure, Takes};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Figure, Id, Pt, Shape};
 
@@ -55,6 +55,14 @@ pub enum Tool {
 	AngleBisector,
 	/// Construction ▸ Midpoint.
 	Midpoint,
+	/// Measurement ▸ Length.
+	Length,
+	/// Measurement ▸ Area.
+	Area,
+	/// Measurement ▸ Slope.
+	Slope,
+	/// Measurement ▸ Angle.
+	Angle,
 }
 
 impl Tool {
@@ -69,8 +77,27 @@ impl Tool {
 			Tool::PerpBisector => Construct::PerpBisector,
 			Tool::AngleBisector => Construct::AngleBisector,
 			Tool::Midpoint => Construct::Midpoint,
-			Tool::Pointer | Tool::Point | Tool::Circle | Tool::Line | Tool::Ray => return None,
+			_ => return None,
 		})
+	}
+
+	/// What the tool measures.
+	fn measure(self) -> Option<Measure> {
+		Some(match self {
+			Tool::Length => Measure::Length,
+			Tool::Area => Measure::Area,
+			Tool::Slope => Measure::Slope,
+			Tool::Angle => Measure::Angle,
+			_ => return None,
+		})
+	}
+
+	/// What a building or measuring tool takes, click by click.
+	fn takes(self) -> &'static [Takes] {
+		self.build()
+			.map(Construct::takes)
+			.or_else(|| self.measure().map(Measure::takes))
+			.unwrap_or_default()
 	}
 }
 
@@ -400,6 +427,8 @@ impl GeometryView {
 			Some(Some(Shape::Point(p))) => Some(*p),
 			_ => None,
 		};
+		// Measurements follow the figure as it is dragged.
+		let measured = page.texts(&shapes, &ti);
 		let mut labels = Vec::new();
 		let naming = self.naming.borrow();
 		// TI draws names in italics.
@@ -423,7 +452,12 @@ impl GeometryView {
 			.iter()
 			.filter(|o| o.shown && matches!(o.class.as_str(), "label" | "text"))
 		{
-			let Some(text) = o.text.as_deref().filter(|t| !t.is_empty()) else {
+			let live = measured.get(&o.id);
+			let Some(text) = live
+				.map(|(t, _)| t.as_str())
+				.or(o.text.as_deref())
+				.filter(|t| !t.is_empty())
+			else {
 				continue;
 			};
 			if naming.as_ref().is_some_and(|(id, _)| o.parents == [*id]) {
@@ -441,7 +475,7 @@ impl GeometryView {
 			// A name hangs at its point plus its offset; other texts stay where TI put them.
 			let at = match (o.constructor.as_str(), o.parents.first().and_then(|&p| point_at(p))) {
 				("lbl_p", Some(p)) => Some(p + Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0))),
-				_ => o.at.map(|[x, y]| Pt::new(x, y)),
+				_ => live.map(|(_, at)| *at).or(o.at.map(|[x, y]| Pt::new(x, y))),
 			};
 			if let Some(at) = at {
 				put(text, at, o.constructor == "lbl_p");
@@ -580,10 +614,23 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
-		// A step that takes a line or a segment: a click elsewhere does nothing.
-		let want = tool
-			.build()
-			.and_then(|k| k.takes().get(self.taken.borrow().len()).copied());
+		// Length, Area and Slope have their object: this click places the result.
+		let done = self.taken.borrow().len() == tool.takes().len();
+		if let Some(kind) = tool.measure().filter(|m| m.placed() && done) {
+			let of = std::mem::take(&mut *self.taken.borrow_mut());
+			self.apply(
+				kind.title(),
+				GeometryEdit::Measure {
+					kind,
+					of,
+					at: Some([at.x, at.y]),
+				},
+			);
+			self.area.queue_draw();
+			return;
+		}
+		// A step that takes a line, a segment or a circle: a click elsewhere does nothing.
+		let want = tool.takes().get(self.taken.borrow().len()).copied();
 		if let Some(want) = want.filter(|w| *w != Takes::Point) {
 			if let Some(id) = self.hit_fitting(x, y, want) {
 				self.take(id);
@@ -620,17 +667,26 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
-	/// A building tool takes object `id`; with all it needs, it builds.
+	/// A building or measuring tool takes object `id`; with all it needs, it builds or measures (a measurement
+	/// that is placed waits for the next click).
 	fn take(&self, id: u32) {
-		let Some(kind) = self.tool.get().build() else { return };
+		let tool = self.tool.get();
 		let mut taken = self.taken.borrow_mut();
-		if !taken.contains(&id) {
-			taken.push(id);
+		if tool.takes().is_empty() || taken.contains(&id) {
+			return;
 		}
-		if taken.len() == kind.takes().len() {
+		taken.push(id);
+		if taken.len() < tool.takes().len() {
+			return;
+		}
+		if let Some(kind) = tool.build() {
 			let parents = std::mem::take(&mut *taken);
 			drop(taken);
 			self.apply(kind.title(), GeometryEdit::Add { kind, parents });
+		} else if let Some(kind) = tool.measure().filter(|m| !m.placed()) {
+			let of = std::mem::take(&mut *taken);
+			drop(taken);
+			self.apply(kind.title(), GeometryEdit::Measure { kind, of, at: None });
 		}
 	}
 
@@ -825,6 +881,10 @@ impl GeometryView {
 			"perpendicular-bisector" => Tool::PerpBisector,
 			"angle-bisector" => Tool::AngleBisector,
 			"midpoint" => Tool::Midpoint,
+			"length" => Tool::Length,
+			"area" => Tool::Area,
+			"slope" => Tool::Slope,
+			"angle" => Tool::Angle,
 			_ => return,
 		};
 		self.set_tool(tool);

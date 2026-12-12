@@ -4,7 +4,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measure};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
 use nspire_geo::{Pt, Shape};
 
@@ -474,6 +474,197 @@ fn constructions_are_written_as_ti_writes_them_and_follow_a_move() {
 		);
 		assert_eq!(doc.save().expect("saves"), before);
 	}
+}
+
+#[test]
+fn measurements_are_tis_numbers_and_texts_and_follow_a_move() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let measure = |doc: &mut Document, kind: Measure, of: Vec<u32>, at: Option<[f64; 2]>| {
+		edit(doc, GeometryEdit::Measure { kind, of, at })
+	};
+	let text_of = |doc: &Document, id: u32| {
+		let g = page(doc);
+		let o = g.objects.iter().find(|o| o.id == id).expect("text").clone();
+		(o.text.unwrap_or_default(), o.at)
+	};
+	let length = measure(&mut doc, Measure::Length, vec![s], Some([47.0, 32.0]));
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: c, radius: 2.0 });
+	let area = measure(&mut doc, Measure::Area, vec![circle], Some([44.0, 39.0]));
+	let line = edit(
+		&mut doc,
+		GeometryEdit::AddLine {
+			from: a,
+			toward: [44.0, 33.0],
+			ray: false,
+		},
+	);
+	let slope = measure(&mut doc, Measure::Slope, vec![line], Some([42.0, 33.0]));
+	let arc = measure(&mut doc, Measure::Angle, vec![b, a, c], None);
+	let angle = arc - 1;
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	// TI 6.3's forms (run 2 of 2026-12-05).
+	for want in [
+		format!(
+			"<gg:number><gg:id>{}</gg:id><gg:par>{s} </gg:par><gg:length_s><gg:untx>0</gg:untx><gg:unty>0</gg:unty></gg:length_s>\
+			<gg:num>8</gg:num><gg:cpr>0</gg:cpr><gg:anst>0</gg:anst><gg:apre>4</gg:apre><gg:aloc>0</gg:aloc><gg:asho>1</gg:asho>\
+			<gg:acol>0</gg:acol><gg:tge></gg:tge><gg:anfc>1</gg:anfc><gg:lbl></gg:lbl><gg:stat>16</gg:stat>",
+			length - 1
+		),
+		format!(
+			"<gg:text><gg:id>{length}</gg:id><gg:par>{} </gg:par><gg:text_><gg:dx>0</gg:dx><gg:dy>2</gg:dy><gg:t>0.875</gg:t>\
+			</gg:text_><gg:chrs>1 1 1 0 0 1 8 cm\n</gg:chrs><gg:deta>1</gg:deta><gg:atta>1</gg:atta><gg:x>47</gg:x><gg:y>32</gg:y>",
+			length - 1
+		),
+		format!(
+			"<gg:number><gg:id>{}</gg:id><gg:par>{b} {a} {c} </gg:par><gg:angle_ppp></gg:angle_ppp>",
+			arc - 2
+		),
+		format!(
+			"<gg:circle_arc><gg:id>{arc}</gg:id><gg:par>{} </gg:par><gg:arcofa></gg:arcofa><gg:alco>65536</gg:alco>\
+			<gg:apst>1</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho><gg:lbl></gg:lbl><gg:stat>0</gg:stat>",
+			arc - 2
+		),
+	] {
+		assert!(xml.contains(&want), "{want}\n{xml}");
+	}
+	assert_eq!(text_of(&doc, area).0, "12.57 cm\u{b2}");
+	assert_eq!(text_of(&doc, slope).0, "0.75");
+	// The angle's text sits by the start of its mark: A plus 0.9 along AB, then TI's offset of −0.4.
+	assert_eq!(text_of(&doc, angle), ("56.31\u{b0}".into(), Some([40.5, 30.0])));
+	let g = page(&doc);
+	let (fig, ti) = g.figure();
+	let mark = fig.shapes()[ti.iter().position(|&t| t == arc).expect("the mark is drawn")].clone();
+	assert!(matches!(mark, Some(Shape::Arc { radius, start, .. }) if radius == 0.9 && start == 0.0));
+	keep(&doc, "zzgeo-rt-measurements");
+	// B moves: numbers, texts and their places follow.
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [48.0, 34.0])]));
+	assert_eq!(text_of(&doc, length), ("8.944 cm".into(), Some([47.0, 35.5])));
+	let num = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.id == length - 1)
+		.and_then(|o| o.value);
+	assert!(num.is_some_and(|v| (v - 80f64.sqrt()).abs() < 1e-12), "{num:?}");
+	assert_eq!(text_of(&doc, angle).0, "29.74\u{b0}");
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert_eq!(text_of(&back, length).0, "8.944 cm");
+	// Deleting A takes the measurements built on it.
+	edit(&mut doc, GeometryEdit::Delete(vec![a]));
+	let left: Vec<u32> = page(&doc).objects.iter().map(|o| o.id).collect();
+	assert!(
+		![length, angle, arc, slope].iter().any(|id| left.contains(id)),
+		"{left:?}"
+	);
+	assert!(left.contains(&area));
+	// What a tool cannot measure is refused and changes nothing. Not done yet: TI's Length of a circle, a polygon or
+	// two points, and Area of a polygon.
+	let (mut doc, [a, _, c, s, t]) = triangle();
+	let vertical = edit(
+		&mut doc,
+		GeometryEdit::AddLine {
+			from: a,
+			toward: [40.0, 35.0],
+			ray: false,
+		},
+	);
+	for (kind, of) in [
+		(Measure::Length, vec![t]),
+		(Measure::Area, vec![s]),
+		(Measure::Angle, vec![a, a, c]),
+		(Measure::Slope, vec![vertical]),
+		(Measure::Length, vec![s, s]),
+	] {
+		let before = doc.save().expect("saves");
+		let bad = GeometryEdit::Measure { kind, of, at: None };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+		assert_eq!(doc.save().expect("saves"), before);
+	}
+}
+
+/// Measurements in a foreign file: cycles, wrong parents, a mark on a number that is no angle, a NaN value. None
+/// panics, none is worked out from what it cannot measure, and a drag never saves a NaN.
+#[test]
+fn hostile_measurements_stay_as_saved() {
+	let o = |id: u32, class: &str, ctor: &str, parents: &[u32], value: Option<f64>, text: Option<&str>| FigObject {
+		id,
+		class: class.into(),
+		constructor: ctor.into(),
+		parents: parents.to_vec(),
+		at: (class == "point").then_some([f64::from(id), 1.0]),
+		value,
+		text: text.map(Into::into),
+		shown: true,
+		..FigObject::default()
+	};
+	let g = Geometry {
+		scale: 1.0,
+		unit: "cm".into(),
+		view: None,
+		scale_bar: false,
+		objects: vec![
+			o(22, "point", "point_", &[], None, None),
+			o(23, "point", "point_", &[], None, None),
+			o(24, "segment", "seg_pp", &[22, 23], None, None),
+			o(30, "number", "length_s", &[31], Some(1.0), None),
+			o(31, "text", "text_", &[30], None, Some("1 cm")),
+			o(32, "number", "length_s", &[22], Some(1.0), None),
+			o(33, "text", "text_", &[32], None, Some("1 cm")),
+			o(34, "number", "angle_ppp", &[22, 23], Some(1.0), None),
+			o(35, "text", "text_", &[34], None, Some("1\u{b0}")),
+			o(36, "circle_arc", "arcofa", &[32], None, None),
+			o(37, "number", "angle_ppp", &[22, 22, 23], Some(1.0), None),
+			o(38, "text", "text_", &[37], None, Some("1\u{b0}")),
+			o(39, "number", "length_s", &[24], Some(f64::NAN), None),
+			o(40, "text", "text_", &[39], None, Some("NaN cm")),
+			o(41, "text", "text_", &[], None, Some("hi")),
+		],
+	};
+	let (fig, ti) = g.figure();
+	assert!(!ti.contains(&36), "a mark needs an angle");
+	let texts = g.texts(&fig.shapes(), &ti);
+	let ids: Vec<u32> = texts.keys().copied().collect();
+	assert_eq!(ids, [40], "only the segment's length is worked out again");
+	assert_eq!(texts[&40].0, "1 cm");
+	assert!(texts[&40].1.is_finite());
+	// A line made vertical keeps its last slope; a segment shrunk to nothing is 0 long. Every number stays finite.
+	let (mut doc, [_, b, c, s, _]) = triangle();
+	let length = edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measure::Length,
+			of: vec![s],
+			at: None,
+		},
+	);
+	let parallel = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Parallel,
+			parents: vec![s, c],
+		},
+	);
+	let slope = edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measure::Slope,
+			of: vec![parallel],
+			at: None,
+		},
+	);
+	let text = |doc: &Document, id: u32| {
+		page(doc)
+			.objects
+			.iter()
+			.find(|o| o.id == id)
+			.and_then(|o| o.text.clone())
+	};
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [40.0, 34.0])]));
+	assert_eq!(text(&doc, length).as_deref(), Some("4 cm"));
+	assert_eq!(text(&doc, slope).as_deref(), Some("0"));
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [40.0, 30.0])]));
+	assert_eq!(text(&doc, length).as_deref(), Some("0 cm"));
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	assert!(!xml.contains("NaN") && !xml.contains("inf"), "{xml}");
 }
 
 /// A `.tns` is foreign input: parents that come later or form a cycle, a NaN position and many objects must

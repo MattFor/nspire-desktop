@@ -2,8 +2,12 @@
 //! TI's construction (`gg:fig/gg:objs`). Graphs and Geometry are one engine with two views, so the page is also a
 //! [`super::Graphs`] view; this one keeps what plane geometry needs: each object's class (`point`), constructor
 //! (`point_`, `pton_l`, `seg_pp`, `circle_p` with its radius `r`), parents, parameters and attributes, and the page's scale.
+//!
+//! A measurement is a `number` (`length_s`, `area_c`, `slope_l`, `angle_ppp`; `num` the value, `apre` 4 digits)
+//! and a `text` on it (`text_`: `t` the place on the measured object or on the angle's mark, `dx dy` from there to
+//! the text's top left corner); an angle also has its mark, a `circle_arc` `arcofa` on the number. TI 6.3 forms.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
@@ -159,6 +163,15 @@ impl Geometry {
 					}
 				}),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
+				// An angle's mark hangs on its number; the figure builds it on the number's three points.
+				"arcofa" => self
+					.objects
+					.iter()
+					.find(|n| Some(&n.id) == o.parents.first() && n.constructor == "angle_ppp")
+					.and_then(|n| {
+						let q = |i: usize| n.parents.get(i).and_then(|t| map.get(t)).copied();
+						Some(Def::AngleMark(q(0)?, q(1)?, q(2)?))
+					}),
 				"triangle_ppp" => pp().zip(p(2)).map(|((a, b), c)| Def::Triangle(a, b, c)),
 				_ => Construct::ALL.iter().find(|c| c.ti().1 == o.constructor).and_then(|c| {
 					c.def(
@@ -182,6 +195,180 @@ impl Geometry {
 			}
 		}
 		(fig, ti)
+	}
+}
+
+/// Geometry ▸ Measurement tools: a number object, the text that shows it, and for an angle its mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+	/// The length of a segment.
+	Length,
+	/// The area of a circle.
+	Area,
+	/// The slope of a line, segment, ray or vector.
+	Slope,
+	/// The angle at the second of three points, in degrees.
+	Angle,
+}
+
+impl Measure {
+	const ALL: [Measure; 4] = [Measure::Length, Measure::Area, Measure::Slope, Measure::Angle];
+
+	/// TI's name of the tool, for the undo label.
+	pub fn title(self) -> &'static str {
+		match self {
+			Measure::Length => "Length",
+			Measure::Area => "Area",
+			Measure::Slope => "Slope",
+			Measure::Angle => "Angle",
+		}
+	}
+
+	/// What it takes, click by click. Length, Area and Slope then take one more click: where the result goes.
+	pub fn takes(self) -> &'static [Takes] {
+		match self {
+			Measure::Length => &[Takes::Segment],
+			Measure::Area => &[Takes::Circle],
+			Measure::Slope => &[Takes::Straight],
+			Measure::Angle => &[Takes::Point, Takes::Point, Takes::Point],
+		}
+	}
+
+	/// Whether a click places the result (TI puts an angle's text by its mark).
+	pub fn placed(self) -> bool {
+		self != Measure::Angle
+	}
+
+	fn ctor(self) -> &'static str {
+		match self {
+			Measure::Length => "length_s",
+			Measure::Area => "area_c",
+			Measure::Slope => "slope_l",
+			Measure::Angle => "angle_ppp",
+		}
+	}
+
+	/// The value from the parents' shapes, in the page's unit (`scale` page units each).
+	fn value(self, s: &[&Shape], scale: f64) -> Option<f64> {
+		let v = match (self, s) {
+			(Measure::Length, [Shape::Segment(a, b)]) => a.dist(*b) / scale,
+			(Measure::Area, [Shape::Circle { radius, .. }]) => std::f64::consts::PI * radius * radius / (scale * scale),
+			(Measure::Slope, [l]) => {
+				let (a, b, ..) = l.linear()?;
+				(b.y - a.y) / (b.x - a.x)
+			}
+			(Measure::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+				let (u, w) = ((*a - *v).unit()?, (*c - *v).unit()?);
+				u.cross(w).abs().atan2(u.dot(w)).to_degrees()
+			}
+			_ => return None,
+		};
+		v.is_finite().then_some(v)
+	}
+
+	/// The text TI shows: four significant digits (`apre` 4) and the unit.
+	fn text(self, v: f64, unit: &str) -> String {
+		let mag = if v == 0.0 { 0 } else { v.abs().log10().floor() as i32 };
+		let raw = format!("{:.*}", (3 - mag).max(0) as usize, v);
+		let trimmed = if raw.contains('.') {
+			raw.trim_end_matches('0').trim_end_matches('.')
+		} else {
+			raw.as_str()
+		};
+		let s = if trimmed == "-0" {
+			"0".to_owned()
+		} else {
+			trimmed.replace('-', "\u{2212}")
+		};
+		match self {
+			Measure::Length => format!("{s} {unit}"),
+			Measure::Area => format!("{s} {unit}\u{b2}"),
+			Measure::Slope => s,
+			Measure::Angle => format!("{s}\u{b0}"),
+		}
+	}
+
+	/// The point a text's `t` names: on the measured object, or on an angle's mark.
+	fn anchor(self, s: &[&Shape], t: f64) -> Option<Pt> {
+		match (self, s) {
+			(Measure::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
+				nspire_geo::angle_mark(*a, *v, *c)?.at(t)
+			}
+			(_, [s]) => s.at(t),
+			_ => None,
+		}
+	}
+}
+
+/// A measurement worked out from the figure.
+struct Measured {
+	kind: Measure,
+	value: f64,
+	text: String,
+	parents: Vec<Shape>,
+}
+
+impl Geometry {
+	/// Every measurement whose objects are drawn, by the number's id. Only one whose stored text this code writes
+	/// again from its stored value is live: another precision or angle unit stays as TI saved it.
+	fn measured(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, Measured> {
+		let by_ti: HashMap<u32, &Shape> = ti
+			.iter()
+			.zip(shapes)
+			.filter_map(|(t, s)| Some((*t, s.as_ref()?)))
+			.collect();
+		let shown: HashMap<u32, &str> = self
+			.objects
+			.iter()
+			.filter(|o| o.constructor == "text_")
+			.filter_map(|o| Some((*o.parents.first()?, o.text.as_deref()?)))
+			.collect();
+		let mut out = HashMap::new();
+		for o in self.objects.iter().filter(|o| o.class == "number") {
+			let Some(kind) = Measure::ALL.into_iter().find(|m| m.ctor() == o.constructor) else {
+				continue;
+			};
+			if o.value.map(|v| kind.text(v, &self.unit)).as_deref() != shown.get(&o.id).copied() {
+				continue;
+			}
+			let Some(parents) = o
+				.parents
+				.iter()
+				.map(|p| by_ti.get(p).copied())
+				.collect::<Option<Vec<_>>>()
+			else {
+				continue;
+			};
+			if let Some(value) = kind.value(&parents, self.scale) {
+				out.insert(
+					o.id,
+					Measured {
+						kind,
+						value,
+						text: kind.text(value, &self.unit),
+						parents: parents.into_iter().cloned().collect(),
+					},
+				);
+			}
+		}
+		out
+	}
+
+	/// Each measurement text's characters and top left corner after the figure moved (TI ids; `shapes` by figure
+	/// id, as [`Geometry::figure`] numbers them).
+	pub fn texts(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, (String, Pt)> {
+		let measured = self.measured(shapes, ti);
+		self.objects
+			.iter()
+			.filter(|o| o.constructor == "text_")
+			.filter_map(|o| {
+				let m = measured.get(o.parents.first()?)?;
+				let parents: Vec<&Shape> = m.parents.iter().collect();
+				let at = m.kind.anchor(&parents, o.param("t").unwrap_or(0.0))?;
+				let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
+				Some((o.id, (m.text.clone(), at + d)))
+			})
+			.collect()
 	}
 }
 
@@ -217,6 +404,8 @@ pub enum Takes {
 	Straight,
 	/// A segment.
 	Segment,
+	/// A circle.
+	Circle,
 }
 
 impl Takes {
@@ -226,6 +415,7 @@ impl Takes {
 			Takes::Point => class == "point",
 			Takes::Straight => matches!(class, "line" | "segment" | "ray" | "vector"),
 			Takes::Segment => class == "segment",
+			Takes::Circle => class == "circle",
 		}
 	}
 }
@@ -342,6 +532,16 @@ pub enum GeometryEdit {
 		/// The ids of what it takes ([`Construct::takes`]), in order.
 		parents: Vec<u32>,
 	},
+	/// A measurement of objects ([`Measure::takes`]), its text with its top left corner at `at` (page units, y
+	/// up); without `at`, or for an angle, where TI puts it.
+	Measure {
+		/// What to measure.
+		kind: Measure,
+		/// The measured objects' ids.
+		of: Vec<u32>,
+		/// Where the text goes.
+		at: Option<[f64; 2]>,
+	},
 	/// Moves points: a free point to its position, a point on an object to the nearest position on it.
 	Move(Vec<(u32, [f64; 2])>),
 	/// Names a point; an empty name takes its label away.
@@ -433,6 +633,29 @@ fn point_xml(p: &str, id: u32, parents: &[u32], ctor: &str, at: Pt) -> String {
 		y = n(at.y),
 		t = tail(p),
 	)
+}
+
+#[cfg(test)]
+#[test]
+fn measurement_texts_have_four_significant_digits() {
+	for (kind, v, text) in [
+		(Measure::Length, 8.7755120626407, "8.776 cm"),
+		(Measure::Angle, 67.3801350519596, "67.38\u{b0}"),
+		(Measure::Slope, -0.1484375, "\u{2212}0.1484"),
+		(Measure::Area, 21.5051405505967, "21.51 cm\u{b2}"),
+		(Measure::Length, 15.9999937190998, "16 cm"),
+		(Measure::Slope, 0.0, "0"),
+		(Measure::Slope, -0.000_012_344, "\u{2212}0.00001234"),
+		(Measure::Slope, 12345.6, "12346"),
+	] {
+		assert_eq!(kind.text(v, "cm"), text, "{v}");
+	}
+}
+
+/// The width TI gives a measurement's text.
+// ponytail: 7.5 handheld pixels a character (four of TI's texts measured); TI measures its own font when it opens.
+fn text_width(text: &str) -> f64 {
+	text.chars().count() as f64 * 7.5 * PX
 }
 
 /// The width TI gives a name label.
@@ -583,6 +806,73 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 			);
 			append(objs_mut(w, ns)?, ns, &body)
 		}
+		GeometryEdit::Measure { kind, of, at } => {
+			let fits = of.len() == kind.takes().len()
+				&& of
+					.iter()
+					.zip(kind.takes())
+					.all(|(id, t)| page.objects.iter().any(|o| o.id == *id && t.fits(&o.class)));
+			let distinct = of.iter().enumerate().all(|(i, id)| !of[..i].contains(id));
+			let shapes: Option<Vec<Shape>> = of.iter().map(|id| shape_of(*id)).collect();
+			let parents: Vec<&Shape> = shapes.iter().flatten().collect();
+			let value = shapes
+				.as_ref()
+				.filter(|_| fits && distinct)
+				.and_then(|_| kind.value(&parents, page.scale))
+				.ok_or_else(|| invalid(format!("{} cannot measure these objects", kind.title())))?;
+			// TI's angle text sits by the start of its mark; another goes where the user put it.
+			let (t, d) = match (kind, at.and_then(finite)) {
+				(Measure::Angle, _) => (0.0, Pt::new(-0.4, 0.0)),
+				(_, Some(q)) => {
+					let (t, a) = parents[0].project(q).ok_or_else(|| invalid("no place on the object"))?;
+					(t, q - a)
+				}
+				(_, None) => (0.0, Pt::new(0.0, LINE_H)),
+			};
+			let corner = kind
+				.anchor(&parents, t)
+				.map(|a| a + d)
+				.ok_or_else(|| invalid("no place for the text"))?;
+			let text = kind.text(value, &page.unit);
+			let params = if kind == Measure::Length {
+				format!("<{p}:untx>0</{p}:untx><{p}:unty>0</{p}:unty>")
+			} else {
+				String::new()
+			};
+			let ctor = kind.ctor();
+			let mut body = format!(
+				"<{p}:number><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}>{params}</{p}:{ctor}><{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr>\
+				<{p}:anst>0</{p}:anst><{p}:apre>4</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol>\
+				<{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
+				<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:text_><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
+				<{p}:t>{t}</{p}:t></{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
+				<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{tw}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon>\
+				<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
+				<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
+				par = par_xml(&p, &of),
+				v = n(value),
+				id = next + 1,
+				dx = n(d.x),
+				dy = n(d.y),
+				t = n(t),
+				chrs = xml::escape(&format!("1 1 1 0 0 1 {text}\n")),
+				x = n(corner.x),
+				y = n(corner.y),
+				tw = n(text_width(&text)),
+				h = n(LINE_H),
+				tl = tail(&p),
+			);
+			if kind == Measure::Angle {
+				body += &format!(
+					"<{p}:circle_arc><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:arcofa></{p}:arcofa>\
+					<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>1</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>\
+					<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:circle_arc>",
+					id = next + 2,
+					tl = tail(&p),
+				);
+			}
+			append(objs_mut(w, ns)?, ns, &body)
+		}
 		GeometryEdit::Move(moves) => {
 			let mut fig = fig;
 			for (id, at) in moves {
@@ -651,10 +941,10 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 		}
 		GeometryEdit::Delete(ids) => {
 			// Everything whose parents include a deleted object goes too (file order puts parents first).
-			let mut gone: Vec<u32> = Vec::new();
+			let mut gone: HashSet<u32> = HashSet::new();
 			for o in &page.objects {
 				if ids.contains(&o.id) || o.parents.iter().any(|p| gone.contains(p)) {
-					gone.push(o.id);
+					gone.insert(o.id);
 				}
 			}
 			if gone.is_empty() {
@@ -681,24 +971,46 @@ pub(crate) fn new_widget(guid: &str) -> Result<Element, Error> {
 	})
 }
 
-/// Writes every point's position from `fig` (and a moved point on a line's `t`), and moves the names with them.
+/// Writes every point's position from `fig` (and a moved point on a line's `t`), moves the names with them, and
+/// works out every measurement and its text again.
 fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, ti: &[u32]) {
 	let shapes = fig.shapes();
 	let mut at: HashMap<u32, Pt> = HashMap::new();
+	let mut index: HashMap<u32, Id> = HashMap::new();
 	for (i, s) in shapes.iter().enumerate() {
+		index.insert(ti[i], i);
 		if let Some(Shape::Point(q)) = s {
 			at.insert(ti[i], *q);
 		}
 	}
-	for o in &page.objects {
-		let Some(e) = object_mut(objs, ns, o.id) else { continue };
-		if o.class == "point"
+	let measured = page.measured(&shapes, ti);
+	let texts = page.texts(&shapes, ti);
+	let objects: HashMap<u32, &FigObject> = page.objects.iter().map(|o| (o.id, o)).collect();
+	for e in objs.children.iter_mut().filter_map(Node::as_element_mut) {
+		let Some(o) = ns
+			.text(e, "id")
+			.and_then(|t| t.trim().parse::<u32>().ok())
+			.and_then(|id| objects.get(&id))
+		else {
+			continue;
+		};
+		if let Some(m) = measured.get(&o.id) {
+			set_text(e, ns, "num", &n(m.value));
+		} else if let Some((text, q)) = texts.get(&o.id) {
+			// The six style fields before the text stay as saved.
+			let chrs = ns.text(e, "chrs").unwrap_or_default();
+			let head: Vec<&str> = chrs.splitn(7, ' ').take(6).collect();
+			set_text(e, ns, "chrs", &format!("{} {text}\n", head.join(" ")));
+			set_text(e, ns, "w", &n(text_width(text)));
+			set_text(e, ns, "x", &n(q.x));
+			set_text(e, ns, "y", &n(q.y));
+		} else if o.class == "point"
 			&& let Some(q) = at.get(&o.id)
 		{
 			set_text(e, ns, "x", &n(q.x));
 			set_text(e, ns, "y", &n(q.y));
-			if let (Some(i), "pton_l") = (ti.iter().position(|&t| t == o.id), o.constructor.as_str())
-				&& let Some(Def::PointOn { t, .. }) = fig.get(i)
+			if let (Some(i), "pton_l") = (index.get(&o.id), o.constructor.as_str())
+				&& let Some(Def::PointOn { t, .. }) = fig.get(*i)
 				&& let Some((k, _)) = ns.find(e, "pton_l")
 				&& let Some(c) = e.children[k].as_element_mut()
 			{

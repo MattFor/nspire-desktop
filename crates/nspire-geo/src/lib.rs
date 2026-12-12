@@ -115,6 +115,8 @@ pub enum Def {
 	AngleBisector(Id, Id, Id),
 	/// The midpoint of a segment.
 	Midpoint(Id),
+	/// The mark of the angle at the second point: [`angle_mark`].
+	AngleMark(Id, Id, Id),
 }
 
 /// What a definition needs of a parent.
@@ -144,7 +146,11 @@ impl Def {
 			Def::Circle { centre, through } => vec![(*centre, P), (*through, P)],
 			Def::CircleRadius { centre, .. } => vec![(*centre, P)],
 			Def::LineDir { point, .. } | Def::RayDir { point, .. } => vec![(*point, P)],
-			Def::Arc(a, b, c) | Def::Triangle(a, b, c) | Def::Rectangle(a, b, c) | Def::AngleBisector(a, b, c) => {
+			Def::Arc(a, b, c)
+			| Def::Triangle(a, b, c)
+			| Def::Rectangle(a, b, c)
+			| Def::AngleBisector(a, b, c)
+			| Def::AngleMark(a, b, c) => {
 				vec![(*a, P), (*b, P), (*c, P)]
 			}
 			Def::Perpendicular { to, through } | Def::Parallel { to, through } => vec![(*to, Straight), (*through, P)],
@@ -454,12 +460,28 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			let (a, b, ..) = s.get(*seg)?.as_ref()?.linear()?;
 			Shape::Point((a + b) * 0.5)
 		}
+		Def::AngleMark(a, v, c) => angle_mark(p(*a)?, p(*v)?, p(*c)?)?,
 		Def::AngleBisector(a, v, c) => {
 			let (a, v, c) = (p(*a)?, p(*v)?, p(*c)?);
 			let (u, w) = ((a - v).unit()?, (c - v).unit()?);
 			// A straight angle's two directions cancel: its bisector is the perpendicular at the vertex.
 			Shape::Line(v, v + (u + w).unit().unwrap_or_else(|| u.perp()))
 		}
+	})
+}
+
+/// The radius of an angle's mark, page units (TI 6.3 places the angle's text from it).
+pub const ANGLE_MARK: f64 = 0.9;
+
+/// The mark of the angle at `v` from `a` to `c`: the arc of radius [`ANGLE_MARK`] across the smaller angle,
+/// starting on the side of `a`.
+pub fn angle_mark(a: Pt, v: Pt, c: Pt) -> Option<Shape> {
+	let (u, w) = ((a - v).unit()?, (c - v).unit()?);
+	Some(Shape::Arc {
+		centre: v,
+		radius: ANGLE_MARK,
+		start: u.angle(),
+		sweep: u.cross(w).atan2(u.dot(w)),
 	})
 }
 

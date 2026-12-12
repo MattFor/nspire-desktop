@@ -12,6 +12,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry", editor_geometry),
 	("editor_geometry_mouse", editor_geometry_mouse),
 	("editor_geometry_constructions", editor_geometry_constructions),
+	("editor_geometry_measurement", editor_geometry_measurement),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -168,6 +169,69 @@ pub fn editor_geometry_constructions(c: &Ctx) -> Result<(), String> {
 	)?;
 	c.h.shot("geometry-constructions-dragged.png")?;
 	keep_sample(&t, "geometry-constructions")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}
+
+/// Length, Area and Slope take an object and a click that places the result; Angle takes three points. The texts
+/// show TI's four digits and follow a drag.
+pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let steps: &[(&str, &[(f64, f64)])] = &[
+		("point", &[(40.0, 50.0), (48.0, 50.0), (44.0, 44.0)]),
+		("segment", &[(40.0, 50.0), (48.0, 50.0)]),
+		("length", &[(46.0, 50.0), (46.0, 52.0)]),
+		("circle", &[(44.0, 44.0), (46.0, 44.0)]),
+		("area", &[(42.0, 44.0), (38.0, 44.0)]),
+		("line", &[(40.0, 50.0), (44.0, 53.0)]),
+		("slope", &[(36.0, 47.0), (35.0, 46.0)]),
+		("angle", &[(48.0, 50.0), (40.0, 50.0), (44.0, 44.0)]),
+	];
+	for (tool, clicks) in steps {
+		w.activate_with("geometry-menu", tool);
+		for &(x, y) in *clicks {
+			v.click_page(x, y);
+		}
+	}
+	let shown = || v.mark_texts();
+	let want = ["8 cm", "12.57 cm\u{b2}", "0.75", "56.31\u{b0}"];
+	check(want.iter().all(|m| shown().iter().any(|s| s == m)), || {
+		format!("{:?}", shown())
+	})?;
+	let g = figure(&t.doc.borrow())?;
+	let numbers: Vec<&str> = g
+		.objects
+		.iter()
+		.filter(|o| o.class == "number" && o.id > 21)
+		.map(|o| o.constructor.as_str())
+		.collect();
+	check(numbers == ["length_s", "area_c", "slope_l", "angle_ppp"], || {
+		format!("{numbers:?}")
+	})?;
+	c.h.shot("geometry-measurement.png")?;
+	// B dragged: the length and the angle change, live and in the document.
+	w.activate_with("geometry-menu", "pointer");
+	v.drag_page((48.0, 50.0), (48.0, 54.0));
+	check(
+		shown().iter().any(|s| s == "8.944 cm") && shown().iter().any(|s| s == "82.87\u{b0}"),
+		|| format!("{:?}", shown()),
+	)?;
+	let g = figure(&t.doc.borrow())?;
+	check(g.objects.iter().any(|o| o.text.as_deref() == Some("8.944 cm")), || {
+		"the document keeps the old length".into()
+	})?;
+	c.h.shot("geometry-measurement-dragged.png")?;
+	keep_sample(&t, "geometry-measurement")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

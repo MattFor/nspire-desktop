@@ -2497,6 +2497,27 @@ constrains the segment to 15° increments`; `Circle: Click the center location (
 coordinates) then click to define the radius (or enter the radius); SHIFT constrains the radius to integer
 increments`. A name typed right after a point is placed labels it.
 
+#### Tools and measurements (2026-12-12)
+
+**Menu source [TI].** TI's tool palette file (`tpconfig_default.xml`, app `GEOG`) holds one tree for Graphs and
+Geometry. Each view hides what it does not use. The Plane Geometry view hides Rotate, Macro, Coordinates and
+Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu above is complete.
+
+**Tools [TI].** From TI's tool hints `[str: phoenix/geog]` and observation runs 2 and 3:
+
+- Perpendicular and Parallel take a straight object, then the point the new line goes through. Perpendicular
+  Bisector and Midpoint take a segment. Angle Bisector takes three points, the vertex second.
+- Length, Area and Slope take an object; the next click places the result. Angle takes three points, the vertex
+  second, and puts its text by the angle's mark (an arc of 0.9 units inside the angle).
+- A result shows `Display Digits` (Float 4: four significant digits) and the unit: `8.776 cm`, `21.51 cm²`,
+  `67.38°`, `−0.1484`. Angles follow `Geometry Angle` (Degree). A result follows its objects when they move.
+- Point On takes the object, then the place on it: one click makes nothing. Tangent takes a circle, then the
+  place: it puts a point on the circle there and a short tangent with arrows.
+- Transformations of a point about a point: TI takes the second click as the object and the first as the
+  centre, against its hint `Symmetry: Click the object, and then the point of symmetry`. Seen for Symmetry,
+  Rotation and Dilation.
+- Saved forms: the module comment of `crates/nspire-doc/src/apps/geometry.rs`.
+
 ### 12.25 Question (student side)
 
 Observed 2026-12-12 in 6.3.0.119 on crafted documents (Handheld page size); menu and strings read from

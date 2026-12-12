@@ -80,10 +80,10 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Measurement",
 		&[
-			Off("Length"),
-			Off("Area"),
-			Off("Slope"),
-			Off("Angle"),
+			Insert("Length", "length"),
+			Insert("Area", "area"),
+			Insert("Slope", "slope"),
+			Insert("Angle", "angle"),
 			Off("Directed Angle"),
 		],
 	),

@@ -76,6 +76,22 @@ fn constructions_follow_their_parents() {
 	assert!(close(pt(&f, mid), Pt::new(0.0, 0.0)));
 }
 
+/// An angle's mark lies inside the angle whichever arm is given first, and starts on the first arm.
+#[test]
+fn angle_marks_lie_inside_their_angle() {
+	let (a, v, c) = (Pt::new(3.0, 0.0), Pt::new(1.0, 1.0), Pt::new(1.0, 4.0));
+	for (from, to) in [(a, c), (c, a)] {
+		let mark = crate::angle_mark(from, v, to).unwrap();
+		let start = mark.at(0.0).unwrap();
+		assert!(((start - v).unit().unwrap() - (from - v).unit().unwrap()).len() < 1e-12);
+		let mid = mark.at(0.5).unwrap() - v;
+		let bisector = ((a - v).unit().unwrap() + (c - v).unit().unwrap()).unit().unwrap();
+		assert!((mid.unit().unwrap() - bisector).len() < 1e-12, "{mid:?}");
+		assert!((mid.len() - crate::ANGLE_MARK).abs() < 1e-12);
+	}
+	assert!(crate::angle_mark(v, v, c).is_none());
+}
+
 /// A figure that reaches its free points along 2^40 paths: each object is walked once.
 #[test]
 fn free_points_of_a_deep_figure_come_quickly() {
