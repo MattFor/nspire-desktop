@@ -335,9 +335,7 @@ impl Evaluator<'_> {
 				let v = self.env.variable(name).ok_or(CAS)?;
 				Ok(if self.force_approx { to_approx(v) } else { v })
 			}
-			MathNode::List(items) => Ok(Value::List(
-				items.iter().map(|i| self.eval(i)).collect::<Result<_, _>>()?,
-			)),
+			MathNode::List(items) => Ok(list(items.iter().map(|i| self.eval(i)).collect::<Result<_, _>>()?)),
 			MathNode::Matrix(rows) => {
 				if rows.iter().any(|r| r.len() != rows[0].len()) {
 					return Err(DIMENSION);
@@ -657,7 +655,7 @@ impl Evaluator<'_> {
 			out.push(v?);
 			i = add(i, step.clone())?;
 		}
-		Ok(Value::List(out))
+		Ok(list(out))
 	}
 
 	/// Built-in functions of concrete values; `Ok(None)` when `lower` is not one of them.
@@ -1113,6 +1111,26 @@ fn concat(a: Value, b: Value) -> Result<Value, EvalError> {
 		(Value::List(x), Value::List(y)) => Ok(Value::List(x.into_iter().chain(y).collect())),
 		_ => Err(DATA_TYPE),
 	}
+}
+
+/// A list value; TI has no list of lists, so equal lists make a matrix (`{base,ex}` in numtheory\factorsmatrix).
+fn list(items: Vec<Value>) -> Value {
+	let width = match items.first() {
+		Some(Value::List(r)) => r.len(),
+		_ => 0,
+	};
+	if width == 0 || !items.iter().all(|i| matches!(i, Value::List(r) if r.len() == width)) {
+		return Value::List(items);
+	}
+	Value::Matrix(
+		items
+			.into_iter()
+			.map(|i| match i {
+				Value::List(r) => r,
+				other => vec![other],
+			})
+			.collect(),
+	)
 }
 
 fn compare(op: BinaryOp, a: Value, b: Value) -> Result<Value, EvalError> {

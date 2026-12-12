@@ -205,6 +205,21 @@ impl Back<'_> {
 		if subtype == 0 && self.flat_is_vector && !conv.is_empty() {
 			return Ok(MathNode::Matrix(vec![conv]));
 		}
+		// TI has no list of lists: equal lists make a matrix (`seq({k,k^2},k,1,3)`).
+		let width = match conv.first() {
+			Some(MathNode::List(r)) => r.len(),
+			_ => 0,
+		};
+		if width > 0 && conv.iter().all(|i| matches!(i, MathNode::List(r) if r.len() == width)) {
+			return Ok(MathNode::Matrix(
+				conv.into_iter()
+					.map(|i| match i {
+						MathNode::List(r) => r,
+						other => vec![other],
+					})
+					.collect(),
+			));
+		}
 		Ok(MathNode::List(conv))
 	}
 

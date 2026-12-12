@@ -733,3 +733,23 @@ fn strings_where_a_variable_belongs() {
 		start.elapsed()
 	);
 }
+
+/// TI has no list of lists: a list of equal lists is a matrix, entered or computed (TI 6.3, session X;
+/// `numtheory\divisors` builds `{base,ex}` and takes its `colDim`).
+#[test]
+fn equal_lists_make_a_matrix() {
+	let mut cas = GiacCas::new();
+	let s = DisplaySettings::default();
+	for (input, want) in [
+		("colDim({{1,2},{3,4}})", "2"),
+		("a:={1,2}", "{1,2}"),
+		("colDim({a,{3,4}})", "2"),
+		("{a,{3,4}}[2]", "[[3,4]]"),
+		("b:={t,2}", "{t,2}"),
+		("{b,{3,4}}", "[[t,2][3,4]]"),
+		("seq({k,k^2},k,1,3)", "[[1,1][2,4][3,9]]"),
+	] {
+		let out = cas.evaluate(&nspire_math::parse(input).unwrap(), &s).unwrap();
+		assert_eq!(nspire_math::to_linear(&out.display), want, "{input}");
+	}
+}
