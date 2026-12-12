@@ -488,7 +488,7 @@ impl<'a> Parser<'a> {
 				self.expect(&Tok::RParen, "Missing )")?;
 				inner
 			}
-			Tok::LBrace => MathNode::List(self.items(&Tok::RBrace, "Missing }")?),
+			Tok::LBrace => list_or_matrix(self.items(&Tok::RBrace, "Missing }")?),
 			Tok::LBracket => self.matrix()?,
 			_ => {
 				self.pos -= 1;
@@ -578,6 +578,30 @@ impl<'a> Parser<'a> {
 		self.expect(&Tok::RBracket, "Missing ]")?;
 		Ok(MathNode::Matrix(rows))
 	}
+}
+
+/// TI reads a list of equal lists as a matrix: it stores `{{1,2},{3,4}}` as `[[1,2][3,4]]`.
+fn list_or_matrix(items: Vec<MathNode>) -> MathNode {
+	let rows: Vec<&Vec<MathNode>> = items
+		.iter()
+		.filter_map(|i| match i {
+			MathNode::List(r) => Some(r),
+			_ => None,
+		})
+		.collect();
+	let width = rows.first().map_or(0, |r| r.len());
+	if width == 0 || rows.len() != items.len() || rows.iter().any(|r| r.len() != width) {
+		return MathNode::List(items);
+	}
+	MathNode::Matrix(
+		items
+			.into_iter()
+			.map(|i| match i {
+				MathNode::List(r) => r,
+				other => vec![other],
+			})
+			.collect(),
+	)
 }
 
 /// Word operators.
@@ -828,6 +852,11 @@ mod tests {
 	fn literals_and_templates() {
 		assert_eq!(p("[1,2,3]"), p("[[1,2,3]]"));
 		assert_eq!(p("{}"), MathNode::List(vec![]));
+		// A list of equal lists is a matrix, as TI stores it; unequal ones stay a list.
+		assert_eq!(p("{{1,2},{3,4}}"), p("[[1,2][3,4]]"));
+		assert_eq!(p("{{1}}"), p("[[1]]"));
+		assert!(matches!(p("{{1,2},{3}}"), MathNode::List(_)));
+		assert!(matches!(p("{{},{}}"), MathNode::List(_)));
 		assert_eq!(
 			p("amortTbl(1,,2)"),
 			MathNode::call("amortTbl", vec![MathNode::int(1), MathNode::Missing, MathNode::int(2)])

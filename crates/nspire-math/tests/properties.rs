@@ -145,7 +145,18 @@ fn target() -> impl Strategy<Value = MathNode> {
 fn tree() -> impl Strategy<Value = MathNode> {
 	leaf().prop_recursive(5, 48, 4, |inner| {
 		prop_oneof![
-			prop::collection::vec(inner.clone(), 0..4).prop_map(MathNode::List),
+			prop::collection::vec(inner.clone(), 0..4)
+				.prop_filter("TI reads a list of equal lists as a matrix", |items| {
+					let lens: Vec<usize> = items
+						.iter()
+						.filter_map(|i| match i {
+							MathNode::List(r) => Some(r.len()),
+							_ => None,
+						})
+						.collect();
+					lens.len() != items.len() || lens.first().is_none_or(|&w| w == 0 || lens.iter().any(|&l| l != w))
+				})
+				.prop_map(MathNode::List),
 			(1usize..3, 1usize..3)
 				.prop_flat_map({
 					let inner = inner.clone();
