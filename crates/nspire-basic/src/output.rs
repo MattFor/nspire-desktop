@@ -213,6 +213,9 @@ mod tests {
 		// A line past the end comes after empty lines.
 		let mut s = Shown::default();
 		s.set(3, &hello);
-		assert_eq!(s.into_lines(), [vec![], vec![], hello]);
+		let lines = s.into_lines();
+		assert_eq!(lines, [vec![], vec![], hello]);
+		// Saved as three paragraphs, the first two empty.
+		assert_eq!(output_lines(&output_tree(&lines).unwrap()), ["", "", "Hello"]);
 	}
 }

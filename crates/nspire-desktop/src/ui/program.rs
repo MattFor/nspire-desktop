@@ -145,7 +145,24 @@ async fn dialog(
 	body.set_margin_bottom(12);
 	body.set_margin_start(12);
 	body.set_margin_end(12);
-	body.append(&gtk::Label::builder().label(prompt).xalign(0.0).build());
+	// A program's string can be long: wrapped, and scrolled past 400 px.
+	body.append(
+		&gtk::ScrolledWindow::builder()
+			.child(
+				&gtk::Label::builder()
+					.label(prompt)
+					.wrap(true)
+					.wrap_mode(gtk::pango::WrapMode::WordChar)
+					.max_width_chars(60)
+					.xalign(0.0)
+					.build(),
+			)
+			.hscrollbar_policy(gtk::PolicyType::Never)
+			.propagate_natural_width(true)
+			.propagate_natural_height(true)
+			.max_content_height(400)
+			.build(),
+	);
 	body.append(&entry);
 	body.append(&bar);
 	win.set_child(Some(&body));

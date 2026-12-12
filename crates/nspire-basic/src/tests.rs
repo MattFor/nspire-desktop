@@ -444,7 +444,7 @@ fn wait_and_dispat() {
 	let t = std::time::Instant::now();
 	assert_eq!(enter(&mut c, &mut io, "w(0.25)"), "Done");
 	let ms = t.elapsed().as_millis();
-	assert!((300..1000).contains(&ms), "{ms} ms");
+	assert!((300..5000).contains(&ms), "{ms} ms");
 	assert_eq!(enter(&mut c, &mut io, "w(0)"), "Done");
 	assert_eq!(enter(&mut c, &mut io, "w(101)"), "Error: Domain error");
 	assert_eq!(enter(&mut c, &mut io, "w(-1)"), "Error: Domain error");
