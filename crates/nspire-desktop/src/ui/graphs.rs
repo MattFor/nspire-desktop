@@ -313,7 +313,8 @@ fn add_css() {
 	if let Some(display) = gdk::Display::default() {
 		let p = gtk::CssProvider::new();
 		p.load_from_string(&format!(
-			"{css}.graphs-entry {{ background-color: @theme_base_color; border-bottom: 1px solid @borders; }}\n\
+			"{css}.graph-hidden, .graphs-dark .graph-hidden {{ color: alpha(@theme_fg_color, 0.35); }}\n\
+			 .graphs-entry {{ background-color: @theme_base_color; border-bottom: 1px solid @borders; }}\n\
 			 .graphs-mark {{ font-size: 0.8em; }}\n\
 			 .graphs-tip {{ background-color: #ffff99; color: black; border: 1px solid #808080; padding: 0 2px; }}\n\
 			 .graphs-ask {{ background-color: @theme_base_color; color: @theme_fg_color; border: 1px solid @theme_fg_color; padding: 1px 4px; }}"
@@ -1160,14 +1161,24 @@ impl GraphsView {
 			}
 		}
 		drop((points, measures));
+		// Hide/Show shows hidden graphs' labels grey too (round 4, d19).
+		let hide_show = self.tool.get() == Tool::HideShow;
+		let grey = |l: &MathView, visible: bool| {
+			if visible {
+				l.remove_css_class("graph-hidden");
+			} else {
+				l.add_css_class("graph-hidden");
+			}
+		};
 		for c in self.curves.borrow().iter() {
 			let spot = c
 				.compiled
 				.as_ref()
 				.zip(c.anchor)
-				.filter(|_| c.visible)
+				.filter(|_| c.visible || hide_show)
 				.map(|(f, [t, dx, dy])| (vp.to_px(t, f.eval(t)), dx, dy))
 				.filter(|((_, py), ..)| py.is_finite());
+			grey(&c.label, c.visible);
 			c.label.set_visible(spot.is_some());
 			if let Some(((px, py), dx, dy)) = spot {
 				let (lw, lh) = size(c.label.upcast_ref());
@@ -1177,9 +1188,10 @@ impl GraphsView {
 			}
 		}
 		for c in self.params.borrow().iter() {
+			grey(&c.label, c.visible);
 			let spot = c
 				.anchor
-				.filter(|_| c.visible)
+				.filter(|_| c.visible || hide_show)
 				.and_then(|[t, dx, dy]| Some((c.at(t)?, dx, dy)))
 				.map(|((x, y), dx, dy)| (vp.to_px(x, y), dx, dy));
 			c.label.set_visible(spot.is_some());
@@ -1803,6 +1815,7 @@ impl GraphsView {
 		self.ask.set_visible(tool.prompt().is_some());
 		self.area
 			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
+		self.place_marks();
 		self.area.queue_draw();
 	}
 
