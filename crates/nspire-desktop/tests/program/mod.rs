@@ -182,6 +182,78 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	close_unsaved(c)
 }
 
+/// `getKey(1)` gets the keys typed in the Calculator by TI's names; once the program asked for a key, Esc is its
+/// `"esc"` and F12 breaks.
+pub fn editor_program_keys(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "1"])?;
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "Define kk()=Prgm:Loop:Disp getKey(1):EndLoop:EndPrgm", false)?;
+	let rows = calc_rows(c).len();
+	let entry = t.calc_view().ok_or("calculator")?.entry.clone();
+	entry.set_text("kk()");
+	entry.emit_activate();
+	c.h.pump(300);
+	focus_main(c)?;
+	c.h.xdotool(&[
+		"key", "--delay", "80", "a", "shift+b", "Escape", "Return", "F5", "Up", "Down", "7",
+	])?;
+	c.h.pump(600);
+	check(t.calc_view().is_some_and(|v| v.busy()), || {
+		"Esc does not break a program that reads keys".into()
+	})?;
+	c.h.xdotool(&["key", "F12"])?;
+	c.h.wait("Break", 20, || calc_rows(c).len() == rows + 1)?;
+	let r = calc_rows(c).pop().map(|r| r.1).unwrap_or_default();
+	check(r == "Error: Break", || r.clone())?;
+	let shown = calc_output(&t);
+	check(shown == ["a", "B", "esc", "enter", "down", "7"], || {
+		format!("{shown:?}")
+	})?;
+	check(entry.text().is_empty(), || entry.text().to_string())?;
+	c.h.shot("65-program-getkey.png")?;
+	// A Func that asks is refused at Define, as TI does.
+	let (_, r) = calc_type(c, "Define wf()=Func:Wait 1:Return 1:EndFunc", false)?;
+	check(r == "Error: Invalid in a function or current expression", || r.clone())?;
+	// Defect row 58: a long Disp line is shown cut and saved whole; a long Text prompt is cut in its dialog.
+	calc_type(c, "Define lng()=Prgm:Disp mid(string(2^5000),1,1500):EndPrgm", false)?;
+	calc_type(c, "lng()", false)?;
+	let cut = |text: &str, n: usize| text.lines().any(|l| l.chars().count() == n + 1 && l.ends_with('…'));
+	let all = texts(t.calc_view().ok_or("calculator")?.root.upcast_ref()).join("\n");
+	check(cut(&all, nspire_basic::LINE_CHARS), || all.clone())?;
+	let saved = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Calculator(c)) => c.entries.last().and_then(|e| e.output.clone()),
+		_ => None,
+	};
+	check(saved.is_some_and(|s| s.len() > 1500), || "saved whole".into())?;
+	c.h.pump(300);
+	c.h.shot("66-program-long-line.png")?;
+	entry.set_text("Text mid(string(2^20000),1,5000)");
+	entry.emit_activate();
+	let (dlg, text) = c.h.dialog("Text", 30)?;
+	check(cut(&text, 4000), || format!("{} chars", text.chars().count()))?;
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.h.wait("Text done", 20, || !t.calc_view().is_some_and(|v| v.busy()))?;
+	// Check Syntax & Store refuses a Func that waits, at the line, as TI's Define does.
+	c.w.activate("insert-program");
+	let (dlg, _) = c.h.dialog("New", 10)?;
+	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("wf2");
+	find_dropdown(dlg.upcast_ref()).ok_or("type")?.set_selected(1);
+	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
+	c.wait("Function Editor", || t.program_view().0.is_some())?;
+	let v = t.program_view().0.ok_or("program")?;
+	v.buffer().set_text("Disp 1\nWait 1\nReturn 1");
+	c.w.activate("program-store");
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("Invalid in a function"), || text.clone())?;
+	let b = v.buffer();
+	check(b.iter_at_mark(&b.get_insert()).line() == 1, || {
+		"cursor on the Wait line".into()
+	})?;
+	close_unsaved(c)
+}
+
 /// Closes the current document without saving: a dirty one left open would ask first when a later case closes
 /// the window.
 fn close_unsaved(c: &Ctx) -> Result<(), String> {

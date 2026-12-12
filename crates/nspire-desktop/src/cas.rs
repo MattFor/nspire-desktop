@@ -1,8 +1,9 @@
 //! One computer-algebra engine per problem on its own thread: Giac evaluations can take seconds (and up to the
 //! time limit), so the main loop only waits on a channel.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use nspire_cas::{BreakHandle, Cas, Definition, GiacCas};
@@ -16,6 +17,16 @@ pub struct CasWorker {
 	brk: BreakHandle,
 	/// Break for a running TI-Basic program, checked between its statements.
 	stop: Arc<AtomicBool>,
+	keys: Arc<Keys>,
+}
+
+/// Keys pressed while a TI-Basic program runs, for its `getKey()`.
+#[derive(Default)]
+pub struct Keys {
+	/// TI's key names, oldest first.
+	pub queue: Mutex<VecDeque<String>>,
+	/// Set once the program asked for a key: Esc is then its key, no longer Break.
+	pub asked: AtomicBool,
 }
 
 impl CasWorker {
@@ -46,6 +57,7 @@ impl CasWorker {
 			jobs,
 			brk,
 			stop: Arc::default(),
+			keys: Arc::default(),
 		}
 	}
 
@@ -68,5 +80,10 @@ impl CasWorker {
 	/// The Break flag of TI-Basic runs on this engine.
 	pub fn stop_flag(&self) -> Arc<AtomicBool> {
 		self.stop.clone()
+	}
+
+	/// The keys of TI-Basic runs on this engine.
+	pub fn keys(&self) -> Arc<Keys> {
+		self.keys.clone()
 	}
 }

@@ -15,6 +15,7 @@ use nspire_doc::{Edit, PaneId};
 use nspire_math::{BlockKind, LibraryAccess, MathNode};
 
 use super::editor::{DocTab, WeakTab};
+use crate::cas::{CasWorker, Keys};
 use crate::model::calcmenu::CARET;
 use crate::model::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 
@@ -47,18 +48,64 @@ pub struct ProgramIo {
 	pub lines: nspire_basic::Shown,
 	dialogs: async_channel::Sender<Dialog>,
 	stop: Arc<AtomicBool>,
+	keys: Arc<Keys>,
 }
 
 impl ProgramIo {
-	/// A run whose dialogs go to `dialogs` and which stops when `stop` is set (cleared now).
-	pub fn new(dialogs: async_channel::Sender<Dialog>, stop: Arc<AtomicBool>) -> ProgramIo {
+	/// A run on `cas` whose dialogs go to `dialogs`; its Break flag and keys start clear.
+	pub fn new(dialogs: async_channel::Sender<Dialog>, cas: &CasWorker) -> ProgramIo {
+		let (stop, keys) = (cas.stop_flag(), cas.keys());
 		stop.store(false, Ordering::Relaxed);
+		keys.asked.store(false, Ordering::Relaxed);
+		if let Ok(mut q) = keys.queue.lock() {
+			q.clear();
+		}
 		ProgramIo {
 			lines: nspire_basic::Shown::default(),
 			dialogs,
 			stop,
+			keys,
 		}
 	}
+}
+
+/// Keys a program may hold unread; more are dropped.
+const MAX_KEYS: usize = 64;
+
+/// TI's `getKey()` name of a key on a computer (reference guide): Esc, Tab, Down and Enter by name, a character as
+/// itself; `None` for the keys TI gives no name (function keys, the other arrows).
+fn key_name(key: gdk::Key) -> Option<String> {
+	use gdk::Key as K;
+	let name = match key {
+		K::Escape => "esc",
+		K::Tab => "tab",
+		K::Down | K::KP_Down => "down",
+		K::Return | K::KP_Enter | K::ISO_Enter => "enter",
+		_ => return key.to_unicode().filter(|c| !c.is_control()).map(String::from),
+	};
+	Some(name.to_owned())
+}
+
+/// A key in the Calculator while an entry runs: F12 is TI's Break on a computer, and Esc too until a program asks
+/// for a key. Once it has, keys with a TI name go to `getKey()` and the others do nothing (an arrow would move the
+/// focus away). `Proceed` leaves the rest to the Calculator: typing before that, shortcuts.
+pub fn key(cas: &CasWorker, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+	let keys = cas.keys();
+	let asked = keys.asked.load(Ordering::Relaxed);
+	if key == gdk::Key::F12 || key == gdk::Key::Escape && !asked {
+		cas.interrupt();
+		return glib::Propagation::Stop;
+	}
+	if !asked || state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+		return glib::Propagation::Proceed;
+	}
+	if let Some(name) = key_name(key)
+		&& let Ok(mut q) = keys.queue.lock()
+		&& q.len() < MAX_KEYS
+	{
+		q.push_back(name);
+	}
+	glib::Propagation::Stop
 }
 
 impl nspire_basic::Io for ProgramIo {
@@ -95,6 +142,19 @@ impl nspire_basic::Io for ProgramIo {
 
 	fn interrupted(&self) -> bool {
 		self.stop.load(Ordering::Relaxed)
+	}
+
+	fn key(&mut self, wait: bool) -> String {
+		self.keys.asked.store(true, Ordering::Relaxed);
+		loop {
+			if let Some(k) = self.keys.queue.lock().ok().and_then(|mut q| q.pop_front()) {
+				return k;
+			}
+			if !wait || self.interrupted() {
+				return String::new();
+			}
+			std::thread::sleep(Duration::from_millis(20));
+		}
 	}
 }
 
@@ -879,7 +939,17 @@ impl ProgramView {
 			tab.calc_view()
 		});
 		if let Some(c) = calc {
-			c.insert_text(&format!("{}()", self.name));
+			// TI puts the caret between the brackets of a program with parameters (session S4).
+			let caret = if self.params.text().trim().is_empty() {
+				None
+			} else {
+				Some(CARET)
+			};
+			c.insert_item(&format!(
+				"{}({})",
+				self.name,
+				caret.map(String::from).unwrap_or_default()
+			));
 			c.entry.grab_focus();
 		}
 	}

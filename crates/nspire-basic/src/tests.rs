@@ -11,6 +11,8 @@ struct Log {
 	lines: Vec<String>,
 	answers: Vec<Option<String>>,
 	texts: Vec<String>,
+	/// Keys for getKey, oldest first.
+	keys: Vec<&'static str>,
 	/// Break after this many checks.
 	break_after: Option<std::cell::Cell<usize>>,
 	/// Break once set (the desktop's flag, set with the engine's own).
@@ -35,6 +37,13 @@ impl Io for Log {
 
 	fn text(&mut self, prompt: &str) {
 		self.texts.push(prompt.to_owned());
+	}
+
+	fn key(&mut self, _wait: bool) -> String {
+		if self.keys.is_empty() {
+			return String::new();
+		}
+		self.keys.remove(0).to_owned()
 	}
 
 	fn disp_at(&mut self, line: usize, values: &[MathNode]) {
@@ -186,7 +195,23 @@ fn function_rules() {
 		enter(&mut c, &mut io, "cond(2)"),
 		"Error: A conditional statement did not resolve to TRUE or FALSE"
 	);
-	assert_eq!(enter(&mut c, &mut io, "deep(1)"), "Error: Recursion too deep");
+	// On a stack as large as the desktop's CAS thread: TI runs 101 nested calls (session S4).
+	define(
+		&mut c,
+		"Define zzr(n)=Func\nIf n=0:Return 0\nReturn zzr(n-1)+1\nEndFunc",
+	);
+	let (deep, zzr) = std::thread::scope(|s| {
+		std::thread::Builder::new()
+			.stack_size(16 << 20)
+			.spawn_scoped(s, || {
+				let mut io = Log::default();
+				(enter(&mut c, &mut io, "deep(1)"), enter(&mut c, &mut io, "zzr(101)"))
+			})
+			.unwrap()
+			.join()
+			.unwrap()
+	});
+	assert_eq!((deep.as_str(), zzr.as_str()), ("Error: Recursion too deep", "101"));
 	assert_eq!(enter(&mut c, &mut io, "fact(10)"), "3628800");
 	assert_eq!(enter(&mut c, &mut io, "last(1)"), "2");
 	assert_eq!(enter(&mut c, &mut io, "fact(1,2)"), "Error: Too many arguments");
@@ -229,7 +254,8 @@ fn dialogs() {
 	};
 	assert_eq!(enter(&mut c, &mut io, "Request \"Width\",wd"), "Done");
 	assert_eq!(io.lines, ["Width 7"]);
-	// A function may not ask: TI 6.3 refuses it at Define (session S3).
+	// A function may not ask: TI 6.3 refuses Wait at Define (session S3); Request, RequestStr and Text the same
+	// way is inferred.
 	for body in [
 		"Request \"x\",x",
 		"RequestStr \"x\",x",
@@ -506,4 +532,37 @@ fn wait_and_dispat() {
 	assert_eq!(enter(&mut c, &mut io, "za(\"a\")"), "Error: Invalid Data type");
 	let e = compile(&["DispAt 1".to_owned()]).unwrap_err();
 	assert_eq!(e.error.display(), "Error: Too few arguments");
+}
+
+#[test]
+fn get_key_and_hub_commands() {
+	let mut c = cas();
+	// TI 6.3 gives "" for getKey() on the entry line (session S4).
+	assert_eq!(enter(&mut c, &mut Log::default(), "getKey()"), "\"\"");
+	define(
+		&mut c,
+		"Define keys()=Prgm\nLocal k\nLoop\nk:=getKey(1)\nIf k=\"esc\":Exit\nDisp k\nEndLoop\nDisp getKey()\nEndPrgm",
+	);
+	let mut io = Log {
+		keys: vec!["a", "enter", "esc"],
+		..Log::default()
+	};
+	assert_eq!(enter(&mut c, &mut io, "keys()"), "Done");
+	assert_eq!(io.lines, ["a", "enter", ""]);
+	// Waiting for a key ends with Break.
+	let mut io = Log {
+		break_after: Some(std::cell::Cell::new(3)),
+		..Log::default()
+	};
+	assert_eq!(enter(&mut c, &mut io, "keys()"), "Error: Break");
+	// With no TI-Innovator Hub, TI runs Send, Get, GetStr and RefreshProbeVars without an error and stores nothing.
+	define(
+		&mut c,
+		"Define hub()=Prgm\nSend \"SET LIGHT ON\"\nGet v\nGetStr s\nRefreshProbeVars\nDisp \"end\"\nEndPrgm",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "hub()"), "Done");
+	assert_eq!(io.lines, ["end"]);
+	assert!(c.definition("v").is_none() && c.definition("s").is_none());
+	assert_eq!(enter(&mut c, &mut io, "Send \"SET LIGHT ON\""), "Done");
 }

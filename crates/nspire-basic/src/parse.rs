@@ -190,7 +190,7 @@ enum End {
 }
 
 /// Blocks nested deeper than this are refused: the parser and compiler recurse per level, and a document from
-/// anyone must not overflow the stack.
+/// anyone must not overflow the stack. The limit is the app's: TI 6.3 takes 256 levels (session S4).
 const MAX_NESTING: usize = 32;
 
 struct Parser {
@@ -329,8 +329,8 @@ impl Parser {
 		}
 	}
 
-	/// One statement, a whole block for block openers; TI's `Recursion too deep` past [`MAX_NESTING`] levels
-	/// **\[inferred\]**: TI's own limit and message are not known.
+	/// One statement, a whole block for block openers; `Recursion too deep` past [`MAX_NESTING`] levels (the app's
+	/// limit and message; TI 6.3 takes 256 levels, session S4).
 	fn statement(&mut self) -> Result<Stmt, Error> {
 		if self.depth == MAX_NESTING {
 			return Err(at(self.raw[self.pos].line, error::RECURSION));

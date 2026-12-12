@@ -2435,8 +2435,21 @@ gives `If ▮ Then`, an empty line, `Else`, an empty line, `EndIf`; `For...EndFo
 **Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of
 its own, right-aligned and not italic, above the entry's result `Done`. The lines are saved with the entry, so
 the history shows them again when the document opens; the app writes them in TI's form. An error opens an
-in-page dialog `Error` with the message and TI's explanation. Not observed: where TI's Run (Ctrl+R) pastes the
-call; the app pastes `name()` into the page's Calculator, or into one on a new page.
+in-page dialog `Error` with the message and TI's explanation (buttons `View`, `Edit`, `Cancel` for an error in a
+called program).
+
+**Session S4 (TI 6.3, 2026-12-12, a handheld-size document) [TI].** Run (Ctrl+R) in the editor of `zzsq(x)`, on a
+page without a Calculator, inserts a new Calculator page right after it, although a Calculator page follows later,
+and pastes `zzsq()` with the caret between the brackets. Not observed: a Calculator on the editor's own page, Run of
+an unstored program. `getKey()` on an entry line gives `""`. With no TI-Innovator Hub, `Send`, `Get`, `GetStr` and
+`RefreshProbeVars` raise no error and store nothing. `DrawLine` on a handheld-size page switches to TI's graphics
+screen (header `Finished`). `Define` takes 256 nested `If…Then` blocks; the app refuses more than 32 (its parser
+recurses per block). `Recursion too deep` comes between 101 and 255 nested calls; the app allows 128. A run keeps
+all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 1000.
+
+**Keys while a program runs (app).** F12 is Break, and Esc too until the program calls `getKey()`; after that Esc
+is its `"esc"`. `getKey()` gets TI's desktop names from the reference guide: `"esc"`, `"tab"`, `"down"`,
+`"enter"`, and a character as itself; other keys give nothing.
 
 **Libraries [TI strings].** A library object is a `LibPub` or `LibPriv` definition in problem 1 of a document in
 the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check Syntax & Store. After

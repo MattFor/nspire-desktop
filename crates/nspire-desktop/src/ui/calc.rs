@@ -477,15 +477,16 @@ impl CalcView {
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		use gdk::Key;
 		let selected = self.selected.get();
+		// A running entry gets Break, and a program that reads keys its getKey().
+		if self.busy.get()
+			&& let Some(t) = self.tab.upgrade()
+			&& super::program::key(&t.cas(self.pane.problem), key, state) == glib::Propagation::Stop
+		{
+			return glib::Propagation::Stop;
+		}
 		match key {
 			Key::Return | Key::KP_Enter if state.contains(gdk::ModifierType::CONTROL_MASK) => {
 				self.evaluate(&self.entry.text(), true);
-			}
-			// F12 is TI's Break on a computer.
-			Key::Escape | Key::F12 if self.busy.get() => {
-				if let Some(t) = self.tab.upgrade() {
-					t.cas(self.pane.problem).interrupt();
-				}
 			}
 			// Inside a template Up and Down move between its fields first.
 			Key::Up | Key::KP_Up if selected.is_none() && self.entry.move_vertically(true) => {}
@@ -544,6 +545,8 @@ impl CalcView {
 				for line in &shown {
 					let l = gtk::Label::new(Some(line));
 					l.set_halign(gtk::Align::End);
+					// A long line ends at the page's edge; it must not widen the page.
+					l.set_ellipsize(gtk::pango::EllipsizeMode::End);
 					lines.append(&l);
 				}
 				w.set_halign(gtk::Align::End);
@@ -762,7 +765,7 @@ impl CalcView {
 		if let Some(w) = tab.window() {
 			super::program::serve_dialogs(w.win.clone().upcast(), asked);
 		}
-		let mut io = super::program::ProgramIo::new(dialogs, cas.stop_flag());
+		let mut io = super::program::ProgramIo::new(dialogs, &cas);
 		glib::spawn_future_local(async move {
 			let n = node.clone();
 			let result = cas

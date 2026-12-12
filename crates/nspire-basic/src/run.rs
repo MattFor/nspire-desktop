@@ -29,6 +29,12 @@ pub trait Io {
 	fn interrupted(&self) -> bool {
 		false
 	}
+	/// `getKey()`: TI's name of the next key pressed (`"esc"`, `"enter"`, `"a"`), `""` when none; with `wait`, the
+	/// next key, or `""` once Break was asked for.
+	fn key(&mut self, wait: bool) -> String {
+		let _ = wait;
+		String::new()
+	}
 }
 
 /// An [`Io`] without dialogs: `Disp` output is dropped, `Request` is cancelled, `Text` goes on.
@@ -44,8 +50,13 @@ impl Io for NoIo {
 	fn text(&mut self, _: &str) {}
 }
 
-/// Deepest chain of function and program calls before TI's `Recursion too deep`.
-const MAX_DEPTH: usize = 64;
+/// TI-Innovator Hub commands: with no hub attached TI 6.3 runs them without an error and stores nothing (session
+/// S4); the app never has one (ui-reference 13.3).
+const HUB: &[&str] = &["Send", "Get", "GetStr", "RefreshProbeVars"];
+
+/// Deepest chain of function and program calls before TI's `Recursion too deep`: TI 6.3 runs 101 nested calls and
+/// refuses 255 (session S4); the app's CAS thread has the stack for this many.
+const MAX_DEPTH: usize = 128;
 
 /// Estimated bytes a value may take before TI's `Low Memory`: a program from a document could otherwise double a
 /// string until the machine runs out.
@@ -553,9 +564,12 @@ fn check_define(n: &MathNode) -> Result<(), Error> {
 /// Whether an entry needs the interpreter: it calls a stored `Func`/`Prgm` block or uses an I/O command.
 fn needs_interpreter(cas: &dyn Cas, n: &MathNode) -> bool {
 	let here = match n {
-		MathNode::Call { name, .. } => matches!(cas.definition(name), Some(Definition::Program { .. })),
+		MathNode::Call { name, .. } => {
+			name.eq_ignore_ascii_case("getKey") || matches!(cas.definition(name), Some(Definition::Program { .. }))
+		}
 		MathNode::Command { name, .. } => {
 			["Disp", "Request", "RequestStr", "Text", "Wait", "DispAt"].contains(&name.as_str())
+				|| HUB.contains(&name.as_str())
 		}
 		_ => false,
 	};
@@ -619,6 +633,7 @@ impl<'a> Interpreter<'a> {
 				self.call(name, args)?;
 				Ok(outcome(done(), &self.settings))
 			}
+			MathNode::Command { name, .. } if HUB.contains(&name.as_str()) => Ok(outcome(done(), &self.settings)),
 			MathNode::Command { name, .. } if ["Disp", "Request", "RequestStr", "Text"].contains(&name.as_str()) => {
 				let lines = [nspire_math::to_linear(n)];
 				let code = compile(&lines).map_err(Halt::Error)?;
@@ -1003,6 +1018,7 @@ impl<'a> Interpreter<'a> {
 				self.call(&self.resolve(f, name), args)?;
 			}
 			MathNode::Statements(v) => v.iter().try_for_each(|s| self.statement(f, s))?,
+			MathNode::Command { name, .. } if HUB.contains(&name.as_str()) => {}
 			// Commands take names (`DelVar a`): only their other arguments see the locals.
 			MathNode::Command { name, args } => {
 				let args = args
@@ -1095,6 +1111,16 @@ impl<'a> Interpreter<'a> {
 				Some(Some(v)) => v.clone(),
 				_ => MathNode::Symbol(self.resolve(f, s)),
 			}),
+			MathNode::Call { name, args } if name.eq_ignore_ascii_case("getKey") => {
+				let wait = match args.as_slice() {
+					[] => false,
+					[a] => number(&self.eval(f, a)?, &self.settings)? != 0.0,
+					_ => return Err(CasError::ti(940).into()),
+				};
+				let k = self.io.key(wait);
+				self.broken()?;
+				Ok(MathNode::Str(k))
+			}
 			MathNode::Call { name, args } => {
 				let name = &self.resolve(f, name);
 				let stored = f.local(name).is_none() && self.cas.definition(name).is_some();
