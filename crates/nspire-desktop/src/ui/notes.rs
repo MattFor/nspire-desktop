@@ -105,6 +105,8 @@ pub struct Inner {
 	answer: Option<NotesView>,
 	/// The answer had the keyboard last.
 	answer_focus: Cell<bool>,
+	/// A Q&A page's answer is hidden (Templates ▸ Hide Answer (Q&A)): it is not drawn.
+	answer_hidden: bool,
 	anchors: RefCell<Vec<(gtk::TextChildAnchor, Anchor)>>,
 	default_format: Cell<TextFormat>,
 	typing: Cell<(TextFormat, TextStyle, Option<u32>)>,
@@ -318,6 +320,27 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 }
 
 /// An image as a picture at its own size.
+/// The `Answer` heading of a Q&A page with TI's chevron at its right, which hides or shows the answer; a hidden
+/// answer's heading is grey.
+fn answer_heading(label: gtk::Label, hidden: bool) -> gtk::Box {
+	label.set_hexpand(true);
+	if hidden {
+		label.add_css_class("dim-label");
+	}
+	let chevron = gtk::Button::builder()
+		.label(if hidden { "\u{25BE}" } else { "\u{25B4}" })
+		.has_frame(false)
+		.focus_on_click(false)
+		.action_name("win.notes-hide-answer")
+		.tooltip_text(if hidden { "Show Answer" } else { "Hide Answer" })
+		.build();
+	let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+	row.add_css_class("format-bar");
+	row.append(&label);
+	row.append(&chevron);
+	row
+}
+
 /// Handheld pixels in the page's units: the page is laid out at 150 % of the handheld's (`zoom::BASE`).
 fn to_page(px: u32) -> i32 {
 	i32::try_from(px.saturating_mul(3) / 2).unwrap_or(i32::MAX)
@@ -553,6 +576,15 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		});
 		out.push((name, a));
 	}
+	// Its state checks the menu item while the answer is hidden.
+	let a = gio::SimpleAction::new_stateful("notes-hide-answer", None, &false.to_variant());
+	let weak = w.clone();
+	a.connect_activate(move |_, _| {
+		if let Some(v) = current_view(&weak) {
+			v.hide_answer(!v.answer_hidden());
+		}
+	});
+	out.push(("notes-hide-answer", a));
 	for (name, up) in [("notes-grow", true), ("notes-shrink", false)] {
 		let a = gio::SimpleAction::new(name, None);
 		let w = w.clone();
@@ -596,6 +628,7 @@ pub fn enabled(notes: bool, template: Option<Template>) -> impl Iterator<Item = 
 	.map(|n| (n, notes))
 	.into_iter()
 	.chain(TEMPLATES.map(|(n, t)| (n, notes && template != Some(t))))
+	.chain([("notes-hide-answer", notes && template == Some(Template::Qa))])
 }
 
 impl NotesView {
@@ -604,6 +637,7 @@ impl NotesView {
 		let answer = notes
 			.answer
 			.as_deref()
+			.filter(|_| !notes.answer_hidden)
 			.map(|a| NotesView::build(tab, pane, a, true, None));
 		NotesView::build(tab, pane, notes, false, answer)
 	}
@@ -754,8 +788,14 @@ impl NotesView {
 			(Some(a), _) => {
 				root.append(&heading("Question"));
 				root.append(&text);
-				root.append(&heading("Answer"));
+				root.append(&answer_heading(heading("Answer"), false));
 				root.append(&a.root);
+			}
+			// TI greys the heading of a hidden answer and leaves its area out.
+			(None, Template::Qa) => {
+				root.append(&heading("Question"));
+				root.append(&text);
+				root.append(&answer_heading(heading("Answer"), true));
 			}
 			(None, _) => root.append(&text),
 		}
@@ -768,6 +808,7 @@ impl NotesView {
 			answer_part,
 			answer,
 			answer_focus: Cell::new(false),
+			answer_hidden: notes.answer_hidden,
 			anchors: RefCell::new(Vec::new()),
 			default_format: Cell::new(notes.format_of(None)),
 			typing: Cell::new((notes.format_of(None), TextStyle::Word, None)),
@@ -821,11 +862,12 @@ impl NotesView {
 			return;
 		};
 		for (name, value) in [
-			("notes-text-color", color_name(f.color, false)),
-			("notes-fill-color", color_name(f.fill, true)),
+			("notes-text-color", color_name(f.color, false).to_variant()),
+			("notes-fill-color", color_name(f.fill, true).to_variant()),
+			("notes-hide-answer", self.answer_hidden.to_variant()),
 		] {
 			if let Some(a) = w.win.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-				a.set_state(&value.to_variant());
+				a.set_state(&value);
 			}
 		}
 	}
@@ -1097,6 +1139,24 @@ impl NotesView {
 	/// The page's template.
 	pub fn template(&self) -> Template {
 		self.template
+	}
+
+	/// Templates ▸ Hide Answer (Q&A): hides or shows the answer of a Q&A page as one undo step; its text stays.
+	pub fn hide_answer(&self, hide: bool) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() || self.template != Template::Qa || hide == self.answer_hidden {
+			return;
+		}
+		self.flush();
+		tab.apply(Edit::Notes {
+			pane: self.pane,
+			edit: NotesEdit::HideAnswer(hide),
+		});
+	}
+
+	/// Whether the answer of this Q&A page is hidden.
+	pub fn answer_hidden(&self) -> bool {
+		self.answer_hidden
 	}
 
 	/// Turns the page into `template` (Templates menu). Q&A and Proof start empty: TI warns first when the page

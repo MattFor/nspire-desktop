@@ -53,7 +53,7 @@ pub const MENU: &[Item] = &[
 			Action("Q&A", "notes-template-qa"),
 			Action("Proof", "notes-template-proof"),
 			Action("Default", "notes-template-default"),
-			Off("Hide Answer (Q&A)"),
+			Action("Hide Answer (Q&A)", "notes-hide-answer"),
 		],
 	),
 	Sub(

@@ -127,6 +127,8 @@ pub struct Notes {
 	pub answer: Option<Box<Notes>>,
 	/// The page's template.
 	pub template: Template,
+	/// A Q&A page's answer is hidden (Templates ▸ Hide Answer (Q&A): `qah="1"` on `np:fmqata`).
+	pub answer_hidden: bool,
 }
 
 /// A Notes page's template (Templates menu).
@@ -929,6 +931,8 @@ pub enum NotesEdit {
 	/// Turns the page into another template: Default keeps the text (the first part, then the second), Q&A and
 	/// Proof start empty, as TI warns ("Changing templates will erase the text you have entered").
 	Template(Template),
+	/// Hides (`true`) or shows a Q&A page's answer; its text stays.
+	HideAnswer(bool),
 }
 
 fn read_formats(root: &Element) -> Vec<FormatEntry> {
@@ -1354,6 +1358,7 @@ fn read_part(w: &Element, ns: &Ns, local: &str) -> Result<Option<Notes>, Error> 
 		formats: read_formats(&inner.root),
 		answer: None,
 		template: Template::Default,
+		answer_hidden: false,
 	}))
 }
 
@@ -1375,6 +1380,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Notes, Error> {
 		if !second.is_empty() {
 			notes.answer = read_part(w, ns, second)?.map(Box::new);
 		}
+		notes.answer_hidden =
+			template == Template::Qa && ns.find(w, ANSWER).and_then(|(_, a)| a.attr("qah")).as_deref() == Some("1");
 		return Ok(notes);
 	}
 	let text = ns.text(w, "txt").unwrap_or_default();
@@ -1384,6 +1391,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Notes, Error> {
 		formats: Vec::new(),
 		answer: None,
 		template: Template::Default,
+		answer_hidden: false,
 	})
 }
 
@@ -1391,7 +1399,21 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Err
 	let (_, first, second) = parts(w, ns);
 	let (local, edit) = match edit {
 		NotesEdit::Template(t) => return set_template(w, ns, t),
-		NotesEdit::Answer(e) if matches!(*e, NotesEdit::Answer(_) | NotesEdit::Template(_)) => {
+		NotesEdit::HideAnswer(hide) => {
+			let (i, _) = ns
+				.find(w, ANSWER)
+				.ok_or_else(|| structure("this Notes page has no answer"))?;
+			if let Some(a) = w.children[i].as_element_mut() {
+				a.set_attr("qah", if hide { "1" } else { "0" });
+			}
+			return Ok(());
+		}
+		NotesEdit::Answer(e)
+			if matches!(
+				*e,
+				NotesEdit::Answer(_) | NotesEdit::Template(_) | NotesEdit::HideAnswer(_)
+			) =>
+		{
 			return Err(invalid("an answer has no answer or template"));
 		}
 		NotesEdit::Answer(e) => (second, *e),
@@ -1458,7 +1480,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: NotesEdit) -> Result<(), Err
 				doc.children.insert(at + k, Node::Element(p));
 			}
 		}
-		NotesEdit::AddFormat { .. } | NotesEdit::Answer(_) | NotesEdit::Template(_) => {}
+		NotesEdit::AddFormat { .. } | NotesEdit::Answer(_) | NotesEdit::Template(_) | NotesEdit::HideAnswer(_) => {}
 	}
 	let text = inner.to_xml();
 	if let Some(fm) = w.children[fi].as_element_mut() {
@@ -2060,6 +2082,15 @@ mod tests {
 			notes.answer.as_ref().map(|a| a.plain_text()).as_deref(),
 			Some("Because.")
 		);
+		// Hide Answer (Q&A) flips `qah` only; the answer's text stays.
+		assert!(notes.answer_hidden);
+		apply(&mut w, &ns, NotesEdit::HideAnswer(false)).unwrap();
+		let shown = read(&w, &ns).unwrap();
+		assert!(!shown.answer_hidden && shown.answer.map(|a| a.plain_text()).as_deref() == Some("Because."));
+		apply(&mut w, &ns, NotesEdit::HideAnswer(true)).unwrap();
+		assert!(read(&w, &ns).unwrap().answer_hidden);
+		let nested = NotesEdit::Answer(Box::new(NotesEdit::HideAnswer(true)));
+		assert!(apply(&mut w, &ns, nested).is_err());
 		apply(&mut w, &ns, NotesEdit::SetText("How?".into())).unwrap();
 		let answer = NotesEdit::Answer(Box::new(NotesEdit::SetText("So.".into())));
 		apply(&mut w, &ns, answer).unwrap();

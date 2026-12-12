@@ -12,7 +12,67 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_shapes", editor_notes_shapes),
 	("editor_notes_reopen_results", editor_notes_reopen_results),
 	("editor_notes_image_resize", editor_notes_image_resize),
+	("editor_notes_hide_answer", editor_notes_hide_answer),
 ];
+
+/// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through
+/// a save and a reopen (`qah="1"`), one undo step each; the item is disabled outside a Q&A page.
+fn editor_notes_hide_answer(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	check(!w.action_enabled("notes-hide-answer"), || {
+		"Hide Answer on a default page".into()
+	})?;
+	w.activate("notes-template-qa");
+	c.wait("Q&A page", || t.notes_view().and_then(|v| v.answer()).is_some())?;
+	let a = t.notes_view().and_then(|v| v.answer()).ok_or("answer")?;
+	a.buffer().insert_at_cursor("Because.");
+	a.flush();
+	let answer = |t: &DocTab| {
+		stored_notes(t)
+			.ok()
+			.map(|n| (n.answer_hidden, n.answer.map(|a| a.plain_text()).unwrap_or_default()))
+	};
+	c.wait("answer stored", || answer(&t) == Some((false, "Because.".into())))?;
+	check(w.action_enabled("notes-hide-answer"), || {
+		"Hide Answer disabled on a Q&A page".into()
+	})?;
+	w.activate("notes-hide-answer");
+	c.wait("answer hidden", || {
+		answer(&t) == Some((true, "Because.".into())) && t.notes_view().is_some_and(|v| v.answer().is_none())
+	})?;
+	c.h.shot("notes-hide-answer.png")?;
+	let path = c.h.home.join("hide-answer.tns");
+	w.save_tab_to(&t, &path)?;
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	w.open_computer_document(path);
+	c.wait("reopened", || w.document_titles().len() == open + 1)?;
+	let t = w.current_tab().ok_or("tab")?;
+	c.wait("still hidden", || {
+		answer(&t) == Some((true, "Because.".into())) && t.notes_view().is_some_and(|v| v.answer().is_none())
+	})?;
+	// The chevron shows it again; Undo hides it.
+	let v = t.notes_view().ok_or("notes")?;
+	let chevron = find_tip(v.root.upcast_ref(), "Show Answer").ok_or("no chevron")?;
+	chevron.downcast::<gtk::Button>().map_err(|_| "chevron")?.emit_clicked();
+	c.wait("answer shown", || {
+		t.notes_view()
+			.and_then(|v| v.answer())
+			.is_some_and(|a| a.text() == "Because.")
+	})?;
+	w.activate("undo");
+	c.wait("hidden again", || t.notes_view().is_some_and(|v| v.answer().is_none()))?;
+	let dirty = t.dirty();
+	w.activate("close-document");
+	if dirty {
+		c.h.answer("Save Document", "No")?;
+	}
+	c.wait("closed", || w.document_titles().len() == open)
+}
 
 /// A real drag from a corner of an image resizes it, from its right edge only its width (ui-reference 12.13.1); one
 /// undo step each, stored as TI's `baseWidth` and `baseHeight`.

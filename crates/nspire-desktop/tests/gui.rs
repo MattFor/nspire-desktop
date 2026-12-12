@@ -141,7 +141,8 @@ fn notes_doc() -> Vec<u8> {
 	nspire_tns::notes("Getting Started", "Welcome to Nspire Desktop.").unwrap()
 }
 
-/// A Q&A Notes page as TI writes it: the question in `np:fmqatq`, the answer in `np:fmqata` (no `np:fmtxt`).
+/// A Q&A Notes page as TI writes it: the question in `np:fmqatq`, the answer in `np:fmqata` (no `np:fmtxt`), shown
+/// (`qah="0"`; `1` is Hide Answer).
 fn qa_doc() -> Vec<u8> {
 	let mut pkg = nspire_tns::Package::read(&nspire_tns::notes("", "Why?").unwrap()).unwrap();
 	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
@@ -150,7 +151,7 @@ fn qa_doc() -> Vec<u8> {
 	              &lt;/node&gt;&lt;/node&gt;&lt;/r2dtotree&gt;";
 	let xml = e.xml().unwrap().replace("np:fmtxt>", "np:fmqatq>").replace(
 		"</np:fmqatq>",
-		&format!("</np:fmqatq><np:fmqata qah=\"1\">{answer}</np:fmqata>"),
+		&format!("</np:fmqatq><np:fmqata qah=\"0\">{answer}</np:fmqata>"),
 	);
 	let header = e.cipher_header();
 	e.set_xml(&xml, header).unwrap();
@@ -1976,6 +1977,7 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 			formats: Vec::new(),
 			answer: None,
 			template: Default::default(),
+			answer_hidden: false,
 		});
 		n.paragraphs
 			.iter()
