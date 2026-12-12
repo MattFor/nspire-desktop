@@ -4,6 +4,7 @@
 //! the elements it is about, so everything else in the pane, including elements no view knows, stays as it was.
 
 mod calculator;
+mod dataquest;
 mod datastats;
 mod geometry;
 mod graphs;
@@ -16,6 +17,11 @@ mod question;
 mod readonly;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
+pub(crate) use dataquest::apply as apply_vernier;
+pub use dataquest::{
+	DataColumn, DataWorld, GRAPH, MAX_CELLS, METER, Run, TABLE, Vernier, VernierAxis, VernierEdit, VernierGraph,
+	data_world,
+};
 pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Plot, PlotKind, PlotSpec, dg_number, line_text,
 };
@@ -36,7 +42,6 @@ pub use notes::{
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};
 pub use question::{Answer, Choice, MAX_TEXT, Question, QuestionEdit, QuestionKind};
-pub use readonly::Vernier;
 
 pub(crate) use calculator::apply as apply_calculator;
 pub(crate) use datastats::apply as apply_datastats;
@@ -161,7 +166,7 @@ pub enum App {
 	DataStats(DataStats),
 	/// Question.
 	Question(Question),
-	/// Vernier DataQuest (read-only).
+	/// Vernier DataQuest: its views; the runs are the problem's ([`data_world`]).
 	Vernier(Vernier),
 	/// An application this crate does not know; its XML is kept as is.
 	Unknown(String),
@@ -288,7 +293,7 @@ pub(crate) fn read(doc: &Document, w: &Element) -> Result<App, Error> {
 		AppKind::Graphs => App::Graphs(graphs::read(w, &ns)),
 		AppKind::DataStats => App::DataStats(datastats::read(w, &ns)),
 		AppKind::Question => App::Question(question::read(w, &ns)),
-		AppKind::Vernier => App::Vernier(readonly::vernier(w, &ns)),
+		AppKind::Vernier => App::Vernier(dataquest::vernier(w, &ns)),
 		AppKind::Unknown(t) => App::Unknown(t),
 	})
 }

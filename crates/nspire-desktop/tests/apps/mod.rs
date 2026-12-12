@@ -231,3 +231,136 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// A DataQuest page over one recorded run, laid out as Getting Started 5.7: Time against Temperature from a
+/// temperature sensor, 1 sample/s for 20 s.
+fn dataquest_doc() -> (Vec<u8>, Vec<f64>) {
+	let mut pkg = nspire_tns::Package::read(&nspire_tns::notes("", "x").unwrap()).unwrap();
+	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
+	let temps: Vec<f64> = (1..=20).map(|t| 70.0 + 90.0 * (-f64::from(t) / 5.0).exp()).collect();
+	let cels = |v: &[f64]| {
+		v.iter()
+			.map(|v| format!("0-1;&quot;{v:.9}&quot;"))
+			.collect::<Vec<_>>()
+			.join(",")
+	};
+	let times: Vec<f64> = (1..=20).map(f64::from).collect();
+	let axis = |label: &str, lo: u32, hi: u32, step: u32| {
+		let ticks: String = (lo..=hi)
+			.step_by(step as usize)
+			.map(|t| format!("<vst:tick>{t}</vst:tick>"))
+			.collect();
+		format!(
+			"<vst:axis><vst:label>{label}</vst:label><vst:rangeMin>{lo}</vst:rangeMin><vst:rangeMax>{hi}</vst:rangeMax>{ticks}</vst:axis>"
+		)
+	};
+	let column = |name: &str, id: u32, prec: u32, unit: &str, v: &[f64]| {
+		format!(
+			"<vst:dataColumnPrettyName>{name}</vst:dataColumnPrettyName><vst:dataColumn type=\"17\"><vst:stamp>{id}\
+			 </vst:stamp><vst:prec>{prec}</vst:prec><vst:unit>{unit}</vst:unit><vst:expr></vst:expr><vst:cels>{}\
+			 </vst:cels></vst:dataColumn>",
+			cels(v)
+		)
+	};
+	let controller = format!(
+		"<controller><controller xmlns:vst=\"urn:vstController\" type=\"3\"><vst:dataWorld type=\"4\">\
+		 <vst:dataSetPrettyName>run1</vst:dataSetPrettyName><vst:dataSet type=\"16\"><vst:stamp>237</vst:stamp>{}{}\
+		 </vst:dataSet></vst:dataWorld><vst:snsw type=\"5\"><vst:snsr type=\"8\"><vst:col>428</vst:col>\
+		 <vst:sensorcolnamelng>Temperature</vst:sensorcolnamelng><vst:sensorcolnameshrt>Temp</vst:sensorcolnameshrt>\
+		 <vst:sensordispunit>°F</vst:sensordispunit></vst:snsr></vst:snsw><vst:dataCollection type=\"28\">\
+		 <vst:mode>1</vst:mode><vst:tbi>1.0000000000000000</vst:tbi><vst:tbd>20.0000000000000000</vst:tbd>\
+		 </vst:dataCollection></controller></controller>",
+		column("Time", 431, 0, "s", &times),
+		column("Temperature", 428, 1, "°F", &temps),
+	);
+	let page = format!(
+		"<card clay=\"0\" h1=\"10000\" h2=\"10000\" w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard><flag>0\
+		 </flag><wdgt xmlns:vst=\"urn:TI.vstAppC1W\" type=\"TI.vstAppC1W\" ver=\"1.0\"><vst:mFlags>2048</vst:mFlags>\
+		 <vst:value>9</vst:value><vst:app type=\"18\"><vst:view>1</vst:view><vst:graphView type=\"21\">{}\
+		 <vst:baseId>431</vst:baseId><vst:graph type=\"30\"><vst:title></vst:title><vst:traceId>428</vst:traceId>{}\
+		 </vst:graph></vst:graphView></vst:app></wdgt></card>",
+		axis("Time (s)", 0, 20, 5),
+		axis("Temperature (°F) ", 70, 170, 20),
+	);
+	let xml = format!(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" ?><prob xmlns=\"urn:TI.Problem\" ver=\"1.0\" pbname=\"\"><sym>\
+		 </sym>{controller}{page}</prob>"
+	);
+	let header = e.cipher_header();
+	e.set_xml(&xml, header).unwrap();
+	(pkg.write().unwrap(), temps)
+}
+
+/// A page of recorded data opens on its Meter view with the collection settings. Graph plots the run against
+/// time on the stored axes, Table lists it under the sensor's short name, and each view choice is stored as
+/// TI stores it. Analyze ▸ Statistics gives TI's figures; Start Collection stays off without a sensor.
+pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{GRAPH, METER, TABLE};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.docs.join("zzdataquest.tns");
+	let (bytes, temps) = dataquest_doc();
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("DataQuest document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("DataQuest page", || t.dataquest_view().is_some())?;
+	let v = t.dataquest_view().ok_or("no DataQuest view")?;
+	let stored = || match t.doc.borrow().pane(pane(0)).and_then(|p| p.app()) {
+		Ok(App::Vernier(p)) => p.view,
+		_ => None,
+	};
+	check(v.view() == METER, || format!("{}", v.view()))?;
+	let side = super::common::texts(v.root.upcast_ref()).join("|");
+	check(
+		side.contains("Time Based") && side.contains("1 samples/s") && side.contains("20 s") && side.contains("°F"),
+		|| side.clone(),
+	)?;
+	check(side.contains("Start Collection"), || side.clone())?;
+	c.h.shot("dataquest-meter.png")?;
+
+	v.buttons[1].set_active(true);
+	c.wait("Graph stored", || stored().as_deref() == Some("2"))?;
+	check(v.view() == GRAPH, || format!("{}", v.view()))?;
+	let (run, x, y) = v.plotted().ok_or("nothing plotted")?;
+	check(run == "run1" && x.name == "Time" && y.name == "Temperature", || {
+		format!("{run} {} {}", x.name, y.name)
+	})?;
+	c.h.shot("dataquest-graph.png")?;
+
+	w.activate_with("dataquest-menu", "table");
+	c.wait("Table stored", || stored().as_deref() == Some("3"))?;
+	check(v.view() == TABLE, || format!("{}", v.view()))?;
+	let heads: Vec<String> = (0..v.table.columns().n_items())
+		.filter_map(|i| {
+			v.table
+				.columns()
+				.item(i)
+				.and_downcast::<gtk::ColumnViewColumn>()?
+				.title()
+		})
+		.map(String::from)
+		.collect();
+	check(heads == ["run1\nTime", "run1\nTemp"], || format!("{heads:?}"))?;
+	c.h.shot("dataquest-table.png")?;
+
+	// Statistics over the axis range 0..20: all 20 readings, sample deviation.
+	w.activate_with("dataquest-menu", "statistics");
+	let (_, text) = c.h.dialog("Stats", 20)?;
+	let mean = temps.iter().sum::<f64>() / 20.0;
+	let want = format!("Mean: {mean:.9}");
+	check(
+		text.contains("Stats: on run1.Temperature") && text.contains("Range: [0, 20]") && text.contains(&want),
+		|| text.clone(),
+	)?;
+	c.h.shot("dataquest-statistics.png")?;
+	c.h.answer("Stats", "OK")?;
+	check(v.view() == GRAPH, || "Statistics shows the graph".into())?;
+
+	// Statistics went back to Graph, one step; Undo returns to Table.
+	w.activate("undo");
+	c.wait("undo view", || stored().as_deref() == Some("3"))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

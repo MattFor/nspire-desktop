@@ -2,7 +2,7 @@
 
 use crate::apps::{
 	self, AppKind, CalculatorEdit, DataStatsEdit, EvalContext, GeometryEdit, GraphsEdit, ListsEdit, LuaEdit, NewApp,
-	NotesEdit, ProgramEdit, PythonEdit, QuestionEdit,
+	NotesEdit, ProgramEdit, PythonEdit, QuestionEdit, VernierEdit,
 };
 use crate::document::{
 	AppClip, Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId,
@@ -208,6 +208,13 @@ pub enum Edit {
 		/// The change.
 		edit: QuestionEdit,
 	},
+	/// Changes a DataQuest page.
+	Vernier {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: VernierEdit,
+	},
 	/// Changes a Lists & Spreadsheet page.
 	Lists {
 		/// The pane.
@@ -268,6 +275,7 @@ impl Edit {
 			Edit::Program { .. } => "Edit Program",
 			Edit::Lua { .. } => "Edit Script",
 			Edit::Question { .. } => "Answer",
+			Edit::Vernier { .. } => "View",
 			Edit::Lists { .. } => "Edit Spreadsheet",
 			Edit::Graphs { .. } => "Graph",
 			Edit::Geometry { .. } => "Geometry",
@@ -664,6 +672,9 @@ impl Document {
 				})
 			}
 			Edit::Lua { pane, edit } => self.edit_widget(pane, AppKind::Lua, |w, ns| apps::apply_lua(w, ns, edit)),
+			Edit::Vernier { pane, edit } => {
+				self.edit_widget(pane, AppKind::Vernier, |w, ns| apps::apply_vernier(w, ns, edit))
+			}
 			Edit::Question { pane, edit } => {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::Question)?;

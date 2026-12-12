@@ -2511,6 +2511,27 @@ marks stay until the document is opened again.
 them. Expression, equation, points and lists questions show their text and are not answered yet. Authoring
 (Teacher Software) is left out.
 
+### 12.26 Vernier DataQuest (recorded data)
+
+Observed 2026-12-12 in 6.3.0.119 on Getting Started 5.7 and 5.9; menu read from `phoenix.dll` **[TI]**.
+Stored form: the module comment of `crates/nspire-doc/src/apps/dataquest.rs`.
+
+**Page.** A left column holds the Start Collection button, three small buttons (collection setup, mark, keep),
+the details of the view and, at the bottom, the view buttons Meter, Graph and Table. Meter details list `Mode`,
+`Rate` and `Duration`; Graph and Table details list the runs. The Meter view shows each sensor's unit and name.
+The Graph view plots the traced column against time on the stored axes. The Table view shows every run's
+columns under a run header.
+
+**Menu [TI].** Experiment, Data, Graph, Analyze, View, Options, Send To; 71 items (the tree is the `MENU` table of
+`crates/nspire-desktop/src/ui/dataquest.rs`).
+
+**Statistics [TI].** Analyze ▸ Statistics opens a `Stats:` box: `Stats: on run2.Temperature`,
+`Range: [0, 600]`, then `Mean`, `Min`, `Max` and `Dev` with nine digits. Dev is the sample standard deviation.
+
+**This app.** The three views, View ▸ Meter, Graph and Table (stored in the page as TI does) and Analyze ▸
+Statistics work on recorded runs. Items that record data stay grey without a sensor. Strike Data, Restore Data,
+manual entry, curve fits and the graph tools are not built yet.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

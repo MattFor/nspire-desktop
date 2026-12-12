@@ -50,6 +50,7 @@ enum View {
 	Program(program::ProgramView),
 	DataStats(datastats::DataStatsView),
 	Question(super::question::QuestionView),
+	DataQuest(super::dataquest::DataQuestView),
 	Other(gtk::Widget),
 }
 
@@ -66,6 +67,7 @@ impl View {
 			View::Program(v) => v.root.clone().upcast(),
 			View::DataStats(v) => v.root.clone().upcast(),
 			View::Question(v) => v.root.clone().upcast(),
+			View::DataQuest(v) => v.root.clone().upcast(),
 			View::Other(w) => w.clone(),
 		}
 	}
@@ -917,6 +919,19 @@ impl DocTab {
 				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 				Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
 				Ok(App::Question(q)) => View::Question(super::question::QuestionView::new(self, id, &q)),
+				Ok(App::Vernier(v)) => {
+					let world = self
+						.doc
+						.borrow()
+						.problem(id.problem)
+						.map(|p| nspire_doc::apps::data_world(p.element()));
+					View::DataQuest(super::dataquest::DataQuestView::new(
+						self,
+						id,
+						&v,
+						world.unwrap_or_default(),
+					))
+				}
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};
@@ -1003,6 +1018,7 @@ impl DocTab {
 			Some(View::Lists(v)) => v.focus(),
 			Some(View::DataStats(v)) => v.focus(),
 			Some(View::Question(v)) => v.focus(),
+			Some(View::DataQuest(v)) => v.focus(),
 			_ => {}
 		}
 	}
@@ -1437,6 +1453,14 @@ impl DocTab {
 		}
 	}
 
+	/// The active DataQuest view, if it is one.
+	pub fn dataquest_view(&self) -> Option<super::dataquest::DataQuestView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::DataQuest(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
 	/// The active Question view, if it is one.
 	pub fn question_view(&self) -> Option<super::question::QuestionView> {
 		match self.views.borrow().get(self.active.get()) {
@@ -1533,6 +1557,7 @@ impl DocTab {
 			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),
 			AppKind::DataStats => Some(calc_menu(crate::model::datastatsmenu::MENU, "datastats-menu")),
 			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),
+			AppKind::Vernier => Some(super::dataquest::tools_menu()),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {
