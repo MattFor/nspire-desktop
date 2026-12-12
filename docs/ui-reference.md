@@ -2290,6 +2290,32 @@ menu: `1 Copy`, `2 Delete Column`, `3 Choose...`, `4 Edit Expression`, `5 Resize
 - Column B selected: `1 Cut` (grey), `2 Copy` (grey), `3 Paste` | `4 Insert Column`, `5 Delete Column`,
   `6 Move Column`, `7 Resize`, `8 Data`, `9 Color`, more below.
 
+#### 12.16.1 Statistics, read from TI's code
+
+Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and decompiled code are in
+`_study/lists/rea/` **[TI]**. Items marked **[inferred]** are not read in the code.
+
+- Lists opens the Calculator's dialog table with two switches. `1st Result Column:` shows for a statement
+  (`OneVar `, an interval, a test), not for a function (a distribution). It shows only in the fields stage, after
+  any `Data Input Method` or `Num of` stage.
+- `Draw:` and one check box show for 16 dialogs, from Lists only: `Plot pdf` (Normal, t, χ² and F Pdf),
+  `Shade area` (Normal, t, χ² and F Cdf), `Shade P Value` (z Test, t Test, 2-Sample z and t Test, 1-Prop and 2-Prop
+  z Test, χ² GOF, 2-Sample F Test). The Calculator shows neither field.
+- The list fields start on the selected columns, in order. A named column gives its name, an unnamed one its
+  letter and `[]` **[inferred]**. `1st Result Column:` starts on the column right of the cursor's column, and on
+  `a[]` right of Z. With more than one column selected, it starts right of the last one **[inferred]**.
+- The column formula is `=`, then the dialog's command with `(` for its first space and `)` before its first `:`
+  (or at its end), then `: CopyVar Stat., StatN.`. The command has ` : CopyVar` before a `Save RegEqn to` name,
+  so a regression reads `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat2.` (Getting Started
+  has this form).
+- `N` comes from a counter that starts at 1 and skips a `StatN.` already in use; a failed command gives its
+  number back.
+- The labels column is `mat▶list(subMat(Stat.results,1,1,,1))` evaluated once, stored as string cells; the values
+  are the second column of `stat.results`.
+- A distribution in an empty formula cell opens the Lists form (with `Draw:` where it has one). On one cell, the
+  eight Pdf and Cdf dialogs open the Lists form under a condition not read yet (a cell flag and its contents).
+  Every other case opens the Calculator's form, whose command goes into the cell.
+
 ### 12.17 Calculator dialogs
 
 **Statistics dialogs.** `Probability ▸ Distributions`, `Statistics ▸ Stat Calculations`, `Confidence Intervals`

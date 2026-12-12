@@ -1155,14 +1155,40 @@ impl ListsView {
 			return;
 		};
 		let vars = super::wizards::Vars::of(&tab, self.pane.problem);
-		let p = self.sel.get().cursor;
+		let defined: Vec<String> = {
+			let doc = tab.doc.borrow();
+			let vars = doc
+				.problem(self.pane.problem)
+				.map(|p| p.variables())
+				.unwrap_or_default();
+			vars.into_iter().map(|v| v.name).collect()
+		};
+		let s = self.sel.get();
+		let p = s.cursor;
 		let col = p.col.max(0) as usize;
-		let l = |c: usize| format!("{}[]", model::letter(c).to_lowercase());
-		let (column, next) = (l(col), l(col + 1));
+		// The list fields start on the selected columns [TI], by name where they have one [inferred].
+		let (c0, c1) = if s.rows() {
+			(col, col)
+		} else {
+			let (c0, c1, _, _) = s.rect();
+			(c0.max(0) as usize, c1.max(0) as usize)
+		};
+		let columns: Vec<String> = (c0..=c1)
+			.map(|c| {
+				let name = self.sheet.borrow().columns.get(c).and_then(|x| x.name.clone());
+				name.unwrap_or_else(|| format!("{}[]", model::letter(c).to_lowercase()))
+			})
+			.collect();
+		// The output starts right of the selection, in column A past Z [TI].
+		let next = format!(
+			"{}[]",
+			model::letter((c1 + 1) % nspire_doc::apps::COLUMNS).to_lowercase()
+		);
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
 			if !d.command.ends_with(' ') {
-				// ponytail: [inferred] TI's Lists form of a distribution is not observed; it goes where the cursor is.
+				// ponytail: TI's code [TI] opens a Lists form (with Draw) in an empty formula cell and puts the
+				// Calculator form's text into the cell's editor elsewhere; this stores it at once. Match it after a TI run.
 				let Some(command) = super::wizards::ask(&win, d, &vars).await else {
 					return;
 				};
@@ -1176,14 +1202,14 @@ impl ListsView {
 				}
 				return;
 			}
-			let Some((command, result)) = super::wizards::ask_lists(&win, d, &vars, &column, &next).await else {
+			let Some((command, result)) = super::wizards::ask_lists(&win, d, &vars, &columns, &next).await else {
 				return;
 			};
 			let Some(view) = weak.upgrade().map(ListsView) else {
 				return;
 			};
 			let sheet = view.sheet.borrow().clone();
-			let Some((r, formula)) = model::stat_output(&sheet, d, &command, &result) else {
+			let Some((r, formula)) = model::stat_output(&sheet, d, &command, &result, &defined) else {
 				dialogs::ask(&win, INVALID_OUTPUT.0, INVALID_OUTPUT.1, &["OK"], 0).await;
 				return;
 			};

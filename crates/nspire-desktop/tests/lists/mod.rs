@@ -481,12 +481,26 @@ pub fn editor_lists_statistics(c: &Ctx) -> Result<(), String> {
 		names().iter().any(|n| n == "stat1.n") && names().iter().any(|n| n == "stat.\u{F003}"),
 		|| names().join(" "),
 	)?;
-	// Again into C: TI's Data Loss question; No keeps the columns.
+	// Again from A1: the list field starts on its name and the output right of it, over C: TI's Data Loss
+	// question; No keeps the columns.
+	v.select(Selection::at(Pos::new(0, 1)));
 	activate_with(c, "lists-menu", "stat:OneVar")?;
 	c.h.answer("One-Variable Statistics", "OK")?;
 	let (dlg, _) = c.h.dialog("One-Variable Statistics", 10)?;
-	let x1 = find_named(dlg.upcast_ref(), "X1 List:").and_then(|w| w.first_child()?.downcast::<gtk::Entry>().ok());
-	x1.ok_or("X1 List:")?.set_text("xs");
+	let field = |label: &str| {
+		let w = find_named(dlg.upcast_ref(), label)?;
+		w.clone()
+			.downcast::<gtk::Entry>()
+			.ok()
+			.or_else(|| w.first_child()?.downcast::<gtk::Entry>().ok())
+	};
+	let texts = (
+		field("X1 List:").map(|e| e.text().to_string()),
+		field("1st Result Column:").map(|e| e.text().to_string()),
+	);
+	check(texts == (Some("xs".into()), Some("b[]".into())), || {
+		format!("{texts:?}")
+	})?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	let text = c.h.answer("Data Loss", "No")?;
 	check(text.contains("may overwrite data"), || text.clone())?;

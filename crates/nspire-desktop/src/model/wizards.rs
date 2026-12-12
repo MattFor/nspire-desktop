@@ -1089,7 +1089,7 @@ pub const DIALOGS: &[Dialog] = &[
 ];
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use super::*;
 
 	fn values(v: &[&str]) -> Vec<String> {
@@ -1616,7 +1616,7 @@ mod tests {
 	}
 
 	/// A value TI accepts in a field, by its label.
-	fn sample(label: &str, kind: Kind, default: &str, k: usize) -> String {
+	pub(crate) fn sample(label: &str, kind: Kind, default: &str, k: usize) -> String {
 		let lists = ["a", "b", "c", "d"];
 		match kind {
 			Kind::Choice(c) => c[0].1.to_string(),

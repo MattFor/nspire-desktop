@@ -58,16 +58,17 @@ pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Optio
 	ask_in(parent, d, vars, None).await.map(|(command, _)| command)
 }
 
-/// The dialog as Lists & Spreadsheet shows it: the first list field starts on `column` (`b[]`) and a last field,
-/// `1st Result Column:`, on `result` (`c[]`). Resolves to the command and that field's text.
+/// The dialog as Lists & Spreadsheet shows it: the data list fields start on the selected `columns` in order
+/// (`xs`, `b[]`) and a last field, `1st Result Column:`, on `result` (`c[]`). Resolves to the command and that
+/// field's text.
 pub async fn ask_lists(
 	parent: &gtk::Window,
 	d: &'static Dialog,
 	vars: &Vars,
-	column: &str,
+	columns: &[String],
 	result: &str,
 ) -> Option<(String, String)> {
-	let (command, result) = ask_in(parent, d, vars, Some((column, result))).await?;
+	let (command, result) = ask_in(parent, d, vars, Some((columns, result))).await?;
 	Some((command, result.unwrap_or_default()))
 }
 
@@ -75,7 +76,7 @@ async fn ask_in(
 	parent: &gtk::Window,
 	d: &'static Dialog,
 	vars: &Vars,
-	lists: Option<(&str, &str)>,
+	lists: Option<(&[String], &str)>,
 ) -> Option<(String, Option<String>)> {
 	let stages = if d.stages.is_empty() {
 		Vec::new()
@@ -103,7 +104,7 @@ async fn ask_in(
 		.flatten()
 		.cloned()
 		.collect();
-	let mut first_list = lists.map(|l| l.0);
+	let mut columns = lists.into_iter().flat_map(|l| l.0);
 	let mut rows: Vec<(String, Input)> = d
 		.shown(&stages)
 		.into_iter()
@@ -117,7 +118,11 @@ async fn ask_in(
 				}
 				Kind::Note => Input::Note,
 				Kind::Value => Input::Text(entry(f.default), vars.numbers.clone()),
-				Kind::List => Input::Text(entry(first_list.take().unwrap_or(f.default)), vars.lists.clone()),
+				// Frequency and category lists keep their defaults.
+				Kind::List => {
+					let column = (!f.optional && f.default.is_empty()).then(|| columns.next()).flatten();
+					Input::Text(entry(column.map_or(f.default, String::as_str)), vars.lists.clone())
+				}
 				Kind::Matrix => Input::Text(entry(f.default), vars.matrices.clone()),
 				// TI offers the next function name not taken: f1, then f2, …
 				Kind::RegEqn => Input::Text(entry(&free_function(&taken)), vars.functions.clone()),

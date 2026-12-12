@@ -1054,27 +1054,42 @@ pub enum Job {
 	Results(usize, String),
 }
 
-/// Where a statistics dialog's output goes and TI's column formula for it
-/// (`=OneVar(xs,1): CopyVar Stat., Stat1.`, the next free `StatN.`): the labels in column `result` (`c[]`), the
-/// values in the next. `None` when an output column is past the page or not right of every column the command reads
-/// (TI's "Invalid output columns").
-pub fn stat_output(sheet: &Spreadsheet, d: &Dialog, command: &str, result: &str) -> Option<(usize, String)> {
+/// Where a statistics dialog's output goes and TI's column formula for it: the labels in column `result` (`c[]`),
+/// the values in the next. TI's rule [TI]: `=`, the command with `(` for its first space and `)` before its first
+/// `:` (TI writes ` : CopyVar`, so `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f2`) or at its end, then
+/// `: CopyVar Stat., StatN.` with the first N whose `statN.` group is not `defined` in the problem. `None` when an
+/// output column is past the page or not right of every column the command reads (TI's "Invalid output columns").
+pub fn stat_output(
+	sheet: &Spreadsheet,
+	d: &Dialog,
+	command: &str,
+	result: &str,
+	defined: &[String],
+) -> Option<(usize, String)> {
 	let r = parse_ref(&format!("{}1", result.trim().trim_end_matches("[]").to_lowercase()))?.column()?;
-	let taken = sheet.columns.iter().filter_map(|c| {
+	let group = |name: &str| {
+		let g = name.to_lowercase();
+		g.strip_prefix("stat")?.split('.').next()?.parse::<usize>().ok()
+	};
+	let named = sheet.columns.iter().filter_map(|c| {
 		let f = c.formula.as_deref()?.to_lowercase();
-		let at = f.find("copyvar stat., stat")? + "copyvar stat., stat".len();
-		f[at..].split('.').next()?.parse::<usize>().ok()
+		let at = f.find("copyvar stat., ")? + "copyvar stat., ".len();
+		group(&f[at..])
 	});
+	let taken: HashSet<usize> = named.chain(defined.iter().filter_map(|n| group(n))).collect();
 	let (head, rest) = (d.command.strip_suffix(' ')?, command.strip_prefix(d.command)?);
 	let rest = rest.strip_suffix(": stat.results")?;
-	// Arguments stay as typed (TI's run: `OneVar(xs,1)`); the function's name gets TI's quote mark (`'f2`), as
-	// `f2` alone is a cell.
+	// The function's name gets TI's quote mark (`'f2` [GS]), as `f2` alone is a cell.
 	// ponytail: a list named like a cell (`l1`) is read as the cell; TI's form for one is not observed.
 	let (args, store) = match rest.split_once(": CopyVar stat.RegEqn,") {
-		Some((a, f)) => (a, format!(": CopyVar Stat.RegEqn,'{}", f.trim_start_matches('\''))),
-		None => (rest, String::new()),
+		Some((a, f)) => (
+			format!("{a} "),
+			format!(": CopyVar Stat.RegEqn,'{}", f.trim_start_matches('\'')),
+		),
+		None => (rest.to_owned(), String::new()),
 	};
-	let n = taken.max().unwrap_or(0) + 1;
+	// ponytail: TI also counts on within a session (a number is not used twice before it restarts).
+	let n = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
 	let formula = format!("={head}({args}){store}: CopyVar Stat., Stat{n}.");
 	let (_, refs) = substitute(&formula, |_| String::new());
 	let named = sheet
@@ -1352,22 +1367,24 @@ mod tests {
 		let mut sheet = Spreadsheet {
 			columns: vec![xs, col(Vec::new())],
 		};
-		let first = stat_output(&sheet, one, "OneVar xs,1: stat.results", "c[]");
+		let first = stat_output(&sheet, one, "OneVar xs,1: stat.results", "c[]", &[]);
 		let formula = "=OneVar(xs,1): CopyVar Stat., Stat1.";
 		assert_eq!(first, Some((2, formula.into())));
 		sheet.columns[1].formula = Some(formula.into());
 		let quad_cmd = "QuadReg a[],b[],1: CopyVar stat.RegEqn,f2: stat.results";
+		// Getting Started's form, `1 )` included; Stat2 is in use on another page of the problem.
+		let defined = ["stat2.n".to_owned(), "status.x".into()];
 		assert_eq!(
-			stat_output(&sheet, quad, quad_cmd, "C"),
+			stat_output(&sheet, quad, quad_cmd, "C", &defined),
 			Some((
 				2,
-				"=QuadReg(a[],b[],1): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat2.".into()
+				"=QuadReg(a[],b[],1 ): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat3.".into()
 			))
 		);
 		// Output left of an input column, or past the page.
-		assert_eq!(stat_output(&sheet, quad, quad_cmd, "b[]"), None);
-		assert_eq!(stat_output(&sheet, one, "OneVar xs,1: stat.results", "a[]"), None);
-		assert_eq!(stat_output(&sheet, one, "OneVar xs,1: stat.results", "z[]"), None);
+		assert_eq!(stat_output(&sheet, quad, quad_cmd, "b[]", &[]), None);
+		assert_eq!(stat_output(&sheet, one, "OneVar xs,1: stat.results", "a[]", &[]), None);
+		assert_eq!(stat_output(&sheet, one, "OneVar xs,1: stat.results", "z[]", &[]), None);
 
 		let mut cas = nspire_cas::GiacCas::with_program(None);
 		let s = DisplaySettings::default();
@@ -1431,6 +1448,134 @@ mod tests {
 			again.as_deref(),
 			Ok([ListsEdit::SetColumnValues { column: 2, .. }])
 		));
+	}
+
+	/// Every Statistics item of the menu, run once as the page runs it: a command writes TI's labels and values
+	/// through [`stat_output`] and [`Job::Results`] (each Data and Stats form), a distribution computes in a cell.
+	/// Needs giac.
+	#[test]
+	fn every_statistics_item_runs_on_the_page() {
+		use super::super::wizards::Role;
+		use super::super::wizards::tests::sample;
+		if nspire_cas::locate_giac().is_none() {
+			return;
+		}
+		fn ids(items: &[Item], out: &mut Vec<&'static str>) {
+			for i in items {
+				match i {
+					Sub(_, sub) => ids(sub, out),
+					Insert(_, a) => out.extend(a.strip_prefix("stat:")),
+					_ => {}
+				}
+			}
+		}
+		let mut all = Vec::new();
+		ids(MENU, &mut all);
+		assert_eq!(all.len(), 56);
+		let data = [
+			("a", [1, 2, 3, 4, 5, 6]),
+			("b", [2, 4, 5, 4, 6, 7]),
+			("c", [1, 3, 2, 5, 4, 6]),
+			("d", [3, 5, 4, 6, 8, 9]),
+		];
+		let mut sheet = Spreadsheet { columns: Vec::new() };
+		let mut values = HashMap::new();
+		for (c, (name, items)) in data.iter().enumerate() {
+			let cells = (1..).zip(items).map(|(row, v)| Cell {
+				row,
+				formula: v.to_string(),
+				data: v.to_string(),
+			});
+			sheet.columns.push(Column {
+				name: Some((*name).into()),
+				..col(cells.collect())
+			});
+			values.extend((1..).zip(items).map(|(row, v)| ((c, row), v.to_string())));
+		}
+		let names: Vec<(usize, String)> = data.iter().enumerate().map(|(c, d)| (c, d.0.to_owned())).collect();
+		let mut cas = nspire_cas::GiacCas::new();
+		let s = DisplaySettings::default();
+		let m = nspire_math::parse("[[10,20][30,40]]").unwrap();
+		cas.define("m", Definition::Value(m), &s).unwrap();
+		let (mut failed, mut runs) = (Vec::new(), 0);
+		// The last dialog's title in stat.results: a command that leaves it stale must not pass.
+		let (mut before, mut title) = (String::new(), String::new());
+		for id in all {
+			let d = DIALOGS.iter().find(|d| d.id == id).expect(id);
+			let methods = match d.stages.first().map(|s| s.role) {
+				Some(Role::Method(m)) => m.iter().map(|c| c.1).collect(),
+				_ => vec![0],
+			};
+			for method in methods {
+				let mut stages: Vec<i32> = d.stages.iter().map(|s| s.role.choices()[0].1).collect();
+				if let (Some(s), Some(Role::Method(_))) = (stages.first_mut(), d.stages.first().map(|s| s.role)) {
+					*s = method;
+				}
+				let v: Vec<String> = d
+					.shown(&stages)
+					.iter()
+					.enumerate()
+					.map(|(k, f)| sample(&f.label, f.kind, f.default, k))
+					.collect();
+				let command = d.command(&stages, &v).unwrap();
+				runs += 1;
+				if !d.command.ends_with(' ') {
+					// A distribution goes into the cell, as `=normPdf(…)`.
+					let job = Job::Cell(5, 1, format!("={command}"));
+					let numbers = |d: &str| {
+						is_number(d)
+							|| nspire_doc::apps::list_items(d)
+								.is_some_and(|l| !l.is_empty() && l.iter().all(|x| is_number(x)))
+					};
+					match compute(&mut cas, &names, vec![job], values.clone(), &s).as_deref() {
+						Ok([ListsEdit::SetCell { cell, .. }]) if numbers(&cell.data) => {}
+						other => failed.push(format!("{command} -> {other:?}")),
+					}
+					continue;
+				}
+				let Some((r, formula)) = stat_output(&sheet, d, &command, "f[]", &[]) else {
+					failed.push(format!("{command}: no output columns"));
+					continue;
+				};
+				let out = compute(
+					&mut cas,
+					&names,
+					vec![Job::Results(r + 1, formula.clone())],
+					values.clone(),
+					&s,
+				);
+				let ok = match out.as_deref() {
+					Ok(
+						[
+							ListsEdit::SetColumnValues {
+								column: l,
+								values: labels,
+							},
+							ListsEdit::SetColumnValues {
+								column: v,
+								values: items,
+							},
+						],
+					) => {
+						*l == r
+							&& *v == r + 1
+							&& labels.len() == items.len()
+							&& labels.len() > 2
+							&& labels[0] == "\"Title\""
+							&& items.iter().all(|x| !x.is_empty() && !x.starts_with("Error"))
+							&& (before == id || items[0] != title)
+					}
+					_ => false,
+				};
+				if let (true, Ok([_, ListsEdit::SetColumnValues { values, .. }])) = (ok, out.as_deref()) {
+					(before, title) = (id.to_owned(), values[0].clone());
+				}
+				if !ok {
+					failed.push(format!("{formula} -> {out:?}"));
+				}
+			}
+		}
+		assert!(runs > 60 && failed.is_empty(), "{runs} runs\n{}", failed.join("\n"));
 	}
 
 	#[test]
