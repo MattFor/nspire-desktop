@@ -213,6 +213,7 @@ pub fn run() -> glib::ExitCode {
 	app.connect_startup(|app| {
 		setup_display();
 		set_accels(app);
+		dragout::prune(&dragout::base(), dragout::KEEP);
 	});
 	let main: Rc<RefCell<Option<Window>>> = Rc::default();
 	let m = main.clone();
