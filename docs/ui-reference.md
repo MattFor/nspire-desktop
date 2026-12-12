@@ -428,6 +428,12 @@ open starts in the same folder `[SS p.38]`.
 
 - About 530 × 400 px. Columns `Name`, `Size`, `Type`, and a fourth truncated to `Date ...` even when the
   dialog is 900 px wide. Tooltips: `Up a Level`, (new folder). `Save` is disabled until a handheld folder is chosen.
+- Columns **[TI]** (`pxconnect.jar`: `FileTable.*` in `resources/pxconnect.properties`, `FileTableModel`, `PXFile`):
+  `Name`, `Size`, `Type`, `Date Modified`. Type is `Folder` or `File`, fixed English words (`getTypeString`). Date
+  Modified is the handheld's file time formatted by `DateFormat.getDateTimeInstance()` (`FileItemCellRenderer`), the
+  JVM's medium style; TI 6.3 ships Java 22, so US English reads `Dec 12, 2026, 7:35:12 PM` with a narrow space
+  before PM **[inferred]**. Nspire Desktop writes that form in local time, blank where the handheld's clock was
+  never set, and opens the dialog 600 px wide so the whole date shows.
 - Workflow: double-click the handheld name, navigate to a folder, Save `[HH p.75]`.
 - Lost handheld: `{0} is unavailable.\nMake sure the handheld has not lost connection.`
 

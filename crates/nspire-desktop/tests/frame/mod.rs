@@ -1386,3 +1386,70 @@ pub fn frame_problem_menu(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Save to Handheld lists a handheld's folder with TI's four columns: Name, Size, Type (`Folder` or `File`) and
+/// Date Modified as TI writes it.
+pub fn frame_save_to_handheld_columns(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if w.selected_handheld().is_none() {
+		c.connect()?;
+	}
+	// A handheld whose clock was set: its files carry calendar dates (2026-12-12, 19:35:12 UTC).
+	c.sim().set_timestamps(nspire_sim::Timestamps::Calendar(1_797_104_112));
+	c.sim()
+		.add_file("/frame-dates/dated.tns", b"x")
+		.map_err(|e| format!("add_file: {e}"))?;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	w.activate("insert-notes");
+	c.wait("Notes", || tab(c).is_ok_and(|t| t.notes_view().is_some()))?;
+	w.activate("save-to-handheld");
+	let (dlg, _) = c.h.dialog("Save to Handheld", 10)?;
+	let view = find_type(dlg.upcast_ref(), "GtkColumnView")
+		.and_downcast::<gtk::ColumnView>()
+		.ok_or("no file list")?;
+	let columns = view.columns();
+	let titles: Vec<String> = (0..columns.n_items())
+		.filter_map(|i| columns.item(i).and_downcast::<gtk::ColumnViewColumn>())
+		.filter(gtk::ColumnViewColumn::is_visible)
+		.filter_map(|c| c.title().map(String::from))
+		.collect();
+	check(titles == ["Name", "Size", "Type", "Date Modified"], || {
+		format!("{titles:?}")
+	})?;
+	c.wait("the handheld", || view.model().is_some_and(|m| m.n_items() == 1))?;
+	// Into the handheld, then into its School folder (double-clicks).
+	let open_row = |name: &str| -> Result<(), String> {
+		let mut at = None;
+		c.wait(&format!("row {name}"), || {
+			at = view.model().and_then(|m| {
+				(0..m.n_items()).find(|&i| {
+					m.item(i)
+						.and_downcast::<glib::BoxedAnyObject>()
+						.is_some_and(|b| b.borrow::<nspire_desktop::ui::Row>().entry.name == name)
+				})
+			});
+			at.is_some()
+		})?;
+		view.emit_by_name::<()>("activate", &[&at.ok_or("row")?]);
+		Ok(())
+	};
+	open_row("TI-Nspire CX II CAS")?;
+	let shown = || texts(view.upcast_ref());
+	c.wait("its folders", || shown().iter().any(|t| t == "Folder"))?;
+	open_row("frame-dates")?;
+	c.wait("its files", || shown().iter().any(|t| t == "File"))?;
+	c.h.shot("frame-save-to-handheld.png")?;
+	let all = shown();
+	check(
+		all.iter()
+			.any(|t| t.contains(", 20") && (t.ends_with("\u{202f}AM") || t.ends_with("\u{202f}PM"))),
+		|| format!("no date: {all:?}"),
+	)?;
+	find_button(dlg.upcast_ref(), "Cancel").ok_or("Cancel")?.emit_clicked();
+	c.wait("dialog closed", || c.h.window("Save to Handheld").is_none())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

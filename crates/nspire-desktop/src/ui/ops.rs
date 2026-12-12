@@ -732,14 +732,16 @@ pub async fn confirm_close(w: &Window, tab: &DocTab) -> bool {
 	}
 }
 
-/// TI's Save to Handheld dialog: `Look in` and the handheld's folders, `Document name:`, Save / Cancel.
+/// TI's Save to Handheld dialog: `Look in` and the handheld's folders with Name, Size, Type and Date Modified,
+/// `Document name:`, Save / Cancel.
 async fn choose_handheld_folder(w: &Window, path: &Path) -> Option<(Place, String)> {
 	let (tx, rx) = async_channel::bounded::<Option<(Place, String)>>(1);
 	let dlg = gtk::Window::builder()
 		.title("Save to Handheld")
 		.transient_for(&w.win)
 		.modal(true)
-		.default_width(530)
+		// TI's 530 px cuts its Date Modified column short; 600 shows a whole date.
+		.default_width(600)
 		.default_height(400)
 		.build();
 	let pane = Pane::new(Side::Handheld, "Connected Handhelds", &gio::Menu::new());
@@ -747,6 +749,8 @@ async fn choose_handheld_folder(w: &Window, path: &Path) -> Option<(Place, Strin
 		header.set_visible(false);
 	}
 	pane.gear.set_visible(false);
+	pane.type_col.set_visible(true);
+	pane.date_col.set_visible(true);
 	let file_name = path
 		.file_name()
 		.map(|n| n.to_string_lossy().into_owned())

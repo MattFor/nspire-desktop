@@ -96,6 +96,10 @@ pub struct Inner {
 	pub name_col: gtk::ColumnViewColumn,
 	/// `Size` column.
 	pub size_col: gtk::ColumnViewColumn,
+	/// `Type` and `Date Modified`: Save to Handheld shows them, the Content Explorer does not.
+	pub type_col: gtk::ColumnViewColumn,
+	/// See `type_col`.
+	pub date_col: gtk::ColumnViewColumn,
 	/// Overlay holding the list and the empty-state text (drop target for the current folder).
 	pub overlay: gtk::Overlay,
 	empty: gtk::Label,
@@ -189,8 +193,18 @@ impl Pane {
 		// A little wider than TI's 60 px, which cuts `14,194 KB` short.
 		size_col.set_fixed_width(80);
 		size_col.set_sorter(Some(&sorter(Column::Size)));
+		let type_col = gtk::ColumnViewColumn::new(Some("Type"), None::<gtk::ListItemFactory>);
+		type_col.set_fixed_width(70);
+		type_col.set_sorter(Some(&sorter(Column::Type)));
+		type_col.set_visible(false);
+		let date_col = gtk::ColumnViewColumn::new(Some("Date Modified"), None::<gtk::ListItemFactory>);
+		date_col.set_fixed_width(195);
+		date_col.set_sorter(Some(&sorter(Column::Modified)));
+		date_col.set_visible(false);
 		view.append_column(&name_col);
 		view.append_column(&size_col);
+		view.append_column(&type_col);
+		view.append_column(&date_col);
 		let sorted = gtk::SortListModel::new(Some(filtered), view.sorter());
 		let selection = gtk::MultiSelection::new(Some(sorted));
 		view.set_model(Some(&selection));
@@ -247,6 +261,8 @@ impl Pane {
 			view,
 			name_col,
 			size_col,
+			type_col,
+			date_col,
 			overlay,
 			empty,
 			location: RefCell::new(Location::Handhelds),
@@ -384,30 +400,42 @@ impl Pane {
 		});
 		self.name_col.set_factory(Some(&name));
 
-		let size = gtk::SignalListItemFactory::new();
+		self.text_cells(&self.size_col, 1.0, |e| e.size.map(format::size_kb).unwrap_or_default());
+		self.text_cells(&self.type_col, 0.0, |e| listing::type_text(e).to_owned());
+		self.text_cells(&self.date_col, 0.0, |e| {
+			e.modified
+				.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+				.and_then(|d| i64::try_from(d.as_secs()).ok())
+				.and_then(|s| glib::DateTime::from_unix_local(s).ok())
+				.map(|d| date_text(&d))
+				.unwrap_or_default()
+		});
+	}
+
+	/// A column of one label per row, its text from the row's entry.
+	fn text_cells(&self, col: &gtk::ColumnViewColumn, xalign: f32, text: fn(&Entry) -> String) {
+		let cells = gtk::SignalListItemFactory::new();
 		let weak = self.downgrade();
-		size.connect_setup(move |_, item| {
+		cells.connect_setup(move |_, item| {
 			let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
 				return;
 			};
 			let Some(p) = weak.upgrade() else { return };
-			let label = gtk::Label::builder().xalign(1.0).build();
+			let label = gtk::Label::builder()
+				.xalign(xalign)
+				.ellipsize(pango::EllipsizeMode::End)
+				.build();
 			let bound: Rc<RefCell<Option<Row>>> = Rc::new(RefCell::new(None));
 			p.wire_cell(label.upcast_ref(), &bound);
 			let l = label.clone();
 			item.connect_item_notify(move |item| {
 				let row = item.item().as_ref().and_then(row_of);
-				l.set_label(
-					&row.as_ref()
-						.and_then(|r| r.entry.size)
-						.map(format::size_kb)
-						.unwrap_or_default(),
-				);
+				l.set_label(&row.as_ref().map(|r| text(&r.entry)).unwrap_or_default());
 				*bound.borrow_mut() = row;
 			});
 			item.set_child(Some(&label));
 		});
-		self.size_col.set_factory(Some(&size));
+		col.set_factory(Some(&cells));
 	}
 
 	/// Right-click and drop handling of one cell.
@@ -710,5 +738,37 @@ impl WeakPane {
 	/// The pane, if it still exists.
 	pub fn upgrade(&self) -> Option<Pane> {
 		self.0.upgrade().map(Pane)
+	}
+}
+
+/// TI's Date Modified: Java's medium date and time (`DateFormat.getDateTimeInstance`) as Java 22 writes it in US
+/// English, `Dec 12, 2026, 7:35:12 PM` with a narrow space before PM.
+fn date_text(d: &glib::DateTime) -> String {
+	const MONTHS: [&str; 12] = [
+		"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+	];
+	let h = d.hour();
+	format!(
+		"{} {}, {}, {}:{:02}:{:02}\u{202f}{}",
+		MONTHS[usize::try_from(d.month() - 1).unwrap_or(0) % 12],
+		d.day_of_month(),
+		d.year(),
+		(h + 11) % 12 + 1,
+		d.minute(),
+		d.second(),
+		if h < 12 { "AM" } else { "PM" }
+	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn dates_as_ti_writes_them() {
+		let at = |h, m| glib::DateTime::from_utc(2026, 12, 2, h, m, 5.0).unwrap();
+		assert_eq!(date_text(&at(19, 35)), "Dec 2, 2026, 7:35:05\u{202f}PM");
+		assert_eq!(date_text(&at(0, 0)), "Dec 2, 2026, 12:00:05\u{202f}AM");
+		assert_eq!(date_text(&at(12, 1)), "Dec 2, 2026, 12:01:05\u{202f}PM");
 	}
 }

@@ -2268,6 +2268,7 @@ impl Window {
 					name: label,
 					kind: Kind::Handheld,
 					size: None,
+					modified: None,
 				},
 				place: Place::Handheld {
 					port: h.port().to_owned(),
@@ -2525,7 +2526,10 @@ impl Window {
 							Some(Ok(list)) => Ok(list
 								.into_iter()
 								.map(|e| Row {
-									entry: Entry::file(&e.name, e.kind == EntryKind::Directory, e.size),
+									entry: Entry {
+										modified: e.modified,
+										..Entry::file(&e.name, e.kind == EntryKind::Directory, e.size)
+									},
 									place: Place::Handheld {
 										port: port.clone(),
 										path: crate::model::names::join(path, &e.name),

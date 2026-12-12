@@ -29,6 +29,8 @@ pub struct Entry {
 	pub kind: Kind,
 	/// Size in bytes; folders and handhelds have none.
 	pub size: Option<u64>,
+	/// Last change, where the handheld reports one.
+	pub modified: Option<std::time::SystemTime>,
 }
 
 impl Entry {
@@ -39,6 +41,7 @@ impl Entry {
 			name: name.to_owned(),
 			kind,
 			size: (!is_dir).then_some(size),
+			modified: None,
 		}
 	}
 
@@ -81,6 +84,19 @@ pub enum Column {
 	Name,
 	/// Size.
 	Size,
+	/// Type (Save to Handheld).
+	Type,
+	/// Date Modified (Save to Handheld).
+	Modified,
+}
+
+/// The Type column of TI's handheld file table: `Folder` or `File` (`PXFile.getTypeString`); none for a handheld.
+pub fn type_text(e: &Entry) -> &'static str {
+	match e.kind {
+		Kind::Folder => "Folder",
+		Kind::Handheld => "",
+		_ => "File",
+	}
 }
 
 /// TI's ascending order: folders and files mixed, names ignoring case (then by case so the order is total),
@@ -95,6 +111,8 @@ pub fn compare(a: &Entry, b: &Entry, column: Column) -> Ordering {
 	match column {
 		Column::Name => by_name(),
 		Column::Size => a.size.cmp(&b.size).then_with(by_name),
+		Column::Type => type_text(a).cmp(type_text(b)).then_with(by_name),
+		Column::Modified => a.modified.cmp(&b.modified).then_with(by_name),
 	}
 }
 
@@ -152,8 +170,17 @@ mod tests {
 			name: "CX II".into(),
 			kind: Kind::Handheld,
 			size: None,
+			modified: None,
 		};
 		assert!(visible(&hh, true));
+		assert_eq!(
+			[
+				type_text(&hh),
+				type_text(&e("a", true, 0)),
+				type_text(&e("a.tns", false, 1))
+			],
+			["", "Folder", "File"]
+		);
 	}
 
 	#[test]
