@@ -2528,9 +2528,23 @@ columns under a run header.
 **Statistics [TI].** Analyze ▸ Statistics opens a `Stats:` box: `Stats: on run2.Temperature`,
 `Range: [0, 600]`, then `Mean`, `Min`, `Max` and `Dev` with nine digits. Dev is the sample standard deviation.
 
-**This app.** The three views, View ▸ Meter, Graph and Table (stored in the page as TI does) and Analyze ▸
-Statistics work on recorded runs. Items that record data stay grey without a sensor. Strike Data, Restore Data,
-manual entry, curve fits and the graph tools are not built yet.
+**Integral [TI].** Analyze ▸ Integral opens an `Integral:` box: `Integral: on run2.Temperature`,
+`Range: [0, 600]`, `Samples: 600`, `Area: 52171.265644940` (the trapezoid area over the samples). After OK the
+area under the run stays shaded and an `Integral:` part shows in the details.
+
+**Curve Fit [TI].** Analyze ▸ Curve Fit ▸ Linear, Quadratic, Cubic, Quartic, Power (ax^b), Exponential (ab^x),
+Logarithmic, Sinusoidal, Logistic (d ≠ 0), Natural Exponential, Proportional. The box is titled `Fit: Linear`,
+then `Fit2: …` and `Fit3: …` for the next fits. Its lines: `Curve Fit on run2.Temperature` (`Curve Fit2 …`), the
+kind, `Range`, `Samples`, the form (`mx + b`, `ax² + bx + c`, `ab^x`), the coefficients with nine digits and a
+U+2212 minus, and `r` for Linear and Exponential. Exponential fits ln y (TI's figures match to the last digit).
+After OK the fit stays drawn in black and listed in the details. Analyze ▸ Remove lists each fit (`Fit1:
+Linear`, `Fit2: …`) and `Remove All`.
+
+**This app.** The three views, View ▸ Meter, Graph and Table (stored in the page as TI does), Analyze ▸
+Statistics, Integral, Curve Fit ▸ Linear, Quadratic and Exponential (ab^x), and Remove ▸ Remove All work on
+recorded runs. Remove has only Remove All, and it also takes the Integral away. The details list each fit's
+form and coefficients, which TI's details were not seen to show. Items that record data stay grey without a
+sensor. Strike Data, Restore Data, manual entry, the other fits and the graph tools are not built yet.
 
 ### 12.27 Script Editor
 

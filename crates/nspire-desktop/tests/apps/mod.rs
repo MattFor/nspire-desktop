@@ -374,6 +374,27 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.shot("dataquest-integral.png")?;
 
+	// Curve Fit: TI's box for each fit, numbered from the second; the fits stay drawn and listed beside the graph
+	// until Remove ▸ Remove All.
+	w.activate_with("dataquest-menu", "fit-linear");
+	let (_, text) = c.h.dialog("Fit: Linear", 20)?;
+	check(
+		text.contains("Curve Fit on run1.Temperature") && text.contains("mx + b") && text.contains("Samples: 20"),
+		|| text.clone(),
+	)?;
+	c.h.answer("Fit: Linear", "OK")?;
+	w.activate_with("dataquest-menu", "fit-exponential");
+	let (_, text) = c.h.dialog("Fit2: Exponential (ab^x)", 20)?;
+	check(text.contains("Curve Fit2 on run1.Temperature"), || text.clone())?;
+	c.h.answer("Fit2: Exponential (ab^x)", "OK")?;
+	let listed = |t: &str| super::common::texts(v.root.upcast_ref()).iter().any(|s| s == t);
+	c.wait("fits beside the graph", || {
+		listed("Fit: Linear") && listed("Fit2: Exponential (ab^x)")
+	})?;
+	c.h.shot("dataquest-fits.png")?;
+	w.activate_with("dataquest-menu", "remove-all");
+	c.wait("fits removed", || !listed("Fit: Linear") && !listed("Integral:"))?;
+
 	// Statistics went back to Graph, one step; Undo returns to Table.
 	w.activate("undo");
 	c.wait("undo view", || stored().as_deref() == Some("3"))?;

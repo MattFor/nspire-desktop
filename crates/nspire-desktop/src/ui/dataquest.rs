@@ -3,7 +3,7 @@
 //! buttons; the rest of the page shows the view. Collection needs a sensor on the handheld, so every item that
 //! records data is shown insensitive with TI's wording.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -101,9 +101,24 @@ pub const MENU: &[Item] = &[
 			Off("Examine Settings..."),
 			Insert("Integral", "integral"),
 			Insert("Statistics", "statistics"),
-			Off("Curve Fit"),
+			Sub(
+				"Curve Fit",
+				&[
+					Insert("Linear", "fit-linear"),
+					Insert("Quadratic", "fit-quadratic"),
+					Off("Cubic"),
+					Off("Quartic"),
+					Off("Power (ax^b)"),
+					Insert("Exponential (ab^x)", "fit-exponential"),
+					Off("Logarithmic"),
+					Off("Sinusoidal"),
+					Off("Logistic (d ≠ 0)"),
+					Off("Natural Exponential"),
+					Off("Proportional"),
+				],
+			),
 			Off("Model"),
-			Off("Remove"),
+			Sub("Remove", &[Insert("Remove All", "remove-all")]),
 			Sub("Draw Prediction", &[Off("Draw"), Off("Clear")]),
 			Sub(
 				"Motion Match",
@@ -186,10 +201,10 @@ pub fn statistics(run: &str, x: &DataColumn, y: &DataColumn, range: (f64, f64)) 
 	Some(vec![
 		format!("Stats: on {run}.{}", y.name),
 		format!("Range: [{}, {}]", plain(lo), plain(hi)),
-		format!("Mean: {mean:.9}"),
-		format!("Min: {min:.9}"),
-		format!("Max: {max:.9}"),
-		format!("Dev: {dev:.9}"),
+		format!("Mean: {}", nine(mean)),
+		format!("Min: {}", nine(min)),
+		format!("Max: {}", nine(max)),
+		format!("Dev: {}", nine(dev)),
 	])
 }
 
@@ -216,8 +231,166 @@ pub fn integral(run: &str, x: &DataColumn, y: &DataColumn, range: (f64, f64)) ->
 		format!("Integral: on {run}.{}", y.name),
 		format!("Range: [{}, {}]", plain(lo), plain(hi)),
 		format!("Samples: {}", pts.len()),
-		format!("Area: {area:.9}"),
+		format!("Area: {}", nine(area)),
 	])
+}
+
+/// A number in TI's boxes: 9 decimals, U+2212 for minus.
+fn nine(v: f64) -> String {
+	format!("{v:.9}").replace('-', "\u{2212}")
+}
+
+/// Analyze ▸ Curve Fit kinds built so far.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FitKind {
+	/// `mx + b`.
+	Linear,
+	/// `ax² + bx + c`.
+	Quadratic,
+	/// `ab^x`, fitted to ln y.
+	Exponential,
+}
+
+/// A fitted curve: its kind and coefficients (`m, b`; `a, b, c`; `a, b`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fit {
+	/// The kind.
+	pub kind: FitKind,
+	/// The coefficients in the order TI lists them.
+	pub coef: Vec<f64>,
+}
+
+impl Fit {
+	/// The fitted value at `x`.
+	pub fn at(&self, x: f64) -> f64 {
+		match (self.kind, &self.coef[..]) {
+			(FitKind::Linear, [m, b]) => m * x + b,
+			(FitKind::Quadratic, [a, b, c]) => (a * x + b) * x + c,
+			(FitKind::Exponential, [a, b]) => a * b.powf(x),
+			_ => f64::NAN,
+		}
+	}
+
+	/// TI's name of the kind.
+	pub fn name(&self) -> &'static str {
+		match self.kind {
+			FitKind::Linear => "Linear",
+			FitKind::Quadratic => "Quadratic",
+			FitKind::Exponential => "Exponential (ab^x)",
+		}
+	}
+}
+
+fn pearson(p: &[(f64, f64)]) -> f64 {
+	let n = p.len() as f64;
+	let (mx, my) = (
+		p.iter().map(|q| q.0).sum::<f64>() / n,
+		p.iter().map(|q| q.1).sum::<f64>() / n,
+	);
+	let sxy: f64 = p.iter().map(|q| (q.0 - mx) * (q.1 - my)).sum();
+	let sxx: f64 = p.iter().map(|q| (q.0 - mx).powi(2)).sum();
+	let syy: f64 = p.iter().map(|q| (q.1 - my).powi(2)).sum();
+	sxy / (sxx * syy).sqrt()
+}
+
+fn line(p: &[(f64, f64)]) -> Option<(f64, f64)> {
+	let n = p.len() as f64;
+	let (mx, my) = (
+		p.iter().map(|q| q.0).sum::<f64>() / n,
+		p.iter().map(|q| q.1).sum::<f64>() / n,
+	);
+	let sxx: f64 = p.iter().map(|q| (q.0 - mx).powi(2)).sum();
+	let sxy: f64 = p.iter().map(|q| (q.0 - mx) * (q.1 - my)).sum();
+	(sxx > 0.0).then(|| (sxy / sxx, my - sxy / sxx * mx))
+}
+
+/// Least squares `ax² + bx + c` through the normal equations (Cramer's rule).
+fn parabola(p: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
+	let s = |k: i32| p.iter().map(|q| q.0.powi(k)).sum::<f64>();
+	let t = |k: i32| p.iter().map(|q| q.0.powi(k) * q.1).sum::<f64>();
+	let m = [[s(4), s(3), s(2)], [s(3), s(2), s(1)], [s(2), s(1), p.len() as f64]];
+	let r = [t(2), t(1), t(0)];
+	let det = |m: [[f64; 3]; 3]| {
+		m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+			+ m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+	};
+	let d = det(m);
+	if d.abs() < f64::MIN_POSITIVE {
+		return None;
+	}
+	let col = |i: usize| {
+		let mut c = m;
+		for (row, v) in c.iter_mut().zip(r) {
+			row[i] = v;
+		}
+		det(c) / d
+	};
+	Some((col(0), col(1), col(2)))
+}
+
+/// Analyze ▸ Curve Fit on `y` against `x` over `range` **[TI]**: the fit and the lines of TI's box. `number` is the
+/// fit's place on the graph (1 is unnumbered, then `Fit2`, `Fit3`).
+pub fn curve_fit(
+	kind: FitKind,
+	number: usize,
+	run: &str,
+	x: &DataColumn,
+	y: &DataColumn,
+	range: (f64, f64),
+) -> Option<(Fit, Vec<String>)> {
+	let (lo, hi) = (range.0.min(range.1), range.0.max(range.1));
+	let pts: Vec<(f64, f64)> = x
+		.values
+		.iter()
+		.zip(&y.values)
+		.filter_map(|(x, y)| Some((*x.as_ref()?, *y.as_ref()?)))
+		.filter(|(x, _)| (lo..=hi).contains(x))
+		.collect();
+	let n = if number > 1 { number.to_string() } else { String::new() };
+	let mut lines = vec![
+		format!("Curve Fit{n} on {run}.{}", y.name),
+		String::new(),
+		format!("Range: [{}, {}]", plain(lo), plain(hi)),
+		format!("Samples: {}", pts.len()),
+	];
+	let fit = match kind {
+		FitKind::Linear => {
+			let (m, b) = line(&pts)?;
+			lines.extend(["mx + b".into(), format!("m: {}", nine(m)), format!("b: {}", nine(b))]);
+			lines.push(format!("r: {}", nine(pearson(&pts))));
+			Fit { kind, coef: vec![m, b] }
+		}
+		FitKind::Quadratic => {
+			let (a, b, c) = parabola(&pts)?;
+			lines.extend([
+				"ax² + bx + c".into(),
+				format!("a: {}", nine(a)),
+				format!("b: {}", nine(b)),
+				format!("c: {}", nine(c)),
+			]);
+			Fit {
+				kind,
+				coef: vec![a, b, c],
+			}
+		}
+		FitKind::Exponential => {
+			let logs: Option<Vec<(f64, f64)>> = pts.iter().map(|&(x, y)| (y > 0.0).then(|| (x, y.ln()))).collect();
+			let logs = logs?;
+			let (slope, icpt) = line(&logs)?;
+			let (a, b) = (icpt.exp(), slope.exp());
+			lines.extend(["ab^x".into(), format!("a: {}", nine(a)), format!("b: {}", nine(b))]);
+			lines.push(format!("r: {}", nine(pearson(&logs))));
+			Fit { kind, coef: vec![a, b] }
+		}
+	};
+	lines[1] = fit.name().into();
+	Some((fit, lines))
+}
+
+/// The title of a fit's box and details: `Fit: Linear`, then `Fit2: Quadratic`.
+fn fit_title(number: usize, fit: &Fit) -> String {
+	let n = if number > 1 { number.to_string() } else { String::new() };
+	format!("Fit{n}: {}", fit.name())
 }
 
 /// A DataQuest pane. Clones share it.
@@ -245,6 +418,8 @@ pub struct Inner {
 	quiet: Cell<bool>,
 	/// Analyze ▸ Integral shades the area under the run.
 	shaded: Cell<bool>,
+	/// Analyze ▸ Curve Fit: the fits drawn, with the lines of their boxes.
+	fits: RefCell<Vec<(Fit, Vec<String>)>>,
 }
 
 impl std::ops::Deref for DataQuestView {
@@ -348,6 +523,7 @@ impl DataQuestView {
 			pane,
 			quiet: Cell::new(true),
 			shaded: Cell::new(false),
+			fits: RefCell::default(),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, w, h| {
@@ -425,6 +601,13 @@ impl DataQuestView {
 			{
 				self.details.append(&label("Integral:", "dataquest-detail-head"));
 				self.details.append(&label(&area, ""));
+			}
+			for (i, (fit, lines)) in self.fits.borrow().iter().enumerate() {
+				self.details
+					.append(&label(&fit_title(i + 1, fit), "dataquest-detail-head"));
+				for l in lines.iter().skip(4) {
+					self.details.append(&label(l, ""));
+				}
 			}
 		}
 	}
@@ -576,6 +759,24 @@ impl DataQuestView {
 			cr.set_source_rgba(0.1, 0.25, 0.95, 0.3);
 			let _ = cr.fill();
 		}
+		// Fits in the text colour, as TI draws them in black.
+		set(1.0);
+		cr.set_line_width(1.2);
+		for (fit, _) in self.fits.borrow().iter() {
+			for i in 0..=200 {
+				let xv = x0 + (x1 - x0) * f64::from(i) / 200.0;
+				let yv = fit.at(xv);
+				if !yv.is_finite() {
+					continue;
+				}
+				if i == 0 {
+					cr.move_to(px(xv), py(yv))
+				} else {
+					cr.line_to(px(xv), py(yv))
+				}
+			}
+			let _ = cr.stroke();
+		}
 		cr.set_source_rgb(0.1, 0.25, 0.95);
 		cr.set_line_width(1.5);
 		for (i, &(a, b)) in points.iter().enumerate() {
@@ -632,6 +833,44 @@ impl DataQuestView {
 				glib::spawn_future_local(async move {
 					dialogs::ask(&parent, "Stats", &text, &["OK"], 0).await;
 				});
+			}
+			"fit-linear" | "fit-quadratic" | "fit-exponential" => {
+				let kind = match command {
+					"fit-linear" => FitKind::Linear,
+					"fit-quadratic" => FitKind::Quadratic,
+					_ => FitKind::Exponential,
+				};
+				if self.view() != GRAPH {
+					self.set_view(GRAPH);
+				}
+				let Some(win) = self.tab.upgrade().and_then(|t| t.window()) else {
+					return;
+				};
+				let number = self.fits.borrow().len() + 1;
+				let fitted = self
+					.plotted()
+					.zip(self.ranges())
+					.and_then(|((run, x, y), (range, _))| curve_fit(kind, number, run, x, y, range));
+				let parent = win.win.clone();
+				let weak = Rc::downgrade(&self.0);
+				glib::spawn_future_local(async move {
+					let Some((fit, lines)) = fitted else {
+						dialogs::ask(&parent, "Curve Fit", "No data in the graph's range.", &["OK"], 0).await;
+						return;
+					};
+					dialogs::ask(&parent, &fit_title(number, &fit), &lines.join("\n"), &["OK"], 0).await;
+					if let Some(v) = weak.upgrade().map(DataQuestView) {
+						v.fits.borrow_mut().push((fit, lines));
+						v.show(GRAPH);
+						v.area.queue_draw();
+					}
+				});
+			}
+			"remove-all" => {
+				self.fits.borrow_mut().clear();
+				self.shaded.set(false);
+				self.show(self.view());
+				self.area.queue_draw();
 			}
 			"integral" => {
 				if self.view() != GRAPH {
@@ -782,6 +1021,32 @@ mod tests {
 			]
 		);
 		assert_eq!(statistics("run2", &x, &y, (10.0, 20.0)), None);
+		// Exact data gives the coefficients back; TI's figures on Getting Started's run2 match to the last digit.
+		let xs = col("Time", &[0.0, 1.0, 2.0, 3.0, 4.0]);
+		let fit = |k, f: fn(f64) -> f64| {
+			let ys = col(
+				"Temperature",
+				&xs.values.iter().map(|v| f(v.unwrap_or(0.0))).collect::<Vec<_>>(),
+			);
+			curve_fit(k, 2, "run1", &xs, &ys, (0.0, 4.0)).unwrap()
+		};
+		let (f, lines) = fit(FitKind::Linear, |x| 2.0 * x - 1.0);
+		assert_eq!(lines[..2], ["Curve Fit2 on run1.Temperature", "Linear"]);
+		assert_eq!(
+			lines[4..],
+			["mx + b", "m: 2.000000000", "b: \u{2212}1.000000000", "r: 1.000000000"]
+		);
+		assert_eq!(f.at(10.0), 19.0);
+		let (f, lines) = fit(FitKind::Quadratic, |x| x * x - 3.0 * x + 2.0);
+		assert_eq!(
+			lines[5..],
+			["a: 1.000000000", "b: \u{2212}3.000000000", "c: 2.000000000"]
+		);
+		assert!((f.at(5.0) - 12.0).abs() < 1e-9);
+		let (f, lines) = fit(FitKind::Exponential, |x| 3.0 * 2f64.powf(x));
+		assert_eq!(lines[5..], ["a: 3.000000000", "b: 2.000000000", "r: 1.000000000"]);
+		assert!((f.at(5.0) - 96.0).abs() < 1e-9);
+		assert_eq!(fit_title(1, &f), "Fit: Exponential (ab^x)");
 		// Trapezoids over x 1..4: (2+4)/2 + (4+4)/2 + (4+4)/2 = 11. TI gives 52171.265644940 on Getting Started's
 		// run2, and so does this.
 		assert_eq!(
