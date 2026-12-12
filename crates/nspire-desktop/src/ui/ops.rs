@@ -41,16 +41,18 @@ async fn on_handheld<T: Send + 'static>(
 	}
 }
 
-/// [`on_handheld`] that Cancel in `dialog` stops within about a quarter second, also inside a file.
+/// [`on_handheld`] that Cancel in `dialog` stops within about a quarter second, also inside a file; with no
+/// dialog the request runs to its end.
 async fn on_handheld_until<T: Send + 'static>(
 	w: &Window,
 	port: &str,
 	op: Op,
-	dialog: &ProgressDialog,
+	dialog: Option<&ProgressDialog>,
 	f: impl FnOnce(&mut dyn Calculator) -> Result<T, LinkError> + Send + 'static,
 ) -> Result<T, String> {
-	let stop = dialog.stop_check();
+	let stop = dialog.map(ProgressDialog::stop_check);
 	on_handheld(w, port, op, move |c| {
+		let Some(stop) = stop else { return f(c) };
 		c.set_cancel(Some(stop));
 		let r = f(c);
 		c.set_cancel(None);
@@ -194,8 +196,16 @@ async fn make_dir(w: &Window, p: &Place) -> Result<(), String> {
 	}
 }
 
-/// Copy one file; progress goes to the dialog. `Ok(false)`: cancelled, before the file or inside it.
-async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog) -> Result<bool, String> {
+/// Copy one file; progress goes to the dialog. `Ok(false)`: cancelled, before the file or inside it. With
+/// `replacing` (`to` exists) a write on the handheld is never stopped inside: a cut-off write loses the old file too.
+async fn copy_one(
+	w: &Window,
+	from: &Place,
+	to: &Place,
+	dialog: &ProgressDialog,
+	replacing: bool,
+) -> Result<bool, String> {
+	let write_stop = (!replacing).then_some(dialog);
 	let (ptx, prx) = async_channel::unbounded::<Progress>();
 	let bar = dialog.clone();
 	glib::spawn_future_local(async move {
@@ -220,7 +230,7 @@ async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog)
 				.map_err(|e| errors::computer(Op::Send, &e))?;
 			let path = path.clone();
 			let mut report = report;
-			let r = on_handheld_until(w, port, Op::Send, dialog, move |c| {
+			let r = on_handheld_until(w, port, Op::Send, write_stop, move |c| {
 				c.write_file(&path, &data, &mut report)
 			})
 			.await;
@@ -232,7 +242,10 @@ async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog)
 		(Place::Handheld { port, path }, Place::Computer(b)) => {
 			let path = path.clone();
 			let mut report = report;
-			let r = on_handheld_until(w, port, Op::Receive, dialog, move |c| c.read_file(&path, &mut report)).await;
+			let r = on_handheld_until(w, port, Op::Receive, Some(dialog), move |c| {
+				c.read_file(&path, &mut report)
+			})
+			.await;
 			if dialog.cancelled() {
 				return Ok(false);
 			}
@@ -244,7 +257,7 @@ async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog)
 		}
 		(Place::Handheld { port: pa, path: a }, Place::Handheld { port: pb, path: b }) if pa == pb => {
 			let (a, b) = (a.clone(), b.clone());
-			let r = on_handheld_until(w, pa, Op::Copy, dialog, move |c| c.copy_file(&a, &b, true)).await;
+			let r = on_handheld_until(w, pa, Op::Copy, write_stop, move |c| c.copy_file(&a, &b, true)).await;
 			if r.is_err() && dialog.cancelled() {
 				return Ok(false);
 			}
@@ -253,14 +266,17 @@ async fn copy_one(w: &Window, from: &Place, to: &Place, dialog: &ProgressDialog)
 		(Place::Handheld { port: pa, path: a }, Place::Handheld { port: pb, path: b }) => {
 			let a = a.clone();
 			let mut report1 = report.clone();
-			let r = on_handheld_until(w, pa, Op::Receive, dialog, move |c| c.read_file(&a, &mut report1)).await;
+			let r = on_handheld_until(w, pa, Op::Receive, Some(dialog), move |c| c.read_file(&a, &mut report1)).await;
 			if dialog.cancelled() {
 				return Ok(false);
 			}
 			let data = r?;
 			let b = b.clone();
 			let mut report = report;
-			let r = on_handheld_until(w, pb, Op::Send, dialog, move |c| c.write_file(&b, &data, &mut report)).await;
+			let r = on_handheld_until(w, pb, Op::Send, write_stop, move |c| {
+				c.write_file(&b, &data, &mut report)
+			})
+			.await;
 			if r.is_err() && dialog.cancelled() {
 				return Ok(false);
 			}
@@ -330,7 +346,8 @@ pub async fn transfer(w: Window, items: Vec<Item>, target: Place, duplicate: boo
 					&format!("From {} to {}", folder_text(&w, from), folder_text(&w, to)),
 				);
 				dialog.set_fraction(0.0);
-				if replace.must_ask(exists(&w, to).await) {
+				let present = exists(&w, to).await;
+				if replace.must_ask(present) {
 					let q = transfer::replace_question(&to.name());
 					let a = match dialogs::ask(
 						&dialog.window,
@@ -355,7 +372,7 @@ pub async fn transfer(w: Window, items: Vec<Item>, target: Place, duplicate: boo
 						}
 					}
 				}
-				match copy_one(&w, from, to, &dialog).await {
+				match copy_one(&w, from, to, &dialog, present).await {
 					Ok(true) => {}
 					Ok(false) => {
 						canceled = true;
@@ -867,14 +884,15 @@ async fn choose_handheld_folder(w: &Window, path: &Path) -> Option<(Place, Strin
 async fn send_renamed(w: Window, from: PathBuf, to: Place) {
 	let dialog = ProgressDialog::new(&w.win, "Copying 1 of 1", true);
 	dialog.set_text(&format!("Copying {}", to.name()), "");
-	if exists(&w, &to).await {
+	let present = exists(&w, &to).await;
+	if present {
 		let q = transfer::replace_question(&to.name());
 		if !dialogs::yes_no(&dialog.window, &q).await {
 			dialog.close();
 			return;
 		}
 	}
-	let res = copy_one(&w, &Place::Computer(from), &to, &dialog).await;
+	let res = copy_one(&w, &Place::Computer(from), &to, &dialog, present).await;
 	dialog.close();
 	after_change(&w, &to, None);
 	if let Err(msg) = res {

@@ -1554,3 +1554,108 @@ fn stop_inside(c: &Ctx, from: &Pane, name: &str, to: Side, fault: nspire_sim::Fa
 	sim.set_real_time(false);
 	r.map_err(|e| format!("{name}: {e}"))
 }
+
+/// Cancel never stops a file halfway when it replaces one: a cut-off write on the handheld would lose the old file
+/// and the new one. A receive still stops inside, since the computer's file is written only after a whole read.
+pub fn frame_cancel_replacing(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if w.selected_handheld().is_none() {
+		c.connect()?;
+	}
+	let old = vec![0x11u8; 4096];
+	let new: Vec<u8> = (0..48 * 1024u32).map(|i| (i * 13 % 251) as u8).collect();
+	let sim = c.sim();
+	std::fs::write(c.docs.join("frame-swap.tns"), &new).map_err(|e| e.to_string())?;
+	sim.add_file("/School/frame-swap.tns", &old)
+		.map_err(|e| format!("add_file: {e}"))?;
+	std::fs::write(c.docs.join("frame-swap-hh.tns"), &old).map_err(|e| e.to_string())?;
+	sim.add_file("/School/frame-swap-hh.tns", &new)
+		.map_err(|e| format!("add_file: {e}"))?;
+	c.go(&w.handheld, c.handheld_at("/School"))?;
+	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
+	let sent = replace_and_stop(
+		c,
+		&w.computer,
+		"frame-swap.tns",
+		Side::Handheld,
+		nspire_sim::Fault::DelayAcks {
+			delay: Duration::from_millis(600),
+			count: 1_000_000,
+		},
+	);
+	let on_handheld = sim.file("/School/frame-swap.tns");
+	let received = sent.and_then(|()| {
+		replace_and_stop(
+			c,
+			&w.handheld,
+			"frame-swap-hh.tns",
+			Side::Computer,
+			nspire_sim::Fault::SlowReplies {
+				service: 0x4060,
+				delay: Duration::from_millis(600),
+				count: 1_000_000,
+			},
+		)
+	});
+	let local = std::fs::read(c.docs.join("frame-swap-hh.tns")).ok();
+	let _ = std::fs::remove_file(c.docs.join("frame-swap.tns"));
+	let _ = std::fs::remove_file(c.docs.join("frame-swap-hh.tns"));
+	received?;
+	check(on_handheld.as_deref() == Some(&new[..]), || {
+		format!(
+			"the handheld holds {:?} bytes, not the whole new file",
+			on_handheld.map(|d| d.len())
+		)
+	})?;
+	check(local.as_deref() == Some(&old[..]), || {
+		format!(
+			"a stopped receive changed the computer's file: {:?} bytes",
+			local.map(|d| d.len())
+		)
+	})
+}
+
+/// Copy `name` from `from` over a file of that name on the other side under `fault`, answer Yes to Replace, press
+/// Cancel once the file is under way, then let the link run fast and wait for the transfer to end.
+fn replace_and_stop(c: &Ctx, from: &Pane, name: &str, to: Side, fault: nspire_sim::Fault) -> Result<(), String> {
+	let w = &c.w;
+	c.select(from, &[name])?;
+	w.activate("copy");
+	let sim = c.sim();
+	sim.set_real_time(true);
+	w.set_active(to);
+	w.activate("paste");
+	let started = || {
+		c.h.window("Copying 1 of 1")
+			.and_then(|d| find_type(d.upcast_ref(), "GtkProgressBar"))
+			.and_downcast::<gtk::ProgressBar>()
+			.is_some_and(|b| b.fraction() > 0.0)
+	};
+	// The fault slows only the file itself, not the listing and the question before it.
+	let asked = c.h.wait("the Replace question", 30, || c.h.window("Warning").is_some());
+	let r = asked.and_then(|()| {
+		sim.inject(fault);
+		c.h.answer("Warning", "Yes")
+	});
+	let r = r.and_then(|q| {
+		check(q.contains(&transfer::replace_question(name)), || q.clone())?;
+		c.wait("the file under way", started)?;
+		let dlg = c.h.window("Copying 1 of 1").ok_or("no progress")?;
+		find_button(dlg.upcast_ref(), "Cancel")
+			.ok_or("no Cancel")?
+			.emit_clicked();
+		drop(dlg);
+		// Past the driver's quarter-second check, so a stoppable write would have stopped by now.
+		c.h.pump(1000);
+		sim.clear_faults();
+		c.h.wait("the transfer ended", 60, || c.h.window("Copying 1 of 1").is_none())?;
+		c.h.pump(200);
+		if c.h.window("Information").is_some() {
+			c.h.answer("Information", "OK")?;
+		}
+		Ok(())
+	});
+	sim.clear_faults();
+	sim.set_real_time(false);
+	r.map_err(|e| format!("{name}: {e}"))
+}

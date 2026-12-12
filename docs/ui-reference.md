@@ -375,8 +375,10 @@ Behaviour of the actions `[SS p.29-30]` `[str: pxconnect]`:
   Nspire Desktop stops between files, and inside a file once the handheld stays silent for a quarter second
   (the driver's `Calculator::set_cancel`). A file that flows without such pauses runs to its end and is kept
   whole; `Operation was canceled.` then means the files after it. A receive stopped inside a file writes nothing
-  on the computer. A send stopped inside a file leaves nothing on the simulator; what a real handheld keeps was
-  not checked.
+  on the computer, so a file it was to replace stays as it was. A send or a handheld-to-handheld copy that
+  replaces a file of the same name is never stopped inside the file: it runs to its end, and Cancel takes
+  effect before the next file. A cut-off write could lose the old file and the new one on a real handheld. A
+  send stopped inside a new file leaves nothing on the simulator; what a real handheld keeps was not checked.
 - An OS file must be sent alone: `An operating system file must be sent independently.`
 
 ### 2.6 Lesson bundles
