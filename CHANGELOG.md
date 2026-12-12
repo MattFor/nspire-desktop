@@ -133,6 +133,51 @@
   empty field selected; the empty fields are kept in the saved program.
 - Python Shell: Variables ▸ Vars: Last Run Program and Vars: All insert a variable name.
 - AppStream metadata, so software centres can list the app.
+- Graphs: parametric and polar graphs, from Graph Entry/Edit or the entry line, where Up and Down step through
+  the name slots. Graph Trace follows every graph type.
+- Graphs: Analyze Graph finds a Zero, Minimum, Maximum, Intersection or Inflection between two clicked bounds.
+  dy/dx, Integral and Bounded Area measure the clicked graph and shade the region.
+- Graphs: Actions ▸ Hide/Show, Actions ▸ Attributes (line weight and style) and Trace ▸ Trace Step.
+- Geometry: Point On, Intersection Point(s), Midpoint, Perpendicular, Parallel, the two bisectors, Tangent, Circle
+  arc, Rectangle, Polygon, Regular Polygon (star polygons too), Compass, Locus and the five transformations.
+- Geometry: Length, Area, Slope, Angle and Directed Angle with TI's numbers, Calculate, Measurement transfer, Text,
+  Hide/Show, Delete all, Attributes and Settings. A drag on empty space pans the page, and View ▸ Hide Scale hides
+  the scale.
+- Data & Statistics: box plots, histograms, normal probability plots, scatter and X-Y line plots, and dot, bar and
+  pie charts of a string list. Plot Properties adds and removes variables.
+- Data & Statistics: all twelve regressions, run with TI's own commands so that `stat.` variables exist, and
+  movable lines that can be dragged, removed and locked.
+- Lists & Spreadsheet: the Statistics menu writes its results into columns, as TI's dialogs do. Actions ▸ Sort and
+  Move Column, and Data ▸ Quick Graph, which plots columns in a Data & Statistics pane beside the sheet.
+- Program Editor: Actions ▸ Find, Find and Replace, Go to Line, Change Library Access and Rename. Programs run
+  `getKey()`, `Wait` and `DispAt`. F12 breaks a program; Esc does too until the program calls `getKey()`.
+- Calculator: Add New Line in a Func or Prgm block, and Actions ▸ Library ▸ Refresh Libraries.
+- Utilities: Libraries lists the current problem's and each MyLib library's public objects, and the Unit
+  Conversion Assistant converts between TI's units. The Catalog's wand entries open their dialogs.
+- File ▸ Settings ▸ Preferences ▸ Library folder: where MyLib libraries load from, TI's
+  `Documents/TI-Nspire/MyLib` by default.
+- Notes: Format text... opens TI's palette, images resize by a drag of a corner or edge, and Q&A pages hide and
+  show their answer.
+- Python editor: Find, Replace, Go to Line, Insert Line Above, Paste Line Below, Rename and Create Copy. Tab goes
+  to the next snippet field, and empty fields show TI's grey hints. The editor and the Shell indent, dedent and
+  comment lines.
+- Python Shell: Run..., `dir()`, From PROGRAM import and Go to Python Editor.
+- Question pages can be answered: pick one or several choices, or type a response. Check Answer marks the right
+  choices in a self-check document, and Clear Answers empties one question or the whole document. TI 6.3 opens the
+  answers.
+- DataQuest pages open on their recorded runs, in TI's Meter, Graph and Table views. Analyze ▸ Statistics,
+  Integral and eight Curve Fit kinds give TI's figures on runs with no struck data.
+- Lua pages run their scripts in a confined process (Lua 5.1, no files, no network, memory and time limits). TI's
+  Stopwatch widget runs, and a script error shows TI's error page.
+- Insert ▸ Script Editor: write a Lua script, and Set Script stores it in the page. Insert ▸ Widget adds a widget
+  from the MyWidgets folder beside the library folder.
+- The status bar takes a typed Zoom or Boldness percent, and Boldness offers TI's 100 % to 200 %. Ctrl+Esc undoes
+  and Shift+Esc redoes.
+
+### Changed
+
+- The status bar's Settings opens on a double-click, and the Page Sorter's right-click menus follow TI's.
+- A program's output keeps its newest 1000 lines.
 
 ### Fixed
 
@@ -159,3 +204,16 @@
   time; it now uses about 4 KB.
 - Deleting an image from a Notes page also removes its picture from the document; Undo brings it back.
 - Group with an empty next page keeps a Top and Bottom layout.
+- Unplugging the handheld while a file in its list has the keyboard focus no longer crashes the app.
+- Captures and printed pages no longer include the capture popup.
+- A send the handheld refuses shows the reason, and an OS install refused for a low battery says so.
+- Files dragged out of the handheld are removed after an hour, not at logout.
+- A replugged handheld no longer takes the keyboard focus.
+- Big Lists pages stay responsive, and Graphs and Geometry pages with many objects open at once.
+- A Python or Lua script can no longer stall or crash the app, for example with a NUL in drawn text, a huge image
+  or a slow timer.
+- A program that grows a string or list past 16 MiB ends in Low Memory, and deep recursion ends in Recursion too
+  deep instead of closing the app. Long results show at once instead of after a 30 s wait.
+- More CAS answers in TI's form: an integral with no elementary antiderivative stays ∫, `solve` with a parameter
+  gives TI's condition, `factor` orders its factors as TI does, and a list of equal lists is a matrix.
+- serde_json 1.0.157, for three security advisories.
