@@ -68,6 +68,31 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	check(tags_at(0, 0) == ["word"] && tags_at(0, 4) == ["name"], || {
 		format!("{:?} {:?}", tags_at(0, 0), tags_at(0, 4))
 	})?;
+	// Only edited lines are coloured again: pasted lines get their colours, an edit inside a string stays a string.
+	let b = v.buffer();
+	b.insert(&mut b.end_iter(), "Disp \"a=b\"\n©note");
+	b.insert(&mut b.iter_at_line_offset(3, 7).ok_or("line 3")?, "If");
+	check(
+		tags_at(0, 0) == ["word"]
+			&& tags_at(3, 0) == ["word"]
+			&& tags_at(3, 7) == ["string"]
+			&& tags_at(3, 10) == ["string"]
+			&& tags_at(4, 1) == ["comment"]
+			&& tags_at(4, 4) == ["comment"],
+		|| {
+			format!(
+				"{:?} {:?} {:?} {:?}",
+				tags_at(3, 0),
+				tags_at(3, 7),
+				tags_at(4, 1),
+				tags_at(4, 4)
+			)
+		},
+	)?;
+	b.delete(&mut b.iter_at_line(3).ok_or("line 3")?, &mut b.end_iter());
+	check(v.body() == ["For k,1,3", "  Disp k", "EndFor", ""], || {
+		format!("{:?}", v.body())
+	})?;
 	// TI's counter: caret line / body lines.
 	let all = texts(v.root.upcast_ref()).join("\n");
 	check(all.contains("4/4"), || all.clone())?;

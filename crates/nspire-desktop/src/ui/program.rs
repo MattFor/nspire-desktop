@@ -356,6 +356,8 @@ pub struct ViewInner {
 	name: String,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
+	/// The first and last line edited since the last colouring.
+	edited: Cell<Option<(i32, i32)>>,
 }
 
 impl std::ops::Deref for ProgramView {
@@ -454,14 +456,32 @@ impl ProgramView {
 			name: p.name.clone(),
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
+			edited: Cell::new(None),
 		}));
 		v.show_position();
-		v.colour();
+		v.colour(0, i32::MAX);
+		// Only the lines an edit touched are coloured again (defect row 49).
+		let weak = Rc::downgrade(&v.0);
+		v.buffer.connect_insert_text(move |_, at, text| {
+			if let Some(v) = weak.upgrade() {
+				let n = text.matches('\n').count() as i32;
+				ProgramView(v).edited(at.line(), at.line() + n);
+			}
+		});
+		let weak = Rc::downgrade(&v.0);
+		v.buffer.connect_delete_range(move |_, s, e| {
+			if let Some(v) = weak.upgrade() {
+				let l = s.line().min(e.line());
+				ProgramView(v).edited(l, l);
+			}
+		});
 		let weak = Rc::downgrade(&v.0);
 		v.buffer.connect_changed(move |_| {
 			if let Some(v) = weak.upgrade().map(ProgramView) {
 				v.show_position();
-				v.colour();
+				if let Some((from, to)) = v.edited.take() {
+					v.colour(from, to);
+				}
 				v.schedule_flush();
 			}
 		});
@@ -469,7 +489,7 @@ impl ProgramView {
 		let weak = Rc::downgrade(&v.0);
 		v.view.connect_map(move |_| {
 			if let Some(v) = weak.upgrade().map(ProgramView) {
-				v.colour();
+				v.colour(0, i32::MAX);
 			}
 		});
 		let focus = gtk::EventControllerFocus::new();
@@ -543,9 +563,15 @@ impl ProgramView {
 		self.buffer.clone()
 	}
 
-	/// TI's colours: statement words blue, relations red, strings green, comments grey, names italic. A dark
-	/// theme gets lighter shades of the same colours.
-	fn colour(&self) {
+	/// Widens the lines to colour again by `from..=to`.
+	fn edited(&self, from: i32, to: i32) {
+		let r = self.edited.get().map_or((from, to), |(a, b)| (a.min(from), b.max(to)));
+		self.edited.set(Some(r));
+	}
+
+	/// TI's colours on body lines `from..=to`: statement words blue, relations red, strings green, comments grey,
+	/// names italic. A dark theme gets lighter shades of the same colours.
+	fn colour(&self, from: i32, to: i32) {
 		let b = &self.buffer;
 		let table = b.tag_table();
 		let fg = self.view.color();
@@ -572,10 +598,14 @@ impl ProgramView {
 					.build(),
 			);
 		}
-		let (start, end) = b.bounds();
-		b.remove_all_tags(&start, &end);
-		for (line, text) in self.body().iter().enumerate() {
-			let chars: Vec<char> = text.chars().collect();
+		for line in from..=to.min(b.line_count() - 1) {
+			let Some(start) = b.iter_at_line(line) else { break };
+			let mut end = start;
+			if !end.ends_line() {
+				end.forward_to_line_end();
+			}
+			b.remove_all_tags(&start, &end);
+			let chars: Vec<char> = b.text(&start, &end, false).chars().collect();
 			let mut i = 0;
 			while i < chars.len() {
 				let c = chars[i];
@@ -603,7 +633,7 @@ impl ProgramView {
 				} else {
 					(1, None)
 				};
-				let at = |o: usize| b.iter_at_line_offset(line as i32, o as i32);
+				let at = |o: usize| b.iter_at_line_offset(line, o as i32);
 				if let (Some(tag), Some(s), Some(e)) = (tag, at(i), at(i + len)) {
 					b.apply_tag_by_name(tag, &s, &e);
 				}
