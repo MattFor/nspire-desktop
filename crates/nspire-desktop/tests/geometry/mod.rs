@@ -676,6 +676,8 @@ pub fn editor_geometry_transformations(c: &Ctx) -> Result<(), String> {
 
 /// The screen pixel of page point `(x, y)`.
 fn screen(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(i32, i32), String> {
+	// A page built again (Undo, Redo, Settings) has no place in the window until the next frame lays it out.
+	c.wait("the page laid out", || v.area.width() > 0 && v.area.height() > 0)?;
 	let (px, py) = v.px_of(Pt::new(x, y));
 	let pt = v
 		.area
@@ -694,6 +696,7 @@ fn click(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
 
 /// One real click at widget pixel `(x, y)` of the page.
 fn click_px(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
+	c.wait("the page laid out", || v.area.width() > 0 && v.area.height() > 0)?;
 	let pt = v
 		.area
 		.compute_point(&c.w.win, &gtk::graphene::Point::new(x as f32, y as f32))
@@ -1023,8 +1026,6 @@ pub fn editor_geometry_mouse(c: &Ctx) -> Result<(), String> {
 	// The page shown after Redo takes clicks.
 	let v = tab(c)?.geometry_view().ok_or("no Geometry view")?;
 	w.activate_with("geometry-menu", "point");
-	c.wait("the Point tool", || v.tool() == Tool::Point)?;
-	c.h.pump(100);
 	click(c, &v, 46.0, 46.0)?;
 	c.wait("a point after Redo", || count("point") == 2)?;
 	w.activate("close-document");
