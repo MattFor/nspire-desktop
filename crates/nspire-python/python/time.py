@@ -1,6 +1,6 @@
 # time for Nspire Desktop: MicroPython's time with the handheld's epoch (2000-01-01) and clock().
 
-_t = _builtin('utime')
+_t = _utime
 _EPOCH = 946684800
 
 sleep = _t.sleep

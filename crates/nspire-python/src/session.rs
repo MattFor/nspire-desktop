@@ -1,13 +1,14 @@
 //! A running interpreter: the Shell state of one problem, driven over the host protocol.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::canvas::{DrawOp, encode_hex};
@@ -25,6 +26,12 @@ const QUEUE: usize = 64;
 const MAX_LINE: u64 = 8 << 20;
 /// What a crash report keeps of the lines that were no message.
 const MAX_DIAGNOSTIC: usize = 64 << 10;
+/// Most drawing operations in one [`Event::Draw`]: a program that draws without pause still gives the app
+/// bounded batches.
+const MAX_BATCH: usize = 1024;
+/// How long the host waits for the interpreter to read what it writes. The boot code reads whenever the host
+/// writes, so a child that stops reading is hostile and is killed: the app's thread must never block on it.
+const STALL: Duration = Duration::from_secs(3);
 const BOOTSTRAP: &str = "import _nshost\nexec(compile(eval(_nshost.recv()),'<boot>','exec'))";
 
 /// Python modules bundled with the runner, served to `import` by name.
@@ -208,6 +215,8 @@ impl std::error::Error for SessionError {}
 struct State {
 	busy: bool,
 	command: u64,
+	/// The current command's secret: only the boot code knows it, so user code cannot forge `s`, `f` or `e`.
+	token: i64,
 	file: String,
 	/// The interpreter reported `('s',)` for the current command: SIGINT now lands inside it.
 	running: bool,
@@ -235,12 +244,28 @@ impl Shared {
 		self.state.lock().unwrap_or_else(|e| e.into_inner())
 	}
 
+	/// Writes one line; the pipe is non-blocking, so a child that stops reading is killed after `STALL`.
 	fn write(&self, line: &str) -> Result<(), SessionError> {
 		let mut stdin = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
 		let pipe = stdin.as_mut().ok_or(SessionError::Exited)?;
-		pipe.write_all(line.as_bytes())
-			.and_then(|()| pipe.flush())
-			.map_err(|_| SessionError::Exited)
+		let mut rest = line.as_bytes();
+		while !rest.is_empty() {
+			match pipe.write(rest) {
+				Ok(n) => rest = &rest[n..],
+				Err(e) if e.kind() == ErrorKind::Interrupted => {}
+				Err(e) if e.kind() == ErrorKind::WouldBlock => {
+					let timeout = Timespec::try_from(STALL).ok();
+					let mut fds = [PollFd::new(&*pipe, PollFlags::OUT)];
+					if !matches!(poll(&mut fds, timeout.as_ref()), Ok(1..)) {
+						self.signal(&self.state(), Signal::KILL);
+						stdin.take();
+						return Err(SessionError::Exited);
+					}
+				}
+				Err(_) => return Err(SessionError::Exited),
+			}
+		}
+		Ok(())
 	}
 
 	fn reply(&self, id: i64, value: Value) {
@@ -294,6 +319,8 @@ impl Session {
 		else {
 			return Err(StartError::Spawn(std::io::Error::other("missing pipes")));
 		};
+		// Without O_NONBLOCK a child that never reads would block `write` for good.
+		rustix::io::ioctl_fionbio(&stdin, true).map_err(|e| StartError::Spawn(e.into()))?;
 		read_lines(stderr, tx.clone());
 		read_raw(stdout, tx);
 		let shared = Arc::new(Shared {
@@ -362,7 +389,7 @@ impl Session {
 	}
 
 	fn command(&self, file: String, msg: &[Value]) -> Result<(), SessionError> {
-		{
+		let token = {
 			let mut st = self.shared.state();
 			if st.exited || st.stopping {
 				return Err(SessionError::Exited);
@@ -374,8 +401,12 @@ impl Session {
 			st.keys_read = false;
 			st.command += 1;
 			st.file = file;
-		}
-		self.shared.write(&tuple(msg))
+			st.token = secret();
+			st.token
+		};
+		let mut msg = msg.to_vec();
+		msg.push(Value::Int(token));
+		self.shared.write(&tuple(&msg))
 	}
 
 	/// Answers the outstanding [`Request`].
@@ -575,7 +606,12 @@ impl Pump {
 				Msg::Closed => open -= 1,
 				Msg::Raw(text) => self.emit(Event::Output(text)),
 				Msg::Line(line) => match protocol::parse(&line) {
-					Some(Value::List(items)) => self.dispatch(items),
+					Some(Value::List(items)) => {
+						self.dispatch(items);
+						if self.draws.len() >= MAX_BATCH {
+							self.flush();
+						}
+					}
 					_ => note(&mut self.diagnostic, &line),
 				},
 			}
@@ -599,6 +635,7 @@ impl Pump {
 
 	fn dispatch(&mut self, items: Vec<Value>) {
 		let Some(Value::Str(tag)) = items.first() else { return };
+		let token = self.shared.state().token;
 		match (tag.as_str(), &items[1..]) {
 			("o", [Value::Str(text)]) => self.emit(Event::Output(text.clone())),
 			("d", args) => {
@@ -607,7 +644,7 @@ impl Pump {
 				}
 			}
 			("h", []) => self.emit(Event::ClearHistory),
-			("s", []) => {
+			("s", [Value::Int(t)]) if *t == token => {
 				let mut st = self.shared.state();
 				st.running = true;
 				if st.break_for == Some(st.command) {
@@ -615,12 +652,12 @@ impl Pump {
 				}
 			}
 			("c", [Value::Int(id), Value::Str(op), args @ ..]) => self.request(*id, op, args),
-			("f", [Value::List(names)]) => {
+			("f", [Value::Int(t), Value::List(names)]) if *t == token => {
 				self.done();
 				let globals = names.iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
 				self.emit(Event::Finished { globals });
 			}
-			("e", [Value::Str(kind), Value::Str(traceback)]) => {
+			("e", [Value::Int(t), Value::Str(kind), Value::Str(traceback)]) if *t == token => {
 				let file = self.done();
 				self.emit(Event::Error(program_error(kind, traceback, &file)));
 			}
@@ -758,6 +795,12 @@ impl Pump {
 		}
 		self.emit(Event::Exited(reason));
 	}
+}
+
+/// A number the child cannot guess: std's hasher keys are random per process.
+fn secret() -> i64 {
+	use std::hash::{BuildHasher, Hasher};
+	std::hash::RandomState::new().build_hasher().finish().cast_signed()
 }
 
 /// Builds the Shell's view of a traceback: frames of the runner's own code are dropped (TI's built-in modules

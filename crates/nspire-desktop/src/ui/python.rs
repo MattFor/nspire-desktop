@@ -181,10 +181,39 @@ fn set_globals(tab: &DocTab, names: Vec<String>) {
 	}
 }
 
+/// Most Shell text kept: a program that prints without end neither grows memory nor slows the text view.
+const MAX_LOG: usize = 1 << 20;
+
+/// Drops the older half of a transcript over `MAX_LOG`, from a line start where one follows; true if it did.
+fn trim_log(log: &mut String) -> bool {
+	if log.len() <= MAX_LOG {
+		return false;
+	}
+	let mut cut = log.len() - MAX_LOG / 2;
+	while !log.is_char_boundary(cut) {
+		cut += 1;
+	}
+	if let Some(n) = log[cut..].find('\n').filter(|n| cut + n + 1 < log.len()) {
+		cut += n + 1;
+	}
+	log.drain(..cut);
+	true
+}
+
 fn append(tab: &DocTab, text: &str) {
-	tab.python.log.borrow_mut().push_str(text);
+	let trimmed = {
+		let mut log = tab.python.log.borrow_mut();
+		log.push_str(text);
+		trim_log(&mut log).then(|| log.clone())
+	};
 	for v in tab.shell_views() {
-		v.append(text);
+		match &trimmed {
+			Some(all) => {
+				v.buffer.set_text(all);
+				v.scroll_to_end();
+			}
+			None => v.append(text),
+		}
 	}
 }
 
@@ -565,11 +594,15 @@ fn number(text: &str) -> Option<Value> {
 		.or_else(|| t.parse::<f64>().ok().map(Value::Float))
 }
 
+/// Most digits of an int a program stores or passes to `eval_function`.
+const MAX_DIGITS: usize = 10_000;
+
 /// A Python number as TI linear text.
 fn ti_number(v: &Value) -> Option<String> {
 	let s = match v {
 		Value::Int(i) => i.to_string(),
-		Value::BigInt(s) => s.clone(),
+		// The digits go through quadratic parsing on the app's thread: bound them.
+		Value::BigInt(s) if s.len() <= MAX_DIGITS => s.clone(),
 		Value::Float(f) => format!("{f:?}"),
 		Value::Bool(b) => i32::from(*b).to_string(),
 		_ => return None,
@@ -1465,7 +1498,7 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 			}
 			// ponytail: every plot_xy symbol is a 3 x 3 dot; TI's 13 symbols are not recorded yet.
 			DrawOp::PlotXY { x, y, .. } => {
-				cr.rectangle(f(*x - 1), f(*y - 1), 3.0, 3.0);
+				cr.rectangle(f(*x) - 1.0, f(*y) - 1.0, 3.0, 3.0);
 				cr.fill()?;
 			}
 			DrawOp::Image {
@@ -1501,14 +1534,15 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 	Ok(())
 }
 
-/// Most shapes the drawing screen keeps; more are flattened into one picture, so a program that draws without end
-/// neither slows down painting nor grows memory.
+/// Most shapes the drawing screen keeps, and most bytes they may hold (images, long polygons); more are flattened
+/// into one picture, so a program that draws without end neither slows down painting nor grows memory.
 const MAX_SHAPES: usize = 4096;
+const MAX_SHAPE_BYTES: usize = 16 << 20;
 
 /// A batch of drawing applied to the screen.
 fn draw(canvas: &mut Canvas, ops: &[DrawOp]) {
 	canvas.apply(ops);
-	canvas.compact(MAX_SHAPES, picture);
+	canvas.compact(MAX_SHAPES, MAX_SHAPE_BYTES, picture);
 }
 
 /// Shapes as one screen-sized image.
@@ -2039,6 +2073,37 @@ mod tests {
 		assert_eq!(r.newer(), "");
 		r.push("b");
 		assert_eq!(r.older(), Some("b"));
+	}
+
+	#[test]
+	fn host_values_from_a_program_are_bounded() {
+		let mut log = "ab\n".repeat(MAX_LOG / 3);
+		assert!(!trim_log(&mut log));
+		log.push_str("ab\nab\n");
+		assert!(trim_log(&mut log));
+		assert!(
+			log.len() <= MAX_LOG / 2 && log.starts_with("ab\n"),
+			"a line start: {:?}",
+			&log[..4]
+		);
+		let mut long = "é".repeat(MAX_LOG);
+		assert!(trim_log(&mut long) && long.starts_with('é'));
+		assert_eq!(
+			ti_number(&Value::BigInt("9".repeat(MAX_DIGITS))).map(|s| s.len()),
+			Some(MAX_DIGITS)
+		);
+		assert_eq!(ti_number(&Value::BigInt("9".repeat(MAX_DIGITS + 1))), None);
+		// Wire coordinates at the ends of i32 paint without overflow.
+		let mut c = Canvas::new();
+		draw(
+			&mut c,
+			&[DrawOp::PlotXY {
+				x: i32::MIN,
+				y: i32::MAX,
+				shape: 1,
+			}],
+		);
+		assert!(render(&c).is_some());
 	}
 
 	#[test]

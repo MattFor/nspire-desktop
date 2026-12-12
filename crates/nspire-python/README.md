@@ -158,8 +158,26 @@ A `.tns` someone sends you must never run commands or touch files. Three layers 
 - **No CPU limit.** TI has none either: infinite loops are ended with Break.
 
 **Forging messages.** Protocol lines are `repr()` tuples, so no printed text can span or forge a line, and `print`
-never reaches stderr. A program can call `_nshost.send` itself, but that gives it nothing beyond what the `ti_*`
-API already allows: drawing, requesting variables, input.
+never reaches stderr. The runner keeps nothing that user code can reach:
+
+- The boot code's names are locals of one function. `__main__`, and so each function's `__globals__`, is the
+  Shell's own namespace, as on the handheld. TI's Python has no `__globals__` at all **[TI: no such qstr in
+  phoenix.dll]**.
+- The import hook refuses `_nshost`. The bundled modules get `_call`, `_msg` and `utime`, not the raw import.
+- A program can still reach the raw channel: `del builtins.__import__` gives back MicroPython's own import, and
+  `_nshost` is a built-in module. Closing that needs a change to the C module and a rebuild of every installed
+  interpreter. Until then the host is the boundary.
+
+**The host treats every line as hostile.**
+
+- Lines over 8 MiB are dropped unread, nesting is capped at 64, and a crash report keeps 64 KiB.
+- `s`, `f` and `e` carry the command's token, a random number in the command's line. A program that forges them
+  can neither end its own command early (which would turn Break off) nor list names.
+- The stdin pipe is non-blocking. A child that does not read for 3 s is killed, so neither the app's thread nor
+  the pump can block on it.
+- Drawing comes in batches of at most 1024 operations. Non-finite arc angles are refused.
+- The app bounds the rest: the drawing screen is flattened past 4096 shapes or 16 MiB, the Shell keeps the last
+  MiB of text, and a stored or passed int has at most 10 000 digits.
 
 **Not done.** There is no seccomp filter. The child cannot be filtered without code between fork and exec (no
 `unsafe`), and the launcher thread needs `clone`/`execve` itself. The build and Landlock already cover the threats.
@@ -168,22 +186,22 @@ API already allows: drawing, requesting variables, input.
 
 **Interpreter → host:** one line on stderr per message, `repr()` of a tuple, parsed by `src/protocol.rs`:
 
-| Message                  | Meaning                                                                                                              |
-|--------------------------|----------------------------------------------------------------------------------------------------------------------|
-| `('ready',)`             | boot done                                                                                                            |
-| `('s',)`                 | command started                                                                                                      |
-| `('o', text)`            | output                                                                                                               |
-| `('d', op, *args)`       | one drawing operation, in pixels (`set_window` is resolved in Python)                                                |
-| `('h',)`                 | `clear_history()`                                                                                                    |
-| `('c', id, op, *args)`   | a request: `input`, `recall`, `recall_list`, `store`, `store_list`, `eval`, `key`, `mouse`, `image`, `lib`, `module` |
-| `('f', [globals])`       | command finished                                                                                                     |
-| `('e', kind, traceback)` | command failed                                                                                                       |
+| Message                         | Meaning                                                                                                              |
+|---------------------------------|----------------------------------------------------------------------------------------------------------------------|
+| `('ready',)`                    | boot done                                                                                                            |
+| `('s', token)`                  | command started                                                                                                      |
+| `('o', text)`                   | output                                                                                                               |
+| `('d', op, *args)`              | one drawing operation, in pixels (`set_window` is resolved in Python)                                                |
+| `('h',)`                        | `clear_history()`                                                                                                    |
+| `('c', id, op, *args)`          | a request: `input`, `recall`, `recall_list`, `store`, `store_list`, `eval`, `key`, `mouse`, `image`, `lib`, `module` |
+| `('f', token, [globals])`       | command finished                                                                                                     |
+| `('e', token, kind, traceback)` | command failed                                                                                                       |
 
 **Host → interpreter:** one line on stdin per message, a Python literal read with `eval`:
 
-- `("run", name, source)`;
-- `("exec", source)`;
-- `("check", name, source)`: compile only (Check Syntax), then `('f', …)` or the `SyntaxError`;
+- `("run", name, source, token)`;
+- `("exec", source, token)`;
+- `("check", name, source, token)`: compile only (Check Syntax), then `('f', …)` or the `SyntaxError`;
 - `("r", id, value)` / `("x", id, kind, message)`.
 
 Replies carry the request id, and late replies (after a Break) are dropped.
@@ -192,8 +210,8 @@ Replies carry the request id, and late replies (after a Break) are dropped.
 `get_key(1)` waits) and `mouse`. The others become `Event::Request` for the app, because the document's variable
 table is the source of truth.
 
-**Ordering.** Consecutive drawing operations that are already queued arrive as one `Event::Draw`. Order relative
-to output and requests is kept.
+**Ordering.** Consecutive drawing operations that are already queued arrive as one `Event::Draw`, up to 1024.
+Order relative to output and requests is kept.
 
 **Error reporting.** Tracebacks drop the runner's own frames and the bundled modules' frames, as TI's C modules
 never appear. `ProgramError::line` is the innermost line in the program, or the Shell input, for _Go to Line_.
@@ -227,7 +245,8 @@ never appear. `ProgramError::line` is the innermost line in the program, or the 
 - `tests/language.rs`: what TI accepts and rejects;
 - `tests/modules.rs`: every `ti_*` function, including the guidebook samples;
 - `tests/protocol.rs`: ordering, batching, 1 MB and 20 000-line output, binary-safe text both ways, crash, start
-  failures, API misuse, Break with a pending request.
+  failures, API misuse, Break with a pending request, hostile lines, forged messages, and a fake child (a bash
+  script) that floods, stalls or dies in the middle of a line.
 
 **Not tested against TI.** The TI oracle (`docs/editor-design.md` §9.2) does not save the Python Shell's output in
 the `.tns`. Golden runs would need clipboard or screenshot capture, so they are not part of this suite yet (see open

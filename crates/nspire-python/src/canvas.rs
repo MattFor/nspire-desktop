@@ -205,9 +205,10 @@ impl DrawOp {
 			Value::Int(v) => i32::try_from(*v).ok(),
 			_ => None,
 		};
+		// NaN or infinite angles put Cairo in an error state that ends the painting of the whole screen.
 		let float = |i: usize| match a.get(i)? {
 			Value::Int(v) => Some(*v as f64),
-			Value::Float(v) => Some(*v),
+			Value::Float(v) => Some(*v).filter(|v| v.is_finite()),
 			_ => None,
 		};
 		let points = || -> Option<Vec<(i32, i32)>> {
@@ -350,6 +351,19 @@ pub struct Shape {
 	pub pen: (PenSize, PenStyle),
 }
 
+impl Shape {
+	/// About the memory the shape holds, so a screen can be bounded in bytes as well as in shapes.
+	pub fn bytes(&self) -> usize {
+		size_of::<Shape>()
+			+ match &self.op {
+				DrawOp::Poly(p) | DrawOp::FillPoly(p) => p.len() * size_of::<(i32, i32)>(),
+				DrawOp::Text { text, .. } => text.len(),
+				DrawOp::Image { rgb, .. } => rgb.len(),
+				_ => 0,
+			}
+	}
+}
+
 /// The Python screen of one session.
 #[derive(Clone, Debug)]
 pub struct Canvas {
@@ -417,10 +431,11 @@ impl Canvas {
 	}
 
 	/// Replaces the shapes of the screen, and of the off-screen buffer, with the one shape `picture` paints them as
-	/// once there are more than `limit`: a program that draws without end holds a bounded list.
-	pub fn compact(&mut self, limit: usize, picture: impl Fn(&[Shape]) -> Option<Shape>) {
+	/// once there are more than `limit` or they hold more than `max_bytes`: a program that draws without end holds a
+	/// bounded list.
+	pub fn compact(&mut self, limit: usize, max_bytes: usize, picture: impl Fn(&[Shape]) -> Option<Shape>) {
 		for list in std::iter::once(&mut self.screen).chain(self.back.as_mut()) {
-			if list.len() > limit
+			if (list.len() > limit || list.iter().map(Shape::bytes).sum::<usize>() > max_bytes)
 				&& let Some(p) = picture(list)
 			{
 				*list = vec![p];
@@ -489,14 +504,38 @@ mod tests {
 				pen: (PenSize::Thin, PenStyle::Solid),
 			})
 		};
-		c.compact(2, picture);
+		c.compact(2, usize::MAX, picture);
 		assert_eq!(c.shapes().len(), 2, "within the limit");
-		c.compact(1, picture);
+		c.compact(1, usize::MAX, picture);
 		assert!(matches!(&c.shapes()[0].op, DrawOp::Text { text, .. } if text == "2"));
 		c.apply(&[DrawOp::PaintBuffer]);
 		assert!(
 			matches!(&c.shapes()[0].op, DrawOp::Text { text, .. } if text == "3"),
 			"the buffer too"
+		);
+		// Few shapes that hold much memory (images, long polygons) are flattened too.
+		let mut c = Canvas::new();
+		let image = DrawOp::Image {
+			x: 0,
+			y: 0,
+			width: 100,
+			height: 100,
+			rgb: vec![0; 30_000].into(),
+		};
+		c.apply(&[image.clone(), image]);
+		c.compact(10, 50_000, picture);
+		assert_eq!(c.shapes().len(), 1);
+		assert_eq!(
+			DrawOp::from_wire(&[
+				"arc".into(),
+				0.into(),
+				0.into(),
+				9.into(),
+				9.into(),
+				Value::Float(f64::NAN),
+				1.into()
+			]),
+			None
 		);
 	}
 

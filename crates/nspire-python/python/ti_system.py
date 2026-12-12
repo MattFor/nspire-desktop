@@ -1,7 +1,7 @@
 # ti_system for Nspire Desktop: data sharing with the document's variables, keys, mouse and time.
 # The document's variable table (in the app) is the source of truth; every call is a host round trip.
 
-_time = _builtin('utime')
+_time = _utime
 
 
 def _name(name):

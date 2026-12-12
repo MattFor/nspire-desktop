@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{Host, output};
@@ -242,22 +244,154 @@ fn a_slow_reader_holds_the_program_back() {
 	assert!((printed..=printed + 1).contains(&o.output.lines().count()));
 }
 
-/// Every line from the interpreter is hostile. User code reaches `_nshost` (`import _nshost`, `import __main__`,
-/// `print.__globals__`), so a program can write any line on the protocol pipe; the host stays up. Lines longer than
-/// the heap allows are tested in `session::tests`.
+/// The one way left from user code to the raw channel: `import _nshost` is refused by the runner's import hook,
+/// and deleting the hook gives back MicroPython's own import (closing that needs the C module, README).
+const CHANNEL: &str =
+	"import builtins\ntry:\n    del builtins.__import__\nexcept KeyError:\n    pass\nimport _nshost\n";
+
+/// Every line from the interpreter is hostile: a program can write any line on the protocol pipe, and the host
+/// stays up. Lines longer than the heap allows are tested in `session::tests`.
 #[test]
 fn hostile_protocol_lines_leave_the_host_up() {
 	let mut h = Host::start();
 	// Nesting deeper than the host's stack (it aborted the app).
 	assert_eq!(
-		h.run("import _nshost\n_nshost.send('(' * 200000)\nprint('after')").ok(),
+		h.run(&format!("{CHANNEL}_nshost.send('(' * 200000)\nprint('after')"))
+			.ok(),
 		"after\n"
 	);
 	// Junk lines as long as the heap allows, many times.
-	let o = h.run("import _nshost\nfor i in range(20):\n  _nshost.send('x' * 2000000)\nprint('after')");
+	let o = h.run(&format!(
+		"{CHANNEL}for i in range(20):\n  _nshost.send('x' * 2000000)\nprint('after')"
+	));
 	assert_eq!(o.ok(), "after\n");
 	// A request for image number -2**63 (the host computed n - 1).
-	let o = h.run("import _nshost\n_nshost.send(repr(('c', 1, 'image', -2**63)))\nprint('after')");
+	let o = h.run(&format!(
+		"{CHANNEL}_nshost.send(repr(('c', 1, 'image', -2**63)))\nprint('after')"
+	));
 	assert_eq!(o.ok(), "after\n");
 	assert_eq!(h.run("print('still')").ok(), "still\n");
+}
+
+/// The runner keeps nothing user code can reach: TI's Python has no `_nshost`, and `__main__` (also each
+/// function's `__globals__`) is the Shell's own namespace, as on the handheld.
+#[test]
+fn user_code_cannot_reach_the_runner() {
+	let mut h = Host::start();
+	assert_eq!(h.run("import _nshost").err().kind, "ImportError");
+	assert_eq!(h.run("__import__('_nshost')").err().kind, "ImportError");
+	let o = h.run("x = 1\nimport __main__\nprint(sorted(__main__.__dict__), sorted(print.__globals__))");
+	assert_eq!(o.ok(), "['__main__', '__name__', 'x'] ['__main__', '__name__', 'x']\n");
+	assert_eq!(h.exec("__main__.x").ok(), "1\n", "the Shell's names, as on TI");
+	let o =
+		h.run("import ti_system, time\nprint([n for n in dir(ti_system) + dir(time) if n in ('_builtin', '_nshost')])");
+	assert_eq!(o.ok(), "[]\n");
+}
+
+/// `s`, `f` and `e` carry the command's secret: a program that sends them itself neither ends its command early
+/// (which made Break do nothing) nor lists forged names.
+#[test]
+fn a_program_cannot_end_its_own_command() {
+	let mut h = Host::start();
+	let o = h.run(
+		"import ti_system\nti_system._msg('f', 0, ['forged'])\nti_system._msg('e', 0, 'X', 'y')\nti_system._msg('s', \
+		 0)\nprint('after')\ny = 2",
+	);
+	assert_eq!(o.ok(), "after\n");
+	assert_eq!(o.globals, ["ti_system", "y"]);
+	h.session
+		.run(
+			"prog",
+			&format!("{CHANNEL}_nshost.send(repr(('f', 1, [])))\nwhile True:\n    pass"),
+		)
+		.unwrap();
+	std::thread::sleep(Duration::from_millis(300));
+	h.session.interrupt();
+	assert_eq!(h.collect().err().kind, "KeyboardInterrupt");
+}
+
+/// A stand-in interpreter: a bash script (builtins only, the sandbox forbids fork) that takes the boot line,
+/// reports ready and then runs `body`. Not dash: it moves the script's descriptor above 10, past the limit of 8.
+fn fake_child(dir: &tempfile::TempDir, body: &str) -> Config {
+	let path = dir.path().join("fake-interpreter");
+	std::fs::write(
+		&path,
+		// One permanent redirection: a per-command one saves a descriptor above 10 too.
+		format!("#!/bin/bash\nexec 1>&2\nread -r boot\necho \"('ready',)\"\n{body}\n"),
+	)
+	.expect("write the fake interpreter");
+	std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("make it executable");
+	Config {
+		interpreter: Some(path),
+		..Config::default()
+	}
+}
+
+/// A child that asks without reading fills the pipe; the host kills it instead of blocking the app's thread
+/// (here a key press, while the pump waits to answer).
+#[test]
+fn a_child_that_stops_reading_is_stopped() {
+	let dir = tempfile::tempdir().unwrap();
+	let body = "read -r cmd\necho \"('c', 0, 'key', True)\"\ni=1\nwhile [ $i -le 300 ]; do echo \"('c', $i, \
+	            'lib', 'ti_plotlib')\"; i=$((i+1)); done\nwhile :; do :; done";
+	let (session, events) = Session::start(fake_child(&dir, body)).unwrap();
+	let session = Arc::new(session);
+	session.exec("x").unwrap();
+	std::thread::sleep(Duration::from_millis(300));
+	let (tx, rx) = std::sync::mpsc::channel();
+	let s = session.clone();
+	std::thread::spawn(move || {
+		s.press_key("a");
+		let _ = tx.send(());
+	});
+	rx.recv_timeout(Duration::from_secs(10))
+		.expect("a key press returns while the child does not read");
+	let exited = events
+		.iter()
+		.find_map(|e| match e {
+			Event::Exited(r) => Some(r),
+			_ => None,
+		})
+		.unwrap();
+	assert!(
+		matches!(exited, ExitReason::Crashed { signal: Some(9), .. }),
+		"{exited:?}"
+	);
+}
+
+/// Draw floods come in bounded batches; the finish counts only with the command's token; a child that dies in the
+/// middle of a line is reported with that line.
+#[test]
+fn a_fake_child_floods_finishes_and_dies() {
+	let dir = tempfile::tempdir().unwrap();
+	let body = "read -r cmd\nt=${cmd%, )}\nt=${t##*, }\necho \"('s', $t)\"\ni=0\nwhile [ $i -lt 5000 ]; do echo \
+	            \"('d', 'line', 0, 0, 1, 1)\"; i=$((i+1)); done\necho \"('f', 7, ['forged'])\"\necho \"('f', $t, \
+	            ['x'])\"\nread -r cmd\nprintf \"('o', 'half\"\nexit 3";
+	let mut h = Host::with(fake_child(&dir, body));
+	h.session.exec("x").unwrap();
+	std::thread::sleep(Duration::from_millis(500));
+	let o = h.collect();
+	assert_eq!(o.globals, ["x"]);
+	assert_eq!(o.draws.len(), 5000);
+	let batches = o.events.iter().filter_map(|e| match e {
+		Event::Draw(ops) => Some(ops.len()),
+		_ => None,
+	});
+	assert!(batches.max().unwrap() <= 1024);
+	h.session.exec("y").unwrap();
+	let o = h.collect();
+	assert_eq!(o.err().kind, "SystemError");
+	let exited = o.exited.clone().or_else(|| {
+		h.events.iter().find_map(|e| match e {
+			Event::Exited(r) => Some(r),
+			_ => None,
+		})
+	});
+	match exited {
+		Some(ExitReason::Crashed { code, diagnostic, .. }) => {
+			assert_eq!(code, Some(3));
+			assert!(diagnostic.contains("('o', 'half"), "{diagnostic}");
+		}
+		other => panic!("{other:?}"),
+	}
 }

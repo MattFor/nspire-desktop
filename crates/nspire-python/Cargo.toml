@@ -13,7 +13,7 @@ include = ["src/**", "python/**", "micropython/build.sh", "micropython/nspire/**
 [dependencies]
 landlock = "0.4"
 rlimit = "0.10"
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["event", "process"] }
 tempfile = "3"
 
 [lints]
