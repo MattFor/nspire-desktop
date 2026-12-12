@@ -889,6 +889,7 @@ dependencies = [
  "nspire-doc",
  "nspire-geo",
  "nspire-link",
+ "nspire-lua",
  "nspire-math",
  "nspire-plot",
  "nspire-python",

@@ -17,7 +17,7 @@ pub const MEMORY: usize = 64 << 20;
 /// Drawing calls in one `on.paint`.
 const MAX_OPS: usize = 100_000;
 /// A request that runs longer ends with an error; the app kills the process a little later.
-const SOFT_LIMIT: Duration = Duration::from_secs(2);
+const SOFT_LIMIT: Duration = Duration::from_secs(1);
 /// TI's default font size.
 const DEFAULT_SIZE: f64 = 12.0;
 
@@ -42,7 +42,9 @@ fn emit<S: AsRef<str>>(lua: &Lua, parts: &[S]) {
 /// A message without mlua's wrapping and tracebacks.
 fn message(e: &Error) -> String {
 	match e {
-		Error::RuntimeError(m) | Error::SyntaxError { message: m, .. } => m.clone(),
+		Error::RuntimeError(m) | Error::SyntaxError { message: m, .. } => {
+			m.split("\nstack traceback:").next().unwrap_or_default().to_owned()
+		}
 		Error::CallbackError { cause, .. } => message(cause),
 		Error::MemoryError(_) => "not enough memory".into(),
 		e => e.to_string(),

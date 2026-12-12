@@ -4062,6 +4062,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_dataquest", apps::editor_dataquest),
 		("editor_script", apps::editor_script),
 		("editor_widget", apps::editor_widget),
+		("editor_lua", apps::editor_lua),
 		("qa_hostile_documents", qa::hostile_documents),
 		("qa_shell_blocks", qa::shell_blocks),
 		("qa_window_sizes", qa::window_sizes),
@@ -4185,5 +4186,20 @@ fn main() -> ExitCode {
 	let wrap: Vec<String> = std::env::var("NSPIRE_GUI_WRAP")
 		.map(|w| w.split_whitespace().map(str::to_owned).collect())
 		.unwrap_or_default();
-	common::run_with("gui", &wrap, &[("NSPIRE_PYTHON_INTERPRETER", python)], tests)
+	// The Lua pages run nspire-lua-host from the same target directory (this binary is in debug/build/*/*/out).
+	let lua = std::env::var("NSPIRE_LUA_HOST").unwrap_or_else(|_| {
+		let exe = std::env::current_exe().unwrap_or_default();
+		exe.ancestors()
+			.nth(5)
+			.unwrap_or(&exe)
+			.join(nspire_lua::HOST_NAME)
+			.display()
+			.to_string()
+	});
+	common::run_with(
+		"gui",
+		&wrap,
+		&[("NSPIRE_PYTHON_INTERPRETER", python), ("NSPIRE_LUA_HOST", lua)],
+		tests,
+	)
 }

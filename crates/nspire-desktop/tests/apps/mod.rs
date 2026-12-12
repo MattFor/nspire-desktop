@@ -545,3 +545,54 @@ pub fn editor_widget(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// The host processes this test process started that still run.
+fn lua_hosts() -> usize {
+	let me = std::process::id().to_string();
+	std::fs::read_dir("/proc")
+		.into_iter()
+		.flatten()
+		.flatten()
+		.filter_map(|e| std::fs::read_to_string(e.path().join("stat")).ok())
+		.filter(|stat| {
+			let comm = stat.split(['(', ')']).nth(1).unwrap_or_default();
+			let ppid = stat.rsplit(')').next().unwrap_or_default().split_whitespace().nth(1);
+			comm == "nspire-lua-host" && ppid == Some(me.as_str())
+		})
+		.count()
+}
+
+/// A Lua page runs its script in nspire-lua-host: `on.paint` draws, the timer and errors reach the page, and closing
+/// the document stops the host.
+pub fn editor_lua(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::NewApp;
+	let source = "local n = 0\n\
+		function on.paint(gc)\n  gc:setColorRGB(0, 90, 160)\n  gc:fillRect(10, 10, 120, 40)\n  \
+		gc:setColorRGB(255, 255, 255)\n  gc:setFont('sansserif', 'b', 16)\n  gc:drawString('ticks ' .. n, 18, 30, 'middle')\n  \
+		gc:setColorRGB(0, 0, 0)\n  gc:drawArc(150, 10, 40, 40, 0, 270)\n  gc:fillPolygon({200,50, 240,10, 240,50})\nend\n\
+		function on.timer()\n  n = n + 1\n  platform.window:invalidate()\n  if n == 3 then timer.stop(); error('three ticks') end\nend\n\
+		timer.start(0.05)\n";
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.docs.join("zzlua.tns");
+	let bytes = Document::new(NewApp::Lua { source: source.into() })
+		.save()
+		.map_err(|e| e.to_string())?;
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	let before = lua_hosts();
+	w.open_computer_document(path);
+	c.wait("Lua document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let root = t.window().ok_or("no window")?.win.clone();
+	c.wait("script error under the page", || {
+		super::common::texts(root.upcast_ref())
+			.iter()
+			.any(|s| s == "script:15: three ticks")
+	})?;
+	check(lua_hosts() == before + 1, || format!("{} hosts", lua_hosts()))?;
+	c.h.shot("lua-page.png")?;
+	drop((t, root));
+	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)?;
+	c.wait("host stopped", || lua_hosts() == before)
+}

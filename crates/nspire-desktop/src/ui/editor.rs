@@ -932,6 +932,7 @@ impl DocTab {
 						world.unwrap_or_default(),
 					))
 				}
+				Ok(App::Lua(s)) => View::Other(super::luaview::new(&s)),
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};

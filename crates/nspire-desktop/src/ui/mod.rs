@@ -21,6 +21,7 @@ mod graphwindow;
 mod info;
 mod keypad;
 pub mod lists;
+mod luaview;
 mod mathbox;
 mod mathview;
 mod mathwiz;
