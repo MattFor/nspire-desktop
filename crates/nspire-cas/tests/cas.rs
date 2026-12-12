@@ -718,9 +718,9 @@ fn strings_where_a_variable_belongs() {
 	session(
 		&DisplaySettings::default(),
 		&[
-			("solve(x=1,\"a\")", "Error: Argument must be a variable name"),
-			("d(x^2,\"a\")", "Error: Argument must be a variable name"),
-			("zeros(x^2-1,\"a\")", "Error: Argument must be a variable name"),
+			("solve(x=1,\"a\")", "Error: Argument must be a variable name."),
+			("d(x^2,\"a\")", "Error: Argument must be a variable name."),
+			("zeros(x^2-1,\"a\")", "Error: Argument must be a variable name."),
 			("approx(\"a\")", "\"a\""),
 			("piecewise(x,x>0)|x=\"a\"", "piecewise(\"a\",\"a\">0)"),
 			("when(x>0,x,0)|x=\"a\"", "piecewise(\"a\",\"a\">0,0,\"a\"≤0)"),
