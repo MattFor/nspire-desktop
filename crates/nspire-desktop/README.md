@@ -66,8 +66,8 @@ A partial item counts half. CAS answers are scored against the rows of TI's Refe
 | Application                   | TI's items | Done | Partial |
 |-------------------------------|------------|------|---------|
 | Window frame and menus        | 102        | 94   | 2       |
-| Content Explorer and handheld | 38         | 35   | 3       |
-| Calculator                    | 346        | 338  | 4       |
+| Content Explorer and handheld | 38         | 36   | 2       |
+| Calculator                    | 346        | 339  | 4       |
 | Notes                         | 40         | 35   | 1       |
 | Python                        | 367        | 359  | 0       |
 | Utilities and Catalog         | 1200       | 1126 | 0       |

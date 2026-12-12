@@ -42,7 +42,8 @@ To install, copy the three programs into one folder on `PATH`:
 install -Dm755 -t ~/.local/bin target/release/nspire-desktop target/release/nspire-lua-host target/release/nspire-micropython
 ```
 
-Build the interpreter and the app from the same commit: the runner and the interpreter must match.
+Build the interpreter and the app from the same commit: the runner and the interpreter must match. Delete an
+older `crates/nspire-python/micropython/build/` folder before you build a new interpreter.
 
 The [app's README](../crates/nspire-desktop/README.md) covers how handhelds are found, installing the launcher and
 icon, where settings are kept, and the table of what matches TI-Nspire CX CAS Student Software, what differs on

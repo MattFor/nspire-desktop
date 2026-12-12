@@ -151,7 +151,10 @@
   Move Column, and Data ▸ Quick Graph, which plots columns in a Data & Statistics pane beside the sheet.
 - Program Editor: Actions ▸ Find, Find and Replace, Go to Line, Change Library Access and Rename. Programs run
   `getKey()`, `Wait` and `DispAt`. F12 breaks a program; Esc does too until the program calls `getKey()`.
-- Calculator: Add New Line in a Func or Prgm block, and Actions ▸ Library ▸ Refresh Libraries.
+- Calculator: Add New Line in a Func or Prgm block, and Actions ▸ Library ▸ Refresh Libraries. Functions &
+  Programs ▸ Program Editor ▸ New... opens a new program on a page of its own.
+- Page Sorter: Cut, Copy, Paste and Delete on a problem move the whole problem with its variables.
+- Save to Handheld lists Type and Date Modified beside Name and Size.
 - Utilities: Libraries lists the current problem's and each MyLib library's public objects, and the Unit
   Conversion Assistant converts between TI's units. The Catalog's wand entries open their dialogs.
 - File ▸ Settings ▸ Preferences ▸ Library folder: where MyLib libraries load from, TI's
@@ -180,6 +183,7 @@
 
 - The status bar's Settings opens on a double-click, and the Page Sorter's right-click menus follow TI's.
 - A program's output keeps its newest 1000 lines.
+- Cancel stops a file inside its transfer when the handheld goes silent, not only between files.
 - Boldness changes the size of the Computer preview's page, as in TI's software, and new documents start at 150 %.
 
 ### Fixed
@@ -219,5 +223,6 @@
 - A program that grows a string or list past 16 MiB ends in Low Memory, and deep recursion ends in Recursion too
   deep instead of closing the app. Long results show at once instead of after a 30 s wait.
 - More CAS answers in TI's form: an integral with no elementary antiderivative stays ∫, `solve` with a parameter
-  gives TI's condition, `factor` orders its factors as TI does, and a list of equal lists is a matrix.
+  gives TI's condition, `factor` orders and splits its factors as TI does, `x*√(x)` is `x^(3/2)`, and a list of
+  equal lists is a matrix.
 - serde_json 1.0.157, for three security advisories.
