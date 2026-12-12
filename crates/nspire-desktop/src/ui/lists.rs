@@ -806,7 +806,8 @@ impl ListsView {
 		self.entry.set_margin_top(self.row_y(&m, p.row) as i32);
 		self.entry.set_width_request(w.max(m.row * 3.0) as i32);
 		self.entry.set_visible(true);
-		self.entry.grab_focus();
+		// Select-on-focus would clear a selection made just after it (Data Capture's `var`).
+		self.entry.grab_focus_without_selecting();
 		self.entry.set_position(-1);
 	}
 
@@ -846,6 +847,11 @@ impl ListsView {
 			}
 			FORMULA_ROW => {
 				let formula = opt.map(|f| if f.starts_with('=') { f } else { format!("={f}") });
+				// TI stores Data Capture's formula with a quote mark before the name.
+				let formula = formula.map(|f| {
+					let ti = model::capture_of(&f).map(|(n, a)| model::capture_formula(n, a));
+					ti.unwrap_or(f)
+				});
 				self.store_cells(Vec::new(), vec![(column, formula)]);
 				return;
 			}
@@ -922,6 +928,12 @@ impl ListsView {
 				jobs.push(model::Job::Column(c, f));
 			}
 		}
+		// Data Capture ▸ Automatic records the variable's value at once (TI run 6).
+		for (column, formula) in &formulas {
+			if let Some((name, true)) = formula.as_deref().and_then(model::capture_of) {
+				jobs.push(model::Job::Capture(*column, name.to_owned(), false));
+			}
+		}
 		self.run(&tab, sheet, jobs, edits);
 	}
 
@@ -973,10 +985,12 @@ impl ListsView {
 				self.select(Selection::at(Pos::new(col, COLUMN_ROW)));
 				self.widening.set(Some((col as usize, width.clamp(1, MAX_WIDTH))));
 			}
-			// TI types `=capture(var,1)` into the formula cell with `var` selected; here the caret waits there.
+			// TI types `=capture(var,1)` into the formula cell with `var` selected (TI run 6).
 			id if id.starts_with("capture:") => {
 				self.select(Selection::at(Pos::new(col, FORMULA_ROW)));
-				self.type_text(&format!("capture({CARET},{})", &id["capture:".len()..]));
+				self.type_text(&format!("capture(var{CARET},{})", &id["capture:".len()..]));
+				let end = self.entry.position();
+				self.entry.select_region(end - 3, end);
 			}
 			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),
@@ -1625,7 +1639,28 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 		}
 	}
 	for (pane, sheet, names) in runs {
-		let jobs = model::followers(&sheet, &names);
+		let mut jobs = model::followers(&sheet, &names);
+		jobs.extend(model::captures(&sheet, Some(&names)));
+		if !jobs.is_empty() {
+			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
+		}
+	}
+}
+
+/// Ctrl+. (TI's Data Capture key): each Manual capture column of the active problem records its variable's value into
+/// its next row, from any page of the problem (TI run 6).
+pub fn capture_now(tab: &DocTab) {
+	let problem = tab.active_pane().problem;
+	let mut runs = Vec::new();
+	if let Ok(p) = tab.doc.borrow().problem(problem) {
+		for pane in p.pages().flat_map(|page| page.panes().collect::<Vec<_>>()) {
+			if let (id, Ok(App::Lists(sheet))) = (pane.id(), pane.app()) {
+				runs.push((id, sheet));
+			}
+		}
+	}
+	for (pane, sheet) in runs {
+		let jobs = model::captures(&sheet, None);
 		if !jobs.is_empty() {
 			spawn(tab, pane, Weak::new(), model::Run::new(&sheet, jobs, Vec::new()));
 		}

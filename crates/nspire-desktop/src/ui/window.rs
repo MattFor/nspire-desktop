@@ -696,6 +696,7 @@ impl Window {
 			("win.ungroup", &["<Control>6"]),
 			("win.python-check", &["<Control>b"]),
 			("win.variables", &["<Control>l"]),
+			("win.data-capture", &["<Control>period"]),
 			("win.preview::handheld", &["<Alt><Shift>h"]),
 			("win.preview::computer", &["<Alt><Shift>c"]),
 		] {
@@ -1301,6 +1302,15 @@ impl Window {
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("lists-menu", item);
+		let item = gio::SimpleAction::new("data-capture", None);
+		let weak = self.downgrade();
+		item.connect_activate(move |_, _| {
+			if let Some(t) = weak.upgrade().and_then(|w| w.current_tab()) {
+				super::lists::capture_now(&t);
+			}
+		});
+		self.win.add_action(&item);
+		self.actions.borrow_mut().insert("data-capture", item);
 		let item = gio::SimpleAction::new("geometry-menu", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		item.connect_activate(move |_, p| {
@@ -2875,6 +2885,7 @@ impl Window {
 			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
 			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			("lists-menu", editable && is(nspire_doc::AppKind::Lists)),
+			("data-capture", editable),
 			("geometry-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			("datastats-menu", editable && is(nspire_doc::AppKind::DataStats)),
 			("question-menu", editable && is(nspire_doc::AppKind::Question)),

@@ -363,14 +363,14 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 	let widths = || stored(&t).map(|s| (s.columns[1].width, s.columns[2].width));
 	c.wait("widths", || widths() == Ok((44, 228)))
 		.map_err(|e| format!("{e}: {:?}", widths()))?;
-	// Data ▸ Data Capture ▸ Automatic: TI's text in D's formula cell, the caret where the name goes.
+	// Data ▸ Data Capture ▸ Manual: TI's text in D's formula cell with `var` selected, stored with TI's quote mark.
 	v.select(Selection::at(Pos::new(3, 2)));
-	activate_with(c, "lists-menu", "capture:1")?;
+	activate_with(c, "lists-menu", "capture:0")?;
 	c.h.pump(50);
 	type_keys(c, "xs\r")?;
 	c.wait("capture formula", || {
 		stored(&t)
-			.is_ok_and(|s| s.columns[3].formula.as_deref() == Some("=capture(xs,1)") && s.columns[3].cells.is_empty())
+			.is_ok_and(|s| s.columns[3].formula.as_deref() == Some("=capture('xs,0)") && s.columns[3].cells.is_empty())
 	})
 	.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| s.columns[3].formula.clone())))?;
 	c.h.shot("lists-9-resize-capture.png")?;
@@ -392,7 +392,7 @@ pub fn editor_lists_menus(c: &Ctx) -> Result<(), String> {
 		};
 		(f(1), f(2), f(3), s.columns[3].width)
 	};
-	let want = (None, Some("=capture(xs,1)".to_owned()), Some("=a1*10".to_owned()), 44);
+	let want = (None, Some("=capture('xs,0)".to_owned()), Some("=a1*10".to_owned()), 44);
 	c.wait("moved", || stored(&t).is_ok_and(|s| order(&s) == want))
 		.map_err(|e| format!("{e}: {:?}", stored(&t).map(|s| order(&s))))?;
 	// A click elsewhere ends Move Column: typing then edits the cell, and no column moves.
@@ -664,6 +664,79 @@ pub fn editor_lists_fill_page(c: &Ctx) -> Result<(), String> {
 			format!("stored in {all:?}")
 		})?;
 	}
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Data ▸ Data Capture ▸ Automatic as TI run 6: the formula with `var` selected, stored as `=capture('v,1)`; it
+/// records v's value at once and then each new value a Calculator page stores; the same value and Undo record
+/// nothing.
+pub fn editor_lists_capture(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "v:=1", false)?;
+	t.insert_page();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	activate_with(c, "lists-menu", "capture:1")?;
+	c.h.pump(50);
+	check(v.entry.text() == "=capture(var,1)", || v.entry.text().to_string())?;
+	check(v.entry.selection_bounds() == Some((9, 12)), || {
+		format!("{:?}", v.entry.selection_bounds())
+	})?;
+	c.h.shot("lists-capture-var.png")?;
+	type_keys(c, "v\r")?;
+	let column = |t: &DocTab| match t.doc.borrow().pane(pane(0, 1, 0)).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Lists(s)) => Some((s.columns[0].formula.clone(), data(&s, 0))),
+		_ => None,
+	};
+	let want = |values: &[&str]| {
+		let cells = (1..).zip(values).map(|(r, v)| (r, (*v).to_owned())).collect();
+		Some((Some("=capture('v,1)".to_owned()), cells))
+	};
+	c.wait("v recorded at once", || column(&t) == want(&["1"]))
+		.map_err(|e| format!("{e}: {:?}", column(&t)))?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("Calculator again", || t.calc_view().is_some())?;
+	calc_type(c, "v:=2", false)?;
+	calc_type(c, "v:=2", false)?;
+	calc_type(c, "v:=5", false)?;
+	c.wait("1, 2, 5", || column(&t) == want(&["1", "2", "5"]))
+		.map_err(|e| format!("{e}: {:?}", column(&t)))?;
+	t.undo();
+	c.h.pump(200);
+	check(column(&t) == want(&["1", "2"]), || format!("undo: {:?}", column(&t)))?;
+	// Manual in B: Enter records nothing; each Ctrl+. records v, also the same value; A (Automatic) stays.
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("Lists again", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(Selection::at(Pos::new(1, 1)));
+	activate_with(c, "lists-menu", "capture:0")?;
+	c.h.pump(50);
+	type_keys(c, "v\r")?;
+	let b = |t: &DocTab| match t.doc.borrow().pane(pane(0, 1, 0)).and_then(|p| p.app()) {
+		Ok(nspire_doc::App::Lists(s)) => (s.columns[1].formula.clone(), data(&s, 1), data(&s, 0).len()),
+		_ => (None, Vec::new(), 0),
+	};
+	let manual = |n: u32| {
+		let cells = (1..=n).map(|r| (r, "5".to_owned())).collect();
+		(Some("=capture('v,0)".to_owned()), cells, 2)
+	};
+	c.wait("Manual stored", || b(&t) == manual(0))
+		.map_err(|e| format!("{e}: {:?}", b(&t)))?;
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "ctrl+period"])?;
+	c.wait("Ctrl+. once", || b(&t) == manual(1))
+		.map_err(|e| format!("{e}: {:?}", b(&t)))?;
+	c.h.xdotool(&["key", "ctrl+period"])?;
+	c.wait("Ctrl+. twice", || b(&t) == manual(2))
+		.map_err(|e| format!("{e}: {:?}", b(&t)))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

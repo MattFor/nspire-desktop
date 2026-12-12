@@ -2376,9 +2376,15 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
   the left; the moved column keeps its name and width. In this app a bar marks where the column goes, Escape
   leaves it, and cell references follow the columns **[inferred]**.
 - `Actions ▸ Select ▸ Select Formula Range` is grey on a value of a column formula.
-- `Data ▸ Data Capture ▸ Automatic` on an empty formula cell types `=capture(var,1)` with `var` selected. This app
-  types `=capture(,1)` with the caret before the comma, `=capture(,0)` for `Manual` **[inferred]**, and does not
-  yet record the values.
+- `Data ▸ Data Capture ▸ Automatic` on an empty formula cell types `=capture(var,1)` with `var` selected, `Manual`
+  `=capture(var,0)`. TI stores `=capture('v,1)` in a column of type `capture column`; each captured cell is `=1` /
+  `1` (TI run 6).
+- Automatic records the value at once into row 1, then a row each time another application stores a new value. A
+  store of the same value records nothing (TI run 6). This app records nothing for an undefined variable
+  **[inferred]**, and Undo records nothing.
+- Manual records nothing on Enter. Ctrl+. records the value into the next row of each Manual column of the problem,
+  the same value too; it does not record into Automatic columns (TI run 6). In this app Ctrl+. is tested on the
+  Lists page only, not from a Calculator page.
 - TI opened a page this app saved, with `=QuadReg(xs,ys,1 ): CopyVar Stat.RegEqn,'f1: CopyVar Stat., Stat1.` in D,
   and computed the same two columns. The last digit of `b` differs (`1.6571428571428`, the engine gives
   `…429`).

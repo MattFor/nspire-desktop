@@ -546,7 +546,13 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		ListsEdit::SetColumnFormula { formula, .. } => match formula {
 			Some(f) => {
 				check_text(&f)?;
-				col.set_attr("type", "formula-column");
+				// Data Capture's column has its own type, with a space (TI run 6).
+				let capture = f
+					.trim_start_matches('=')
+					.trim_start()
+					.to_lowercase()
+					.starts_with("capture(");
+				col.set_attr("type", if capture { "capture column" } else { "formula-column" });
 				let after = [
 					"globalName",
 					"columnWidthNative",
@@ -863,6 +869,17 @@ mod tests {
 			w.to_xml()
 				.contains("<tb:formula>=&apos;xs^2</tb:formula><tb:cells></tb:cells>")
 		);
+		// Data Capture: TI's column type and stored form (TI run 6).
+		let capture = ListsEdit::SetColumnFormula {
+			column: 3,
+			formula: Some("=capture('v,1)".into()),
+		};
+		apply(&mut w, &ns, capture).unwrap();
+		assert_eq!(
+			read(&w, &ns).columns[3].kind,
+			ColumnKind::Other("capture column".into())
+		);
+		assert!(w.to_xml().contains("<tb:formula>=capture(&apos;v,1)</tb:formula>"));
 		apply(
 			&mut w,
 			&ns,

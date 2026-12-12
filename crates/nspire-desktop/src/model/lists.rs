@@ -610,6 +610,43 @@ pub fn moved_formulas(sheet: &Spreadsheet, columns: RangeInclusive<usize>, from:
 	out
 }
 
+/// Data ▸ Data Capture's column formula, `=capture('var,1)` (Automatic) or `=capture('var,0)` (Manual), also without
+/// TI's quote mark: the variable and whether the column is Automatic. `None` for anything else.
+pub fn capture_of(formula: &str) -> Option<(&str, bool)> {
+	let f = formula.trim().strip_prefix('=')?.trim_start();
+	f.get(..8).filter(|h| h.eq_ignore_ascii_case("capture("))?;
+	let (name, mode) = f[8..].trim_end().strip_suffix(')')?.rsplit_once(',')?;
+	let name = name.trim();
+	let name = name.strip_prefix('\'').unwrap_or(name).trim_start();
+	let automatic = match mode.trim() {
+		"1" => true,
+		"0" => false,
+		_ => return None,
+	};
+	nspire_doc::sym::valid_name(name).then_some((name, automatic))
+}
+
+/// The column formula TI stores for Data Capture: `=capture('v,1)`, a quote mark before the name (TI run 6).
+pub fn capture_formula(name: &str, automatic: bool) -> String {
+	format!("=capture('{name},{})", u8::from(automatic))
+}
+
+/// Data Capture jobs: after another application stored `names` (empty: not known), the Automatic columns that
+/// capture one of them; with `None` (Ctrl+.), every Manual column.
+pub fn captures(sheet: &Spreadsheet, names: Option<&[String]>) -> Vec<Job> {
+	let columns = sheet.columns.iter().enumerate();
+	columns
+		.filter_map(|(c, col)| {
+			let (name, automatic) = capture_of(col.formula.as_deref()?)?;
+			let hit = match names {
+				Some(n) => automatic && (n.is_empty() || n.iter().any(|m| m.eq_ignore_ascii_case(name))),
+				None => !automatic,
+			};
+			hit.then(|| Job::Capture(c, name.to_owned(), !automatic))
+		})
+		.collect()
+}
+
 /// Actions ▸ Resize ▸ Maximize and Minimize Column Width: TI's 228 and 44 handheld pixels on any contents (TI run 6).
 pub const MAX_RESIZE: u32 = 228;
 /// See [`MAX_RESIZE`].
@@ -1095,6 +1132,9 @@ pub enum Job {
 	Column(usize, String),
 	/// A statistics dialog's column formula: its values, and their labels into the column before it.
 	Results(usize, String),
+	/// Data Capture: the variable's value into the column's next row; unless `always`, only when it differs from the
+	/// last one (Automatic, TI run 6).
+	Capture(usize, String, bool),
 }
 
 /// Where a statistics dialog's output goes and TI's column formula for it: the labels in column `result` (`c[]`),
@@ -1248,7 +1288,30 @@ pub fn compute(
 	// A list is defined again only after its column changed.
 	let mut stale = vec![true; names.len()];
 	for job in jobs {
-		// ponytail: a Data Capture column keeps its cells; recording the variable's values is not built.
+		if let Job::Capture(column, name, always) = &job {
+			// An undefined variable evaluates to its name: nothing is recorded [inferred].
+			let value = nspire_math::parse(name)
+				.ok()
+				.and_then(|n| cas.evaluate(&n, settings).ok())
+				.map(|o| nspire_math::to_linear(&o.full))
+				.filter(|v| !v.eq_ignore_ascii_case(name));
+			let row = last.get(column).copied().unwrap_or(0).saturating_add(1);
+			if let Some(data) = value
+				&& row <= MAX_ROWS
+				&& (*always || values.get(&(*column, row - 1)) != Some(&data))
+			{
+				values.insert((*column, row), data.clone());
+				last.insert(*column, row);
+				let cell = Cell {
+					row,
+					formula: format!("={data}"),
+					data,
+				};
+				out.push(ListsEdit::SetCell { column: *column, cell });
+			}
+			continue;
+		}
+		// A Data Capture column formula leaves its cells alone; its values come from Job::Capture.
 		let capture = |f: &str| {
 			f.trim_start_matches('=')
 				.trim_start()
@@ -1261,6 +1324,7 @@ pub fn compute(
 		let (formula, every) = match &job {
 			Job::Cell(_, _, f) => (f.clone(), false),
 			Job::Column(_, f) | Job::Results(_, f) => (f.clone(), true),
+			Job::Capture(..) => continue,
 		};
 		let mut stat = false;
 		for ((c, name), stale) in names.iter().zip(&mut stale) {
@@ -1322,6 +1386,7 @@ pub fn compute(
 					cell: Cell { row, formula, data },
 				});
 			}
+			Job::Capture(..) => {}
 			Job::Column(column, _) | Job::Results(column, _) => {
 				let node = result?;
 				let mut labels = None;
@@ -1384,6 +1449,78 @@ pub fn compute(
 mod tests {
 	use super::*;
 	use nspire_doc::apps::{Column, ColumnKind};
+
+	/// Data Capture's formula as typed and as TI stores it; anything else, hostile text included, is not one.
+	#[test]
+	fn reads_data_capture_formulas() {
+		assert_eq!(capture_of("=capture(v,1)"), Some(("v", true)));
+		assert_eq!(capture_of("=capture('v,0)"), Some(("v", false)));
+		assert_eq!(capture_of(" = CAPTURE( 'speed , 1 ) "), Some(("speed", true)));
+		for bad in [
+			"",
+			"=",
+			"=capture(",
+			"=capture(,1)",
+			"=capture(v,2)",
+			"=capture(1v,1)",
+			"=capture(v,1",
+			"=capturé(v,1)",
+			"=capture(a+b,1)",
+			"=capture(v)",
+		] {
+			assert_eq!(capture_of(bad), None, "{bad}");
+		}
+		assert_eq!(capture_formula("v", true), "=capture('v,1)");
+		let col = |f: &str| Column {
+			kind: ColumnKind::Formula,
+			name: None,
+			formula: Some(f.into()),
+			cells: Vec::new(),
+			width: 68,
+		};
+		let sheet = Spreadsheet {
+			columns: vec![
+				col("=capture('v,1)"),
+				col("=capture(v,0)"),
+				col("=v*2"),
+				col("=capture('w,1)"),
+			],
+		};
+		assert_eq!(
+			captures(&sheet, Some(&["V".into()])),
+			[Job::Capture(0, "v".into(), false)]
+		);
+		assert_eq!(captures(&sheet, None), [Job::Capture(1, "v".into(), true)]);
+	}
+
+	/// Automatic records a value only when it differs from the column's last one; Manual records each time; an
+	/// undefined variable and a full column record nothing (TI run 6).
+	#[test]
+	fn data_capture_records_values() {
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		cas.define("v", Definition::Value(nspire_math::parse("5").unwrap()), &s)
+			.unwrap();
+		let run = |cas: &mut nspire_cas::GiacCas, job: Job, values: &[(u32, &str)]| {
+			let values = values.iter().map(|&(r, v)| ((0, r), v.to_owned())).collect();
+			compute(cas, &[], vec![job], values, &s).unwrap()
+		};
+		let auto = || Job::Capture(0, "v".into(), false);
+		let cell = |row: u32| ListsEdit::SetCell {
+			column: 0,
+			cell: Cell {
+				row,
+				formula: "=5".into(),
+				data: "5".into(),
+			},
+		};
+		assert_eq!(run(&mut cas, auto(), &[]), [cell(1)]);
+		assert_eq!(run(&mut cas, auto(), &[(1, "2")]), [cell(2)]);
+		assert!(run(&mut cas, auto(), &[(1, "2"), (2, "5")]).is_empty());
+		assert_eq!(run(&mut cas, Job::Capture(0, "v".into(), true), &[(1, "5")]), [cell(2)]);
+		assert!(run(&mut cas, Job::Capture(0, "nothere".into(), true), &[]).is_empty());
+		assert!(run(&mut cas, auto(), &[(MAX_ROWS, "1")]).is_empty());
+	}
 
 	/// Resize Column Width: 8 pixels a press between 44 and 228 (TI run 6); a document's width never panics.
 	#[test]
@@ -1755,7 +1892,7 @@ mod tests {
 		jobs.into_iter()
 			.map(|j| match j {
 				Job::Cell(c, r, _) => (c, r),
-				Job::Column(..) | Job::Results(..) => unreachable!("cells only"),
+				Job::Column(..) | Job::Results(..) | Job::Capture(..) => unreachable!("cells only"),
 			})
 			.collect()
 	}
