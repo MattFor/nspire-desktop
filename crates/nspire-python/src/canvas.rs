@@ -276,7 +276,8 @@ impl DrawOp {
 				Value::Str(text) => DrawOp::Text {
 					x: int(0)?,
 					y: int(1)?,
-					text: text.chars().take(MAX_TEXT).collect(),
+					// cairo's show_text panics on a NUL, inside a GTK callback.
+					text: text.chars().filter(|&c| c != '\0').take(MAX_TEXT).collect(),
 				},
 				_ => return None,
 			},
@@ -589,6 +590,9 @@ mod tests {
 		// Text far wider than the screen is cut, so painting and memory stay bounded.
 		let long = op(vec!["text".into(), 0.into(), 10.into(), "x".repeat(100_000).into()]);
 		assert!(matches!(long, DrawOp::Text { text, .. } if text.chars().count() == MAX_TEXT));
+		// A NUL is dropped (defect row 68): cairo's show_text aborted the app on it.
+		let nul = op(vec!["text".into(), 0.into(), 10.into(), "a\0b".into()]);
+		assert!(matches!(nul, DrawOp::Text { text, .. } if text == "ab"));
 	}
 
 	#[test]
