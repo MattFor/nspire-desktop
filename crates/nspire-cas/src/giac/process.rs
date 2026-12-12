@@ -4,7 +4,9 @@
 //! evaluates the code inside `try`/`catch` and returns one string, `@<id> O <tree>` or `@<id> E <message codes>`,
 //! which the CLI prints as one quoted line. Prompts, echoes and diagnostics are other lines and are skipped, so
 //! the reader only has to find the line that starts with `"@<id> `. The tree and the message are pure ASCII
-//! (strings travel as byte codes), so no quoting or encoding issues can reach us.
+//! (strings travel as byte codes), so no quoting or encoding issues can reach us. A second line, `"!<id>"`, follows
+//! each request: the CLI reads it only once the request is done, so its echo ends the wait even when Giac returned
+//! an error that `ev__`'s `catch` never saw.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -126,13 +128,12 @@ impl GiacProcess {
 		}
 		let id = self.next_id;
 		self.next_id += 1;
-		let line = format!("ev__({id},\"{}\")\n", code.replace('"', "\"\""));
+		let line = format!("ev__({id},\"{}\")\n\"!{id}\"\n", code.replace('"', "\"\""));
 		self.write_raw(&line)?;
 		let tag = format!("\"@{id} ");
-		// An error Giac returns instead of throwing (diff(x^2,"a")) escapes ev__'s catch: the CLI prints it as a
-		// string, `"… in ev__(<id>,…` and then ` Error: <message>"`.
-		let escaped = format!(" in ev__({id},");
-		let mut failed = false;
+		let end = format!("\"!{id}\"");
+		// What the CLI printed for this request in place of a reply.
+		let mut printed = Vec::new();
 		let deadline = Instant::now() + timeout;
 		loop {
 			if brk.load(Ordering::Relaxed) {
@@ -152,10 +153,10 @@ impl GiacProcess {
 						let rest = rest.strip_suffix('"').unwrap_or(rest);
 						return parse_reply(rest);
 					}
-					if failed && let Some(message) = text.strip_prefix(" Error: ") {
-						return Ok(Reply::Err(message.trim_end_matches('"').to_owned()));
+					if text == end {
+						return Ok(Reply::Err(escaped_error(&printed)));
 					}
-					failed |= text.starts_with('"') && text.contains(&escaped);
+					printed.push(text.to_owned());
 				}
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => {
@@ -195,6 +196,20 @@ fn parse_reply(rest: &str) -> Result<Reply, Failure> {
 		return Ok(Reply::Err(message));
 	}
 	Err(Failure::Protocol(format!("unknown reply {rest}")))
+}
+
+/// The message of an error that escaped `ev__`. Giac prints `diff(x^2,"a")`'s as `"… in ev__(…) …` and then
+/// ` Error: Bad Argument Value"`; a parse error inside a command (`normal("a">0)`) as the bare string
+/// `"Uninitialized local variable r__"`. Echoed input (`12>> …`) and earlier sentinels are skipped.
+fn escaped_error(printed: &[String]) -> String {
+	if let Some(m) = printed.iter().find_map(|l| l.strip_prefix(" Error: ")) {
+		return m.trim_end_matches('"').to_owned();
+	}
+	printed
+		.iter()
+		.rev()
+		.find(|l| l.starts_with('"') && !l.starts_with("\"!"))
+		.map_or_else(|| "engine error".to_owned(), |l| l.trim_matches('"').to_owned())
 }
 
 /// Text from the prelude's byte-code form `.104.105.` (UTF-8, decoded lossily).
@@ -280,6 +295,10 @@ mod tests {
 		assert!(matches!(g.request("diff(x^2,\"a\")", t, &no), Ok(Reply::Err(m)) if m.contains("Bad Argument")));
 		assert!(start.elapsed() < Duration::from_secs(5));
 		assert_eq!(g.request("3+1", t, &no), Ok(Reply::Ok("4".into())));
+		// So does one that leaves ev__ with no reply at all: a parse error inside normal().
+		assert!(matches!(g.request("normal(\"a\">0)", t, &no), Ok(Reply::Err(_))));
+		assert!(start.elapsed() < Duration::from_secs(5));
+		assert_eq!(g.request("3+2", t, &no), Ok(Reply::Ok("5".into())));
 		// Many round trips keep the framing in step.
 		for k in 0..200 {
 			assert_eq!(g.request(&format!("{k}+1"), t, &no), Ok(Reply::Ok((k + 1).to_string())));

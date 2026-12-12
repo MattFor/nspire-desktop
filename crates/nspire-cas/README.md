@@ -38,6 +38,8 @@ offer. Without Giac, the fast path and our own commands still work, and symbolic
   serializer (`sx__`), the request wrapper `ev__` (with `try`/`catch`), the post-simplifier `ts__` and helpers.
   Then it switches to the TI-89 dialect, `maple_mode(3)`.
 - Each request is one line: `ev__(id,"code")`. The reply is one quoted line, `@id O <tree>` or `@id E <codes>`.
+  A second line `"!id"` follows each request. Its echo ends the wait at once when Giac returned an error that
+  `ev__`'s `catch` never saw (`diff(x^2,"a")`, a parse error inside `normal`).
 - Strings and names travel as byte codes, so the protocol is ASCII only. Prompts and diagnostics are skipped.
 - Break, a timeout or a crash kills the child. The next evaluation starts a new one (about 90 ms) and replays the
   definitions.

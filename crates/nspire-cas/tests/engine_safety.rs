@@ -71,6 +71,8 @@ fn document_text_runs_no_engine_code() {
 		// A string where `|` substitutes into a when(): the translator wraps it in Giac's eval, which must not read
 		// the text (sb__(eval(subst(…)))).
 		r#"when(1>0,x,0)|x="write(char(112),1)""#,
+		// Giac's normal() parses a string in a relation: the prelude keeps such results away from it.
+		r#"piecewise(x,x>0)|x="write(char(113),1)""#,
 		r#"when(1>0,x&"",0)|x="write(char(114),1)""#,
 		r#"when(1>0,x,0)|x=when(1>0,"write(char(115),1)",0)"#,
 		r#"w:="write(char(116),1)""#,

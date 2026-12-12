@@ -339,6 +339,9 @@ impl GiacCas {
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		let n = self.resolve(n)?;
+		if string_for_variable(&n) {
+			return Err(CasError::ti(140));
+		}
 		let n = rewrite_constraint(n);
 		if let Some(v) = commands::convert::unit_arithmetic(&n) {
 			return Ok(v);
@@ -2389,6 +2392,28 @@ const LIST_RESULTS: &[&str] = &[
 	"czeros",
 	"linsolve",
 ];
+
+/// A string where a command takes its variable (`solve(x=1,"a")`, `d(x^2,"a")`): TI's "Argument must be a
+/// variable name". Giac would take the string, or fail with its own message.
+fn string_for_variable(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| {
+		let MathNode::Call { name, args } = c else { return };
+		let lower = name.to_lowercase();
+		// How many arguments from the second on are variables.
+		let vars = match lower.as_str() {
+			"impdif" | "desolve" | "rk23" | "euler" => 2,
+			"solve" | "csolve" | "zeros" | "czeros" | "nsolve" | "d" | "derivative" | "∫" | "integral" | "limit"
+			| "lim" | "seq" | "sumseq" | "∑" | "prodseq" | "∏" | "taylor" | "series" | "fmin" | "fmax" | "nderiv"
+			| "nint" | "arclen" | "tangentline" | "normalline" | "dominantterm" | "domain" | "factor" | "cfactor"
+			| "expand" | "comdenom" | "propfrac" => 1,
+			_ if lower == nspire_math::DERIVATIVE => 1,
+			_ => return,
+		};
+		found |= args.iter().skip(1).take(vars).any(|a| matches!(a, MathNode::Str(_)));
+	});
+	found
+}
 
 fn top_call(n: &MathNode) -> Option<String> {
 	match n {

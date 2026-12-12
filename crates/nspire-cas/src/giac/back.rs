@@ -365,10 +365,31 @@ impl Back<'_> {
 						_ => {}
 					}
 				}
-				if name == "when" && out.len() == 3 {
-					MathNode::call("when", vec![out[1].clone(), out[0].clone(), out[2].clone()])
-				} else {
-					MathNode::call("piecewise", out)
+				// TI shows when(c,a,b) as piecewise(a,c,b,¬c) when c is a relation ("a">0: "a"≤0).
+				let flip = |c: &MathNode| match c {
+					MathNode::Binary { op, lhs, rhs } => {
+						let op = match op {
+							BinaryOp::Lt => BinaryOp::Ge,
+							BinaryOp::Le => BinaryOp::Gt,
+							BinaryOp::Gt => BinaryOp::Le,
+							BinaryOp::Ge => BinaryOp::Lt,
+							BinaryOp::Eq => BinaryOp::Ne,
+							BinaryOp::Ne => BinaryOp::Eq,
+							_ => return None,
+						};
+						Some(MathNode::binary(op, (**lhs).clone(), (**rhs).clone()))
+					}
+					_ => None,
+				};
+				match (name, out.as_slice()) {
+					("when", [v, c, MathNode::Constant(Constant::Undef)]) if flip(c).is_some() => {
+						MathNode::call("piecewise", vec![v.clone(), c.clone()])
+					}
+					("when", [v, c, f]) => match flip(c) {
+						Some(not) => MathNode::call("piecewise", vec![v.clone(), c.clone(), f.clone(), not]),
+						None => MathNode::call("when", vec![c.clone(), v.clone(), f.clone()]),
+					},
+					_ => MathNode::call("piecewise", out),
 				}
 			}
 			"|" => bin(BinaryOp::With)?,
