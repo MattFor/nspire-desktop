@@ -162,8 +162,23 @@ const CONTENT_CSS: &str = r"
 .keypad-popup button.keypad-sel { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
 ";
 
-/// Load our CSS and icons (handheld, OS image, app icon) into the display.
+/// GTK 4.22 frees a focused widget that its parent dropped as soon as the focus moves on; a selectable text that
+/// takes the focus then reads it (a crash). Each window keeps its focus widget until the main loop runs once more.
+fn hold_focus(win: &gtk::Window) {
+	let held = RefCell::new(GtkWindowExt::focus(win));
+	win.connect_focus_widget_notify(move |w| {
+		let old = held.replace(GtkWindowExt::focus(w));
+		glib::idle_add_local_once(move || drop(old));
+	});
+}
+
+/// Load our CSS and icons (handheld, OS image, app icon) into the display; guard the focus of every window.
 pub fn setup_display() {
+	gtk::Window::toplevels().connect_items_changed(|list, at, _, added| {
+		for w in (at..at + added).filter_map(|i| list.item(i).and_downcast::<gtk::Window>()) {
+			hold_focus(&w);
+		}
+	});
 	gio::resources_register_include!("resources.gresource").unwrap_or_else(|e| eprintln!("nspire-desktop: {e}"));
 	let Some(display) = gdk::Display::default() else { return };
 	gtk::IconTheme::for_display(&display).add_resource_path("/com/mattfor/NspireDesktop/icons");

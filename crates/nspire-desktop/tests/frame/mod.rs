@@ -1184,3 +1184,36 @@ pub fn frame_notes_huge_image(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// The Handheld page is filled again (fresh information after a transfer) while one of its buttons has the
+/// keyboard focus: GTK 4.22 moved the focus to the new page's first selectable text, which read the freed button (a
+/// crash).
+pub fn frame_dropped_focus(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if w.selected_handheld().is_none() {
+		c.connect()?;
+	}
+	let port = w.selected_handheld().ok_or("no handheld")?;
+	let info = w.handheld_info(&port).ok_or("no handheld information")?;
+	let notebook = find_type(w.win.upcast_ref(), "GtkNotebook")
+		.and_downcast::<gtk::Notebook>()
+		.ok_or("no work area")?;
+	let shown = notebook.current_page();
+	notebook.set_current_page(Some(0));
+	// Only a weak reference: the old page must be freed, as it is for a user.
+	let button = {
+		let b = find_button(w.win.upcast_ref(), "Check for OS Update").ok_or("no button")?;
+		b.grab_focus();
+		b.downgrade()
+	};
+	let focused = || {
+		let b = button.upgrade();
+		GtkWindowExt::focus(&w.win).is_some_and(|f| b.is_some_and(|b| f == *b.upcast_ref::<gtk::Widget>()))
+	};
+	c.wait("a button of the Handheld page with the focus", focused)?;
+	w.set_handheld_info(&port, info);
+	c.wait("the page filled again", || button.upgrade().is_none())?;
+	c.h.pump(500);
+	notebook.set_current_page(shown);
+	check(GtkWindowExt::focus(&w.win).is_some(), || "no focus".into())
+}

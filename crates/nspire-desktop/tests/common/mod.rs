@@ -178,6 +178,9 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 		.status()
 		.expect("test child");
 	eprintln!("{name}: screenshots in {}", shots.display());
+	if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+		eprintln!("{name}: the test process died of signal {signal} (11 is a crash)");
+	}
 	if status.success() {
 		ExitCode::SUCCESS
 	} else {
