@@ -302,6 +302,7 @@ impl Ctx<'_> {
 			c: self,
 			boxes: Vec::new(),
 			parens: Vec::new(),
+			lines: Vec::new(),
 		};
 		Printer {
 			out: &mut sink,
@@ -864,6 +865,8 @@ struct RowSink<'a> {
 	boxes: Vec<LBox>,
 	/// Where each open bracket goes (index into `boxes`).
 	parens: Vec<usize>,
+	/// The lines above `boxes`: each line of a `Func` or `Prgm` block gets its own, as TI shows a `Define`.
+	lines: Vec<LBox>,
 }
 
 impl RowSink<'_> {
@@ -873,15 +876,45 @@ impl RowSink<'_> {
 			let b = self.c.plain("(");
 			self.boxes.insert(i, b);
 		}
-		LBox::row(&self.boxes)
+		let last = LBox::row(&self.boxes);
+		if self.lines.is_empty() {
+			return last;
+		}
+		// Left-aligned under each other; the first line keeps the baseline.
+		self.lines.push(last);
+		let gap = self.c.size * 0.25;
+		let mut out = LBox {
+			a: self.lines[0].a,
+			..LBox::default()
+		};
+		let mut y = 0.0;
+		for (i, l) in self.lines.iter().enumerate() {
+			if i > 0 {
+				y += self.lines[i - 1].d + gap + l.a;
+			}
+			l.place(0.0, y, &mut out);
+			out.w = out.w.max(l.w);
+			out.d = y + l.d;
+		}
+		out
 	}
 }
 
 impl Sink for RowSink<'_> {
 	fn text(&mut self, s: &str) {
-		if !s.is_empty() {
-			let b = self.c.plain(&chars::to_unicode(s));
-			self.boxes.push(b);
+		match s {
+			// The line feed TI writes before a block: `Prgm` stays on the `Define` line.
+			"\n" => {}
+			// A block's line break; the colon only separates lines in the text form.
+			"\r:" if self.parens.is_empty() => {
+				let row = LBox::row(&std::mem::take(&mut self.boxes));
+				self.lines.push(row);
+			}
+			_ if !s.is_empty() => {
+				let b = self.c.plain(&chars::to_unicode(s));
+				self.boxes.push(b);
+			}
+			_ => {}
 		}
 	}
 
@@ -1080,6 +1113,27 @@ mod tests {
 		assert_eq!(m.items.iter().filter(|i| matches!(i, Item::Polyline { .. })).count(), 2);
 		// Private-use characters are drawn as Unicode.
 		assert_eq!(texts(&lay("2*\u{F02F}")), vec!["2", "·", "\u{1D48A}"]);
+	}
+
+	#[test]
+	fn a_defined_program_shows_one_line_per_block_line() {
+		// Defect row 38: the colons of `\r:` were drawn under the line, clipped by the history row.
+		let one = lay("Define f(x)=x^2");
+		let l = lay("Define spin()=Prgm:Loop:EndLoop:EndPrgm");
+		assert_eq!(texts(&l), ["Define ", "spin", "=", "Prgm", "Loop:EndLoop", "EndPrgm"]);
+		// Three lines, as TI stores the entry: `Define spin()=Prgm`, `Loop:EndLoop`, `EndPrgm`.
+		let ys: Vec<f64> = l
+			.items
+			.iter()
+			.filter_map(|i| match i {
+				Item::Text { y, .. } => Some(*y),
+				_ => None,
+			})
+			.collect();
+		let mut rows = ys.clone();
+		rows.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+		assert_eq!(rows.len(), 3, "{ys:?}");
+		assert!(l.ascent + l.descent > 2.5 * (one.ascent + one.descent));
 	}
 
 	fn edit(keys: &str) -> crate::edit::Editor {
