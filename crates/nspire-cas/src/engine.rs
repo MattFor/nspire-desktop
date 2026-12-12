@@ -173,7 +173,12 @@ impl GiacCas {
 			self.raw(&format!("md__({},{},{})", mode.0, mode.1, mode.2))?;
 			self.sent_mode = Some(mode);
 		}
-		self.raw(code)
+		let reply = self.raw(code);
+		// A request that failed half way may leave the mode switched (ag__ works in radians): send it again.
+		if reply.is_err() {
+			self.sent_mode = None;
+		}
+		reply
 	}
 
 	// ---- entries ----

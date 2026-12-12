@@ -785,3 +785,18 @@ fn stored_variable_and_percent_as_ti() {
 		assert_eq!(nspire_math::to_linear(&out.display), want, "{input}");
 	}
 }
+
+/// Defect row 46: angle() of a string failed while Giac worked in radians, and later trig entries stayed in
+/// radians. The mode goes to Giac again after any failed request.
+#[test]
+fn degree_mode_survives_a_failed_angle() {
+	session(
+		&degrees(),
+		&[
+			("sin(90)", "1"),
+			("angle(\"a\")", "Error: Argument error"),
+			("sin(90)", "1"),
+			("angle(-1)", "180"),
+		],
+	);
+}
