@@ -264,7 +264,7 @@ pub fn editor_geometry_measurement(c: &Ctx) -> Result<(), String> {
 }
 
 /// Line to a point, Point On a segment and a circle, Tangent, Circle arc, Rectangle and Compass, clicked as in TI
-/// and saved in TI 6.3's forms; the compass circle follows its segment.
+/// and saved in TI 6.3's forms; the compass circle follows its segment. Hide/Show hides and shows the rectangle.
 pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -389,6 +389,15 @@ pub fn editor_geometry_shapes(c: &Ctx) -> Result<(), String> {
 		format!("radius {radius:?}")
 	})?;
 	c.h.shot("geometry-shapes-dragged.png")?;
+	// Hide/Show: a click hides the rectangle (`asho` 0), drawn faint while the tool is on; a second click shows it.
+	let shown =
+		|| figure(&t.doc.borrow()).map(|g| g.objects.iter().find(|o| o.constructor == "rect_pp").map(|o| o.shown));
+	w.activate_with("geometry-menu", "hide-show");
+	v.click_page(53.0, 42.0);
+	check(shown()? == Some(false), || "the rectangle stays shown".into())?;
+	c.h.shot("geometry-hide-show.png")?;
+	v.click_page(53.0, 42.0);
+	check(shown()? == Some(true), || "the rectangle stays hidden".into())?;
 	keep_sample(&t, "geometry-shapes")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

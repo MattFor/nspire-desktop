@@ -34,6 +34,8 @@ const NEAR: f64 = 7.0;
 pub enum Tool {
 	/// Select and drag.
 	Pointer,
+	/// Actions ▸ Hide/Show: a click hides or shows an object; hidden objects show faint while it is on.
+	HideShow,
 	/// Points & Lines ▸ Point.
 	Point,
 	/// Points & Lines ▸ Segment.
@@ -371,13 +373,14 @@ impl GeometryView {
 				let (Some(s), Some(o)) = (s, self.object(page, ti[i])) else {
 					continue;
 				};
-				if !o.shown || matches!(s, Shape::Point(_)) != pass {
+				if !self.shown(o.id) || matches!(s, Shape::Point(_)) != pass {
 					continue;
 				}
 				let colour = colour_of(o.colour, &fg);
 				let selected = self.selected.get() == Some(o.id);
+				let alpha = if o.shown { 1.0 } else { 0.35 };
 				cr.set_line_width(hh * if selected { 2.0 } else { 1.0 });
-				set(&colour, 1.0);
+				set(&colour, alpha);
 				match s {
 					Shape::Point(p) => {
 						let (x, y) = self.px_of(*p);
@@ -453,9 +456,9 @@ impl GeometryView {
 						let fill = o.fill.filter(|f| *f <= 0xFF_FFFF).map(|f| f ^ 0x100);
 						if let Some(rgb) = fill.filter(|f| *f != 0xFF_FFFF) {
 							let fc = colour_of(Some(rgb ^ 0x01_0000), &fg);
-							set(&fc, 0.35);
+							set(&fc, 0.35 * alpha);
 							let _ = cr.fill_preserve();
-							set(&colour, 1.0);
+							set(&colour, alpha);
 						}
 						let _ = cr.stroke();
 					}
@@ -613,9 +616,13 @@ impl GeometryView {
 		self.object(page.as_ref()?, ti).map(|o| o.class.clone())
 	}
 
+	/// Drawn and clickable: shown, or hidden while Hide/Show is on.
 	fn shown(&self, ti: u32) -> bool {
 		let page = self.page.borrow();
-		page.as_ref().and_then(|p| self.object(p, ti)).is_some_and(|o| o.shown)
+		let all = self.tool.get() == Tool::HideShow;
+		page.as_ref()
+			.and_then(|p| self.object(p, ti))
+			.is_some_and(|o| o.shown || all)
 	}
 
 	fn apply(&self, label: &str, edit: GeometryEdit) -> Option<u32> {
@@ -645,6 +652,18 @@ impl GeometryView {
 		let tool = self.tool.get();
 		if tool == Tool::Pointer {
 			self.selected.set(self.hit(x, y, false));
+			self.area.queue_draw();
+			return;
+		}
+		if tool == Tool::HideShow {
+			let page = self.page.borrow();
+			let hit = self
+				.hit(x, y, false)
+				.and_then(|id| Some((id, self.object(page.as_ref()?, id)?.shown)));
+			drop(page);
+			if let Some((id, shown)) = hit {
+				self.apply("Hide/Show", GeometryEdit::Show { id, shown: !shown });
+			}
 			self.area.queue_draw();
 			return;
 		}
@@ -1098,6 +1117,7 @@ impl GeometryView {
 	pub fn menu(&self, command: &str) {
 		let tool = match command {
 			"pointer" => Tool::Pointer,
+			"hide-show" => Tool::HideShow,
 			"point" => Tool::Point,
 			"segment" => Tool::Segment,
 			"line" => Tool::Line,

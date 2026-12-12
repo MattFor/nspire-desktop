@@ -2520,6 +2520,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   a triangle. Regular Polygon takes the centre and a corner. Moving the pointer clockwise round the centre sets
   the number of sides: about 360° over the angle swept, at least 3 (`{12}` at 31°, `{4}` at 90°). Moving it
   counter-clockwise makes a star (`{15/2}`). Return ends it.
+- Actions ▸ Hide/Show: a click hides an object or shows it again (`asho` 0 or 1). While the tool is on, hidden
+  objects show faint; what is built on a hidden object stays shown.
 - Rectangle takes two corners, then a click for the height. Circle arc takes three points. Compass takes the
   radius (a segment), then the centre. Line and Ray whose second click is on a point go through that point.
 - Transformations: Symmetry, Rotation and Dilation take the object, then the centre; Reflection takes the line,

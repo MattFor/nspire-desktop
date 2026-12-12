@@ -837,6 +837,13 @@ pub enum GeometryEdit {
 	},
 	/// Deletes objects and everything built on them.
 	Delete(Vec<u32>),
+	/// Actions ▸ Hide/Show: hides or shows one object (`asho`); what is built on it stays as it is.
+	Show {
+		/// The object's id.
+		id: u32,
+		/// Shown, not hidden.
+		shown: bool,
+	},
 }
 
 /// The stored colours of new objects (bit 16 flipped, as TI writes them).
@@ -1487,6 +1494,14 @@ pub(crate) fn apply(root: &mut Element, path: [usize; 2], ns: &Ns, edit: Geometr
 					append(objs, ns, &body)?;
 				}
 			}
+			Ok(())
+		}
+		GeometryEdit::Show { id, shown } => {
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			if ns.find(e, "asho").is_none() {
+				return Err(invalid(format!("object {id} cannot be hidden")));
+			}
+			set_text(e, ns, "asho", if shown { "1" } else { "0" });
 			Ok(())
 		}
 		GeometryEdit::Delete(ids) => {

@@ -781,6 +781,39 @@ fn star_polygons_put_corners_where_ti_does() {
 	}
 }
 
+/// Run 5: Hide/Show sets the object's `asho`; what is built on a hidden object stays drawn and follows it.
+#[test]
+fn hide_show_sets_asho_and_keeps_what_hangs_on_it() {
+	let (mut doc, [a, b, _, s, _]) = triangle();
+	let mid = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Midpoint,
+			parents: vec![s],
+		},
+	);
+	edit(&mut doc, GeometryEdit::Show { id: s, shown: false });
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	assert!(xml.contains("<gg:asho>0</gg:asho>"), "{xml}");
+	let g = page(&doc);
+	let shown = |id: u32| g.objects.iter().find(|o| o.id == id).map(|o| o.shown);
+	assert_eq!((shown(s), shown(mid)), (Some(false), Some(true)));
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [44.0, 30.0])]));
+	assert_eq!(point_at(&doc, mid), Pt::new(42.0, 30.0));
+	edit(&mut doc, GeometryEdit::Show { id: s, shown: true });
+	assert_eq!(
+		page(&doc).objects.iter().find(|o| o.id == s).map(|o| o.shown),
+		Some(true)
+	);
+	// An id that is not there is refused.
+	let before = doc.save().expect("saves");
+	for id in [a + 1000, 0] {
+		let bad = GeometryEdit::Show { id, shown: false };
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit: bad }).is_err());
+	}
+	assert_eq!(doc.save().expect("saves"), before);
+}
+
 /// Run 4's forms: the perimeter of a triangle, the area of a triangle, the circumference of a circle and the
 /// distance between two points. A polygon's text names a side and the fraction along it; the distance's text hangs
 /// on the second point, unattached.
