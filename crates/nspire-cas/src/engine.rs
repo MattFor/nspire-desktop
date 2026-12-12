@@ -1981,6 +1981,9 @@ impl Cas for GiacCas {
 		self.brk.clear();
 		self.inlined = 0;
 		let value = self.entry(entry, settings)?;
+		if nested_list(&value) {
+			return Err(CasError::ti(INVALID_LIST));
+		}
 		self.ans = Some(value.clone());
 		// ▶Base2/▶Base16 results keep their base whatever the Base setting.
 		let based = |n: &MathNode| matches!(n, MathNode::Number(nspire_math::Number::Based { .. }));
@@ -2003,6 +2006,9 @@ impl Cas for GiacCas {
 
 	fn define(&mut self, name: &str, definition: Definition, settings: &DisplaySettings) -> Result<(), CasError> {
 		check_name(name)?;
+		if matches!(&definition, Definition::Value(v) if nested_list(v)) {
+			return Err(CasError::ti(INVALID_LIST));
+		}
 		let key = name_key(name);
 		if self.locked.contains(&key) {
 			return Err(CasError::Ti(LOCKED));
@@ -2936,6 +2942,24 @@ fn matrix_per_element(n: &MathNode) -> bool {
 fn contains_list(n: &MathNode) -> bool {
 	let mut found = false;
 	visit(n, &mut |c| found |= matches!(c, MathNode::List(_)));
+	found
+}
+
+/// TI's `Invalid list or matrix`.
+const INVALID_LIST: u16 = 510;
+
+/// A list or matrix with a list or matrix inside: TI has none (equal lists already made a matrix), it refuses
+/// `{1,{2,3}}` (session Y of 2026-12-12) and a matrix element that is a matrix (Reference Guide, getVarInfo).
+fn nested_list(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| {
+		let inner = |i: &MathNode| matches!(i, MathNode::List(_) | MathNode::Matrix(_));
+		found |= match c {
+			MathNode::List(items) => items.iter().any(inner),
+			MathNode::Matrix(rows) => rows.iter().flatten().any(inner),
+			_ => false,
+		}
+	});
 	found
 }
 

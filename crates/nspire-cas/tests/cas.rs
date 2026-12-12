@@ -772,6 +772,13 @@ fn equal_lists_make_a_matrix() {
 		let out = cas.evaluate(&nspire_math::parse(input).unwrap(), &s).unwrap();
 		assert_eq!(nspire_math::to_linear(&out.display), want, "{input}");
 	}
+	// TI refuses a list with a list inside (session Y); nothing is stored.
+	for input in ["{1,{2,3}}", "{c,{3,4}}", "{{1,2},{3}}", "l:={1,{2,3}}", "[1,{2,3}]"] {
+		let got = cas.evaluate(&nspire_math::parse(input).unwrap(), &s).map(|o| o.display);
+		assert_eq!(got.map_err(|e| e.code()), Err(510), "{input}");
+	}
+	let l = cas.evaluate(&nspire_math::parse("l").unwrap(), &s).unwrap();
+	assert_eq!(nspire_math::to_linear(&l.display), "l");
 }
 
 /// TI 6.3, oracle session W: after x:=3 the calculus commands take x free; d(), the indefinite ∫, series and
