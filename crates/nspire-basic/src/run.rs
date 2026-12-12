@@ -6,7 +6,7 @@ use crate::parse::{self, Kind, Stmt};
 use nspire_cas::{Cas, CasError, Definition, Outcome};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{DisplaySettings, format_full, format_result};
-use nspire_math::{BinaryOp, BlockKind, Constant, MathNode};
+use nspire_math::{BinaryOp, BlockKind, Constant, DERIVATIVE, INTEGRAL, MathNode, PRODUCT, SUM};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -954,17 +954,19 @@ impl<'a> Interpreter<'a> {
 			MathNode::Call { name, args } => {
 				let name = &self.resolve(f, name);
 				let stored = f.local(name).is_none() && self.cas.definition(name).is_some();
-				// `seq(k^2,k,1,n)`: a bare name after the first argument of a built-in is bound by the call.
+				// `seq(k^2,k,1,n)`: the call binds k in its expression and its variable argument only.
+				let vars = if stored { &[][..] } else { bound_args(name) };
 				let mut inner = skip.to_vec();
-				if !stored {
-					inner.extend(args.iter().skip(1).filter_map(|a| match a {
-						MathNode::Symbol(s) => Some(s.clone()),
-						_ => None,
-					}));
-				}
+				vars.iter()
+					.filter_map(|&i| args.get(i))
+					.for_each(|a| bound_names(a, &mut inner));
 				let args = args
 					.iter()
-					.map(|a| self.prepare(f, a, &inner, expand))
+					.enumerate()
+					.map(|(i, a)| {
+						let bound = i == 0 || vars.contains(&i);
+						self.prepare(f, a, if bound { &inner } else { skip }, expand)
+					})
 					.collect::<Result<Vec<_>, _>>()?;
 				let user_func = stored
 					&& matches!(
@@ -989,6 +991,31 @@ impl<'a> Interpreter<'a> {
 			}
 			other => map(other, &mut |c| self.prepare(f, c, skip, expand)),
 		}
+	}
+}
+
+/// The arguments of a built-in that name the variable it binds (TI's reference guide: `seq(Expr, Var, …)`,
+/// `deSolve(ODE, Var, depVar)`); other commands see the locals in every argument.
+fn bound_args(name: &str) -> &'static [usize] {
+	match name.to_lowercase().as_str() {
+		"seq" | "solve" | "csolve" | "nsolve" | "zeros" | "czeros" | "limit" | "fmin" | "fmax" | "nfmin" | "nfmax"
+		| "nint" | "arclen" | "avgrc" | "centraldiff" | "nderivative" | "taylor" | "series" | "dominantterm"
+		| "tangentline" | "normalline" | "domain" | "polyroots" | "cpolyroots" | "completesquare" => &[1],
+		"desolve" | "impdif" | "seqgen" | "euler" | "rk23" => &[1, 2],
+		n if [DERIVATIVE, INTEGRAL, SUM, PRODUCT].contains(&n) => &[1],
+		_ => &[],
+	}
+}
+
+/// The names a variable argument binds: `k`, `x=guess`, `{x,y}`.
+fn bound_names(a: &MathNode, out: &mut Vec<String>) {
+	match a {
+		MathNode::Symbol(s) => out.push(s.clone()),
+		MathNode::Binary {
+			op: BinaryOp::Eq, lhs, ..
+		} => bound_names(lhs, out),
+		MathNode::List(v) => v.iter().for_each(|x| bound_names(x, out)),
+		_ => {}
 	}
 }
 

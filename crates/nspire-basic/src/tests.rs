@@ -290,6 +290,11 @@ fn symbolic_with_giac() {
 	assert_eq!(enter(&mut c, &mut io, "dp()"), "Done");
 	assert_eq!(io.lines, ["a^2+2*a+1", "3"]);
 	assert_eq!(enter(&mut c, &mut io, "seq(sq(k),k,1,4)"), "{1,4,9,16}");
+	// Σ and d() bind their variable over a local's value (defect row 26).
+	define(&mut c, "Define sm(n)=Func\nLocal k\nk:=2\nReturn Σ(k,k,1,n*k)\nEndFunc");
+	assert_eq!(enter(&mut c, &mut io, "sm(2)"), "10");
+	define(&mut c, "Define dd(p)=Func\nLocal x\nx:=3\nReturn d(x^p,x)\nEndFunc");
+	assert_eq!(enter(&mut c, &mut io, "dd(2)"), "2*x");
 }
 
 #[test]
@@ -308,6 +313,33 @@ fn library_objects_by_qualified_name() {
 	assert_eq!(enter(&mut c, &mut io, "mylib\\quad(2)"), "16");
 	assert_eq!(enter(&mut c, &mut io, "mylib\\twice(5)"), "Done");
 	assert_eq!(io.lines, ["hi 2", "hi 5", "hi 6"]);
+}
+
+#[test]
+fn built_in_arguments_see_locals() {
+	// Defect row 26: only the variable argument of seq(), solve() and the like binds a name; TI gives 9, 1, "he".
+	let mut c = cas();
+	define(&mut c, "Define g(a,b)=Func\nReturn max(a,b)\nEndFunc");
+	define(
+		&mut c,
+		"Define m()=Func\nLocal a,b\na:=7\nb:=3\nReturn mod(a,b)\nEndFunc",
+	);
+	define(&mut c, "Define lf(s,n)=Func\nReturn left(s,n)\nEndFunc");
+	define(
+		&mut c,
+		"Define au()=Func\nLocal q\nq:={1,2}\nq:=augment(q,q)\nReturn q\nEndFunc",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "g(2,9)"), "9");
+	assert_eq!(enter(&mut c, &mut io, "m()"), "1");
+	assert_eq!(enter(&mut c, &mut io, "lf(\"hello\",2)"), "\"he\"");
+	assert_eq!(enter(&mut c, &mut io, "au()"), "{1,2,1,2}");
+	// The bound name ignores the local's value; the bounds see it.
+	define(
+		&mut c,
+		"Define sq(n)=Func\nLocal k\nk:=5\nReturn seq(k^2,k,1,n+k-5)\nEndFunc",
+	);
+	assert_eq!(enter(&mut c, &mut io, "sq(3)"), "{1,4,9}");
 }
 
 #[test]
