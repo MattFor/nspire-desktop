@@ -873,3 +873,73 @@ pub fn editor_lists_greying(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Distributions from Lists write TI's cell (TI run 7): Normal Cdf (TI's Lists form) stores `=normcdf(-∞,1,0,1)` at
+/// once as one undo step; Binomial Pdf (the Calculator's form) leaves `=binompdf(10,0.5,3)` in the cell editor until
+/// Enter.
+pub fn editor_lists_distributions(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	let fill = |title: &str, values: &[(&str, &str)]| -> Result<(), String> {
+		let (dlg, _) = c.h.dialog(title, 10)?;
+		for (label, value) in values {
+			let f = find_named(dlg.upcast_ref(), label).ok_or_else(|| format!("no field {label}"))?;
+			let e = f
+				.clone()
+				.downcast::<gtk::Entry>()
+				.ok()
+				.or_else(|| f.first_child().and_then(|c| c.downcast::<gtk::Entry>().ok()))
+				.ok_or_else(|| format!("{label} is not an entry"))?;
+			e.set_text(value);
+		}
+		find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+		Ok(())
+	};
+	let a1 = || {
+		stored(&t)
+			.ok()
+			.and_then(|s| s.columns.first().and_then(|c| c.cell(1)).cloned())
+	};
+	v.select(Selection::at(Pos::new(0, 1)));
+	activate_with(c, "lists-menu", "stat:normCdf")?;
+	fill("Normal Cdf", &[("Upper Bound:", "1")])?;
+	c.wait("normcdf", || {
+		a1().is_some_and(|x| x.formula == "=normcdf(-∞,1,0,1)" && x.data.starts_with("0.84134474"))
+	})
+	.map_err(|e| format!("{e}: {:?}", a1()))?;
+	t.undo();
+	c.wait("undo", || a1().is_none())
+		.map_err(|e| format!("{e}: {:?}", a1()))?;
+	t.redo();
+	c.wait("redo", || a1().is_some_and(|x| x.formula == "=normcdf(-∞,1,0,1)"))?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(Selection::at(Pos::new(1, 1)));
+	activate_with(c, "lists-menu", "stat:binomPdf")?;
+	fill(
+		"Binomial Pdf",
+		&[("Num Trials, n:", "10"), ("Prob Success, p:", "0.5"), ("X Value:", "3")],
+	)?;
+	c.wait("editor", || {
+		WidgetExt::is_visible(&v.entry) && v.entry.text() == "=binompdf(10,0.5,3)"
+	})
+	.map_err(|e| format!("{e}: {:?}", v.entry.text()))?;
+	let b1 = || {
+		stored(&t)
+			.ok()
+			.and_then(|s| s.columns.get(1).and_then(|c| c.cell(1)).cloned())
+	};
+	check(b1().is_none(), || format!("stored before Enter: {:?}", b1()))?;
+	c.h.shot("lists-distribution-editor.png")?;
+	type_keys(c, "\r")?;
+	c.wait("binompdf", || {
+		b1().is_some_and(|x| x.formula == "=binompdf(10,0.5,3)" && x.data == "0.1171875")
+	})
+	.map_err(|e| format!("{e}: {:?}", b1()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

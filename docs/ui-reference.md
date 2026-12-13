@@ -2418,6 +2418,17 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 - Not built: TI's problem flag (`+0xcc`), which also greys Data Capture, Generate Sequence and some List
   Operations; its meaning is not known.
 
+#### 12.16.4 Distributions from Lists, TI run 7
+
+- On a data cell, Normal, t, χ² and F Pdf and Cdf open TI's Lists form: the Calculator's fields, then `Draw:` with
+  `Plot pdf` or `Shade area` (unchecked). OK stores the cell at once: `=normcdf(-∞,1,0,1)`, the function name in
+  lower case and an ASCII minus.
+- The other twelve (the inverses, Binomial, Geometric, Poisson) open the Calculator's form. OK types the command into
+  the cell editor; Enter stores it, also in lower case: `=binompdf(10,0.5,3)`.
+- Plot pdf or Shade area also writes a link block into the cell and adds a Data & Statistics pane with the curve
+  (facts run 7). This app has neither the check box nor the pane yet.
+- What OK writes into a formula cell is not observed; this app stores the same text as the column formula.
+
 ### 12.17 Calculator dialogs
 
 **Statistics dialogs.** `Probability ▸ Distributions`, `Statistics ▸ Stat Calculations`, `Confidence Intervals`

@@ -707,6 +707,25 @@ const DISTRIBUTIONS: [&str; 20] = [
 	"poissCdf",
 ];
 
+/// The distributions TI opens its own Lists form for on a cell; OK stores the formula at once. The others open the
+/// Calculator's form and type their command into the cell editor (TI code, TI run 7).
+const LISTS_FORM: [&str; 8] = [
+	"normPdf", "normCdf", "tPdf", "tCdf", "chi2Pdf", "chi2Cdf", "FPdf", "FCdf",
+];
+
+/// Whether OK in distribution `id`'s form stores its cell at once (TI's Lists form), not through the cell editor.
+pub fn lists_form(id: &str) -> bool {
+	LISTS_FORM.contains(&id)
+}
+
+/// A distribution's command as TI writes it into a cell: the function name in lower case and TI's minus in ASCII,
+/// `=normcdf(-∞,1,0,1)` for `normCdf(−∞,1,0,1)` (TI run 7).
+pub fn distribution_formula(command: &str) -> String {
+	let (name, args) = command.split_once('(').unwrap_or((command, ""));
+	let open = if command.contains('(') { "(" } else { "" };
+	format!("={}{open}{}", name.to_lowercase(), args.replace('−', "-"))
+}
+
 /// The action ([`ACTIONS`]) of a [`MENU`] item's command.
 pub fn action(command: &str) -> &'static str {
 	match command {
@@ -1737,6 +1756,28 @@ mod tests {
 		}
 	}
 
+	/// A distribution's cell as TI run 7 stored it: lower case, ASCII minus; the eight Pdf/Cdf store at once.
+	#[test]
+	fn distributions_store_as_ti() {
+		assert_eq!(distribution_formula("normCdf(−∞,1,0,1)"), "=normcdf(-∞,1,0,1)");
+		assert_eq!(distribution_formula("normPdf(0.5,0,1)"), "=normpdf(0.5,0,1)");
+		assert_eq!(distribution_formula("invNorm(0.975,0,1)"), "=invnorm(0.975,0,1)");
+		assert_eq!(distribution_formula("binomPdf(10,0.5,3)"), "=binompdf(10,0.5,3)");
+		// Arguments keep their case; odd input stays text.
+		assert_eq!(distribution_formula("binomCdf(N,p)"), "=binomcdf(N,p)");
+		assert_eq!(distribution_formula("x"), "=x");
+		assert_eq!(distribution_formula(""), "=");
+		assert_eq!(distribution_formula("((("), "=(((");
+		let ids: Vec<&str> = DISTRIBUTIONS.into_iter().filter(|d| lists_form(d)).collect();
+		assert_eq!(
+			ids,
+			[
+				"normPdf", "normCdf", "tPdf", "tCdf", "chi2Pdf", "chi2Cdf", "FPdf", "FCdf"
+			]
+		);
+		assert!(!lists_form("invNorm") && !lists_form("binomPdf") && !lists_form("zTest"));
+	}
+
 	/// Lists' Statistics menu is the Calculator's (ui-reference 12.16), Stat Calculations without Correlation Matrix.
 	#[test]
 	fn statistics_menu_is_the_calculators() {
@@ -1934,8 +1975,8 @@ mod tests {
 				if !d.command.ends_with(' ') {
 					let command = d.command(&stages, &v).unwrap();
 					runs += 1;
-					// A distribution goes into the cell, as `=normPdf(…)`.
-					let job = Job::Cell(5, 1, format!("={command}"));
+					// A distribution goes into the cell in TI's form, `=normpdf(…)`.
+					let job = Job::Cell(5, 1, distribution_formula(&command));
 					let numbers = |d: &str| {
 						is_number(d)
 							|| nspire_doc::apps::list_items(d)

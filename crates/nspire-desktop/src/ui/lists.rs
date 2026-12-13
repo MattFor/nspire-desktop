@@ -1301,17 +1301,23 @@ impl ListsView {
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
 			if !d.command.ends_with(' ') {
-				// ponytail: TI opens its Lists form (Draw: Plot pdf for Normal Pdf on any cell, TI run 5) and what its
-				// OK writes is not observed; this stores the command in the cell or column formula at once.
+				// ponytail: TI's Lists form also has Draw (Plot pdf, Shade area), which adds a Data & Statistics pane
+				// (facts run 7); not built. What OK writes into a formula cell is not observed.
 				let Some(command) = super::wizards::ask(&win, d, &vars).await else {
 					return;
 				};
 				let Some(view) = weak.upgrade().map(ListsView) else {
 					return;
 				};
+				let text = model::distribution_formula(&command);
 				match p.row {
-					FORMULA_ROW => view.store_cells(Vec::new(), vec![(col, Some(format!("={command}")))]),
-					r if r >= 1 => view.store_cells(vec![(col, r as u32, format!("={command}"))], Vec::new()),
+					FORMULA_ROW => view.store_cells(Vec::new(), vec![(col, Some(text))]),
+					r if r >= 1 && model::lists_form(d.id) => view.store_cells(vec![(col, r as u32, text)], Vec::new()),
+					// The Calculator's form: the command waits in the cell editor for Enter (TI run 7).
+					r if r >= 1 => {
+						view.select(Selection::at(p));
+						view.begin_edit(Some(text));
+					}
 					_ => {}
 				}
 				return;
