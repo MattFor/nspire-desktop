@@ -664,7 +664,7 @@ pub fn resize_step(width: u32, wider: bool) -> u32 {
 }
 
 /// The window actions of the menu items that grey with the selection, one per enable rule ([`enabled`]).
-pub const ACTIONS: [&str; 16] = [
+pub const ACTIONS: [&str; 18] = [
 	"lists-any",
 	"lists-recalculate",
 	"lists-single",
@@ -677,6 +677,8 @@ pub const ACTIONS: [&str; 16] = [
 	"lists-insert-row",
 	"lists-fill",
 	"lists-typed",
+	"lists-list-ops",
+	"lists-clear",
 	"lists-never",
 	"lists-quick-graph",
 	"lists-stat",
@@ -740,7 +742,11 @@ pub fn action(command: &str) -> &'static str {
 		"insert-row" => "lists-insert-row",
 		"fill" => "lists-fill",
 		"quick-graph" => "lists-quick-graph",
+		"clear" => "lists-clear",
+		"move-column" => "lists-stat",
 		"mat▶list(▮)" => "lists-never",
+		// TI's ids 0x13a9 and 0x13b6 to 0x13b8: while a data cell is edited they grey too.
+		"randSamp(▮)" | "cumulativeSum(▮)" | "ΔList(▮)" | "augment(▮)" => "lists-list-ops",
 		c if c.starts_with("capture:") => "lists-single",
 		c if c.contains(super::calcmenu::CARET) => "lists-typed",
 		c if c.strip_prefix("stat:").is_some_and(|d| DISTRIBUTIONS.contains(&d)) => "lists-dist",
@@ -768,13 +774,16 @@ pub fn enabled(action: &str, s: &Selection, editing: bool, sheet: &Spreadsheet) 
 		let c = sheet.columns.get(c0.max(0) as usize);
 		c.and_then(|c| c.name.as_deref()).is_some_and(|n| !n.is_empty())
 	};
-	// While a cell is edited TI keeps only these active.
-	if editing
-		&& !matches!(
-			action,
-			"lists-recalculate" | "lists-fill" | "lists-typed" | "lists-dist"
-		) {
-		return false;
+	let formula = header && s.cursor.row == FORMULA_ROW;
+	// While a cell is edited TI keeps only these active (and its state query narrows the typed functions).
+	if editing {
+		return match action {
+			"lists-recalculate" => true,
+			"lists-fill" => range,
+			"lists-typed" | "lists-dist" => cell || formula,
+			"lists-list-ops" => formula,
+			_ => false,
+		};
 	}
 	match action {
 		"lists-any" | "lists-recalculate" => true,
@@ -784,13 +793,21 @@ pub fn enabled(action: &str, s: &Selection, editing: bool, sheet: &Spreadsheet) 
 		"lists-select-row" => cell,
 		"lists-select-column" => cell || header,
 		"lists-sort" => columns || header || ((rows || range) && r1 > r0),
-		"lists-insert-cell" => cell,
+		// TI also asks the column; a column formula is the likely meaning [inferred].
+		"lists-insert-cell" => {
+			cell && sheet
+				.columns
+				.get(c0.max(0) as usize)
+				.is_none_or(|c| c.formula.is_none())
+		}
 		"lists-insert-row" => cell || (rows && !tall),
 		"lists-fill" => range,
-		"lists-typed" => cell || header || (columns && !wide),
+		"lists-typed" | "lists-list-ops" => cell || header || (columns && !wide),
+		// TI's state query: the column's data, from columns or its formula cell.
+		"lists-clear" => columns || formula,
 		"lists-quick-graph" => (columns || cell || header) && named(),
 		"lists-stat" => !rows && !tall,
-		"lists-dist" => cell || (header && s.cursor.row == FORMULA_ROW),
+		"lists-dist" => cell || formula,
 		_ => false,
 	}
 }
@@ -1696,6 +1713,8 @@ mod tests {
 			("lists-insert-row", "100010000"),
 			("lists-fill", "110000001"),
 			("lists-typed", "101000111"),
+			("lists-list-ops", "101000110"),
+			("lists-clear", "001100010"),
 			("lists-never", "000000000"),
 			// The left column of A:B is not named.
 			("lists-quick-graph", "101000110"),
@@ -1734,6 +1753,24 @@ mod tests {
 		assert_eq!(action("capture:1"), "lists-single");
 		assert_eq!(action("sum(▮)"), "lists-typed");
 		assert_eq!(action("goto"), "lists-any");
+		assert_eq!(action("move-column"), "lists-stat");
+		assert_eq!(action("clear"), "lists-clear");
+		assert_eq!(action("cumulativeSum(▮)"), "lists-list-ops");
+		// ui-reference 12.16, TI's walk: on A2 Fill is active and Clear Data grey; on B's formula cell Insert Cell,
+		// Insert Row, Fill and Quick Graph (B unnamed) are grey, Clear Data and Convert Matrix to List as shown.
+		let plain = Spreadsheet {
+			columns: vec![col(Vec::new()), col(Vec::new())],
+		};
+		let a2 = Selection::at(Pos::new(0, 2));
+		let b_formula = Selection::at(Pos::new(1, FORMULA_ROW));
+		let on = |a: &str, s: &Selection| enabled(action(a), s, false, &plain);
+		assert!(on("fill", &a2) && !on("clear", &a2));
+		assert!(!on("insert-cell", &b_formula) && !on("insert-row", &b_formula) && !on("fill", &b_formula));
+		assert!(!on("quick-graph", &b_formula) && !on("mat▶list(▮)", &b_formula) && on("clear", &b_formula));
+		// Insert Cell greys in a column with a column formula.
+		let mut formula = plain.clone();
+		formula.columns[0].formula = Some("=b[]".into());
+		assert!(!enabled("lists-insert-cell", &a2, false, &formula));
 		// Maximize and Minimize grey at their own width (TI's state query); Quick Graph on an unnamed column.
 		let b = Selection::at(Pos::new(1, COLUMN_ROW));
 		sheet.columns[1].width = MAX_RESIZE;

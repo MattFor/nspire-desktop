@@ -2399,11 +2399,14 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 
 | Items                                                               | Active on                                                         |
 |---------------------------------------------------------------------|-------------------------------------------------------------------|
-| Move Column, Go To, Clear Data                                      | anything                                                          |
+| Go To                                                               | anything                                                          |
+| Move Column                                                         | not on rows, not on more than one row                             |
+| Clear Data                                                          | columns or the formula cell                                       |
 | Recalculate                                                         | anything, also while a cell is edited                             |
 | Resize Column Width, Insert Column, Generate Sequence, Data Capture | one cell, one column, the name or formula cell                    |
 | Maximize / Minimize Column Width                                    | as Resize Column Width, and the column not at 228 / 44            |
-| Select Row, Insert Cell                                             | one cell                                                          |
+| Select Row                                                          | one cell                                                          |
+| Insert Cell                                                         | one cell in a column without a column formula [inferred]          |
 | Select Column                                                       | one cell, the name or formula cell                                |
 | Insert Row                                                          | one cell, one row                                                 |
 | Sort                                                                | columns, the name or formula cell, two or more rows or range rows |
@@ -2414,7 +2417,8 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 | Stat Calculations, Confidence Intervals, Stat Tests                 | not on rows, not on more than one row                             |
 | Distributions                                                       | one cell or the formula cell, also while a cell is edited         |
 
-- While a cell is edited, only Recalculate, Fill, the typed functions and the distributions stay active.
+- While a cell is edited, only Recalculate, Fill, the typed functions and the distributions stay active. Random
+  Sample, Cumulative Sum List, Difference List and Augment stay active only in a formula cell's edit.
 - Not built: TI's problem flag (`+0xcc`), which also greys Data Capture, Generate Sequence and some List
   Operations; its meaning is not known.
 
