@@ -237,9 +237,9 @@ copied in as the scratch home's `gtk.css`.
 
 - Cancel stops a file inside its transfer only when the handheld pauses; a flowing file is sent to its end. A file
   that replaces one on the handheld is always sent to its end, so the old file is never lost.
-- Inside a `Func` or `Prgm`, a bare name after a built-in call's first argument can keep its name instead of its
-  value: `Local a,b:a:=7:b:=3:Return mod(a,b)` gives `7-b*floor(7/b)`, where TI gives 1. `d` and `solve` are
-  fixed.
+- Inside a `Func` or `Prgm`, a local with a value that is also the variable of `∫`, `nInt`, `zeros`, `limit`,
+  `fMin` or `nSolve` is passed as its value. TI's answer there was not observed; `seq`, `Σ` and `Π` bind the name
+  as TI does.
 - Lua requests run on the window's thread: the app waits four times as long as a paint took before the next, but
   one paint of a second still blocks the window for that second.
 - A Calculator page shows the newest 1000 entries of its history; older ones stay in the document unseen.

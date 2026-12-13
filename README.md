@@ -30,7 +30,6 @@ how much each application is used.
   sliders, hyperbolas or path plots, and traces only points.
 - DataQuest counts cells that TI marks as struck, so the figures of a run with struck data differ from TI's.
 - A Lua script that runs too long blocks the window for about a second before it is stopped.
-- In a function or program, a built-in call can keep a local's name instead of its value, as in `mod(a,b)`.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
 
 The count per application, every difference from TI's software and the open issues are in the
