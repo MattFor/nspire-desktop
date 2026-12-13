@@ -1279,7 +1279,7 @@ impl GraphsView {
 				.into_iter()
 				.map(|t| px(t, false))
 				.collect();
-			// ponytail: a foreign window with thousands of steps each way gets no dots (lines still draw).
+			// A foreign window with thousands of steps each way gets no dots (lines still draw).
 			if grid == 2 {
 				for &x in &xs {
 					cr.move_to(x, 0.0);
@@ -2013,7 +2013,7 @@ impl GraphsView {
 	/// middle of the window.
 	fn start_trace(&self, all: bool) {
 		self.set_tool(Tool::Pointer);
-		// ponytail: Trace All takes function graphs only, as TI's shot shows; parametric and polar were not seen.
+		// Trace All takes function graphs only, as TI's shot shows; parametric and polar were not seen.
 		let list: Vec<Target> = self
 			.traceable()
 			.into_iter()

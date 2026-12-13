@@ -425,7 +425,7 @@ fn math_or_text(text: &str) -> gtk::Widget {
 }
 
 /// History rows built when a page opens: each is a dozen widgets made on the GTK thread, and a document can hold any
-/// number of entries (defect row 85). ponytail: older entries stay in the document unseen; a ListView would show all.
+/// number of entries. Older entries stay in the document unseen; a ListView would show them all.
 const MAX_ROWS: usize = 1000;
 
 impl CalcView {

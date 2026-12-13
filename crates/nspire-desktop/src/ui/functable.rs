@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 /// Rows shown, from the start value.
-// ponytail: TI scrolls past the last row and above the first; this table shows a fixed 100 rows.
+// TI scrolls past the last row and above the first; this table shows a fixed 100 rows.
 pub const ROWS: usize = 100;
 
 /// One dependent column as shown: `f1(x):=`, the body, its colour (`None`: the theme's text colour) and its cells.

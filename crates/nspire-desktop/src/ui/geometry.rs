@@ -950,7 +950,7 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::Trace {
-			// ponytail: points only; TI also traces lines and shapes (forms of their copies not seen).
+			// Points only; TI also traces lines and shapes (the forms of their copies are not known).
 			if let Some(id) = self.hit(x, y, true).filter(|id| !self.traced.borrow().contains(id)) {
 				self.traced.borrow_mut().push(id);
 			}

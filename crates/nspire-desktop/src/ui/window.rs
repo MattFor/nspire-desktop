@@ -3266,7 +3266,7 @@ impl Window {
 				}
 				self.status.page.set_label(&crate::model::doc::page_label(t.page()));
 				self.status.angle.set_label(super::editor::angle_text(&t.doc.borrow()));
-				// A hidden sorter is filled when it shows: a fill builds a thumbnail of every page (defect row 92).
+				// A hidden sorter is filled when it shows: a fill builds a thumbnail of every page.
 				if self.toolbox_page().as_deref() == Some("sorter") {
 					t.fill_sorter(&self.sorter);
 				}

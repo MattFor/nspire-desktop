@@ -454,7 +454,7 @@ fn from_page(units: i32) -> u32 {
 }
 
 /// Drops the characters XML cannot carry (a form feed pasted from a PDF) as text comes in: the page could not be
-/// stored with them, and what was typed after them was lost (defect row 90). Connect it before other handlers.
+/// stored with them, and what was typed after them was lost. Connect it before other handlers.
 pub(super) fn keep_xml_chars(buffer: &gtk::TextBuffer) {
 	buffer.connect_insert_text(|b, it, text| {
 		if !text.chars().all(nspire_doc::xml::is_xml_char) {
@@ -1350,7 +1350,7 @@ impl NotesView {
 		self.loading.set(true);
 		self.buffer.set_text("");
 		self.anchors.borrow_mut().clear();
-		// One decoded texture per attachment: a page may name one image thousands of times (defect row 84).
+		// One decoded texture per attachment: a page may name one image thousands of times.
 		let mut textures = HashMap::new();
 		for (i, p) in notes.paragraphs.iter().enumerate() {
 			let mut end = self.buffer.end_iter();

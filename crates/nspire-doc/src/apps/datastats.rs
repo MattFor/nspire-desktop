@@ -108,7 +108,7 @@ impl Movable {
 }
 
 /// The label's second line while residual squares show (string 172).
-// ponytail: TI's text for a sum that overflows is not observed; `undef` here.
+// TI's text for a sum that overflows is not known; `undef` here.
 pub fn squares_text(sum: f64) -> String {
 	let v = if sum.is_finite() {
 		significant(sum, 6)

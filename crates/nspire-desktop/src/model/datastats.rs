@@ -154,7 +154,7 @@ const RADIUS: f64 = 6.0;
 const MAX_NOTES: usize = 200;
 
 /// Residual squares drawn at most, over all lines and fits of a page.
-// ponytail: TI's limit is not observed; past this a page of many lines and cases stays fast to draw.
+// TI's limit is not known; this one keeps a page of many lines and cases fast to draw.
 const MAX_SQUARES: usize = 20_000;
 
 /// The cases where both lists hold a number, in list order (a longer list's extra cases are left out).
@@ -729,7 +729,7 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 	}
 	let raw = span / 8.0;
 	let minor = nice_floor(if whole { raw.floor() } else { raw });
-	// Defect 95: a span near the bottom of f64 gives no step; such an axis gets no marks.
+	// A span near the bottom of f64 gives no step; such an axis gets no marks.
 	if !(minor > 0.0 && minor.is_finite()) {
 		return Vec::new();
 	}
@@ -1778,10 +1778,8 @@ mod tests {
 		assert!(bins(&[-1e308, 1e308]).is_none_or(|[w, ..]| w.is_finite()));
 	}
 
-	/// TI's axis labels (rule read from its code): 0.4 to 7.6 over 298 px, 0.1 to 10.9 over 270, 0.7 to 16.3 and
-	/// ±1.84 over 170 upright, 7.5 to 87.5 over 278, counts 0 to 2.3.
-	/// Defect 95: a stored list with 0 and a value near the smallest f64 aborted the app when plotted (the mark step
-	/// underflowed to 0, its decimals became usize::MAX and `format!` panicked in the draw callback).
+	/// A list with 0 and a value near the smallest f64 plots: its mark step underflowed to 0, the decimals became
+	/// usize::MAX and `format!` panicked in the draw callback.
 	#[test]
 	fn datastats_tiny_span_does_not_panic() {
 		let stored =
@@ -1821,6 +1819,8 @@ mod tests {
 		assert_eq!(fixed(1.0, usize::MAX).len(), 2 + MAX_DECIMALS);
 	}
 
+	/// TI's axis labels (rule read from its code): 0.4 to 7.6 over 298 px, 0.1 to 10.9 over 270, 0.7 to 16.3 and
+	/// ±1.84 over 170 upright, 7.5 to 87.5 over 278, counts 0 to 2.3.
 	#[test]
 	fn marks_are_tis() {
 		let labels = |lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool| -> Vec<String> {

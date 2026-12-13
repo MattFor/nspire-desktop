@@ -664,7 +664,7 @@ pub const PARABOLA_POINTS: usize = 241;
 /// The parabola with focus `f` and vertex `v` as a path there and back (a [`Shape::Polygon`] that encloses
 /// nothing): [`PARABOLA_POINTS`] corners, closer near the vertex, at most 100 units to each side and 1000 along
 /// the axis. `None` when the focus is on the vertex. Pages draw [`parabola_pieces`] instead, out to the window.
-// ponytail: hit tests and crossings use this finite path: a click on the drawn curve beyond 100 units misses it.
+// Hit tests and crossings use this finite path: a click on the drawn curve beyond 100 units misses it.
 pub fn parabola(f: Pt, v: Pt) -> Option<Shape> {
 	let p = f.dist(v);
 	let axis = (f - v).unit()?;
@@ -814,7 +814,7 @@ pub fn parabola_pieces(f: Pt, v: Pt, lo: Pt, hi: Pt) -> Vec<[Pt; 3]> {
 }
 
 /// The corners an ellipse is measured and hit-tested with; [`Figure::conic`] gives the curve that is drawn.
-// ponytail: a polygon of corners, not a curve; Point On and crossings land on its sides (within 0.04 % of the axis).
+// A polygon of corners: Point On and crossings land on its sides (within 0.04 % of the axis).
 pub const ELLIPSE_POINTS: usize = 120;
 
 /// How much work [`Figure::shapes`] does at most, in corners read and made.

@@ -483,7 +483,7 @@ impl Document {
 				if s.raw.method == METHOD_TI {
 					raw.set_xml(&xml, s.raw.cipher_header())?;
 				} else if raw.set_xml(&xml, None).is_err() {
-					// TIXC cannot carry another tool's free tag spacing: that entry stays plain (defect row 86).
+					// TIXC cannot carry another tool's free tag spacing: that entry stays plain.
 					raw.set_file(xml.as_bytes())?;
 				}
 				raw

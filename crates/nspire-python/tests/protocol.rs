@@ -281,7 +281,7 @@ fn user_code_cannot_reach_the_runner() {
 	let o =
 		h.run("import ti_system, time\nprint([n for n in dir(ti_system) + dir(time) if n in ('_builtin', '_nshost')])");
 	assert_eq!(o.ok(), "[]\n");
-	// The bundled modules' raw host calls (defect row 83): only their own functions reach them.
+	// The bundled modules' raw host calls: only their own functions reach them.
 	let o = h.run(
 		"import ti_draw, ti_system, ti_image, ti_plotlib\n\
 		 print([n for n in ('_msg', '_call') for m in (ti_draw, ti_system, ti_image, ti_plotlib, ti_plotlib._d) if hasattr(m, n)])",

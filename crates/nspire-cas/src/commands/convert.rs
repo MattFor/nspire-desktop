@@ -689,7 +689,7 @@ mod tests {
 		assert_eq!(format_number(1.5, "f12").as_deref(), Some("1.500000000000"));
 	}
 
-	/// `format(1.5,"F70000")` once panicked and ended the CAS thread (review defect 98).
+	/// `format(1.5,"F70000")` once panicked and ended the CAS thread.
 	#[test]
 	fn format_with_a_huge_digit_count_does_not_panic() {
 		let mut panicked = Vec::new();

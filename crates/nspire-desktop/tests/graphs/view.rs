@@ -12,7 +12,7 @@ const PANE: PaneId = PaneId {
 	pane: 0,
 };
 
-/// Each View item is one undo step saved as TI writes it (facts/graphs.md, session I) and drawn at once; Delete
+/// Each View item is one undo step saved as TI writes it (TI session I) and drawn at once; Delete
 /// all asks first and leaves an empty page with its grid.
 pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;

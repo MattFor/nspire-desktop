@@ -743,7 +743,7 @@ pub fn editor_lua(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)?;
 
-	// The same for a paint of 300 ms that a 10 ms timer and the paint itself invalidate (defect row 64): the draw
+	// The same for a paint of 300 ms that a 10 ms timer and the paint itself invalidate: the draw
 	// function runs on.paint on the GTK thread, so a redraw rests too.
 	let path = c.docs.join("zzluaslowpaint.tns");
 	let source = "timer.start(0.01)\nfunction on.timer() platform.window:invalidate() end\n\

@@ -1301,8 +1301,8 @@ impl ListsView {
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
 			if !d.command.ends_with(' ') {
-				// ponytail: TI's Lists form also has Draw (Plot pdf, Shade area), which adds a Data & Statistics pane
-				// (facts run 7); not built. What OK writes into a formula cell is not observed.
+				// TI's Lists form also has Draw (Plot pdf, Shade area), which adds a Data & Statistics pane (TI run
+				// 7); not built. What OK writes into a formula cell is not known.
 				let Some(command) = super::wizards::ask(&win, d, &vars).await else {
 					return;
 				};

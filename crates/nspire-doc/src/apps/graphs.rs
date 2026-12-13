@@ -1240,7 +1240,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let g = read(w, ns);
 			let objs = objs_mut(w, ns)?;
-			// A new page's objects are 1 to 21 (facts/graphs.md); TI keeps those, its grid and window too (s7, I).
+			// A new page's objects are 1 to 21; TI keeps those, its grid and window too (s7, I).
 			objs.children
 				.retain(|n| n.as_element().is_none_or(|e| id_of(e, ns).is_some_and(|id| id <= 21)));
 			set_axes_view(objs, ns, None, Some(true));

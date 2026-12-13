@@ -1677,7 +1677,7 @@ fn rights_records() {
 }
 
 /// A Lists & Spreadsheet page from another tool may store fewer than TI's 26 `column` elements (the reader takes any
-/// number). Insert Column and Delete Column keep every other column's data there (defect row 96).
+/// number). Insert Column and Delete Column keep every other column's data there.
 #[test]
 fn lists_insert_column_keeps_data_with_few_columns() {
 	use nspire_doc::apps::Cell;

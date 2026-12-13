@@ -1,4 +1,4 @@
-//! Fixes of wave 2 (2026-12-12), with the reviewer's proofs as regression tests.
+//! Documents written by other tools.
 
 #![allow(clippy::unwrap_used)]
 
@@ -22,7 +22,7 @@ fn plain_problem(edit: impl Fn(&str) -> String) -> Vec<u8> {
 }
 
 /// Free tag spacing in another tool's plain entry (two spaces before an attribute, a line break inside a tag) still
-/// saves after an edit (defect row 86): the entry stays plain, where TIXC refused its own output.
+/// saves after an edit: the entry stays plain, where TIXC refused its own output.
 #[test]
 fn edited_problem_with_free_spacing_still_saves() {
 	for (what, from, to) in [

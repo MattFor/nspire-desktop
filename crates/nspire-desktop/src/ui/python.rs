@@ -1226,7 +1226,7 @@ impl EditorView {
 		let weak = Rc::downgrade(&v.0);
 		let pause: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
 		v.buffer.connect_changed(move |b| {
-			// Colour once typing pauses: tagging a long program at every key made typing lag (defect row 91).
+			// Colour once typing pauses: tagging a long program at every key made typing lag.
 			if let Some(id) = pause.take() {
 				id.remove();
 			}

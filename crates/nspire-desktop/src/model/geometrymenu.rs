@@ -31,7 +31,7 @@ pub const MENU: &[Item] = &[
 			Off("Plane Geometry"),
 			Off("3D Graphing"),
 			Separator,
-			// ponytail: the label stays; TI's reads "Hide Analytic Window" while the window shows.
+			// The label stays; TI's reads "Hide Analytic Window" while the window shows.
 			Insert("Show Analytic Window", "analytic-window"),
 			// ponytail: the label stays "Hide Scale"; TI shows "Show Scale" while the bar is hidden.
 			Insert("Hide Scale", "scale"),
@@ -47,7 +47,7 @@ pub const MENU: &[Item] = &[
 				&[Off("Function"), Off("Parametric"), Off("Polar"), Off("Path Setup...")],
 			),
 			Insert("Geometry Trace", "geometry-trace"),
-			// ponytail: always on; TI greys it out until a trace exists.
+			// Always on; TI greys it out until a trace exists.
 			Insert("Erase Geometry Trace", "erase-trace"),
 		],
 	),

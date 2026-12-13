@@ -1,5 +1,5 @@
-//! Fixes of wave 2 (2026-12-12): hostile documents that a page must open without a stall or unbounded memory. The
-//! cases are the reviewer's proofs (agent/rev-desktop), kept as regression tests.
+//! Hostile documents and pastes: a page opens a huge document without a stall or unbounded memory, and a paste
+//! keeps what a document can hold.
 
 use super::*;
 use nspire_doc::apps::{App, CalculatorEdit, HistoryEntry, ImageRef, Inline, NotesEdit, Paragraph};
@@ -8,14 +8,17 @@ use std::time::Instant;
 
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
-	("fix_notes_image_copies", fix_notes_image_copies),
-	("fix_calc_history_rows", fix_calc_history_rows),
-	("fix_notes_control_char", fix_notes_control_char),
-	("fix_python_colour_per_key", fix_python_colour_per_key),
-	("fix_program_control_char", fix_program_control_char),
-	("fix_sorter_long_history_per_edit", fix_sorter_long_history_per_edit),
-	("fix_sorter_refill_per_edit", fix_sorter_refill_per_edit),
-	("fix_math_paste_control_char", fix_math_paste_control_char),
+	(
+		"editor_notes_image_named_many_times",
+		editor_notes_image_named_many_times,
+	),
+	("editor_calc_long_history", editor_calc_long_history),
+	("editor_notes_paste_control_char", editor_notes_paste_control_char),
+	("editor_python_long_program_typing", editor_python_long_program_typing),
+	("editor_program_paste_control_char", editor_program_paste_control_char),
+	("editor_sorter_long_history_edit", editor_sorter_long_history_edit),
+	("editor_sorter_hidden_edit", editor_sorter_hidden_edit),
+	("editor_math_paste_control_char", editor_math_paste_control_char),
 ];
 
 const PANE: PaneId = PaneId {
@@ -54,9 +57,9 @@ fn close_current(c: &Ctx) -> Result<(), String> {
 	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)
 }
 
-/// One 1000 × 1000 image shown 40 times on a Notes page shares one decoded texture (defect row 84): before, each
+/// One 1000 × 1000 image shown 40 times on a Notes page shares one decoded texture: before, each
 /// reference decoded the attachment again and kept its own 4 MB texture.
-fn fix_notes_image_copies(c: &Ctx) -> Result<(), String> {
+fn editor_notes_image_named_many_times(c: &Ctx) -> Result<(), String> {
 	const SIDE: u32 = 1000;
 	const REFS: usize = 40;
 	let mut doc = Document::new(NewApp::Notes);
@@ -78,7 +81,7 @@ fn fix_notes_image_copies(c: &Ctx) -> Result<(), String> {
 	.map_err(|e| e.to_string())?;
 	let bytes = doc.save().map_err(|e| e.to_string())?;
 	let before = rss_mb();
-	open_timed(c, "fix-images.tns", &bytes, |t| {
+	open_timed(c, "hostile-images.tns", &bytes, |t| {
 		t.notes_view().is_some_and(|v| v.pictures().len() == REFS)
 	})?;
 	c.h.pump(500);
@@ -91,8 +94,8 @@ fn fix_notes_image_copies(c: &Ctx) -> Result<(), String> {
 }
 
 /// A Calculator page with 50 000 history entries (about 6 MB of XML) opens at once and shows its newest 1000
-/// (defect row 85); Delete on the newest shown row removes the document's last entry, not one 49 000 earlier.
-fn fix_calc_history_rows(c: &Ctx) -> Result<(), String> {
+/// entries; Delete on the newest shown row removes the document's last entry, not one 49 000 earlier.
+fn editor_calc_long_history(c: &Ctx) -> Result<(), String> {
 	const ROWS: usize = 50_000;
 	let mut doc = Document::new(NewApp::Calculator);
 	doc.apply(Edit::Calculator {
@@ -115,7 +118,7 @@ fn fix_calc_history_rows(c: &Ctx) -> Result<(), String> {
 	let header = e.cipher_header();
 	e.set_xml(&xml, header).map_err(|e| e.to_string())?;
 	let bytes = pkg.write().map_err(|e| e.to_string())?;
-	let took = open_timed(c, "fix-history.tns", &bytes, |t| t.calc_view().is_some())?;
+	let took = open_timed(c, "hostile-history.tns", &bytes, |t| t.calc_view().is_some())?;
 	c.h.pump(200);
 	let t = c.w.current_tab().ok_or("no tab")?;
 	let v = t.calc_view().ok_or("calc view")?;
@@ -141,9 +144,9 @@ fn fix_calc_history_rows(c: &Ctx) -> Result<(), String> {
 	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)
 }
 
-/// A form feed pasted into a saved Notes page is dropped as it comes in (defect row 90): before, every store of the
+/// A form feed pasted into a saved Notes page is dropped as it comes in: before, every store of the
 /// page was refused, the tab stayed clean, and Close lost what was typed after it without a question.
-fn fix_notes_control_char(c: &Ctx) -> Result<(), String> {
+fn editor_notes_paste_control_char(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let t = w.new_document();
 	t.insert_app(NewApp::Notes);
@@ -151,7 +154,7 @@ fn fix_notes_control_char(c: &Ctx) -> Result<(), String> {
 	let v = t.notes_view().ok_or("notes")?;
 	v.buffer().insert_at_cursor("Saved text. ");
 	v.flush();
-	w.save_tab_to(&t, &c.docs.join("fix-control.tns"))?;
+	w.save_tab_to(&t, &c.docs.join("hostile-control.tns"))?;
 	check(!t.dirty(), || "dirty right after Save".into())?;
 	v.buffer().insert_at_cursor("Pasted\u{c}text.\u{b} Typed after it.");
 	v.flush();
@@ -171,8 +174,8 @@ fn fix_notes_control_char(c: &Ctx) -> Result<(), String> {
 }
 
 /// A Python editor page with a 20 000-line program: a typed character costs little on the GTK thread, and the
-/// colours follow once typing pauses (defect row 91). Before, each change tokenized and tagged the whole program.
-fn fix_python_colour_per_key(c: &Ctx) -> Result<(), String> {
+/// colours follow once typing pauses. Before, each change tokenized and tagged the whole program.
+fn editor_python_long_program_typing(c: &Ctx) -> Result<(), String> {
 	const LINES: usize = 20_000;
 	let source = "x = 1  # count\nif x > 0: print('ok', 2.5)\n".repeat(LINES / 2);
 	let doc = Document::new(NewApp::PythonEditor {
@@ -180,7 +183,7 @@ fn fix_python_colour_per_key(c: &Ctx) -> Result<(), String> {
 		source,
 	});
 	let bytes = doc.save().map_err(|e| e.to_string())?;
-	open_timed(c, "fix-python.tns", &bytes, |t| t.python_view().is_some())?;
+	open_timed(c, "hostile-python.tns", &bytes, |t| t.python_view().is_some())?;
 	c.h.pump(300);
 	let b =
 		c.w.current_tab()
@@ -207,9 +210,9 @@ fn fix_python_colour_per_key(c: &Ctx) -> Result<(), String> {
 	})
 }
 
-/// Row 90 in the Program Editor: a form feed pasted into a saved program is dropped, so the lines after it are
+/// The Program Editor: a form feed pasted into a saved program is dropped, so the lines after it are
 /// stored and the tab is dirty.
-fn fix_program_control_char(c: &Ctx) -> Result<(), String> {
+fn editor_program_paste_control_char(c: &Ctx) -> Result<(), String> {
 	for text in ["\nDisp 2\nDisp 3", "\nDisp 2\u{c}\nDisp 3"] {
 		let (stored, dirty) = program_after_paste(c, text)?;
 		check(stored.contains("Disp 3") && !stored.contains('\u{c}') && dirty, || {
@@ -232,7 +235,7 @@ fn program_after_paste(c: &Ctx, text: &str) -> Result<(String, bool), String> {
 	let b = v.buffer();
 	b.insert_at_cursor("Disp 1");
 	v.flush();
-	w.save_tab_to(&t, &c.docs.join("fix-program.tns"))?;
+	w.save_tab_to(&t, &c.docs.join("hostile-program.tns"))?;
 	check(!t.dirty(), || "dirty right after Save".into())?;
 	b.insert_at_cursor(text);
 	v.flush();
@@ -254,8 +257,8 @@ fn program_after_paste(c: &Ctx, text: &str) -> Result<(String, bool), String> {
 }
 
 /// Page 1.2 is a Calculator with 60 000 entries, never visited: an edit on 1.1 no longer rebuilds its thumbnail
-/// while the Page Sorter is hidden (rows 92, 99), and the sorter, once shown, has its rows.
-fn fix_sorter_long_history_per_edit(c: &Ctx) -> Result<(), String> {
+/// while the Page Sorter is hidden, and the sorter, once shown, has its rows.
+fn editor_sorter_long_history_edit(c: &Ctx) -> Result<(), String> {
 	const ROWS: usize = 60_000;
 	let mut doc = Document::new(NewApp::Notes);
 	doc.apply(Edit::AddPage {
@@ -284,7 +287,7 @@ fn fix_sorter_long_history_per_edit(c: &Ctx) -> Result<(), String> {
 	e.set_xml(&xml, header).map_err(|e| e.to_string())?;
 	let bytes = pkg.write().map_err(|e| e.to_string())?;
 	c.w.show_toolbox("explorer");
-	open_timed(c, "fix-sorter-history.tns", &bytes, |t| t.notes_view().is_some())?;
+	open_timed(c, "hostile-sorter-history.tns", &bytes, |t| t.notes_view().is_some())?;
 	c.h.pump(500);
 	let t = c.w.current_tab().ok_or("tab")?;
 	let v = t.notes_view().ok_or("notes on 1.1")?;
@@ -308,8 +311,8 @@ fn fix_sorter_long_history_per_edit(c: &Ctx) -> Result<(), String> {
 	})
 }
 
-/// A stored edit in a 50-page document of 40 KB Notes pages costs little while the Page Sorter is hidden (row 92).
-fn fix_sorter_refill_per_edit(c: &Ctx) -> Result<(), String> {
+/// A stored edit in a 50-page document of 40 KB Notes pages costs little while the Page Sorter is hidden.
+fn editor_sorter_hidden_edit(c: &Ctx) -> Result<(), String> {
 	let long = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(700);
 	let mut doc = Document::new(NewApp::Notes);
 	for page in 0..50 {
@@ -328,7 +331,7 @@ fn fix_sorter_refill_per_edit(c: &Ctx) -> Result<(), String> {
 	}
 	let bytes = doc.save().map_err(|e| e.to_string())?;
 	c.w.show_toolbox("explorer");
-	open_timed(c, "fix-sorter-50.tns", &bytes, |t| t.notes_view().is_some())?;
+	open_timed(c, "hostile-sorter-50.tns", &bytes, |t| t.notes_view().is_some())?;
 	c.h.pump(500);
 	let v = c.w.current_tab().and_then(|t| t.notes_view()).ok_or("notes")?;
 	let start = Instant::now();
@@ -346,8 +349,8 @@ fn fix_sorter_refill_per_edit(c: &Ctx) -> Result<(), String> {
 	})
 }
 
-/// Row 90 in math boxes and the Calculator entry line: pasted text loses the characters a document cannot hold.
-fn fix_math_paste_control_char(c: &Ctx) -> Result<(), String> {
+/// Math boxes and the Calculator entry line: pasted text loses the characters a document cannot hold.
+fn editor_math_paste_control_char(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);

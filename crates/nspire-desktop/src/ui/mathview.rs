@@ -638,7 +638,7 @@ impl MathEdit {
 	/// Insert linear text at the caret as a paste does (a name, a unit, a history entry). Nothing when read-only.
 	pub fn insert_text(&self, text: &str) {
 		if self.is_editable() {
-			// A document cannot hold a form feed or most control characters (defect row 90).
+			// A document cannot hold a form feed or most control characters.
 			let text: String = text.chars().filter(|&c| nspire_doc::xml::is_xml_char(c)).collect();
 			self.edit(|e| e.paste(&text));
 		}

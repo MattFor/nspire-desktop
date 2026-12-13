@@ -999,7 +999,7 @@ fn numeric_engine_evaluates_long_sums() {
 }
 
 /// Terms that share a factor ℯ^u are collected, tCollect answers over one denominator and sin("a") stays (oracle
-/// sessions D and X, guide tCollect()). format past 12 digits is an argument error, not a panic (defect 98).
+/// sessions D and X, guide tCollect()). format past 12 digits is an argument error, not a panic.
 #[test]
 fn shared_exponentials_and_tcollect_as_ti() {
 	session(

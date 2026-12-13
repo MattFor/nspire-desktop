@@ -66,7 +66,7 @@ pub fn pane_content(content: &PageContent) -> gtk::Widget {
 		}
 		PageContent::Calculator(entries) => {
 			let g = gtk::Grid::builder().column_spacing(24).row_spacing(6).build();
-			// A page shows about a screenful; a document can hold any number of entries (defect row 99).
+			// A page shows about a screenful; a document can hold any number of entries.
 			for (row, e) in (0i32..).zip(entries.iter().take(PREVIEW_ROWS)) {
 				let input = label(&e.input);
 				input.add_css_class("monospace");
