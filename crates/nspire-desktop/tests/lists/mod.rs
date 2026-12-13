@@ -869,6 +869,21 @@ pub fn editor_lists_greying(c: &Ctx) -> Result<(), String> {
 	expect(c, "editing", "0001100")?;
 	v.end_edit(false);
 	expect(c, "cell", "1111110")?;
+	// The keypad's menu key at once after a selection change: the popup shows the new state.
+	v.select(Selection::at(Pos::new(ROW_COL, 3)));
+	let kp = &w.keypad;
+	let key = |id: &str| kp.key(id).ok_or_else(|| format!("key {id}"));
+	for k in ["menu", "one", "two"] {
+		key(k)?.emit_clicked();
+	}
+	let first = kp.popup_entry(0).ok_or("no Resize Column Width entry")?;
+	check(!first.is_sensitive(), || {
+		"Resize Column Width is active on a row in the keypad menu".into()
+	})?;
+	for _ in 0..3 {
+		key("esc")?.emit_clicked();
+	}
+	check(kp.popup_items().is_none(), || "keypad popup still open".into())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

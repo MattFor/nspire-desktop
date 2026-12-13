@@ -577,6 +577,8 @@ impl Keypad {
 	/// Open a popup at the field with the keyboard.
 	fn open(&self, w: &Window, kind: Popup) {
 		self.close();
+		// The popup reads which actions are enabled; a selection change may not have reached them yet.
+		w.update_actions();
 		let Some(tab) = w.current_tab() else { return };
 		self.focus_document(w);
 		let numbered = |m: &gio::MenuModel| menu_items(w, m);
