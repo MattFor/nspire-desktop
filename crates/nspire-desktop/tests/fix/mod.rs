@@ -15,6 +15,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("fix_program_control_char", fix_program_control_char),
 	("fix_sorter_long_history_per_edit", fix_sorter_long_history_per_edit),
 	("fix_sorter_refill_per_edit", fix_sorter_refill_per_edit),
+	("fix_math_paste_control_char", fix_math_paste_control_char),
 ];
 
 const PANE: PaneId = PaneId {
@@ -343,4 +344,26 @@ fn fix_sorter_refill_per_edit(c: &Ctx) -> Result<(), String> {
 	check(edit < Duration::from_millis(500), || {
 		format!("one stored edit on page 1.1 of a 50-page document of 40 KB pages took {edit:?}")
 	})
+}
+
+/// Row 90 in math boxes and the Calculator entry line: pasted text loses the characters a document cannot hold.
+fn fix_math_paste_control_char(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("calculator")?;
+	v.entry.insert_text("1+\u{c}2\u{1}");
+	let text = v.entry.text().to_string();
+	v.entry.set_text("");
+	c.h.pump(200);
+	let dirty = t.dirty();
+	drop((v, t));
+	let open = w.document_titles().len();
+	w.activate("close-document");
+	if dirty {
+		c.h.answer("Save Document", "No")?;
+	}
+	c.h.wait("closed", 60, || w.document_titles().len() + 1 == open)?;
+	check(text == "1+2", || format!("the entry line holds {text:?}"))
 }

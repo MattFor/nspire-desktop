@@ -603,7 +603,7 @@ impl MathEdit {
 		let weak = self.downgrade();
 		self.clipboard().read_text_async(None::<&gio::Cancellable>, move |r| {
 			if let (Some(e), Ok(Some(text))) = (weak.upgrade(), r) {
-				e.edit(|ed| ed.paste(&text));
+				e.insert_text(&text);
 			}
 		});
 	}
@@ -638,7 +638,9 @@ impl MathEdit {
 	/// Insert linear text at the caret as a paste does (a name, a unit, a history entry). Nothing when read-only.
 	pub fn insert_text(&self, text: &str) {
 		if self.is_editable() {
-			self.edit(|e| e.paste(text));
+			// A document cannot hold a form feed or most control characters (defect row 90).
+			let text: String = text.chars().filter(|&c| nspire_doc::xml::is_xml_char(c)).collect();
+			self.edit(|e| e.paste(&text));
 		}
 	}
 
