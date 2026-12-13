@@ -605,9 +605,11 @@ fn deep_recursion_ends_in_an_error() {
 				for t in ["zzw(127)", "zzv(127)"] {
 					assert_eq!(enter(&mut c, &mut io, t), "Error: Recursion too deep", "{t}");
 				}
-				// No call: debug builds stop in the interpreter, release builds in the engine.
+				// No call: the parser takes 1000 terms, so the sum shows 990; a debug build of stable Rust has frames
+				// large enough to stop it in the interpreter first.
 				let r = enter(&mut c, &mut io, &format!("Disp {}", sum(990)));
-				assert!(r.starts_with("Error: "), "{r}");
+				let shown = r == "Done" && io.lines.last().is_some_and(|l| l == "990");
+				assert!(shown || r.starts_with("Error: "), "{r}");
 				let all: Vec<String> = (1..=64).map(|n| enter(&mut c, &mut io, &format!("zzb({n})"))).collect();
 				assert!(
 					all.iter()
