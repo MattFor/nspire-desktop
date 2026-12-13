@@ -23,10 +23,11 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-The app matches about 70 % of TI-Nspire CX CAS Student Software 6.3, counted over its menu items and weighted by
+The app matches about 72 % of TI-Nspire CX CAS Student Software 6.3, counted over its menu items and weighted by
 how much each application is used.
 
-- Graphs has no tables, scatter plots, sequences or relations. Geometry has no traces, conics or sliders.
+- Graphs has no scatter plots, sequences or relations, and its table shows 100 rows from 0. Geometry has no
+  sliders, hyperbolas or path plots, and traces only points.
 - DataQuest counts cells that TI marks as struck, so the figures of a run with struck data differ from TI's.
 - A Lua script that runs too long blocks the window for about a second before it is stopped.
 - In a function or program, a built-in call can keep a local's name instead of its value, as in `mod(a,b)`.

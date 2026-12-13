@@ -77,7 +77,7 @@
 - Graphs: Window / Zoom has Window Settings and TI's Zoom items, and dragging the background pans the graph.
   Trace ▸ Graph Trace moves a trace point along a function and shows its coordinates. It stops at zeros and
   extrema and names them, pans the window at its edges, and goes to a typed x. On a dark page TI's blue and brown
-  draw lighter. Analyze Graph and the other Graphs menus are not available yet.
+  draw lighter.
 - Geometry pages: Insert ▸ Geometry, or key 3 on a new page, adds one. The Point, Segment, Line, Ray, Vector,
   Circle and Triangle tools build objects as TI's do. Points can be named and dragged, and the figure follows.
 - Data & Statistics pages: Insert ▸ Data & Statistics, or key 5 on a new page, adds one. It shows the case plot;
@@ -138,17 +138,31 @@
 - Graphs: Analyze Graph finds a Zero, Minimum, Maximum, Intersection or Inflection between two clicked bounds.
   dy/dx, Integral and Bounded Area measure the clicked graph and shade the region.
 - Graphs: Actions ▸ Hide/Show, Actions ▸ Attributes (line weight and style) and Trace ▸ Trace Step.
+- Graphs: Table ▸ Split-screen Table (Ctrl+T) shows a table of values beside the graph, one column per function.
+  Trace ▸ Trace All traces every function at one x and lists the values in each function's colour. View ▸ Hide
+  Axes, Hide Axes End Values and Grid (dots or lines), and Actions ▸ Delete all.
 - Geometry: Point On, Intersection Point(s), Midpoint, Perpendicular, Parallel, the two bisectors, Tangent, Circle
   arc, Rectangle, Polygon, Regular Polygon (star polygons too), Compass, Locus and the five transformations.
 - Geometry: Length, Area, Slope, Angle and Directed Angle with TI's numbers, Calculate, Measurement transfer, Text,
   Hide/Show, Delete all, Attributes and Settings. A drag on empty space pans the page, and View ▸ Hide Scale hides
   the scale.
+- Geometry: Shapes ▸ Ellipse takes two foci and a point, and Shapes ▸ Parabola a focus and a vertex or a directrix.
+  Both are drawn as smooth curves at every zoom. Trace ▸ Geometry Trace leaves copies of a dragged point until
+  Erase Geometry Trace, and View ▸ Show Analytic Window shows a small window with axes and end values.
 - Data & Statistics: box plots, histograms, normal probability plots, scatter and X-Y line plots, and dot, bar and
   pie charts of a string list. Plot Properties adds and removes variables.
 - Data & Statistics: all twelve regressions, run with TI's own commands so that `stat.` variables exist, and
   movable lines that can be dragged, removed and locked.
+- Data & Statistics: Analyze ▸ Residuals ▸ Show Residual Squares draws a square for each point of a movable line
+  or a fit, with the sum of squares in its label, also while the line is dragged. Plot Properties ▸ Connect Data
+  Points joins the points of a scatter plot.
 - Lists & Spreadsheet: the Statistics menu writes its results into columns, as TI's dialogs do. Actions ▸ Sort and
   Move Column, and Data ▸ Quick Graph, which plots columns in a Data & Statistics pane beside the sheet.
+- Lists & Spreadsheet: Actions ▸ Resize ▸ Resize Column Width (Left and Right by one character, Enter keeps the
+  width, Escape restores it) and Data Capture. An Automatic column records its variable each time another page
+  stores a new value, and Ctrl+. records into a Manual column. A distribution from the Statistics menu goes into
+  the cell as TI writes it, such as `=normcdf(-∞,1,0,1)`. Menu items that do not apply to the selection are grey,
+  also in the keypad's Menu.
 - Program Editor: Actions ▸ Find, Find and Replace, Go to Line, Change Library Access and Rename. Programs run
   `getKey()`, `Wait` and `DispAt`. F12 breaks a program; Esc does too until the program calls `getKey()`.
 - Calculator: Add New Line in a Func or Prgm block, and Actions ▸ Library ▸ Refresh Libraries. Functions &
@@ -183,6 +197,8 @@
 
 - The status bar's Settings opens on a double-click, and the Page Sorter's right-click menus follow TI's.
 - A program's output keeps its newest 1000 lines.
+- A Calculator page shows the newest 1000 entries of a long history, and its preview the first 50. The other
+  entries stay in the document.
 - Cancel stops a transfer inside a file when the handheld is slow, except a file that replaces one on the handheld.
 - Boldness changes the size of the Computer preview's page, as in TI's software, and new documents start at 150 %.
 
@@ -217,12 +233,25 @@
 - Files dragged out of the handheld are removed after an hour, not at logout.
 - A replugged handheld no longer takes the keyboard focus.
 - A page or list that drops the widget with the keyboard focus no longer crashes the app.
-- Big Lists pages stay responsive, and Graphs and Geometry pages with many objects open at once.
+- Big Lists pages stay responsive. Graphs and Geometry pages with many objects, a Notes page that shows one image
+  many times and a long Calculator history open at once. Typing stays quick in a long Python program, and in a
+  long document while the Page Sorter is hidden.
 - A Python or Lua script can no longer stall or crash the app, for example with a NUL in drawn text, a huge image
-  or a slow timer. A Python program can no longer reach the app's own channel.
+  or a slow timer. A slow Lua `on.paint` leaves the window free between paints. A Python program can no longer
+  reach the app's own channel or send raw drawing messages through `ti_draw._msg`.
 - A program that grows a string or list past 16 MiB ends in Low Memory, and deep recursion ends in Recursion too
   deep instead of closing the app. Long results show at once instead of after a 30 s wait.
 - More CAS answers in TI's form: an integral with no elementary antiderivative stays ∫, `solve` with a parameter
   gives TI's condition, `factor` orders and splits its factors as TI does, `x*√(x)` is `x^(3/2)`, and a list of
-  equal lists is a matrix.
+  equal lists is a matrix. `∫(x*ℯ^x,x)` is `(x-1)*ℯ^x`, `tCollect` answers over one denominator, and `sin("a")`
+  stays as it is.
+- `format` with more than 12 digits gives Argument error instead of stopping every later calculation.
+- A sum of up to 1000 terms, such as `1+1+…+1`, gives its value instead of Internal error.
+- Data & Statistics no longer closes when it plots a list with a value near the smallest number, such as
+  `{0,3.5E-323}`.
+- Insert Column and Delete Column keep every column's data on a Lists page from another tool with fewer than 26
+  columns.
+- A document from another tool with free spacing in its XML saves after an edit.
+- Text pasted with a form feed or another character a document cannot hold no longer stops Notes, Python and
+  program pages from saving. The character is dropped, also in math boxes and the Calculator entry line.
 - serde_json 1.0.157, for three security advisories.

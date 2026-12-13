@@ -78,9 +78,10 @@ software):
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-On 2026-12-12 the reference guide is **89.1 % identical (1014 of 1138), 96.0 % identical or right value**. The TI
-oracle set (573 rows since 2026-12-12) is **92.0 % identical, 94.6 % identical or right value**. Its newest rows
-come from three sessions with forms the layer does not have yet; the 476 rows before them were 97.7 % identical.
+On 2026-12-13 the reference guide is **89.2 % identical (1015 of 1138), 96.0 % identical or right value**. The TI
+oracle set (573 rows since 2026-12-12) is **92.8 % identical (532), 94.8 % identical or right value**. Its newest
+rows come from three sessions with forms the layer does not have yet; the 476 rows before them were 97.7 %
+identical.
 Its 113 rows of 2026-12-05 cover commands with
 no guide example (`eigVl`, `eigVc`, `interpolate`, `rk23`, `getPlatform`, `warnCodes`, `▶sin`, `▶cos`) and
 `domain`, `series` and the inverse hyperbolic functions. Its 98 rows of 2026-11-28 cover the statistics commands
@@ -135,8 +136,8 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
 - Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
-- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (88.0 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (91.0 %). Raise them as the layer improves, and look at the report first after a
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (88.1 %) or
+  `MIN_ORACLE_IDENTICAL_PERCENT` (91.8 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests
