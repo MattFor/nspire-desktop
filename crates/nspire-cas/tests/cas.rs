@@ -25,8 +25,12 @@ fn show(cas: &mut GiacCas, s: &DisplaySettings, input: &str) -> String {
 	}
 }
 
-/// Run entries in one session and compare each display with TI's (written in the same plain notation).
+/// Run entries in one session and compare each display with TI's (written in the same plain notation). Without
+/// Giac it only says it was skipped.
 fn session(s: &DisplaySettings, rows: &[(&str, &str)]) {
+	if !giac() {
+		return;
+	}
 	let mut cas = GiacCas::new();
 	let mut failures = Vec::new();
 	for (input, want) in rows {
@@ -830,6 +834,9 @@ fn strings_where_a_variable_belongs() {
 /// `numtheory\divisors` builds `{base,ex}` and takes its `colDim`).
 #[test]
 fn equal_lists_make_a_matrix() {
+	if !giac() {
+		return;
+	}
 	let mut cas = GiacCas::new();
 	let s = DisplaySettings::default();
 	for (input, want) in [
@@ -857,6 +864,9 @@ fn equal_lists_make_a_matrix() {
 /// taylor put 3 back into their result, zeros and arcLen do not. `%` stays exact.
 #[test]
 fn stored_variable_and_percent_as_ti() {
+	if !giac() {
+		return;
+	}
 	let mut cas = GiacCas::new();
 	let s = DisplaySettings::default();
 	for (input, want) in [
