@@ -1,6 +1,7 @@
 # Nspire Desktop
 
 [![CI](https://github.com/MattFor/nspire-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/nspire-desktop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/MattFor/nspire-desktop)](https://github.com/MattFor/nspire-desktop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-Nspire Student Software.
