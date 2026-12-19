@@ -39,35 +39,35 @@ The count per application, every difference from TI's software and the open issu
 
 ## Requirements
 
-- Linux, GTK 4.12 or newer with its development files, and Rust 1.92 or newer.
-- A checkout of [nspire-driver](https://github.com/MattFor/nspire-driver) next to this one, and its udev rule.
-- Optional: `nspired` to share the handheld, `giac` for symbolic results. Full list: [docs/install.md](docs/install.md).
+- Linux with Flatpak, or with GTK 4.12 or newer for the native packages.
+- To use a handheld: the udev rule of [nspire-driver](https://github.com/MattFor/nspire-driver). Optional: its
+  `nspired` to share the handheld, and `giac` for symbolic results (the Flatpak brings Giac).
 
 ## Install
 
-Nothing is released yet, so build from a checkout:
+On any distribution, as a Flatpak:
 
 ```sh
-git clone https://github.com/MattFor/nspire-driver
-git clone https://github.com/MattFor/nspire-desktop
-cd nspire-desktop
-cargo build --release --locked
-crates/nspire-python/micropython/build.sh --install target/release   # for Python pages
+curl -LO https://github.com/MattFor/nspire-desktop/releases/latest/download/nspire-desktop-x86_64.flatpak
+flatpak install --user nspire-desktop-x86_64.flatpak
 ```
+
+Packages for Debian, Ubuntu, Fedora, openSUSE, Arch, Void, Alpine and Nix, and the one-time setup for the
+calculator: [docs/install.md](docs/install.md).
 
 ## Usage
 
-```sh
-cargo run --release -p nspire-desktop
-```
-
-Plug in a handheld and it shows up under Connected Handhelds.
+Open Nspire Desktop from the applications menu. Plug in a handheld and it shows up under Connected Handhelds.
 
 ![A Python page drawing a damped sine wave with ti_plotlib](docs/images/python-plot.png)
 
 ## Building
 
 ```sh
+git clone https://github.com/MattFor/nspire-driver
+git clone https://github.com/MattFor/nspire-desktop
+cd nspire-desktop
+./install                # builds and installs into ~/.local
 cargo test --workspace
 ```
 
