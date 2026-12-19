@@ -204,9 +204,65 @@ pub enum ListsEdit {
 		/// Width.
 		width: u32,
 	},
+	/// Links a cell to the Data & Statistics pane its statistics dialog drew, or removes the link. The cell must
+	/// exist; a link stays while the cell's formula does.
+	SetLink {
+		/// Column index.
+		column: usize,
+		/// Row number, from 1.
+		row: u32,
+		/// The link.
+		link: Option<StatLink>,
+	},
 	/// Several edits in order as one change of the page (a computation's results); cells are stored a column at a
 	/// time. Its column names are not checked against each other.
 	Batch(Vec<ListsEdit>),
+}
+
+/// A statistics dialog's link from a cell to the problem's variables that its drawn pane reads (TI's `dnsLink`, run 7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatLink {
+	/// TI's name of the command (`normCdf`).
+	pub function: String,
+	/// The variables that hold the parameters (`zzz_p1`), a Pdf's x value excepted.
+	pub symbols: Vec<String>,
+	/// Every argument as typed, without spaces.
+	pub values: Vec<String>,
+	/// The command's place in the Calculator's statistics menu (Normal Pdf 36).
+	pub stat_index: u32,
+}
+
+/// The `dnsLink` element of `link`: each name and value after a space, as TI writes them.
+fn link_element(ns: &Ns, link: &StatLink) -> Result<Element, Error> {
+	if link.symbols.iter().any(|s| !crate::sym::valid_name(s)) {
+		return Err(invalid("a link names a variable that is not a name"));
+	}
+	// TI's command names hold χ² and its F, so they are words, not variable names.
+	for v in link.values.iter().chain([&link.function]) {
+		check_text(v)?;
+		if v.is_empty() || v.chars().any(char::is_whitespace) {
+			return Err(invalid(format!("{v:?} is not a word of a link")));
+		}
+	}
+	let spaced = |items: &[String]| items.iter().map(|s| format!(" {s}")).collect::<String>();
+	Ok(Element::new(&ns.name("dnsLink"))
+		.child_with(ns.text_element("functionName", &link.function))
+		.child_with(ns.text_element("symbolNames", &spaced(&link.symbols)))
+		.child_with(ns.text_element("paramValues", &spaced(&link.values)))
+		.child_with(ns.text_element("numberOfParams", &link.values.len().to_string()))
+		.child_with(ns.text_element("statIndex", &link.stat_index.to_string()))
+		.child_with(ns.text_element("stat", "0")))
+}
+
+/// `new` in place of the cell `old`, with `old`'s link when the formula stays.
+fn replaced(ns: &Ns, old: &Node, mut new: Element) -> Element {
+	if let Some(old) = old.as_element()
+		&& ns.text(old, "formula") == ns.text(&new, "formula")
+		&& let Some((_, link)) = ns.find(old, "dnsLink")
+	{
+		new.children.push(Node::Element(link.clone()));
+	}
+	new
 }
 
 fn read_column(c: &Element, ns: &Ns) -> Column {
@@ -419,7 +475,9 @@ fn set_cells(w: &mut Element, ns: &Ns, by_column: BTreeMap<usize, Vec<(u32, Opti
 		let (mut add, mut gone) = (Vec::new(), HashSet::new());
 		for (row, c) in new {
 			match (first.get(&row), c) {
-				(Some(&k), Some(c)) => cells.children[k] = Node::Element(cell_element(ns, &c)?),
+				(Some(&k), Some(c)) => {
+					cells.children[k] = Node::Element(replaced(ns, &cells.children[k], cell_element(ns, &c)?));
+				}
 				(Some(&k), None) => {
 					gone.insert(k);
 				}
@@ -472,7 +530,8 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		| ListsEdit::SetColumnFormula { column, .. }
 		| ListsEdit::SetColumnName { column, .. }
 		| ListsEdit::SetColumnValues { column, .. }
-		| ListsEdit::SetColumnWidth { column, .. } => *column,
+		| ListsEdit::SetColumnWidth { column, .. }
+		| ListsEdit::SetLink { column, .. } => *column,
 		ListsEdit::InsertRows { column, at, count } | ListsEdit::DeleteRows { column, at, count } => {
 			if *at == 0 || *at > MAX_ROWS || *count == 0 {
 				return Err(invalid(format!("rows {at}+{count} are outside 1–{MAX_ROWS}")));
@@ -533,7 +592,9 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			// A column out of row order (a foreign file) gets no second cell at a row.
 			let same = rows.iter().find(|(_, r)| *r == cell.row);
 			match same.or_else(|| rows.iter().find(|(_, r)| *r > cell.row)) {
-				Some(&(i, r)) if r == cell.row => cells.children[i] = Node::Element(e),
+				Some(&(i, r)) if r == cell.row => {
+					cells.children[i] = Node::Element(replaced(ns, &cells.children[i], e))
+				}
 				Some(&(i, _)) => cells.children.insert(i, Node::Element(e)),
 				None => {
 					let i = rows.last().map_or(cells.children.len(), |(i, _)| i + 1);
@@ -546,6 +607,23 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			let cells = cells_mut(col, ns);
 			if let Some((i, _)) = rows_of(cells, ns).into_iter().find(|(_, r)| *r == row) {
 				cells.children.remove(i);
+			}
+		}
+		ListsEdit::SetLink { row, link, .. } => {
+			let new = link.as_ref().map(|l| link_element(ns, l)).transpose()?;
+			let cells = cells_mut(col, ns);
+			let Some((i, _)) = rows_of(cells, ns).into_iter().find(|(_, r)| *r == row) else {
+				return Err(invalid(format!("no cell at row {row} to link")));
+			};
+			let Some(cell) = cells.children[i].as_element_mut() else {
+				unreachable!("found as element")
+			};
+			cell.children
+				.retain(|c| !c.as_element().is_some_and(|e| ns.is(e, "dnsLink")));
+			if let Some(new) = new {
+				// TI writes it after the value.
+				let at = ns.find(cell, "data").map_or(cell.children.len(), |(k, _)| k + 1);
+				cell.children.insert(at, Node::Element(new));
 			}
 		}
 		ListsEdit::SetColumnFormula { formula, .. } => match formula {
@@ -725,6 +803,58 @@ mod tests {
 		let w = crate::xml::parse(&xml).unwrap().root;
 		let rows: Vec<u32> = read(&w, &ns).columns[0].cells.iter().map(|c| c.row).collect();
 		assert_eq!(rows, [2]);
+	}
+
+	/// TI run 7: Normal Cdf 0 to 1 with Shade area on A1 links the cell after its value. The link stays while the
+	/// cell's formula does, in a batch too.
+	#[test]
+	fn a_drawn_cell_is_linked_as_ti_links_it() {
+		let ns = Ns::fixed("tb", "urn:tabulator");
+		let mut w = new_widget(Element::new("wdgt").attr_with("xmlns:tb", "urn:tabulator"), &ns, "G");
+		let set = |formula: &str, data: &str| ListsEdit::SetCell {
+			column: 0,
+			cell: Cell {
+				row: 1,
+				formula: formula.into(),
+				data: data.into(),
+			},
+		};
+		let words = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
+		let link = |values: &str| ListsEdit::SetLink {
+			column: 0,
+			row: 1,
+			link: Some(StatLink {
+				function: "normCdf".into(),
+				symbols: words("zzz_p1 zzz_p2 zzz_p3 zzz_p4"),
+				values: words(values),
+				stat_index: 37,
+			}),
+		};
+		assert!(apply(&mut w, &ns, link("0 1 0 1")).is_err());
+		apply(&mut w, &ns, set("=normcdf(0,1,0,1)", "0.34134473991206")).unwrap();
+		apply(&mut w, &ns, link("0 1 0 1")).unwrap();
+		let ti = "<tb:cell><tb:rowId>1</tb:rowId><tb:formula>=normcdf(0,1,0,1)</tb:formula><tb:data>0.34134473991206</tb:data><tb:dnsLink><tb:functionName>normCdf</tb:functionName><tb:symbolNames> zzz_p1 zzz_p2 zzz_p3 zzz_p4</tb:symbolNames><tb:paramValues> 0 1 0 1</tb:paramValues><tb:numberOfParams>4</tb:numberOfParams><tb:statIndex>37</tb:statIndex><tb:stat>0</tb:stat></tb:dnsLink></tb:cell>";
+		assert!(w.to_xml().contains(ti), "{}", w.to_xml());
+		apply(&mut w, &ns, ListsEdit::Batch(vec![set("=normcdf(0,1,0,1)", "0.341")])).unwrap();
+		assert!(w.to_xml().contains("0.341</tb:data><tb:dnsLink>"));
+		apply(&mut w, &ns, set("=1", "1")).unwrap();
+		assert!(!w.to_xml().contains("dnsLink"));
+		// A value with a space, an empty one or a variable that is not a name changes nothing.
+		let before = w.to_xml();
+		let odd = |symbols: &str, value: &str| ListsEdit::SetLink {
+			column: 0,
+			row: 1,
+			link: Some(StatLink {
+				function: "normCdf".into(),
+				symbols: words(symbols),
+				values: vec![value.into()],
+				stat_index: 37,
+			}),
+		};
+		for (symbols, value) in [("zzz_p1", "1 +2"), ("zzz_p1", ""), ("1x", "1")] {
+			assert!(apply(&mut w, &ns, odd(symbols, value)).is_err(), "{symbols} {value}");
+		}
+		assert_eq!(w.to_xml(), before);
 	}
 
 	/// A batch stores what its edits one by one store, also in a foreign column out of row order, and a full page

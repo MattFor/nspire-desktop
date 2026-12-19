@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::RangeInclusive;
 
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{COLUMNS, Cell, DEFAULT_WIDTH, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet};
+use nspire_doc::apps::{
+	COLUMNS, Cell, DEFAULT_WIDTH, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet, StatCurve, StatLink,
+};
+use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::format::DisplaySettings;
 
 use super::calcmenu::Item::{self, Insert, Off, Sub};
@@ -720,6 +723,126 @@ pub fn lists_form(id: &str) -> bool {
 	LISTS_FORM.contains(&id)
 }
 
+/// The Pdf and Cdf forms with Draw (TI run 8): the dialog, the curve's `FunctionSubType` and the command's place in
+/// the Calculator's statistics menu (`statIndex`; 36, 37, 39 and 43 seen, the others in the menu's order).
+const DRAWN: [(&str, u32, u32); 8] = [
+	("normPdf", 14, 36),
+	("normCdf", 14, 37),
+	("tPdf", 15, 39),
+	("tCdf", 15, 40),
+	("chi2Pdf", 16, 42),
+	("chi2Cdf", 16, 43),
+	("FPdf", 17, 49),
+	("FCdf", 17, 50),
+];
+
+/// The `Draw:` box of form `id` in Lists & Spreadsheet: `Plot pdf` for a Pdf, `Shade area` for a Cdf.
+pub fn draw_label(id: &str) -> Option<&'static str> {
+	DRAWN
+		.iter()
+		.find(|d| d.0 == id)
+		.map(|d| if d.0.ends_with("Cdf") { "Shade area" } else { "Plot pdf" })
+}
+
+/// What Draw stores with a distribution's cell (TI runs 7 and 8): the cell's link, the variables that hold the
+/// bounds and parameters, and the curve with its window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+	/// The cell's link.
+	pub link: StatLink,
+	/// `zzz_pN` functions holding the values, numbered on from the problem's last.
+	pub variables: Vec<Variable>,
+	/// The curve of the new Data & Statistics pane.
+	pub curve: StatCurve,
+	/// Its window, `[xmin, xmax, ymin, ymax]`.
+	pub window: [f64; 4],
+}
+
+/// The arguments of a command's call at its top level: `normCdf(−∞,f(1,2),0,1)` has four.
+fn arguments(call: &str) -> Option<(&str, Vec<String>)> {
+	let (name, rest) = call.split_once('(')?;
+	let inner = rest.strip_suffix(')')?;
+	let (mut out, mut depth, mut quoted, mut start) = (Vec::new(), 0i32, false, 0);
+	for (i, c) in inner.char_indices() {
+		match c {
+			'"' => quoted = !quoted,
+			'(' | '[' | '{' if !quoted => depth += 1,
+			')' | ']' | '}' if !quoted => depth -= 1,
+			',' if !quoted && depth == 0 => {
+				out.push(inner[start..i].to_owned());
+				start = i + 1;
+			}
+			_ => {}
+		}
+	}
+	out.push(inner[start..].to_owned());
+	Some((name, out))
+}
+
+/// Draw for form `id`'s `command` (`normCdf(0,1,0,1)`), its variables numbered from `zzz_p{first}`; none when a
+/// value is not a number or the curve has no window.
+pub fn drawn(id: &str, command: &str, first: u32) -> Option<Drawn> {
+	let &(_, subtype, stat_index) = DRAWN.iter().find(|d| d.0 == id)?;
+	let (function, args) = arguments(command)?;
+	// TI's minus in ASCII, as in the cell; no spaces, which the link's values are separated by.
+	let args: Vec<String> = args
+		.iter()
+		.map(|a| a.replace('−', "-").split_whitespace().collect())
+		.collect();
+	let cdf = id.ends_with("Cdf");
+	let (fixed, params) = args.split_at_checked(if cdf { 2 } else { 1 })?;
+	let numbers = params
+		.iter()
+		.map(|a| super::datastats::number(a))
+		.collect::<Option<Vec<f64>>>()?;
+	let window = super::datastats::curve_window(subtype, &numbers)?;
+	// A Pdf's x value gets no variable.
+	let held = if cdf { &args[..] } else { params };
+	let symbols: Vec<String> = (first..).take(held.len()).map(|n| format!("zzz_p{n}")).collect();
+	let variables = symbols
+		.iter()
+		.zip(held)
+		.map(|(n, v)| Variable::new(n, VarKind::Function, v))
+		.collect();
+	let shade = if cdf {
+		let edge = |a: &str| super::datastats::number(a).map(|v| v.clamp(window[0], window[1]));
+		Some((
+			[symbols[0].clone(), symbols[1].clone()],
+			[edge(&fixed[0])?, edge(&fixed[1])?],
+		))
+	} else {
+		None
+	};
+	let pdf = StatCurve::NAMES.get(usize::try_from(subtype - 14).ok()?)?.1;
+	let label = format!("{pdf}(x,\u{2009}{})", params.join(",\u{2009}"));
+	let curve = StatCurve {
+		subtype,
+		params: symbols[symbols.len() - params.len()..].to_vec(),
+		label,
+		shade,
+	};
+	let link = StatLink {
+		function: function.to_owned(),
+		symbols,
+		values: args,
+		stat_index,
+	};
+	Some(Drawn {
+		link,
+		variables,
+		curve,
+		window,
+	})
+}
+
+/// The number after the problem's last `zzz_pN` variable (TI run 8).
+pub fn first_free(vars: &[Variable]) -> u32 {
+	vars.iter()
+		.filter_map(|v| v.name.to_lowercase().strip_prefix("zzz_p")?.parse::<u32>().ok())
+		.max()
+		.map_or(1, |n| n + 1)
+}
+
 /// A distribution's command as TI writes it into a cell: the function name in lower case and TI's minus in ASCII,
 /// `=normcdf(-∞,1,0,1)` for `normCdf(−∞,1,0,1)` (TI run 7).
 pub fn distribution_formula(command: &str) -> String {
@@ -1218,6 +1341,8 @@ pub struct Run {
 	pub values: HashMap<(usize, u32), String>,
 	/// Edits stored with the results.
 	pub edits: Vec<ListsEdit>,
+	/// Edits stored after the page's in the same step (Draw's link, variables and Data & Statistics pane).
+	pub after: Vec<nspire_doc::Edit>,
 }
 
 impl Run {
@@ -1234,6 +1359,7 @@ impl Run {
 				.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x.data.clone())))
 				.collect(),
 			edits,
+			after: Vec::new(),
 		}
 	}
 }
@@ -1791,6 +1917,74 @@ mod tests {
 			enabled(a, &far, false, &sheet);
 			enabled(a, &Selection::at(Pos::new(i32::MAX, i32::MIN)), true, &sheet);
 		}
+	}
+
+	/// Draw as TI runs 7 and 8 stored it: the link holds every value, a Pdf's x value gets no variable, the numbers go
+	/// on from the problem's last, and a Cdf's curve is the Pdf with the bounds shaded.
+	#[test]
+	fn draw_is_stored_as_ti_stores_it() {
+		let words = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
+		let d = drawn("normCdf", "normCdf(0,1,0,1)", 1).expect("drawn");
+		let link = StatLink {
+			function: "normCdf".into(),
+			symbols: words("zzz_p1 zzz_p2 zzz_p3 zzz_p4"),
+			values: words("0 1 0 1"),
+			stat_index: 37,
+		};
+		assert_eq!(d.link, link);
+		let held: Vec<(&str, &str)> = d
+			.variables
+			.iter()
+			.map(|v| (v.name.as_str(), v.value.as_str()))
+			.collect();
+		assert_eq!(
+			held,
+			[("zzz_p1", "0"), ("zzz_p2", "1"), ("zzz_p3", "0"), ("zzz_p4", "1")]
+		);
+		assert!(d.variables.iter().all(|v| v.kind == VarKind::Function));
+		let curve = StatCurve {
+			subtype: 14,
+			params: words("zzz_p3 zzz_p4"),
+			label: "normPdf(x,\u{2009}0,\u{2009}1)".into(),
+			shade: Some((["zzz_p1".into(), "zzz_p2".into()], [0.0, 1.0])),
+		};
+		assert_eq!(d.curve, curve);
+		assert_eq!(d.window[..2], [-3.5, 3.5]);
+		let t = drawn("tPdf", "tPdf(0.5,3)", 9).expect("drawn");
+		assert_eq!(
+			(t.link.symbols, t.link.values, t.link.stat_index),
+			(words("zzz_p9"), words("0.5 3"), 39)
+		);
+		assert_eq!(
+			(t.curve.subtype, t.curve.params, t.curve.shade),
+			(15, words("zzz_p9"), None)
+		);
+		assert_eq!(t.curve.label, "tPdf(x,\u{2009}3)");
+		let c = drawn("chi2Cdf", "χ²Cdf(1,4,3)", 10).expect("drawn");
+		assert_eq!((c.link.function.as_str(), c.link.stat_index), ("χ²Cdf", 43));
+		assert_eq!(
+			(c.curve.label.as_str(), c.curve.params[0].as_str()),
+			("χ²Pdf(x,\u{2009}3)", "zzz_p12")
+		);
+		// −∞ goes into the link with ASCII minus; its stored edge is the window's end.
+		let n = drawn("normCdf", "normCdf(−∞, 1,2,0.5)", 5).expect("drawn");
+		assert_eq!(n.link.values, words("-∞ 1 2 0.5"));
+		assert_eq!(n.curve.shade.map(|s| s.1), Some([0.25, 1.0]));
+		assert!(drawn("FPdf", "\u{F021}Pdf(1,5,7)", 1).is_some_and(|f| f.curve.subtype == 17));
+		assert!(drawn("normCdf", "normCdf(0,1,a,1)", 1).is_none());
+		assert!(drawn("normCdf", "normCdf(0,1,0)", 1).is_none());
+		assert!(drawn("invNorm", "invNorm(0.5,0,1)", 1).is_none());
+		let vars = [
+			Variable::new("zzz_p8", VarKind::Function, "1"),
+			Variable::new("zzz_px", VarKind::Function, "1"),
+		];
+		assert_eq!((first_free(&vars), first_free(&[])), (9, 1));
+		let args = arguments("f(1,g(2,3),{4,5},\"a,b\")").map(|a| a.1);
+		assert_eq!(args, Some(words("1 g(2,3) {4,5} \"a,b\"")));
+		assert_eq!(
+			(draw_label("normPdf"), draw_label("FCdf"), draw_label("invNorm")),
+			(Some("Plot pdf"), Some("Shade area"), None)
+		);
 	}
 
 	/// A distribution's cell as TI run 7 stored it: lower case, ASCII minus; the eight Pdf/Cdf store at once.

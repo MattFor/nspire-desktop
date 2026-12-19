@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use nspire_doc::apps::{App, DataStats, DataStatsEdit, Movable, NewApp, PlotKind, PlotSpec, Regression};
+use nspire_doc::apps::{App, DataStats, DataStatsEdit, Movable, NewApp, PlotKind, PlotSpec, Regression, StatCurve};
 use nspire_doc::sym::{VarKind, Variable};
-use nspire_doc::{Edit, Layout, PaneId};
+use nspire_doc::{Edit, Layout, PageId, PaneId};
 
 use super::editor::{DocTab, WeakTab};
 use crate::model::datastats::{self as model, Column, Scene};
@@ -53,6 +53,55 @@ pub fn quick_graph(tab: &DocTab, x: &str, y: Option<&str>) -> bool {
 	tab.transaction("Quick Graph", edits, None, false)
 }
 
+/// Draw in a Lists & Spreadsheet statistics dialog: the edits that show `curve` in `window` on a new Data &
+/// Statistics pane of `page`, as TI adds it (run 8). The second application goes right of the first, the third below
+/// the second, the fourth below the first; on a page of four the curve goes on a new page after it, which the second
+/// value names.
+pub fn curve_edits(tab: &DocTab, page: PageId, curve: StatCurve, window: [f64; 4]) -> (Vec<Edit>, Option<PageId>) {
+	let panes = tab
+		.doc
+		.borrow()
+		.problem(page.problem)
+		.and_then(|p| p.page(page.page).map(|p| p.pane_count()))
+		.unwrap_or(1);
+	let plot = |pane| Edit::DataStats {
+		pane,
+		edit: DataStatsEdit::Curve { curve, window },
+	};
+	let layout = match panes {
+		0 | 1 => Layout::LEFT_RIGHT,
+		2 => Layout::TALL_LEFT,
+		3 => Layout::FOUR,
+		_ => {
+			let at = PageId {
+				problem: page.problem,
+				page: page.page + 1,
+			};
+			let pane = PaneId {
+				problem: at.problem,
+				page: at.page,
+				pane: 0,
+			};
+			let app = Some(NewApp::DataStats);
+			return (vec![Edit::AddPage { at, app }, plot(pane)], Some(at));
+		}
+	};
+	let pane = PaneId {
+		problem: page.problem,
+		page: page.page,
+		pane: panes.max(1),
+	};
+	let app = NewApp::DataStats;
+	(
+		vec![
+			Edit::InsertApp { pane, app },
+			Edit::SetLayout { page, layout },
+			plot(pane),
+		],
+		None,
+	)
+}
+
 /// The Data & Statistics menu as TI shows it for the page: each fit shown reads `Hide …` (TI's strings 95 to 117).
 pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 	let menu = super::editor::calc_menu(crate::model::datastatsmenu::MENU, "datastats-menu");
@@ -63,6 +112,15 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			_ => None,
 		},
 	);
+	// A distribution's page holds no lists for the items to act on.
+	if page
+		.as_ref()
+		.and_then(|p| p.plots.first())
+		.is_some_and(|p| !p.curves.is_empty())
+	{
+		grey(&menu);
+		return menu;
+	}
 	let kind = page.as_ref().and_then(DataStats::kind);
 	let (lines, fits, squared) = page
 		.and_then(|p| p.plots.into_iter().next())
@@ -134,6 +192,23 @@ fn patch(menu: &gio::Menu, patch: &dyn Fn(&str) -> Option<(String, bool)>) {
 	}
 }
 
+/// Greys every item of `menu`, its sections and submenus, keeping their labels.
+fn grey(menu: &gio::Menu) {
+	for i in 0..menu.n_items() {
+		for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
+			if let Some(sub) = menu.item_link(i, link).and_downcast::<gio::Menu>() {
+				grey(&sub);
+			}
+		}
+		if menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_ACTION, None).is_some() {
+			let item = gio::MenuItem::from_model(menu, i);
+			item.set_action_and_target_value(Some("win.unavailable"), None);
+			menu.remove(i);
+			menu.insert_item(i, &item);
+		}
+	}
+}
+
 /// The fits a scatter or X-Y line plot shows, and its lists.
 fn fits_of(page: &DataStats) -> Option<(Vec<Regression>, String, String)> {
 	let fits = page.plots.first()?.regressions.clone();
@@ -173,6 +248,8 @@ pub struct Inner {
 struct State {
 	page: Option<DataStats>,
 	columns: Vec<Column>,
+	/// The page's distribution curve (Lists & Spreadsheet's Draw), drawn instead of lists.
+	curve: Option<model::Curve>,
 	scene: Scene,
 	/// The axis whose variable list is open: true for the horizontal one.
 	picking: bool,
@@ -371,7 +448,7 @@ impl DataStatsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let (page, columns) = {
+		let (page, columns, curve) = {
 			let doc = tab.doc.borrow();
 			let page = match doc.pane(self.pane).and_then(|p| p.app()) {
 				Ok(App::DataStats(d)) => Some(d),
@@ -381,7 +458,8 @@ impl DataStatsView {
 				.problem(self.pane.problem)
 				.map(|p| p.variables())
 				.unwrap_or_default();
-			(page, model::columns(&vars))
+			let curve = page.as_ref().and_then(|p| model::curve(p, &vars));
+			(page, model::columns(&vars), curve)
 		};
 		let fits = page.as_ref().and_then(fits_of);
 		let run = {
@@ -400,6 +478,7 @@ impl DataStatsView {
 			}
 			s.page = page;
 			s.columns = columns;
+			s.curve = curve;
 			s.runs += 1;
 			if fits.is_none() {
 				s.fits.clear();
@@ -438,7 +517,7 @@ impl DataStatsView {
 	fn relayout(&self) {
 		let width = f64::from(self.area.width().max(1));
 		let height = f64::from(self.area.height().max(1));
-		let scene = {
+		let (scene, curve) = {
 			let s = self.state.borrow();
 			// A line being dragged is drawn where the pointer has it.
 			let dragged = s.drag.as_ref().and_then(|d| {
@@ -448,8 +527,15 @@ impl DataStatsView {
 				Some(page)
 			});
 			let page = dragged.as_ref().or(s.page.as_ref());
-			model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height)
+			let scene = match &s.curve {
+				Some(c) => model::curve_layout(c, width, height),
+				None => model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height),
+			};
+			(scene, s.curve.is_some())
 		};
+		// A curve's axes name its variable and density: they list no variables.
+		self.x_caption.set_can_target(!curve);
+		self.y_caption.set_can_target(!curve);
 		self.x_caption
 			.set_label(scene.x_caption.as_deref().unwrap_or(model::ADD_VARIABLE));
 		self.y_caption
@@ -541,6 +627,19 @@ impl DataStatsView {
 			cr.line_to(x1, y1);
 		}
 		let _ = cr.stroke();
+		// A shaded region in TI's grey, as a shade of the text colour so it reads on a dark theme too.
+		ink(0.3);
+		for area in &s.scene.areas {
+			for (i, &(x, y)) in area.iter().enumerate() {
+				if i == 0 {
+					cr.move_to(x, y);
+				} else {
+					cr.line_to(x, y);
+				}
+			}
+			cr.close_path();
+		}
+		let _ = cr.fill();
 		ink(1.0);
 		for &(x0, y0, x1, y1) in &s.scene.lines {
 			cr.move_to(x0, y0);
@@ -731,6 +830,9 @@ impl DataStatsView {
 
 	/// A `win.datastats-menu` command: a Plot Type or Plot Properties item.
 	pub fn menu(&self, command: &str) {
+		if self.state.borrow().curve.is_some() {
+			return;
+		}
 		match command {
 			"add-x" => return self.pick(true),
 			"add-y" => return self.pick(false),
@@ -1197,6 +1299,13 @@ impl DataStatsView {
 			.iter()
 			.map(|a| a.0.clone())
 			.find(|t| t.starts_with("y = "))
+	}
+
+	/// For tests: the shaded regions drawn and the texts placed on the page.
+	pub fn curve_drawn(&self) -> (usize, Vec<String>) {
+		let s = self.state.borrow();
+		let texts = s.scene.anchored.iter().map(|a| a.0.clone()).collect();
+		(s.scene.areas.len(), texts)
 	}
 
 	/// For tests: the residual squares drawn and the label line with their sum.

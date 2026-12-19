@@ -873,6 +873,11 @@ impl ListsView {
 	/// Store typed entries (empty text clears a cell) and column formulas (`None` removes one), and compute them
 	/// and every formula that reads them on the problem's engine; all of it goes into the document as one step.
 	fn store_cells(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>) {
+		self.store_with(entries, formulas, Vec::new());
+	}
+
+	/// [`Self::store_cells`] with `after` stored in the same step ([`model::Run::after`]).
+	fn store_with(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>, after: Vec<Edit>) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let mut sheet = self.sheet.borrow().clone();
 		let mut jobs = Vec::new();
@@ -940,12 +945,18 @@ impl ListsView {
 				jobs.push(model::Job::Capture(*column, name.to_owned(), false));
 			}
 		}
-		self.run(&tab, sheet, jobs, edits);
+		let mut job = model::Run::new(&sheet, jobs, edits);
+		job.after = after;
+		self.run_job(&tab, sheet, job);
 	}
 
 	/// Show `sheet` at once and compute `jobs` on it ([`spawn`]).
 	fn run(&self, tab: &DocTab, sheet: Spreadsheet, jobs: Vec<model::Job>, edits: Vec<ListsEdit>) {
 		let job = model::Run::new(&sheet, jobs, edits);
+		self.run_job(tab, sheet, job);
+	}
+
+	fn run_job(&self, tab: &DocTab, sheet: Spreadsheet, job: model::Run) {
 		*self.sheet.borrow_mut() = sheet;
 		self.redraw();
 		spawn(tab, self.pane, self.weak(), job);
@@ -1301,17 +1312,22 @@ impl ListsView {
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
 			if !d.command.ends_with(' ') {
-				// TI's Lists form also has Draw (Plot pdf, Shade area), which adds a Data & Statistics pane (TI run
-				// 7); not built. What OK writes into a formula cell is not known.
-				let Some(command) = super::wizards::ask(&win, d, &vars).await else {
-					return;
+				// TI's form shows Draw on the formula cell too; what it stores there is not known.
+				let draw = model::draw_label(d.id).filter(|_| p.row >= 1);
+				let asked = match draw {
+					Some(label) => super::wizards::ask_draw(&win, d, &vars, label).await,
+					None => super::wizards::ask(&win, d, &vars).await.map(|c| (c, false)),
 				};
-				let Some(view) = weak.upgrade().map(ListsView) else {
+				let (Some((command, draw)), Some(view)) = (asked, weak.upgrade().map(ListsView)) else {
 					return;
 				};
 				let text = model::distribution_formula(&command);
 				match p.row {
 					FORMULA_ROW => view.store_cells(Vec::new(), vec![(col, Some(text))]),
+					r if r >= 1 && draw => {
+						let after = view.draw_edits(d.id, &command, col, r as u32);
+						view.store_with(vec![(col, r as u32, text)], Vec::new(), after);
+					}
 					r if r >= 1 && model::lists_form(d.id) => view.store_cells(vec![(col, r as u32, text)], Vec::new()),
 					// The Calculator's form: the command waits in the cell editor for Enter (TI run 7).
 					r if r >= 1 => {
@@ -1341,6 +1357,44 @@ impl ListsView {
 			}
 			view.write_results(r, formula);
 		});
+	}
+
+	/// Draw's edits for `command` of form `id` in cell `column`, `row`: the cell's link, the variables that hold its
+	/// values and a Data & Statistics pane with the curve (TI runs 7 and 8). None when a value is not a number.
+	fn draw_edits(&self, id: &str, command: &str, column: usize, row: u32) -> Vec<Edit> {
+		let Some(tab) = self.tab.upgrade() else {
+			return Vec::new();
+		};
+		let vars = {
+			let doc = tab.doc.borrow();
+			doc.problem(self.pane.problem)
+				.map(|p| p.variables())
+				.unwrap_or_default()
+		};
+		let Some(d) = model::drawn(id, command, model::first_free(&vars)) else {
+			return Vec::new();
+		};
+		let link = Edit::Lists {
+			pane: self.pane,
+			edit: ListsEdit::SetLink {
+				column,
+				row,
+				link: Some(d.link),
+			},
+		};
+		let problem = self.pane.problem;
+		let mut edits = vec![link];
+		edits.extend(
+			d.variables
+				.into_iter()
+				.map(|variable| Edit::SetVariable { problem, variable }),
+		);
+		let page = nspire_doc::PageId {
+			problem,
+			page: self.pane.page,
+		};
+		edits.extend(super::datastats::curve_edits(&tab, page, d.curve, d.window).0);
+		edits
 	}
 
 	/// A statistics dialog's output: column `r` loses its formula and gets the labels, `r + 1` gets `formula` and
@@ -1541,7 +1595,7 @@ impl ListsView {
 
 	fn apply_all(&self, label: &str, edits: Vec<ListsEdit>) {
 		if let Some(tab) = self.tab.upgrade() {
-			commit(&tab, self.pane, Some(self), label, edits, Vec::new());
+			commit(&tab, self.pane, Some(self), label, edits, Vec::new(), Vec::new());
 		}
 	}
 
@@ -1601,18 +1655,20 @@ fn commit(
 	label: &str,
 	edits: Vec<ListsEdit>,
 	variables: Vec<Edit>,
+	after: Vec<Edit>,
 ) {
-	if tab.is_read_only() || edits.is_empty() {
+	if tab.is_read_only() || (edits.is_empty() && after.is_empty()) {
 		return;
 	}
 	// One change of the page: each edit alone would copy the whole problem (65 ms on a full page).
-	let edit = if edits.len() == 1 {
-		edits.into_iter().next().expect("one edit")
-	} else {
-		ListsEdit::Batch(edits)
+	let edit = match edits.len() {
+		0 => None,
+		1 => edits.into_iter().next(),
+		_ => Some(ListsEdit::Batch(edits)),
 	};
-	let mut edits = vec![Edit::Lists { pane, edit }];
+	let mut edits: Vec<Edit> = edit.map(|edit| Edit::Lists { pane, edit }).into_iter().collect();
 	edits.extend(variables);
+	edits.extend(after);
 	if tab.transaction(label, edits, view.map(|_| pane), false) {
 		if let Some(v) = view {
 			v.reload(tab);
@@ -1719,6 +1775,7 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 		jobs,
 		values,
 		mut edits,
+		after: later,
 	} = job;
 	glib::spawn_future_local(async move {
 		let results = cas
@@ -1749,11 +1806,12 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 					model::drop_unchanged(&now, &mut edits);
 				}
 				if edits.is_empty()
+					&& later.is_empty()
 					&& let Some(v) = &view
 				{
 					v.reload(&tab);
 				}
-				commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits, variables);
+				commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits, variables, later);
 			}
 			Err(msg) => {
 				if let Some(v) = &view {

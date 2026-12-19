@@ -55,8 +55,18 @@ impl Vars {
 /// Ask TI's dialog `d` over `parent`: its stages, then its fields. Resolves to the command TI enters
 /// (`normCdf(-∞,1.96,0,1)`), or `None` when it is cancelled.
 pub async fn ask(parent: &gtk::Window, d: &'static Dialog, vars: &Vars) -> Option<String> {
-	ask_in(parent, d, vars, None).await.map(|(command, _)| command)
+	ask_in(parent, d, vars, None, None).await.map(|(command, _)| command)
 }
+
+/// The dialog with Lists & Spreadsheet's `Draw:` row and its unchecked box `draw` (`Plot pdf`, `Shade area`).
+/// Resolves to the command and whether the box was checked.
+pub async fn ask_draw(parent: &gtk::Window, d: &'static Dialog, vars: &Vars, draw: &str) -> Option<(String, bool)> {
+	let (command, rest) = ask_in(parent, d, vars, None, Some(draw)).await?;
+	Some((command, rest.first().is_some_and(|v| v == CHECKED)))
+}
+
+/// A checked box's value.
+const CHECKED: &str = "1";
 
 /// The dialog as Lists & Spreadsheet shows it: the data list fields start on the selected `columns` in order
 /// (`a[]`, `b[]`) and a last field, `1st Result Column:`, on `result` (`c[]`). Resolves to the command and that
@@ -68,16 +78,18 @@ pub async fn ask_lists(
 	columns: &[String],
 	result: &str,
 ) -> Option<(String, String)> {
-	let (command, result) = ask_in(parent, d, vars, Some((columns, result))).await?;
-	Some((command, result.unwrap_or_default()))
+	let (command, rest) = ask_in(parent, d, vars, Some((columns, result)), None).await?;
+	Some((command, rest.into_iter().next().unwrap_or_default()))
 }
 
+/// The command and the values of the rows after the fields (`1st Result Column:`, `Draw:`).
 async fn ask_in(
 	parent: &gtk::Window,
 	d: &'static Dialog,
 	vars: &Vars,
 	lists: Option<(&[String], &str)>,
-) -> Option<(String, Option<String>)> {
+	draw: Option<&str>,
+) -> Option<(String, Vec<String>)> {
 	let stages = if d.stages.is_empty() {
 		Vec::new()
 	} else {
@@ -137,6 +149,10 @@ async fn ask_in(
 	if let Some((_, result)) = lists {
 		rows.push(("1st Result Column:".into(), Input::Plain(entry(result))));
 	}
+	if let Some(draw) = draw {
+		// TI's box starts unchecked each time (run 8).
+		rows.push(("Draw:".into(), Input::Check(gtk::CheckButton::with_label(draw))));
+	}
 	let check = {
 		let stages = stages.clone();
 		move |v: &[String]| {
@@ -147,7 +163,7 @@ async fn ask_in(
 	};
 	let values = form(parent, d.title, rows, check).await?;
 	let command = d.command(&stages, &values[..fields.min(values.len())]).ok()?;
-	Some((command, values.get(fields).cloned()))
+	Some((command, values.get(fields..).unwrap_or_default().to_vec()))
 }
 
 /// A field's widget and how to read it.
@@ -164,6 +180,8 @@ pub(super) enum Input {
 	Note,
 	/// A value shown as text (Sort's `Range:`).
 	Shown(gtk::Label),
+	/// A check box.
+	Check(gtk::CheckButton),
 }
 
 impl Input {
@@ -174,6 +192,7 @@ impl Input {
 			Input::Pick(d, values) => choice_value(values.get(d.selected() as usize).copied().unwrap_or_default()),
 			Input::Note => String::new(),
 			Input::Shown(l) => l.text().to_string(),
+			Input::Check(c) => if c.is_active() { CHECKED } else { "" }.to_owned(),
 		}
 	}
 }
@@ -265,6 +284,7 @@ pub(super) async fn form(
 			Input::Spin(s) => s.clone().upcast(),
 			Input::Pick(d, _) => d.clone().upcast(),
 			Input::Shown(l) => l.clone().upcast(),
+			Input::Check(c) => c.clone().upcast(),
 		};
 		widget.set_widget_name(&text);
 		let label = gtk::Label::builder()

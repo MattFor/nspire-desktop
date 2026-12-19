@@ -24,7 +24,7 @@ pub use dataquest::{
 };
 pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Movable, Plot, PlotKind, PlotSpec, Regression,
-	dg_number, line_text, significant, squares_text,
+	StatCurve, dg_number, line_text, significant, squares_text,
 };
 pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
 pub use graphs::{
@@ -34,7 +34,7 @@ pub use graphs::{
 };
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet,
-	list_items,
+	StatLink, list_items,
 };
 pub use lua::{LuaEdit, LuaScript, MAX_TITLE};
 pub use notes::{

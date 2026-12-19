@@ -69,6 +69,48 @@ pub struct Plot {
 	pub regressions: Vec<Regression>,
 	/// The fits that show residual squares (`DrawSquares` 1).
 	pub fit_squares: Vec<Regression>,
+	/// The distribution curves Lists & Spreadsheet's Draw put here (`FunctionType` 8).
+	pub curves: Vec<StatCurve>,
+}
+
+/// A distribution's density that Draw (Plot pdf, Shade area) in Lists & Spreadsheet's statistics dialogs puts on a
+/// page: a `PlotElement` of `FunctionType` 8 (StatFunction). Its parameters are functions of the problem
+/// (`zzz_p3()`), so the curve follows them (TI runs 7 and 8).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatCurve {
+	/// `FunctionSubType`: 14 normal, 15 t, 16 χ², 17 F ([`StatCurve::NAMES`]).
+	pub subtype: u32,
+	/// The functions that hold the parameters, in the command's order (`AutoLaunchVars`): `zzz_p3`, `zzz_p4`.
+	pub params: Vec<String>,
+	/// The label, the parameters as typed after a comma and a thin space (U+2009): `normPdf(x, 0, 1)`.
+	pub label: String,
+	/// Shade area: the functions that hold the bounds (`LowerBoundStr`, `UpperBoundStr`) and the bounds when drawn
+	/// (`RegionEdge1`, `RegionEdge2`).
+	pub shade: Option<([String; 2], [f64; 2])>,
+}
+
+impl StatCurve {
+	/// Per `FunctionSubType` from 14: TI's name of it (phoenix.dll's table), the density's command, and the x axis's
+	/// `LabelMode` value, text and label (run 8; F's label is inferred).
+	pub const NAMES: [(&'static str, &'static str, u32, &'static str, &'static str); 4] = [
+		("Auto_Normal_PDF", "normPdf", 2, "x", "x"),
+		("Auto_t_PDF", "tPdf", 4, "t", "t"),
+		("Auto_chi2_PDF", "χ²Pdf", 5, "Chi2", "χ²"),
+		("Auto_F_PDF", "\u{F021}Pdf", 6, "F", "\u{F021}"),
+	];
+
+	fn names(&self) -> Option<(&'static str, &'static str, u32, &'static str, &'static str)> {
+		Self::NAMES
+			.get(usize::try_from(self.subtype.checked_sub(14)?).ok()?)
+			.copied()
+	}
+
+	/// TI's `Expression`: `normPdf(zzz_dummy,zzz_p3(),zzz_p4())`.
+	pub fn expression(&self) -> Option<String> {
+		let (_, command, ..) = self.names()?;
+		let args: String = self.params.iter().map(|p| format!(",{p}()")).collect();
+		Some(format!("{command}(zzz_dummy{args})"))
+	}
 }
 
 /// A movable line: the problem also stores it as the function `name` (TI's `m1`).
@@ -420,6 +462,14 @@ pub enum DataStatsEdit {
 		/// The sum its label shows, or none to hide the squares.
 		sum: Option<f64>,
 	},
+	/// Draw in a Lists & Spreadsheet statistics dialog: the page shows `curve` alone in `window` (`[xmin, xmax,
+	/// ymin, ymax]`), as TI writes a new page for it (run 8).
+	Curve {
+		/// The curve.
+		curve: StatCurve,
+		/// The window.
+		window: [f64; 4],
+	},
 }
 
 /// TI's colours of categories, in their order (run 4); numeric lists take the first.
@@ -459,6 +509,161 @@ fn fit_of(e: &Element, ns: &Ns) -> Option<Regression> {
 		.then(|| value("FunctionSubType"))
 		.flatten()
 		.and_then(Regression::from_subtype)
+}
+
+/// The distribution curve of a `PlotElement`, if it is one (`FunctionType` 8).
+fn curve_of(e: &Element, ns: &Ns) -> Option<StatCurve> {
+	let value = |local: &str| -> Option<u32> { ns.child(e, local)?.attr("value")?.trim().parse().ok() };
+	if value("FunctionType")? != 8 {
+		return None;
+	}
+	let shade = ns.child(e, "ShadedRegion").and_then(|r| {
+		let edge = |k: &str| ns.text(r, k).and_then(|t| parse_number(&t));
+		let name = |k: &str| ns.text(r, k).map(|t| t.trim().to_owned());
+		Some((
+			[name("LowerBoundStr")?, name("UpperBoundStr")?],
+			[edge("RegionEdge1")?, edge("RegionEdge2")?],
+		))
+	});
+	Some(StatCurve {
+		subtype: value("FunctionSubType")?,
+		params: ns
+			.text(e, "AutoLaunchVars")
+			.unwrap_or_default()
+			.split(',')
+			.map(str::trim)
+			.filter(|p| !p.is_empty())
+			.map(str::to_owned)
+			.collect(),
+		label: ns
+			.child(e, "TextDisplay")
+			.and_then(|d| ns.text(d, "TextLine1"))
+			.unwrap_or_default(),
+		shade,
+	})
+}
+
+/// A distribution curve as TI writes it (runs 7 and 8); its label box where TI first placed it on a full page.
+fn curve_element(ns: &Ns, curve: &StatCurve) -> Result<Element, Error> {
+	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let (Some((name, ..)), Some(expression)) = (curve.names(), curve.expression()) else {
+		return Err(invalid(format!("no distribution curve of subtype {}", curve.subtype)));
+	};
+	let names: Vec<&str> = curve.params.iter().map(String::as_str).collect();
+	let bounds: Vec<&str> = curve
+		.shade
+		.iter()
+		.flat_map(|(b, _)| b.iter().map(String::as_str))
+		.collect();
+	if !names.iter().chain(&bounds).all(|n| crate::sym::valid_name(n)) {
+		return Err(invalid("a curve's parameter is not a variable name"));
+	}
+	super::check_text(&curve.label)?;
+	let mut text = text_display(ns, ["189", "97", "255", "118"], &[("TextLine1", curve.label.clone())]);
+	put(&mut text, ns, "TextPersistent", "1", &[]);
+	let mut e = Element::new(&ns.name("PlotElement"))
+		.attr_with("ElementType", "Function")
+		.child_with(t("FunctionType", "StatFunction").attr_with("value", "8"))
+		.child_with(t("FunctionSubType", name).attr_with("value", &curve.subtype.to_string()))
+		.child_with(Element::new(&ns.name("Association")))
+		.child_with(t("Expression", &expression))
+		.child_with(t("IndependentVar", "zzz_dummy"))
+		.child_with(t("AutoLaunchVars", &names.join(",")))
+		.child_with(t("Orientation", "horizontal"))
+		.child_with(text)
+		.child_with(t("TextFixed", "1"))
+		.child_with(t("DrawSquares", "0"))
+		.child_with(t("ColorPlotLine", "65536"));
+	if let Some(([lower, upper], [a, b])) = &curve.shade {
+		let flag = Element::new(&ns.name("DisableAreaCalculation"))
+			.attr_with("value", "0")
+			.attr_with("name", "false")
+			.closed();
+		e = e.child_with(
+			Element::new(&ns.name("ShadedRegion"))
+				.child_with(t("RegionEdge1", &dg_number(*a)))
+				.child_with(t("ObjectType1", "-1"))
+				.child_with(t("ObjectId1", "-1"))
+				.child_with(t("RegionEdge2", &dg_number(*b)))
+				.child_with(t("ObjectType", "-1"))
+				.child_with(t("ObjectId2", "-1"))
+				.child_with(t("IsCDF", "1"))
+				.child_with(t("LowerBoundStr", lower))
+				.child_with(t("UpperBoundStr", upper))
+				// TI's grey, 0xC0C0C0.
+				.child_with(t("ShadedColor", "12632512"))
+				.child_with(t("RegionLineColor", "65536"))
+				.child_with(flag),
+		);
+	}
+	Ok(e)
+}
+
+/// Shows `curve` alone on the page, as [`DataStatsEdit::Curve`]: TI's full-page sizes (it sizes a smaller pane anew
+/// on opening), no lists on the axes.
+fn curve_page(w: &mut Element, ns: &Ns, curve: &StatCurve, window: [f64; 4]) -> Result<(), Error> {
+	let Some((_, _, mode, mode_text, label)) = curve.names() else {
+		return Err(invalid(format!("no distribution curve of subtype {}", curve.subtype)));
+	};
+	if !window.iter().all(|v| v.is_finite()) || window[0] >= window[1] || window[2] >= window[3] {
+		return Err(invalid("a curve's window is empty"));
+	}
+	let element = curve_element(ns, curve)?;
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	remove(graph, ns, "XAttr");
+	remove(graph, ns, "YAttr");
+	let plot = need(graph, ns, "DG_PLOT")?;
+	let ty = need(plot, ns, "PlotType")?;
+	ty.set_attr("galileoType", "4");
+	ty.children = vec![Node::Text(">4".into())];
+	put(plot, ns, "PlotType2", "4", &["PlotType"]);
+	put(plot, ns, "bottom", "170", &["top"]);
+	put(plot, ns, "left", "60", &["bottom"]);
+	for old in [
+		"WhiskerType",
+		"Histogram",
+		"PlotElement",
+		"PlotLine",
+		"LineBetweenPoints",
+		"allLabelsShowing",
+		"PlotInstance",
+	] {
+		remove(plot, ns, old);
+	}
+	put(plot, ns, "ShowMoveableLine", "0", &["ShowLeastSquareLine"]);
+	insert(plot, ns, element, &["ShowMoveableLine"]);
+	let mut axes: Vec<&mut Element> = graph
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.filter(|e| ns.is(e, "DG_AXIS"))
+		.collect();
+	let [h, v] = axes.as_mut_slice() else {
+		return Err(structure("Data & Statistics page without its two axes"));
+	};
+	put(h, ns, "top", "170", &["AXIS_DATA"]);
+	put(h, ns, "left", "60", &["bottom"]);
+	put(h, ns, "AxisMin", "60", &["right"]);
+	put(v, ns, "bottom", "170", &["top"]);
+	put(v, ns, "right", "60", &["left"]);
+	put(v, ns, "AxisMax", "170", &["AxisMin"]);
+	for (axis, [lo, hi], (mode, text, label)) in [
+		(h, [window[0], window[1]], (mode, mode_text, label)),
+		(v, [window[2], window[3]], (1, "Density", "Density")),
+	] {
+		put(axis, ns, "WorldMin", &dg_number(lo), &["AxisMax"]);
+		put(axis, ns, "WorldMax", &dg_number(hi), &["WorldMin"]);
+		put(axis, ns, "LockedZero", "0", &["WorldMax"]);
+		put(axis, ns, "FrequencyAxis", "0", &["LockedZero"]);
+		put(axis, ns, "TicsEnabled", "1", &["FrequencyAxis"]);
+		put(axis, ns, "ScaleMode", "3", &["TicsEnabled"]);
+		put(axis, ns, "ScaleMode2", "3", &["ScaleMode"]);
+		put(axis, ns, "ScaleMode3", "5", &["ScaleMode2"]);
+		put(axis, ns, "LabelMode", text, &["ScaleMode3"]);
+		need(axis, ns, "LabelMode")?.set_attr("value", &mode.to_string());
+		put(axis, ns, "Label", label, &["LabelMode"]);
+	}
+	Ok(())
 }
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
@@ -530,6 +735,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 						v
 					},
 				),
+				curves: ns.children(p, "PlotElement").filter_map(|e| curve_of(e, ns)).collect(),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -985,6 +1191,7 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 	let spec = match edit {
 		DataStatsEdit::Plot(spec) => spec,
+		DataStatsEdit::Curve { curve, window } => return curve_page(w, ns, &curve, window),
 		other => return analyze(w, ns, other),
 	};
 	// Scatter plot to X-Y line plot and back on the same lists keeps every movable line and fit (run 5).
@@ -1354,6 +1561,7 @@ mod tests {
 		}
 		let page = read(&widget(ti(15)), &ns);
 		assert_eq!(page.kind(), Some(PlotKind::NormalProbability));
+		assert!(page.plots[0].curves.is_empty());
 		assert_eq!(page.x.as_deref(), Some("num2"));
 		assert_eq!(page.range(true), Some([0.4, 7.599_999_999_999_999]));
 		assert_eq!(read(&widget(ti(11)), &ns).caption(), Some("zcat"));
@@ -1637,5 +1845,49 @@ mod tests {
 		assert_eq!(significant(2.031_009_601_160_4, 12), "2.03100960116");
 		assert_eq!(significant(2.031_009_601_160_4, 6), "2.03101");
 		assert_eq!(significant(3.875, 12), "3.875");
+	}
+
+	/// TI run 8: χ² Cdf 1 to 4 with df 3 and Shade area on a page of its own.
+	#[test]
+	fn a_curve_is_written_as_ti_writes_it() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let curve = StatCurve {
+			subtype: 16,
+			params: vec!["zzz_p12".into()],
+			label: "χ²Pdf(x,\u{2009}3)".into(),
+			shade: Some((["zzz_p10".into(), "zzz_p11".into()], [1.0, 4.0])),
+		};
+		let mut w = new_widget().expect("template");
+		let window = [0.0, 15.696_938_456_699_06, 0.0, 0.290_364_869_422_968];
+		let edit = DataStatsEdit::Curve {
+			curve: curve.clone(),
+			window,
+		};
+		apply(&mut w, &ns, edit).expect("applies");
+		assert_eq!(
+			dg_widget(&w),
+			dg_widget(&widget(include_str!("../../tests/datastats/ti-81.xml")))
+		);
+		let page = read(&w, &ns);
+		assert_eq!(page.plots[0].curves, vec![curve.clone()]);
+		assert_eq!(page.kind(), None);
+		assert_eq!(page.range(true), Some([window[0], window[1]]));
+		assert_eq!(curve.expression().as_deref(), Some("χ²Pdf(zzz_dummy,zzz_p12())"));
+		// A name that is not a variable, an unknown curve or an empty window changes nothing.
+		for (subtype, param, window) in [
+			(16, "1+x", window),
+			(13, "zzz_p12", window),
+			(16, "zzz_p12", [1.0, 1.0, 0.0, 1.0]),
+		] {
+			let bad = StatCurve {
+				subtype,
+				params: vec![param.into()],
+				..curve.clone()
+			};
+			let mut w = new_widget().expect("template");
+			let before = w.to_xml();
+			assert!(apply(&mut w, &ns, DataStatsEdit::Curve { curve: bad, window }).is_err());
+			assert_eq!(w.to_xml(), before);
+		}
 	}
 }

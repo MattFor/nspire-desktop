@@ -3,7 +3,9 @@
 use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
-use nspire_doc::apps::{AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Regression, squares_text};
+use nspire_doc::apps::{
+	AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Regression, StatCurve, squares_text,
+};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value};
@@ -668,6 +670,8 @@ pub struct Scene {
 	/// Texts placed by a point: text, the point, and where the point lies on the text as fractions of its width
 	/// and height (0, 0: its top left).
 	pub anchored: Vec<(String, f64, f64, f64, f64)>,
+	/// Shaded regions under a curve, filled in TI's grey without an outline.
+	pub areas: Vec<Vec<(f64, f64)>>,
 	/// Data points with their fill colour.
 	pub dots: Vec<(f64, f64, u32)>,
 	/// Their radius.
@@ -838,19 +842,8 @@ pub fn layout(
 		return s;
 	};
 	let px = |v: f64| left + (v - lo) / (hi - lo) * (width - left);
-	s.lines.push((left, bottom + 0.5, width, bottom + 0.5));
+	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit);
 	let two = spec.kind.two_lists();
-	// Grid lines and long marks at the labels, short marks between them.
-	for (t, text) in marks(lo, hi, (width - left) / unit, true, false) {
-		let x = px(t).round() + 0.5;
-		let long = !text.is_empty();
-		if long {
-			s.grid.push((x, 0.0, x, bottom));
-			s.texts.push((text, x, bottom + 3.0 * unit));
-		}
-		s.lines
-			.push((x, bottom, x, bottom + if long { 3.0 } else { 1.5 } * unit));
-	}
 	// The vertical scale of a histogram, normal probability plot or scatter plot.
 	let [vlo, vhi] = spec.y_range.unwrap_or([0.0, 1.0]);
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
@@ -1111,6 +1104,21 @@ pub fn layout(
 }
 
 /// The vertical axis from `lo` to `hi`: its line, TI's marks, grid lines and labels (`counts`: whole numbers).
+/// The horizontal axis: its line, grid lines and long marks at the labels, short marks between them.
+fn horizontal_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bottom: f64, unit: f64) {
+	s.lines.push((left, bottom + 0.5, width, bottom + 0.5));
+	for (t, text) in marks(lo, hi, (width - left) / unit, true, false) {
+		let x = (left + (t - lo) / (hi - lo) * (width - left)).round() + 0.5;
+		let long = !text.is_empty();
+		if long {
+			s.grid.push((x, 0.0, x, bottom));
+			s.texts.push((text, x, bottom + 3.0 * unit));
+		}
+		s.lines
+			.push((x, bottom, x, bottom + if long { 3.0 } else { 1.5 } * unit));
+	}
+}
+
 fn vertical_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bottom: f64, unit: f64, counts: bool) {
 	s.lines.push((left - 0.5, 0.0, left - 0.5, bottom));
 	for (t, text) in marks(lo, hi, bottom / unit, false, counts) {
@@ -1122,6 +1130,190 @@ fn vertical_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, botto
 		}
 		s.lines.push((left - if long { 3.0 } else { 1.5 } * unit, y, left, y));
 	}
+}
+
+/// A distribution curve of the page (Lists & Spreadsheet's Draw) with the values of its parameters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Curve {
+	/// `FunctionSubType`: 14 normal, 15 t, 16 χ², 17 F.
+	pub subtype: u32,
+	/// The parameters in the command's order: μ and σ, df, or both dfs.
+	pub params: Vec<f64>,
+	/// The shaded region's bounds.
+	pub shade: Option<[f64; 2]>,
+	/// `[xmin, xmax, ymin, ymax]`.
+	pub window: [f64; 4],
+	/// TI's label: `normPdf(x, 0, 1)`.
+	pub label: String,
+}
+
+/// The probability below TI's right end of a χ² or F window (run 8: 15.6969 for χ² with df 3).
+const CURVE_TAIL: f64 = 0.998_691_7;
+/// TI's vertical axis band beside a curve, in handheld pixels (run 8).
+const BAND_CURVE: f64 = 60.0;
+
+/// The density of curve `subtype` at `x`; none for parameters it does not take.
+pub fn density(subtype: u32, params: &[f64], x: f64) -> Option<f64> {
+	use nspire_cas::commands::distributions as d;
+	Some(match (subtype, params) {
+		(14, &[mu, sigma]) if sigma > 0.0 => d::norm_pdf(x, mu, sigma),
+		(15, &[df]) if df > 0.0 => d::t_pdf(x, df),
+		(16, &[df]) if df > 0.0 => d::chi2_pdf(x, df),
+		(17, &[a, b]) if a > 0.0 && b > 0.0 => d::f_pdf(x, a, b),
+		_ => return None,
+	})
+}
+
+/// The area under curve `subtype` from `a` to `b`.
+fn area(subtype: u32, params: &[f64], [a, b]: [f64; 2]) -> Option<f64> {
+	use nspire_cas::commands::distributions as d;
+	density(subtype, params, 0.0)?;
+	Some(match (subtype, params) {
+		(14, &[mu, sigma]) => d::norm_cdf(a, b, mu, sigma),
+		(15, &[df]) => d::t_cdf(a, b, df),
+		(16, &[df]) => d::chi2_cdf(a, b, df),
+		(17, &[x, y]) => d::f_cdf(a, b, x, y),
+		_ => return None,
+	})
+}
+
+/// TI's window for a new curve (run 8): μ ± 3.5σ for the normal, −5 to 5 for t, 0 to [`CURVE_TAIL`] for χ² and
+/// F; up to 1.2 times the curve's top.
+pub fn curve_window(subtype: u32, params: &[f64]) -> Option<[f64; 4]> {
+	use nspire_cas::commands::distributions as d;
+	density(subtype, params, 0.0)?;
+	let (lo, hi, mode) = match (subtype, params) {
+		(14, &[mu, sigma]) => (mu - 3.5 * sigma, mu + 3.5 * sigma, Some(mu)),
+		(15, _) => (-5.0, 5.0, Some(0.0)),
+		(16, &[df]) => (0.0, d::inv_chi2(CURVE_TAIL, df), (df > 2.0).then_some(df - 2.0)),
+		(17, &[a, b]) => (
+			0.0,
+			d::inv_f(CURVE_TAIL, a, b),
+			(a > 2.0).then(|| (a - 2.0) / a * b / (b + 2.0)),
+		),
+		_ => return None,
+	};
+	// Where the top is not at a mode (χ² and F with few degrees), the highest finite point drawn.
+	let top = (0..=400)
+		.map(|i| lo + (hi - lo) * f64::from(i) / 400.0)
+		.chain(mode)
+		.filter_map(|x| density(subtype, params, x))
+		.filter(|y| y.is_finite())
+		.fold(0.0, f64::max);
+	(hi > lo && top > 0.0).then_some([lo, hi, 0.0, 1.2 * top])
+}
+
+/// A value of the problem as a number (`2`, `0.5`, `-∞`).
+pub fn number(text: &str) -> Option<f64> {
+	match text.trim().replace('−', "-").as_str() {
+		"∞" => return Some(f64::INFINITY),
+		"-∞" => return Some(f64::NEG_INFINITY),
+		_ => {}
+	}
+	let node = nspire_math::parse(text).ok()?;
+	match nspire_math::eval::evaluate(&node, &NoEnvironment, &DisplaySettings::default()).ok()? {
+		Value::Number(n) => Some(n.to_f64()),
+		_ => None,
+	}
+}
+
+/// The page's distribution curve, its parameters read from the problem's variables (`zzz_p3`); a bound whose
+/// variable is gone stays where TI stored it.
+pub fn curve(page: &DataStats, vars: &[Variable]) -> Option<Curve> {
+	let c = page.plots.first()?.curves.first()?;
+	let value = |name: &str| {
+		vars.iter()
+			.find(|v| nspire_doc::sym::same_name(&v.name, name))
+			.and_then(|v| number(&v.value))
+	};
+	let params = c.params.iter().map(|p| value(p)).collect::<Option<Vec<f64>>>()?;
+	let shade = c
+		.shade
+		.as_ref()
+		.map(|(names, edges)| [0, 1].map(|i| value(&names[i]).unwrap_or(edges[i])));
+	let window = match (page.range(true), page.range(false)) {
+		(Some([a, b]), Some([c, d])) => [a, b, c, d],
+		_ => curve_window(c.subtype, &params)?,
+	};
+	Some(Curve {
+		subtype: c.subtype,
+		params,
+		shade,
+		window,
+		label: c.label.clone(),
+	})
+}
+
+/// TI's `Area:` text: six significant digits without the 0 before the point (`Area: .539788`, run 8).
+pub fn area_text(v: f64) -> String {
+	let s = significant(v);
+	format!("Area: {}", s.strip_prefix("0.").map_or(s.clone(), |r| format!(".{r}")))
+}
+
+/// A curve's page for an area of `width` x `height` pixels: the axes of its window, the density drawn thick, the
+/// shaded region in grey with its area, and the label where TI first places it.
+pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
+	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+	let left = BAND_CURVE * unit;
+	let bottom = height - BAND_X * unit;
+	let name = c
+		.subtype
+		.checked_sub(14)
+		.and_then(|i| StatCurve::NAMES.get(usize::try_from(i).ok()?));
+	let mut s = Scene {
+		x_caption: name.map(|n| n.4.to_owned()),
+		y_caption: Some("Density".into()),
+		..Scene::default()
+	};
+	s.bands.push((0.0, 0.0, left, bottom));
+	s.bands.push((0.0, bottom, width, height - bottom));
+	let [lo, hi, vlo, vhi] = c.window;
+	if !(hi > lo && vhi > vlo && width > left && bottom > 0.0) {
+		return s;
+	}
+	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit);
+	vertical_axis(&mut s, [vlo, vhi], left, width, bottom, unit, false);
+	let px = |x: f64| left + (x - lo) / (hi - lo) * (width - left);
+	let py = |y: f64| (bottom - (y - vlo) / (vhi - vlo) * bottom).clamp(0.0, bottom);
+	let at = |x: f64| {
+		density(c.subtype, &c.params, x)
+			.filter(|y| !y.is_nan())
+			.map(|y| (px(x), py(y)))
+	};
+	// A point a pixel.
+	let steps = ((width - left).ceil() as usize).max(1);
+	let xs = |a: f64, b: f64| (0..=steps).map(move |i| a + (b - a) * i as f64 / steps as f64);
+	let points: Vec<(f64, f64)> = xs(lo, hi).filter_map(at).collect();
+	s.fits
+		.extend(points.windows(2).map(|p| (p[0].0, p[0].1, p[1].0, p[1].1)));
+	if let Some(bounds) = c.shade {
+		let [a, b] = bounds;
+		let (a, b) = (a.max(lo), b.min(hi));
+		if a < b {
+			let mut region = vec![(px(a), bottom)];
+			region.extend(xs(a, b).filter_map(at));
+			region.push((px(b), bottom));
+			// The bounds as lines down to the axis, as TI draws them.
+			for (x, y) in [region[1], region[region.len() - 2]] {
+				s.lines.push((x, y, x, bottom));
+			}
+			// The area between the bounds, also where they lie outside the window; TI starts it on the curve
+			// over the region's middle.
+			let mid = (a + b) / 2.0;
+			if let (Some(v), Some((x, y))) = (area(c.subtype, &c.params, bounds), at(mid)) {
+				s.anchored.push((area_text(v), x, y, 0.0, 0.0));
+			}
+			s.areas.push(region);
+		}
+	}
+	s.anchored.push((
+		c.label.clone(),
+		width * 189.0 / PAGE.0,
+		height * 97.0 / PAGE.1,
+		0.0,
+		0.0,
+	));
+	s
 }
 
 /// A string list on x (run 4): a dot chart stacks a dot per case over its category, a bar chart draws the counts,
@@ -1297,6 +1489,7 @@ mod tests {
 				movables: Vec::new(),
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
+				curves: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1347,6 +1540,7 @@ mod tests {
 				movables: Vec::new(),
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
+				curves: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1435,6 +1629,7 @@ mod tests {
 				movables: vec![line("m1", 1.0, 2.0, false), line("m2", -1.5, 8.82118, false)],
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
+				curves: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1638,6 +1833,7 @@ mod tests {
 				movables: Vec::new(),
 				regressions: vec![Regression::LinearMx],
 				fit_squares: vec![Regression::LinearMx],
+				curves: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: vec![
@@ -1699,6 +1895,7 @@ mod tests {
 				movables: Vec::new(),
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
+				curves: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1805,6 +2002,7 @@ mod tests {
 							movables: Vec::new(),
 							regressions: Vec::new(),
 							fit_squares: Vec::new(),
+							curves: Vec::new(),
 						})
 						.into_iter()
 						.collect(),
@@ -1876,6 +2074,7 @@ mod tests {
 				movables: Vec::new(),
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
+				curves: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1929,5 +2128,89 @@ mod tests {
 			(s.dots.len(), s.notes.len(), s.caption.as_deref()),
 			(8, 8, Some("num2"))
 		);
+	}
+
+	/// TI run 8's windows: normal μ ± 3.5σ, t −5 to 5, χ² to 15.6969 (df 3), each up to 1.2 times the top.
+	#[test]
+	fn curve_windows_are_ti_s() {
+		let close = |a: [f64; 4], b: [f64; 4], tol: f64| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tol);
+		let cases = [
+			(14, vec![0.0, 1.0], [-3.5, 3.5, 0.0, 0.478_730_736_481_716], 1e-12),
+			(14, vec![2.0, 0.5], [0.25, 3.75, 0.0, 0.957_461_472_963_443_8], 1e-12),
+			(15, vec![3.0], [-5.0, 5.0, 0.0, 0.441_063_116_337_432_1], 1e-12),
+			(
+				16,
+				vec![3.0],
+				[0.0, 15.696_938_456_699_06, 0.0, 0.290_364_869_422_968],
+				1e-3,
+			),
+		];
+		for (subtype, params, ti, tol) in cases {
+			let got = curve_window(subtype, &params).expect("window");
+			assert!(close(got, ti, tol), "{subtype} {params:?}: {got:?}");
+		}
+		assert!(curve_window(14, &[0.0, 0.0]).is_none());
+		assert!(curve_window(13, &[0.0, 1.0]).is_none());
+		assert!(curve_window(17, &[5.0, 7.0]).is_some_and(|w| w[1] > 1.0 && w[3] > 0.0));
+		assert_eq!(area_text(0.539_787_825_328_8), "Area: .539788");
+	}
+
+	/// A curve page reads its parameters and bounds from the problem's functions and draws the shaded region.
+	#[test]
+	fn curves_follow_their_variables() {
+		let page = DataStats {
+			x: None,
+			y: None,
+			plots: vec![nspire_doc::apps::Plot {
+				kind: None,
+				plot_type: Some(4),
+				caption: None,
+				expressions: Vec::new(),
+				world: None,
+				lines: false,
+				movables: Vec::new(),
+				regressions: Vec::new(),
+				fit_squares: Vec::new(),
+				curves: vec![StatCurve {
+					subtype: 14,
+					params: vec!["zzz_p3".into(), "zzz_p4".into()],
+					label: "normPdf(x,\u{2009}0,\u{2009}1)".into(),
+					shade: Some((["zzz_p1".into(), "zzz_p2".into()], [0.0, 1.0])),
+				}],
+			}],
+			attributes: Vec::new(),
+			axes: vec![
+				nspire_doc::apps::Axis {
+					orientation: "horizontal".into(),
+					range: Some([-3.5, 3.5]),
+				},
+				nspire_doc::apps::Axis {
+					orientation: "vertical".into(),
+					range: Some([0.0, 0.5]),
+				},
+			],
+		};
+		let f = |n: &str, v: &str| Variable::new(n, VarKind::Function, v);
+		let vars = [f("zzz_p1", "-∞"), f("zzz_p3", "0"), f("zzz_p4", "1")];
+		let c = curve(&page, &vars).expect("curve");
+		assert_eq!(c.params, vec![0.0, 1.0]);
+		// zzz_p2 is gone: its bound stays where TI stored it.
+		assert_eq!(c.shade, Some([f64::NEG_INFINITY, 1.0]));
+		assert_eq!(c.window, [-3.5, 3.5, 0.0, 0.5]);
+		assert!(curve(&page, &vars[..2]).is_none());
+		let s = curve_layout(&c, 318.0, 212.0);
+		assert_eq!(s.x_caption.as_deref(), Some("x"));
+		assert_eq!(s.y_caption.as_deref(), Some("Density"));
+		assert!(s.fits.len() > 200);
+		assert_eq!(s.areas.len(), 1);
+		// The region runs from the window's left end to the bound 1: −3.5 to 1 of −3.5 to 3.5.
+		let xs: Vec<f64> = s.areas[0].iter().map(|p| p.0).collect();
+		let (a, b) = (xs[0], xs[xs.len() - 1]);
+		assert!(
+			(a - 60.0).abs() < 1e-9 && (b - (60.0 + 4.5 / 7.0 * 258.0)).abs() < 1e-9,
+			"{a} {b}"
+		);
+		let texts: Vec<&str> = s.anchored.iter().map(|t| t.0.as_str()).collect();
+		assert_eq!(texts, ["Area: .841345", "normPdf(x,\u{2009}0,\u{2009}1)"]);
 	}
 }
