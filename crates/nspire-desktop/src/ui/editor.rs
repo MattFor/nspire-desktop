@@ -1637,7 +1637,7 @@ impl DocTab {
 			AppKind::Notes => Some(calc_menu(crate::model::mathbox::MENU, "calc-menu")),
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::Graphs if self.geometry_view().is_some() => {
-				Some(calc_menu(crate::model::geometrymenu::MENU, "geometry-menu"))
+				self.geometry_view().map(|v| calc_menu(&v.tools(), "geometry-menu"))
 			}
 			AppKind::Graphs => Some(action_menu(
 				crate::model::graphsmenu::MENU,

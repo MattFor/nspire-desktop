@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Takes, Transform};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Conic, Figure, Id, Pt, Shape, parabola_pieces};
 
@@ -192,6 +192,18 @@ struct Drag {
 	pan: Option<([f64; 2], (f64, f64))>,
 }
 
+/// View ▸ Show Analytic Window as the page stores it.
+#[derive(Clone, Copy)]
+struct Analytic {
+	/// The axes' rectangle on the page (`srfx` … `srfh`).
+	surface: [f64; 4],
+	window: nspire_doc::apps::Window,
+	/// View ▸ Hide Axes, Hide Axes End Values and Grid (0 none, 1 dots, 2 lines), as Graphs reads them.
+	axes: bool,
+	end_values: bool,
+	grid: u8,
+}
+
 /// A Geometry pane. Clones share it.
 #[derive(Clone)]
 pub struct GeometryView(Rc<Inner>);
@@ -233,8 +245,8 @@ pub struct Inner {
 	/// The points Geometry Trace follows (TI ids) and the copies their drags left; TI saves neither (run 10).
 	traced: RefCell<Vec<u32>>,
 	trail: RefCell<Vec<Pt>>,
-	/// View ▸ Show Analytic Window: the axes' rectangle on the page (`srfx` … `srfh`) and the window it shows.
-	analytic: RefCell<Option<([f64; 4], nspire_doc::apps::Window)>>,
+	/// View ▸ Show Analytic Window: the window, its place on the page and how it is drawn.
+	analytic: RefCell<Option<Analytic>>,
 }
 
 impl std::ops::Deref for GeometryView {
@@ -417,7 +429,13 @@ impl GeometryView {
 		let page = tab.doc.borrow().pane(self.pane).and_then(|p| Geometry::of(&p)).ok();
 		*self.analytic.borrow_mut() = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
 			Ok(nspire_doc::apps::App::Graphs(g)) if page.as_ref().is_some_and(|p| p.analytic) => {
-				g.surface.zip(g.window)
+				g.surface.zip(g.window).map(|(surface, window)| Analytic {
+					surface,
+					window,
+					axes: g.axes,
+					end_values: g.end_values,
+					grid: g.grid,
+				})
 			}
 			_ => None,
 		};
@@ -425,7 +443,8 @@ impl GeometryView {
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
 		if let Some(p) = &page {
-			self.scale.set_visible(p.scale_bar);
+			// TI hides the scale while the analytic window shows (run 11).
+			self.scale.set_visible(p.scale_bar && !p.analytic);
 			self.bar
 				.set_content_width((K * p.scale).round().clamp(1.0, 1000.0) as i32);
 			self.unit
@@ -480,8 +499,8 @@ impl GeometryView {
 		};
 		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
-		if let Some((srf, win)) = *self.analytic.borrow() {
-			self.draw_window(cr, srf, win, page);
+		if let Some(a) = *self.analytic.borrow() {
+			self.draw_window(cr, a, page);
 		}
 		// Geometry Trace's copies, under the figure.
 		set(&fg, 1.0);
@@ -634,15 +653,10 @@ impl GeometryView {
 		}
 	}
 
-	/// The analytic window as TI shows it on a Geometry page: a frame round the axes' rectangle, the axes with
-	/// arrows at the right and top ends and a tick at each step; the end values are labels (`place_marks`).
-	fn draw_window(
-		&self,
-		cr: &gtk::cairo::Context,
-		[sx, sy, sw, sh]: [f64; 4],
-		win: nspire_doc::apps::Window,
-		page: &Geometry,
-	) {
+	/// The analytic window as TI shows it on a Geometry page: a frame round the axes' rectangle, the grid, the axes
+	/// with arrows at the right and top ends and a tick at each step; the end values are labels (`place_marks`).
+	fn draw_window(&self, cr: &gtk::cairo::Context, a: Analytic, page: &Geometry) {
+		let ([sx, sy, sw, sh], win) = (a.surface, a.window);
 		let (du, dv) = (win.xmax - win.xmin, win.ymax - win.ymin);
 		if ![sx, sy, sw, sh, win.xmin, win.ymin, du, dv]
 			.iter()
@@ -668,6 +682,52 @@ impl GeometryView {
 				.and_then(|o| o.value)
 				.filter(|s| s.is_finite() && *s > 0.0)
 		};
+		// At most 200 ticks a side: a hostile step could ask for millions. Counted in integers: far from 0, `k + 1.0`
+		// can equal `k`.
+		let marks = |lo: f64, hi: f64, s: Option<f64>| {
+			s.filter(|s| (hi - lo) / s <= 200.0)
+				.map(|s| nspire_plot::ticks(lo, hi, s))
+				.unwrap_or_default()
+		};
+		// View ▸ Grid at the tick steps, under the axes: black at 15 % is TI's light grey 0xDADADA on white; a dark
+		// page needs more to show it.
+		if a.grid > 0 {
+			let dark = 0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5;
+			let alpha = if dark { 0.3 } else { 0.15 };
+			cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), alpha);
+			cr.set_line_width(1.0);
+			let xs: Vec<f64> = marks(win.xmin, win.xmax, step(0.0))
+				.into_iter()
+				.map(|t| at(t, 0.0).0)
+				.collect();
+			let ys: Vec<f64> = marks(win.ymin, win.ymax, step(1.0))
+				.into_iter()
+				.map(|t| at(0.0, t).1)
+				.collect();
+			for &x in &xs {
+				if a.grid == 2 {
+					cr.move_to(x, y0);
+					cr.line_to(x, y1);
+				}
+				for &y in ys.iter().filter(|_| a.grid == 1) {
+					cr.rectangle(x - HH / 2.0, y - HH / 2.0, HH, HH);
+				}
+			}
+			for &y in ys.iter().filter(|_| a.grid == 2) {
+				cr.move_to(x0, y);
+				cr.line_to(x1, y);
+			}
+			if a.grid == 2 {
+				let _ = cr.stroke();
+			} else {
+				let _ = cr.fill();
+			}
+			cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 1.0);
+			cr.set_line_width(HH);
+		}
+		if !a.axes {
+			return;
+		}
 		let len = 3.0 * HH;
 		for (x_axis, lo, hi, step) in [
 			(true, win.xmin, win.xmax, step(0.0)),
@@ -690,14 +750,10 @@ impl GeometryView {
 			cr.move_to(bx - ux * 2.0 * len - uy * len, by - uy * 2.0 * len + ux * len);
 			cr.line_to(bx, by);
 			cr.line_to(bx - ux * 2.0 * len + uy * len, by - uy * 2.0 * len - ux * len);
-			// At most 200 ticks: a hostile step could ask for millions. Counted in integers: far from 0, `k + 1.0`
-			// can equal `k`.
-			if let Some(s) = step.filter(|s| (hi - lo) / s <= 200.0) {
-				for t in nspire_plot::ticks(lo, hi, s) {
-					let (tx, ty) = p(t);
-					cr.move_to(tx - uy * len, ty + ux * len);
-					cr.line_to(tx + uy * len, ty - ux * len);
-				}
+			for t in marks(lo, hi, step) {
+				let (tx, ty) = p(t);
+				cr.move_to(tx - uy * len, ty + ux * len);
+				cr.line_to(tx + uy * len, ty - ux * len);
 			}
 		}
 		let _ = cr.stroke();
@@ -807,6 +863,11 @@ impl GeometryView {
 						|| q.constructor == "axistic"
 				});
 			if frame && !page.analytic {
+				continue;
+			}
+			// Hide Axes takes the window's numbers and axis names; Hide Axes End Values the end values only.
+			let (axes, ends) = self.analytic.borrow().map_or((true, true), |a| (a.axes, a.end_values));
+			if frame && (!axes || !ends && owner.is_some_and(|q| q.constructor == "axisval")) {
 				continue;
 			}
 			// A name hangs at its point plus its offset; other texts stay where TI put them.
@@ -1589,6 +1650,21 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
+	/// The page's menu: Geometry's, or Graphs' while the analytic window shows.
+	pub fn tools(&self) -> Vec<crate::model::calcmenu::Item> {
+		let page = self.page.borrow();
+		let (analytic, scale) = page.as_ref().map_or((false, true), |p| (p.analytic, p.scale_bar));
+		crate::model::geometrymenu::menu(analytic, scale)
+	}
+
+	/// A View item of the analytic window as one undo step, as on a Graphs page.
+	fn window_view(&self, edit: GraphsEdit) {
+		if let Some(tab) = self.tab.upgrade() {
+			tab.apply_from(Edit::Graphs { pane: self.pane, edit }, Some(self.pane));
+			self.reload();
+		}
+	}
+
 	/// The tool in use.
 	pub fn tool(&self) -> Tool {
 		self.tool.get()
@@ -1641,6 +1717,17 @@ impl GeometryView {
 					if shown { "Hide Scale" } else { "Show Scale" },
 					GeometryEdit::ScaleBar(!shown),
 				);
+				return;
+			}
+			"hide-axes" | "hide-end-values" | "grid-none" | "grid-dots" | "grid-lines" => {
+				let Some(a) = *self.analytic.borrow() else { return };
+				self.window_view(match command {
+					"hide-axes" => GraphsEdit::SetAxes(!a.axes),
+					"hide-end-values" => GraphsEdit::SetEndValues(!a.end_values),
+					"grid-none" => GraphsEdit::SetGrid(0),
+					"grid-dots" => GraphsEdit::SetGrid(1),
+					_ => GraphsEdit::SetGrid(2),
+				});
 				return;
 			}
 			"erase-trace" => {
@@ -1718,6 +1805,11 @@ impl GeometryView {
 	/// For tests: the copies Geometry Trace has left.
 	pub fn trace_marks(&self) -> Vec<Pt> {
 		self.trail.borrow().clone()
+	}
+
+	/// For tests: whether the scale bar shows.
+	pub fn scale_shown(&self) -> bool {
+		self.scale.is_visible()
 	}
 
 	/// For tests: the names and measurements shown.

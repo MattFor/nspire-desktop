@@ -21,6 +21,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_parabola", editor_geometry_parabola),
 	("editor_geometry_smooth_conics", editor_geometry_smooth_conics),
 	("editor_geometry_analytic_window", editor_geometry_analytic_window),
+	("editor_geometry_analytic_view", editor_geometry_analytic_view),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1287,4 +1288,113 @@ pub fn editor_geometry_analytic_window(c: &Ctx) -> Result<(), String> {
 		t.geometry_view().is_some_and(|v| ends(&v))
 	})?;
 	Ok(())
+}
+
+/// The labels of `menu`'s top level, then of every item below it.
+fn menu_labels(menu: &gtk::gio::MenuModel) -> (Vec<String>, Vec<String>) {
+	fn walk(m: &gtk::gio::MenuModel, top: bool, out: &mut (Vec<String>, Vec<String>)) {
+		for i in 0..m.n_items() {
+			if let Some(l) = m
+				.item_attribute_value(i, "label", Some(gtk::glib::VariantTy::STRING))
+				.and_then(|v| v.get::<String>())
+			{
+				if top { &mut out.0 } else { &mut out.1 }.push(l);
+			}
+			if let Some(s) = m.item_link(i, "section") {
+				walk(&s, top, out);
+			}
+			if let Some(s) = m.item_link(i, "submenu") {
+				walk(&s, false, out);
+			}
+		}
+	}
+	let mut out = (Vec::new(), Vec::new());
+	walk(menu, true, &mut out);
+	out
+}
+
+/// While the analytic window shows, the page's menu is TI's Graphs menu with its 8:Geometry, the item reads Hide
+/// Analytic Window and the scale bar is gone (run 11). Hide Axes End Values, Hide Axes and the grid change the window
+/// as on a Graphs page, one undo step each, and a save keeps them. Hide Scale reads Show Scale while the bar is hidden.
+pub fn editor_geometry_analytic_view(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let menu = || t.tools_menu().map(|m| menu_labels(m.upcast_ref())).unwrap_or_default();
+	let has = |all: &[String], l: &str| all.iter().any(|m| m == l);
+	let (top, items) = menu();
+	check(
+		top.len() == 9 && has(&items, "Show Analytic Window") && has(&items, "Hide Scale"),
+		|| format!("{top:?} {items:?}"),
+	)?;
+	w.activate_with("geometry-menu", "scale");
+	c.wait("Show Scale", || has(&menu().1, "Show Scale"))?;
+	w.activate("undo");
+	c.wait("Hide Scale", || has(&menu().1, "Hide Scale"))?;
+	w.activate_with("geometry-menu", "analytic-window");
+	c.wait("window shown", || figure(&t.doc.borrow()).is_ok_and(|g| g.analytic))?;
+	let (top, items) = menu();
+	let graphs = [
+		"Actions",
+		"View",
+		"Graph Entry/Edit",
+		"Window / Zoom",
+		"Trace",
+		"Analyze Graph",
+		"Table",
+		"Geometry",
+		"Settings...",
+	];
+	check(
+		top == graphs
+			&& has(&items, "Hide Analytic Window")
+			&& !has(&items, "Show Analytic Window")
+			&& has(&items, "Ellipse")
+			&& has(&items, "Geometry Trace"),
+		|| format!("{top:?} {items:?}"),
+	)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	check(!v.scale_shown(), || "the scale shows with the window".into())?;
+	let marks = || t.geometry_view().map(|v| v.mark_texts()).unwrap_or_default();
+	c.wait("end values", || has(&marks(), "6.67") && has(&marks(), "2"))?;
+	let view = || match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Graphs(g)) => Some((g.axes, g.end_values, g.grid)),
+		_ => None,
+	};
+	w.activate_with("geometry-menu", "hide-end-values");
+	c.wait("no end values", || !has(&marks(), "6.67") && has(&marks(), "2"))?;
+	w.activate_with("geometry-menu", "hide-axes");
+	c.wait("no axes", || !has(&marks(), "2") && !has(&marks(), "y"))?;
+	w.activate_with("geometry-menu", "grid-lines");
+	c.wait("lined grid", || view() == Some((false, false, 2)))?;
+	c.h.pump(100);
+	c.h.shot("geometry-analytic-view.png")?;
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("axes back", || view() == Some((true, false, 0)) && has(&marks(), "2"))?;
+	w.activate("undo");
+	c.wait("end values back", || has(&marks(), "6.67"))?;
+	w.activate_with("geometry-menu", "grid-dots");
+	c.wait("dot grid", || view() == Some((true, true, 1)))?;
+	c.h.pump(100);
+	c.h.shot("geometry-analytic-grid.png")?;
+	let path = c.docs.join("geometry-analytic-view.tns");
+	std::fs::write(&path, t.doc.borrow().save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let saved = Document::open(&std::fs::read(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let kept = match saved.pane(PAGE).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Graphs(g)) => Some((g.mode, g.grid)),
+		_ => None,
+	};
+	check(kept == Some((Some("0".into()), 1)), || format!("{kept:?}"))?;
+	w.activate_with("geometry-menu", "analytic-window");
+	c.wait("window hidden", || figure(&t.doc.borrow()).is_ok_and(|g| !g.analytic))?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	check(v.scale_shown() && has(&menu().1, "Show Analytic Window"), || {
+		"the scale or the item did not come back".into()
+	})
 }
