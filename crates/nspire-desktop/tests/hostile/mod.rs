@@ -18,6 +18,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_program_paste_control_char", editor_program_paste_control_char),
 	("editor_sorter_long_history_edit", editor_sorter_long_history_edit),
 	("editor_sorter_hidden_edit", editor_sorter_hidden_edit),
+	("editor_sorter_shown_edit", editor_sorter_shown_edit),
 	("editor_math_paste_control_char", editor_math_paste_control_char),
 ];
 
@@ -256,10 +257,10 @@ fn program_after_paste(c: &Ctx, text: &str) -> Result<(String, bool), String> {
 	Ok((stored, dirty))
 }
 
-/// Page 1.2 is a Calculator with 60 000 entries, never visited: an edit on 1.1 no longer rebuilds its thumbnail
-/// while the Page Sorter is hidden, and the sorter, once shown, has its rows.
-fn editor_sorter_long_history_edit(c: &Ctx) -> Result<(), String> {
-	const ROWS: usize = 60_000;
+const HISTORY_ROWS: usize = 60_000;
+
+/// A Notes page 1.1 and a Calculator page 1.2 with `HISTORY_ROWS` entries, as saved bytes (about 23 KB).
+fn long_history_doc() -> Result<Vec<u8>, String> {
 	let mut doc = Document::new(NewApp::Notes);
 	doc.apply(Edit::AddPage {
 		at: PageId { problem: 0, page: 1 },
@@ -282,10 +283,21 @@ fn editor_sorter_long_history_edit(c: &Ctx) -> Result<(), String> {
 		xml.find("<sp:erow").ok_or("no erow")?,
 		xml.find("</sp:erow>").ok_or("no erow end")? + "</sp:erow>".len(),
 	);
-	let xml = format!("{}{}{}", &xml[..start], xml[start..end].repeat(ROWS), &xml[end..]);
+	let xml = format!(
+		"{}{}{}",
+		&xml[..start],
+		xml[start..end].repeat(HISTORY_ROWS),
+		&xml[end..]
+	);
 	let header = e.cipher_header();
 	e.set_xml(&xml, header).map_err(|e| e.to_string())?;
-	let bytes = pkg.write().map_err(|e| e.to_string())?;
+	pkg.write().map_err(|e| e.to_string())
+}
+
+/// Page 1.2 is a Calculator with 60 000 entries, never visited: an edit on 1.1 no longer rebuilds its thumbnail
+/// while the Page Sorter is hidden, and the sorter, once shown, has its rows.
+fn editor_sorter_long_history_edit(c: &Ctx) -> Result<(), String> {
+	let bytes = long_history_doc()?;
 	c.w.show_toolbox("explorer");
 	open_timed(c, "hostile-sorter-history.tns", &bytes, |t| t.notes_view().is_some())?;
 	c.h.pump(500);
@@ -307,7 +319,59 @@ fn editor_sorter_long_history_edit(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)?;
 	check(edit < Duration::from_millis(500), || {
-		format!("one stored edit on page 1.1 took {edit:?} beside an unvisited {ROWS}-entry Calculator on 1.2")
+		format!("one stored edit on page 1.1 took {edit:?} beside an unvisited {HISTORY_ROWS}-entry Calculator on 1.2")
+	})
+}
+
+/// The rendering inside the Page Sorter thumbnail of row `name`.
+fn thumb_page(c: &Ctx, name: &str) -> Option<gtk::Widget> {
+	let row = find_named(c.w.sorter.upcast_ref(), name)?;
+	row.first_child()?.last_child()?.first_child()?.first_child()
+}
+
+/// While the Page Sorter shows, an edit on 1.1 keeps the rows and the thumbnail of 1.2, a Calculator with 60 000
+/// entries never visited, and Undo reuses it; an edit of 1.2 renews it. Before, each stored edit refilled every
+/// row and rendered 1.2 again from a save and a read of the whole document.
+fn editor_sorter_shown_edit(c: &Ctx) -> Result<(), String> {
+	let bytes = long_history_doc()?;
+	c.w.show_toolbox("explorer");
+	open_timed(c, "hostile-sorter-shown.tns", &bytes, |t| t.notes_view().is_some())?;
+	c.w.show_toolbox("sorter");
+	c.wait("sorter rows", || thumb_page(c, "page:0:1").is_some())?;
+	c.h.pump(300);
+	let (row, thumb) = (
+		find_named(c.w.sorter.upcast_ref(), "page:0:0"),
+		thumb_page(c, "page:0:1"),
+	);
+	let t = c.w.current_tab().ok_or("tab")?;
+	let v = t.notes_view().ok_or("notes on 1.1")?;
+	let start = Instant::now();
+	v.buffer().insert_at_cursor("x");
+	v.flush();
+	let edit = start.elapsed();
+	c.h.pump(200);
+	let kept = find_named(c.w.sorter.upcast_ref(), "page:0:0") == row && thumb_page(c, "page:0:1") == thumb;
+	c.w.activate("undo");
+	c.h.pump(300);
+	let undone = thumb_page(c, "page:0:1") == thumb;
+	t.apply(Edit::Calculator {
+		pane: PaneId { page: 1, ..PANE },
+		edit: CalculatorEdit::Push(HistoryEntry::new("2+2", "4")),
+	});
+	c.h.pump(200);
+	let renewed = thumb_page(c, "page:0:1").is_some_and(|p| Some(&p) != thumb.as_ref());
+	c.w.show_toolbox("explorer");
+	drop((v, t));
+	let open = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)?;
+	// The kept rows and thumbnail are the proof; the bound catches the 2.5 s refill coming back on a loaded machine.
+	check(kept && undone && renewed && edit < Duration::from_millis(1500), || {
+		format!(
+			"one stored edit on 1.1 beside an unvisited {HISTORY_ROWS}-entry Calculator took {edit:?}; rows and \
+			 thumbnail kept: {kept}; thumbnail reused after Undo: {undone}; renewed after an edit of 1.2: {renewed}"
+		)
 	})
 }
 

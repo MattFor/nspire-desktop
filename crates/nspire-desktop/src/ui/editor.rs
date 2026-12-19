@@ -149,6 +149,9 @@ pub struct TabInner {
 	app_selected: Cell<bool>,
 	/// Page Sorter pictures of pages shown before, taken when the page was left; dropped when the page changes.
 	pub(super) thumbs: RefCell<HashMap<PageId, gtk::gdk::Paintable>>,
+	/// Page Sorter renderings of pages not shown yet, built from the stored document, with the program files they
+	/// show; dropped when the page or one of those files changes.
+	previews: RefCell<HashMap<PageId, (gtk::Widget, Vec<String>)>>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,
@@ -268,6 +271,7 @@ impl DocTab {
 			resizing: Cell::new(false),
 			app_selected: Cell::new(false),
 			thumbs: RefCell::default(),
+			previews: RefCell::default(),
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
@@ -770,21 +774,35 @@ impl DocTab {
 		let page = self.page.get();
 		let mut rerender = false;
 		let mut variables = false;
+		// Pages whose contents changed: their Page Sorter thumbnails are out of date.
+		let mut named = Vec::new();
 		for c in changes {
-			let mut thumbs = self.thumbs.borrow_mut();
+			let (mut thumbs, mut previews) = (self.thumbs.borrow_mut(), self.previews.borrow_mut());
 			match c {
 				// Page numbers moved, or every page looks different.
-				Change::Problems | Change::Pages(_) | Change::Settings => thumbs.clear(),
-				Change::Page(p) => _ = thumbs.remove(p),
-				Change::Pane(id) => {
-					_ = thumbs.remove(&PageId {
-						problem: id.problem,
-						page: id.page,
-					})
+				Change::Problems | Change::Pages(_) | Change::Settings => {
+					thumbs.clear();
+					previews.clear();
 				}
+				Change::Page(p) => named.push(*p),
+				Change::Pane(id) => named.push(PageId {
+					problem: id.problem,
+					page: id.page,
+				}),
+				// A Python page's thumbnail shows its program file.
+				Change::File(f) => named.extend(
+					previews
+						.iter()
+						.filter(|(_, (_, files))| files.iter().any(|n| same_program(n, f)))
+						.map(|(p, _)| *p),
+				),
 				_ => {}
 			}
-			drop(thumbs);
+			for p in &named {
+				thumbs.remove(p);
+				previews.remove(p);
+			}
+			drop((thumbs, previews));
 			// Pane ids may now name other panes.
 			if matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_)) {
 				self.entry_lines.borrow_mut().clear();
@@ -835,7 +853,11 @@ impl DocTab {
 			if variables {
 				self.refresh_math();
 			}
-			self.refresh_window();
+			// No page was added, moved or relaid out: the Page Sorter keeps its rows.
+			self.tab_label.set_label(&self.display_name());
+			if let Some(w) = self.window() {
+				w.document_edited(self, Some(&named));
+			}
 		}
 	}
 
@@ -1772,27 +1794,13 @@ impl DocTab {
 			}
 			Some(p) => gtk::Picture::for_paintable(&p).upcast(),
 			None => {
-				let doc = stored.get_or_insert_with(|| {
-					let bytes = self.doc.borrow().save().ok()?;
-					nspire_tns::Document::read(&bytes).ok()
-				});
-				let panes = doc
-					.as_ref()
-					.and_then(|d| d.problems.get(id.problem)?.pages.get(id.page))
-					.map(|p| p.panes.as_slice())
-					.unwrap_or_default();
-				let page = super::panes::Panes::new(layout, false);
-				for (i, pane) in panes.iter().enumerate() {
-					let content = preview::pane_content(&pane.content);
-					content.set_margin_top(8);
-					content.set_margin_start(8);
-					content.set_margin_end(8);
-					content.set_valign(gtk::Align::Start);
-					let frame = gtk::Frame::new(None);
-					frame.set_child(Some(&content));
-					page.attach(&frame, model::layout_cell(layout.code, panes.len(), i));
+				let built = self.previews.borrow().get(&id).map(|(w, _)| w.clone());
+				let page = built.unwrap_or_else(|| self.build_preview(id, layout, stored));
+				// A kept rendering is still in the thumbnail of the fill before.
+				if let Some(z) = page.parent().and_downcast::<super::zoom::Zoom>() {
+					z.set_child(None::<&gtk::Widget>);
 				}
-				page.upcast()
+				page
 			}
 		};
 		// 50 %: 160 × 109 pixels for a handheld page.
@@ -1809,6 +1817,67 @@ impl DocTab {
 			.build();
 		frame.set_widget_name("thumb");
 		frame.upcast()
+	}
+
+	/// A read-only rendering of what page `id` stores (`stored`: the document as saved, read once per fill), kept
+	/// until the page changes.
+	fn build_preview(
+		&self,
+		id: PageId,
+		layout: Layout,
+		stored: &mut Option<Option<nspire_tns::Document>>,
+	) -> gtk::Widget {
+		let doc = stored.get_or_insert_with(|| {
+			let bytes = self.doc.borrow().save().ok()?;
+			nspire_tns::Document::read(&bytes).ok()
+		});
+		let panes = doc
+			.as_ref()
+			.and_then(|d| d.problems.get(id.problem)?.pages.get(id.page))
+			.map(|p| p.panes.as_slice())
+			.unwrap_or_default();
+		let page = super::panes::Panes::new(layout, false);
+		let mut files = Vec::new();
+		for (i, pane) in panes.iter().enumerate() {
+			if let nspire_tns::PageContent::Python { name, .. } = &pane.content {
+				files.push(name.clone());
+			}
+			let content = preview::pane_content(&pane.content);
+			content.set_margin_top(8);
+			content.set_margin_start(8);
+			content.set_margin_end(8);
+			content.set_valign(gtk::Align::Start);
+			let frame = gtk::Frame::new(None);
+			frame.set_child(Some(&content));
+			page.attach(&frame, model::layout_cell(layout.code, panes.len(), i));
+		}
+		let page: gtk::Widget = page.upcast();
+		self.previews.borrow_mut().insert(id, (page.clone(), files));
+		page
+	}
+
+	/// New Page Sorter thumbnails for `pages`, whose contents changed; the rows stay.
+	pub fn renew_thumbnails(&self, list: &gtk::ListBox, pages: &[PageId]) {
+		let mut saved = None;
+		for &id in pages.iter().filter(|&&p| p != self.page.get()) {
+			let name = format!("page:{}:{}", id.problem, id.page);
+			let Some(b) = find_row(list, &name).and_then(|r| r.child()).and_downcast::<gtk::Box>() else {
+				continue;
+			};
+			let Ok(layout) = self
+				.doc
+				.borrow()
+				.problem(id.problem)
+				.and_then(|p| p.page(id.page))
+				.map(|p| p.layout())
+			else {
+				continue;
+			};
+			if let Some(old) = b.last_child() {
+				b.remove(&old);
+			}
+			b.append(&self.thumbnail(id, layout, &mut saved));
+		}
 	}
 
 	/// A right-click menu on a Page Sorter row, in `sections`: goes to `page` first, as TI selects the row.
@@ -1958,4 +2027,25 @@ fn read_only_label(text: &str) -> gtk::Widget {
 	let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).build();
 	l.add_css_class("dim-label");
 	l.upcast()
+}
+
+/// Whether document entries `a` and `b` hold the same Python program (`hello.py` and its working copy `hello.pyt`).
+fn same_program(a: &str, b: &str) -> bool {
+	let stem = |f: &str| {
+		f.strip_suffix(".pyt")
+			.or_else(|| f.strip_suffix(".py"))
+			.map(str::to_owned)
+	};
+	stem(a).is_some_and(|s| stem(b) == Some(s))
+}
+
+#[cfg(test)]
+mod tests {
+	#[test]
+	fn a_program_and_its_working_copy_are_one_program() {
+		assert!(super::same_program("hello.py", "hello.pyt"));
+		assert!(super::same_program("hello.py", "hello.py"));
+		assert!(!super::same_program("hello.py", "hello2.py"));
+		assert!(!super::same_program("image.png", "image.png"));
+	}
 }

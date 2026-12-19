@@ -1586,7 +1586,7 @@ impl Window {
 				.upgrade()
 				.filter(|_| s.visible_child_name().as_deref() == Some("sorter"))
 			{
-				w.refresh_document_ui();
+				w.refresh_document_ui(true);
 			}
 		});
 		let weak = self.downgrade();
@@ -3220,13 +3220,23 @@ impl Window {
 
 	/// A document tab changed: its name, page, edits or active application.
 	pub fn document_changed(&self, tab: &DocTab) {
+		self.document_edited(tab, None);
+	}
+
+	/// As `document_changed`; `pages` names the only pages whose contents changed, and the Page Sorter then keeps its
+	/// rows and renews their thumbnails.
+	pub fn document_edited(&self, tab: &DocTab, pages: Option<&[nspire_doc::PageId]>) {
 		if self.closing.get() || self.current_tab().as_ref() != Some(tab) {
 			return;
 		}
-		self.refresh_document_ui();
+		self.refresh_document_ui(pages.is_none());
+		if let Some(p) = pages.filter(|_| self.toolbox_page().as_deref() == Some("sorter")) {
+			tab.renew_thumbnails(&self.sorter, p);
+		}
 	}
 
-	fn refresh_document_ui(&self) {
+	/// `rows`: refill the Page Sorter.
+	fn refresh_document_ui(&self, rows: bool) {
 		let tab = self.current_tab();
 		let title = match &tab {
 			Some(t) => format!("{} - {}", t.display_name(), super::NAME),
@@ -3246,9 +3256,12 @@ impl Window {
 			self.tools.remove(&c);
 		}
 		// Refilling removes the focused row; GTK must not keep it as the focus widget (see release_focus).
-		let in_sorter = GtkWindowExt::focus(&self.win)
-			.is_some_and(|f| f == *self.sorter.upcast_ref::<gtk::Widget>() || f.is_ancestor(&self.sorter));
-		self.release_focus(self.sorter.upcast_ref());
+		let in_sorter = rows
+			&& GtkWindowExt::focus(&self.win)
+				.is_some_and(|f| f == *self.sorter.upcast_ref::<gtk::Widget>() || f.is_ancestor(&self.sorter));
+		if in_sorter {
+			self.release_focus(self.sorter.upcast_ref());
+		}
 		self.filling_sorter.set(true);
 		match &tab {
 			Some(t) => {
@@ -3267,7 +3280,7 @@ impl Window {
 				self.status.page.set_label(&crate::model::doc::page_label(t.page()));
 				self.status.angle.set_label(super::editor::angle_text(&t.doc.borrow()));
 				// A hidden sorter is filled when it shows: a fill builds a thumbnail of every page.
-				if self.toolbox_page().as_deref() == Some("sorter") {
+				if rows && self.toolbox_page().as_deref() == Some("sorter") {
 					t.fill_sorter(&self.sorter);
 				}
 				match t.tools_menu() {
@@ -3329,7 +3342,7 @@ impl Window {
 		}
 		self.tiles
 			.mark(current.and_then(|i| self.docs.borrow().get(i).cloned()).as_ref());
-		self.refresh_document_ui();
+		self.refresh_document_ui(true);
 	}
 
 	fn rebuild_docs_menu(&self) {
