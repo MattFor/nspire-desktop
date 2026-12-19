@@ -31,7 +31,7 @@ const K: f64 = 1.5 * 159.0 / 16.0;
 const HH: f64 = 1.5;
 /// How near the pointer must be to take an object, in widget pixels.
 const NEAR: f64 = 7.0;
-/// The most copies Geometry Trace keeps.
+/// The most corners Geometry Trace's copies hold together.
 const TRAIL: usize = 100_000;
 
 /// What a click on the page does.
@@ -267,9 +267,9 @@ pub struct Inner {
 	naming: RefCell<Option<(u32, String)>>,
 	/// The labels over the drawing and the text object each shows (none for a typed value or a name being typed).
 	labels: RefCell<Vec<(gtk::Label, Option<u32>)>>,
-	/// The points Geometry Trace follows (TI ids) and the copies their drags left; TI saves neither (run 10).
+	/// The objects Geometry Trace follows (TI ids) and the copies their drags left; TI saves neither (run 10).
 	traced: RefCell<Vec<u32>>,
-	trail: RefCell<Vec<Pt>>,
+	trail: RefCell<Vec<Shape>>,
 	/// View ▸ Show Analytic Window: the window, its place on the page and how it is drawn.
 	analytic: RefCell<Option<Analytic>>,
 	/// The functions the analytic window draws; none while it is hidden.
@@ -803,14 +803,53 @@ impl GeometryView {
 			self.draw_window(cr, a, page);
 			self.draw_curves(cr, a);
 		}
-		// Geometry Trace's copies, under the figure.
+		// Geometry Trace's copies, under the figure: points filled, the rest as thin outlines.
 		set(&fg, 1.0);
-		for p in self.trail.borrow().iter() {
-			let (x, y) = self.px_of(*p);
+		cr.set_line_width(hh);
+		for s in self.trail.borrow().iter() {
+			let view = self.view();
 			cr.new_sub_path();
-			cr.arc(x, y, hh * 2.5, 0.0, std::f64::consts::TAU);
+			match s {
+				Shape::Point(p) => {
+					let (x, y) = self.px_of(*p);
+					cr.arc(x, y, hh * 2.5, 0.0, std::f64::consts::TAU);
+					let _ = cr.fill();
+				}
+				Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
+					// Lines and rays out past the widget, as the figure draws them.
+					let span = (w + h) / K / a.dist(*b).max(1e-9);
+					let (lo, hi) = match s {
+						Shape::Line(..) => (-span, span + 1.0),
+						Shape::Ray(..) => (0.0, span + 1.0),
+						_ => (0.0, 1.0),
+					};
+					let ((x0, y0), (x1, y1)) = (self.px_of(*a + (*b - *a) * lo), self.px_of(*a + (*b - *a) * hi));
+					cr.move_to(x0, y0);
+					cr.line_to(x1, y1);
+				}
+				Shape::Circle { centre, radius } => {
+					let (x, y) = self.px_of(*centre);
+					cr.arc(x, y, radius * K, 0.0, std::f64::consts::TAU);
+				}
+				Shape::Arc {
+					centre,
+					radius,
+					start,
+					sweep,
+				} => {
+					let (x, y) = self.px_of(*centre);
+					let (from, to) = (-start, -(start + sweep));
+					if *sweep >= 0.0 {
+						cr.arc_negative(x, y, radius * K, from, to);
+					} else {
+						cr.arc(x, y, radius * K, from, to);
+					}
+				}
+				Shape::Polygon(v) => polygon_path(cr, v, view),
+				Shape::Curve(pieces) => curve_path(cr, pieces, view),
+			}
+			let _ = cr.stroke();
 		}
-		let _ = cr.fill();
 		// Shapes first, points over them.
 		for pass in [false, true] {
 			for (i, s) in shapes.iter().enumerate() {
@@ -1348,8 +1387,8 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::Trace {
-			// Points only; TI also traces lines and shapes (the forms of their copies are not known).
-			if let Some(id) = self.hit(x, y, true).filter(|id| !self.traced.borrow().contains(id)) {
+			// A point first, then a line or shape.
+			if let Some(id) = self.hit(x, y, false).filter(|id| !self.traced.borrow().contains(id)) {
 				self.traced.borrow_mut().push(id);
 			}
 			return;
@@ -1732,13 +1771,10 @@ impl GeometryView {
 		}
 		let delta = now - d.start;
 		let mut fig = self.figure.borrow_mut();
-		// Geometry Trace marks the place each traced point leaves (run 10: a copy at the drag's start too).
-		let at = |shapes: &[Option<Shape>], t: u32| match self.fig_id(t).and_then(|i| shapes.get(i)) {
-			Some(Some(Shape::Point(q))) => Some(*q),
-			_ => None,
-		};
+		// Geometry Trace leaves a copy of each traced object where it was (run 10: a copy at the drag's start too).
+		let at = |shapes: &[Option<Shape>], t: u32| self.fig_id(t).and_then(|i| shapes.get(i)?.clone());
 		let tracing = self.tool.get() == Tool::Trace && !self.traced.borrow().is_empty();
-		let before: Vec<Option<Pt>> = if tracing {
+		let before: Vec<Option<Shape>> = if tracing {
 			let shapes = fig.shapes();
 			self.traced.borrow().iter().map(|&t| at(&shapes, t)).collect()
 		} else {
@@ -1750,11 +1786,18 @@ impl GeometryView {
 		if tracing {
 			let shapes = fig.shapes();
 			let mut trail = self.trail.borrow_mut();
+			let corners = |s: &Shape| match s {
+				Shape::Polygon(v) => v.len(),
+				Shape::Curve(v) => v.iter().map(Vec::len).sum(),
+				_ => 1,
+			};
+			let mut held: usize = trail.iter().map(corners).sum();
 			for (&t, was) in self.traced.borrow().iter().zip(before) {
 				if let Some(was) = was
-					&& at(&shapes, t) != Some(was)
-					&& trail.len() < TRAIL
+					&& at(&shapes, t).as_ref() != Some(&was)
+					&& held + corners(&was) <= TRAIL
 				{
+					held += corners(&was);
 					trail.push(was);
 				}
 			}
@@ -2162,7 +2205,7 @@ impl GeometryView {
 	}
 
 	/// For tests: the copies Geometry Trace has left.
-	pub fn trace_marks(&self) -> Vec<Pt> {
+	pub fn trace_marks(&self) -> Vec<Shape> {
 		self.trail.borrow().clone()
 	}
 

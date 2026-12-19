@@ -1193,8 +1193,8 @@ pub fn editor_geometry_hyperbola(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
-/// Trace ▸ Geometry Trace: a click on a point, then drags of it, leave a copy at each step; the document keeps only
-/// the point's new place, as TI's does (run 10). Erase Geometry Trace takes the copies away.
+/// Trace ▸ Geometry Trace: a click on a point or a segment, then drags, leave a copy at each step; the document
+/// keeps only the point's new place, as TI's does (run 10). Erase Geometry Trace takes the copies away.
 pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -1233,7 +1233,7 @@ pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
 		marks
 			.iter()
 			.zip([(40.0, 50.0), (42.0, 51.0), (44.0, 52.0)])
-			.all(|(m, (x, y))| m.dist(Pt::new(x, y)) < 1e-9),
+			.all(|(m, (x, y))| matches!(m, Shape::Point(p) if p.dist(Pt::new(x, y)) < 1e-9)),
 		|| format!("{marks:?}"),
 	)?;
 	let b = built();
@@ -1249,6 +1249,23 @@ pub fn editor_geometry_trace(c: &Ctx) -> Result<(), String> {
 	c.h.shot("geometry-trace.png")?;
 	w.activate_with("geometry-menu", "erase-trace");
 	c.wait("erased", || v.trace_marks().is_empty())?;
+	// A traced segment leaves a copy of itself where a dragged end moved it from.
+	w.activate_with("geometry-menu", "segment");
+	v.click_page(40.0, 47.0);
+	v.click_page(44.0, 47.0);
+	c.wait("a segment", || built().len() == 4)?;
+	w.activate_with("geometry-menu", "geometry-trace");
+	v.click_page(42.0, 47.0);
+	v.drag_page((44.0, 47.0), (45.0, 49.0));
+	let copied = |m: &[Shape]| {
+		matches!(m, [Shape::Segment(a, b)]
+			if a.dist(Pt::new(40.0, 47.0)) < 1e-9 && b.dist(Pt::new(44.0, 47.0)) < 1e-9)
+	};
+	c.wait("a copy of the segment", || copied(&v.trace_marks()))?;
+	c.h.pump(100);
+	c.h.shot("geometry-trace-segment.png")?;
+	w.activate_with("geometry-menu", "erase-trace");
+	c.wait("erased again", || v.trace_marks().is_empty())?;
 	Ok(())
 }
 
