@@ -4,6 +4,8 @@
     <file>icons/scalable/actions/nspire-handheld-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-os-image-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-border-symbolic.svg</file>
+    <!-- A GNOME icon name that Breeze lacks: the theme's own drawing wins where it has one. -->
+    <file>icons/scalable/actions/view-paged-symbolic.svg</file>
     <file alias="icons/scalable/apps/com.mattfor.NspireDesktop.svg">com.mattfor.NspireDesktop.svg</file>
   </gresource>
 </gresources>
