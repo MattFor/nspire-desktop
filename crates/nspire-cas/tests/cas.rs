@@ -505,6 +505,30 @@ fn answers_in_ti_form_on_every_giac_version() {
 	);
 }
 
+/// expand splits a rational function into partial fractions: over the rationals in every variable without one
+/// (x^2-2 stays whole), at the real roots in the given variable with the rest factored (reference guide).
+#[test]
+fn expand_rational_functions_as_ti() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("expand((x^3+x^2-2)/(x^2-2))", "(2*x)/(x^2-2)+x+1"),
+			("expand(Ans,x)", "1/(x-√(2))+1/(x+√(2))+x+1"),
+			(
+				"expand((x^2-x+y^2-y)/(x^2*y^2-x^2*y-x*y^2+x*y))",
+				"1/(x-1)-1/x+1/(y-1)-1/y",
+			),
+			(
+				"expand((x^2-x+y^2-y)/(x^2*y^2-x^2*y-x*y^2+x*y),y)",
+				"1/(y-1)-1/y+1/(x*(x-1))",
+			),
+			("expand(Ans,x)", "1/(x-1)-1/x+1/(y*(y-1))"),
+			("expand((taylor(x/(x*(x-1)),x,4))/x,x)", "-x^3-x^2-x-1/x-1"),
+			("expand((x+y+1)^2)", "x^2+2*x*y+2*x+y^2+2*y+1"),
+		],
+	);
+}
+
 #[test]
 fn guide_style_extras() {
 	if !giac() {

@@ -590,6 +590,10 @@ impl<'a> Translator<'a> {
 			// Other factors keep Giac's own factor (prelude fq__).
 			"factor" if n == 2 && matches!(args[1], MathNode::Symbol(_)) => format!("fq__({},{})", a[0], a[1]),
 			"expand" if n == 2 => format!("ex__({},{})", a[0], a[1]),
+			// TI splits a rational function into partial fractions over the rationals, in each variable: x^2-2 stays
+			// whole (prelude ea__); Giac's own expand splits it at √2. Other expressions keep TI mode's expand, which a
+			// prelude function (read in Xcas mode) cannot call.
+			"expand" if n == 1 => format!("ifte(rq__({0}),ea__({0}),expand({0}))", a[0]),
 			// A matrix gives the maximum (minimum) of each column.
 			"max" | "min" if n == 1 => format!("mx__({},{})", a[0], u8::from(lower == "min")),
 			// Two lists pair up element by element.

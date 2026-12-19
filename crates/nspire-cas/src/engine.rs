@@ -799,26 +799,60 @@ impl GiacCas {
 			}
 			result = sort_solutions(result, s);
 		}
+		let fraction = |t: &MathNode| match t {
+			MathNode::Binary {
+				op: BinaryOp::Div, rhs, ..
+			} => !free_names(rhs).is_empty(),
+			_ => false,
+		};
 		// propFrac shows the proper fractions first: 2/(x-1)+x+1.
 		if top.as_deref() == Some("propfrac") {
 			let mut terms = Vec::new();
 			signed_terms(&result, false, &mut terms);
-			let fraction = |t: &MathNode| match t {
-				MathNode::Binary {
-					op: BinaryOp::Div, rhs, ..
-				} => !free_names(rhs).is_empty(),
-				_ => false,
-			};
 			terms.sort_by_key(|(_, t)| !fraction(t));
-			if let Some(((neg, first), rest)) = terms.split_first() {
-				let start = if *neg {
-					MathNode::negate(first.clone())
-				} else {
-					first.clone()
+			result = join_terms(terms).unwrap_or(result);
+		}
+		// expand lists partial fractions by variable (its own first, then by name), in each the fractions over a sum
+		// first, constants last: 1/(x-1)-1/x+1/(y-1)-1/y, (2*x)/(x^2-2)+x+1, -x^3-x^2-x-1/x-1.
+		if top.as_deref() == Some("expand")
+			&& let MathNode::Call { args, .. } = n
+		{
+			let mut terms = Vec::new();
+			signed_terms(&result, false, &mut terms);
+			if terms.iter().any(|(_, t)| fraction(t)) {
+				let mut order = free_names(&result);
+				order.sort();
+				order.dedup();
+				if let Some(MathNode::Symbol(v)) = args.get(1) {
+					let v = v.to_lowercase();
+					order.retain(|o| *o != v);
+					order.insert(0, v);
+				}
+				let over_sum = |t: &MathNode| {
+					let MathNode::Binary {
+						op: BinaryOp::Div, rhs, ..
+					} = t
+					else {
+						return false;
+					};
+					let mut sum = false;
+					visit(rhs, &mut |c| {
+						sum |= matches!(
+							c,
+							MathNode::Binary {
+								op: BinaryOp::Add | BinaryOp::Sub,
+								..
+							}
+						);
+					});
+					sum
 				};
-				result = rest.iter().fold(start, |acc, (neg, t)| {
-					MathNode::binary(if *neg { BinaryOp::Sub } else { BinaryOp::Add }, acc, t.clone())
+				terms.sort_by_key(|(_, t)| {
+					let names = free_names(t);
+					let group = order.iter().position(|v| names.contains(v)).unwrap_or(order.len());
+					(group, if names.is_empty() { 2 } else { u8::from(!over_sum(t)) })
 				});
+				result = join_terms(terms).unwrap_or(result);
 			}
 		}
 		// series and taylor list their terms in ascending powers of x-a (of 1/x at ±∞), as Giac gives them.
@@ -2589,6 +2623,28 @@ fn quotient_factors(n: &MathNode, below: bool, out: &mut Vec<(bool, MathNode)>) 
 		}
 		other => out.push((below, other.clone())),
 	}
+}
+
+/// Signed terms joined back into a sum: the first term carries its minus sign, the others are added or subtracted.
+fn join_terms(terms: Vec<(bool, MathNode)>) -> Option<MathNode> {
+	// A minus sign in front or on the numerator belongs to the term: -1/y is subtracted, not added.
+	let mut terms = terms.into_iter().map(|(neg, t)| match t {
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => (!neg, *arg),
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => match *lhs {
+			MathNode::Prefix { op: PrefixOp::Neg, arg } => (!neg, MathNode::binary(BinaryOp::Div, *arg, *rhs)),
+			lhs => (neg, MathNode::binary(BinaryOp::Div, lhs, *rhs)),
+		},
+		t => (neg, t),
+	});
+	let (neg, first) = terms.next()?;
+	let start = if neg { MathNode::negate(first) } else { first };
+	Some(terms.fold(start, |acc, (neg, t)| {
+		MathNode::binary(if neg { BinaryOp::Sub } else { BinaryOp::Add }, acc, t)
+	}))
 }
 
 /// The terms of a sum with their signs (`true`: subtracted).

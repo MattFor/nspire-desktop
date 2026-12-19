@@ -555,8 +555,9 @@ fn suite(name: &str, folder_var: &str, report_var: &str, floor: f64) {
 }
 
 /// Identical-display share the layer has reached (Giac 2.0.0-21); falling below it fails the test. Raise it as
-/// the layer improves; a Giac update that moves outputs may need a look at the report first.
-const MIN_IDENTICAL_PERCENT: f64 = 88.1;
+/// the layer improves; a Giac update that moves outputs may need a look at the report first (88.8 with expand's
+/// partial fractions; Giac 2.1 gives the same share).
+const MIN_IDENTICAL_PERCENT: f64 = 88.8;
 
 /// The same floor for the oracle set (93 on its first 283 rows; 86 when statistics and unit rows joined it; 95 since
 /// the layer covers those rows; 97 with `stat.stat` and the inverse hyperbolic forms; 96 since the set grew to 476
