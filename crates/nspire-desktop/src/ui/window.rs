@@ -579,8 +579,12 @@ impl Window {
 		utilities.append(&super::calc::libraries_bar(move || {
 			t.borrow().as_ref().and_then(WeakWindow::upgrade)?.current_tab()
 		}));
+		// No sideways scrolling: the Toolbox is as wide as the Math Templates' row of 7.
 		toolbox.add_named(
-			&gtk::ScrolledWindow::builder().child(&utilities).build(),
+			&gtk::ScrolledWindow::builder()
+				.child(&utilities)
+				.hscrollbar_policy(gtk::PolicyType::Never)
+				.build(),
 			Some("utilities"),
 		);
 		toolbox.add_named(&explorer, Some("explorer"));

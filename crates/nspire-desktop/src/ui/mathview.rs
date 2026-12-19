@@ -292,7 +292,7 @@ fn font_px(w: &gtk::Widget) -> f64 {
 	if px > 1.0 { px * 1.15 } else { 16.0 }
 }
 
-/// Width and height of a palette icon's cell: 7 of them fit the Toolbox with room for its scrollbar.
+/// Width and height of a palette icon's cell.
 fn icon_cell(w: &gtk::Widget) -> (f64, f64) {
 	let px = font_px(w);
 	((px * 2.8).round(), (px * 2.6).round())
@@ -722,8 +722,8 @@ pub fn template_palette() -> gtk::Widget {
 		.selection_mode(gtk::SelectionMode::Single)
 		.activate_on_single_click(false)
 		.homogeneous(true)
-		// One per line at the least, so the grid wraps to the pane's width instead of running past it; TI shows 7.
-		.min_children_per_line(1)
+		// TI shows 7 to a row whatever the font: the cells grow with the font, the Toolbox with them.
+		.min_children_per_line(7)
 		.max_children_per_line(7)
 		.row_spacing(2)
 		.column_spacing(2)

@@ -37,6 +37,46 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 		format!("rows: {:?} {:?} {:?}", bounds(0), bounds(6), bounds(7))
 	})?;
 	c.h.shot("utilities-math-templates.png")?;
+	// Cells wider than the Toolbox holds (a larger font or a narrower one elsewhere): still 7 to a row, and the
+	// Toolbox widens instead of scrolling sideways.
+	let wide = gtk::CssProvider::new();
+	wide.load_from_string(".template-grid flowboxchild { padding: 0 20px; }");
+	let display = root.display();
+	// The Toolbox keeps a width it was pushed to: set it back for the cases after this one.
+	let paned = cells[0]
+		.ancestor(gtk::Paned::static_type())
+		.and_downcast::<gtk::Paned>()
+		.ok_or("no Toolbox divider")?;
+	let sidebar = paned.position();
+	gtk::style_context_add_provider_for_display(&display, &wide, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
+	c.h.pump(300);
+	let (_, y0, _, _) = bounds(0)?;
+	let page = cells[0]
+		.ancestor(gtk::ScrolledWindow::static_type())
+		.and_downcast::<gtk::ScrolledWindow>()
+		.ok_or("no Utilities page")?
+		.hadjustment();
+	let r = check(
+		bounds(6)?.1 == y0 && bounds(7)?.1 > y0 && page.upper() <= page.page_size() + 0.5,
+		|| {
+			format!(
+				"wide cells: rows {:?} {:?} {:?}, page {} of {}",
+				bounds(0),
+				bounds(6),
+				bounds(7),
+				page.page_size(),
+				page.upper()
+			)
+		},
+	);
+	gtk::style_context_remove_provider_for_display(&display, &wide);
+	c.h.pump(300);
+	paned.set_position(sidebar);
+	c.h.pump(300);
+	r?;
+	check(paned.position() == sidebar, || {
+		format!("the Toolbox stayed {} px wide, not {sidebar}", paned.position())
+	})?;
 	// dd°mm'ss.ss'' and subscript fill as TI copies them and give TI's results (session U1).
 	let v = t.calc_view().ok_or("calculator")?;
 	let cas = giac("utilities_math_templates");
