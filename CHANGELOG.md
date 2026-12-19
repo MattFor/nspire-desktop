@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.1] - 23:24 CET 19-12-2026
 
 ### Fixed
 
@@ -309,4 +309,5 @@
   latched keypad key shows as pressed.
 - serde_json 1.0.157, for three security advisories.
 
+[1.0.1]: https://github.com/MattFor/nspire-desktop/releases/tag/v1.0.1
 [1.0.0]: https://github.com/MattFor/nspire-desktop/releases/tag/v1.0.0

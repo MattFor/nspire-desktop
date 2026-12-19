@@ -2,7 +2,7 @@
 # Builds from the release tarballs. The desktop builds nspire-driver's crates by path until they come from
 # crates.io, so the driver's tarball sits next to it.
 pkgname=nspire-desktop
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 _driver=1.0.0
 _micropython=1.29.0

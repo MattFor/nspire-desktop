@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-basic"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "nspire-cas",
  "nspire-doc",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-cas"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "nspire-math",
  "num-bigint",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-desktop"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-channel",
  "gdk4-x11",
@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-doc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "nspire-geo",
  "nspire-math",
@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-geo"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "nspire-link"
@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-lua"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "landlock",
  "mlua",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-math"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -976,11 +976,11 @@ dependencies = [
 
 [[package]]
 name = "nspire-plot"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "nspire-python"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "landlock",
  "rlimit",

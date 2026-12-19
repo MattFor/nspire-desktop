@@ -5,7 +5,7 @@
 %global micropython_version 1.29.0
 
 Name:           nspire-desktop
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Software for TI-Nspire calculators
 License:        MIT
