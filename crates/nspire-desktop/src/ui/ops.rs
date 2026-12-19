@@ -387,7 +387,12 @@ pub async fn transfer(w: Window, items: Vec<Item>, target: Place, duplicate: boo
 		}
 	}
 	dialog.close();
-	after_change(&w, &target, items.first().map(|i| &i.place));
+	if canceled && matches!(target, Place::Computer(_)) {
+		// A stopped download leaves the handheld as it was; it may still be finishing the transfer.
+		w.reload(&w.computer);
+	} else {
+		after_change(&w, &target, items.first().map(|i| &i.place));
+	}
 	if let Some(msg) = &failure {
 		dialogs::error(&w.win, msg).await;
 	} else if canceled {

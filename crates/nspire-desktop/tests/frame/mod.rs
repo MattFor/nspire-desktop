@@ -1497,6 +1497,7 @@ pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 		},
 	);
 	let kept = sim.file("/School/frame-big.tns").map(|d| d.len());
+	let listed = w.handheld.generation();
 	// Receive: a slow handheld whose file replies come 0.6 s late. Nothing is written on the computer.
 	let received = sent.and_then(|()| {
 		stop_inside(
@@ -1511,6 +1512,9 @@ pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 			},
 		)
 	});
+	c.h.pump(300);
+	// The handheld did not change, and a daemon may still be finishing the stopped read: no new listing.
+	let relisted = w.handheld.generation() != listed;
 	let local = c.docs.join("frame-big-hh.tns").exists();
 	let _ = std::fs::remove_file(c.docs.join("frame-big.tns"));
 	let _ = std::fs::remove_file(c.docs.join("frame-big-hh.tns"));
@@ -1518,7 +1522,10 @@ pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 	check(kept.is_none(), || {
 		format!("the handheld kept {kept:?} bytes of a stopped send")
 	})?;
-	check(!local, || "a stopped receive left a file on the computer".into())
+	check(!local, || "a stopped receive left a file on the computer".into())?;
+	check(!relisted, || {
+		"a stopped receive listed the handheld folder again".into()
+	})
 }
 
 /// Copy `name` from `from` to the other side under `fault`, press Cancel once the file is under way, and check
