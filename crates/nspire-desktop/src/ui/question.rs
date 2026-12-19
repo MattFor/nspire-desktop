@@ -138,6 +138,7 @@ impl QuestionView {
 					.css_classes(["question-text"])
 					.build();
 				t.update_property(&[gtk::accessible::Property::Label("Answer")]);
+				super::notes::keep_xml_chars(&t.buffer());
 				answer.append(&t);
 				text = Some(t);
 			}
