@@ -624,6 +624,11 @@ impl GiacCas {
 				}
 			}
 		}
+		if let (Some("desolve"), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let Some(r) = self.separable(args, s)?
+		{
+			return Ok(self.number_constants(r));
+		}
 		let mut t = Translator::new(s);
 		t.real_roots = s.complex == ComplexFormat::Real && matches!(top.as_deref(), Some("solve" | "zeros"));
 		// TI leaves series and taylor of an undefined function unevaluated, with the point: series(f(1/x),x,3,0).
@@ -1015,6 +1020,175 @@ impl GiacCas {
 			result = conditioned(result, (!cmd.starts_with('c')).then_some(&cond));
 		}
 		Ok(merge_bounds(self.number_constants(result)))
+	}
+
+	/// `deSolve(y'=f(x)*g(y),x,y)` in the forms TI gives (oracle X), with F=∫f dx: `y^2=2*F+c` when g is 1/y,
+	/// `y=(3*F+c)^(1/3)` when g is 1/y², `y=−1/(F+c)` when g is y², `y=ℯ^x/(ℯ^x+c)` for y'=y*(1−y), and
+	/// `G=F+c` with G=∫dy/g when G is tan(y), sin(y), ℯ^y or a polynomial of two terms or more. `None`: another
+	/// form, left to the engine (g=y, for one, which it answers as TI does).
+	fn separable(&mut self, args: &[MathNode], s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let [
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			},
+			x @ MathNode::Symbol(xv),
+			y @ MathNode::Symbol(yv),
+		] = args
+		else {
+			return Ok(None);
+		};
+		if !matches!(lhs.as_ref(), MathNode::Symbol(p) if name_key(p) == format!("{}'", name_key(yv)))
+			|| self.find(xv).is_some()
+			|| self.find(yv).is_some()
+		{
+			return Ok(None);
+		}
+		let (xk, yk) = (name_key(xv), name_key(yv));
+		let is_y = |n: &MathNode| matches!(n, MathNode::Symbol(v) if name_key(v) == yk);
+		let mut factors = Vec::new();
+		quotient_factors(rhs, false, &mut factors);
+		let (mut f, mut g) = (Vec::new(), Vec::new());
+		for (below, factor) in factors {
+			let names = free_names(&factor);
+			match (names.contains(&xk), names.contains(&yk)) {
+				(true, true) => return Ok(None),
+				(_, true) => g.push((below, factor)),
+				_ => f.push((below, factor)),
+			}
+		}
+		// The power of y in g, when g is one.
+		let power = g
+			.iter()
+			.map(|(below, factor)| {
+				let k = match factor {
+					n if is_y(n) => 1,
+					MathNode::Binary {
+						op: BinaryOp::Pow,
+						lhs,
+						rhs,
+					} if is_y(lhs) => match rhs.as_ref() {
+						MathNode::Number(nspire_math::Number::Integer(k)) => k.to_string().parse::<i64>().ok()?,
+						_ => return None,
+					},
+					_ => return None,
+				};
+				Some(if *below { -k } else { k })
+			})
+			.sum::<Option<i64>>();
+		let logistic = f.is_empty()
+			&& matches!(g.as_slice(), [(false, a), (false, b)] if is_y(a) && matches!(b,
+				MathNode::Binary { op: BinaryOp::Sub, lhs, rhs }
+					if **lhs == MathNode::int(1) && is_y(rhs)));
+		let quotient = |items: &[(bool, MathNode)], flip: bool| {
+			let product = |below: bool| {
+				items
+					.iter()
+					.filter(|(b, _)| *b == below)
+					.map(|(_, n)| n.clone())
+					.reduce(|a, b| MathNode::binary(BinaryOp::Mul, a, b))
+			};
+			let top = product(flip).unwrap_or(MathNode::int(1));
+			match product(!flip) {
+				Some(bottom) => MathNode::binary(BinaryOp::Div, top, bottom),
+				None => top,
+			}
+		};
+		// An antiderivative, or `None` when the engine has none or fails (Break and the time limit stop deSolve).
+		let integral = |me: &mut Self, f: MathNode, v: &MathNode| -> Result<Option<MathNode>, CasError> {
+			match me.symbolic(&MathNode::call(nspire_math::INTEGRAL, vec![f, v.clone()]), s) {
+				Ok(r) => Ok((!mentions_call(&r, nspire_math::INTEGRAL)).then_some(r)),
+				// Break, and the time limit (code 180 too).
+				Err(e) if e.code() == 180 => Err(e),
+				Err(_) => Ok(None),
+			}
+		};
+		let c = MathNode::Symbol(format!("{}{}0", nspire_math::chars::ARB_REAL, crate::giac::back::FRESH));
+		// TI writes c first when F starts with a minus sign: y^2=c7−x^2, sin(y)=c9−cos(x).
+		let plus_c = |e: MathNode| match e {
+			MathNode::Prefix { op: PrefixOp::Neg, arg } => MathNode::binary(BinaryOp::Sub, c.clone(), *arg),
+			e => MathNode::binary(BinaryOp::Add, e, c.clone()),
+		};
+		let eq = |lhs: MathNode, rhs: MathNode| Some(MathNode::binary(BinaryOp::Eq, lhs, rhs));
+		if logistic {
+			let e = MathNode::binary(BinaryOp::Pow, MathNode::Constant(Constant::E), x.clone());
+			let sum = MathNode::binary(BinaryOp::Add, e.clone(), c.clone());
+			return Ok(eq(y.clone(), MathNode::binary(BinaryOp::Div, e, sum)));
+		}
+		if !matches!(power, None | Some(2 | -1 | -2)) {
+			return Ok(None);
+		}
+		let Some(big_f) = integral(self, quotient(&f, false), x)? else {
+			return Ok(None);
+		};
+		// k*F+c over one denominator: (P, q), P with its terms in TI's order.
+		let over = |me: &mut Self, e: MathNode| -> Result<(MathNode, MathNode), CasError> {
+			let (p, q) = match me.symbolic(&MathNode::call("comDenom", vec![e]), s)? {
+				MathNode::Binary {
+					op: BinaryOp::Div,
+					lhs,
+					rhs,
+				} => (*lhs, *rhs),
+				other => (other, MathNode::int(1)),
+			};
+			Ok((me.symbolic(&p, s)?, q))
+		};
+		Ok(match power {
+			// −1/(F+c) as −q/P (y=−2/(x^2+2*c14)).
+			Some(2) => {
+				let (p, q) = over(self, MathNode::binary(BinaryOp::Add, big_f, c.clone()))?;
+				eq(y.clone(), MathNode::binary(BinaryOp::Div, MathNode::negate(q), p))
+			}
+			Some(-1) => {
+				let twice = self.symbolic(&MathNode::binary(BinaryOp::Mul, MathNode::int(2), big_f), s)?;
+				eq(
+					MathNode::binary(BinaryOp::Pow, y.clone(), MathNode::int(2)),
+					plus_c(twice),
+				)
+			}
+			// (P/q)^(1/3) with the denominator out of the root: q^(2/3)*P^(1/3)/q (y=2^(2/3)*(3*x^2+…)^(1/3)/2).
+			Some(_) => {
+				let thrice = MathNode::binary(BinaryOp::Mul, MathNode::int(3), big_f);
+				let (p, q) = over(self, MathNode::binary(BinaryOp::Add, thrice, c.clone()))?;
+				let thirds = |b: MathNode, k: u64| {
+					MathNode::binary(
+						BinaryOp::Pow,
+						b,
+						MathNode::binary(BinaryOp::Div, MathNode::int(k), MathNode::int(3)),
+					)
+				};
+				let root = thirds(p, 1);
+				eq(
+					y.clone(),
+					if q == MathNode::int(1) {
+						root
+					} else {
+						let top = MathNode::binary(BinaryOp::Mul, thirds(q.clone(), 2), root);
+						MathNode::binary(BinaryOp::Div, top, q)
+					},
+				)
+			}
+			None => {
+				let Some(big_g) = integral(self, quotient(&g, true), y)? else {
+					return Ok(None);
+				};
+				let mut terms = Vec::new();
+				signed_terms(&big_g, false, &mut terms);
+				let kept = match &big_g {
+					MathNode::Call { name, args } => {
+						["tan", "sin"].contains(&name.as_str()) && matches!(args.as_slice(), [a] if is_y(a))
+					}
+					MathNode::Binary {
+						op: BinaryOp::Pow,
+						lhs,
+						rhs,
+					} => **lhs == MathNode::Constant(Constant::E) && is_y(rhs),
+					_ => terms.len() > 1 && is_polynomial(&big_g, yv),
+				};
+				kept.then(|| MathNode::binary(BinaryOp::Eq, big_g, plus_c(big_f)))
+			}
+		})
 	}
 
 	/// `∫(f,x)`. TI has no erf, Si or Ei: a term without an elementary antiderivative keeps its ∫, its constant
@@ -2366,6 +2540,34 @@ fn tree_mentions(t: &Tree, name: &str) -> bool {
 		Tree::Op(n, args) => n == name || args.iter().any(|a| tree_mentions(a, name)),
 		Tree::Vec(_, items) => items.iter().any(|a| tree_mentions(a, name)),
 		_ => false,
+	}
+}
+
+/// The factors of a product or quotient, each with whether it stands below the fraction bar; a minus sign is a
+/// factor −1.
+fn quotient_factors(n: &MathNode, below: bool, out: &mut Vec<(bool, MathNode)>) {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => {
+			quotient_factors(lhs, below, out);
+			quotient_factors(rhs, below, out);
+		}
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => {
+			quotient_factors(lhs, below, out);
+			quotient_factors(rhs, !below, out);
+		}
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => {
+			out.push((false, MathNode::negate(MathNode::int(1))));
+			quotient_factors(arg, below, out);
+		}
+		other => out.push((below, other.clone())),
 	}
 }
 

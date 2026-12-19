@@ -431,6 +431,33 @@ fn forms_confirmed_by_the_oracle() {
 	);
 }
 
+/// deSolve of a separable equation in TI's forms, the constants numbered on (TI 6.3 session X, in its order).
+#[test]
+fn separable_equations_in_ti_forms() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("deSolve(y'=x/y,x,y)", "y^2=x^2+@c1"),
+			("deSolve(y'=x*y,x,y)", "y=@c2*@e^(x^2/2)"),
+			("deSolve(y'=y^2,x,y)", "y=−1/(x+@c3)"),
+			("deSolve(y'=x^2/y^2,x,y)", "y=(x^3+@c4)^(1/3)"),
+			("deSolve(y'=(cos(y))^2*x,x,y)", "tan(y)=x^2/2+@c5"),
+			("deSolve(y'=x*@e^(−y),x,y)", "@e^y=x^2/2+@c6"),
+			("deSolve(y'=−x/y,x,y)", "y^2=@c7-x^2"),
+			("deSolve(y'=y*(1-y),x,y)", "y=@e^x/(@e^x+@c8)"),
+			("deSolve(y'=sin(x)/(cos(y)),x,y)", "sin(y)=@c9-cos(x)"),
+			("deSolve(y'=(x+1)/y^2,x,y)", "y=2^(2/3)*(3*x^2+6*x+2*@c10)^(1/3)/2"),
+			("deSolve(y'=x/(y+1),x,y)", "y^2/2+y=x^2/2+@c11"),
+			("deSolve(y'=y/x,x,y)", "y=@c12*x"),
+			("deSolve(y'=1/y,x,y)", "y^2=2*x+@c13"),
+			("deSolve(y'=x*y^2,x,y)", "y=−2/(x^2+2*@c14)"),
+		],
+	);
+}
+
 #[test]
 fn guide_style_extras() {
 	if !giac() {
