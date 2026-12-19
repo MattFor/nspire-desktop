@@ -28,15 +28,15 @@ fi
 
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 if command -v flatpak-builder >/dev/null; then
-    set -- flatpak-builder --install-deps-from=flathub
+    set -- flatpak-builder
 else
-    # This flatpak-builder cannot install from the sandbox: `flatpak install --user flathub org.gnome.Sdk//51
-    # org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable` first, with the branches of the manifest.
-    # The app sees the checkouts and OUT through these grants; it reads FLATPAK_USER_DIR when one is set.
+    # The app runs flatpak on the host, so runtimes go to the default user installation: FLATPAK_USER_DIR does not
+    # reach it. The app sees the checkouts and OUT through these grants.
     src=$(cd "$here/../../.." && pwd)
-    set -- flatpak run --filesystem="$src" --filesystem="$out" ${FLATPAK_USER_DIR:+--filesystem="$FLATPAK_USER_DIR" --env=FLATPAK_USER_DIR="$FLATPAK_USER_DIR"} org.flatpak.Builder
+    set -- flatpak run --filesystem="$src" --filesystem="$out" org.flatpak.Builder
 fi
-"$@" --user --force-clean --state-dir="$out/state" --repo="$out/repo" \
+# rofiles-fuse needs FUSE, which containers and some sandboxes lack; without it the build only copies more.
+"$@" --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse --state-dir="$out/state" --repo="$out/repo" \
     ${FLATPAK_BUILDER_JOBS:+--jobs="$FLATPAK_BUILDER_JOBS"} "$out/build" "$here/$id.yml"
 # The runtime comes from Flathub when the bundle is installed.
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$out/repo" "$out/nspire-desktop.flatpak" "$id"
