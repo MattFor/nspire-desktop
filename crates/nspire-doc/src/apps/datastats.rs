@@ -1194,7 +1194,6 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Curve { curve, window } => return curve_page(w, ns, &curve, window),
 		other => return analyze(w, ns, other),
 	};
-	// Scatter plot to X-Y line plot and back on the same lists keeps every movable line and fit (run 5).
 	let before = read(w, ns);
 	let same = |a: &Option<String>, b: &Option<AxisVar>| {
 		a.as_deref()
@@ -1205,24 +1204,21 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		&& spec.kind.two_lists()
 		&& same(&before.x, &spec.x)
 		&& same(&before.y, &spec.y);
-	let kept: Vec<Element> = match keep.then(|| plot_of(w, ns)).flatten() {
-		Some(plot) => plot
-			.elements()
-			.filter(|e| ns.is(e, "PlotLine") || fit_of(e, ns).is_some())
-			.cloned()
-			.collect(),
-		None => Vec::new(),
-	};
-	plot_page(w, ns, spec)?;
-	if let (false, Some(plot)) = (kept.is_empty(), plot_of(w, ns)) {
-		if kept.iter().any(|e| ns.is(e, "PlotLine")) {
-			put(plot, ns, "ShowMoveableLine", "1", &["ShowLeastSquareLine"]);
-		}
-		for e in kept {
-			insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]);
-		}
+	// Scatter plot to X-Y line plot and back on the same lists: TI sets only `LineBetweenPoints` (runs 3, 5 and 7),
+	// so lines, fits, plotted values and functions, the residual plot and the window stay.
+	if let Some(plot) = keep.then(|| plot_of(w, ns)).flatten() {
+		check(&spec)?;
+		let lines = if spec.kind == PlotKind::XyLine { "1" } else { "0" };
+		put(
+			plot,
+			ns,
+			"LineBetweenPoints",
+			lines,
+			&["ShowMoveableLine", "PlotLine", "PlotElement"],
+		);
+		return Ok(());
 	}
-	Ok(())
+	plot_page(w, ns, spec)
 }
 
 /// The page's plot (`DG_PLOT`).
@@ -1550,12 +1546,8 @@ mod tests {
 		for (from, to, spec) in [(31, 32, line), (32, 31, scatter)] {
 			let mut w = widget(three(from));
 			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("applies");
-			// TI's last digit of these comes from its pixel mapping: compare them as numbers.
-			let mut want = dg_widget(&widget(three(to)));
-			for t in TI_LOW {
-				want = want.replace(t, &dg_number(parse_number(t).expect("number")));
-			}
-			assert_eq!(dg_widget(&w), want, "{from} to {to}");
+			// Byte for byte: only `LineBetweenPoints` changes, the window keeps TI's digits.
+			assert_eq!(dg_widget(&w), dg_widget(&widget(three(to))), "{from} to {to}");
 			let kind = if to == 32 { PlotKind::XyLine } else { PlotKind::Scatter };
 			assert_eq!(read(&w, &ns).kind(), Some(kind));
 		}
@@ -1565,6 +1557,34 @@ mod tests {
 		assert_eq!(page.x.as_deref(), Some("num2"));
 		assert_eq!(page.range(true), Some([0.4, 7.599_999_999_999_999]));
 		assert_eq!(read(&widget(ti(11)), &ns).caption(), Some("zcat"));
+	}
+
+	/// Run 6's page 1.3 holds a movable line, a plotted value, a plotted function and a residual plot: X-Y Line Plot
+	/// and back change only `LineBetweenPoints`, as TI's Connect Data Points does (run 7).
+	#[test]
+	fn xy_line_switch_keeps_every_element_of_a_ti_page() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let ti = include_str!("../../tests/datastats/ti-66.xml");
+		let scatter = PlotSpec {
+			x: num("x3"),
+			y: num("y3"),
+			kind: PlotKind::Scatter,
+			x_range: Some([0.0, 6.0]),
+			y_range: Some([0.0, 10.0]),
+			bins: None,
+			normal: None,
+		};
+		let xy = PlotSpec {
+			kind: PlotKind::XyLine,
+			..scatter.clone()
+		};
+		let mut w = widget(ti);
+		apply(&mut w, &ns, DataStatsEdit::Plot(xy)).expect("xy line");
+		let joined = dg_widget(&widget(ti)).replace("<dg:LineBetweenPoints>0<", "<dg:LineBetweenPoints>1<");
+		assert_eq!(dg_widget(&w), joined);
+		assert_eq!(read(&w, &ns).kind(), Some(PlotKind::XyLine));
+		apply(&mut w, &ns, DataStatsEdit::Plot(scatter)).expect("scatter");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(ti)));
 	}
 
 	/// Run 4: a string list of 7 categories on x of a new page gives TI's dot chart, bar chart and pie chart.
