@@ -69,6 +69,9 @@ impl GiacProcess {
 			.env("LANG", "C")
 			.env("LC_ALL", "C")
 			.env_remove("LANGUAGE")
+			// Giac built with FLTK opens a window on the display it finds; the engine draws nothing.
+			.env_remove("DISPLAY")
+			.env_remove("WAYLAND_DISPLAY")
 			.spawn()
 			.map_err(|e| Failure::Spawn(format!("cannot start {}: {e}", program.display())))?;
 		let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
@@ -358,6 +361,16 @@ mod tests {
 		let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
 		let no = AtomicBool::new(false);
 		assert_eq!(g.request("1", Duration::from_secs(5), &no), Err(Failure::Died));
+	}
+
+	#[test]
+	fn the_engine_gets_no_display() {
+		let Some(g) = giac() else { return };
+		let env = std::fs::read(format!("/proc/{}/environ", g.id())).unwrap();
+		assert!(
+			!env.split(|&b| b == 0)
+				.any(|v| v.starts_with(b"DISPLAY=") || v.starts_with(b"WAYLAND_DISPLAY="))
+		);
 	}
 
 	#[test]
