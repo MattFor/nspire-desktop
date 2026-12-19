@@ -1,0 +1,44 @@
+# Maintainer: MattFor <mattfor@relaxy.xyz>
+# Builds from the release tarballs. The desktop builds nspire-driver's crates by path until they come from
+# crates.io, so the driver's tarball sits next to it.
+pkgname=nspire-desktop
+pkgver=0.1.0
+pkgrel=1
+_driver=1.0.0
+_micropython=1.29.0
+pkgdesc='Software for TI-Nspire calculators'
+arch=(x86_64 aarch64)
+url='https://github.com/MattFor/nspire-desktop'
+license=(MIT)
+depends=(gtk4 glib2 gcc-libs glibc)
+makedepends=(cargo python)
+optdepends=('giac: symbolic results in Calculator and Notes'
+            'nspire-driver: the udev rule for handhelds, and sharing them with the file manager')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        "nspire-driver-$_driver.tar.gz::https://github.com/MattFor/nspire-driver/archive/refs/tags/v$_driver.tar.gz"
+        "micropython-$_micropython.tar.gz::https://github.com/micropython/micropython/archive/refs/tags/v$_micropython.tar.gz")
+noextract=("micropython-$_micropython.tar.gz")
+sha256sums=('SKIP'
+            'SKIP'
+            '8072f6ad42c0e3bbfca88ed09bf8f1106ce207a39129af920f70081b8f2fe286')
+
+prepare() {
+  ln -sfn "nspire-driver-$_driver" nspire-driver
+  cd "$pkgname-$pkgver"
+  install -Dm644 "$srcdir/micropython-$_micropython.tar.gz" -t crates/nspire-python/micropython/dl/
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p nspire-desktop -p nspire-lua
+  crates/nspire-python/micropython/build.sh --offline --install target/release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  ./install --destdir "$pkgdir" --prefix /usr --bin-dir target/release
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

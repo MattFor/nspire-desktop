@@ -1,0 +1,87 @@
+#!/bin/sh
+# The container side of packaging/distro/run: installs the build and test packages of this distribution, copies the
+# checkouts, then builds, tests or packages as an unprivileged user that owns what it writes to /cache and /out.
+set -eu
+
+# shellcheck source=/dev/null
+. /etc/os-release
+libc=glibc
+# Downloaded packages stay in /cache, so a second run fetches nothing again.
+pc=/cache/pkg/$ID
+mkdir -p "$pc/partial"
+case $ID in
+    debian | ubuntu)
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get -qq update
+        apt-get -qq -o Dir::Cache::archives="$pc" install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libglib2.0-dev-bin \
+            curl ca-certificates git patch python3 xvfb xauth xdotool dbus imagemagick xcas dpkg-dev fonts-dejavu-core >/dev/null
+        ;;
+    fedora)
+        dnf -q -y --setopt=cachedir="$pc" --setopt=keepcache=1 install gcc gcc-c++ make pkgconf-pkg-config gtk4-devel glib2-devel curl git patch python3 \
+            xorg-x11-server-Xvfb xdotool dbus-daemon ImageMagick giac rpm-build dejavu-sans-fonts >/dev/null
+        ;;
+    opensuse-tumbleweed)
+        zypper -q -n install gcc gcc-c++ make pkgconf gtk4-devel glib2-devel glib2-tools curl git patch python3 \
+            xorg-x11-server-Xvfb xdotool dbus-1 ImageMagick rpm-build dejavu-fonts tar gzip shadow util-linux >/dev/null
+        ;;
+    arch)
+        pacman -Syu --noconfirm --needed -q --cachedir "$pc" base-devel gtk4 glib2 curl git patch python xorg-server-xvfb xdotool dbus \
+            imagemagick giac ttf-dejavu >/dev/null
+        ;;
+    void)
+        xbps-install -Syu -c "$pc" xbps >/dev/null
+        xbps-install -Sy -c "$pc" base-devel gtk4-devel glib-devel curl git patch python3 xorg-server-xvfb xdotool dbus ImageMagick \
+            giac dejavu-fonts-ttf >/dev/null
+        ;;
+    alpine)
+        # Alpine's own Rust: it links musl dynamically and knows Alpine's target names, which the APKBUILD uses.
+        libc=musl
+        apk add -q --cache-dir "$pc" build-base pkgconf gtk4.0-dev glib-dev cargo curl git patch python3 tar xvfb xauth xdotool dbus \
+            imagemagick font-dejavu alpine-sdk shadow
+        ;;
+    *)
+        echo "inside: no package list for $ID" >&2
+        exit 1
+        ;;
+esac
+
+# The builder takes the uid of the user who started the container, so /cache and /out stay theirs.
+getent group "$HOST_GID" >/dev/null || groupadd -g "$HOST_GID" builder
+getent passwd "$HOST_UID" >/dev/null || useradd -m -u "$HOST_UID" -g "$HOST_GID" builder
+user=$(getent passwd "$HOST_UID" | cut -d: -f1)
+[ "$ID" != alpine ] || addgroup "$user" abuild
+# rustup refuses a HOME other than the one in passwd.
+home=$(getent passwd "$HOST_UID" | cut -d: -f6)
+mkdir -p "$home"
+chown "$HOST_UID:$HOST_GID" "$home"
+mkdir -p /work
+for r in nspire-desktop nspire-driver; do
+    tar -C /src -cf - --exclude="$r/target" --exclude="$r/.git" --exclude="$r/_study" \
+        --exclude="$r/crates/nspire-python/micropython/build" --exclude="$r/crates/nspire-python/micropython/dl" \
+        --exclude="$r/crates/nspire-python/micropython/out" --exclude="$r/crates/nspire-python/micropython/src" \
+        "$r" | tar -C /work -xf -
+done
+chown -R "$HOST_UID:$HOST_GID" /work
+
+exec su "$user" -s /bin/sh -c "
+    set -eu
+    export HOME=$home CARGO_HOME=/cache/$libc/cargo RUSTUP_HOME=/cache/$libc/rustup
+    export CARGO_TARGET_DIR=/cache/target/$SLUG NSPIRE_MICROPYTHON_CACHE=/cache/dl
+    export PATH=\$CARGO_HOME/bin:\$PATH
+    if ! command -v cargo >/dev/null; then
+        command -v rustup >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --no-modify-path
+        rustup -q set profile minimal && rustup -q default stable
+    fi
+    cd /work/nspire-desktop
+    rustc --version
+    cargo build --release --locked -p nspire-desktop -p nspire-lua
+    crates/nspire-python/micropython/build.sh --install \$CARGO_TARGET_DIR/release
+    case $STEP in
+        test) cargo test --workspace --locked --no-fail-fast ;;
+        package) packaging/distro/package $ID \$CARGO_TARGET_DIR/release /out ;;
+        all)
+            cargo test --workspace --locked --no-fail-fast
+            packaging/distro/package $ID \$CARGO_TARGET_DIR/release /out
+            ;;
+    esac
+"

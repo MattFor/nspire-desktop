@@ -1,0 +1,33 @@
+#!/bin/sh
+# Builds and tests Nspire Desktop in a container of another distribution, as the Distributions workflow does.
+#
+#   packaging/distro/run IMAGE [test|build|package|all]   e.g. debian:13, fedora:latest, archlinux:latest
+#
+# test (the default) runs the workspace tests, the GUI suite included; build only builds; package also builds the
+# distribution's own package into $NSPIRE_DISTRO_OUT; all tests and packages. The checkouts of nspire-desktop and
+# nspire-driver must sit side by side; both are mounted read-only and copied. Caches go to $NSPIRE_DISTRO_CACHE
+# (default target/distro).
+# Uses podman, else docker.
+set -eu
+
+[ $# -ge 1 ] || {
+    echo "usage: $0 IMAGE [test|build|package|all]" >&2
+    exit 2
+}
+image=$1 step=${2:-test}
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+cache=${NSPIRE_DISTRO_CACHE:-$repo/target/distro}
+out=${NSPIRE_DISTRO_OUT:-$cache/out}
+mkdir -p "$cache" "$out"
+engine=$(command -v podman || command -v docker) || {
+    echo "run: podman or docker is needed" >&2
+    exit 1
+}
+# One cache per image: the libraries and the C library differ between distributions.
+slug=$(printf '%s' "$image" | tr -c 'a-zA-Z0-9.\n' -)
+"$engine" run --rm --pull=missing \
+    -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e STEP="$step" -e SLUG="$slug" \
+    ${CARGO_BUILD_JOBS:+-e CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS"} \
+    -v "$(dirname "$repo"):/src:ro" -v "$cache:/cache" -v "$out:/out" \
+    "$image" /bin/sh "/src/$(basename "$repo")/packaging/distro/inside"

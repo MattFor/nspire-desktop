@@ -1,0 +1,25 @@
+# Maintainer: MattFor <mattfor@relaxy.xyz>
+# Installs the prebuilt programs of a GitHub release.
+pkgname=nspire-desktop-bin
+_pkgname=nspire-desktop
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Software for TI-Nspire calculators (prebuilt)'
+arch=(x86_64 aarch64)
+url='https://github.com/MattFor/nspire-desktop'
+license=(MIT)
+depends=(gtk4 glib2 gcc-libs glibc)
+optdepends=('giac: symbolic results in Calculator and Notes'
+            'nspire-driver: the udev rule for handhelds, and sharing them with the file manager')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source_x86_64=("$url/releases/download/v$pkgver/$_pkgname-x86_64-unknown-linux-gnu-v$pkgver.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/$_pkgname-aarch64-unknown-linux-gnu-v$pkgver.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  cd "$_pkgname-$CARCH-unknown-linux-gnu-v$pkgver"
+  ./install --destdir "$pkgdir" --prefix /usr
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

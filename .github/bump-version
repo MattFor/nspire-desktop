@@ -7,3 +7,7 @@ sed -i "/^\[workspace\.package\]/,/^\[/ s/^version = \".*\"/version = \"$1\"/" C
 cargo update --workspace --offline --quiet
 # The metainfo lists each release with the day it was cut.
 sed -i "s|^  <releases>\$|&\n    <release version=\"$1\" date=\"$(date +%F)\"/>|" crates/nspire-desktop/data/com.mattfor.NspireDesktop.metainfo.xml
+# The distribution recipes name the version too (the -git PKGBUILD computes its own).
+sed -i "s/^Version: .*/Version:        $1/" packaging/rpm/nspire-desktop.spec
+sed -i "s/^pkgver=.*/pkgver=$1/" packaging/arch/nspire-desktop/PKGBUILD packaging/arch/nspire-desktop-bin/PKGBUILD packaging/alpine/APKBUILD
+sed -i "s/^version=.*/version=$1/" packaging/void/template

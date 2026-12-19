@@ -1,0 +1,37 @@
+# Maintainer: MattFor <mattfor@relaxy.xyz>
+# Builds from the release tarballs. The desktop builds nspire-driver's crates by path until they come from
+# crates.io, so the driver's tarball sits next to it. Needs Rust 1.92 or newer (Alpine edge).
+pkgname=nspire-desktop
+pkgver=0.1.0
+pkgrel=0
+_driver=1.0.0
+_micropython=1.29.0
+pkgdesc="Software for TI-Nspire calculators"
+url="https://github.com/MattFor/nspire-desktop"
+arch="x86_64 aarch64"
+license="MIT"
+makedepends="cargo glib-dev gtk4.0-dev patch python3"
+# net: cargo fetches the crates. !check: the tests need an X server.
+options="net !check"
+source="$pkgname-$pkgver.tar.gz::https://github.com/MattFor/nspire-desktop/archive/refs/tags/v$pkgver.tar.gz
+	nspire-driver-$_driver.tar.gz::https://github.com/MattFor/nspire-driver/archive/refs/tags/v$_driver.tar.gz
+	micropython-$_micropython.tar.gz::https://github.com/micropython/micropython/archive/refs/tags/v$_micropython.tar.gz
+	"
+
+prepare() {
+	default_prepare
+	ln -sfn "nspire-driver-$_driver" "$srcdir/nspire-driver"
+	install -Dm644 "$srcdir/micropython-$_micropython.tar.gz" -t crates/nspire-python/micropython/dl/
+	cargo fetch --locked --target="$CTARGET"
+}
+
+build() {
+	cargo build --frozen --release -p nspire-desktop -p nspire-lua
+	crates/nspire-python/micropython/build.sh --offline --install target/release
+}
+
+package() {
+	./install --destdir "$pkgdir" --prefix /usr --bin-dir target/release
+}
+
+# `abuild checksum` writes sha512sums once the release tarballs exist.

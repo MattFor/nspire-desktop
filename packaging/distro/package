@@ -1,0 +1,84 @@
+#!/bin/sh
+# Builds this distribution's package of Nspire Desktop into OUT, in a container that packaging/distro/inside set up.
+#
+#   packaging/distro/package ID BIN OUT   ID as in /etc/os-release, BIN the folder of the built programs
+#
+# The .deb wraps the programs in BIN. The other formats run their own recipe (packaging/rpm, arch, alpine) on
+# tarballs made from the checkouts, named as the recipe's release download would be.
+set -eu
+id=$1 bin=$2 out=$3
+cd "$(dirname "$0")/../.."
+repo=$PWD
+version=$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+work=$(mktemp -d)
+
+# tarball NAME DIR VERSION: DIR as NAME-VERSION.tar.gz with the top folder NAME-VERSION, as GitHub serves a tag
+tarball() {
+    tar -C "$(dirname "$2")" -czf "$work/src/$1-$3.tar.gz" --transform "s|^$(basename "$2")|$1-$3|" \
+        --exclude=target --exclude=.git "$(basename "$2")"
+}
+sources() {
+    mkdir -p "$work/src"
+    tarball nspire-desktop "$repo" "$version"
+    tarball nspire-driver "$repo/../nspire-driver" "$(sed -n 's/^_driver=//p' packaging/arch/nspire-desktop/PKGBUILD)"
+    mp=$(sed -n 's/^VERSION=//p' crates/nspire-python/micropython/build.sh)
+    cp "${NSPIRE_MICROPYTHON_CACHE:-crates/nspire-python/micropython/dl}/micropython-$mp.tar.gz" "$work/src/"
+}
+
+case $id in
+    debian | ubuntu)
+        root=$work/root
+        ./install --destdir "$root" --prefix /usr --bin-dir "$bin"
+        install -Dm644 LICENSE "$root/usr/share/doc/nspire-desktop/copyright"
+        arch=$(dpkg --print-architecture)
+        # dpkg-shlibdeps wants a debian/control in the folder it runs in.
+        mkdir -p "$work/debian" "$root/DEBIAN"
+        printf 'Source: nspire-desktop\n\nPackage: nspire-desktop\nArchitecture: any\n' >"$work/debian/control"
+        deps=$(cd "$work" && dpkg-shlibdeps -O "$root/usr/bin/nspire-desktop" "$root/usr/libexec/nspire-desktop/"*)
+        cat >"$root/DEBIAN/control" <<EOF
+Package: nspire-desktop
+Version: $version-1
+Architecture: $arch
+Maintainer: MattFor <mattfor@relaxy.xyz>
+Depends: ${deps#shlibs:Depends=}
+Recommends: xcas, nspire-driver
+Section: math
+Priority: optional
+Homepage: https://github.com/MattFor/nspire-desktop
+Description: Software for TI-Nspire calculators
+ Open-source desktop software for TI-Nspire calculators, modelled on TI-Nspire
+ Student Software: documents, file transfers, screen captures and OS updates.
+ TI-Nspire is a trademark of Texas Instruments. This project is not affiliated
+ with or endorsed by TI.
+EOF
+        dpkg-deb --root-owner-group -Zxz --build "$root" "$out/nspire-desktop_$version-1_$arch.deb"
+        # The tarball for other distributions: the programs, the files ./install puts in place, and ./install.
+        t=nspire-desktop-$(uname -m)-unknown-linux-gnu-v$version
+        mkdir -p "$work/$t/bin" "$work/$t/data"
+        cp "$bin/nspire-desktop" "$bin/nspire-lua-host" "$bin/nspire-micropython" "$work/$t/bin/"
+        cp crates/nspire-desktop/data/com.mattfor.NspireDesktop.* "$work/$t/data/"
+        cp install LICENSE README.md "$work/$t/"
+        tar -C "$work" -czf "$out/$t.tar.gz" --owner=0 --group=0 "$t"
+        ;;
+    fedora | opensuse-tumbleweed)
+        sources
+        rpmbuild -bb --define "_topdir $work/rpm" --define "_sourcedir $work/src" --define "_rpmdir $out" \
+            --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' packaging/rpm/nspire-desktop.spec
+        ;;
+    arch)
+        sources
+        cp packaging/arch/nspire-desktop/PKGBUILD "$work/src/"
+        (cd "$work/src" && PKGDEST=$out makepkg -f --nodeps)
+        ;;
+    alpine)
+        sources
+        cp packaging/alpine/APKBUILD "$work/src/"
+        abuild-keygen -a -n -q
+        (cd "$work/src" && SRCDEST=$work/src REPODEST=$out abuild checksum && SRCDEST=$work/src REPODEST=$out abuild -r -d)
+        ;;
+    *)
+        echo "package: no package format for $id" >&2
+        exit 1
+        ;;
+esac
+rm -rf "$work"

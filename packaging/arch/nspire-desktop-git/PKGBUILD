@@ -1,0 +1,46 @@
+# Maintainer: MattFor <mattfor@relaxy.xyz>
+# Builds the newest commit of nspire-desktop against the newest commit of nspire-driver.
+pkgname=nspire-desktop-git
+_pkgname=nspire-desktop
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Software for TI-Nspire calculators (development version)'
+arch=(x86_64 aarch64)
+url='https://github.com/MattFor/nspire-desktop'
+license=(MIT)
+depends=(gtk4 glib2 gcc-libs glibc)
+makedepends=(cargo git curl patch python)
+optdepends=('giac: symbolic results in Calculator and Notes'
+            'nspire-driver: the udev rule for handhelds, and sharing them with the file manager')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source=("git+$url.git"
+        'git+https://github.com/MattFor/nspire-driver.git')
+sha256sums=('SKIP'
+            'SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  git describe --long --tags --abbrev=7 2>/dev/null | sed 's/^v//; s/\([^-]*-g\)/r\1/; s/-/./g' \
+    || printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p nspire-desktop -p nspire-lua
+  # Downloads the pinned, checksummed MicroPython release.
+  crates/nspire-python/micropython/build.sh --install target/release
+}
+
+package() {
+  cd "$_pkgname"
+  ./install --destdir "$pkgdir" --prefix /usr --bin-dir target/release
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
