@@ -11,7 +11,7 @@ commands below use the x86_64 names; aarch64 files are next to them.
 | Fedora, openSUSE Tumbleweed                                 | [.rpm](#fedora-and-opensuse)        |
 | Arch Linux, Manjaro, EndeavourOS                            | [.pkg.tar.zst](#arch-linux)         |
 | Void Linux                                                  | [the template](#void-linux)         |
-| Alpine Linux edge                                           | [the APKBUILD](#alpine-linux)       |
+| Alpine Linux edge                                           | [.apk](#alpine-linux)               |
 | NixOS and Nix                                               | [the flake](#nix)                   |
 | Any other with GTK 4.12 or newer                            | [the tarball](#other-distributions) |
 
@@ -78,9 +78,14 @@ nspire-driver has its template in its own `packaging/void/`.
 
 ## Alpine Linux
 
-Releases carry no `.apk` yet: on Alpine, Python programs stop with `OSError: 13`. The rest of the app works.
-To build it anyway, use the `APKBUILD` in `packaging/alpine/`; nspire-driver has its own.
-Alpine has no Giac package, so results are numeric.
+Alpine edge has the Rust and GTK versions the app needs:
+
+```sh
+doas apk add --allow-untrusted ./nspire-desktop-*.apk
+```
+
+The `APKBUILD` is in `packaging/alpine/`; nspire-driver has its own. Alpine has no Giac package, so results are
+numeric.
 
 ## Nix
 
