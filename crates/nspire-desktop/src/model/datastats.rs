@@ -4,7 +4,7 @@ use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Regression, StatCurve, squares_text,
+	AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Plotted, Regression, StatCurve, squares_text,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
@@ -219,6 +219,110 @@ pub enum Selected {
 	Line(String),
 	/// A fit.
 	Fit(Regression),
+	/// A plotted value or function, by its variable's name.
+	Plotted(String),
+}
+
+/// A plotted value or function as the page draws it, worked out for the problem's variables now.
+#[derive(Debug)]
+pub struct Overlay {
+	/// The variable: `v1`, `f1`.
+	pub name: String,
+	/// TI's label: `v1:=3.`, `f1(x):=x+1`.
+	pub label: String,
+	/// What is drawn.
+	pub draw: Drawn,
+}
+
+/// What Plot Value or Plot Function draws.
+#[derive(Debug)]
+pub enum Drawn {
+	/// A vertical line at this x.
+	Value(f64),
+	/// The graph of this function of x.
+	Function(CompiledFunction),
+}
+
+/// Plot Value: `text` evaluated as a number, as TI stores it in the problem (`3.`), and as its label shows it.
+pub fn value_of(cas: &mut impl Cas, text: &str, settings: &DisplaySettings) -> Result<(MathNode, String), String> {
+	let entry = nspire_math::parse(text).map_err(|e| e.to_string())?;
+	let approx = DisplaySettings {
+		calculation: nspire_math::format::CalculationMode::Approximate,
+		..*settings
+	};
+	let value = cas.evaluate(&entry, &approx).map_err(|e| e.to_string())?.value;
+	let number = nspire_math::eval::compile(&value, "x", &NoEnvironment, settings.angle)
+		.ok()
+		.map(|f| f.eval(0.0));
+	if !number.is_some_and(f64::is_finite) {
+		return Err("Invalid data type".into());
+	}
+	let shown = nspire_math::to_linear(&nspire_math::format::format_result(&value, &approx));
+	Ok((value, shown))
+}
+
+/// Plot Function: `text` as the body of a function of x, as TI stores it (`x+1`).
+pub fn function_body(text: &str) -> Result<String, String> {
+	let body = nspire_math::parse(text).map_err(|e| e.to_string())?;
+	Ok(nspire_math::to_linear(&body))
+}
+
+/// The element Plot Value or Plot Function writes for `name` and what was entered.
+pub fn plotted(name: &str, expression: &str, shown: &str, function: bool) -> Plotted {
+	Plotted {
+		name: name.to_owned(),
+		expression: expression.trim().to_owned(),
+		shown: shown.to_owned(),
+		function,
+		residuals: false,
+	}
+}
+
+/// Draws the plotted values and functions over a plot of a numeric list, `width` x `height`: a value as a vertical
+/// line, a function as its graph; the selected one thick with its label where TI first placed it (run 6).
+pub fn overlay(s: &mut Scene, items: &[Overlay], selected: Option<&Selected>, width: f64, height: f64) {
+	let Some([lo, hi, vlo, vhi, left, right, bottom]) = s.frame else {
+		return;
+	};
+	if !(hi > lo && vhi > vlo && right > left && bottom > 0.0) {
+		return;
+	}
+	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+	let px = |v: f64| left + (v - lo) / (hi - lo) * (right - left);
+	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
+	let window = nspire_plot::Window {
+		xmin: lo,
+		xmax: hi,
+		ymin: vlo,
+		ymax: vhi,
+	};
+	let columns = ((right - left) as usize).clamp(2, 4000);
+	for o in items {
+		let chosen = matches!(selected, Some(Selected::Plotted(n)) if nspire_doc::sym::same_name(n, &o.name));
+		let (pieces, at): (Vec<(f64, f64, f64, f64)>, (f64, f64)) = match &o.draw {
+			Drawn::Value(v) => (
+				if (lo..=hi).contains(v) {
+					vec![(px(*v), 0.0, px(*v), bottom)]
+				} else {
+					Vec::new()
+				},
+				(px(*v) + 12.0 * unit, 40.0 * unit),
+			),
+			Drawn::Function(f) => (
+				nspire_plot::sample(|t| f.eval(t), &window, columns)
+					.iter()
+					.flat_map(|seg| seg.windows(2).map(|w| (px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1))))
+					.collect(),
+				(width * 185.0 / PAGE.0, 80.0 * unit),
+			),
+		};
+		if chosen {
+			s.fits.extend(pieces);
+			s.anchored.push((shown(&o.label), at.0, at.1, 0.0, 0.0));
+		} else {
+			s.lines.extend(pieces);
+		}
+	}
 }
 
 /// How a drag takes a movable line: by the middle it moves, by an outer part it turns (run 6).
@@ -692,8 +796,8 @@ pub struct Scene {
 	pub caption: Option<String>,
 	/// The problem has no list.
 	pub empty: bool,
-	/// A scatter plot's window `[xmin, xmax, ymin, ymax]` and where it lies: left, right and bottom in pixels (top
-	/// 0).
+	/// The window `[xmin, xmax, ymin, ymax]` of a plot of a numeric list and where it lies: left, right and bottom
+	/// in pixels (top 0). A plot without a vertical scale has 0 to 1.
 	pub frame: Option<[f64; 7]>,
 }
 
@@ -863,6 +967,7 @@ pub fn layout(
 			spec.kind == PlotKind::Histogram,
 		);
 	}
+	s.frame = Some([lo, hi, vlo, vhi, left, width, bottom]);
 	let values: Vec<f64> = x.numbers().collect();
 	match spec.kind {
 		PlotKind::Scatter | PlotKind::XyLine => {
@@ -881,7 +986,6 @@ pub fn layout(
 			// Analyze, as runs 3 and 5 showed it: the selected line or fit thick with its label flush right in TI's
 			// text box, the others thin with their labels off the page. With nothing selected (a page just opened)
 			// every line is thin and the newest fit, else the newest line, keeps its label.
-			s.frame = Some([lo, hi, vlo, vhi, left, width, bottom]);
 			let lines = page
 				.and_then(|p| p.plots.first())
 				.map_or(&[][..], |p| p.movables.as_slice());
@@ -947,6 +1051,7 @@ pub fn layout(
 			let labelled = match selected {
 				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == *f).map(Ok),
 				Some(Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n)).map(Err),
+				Some(Selected::Plotted(_)) => None,
 				None => fits.last().map(Ok).or_else(|| lines.last().map(Err)),
 			};
 			let right = width - 2.0 * unit;
@@ -1495,6 +1600,7 @@ mod tests {
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
+				plotted: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1546,6 +1652,7 @@ mod tests {
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
+				plotted: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1635,6 +1742,7 @@ mod tests {
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
+				plotted: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1839,6 +1947,7 @@ mod tests {
 				regressions: vec![Regression::LinearMx],
 				fit_squares: vec![Regression::LinearMx],
 				curves: Vec::new(),
+				plotted: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: vec![
@@ -1901,6 +2010,7 @@ mod tests {
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
+				plotted: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2008,6 +2118,7 @@ mod tests {
 							regressions: Vec::new(),
 							fit_squares: Vec::new(),
 							curves: Vec::new(),
+							plotted: Vec::new(),
 						})
 						.into_iter()
 						.collect(),
@@ -2080,6 +2191,7 @@ mod tests {
 				regressions: Vec::new(),
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
+				plotted: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2182,6 +2294,7 @@ mod tests {
 					label: "normPdf(x,\u{2009}0,\u{2009}1)".into(),
 					shade: Some((["zzz_p1".into(), "zzz_p2".into()], [0.0, 1.0])),
 				}],
+				plotted: Vec::new(),
 			}],
 			attributes: Vec::new(),
 			axes: vec![

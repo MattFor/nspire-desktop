@@ -71,6 +71,45 @@ pub struct Plot {
 	pub fit_squares: Vec<Regression>,
 	/// The distribution curves Lists & Spreadsheet's Draw put here (`FunctionType` 8).
 	pub curves: Vec<StatCurve>,
+	/// Analyze ▸ Plot Value and Plot Function (`FunctionType` 4 and 6), in page order.
+	pub plotted: Vec<Plotted>,
+}
+
+/// Analyze ▸ Plot Value (`v1 := 3`) or Plot Function (`f1(x) := x+1`): a variable of the problem drawn on the page,
+/// a `PlotElement` of `FunctionType` 4 (UserValue) or 6 (UserFunction) (run 6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plotted {
+	/// The variable: `v1`, `f1`.
+	pub name: String,
+	/// The right side as entered: `3`, `x+1`.
+	pub expression: String,
+	/// The label's right side: the value as TI shows it (`3.`) or the function's body (`x+1`).
+	pub shown: String,
+	/// Plot Function (a function of x), not Plot Value.
+	pub function: bool,
+	/// The residual plot shows this element's residuals (`ResidualTarget`): the page cannot take it off yet.
+	pub residuals: bool,
+}
+
+impl Plotted {
+	/// The left side: `v1` or `f1(x)`.
+	fn lhs(&self) -> String {
+		if self.function {
+			format!("{}(x)", self.name)
+		} else {
+			self.name.clone()
+		}
+	}
+
+	/// TI's label: `v1:=3.`, `f1(x):=x+1`.
+	pub fn label(&self) -> String {
+		format!("{}:={}", self.lhs(), self.shown)
+	}
+
+	/// `FunctionType`: 6 for a function, 4 for a value.
+	fn function_type(&self) -> u32 {
+		if self.function { 6 } else { 4 }
+	}
 }
 
 /// A distribution's density that Draw (Plot pdf, Shade area) in Lists & Spreadsheet's statistics dialogs puts on a
@@ -462,6 +501,11 @@ pub enum DataStatsEdit {
 		/// The sum its label shows, or none to hide the squares.
 		sum: Option<f64>,
 	},
+	/// Analyze ▸ Plot Value or Plot Function on a plot of a numeric list: the element of that name, else a new one
+	/// after the others (run 6).
+	Plotted(Plotted),
+	/// Analyze ▸ Remove Plotted Value or Remove Plotted Function (strings 35 and 36): the variable stays (run 6).
+	RemovePlotted(String),
 	/// Draw in a Lists & Spreadsheet statistics dialog: the page shows `curve` alone in `window` (`[xmin, xmax,
 	/// ymin, ymax]`), as TI writes a new page for it (run 8).
 	Curve {
@@ -541,6 +585,78 @@ fn curve_of(e: &Element, ns: &Ns) -> Option<StatCurve> {
 			.unwrap_or_default(),
 		shade,
 	})
+}
+
+/// The plotted values and functions of a `DG_PLOT`. `ResidualTarget` names its element by `functionType` and
+/// `functionIndex`, the element's place among those of its type counted from 1 (run 6: `f1` after `v1` is 6, 1).
+fn plotted_in(p: &Element, ns: &Ns) -> Vec<Plotted> {
+	let target = ns
+		.child(p, "PlotInstance")
+		.and_then(|i| ns.child(i, "ResidualTarget"))
+		.and_then(|t| {
+			let n = |k: &str| t.attr(k)?.trim().parse::<u32>().ok();
+			n("functionType").zip(n("functionIndex"))
+		});
+	let mut seen = [0u32; 2];
+	ns.children(p, "PlotElement")
+		.filter_map(|e| {
+			let ty: u32 = ns.child(e, "FunctionType")?.attr("value")?.trim().parse().ok()?;
+			let function = match ty {
+				4 => false,
+				6 => true,
+				_ => return None,
+			};
+			let n = &mut seen[usize::from(function)];
+			*n += 1;
+			let place = *n;
+			let expression = ns.text(e, "Expression")?;
+			let (lhs, rhs) = expression.split_once(":=")?;
+			let name = lhs.split('(').next()?.trim();
+			let shown = ns
+				.child(e, "TextDisplay")
+				.and_then(|d| ns.text(d, "TextLine1"))
+				.and_then(|t| t.split_once(":=").map(|(_, r)| r.to_owned()))
+				.unwrap_or_else(|| rhs.trim().to_owned());
+			crate::sym::valid_name(name).then(|| Plotted {
+				name: name.to_owned(),
+				expression: rhs.trim().to_owned(),
+				shown,
+				function,
+				residuals: target == Some((ty, place)),
+			})
+		})
+		.collect()
+}
+
+/// A plotted value or function as TI writes it (run 6): its label box where TI first placed it, editable.
+// TI places the label anew by the value's line (`TextPositioned` 0); the app writes run 6's first place.
+fn plotted_element(ns: &Ns, p: &Plotted) -> Element {
+	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let place = if p.function {
+		["185", "80", "254", "101"]
+	} else {
+		["195", "40", "238", "61"]
+	};
+	let mut text = text_display(ns, place, &[("TextLine1", p.label())]);
+	put(&mut text, ns, "TextEditable", "1", &[]);
+	let (kind, ty) = if p.function {
+		("Function", "UserFunction")
+	} else {
+		("value", "UserValue")
+	};
+	let mut e = Element::new(&ns.name("PlotElement"))
+		.attr_with("ElementType", kind)
+		.child_with(t("FunctionType", ty).attr_with("value", &p.function_type().to_string()))
+		.child_with(Element::new(&ns.name("Association")))
+		.child_with(t("Expression", &format!("{} := {}", p.lhs(), p.expression)));
+	if p.function {
+		e = e.child_with(t("IndependentVar", "x"));
+	}
+	e.child_with(t("Orientation", "horizontal"))
+		.child_with(text)
+		.child_with(t("TextFixed", "0"))
+		.child_with(t("DrawSquares", "0"))
+		.child_with(t("ColorPlotLine", "65536"))
 }
 
 /// A distribution curve as TI writes it (runs 7 and 8); its label box where TI first placed it on a full page.
@@ -736,6 +852,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					},
 				),
 				curves: ns.children(p, "PlotElement").filter_map(|e| curve_of(e, ns)).collect(),
+				plotted: plotted_in(p, ns),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -984,7 +1101,22 @@ fn squares_line(text: &mut Element, ns: &Ns, squares: Option<f64>, grow: [i64; 2
 fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 	let numbers_ok = |v: &[f64]| v.iter().all(|x| x.is_finite());
 	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	let numeric_x = ns
+		.child(graph, "XAttr")
+		.is_some_and(|x| x.attr("role").as_deref() == Some("PrimaryNumeric"));
 	let plot = need(graph, ns, "DG_PLOT")?;
+	// The value or function of that name.
+	let is_plotted = |c: &Node, name: &str| {
+		c.as_element().is_some_and(|e| {
+			let ty = ns.child(e, "FunctionType").and_then(|t| t.attr("value"));
+			matches!(ty.as_deref().map(str::trim), Some("4" | "6"))
+				&& ns.text(e, "Expression").is_some_and(|x| {
+					x.split_once(":=")
+						.and_then(|(l, _)| l.split('(').next())
+						.is_some_and(|n| crate::sym::same_name(n.trim(), name))
+				})
+		})
+	};
 	let two = ns
 		.text(plot, "PlotType2")
 		.is_some_and(|t| t.trim() == PlotKind::Scatter.code().to_string());
@@ -1062,6 +1194,31 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 			if let Some(text) = child_mut(e, ns, "TextDisplay") {
 				squares_line(text, ns, sum, [0, 27]);
 			}
+		}
+		DataStatsEdit::Plotted(p)
+			if numeric_x
+				&& crate::sym::valid_name(&p.name)
+				&& text_ok(&[&p.expression, &p.shown])
+				&& !p.expression.trim().is_empty() =>
+		{
+			let e = plotted_element(ns, &p);
+			match plot.children.iter().position(|c| is_plotted(c, &p.name)) {
+				Some(i) => plot.children[i] = Node::Element(e),
+				None => insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]),
+			}
+		}
+		DataStatsEdit::RemovePlotted(name) => {
+			// The residual plot names its element by its place among those of its type: taking one off would point
+			// it elsewhere (TI moves it, by a rule not known).
+			let read = plotted_in(plot, ns);
+			let target = read.iter().find(|p| p.residuals).map(Plotted::function_type);
+			if read
+				.iter()
+				.any(|p| Some(p.function_type()) == target && crate::sym::same_name(&p.name, &name))
+			{
+				return Err(invalid("the residual plot shows an element of this kind"));
+			}
+			plot.children.retain(|c| !is_plotted(c, &name));
 		}
 		DataStatsEdit::RemoveMovableLine(name) => {
 			plot.children.retain(|c| !is_line(c, &name));
@@ -1585,6 +1742,68 @@ mod tests {
 		assert_eq!(read(&w, &ns).kind(), Some(PlotKind::XyLine));
 		apply(&mut w, &ns, DataStatsEdit::Plot(scatter)).expect("scatter");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(ti)));
+	}
+
+	/// Run 6, page 1.3: Plot Value `3`, then Plot Function `x+1`, then Remove of the function, as TI wrote them.
+	#[test]
+	fn plotted_values_and_functions_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let (s4, s5, s6) = (
+			include_str!("../../tests/datastats/ti-64.xml"),
+			include_str!("../../tests/datastats/ti-65.xml"),
+			include_str!("../../tests/datastats/ti-66.xml"),
+		);
+		let value = Plotted {
+			name: "v1".into(),
+			expression: "3".into(),
+			shown: "3.".into(),
+			function: false,
+			residuals: false,
+		};
+		let function = Plotted {
+			name: "f1".into(),
+			expression: "x+1".into(),
+			shown: "x+1".into(),
+			function: true,
+			residuals: false,
+		};
+		let mut w = widget(s4);
+		apply(&mut w, &ns, DataStatsEdit::Plotted(value.clone())).expect("plot value");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(s5)));
+		assert_eq!(read(&w, &ns).plots[0].plotted, [value.clone()]);
+		// TI also points the residual plot at the new function; the app leaves it on the line.
+		apply(&mut w, &ns, DataStatsEdit::Plotted(function.clone())).expect("plot function");
+		let line = r#"movableIndex="1" functionType="0" functionSubType="0" functionIndex="0""#;
+		let on_f1 = r#"movableIndex="0" functionType="6" functionSubType="0" functionIndex="1""#;
+		assert_eq!(dg_widget(&w), dg_widget(&widget(s6)).replace(on_f1, line));
+		// Run 6, s-07: Remove takes the function's element off; f1 stays a variable of the problem.
+		apply(&mut w, &ns, DataStatsEdit::RemovePlotted("f1".into())).expect("remove");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(s5)));
+		// The same value again replaces its own element.
+		apply(&mut w, &ns, DataStatsEdit::Plotted(value.clone())).expect("again");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(s5)));
+		// TI's page with the residual plot on f1: both read back; f1 cannot go, v1 can.
+		let mut w = widget(s6);
+		let read_back = read(&w, &ns).plots[0].plotted.clone();
+		let targeted = Plotted {
+			residuals: true,
+			..function
+		};
+		assert_eq!(read_back, [value, targeted]);
+		assert!(apply(&mut w, &ns, DataStatsEdit::RemovePlotted("f1".into())).is_err());
+		assert_eq!(dg_widget(&w), dg_widget(&widget(s6)));
+		apply(&mut w, &ns, DataStatsEdit::RemovePlotted("v1".into())).expect("remove v1");
+		assert_eq!(read(&w, &ns).plots[0].plotted.len(), 1);
+		// A case plot has no numeric axis for a value.
+		let mut empty = new_widget().expect("new page");
+		let p = Plotted {
+			name: "v1".into(),
+			expression: "3".into(),
+			shown: "3.".into(),
+			function: false,
+			residuals: false,
+		};
+		assert!(apply(&mut empty, &ns, DataStatsEdit::Plotted(p)).is_err());
 	}
 
 	/// Run 4: a string list of 7 categories on x of a new page gives TI's dot chart, bar chart and pie chart.

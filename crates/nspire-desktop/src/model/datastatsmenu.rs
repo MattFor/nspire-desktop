@@ -64,7 +64,7 @@ pub const MENU: &[Item] = &[
 			Separator,
 			Insert("Add Movable Line", "movable-line"),
 			Insert("Lock Intercept at Zero", "lock-intercept"),
-			Off("Plot Function"),
+			Insert("Plot Function", "plot-function"),
 			Off("Shade Under Function"),
 			Sub(
 				"Regression",
@@ -92,7 +92,7 @@ pub const MENU: &[Item] = &[
 				],
 			),
 			Separator,
-			Off("Plot Value"),
+			Insert("Plot Value", "plot-value"),
 			Off("Show Normal PDF"),
 			Off("Graph Trace"),
 		],

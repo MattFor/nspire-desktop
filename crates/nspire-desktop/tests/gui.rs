@@ -4079,6 +4079,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_graphs_view", graphs::editor_graphs_view),
 		("editor_graphs_trace_all", graphs::editor_graphs_trace_all),
 		("editor_datastats", datastats::editor_datastats),
+		("editor_datastats_plotted", datastats::editor_datastats_plotted),
 		("editor_datastats_curve", draw::editor_datastats_curve),
 		("editor_lists_draw", draw::editor_lists_draw),
 		("editor_lists_hostile_widths", sheet::editor_lists_hostile_widths),

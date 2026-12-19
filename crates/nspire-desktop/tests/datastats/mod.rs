@@ -439,3 +439,106 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Analyze ▸ Plot Value and Plot Function on a scatter plot, as TI's run 6: the entry `v1 :=` opens in the axis
+/// band; Enter draws the value as a vertical line with its label `v1:=3.` and stores `v1`, as one undo step. Plot
+/// Function draws `f1(x):=x+1` and defines `f1`; Remove Plotted Function takes the graph off and keeps `f1`.
+pub fn editor_datastats_plotted(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "1"])?;
+	c.wait("Calculator", || tab(c).is_ok_and(|t| t.calc_view().is_some()))?;
+	let t = tab(c)?;
+	for (name, value) in [("x3", "{1,2,3,4,5}"), ("y3", "{9,7,6,4,2}")] {
+		t.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new(name, VarKind::List, value),
+		});
+	}
+	w.activate("insert-datastats");
+	c.wait("Data & Statistics", || {
+		tab(c).is_ok_and(|t| t.datastats_view().is_some())
+	})?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	let page = || -> Result<DataStats, String> {
+		match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => Ok(d),
+			other => Err(format!("{other:?}")),
+		}
+	};
+	v.set_variable(true, Some("x3".into()));
+	c.wait("x3", || page().is_ok_and(|d| d.x.is_some()))?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	v.set_variable(false, Some("y3".into()));
+	c.wait("scatter", || page().is_ok_and(|d| d.kind() == Some(PlotKind::Scatter)))?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.datastats-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	let plotted = || -> Vec<(String, bool)> {
+		page()
+			.ok()
+			.and_then(|d| d.plots.into_iter().next())
+			.map(|p| p.plotted.into_iter().map(|q| (q.name, q.function)).collect())
+			.unwrap_or_default()
+	};
+	let var = |name: &str| -> Option<String> {
+		let vars = t.doc.borrow().problem(0).map(|p| p.variables()).unwrap_or_default();
+		vars.into_iter().find(|v| v.name == name).map(|v| v.value)
+	};
+	// Plot Value: TI's entry `v1 :=` under the plot.
+	menu("plot-value")?;
+	c.wait("value entry", || v.entry_prompt().as_deref() == Some("v1 :="))?;
+	c.h.shot("datastats-plot-value-entry.png")?;
+	v.entry.set_text("3");
+	v.entry.emit_activate();
+	c.wait("value plotted", || plotted() == [("v1".to_owned(), false)])?;
+	check(var("v1").as_deref() == Some("3."), || format!("{:?}", var("v1")))?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("value drawn", || {
+		v.plotted_labels() == ["v1:=3."] && v.thick_lines() == 1
+	})?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().any(|l| l == "Remove Plotted Value"), || {
+		format!("{labels:?}")
+	})?;
+	c.h.shot("datastats-plot-value.png")?;
+	// One undo step takes the value and v1 off; redo puts both back.
+	w.activate("undo");
+	c.wait("value undone", || plotted().is_empty() && var("v1").is_none())?;
+	w.activate("redo");
+	c.wait("value redone", || plotted().len() == 1 && var("v1").is_some())?;
+	// Plot Function: `f1(x) :=`, drawn thick with its label; v1 stays drawn, thin.
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	menu("plot-function")?;
+	c.wait("function entry", || v.entry_prompt().as_deref() == Some("f1(x) :="))?;
+	v.entry.set_text("x+1");
+	v.entry.emit_activate();
+	c.wait("function plotted", || plotted().len() == 2)?;
+	check(var("f1").as_deref() == Some("x+1"), || format!("{:?}", var("f1")))?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("function drawn", || {
+		v.plotted_labels() == ["f1(x):=x+1"] && v.thick_lines() > 1
+	})?;
+	c.h.shot("datastats-plot-function.png")?;
+	// Escape closes the entry without plotting.
+	menu("plot-value")?;
+	c.wait("second value entry", || v.entry_prompt().as_deref() == Some("v2 :="))?;
+	v.entry.set_text("4");
+	focus_main(c)?;
+	v.entry.grab_focus();
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("entry closed", || v.entry_prompt().is_none())?;
+	check(plotted().len() == 2, || format!("{:?}", plotted()))?;
+	// Remove Plotted Function on the selected f1: the graph goes, f1 stays (run 6).
+	menu("remove")?;
+	c.wait("function removed", || plotted() == [("v1".to_owned(), false)])?;
+	check(var("f1").as_deref() == Some("x+1"), || format!("{:?}", var("f1")))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

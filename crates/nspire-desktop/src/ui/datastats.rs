@@ -10,6 +10,7 @@ use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{App, DataStats, DataStatsEdit, Movable, NewApp, PlotKind, PlotSpec, Regression, StatCurve};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
+use nspire_math::format::DisplaySettings;
 
 use super::editor::{DocTab, WeakTab};
 use crate::model::datastats::{self as model, Column, Scene};
@@ -122,10 +123,16 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		return menu;
 	}
 	let kind = page.as_ref().and_then(DataStats::kind);
-	let (lines, fits, squared) = page
+	let (lines, fits, squared, plotted) = page
 		.and_then(|p| p.plots.into_iter().next())
-		.map(|p| (p.movables, p.regressions, p.fit_squares))
+		.map(|p| (p.movables, p.regressions, p.fit_squares, p.plotted))
 		.unwrap_or_default();
+	// Plot Value needs a numeric x axis; Plot Function also a vertical scale.
+	let numeric = kind.is_some_and(|k| k != PlotKind::Case && !k.chart());
+	let scaled = matches!(
+		kind,
+		Some(PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::Scatter | PlotKind::XyLine)
+	);
 	let selected = view.and_then(|v| v.state.borrow().selected.clone());
 	let line = view.and_then(DataStatsView::lock_target);
 	// Run 3: with a fit selected, item 1 reads its Hide.
@@ -134,6 +141,20 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			("Remove Movable Line".to_owned(), true)
 		}
 		Some(model::Selected::Fit(f)) if fits.contains(&f) => (format!("Hide {}", f.name()), true),
+		// Strings 35 and 36. The residual plot names its element by its place among those of its kind, so none of
+		// that kind can go.
+		Some(model::Selected::Plotted(n)) => match plotted.iter().find(|p| nspire_doc::sym::same_name(&p.name, &n)) {
+			Some(p) => (
+				if p.function {
+					"Remove Plotted Function"
+				} else {
+					"Remove Plotted Value"
+				}
+				.to_owned(),
+				!plotted.iter().any(|q| q.residuals && q.function == p.function),
+			),
+			None => ("Remove".to_owned(), false),
+		},
 		_ => ("Remove".to_owned(), false),
 	};
 	// TI's labels follow the page: strings 33, 38 and the Hide of each fit shown (95 to 117).
@@ -144,10 +165,12 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			.find(|l| nspire_doc::sym::same_name(&l.name, &n))
 			.map(|l| l.squares.is_some()),
 		Some(model::Selected::Fit(f)) => fits.contains(&f).then(|| squared.contains(&f)),
-		None => None,
+		Some(model::Selected::Plotted(_)) | None => None,
 	};
 	patch(&menu, &|command| match command {
 		"remove" => Some(remove.clone()),
+		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
+		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
 		// Strings 12 and 13: an X-Y line plot is a scatter plot with connecting lines.
 		"connect-points" => Some(match kind {
 			Some(PlotKind::XyLine) => ("Hide Connecting Lines".to_owned(), true),
@@ -216,6 +239,36 @@ fn fits_of(page: &DataStats) -> Option<(Vec<Regression>, String, String)> {
 	Some((fits, page.x.clone()?, page.y.clone()?))
 }
 
+/// The plotted values and functions of the page worked out on the problem's engine: a value from its expression, a
+/// function by its name (so it follows a new definition of `f1`). One without a number now is left out.
+fn overlays(
+	cas: &mut nspire_cas::GiacCas,
+	items: &[nspire_doc::apps::Plotted],
+	settings: &DisplaySettings,
+) -> Vec<model::Overlay> {
+	items
+		.iter()
+		.filter_map(|p| {
+			let (draw, label) = if p.function {
+				let call = nspire_math::parse(&format!("{}(x)", p.name)).ok()?;
+				let f = super::graphs::compile(cas, &call, "x", settings)?;
+				(model::Drawn::Function(f), p.label())
+			} else {
+				let (value, shown) = model::value_of(cas, &p.expression, settings).ok()?;
+				let f =
+					nspire_math::eval::compile(&value, "x", &nspire_math::eval::NoEnvironment, settings.angle).ok()?;
+				let label = nspire_doc::apps::Plotted { shown, ..p.clone() }.label();
+				(model::Drawn::Value(f.eval(0.0)), label)
+			};
+			Some(model::Overlay {
+				name: p.name.clone(),
+				label,
+				draw,
+			})
+		})
+		.collect()
+}
+
 /// A Data & Statistics pane. Clones share it.
 #[derive(Clone)]
 pub struct DataStatsView(Rc<Inner>);
@@ -239,6 +292,11 @@ pub struct Inner {
 	empty: gtk::Label,
 	/// Tick values, case labels and row names.
 	labels: RefCell<Vec<gtk::Label>>,
+	/// Plot Value's and Plot Function's entry in the axis band: `v1 :=` and the text.
+	entry_row: gtk::Box,
+	entry_prompt: gtk::Label,
+	/// The text entered after the prompt.
+	pub entry: gtk::Entry,
 	tab: WeakTab,
 	pane: PaneId,
 	state: RefCell<State>,
@@ -263,6 +321,10 @@ struct State {
 	drag: Option<Drag>,
 	/// Counts engine runs: a result older than the newest is dropped.
 	runs: u64,
+	/// The plotted values and functions, as the engine worked them out for the current variables.
+	overlays: Vec<model::Overlay>,
+	/// The variable the open entry plots and whether it is a function.
+	entering: Option<(String, bool)>,
 }
 
 /// A movable line being dragged: its place among the page's lines, the line before the drag, how it was taken,
@@ -362,11 +424,20 @@ impl DataStatsView {
 		y_caption.set_sensitive(!tab.is_read_only());
 		let caption = label("", "datastats-mark");
 		let empty = label(model::NO_LISTS, "datastats-empty");
+		let entry_prompt = gtk::Label::new(None);
+		let entry = gtk::Entry::new();
+		entry.set_width_chars(12);
+		entry.update_property(&[gtk::accessible::Property::Label("Value or function")]);
+		let entry_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+		entry_row.append(&entry_prompt);
+		entry_row.append(&entry);
+		entry_row.set_visible(false);
 		for w in [
 			x_caption.upcast_ref::<gtk::Widget>(),
 			y_caption.upcast_ref(),
 			caption.upcast_ref(),
 			empty.upcast_ref(),
+			entry_row.upcast_ref(),
 		] {
 			marks.put(w, 0.0, 0.0);
 		}
@@ -392,6 +463,9 @@ impl DataStatsView {
 			caption,
 			empty,
 			labels: RefCell::new(Vec::new()),
+			entry_row,
+			entry_prompt,
+			entry,
 			tab: tab.downgrade(),
 			pane,
 			state: RefCell::new(State::default()),
@@ -430,6 +504,26 @@ impl DataStatsView {
 				glib::idle_add_local_once(move || DataStatsView(v).relayout());
 			}
 		});
+		let weak = Rc::downgrade(&v.0);
+		v.entry.connect_activate(move |_| {
+			if let Some(v) = weak.upgrade() {
+				DataStatsView(v).commit_entry();
+			}
+		});
+		// Escape leaves the entry without plotting.
+		let keys = gtk::EventControllerKey::new();
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(move |_, key, _, _| {
+			if key != gdk::Key::Escape {
+				return glib::Propagation::Proceed;
+			}
+			if let Some(v) = weak.upgrade().map(DataStatsView) {
+				v.close_entry();
+				v.area.grab_focus();
+			}
+			glib::Propagation::Stop
+		});
+		v.entry.add_controller(keys);
 		for horizontal in [true, false] {
 			let weak = Rc::downgrade(&v.0);
 			let b = if horizontal { &v.x_caption } else { &v.y_caption };
@@ -462,6 +556,11 @@ impl DataStatsView {
 			(page, model::columns(&vars), curve)
 		};
 		let fits = page.as_ref().and_then(fits_of);
+		let plotted = page
+			.as_ref()
+			.and_then(|p| p.plots.first())
+			.map(|p| p.plotted.clone())
+			.unwrap_or_default();
 		let run = {
 			let mut s = self.state.borrow_mut();
 			// A selection the page no longer has (undo, Hide, another plot) goes.
@@ -471,6 +570,9 @@ impl DataStatsView {
 					plot.is_some_and(|p| p.movables.iter().any(|l| nspire_doc::sym::same_name(&l.name, n)))
 				}
 				Some(model::Selected::Fit(f)) => plot.is_some_and(|p| p.regressions.contains(f)),
+				Some(model::Selected::Plotted(n)) => {
+					plot.is_some_and(|p| p.plotted.iter().any(|q| nspire_doc::sym::same_name(&q.name, n)))
+				}
 				None => true,
 			};
 			if !kept {
@@ -483,8 +585,30 @@ impl DataStatsView {
 			if fits.is_none() {
 				s.fits.clear();
 			}
+			if plotted.is_empty() {
+				s.overlays.clear();
+			}
 			s.runs
 		};
+		// Plotted values and functions follow the problem's variables too.
+		if !plotted.is_empty() {
+			let settings = tab.doc.borrow().display_settings();
+			let weak = Rc::downgrade(&self.0);
+			let cas = tab.cas(self.pane.problem);
+			glib::spawn_future_local(async move {
+				let out = cas
+					.call(move |c| overlays(c, &plotted, &settings))
+					.await
+					.unwrap_or_default();
+				if let Some(v) = weak.upgrade().map(DataStatsView) {
+					let current = v.state.borrow().runs == run;
+					if current {
+						v.state.borrow_mut().overlays = out;
+						v.relayout();
+					}
+				}
+			});
+		}
 		self.relayout();
 		// The fits follow the lists: the engine computes them again, then the page draws them.
 		if let Some((fits, x, y)) = fits {
@@ -529,10 +653,23 @@ impl DataStatsView {
 			let page = dragged.as_ref().or(s.page.as_ref());
 			let scene = match &s.curve {
 				Some(c) => model::curve_layout(c, width, height),
-				None => model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height),
+				None => {
+					let mut scene = model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height);
+					model::overlay(&mut scene, &s.overlays, s.selected.as_ref(), width, height);
+					scene
+				}
 			};
 			(scene, s.curve.is_some())
 		};
+		// The entry sits in the middle of the horizontal axis band, as TI's.
+		if self.entry_row.is_visible() {
+			let (ew, eh) = size(&self.entry_row);
+			self.marks.move_(
+				&self.entry_row,
+				((width - ew) / 2.0).max(0.0),
+				(height - eh - 2.0).max(0.0),
+			);
+		}
 		// A curve's axes name its variable and density: they list no variables.
 		self.x_caption.set_can_target(!curve);
 		self.y_caption.set_can_target(!curve);
@@ -843,6 +980,8 @@ impl DataStatsView {
 				return self.plot(spec);
 			}
 			"movable-line" => return self.add_movable_line(),
+			"plot-value" => return self.open_entry(false),
+			"plot-function" => return self.open_entry(true),
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
 			"residual-squares" => return self.residual_squares(),
@@ -1043,6 +1182,7 @@ impl DataStatsView {
 					let edit = DataStatsEdit::FitSquares { fit, sum };
 					(selected, shown, vec![Edit::DataStats { pane, edit }])
 				}
+				model::Selected::Plotted(_) => return,
 			}
 		};
 		let label = if shown {
@@ -1083,6 +1223,29 @@ impl DataStatsView {
 					edit: DataStatsEdit::HideRegression(fit),
 				}],
 			),
+			// Run 6: the variable stays.
+			model::Selected::Plotted(name) => {
+				let function = self
+					.state
+					.borrow()
+					.page
+					.as_ref()
+					.and_then(|p| p.plots.first())
+					.and_then(|p| p.plotted.iter().find(|q| nspire_doc::sym::same_name(&q.name, &name)))
+					.is_some_and(|p| p.function);
+				let label = if function {
+					"Remove Plotted Function"
+				} else {
+					"Remove Plotted Value"
+				};
+				(
+					label.to_owned(),
+					vec![Edit::DataStats {
+						pane,
+						edit: DataStatsEdit::RemovePlotted(name),
+					}],
+				)
+			}
 		};
 		if tab.transaction(&label, edits, Some(pane), false) {
 			self.select(None);
@@ -1159,6 +1322,137 @@ impl DataStatsView {
 			tab.transaction("Move Movable Line", line_edits(self.pane, line), Some(self.pane), false);
 		}
 		self.reload();
+	}
+
+	/// Analyze ▸ Plot Value or Plot Function: TI's entry in the axis band, `v1 :=` or `f1(x) :=` for the first free
+	/// name.
+	fn open_entry(&self, function: bool) {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		let taken = tab
+			.doc
+			.borrow()
+			.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default();
+		let stem = if function { "f" } else { "v" };
+		let Some(name) = (1..1000)
+			.map(|i| format!("{stem}{i}"))
+			.find(|n| !taken.iter().any(|v| nspire_doc::sym::same_name(&v.name, n)))
+		else {
+			return;
+		};
+		let prompt = if function {
+			format!("{name}(x) :=")
+		} else {
+			format!("{name} :=")
+		};
+		self.entry_prompt.set_label(&prompt);
+		self.entry.set_text("");
+		self.entry_row.set_visible(true);
+		self.state.borrow_mut().entering = Some((name, function));
+		self.relayout();
+		self.entry.grab_focus();
+	}
+
+	/// For tests: the prompt of the open entry of Plot Value or Plot Function.
+	pub fn entry_prompt(&self) -> Option<String> {
+		self.entry_row.is_visible().then(|| self.entry_prompt.label().into())
+	}
+
+	fn close_entry(&self) {
+		self.state.borrow_mut().entering = None;
+		self.entry_row.set_visible(false);
+	}
+
+	/// Enter in the entry: the value or function goes on the page and into the problem as one undo step (run 6). A
+	/// value is worked out on the problem's engine first.
+	fn commit_entry(&self) {
+		let Some((name, function)) = self.state.borrow().entering.clone() else {
+			return;
+		};
+		let text = self.entry.text().trim().to_owned();
+		self.close_entry();
+		self.area.grab_focus();
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		if text.is_empty() {
+			return;
+		}
+		let pane = self.pane;
+		let settings = tab.doc.borrow().display_settings();
+		let cas = tab.cas(pane.problem);
+		let weak = tab.downgrade();
+		let view = Rc::downgrade(&self.0);
+		glib::spawn_future_local(async move {
+			let entered = text.clone();
+			let out = if function {
+				model::function_body(&text).map(|body| {
+					let mut v = Variable::new(&name, VarKind::Function, &body);
+					v.params = Some("x".into());
+					(body, v)
+				})
+			} else {
+				let worked = cas
+					.call(move |c| model::value_of(c, &entered, &settings))
+					.await
+					.unwrap_or_else(|| Err("Evaluation Error".into()));
+				worked.map(|(value, shown)| {
+					let def = nspire_cas::Definition::Value(value);
+					(shown, crate::model::doc::variable_of(&name, &def, None))
+				})
+			};
+			let Some(tab) = weak.upgrade() else {
+				return;
+			};
+			let (shown, variable) = match out {
+				Ok(r) => r,
+				Err(msg) => {
+					if let Some(w) = tab.window() {
+						super::dialogs::show_error(w.win.upcast_ref(), msg);
+					}
+					return;
+				}
+			};
+			let existing = tab
+				.doc
+				.borrow()
+				.problem(pane.problem)
+				.map(|p| p.variables())
+				.unwrap_or_default();
+			let variable = match existing
+				.iter()
+				.find(|v| nspire_doc::sym::same_name(&v.name, &variable.name))
+			{
+				Some(old) => Variable {
+					name: old.name.clone(),
+					flags: old.flags,
+					..variable
+				},
+				None => variable,
+			};
+			let element = model::plotted(&variable.name, &text, &shown, function);
+			let name = variable.name.clone();
+			let edits = vec![
+				Edit::DataStats {
+					pane,
+					edit: DataStatsEdit::Plotted(element),
+				},
+				Edit::SetVariable {
+					problem: pane.problem,
+					variable,
+				},
+			];
+			let label = if function { "Plot Function" } else { "Plot Value" };
+			if tab.transaction(label, edits, Some(pane), false)
+				&& let Some(v) = view.upgrade().map(DataStatsView)
+			{
+				v.select(Some(model::Selected::Plotted(name)));
+				v.reload();
+			}
+		});
 	}
 
 	/// Analyze ▸ Regression ▸ Show …: TI's statistics command runs on the problem's engine, then the fit and the
@@ -1306,6 +1600,22 @@ impl DataStatsView {
 		let s = self.state.borrow();
 		let texts = s.scene.anchored.iter().map(|a| a.0.clone()).collect();
 		(s.scene.areas.len(), texts)
+	}
+
+	/// For tests: the labels of plotted values and functions drawn (`v1:=3.`).
+	pub fn plotted_labels(&self) -> Vec<String> {
+		let s = self.state.borrow();
+		s.scene
+			.anchored
+			.iter()
+			.map(|a| a.0.clone())
+			.filter(|t| t.contains(":="))
+			.collect()
+	}
+
+	/// For tests: the thick lines drawn (the selected line, fit, plotted value or function).
+	pub fn thick_lines(&self) -> usize {
+		self.state.borrow().scene.fits.len()
 	}
 
 	/// For tests: the residual squares drawn and the label line with their sum.
