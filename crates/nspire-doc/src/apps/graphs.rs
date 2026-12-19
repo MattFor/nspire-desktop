@@ -284,6 +284,14 @@ pub enum GraphsEdit {
 		/// N as for [`GraphsEdit::AddParametric`].
 		slot: Option<u32>,
 	},
+	/// Defines relation `relN(x,y)`: `x^2+y^2=9`, or an inequality such as `y>x^2`. `name` `None` adds one under
+	/// the first free N in the next colour; an existing one is redefined in place. Its variable follows.
+	SetRelation {
+		/// `rel1`, or `None` for a new one.
+		name: Option<String>,
+		/// The relation: `=`, `<`, `≤`, `>` or `≥` between two expressions in x and y.
+		relation: MathNode,
+	},
 	/// Redefines the parametric or polar graph whose first name is `name` (`x1`, `r1`): its bodies (two or one)
 	/// and its range. The problem's variables follow.
 	SetCurve {
@@ -1429,6 +1437,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			add_curve_edit(root, path, ns, (&["x", "y"], slot), vec![x, y], range)
 		}
 		GraphsEdit::AddPolar { r, range, slot } => add_curve_edit(root, path, ns, (&["r"], slot), vec![r], range),
+		GraphsEdit::SetRelation { name, relation } => set_relation(root, path, ns, name, &relation),
 		GraphsEdit::SetCurve { name, exprs, range } => {
 			check_range(range)?;
 			let bodies = stored_bodies(exprs)?;
@@ -1638,6 +1647,148 @@ fn add_curve_edit(
 		sym::set(root, &v)?;
 		set_sym_colour(root, name, colour);
 	}
+	Ok(())
+}
+
+/// Whether `relation` is one TI graphs: `=`, `<`, `≤`, `>` or `≥` between expressions with no unknown but x and y.
+pub fn is_relation(relation: &MathNode) -> bool {
+	use nspire_math::BinaryOp::{Eq, Ge, Gt, Le, Lt, Sub};
+	struct Y;
+	impl nspire_math::eval::Environment for Y {
+		fn variable(&self, name: &str) -> Option<nspire_math::eval::Value> {
+			name.eq_ignore_ascii_case("y")
+				.then_some(nspire_math::eval::Value::Number(nspire_math::eval::Num::Approx(0.5)))
+		}
+	}
+	match relation {
+		MathNode::Binary {
+			op: Eq | Lt | Le | Gt | Ge,
+			lhs,
+			rhs,
+		} => {
+			let body = MathNode::Binary {
+				op: Sub,
+				lhs: lhs.clone(),
+				rhs: rhs.clone(),
+			};
+			nspire_math::eval::compile(&body, "x", &Y, nspire_math::format::AngleMode::Radian).is_ok()
+		}
+		_ => false,
+	}
+}
+
+/// [`GraphsEdit::SetRelation`]: a new relation in TI's form (s8, K) or new text for an existing one.
+fn set_relation(
+	root: &mut Element,
+	path: [usize; 2],
+	ns: &Ns,
+	name: Option<String>,
+	relation: &MathNode,
+) -> Result<(), Error> {
+	use nspire_math::BinaryOp::Eq;
+	if !is_relation(relation) {
+		return Err(invalid("Invalid Input"));
+	}
+	let typed = nspire_math::to_linear(relation);
+	let stored = nspire_math::edit::Editor::from_node(relation).template_text();
+	check_text(&typed)?;
+	check_text(&stored)?;
+	let equation = matches!(relation, MathNode::Binary { op: Eq, .. });
+	let taken: Vec<String> = sym::read(root).into_iter().map(|v| v.name).collect();
+	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+	let g = read(w, ns);
+	let (name, colour) = match name {
+		Some(name) => {
+			let r = g
+				.relations
+				.iter()
+				.find(|r| sym::same_name(&r.name, &name))
+				.ok_or_else(|| invalid(format!("no relation {name}")))?;
+			let (name, gid, alco) = (r.name.clone(), r.id.ok_or_else(|| structure("graph_r"))?, r.colour);
+			let objs = objs_mut(w, ns)?;
+			let eid = object_mut(objs, ns, gid)
+				.map(|g| parents(g, ns))
+				.and_then(|p| p.get(1).copied())
+				.ok_or_else(|| structure("graph_r"))?;
+			for (id, keys) in [(eid, &["expr", "relv"][..]), (gid, &["rlst", "expr"][..])] {
+				let e = object_mut(objs, ns, id).ok_or_else(|| structure("relation"))?;
+				for (i, k) in keys.iter().enumerate() {
+					set_text(e, ns, k, if id == eid && i == 0 { &typed } else { &stored });
+				}
+			}
+			if let Some(l) = objs
+				.children
+				.iter_mut()
+				.filter_map(Node::as_element_mut)
+				.find(|l| ns.is(l, "label") && parents(l, ns).first() == Some(&gid))
+			{
+				set_text(l, ns, "chrs", &format!("1 1 3 0 0 0 {typed}\n"));
+			}
+			(name, COLOURS.iter().find(|c| c.1 == alco).map_or(COLOURS[0].0, |c| c.0))
+		}
+		None => {
+			let name = (1..=99)
+				.map(|i| format!("rel{i}"))
+				.find(|n| {
+					!taken.iter().any(|t| sym::same_name(t, n))
+						&& !g.relations.iter().any(|r| sym::same_name(&r.name, n))
+				})
+				.ok_or_else(|| invalid("no free graph name"))?;
+			let (sym_colour, colour) = COLOURS[g.relations.len() % COLOURS.len()];
+			let page = Page::new(g.window, g.surface);
+			let win = g.window.unwrap_or(Window::STANDARD);
+			let objs = objs_mut(w, ns)?;
+			let eid = free_ids(objs, ns, 3)?;
+			let (gid, lid) = (eid + 1, eid + 2);
+			let p = ns.prefix();
+			let tail = format!(
+				"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
+			);
+			let (t, s, n) = (xml::escape(&typed), xml::escape(&stored), xml::escape(&name));
+			// The label right of centre on the x axis; TI places it again on open.
+			let [lx, ly] = page.to_page([win.xmin + 0.65 * (win.xmax - win.xmin), 0.0]);
+			let body = format!(
+				"<{p}:expression><{p}:id>{eid}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{t}</{p}:expr><{p}:prms>x,y</{p}:prms>\
+				<{p}:xtpe>4</{p}:xtpe><{p}:acol>{colour}</{p}:acol><{p}:relv>{s}</{p}:relv><{p}:lbl>{n}</{p}:lbl>\
+				<{p}:stat>8208</{p}:stat>{tail}</{p}:expression>\
+				<{p}:graph_r><{p}:id>{gid}</{p}:id><{p}:par>1 {eid} </{p}:par><{p}:graph_rg><{p}:step>{step}</{p}:step>\
+				<{p}:nmpt>49</{p}:nmpt></{p}:graph_rg><{p}:rllb>{n}</{p}:rllb><{p}:rlst>{s}</{p}:rlst><{p}:rlfl>{flags}</{p}:rlfl>\
+				<{p}:arls>255</{p}:arls><{p}:rlmp>0</{p}:rlmp><{p}:clab></{p}:clab><{p}:cful></{p}:cful><{p}:lbpf>1</{p}:lbpf>\
+				<{p}:cnct>0</{p}:cnct><{p}:expr>{s}</{p}:expr><{p}:pref></{p}:pref><{p}:type>0</{p}:type><{p}:alco>{colour}</{p}:alco>\
+				<{p}:afco>{fill}</{p}:afco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:alas>2</{p}:alas>\
+				<{p}:adsc>0</{p}:adsc><{p}:alps>0</{p}:alps><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:graph_r>\
+				<{p}:label><{p}:id>{lid}</{p}:id><{p}:par>{gid} </{p}:par><{p}:lbl_gr><{p}:t>0</{p}:t><{p}:dx>0</{p}:dx>\
+				<{p}:dy>0</{p}:dy><{p}:pset>0</{p}:pset><{p}:eqnm>1</{p}:eqnm></{p}:lbl_gr><{p}:chrs>{chrs}</{p}:chrs>\
+				<{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{lw}</{p}:w>\
+				<{p}:h>2.9182389937107</{p}:h><{p}:atco>{colour}</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho>\
+				<{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb>\
+				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:label>",
+				// TI's step for an inequality: a fiftieth of the x range (s8, K).
+				step = ti_number((win.xmax - win.xmin) / 50.0),
+				flags = if equation { 1 } else { 7 },
+				fill = if equation { 268_435_199 } else { colour },
+				chrs = xml::escape(&format!("1 1 3 0 0 0 {typed}\n")),
+				x = ti_number(lx),
+				y = ti_number(ly),
+				lw = ti_number(typed.chars().count() as f64 * 0.661),
+			);
+			let parsed =
+				xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
+					Error::Xml {
+						entry: "Graphs".into(),
+						error,
+					}
+				})?;
+			objs.self_closing = false;
+			objs.children
+				.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+			(name, sym_colour)
+		}
+	};
+	let mut v = Variable::new(&name, VarKind::Function, &typed);
+	v.params = Some("x,y".into());
+	sym::set(root, &v)?;
+	set_sym_colour(root, &name, colour);
 	Ok(())
 }
 

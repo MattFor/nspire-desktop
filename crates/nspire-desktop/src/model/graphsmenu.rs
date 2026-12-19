@@ -47,7 +47,7 @@ pub const MENU: &[Item] = &[
 		"Graph Entry/Edit",
 		&[
 			Insert("Function", "function"),
-			Off("Relation"),
+			Insert("Relation", "relation"),
 			Off("Equation Templates"),
 			Insert("Parametric", "parametric"),
 			Insert("Polar", "polar"),

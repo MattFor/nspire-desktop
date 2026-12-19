@@ -158,6 +158,10 @@ struct Scatter {
 
 /// A relation in x and y as drawn: the zero line of `lhs − rhs`, and for an inequality the region where it holds.
 struct Relation {
+	/// `rel1`.
+	name: String,
+	/// The relation as typed.
+	text: String,
 	/// `lhs − rhs`.
 	body: MathNode,
 	/// `Eq`, or the inequality's operator.
@@ -176,6 +180,8 @@ impl Relation {
 			return None;
 		};
 		matches!(op, Eq | Lt | Le | Gt | Ge).then(|| Relation {
+			name: r.name.clone(),
+			text: r.expr.clone(),
 			body: MathNode::Binary { op: Sub, lhs, rhs },
 			op,
 			colour,
@@ -226,6 +232,8 @@ enum EntryKind {
 	Polar,
 	/// `s1` with `x←` over `y←`, two lists by name.
 	Scatter,
+	/// `rel1(x,y)`: a relation or an inequality.
+	Relation,
 }
 
 /// What a click on the drawing does.
@@ -1611,8 +1619,8 @@ impl GraphsView {
 			pen(cr, 0, 0, false);
 			cr.set_line_cap(gtk::cairo::LineCap::Round);
 			// The segments come in grid order, not along the line: a strict boundary keeps those in every other
-			// square of a checkerboard, which reads as a dashed line in any direction.
-			let square = 3.0 * HANDHELD;
+			// square of a fine checkerboard, which reads as TI's dotted line in any direction (s8, L).
+			let square = 1.5 * HANDHELD;
 			let strict = matches!(r.op, Lt | Gt);
 			let grid = nspire_plot::Grid {
 				values: &values,
@@ -2685,6 +2693,7 @@ impl GraphsView {
 		match self.kind.get() {
 			EntryKind::Function => {}
 			EntryKind::Scatter => return self.show_scatter_entry(keep),
+			EntryKind::Relation => return self.show_relation_entry(keep),
 			_ => return self.show_curve_entry(keep),
 		}
 		self.row2.set_visible(false);
@@ -2781,6 +2790,69 @@ impl GraphsView {
 		let visible = found.is_some_and(|f| f.2);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
+		}
+	}
+
+	/// A relation in the entry line: `rel3(x,y)` and its text (TI puts the text on a second row; s8, J).
+	fn show_relation_entry(&self, keep: bool) {
+		let name = format!("rel{}", self.slot.get());
+		let found = self
+			.relations
+			.borrow()
+			.iter()
+			.find(|r| r.name.eq_ignore_ascii_case(&name))
+			.map(|r| (r.text.clone(), r.visible));
+		let prompt = format!("{name}(x,y):");
+		if !(keep && self.prompt.label() == prompt) {
+			self.prompt.set_label(&prompt);
+			self.entry.set_text(found.as_ref().map_or("", |f| f.0.as_str()));
+		}
+		self.row2.set_visible(false);
+		self.range_row.set_visible(false);
+		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
+		self.check.set_sensitive(editable && found.is_some());
+		let visible = found.is_some_and(|f| f.1);
+		if self.check.is_active() != visible {
+			self.check.set_active(visible);
+		}
+	}
+
+	/// Enter on a relation entry: define it, then hide the line. Anything but a relation in x and y gets TI's
+	/// `Invalid Input` (s8, J).
+	fn enter_relation(&self, text: &str) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let name = format!("rel{}", self.slot.get());
+		let exists = self
+			.relations
+			.borrow()
+			.iter()
+			.any(|r| r.name.eq_ignore_ascii_case(&name));
+		let relation = match nspire_math::parse(text) {
+			Ok(r) if nspire_doc::apps::is_relation(&r) => r,
+			_ => {
+				if let Some(w) = tab.window() {
+					super::dialogs::show_error(w.win.upcast_ref(), "Invalid Input".into());
+				}
+				return;
+			}
+		};
+		let edit = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetRelation {
+				name: exists.then_some(name),
+				relation,
+			},
+		};
+		let hide = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetEntryLine(false),
+		};
+		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
+			self.kind.set(EntryKind::Function);
+			self.reload();
+			self.show_entry(false, true);
 		}
 	}
 
@@ -2920,6 +2992,16 @@ impl GraphsView {
 						.borrow()
 						.iter()
 						.any(|s| s.name.eq_ignore_ascii_case(&name))
+				};
+				(1..=SLOTS).find(|&n| !used(n)).unwrap_or(SLOTS)
+			}
+			EntryKind::Relation => {
+				let used = |n: u32| {
+					let name = format!("rel{n}");
+					self.relations
+						.borrow()
+						.iter()
+						.any(|r| r.name.eq_ignore_ascii_case(&name))
 				};
 				(1..=SLOTS).find(|&n| !used(n)).unwrap_or(SLOTS)
 			}
@@ -3148,6 +3230,7 @@ impl GraphsView {
 		}
 		match self.kind.get() {
 			EntryKind::Function => {}
+			EntryKind::Relation => return self.enter_relation(text),
 			EntryKind::Parametric | EntryKind::Scatter if self.entry2.text().trim().is_empty() => {
 				self.entry2.grab_focus();
 				return;
@@ -3200,6 +3283,14 @@ impl GraphsView {
 					.find(|s| s.name.eq_ignore_ascii_case(&name) && s.visible != visible)
 					.map(|s| s.name.clone())
 			}
+			EntryKind::Relation => {
+				let name = format!("rel{}", self.slot.get());
+				self.relations
+					.borrow()
+					.iter()
+					.find(|r| r.name.eq_ignore_ascii_case(&name) && r.visible != visible)
+					.map(|r| r.name.clone())
+			}
 			_ => self.slot_curve().and_then(|i| {
 				let params = self.params.borrow();
 				params
@@ -3248,6 +3339,7 @@ impl GraphsView {
 			"parametric" => self.start_curve(EntryKind::Parametric),
 			"polar" => self.start_curve(EntryKind::Polar),
 			"scatter-plot" => self.start_curve(EntryKind::Scatter),
+			"relation" => self.start_curve(EntryKind::Relation),
 			"zoom-data" => {
 				if let Some(w) = self.data_window() {
 					self.zoom(w);

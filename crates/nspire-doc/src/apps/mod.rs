@@ -30,7 +30,7 @@ pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Measu
 pub use graphs::{
 	COLOURS, CURVE_RANGE, Function, FunctionTable, GraphObject, Graphs, GraphsEdit, Interest, MAX_TABLE_COLUMNS,
 	Measure, MeasureKind, ParamGraph, PointOfInterest, Relation, ScatterPlot, TableColumn, TraceStep, Window,
-	coordinate_text, curve_names, function_table, point_text, ti_number,
+	coordinate_text, curve_names, function_table, is_relation, point_text, ti_number,
 };
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet,

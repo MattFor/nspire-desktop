@@ -19,7 +19,8 @@ const RELATIONS: &str = "<gg:expression><gg:id>90</gg:id><gg:r_expr></gg:r_expr>
 	<gg:rlst>y&gt;x^(2)</gg:rlst><gg:alco>16646144</gg:alco><gg:afco>16646144</gg:afco><gg:asho>1</gg:asho></gg:graph_r>";
 
 /// TI's relations open and draw: the circle as a line, `y>x^2` as a region above its broken boundary; hiding one
-/// is saved and drawn.
+/// is saved. Graph Entry/Edit ▸ Relation shows `rel3(x,y):`; anything but a relation gets TI's `Invalid Input`; a
+/// relation is drawn, saved in one undo step and comes back in the entry line.
 pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -62,6 +63,35 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 		},
 	});
 	c.wait("rel2 hidden", || relations() == [true, false])?;
+	// A new relation from the menu.
+	let v = view().ok_or("no Graphs view")?;
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	let enter = |text: &str| -> Result<(), String> {
+		v.entry.set_text(text);
+		v.entry.set_position(-1);
+		v.entry.grab_focus();
+		focus_main(c)?;
+		c.h.xdotool(&["key", "Return"]).map(|_| ())
+	};
+	menu("relation")?;
+	c.wait("relation entry", || v.entry_shown() && v.prompt.label() == "rel3(x,y):")?;
+	enter("x+1")?;
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("Invalid Input"), || said.clone())?;
+	check(relations().len() == 2, || "nothing added".into())?;
+	enter("x*y<1")?;
+	c.wait("rel3 drawn", || {
+		relations() == [true, false, true]
+			&& view().is_some_and(|v| v.relation_shapes().get(2).is_some_and(|s| s.0 > 20 && s.1 > 1000))
+	})?;
+	check(!v.entry_shown(), || "Enter hides the entry line".into())?;
+	c.h.pump(150);
+	c.h.shot("graphs-relation-new.png")?;
+	w.activate("undo");
+	c.wait("rel3 undone", || relations().len() == 2)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

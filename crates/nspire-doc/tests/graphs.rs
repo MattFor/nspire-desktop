@@ -1058,3 +1058,63 @@ fn scatter_plots_are_saved_as_ti_writes_them() {
 	let xml = problem_xml(&doc);
 	assert!(xml.contains("<n>xs</n>") && xml.contains("<n>ys</n>"), "{xml}");
 }
+
+fn relation(doc: &mut Document, name: Option<&str>, text: &str) -> Result<(), nspire_doc::Error> {
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetRelation {
+			name: name.map(Into::into),
+			relation: nspire_math::parse(text).expect("parses"),
+		},
+	})
+	.map(|_| ())
+}
+
+#[test]
+fn relations_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	relation(&mut doc, None, "x^2+y^2=9").expect("a circle");
+	relation(&mut doc, None, "y>x^2").expect("an inequality");
+	let shown = |doc: &Document| {
+		graphs(doc)
+			.relations
+			.iter()
+			.map(|r| (r.name.clone(), r.expr.clone(), r.colour, r.visible))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(
+		shown(&doc),
+		[
+			("rel1".into(), "x^2+y^2=9".into(), COLOURS[0].1, true),
+			("rel2".into(), "y>x^2".into(), COLOURS[1].1, true),
+		],
+		"TI's colours in turn (s8, K)"
+	);
+	let xml = problem_xml(&doc);
+	for part in [
+		"<n>rel1</n><p>x,y</p><v>x^2+y^2=9</v>",
+		"<gg:expr>x^2+y^2=9</gg:expr><gg:prms>x,y</gg:prms><gg:xtpe>4</gg:xtpe><gg:acol>65791</gg:acol>\
+		 <gg:relv>x^(2)+y^(2)=9</gg:relv><gg:lbl>rel1</gg:lbl><gg:stat>8208</gg:stat>",
+		"<gg:rllb>rel1</gg:rllb><gg:rlst>x^(2)+y^(2)=9</gg:rlst><gg:rlfl>1</gg:rlfl><gg:arls>255</gg:arls>",
+		"<gg:alco>65791</gg:alco><gg:afco>268435199</gg:afco>",
+		"<gg:rllb>rel2</gg:rllb><gg:rlst>y&gt;x^(2)</gg:rlst><gg:rlfl>7</gg:rlfl>",
+		"<gg:alco>16646144</gg:alco><gg:afco>16646144</gg:afco>",
+		"<gg:chrs>1 1 3 0 0 0 y&gt;x^2\n</gg:chrs>",
+	] {
+		assert!(xml.contains(part), "{part} in {xml}");
+	}
+	keep(&doc, "zzgr-l");
+	relation(&mut doc, Some("REL1"), "x^2+y^2=4").expect("redefined");
+	assert_eq!(shown(&doc)[0].1, "x^2+y^2=4");
+	let xml = problem_xml(&doc);
+	assert!(xml.contains("<gg:rlst>x^(2)+y^(2)=4</gg:rlst>") && xml.contains("0 0 0 x^2+y^2=4\n</gg:chrs>"));
+	for bad in ["x+1", "x^2+z=1", "{1,2}=y"] {
+		assert!(relation(&mut doc, None, bad).is_err(), "{bad}");
+	}
+	assert!(relation(&mut doc, Some("rel9"), "y=x").is_err(), "no rel9");
+	doc.undo();
+	assert_eq!(shown(&doc)[0].1, "x^2+y^2=9", "undo");
+	assert!(nspire_doc::apps::is_relation(
+		&nspire_math::parse("x*y≤1").expect("parses")
+	));
+}
