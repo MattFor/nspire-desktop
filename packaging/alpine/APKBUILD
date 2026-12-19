@@ -2,7 +2,7 @@
 # Builds from the release tarballs. The desktop builds nspire-driver's crates by path until they come from
 # crates.io, so the driver's tarball sits next to it. Needs Rust 1.92 or newer (Alpine edge).
 pkgname=nspire-desktop
-pkgver=0.1.0
+pkgver=1.0.0
 pkgrel=0
 _driver=1.0.0
 _micropython=1.29.0

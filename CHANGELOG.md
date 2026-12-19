@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0] - 22:49 CET 19-12-2026
 
 ### Added
 
@@ -301,3 +301,5 @@
 - The window's default size fits small screens, and the Page Sorter button has its icon in every icon theme. A
   latched keypad key shows as pressed.
 - serde_json 1.0.157, for three security advisories.
+
+[1.0.0]: https://github.com/MattFor/nspire-desktop/releases/tag/v1.0.0

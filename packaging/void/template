@@ -3,7 +3,7 @@
 # `xgensum -i srcpkgs/nspire-desktop/template`, then `./xbps-src pkg nspire-desktop`. Not submitted to void-packages.
 # The desktop builds nspire-driver's crates by path until they come from crates.io, so both tarballs are fetched.
 pkgname=nspire-desktop
-version=0.1.0
+version=1.0.0
 revision=1
 _driver_version=1.0.0
 _micropython_version=1.29.0
