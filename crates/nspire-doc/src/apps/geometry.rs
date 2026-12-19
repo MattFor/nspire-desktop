@@ -14,8 +14,8 @@
 //!
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
 //! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides, `r` a star's step), `compass_ps`
-//! (centre, segment), `locus_pt` (driving point, then traced point), the `geoellipse` `el_ffp` (two foci, a point on
-//! it; TI's conics `geohyperbola` `hyperb_ffp` and `geoparabola` `pab_fv`, `pab_fd` carry the same attributes).
+//! (centre, segment), `locus_pt` (driving point, then traced point), the `geoellipse` `el_ffp` and `geohyperbola`
+//! `hyperb_ffp` (two foci, a point on it), `geoparabola` `pab_fv` and `pab_fd`, all with the same attributes.
 //! Crossings: `point_ll` of two straight objects, the `sequence` `pts_lc` or `pts_cc` with its `obj_seq` points.
 //! Transformations name the object first:
 //! `symm_po`, `refl_lo`, `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points
@@ -691,6 +691,7 @@ const WORK: usize = 4_000_000;
 fn corners(s: &Shape) -> usize {
 	match s {
 		Shape::Polygon(v) => v.len(),
+		Shape::Curve(v) => v.iter().map(Vec::len).sum(),
 		_ => 1,
 	}
 }
@@ -930,6 +931,8 @@ pub enum Construct {
 	Compass,
 	/// Shapes ▸ Ellipse: the two foci, then a point on it.
 	Ellipse,
+	/// Shapes ▸ Hyperbola: the two foci, then a point on it.
+	Hyperbola,
 	/// Shapes ▸ Parabola: the focus, then the vertex.
 	Parabola,
 	/// Shapes ▸ Parabola: the focus, then a straight object as the directrix.
@@ -993,6 +996,7 @@ impl Takes {
 					| "polygon"
 					| "polyline"
 					| "geoellipse"
+					| "geohyperbola"
 					| "geoparabola"
 			),
 			Takes::Ray => class == "ray",
@@ -1001,8 +1005,9 @@ impl Takes {
 }
 
 impl Construct {
-	const ALL: [Construct; 16] = [
+	const ALL: [Construct; 17] = [
 		Construct::Ellipse,
+		Construct::Hyperbola,
 		Construct::Parabola,
 		Construct::ParabolaLine,
 		Construct::Line,
@@ -1037,6 +1042,7 @@ impl Construct {
 			Construct::Arc => "Circle Arc",
 			Construct::Compass => "Compass",
 			Construct::Ellipse => "Ellipse",
+			Construct::Hyperbola => "Hyperbola",
 			Construct::Parabola | Construct::ParabolaLine => "Parabola",
 		}
 	}
@@ -1052,7 +1058,11 @@ impl Construct {
 			| Construct::Ray
 			| Construct::Parabola => &[P, P],
 			Construct::ParabolaLine => &[P, L],
-			Construct::Triangle | Construct::AngleBisector | Construct::Arc | Construct::Ellipse => &[P, P, P],
+			Construct::Triangle
+			| Construct::AngleBisector
+			| Construct::Arc
+			| Construct::Ellipse
+			| Construct::Hyperbola => &[P, P, P],
 			Construct::Compass => &[P, S],
 			Construct::Perpendicular | Construct::Parallel => &[L, P],
 			Construct::PerpBisector | Construct::Midpoint => &[S],
@@ -1076,6 +1086,7 @@ impl Construct {
 			Construct::Arc => ("circle_arc", "carc_ppp"),
 			Construct::Compass => ("circle", "compass_ps"),
 			Construct::Ellipse => ("geoellipse", "el_ffp"),
+			Construct::Hyperbola => ("geohyperbola", "hyperb_ffp"),
 			Construct::Parabola => ("geoparabola", "pab_fv"),
 			Construct::ParabolaLine => ("geoparabola", "pab_fd"),
 		}
@@ -1099,6 +1110,7 @@ impl Construct {
 			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
 			(Construct::Arc, [a, b, c]) => Def::Arc(*a, *b, *c),
 			(Construct::Ellipse, [f, g, t]) => Def::Ellipse(*f, *g, *t),
+			(Construct::Hyperbola, [f, g, t]) => Def::Hyperbola(*f, *g, *t),
 			(Construct::Parabola, [f, v]) => Def::Parabola(*f, *v),
 			(Construct::ParabolaLine, [f, l]) => Def::ParabolaLine { focus: *f, line: *l },
 			(Construct::Compass, [c, s]) => Def::CircleSeg {
@@ -1640,6 +1652,8 @@ pub(crate) fn apply(
 						}
 					}
 				}
+				// No tool takes a hyperbola's image.
+				Shape::Curve(_) => return Err(invalid(format!("{} cannot map a hyperbola", kind.title()))),
 				Shape::Arc { .. } => {
 					body += &format!(
 						"<{p}:circle_arc><{p}:id>{id}</{p}:id>{par}{ctor}<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>0</{p}:apst>\
@@ -1797,8 +1811,13 @@ pub(crate) fn apply(
 			let Some(built) = built.filter(|_| fits && distinct) else {
 				return Err(invalid(format!("{} cannot be built on these objects", kind.title())));
 			};
-			// A flat ellipse (its point between the foci) or a parabola whose focus is on its directrix is no shape.
-			if matches!(kind, Construct::Ellipse | Construct::ParabolaLine) && fig.shapes()[built].is_none() {
+			// A flat ellipse (its point between the foci), a hyperbola through a point as far from both foci or on
+			// their line, or a parabola whose focus is on its directrix is no shape.
+			if matches!(
+				kind,
+				Construct::Ellipse | Construct::Hyperbola | Construct::ParabolaLine
+			) && fig.shapes()[built].is_none()
+			{
 				return Err(invalid(format!("{}: no shape on these objects", kind.title())));
 			}
 			let (class, ctor) = kind.ti();
@@ -1827,8 +1846,8 @@ pub(crate) fn apply(
 				"circle_arc" => format!(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
-				// As TI 6.3 writes a hyperbola and a parabola (run 9).
-				"geoellipse" | "geoparabola" => format!(
+				// As TI 6.3 writes an ellipse, a hyperbola and a parabola (run 9).
+				"geoellipse" | "geohyperbola" | "geoparabola" => format!(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),

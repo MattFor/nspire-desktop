@@ -95,7 +95,7 @@ const SHAPES: Item = Sub(
 		Insert("Regular Polygon", "regular-polygon"),
 		Insert("Ellipse", "ellipse"),
 		Insert("Parabola", "parabola"),
-		Off("Hyperbola"),
+		Insert("Hyperbola", "hyperbola"),
 		Off("Conic by Five Points"),
 	],
 );

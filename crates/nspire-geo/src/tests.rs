@@ -903,6 +903,48 @@ fn ellipse_keeps_the_sum_of_its_focal_distances_and_follows_its_points() {
 	assert_eq!(f.shapes()[e], None);
 }
 
+/// A hyperbola keeps the difference of its focal distances on both branches, as corners and as drawn pieces; a click
+/// on its curve finds it however far out; a point as far from both foci or on their line outside them makes none.
+#[test]
+fn hyperbola_keeps_the_difference_of_its_focal_distances_on_both_branches() {
+	let (mut f, p) = points(&[(-3.0, 0.0), (3.0, 0.0), (2.0, 0.0)]);
+	let h = f.add(Def::Hyperbola(p[0], p[1], p[2])).unwrap();
+	let (g, k) = (Pt::new(-3.0, 0.0), Pt::new(3.0, 0.0));
+	let s = f.shapes();
+	let Some(Shape::Curve(branches)) = &s[h] else {
+		panic!("{:?}", s[h])
+	};
+	assert_eq!(branches.len(), 2);
+	for (b, side) in branches.iter().zip([1.0, -1.0]) {
+		assert_eq!(b.len(), HYPERBOLA_POINTS);
+		for q in b {
+			assert!((q.dist(g) - q.dist(k) - 4.0 * side).abs() < 1e-9, "{q:?}");
+			assert!(q.y.abs() <= 100.0 + 1e-9);
+		}
+		assert!(b.iter().any(|q| close(*q, Pt::new(2.0 * side, 0.0))));
+	}
+	// The branches are not joined: the middle between the vertices is off the curve.
+	assert!(s[h].as_ref().unwrap().distance(Pt::new(0.0, 0.0)) > 1.9);
+	let Some(c @ Conic::Hyperbola { centre, u, v }) = f.conic(h, &s) else {
+		panic!("{:?}", f.conic(h, &s))
+	};
+	for piece in hyperbola_pieces(centre, u, v, 500.0) {
+		assert!(piece.iter().any(|q| q.dist(centre) >= 500.0));
+		for q in piece {
+			let d = q.dist(g) - q.dist(k);
+			assert!((d.abs() - 4.0).abs() < 1e-6, "{q:?}");
+		}
+	}
+	// x²/4 − y²/5 = 1 at y = 1000.
+	let far = Pt::new((4.0 + 4.0 * 1e6 / 5.0f64).sqrt(), 1000.0);
+	assert!(c.distance(far) < 1e-3 && c.distance(Pt::new(0.0, 0.0)) > 1.9);
+	assert!(f.move_point(p[2], Pt::new(0.0, 7.0)));
+	assert_eq!(f.shapes()[h], None);
+	assert!(f.move_point(p[2], Pt::new(5.0, 0.0)));
+	assert_eq!(f.shapes()[h], None);
+	assert_eq!(f.add(Def::Hyperbola(p[0], p[0], p[2])), Err(Error::Degenerate));
+}
+
 /// The drawn curves are the conics themselves: an ellipse's points keep the sum of their focal distances, a
 /// parabola piece's points are as far from the focus as from the directrix, and an image maps the curve.
 #[test]

@@ -2131,6 +2131,61 @@ fn ellipses_are_tis_form_and_follow() {
 	}
 }
 
+/// Shapes ▸ Hyperbola: TI's `geohyperbola` `hyperb_ffp` on the two foci and a point (run 9), two branches not joined.
+/// It follows a moved focus and reads back; a point as far from both foci, one on their line outside them, a focus
+/// twice and a segment as a focus are refused.
+#[test]
+fn hyperbolas_are_tis_form_and_follow() {
+	let (mut doc, [a, b, c, s, _]) = triangle();
+	let p = edit(&mut doc, GeometryEdit::AddPoint { at: [46.0, 33.0] });
+	let h = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Hyperbola,
+			parents: vec![a, b, p],
+		},
+	);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	let want = format!(
+		"<gg:geohyperbola><gg:id>{h}</gg:id><gg:par>{a} {b} {p} </gg:par><gg:hyperb_ffp></gg:hyperb_ffp>\
+		<gg:alco>65536</gg:alco><gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho>\
+		<gg:lbl></gg:lbl><gg:stat>0</gg:stat><gg:gpid>0</gg:gpid>"
+	);
+	assert!(xml.contains(&want), "{want}\n{xml}");
+	keep(&doc, "zzgeo-rt-hyperbola");
+	// The vertices: the middle corner of each branch.
+	let vertices = |doc: &Document| {
+		let g = page(doc);
+		let (fig, ti) = g.figure();
+		let i = ti.iter().position(|&t| t == h).expect("in the figure");
+		match fig.shapes()[i].clone() {
+			Some(Shape::Curve(v)) if v.len() == 2 => [v[0][v[0].len() / 2], v[1][v[1].len() / 2]],
+			s => panic!("{s:?}"),
+		}
+	};
+	// Foci (40, 30) and (48, 30), √45 and √13 from (46, 33): a = (√45 − √13) / 2 each side of (44, 30).
+	let half = (45f64.sqrt() - 13f64.sqrt()) / 2.0;
+	let [r, l] = vertices(&doc);
+	assert!(r.dist(Pt::new(44.0 + half, 30.0)) < 1e-9, "{r:?}");
+	assert!(l.dist(Pt::new(44.0 - half, 30.0)) < 1e-9, "{l:?}");
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [50.0, 30.0])]));
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	// Foci (40, 30) and (50, 30), √45 and 5 from (46, 33): a = (√45 − 5) / 2 right of (45, 30).
+	let [r, _] = vertices(&back);
+	assert!(r.dist(Pt::new(45.0 + (45f64.sqrt() - 5.0) / 2.0, 30.0)) < 1e-9, "{r:?}");
+	let out = edit(&mut doc, GeometryEdit::AddPoint { at: [60.0, 30.0] });
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [48.0, 30.0])]));
+	for bad in [vec![a, b, c], vec![a, b, out], vec![a, a, p], vec![a, s, p]] {
+		let before = doc.save().expect("saves");
+		let edit = GeometryEdit::Add {
+			kind: Construct::Hyperbola,
+			parents: bad,
+		};
+		assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+		assert_eq!(doc.save().expect("saves"), before);
+	}
+}
+
 /// Shapes ▸ Parabola: TI's `geoparabola`, `pab_fd` on a focus and a directrix or `pab_fv` on a focus and a vertex
 /// (run 9). It follows its focus and reads back; a focus on its directrix or a vertex on its focus is refused.
 #[test]
@@ -2224,6 +2279,9 @@ fn hostile_conics_stay_undrawn_or_finite() {
 		o(35, "geoparabola", "pab_fv", &[22, 23], None),
 		o(36, "geoparabola", "pab_fv", &[23, 24], None),
 		o(37, "geoparabola", "pab_fd", &[24, 26, 25], None),
+		o(38, "geohyperbola", "hyperb_ffp", &[23, 24, 25], None),
+		o(39, "geohyperbola", "hyperb_ffp", &[22, 23, 25], None),
+		o(40, "geohyperbola", "hyperb_ffp", &[23, 23, 25], None),
 	];
 	let g = Geometry {
 		scale: 1.0,
@@ -2239,20 +2297,21 @@ fn hostile_conics_stay_undrawn_or_finite() {
 	let shapes = fig.shapes();
 	// Built: the huge conics and a focus on its directrix (undrawn or finite); not: a conic on the NaN point, a
 	// focus twice, too few or too many parents, a line as a focus, a point as a directrix.
-	for id in [29, 34, 36] {
+	for id in [29, 34, 36, 38] {
 		assert!(ti.contains(&id), "{id} built");
 	}
-	for id in [27, 28, 30, 31, 32, 33, 35, 37] {
+	for id in [27, 28, 30, 31, 32, 33, 35, 37, 39, 40] {
 		assert!(!ti.contains(&id), "{id} left out");
 	}
 	let at = |id: u32| &shapes[ti.iter().position(|&t| t == id).expect("built")];
-	for id in [29, 34] {
+	for id in [29, 34, 38] {
 		assert_eq!(at(id), &None, "{id} undrawn");
 	}
 	assert!(shapes.iter().flatten().all(|s| match s {
 		Shape::Point(p) => p.is_finite(),
 		Shape::Line(a, b) => a.is_finite() && b.is_finite(),
 		Shape::Polygon(v) => v.iter().all(|p| p.is_finite()),
+		Shape::Curve(v) => v.iter().flatten().all(|p| p.is_finite()),
 		_ => false,
 	}));
 	assert!(matches!(at(36), Some(Shape::Polygon(_))));

@@ -18,7 +18,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Takes, Transform};
 use nspire_doc::{Edit, PaneId};
-use nspire_geo::{Conic, Figure, Id, Pt, Shape, parabola_pieces};
+use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces};
 use nspire_math::MathNode;
 use nspire_math::eval::CompiledFunction;
 
@@ -91,6 +91,8 @@ pub enum Tool {
 	Arc,
 	/// Shapes ▸ Ellipse: the two foci, then a point on it.
 	Ellipse,
+	/// Shapes ▸ Hyperbola: the two foci, then a point on it.
+	Hyperbola,
 	/// Shapes ▸ Parabola: the focus, then the vertex or a line as the directrix.
 	Parabola,
 	/// Shapes ▸ Rectangle: two corners, then the third corner's level.
@@ -133,6 +135,7 @@ impl Tool {
 			Tool::Midpoint => Construct::Midpoint,
 			Tool::Arc => Construct::Arc,
 			Tool::Ellipse => Construct::Ellipse,
+			Tool::Hyperbola => Construct::Hyperbola,
 			Tool::Parabola => Construct::Parabola,
 			Tool::Compass => Construct::Compass,
 			_ => return None,
@@ -330,9 +333,32 @@ fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], view: [f64; 2]) {
 	cr.close_path();
 }
 
+/// The distance from `at` to object `i` of shape `s`: to a conic's exact curve, so a click on a parabola or a
+/// hyperbola far out from its vertex still takes it.
+fn distance(figure: &Figure, shapes: &[Option<Shape>], i: Id, s: &Shape, at: Pt) -> f64 {
+	figure
+		.conic(i, shapes)
+		.map_or_else(|| s.distance(at), |c| c.distance(at))
+}
+
+/// Puts open pieces through corners `v` on cairo's path, in widget pixels.
+fn curve_path(cr: &gtk::cairo::Context, pieces: &[Vec<Pt>], view: [f64; 2]) {
+	for v in pieces {
+		for (k, p) in v.iter().enumerate() {
+			let (x, y) = px(view, *p);
+			if k == 0 {
+				cr.move_to(x, y);
+			} else {
+				cr.line_to(x, y);
+			}
+		}
+	}
+}
+
 /// Puts conic `c` on cairo's path as its exact curve, in widget pixels of a `w` × `h` widget showing the page from
 /// `view`: an ellipse as the unit circle under a transform, the parabola as one Bézier piece per stretch inside the
-/// widget. `false` when cairo cannot hold the curve; the path is then unchanged.
+/// widget, a hyperbola's branches as short chords out past the widget. `false` when cairo cannot hold the curve;
+/// the path is then unchanged.
 fn conic_path(cr: &gtk::cairo::Context, c: Conic, view: [f64; 2], w: f64, h: f64) -> bool {
 	match c {
 		Conic::Ellipse { centre, u, v } => {
@@ -375,6 +401,28 @@ fn conic_path(cr: &gtk::cairo::Context, c: Conic, view: [f64; 2], w: f64, h: f64
 				cr.move_to(ax, ay);
 				cr.curve_to(c1.0, c1.1, c2.0, c2.1, bx, by);
 			}
+			true
+		}
+		Conic::Hyperbola { centre, u, v } => {
+			// Out to the widget's farthest corner from the centre, with room for a thick line.
+			let reach = [
+				(-10.0, -10.0),
+				(w + 10.0, -10.0),
+				(-10.0, h + 10.0),
+				(w + 10.0, h + 10.0),
+			]
+			.iter()
+			.map(|&(x, y)| Pt::new(view[0] + x / K, view[1] - y / K).dist(centre))
+			.fold(0.0, f64::max);
+			let pieces = hyperbola_pieces(centre, u, v, reach);
+			if pieces.is_empty()
+				|| pieces.iter().flatten().any(|p| {
+					let (x, y) = px(view, *p);
+					!(x.abs() <= FAR && y.abs() <= FAR)
+				}) {
+				return false;
+			}
+			curve_path(cr, &pieces, view);
 			true
 		}
 	}
@@ -862,6 +910,13 @@ impl GeometryView {
 						}
 						let _ = cr.stroke();
 					}
+					Shape::Curve(pieces) => {
+						let conic = figure.conic(i, &shapes);
+						if !conic.is_some_and(|c| conic_path(cr, c, self.view(), w, h)) {
+							curve_path(cr, pieces, self.view());
+						}
+						let _ = cr.stroke();
+					}
 				}
 			}
 		}
@@ -1182,7 +1237,8 @@ impl GeometryView {
 	fn hit(&self, x: f64, y: f64, points_only: bool) -> Option<u32> {
 		let at = self.page_at(x, y);
 		let k = K;
-		let shapes = self.figure.borrow().shapes();
+		let figure = self.figure.borrow();
+		let shapes = figure.shapes();
 		let ti = self.ti.borrow();
 		let near = |want: &dyn Fn(&Shape) -> bool| {
 			shapes
@@ -1190,7 +1246,7 @@ impl GeometryView {
 				.enumerate()
 				.filter_map(|(i, s)| Some((i, s.as_ref()?)))
 				.filter(|(i, s)| want(s) && self.shown(ti[*i]))
-				.map(|(i, s)| (i, s.distance(at) * k))
+				.map(|(i, s)| (i, distance(&figure, &shapes, i, s, at) * k))
 				.filter(|(_, d)| *d <= NEAR)
 				.min_by(|a, b| a.1.total_cmp(&b.1))
 				.map(|(i, _)| ti[i])
@@ -1222,16 +1278,23 @@ impl GeometryView {
 	/// line through it, as in [`Self::hit`].
 	fn hit_fitting(&self, x: f64, y: f64, want: Takes) -> Option<u32> {
 		let at = self.page_at(x, y);
-		let shapes = self.figure.borrow().shapes();
+		let figure = self.figure.borrow();
+		let shapes = figure.shapes();
 		let ti = self.ti.borrow();
 		let page = self.page.borrow();
 		let page = page.as_ref()?;
 		shapes
 			.iter()
 			.enumerate()
-			.filter_map(|(i, s)| Some((ti[i], s.as_ref()?)))
-			.filter(|(t, _)| self.object(page, *t).is_some_and(|o| o.shown && want.fits(&o.class)))
-			.map(|(t, s)| (t, !matches!(s, Shape::Point(_)), s.distance(at) * K))
+			.filter_map(|(i, s)| Some((i, ti[i], s.as_ref()?)))
+			.filter(|(_, t, _)| self.object(page, *t).is_some_and(|o| o.shown && want.fits(&o.class)))
+			.map(|(i, t, s)| {
+				(
+					t,
+					!matches!(s, Shape::Point(_)),
+					distance(&figure, &shapes, i, s, at) * K,
+				)
+			})
 			.filter(|(_, _, d)| *d <= NEAR)
 			.min_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)))
 			.map(|(t, _, _)| t)
@@ -2054,6 +2117,7 @@ impl GeometryView {
 			"tangent" => Tool::Tangent,
 			"circle-arc" => Tool::Arc,
 			"ellipse" => Tool::Ellipse,
+			"hyperbola" => Tool::Hyperbola,
 			"parabola" => Tool::Parabola,
 			"rectangle" => Tool::Rectangle,
 			"compass" => Tool::Compass,
@@ -2257,10 +2321,18 @@ mod tests {
 				let along = (s.abs() - (4.0 * fp * h.max(0.0)).sqrt()).abs();
 				across.min(along)
 			}
+			Conic::Hyperbola { centre, u, v } => {
+				// Back to `±cosh s, sinh s`, then the point of that branch at `s`.
+				let d = p - centre;
+				let det = u.x * v.y - v.x * u.y;
+				let (a, b) = ((d.x * v.y - v.x * d.y) / det, (u.x * d.y - d.x * u.y) / det);
+				let s = b.asinh();
+				p.dist(centre + u * (a.signum() * s.cosh()) + v * s.sinh())
+			}
 		}
 	}
 
-	fn conics() -> [Conic; 4] {
+	fn conics() -> [Conic; 5] {
 		let turn = |deg: f64, l: f64| Pt::new(deg.to_radians().cos(), deg.to_radians().sin()) * l;
 		[
 			Conic::Ellipse {
@@ -2281,7 +2353,65 @@ mod tests {
 				focus: Pt::new(44.0, 52.0),
 				vertex: Pt::new(45.5, 53.0),
 			},
+			Conic::Hyperbola {
+				centre: Pt::new(50.0, 49.0),
+				u: turn(20.0, 3.0),
+				v: turn(110.0, 2.0),
+			},
 		]
+	}
+
+	/// A hyperbola's two branches reach the widget's edges wherever the page is panned, and the drawing stays finite.
+	#[test]
+	fn drawn_hyperbolas_reach_the_window_edges() {
+		let c = conics()[4];
+		let Conic::Hyperbola { centre, u, v } = c else { panic!() };
+		for view in [VIEW, [20.0, 80.0], [45.0, 140.0], [-300.0, 1000.0]] {
+			let pts = drawn(c, 1.0, view);
+			let lines: Vec<Shape> = pts
+				.windows(2)
+				.filter(|p| !p[1].2)
+				.map(|p| Shape::Segment(Pt::new(p[0].0, p[0].1), Pt::new(p[1].0, p[1].1)))
+				.collect();
+			let mut crossed = 0;
+			for side in [1.0, -1.0] {
+				for k in -20_000..=20_000 {
+					let s = f64::from(k) / 1000.0;
+					let (x, y) = px(view, centre + u * (side * s.cosh()) + v * s.sinh());
+					if (0.0..=W).contains(&x) && (0.0..=H).contains(&y) {
+						crossed += 1;
+						let near = lines.iter().map(|l| l.distance(Pt::new(x, y)));
+						assert!(
+							near.fold(f64::INFINITY, f64::min) < 1.0,
+							"{view:?}: ({x}, {y}) not drawn"
+						);
+					}
+				}
+			}
+			assert!(view != VIEW || crossed > 0, "the hyperbola misses the widget");
+		}
+	}
+
+	/// A click on a parabola or a hyperbola far beyond the 100 units the figure keeps of it is on the curve.
+	#[test]
+	fn far_clicks_hit_parabolas_and_hyperbolas() {
+		let mut f = Figure::new();
+		let mut p = |x: f64, y: f64| f.add(nspire_geo::Def::Point(Pt::new(x, y))).unwrap();
+		let (fo, v) = (p(0.0, 1.0), p(0.0, 0.0));
+		let (g, h, t) = (p(-2.0, 0.0), p(2.0, 0.0), p(1.0, 0.0));
+		let parabola = f.add(nspire_geo::Def::Parabola(fo, v)).unwrap();
+		let hyperbola = f.add(nspire_geo::Def::Hyperbola(g, h, t)).unwrap();
+		let shapes = f.shapes();
+		// y = x²/4 at x = 400, and x² − y²/3 = 1 at y = 600.
+		for (id, at) in [
+			(parabola, Pt::new(400.0, 40_000.0)),
+			(hyperbola, Pt::new(-(1.0f64 + 120_000.0).sqrt(), 600.0)),
+		] {
+			let s = shapes[id].as_ref().unwrap();
+			assert!(s.distance(at) > 1.0, "the kept corners reach {at:?}");
+			let d = distance(&f, &shapes, id, s, at);
+			assert!(d * K < 0.5, "{at:?} is {d} off the curve");
+		}
 	}
 
 	/// At 100 %, 150 %, 300 % and 500 % every point cairo draws of a conic lies on it within one screen pixel.
@@ -2381,10 +2511,31 @@ mod tests {
 				focus: Pt::new(1e300, 1e300),
 				vertex: Pt::new(40.0, 50.0),
 			},
+			Conic::Hyperbola {
+				centre: Pt::new(40.0, 50.0),
+				u: Pt::new(3.0, 0.0),
+				v: Pt::new(6.0, 0.0),
+			},
+			Conic::Hyperbola {
+				centre: Pt::new(n, 50.0),
+				u: Pt::new(3.0, 0.0),
+				v: Pt::new(0.0, 1.0),
+			},
+			Conic::Hyperbola {
+				centre: Pt::new(40.0, 50.0),
+				u: Pt::new(1e300, 0.0),
+				v: Pt::new(0.0, 1e300),
+			},
+			Conic::Hyperbola {
+				centre: Pt::new(1e12, 50.0),
+				u: Pt::new(3.0, 0.0),
+				v: Pt::new(0.0, 1.0),
+			},
 		] {
 			conic_path(&cr, c, VIEW, W, H);
 		}
 		conic_path(&cr, conics()[0], [n, 1e300], W, H);
+		conic_path(&cr, conics()[4], [n, 1e300], W, H);
 		assert!(cr.copy_path_flat().unwrap().iter().all(|seg| match seg {
 			PathSegment::MoveTo((x, y)) | PathSegment::LineTo((x, y)) => x.is_finite() && y.is_finite(),
 			_ => true,

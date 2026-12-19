@@ -82,6 +82,8 @@ pub enum Def {
 	Arc(Id, Id, Id),
 	/// The ellipse with the first two points as foci through the third, as [`ELLIPSE_POINTS`] corners.
 	Ellipse(Id, Id, Id),
+	/// The hyperbola with the first two points as foci through the third: [`hyperbola`].
+	Hyperbola(Id, Id, Id),
 	/// The parabola with the first point as focus and the second as vertex: [`parabola`].
 	Parabola(Id, Id),
 	/// The parabola with a point as focus and a straight object as directrix: [`parabola`].
@@ -264,6 +266,7 @@ impl Affine {
 			Shape::Segment(a, b) => Shape::Segment(f(a), f(b)),
 			Shape::Vector(a, b) => Shape::Vector(f(a), f(b)),
 			Shape::Polygon(v) => Shape::Polygon(v.iter().map(f).collect()),
+			Shape::Curve(v) => Shape::Curve(v.iter().map(|piece| piece.iter().map(f).collect()).collect()),
 			Shape::Circle { centre, radius } => Shape::Circle {
 				centre: f(centre),
 				radius: radius * det.abs().sqrt(),
@@ -318,6 +321,7 @@ impl Def {
 			Def::ParabolaLine { focus, line } => vec![(*focus, P), (*line, Straight)],
 			Def::Arc(a, b, c)
 			| Def::Ellipse(a, b, c)
+			| Def::Hyperbola(a, b, c)
 			| Def::Triangle(a, b, c)
 			| Def::Rectangle(a, b, c)
 			| Def::AngleBisector(a, b, c)
@@ -704,6 +708,110 @@ pub enum Conic {
 		/// Vertex.
 		vertex: Pt,
 	},
+	/// The points `centre ± u·cosh s + v·sinh s`: two branches; `u` and `v` are the half axes as vectors.
+	Hyperbola {
+		/// Centre.
+		centre: Pt,
+		/// The half axis through the foci.
+		u: Pt,
+		/// The other half axis.
+		v: Pt,
+	},
+}
+
+impl Conic {
+	/// The distance from `p` to the exact curve, as far out as it goes; [`Figure::shapes`] keeps a parabola and a
+	/// hyperbola only out to 100 units.
+	pub fn distance(self, p: Pt) -> f64 {
+		let pieces: Vec<Vec<Pt>> = match self {
+			Conic::Ellipse { centre, u, v } => vec![
+				(0..=720)
+					.map(|k| {
+						let (s, c) = (TAU * f64::from(k) / 720.0).sin_cos();
+						centre + u * c + v * s
+					})
+					.collect(),
+			],
+			Conic::Parabola { focus, vertex } => {
+				// The curve inside a box around `p` reaching the vertex: a nearer point of it is in there.
+				let r = p.dist(vertex) + 1.0;
+				parabola_pieces(focus, vertex, p - Pt::new(r, r), p + Pt::new(r, r))
+					.iter()
+					.map(|[a, q, b]| {
+						(0..=512)
+							.map(|k| {
+								let t = f64::from(k) / 512.0;
+								*a * ((1.0 - t) * (1.0 - t)) + *q * (2.0 * t * (1.0 - t)) + *b * (t * t)
+							})
+							.collect()
+					})
+					.collect()
+			}
+			// The vertex is within `|u| + |v|` of the centre, a nearest point within twice that and `p`'s distance.
+			Conic::Hyperbola { centre, u, v } => {
+				hyperbola_pieces(centre, u, v, 2.0 * (p.dist(centre) + u.len() + v.len()))
+			}
+		};
+		Shape::Curve(pieces).distance(p)
+	}
+}
+
+/// The corners of one branch of a hyperbola.
+pub const HYPERBOLA_POINTS: usize = 241;
+
+/// The centre and half axes (`u` towards `g`, `v` across) of the hyperbola with foci `f`, `g` through `t`; `None`
+/// when `t` is as far from both foci (a line) or on their line outside them (two rays).
+fn hyperbola_axes(f: Pt, g: Pt, t: Pt) -> Option<(Pt, Pt, Pt)> {
+	let a = (t.dist(f) - t.dist(g)).abs() / 2.0;
+	let c = f.dist(g) / 2.0;
+	let b = (c * c - a * a).sqrt();
+	let u = (g - f).unit()?;
+	(a > EPS && b > EPS && b.is_finite()).then_some(((f + g) * 0.5, u * a, u.perp() * b))
+}
+
+/// The hyperbola with foci `f`, `g` through `t` as its two branches ([`Shape::Curve`]), [`HYPERBOLA_POINTS`]
+/// corners each, closer near the vertex: at most 100 units across the focal axis and 1000 along it. `None` as
+/// for [`hyperbola_axes`]. Pages draw [`hyperbola_pieces`] instead, out to the window.
+pub fn hyperbola(f: Pt, g: Pt, t: Pt) -> Option<Shape> {
+	let (m, u, v) = hyperbola_axes(f, g, t)?;
+	// The end of sinh s: 100 units across, at most 1000 along.
+	let end = (100.0 / v.len()).min(((1000.0 / u.len()).powi(2) - 1.0).max(0.0).sqrt());
+	if !(end > EPS && m.is_finite()) {
+		return None;
+	}
+	let n = HYPERBOLA_POINTS;
+	let branch = |side: f64| {
+		(0..n)
+			.map(|k| {
+				let s = end * (2.0 * k as f64 / (n - 1) as f64 - 1.0).powi(3);
+				m + u * (side * (1.0 + s * s).sqrt()) + v * s
+			})
+			.collect()
+	};
+	Some(Shape::Curve(vec![branch(1.0), branch(-1.0)]))
+}
+
+/// Both branches of the hyperbola `centre ± u·cosh s + v·sinh s`, each as 512 corners evenly spread in `s`, out to
+/// at least `reach` from the centre (a box of that half diagonal around the centre holds all of it that is
+/// inside). Empty when `u` and `v` are parallel or a value is not finite.
+pub fn hyperbola_pieces(centre: Pt, u: Pt, v: Pt, reach: f64) -> Vec<Vec<Pt>> {
+	// The curve is at least `low`·cosh s from the centre: the smallest stretch of the map (cosh, sinh) → u, v.
+	let low = u.cross(v).abs() / (u.dot(u) + v.dot(v)).sqrt();
+	let end = (reach / low).max(1.0).acosh();
+	if !(low > EPS && end.is_finite() && centre.is_finite()) {
+		return Vec::new();
+	}
+	const N: i32 = 512;
+	[1.0, -1.0]
+		.map(|side| {
+			(0..N)
+				.map(|k| {
+					let s = end * (2.0 * f64::from(k) / f64::from(N - 1) - 1.0);
+					centre + u * (side * s.cosh()) + v * s.sinh()
+				})
+				.collect()
+		})
+		.into()
 }
 
 impl Figure {
@@ -732,6 +840,10 @@ impl Figure {
 						v: u.perp() * b,
 					};
 				}
+				Def::Hyperbola(f, g, t) => {
+					let (centre, u, v) = hyperbola_axes(p(*f)?, p(*g)?, p(*t)?)?;
+					break Conic::Hyperbola { centre, u, v };
+				}
 				Def::Parabola(f, v) => {
 					break Conic::Parabola {
 						focus: p(*f)?,
@@ -754,6 +866,14 @@ impl Figure {
 			Conic::Ellipse { centre, u, v } => {
 				let o = m.apply(centre);
 				Conic::Ellipse {
+					centre: o,
+					u: m.apply(centre + u) - o,
+					v: m.apply(centre + v) - o,
+				}
+			}
+			Conic::Hyperbola { centre, u, v } => {
+				let o = m.apply(centre);
+				Conic::Hyperbola {
 					centre: o,
 					u: m.apply(centre + u) - o,
 					v: m.apply(centre + v) - o,
@@ -824,6 +944,7 @@ const WORK: usize = 4_000_000;
 fn size(s: &Option<Shape>) -> usize {
 	match s {
 		Some(Shape::Polygon(v)) => v.len(),
+		Some(Shape::Curve(v)) => v.iter().map(Vec::len).sum(),
 		_ => 1,
 	}
 }
@@ -838,6 +959,7 @@ fn charged(def: &Def, s: &[Option<Shape>], budget: &mut usize) -> Option<Shape> 
 	let made = match def {
 		Def::RegularPolygon { sides, .. } => *sides as usize,
 		Def::Ellipse(..) => ELLIPSE_POINTS,
+		Def::Hyperbola(..) => 2 * HYPERBOLA_POINTS,
 		Def::Parabola(..) | Def::ParabolaLine { .. } => 2 * PARABOLA_POINTS,
 		_ => 1,
 	};
@@ -921,6 +1043,7 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 					.collect(),
 			)
 		}
+		Def::Hyperbola(f, g, t) => hyperbola(p(*f)?, p(*g)?, p(*t)?)?,
 		Def::Parabola(f, v) => parabola(p(*f)?, p(*v)?)?,
 		Def::ParabolaLine { focus, line } => {
 			let f = p(*focus)?;

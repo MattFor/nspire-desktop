@@ -17,6 +17,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_transformations", editor_geometry_transformations),
 	("editor_geometry_attributes", editor_geometry_attributes),
 	("editor_geometry_ellipse", editor_geometry_ellipse),
+	("editor_geometry_hyperbola", editor_geometry_hyperbola),
 	("editor_geometry_trace", editor_geometry_trace),
 	("editor_geometry_parabola", editor_geometry_parabola),
 	("editor_geometry_smooth_conics", editor_geometry_smooth_conics),
@@ -1094,6 +1095,67 @@ pub fn editor_geometry_ellipse(c: &Ctx) -> Result<(), String> {
 	c.wait("no ellipse", || ellipse().is_none())?;
 	w.activate("redo");
 	c.wait("ellipse again", || ellipse().is_some())?;
+	Ok(())
+}
+
+/// Shapes ▸ Hyperbola: two foci and a point make TI's `hyperb_ffp` with two branches. A click with the pointer far
+/// out on a branch, or on a parabola 200 units from its vertex, selects it; undo and redo take the hyperbola away and
+/// back.
+pub fn editor_geometry_hyperbola(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let made = |ctor: &str| {
+		figure(&t.doc.borrow())
+			.ok()
+			.and_then(|g| g.objects.iter().find(|o| o.constructor == ctor).cloned())
+	};
+	w.activate_with("geometry-menu", "hyperbola");
+	for (x, y) in [(40.0, 50.0), (46.0, 50.0), (44.0, 52.0)] {
+		v.click_page(x, y);
+	}
+	c.wait("hyperbola", || made("hyperb_ffp").is_some())?;
+	let h = made("hyperb_ffp").ok_or("no hyperbola")?;
+	check(h.class == "geohyperbola" && h.parents.len() == 3, || format!("{h:?}"))?;
+	let branches = || {
+		let (fig, ti) = figure(&t.doc.borrow()).ok()?.figure();
+		let i = ti.iter().position(|&id| id == h.id)?;
+		match fig.shapes().get(i)? {
+			Some(Shape::Curve(b)) => Some(b.len()),
+			_ => None,
+		}
+	};
+	check(branches() == Some(2), || format!("{:?}", branches()))?;
+	w.activate("undo");
+	c.wait("no hyperbola", || made("hyperb_ffp").is_none())?;
+	w.activate("redo");
+	c.wait("hyperbola again", || made("hyperb_ffp").is_some_and(|o| o.id == h.id))?;
+	// Undo and redo draw the page anew.
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	w.activate_with("geometry-menu", "parabola");
+	v.click_page(52.0, 49.0);
+	v.click_page(52.0, 48.0);
+	c.wait("parabola", || made("pab_fv").is_some())?;
+	let p = made("pab_fv").ok_or("no parabola")?;
+	c.h.pump(100);
+	c.h.shot("geometry-hyperbola.png")?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("pointer", || v.tool() == Tool::Pointer)?;
+	// Foci 6 apart, √20 and √8 from the point: a = √5 − √2, b² = 9 − a². The branch 300 units above the centre.
+	let a = 5f64.sqrt() - 2f64.sqrt();
+	let b = (9.0 - a * a).sqrt();
+	v.click_page(43.0 + a * (1.0 + (300.0 / b).powi(2)).sqrt(), 350.0);
+	c.wait("far branch selected", || v.selected() == Some(h.id))?;
+	// Focus 1 above the vertex: y = x² / 4 from it.
+	v.click_page(252.0, 48.0 + 10_000.0);
+	c.wait("far parabola selected", || v.selected() == Some(p.id))?;
 	Ok(())
 }
 

@@ -125,6 +125,8 @@ pub enum Shape {
 	},
 	/// A closed polygon: triangle, rectangle, polygon, regular polygon.
 	Polygon(Vec<Pt>),
+	/// Open pieces through corners, not joined to each other: a hyperbola's two branches.
+	Curve(Vec<Vec<Pt>>),
 }
 
 impl Shape {
@@ -146,17 +148,18 @@ impl Shape {
 		}
 	}
 
-	/// The edges of a polygon, closing edge last.
+	/// The edges of a polygon, closing edge last; those of a curve, piece by piece.
 	pub fn edges(&self) -> Vec<(Pt, Pt)> {
 		match self {
 			Shape::Polygon(v) if v.len() >= 2 => (0..v.len()).map(|i| (v[i], v[(i + 1) % v.len()])).collect(),
+			Shape::Curve(pieces) => pieces.iter().flat_map(|v| v.windows(2).map(|w| (w[0], w[1]))).collect(),
 			_ => Vec::new(),
 		}
 	}
 
 	/// The point at position `t`: on a line or ray the signed distance from its first point towards the second;
-	/// on a segment or vector the fraction of the way; on a circle the angle in radians; on an arc and a polygon
-	/// the fraction of its length.
+	/// on a segment or vector the fraction of the way; on a circle the angle in radians; on an arc, a polygon and a
+	/// curve the fraction of its length.
 	pub fn at(&self, t: f64) -> Option<Pt> {
 		let p = match self {
 			Shape::Point(p) => *p,
@@ -175,11 +178,17 @@ impl Shape {
 				let a = start + sweep * t.clamp(0.0, 1.0);
 				*centre + Pt::new(a.cos(), a.sin()) * *radius
 			}
-			Shape::Polygon(_) => {
+			Shape::Polygon(_) | Shape::Curve(_) => {
 				let edges = self.edges();
 				let total: f64 = edges.iter().map(|(a, b)| a.dist(*b)).sum();
-				let mut left = t.rem_euclid(1.0) * total;
-				let mut out = edges.first()?.0;
+				let t = if let Shape::Curve(_) = self {
+					t.clamp(0.0, 1.0)
+				} else {
+					t.rem_euclid(1.0)
+				};
+				let mut left = t * total;
+				// The end, where rounding can leave `left` past the last edge; a polygon's is its first corner.
+				let mut out = edges.last()?.1;
 				for (a, b) in edges {
 					let l = a.dist(b);
 					if left <= l {
@@ -235,7 +244,7 @@ impl Shape {
 				};
 				Some((t, self.at(t)?))
 			}
-			Shape::Polygon(_) => {
+			Shape::Polygon(_) | Shape::Curve(_) => {
 				let edges = self.edges();
 				let total: f64 = edges.iter().map(|(a, b)| a.dist(*b)).sum();
 				if total <= EPS {
@@ -300,14 +309,14 @@ impl Shape {
 /// seen from the first circle's centre, starting left of the line between the centres.
 // ponytail: a fixed order, not branch continuity; a crossing can swap with its twin when a drag turns the figure over.
 pub fn intersect(a: &Shape, b: &Shape) -> Vec<Pt> {
-	if let Shape::Polygon(_) = a {
+	if let Shape::Polygon(_) | Shape::Curve(_) = a {
 		return a
 			.edges()
 			.iter()
 			.flat_map(|&(p, q)| intersect(&Shape::Segment(p, q), b))
 			.collect();
 	}
-	if let Shape::Polygon(_) = b {
+	if let Shape::Polygon(_) | Shape::Curve(_) = b {
 		let mut out: Vec<Pt> = b
 			.edges()
 			.iter()
