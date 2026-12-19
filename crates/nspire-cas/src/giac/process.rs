@@ -8,14 +8,15 @@
 //! each request: the CLI reads it only once the request is done, so its echo ends the wait even when Giac returned
 //! an error that `ev__`'s `catch` never saw. The CLI prints a long string as `Done`, so `ev__` print()s a long
 //! reply as one unquoted line on stderr and returns `@<id> L`; the reader then waits for that line, which can come
-//! after the end line.
+//! after the end line. Writes go through a thread of their own: a child that stops reading (a full pipe) must
+//! not hold the wait past its time limit or Break.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 /// The serializer prelude, written in Giac's own language (Xcas syntax, read before `maple_mode(3)`).
@@ -53,14 +54,15 @@ pub(crate) enum Failure {
 /// A running `giac` CLI in TI mode with the prelude loaded.
 pub(crate) struct GiacProcess {
 	child: Child,
-	stdin: ChildStdin,
+	input: Sender<Vec<u8>>,
 	lines: Receiver<Vec<u8>>,
 	next_id: u64,
 }
 
 impl GiacProcess {
-	/// Start `program`, load the prelude and wait until it answers.
-	pub(crate) fn spawn(program: &Path) -> Result<Self, Failure> {
+	/// Start `program`, load the prelude and wait until it answers, for at most `timeout` (and never past the
+	/// start limit). `brk` ends the wait as it ends a request.
+	pub(crate) fn spawn(program: &Path, timeout: Duration, brk: &AtomicBool) -> Result<Self, Failure> {
 		let mut child = Command::new(program)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
@@ -74,12 +76,26 @@ impl GiacProcess {
 			.env_remove("WAYLAND_DISPLAY")
 			.spawn()
 			.map_err(|e| Failure::Spawn(format!("cannot start {}: {e}", program.display())))?;
-		let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
+		let (Some(mut stdin), Some(stdout), Some(stderr)) =
+			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {
 			let _ = child.kill();
 			let _ = child.wait();
 			return Err(Failure::Spawn("no pipes to the engine".into()));
 		};
+		let (input, pending) = channel::<Vec<u8>>();
+		let writer = std::thread::Builder::new().name("giac-writer".into()).spawn(move || {
+			for bytes in pending {
+				if stdin.write_all(&bytes).and_then(|()| stdin.flush()).is_err() {
+					break;
+				}
+			}
+		});
+		if let Err(e) = writer {
+			let _ = child.kill();
+			let _ = child.wait();
+			return Err(Failure::Spawn(format!("cannot start the writer thread: {e}")));
+		}
 		let (tx, rx) = channel();
 		let read = |stream: Box<dyn Read + Send>, tx: std::sync::mpsc::Sender<Vec<u8>>, replies: bool| {
 			std::thread::Builder::new()
@@ -111,30 +127,30 @@ impl GiacProcess {
 		}
 		let mut process = GiacProcess {
 			child,
-			stdin,
+			input,
 			lines: rx,
 			next_id: 1,
 		};
-		let never = AtomicBool::new(false);
 		let started = process
 			.write_raw(PRELUDE)
-			.and_then(|()| process.request("1", STARTUP_TIMEOUT, &never));
+			.and_then(|()| process.request("1", timeout.min(STARTUP_TIMEOUT), brk));
 		match started {
 			Ok(Reply::Ok(t)) if t == "1" => Ok(process),
 			Ok(other) => Err(Failure::Spawn(format!("unexpected handshake reply {other:?}"))),
 			Err(Failure::Spawn(e)) => Err(Failure::Spawn(e)),
+			Err(Failure::Break) => Err(Failure::Break),
+			// The entry's own limit ran out: a time-out as for any request. The start limit: no engine.
+			Err(Failure::Timeout) if timeout < STARTUP_TIMEOUT => Err(Failure::Timeout),
 			Err(e) => Err(Failure::Spawn(format!("handshake failed: {e:?}"))),
 		}
 	}
 
 	fn write_raw(&mut self, text: &str) -> Result<(), Failure> {
-		self.stdin
-			.write_all(text.as_bytes())
-			.and_then(|()| self.stdin.flush())
-			.map_err(|_| {
-				self.kill();
-				Failure::Died
-			})
+		// The writer ends only when a write failed: the child is gone or closed its input.
+		self.input.send(text.as_bytes().to_vec()).map_err(|_| {
+			self.kill();
+			Failure::Died
+		})
 	}
 
 	/// Evaluate one line of Giac code (TI mode). `brk` aborts the wait; `timeout` bounds it. Code containing a
@@ -284,7 +300,7 @@ mod tests {
 			eprintln!("skipped: giac not installed");
 			return None;
 		};
-		Some(GiacProcess::spawn(&path).expect("giac starts"))
+		Some(GiacProcess::spawn(&path, STARTUP_TIMEOUT, &AtomicBool::new(false)).expect("giac starts"))
 	}
 
 	#[test]
@@ -376,8 +392,39 @@ mod tests {
 	#[test]
 	fn missing_executable_is_a_spawn_failure() {
 		assert!(matches!(
-			GiacProcess::spawn(Path::new("/nonexistent/giac")),
+			GiacProcess::spawn(Path::new("/nonexistent/giac"), STARTUP_TIMEOUT, &AtomicBool::new(false)),
 			Err(Failure::Spawn(_))
 		));
+	}
+
+	#[test]
+	fn a_silent_start_obeys_the_time_limit_and_break() {
+		use std::os::unix::fs::PermissionsExt;
+		// An engine that never answers its start (a broken install).
+		let path = std::env::temp_dir().join(format!("nspire-silent-giac-{}", std::process::id()));
+		std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").expect("script written");
+		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("script made executable");
+		let no = AtomicBool::new(false);
+		let start = Instant::now();
+		assert_eq!(
+			GiacProcess::spawn(&path, Duration::from_millis(300), &no).err(),
+			Some(Failure::Timeout)
+		);
+		assert!(start.elapsed() < Duration::from_secs(5));
+
+		let brk = Arc::new(AtomicBool::new(false));
+		let b2 = brk.clone();
+		let t = std::thread::spawn(move || {
+			std::thread::sleep(Duration::from_millis(200));
+			b2.store(true, Ordering::Relaxed);
+		});
+		let start = Instant::now();
+		assert_eq!(
+			GiacProcess::spawn(&path, Duration::from_secs(60), &brk).err(),
+			Some(Failure::Break)
+		);
+		assert!(start.elapsed() < Duration::from_secs(5));
+		let _ = t.join();
+		let _ = std::fs::remove_file(&path);
 	}
 }

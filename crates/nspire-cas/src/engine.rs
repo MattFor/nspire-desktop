@@ -131,7 +131,8 @@ impl GiacCas {
 				.program
 				.clone()
 				.ok_or_else(|| CasError::Engine("giac is not installed".into()))?;
-			let process = GiacProcess::spawn(&program).map_err(failure)?;
+			let brk = self.brk.clone();
+			let process = GiacProcess::spawn(&program, self.timeout, brk.flag()).map_err(failure)?;
 			self.process = Some(process);
 			self.sent_mode = None;
 			self.replay()?;

@@ -360,6 +360,32 @@ fn break_timeout_and_crash_recover_with_definitions() {
 	assert_eq!(r.map_err(|e| e.code()), Err(180));
 }
 
+#[test]
+fn an_engine_that_never_starts_obeys_the_time_limit_and_break() {
+	use std::os::unix::fs::PermissionsExt;
+	let path = std::env::temp_dir().join(format!("nspire-cas-silent-{}", std::process::id()));
+	std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").expect("script written");
+	std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("script made executable");
+	let s = DisplaySettings::default();
+	let mut cas = GiacCas::with_program(Some(path.clone()));
+	let entry = parse("factor(x^2-1)").expect("parses");
+	cas.set_timeout(Duration::from_millis(300));
+	let start = Instant::now();
+	assert_eq!(cas.evaluate(&entry, &s), Err(CasError::Timeout));
+	assert!(start.elapsed() < Duration::from_secs(5));
+	cas.set_timeout(Duration::from_secs(30));
+	let brk = cas.break_handle();
+	let t = std::thread::spawn(move || {
+		std::thread::sleep(Duration::from_millis(300));
+		brk.trigger();
+	});
+	let start = Instant::now();
+	assert_eq!(cas.evaluate(&entry, &s).map_err(|e| e.code()), Err(180));
+	assert!(start.elapsed() < Duration::from_secs(5));
+	let _ = t.join();
+	let _ = std::fs::remove_file(&path);
+}
+
 fn session_step(cas: &mut GiacCas, s: &DisplaySettings, input: &str, want: &str) {
 	let want = parse(want).map(|n| plain(&n)).unwrap_or_else(|_| want.to_owned());
 	assert_eq!(show(cas, s, input), want, "{input}");
