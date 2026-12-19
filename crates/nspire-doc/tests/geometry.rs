@@ -2275,6 +2275,7 @@ fn conics_by_five_points_are_tis_form() {
 		.iter()
 		.map(|&at| edit(&mut doc, GeometryEdit::AddPoint { at }))
 		.collect();
+	let points = doc.save().expect("saves");
 	let c = edit(
 		&mut doc,
 		GeometryEdit::Add {
@@ -2282,6 +2283,11 @@ fn conics_by_five_points_are_tis_form() {
 			parents: ids.clone(),
 		},
 	);
+	let made = doc.save().expect("saves");
+	doc.undo().expect("undoes");
+	assert_eq!(doc.save().expect("saves"), points);
+	doc.redo().expect("redoes");
+	assert_eq!(doc.save().expect("saves"), made);
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	let want = format!(
 		"<gg:geogenericconic><gg:id>{c}</gg:id><gg:par>{} {} {} {} {} </gg:par><gg:conic_5p></gg:conic_5p>\

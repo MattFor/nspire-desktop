@@ -1004,8 +1004,7 @@ pub enum Takes {
 	Length,
 	/// A circle, triangle, polygon or ellipse: what Area measures.
 	Closed,
-	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus, ellipse or parabola: what has a line
-	/// weight and style.
+	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus or conic: what has a line weight and style.
 	Lined,
 	/// A ray: what Measurement transfer puts a value on.
 	Ray,
