@@ -216,3 +216,22 @@ pub const TABLE: &[Item] = &[
 		],
 	),
 ];
+
+/// The items greyed by the page's state, with the action of each, which the window enables: the current Grid item
+/// (as TI, s7) and the table item that does not apply.
+pub const STATEFUL: [(&str, &str); 5] = [
+	("grid-none", "graphs-grid-none"),
+	("grid-dots", "graphs-grid-dots"),
+	("grid-lines", "graphs-grid-lines"),
+	("split-table", "graphs-split-table"),
+	("remove-table", "graphs-remove-table"),
+];
+
+/// The action that runs `command` from [`MENU`]: its own for the [`STATEFUL`] items, else `graphs-menu`.
+pub fn action(command: &str) -> String {
+	STATEFUL
+		.iter()
+		.find(|s| s.0 == command)
+		.map_or("graphs-menu", |s| s.1)
+		.into()
+}

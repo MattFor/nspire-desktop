@@ -1164,6 +1164,10 @@ impl GraphsView {
 		if let Some(tab) = self.tab.upgrade() {
 			tab.apply_from(Edit::Graphs { pane: self.pane, edit }, Some(self.pane));
 			self.reload();
+			// The menu greys the current Grid item: its state is the view's, known after the reload.
+			if let Some(w) = tab.window() {
+				w.update_actions();
+			}
 		}
 	}
 

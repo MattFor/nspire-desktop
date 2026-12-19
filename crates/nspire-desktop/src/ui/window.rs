@@ -1353,18 +1353,22 @@ impl Window {
 		});
 		self.win.add_action(&item);
 		self.actions.borrow_mut().insert("calc-menu", item);
-		let item = gio::SimpleAction::new("graphs-menu", Some(glib::VariantTy::STRING));
-		let weak = self.downgrade();
-		item.connect_activate(move |_, p| {
-			let tab = weak.upgrade().and_then(|w| w.current_tab());
-			// The split-screen table's menu acts on the page beside it.
-			let view = tab.and_then(|t| t.graphs_view().or_else(|| t.table_owner()));
-			if let (Some(v), Some(command)) = (view, p.and_then(glib::Variant::str)) {
-				v.menu(command);
-			}
-		});
-		self.win.add_action(&item);
-		self.actions.borrow_mut().insert("graphs-menu", item);
+		// `graphs-menu` runs any item; the items greyed by the page's state have one action each.
+		let stateful = crate::model::graphsmenu::STATEFUL.map(|s| s.1);
+		for name in std::iter::once("graphs-menu").chain(stateful) {
+			let item = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+			let weak = self.downgrade();
+			item.connect_activate(move |_, p| {
+				let tab = weak.upgrade().and_then(|w| w.current_tab());
+				// The split-screen table's menu acts on the page beside it.
+				let view = tab.and_then(|t| t.graphs_view().or_else(|| t.table_owner()));
+				if let (Some(v), Some(command)) = (view, p.and_then(glib::Variant::str)) {
+					v.menu(command);
+				}
+			});
+			self.win.add_action(&item);
+			self.actions.borrow_mut().insert(name, item);
+		}
 		// `lists-menu` runs any item; the menu's items use one action per enable rule.
 		for name in std::iter::once("lists-menu").chain(crate::model::lists::ACTIONS) {
 			let item = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
@@ -2841,6 +2845,12 @@ impl Window {
 		let (prev, next) = tab.as_ref().map_or((false, false), DocTab::can_step);
 		let kind = tab.as_ref().and_then(DocTab::active_kind);
 		let is = |k: nspire_doc::AppKind| kind.as_ref() == Some(&k);
+		// The Graphs page's grid and whether it has a table beside it, when it is editable.
+		let graphs = tab
+			.as_ref()
+			.filter(|_| editable)
+			.and_then(DocTab::graphs_view)
+			.map(|v| (v.view_state().2, v.table_pane().is_some()));
 		let math = editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Notes));
 		let in_box = editable
 			&& is(nspire_doc::AppKind::Notes)
@@ -2971,6 +2981,12 @@ impl Window {
 				editable
 					&& (is(nspire_doc::AppKind::Graphs) || tab.as_ref().is_some_and(|t| t.table_owner().is_some())),
 			),
+			// The current Grid item is grey, as in TI; so is the table item that does not apply.
+			("graphs-grid-none", graphs.is_some_and(|(grid, _)| grid != 0)),
+			("graphs-grid-dots", graphs.is_some_and(|(grid, _)| grid != 1)),
+			("graphs-grid-lines", graphs.is_some_and(|(grid, _)| grid != 2)),
+			("graphs-split-table", graphs.is_some_and(|(_, table)| !table)),
+			("graphs-remove-table", graphs.is_some_and(|(_, table)| table)),
 			("lists-menu", editable && is(nspire_doc::AppKind::Lists)),
 			("data-capture", editable),
 			("geometry-menu", editable && is(nspire_doc::AppKind::Graphs)),

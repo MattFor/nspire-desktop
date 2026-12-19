@@ -1639,7 +1639,10 @@ impl DocTab {
 			AppKind::Graphs if self.geometry_view().is_some() => {
 				Some(calc_menu(crate::model::geometrymenu::MENU, "geometry-menu"))
 			}
-			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
+			AppKind::Graphs => Some(action_menu(
+				crate::model::graphsmenu::MENU,
+				&crate::model::graphsmenu::action,
+			)),
 			AppKind::Lists if self.table_owner().is_some() => {
 				Some(calc_menu(crate::model::graphsmenu::TABLE, "graphs-menu"))
 			}

@@ -45,8 +45,20 @@ pub fn editor_graphs_view(c: &Ctx) -> Result<(), String> {
 	menu("hide-axes")?;
 	c.wait("axes hidden", || state() == Some((false, true, 0)))?;
 	check(!stored()?.axes, || "Hide Axes is saved".into())?;
+	// The current Grid item is grey, as in TI, and so is the table item that does not apply.
+	let live = |a: &str| w.action_enabled(a);
+	check(
+		!live("graphs-grid-none") && live("graphs-grid-dots") && live("graphs-grid-lines"),
+		|| "only No Grid grey".into(),
+	)?;
+	check(live("graphs-split-table") && !live("graphs-remove-table"), || {
+		"Remove Table grey".into()
+	})?;
 	menu("grid-dots")?;
 	c.wait("dot grid", || state() == Some((false, true, 1)))?;
+	c.wait("Dotted Grid grey", || {
+		live("graphs-grid-none") && !live("graphs-grid-dots")
+	})?;
 	c.h.pump(150);
 	c.h.shot("graphs-dot-grid-no-axes.png")?;
 	menu("hide-axes")?;
