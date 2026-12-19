@@ -246,6 +246,27 @@ impl Back<'_> {
 	}
 
 	fn op(&self, name: &str, args: &[Tree], d: u32) -> Res {
+		// tanh⁻¹ of a fraction between −1 and 1 is ln((1+q)/(1−q))/2 as TI shows it (coth⁻¹(5) is (ln(3/2))/2): Giac
+		// 2.0 rewrites it so, Giac 2.1 keeps atanh(1/5).
+		if name == "atanh"
+			&& let [Tree::Rat(n, den)] = args
+			&& n.abs() < *den
+		{
+			let r = num_rational::BigRational::new(den + n, den - n);
+			let (r, neg) = if r > num_rational::BigRational::one() {
+				(r, false)
+			} else {
+				(r.recip(), true)
+			};
+			let r = if r.is_integer() {
+				Tree::Int(r.to_integer())
+			} else {
+				Tree::Rat(r.numer().clone(), r.denom().clone())
+			};
+			let ln = Tree::Op("ln".into(), vec![r]);
+			let ln = if neg { Tree::Op("-".into(), vec![ln]) } else { ln };
+			return self.convert(&Tree::Op("/".into(), vec![ln, Tree::Int(BigInt::from(2))]), d);
+		}
 		let conv = |t: &Tree| self.convert(t, d);
 		let all = || args.iter().map(conv).collect::<Result<Vec<_>, _>>();
 		let one = || -> Res {
@@ -801,14 +822,31 @@ fn is_arbitrary(s: &str) -> bool {
 
 /// TI's order of the terms of a sum: by the first variable, higher degree in it first (a function of it counts as
 /// higher than any power), terms without variables last.
-fn term_key(n: &MathNode) -> (bool, Option<(u8, String)>, std::cmp::Reverse<i64>) {
+fn term_key(n: &MathNode) -> (bool, Option<(u8, String)>, std::cmp::Reverse<i64>, bool) {
 	let mut vars = Vec::new();
 	variables(n, &mut vars);
 	let Some(first) = vars.into_iter().min() else {
-		return (true, None, std::cmp::Reverse(0));
+		return (true, None, std::cmp::Reverse(0), false);
 	};
 	let d = degree(n, &first.1);
-	(false, Some(first), std::cmp::Reverse(d))
+	// A power with a negative exponent goes after its positive twin, whatever order Giac gives: @e^x-@e^(-x).
+	(false, Some(first), std::cmp::Reverse(d), negative_power(n))
+}
+
+/// Whether a term is a power with a negative exponent, with or without a sign and factors.
+fn negative_power(n: &MathNode) -> bool {
+	match n {
+		MathNode::Prefix { arg, .. } => negative_power(arg),
+		MathNode::Binary {
+			op: BinaryOp::Mul | BinaryOp::Div,
+			lhs,
+			rhs,
+		} => negative_power(lhs) || negative_power(rhs),
+		MathNode::Binary {
+			op: BinaryOp::Pow, rhs, ..
+		} => leading_negative(rhs),
+		_ => false,
+	}
 }
 
 /// Degree of `n` in the variable `v` (lowercase); functions and non-integer powers of it count as 1000.
@@ -1185,6 +1223,12 @@ mod tests {
 		assert_eq!(show("(v 0 (v 0 1 2) (v 0 3 4))"), "[[1,2][3,4]]");
 		assert_eq!(show("(v 23 1 2)"), "{1,2}");
 		assert_eq!(show(&format!("(o .101.120.112. {x})")), "@e^x");
+		// Giac 2.1 keeps tanh⁻¹ of a fraction; TI shows it through ln.
+		let atanh = |q: &str| show(&format!("(o {} {q})", code("atanh")));
+		assert_eq!(atanh("(q 1 5)"), "ln(3/2)/2");
+		assert_eq!(atanh("(q -1 3)"), "-ln(2)/2");
+		assert_eq!(atanh("(q 1 2)"), "ln(3)/2");
+		assert_eq!(atanh("(q 3 2)"), "tanh⁻¹(3/2)");
 	}
 
 	/// A Giac name or operator as the serializer codes it.

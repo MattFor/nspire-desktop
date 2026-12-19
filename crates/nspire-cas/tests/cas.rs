@@ -481,6 +481,30 @@ fn conditions_with_unequal_and_solve() {
 	);
 }
 
+/// Answers that Giac 2.0 and 2.1 give in different forms or orders; each must come out in TI's form whatever the
+/// engine's version (reference guide: ▶exp, QR of a singular matrix and of a symbolic one).
+#[test]
+fn answers_in_ti_form_on_every_giac_version() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("2*sinh(x)▶exp", "@e^x-@e^(-x)"),
+			("[[1,2,3][4,5,6][7,8,9.]]→m1", "[[1,2,3][4,5,6][7,8,9.]]"),
+			("QR m1,qm,rm", "Done"),
+			(
+				"qm",
+				"[[0.123091,0.904534,0.408248][0.492366,0.301511,-0.816497][0.86164,-0.301511,0.408248]]",
+			),
+			("rm", "[[8.12404,9.60114,11.0782][0.,0.904534,1.80907][0.,0.,0.]]"),
+			("[[m,n][o,p]]→m1", "[[m,n][o,p]]"),
+			("QR m1,qm,rm", "Done"),
+			("qm[1,1]", "m/(√(m^2+o^2))"),
+			("rm[1,1]", "√(m^2+o^2)"),
+			("rm[2,1]", "0"),
+		],
+	);
+}
+
 #[test]
 fn guide_style_extras() {
 	if !giac() {
