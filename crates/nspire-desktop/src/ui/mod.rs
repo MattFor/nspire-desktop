@@ -162,6 +162,7 @@ const CONTENT_CSS: &str = r"
 .keypad button.key-arrow { background: none; border-color: transparent; color: #3a3a3a; font-size: 9px; }
 .keypad-outline button.key-arrow { color: currentColor; }
 .keypad button.keypad-key:active, .keypad button.keypad-key.latched { background-color: #e4a83c; color: #141414; }
+.keypad button.keypad-key.latched { box-shadow: inset 0 0 0 2px #141414; font-weight: bold; }
 .keypad button.keypad-key:disabled { opacity: 0.45; }
 .keypad-popup button { padding: 1px 6px; min-height: 20px; background: none; border-color: transparent; box-shadow: none;
 	color: currentColor; }

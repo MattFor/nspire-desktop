@@ -464,6 +464,11 @@ impl Keypad {
 			} else {
 				b.remove_css_class("latched");
 			}
+			b.update_state(&[gtk::accessible::State::Pressed(if on {
+				gtk::AccessibleTristate::True
+			} else {
+				gtk::AccessibleTristate::False
+			})]);
 		}
 	}
 
