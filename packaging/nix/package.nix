@@ -1,6 +1,7 @@
 # Nix derivation of Nspire Desktop; flake.nix passes this repo and nspire-driver as src and driverSrc.
 {
   lib,
+  stdenv,
   rustPlatform,
   fetchurl,
   runCommand,
@@ -13,6 +14,8 @@
   driverSrc,
 }:
 let
+  # buildRustPackage builds for an explicit target; its own releaseDir is local to the install hook.
+  releaseDir = "target/${stdenv.hostPlatform.rust.cargoShortTarget}/release";
   micropython = fetchurl {
     url = "https://github.com/micropython/micropython/archive/refs/tags/v1.29.0.tar.gz";
     sha256 = "8072f6ad42c0e3bbfca88ed09bf8f1106ce207a39129af920f70081b8f2fe286";
@@ -43,19 +46,24 @@ rustPlatform.buildRustPackage {
     wrapGAppsHook4
   ];
   buildInputs = [ gtk4 ];
+  # Only the app needs GTK's environment; the helpers run sandboxed with an empty one.
+  dontWrapGApps = true;
+  postFixup = ''
+    wrapGApp "$out/bin/nspire-desktop"
+  '';
   # The tests need an X server and the simulator; CI runs them.
   doCheck = false;
 
   postBuild = ''
     install -Dm644 ${micropython} crates/nspire-python/micropython/dl/micropython-1.29.0.tar.gz
     patchShebangs crates/nspire-python/micropython/build.sh
-    JOBS=$NIX_BUILD_CORES crates/nspire-python/micropython/build.sh --offline --install "$releaseDir"
+    JOBS=$NIX_BUILD_CORES crates/nspire-python/micropython/build.sh --offline --install ${releaseDir}
   '';
 
   installPhase = ''
     runHook preInstall
     patchShebangs install
-    ./install --prefix "$out" --destdir / --bin-dir "$releaseDir"
+    ./install --prefix "$out" --destdir / --bin-dir ${releaseDir}
     runHook postInstall
   '';
 
