@@ -20,6 +20,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_calc_char_result", editor_calc_char_result),
 	("editor_lists_char_formula", editor_lists_char_formula),
 	("editor_lists_char_dependent", editor_lists_char_dependent),
+	("editor_notes_many_image_refs", editor_notes_many_image_refs),
 ];
 
 const PANE: PaneId = PaneId {
@@ -340,4 +341,97 @@ fn editor_lists_char_dependent(c: &Ctx) -> Result<(), String> {
 		held.iter().any(|x| x.0 == 1 && x.1 == 1 && x.2 == "12") && dirty,
 		|| format!("B1's 12 is not stored (dirty {dirty}): the page holds {held:?}"),
 	)
+}
+
+/// A Notes page that names one 4 × 4 image 20 000 times opens in seconds and shows its first 1000 behind a
+/// `[19000 more]` mark. A flush with no edit stores nothing; text typed on the page stores with every reference
+/// kept, in order; Undo takes the text back.
+fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{ImageRef, Inline, NotesEdit, Paragraph};
+	use nspire_doc::image::Image;
+	const REFS: usize = 20_000;
+	let mut doc = Document::new(NewApp::Notes);
+	let image = Image {
+		width: 4,
+		height: 4,
+		rgba: (0..16u8).flat_map(|i| [i * 16, 90, 200, 255]).collect(),
+	};
+	let name = doc.next_image_name(&image).map_err(|e| e.to_string())?;
+	doc.apply(Edit::AddImage { image }).map_err(|e| e.to_string())?;
+	let mut items = vec![Inline::Image(ImageRef::new(&name, 4, 4)); REFS];
+	items.splice(1500..1500, Paragraph::text("between").items);
+	doc.apply(Edit::Notes {
+		pane: PANE,
+		edit: NotesEdit::SetParagraph {
+			index: 0,
+			paragraph: Paragraph::new(items),
+		},
+	})
+	.map_err(|e| e.to_string())?;
+	doc.apply(Edit::Notes {
+		pane: PANE,
+		edit: NotesEdit::InsertParagraph {
+			index: 1,
+			paragraph: Paragraph::text("last"),
+		},
+	})
+	.map_err(|e| e.to_string())?;
+	// Each paragraph as image names and texts.
+	let summary = |n: &nspire_doc::apps::Notes| -> Vec<Vec<String>> {
+		let item = |i: &Inline| match i {
+			Inline::Image(r) => r.name.clone(),
+			Inline::Text(t) => t.text.clone(),
+			other => format!("{other:?}"),
+		};
+		n.paragraphs
+			.iter()
+			.map(|p| p.items.iter().map(item).collect())
+			.collect()
+	};
+	let before = match doc.pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Notes(n)) => summary(&n),
+		other => return Err(format!("{other:?}")),
+	};
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	let took = open_timed(c, "kept-image-refs.tns", &bytes, |t| t.notes_view().is_some())?;
+	let t = std::time::Instant::now();
+	c.wait("a turn", || true)?;
+	let turn = t.elapsed();
+	let tab = tab(c)?;
+	let v = tab.notes_view().ok_or("notes")?;
+	let shown = v.pictures().len();
+	let _ = c.h.shot("kept-image-refs.png");
+	// A flush with no edit stores nothing.
+	v.flush();
+	let untouched = (tab.dirty(), summary(&stored_notes(&tab)?) == before);
+	let b = v.buffer();
+	b.insert(&mut b.start_iter(), "Typed. ");
+	v.flush();
+	let after = summary(&stored_notes(&tab)?);
+	drop(v);
+	c.w.activate("undo");
+	let undone = c.wait("undone", || stored_notes(&tab).is_ok_and(|n| summary(&n) == before));
+	drop(tab);
+	close_unsaved(c)?;
+	// Unbounded, it took 78 s to 138 s in a debug build; reading the document's 20 000 references takes some of
+	// the 20 s on a loaded machine.
+	check(
+		took + turn < std::time::Duration::from_secs(20) && shown == 1000,
+		|| format!("{REFS} references opened in {took:?}, next turn {turn:?}, {shown} pictures"),
+	)?;
+	check(untouched == (false, true), || {
+		format!("a flush with no edit left the tab dirty or the page changed: {untouched:?}")
+	})?;
+	undone.map_err(|e| format!("Undo of the typed text: {e}"))?;
+	let mut want = before.clone();
+	want[0].insert(0, "Typed. ".into());
+	check(after == want, || {
+		let lens = |p: &[Vec<String>]| p.iter().map(Vec::len).collect::<Vec<_>>();
+		let first = after.first().and_then(|p| p.first());
+		format!(
+			"after typing the page holds {:?} items, first {first:?}; want {:?}",
+			lens(&after),
+			lens(&want)
+		)
+	})
 }

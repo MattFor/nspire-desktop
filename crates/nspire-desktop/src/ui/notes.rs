@@ -55,7 +55,14 @@ enum Anchor {
 		original: Option<nspire_doc::xml::Element>,
 	},
 	Keep(Inline),
+	/// The end of a page past `MAX_ANCHORS`, kept as read: its paragraphs, the first one continuing the paragraph
+	/// the anchor stands in.
+	Rest(Vec<Vec<Piece>>),
 }
+
+/// At most this many boxes and images a Notes page builds. Each is anchored in the text, and GTK's text view slows
+/// with every anchor faster than linearly: a page naming one image 20 000 times took over a minute to open.
+const MAX_ANCHORS: usize = 1000;
 
 /// The tag that sets a shape on the text's baseline; formats leave it alone.
 const SHAPE_RISE: &str = "shape-rise";
@@ -1046,7 +1053,7 @@ impl NotesView {
 				Anchor::Math {
 					entry, result, active, ..
 				} => Some((entry.clone(), result.clone(), *active)),
-				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) | Anchor::Rest(_) => None,
 			})
 			.collect()
 	}
@@ -1375,15 +1382,39 @@ impl NotesView {
 		self.anchors.borrow_mut().clear();
 		// One decoded texture per attachment: a page may name one image thousands of times.
 		let mut textures = HashMap::new();
+		let (mut built, mut rest) = (0, None::<Vec<Vec<Piece>>>);
 		for (i, p) in notes.paragraphs.iter().enumerate() {
+			if let Some(r) = rest.as_mut() {
+				r.push(model::pieces_of(notes, p));
+				continue;
+			}
 			let mut end = self.buffer.end_iter();
 			if i > 0 {
 				self.buffer.insert(&mut end, "\n");
 			}
-			for piece in model::pieces_of(notes, p) {
+			let mut pieces = model::pieces_of(notes, p).into_iter();
+			while let Some(piece) = pieces.next() {
+				if !matches!(piece, Piece::Text { .. }) {
+					if built == MAX_ANCHORS {
+						rest = Some(vec![std::iter::once(piece).chain(&mut pieces).collect()]);
+						break;
+					}
+					built += 1;
+				}
 				let mut end = self.buffer.end_iter();
 				self.insert_piece(&mut end, piece, &mut textures);
 			}
+		}
+		if let Some(r) = rest {
+			let anchor = self.buffer.create_child_anchor(&mut self.buffer.end_iter());
+			let n = r.iter().flatten().filter(|p| !matches!(p, Piece::Text { .. })).count();
+			let l = gtk::Label::new(Some(&format!("[{n} more]")));
+			l.add_css_class("dim-label");
+			l.set_tooltip_text(Some(
+				"The rest of the page is not shown: it holds more boxes and images than a page shows.",
+			));
+			self.view.add_child_at_anchor(&l, &anchor);
+			self.anchors.borrow_mut().push((anchor, Anchor::Rest(r)));
 		}
 		self.buffer.place_cursor(&self.buffer.start_iter());
 		self.loading.set(false);
@@ -1654,6 +1685,10 @@ impl NotesView {
 						original: original.clone(),
 					}),
 					Some(Anchor::Keep(i)) => para.push(Piece::Keep(i.clone())),
+					Some(Anchor::Rest(r)) => {
+						para.extend(r.first().into_iter().flatten().cloned());
+						paras.extend(r.iter().skip(1).cloned());
+					}
 					None => {}
 				}
 			} else if it.char() == '\n' {
@@ -2524,7 +2559,7 @@ impl NotesView {
 							.unwrap_or_default(),
 					})
 				}
-				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) | Anchor::Rest(_) => None,
 			})
 			.collect()
 	}
@@ -2536,7 +2571,7 @@ impl NotesView {
 			.iter()
 			.filter_map(|(_, a)| match a {
 				Anchor::Math { entry, .. } => Some(entry.clone()),
-				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) => None,
+				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) | Anchor::Rest(_) => None,
 			})
 			.collect()
 	}
