@@ -1,0 +1,86 @@
+//! What a first-time user meets: the built-in guide, the Keyboard Shortcuts window, plain messages for what is
+//! missing, and an accessible name on everything that takes the keyboard focus.
+
+use super::frame::find_type;
+use super::*;
+
+/// The cases of this file, run after those of `gui.rs`.
+pub(super) const TESTS: &[(&str, Test)] = &[("ux_help_guide", ux_help_guide), ("ux_shortcuts", ux_shortcuts)];
+
+/// Press `key` in the window titled `title` (a regex for xdotool).
+fn key_in(c: &Ctx, title: &str, key: &str) -> Result<(), String> {
+	let id = c.h.xdotool(&["search", "--name", title])?;
+	let id = id.lines().next().ok_or("window id")?.to_owned();
+	c.h.xdotool(&["windowfocus", "--sync", &id])?;
+	c.h.pump(100);
+	c.h.xdotool(&["key", key])?;
+	c.h.pump(200);
+	Ok(())
+}
+
+/// F1 opens the guide built into the program; a second F1 shows the same window; Escape closes it.
+fn ux_help_guide(c: &Ctx) -> Result<(), String> {
+	check(c.h.app.accels_for_action("win.help") == ["F1"], || {
+		"F1 is not Help".into()
+	})?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "F1"])?;
+	let (win, _) = c.h.dialog("Nspire Desktop Help", 10)?;
+	let shown = texts(win.upcast_ref());
+	for want in ["Nspire Desktop Guide", "Connect a handheld", "Move files"] {
+		check(shown.iter().any(|t| t == want), || format!("{want:?} not in {shown:?}"))?;
+	}
+	c.h.shot("ux-guide.png")?;
+	c.w.activate("help");
+	c.h.pump(200);
+	let guides = gtk::Window::list_toplevels()
+		.into_iter()
+		.filter_map(|w| w.downcast::<gtk::Window>().ok())
+		.filter(|w| w.is_visible() && w.title().as_deref() == Some("Nspire Desktop Help"))
+		.count();
+	check(guides == 1, || format!("{guides} guide windows"))?;
+	key_in(c, "^Nspire Desktop Help$", "Escape")?;
+	c.wait("Escape closes the guide", || !win.is_visible())
+}
+
+/// Ctrl+? lists every key the application binds, named as in its menus, and the Content Explorer's own keys.
+fn ux_shortcuts(c: &Ctx) -> Result<(), String> {
+	focus_main(c)?;
+	let bar = find_type(c.w.win.upcast_ref(), "GtkPopoverMenuBar").ok_or("menu bar")?;
+	let open_menu = || find_type(&bar, "GtkPopoverMenu").is_some_and(|p| p.is_visible());
+	c.h.xdotool(&["key", "F10"])?;
+	c.wait("F10 opens the menu bar", open_menu)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("Escape closes it", || !open_menu())?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+question"])?;
+	let (win, _) = c.h.dialog("Keyboard Shortcuts", 10)?;
+	let shown = texts(win.upcast_ref());
+	c.h.shot("ux-shortcuts.png")?;
+	let app = &c.h.app;
+	for action in app.list_action_descriptions() {
+		for accel in app.accels_for_action(&action) {
+			let (key, mods) = gtk::accelerator_parse(&accel).ok_or(format!("{accel} does not parse"))?;
+			let label = gtk::accelerator_get_label(key, mods).to_string();
+			check(shown.iter().any(|t| t.split(", ").any(|k| k == label)), || {
+				format!("{action} ({label}) is not listed")
+			})?;
+		}
+	}
+	for (what, key) in [
+		("File \u{25b8} Save Document", "Ctrl+S"),
+		("Edit \u{25b8} Rename", "F2"),
+		("Refresh", "F5"),
+		("Python: Run", "Ctrl+R"),
+	] {
+		check(shown.iter().any(|t| t == what), || format!("{what:?} not in {shown:?}"))?;
+		check(shown.iter().any(|t| t.split(", ").any(|k| k == key)), || {
+			format!("{key} not listed")
+		})?;
+	}
+	check(!shown.iter().any(|t| t.starts_with("win.")), || {
+		format!("an action without a name: {shown:?}")
+	})?;
+	key_in(c, "^Keyboard Shortcuts$", "Escape")?;
+	c.wait("Escape closes the list", || !win.is_visible())
+}

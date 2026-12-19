@@ -17,7 +17,7 @@ fn page_bounds(t: &DocTab) -> Option<(i32, i32)> {
 	Some((b.width().round() as i32, b.height().round() as i32))
 }
 
-fn find_type(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+pub(super) fn find_type(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
 	if w.type_().name() == name {
 		return Some(w.clone());
 	}
@@ -1260,7 +1260,7 @@ pub fn frame_boldness(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)
 }
 
-/// Help ▸ Visit education.ti.com sits where TI has it, under Online Help (the browser is not started here).
+/// Help ▸ Visit education.ti.com sits where TI has it, under the help items (the browser is not started here).
 pub fn frame_help_menu(c: &Ctx) -> Result<(), String> {
 	fn labels(m: &gio::MenuModel, out: &mut Vec<String>) {
 		for i in 0..m.n_items() {
@@ -1291,8 +1291,8 @@ pub fn frame_help_menu(c: &Ctx) -> Result<(), String> {
 	check(
 		items
 			.iter()
-			.take(2)
-			.eq(["Online Help", "Visit education.ti.com"].iter()),
+			.take(3)
+			.eq(["Nspire Desktop Help", "Keyboard Shortcuts", "Visit education.ti.com"].iter()),
 		|| format!("{items:?}"),
 	)?;
 	check(menu_label(c, "win.visit-ti").is_some(), || {

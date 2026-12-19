@@ -2960,7 +2960,9 @@ a fresh one; a new GUID for every insert is not done.
   `Free Space`, `Battery Status`).
 - **Handheld names**: show the handheld's own name from `DeviceInfo.name` plus a short ID suffix when several are
   connected (TI's format: `TI-Nspire™ CAS (...0189)`).
-- **Help**: `Online Help` (F1) opens our docs URL; `Visit education.ti.com` opens TI's English page, as TI's
+- **Help**: `Nspire Desktop Help` (F1) in place of TI's `Online Help` shows the guide built into the program
+  (`docs/guide.md`, offline); `Keyboard Shortcuts` (Ctrl+?) lists the bindings read from the app's accelerators;
+  `Visit education.ti.com` opens TI's English page, as TI's
   item does (vault decision of 2026-12-12); About via `GtkAboutDialog` (or `AdwAboutWindow` if libadwaita is
   used) with name, version, MIT licence, credits and a "not affiliated with Texas Instruments" line.
 

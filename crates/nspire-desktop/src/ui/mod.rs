@@ -19,6 +19,7 @@ mod functable;
 pub mod geometry;
 mod graphs;
 mod graphwindow;
+mod help;
 mod info;
 mod keypad;
 pub mod lists;
@@ -64,7 +65,7 @@ use crate::backend::{Backend, Nspired};
 pub const APP_ID: &str = "com.mattfor.NspireDesktop";
 /// Program name.
 pub const NAME: &str = "Nspire Desktop";
-/// Project home, opened by Help ▸ Online Help.
+/// Project home, linked from About.
 pub const HOME_URL: &str = "https://github.com/MattFor/nspire-desktop";
 /// Help ▸ Visit education.ti.com: TI's English link `ti.education.home` **\[TI\]** (`upgrade.jar`
 /// `links/links.properties`).
@@ -218,6 +219,7 @@ pub fn set_accels(app: &gtk::Application) {
 		("win.capture-page", &["<Control>j"]),
 		("win.print", &["<Control>p"]),
 		("win.help", &["F1"]),
+		("win.shortcuts", &["<Control>question"]),
 		("win.quit", &["<Alt>F4"]),
 	] {
 		app.set_accels_for_action(action, keys);
@@ -235,6 +237,25 @@ pub fn run() -> glib::ExitCode {
 		.application_id(APP_ID)
 		.flags(gio::ApplicationFlags::HANDLES_OPEN)
 		.build();
+	app.set_option_context_parameter_string(Some("[FILE.tns…]"));
+	app.set_option_context_summary(Some(
+		"Open TI-Nspire documents, and manage the files, screen and OS of a handheld connected over USB.",
+	));
+	app.add_main_option(
+		"version",
+		glib::Char::from(0),
+		glib::OptionFlags::NONE,
+		glib::OptionArg::None,
+		"Show the version and exit",
+		None,
+	);
+	app.connect_handle_local_options(|_, options| {
+		if options.contains("version") {
+			println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+			return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+		}
+		std::ops::ControlFlow::Continue(())
+	});
 	app.connect_startup(|app| {
 		setup_display();
 		set_accels(app);

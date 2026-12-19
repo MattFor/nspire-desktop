@@ -948,7 +948,10 @@ impl Window {
 			docs.clone(),
 		]);
 		let help = menu(&[
-			section(&[item("Online Help", "win.help", Some("F1"))]),
+			section(&[
+				item("Nspire Desktop Help", "win.help", Some("F1")),
+				item("Keyboard Shortcuts", "win.shortcuts", Some("<Control>question")),
+			]),
 			section(&[item("Visit education.ti.com", "win.visit-ti", None)]),
 			section(&[item("Check for OS Updates", "win.check-os-update", None)]),
 			section(&[item("About Nspire Desktop", "win.about", None)]),
@@ -1612,14 +1615,7 @@ impl Window {
 		});
 		// Scoped to the sorter, like the Content Explorer's keys, so text fields keep theirs.
 		let keys = gtk::ShortcutController::new();
-		for (trigger, action) in [
-			("<Control>x", "win.cut"),
-			("<Control>c", "win.copy"),
-			("<Control>v", "win.paste"),
-			("Delete", "win.delete"),
-			("KP_Delete", "win.delete"),
-			("F2", "win.rename"),
-		] {
+		for (trigger, action) in super::help::SORTER_KEYS {
 			keys.add_shortcut(gtk::Shortcut::new(
 				gtk::ShortcutTrigger::parse_string(trigger),
 				Some(gtk::NamedAction::new(action)),
@@ -1892,25 +1888,22 @@ impl Window {
 		self.win.add_action(&document);
 		self.actions.borrow_mut().insert("document", document);
 
-		for (name, url) in [("help", super::HOME_URL), ("visit-ti", super::TI_URL)] {
-			self.add_action(name, move |w| {
-				gtk::UriLauncher::new(url).launch(Some(&w.win), None::<&gio::Cancellable>, |_| {});
-			});
-		}
+		self.add_action("visit-ti", move |w| {
+			gtk::UriLauncher::new(super::TI_URL).launch(Some(&w.win), None::<&gio::Cancellable>, |_| {});
+		});
+		self.add_action("help", |w| super::help::show_guide(w.win.upcast_ref()));
+		self.add_action("shortcuts", |w| {
+			if let Some(app) = w.win.application() {
+				let bar = Self::menubar(&w.recent_menu, &w.docs_menu, &w.tiles_menu);
+				super::help::show_shortcuts(w.win.upcast_ref(), &app, bar.upcast_ref());
+			}
+		});
 		self.add_action("about", |w| info::about(&w.win));
 	}
 
 	fn setup_panes(&self, explorer: &gtk::Box) {
 		let keys = gtk::ShortcutController::new();
-		for (trigger, action) in [
-			("F2", "win.rename"),
-			("<Control>c", "win.copy"),
-			("<Control>v", "win.paste"),
-			("Delete", "win.delete"),
-			("KP_Delete", "win.delete"),
-			("<Control>a", "win.select-all"),
-			("F5", "win.refresh"),
-		] {
+		for (trigger, action) in super::help::EXPLORER_KEYS {
 			keys.add_shortcut(gtk::Shortcut::new(
 				gtk::ShortcutTrigger::parse_string(trigger),
 				Some(gtk::NamedAction::new(action)),

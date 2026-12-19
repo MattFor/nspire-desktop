@@ -23,6 +23,7 @@ mod pyeditor;
 mod qa;
 mod sheet;
 mod utilities;
+mod ux;
 mod wizards;
 
 use std::cell::RefCell;
@@ -4156,6 +4157,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.chain(hostile::TESTS)
 		.chain(kept::TESTS)
 		.chain(pyeditor::TESTS)
+		.chain(ux::TESTS)
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
 			eprintln!("running {name}");
