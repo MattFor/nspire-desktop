@@ -213,11 +213,8 @@ impl Pane {
 		view.set_model(Some(&selection));
 		view.sort_by_column(Some(&name_col), gtk::SortType::Ascending);
 
-		let scrolled = gtk::ScrolledWindow::builder()
-			.child(&view)
-			.hscrollbar_policy(gtk::PolicyType::Never)
-			.vexpand(true)
-			.build();
+		// A Name column dragged wider scrolls inside the list: as a minimum width it widened the sidebar for good.
+		let scrolled = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
 		scrolled.add_css_class("frame");
 		let overlay = gtk::Overlay::new();
 		overlay.set_child(Some(&scrolled));

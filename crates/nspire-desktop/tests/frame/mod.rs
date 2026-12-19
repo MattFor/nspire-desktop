@@ -1659,3 +1659,161 @@ fn replace_and_stop(c: &Ctx, from: &Pane, name: &str, to: Side, fault: nspire_si
 	sim.set_real_time(false);
 	r.map_err(|e| format!("{name}: {e}"))
 }
+
+/// Press the mouse on `d` a quarter along its length (the middle of a page's main divider is where another one
+/// meets it) and move it by `(dx, dy)` pixels in ten steps, as a hand does.
+fn drag_by(c: &Ctx, d: &gtk::Widget, dx: i32, dy: i32) -> Result<(), String> {
+	let (w, h) = (d.width() as f32, d.height() as f32);
+	let grip = if h > w {
+		gtk::graphene::Point::new(w / 2.0, h / 4.0)
+	} else {
+		gtk::graphene::Point::new(w / 4.0, h / 2.0)
+	};
+	let pt = d.compute_point(&c.w.win, &grip).ok_or("divider position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(150);
+	for i in 1..=10 {
+		let (nx, ny) = (x + dx * i / 10, y + dy * i / 10);
+		c.h.xdotool(&["mousemove", &nx.to_string(), &ny.to_string()])?;
+		c.h.pump(30);
+	}
+	c.h.pump(100);
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.h.pump(300);
+	Ok(())
+}
+
+/// Drag the divider `find` gives by `by` pixels and back. `None` when it went out and came back; otherwise what
+/// went wrong. `find` runs again after each drag, since a drag may rebuild the page.
+fn out_and_back(c: &Ctx, find: &dyn Fn() -> Option<gtk::Widget>, by: i32) -> Result<Option<String>, String> {
+	let d = find().ok_or("no divider")?;
+	let across = d.height() > d.width();
+	let at = |d: &gtk::Widget| {
+		d.compute_bounds(&c.w.win)
+			.map_or(f32::NAN, |b| if across { b.x() } else { b.y() })
+	};
+	let step = |by: i32| if across { (by, 0) } else { (0, by) };
+	let start = at(&d);
+	let (dx, dy) = step(by);
+	drag_by(c, &d, dx, dy)?;
+	let d = find().ok_or("divider gone after the drag out")?;
+	let out = at(&d);
+	let (dx, dy) = step(-by);
+	drag_by(c, &d, dx, dy)?;
+	let back = at(&find().ok_or("divider gone after the drag back")?);
+	let moved = (out - start).abs() > by.unsigned_abs() as f32 / 2.0;
+	Ok((!moved || (back - start).abs() > 3.0).then(|| format!("{start} -> {out} -> {back}")))
+}
+
+/// The handle of the window's sidebar divider.
+fn sidebar_handle(c: &Ctx) -> Option<gtk::Widget> {
+	let mut ch = find_type(c.w.win.upcast_ref(), "GtkPaned")?.first_child();
+	while let Some(w) = ch {
+		if w.css_name() == "separator" {
+			return Some(w);
+		}
+		ch = w.next_sibling();
+	}
+	None
+}
+
+/// A divider dragged out by the mouse comes back with the same drag in the other direction: the sidebar beside
+/// each Documents Toolbox tab, and every divider of every split page layout, in both Document Preview sizes.
+pub(super) fn frame_dividers_return(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new-handheld");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let mut stuck = Vec::new();
+	for toolbox in ["explorer", "tools", "sorter", "keypad", "utilities"] {
+		w.show_toolbox(toolbox);
+		c.h.pump(300);
+		if let Some(e) = out_and_back(c, &|| sidebar_handle(c), 200)? {
+			stuck.push(format!("sidebar beside {toolbox}: {e}"));
+		}
+	}
+	w.show_toolbox("explorer");
+	// The Name column of each Content Explorer list made wider, as a drag of its edge does, and then as narrow as
+	// before: the column comes back, and the sidebar never grows (the user could not drag it back).
+	for (name, pane) in [("Computer", &w.computer), ("Connected Handhelds", &w.handheld)] {
+		let sidebar = || sidebar_handle(c).and_then(|h| h.compute_bounds(&w.win)).map(|b| b.x());
+		let edge = || {
+			find_type(pane.view.upcast_ref(), "GtkColumnViewTitle")
+				.and_then(|t| t.compute_bounds(&w.win))
+				.map_or(f32::NAN, |b| b.x() + b.width())
+		};
+		let (before, start) = (sidebar(), edge());
+		let fixed = pane.name_col.fixed_width();
+		pane.name_col.set_fixed_width(start as i32 + 200);
+		c.h.pump(300);
+		let (wide, out) = (sidebar(), edge());
+		pane.name_col.set_fixed_width(fixed);
+		c.h.pump(300);
+		let (after, back) = (sidebar(), edge());
+		if (out - start).abs() < 100.0 || (back - start).abs() > 3.0 || wide != before || after != before {
+			stuck.push(format!(
+				"{name} Name column: {start} -> {out} -> {back}, sidebar {before:?} -> {wide:?} -> {after:?}"
+			));
+		}
+	}
+	let layouts = [
+		("layout-left-right", 2),
+		("layout-top-bottom", 2),
+		("layout-wide-top", 3),
+		("layout-wide-bottom", 3),
+		("layout-tall-left", 3),
+		("layout-tall-right", 3),
+		("layout-four", 4),
+	];
+	for preview in ["handheld", "computer"] {
+		w.activate_with("preview", preview);
+		for (layout, panes) in layouts {
+			let page = t.page().page;
+			w.activate("insert-page");
+			c.wait("new page", || t.page().page == page + 1)?;
+			w.activate("insert-calculator");
+			c.wait("Calculator", || t.pane_count() == 1)?;
+			w.activate(layout);
+			for n in 2..=panes {
+				w.activate("insert-calculator");
+				c.wait("another Calculator", || t.pane_count() == n)?;
+			}
+			c.h.pump(300);
+			let dividers = || {
+				let mut found = Vec::new();
+				collect_named(t.root.upcast_ref(), "divider", &mut found);
+				found
+			};
+			for i in 0..dividers().len() {
+				let find = || dividers().get(i).cloned();
+				// A quarter of the page each way: from TI's even split, both stay inside the page.
+				let size = find().and_then(|d| d.parent()).map_or(0, |p| {
+					if find().is_some_and(|d| d.height() > d.width()) {
+						p.width()
+					} else {
+						p.height()
+					}
+				});
+				for by in [size / 4, -size / 4] {
+					if let Some(e) = out_and_back(c, &find, by)? {
+						stuck.push(format!("{preview} {layout} divider {i} by {by}: {e}"));
+					}
+				}
+			}
+		}
+	}
+	w.activate_with("preview", "handheld");
+	c.h.shot("frame-dividers-return.png")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	check(stuck.is_empty(), || {
+		format!("dividers that did not come back:\n{}", stuck.join("\n"))
+	})
+}

@@ -4101,6 +4101,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("qa_shell_blocks", qa::shell_blocks),
 		("qa_window_sizes", qa::window_sizes),
 		("frame_dividers", frame::frame_dividers),
+		("frame_dividers_return", frame::frame_dividers_return),
 		("frame_thumbnails", frame::frame_thumbnails),
 		("frame_capture_page", frame::frame_capture_page),
 		("frame_print", frame::frame_print),
