@@ -128,6 +128,8 @@ pub struct ScatterPlot {
 	pub visible: bool,
 	/// The `scatter_plot` object's id.
 	pub id: Option<u32>,
+	/// The dot (from 0) the shown label `(xs,ys)` hangs at (`lbl_sp t`); `None` when it is hidden.
+	pub label: Option<usize>,
 }
 
 /// What a [`Measure`] measured.
@@ -767,6 +769,16 @@ fn curves_of(objs: &Element, ns: &Ns, labels: &HashMap<u32, &Element>) -> Vec<Pa
 fn scatters_of(objs: &Element, ns: &Ns) -> Vec<ScatterPlot> {
 	let systems = by_id(objs, ns, "systexpression");
 	let exprs = by_id(objs, ns, "expression");
+	// Each plot's shown label by the plot's id.
+	let labels: HashMap<u32, usize> = objs
+		.elements()
+		.filter(|e| ns.is(e, "label") && ns.text(e, "asho").is_none_or(|v| v.trim() != "0"))
+		.filter_map(|l| {
+			let t = ns.child(l, "lbl_sp").and_then(|s| ns.text(s, "t"))?;
+			let t = parse_number(&t).filter(|t| t.is_finite() && *t >= 0.0)?;
+			Some((*parents(l, ns).first()?, t as usize))
+		})
+		.collect();
 	let list = |id: u32| {
 		exprs
 			.get(&id)
@@ -790,6 +802,7 @@ fn scatters_of(objs: &Element, ns: &Ns) -> Vec<ScatterPlot> {
 					.unwrap_or(COLOURS[0].1),
 				visible: ns.text(s, "asho").is_none_or(|v| v.trim() != "0"),
 				id: id_of(s, ns),
+				label: id_of(s, ns).and_then(|id| labels.get(&id).copied()),
 			})
 		})
 		.collect()
@@ -837,7 +850,7 @@ fn set_scatter(w: &mut Element, ns: &Ns, name: &str, x: &str, y: &str) -> Result
 		return Ok(());
 	}
 	let page = Page::new(g.window, g.surface);
-	// Not seen in TI: the colour of a second plot; plots take TI's colours in turn as parametric graphs do.
+	// Plots take TI's colours in turn, as parametric graphs do (the second red, s8, J).
 	let colour = COLOURS[g.scatters.len() % COLOURS.len()].1;
 	let next = free_ids(objs, ns, 5)?;
 	let p = ns.prefix();
@@ -866,10 +879,10 @@ fn set_scatter(w: &mut Element, ns: &Ns, name: &str, x: &str, y: &str) -> Result
 		<{p}:scatter_plot><{p}:id>{pid}</{p}:id><{p}:par>{sid} 1 </{p}:par><{p}:scat_s><{p}:z>0</{p}:z></{p}:scat_s>\
 		<{p}:acol>{colour}</{p}:acol><{p}:asho>1</{p}:asho><{p}:adst>0</{p}:adst><{p}:ansy>0</{p}:ansy><{p}:adcn>0</{p}:adcn>\
 		<{p}:apac>{apac}</{p}:apac><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:scatter_plot>\
-		<{p}:label><{p}:id>{lid}</{p}:id><{p}:par>{pid} </{p}:par><{p}:lbl_sp><{p}:t>0</{p}:t><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
+		<{p}:label><{p}:id>{lid}</{p}:id><{p}:par>{pid} </{p}:par><{p}:lbl_sp><{p}:t>2</{p}:t><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
 		<{p}:pset>0</{p}:pset></{p}:lbl_sp><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
 		<{p}:x>{lx}</{p}:x><{p}:y>{ly}</{p}:y><{p}:w>{lw}</{p}:w><{p}:h>2.2138364779874</{p}:h><{p}:atco>{colour}</{p}:atco>\
-		<{p}:afon>0</{p}:afon><{p}:asho>0</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb>\
+		<{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb>\
 		<{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:label>",
 		second = next + 1,
 		n = xml::escape(name),
@@ -889,6 +902,16 @@ fn set_scatter(w: &mut Element, ns: &Ns, name: &str, x: &str, y: &str) -> Result
 	objs.self_closing = false;
 	objs.children
 		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	// The entry line's history of plots, as TI keeps it (`*s1**s2*`, s8, J).
+	if let Some(tool) = child_mut(w, ns, "fig")
+		.and_then(|f| child_mut(f, ns, "tool"))
+		.and_then(|t| child_mut(t, ns, "ToolScatterPlotGrapher"))
+	{
+		let had = ns.text(tool, "shs").unwrap_or_default();
+		if !had.contains(&format!("*{name}*")) {
+			set_child_text(tool, ns, "shs", &format!("{}*{name}*", had.trim()), &["vis"]);
+		}
+	}
 	Ok(())
 }
 
@@ -2206,6 +2229,7 @@ mod tests {
 				colour: COLOURS[0].1,
 				visible: true,
 				id: Some(63),
+				label: None,
 			}]
 		);
 		let attributes = GraphsEdit::SetAttributes {

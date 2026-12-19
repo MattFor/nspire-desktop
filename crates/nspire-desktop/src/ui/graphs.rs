@@ -152,6 +152,8 @@ struct Scatter {
 	colour: Option<gdk::RGBA>,
 	visible: bool,
 	points: Vec<(f64, f64)>,
+	/// The shown label `(xs,ys)` and the dot (from 0) it hangs at.
+	label: Option<(usize, gtk::Label)>,
 }
 
 /// What Graph Trace is on: a function (an index into `curves`) or a parametric or polar graph (into `params`).
@@ -931,6 +933,11 @@ impl GraphsView {
 			crate::model::datastats::columns(&vars)
 		};
 		let list = |name: &str| lists.iter().find(|c| nspire_doc::sym::same_name(&c.name, name));
+		for s in self.scatters.take() {
+			if let Some((_, l)) = s.label {
+				self.marks.remove(&l);
+			}
+		}
 		*self.scatters.borrow_mut() = graphs
 			.scatters
 			.iter()
@@ -944,6 +951,20 @@ impl GraphsView {
 					.zip(list(&s.y))
 					.map(|(x, y)| crate::model::datastats::pairs(x, y))
 					.unwrap_or_default(),
+				label: s.label.map(|t| {
+					let l = gtk::Label::new(None);
+					l.set_markup(&format!(
+						"<b>{}</b>",
+						glib::markup_escape_text(&format!("({},{})", s.x, s.y))
+					));
+					let rgb = COLOURS.iter().find(|k| k.1 == s.colour).map_or(s.colour, |k| k.0);
+					if rgb != 0 {
+						l.add_css_class(&format!("graph-{rgb:06x}"));
+					}
+					l.set_visible(false);
+					self.marks.put(&l, 0.0, 0.0);
+					(t, l)
+				}),
 			})
 			.collect();
 		self.trace_step.set(graphs.trace_step);
@@ -1397,12 +1418,21 @@ impl GraphsView {
 			cr.move_to(ox, 0.0);
 			cr.line_to(ox, height);
 			let half = 2.0 * HANDHELD;
-			for t in nspire_plot::ticks(w.xmin, w.xmax, sx) {
+			// The lined grid takes the tick marks' place (TI, s7, i09).
+			let (xticks, yticks) = if grid == 2 {
+				(Vec::new(), Vec::new())
+			} else {
+				(
+					nspire_plot::ticks(w.xmin, w.xmax, sx),
+					nspire_plot::ticks(w.ymin, w.ymax, sy),
+				)
+			};
+			for t in xticks {
 				let x = vp.to_px(t, 0.0).0.round() + 0.5;
 				cr.move_to(x, oy - half);
 				cr.line_to(x, oy + half);
 			}
-			for t in nspire_plot::ticks(w.ymin, w.ymax, sy) {
+			for t in yticks {
 				let y = vp.to_px(0.0, t).1.round() + 0.5;
 				cr.move_to(ox - half, y);
 				cr.line_to(ox + half, y);
@@ -1680,6 +1710,25 @@ impl GraphsView {
 			}
 		}
 		drop((points, measures));
+		// A scatter plot's label: left edge at its dot, as TI hangs it (s8, j11).
+		for s in self.scatters.borrow().iter() {
+			let Some((t, l)) = &s.label else {
+				continue;
+			};
+			let at = s
+				.points
+				.get((*t).min(s.points.len().saturating_sub(1)))
+				.filter(|_| s.visible);
+			let spot = at
+				.map(|&(x, y)| vp.to_px(x, y))
+				.filter(|(px, py)| (0.0..=vp.width).contains(px) && (0.0..=vp.height).contains(py));
+			l.set_visible(spot.is_some());
+			if let Some((px, py)) = spot {
+				let (lw, lh) = size(l.upcast_ref());
+				self.marks
+					.move_(l, px.min((vp.width - lw).max(0.0)), py.min((vp.height - lh).max(0.0)));
+			}
+		}
 		// Hide/Show shows hidden graphs' labels grey too (round 4, d19).
 		let hide_show = self.tool.get() == Tool::HideShow;
 		let grey = |l: &MathView, visible: bool| {
@@ -2684,6 +2733,13 @@ impl GraphsView {
 			.iter()
 			.find(|s| s.name == name)
 			.map(|s| (s.visible, s.points.clone()))
+	}
+
+	/// For tests: the text of scatter plot `name`'s label while it shows.
+	pub fn scatter_label(&self, name: &str) -> Option<String> {
+		let scatters = self.scatters.borrow();
+		let (_, l) = scatters.iter().find(|s| s.name == name)?.label.as_ref()?;
+		l.is_visible().then(|| l.text().to_string())
 	}
 
 	/// The document's angle.

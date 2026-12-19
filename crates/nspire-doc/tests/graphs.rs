@@ -975,10 +975,12 @@ fn scatter_plots_are_saved_as_ti_writes_them() {
 			colour: COLOURS[0].1,
 			visible: true,
 			id: Some(25),
+			label: Some(2),
 		}]
 	);
 	let xml = problem_xml(&doc);
-	// TI 6.3, Getting Started page 3: the lists' expressions, the system `s1`, the plot over it and the axes.
+	// TI 6.3, Getting Started page 3: the lists' expressions, the system `s1`, the plot over it and the axes; the
+	// label shown at the third dot and the entry line's history as TI's own entry writes them (s8, J).
 	for part in [
 		"<gg:expression><gg:id>22</gg:id><gg:r_expr></gg:r_expr><gg:expr>xs</gg:expr><gg:prms></gg:prms><gg:xtpe>0</gg:xtpe>\
 		 <gg:acol>65536</gg:acol><gg:relv>xs</gg:relv><gg:lbl>xs</gg:lbl><gg:stat>73744</gg:stat>",
@@ -987,8 +989,10 @@ fn scatter_plots_are_saved_as_ti_writes_them() {
 		"<gg:scatter_plot><gg:id>25</gg:id><gg:par>24 1 </gg:par><gg:scat_s><gg:z>0</gg:z></gg:scat_s>\
 		 <gg:acol>65791</gg:acol><gg:asho>1</gg:asho><gg:adst>0</gg:adst><gg:ansy>0</gg:ansy><gg:adcn>0</gg:adcn>\
 		 <gg:apac>-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 </gg:apac><gg:lbl></gg:lbl><gg:stat>0</gg:stat>",
-		"<gg:label><gg:id>26</gg:id><gg:par>25 </gg:par><gg:lbl_sp><gg:t>0</gg:t><gg:dx>0</gg:dx><gg:dy>0</gg:dy>\
+		"<gg:label><gg:id>26</gg:id><gg:par>25 </gg:par><gg:lbl_sp><gg:t>2</gg:t><gg:dx>0</gg:dx><gg:dy>0</gg:dy>\
 		 <gg:pset>0</gg:pset></gg:lbl_sp><gg:chrs>1 1 3 0 0 0 (xs,ys)\n</gg:chrs>",
+		"<gg:atco>65791</gg:atco><gg:afon>0</gg:afon><gg:asho>1</gg:asho>",
+		"<gg:ToolScatterPlotGrapher><gg:vis>0</gg:vis><gg:shs>*s1*</gg:shs></gg:ToolScatterPlotGrapher>",
 	] {
 		let part: String = part.split('\t').collect();
 		assert!(xml.contains(&part), "{part}\n{xml}");
@@ -998,6 +1002,7 @@ fn scatter_plots_are_saved_as_ti_writes_them() {
 	// For TI: the plot beside f1 and a split-screen table.
 	let mut sample = doc.clone();
 	define(&mut sample, "f1", "sin(x)");
+	keep(&sample, "zzgr-k");
 	split_table(&mut sample);
 	keep(&sample, "zzgr-j");
 	// New lists for s1 keep its objects; a second plot takes the next colour.
@@ -1014,7 +1019,9 @@ fn scatter_plots_are_saved_as_ti_writes_them() {
 			("s2", "xs", "xs", COLOURS[1].1, Some(30))
 		]
 	);
-	assert!(problem_xml(&doc).contains("(ys,xs)"), "the label follows");
+	let xml = problem_xml(&doc);
+	assert!(xml.contains("(ys,xs)"), "the label follows");
+	assert!(xml.contains("<gg:shs>*s1**s2*</gg:shs>"), "{xml}");
 	assert!(scatter(&mut doc, "s3", "xs", "1+x").is_err(), "a list is named");
 	doc.apply(Edit::Graphs {
 		pane: PANE,
