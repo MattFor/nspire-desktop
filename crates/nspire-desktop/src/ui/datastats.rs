@@ -365,12 +365,14 @@ impl State {
 	}
 }
 
-/// A point of a scatter or X-Y line plot being dragged: its case (row from 0), its place among the dots drawn and
-/// where the pointer has it.
+/// A point of a scatter or X-Y line plot being dragged: its case (row from 0), its place among the dots drawn, its
+/// centre and the press when taken, and its centre now (none until the pointer moves).
 struct PointDrag {
 	row: usize,
 	dot: usize,
-	at: (f64, f64),
+	centre: (f64, f64),
+	from: (f64, f64),
+	at: Option<(f64, f64)>,
 }
 
 /// The edits that put `line` on the page and its function in the problem.
@@ -722,12 +724,13 @@ impl DataStatsView {
 					{
 						model::trace(&mut scene, xs, ys, row, width, height);
 					}
-					// A point being dragged is drawn where the pointer has it.
-					// ponytail: an X-Y line's joins and the fits follow on release only.
+					// A point being dragged is drawn where the pointer has it; an X-Y line's joins and the fits
+					// follow on release only.
 					if let Some(p) = &s.point
+						&& let Some(at) = p.at
 						&& let Some(d) = scene.dots.get_mut(p.dot)
 					{
-						(d.0, d.1) = p.at;
+						(d.0, d.1) = at;
 					}
 					scene
 				}
@@ -1385,7 +1388,14 @@ impl DataStatsView {
 					.take(row)
 					.filter(|p| matches!(p, (model::Item::Num(_), model::Item::Num(_))))
 					.count();
-				Some(PointDrag { row, dot, at: (x, y) })
+				let centre = s.scene.dots.get(dot).map(|d| (d.0, d.1))?;
+				Some(PointDrag {
+					row,
+					dot,
+					centre,
+					from: (x, y),
+					at: None,
+				})
 			})
 		};
 		let found = taken.is_some();
@@ -1432,7 +1442,7 @@ impl DataStatsView {
 	}
 
 	/// Moves the trace `step` points along by x (0 ends it); false when no trace is on.
-	// ponytail: TI wraps or stops at the last point is not observed; the trace stops there.
+	// Whether TI wraps at the last point is not observed; the trace stops there.
 	fn trace_step(&self, step: i32) -> bool {
 		{
 			let mut s = self.state.borrow_mut();
@@ -1497,13 +1507,19 @@ impl DataStatsView {
 			let problem = doc.problem(self.pane.problem).ok();
 			(|| {
 				let [lo, hi, vlo, vhi, left, right, bottom] = s.scene.frame?;
-				let (wx, wy) = model::world(&s.scene, p.at.0, p.at.1)?;
+				let at = p.at?;
+				let (wx, wy) = model::world(&s.scene, at.0, at.1)?;
 				let page = s.page.as_ref()?;
 				let mut edits = Vec::new();
-				for (name, v, per_pixel) in [
-					(page.x.as_deref()?, wx, (hi - lo) / (right - left)),
-					(page.y.as_deref()?, wy, (vhi - vlo) / bottom),
+				// A coordinate the drag did not move keeps its digits.
+				let moved = [(at.0 - p.centre.0).abs() >= 0.5, (at.1 - p.centre.1).abs() >= 0.5];
+				for (name, v, per_pixel, moved) in [
+					(page.x.as_deref()?, wx, (hi - lo) / (right - left), moved[0]),
+					(page.y.as_deref()?, wy, (vhi - vlo) / bottom, moved[1]),
 				] {
+					if !moved {
+						continue;
+					}
 					let var = problem.as_ref()?.variable(name)?;
 					let mut items = nspire_doc::apps::list_items(&var.value)?;
 					let new = model::dragged_value(v, per_pixel);
@@ -1523,7 +1539,7 @@ impl DataStatsView {
 			})()
 			.unwrap_or_default()
 		};
-		// ponytail: TI's undo label for a point drag is not observed.
+		// TI's undo label for a point drag is not observed.
 		if !edits.is_empty() {
 			tab.transaction("Move Point", edits, Some(self.pane), false);
 		}
@@ -1534,8 +1550,11 @@ impl DataStatsView {
 	fn update_drag(&self, x: f64, y: f64) {
 		{
 			let mut s = self.state.borrow_mut();
+			// The point keeps its offset from the pointer; a press without a move leaves it.
 			if let Some(p) = s.point.as_mut() {
-				p.at = (x, y);
+				if (x, y) != p.from {
+					p.at = Some((p.centre.0 + x - p.from.0, p.centre.1 + y - p.from.1));
+				}
 				drop(s);
 				return self.relayout();
 			}

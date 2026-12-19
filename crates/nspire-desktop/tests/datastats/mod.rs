@@ -704,6 +704,26 @@ pub fn editor_datastats_point_drag(c: &Ctx) -> Result<(), String> {
 			.and_then(|v| nspire_doc::apps::list_items(&v.value))
 			.unwrap_or_default()
 	};
+	let at = |i: usize| -> Result<(i32, i32), String> {
+		let (ax, ay, _) = v.dots()[i];
+		let pt = v
+			.area
+			.compute_point(&w.win, &gtk::graphene::Point::new(ax as f32, ay as f32))
+			.ok_or("area position")?;
+		Ok((pt.x().round() as i32, pt.y().round() as i32))
+	};
+	// A click on a point leaves its lists.
+	let (x, y) = at(0)?;
+	c.h.xdotool(&["mousemove", &x.to_string(), &(y + 2).to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.h.pump(300);
+	check(
+		items("xs") == ["1", "2", "3", "4", "5"] && items("ys") == ["9", "7", "6", "4", "2"],
+		|| format!("{:?} {:?}", items("xs"), items("ys")),
+	)?;
 	let (ax, ay, _) = v.dots()[2];
 	let pt = v
 		.area
@@ -723,7 +743,7 @@ pub fn editor_datastats_point_drag(c: &Ctx) -> Result<(), String> {
 	let num = |s: &str| s.parse::<f64>().unwrap_or(f64::NAN);
 	let (xs, ys) = (items("xs"), items("ys"));
 	check(
-		num(&ys[2]) > 6.5 && (num(&xs[2]) - 3.0).abs() < 0.1 && ys[..2] == ["9", "7"] && ys[3..] == ["4", "2"],
+		num(&ys[2]) > 6.5 && xs == ["1", "2", "3", "4", "5"] && ys[..2] == ["9", "7"] && ys[3..] == ["4", "2"],
 		|| format!("{xs:?} {ys:?}"),
 	)?;
 	check(cells(1) == ys && cells(0) == xs, || {

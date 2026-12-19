@@ -54,7 +54,7 @@ impl Column {
 	}
 
 	/// The categories in TI's order: sorted (run 4: d b a c e f g plots as a to g).
-	// ponytail: TI's order for upper and lower case or numbers among strings is not observed; byte order here.
+	// TI's order for upper and lower case or numbers among strings is not observed; byte order here.
 	pub fn categories(&self) -> Vec<String> {
 		(0..self.items.len())
 			.filter_map(|i| self.text(i))
@@ -152,7 +152,7 @@ const BAND_SCATTER: f64 = 48.0;
 /// TI's dot radius for a few cases, in handheld pixels.
 const RADIUS: f64 = 6.0;
 /// The case plot labels its dots only up to this many cases.
-// ponytail: TI's behaviour with many cases is not observed; a label per case past this is unreadable anyway.
+// TI's behaviour with many cases is not observed; a label per case past this is unreadable anyway.
 const MAX_NOTES: usize = 200;
 
 /// Residual squares drawn at most, over all lines and fits of a page.
@@ -335,7 +335,7 @@ pub enum Grip {
 }
 
 /// The movable line (index into `lines`) a press at pixel `(x, y)` takes, and how; none within 6 px.
-// ponytail: TI's zones are not read; the middle third moves (run 6: 0.37 of the line moved it, 0.92 turned it).
+// TI's zones are not read; the middle third moves (run 6: 0.37 of the line moved it, 0.92 turned it).
 pub fn grip(scene: &Scene, lines: &[Movable], x: f64, y: f64) -> Option<(usize, Grip)> {
 	lines.iter().enumerate().rev().find_map(|(i, l)| {
 		let [x0, y0, x1, y1] = segment(scene, l)?;
@@ -409,7 +409,7 @@ pub fn trace_order(xs: &Column, ys: &Column) -> Vec<usize> {
 }
 
 /// Graph Trace on case `row` of a scatter plot: a thick box around its point and its coordinates beside it.
-// ponytail: TI's trace cursor and label are not observed; this box and `(x, y)` stand in for them.
+// TI's trace cursor and label are not observed; this box and `(x, y)` stand in for them.
 pub fn trace(s: &mut Scene, xs: &Column, ys: &Column, row: usize, width: f64, height: f64) {
 	let (Some([lo, hi, vlo, vhi, left, right, bottom]), Some(Item::Num(a)), Some(Item::Num(b))) =
 		(s.frame, xs.items.get(row), ys.items.get(row))
@@ -436,7 +436,7 @@ pub fn trace(s: &mut Scene, xs: &Column, ys: &Column, row: usize, width: f64, he
 
 /// A dragged point's coordinate as list text, to the decimal place of one pixel (`per_pixel` in the plot's units):
 /// the pointer cannot place more digits.
-// ponytail: TI's rounding of a dragged point is not observed.
+// TI's rounding of a dragged point is not observed.
 pub fn dragged_value(v: f64, per_pixel: f64) -> String {
 	let decimals = (-per_pixel.abs().log10().floor()).clamp(0.0, 12.0) as usize;
 	let text = format!("{v:.decimals$}");
@@ -572,7 +572,7 @@ fn fill(template: &str, cas: &impl Cas, six: &DisplaySettings) -> Option<String>
 
 /// The fits for a redraw (the lists may have changed): each as [`run_fit`], a fit that fails left out; then the
 /// engine's `stat.` variables go back to what the document holds, so drawing changes no variable.
-// ponytail: TI also stores the new stat. results when it fits again (run 5); the app stores them only on Show.
+// TI also stores the new stat. results when it fits again (run 5); the app stores them only on Show.
 pub fn redraw_fits(cas: &mut impl Cas, fits: &[Regression], x: &str, y: &str, settings: &DisplaySettings) -> Vec<Fit> {
 	let saved = stat_vars(cas);
 	let out = fits
@@ -584,7 +584,7 @@ pub fn redraw_fits(cas: &mut impl Cas, fits: &[Regression], x: &str, y: &str, se
 }
 
 /// Add Movable Line: TI's first line through the middle of the window, 1.25 times as steep as its diagonal.
-// ponytail: one observed page (run 3: 1.8056, −1.4306 in 0.1 to 10.9 by 0.7 to 16.3); TI's rule is not read.
+// one observed page (run 3: 1.8056, −1.4306 in 0.1 to 10.9 by 0.7 to 16.3); TI's rule is not read.
 pub fn movable_line([x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> [f64; 2] {
 	let m = 1.25 * (y1 - y0) / (x1 - x0);
 	[m, (y0 + y1) / 2.0 - m * (x0 + x1) / 2.0]
@@ -612,7 +612,7 @@ pub fn data_range(values: impl IntoIterator<Item = f64>) -> Option<(f64, f64)> {
 	if lo > hi {
 		return None;
 	}
-	// ponytail: one distinct value pads by a tenth of its size; TI's rule for it is not observed yet.
+	// one distinct value pads by a tenth of its size; TI's rule for it is not observed yet.
 	let pad = if hi > lo {
 		(hi - lo) / 10.0
 	} else {
@@ -657,7 +657,7 @@ pub fn bins(values: &[f64]) -> Option<[f64; 3]> {
 	if lo > hi {
 		return None;
 	}
-	// ponytail: TI's per-value test behind this flag is not identified; whole numbers fit its observed pages.
+	// TI's per-value test behind this flag is not identified; whole numbers fit its observed pages.
 	let whole = values.iter().all(|v| v.fract() == 0.0);
 	let (a, b, parts) = if hi > lo {
 		(lo, hi, 10.0)
@@ -771,7 +771,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	};
 	if !x.is_numeric() {
 		// A string list: TI's quick plot is a dot chart.
-		// ponytail: a second list beside a string list on x (TI's split charts) is not drawn yet.
+		// a second list beside a string list on x (TI's split charts) is not drawn yet.
 		let (names, counts) = x.tally();
 		if y.is_some() || names.is_empty() {
 			return None;
@@ -840,7 +840,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 
 /// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus.
 fn shown(text: &str) -> String {
-	// ponytail: TI sets every power raised (run 5); the label raises only the polynomial's x², x³, x⁴.
+	// TI sets every power raised (run 5); the label raises only the polynomial's x², x³, x⁴.
 	text.replace('*', "\u{B7}")
 		.replace('-', "\u{2212}")
 		.replace(nspire_math::chars::EULER, "e")
@@ -1320,7 +1320,7 @@ pub fn layout(
 			0
 		});
 	}
-	// ponytail: dots shrink so the highest stack fits its row; TI's own rule for many cases is not observed yet.
+	// dots shrink so the highest stack fits its row; TI's own rule for many cases is not observed yet.
 	let highest = levels.iter().max().map_or(1.0, |&l| f64::from(l + 1));
 	s.radius = s.radius.min((row_h - 4.0 * unit) / (2.0 * highest)).max(unit);
 	for (&(row, v), &level) in cases.iter().zip(&levels) {
@@ -1550,7 +1550,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 }
 
 /// Show All Labels on a bar or pie chart: each category's count over its bar or inside its slice.
-// ponytail: TI's label text is not observed; the count stands for it.
+// TI's label text is not observed; the count stands for it.
 fn count_labels(s: &mut Scene, x: &Column, unit: f64) {
 	let (_, counts) = x.tally();
 	let bars = s
@@ -1586,7 +1586,7 @@ fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, widt
 			let sweep = std::f64::consts::TAU * n as f64 / total;
 			s.wedges.push((cx, cy, r, a, a + sweep, colour(i)));
 			let (c, sn) = ((a + sweep / 2.0).cos(), (a + sweep / 2.0).sin());
-			// ponytail: names of slices thinner than a line of text are left out (TI's rule is not observed).
+			// names of slices thinner than a line of text are left out (TI's rule is not observed).
 			if sweep * r >= 8.0 * unit {
 				let d = r + 6.0 * unit;
 				s.anchored.push((
@@ -1615,7 +1615,7 @@ fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, widt
 		};
 		s.y_caption = Some("Frequency".into());
 		vertical_axis(&mut s, [lo, hi], left, width, bottom, unit, true);
-		// ponytail: 0.8 of the slot, at most 200 handheld px, fits TI's bars for 7 categories and for 1.
+		// 0.8 of the slot, at most 200 handheld px, fits TI's bars for 7 categories and for 1.
 		let w = (0.8 * slot).min(200.0 * unit);
 		for (i, &n) in counts.iter().enumerate() {
 			let top = bottom - n as f64 / (hi - lo) * bottom;
@@ -1714,6 +1714,8 @@ mod tests {
 		assert_eq!(dragged_value(7.0004, 0.05), "7");
 		assert_eq!(dragged_value(-0.001, 0.05), "0");
 		assert_eq!(dragged_value(-123.4, 2.0), "-123");
+		// The bin dialog shows TI's minus and reads it back.
+		assert_eq!(number(&nspire_doc::apps::ti_number(-0.5)), Some(-0.5));
 	}
 
 	/// TI's quick plot of run 1 (tns-format 7.8): data 1 to 7 spans 0.4 to 7.6; zcat splits into a, b, c.

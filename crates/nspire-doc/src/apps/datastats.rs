@@ -310,7 +310,7 @@ impl PlotKind {
 		match self {
 			PlotKind::Histogram | PlotKind::BarChart => 40,
 			PlotKind::NormalProbability => 61,
-			// ponytail: TI sizes the band to the widest y label; 48 fits two-digit labels.
+			// TI sizes the band to the widest y label; 48 fits two-digit labels.
 			PlotKind::Scatter | PlotKind::XyLine => 48,
 			_ if split => 41,
 			_ => 20,
@@ -533,7 +533,7 @@ pub enum DataStatsEdit {
 }
 
 /// TI's colours of categories, in their order (run 4); numeric lists take the first.
-// ponytail: TI's colour of an eighth category is not observed; the colours repeat here.
+// TI's colour of an eighth category is not observed; the colours repeat here.
 pub const CATEGORY_COLOURS: [u32; 7] = [0x1E91FF, 0xFF9A33, 0x008100, 0xFF0100, 0xFFFE00, 0xFF01FF, 0x0001FF];
 
 /// A DataGrapher number: `0.00000`, `1.000000000000000E+00000`, minus as `-` or U+2212.
@@ -1029,7 +1029,7 @@ fn text_display(ns: &Ns, place: [&str; 4], lines: &[(&str, String)]) -> Element 
 }
 
 /// A fit of a scatter plot, as TI writes it (runs 3 and 5).
-// ponytail: TI places each new label anew and pushes older ones aside; the app writes TI's first place (run 3).
+// TI places each new label anew and pushes older ones aside; the app writes TI's first place (run 3).
 fn regression_line(ns: &Ns, fit: Regression, x: &str, y: &str, equation: &str, r2: Option<&str>) -> Element {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
 	let mut lines = vec![("TextLine1", format!("y = {equation}"))];
@@ -1321,7 +1321,7 @@ fn editor_states(w: &mut Element, ns: &Ns, kind: PlotKind) {
 /// order of first use. Adds to each page the lists it lacks, after its own. TI also captions every page's plot with
 /// the problem's first string list, plotted or not (runs 1, 3 and 4).
 pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
-	// ponytail: which of two string lists TI takes is not observed; the first by name here.
+	// which of two string lists TI takes is not observed; the first by name here.
 	let caption = crate::sym::read(root)
 		.into_iter()
 		.filter(|v| v.kind == crate::sym::VarKind::List && v.value.trim_start().starts_with("{\""))
@@ -1405,7 +1405,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 }
 
 /// Sets a bar or pie chart's `allLabelsShowing`, in the plot and in its `PlotInstance` where TI writes both.
-// ponytail: TI's "on" form is not observed (runs 3 and 4 wrote 0); 1 stands for it.
+// TI's "on" form is not observed (runs 3 and 4 wrote 0); 1 stands for it.
 fn all_labels(w: &mut Element, ns: &Ns, on: bool) -> Result<(), Error> {
 	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
 	let plot = need(graph, ns, "DG_PLOT")?;
