@@ -463,6 +463,24 @@ impl Pane {
 			}
 		});
 		w.add_controller(click);
+		// GTK selects a row when the button comes up; a drag that starts on an unselected row must carry that row.
+		let press = gtk::GestureClick::builder()
+			.button(gdk::BUTTON_PRIMARY)
+			.propagation_phase(gtk::PropagationPhase::Capture)
+			.build();
+		let (weak, b) = (self.downgrade(), bound.clone());
+		press.connect_pressed(move |g, _, _, _| {
+			let (Some(p), Some(row)) = (weak.upgrade(), b.borrow().clone()) else {
+				return;
+			};
+			let adding = g
+				.current_event_state()
+				.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK);
+			if !adding && !p.selected().iter().any(|r| r.entry.name == row.entry.name) {
+				p.select_names(&[&row.entry.name]);
+			}
+		});
+		w.add_controller(press);
 		let drop = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
 		drop.set_types(&[glib::BoxedAnyObject::static_type(), gdk::FileList::static_type()]);
 		let b = bound.clone();

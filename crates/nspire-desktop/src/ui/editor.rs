@@ -1076,6 +1076,7 @@ impl DocTab {
 
 	fn refresh_window(&self) {
 		self.tab_label.set_label(&self.display_name());
+		self.title.set_label(&self.display_name());
 		if let Some(w) = self.window() {
 			w.document_changed(self);
 		}

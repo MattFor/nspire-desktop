@@ -13,6 +13,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("ux_giac_notice", ux_giac_notice),
 	("ux_no_usb", ux_no_usb),
 	("ux_accessible_names", ux_accessible_names),
+	("ux_looks", ux_looks),
+	("ux_save_as", ux_save_as),
+	("ux_press_selects_row", ux_press_selects_row),
+	("ux_drop_opens", ux_drop_opens),
 ];
 
 /// Press `key` in the window titled `title` (a regex for xdotool).
@@ -447,5 +451,192 @@ fn ux_accessible_names(c: &Ctx) -> Result<(), String> {
 			missing.len(),
 			missing.join("\n")
 		)
+	})
+}
+
+/// Set an enum setting that newer GTK versions have, by its nick. `false` when this GTK lacks it.
+fn set_enum_setting(s: &gtk::Settings, name: &str, nick: &str) -> bool {
+	let Some(p) = s.find_property(name) else {
+		return false;
+	};
+	match glib::EnumClass::with_type(p.value_type()).and_then(|e| e.to_value_by_nick(nick)) {
+		Some(v) => {
+			s.set_property_from_value(name, &v);
+			true
+		}
+		None => false,
+	}
+}
+
+/// With a document open, the window fits a 1366 x 768 screen in the default look, at 150 % text size, with
+/// high contrast and in the dark look. Screenshots of each go to the shots folder.
+fn ux_looks(c: &Ctx) -> Result<(), String> {
+	let s = gtk::Settings::default().ok_or("no GTK settings")?;
+	close_documents(c, &[]);
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	t.insert_app(NewApp::Lists);
+	c.w.show_toolbox("keypad");
+	c.h.pump(400);
+	let mut problems = Vec::new();
+	let mut fits = |look: &str| {
+		c.h.pump(400);
+		let (min_w, ..) = c.w.win.measure(gtk::Orientation::Horizontal, -1);
+		let (min_h, ..) = c.w.win.measure(gtk::Orientation::Vertical, -1);
+		// Tiled at half of a 1920-pixel screen, or 1920 x 1080 at 200 %: 960 wide. A 768-pixel screen keeps about
+		// 700 for a window under a panel and a title bar.
+		let width = if look == "large text" { 1366 } else { 900 };
+		if min_w > width || min_h > 700 {
+			problems.push(format!(
+				"{look}: the window needs {min_w} x {min_h}; widest: {}",
+				widest(c.w.win.upcast_ref())
+			));
+		}
+		if let Err(e) = c.h.shot(&format!("ux-look-{}.png", look.replace(' ', "-"))) {
+			problems.push(e);
+		}
+	};
+	fits("default");
+	let dpi = s.gtk_xft_dpi();
+	s.set_gtk_xft_dpi(96 * 1024 * 3 / 2);
+	fits("large text");
+	s.set_gtk_xft_dpi(dpi);
+	if set_enum_setting(&s, "gtk-interface-contrast", "more") {
+		fits("high contrast");
+		set_enum_setting(&s, "gtk-interface-contrast", "no-preference");
+	}
+	let dark = s.is_gtk_application_prefer_dark_theme();
+	s.set_gtk_application_prefer_dark_theme(true);
+	fits("dark");
+	s.set_gtk_application_prefer_dark_theme(dark);
+	c.w.show_toolbox("tools");
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	check(problems.is_empty(), || problems.join("\n"))
+}
+
+/// Save As puts the new name everywhere: the Computer pane lists the new file at once, and the page header above
+/// the page shows the new name.
+fn ux_save_as(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.h.pump(200);
+	let path = c.docs.join("ux-saved-as.tns");
+	w.save_tab_to(&t, &path)?;
+	let listed = c.h.wait("the Computer pane lists the new file", 5, || {
+		w.computer.rows().iter().any(|r| r.entry.name == "ux-saved-as.tns")
+	});
+	let header = texts(t.root.upcast_ref()).iter().any(|s| s == "ux-saved-as");
+	w.activate("close-document");
+	c.h.pump(300);
+	let _ = std::fs::remove_file(&path);
+	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
+	listed?;
+	check(header, || "the page header still shows the old name".into())
+}
+
+/// A drag that starts on a row that is not selected carries that row: the press selects it before the drag
+/// begins.
+fn ux_press_selects_row(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	w.show_toolbox("explorer");
+	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
+	c.h.pump(300);
+	let names: Vec<String> = w.computer.rows().iter().map(|r| r.entry.name.clone()).collect();
+	let (first, other) = match names.as_slice() {
+		[a, b, ..] => (a.clone(), b.clone()),
+		_ => return Err(format!("two rows needed, the folder shows {names:?}")),
+	};
+	w.computer.select_names(&[&first]);
+	c.h.pump(200);
+	let mut labels = Vec::new();
+	collect_labels(w.computer.view.upcast_ref(), &other, &mut labels);
+	let cell = labels.first().ok_or_else(|| format!("no cell shows {other}"))?;
+	let mid = gtk::graphene::Point::new(cell.width() as f32 / 2.0, cell.height() as f32 / 2.0);
+	let pt = cell.compute_point(&w.win, &mid).ok_or("cell position")?;
+	c.h.xdotool(&["mousemove", &(pt.x() as i32).to_string(), &(pt.y() as i32).to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(200);
+	let held: Vec<String> = w.computer.selected().iter().map(|r| r.entry.name.clone()).collect();
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.h.pump(200);
+	check(held == [other.clone()], || {
+		format!("with the button still down on {other}, the selection is {held:?}")
+	})
+}
+
+/// The chain of widgets that sets a minimum width: at each level the child that needs the most.
+fn widest(w: &gtk::Widget) -> String {
+	let mut out = Vec::new();
+	let mut at = Some(w.clone());
+	while let Some(w) = at {
+		out.push(format!(
+			"{} {}",
+			w.css_name(),
+			w.measure(gtk::Orientation::Horizontal, -1).0
+		));
+		let mut best: Option<(i32, gtk::Widget)> = None;
+		let mut ch = w.first_child();
+		while let Some(c) = ch {
+			let m = if c.is_visible() {
+				c.measure(gtk::Orientation::Horizontal, -1).0
+			} else {
+				0
+			};
+			if best.as_ref().is_none_or(|(b, _)| m > *b) {
+				best = Some((m, c.clone()));
+			}
+			ch = c.next_sibling();
+		}
+		at = best.filter(|(m, _)| *m > 0).map(|(_, c)| c);
+	}
+	out.join(" > ")
+}
+
+fn collect_labels(w: &gtk::Widget, text: &str, out: &mut Vec<gtk::Widget>) {
+	if w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == text) && w.is_drawable() {
+		out.push(w.clone());
+	}
+	let mut ch = w.first_child();
+	while let Some(c) = ch {
+		collect_labels(&c, text, out);
+		ch = c.next_sibling();
+	}
+}
+
+/// A `.tns` dropped on the work area opens as a document; other files are left alone.
+fn ux_drop_opens(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	let work = find_type(w.win.upcast_ref(), "GtkNotebook")
+		.and_then(|n| n.parent())
+		.ok_or("no work area")?;
+	let takes_files = work
+		.observe_controllers()
+		.iter::<glib::Object>()
+		.filter_map(Result::ok)
+		.filter_map(|o| o.downcast::<gtk::DropTarget>().ok())
+		.any(|d| d.types().contains(&gdk::FileList::static_type()));
+	check(takes_files, || "the work area takes no dropped files".into())?;
+	let doc = c.docs.join("ux-dropped.tns");
+	let text = c.docs.join("ux-dropped.txt");
+	let bytes = Document::new(NewApp::Calculator).save().map_err(|e| e.to_string())?;
+	std::fs::write(&doc, bytes).map_err(|e| e.to_string())?;
+	std::fs::write(&text, "x").map_err(|e| e.to_string())?;
+	let taken = w.open_dropped(&[gio::File::for_path(&text), gio::File::for_path(&doc)]);
+	let opened =
+		c.h.wait("the dropped document opens", 10, || w.document_titles().len() == 1);
+	let titles = w.document_titles();
+	close_documents(c, &[]);
+	let _ = std::fs::remove_file(&doc);
+	let _ = std::fs::remove_file(&text);
+	check(taken, || "the drop was refused".into())?;
+	opened?;
+	check(titles.iter().any(|t| t.contains("ux-dropped")), || {
+		format!("{titles:?}")
 	})
 }

@@ -292,8 +292,12 @@ pub fn step10(percent: u32, dir: i32, range: (u32, u32)) -> u32 {
 	next.clamp(range.0, range.1)
 }
 
+/// A status bar text; it gives way in a narrow window (tiled at half a screen, or with large text).
 fn status_label() -> gtk::Label {
-	gtk::Label::builder().xalign(0.0).build()
+	gtk::Label::builder()
+		.xalign(0.0)
+		.ellipsize(gtk::pango::EllipsizeMode::End)
+		.build()
 }
 
 /// TI's editable combo of Zoom and Boldness: type a percent and press Enter, or pick one from the list.
@@ -412,6 +416,14 @@ fn typed_percent(text: &str, range: (u32, u32)) -> Option<u32> {
 	Some((v.round() as u32).clamp(range.0, range.1))
 }
 
+/// The window size made to fit the smallest screen, less a panel and a title bar: GNOME and KDE keep a window
+/// that opens wider than the screen as it is.
+fn fit_screens((width, height): (i32, i32), screens: &[(i32, i32)]) -> (i32, i32) {
+	screens
+		.iter()
+		.fold((width, height), |(w, h), &(sw, sh)| (w.min(sw), h.min(sh - 64)))
+}
+
 fn place_text(w: &Window, p: &Place) -> String {
 	match p {
 		Place::Computer(path) => path.display().to_string(),
@@ -424,7 +436,14 @@ impl Window {
 	pub fn new(app: &gtk::Application, backend: Arc<dyn Backend>) -> Window {
 		let config = Rc::new(RefCell::new(Config::load()));
 		super::mathview::set_faint_fields(config.borrow().faint_template_fields());
-		let (width, height) = config.borrow().window_size();
+		let screens = gdk::Display::default().map(|d| {
+			d.monitors()
+				.iter::<gdk::Monitor>()
+				.filter_map(Result::ok)
+				.map(|m| (m.geometry().width(), m.geometry().height()))
+				.collect::<Vec<_>>()
+		});
+		let (width, height) = fit_screens(config.borrow().window_size(), &screens.unwrap_or_default());
 		let win = gtk::ApplicationWindow::builder()
 			.application(app)
 			.title(super::NAME)
@@ -496,7 +515,13 @@ impl Window {
 		// TI's Document Preview at the right end: handheld picture, text and ▾.
 		let preview_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		preview_label.append(&gtk::Image::from_icon_name("nspire-handheld-symbolic"));
-		preview_label.append(&gtk::Label::new(Some("Document Preview")));
+		// Its text gives way first in a narrow window (tiled at half a screen, or at 200 %).
+		preview_label.append(
+			&gtk::Label::builder()
+				.label("Document Preview")
+				.ellipsize(gtk::pango::EllipsizeMode::End)
+				.build(),
+		);
 		toolbar.append(
 			&gtk::MenuButton::builder()
 				.child(&preview_label)
@@ -2106,6 +2131,16 @@ impl Window {
 	}
 
 	fn setup_window_signals(&self) {
+		// A document dropped on the work area opens, as in TI's software.
+		let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+		let weak = self.downgrade();
+		drop.connect_drop(move |_, value, _, _| {
+			let (Some(w), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else {
+				return false;
+			};
+			w.open_dropped(&files.files())
+		});
+		self.work.add_controller(drop);
 		let weak = self.downgrade();
 		// After the switch: during switch-page the notebook still reports the old page as current.
 		self.notebook.connect_page_notify(move |nb| {
@@ -3126,6 +3161,25 @@ impl Window {
 		self.spawn(|w| ops::open_document(w, Place::Computer(path)));
 	}
 
+	/// Open the `.tns` files of a drop on the work area. `false` when there is none.
+	pub fn open_dropped(&self, files: &[gio::File]) -> bool {
+		let docs: Vec<PathBuf> = files
+			.iter()
+			.filter_map(gio::File::path)
+			.filter(|p| {
+				p.file_name()
+					.and_then(|n| crate::model::listing::extension(&n.to_string_lossy()))
+					.as_deref()
+					== Some("tns")
+			})
+			.collect();
+		let opened = !docs.is_empty();
+		for p in docs {
+			self.open_computer_document(p);
+		}
+		opened
+	}
+
 	/// Ctrl+N and the toolbar's New: `Document1`, `Document2`, ... with an empty page, in the page size of Page size
 	/// Settings.
 	pub fn new_document(&self) -> DocTab {
@@ -3280,6 +3334,8 @@ impl Window {
 		tab.save_to(path)?;
 		self.remember_recent(path);
 		self.rebuild_docs_menu();
+		// A new file may be in the folder the Computer pane shows.
+		self.reload(&self.computer);
 		Ok(())
 	}
 
@@ -3590,7 +3646,15 @@ fn list_computer(dir: &Path) -> std::io::Result<Vec<Row>> {
 
 #[cfg(test)]
 mod tests {
-	use super::{step10, typed_percent};
+	use super::{fit_screens, step10, typed_percent};
+
+	#[test]
+	fn window_fits_the_smallest_screen() {
+		assert_eq!(fit_screens((1006, 704), &[]), (1006, 704));
+		assert_eq!(fit_screens((1006, 704), &[(1920, 1080)]), (1006, 704));
+		// 1920 x 1080 at 200 %, beside a 1366 x 768 screen.
+		assert_eq!(fit_screens((1006, 704), &[(1366, 768), (960, 540)]), (960, 476));
+	}
 
 	#[test]
 	fn typed_percents() {
