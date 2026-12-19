@@ -69,6 +69,17 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 		},
 	});
 	c.wait("rel2 hidden", || relations() == [true, false])?;
+	// Hide/Show: a click on the circle hides it, a second shows it again.
+	let v = view().ok_or("no Graphs view")?;
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"hide-show".to_variant()))
+		.map_err(|e| e.to_string())?;
+	v.click_at(3.0, 0.0);
+	c.wait("rel1 hidden", || relations() == [false, false])?;
+	let v = view().ok_or("no Graphs view")?;
+	v.click_at(3.0, 0.0);
+	c.wait("rel1 shown", || relations() == [true, false])?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
 	// A new relation from the menu.
 	let v = view().ok_or("no Graphs view")?;
 	let menu = |cmd: &str| {

@@ -200,6 +200,23 @@ impl Relation {
 		})
 	}
 
+	/// Whether its line passes within `reach` pixels of `(px, py)`: `lhs − rhs` changes sign around it.
+	fn near(&self, vp: &Viewport, (px, py): (f64, f64), reach: f64) -> bool {
+		let around = Viewport {
+			window: Window {
+				xmin: vp.from_px(px - reach, 0.0).0,
+				xmax: vp.from_px(px + reach, 0.0).0,
+				ymin: vp.from_px(0.0, py + reach).1,
+				ymax: vp.from_px(0.0, py - reach).1,
+			},
+			width: 2.0 * reach,
+			height: 2.0 * reach,
+		};
+		let (values, _) = self.sample(&around, reach / 4.0);
+		let signs = values.iter().filter(|v| v.is_finite()).map(|v| *v < 0.0);
+		signs.clone().any(|s| s) && signs.clone().any(|s| !s)
+	}
+
 	/// `lhs − rhs` on a grid over the view, `cell` pixels apart, one row compiled per y.
 	fn sample(&self, vp: &Viewport, cell: f64) -> (Vec<f64>, usize) {
 		let angle = self.angle;
@@ -2643,7 +2660,15 @@ impl GraphsView {
 			}
 			Tool::Analyze { kind, graphs, lower } => self.analyze_click(kind, graphs, lower, at),
 			Tool::HideShow => {
-				let Some((name, visible)) = self.any_graph_at(at.0, at.1) else {
+				let vp = self.viewport();
+				let relation = || {
+					self.relations
+						.borrow()
+						.iter()
+						.find(|r| r.near(&vp, at, 6.0 * HANDHELD))
+						.map(|r| (r.name.clone(), r.visible))
+				};
+				let Some((name, visible)) = self.any_graph_at(at.0, at.1).or_else(relation) else {
 					return;
 				};
 				let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
