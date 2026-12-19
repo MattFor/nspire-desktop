@@ -528,7 +528,15 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 	}
 	match edit {
 		ListsEdit::ShowTable(table) => return super::graphs::show_table(w, ns, table),
-		ListsEdit::SetTableColumns(columns) => return super::graphs::set_table_columns(w, &columns),
+		ListsEdit::SetTableColumns(columns) => {
+			for c in &columns {
+				if !crate::sym::valid_name(&c.name) || !crate::sym::valid_name(&c.var) || c.body.trim().is_empty() {
+					return Err(invalid("a table column needs a function name, its variable and a body"));
+				}
+				check_text(&c.body)?;
+			}
+			return super::graphs::set_table_columns(w, &columns);
+		}
 		_ => {}
 	}
 	let cols = columns_mut(w, ns)?;

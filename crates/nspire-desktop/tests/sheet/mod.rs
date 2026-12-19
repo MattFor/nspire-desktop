@@ -238,6 +238,27 @@ pub fn editor_lists_switch_table(c: &Ctx) -> Result<(), String> {
 	super::activate_with(c, "lists-menu", "switch-lists")?;
 	c.wait("the cells again", || t.lists_view().is_some() && rows().is_none())?;
 	check(sheet().as_deref() == Some("5"), || format!("A1 holds {:?}", sheet()))?;
+	// Beside a Graphs pane the item is grey and does nothing: a table there is the Graphs page's split table.
+	let page = PageId { problem: 0, page: 0 };
+	t.apply(Edit::SetLayout {
+		page,
+		layout: nspire_doc::Layout::LEFT_RIGHT,
+	});
+	t.apply(Edit::InsertApp {
+		pane: PaneId { pane: 1, ..PANE },
+		app: NewApp::Graphs,
+	});
+	c.wait("Graphs beside", || t.pane_count() == 2 && t.lists_view().is_some())?;
+	let on = |a: &str| nspire_desktop::ui::lists::enabled(t.lists_view()).any(|(b, on)| a == b && on);
+	check(!on("lists-table"), || {
+		"Switch to Table is active beside a Graphs pane".into()
+	})?;
+	t.lists_view().ok_or("lists")?.switch_table(true);
+	c.h.pump(300);
+	check(rows().is_none() && t.lists_view().is_some(), || {
+		"the page switched beside a Graphs pane".into()
+	})?;
+	check(sheet().as_deref() == Some("5"), || format!("A1 holds {:?}", sheet()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

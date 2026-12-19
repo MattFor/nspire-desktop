@@ -1997,12 +1997,6 @@ pub(crate) fn set_table_columns(w: &mut Element, columns: &[TableColumn]) -> Res
 	if columns.len() > MAX_TABLE_COLUMNS {
 		return Err(invalid(format!("a table shows at most {MAX_TABLE_COLUMNS} functions")));
 	}
-	for c in columns {
-		if !sym::valid_name(&c.name) || !sym::valid_name(&c.var) || c.body.trim().is_empty() {
-			return Err(invalid("a table column needs a function name, its variable and a body"));
-		}
-		check_text(&c.body)?;
-	}
 	let ft = Ns::fixed("tb", "urn:TI.FunctionTable");
 	let table = sub_mut(w, "functiontable")
 		.and_then(|f| child_mut(f, &ft, "table"))

@@ -1060,7 +1060,7 @@ impl ListsView {
 	/// first and still switches (TI run 9).
 	pub fn switch_table(&self, on: bool) {
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() || on == self.table.borrow().is_some() {
+		if tab.is_read_only() || on == self.table.borrow().is_some() || (on && self.beside_graphs()) {
 			return;
 		}
 		let edit = Edit::Lists {
@@ -1087,6 +1087,15 @@ impl ListsView {
 				tab.transaction(label, vec![edit], None, false);
 			}
 		}
+	}
+
+	/// Whether a Graphs pane shares the page: a table there is the Graphs page's split table, which Ctrl+T removes.
+	fn beside_graphs(&self) -> bool {
+		let Some(tab) = self.tab.upgrade() else { return false };
+		let doc = tab.doc.borrow();
+		doc.problem(self.pane.problem)
+			.and_then(|p| p.page(self.pane.page))
+			.is_ok_and(|g| g.panes().any(|p| p.kind() == nspire_doc::AppKind::Graphs))
 	}
 
 	/// The problem's functions of one variable, as table columns: TI's ▼ list over the table's empty column.
@@ -1199,7 +1208,7 @@ impl ListsView {
 		table.fill("x", &xs.iter().map(|&x| number(x)).collect::<Vec<_>>(), &columns);
 		let shown = |n: &str| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n));
 		let others: Vec<TableColumn> = self.functions(&tab).into_iter().filter(|f| !shown(&f.name)).collect();
-		if others.is_empty() || t.columns.len() >= MAX_TABLE_COLUMNS {
+		if others.is_empty() || t.columns.len() >= MAX_TABLE_COLUMNS || tab.is_read_only() {
 			return;
 		}
 		let names: Vec<&str> = std::iter::once("")
@@ -1229,7 +1238,9 @@ impl ListsView {
 
 	/// Show `f` as the table's last function, as one step (TI run 9: `f1(x):=x*x`, then an empty column).
 	fn add_table_column(&self, f: TableColumn) {
-		let Some(tab) = self.tab.upgrade() else { return };
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
 		let Some(mut columns) = self.table.borrow().as_ref().map(|(t, _)| t.columns.clone()) else {
 			return;
 		};
@@ -1973,7 +1984,11 @@ pub fn enabled(view: Option<ListsView>) -> impl Iterator<Item = (&'static str, b
 			// The function table keeps only the way back (TI run 9).
 			let on = view.as_ref().is_some_and(|v| match v.table.borrow().is_some() {
 				true => a == "lists-in-table",
-				false => model::enabled(a, &v.sel.get(), v.editing.get().is_some(), &v.sheet.borrow()),
+				// Beside a Graphs pane the table is the Graphs page's own.
+				false => {
+					model::enabled(a, &v.sel.get(), v.editing.get().is_some(), &v.sheet.borrow())
+						&& (a != "lists-table" || !v.beside_graphs())
+				}
 			});
 			(a, on)
 		})
