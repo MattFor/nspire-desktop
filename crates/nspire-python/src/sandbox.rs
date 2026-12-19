@@ -4,9 +4,9 @@
 //! - empty environment (only `TZ` is passed on, for `time.localtime`), working directory in a private temporary
 //!   directory, stdin/stdout/stderr as pipes; the interpreter closes every other inherited descriptor at start;
 //! - Landlock, applied on a short-lived launcher thread so that only the child inherits it: read/execute access to
-//!   the system library directories and the interpreter binary, nothing else on the filesystem, no TCP bind or
-//!   connect, no abstract unix sockets or signals outside the sandbox (each where the kernel supports it), and
-//!   `no_new_privs`;
+//!   the system library directories and the interpreter binary (on musl also `/dev/random`, the seed of `random`),
+//!   nothing else on the filesystem, no TCP bind or connect, no abstract unix sockets or signals outside the
+//!   sandbox (each where the kernel supports it), and `no_new_privs`;
 //! - resource limits on the child (`prlimit`) before any untrusted code is sent: address space, open files,
 //!   no new processes, no file writes, no core dumps.
 
@@ -24,6 +24,12 @@ use rlimit::Resource;
 const ADDRESS_SPACE_HEADROOM: u64 = 256 << 20;
 const MAX_OPEN_FILES: u64 = 8;
 const READABLE: [&str; 6] = ["/usr", "/lib", "/lib64", "/lib32", "/etc/ld.so.cache", "/etc/localtime"];
+// MicroPython calls getrandom() on glibc only; on musl it seeds `random` from /dev/random.
+const SEED: &[&str] = if cfg!(target_env = "musl") {
+	&["/dev/random"]
+} else {
+	&[]
+};
 
 /// What confinement a session's interpreter actually got (it depends on the kernel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +95,7 @@ fn restrict_this_thread(program: &Path) -> LandlockStatus {
 		.and_then(|r| r.scope(Scope::from_all(abi)))
 		.and_then(|r| r.create())
 		.and_then(|r| r.add_rules(path_beneath_rules(READABLE, read)))
+		.and_then(|r| r.add_rules(path_beneath_rules(SEED, read)))
 		.and_then(|r| r.add_rules(path_beneath_rules([program], read)))
 		.and_then(|r| r.restrict_self());
 	match status.map(|s| s.ruleset) {

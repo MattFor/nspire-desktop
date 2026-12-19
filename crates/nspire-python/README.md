@@ -129,6 +129,7 @@ A `.tns` someone sends you must never run commands or touch files. Three layers 
 - **Landlock.** It is applied on a short-lived launcher thread (`restrict_self` is per-thread), so only the child
   inherits it:
   - read/execute on `/usr`, `/lib*`, `/etc/ld.so.cache`, `/etc/localtime` and the interpreter binary;
+  - on musl also read on `/dev/random`: MicroPython seeds `random` from it, as it calls `getrandom()` on glibc only;
   - no other filesystem access, no writes anywhere;
   - no TCP bind or connect (ABI 4+);
   - no abstract-unix-socket or signal reach outside the sandbox (ABI 6+);
