@@ -621,3 +621,107 @@ pub fn editor_datastats_bins(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Dragging a point of a scatter plot: both lists take the values under the pointer, the cells of the Lists &
+/// Spreadsheet columns bound to them follow, and one undo puts all back.
+pub fn editor_datastats_point_drag(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	focus_main(c)?;
+	c.wait("Press menu page", || w.action_enabled("insert-lists"))?;
+	c.h.xdotool(&["key", "4"])?;
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let sheet = PaneId {
+		problem: 0,
+		page: 0,
+		pane: 0,
+	};
+	for (column, name) in [(0, "xs"), (1, "ys")] {
+		t.apply(Edit::Lists {
+			pane: sheet,
+			edit: nspire_doc::apps::ListsEdit::SetColumnName {
+				column,
+				name: Some(name.into()),
+			},
+		});
+	}
+	for (name, value) in [("xs", "{1,2,3,4,5}"), ("ys", "{9,7,6,4,2}")] {
+		t.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new(name, VarKind::List, value),
+		});
+	}
+	let cells = |column: usize| match t.doc.borrow().pane(sheet).and_then(|p| p.app()) {
+		Ok(App::Lists(s)) => s
+			.columns
+			.get(column)
+			.and_then(|c| nspire_doc::apps::list_items(&c.list_text()))
+			.unwrap_or_default(),
+		_ => Vec::new(),
+	};
+	c.wait("bound columns", || cells(1) == ["9", "7", "6", "4", "2"])
+		.map_err(|e| format!("{e}: {:?}", cells(1)))?;
+	w.activate("insert-datastats");
+	c.wait("Data & Statistics", || {
+		tab(c).is_ok_and(|t| t.datastats_view().is_some())
+	})?;
+	let page = || -> Result<DataStats, String> {
+		match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => Ok(d),
+			other => Err(format!("{other:?}")),
+		}
+	};
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	v.set_variable(true, Some("xs".into()));
+	c.wait("xs", || page().is_ok_and(|d| d.x.is_some()))?;
+	v.set_variable(false, Some("ys".into()));
+	c.wait("scatter plot", || {
+		page().is_ok_and(|d| d.kind() == Some(PlotKind::Scatter))
+	})?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("five points", || v.dots().len() == 5)?;
+	let items = |name: &str| {
+		t.doc
+			.borrow()
+			.problem(0)
+			.ok()
+			.and_then(|p| p.variable(name))
+			.and_then(|v| nspire_doc::apps::list_items(&v.value))
+			.unwrap_or_default()
+	};
+	let (ax, ay, _) = v.dots()[2];
+	let pt = v
+		.area
+		.compute_point(&w.win, &gtk::graphene::Point::new(ax as f32, ay as f32))
+		.ok_or("area position")?;
+	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(150);
+	for i in 1..=10 {
+		c.h.xdotool(&["mousemove", &x.to_string(), &(y - 3 * i).to_string()])?;
+		c.h.pump(30);
+	}
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.wait("ys moved", || items("ys").get(2).is_some_and(|s| s != "6"))?;
+	let num = |s: &str| s.parse::<f64>().unwrap_or(f64::NAN);
+	let (xs, ys) = (items("xs"), items("ys"));
+	check(
+		num(&ys[2]) > 6.5 && (num(&xs[2]) - 3.0).abs() < 0.1 && ys[..2] == ["9", "7"] && ys[3..] == ["4", "2"],
+		|| format!("{xs:?} {ys:?}"),
+	)?;
+	check(cells(1) == ys && cells(0) == xs, || {
+		format!("{:?} {:?}", cells(0), cells(1))
+	})?;
+	c.h.shot("datastats-point-drag.png")?;
+	w.activate("undo");
+	c.wait("undone", || {
+		items("ys") == ["9", "7", "6", "4", "2"] && items("xs") == ["1", "2", "3", "4", "5"]
+	})?;
+	check(cells(1) == ["9", "7", "6", "4", "2"], || format!("{:?}", cells(1)))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

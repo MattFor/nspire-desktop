@@ -320,6 +320,8 @@ struct State {
 	selected: Option<model::Selected>,
 	/// A movable line being dragged.
 	drag: Option<Drag>,
+	/// A point being dragged.
+	point: Option<PointDrag>,
 	/// Counts engine runs: a result older than the newest is dropped.
 	runs: u64,
 	/// The plotted values and functions, as the engine worked them out for the current variables.
@@ -336,6 +338,14 @@ struct Drag {
 	grip: model::Grip,
 	from: (f64, f64),
 	now: [f64; 2],
+}
+
+/// A point of a scatter or X-Y line plot being dragged: its case (row from 0), its place among the dots drawn and
+/// where the pointer has it.
+struct PointDrag {
+	row: usize,
+	dot: usize,
+	at: (f64, f64),
 }
 
 /// The edits that put `line` on the page and its function in the problem.
@@ -657,6 +667,13 @@ impl DataStatsView {
 				None => {
 					let mut scene = model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height);
 					model::overlay(&mut scene, &s.overlays, s.selected.as_ref(), width, height);
+					// A point being dragged is drawn where the pointer has it.
+					// ponytail: an X-Y line's joins and the fits follow on release only.
+					if let Some(p) = &s.point
+						&& let Some(d) = scene.dots.get_mut(p.dot)
+					{
+						(d.0, d.1) = p.at;
+					}
 					scene
 				}
 			};
@@ -1281,7 +1298,7 @@ impl DataStatsView {
 			})
 		};
 		let Some(drag) = taken else {
-			return false;
+			return self.begin_point(x, y);
 		};
 		let name = drag.line.name.clone();
 		self.state.borrow_mut().drag = Some(drag);
@@ -1289,10 +1306,110 @@ impl DataStatsView {
 		true
 	}
 
-	/// The pointer of a drag is at `(x, y)`: the line follows it.
+	/// A press on a point of a scatter or X-Y line plot takes it (true), when both its lists are lists of values
+	/// (not a formula's or an expression's).
+	fn begin_point(&self, x: f64, y: f64) -> bool {
+		let Some(tab) = self.tab.upgrade() else {
+			return false;
+		};
+		let taken = {
+			let s = self.state.borrow();
+			s.page.as_ref().and_then(|p| {
+				matches!(p.kind(), Some(PlotKind::Scatter | PlotKind::XyLine)).then_some(())?;
+				let names = [p.x.as_deref()?, p.y.as_deref()?];
+				let [xs, ys] = names.map(|n| s.columns.iter().find(|c| nspire_doc::sym::same_name(&c.name, n)));
+				let (xs, ys) = (xs?, ys?);
+				let row = model::point_at(&s.scene, xs, ys, x, y)?;
+				names.iter().all(|n| self.literal_list(&tab, n)).then_some(())?;
+				let dot = xs
+					.items
+					.iter()
+					.zip(&ys.items)
+					.take(row)
+					.filter(|p| matches!(p, (model::Item::Num(_), model::Item::Num(_))))
+					.count();
+				Some(PointDrag { row, dot, at: (x, y) })
+			})
+		};
+		let found = taken.is_some();
+		self.state.borrow_mut().point = taken;
+		found
+	}
+
+	/// Whether list `name` holds values a drag may change: a list of items that no Lists & Spreadsheet column
+	/// computes with a formula.
+	fn literal_list(&self, tab: &DocTab, name: &str) -> bool {
+		let doc = tab.doc.borrow();
+		let Ok(problem) = doc.problem(self.pane.problem) else {
+			return false;
+		};
+		let literal = problem
+			.variable(name)
+			.is_some_and(|v| !v.is_locked() && nspire_doc::apps::list_items(&v.value).is_some());
+		let computed = problem.pages().any(|page| {
+			page.panes().any(|pane| {
+				matches!(pane.app(), Ok(App::Lists(sheet)) if sheet.columns.iter().any(|c| {
+					c.formula.is_some() && c.name.as_deref().is_some_and(|n| nspire_doc::sym::same_name(n, name))
+				}))
+			})
+		});
+		literal && !computed
+	}
+
+	/// The drag of a point ends: its lists take the values under the pointer, as one undo step; the cells of
+	/// columns bound to them follow.
+	fn end_point(&self, p: PointDrag) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let edits = {
+			let s = self.state.borrow();
+			let doc = tab.doc.borrow();
+			let problem = doc.problem(self.pane.problem).ok();
+			(|| {
+				let [lo, hi, vlo, vhi, left, right, bottom] = s.scene.frame?;
+				let (wx, wy) = model::world(&s.scene, p.at.0, p.at.1)?;
+				let page = s.page.as_ref()?;
+				let mut edits = Vec::new();
+				for (name, v, per_pixel) in [
+					(page.x.as_deref()?, wx, (hi - lo) / (right - left)),
+					(page.y.as_deref()?, wy, (vhi - vlo) / bottom),
+				] {
+					let var = problem.as_ref()?.variable(name)?;
+					let mut items = nspire_doc::apps::list_items(&var.value)?;
+					let new = model::dragged_value(v, per_pixel);
+					let item = items.get_mut(p.row)?;
+					if item.trim() != new {
+						*item = new;
+						edits.push(Edit::SetVariable {
+							problem: self.pane.problem,
+							variable: Variable {
+								value: format!("{{{}}}", items.join(",")),
+								..var
+							},
+						});
+					}
+				}
+				Some(edits)
+			})()
+			.unwrap_or_default()
+		};
+		// ponytail: TI's undo label for a point drag is not observed.
+		if !edits.is_empty() {
+			tab.transaction("Move Point", edits, Some(self.pane), false);
+		}
+		self.reload();
+	}
+
+	/// The pointer of a drag is at `(x, y)`: the line or point follows it.
 	fn update_drag(&self, x: f64, y: f64) {
 		{
 			let mut s = self.state.borrow_mut();
+			if let Some(p) = s.point.as_mut() {
+				p.at = (x, y);
+				drop(s);
+				return self.relayout();
+			}
 			let (Some(to), Some(window)) = (model::world(&s.scene, x, y), s.scene.frame) else {
 				return;
 			};
@@ -1307,8 +1424,12 @@ impl DataStatsView {
 		self.relayout();
 	}
 
-	/// The drag ends: the line and its function change as one undo step.
+	/// The drag ends: the line and its function, or the point's lists, change as one undo step.
 	fn end_drag(&self) {
+		let point = self.state.borrow_mut().point.take();
+		if let Some(p) = point {
+			return self.end_point(p);
+		}
 		let Some(d) = self.state.borrow_mut().drag.take() else {
 			return;
 		};

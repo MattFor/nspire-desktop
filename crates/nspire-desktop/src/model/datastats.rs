@@ -371,6 +371,41 @@ pub fn world(scene: &Scene, x: f64, y: f64) -> Option<(f64, f64)> {
 	})
 }
 
+/// The case (row from 0) of the plot's point within 6 px of pixel `(x, y)`, the nearest one; `xs` and `ys` are the
+/// scatter plot's lists.
+pub fn point_at(scene: &Scene, xs: &Column, ys: &Column, x: f64, y: f64) -> Option<usize> {
+	let [lo, hi, vlo, vhi, left, right, bottom] = scene.frame?;
+	xs.items
+		.iter()
+		.zip(&ys.items)
+		.enumerate()
+		.filter_map(|(row, p)| match p {
+			(Item::Num(a), Item::Num(b)) => {
+				let px = left + (a - lo) / (hi - lo) * (right - left);
+				let py = bottom - (b - vlo) / (vhi - vlo) * bottom;
+				Some((row, (px - x).hypot(py - y)))
+			}
+			_ => None,
+		})
+		.filter(|&(_, d)| d <= 6.0)
+		.min_by(|a, b| a.1.total_cmp(&b.1))
+		.map(|(row, _)| row)
+}
+
+/// A dragged point's coordinate as list text, to the decimal place of one pixel (`per_pixel` in the plot's units):
+/// the pointer cannot place more digits.
+// ponytail: TI's rounding of a dragged point is not observed.
+pub fn dragged_value(v: f64, per_pixel: f64) -> String {
+	let decimals = (-per_pixel.abs().log10().floor()).clamp(0.0, 12.0) as usize;
+	let text = format!("{v:.decimals$}");
+	let text = if text.contains('.') {
+		text.trim_end_matches('0').trim_end_matches('.')
+	} else {
+		&text
+	};
+	if text == "-0" { "0".into() } else { text.into() }
+}
+
 /// The slope and intercept of `line` dragged from `from` to `to` (world points) with `grip`, in the window
 /// `[xmin, xmax, ymin, ymax]`; none when the drag gives no line.
 pub fn dragged(line: &Movable, grip: Grip, from: (f64, f64), to: (f64, f64), window: [f64; 4]) -> Option<[f64; 2]> {
@@ -1571,6 +1606,27 @@ mod tests {
 		);
 		assert!(cols[2].is_numeric() && !cols[0].is_numeric() && !cols[1].is_numeric());
 		assert_eq!(cols[0].categories(), ["a", "b"]);
+	}
+
+	/// A press takes the nearest point within 6 px; its new value keeps the digits one pixel can place.
+	#[test]
+	fn points_are_taken_and_placed_to_a_pixel() {
+		let col = |name: &str, v: &[f64]| Column {
+			name: name.into(),
+			items: v.iter().map(|&n| Item::Num(n)).collect(),
+		};
+		let (xs, ys) = (col("xs", &[1.0, 5.0, 5.2]), col("ys", &[1.0, 5.0, 9.0]));
+		let s = Scene {
+			frame: Some([0.0, 10.0, 0.0, 10.0, 0.0, 100.0, 100.0]),
+			..Scene::default()
+		};
+		assert_eq!(point_at(&s, &xs, &ys, 52.0, 49.0), Some(1));
+		assert_eq!(point_at(&s, &xs, &ys, 80.0, 80.0), None);
+		assert_eq!(point_at(&Scene::default(), &xs, &ys, 50.0, 50.0), None);
+		assert_eq!(dragged_value(6.2349, 0.05), "6.23");
+		assert_eq!(dragged_value(7.0004, 0.05), "7");
+		assert_eq!(dragged_value(-0.001, 0.05), "0");
+		assert_eq!(dragged_value(-123.4, 2.0), "-123");
 	}
 
 	/// TI's quick plot of run 1 (tns-format 7.8): data 1 to 7 spans 0.4 to 7.6; zcat splits into a, b, c.
