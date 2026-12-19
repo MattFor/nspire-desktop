@@ -239,7 +239,8 @@ pub fn run() -> glib::ExitCode {
 		.application_id(APP_ID)
 		.flags(gio::ApplicationFlags::HANDLES_OPEN)
 		.build();
-	app.set_option_context_parameter_string(Some("[FILE.tns…]"));
+	// ASCII: GLib prints --help in the locale's character set, and the C locale turns "…" into "?".
+	app.set_option_context_parameter_string(Some("[FILE.tns...]"));
 	app.set_option_context_summary(Some(
 		"Open TI-Nspire documents, and manage the files, screen and OS of a handheld connected over USB.",
 	));

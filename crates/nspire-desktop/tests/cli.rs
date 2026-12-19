@@ -9,6 +9,11 @@ fn version_and_help() {
 			.arg(arg)
 			.env_remove("DISPLAY")
 			.env_remove("WAYLAND_DISPLAY")
+			// The help text must read the same in any locale, the C locale too.
+			.env_remove("LANG")
+			.env_remove("LC_ALL")
+			.env_remove("LC_CTYPE")
+			.env_remove("LC_MESSAGES")
 			.output()
 			.unwrap();
 		assert!(out.status.success(), "{arg}: {out:?}");
@@ -19,5 +24,5 @@ fn version_and_help() {
 		format!("nspire-desktop {}", env!("CARGO_PKG_VERSION"))
 	);
 	let help = run("--help");
-	assert!(help.contains("[FILE.tns…]") && help.contains("--version"), "{help}");
+	assert!(help.contains("[FILE.tns...]") && help.contains("--version"), "{help}");
 }
