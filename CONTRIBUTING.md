@@ -22,6 +22,8 @@ The tests run against `nspire-sim`, the simulator in nspire-driver, so they need
   `crates/nspire-python/micropython/build.sh` (needs `gcc`, `make`, `curl` and `patch`; it downloads one pinned,
   checksummed tarball). Set `NSPIRE_PYTHON_INTERPRETER` to the binary when something other than the tests runs it.
 - The Calculator steps need `giac`. The `nspire-cas` tests that compare against Giac say `skipped` and pass without it.
+- `scripts/ci-container ubuntu:24.04 [RUST]` runs the CI test job in a container with a GitHub runner's 4 cores and
+  16 GB, on the last commit of this repo and nspire-driver. It needs Docker; `-h` lists its settings.
 - The fidelity suites read data kept outside the repo (`NSPIRE_CAS_GOLDEN`, `NSPIRE_CAS_ORACLE`, `NSPIRE_DOC_CORPUS`)
   and report a skip without it. See the READMEs of `nspire-cas` and `nspire-desktop`.
 

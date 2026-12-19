@@ -16,6 +16,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Backtraces keep their line numbers; full debug info makes the build and the cache twice as large.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 # The driver crates are path dependencies on ../nspire-driver, so both repos are checked out side by side.
 defaults:
@@ -47,6 +49,10 @@ jobs:
           curl -fsSL -o shfmt https://github.com/mvdan/sh/releases/download/v3.14.0/shfmt_v3.14.0_linux_amd64
           sudo install shfmt /usr/local/bin/
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nspire-desktop
+
       - name: Rustfmt
         run: cargo fmt --all --check
 
@@ -55,8 +61,8 @@ jobs:
 
       - name: Shell
         run: |
-          shellcheck .github/bump-version
-          shfmt -d -i 4 -ci -bn .github/bump-version
+          shellcheck .github/bump-version scripts/ci-container
+          shfmt -d -i 4 -ci -bn .github/bump-version scripts/ci-container
 
       - name: Prettier
         run: npx --yes prettier@3.9.6 --check .
@@ -95,9 +101,23 @@ jobs:
       - name: Toolchain
         run: rustup toolchain install ${{ matrix.rust }} --profile minimal && rustup override set ${{ matrix.rust }}
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nspire-desktop
+          # the action reads rustc outside the override, so both toolchains would share one key
+          key: ${{ matrix.rust }}
+
       - name: Build the Python interpreter
         # The nspire-python and GUI tests run Python in it; the script downloads a pinned, checksummed tarball.
         run: crates/nspire-python/micropython/build.sh
 
       - name: Tests
         run: cargo test --workspace --locked
+
+      - name: Keep the GUI screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-shots-${{ matrix.rust }}
+          path: nspire-desktop/target/tmp/gui-shots
+          retention-days: 7

@@ -1,0 +1,92 @@
+#!/bin/sh
+# Run the CI test job in a container, as a GitHub runner does: 4 cores, 16 GB, this repo and nspire-driver
+# checked out side by side, the workflow's packages and steps.
+#
+#   scripts/ci-container IMAGE [RUST] [-- CMD...]
+#
+#   IMAGE  base image; ubuntu:24.04 is the runner's system. Images without apt need CI_INSTALL.
+#   RUST   toolchain (default stable; CI also runs 1.92)
+#   CMD    run instead of the Tests step (cargo test --workspace --locked), in nspire-desktop
+#
+# Environment:
+#   CI_CACHE    toolchains, crates, build output, downloads (default ~/.cache/nspire-ci)
+#   CI_CPUS     cores the container may use (default 0-3)
+#   CI_INSTALL  install command for an image without apt, run as root: the runner's tools (curl, git, gcc,
+#               make, patch, pkg-config) and the workflow's packages
+#   CI_DRIVER   nspire-driver checkout (default ../nspire-driver)
+#   NSPIRE_GUI_ONLY, NSPIRE_GUI_TIMEOUT  passed on to the GUI suite
+#
+# The copy is HEAD of both repos: commit first. Screenshots of the GUI suite end up in
+# $CI_CACHE/target/IMAGE-RUST/tmp/gui-shots. Needs docker.
+set -eu
+
+case ${1:--h} in -h | --help)
+    sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2
+    exit 2
+    ;;
+esac
+image=$1
+shift
+rust=stable
+if [ $# -gt 0 ] && [ "$1" != -- ]; then
+    rust=$1
+    shift
+fi
+[ "${1:-}" != -- ] || shift
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+driver=${CI_DRIVER:-$repo/../nspire-driver}
+cache=${CI_CACHE:-$HOME/.cache/nspire-ci}
+slug=$(printf %s "$image" | tr -c 'a-zA-Z0-9.\n' -)
+tag=nspire-ci-$slug
+
+# The workflow's apt line, verbatim, on top of what the runner image has preinstalled.
+install=${CI_INSTALL:-"apt-get update \
+&& DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential ca-certificates curl git pkg-config \
+&& DEBIAN_FRONTEND=noninteractive apt-get install -y libgtk-4-dev libglib2.0-dev-bin xvfb xdotool dbus imagemagick xcas"}
+docker build -q -t "$tag" - >/dev/null <<EOF
+FROM $image
+RUN $install
+EOF
+
+mkdir -p "$cache/target/$slug-$rust" "$cache/micropython" "$cache/rustup" "$cache/cargo"
+work=$(mktemp -d "$cache/work.XXXXXX")
+trap 'rm -rf "$work"' EXIT INT TERM
+for r in nspire-desktop nspire-driver; do
+    src=$repo
+    [ "$r" = nspire-desktop ] || src=$driver
+    mkdir "$work/$r"
+    # -m: fresh mtimes, so cargo never takes a cached build of an older commit for this one
+    git -C "$src" archive HEAD | tar -x -m -C "$work/$r"
+    echo "ci-container: $r $(git -C "$src" rev-parse --short HEAD)"
+done
+
+if [ $# -eq 0 ]; then
+    set -- cargo test --workspace --locked
+fi
+# A user with the caller's uid, so files in the cache stay the caller's; root would also skip permission checks.
+docker run --rm -i \
+    --cpuset-cpus "${CI_CPUS:-0-3}" --memory 16g --shm-size 2g \
+    -v "$cache:/cache" -v "$work:/work" \
+    -e CI=true -e CARGO_TERM_COLOR=always -e RUST="$rust" -e UID_GID="$(id -u):$(id -g)" \
+    -e NSPIRE_GUI_ONLY -e NSPIRE_GUI_TIMEOUT \
+    -e RUSTUP_HOME=/cache/rustup -e CARGO_HOME=/cache/cargo -e "CARGO_TARGET_DIR=/cache/target/$slug-$rust" \
+    -e NSPIRE_MICROPYTHON_CACHE=/cache/micropython \
+    "$tag" sh -eu -c '
+uid=${UID_GID%:*}
+user=$(getent passwd "$uid" | cut -d: -f1)
+if [ -z "$user" ]; then
+    useradd -m -u "$uid" ci
+    user=ci
+fi
+cd /work/nspire-desktop
+exec runuser -u "$user" -- env HOME="$(getent passwd "$user" | cut -d: -f6)" PATH="$CARGO_HOME/bin:$PATH" sh -eu -c "
+    command -v rustup >/dev/null \
+        || curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --no-modify-path --profile minimal --default-toolchain none
+    rustup toolchain install \"\$RUST\" --profile minimal >/dev/null
+    export RUSTUP_TOOLCHAIN=\$RUST
+    rustc --version
+    crates/nspire-python/micropython/build.sh
+    exec \"\$@\"
+" ci "$@"
+' ci "$@"
