@@ -943,7 +943,7 @@ version = "0.1.0"
 
 [[package]]
 name = "nspire-link"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "log",
  "nusb",
@@ -990,14 +990,14 @@ dependencies = [
 
 [[package]]
 name = "nspire-sim"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "nspire-link",
 ]
 
 [[package]]
 name = "nspire-tns"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "des",
@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "nspire-update"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "log",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "nspired"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "log",
  "nspire-link",
