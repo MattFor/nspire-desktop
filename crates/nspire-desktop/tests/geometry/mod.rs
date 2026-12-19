@@ -2,8 +2,8 @@
 
 use gtk::prelude::*;
 use nspire_desktop::ui::geometry::{GeometryView, Tool};
-use nspire_doc::apps::Geometry;
-use nspire_doc::{Document, PaneId};
+use nspire_doc::apps::{Geometry, GraphsEdit};
+use nspire_doc::{Document, Edit, PaneId};
 use nspire_geo::{Pt, Shape};
 
 use super::{Ctx, Test, check, focus_main, keep_sample, tab};
@@ -22,6 +22,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_smooth_conics", editor_geometry_smooth_conics),
 	("editor_geometry_analytic_window", editor_geometry_analytic_window),
 	("editor_geometry_analytic_view", editor_geometry_analytic_view),
+	("editor_geometry_analytic_functions", editor_geometry_analytic_functions),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1287,6 +1288,44 @@ pub fn editor_geometry_analytic_window(c: &Ctx) -> Result<(), String> {
 	c.wait("a Geometry page with the window", || {
 		t.geometry_view().is_some_and(|v| ends(&v))
 	})?;
+	Ok(())
+}
+
+/// Functions of a Geometry page are drawn inside its analytic window with their labels in their colours, as TI draws
+/// them; Hide Analytic Window hides both, and Undo brings them back.
+pub fn editor_geometry_analytic_functions(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	w.activate_with("geometry-menu", "analytic-window");
+	c.wait("window shown", || figure(&t.doc.borrow()).is_ok_and(|g| g.analytic))?;
+	for (name, body) in [("f1", "x^2"), ("f2", "-x+1")] {
+		let expr = nspire_math::parse(body).map_err(|e| e.to_string())?;
+		let name = name.into();
+		check(
+			t.apply(Edit::Graphs {
+				pane: PAGE,
+				edit: GraphsEdit::SetFunction { name, expr },
+			}),
+			|| "the function was refused".into(),
+		)?;
+	}
+	let drawn = || t.geometry_view().map(|v| v.curve_names()).unwrap_or_default();
+	let marks = || t.geometry_view().map(|v| v.mark_texts()).unwrap_or_default();
+	let label = || marks().iter().any(|m| m == "f1(x)=x^2");
+	c.wait("both drawn", || drawn() == ["f1", "f2"])?;
+	c.wait("the labels", label)?;
+	c.h.pump(100);
+	c.h.shot("geometry-analytic-functions.png")?;
+	w.activate_with("geometry-menu", "analytic-window");
+	c.wait("hidden with the window", || drawn().is_empty() && !label())?;
+	w.activate("undo");
+	c.wait("back by undo", || drawn() == ["f1", "f2"] && label())?;
 	Ok(())
 }
 

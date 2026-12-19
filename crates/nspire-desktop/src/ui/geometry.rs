@@ -12,12 +12,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Takes, Transform};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Conic, Figure, Id, Pt, Shape, parabola_pieces};
+use nspire_math::MathNode;
+use nspire_math::eval::CompiledFunction;
 
 use super::editor::{DocTab, WeakTab};
 
@@ -204,6 +207,22 @@ struct Analytic {
 	grid: u8,
 }
 
+/// A function of the page as the analytic window draws it.
+struct Curve {
+	/// The graph object's id: the function's label hangs on it.
+	id: Option<u32>,
+	name: String,
+	body: MathNode,
+	/// As stored (`alco`).
+	colour: u32,
+	visible: bool,
+	weight: u8,
+	style: u8,
+	/// Where the label hangs: `[t, dx, dy]`, its top left corner `(dx, dy)` page units from the point at `x = t`.
+	anchor: Option<[f64; 3]>,
+	compiled: Option<Arc<CompiledFunction>>,
+}
+
 /// A Geometry pane. Clones share it.
 #[derive(Clone)]
 pub struct GeometryView(Rc<Inner>);
@@ -247,6 +266,10 @@ pub struct Inner {
 	trail: RefCell<Vec<Pt>>,
 	/// View ▸ Show Analytic Window: the window, its place on the page and how it is drawn.
 	analytic: RefCell<Option<Analytic>>,
+	/// The functions the analytic window draws; none while it is hidden.
+	curves: RefCell<Vec<Curve>>,
+	/// Bumped on every compile request; a late answer to an older one is dropped.
+	generation: Cell<u64>,
 }
 
 impl std::ops::Deref for GeometryView {
@@ -402,6 +425,8 @@ impl GeometryView {
 			traced: RefCell::new(Vec::new()),
 			trail: RefCell::new(Vec::new()),
 			analytic: RefCell::new(None),
+			curves: RefCell::new(Vec::new()),
+			generation: Cell::new(0),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, _, _| {
@@ -427,18 +452,20 @@ impl GeometryView {
 			return;
 		};
 		let page = tab.doc.borrow().pane(self.pane).and_then(|p| Geometry::of(&p)).ok();
-		*self.analytic.borrow_mut() = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			Ok(nspire_doc::apps::App::Graphs(g)) if page.as_ref().is_some_and(|p| p.analytic) => {
-				g.surface.zip(g.window).map(|(surface, window)| Analytic {
-					surface,
-					window,
-					axes: g.axes,
-					end_values: g.end_values,
-					grid: g.grid,
-				})
-			}
+		let graphs = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
+			Ok(nspire_doc::apps::App::Graphs(g)) if page.as_ref().is_some_and(|p| p.analytic) => Some(g),
 			_ => None,
 		};
+		*self.analytic.borrow_mut() = graphs.as_ref().and_then(|g| {
+			g.surface.zip(g.window).map(|(surface, window)| Analytic {
+				surface,
+				window,
+				axes: g.axes,
+				end_values: g.end_values,
+				grid: g.grid,
+			})
+		});
+		self.set_curves(&tab, graphs.map(|g| g.functions).unwrap_or_default());
 		let (figure, ti) = page.as_ref().map(Geometry::figure).unwrap_or_default();
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
@@ -460,6 +487,136 @@ impl GeometryView {
 		}
 		self.place_marks();
 		self.area.queue_draw();
+	}
+
+	/// Take the page's functions; those not compiled before are compiled on the problem's CAS thread, with its
+	/// variables, as a Graphs page compiles them.
+	fn set_curves(&self, tab: &DocTab, functions: Vec<nspire_doc::apps::Function>) {
+		let old = std::mem::take(&mut *self.curves.borrow_mut());
+		let curves: Vec<Curve> = functions
+			.into_iter()
+			.filter_map(|f| {
+				let body = nspire_math::parse(&f.expr).ok()?;
+				let compiled = old
+					.iter()
+					.find(|c| c.name == f.name && c.body == body)
+					.and_then(|c| c.compiled.clone());
+				Some(Curve {
+					id: f.id,
+					name: f.name,
+					body,
+					colour: f.colour,
+					visible: f.visible,
+					weight: f.weight,
+					style: f.style,
+					anchor: f.label,
+					compiled,
+				})
+			})
+			.collect();
+		let new = curves.iter().any(|c| c.compiled.is_none());
+		*self.curves.borrow_mut() = curves;
+		if !new {
+			return;
+		}
+		let generation = self.generation.get() + 1;
+		self.generation.set(generation);
+		let bodies: Vec<MathNode> = self.curves.borrow().iter().map(|c| c.body.clone()).collect();
+		let settings = tab.doc.borrow().display_settings();
+		let cas = tab.cas(self.pane.problem);
+		let weak = Rc::downgrade(&self.0);
+		glib::spawn_future_local(async move {
+			let compiled = cas
+				.call(move |c| {
+					bodies
+						.iter()
+						.map(|b| super::graphs::compile(c, b, "x", &settings).map(Arc::new))
+						.collect::<Vec<_>>()
+				})
+				.await;
+			let (Some(v), Some(compiled)) = (weak.upgrade().map(GeometryView), compiled) else {
+				return;
+			};
+			if v.generation.get() != generation {
+				return;
+			}
+			for (c, f) in v.curves.borrow_mut().iter_mut().zip(compiled) {
+				c.compiled = f;
+			}
+			v.place_marks();
+			v.area.queue_draw();
+		});
+	}
+
+	/// The page point of `(x, y)` in the analytic window's coordinates.
+	fn window_point(a: &Analytic, x: f64, y: f64) -> Pt {
+		let ([sx, sy, sw, sh], w) = (a.surface, a.window);
+		Pt::new(
+			sx + (x - w.xmin) / (w.xmax - w.xmin) * sw,
+			sy + (y - w.ymin) / (w.ymax - w.ymin) * sh,
+		)
+	}
+
+	/// The functions inside the analytic window, clipped to it, one sample a pixel as on a Graphs page.
+	fn draw_curves(&self, cr: &gtk::cairo::Context, a: Analytic) {
+		let win = a.window;
+		let ((x0, y0), (x1, y1)) = (
+			self.px_of(Self::window_point(&a, win.xmin, win.ymax)),
+			self.px_of(Self::window_point(&a, win.xmax, win.ymin)),
+		);
+		let (w, h) = (x1 - x0, y1 - y0);
+		// A document's window can be anything; cairo holds coordinates up to `FAR` only.
+		if !win.is_valid() || ![x0, y0, x1, y1].iter().all(|v| v.abs() <= FAR) || w < 1.0 || h < 1.0 {
+			return;
+		}
+		let vp = nspire_plot::Viewport {
+			window: win,
+			width: w,
+			height: h,
+		};
+		let fg = self.area.color();
+		let limit = 4.0 * (w + h);
+		let _ = cr.save();
+		cr.rectangle(x0, y0, w, h);
+		cr.clip();
+		cr.translate(x0, y0);
+		for c in self.curves.borrow().iter().filter(|c| c.visible) {
+			let Some(f) = c.compiled.clone() else {
+				continue;
+			};
+			super::graphs::pen(cr, c.weight, c.style, false);
+			let colour = colour_of(Some(c.colour), &fg);
+			cr.set_source_rgba(
+				f64::from(colour.red()),
+				f64::from(colour.green()),
+				f64::from(colour.blue()),
+				1.0,
+			);
+			for seg in nspire_plot::sample(|x| f.eval(x), &win, (w as usize).clamp(2, 4096)) {
+				for (i, &(x, y)) in seg.iter().enumerate() {
+					let (px, py) = vp.to_px(x, y);
+					let py = py.clamp(-limit, limit);
+					if i == 0 {
+						cr.move_to(px, py);
+					} else {
+						cr.line_to(px, py);
+					}
+				}
+			}
+			let _ = cr.stroke();
+		}
+		let _ = cr.restore();
+	}
+
+	/// Where the label of graph `id` goes while the analytic window shows: its top left corner, and its colour.
+	fn curve_label(&self, id: u32) -> Option<(Pt, u32)> {
+		let a = (*self.analytic.borrow())?;
+		let curves = self.curves.borrow();
+		let c = curves.iter().find(|c| c.id == Some(id) && c.visible)?;
+		let [t, dx, dy] = c.anchor?;
+		let y = c.compiled.as_ref()?.eval(t);
+		let at = Self::window_point(&a, t, y.clamp(a.window.ymin, a.window.ymax)) + Pt::new(dx, dy);
+		(at.x.is_finite() && at.y.is_finite()).then_some((at, c.colour))
 	}
 
 	fn fig_id(&self, ti: u32) -> Option<Id> {
@@ -501,6 +658,7 @@ impl GeometryView {
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
 		if let Some(a) = *self.analytic.borrow() {
 			self.draw_window(cr, a, page);
+			self.draw_curves(cr, a);
 		}
 		// Geometry Trace's copies, under the figure.
 		set(&fg, 1.0);
@@ -779,13 +937,22 @@ impl GeometryView {
 		let measured = page.texts(&shapes, &ti);
 		let mut labels = Vec::new();
 		let naming = self.naming.borrow();
-		// TI draws names in italics.
-		let mut put = |text: &str, at: Pt, name: bool, id: Option<u32>, faint: bool| {
+		let fg = self.area.color();
+		// TI draws names in italics, a function's label in its graph's colour.
+		let mut put = |text: &str, at: Pt, name: bool, id: Option<u32>, faint: bool, colour: Option<u32>| {
 			let plain = glib::markup_escape_text(text);
 			let markup = if name {
 				format!("<i>{plain}</i>")
 			} else {
 				plain.to_string()
+			};
+			let markup = match colour.map(|c| colour_of(Some(c), &fg)).filter(|c| *c != fg) {
+				Some(c) => {
+					let byte = |v: f32| (v * 255.0).round() as u8;
+					let hex = format!("{:02x}{:02x}{:02x}", byte(c.red()), byte(c.green()), byte(c.blue()));
+					format!("<span foreground=\"#{hex}\">{markup}</span>")
+				}
+				None => markup,
 			};
 			// TI stores a text's top left corner.
 			let (x, y) = self.px_of(at);
@@ -810,7 +977,7 @@ impl GeometryView {
 		if let Some((id, text)) = naming.as_ref()
 			&& let Some(p) = point_at(*id)
 		{
-			put(text, p, true, None, false);
+			put(text, p, true, None, false, None);
 		}
 		// Regular Polygon's sides by the pointer, as TI shows them: `{8}`.
 		if let (Tool::RegularPolygon, &[centre, vertex], Some((px, py))) =
@@ -823,13 +990,13 @@ impl GeometryView {
 				} else {
 					format!("{{{n}/{step}}}")
 				};
-				put(&text, at + Pt::new(0.4, 0.4), false, None, false);
+				put(&text, at + Pt::new(0.4, 0.4), false, None, false, None);
 			}
 		}
 		if let Some((at, text)) = self.typing.borrow().as_ref() {
 			// A typed value shows half a unit above the click, a text at it.
 			let lift = if self.tool.get() == Tool::Text { 0.0 } else { 0.5 };
-			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false);
+			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false, None);
 		}
 		// Hide/Show shows hidden texts and names faint.
 		let all = self.tool.get() == Tool::HideShow;
@@ -847,6 +1014,13 @@ impl GeometryView {
 				continue;
 			};
 			if naming.as_ref().is_some_and(|(id, _)| o.parents == [*id]) {
+				continue;
+			}
+			// A function's label hangs on its graph in the analytic window, and only while the window shows.
+			if o.constructor == "lbl_g" {
+				if let Some((at, colour)) = o.parents.first().and_then(|&g| self.curve_label(g)) {
+					put(text, at, false, None, false, Some(colour));
+				}
 				continue;
 			}
 			// A name goes with its hidden point.
@@ -878,7 +1052,14 @@ impl GeometryView {
 			if let Some(at) = at {
 				let faint = !o.shown || owner.is_some_and(|q| !q.shown);
 				// The window's labels take no clicks: a page keeps its 21 analytic objects.
-				put(text, at, o.constructor == "lbl_p", (!frame).then_some(o.id), faint);
+				put(
+					text,
+					at,
+					o.constructor == "lbl_p",
+					(!frame).then_some(o.id),
+					faint,
+					None,
+				);
 			}
 		}
 		drop(put);
@@ -1805,6 +1986,16 @@ impl GeometryView {
 	/// For tests: the copies Geometry Trace has left.
 	pub fn trace_marks(&self) -> Vec<Pt> {
 		self.trail.borrow().clone()
+	}
+
+	/// For tests: the functions the analytic window draws.
+	pub fn curve_names(&self) -> Vec<String> {
+		self.curves
+			.borrow()
+			.iter()
+			.filter(|c| c.visible && c.compiled.is_some())
+			.map(|c| c.name.clone())
+			.collect()
 	}
 
 	/// For tests: whether the scale bar shows.
