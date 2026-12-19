@@ -20,6 +20,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_sorter_hidden_edit", editor_sorter_hidden_edit),
 	("editor_sorter_shown_edit", editor_sorter_shown_edit),
 	("editor_math_paste_control_char", editor_math_paste_control_char),
+	("editor_lists_control_char", editor_lists_control_char),
 ];
 
 const PANE: PaneId = PaneId {
@@ -433,4 +434,32 @@ fn editor_math_paste_control_char(c: &Ctx) -> Result<(), String> {
 	}
 	c.h.wait("closed", 60, || w.document_titles().len() + 1 == open)?;
 	check(text == "1+2", || format!("the entry line holds {text:?}"))
+}
+
+/// A Lists cell keeps what was typed without the characters a document cannot hold: before, the store of the cell
+/// was refused and the entry lost.
+fn editor_lists_control_char(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.begin_edit(Some("1\u{c}2\u{1}".into()));
+	v.end_edit(true);
+	c.h.pump(300);
+	close_dialogs(c);
+	let cells: Vec<String> = match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(App::Lists(s)) => s
+			.columns
+			.iter()
+			.flat_map(|c| c.cells.iter().map(|c| c.data.clone()))
+			.collect(),
+		_ => Vec::new(),
+	};
+	drop((v, t));
+	let open = w.document_titles().len();
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || w.document_titles().len() + 1 == open)?;
+	check(cells == ["12"], || format!("the page holds {cells:?}"))
 }

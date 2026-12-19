@@ -897,6 +897,10 @@ impl ListsView {
 		(after, show): (Vec<Edit>, Option<PageId>),
 	) {
 		let Some(tab) = self.tab.upgrade() else { return };
+		// A document cannot hold a form feed or most control characters: typed, pasted or filled, they are dropped.
+		let xml = |t: String| -> String { t.chars().filter(|&c| nspire_doc::xml::is_xml_char(c)).collect() };
+		let entries: Vec<_> = entries.into_iter().map(|(c, r, t)| (c, r, xml(t))).collect();
+		let formulas: Vec<_> = formulas.into_iter().map(|(c, f)| (c, f.map(xml))).collect();
 		let mut sheet = self.sheet.borrow().clone();
 		let mut jobs = Vec::new();
 		let mut edits = Vec::new();
