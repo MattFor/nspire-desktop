@@ -272,8 +272,7 @@
   gives TI's condition, `factor` orders and splits its factors as TI does, `x*√(x)` is `x^(3/2)`, and a list of
   equal lists is a matrix. `∫(x*ℯ^x,x)` is `(x-1)*ℯ^x`, `tCollect` answers over one denominator, and `sin("a")`
   stays as it is. `deSolve` gives separable equations in TI's forms (`y^2=x^2+c1`), `expand` splits a rational
-  function into TI's partial fractions, and conditions joined by `and` keep `x≠a`. Giac 2.0 and 2.1 give the same
-  forms.
+  function into TI's partial fractions, and conditions joined by `and` keep `x≠a`.
 - `format` with more than 12 digits gives Argument error instead of stopping every later calculation.
 - A sum of up to 1000 terms, such as `1+1+…+1`, gives its value instead of Internal error.
 - Data & Statistics no longer closes when it plots a list with a value near the smallest number, such as
