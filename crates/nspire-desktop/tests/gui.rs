@@ -4075,6 +4075,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_graphs_curves", graphs::editor_graphs_curves),
 		("editor_graphs_scatter", graphs::editor_graphs_scatter),
 		("editor_graphs_table_scroll", graphs::editor_graphs_table_scroll),
+		("editor_graphs_relation", graphs::editor_graphs_relation),
 		("editor_graphs_table", graphs::editor_graphs_table),
 		("editor_graphs_view", graphs::editor_graphs_view),
 		("editor_graphs_trace_all", graphs::editor_graphs_trace_all),

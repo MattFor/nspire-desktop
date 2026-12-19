@@ -2,6 +2,7 @@
 
 mod analyze;
 mod curves;
+mod relation;
 mod scatter;
 mod table;
 mod tablescroll;
@@ -9,6 +10,7 @@ mod trace_all;
 mod view;
 pub use analyze::editor_graphs_analyze;
 pub use curves::editor_graphs_curves;
+pub use relation::editor_graphs_relation;
 pub use scatter::editor_graphs_scatter;
 pub use table::editor_graphs_table;
 pub use tablescroll::editor_graphs_table_scroll;

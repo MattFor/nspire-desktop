@@ -53,6 +53,8 @@ pub struct Graphs {
 	pub curves: Vec<ParamGraph>,
 	/// Scatter plots of two lists.
 	pub scatters: Vec<ScatterPlot>,
+	/// Relations and inequalities in x and y.
+	pub relations: Vec<Relation>,
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
@@ -130,6 +132,22 @@ pub struct ScatterPlot {
 	pub id: Option<u32>,
 	/// The dot (from 0) the shown label `(xs,ys)` hangs at (`lbl_sp t`); `None` when it is hidden.
 	pub label: Option<usize>,
+}
+
+/// A relation `rel1(x,y)` such as `x^2+y^2=9` or the inequality `y>x^2`: an `expression` in `x,y` and the
+/// `graph_r` drawn from it (s8, K).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Relation {
+	/// `rel1`.
+	pub name: String,
+	/// The relation as typed.
+	pub expr: String,
+	/// The colour as TI stores it (`alco`); an inequality's region takes it too, lightened.
+	pub colour: u32,
+	/// Whether it is drawn.
+	pub visible: bool,
+	/// The `graph_r` object's id.
+	pub id: Option<u32>,
 }
 
 /// What a [`Measure`] measured.
@@ -518,6 +536,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
 	let curves = objs.map(|o| curves_of(o, ns, &labels)).unwrap_or_default();
 	let scatters = objs.map(|o| scatters_of(o, ns)).unwrap_or_default();
+	let relations = objs.map(|o| relations_of(o, ns)).unwrap_or_default();
 	let trace_step = match (
 		fig.and_then(|f| ns.text(f, "trmd")).as_deref().map(str::trim),
 		fig.and_then(|f| ns.text(f, "trst")).and_then(|t| parse_number(&t)),
@@ -542,6 +561,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		measures,
 		curves,
 		scatters,
+		relations,
 		entry_line,
 		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
@@ -715,15 +735,17 @@ fn attribute(g: &Element, ns: &Ns, key: &str) -> u8 {
 		.unwrap_or(0)
 }
 
-/// The graph object of function `name`, or of the parametric or polar graph whose first name it is.
+/// The graph object of function `name`, of the parametric or polar graph whose first name it is, or of the scatter
+/// plot or relation `name`.
 fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 	function_ids(objs, ns, name).map(|ids| ids.0).or_else(|| {
 		objs.elements()
-			.filter(|g| ns.is(g, "graphp") || ns.is(g, "graphpol"))
+			.filter(|g| ns.is(g, "graphp") || ns.is(g, "graphpol") || ns.is(g, "graph_r"))
 			.find(|g| {
 				ns.text(g, "preu")
 					.or_else(|| ns.text(g, "pre"))
-					.is_some_and(|n| sym::same_name(&n, name))
+					.or_else(|| ns.text(g, "rllb"))
+					.is_some_and(|n| sym::same_name(n.trim(), name))
 			})
 			.and_then(|g| id_of(g, ns))
 			.or_else(|| scatter_ids(objs, ns, name).map(|ids| ids.0))
@@ -807,6 +829,31 @@ fn scatters_of(objs: &Element, ns: &Ns) -> Vec<ScatterPlot> {
 				visible: ns.text(s, "asho").is_none_or(|v| v.trim() != "0"),
 				id: id_of(s, ns),
 				label: id_of(s, ns).and_then(|id| labels.get(&id).copied()),
+			})
+		})
+		.collect()
+}
+
+/// The relations: each `graph_r` (`par` the axes and an `expression` in `x,y`).
+fn relations_of(objs: &Element, ns: &Ns) -> Vec<Relation> {
+	let exprs = by_id(objs, ns, "expression");
+	objs.elements()
+		.filter(|g| ns.is(g, "graph_r"))
+		.filter_map(|g| {
+			let e = parents(g, ns).iter().find_map(|id| exprs.get(id)).copied();
+			let text = |el: Option<&Element>, k: &str| {
+				el.and_then(|el| ns.text(el, k))
+					.map(|t| t.trim().to_owned())
+					.filter(|t| !t.is_empty())
+			};
+			Some(Relation {
+				name: text(Some(g), "rllb").or_else(|| text(e, "lbl")).unwrap_or_default(),
+				expr: text(e, "expr").or_else(|| text(Some(g), "rlst"))?,
+				colour: text(Some(g), "alco")
+					.and_then(|c| c.parse().ok())
+					.unwrap_or(COLOURS[0].1),
+				visible: text(Some(g), "asho").is_none_or(|v| v != "0"),
+				id: id_of(g, ns),
 			})
 		})
 		.collect()
@@ -2221,6 +2268,57 @@ mod tests {
 
 	/// TI's own scatter plot (Getting Started page 3, the fields that matter) reads as `s1` of its two lists; a plot
 	/// whose systexpression lacks a list is skipped.
+	#[test]
+	fn tis_relations_are_read() {
+		// TI's forms of `x^2+y^2=9` and the inequality `y>x^2` (s8, K), trimmed to the fields read.
+		let rel = |eid: u32, gid: u32, name: &str, typed: &str, stored: &str, colour: u32, shown: u8| {
+			format!(
+				"<gg:expression><gg:id>{eid}</gg:id><gg:r_expr></gg:r_expr><gg:expr>{typed}</gg:expr><gg:prms>x,y</gg:prms>\
+				<gg:xtpe>4</gg:xtpe><gg:acol>{colour}</gg:acol><gg:relv>{stored}</gg:relv><gg:lbl>{name}</gg:lbl>\
+				<gg:stat>8208</gg:stat></gg:expression><gg:graph_r><gg:id>{gid}</gg:id><gg:par>1 {eid} </gg:par>\
+				<gg:graph_rg><gg:step>0.1308996938996</gg:step><gg:nmpt>49</gg:nmpt></gg:graph_rg><gg:rllb>{name}</gg:rllb>\
+				<gg:rlst>{stored}</gg:rlst><gg:rlfl>1</gg:rlfl><gg:cful>cir_center(0,0,3)</gg:cful><gg:expr>{stored}</gg:expr>\
+				<gg:type>0</gg:type><gg:alco>{colour}</gg:alco><gg:afco>268435199</gg:afco><gg:asho>{shown}</gg:asho>\
+				</gg:graph_r>"
+			)
+		};
+		let objects = format!(
+			"{}{}<gg:graph_r><gg:id>40</gg:id><gg:par>1 99 </gg:par></gg:graph_r>",
+			rel(30, 31, "rel1", "x^2+y^2=9", "x^(2)+y^(2)=9", 65791, 1),
+			rel(33, 34, "rel2", "y&gt;x^2", "y&gt;x^(2)", 16646144, 0),
+		);
+		let (mut root, ns) = page_with(&objects);
+		let page = root.element_mut(&[0, 0]).expect("page");
+		let g = read(page, &ns);
+		assert_eq!(
+			g.relations,
+			[
+				Relation {
+					name: "rel1".into(),
+					expr: "x^2+y^2=9".into(),
+					colour: 65791,
+					visible: true,
+					id: Some(31),
+				},
+				Relation {
+					name: "rel2".into(),
+					expr: "y>x^2".into(),
+					colour: 16646144,
+					visible: false,
+					id: Some(34),
+				},
+			],
+			"a graph_r without its expression is skipped"
+		);
+		let show = GraphsEdit::SetVisible {
+			name: "REL2".into(),
+			visible: true,
+		};
+		apply(&mut root, [0, 0], &ns, show).expect("shown");
+		let page = root.element_mut(&[0, 0]).expect("page");
+		assert!(read(page, &ns).relations[1].visible);
+	}
+
 	#[test]
 	fn tis_scatter_plot_is_read() {
 		let expr = |id: u32, list: &str| {

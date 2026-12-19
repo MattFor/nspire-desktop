@@ -156,6 +156,58 @@ struct Scatter {
 	label: Option<(usize, gtk::Label)>,
 }
 
+/// A relation in x and y as drawn: the zero line of `lhs − rhs`, and for an inequality the region where it holds.
+struct Relation {
+	/// `lhs − rhs`.
+	body: MathNode,
+	/// `Eq`, or the inequality's operator.
+	op: nspire_math::BinaryOp,
+	colour: Option<gdk::RGBA>,
+	visible: bool,
+	/// The document's angle, which the body is compiled in.
+	angle: AngleMode,
+}
+
+impl Relation {
+	/// `x^2+y^2=9` or `y>x^2`; `None` for anything else.
+	fn parse(r: &nspire_doc::apps::Relation, colour: Option<gdk::RGBA>, angle: AngleMode) -> Option<Relation> {
+		use nspire_math::BinaryOp::{Eq, Ge, Gt, Le, Lt, Sub};
+		let MathNode::Binary { op, lhs, rhs } = nspire_math::parse(&r.expr).ok()? else {
+			return None;
+		};
+		matches!(op, Eq | Lt | Le | Gt | Ge).then(|| Relation {
+			body: MathNode::Binary { op: Sub, lhs, rhs },
+			op,
+			colour,
+			visible: r.visible,
+			angle,
+		})
+	}
+
+	/// `lhs − rhs` on a grid over the view, `cell` pixels apart, one row compiled per y.
+	fn sample(&self, vp: &Viewport, cell: f64) -> (Vec<f64>, usize) {
+		let angle = self.angle;
+		struct Row(f64);
+		impl Environment for Row {
+			fn variable(&self, name: &str) -> Option<Value> {
+				name.eq_ignore_ascii_case("y")
+					.then_some(Value::Number(nspire_math::eval::Num::Approx(self.0)))
+			}
+		}
+		let cols = (vp.width / cell).ceil() as usize + 1;
+		let rows = (vp.height / cell).ceil() as usize + 1;
+		let mut values = Vec::with_capacity(cols * rows);
+		for r in 0..rows {
+			let y = vp.from_px(0.0, r as f64 * cell).1;
+			match nspire_math::eval::compile(&self.body, "x", &Row(y), angle) {
+				Ok(f) => values.extend((0..cols).map(|c| f.eval(vp.from_px(c as f64 * cell, 0.0).0))),
+				Err(_) => values.extend(std::iter::repeat_n(f64::NAN, cols)),
+			}
+		}
+		(values, cols)
+	}
+}
+
 /// What Graph Trace is on: a function (an index into `curves`) or a parametric or polar graph (into `params`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Target {
@@ -296,6 +348,7 @@ pub struct Inner {
 	params: RefCell<Vec<ParamCurve>>,
 	/// Scatter plots.
 	scatters: RefCell<Vec<Scatter>>,
+	relations: RefCell<Vec<Relation>>,
 	/// Trace Step.
 	trace_step: Cell<TraceStep>,
 	/// The step Zoom – Decimal replaced; a later zoom brings it back, as TI does (it keeps it in memory only).
@@ -655,6 +708,7 @@ impl GraphsView {
 			kind: Cell::new(EntryKind::Function),
 			params: RefCell::new(Vec::new()),
 			scatters: RefCell::new(Vec::new()),
+			relations: RefCell::new(Vec::new()),
 			trace_step: Cell::new(TraceStep::Automatic),
 			before_decimal: Cell::new(TraceStep::Automatic),
 			check,
@@ -966,6 +1020,11 @@ impl GraphsView {
 					(t, l)
 				}),
 			})
+			.collect();
+		*self.relations.borrow_mut() = graphs
+			.relations
+			.iter()
+			.filter_map(|r| Relation::parse(r, colour_of(r.colour, dark), angle))
 			.collect();
 		self.trace_step.set(graphs.trace_step);
 		for (_, l) in self.points.take() {
@@ -1525,6 +1584,47 @@ impl GraphsView {
 					cr.move_to(px, py);
 				}
 				pen = true;
+			}
+			let _ = cr.stroke();
+		}
+		// Relations: an inequality's region in its colour, lightened, then the boundary, broken where it is not
+		// part of the region (TI, s8, J and K).
+		for r in self.relations.borrow().iter().filter(|r| r.visible || hide_show) {
+			use nspire_math::BinaryOp::{Eq, Ge, Gt, Lt};
+			let c = colour(r.colour.as_ref(), r.visible);
+			let cell = 2.0;
+			let (values, cols) = r.sample(&vp, cell);
+			if r.op != Eq {
+				set(&c.with_alpha(0.45 * c.alpha()));
+				let above = matches!(r.op, Gt | Ge);
+				for (i, _) in values
+					.iter()
+					.enumerate()
+					.filter(|(_, v)| if above { **v > 0.0 } else { **v < 0.0 })
+				{
+					let (x, y) = ((i % cols) as f64 * cell, (i / cols) as f64 * cell);
+					cr.rectangle(x - cell / 2.0, y - cell / 2.0, cell, cell);
+				}
+				let _ = cr.fill();
+			}
+			set(&c);
+			pen(cr, 0, 0, false);
+			cr.set_line_cap(gtk::cairo::LineCap::Round);
+			// The segments come in grid order, not along the line: a strict boundary keeps those in every other
+			// square of a checkerboard, which reads as a dashed line in any direction.
+			let square = 3.0 * HANDHELD;
+			let strict = matches!(r.op, Lt | Gt);
+			let grid = nspire_plot::Grid {
+				values: &values,
+				cols,
+				cell,
+			};
+			for [(x0, y0), (x1, y1)] in grid.contour() {
+				let (mx, my) = ((x0 + x1) / (2.0 * square), (y0 + y1) / (2.0 * square));
+				if !strict || (mx.floor() + my.floor()) as i64 % 2 == 0 {
+					cr.move_to(x0, y0);
+					cr.line_to(x1, y1);
+				}
 			}
 			let _ = cr.stroke();
 		}
@@ -3224,6 +3324,39 @@ impl GraphsView {
 			.map(|c| {
 				c.colour
 					.map(|c| byte(c.red()) << 16 | byte(c.green()) << 8 | byte(c.blue()))
+			})
+			.collect()
+	}
+
+	/// For tests: each relation as drawn now, the segments of its line and the samples in its region.
+	pub fn relation_shapes(&self) -> Vec<(usize, usize)> {
+		use nspire_math::BinaryOp::{Eq, Ge, Gt};
+		let vp = Viewport {
+			window: self.window.get(),
+			width: f64::from(self.area.width()),
+			height: f64::from(self.area.height()),
+		};
+		self.relations
+			.borrow()
+			.iter()
+			.map(|r| {
+				let (values, cols) = r.sample(&vp, 2.0);
+				let above = matches!(r.op, Gt | Ge);
+				let region = match r.op {
+					Eq => 0,
+					_ => values
+						.iter()
+						.filter(|v| if above { **v > 0.0 } else { **v < 0.0 })
+						.count(),
+				};
+				let line = nspire_plot::Grid {
+					values: &values,
+					cols,
+					cell: 2.0,
+				}
+				.contour()
+				.len();
+				(line, region)
 			})
 			.collect()
 	}

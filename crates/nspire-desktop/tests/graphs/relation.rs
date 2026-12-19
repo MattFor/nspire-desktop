@@ -1,0 +1,68 @@
+//! A page with relations as TI writes them: drawn as lines, an inequality's region shaded.
+
+use super::*;
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+/// TI's `x^2+y^2=9` and `y>x^2` (s8, K), trimmed to the fields read; ids clear of a new page's.
+const RELATIONS: &str = "<gg:expression><gg:id>90</gg:id><gg:r_expr></gg:r_expr><gg:expr>x^2+y^2=9</gg:expr>\
+	<gg:prms>x,y</gg:prms><gg:xtpe>4</gg:xtpe><gg:acol>65791</gg:acol><gg:relv>x^(2)+y^(2)=9</gg:relv><gg:lbl>rel1</gg:lbl>\
+	<gg:stat>8208</gg:stat></gg:expression><gg:graph_r><gg:id>91</gg:id><gg:par>1 90 </gg:par><gg:rllb>rel1</gg:rllb>\
+	<gg:rlst>x^(2)+y^(2)=9</gg:rlst><gg:alco>65791</gg:alco><gg:asho>1</gg:asho></gg:graph_r>\
+	<gg:expression><gg:id>93</gg:id><gg:r_expr></gg:r_expr><gg:expr>y&gt;x^2</gg:expr><gg:prms>x,y</gg:prms>\
+	<gg:xtpe>3</gg:xtpe><gg:acol>16646144</gg:acol><gg:relv>x^(2)</gg:relv><gg:lbl>rel2</gg:lbl><gg:stat>8208</gg:stat>\
+	</gg:expression><gg:graph_r><gg:id>94</gg:id><gg:par>1 93 </gg:par><gg:rllb>rel2</gg:rllb>\
+	<gg:rlst>y&gt;x^(2)</gg:rlst><gg:alco>16646144</gg:alco><gg:afco>16646144</gg:afco><gg:asho>1</gg:asho></gg:graph_r>";
+
+/// TI's relations open and draw: the circle as a line, `y>x^2` as a region above its broken boundary; hiding one
+/// is saved and drawn.
+pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let doc = Document::new(NewApp::Graphs);
+	let mut pkg = nspire_tns::Package::read(&doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let e = pkg
+		.entries
+		.iter_mut()
+		.find(|e| e.name == "Problem1.xml")
+		.ok_or("Problem1.xml")?;
+	let xml = e.xml().map_err(|e| e.to_string())?;
+	let at = xml.find("</gg:objs>").ok_or("no objects")?;
+	let xml = format!("{}{RELATIONS}{}", &xml[..at], &xml[at..]);
+	let header = e.cipher_header();
+	e.set_xml(&xml, header).map_err(|e| e.to_string())?;
+	let path = c.h.home.join("graphs-relation.tns");
+	std::fs::write(&path, pkg.write().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let view = || t.graphs_view();
+	c.wait("relations drawn", || {
+		view().is_some_and(|v| {
+			let s = v.relation_shapes();
+			s.len() == 2 && s[0].0 > 50 && s[0].1 == 0 && s[1].0 > 20 && s[1].1 > 1000
+		})
+	})
+	.map_err(|e| format!("{e}: {:?}", view().map(|v| v.relation_shapes())))?;
+	c.h.pump(150);
+	c.h.shot("graphs-relation.png")?;
+	let relations = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Graphs(g)) => g.relations.iter().map(|r| r.visible).collect::<Vec<_>>(),
+		_ => Vec::new(),
+	};
+	t.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetVisible {
+			name: "rel2".into(),
+			visible: false,
+		},
+	});
+	c.wait("rel2 hidden", || relations() == [true, false])?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
