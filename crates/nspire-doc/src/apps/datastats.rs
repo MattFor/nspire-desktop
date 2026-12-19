@@ -75,6 +75,8 @@ pub struct Plot {
 	pub plotted: Vec<Plotted>,
 	/// A histogram's bins: `BinWidth`, `BinEdge` (the first bin's left edge) and `BinAlignment`.
 	pub bins: Option<[f64; 3]>,
+	/// A bar or pie chart's `allLabelsShowing`: Plot Properties ▸ Show All Labels.
+	pub all_labels: bool,
 }
 
 /// Analyze ▸ Plot Value (`v1 := 3`) or Plot Function (`f1(x) := x+1`): a variable of the problem drawn on the page,
@@ -508,6 +510,8 @@ pub enum DataStatsEdit {
 	Plotted(Plotted),
 	/// Analyze ▸ Remove Plotted Value or Remove Plotted Function (strings 35 and 36): the variable stays (run 6).
 	RemovePlotted(String),
+	/// Plot Properties ▸ Show All Labels (true) or Hide All Labels (strings 214 and 215) on a bar or pie chart.
+	AllLabels(bool),
 	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width: the histogram's bins and the window
 	/// that shows them.
 	Bins {
@@ -872,6 +876,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 						num(h, "BinAlignment").filter(|v| v.is_finite())?,
 					])
 				}),
+				all_labels: ns.text(p, "allLabelsShowing").is_some_and(|t| t.trim() == "1"),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -1369,6 +1374,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Plot(spec) => spec,
 		DataStatsEdit::Curve { curve, window } => return curve_page(w, ns, &curve, window),
 		DataStatsEdit::Bins { bins, x_range, y_range } => return set_bins(w, ns, bins, [x_range, y_range]),
+		DataStatsEdit::AllLabels(on) => return all_labels(w, ns, on),
 		other => return analyze(w, ns, other),
 	};
 	let before = read(w, ns);
@@ -1396,6 +1402,22 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		return Ok(());
 	}
 	plot_page(w, ns, spec)
+}
+
+/// Sets a bar or pie chart's `allLabelsShowing`, in the plot and in its `PlotInstance` where TI writes both.
+// ponytail: TI's "on" form is not observed (runs 3 and 4 wrote 0); 1 stands for it.
+fn all_labels(w: &mut Element, ns: &Ns, on: bool) -> Result<(), Error> {
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	let plot = need(graph, ns, "DG_PLOT")?;
+	if ns.child(plot, "allLabelsShowing").is_none() {
+		return Err(invalid("this page shows no bar or pie chart"));
+	}
+	let v = if on { "1" } else { "0" };
+	put(plot, ns, "allLabelsShowing", v, &["ShowMoveableLine"]);
+	if let Some(inst) = child_mut(plot, ns, "PlotInstance") {
+		put(inst, ns, "allLabelsShowing", v, &[]);
+	}
+	Ok(())
 }
 
 /// Sets a histogram's bins and its axes' world ranges, as [`DataStatsEdit::Bins`]; everything else stays.
@@ -1854,6 +1876,24 @@ mod tests {
 			residuals: false,
 		};
 		assert!(apply(&mut empty, &ns, DataStatsEdit::Plotted(p)).is_err());
+	}
+
+	/// Show All Labels on TI's bar chart sets `allLabelsShowing` in the plot and its `PlotInstance`; Hide
+	/// gives TI's page back; a page that is not a bar or pie chart is refused.
+	#[test]
+	fn all_labels_switch_on_a_bar_chart() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let ti = include_str!("../../tests/datastats/ti-42.xml");
+		let mut w = widget(ti);
+		assert!(!read(&w, &ns).plots[0].all_labels);
+		apply(&mut w, &ns, DataStatsEdit::AllLabels(true)).expect("show");
+		let want = dg_widget(&widget(ti)).replace("<dg:allLabelsShowing>0<", "<dg:allLabelsShowing>1<");
+		assert_eq!(dg_widget(&w), want);
+		assert!(read(&w, &ns).plots[0].all_labels);
+		apply(&mut w, &ns, DataStatsEdit::AllLabels(false)).expect("hide");
+		assert_eq!(dg_widget(&w), dg_widget(&widget(ti)));
+		let mut hist = widget(include_str!("../../tests/datastats/ti-14.xml"));
+		assert!(apply(&mut hist, &ns, DataStatsEdit::AllLabels(true)).is_err());
 	}
 
 	/// Equal Bin Width on TI's histogram of run 1 (data 1 to 7): only the three bin numbers and the two windows

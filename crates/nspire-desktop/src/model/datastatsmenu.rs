@@ -36,7 +36,7 @@ pub const MENU: &[Item] = &[
 				],
 			),
 			Off("Extend Box Plot Whiskers"),
-			Off("Show All Labels"),
+			Insert("Show All Labels", "all-labels"),
 			Separator,
 			Insert("Add X Variable", "add-x"),
 			Off("Add X Summary List"),

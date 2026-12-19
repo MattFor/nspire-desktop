@@ -410,6 +410,19 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 		format!("{} bars, {:?}", v.rects(), v.captions())
 	})?;
 	c.h.shot("datastats-bar-chart.png")?;
+	// Plot Properties ▸ Show All Labels: a count over each bar (a 4, b 2, c 2); the item then reads Hide All Labels.
+	let all_labels = || page().is_ok_and(|d| d.plots.first().is_some_and(|p| p.all_labels));
+	plot_type("all-labels")?;
+	c.wait("all labels", all_labels)?;
+	c.wait("counts drawn", || v.anchored() == ["4", "2", "2"])
+		.map_err(|e| format!("{e}: {:?}", v.anchored()))?;
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().any(|l| l == "Hide All Labels"), || format!("{labels:?}"))?;
+	c.h.shot("datastats-all-labels.png")?;
+	w.activate("undo");
+	c.wait("labels undone", || !all_labels())?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("counts gone", || v.anchored().is_empty())?;
 	plot_type("pie-chart")?;
 	c.wait("pie chart", || {
 		page().is_ok_and(|d| d.kind() == Some(PlotKind::PieChart))

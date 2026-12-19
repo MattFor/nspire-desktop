@@ -1059,7 +1059,11 @@ pub fn layout(
 		return s;
 	};
 	if spec.kind.chart() {
-		return chart(s, x, &spec, left, bottom, width, unit);
+		let mut s = chart(s, x, &spec, left, bottom, width, unit);
+		if page.and_then(|p| p.plots.first()).is_some_and(|p| p.all_labels) {
+			count_labels(&mut s, x, unit);
+		}
+		return s;
 	}
 	let Some([lo, hi]) = spec.x_range else {
 		return s;
@@ -1545,6 +1549,27 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 	s
 }
 
+/// Show All Labels on a bar or pie chart: each category's count over its bar or inside its slice.
+// ponytail: TI's label text is not observed; the count stands for it.
+fn count_labels(s: &mut Scene, x: &Column, unit: f64) {
+	let (_, counts) = x.tally();
+	let bars = s
+		.rects
+		.iter()
+		.map(|&(x0, top, w, _, _)| (x0 + w / 2.0, top - 2.0 * unit, 0.5, 1.0));
+	let slices = s.wedges.iter().map(|&(cx, cy, r, a0, a1, _)| {
+		let a = (a0 + a1) / 2.0;
+		(cx + 0.6 * r * a.cos(), cy + 0.6 * r * a.sin(), 0.5, 0.5)
+	});
+	let at: Vec<_> = bars.chain(slices).collect();
+	s.anchored.extend(
+		counts
+			.iter()
+			.zip(at)
+			.map(|(n, (x, y, ax, ay))| (n.to_string(), x, y, ax, ay)),
+	);
+}
+
 /// A string list on x (run 4): a dot chart stacks a dot per case over its category, a bar chart draws the counts,
 /// a pie chart their shares. Categories in TI's order and colours, each in an equal slot across the plot.
 fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, width: f64, unit: f64) -> Scene {
@@ -1762,6 +1787,7 @@ mod tests {
 				curves: Vec::new(),
 				plotted: Vec::new(),
 				bins: None,
+				all_labels: false,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1815,6 +1841,7 @@ mod tests {
 				curves: Vec::new(),
 				plotted: Vec::new(),
 				bins: None,
+				all_labels: false,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1906,6 +1933,7 @@ mod tests {
 				curves: Vec::new(),
 				plotted: Vec::new(),
 				bins: None,
+				all_labels: false,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2112,6 +2140,7 @@ mod tests {
 				curves: Vec::new(),
 				plotted: Vec::new(),
 				bins: None,
+				all_labels: false,
 			}],
 			attributes: Vec::new(),
 			axes: vec![
@@ -2176,6 +2205,7 @@ mod tests {
 				curves: Vec::new(),
 				plotted: Vec::new(),
 				bins: None,
+				all_labels: false,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2285,6 +2315,7 @@ mod tests {
 							curves: Vec::new(),
 							plotted: Vec::new(),
 							bins: None,
+							all_labels: false,
 						})
 						.into_iter()
 						.collect(),
@@ -2359,6 +2390,7 @@ mod tests {
 				curves: Vec::new(),
 				plotted: Vec::new(),
 				bins: None,
+				all_labels: false,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2463,6 +2495,7 @@ mod tests {
 				}],
 				plotted: Vec::new(),
 				bins: None,
+				all_labels: false,
 			}],
 			attributes: Vec::new(),
 			axes: vec![

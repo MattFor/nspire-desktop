@@ -123,6 +123,10 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		return menu;
 	}
 	let kind = page.as_ref().and_then(DataStats::kind);
+	let labelled = page
+		.as_ref()
+		.and_then(|p| p.plots.first())
+		.is_some_and(|p| p.all_labels);
 	let (lines, fits, squared, plotted) = page
 		.and_then(|p| p.plots.into_iter().next())
 		.map(|p| (p.movables, p.regressions, p.fit_squares, p.plotted))
@@ -172,6 +176,11 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
 		"bin-equal" => Some(("Equal Bin Width".to_owned(), kind == Some(PlotKind::Histogram))),
+		// Strings 214 and 215.
+		"all-labels" => Some((
+			if labelled { "Hide All Labels" } else { "Show All Labels" }.to_owned(),
+			matches!(kind, Some(PlotKind::BarChart | PlotKind::PieChart)),
+		)),
 		"graph-trace" => Some((
 			"Graph Trace".to_owned(),
 			matches!(kind, Some(PlotKind::Scatter | PlotKind::XyLine)),
@@ -1048,6 +1057,7 @@ impl DataStatsView {
 			"plot-function" => return self.open_entry(true),
 			"bin-equal" => return self.bin_settings(),
 			"graph-trace" => return self.start_trace(),
+			"all-labels" => return self.all_labels(),
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
 			"residual-squares" => return self.residual_squares(),
@@ -1381,6 +1391,32 @@ impl DataStatsView {
 		let found = taken.is_some();
 		self.state.borrow_mut().point = taken;
 		found
+	}
+
+	/// Plot Properties ▸ Show All Labels or Hide All Labels on a bar or pie chart, as one undo step.
+	fn all_labels(&self) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let on = self
+			.state
+			.borrow()
+			.page
+			.as_ref()
+			.and_then(|p| p.plots.first())
+			.is_some_and(|p| p.all_labels);
+		let edit = Edit::DataStats {
+			pane: self.pane,
+			edit: DataStatsEdit::AllLabels(!on),
+		};
+		if tab.apply_from(edit, Some(self.pane)) {
+			self.reload();
+		}
+	}
+
+	/// For tests: the texts placed by an anchor (labels of lines, fits, slices and counts).
+	pub fn anchored(&self) -> Vec<String> {
+		self.state.borrow().scene.anchored.iter().map(|a| a.0.clone()).collect()
 	}
 
 	/// Analyze ▸ Graph Trace: the trace takes the first point by x and the keyboard.
