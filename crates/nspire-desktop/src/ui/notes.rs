@@ -474,6 +474,19 @@ pub(super) fn keep_xml_chars(buffer: &gtk::TextBuffer) {
 	});
 }
 
+/// The same for a one-line field: a line break becomes a space.
+pub(super) fn keep_xml_chars_in(field: &impl IsA<gtk::Editable>) {
+	// Typing and pasting insert into the entry's inner text widget, so its signal sees every insert.
+	let inner = field.delegate().unwrap_or_else(|| field.clone().upcast());
+	inner.connect_insert_text(|e, text, at| {
+		let clean = storable(text).as_deref().unwrap_or(text).replace('\n', " ");
+		if clean != text {
+			e.stop_signal_emission_by_name("insert-text");
+			e.insert_text(&clean, at);
+		}
+	});
+}
+
 fn texture(image: &Image) -> gdk::Texture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);

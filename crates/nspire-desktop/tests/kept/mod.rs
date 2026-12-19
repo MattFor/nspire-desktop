@@ -5,7 +5,10 @@ use super::*;
 use nspire_doc::apps::App;
 
 /// The cases of this file, run after those of `gui.rs`.
-pub(super) const TESTS: &[(&str, Test)] = &[("editor_program_paste_windows_lines", editor_program_paste_windows_lines)];
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("editor_program_paste_windows_lines", editor_program_paste_windows_lines),
+	("editor_program_params_control_char", editor_program_params_control_char),
+];
 
 fn close_unsaved(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
@@ -62,4 +65,13 @@ fn editor_program_paste_windows_lines(c: &Ctx) -> Result<(), String> {
 		})?;
 	}
 	Ok(())
+}
+
+/// A form feed, a control character and a line break pasted into the parameters field are dropped: the parameters
+/// and the body typed after them are stored.
+fn editor_program_params_control_char(c: &Ctx) -> Result<(), String> {
+	let (stored, dirty) = program_after(c, Some("a\u{c}b,\u{1}c\r\n"), "\nDisp 2")?;
+	check(stored == "ff(ab,c)=Disp 1\nDisp 2" && dirty, || {
+		format!("the program holds {stored:?}, dirty {dirty}")
+	})
 }
