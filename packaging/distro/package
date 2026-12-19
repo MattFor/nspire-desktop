@@ -62,7 +62,8 @@ EOF
         ;;
     fedora | opensuse-tumbleweed)
         sources
-        rpmbuild -bb --define "_topdir $work/rpm" --define "_sourcedir $work/src" --define "_rpmdir $out" \
+        # --nodeps as for arch and alpine: cargo comes from rustup, not from an rpm.
+        rpmbuild -bb --nodeps --define "_topdir $work/rpm" --define "_sourcedir $work/src" --define "_rpmdir $out" \
             --define '_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' packaging/rpm/nspire-desktop.spec
         ;;
     arch)

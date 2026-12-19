@@ -4,16 +4,16 @@ Every release carries a Flatpak bundle, packages for the common distributions, a
 `SHA256SUMS`. Take the files from the [releases page](https://github.com/MattFor/nspire-desktop/releases). The
 commands below use the x86_64 names; aarch64 files are next to them.
 
-| Distribution                                                | Use                                    |
-|-------------------------------------------------------------|----------------------------------------|
-| Any distribution with Flatpak, also Debian 12, Ubuntu 22.04 | [Flatpak](#flatpak)                    |
-| Debian 13, Ubuntu 24.04 and newer, Linux Mint 22            | [.deb](#debian-and-ubuntu)             |
-| Fedora, openSUSE Tumbleweed                                 | [.rpm](#fedora-and-opensuse)           |
-| Arch Linux, Manjaro, EndeavourOS                            | [the AUR or .pkg.tar.zst](#arch-linux) |
-| Void Linux                                                  | [the template](#void-linux)            |
-| Alpine Linux edge                                           | [.apk](#alpine-linux)                  |
-| NixOS and Nix                                               | [the flake](#nix)                      |
-| Any other with GTK 4.12 or newer                            | [the tarball](#other-distributions)    |
+| Distribution                                                | Use                                 |
+|-------------------------------------------------------------|-------------------------------------|
+| Any distribution with Flatpak, also Debian 12, Ubuntu 22.04 | [Flatpak](#flatpak)                 |
+| Debian 13, Ubuntu 24.04 and newer, Linux Mint 22            | [.deb](#debian-and-ubuntu)          |
+| Fedora, openSUSE Tumbleweed                                 | [.rpm](#fedora-and-opensuse)        |
+| Arch Linux, Manjaro, EndeavourOS                            | [.pkg.tar.zst](#arch-linux)         |
+| Void Linux                                                  | [the template](#void-linux)         |
+| Alpine Linux edge                                           | [the APKBUILD](#alpine-linux)       |
+| NixOS and Nix                                               | [the flake](#nix)                   |
+| Any other with GTK 4.12 or newer                            | [the tarball](#other-distributions) |
 
 Then set up the calculator once: [Calculator access](#calculator-access).
 
@@ -53,15 +53,14 @@ Both install Giac as a recommended package.
 
 ## Arch Linux
 
-From the AUR, with an AUR helper: `nspire-desktop` builds the release, `nspire-desktop-bin` takes the release
-tarball and `nspire-desktop-git` builds the newest commit. The same for `nspire-driver`.
+Install the release package; add `giac` for exact answers:
 
 ```sh
-paru -S nspire-desktop nspire-driver giac
+sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst
 ```
 
-Or install the release package: `sudo pacman -U ./nspire-desktop-*-x86_64.pkg.tar.zst`. The PKGBUILDs are in
-`packaging/arch/`.
+The PKGBUILDs are in `packaging/arch/`. AUR packages (`nspire-desktop`, `nspire-desktop-bin`,
+`nspire-desktop-git`, and the same for `nspire-driver`) are not up yet.
 
 ## Void Linux
 
@@ -79,14 +78,9 @@ nspire-driver has its template in its own `packaging/void/`.
 
 ## Alpine Linux
 
-Alpine edge has the Rust and GTK versions the app needs:
-
-```sh
-doas apk add --allow-untrusted ./nspire-desktop-*.apk
-```
-
-The `APKBUILD` is in `packaging/alpine/`; nspire-driver has its own. Alpine has no Giac package, so results are
-numeric.
+Releases carry no `.apk` yet: on Alpine, Python programs stop with `OSError: 13`. The rest of the app works.
+To build it anyway, use the `APKBUILD` in `packaging/alpine/`; nspire-driver has its own.
+Alpine has no Giac package, so results are numeric.
 
 ## Nix
 

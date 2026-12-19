@@ -24,6 +24,9 @@ modules:
   # Giac (GPL-3.0-or-later) answers the symbolic entries. The app runs it as a separate program and never links it.
   # Only its command-line program is built, without the optional libraries the SDK lacks.
   - name: giac
+    build-options:
+      # GCC 16's <chrono> pulls in libstdc++'s gettext calls, which Giac's --disable-nls hides.
+      cxxflags: -fpermissive
     config-opts:
       - --disable-static
       - --disable-fltk

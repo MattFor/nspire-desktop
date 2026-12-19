@@ -31,13 +31,13 @@ case $ID in
     void)
         xbps-install -Syu -c "$pc" xbps >/dev/null
         xbps-install -Sy -c "$pc" base-devel gtk4-devel glib-devel curl git patch python3 xorg-server-xvfb xdotool dbus ImageMagick \
-            giac dejavu-fonts-ttf >/dev/null
+            giac dejavu-fonts-ttf bash >/dev/null
         ;;
     alpine)
         # Alpine's own Rust: it links musl dynamically and knows Alpine's target names, which the APKBUILD uses.
         libc=musl
         apk add -q --cache-dir "$pc" build-base pkgconf gtk4.0-dev glib-dev cargo curl git patch python3 tar xvfb xauth xdotool dbus \
-            imagemagick font-dejavu alpine-sdk shadow
+            imagemagick font-dejavu alpine-sdk shadow bash
         ;;
     *)
         echo "inside: no package list for $ID" >&2

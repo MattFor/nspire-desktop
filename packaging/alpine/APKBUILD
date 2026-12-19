@@ -27,11 +27,11 @@ prepare() {
 
 build() {
 	cargo build --frozen --release -p nspire-desktop -p nspire-lua
-	crates/nspire-python/micropython/build.sh --offline --install target/release
+	crates/nspire-python/micropython/build.sh --offline --install "${CARGO_TARGET_DIR:-target}/release"
 }
 
 package() {
-	./install --destdir "$pkgdir" --prefix /usr --bin-dir target/release
+	./install --destdir "$pkgdir" --prefix /usr --bin-dir "${CARGO_TARGET_DIR:-target}/release"
 }
 
 # `abuild checksum` writes sha512sums once the release tarballs exist.
