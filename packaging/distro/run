@@ -27,7 +27,7 @@ engine=$(command -v podman || command -v docker) || {
 # One cache per image: the libraries and the C library differ between distributions.
 slug=$(printf '%s' "$image" | tr -c 'a-zA-Z0-9.\n' -)
 "$engine" run --rm --pull=missing \
-    -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e STEP="$step" -e SLUG="$slug" \
+    -e LANG=C.UTF-8 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e STEP="$step" -e SLUG="$slug" \
     ${CARGO_BUILD_JOBS:+-e CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS"} \
     -v "$(dirname "$repo"):/src:ro" -v "$cache:/cache" -v "$out:/out" \
     "$image" /bin/sh "/src/$(basename "$repo")/packaging/distro/inside"

@@ -68,7 +68,7 @@ fi
 docker run --rm -i \
     --cpuset-cpus "${CI_CPUS:-0-3}" --memory 16g --shm-size 2g \
     -v "$cache:/cache" -v "$work:/work" \
-    -e CI=true -e CARGO_TERM_COLOR=always -e RUST="$rust" -e UID_GID="$(id -u):$(id -g)" \
+    -e CI=true -e CARGO_TERM_COLOR=always -e RUST="$rust" -e UID_GID="$(id -u):$(id -g)" -e LANG=C.UTF-8 \
     -e NSPIRE_GUI_ONLY -e NSPIRE_GUI_TIMEOUT \
     -e RUSTUP_HOME=/cache/rustup -e CARGO_HOME=/cache/cargo -e "CARGO_TARGET_DIR=/cache/target/$slug-$rust" \
     -e NSPIRE_MICROPYTHON_CACHE=/cache/micropython \
