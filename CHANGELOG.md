@@ -132,23 +132,37 @@
   Random, TI PlotLib, TI Hub, TI Rover, More Modules and TI Draw insert their code at the cursor with the first
   empty field selected; the empty fields are kept in the saved program.
 - Python Shell: Variables ▸ Vars: Last Run Program and Vars: All insert a variable name.
-- AppStream metadata, so software centres can list the app.
+- `./install` installs the app for one user with its launcher, icon, `.tns` file type and AppStream metadata, so
+  file managers open `.tns` files with it and software centres can list it. A Flatpak bundle brings Giac,
+  MicroPython and the Lua runner, and [docs/install.md](docs/install.md) has packages and recipes for Debian,
+  Ubuntu, Fedora, openSUSE, Arch, Void, Alpine and Nix.
 - Graphs: parametric and polar graphs, from Graph Entry/Edit or the entry line, where Up and Down step through
   the name slots. Graph Trace follows every graph type.
 - Graphs: Analyze Graph finds a Zero, Minimum, Maximum, Intersection or Inflection between two clicked bounds.
   dy/dx, Integral and Bounded Area measure the clicked graph and shade the region.
 - Graphs: Actions ▸ Hide/Show, Actions ▸ Attributes (line weight and style) and Trace ▸ Trace Step.
 - Graphs: Table ▸ Split-screen Table (Ctrl+T) shows a table of values beside the graph, one column per function.
-  Trace ▸ Trace All traces every function at one x and lists the values in each function's colour. View ▸ Hide
-  Axes, Hide Axes End Values and Grid (dots or lines), and Actions ▸ Delete all.
+  The table scrolls above its start and without end below, keeps its heads, and has TI's own menu with Remove
+  Table and Edit Table Settings... for its start and step. Trace ▸ Trace All traces every function at one x and
+  lists the values in each function's colour. View ▸ Hide Axes, Hide Axes End Values and Grid (dots or lines; the
+  lined grid has no tick marks, as in TI's software), and Actions ▸ Delete all.
+- Graphs: Graph Entry/Edit ▸ Scatter Plot plots two lists of the problem as dots (`s1`) with TI's label, and
+  Window / Zoom ▸ Zoom – Data frames them.
+- Graphs: Graph Entry/Edit ▸ Relation draws relations and inequalities in x and y, such as `x^2+y^2=9` and
+  `y>x^2`: lines, shaded regions and dotted strict boundaries. Actions ▸ Hide/Show hides or shows one with a click.
+  Relations in TI's documents open and draw.
 - Geometry: Point On, Intersection Point(s), Midpoint, Perpendicular, Parallel, the two bisectors, Tangent, Circle
   arc, Rectangle, Polygon, Regular Polygon (star polygons too), Compass, Locus and the five transformations.
 - Geometry: Length, Area, Slope, Angle and Directed Angle with TI's numbers, Calculate, Measurement transfer, Text,
   Hide/Show, Delete all, Attributes and Settings. A drag on empty space pans the page, and View ▸ Hide Scale hides
   the scale.
-- Geometry: Shapes ▸ Ellipse takes two foci and a point, and Shapes ▸ Parabola a focus and a vertex or a directrix.
-  Both are drawn as smooth curves at every zoom. Trace ▸ Geometry Trace leaves copies of a dragged point until
-  Erase Geometry Trace, and View ▸ Show Analytic Window shows a small window with axes and end values.
+- Geometry: Shapes ▸ Ellipse and Hyperbola take two foci and a point, Shapes ▸ Parabola a focus and a vertex or a
+  directrix, and Shapes ▸ Conic by Five Points draws the ellipse, hyperbola or parabola through five points. All
+  are drawn as smooth curves at every zoom, and Area measures an ellipse. Trace ▸ Geometry Trace leaves copies of
+  a dragged point, line or shape until Erase Geometry Trace.
+- Geometry: View ▸ Show Analytic Window shows a small window with its axes, end values and grid. The page then has
+  the Graphs menu with its Geometry submenu, and the entry line graphs functions in the window. Ctrl+G and View ▸
+  Hide Entry Line show and hide the entry line.
 - Data & Statistics: box plots, histograms, normal probability plots, scatter and X-Y line plots, and dot, bar and
   pie charts of a string list. Plot Properties adds and removes variables.
 - Data & Statistics: all twelve regressions, run with TI's own commands so that `stat.` variables exist, and
@@ -156,6 +170,9 @@
 - Data & Statistics: Analyze ▸ Residuals ▸ Show Residual Squares draws a square for each point of a movable line
   or a fit, with the sum of squares in its label, also while the line is dragged. Plot Properties ▸ Connect Data
   Points joins the points of a scatter plot.
+- Data & Statistics: Analyze ▸ Plot Value and Plot Function, Bin Settings ▸ Equal Bin Width for histograms, Graph
+  Trace on scatter and X-Y line plots, and Actions ▸ Remove. A drag moves a point of a scatter or X-Y line plot,
+  and its lists follow, also in a Lists & Spreadsheet page. Show All Labels shows the count of each bar or slice.
 - Lists & Spreadsheet: the Statistics menu writes its results into columns, as TI's dialogs do. Actions ▸ Sort and
   Move Column, and Data ▸ Quick Graph, which plots columns in a Data & Statistics pane beside the sheet.
 - Lists & Spreadsheet: Actions ▸ Resize ▸ Resize Column Width (Left and Right by one character, Enter keeps the
@@ -163,6 +180,9 @@
   stores a new value, and Ctrl+. records into a Manual column. A distribution from the Statistics menu goes into
   the cell as TI writes it, such as `=normcdf(-∞,1,0,1)`. Menu items that do not apply to the selection are grey,
   also in the keypad's Menu.
+- Lists & Spreadsheet: Draw in the Pdf and Cdf dialogs plots the distribution in a Data & Statistics pane beside
+  the sheet, with the area of a Cdf shaded; a fourth plot goes on a new page. Table ▸ Switch to Table shows the
+  page as a function table, whose empty column heads list the problem's functions, and switches back.
 - Program Editor: Actions ▸ Find, Find and Replace, Go to Line, Change Library Access and Rename. Programs run
   `getKey()`, `Wait` and `DispAt`. F12 breaks a program; Esc does too until the program calls `getKey()`.
 - Calculator: Add New Line in a Func or Prgm block, and Actions ▸ Library ▸ Refresh Libraries. Functions &
@@ -192,6 +212,11 @@
   and Shift+Esc redoes.
 - The app has its own icon: a square-root sign over an empty slot.
 - Help ▸ Visit education.ti.com opens TI's site.
+- Help ▸ Nspire Desktop Help (F1) opens a guide built into the app, also offline, and Help ▸ Keyboard Shortcuts
+  (Ctrl+?) lists the keys. `nspire-desktop --version` prints the version, and `--help` names the file argument.
+- When Giac, access to USB devices or one of the app's helper programs is missing, the app says what is missing
+  and how to add it. For Giac it gives the install command of the distribution, with a Copy Command button.
+- Every control the keyboard reaches has a name for screen readers.
 
 ### Changed
 
@@ -235,7 +260,9 @@
 - A page or list that drops the widget with the keyboard focus no longer crashes the app.
 - Big Lists pages stay responsive. Graphs and Geometry pages with many objects, a Notes page that shows one image
   many times and a long Calculator history open at once. Typing stays quick in a long Python program, and in a
-  long document while the Page Sorter is hidden.
+  long document while the Page Sorter is hidden. The Page Sorter keeps its rows and pictures while a page is
+  edited. A Notes page that names thousands of images opens in seconds: it shows its first 1000 boxes and images
+  and keeps the rest unchanged.
 - A Python or Lua script can no longer stall or crash the app, for example with a NUL in drawn text, a huge image
   or a slow timer. A slow Lua `on.paint` leaves the window free between paints. A Python program can no longer
   reach the app's own channel or send raw drawing messages through `ti_draw._msg`.
@@ -244,7 +271,9 @@
 - More CAS answers in TI's form: an integral with no elementary antiderivative stays ∫, `solve` with a parameter
   gives TI's condition, `factor` orders and splits its factors as TI does, `x*√(x)` is `x^(3/2)`, and a list of
   equal lists is a matrix. `∫(x*ℯ^x,x)` is `(x-1)*ℯ^x`, `tCollect` answers over one denominator, and `sin("a")`
-  stays as it is.
+  stays as it is. `deSolve` gives separable equations in TI's forms (`y^2=x^2+c1`), `expand` splits a rational
+  function into TI's partial fractions, and conditions joined by `and` keep `x≠a`. Giac 2.0 and 2.1 give the same
+  forms.
 - `format` with more than 12 digits gives Argument error instead of stopping every later calculation.
 - A sum of up to 1000 terms, such as `1+1+…+1`, gives its value instead of Internal error.
 - Data & Statistics no longer closes when it plots a list with a value near the smallest number, such as
@@ -252,6 +281,24 @@
 - Insert Column and Delete Column keep every column's data on a Lists page from another tool with fewer than 26
   columns.
 - A document from another tool with free spacing in its XML saves after an edit.
-- Text pasted with a form feed or another character a document cannot hold no longer stops Notes, Python and
-  program pages from saving. The character is dropped, also in math boxes and the Calculator entry line.
+- Text pasted with a form feed or another character a document cannot hold no longer stops a page from saving.
+  The character is dropped as it comes in: in Notes, math boxes, the Calculator entry line, Python and program
+  pages, program parameters, Lists cells, Question answers, shapes, chem boxes, problem names and the Script
+  Editor. A value that holds such a character, such as `char(12)`, is stored with U+FFFD in its place.
+- Lines pasted into the Program Editor from a Windows file are stored as the lines shown.
+- A fault in one Calculator evaluation no longer stops the next ones, and Break and the time limit also stop a
+  Giac that never starts.
+- A long Calculator entry no longer widens the page: its row cuts it at the edge. The history's scrollbar no
+  longer covers the results.
+- A Geometry page whose analytic window lies far from the origin opens instead of hanging the window.
+- Lists pages with huge stored column widths open, and the right-click Insert Cell is grey on a formula column.
+- Connect Data Points and X-Y Line Plot keep the plotted values, functions, residual plot and window of a page from
+  TI's software.
+- Save As moves the Computer pane and the page header to the new file. A `.tns` file dropped on the work area
+  opens, and a drag from a file row carries the row it starts on. A Name column dragged wider no longer keeps the
+  side bar from shrinking back.
+- A stopped download no longer reloads the handheld's file list, and a busy handheld is reported as busy, with a
+  retry, instead of as a communication failure.
+- The window's default size fits small screens, and the Page Sorter button has its icon in every icon theme. A
+  latched keypad key shows as pressed.
 - serde_json 1.0.157, for three security advisories.
