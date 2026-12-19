@@ -77,7 +77,12 @@ pub fn libraries_bar(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Wid
 			.map(|t| nspire_doc::sym::problem_objects(&t.doc.borrow(), t.page().problem, catalog::CURRENT_PROBLEM))
 			.unwrap_or_default();
 		objects.extend(nspire_doc::sym::LibraryIndex::scan(&crate::libraries::folder()).objects);
-		holder.append(&catalog_content(catalog::library_rows(&objects), "libs-", false));
+		holder.append(&catalog_content(
+			"Libraries",
+			catalog::library_rows(&objects),
+			"libs-",
+			false,
+		));
 	};
 	let fill = Rc::new(fill);
 	let refresh = gtk::Button::builder()
@@ -109,13 +114,14 @@ pub fn libraries_bar(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Wid
 /// each entry named `prefix` + its name, its syntax as the tooltip. For units, the entries without a category
 /// (Conversion Assistant, Conversion Symbol) are buttons above the list, as in TI.
 fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Widget {
-	let content = catalog_content(rows, prefix, units);
+	let content = catalog_content(title, rows, prefix, units);
 	gtk::Expander::builder().label(title).child(&content).build().upcast()
 }
 
-/// A bar's list, the `Wizards On` check and the box under the list.
-fn catalog_content(rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Box {
+/// A bar's list (named `title` for screen readers), the `Wizards On` check and the box under the list.
+fn catalog_content(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Box {
 	let list = gtk::ListBox::new();
+	list.update_property(&[gtk::accessible::Property::Label(title)]);
 	list.set_activate_on_single_click(false);
 	list.add_css_class("utilities-list");
 	let (top, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| units && r.category.is_empty());

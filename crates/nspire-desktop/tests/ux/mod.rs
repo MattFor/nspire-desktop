@@ -298,13 +298,31 @@ fn describe(w: &gtk::Widget) -> String {
 		path.push(x.type_().name().to_owned());
 		p = x.parent();
 	}
+	let text = w.downcast_ref::<gtk::TextView>().map(|t| {
+		let b = t.buffer();
+		b.text(&b.start_iter(), &b.end_iter(), false)
+			.chars()
+			.take(40)
+			.collect::<String>()
+	});
 	format!(
-		"{} ({:?}, {:?}) in {}",
+		"{} {text:?} ({:?}, {:?}) in {}",
 		w.type_().name(),
 		w.accessible_role(),
 		w.css_classes(),
 		path.join(" < ")
 	)
+}
+
+fn expanders(w: &gtk::Widget, out: &mut Vec<gtk::Expander>) {
+	if let Some(e) = w.downcast_ref::<gtk::Expander>() {
+		out.push(e.clone());
+	}
+	let mut ch = w.first_child();
+	while let Some(c) = ch {
+		expanders(&c, out);
+		ch = c.next_sibling();
+	}
 }
 
 /// Every widget below `a` in the accessibility tree that takes the keyboard focus and has no name.
@@ -313,7 +331,9 @@ fn unnamed(a: &gtk::Accessible, out: &mut Vec<String>) {
 		if !w.is_drawable() {
 			return;
 		}
-		let takes_focus = w.is_focusable() && w.can_focus() && w.is_sensitive();
+		// A widget whose parent cannot take the focus cannot take it either.
+		let ancestors_allow = std::iter::successors(Some(w.clone()), gtk::Widget::parent).all(|x| x.can_focus());
+		let takes_focus = w.is_focusable() && ancestors_allow && w.is_sensitive();
 		if takes_focus && !NO_NAME_NEEDED.contains(&w.accessible_role()) && !named(w) {
 			out.push(describe(w));
 		}
@@ -378,6 +398,32 @@ fn ux_accessible_names(c: &Ctx) -> Result<(), String> {
 		c.h.pump(100);
 		look(&format!("{name}, keypad"), w.win.upcast_ref());
 	}
+	// The panes that fill once a document is open, and every section of Utilities opened.
+	w.show_toolbox("sorter");
+	c.h.pump(200);
+	look("sorter, document open", w.win.upcast_ref());
+	w.show_toolbox("utilities");
+	c.h.pump(200);
+	let mut opened: Vec<gtk::Expander> = Vec::new();
+	let mut shown = 0;
+	// Sections inside sections show once their parent is open; earlier cases may have left some open.
+	for _ in 0..3 {
+		let mut all = Vec::new();
+		expanders(w.win.upcast_ref(), &mut all);
+		all.retain(gtk::Expander::is_mapped);
+		shown = all.len();
+		for e in all.into_iter().filter(|e| !e.is_expanded()) {
+			e.set_expanded(true);
+			opened.push(e);
+		}
+		c.h.pump(400);
+	}
+	check(shown > 0, || "Utilities shows no section".into())?;
+	look("utilities, every section open", w.win.upcast_ref());
+	for e in opened.iter().rev() {
+		e.set_expanded(false);
+	}
+	c.h.pump(200);
 	for (action, title) in [
 		("preferences", "Preferences"),
 		("document-settings", "Document Settings"),

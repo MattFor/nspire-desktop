@@ -1824,6 +1824,8 @@ impl DocTab {
 		zoom.set_child(Some(&inner));
 		zoom.set_overflow(gtk::Overflow::Hidden);
 		zoom.set_can_target(false);
+		// A picture: its rendered page must not take the keyboard focus (Tab would walk into it).
+		zoom.set_can_focus(false);
 		let frame = gtk::Frame::builder()
 			.child(&zoom)
 			.halign(gtk::Align::Start)
