@@ -453,12 +453,21 @@ fn from_page(units: i32) -> u32 {
 	(u32::try_from(units.max(1)).unwrap_or(1) * 2 + 1) / 3
 }
 
-/// Drops the characters XML cannot carry (a form feed pasted from a PDF) as text comes in: the page could not be
-/// stored with them, and what was typed after them was lost. Connect it before other handlers.
+/// Text as a field takes it in, or `None` when it needs no change: the characters XML cannot carry dropped (a form
+/// feed pasted from a PDF), CR LF and a lone CR made LF (lines pasted from a Windows file). A page could not be
+/// stored with them, and what was typed after them was lost.
+fn storable(text: &str) -> Option<String> {
+	if text.chars().all(|c| c != '\r' && nspire_doc::xml::is_xml_char(c)) {
+		return None;
+	}
+	let lf = text.replace("\r\n", "\n").replace('\r', "\n");
+	Some(lf.chars().filter(|&c| nspire_doc::xml::is_xml_char(c)).collect())
+}
+
+/// Cleans text as it comes into a text view (`storable`). Connect it before other handlers.
 pub(super) fn keep_xml_chars(buffer: &gtk::TextBuffer) {
 	buffer.connect_insert_text(|b, it, text| {
-		if !text.chars().all(nspire_doc::xml::is_xml_char) {
-			let clean: String = text.chars().filter(|&c| nspire_doc::xml::is_xml_char(c)).collect();
+		if let Some(clean) = storable(text) {
 			b.stop_signal_emission_by_name("insert-text");
 			b.insert(it, &clean);
 		}
@@ -2580,6 +2589,12 @@ pub async fn insert_image_dialog(tab: DocTab) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn storable_text_has_only_what_a_document_holds() {
+		assert_eq!(storable("a\tb \u{F000}\n"), None);
+		assert_eq!(storable("a\r\nb\rc\u{c}d\u{1}").as_deref(), Some("a\nb\ncd"));
+	}
 
 	#[test]
 	fn foreign_image_sizes_are_capped() {

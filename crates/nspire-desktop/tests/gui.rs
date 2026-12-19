@@ -15,6 +15,7 @@ mod frame;
 mod geometry;
 mod graphs;
 mod hostile;
+mod kept;
 mod lists;
 mod notes;
 mod program;
@@ -4153,6 +4154,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.chain(notes::TESTS)
 		.chain(geometry::TESTS)
 		.chain(hostile::TESTS)
+		.chain(kept::TESTS)
 		.chain(pyeditor::TESTS)
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
