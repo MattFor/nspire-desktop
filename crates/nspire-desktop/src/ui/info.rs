@@ -48,13 +48,14 @@ pub fn fill_page(page: &gtk::Box, name: Option<&str>, info: Option<&DeviceInfo>)
 	page.append(&buttons);
 }
 
-/// The work area when the only handheld cannot be used: why, and the fix (the udev commands), selectable.
-pub fn fill_problem(page: &gtk::Box, problem: &str) {
+/// The Handheld page's title when the only handheld cannot be used.
+pub const CANNOT_USE: &str = "The handheld cannot be used";
+
+/// The work area when no handheld can be used: why, and the fix, selectable. The indented lines of `problem` are
+/// commands (the udev rule and its reload): Copy Command puts them on the clipboard.
+pub fn fill_problem(page: &gtk::Box, title: &str, problem: &str) {
 	clear(page);
-	let title = gtk::Label::builder()
-		.label("The handheld cannot be used")
-		.xalign(0.0)
-		.build();
+	let title = gtk::Label::builder().label(title).xalign(0.0).wrap(true).build();
 	title.add_css_class("title-2");
 	page.append(&title);
 	let text = gtk::Label::builder()
@@ -66,6 +67,16 @@ pub fn fill_problem(page: &gtk::Box, problem: &str) {
 		.build();
 	text.add_css_class("fix-text");
 	page.append(&text);
+	let commands: Vec<&str> = problem.lines().filter(|l| l.starts_with("  ")).map(str::trim).collect();
+	if !commands.is_empty() {
+		let commands = commands.join("\n");
+		let copy = gtk::Button::builder()
+			.label("Copy Command")
+			.halign(gtk::Align::Start)
+			.build();
+		copy.connect_clicked(move |b| b.clipboard().set_text(&commands));
+		page.append(&copy);
+	}
 }
 
 fn clear(page: &gtk::Box) {

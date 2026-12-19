@@ -3,9 +3,16 @@
 
 use super::frame::find_type;
 use super::*;
+use nspire_desktop::model::setup;
 
 /// The cases of this file, run after those of `gui.rs`.
-pub(super) const TESTS: &[(&str, Test)] = &[("ux_help_guide", ux_help_guide), ("ux_shortcuts", ux_shortcuts)];
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("ux_help_guide", ux_help_guide),
+	("ux_shortcuts", ux_shortcuts),
+	("ux_udev_rule", ux_udev_rule),
+	("ux_giac_notice", ux_giac_notice),
+	("ux_no_usb", ux_no_usb),
+];
 
 /// Press `key` in the window titled `title` (a regex for xdotool).
 fn key_in(c: &Ctx, title: &str, key: &str) -> Result<(), String> {
@@ -83,4 +90,129 @@ fn ux_shortcuts(c: &Ctx) -> Result<(), String> {
 	})?;
 	key_in(c, "^Keyboard Shortcuts$", "Escape")?;
 	c.wait("Escape closes the list", || !win.is_visible())
+}
+
+/// No daemon and no access to USB devices, as in a Flatpak without `--device=all`: listing handhelds fails.
+struct NoUsb;
+
+impl Backend for NoUsb {
+	fn watch(&self) -> Result<Events, ConnectError> {
+		Err(ConnectError::NoDaemon)
+	}
+
+	fn list(&self) -> Result<Vec<DeviceSummary>, ConnectError> {
+		Err(ConnectError::NoDevice)
+	}
+
+	fn open(&self, _: &str) -> Result<Box<dyn Calculator>, ConnectError> {
+		Err(ConnectError::NoDevice)
+	}
+
+	fn poll_interval(&self) -> Duration {
+		Duration::from_millis(100)
+	}
+}
+
+/// The visible button labelled `label` below `w`.
+fn visible_button(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+	if let Some(b) = w.downcast_ref::<gtk::Button>()
+		&& b.label().as_deref() == Some(label)
+		&& b.is_drawable()
+	{
+		return Some(b.clone());
+	}
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		if let Some(b) = visible_button(&ch, label) {
+			return Some(b);
+		}
+		c = ch.next_sibling();
+	}
+	None
+}
+
+fn clipboard_text(c: &Ctx) -> Result<String, String> {
+	let got: std::rc::Rc<RefCell<Option<String>>> = std::rc::Rc::default();
+	let g = got.clone();
+	let clip = c.w.win.clipboard();
+	glib::spawn_future_local(async move {
+		let text = clip.read_text_future().await.ok().flatten();
+		*g.borrow_mut() = Some(text.map(|s| s.to_string()).unwrap_or_default());
+	});
+	c.wait("the clipboard", || got.borrow().is_some())?;
+	Ok(got.take().unwrap_or_default())
+}
+
+/// A handheld this user may not open: the Handheld page says why, and Copy Command copies the udev commands.
+fn ux_udev_rule(c: &Ctx) -> Result<(), String> {
+	close_documents(c);
+	let was_connected = c.w.selected_handheld().is_some();
+	c.backend.detach(PORT);
+	c.backend
+		.attach_state("usb:1-7", &c.sim(), DeviceState::PermissionDenied);
+	let shown = || texts(c.w.win.upcast_ref());
+	c.wait("the udev text", || {
+		shown().iter().any(|t| t == "The handheld cannot be used")
+	})?;
+	let copy = visible_button(c.w.win.upcast_ref(), "Copy Command").ok_or("no Copy Command")?;
+	c.h.shot("ux-udev-rule.png")?;
+	copy.emit_clicked();
+	let copied = clipboard_text(c)?;
+	check(
+		copied.contains("/etc/udev/rules.d/70-ti-nspire.rules") && copied.contains("udevadm control --reload-rules"),
+		|| format!("copied {copied:?}"),
+	)?;
+	check(!copied.contains("No permission"), || {
+		"copied the explanation too".into()
+	})?;
+	c.backend.detach("usb:1-7");
+	c.wait("the handheld gone", || {
+		!shown().iter().any(|t| t == "The handheld cannot be used")
+	})?;
+	if was_connected {
+		c.connect()?;
+	}
+	Ok(())
+}
+
+/// Without Giac a note under the toolbar names the command that installs it here, and Copy Command copies it.
+fn ux_giac_notice(c: &Ctx) -> Result<(), String> {
+	c.w.giac_notice();
+	let text = c.w.notice_text().ok_or("no notice")?;
+	check(text.starts_with(setup::NO_GIAC), || text.clone())?;
+	c.h.shot("ux-giac-notice.png")?;
+	match setup::giac_command_here() {
+		Some(cmd) => {
+			visible_button(c.w.win.upcast_ref(), "Copy Command")
+				.ok_or("no Copy Command")?
+				.emit_clicked();
+			let copied = clipboard_text(c)?;
+			check(copied == cmd, || format!("copied {copied:?}, not {cmd:?}"))?;
+		}
+		None => check(text.contains("program giac"), || text.clone())?,
+	}
+	let notice = visible_button(c.w.win.upcast_ref(), "Close").ok_or("no Close")?;
+	notice.emit_clicked();
+	c.wait("Close hides the notice", || c.w.notice_text().is_none())
+}
+
+/// No daemon and no USB access: both the pane and the Handheld page say so, and the page names the fix.
+fn ux_no_usb(c: &Ctx) -> Result<(), String> {
+	let w = nspire_desktop::ui::new_window(&c.h.app, Arc::new(NoUsb));
+	w.present();
+	c.wait("the connectivity text", || {
+		w.handheld
+			.empty_text()
+			.is_some_and(|t| t.starts_with(errors::NO_CONNECTIVITY))
+	})?;
+	let shown = texts(w.win.upcast_ref());
+	check(shown.iter().any(|t| t.contains(setup::FLATPAK_USB)), || {
+		format!("{shown:?}")
+	})?;
+	check(visible_button(w.win.upcast_ref(), "Copy Command").is_some(), || {
+		"no Copy Command".into()
+	})?;
+	c.h.shot("ux-no-usb.png")?;
+	w.win.close();
+	c.wait("the second window closed", || !w.win.is_visible())
 }

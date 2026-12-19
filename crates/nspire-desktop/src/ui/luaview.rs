@@ -174,7 +174,8 @@ pub fn error_page(page: &str, message: &str) -> String {
 pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
 	let Some(host) = nspire_lua::locate_host() else {
 		let l = gtk::Label::new(Some(
-			"Lua scripts need nspire-lua-host next to nspire-desktop; it is not installed.",
+			"This page runs a Lua script, which needs nspire-lua-host. It comes with Nspire Desktop but was not \
+			 found. Install the app again, or see docs/install.md to build it.",
 		));
 		l.set_wrap(true);
 		return l.upcast();

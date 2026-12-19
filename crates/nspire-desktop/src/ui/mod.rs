@@ -104,6 +104,8 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .status-button { padding: 0 4px; min-height: 0; }
 .status-entry { padding: 0 4px; min-height: 0; }
 .add-app { padding: 4px 16px; }
+.notice { padding: 6px 12px; border-bottom: 1px solid alpha(currentColor, 0.15);
+	background-color: alpha(@theme_selected_bg_color, 0.12); }
 ";
 
 /// Content that must keep its look in any theme: the keypad (a drawing of the handheld), the math box

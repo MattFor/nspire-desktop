@@ -175,10 +175,11 @@ pub enum StartError {
 impl std::fmt::Display for StartError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
+			// Short lines: the Shell does not wrap. Builders find build.sh and NSPIRE_PYTHON_INTERPRETER in install.md.
 			StartError::InterpreterNotFound => write!(
 				f,
-				"nspire-micropython not found (build it with crates/nspire-python/micropython/build.sh or set \
-				 NSPIRE_PYTHON_INTERPRETER)"
+				"Python needs nspire-micropython.\nIt comes with Nspire Desktop but\nwas not found. Install the app\n\
+				 again, or see docs/install.md."
 			),
 			StartError::Spawn(e) => write!(f, "cannot start the Python interpreter: {e}"),
 			StartError::Boot(d) => write!(f, "the Python interpreter failed to start: {d}"),

@@ -21,6 +21,7 @@ use crate::devices::{self, Discovery, Worker};
 use crate::model::errors::{self, Op};
 use crate::model::handhelds::{self, Change, Handheld};
 use crate::model::listing::{Entry, Kind};
+use crate::model::setup;
 use crate::model::transfer::{Item, Place};
 
 /// The status bar: TI's document items (page number, Settings, angle mode), then the handheld's.
@@ -69,6 +70,8 @@ pub struct Inner {
 	handhelds: RefCell<Vec<Handheld>>,
 	workers: RefCell<HashMap<String, Worker>>,
 	connectivity: Cell<bool>,
+	/// The note under the toolbar about a missing part.
+	notice: Notice,
 	clipboard: RefCell<Vec<Item>>,
 	page_clip: RefCell<Option<nspire_doc::PageClip>>,
 	/// A problem copied in the Page Sorter; a copied page replaces it and the other way round.
@@ -337,6 +340,64 @@ impl StatusCombo {
 		if self.entry.focus_child().is_none() {
 			self.entry.set_text(&format!("{percent}%"));
 		}
+	}
+}
+
+/// A note under the toolbar: what is missing, the command that adds it, Copy Command and Close.
+#[derive(Debug)]
+struct Notice {
+	row: gtk::Box,
+	text: gtk::Label,
+	command: gtk::Label,
+	copy: gtk::Button,
+	giac_checked: Cell<bool>,
+}
+
+impl Notice {
+	fn new() -> Self {
+		let text = gtk::Label::builder().xalign(0.0).wrap(true).selectable(true).build();
+		let command = gtk::Label::builder()
+			.xalign(0.0)
+			.selectable(true)
+			.css_classes(["fix-text"])
+			.build();
+		let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+		words.set_hexpand(true);
+		words.append(&text);
+		words.append(&command);
+		let copy = gtk::Button::with_label("Copy Command");
+		let close = gtk::Button::with_label("Close");
+		let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+		row.add_css_class("notice");
+		row.append(&words);
+		for b in [&copy, &close] {
+			b.set_valign(gtk::Align::Center);
+			row.append(b);
+		}
+		row.set_visible(false);
+		let c = command.clone();
+		copy.connect_clicked(move |b| b.clipboard().set_text(&c.label()));
+		let r = row.downgrade();
+		close.connect_clicked(move |_| {
+			if let Some(r) = r.upgrade() {
+				r.set_visible(false);
+			}
+		});
+		Self {
+			row,
+			text,
+			command,
+			copy,
+			giac_checked: Cell::new(false),
+		}
+	}
+
+	fn show(&self, text: &str, command: Option<&str>) {
+		self.text.set_label(text);
+		self.command.set_label(command.unwrap_or_default());
+		self.command.set_visible(command.is_some());
+		self.copy.set_visible(command.is_some());
+		self.row.set_visible(true);
 	}
 }
 
@@ -641,6 +702,8 @@ impl Window {
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		root.append(&menubar);
 		root.append(&toolbar);
+		let notice = Notice::new();
+		root.append(&notice.row);
 		root.append(&paned);
 		root.append(&statusbar);
 		let overlay = gtk::Overlay::new();
@@ -660,6 +723,7 @@ impl Window {
 			handhelds: RefCell::new(Vec::new()),
 			workers: RefCell::new(HashMap::new()),
 			connectivity: Cell::new(true),
+			notice,
 			clipboard: RefCell::new(Vec::new()),
 			page_clip: RefCell::new(None),
 			problem_clip: RefCell::new(None),
@@ -2367,7 +2431,12 @@ impl Window {
 		let label = port.as_deref().map(|p| self.handheld_label(p));
 		let problem = self.handhelds.borrow().iter().find_map(|h| h.problem.clone());
 		match (&info, problem) {
-			(None, Some(problem)) => info::fill_problem(&self.handheld_page, &problem),
+			_ if !self.connectivity.get() => info::fill_problem(
+				&self.handheld_page,
+				errors::NO_CONNECTIVITY,
+				&format!("{}\n  {}", setup::NO_USB, setup::FLATPAK_USB),
+			),
+			(None, Some(problem)) => info::fill_problem(&self.handheld_page, info::CANNOT_USE, &problem),
 			_ => info::fill_page(&self.handheld_page, label.as_deref(), info.as_ref()),
 		}
 	}
@@ -2495,7 +2564,10 @@ impl Window {
 				let rows = self.handheld_rows();
 				let none = rows.is_empty();
 				let text = if !self.connectivity.get() {
-					Some(errors::NO_CONNECTIVITY.to_owned())
+					Some(format!(
+						"{}\nSee the Handheld page for details.",
+						errors::NO_CONNECTIVITY
+					))
 				} else if none {
 					// The pane is narrow: the first line here, the whole fix on the work area's Handheld page.
 					Some(
@@ -3080,6 +3152,7 @@ impl Window {
 		if let Some(p) = tab.path() {
 			self.remember_recent(&p);
 		}
+		self.missing_giac();
 		self.rebuild_docs_menu();
 		if self.tiled() {
 			self.tiles.add(self, tab);
@@ -3087,6 +3160,37 @@ impl Window {
 		self.notebook.set_current_page(Some(n));
 		self.on_page_switched(n);
 		tab.focus_page();
+	}
+
+	/// Once per run, with the first document: say that symbolic results need Giac and how to install it here.
+	fn missing_giac(&self) {
+		if !self.notice.giac_checked.replace(true) && nspire_cas::locate_giac().is_none() {
+			self.giac_notice();
+		}
+	}
+
+	/// The note that Giac is missing, with the command that installs it on this distribution.
+	pub fn giac_notice(&self) {
+		match setup::giac_command_here() {
+			Some(cmd) => self
+				.notice
+				.show(&format!("{} Install it with:", setup::NO_GIAC), Some(cmd)),
+			None => self.notice.show(
+				&format!(
+					"{} Install the program giac from the packages of your distribution.",
+					setup::NO_GIAC
+				),
+				None,
+			),
+		}
+	}
+
+	/// The note under the toolbar, if it shows.
+	pub fn notice_text(&self) -> Option<String> {
+		self.notice
+			.row
+			.is_visible()
+			.then(|| self.notice.text.label().to_string())
 	}
 
 	fn remember_recent(&self, p: &Path) {
