@@ -1342,6 +1342,20 @@ fn editor_calculator(c: &Ctx) -> Result<(), String> {
 	// The engine sees the variables the document has after undo and redo.
 	let (_, r) = calc_type(c, "a+f(3)", false)?;
 	check(r == "12", || r.clone())?;
+	// A row too long for the pane is cut off at its own right edge: it must not widen the page, which shrank the
+	// page's zoom to fit (or cut every result at the right edge).
+	let v = tab(c)?.calc_view().ok_or("no Calculator")?;
+	let before = calc_rows(c).len();
+	let long = (1..=80).map(|k| format!("b{k}")).collect::<Vec<_>>().join("+");
+	v.evaluate(&long, false);
+	c.wait("long row", || calc_rows(c).len() == before + 1)?;
+	c.h.pump(300);
+	let (min, _, _, _) = v.root.measure(gtk::Orientation::Horizontal, -1);
+	check(min <= 400, || format!("the Calculator needs {min} px"))?;
+	c.h.shot("21b-calculator-long-row.png")?;
+	// The cases after this one read the document's history.
+	w.activate("undo");
+	c.wait("long row undone", || calc_rows(c).len() == before)?;
 	Ok(())
 }
 

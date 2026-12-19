@@ -417,16 +417,29 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 	});
 }
 
-/// An expression in 2D, or the text as it is when it does not parse.
+/// An expression in 2D, or the text as it is when it does not parse. Each can be narrower than its text: a long error
+/// or text wraps, a long expression is cut off at the right (its tooltip and a click give it whole), so no row
+/// widens the history past the pane.
 fn math_or_text(text: &str) -> gtk::Widget {
+	let label = |text: &str| {
+		gtk::Label::builder()
+			.label(text)
+			.wrap(true)
+			.wrap_mode(gtk::pango::WrapMode::WordChar)
+			.build()
+	};
 	if text.starts_with("Error") {
-		let l = gtk::Label::new(Some(text));
+		let l = label(text);
 		l.add_css_class("calc-error");
 		return l.upcast();
 	}
 	match nspire_math::parse(text) {
-		Ok(n) => MathView::new(Some(&n)).upcast(),
-		Err(_) => gtk::Label::new(Some(text)).upcast(),
+		Ok(n) => {
+			let v = MathView::new(Some(&n));
+			v.set_shrinkable();
+			v.upcast()
+		}
+		Err(_) => label(text).upcast(),
 	}
 }
 
@@ -439,10 +452,12 @@ impl CalcView {
 	pub fn new(tab: &DocTab, pane: PaneId, calc: &Calculator) -> CalcView {
 		let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		list.add_css_class("calc-history");
+		// The scrollbar takes its own strip: drawn over the rows it hid the right end of every result.
 		let scroll = gtk::ScrolledWindow::builder()
 			.child(&list)
 			.vexpand(true)
 			.hscrollbar_policy(gtk::PolicyType::Never)
+			.overlay_scrolling(false)
 			.build();
 		let stored = calc
 			.entry_line_expr()

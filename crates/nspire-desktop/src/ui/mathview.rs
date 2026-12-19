@@ -14,6 +14,9 @@ use nspire_math::layout::{FontMetrics, Item, Layout, TextExtent, TextStyle};
 /// Space around the drawing, in pixels.
 const PAD: f64 = 2.0;
 
+/// The narrowest a shrinkable view gets, in pixels.
+const SHRUNK_WIDTH: i32 = 48;
+
 mod imp {
 	use std::cell::{Cell, RefCell};
 	use std::sync::OnceLock;
@@ -26,6 +29,8 @@ mod imp {
 	pub struct MathView {
 		pub node: RefCell<Option<MathNode>>,
 		pub layout: RefCell<Option<Layout>>,
+		/// May be narrower than the expression: the rest is cut off ([`super::MathView::set_shrinkable`]).
+		pub shrink: Cell<bool>,
 	}
 
 	#[glib::object_subclass]
@@ -42,7 +47,7 @@ mod imp {
 			let l = self.obj().layout();
 			if orientation == gtk::Orientation::Horizontal {
 				let w = (l.width + 2.0 * PAD).ceil() as i32;
-				(w, w, -1, -1)
+				(if self.shrink.get() { w.min(SHRUNK_WIDTH) } else { w }, w, -1, -1)
 			} else {
 				let h = (l.ascent + l.descent + 2.0 * PAD).ceil() as i32;
 				let base = (l.ascent + PAD).round() as i32;
@@ -342,6 +347,14 @@ impl MathView {
 		let v = MathView::default();
 		v.set_node(node);
 		v
+	}
+
+	/// Let the view be narrower than its expression, which it then cuts off at the right: one long expression in a
+	/// row must not widen every row past the pane.
+	pub fn set_shrinkable(&self) {
+		self.imp().shrink.set(true);
+		self.set_overflow(gtk::Overflow::Hidden);
+		self.queue_resize();
 	}
 
 	/// Show another expression.
