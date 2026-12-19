@@ -112,6 +112,22 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 	c.h.shot("graphs-relation-new.png")?;
 	w.activate("undo");
 	c.wait("rel3 undone", || relations().len() == 2)?;
+	// Down steps the entry to rel4; Enter defines rel4, the name shown. Undo rebuilt the view.
+	let v = view().ok_or("no Graphs view")?;
+	menu("relation")?;
+	c.wait("rel3 again", || v.entry_shown() && v.prompt.label() == "rel3(x,y):")?;
+	v.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Down"])?;
+	c.wait("rel4", || v.prompt.label() == "rel4(x,y):")?;
+	v.entry.set_text("y=2");
+	v.entry.set_position(-1);
+	c.h.xdotool(&["key", "Return"])?;
+	let names = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Graphs(g)) => g.relations.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
+		_ => Vec::new(),
+	};
+	c.wait("rel4 defined", || names() == ["rel1", "rel2", "rel4"])?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

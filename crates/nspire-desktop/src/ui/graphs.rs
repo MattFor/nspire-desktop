@@ -1059,9 +1059,11 @@ impl GraphsView {
 		for r in self.relations.take() {
 			self.marks.remove(&r.label);
 		}
+		// Each relation is sampled on every redraw: as many as the entry line has slots.
 		*self.relations.borrow_mut() = graphs
 			.relations
 			.iter()
+			.take(SLOTS as usize)
 			.filter_map(|r| Relation::parse(r, colour_of(r.colour, dark), angle))
 			.collect();
 		for r in self.relations.borrow().iter() {
@@ -2881,11 +2883,6 @@ impl GraphsView {
 			return;
 		};
 		let name = format!("rel{}", self.slot.get());
-		let exists = self
-			.relations
-			.borrow()
-			.iter()
-			.any(|r| r.name.eq_ignore_ascii_case(&name));
 		let relation = match nspire_math::parse(text) {
 			Ok(r) if nspire_doc::apps::is_relation(&r) => r,
 			_ => {
@@ -2898,7 +2895,7 @@ impl GraphsView {
 		let edit = Edit::Graphs {
 			pane: self.pane,
 			edit: GraphsEdit::SetRelation {
-				name: exists.then_some(name),
+				name: Some(name),
 				relation,
 			},
 		};

@@ -1111,9 +1111,24 @@ fn relations_are_saved_as_ti_writes_them() {
 	for bad in ["x+1", "x^2+z=1", "{1,2}=y"] {
 		assert!(relation(&mut doc, None, bad).is_err(), "{bad}");
 	}
-	assert!(relation(&mut doc, Some("rel9"), "y=x").is_err(), "no rel9");
 	doc.undo();
 	assert_eq!(shown(&doc)[0].1, "x^2+y^2=9", "undo");
+	// A new one takes the name the entry line shows when it is free.
+	relation(&mut doc, Some("rel9"), "y=x").expect("rel9");
+	assert_eq!(shown(&doc)[2].0, "rel9");
+	define(&mut doc, "f1", "x");
+	assert!(relation(&mut doc, Some("f1"), "y=x").is_err(), "a taken name");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::DeleteAll,
+	})
+	.expect("deleted");
+	assert!(
+		!problem_xml(&doc).contains("<n>rel1</n>"),
+		"Delete all drops the relations' variables"
+	);
+	relation(&mut doc, None, "y=x").expect("again");
+	assert_eq!(shown(&doc)[0].0, "rel1");
 	assert!(nspire_doc::apps::is_relation(
 		&nspire_math::parse("x*y≤1").expect("parses")
 	));

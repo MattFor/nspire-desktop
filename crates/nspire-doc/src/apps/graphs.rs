@@ -286,10 +286,11 @@ pub enum GraphsEdit {
 		/// N as for [`GraphsEdit::AddParametric`].
 		slot: Option<u32>,
 	},
-	/// Defines relation `relN(x,y)`: `x^2+y^2=9`, or an inequality such as `y>x^2`. `name` `None` adds one under
-	/// the first free N in the next colour; an existing one is redefined in place. Its variable follows.
+	/// Defines relation `relN(x,y)`: `x^2+y^2=9`, or an inequality such as `y>x^2`. An existing one is redefined
+	/// in place; a new one takes the next colour, under `name` when it is free or else the first free N. Its
+	/// variable follows.
 	SetRelation {
-		/// `rel1`, or `None` for a new one.
+		/// `rel1`, or `None` for a new one under the first free N.
 		name: Option<String>,
 		/// The relation: `=`, `<`, `≤`, `>` or `≥` between two expressions in x and y.
 		relation: MathNode,
@@ -1523,7 +1524,8 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 				.functions
 				.iter()
 				.map(|f| f.name.clone())
-				.chain(g.curves.into_iter().flat_map(|c| c.names));
+				.chain(g.curves.into_iter().flat_map(|c| c.names))
+				.chain(g.relations.into_iter().map(|r| r.name));
 			for name in names.collect::<Vec<_>>() {
 				sym::remove(root, &name);
 			}
@@ -1705,24 +1707,40 @@ fn set_relation(
 	let taken: Vec<String> = sym::read(root).into_iter().map(|v| v.name).collect();
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let g = read(w, ns);
-	let (name, colour) = match name {
-		Some(name) => {
-			let r = g
-				.relations
-				.iter()
-				.find(|r| sym::same_name(&r.name, &name))
-				.ok_or_else(|| invalid(format!("no relation {name}")))?;
+	let win = g.window.unwrap_or(Window::STANDARD);
+	// TI's step for an inequality: a fiftieth of the x range (s8, K).
+	let step = ti_number((win.xmax - win.xmin) / 50.0);
+	let flags = if equation { 1 } else { 7 };
+	let fill = |colour: u32| if equation { 268_435_199 } else { colour };
+	let existing = name
+		.as_deref()
+		.and_then(|n| g.relations.iter().find(|r| sym::same_name(&r.name, n)));
+	let (name, colour) = match existing {
+		Some(r) => {
 			let (name, gid, alco) = (r.name.clone(), r.id.ok_or_else(|| structure("graph_r"))?, r.colour);
 			let objs = objs_mut(w, ns)?;
 			let eid = object_mut(objs, ns, gid)
 				.map(|g| parents(g, ns))
 				.and_then(|p| p.get(1).copied())
 				.ok_or_else(|| structure("graph_r"))?;
-			for (id, keys) in [(eid, &["expr", "relv"][..]), (gid, &["rlst", "expr"][..])] {
-				let e = object_mut(objs, ns, id).ok_or_else(|| structure("relation"))?;
-				for (i, k) in keys.iter().enumerate() {
-					set_text(e, ns, k, if id == eid && i == 0 { &typed } else { &stored });
-				}
+			// The general form a new relation gets: TI's classification of the old text no longer holds.
+			let e = object_mut(objs, ns, eid).ok_or_else(|| structure("relation"))?;
+			for (k, v) in [("expr", typed.as_str()), ("relv", &stored), ("xtpe", "4")] {
+				set_text(e, ns, k, v);
+			}
+			let gr = object_mut(objs, ns, gid).ok_or_else(|| structure("relation"))?;
+			for (k, v) in [
+				("rlst", stored.as_str()),
+				("expr", &stored),
+				("rlfl", &flags.to_string()),
+				("cful", ""),
+				("type", "0"),
+				("afco", &fill(alco).to_string()),
+			] {
+				set_text(gr, ns, k, v);
+			}
+			if let Some(range) = child_mut(gr, ns, "graph_rg") {
+				set_text(range, ns, "step", &step);
 			}
 			if let Some(l) = objs
 				.children
@@ -1735,16 +1753,19 @@ fn set_relation(
 			(name, COLOURS.iter().find(|c| c.1 == alco).map_or(COLOURS[0].0, |c| c.0))
 		}
 		None => {
-			let name = (1..=99)
-				.map(|i| format!("rel{i}"))
-				.find(|n| {
-					!taken.iter().any(|t| sym::same_name(t, n))
-						&& !g.relations.iter().any(|r| sym::same_name(&r.name, n))
-				})
-				.ok_or_else(|| invalid("no free graph name"))?;
+			let free = |n: &String| {
+				!taken.iter().any(|t| sym::same_name(t, n)) && !g.relations.iter().any(|r| sym::same_name(&r.name, n))
+			};
+			let name = match name {
+				Some(n) if free(&n) => n,
+				Some(n) => return Err(invalid(format!("{n} is already defined"))),
+				None => (1..=99)
+					.map(|i| format!("rel{i}"))
+					.find(free)
+					.ok_or_else(|| invalid("no free graph name"))?,
+			};
 			let (sym_colour, colour) = COLOURS[g.relations.len() % COLOURS.len()];
 			let page = Page::new(g.window, g.surface);
-			let win = g.window.unwrap_or(Window::STANDARD);
 			let objs = objs_mut(w, ns)?;
 			let eid = free_ids(objs, ns, 3)?;
 			let (gid, lid) = (eid + 1, eid + 2);
@@ -1774,9 +1795,7 @@ fn set_relation(
 				<{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb>\
 				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:label>",
 				// TI's step for an inequality: a fiftieth of the x range (s8, K).
-				step = ti_number((win.xmax - win.xmin) / 50.0),
-				flags = if equation { 1 } else { 7 },
-				fill = if equation { 268_435_199 } else { colour },
+				fill = fill(colour),
 				chrs = xml::escape(&format!("1 1 3 0 0 0 {typed}\n")),
 				x = ti_number(lx),
 				y = ti_number(ly),
@@ -2495,6 +2514,44 @@ mod tests {
 		apply(&mut root, [0, 0], &ns, show).expect("shown");
 		let page = root.element_mut(&[0, 0]).expect("page");
 		assert!(read(page, &ns).relations[1].visible);
+	}
+
+	#[test]
+	fn a_relation_ti_classified_is_redefined_in_the_general_form() {
+		// TI's own `y>x^2` (s8, K): solved for y, a parabola.
+		let objects = "<gg:expression><gg:id>33</gg:id><gg:expr>y&gt;x^2</gg:expr><gg:prms>x,y</gg:prms><gg:xtpe>3</gg:xtpe>\
+			<gg:acol>16646144</gg:acol><gg:relv>x^(2)</gg:relv><gg:lbl>rel2</gg:lbl></gg:expression><gg:graph_r><gg:id>34</gg:id>\
+			<gg:par>1 33 </gg:par><gg:graph_rg><gg:step>0.1</gg:step><gg:nmpt>49</gg:nmpt></gg:graph_rg><gg:rllb>rel2</gg:rllb>\
+			<gg:rlst>y&gt;x^(2)</gg:rlst><gg:rlfl>7</gg:rlfl><gg:cful>par_vtx_x(1,0,0)</gg:cful><gg:expr>x^2</gg:expr>\
+			<gg:type>2</gg:type><gg:alco>16646144</gg:alco><gg:afco>16646144</gg:afco><gg:asho>1</gg:asho></gg:graph_r>";
+		let (mut root, ns) = page_with(objects);
+		// The problem's variables go first, as in a document.
+		root.children.insert(0, Node::Element(Element::new("sym")));
+		let set = |root: &mut Element, text: &str| {
+			let edit = GraphsEdit::SetRelation {
+				name: Some("rel2".into()),
+				relation: nspire_math::parse(text).expect("parses"),
+			};
+			apply(root, [1, 0], &ns, edit).expect("redefined");
+			let xml = root.to_xml();
+			let field = |k: &str| {
+				let gr = &xml[xml.find("<gg:graph_r>").expect("graph_r")..];
+				let at = gr.find(&format!("<gg:{k}>")).expect(k) + k.len() + 5;
+				gr[at..at + gr[at..].find('<').expect("end")].to_owned()
+			};
+			["rlfl", "afco", "type", "cful", "expr", "step"].map(field)
+		};
+		assert_eq!(
+			set(&mut root, "x^2+y^2=4"),
+			["1", "268435199", "0", "", "x^(2)+y^(2)=4", "0.4"]
+		);
+		assert_eq!(set(&mut root, "y<x"), ["7", "16646144", "0", "", "y&lt;x", "0.4"]);
+		let xml = root.to_xml();
+		assert!(
+			xml.contains("<gg:expr>y&lt;x</gg:expr><gg:prms>x,y</gg:prms><gg:xtpe>4</gg:xtpe>"),
+			"{xml}"
+		);
+		assert!(xml.contains("<gg:relv>y&lt;x</gg:relv>"), "{xml}");
 	}
 
 	#[test]
