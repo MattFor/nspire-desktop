@@ -74,7 +74,12 @@ EOF
     alpine)
         sources
         cp packaging/alpine/APKBUILD "$work/src/"
+        export ABUILD_USERDIR="$work/abuild"
         abuild-keygen -a -n -q
+        # The repository index checks each .apk against trusted keys; this user cannot add the new key to /etc/apk/keys.
+        mkdir "$work/keys"
+        cp "$ABUILD_USERDIR"/*.rsa.pub "$work/keys/"
+        export APK="apk --keys-dir $work/keys"
         (cd "$work/src" && SRCDEST=$work/src REPODEST=$out abuild checksum && SRCDEST=$work/src REPODEST=$out abuild -r -d)
         ;;
     *)
