@@ -91,7 +91,8 @@ pub fn editor_datastats_curve(c: &Ctx) -> Result<(), String> {
 }
 
 /// Lists & Spreadsheet's Normal Cdf with `Shade area` checked: the cell, its variables and a Data & Statistics pane
-/// with the shaded curve come as one step, beside the Lists pane. A second Draw splits the right side.
+/// with the shaded curve come as one step, beside the Lists pane. A second Draw splits the right side, a third makes
+/// four panes, and a fourth goes on a new page, which shows.
 pub fn editor_lists_draw(c: &Ctx) -> Result<(), String> {
 	use super::{activate_with, find_button, find_named};
 	use gtk::prelude::*;
@@ -103,9 +104,8 @@ pub fn editor_lists_draw(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Lists);
 	c.wait("Lists page", || t.lists_view().is_some())?;
-	let ask = |id: &str, title: &str, values: &[(&str, &str)], shot: Option<&str>| -> Result<(), String> {
+	let ask = |col: i32, id: &str, title: &str, values: &[(&str, &str)], shot: Option<&str>| -> Result<(), String> {
 		let v = t.lists_view().ok_or("lists")?;
-		let col = i32::try_from(t.pane_count() - 1).unwrap_or(0);
 		v.select(Selection::at(Pos::new(col, 1)));
 		activate_with(c, "lists-menu", id)?;
 		let (dlg, _) = c.h.dialog(title, 10)?;
@@ -154,6 +154,7 @@ pub fn editor_lists_draw(c: &Ctx) -> Result<(), String> {
 		_ => None,
 	};
 	ask(
+		0,
 		"stat:normCdf",
 		"Normal Cdf",
 		&[("Lower Bound:", "0"), ("Upper Bound:", "1")],
@@ -172,6 +173,7 @@ pub fn editor_lists_draw(c: &Ctx) -> Result<(), String> {
 	t.redo();
 	c.wait("redo", || t.pane_count() == 2 && names().len() == 4)?;
 	ask(
+		1,
 		"stat:tPdf",
 		"t Pdf",
 		&[("X Value:", "0.5"), ("Deg of Freedom, df:", "3")],
@@ -185,6 +187,25 @@ pub fn editor_lists_draw(c: &Ctx) -> Result<(), String> {
 		format!("{:?}", names())
 	})?;
 	c.h.shot("lists-draw-two.png")?;
+	let layout = || t.doc.borrow().problem(0).and_then(|p| p.page(0).map(|g| g.layout()));
+	let fields = [("Upper Bound:", "4"), ("Deg of Freedom, df:", "3")];
+	ask(2, "stat:chi2Cdf", "χ² Cdf", &fields, None)?;
+	c.wait("four panes", || {
+		t.pane_count() == 4 && curve(3).is_some_and(|k| k.subtype == 16)
+	})?;
+	check(layout().is_ok_and(|l| l == nspire_doc::Layout::FOUR), || {
+		format!("{:?}", layout())
+	})?;
+	let fields = [("X Value:", "1"), ("Numerator df:", "5"), ("Denominator df:", "7")];
+	ask(3, "stat:FPdf", "F Pdf", &fields, None)?;
+	let pages = || t.doc.borrow().problem(0).map_or(0, |p| p.page_count());
+	let second = nspire_doc::PageId { problem: 0, page: 1 };
+	c.wait("a new page, shown", || {
+		pages() == 2 && t.page() == second && t.datastats_view().is_some()
+	})
+	.map_err(|e| format!("{e}: {} pages, on {:?}", pages(), t.page()))?;
+	c.h.pump(300);
+	c.h.shot("lists-draw-page.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

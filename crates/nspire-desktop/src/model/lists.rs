@@ -1343,6 +1343,8 @@ pub struct Run {
 	pub edits: Vec<ListsEdit>,
 	/// Edits stored after the page's in the same step (Draw's link, variables and Data & Statistics pane).
 	pub after: Vec<nspire_doc::Edit>,
+	/// The page to show once stored (the new page of a fourth Draw).
+	pub show: Option<nspire_doc::PageId>,
 }
 
 impl Run {
@@ -1360,6 +1362,7 @@ impl Run {
 				.collect(),
 			edits,
 			after: Vec::new(),
+			show: None,
 		}
 	}
 }

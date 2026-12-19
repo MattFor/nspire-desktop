@@ -1244,6 +1244,11 @@ pub fn curve(page: &DataStats, vars: &[Variable]) -> Option<Curve> {
 	})
 }
 
+/// TI's F (U+F021) as a plain F: the page's fonts have no glyph for it.
+fn plain_f(text: &str) -> String {
+	text.replace('\u{F021}', "F")
+}
+
 /// TI's `Area:` text: six significant digits without the 0 before the point (`Area: .539788`, run 8).
 pub fn area_text(v: f64) -> String {
 	let s = significant(v);
@@ -1261,7 +1266,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 		.checked_sub(14)
 		.and_then(|i| StatCurve::NAMES.get(usize::try_from(i).ok()?));
 	let mut s = Scene {
-		x_caption: name.map(|n| n.4.to_owned()),
+		x_caption: name.map(|n| plain_f(n.4)),
 		y_caption: Some("Density".into()),
 		..Scene::default()
 	};
@@ -1307,7 +1312,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 		}
 	}
 	s.anchored.push((
-		c.label.clone(),
+		plain_f(&c.label),
 		width * 189.0 / PAGE.0,
 		height * 97.0 / PAGE.1,
 		0.0,

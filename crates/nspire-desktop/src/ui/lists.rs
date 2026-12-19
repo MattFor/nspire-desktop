@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, pango};
 use nspire_doc::apps::{App, DEFAULT_WIDTH, ListsEdit, MAX_WIDTH, Spreadsheet};
-use nspire_doc::{Change, Edit, PaneId};
+use nspire_doc::{Change, Edit, PageId, PaneId};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
@@ -873,11 +873,16 @@ impl ListsView {
 	/// Store typed entries (empty text clears a cell) and column formulas (`None` removes one), and compute them
 	/// and every formula that reads them on the problem's engine; all of it goes into the document as one step.
 	fn store_cells(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>) {
-		self.store_with(entries, formulas, Vec::new());
+		self.store_with(entries, formulas, (Vec::new(), None));
 	}
 
-	/// [`Self::store_cells`] with `after` stored in the same step ([`model::Run::after`]).
-	fn store_with(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>, after: Vec<Edit>) {
+	/// [`Self::store_cells`] with edits stored in the same step and a page shown after it ([`model::Run::after`]).
+	fn store_with(
+		&self,
+		entries: Vec<(usize, u32, String)>,
+		formulas: Vec<(usize, Option<String>)>,
+		(after, show): (Vec<Edit>, Option<PageId>),
+	) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let mut sheet = self.sheet.borrow().clone();
 		let mut jobs = Vec::new();
@@ -947,6 +952,7 @@ impl ListsView {
 		}
 		let mut job = model::Run::new(&sheet, jobs, edits);
 		job.after = after;
+		job.show = show;
 		self.run_job(&tab, sheet, job);
 	}
 
@@ -1360,10 +1366,11 @@ impl ListsView {
 	}
 
 	/// Draw's edits for `command` of form `id` in cell `column`, `row`: the cell's link, the variables that hold its
-	/// values and a Data & Statistics pane with the curve (TI runs 7 and 8). None when a value is not a number.
-	fn draw_edits(&self, id: &str, command: &str, column: usize, row: u32) -> Vec<Edit> {
+	/// values and a Data & Statistics pane with the curve (TI runs 7 and 8), and the page to show when the curve went
+	/// on a new one. No edits when a value is not a number.
+	fn draw_edits(&self, id: &str, command: &str, column: usize, row: u32) -> (Vec<Edit>, Option<PageId>) {
 		let Some(tab) = self.tab.upgrade() else {
-			return Vec::new();
+			return (Vec::new(), None);
 		};
 		let vars = {
 			let doc = tab.doc.borrow();
@@ -1372,7 +1379,7 @@ impl ListsView {
 				.unwrap_or_default()
 		};
 		let Some(d) = model::drawn(id, command, model::first_free(&vars)) else {
-			return Vec::new();
+			return (Vec::new(), None);
 		};
 		let link = Edit::Lists {
 			pane: self.pane,
@@ -1389,12 +1396,13 @@ impl ListsView {
 				.into_iter()
 				.map(|variable| Edit::SetVariable { problem, variable }),
 		);
-		let page = nspire_doc::PageId {
+		let page = PageId {
 			problem,
 			page: self.pane.page,
 		};
-		edits.extend(super::datastats::curve_edits(&tab, page, d.curve, d.window).0);
-		edits
+		let (pane, show) = super::datastats::curve_edits(&tab, page, d.curve, d.window);
+		edits.extend(pane);
+		(edits, show)
 	}
 
 	/// A statistics dialog's output: column `r` loses its formula and gets the labels, `r + 1` gets `formula` and
@@ -1656,9 +1664,9 @@ fn commit(
 	edits: Vec<ListsEdit>,
 	variables: Vec<Edit>,
 	after: Vec<Edit>,
-) {
+) -> bool {
 	if tab.is_read_only() || (edits.is_empty() && after.is_empty()) {
-		return;
+		return false;
 	}
 	// One change of the page: each edit alone would copy the whole problem (65 ms on a full page).
 	let edit = match edits.len() {
@@ -1669,13 +1677,11 @@ fn commit(
 	let mut edits: Vec<Edit> = edit.map(|edit| Edit::Lists { pane, edit }).into_iter().collect();
 	edits.extend(variables);
 	edits.extend(after);
-	if tab.transaction(label, edits, view.map(|_| pane), false) {
-		if let Some(v) = view {
-			v.reload(tab);
-		}
-	} else if let Some(v) = view {
+	let stored = tab.transaction(label, edits, view.map(|_| pane), false);
+	if let Some(v) = view {
 		v.reload(tab);
 	}
+	stored
 }
 
 /// After another application changed the document (a list or variable stored in the Calculator): the formulas of each
@@ -1776,6 +1782,7 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 		values,
 		mut edits,
 		after: later,
+		show,
 	} = job;
 	glib::spawn_future_local(async move {
 		let results = cas
@@ -1811,7 +1818,11 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 				{
 					v.reload(&tab);
 				}
-				commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits, variables, later);
+				if commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits, variables, later)
+					&& let Some(page) = show
+				{
+					tab.go_to(page);
+				}
 			}
 			Err(msg) => {
 				if let Some(v) = &view {
