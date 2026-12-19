@@ -1,3 +1,5 @@
 /target
 # TI-derived study material (guide transcriptions, oracle outputs, screenshots): local only
 /_study
+# Written by packaging/flatpak/build from Cargo.lock.
+packaging/flatpak/cargo-sources.json

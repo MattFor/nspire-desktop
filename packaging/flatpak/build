@@ -1,0 +1,43 @@
+#!/bin/sh
+# Builds the Flatpak bundle of Nspire Desktop: one file that installs on any distribution with Flatpak.
+#
+#   packaging/flatpak/build [OUT]   OUT (default target/flatpak) gets nspire-desktop.flatpak, the repo and the caches
+#
+# Needs flatpak-builder (or the org.flatpak.Builder app from Flathub), uv or python3 with aiohttp, PyYAML and
+# tomlkit for the crate list, network for the first build, and a checkout of nspire-driver next to this repo.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+id=com.mattfor.NspireDesktop
+out=${1:-$here/../../target/flatpak}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+# The crates of Cargo.lock as offline sources; written next to the manifest, which names it.
+gen_rev=41c20aa10819cdb2a4f3ca171758a96d1955c018
+gen_sha=0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380
+gen=$out/flatpak-cargo-generator.py
+if ! echo "$gen_sha  $gen" | sha256sum -c - >/dev/null 2>&1; then
+    curl -fsSL -o "$gen" "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$gen_rev/cargo/flatpak-cargo-generator.py"
+    echo "$gen_sha  $gen" | sha256sum -c - >/dev/null
+fi
+if command -v uv >/dev/null; then
+    uv run --quiet "$gen" "$here/../../Cargo.lock" -o "$here/cargo-sources.json"
+else
+    python3 "$gen" "$here/../../Cargo.lock" -o "$here/cargo-sources.json"
+fi
+
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+if command -v flatpak-builder >/dev/null; then
+    set -- flatpak-builder --install-deps-from=flathub
+else
+    # This flatpak-builder cannot install from the sandbox: `flatpak install --user flathub org.gnome.Sdk//51
+    # org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable` first, with the branches of the manifest.
+    # The app sees the checkouts and OUT through these grants; it reads FLATPAK_USER_DIR when one is set.
+    src=$(cd "$here/../../.." && pwd)
+    set -- flatpak run --filesystem="$src" --filesystem="$out" ${FLATPAK_USER_DIR:+--filesystem="$FLATPAK_USER_DIR" --env=FLATPAK_USER_DIR="$FLATPAK_USER_DIR"} org.flatpak.Builder
+fi
+"$@" --user --force-clean --state-dir="$out/state" --repo="$out/repo" \
+    ${FLATPAK_BUILDER_JOBS:+--jobs="$FLATPAK_BUILDER_JOBS"} "$out/build" "$here/$id.yml"
+# The runtime comes from Flathub when the bundle is installed.
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$out/repo" "$out/nspire-desktop.flatpak" "$id"
+echo "built $out/nspire-desktop.flatpak"

@@ -1,0 +1,94 @@
+# Flatpak manifest of Nspire Desktop. Build the bundle with packaging/flatpak/build, which writes the crate list
+# cargo-sources.json next to this file first. Not a Flathub submission: the dir sources need both checkouts.
+id: com.mattfor.NspireDesktop
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: nspire-desktop
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The handheld's USB device. --device=usb needs Flatpak 1.15.11, newer than Debian 12 and Ubuntu 22.04 ship.
+  - --device=all
+  # The Content Explorer shows documents on the computer.
+  - --filesystem=home
+  # The socket of nspired on the host, so the app shares the handheld with the file manager and the nspire CLI.
+  - --filesystem=xdg-run/nspired
+modules:
+  # Giac (GPL-3.0-or-later) answers the symbolic entries. The app runs it as a separate program and never links it.
+  # Only its command-line program is built, without the optional libraries the SDK lacks.
+  - name: giac
+    config-opts:
+      - --disable-static
+      - --disable-fltk
+      - --disable-gui
+      - --without-x
+      - --disable-ao
+      - --disable-samplerate
+      - --disable-curl
+      - --disable-glpk
+      - --disable-lapack
+      - --disable-gsl
+      - --disable-ecm
+      - --disable-bernmm
+      - --disable-ntl
+      - --disable-pari
+      - --disable-cocoa
+      - --disable-png
+      - --disable-micropy
+      - --disable-quickjs
+      - --disable-nls
+    cleanup:
+      - /include
+      - /lib/*.la
+      - /share/doc
+      - /share/giac/doc
+      - /share/giac/examples
+      - /share/info
+      - /share/man
+    sources:
+      - type: archive
+        url: https://www-fourier.univ-grenoble-alpes.fr/~parisse/debian/dists/stable/main/source/giac_2.1.0-7.tar.gz
+        sha256: a392ec533115de8773489f10297b3e6c8b30bc96ab4603846ae099660e491620
+
+  - name: nspire-desktop
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/nspire-desktop/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cd nspire-desktop && cargo build --release --locked -p nspire-desktop -p nspire-lua
+      - JOBS=$FLATPAK_BUILDER_N_JOBS nspire-desktop/crates/nspire-python/micropython/build.sh --offline --install nspire-desktop/target/release
+      - nspire-desktop/install --prefix /app --destdir / --bin-dir nspire-desktop/target/release
+    sources:
+      - type: dir
+        path: ../..
+        dest: nspire-desktop
+        skip:
+          - .git
+          - target
+          - _study
+          - crates/nspire-python/micropython/build
+          - crates/nspire-python/micropython/dl
+          - crates/nspire-python/micropython/out
+          - crates/nspire-python/micropython/src
+      # The desktop builds the driver crates by path, from ../nspire-driver.
+      - type: dir
+        path: ../../../nspire-driver
+        dest: nspire-driver
+        skip:
+          - .git
+          - target
+      - cargo-sources.json
+      # The pinned MicroPython release of crates/nspire-python/micropython/build.sh, which checks it again.
+      - type: file
+        url: https://github.com/micropython/micropython/archive/refs/tags/v1.29.0.tar.gz
+        sha256: 8072f6ad42c0e3bbfca88ed09bf8f1106ce207a39129af920f70081b8f2fe286
+        dest: nspire-desktop/crates/nspire-python/micropython/dl
+        dest-filename: micropython-1.29.0.tar.gz
