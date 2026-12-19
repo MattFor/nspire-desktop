@@ -23,11 +23,10 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-The app matches about 72 % of TI-Nspire CX CAS Student Software 6.3, counted over its menu items and weighted by
+The app matches about 74 % of TI-Nspire CX CAS Student Software 6.3, counted over its menu items and weighted by
 how much each application is used.
 
-- Graphs has no scatter plots, sequences or relations, and its table shows 100 rows from 0. Geometry has no
-  sliders, hyperbolas or path plots, and traces only points.
+- Graphs has no sequences or differential equations, and Geometry has no sliders or path plots.
 - DataQuest counts cells that TI marks as struck, so the figures of a run with struck data differ from TI's.
 - A Lua script that runs too long blocks the window for about a second before it is stopped.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
@@ -67,12 +66,17 @@ Open Nspire Desktop from the applications menu. Plug in a handheld and it shows 
 git clone https://github.com/MattFor/nspire-driver
 git clone https://github.com/MattFor/nspire-desktop
 cd nspire-desktop
-./install                # builds and installs into ~/.local
+./install                # builds, installs into ~/.local and opens .tns files with the app
 cargo test --workspace
 ```
 
+It needs Rust 1.92 or newer and GTK 4.12 or newer; [docs/install.md](docs/install.md) lists the rest and the crates.
 The tests run against nspire-driver's simulator. [CONTRIBUTING.md](CONTRIBUTING.md) has what the GUI suite needs,
-the lint commands and the hardware test; [docs/install.md](docs/install.md) lists the crates.
+the lint commands and the hardware test.
+
+## Removal
+
+`flatpak uninstall com.mattfor.NspireDesktop`, or `./install --uninstall` for a build from source.
 
 ## Contributing
 
