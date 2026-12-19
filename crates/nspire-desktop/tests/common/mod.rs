@@ -211,6 +211,14 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 static CHILD_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// Seconds after [`CHILD_START`] at which the running case started.
 static CASE_START: AtomicU64 = AtomicU64::new(0);
+/// The running case's last wait or xdotool command, named when the time limit ends the case.
+static STEP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn step(s: String) {
+	if let Ok(mut last) = STEP.lock() {
+		*last = s;
+	}
+}
 
 /// Call when a case starts: the child's time limit counts from here, not from the start of the whole run.
 pub fn case_started() {
@@ -230,7 +238,8 @@ fn child(tests: Tests) -> ExitCode {
 		while start.elapsed().as_secs() < CASE_START.load(Ordering::Relaxed) + limit {
 			std::thread::sleep(Duration::from_secs(1));
 		}
-		eprintln!("test child: one case ran for {limit} s");
+		let last = STEP.lock().map(|s| s.clone()).unwrap_or_default();
+		eprintln!("test child: one case ran for {limit} s; its last step: {last}");
 		std::process::abort();
 	});
 	gtk::init().expect("GTK on the private display");
@@ -284,22 +293,39 @@ pub struct Harness {
 }
 
 impl Harness {
-	/// Run the main loop for `ms` milliseconds.
+	/// Run the main loop for `ms` milliseconds, then until it has nothing ready.
 	pub fn pump(&self, ms: u64) {
 		let end = Instant::now() + Duration::from_millis(ms);
+		// On a loaded machine a frame can always be due, so the main loop may never run dry: stop waiting for that
+		// after 30 s and say so.
+		let cap = end + Duration::from_secs(30);
 		let ctx = glib::MainContext::default();
-		while Instant::now() < end {
-			while ctx.iteration(false) {}
-			std::thread::sleep(Duration::from_millis(5));
+		loop {
+			let idle = !ctx.iteration(false);
+			let now = Instant::now();
+			if idle && now >= end {
+				return;
+			}
+			if now >= cap {
+				let last = STEP.lock().map(|s| s.clone()).unwrap_or_default();
+				eprintln!("gui: the main loop did not run dry for 30 s after a pause of {ms} ms; last step: {last}");
+				return;
+			}
+			if idle {
+				std::thread::sleep(Duration::from_millis(5));
+			}
 		}
 	}
 
 	/// Pump until `cond` holds, at most `secs` seconds.
 	pub fn wait(&self, what: &str, secs: u64, mut cond: impl FnMut() -> bool) -> Result<(), String> {
+		step(format!("waiting for {what}"));
 		let end = Instant::now() + Duration::from_secs(secs);
 		let ctx = glib::MainContext::default();
 		loop {
-			while ctx.iteration(false) {}
+			// As in pump: a main loop that never runs dry must not hide the condition or the time limit.
+			let slice = (Instant::now() + Duration::from_millis(50)).min(end);
+			while Instant::now() < slice && ctx.iteration(false) {}
 			if cond() {
 				return Ok(());
 			}
@@ -378,6 +404,7 @@ impl Harness {
 
 	/// Run xdotool on the private display.
 	pub fn xdotool(&self, args: &[&str]) -> Result<String, String> {
+		step(format!("xdotool {}", args.join(" ")));
 		let out = Command::new("xdotool")
 			.args(args)
 			.env("DISPLAY", &self.display)
