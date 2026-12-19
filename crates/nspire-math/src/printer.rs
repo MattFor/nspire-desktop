@@ -162,6 +162,8 @@ impl<S: Sink> Printer<'_, S> {
 			MathNode::Constant(c) => self.constant(*c),
 			MathNode::Str(s) => {
 				self.ch('"');
+				// A document cannot hold most control characters (the value of `char(12)`): each prints as U+FFFD.
+				let s: String = s.chars().map(|c| if xml_char(c) { c } else { '\u{FFFD}' }).collect();
 				self.push(&s.replace('"', "\"\""));
 				self.ch('"');
 			}
@@ -555,10 +557,21 @@ fn atomic(n: &MathNode) -> bool {
 	}
 }
 
+/// Whether XML 1.0 can carry `c`, as `nspire_doc::xml::is_xml_char` (that crate builds on this one).
+fn xml_char(c: char) -> bool {
+	matches!(c, '\t' | '\n' | '\r' | ' '..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::parse;
+
+	#[test]
+	fn strings_print_only_what_a_document_holds() {
+		let s = MathNode::Str("a\u{c}\u{1}\"\tb".into());
+		assert_eq!(to_linear(&s), "\"a\u{FFFD}\u{FFFD}\"\"\tb\"");
+	}
 
 	/// Parse, print in TI's form, compare.
 	fn ti(input: &str, expected: &str) {

@@ -17,6 +17,9 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 		"editor_geometry_far_analytic_window",
 		editor_geometry_far_analytic_window,
 	),
+	("editor_calc_char_result", editor_calc_char_result),
+	("editor_lists_char_formula", editor_lists_char_formula),
+	("editor_lists_char_dependent", editor_lists_char_dependent),
 ];
 
 const PANE: PaneId = PaneId {
@@ -220,4 +223,121 @@ fn editor_geometry_far_analytic_window(c: &Ctx) -> Result<(), String> {
 	check(took < std::time::Duration::from_secs(10), || {
 		format!("opened in {took:?}")
 	})
+}
+
+fn calc_entries(doc: &Document) -> Vec<String> {
+	match doc.pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Calculator(c)) => c.entries.iter().map(|e| e.input.clone()).collect(),
+		_ => Vec::new(),
+	}
+}
+
+/// What the stored document holds of a Lists page: (column, row, formula) of every cell.
+fn lists_cells(t: &DocTab) -> Vec<(usize, u32, String)> {
+	match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(App::Lists(s)) => s
+			.columns
+			.iter()
+			.enumerate()
+			.flat_map(|(i, c)| c.cells.iter().map(move |x| (i, x.row, x.formula.clone())))
+			.collect(),
+		_ => Vec::new(),
+	}
+}
+
+/// `char(12)` evaluates to a character no document can hold: the entry and those after it are stored and saved.
+fn editor_calc_char_result(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let path = c.docs.join("kept-char-calc.tns");
+	w.save_tab_to(&t, &path)?;
+	calc_type(c, "2+2", false)?;
+	let first = calc_type(c, "char(12)", false).unwrap_or_else(|e| ("-".into(), e));
+	let second = calc_type(c, "1+1", false).unwrap_or_else(|e| ("-".into(), e));
+	c.h.pump(300);
+	close_dialogs(c);
+	let held = calc_inputs(&t, t.active_pane());
+	let saved = w.save_tab_to(&t, &path);
+	let back = std::fs::read(&path)
+		.ok()
+		.and_then(|b| Document::open(&b).ok())
+		.map(|d| calc_entries(&d))
+		.unwrap_or_default();
+	drop(t);
+	close_unsaved(c)?;
+	check(back == ["2+2", "char(12)", "1+1"], || {
+		format!("rows {first:?} {second:?}; the tab holds {held:?}; Save gave {saved:?}, the file holds {back:?}")
+	})
+}
+
+/// The same on a Lists page: 7 in A1, `=char(12)` in A2, then 5 in B1. The formula and the cells after it stay.
+fn editor_lists_char_formula(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists", || t.lists_view().is_some())?;
+	let path = c.docs.join("kept-char-lists.tns");
+	w.save_tab_to(&t, &path)?;
+	focus_main(c)?;
+	type_keys(c, "7\r")?;
+	c.wait("A1", || lists_cells(&t).len() == 1)?;
+	type_keys(c, "=char(12)\r")?;
+	c.h.pump(3000);
+	close_dialogs(c);
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Right", "Up", "Up"])?;
+	type_keys(c, "5\r")?;
+	c.h.pump(3000);
+	close_dialogs(c);
+	let held = lists_cells(&t);
+	let saved = w.save_tab_to(&t, &path);
+	let back = std::fs::read(&path)
+		.ok()
+		.and_then(|b| Document::open(&b).ok())
+		.and_then(|d| match d.pane(t.active_pane()).and_then(|p| p.app()) {
+			Ok(App::Lists(s)) => Some(s.columns.iter().map(|c| c.cells.len()).sum::<usize>()),
+			_ => None,
+		});
+	drop(t);
+	close_unsaved(c)?;
+	let kept = held.iter().any(|x| x.0 == 0 && x.1 == 2 && x.2 == "=char(12)")
+		&& held.iter().any(|x| x.0 == 1 && x.1 == 1 && x.2 == "5");
+	check(kept && back == Some(3), || {
+		format!("the page holds {held:?}, Save gave {saved:?}, the file holds {back:?} cells")
+	})
+}
+
+/// A1 holds `=char(b1)` and B1 65. Typing 12 into B1, a plain number, makes A1's value a character no document can
+/// hold: B1's 12 is stored all the same.
+fn editor_lists_char_dependent(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists", || t.lists_view().is_some())?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Right"])?;
+	type_keys(c, "65\r")?;
+	c.wait("B1", || lists_cells(&t).iter().any(|x| x.0 == 1 && x.2 == "65"))?;
+	c.h.xdotool(&["key", "Left", "Up"])?;
+	type_keys(c, "=char(b1)\r")?;
+	c.wait("A1", || lists_cells(&t).iter().any(|x| x.0 == 0 && x.2 == "=char(b1)"))?;
+	w.save_tab_to(&t, &c.docs.join("kept-char-dependent.tns"))?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(nspire_desktop::model::lists::Selection::at(
+		nspire_desktop::model::lists::Pos::new(1, 1),
+	));
+	focus_main(c)?;
+	type_keys(c, "12\r")?;
+	c.h.pump(3000);
+	close_dialogs(c);
+	let held = lists_cells(&t);
+	let dirty = t.dirty();
+	drop((v, t));
+	close_unsaved(c)?;
+	check(
+		held.iter().any(|x| x.0 == 1 && x.1 == 1 && x.2 == "12") && dirty,
+		|| format!("B1's 12 is not stored (dirty {dirty}): the page holds {held:?}"),
+	)
 }
