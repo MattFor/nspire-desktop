@@ -81,6 +81,7 @@ impl View {
 			View::Lists(v) => v.flush(),
 			View::Program(v) => v.flush(),
 			View::Graphs(v) => v.flush(),
+			View::Geometry(v) => v.flush(),
 			View::Question(v) => v.flush(),
 			_ => {}
 		}

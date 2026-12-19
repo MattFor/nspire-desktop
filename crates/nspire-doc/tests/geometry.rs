@@ -2360,3 +2360,35 @@ fn functions_on_an_analytic_geometry_page_survive_an_edit() {
 	doc.undo().expect("undoes the hide");
 	assert_eq!(xml(&doc), before);
 }
+
+/// Enter on the entry line hides the line (`ToolGrapher/vis` 0) as on a Graphs page and keeps `mode` 0: the page
+/// reopens with the analytic window, and Hide Analytic Window and its Undo work from there.
+#[test]
+fn the_analytic_window_stays_without_its_entry_line() {
+	let mut doc = Document::new(NewApp::Geometry);
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AnalyticWindow(true),
+	})
+	.expect("shows the window");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetEntryLine(false),
+	})
+	.expect("hides the entry line");
+	let mut doc = Document::open(&doc.save().expect("saves")).expect("opens");
+	let shown = |doc: &Document| Geometry::of(&doc.pane(PANE).expect("pane")).expect("Geometry").analytic;
+	let xml = |doc: &Document| doc.pane(PANE).expect("pane").element().to_xml();
+	let before = xml(&doc);
+	assert!(shown(&doc), "{before}");
+	assert!(before.contains("<gg:ToolGrapher><gg:vis>0</gg:vis>"), "{before}");
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AnalyticWindow(false),
+	})
+	.expect("hides the window");
+	assert!(!shown(&doc));
+	assert!(xml(&doc).contains("<gg:mode>2</gg:mode>"));
+	doc.undo().expect("undoes the hide");
+	assert_eq!(xml(&doc), before);
+}

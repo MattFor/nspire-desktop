@@ -270,6 +270,8 @@ pub struct Inner {
 	curves: RefCell<Vec<Curve>>,
 	/// Bumped on every compile request; a late answer to an older one is dropped.
 	generation: Cell<u64>,
+	/// While the analytic window shows: the page as a Graphs page, whose entry line is over this page.
+	graphs: RefCell<Option<(super::graphs::GraphsView, gtk::Widget)>>,
 }
 
 impl std::ops::Deref for GeometryView {
@@ -288,6 +290,23 @@ fn colour_of(stored: Option<u32>, fg: &gdk::RGBA) -> gdk::RGBA {
 	}
 	let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
 	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
+}
+
+/// Light text means a dark page.
+fn dark(fg: &gdk::RGBA) -> bool {
+	0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5
+}
+
+/// A function's stored colour as a Graphs page draws it: TI's palette, lighter on a dark page.
+fn graph_colour(stored: u32, fg: &gdk::RGBA) -> gdk::RGBA {
+	let c = colour_of(Some(stored), fg);
+	if c == *fg {
+		return c;
+	}
+	let byte = |v: f32| u32::from((v * 255.0).round() as u8);
+	let rgb = nspire_plot::page_colour(byte(c.red()) << 16 | byte(c.green()) << 8 | byte(c.blue()), dark(fg));
+	let part = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
+	gdk::RGBA::new(part(16), part(8), part(0), 1.0)
 }
 
 /// Farther than this from the widget, in pixels, cairo's fixed-point coordinates no longer hold a curve.
@@ -427,6 +446,7 @@ impl GeometryView {
 			analytic: RefCell::new(None),
 			curves: RefCell::new(Vec::new()),
 			generation: Cell::new(0),
+			graphs: RefCell::new(None),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, _, _| {
@@ -466,6 +486,7 @@ impl GeometryView {
 			})
 		});
 		self.set_curves(&tab, graphs.map(|g| g.functions).unwrap_or_default());
+		self.entry_line(&tab);
 		let (figure, ti) = page.as_ref().map(Geometry::figure).unwrap_or_default();
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
@@ -548,6 +569,77 @@ impl GeometryView {
 		});
 	}
 
+	/// While the analytic window shows, TI's entry line `f1(x)=` is over the page (run 11). It is the Graphs page's
+	/// own: Enter, Up and Down, its box and Ctrl+G work as there. That page's drawing is never shown.
+	fn entry_line(&self, tab: &DocTab) {
+		let analytic = self.analytic.borrow().is_some();
+		if analytic == self.graphs.borrow().is_some() {
+			return;
+		}
+		if let Some((_, line)) = self.graphs.borrow_mut().take() {
+			self.root.remove_overlay(&line);
+			return;
+		}
+		let g = super::graphs::GraphsView::new(tab, self.pane);
+		let Some(line) = g.entry_row.parent() else {
+			return;
+		};
+		g.root.remove_overlay(&line);
+		self.root.add_overlay(&line);
+		// Ctrl+T would split the page with a table no Geometry page shows.
+		let keys = super::keypad::controller();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		keys.connect_key_pressed(|_, key, _, state| {
+			if state.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::t | gdk::Key::T) {
+				glib::Propagation::Stop
+			} else {
+				glib::Propagation::Proceed
+			}
+		});
+		line.add_controller(keys);
+		// Enter defines the function and hides the line; the box shows or hides the graph.
+		let weak = Rc::downgrade(&self.0);
+		line.connect_visible_notify(move |l| {
+			if let Some(v) = weak.upgrade().map(GeometryView) {
+				if !l.is_visible() {
+					v.area.grab_focus();
+				}
+				glib::idle_add_local_once(move || v.reload());
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		g.check.connect_toggled(move |_| {
+			if let Some(v) = weak.upgrade().map(GeometryView) {
+				glib::idle_add_local_once(move || v.reload());
+			}
+		});
+		*self.graphs.borrow_mut() = Some((g, line));
+	}
+
+	/// Whether the entry line shows.
+	pub fn entry_shown(&self) -> bool {
+		self.graphs.borrow().as_ref().is_some_and(|(g, _)| g.entry_shown())
+	}
+
+	/// Ctrl+G, View ▸ Hide Entry Line and Graph Entry/Edit ▸ Function: the entry line, while the window shows.
+	fn show_entry(&self, shown: bool) {
+		let g = self.graphs.borrow().as_ref().map(|(g, _)| g.clone());
+		if let Some(g) = g {
+			g.show_entry(shown, true);
+			if !shown {
+				self.area.grab_focus();
+			}
+		}
+	}
+
+	/// Before a save or a page change: the entry line's state goes to the page as on a Graphs page.
+	pub fn flush(&self) {
+		let g = self.graphs.borrow().as_ref().map(|(g, _)| g.clone());
+		if let Some(g) = g {
+			g.flush();
+		}
+	}
+
 	/// The page point of `(x, y)` in the analytic window's coordinates.
 	fn window_point(a: &Analytic, x: f64, y: f64) -> Pt {
 		let ([sx, sy, sw, sh], w) = (a.surface, a.window);
@@ -585,7 +677,7 @@ impl GeometryView {
 				continue;
 			};
 			super::graphs::pen(cr, c.weight, c.style, false);
-			let colour = colour_of(Some(c.colour), &fg);
+			let colour = graph_colour(c.colour, &fg);
 			cr.set_source_rgba(
 				f64::from(colour.red()),
 				f64::from(colour.green()),
@@ -850,8 +942,7 @@ impl GeometryView {
 		// View ▸ Grid at the tick steps, under the axes: black at 15 % is TI's light grey 0xDADADA on white; a dark
 		// page needs more to show it.
 		if a.grid > 0 {
-			let dark = 0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5;
-			let alpha = if dark { 0.3 } else { 0.15 };
+			let alpha = if dark(&fg) { 0.3 } else { 0.15 };
 			cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), alpha);
 			cr.set_line_width(1.0);
 			let xs: Vec<f64> = marks(win.xmin, win.xmax, step(0.0))
@@ -946,7 +1037,7 @@ impl GeometryView {
 			} else {
 				plain.to_string()
 			};
-			let markup = match colour.map(|c| colour_of(Some(c), &fg)).filter(|c| *c != fg) {
+			let markup = match colour.map(|c| graph_colour(c, &fg)).filter(|c| *c != fg) {
 				Some(c) => {
 					let byte = |v: f32| (v * 255.0).round() as u8;
 					let hex = format!("{:02x}{:02x}{:02x}", byte(c.red()), byte(c.green()), byte(c.blue()));
@@ -1683,6 +1774,13 @@ impl GeometryView {
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		let plain = !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+		if state.contains(gdk::ModifierType::CONTROL_MASK)
+			&& matches!(key, gdk::Key::g | gdk::Key::G)
+			&& self.graphs.borrow().is_some()
+		{
+			self.show_entry(!self.entry_shown());
+			return glib::Propagation::Stop;
+		}
 		// Ctrl and Alt keys stay the app's shortcuts while a value or text is typed.
 		if plain && self.typing.borrow().is_some() {
 			self.type_value(key);
@@ -1835,7 +1933,7 @@ impl GeometryView {
 	pub fn tools(&self) -> Vec<crate::model::calcmenu::Item> {
 		let page = self.page.borrow();
 		let (analytic, scale) = page.as_ref().map_or((false, true), |p| (p.analytic, p.scale_bar));
-		crate::model::geometrymenu::menu(analytic, scale)
+		crate::model::geometrymenu::menu(analytic, scale, self.entry_shown())
 	}
 
 	/// A View item of the analytic window as one undo step, as on a Graphs page.
@@ -1890,6 +1988,10 @@ impl GeometryView {
 					},
 					GeometryEdit::AnalyticWindow(!shown),
 				);
+				// TI puts the caret in the entry line (run 9).
+				if !shown {
+					self.show_entry(true);
+				}
 				return;
 			}
 			"scale" => {
@@ -1898,6 +2000,14 @@ impl GeometryView {
 					if shown { "Hide Scale" } else { "Show Scale" },
 					GeometryEdit::ScaleBar(!shown),
 				);
+				return;
+			}
+			"entry-line" => {
+				self.show_entry(!self.entry_shown());
+				return;
+			}
+			"function" => {
+				self.show_entry(true);
 				return;
 			}
 			"hide-axes" | "hide-end-values" | "grid-none" | "grid-dots" | "grid-lines" => {

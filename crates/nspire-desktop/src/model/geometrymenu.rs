@@ -175,33 +175,11 @@ const WINDOW: &[Item] = &[
 			Off("MathDraw"),
 		],
 	),
-	Sub(
-		"View",
-		&[
-			Off("Graphing"),
-			Off("Plane Geometry"),
-			Off("3D Graphing"),
-			Separator,
-			Insert("Hide Analytic Window", "analytic-window"),
-			Insert("Hide Axes", "hide-axes"),
-			Sub(
-				"Grid",
-				&[
-					Insert("No Grid", "grid-none"),
-					Insert("Dot Grid", "grid-dots"),
-					Insert("Lined Grid", "grid-lines"),
-				],
-			),
-			Off("Hide Entry Line"),
-			Insert("Hide Axes End Values", "hide-end-values"),
-			Separator,
-			Off("Hide Object Selection Guides"),
-		],
-	),
+	WINDOW_VIEW[0],
 	Sub(
 		"Graph Entry/Edit",
 		&[
-			Off("Function"),
+			Insert("Function", "function"),
 			Off("Relation"),
 			Off("Equation Templates"),
 			Off("Parametric"),
@@ -271,10 +249,57 @@ const WINDOW: &[Item] = &[
 	SETTINGS,
 ];
 
+const GRID: Item = Sub(
+	"Grid",
+	&[
+		Insert("No Grid", "grid-none"),
+		Insert("Dot Grid", "grid-dots"),
+		Insert("Lined Grid", "grid-lines"),
+	],
+);
+
+/// View while the analytic window shows, with the entry line shown and with it hidden.
+const WINDOW_VIEW: [Item; 2] = [
+	Sub(
+		"View",
+		&[
+			Off("Graphing"),
+			Off("Plane Geometry"),
+			Off("3D Graphing"),
+			Separator,
+			Insert("Hide Analytic Window", "analytic-window"),
+			Insert("Hide Axes", "hide-axes"),
+			GRID,
+			Insert("Hide Entry Line", "entry-line"),
+			Insert("Hide Axes End Values", "hide-end-values"),
+			Separator,
+			Off("Hide Object Selection Guides"),
+		],
+	),
+	Sub(
+		"View",
+		&[
+			Off("Graphing"),
+			Off("Plane Geometry"),
+			Off("3D Graphing"),
+			Separator,
+			Insert("Hide Analytic Window", "analytic-window"),
+			Insert("Hide Axes", "hide-axes"),
+			GRID,
+			Insert("Show Entry Line", "entry-line"),
+			Insert("Hide Axes End Values", "hide-end-values"),
+			Separator,
+			Off("Hide Object Selection Guides"),
+		],
+	),
+];
+
 /// The menu of a Geometry page: Geometry's own, or the Graphs menu while the analytic window shows.
-pub fn menu(analytic: bool, scale_bar: bool) -> Vec<Item> {
+pub fn menu(analytic: bool, scale_bar: bool, entry_line: bool) -> Vec<Item> {
 	if analytic {
-		return WINDOW.to_vec();
+		let mut m = WINDOW.to_vec();
+		m[1] = WINDOW_VIEW[usize::from(!entry_line)];
+		return m;
 	}
 	let mut m = MENU.to_vec();
 	m[1] = VIEW[usize::from(!scale_bar)];

@@ -23,6 +23,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_analytic_window", editor_geometry_analytic_window),
 	("editor_geometry_analytic_view", editor_geometry_analytic_view),
 	("editor_geometry_analytic_functions", editor_geometry_analytic_functions),
+	("editor_geometry_entry_line", editor_geometry_entry_line),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1327,6 +1328,63 @@ pub fn editor_geometry_analytic_functions(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("back by undo", || drawn() == ["f1", "f2"] && label())?;
 	Ok(())
+}
+
+/// Show Analytic Window puts TI's entry line `f1(x)=` over the page with the caret in it. Enter defines f1, draws it
+/// in the window and hides the line, as on a Graphs page; Ctrl+G shows it again for f2. View ▸ Hide Entry Line hides
+/// it, the menu then reads Show Entry Line, and a save stores the hidden line with the window still shown.
+pub fn editor_geometry_entry_line(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let shown = || t.geometry_view().is_some_and(|v| v.entry_shown());
+	check(!shown(), || "an entry line without the window".into())?;
+	w.activate_with("geometry-menu", "analytic-window");
+	c.wait("the entry line", shown)?;
+	c.h.pump(100);
+	c.h.shot("geometry-entry-line.png")?;
+	let drawn = || t.geometry_view().map(|v| v.curve_names()).unwrap_or_default();
+	focus_main(c)?;
+	c.h.xdotool(&["type", "x*x"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1 drawn", || drawn() == ["f1"])?;
+	c.wait("the line hidden", || !shown())?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+g"])?;
+	c.wait("the line again", shown)?;
+	c.h.xdotool(&["type", "1-x"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f2 drawn", || drawn() == ["f1", "f2"])?;
+	w.activate_with("geometry-menu", "function");
+	c.wait("Function shows the line", shown)?;
+	let items = || {
+		t.tools_menu()
+			.map(|m| menu_labels(m.upcast_ref()).1)
+			.unwrap_or_default()
+	};
+	check(items().iter().any(|l| l == "Hide Entry Line"), || {
+		format!("{:?}", items())
+	})?;
+	w.activate_with("geometry-menu", "entry-line");
+	c.wait("hidden by the menu", || !shown())?;
+	check(items().iter().any(|l| l == "Show Entry Line"), || {
+		format!("{:?}", items())
+	})?;
+	let saved = t.bytes()?;
+	let saved = Document::open(&saved).map_err(|e| e.to_string())?;
+	let xml = saved.pane(PAGE).map_err(|e| e.to_string())?.element().to_xml();
+	check(
+		xml.contains("<gg:mode>0</gg:mode>") && xml.contains("<gg:ToolGrapher><gg:vis>0</gg:vis>"),
+		|| "the hidden line was not stored".into(),
+	)?;
+	check(figure(&saved).is_ok_and(|g| g.analytic), || {
+		"the window was lost".into()
+	})
 }
 
 /// The labels of `menu`'s top level, then of every item below it.
