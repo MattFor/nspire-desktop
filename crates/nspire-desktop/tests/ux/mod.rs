@@ -12,6 +12,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("ux_udev_rule", ux_udev_rule),
 	("ux_giac_notice", ux_giac_notice),
 	("ux_no_usb", ux_no_usb),
+	("ux_accessible_names", ux_accessible_names),
 ];
 
 /// Press `key` in the window titled `title` (a regex for xdotool).
@@ -215,4 +216,190 @@ fn ux_no_usb(c: &Ctx) -> Result<(), String> {
 	c.h.shot("ux-no-usb.png")?;
 	w.win.close();
 	c.wait("the second window closed", || !w.win.is_visible())
+}
+
+/// Roles that hold other widgets and pass the focus on, or that a screen reader reads by their text.
+const NO_NAME_NEEDED: &[gtk::AccessibleRole] = &[
+	gtk::AccessibleRole::Generic,
+	gtk::AccessibleRole::Group,
+	gtk::AccessibleRole::None,
+	gtk::AccessibleRole::Presentation,
+	gtk::AccessibleRole::Window,
+	gtk::AccessibleRole::Dialog,
+	gtk::AccessibleRole::Application,
+	gtk::AccessibleRole::Separator,
+	gtk::AccessibleRole::Label,
+	gtk::AccessibleRole::Heading,
+];
+
+/// Roles whose name is the text they hold.
+const NAMED_BY_CONTENT: &[gtk::AccessibleRole] = &[
+	gtk::AccessibleRole::Button,
+	gtk::AccessibleRole::ToggleButton,
+	gtk::AccessibleRole::Checkbox,
+	gtk::AccessibleRole::Radio,
+	gtk::AccessibleRole::Link,
+	gtk::AccessibleRole::MenuItem,
+	gtk::AccessibleRole::MenuItemCheckbox,
+	gtk::AccessibleRole::MenuItemRadio,
+	gtk::AccessibleRole::Tab,
+	gtk::AccessibleRole::Row,
+	gtk::AccessibleRole::Cell,
+	gtk::AccessibleRole::GridCell,
+	gtk::AccessibleRole::ListItem,
+	gtk::AccessibleRole::TreeItem,
+	gtk::AccessibleRole::ColumnHeader,
+	gtk::AccessibleRole::RowHeader,
+	gtk::AccessibleRole::Switch,
+];
+
+fn has_text(w: &gtk::Widget) -> bool {
+	let own = if let Some(l) = w.downcast_ref::<gtk::Label>() {
+		!l.label().trim().is_empty()
+	} else if let Some(b) = w.downcast_ref::<gtk::Button>() {
+		b.label().is_some_and(|l| !l.trim().is_empty())
+	} else if let Some(i) = w.downcast_ref::<gtk::Inscription>() {
+		i.text().is_some_and(|t| !t.trim().is_empty())
+	} else {
+		false
+	};
+	own || {
+		let mut c = w.first_child();
+		let mut found = false;
+		while let Some(ch) = c {
+			if ch.is_visible() && has_text(&ch) {
+				found = true;
+				break;
+			}
+			c = ch.next_sibling();
+		}
+		found
+	}
+}
+
+/// What a screen reader can call `w`: its label, the widget that labels it, its tooltip (GTK 4.14 and newer
+/// read it when nothing else names a widget) or, for buttons, rows and cells, the text inside.
+fn named(w: &gtk::Widget) -> bool {
+	gtk::test_accessible_has_property(w, gtk::AccessibleProperty::Label)
+		|| gtk::test_accessible_has_relation(w, gtk::AccessibleRelation::LabelledBy)
+		|| w.tooltip_text().is_some_and(|t| !t.trim().is_empty())
+		|| (NAMED_BY_CONTENT.contains(&w.accessible_role()) && has_text(w))
+		// GtkMenuButton names its inner button after itself.
+		|| w.parent().is_some_and(|p| p.is::<gtk::MenuButton>() && named(&p))
+}
+
+fn describe(w: &gtk::Widget) -> String {
+	let mut path = Vec::new();
+	let mut p = w.parent();
+	while let Some(x) = p {
+		if path.len() == 4 {
+			break;
+		}
+		path.push(x.type_().name().to_owned());
+		p = x.parent();
+	}
+	format!(
+		"{} ({:?}, {:?}) in {}",
+		w.type_().name(),
+		w.accessible_role(),
+		w.css_classes(),
+		path.join(" < ")
+	)
+}
+
+/// Every widget below `a` in the accessibility tree that takes the keyboard focus and has no name.
+fn unnamed(a: &gtk::Accessible, out: &mut Vec<String>) {
+	if let Some(w) = a.downcast_ref::<gtk::Widget>() {
+		if !w.is_drawable() {
+			return;
+		}
+		let takes_focus = w.is_focusable() && w.can_focus() && w.is_sensitive();
+		if takes_focus && !NO_NAME_NEEDED.contains(&w.accessible_role()) && !named(w) {
+			out.push(describe(w));
+		}
+	}
+	let mut child = a.first_accessible_child();
+	while let Some(ch) = child {
+		unnamed(&ch, out);
+		child = ch.next_accessible_sibling();
+	}
+}
+
+/// Every control that takes the keyboard focus has a name a screen reader can say: each Documents Toolbox tab,
+/// each application page with its Document Tools, and the main dialogs.
+fn ux_accessible_names(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let mut missing: Vec<String> = Vec::new();
+	let mut look = |place: &str, win: &gtk::Widget| {
+		let mut out = Vec::new();
+		unnamed(win.upcast_ref(), &mut out);
+		missing.extend(out.into_iter().map(|d| format!("{place}: {d}")));
+	};
+	close_documents(c);
+	if w.selected_handheld().is_none() {
+		c.connect()?;
+	}
+	for tab in ["explorer", "tools", "sorter", "keypad", "utilities"] {
+		w.show_toolbox(tab);
+		c.h.pump(200);
+		look(tab, w.win.upcast_ref());
+	}
+	let t = w.new_document();
+	let apps = [
+		("calculator", NewApp::Calculator),
+		("graphs", NewApp::Graphs),
+		("geometry", NewApp::Geometry),
+		("lists", NewApp::Lists),
+		("data & statistics", NewApp::DataStats),
+		("notes", NewApp::Notes),
+		(
+			"program editor",
+			NewApp::Program {
+				name: "prog".into(),
+				kind: nspire_math::BlockKind::Prgm,
+			},
+		),
+		(
+			"python editor",
+			NewApp::PythonEditor {
+				name: "names.py".into(),
+				source: "print(1)\n".into(),
+			},
+		),
+		("python shell", NewApp::PythonShell),
+	];
+	for (name, app) in apps {
+		t.insert_app(app);
+		c.h.pump(400);
+		w.show_toolbox("tools");
+		c.h.pump(200);
+		look(name, w.win.upcast_ref());
+		w.show_toolbox("keypad");
+		c.h.pump(100);
+		look(&format!("{name}, keypad"), w.win.upcast_ref());
+	}
+	for (action, title) in [
+		("preferences", "Preferences"),
+		("document-settings", "Document Settings"),
+		("keypad-options", "Keypad Options"),
+		("handheld-info", "Handheld Information"),
+		("shortcuts", "Keyboard Shortcuts"),
+		("help", "Nspire Desktop Help"),
+	] {
+		w.activate(action);
+		let (d, _) = c.h.dialog(title, 10)?;
+		c.h.pump(200);
+		look(title, d.upcast_ref());
+		d.close();
+		c.h.pump(100);
+	}
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	check(missing.is_empty(), || {
+		format!(
+			"{} focusable controls without a name:\n{}",
+			missing.len(),
+			missing.join("\n")
+		)
+	})
 }

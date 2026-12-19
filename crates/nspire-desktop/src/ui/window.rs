@@ -270,13 +270,16 @@ fn split_button(button: &gtk::Button, tooltip: &str, menu: &gio::Menu) -> gtk::B
 
 /// A status bar `−` or `+` step button.
 fn status_step(label: &str, tooltip: &str, action: &str) -> gtk::Button {
-	gtk::Button::builder()
+	let b = gtk::Button::builder()
 		.label(label)
 		.tooltip_text(tooltip)
 		.action_name(action)
 		.css_classes(["flat", "status-button"])
 		.focus_on_click(false)
-		.build()
+		.build();
+	// A screen reader would say "minus" or "plus" for both pairs.
+	b.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+	b
 }
 
 /// The next zoom or boldness from `percent` by TI's 10 % step, down (`-1`) or up, within `range`.
@@ -524,6 +527,7 @@ impl Window {
 		tools.set_margin_top(4);
 		let sorter = gtk::ListBox::new();
 		sorter.add_css_class("page-sorter");
+		sorter.update_property(&[gtk::accessible::Property::Label("Page Sorter")]);
 		let toolbox = gtk::Stack::new();
 		toolbox.set_vexpand(true);
 		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&tools).build(), Some("tools"));

@@ -799,6 +799,7 @@ impl NotesView {
 			.editable(!notes.legacy && !tab.is_read_only())
 			.build();
 		view.add_css_class("notes-text");
+		view.update_property(&[gtk::accessible::Property::Label("Notes")]);
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		let mut controls = None;
 		if !answer_part {

@@ -136,6 +136,7 @@ impl Pane {
 		root.set_vexpand(true);
 		let header = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		header.add_css_class("ce-pane-header");
+		let name = title;
 		let title = gtk::Label::builder()
 			.label(title)
 			.xalign(0.0)
@@ -145,6 +146,7 @@ impl Pane {
 		let collapse = gtk::Button::from_icon_name("pan-up-symbolic");
 		collapse.add_css_class("flat");
 		collapse.set_tooltip_text(Some("Collapse"));
+		collapse.update_property(&[gtk::accessible::Property::Label(&format!("Collapse {name}"))]);
 		header.append(&title);
 		header.append(&collapse);
 		root.append(&header);
@@ -166,6 +168,7 @@ impl Pane {
 			.menu_model(menu)
 			.tooltip_text("Options")
 			.build();
+		look_in.update_relation(&[gtk::accessible::Relation::LabelledBy(&[look_label.upcast_ref()])]);
 		look_row.append(&look_label);
 		look_row.append(&look_in);
 		look_row.append(&gear);
@@ -237,6 +240,16 @@ impl Pane {
 		body.append(&overlay);
 		root.append(&body);
 
+		// Screen readers name the list after the pane; the column view's inner list is the part with the focus.
+		let by_title = [gtk::accessible::Relation::LabelledBy(&[title.upcast_ref()])];
+		view.update_relation(&by_title);
+		let mut child = view.first_child();
+		while let Some(c) = child {
+			if c.accessible_role() == gtk::AccessibleRole::List {
+				c.update_relation(&by_title);
+			}
+			child = c.next_sibling();
+		}
 		// Parented to the Box: GtkStack and GtkColumnView do not release foreign children when disposed.
 		let context = gtk::PopoverMenu::from_model(Some(menu));
 		context.set_parent(&root);

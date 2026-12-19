@@ -1206,6 +1206,7 @@ impl EditorView {
 		}
 		view.set_editable(!tab.is_read_only());
 		view.add_css_class("python-editor");
+		view.update_property(&[gtk::accessible::Property::Label(&format!("Python Editor: {}", py.name))]);
 		let header = gtk::Label::builder().label(&py.name).xalign(0.0).build();
 		header.add_css_class("python-name");
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1958,6 +1959,7 @@ impl ShellView {
 		view.set_editable(false);
 		view.set_cursor_visible(false);
 		view.add_css_class("python-shell");
+		view.update_property(&[gtk::accessible::Property::Label("Python Shell")]);
 		let scroll = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
 		let entry = gtk::Entry::builder()
 			.hexpand(true)
