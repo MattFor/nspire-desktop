@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Each release has the `.apk` for both x86_64 and aarch64, named by architecture. 1.0.0 had the x86_64 one only.
+- The Void template builds: it lists `patch`, which the MicroPython build needs.
+
 ## [1.0.0] - 22:49 CET 19-12-2026
 
 ### Added

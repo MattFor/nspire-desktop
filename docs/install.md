@@ -81,7 +81,7 @@ nspire-driver has its template in its own `packaging/void/`.
 Alpine edge has the Rust and GTK versions the app needs:
 
 ```sh
-doas apk add --allow-untrusted ./nspire-desktop-*.apk
+doas apk add --allow-untrusted ./nspire-desktop-*.x86_64.apk
 ```
 
 The `APKBUILD` is in `packaging/alpine/`; nspire-driver has its own. Alpine has no Giac package, so results are

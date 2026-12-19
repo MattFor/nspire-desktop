@@ -72,6 +72,8 @@ EOF
         sources
         cp packaging/arch/nspire-desktop/PKGBUILD "$work/src/"
         (cd "$work/src" && PKGDEST=$out makepkg -f --nodeps)
+        # Releases carry the package only, not makepkg's debug split.
+        find "$out" -name '*-debug-*.pkg.tar.zst' -delete
         ;;
     alpine)
         sources
@@ -85,6 +87,9 @@ EOF
         (cd "$work/src" && SRCDEST=$work/src REPODEST=$out abuild checksum && SRCDEST=$work/src REPODEST=$out abuild -r -d)
         # The release takes every .tar.gz in OUT; the index is abuild's own.
         find "$out" -name APKINDEX.tar.gz -delete
+        # Both architectures build the same .apk name, and the release takes the files flat.
+        a=$(uname -m)
+        find "$out" -name '*.apk' ! -name "*.$a.apk" | while read -r f; do mv "$f" "${f%.apk}.$a.apk"; done
         ;;
     *)
         echo "package: no package format for $id" >&2
