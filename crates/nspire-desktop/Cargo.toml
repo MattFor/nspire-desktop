@@ -26,6 +26,8 @@ nspire-update = { path = "../../../nspire-driver/crates/nspire-update" }
 nspired = { path = "../../../nspire-driver/crates/nspired", default-features = false }
 
 [dev-dependencies]
+# The X id of a window, which xdotool focuses without searching the window tree.
+gdk4-x11 = "0.11"
 nspire-sim = { path = "../../../nspire-driver/crates/nspire-sim" }
 # A local stand-in for TI's feed and fake images in TI's layouts.
 nspire-update = { path = "../../../nspire-driver/crates/nspire-update", features = ["test-server"] }

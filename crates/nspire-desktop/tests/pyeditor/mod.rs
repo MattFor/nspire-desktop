@@ -95,10 +95,9 @@ fn editor_python_search(c: &Ctx) -> Result<(), String> {
 		.map_err(|e| format!("{e}: {:?}", p.source()))?;
 	// Go to Line by keys: the line number is selected, Enter answers OK.
 	c.h.xdotool(&["key", "ctrl+g"])?;
-	c.h.dialog("Go to Line", 10)?;
+	let (goto, _) = c.h.dialog("Go to Line", 10)?;
 	c.h.shot("python-goto.png")?;
-	let id = c.h.xdotool(&["search", "--name", "^Go to Line$"])?;
-	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("dialog id")?])?;
+	c.h.focus(&goto)?;
 	c.h.xdotool(&["type", "3"])?;
 	c.h.xdotool(&["key", "Return"])?;
 	let line = || b.iter_at_mark(&b.get_insert()).line();

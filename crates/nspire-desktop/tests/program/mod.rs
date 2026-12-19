@@ -174,11 +174,10 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	let entry = t.calc_view().ok_or("calculator")?.entry.clone();
 	entry.set_text("nag()");
 	entry.emit_activate();
-	let (_, text) = c.h.dialog("Text", 20)?;
+	let (dialog, text) = c.h.dialog("Text", 20)?;
 	check(text.contains("hi"), || text.clone())?;
 	c.h.shot("64-program-text-dialog.png")?;
-	let id = c.h.xdotool(&["search", "--name", "^Text$"])?;
-	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("dialog id")?])?;
+	c.h.focus(&dialog)?;
 	c.h.pump(100);
 	c.h.xdotool(&["key", "F12"])?;
 	c.h.wait("Break from the dialog", 20, || calc_rows(c).len() == rows + 1)?;

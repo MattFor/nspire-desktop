@@ -958,8 +958,7 @@ fn real_input(c: &Ctx) -> Result<(), String> {
 		computer_dir(p) == Some(c.docs.join("examples"))
 	})?;
 	// Keys go to the X input focus, which a closed dialog may have taken away.
-	let id = c.h.xdotool(&["search", "--name", "^Nspire Desktop$"])?;
-	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("window id")?])?;
+	c.h.focus(&c.w.win)?;
 	// F2 on the explorer starts a rename; Escape cancels it.
 	c.wait("rows", || names_of(p) == ["inner"])?;
 	// Click the row, as a user selects it before pressing F2.
@@ -1196,8 +1195,8 @@ fn close_with_unsaved_captures(c: &Ctx) -> Result<(), String> {
 	c.connect()?;
 	w.activate("capture");
 	c.wait("capture", || w.captures.unsaved())?;
-	// Earlier cases may leave documents open (a failed one always does): each would ask to be saved first.
-	close_documents(c);
+	// Earlier cases may leave documents open: each would ask to be saved first.
+	close_documents(c, &[]);
 	check(w.document_titles().is_empty(), || {
 		format!("documents still open: {:?}", w.document_titles())
 	})?;
@@ -1225,10 +1224,9 @@ fn tab(c: &Ctx) -> Result<DocTab, String> {
 	c.w.current_tab().ok_or_else(|| "no document tab".to_owned())
 }
 
-/// Focus the main window for xdotool keys (its title names the document).
+/// Focus the main window for xdotool keys.
 fn focus_main(c: &Ctx) -> Result<(), String> {
-	let id = c.h.xdotool(&["search", "--name", "Nspire Desktop$"])?;
-	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("window id")?])?;
+	c.h.focus(&c.w.win)?;
 	c.h.pump(100);
 	Ok(())
 }
@@ -3568,8 +3566,7 @@ fn editor_keypad(c: &Ctx) -> Result<(), String> {
 	c.wait("entry has the keyboard", focus_is_entry)?;
 	// A real click on a key types into the entry line, which keeps the keyboard.
 	c.h.pump(200);
-	let id = c.h.xdotool(&["search", "--name", "Nspire Desktop$"])?;
-	c.h.xdotool(&["windowfocus", "--sync", id.lines().next().ok_or("window id")?])?;
+	c.h.focus(&w.win)?;
 	let two = key("two")?;
 	let pt = two
 		.compute_point(&w.win, &gtk::graphene::Point::new(6.0, 6.0))
@@ -4162,10 +4159,21 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.map(|(name, f)| {
 			eprintln!("running {name}");
 			common::case_started();
+			let docs: Vec<gtk::Box> = c.w.tabs().iter().map(|t| t.root.clone()).collect();
+			let lib = nspire_desktop::libraries::folder();
+			let libs = files_in(&lib);
 			let r = f(&c).and_then(|()| kept());
 			if let Err(e) = &r {
 				let _ = c.h.shot(&format!("FAILED-{name}.png"));
 				eprintln!("{name}: {e}");
+				// A failed case stops before its own clean-up. Undo what it may have left (documents, MyLib files,
+				// another library folder), so the cases after it start as after a pass.
+				close_documents(&c, &docs);
+				c.w.config.borrow_mut().set_library_folder(&lib);
+				for f in files_in(&lib).iter().filter(|f| !libs.contains(f)) {
+					let _ = std::fs::remove_file(f);
+				}
+				c.w.activate("refresh-libraries");
 			}
 			// A failed test may leave a dialog open; close it so the next test starts clean.
 			close_dialogs(&c);
@@ -4186,9 +4194,16 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	out
 }
 
-/// Close every open document unsaved.
-fn close_documents(c: &Ctx) {
-	for t in c.w.tabs() {
+/// The files in `dir`, none when it is missing.
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+	std::fs::read_dir(dir)
+		.map(|d| d.flatten().map(|e| e.path()).collect())
+		.unwrap_or_default()
+}
+
+/// Close every open document but those in `keep`, unsaved.
+fn close_documents(c: &Ctx, keep: &[gtk::Box]) {
+	for t in c.w.tabs().into_iter().filter(|t| !keep.contains(&t.root)) {
 		c.w.show_tab(&t);
 		c.w.activate("close-document");
 		let asked = c.h.wait("document closed or Save Document", 20, || {

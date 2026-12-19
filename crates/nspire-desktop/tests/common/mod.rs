@@ -365,6 +365,17 @@ impl Harness {
 		}
 	}
 
+	/// Give `win` the X input focus, so xdotool's keys reach it. Its X id comes from GTK: `xdotool search` walks
+	/// every window, and xdotool 3 (Ubuntu 24.04) exits when another client closes one meanwhile.
+	pub fn focus(&self, win: &impl IsA<gtk::Native>) -> Result<(), String> {
+		let id = win
+			.surface()
+			.and_downcast::<gdk4_x11::X11Surface>()
+			.ok_or("the window has no X11 surface")?
+			.xid();
+		self.xdotool(&["windowfocus", "--sync", &id.to_string()]).map(drop)
+	}
+
 	/// Run xdotool on the private display.
 	pub fn xdotool(&self, args: &[&str]) -> Result<String, String> {
 		let out = Command::new("xdotool")
