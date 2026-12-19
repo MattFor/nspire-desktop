@@ -714,7 +714,8 @@ fn capture(c: &Ctx) -> Result<(), String> {
 	})?;
 	cap.activate_action("cap.thumbs", None).map_err(|e| e.to_string())?;
 	let out = c.h.home.join("pictures");
-	let saved = glib::MainContext::default().block_on(w.captures.save_one_to(0, &out.join("one")));
+	let (caps, one) = (w.captures.clone(), out.join("one"));
+	let saved = save_capture(c, async move { caps.save_one_to(0, &one).await })?;
 	check(saved, || "saved one".into())?;
 	let png = std::fs::read(out.join("one.png")).map_err(|e| e.to_string())?;
 	check(&png[1..4] == b"PNG", || "PNG by default".into())?;
@@ -723,7 +724,8 @@ fn capture(c: &Ctx) -> Result<(), String> {
 		"unbordered width".into()
 	})?;
 	let folder = out.join("11-17-2026 Image");
-	let ok = glib::MainContext::default().block_on(w.captures.save_into(&folder, &[0, 1]));
+	let (caps, f1) = (w.captures.clone(), folder.clone());
+	let ok = save_capture(c, async move { caps.save_into(&f1, &[0, 1]).await })?;
 	check(ok, || "saved into a folder".into())?;
 	for f in ["11-17-2026 Image 001.png", "11-17-2026 Image 002.png"] {
 		check(folder.join(f).exists(), || format!("{f} saved"))?;
@@ -742,7 +744,8 @@ fn capture(c: &Ctx) -> Result<(), String> {
 	w.config
 		.borrow_mut()
 		.set_capture_format(nspire_desktop::model::capture::Format::Jpeg);
-	let ok = glib::MainContext::default().block_on(w.captures.save_one_to(1, &out.join("two")));
+	let (caps, two) = (w.captures.clone(), out.join("two"));
+	let ok = save_capture(c, async move { caps.save_one_to(1, &two).await })?;
 	check(
 		ok && std::fs::read(out.join("two.jpg")).is_ok_and(|b| b[..2] == [0xFF, 0xD8]),
 		|| "JPEG".into(),
@@ -762,6 +765,19 @@ fn capture(c: &Ctx) -> Result<(), String> {
 	cap.activate_action("cap.close", None).map_err(|e| e.to_string())?;
 	c.wait("capture window hidden", || !cap.is_visible())?;
 	check(w.captures.count() == 2, || "captures stay after Close".into())
+}
+
+/// Runs a capture save. A failed save waits on an error dialog: close it and fail with its text at once.
+fn save_capture(c: &Ctx, save: impl std::future::Future<Output = bool> + 'static) -> Result<bool, String> {
+	const ERROR: &str = "Error Saving ScreenShot(s)";
+	let done = std::rc::Rc::new(std::cell::Cell::new(None));
+	let d = done.clone();
+	glib::spawn_future_local(async move { d.set(Some(save.await)) });
+	c.wait("the save", || done.get().is_some() || c.h.window(ERROR).is_some())?;
+	match done.get() {
+		Some(ok) => Ok(ok),
+		None => Err(format!("{ERROR}: {}", c.h.answer(ERROR, "OK")?)),
+	}
 }
 
 fn os_install(c: &Ctx) -> Result<(), String> {

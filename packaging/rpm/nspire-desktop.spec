@@ -21,6 +21,8 @@ BuildRequires:  patch
 BuildRequires:  python3
 BuildRequires:  pkgconfig(gtk4) >= 4.12
 BuildRequires:  /usr/bin/glib-compile-resources
+# gdk-pixbuf saves JPEG captures through glycin; openSUSE's gdk-pixbuf does not pull the loaders in.
+Requires:       glycin-loaders
 Recommends:     giac
 Recommends:     nspire-driver
 
