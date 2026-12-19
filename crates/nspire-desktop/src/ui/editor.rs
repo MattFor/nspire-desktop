@@ -1708,6 +1708,7 @@ impl DocTab {
 			head.add_css_class("heading");
 			let entry = gtk::Entry::builder().text(&label).build();
 			entry.set_widget_name("problem-name");
+			super::notes::keep_xml_chars_in(&entry);
 			let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
 			stack.add_named(&head, Some("label"));
 			stack.add_named(&entry, Some("edit"));

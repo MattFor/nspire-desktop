@@ -21,6 +21,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_char_formula", editor_lists_char_formula),
 	("editor_lists_char_dependent", editor_lists_char_dependent),
 	("editor_notes_many_image_refs", editor_notes_many_image_refs),
+	("editor_notes_shape_control_char", editor_notes_shape_control_char),
 ];
 
 const PANE: PaneId = PaneId {
@@ -433,5 +434,44 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 			lens(&after),
 			lens(&want)
 		)
+	})
+}
+
+/// A form feed and a line break pasted into a Notes shape are dropped as they come in: the shape shows what it
+/// stores, on one line, and the text typed after it stores too.
+fn editor_notes_shape_control_char(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{Inline, shape_text};
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	let b = v.buffer();
+	b.insert_at_cursor("Saved. ");
+	v.flush();
+	w.save_tab_to(&t, &c.docs.join("kept-shape.tns"))?;
+	check(!t.dirty(), || "dirty right after Save".into())?;
+	b.place_cursor(&b.end_iter());
+	v.insert_shape(0).ok_or("no shape")?.insert_text("a\u{c}b\r\nc", &mut 0);
+	b.insert(&mut b.end_iter(), " Typed after it.");
+	v.flush();
+	c.h.pump(300);
+	close_dialogs(c);
+	let n = stored_notes(&t)?;
+	let shapes: Vec<String> = n
+		.paragraphs
+		.iter()
+		.flat_map(|p| &p.items)
+		.filter_map(|i| match i {
+			Inline::Other(e) => shape_text(e).map(|s| s.1),
+			_ => None,
+		})
+		.collect();
+	let text = n.plain_text();
+	let dirty = t.dirty();
+	drop((v, t));
+	close_unsaved(c)?;
+	check(shapes == ["ab c"] && text.contains("Typed after it.") && dirty, || {
+		format!("shapes {shapes:?}, text {text:?}, dirty {dirty}")
 	})
 }

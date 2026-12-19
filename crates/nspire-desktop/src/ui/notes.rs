@@ -1910,6 +1910,7 @@ impl NotesView {
 		fit(&entry);
 		entry.add_css_class("math-box");
 		entry.update_property(&[gtk::accessible::Property::Label("Chem Box")]);
+		keep_xml_chars_in(&entry);
 		self.view.add_child_at_anchor(&entry, &anchor);
 		let weak = Rc::downgrade(&self.0);
 		entry.connect_changed(move |e| {
@@ -1975,6 +1976,7 @@ impl NotesView {
 		fit(&entry);
 		let name = SHAPES.get(kind).map_or("Shape", |s| s.1);
 		entry.update_property(&[gtk::accessible::Property::Label(name)]);
+		keep_xml_chars_in(&entry);
 		let shape = if let Some(glyph) = SHAPE_GLYPHS.get(kind) {
 			let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 			b.append(&gtk::Label::new(Some(glyph)));

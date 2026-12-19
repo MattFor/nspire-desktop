@@ -290,6 +290,7 @@ async fn title_dialog(parent: &gtk::Window, current: &str) -> Option<String> {
 			.activates_default(true)
 			.width_chars(32)
 			.build();
+		super::notes::keep_xml_chars_in(&input);
 		let ok = gtk::Button::with_label("OK");
 		let cancel = gtk::Button::with_label("Cancel");
 		let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -343,6 +344,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 	view.buffer().set_text(&script.source);
 	view.buffer().set_enable_undo(true);
 	view.update_property(&[gtk::accessible::Property::Label("Script")]);
+	super::notes::keep_xml_chars(&view.buffer());
 	let scroll = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
 	let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
 	body.append(&gtk::PopoverMenuBar::from_model(Some(&menubar())));
