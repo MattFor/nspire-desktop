@@ -22,6 +22,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_char_dependent", editor_lists_char_dependent),
 	("editor_notes_many_image_refs", editor_notes_many_image_refs),
 	("editor_notes_shape_control_char", editor_notes_shape_control_char),
+	("editor_question_answer_stored_cr", editor_question_answer_stored_cr),
+	("editor_notes_stored_cr", editor_notes_stored_cr),
 ];
 
 const PANE: PaneId = PaneId {
@@ -473,5 +475,74 @@ fn editor_notes_shape_control_char(c: &Ctx) -> Result<(), String> {
 	close_unsaved(c)?;
 	check(shapes == ["ab c"] && text.contains("Typed after it.") && dirty, || {
 		format!("shapes {shapes:?}, text {text:?}, dirty {dirty}")
+	})
+}
+
+/// A stored answer with a CR line end (TI's writer stores CR as `&#13;`) opens unchanged: the box shows a LF, and a
+/// flush with no edit leaves the tab clean and the answer as stored.
+fn editor_question_answer_stored_cr(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	use nspire_doc::apps::{Answer, QuestionEdit};
+	let path = c.docs.join("kept-question-cr.tns");
+	let mut doc = Document::open(&open_question_doc()?).map_err(|e| e.to_string())?;
+	doc.apply(Edit::Question {
+		pane: PANE,
+		edit: QuestionEdit::Answer(Answer::Text("a\r\nb".into())),
+	})
+	.map_err(|e| e.to_string())?;
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let open = w.document_titles().len();
+	w.open_computer_document(path.clone());
+	c.wait("Question document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Question page", || t.question_view().is_some())?;
+	let before = match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Question(q)) => format!("{:?}", q.response),
+		other => format!("{other:?}"),
+	};
+	let v = t.question_view().ok_or("question")?;
+	v.flush();
+	c.h.pump(100);
+	let after = match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Question(q)) => format!("{:?}", q.response),
+		other => format!("{other:?}"),
+	};
+	let dirty = t.dirty();
+	drop((v, t));
+	close_unsaved(c)?;
+	check(!dirty && after == before && before.contains("\\r"), || {
+		format!("stored {before}, after a flush {after}, dirty {dirty}")
+	})
+}
+
+/// A Notes paragraph whose stored text holds a CR (TI's writer stores it as `&#13;`) opens unchanged: a flush with no
+/// edit leaves the tab clean and the text as stored.
+fn editor_notes_stored_cr(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::{NotesEdit, Paragraph};
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::Notes {
+		pane: PANE,
+		edit: NotesEdit::SetParagraph {
+			index: 0,
+			paragraph: Paragraph::text("a\rb"),
+		},
+	})
+	.map_err(|e| e.to_string())?;
+	let text = |n: &nspire_doc::apps::Notes| format!("{:?}", n.paragraphs);
+	let before = match doc.pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Notes(n)) => text(&n),
+		other => return Err(format!("{other:?}")),
+	};
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	open_timed(c, "kept-notes-cr.tns", &bytes, |t| t.notes_view().is_some())?;
+	let tab = tab(c)?;
+	let v = tab.notes_view().ok_or("notes")?;
+	v.flush();
+	let after = text(&stored_notes(&tab)?);
+	let dirty = tab.dirty();
+	drop((v, tab));
+	close_unsaved(c)?;
+	check(!dirty && after == before && before.contains("\\r"), || {
+		format!("stored {before}, after a flush {after}, dirty {dirty}")
 	})
 }

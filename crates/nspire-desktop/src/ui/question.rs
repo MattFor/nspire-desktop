@@ -210,7 +210,12 @@ impl QuestionView {
 				if let Some(v) = &self.text {
 					v.buffer().set_text(&t);
 				}
-				*self.stored.borrow_mut() = t;
+				// As shown: the box's filter makes a stored CR a LF, which is no edit to store.
+				let shown = match self.answer() {
+					Some(Answer::Text(s)) => s,
+					_ => t,
+				};
+				*self.stored.borrow_mut() = shown;
 			}
 			None => {}
 		}
