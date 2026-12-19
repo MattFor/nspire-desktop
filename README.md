@@ -23,16 +23,18 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-The app matches about 74 % of TI-Nspire CX CAS Student Software 6.3, counted over its menu items and weighted by
-how much each application is used.
+Nspire Desktop covers about 74 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
+weighted by how much each application is used. The largest gaps:
 
-- Graphs has no sequences or differential equations, and Geometry has no sliders or path plots.
-- DataQuest counts cells that TI marks as struck, so the figures of a run with struck data differ from TI's.
-- A Lua script that runs too long blocks the window for about a second before it is stopped.
+- Graphs (42 of 116 items): no sequences, differential equations or equation templates.
+- Program Editor (96 of 397): the 278 TI-Innovator Hub items are left out.
+- Data & Statistics (38 of 70): no window settings, residual plot or shading under a function.
+- Lua widgets (13 of 54), DataQuest (14 of 71) and Question (7 of 19) are partial. DataQuest only shows recorded
+  runs, and differs from TI on struck data.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
 
-The count per application, every difference from TI's software and the open issues are in the
-[app's README](crates/nspire-desktop/README.md).
+The [parity table](crates/nspire-desktop/README.md#parity-with-ti-nspire-cx-cas-student-software-63) counts each
+application and lists every difference from TI's software.
 
 ![The Content Explorer with a folder of documents on the computer and the Maths folder of a connected handheld](docs/images/content-explorer.png)
 
@@ -81,8 +83,6 @@ the lint commands and the hardware test.
 ## Contributing
 
 Bug reports and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-<!-- TODO(user): ## Disclosure, in your own words, if you choose to add one. -->
 
 ## License
 
