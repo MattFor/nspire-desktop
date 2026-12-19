@@ -9,6 +9,8 @@ sdk-extensions:
 command: nspire-desktop
 finish-args:
   - --share=ipc
+  # Check for OS Update reads TI's update feed.
+  - --share=network
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
