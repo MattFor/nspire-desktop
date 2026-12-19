@@ -86,6 +86,11 @@ impl Table {
 		}
 	}
 
+	/// Put `w` at the head of column `x` (0 is x's): TI's ▼ list of functions over the empty column.
+	pub fn attach_head(&self, w: &impl IsA<gtk::Widget>, x: i32) {
+		self.grid.attach(w, x, 0, 1, 1);
+	}
+
 	/// For tests: the text of each row, cells joined by `|` (row 0 the heads, row 1 the bodies).
 	pub fn rows(&self) -> Vec<String> {
 		let mut rows: Vec<Vec<(i32, String)>> = Vec::new();

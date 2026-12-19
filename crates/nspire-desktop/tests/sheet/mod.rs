@@ -164,3 +164,81 @@ fn lists_widths(c: &Ctx, a: &str) -> Result<(), String> {
 		|| format!("opened in {took:?}; widths after Resize Column Width {widths:?}"),
 	)
 }
+
+/// Table ▸ Switch to Table on a problem without functions says so and still switches; Undo takes it back. With f1
+/// defined, ▼ over the empty column shows f1 and its values, and Switch to Lists & Spreadsheet brings the cells back.
+pub fn editor_lists_switch_table(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::sym::{VarKind, Variable};
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Lists);
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let sheet = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Lists(s)) => s
+			.columns
+			.first()
+			.and_then(|c| c.cells.first())
+			.map(|c| c.formula.clone()),
+		_ => None,
+	};
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(Selection::at(Pos::new(0, 1)));
+	v.begin_edit(Some("5".into()));
+	v.end_edit(true);
+	c.wait("A1", || sheet().as_deref() == Some("5"))?;
+	drop(v);
+	let rows = || t.lists_view().and_then(|v| v.table_rows());
+	let row = |i: usize| rows().and_then(|r| r.get(i).cloned()).unwrap_or_default();
+	super::activate_with(c, "lists-menu", "switch-table")?;
+	c.h.answer("Table", "OK")?;
+	c.wait("the table", || rows().is_some())?;
+	t.undo();
+	c.wait("Undo shows the cells", || t.lists_view().is_some() && rows().is_none())?;
+	t.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable {
+			params: Some("x".into()),
+			..Variable::new("f1", VarKind::Function, "x*x")
+		},
+	});
+	super::activate_with(c, "lists-menu", "switch-table")?;
+	c.wait("the table, no message", || rows().is_some())?;
+	fn drop_down(w: &gtk::Widget) -> Option<gtk::DropDown> {
+		if let Some(d) = w.downcast_ref::<gtk::DropDown>() {
+			return Some(d.clone());
+		}
+		let mut c = w.first_child();
+		while let Some(ch) = c {
+			if let Some(d) = drop_down(&ch) {
+				return Some(d);
+			}
+			c = ch.next_sibling();
+		}
+		None
+	}
+	let pick = || t.lists_view().and_then(|v| drop_down(v.root.upcast_ref()));
+	c.wait("▼ over the empty column", || pick().is_some())
+		.map_err(|e| format!("{e}: {:?}", rows()))?;
+	pick().ok_or("▼")?.set_selected(1);
+	c.wait("f1's column", || row(0) == "x|f1(x):=" && row(4) == "2.|4.")
+		.map_err(|e| format!("{e}: {:?}", rows()))?;
+	let stored = || {
+		let doc = t.doc.borrow();
+		doc.pane(PANE)
+			.ok()
+			.and_then(|p| nspire_doc::apps::function_table(p.element()))
+	};
+	check(
+		stored().is_some_and(|s| s.columns.len() == 1 && s.columns[0].body == "x*x"),
+		|| format!("{:?}", stored()),
+	)?;
+	c.h.pump(200);
+	c.h.shot("lists-table.png")?;
+	super::activate_with(c, "lists-menu", "switch-lists")?;
+	c.wait("the cells again", || t.lists_view().is_some() && rows().is_none())?;
+	check(sheet().as_deref() == Some("5"), || format!("A1 holds {:?}", sheet()))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

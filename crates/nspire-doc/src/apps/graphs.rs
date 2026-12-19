@@ -1977,16 +1977,38 @@ impl crate::Document {
 		let mut w = super::new_widget(&super::NewApp::Lists, &guid)?;
 		let ns = Ns::fixed("tb", "urn:tabulator");
 		set_text(&mut w, &ns, "showingLnS", "0");
-		let ft = Ns::fixed("tb", "urn:TI.FunctionTable");
-		let table = sub_mut(&mut w, "functiontable")
-			.and_then(|f| child_mut(f, &ft, "table"))
-			.ok_or_else(|| structure("function table"))?;
-		table.children = vec![Node::Element(table_column_elements(&ft, &table_columns(&g)))];
+		set_table_columns(&mut w, &table_columns(&g))?;
 		Ok(crate::AppClip {
 			widget: w,
 			files: Vec::new(),
 		})
 	}
+}
+
+/// Shows the `tabulator` widget `w` as its function table (`showingLnS` 0) or as its cells (TI run 9).
+pub(crate) fn show_table(w: &mut Element, ns: &Ns, table: bool) -> Result<(), Error> {
+	let s = child_mut(w, ns, "showingLnS").ok_or_else(|| structure("Lists page without showingLnS"))?;
+	s.set_text(if table { "0" } else { "1" });
+	Ok(())
+}
+
+/// Sets the dependent columns of the function table in the `tabulator` widget `w`; an empty one follows them.
+pub(crate) fn set_table_columns(w: &mut Element, columns: &[TableColumn]) -> Result<(), Error> {
+	if columns.len() > MAX_TABLE_COLUMNS {
+		return Err(invalid(format!("a table shows at most {MAX_TABLE_COLUMNS} functions")));
+	}
+	for c in columns {
+		if !sym::valid_name(&c.name) || !sym::valid_name(&c.var) || c.body.trim().is_empty() {
+			return Err(invalid("a table column needs a function name, its variable and a body"));
+		}
+		check_text(&c.body)?;
+	}
+	let ft = Ns::fixed("tb", "urn:TI.FunctionTable");
+	let table = sub_mut(w, "functiontable")
+		.and_then(|f| child_mut(f, &ft, "table"))
+		.ok_or_else(|| structure("function table"))?;
+	table.children = vec![Node::Element(table_column_elements(&ft, columns))];
+	Ok(())
 }
 
 /// Rewrites the columns of the split-screen tables on the Graphs page's card (`path[0]`) when its graphs changed,

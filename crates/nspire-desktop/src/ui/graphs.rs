@@ -518,7 +518,7 @@ impl Environment for Definitions {
 
 /// Compile `body` in `x` on the CAS thread: numerically with the problem's variables, or after the CAS has
 /// simplified it (a derivative, a CAS-only function).
-fn compile(
+pub(super) fn compile(
 	cas: &mut impl Cas,
 	body: &MathNode,
 	var: &str,

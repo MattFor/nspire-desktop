@@ -195,7 +195,13 @@ pub const MENU: &[Item] = &[
 			),
 		],
 	),
-	Sub("Table", &[Off("Switch to Table")]),
+	Sub(
+		"Table",
+		&[
+			Insert("Switch to Table", "switch-table"),
+			Insert("Switch to Lists & Spreadsheet", "switch-lists"),
+		],
+	),
 ];
 /// The whole row is selected (Left from column A).
 pub const ROW_COL: i32 = -1;
@@ -667,7 +673,7 @@ pub fn resize_step(width: u32, wider: bool) -> u32 {
 }
 
 /// The window actions of the menu items that grey with the selection, one per enable rule ([`enabled`]).
-pub const ACTIONS: [&str; 18] = [
+pub const ACTIONS: [&str; 20] = [
 	"lists-any",
 	"lists-recalculate",
 	"lists-single",
@@ -686,6 +692,9 @@ pub const ACTIONS: [&str; 18] = [
 	"lists-quick-graph",
 	"lists-stat",
 	"lists-dist",
+	"lists-table",
+	// Only the function table turns it on ([`crate::ui::lists::enabled`]).
+	"lists-in-table",
 ];
 
 /// The Distributions submenu's dialogs, the `stat:` ids that follow TI's distribution rule.
@@ -861,6 +870,8 @@ pub fn action(command: &str) -> &'static str {
 		"select-row" => "lists-select-row",
 		"select-column" => "lists-select-column",
 		"sort" => "lists-sort",
+		"switch-table" => "lists-table",
+		"switch-lists" => "lists-in-table",
 		"insert-cell" => "lists-insert-cell",
 		"insert-row" => "lists-insert-row",
 		"fill" => "lists-fill",
@@ -931,6 +942,7 @@ pub fn enabled(action: &str, s: &Selection, editing: bool, sheet: &Spreadsheet) 
 		"lists-quick-graph" => (columns || cell || header) && named(),
 		"lists-stat" => !rows && !tall,
 		"lists-dist" => cell || formula,
+		"lists-table" => true,
 		_ => false,
 	}
 }
@@ -1849,6 +1861,8 @@ mod tests {
 			("lists-quick-graph", "101000110"),
 			("lists-stat", "101100110"),
 			("lists-dist", "100000011"),
+			("lists-table", "111111110"),
+			("lists-in-table", "000000000"),
 		];
 		assert_eq!(table.map(|(a, _)| a), ACTIONS, "one row per action, in order");
 		let range = |a: Pos, b: Pos| Selection { cursor: b, anchor: a };

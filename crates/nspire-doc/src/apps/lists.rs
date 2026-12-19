@@ -214,6 +214,10 @@ pub enum ListsEdit {
 		/// The link.
 		link: Option<StatLink>,
 	},
+	/// Table ▸ Switch to Table (`true`) and back: the page shows its function table or its cells; both stay stored.
+	ShowTable(bool),
+	/// Sets the function table's columns, one per function shown.
+	SetTableColumns(Vec<super::TableColumn>),
 	/// Several edits in order as one change of the page (a computation's results); cells are stored a column at a
 	/// time. Its column names are not checked against each other.
 	Batch(Vec<ListsEdit>),
@@ -522,6 +526,11 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		}
 		return set_cells(w, ns, cells);
 	}
+	match edit {
+		ListsEdit::ShowTable(table) => return super::graphs::show_table(w, ns, table),
+		ListsEdit::SetTableColumns(columns) => return super::graphs::set_table_columns(w, &columns),
+		_ => {}
+	}
 	let cols = columns_mut(w, ns)?;
 	let at_of = |cols: &Element, index: usize| column_at(cols, ns, index);
 	let index = match &edit {
@@ -552,7 +561,9 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			}
 			return Ok(());
 		}
-		ListsEdit::Batch(_) => unreachable!("handled above"),
+		ListsEdit::Batch(_) | ListsEdit::ShowTable(_) | ListsEdit::SetTableColumns(_) => {
+			unreachable!("handled above")
+		}
 		ListsEdit::InsertColumn { at } | ListsEdit::DeleteColumn { at } => {
 			let i = at_of(cols, *at)?;
 			// A page from another tool may store fewer than 26 columns: then no column drops off the end.
@@ -714,6 +725,8 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		| ListsEdit::InsertColumn { .. }
 		| ListsEdit::DeleteColumn { .. }
 		| ListsEdit::MoveColumn { .. }
+		| ListsEdit::ShowTable(_)
+		| ListsEdit::SetTableColumns(_)
 		| ListsEdit::Batch(_) => unreachable!("handled above"),
 	}
 	Ok(())
@@ -807,6 +820,46 @@ mod tests {
 
 	/// TI run 7: Normal Cdf 0 to 1 with Shade area on A1 links the cell after its value. The link stays while the
 	/// cell's formula does, in a batch too.
+	#[test]
+	fn switch_to_table_keeps_the_cells_as_ti_does() {
+		let ns = Ns::fixed("tb", "urn:tabulator");
+		let wdgt = Element::new("wdgt")
+			.attr_with("xmlns:tb", "urn:tabulator")
+			.attr_with("type", "tabulator");
+		let mut w = new_widget(wdgt, &ns, "G");
+		let cell = Cell {
+			row: 1,
+			formula: "5".into(),
+			data: "5".into(),
+		};
+		apply(&mut w, &ns, ListsEdit::SetCell { column: 0, cell }).unwrap();
+		assert!(super::super::function_table(&w).is_none());
+		apply(&mut w, &ns, ListsEdit::ShowTable(true)).unwrap();
+		let t = super::super::function_table(&w).unwrap();
+		assert!(t.columns.is_empty());
+		assert_eq!((t.start, t.step), (0.0, 1.0));
+		let f1 = super::super::TableColumn {
+			name: "f1".into(),
+			var: "x".into(),
+			body: "x*x".into(),
+			colour: 1,
+		};
+		apply(&mut w, &ns, ListsEdit::SetTableColumns(vec![f1.clone()])).unwrap();
+		assert_eq!(super::super::function_table(&w).unwrap().columns, vec![f1.clone()]);
+		// TI run 9: the chosen column, then an empty one.
+		let xml = w.to_xml();
+		assert!(xml.contains("<tb:formula>f1(x):=x*x</tb:formula>"), "{xml}");
+		assert_eq!(xml.matches("function table dependant column").count(), 2);
+		let bad = super::super::TableColumn {
+			name: "1f".into(),
+			..f1
+		};
+		assert!(apply(&mut w, &ns, ListsEdit::SetTableColumns(vec![bad])).is_err());
+		apply(&mut w, &ns, ListsEdit::ShowTable(false)).unwrap();
+		assert!(super::super::function_table(&w).is_none());
+		assert_eq!(read(&w, &ns).columns[0].cells[0].data, "5");
+	}
+
 	#[test]
 	fn a_drawn_cell_is_linked_as_ti_links_it() {
 		let ns = Ns::fixed("tb", "urn:tabulator");

@@ -939,9 +939,9 @@ impl DocTab {
 					View::Geometry(geometry::GeometryView::new(self, id))
 				}
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
-				Ok(App::Lists(s)) => match table.zip(graphs) {
-					Some((t, g)) => View::Other(g.attach_table(id, t)),
-					None => View::Lists(lists::ListsView::new(self, id, &s)),
+				Ok(App::Lists(s)) => match (table, graphs) {
+					(Some(t), Some(g)) => View::Other(g.attach_table(id, t)),
+					(t, _) => View::Lists(lists::ListsView::new(self, id, &s, t)),
 				},
 				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 				Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),

@@ -4083,6 +4083,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_lists_draw", draw::editor_lists_draw),
 		("editor_lists_hostile_widths", sheet::editor_lists_hostile_widths),
 		("editor_lists_wide_column", sheet::editor_lists_wide_column),
+		("editor_lists_switch_table", sheet::editor_lists_switch_table),
 		(
 			"editor_lists_insert_cell_in_formula_column",
 			sheet::editor_lists_insert_cell_in_formula_column,
