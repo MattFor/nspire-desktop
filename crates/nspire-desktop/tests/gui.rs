@@ -20,6 +20,7 @@ mod notes;
 mod program;
 mod pyeditor;
 mod qa;
+mod sheet;
 mod utilities;
 mod wizards;
 
@@ -4080,6 +4081,12 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("editor_datastats", datastats::editor_datastats),
 		("editor_datastats_curve", draw::editor_datastats_curve),
 		("editor_lists_draw", draw::editor_lists_draw),
+		("editor_lists_hostile_widths", sheet::editor_lists_hostile_widths),
+		("editor_lists_wide_column", sheet::editor_lists_wide_column),
+		(
+			"editor_lists_insert_cell_in_formula_column",
+			sheet::editor_lists_insert_cell_in_formula_column,
+		),
 		("editor_question", apps::editor_question),
 		("editor_dataquest", apps::editor_dataquest),
 		("editor_script", apps::editor_script),

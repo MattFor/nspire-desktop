@@ -393,7 +393,8 @@ impl ListsView {
 			Some((col, w)) if col == c => w,
 			_ => self.sheet.borrow().columns.get(c).map_or(DEFAULT_WIDTH, |c| c.width),
 		};
-		(f64::from(w) * m.k).round()
+		// A stored width can be any u32; TI never writes one over MAX_WIDTH.
+		(f64::from(w.min(MAX_WIDTH)) * m.k).round()
 	}
 
 	/// Left edge and width of column `c` when it is shown.
@@ -487,7 +488,7 @@ impl ListsView {
 				return;
 			}
 			let pl = w.create_pango_layout(Some(t));
-			pl.set_width((cw - 6.0).max(1.0) as i32 * pango::SCALE);
+			pl.set_width(((cw - 6.0).max(1.0) as i32).saturating_mul(pango::SCALE));
 			pl.set_ellipsize(pango::EllipsizeMode::End);
 			pl.set_alignment(if right {
 				pango::Alignment::Right
@@ -1447,8 +1448,23 @@ impl ListsView {
 	// ----- rows and columns -----
 
 	/// Insert a row (whole rows selected) or a column (whole columns selected) before the selection, else a cell.
+	/// Insert at the selection where the main menu's item for it (Insert Column, Row or Cell) is active.
 	pub fn insert(&self) {
-		self.insert_as(self.sel.get());
+		let s = self.sel.get();
+		if self.may_insert(s) {
+			self.insert_as(s);
+		}
+	}
+
+	fn may_insert(&self, s: Selection) -> bool {
+		let action = if s.columns() {
+			model::action("insert-column")
+		} else if s.rows() {
+			model::action("insert-row")
+		} else {
+			model::action("insert-cell")
+		};
+		model::enabled(action, &s, self.editing.get().is_some(), &self.sheet.borrow())
 	}
 
 	/// Insert as if `s` were selected: a row, a column or a cell.
@@ -1575,6 +1591,7 @@ impl ListsView {
 			("delete", ListsView::delete),
 		] {
 			let a = gio::SimpleAction::new(name, None);
+			a.set_enabled(name != "insert" || self.may_insert(s));
 			let weak = self.weak();
 			a.connect_activate(move |_, _| {
 				if let Some(v) = weak.upgrade() {
