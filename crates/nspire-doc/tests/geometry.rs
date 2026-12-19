@@ -4,7 +4,7 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Transform};
+use nspire_doc::apps::{App, Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Transform};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
 use nspire_geo::{Pt, Shape};
 
@@ -2293,4 +2293,70 @@ fn the_analytic_window_shows_and_hides_as_ti_writes_it() {
 	assert_eq!(xml(&doc), before);
 	doc.redo().expect("redoes");
 	assert_eq!(xml(&doc), ti);
+}
+
+/// `<gg:TAG>` objects of a page's XML, as written.
+fn objects_of<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+	let (open, close) = (format!("<gg:{tag}>"), format!("</gg:{tag}>"));
+	xml.match_indices(&open)
+		.filter_map(|(i, _)| xml[i..].find(&close).map(|j| &xml[i..i + j + close.len()]))
+		.collect()
+}
+
+/// A Geometry page with the analytic window shown (`mode` 0) that holds a function reopens with it, and a Geometry
+/// edit and a save keep the function's objects byte for byte.
+#[test]
+fn functions_on_an_analytic_geometry_page_survive_an_edit() {
+	let mut doc = Document::new(NewApp::Geometry);
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AnalyticWindow(true),
+	})
+	.expect("shows the window");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr: nspire_math::parse("x^2").expect("parses"),
+		},
+	})
+	.expect("defines f1");
+	let mut doc = Document::open(&doc.save().expect("saves")).expect("opens");
+	let graphs = |doc: &Document| match doc.pane(PANE).expect("pane").app() {
+		Ok(App::Graphs(g)) => (g.mode, g.functions.len()),
+		_ => panic!("not a Graphs & Geometry pane"),
+	};
+	assert_eq!(graphs(&doc), (Some("0".into()), 1));
+	let xml = |doc: &Document| doc.pane(PANE).expect("pane").element().to_xml();
+	let before = xml(&doc);
+	let function: Vec<&str> = ["expression", "graph", "label"]
+		.iter()
+		.flat_map(|t| objects_of(&before, t))
+		.collect();
+	assert!(
+		function.iter().any(|o| o.contains("<gg:pref>f1(x)</gg:pref>")),
+		"{before}"
+	);
+	edit(&mut doc, GeometryEdit::AddPoint { at: [10.0, 10.0] });
+	let saved = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let after = xml(&saved);
+	assert_ne!(after, before);
+	for o in &function {
+		assert!(after.contains(o), "{o} changed in {after}");
+	}
+	assert_eq!(graphs(&saved), (Some("0".into()), 1));
+	doc.undo().expect("undoes the point");
+	assert_eq!(xml(&doc), before);
+	// Hide Analytic Window keeps the function too, and Undo gives the page back byte for byte.
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AnalyticWindow(false),
+	})
+	.expect("hides the window");
+	let hidden = xml(&doc);
+	for o in &function {
+		assert!(hidden.contains(o), "{o} changed in {hidden}");
+	}
+	doc.undo().expect("undoes the hide");
+	assert_eq!(xml(&doc), before);
 }
