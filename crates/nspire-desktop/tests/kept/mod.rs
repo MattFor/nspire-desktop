@@ -1,5 +1,6 @@
-//! Typed and pasted text that must reach the document: every field that stores with its page takes in only what a
-//! document can hold, so a refused store cannot lose the work typed after it.
+//! Work that must reach the document and pages that must not stall the window: every field that stores with its page
+//! takes in only what a document can hold, so a refused store cannot lose the work typed after it, and a page with
+//! extreme stored values still opens.
 
 use super::*;
 use nspire_doc::apps::App;
@@ -11,6 +12,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	(
 		"editor_question_answer_control_char",
 		editor_question_answer_control_char,
+	),
+	(
+		"editor_geometry_far_analytic_window",
+		editor_geometry_far_analytic_window,
 	),
 ];
 
@@ -142,5 +147,77 @@ fn editor_question_answer_control_char(c: &Ctx) -> Result<(), String> {
 	close_unsaved(c)?;
 	check(stored.contains("Pastedtext. Typed after it.") && dirty, || {
 		format!("the answer stored is {stored}, dirty {dirty}")
+	})
+}
+
+/// Opens `bytes` as `name`; the time until `ready` holds.
+fn open_timed(
+	c: &Ctx,
+	name: &str,
+	bytes: &[u8],
+	ready: impl Fn(&DocTab) -> bool,
+) -> Result<std::time::Duration, String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.docs.join(name);
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	let start = std::time::Instant::now();
+	w.open_computer_document(path);
+	c.h.wait("opened", 300, || {
+		w.document_titles().len() == open + 1 && w.current_tab().is_some_and(|t| ready(&t))
+	})?;
+	Ok(start.elapsed())
+}
+
+/// A Geometry page whose analytic window runs from 10^17 to 10^17 + 96 with a tick step of 2. Each tick position is
+/// past 2^53, where `k + 1.0 == k`: the page still draws and the window keeps answering.
+fn editor_geometry_far_analytic_window(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::apps::GeometryEdit;
+	let mut doc = Document::new(NewApp::Geometry);
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AnalyticWindow(true),
+	})
+	.map_err(|e| e.to_string())?;
+	let mut pkg = nspire_tns::Package::read(&doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let e = pkg
+		.entries
+		.iter_mut()
+		.find(|e| e.name == "Problem1.xml")
+		.ok_or("Problem1.xml")?;
+	let xml = e.xml().map_err(|e| e.to_string())?;
+	let far = xml.replace(
+		"<gg:umin>\u{2212}10</gg:umin><gg:umax>10</gg:umax>",
+		"<gg:umin>100000000000000000</gg:umin><gg:umax>100000000000000096</gg:umax>",
+	);
+	check(far != xml, || "no window to change".into())?;
+	let header = e.cipher_header();
+	e.set_xml(&far, header).map_err(|e| e.to_string())?;
+	let bytes = pkg.write().map_err(|e| e.to_string())?;
+	// A hang holds the GTK thread: end the run with the reason instead of waiting for ever.
+	let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+	let flag = done.clone();
+	std::thread::spawn(move || {
+		std::thread::sleep(std::time::Duration::from_secs(90));
+		if !flag.load(std::sync::atomic::Ordering::SeqCst) {
+			eprintln!("editor_geometry_far_analytic_window: the window stopped answering while it drew the page");
+			std::process::exit(1);
+		}
+	});
+	let run = || -> Result<std::time::Duration, String> {
+		let took = open_timed(c, "kept-far-window.tns", &bytes, |t| t.geometry_view().is_some())?;
+		for _ in 0..10 {
+			c.h.pump(100);
+		}
+		let _ = c.h.shot("kept-far-window.png");
+		close_unsaved(c)?;
+		Ok(took)
+	};
+	let took = run();
+	// Disarmed on every path, so a later case is not cut short.
+	done.store(true, std::sync::atomic::Ordering::SeqCst);
+	let took = took?;
+	check(took < std::time::Duration::from_secs(10), || {
+		format!("opened in {took:?}")
 	})
 }

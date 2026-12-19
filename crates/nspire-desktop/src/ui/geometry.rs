@@ -690,14 +690,13 @@ impl GeometryView {
 			cr.move_to(bx - ux * 2.0 * len - uy * len, by - uy * 2.0 * len + ux * len);
 			cr.line_to(bx, by);
 			cr.line_to(bx - ux * 2.0 * len + uy * len, by - uy * 2.0 * len - ux * len);
-			// At most 200 ticks: a hostile step could ask for millions.
+			// At most 200 ticks: a hostile step could ask for millions. Counted in integers: far from 0, `k + 1.0`
+			// can equal `k`.
 			if let Some(s) = step.filter(|s| (hi - lo) / s <= 200.0) {
-				let mut k = (lo / s).ceil();
-				while k * s <= hi {
-					let (tx, ty) = p(k * s);
+				for t in nspire_plot::ticks(lo, hi, s) {
+					let (tx, ty) = p(t);
 					cr.move_to(tx - uy * len, ty + ux * len);
 					cr.line_to(tx + uy * len, ty - ux * len);
-					k += 1.0;
 				}
 			}
 		}
