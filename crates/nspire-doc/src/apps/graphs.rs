@@ -292,6 +292,14 @@ pub enum GraphsEdit {
 	SetGrid(u8),
 	/// Actions ▸ Delete all: every object a new page does not have, and the problem's variables of the graphs.
 	DeleteAll,
+	/// The table pane's Table ▸ Edit Table Settings...: the first row's x and the step of the split-screen tables
+	/// beside the page.
+	SetTableSettings {
+		/// `defaultIndependantStartValue`.
+		start: f64,
+		/// `defaultIndependantStepValue`, not 0.
+		step: f64,
+	},
 }
 
 /// The range TI 6.3 gives a new parametric or polar graph in radians: 0 to 2π in 48 steps (facts/graphs.md,
@@ -1430,6 +1438,45 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			}
 			Ok(())
 		}
+		GraphsEdit::SetTableSettings { start, step } => {
+			// TI's messages (tblt 215, 216).
+			if !start.is_finite() {
+				return Err(invalid("Only real number values are allowed for start value."));
+			}
+			if !step.is_finite() || step == 0.0 {
+				return Err(invalid("Only real number values are allowed for step size."));
+			}
+			let card = root.element_mut(&[path[0]]).ok_or_else(|| structure("card"))?;
+			let mut found = false;
+			for w in card.children.iter_mut().filter_map(Node::as_element_mut) {
+				if function_table(w).is_none() {
+					continue;
+				}
+				let Some(ft) = sub_mut(w, "functiontable") else {
+					continue;
+				};
+				let prefix = ft.name.split_once(':').map_or("", |(p, _)| p).to_owned();
+				let fns = Ns::fixed(&prefix, "urn:TI.FunctionTable");
+				set_text(ft, &fns, "defaultIndependantStartValue", &table_number(start));
+				set_text(ft, &fns, "defaultIndependantStepValue", &table_number(step));
+				found = true;
+			}
+			if found {
+				Ok(())
+			} else {
+				Err(invalid("no table beside the page"))
+			}
+		}
+	}
+}
+
+/// A table setting as TI writes it: `13.` for a whole number (s8, J), else as in the construction.
+fn table_number(v: f64) -> String {
+	let s = ti_number(v);
+	if v.fract() == 0.0 && !s.contains(['.', 'e', 'E']) {
+		s + "."
+	} else {
+		s
 	}
 }
 

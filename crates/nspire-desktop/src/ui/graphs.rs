@@ -354,6 +354,8 @@ pub struct Inner {
 	dark: Cell<bool>,
 	/// The split-screen table beside the page: its pane, what the document says it shows, its widget.
 	table: RefCell<Option<(PaneId, FunctionTable, functable::Table)>>,
+	/// The table's first row as a count of steps from its start value; the scroll moves it.
+	table_first: Cell<i64>,
 	/// View ▸ Hide Axes, Hide Axes End Values and Grid as the page stores them: axes, end values, grid style.
 	view: Cell<(bool, bool, u8)>,
 }
@@ -684,6 +686,7 @@ impl GraphsView {
 			generation: Cell::new(0),
 			dark: Cell::new(false),
 			table: RefCell::new(None),
+			table_first: Cell::new(0),
 			view: Cell::new((true, true, 0)),
 		}));
 		let weak = Rc::downgrade(&v.0);
@@ -1062,8 +1065,16 @@ impl GraphsView {
 				_ => glib::Propagation::Proceed,
 			}
 		});
+		let weak = Rc::downgrade(&self.0);
+		table.connect_shift(move |by| {
+			if let Some(v) = weak.upgrade().map(GraphsView) {
+				v.table_first.set(v.table_first.get().saturating_add(by));
+				v.fill_table();
+			}
+		});
 		let root = table.root.clone().upcast();
 		*self.table.borrow_mut() = Some((pane, t, table));
+		self.table_first.set(0);
 		self.fill_table();
 		root
 	}
@@ -1079,7 +1090,10 @@ impl GraphsView {
 		let Some((_, t, table)) = guard.as_ref() else {
 			return;
 		};
-		let xs: Vec<f64> = (0..functable::ROWS).map(|i| t.start + i as f64 * t.step).collect();
+		let first = self.table_first.get();
+		let xs: Vec<f64> = (0..functable::ROWS as i64)
+			.map(|i| t.start + (first + i) as f64 * t.step)
+			.collect();
 		let curves = self.curves.borrow();
 		let params = self.params.borrow();
 		let columns: Vec<functable::Column> = t
@@ -1159,6 +1173,25 @@ impl GraphsView {
 	/// For tests: the page's axes, end values and grid as drawn.
 	pub fn view_state(&self) -> (bool, bool, u8) {
 		self.view.get()
+	}
+
+	/// The split-screen table's start value and step, when the page has one.
+	pub fn table_settings(&self) -> Option<(f64, f64)> {
+		self.table.borrow().as_ref().map(|(_, t, _)| (t.start, t.step))
+	}
+
+	/// Edit Table Settings: one undo step; the table shows its first row from the new start.
+	pub fn set_table_settings(&self, start: f64, step: f64) {
+		self.table_first.set(0);
+		if let Some((_, _, t)) = self.table.borrow().as_ref() {
+			t.scroller().vadjustment().set_value(0.0);
+		}
+		self.set_view(GraphsEdit::SetTableSettings { start, step });
+	}
+
+	/// For tests: the split-screen table's scrolled window, which takes its keys.
+	pub fn table_widget(&self) -> Option<gtk::ScrolledWindow> {
+		self.table.borrow().as_ref().map(|(_, _, t)| t.scroller().clone())
 	}
 
 	/// For tests: the table's rows, cells joined by `|`.
@@ -3055,6 +3088,11 @@ impl GraphsView {
 			"window-settings" => {
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
 					super::graphwindow::show(self, w.win.upcast_ref());
+				}
+			}
+			"table-settings" => {
+				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+					super::graphwindow::table_settings(self, w.win.upcast_ref());
 				}
 			}
 			"zoom-box" => self.set_tool(Tool::Box(None)),

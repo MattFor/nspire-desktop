@@ -771,6 +771,43 @@ fn split_screen_table_is_saved_as_ti_writes_it() {
 	assert_eq!(formulas(&doc).len(), 4);
 }
 
+/// Edit Table Settings writes the start and step as TI does (`13.` for a whole number) and refuses what TI refuses.
+#[test]
+fn table_settings_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "x^2");
+	let settings = |start: f64, step: f64| Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetTableSettings { start, step },
+	};
+	assert!(doc.apply(settings(1.0, 1.0)).is_err(), "no table beside the page yet");
+	split_table(&mut doc);
+	doc.apply(settings(-13.0, 0.25)).expect("settings set");
+	let xml = problem_xml(&doc);
+	for part in [
+		"<tb:defaultIndependantStartValue>\u{2212}13.</tb:defaultIndependantStartValue>",
+		"<tb:defaultIndependantStepValue>0.25</tb:defaultIndependantStepValue>",
+	] {
+		assert!(xml.contains(part), "{part} missing in {xml}");
+	}
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let t = table(&back).expect("a table");
+	assert_eq!((t.start, t.step), (-13.0, 0.25));
+	for (start, step, message) in [
+		(f64::NAN, 1.0, "start value"),
+		(0.0, 0.0, "step size"),
+		(0.0, f64::INFINITY, "step size"),
+	] {
+		let e = doc.apply(settings(start, step)).expect_err("refused").to_string();
+		assert!(
+			e.contains(&format!("Only real number values are allowed for {message}.")),
+			"{e}"
+		);
+	}
+	doc.undo().expect("undone");
+	assert_eq!(table(&doc).map(|t| (t.start, t.step)), Some((0.0, 1.0)));
+}
+
 #[test]
 fn hostile_function_tables_are_read_safely() {
 	let widget = |showing: &str, columns: &str| {

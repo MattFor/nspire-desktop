@@ -4,12 +4,14 @@ mod analyze;
 mod curves;
 mod scatter;
 mod table;
+mod tablescroll;
 mod trace_all;
 mod view;
 pub use analyze::editor_graphs_analyze;
 pub use curves::editor_graphs_curves;
 pub use scatter::editor_graphs_scatter;
 pub use table::editor_graphs_table;
+pub use tablescroll::editor_graphs_table_scroll;
 pub use trace_all::editor_graphs_trace_all;
 pub use view::editor_graphs_view;
 

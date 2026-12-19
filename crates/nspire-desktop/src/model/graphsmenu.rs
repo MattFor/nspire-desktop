@@ -190,3 +190,18 @@ pub const MENU: &[Item] = &[
 	),
 	Sub("Settings...", &[Off("Settings...")]),
 ];
+
+/// The menu of the split-screen table's pane (TI 6.3, s8 session J). Its Resize submenu was not opened.
+pub const TABLE: &[Item] = &[
+	Sub("Actions", &[Off("Resize")]),
+	Sub(
+		"Table",
+		&[
+			Off("Switch to Lists & Spreadsheet"),
+			Off("Delete Column"),
+			Off("Choose..."),
+			Off("Edit Expression"),
+			Insert("Edit Table Settings...", "table-settings"),
+		],
+	),
+];
