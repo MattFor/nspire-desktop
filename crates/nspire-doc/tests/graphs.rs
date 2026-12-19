@@ -668,6 +668,11 @@ fn split_table(doc: &mut Document) {
 	doc.begin("Split-screen Table");
 	doc.apply(Edit::PasteApp { pane: TABLE, app: clip })
 		.expect("table pasted");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::LinkTable,
+	})
+	.expect("table linked");
 	doc.apply(Edit::SetLayout { page, layout }).expect("page split");
 	doc.commit();
 }
@@ -742,6 +747,17 @@ fn split_screen_table_is_saved_as_ti_writes_it() {
 		.collect();
 	assert_eq!(guids.len(), 2, "{guids:?}");
 	assert_ne!(guids[0], guids[1], "the table has a GUID of its own");
+	// TI's pair that ties the table to the page, right after each widget's `value` (s8, K).
+	let variant = |p: &str| {
+		xml.split(&format!("<{p}:value>"))
+			.nth(1)
+			.and_then(|s| s.split_once(&format!("<{p}:variant>")))
+			.filter(|(between, _)| between.split('<').count() == 2)
+			.and_then(|(_, s)| s.split('<').next())
+			.and_then(|v| v.parse::<u64>().ok())
+	};
+	assert!(variant("gg").is_some_and(|v| v > 1_700_000_000), "{xml}");
+	assert_eq!(variant("gg"), variant("tb"));
 	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
 	assert_eq!(table(&back), table(&doc), "read back as written");
 	// A new graph and a redefinition reach the table in the same undo step; the second, red, as 16711681.

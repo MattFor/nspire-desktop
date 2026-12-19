@@ -158,6 +158,11 @@ impl Table {
 		&self.scroller
 	}
 
+	/// The row (from 0) at the top of the view.
+	pub fn top_row(&self) -> usize {
+		(self.scroller.vadjustment().value() / self.row_height()).round() as usize
+	}
+
 	/// The height of one row in the scrolled window's units.
 	fn row_height(&self) -> f64 {
 		let h = self.grid.child_at(0, 2).map_or(0, |c| c.height());

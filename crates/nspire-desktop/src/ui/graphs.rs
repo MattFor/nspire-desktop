@@ -1196,9 +1196,18 @@ impl GraphsView {
 		self.view.get()
 	}
 
-	/// The split-screen table's start value and step, when the page has one.
+	/// The split-screen table's start value and step, when the page has one. The start is the x at the top of the
+	/// view, as TI's dialog shows it after a scroll (s8, k06).
 	pub fn table_settings(&self) -> Option<(f64, f64)> {
-		self.table.borrow().as_ref().map(|(_, t, _)| (t.start, t.step))
+		self.table.borrow().as_ref().map(|(_, t, table)| {
+			let top = self.table_first.get() + table.top_row() as i64;
+			(t.start + top as f64 * t.step, t.step)
+		})
+	}
+
+	/// The pane of the split-screen table beside the page, when it has one.
+	pub fn table_pane(&self) -> Option<PaneId> {
+		self.table.borrow().as_ref().map(|(pane, ..)| *pane)
 	}
 
 	/// Edit Table Settings: one undo step; the table shows its first row from the new start.
@@ -1257,6 +1266,10 @@ impl GraphsView {
 				(Ok(1), _) => match doc.function_table_clip(self.pane) {
 					Ok(app) => vec![
 						Edit::PasteApp { pane: other, app },
+						Edit::Graphs {
+							pane: self.pane,
+							edit: GraphsEdit::LinkTable,
+						},
 						Edit::SetLayout {
 							page,
 							layout: Layout {

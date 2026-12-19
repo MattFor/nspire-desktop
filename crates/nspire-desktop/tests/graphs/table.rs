@@ -65,12 +65,33 @@ pub fn editor_graphs_table(c: &Ctx) -> Result<(), String> {
 	c.wait("table undone", || t.pane_count() == 1)?;
 	w.activate("redo");
 	c.wait("table redone", || t.pane_count() == 2 && row(3).starts_with("1.|0.84"))?;
-	// The table pane takes the Lists menu; its commands leave the function table alone.
+	// The table pane takes TI's table menu (s8, K); Lists commands leave the function table alone.
 	let g = t.graphs_view().ok_or("no Graphs view")?;
 	t.set_active(1);
 	c.wait("table pane active", || {
 		t.active_kind() == Some(nspire_doc::AppKind::Lists)
 	})?;
+	let menu = t.tools_menu().ok_or("no menu")?;
+	let labels = |m: &gtk::gio::MenuModel| -> Vec<String> {
+		let mut out = Vec::new();
+		let mut stack = vec![m.clone()];
+		while let Some(m) = stack.pop() {
+			for i in 0..m.n_items() {
+				if let Some(l) = m.item_attribute_value(i, "label", Some(gtk::glib::VariantTy::STRING)) {
+					out.extend(l.get::<String>());
+				}
+				for link in ["submenu", "section"] {
+					stack.extend(m.item_link(i, link));
+				}
+			}
+		}
+		out
+	};
+	let all = labels(menu.upcast_ref());
+	for want in ["Actions", "Resize", "Table", "Remove Table", "Edit Table Settings..."] {
+		check(all.iter().any(|l| l == want), || format!("{want} in {all:?}"))?;
+	}
+	check(w.action_enabled("graphs-menu"), || "the table's menu is live".into())?;
 	activate_with(c, "lists-menu", "fill")?;
 	c.h.pump(200);
 	let rows3 = || g.table_rows().get(3).cloned().unwrap_or_default();

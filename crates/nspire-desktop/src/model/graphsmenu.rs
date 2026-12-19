@@ -191,13 +191,24 @@ pub const MENU: &[Item] = &[
 	Sub("Settings...", &[Off("Settings...")]),
 ];
 
-/// The menu of the split-screen table's pane (TI 6.3, s8 session J). Its Resize submenu was not opened.
+/// The menu of the split-screen table's pane, as TI 6.3 shows it for a table it split off itself (s8, K).
 pub const TABLE: &[Item] = &[
-	Sub("Actions", &[Off("Resize")]),
+	Sub(
+		"Actions",
+		&[Sub(
+			"Resize",
+			&[
+				Off("Resize Column Width"),
+				Off("Maximize Column Width"),
+				Off("Minimize Column Width"),
+				Off("Auto-size"),
+			],
+		)],
+	),
 	Sub(
 		"Table",
 		&[
-			Off("Switch to Lists & Spreadsheet"),
+			Insert("Remove Table", "remove-table"),
 			Off("Delete Column"),
 			Off("Choose..."),
 			Off("Edit Expression"),

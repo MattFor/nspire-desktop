@@ -1357,7 +1357,9 @@ impl Window {
 		let weak = self.downgrade();
 		item.connect_activate(move |_, p| {
 			let tab = weak.upgrade().and_then(|w| w.current_tab());
-			if let (Some(v), Some(command)) = (tab.and_then(|t| t.graphs_view()), p.and_then(glib::Variant::str)) {
+			// The split-screen table's menu acts on the page beside it.
+			let view = tab.and_then(|t| t.graphs_view().or_else(|| t.table_owner()));
+			if let (Some(v), Some(command)) = (view, p.and_then(glib::Variant::str)) {
 				v.menu(command);
 			}
 		});
@@ -2964,7 +2966,11 @@ impl Window {
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
 			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
-			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
+			(
+				"graphs-menu",
+				editable
+					&& (is(nspire_doc::AppKind::Graphs) || tab.as_ref().is_some_and(|t| t.table_owner().is_some())),
+			),
 			("lists-menu", editable && is(nspire_doc::AppKind::Lists)),
 			("data-capture", editable),
 			("geometry-menu", editable && is(nspire_doc::AppKind::Graphs)),

@@ -1515,6 +1515,15 @@ impl DocTab {
 		}
 	}
 
+	/// The Graphs view whose split-screen table is the active pane: the table's menu acts on it.
+	pub fn table_owner(&self) -> Option<graphs::GraphsView> {
+		let active = self.active_pane();
+		self.views.borrow().iter().find_map(|v| match v {
+			View::Graphs(g) if g.table_pane() == Some(active) => Some(g.clone()),
+			_ => None,
+		})
+	}
+
 	/// The active Geometry view, if it is one.
 	pub fn geometry_view(&self) -> Option<geometry::GeometryView> {
 		match self.views.borrow().get(self.active.get()) {
@@ -1631,6 +1640,9 @@ impl DocTab {
 				Some(calc_menu(crate::model::geometrymenu::MENU, "geometry-menu"))
 			}
 			AppKind::Graphs => Some(calc_menu(crate::model::graphsmenu::MENU, "graphs-menu")),
+			AppKind::Lists if self.table_owner().is_some() => {
+				Some(calc_menu(crate::model::graphsmenu::TABLE, "graphs-menu"))
+			}
 			// Each item's action greys with the selection as TI's (facts "Enable rules").
 			AppKind::Lists => Some(action_menu(crate::model::lists::MENU, &|c| {
 				crate::model::lists::action(c).into()

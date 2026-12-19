@@ -42,8 +42,9 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
 			.map_err(|e| e.to_string())
 	};
-	// The split rebuilds the page's views: fetch the view each time.
-	let rows = || t.graphs_view().map(|v| v.table_rows()).unwrap_or_default();
+	// The split rebuilds the page's views: fetch the view each time, the page's or the table's owner.
+	let view = || t.graphs_view().or_else(|| t.table_owner());
+	let rows = || view().map(|v| v.table_rows()).unwrap_or_default();
 	let row = |i: usize| rows().get(i).cloned().unwrap_or_default();
 	menu("split-table")?;
 	c.wait("table", || {
@@ -78,8 +79,13 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 	check(shown.windows(2).all(|p| p[1] - p[0] == 1.0), || {
 		format!("steps of 1: {shown:?}")
 	})?;
-	// Edit Table Settings: TI's fields and messages, then a start of −2 in steps of 0.5.
-	menu("table-settings")?;
+	// Edit Table Settings from the table's own menu: TI's fields and messages, the x at the top of the view as the
+	// start (s8, k06), then a start of −2 in steps of 0.5.
+	let top = g.table_settings().map(|s| s.0).ok_or("no table")?;
+	check(top > 100.0, || format!("start {top} at the top"))?;
+	t.set_active(1);
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"table-settings".to_variant()))
+		.map_err(|e| e.to_string())?;
 	let (dlg, text) = c.h.dialog("Table", 10)?;
 	for label in ["Table Start:", "Table Step:", "Independent:", "Dependent:"] {
 		check(text.contains(label), || text.clone())?;
@@ -89,10 +95,10 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 			.and_then(|w| w.downcast::<gtk::Entry>().ok())
 			.ok_or_else(|| format!("no {name}"))
 	};
-	check(
-		field("table-start")?.text() == "0" && field("table-step")?.text() == "1",
-		|| "start 0, step 1".into(),
-	)?;
+	let start = field("table-start")?.text();
+	check(start == top.to_string() && field("table-step")?.text() == "1", || {
+		format!("start {start} for {top}")
+	})?;
 	let ok = || crate::common::find_button(dlg.upcast_ref(), "OK").ok_or("OK");
 	field("table-step")?.set_text("0");
 	ok()?.emit_clicked();
@@ -118,7 +124,7 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 	})
 	.map_err(|e| format!("{e}; {:?}", &rows()[..4.min(rows().len())]))?;
 	check(
-		t.graphs_view()
+		view()
 			.and_then(|v| v.table_widget())
 			.is_some_and(|tb| tb.vadjustment().value() == 0.0),
 		|| "the start row at the top".into(),
@@ -127,11 +133,12 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 	c.h.shot("graphs-table-settings.png")?;
 	w.activate("undo");
 	c.wait("settings undone", || stored() == Some((0.0, 1.0)))?;
-	c.wait("rows from 0 again", || {
-		t.graphs_view()
-			.and_then(|v| v.table_rows().get(2).cloned())
-			.is_some_and(|r| r == "0.|0.")
-	})?;
+	c.wait("rows from 0 again", || row(2) == "0.|0.")?;
+	// Table ▸ Remove Table from the table's own menu.
+	t.set_active(1);
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"remove-table".to_variant()))
+		.map_err(|e| e.to_string())?;
+	c.wait("table removed", || t.pane_count() == 1)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

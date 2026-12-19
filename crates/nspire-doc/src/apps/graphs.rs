@@ -302,6 +302,10 @@ pub enum GraphsEdit {
 		/// `defaultIndependantStepValue`, not 0.
 		step: f64,
 	},
+	/// Ties the page to the split-screen table beside it: the graph takes the table's `variant`, as TI writes the
+	/// pair when it splits a page. Without it TI takes the table for a foreign one: its menu offers Switch to Lists
+	/// & Spreadsheet, and Ctrl+T on the graph adds a second table (s8, J and K).
+	LinkTable,
 }
 
 /// The range TI 6.3 gives a new parametric or polar graph in radians: 0 to 2π in 48 steps (facts/graphs.md,
@@ -1490,6 +1494,17 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 				Err(invalid("no table beside the page"))
 			}
 		}
+		GraphsEdit::LinkTable => {
+			let card = root.element(&[path[0]]).ok_or_else(|| structure("card"))?;
+			let variant = card
+				.elements()
+				.filter(|w| function_table(w).is_some())
+				.find_map(|w| field(w, "variant"))
+				.ok_or_else(|| invalid("no table beside the page"))?;
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			set_child_text(w, ns, "variant", variant.trim(), &["value"]);
+			Ok(())
+		}
 	}
 }
 
@@ -2047,6 +2062,18 @@ impl crate::Document {
 		let mut w = super::new_widget(&super::NewApp::Lists, &guid)?;
 		let ns = Ns::fixed("tb", "urn:tabulator");
 		set_text(&mut w, &ns, "showingLnS", "0");
+		// TI's pair with the page ([`GraphsEdit::LinkTable`]): the page's own when it has one, else the time of the
+		// split in seconds, as TI writes it.
+		let variant = field(p.element(), "variant")
+			.map(|v| v.trim().to_owned())
+			.filter(|v| !v.is_empty())
+			.unwrap_or_else(|| {
+				std::time::SystemTime::now()
+					.duration_since(std::time::UNIX_EPOCH)
+					.map_or(1, |d| d.as_secs())
+					.to_string()
+			});
+		set_child_text(&mut w, &ns, "variant", &variant, &["value"]);
 		set_table_columns(&mut w, &table_columns(&g))?;
 		Ok(crate::AppClip {
 			widget: w,
