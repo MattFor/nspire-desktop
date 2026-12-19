@@ -8,4 +8,5 @@ Icon=com.mattfor.NspireDesktop
 Terminal=false
 Categories=Education;Math;
 Keywords=TI-Nspire;calculator;handheld;tns;
+MimeType=application/x-ti-nspire-document;
 StartupNotify=true

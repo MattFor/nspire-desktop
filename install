@@ -1,0 +1,133 @@
+#!/bin/sh
+# Installs Nspire Desktop for the current user, or stages it for a package (--destdir).
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: ./install [--bin-dir DIR] [--prefix DIR] [--destdir DIR]
+       ./install --uninstall
+
+Installs Nspire Desktop into ~/.local (or --prefix): the app, the Lua and Python runners it starts,
+the launcher, the icon, the .tns file type and the AppStream data. Uses the programs in DIR, else in
+bin/ next to this script (a release tarball), else builds them with cargo and
+crates/nspire-python/micropython/build.sh.
+
+  --bin-dir DIR   take nspire-desktop, nspire-lua-host and nspire-micropython from DIR
+  --prefix DIR    install under DIR instead of ~/.local
+  --destdir DIR   stage the files under DIR for a package: no file list, no cache update
+  --uninstall     remove the files an earlier ./install put under the prefix
+EOF
+}
+
+die() {
+    printf 'install: %s\n' "$*" >&2
+    exit 1
+}
+
+bin_dir='' prefix=${PREFIX:-$HOME/.local} destdir='' action=install
+while [ $# -gt 0 ]; do
+    case $1 in
+        --bin-dir | --prefix | --destdir)
+            [ $# -ge 2 ] || die "$1 needs a directory"
+            # Relative to where ./install was started, before the cd below.
+            d=$2
+            case $d in
+                /*) ;;
+                *) d=$PWD/$d ;;
+            esac
+            case $1 in
+                --bin-dir) bin_dir=$d ;;
+                --prefix) prefix=$d ;;
+                --destdir) destdir=$d ;;
+            esac
+            shift 2
+            ;;
+        --uninstall)
+            action=uninstall
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+cd "$(dirname "$0")"
+case $prefix in
+    /*) ;;
+    *) die "the prefix must be an absolute path" ;;
+esac
+id=com.mattfor.NspireDesktop
+# A checkout keeps the files with the crate, a release tarball in data/.
+data=crates/nspire-desktop/data
+[ -d "$data" ] || data=data
+root=$destdir$prefix
+# With --destdir the list would name staging paths, so only a user install keeps one.
+manifest=${XDG_DATA_HOME:-$HOME/.local/share}/nspire-desktop/install-manifest
+
+refresh_caches() {
+    share=$root/share
+    ! command -v update-mime-database >/dev/null || update-mime-database "$share/mime"
+    ! command -v update-desktop-database >/dev/null || update-desktop-database -q "$share/applications"
+    ! command -v gtk-update-icon-cache >/dev/null || gtk-update-icon-cache -q -t "$share/icons/hicolor" || true
+}
+
+if [ "$action" = uninstall ]; then
+    [ -f "$manifest" ] || die "nothing to uninstall: $manifest does not exist"
+    while read -r f; do
+        rm -f -- "$f"
+    done <"$manifest"
+    rm -f "$manifest"
+    rmdir "$(dirname "$manifest")" "$root/libexec/nspire-desktop" 2>/dev/null || true
+    refresh_caches
+    echo "Uninstalled."
+    exit 0
+fi
+
+if [ -z "$bin_dir" ] && [ -x bin/nspire-desktop ]; then
+    bin_dir=bin
+fi
+if [ -z "$bin_dir" ]; then
+    command -v cargo >/dev/null || die "cargo not found: install Rust from https://rustup.rs or pass --bin-dir"
+    cargo build --release --locked -p nspire-desktop -p nspire-lua
+    bin_dir=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release
+    crates/nspire-python/micropython/build.sh --install "$bin_dir"
+fi
+for b in nspire-desktop nspire-lua-host nspire-micropython; do
+    [ -x "$bin_dir/$b" ] || die "$bin_dir/$b is missing"
+done
+
+installed=''
+put() {
+    install -Dm "$1" "$2" "$root/$3"
+    installed="$installed$prefix/$3
+"
+}
+put 755 "$bin_dir/nspire-desktop" bin/nspire-desktop
+# The app looks for its runners in ../libexec/nspire-desktop/ next to itself.
+put 755 "$bin_dir/nspire-lua-host" libexec/nspire-desktop/nspire-lua-host
+put 755 "$bin_dir/nspire-micropython" libexec/nspire-desktop/nspire-micropython
+put 644 "$data/$id.desktop" "share/applications/$id.desktop"
+put 644 "$data/$id.metainfo.xml" "share/metainfo/$id.metainfo.xml"
+put 644 "$data/$id.svg" "share/icons/hicolor/scalable/apps/$id.svg"
+put 644 "$data/$id.mime.xml" "share/mime/packages/$id.xml"
+
+if [ -n "$destdir" ]; then
+    exit 0
+fi
+mkdir -p "$(dirname "$manifest")"
+printf '%s' "$installed" >"$manifest"
+refresh_caches
+case ":$PATH:" in
+    *":$prefix/bin:"*) ;;
+    *) echo "note: $prefix/bin is not on PATH" ;;
+esac
+if ! command -v giac >/dev/null; then
+    echo "note: giac is not installed, so Calculator and Notes give numeric results only"
+fi
+echo "Installed. Plug in a handheld once the udev rule of nspire-driver is in place. ./install --uninstall removes the app."

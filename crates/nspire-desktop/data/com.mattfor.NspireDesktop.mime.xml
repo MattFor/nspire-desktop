@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The .tns document type, so file managers open documents with the app. nspire-driver installs the same type
+  (packaging/mime/nspire-driver.xml); shared-mime-info merges the two into one. Installed as
+  share/mime/packages/com.mattfor.NspireDesktop.xml.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-ti-nspire-document">
+    <comment>TI-Nspire document</comment>
+    <generic-icon name="x-office-document"/>
+    <glob pattern="*.tns"/>
+  </mime-type>
+</mime-info>
