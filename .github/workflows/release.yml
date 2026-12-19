@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # A rehearsal: a manual run builds every leg and publishes nothing.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,8 +37,12 @@ jobs:
         id: tag
         env:
           GH_TOKEN: ${{ secrets.NSPIRE_DRIVER_TOKEN || github.token }}
+        # A rehearsal before the driver's first release builds against its default branch (an empty ref).
         run: |
-          ref=$(gh release view --repo MattFor/nspire-driver --json tagName --jq .tagName)
+          if ! ref=$(gh release view --repo MattFor/nspire-driver --json tagName --jq .tagName); then
+            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || exit 1
+            ref=
+          fi
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
 
   packages:
@@ -133,6 +139,7 @@ jobs:
   release:
     name: GitHub release
     needs: [ci, distributions, packages, flatpak]
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

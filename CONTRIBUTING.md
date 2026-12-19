@@ -66,3 +66,8 @@ NSPIRE_HW=1 NSPIRE_HW_LOCK=<lock file> cargo test -p nspire-desktop --test hardw
 - It never installs an OS. Do not add tests that install one or probe size and length limits on hardware: a folder
   name of about 230 characters crashed and rebooted OS 6.4. Put such cases in the simulator.
 - Back up the handheld first anyway (`nspire backup` from nspire-driver).
+
+## Releasing
+
+To rehearse a release, run `release.yml` by hand (Actions ▸ Release ▸ Run workflow): it builds every leg and
+publishes nothing.
