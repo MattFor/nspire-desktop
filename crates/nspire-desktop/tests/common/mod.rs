@@ -406,7 +406,7 @@ impl Harness {
 	pub fn xdotool(&self, args: &[&str]) -> Result<String, String> {
 		step(format!("xdotool {}", args.join(" ")));
 		let out = Command::new("xdotool")
-			.args(args)
+			.args(function_keys_by_code(args))
 			.env("DISPLAY", &self.display)
 			.output()
 			.map_err(|e| e.to_string())?;
@@ -416,6 +416,34 @@ impl Harness {
 			Err(format!("xdotool {args:?}: {}", String::from_utf8_lossy(&out.stderr)))
 		}
 	}
+}
+
+/// `args` with F1, F2 and the other function keys of a `key`, `keydown` or `keyup` command given as keycodes, which
+/// xdotool sends without a modifier. xkeyboard-config 2.48 maps Alt to the base level of those keys, and xdotool
+/// 3.20160805 (Debian, Ubuntu) then holds Alt down with them.
+fn function_keys_by_code(args: &[&str]) -> Vec<String> {
+	let code = |k: &str| {
+		let n = k.strip_prefix('F')?;
+		if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+			return None;
+		}
+		let found = gtk::gdk::Display::default()?.map_keyval(gtk::gdk::Key::from_name(k)?)?;
+		found
+			.iter()
+			.find(|m| m.group() == 0 && m.level() == 0)
+			.map(|m| m.keycode().to_string())
+	};
+	if !matches!(args.first(), Some(&("key" | "keydown" | "keyup"))) {
+		return args.iter().map(|a| (*a).to_owned()).collect();
+	}
+	args.iter()
+		.map(|a| {
+			a.split('+')
+				.map(|k| code(k).unwrap_or_else(|| k.to_owned()))
+				.collect::<Vec<_>>()
+				.join("+")
+		})
+		.collect()
 }
 
 /// CPU time the calling thread has used. A budget for work on the GTK thread measured in it holds on a busy

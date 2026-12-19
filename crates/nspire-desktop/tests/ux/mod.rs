@@ -55,15 +55,28 @@ fn ux_help_guide(c: &Ctx) -> Result<(), String> {
 	c.wait("Escape closes the guide", || !win.is_visible())
 }
 
+/// Open the first menu of the main window with the keyboard and return it. F10 goes to the menu bar: GTK 4.24 and
+/// later focus the first title there, as GTK 3 did, and Down opens its menu; older GTK opens the menu at once.
+pub(super) fn key_open_menu(c: &Ctx) -> Result<gtk::Widget, String> {
+	let bar = find_type(c.w.win.upcast_ref(), "GtkPopoverMenuBar").ok_or("menu bar")?;
+	let title = bar.first_child().ok_or("first menu title")?;
+	let menu = find_type(&title, "GtkPopoverMenu").ok_or("first menu")?;
+	let on_title = || GtkWindowExt::focus(&c.w.win).is_some_and(|f| f == title);
+	c.h.xdotool(&["key", "F10"])?;
+	c.wait("F10 goes to the menu bar", || menu.is_visible() || on_title())?;
+	if !menu.is_visible() {
+		c.h.xdotool(&["key", "Down"])?;
+	}
+	c.wait("the first menu opens", || menu.is_visible())?;
+	Ok(menu)
+}
+
 /// Ctrl+? lists every key the application binds, named as in its menus, and the Content Explorer's own keys.
 fn ux_shortcuts(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
-	let bar = find_type(c.w.win.upcast_ref(), "GtkPopoverMenuBar").ok_or("menu bar")?;
-	let open_menu = || find_type(&bar, "GtkPopoverMenu").is_some_and(|p| p.is_visible());
-	c.h.xdotool(&["key", "F10"])?;
-	c.wait("F10 opens the menu bar", open_menu)?;
+	let menu = key_open_menu(c)?;
 	c.h.xdotool(&["key", "Escape"])?;
-	c.wait("Escape closes it", || !open_menu())?;
+	c.wait("Escape closes it", || !menu.is_visible())?;
 	focus_main(c)?;
 	c.h.xdotool(&["key", "ctrl+question"])?;
 	let (win, _) = c.h.dialog("Keyboard Shortcuts", 10)?;

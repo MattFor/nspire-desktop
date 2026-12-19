@@ -991,12 +991,10 @@ fn real_input(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("Escape cancels", || p.rename_entry().is_none())?;
 	check(c.docs.join("examples/inner").is_dir(), || "unchanged".into())?;
-	// F10 opens the menu bar.
-	c.h.xdotool(&["key", "F10"])?;
+	let menu = ux::key_open_menu(c)?;
 	c.h.shot("13-menu-file.png")?;
 	c.h.xdotool(&["key", "Escape"])?;
-	c.h.pump(200);
-	Ok(())
+	c.wait("Escape closes the menu", || !menu.is_visible())
 }
 
 fn find_check(w: &gtk::Widget, text: &str) -> Option<gtk::CheckButton> {
