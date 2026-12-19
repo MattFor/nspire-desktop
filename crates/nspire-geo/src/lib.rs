@@ -933,6 +933,15 @@ pub fn parabola_pieces(f: Pt, v: Pt, lo: Pt, hi: Pt) -> Vec<[Pt; 3]> {
 		.collect()
 }
 
+/// The centre and half axes as vectors (as [`Conic::Ellipse`]) of an ellipse from the [`ELLIPSE_POINTS`] corners
+/// [`Figure::shapes`] makes of it; `None` for another number of corners.
+pub fn ellipse_axes(corners: &[Pt]) -> Option<(Pt, Pt, Pt)> {
+	let n = ELLIPSE_POINTS;
+	(corners.len() == n).then_some(())?;
+	let centre = (corners[0] + corners[n / 2]) * 0.5;
+	Some((centre, corners[0] - centre, corners[n / 4] - centre))
+}
+
 /// The corners an ellipse is measured and hit-tested with; [`Figure::conic`] gives the curve that is drawn.
 // A polygon of corners: Point On and crossings land on its sides (within 0.04 % of the axis).
 pub const ELLIPSE_POINTS: usize = 120;

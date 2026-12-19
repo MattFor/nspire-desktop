@@ -1044,7 +1044,7 @@ pub fn editor_geometry_mouse(c: &Ctx) -> Result<(), String> {
 }
 
 /// Shapes ▸ Ellipse: two foci and a point, clicked on empty page, make three points and TI's `el_ffp`; a dragged
-/// focus takes the ellipse with it; undo and redo take it away and back.
+/// focus takes the ellipse with it; undo and redo take it away and back. Area measures it as TI's `area_e`.
 pub fn editor_geometry_ellipse(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -1095,6 +1095,23 @@ pub fn editor_geometry_ellipse(c: &Ctx) -> Result<(), String> {
 	c.wait("no ellipse", || ellipse().is_none())?;
 	w.activate("redo");
 	c.wait("ellipse again", || ellipse().is_some())?;
+	// Run 10: Area takes the ellipse, its text goes below it: πab = 20π.
+	let area = || {
+		figure(&t.doc.borrow())
+			.ok()
+			.and_then(|g| g.objects.iter().find(|o| o.constructor == "area_e").cloned())
+	};
+	// Undo and redo draw the page anew.
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	w.activate_with("geometry-menu", "area");
+	v.click_page(48.0, 50.0);
+	v.click_page(50.0, 56.0);
+	c.wait("area", || area().is_some())?;
+	c.wait("area shown", || v.mark_texts().iter().any(|s| s == "62.83 cm\u{b2}"))?;
+	c.h.pump(100);
+	c.h.shot("geometry-ellipse-area.png")?;
+	w.activate("undo");
+	c.wait("no area", || area().is_none())?;
 	Ok(())
 }
 

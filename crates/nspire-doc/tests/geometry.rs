@@ -2186,6 +2186,79 @@ fn hyperbolas_are_tis_form_and_follow() {
 	}
 }
 
+/// Run 10: Area of an ellipse is TI's `number` `area_e`, πab in the page's unit squared, with its text unattached
+/// where it was put and `t`, `dx`, `dy` as TI 6.3 stored them for the same place. The value follows a moved focus.
+#[test]
+fn an_ellipses_area_is_tis_area_e() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let f = edit(
+		&mut doc,
+		GeometryEdit::AddPoint {
+			at: [40.1006289308176, 58.1132075471698],
+		},
+	);
+	let g = edit(
+		&mut doc,
+		GeometryEdit::AddPoint {
+			at: [46.5408805031447, 58.1132075471698],
+		},
+	);
+	let p = edit(
+		&mut doc,
+		GeometryEdit::AddPoint {
+			at: [43.3207547169811, 54.8930817610063],
+		},
+	);
+	let e = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Ellipse,
+			parents: vec![f, g, p],
+		},
+	);
+	let text = edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measurement::Area,
+			of: vec![e],
+			at: Some([39.2924528301887, 52.2767295597484]),
+		},
+	);
+	let number = text - 1;
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	let want =
+		format!("<gg:number><gg:id>{number}</gg:id><gg:par>{e} </gg:par><gg:area_e></gg:area_e><gg:num>46.069186540");
+	assert!(xml.contains(&want), "{want}\n{xml}");
+	assert!(xml.contains("<gg:atta>0</gg:atta>"), "{xml}");
+	keep(&doc, "zzgeo-rt-area-e");
+	let shown = |doc: &Document| {
+		let g = page(doc);
+		let o = g.objects.iter().find(|o| o.id == text).expect("text").clone();
+		(o.text.clone(), o.param("t"), o.param("dx"), o.param("dy"), o.detached)
+	};
+	let (s, t, dx, dy, detached) = shown(&doc);
+	assert_eq!(s.as_deref(), Some("46.07 cm\u{b2}"));
+	assert!(detached);
+	for (got, ti) in [(t, 1.8725006097904), (dx, -1.4955211253967), (dy, -3.1603388120295)] {
+		assert!(got.is_some_and(|v| (v - ti).abs() < 1e-3), "{got:?} for {ti}");
+	}
+	// Foci 8 apart through a point 5 from each: a = 5, b = 3, 15π.
+	edit(
+		&mut doc,
+		GeometryEdit::Move(vec![(f, [39.3207547169811, 58.1132075471698])]),
+	);
+	edit(
+		&mut doc,
+		GeometryEdit::Move(vec![(g, [47.3207547169811, 58.1132075471698])]),
+	);
+	edit(
+		&mut doc,
+		GeometryEdit::Move(vec![(p, [43.3207547169811, 55.1132075471698])]),
+	);
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert_eq!(shown(&back).0.as_deref(), Some("47.12 cm\u{b2}"));
+}
+
 /// Shapes ▸ Parabola: TI's `geoparabola`, `pab_fd` on a focus and a directrix or `pab_fv` on a focus and a vertex
 /// (run 9). It follows its focus and reads back; a focus on its directrix or a vertex on its focus is refused.
 #[test]

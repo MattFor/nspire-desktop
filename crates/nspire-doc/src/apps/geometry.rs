@@ -414,6 +414,7 @@ impl Measurement {
 			(Measurement::Length, ["circle"]) => "perim_c",
 			(Measurement::Length, ["triangle" | "polygon"]) => "perim_pol",
 			(Measurement::Area, ["circle"]) => "area_c",
+			(Measurement::Area, ["geoellipse"]) => "area_e",
 			(Measurement::Area, ["triangle" | "polygon"]) => "area_pol",
 			(Measurement::Slope, ["line" | "segment" | "ray" | "vector"]) => "slope_l",
 			(Measurement::Angle, ["point", "point", "point"]) => "angle_ppp",
@@ -426,7 +427,7 @@ impl Measurement {
 	fn of_ctor(ctor: &str) -> Option<Measurement> {
 		Some(match ctor {
 			"length_s" | "length_pp" | "perim_c" | "perim_pol" => Measurement::Length,
-			"area_c" | "area_pol" => Measurement::Area,
+			"area_c" | "area_pol" | "area_e" => Measurement::Area,
 			"slope_l" => Measurement::Slope,
 			"angle_ppp" => Measurement::Angle,
 			"dirangle_ppp" => Measurement::DirAngle,
@@ -434,9 +435,15 @@ impl Measurement {
 		})
 	}
 
-	/// The value from the parents' shapes, in the page's unit (`scale` page units each).
-	fn value(self, s: &[&Shape], scale: f64) -> Option<f64> {
+	/// The value from the parents' shapes, in the page's unit (`scale` page units each); `ellipse` when the polygon
+	/// is an ellipse's corners.
+	fn value(self, s: &[&Shape], scale: f64, ellipse: bool) -> Option<f64> {
 		let v = match (self, s) {
+			// πab: the corners alone hold a little less.
+			(Measurement::Area, [Shape::Polygon(v)]) if ellipse => {
+				let (_, u, w) = nspire_geo::ellipse_axes(v)?;
+				std::f64::consts::PI * u.cross(w).abs() / (scale * scale)
+			}
 			(
 				Measurement::Length,
 				[Shape::Segment(..) | Shape::Circle { .. } | Shape::Polygon(_)] | [Shape::Point(_), Shape::Point(_)],
@@ -488,9 +495,15 @@ impl Measurement {
 	}
 
 	/// The point a text's `t` names: on the measured object (on a polygon the side's index plus the fraction along
-	/// it; for two points along from the first to the second), or on an angle's mark.
-	fn anchor(self, s: &[&Shape], t: f64) -> Option<Pt> {
+	/// it; for two points along from the first to the second; on an ellipse `−tan(E/2)` of the angle `E` that puts
+	/// the point at `centre + u·cos E + v·sin E`, as run 10's `t` fits), or on an angle's mark.
+	fn anchor(self, s: &[&Shape], t: f64, ellipse: bool) -> Option<Pt> {
 		match (self, s) {
+			(_, [Shape::Polygon(v)]) if ellipse => {
+				let (c, u, w) = nspire_geo::ellipse_axes(v)?;
+				let e = -2.0 * t.atan();
+				Some(c + u * e.cos() + w * e.sin())
+			}
 			(Measurement::Angle, [Shape::Point(a), Shape::Point(v), Shape::Point(c)]) => {
 				nspire_geo::angle_mark(*a, *v, *c)?.at(t)
 			}
@@ -510,8 +523,27 @@ impl Measurement {
 	}
 
 	/// Where on the measured object a text placed at `q` is anchored: `t` and the point there.
-	fn place(self, s: &[&Shape], q: Pt) -> Option<(f64, Pt)> {
+	fn place(self, s: &[&Shape], q: Pt, ellipse: bool) -> Option<(f64, Pt)> {
 		match s {
+			[shape @ Shape::Polygon(v)] if ellipse => {
+				let (c, u, w) = nspire_geo::ellipse_axes(v)?;
+				// The nearest point of the corners, back to its angle on the curve.
+				let d = shape.project(q)?.1 - c;
+				let det = u.cross(w);
+				let mut e = (u.cross(d) / det).atan2(d.cross(w) / det);
+				// Then Newton steps to the nearest point of the curve itself, as TI's `dx dy` is across it (run 10).
+				for _ in 0..8 {
+					let (sin, cos) = e.sin_cos();
+					let (off, d1, d2) = (c + u * cos + w * sin - q, w * cos - u * sin, (u * cos + w * sin) * -1.0);
+					let slope = d1.dot(d1) + off.dot(d2);
+					if slope.is_nan() || slope.abs() <= 1e-12 {
+						break;
+					}
+					e -= off.dot(d1) / slope;
+				}
+				let t = -(e / 2.0).tan();
+				Some((t, self.anchor(s, t, true)?))
+			}
 			// Run 4 (`t` 1, the click past B) and run 7 (`t` 0.59): the click's place along A to B.
 			[Shape::Point(a), Shape::Point(b)] => Shape::Segment(*a, *b).project(q),
 			[p @ Shape::Polygon(_)] => p
@@ -682,6 +714,8 @@ struct Measured {
 	text: String,
 	/// TI ids of the objects measured.
 	parents: Vec<u32>,
+	/// An ellipse's area (`area_e`).
+	ellipse: bool,
 }
 
 /// Corners read for measurements and their texts at most: a foreign file can measure one huge polygon many times.
@@ -758,6 +792,7 @@ impl Geometry {
 							value,
 							text,
 							parents: o.parents.clone(),
+							ellipse: false,
 						},
 					);
 				}
@@ -785,7 +820,11 @@ impl Geometry {
 			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
 				break;
 			}
-			if let Some(value) = kind.value(&parents, self.scale).map(|v| kind.in_unit(v, self.angle)) {
+			let ellipse = o.constructor == "area_e";
+			if let Some(value) = kind
+				.value(&parents, self.scale, ellipse)
+				.map(|v| kind.in_unit(v, self.angle))
+			{
 				out.insert(
 					o.id,
 					Measured {
@@ -793,6 +832,7 @@ impl Geometry {
 						value,
 						text: kind.text(value, &self.unit, digits, self.angle),
 						parents: o.parents.clone(),
+						ellipse,
 					},
 				);
 			}
@@ -822,7 +862,7 @@ impl Geometry {
 			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
 				break;
 			}
-			let Some(at) = kind.anchor(&parents, o.param("t").unwrap_or(0.0)) else {
+			let Some(at) = kind.anchor(&parents, o.param("t").unwrap_or(0.0), m.ellipse) else {
 				continue;
 			};
 			let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
@@ -959,7 +999,7 @@ pub enum Takes {
 	Image,
 	/// A point, segment, circle, triangle or polygon: what Length measures.
 	Length,
-	/// A circle, triangle or polygon: what Area measures.
+	/// A circle, triangle, polygon or ellipse: what Area measures.
 	Closed,
 	/// A line, segment, ray, vector, circle, arc, triangle, polygon, locus, ellipse or parabola: what has a line
 	/// weight and style.
@@ -983,7 +1023,7 @@ impl Takes {
 				"point" | "segment" | "circle" | "triangle" | "polygon" | "line" | "ray" | "vector" | "circle_arc"
 			),
 			Takes::Length => matches!(class, "point" | "segment" | "circle" | "triangle" | "polygon"),
-			Takes::Closed => matches!(class, "circle" | "triangle" | "polygon"),
+			Takes::Closed => matches!(class, "circle" | "triangle" | "polygon" | "geoellipse"),
 			Takes::Lined => matches!(
 				class,
 				"line"
@@ -1869,13 +1909,14 @@ pub(crate) fn apply(
 				.collect();
 			let ctor = classes.and_then(|c| kind.ctor(&c));
 			let fits = ctor.is_some();
+			let ellipse = ctor == Some("area_e");
 			let distinct = of.iter().enumerate().all(|(i, id)| !of[..i].contains(id));
 			let shapes: Option<Vec<Shape>> = of.iter().map(|id| shape_of(*id)).collect();
 			let parents: Vec<&Shape> = shapes.iter().flatten().collect();
 			let value = shapes
 				.as_ref()
 				.filter(|_| fits && distinct)
-				.and_then(|_| kind.value(&parents, page.scale))
+				.and_then(|_| kind.value(&parents, page.scale, ellipse))
 				.map(|v| kind.in_unit(v, page.angle))
 				.ok_or_else(|| invalid(format!("{} cannot measure these objects", kind.title())))?;
 			// TI's angle text sits by the start of its mark; another goes where the user put it.
@@ -1884,14 +1925,14 @@ pub(crate) fn apply(
 				(Measurement::Angle | Measurement::DirAngle, _) => (0.0, Pt::new(-0.4, 0.0)),
 				(_, Some(q)) => {
 					let (t, a) = kind
-						.place(&parents, q)
+						.place(&parents, q, ellipse)
 						.ok_or_else(|| invalid("no place on the object"))?;
 					(t, q - a)
 				}
 				(_, None) => (0.0, Pt::new(0.0, LINE_H)),
 			};
 			let corner = kind
-				.anchor(&parents, t)
+				.anchor(&parents, t, ellipse)
 				.map(|a| a + d)
 				.ok_or_else(|| invalid("no place for the text"))?;
 			let text = kind.text(value, &page.unit, page.digits, page.angle);
@@ -1904,8 +1945,8 @@ pub(crate) fn apply(
 				}
 				_ => String::new(),
 			};
-			// TI leaves the text of two points' distance unattached.
-			let atta = u8::from(ctor != "length_pp");
+			// TI leaves the text of two points' distance and of an ellipse's area unattached (runs 4 and 10).
+			let atta = u8::from(!matches!(ctor, "length_pp" | "area_e"));
 			let mut body = format!(
 				"<{p}:number><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}>{params}</{p}:{ctor}><{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr>\
 				<{p}:anst>0</{p}:anst><{p}:apre>{d}</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol>\
