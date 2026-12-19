@@ -146,7 +146,7 @@ fn clipboard_text(c: &Ctx) -> Result<String, String> {
 
 /// A handheld this user may not open: the Handheld page says why, and Copy Command copies the udev commands.
 fn ux_udev_rule(c: &Ctx) -> Result<(), String> {
-	close_documents(c);
+	close_documents(c, &[]);
 	let was_connected = c.w.selected_handheld().is_some();
 	c.backend.detach(PORT);
 	c.backend
@@ -335,7 +335,7 @@ fn ux_accessible_names(c: &Ctx) -> Result<(), String> {
 		unnamed(win.upcast_ref(), &mut out);
 		missing.extend(out.into_iter().map(|d| format!("{place}: {d}")));
 	};
-	close_documents(c);
+	close_documents(c, &[]);
 	if w.selected_handheld().is_none() {
 		c.connect()?;
 	}

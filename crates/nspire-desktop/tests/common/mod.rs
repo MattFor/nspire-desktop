@@ -391,6 +391,14 @@ impl Harness {
 	}
 }
 
+/// CPU time the calling thread has used. A budget for work on the GTK thread measured in it holds on a busy
+/// machine (other agents, a shared CI runner), where wall-clock time also counts the waits for a core.
+pub fn thread_cpu() -> Duration {
+	let stat = std::fs::read_to_string("/proc/thread-self/schedstat").expect("/proc/thread-self/schedstat");
+	let ns = stat.split_whitespace().next().and_then(|n| n.parse().ok());
+	Duration::from_nanos(ns.expect("run time in schedstat"))
+}
+
 /// Every label text below `w`.
 pub fn texts(w: &gtk::Widget) -> Vec<String> {
 	let mut out = Vec::new();

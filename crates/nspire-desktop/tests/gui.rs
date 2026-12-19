@@ -33,7 +33,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use common::{Harness, check, find_button, texts};
+use common::{Harness, check, find_button, texts, thread_cpu};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_desktop::backend::{Backend, Events};

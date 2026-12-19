@@ -194,11 +194,11 @@ fn editor_python_long_program_typing(c: &Ctx) -> Result<(), String> {
 			.ok_or("python view")?
 			.buffer();
 	let mut it = b.start_iter();
-	let start = Instant::now();
+	let start = thread_cpu();
 	for _ in 0..5 {
 		b.insert(&mut it, "y");
 	}
-	let per_key = start.elapsed() / 5;
+	let per_key = (thread_cpu() - start) / 5;
 	b.insert(&mut it, " = 'z' ");
 	c.h.pump(600);
 	// `yyyyy = 'z' x = 1`: the new string is coloured once typing paused.
@@ -209,7 +209,9 @@ fn editor_python_long_program_typing(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.h.wait("closed", 60, || c.w.document_titles().len() + 1 == open)?;
 	check(per_key < Duration::from_millis(100) && coloured, || {
-		format!("one typed character in a {LINES}-line program took {per_key:?}; string coloured: {coloured}")
+		format!(
+			"one typed character in a {LINES}-line program took {per_key:?} of the GTK thread; string coloured: {coloured}"
+		)
 	})
 }
 
