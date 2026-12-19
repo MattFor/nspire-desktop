@@ -20,7 +20,8 @@ repo=$(cd "$here/../.." && pwd)
 cache=${NSPIRE_DISTRO_CACHE:-$repo/target/distro}
 out=${NSPIRE_DISTRO_OUT:-$cache/out}
 mkdir -p "$cache" "$out"
-engine=$(command -v podman || command -v docker) || {
+# Docker first: rootless podman maps the build user to another host user, which cannot write the cache.
+engine=$(command -v docker || command -v podman) || {
     echo "run: podman or docker is needed" >&2
     exit 1
 }

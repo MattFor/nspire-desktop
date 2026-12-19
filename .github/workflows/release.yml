@@ -120,7 +120,8 @@ jobs:
           token: ${{ secrets.NSPIRE_DRIVER_TOKEN || github.token }}
 
       - name: Install the crate list generator's modules
-        run: dnf -y -q install python3-aiohttp python3-pyyaml python3-tomlkit
+        # The image is a Freedesktop SDK with pip, not Fedora.
+        run: python3 -c 'import aiohttp, yaml, tomlkit' || pip3 install --user aiohttp pyyaml tomlkit
 
       - name: Build the bundle
         run: nspire-desktop/packaging/flatpak/build "$RUNNER_TEMP/flatpak"
