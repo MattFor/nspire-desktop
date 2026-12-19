@@ -81,6 +81,8 @@ EOF
         cp "$ABUILD_USERDIR"/*.rsa.pub "$work/keys/"
         export APK="apk --keys-dir $work/keys"
         (cd "$work/src" && SRCDEST=$work/src REPODEST=$out abuild checksum && SRCDEST=$work/src REPODEST=$out abuild -r -d)
+        # The release takes every .tar.gz in OUT; the index is abuild's own.
+        find "$out" -name APKINDEX.tar.gz -delete
         ;;
     *)
         echo "package: no package format for $id" >&2
