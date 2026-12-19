@@ -142,6 +142,18 @@ impl ParamCurve {
 	}
 }
 
+/// A scatter plot as drawn: its dots, the pairs of the two lists where both hold a number.
+struct Scatter {
+	/// `s1`.
+	name: String,
+	/// The lists by name.
+	x: String,
+	y: String,
+	colour: Option<gdk::RGBA>,
+	visible: bool,
+	points: Vec<(f64, f64)>,
+}
+
 /// What Graph Trace is on: a function (an index into `curves`) or a parametric or polar graph (into `params`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Target {
@@ -158,6 +170,8 @@ enum EntryKind {
 	Parametric,
 	/// `r1(θ)=`.
 	Polar,
+	/// `s1` with `x←` over `y←`, two lists by name.
+	Scatter,
 }
 
 /// What a click on the drawing does.
@@ -278,6 +292,8 @@ pub struct Inner {
 	kind: Cell<EntryKind>,
 	/// Parametric and polar graphs.
 	params: RefCell<Vec<ParamCurve>>,
+	/// Scatter plots.
+	scatters: RefCell<Vec<Scatter>>,
 	/// Trace Step.
 	trace_step: Cell<TraceStep>,
 	/// The step Zoom – Decimal replaced; a later zoom brings it back, as TI does (it keeps it in memory only).
@@ -428,6 +444,15 @@ fn polar_point(r: f64, t: f64, angle: AngleMode) -> (f64, f64) {
 fn default_range(angle: AngleMode) -> [f64; 3] {
 	let t = turn(angle);
 	[0.0, t, t / 48.0]
+}
+
+/// Zoom – Data's window around `points`, a tenth of each range added at both ends as Data & Statistics does; `None`
+/// without a point.
+// Not seen in TI: its margin on a Graphs page; Data & Statistics' rule is the nearest one known.
+fn data_window(points: impl Iterator<Item = (f64, f64)> + Clone) -> Option<Window> {
+	let (xmin, xmax) = crate::model::datastats::data_range(points.clone().map(|p| p.0))?;
+	let (ymin, ymax) = crate::model::datastats::data_range(points.map(|p| p.1))?;
+	Some(Window { xmin, xmax, ymin, ymax })
 }
 
 /// Typed text as a number: any expression without variables (`2*π`, `-10`).
@@ -625,6 +650,7 @@ impl GraphsView {
 			entry2,
 			kind: Cell::new(EntryKind::Function),
 			params: RefCell::new(Vec::new()),
+			scatters: RefCell::new(Vec::new()),
 			trace_step: Cell::new(TraceStep::Automatic),
 			before_decimal: Cell::new(TraceStep::Automatic),
 			check,
@@ -889,6 +915,34 @@ impl GraphsView {
 			})
 			.collect();
 		*self.params.borrow_mut() = params;
+		// The lists are read again on every reload, so the dots follow a changed list.
+		let lists = if graphs.scatters.is_empty() {
+			Vec::new()
+		} else {
+			let doc = tab.doc.borrow();
+			let vars = doc
+				.problems()
+				.nth(self.pane.problem)
+				.map(|p| p.variables())
+				.unwrap_or_default();
+			crate::model::datastats::columns(&vars)
+		};
+		let list = |name: &str| lists.iter().find(|c| nspire_doc::sym::same_name(&c.name, name));
+		*self.scatters.borrow_mut() = graphs
+			.scatters
+			.iter()
+			.map(|s| Scatter {
+				name: s.name.clone(),
+				x: s.x.clone(),
+				y: s.y.clone(),
+				colour: colour_of(s.colour, dark),
+				visible: s.visible,
+				points: list(&s.x)
+					.zip(list(&s.y))
+					.map(|(x, y)| crate::model::datastats::pairs(x, y))
+					.unwrap_or_default(),
+			})
+			.collect();
 		self.trace_step.set(graphs.trace_step);
 		for (_, l) in self.points.take() {
 			self.marks.remove(&l);
@@ -1393,6 +1447,18 @@ impl GraphsView {
 				pen = true;
 			}
 			let _ = cr.stroke();
+		}
+		// Scatter plots: a dot per pair in the plot's colour, the size of Analyze Graph's points.
+		for s in self.scatters.borrow().iter().filter(|s| s.visible || hide_show) {
+			set(&colour(s.colour.as_ref(), s.visible));
+			for &(x, y) in &s.points {
+				let (px, py) = vp.to_px(x, y);
+				if px.abs() <= limit && py.abs() <= limit {
+					cr.new_sub_path();
+					cr.arc(px, py, 2.0 * HANDHELD, 0.0, std::f64::consts::TAU);
+				}
+			}
+			let _ = cr.fill();
 		}
 		pen(cr, 0, 0, false);
 		// The trace point: a circle crossed by an X, in the curve's colour; Trace All has one per function and a
@@ -2417,8 +2483,10 @@ impl GraphsView {
 	/// Fill the entry line with the current function, or an empty one with the next free name. `keep`: a redraw
 	/// (theme, variables, window) leaves what is typed for the same function alone.
 	fn show_current(&self, keep: bool) {
-		if self.kind.get() != EntryKind::Function {
-			return self.show_curve_entry(keep);
+		match self.kind.get() {
+			EntryKind::Function => {}
+			EntryKind::Scatter => return self.show_scatter_entry(keep),
+			_ => return self.show_curve_entry(keep),
 		}
 		self.row2.set_visible(false);
 		self.range_row.set_visible(false);
@@ -2489,6 +2557,102 @@ impl GraphsView {
 		}
 	}
 
+	/// A scatter plot in the entry line: `s3`, its x list after `x←` and its y list after `y←` (TI 6.3, round 5,
+	/// e26).
+	fn show_scatter_entry(&self, keep: bool) {
+		let name = format!("s{}", self.slot.get());
+		let found = self
+			.scatters
+			.borrow()
+			.iter()
+			.find(|s| s.name.eq_ignore_ascii_case(&name))
+			.map(|s| (s.x.clone(), s.y.clone(), s.visible));
+		let prompt = format!("{name}  x←");
+		if !(keep && self.prompt.label() == prompt) {
+			self.prompt.set_label(&prompt);
+			let (x, y) = found.as_ref().map_or(("", ""), |f| (f.0.as_str(), f.1.as_str()));
+			self.entry.set_text(x);
+			self.entry2.set_text(y);
+		}
+		self.prompt2.set_label("y←");
+		self.row2.set_visible(true);
+		self.range_row.set_visible(false);
+		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
+		self.check.set_sensitive(editable && found.is_some());
+		let visible = found.is_some_and(|f| f.2);
+		if self.check.is_active() != visible {
+			self.check.set_active(visible);
+		}
+	}
+
+	/// Enter on a scatter plot entry: plot the two lists, then hide the line. TI takes lists by name; anything else
+	/// gets its `Invalid input.` (round 5, f04).
+	fn enter_scatter(&self) {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		let lists: Vec<String> = tab
+			.doc
+			.borrow()
+			.problems()
+			.nth(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default()
+			.into_iter()
+			.filter(|v| v.kind == nspire_doc::sym::VarKind::List)
+			.map(|v| v.name)
+			.collect();
+		let list = |text: String| {
+			lists
+				.iter()
+				.find(|n| nspire_doc::sym::same_name(n, text.trim()))
+				.cloned()
+		};
+		let (Some(x), Some(y)) = (list(self.entry.text()), list(self.entry2.text())) else {
+			if let Some(w) = tab.window() {
+				super::dialogs::show_error(w.win.upcast_ref(), "Invalid input.".into());
+			}
+			return;
+		};
+		let edit = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetScatter {
+				name: format!("s{}", self.slot.get()),
+				x,
+				y,
+			},
+		};
+		let hide = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetEntryLine(false),
+		};
+		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
+			self.kind.set(EntryKind::Function);
+			self.reload();
+			self.show_entry(false, true);
+		}
+	}
+
+	/// Zoom – Data: the window around the shown scatter plots' dots.
+	fn data_window(&self) -> Option<Window> {
+		data_window(
+			self.scatters
+				.borrow()
+				.iter()
+				.filter(|s| s.visible)
+				.flat_map(|s| s.points.iter().copied()),
+		)
+	}
+
+	/// For tests: whether scatter plot `name` is drawn, and its dots.
+	pub fn scatter_dots(&self, name: &str) -> Option<(bool, Vec<(f64, f64)>)> {
+		self.scatters
+			.borrow()
+			.iter()
+			.find(|s| s.name == name)
+			.map(|s| (s.visible, s.points.clone()))
+	}
+
 	/// The document's angle.
 	fn angle(&self) -> AngleMode {
 		self.tab
@@ -2542,7 +2706,20 @@ impl GraphsView {
 	fn start_curve(&self, kind: EntryKind) {
 		self.set_tool(Tool::Pointer);
 		self.kind.set(kind);
-		self.slot.set(self.free_curve_slot(kind == EntryKind::Polar));
+		let slot = match kind {
+			EntryKind::Scatter => {
+				let used = |n: u32| {
+					let name = format!("s{n}");
+					self.scatters
+						.borrow()
+						.iter()
+						.any(|s| s.name.eq_ignore_ascii_case(&name))
+				};
+				(1..=SLOTS).find(|&n| !used(n)).unwrap_or(SLOTS)
+			}
+			_ => self.free_curve_slot(kind == EntryKind::Polar),
+		};
+		self.slot.set(slot);
 		self.show_current(false);
 		self.entry_box.set_visible(true);
 		if let Some(tab) = self.tab.upgrade() {
@@ -2553,6 +2730,9 @@ impl GraphsView {
 
 	/// Enter on a parametric or polar entry: add the graph, then hide the line.
 	fn enter_curve(&self) {
+		if self.kind.get() == EntryKind::Scatter {
+			return self.enter_scatter();
+		}
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
@@ -2732,7 +2912,7 @@ impl GraphsView {
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
 			// A parametric entry's Down goes to its y row first (round 5, e09).
 			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => {
-				if self.kind.get() == EntryKind::Parametric {
+				if matches!(self.kind.get(), EntryKind::Parametric | EntryKind::Scatter) {
 					self.entry2.grab_focus();
 				} else {
 					self.step(1);
@@ -2762,7 +2942,7 @@ impl GraphsView {
 		}
 		match self.kind.get() {
 			EntryKind::Function => {}
-			EntryKind::Parametric if self.entry2.text().trim().is_empty() => {
+			EntryKind::Parametric | EntryKind::Scatter if self.entry2.text().trim().is_empty() => {
 				self.entry2.grab_focus();
 				return;
 			}
@@ -2805,6 +2985,14 @@ impl GraphsView {
 					.iter()
 					.find(|c| c.name.eq_ignore_ascii_case(&name) && c.visible != visible)
 					.map(|c| c.name.clone())
+			}
+			EntryKind::Scatter => {
+				let name = format!("s{}", self.slot.get());
+				self.scatters
+					.borrow()
+					.iter()
+					.find(|s| s.name.eq_ignore_ascii_case(&name) && s.visible != visible)
+					.map(|s| s.name.clone())
 			}
 			_ => self.slot_curve().and_then(|i| {
 				let params = self.params.borrow();
@@ -2853,6 +3041,12 @@ impl GraphsView {
 			"remove-table" if self.table.borrow().is_some() => self.toggle_table(),
 			"parametric" => self.start_curve(EntryKind::Parametric),
 			"polar" => self.start_curve(EntryKind::Polar),
+			"scatter-plot" => self.start_curve(EntryKind::Scatter),
+			"zoom-data" => {
+				if let Some(w) = self.data_window() {
+					self.zoom(w);
+				}
+			}
 			"trace-step" => {
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
 					super::graphwindow::trace_step(self, w.win.upcast_ref());
@@ -2935,6 +3129,19 @@ mod tests {
 
 	/// Body, turn and default range share the document's angle (defects row 78): a quarter turn points up and the
 	/// range ends after one turn in each mode.
+	#[test]
+	fn zoom_data_frames_the_dots() {
+		let w = data_window([(1.0, 4.0), (3.0, 6.0), (2.0, f64::NAN)].into_iter()).expect("a window");
+		let got = [w.xmin, w.xmax, w.ymin, w.ymax];
+		assert!(
+			got.iter().zip([0.8, 3.2, 3.8, 6.2]).all(|(a, b)| (a - b).abs() < 1e-12),
+			"{got:?}"
+		);
+		let one = data_window([(5.0, 5.0)].into_iter()).expect("one dot");
+		assert!(one.xmin < 5.0 && one.xmax > 5.0, "{one:?}");
+		assert!(data_window(std::iter::empty()).is_none());
+	}
+
 	#[test]
 	fn polar_graphs_use_one_angle_unit() {
 		for (angle, quarter) in [

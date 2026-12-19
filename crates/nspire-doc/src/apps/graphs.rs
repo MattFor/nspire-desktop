@@ -51,6 +51,8 @@ pub struct Graphs {
 	pub measures: Vec<Measure>,
 	/// Parametric and polar graphs.
 	pub curves: Vec<ParamGraph>,
+	/// Scatter plots of two lists.
+	pub scatters: Vec<ScatterPlot>,
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
@@ -107,6 +109,24 @@ pub struct ParamGraph {
 	/// units from the curve's point there.
 	pub label: Option<[f64; 3]>,
 	/// The graph object's id; ids grow in construction order, which Trace's Up and Down follow.
+	pub id: Option<u32>,
+}
+
+/// A scatter plot `s1` of two lists: a `scatter_plot` over a `systexpression` named `s1` of two `expression`s that
+/// name the lists (TI 6.3, Getting Started page 3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScatterPlot {
+	/// `s1`.
+	pub name: String,
+	/// The list of x values, by name.
+	pub x: String,
+	/// The list of y values, by name.
+	pub y: String,
+	/// The colour as TI stores it (`acol`).
+	pub colour: u32,
+	/// Whether the dots are drawn.
+	pub visible: bool,
+	/// The `scatter_plot` object's id.
 	pub id: Option<u32>,
 }
 
@@ -253,6 +273,16 @@ pub enum GraphsEdit {
 		exprs: Vec<MathNode>,
 		/// tmin, tmax and tstep.
 		range: [f64; 3],
+	},
+	/// Defines scatter plot `name` (`s1`) as the lists `x` and `y`, by name: a new plot in the next colour, or new
+	/// lists for an existing one. The lists stay the problem's variables.
+	SetScatter {
+		/// `s1` to `s99`.
+		name: String,
+		/// The list of x values.
+		x: String,
+		/// The list of y values.
+		y: String,
 	},
 	/// View ▸ Hide Axes / Show Axes: the axes with their end values and tick steps.
 	SetAxes(bool),
@@ -473,6 +503,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let page = Page::new(window, surface);
 	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
 	let curves = objs.map(|o| curves_of(o, ns, &labels)).unwrap_or_default();
+	let scatters = objs.map(|o| scatters_of(o, ns)).unwrap_or_default();
 	let trace_step = match (
 		fig.and_then(|f| ns.text(f, "trmd")).as_deref().map(str::trim),
 		fig.and_then(|f| ns.text(f, "trst")).and_then(|t| parse_number(&t)),
@@ -496,6 +527,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		points,
 		measures,
 		curves,
+		scatters,
 		entry_line,
 		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
@@ -680,6 +712,7 @@ fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 					.is_some_and(|n| sym::same_name(&n, name))
 			})
 			.and_then(|g| id_of(g, ns))
+			.or_else(|| scatter_ids(objs, ns, name).map(|ids| ids.0))
 	})
 }
 
@@ -719,6 +752,136 @@ fn curves_of(objs: &Element, ns: &Ns, labels: &HashMap<u32, &Element>) -> Vec<Pa
 			})
 		})
 		.collect()
+}
+
+/// The scatter plots: each `scatter_plot` (`par` the systexpression and the axes) with the two lists its
+/// systexpression's expressions name.
+fn scatters_of(objs: &Element, ns: &Ns) -> Vec<ScatterPlot> {
+	let systems = by_id(objs, ns, "systexpression");
+	let exprs = by_id(objs, ns, "expression");
+	let list = |id: u32| {
+		exprs
+			.get(&id)
+			.and_then(|e| ns.text(e, "expr"))
+			.map(|t| t.trim().to_owned())
+	};
+	objs.elements()
+		.filter(|e| ns.is(e, "scatter_plot"))
+		.filter_map(|s| {
+			let sys = systems.get(parents(s, ns).first()?)?;
+			let [x, y] = parents(sys, ns)[..] else {
+				return None;
+			};
+			Some(ScatterPlot {
+				name: ns.text(sys, "lbl").unwrap_or_default().trim().to_owned(),
+				x: list(x)?,
+				y: list(y)?,
+				colour: ns
+					.text(s, "acol")
+					.and_then(|c| c.trim().parse().ok())
+					.unwrap_or(COLOURS[0].1),
+				visible: ns.text(s, "asho").is_none_or(|v| v.trim() != "0"),
+				id: id_of(s, ns),
+			})
+		})
+		.collect()
+}
+
+/// The ids of scatter plot `name`: the plot, its two expressions and its label.
+fn scatter_ids(objs: &Element, ns: &Ns, name: &str) -> Option<(u32, [u32; 2], Option<u32>)> {
+	let systems = by_id(objs, ns, "systexpression");
+	let plot = objs.elements().filter(|e| ns.is(e, "scatter_plot")).find(|s| {
+		parents(s, ns)
+			.first()
+			.and_then(|p| systems.get(p))
+			.and_then(|sys| ns.text(sys, "lbl"))
+			.is_some_and(|l| sym::same_name(l.trim(), name))
+	})?;
+	let pid = id_of(plot, ns)?;
+	let [x, y] = parents(systems.get(parents(plot, ns).first()?)?, ns)[..] else {
+		return None;
+	};
+	let label = objs
+		.elements()
+		.filter(|e| ns.is(e, "label"))
+		.find(|l| parents(l, ns) == [pid])
+		.and_then(|l| id_of(l, ns));
+	Some((pid, [x, y], label))
+}
+
+/// Writes scatter plot `name` of lists `x` and `y` as TI 6.3 stores one (Getting Started page 3): two expressions
+/// naming the lists, a `systexpression` named `name` of both, the `scatter_plot` over it and the axes, and its label
+/// `(x,y)`, hidden as in TI's sample. A plot of that name gets the new lists instead.
+fn set_scatter(w: &mut Element, ns: &Ns, name: &str, x: &str, y: &str) -> Result<(), Error> {
+	let label = format!("1 1 3 0 0 0 ({x},{y})\n");
+	let g = read(w, ns);
+	let objs = objs_mut(w, ns)?;
+	if let Some((_, lists, lid)) = scatter_ids(objs, ns, name) {
+		for (id, list) in lists.into_iter().zip([x, y]) {
+			let e = object_mut(objs, ns, id).ok_or_else(|| structure("expression"))?;
+			for key in ["expr", "relv", "lbl"] {
+				set_text(e, ns, key, list);
+			}
+		}
+		if let Some(l) = lid.and_then(|id| object_mut(objs, ns, id)) {
+			set_text(l, ns, "chrs", &label);
+		}
+		return Ok(());
+	}
+	let page = Page::new(g.window, g.surface);
+	// Not seen in TI: the colour of a second plot; plots take TI's colours in turn as parametric graphs do.
+	let colour = COLOURS[g.scatters.len() % COLOURS.len()].1;
+	let next = free_ids(objs, ns, 5)?;
+	let p = ns.prefix();
+	let tail = format!(
+		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
+	);
+	let mut body = String::new();
+	for (i, list) in [x, y].into_iter().enumerate() {
+		let l = xml::escape(list);
+		body.push_str(&format!(
+			"<{p}:expression><{p}:id>{id}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{l}</{p}:expr><{p}:prms></{p}:prms>\
+			<{p}:xtpe>0</{p}:xtpe><{p}:acol>65536</{p}:acol><{p}:relv>{l}</{p}:relv><{p}:lbl>{l}</{p}:lbl>\
+			<{p}:stat>73744</{p}:stat>{tail}</{p}:expression>",
+			id = next + i as u32,
+		));
+	}
+	let (sid, pid, lid) = (next + 2, next + 3, next + 4);
+	// The label's place: TI measures and places labels again on open; the axes' middle is a start.
+	let [lx, ly] = page.to_page([
+		(page.win.xmin + page.win.xmax) / 2.0,
+		(page.win.ymin + page.win.ymax) / 2.0,
+	]);
+	body.push_str(&format!(
+		"<{p}:systexpression><{p}:id>{sid}</{p}:id><{p}:par>{next} {second} </{p}:par><{p}:r_systexpr></{p}:r_systexpr>\
+		<{p}:lbl>{n}</{p}:lbl><{p}:stat>16</{p}:stat>{tail}</{p}:systexpression>\
+		<{p}:scatter_plot><{p}:id>{pid}</{p}:id><{p}:par>{sid} 1 </{p}:par><{p}:scat_s><{p}:z>0</{p}:z></{p}:scat_s>\
+		<{p}:acol>{colour}</{p}:acol><{p}:asho>1</{p}:asho><{p}:adst>0</{p}:adst><{p}:ansy>0</{p}:ansy><{p}:adcn>0</{p}:adcn>\
+		<{p}:apac>{apac}</{p}:apac><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:scatter_plot>\
+		<{p}:label><{p}:id>{lid}</{p}:id><{p}:par>{pid} </{p}:par><{p}:lbl_sp><{p}:t>0</{p}:t><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
+		<{p}:pset>0</{p}:pset></{p}:lbl_sp><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
+		<{p}:x>{lx}</{p}:x><{p}:y>{ly}</{p}:y><{p}:w>{lw}</{p}:w><{p}:h>2.2138364779874</{p}:h><{p}:atco>{colour}</{p}:atco>\
+		<{p}:afon>0</{p}:afon><{p}:asho>0</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb>\
+		<{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:label>",
+		second = next + 1,
+		n = xml::escape(name),
+		// Sixteen -1, ASCII minus, as TI writes them.
+		apac = "-1 ".repeat(16),
+		chrs = xml::escape(&label),
+		lx = ti_number(lx),
+		ly = ti_number(ly),
+		lw = ti_number((x.chars().count() + y.chars().count() + 3) as f64 * 0.661),
+	));
+	let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
+		Error::Xml {
+			entry: "Graphs".into(),
+			error,
+		}
+	})?;
+	objs.self_closing = false;
+	objs.children
+		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	Ok(())
 }
 
 /// Writes a parametric (two bodies) or polar (one) graph as TI 6.3 does (facts/graphs.md, round 3): its
@@ -1133,6 +1296,10 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let objs = objs_mut(w, ns)?;
 			let gid = graph_id(objs, ns, &name).ok_or_else(|| invalid(format!("no graph {name}")))?;
 			let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
+			// A scatter plot has dot attributes (`adst`), not line ones.
+			if ns.is(g, "scatter_plot") {
+				return Err(invalid(format!("{name} has no line attributes")));
+			}
 			set_text(g, ns, "apth", &weight.to_string());
 			set_text(g, ns, "apst", &style.to_string());
 			Ok(())
@@ -1212,6 +1379,15 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			}
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_measure(w, ns, &m)
+		}
+		GraphsEdit::SetScatter { name, x, y } => {
+			for n in [&name, &x, &y] {
+				if !sym::valid_name(n) {
+					return Err(invalid(format!("{n:?} is not a name")));
+				}
+			}
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			set_scatter(w, ns, &name, &x, &y)
 		}
 		GraphsEdit::SetAxes(shown) => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
@@ -1928,6 +2104,63 @@ mod tests {
 		);
 		assert_eq!(g.points.len(), n as usize);
 		assert_eq!(g.points[7].at, [7.0, 14.0]);
+	}
+
+	/// TI's own scatter plot (Getting Started page 3, the fields that matter) reads as `s1` of its two lists; a plot
+	/// whose systexpression lacks a list is skipped.
+	#[test]
+	fn tis_scatter_plot_is_read() {
+		let expr = |id: u32, list: &str| {
+			format!(
+				"<gg:expression><gg:id>{id}</gg:id><gg:r_expr></gg:r_expr><gg:expr>{list}</gg:expr><gg:prms></gg:prms>\
+				<gg:xtpe>0</gg:xtpe><gg:acol>65536</gg:acol><gg:relv>{list}</gg:relv><gg:lbl>{list}</gg:lbl></gg:expression>"
+			)
+		};
+		let plot = |sys: u32, id: u32, name: &str, pars: &str| {
+			format!(
+				"<gg:systexpression><gg:id>{sys}</gg:id><gg:par>{pars}</gg:par><gg:r_systexpr></gg:r_systexpr>\
+				<gg:lbl>{name}</gg:lbl><gg:stat>16</gg:stat></gg:systexpression><gg:scatter_plot><gg:id>{id}</gg:id>\
+				<gg:par>{sys} 1 </gg:par><gg:scat_s><gg:z>0</gg:z></gg:scat_s><gg:acol>65791</gg:acol><gg:asho>1</gg:asho>\
+				<gg:adst>0</gg:adst></gg:scatter_plot>"
+			)
+		};
+		let objects = format!(
+			"{}{}{}{}",
+			expr(60, "xcoord"),
+			expr(61, "ycoord"),
+			plot(62, 63, "s1", "60 61 "),
+			plot(70, 71, "s2", "60 ")
+		);
+		let (mut root, ns) = page_with(&objects);
+		let page = root.element_mut(&[0, 0]).expect("page");
+		let g = read(page, &ns);
+		assert_eq!(
+			g.scatters,
+			[ScatterPlot {
+				name: "s1".into(),
+				x: "xcoord".into(),
+				y: "ycoord".into(),
+				colour: COLOURS[0].1,
+				visible: true,
+				id: Some(63),
+			}]
+		);
+		let attributes = GraphsEdit::SetAttributes {
+			name: "s1".into(),
+			weight: 1,
+			style: 1,
+		};
+		assert!(
+			apply(&mut root, [0, 0], &ns, attributes).is_err(),
+			"a scatter plot has no line"
+		);
+		let hide = GraphsEdit::SetVisible {
+			name: "S1".into(),
+			visible: false,
+		};
+		apply(&mut root, [0, 0], &ns, hide).expect("hidden");
+		let page = root.element_mut(&[0, 0]).expect("page");
+		assert!(!read(page, &ns).scatters[0].visible);
 	}
 
 	#[test]

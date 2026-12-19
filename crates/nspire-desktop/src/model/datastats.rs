@@ -158,7 +158,7 @@ const MAX_NOTES: usize = 200;
 const MAX_SQUARES: usize = 20_000;
 
 /// The cases where both lists hold a number, in list order (a longer list's extra cases are left out).
-fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
+pub fn pairs(x: &Column, y: &Column) -> Vec<(f64, f64)> {
 	x.items
 		.iter()
 		.zip(&y.items)

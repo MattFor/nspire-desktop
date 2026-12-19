@@ -4,7 +4,7 @@
 
 use nspire_doc::apps::{
 	COLOURS, CURVE_RANGE, FunctionTable, Graphs, GraphsEdit, Interest, MAX_TABLE_COLUMNS, Measure, MeasureKind,
-	PointOfInterest, TraceStep, Window, function_table,
+	PointOfInterest, ScatterPlot, TraceStep, Window, function_table,
 };
 use nspire_doc::{App, Document, Edit, Layout, NewApp, PageId, PaneId};
 
@@ -900,4 +900,101 @@ fn delete_all_keeps_a_new_pages_objects() {
 	assert!(problem_xml(&doc).contains("<sym></sym>") || !problem_xml(&doc).contains("<n>f1</n>"));
 	doc.undo().expect("undone");
 	assert_eq!(graphs(&doc).functions.len(), 2);
+}
+
+fn store_list(doc: &mut Document, name: &str, value: &str) {
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: nspire_doc::sym::Variable::new(name, nspire_doc::sym::VarKind::List, value),
+	})
+	.expect("list stored");
+}
+
+fn scatter(doc: &mut Document, name: &str, x: &str, y: &str) -> Result<(), nspire_doc::Error> {
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetScatter {
+			name: name.into(),
+			x: x.into(),
+			y: y.into(),
+		},
+	})
+	.map(|_| ())
+}
+
+#[test]
+fn scatter_plots_are_saved_as_ti_writes_them() {
+	let mut doc = Document::new(NewApp::Graphs);
+	store_list(&mut doc, "xs", "{1,2,3}");
+	store_list(&mut doc, "ys", "{4,5,6}");
+	scatter(&mut doc, "s1", "xs", "ys").expect("plotted");
+	let g = graphs(&doc);
+	assert_eq!(
+		g.scatters,
+		[ScatterPlot {
+			name: "s1".into(),
+			x: "xs".into(),
+			y: "ys".into(),
+			colour: COLOURS[0].1,
+			visible: true,
+			id: Some(25),
+		}]
+	);
+	let xml = problem_xml(&doc);
+	// TI 6.3, Getting Started page 3: the lists' expressions, the system `s1`, the plot over it and the axes.
+	for part in [
+		"<gg:expression><gg:id>22</gg:id><gg:r_expr></gg:r_expr><gg:expr>xs</gg:expr><gg:prms></gg:prms><gg:xtpe>0</gg:xtpe>\
+		 <gg:acol>65536</gg:acol><gg:relv>xs</gg:relv><gg:lbl>xs</gg:lbl><gg:stat>73744</gg:stat>",
+		"<gg:systexpression><gg:id>24</gg:id><gg:par>22 23 </gg:par><gg:r_systexpr></gg:r_systexpr><gg:lbl>s1</gg:lbl>\
+		 <gg:stat>16</gg:stat>",
+		"<gg:scatter_plot><gg:id>25</gg:id><gg:par>24 1 </gg:par><gg:scat_s><gg:z>0</gg:z></gg:scat_s>\
+		 <gg:acol>65791</gg:acol><gg:asho>1</gg:asho><gg:adst>0</gg:adst><gg:ansy>0</gg:ansy><gg:adcn>0</gg:adcn>\
+		 <gg:apac>-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 </gg:apac><gg:lbl></gg:lbl><gg:stat>0</gg:stat>",
+		"<gg:label><gg:id>26</gg:id><gg:par>25 </gg:par><gg:lbl_sp><gg:t>0</gg:t><gg:dx>0</gg:dx><gg:dy>0</gg:dy>\
+		 <gg:pset>0</gg:pset></gg:lbl_sp><gg:chrs>1 1 3 0 0 0 (xs,ys)\n</gg:chrs>",
+	] {
+		let part: String = part.split('\t').collect();
+		assert!(xml.contains(&part), "{part}\n{xml}");
+	}
+	assert!(!xml.contains("<n>s1</n>"), "TI keeps no variable for a scatter plot");
+	keep(&doc, "zzgr-scatter");
+	// For TI: the plot beside f1 and a split-screen table.
+	let mut sample = doc.clone();
+	define(&mut sample, "f1", "sin(x)");
+	split_table(&mut sample);
+	keep(&sample, "zzgr-j");
+	// New lists for s1 keep its objects; a second plot takes the next colour.
+	scatter(&mut doc, "s1", "ys", "xs").expect("redefined");
+	scatter(&mut doc, "s2", "xs", "xs").expect("second plot");
+	let g = graphs(&doc);
+	assert_eq!(
+		g.scatters
+			.iter()
+			.map(|s| (s.name.as_str(), s.x.as_str(), s.y.as_str(), s.colour, s.id))
+			.collect::<Vec<_>>(),
+		[
+			("s1", "ys", "xs", COLOURS[0].1, Some(25)),
+			("s2", "xs", "xs", COLOURS[1].1, Some(30))
+		]
+	);
+	assert!(problem_xml(&doc).contains("(ys,xs)"), "the label follows");
+	assert!(scatter(&mut doc, "s3", "xs", "1+x").is_err(), "a list is named");
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetVisible {
+			name: "s2".into(),
+			visible: false,
+		},
+	})
+	.expect("hidden");
+	assert!(!graphs(&doc).scatters[1].visible);
+	// Delete all removes the plots and leaves the lists.
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::DeleteAll,
+	})
+	.expect("deleted");
+	assert!(graphs(&doc).scatters.is_empty());
+	let xml = problem_xml(&doc);
+	assert!(xml.contains("<n>xs</n>") && xml.contains("<n>ys</n>"), "{xml}");
 }
