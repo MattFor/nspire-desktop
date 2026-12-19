@@ -22,7 +22,7 @@ case $ID in
         ;;
     opensuse-tumbleweed)
         zypper -q -n install gcc gcc-c++ make pkgconf gtk4-devel glib2-devel glib2-tools curl git patch python3 \
-            xorg-x11-server-Xvfb xdotool dbus-1 ImageMagick rpm-build dejavu-fonts tar gzip shadow util-linux >/dev/null
+            xorg-x11-server-Xvfb xdotool dbus-1 ImageMagick giac rpm-build dejavu-fonts tar gzip shadow util-linux >/dev/null
         ;;
     arch)
         pacman -Syu --noconfirm --needed -q --cachedir "$pc" base-devel gtk4 glib2 curl git patch python xorg-server-xvfb xdotool dbus \
