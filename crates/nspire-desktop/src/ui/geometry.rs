@@ -93,6 +93,8 @@ pub enum Tool {
 	Ellipse,
 	/// Shapes ▸ Hyperbola: the two foci, then a point on it.
 	Hyperbola,
+	/// Shapes ▸ Conic by Five Points: five points on it.
+	Conic5,
 	/// Shapes ▸ Parabola: the focus, then the vertex or a line as the directrix.
 	Parabola,
 	/// Shapes ▸ Rectangle: two corners, then the third corner's level.
@@ -136,6 +138,7 @@ impl Tool {
 			Tool::Arc => Construct::Arc,
 			Tool::Ellipse => Construct::Ellipse,
 			Tool::Hyperbola => Construct::Hyperbola,
+			Tool::Conic5 => Construct::Conic5,
 			Tool::Parabola => Construct::Parabola,
 			Tool::Compass => Construct::Compass,
 			_ => return None,
@@ -2118,6 +2121,7 @@ impl GeometryView {
 			"circle-arc" => Tool::Arc,
 			"ellipse" => Tool::Ellipse,
 			"hyperbola" => Tool::Hyperbola,
+			"conic-five-points" => Tool::Conic5,
 			"parabola" => Tool::Parabola,
 			"rectangle" => Tool::Rectangle,
 			"compass" => Tool::Compass,

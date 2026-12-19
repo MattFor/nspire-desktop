@@ -945,6 +945,66 @@ fn hyperbola_keeps_the_difference_of_its_focal_distances_on_both_branches() {
 	assert_eq!(f.add(Def::Hyperbola(p[0], p[0], p[2])), Err(Error::Degenerate));
 }
 
+/// Conic by Five Points: five points of an ellipse, a hyperbola (on both branches) or a parabola give that conic
+/// back; five on two lines, or four on one line, give none. In a figure the conic follows its points.
+#[test]
+fn five_points_fix_their_conic() {
+	let near = |a: Pt, b: Pt| a.dist(b) < 1e-7;
+	let turn = |q: Pt| q.rotate(Pt::new(0.0, 0.0), 0.5) + Pt::new(40.0, 30.0);
+	// x²/9 + y²/4 = 1, turned and moved.
+	let ellipse = [0.3, 1.4, 2.6, 3.9, 5.0].map(|t: f64| turn(Pt::new(3.0 * t.cos(), 2.0 * t.sin())));
+	let Some(Conic::Ellipse { centre, u, v }) = conic_through(ellipse) else {
+		panic!("{:?}", conic_through(ellipse))
+	};
+	let mut axes = [u.len(), v.len()];
+	axes.sort_by(f64::total_cmp);
+	assert!(near(centre, Pt::new(40.0, 30.0)), "{centre:?}");
+	assert!((axes[0] - 2.0).abs() < 1e-7 && (axes[1] - 3.0).abs() < 1e-7, "{axes:?}");
+	// x² − y²/4 = 1.
+	let hyperbola = [(1.0, 0.3), (1.0, -0.8), (1.0, 1.5), (-1.0, 0.5), (-1.0, -1.2)]
+		.map(|(side, s): (f64, f64)| turn(Pt::new(side * s.cosh(), 2.0 * s.sinh())));
+	let Some(Conic::Hyperbola { centre, u, v }) = conic_through(hyperbola) else {
+		panic!("{:?}", conic_through(hyperbola))
+	};
+	assert!(near(centre, Pt::new(40.0, 30.0)), "{centre:?}");
+	assert!(
+		(u.len() - 1.0).abs() < 1e-7 && (v.len() - 2.0).abs() < 1e-7,
+		"{u:?} {v:?}"
+	);
+	// y = x²/4: focus (0, 1), vertex (0, 0).
+	let parabola = [-4.0, -1.0, 0.5, 2.0, 3.0].map(|x: f64| Pt::new(x, x * x / 4.0));
+	let Some(Conic::Parabola { focus, vertex }) = conic_through(parabola) else {
+		panic!("{:?}", conic_through(parabola))
+	};
+	assert!(
+		near(focus, Pt::new(0.0, 1.0)) && near(vertex, Pt::new(0.0, 0.0)),
+		"{focus:?} {vertex:?}"
+	);
+	let lines = [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (1.0, -1.0), (2.0, -2.0)].map(|(x, y)| Pt::new(x, y));
+	assert_eq!(conic_through(lines), None);
+	let four = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (1.0, 5.0)].map(|(x, y)| Pt::new(x, y));
+	assert_eq!(conic_through(four), None);
+	let (mut f, p) = points(&ellipse.map(|q| (q.x, q.y)));
+	let c = f.add(Def::Conic5([p[0], p[1], p[2], p[3], p[4]])).unwrap();
+	let s = f.shapes();
+	assert!(matches!(s[c], Some(Shape::Polygon(_))));
+	assert!(
+		ellipse
+			.iter()
+			.all(|q| f.conic(c, &s).is_some_and(|k| k.distance(*q) < 1e-4))
+	);
+	assert!(f.move_point(p[4], hyperbola[4]));
+	assert!(f.move_point(p[3], hyperbola[3]));
+	assert!(f.move_point(p[2], hyperbola[2]));
+	assert!(f.move_point(p[1], hyperbola[1]));
+	assert!(f.move_point(p[0], hyperbola[0]));
+	assert!(matches!(f.shapes()[c], Some(Shape::Curve(_))));
+	assert_eq!(
+		f.add(Def::Conic5([p[0], p[0], p[2], p[3], p[4]])),
+		Err(Error::Degenerate)
+	);
+}
+
 /// The drawn curves are the conics themselves: an ellipse's points keep the sum of their focal distances, a
 /// parabola piece's points are as far from the focus as from the directrix, and an image maps the curve.
 #[test]

@@ -1115,7 +1115,8 @@ pub fn editor_geometry_ellipse(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
-/// Shapes ▸ Hyperbola: two foci and a point make TI's `hyperb_ffp` with two branches. A click with the pointer far
+/// Shapes ▸ Hyperbola: two foci and a point make TI's `hyperb_ffp` with two branches; Conic by Five Points makes
+/// `conic_5p`. A click with the pointer far
 /// out on a branch, or on a parabola 200 units from its vertex, selects it; undo and redo take the hyperbola away and
 /// back.
 pub fn editor_geometry_hyperbola(c: &Ctx) -> Result<(), String> {
@@ -1155,6 +1156,22 @@ pub fn editor_geometry_hyperbola(c: &Ctx) -> Result<(), String> {
 	c.wait("hyperbola again", || made("hyperb_ffp").is_some_and(|o| o.id == h.id))?;
 	// Undo and redo draw the page anew.
 	let v = t.geometry_view().ok_or("no Geometry view")?;
+	// Run 10's five points, 5 units left, make TI's `conic_5p`.
+	w.activate_with("geometry-menu", "conic-five-points");
+	for (x, y) in [
+		(47.98, 58.11),
+		(50.5, 59.32),
+		(53.11, 58.11),
+		(52.81, 55.5),
+		(48.58, 55.5),
+	] {
+		v.click_page(x, y);
+	}
+	c.wait("conic", || made("conic_5p").is_some())?;
+	let k = made("conic_5p").ok_or("no conic")?;
+	check(k.class == "geogenericconic" && k.parents.len() == 5, || {
+		format!("{k:?}")
+	})?;
 	w.activate_with("geometry-menu", "parabola");
 	v.click_page(52.0, 49.0);
 	v.click_page(52.0, 48.0);

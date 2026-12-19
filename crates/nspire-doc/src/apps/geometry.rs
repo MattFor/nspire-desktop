@@ -15,7 +15,8 @@
 //! Points & Lines and Shapes: `pton_c` (`t` an angle, 0 to 2π), `tgline_p` on its point, `carc_ppp`, `rect_pp`
 //! (`d` the signed height along `ux uy`), `pol_pts`, `pol_reg` (`s` sides, `r` a star's step), `compass_ps`
 //! (centre, segment), `locus_pt` (driving point, then traced point), the `geoellipse` `el_ffp` and `geohyperbola`
-//! `hyperb_ffp` (two foci, a point on it), `geoparabola` `pab_fv` and `pab_fd`, all with the same attributes.
+//! `hyperb_ffp` (two foci, a point on it), `geoparabola` `pab_fv` and `pab_fd`, `geogenericconic` `conic_5p` (five
+//! points on it), all with the same attributes.
 //! Crossings: `point_ll` of two straight objects, the `sequence` `pts_lc` or `pts_cc` with its `obj_seq` points.
 //! Transformations name the object first:
 //! `symm_po`, `refl_lo`, `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points
@@ -973,6 +974,8 @@ pub enum Construct {
 	Ellipse,
 	/// Shapes ▸ Hyperbola: the two foci, then a point on it.
 	Hyperbola,
+	/// Shapes ▸ Conic by Five Points: five points on it.
+	Conic5,
 	/// Shapes ▸ Parabola: the focus, then the vertex.
 	Parabola,
 	/// Shapes ▸ Parabola: the focus, then a straight object as the directrix.
@@ -1038,6 +1041,7 @@ impl Takes {
 					| "geoellipse"
 					| "geohyperbola"
 					| "geoparabola"
+					| "geogenericconic"
 			),
 			Takes::Ray => class == "ray",
 		}
@@ -1045,9 +1049,10 @@ impl Takes {
 }
 
 impl Construct {
-	const ALL: [Construct; 17] = [
+	const ALL: [Construct; 18] = [
 		Construct::Ellipse,
 		Construct::Hyperbola,
+		Construct::Conic5,
 		Construct::Parabola,
 		Construct::ParabolaLine,
 		Construct::Line,
@@ -1083,6 +1088,7 @@ impl Construct {
 			Construct::Compass => "Compass",
 			Construct::Ellipse => "Ellipse",
 			Construct::Hyperbola => "Hyperbola",
+			Construct::Conic5 => "Conic by Five Points",
 			Construct::Parabola | Construct::ParabolaLine => "Parabola",
 		}
 	}
@@ -1103,6 +1109,7 @@ impl Construct {
 			| Construct::Arc
 			| Construct::Ellipse
 			| Construct::Hyperbola => &[P, P, P],
+			Construct::Conic5 => &[P, P, P, P, P],
 			Construct::Compass => &[P, S],
 			Construct::Perpendicular | Construct::Parallel => &[L, P],
 			Construct::PerpBisector | Construct::Midpoint => &[S],
@@ -1127,6 +1134,7 @@ impl Construct {
 			Construct::Compass => ("circle", "compass_ps"),
 			Construct::Ellipse => ("geoellipse", "el_ffp"),
 			Construct::Hyperbola => ("geohyperbola", "hyperb_ffp"),
+			Construct::Conic5 => ("geogenericconic", "conic_5p"),
 			Construct::Parabola => ("geoparabola", "pab_fv"),
 			Construct::ParabolaLine => ("geoparabola", "pab_fd"),
 		}
@@ -1151,6 +1159,7 @@ impl Construct {
 			(Construct::Arc, [a, b, c]) => Def::Arc(*a, *b, *c),
 			(Construct::Ellipse, [f, g, t]) => Def::Ellipse(*f, *g, *t),
 			(Construct::Hyperbola, [f, g, t]) => Def::Hyperbola(*f, *g, *t),
+			(Construct::Conic5, [a, b, c, d, e]) => Def::Conic5([*a, *b, *c, *d, *e]),
 			(Construct::Parabola, [f, v]) => Def::Parabola(*f, *v),
 			(Construct::ParabolaLine, [f, l]) => Def::ParabolaLine { focus: *f, line: *l },
 			(Construct::Compass, [c, s]) => Def::CircleSeg {
@@ -1852,10 +1861,10 @@ pub(crate) fn apply(
 				return Err(invalid(format!("{} cannot be built on these objects", kind.title())));
 			};
 			// A flat ellipse (its point between the foci), a hyperbola through a point as far from both foci or on
-			// their line, or a parabola whose focus is on its directrix is no shape.
+			// their line, a parabola whose focus is on its directrix, or five points on two lines is no shape.
 			if matches!(
 				kind,
-				Construct::Ellipse | Construct::Hyperbola | Construct::ParabolaLine
+				Construct::Ellipse | Construct::Hyperbola | Construct::ParabolaLine | Construct::Conic5
 			) && fig.shapes()[built].is_none()
 			{
 				return Err(invalid(format!("{}: no shape on these objects", kind.title())));
@@ -1887,7 +1896,7 @@ pub(crate) fn apply(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),
 				// As TI 6.3 writes an ellipse, a hyperbola and a parabola (run 9).
-				"geoellipse" | "geohyperbola" | "geoparabola" => format!(
+				"geoellipse" | "geohyperbola" | "geoparabola" | "geogenericconic" => format!(
 					"<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst>\
 					<{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho>"
 				),

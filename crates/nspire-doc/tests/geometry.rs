@@ -6,7 +6,7 @@
 
 use nspire_doc::apps::{App, Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Transform};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
-use nspire_geo::{Pt, Shape};
+use nspire_geo::{Conic, Pt, Shape};
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -2257,6 +2257,61 @@ fn an_ellipses_area_is_tis_area_e() {
 	);
 	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
 	assert_eq!(shown(&back).0.as_deref(), Some("47.12 cm\u{b2}"));
+}
+
+/// Shapes ▸ Conic by Five Points: TI's `geogenericconic` `conic_5p` on run 10's five points, an ellipse through all
+/// of them, as TI drew it; it reads back, and five points on two lines are refused.
+#[test]
+fn conics_by_five_points_are_tis_form() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let at = [
+		[52.9811320754717, 58.1132075471698],
+		[55.496855345912, 59.3207547169811],
+		[58.1132075471698, 58.1132075471698],
+		[57.811320754717, 55.496855345912],
+		[53.5849056603774, 55.496855345912],
+	];
+	let ids: Vec<u32> = at
+		.iter()
+		.map(|&at| edit(&mut doc, GeometryEdit::AddPoint { at }))
+		.collect();
+	let c = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Conic5,
+			parents: ids.clone(),
+		},
+	);
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	let want = format!(
+		"<gg:geogenericconic><gg:id>{c}</gg:id><gg:par>{} {} {} {} {} </gg:par><gg:conic_5p></gg:conic_5p>\
+		<gg:alco>65536</gg:alco><gg:afco>268435199</gg:afco><gg:apst>0</gg:apst><gg:apth>0</gg:apth><gg:asho>1</gg:asho>\
+		<gg:lbl></gg:lbl><gg:stat>0</gg:stat><gg:gpid>0</gg:gpid>",
+		ids[0], ids[1], ids[2], ids[3], ids[4]
+	);
+	assert!(xml.contains(&want), "{want}\n{xml}");
+	keep(&doc, "zzgeo-rt-conic5");
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	let g = page(&back);
+	let (fig, ti) = g.figure();
+	let shapes = fig.shapes();
+	let i = ti.iter().position(|&t| t == c).expect("in the figure");
+	let conic = fig.conic(i, &shapes);
+	assert!(matches!(conic, Some(Conic::Ellipse { .. })), "{conic:?}");
+	for [x, y] in at {
+		assert!(conic.is_some_and(|k| k.distance(Pt::new(x, y)) < 1e-4));
+	}
+	let on_lines: Vec<u32> = [[30.0, 30.0], [31.0, 31.0], [32.0, 32.0], [31.0, 29.0], [32.0, 28.0]]
+		.into_iter()
+		.map(|at| edit(&mut doc, GeometryEdit::AddPoint { at }))
+		.collect();
+	let before = doc.save().expect("saves");
+	let edit = GeometryEdit::Add {
+		kind: Construct::Conic5,
+		parents: on_lines,
+	};
+	assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+	assert_eq!(doc.save().expect("saves"), before);
 }
 
 /// Shapes ▸ Parabola: TI's `geoparabola`, `pab_fd` on a focus and a directrix or `pab_fv` on a focus and a vertex

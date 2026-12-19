@@ -84,6 +84,8 @@ pub enum Def {
 	Ellipse(Id, Id, Id),
 	/// The hyperbola with the first two points as foci through the third: [`hyperbola`].
 	Hyperbola(Id, Id, Id),
+	/// The conic through five points: [`conic_through`].
+	Conic5([Id; 5]),
 	/// The parabola with the first point as focus and the second as vertex: [`parabola`].
 	Parabola(Id, Id),
 	/// The parabola with a point as focus and a straight object as directrix: [`parabola`].
@@ -332,6 +334,7 @@ impl Def {
 			Def::Perpendicular { to, through } | Def::Parallel { to, through } => vec![(*to, Straight), (*through, P)],
 			Def::PerpBisector(s) | Def::Midpoint(s) => vec![(*s, Seg)],
 			Def::Polygon(v) => v.iter().map(|&i| (i, P)).collect(),
+			Def::Conic5(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::RegularPolygon { centre, vertex, .. } => vec![(*centre, P), (*vertex, P)],
 			Def::CircleSeg { centre, segment } => vec![(*centre, P), (*segment, Seg)],
 			Def::RectSide { a, b, .. } => vec![(*a, P), (*b, P)],
@@ -458,6 +461,7 @@ impl Figure {
 		};
 		let ok = match &def {
 			Def::Polygon(v) => v.len() >= 3 && distinct(v.len()),
+			Def::Conic5(_) => distinct(5),
 			Def::RegularPolygon { sides, step, .. } => *sides >= 3 && (1..*sides).contains(step) && distinct(2),
 			// One of them straight or round: two polygons would cross every side with every side.
 			Def::Intersection { a, b, .. } => {
@@ -774,6 +778,11 @@ fn hyperbola_axes(f: Pt, g: Pt, t: Pt) -> Option<(Pt, Pt, Pt)> {
 /// for [`hyperbola_axes`]. Pages draw [`hyperbola_pieces`] instead, out to the window.
 pub fn hyperbola(f: Pt, g: Pt, t: Pt) -> Option<Shape> {
 	let (m, u, v) = hyperbola_axes(f, g, t)?;
+	hyperbola_shape(m, u, v)
+}
+
+/// [`hyperbola`] from the centre and half axes (at right angles).
+fn hyperbola_shape(m: Pt, u: Pt, v: Pt) -> Option<Shape> {
 	// The end of sinh s: 100 units across, at most 1000 along.
 	let end = (100.0 / v.len()).min(((1000.0 / u.len()).powi(2) - 1.0).max(0.0).sqrt());
 	if !(end > EPS && m.is_finite()) {
@@ -843,6 +852,10 @@ impl Figure {
 				Def::Hyperbola(f, g, t) => {
 					let (centre, u, v) = hyperbola_axes(p(*f)?, p(*g)?, p(*t)?)?;
 					break Conic::Hyperbola { centre, u, v };
+				}
+				Def::Conic5(v) => {
+					let q: Vec<Pt> = v.iter().map(|&i| p(i)).collect::<Option<_>>()?;
+					break conic_through(q.try_into().ok()?)?;
 				}
 				Def::Parabola(f, v) => {
 					break Conic::Parabola {
@@ -942,6 +955,126 @@ pub fn ellipse_axes(corners: &[Pt]) -> Option<(Pt, Pt, Pt)> {
 	Some((centre, corners[0] - centre, corners[n / 4] - centre))
 }
 
+/// An ellipse from its centre and half axes as [`ELLIPSE_POINTS`] corners, from the end of `u` towards `v`.
+fn ellipse_shape(m: Pt, u: Pt, v: Pt) -> Shape {
+	Shape::Polygon(
+		(0..ELLIPSE_POINTS)
+			.map(|k| {
+				let (s, c) = (TAU * k as f64 / ELLIPSE_POINTS as f64).sin_cos();
+				m + u * c + v * s
+			})
+			.collect(),
+	)
+}
+
+/// The determinant of a 5 × 5 matrix, by elimination with the largest pivot.
+fn det5(mut m: [[f64; 5]; 5]) -> f64 {
+	let mut det = 1.0;
+	for col in 0..5 {
+		let pivot = (col..5)
+			.max_by(|&a, &b| m[a][col].abs().total_cmp(&m[b][col].abs()))
+			.unwrap_or(col);
+		if m[pivot][col] == 0.0 {
+			return 0.0;
+		}
+		if pivot != col {
+			m.swap(pivot, col);
+			det = -det;
+		}
+		det *= m[col][col];
+		for row in col + 1..5 {
+			let k = m[row][col] / m[col][col];
+			for j in col..5 {
+				m[row][j] -= k * m[col][j];
+			}
+		}
+	}
+	det
+}
+
+/// The conic through five points (Conic by Five Points): an ellipse, a hyperbola or a parabola. `None` when the
+/// points do not fix one conic (four on a line) or it is a pair of lines.
+pub fn conic_through(p: [Pt; 5]) -> Option<Conic> {
+	// About the points' middle, in units of their spread: the equation is then well scaled.
+	let mid = p.iter().fold(Pt::new(0.0, 0.0), |s, q| s + *q) * 0.2;
+	let spread = (p.iter().map(|q| q.dist(mid).powi(2)).sum::<f64>() / 5.0).sqrt();
+	if !(spread > EPS && spread.is_finite() && mid.is_finite()) {
+		return None;
+	}
+	let rows = p.map(|q| {
+		let (x, y) = ((q.x - mid.x) / spread, (q.y - mid.y) / spread);
+		[x * x, x * y, y * y, x, y, 1.0]
+	});
+	// a x² + b xy + c y² + d x + e y + f = 0: the coefficients are the signed minors without each column.
+	let mut k = [0.0; 6];
+	for (col, out) in k.iter_mut().enumerate() {
+		let minor = rows.map(|r| {
+			let mut m = [0.0; 5];
+			for (j, v) in r.iter().enumerate().filter(|(j, _)| *j != col) {
+				m[j - usize::from(j > col)] = *v;
+			}
+			m
+		});
+		*out = if col % 2 == 0 { 1.0 } else { -1.0 } * det5(minor);
+	}
+	let scale = k.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+	if !(scale > 1e-12 && scale.is_finite()) {
+		return None;
+	}
+	let [a, b, c, d, e, f] = k.map(|v| v / scale);
+	// A pair of lines: the 3 × 3 form is singular.
+	let full =
+		a * (c * f - e * e / 4.0) - b / 2.0 * (b / 2.0 * f - e * d / 4.0) + d / 2.0 * (b * e / 4.0 - c * d / 2.0);
+	if full.abs() < 1e-9 {
+		return None;
+	}
+	// The principal axes of the quadratic part.
+	let turn = 0.5 * b.atan2(a - c);
+	let (e1, e2) = (Pt::new(turn.cos(), turn.sin()), Pt::new(-turn.sin(), turn.cos()));
+	let along = |w: Pt| a * w.x * w.x + b * w.x * w.y + c * w.y * w.y;
+	let (l1, l2) = (along(e1), along(e2));
+	let back = |q: Pt| mid + q * spread;
+	if l1.abs().min(l2.abs()) < 1e-9 {
+		// A parabola: across its axis `n`, l s² + d' s + e' h + f = 0 along it.
+		let (l, n, w) = if l1.abs() > l2.abs() {
+			(l1, e1, e2)
+		} else {
+			(l2, e2, e1)
+		};
+		let (dn, dw) = (d * n.x + e * n.y, d * w.x + e * w.y);
+		if dw.abs() < 1e-9 {
+			return None;
+		}
+		let s0 = -dn / (2.0 * l);
+		let h0 = -(l * s0 * s0 + dn * s0 + f) / dw;
+		let vertex = n * s0 + w * h0;
+		// h − h0 = −(l / e')(s − s0)²: it opens towards −l/e' along `w`, 1/(4|l/e'|) to the focus.
+		let opens = w * (-(l / dw).signum());
+		let focus = vertex + opens * ((dw / l).abs() / 4.0);
+		return Some(Conic::Parabola {
+			focus: back(focus),
+			vertex: back(vertex),
+		});
+	}
+	let det = 4.0 * a * c - b * b;
+	let centre = Pt::new((b * e - 2.0 * c * d) / det, (b * d - 2.0 * a * e) / det);
+	let f0 = f + (d * centre.x + e * centre.y) / 2.0;
+	let (s1, s2) = (-f0 / l1, -f0 / l2);
+	let (u, v, hyperbola) = match (s1 > 0.0, s2 > 0.0) {
+		(true, true) => (e1 * s1.sqrt(), e2 * s2.sqrt(), false),
+		(true, false) => (e1 * s1.sqrt(), e2 * (-s2).sqrt(), true),
+		(false, true) => (e2 * s2.sqrt(), e1 * (-s1).sqrt(), true),
+		(false, false) => return None,
+	};
+	let (centre, u, v) = (back(centre), u * spread, v * spread);
+	(centre.is_finite() && u.is_finite() && v.is_finite()).then_some(())?;
+	Some(if hyperbola {
+		Conic::Hyperbola { centre, u, v }
+	} else {
+		Conic::Ellipse { centre, u, v }
+	})
+}
+
 /// The corners an ellipse is measured and hit-tested with; [`Figure::conic`] gives the curve that is drawn.
 // A polygon of corners: Point On and crossings land on its sides (within 0.04 % of the axis).
 pub const ELLIPSE_POINTS: usize = 120;
@@ -968,7 +1101,7 @@ fn charged(def: &Def, s: &[Option<Shape>], budget: &mut usize) -> Option<Shape> 
 	let made = match def {
 		Def::RegularPolygon { sides, .. } => *sides as usize,
 		Def::Ellipse(..) => ELLIPSE_POINTS,
-		Def::Hyperbola(..) => 2 * HYPERBOLA_POINTS,
+		Def::Hyperbola(..) | Def::Conic5(_) => 2 * HYPERBOLA_POINTS.max(PARABOLA_POINTS),
 		Def::Parabola(..) | Def::ParabolaLine { .. } => 2 * PARABOLA_POINTS,
 		_ => 1,
 	};
@@ -1043,16 +1176,17 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			let u = (g - f).unit()?;
 			let m = (f + g) * 0.5;
 			(b > EPS && a.is_finite()).then_some(())?;
-			Shape::Polygon(
-				(0..ELLIPSE_POINTS)
-					.map(|k| {
-						let (s, c) = (TAU * k as f64 / ELLIPSE_POINTS as f64).sin_cos();
-						m + u * (a * c) + u.perp() * (b * s)
-					})
-					.collect(),
-			)
+			ellipse_shape(m, u * a, u.perp() * b)
 		}
 		Def::Hyperbola(f, g, t) => hyperbola(p(*f)?, p(*g)?, p(*t)?)?,
+		Def::Conic5(v) => {
+			let corners: Vec<Pt> = v.iter().map(|&i| p(i)).collect::<Option<_>>()?;
+			match conic_through(corners.try_into().ok()?)? {
+				Conic::Ellipse { centre, u, v } => ellipse_shape(centre, u, v),
+				Conic::Hyperbola { centre, u, v } => hyperbola_shape(centre, u, v)?,
+				Conic::Parabola { focus, vertex } => parabola(focus, vertex)?,
+			}
+		}
 		Def::Parabola(f, v) => parabola(p(*f)?, p(*v)?)?,
 		Def::ParabolaLine { focus, line } => {
 			let f = p(*focus)?;
