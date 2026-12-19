@@ -458,6 +458,25 @@ fn separable_equations_in_ti_forms() {
 	);
 }
 
+/// Conditions joined by `and` keep each `≠` (the engine takes x≠−3 as true), and a solve() among them has the
+/// others solved for its variable (TI 6.3 session W).
+#[test]
+fn conditions_with_unequal_and_solve() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("2*x-1≤1 and solve(x^2≠9,x)", "x≠−3 and x≤1"),
+			("x≠−3 and x≠3 and x≤1", "x≠−3 and x≤1"),
+			("x≠2 and x>5", "x>5"),
+			("x≠2 or x>5", "x≠2 or x>5"),
+			("3≠4 and 2<3", "true"),
+		],
+	);
+}
+
 #[test]
 fn guide_style_extras() {
 	if !giac() {

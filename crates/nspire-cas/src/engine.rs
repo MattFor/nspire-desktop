@@ -401,29 +401,49 @@ impl GiacCas {
 				return self.substitute_relations(&value, rhs, s);
 			}
 		}
-		// Giac reads an equation under `and`/`or` as false; TI keeps x=2 and y=2. Each side is evaluated alone.
+		// Giac reads an equation under `and`/`or` as false and x≠−3 as true; TI keeps x=2 and y=2, x≠−3 and x≠3.
+		// Each condition is evaluated alone. With solve() among `and`ed conditions, the others are solved for its
+		// variable too (guide: 2*x-1≤1 and solve(x^2≠9,x) is x≠−3 and x≤1).
 		if let MathNode::Binary {
 			op: op @ (BinaryOp::And | BinaryOp::Or),
-			lhs,
-			rhs,
+			..
 		} = &n
-			&& logic_equation(&n)
+			&& (logic_equation(&n) || mentions_unequal(&n))
 		{
-			let (a, b) = (self.expression(lhs, s)?, self.expression(rhs, s)?);
-			let truth = |v: &MathNode| match v {
-				MathNode::Constant(Constant::True) => Some(true),
-				MathNode::Constant(Constant::False) => Some(false),
+			let and = *op == BinaryOp::And;
+			let mut parts = Vec::new();
+			flatten_op(&n, *op, &mut parts);
+			let solved = |p: &MathNode| match p {
+				MathNode::Call { name, args } if name.eq_ignore_ascii_case("solve") => match args.as_slice() {
+					[_, x @ MathNode::Symbol(_)] => Some(x.clone()),
+					_ => None,
+				},
 				_ => None,
 			};
-			let and = *op == BinaryOp::And;
-			return Ok(match (truth(&a), truth(&b)) {
-				(Some(x), _) | (_, Some(x)) if x != and => {
-					MathNode::Constant(if and { Constant::False } else { Constant::True })
+			let var = parts.iter().find_map(solved).filter(|_| and);
+			let mut kept = Vec::new();
+			for p in parts {
+				let p = match &var {
+					Some(x @ MathNode::Symbol(v))
+						if matches!(&p, MathNode::Binary { op, .. } if is_relation(*op))
+							&& free_names(&p) == [name_key(v)] =>
+					{
+						MathNode::call("solve", vec![p, x.clone()])
+					}
+					_ => p,
+				};
+				match self.expression(&p, s)? {
+					MathNode::Constant(Constant::True) if and => {}
+					MathNode::Constant(Constant::False) if !and => {}
+					MathNode::Constant(c @ (Constant::True | Constant::False)) => return Ok(MathNode::Constant(c)),
+					v => kept.push(v),
 				}
-				(Some(_), _) => b,
-				(_, Some(_)) => a,
-				_ => MathNode::binary(*op, a, b),
-			});
+			}
+			let joined = kept
+				.into_iter()
+				.reduce(|a, b| MathNode::binary(*op, a, b))
+				.unwrap_or(MathNode::Constant(if and { Constant::True } else { Constant::False }));
+			return Ok(ascending_conditions(merge_bounds(joined)));
 		}
 		let n = rewrite_constraint(n);
 		if let Some(v) = commands::convert::unit_arithmetic(&n) {
@@ -2786,6 +2806,41 @@ fn merge_two(op: BinaryOp, a: &MathNode, b: &MathNode) -> Option<MathNode> {
 			_ => None,
 		}
 	};
+	// `x≠c and` a bound that leaves c out is the bound: x≠3 and x≤1 is x≤1.
+	if op == BinaryOp::And {
+		let approx = DisplaySettings {
+			calculation: CalculationMode::Approximate,
+			..DisplaySettings::default()
+		};
+		let unequal = |n: &MathNode| -> Option<(String, f64)> {
+			let MathNode::Binary {
+				op: BinaryOp::Ne,
+				lhs,
+				rhs,
+			} = n
+			else {
+				return None;
+			};
+			let MathNode::Symbol(v) = lhs.as_ref() else { return None };
+			match evaluate(rhs, &nspire_math::eval::NoEnvironment, &approx).ok()? {
+				Value::Number(x) => Some((v.to_lowercase(), x.to_f64())),
+				_ => None,
+			}
+		};
+		for (u, other) in [(a, b), (b, a)] {
+			if let (Some((v, c)), Some((w, o, x))) = (unequal(u), bound(other))
+				&& v == w
+			{
+				let outside = match o {
+					BinaryOp::Lt => c >= x,
+					BinaryOp::Le => c > x,
+					BinaryOp::Gt => c <= x,
+					_ => c < x,
+				};
+				return outside.then(|| other.clone());
+			}
+		}
+	}
 	let ((va, oa, xa), (vb, ob, xb)) = (bound(a)?, bound(b)?);
 	let lower = |o: BinaryOp| matches!(o, BinaryOp::Gt | BinaryOp::Ge);
 	let strict = |o: BinaryOp| matches!(o, BinaryOp::Gt | BinaryOp::Lt);
@@ -3102,6 +3157,70 @@ const LIST_RESULTS: &[&str] = &[
 ];
 
 /// Whether an equation stands under `and`/`or`/`xor` (`x=2 and y=2`).
+/// A `≠` among the conditions joined by `and`/`or`.
+fn mentions_unequal(n: &MathNode) -> bool {
+	match n {
+		MathNode::Binary { op: BinaryOp::Ne, .. } => true,
+		MathNode::Binary {
+			op: BinaryOp::And | BinaryOp::Or,
+			lhs,
+			rhs,
+		} => {
+			mentions_unequal(lhs)
+				|| mentions_unequal(rhs)
+				|| [lhs, rhs].iter().any(|c| top_call(c).as_deref() == Some("solve"))
+		}
+		_ => false,
+	}
+}
+
+/// Conditions on one variable joined by `and`, with a `≠` among them, in the order of their values, as TI lists
+/// them: x≠−3 and x≤1.
+fn ascending_conditions(n: MathNode) -> MathNode {
+	let mut terms = Vec::new();
+	flatten_op(&n, BinaryOp::And, &mut terms);
+	if terms.len() < 2
+		|| !terms
+			.iter()
+			.any(|t| matches!(t, MathNode::Binary { op: BinaryOp::Ne, .. }))
+	{
+		return n;
+	}
+	let approx = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	let key = |t: &MathNode| -> Option<(String, f64)> {
+		let MathNode::Binary { op, lhs, rhs } = t else {
+			return None;
+		};
+		let MathNode::Symbol(v) = lhs.as_ref() else { return None };
+		if !(is_relation(*op) || *op == BinaryOp::Ne) {
+			return None;
+		}
+		match evaluate(rhs, &nspire_math::eval::NoEnvironment, &approx).ok()? {
+			Value::Number(x) => Some((name_key(v), x.to_f64())),
+			_ => None,
+		}
+	};
+	let Some(mut keyed) = terms
+		.into_iter()
+		.map(|t| key(&t).map(|k| (k, t)))
+		.collect::<Option<Vec<_>>>()
+	else {
+		return n;
+	};
+	if keyed.iter().any(|((v, _), _)| *v != keyed[0].0.0) {
+		return n;
+	}
+	keyed.sort_by(|a, b| a.0.1.total_cmp(&b.0.1));
+	keyed
+		.into_iter()
+		.map(|(_, t)| t)
+		.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+		.unwrap_or(n)
+}
+
 fn logic_equation(n: &MathNode) -> bool {
 	match n {
 		MathNode::Binary { op: BinaryOp::Eq, .. } => true,
