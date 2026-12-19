@@ -16,10 +16,13 @@ const RELATIONS: &str = "<gg:expression><gg:id>90</gg:id><gg:r_expr></gg:r_expr>
 	<gg:expression><gg:id>93</gg:id><gg:r_expr></gg:r_expr><gg:expr>y&gt;x^2</gg:expr><gg:prms>x,y</gg:prms>\
 	<gg:xtpe>3</gg:xtpe><gg:acol>16646144</gg:acol><gg:relv>x^(2)</gg:relv><gg:lbl>rel2</gg:lbl><gg:stat>8208</gg:stat>\
 	</gg:expression><gg:graph_r><gg:id>94</gg:id><gg:par>1 93 </gg:par><gg:rllb>rel2</gg:rllb>\
-	<gg:rlst>y&gt;x^(2)</gg:rlst><gg:alco>16646144</gg:alco><gg:afco>16646144</gg:afco><gg:asho>1</gg:asho></gg:graph_r>";
+	<gg:rlst>y&gt;x^(2)</gg:rlst><gg:alco>16646144</gg:alco><gg:afco>16646144</gg:afco><gg:asho>1</gg:asho></gg:graph_r>\
+	<gg:label><gg:id>92</gg:id><gg:par>91 </gg:par><gg:x>54.725</gg:x><gg:y>49.3089622641509</gg:y><gg:asho>1</gg:asho>\
+	</gg:label><gg:label><gg:id>95</gg:id><gg:par>94 </gg:par><gg:x>49.925</gg:x><gg:y>49.3089622641509</gg:y>\
+	<gg:asho>1</gg:asho></gg:label>";
 
-/// TI's relations open and draw: the circle as a line, `y>x^2` as a region above its broken boundary; hiding one
-/// is saved. Graph Entry/Edit ▸ Relation shows `rel3(x,y):`; anything but a relation gets TI's `Invalid Input`; a
+/// TI's relations open and draw: the circle as a line, `y>x^2` as a region above its dotted boundary, each with its
+/// label where TI put it; hiding one is saved. Graph Entry/Edit ▸ Relation shows `rel3(x,y):`; anything but a relation gets TI's `Invalid Input`; a
 /// relation is drawn, saved in one undo step and comes back in the entry line.
 pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
@@ -49,6 +52,9 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 		})
 	})
 	.map_err(|e| format!("{e}: {:?}", view().map(|v| v.relation_shapes())))?;
+	c.wait("labels", || {
+		view().is_some_and(|v| v.relation_labels() == ["x^2+y^2=9", "y>x^2"])
+	})?;
 	c.h.pump(150);
 	c.h.shot("graphs-relation.png")?;
 	let relations = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
@@ -88,6 +94,9 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 			&& view().is_some_and(|v| v.relation_shapes().get(2).is_some_and(|s| s.0 > 20 && s.1 > 1000))
 	})?;
 	check(!v.entry_shown(), || "Enter hides the entry line".into())?;
+	c.wait("its label", || {
+		view().is_some_and(|v| v.relation_labels() == ["x^2+y^2=9", "x*y<1"])
+	})?;
 	c.h.pump(150);
 	c.h.shot("graphs-relation-new.png")?;
 	w.activate("undo");

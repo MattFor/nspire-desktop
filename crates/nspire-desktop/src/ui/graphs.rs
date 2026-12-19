@@ -170,6 +170,9 @@ struct Relation {
 	visible: bool,
 	/// The document's angle, which the body is compiled in.
 	angle: AngleMode,
+	/// Its label `x²+y²=9` and the label's top left corner in graph units (`nspire_doc::apps::Relation::label`).
+	label: MathView,
+	anchor: Option<[f64; 2]>,
 }
 
 impl Relation {
@@ -179,7 +182,14 @@ impl Relation {
 		let MathNode::Binary { op, lhs, rhs } = nspire_math::parse(&r.expr).ok()? else {
 			return None;
 		};
+		let label = MathView::new(nspire_math::parse(&r.expr).ok().as_ref());
+		let rgb = COLOURS.iter().find(|c| c.1 == r.colour).map_or(r.colour, |c| c.0);
+		if rgb != 0 {
+			label.add_css_class(&format!("graph-{rgb:06x}"));
+		}
 		matches!(op, Eq | Lt | Le | Gt | Ge).then(|| Relation {
+			label,
+			anchor: r.label,
 			name: r.name.clone(),
 			text: r.expr.clone(),
 			body: MathNode::Binary { op: Sub, lhs, rhs },
@@ -1029,11 +1039,18 @@ impl GraphsView {
 				}),
 			})
 			.collect();
+		for r in self.relations.take() {
+			self.marks.remove(&r.label);
+		}
 		*self.relations.borrow_mut() = graphs
 			.relations
 			.iter()
 			.filter_map(|r| Relation::parse(r, colour_of(r.colour, dark), angle))
 			.collect();
+		for r in self.relations.borrow().iter() {
+			r.label.set_visible(false);
+			self.marks.put(&r.label, 0.0, 0.0);
+		}
 		self.trace_step.set(graphs.trace_step);
 		for (_, l) in self.points.take() {
 			self.marks.remove(&l);
@@ -1603,7 +1620,8 @@ impl GraphsView {
 			let cell = 2.0;
 			let (values, cols) = r.sample(&vp, cell);
 			if r.op != Eq {
-				set(&c.with_alpha(0.45 * c.alpha()));
+				// Lighter on a dark page, where the line colours are lightened too.
+				set(&c.with_alpha(if self.dark.get() { 0.3 } else { 0.45 } * c.alpha()));
 				let above = matches!(r.op, Gt | Ge);
 				for (i, _) in values
 					.iter()
@@ -1878,6 +1896,20 @@ impl GraphsView {
 				let x = (px + dx * unit).clamp(0.0, (vp.width - lw).max(0.0));
 				let y = (py - dy * unit).clamp(0.0, (vp.height - lh).max(0.0));
 				self.marks.move_(&c.label, x, y);
+			}
+		}
+		// A relation's label stays where the page put it (TI places it again on open).
+		for r in self.relations.borrow().iter() {
+			grey(&r.label, r.visible);
+			let spot = r.anchor.filter(|_| r.visible || hide_show).map(|[x, y]| vp.to_px(x, y));
+			r.label.set_visible(spot.is_some());
+			if let Some((px, py)) = spot {
+				let (lw, lh) = size(r.label.upcast_ref());
+				self.marks.move_(
+					&r.label,
+					px.clamp(0.0, (vp.width - lw).max(0.0)),
+					py.clamp(0.0, (vp.height - lh).max(0.0)),
+				);
 			}
 		}
 		for c in self.params.borrow().iter() {
@@ -3450,6 +3482,16 @@ impl GraphsView {
 				.len();
 				(line, region)
 			})
+			.collect()
+	}
+
+	/// For tests: the relations' labels while they show.
+	pub fn relation_labels(&self) -> Vec<String> {
+		self.relations
+			.borrow()
+			.iter()
+			.filter(|r| r.label.is_visible())
+			.map(|r| r.text.clone())
 			.collect()
 	}
 

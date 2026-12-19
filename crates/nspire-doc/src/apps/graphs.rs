@@ -148,6 +148,8 @@ pub struct Relation {
 	pub visible: bool,
 	/// The `graph_r` object's id.
 	pub id: Option<u32>,
+	/// The top left corner of its shown label, in graph units.
+	pub label: Option<[f64; 2]>,
 }
 
 /// What a [`Measure`] measured.
@@ -544,7 +546,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let measures = objs.map(|o| measures_of(o, ns, &page)).unwrap_or_default();
 	let curves = objs.map(|o| curves_of(o, ns, &labels)).unwrap_or_default();
 	let scatters = objs.map(|o| scatters_of(o, ns)).unwrap_or_default();
-	let relations = objs.map(|o| relations_of(o, ns)).unwrap_or_default();
+	let relations = objs.map(|o| relations_of(o, ns, &page)).unwrap_or_default();
 	let trace_step = match (
 		fig.and_then(|f| ns.text(f, "trmd")).as_deref().map(str::trim),
 		fig.and_then(|f| ns.text(f, "trst")).and_then(|t| parse_number(&t)),
@@ -843,8 +845,10 @@ fn scatters_of(objs: &Element, ns: &Ns) -> Vec<ScatterPlot> {
 }
 
 /// The relations: each `graph_r` (`par` the axes and an `expression` in `x,y`).
-fn relations_of(objs: &Element, ns: &Ns) -> Vec<Relation> {
+fn relations_of(objs: &Element, ns: &Ns, page: &Page) -> Vec<Relation> {
 	let exprs = by_id(objs, ns, "expression");
+	let labels = by_parent(objs, ns, "label");
+	let num = |e: &Element, k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
 	objs.elements()
 		.filter(|g| ns.is(g, "graph_r"))
 		.filter_map(|g| {
@@ -862,6 +866,10 @@ fn relations_of(objs: &Element, ns: &Ns) -> Vec<Relation> {
 					.unwrap_or(COLOURS[0].1),
 				visible: text(Some(g), "asho").is_none_or(|v| v != "0"),
 				id: id_of(g, ns),
+				label: id_of(g, ns)
+					.and_then(|id| labels.get(&id))
+					.filter(|l| text(Some(l), "asho").is_none_or(|v| v != "0"))
+					.and_then(|l| Some(page.to_graph([num(l, "x")?, num(l, "y")?]))),
 			})
 		})
 		.collect()
@@ -1745,8 +1753,10 @@ fn set_relation(
 				"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
 			);
 			let (t, s, n) = (xml::escape(&typed), xml::escape(&stored), xml::escape(&name));
-			// The label right of centre on the x axis; TI places it again on open.
+			// The label right of centre under the x axis, one row lower for each relation before it; TI places it
+			// again on open.
 			let [lx, ly] = page.to_page([win.xmin + 0.65 * (win.xmax - win.xmin), 0.0]);
+			let ly = ly - 3.0 * g.relations.len() as f64;
 			let body = format!(
 				"<{p}:expression><{p}:id>{eid}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{t}</{p}:expr><{p}:prms>x,y</{p}:prms>\
 				<{p}:xtpe>4</{p}:xtpe><{p}:acol>{colour}</{p}:acol><{p}:relv>{s}</{p}:relv><{p}:lbl>{n}</{p}:lbl>\
@@ -2433,14 +2443,29 @@ mod tests {
 				</gg:graph_r>"
 			)
 		};
+		// rel1's label where TI put it; rel2's is hidden.
+		let label = |id: u32, par: u32, shown: u8| {
+			format!(
+				"<gg:label><gg:id>{id}</gg:id><gg:par>{par} </gg:par><gg:lbl_gr><gg:t>0</gg:t></gg:lbl_gr>\
+				<gg:x>54.725</gg:x><gg:y>49.3089622641509</gg:y><gg:asho>{shown}</gg:asho></gg:label>"
+			)
+		};
 		let objects = format!(
-			"{}{}<gg:graph_r><gg:id>40</gg:id><gg:par>1 99 </gg:par></gg:graph_r>",
+			"{}{}{}{}<gg:graph_r><gg:id>40</gg:id><gg:par>1 99 </gg:par></gg:graph_r>",
 			rel(30, 31, "rel1", "x^2+y^2=9", "x^(2)+y^(2)=9", 65791, 1),
+			label(32, 31, 1),
 			rel(33, 34, "rel2", "y&gt;x^2", "y&gt;x^(2)", 16646144, 0),
+			label(35, 34, 0),
 		);
 		let (mut root, ns) = page_with(&objects);
 		let page = root.element_mut(&[0, 0]).expect("page");
-		let g = read(page, &ns);
+		let mut g = read(page, &ns);
+		let at = g.relations[0].label.take().expect("rel1's label");
+		let back = Page::new(g.window, g.surface).to_page(at);
+		assert!(
+			(back[0] - 54.725).abs() < 1e-9 && (back[1] - 49.308_962_264_150_9).abs() < 1e-9,
+			"{back:?}"
+		);
 		assert_eq!(
 			g.relations,
 			[
@@ -2450,6 +2475,7 @@ mod tests {
 					colour: 65791,
 					visible: true,
 					id: Some(31),
+					label: None,
 				},
 				Relation {
 					name: "rel2".into(),
@@ -2457,6 +2483,7 @@ mod tests {
 					colour: 16646144,
 					visible: false,
 					id: Some(34),
+					label: None,
 				},
 			],
 			"a graph_r without its expression is skipped"
