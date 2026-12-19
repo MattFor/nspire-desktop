@@ -1,0 +1,58 @@
+name: Distributions
+
+# Builds the app and runs the whole test suite, the GUI suite included, in a container of each distribution.
+# By hand, weekly once the repository is public (scheduled runs cost minutes while it is private), and before each
+# release.
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      driver-ref:
+        description: nspire-driver ref to build against; empty means its default branch
+        type: string
+        default: ''
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distributions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.image }}
+    if: github.event_name != 'schedule' || !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:13
+          - ubuntu:24.04
+          - ubuntu:rolling
+          - fedora:latest
+          - archlinux:latest
+          - opensuse/tumbleweed:latest
+          - ghcr.io/void-linux/void-glibc-full:latest
+          - alpine:edge
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: nspire-desktop
+
+      # The driver crates are path dependencies on ../nspire-driver.
+      - uses: actions/checkout@v7
+        with:
+          repository: MattFor/nspire-driver
+          ref: ${{ inputs.driver-ref }}
+          path: nspire-driver
+          token: ${{ secrets.NSPIRE_DRIVER_TOKEN || github.token }}
+
+      - name: Build and test
+        run: nspire-desktop/packaging/distro/run '${{ matrix.image }}' test
+        env:
+          NSPIRE_DISTRO_CACHE: ${{ runner.temp }}/distro
