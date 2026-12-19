@@ -623,7 +623,8 @@ pub fn editor_datastats_bins(c: &Ctx) -> Result<(), String> {
 }
 
 /// Dragging a point of a scatter plot: both lists take the values under the pointer, the cells of the Lists &
-/// Spreadsheet columns bound to them follow, and one undo puts all back.
+/// Spreadsheet columns bound to them follow, and one undo puts all back. Graph Trace then steps through the points
+/// by x with the arrow keys.
 pub fn editor_datastats_point_drag(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -721,6 +722,26 @@ pub fn editor_datastats_point_drag(c: &Ctx) -> Result<(), String> {
 		items("ys") == ["9", "7", "6", "4", "2"] && items("xs") == ["1", "2", "3", "4", "5"]
 	})?;
 	check(cells(1) == ["9", "7", "6", "4", "2"], || format!("{:?}", cells(1)))?;
+	// Analyze ▸ Graph Trace: the first point by x, then Right and Left step through the points, Escape ends it.
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.datastats-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	menu("graph-trace")?;
+	c.wait("trace on", || v.trace_label().as_deref() == Some("(1, 9)"))?;
+	c.h.xdotool(&["key", "Right"])?;
+	c.wait("next point", || v.trace_label().as_deref() == Some("(2, 7)"))?;
+	c.h.shot("datastats-trace.png")?;
+	c.h.xdotool(&["key", "Left", "Left"])?;
+	c.wait("first point", || v.trace_label().as_deref() == Some("(1, 9)"))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("trace off", || v.trace_label().is_none())?;
+	// Actions ▸ Remove is Analyze ▸ Remove.
+	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
+	check(labels.iter().filter(|l| *l == "Remove").count() == 2, || {
+		format!("{labels:?}")
+	})?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

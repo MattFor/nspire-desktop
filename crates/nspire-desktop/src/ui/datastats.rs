@@ -172,6 +172,10 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
 		"bin-equal" => Some(("Equal Bin Width".to_owned(), kind == Some(PlotKind::Histogram))),
+		"graph-trace" => Some((
+			"Graph Trace".to_owned(),
+			matches!(kind, Some(PlotKind::Scatter | PlotKind::XyLine)),
+		)),
 		// Strings 12 and 13: an X-Y line plot is a scatter plot with connecting lines.
 		"connect-points" => Some(match kind {
 			Some(PlotKind::XyLine) => ("Hide Connecting Lines".to_owned(), true),
@@ -322,6 +326,8 @@ struct State {
 	drag: Option<Drag>,
 	/// A point being dragged.
 	point: Option<PointDrag>,
+	/// The case Graph Trace is on (row from 0).
+	trace: Option<usize>,
 	/// Counts engine runs: a result older than the newest is dropped.
 	runs: u64,
 	/// The plotted values and functions, as the engine worked them out for the current variables.
@@ -338,6 +344,16 @@ struct Drag {
 	grip: model::Grip,
 	from: (f64, f64),
 	now: [f64; 2],
+}
+
+impl State {
+	/// The lists of a scatter or X-Y line plot, x then y.
+	fn scatter_lists(&self) -> Option<(&Column, &Column)> {
+		let p = self.page.as_ref()?;
+		matches!(p.kind(), Some(PlotKind::Scatter | PlotKind::XyLine)).then_some(())?;
+		let find = |n: &str| self.columns.iter().find(|c| nspire_doc::sym::same_name(&c.name, n));
+		Some((find(p.x.as_deref()?)?, find(p.y.as_deref()?)?))
+	}
 }
 
 /// A point of a scatter or X-Y line plot being dragged: its case (row from 0), its place among the dots drawn and
@@ -535,6 +551,23 @@ impl DataStatsView {
 			glib::Propagation::Stop
 		});
 		v.entry.add_controller(keys);
+		// Graph Trace: Left and Right step through the points, Escape ends it.
+		let keys = gtk::EventControllerKey::new();
+		let weak = Rc::downgrade(&v.0);
+		keys.connect_key_pressed(move |_, key, _, _| {
+			let step = match key {
+				gdk::Key::Left => -1,
+				gdk::Key::Right => 1,
+				gdk::Key::Escape => 0,
+				_ => return glib::Propagation::Proceed,
+			};
+			if weak.upgrade().is_some_and(|v| DataStatsView(v).trace_step(step)) {
+				glib::Propagation::Stop
+			} else {
+				glib::Propagation::Proceed
+			}
+		});
+		v.area.add_controller(keys);
 		for horizontal in [true, false] {
 			let weak = Rc::downgrade(&v.0);
 			let b = if horizontal { &v.x_caption } else { &v.y_caption };
@@ -592,6 +625,14 @@ impl DataStatsView {
 			s.page = page;
 			s.columns = columns;
 			s.curve = curve;
+			// The trace ends with its scatter plot or its point.
+			let traced = s.trace.is_some_and(|row| {
+				s.scatter_lists()
+					.is_some_and(|(xs, ys)| model::trace_order(xs, ys).contains(&row))
+			});
+			if !traced {
+				s.trace = None;
+			}
 			s.runs += 1;
 			if fits.is_none() {
 				s.fits.clear();
@@ -667,6 +708,11 @@ impl DataStatsView {
 				None => {
 					let mut scene = model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height);
 					model::overlay(&mut scene, &s.overlays, s.selected.as_ref(), width, height);
+					if let Some(row) = s.trace
+						&& let Some((xs, ys)) = s.scatter_lists()
+					{
+						model::trace(&mut scene, xs, ys, row, width, height);
+					}
 					// A point being dragged is drawn where the pointer has it.
 					// ponytail: an X-Y line's joins and the fits follow on release only.
 					if let Some(p) = &s.point
@@ -1001,6 +1047,7 @@ impl DataStatsView {
 			"plot-value" => return self.open_entry(false),
 			"plot-function" => return self.open_entry(true),
 			"bin-equal" => return self.bin_settings(),
+			"graph-trace" => return self.start_trace(),
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
 			"residual-squares" => return self.residual_squares(),
@@ -1334,6 +1381,52 @@ impl DataStatsView {
 		let found = taken.is_some();
 		self.state.borrow_mut().point = taken;
 		found
+	}
+
+	/// Analyze ▸ Graph Trace: the trace takes the first point by x and the keyboard.
+	fn start_trace(&self) {
+		let first = {
+			let s = self.state.borrow();
+			s.scatter_lists()
+				.and_then(|(xs, ys)| model::trace_order(xs, ys).first().copied())
+		};
+		self.state.borrow_mut().trace = first;
+		self.area.grab_focus();
+		self.relayout();
+	}
+
+	/// Moves the trace `step` points along by x (0 ends it); false when no trace is on.
+	// ponytail: TI wraps or stops at the last point is not observed; the trace stops there.
+	fn trace_step(&self, step: i32) -> bool {
+		{
+			let mut s = self.state.borrow_mut();
+			let Some(row) = s.trace else {
+				return false;
+			};
+			let order = s
+				.scatter_lists()
+				.map(|(xs, ys)| model::trace_order(xs, ys))
+				.unwrap_or_default();
+			s.trace = match (step, order.iter().position(|&r| r == row)) {
+				(0, _) | (_, None) => None,
+				(_, Some(i)) => order
+					.get(i.saturating_add_signed(step as isize).min(order.len() - 1))
+					.copied(),
+			};
+		}
+		self.relayout();
+		true
+	}
+
+	/// For tests: the label of the Graph Trace point, `(x, y)`.
+	pub fn trace_label(&self) -> Option<String> {
+		let s = self.state.borrow();
+		s.trace?;
+		s.scene
+			.anchored
+			.iter()
+			.map(|a| a.0.clone())
+			.find(|t| t.starts_with('(') && t.ends_with(')'))
 	}
 
 	/// Whether list `name` holds values a drag may change: a list of items that no Lists & Spreadsheet column

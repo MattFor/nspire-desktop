@@ -392,6 +392,48 @@ pub fn point_at(scene: &Scene, xs: &Column, ys: &Column, x: f64, y: f64) -> Opti
 		.map(|(row, _)| row)
 }
 
+/// The cases of a scatter plot in the order Graph Trace visits them: by x, equal x in list order.
+pub fn trace_order(xs: &Column, ys: &Column) -> Vec<usize> {
+	let mut rows: Vec<(usize, f64)> = xs
+		.items
+		.iter()
+		.zip(&ys.items)
+		.enumerate()
+		.filter_map(|(row, p)| match p {
+			(Item::Num(a), Item::Num(_)) => Some((row, *a)),
+			_ => None,
+		})
+		.collect();
+	rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+	rows.into_iter().map(|(row, _)| row).collect()
+}
+
+/// Graph Trace on case `row` of a scatter plot: a thick box around its point and its coordinates beside it.
+// ponytail: TI's trace cursor and label are not observed; this box and `(x, y)` stand in for them.
+pub fn trace(s: &mut Scene, xs: &Column, ys: &Column, row: usize, width: f64, height: f64) {
+	let (Some([lo, hi, vlo, vhi, left, right, bottom]), Some(Item::Num(a)), Some(Item::Num(b))) =
+		(s.frame, xs.items.get(row), ys.items.get(row))
+	else {
+		return;
+	};
+	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+	let px = left + (a - lo) / (hi - lo) * (right - left);
+	let py = bottom - (b - vlo) / (vhi - vlo) * bottom;
+	let r = s.radius + 3.0 * unit;
+	let [x0, x1, y0, y1] = [px - r, px + r, py - r, py + r];
+	s.fits
+		.extend([(x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)]);
+	// Beside the point, on the side with room.
+	let (x, ax) = if px > (left + right) / 2.0 {
+		(x0 - 2.0 * unit, 1.0)
+	} else {
+		(x1 + 2.0 * unit, 0.0)
+	};
+	let (y, ay) = if py > bottom / 2.0 { (y0, 1.0) } else { (y1, 0.0) };
+	s.anchored
+		.push((format!("({}, {})", significant(*a), significant(*b)), x, y, ax, ay));
+}
+
 /// A dragged point's coordinate as list text, to the decimal place of one pixel (`per_pixel` in the plot's units):
 /// the pointer cannot place more digits.
 // ponytail: TI's rounding of a dragged point is not observed.
@@ -1606,6 +1648,26 @@ mod tests {
 		);
 		assert!(cols[2].is_numeric() && !cols[0].is_numeric() && !cols[1].is_numeric());
 		assert_eq!(cols[0].categories(), ["a", "b"]);
+	}
+
+	/// Graph Trace visits the points by x, equal x in list order, and skips cases without both numbers.
+	#[test]
+	fn trace_visits_points_by_x() {
+		let xs = Column {
+			name: "xs".into(),
+			items: vec![Item::Num(3.0), Item::Num(1.0), Item::Void, Item::Num(1.0)],
+		};
+		let ys = Column {
+			name: "ys".into(),
+			items: vec![Item::Num(1.0), Item::Num(2.0), Item::Num(3.0), Item::Num(4.0)],
+		};
+		assert_eq!(trace_order(&xs, &ys), [1, 3, 0]);
+		let mut s = Scene {
+			frame: Some([0.0, 10.0, 0.0, 10.0, 0.0, 318.0, 212.0]),
+			..Scene::default()
+		};
+		trace(&mut s, &xs, &ys, 0, 318.0, 212.0);
+		assert_eq!((s.fits.len(), s.anchored[0].0.as_str()), (4, "(3, 1)"));
 	}
 
 	/// A press takes the nearest point within 6 px; its new value keeps the digits one pixel can place.

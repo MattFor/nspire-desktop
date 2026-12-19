@@ -56,7 +56,8 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Actions",
 		&[
-			Off("Remove"),
+			// TI's Actions ▸ Remove is Analyze ▸ Remove (both command 0x12d).
+			Insert("Remove", "remove"),
 			Off("Hide Text"),
 			Off("Insert Text"),
 			Off("Insert Slider"),
@@ -103,7 +104,7 @@ pub const MENU: &[Item] = &[
 			Separator,
 			Insert("Plot Value", "plot-value"),
 			Off("Show Normal PDF"),
-			Off("Graph Trace"),
+			Insert("Graph Trace", "graph-trace"),
 		],
 	),
 	Sub(
