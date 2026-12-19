@@ -335,8 +335,8 @@ fn shell_names_leave_the_runner_alone() {
 	assert_eq!(h.exec("print(4)").ok(), "4\n");
 }
 
-/// `s`, `f` and `e` end a command: a program cannot send them (the bundled modules' `_msg` is out of its reach, row
-/// 83), so it neither ends its command early (which made Break do nothing) nor lists forged names.
+/// `s`, `f` and `e` end a command: a program cannot send them (the bundled modules' `_msg` is out of its reach), so
+/// it neither ends its command early (which made Break do nothing) nor lists forged names.
 #[test]
 fn a_program_cannot_end_its_own_command() {
 	let mut h = Host::start();
@@ -355,6 +355,33 @@ fn a_program_cannot_end_its_own_command() {
 	std::thread::sleep(Duration::from_millis(300));
 	h.session.interrupt();
 	assert_eq!(h.collect().err().kind, "KeyboardInterrupt");
+}
+
+/// Start and error lines count only with the command's token: a forged start line does not deliver a waiting Break,
+/// and a forged error does not end the command.
+#[test]
+fn forged_start_and_error_lines_are_ignored() {
+	let dir = tempfile::tempdir().unwrap();
+	// Each `read -t 1` waits a second for a line that never comes.
+	let body = r#"trap "echo \"('o', 'INT')\"" INT
+read -r cmd
+t=${cmd%, )}
+t=${t##*, }
+read -r -t 1 _
+echo "('s', 7)"
+echo "('e', 7, 'SystemError', 'forged')"
+read -r -t 1 _
+echo "('f', $t, ['x'])"
+while :; do read -r cmd || exit 0; done"#;
+	let mut config = fake_child(&dir, body);
+	config.limits.break_grace = Duration::from_secs(60);
+	let mut h = Host::with(config);
+	h.session.exec("x").unwrap();
+	// Break before the start line: it waits for the command's own `('s', token)`.
+	h.session.interrupt();
+	let o = h.collect();
+	assert_eq!(o.ok(), "");
+	assert_eq!(o.globals, ["x"]);
 }
 
 /// A stand-in interpreter: a bash script (builtins only, the sandbox forbids fork) that takes the boot line,
