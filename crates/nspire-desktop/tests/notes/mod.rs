@@ -208,7 +208,9 @@ fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
 	v.math_boxes().pop().ok_or("no math box")?.set_text("a+1");
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
-	c.wait("a+1 stored", || v.results() == ["a+1"])?;
+	// Without Giac no box has a result; the reopened document must still save unchanged.
+	let cas = giac("editor_notes_reopen_results");
+	c.wait("a+1 stored", || !cas || v.results() == ["a+1"])?;
 	v.buffer().place_cursor(&v.buffer().end_iter());
 	v.insert_math_box().ok_or("no second box")?.set_text("2/3.");
 	v.flush();
@@ -220,7 +222,7 @@ fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
 	c.wait("Notes page again", || t.notes_view().is_some())?;
 	let v = t.notes_view().ok_or("notes")?;
 	c.wait("the new value, no result for the box never evaluated", || {
-		v.results() == ["6"]
+		!cas || v.results() == ["6"]
 	})
 	.map_err(|e| format!("{e}: {:?}", v.results()))?;
 	let path = c.h.home.join("reopen-results.tns");
@@ -232,7 +234,7 @@ fn editor_notes_reopen_results(c: &Ctx) -> Result<(), String> {
 	let t = tab(c)?;
 	c.wait("Notes page", || t.notes_view().is_some())?;
 	let v = t.notes_view().ok_or("notes")?;
-	c.wait("a+1 evaluated again on open", || v.results() == ["6"])
+	c.wait("a+1 evaluated again on open", || !cas || v.results() == ["6"])
 		.map_err(|e| format!("{e}: {:?}", v.results()))?;
 	let copy = c.h.home.join("reopen-results-copy.tns");
 	w.save_tab_to(&t, &copy)?;

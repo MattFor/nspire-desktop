@@ -23,6 +23,7 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	c.wait("Calculator", || t.calc_view().is_some())?;
 	let v = t.calc_view().ok_or("calculator")?;
 	check(w.action_enabled("calc-dialog"), || "calc-dialog is disabled".into())?;
+	let cas = giac("editor_calc_dialogs");
 	// A distribution: its defaults, an empty field refused by name, then the command evaluated.
 	activate_with(c, "calc-dialog", "normCdf")?;
 	let (dlg, text) = c.h.dialog("Normal Cdf", 10)?;
@@ -89,7 +90,9 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("roots row", || v.rows().len() == 5)?;
 	let (_, result) = v.rows().pop().unwrap_or_default();
-	check(result.contains('2') && !result.starts_with("Error"), || result.clone())?;
+	check(!cas || result.contains('2') && !result.starts_with("Error"), || {
+		result.clone()
+	})?;
 	// Solve System of Equations: TI leaves solve(system(▮,▮),{x,y}) in the entry line, the caret in the system.
 	activate_with(c, "calc-dialog", "solveSystem")?;
 	c.h.answer("Solve a System of Equations", "OK")?;
@@ -113,7 +116,7 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("derivative row", || v.rows().len() == rows + 1)?;
 	let (_, result) = v.rows().pop().unwrap_or_default();
-	check(result == "4", || result.clone())?;
+	check(!cas || result == "4", || result.clone())?;
 	// Functions & Programs ▸ Add New Line: a new line in a Func block, as TI.
 	v.entry.set_text("");
 	v.entry

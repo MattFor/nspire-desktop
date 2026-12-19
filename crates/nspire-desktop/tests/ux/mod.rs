@@ -159,7 +159,11 @@ fn ux_udev_rule(c: &Ctx) -> Result<(), String> {
 	c.wait("the udev text", || {
 		shown().iter().any(|t| t == "The handheld cannot be used")
 	})?;
-	let copy = visible_button(c.w.win.upcast_ref(), "Copy Command").ok_or("no Copy Command")?;
+	// The page's own button: without Giac the notice under the toolbar has a Copy Command too.
+	let page = find_label(c.w.win.upcast_ref(), "The handheld cannot be used")
+		.and_then(|l| l.parent())
+		.ok_or("no Handheld page")?;
+	let copy = visible_button(&page, "Copy Command").ok_or("no Copy Command")?;
 	c.h.shot("ux-udev-rule.png")?;
 	copy.emit_clicked();
 	let copied = clipboard_text(c)?;

@@ -33,7 +33,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use common::{Harness, check, find_button, texts, thread_cpu};
+use common::{Harness, check, find_button, giac, texts, thread_cpu};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_desktop::backend::{Backend, Events};
@@ -1310,14 +1310,15 @@ fn editor_calculator(c: &Ctx) -> Result<(), String> {
 	})?;
 	let (_, r) = calc_type(c, "Define f(x)=x^2-2", false)?;
 	check(r == "Done", || r.clone())?;
+	let cas = giac("editor_calculator");
 	let (_, r) = calc_type(c, "solve(f(x)=0,x)", false)?;
-	check(r == "x=\u{2212}\u{221a}(2) or x=\u{221a}(2)", || r.clone())?;
+	check(!cas || r == "x=\u{2212}\u{221a}(2) or x=\u{221a}(2)", || r.clone())?;
 	let (_, r) = calc_type(c, "sqrt(8)", true)?;
 	check(r == "2.82843", || r.clone())?;
 	let (_, r) = calc_type(c, "Ans*2", false)?;
 	check(r == "5.65685", || r.clone())?;
 	let (_, r) = calc_type(c, "ln(-3)", false)?;
-	check(r == "Error: Non-real result", || r.clone())?;
+	check(!cas || r == "Error: Non-real result", || r.clone())?;
 	let (_, r) = calc_type(c, "5\u{2192}a", false)?;
 	check(r == "5", || r.clone())?;
 	let t = tab(c)?;
@@ -1548,7 +1549,7 @@ fn editor_calculator_menu(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("factor(12)", || v.rows().len() == 1)?;
 	let r = v.rows().pop().map(|r| r.1).unwrap_or_default();
-	check(!r.starts_with("Error"), || r.clone())?;
+	check(!giac("editor_calculator_menu") || !r.starts_with("Error"), || r.clone())?;
 	// A postfix item on an empty line works on Ans, on a filled one only adds its operator.
 	activate_with(c, "calc-menu", "Ans▶Decimal▮")?;
 	check(v.entry.text() == "Ans▶Decimal", || v.entry.text())?;
@@ -2316,29 +2317,33 @@ fn editor_notes_result_follows_variables(c: &Ctx) -> Result<(), String> {
 	m.set_text("a+1");
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Return"])?;
-	c.wait("result stored", || {
-		stored_notes(&t).is_ok_and(|n| {
-			n.paragraphs
-				.iter()
-				.flat_map(|p| p.items.iter())
-				.any(|i| matches!(i, nspire_doc::apps::Inline::Math(m) if m.result().is_some()))
-		})
-	})?;
-	// Undo takes the stored result away and Redo brings back exactly what was stored.
-	let stored = format!("{:?}", stored_notes(&t)?);
-	w.activate("undo");
-	c.wait("result undone", || {
-		stored_notes(&t).is_ok_and(|n| {
-			!n.paragraphs
-				.iter()
-				.flat_map(|p| p.items.iter())
-				.any(|i| matches!(i, nspire_doc::apps::Inline::Math(m) if m.result().is_some()))
-		})
-	})?;
-	w.activate("redo");
-	c.wait("result redone", || {
-		stored_notes(&t).is_ok_and(|n| format!("{n:?}") == stored)
-	})?;
+	// Only Giac answers a+1, before and after a has a value.
+	let cas = giac("editor_notes_result_follows_variables");
+	if cas {
+		c.wait("result stored", || {
+			stored_notes(&t).is_ok_and(|n| {
+				n.paragraphs
+					.iter()
+					.flat_map(|p| p.items.iter())
+					.any(|i| matches!(i, nspire_doc::apps::Inline::Math(m) if m.result().is_some()))
+			})
+		})?;
+		// Undo takes the stored result away and Redo brings back exactly what was stored.
+		let stored = format!("{:?}", stored_notes(&t)?);
+		w.activate("undo");
+		c.wait("result undone", || {
+			stored_notes(&t).is_ok_and(|n| {
+				!n.paragraphs
+					.iter()
+					.flat_map(|p| p.items.iter())
+					.any(|i| matches!(i, nspire_doc::apps::Inline::Math(m) if m.result().is_some()))
+			})
+		})?;
+		w.activate("redo");
+		c.wait("result redone", || {
+			stored_notes(&t).is_ok_and(|n| format!("{n:?}") == stored)
+		})?;
+	}
 	t.insert_page();
 	t.insert_app(NewApp::Calculator);
 	c.wait("page 1.2", || {
@@ -2349,7 +2354,7 @@ fn editor_notes_result_follows_variables(c: &Ctx) -> Result<(), String> {
 	c.wait("Notes page again", || t.notes_view().is_some())?;
 	let v = t.notes_view().ok_or("notes")?;
 	c.wait("the box shows the new value", || {
-		v.results().first().is_some_and(|r| r == "6")
+		!cas || v.results().first().is_some_and(|r| r == "6")
 	})
 	.map_err(|e| format!("{e}: {:?}", v.results()))?;
 	keep_sample(&t, "notes-variables")?;
@@ -2548,7 +2553,7 @@ fn editor_settings(c: &Ctx) -> Result<(), String> {
 	let all = texts(w.win.upcast_ref()).join("\n");
 	check(all.contains("DEG"), || "angle mode in the page frame".into())?;
 	let (_, r) = calc_type(c, "sin(30)", false)?;
-	check(r == "1/2", || r.clone())?;
+	check(!giac("editor_settings") || r == "1/2", || r.clone())?;
 	let (_, r) = calc_type(c, "1/7", true)?;
 	check(r == "0.143", || r.clone())?;
 	Ok(())
@@ -3108,8 +3113,9 @@ fn editor_save_reopen(c: &Ctx) -> Result<(), String> {
 	c.wait("reopened", || w.document_titles() == ["Editor Test"])?;
 	let t = tab(c)?;
 	let rows = calc_rows(c);
+	let cas = giac("editor_save_reopen");
 	check(
-		rows.len() == 10 && rows[2].1 == "x=\u{2212}\u{221a}(2) or x=\u{221a}(2)",
+		rows.len() == 10 && (!cas || rows[2].1 == "x=\u{2212}\u{221a}(2) or x=\u{221a}(2)"),
 		|| format!("{rows:?}"),
 	)?;
 	let (_, r) = calc_type(c, "f(a)", false)?;

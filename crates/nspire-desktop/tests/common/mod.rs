@@ -432,6 +432,15 @@ pub fn find_button(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
 	None
 }
 
+/// Whether Giac is installed. Without it a case checks all but the Giac answers and says it skipped them.
+pub fn giac(case: &str) -> bool {
+	let found = nspire_cas::locate_giac().is_some();
+	if !found {
+		eprintln!("{case}: Giac answers skipped: giac is not installed");
+	}
+	found
+}
+
 /// Check a condition with a message.
 pub fn check(ok: bool, msg: impl FnOnce() -> String) -> Result<(), String> {
 	if ok { Ok(()) } else { Err(msg()) }

@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_doc::NewApp;
 
-use super::{Ctx, calc_keys, check, find_button, find_label, find_named, focus_main, type_keys};
+use super::{Ctx, calc_keys, check, find_button, find_label, find_named, focus_main, giac, type_keys};
 
 /// Math Templates: TI's grid of equal icons, 7 to a row, each field a box that reads at once.
 pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
@@ -39,6 +39,7 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 	c.h.shot("utilities-math-templates.png")?;
 	// dd°mm'ss.ss'' and subscript fill as TI copies them and give TI's results (session U1).
 	let v = t.calc_view().ok_or("calculator")?;
+	let cas = giac("utilities_math_templates");
 	for (n, (i, keys, want, result)) in [
 		(11, ["12", "30", "15.5"].as_slice(), "12°30'15.5''", "0.218241"),
 		(24, ["a", "1"].as_slice(), "a\u{2081}", "a\u{2081}"),
@@ -61,7 +62,7 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 		check(v.entry.text() == want, || v.entry.text())?;
 		calc_keys(c, &v, &["Return"])?;
 		c.wait("evaluated", || v.rows().len() == n + 1)?;
-		check(v.rows()[n] == (want.into(), result.into()), || {
+		check(v.rows()[n].0 == want && (!cas || v.rows()[n].1 == result), || {
 			format!("{:?}", v.rows())
 		})?;
 	}
