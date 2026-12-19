@@ -64,7 +64,7 @@ pub fn handheld(op: Op, e: &Error) -> String {
 				"The handheld storage space is not large enough for the OS update.\nPlease delete documents to free up an additional {extra_kb}KB."
 			);
 		}
-		(Op::InstallOs { .. }, Error::Busy(_)) => {
+		(Op::InstallOs { .. }, Error::Busy(_) | Error::CalculatorBusy(_)) => {
 			"The handheld is busy and cannot install an operating system at this time."
 		}
 		(Op::InstallOs { .. }, Error::Refused(why)) if why.contains("downgrade") => {
@@ -81,6 +81,8 @@ pub fn handheld(op: Op, e: &Error) -> String {
 			"The operating system file is corrupt or invalid.\nPlease go to education.ti.com to get a new OS file."
 		}
 		(_, Error::Busy(_)) => "The handheld is in use by another program. Try again when it is free.",
+		// The handheld's own answer: the request reached it.
+		(_, Error::CalculatorBusy(_)) => "The handheld is busy. Try again when it is free.",
 		// The driver's reason, such as a document name that ends Press-to-Test (a daemon older than NotAllowed
 		// sends that as Refused).
 		(Op::Send | Op::Copy, Error::NotAllowed(why) | Error::Refused(why)) => {
@@ -168,6 +170,19 @@ pub fn connect(e: &ConnectError) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_busy_handheld_is_named_with_a_retry() {
+		let busy = Error::CalculatorBusy("write /a.tns: the calculator is busy".into());
+		assert_eq!(
+			handheld(Op::Send, &busy),
+			"The handheld is busy. Try again when it is free."
+		);
+		assert_eq!(
+			handheld(Op::InstallOs { extra_kb: 0 }, &busy),
+			"The handheld is busy and cannot install an operating system at this time."
+		);
+	}
 
 	#[test]
 	fn link_errors() {
