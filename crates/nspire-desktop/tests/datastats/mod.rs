@@ -542,3 +542,82 @@ pub fn editor_datastats_plotted(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }
+
+/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width on a histogram: TI's dialog shows the
+/// width and alignment, refuses a width of 0 with TI's message, and OK sets new bins and their window as one undo
+/// step.
+pub fn editor_datastats_bins(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "1"])?;
+	c.wait("Calculator", || tab(c).is_ok_and(|t| t.calc_view().is_some()))?;
+	let t = tab(c)?;
+	t.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("a1", VarKind::List, "{1,2,2,3,3,3,4,5,10}"),
+	});
+	w.activate("insert-datastats");
+	c.wait("Data & Statistics", || {
+		tab(c).is_ok_and(|t| t.datastats_view().is_some())
+	})?;
+	let page = || -> Result<DataStats, String> {
+		match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {
+			Ok(App::DataStats(d)) => Ok(d),
+			other => Err(format!("{other:?}")),
+		}
+	};
+	let bins = || page().ok().and_then(|d| d.plots.first().and_then(|p| p.bins));
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	v.set_variable(true, Some("a1".into()));
+	c.wait("a1", || page().is_ok_and(|d| d.x.is_some()))?;
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.datastats-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	menu("histogram")?;
+	c.wait("histogram", || bins() == Some([1.0, 1.0, 0.0]))?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("six bars", || v.rects() == 6)?;
+	menu("bin-equal")?;
+	let (dlg, text) = c.h.dialog("Equal Bin Width Settings", 10)?;
+	check(text.contains("Width:") && text.contains("Alignment:"), || text.clone())?;
+	let field = |name: &str| {
+		super::find_named(dlg.upcast_ref(), name)
+			.and_then(|w| w.downcast::<gtk::Entry>().ok())
+			.ok_or_else(|| format!("no {name}"))
+	};
+	check(
+		field("width")?.text() == "1" && field("alignment")?.text() == "0",
+		|| format!("{} {}", field("width").map(|e| e.text()).unwrap_or_default(), text),
+	)?;
+	field("width")?.set_text("0");
+	super::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("Width must be a number greater than zero"), || {
+		said.clone()
+	})?;
+	field("width")?.set_text("2");
+	field("alignment")?.set_text("0.5");
+	c.h.shot("datastats-bin-settings.png")?;
+	super::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.wait("new bins", || bins() == Some([2.0, 0.5, 0.5]))?;
+	check(
+		page().is_ok_and(|d| d.range(true) == Some([-1.0, 13.0]) && d.range(false) == Some([0.0, 4.6])),
+		|| format!("{:?}", page().map(|d| d.axes)),
+	)?;
+	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
+	c.wait("four bars", || v.rects() == 4)?;
+	c.h.shot("datastats-bins.png")?;
+	w.activate("undo");
+	c.wait("bins undone", || bins() == Some([1.0, 1.0, 0.0]))?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

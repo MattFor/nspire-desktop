@@ -299,7 +299,7 @@ pub fn overlay(s: &mut Scene, items: &[Overlay], selected: Option<&Selected>, wi
 	let columns = ((right - left) as usize).clamp(2, 4000);
 	for o in items {
 		let chosen = matches!(selected, Some(Selected::Plotted(n)) if nspire_doc::sym::same_name(n, &o.name));
-		let (pieces, at): (Vec<(f64, f64, f64, f64)>, (f64, f64)) = match &o.draw {
+		let (pieces, at) = match &o.draw {
 			Drawn::Value(v) => (
 				if (lo..=hi).contains(v) {
 					vec![(px(*v), 0.0, px(*v), bottom)]
@@ -312,7 +312,7 @@ pub fn overlay(s: &mut Scene, items: &[Overlay], selected: Option<&Selected>, wi
 				nspire_plot::sample(|t| f.eval(t), &window, columns)
 					.iter()
 					.flat_map(|seg| seg.windows(2).map(|w| (px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1))))
-					.collect(),
+					.collect::<Vec<_>>(),
 				(width * 185.0 / PAGE.0, 80.0 * unit),
 			),
 		};
@@ -607,14 +607,51 @@ pub fn bins(values: &[f64]) -> Option<[f64; 3]> {
 	if lo >= 0.0 && align < 0.0 && !(whole && width == 1.0) {
 		align = 0.0;
 	}
-	// The last edge align + k × width at or below the lowest value (TI steps there one width at a time).
-	let mut edge = align + ((lo - align) / width).floor() * width;
+	equal_bins(values, width, align)
+}
+
+/// Bins of `width` aligned on `alignment`, as Equal Bin Width sets them: the first edge is the last alignment + k ×
+/// width at or below the lowest value (tns-format 7.8). `None` without data, for a width not above 0 or for more than
+/// `MAX_BINS` bins.
+pub fn equal_bins(values: &[f64], width: f64, alignment: f64) -> Option<[f64; 3]> {
+	let (lo, hi) = values
+		.iter()
+		.filter(|v| v.is_finite())
+		.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+	if lo > hi || !(width > 0.0 && width.is_finite() && alignment.is_finite()) || (hi - lo) / width > MAX_BINS as f64 {
+		return None;
+	}
+	// TI steps to the edge one width at a time; the floor gets there at once, then corrects its rounding.
+	let mut edge = alignment + ((lo - alignment) / width).floor() * width;
 	if edge + width <= lo {
 		edge += width;
 	} else if lo < edge {
 		edge -= width;
 	}
-	Some([width, edge, align])
+	edge.is_finite().then_some([width, edge, alignment])
+}
+
+/// A histogram's window for `bins` over `values` (fits TI's four pages): one bin of margin at each end, half a unit
+/// to the right for whole numbers; counts from 0 to 1.15 times the highest bin.
+pub fn histogram_window(values: &[f64], [width, edge, _]: [f64; 3]) -> ([f64; 2], [f64; 2]) {
+	let n = counts(values, width, edge);
+	let highest = n.iter().copied().max().unwrap_or(0).max(1);
+	let shift = if values.iter().all(|v| v.fract() == 0.0) {
+		0.5
+	} else {
+		0.0
+	};
+	(
+		[edge - width + shift, edge + (n.len() as f64 + 1.0) * width + shift],
+		[0.0, highest as f64 * 1.15],
+	)
+}
+
+/// The numbers of list `name`, voids left out.
+pub fn values(columns: &[Column], name: &str) -> Vec<f64> {
+	find(columns, Some(name))
+		.map(|c| c.numbers().collect())
+		.unwrap_or_default()
 }
 
 /// The bin of `v`, if it is one of the first `MAX_BINS` from `edge`.
@@ -699,18 +736,11 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	s.x_range = Some([lo, hi]);
 	match s.kind {
 		PlotKind::Histogram if y.is_none() => {
-			let [width, edge, align] = bins(&values)?;
-			let n = counts(&values, width, edge);
-			let highest = n.iter().copied().max().unwrap_or(0).max(1);
-			// One bin of margin at each end, half a unit to the right for whole numbers (fits TI's four pages).
-			let shift = if values.iter().all(|v| v.fract() == 0.0) {
-				0.5
-			} else {
-				0.0
-			};
-			s.x_range = Some([edge - width + shift, edge + (n.len() as f64 + 1.0) * width + shift]);
-			s.y_range = Some([0.0, highest as f64 * 1.15]);
-			s.bins = Some([width, edge, align]);
+			let b = bins(&values)?;
+			let (xr, yr) = histogram_window(&values, b);
+			s.x_range = Some(xr);
+			s.y_range = Some(yr);
+			s.bins = Some(b);
 		}
 		PlotKind::NormalProbability if y.is_none() => {
 			let n = values.len() as f64;
@@ -901,7 +931,19 @@ pub fn layout(
 		empty: columns.is_empty(),
 		..Scene::default()
 	};
-	let spec = spec(columns, x.map(|c| c.name.as_str()), y.map(|c| c.name.as_str()), kind);
+	let mut spec = spec(columns, x.map(|c| c.name.as_str()), y.map(|c| c.name.as_str()), kind);
+	// TI picks bins once (when the plot has none) and keeps their width and alignment; the first edge and the
+	// window follow the data.
+	let stored = page.and_then(|p| p.plots.first()).and_then(|p| p.bins);
+	if let (Some(s), Some([width, _, alignment]), Some(x)) = (spec.as_mut(), stored, x)
+		&& s.kind == PlotKind::Histogram
+	{
+		let values: Vec<f64> = x.numbers().collect();
+		if let Some(b) = equal_bins(&values, width, alignment) {
+			let (xr, yr) = histogram_window(&values, b);
+			(s.bins, s.x_range, s.y_range) = (Some(b), Some(xr), Some(yr));
+		}
+	}
 	let kind = spec.as_ref().map(|s| s.kind);
 	let band = match kind {
 		Some(PlotKind::Histogram | PlotKind::BarChart) => 40.0,
@@ -1601,6 +1643,7 @@ mod tests {
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
 				plotted: Vec::new(),
+				bins: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1653,6 +1696,7 @@ mod tests {
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
 				plotted: Vec::new(),
+				bins: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1743,6 +1787,7 @@ mod tests {
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
 				plotted: Vec::new(),
+				bins: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1948,6 +1993,7 @@ mod tests {
 				fit_squares: vec![Regression::LinearMx],
 				curves: Vec::new(),
 				plotted: Vec::new(),
+				bins: None,
 			}],
 			attributes: Vec::new(),
 			axes: vec![
@@ -2011,6 +2057,7 @@ mod tests {
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
 				plotted: Vec::new(),
+				bins: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2119,6 +2166,7 @@ mod tests {
 							fit_squares: Vec::new(),
 							curves: Vec::new(),
 							plotted: Vec::new(),
+							bins: None,
 						})
 						.into_iter()
 						.collect(),
@@ -2192,6 +2240,7 @@ mod tests {
 				fit_squares: Vec::new(),
 				curves: Vec::new(),
 				plotted: Vec::new(),
+				bins: None,
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2295,6 +2344,7 @@ mod tests {
 					shade: Some((["zzz_p1".into(), "zzz_p2".into()], [0.0, 1.0])),
 				}],
 				plotted: Vec::new(),
+				bins: None,
 			}],
 			attributes: Vec::new(),
 			axes: vec![

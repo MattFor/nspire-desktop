@@ -171,6 +171,7 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		"remove" => Some(remove.clone()),
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
+		"bin-equal" => Some(("Equal Bin Width".to_owned(), kind == Some(PlotKind::Histogram))),
 		// Strings 12 and 13: an X-Y line plot is a scatter plot with connecting lines.
 		"connect-points" => Some(match kind {
 			Some(PlotKind::XyLine) => ("Hide Connecting Lines".to_owned(), true),
@@ -982,6 +983,7 @@ impl DataStatsView {
 			"movable-line" => return self.add_movable_line(),
 			"plot-value" => return self.open_entry(false),
 			"plot-function" => return self.open_entry(true),
+			"bin-equal" => return self.bin_settings(),
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
 			"residual-squares" => return self.residual_squares(),
@@ -1322,6 +1324,101 @@ impl DataStatsView {
 			tab.transaction("Move Movable Line", line_edits(self.pane, line), Some(self.pane), false);
 		}
 		self.reload();
+	}
+
+	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width: TI's dialog (strings 154 to 159) sets
+	/// the width and alignment of the bins; the first edge and the window follow, as one undo step.
+	fn bin_settings(&self) {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		let Some(parent) = tab.window().map(|w| w.win.clone()) else {
+			return;
+		};
+		let found = {
+			let s = self.state.borrow();
+			s.page.as_ref().and_then(|p| {
+				p.kind().filter(|k| *k == PlotKind::Histogram)?;
+				let bins = p.plots.first()?.bins?;
+				Some((bins, model::values(&s.columns, p.x.as_deref()?)))
+			})
+		};
+		let Some(([width, _, alignment], values)) = found else {
+			return;
+		};
+		let dlg = gtk::Window::builder()
+			.title("Equal Bin Width Settings")
+			.transient_for(&parent)
+			.modal(true)
+			.resizable(false)
+			.build();
+		let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
+		let field = |row: i32, label: &str, v: f64| {
+			let l = gtk::Label::builder().label(label).xalign(1.0).build();
+			let e = gtk::Entry::builder()
+				.text(nspire_doc::apps::ti_number(v))
+				.activates_default(true)
+				.build();
+			let name = label.trim_end_matches(':');
+			e.set_widget_name(&name.to_lowercase());
+			e.update_property(&[gtk::accessible::Property::Label(name)]);
+			grid.attach(&l, 0, row, 1, 1);
+			grid.attach(&e, 1, row, 1, 1);
+			e
+		};
+		let fields = [field(0, "Width:", width), field(1, "Alignment:", alignment)];
+		let ok = gtk::Button::with_label("OK");
+		let cancel = gtk::Button::with_label("Cancel");
+		let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+		bar.set_homogeneous(true);
+		bar.set_halign(gtk::Align::End);
+		bar.append(&ok);
+		bar.append(&cancel);
+		let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+		body.set_margin_top(12);
+		body.set_margin_bottom(12);
+		body.set_margin_start(12);
+		body.set_margin_end(12);
+		body.append(&grid);
+		body.append(&bar);
+		dlg.set_child(Some(&body));
+		dlg.set_default_widget(Some(&ok));
+		super::dialogs::add_escape(&dlg);
+		let view = self.clone();
+		ok.connect_clicked(move |b| {
+			let [w, a] = [&fields[0], &fields[1]].map(|e| model::number(&e.text()).filter(|v| v.is_finite()));
+			let bins = match (w.filter(|w| *w > 0.0), a) {
+				(None, _) => Err("Width must be a number greater than zero"),
+				(_, None) => Err("Alignment must be a numeric value"),
+				// More bins than the page draws reads as a width too small.
+				(Some(w), Some(a)) => {
+					model::equal_bins(&values, w, a).ok_or("Width must be a number greater than zero")
+				}
+			};
+			let bins = match bins {
+				Ok(b) => b,
+				// The dialog stays open for a correction.
+				Err(msg) => {
+					if let Some(p) = b.root().and_downcast::<gtk::Window>() {
+						super::dialogs::show_error(&p, msg.to_owned());
+					}
+					return;
+				}
+			};
+			let (x_range, y_range) = model::histogram_window(&values, bins);
+			let edit = Edit::DataStats {
+				pane: view.pane,
+				edit: DataStatsEdit::Bins { bins, x_range, y_range },
+			};
+			super::dialogs::close_window(b);
+			if let Some(tab) = view.tab.upgrade()
+				&& tab.apply_from(edit, Some(view.pane))
+			{
+				view.reload();
+			}
+		});
+		cancel.connect_clicked(super::dialogs::close_window);
+		dlg.present();
 	}
 
 	/// Analyze ▸ Plot Value or Plot Function: TI's entry in the axis band, `v1 :=` or `f1(x) :=` for the first free

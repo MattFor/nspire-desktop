@@ -73,6 +73,8 @@ pub struct Plot {
 	pub curves: Vec<StatCurve>,
 	/// Analyze ▸ Plot Value and Plot Function (`FunctionType` 4 and 6), in page order.
 	pub plotted: Vec<Plotted>,
+	/// A histogram's bins: `BinWidth`, `BinEdge` (the first bin's left edge) and `BinAlignment`.
+	pub bins: Option<[f64; 3]>,
 }
 
 /// Analyze ▸ Plot Value (`v1 := 3`) or Plot Function (`f1(x) := x+1`): a variable of the problem drawn on the page,
@@ -506,6 +508,16 @@ pub enum DataStatsEdit {
 	Plotted(Plotted),
 	/// Analyze ▸ Remove Plotted Value or Remove Plotted Function (strings 35 and 36): the variable stays (run 6).
 	RemovePlotted(String),
+	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width: the histogram's bins and the window
+	/// that shows them.
+	Bins {
+		/// Width, first edge and alignment.
+		bins: [f64; 3],
+		/// World range of the horizontal axis.
+		x_range: [f64; 2],
+		/// World range of the vertical (frequency) axis.
+		y_range: [f64; 2],
+	},
 	/// Draw in a Lists & Spreadsheet statistics dialog: the page shows `curve` alone in `window` (`[xmin, xmax,
 	/// ymin, ymax]`), as TI writes a new page for it (run 8).
 	Curve {
@@ -853,6 +865,13 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				),
 				curves: ns.children(p, "PlotElement").filter_map(|e| curve_of(e, ns)).collect(),
 				plotted: plotted_in(p, ns),
+				bins: ns.child(p, "Histogram").and_then(|h| {
+					Some([
+						num(h, "BinWidth").filter(|w| *w > 0.0 && w.is_finite())?,
+						num(h, "BinEdge").filter(|v| v.is_finite())?,
+						num(h, "BinAlignment").filter(|v| v.is_finite())?,
+					])
+				}),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -1349,6 +1368,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	let spec = match edit {
 		DataStatsEdit::Plot(spec) => spec,
 		DataStatsEdit::Curve { curve, window } => return curve_page(w, ns, &curve, window),
+		DataStatsEdit::Bins { bins, x_range, y_range } => return set_bins(w, ns, bins, [x_range, y_range]),
 		other => return analyze(w, ns, other),
 	};
 	let before = read(w, ns);
@@ -1376,6 +1396,36 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		return Ok(());
 	}
 	plot_page(w, ns, spec)
+}
+
+/// Sets a histogram's bins and its axes' world ranges, as [`DataStatsEdit::Bins`]; everything else stays.
+fn set_bins(w: &mut Element, ns: &Ns, bins: [f64; 3], ranges: [[f64; 2]; 2]) -> Result<(), Error> {
+	let ok = bins.iter().chain(ranges.iter().flatten()).all(|v| v.is_finite())
+		&& bins[0] > 0.0
+		&& ranges.iter().all(|[lo, hi]| lo < hi);
+	if !ok {
+		return Err(invalid("these bins cannot be written"));
+	}
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	let plot = need(graph, ns, "DG_PLOT")?;
+	let h = child_mut(plot, ns, "Histogram").ok_or_else(|| invalid("this page shows no histogram"))?;
+	for (local, v, after) in [
+		("BinWidth", bins[0], "Orientation"),
+		("BinEdge", bins[1], "BinWidth"),
+		("BinAlignment", bins[2], "BinEdge"),
+	] {
+		put(h, ns, local, &dg_number(v), &[after]);
+	}
+	let axes = graph
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.filter(|e| ns.is(e, "DG_AXIS"));
+	for (axis, [lo, hi]) in axes.zip(ranges) {
+		put(axis, ns, "WorldMin", &dg_number(lo), &["AxisMax"]);
+		put(axis, ns, "WorldMax", &dg_number(hi), &["WorldMin"]);
+	}
+	Ok(())
 }
 
 /// The page's plot (`DG_PLOT`).
@@ -1770,7 +1820,7 @@ mod tests {
 		let mut w = widget(s4);
 		apply(&mut w, &ns, DataStatsEdit::Plotted(value.clone())).expect("plot value");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(s5)));
-		assert_eq!(read(&w, &ns).plots[0].plotted, [value.clone()]);
+		assert_eq!(read(&w, &ns).plots[0].plotted, std::slice::from_ref(&value));
 		// TI also points the residual plot at the new function; the app leaves it on the line.
 		apply(&mut w, &ns, DataStatsEdit::Plotted(function.clone())).expect("plot function");
 		let line = r#"movableIndex="1" functionType="0" functionSubType="0" functionIndex="0""#;
@@ -1804,6 +1854,55 @@ mod tests {
 			residuals: false,
 		};
 		assert!(apply(&mut empty, &ns, DataStatsEdit::Plotted(p)).is_err());
+	}
+
+	/// Equal Bin Width on TI's histogram of run 1 (data 1 to 7): only the three bin numbers and the two windows
+	/// change; a page without a histogram and bins of no width are refused.
+	#[test]
+	fn bin_settings_change_only_the_bins_and_the_window() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let ti = include_str!("../../tests/datastats/ti-14.xml");
+		let mut w = widget(ti);
+		assert_eq!(read(&w, &ns).plots[0].bins, Some([1.0, 1.0, 0.0]));
+		let edit = |bins: [f64; 3]| DataStatsEdit::Bins {
+			bins,
+			x_range: [-1.75, 9.25],
+			y_range: [0.0, 3.45],
+		};
+		apply(&mut w, &ns, edit([2.0, 0.25, 0.25])).expect("bins");
+		let want = dg_widget(&widget(ti))
+			.replace(
+				"<dg:BinWidth>1.000000000000000E+00000<",
+				"<dg:BinWidth>2.000000000000000E+00000<",
+			)
+			.replace(
+				"<dg:BinEdge>1.000000000000000E+00000<",
+				"<dg:BinEdge>2.500000000000000E-00001<",
+			)
+			.replace(
+				"<dg:BinAlignment>0.00000<",
+				"<dg:BinAlignment>2.500000000000000E-00001<",
+			)
+			.replace(
+				"<dg:WorldMin>5.000000000000000E-00001<",
+				"<dg:WorldMin>-1.750000000000000E+00000<",
+			)
+			.replace(
+				"<dg:WorldMax>9.500000000000000E+00000<",
+				"<dg:WorldMax>9.250000000000000E+00000<",
+			)
+			.replace(
+				"<dg:WorldMax>2.300000000000000E+00000<",
+				"<dg:WorldMax>3.450000000000000E+00000<",
+			);
+		assert_eq!(dg_widget(&w), want);
+		assert_eq!(read(&w, &ns).plots[0].bins, Some([2.0, 0.25, 0.25]));
+		let before = dg_widget(&w);
+		assert!(apply(&mut w, &ns, edit([0.0, 0.25, 0.25])).is_err());
+		assert!(apply(&mut w, &ns, edit([f64::NAN, 0.25, 0.25])).is_err());
+		assert_eq!(dg_widget(&w), before);
+		let mut dot = widget(include_str!("../../tests/datastats/ti-11.xml"));
+		assert!(apply(&mut dot, &ns, edit([2.0, 0.25, 0.25])).is_err());
 	}
 
 	/// Run 4: a string list of 7 categories on x of a new page gives TI's dot chart, bar chart and pie chart.
