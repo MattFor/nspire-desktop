@@ -1473,9 +1473,9 @@ impl DocTab {
 
 	// ----- the engine -----
 
-	/// The CAS engine of `problem`, started with its variables.
+	/// The CAS engine of `problem`, started with its variables (again after a fault ended it).
 	pub fn cas(&self, problem: usize) -> CasWorker {
-		if let Some(c) = self.cas.borrow().get(&problem) {
+		if let Some(c) = self.cas.borrow().get(&problem).filter(|c| c.alive()) {
 			return c.clone();
 		}
 		let defs: Vec<_> = self

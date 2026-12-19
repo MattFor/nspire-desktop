@@ -18,6 +18,8 @@ pub struct CasWorker {
 	/// Break for a running TI-Basic program, checked between its statements.
 	stop: Arc<AtomicBool>,
 	keys: Arc<Keys>,
+	/// Set when a job panicked and the thread ended.
+	dead: Arc<AtomicBool>,
 }
 
 /// Keys pressed while a TI-Basic program runs, for its `getKey()`.
@@ -35,6 +37,8 @@ impl CasWorker {
 		let (jobs, rx) = mpsc::channel::<Job>();
 		let mut cas = GiacCas::new();
 		let brk = cas.break_handle();
+		let dead = Arc::<AtomicBool>::default();
+		let ended = dead.clone();
 		// Document text can nest calls 32 deep (a recursive function); a debug build needs more than 2 MiB for that.
 		let spawned = thread::Builder::new()
 			.name("nspire-cas".into())
@@ -47,7 +51,11 @@ impl CasWorker {
 					let _ = cas.define(&name, def, &settings);
 				}
 				while let Ok(job) = rx.recv() {
-					job(&mut cas);
+					// The engine's state after a panic is unknown: end it, and the next call starts a fresh one.
+					if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut cas))).is_err() {
+						ended.store(true, Ordering::Relaxed);
+						break;
+					}
 				}
 			});
 		if let Err(e) = spawned {
@@ -58,7 +66,13 @@ impl CasWorker {
 			brk,
 			stop: Arc::default(),
 			keys: Arc::default(),
+			dead,
 		}
+	}
+
+	/// Whether the engine still runs: false after a job panicked.
+	pub fn alive(&self) -> bool {
+		!self.dead.load(Ordering::Relaxed)
 	}
 
 	/// Run `f` on the engine's thread; `None` when the thread is gone.

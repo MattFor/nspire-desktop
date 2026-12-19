@@ -21,6 +21,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_sorter_shown_edit", editor_sorter_shown_edit),
 	("editor_math_paste_control_char", editor_math_paste_control_char),
 	("editor_lists_control_char", editor_lists_control_char),
+	("editor_calc_engine_fault", editor_calc_engine_fault),
 ];
 
 const PANE: PaneId = PaneId {
@@ -462,4 +463,30 @@ fn editor_lists_control_char(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.h.wait("closed", 60, || w.document_titles().len() + 1 == open)?;
 	check(cells == ["12"], || format!("the page holds {cells:?}"))
+}
+
+/// A panic in one evaluation ends only that engine: the next entry starts a fresh one with the problem's variables.
+/// Before, every later entry of the document showed "Error: Internal error" until it was opened again.
+fn editor_calc_engine_fault(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "a:=5", false)?;
+	let cas = t.cas(0);
+	let fault = cas.call(|_| -> u8 { panic!("a fault in one evaluation") });
+	let lost = glib::MainContext::default().block_on(fault).is_none();
+	drop(cas);
+	let (_, result) = calc_type(c, "a+1", false)?;
+	drop(t);
+	let open = w.document_titles().len();
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.h.wait("closed", 60, || w.document_titles().len() + 1 == open)?;
+	check(lost && result == "6", || {
+		format!(
+			"the faulty call ended with a value: {}; a+1 then gave {result:?}",
+			!lost
+		)
+	})
 }
