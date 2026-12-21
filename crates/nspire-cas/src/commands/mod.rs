@@ -135,6 +135,7 @@ const OWN: &[&str] = &[
 	"approxrational",
 	"exp\u{25B6}list",
 	"euler",
+	"rk23",
 	"corrmat",
 	"getplatform",
 	"warncodes",
@@ -406,6 +407,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			Ok(Some(MathNode::List(rhs)))
 		}
 		"euler" => euler(host, args).map(Some),
+		"rk23" => rk23(host, args).map(Some),
 		"nint" => nested_integral(host, args),
 		"corrmat" => stats::corr_mat(host, args).map(Some),
 		"getvarinfo" => {
@@ -578,68 +580,171 @@ fn alternatives_of(n: &MathNode, var: &str, out: &mut Vec<MathNode>) {
 	}
 }
 
-/// `euler(f, t, y, {t0,tmax}, y0, step[, substeps])`, also with lists (or `system`) of equations and unknowns:
-/// a matrix whose first row is t and the others the unknowns.
-fn euler(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
-	let [exprs, MathNode::Symbol(t), vars, range, inits, step, rest @ ..] = args else {
-		return Err(CasError::ti(if args.len() < 6 { 930 } else { 40 }));
-	};
-	let items = |n: &MathNode| match n {
-		MathNode::List(items) => items.clone(),
-		MathNode::Call { name, args } if name.eq_ignore_ascii_case("system") => args.clone(),
-		other => vec![other.clone()],
-	};
-	let (exprs, vars) = (items(exprs), items(vars));
-	let names: Vec<String> = vars
-		.iter()
-		.map(|v| match v {
-			MathNode::Symbol(n) => Ok(n.clone()),
-			_ => Err(CasError::ti(40)),
+/// The arguments that `euler` and `rk23` share: `f, t, y, {t0,tmax}, y0, step`, also with lists (or `system`) of
+/// equations and unknowns.
+struct InitialValue {
+	exprs: Vec<MathNode>,
+	t: String,
+	names: Vec<String>,
+	t0: f64,
+	tmax: f64,
+	y: Vec<f64>,
+	step: f64,
+	/// Whole steps from t0 to tmax.
+	steps: f64,
+}
+
+impl InitialValue {
+	fn read(host: &mut dyn Host, args: &[MathNode]) -> Result<Self, CasError> {
+		let [exprs, MathNode::Symbol(t), vars, range, inits, step, ..] = args else {
+			return Err(CasError::ti(if args.len() < 6 { 930 } else { 40 }));
+		};
+		let items = |n: &MathNode| match n {
+			MathNode::List(items) => items.clone(),
+			MathNode::Call { name, args } if name.eq_ignore_ascii_case("system") => args.clone(),
+			other => vec![other.clone()],
+		};
+		let exprs = items(exprs);
+		let names: Vec<String> = items(vars)
+			.iter()
+			.map(|v| match v {
+				MathNode::Symbol(n) => Ok(n.clone()),
+				_ => Err(CasError::ti(40)),
+			})
+			.collect::<Result<_, _>>()?;
+		let (t0, tmax) = match num_list(host, range)?.as_slice() {
+			[a, b] => (*a, *b),
+			_ => return Err(CasError::ti(40)),
+		};
+		let y = num_list(host, inits)?;
+		let step = num_arg(host, step)?;
+		if exprs.len() != names.len() || y.len() != names.len() || step <= 0.0 {
+			return Err(CasError::ti(40));
+		}
+		Ok(Self {
+			exprs,
+			t: t.clone(),
+			names,
+			t0,
+			tmax,
+			y,
+			step,
+			steps: ((tmax - t0) / step + 1e-9).floor().max(0.0),
 		})
-		.collect::<Result<_, _>>()?;
-	let (t0, tmax) = match num_list(host, range)?.as_slice() {
-		[a, b] => (*a, *b),
-		_ => return Err(CasError::ti(40)),
-	};
-	let mut y = num_list(host, inits)?;
-	let h = num_arg(host, step)?;
-	let sub = opt_num(host, rest.first(), 1.0)?;
-	if exprs.len() != names.len() || y.len() != names.len() || h <= 0.0 || sub < 1.0 {
-		return Err(CasError::ti(40));
 	}
-	let slope = |host: &mut dyn Host, t_val: f64, y: &[f64]| -> Result<Vec<f64>, CasError> {
-		exprs
+
+	fn slope(&self, host: &mut dyn Host, t: f64, y: &[f64]) -> Result<Vec<f64>, CasError> {
+		self.exprs
 			.iter()
 			.map(|e| {
-				let mut e = crate::engine::substitute(e, t, &float(t_val));
-				for (n, v) in names.iter().zip(y) {
+				let mut e = crate::engine::substitute(e, &self.t, &float(t));
+				for (n, v) in self.names.iter().zip(y) {
 					e = crate::engine::substitute(&e, n, &float(*v));
 				}
 				num_arg(host, &e)
 			})
 			.collect()
-	};
-	let steps = ((tmax - t0) / h + 1e-9).floor();
-	if steps * sub.floor() > MAX_ITEMS {
+	}
+
+	/// The matrix of the answer: the first row is t, the others are the unknowns.
+	fn table(&self, points: &[Vec<f64>]) -> MathNode {
+		let mut rows = vec![
+			(0..points.len())
+				.map(|k| float(self.t0 + k as f64 * self.step))
+				.collect::<Vec<_>>(),
+		];
+		rows.extend((0..self.y.len()).map(|i| points.iter().map(|p| float(p[i])).collect()));
+		MathNode::Matrix(rows)
+	}
+}
+
+/// `euler(f, t, y, {t0,tmax}, y0, step[, substeps])`.
+fn euler(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
+	let ode = InitialValue::read(host, args)?;
+	let sub = opt_num(host, args.get(6), 1.0)?.floor();
+	if sub < 1.0 {
+		return Err(CasError::ti(40));
+	}
+	if ode.steps * sub > MAX_ITEMS {
 		return Err(CasError::ti(670));
 	}
-	let steps = steps.max(0.0) as usize;
-	let mut rows = vec![vec![float(t0)]];
-	rows.extend(y.iter().map(|v| vec![float(*v)]));
-	let dh = h / sub.floor();
-	for k in 0..steps {
-		let mut tk = t0 + k as f64 * h;
-		for _ in 0..sub.floor() as usize {
-			let d = slope(host, tk, &y)?;
+	let mut points = vec![ode.y.clone()];
+	let dh = ode.step / sub;
+	let mut y = ode.y.clone();
+	for k in 0..ode.steps as usize {
+		let mut tk = ode.t0 + k as f64 * ode.step;
+		for _ in 0..sub as usize {
+			let d = ode.slope(host, tk, &y)?;
 			y.iter_mut().zip(&d).for_each(|(v, dv)| *v += dh * dv);
 			tk += dh;
 		}
-		rows[0].push(float(t0 + (k + 1) as f64 * h));
-		for (r, v) in rows[1..].iter_mut().zip(&y) {
-			r.push(float(*v));
-		}
+		points.push(y.clone());
 	}
-	Ok(MathNode::Matrix(rows))
+	Ok(ode.table(&points))
+}
+
+/// `rk23(f, t, y, {t0,tmax}, y0, step[, diftol])`: the Bogacki-Shampine 3(2) pair with cubic Hermite output. TI's
+/// step rule was fitted to its answers, which it gives to 13 digits: the first step is a hundredth of the range and
+/// the largest a fifth; the error, over max(1,|y|), stays under diftol (0.001 at most); the next step is
+/// 0.8*(diftol/error)^(1/3) times the last, from a half to twice it.
+fn rk23(host: &mut dyn Host, args: &[MathNode]) -> Result<MathNode, CasError> {
+	let ode = InitialValue::read(host, args)?;
+	let tol = opt_num(host, args.get(6), 1e-3)?.min(1e-3);
+	if tol <= 0.0 {
+		return Err(CasError::ti(40));
+	}
+	if ode.steps > MAX_ITEMS {
+		return Err(CasError::ti(670));
+	}
+	let (count, range) = (ode.steps as usize, ode.tmax - ode.t0);
+	let mut points = vec![ode.y.clone()];
+	let (mut t, mut y, mut h) = (ode.t0, ode.y.clone(), range / 100.0);
+	let mut k1 = ode.slope(host, t, &y)?;
+	let along = |y: &[f64], h: f64, k: &[f64]| -> Vec<f64> { y.iter().zip(k).map(|(v, k)| v + h * k).collect() };
+	let mut tries = 0.0;
+	while points.len() <= count {
+		tries += 1.0;
+		// A solution without bound makes the steps vanish.
+		if tries > MAX_ITEMS || h < 1e-13 * range {
+			return Err(CasError::ti(1060));
+		}
+		h = h.min(range / 5.0).min(ode.tmax - t);
+		let k2 = ode.slope(host, t + h / 2.0, &along(&y, h / 2.0, &k1))?;
+		let k3 = ode.slope(host, t + 0.75 * h, &along(&y, 0.75 * h, &k2))?;
+		let mean: Vec<f64> = (0..y.len())
+			.map(|i| (2.0 * k1[i] + 3.0 * k2[i] + 4.0 * k3[i]) / 9.0)
+			.collect();
+		let next = along(&y, h, &mean);
+		let k4 = ode.slope(host, t + h, &next)?;
+		let error = (0..y.len())
+			.map(|i| {
+				let e = h * (k2[i] / 12.0 + k3[i] / 9.0 - k1[i] * 5.0 / 72.0 - k4[i] / 8.0);
+				e.abs() / y[i].abs().max(1.0)
+			})
+			.fold(0.0, f64::max);
+		let factor = (0.8 * (tol / error).cbrt()).clamp(0.5, 2.0);
+		if error > tol {
+			h *= factor;
+			continue;
+		}
+		while points.len() <= count {
+			let s = (ode.t0 + points.len() as f64 * ode.step - t) / h;
+			if s > 1.0 + 1e-9 {
+				break;
+			}
+			points.push(
+				(0..y.len())
+					.map(|i| {
+						let ends = y[i] + (3.0 - 2.0 * s) * s * s * (next[i] - y[i]);
+						ends + h * s * (s - 1.0) * ((s - 1.0) * k1[i] + s * k4[i])
+					})
+					.collect(),
+			);
+		}
+		(t, y, k1) = (t + h, next, k4);
+		h *= factor;
+	}
+	Ok(ode.table(&points))
 }
 
 /// A Send string with each `eval(expr)` replaced by the value of `expr`.

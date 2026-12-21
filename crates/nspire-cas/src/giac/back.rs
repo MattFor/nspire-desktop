@@ -526,7 +526,7 @@ impl Back<'_> {
 		if terms.first().is_some_and(leading_negative)
 			&& let Some(k) = terms.iter().position(|t| !leading_negative(t))
 			&& !(terms.iter().all(constant) && has_imaginary(&terms[k]) && !has_imaginary(&terms[0]))
-			&& term_key(&terms[k]).1.is_none_or(|v| Some(v) != term_key(&terms[0]).1)
+			&& (constant(&terms[k]) || main_variable(&terms[k]) != main_variable(&terms[0]))
 		{
 			let t = terms.remove(k);
 			terms.insert(0, t);
@@ -820,17 +820,51 @@ fn is_arbitrary(s: &str) -> bool {
 	s.starts_with([nspire_math::chars::ARB_REAL, nspire_math::chars::ARB_INT])
 }
 
-/// TI's order of the terms of a sum: by the first variable, higher degree in it first (a function of it counts as
-/// higher than any power), terms without variables last.
-fn term_key(n: &MathNode) -> (bool, Option<(u8, String)>, std::cmp::Reverse<i64>, bool) {
+/// Where a variable stands in TI's sums (session EB): the letters r to z, then a to q, then longer names, then Greek
+/// letters (x+a, b*x+2*b, a1+b1, x+α).
+fn sum_rank((_, name): &(u8, String)) -> (u8, String) {
+	let mut chars = name.chars();
+	let group = match (chars.next(), chars.next()) {
+		(Some('r'..='z'), None) => 0,
+		(Some('a'..='q'), None) => 1,
+		(Some('\u{391}'..='\u{3C9}'), _) => 3,
+		_ => 2,
+	};
+	(group, name.clone())
+}
+
+fn main_variable(n: &MathNode) -> Option<(u8, String)> {
 	let mut vars = Vec::new();
 	variables(n, &mut vars);
-	let Some(first) = vars.into_iter().min() else {
-		return (true, None, std::cmp::Reverse(0), false);
-	};
-	let d = degree(n, &first.1);
+	vars.iter().map(sum_rank).min()
+}
+
+/// The place of one variable in a term: a term without a further variable comes last.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+	/// The variable, then the higher degree first (a function of it counts as higher than any power).
+	Variable((u8, String), std::cmp::Reverse<i64>),
+	End(bool),
+}
+
+/// TI's order of the terms of a sum: by the main variable and its degree, then by the next variable
+/// (x*y+b*x+2*y+2*b).
+fn term_key(n: &MathNode) -> Vec<Place> {
+	let mut vars = Vec::new();
+	variables(n, &mut vars);
+	let mut vars: Vec<_> = vars.iter().map(sum_rank).collect();
+	vars.sort();
+	vars.dedup();
+	let mut key: Vec<Place> = vars
+		.into_iter()
+		.map(|v| {
+			let d = degree(n, &v.1);
+			Place::Variable(v, std::cmp::Reverse(d))
+		})
+		.collect();
 	// A power with a negative exponent goes after its positive twin, whatever order Giac gives: @e^x-@e^(-x).
-	(false, Some(first), std::cmp::Reverse(d), negative_power(n))
+	key.push(Place::End(negative_power(n)));
+	key
 }
 
 /// Whether a term is a power with a negative exponent, with or without a sign and factors.
@@ -1244,7 +1278,7 @@ mod tests {
 		let theta = format!("(i {})", code("tZX3b8Y"));
 		// The orders the oracle showed for entries Giac orders otherwise.
 		assert_eq!(show(&op("*", vec![r, op("cos", vec![theta])])), "cos(θ)*r");
-		assert_eq!(show(&op("*", vec![b, op("sin", vec![a])])), "sin(a)*b");
+		assert_eq!(show(&op("*", vec![b, op("sin", vec![a.clone()])])), "sin(a)*b");
 		assert_eq!(show(&op("*", vec![y.clone(), op("exp", vec![x.clone()])])), "@e^x*y");
 		assert_eq!(
 			show(&op("+", vec![op("^", vec![y.clone(), "2".into()]), x.clone()])),
@@ -1255,8 +1289,16 @@ mod tests {
 			"cos(x)+√(3)"
 		);
 		assert_eq!(
-			show(&op("+", vec![op("sin", vec![y]), op("cos", vec![x])])),
+			show(&op("+", vec![op("sin", vec![y]), op("cos", vec![x.clone()])])),
 			"cos(x)+sin(y)"
+		);
+		// Sums put the letters r to z before a to q, and compare equal main variables on the next one.
+		let (a, x, y) = (v("a"), v("x"), v("y"));
+		let times = |p: &String, q: &String| op("*", vec![p.clone(), q.clone()]);
+		assert_eq!(show(&op("+", vec![a.clone(), x.clone()])), "x+a");
+		assert_eq!(
+			show(&op("+", vec![x.clone(), times(&a, &x), y.clone(), times(&x, &y)])),
+			"x*y+a*x+x+y"
 		);
 		// Arbitrary constants lead a product; a fresh one is left for the engine to number.
 		let (pi, n0) = (format!("(i {})", code("pi")), format!("(i {})", code("n_0")));
