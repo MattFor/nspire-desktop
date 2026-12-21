@@ -140,6 +140,7 @@ const OWN: &[&str] = &[
 	"warncodes",
 	"interpolate",
 	"eigvc",
+	"nint",
 ];
 
 /// One spelling per name: `χ2` and `χ²`, `Σ` and `∑`, `Δ` folded to the forms in [`OWN`].
@@ -405,6 +406,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			Ok(Some(MathNode::List(rhs)))
 		}
 		"euler" => euler(host, args).map(Some),
+		"nint" => nested_integral(host, args),
 		"corrmat" => stats::corr_mat(host, args).map(Some),
 		"getvarinfo" => {
 			match args.first() {
@@ -1405,6 +1407,58 @@ fn numeric_extremum(host: &mut dyn Host, args: &[MathNode], max: bool) -> Result
 	let x = 0.5 * (a + b);
 	let x = if (x - x.round()).abs() < 1e-7 { x.round() } else { x };
 	Ok(Some(float(x)))
+}
+
+/// `nInt(nInt(f,y,a,b),x,c,d)`, a and b in x: tanh-sinh quadrature in both directions, which stands f growing without
+/// bound at the ends. `None` for another nInt, which the engine answers.
+fn nested_integral(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let [MathNode::Call { name, args: inner }, MathNode::Symbol(x), c, d] = args else {
+		return Ok(None);
+	};
+	let [f, MathNode::Symbol(y), a, b] = inner.as_slice() else {
+		return Ok(None);
+	};
+	if !name.eq_ignore_ascii_case("nint") {
+		return Ok(None);
+	}
+	let (c, d) = (num_arg(host, c)?, num_arg(host, d)?);
+	let angle = host.settings().angle;
+	let none = nspire_math::eval::NoEnvironment;
+	let compiled = |f: &MathNode, v: &str| nspire_math::eval::compile(f, v, &none, angle);
+	let row = |at: f64| compiled(&crate::engine::substitute(f, x, &float(at)), y);
+	let (Ok(a), Ok(b), Ok(_)) = (compiled(a, x), compiled(b, x), row((c + d) / 2.0)) else {
+		return Ok(None);
+	};
+	let total = tanh_sinh(c, d, |at| {
+		row(at).map_or(f64::NAN, |g| tanh_sinh(a.eval(at), b.eval(at), |t| g.eval(t)))
+	});
+	Ok(total.is_finite().then(|| float(total)))
+}
+
+/// ∫f from `a` to `b` with 6 halvings of the step at most; points where f has no value count as zero.
+fn tanh_sinh(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
+	let (half, mid) = ((b - a) / 2.0, (a + b) / 2.0);
+	let term = |t: f64| {
+		let u = std::f64::consts::FRAC_PI_2 * t.sinh();
+		let y = f(mid + half * u.tanh()) * std::f64::consts::FRAC_PI_2 * t.cosh() / u.cosh().powi(2);
+		if y.is_finite() { y } else { 0.0 }
+	};
+	let (mut h, mut sum) = (1.0, term(0.0));
+	let mut last = f64::NAN;
+	for level in 0..6 {
+		let mut k = 1;
+		while f64::from(k) * h < 3.5 {
+			sum += term(f64::from(k) * h) + term(-f64::from(k) * h);
+			k += if level == 0 { 1 } else { 2 };
+		}
+		let value = half * h * sum;
+		if (value - last).abs() <= 1e-9 * value.abs() {
+			return value;
+		}
+		last = value;
+		h /= 2.0;
+	}
+	last
 }
 
 /// `LU` of a concrete square matrix with TI's partial pivoting (largest magnitude first): lower, upper, and the

@@ -434,7 +434,7 @@ impl Back<'_> {
 			"fsolve" => call("nSolve")?,
 			"dominantTerm" | "erf" | "erfc" => call(name)?,
 			// TI has no Lambert W: its solve gives the number (x*ℯ^x=2: x=0.852606).
-			"LambertW" => {
+			"LambertW" if self.settings.calculation != nspire_math::format::CalculationMode::Exact => {
 				let parts = all()?;
 				let mut approx = *self.settings;
 				approx.calculation = nspire_math::format::CalculationMode::Approximate;

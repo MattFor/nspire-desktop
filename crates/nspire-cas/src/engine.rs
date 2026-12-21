@@ -26,6 +26,9 @@ use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp};
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod ode;
+mod solve;
+
 /// Default time limit for one engine evaluation.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -507,6 +510,37 @@ impl GiacCas {
 
 	/// Giac evaluation of a resolved expression.
 	fn symbolic(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		if let MathNode::Call { name, args } = n {
+			let lower = name.to_lowercase();
+			// exact(solve(…)) solves in Exact mode: TI keeps the equation that has no exact solution.
+			if lower == "exact"
+				&& let [inner @ MathNode::Call { .. }] = args.as_slice()
+				&& matches!(top_call(inner).as_deref(), Some("solve" | "zeros"))
+				&& s.calculation == CalculationMode::Auto
+			{
+				let mut exact = *s;
+				exact.calculation = CalculationMode::Exact;
+				return self.symbolic(inner, &exact);
+			}
+			if let ("solve" | "zeros", [eq, x @ MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())
+				&& self.find(v).is_none()
+			{
+				let whole = self.engine_answer(n, s);
+				let poor = match &whole {
+					// Not Break nor the time limit.
+					Err(e) => e.code() != 180,
+					Ok(r) => s.calculation == CalculationMode::Exact && contains_float(r) && !contains_float(n),
+				};
+				if poor && let Ok(Some(r)) = self.solve_factors(&lower, eq, x, s) {
+					return Ok(r);
+				}
+				return whole;
+			}
+		}
+		self.engine_answer(n, s)
+	}
+
+	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
 		if let Some(Definition::Program { .. }) = called_program(n, &self.vars) {
 			return Err(CasError::ti(580));
 		}
@@ -747,7 +781,14 @@ impl GiacCas {
 				let _ = self.raw(&code);
 			}
 		}
-		let tree = tree?;
+		let tree = match tree {
+			// Break and the time limit (code 180) stop deSolve.
+			Err(e) if top.as_deref() == Some("desolve") && e.code() != 180 => {
+				let MathNode::Call { args, .. } = n else { return Err(e) };
+				return self.implicit_ode(args, s)?.ok_or(e);
+			}
+			t => t?,
+		};
 		let log_base = match n {
 			MathNode::Binary {
 				op: BinaryOp::Convert,
@@ -1037,6 +1078,11 @@ impl GiacCas {
 			&& let Some(y @ MathNode::Symbol(_)) = args.get(2)
 		{
 			let sols = match result {
+				MathNode::List(items) if items.is_empty() => {
+					return self
+						.implicit_ode(args, s)?
+						.ok_or_else(|| CasError::Unsupported("deSolve without a solution".into()));
+				}
 				MathNode::List(items) => items,
 				other => vec![other],
 			};
@@ -1075,7 +1121,7 @@ impl GiacCas {
 		{
 			result = conditioned(result, (!cmd.starts_with('c')).then_some(&cond));
 		}
-		Ok(merge_bounds(self.number_constants(result)))
+		Ok(merge_bounds(self.number_constants(settled(result, s))))
 	}
 
 	/// `deSolve(y'=f(x)*g(y),x,y)` in the forms TI gives (oracle X), with F=∫f dx: `y^2=2*F+c` when g is 1/y,
@@ -1312,14 +1358,7 @@ impl GiacCas {
 		} = v
 		else {
 			let r = self.expression(&MathNode::binary(BinaryOp::With, v.clone(), conds.clone()), s)?;
-			// Numbers on both sides: the truth value (x=1|x=1 is true).
-			if matches!(&r, MathNode::Binary { op, .. } if is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
-				&& free_names(&r).is_empty()
-				&& let Ok(t @ Value::Bool(_)) = evaluate(&r, &nspire_math::eval::NoEnvironment, s)
-			{
-				return Ok(t.to_node());
-			}
-			return Ok(r);
+			return Ok(settled(r, s));
 		};
 		let (unit, zero) = match op {
 			BinaryOp::And => (Constant::True, Constant::False),
@@ -3121,6 +3160,23 @@ fn bounds_of(conds: &[&MathNode], x: &str) -> (Option<MathNode>, Option<MathNode
 		*(if below { &mut lo } else { &mut hi }) = Some(bound.as_ref().clone());
 	}
 	(lo, hi)
+}
+
+/// The truth value of a relation of numbers (x=1|x=2 is false) and of an equation with equal sides.
+fn settled(r: MathNode, s: &DisplaySettings) -> MathNode {
+	let MathNode::Binary { op, lhs, rhs } = &r else {
+		return r;
+	};
+	if *op == BinaryOp::Eq && lhs == rhs {
+		return MathNode::Constant(Constant::True);
+	}
+	if (is_relation(*op) || matches!(op, BinaryOp::Eq | BinaryOp::Ne))
+		&& free_names(&r).is_empty()
+		&& let Ok(t @ Value::Bool(_)) = evaluate(&r, &nspire_math::eval::NoEnvironment, s)
+	{
+		return t.to_node();
+	}
+	r
 }
 
 /// Entries whose complex results are wanted even in Real mode.

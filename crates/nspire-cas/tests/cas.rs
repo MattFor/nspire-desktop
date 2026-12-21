@@ -344,7 +344,7 @@ fn break_timeout_and_crash_recover_with_definitions() {
 		brk.trigger();
 	});
 	let start = Instant::now();
-	let slow = parse("nInt(nInt(@e^(-x*y)/√(x^2-y^2),y,-x,x),x,0,1)").expect("parses");
+	let slow = parse("nInt(nInt(h(x)/√(x^2-y^2),y,-x,x),x,0,1)").expect("parses");
 	let r = cas.evaluate(&slow, &s);
 	let _ = t.join();
 	assert_eq!(r.map_err(|e| e.code()), Err(180));
@@ -958,6 +958,28 @@ fn points_bounds_and_orders_as_ti() {
 			("libShortcut(\"linalg2\",\"la\")", "Error: Library document not found"),
 			("Get lightval", "Done"),
 			("lightval", "lightval"),
+		],
+	);
+}
+
+#[test]
+fn equations_solved_by_factor_and_implicitly() {
+	let s = DisplaySettings::default();
+	session(
+		&s,
+		&[
+			("solve(sign(x)=1,x)", "x>0"),
+			("exact(solve(cos(x)=x,x))", "cos(x)-x=0"),
+			("exact(zeros(a*(@e^x+x)*(sign(x)-1),x))", "{}"),
+			("zeros(a*(@e^x+x)*(sign(x)-1),x)", "{-0.567143}"),
+			("deSolve(y''=y^(-1/2) and y(0)=0 and y'(0)=0,t,y)", "2*y^(3/4)/3=t"),
+			("soln:=deSolve(sin(y)=(y*@e^x+cos(y))*y' and y(0)=0,x,y)", {
+				"-sin(y)-y^2/2=@e^(-x)*sin(y)-sin(y)"
+			}),
+			("soln|x=0 and y=0", "true"),
+			("(sin(y)=(y*@e^x+cos(y))*y')|y'=impDif(soln,x,y)", "true"),
+			("x=1|x=2", "false"),
+			("nInt(nInt(1/√(x^2-y^2),y,-x,x),x,0,1)", "3.14159"),
 		],
 	);
 }
