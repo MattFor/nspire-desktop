@@ -159,7 +159,7 @@ pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettin
 pub fn decimal_value(node: &MathNode, settings: &DisplaySettings) -> Result<Value, EvalError> {
 	let approximate = DisplaySettings {
 		calculation: CalculationMode::Approximate,
-		..settings.clone()
+		..*settings
 	};
 	evaluate(node, &NoEnvironment, &approximate)
 }

@@ -831,7 +831,7 @@ fn request(tab: &DocTab, r: Request) {
 			let cas = tab.cas(problem);
 			let weak = tab.downgrade();
 			glib::spawn_future_local(async move {
-				let s = settings.clone();
+				let s = settings;
 				let out = cas.call(move |c| c.evaluate(&node, &s)).await;
 				let Some(tab) = weak.upgrade() else { return };
 				let v = match out {
