@@ -174,6 +174,8 @@ pub struct TabInner {
 	pub vars_changed: Cell<bool>,
 	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
 	pub(super) entry_lines: RefCell<HashMap<PaneId, bool>>,
+	/// Where Go Back leads from a Program Editor: by problem and lowercase program name.
+	pub(super) program_back: RefCell<HashMap<(usize, String), super::progactions::From>>,
 	/// The document's Python session, transcript and Shell state.
 	pub python: python::PythonState,
 }
@@ -296,6 +298,7 @@ impl DocTab {
 			cas: RefCell::new(HashMap::new()),
 			vars_changed: Cell::new(false),
 			entry_lines: RefCell::default(),
+			program_back: RefCell::default(),
 			python: python::PythonState::default(),
 		}));
 		t.place_content();
@@ -1141,7 +1144,7 @@ impl DocTab {
 		}
 	}
 
-	fn refresh_window(&self) {
+	pub(super) fn refresh_window(&self) {
 		self.tab_label.set_label(&self.display_name());
 		self.title.set_label(&self.display_name());
 		self.angle.set_label(self.angle_shown());
@@ -1737,7 +1740,7 @@ impl DocTab {
 				let items = self.lists_view().map_or(crate::model::lists::MENU, |v| v.items());
 				Some(action_menu(items, &|c| crate::model::lists::action(c).into()))
 			}
-			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),
+			AppKind::ProgramEditor => Some(calc_menu(crate::model::progmenu::MENU, "program-menu")),
 			AppKind::DataStats => Some(datastats::tools_menu(self.datastats_view().as_ref())),
 			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),
 			AppKind::Vernier => Some(super::dataquest::tools_menu()),

@@ -1,0 +1,625 @@
+//! The Program Editor's Actions that reach other programs: New..., Open..., Import..., View..., Create Copy...,
+//! Go Back and Close. The Calculator's menu and Insert ▸ Program Editor have the first four too. Fields, messages
+//! and proposals are TI's (`phoenix/pged` strings and code).
+
+use gtk::prelude::*;
+use nspire_doc::apps::{App, AppKind, Program, ProgramEdit};
+use nspire_doc::sym::{self, VarKind, Variable};
+use nspire_doc::{Document, Edit, Layout, NewApp, PaneId};
+use nspire_math::{BlockKind, LibraryAccess};
+
+use super::dialogs;
+use super::editor::DocTab;
+use super::program::{self, ProgramView};
+
+/// Where an editor was opened from, for Go Back: the pane, and its program when that was an editor too.
+pub type From = (PaneId, Option<String>);
+
+/// The menu items that work without a Program Editor on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+	/// New...
+	New,
+	/// Open...
+	Open,
+	/// Import...
+	Import,
+	/// View...
+	View,
+}
+
+/// Runs a menu item. From the Calculator's own menu (`beside`) an editor opens next to the Calculator, as in TI;
+/// else on a page of its own.
+pub async fn run(tab: DocTab, what: What, beside: bool) {
+	let Some(win) = tab.window().map(|w| w.win.clone().upcast::<gtk::Window>()) else {
+		return;
+	};
+	tab.flush();
+	match what {
+		What::View => view(&tab, &win).await,
+		_ if tab.is_read_only() => {}
+		What::New => program::new_program(tab, beside).await,
+		What::Open => open_list(&tab, beside),
+		What::Import => import(&tab, &win, beside).await,
+	}
+}
+
+/// The functions, then the programs of a problem, each by name.
+fn programs(tab: &DocTab) -> Vec<Variable> {
+	let problem = tab.page().problem;
+	let mut all = tab
+		.doc
+		.borrow()
+		.problem(problem)
+		.map(|p| p.variables())
+		.unwrap_or_default();
+	all.retain(is_program);
+	all.sort_by_key(|v| (v.kind.code(), v.name.to_lowercase()));
+	all
+}
+
+fn is_program(v: &Variable) -> bool {
+	matches!(v.kind, VarKind::Function | VarKind::Program)
+}
+
+fn block_kind(v: &Variable) -> BlockKind {
+	if v.kind == VarKind::Function {
+		BlockKind::Func
+	} else {
+		BlockKind::Prgm
+	}
+}
+
+/// The Program Editor of `name` in a problem.
+fn editor_of(doc: &Document, problem: usize, name: &str) -> Option<PaneId> {
+	let problem = doc.problem(problem).ok()?;
+	let mut panes = problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>());
+	panes
+		.find(|p| {
+			p.kind() == AppKind::ProgramEditor
+				&& matches!(p.app(), Ok(App::Program(e)) if sym::same_name(&e.name, name))
+		})
+		.map(|p| p.id())
+}
+
+fn program_at(doc: &Document, pane: PaneId) -> Option<Program> {
+	match doc.pane(pane).and_then(|p| p.app()) {
+		Ok(App::Program(p)) => Some(p),
+		_ => None,
+	}
+}
+
+/// The stored variable of a program is locked.
+pub fn is_locked(doc: &Document, problem: usize, name: &str) -> bool {
+	doc.problem(problem)
+		.ok()
+		.and_then(|p| p.variable(name))
+		.is_some_and(|v| v.is_locked())
+}
+
+fn taken(tab: &DocTab, name: &str) -> bool {
+	let problem = tab.page().problem;
+	tab.doc
+		.borrow()
+		.problem(problem)
+		.is_ok_and(|p| p.variable(name).is_some())
+}
+
+/// Shows an application that is already in the document.
+fn show(tab: &DocTab, pane: PaneId) {
+	tab.go_to(pane.page_id());
+	tab.set_active(pane.pane);
+	tab.focus_page();
+}
+
+/// A new Program Editor for `name` with `edits` applied to it. `false` when the document refused the page.
+pub fn add(tab: &DocTab, name: &str, kind: BlockKind, beside: bool, label: &str, edits: Vec<ProgramEdit>) -> bool {
+	let from = here(tab);
+	if beside && tab.active_kind() == Some(AppKind::Calculator) && tab.pane_count() == 1 {
+		tab.select_layout(Layout::LEFT_RIGHT);
+	}
+	tab.insert_app(NewApp::Program {
+		name: name.to_owned(),
+		kind,
+	});
+	let pane = tab.active_pane();
+	if program_at(&tab.doc.borrow(), pane).is_none_or(|p| p.name != name) {
+		return false;
+	}
+	let edits = edits.into_iter().map(|edit| Edit::Program { pane, edit }).collect();
+	let ok = tab.transaction(label, edits, None, false);
+	remember(tab, name, from);
+	tab.focus_page();
+	ok
+}
+
+fn here(tab: &DocTab) -> From {
+	let pane = tab.active_pane();
+	(pane, program_at(&tab.doc.borrow(), pane).map(|p| p.name))
+}
+
+fn remember(tab: &DocTab, name: &str, from: From) {
+	let own = from.1.as_deref().is_some_and(|n| sym::same_name(n, name));
+	if !own && tab.doc.borrow().pane(from.0).is_ok() {
+		let key = (from.0.problem, name.to_lowercase());
+		tab.program_back.borrow_mut().insert(key, from);
+	}
+	tab.refresh_window();
+}
+
+/// Go Back follows a renamed program.
+pub fn renamed(tab: &DocTab, problem: usize, old: &str, new: &str) {
+	let mut all = tab.program_back.borrow_mut();
+	if let Some(from) = all.remove(&(problem, old.to_lowercase())) {
+		all.insert((problem, new.to_lowercase()), from);
+	}
+}
+
+/// The pane the active editor was opened from, while it is still there.
+fn back(tab: &DocTab) -> Option<PaneId> {
+	let pane = tab.active_pane();
+	let doc = tab.doc.borrow();
+	let name = program_at(&doc, pane)?.name.to_lowercase();
+	let (from, program) = tab.program_back.borrow().get(&(pane.problem, name)).cloned()?;
+	match program {
+		Some(p) => editor_of(&doc, pane.problem, &p),
+		None => doc
+			.pane(from)
+			.is_ok_and(|p| p.kind() != AppKind::ProgramEditor)
+			.then_some(from),
+	}
+}
+
+/// Whether Go Back has a place to go to.
+pub fn can_go_back(tab: &DocTab) -> bool {
+	back(tab).is_some()
+}
+
+/// Go Back: to the application the editor was opened from.
+pub fn go_back(tab: &DocTab) {
+	if let Some(pane) = back(tab) {
+		show(tab, pane);
+	}
+}
+
+/// Opens the stored `v` for editing, or shows the editor that has it.
+fn open(tab: &DocTab, v: &Variable, beside: bool) {
+	let from = here(tab);
+	let editor = editor_of(&tab.doc.borrow(), from.0.problem, &v.name);
+	if let Some(pane) = editor {
+		show(tab, pane);
+		remember(tab, &v.name, from);
+	} else {
+		add(
+			tab,
+			&v.name,
+			block_kind(v),
+			beside,
+			"Open Program",
+			vec![ProgramEdit::Load],
+		);
+	}
+}
+
+/// Open...: TI's list of the problem's functions and programs, over the middle of the page.
+fn open_list(tab: &DocTab, beside: bool) {
+	let all = programs(tab);
+	if all.is_empty() {
+		if let Some(w) = tab.window() {
+			dialogs::show_error(w.win.upcast_ref(), "No functions or programs found.".into());
+		}
+		return;
+	}
+	let list = gtk::ListBox::new();
+	list.set_widget_name("program-list");
+	for v in &all {
+		let row = gtk::Label::builder().label(&v.name).xalign(0.0).build();
+		list.append(&row);
+	}
+	list.update_property(&[gtk::accessible::Property::Label("Functions and programs")]);
+	let pop = gtk::Popover::builder()
+		.child(
+			&gtk::ScrolledWindow::builder()
+				.child(&list)
+				.hscrollbar_policy(gtk::PolicyType::Never)
+				.propagate_natural_height(true)
+				.max_content_height(300)
+				.width_request(140)
+				.build(),
+		)
+		.has_arrow(false)
+		.build();
+	pop.set_parent(&tab.content);
+	let (w, h) = (tab.content.width(), tab.content.height());
+	pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(w / 2, h / 3, 1, 1)));
+	pop.connect_closed(|p| {
+		let p = p.clone();
+		gtk::glib::idle_add_local_once(move || p.unparent());
+	});
+	let weak = tab.downgrade();
+	list.connect_row_activated(move |l, r| {
+		if let Some(p) = l.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+			p.popdown();
+		}
+		let v = usize::try_from(r.index()).ok().and_then(|i| all.get(i));
+		if let (Some(t), Some(v)) = (weak.upgrade(), v) {
+			open(&t, v, beside);
+		}
+	});
+	pop.popup();
+	if let Some(r) = list.row_at_index(0) {
+		r.grab_focus();
+	}
+}
+
+/// A library (or the current problem) and its functions and programs.
+struct Place {
+	name: String,
+	programs: Vec<Variable>,
+}
+
+fn libraries() -> Vec<Place> {
+	let mut out: Vec<Place> = Vec::new();
+	for o in crate::libraries::objects()
+		.into_iter()
+		.filter(|o| is_program(&o.variable))
+	{
+		match out.last_mut() {
+			Some(p) if p.name == o.library => p.programs.push(o.variable),
+			_ => out.push(Place {
+				name: o.library,
+				programs: vec![o.variable],
+			}),
+		}
+	}
+	out
+}
+
+fn strings<'a>(names: impl Iterator<Item = &'a str>) -> gtk::StringList {
+	gtk::StringList::new(&names.collect::<Vec<_>>())
+}
+
+fn grid(rows: &[(&str, &gtk::Widget)]) -> gtk::Grid {
+	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(8).build();
+	for (row, (label, widget)) in (0..).zip(rows) {
+		let l = gtk::Label::builder()
+			.label(*label)
+			.xalign(0.0)
+			.mnemonic_widget(*widget)
+			.build();
+		grid.attach(&l, 0, row, 1, 1);
+		widget.set_hexpand(true);
+		grid.attach(*widget, 1, row, 1, 1);
+	}
+	grid
+}
+
+/// The two linked choices of View and Import: a place, and a program of it.
+fn choices(places: &std::rc::Rc<Vec<Place>>) -> (gtk::DropDown, gtk::DropDown) {
+	let names = |i: u32| {
+		let place = places.get(i as usize);
+		strings(place.into_iter().flat_map(|p| &p.programs).map(|v| v.name.as_str()))
+	};
+	let place = gtk::DropDown::builder()
+		.model(&strings(places.iter().map(|p| p.name.as_str())))
+		.build();
+	let name = gtk::DropDown::builder().model(&names(0)).build();
+	let (n, p) = (name.downgrade(), places.clone());
+	place.connect_selected_notify(move |d| {
+		let list = p.get(d.selected() as usize);
+		if let Some(n) = n.upgrade() {
+			n.set_model(Some(&strings(
+				list.into_iter().flat_map(|p| &p.programs).map(|v| v.name.as_str()),
+			)));
+		}
+	});
+	(place, name)
+}
+
+fn chosen<'a>(places: &'a [Place], place: &gtk::DropDown, name: &gtk::DropDown) -> Option<(&'a Place, &'a Variable)> {
+	let p = places.get(place.selected() as usize)?;
+	Some((p, p.programs.get(name.selected() as usize)?))
+}
+
+/// A modal dialog with `child` over the button `ok` and `Cancel`; `true` for `ok`.
+async fn confirm(parent: &gtk::Window, title: &str, child: &impl IsA<gtk::Widget>, ok: (&str, bool)) -> bool {
+	let (tx, rx) = async_channel::bounded(1);
+	let dlg = gtk::Window::builder()
+		.title(title)
+		.transient_for(parent)
+		.modal(true)
+		.resizable(child.is::<gtk::ScrolledWindow>())
+		.build();
+	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+	bar.set_halign(gtk::Align::End);
+	for (label, answer) in [(ok.0, true), ("Cancel", false)] {
+		let b = gtk::Button::with_label(label);
+		b.set_sensitive(!answer || ok.1);
+		let tx = tx.clone();
+		b.connect_clicked(move |b| {
+			let _ = tx.try_send(answer);
+			dialogs::close_window(b);
+		});
+		bar.append(&b);
+		if answer == ok.1 {
+			dlg.set_default_widget(Some(&b));
+		}
+	}
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(12);
+	body.set_margin_bottom(12);
+	body.set_margin_start(12);
+	body.set_margin_end(12);
+	body.append(child);
+	body.append(&bar);
+	dlg.set_child(Some(&body));
+	dlg.connect_close_request(move |_| {
+		let _ = tx.try_send(false);
+		gtk::glib::Propagation::Proceed
+	});
+	dialogs::add_escape(&dlg);
+	dlg.present();
+	child.child_focus(gtk::DirectionType::TabForward);
+	rx.recv().await.unwrap_or(false)
+}
+
+/// View...: a function or program of the problem or of a library, read only; Edit opens one of the problem.
+async fn view(tab: &DocTab, win: &gtk::Window) {
+	let own = programs(tab);
+	let mut places = libraries();
+	let here = !own.is_empty();
+	if here {
+		places.insert(
+			0,
+			Place {
+				name: "Current Problem".into(),
+				programs: own,
+			},
+		);
+	}
+	if places.is_empty() {
+		dialogs::ask(win, "View", "No library documents found.", &["OK"], 0).await;
+		return;
+	}
+	let places = std::rc::Rc::new(places);
+	let (place, name) = choices(&places);
+	let fields = grid(&[("Location:", place.upcast_ref()), ("Name:", name.upcast_ref())]);
+	if !confirm(win, "View", &fields, ("OK", true)).await {
+		return;
+	}
+	let Some((_, v)) = chosen(&places, &place, &name) else {
+		return;
+	};
+	let editable = here && place.selected() == 0;
+	if !confirm(win, "View", &viewer(v), ("Edit", editable && !tab.is_read_only())).await {
+		return;
+	}
+	let unstored = {
+		let doc = tab.doc.borrow();
+		let editor = editor_of(&doc, tab.page().problem, &v.name).and_then(|p| program_at(&doc, p));
+		editor.is_some_and(|p| p.dirty)
+	};
+	if unstored {
+		let text = format!(
+			"\"{}\" is being edited in Program Editor and it has changed since it was last stored.\n\nYou will now be \
+			 taken to this modified, un-stored version.",
+			v.name
+		);
+		dialogs::ask(win, "Recent Changes Not Stored", &text, &["OK"], 0).await;
+	}
+	open(tab, v, false);
+}
+
+/// The definition of `v` in the editor's colours.
+fn viewer(v: &Variable) -> gtk::ScrolledWindow {
+	let text = gtk::TextView::builder()
+		.editable(false)
+		.monospace(true)
+		.left_margin(6)
+		.right_margin(6)
+		.top_margin(4)
+		.bottom_margin(4)
+		.build();
+	text.buffer().set_text(&definition(v));
+	text.connect_map(|t| program::colour(t, 0, i32::MAX));
+	text.set_widget_name("program-viewer");
+	gtk::ScrolledWindow::builder()
+		.child(&text)
+		.width_request(420)
+		.height_request(260)
+		.vexpand(true)
+		.has_frame(true)
+		.build()
+}
+
+fn definition(v: &Variable) -> String {
+	let access = match v.access() {
+		Some(LibraryAccess::Public) => "LibPub ",
+		Some(LibraryAccess::Private) => "LibPriv ",
+		None => "",
+	};
+	let head = format!(
+		"Define {access}{}({})=",
+		v.name,
+		v.params.as_deref().unwrap_or_default()
+	);
+	match v.body_lines() {
+		Some(body) => {
+			let (start, end) = match block_kind(v) {
+				BlockKind::Func => ("Func", "EndFunc"),
+				BlockKind::Prgm => ("Prgm", "EndPrgm"),
+			};
+			format!("{head}\n{start}\n{}\n{end}", body.join("\n"))
+		}
+		None => format!("{head}{}", v.value),
+	}
+}
+
+/// Import...: a library's function or program becomes one of the problem, under a name of its own.
+async fn import(tab: &DocTab, win: &gtk::Window, beside: bool) {
+	let places = std::rc::Rc::new(libraries());
+	if places.is_empty() {
+		dialogs::ask(win, "Import", "No library documents found.", &["OK"], 0).await;
+		return;
+	}
+	let (place, name) = choices(&places);
+	let to = gtk::Entry::builder().activates_default(true).build();
+	let propose = {
+		let (tab, places, place, to) = (tab.downgrade(), places.clone(), place.clone(), to.clone());
+		move |name: &gtk::DropDown| {
+			if let (Some(t), Some((_, v))) = (tab.upgrade(), chosen(&places, &place, name)) {
+				to.set_text(&free_name(&v.name, |n| taken(&t, n)));
+			}
+		}
+	};
+	propose(&name);
+	name.connect_selected_item_notify(propose);
+	let source = loop {
+		let fields = grid(&[
+			("Library Name:", place.upcast_ref()),
+			("Name:", name.upcast_ref()),
+			("Import As:", to.upcast_ref()),
+		]);
+		let ok = confirm(win, "Import", &fields, ("OK", true)).await;
+		// The fields go into the next dialog when the name is refused.
+		[place.upcast_ref::<gtk::Widget>(), name.upcast_ref(), to.upcast_ref()]
+			.into_iter()
+			.for_each(|w| fields.remove(w));
+		if !ok {
+			return;
+		}
+		if name_ok(tab, win, to.text().trim(), "Import As").await {
+			break chosen(&places, &place, &name).map(|(_, v)| v.clone());
+		}
+	};
+	let Some(v) = source else { return };
+	let Some(body) = v.editor_lines() else { return };
+	let edits = vec![
+		ProgramEdit::SetAccess(v.access()),
+		ProgramEdit::SetBody {
+			params: v.params.clone().unwrap_or_default(),
+			body,
+		},
+		ProgramEdit::Store,
+	];
+	add(tab, to.text().trim(), block_kind(&v), beside, "Import Program", edits);
+}
+
+/// TI's checks of a new name; shows the refusal.
+async fn name_ok(tab: &DocTab, win: &gtk::Window, name: &str, field: &str) -> bool {
+	let (title, text) = if name.is_empty() {
+		("Input Error", format!("\"{field}\" field is empty"))
+	} else if taken(tab, name) {
+		("Error", "Name already in use. Choose a different name.".to_owned())
+	} else if !sym::valid_name(name) {
+		("Error", program::INVALID_NAME.to_owned())
+	} else {
+		return true;
+	};
+	dialogs::ask(win, title, &text, &["OK"], 0).await;
+	false
+}
+
+/// Create Copy...: the editor's program under another name, with its library access and never locked.
+pub async fn create_copy(v: ProgramView, win: &gtk::Window) {
+	let Some((tab, p)) = v.stored() else { return };
+	let to = gtk::Entry::builder()
+		.text(free_name(&p.name, |n| taken(&tab, n)))
+		.activates_default(true)
+		.build();
+	loop {
+		let fields = grid(&[
+			(
+				"Name:",
+				gtk::Label::builder().label(&p.name).xalign(0.0).build().upcast_ref(),
+			),
+			("Save As:", to.upcast_ref()),
+		]);
+		let ok = confirm(win, "Create Copy", &fields, ("OK", true)).await;
+		fields.remove(&to);
+		if !ok {
+			return;
+		}
+		if name_ok(&tab, win, to.text().trim(), "Name").await {
+			break;
+		}
+	}
+	let mut edits = vec![
+		ProgramEdit::SetAccess(p.access),
+		ProgramEdit::SetBody {
+			params: p.params.clone(),
+			body: p.body.clone(),
+		},
+	];
+	if nspire_basic::check(p.kind, &p.body).is_ok() {
+		edits.push(ProgramEdit::Store);
+	}
+	add(&tab, to.text().trim(), p.kind, false, "Create Copy", edits);
+}
+
+/// Close: the editor leaves the page; changes not stored are stored, dropped or kept first.
+pub async fn close(v: ProgramView, win: &gtk::Window) {
+	let Some((tab, p)) = v.stored() else { return };
+	if p.dirty {
+		let locked = is_locked(&tab.doc.borrow(), tab.page().problem, &p.name);
+		let (title, text, default) = if locked {
+			let text = "Variable is locked. Locked variables cannot be deleted or modified.\n\nDo you wish to discard \
+			            changes and close?";
+			("Recent Changes Not Stored", text, 1)
+		} else {
+			("Save", "Do you wish to check the syntax and store?", 0)
+		};
+		let answer = dialogs::ask(win, title, text, &["Yes", "No", "Cancel"], default).await;
+		let close = match answer {
+			Some(0) => locked || v.check(true),
+			Some(1) => !locked,
+			_ => false,
+		};
+		if !close {
+			return;
+		}
+	}
+	tab.delete_app();
+	tab.focus_page();
+}
+
+/// TI's proposal for a new name: `name` itself while it is free, else the number at its end counted up in as many
+/// digits, or a `1` put after it.
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+	let base: String = name.split('.').next().unwrap_or(name).chars().take(15).collect();
+	if !taken(&base) {
+		return base;
+	}
+	let stem = base.trim_end_matches(|c: char| c.is_ascii_digit());
+	let mut digits = base[stem.len()..].to_owned();
+	loop {
+		let (n, width) = (digits.parse::<u64>().unwrap_or(0), digits.len());
+		let count = 10_u64.pow(width as u32);
+		let next = (0..if width == 0 { 0 } else { count })
+			.map(|k| format!("{stem}{:0width$}", (n + k) % count))
+			.find(|n| !taken(n));
+		if let Some(name) = next {
+			return name;
+		}
+		digits.push('1');
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::free_name;
+
+	#[test]
+	fn proposed_names() {
+		let used = ["f", "f1", "g", "area9", "area1", "h7", "h8"];
+		let free = |n: &str| free_name(n, |t| used.contains(&t));
+		assert_eq!(free("new"), "new");
+		assert_eq!(free("f"), "f2");
+		assert_eq!(free("g"), "g1");
+		assert_eq!(free("area9"), "area0");
+		assert_eq!(free("h7"), "h9");
+		assert_eq!(free("lib.part"), "lib");
+		let full: Vec<String> = (0..10).map(|k| format!("p{k}")).collect();
+		assert_eq!(free_name("p3", |t| full.iter().any(|f| f == t)), "p31");
+	}
+}

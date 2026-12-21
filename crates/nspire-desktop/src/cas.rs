@@ -39,10 +39,10 @@ impl CasWorker {
 		let brk = cas.break_handle();
 		let dead = Arc::<AtomicBool>::default();
 		let ended = dead.clone();
-		// Document text can nest calls 32 deep (a recursive function); a debug build needs more than 2 MiB for that.
+		// A program can call itself 255 times.
 		let spawned = thread::Builder::new()
 			.name("nspire-cas".into())
-			.stack_size(16 << 20)
+			.stack_size(nspire_basic::STACK)
 			.spawn(move || {
 				let settings = nspire_math::format::DisplaySettings::default();
 				// The MyLib objects (`library\name`) first: the problem's own variables come after them.

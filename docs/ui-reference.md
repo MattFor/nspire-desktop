@@ -2694,7 +2694,7 @@ alone reads `No syntax errors found`. An error opens a dialog with TI's message 
 **Menu [TI].** `1 Actions`, `2 Check Syntax & Store`, `3 Define Variables`, `4 Control`, `5 Transfers`, `6 I/O`,
 `7 Mode`, `8 Hub`, `9 Draw` (phoenix menu tree, labels from `phoenix/pged`). Inserts seen: `If...Then...Else...EndIf`
 gives `If ▮ Then`, an empty line, `Else`, an empty line, `EndIf`; `For...EndFor` gives `For ▮,,`, an empty line,
-`EndFor`; `Try...Else...EndTry` gives `Try`, `▮`, `Else`, an empty line, `EndTry`. The app has Hub and Draw off.
+`EndFor`; `Try...Else...EndTry` gives `Try`, `▮`, `Else`, an empty line, `EndTry`. Hub and Draw: 12.19.1.
 
 **Actions [TI strings; layout inferred].** `Find...` (Ctrl+F) asks `Find:` and selects the next match after the
 caret, then from the top; the app ignores case. An empty field gives `Input Error. "Find" field is empty.`, no
@@ -2703,7 +2703,7 @@ selected match, else the next) and `Replace All`. `Go to Line...` (Ctrl+G) asks 
 the start of that body line. `Change Library Access...` offers `None`, `LibPriv`, `LibPub (Show in Catalog)`; the
 program then has changes to store. `Rename...` shows `Name:`, asks `Rename As:` and `Library Access:`, then stores
 the program under the new name and deletes the old variable. Its refusals: `"Rename As" field is empty`, TI's
-`Invalid name.` text, `Renamed as name already in use.`. Open, Import, View, Create Copy, Go Back and Close are off.
+`Invalid name.` text, `Renamed as name already in use.`. Open, Import, View, Create Copy, Go Back and Close: 12.19.1.
 
 **Running [TI].** `name(args)` on a Calculator entry line runs the program. Each `Disp` line is a history row of
 its own, right-aligned and not italic, above the entry's result `Done`. The echo of a `Request` (`Width 7`) or
@@ -2720,9 +2720,9 @@ page without a Calculator, inserts a new Calculator page right after it, althoug
 and pastes `zzsq()` with the caret between the brackets. Not observed: a Calculator on the editor's own page, Run of
 an unstored program. `getKey()` on an entry line gives `""`. With no TI-Innovator Hub, `Send`, `Get`, `GetStr` and
 `RefreshProbeVars` raise no error and store nothing. `DrawLine` on a handheld-size page switches to TI's graphics
-screen (header `Finished`). `Define` takes 256 nested `If…Then` blocks; the app refuses more than 32 (its parser
-recurses per block). `Recursion too deep` comes between 101 and 255 nested calls; the app stops at 64 by choice (an 8 MiB stack budget
-guards it with `Recursion too deep`).
+screen (header `Finished`). `Define` takes 256 nested `If…Then` blocks; the app has no limit. `Recursion too deep` comes
+at the 256th active call of one function, by TI's code, which counts them for each function; the app counts the same
+way. A stack budget of its own gives the same error for calls inside very tall expressions.
 A run keeps all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 1000.
 
 **Keys while a program runs (app).** F12 is Break, and Esc too until the program calls `getKey()`; after that Esc
@@ -2734,6 +2734,39 @@ the library folder (TI's default `Documents/TI-Nspire/MyLib`), stored with Check
 `Tools ▸ Refresh Libraries` any document calls it as `library\name()`; only the Calculator runs programs. The app
 reads the folder on first use and again on Refresh Libraries. Objects of one library call each other unqualified:
 `numtheory\divisors(12)` is `{1,2,3,4,6,12}` (it calls `check_type_arg` and `factorsmatrix`).
+
+#### 12.19.1 Actions, Hub and Draw, read from TI's code (2026-12-21)
+
+**Other programs [TI].**
+
+- `Open...` drops a list over the middle of the application: the problem's functions, then its programs. A program that has an editor
+  already is shown there. Else a Program Editor opens with the stored definition.
+- `View...` asks `Location:` and `Name:`. `Current Problem` comes first, when the problem has functions or programs; each library with
+  some follows. The definition is then shown read only, with `Edit` and `Cancel`. `Edit` is off for a library object.
+- `Import...` asks `Library Name:`, `Name:` and `Import As:`. The copy keeps the library access of the original and is not locked.
+- `Create Copy...` shows `Name:` and asks `Save As:`. The copy keeps the library access.
+- Without a library: `No library documents found.`
+- The proposed name is the name itself while it is free. Else the number at its end counts up in as many digits (`f1`, `f2`, …, `f9`,
+  `f0`), or a `1` goes after it. It has at most 15 characters.
+- Refusals: an empty field gives `Input Error`; `Name already in use. Choose a different name.` and the `Invalid name.` text have the
+  title `Error`. The dialog stays open.
+
+**Go Back and Close [TI].** `Go Back` shows the application from which the editor was opened, while that is still in the document. `Close`
+deletes the application from the page. With changes that are not stored it asks first, under `Save`: `Do you wish to check the syntax and
+store?`, `Yes`, `No`, `Cancel`. `Yes` on a program with an error leaves the editor open.
+
+**Locked programs [TI].** The header is `(Locked) name`. Check Syntax & Store gives `Variable is locked.`. Close asks `Do you wish to
+discard changes and close?` under `Recent Changes Not Stored`.
+
+**From the Calculator's menu [TI].** `Functions & Programs ▸ Program Editor` has `New...`, `Open...`, `Import...` and `View...`. TI splits the
+page and puts the editor beside the Calculator. From Insert ▸ Program Editor and from an editor it gets a page of its own.
+
+**Hub [TI].** 278 items: the text of each goes in at the caret, and the caret stays inside the quotes of a `Send` or before the
+closing bracket. The app has no Hub: `Send`, `Get`, `GetStr` and `RefreshProbeVars` do what TI does with none attached.
+
+**Draw [TI].** 17 items. A drawing command opens a screen of 318 × 212 pixels over the page, with the title `Running…`, then `Finished`; a key
+closes it. `Disp` lines appear in the history after that. Without a handheld page the error is 1430, `Draw commands are only available on the
+handheld and in handheld view on desktop`: the Document Preview must be Handheld.
 
 ### 12.21 Geometry
 

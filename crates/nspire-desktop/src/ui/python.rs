@@ -1866,7 +1866,7 @@ const MAX_SHAPES: usize = 4096;
 const MAX_SHAPE_BYTES: usize = 16 << 20;
 
 /// A batch of drawing applied to the screen.
-fn draw(canvas: &mut Canvas, ops: &[DrawOp]) {
+pub fn draw(canvas: &mut Canvas, ops: &[DrawOp]) {
 	canvas.apply(ops);
 	canvas.compact(MAX_SHAPES, MAX_SHAPE_BYTES, picture);
 }

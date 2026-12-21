@@ -224,7 +224,7 @@ pub fn editor_program_keys(c: &Ctx) -> Result<(), String> {
 	// A Func that asks is refused at Define, as TI does.
 	let (_, r) = calc_type(c, "Define wf()=Func:Wait 1:Return 1:EndFunc", false)?;
 	check(r == "Error: Invalid in a function or current expression", || r.clone())?;
-	// Defect row 58: a long Disp line is shown cut and saved whole; a long Text prompt is cut in its dialog.
+	// A long Disp line is shown cut and saved whole; a long Text prompt is cut in its dialog.
 	// The long texts are digits of 2^5000 and 2^20000 from the CAS.
 	let cas = giac("editor_program_keys");
 	calc_type(c, "Define lng()=Prgm:Disp mid(string(2^5000),1,1500):EndPrgm", false)?;
@@ -407,16 +407,7 @@ pub fn editor_program_actions(c: &Ctx) -> Result<(), String> {
 
 /// The entries of a dialog, in order.
 fn entries(w: &gtk::Widget) -> Vec<gtk::Entry> {
-	let mut out = Vec::new();
-	let mut c = w.first_child();
-	while let Some(ch) = c {
-		match ch.downcast_ref::<gtk::Entry>() {
-			Some(e) => out.push(e.clone()),
-			None => out.extend(entries(&ch)),
-		}
-		c = ch.next_sibling();
-	}
-	out
+	all_of(w)
 }
 
 /// Closes the current document without saving: a dirty one left open would ask first when a later case closes
@@ -491,5 +482,251 @@ pub fn editor_program_library(c: &Ctx) -> Result<(), String> {
 	std::fs::remove_file(moved.join("zzlibmv.tns")).map_err(|e| e.to_string())?;
 	c.w.config.borrow_mut().set_library_folder(&dir);
 	c.w.activate("refresh-libraries");
+	close_unsaved(c)
+}
+
+/// Open, View, Import, Create Copy, Go Back and Close, from the Calculator's menu and the editor's own.
+pub fn editor_program_files(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::sym::{FLAG_LIB_PRIVATE, FLAG_LOCKED, VarKind, Variable, block_value};
+	let w = &c.w;
+	let program = |name: &str, params: &str, flags: u32, line: &str| Variable {
+		flags,
+		params: Some(params.into()),
+		..Variable::new(
+			name,
+			VarKind::Program,
+			&block_value(nspire_math::BlockKind::Prgm, &[line.to_owned()]),
+		)
+	};
+	let set = |d: &mut Document, variable| {
+		d.apply(Edit::SetVariable { problem: 0, variable })
+			.map_err(|e| e.to_string())
+	};
+	let mut lib = Document::new(NewApp::Calculator);
+	set(
+		&mut lib,
+		program("one", "k", FLAG_LIB_PRIVATE | FLAG_LOCKED, "Disp k^3"),
+	)?;
+	let dir = nspire_desktop::libraries::folder();
+	check(dir.starts_with(&c.h.home), || {
+		format!("{} is outside the scratch home", dir.display())
+	})?;
+	let file = dir.join("zzopen.tns");
+	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+	std::fs::write(&file, lib.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.activate("refresh-libraries");
+
+	let t = w.new_document();
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	check(
+		!w.action_enabled("program-close") && !w.action_enabled("program-back"),
+		|| "no editor yet".into(),
+	)?;
+	{
+		let mut d = t.doc.borrow_mut();
+		set(&mut d, program("one", "n", 0, "Disp n"))?;
+		set(&mut d, program("zlock", "", FLAG_LOCKED, "Disp 9"))?;
+		let f = Variable {
+			params: Some("x".into()),
+			..Variable::new("ff", VarKind::Function, "x+1")
+		};
+		set(&mut d, f)?;
+	}
+	let vars = |n: &str| {
+		let d = t.doc.borrow();
+		d.problem(0).ok().and_then(|p| p.variable(n))
+	};
+	let app = || match t.doc.borrow().pane(t.active_pane()).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Program(p)) => Some(p),
+		_ => None,
+	};
+	let is = |name: &str| app().is_some_and(|p| p.name == name);
+	let ok = |dlg: &gtk::Window, label: &str| -> Result<(), String> {
+		common::find_button(dlg.upcast_ref(), label)
+			.ok_or(label.to_owned())?
+			.emit_clicked();
+		Ok(())
+	};
+	// Open... lists functions, then programs; the editor opens beside the Calculator it came from.
+	let pick = |action: &str, n: i32| -> Result<(), String> {
+		w.activate(action);
+		let list = || find_named(t.content.upcast_ref(), "program-list").and_downcast::<gtk::ListBox>();
+		c.wait("list of programs", || list().is_some_and(|l| l.is_mapped()))?;
+		let list = list().ok_or("list")?;
+		let names = texts(list.upcast_ref());
+		check(names == ["ff", "one", "zlock"], || format!("{names:?}"))?;
+		c.h.shot("72-program-open.png")?;
+		list.row_at_index(n).ok_or("row")?.activate();
+		Ok(())
+	};
+	pick("calc-program-open", 1)?;
+	c.wait("editor of one", || is("one"))?;
+	check(
+		t.pane_count() == 2 && app().is_some_and(|p| p.params == "n" && !p.dirty),
+		|| format!("{:?}", app()),
+	)?;
+	c.h.shot("73-program-beside.png")?;
+	c.wait("Go Back", || w.action_enabled("program-back"))?;
+	w.activate("program-back");
+	c.wait("back in the Calculator", || t.calc_view().is_some())?;
+	pick("program-open", 1)?;
+	c.wait("the same editor", || is("one") && t.pane_count() == 2)?;
+	// Create Copy proposes the next free name.
+	w.activate("program-copy");
+	let (dlg, text) = c.h.dialog("Create Copy", 10)?;
+	check(text.contains("Name:") && text.contains("Save As:"), || text.clone())?;
+	let name = entries(dlg.upcast_ref()).pop().ok_or("name entry")?;
+	check(name.text() == "one1", || name.text().into())?;
+	name.set_text("ff");
+	ok(&dlg, "OK")?;
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("Name already in use"), || text.clone())?;
+	let (dlg, _) = c.h.dialog("Create Copy", 10)?;
+	entries(dlg.upcast_ref()).pop().ok_or("name entry")?.set_text("two");
+	c.h.shot("74-program-copy.png")?;
+	ok(&dlg, "OK")?;
+	c.wait("copy", || {
+		is("two") && vars("two").is_some_and(|v| v.params.as_deref() == Some("n"))
+	})?;
+	// Close asks about changes that are not stored.
+	let edit = |text: &str| -> Result<(), String> {
+		t.program_view().0.ok_or("editor")?.buffer().set_text(text);
+		Ok(())
+	};
+	edit("Disp n,n")?;
+	w.activate("program-close");
+	let text = c.h.answer("Save", "Cancel")?;
+	check(text.contains("check the syntax and store?"), || text.clone())?;
+	c.h.pump(200);
+	check(is("two"), || "Cancel keeps the editor".into())?;
+	w.activate("program-close");
+	c.h.answer("Save", "Yes")?;
+	c.wait("closed and stored", || {
+		app().is_none() && vars("two").is_some_and(|v| v.value.contains("Disp n,n"))
+	})?;
+	// View shows a library's object; only the problem's own can be edited.
+	w.activate("program-view");
+	let (dlg, text) = c.h.dialog("View", 10)?;
+	check(text.contains("Location:") && text.contains("Current Problem"), || {
+		text.clone()
+	})?;
+	let drops = |d: &gtk::Window| all_of::<gtk::DropDown>(d.upcast_ref());
+	drops(&dlg).first().ok_or("location")?.set_selected(1);
+	ok(&dlg, "OK")?;
+	c.wait("viewer", || c.h.window("View").is_some_and(|d| drops(&d).is_empty()))?;
+	let (dlg, _) = c.h.dialog("View", 10)?;
+	let view = find_named(dlg.upcast_ref(), "program-viewer")
+		.and_downcast::<gtk::TextView>()
+		.ok_or("viewer")?;
+	let b = view.buffer();
+	let shown = b.text(&b.start_iter(), &b.end_iter(), false);
+	check(shown == "Define LibPriv one(k)=\nPrgm\nDisp k^3\nEndPrgm", || {
+		shown.to_string()
+	})?;
+	let button = common::find_button(dlg.upcast_ref(), "Edit").ok_or("Edit")?;
+	check(!button.is_sensitive(), || "a library object is not edited here".into())?;
+	c.h.shot("75-program-view.png")?;
+	ok(&dlg, "Cancel")?;
+	// A locked program opens, says so, and cannot be stored.
+	w.activate("program-view");
+	let (dlg, _) = c.h.dialog("View", 10)?;
+	drops(&dlg).get(1).ok_or("name")?.set_selected(3);
+	ok(&dlg, "OK")?;
+	c.wait("viewer", || c.h.window("View").is_some_and(|d| drops(&d).is_empty()))?;
+	let (dlg, _) = c.h.dialog("View", 10)?;
+	ok(&dlg, "Edit")?;
+	c.wait("locked program", || is("zlock"))?;
+	let all = texts(t.program_view().0.ok_or("editor")?.root.upcast_ref()).join("\n");
+	check(all.contains("(Locked) zlock"), || all.clone())?;
+	edit("Disp 10")?;
+	w.activate("program-store");
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("Variable is locked."), || text.clone())?;
+	w.activate("program-close");
+	let text = c.h.answer("Recent Changes Not Stored", "Yes")?;
+	check(text.contains("discard changes and close?"), || text.clone())?;
+	c.wait("closed", || app().is_none())?;
+	check(vars("zlock").is_some_and(|v| v.value.contains("Disp 9")), || {
+		"changed".into()
+	})?;
+	// Import brings a library's program under a free name, not locked.
+	w.activate("program-import");
+	let (dlg, text) = c.h.dialog("Import", 10)?;
+	check(text.contains("Library Name:") && text.contains("Import As:"), || {
+		text.clone()
+	})?;
+	let name = entries(dlg.upcast_ref()).pop().ok_or("name entry")?;
+	check(name.text() == "one1", || name.text().into())?;
+	c.h.shot("76-program-import.png")?;
+	ok(&dlg, "OK")?;
+	c.wait("imported", || is("one1"))?;
+	let v = vars("one1").ok_or("one1")?;
+	check(
+		!v.is_locked() && v.value.contains("k^3") && v.params.as_deref() == Some("k"),
+		|| format!("{v:?}"),
+	)?;
+	std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+	w.activate("refresh-libraries");
+	close_unsaved(c)
+}
+
+/// The widgets of one type under `w`, in order.
+fn all_of<T: IsA<gtk::Widget>>(w: &gtk::Widget) -> Vec<T> {
+	let mut out = Vec::new();
+	let mut c = w.first_child();
+	while let Some(ch) = c {
+		match ch.downcast_ref::<T>() {
+			Some(e) => out.push(e.clone()),
+			None => out.extend(all_of(&ch)),
+		}
+		c = ch.next_sibling();
+	}
+	out
+}
+
+/// A program's drawing commands: its screen takes the page in the handheld view until a key leaves it, `Disp` lines
+/// come after it, and the computer view refuses to draw, as TI's does.
+pub fn editor_program_draw(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	w.activate("insert-calculator");
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	t.set_preview(nspire_doc::PageSize::Computer);
+	c.h.pump(200);
+	calc_type(
+		c,
+		"Define zd()=Prgm:Disp 7:SetColor 220,30,30:FillRect 20,20,90,60:SetColor 0,0,0:SetPen 2,3:DrawCircle 200,90,50:\
+		 SetPen 1,1:DrawPoly {30,80,130},{180,110,180}:DrawText 20,16,\"n =\",1/2:SetWindow 0,10,0,10:DrawLine 0,0,10,10:\
+		 Loop:If getKey()=\"q\":Exit:EndLoop:EndPrgm",
+		false,
+	)?;
+	let (_, r) = calc_type(c, "zd()", false)?;
+	check(r.contains("Draw commands are only available on the handheld"), || {
+		r.clone()
+	})?;
+	t.set_preview(nspire_doc::PageSize::Handheld);
+	c.wait("handheld view", || t.calc_view().is_some())?;
+	c.h.pump(200);
+	let v = t.calc_view().ok_or("calculator")?;
+	let rows = calc_rows(c).len();
+	v.entry.set_text("zd()");
+	v.entry.emit_activate();
+	let screen = || find_named(v.root.upcast_ref(), "program-screen");
+	c.h.wait("drawing screen", 20, || screen().is_some())?;
+	check(!v.entry.is_visible(), || "the page is under the drawing".into())?;
+	c.h.pump(400);
+	c.h.shot("70-program-draw.png")?;
+	// The program has the keys while it runs.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "q"])?;
+	c.h.wait("result", 20, || calc_rows(c).len() == rows + 1)?;
+	let shown = calc_output(&t);
+	check(shown == ["7"], || format!("{shown:?}"))?;
+	c.h.pump(200);
+	check(screen().is_some(), || "the drawing stays until a key".into())?;
+	c.h.shot("71-program-draw-finished.png")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("page back", || screen().is_none() && v.entry.is_visible())?;
 	close_unsaved(c)
 }

@@ -875,7 +875,12 @@ impl Window {
 		let py = gio::Menu::new();
 		py.append_submenu(
 			Some("Program Editor"),
-			&section(&[item("New...", "win.insert-program", None)]),
+			&section(&[
+				item("New...", "win.insert-program", None),
+				item("Open...", "win.program-open", None),
+				item("Import...", "win.program-import", None),
+				item("View...", "win.program-view", None),
+			]),
 		);
 		py.append_submenu(
 			Some("Script Editor"),
@@ -1241,10 +1246,24 @@ impl Window {
 			w.spawn(|_| python::new_program(t));
 		});
 		self.add_doc_action("insert-shell", |_, t| t.insert_app(NewApp::PythonShell));
-		self.add_doc_action("insert-program", |w, t| {
-			let t = t.clone();
-			w.spawn(|_| super::program::new_program(t));
-		});
+		{
+			use super::progactions::{What, run};
+			for (name, what, beside) in [
+				("insert-program", What::New, false),
+				("program-open", What::Open, false),
+				("program-import", What::Import, false),
+				("program-view", What::View, false),
+				("calc-program-new", What::New, true),
+				("calc-program-open", What::Open, true),
+				("calc-program-import", What::Import, true),
+			] {
+				self.add_doc_action(name, move |w, t| {
+					let t = t.clone();
+					w.spawn(move |_| run(t, what, beside));
+				});
+			}
+		}
+		self.add_doc_action("program-back", |_, t| super::progactions::go_back(t));
 		self.add_doc_action("insert-script", |w, t| {
 			let t = t.clone();
 			w.spawn(|_| async move { _ = super::scripteditor::insert_script(t).await });
@@ -1267,6 +1286,8 @@ impl Window {
 			("program-line", |v| v.ask(super::program::Ask::Line)),
 			("program-access", |v| v.ask(super::program::Ask::Access)),
 			("program-rename", |v| v.ask(super::program::Ask::Rename)),
+			("program-copy", |v| v.ask(super::program::Ask::Copy)),
+			("program-close", |v| v.ask(super::program::Ask::Close)),
 		] {
 			self.add_doc_action(name, move |_, t| {
 				if let Some(v) = t.program_view().0 {
@@ -3194,6 +3215,12 @@ impl Window {
 			("insert-dataquest", doc && editable),
 			("insert-python", doc && editable),
 			("insert-program", doc && editable),
+			("program-open", doc && editable),
+			("program-import", doc && editable),
+			("program-view", doc),
+			("calc-program-new", editable && is(nspire_doc::AppKind::Calculator)),
+			("calc-program-open", editable && is(nspire_doc::AppKind::Calculator)),
+			("calc-program-import", editable && is(nspire_doc::AppKind::Calculator)),
 			("insert-script", doc && editable),
 			("insert-widget", doc && editable),
 			("edit-script", editable && is(nspire_doc::AppKind::Lua)),
@@ -3249,6 +3276,12 @@ impl Window {
 			("program-line", is(nspire_doc::AppKind::ProgramEditor)),
 			("program-access", editable && is(nspire_doc::AppKind::ProgramEditor)),
 			("program-rename", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-copy", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-close", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			(
+				"program-back",
+				editable && tab.as_ref().is_some_and(super::progactions::can_go_back),
+			),
 			("program-menu", editable && is(nspire_doc::AppKind::ProgramEditor)),
 			("python-run", editable && is(nspire_doc::AppKind::PythonEditor)),
 			("python-reinit", editable && is(nspire_doc::AppKind::PythonShell)),

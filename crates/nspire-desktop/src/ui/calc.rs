@@ -7,14 +7,16 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::Cas;
 use nspire_doc::apps::{App, Calculator, CalculatorEdit, HistoryEntry};
-use nspire_doc::{Edit, PaneId};
+use nspire_doc::{Edit, PageSize, PaneId};
 use nspire_math::format::CalculationMode;
 
+use super::drawscreen::DrawScreen;
 use super::editor::{DocTab, WeakTab};
 use super::mathview::{MathEdit, MathView};
 use crate::model::doc as model;
@@ -810,9 +812,16 @@ impl CalcView {
 		// Programs run on the engine's thread; their dialogs come back here.
 		let (dialogs, asked) = async_channel::unbounded();
 		if let Some(w) = tab.window() {
-			super::program::serve_dialogs(w.win.clone().upcast(), asked);
+			let weak = Rc::downgrade(&self.0);
+			super::program::serve_dialogs(w.win.clone().upcast(), asked, move |screen| {
+				if let Some(v) = weak.upgrade() {
+					CalcView(v).show_drawing(screen);
+				}
+			});
 		}
-		let mut io = super::program::ProgramIo::new(dialogs, &cas);
+		// TI draws on the handheld and in the handheld view only.
+		let screen = (tab.preview() == PageSize::Handheld).then(Arc::<DrawScreen>::default);
+		let mut io = super::program::ProgramIo::new(dialogs, &cas, screen.clone());
 		glib::spawn_future_local(async move {
 			let n = node.clone();
 			let result = cas
@@ -824,6 +833,9 @@ impl CalcView {
 				})
 				.await;
 			v.busy.set(false);
+			if let Some(s) = screen {
+				s.finish();
+			}
 			let Some(tab) = v.tab.upgrade() else { return };
 			let (r, before, after, lines) = result.unwrap_or_else(|| {
 				(
@@ -839,6 +851,30 @@ impl CalcView {
 			entry.output = nspire_basic::output_tree(&lines.into_lines(), entry.left);
 			v.commit(&tab, entry, &before, &after);
 		});
+	}
+
+	/// The drawing screen of the running program, over the history and the entry line until a key leaves it.
+	fn show_drawing(&self, screen: Arc<DrawScreen>) {
+		if self.detached.get() {
+			return;
+		}
+		let (keys, back) = (Rc::downgrade(&self.0), Rc::downgrade(&self.0));
+		super::drawscreen::open(
+			&self.root,
+			screen,
+			move |key, state| {
+				let tab = keys.upgrade().and_then(|v| Some((v.tab.upgrade()?, v.pane.problem)));
+				tab.map_or(glib::Propagation::Proceed, |(t, problem)| {
+					super::program::key(&t.cas(problem), key, state)
+				})
+			},
+			move || {
+				if let Some(v) = back.upgrade().map(CalcView) {
+					v.scroll_to_end();
+					v.entry.grab_focus();
+				}
+			},
+		);
 	}
 
 	fn commit(
@@ -872,7 +908,10 @@ impl CalcView {
 			self.stored.borrow_mut().clear();
 			self.scroll_to_end();
 		}
-		self.entry.grab_focus();
+		// A drawing screen over the page keeps the keys.
+		if self.entry.is_visible() {
+			self.entry.grab_focus();
+		}
 	}
 
 	/// The page is re-rendered: this view never stores again.

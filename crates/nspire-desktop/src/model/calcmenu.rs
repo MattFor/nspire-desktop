@@ -557,12 +557,11 @@ pub const MENU: &[Item] = &[
 		&[
 			Sub(
 				"Program Editor",
-				// TI opens the new program beside the Calculator; here it gets a page of its own.
 				&[
-					Action("New...", "insert-program"),
-					Off("Open..."),
-					Off("Import..."),
-					Off("View..."),
+					Action("New...", "calc-program-new"),
+					Action("Open...", "calc-program-open"),
+					Action("Import...", "calc-program-import"),
+					Action("View...", "program-view"),
 				],
 			),
 			Insert("Func...EndFunc", "Func\n:  ▮\n:EndFunc"),

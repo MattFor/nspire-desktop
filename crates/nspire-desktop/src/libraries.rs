@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use nspire_cas::Definition;
-use nspire_doc::sym::LibraryIndex;
+use nspire_doc::sym::{LibraryIndex, LibraryObject};
 
-static OBJECTS: Mutex<Option<Vec<(String, Definition)>>> = Mutex::new(None);
+static OBJECTS: Mutex<Option<Vec<LibraryObject>>> = Mutex::new(None);
 
 /// The library folder of Preferences: `TI-Nspire/MyLib` in the user's documents by default, TI's place.
 pub fn folder() -> PathBuf {
@@ -17,24 +17,20 @@ pub fn folder() -> PathBuf {
 /// Reads the library folder again; engines started after this have the new objects.
 pub fn refresh() -> LibraryIndex {
 	let index = LibraryIndex::scan(&folder());
-	let defs = index
-		.objects
-		.iter()
-		.filter_map(|o| crate::model::doc::definition_of(&o.variable).map(|d| (o.qualified_name().to_lowercase(), d)))
-		.collect();
-	*OBJECTS.lock().unwrap_or_else(PoisonError::into_inner) = Some(defs);
+	*OBJECTS.lock().unwrap_or_else(PoisonError::into_inner) = Some(index.objects.clone());
 	index
 }
 
-/// The library objects as engine definitions; the folder is read on first use.
-pub fn definitions() -> Vec<(String, Definition)> {
+/// The library objects; the folder is read on first use.
+pub fn objects() -> Vec<LibraryObject> {
 	let known = OBJECTS.lock().unwrap_or_else(PoisonError::into_inner).clone();
-	known.unwrap_or_else(|| {
-		refresh();
-		OBJECTS
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-			.clone()
-			.unwrap_or_default()
-	})
+	known.unwrap_or_else(|| refresh().objects)
+}
+
+/// The library objects as engine definitions.
+pub fn definitions() -> Vec<(String, Definition)> {
+	objects()
+		.iter()
+		.filter_map(|o| crate::model::doc::definition_of(&o.variable).map(|d| (o.qualified_name().to_lowercase(), d)))
+		.collect()
 }

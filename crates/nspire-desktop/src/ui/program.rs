@@ -14,13 +14,15 @@ use nspire_doc::apps::{App, Program, ProgramEdit};
 use nspire_doc::{Edit, PaneId};
 use nspire_math::{BlockKind, LibraryAccess, MathNode};
 
+use super::drawscreen::DrawScreen;
 use super::editor::{DocTab, WeakTab};
 use crate::cas::{CasWorker, Keys};
 use crate::model::calcmenu::CARET;
-use crate::model::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 
-/// A dialog a program waits on; the CAS thread blocks until `reply` answers.
+/// What a running program shows. It waits on a dialog: the CAS thread blocks until `reply` answers.
 pub enum Dialog {
+	/// The first drawing command: the page shows this screen from now on.
+	Draw(Arc<DrawScreen>),
 	/// `Request` / `RequestStr`: the typed text, `None` for Cancel.
 	Request {
 		/// The prompt.
@@ -49,11 +51,14 @@ pub struct ProgramIo {
 	dialogs: async_channel::Sender<Dialog>,
 	stop: Arc<AtomicBool>,
 	keys: Arc<Keys>,
+	screen: Option<Arc<DrawScreen>>,
+	drawing: bool,
 }
 
 impl ProgramIo {
-	/// A run on `cas` whose dialogs go to `dialogs`; its Break flag and keys start clear.
-	pub fn new(dialogs: async_channel::Sender<Dialog>, cas: &CasWorker) -> ProgramIo {
+	/// A run on `cas` whose dialogs go to `dialogs`; its Break flag and keys start clear. Without a `screen` the
+	/// drawing commands are refused.
+	pub fn new(dialogs: async_channel::Sender<Dialog>, cas: &CasWorker, screen: Option<Arc<DrawScreen>>) -> ProgramIo {
 		let (stop, keys) = (cas.stop_flag(), cas.keys());
 		stop.store(false, Ordering::Relaxed);
 		keys.asked.store(false, Ordering::Relaxed);
@@ -65,6 +70,8 @@ impl ProgramIo {
 			dialogs,
 			stop,
 			keys,
+			screen,
+			drawing: false,
 		}
 	}
 }
@@ -144,6 +151,15 @@ impl nspire_basic::Io for ProgramIo {
 		}
 	}
 
+	fn draw(&mut self, what: nspire_basic::Draw) -> bool {
+		let Some(screen) = &self.screen else { return false };
+		screen.draw(what);
+		if !std::mem::replace(&mut self.drawing, true) {
+			let _ = self.dialogs.send_blocking(Dialog::Draw(screen.clone()));
+		}
+		true
+	}
+
 	fn interrupted(&self) -> bool {
 		self.stop.load(Ordering::Relaxed)
 	}
@@ -162,11 +178,16 @@ impl nspire_basic::Io for ProgramIo {
 	}
 }
 
-/// Shows the dialogs of a run over `parent` until the run drops its sender.
-pub fn serve_dialogs(parent: gtk::Window, rx: async_channel::Receiver<Dialog>) {
+/// Shows the dialogs of a run over `parent` until the run drops its sender; `draw` gets its drawing screen.
+pub fn serve_dialogs(
+	parent: gtk::Window,
+	rx: async_channel::Receiver<Dialog>,
+	draw: impl Fn(Arc<DrawScreen>) + 'static,
+) {
 	glib::spawn_future_local(async move {
 		while let Ok(d) = rx.recv().await {
 			match d {
+				Dialog::Draw(screen) => draw(screen),
 				Dialog::Request { prompt, reply, stop } => {
 					let _ = reply.send(dialog(&parent, "Request", &prompt, true, &stop).await);
 				}
@@ -209,7 +230,7 @@ async fn dialog(
 	body.set_margin_bottom(12);
 	body.set_margin_start(12);
 	body.set_margin_end(12);
-	// A program's string can be long: wrapped, scrolled past 400 px, and cut (defect row 58).
+	// A program's string can be long: wrapped, scrolled past 400 px, and cut.
 	body.append(
 		&gtk::ScrolledWindow::builder()
 			.child(
@@ -269,11 +290,8 @@ async fn dialog(
 }
 
 /// Insert ▸ Program Editor ▸ New... and the page list's `Add Program Editor ▸ New...`: TI's New dialog (Name, Type,
-/// Library Access), then a Program Editor page for the new, not yet stored program or function.
-pub async fn new_program(tab: super::editor::DocTab) {
-	if tab.is_read_only() {
-		return;
-	}
+/// Library Access), then a Program Editor for the new program or function, `beside` the Calculator or on a page.
+pub async fn new_program(tab: DocTab, beside: bool) {
 	let Some(w) = tab.window() else { return };
 	let (tx, rx) = async_channel::bounded::<Option<(String, u32, u32)>>(1);
 	let dlg = gtk::Window::builder()
@@ -356,20 +374,16 @@ pub async fn new_program(tab: super::editor::DocTab) {
 		return;
 	}
 	let kind = if kind == 1 { BlockKind::Func } else { BlockKind::Prgm };
-	tab.insert_app(nspire_doc::NewApp::Program { name, kind });
-	let access = access_of(access);
 	// TI stores the new, empty program at once (one empty body line); its header then shows no `*`.
-	let pane = tab.active_pane();
-	let edits = [
-		ProgramEdit::SetAccess(access),
+	let edits = vec![
+		ProgramEdit::SetAccess(access_of(access)),
 		ProgramEdit::SetBody {
 			params: String::new(),
 			body: vec![String::new()],
 		},
 		ProgramEdit::Store,
 	];
-	let edits = edits.into_iter().map(|edit| Edit::Program { pane, edit }).collect();
-	tab.transaction("New Program", edits, None, false);
+	super::progactions::add(&tab, &name, kind, beside, "New Program", edits);
 }
 
 /// TI's Library Access choices, in the order of its drop-down.
@@ -392,10 +406,13 @@ fn access_of(i: u32) -> Option<LibraryAccess> {
 }
 
 /// TI's message for a name it refuses in Rename (`pged` 306).
-const INVALID_NAME: &str = "Invalid name.\n\nMake sure that the name:\n◆  does not begin with a digit\n◆  does not \
+pub(super) const INVALID_NAME: &str = "Invalid name.\n\nMake sure that the name:\n◆  does not begin with a digit\n◆  does not \
 	contain spaces or special characters\n◆  does not use underscore or period in invalid manner\n◆  does not exceed \
 	the maximum length\n◆  is not a reserved name or a system variable \n\nSee the Calculator section in the \
 	documentation for more details.";
+
+/// TI's message for a change to a locked program.
+const LOCKED: &str = "Variable is locked.\n\nLocked variables cannot be deleted or modified.";
 
 /// Find ignores case, as TI-Basic names do **[inferred]**.
 const SEARCH: gtk::TextSearchFlags = gtk::TextSearchFlags::CASE_INSENSITIVE.union(gtk::TextSearchFlags::TEXT_ONLY);
@@ -413,6 +430,10 @@ pub enum Ask {
 	Access,
 	/// Rename.
 	Rename,
+	/// Create Copy.
+	Copy,
+	/// Close.
+	Close,
 }
 
 /// A Program Editor dialog: a label and entry per field (the first `fixed` read-only), a `Library Access:` choice
@@ -595,7 +616,8 @@ impl ProgramView {
 			BlockKind::Func => ("Func", "EndFunc"),
 			BlockKind::Prgm => ("Prgm", "EndPrgm"),
 		};
-		let header = gtk::Label::builder().label(header_text(p)).xalign(0.0).build();
+		let locked = super::progactions::is_locked(&tab.doc.borrow(), pane.problem, &p.name);
+		let header = gtk::Label::builder().label(header_text(p, locked)).xalign(0.0).build();
 		header.add_css_class("python-name");
 		let lines = gtk::Label::new(None);
 		lines.add_css_class("python-name");
@@ -668,7 +690,7 @@ impl ProgramView {
 		v.colour(0, i32::MAX);
 		super::notes::keep_xml_chars(&v.buffer);
 		super::notes::keep_xml_chars_in(&v.params);
-		// Only the lines an edit touched are coloured again (defect row 49).
+		// Only the lines an edit touched are coloured again.
 		let weak = Rc::downgrade(&v.0);
 		v.buffer.connect_insert_text(move |_, at, text| {
 			if let Some(v) = weak.upgrade() {
@@ -780,77 +802,8 @@ impl ProgramView {
 		self.edited.set(Some(r));
 	}
 
-	/// TI's colours on body lines `from..=to`: statement words blue, relations red, strings green, comments grey,
-	/// names italic. A dark theme gets lighter shades of the same colours.
 	fn colour(&self, from: i32, to: i32) {
-		let b = &self.buffer;
-		let table = b.tag_table();
-		let fg = self.view.color();
-		let dark = fg.red() + fg.green() + fg.blue() > 1.5;
-		let shade = |light, dark_shade| if dark { dark_shade } else { light };
-		for (name, colour) in [
-			("word", shade("#0000fe", "#7aa2ff")),
-			("relation", shade("#ff0001", "#ff6b6b")),
-			("string", shade("#008000", "#6fcf6f")),
-			("comment", shade("#808080", "#9a9a9a")),
-		] {
-			let tag = table.lookup(name).unwrap_or_else(|| {
-				let t = gtk::TextTag::new(Some(name));
-				table.add(&t);
-				t
-			});
-			tag.set_foreground(Some(colour));
-		}
-		if table.lookup("name").is_none() {
-			table.add(
-				&gtk::TextTag::builder()
-					.name("name")
-					.style(gtk::pango::Style::Italic)
-					.build(),
-			);
-		}
-		for line in from..=to.min(b.line_count() - 1) {
-			let Some(start) = b.iter_at_line(line) else { break };
-			let mut end = start;
-			if !end.ends_line() {
-				end.forward_to_line_end();
-			}
-			b.remove_all_tags(&start, &end);
-			let chars: Vec<char> = b.text(&start, &end, false).chars().collect();
-			let mut i = 0;
-			while i < chars.len() {
-				let c = chars[i];
-				let (len, tag) = if c == '©' {
-					(chars.len() - i, Some("comment"))
-				} else if c == '"' {
-					let close = chars[i + 1..].iter().position(|&c| c == '"');
-					(close.map_or(chars.len() - i, |p| p + 2), Some("string"))
-				} else if c.is_alphabetic() || c == '_' {
-					let n = chars[i..]
-						.iter()
-						.take_while(|c| c.is_alphanumeric() || **c == '_')
-						.count();
-					let word = chars[i..i + n].iter().collect::<String>().to_lowercase();
-					(
-						n,
-						Some(if BLUE_WORDS.contains(&word.as_str()) {
-							"word"
-						} else {
-							"name"
-						}),
-					)
-				} else if "=<>≠≤≥".contains(c) {
-					(1, Some("relation"))
-				} else {
-					(1, None)
-				};
-				let at = |o: usize| b.iter_at_line_offset(line, o as i32);
-				if let (Some(tag), Some(s), Some(e)) = (tag, at(i), at(i + len)) {
-					b.apply_tag_by_name(tag, &s, &e);
-				}
-				i += len;
-			}
-		}
+		colour(&self.view, from, to);
 	}
 
 	/// TI's line counter: the caret's body line (`0` in the `Define` line) and the number of body lines.
@@ -1005,7 +958,8 @@ impl ProgramView {
 	fn refresh_header(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		if let Ok(App::Program(p)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			self.header.set_label(&header_text(&p));
+			let locked = super::progactions::is_locked(&tab.doc.borrow(), self.pane.problem, &p.name);
+			self.header.set_label(&header_text(&p, locked));
 		}
 	}
 
@@ -1040,6 +994,10 @@ impl ProgramView {
 				true
 			}
 			Ok(_) => {
+				if super::progactions::is_locked(&tab.doc.borrow(), self.pane.problem, &self.name) {
+					super::dialogs::show_error(w.win.upcast_ref(), LOCKED.to_owned());
+					return false;
+				}
 				let edit = Edit::Program {
 					pane: self.pane,
 					edit: ProgramEdit::Store,
@@ -1065,7 +1023,7 @@ impl ProgramView {
 			tab.calc_view()
 		});
 		if let Some(c) = calc {
-			// TI puts the caret between the brackets of a program with parameters (session S4).
+			// TI puts the caret between the brackets of a program with parameters.
 			let caret = if self.params.text().trim().is_empty() {
 				None
 			} else {
@@ -1080,7 +1038,7 @@ impl ProgramView {
 		}
 	}
 
-	/// messages (`pged` 25–52, 301–307), not their layout.
+	/// Shows the dialog of an Actions menu item. TI's strings give its fields and messages, not its layout.
 	pub fn ask(&self, what: Ask) {
 		let v = self.clone();
 		glib::spawn_future_local(async move {
@@ -1097,6 +1055,8 @@ impl ProgramView {
 				Ask::Line => v.line_dialog(&win).await,
 				Ask::Access => v.access_dialog(&win).await,
 				Ask::Rename => v.rename_dialog(&win).await,
+				Ask::Copy => return super::progactions::create_copy(v, &win).await,
+				Ask::Close => return super::progactions::close(v, &win).await,
 			}
 			v.view.grab_focus();
 		});
@@ -1201,7 +1161,7 @@ impl ProgramView {
 	}
 
 	/// The program as the document holds it, and its tab; `None` in a read-only document.
-	fn stored(&self) -> Option<(DocTab, Program)> {
+	pub(super) fn stored(&self) -> Option<(DocTab, Program)> {
 		let tab = self.tab.upgrade().filter(|t| !t.is_read_only())?;
 		self.flush();
 		let p = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
@@ -1258,6 +1218,8 @@ impl ProgramView {
 			Some(INVALID_NAME)
 		} else if !nspire_doc::sym::same_name(name, &p.name) && taken(name) {
 			Some("Renamed as name already in use.")
+		} else if super::progactions::is_locked(&tab.doc.borrow(), problem, &p.name) {
+			Some(LOCKED)
 		} else {
 			None
 		};
@@ -1283,141 +1245,87 @@ impl ProgramView {
 				});
 			}
 		}
-		tab.transaction("Rename", edits, None, false);
+		if tab.transaction("Rename", edits, None, false) {
+			super::progactions::renamed(&tab, problem, &p.name, name);
+		}
 	}
 }
 
-/// The header above the editor: the name, and `*` while the editor holds changes not stored.
-fn header_text(p: &Program) -> String {
-	format!("{}{}", if p.dirty { "*" } else { "" }, p.name)
+/// TI's colours on lines `from..=to` of a program: statement words blue, relations red, strings green, comments grey,
+/// names italic. A dark theme gets lighter shades of the same colours.
+pub(super) fn colour(view: &gtk::TextView, from: i32, to: i32) {
+	let b = &view.buffer();
+	let table = b.tag_table();
+	let fg = view.color();
+	let dark = fg.red() + fg.green() + fg.blue() > 1.5;
+	let shade = |light, dark_shade| if dark { dark_shade } else { light };
+	for (name, colour) in [
+		("word", shade("#0000fe", "#7aa2ff")),
+		("relation", shade("#ff0001", "#ff6b6b")),
+		("string", shade("#008000", "#6fcf6f")),
+		("comment", shade("#808080", "#9a9a9a")),
+	] {
+		let tag = table.lookup(name).unwrap_or_else(|| {
+			let t = gtk::TextTag::new(Some(name));
+			table.add(&t);
+			t
+		});
+		tag.set_foreground(Some(colour));
+	}
+	if table.lookup("name").is_none() {
+		table.add(
+			&gtk::TextTag::builder()
+				.name("name")
+				.style(gtk::pango::Style::Italic)
+				.build(),
+		);
+	}
+	for line in from..=to.min(b.line_count() - 1) {
+		let Some(start) = b.iter_at_line(line) else { break };
+		let mut end = start;
+		if !end.ends_line() {
+			end.forward_to_line_end();
+		}
+		b.remove_all_tags(&start, &end);
+		let chars: Vec<char> = b.text(&start, &end, false).chars().collect();
+		let mut i = 0;
+		while i < chars.len() {
+			let c = chars[i];
+			let (len, tag) = if c == '©' {
+				(chars.len() - i, Some("comment"))
+			} else if c == '"' {
+				let close = chars[i + 1..].iter().position(|&c| c == '"');
+				(close.map_or(chars.len() - i, |p| p + 2), Some("string"))
+			} else if c.is_alphabetic() || c == '_' {
+				let n = chars[i..]
+					.iter()
+					.take_while(|c| c.is_alphanumeric() || **c == '_')
+					.count();
+				let word = chars[i..i + n].iter().collect::<String>().to_lowercase();
+				(
+					n,
+					Some(if BLUE_WORDS.contains(&word.as_str()) {
+						"word"
+					} else {
+						"name"
+					}),
+				)
+			} else if "=<>≠≤≥".contains(c) {
+				(1, Some("relation"))
+			} else {
+				(1, None)
+			};
+			let at = |o: usize| b.iter_at_line_offset(line, o as i32);
+			if let (Some(tag), Some(s), Some(e)) = (tag, at(i), at(i + len)) {
+				b.apply_tag_by_name(tag, &s, &e);
+			}
+			i += len;
+		}
+	}
 }
 
-/// `setMode` items of the Mode menu: label, mode number, and the settings in TI's order.
-macro_rules! mode {
-	($label:literal, $n:literal, [$($s:literal => $v:literal),* $(,)?]) => {
-		Sub($label, &[$(Insert($s, concat!("setMode(", $n, ",", $v, ")"))),*])
-	};
+/// The header above the editor: `*` while the editor holds changes not stored, TI's `(Locked)`, and the name.
+fn header_text(p: &Program, locked: bool) -> String {
+	let mark = if locked { "(Locked) " } else { "" };
+	format!("{}{mark}{}", if p.dirty { "*" } else { "" }, p.name)
 }
-
-/// The Program Editor's menu, in TI's order (phoenix menu tree, `_study/program/menu-program-editor.tsv`). Hub and
-/// Draw keep their keys but are off: the Hub is left out (ui-reference 13.3), Draw commands do not run yet.
-pub const MENU: &[Item] = &[
-	Sub(
-		"Actions",
-		&[
-			Action("New...", "insert-program"),
-			Off("Open..."),
-			Off("Import..."),
-			Off("View..."),
-			Separator,
-			Off("Create Copy..."),
-			Action("Rename...", "program-rename"),
-			Action("Change Library Access...", "program-access"),
-			Separator,
-			Action("Comment/Uncomment (Ctrl+T)", "program-comment"),
-			Action("Find... (Ctrl+F)", "program-find"),
-			Action("Find and Replace... (Ctrl+H)", "program-replace"),
-			Action("Go to Line... (Ctrl+G)", "program-line"),
-			Separator,
-			Off("Go Back"),
-			Separator,
-			Off("Close"),
-		],
-	),
-	Sub(
-		"Check Syntax & Store",
-		&[
-			Action("Check Syntax & Store (Ctrl+B)", "program-store"),
-			Action("Check Syntax", "program-check"),
-			Action("Run (Ctrl+R)", "program-run"),
-		],
-	),
-	Sub(
-		"Define Variables",
-		&[
-			Insert("Local", "Local ▮"),
-			Insert("Define", "Define ▮"),
-			Insert("Delete Variable", "DelVar ▮"),
-			Insert("Func...EndFunc", "Func\n▮\nEndFunc"),
-			Insert("Prgm...EndPrgm", "Prgm\n▮\nEndPrgm"),
-			Sub(
-				"Lock",
-				&[
-					Insert("Lock Variable", "Lock ▮"),
-					Insert("Unlock Variable", "unLock ▮"),
-					Insert("Get Lock Info", "getLockInfo(▮)"),
-				],
-			),
-		],
-	),
-	Sub(
-		"Control",
-		&[
-			Insert("If", "If ▮"),
-			Insert("If...Then...EndIf", "If ▮ Then\n\nEndIf"),
-			Insert("If...Then...Else...EndIf", "If ▮ Then\n\nElse\n\nEndIf"),
-			Insert("ElseIf...Then", "ElseIf ▮ Then\n"),
-			Insert("For...EndFor", "For ▮,,\n\nEndFor"),
-			Insert("While...EndWhile", "While ▮\n\nEndWhile"),
-			Insert("Loop...EndLoop", "Loop\n▮\nEndLoop"),
-			Insert("Try...Else...EndTry", "Try\n▮\nElse\n\nEndTry"),
-			Insert("ClrErr", "ClrErr"),
-			Insert("PassErr", "PassErr"),
-			Insert("errCode", "errCode"),
-			Insert("warnCodes", "warnCodes(▮)"),
-			Insert("Wait", "Wait ▮"),
-		],
-	),
-	Sub(
-		"Transfers",
-		&[
-			Insert("Return", "Return ▮"),
-			Insert("Cycle", "Cycle"),
-			Insert("Exit", "Exit"),
-			Insert("Lbl", "Lbl ▮"),
-			Insert("GoTo Lbl", "Goto ▮"),
-			Insert("Stop", "Stop"),
-		],
-	),
-	Sub(
-		"I/O",
-		&[
-			Insert("Disp", "Disp ▮"),
-			Insert("DispAt", "DispAt ▮"),
-			Insert("Request", "Request ▮"),
-			Insert("RequestStr", "RequestStr ▮"),
-			Insert("Text", "Text ▮"),
-			Insert("getKey", "getKey(▮)"),
-			Separator,
-			Insert("Get", "Get ▮"),
-			Insert("GetStr", "GetStr ▮"),
-			Insert("Send", "Send ▮"),
-			Separator,
-			Insert("RefreshProbeVars", "RefreshProbeVars"),
-		],
-	),
-	Sub(
-		"Mode",
-		&[
-			mode!("Display Digits", 1, [
-				"Float" => 1, "Float1" => 2, "Float2" => 3, "Float3" => 4, "Float4" => 5, "Float5" => 6,
-				"Float6" => 7, "Float7" => 8, "Float8" => 9, "Float9" => 10, "Float10" => 11, "Float11" => 12,
-				"Float12" => 13, "Fix0" => 14, "Fix1" => 15, "Fix2" => 16, "Fix3" => 17, "Fix4" => 18,
-				"Fix5" => 19, "Fix6" => 20, "Fix7" => 21, "Fix8" => 22, "Fix9" => 23, "Fix10" => 24,
-				"Fix11" => 25, "Fix12" => 26,
-			]),
-			mode!("Angle", 2, ["Radian" => 1, "Degree" => 2, "Gradian" => 3]),
-			mode!("Exponential Format", 3, ["Normal" => 1, "Scientific" => 2, "Engineering" => 3]),
-			mode!("Real or Complex", 4, ["Real" => 1, "Rectangular" => 2, "Polar" => 3]),
-			mode!("Auto or Approx", 5, ["Auto" => 1, "Approximate" => 2, "Exact" => 3]),
-			mode!("Vector Format", 6, ["Rectangular" => 1, "Cylindrical" => 2, "Spherical" => 3]),
-			mode!("Base", 7, ["Decimal" => 1, "Hex" => 2, "Binary" => 3]),
-			mode!("Unit System", 8, ["SI" => 1, "Eng/US" => 2]),
-			Insert("Get Mode", "getMode(▮)"),
-			Insert("Get Language Info", "getLangInfo()"),
-			Insert("Get Platform Info", "getPlatform()"),
-		],
-	),
-	Off("Hub"),
-	Off("Draw"),
-];

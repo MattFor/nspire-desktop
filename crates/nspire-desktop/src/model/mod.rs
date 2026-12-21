@@ -25,6 +25,7 @@ pub mod mathbox;
 pub mod mathwiz;
 pub mod names;
 pub mod osupdate;
+pub mod progmenu;
 pub mod pymenu;
 pub mod setup;
 pub mod sheetclip;
