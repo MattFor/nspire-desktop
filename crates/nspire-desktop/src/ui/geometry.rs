@@ -1307,11 +1307,12 @@ impl GeometryView {
 	}
 
 	fn apply(&self, label: &str, edit: GeometryEdit) -> Option<u32> {
+		// Automatic labels come after what they name.
 		let newest = || {
-			self.page
-				.borrow()
-				.as_ref()
-				.map_or(0, |p| p.objects.iter().map(|o| o.id).max().unwrap_or(0))
+			let page = self.page.borrow();
+			let objects = page.iter().flat_map(|p| &p.objects);
+			let ids = objects.filter(|o| o.class != "label").map(|o| o.id);
+			ids.max().unwrap_or(0)
 		};
 		let before = newest();
 		let ok = self.transact(label, edit);

@@ -23,6 +23,7 @@
 //! a shape makes (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64. Free texts: `text_` without `par`.
 
 mod analytic;
+mod automatic;
 mod conditions;
 
 use std::collections::{HashMap, HashSet};
@@ -32,6 +33,7 @@ use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
 use analytic::{is_graph_sequence, is_text};
+pub(crate) use automatic::apply;
 pub use conditions::{CONDITION_COLOURS, Conditions};
 use nspire_geo::{Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::AngleMode;
@@ -92,6 +94,10 @@ pub(crate) struct Settings {
 	angle: u8,
 	/// Graphs & Geometry Settings ▸ Graphing Angle, for functions' graphs and the angles measured on a Graphs page.
 	mode: AngleMode,
+	/// Graphs & Geometry Settings ▸ Automatically label points.
+	name: bool,
+	/// Graphs & Geometry Settings ▸ Constrain geometric triangle angles to integers.
+	whole: bool,
 }
 
 /// The document's Graphs & Geometry Settings that measurements follow: Display Digits as significant digits (Float n
@@ -117,10 +123,13 @@ pub fn measurement_settings(doc: &crate::Document, ddig: Option<u8>, geomang: Op
 /// [`measurement_settings`] as the document has them, and the document's angle.
 pub(crate) fn settings(doc: &crate::Document) -> Settings {
 	let (digits, angle) = measurement_settings(doc, None, None);
+	let on = |k: &str| doc.setting(k).is_some_and(|v| v.trim() == "1");
 	Settings {
 		digits,
 		angle,
 		mode: super::graphs::graph_settings(doc).angle,
+		name: on("gg_autolabeling"),
+		whole: on("gg_integerangles"),
 	}
 }
 
@@ -1845,14 +1854,8 @@ pub(crate) fn follow_graphs(root: &mut Element, path: [usize; 2], ns: &Ns, setti
 	Ok(())
 }
 
-/// Applies `edit` to the Geometry pane at `path`; `settings` are the document's ([`settings`]).
-pub(crate) fn apply(
-	root: &mut Element,
-	path: [usize; 2],
-	ns: &Ns,
-	edit: GeometryEdit,
-	settings: Settings,
-) -> Result<(), Error> {
+/// [`apply`] without what the settings add of themselves.
+fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, settings: Settings) -> Result<(), Error> {
 	let vars = sym::read(root);
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let page = load(w, ns, &vars, settings);
@@ -3221,6 +3224,8 @@ fn ids_at_the_top_of_their_range_refuse_new_objects() {
 		digits: 4,
 		angle: 2,
 		mode: AngleMode::Radian,
+		name: false,
+		whole: false,
 	};
 	assert!(apply(&mut root, [0, 0], &ns, add, settings).is_err());
 }

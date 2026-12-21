@@ -212,6 +212,54 @@ fn triangle() -> (Document, [u32; 5]) {
 }
 
 #[test]
+fn settings_name_points_and_make_triangle_angles_whole() {
+	let mut doc = Document::new(NewApp::Geometry);
+	for name in ["gg_autolabeling", "gg_integerangles"] {
+		let on = Edit::SetSetting {
+			name: name.into(),
+			value: "1".into(),
+		};
+		doc.apply(on).expect("sets");
+	}
+	for at in [[40.0, 30.0], [48.0, 30.5], [44.3, 36.1]] {
+		edit(&mut doc, GeometryEdit::AddPoint { at });
+	}
+	let points = |doc: &Document| -> Vec<(u32, String, [f64; 2])> {
+		let g = page(doc);
+		let points = g.objects.into_iter().filter(|o| o.class == "point");
+		points
+			.map(|o| (o.id, o.name.unwrap_or_default(), o.at.expect("a place")))
+			.collect()
+	};
+	let names: Vec<String> = points(&doc).into_iter().map(|p| p.1).collect();
+	assert_eq!(names, ["A", "B", "C"]);
+	let parents: Vec<u32> = points(&doc).iter().map(|p| p.0).collect();
+	let whole = |doc: &Document| {
+		let at: Vec<Pt> = points(doc).iter().map(|p| Pt::new(p.2[0], p.2[1])).collect();
+		(0..3).all(|k| {
+			let (p, q, r) = (at[k], at[(k + 1) % 3], at[(k + 2) % 3]);
+			let angle = ((q - p).angle() - (r - p).angle()).to_degrees().rem_euclid(360.0);
+			(angle - angle.round()).abs() < 1e-6
+		})
+	};
+	assert!(!whole(&doc));
+	let kind = Construct::Triangle;
+	edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind,
+			parents: parents.clone(),
+		},
+	);
+	assert!(whole(&doc), "{:?}", points(&doc));
+	edit(&mut doc, GeometryEdit::Move(vec![(parents[1], [49.7, 28.2])]));
+	assert!(whole(&doc), "{:?}", points(&doc));
+	let [x, y] = points(&doc)[1].2;
+	assert!((x - 49.7).abs() < 0.3 && (y - 28.2).abs() < 0.3, "{x} {y}");
+	assert_eq!(points(&doc).len(), 3);
+}
+
+#[test]
 fn a_new_page_holds_only_the_analytic_window() {
 	let doc = Document::new(NewApp::Geometry);
 	let g = page(&doc);

@@ -358,19 +358,14 @@ impl GeometryView {
 		None
 	}
 
-	/// Names point `id` with the first capital letter no other name on the page is: `A` to `Z`, then `A1`.
+	/// Names point `id`, unless the settings did.
 	fn name_next(&self, id: u32) {
-		let used: HashSet<String> = self
-			.page
-			.borrow()
-			.iter()
-			.flat_map(|p| &p.objects)
-			.filter(|o| o.constructor == "lbl_p")
-			.filter_map(|o| o.text.clone())
-			.collect();
-		let name = (0..)
-			.flat_map(|n| ('A'..='Z').map(move |c| if n == 0 { c.to_string() } else { format!("{c}{n}") }))
-			.find(|name| !used.contains(name));
+		let page = self.page.borrow();
+		let unnamed = page
+			.as_ref()
+			.filter(|p| self.object(p, id).is_some_and(|o| o.name.is_none()));
+		let name = unnamed.map(Geometry::free_name);
+		drop(page);
 		if let Some(name) = name {
 			self.apply("Label", GeometryEdit::Rename { id, name });
 		}
