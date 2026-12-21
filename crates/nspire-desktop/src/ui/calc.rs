@@ -881,9 +881,10 @@ impl CalcView {
 	}
 
 	/// Store the entry line in the document when it changed. Text that does not parse stays out (the document
-	/// holds the entry line as a math tree).
+	/// holds the entry line as a math tree). An entry that runs is still in the line: a Save or a question before the
+	/// document closes must not miss it.
 	pub fn flush(&self) {
-		if self.detached.get() || self.busy.get() {
+		if self.detached.get() {
 			return;
 		}
 		let Some(tab) = self.tab.upgrade() else { return };

@@ -11,6 +11,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("files_save_that_fails", files_save_that_fails),
 	("files_changed_by_another_program", files_changed_by_another_program),
 	("files_send_name", files_send_name),
+	("files_save_while_calculating", files_save_while_calculating),
 ];
 
 /// A new document with a Notes page that holds `text`, saved in the documents folder.
@@ -43,13 +44,19 @@ fn holds(path: &Path, text: &str) -> bool {
 }
 
 /// Opens `path` in a tab of its own and waits for its Notes page.
-fn open_note(c: &Ctx, path: &Path) -> Result<nspire_desktop::ui::editor::DocTab, String> {
+fn open_note(c: &Ctx, path: &Path) -> Result<DocTab, String> {
 	let open = c.w.tabs().len();
 	c.w.open_computer_document(path.to_owned());
 	c.wait("a new tab", || c.w.tabs().len() == open + 1)?;
 	let t = tab(c)?;
 	c.wait("its Notes page", || t.notes_view().is_some())?;
 	Ok(t)
+}
+
+fn type_note(t: &DocTab, text: &str) -> Result<(), String> {
+	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor(text);
+	t.flush();
+	check(t.dirty(), || format!("{text:?} is no unsaved change"))
 }
 
 fn close_all(c: &Ctx, open: usize) -> Result<(), String> {
@@ -79,8 +86,8 @@ fn files_save_through_a_link(c: &Ctx) -> Result<(), String> {
 	let link = c.docs.join("files-target-link.tns");
 	std::os::unix::fs::symlink("files-target.tns", &link).map_err(|e| e.to_string())?;
 	let t = open_note(c, &link)?;
-	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("changed ");
-	c.w.activate("save-document");
+	type_note(&t, "changed ")?;
+	c.w.activate("save");
 	c.wait("saved", || !t.dirty())?;
 	let is_link = std::fs::symlink_metadata(&link).is_ok_and(|m| m.is_symlink());
 	let mode = std::fs::metadata(&real).map_err(|e| e.to_string())?.mode() & 0o777;
@@ -103,7 +110,7 @@ fn files_save_that_fails(c: &Ctx) -> Result<(), String> {
 	let file = note(c, "files-locked.tns", "old")?;
 	let before = std::fs::read(&file).map_err(|e| e.to_string())?;
 	let t = open_note(c, &file)?;
-	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("typed ");
+	type_note(&t, "typed ")?;
 	let folder = c.docs.join("files-folder");
 	std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
 	set_mode(&file, 0o444)?;
@@ -126,7 +133,9 @@ fn files_save_that_fails(c: &Ctx) -> Result<(), String> {
 			format!("after {path:?}: dirty {}, {:?}", t.dirty(), t.path())
 		})?;
 	}
-	check(std::fs::read(&file).is_ok_and(|b| b == before), || "the file changed".into())?;
+	check(std::fs::read(&file).is_ok_and(|b| b == before), || {
+		"the file changed".into()
+	})?;
 	let in_folder = std::fs::read_dir(&folder).map_err(|e| e.to_string())?.count();
 	check(in_folder == 0, || format!("{in_folder} files left behind"))?;
 	c.w.activate("undo");
@@ -139,7 +148,10 @@ fn files_save_that_fails(c: &Ctx) -> Result<(), String> {
 	})?;
 	set_mode(&folder, 0o755)?;
 	// A long name, and one with a line break, quotes and a character outside the BMP.
-	for name in [format!("{}.tns", "x".repeat(251)), "a\nb \"c\" 'd' \u{1F600}.tns".into()] {
+	for name in [
+		format!("{}.tns", "x".repeat(251)),
+		"a\nb \"c\" 'd' \u{1F600}.tns".into(),
+	] {
 		let path = folder.join(&name);
 		c.w.save_tab_to(&t, &path).map_err(|e| format!("{name:?}: {e}"))?;
 		check(holds(&path, "typed old"), || format!("{name:?} not written"))?;
@@ -160,8 +172,8 @@ fn files_changed_by_another_program(c: &Ctx) -> Result<(), String> {
 	let other = std::fs::read(note(c, "files-other.tns", "theirs")?).map_err(|e| e.to_string())?;
 	let t = open_note(c, &file)?;
 	let typed = |text: &str| -> Result<(), String> {
-		t.notes_view().ok_or("notes")?.buffer().insert_at_cursor(text);
-		c.w.activate("save-document");
+		type_note(&t, text)?;
+		c.w.activate("save");
 		Ok(())
 	};
 	typed("first ")?;
@@ -169,11 +181,13 @@ fn files_changed_by_another_program(c: &Ctx) -> Result<(), String> {
 	std::fs::write(&file, &other).map_err(|e| e.to_string())?;
 	typed("second ")?;
 	let text = c.h.answer("Warning", "Cancel")?;
-	check(text.contains("files-synced.tns was changed by another program"), || text.clone())?;
+	check(text.contains("files-synced.tns was changed by another program"), || {
+		text.clone()
+	})?;
 	check(t.dirty() && std::fs::read(&file).is_ok_and(|b| b == other), || {
 		"Cancel did not keep the other program's file".into()
 	})?;
-	c.w.activate("save-document");
+	c.w.activate("save");
 	c.h.answer("Warning", "Replace")?;
 	c.wait("replaced", || !t.dirty())?;
 	check(holds(&file, "first second mine"), || "not replaced".into())?;
@@ -197,7 +211,7 @@ fn files_send_name(c: &Ctx) -> Result<(), String> {
 	c.h.wait("the handheld in the dialog", 10, || {
 		texts(dlg.upcast_ref()).iter().any(|t| t == "TI-Nspire CX II CAS")
 	})?;
-	find_type(dlg.upcast_ref(), "GtkEntry")
+	frame::find_type(dlg.upcast_ref(), "GtkEntry")
 		.and_downcast::<gtk::Entry>()
 		.ok_or("no name field")?
 		.set_text(&kept.to_string_lossy());
@@ -213,6 +227,45 @@ fn files_send_name(c: &Ctx) -> Result<(), String> {
 		"the file of that name on the computer is gone or changed".into()
 	})?;
 	let _ = std::fs::remove_file(&kept);
+	close_all(c, start)
+}
+
+/// A Save while an entry runs keeps that entry, and the result still arrives in the document as an unsaved change.
+fn files_save_while_calculating(c: &Ctx) -> Result<(), String> {
+	let start = c.w.tabs().len();
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	let (gate, open) = mpsc::channel::<()>();
+	let cas = t.cas(0);
+	// The engine is held up until the file is written.
+	glib::spawn_future_local(async move {
+		cas.call(move |_| {
+			let _ = open.recv_timeout(Duration::from_secs(20));
+		})
+		.await;
+	});
+	c.h.pump(100);
+	v.entry.set_text("123+4");
+	v.evaluate("123+4", false);
+	check(v.busy(), || "not running".into())?;
+	let path = c.docs.join("files-running.tns");
+	c.w.save_tab_to(&t, &path)?;
+	let first = |p: &Path| -> Result<String, String> {
+		let doc = Document::open(&std::fs::read(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+		let app = doc.pane(t.active_pane()).and_then(|p| p.app());
+		Ok(format!("{:?}", app.map_err(|e| e.to_string())?))
+	};
+	check(v.busy() && first(&path)?.contains("123"), || {
+		format!("the running entry is not in the file: {:?}", first(&path))
+	})?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the result", || v.rows().len() == 1)?;
+	check(t.dirty(), || "the result is no unsaved change".into())?;
+	c.w.save_tab_to(&t, &path)?;
+	check(first(&path)?.contains("127"), || "no result in the file".into())?;
+	drop((v, t));
 	close_all(c, start)
 }
 
@@ -233,17 +286,20 @@ fn files_one_tab_each(c: &Ctx) -> Result<(), String> {
 	})?;
 	let a = tab(c)?;
 	let b = open_note(c, &second)?;
-	b.notes_view().ok_or("notes")?.buffer().insert_at_cursor("more ");
+	type_note(&b, "more ")?;
 	for p in [&first, &link] {
 		let saved = c.w.save_tab_to(&b, p);
 		check(
-			saved.as_ref().is_err_and(|e| e.starts_with("Cannot give a document the same name")),
+			saved
+				.as_ref()
+				.is_err_and(|e| e.starts_with("Cannot give a document the same name")),
 			|| format!("Save As onto {p:?}: {saved:?}"),
 		)?;
 	}
-	check(holds(&first, "one") && b.dirty() && b.path().as_deref() == Some(&*second), || {
-		"a refused Save As changed something".into()
-	})?;
+	check(
+		holds(&first, "one") && b.dirty() && b.path().as_deref() == Some(&*second),
+		|| "a refused Save As changed something".into(),
+	)?;
 	// Its own name is no other document's.
 	c.w.save_tab_to(&b, &second)?;
 	check(holds(&second, "more two") && !b.dirty(), || "not saved".into())?;
