@@ -135,40 +135,105 @@ pub fn quartiles(values: &[(f64, f64)]) -> (f64, f64, f64, f64, f64) {
 
 /// Weighted least squares for `y = Σ cₖ·fₖ(x)`; coefficients in the order of `basis`.
 pub fn least_squares(points: &[Point], basis: &[&dyn Fn(f64) -> f64]) -> Option<Vec<f64>> {
-	let k = basis.len();
-	let mut a = vec![vec![0.0; k + 1]; k];
-	for p in points {
-		let f: Vec<f64> = basis.iter().map(|b| b(p.x)).collect();
-		for i in 0..k {
-			for j in 0..k {
-				a[i][j] += p.w * f[i] * f[j];
-			}
-			a[i][k] += p.w * f[i] * p.y;
-		}
-	}
-	solve(a)
+	solve_wide(normal_equations(points.iter().map(|p| {
+		let row: Vec<f64> = basis.iter().map(|b| b(p.x)).collect();
+		(p.w, row, p.y)
+	})))
 }
 
-/// The solution of a linear system given as its augmented matrix (k rows of k+1), by Gauss-Jordan elimination
-/// with partial pivoting; `None` if the system is singular.
-pub fn solve(mut a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+/// A number as the sum of two doubles, about 32 digits: x⁸ of a year times the count leaves none of a double's 16.
+#[derive(Clone, Copy)]
+struct Wide(f64, f64);
+
+impl Wide {
+	/// a+b with its rounding error, for |a| ≥ |b|.
+	fn joined(a: f64, b: f64) -> Wide {
+		let s = a + b;
+		Wide(s, b - (s - a))
+	}
+	fn sum(a: f64, b: f64) -> Wide {
+		let s = a + b;
+		let t = s - a;
+		Wide(s, (a - (s - t)) + (b - t))
+	}
+	fn plus(self, o: Wide) -> Wide {
+		let (high, low) = (Wide::sum(self.0, o.0), Wide::sum(self.1, o.1));
+		let r = Wide::joined(high.0, high.1 + low.0);
+		Wide::joined(r.0, r.1 + low.1)
+	}
+	fn times(self, o: Wide) -> Wide {
+		let p = self.0 * o.0;
+		Wide::joined(p, self.0.mul_add(o.0, -p) + (self.0 * o.1 + self.1 * o.0))
+	}
+	fn minus_product(self, a: Wide, b: Wide) -> Wide {
+		let p = a.times(b);
+		self.plus(Wide(-p.0, -p.1))
+	}
+	fn over(self, o: Wide) -> Wide {
+		let mut rest = self;
+		let mut q = Wide(0.0, 0.0);
+		for _ in 0..3 {
+			let part = Wide(rest.0 / o.0, 0.0);
+			rest = rest.minus_product(part, o);
+			q = q.plus(part);
+		}
+		q
+	}
+}
+
+/// The augmented matrix of the normal equations of rows (weight, values, y).
+fn normal_equations(rows: impl Iterator<Item = (f64, Vec<f64>, f64)>) -> Vec<Vec<Wide>> {
+	let mut a: Vec<Vec<Wide>> = Vec::new();
+	for (w, row, y) in rows {
+		a.resize_with(row.len(), || vec![Wide(0.0, 0.0); row.len() + 1]);
+		for (sums, f) in a.iter_mut().zip(&row) {
+			let weighted = Wide(w, 0.0).times(Wide(*f, 0.0));
+			for (sum, g) in sums.iter_mut().zip(row.iter().chain([&y])) {
+				*sum = sum.plus(weighted.times(Wide(*g, 0.0)));
+			}
+		}
+	}
+	a
+}
+
+/// The solution of a linear system given as its augmented matrix (k rows of k+1); `None` if it is singular.
+pub fn solve(a: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+	solve_wide(
+		a.into_iter()
+			.map(|r| r.into_iter().map(|v| Wide(v, 0.0)).collect())
+			.collect(),
+	)
+}
+
+/// Gauss-Jordan elimination with partial pivoting, each unknown scaled by its place on the diagonal. A pivot that
+/// leaves less than six right digits counts as singular.
+fn solve_wide(mut a: Vec<Vec<Wide>>) -> Option<Vec<f64>> {
 	let k = a.len();
+	let scale: Vec<f64> = (0..k)
+		.map(|i| a[i][i].0.abs().sqrt().recip())
+		.map(|s| if s.is_finite() { s } else { 1.0 })
+		.collect();
+	for (row, s) in a.iter_mut().zip(&scale) {
+		for (v, t) in row.iter_mut().zip(scale.iter().chain([&1.0])) {
+			*v = v.times(Wide(*s, 0.0)).times(Wide(*t, 0.0));
+		}
+	}
 	for col in 0..k {
-		let pivot = (col..k).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
-		if a[pivot][col].abs() < 1e-300 {
+		let pivot = (col..k).max_by(|&i, &j| a[i][col].0.abs().total_cmp(&a[j][col].0.abs()))?;
+		if a[pivot][col].0.abs() < 1e-25 {
 			return None;
 		}
 		a.swap(col, pivot);
 		for row in 0..k {
 			if row != col {
-				let factor = a[row][col] / a[col][col];
+				let factor = a[row][col].over(a[col][col]);
 				for c in col..=k {
-					a[row][c] -= factor * a[col][c];
+					a[row][c] = a[row][c].minus_product(factor, a[col][c]);
 				}
 			}
 		}
 	}
-	Some((0..k).map(|i| a[i][k] / a[i][i]).collect())
+	Some((0..k).map(|i| a[i][k].over(a[i][i]).0 * scale[i]).collect())
 }
 
 /// Pearson correlation of weighted points.
@@ -224,17 +289,20 @@ pub fn med_med(points: &[Point]) -> Option<(f64, f64)> {
 	Some((m, intercept))
 }
 
-/// The inverse of a square matrix; `None` if it is singular.
-pub fn invert(m: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+/// The inverse of the square part of a matrix; `None` if it is singular.
+fn invert(m: &[Vec<Wide>]) -> Option<Vec<Vec<f64>>> {
 	let k = m.len();
 	let columns: Vec<Vec<f64>> = (0..k)
 		.map(|j| {
 			let aug = m
 				.iter()
 				.enumerate()
-				.map(|(i, row)| row.iter().copied().chain([f64::from(u8::from(i == j))]).collect())
+				.map(|(i, row)| {
+					let one = Wide(f64::from(u8::from(i == j)), 0.0);
+					row[..k].iter().copied().chain([one]).collect()
+				})
 				.collect();
-			solve(aug)
+			solve_wide(aug)
 		})
 		.collect::<Option<_>>()?;
 	Some((0..k).map(|i| columns.iter().map(|c| c[i]).collect()).collect())
@@ -343,6 +411,15 @@ pub fn sin_fit(points: &[Point], period: Option<f64>) -> Option<[f64; 4]> {
 /// `y = c/(1+a·ℯ^(−b·x))` (Logistic), with `+d` when `with_d` (LogisticD): a start from the linearized fit
 /// `ln(c/y−1) = ln(a)−b·x` over a scan of `c`, refined by Levenberg-Marquardt; LogisticD starts from Logistic's fit.
 pub fn logistic_fit(points: &[Point], with_d: bool) -> Option<Vec<f64>> {
+	// The search runs from the first x: with years, a is near ℯ^(2000*b) and no step moves it.
+	let first = points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+	let moved: Vec<Point> = points.iter().map(|p| Point { x: p.x - first, ..*p }).collect();
+	let mut fit = logistic_search(&moved, with_d)?;
+	fit[0] *= (fit[1] * first).exp();
+	Some(fit)
+}
+
+fn logistic_search(points: &[Point], with_d: bool) -> Option<Vec<f64>> {
 	let top = points.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
 	let model = |p: &[f64], x: f64| p[2] / (1.0 + p[0] * (-p[1] * x).exp());
 	let sse = |p: &[f64]| -> f64 { points.iter().map(|q| q.w * (q.y - model(p, q.x)).powi(2)).sum() };
@@ -1341,18 +1418,10 @@ fn multiple(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Repor
 	if y.len() <= p {
 		return Err(CasError::ti(235));
 	}
-	let mut aug = vec![vec![0.0; p + 1]; p];
-	for (row, yi) in design.iter().zip(&y) {
-		for i in 0..p {
-			for j in 0..p {
-				aug[i][j] += row[i] * row[j];
-			}
-			aug[i][p] += row[i] * yi;
-		}
-	}
+	let aug = normal_equations(design.iter().zip(&y).map(|(row, yi)| (1.0, row.clone(), *yi)));
 	let singular = || CasError::ti(40);
-	let cov = invert(&aug.iter().map(|r| r[..p].to_vec()).collect::<Vec<_>>()).ok_or_else(singular)?;
-	let b = solve(aug).ok_or_else(singular)?;
+	let cov = invert(&aug).ok_or_else(singular)?;
+	let b = solve_wide(aug).ok_or_else(singular)?;
 	let dot = |u: &[f64], v: &[f64]| u.iter().zip(v).map(|(a, b)| a * b).sum::<f64>();
 	let quad = |v: &[f64]| dot(v, &cov.iter().map(|row| dot(row, v)).collect::<Vec<_>>());
 	let fit: Vec<f64> = design.iter().map(|row| dot(row, &b)).collect();
@@ -1797,9 +1866,10 @@ mod tests {
 
 	#[test]
 	fn inverse_and_fits_with_a_given_period() {
-		let inv = invert(&[vec![2.0, 1.0], vec![1.0, 1.0]]).expect("regular");
+		let wide = |m: [[f64; 2]; 2]| m.map(|r| r.map(|v| Wide(v, 0.0)).to_vec());
+		let inv = invert(&wide([[2.0, 1.0], [1.0, 1.0]])).expect("regular");
 		assert_eq!(inv, vec![vec![1.0, -1.0], vec![-1.0, 2.0]]);
-		assert!(invert(&[vec![1.0, 2.0], vec![2.0, 4.0]]).is_none());
+		assert!(invert(&wide([[1.0, 2.0], [2.0, 4.0]])).is_none());
 		// Unequally spaced x with Period 12: y = −3·sin(x·π/6+2)−2 is 3·sin(x·π/6+2−π)−2 with a > 0.
 		let x = [0.0, 1.0, 2.5, 4.0, 7.0, 8.5, 11.0];
 		let y: Vec<f64> = x

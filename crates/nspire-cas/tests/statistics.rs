@@ -548,3 +548,34 @@ fn categories_include_and_voids() {
 		],
 	);
 }
+
+/// Years as x, the US population as y: the fit is that of the same data with x from 0. The exact values come from
+/// fractions.
+#[test]
+fn regressions_over_years_keep_their_digits() {
+	let Some(mut cas) = with_giac() else { return };
+	session(
+		&mut cas,
+		&[
+			("zs:=seq(n,n,0,20): xs:=zs+2000: us:=zs+1000000000: 0", "0"),
+			(
+				"ys:={282.2,285,287.6,290.1,292.8,295.5,298.4,301.2,304.1,306.8,309.3,311.6,313.9,316.1,318.4,320.7,\
+				 323.1,325.1,326.8,328.3,331.5}: 0",
+				"0",
+			),
+			("CubicReg xs,ys", "Done"),
+			("{stat.a*1000,stat.b,stat.c}", "{−0.802842,4.81562,−9625.6}"),
+			("QuartReg xs,ys", "Done"),
+			("{stat.a*1000,stat.b}", "{0.208112,−1.67402}"),
+			("MultReg ys,xs,xs^2,xs^3", "Done"),
+			("{stat.b0,stat.b1,stat.b2}", "{6.41173ᴇ6,−9625.6,4.81562}"),
+			("LinRegMx us,ys", "Done"),
+			("stat.m", "2.46519"),
+			("QuadReg us,ys", "Error: Argument error"),
+			("Logistic zs,ys", "Done"),
+			("{stat.b,stat.c,stat.RegEqn(10)}", "{0.036751,394.679,308.956}"),
+			("Logistic xs,ys", "Done"),
+			("{stat.b,stat.c,stat.RegEqn(2010)}", "{0.036751,394.679,308.956}"),
+		],
+	);
+}
