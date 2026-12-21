@@ -18,6 +18,7 @@ use nspire_doc::{Change, Edit, PageId, PaneId};
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
 use super::functable::{NO_FUNCTIONS, TableView, functions};
+use super::sheetstore::spawn;
 use super::wizards::Input;
 use crate::model::calcmenu::CARET;
 use crate::model::lists::{self as model, COLUMN_ROW, FORMULA_ROW, NAME_ROW, Pos, ROW_COL, Selection};
@@ -935,6 +936,8 @@ impl ListsView {
 			Key::x | Key::X if ctrl => self.cut(),
 			Key::v | Key::V if ctrl => self.paste(),
 			Key::Return | Key::KP_Enter => self.begin_edit(None),
+			Key::Menu => self.menu_at_cursor(),
+			Key::F10 if shift => self.menu_at_cursor(),
 			Key::Delete | Key::KP_Delete => self.clear_selection(),
 			Key::BackSpace => {
 				self.clear_selection();
@@ -1180,7 +1183,6 @@ impl ListsView {
 		let entries: Vec<_> = entries.into_iter().map(|(c, r, t)| (c, r, xml(t))).collect();
 		let formulas: Vec<_> = formulas.into_iter().map(|(c, f)| (c, f.map(xml))).collect();
 		let mut sheet = self.sheet.borrow().clone();
-		let mut jobs = Vec::new();
 		let mut edits = Vec::new();
 		for (column, formula) in formulas.iter().cloned() {
 			if let Some(col) = sheet.columns.get_mut(column) {
@@ -1210,7 +1212,6 @@ impl ListsView {
 						formula: formula.clone(),
 						data: String::new(),
 					});
-					jobs.push(model::Job::Cell(*column, *row, formula));
 				}
 				Some(value) => {
 					let cell = nspire_doc::apps::Cell {
@@ -1227,18 +1228,9 @@ impl ListsView {
 				}),
 			}
 		}
-		let changed: Vec<(usize, u32)> = entries.iter().map(|(c, r, _)| (*c, *r)).collect();
-		jobs.extend(model::dependents(&sheet, &changed));
-		// ponytail: one pass; cells that read a recomputed formula column wait for their own next edit.
-		let mut columns: Vec<usize> = formulas.iter().filter(|f| f.1.is_some()).map(|f| f.0).collect();
-		let touched: Vec<usize> = changed.iter().map(|c| c.0).chain(columns.iter().copied()).collect();
-		columns.extend(model::column_dependents(&sheet, &touched));
-		columns.dedup();
-		for c in columns {
-			if let Some(f) = sheet.columns[c].formula.clone() {
-				jobs.push(model::Job::Column(c, f));
-			}
-		}
+		let columns = formulas.iter().filter(|f| f.1.is_some()).map(|f| (f.0, 0));
+		let changed: Vec<(usize, u32)> = entries.iter().map(|(c, r, _)| (*c, *r)).chain(columns).collect();
+		let mut jobs = model::dependents(&sheet, &changed);
 		// Data Capture ▸ Automatic records the variable's value at once (TI run 6).
 		for (column, formula) in &formulas {
 			if let Some((name, true)) = formula.as_deref().and_then(model::capture_of) {
@@ -1324,8 +1316,13 @@ impl ListsView {
 			}
 			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),
+			"delete" => self.delete(),
+			// A name typed in the name cell links the column to that list.
+			text if p.row == NAME_ROW && text.starts_with("var:") => {
+				self.begin_edit(Some(text["var:".len()..].trim_end_matches(CARET).into()));
+			}
 			"switch-table" => self.switch_table(),
-			text if text.contains(CARET) => self.type_text(text),
+			text if text.contains(CARET) => self.type_text(text.strip_prefix("var:").unwrap_or(text)),
 			_ => {}
 		}
 	}
@@ -1468,9 +1465,7 @@ impl ListsView {
 	pub fn recalculate(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let sheet = self.sheet.borrow().clone();
-		let mut jobs = model::formula_cells(&sheet);
-		let columns = sheet.columns.iter().enumerate();
-		jobs.extend(columns.filter_map(|(c, col)| Some(model::Job::Column(c, col.formula.clone()?))));
+		let jobs = model::all_formulas(&sheet);
 		self.run(&tab, sheet, jobs, Vec::new());
 	}
 
@@ -1721,12 +1716,14 @@ impl ListsView {
 			{
 				return;
 			}
-			let test = model::test_arguments(&command).filter(|_| draw).map(|(function, args)| model::DrawnTest {
-				id: d.id,
-				column: r + 1,
-				function,
-				args,
-			});
+			let test = model::test_arguments(&command)
+				.filter(|_| draw)
+				.map(|(function, args)| model::DrawnTest {
+					id: d.id,
+					column: r + 1,
+					function,
+					args,
+				});
 			view.write_results(r, formula, test);
 		});
 	}
@@ -1910,43 +1907,50 @@ impl ListsView {
 		self.select(s);
 	}
 
+	fn menu_at_cursor(&self) {
+		let (m, p) = (self.metrics(), self.sel.get().cursor);
+		let x = self.col_x(&m, p.col.max(0) as usize).map_or(m.head, |(x, _)| x);
+		self.context_menu(x, self.row_y(&m, p.row) + m.row);
+	}
+
+	/// The right-click menu of the selection, at a point of the page.
 	fn context_menu(&self, x: f64, y: f64) {
 		let s = self.sel.get();
-		let m = gio::Menu::new();
-		let (insert, delete) = if s.columns() {
-			("Insert Column", "Delete Column")
-		} else if s.rows() {
-			("Insert Row", "Delete Row")
-		} else {
-			("Insert Cell", "Delete Cell")
-		};
-		m.append(Some(insert), Some("sheet.insert"));
-		m.append(Some(delete), Some("sheet.delete"));
-		let group = gio::SimpleActionGroup::new();
-		for (name, f) in [
-			("insert", ListsView::insert as fn(&ListsView)),
-			("delete", ListsView::delete),
-		] {
-			let a = gio::SimpleAction::new(name, None);
-			a.set_enabled(name != "insert" || self.may_insert(s));
-			let weak = self.weak();
-			a.connect_activate(move |_, _| {
-				if let Some(v) = weak.upgrade() {
-					f(&ListsView(v));
-				}
-			});
-			group.add_action(&a);
+		let menu = super::editor::action_menu(&model::context(&s), &|c| model::action(c).into());
+		let second = menu.item_link(1, gio::MENU_LINK_SECTION).and_downcast::<gio::Menu>();
+		if let (Some(m), false, false) = (second, s.columns(), s.rows()) {
+			m.prepend_submenu(Some("Variables"), &self.variables_menu());
 		}
-		self.root.insert_action_group("sheet", Some(&group));
-		let pop = gtk::PopoverMenu::from_model(Some(&m));
-		pop.set_parent(&self.overlay);
-		pop.set_has_arrow(false);
-		pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-		pop.connect_closed(|p| {
-			let p = p.clone();
-			glib::idle_add_local_once(move || super::take_off(&p));
+		super::functable::popup(&self.overlay, &menu, x, y);
+	}
+
+	/// The problem's variables; one types its name into the cell.
+	fn variables_menu(&self) -> gio::Menu {
+		let menu = gio::Menu::new();
+		let vars = self.tab.upgrade().map(|tab| {
+			let doc = tab.doc.borrow();
+			doc.problem(self.pane.problem)
+				.map(|p| p.variables())
+				.unwrap_or_default()
 		});
-		pop.popup();
+		let mut names: Vec<String> = vars
+			.unwrap_or_default()
+			.into_iter()
+			.filter(|v| !v.is_hidden())
+			.map(|v| v.name)
+			.collect();
+		names.sort_by_key(|n| n.to_lowercase());
+		for n in &names {
+			let item = gio::MenuItem::new(Some(n), None);
+			let command = format!("var:{n}{CARET}");
+			let action = format!("win.{}", model::action(&command));
+			item.set_action_and_target_value(Some(&action), Some(&command.to_variant()));
+			menu.append_item(&item);
+		}
+		if names.is_empty() {
+			menu.append(Some("<none>"), Some("win.unavailable"));
+		}
+		menu
 	}
 
 	// ----- the document -----
@@ -1962,7 +1966,7 @@ impl ListsView {
 	}
 
 	/// Read the page again from the document.
-	fn reload(&self, tab: &DocTab) {
+	pub(super) fn reload(&self, tab: &DocTab) {
 		if let Ok(App::Lists(s)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
 			*self.sheet.borrow_mut() = s;
 		}
@@ -2008,6 +2012,11 @@ impl ListsView {
 		}
 	}
 
+	/// Whether the page is shown by another view now.
+	pub(super) fn is_detached(&self) -> bool {
+		self.detached.get()
+	}
+
 	/// The page is re-rendered: this view never stores again.
 	pub fn detach(&self) {
 		self.detached.set(true);
@@ -2019,7 +2028,7 @@ impl ListsView {
 
 /// Apply `edits` to the page, and `variables` to the problem, as one step; `view`, when it still shows the page,
 /// reads it back (the others render again from the change).
-fn commit(
+pub(super) fn commit(
 	tab: &DocTab,
 	pane: PaneId,
 	view: Option<&ListsView>,
@@ -2135,14 +2144,20 @@ pub fn capture_now(tab: &DocTab) {
 }
 
 /// The number of the problem's next `zzz_pN` variable.
-fn first_free(tab: &DocTab, problem: usize) -> u32 {
+pub(super) fn first_free(tab: &DocTab, problem: usize) -> u32 {
 	let doc = tab.doc.borrow();
 	model::first_free(&doc.problem(problem).map(|p| p.variables()).unwrap_or_default())
 }
 
 /// What Draw stores beside the cell at `column`, `row` (0: the column's formula): its link, the variables and a Data &
 /// Statistics pane with the curve; and the page to show when the curve went on a new one.
-fn pane_edits(tab: &DocTab, pane: PaneId, column: usize, row: u32, d: model::Drawn) -> (Vec<Edit>, Option<PageId>) {
+pub(super) fn pane_edits(
+	tab: &DocTab,
+	pane: PaneId,
+	column: usize,
+	row: u32,
+	d: model::Drawn,
+) -> (Vec<Edit>, Option<PageId>) {
 	let PaneId { problem, page, .. } = pane;
 	let link = ListsEdit::SetLink {
 		column,
@@ -2158,81 +2173,4 @@ fn pane_edits(tab: &DocTab, pane: PaneId, column: usize, row: u32, d: model::Dra
 	let (curve, show) = super::datastats::curve_edits(tab, PageId { problem, page }, d.curve, d.window);
 	edits.extend(curve);
 	(edits, show)
-}
-
-/// Computes a run on the problem's engine; its results go into the document with its edits as one step, even when
-/// the view is gone by then (page changed). Edits that change nothing are dropped.
-fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
-	let settings = tab.doc.borrow().display_settings();
-	let cas = tab.cas(pane.problem);
-	let tab = tab.downgrade();
-	let model::Run {
-		names,
-		jobs,
-		values,
-		mut edits,
-		after: mut later,
-		mut show,
-		test,
-	} = job;
-	glib::spawn_future_local(async move {
-		let results = cas
-			.call(move |c| {
-				// A statistics column stores stat. and its StatN. copy in the problem, as TI does.
-				let stats = |c: &mut _| -> Vec<_> {
-					let all: Vec<(String, nspire_cas::Definition)> = nspire_cas::Cas::definitions(c);
-					all.into_iter().filter(|(n, _)| model::stat_variable(n)).collect()
-				};
-				let before = stats(c);
-				let test = test.map(|t| {
-					let held = model::argument_values(c, &t.args, &values, &settings);
-					(t, held)
-				});
-				let r = model::compute(c, &names, jobs, values, &settings);
-				(r, before, stats(c), test)
-			})
-			.await;
-		let (Some(tab), Some((results, before, after, test))) = (tab.upgrade(), results) else {
-			return;
-		};
-		if let (Some((t, held)), Ok(_)) = (test, &results) {
-			let drawn = model::drawn_test(t.id, &t.function, &t.args, &held, first_free(&tab, pane.problem));
-			if let Some(d) = drawn {
-				(later, show) = pane_edits(&tab, pane, t.column, 0, d);
-			}
-		}
-		let variables = {
-			let doc = tab.doc.borrow();
-			let vars = doc.problem(pane.problem).map(|p| p.variables()).unwrap_or_default();
-			crate::model::doc::variable_edits(pane.problem, &vars, &before, &after)
-		};
-		let view = weak.upgrade().map(ListsView).filter(|v| !v.detached.get());
-		match results {
-			Ok(more) => {
-				edits.extend(more);
-				if let Ok(App::Lists(now)) = tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
-					model::drop_unchanged(&now, &mut edits);
-				}
-				if edits.is_empty()
-					&& later.is_empty()
-					&& let Some(v) = &view
-				{
-					v.reload(&tab);
-				}
-				if commit(&tab, pane, view.as_ref(), "Edit Spreadsheet", edits, variables, later)
-					&& let Some(page) = show
-				{
-					tab.go_to(page);
-				}
-			}
-			Err(msg) => {
-				if let Some(v) = &view {
-					v.reload(&tab);
-				}
-				if let Some(w) = tab.window() {
-					dialogs::show_error(w.win.upcast_ref(), msg);
-				}
-			}
-		}
-	});
 }

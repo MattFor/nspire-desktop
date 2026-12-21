@@ -860,7 +860,7 @@ pub async fn confirm_close(w: &Window, tab: &DocTab, can_cancel: bool) -> bool {
 	if !super::scripteditor::close_all(tab).await {
 		return false;
 	}
-	tab.flush();
+	tab.flush_all();
 	if !tab.dirty() {
 		return true;
 	}

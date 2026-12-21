@@ -200,6 +200,8 @@ pub struct TabInner {
 	cas: RefCell<HashMap<usize, InUse>>,
 	/// The Calculator entries that run.
 	pub(super) runs: RefCell<Vec<calc::Run>>,
+	/// Spreadsheet stores that wait for their values.
+	pub(super) stores: RefCell<Vec<Rc<super::sheetstore::Pending>>>,
 	/// Set once a variable changed: math box results stored before may be out of date.
 	pub vars_changed: Cell<bool>,
 	/// The math boxes whose run made the change that is being applied ([`notes::follow`] takes them).
@@ -320,6 +322,7 @@ impl DocTab {
 			path: RefCell::new(path),
 			seen: RefCell::default(),
 			steps: RefCell::new(Steps::default()),
+			stores: RefCell::default(),
 			page: Cell::new(PageId { problem: 0, page: 0 }),
 			active: Cell::new(0),
 			root,
@@ -822,6 +825,12 @@ impl DocTab {
 		self.flush_views(true);
 	}
 
+	/// [`DocTab::flush`], and what a spreadsheet still computes is in the document too: before Save and Close.
+	pub fn flush_all(&self) {
+		self.flush();
+		super::sheetstore::settle(self);
+	}
+
 	/// Undo and Redo leave Calculator and Graphs entry lines alone: storing one would become the step they act on.
 	fn flush_views(&self, entry_lines: bool) {
 		let views = self.views.borrow().clone();
@@ -842,7 +851,7 @@ impl DocTab {
 	/// Write the document to `path`, or to the file that a link there names; marks it saved under that name. After an
 	/// error the file is as it was and the document is still unsaved.
 	pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
-		self.flush();
+		self.flush_all();
 		let bytes = self.doc.borrow().save().map_err(|e| e.to_string())?;
 		files::write(path, &bytes).map_err(|e| errors::save(path, &e))?;
 		*self.seen.borrow_mut() = std::fs::metadata(path).ok().map(|m| files::Seen::new(&m, &bytes));
@@ -858,7 +867,7 @@ impl DocTab {
 
 	/// The document as `.tns` bytes, pending typing included.
 	pub fn bytes(&self) -> Result<Vec<u8>, String> {
-		self.flush();
+		self.flush_all();
 		self.doc.borrow().save().map_err(|e| e.to_string())
 	}
 
@@ -1049,6 +1058,7 @@ impl DocTab {
 	/// Undo the last step.
 	pub fn undo(&self) {
 		self.flush_views(false);
+		super::sheetstore::settle(self);
 		if calc::undo_run(self) {
 			return;
 		}
@@ -1062,6 +1072,7 @@ impl DocTab {
 	/// Redo the last undone step.
 	pub fn redo(&self) {
 		self.flush_views(false);
+		super::sheetstore::settle(self);
 		let changes = self.doc.borrow_mut().redo();
 		if let Some(c) = changes {
 			self.steps.borrow_mut().redid();

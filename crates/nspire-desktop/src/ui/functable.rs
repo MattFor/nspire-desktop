@@ -135,6 +135,20 @@ pub(super) fn functions(tab: &DocTab, pane: PaneId) -> Vec<TableColumn> {
 		.collect()
 }
 
+/// Open the right-click menu of a page at a point of `overlay`.
+pub(super) fn popup(overlay: &gtk::Overlay, menu: &gio::Menu, x: f64, y: f64) {
+	let pop = gtk::PopoverMenu::from_model(Some(menu));
+	pop.set_parent(overlay);
+	pop.set_has_arrow(false);
+	pop.set_halign(gtk::Align::Start);
+	pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+	pop.connect_closed(|p| {
+		let p = p.clone();
+		glib::idle_add_local_once(move || super::take_off(&p));
+	});
+	pop.popup();
+}
+
 /// Take the split-screen table on `pane` off its page, as one step. An application that also holds cells shows them.
 pub(super) fn remove(tab: &DocTab, pane: PaneId) {
 	let holds = |s: &Spreadsheet| {
@@ -256,7 +270,7 @@ impl TableView {
 			v.go(spot);
 			if g.current_button() == gdk::BUTTON_SECONDARY {
 				let menu = super::editor::action_menu(model::TABLE_CONTEXT, &|c| model::action(c).into());
-				v.popup(&menu, x, y);
+				popup(&v.overlay, &menu, x, y);
 			} else if mark {
 				v.choose();
 			} else if n == 2 {
@@ -925,7 +939,7 @@ impl TableView {
 		self.root.insert_action_group("table", Some(&group));
 		let h = self.grid.row_height();
 		if let Some((x, _)) = self.col_x(h, at.col) {
-			self.popup(&menu, x, h);
+			popup(&self.overlay, &menu, x, h);
 		}
 	}
 
@@ -946,19 +960,6 @@ impl TableView {
 				None => {}
 			}
 		});
-	}
-
-	fn popup(&self, menu: &gio::Menu, x: f64, y: f64) {
-		let pop = gtk::PopoverMenu::from_model(Some(menu));
-		pop.set_parent(&self.overlay);
-		pop.set_has_arrow(false);
-		pop.set_halign(gtk::Align::Start);
-		pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-		pop.connect_closed(|p| {
-			let p = p.clone();
-			glib::idle_add_local_once(move || super::take_off(&p));
-		});
-		pop.popup();
 	}
 
 	/// Ctrl+T: a Lists page shows its cells again, a split-screen table goes.

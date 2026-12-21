@@ -1,6 +1,9 @@
 //! Lists & Spreadsheet pages a document can hold but TI never writes, and menu rules that must hold on every path.
 
 mod clip;
+mod context;
+mod full_page;
+mod open_cell;
 mod pvalue;
 mod rows;
 mod table;
@@ -16,6 +19,9 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_select_range", rows::editor_lists_select_range),
 	("editor_lists_table_menu", table::editor_lists_table_menu),
 	("editor_lists_shade_p_value", pvalue::editor_lists_shade_p_value),
+	("editor_lists_open_cell", open_cell::editor_lists_open_cell),
+	("editor_lists_context_menu", context::editor_lists_context_menu),
+	("editor_lists_full_page", full_page::editor_lists_full_page),
 ];
 
 const PANE: PaneId = PaneId {

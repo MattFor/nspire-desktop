@@ -12,7 +12,7 @@ use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::format::DisplaySettings;
 use nspire_math::name_key;
 
-use super::calcmenu::Item::{self, Insert, Off, Sub};
+use super::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 use super::wizards::{DIALOGS, Dialog};
 
 /// The whole column is selected (Up from the name cell).
@@ -24,6 +24,71 @@ pub const FORMULA_ROW: i32 = 0;
 /// The last data row.
 pub const LAST_ROW: i32 = MAX_ROWS as i32;
 
+const RESIZE: Item = Sub(
+	"Resize",
+	&[
+		Insert("Resize Column Width", "resize-width"),
+		Insert("Maximize Column Width", "max-width"),
+		Insert("Minimize Column Width", "min-width"),
+		Insert("Resize Row Height", "resize-height"),
+	],
+);
+
+const CAPTURE: Item = Sub(
+	"Data Capture",
+	&[Insert("Automatic", "capture:1"), Insert("Manual", "capture:0")],
+);
+
+const DATA: Item = Sub(
+	"Data",
+	&[
+		Insert("Generate Sequence", "sequence"),
+		CAPTURE,
+		Insert("Fill", "fill"),
+		Insert("Clear Data", "clear"),
+		Sub(
+			"Random",
+			&[
+				Insert("Number", "rand(▮)"),
+				Insert("Integer", "randInt(▮)"),
+				Insert("Binomial", "randBin(▮)"),
+				Insert("Normal", "randNorm(▮)"),
+				Insert("Sample", "randSamp(▮)"),
+			],
+		),
+		Sub(
+			"List Math",
+			&[
+				Insert("Minimum", "min(▮)"),
+				Insert("Maximum", "max(▮)"),
+				Insert("Mean", "mean(▮)"),
+				Insert("Median", "median(▮)"),
+				Insert("Sum of Elements", "sum(▮)"),
+				Insert("Product of Elements", "product(▮)"),
+				Insert("Sample Standard Deviation", "stDevSamp(▮)"),
+				Insert("Sample Variance", "varSamp(▮)"),
+				Insert("Population Standard Deviation", "stDevPop(▮)"),
+				Insert("Population Variance", "varPop(▮)"),
+			],
+		),
+		Sub(
+			"List Operations",
+			&[
+				Insert("Cumulative Sum List", "cumulativeSum(▮)"),
+				Insert("Difference List", "ΔList(▮)"),
+				Insert("Augment", "augment(▮)"),
+				Insert("Convert Matrix to List", "mat▶list(▮)"),
+				Insert("Left", "left(▮)"),
+				Insert("Mid", "mid(▮)"),
+				Insert("Right", "right(▮)"),
+			],
+		),
+		// ponytail: Data & Statistics has no summary plot yet.
+		Off("Summary Plot"),
+		Insert("Quick Graph", "quick-graph"),
+	],
+);
+
 /// TI's application menu (ui-reference 12.16, labels and order as TI 6.3 shows them). Items with a plain word run
 /// that command on the page; items with [`super::calcmenu::CARET`] type their text into the cell; the rest are shown
 /// insensitive.
@@ -32,15 +97,7 @@ pub const MENU: &[Item] = &[
 		"Actions",
 		&[
 			Insert("Move Column", "move-column"),
-			Sub(
-				"Resize",
-				&[
-					Insert("Resize Column Width", "resize-width"),
-					Insert("Maximize Column Width", "max-width"),
-					Insert("Minimize Column Width", "min-width"),
-					Insert("Resize Row Height", "resize-height"),
-				],
-			),
+			RESIZE,
 			Sub(
 				"Select",
 				&[
@@ -62,58 +119,7 @@ pub const MENU: &[Item] = &[
 			Insert("Insert Column", "insert-column"),
 		],
 	),
-	Sub(
-		"Data",
-		&[
-			Insert("Generate Sequence", "sequence"),
-			Sub(
-				"Data Capture",
-				&[Insert("Automatic", "capture:1"), Insert("Manual", "capture:0")],
-			),
-			Insert("Fill", "fill"),
-			Insert("Clear Data", "clear"),
-			Sub(
-				"Random",
-				&[
-					Insert("Number", "rand(▮)"),
-					Insert("Integer", "randInt(▮)"),
-					Insert("Binomial", "randBin(▮)"),
-					Insert("Normal", "randNorm(▮)"),
-					Insert("Sample", "randSamp(▮)"),
-				],
-			),
-			Sub(
-				"List Math",
-				&[
-					Insert("Minimum", "min(▮)"),
-					Insert("Maximum", "max(▮)"),
-					Insert("Mean", "mean(▮)"),
-					Insert("Median", "median(▮)"),
-					Insert("Sum of Elements", "sum(▮)"),
-					Insert("Product of Elements", "product(▮)"),
-					Insert("Sample Standard Deviation", "stDevSamp(▮)"),
-					Insert("Sample Variance", "varSamp(▮)"),
-					Insert("Population Standard Deviation", "stDevPop(▮)"),
-					Insert("Population Variance", "varPop(▮)"),
-				],
-			),
-			Sub(
-				"List Operations",
-				&[
-					Insert("Cumulative Sum List", "cumulativeSum(▮)"),
-					Insert("Difference List", "ΔList(▮)"),
-					Insert("Augment", "augment(▮)"),
-					Insert("Convert Matrix to List", "mat▶list(▮)"),
-					Insert("Left", "left(▮)"),
-					Insert("Mid", "mid(▮)"),
-					Insert("Right", "right(▮)"),
-				],
-			),
-			// ponytail: Data & Statistics has no summary plot yet.
-			Off("Summary Plot"),
-			Insert("Quick Graph", "quick-graph"),
-		],
-	),
+	DATA,
 	// The Calculator's dialogs (`stat:` and the dialog's id), Stat Calculations without Correlation Matrix.
 	Sub(
 		"Statistics",
@@ -257,6 +263,63 @@ pub const TABLE_CONTEXT: &[Item] = &[
 	EDIT_EXPRESSION,
 	TABLE_RESIZE,
 ];
+
+/// The right-click menu of the selection, in sections. The formula cell's, the name cell's and a column's have TI's
+/// order; those of cells and rows follow TI's texts [inferred]. The view puts `Variables` first in the second section of
+/// the cells that take text.
+pub fn context(s: &Selection) -> Vec<Item> {
+	let (c0, c1, r0, r1) = s.rect();
+	let several = |one: Item, more: Item, many: bool| if many { more } else { one };
+	let (cut, copy, paste) = (Action("Cut", "cut"), Action("Copy", "copy"), Action("Paste", "paste"));
+	let quick = Insert("Quick Graph", "quick-graph");
+	let mut out = vec![cut, copy, paste, Separator];
+	let rest = if s.columns() {
+		vec![
+			Insert("Insert Column", "insert-column"),
+			several(
+				Insert("Delete Column", "delete"),
+				Insert("Delete Columns", "delete"),
+				c1 > c0,
+			),
+			Insert("Move Column", "move-column"),
+			RESIZE,
+			DATA,
+		]
+	} else if s.rows() {
+		vec![
+			Insert("Insert Row", "insert-row"),
+			several(Insert("Delete Row", "delete"), Insert("Delete Rows", "delete"), r1 > r0),
+			Insert("Resize Row", "resize-height"),
+		]
+	} else if s.cursor.row == NAME_ROW {
+		out.remove(1);
+		vec![Separator, RESIZE, quick]
+	} else if s.cursor.row == FORMULA_ROW {
+		vec![
+			Insert("Generate Sequence", "sequence"),
+			CAPTURE,
+			Insert("Clear Data", "clear"),
+			Separator,
+			RESIZE,
+			quick,
+		]
+	} else {
+		vec![
+			Insert("Insert Cell", "insert-cell"),
+			several(
+				Insert("Delete Cell", "delete"),
+				Insert("Delete Cells", "delete"),
+				c1 > c0 || r1 > r0,
+			),
+			Insert("Fill", "fill"),
+			Separator,
+			RESIZE,
+			quick,
+		]
+	};
+	out.extend(rest);
+	out
+}
 
 /// The whole row is selected (Left from column A).
 pub const ROW_COL: i32 = -1;
@@ -852,7 +915,12 @@ pub fn test_arguments(command: &str) -> Option<(String, Vec<String>)> {
 	let (name, args) = command.trim().trim_end_matches(": stat.results").split_once(' ')?;
 	let call = format!("{name}({args})");
 	let (name, args) = arguments(&call)?;
-	Some((name.to_owned(), args.iter().map(|a| a.replace('−', "-").split_whitespace().collect()).collect()))
+	Some((
+		name.to_owned(),
+		args.iter()
+			.map(|a| a.replace('−', "-").split_whitespace().collect())
+			.collect(),
+	))
 }
 
 /// The values of a test's arguments (`a[]` as `{1,2,3}`), which Draw stores in the problem [TI].
@@ -1356,15 +1424,18 @@ impl<'a> Formulas<'a> {
 		let columns = sheet.columns.iter().enumerate();
 		names.extend(columns.filter_map(|(c, col)| Some((name_key(col.name.as_deref()?), c))));
 		for (c, col) in sheet.columns.iter().enumerate() {
-			for x in col.cells.iter().filter(|x| x.formula.starts_with('=')) {
-				let refs = substitute(&x.formula, |_| String::new()).1;
+			let column = col.formula.as_deref().filter(|f| !is_capture(f)).map(|f| (0, f));
+			// A formula column's cells hold its values, `=3.` with `3.`: there is nothing to compute.
+			let value = |x: &Cell| column.is_some() && x.formula[1..] == x.data && is_number(&x.data);
+			let cells = col.cells.iter().filter(|x| x.formula.starts_with('=') && !value(x));
+			for (row, formula) in column.into_iter().chain(cells.map(|x| (x.row, x.formula.as_str()))) {
+				let refs = substitute(formula, |_| String::new()).1;
 				let mut nodes = Vec::new();
-				let words = x
-					.formula
-					.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'));
+				let words = formula.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'));
 				for w in words.filter(|w| !w.is_empty() && !names.is_empty()) {
-					if let Some(&c) = names.get(&name_key(w)) {
-						nodes.push((c, 1));
+					// `=seq(n^2,n,1,5)` in a column named n reads no list.
+					if let Some(&k) = names.get(&name_key(w)).filter(|&&k| row > 0 || k != c) {
+						nodes.push((k, 1));
 					}
 				}
 				// Past the cap the formula is an error whatever its cells hold, so it reads nothing.
@@ -1386,46 +1457,56 @@ impl<'a> Formulas<'a> {
 				for &n in &nodes {
 					f.readers.entry(n).or_default().push(f.cells.len());
 				}
-				f.cells.push((c, x.row, &x.formula));
+				f.cells.push((c, row, formula));
 				f.reads.push(nodes);
 			}
 		}
 		f
 	}
 
-	/// The formulas that read a `changed` cell, then the ones that read those; changed cells are not among them.
+	/// The nodes that hold row `r` of column `c`, the smallest first; row 0, the whole column, is in each node of it
+	/// that a formula reads.
+	fn nodes(&self, c: usize, r: u32) -> Vec<(usize, usize)> {
+		if r == 0 {
+			return self.readers.keys().copied().filter(|n| n.0 == c).collect();
+		}
+		let up = std::iter::successors(Some(r as usize + LEAVES), |n| Some(n / 2).filter(|&n| n >= 1));
+		up.map(|n| (c, n)).collect()
+	}
+
+	/// The formulas in a `changed` place, those that read one, then the ones that read those.
 	fn reach(&self, changed: &[(usize, u32)]) -> Vec<bool> {
-		let skip: HashSet<(usize, u32)> = changed.iter().copied().collect();
-		let mut dirty = vec![false; self.cells.len()];
+		let stored: HashSet<(usize, u32)> = changed.iter().copied().collect();
+		let mut dirty: Vec<bool> = self.cells.iter().map(|x| stored.contains(&(x.0, x.1))).collect();
 		let mut seen = HashSet::new();
 		let mut queue = changed.to_vec();
 		while let Some((c, r)) = queue.pop() {
-			// A node seen before has its readers marked, and so has every node above it.
-			let mut n = r as usize + LEAVES;
-			while n >= 1 && seen.insert((c, n)) {
-				for &j in self.readers.get(&(c, n)).into_iter().flatten() {
-					let (jc, jr, _) = self.cells[j];
-					if !dirty[j] && !skip.contains(&(jc, jr)) {
+			for n in self.nodes(c, r) {
+				if !seen.insert(n) {
+					// A cell's node seen before has its readers marked, and so has every node above it.
+					if r > 0 {
+						break;
+					}
+					continue;
+				}
+				for &j in self.readers.get(&n).into_iter().flatten() {
+					if !dirty[j] {
 						dirty[j] = true;
-						queue.push((jc, jr));
+						queue.push((self.cells[j].0, self.cells[j].1));
 					}
 				}
-				n /= 2;
 			}
 		}
 		dirty
 	}
 
 	/// The `todo` formulas as jobs, each after the `todo` formulas it reads (Kahn's algorithm). A node waits for the
-	/// `todo` cells below it; cells in a cycle, and cells that wait for one, are left out.
+	/// `todo` formulas below it. Last come those in a cycle, and those that wait for one.
 	fn order(&self, todo: &[bool]) -> Vec<Job> {
-		let up = |c: usize, r: u32| {
-			std::iter::successors(Some(r as usize + LEAVES), |n| Some(n / 2).filter(|&n| n >= 1)).map(move |n| (c, n))
-		};
 		let mut pending: HashMap<(usize, usize), u32> = HashMap::new();
 		for (i, &(c, r, _)) in self.cells.iter().enumerate() {
 			if todo[i] {
-				for n in up(c, r) {
+				for n in self.nodes(c, r) {
 					*pending.entry(n).or_default() += 1;
 				}
 			}
@@ -1439,8 +1520,11 @@ impl<'a> Formulas<'a> {
 		let mut jobs = Vec::new();
 		while let Some(i) = ready.pop_front() {
 			let (c, r, formula) = self.cells[i];
-			jobs.push(Job::Cell(c, r, formula.to_owned()));
-			for n in up(c, r) {
+			jobs.push(match r {
+				0 => Job::Follow(c, formula.to_owned()),
+				_ => Job::Cell(c, r, formula.to_owned()),
+			});
+			for n in self.nodes(c, r) {
 				let left = pending.get_mut(&n).map_or(0, |p| {
 					*p -= 1;
 					*p
@@ -1456,21 +1540,39 @@ impl<'a> Formulas<'a> {
 				}
 			}
 		}
+		let stuck = (0..self.cells.len()).filter(|&i| todo[i] && waits[i] > 0);
+		jobs.extend(stuck.map(|i| Job::Circular(self.cells[i].0, self.cells[i].1, self.cells[i].2.to_owned())));
 		jobs
 	}
 }
 
-/// Every formula cell as a job, each after the cells it reads (Actions ▸ Recalculate). Cells in a cycle are left out.
-pub fn formula_cells(sheet: &Spreadsheet) -> Vec<Job> {
+/// A Data Capture column formula: it leaves its cells alone; its values come from [`Job::Capture`].
+fn is_capture(formula: &str) -> bool {
+	let f = formula.trim_start_matches('=').trim_start();
+	f.to_lowercase().starts_with("capture(")
+}
+
+/// Every formula as a job, each after the ones it reads (Actions ▸ Recalculate).
+pub fn all_formulas(sheet: &Spreadsheet) -> Vec<Job> {
 	let f = Formulas::new(sheet, &[]);
 	f.order(&vec![true; f.cells.len()])
 }
 
-/// The cells to compute again after `changed` cells changed, as jobs, each after the cells it reads: formula cells
-/// that read a changed cell, then the ones that read those. Cells in a cycle are left out.
+/// What to compute after `changed` cells were stored (row 0: the column's formula, or its whole list), as jobs, each
+/// after the ones it reads: the formulas stored there, those that read a changed cell, then the ones that read those.
 pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<Job> {
 	let f = Formulas::new(sheet, &[]);
-	f.order(&f.reach(changed))
+	let mut jobs = f.order(&f.reach(changed));
+	for j in &mut jobs {
+		if let Job::Follow(c, formula) = j
+			&& changed.contains(&(*c, 0))
+		{
+			*j = Job::Column(*c, std::mem::take(formula));
+		}
+	}
+	// A column that a cell closed a circle through keeps its values; the cell has the error.
+	jobs.retain(|j| !matches!(j, Job::Circular(c, 0, _) if !changed.contains(&(*c, 0))));
+	jobs
 }
 
 /// Most cells one formula may read, and most text its references may expand to: one full page. Past either the
@@ -1482,6 +1584,8 @@ pub const MAX_TEXT: usize = 8 << 20;
 pub const MAX_RUN_TEXT: usize = 32 * MAX_TEXT;
 /// TI's error code past [`MAX_READ`] **\[inferred\]**: 670 Low Memory.
 const TOO_BIG: u16 = 670;
+/// TI's error code of a formula that reads itself **\[inferred\]**: 190 Circular definition.
+const CIRCULAR: u16 = 190;
 
 /// The cells a reference reads, row by row; a column reads to its last stored row (`last`).
 fn cells_of(r: Ref, last: &HashMap<usize, u32>) -> Vec<(usize, u32)> {
@@ -1494,11 +1598,12 @@ fn cells_of(r: Ref, last: &HashMap<usize, u32>) -> Vec<(usize, u32)> {
 }
 
 /// The text a reference stands for in an expression: a value in brackets, a list for a range or column, `_` for
-/// an empty cell.
+/// an empty cell, `undef` for one with an error.
 fn ref_value(r: Ref, values: &HashMap<(usize, u32), String>, last: &HashMap<usize, u32>) -> String {
 	let items: Vec<String> = cells_of(r, last)
 		.into_iter()
 		.map(|k| match values.get(&k).filter(|v| !v.is_empty()) {
+			Some(v) if v.starts_with(nspire_doc::apps::CELL_ERROR) => "undef".to_owned(),
 			Some(v) => format!("({v})"),
 			None => "_".to_owned(),
 		})
@@ -1571,29 +1676,16 @@ pub fn followers(sheet: &Spreadsheet, names: &[String]) -> Vec<Job> {
 	let bound: Vec<usize> = (0..sheet.columns.len())
 		.filter(|&c| sheet.columns[c].name.as_deref().is_some_and(stored))
 		.collect();
-	// Row 1 reaches the readers of the whole column, also when the list is empty now.
-	let cells: Vec<(usize, u32)> = bound
-		.iter()
-		.flat_map(|&c| sheet.columns[c].cells.iter().map(move |x| (c, x.row)).chain([(c, 1)]))
-		.chain((0..names.len()).map(|k| (outside_column(sheet, k), 1)))
-		.collect();
+	let outside = (0..names.len()).map(|k| outside_column(sheet, k));
+	let changed: Vec<(usize, u32)> = bound.iter().copied().chain(outside).map(|c| (c, 0)).collect();
 	let f = Formulas::new(sheet, names);
-	let mut jobs = f.order(&f.reach(&cells));
-	let mut columns = column_dependents(sheet, &bound);
-	for (c, col) in sheet.columns.iter().enumerate() {
-		let reads = col
-			.formula
-			.as_deref()
-			.is_some_and(|f| names.iter().any(|n| mentions(f, n)));
-		if reads && !columns.contains(&c) && !bound.contains(&c) {
-			columns.push(c);
-		}
+	let mut todo = f.reach(&changed);
+	// The bound columns have their lists already.
+	for (t, x) in todo.iter_mut().zip(&f.cells) {
+		*t &= !(x.1 == 0 && bound.contains(&x.0));
 	}
-	jobs.extend(
-		columns
-			.into_iter()
-			.filter_map(|c| Some(Job::Column(c, sheet.columns[c].formula.clone()?))),
-	);
+	let mut jobs = f.order(&todo);
+	jobs.retain(|j| !matches!(j, Job::Circular(_, 0, _)));
 	jobs
 }
 
@@ -1602,8 +1694,12 @@ pub fn followers(sheet: &Spreadsheet, names: &[String]) -> Vec<Job> {
 pub enum Job {
 	/// A cell and its formula.
 	Cell(usize, u32, String),
-	/// A column formula.
+	/// A column formula just typed: when it fails, nothing is stored.
 	Column(usize, String),
+	/// A column formula that reads what changed: when it fails, the column shows the error.
+	Follow(usize, String),
+	/// A formula whose value depends on itself: a cell, or a column formula (row 0).
+	Circular(usize, u32, String),
 	/// A statistics dialog's column formula: its values, and their labels into the column before it.
 	Results(usize, String),
 	/// Data Capture: the variable's value into the column's next row; unless `always`, only when it differs from the
@@ -1719,32 +1815,11 @@ fn stat_statement(text: &str) -> Option<(String, Option<String>)> {
 	Some((format!("{head} {}{tail}: stat.results", &t[open + 1..close]), group))
 }
 
-/// Formula columns other than `changed` whose formula reads a cell of a changed column, or its list name.
-pub fn column_dependents(sheet: &Spreadsheet, changed: &[usize]) -> Vec<usize> {
-	let names: Vec<&str> = changed
-		.iter()
-		.filter_map(|&k| sheet.columns.get(k)?.name.as_deref())
-		.collect();
-	let mut out = Vec::new();
-	for (i, col) in sheet.columns.iter().enumerate() {
-		let Some(f) = col.formula.as_deref().filter(|_| !changed.contains(&i)) else {
-			continue;
-		};
-		let (_, refs) = substitute(f, |_| String::new());
-		let reads =
-			refs.iter().any(|r| changed.iter().any(|&k| r.reads_column(k))) || names.iter().any(|n| mentions(f, n));
-		if reads {
-			out.push(i);
-		}
-	}
-	out
-}
-
 /// Computes in order on `cas`: each formula with its references replaced by the values so far. A cell's value is
 /// the engine's full-precision result or its error text; a column formula fills the column from row 1 and fails
 /// as a whole. Before a column formula, and before a cell formula that names one, the `names` of columns are defined
-/// as their lists so far. A formula that
-/// reads too much ([`MAX_READ`]) gives TI's memory error before anything is expanded.
+/// as their lists so far. A formula that reads too much ([`MAX_READ`]) gives TI's memory error before anything is
+/// expanded; one that reads itself gives TI's circular definition error [inferred].
 pub fn compute(
 	cas: &mut impl Cas,
 	names: &[(usize, String)],
@@ -1785,21 +1860,24 @@ pub fn compute(
 			}
 			continue;
 		}
-		// A Data Capture column formula leaves its cells alone; its values come from Job::Capture.
-		let capture = |f: &str| {
-			f.trim_start_matches('=')
-				.trim_start()
-				.to_lowercase()
-				.starts_with("capture(")
-		};
-		if matches!(&job, Job::Column(_, f) if capture(f)) {
+		if let Job::Circular(column, row, formula) = job {
+			let data = nspire_cas::CasError::ti(CIRCULAR).display();
+			if row == 0 {
+				return Err(data);
+			}
+			values.insert((column, row), data.clone());
+			let cell = Cell { row, formula, data };
+			out.push(ListsEdit::SetCell { column, cell });
 			continue;
 		}
 		let (formula, every) = match &job {
 			Job::Cell(_, _, f) => (f.clone(), false),
-			Job::Column(_, f) | Job::Results(_, f) => (f.clone(), true),
-			Job::Capture(..) => continue,
+			Job::Column(_, f) | Job::Results(_, f) | Job::Follow(_, f) => (f.clone(), true),
+			Job::Capture(..) | Job::Circular(..) => continue,
 		};
+		if every && is_capture(&formula) {
+			continue;
+		}
 		let mut stat = false;
 		for ((c, name), stale) in names.iter().zip(&mut stale) {
 			if *stale && (every || mentions(&formula, name)) {
@@ -1843,7 +1921,7 @@ pub fn compute(
 			}
 			result
 		};
-		let results = matches!(job, Job::Results(..));
+		let (results, follow) = (matches!(job, Job::Results(..)), matches!(job, Job::Follow(..)));
 		match job {
 			Job::Cell(column, row, formula) => {
 				let data = result.map_or_else(|e| e, |n| nspire_math::to_linear(&n));
@@ -1860,14 +1938,15 @@ pub fn compute(
 					cell: Cell { row, formula, data },
 				});
 			}
-			Job::Capture(..) => {}
-			Job::Column(column, _) | Job::Results(column, _) => {
-				let node = result?;
+			Job::Capture(..) | Job::Circular(..) => {}
+			Job::Column(column, _) | Job::Results(column, _) | Job::Follow(column, _) => {
 				let mut labels = None;
-				let items = match &node {
+				let items = match &result {
+					Err(e) if follow => vec![e.clone()],
+					Err(e) => return Err(e.clone()),
 					// A statistics command's column: the labels of stat.results for the column before, its values
 					// from stat.values, where a list is written out (TI's Resid), not `"{...}"` [TI].
-					nspire_math::MathNode::Matrix(rows) if stat => {
+					Ok(nspire_math::MathNode::Matrix(rows)) if stat => {
 						let at = |r: &Vec<nspire_math::MathNode>, i: usize| {
 							r.get(i).map(nspire_math::to_linear).unwrap_or_default()
 						};
@@ -1882,8 +1961,8 @@ pub fn compute(
 							_ => rows.iter().map(|r| at(r, 1)).collect(),
 						}
 					}
-					_ => {
-						let value = nspire_math::to_linear(&node);
+					Ok(node) => {
+						let value = nspire_math::to_linear(node);
 						// Another command (`Define …`) leaves the column as it is.
 						if value == "Done" {
 							continue;
@@ -2591,7 +2670,8 @@ mod tests {
 		jobs.into_iter()
 			.map(|j| match j {
 				Job::Cell(c, r, _) => (c, r),
-				Job::Column(..) | Job::Results(..) | Job::Capture(..) => unreachable!("cells only"),
+				Job::Column(c, _) | Job::Follow(c, _) => (c, 0),
+				j => unreachable!("{j:?}"),
 			})
 			.collect()
 	}
@@ -2631,7 +2711,7 @@ mod tests {
 			..Default::default()
 		};
 		assert_eq!(dependents(&wide, &[(0, 1)]).len(), 25 * 2500);
-		assert_eq!(formula_cells(&wide).len(), 25 * 2500);
+		assert_eq!(all_formulas(&wide).len(), 25 * 2500);
 		// Column b reads down (b_r = a1 + b_(r+1)), stored in reverse.
 		let chain = Spreadsheet {
 			columns: vec![
@@ -2712,10 +2792,14 @@ mod tests {
 			..Default::default()
 		};
 		// b1 reads a1; a2 reads b1; b2 reads a1:a2, so it waits for a2.
-		assert_eq!(at(dependents(&sheet, &[(0, 1)])), [(1, 1), (0, 2), (1, 2)]);
-		assert_eq!(at(formula_cells(&sheet)), [(0, 1), (1, 1), (0, 2), (1, 2)]);
-		// a3 reads itself: a cycle, left out.
-		assert!(dependents(&sheet, &[(0, 3)]).is_empty());
+		let all = [(0, 1), (1, 1), (0, 2), (1, 2)];
+		assert_eq!(at(dependents(&sheet, &[(0, 1)])), all);
+		// a3 reads itself.
+		let circle = Job::Circular(0, 3, "=a3".into());
+		let mut jobs = all_formulas(&sheet);
+		assert_eq!(jobs.pop(), Some(circle.clone()));
+		assert_eq!(at(jobs), all);
+		assert_eq!(dependents(&sheet, &[(0, 3)]), [circle]);
 		// A row inserted at 2 in every column: b2's range grows, a3 moves to a4 and reads itself there; a2 moves
 		// with the insert and keeps its formula.
 		let set = |column, row, f: &str| ListsEdit::SetCell {
@@ -2730,6 +2814,76 @@ mod tests {
 		assert_eq!(moved_formulas(&sheet, 0..=COLUMNS - 1, 3, -1), [set(0, 2, "=a2")]);
 		// Only column B moves down: b2 moves, a2's b1 stays.
 		assert_eq!(moved_formulas(&sheet, 1..=1, 1, 1), [set(0, 2, "=b2+1")]);
+	}
+
+	/// Cells and column formulas compute in one order, pasted formulas that read each other too; a value that ends in
+	/// an error does not stop the others.
+	#[test]
+	fn columns_and_cells_in_one_order() {
+		let cell = |row: u32, f: &str, data: &str| Cell {
+			row,
+			formula: f.into(),
+			data: data.into(),
+		};
+		let column = |f: &str, cells: Vec<Cell>| Column {
+			formula: Some(f.into()),
+			..col(cells)
+		};
+		// b doubles a, c1 sums b, d adds c1 to b, and e1 reads d.
+		let doubled = vec![cell(1, "=2", "2"), cell(2, "=−4.5", "−4.5")];
+		let mut sheet = Spreadsheet {
+			columns: vec![
+				col(vec![cell(1, "=c1", ""), cell(2, "7", "7")]),
+				column("=a[]*2", doubled),
+				col(vec![cell(1, "=sum(b[])", "")]),
+				column("=b[]+c1", Vec::new()),
+				col(vec![cell(1, "=d2", "")]),
+			],
+			..Default::default()
+		};
+		// a1 reads c1: each cell in the circle gets the error, the columns keep their values.
+		let jobs = dependents(&sheet, &[(0, 2)]);
+		assert!(
+			jobs.len() == 3 && jobs.iter().all(|j| matches!(j, Job::Circular(_, 1, _))),
+			"{jobs:?}"
+		);
+		sheet.columns[0].cells[0] = cell(1, "3", "3");
+		let jobs = dependents(&sheet, &[(0, 2)]);
+		assert_eq!(at(jobs.clone()), [(1, 0), (2, 1), (3, 0), (4, 1)]);
+		let mut cas = nspire_cas::GiacCas::with_program(None);
+		let s = DisplaySettings::default();
+		let values = |sheet: &Spreadsheet| Run::new(sheet, Vec::new(), Vec::new()).values;
+		let out = compute(&mut cas, &[], jobs, values(&sheet), &s).unwrap();
+		let data = |out: &[ListsEdit], column: usize| -> String {
+			let of = |e: &ListsEdit| match e {
+				ListsEdit::SetCell { column: c, cell } if *c == column => Some(cell.data.clone()),
+				ListsEdit::SetColumnValues { column: c, values } if *c == column => Some(values.join(",")),
+				_ => None,
+			};
+			out.iter().find_map(of).unwrap_or_default()
+		};
+		assert_eq!([1, 2, 3, 4].map(|c| data(&out, c)), ["6,14", "20", "26,34", "34"]);
+		// A formula typed on column b fails as a whole; the same failure after a cell changed shows in the column.
+		let failing = |job| {
+			compute(
+				&mut nspire_cas::GiacCas::with_program(None),
+				&[],
+				vec![job],
+				values(&sheet),
+				&s,
+			)
+		};
+		assert!(failing(Job::Column(1, "=a[]+".into())).is_err());
+		let out = failing(Job::Follow(1, "=a[]+".into())).unwrap();
+		assert!(data(&out, 1).starts_with(nspire_doc::apps::CELL_ERROR), "{out:?}");
+		assert_eq!(
+			data(&failing(Job::Circular(2, 1, "=c1".into())).unwrap(), 2),
+			"Error: Circular definition"
+		);
+		// Pasted cells: a1 reads a2, which reads a3.
+		sheet.columns[0].cells = vec![cell(1, "=a2+1", ""), cell(2, "=a3+1", ""), cell(3, "5", "5")];
+		let pasted = [(0, 1), (0, 2), (0, 3)];
+		assert_eq!(at(dependents(&sheet, &pasted))[..3], [(0, 2), (0, 1), (1, 0)]);
 	}
 
 	/// A formula that reads a list by name follows its column, or a variable stored elsewhere, at once; the list is
@@ -2759,7 +2913,7 @@ mod tests {
 		let jobs = followers(&sheet, &["ys".into()]);
 		assert_eq!(
 			jobs,
-			[Job::Cell(2, 1, "=sum('ys)".into()), Job::Column(3, "=ys*2".into())]
+			[Job::Cell(2, 1, "=sum('ys)".into()), Job::Follow(3, "=ys*2".into())]
 		);
 		// It stored xs: the column's readers follow, also through B2.
 		assert_eq!(at(followers(&sheet, &["xs".into()])), [(1, 1), (1, 2)]);
@@ -3096,7 +3250,7 @@ mod tests {
 			cells,
 			width: 72,
 		};
-		// c1 changes; a1 reads it and b1, b1 reads a1: the cycle is left out, and so is a2, which waits for it.
+		// c1 changes; a1 reads it and b1, b1 reads a1: a circle, and a2 waits for it. Columns read it too.
 		let sheet = Spreadsheet {
 			columns: vec![
 				col(vec![cell(1, "=b1+c1"), cell(2, "=a1:b1")]),
@@ -3104,8 +3258,12 @@ mod tests {
 			],
 			..Default::default()
 		};
-		assert!(dependents(&sheet, &[(2, 1)]).is_empty());
-		assert_eq!(column_dependents(&sheet, &[0]), [1]);
+		let jobs = dependents(&sheet, &[(2, 1)]);
+		let circle = |c, r, f: &str| Job::Circular(c, r, f.into());
+		assert_eq!(
+			jobs,
+			[circle(0, 1, "=b1+c1"), circle(0, 2, "=a1:b1"), circle(1, 1, "=a1")]
+		);
 		// Two formula cells at one row (a foreign file): both are computed, after the cells they read.
 		let sheet = Spreadsheet {
 			columns: vec![super::tests::col(vec![

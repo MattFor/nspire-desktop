@@ -61,13 +61,17 @@ pub struct Column {
 	pub width: u32,
 }
 
+/// How the data of a cell starts whose formula failed: `Error: ` and the message.
+pub const CELL_ERROR: &str = "Error: ";
+
 impl Column {
 	/// The cell in row `row`, if stored.
 	pub fn cell(&self, row: u32) -> Option<&Cell> {
 		self.cells.iter().find(|c| c.row == row)
 	}
 
-	/// The list the column holds: its values from row 1 to its last cell, `_` (void) for empty rows.
+	/// The list the column holds: its values from row 1 to its last cell, `_` (void) for empty rows and `undef` for
+	/// cells with an error.
 	pub fn list_text(&self) -> String {
 		let mut cells: Vec<&Cell> = self.cells.iter().filter(|c| c.row >= 1).collect();
 		// Stable: the first of two cells at one row wins, as in `cell`.
@@ -76,7 +80,11 @@ impl Column {
 		let mut items: Vec<&str> = Vec::new();
 		for c in cells {
 			items.resize(c.row as usize - 1, "_");
-			items.push(if c.data.is_empty() { "_" } else { &c.data });
+			items.push(match c.data.as_str() {
+				"" => "_",
+				d if d.starts_with(CELL_ERROR) => "undef",
+				d => d,
+			});
 		}
 		format!("{{{}}}", items.join(","))
 	}

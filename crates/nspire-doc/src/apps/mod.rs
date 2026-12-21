@@ -45,8 +45,8 @@ pub use graphs::{
 	graph_settings, is_relation, palette_colour, point_text, relation_body, shown_colour, ti_number,
 };
 pub use lists::{
-	COLUMNS, Cell, Column, ColumnKind, DEFAULT_HEIGHT, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_HEIGHT, MAX_ROWS,
-	MAX_WIDTH, Spreadsheet, StatLink, list_items,
+	CELL_ERROR, COLUMNS, Cell, Column, ColumnKind, DEFAULT_HEIGHT, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_HEIGHT,
+	MAX_ROWS, MAX_WIDTH, Spreadsheet, StatLink, list_items,
 };
 pub use lua::{LuaEdit, LuaScript, MAX_TITLE};
 pub use notes::{

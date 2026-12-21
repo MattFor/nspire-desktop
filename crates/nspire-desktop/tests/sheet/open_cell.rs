@@ -1,0 +1,65 @@
+//! What is typed in a cell and not entered yet when the document is saved, closed or undone.
+
+use super::*;
+
+/// A saved document with a Lists page, and `text` typed in A1 without Enter.
+fn type_in_cell(c: &Ctx, name: &str, text: &str) -> Result<DocTab, String> {
+	let bytes = Document::new(NewApp::Lists).save().map_err(|e| e.to_string())?;
+	open_timed(c, name, &bytes, |t| t.lists_view().is_some())?;
+	let t = tab(c)?;
+	focus_main(c)?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.focus();
+	c.h.xdotool(&["type", "--delay", "40", text])?;
+	c.wait("typed", || v.entry.is_mapped() && v.entry.text() == text)?;
+	Ok(t)
+}
+
+/// A1 of the page as `formula=value`.
+fn a1(doc: &Document) -> String {
+	match doc.pane(PANE).and_then(|p| p.app()) {
+		Ok(App::Lists(s)) => s.columns[0].cell(1).map(|c| format!("{}={}", c.formula, c.data)),
+		_ => None,
+	}
+	.unwrap_or_default()
+}
+
+/// Save, Close and closing the window store what is typed in an open cell, the value of a formula too; Undo takes it
+/// back and Redo brings it again.
+pub fn editor_lists_open_cell(c: &Ctx) -> Result<(), String> {
+	let file = |name: &str| -> Result<String, String> {
+		let bytes = std::fs::read(c.docs.join(name)).map_err(|e| e.to_string())?;
+		Ok(a1(&Document::open(&bytes).map_err(|e| e.to_string())?))
+	};
+	for (name, text, want) in [
+		("open-value.tns", "42", "42=42"),
+		("open-formula.tns", "=6*7", "=6*7=42"),
+	] {
+		type_in_cell(c, name, text)?;
+		c.w.activate("save");
+		c.wait("saved", || file(name).is_ok_and(|f| f == want))
+			.map_err(|e| format!("{e}: {:?}", file(name)))?;
+		close_unsaved(c)?;
+	}
+	let t = type_in_cell(c, "open-close.tns", "42")?;
+	let gone = || !c.w.tabs().iter().any(|o| o.root == t.root);
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "Yes")?;
+	c.wait("closed", gone)?;
+	check(file("open-close.tns")? == "42=42", || {
+		format!("{:?}", file("open-close.tns"))
+	})?;
+	type_in_cell(c, "open-window.tns", "=6*7")?;
+	c.w.win.close();
+	c.h.answer("Save Document", "Cancel")?;
+	check(c.w.win.is_visible(), || "the window closed over an open cell".into())?;
+	close_unsaved(c)?;
+	let t = type_in_cell(c, "open-undo.tns", "=6*7")?;
+	t.undo();
+	c.wait("the cell taken back", || a1(&t.doc.borrow()).is_empty() && !t.dirty())
+		.map_err(|e| format!("{e}: {}", a1(&t.doc.borrow())))?;
+	t.redo();
+	c.wait("the cell again", || a1(&t.doc.borrow()) == "=6*7=42")
+		.map_err(|e| format!("{e}: {}", a1(&t.doc.borrow())))?;
+	close_unsaved(c)
+}

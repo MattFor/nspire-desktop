@@ -47,6 +47,7 @@ mod scratchpad;
 pub mod scripteditor;
 pub mod session;
 mod sheetclip;
+mod sheetstore;
 pub mod slider;
 mod surface;
 pub mod textsearch;

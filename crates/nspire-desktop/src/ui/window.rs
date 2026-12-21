@@ -2358,7 +2358,7 @@ impl Window {
 			};
 			// Text typed a moment ago is not in the document yet.
 			if !w.closing.get() {
-				w.tabs().iter().for_each(DocTab::flush);
+				w.tabs().iter().for_each(DocTab::flush_all);
 			}
 			if w.closing.get() || !w.unsaved() {
 				// Widgets emit signals while they are torn down; the handlers check this.

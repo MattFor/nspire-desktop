@@ -179,6 +179,14 @@ impl CasWorker {
 
 	/// Run `f` on the engine's thread; `None` when the thread is gone.
 	pub async fn call<T: Send + 'static>(&self, f: impl FnOnce(&mut GiacCas) -> T + Send + 'static) -> Option<T> {
+		self.start(f)?.recv().await.ok()
+	}
+
+	/// Queue `f` for the engine's thread; its answer comes on the channel. `None` when the thread is gone.
+	pub fn start<T: Send + 'static>(
+		&self,
+		f: impl FnOnce(&mut GiacCas) -> T + Send + 'static,
+	) -> Option<async_channel::Receiver<T>> {
 		let (tx, rx) = async_channel::bounded(1);
 		let open = Arc::clone(&self.open.0);
 		let job: Job = Box::new(move |c| {
@@ -186,7 +194,7 @@ impl CasWorker {
 			let _ = tx.send_blocking(f(c));
 		});
 		self.jobs.send(job).ok()?;
-		rx.recv().await.ok()
+		Some(rx)
 	}
 
 	/// What runs math boxes on this engine until `end` is set.

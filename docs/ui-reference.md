@@ -2680,6 +2680,13 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   edited cell, and its reference replaces the selected text of the editor. A text without `=` gives "Cannot do a range
   selection in a formula not beginning with an equals".
 
+- **An open cell.** Save, Close, Undo and Redo first store the text of a cell that is still edited.
+- **Order of computing.** Cells and column formulas compute in one order, each after the ones it reads. Formulas that
+  read each other in a circle show `Error: Circular definition`. An error in a cell reads as `undef` in the formulas that
+  use it. A column formula that fails after a change of another cell shows its error in row 1 **[inferred]**.
+- **Right click** on a cell, row, column, name or formula opens a menu of its own. The orders for cells and rows are
+  **[inferred]**. TI's `Symbols...`, `Math Templates...` and `Color ▸` are not in it.
+
 #### 12.16.6 Function table, TI runs 9 and 11
 
 - Ctrl+T on a Lists page, also beside a Graphs page, shows its function table. A problem without functions first gets
