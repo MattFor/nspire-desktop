@@ -4,10 +4,12 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-use gtk::cairo;
 use gtk::prelude::*;
+use gtk::{cairo, glib};
 
+use super::dialogs::Progress;
 use super::editor::DocTab;
 use super::window::Window;
 
@@ -31,21 +33,56 @@ pub fn after_paint(w: &gtk::Widget, f: impl FnMut() -> bool + 'static) {
 	w.queue_draw();
 }
 
+/// How long a page may take before a dialog with Cancel shows.
+const DIALOG_AFTER: Duration = Duration::from_millis(300);
+
+/// Wait until the page `t` shows has its results, with `dialog` when that takes long. False after Cancel, or when
+/// the page is gone.
+async fn results(t: &DocTab, dialog: &mut Option<Progress>, page: usize, of: usize) -> bool {
+	let since = Instant::now();
+	let mut frames = 0;
+	// Views place some children after their first layout, in an idle (Graphs' axis marks), and a result can start the
+	// next evaluation: all has to rest for three frames.
+	while frames < 3 {
+		if dialog.is_none() && since.elapsed() > DIALOG_AFTER {
+			*dialog = t.window().map(|w| Progress::new(&w.win, "Print", true));
+		}
+		if let Some(d) = dialog {
+			if d.cancelled() {
+				return false;
+			}
+			d.set_text("Preparing the pages", &format!("Page {page} of {of}"));
+			d.set_fraction(page as f64 / of as f64);
+		}
+		let (tx, rx) = async_channel::bounded(1);
+		after_paint(t.root.upcast_ref(), move || tx.try_send(()).is_ok());
+		// A minimised window paints nothing; Cancel must work there too.
+		match glib::future_with_timeout(Duration::from_millis(200), rx.recv()).await {
+			Ok(Ok(())) if t.settled() => frames += 1,
+			Ok(Err(_)) => return false,
+			_ => frames = 0,
+		}
+	}
+	true
+}
+
 /// The page `t` shows, as Capture Page takes it.
 async fn shown_page(t: &DocTab) -> Option<nspire_link::Screenshot> {
 	let (tx, rx) = async_channel::bounded(1);
 	let tab = t.clone();
-	let mut frames = 0;
 	after_paint(t.root.upcast_ref(), move || {
-		frames += 1;
-		// Views place some children after their first layout, in an idle (Graphs' axis marks).
-		frames >= 3 && tab.capture_page().is_some_and(|shot| tx.try_send(shot).is_ok())
+		tab.capture_page().is_some_and(|shot| tx.try_send(shot).is_ok())
 	});
 	rx.recv().await.ok()
 }
 
-/// Each page of `t` as Print draws it: white paper, dark text. The tab is back on its page afterwards.
+/// Each page of `t` as Print draws it: white paper, dark text; none after Cancel. The tab is back on its page
+/// afterwards.
 pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
+	// Ctrl+P again while the pages are being taken.
+	if t.content.has_css_class("paper") {
+		return Vec::new();
+	}
 	let back = t.page();
 	let pages = crate::model::doc::pages(&t.doc.borrow());
 	if let Some(w) = t.window() {
@@ -57,8 +94,9 @@ pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
 	let win = t.root.root();
 	let focus = win.as_ref().and_then(RootExt::focus);
 	let mut sheets = Vec::new();
+	let mut dialog = None;
 	// A page has widgets to draw only while it is shown, so each one is shown in turn.
-	for &p in &pages {
+	for (&p, page) in pages.iter().zip(1..) {
 		t.go_to(p);
 		// No caret or focus ring on paper.
 		if let Some(w) = &win {
@@ -66,10 +104,20 @@ pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
 		}
 		let mut chrome = Vec::new();
 		hide_chrome(t.content.upcast_ref(), &mut chrome);
-		sheets.extend(shown_page(t).await);
+		let ready = results(t, &mut dialog, page, pages.len()).await;
+		if ready {
+			sheets.extend(shown_page(t).await);
+		}
 		for w in chrome {
 			w.set_visible(true);
 		}
+		if !ready {
+			sheets.clear();
+			break;
+		}
+	}
+	if let Some(d) = dialog {
+		d.close();
 	}
 	t.go_to(back);
 	t.content.remove_css_class("paper");

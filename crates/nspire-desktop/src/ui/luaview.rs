@@ -179,6 +179,14 @@ pub struct LuaView {
 }
 
 impl LuaView {
+	/// Whether the script has drawn its page or failed.
+	pub fn drawn(&self) -> bool {
+		use gtk::subclass::prelude::ObjectSubclassIsExt;
+		let Some(state) = &self.state else { return true };
+		let failed = state.started.get() && state.worker.borrow().is_none();
+		failed || state.screen.upgrade().is_none_or(|s| s.imp().frame.borrow().is_some())
+	}
+
 	/// The page for `script` on `pane`.
 	pub fn new(tab: &DocTab, script: &LuaScript, pane: nspire_doc::PaneId) -> LuaView {
 		let Some(host) = nspire_lua::locate_host() else {

@@ -933,9 +933,23 @@ impl DocTab {
 		}
 	}
 
+	/// Whether the page shown has its results: the engine of its problem has nothing to do, its scripts have drawn.
+	pub fn settled(&self) -> bool {
+		let cas = self.cas.borrow();
+		cas.get(&self.page.get().problem).is_none_or(CasWorker::idle)
+			&& self.views.borrow().iter().all(|v| match v {
+				View::Lua(l) => l.drawn(),
+				_ => true,
+			})
+	}
+
 	/// Keep a picture of the page shown for the Page Sorter. After an edit the views have nothing to draw until the
 	/// next frame, so an edit that goes on to a new page calls this first.
 	fn keep_picture(&self) {
+		// A page left before its results came has none of them in its picture.
+		if !self.settled() {
+			return;
+		}
 		if let Some(picture) = picture_of(&self.content) {
 			let left = self.stamp(self.page.get());
 			// Only the pictures of what the document holds now.

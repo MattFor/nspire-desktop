@@ -22,6 +22,7 @@ mod lists;
 mod lua;
 mod notes;
 mod numbers;
+mod print;
 mod program;
 mod pyeditor;
 mod qa;
@@ -4335,6 +4336,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			lua::TESTS,
 			numbers::TESTS,
 			pyeditor::TESTS,
+			print::TESTS,
 			session::TESTS,
 			sheet::TESTS,
 			ux::TESTS,

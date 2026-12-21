@@ -20,7 +20,12 @@ pub struct CasWorker {
 	keys: Arc<Keys>,
 	/// Set when a job panicked and the thread ended.
 	dead: Arc<AtomicBool>,
+	open: Arc<OpenJobs>,
 }
+
+/// Every job holds a copy of the content until it is done.
+#[derive(Default)]
+struct OpenJobs(Arc<()>);
 
 /// Keys pressed while a TI-Basic program runs, for its `getKey()`.
 #[derive(Default)]
@@ -67,6 +72,7 @@ impl CasWorker {
 			stop: Arc::default(),
 			keys: Arc::default(),
 			dead,
+			open: Arc::default(),
 		}
 	}
 
@@ -75,10 +81,17 @@ impl CasWorker {
 		!self.dead.load(Ordering::Relaxed)
 	}
 
+	/// Whether no job runs or waits.
+	pub fn idle(&self) -> bool {
+		Arc::strong_count(&self.open.0) == 1
+	}
+
 	/// Run `f` on the engine's thread; `None` when the thread is gone.
 	pub async fn call<T: Send + 'static>(&self, f: impl FnOnce(&mut GiacCas) -> T + Send + 'static) -> Option<T> {
 		let (tx, rx) = async_channel::bounded(1);
+		let open = Arc::clone(&self.open.0);
 		let job: Job = Box::new(move |c| {
+			let _open = open;
 			let _ = tx.send_blocking(f(c));
 		});
 		self.jobs.send(job).ok()?;
