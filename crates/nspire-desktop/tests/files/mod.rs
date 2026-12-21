@@ -1,4 +1,5 @@
-//! The user's files stay whole: copies through links to folders, one tab for each file.
+//! The user's files stay whole: copies through links to folders, one tab for each file, Save through a link and Save
+//! that fails.
 
 use super::*;
 
@@ -6,6 +7,8 @@ use super::*;
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("files_copy_through_a_link", files_copy_through_a_link),
 	("files_one_tab_each", files_one_tab_each),
+	("files_save_through_a_link", files_save_through_a_link),
+	("files_save_that_fails", files_save_that_fails),
 ];
 
 /// A new document with a Notes page that holds `text`, saved in the documents folder.
@@ -57,6 +60,93 @@ fn close_all(c: &Ctx, open: usize) -> Result<(), String> {
 		}
 		c.wait("closed", || c.w.tabs().len() == n - 1)?;
 	}
+	Ok(())
+}
+
+fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
+	use std::os::unix::fs::PermissionsExt;
+	std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())
+}
+
+/// Save through a link writes the file that the link names, with the permissions it had.
+fn files_save_through_a_link(c: &Ctx) -> Result<(), String> {
+	use std::os::unix::fs::MetadataExt;
+	let start = c.w.tabs().len();
+	let real = note(c, "files-target.tns", "old")?;
+	set_mode(&real, 0o640)?;
+	let link = c.docs.join("files-target-link.tns");
+	std::os::unix::fs::symlink("files-target.tns", &link).map_err(|e| e.to_string())?;
+	let t = open_note(c, &link)?;
+	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("changed ");
+	c.w.activate("save-document");
+	c.wait("saved", || !t.dirty())?;
+	let is_link = std::fs::symlink_metadata(&link).is_ok_and(|m| m.is_symlink());
+	let mode = std::fs::metadata(&real).map_err(|e| e.to_string())?.mode() & 0o777;
+	check(is_link && holds(&real, "changed old") && mode == 0o640, || {
+		format!("a link still: {is_link}, mode {mode:o}")
+	})?;
+	check(t.path().as_deref() == Some(&*link), || format!("{:?}", t.path()))?;
+	drop(t);
+	close_all(c, start)?;
+	for p in [&link, &real] {
+		let _ = std::fs::remove_file(p);
+	}
+	Ok(())
+}
+
+/// A Save that fails says why, leaves the file and the folder as they were, and the document unsaved with its undo
+/// steps. The next Save to a good place works.
+fn files_save_that_fails(c: &Ctx) -> Result<(), String> {
+	let start = c.w.tabs().len();
+	let file = note(c, "files-locked.tns", "old")?;
+	let before = std::fs::read(&file).map_err(|e| e.to_string())?;
+	let t = open_note(c, &file)?;
+	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("typed ");
+	let folder = c.docs.join("files-folder");
+	std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+	set_mode(&file, 0o444)?;
+	set_mode(&folder, 0o555)?;
+	let mut bad = vec![(c.docs.join("no/such/folder.tns"), "The document could not be saved.")];
+	// Root writes everywhere.
+	if nspire_desktop::model::files::write_protected(&file) {
+		bad.push((file.clone(), "This file is read only: files-locked.tns."));
+		bad.push((
+			folder.join("new.tns"),
+			"This document cannot be saved because the folder is read-only:",
+		));
+	}
+	for (path, why) in bad {
+		let saved = c.w.save_tab_to(&t, &path);
+		check(saved.as_ref().is_err_and(|e| e.starts_with(why)), || {
+			format!("Save to {path:?}: {saved:?}")
+		})?;
+		check(t.dirty() && t.path().as_deref() == Some(&*file), || {
+			format!("after {path:?}: dirty {}, {:?}", t.dirty(), t.path())
+		})?;
+	}
+	check(std::fs::read(&file).is_ok_and(|b| b == before), || "the file changed".into())?;
+	let in_folder = std::fs::read_dir(&folder).map_err(|e| e.to_string())?.count();
+	check(in_folder == 0, || format!("{in_folder} files left behind"))?;
+	c.w.activate("undo");
+	c.wait("typing undone", || {
+		t.notes_view().is_some_and(|v| !v.text().contains("typed"))
+	})?;
+	c.w.activate("redo");
+	c.wait("typing back", || {
+		t.notes_view().is_some_and(|v| v.text().contains("typed"))
+	})?;
+	set_mode(&folder, 0o755)?;
+	// A long name, and one with a line break, quotes and a character outside the BMP.
+	for name in [format!("{}.tns", "x".repeat(251)), "a\nb \"c\" 'd' \u{1F600}.tns".into()] {
+		let path = folder.join(&name);
+		c.w.save_tab_to(&t, &path).map_err(|e| format!("{name:?}: {e}"))?;
+		check(holds(&path, "typed old"), || format!("{name:?} not written"))?;
+	}
+	drop(t);
+	close_all(c, start)?;
+	set_mode(&file, 0o644)?;
+	let _ = std::fs::remove_file(&file);
+	let _ = std::fs::remove_dir_all(&folder);
 	Ok(())
 }
 

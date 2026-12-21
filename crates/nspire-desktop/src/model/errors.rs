@@ -2,10 +2,12 @@
 //! error.
 
 use std::io;
+use std::path::Path;
 
 use nspire_link::{Error, TransportError};
 use nspired::ConnectError;
 
+use super::files;
 use super::names::{BAD_CHARS, NAME_EXISTS, PATH_TOO_LONG};
 
 /// TI's generic link failure.
@@ -24,6 +26,28 @@ pub const NO_CONNECTIVITY: &str = "Connectivity with TI-Nspire\u{2122} handhelds
 /// Save As to a file that is open in another tab.
 pub const OPEN_NAME: &str =
 	"Cannot give a document the same name as an open document. Type a different name for the document you want to save.";
+
+/// Save to a write-protected file.
+pub fn read_only_file(path: &Path) -> String {
+	format!(
+		"This file is read only: {}.\nTo save a copy, click OK, and give the document a new name in the Save dialog box.",
+		path.file_name().unwrap_or_default().to_string_lossy()
+	)
+}
+
+/// The message for a document that could not be written to `path`.
+pub fn save(path: &Path, e: &io::Error) -> String {
+	use io::ErrorKind as K;
+	match e.kind() {
+		K::StorageFull | K::QuotaExceeded => computer(Op::Copy, e),
+		K::PermissionDenied | K::ReadOnlyFilesystem if files::write_protected(path) => read_only_file(path),
+		K::PermissionDenied | K::ReadOnlyFilesystem => format!(
+			"This document cannot be saved because the folder is read-only:\n{}",
+			path.parent().unwrap_or(path).display()
+		),
+		_ => format!("The document could not be saved.\n{e}"),
+	}
+}
 
 /// The operation that failed; it picks the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

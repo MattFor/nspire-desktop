@@ -94,6 +94,11 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	})
 }
 
+/// Whether `path` is a file that may not be written.
+pub fn write_protected(path: &Path) -> bool {
+	path.is_file() && OpenOptions::new().write(true).open(path).is_err()
+}
+
 /// Copies the file `from` to `to`; nothing happens when both name one file.
 ///
 /// # Errors
@@ -187,6 +192,7 @@ mod tests {
 		if OpenOptions::new().write(true).open(&file).is_ok() {
 			return; // root writes every file
 		}
+		assert!(write_protected(&file) && !write_protected(dir.path()));
 		assert_eq!(write(&file, b"x").unwrap_err().kind(), ErrorKind::PermissionDenied);
 		assert_eq!(fs::read(&file).unwrap(), b"old");
 	}

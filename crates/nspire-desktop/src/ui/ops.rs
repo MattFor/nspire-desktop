@@ -751,7 +751,10 @@ pub async fn save_to_handheld(w: Window) {
 	let _ = std::fs::remove_file(&path);
 }
 
-/// The Save As dialog (`Save TI-Nspire™ Document`); `None` when cancelled. Adds `.tns` when missing.
+/// The title of the Save As dialog.
+const SAVE_TITLE: &str = "Save TI-Nspire\u{2122} Document";
+
+/// The Save As dialog; `None` when cancelled. Adds `.tns` when missing.
 pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
 	let filter = gtk::FileFilter::new();
 	filter.set_name(Some("TI-Nspire\u{2122} Documents (*.tns)"));
@@ -763,7 +766,7 @@ pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
 		.and_then(|p| p.parent().map(Path::to_path_buf))
 		.unwrap_or_else(|| w.config.borrow().open_folder());
 	let dialog = gtk::FileDialog::builder()
-		.title("Save TI-Nspire\u{2122} Document")
+		.title(SAVE_TITLE)
 		.modal(true)
 		.filters(&filters)
 		.default_filter(&filter)
@@ -779,9 +782,10 @@ pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
 	Some(path)
 }
 
-/// File ▸ Save Document (Save As... with `ask`, or when the document has no file yet). `true` once saved.
+/// File ▸ Save Document (Save As... with `ask`, or when the document has no file or its file is gone). `true` once
+/// saved. A name that cannot be taken is explained and asked for again, as in TI's software.
 pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
-	let mut own = tab.path().filter(|_| !ask);
+	let mut own = tab.path().filter(|p| !ask && p.exists());
 	let path = loop {
 		let path = match own.take() {
 			Some(p) => p,
@@ -790,10 +794,13 @@ pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
 				None => return false,
 			},
 		};
-		if !w.open_elsewhere(&tab, &path) {
+		if w.open_elsewhere(&tab, &path) {
+			dialogs::ask(&w.win, dialogs::WARNING, errors::OPEN_NAME, &["OK"], 0).await;
+		} else if files::write_protected(&path) {
+			dialogs::ask(&w.win, SAVE_TITLE, &errors::read_only_file(&path), &["OK"], 0).await;
+		} else {
 			break path;
 		}
-		dialogs::ask(&w.win, dialogs::WARNING, errors::OPEN_NAME, &["OK"], 0).await;
 	};
 	match w.save_tab_to(&tab, &path) {
 		Ok(()) => true,

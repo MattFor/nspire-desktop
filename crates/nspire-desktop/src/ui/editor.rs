@@ -17,7 +17,7 @@ use super::window::{WeakWindow, Window};
 use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
-use crate::model::files;
+use crate::model::{errors, files};
 
 /// The Insert items of TI's Page Sorter menus **\[TI\]** (`CardTreeMenu`, `ProblemTreeMenu`).
 const INSERT_ITEMS: &[(&str, &str)] = &[("Page", "win.insert-page"), ("Problem", "win.insert-problem")];
@@ -696,11 +696,12 @@ impl DocTab {
 		}
 	}
 
-	/// Write the document to `path`; marks it saved under that name.
+	/// Write the document to `path`, or to the file that a link there names; marks it saved under that name. After an
+	/// error the file is as it was and the document is still unsaved.
 	pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
 		self.flush();
 		let bytes = self.doc.borrow().save().map_err(|e| e.to_string())?;
-		glib::file_set_contents(path, &bytes).map_err(|e| e.to_string())?;
+		files::write(path, &bytes).map_err(|e| errors::save(path, &e))?;
 		self.steps.borrow_mut().saved();
 		let name = path
 			.file_stem()
