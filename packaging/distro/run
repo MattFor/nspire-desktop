@@ -6,7 +6,7 @@
 # test (the default) runs the workspace tests, the GUI suite included; build only builds; package also builds the
 # distribution's own package into $NSPIRE_DISTRO_OUT; all tests and packages. The checkouts of nspire-desktop and
 # nspire-driver must sit side by side; both are mounted read-only and copied. Caches go to $NSPIRE_DISTRO_CACHE
-# (default target/distro). NSPIRE_DISTRO_CPUS=0-3 gives the container the four cores of a GitHub runner.
+# (default target/distro). NSPIRE_DISTRO_CPUS=4 limits the container to four cores, as a GitHub runner has.
 # Uses podman, else docker.
 set -eu
 
@@ -27,7 +27,7 @@ engine=$(command -v docker || command -v podman) || {
 }
 # One cache per image: the libraries and the C library differ between distributions.
 slug=$(printf '%s' "$image" | tr -c 'a-zA-Z0-9.\n' -)
-"$engine" run --rm --pull=missing ${NSPIRE_DISTRO_CPUS:+--cpuset-cpus "$NSPIRE_DISTRO_CPUS"} \
+"$engine" run --rm --pull=missing ${NSPIRE_DISTRO_CPUS:+--cpus "$NSPIRE_DISTRO_CPUS"} \
     -e LANG=C.UTF-8 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e STEP="$step" -e SLUG="$slug" \
     ${CARGO_BUILD_JOBS:+-e CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS"} \
     -v "$(dirname "$repo"):/src:ro" -v "$cache:/cache" -v "$out:/out" \
