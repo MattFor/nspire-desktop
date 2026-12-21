@@ -254,6 +254,7 @@ pub fn editor_geometry_analytic_tools(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Right"])?;
 	c.wait("a step", || graphs().is_ok_and(|g| g.trace_text() != before))?;
 	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("no trace", || graphs().is_ok_and(|g| g.trace_text().is_none()))?;
 	pick("analyze-zero");
 	for x in [0.5, 4.0] {
 		let (x, y) = page(x, -5.0)?;
@@ -267,5 +268,72 @@ pub fn editor_geometry_analytic_tools(c: &Ctx) -> Result<(), String> {
 	c.wait("a table", || graphs().is_ok_and(|g| g.table_pane().is_some()))?;
 	c.h.pump(200);
 	c.h.shot("geometry-analytic-table.png")?;
+	Ok(())
+}
+
+/// View ▸ Plane Geometry on a Graphs page and Graphing on a Geometry page: the page changes its view, menu and
+/// header. Plane Geometry shows what was drawn there, Graphing that and what lies on the graphs; Undo goes back.
+pub fn editor_geometry_views(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "2"])?;
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	let t = tab(c)?;
+	let graphs = || t.graphs_view().ok_or_else(|| "no Graphs view".to_owned());
+	let plane = || t.geometry_view().ok_or_else(|| "no Geometry view".to_owned());
+	let g = graphs()?;
+	g.entry.set_text("x/2");
+	g.entry.set_position(-1);
+	g.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1", || !g.entry_shown() && !g.values_at(0.0).is_empty())?;
+	w.activate_with("graphs-menu", "point");
+	let [x, y] = figure(&t.doc.borrow())?.to_page([-5.0, 4.0]);
+	click(c, &g.figure().ok_or("no figure")?, x, y)?;
+	focus_main(c)?;
+	c.h.xdotool(&["type", "P"])?;
+	let named = |marks: Vec<String>, name: &str| marks.iter().any(|m| m == name);
+	let over = |name: &str| graphs().is_ok_and(|g| g.figure().is_some_and(|f| named(f.mark_texts(), name)));
+	c.wait("P on the graphs", || over("P"))?;
+
+	w.activate_with("graphs-menu", "plane-geometry");
+	c.wait("Plane Geometry", || plane().is_ok())?;
+	check(plane()?.mark_texts().is_empty() && t.angle_shown() == "DEG", || {
+		format!("{:?} {}", plane().map(|v| v.mark_texts()), t.angle_shown())
+	})?;
+	w.activate_with("geometry-menu", "segment");
+	click(c, &plane()?, 40.0, 48.0)?;
+	click(c, &plane()?, 46.0, 48.0)?;
+	c.wait("a segment", || {
+		figure(&t.doc.borrow()).is_ok_and(|g| g.objects.iter().any(|o| o.constructor == "seg_pp"))
+	})?;
+	focus_main(c)?;
+	c.h.xdotool(&["type", "B"])?;
+	c.wait("its end named", || plane().is_ok_and(|v| named(v.mark_texts(), "B")))?;
+	// A save stores a name that is still being typed.
+	t.flush();
+	check(
+		figure(&t.doc.borrow())?
+			.objects
+			.iter()
+			.any(|o| o.name.as_deref() == Some("B") || o.text.as_deref() == Some("B")),
+		|| "the name is not in the document".into(),
+	)?;
+	c.h.pump(100);
+	c.h.shot("geometry-view-plane.png")?;
+
+	w.activate_with("geometry-menu", "graphing");
+	c.wait("Graphing", || over("P") && over("B"))?;
+	c.wait("its graph", || graphs().is_ok_and(|g| !g.values_at(0.0).is_empty()))?;
+	c.h.pump(100);
+	c.h.shot("geometry-view-graphing.png")?;
+	w.activate("undo");
+	c.wait("Plane Geometry again", || {
+		plane().is_ok_and(|v| v.mark_texts() == ["B"])
+	})?;
 	Ok(())
 }

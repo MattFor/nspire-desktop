@@ -23,14 +23,16 @@
 //! a shape makes (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64. Free texts: `text_` without `par`.
 
 mod analytic;
+mod conditions;
 
 use std::collections::{HashMap, HashSet};
 
-use super::graphs::Page;
+use super::graphs::{Page, child_mut, set_window};
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
 use analytic::{is_graph_sequence, is_text};
+pub use conditions::{CONDITION_COLOURS, Conditions};
 use nspire_geo::{Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::AngleMode;
 
@@ -131,8 +133,10 @@ pub struct FigObject {
 	pub colour: Option<u32>,
 	/// Stored fill colour (`afco`).
 	pub fill: Option<u32>,
-	/// Drawn (`asho` is not 0).
+	/// Drawn: `asho` is not 0, and its conditions let it show.
 	pub shown: bool,
+	/// Actions ▸ Set Conditions.
+	pub conditions: Conditions,
 	/// A text that stays where it was put (`atta` 0), as two points' distance does (run 7).
 	pub detached: bool,
 	/// Line weight (`apth`): 0 thin, 1 medium, 2 thick.
@@ -151,6 +155,9 @@ impl FigObject {
 		self.params.iter().find(|(k, _)| k == name).and_then(|(_, v)| number(v))
 	}
 }
+
+/// The points a drag moves and Redefine takes: free ones, and points on an object.
+pub const POINTS: [&str; 6] = ["point_", "pton_axes", "pton_l", "pton_c", "pton_g", "pton_a"];
 
 /// The objects every Graphs & Geometry page holds for its analytic window.
 pub const ANALYTIC: [&str; 6] = ["axes_system", "axis", "grid", "axes_3d", "camera3d", "ztrace3d"];
@@ -178,6 +185,7 @@ fn load(w: &Element, ns: &Ns, vars: &[sym::Variable], settings: Settings) -> Geo
 	(page.digits, page.angle) = (settings.digits, settings.angle);
 	let objs = ns.child(w, "fig").and_then(|f| ns.child(f, "objs"));
 	page.graphs = analytic::graphs(objs, ns, page.frame, vars, settings.mode);
+	page.meet_conditions(vars);
 	page
 }
 
@@ -242,6 +250,11 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 		colour: colour("alco").or_else(|| colour("acol")).or_else(|| colour("atco")),
 		fill: colour("afco"),
 		shown: text("asho").is_none_or(|s| s.trim() != "0"),
+		conditions: Conditions {
+			show_when: text("lhf").unwrap_or_default(),
+			line: text("dlc").unwrap_or_default(),
+			fill: text("dfc").unwrap_or_default(),
+		},
 		detached: text("atta").is_some_and(|s| s.trim() == "0"),
 		weight: text("apth").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
 		style: text("apst").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
@@ -299,10 +312,14 @@ impl Geometry {
 			(x.is_finite() && y.is_finite()).then_some(Def::Point(Pt::new(x, y)))
 		};
 		let origin = self.to_page([0.0, 0.0]);
-		let window = self.graphing || self.analytic;
+		// Nothing of a hidden analytic window is there to click or to meet.
+		let hidden = if self.graphing || self.analytic {
+			HashSet::new()
+		} else {
+			self.of_graphs()
+		};
 		for o in &self.objects {
-			// Nothing of a hidden analytic window is there to click or to meet.
-			if !window && (ANALYTIC.contains(&o.class.as_str()) || o.class == "graph") {
+			if hidden.contains(&o.id) {
 				continue;
 			}
 			let p = |i: usize| o.parents.get(i).and_then(|t| map.get(t)).copied();
@@ -731,32 +748,43 @@ impl nspire_math::eval::Environment for Vars<'_> {
 /// Actions ▸ Calculate of the text `expr`: its variables in the order TI asks for them, and its value with `values`
 /// given to them in that order (none when it is not one real number).
 fn calculate(expr: &str, values: &[f64]) -> Option<(Vec<String>, Option<f64>)> {
-	// TI's expressions are short; a foreign one is not parsed past this.
-	if expr.len() > 1000 {
-		return None;
-	}
-	let node = nspire_math::parse(&expr.replace('\u{2212}', "-")).ok()?;
-	if !scalar(&node) {
-		return None;
-	}
+	let node = formula(expr, false)?;
 	let env = Vars {
 		names: std::cell::RefCell::new(Vec::new()),
 		values,
 	};
-	let settings = nspire_math::format::DisplaySettings {
-		calculation: nspire_math::format::CalculationMode::Approximate,
-		..Default::default()
-	};
-	let value = match nspire_math::eval::evaluate(&node, &env, &settings) {
-		Ok(nspire_math::eval::Value::Number(n)) => Some(n.to_f64()).filter(|v| v.is_finite()),
+	let value = match approximate(&node, &env) {
+		Some(nspire_math::eval::Value::Number(n)) => Some(n.to_f64()).filter(|v| v.is_finite()),
 		_ => None,
 	};
 	Some((env.names.into_inner(), value))
 }
 
-/// Whether Calculate evaluates `n`: numbers, names, arithmetic and scalar functions. Lists, sequences, sums,
-/// stores and user functions are refused: a foreign file must not start an evaluation that runs for minutes.
-fn scalar(n: &nspire_math::MathNode) -> bool {
+/// `expr` as an expression a page may evaluate, also a comparison with `logic`.
+fn formula(expr: &str, logic: bool) -> Option<nspire_math::MathNode> {
+	// TI's expressions are short; a foreign one is not parsed past this.
+	if expr.len() > 1000 {
+		return None;
+	}
+	let node = nspire_math::parse(&expr.replace('\u{2212}', "-")).ok()?;
+	scalar(&node, logic).then_some(node)
+}
+
+fn approximate(
+	node: &nspire_math::MathNode,
+	env: &dyn nspire_math::eval::Environment,
+) -> Option<nspire_math::eval::Value> {
+	let settings = nspire_math::format::DisplaySettings {
+		calculation: nspire_math::format::CalculationMode::Approximate,
+		..Default::default()
+	};
+	nspire_math::eval::evaluate(node, env, &settings).ok()
+}
+
+/// Whether Calculate evaluates `n`: numbers, names, arithmetic and scalar functions, with `logic` comparisons too.
+/// Lists, sequences, sums, stores and user functions are refused: a foreign file must not start an evaluation that
+/// runs for minutes.
+fn scalar(n: &nspire_math::MathNode, logic: bool) -> bool {
 	use nspire_math::{BinaryOp, MathNode, PostfixOp};
 	const CALLS: [&str; 17] = [
 		"sin",
@@ -787,11 +815,24 @@ fn scalar(n: &nspire_math::MathNode) -> bool {
 				op: PostfixOp::Percent | PostfixOp::Degree | PostfixOp::Radian | PostfixOp::Gradian,
 				arg,
 			} => stack.push(arg),
-			MathNode::Binary {
-				op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow,
-				lhs,
-				rhs,
-			} => {
+			MathNode::Binary { op, lhs, rhs }
+				if matches!(
+					op,
+					BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow
+				) || logic
+					&& matches!(
+						op,
+						BinaryOp::Eq
+							| BinaryOp::Ne
+							| BinaryOp::Lt
+							| BinaryOp::Le
+							| BinaryOp::Gt
+							| BinaryOp::Ge
+							| BinaryOp::And
+							| BinaryOp::Or
+							| BinaryOp::Xor
+					) =>
+			{
 				stack.push(lhs);
 				stack.push(rhs);
 			}
@@ -1434,6 +1475,9 @@ pub enum GeometryEdit {
 	/// View ▸ Show Analytic Window and Hide Analytic Window: `mode` 0 or 2, `ToolGrapher/vis` 1 or 0, and the
 	/// text of the window's lowest y one handheld pixel lower or back (runs 9 and 11).
 	AnalyticWindow(bool),
+	/// View ▸ Graphing (`true`) and Plane Geometry: `mode` 1 or 2, and the axes over the whole page or in the
+	/// analytic window's place, as a new page of that view has them.
+	Graphing(bool),
 	/// Shapes ▸ Regular Polygon about point `centre` with point `vertex` as its first corner, the others following
 	/// clockwise as TI numbers them; a star `{sides/step}` when `step` is above 1.
 	AddRegularPolygon {
@@ -1469,6 +1513,23 @@ pub enum GeometryEdit {
 		id: u32,
 		/// Shown, not hidden.
 		shown: bool,
+	},
+	/// Actions ▸ Redefine: `point`, free or on an object, goes to `at` or onto object `on`; onto another point,
+	/// which takes its place in everything built on it.
+	Redefine {
+		/// The point.
+		point: u32,
+		/// A point, or what a point can be put on.
+		on: Option<u32>,
+		/// Page units, y up.
+		at: [f64; 2],
+	},
+	/// Actions ▸ Set Conditions: when an object shows, and its colours.
+	Conditions {
+		/// The object's id.
+		id: u32,
+		/// The expressions as typed; an empty one takes the condition away.
+		conditions: Conditions,
 	},
 	/// Actions ▸ Attributes of a line, segment, ray, vector, circle, arc or shape: its line weight (`apth`: 0 thin,
 	/// 1 medium, 2 thick) and style (`apst`: 0 continuous, 1 dotted, 2 dashed).
@@ -1540,6 +1601,17 @@ fn objs_mut<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
 	fig.children[j].as_element_mut().ok_or_else(|| structure("gg:objs"))
 }
 
+/// Shows or hides what `tool` puts on the page (`gg:tool/TOOL/vis`).
+fn show_tool(w: &mut Element, ns: &Ns, tool: &str, shown: bool) -> Result<(), Error> {
+	let e = child_mut(w, ns, "fig")
+		.and_then(|f| child_mut(f, ns, "tool"))
+		.and_then(|t| child_mut(t, ns, tool))
+		.filter(|t| ns.find(t, "vis").is_some())
+		.ok_or_else(|| structure("Geometry page without gg:tool or its gg:vis"))?;
+	set_text(e, ns, "vis", if shown { "1" } else { "0" });
+	Ok(())
+}
+
 fn object_mut<'e>(objs: &'e mut Element, ns: &Ns, id: u32) -> Option<&'e mut Element> {
 	objs.children
 		.iter_mut()
@@ -1557,15 +1629,20 @@ fn set_text(e: &mut Element, ns: &Ns, local: &str, text: &str) {
 }
 
 fn append(objs: &mut Element, ns: &Ns, body: &str) -> Result<(), Error> {
+	objs.children.extend(parse_objects(ns, body)?);
+	objs.self_closing = false;
+	Ok(())
+}
+
+/// The elements of `body`, written with the page's prefix.
+fn parse_objects(ns: &Ns, body: &str) -> Result<Vec<Node>, Error> {
 	let text = format!("<objs xmlns:{}=\"{}\">{body}</objs>", ns.prefix(), ns.uri());
 	let parsed = xml::parse(&text).map_err(|error| Error::Xml {
 		entry: "Geometry".into(),
 		error,
 	})?;
-	objs.self_closing = false;
-	objs.children
-		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
-	Ok(())
+	let elements = parsed.root.children.into_iter().filter(|c| c.as_element().is_some());
+	Ok(elements.collect())
 }
 
 /// `par` with each id followed by a space, as TI writes it; nothing without parents.
@@ -1695,41 +1772,146 @@ pub(crate) fn apply(
 		.find(|o| o.class == "axes_system")
 		.map_or(1, |o| o.id);
 	let class_of = |id: u32| page.objects.iter().find(|o| o.id == id).map(|o| o.class.as_str());
+	let free_xml = |at: Pt| {
+		if page.graphing {
+			(vec![axes], analytic::on_axes_xml(&p, page.to_graph([at.x, at.y])))
+		} else {
+			(Vec::new(), format!("<{p}:point_></{p}:point_>"))
+		}
+	};
+	// The constructor of a point on object `on` near `at`, its place, and whether TI shows its coordinates.
+	let rest_xml = |on: u32, at: Pt| -> Result<(String, Pt, bool), Error> {
+		let line = page
+			.objects
+			.iter()
+			.find(|o| o.id == on)
+			.ok_or_else(|| invalid(format!("no object {on}")))?;
+		let shape = shape_of(on).filter(|_| Takes::Path.fits(&line.class));
+		let (t, q) = shape.as_ref().and_then(|s| s.project(at)).ok_or_else(|| {
+			invalid("points can be put on lines, segments, rays, vectors, circles, axes and functions' graphs only")
+		})?;
+		Ok(if let Some(g) = page.graphs.get(&on) {
+			let (x, q) = on_graph(&page, g, q)?;
+			(analytic::on_curve_xml(&p, true, x), q, true)
+		} else if line.class == "axis" {
+			let [x, y] = page.to_graph([q.x, q.y]);
+			let t = if line.constructor == "yaxis" { y } else { x };
+			(analytic::on_curve_xml(&p, false, t), q, true)
+		} else {
+			let t = shape.map_or(t, |s| page.stored_t(&s, t));
+			(point_on_xml(&p, &line.class, t), q, false)
+		})
+	};
 	match edit {
 		GeometryEdit::AddPoint { at } => {
 			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
-			let body = if page.graphing {
-				let ctor = analytic::on_axes_xml(&p, page.to_graph([at.x, at.y]));
-				point_xml(&p, next, &[axes], &ctor, at)
-			} else {
-				point_xml(&p, next, &[], &format!("<{p}:point_></{p}:point_>"), at)
-			};
-			append(objs_mut(w, ns)?, ns, &body)
+			let (parents, ctor) = free_xml(at);
+			append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &parents, &ctor, at))
 		}
 		GeometryEdit::AddPointOn { on, at } => {
 			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
-			let line = page
+			let (ctor, q, coordinates) = rest_xml(on, at)?;
+			let mut body = point_xml(&p, next, &[on], &ctor, q);
+			if coordinates {
+				body += &analytic::coordinates_xml(&page, &p, axes, next, next + 1, Some(q));
+			}
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::Redefine { point, on, at } => {
+			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
+			let old = page
 				.objects
 				.iter()
-				.find(|o| o.id == on)
-				.ok_or_else(|| invalid(format!("no object {on}")))?;
-			let shape = shape_of(on).filter(|_| Takes::Path.fits(&line.class));
-			let (t, q) = shape.as_ref().and_then(|s| s.project(at)).ok_or_else(|| {
-				invalid("points can be put on lines, segments, rays, vectors, circles, axes and functions' graphs only")
-			})?;
-			let coordinates = |of: u32, q: Pt| analytic::coordinates_xml(&page, &p, axes, of, next + 1, Some(q));
-			let body = if let Some(g) = page.graphs.get(&on) {
-				let (x, q) = on_graph(&page, g, q)?;
-				point_xml(&p, next, &[on], &analytic::on_curve_xml(&p, true, x), q) + &coordinates(next, q)
-			} else if line.class == "axis" {
-				let [x, y] = page.to_graph([q.x, q.y]);
-				let t = if line.constructor == "yaxis" { y } else { x };
-				point_xml(&p, next, &[on], &analytic::on_curve_xml(&p, false, t), q) + &coordinates(next, q)
-			} else {
-				let t = shape.map_or(t, |s| page.stored_t(&s, t));
-				point_xml(&p, next, &[on], &point_on_xml(&p, &line.class, t), q)
+				.find(|o| o.id == point && POINTS.contains(&o.constructor.as_str()))
+				.ok_or_else(|| invalid("Redefine takes a free point or a point on an object"))?;
+			// The point and what is built on it go behind their new parent: TI's file order puts parents first.
+			let mut moved = HashMap::from([(point, next)]);
+			for o in &page.objects {
+				if o.parents.iter().any(|q| moved.contains_key(q)) {
+					let id = u32::try_from(moved.len()).ok().and_then(|i| next.checked_add(i));
+					moved.insert(o.id, id.ok_or_else(|| invalid("the page has no free object id"))?);
+				}
+			}
+			if on.is_some_and(|on| moved.contains_key(&on)) {
+				return Err(invalid("a point cannot rest on what is built on it"));
+			}
+			let merged = on.filter(|&on| class_of(on) == Some("point"));
+			let (parents, ctor) = match (on, merged) {
+				(Some(on), None) => (vec![on], rest_xml(on, at)?.0),
+				_ => free_xml(at),
 			};
-			append(objs_mut(w, ns)?, ns, &body)
+			if let Some(on) = merged {
+				moved.insert(point, on);
+				// Both ends of a segment on one point make none.
+				let twice = |o: &&FigObject| o.parents.contains(&point) && o.parents.contains(&on);
+				if page.objects.iter().any(|o| twice(&o)) {
+					return Err(invalid("the two points belong to one object"));
+				}
+			}
+			let new_ctor = parse_objects(ns, &(par_xml(&p, &parents) + &ctor))?;
+			let objs = objs_mut(w, ns)?;
+			let id_of = |c: &Node| -> Option<u32> { ns.text(c.as_element()?, "id")?.trim().parse().ok() };
+			let (behind, kept): (Vec<Node>, Vec<Node>) = std::mem::take(&mut objs.children)
+				.into_iter()
+				.partition(|c| id_of(c).is_some_and(|id| moved.contains_key(&id)));
+			objs.children = kept;
+			for mut c in behind {
+				let (Some(id), Some(e)) = (id_of(&c), c.as_element_mut()) else {
+					continue;
+				};
+				if id == point {
+					if merged.is_some() {
+						continue;
+					}
+					let ctor = old.constructor.as_str();
+					e.children
+						.retain(|c| c.as_element().is_none_or(|c| !ns.is(c, "par") && !ns.is(c, ctor)));
+					let i = ns.find(e, "id").map_or(0, |(i, _)| i + 1);
+					e.children.splice(i..i, new_ctor.clone());
+				} else if merged.is_some()
+					&& ns.find(e, "lbl_p").is_some()
+					&& ns.text(e, "par").is_some_and(|t| t.trim() == point.to_string())
+				{
+					// The name of a point that is gone.
+					continue;
+				} else if let Some(par) = ns.text(e, "par") {
+					let ids = par.split_whitespace().filter_map(|q| q.parse::<u32>().ok());
+					let par: String = ids
+						.map(|q| format!("{} ", moved.get(&q).copied().unwrap_or(q)))
+						.collect();
+					set_text(e, ns, "par", &par);
+				}
+				set_text(e, ns, "id", &moved[&id].to_string());
+				if id == point {
+					set_number(e, ns, "x", at.x);
+					set_number(e, ns, "y", at.y);
+				}
+				objs.children.push(c);
+			}
+			let page = load(w, ns, &vars, settings);
+			let (fig, ti) = page.figure();
+			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
+			Ok(())
+		}
+		GeometryEdit::Conditions { id, conditions: c } => {
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			for (field, text, logic) in [
+				("lhf", &c.show_when, true),
+				("dlc", &c.line, false),
+				("dfc", &c.fill, false),
+			] {
+				let stored = if text.trim().is_empty() {
+					String::new()
+				} else {
+					let node = formula(text, logic).ok_or_else(|| invalid(format!("{text}: not a condition")))?;
+					nspire_math::to_linear(&node)
+				};
+				if ns.find(e, field).is_none() {
+					return Err(structure("an object without its condition fields"));
+				}
+				set_text(e, ns, field, &stored);
+			}
+			Ok(())
 		}
 		GeometryEdit::AddTangent { on, at } => {
 			let at = finite(at).ok_or_else(|| invalid("a tangent needs a finite position"))?;
@@ -2258,13 +2440,10 @@ pub(crate) fn apply(
 					.iter()
 					.position(|&t| t == id)
 					.ok_or_else(|| invalid(format!("no point {id}")))?;
-				let free = page.objects.iter().any(|o| {
-					o.id == id
-						&& matches!(
-							o.constructor.as_str(),
-							"point_" | "pton_l" | "pton_c" | "pton_axes" | "pton_g" | "pton_a"
-						)
-				});
+				let free = page
+					.objects
+					.iter()
+					.any(|o| o.id == id && POINTS.contains(&o.constructor.as_str()));
 				if !free || !fig.move_point(i, at) {
 					return Err(invalid(format!("object {id} cannot be moved")));
 				}
@@ -2579,15 +2758,33 @@ pub(crate) fn apply(
 			let ctor = format!("<{p}:meastr_r></{p}:meastr_r>");
 			append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &[on, value], &ctor, at))
 		}
-		GeometryEdit::ScaleBar(shown) => {
-			let child = |e: &mut Element, local: &str| -> Option<usize> { ns.find(e, local).map(|(i, _)| i) };
-			let fig = child(w, "fig").and_then(|i| w.children[i].as_element_mut());
-			let tool = fig.and_then(|f| child(f, "tool").and_then(|i| f.children[i].as_element_mut()));
-			let scale = tool.and_then(|t| child(t, "ToolScale").and_then(|i| t.children[i].as_element_mut()));
-			let scale = scale
-				.filter(|s| ns.find(s, "vis").is_some())
-				.ok_or_else(|| structure("Geometry page without gg:tool/gg:ToolScale/gg:vis"))?;
-			set_text(scale, ns, "vis", if shown { "1" } else { "0" });
+		GeometryEdit::ScaleBar(shown) => show_tool(w, ns, "ToolScale", shown),
+		GeometryEdit::Graphing(on) => {
+			if on == page.graphing {
+				return Err(invalid("the page shows this view"));
+			}
+			// Places on a new page of each view, from the page's visible top left corner.
+			let [x, y] = page.view.unwrap_or([5400.0 / 159.0, 9528.0 / 159.0]);
+			let surface = if on {
+				[x, y + 16.0 / 159.0 - 64.0 / 3.0, 32.0, 64.0 / 3.0]
+			} else {
+				[x + 4.0, y - 2528.0 / 159.0, 9.6, 7.104]
+			};
+			show_tool(w, ns, "ToolGrapher", on)?;
+			show_tool(w, ns, "ToolScale", !on)?;
+			let fig = child_mut(w, ns, "fig")
+				.filter(|f| ns.find(f, "mode").is_some())
+				.ok_or_else(|| structure("Geometry page without gg:fig/gg:mode"))?;
+			set_text(fig, ns, "mode", if on { "1" } else { "2" });
+			let system = object_mut(objs_mut(w, ns)?, ns, axes).ok_or_else(|| structure("axes_system"))?;
+			for (k, v) in ["srfx", "srfy", "srfw", "srfh"].into_iter().zip(surface) {
+				set_text(system, ns, k, &n(v));
+			}
+			set_text(system, ns, "fsmo", if on { "0" } else { "1" });
+			set_window(w, ns, page.frame.win)?;
+			let page = load(w, ns, &vars, settings);
+			let (fig, ti) = page.figure();
+			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
 			Ok(())
 		}
 		GeometryEdit::AnalyticWindow(shown) => {
@@ -2610,17 +2807,10 @@ pub(crate) fn apply(
 			});
 			let step = if shown { -16.0 } else { 16.0 } / 159.0;
 			let moved = text.and_then(|t| Some((t.id, t.at?[1] + step)));
-			let child = |e: &mut Element, local: &str| -> Option<usize> { ns.find(e, local).map(|(i, _)| i) };
-			let fig = child(w, "fig")
-				.and_then(|i| w.children[i].as_element_mut())
+			show_tool(w, ns, "ToolGrapher", shown)?;
+			let fig = child_mut(w, ns, "fig")
 				.filter(|f| ns.find(f, "mode").is_some())
 				.ok_or_else(|| structure("Geometry page without gg:fig/gg:mode"))?;
-			let tool = child(fig, "tool").and_then(|i| fig.children[i].as_element_mut());
-			let grapher = tool.and_then(|t| child(t, "ToolGrapher").and_then(|i| t.children[i].as_element_mut()));
-			let grapher = grapher
-				.filter(|g| ns.find(g, "vis").is_some())
-				.ok_or_else(|| structure("Geometry page without gg:tool/gg:ToolGrapher/gg:vis"))?;
-			set_text(grapher, ns, "vis", if shown { "1" } else { "0" });
 			set_text(fig, ns, "mode", if shown { "0" } else { "2" });
 			if let Some((id, y)) = moved
 				&& let Some(t) = object_mut(objs_mut(w, ns)?, ns, id)

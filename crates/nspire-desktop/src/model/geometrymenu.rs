@@ -12,12 +12,12 @@ const ACTIONS: Item = Sub(
 		Insert("Hide/Show", "hide-show"),
 		Separator,
 		Insert("Attributes", "attributes"),
-		Off("Set Conditions"),
+		Insert("Set Conditions", "set-conditions"),
 		Insert("Delete all", "delete-all"),
 		Separator,
 		Insert("Text", "text"),
 		Insert("Calculate", "calculate"),
-		Off("Redefine"),
+		Insert("Redefine", "redefine"),
 		Off("Insert Slider"),
 		Separator,
 		Off("MathDraw"),
@@ -29,7 +29,7 @@ const VIEW: [Item; 2] = [
 	Sub(
 		"View",
 		&[
-			Off("Graphing"),
+			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
 			Off("3D Graphing"),
 			Separator,
@@ -42,7 +42,7 @@ const VIEW: [Item; 2] = [
 	Sub(
 		"View",
 		&[
-			Off("Graphing"),
+			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
 			Off("3D Graphing"),
 			Separator,
@@ -165,13 +165,13 @@ const WINDOW_ACTIONS: Item = Sub(
 		Insert("Hide/Show", "hide-show"),
 		Separator,
 		Insert("Attributes", "attributes"),
-		Off("Set Conditions"),
+		Insert("Set Conditions", "set-conditions"),
 		Insert("Delete all", "delete-all"),
 		Separator,
 		Insert("Text", "text"),
 		Off("Coordinates and Equations"),
 		Insert("Calculate", "calculate"),
-		Off("Redefine"),
+		Insert("Redefine", "redefine"),
 		Off("Insert Slider"),
 		Separator,
 		Off("MathDraw"),
@@ -192,7 +192,7 @@ const WINDOW_VIEW: [Item; 2] = [
 	Sub(
 		"View",
 		&[
-			Off("Graphing"),
+			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
 			Off("3D Graphing"),
 			Separator,
@@ -208,7 +208,7 @@ const WINDOW_VIEW: [Item; 2] = [
 	Sub(
 		"View",
 		&[
-			Off("Graphing"),
+			Insert("Graphing", "graphing"),
 			Off("Plane Geometry"),
 			Off("3D Graphing"),
 			Separator,

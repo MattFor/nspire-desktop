@@ -1304,7 +1304,7 @@ pub(crate) fn new_widget(guid: &str) -> Result<Element, Error> {
 	})
 }
 
-fn child_mut<'e>(e: &'e mut Element, ns: &Ns, local: &str) -> Option<&'e mut Element> {
+pub(crate) fn child_mut<'e>(e: &'e mut Element, ns: &Ns, local: &str) -> Option<&'e mut Element> {
 	let (i, _) = ns.find(e, local)?;
 	e.children[i].as_element_mut()
 }
@@ -2057,7 +2057,7 @@ fn label_place(win: Window, expr: &MathNode, name: &str, linear: &str) -> (Strin
 
 /// Writes the window and what TI derives from it: the axis end values, the axes' page extents, the tick steps
 /// and each graph's sampling step.
-fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
+pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Error> {
 	let objs = objs_mut(w, ns)?;
 	let axes = objs
 		.children

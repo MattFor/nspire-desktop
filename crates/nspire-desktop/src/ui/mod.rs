@@ -7,6 +7,7 @@
 
 mod calc;
 mod capture;
+mod conditions;
 mod copyright;
 pub mod dataquest;
 pub mod datastats;

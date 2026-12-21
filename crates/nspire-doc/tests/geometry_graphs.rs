@@ -332,3 +332,62 @@ fn a_perpendicular_to_an_axis_and_a_missing_graph_are_safe() {
 	assert_eq!(page(&doc).objects.len(), before);
 	assert!(Pt::new(was[0], was[1]).is_finite());
 }
+
+/// View ▸ Graphing and Plane Geometry: Graphing shows what lies on the graphs and what lies on the page, Plane
+/// Geometry only the second. The axes go where a new page of that view has them, and points of the graphs keep
+/// their coordinates.
+#[test]
+fn a_page_switches_between_graphing_and_plane_geometry() {
+	let places = |doc: &Document| -> Vec<(&'static str, f64)> {
+		let xml = doc.pane(PANE).expect("pane").element().to_xml();
+		let mut out = Vec::new();
+		for k in ["srfx", "srfy", "srfw", "srfh", "sm1", "sm2", "fsmo", "mode"] {
+			for rest in xml.split(&format!("<gg:{k}>")).skip(1) {
+				let v = rest.split('<').next().expect("a value").replace('\u{2212}', "-");
+				out.push((k, v.parse().expect("a number")));
+			}
+		}
+		out
+	};
+	let same = |a: &Document, b: &Document| {
+		let (a, b) = (places(a), places(b));
+		assert_eq!(a.len(), b.len());
+		for (a, b) in a.iter().zip(&b) {
+			assert!(a.0 == b.0 && (a.1 - b.1).abs() < 1e-9, "{a:?} is not {b:?}");
+		}
+	};
+	let (mut doc, geometry) = (Document::new(NewApp::Graphs), Document::new(NewApp::Geometry));
+	let on_axes = at(&doc, 2.0, 3.0);
+	edit(&mut doc, GeometryEdit::AddPoint { at: on_axes });
+	graph(&mut doc, "f1", "x^2-1");
+	edit(&mut doc, GeometryEdit::Graphing(false));
+	same(&doc, &geometry);
+	let points = |doc: &Document| -> Vec<Pt> {
+		let shapes = page(doc).figure().0.shapes().to_vec();
+		shapes
+			.into_iter()
+			.filter_map(|s| match s {
+				Some(Shape::Point(p)) => Some(p),
+				_ => None,
+			})
+			.collect()
+	};
+	assert_eq!(points(&doc), []);
+	assert!(
+		doc.apply(Edit::Geometry {
+			pane: PANE,
+			edit: GeometryEdit::Graphing(false),
+		})
+		.is_err()
+	);
+	edit(&mut doc, GeometryEdit::AddPoint { at: [40.0, 50.0] });
+	assert_eq!(points(&doc), [Pt::new(40.0, 50.0)]);
+	edit(&mut doc, GeometryEdit::Graphing(true));
+	same(&doc, &Document::new(NewApp::Graphs));
+	let both = points(&doc);
+	let again = at(&doc, 2.0, 3.0);
+	assert!(near(again, on_axes));
+	for p in [again, [40.0, 50.0]] {
+		assert!(both.iter().any(|q| near([q.x, q.y], p)), "{p:?} is not in {both:?}");
+	}
+}

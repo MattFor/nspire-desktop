@@ -264,10 +264,22 @@ impl Geometry {
 	}
 
 	/// The objects the Graphs view draws itself, by id: the axes, the graphs with their names, and what Analyze
-	/// Graph found with its texts. The rest of a page's construction is the figure drawn over them.
+	/// Graph found with its texts. The rest of a page's construction is the figure drawn over them. Without axes on
+	/// the page, everything built on them too: Plane Geometry shows only what lies on the page itself.
 	pub fn of_graphs(&self) -> std::collections::HashSet<u32> {
 		let mut out = std::collections::HashSet::new();
+		let plane = !self.graphing && !self.analytic;
 		for o in &self.objects {
+			// A text or number is where its object is, also when the axes give it its place.
+			let first = if matches!(o.class.as_str(), "text" | "number") {
+				1
+			} else {
+				o.parents.len()
+			};
+			if plane && o.parents.iter().take(first).any(|p| out.contains(p)) {
+				out.insert(o.id);
+				continue;
+			}
 			let own = super::ANALYTIC.contains(&o.class.as_str())
 				|| o.class.starts_with("graph")
 				|| matches!(

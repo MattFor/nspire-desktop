@@ -4,7 +4,11 @@
 //!
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
-use nspire_doc::apps::{App, Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Transform};
+use nspire_doc::apps::{
+	App, CONDITION_COLOURS, Conditions, Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement,
+	Transform,
+};
+use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{AppKind, Document, Edit, NewApp, PaneId};
 use nspire_geo::{Conic, Pt, Shape};
 
@@ -46,6 +50,122 @@ fn point_at(doc: &Document, id: u32) -> Pt {
 		Some(Shape::Point(p)) => p,
 		ref s => panic!("{id} is {s:?}"),
 	}
+}
+
+/// Actions ▸ Redefine: a free point goes onto a segment made after it, with the segment built on it behind both; it
+/// comes free again, and onto another point, which takes its place. What is built on a point cannot carry it.
+#[test]
+fn a_point_is_redefined_onto_an_object_and_onto_a_point() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let point = |doc: &mut Document, x: f64, y: f64| edit(doc, GeometryEdit::AddPoint { at: [x, y] });
+	let segment = |doc: &mut Document, a: u32, b: u32| {
+		edit(
+			doc,
+			GeometryEdit::Add {
+				kind: Construct::Segment,
+				parents: vec![a, b],
+			},
+		)
+	};
+	let (p, q) = (point(&mut doc, 40.0, 50.0), point(&mut doc, 40.0, 55.0));
+	let own = segment(&mut doc, p, q);
+	edit(
+		&mut doc,
+		GeometryEdit::Rename {
+			id: p,
+			name: "P".into(),
+		},
+	);
+	let (a, b) = (point(&mut doc, 44.0, 44.0), point(&mut doc, 52.0, 44.0));
+	let on = segment(&mut doc, a, b);
+	let redefine = |point: u32, on: Option<u32>, at: [f64; 2]| Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Redefine { point, on, at },
+	};
+	let refused = doc.apply(redefine(p, Some(own), [40.0, 52.0]));
+	assert!(refused.is_err(), "a point rests on its own segment");
+	doc.apply(redefine(p, Some(on), [46.0, 45.0])).expect("redefines");
+	let find = |doc: &Document, ctor: &str| -> Vec<FigObject> {
+		let objects = page(doc).objects;
+		objects.into_iter().filter(|o| o.constructor == ctor).collect()
+	};
+	let moved = &find(&doc, "pton_l")[0];
+	assert_eq!(moved.parents, [on]);
+	assert_eq!(point_at(&doc, moved.id), Pt::new(46.0, 44.0));
+	assert_eq!(moved.at, Some([46.0, 44.0]));
+	// The segment and the name follow it, behind the segment that carries it now.
+	assert_eq!(
+		find(&doc, "seg_pp")
+			.iter()
+			.map(|s| s.parents.clone())
+			.collect::<Vec<_>>(),
+		[vec![a, b], vec![moved.id, q]]
+	);
+	assert_eq!(find(&doc, "lbl_p")[0].parents, [moved.id]);
+	let ids: Vec<u32> = page(&doc).objects.iter().map(|o| o.id).collect();
+	assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [52.0, 52.0])]));
+	assert_eq!(point_at(&doc, moved.id), Pt::new(46.0, 46.0));
+
+	doc.apply(redefine(moved.id, None, [41.0, 57.0])).expect("comes free");
+	let free = find(&doc, "point_");
+	let last = free.last().expect("a free point");
+	assert_eq!((last.at, last.parents.len()), (Some([41.0, 57.0]), 0));
+	let before = page(&doc).objects.len();
+	doc.apply(redefine(last.id, Some(a), [44.0, 44.0])).expect("merges");
+	assert_eq!(page(&doc).objects.len(), before - 2, "the point and its name are gone");
+	assert_eq!(find(&doc, "seg_pp")[1].parents, [a, q]);
+	assert!(
+		doc.apply(redefine(a, Some(q), [40.0, 55.0])).is_err(),
+		"a segment with one end"
+	);
+	for _ in 0..4 {
+		doc.undo();
+	}
+	assert_eq!(find(&doc, "seg_pp")[0].parents, [p, q]);
+}
+
+/// Actions ▸ Set Conditions: an object shows while its condition holds and takes its colours from numbers, both
+/// with the problem's variables.
+#[test]
+fn conditions_hide_and_colour_an_object() {
+	let (mut doc, [a, _, _, s, _]) = triangle();
+	let set = |doc: &mut Document, id: u32, when: &str, line: &str| {
+		doc.apply(Edit::Geometry {
+			pane: PANE,
+			edit: GeometryEdit::Conditions {
+				id,
+				conditions: Conditions {
+					show_when: when.into(),
+					line: line.into(),
+					fill: String::new(),
+				},
+			},
+		})
+	};
+	let store = |doc: &mut Document, value: &str| {
+		doc.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new("n", VarKind::Number, value),
+		})
+		.expect("stores");
+	};
+	let object = |doc: &Document, id: u32| page(doc).objects.into_iter().find(|o| o.id == id).expect("object");
+	set(&mut doc, s, "n>=2 and n<5", "n+3").expect("sets");
+	assert!(!object(&doc, s).shown, "n is not there");
+	for (value, shown, colour) in [("2", true, 4), ("4.5", true, 7), ("5", false, 7), ("-3", false, 0)] {
+		store(&mut doc, value);
+		let o = object(&doc, s);
+		assert_eq!(o.shown, shown, "n = {value}");
+		if colour > 0 {
+			assert_eq!(o.colour, Some(CONDITION_COLOURS[colour] ^ 0x01_0000), "n = {value}");
+		}
+	}
+	assert_eq!(object(&doc, s).conditions.show_when, "n≥2 and n<5");
+	assert!(set(&mut doc, a, "n>", "").is_err());
+	assert!(set(&mut doc, a, "", "seq(k,k,1,9)").is_err());
+	set(&mut doc, s, "", "").expect("clears");
+	assert!(object(&doc, s).shown);
 }
 
 /// A triangle ABC with side AB as a segment, as TI's tools leave it.

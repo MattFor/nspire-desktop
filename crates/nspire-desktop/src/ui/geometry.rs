@@ -38,6 +38,10 @@ pub enum Tool {
 	Pointer,
 	/// Actions ▸ Hide/Show: a click hides or shows an object; hidden objects show faint while it is on.
 	HideShow,
+	/// Actions ▸ Set Conditions: a click on an object asks when it shows, and for its colours.
+	Conditions,
+	/// Actions ▸ Redefine: a point, then the object, the point or the place it goes to.
+	Redefine,
 	/// Trace ▸ Geometry Trace: a click on a point traces it; dragging it leaves a copy at each step (not saved).
 	Trace,
 	/// Actions ▸ Text: a click, then the typed text and Return.
@@ -659,8 +663,9 @@ impl GeometryView {
 		self.graphs().is_some_and(|g| g.entry_shown())
 	}
 
-	/// Before a save or a page change: the entry line's state goes to the page as on a Graphs page.
+	/// Before a save or a page change: a name still being typed, and the entry line's state as on a Graphs page.
 	pub fn flush(&self) {
+		self.commit_name();
 		if let Some(g) = self.graphs() {
 			g.flush();
 		}
@@ -1172,6 +1177,52 @@ impl GeometryView {
 		(ok && after > before).then_some(after)
 	}
 
+	/// Set Conditions of object `id`.
+	fn ask_conditions(&self, id: u32) {
+		let page = self.page.borrow();
+		let now = page
+			.as_ref()
+			.and_then(|p| self.object(p, id))
+			.map(|o| o.conditions.clone());
+		drop(page);
+		let (Some(now), Some(w)) = (now, self.tab.upgrade().and_then(|t| t.window())) else {
+			return;
+		};
+		let v = self.clone();
+		super::conditions::show(w.win.upcast_ref(), &now, move |conditions| {
+			let Some(tab) = v.tab.upgrade() else { return true };
+			let edit = GeometryEdit::Conditions { id, conditions };
+			let ok = tab.transaction(
+				"Set Conditions",
+				vec![Edit::Geometry { pane: v.pane, edit }],
+				Some(v.pane),
+				true,
+			);
+			v.reload();
+			ok
+		});
+	}
+
+	/// Hide/Show on an object whose condition decides: TI offers to change that.
+	fn modify_conditions(&self, id: u32) {
+		let v = self.clone();
+		glib::spawn_future_local(async move {
+			let Some(w) = v.tab.upgrade().and_then(|t| t.window()) else {
+				return;
+			};
+			let answer = super::dialogs::ask(
+				&w.win,
+				"Object Has Conditions",
+				"Visibility conditions are set for this object.\nWould you like to modify them now?",
+				&["Modify Conditions", "Cancel"],
+				0,
+			);
+			if answer.await == Some(0) {
+				v.ask_conditions(id);
+			}
+		});
+	}
+
 	/// A click with the current tool at widget pixel `(x, y)`.
 	fn click(&self, x: f64, y: f64) {
 		let tool = self.tool.get();
@@ -1194,10 +1245,49 @@ impl GeometryView {
 				.filter(|&id| self.class(id).as_deref() == Some("point"));
 			let id = point.or_else(|| self.hit_label(x, y)).or_else(|| self.hit(x, y, false));
 			let page = self.page.borrow();
-			let hit = id.and_then(|id| Some((id, self.object(page.as_ref()?, id)?.shown)));
+			let hit = id.and_then(|id| Some((id, self.object(page.as_ref()?, id)?)));
+			let hit = hit.map(|(id, o)| (id, o.shown, o.conditions.show_when.is_empty()));
 			drop(page);
-			if let Some((id, shown)) = hit {
-				self.apply("Hide/Show", GeometryEdit::Show { id, shown: !shown });
+			match hit {
+				Some((id, shown, true)) => {
+					self.apply("Hide/Show", GeometryEdit::Show { id, shown: !shown });
+				}
+				Some((id, ..)) => self.modify_conditions(id),
+				None => {}
+			}
+			self.area.queue_draw();
+			return;
+		}
+		if tool == Tool::Conditions {
+			if let Some(id) = self.hit_label(x, y).or_else(|| self.hit(x, y, false)) {
+				self.ask_conditions(id);
+			}
+			return;
+		}
+		if tool == Tool::Redefine {
+			let point = self.taken.borrow_mut().pop();
+			let near = self.hit_fitting(x, y, Takes::Point);
+			if let Some(point) = point {
+				let at = self.page_at(x, y);
+				let on = near
+					.filter(|&o| o != point)
+					.or_else(|| self.hit_fitting(x, y, Takes::Path));
+				self.apply(
+					"Redefine",
+					GeometryEdit::Redefine {
+						point,
+						on,
+						at: [at.x, at.y],
+					},
+				);
+			} else {
+				// A crossing or a constructed point stays where its parents put it.
+				let page = self.page.borrow();
+				let movable = near.filter(|&id| {
+					let o = page.as_ref().and_then(|p| self.object(p, id));
+					o.is_some_and(|o| nspire_doc::apps::POINTS.contains(&o.constructor.as_str()))
+				});
+				self.taken.borrow_mut().extend(movable);
 			}
 			self.area.queue_draw();
 			return;
@@ -1974,6 +2064,20 @@ impl GeometryView {
 				}
 				return;
 			}
+			"graphing" | "plane-geometry" => {
+				let Some(tab) = self.tab.upgrade() else { return };
+				self.set_tool(Tool::Pointer);
+				tab.entry_lines.borrow_mut().remove(&self.pane);
+				let on = command == "graphing";
+				let edit = GeometryEdit::Graphing(on);
+				tab.transaction(
+					if on { "Graphing" } else { "Plane Geometry" },
+					vec![Edit::Geometry { pane: self.pane, edit }],
+					None,
+					true,
+				);
+				return;
+			}
 			"scale" => {
 				let shown = self.page.borrow().as_ref().is_some_and(|p| p.scale_bar);
 				self.apply(
@@ -2030,6 +2134,8 @@ impl GeometryView {
 			"attributes" => Tool::Attributes,
 			"measurement-transfer" => Tool::Transfer,
 			"calculate" => Tool::Calculate,
+			"redefine" => Tool::Redefine,
+			"set-conditions" => Tool::Conditions,
 			_ => return,
 		};
 		self.set_tool(tool);

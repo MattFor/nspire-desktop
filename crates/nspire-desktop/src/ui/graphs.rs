@@ -3263,6 +3263,9 @@ impl GraphsView {
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
+		if let Some(f) = self.figure() {
+			f.flush();
+		}
 		let stored = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
 			Ok(App::Graphs(g)) => g.entry_line,
 			_ => return,

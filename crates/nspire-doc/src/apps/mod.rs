@@ -26,7 +26,10 @@ pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Movable, Plot, PlotKind, PlotSpec, Plotted, Regression,
 	ResidualTarget, StatCurve, dg_number, line_text, significant, squares_text,
 };
-pub use geometry::{ANALYTIC, Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
+pub use geometry::{
+	ANALYTIC, CONDITION_COLOURS, Conditions, Construct, FigObject, Geometry, GeometryEdit, Measurement, POINTS, Takes,
+	Transform,
+};
 pub use graphs::{
 	COLOURS, CURVE_RANGE, Function, FunctionTable, GraphObject, Graphs, GraphsEdit, Interest, MAX_TABLE_COLUMNS,
 	Measure, MeasureKind, ParamGraph, PointOfInterest, Relation, ScatterPlot, TableColumn, TraceStep, Window,

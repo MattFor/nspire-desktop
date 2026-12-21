@@ -684,7 +684,7 @@ impl DocTab {
 	fn flush_views(&self, entry_lines: bool) {
 		let views = self.views.borrow().clone();
 		for v in views {
-			if entry_lines || !matches!(v, View::Calc(_) | View::Graphs(_)) {
+			if entry_lines || !matches!(v, View::Calc(_) | View::Graphs(_) | View::Geometry(_)) {
 				v.flush();
 			}
 		}

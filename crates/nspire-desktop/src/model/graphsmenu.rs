@@ -45,7 +45,7 @@ pub const MENU: &[Item] = &[
 		"View",
 		&[
 			Off("Graphing"),
-			Off("Plane Geometry"),
+			Insert("Plane Geometry", "plane-geometry"),
 			Off("3D Graphing"),
 			Off("Hide Analytic Window"),
 			Insert("Hide Axes", "hide-axes"),

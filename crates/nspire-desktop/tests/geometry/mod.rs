@@ -1,5 +1,6 @@
 //! GUI cases for Geometry pages.
 
+mod objects;
 mod on_graphs;
 
 use gtk::prelude::*;
@@ -32,6 +33,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 		"editor_geometry_analytic_tools",
 		on_graphs::editor_geometry_analytic_tools,
 	),
+	("editor_geometry_views", on_graphs::editor_geometry_views),
+	("editor_geometry_redefine", objects::editor_geometry_redefine),
 ];
 
 const PAGE: PaneId = PaneId {
