@@ -73,13 +73,23 @@ pub(crate) struct Journal {
 /// The DOM operations that turn `old` into `new`, valid when applied in order. Unchanged subtrees produce
 /// nothing; a run of inserted or removed children becomes inserts or removes, so the journal stays small.
 pub(crate) fn diff(path: &mut Vec<usize>, old: &Element, new: &Element, out: &mut Vec<(Vec<usize>, DomOp)>) {
-	if old == new {
-		return;
-	}
 	if !old.same_tag(new) {
 		out.push((path.clone(), DomOp::Tag(new.tag())));
 	}
 	let (a, b) = (&old.children, &new.children);
+	if a.len() == b.len() {
+		// No comparison of whole subtrees here: each level above a change would compare its content once more.
+		for (i, (x, y)) in a.iter().zip(b).enumerate() {
+			path.push(i);
+			match (x, y) {
+				(Node::Element(x), Node::Element(y)) if x.name == y.name => diff(path, x, y, out),
+				_ if x == y => {}
+				_ => out.push((path.clone(), DomOp::Replace(y.clone()))),
+			}
+			path.pop();
+		}
+		return;
+	}
 	let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
 	let max_suf = a.len().min(b.len()) - pre;
 	let suf = a
@@ -89,26 +99,12 @@ pub(crate) fn diff(path: &mut Vec<usize>, old: &Element, new: &Element, out: &mu
 		.take(max_suf)
 		.take_while(|(x, y)| x == y)
 		.count();
-	let (old_mid, new_mid) = (&a[pre..a.len() - suf], &b[pre..b.len() - suf]);
-	if old_mid.len() == new_mid.len() {
-		for (i, (x, y)) in old_mid.iter().zip(new_mid).enumerate() {
-			if x == y {
-				continue;
-			}
-			path.push(pre + i);
-			match (x, y) {
-				(Node::Element(x), Node::Element(y)) if x.name == y.name => diff(path, x, y, out),
-				_ => out.push((path.clone(), DomOp::Replace(y.clone()))),
-			}
-			path.pop();
-		}
-		return;
+	// From the end, so that a long run of children moves only what follows it.
+	for i in (pre..a.len() - suf).rev() {
+		out.push((path.clone(), DomOp::Remove(i)));
 	}
-	for _ in old_mid {
-		out.push((path.clone(), DomOp::Remove(pre)));
-	}
-	for (i, n) in new_mid.iter().enumerate() {
-		out.push((path.clone(), DomOp::Insert(pre + i, n.clone())));
+	for (i, n) in b[..b.len() - suf].iter().enumerate().skip(pre) {
+		out.push((path.clone(), DomOp::Insert(i, n.clone())));
 	}
 }
 
@@ -175,6 +171,27 @@ mod tests {
 		assert_eq!(check("<a k=\"1\"><b/></a>", "<a k=\"2\"><b/></a>"), 1);
 		assert_eq!(check("<a><b/></a>", "<z/>"), 2);
 		check("<a>t<b/>u</a>", "<a>v<c>w</c></a>");
+	}
+
+	#[test]
+	fn a_diff_costs_about_one_comparison() {
+		// 20 000 cells on the innermost of 60 levels, before the change.
+		let xml = |end: &str| {
+			let cells: String = (0..20_000).map(|i| format!("<c><v>{i}</v></c>")).collect();
+			format!("{}{cells}<v>{end}</v>{}", "<a>".repeat(60), "</a>".repeat(60))
+		};
+		let (old, new) = (parse(&xml("1")).unwrap().root, parse(&xml("2")).unwrap().root);
+		let once = nspire_test::CpuInstant::now();
+		assert!(old != new);
+		let once = once.elapsed();
+		let (start, mut ops) = (nspire_test::CpuInstant::now(), Vec::new());
+		diff(&mut Vec::new(), &old, &new, &mut ops);
+		assert_eq!(ops.len(), 1);
+		assert!(
+			start.elapsed() < once * 20,
+			"{:?} for a diff, {once:?} for a comparison",
+			start.elapsed()
+		);
 	}
 
 	proptest! {
