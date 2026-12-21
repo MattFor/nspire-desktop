@@ -60,6 +60,40 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	check(vars.iter().any(|v| v.name == "stat.\u{F003}"), || {
 		vars.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" ")
 	})?;
+	// The keyboard alone: a letter picks in a choice, Enter there is OK, Tab goes from field to field.
+	activate_with(c, "calc-dialog", "tTest")?;
+	let (dlg, _) = c.h.dialog("t Test", 10)?;
+	let method = find_named(dlg.upcast_ref(), "Data Input Method:")
+		.and_downcast::<gtk::DropDown>()
+		.ok_or("no input method")?;
+	c.h.focus(&dlg)?;
+	c.h.xdotool(&["key", "s"])?;
+	c.wait("Stats", || method.selected() == 1)?;
+	c.h.xdotool(&["key", "d"])?;
+	c.wait("Data", || method.selected() == 0)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the next stage", || !method.is_mapped())?;
+	let (dlg, _) = c.h.dialog("t Test", 10)?;
+	let field = |name: &str| {
+		find_named(dlg.upcast_ref(), name)
+			.and_then(|w| find_entry(&w))
+			.ok_or_else(|| format!("no {name}"))
+	};
+	let (mu, list) = (field("μ0:")?, field("List:")?);
+	c.h.focus(&dlg)?;
+	c.h.xdotool(&["key", "ctrl+a"])?;
+	c.h.xdotool(&["type", "70"])?;
+	c.h.xdotool(&["key", "Tab"])?;
+	c.h.xdotool(&["type", "score"])?;
+	c.wait("both fields", || mu.text() == "70" && list.text() == "score")?;
+	// Alt+Down opens the names of a field.
+	c.h.xdotool(&["key", "alt+Down"])?;
+	c.h.pump(300);
+	c.h.shot("calc-dialog-names.png")?;
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("a name picked", || list.text() != "score" && !list.text().is_empty())?;
+	dlg.close();
+	c.wait("closed the dialog", || !dlg.is_visible())?;
 	// Cancel enters nothing.
 	activate_with(c, "calc-dialog", "invNorm")?;
 	c.h.answer("Inverse Normal", "Cancel")?;

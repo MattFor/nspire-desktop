@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gtk::glib;
 use gtk::prelude::*;
+use gtk::{gdk, glib};
 
 use crate::model::wizards::{Choice, Dialog, Kind, Role, choice_value, free_function};
 
@@ -66,7 +66,7 @@ pub async fn ask_draw(parent: &gtk::Window, d: &'static Dialog, vars: &Vars, dra
 }
 
 /// A checked box's value.
-const CHECKED: &str = "1";
+pub(super) const CHECKED: &str = "1";
 
 /// The dialog as Lists & Spreadsheet shows it: the data list fields start on the selected `columns` in order
 /// (`a[]`, `b[]`) and a last field, `1st Result Column:`, on `result` (`c[]`). Resolves to the command and that
@@ -230,6 +230,26 @@ fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
 		.sensitive(!names.is_empty())
 		.build();
 	let e = entry.downgrade();
+	// As in TI, Tab goes from field to field; Alt+Down in the field opens the list.
+	if let Some(b) = button.first_child() {
+		b.set_focusable(false);
+	}
+	let keys = super::keypad::controller();
+	let b = button.downgrade();
+	keys.connect_key_pressed(move |_, key, _, state| match (key, b.upgrade()) {
+		(gdk::Key::Down | gdk::Key::KP_Down, Some(b)) if state.contains(gdk::ModifierType::ALT_MASK) => {
+			b.popup();
+			glib::Propagation::Stop
+		}
+		_ => glib::Propagation::Proceed,
+	});
+	entry.add_controller(keys);
+	let field = entry.downgrade();
+	pop.connect_closed(move |_| {
+		if let Some(e) = field.upgrade() {
+			e.grab_focus();
+		}
+	});
 	list.connect_row_activated(move |l, r| {
 		if let (Some(e), Some(n)) = (e.upgrade(), usize::try_from(r.index()).ok().and_then(|i| names.get(i))) {
 			e.set_text(n);
@@ -240,6 +260,50 @@ fn named(entry: &gtk::Entry, names: Vec<String>) -> gtk::Widget {
 	});
 	row.append(&button);
 	row.upcast()
+}
+
+/// TI's keys on a closed choice or a check box: Enter presses OK, a letter picks the next item that starts with it.
+fn form_keys(w: &impl IsA<gtk::Widget>) {
+	let keys = super::keypad::controller();
+	keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+	keys.connect_key_pressed(|keys, key, _, _| {
+		let Some(w) = keys.widget() else {
+			return glib::Propagation::Proceed;
+		};
+		let choice = w.downcast_ref::<gtk::DropDown>();
+		if choice
+			.and_then(|d| d.first_child().and_downcast::<gtk::ToggleButton>())
+			.is_some_and(|b| b.is_active())
+		{
+			return glib::Propagation::Proceed;
+		}
+		if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) {
+			// Not `default.activate`: it prefers the focused widget.
+			let ok = w.root().and_downcast::<gtk::Window>().and_then(|w| w.default_widget());
+			return ok.map_or(glib::Propagation::Proceed, |ok| {
+				ok.activate();
+				glib::Propagation::Stop
+			});
+		}
+		let letter = key.to_unicode().filter(|c| c.is_alphanumeric());
+		let (Some(d), Some(letter)) = (choice, letter) else {
+			return glib::Propagation::Proceed;
+		};
+		let Some(items) = d.model() else {
+			return glib::Propagation::Proceed;
+		};
+		let (n, at) = (items.n_items(), d.selected());
+		let next = (1..=n).map(|i| (at + i) % n).find(|&i| {
+			let item = items.item(i).and_downcast::<gtk::StringObject>();
+			item.and_then(|s| s.string().chars().next())
+				.is_some_and(|c| c.to_lowercase().eq(letter.to_lowercase()))
+		});
+		if let Some(i) = next {
+			d.set_selected(i);
+		}
+		glib::Propagation::Stop
+	});
+	w.add_controller(keys);
 }
 
 /// A modal window of labelled rows with OK and Cancel. OK resolves to the rows' values when `check` passes;
@@ -282,9 +346,15 @@ pub(super) async fn form(
 			Input::Text(e, names) => named(e, names.clone()),
 			Input::Plain(e) => e.clone().upcast(),
 			Input::Spin(s) => s.clone().upcast(),
-			Input::Pick(d, _) => d.clone().upcast(),
+			Input::Pick(d, _) => {
+				form_keys(d);
+				d.clone().upcast()
+			}
 			Input::Shown(l) => l.clone().upcast(),
-			Input::Check(c) => c.clone().upcast(),
+			Input::Check(c) => {
+				form_keys(c);
+				c.clone().upcast()
+			}
 		};
 		widget.set_widget_name(&text);
 		let label = gtk::Label::builder()
