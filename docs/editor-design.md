@@ -662,8 +662,8 @@ is Lua code (`prelude.lua`) over three calls of the host: `emit` tells the app s
   `require` knows only `color` and `strict`. `load` and `loadstring` take text only.
 - **Threads:** each page has a worker thread that waits for the host and draws the frames. The GTK thread takes results
   below input and drawing, and for a quarter of its time at most. It never waits for a script.
-- **Break and time:** a count hook every 10 000 instructions ends a request after 1 s with an error. A script
-  stuck in one C call does not reach the hook, so the app kills the host when a request takes 2 s. Time that the script
+- **Break and time:** a count hook every 10 000 instructions ends a request after 5 s with an error. A script
+  stuck in one C call does not reach the hook, so the app kills the host when a request takes 6 s. Time that the script
   waits for the app, or stands at a breakpoint, does not count.
 - **Values:** `var` and `math` pass TI linear text, never paths or code. The app takes numbers, strings, lists and
   matrices of these, 256 KiB a value and 4 MiB a problem.
@@ -671,7 +671,8 @@ is Lua code (`prelude.lua`) over three calls of the host: `emit` tells the app s
   Text is measured by the app (`ask measure`), so its size and its picture agree. Frames follow each other after 16 ms
   at least, and after four times what the last one took.
 - **Limits for one request:** 5000 drawing calls and 512 KiB of them, 2000 other calls and 1 MiB, 16 MiB of new images,
-  256 KiB of prints. A page has 200 text editors at most, 16 million pixels of images, and 64 events that wait; pointer
+  256 KiB of prints. A page has 200 text editors at most, 200 monitored variables, 16 million pixels of images, and 64
+  events that wait. An error shows 1000 characters, the name of a tool box or menu item 50. Pointer
   moves, timer ticks and repaints that wait are merged. The text fields of a page show 32 768 characters together.
 - **Clipboard:** only the script on the active page reaches it, with 65 536 characters at most. It may hold a secret,
   and a script can store what it reads in the document.

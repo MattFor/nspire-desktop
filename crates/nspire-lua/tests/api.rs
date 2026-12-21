@@ -43,7 +43,7 @@ impl Script {
 		let (printed, calls, errors) = (&mut self.printed, &mut self.calls, &mut self.errors);
 		let variables = &mut self.variables;
 		self.session
-			.request_with(req, Duration::from_secs(5), &mut |step| {
+			.request_with(req, Duration::from_secs(8), &mut |step| {
 				let q = match step {
 					Step::Event(Event::Print(m)) => {
 						printed.push(m);

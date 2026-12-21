@@ -12,8 +12,8 @@ use gtk::{cairo, gdk, glib, pango};
 use nspire_doc::image::Image;
 use nspire_lua::{Breaker, DrawOp, Event, Request, Session, Start, Step};
 
-/// The host ends a request with an error after 1 s; the app kills it after this.
-const BUDGET: Duration = Duration::from_secs(2);
+/// The host ends a request with an error after 5 s; the app kills it after this.
+const BUDGET: Duration = Duration::from_secs(6);
 /// At most one repaint in this time.
 const FRAME: Duration = Duration::from_millis(16);
 /// Drawing one paint stops after this.

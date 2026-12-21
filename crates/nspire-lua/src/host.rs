@@ -28,7 +28,7 @@ const MAX_EVENT_BYTES: usize = 1 << 20;
 /// Bytes of new images during one request.
 const MAX_IMAGE_BYTES: usize = 16 << 20;
 /// A request that runs longer ends with an error; the app kills the process a little later.
-const SOFT_LIMIT: Duration = Duration::from_secs(1);
+const SOFT_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Out {
@@ -525,7 +525,7 @@ pub fn run() -> std::process::ExitCode {
 			// Not for the first run, as in TI; and an overrun leaves no time for a handler.
 			let own = f[0] != "start" && !text.ends_with("the script ran too long") && handled(&lua, &text, &stack);
 			if !own && let Some(mut o) = lua.app_data_mut::<Out>() {
-				o.lines.push(protocol::line(&["error", &text]));
+				o.lines.push(protocol::line(&["error".to_owned(), cut(text, MAX_TEXT)]));
 			}
 		}
 		if flush(&lua, "done\n").is_err() {

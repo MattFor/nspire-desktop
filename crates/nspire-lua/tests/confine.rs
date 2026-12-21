@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use nspire_lua::{DrawOp, Event, Reply, Request, RunError, Session, Start};
 
-const BUDGET: Duration = Duration::from_secs(3);
+const BUDGET: Duration = Duration::from_secs(8);
 
 fn session() -> Session {
 	Session::start(Path::new(env!("CARGO_BIN_EXE_nspire-lua-host"))).expect("host starts")
@@ -135,7 +135,7 @@ fn an_endless_loop_ends_within_the_budget() {
 	let mut s = session();
 	let t = Instant::now();
 	let r = start(&mut s, "while true do end").unwrap();
-	// The host's own limit ends it with an error after 1 s, inside the app's budget.
+	// The host's own limit ends it with an error after 5 s, inside the app's budget.
 	assert!(errors(&r).iter().any(|e| e.contains("ran too long")), "{r:?}");
 	assert!(t.elapsed() < BUDGET, "{:?}", t.elapsed());
 	assert!(s.running());

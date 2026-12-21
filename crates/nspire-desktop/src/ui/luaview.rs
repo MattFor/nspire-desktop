@@ -4,6 +4,7 @@
 //! going away stops it.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -308,8 +309,8 @@ impl State {
 				*self.tools.borrow_mut() = items
 					.iter()
 					.map(|i| match i.split_at_checked(1) {
-						Some(("b", name)) => Tool::Box(name.into()),
-						Some(("i", name)) => Tool::Item(name.into(), true),
+						Some(("b", name)) => Tool::Box(short(name, 50)),
+						Some(("i", name)) => Tool::Item(short(name, 50), true),
 						_ => Tool::Line,
 					})
 					.collect();
@@ -344,7 +345,7 @@ impl State {
 				let now = self.tab.upgrade().and_then(|t| variable(&t, self.pane.get(), name));
 				let mut m = self.monitored.borrow_mut();
 				m.retain(|v| !same_name(&v.name, name));
-				if *on == "1" && m.len() < 1000 {
+				if *on == "1" && m.len() < 200 {
 					m.push(Monitored {
 						name: (*name).to_owned(),
 						now,
@@ -379,25 +380,31 @@ impl State {
 	/// `on.varChange` refused new values: the old ones come back.
 	fn veto(&self, names: &[&str]) {
 		let Some(tab) = self.tab.upgrade() else { return };
-		for name in names {
-			let old = self
-				.monitored
-				.borrow()
-				.iter()
-				.find(|m| same_name(&m.name, name))
-				.and_then(|m| m.before.clone());
-			if let Some(old) = old {
-				store_variable(&tab, self.pane.get(), old);
-			}
-		}
+		let pane = self.pane.get();
+		let names: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+		let old = |m: &Monitored| m.before.clone().filter(|_| names.contains(&m.name.to_lowercase()));
+		let edits = (self.monitored.borrow().iter())
+			.filter_map(old)
+			.map(|variable| Edit::SetVariable {
+				problem: pane.problem,
+				variable,
+			})
+			.collect();
+		tab.script_step(edits, pane);
 	}
 
 	/// Tells the script which of the variables it monitors changed, unless it changed them itself.
 	fn variables_changed(&self, own: bool) {
-		let Some(tab) = self.tab.upgrade() else { return };
+		let Some(tab) = self.tab.upgrade().filter(|_| !self.monitored.borrow().is_empty()) else {
+			return;
+		};
+		let mut all = HashMap::new();
+		for v in (tab.doc.borrow().problem(self.pane.get().problem)).map_or_else(|_| Vec::new(), |p| p.variables()) {
+			all.entry(v.name.to_lowercase()).or_insert(v);
+		}
 		let mut names = Vec::new();
 		for m in self.monitored.borrow_mut().iter_mut() {
-			let now = variable(&tab, self.pane.get(), &m.name);
+			let now = all.remove(&m.name.to_lowercase());
 			if now != m.now {
 				m.before = std::mem::replace(&mut m.now, now);
 				names.push(m.name.clone());
@@ -419,6 +426,7 @@ impl State {
 
 	/// Stops the script and puts TI's error page in place of the page **[TI]**.
 	fn fail(&self, message: &str) {
+		let message = &short(message, 1000);
 		self.stop();
 		self.failed.set(true);
 		self.tell(&Note::Print(message));
@@ -672,10 +680,13 @@ fn store_variable(tab: &DocTab, pane: PaneId, variable: Variable) -> bool {
 	tab.script_step(vec![edit], pane)
 }
 
+/// What a script puts in a label, which takes no NUL and stops the window when it lays out megabytes.
+fn short(text: &str, max: usize) -> String {
+	text.chars().filter(|c| *c != '\0').take(max).collect()
+}
+
 /// TI's text for a script error on page `page`: `Line N:` and Lua's message, or TI's memory notice.
 pub fn error_page(page: &str, message: &str, before: u32) -> String {
-	// A label refuses a NUL; a script can put one in its message.
-	let message = &message.replace('\0', "");
 	if message == "not enough memory" {
 		return "Insufficient Memory\n\nThis application was stopped because of insufficient available memory.".into();
 	}
@@ -1098,6 +1109,6 @@ mod tests {
 			format!("{head}the script ran too long")
 		);
 		assert!(error_page("1.1", "not enough memory", 0).starts_with("Insufficient Memory\n\n"));
-		assert!(error_page("1.1", "script:2: a\0b", 0).ends_with("Line 2:\nab"));
+		assert_eq!(short("a\0bcd", 3), "abc");
 	}
 }

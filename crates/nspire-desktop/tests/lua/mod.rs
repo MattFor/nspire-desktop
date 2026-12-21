@@ -76,6 +76,20 @@ fn errors(c: &Ctx) -> Vec<String> {
 		.collect()
 }
 
+/// Runs the main loop for `time` or until `done`: the CPU time of all its turns, and of the longest.
+fn gtk_time(time: Duration, done: impl Fn() -> bool) -> (Duration, Duration) {
+	let (cpu, mut slowest) = (nspire_test::CpuInstant::now(), Duration::ZERO);
+	let (ctx, start) = (gtk::glib::MainContext::default(), std::time::Instant::now());
+	while start.elapsed() < time && !done() {
+		let turn = nspire_test::CpuInstant::now();
+		if !ctx.iteration(false) {
+			std::thread::sleep(Duration::from_millis(2));
+		}
+		slowest = slowest.max(turn.elapsed());
+	}
+	(cpu.elapsed(), slowest)
+}
+
 fn error_line(c: &Ctx, end: &str) -> Result<(), String> {
 	c.wait(end, || errors(c).iter().any(|s| s.ends_with(end)))
 		.map_err(|e| format!("{e}: {:?}", errors(c)))
@@ -832,21 +846,29 @@ timer.start(0.01)
 "],
 	)?;
 	c.wait("a running host", || hosts() == 1)?;
-	let (cpu, mut slowest) = (nspire_test::CpuInstant::now(), Duration::ZERO);
-	let (ctx, start) = (gtk::glib::MainContext::default(), std::time::Instant::now());
-	while start.elapsed() < Duration::from_secs(3) {
-		let turn = nspire_test::CpuInstant::now();
-		if !ctx.iteration(false) {
-			std::thread::sleep(Duration::from_millis(2));
-		}
-		slowest = slowest.max(turn.elapsed());
-	}
-	let used = cpu.elapsed();
+	let (used, slowest) = gtk_time(Duration::from_secs(3), || false);
 	check(
 		used < Duration::from_millis(2000) && slowest < Duration::from_millis(400),
 		|| format!("the GTK thread worked {used:?} of 3 s, {slowest:?} at once"),
 	)?;
 	check(errors(c).is_empty() && hosts() == 1, || format!("{:?}", errors(c)))?;
+	close(c)?;
+
+	// Long names in Document Tools, then an error of ten million characters.
+	c.w.show_toolbox("tools");
+	open(
+		c,
+		"zzlualong.tns",
+		&["local long = string.rep('word ', 50000)
+toolpalette.register({{long, {long, function() end}}})
+function on.timer() error(string.rep(long, 40)) end
+timer.start(0.5)
+"],
+	)?;
+	let (_, slowest) = gtk_time(Duration::from_secs(20), || !errors(c).is_empty());
+	check(!errors(c).is_empty() && slowest < Duration::from_millis(400), || {
+		format!("the GTK thread worked {slowest:?} at once; {} errors", errors(c).len())
+	})?;
 	close(c)?;
 
 	// 1000 x 1000 pixels each time, all kept.
