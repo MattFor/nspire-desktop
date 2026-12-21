@@ -159,9 +159,9 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
 	}
 	let mut source = File::open(from)?;
 	replace(to, |f| {
-		io::copy(&mut source, f)?;
+		// First, so that nobody else reads the contents of a private file meanwhile.
 		let _ = f.set_permissions(meta.permissions());
-		Ok(())
+		io::copy(&mut source, f).map(drop)
 	})
 }
 
