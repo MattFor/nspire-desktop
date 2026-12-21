@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -388,13 +388,15 @@ while :; do read -r cmd || exit 0; done"#;
 /// reports ready and then runs `body`. Not dash: it moves the script's descriptor above 10, past the limit of 8.
 fn fake_child(dir: &tempfile::TempDir, body: &str) -> Config {
 	let path = dir.path().join("fake-interpreter");
-	std::fs::write(
-		&path,
-		// One permanent redirection: a per-command one saves a descriptor above 10 too.
-		format!("#!/bin/bash\nexec 1>&2\nread -r boot\necho \"('ready',)\"\n{body}\n"),
-	)
-	.expect("write the fake interpreter");
-	std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("make it executable");
+	// One permanent redirection: a per-command one saves a descriptor above 10 too.
+	let script = format!("#!/bin/bash\nexec 1>&2\nread -r boot\necho \"('ready',)\"\n{body}\n");
+	// Another process writes the file: a child that a parallel test starts meanwhile would inherit this process's
+	// descriptor, and Linux refuses to run a file that is open for writing.
+	let written = Command::new("sh")
+		.args(["-c", "printf %s \"$1\" >\"$0\" && chmod +x \"$0\""])
+		.args([path.as_os_str(), script.as_ref()])
+		.status();
+	assert!(written.expect("sh").success(), "write the fake interpreter");
 	Config {
 		interpreter: Some(path),
 		..Config::default()

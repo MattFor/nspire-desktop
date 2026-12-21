@@ -399,15 +399,12 @@ mod tests {
 
 	#[test]
 	fn a_silent_start_obeys_the_time_limit_and_break() {
-		use std::os::unix::fs::PermissionsExt;
-		// An engine that never answers its start (a broken install).
-		let path = std::env::temp_dir().join(format!("nspire-silent-giac-{}", std::process::id()));
-		std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").expect("script written");
-		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("script made executable");
+		// An engine that never answers its start (a broken install): tail reads on and prints at the end of its input.
+		let silent = Path::new("tail");
 		let no = AtomicBool::new(false);
 		let start = Instant::now();
 		assert_eq!(
-			GiacProcess::spawn(&path, Duration::from_millis(300), &no).err(),
+			GiacProcess::spawn(silent, Duration::from_millis(300), &no).err(),
 			Some(Failure::Timeout)
 		);
 		assert!(start.elapsed() < Duration::from_secs(5));
@@ -420,11 +417,10 @@ mod tests {
 		});
 		let start = Instant::now();
 		assert_eq!(
-			GiacProcess::spawn(&path, Duration::from_secs(60), &brk).err(),
+			GiacProcess::spawn(silent, Duration::from_secs(60), &brk).err(),
 			Some(Failure::Break)
 		);
 		assert!(start.elapsed() < Duration::from_secs(5));
 		let _ = t.join();
-		let _ = std::fs::remove_file(&path);
 	}
 }

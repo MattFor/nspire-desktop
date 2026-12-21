@@ -366,12 +366,9 @@ fn break_timeout_and_crash_recover_with_definitions() {
 
 #[test]
 fn an_engine_that_never_starts_obeys_the_time_limit_and_break() {
-	use std::os::unix::fs::PermissionsExt;
-	let path = std::env::temp_dir().join(format!("nspire-cas-silent-{}", std::process::id()));
-	std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").expect("script written");
-	std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("script made executable");
 	let s = DisplaySettings::default();
-	let mut cas = GiacCas::with_program(Some(path.clone()));
+	// tail reads on and prints at the end of its input: an engine that never answers.
+	let mut cas = GiacCas::with_program(Some("tail".into()));
 	let entry = parse("factor(x^2-1)").expect("parses");
 	cas.set_timeout(Duration::from_millis(300));
 	let start = Instant::now();
@@ -387,7 +384,6 @@ fn an_engine_that_never_starts_obeys_the_time_limit_and_break() {
 	assert_eq!(cas.evaluate(&entry, &s).map_err(|e| e.code()), Err(180));
 	assert!(start.elapsed() < Duration::from_secs(5));
 	let _ = t.join();
-	let _ = std::fs::remove_file(&path);
 }
 
 fn session_step(cas: &mut GiacCas, s: &DisplaySettings, input: &str, want: &str) {
