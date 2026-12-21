@@ -897,6 +897,7 @@ impl Window {
 				item("Lists & Spreadsheet", "win.insert-lists", None),
 				item("Data & Statistics", "win.insert-datastats", None),
 				item("Notes", "win.insert-notes", None),
+				item("Vernier DataQuest\u{2122}", "win.insert-dataquest", None),
 				item("Widget", "win.insert-widget", None),
 			]),
 			section(&[item("Image...", "win.insert-image", None)]),
@@ -1234,6 +1235,7 @@ impl Window {
 		self.add_doc_action("insert-notes", |_, t| t.insert_app(NewApp::Notes));
 		self.add_doc_action("insert-lists", |_, t| t.insert_app(NewApp::Lists));
 		self.add_doc_action("insert-datastats", |_, t| t.insert_app(NewApp::DataStats));
+		self.add_doc_action("insert-dataquest", |_, t| t.insert_app(NewApp::DataQuest));
 		self.add_doc_action("insert-python", |w, t| {
 			let t = t.clone();
 			w.spawn(|_| python::new_program(t));
@@ -3189,6 +3191,7 @@ impl Window {
 			("insert-notes", doc && editable),
 			("insert-lists", doc && editable),
 			("insert-datastats", doc && editable),
+			("insert-dataquest", doc && editable),
 			("insert-python", doc && editable),
 			("insert-program", doc && editable),
 			("insert-script", doc && editable),

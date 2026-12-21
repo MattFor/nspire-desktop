@@ -16,6 +16,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_keyboard_home", window_keyboard_home),
 	("window_sorter_kept_picture", window_sorter_kept_picture),
 	("window_group_four", window_group_four),
+	("window_insert_dataquest", window_insert_dataquest),
 ];
 
 /// The words in quotes in `text` that name a symbolic icon.
@@ -525,5 +526,22 @@ fn window_group_four(c: &Ctx) -> Result<(), String> {
 		check(t.layout_info().0 == layout, || format!("{:?}", t.layout_info()))?;
 	}
 	c.h.shot("window-group-four.png")?;
+	keep_sample(&t, "group-four")?;
 	check(!w.action_enabled("group"), || "a fifth application has no place".into())
+}
+
+/// 7 on an empty page adds a DataQuest page, which shows each of its views with the empty run.
+fn window_insert_dataquest(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	super::close_documents(c, &[]);
+	let t = w.new_document();
+	super::focus_main(c)?;
+	t.focus_page();
+	c.h.xdotool(&["key", "7"])?;
+	c.wait("the new page", || t.pane_count() == 1)?;
+	let kind = t.doc.borrow().pane(pane(0, 0, 0)).map(|p| p.kind()).ok();
+	check(kind == Some(nspire_doc::AppKind::Vernier), || format!("{kind:?}"))?;
+	c.h.pump(400);
+	c.h.shot("window-dataquest-meter.png")?;
+	keep_sample(&t, "dataquest-new")
 }

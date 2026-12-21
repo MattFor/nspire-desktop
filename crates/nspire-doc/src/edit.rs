@@ -944,6 +944,12 @@ impl Document {
 
 	fn insert_app(&mut self, pane: PaneId, app: NewApp) -> Result<(), Error> {
 		let ci = self.app_room(pane)?;
+		if app == NewApp::DataQuest {
+			let widget = self.mutate_problem(pane.problem, apps::new_dataquest_page)?;
+			// The data goes in front of the pages.
+			let ci = self.card_index(pane.page_id())?;
+			return self.put_widget(pane, ci, widget);
+		}
 		let guid = if matches!(app.kind(), AppKind::Lists | AppKind::Graphs) {
 			self.fresh_guid()
 		} else {

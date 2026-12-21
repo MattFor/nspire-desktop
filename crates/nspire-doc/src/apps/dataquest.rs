@@ -5,6 +5,8 @@
 
 use crate::xml::{Element, Ns};
 
+pub(super) mod new;
+
 /// The most runs, columns per run and cells per column read: far above what the handheld records, low enough
 /// that a hostile file cannot make the page build without end.
 pub const MAX_RUNS: usize = 64;

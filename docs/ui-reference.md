@@ -2038,6 +2038,8 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
   stores the settings in the document and as the default of new documents, then closes the dialog.
 - **Group [TI]:** joins pages up to four applications in all. Two applications get `clay` `1`, three get `6` (a
   tall pane on the left) and four get `7`, each split in the middle.
+- **New DataQuest page [TI]:** opens in the Meter view. The first one of a problem brings an empty run, `run1` with
+  the columns `x` and `y`. **[inferred]:** a later page graphs the newest run and lists the columns of every run.
 - **Page Sorter:** a page's picture is the page as it was last shown. A page not shown yet is drawn from what it
   stores. Graphs, Geometry and Data & Statistics pages are drawn by their own views, only those in sight.
 - **Ours:** `Alt` with a menu's letter opens it. When a menu closes, the keyboard goes back to where it was. With

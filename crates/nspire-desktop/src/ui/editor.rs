@@ -1163,6 +1163,8 @@ impl DocTab {
 			("4", "Add Lists & Spreadsheet", "win.insert-lists"),
 			("5", "Add Data & Statistics", "win.insert-datastats"),
 			("6", "Add Notes", "win.insert-notes"),
+			("7", "Add Vernier DataQuest\u{2122}", "win.insert-dataquest"),
+			("8", "Add Widget", "win.insert-widget"),
 			("9", "Add Program Editor", "win.insert-program"),
 			("A", "Add Python", "win.insert-python"),
 		] {
@@ -1188,6 +1190,8 @@ impl DocTab {
 				Some('4') => "insert-lists",
 				Some('5') => "insert-datastats",
 				Some('6') => "insert-notes",
+				Some('7') => "insert-dataquest",
+				Some('8') => "insert-widget",
 				Some('9') => "insert-program",
 				Some('a') => "insert-python",
 				_ => return glib::Propagation::Proceed,

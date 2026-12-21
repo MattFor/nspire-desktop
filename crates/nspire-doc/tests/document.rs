@@ -802,6 +802,48 @@ fn group_joins_up_to_four_applications() {
 }
 
 #[test]
+fn a_dataquest_page_brings_an_empty_run() {
+	let page = |page| PageId { problem: 0, page };
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("meter.x", VarKind::Number, "7."),
+	})
+	.unwrap();
+	let original = doc.save().unwrap();
+	for at in 1..3 {
+		doc.apply(Edit::AddPage {
+			at: page(at),
+			app: Some(NewApp::DataQuest),
+		})
+		.unwrap();
+	}
+	let back = reopen(&doc);
+	let problem = back.problem(0).unwrap();
+	let world = nspire_doc::apps::data_world(problem.element());
+	assert_eq!(world.runs.len(), 1, "both pages show the same data");
+	let columns: Vec<_> = world.runs[0].columns.iter().map(|c| (c.name.as_str(), c.id)).collect();
+	assert_eq!((columns[0].0, columns[1].0, columns.len()), ("x", "y", 2));
+	for at in 1..3 {
+		let app = problem.page(at).unwrap().panes().next().unwrap().app().unwrap();
+		let App::Vernier(v) = app else { panic!("{app:?}") };
+		assert_eq!((v.base, v.graphs[0].trace), (columns[0].1, columns[1].1));
+	}
+	let xml = problem.element().to_xml();
+	let mut stamps: Vec<&str> = xml.split("<vst:stamp>").skip(1).collect();
+	let all = stamps.len();
+	stamps.sort_unstable();
+	stamps.dedup_by_key(|s| s.split('<').next().unwrap());
+	assert_eq!(stamps.len(), all, "every object has a stamp of its own");
+	let vars = problem.variables();
+	let value = |n: &str| vars.iter().find(|v| v.name == n).map(|v| v.value.as_str());
+	assert_eq!((value("meter.x"), value("run1.y")), (Some("7."), Some("{}")));
+	while doc.save().unwrap() != original {
+		doc.undo().unwrap();
+	}
+}
+
+#[test]
 fn dependencies_follow_variables() {
 	let mut doc = Document::new(NewApp::Notes);
 	for v in [

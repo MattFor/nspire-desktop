@@ -19,6 +19,7 @@ mod readonly;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
 pub(crate) use dataquest::apply as apply_vernier;
+pub(crate) use dataquest::new::new_page as new_dataquest_page;
 pub use dataquest::{
 	DataColumn, DataWorld, GRAPH, MAX_CELLS, METER, Run, TABLE, Vernier, VernierAxis, VernierEdit, VernierGraph,
 	data_world,
@@ -194,6 +195,8 @@ pub enum NewApp {
 	DataStats,
 	/// An empty Geometry page (a Graphs page in its Plane Geometry view).
 	Geometry,
+	/// A Vernier DataQuest page of the problem's runs; the first one of a problem gets an empty run.
+	DataQuest,
 	/// A Python editor for a new program file.
 	PythonEditor {
 		/// Program file name, with or without `.py` (an ASCII identifier, at most 237 characters).
@@ -226,6 +229,7 @@ impl NewApp {
 			NewApp::Lists => AppKind::Lists,
 			NewApp::Graphs | NewApp::Geometry => AppKind::Graphs,
 			NewApp::DataStats => AppKind::DataStats,
+			NewApp::DataQuest => AppKind::Vernier,
 			NewApp::PythonEditor { .. } => AppKind::PythonEditor,
 			NewApp::PythonShell => AppKind::PythonShell,
 			NewApp::Program { .. } => AppKind::ProgramEditor,
@@ -263,6 +267,7 @@ pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 			.child_with(t("auth", calculator::EMPTY_ENTRY_LINE)),
 		NewApp::Lists => lists::new_widget(w, &ns, guid),
 		NewApp::Graphs | NewApp::Geometry | NewApp::DataStats => unreachable!("written from TI's templates above"),
+		NewApp::DataQuest => unreachable!("made with the problem's data by `Edit::InsertApp`"),
 		NewApp::PythonEditor { name, .. } => {
 			let file = python::file_name(name)?;
 			w.child_with(
