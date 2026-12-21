@@ -238,7 +238,14 @@ impl ScriptEditor {
 		}
 		*self.saved.borrow_mut() = self.text();
 		self.win.close();
+		self.hold_session();
 		true
+	}
+
+	fn hold_session(&self) {
+		if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+			w.hold_session();
+		}
 	}
 }
 
@@ -247,19 +254,27 @@ thread_local! {
 	static OPEN: RefCell<Vec<std::rc::Weak<Inner>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The open Script Editors of `tab`.
+fn editors(tab: &DocTab) -> Vec<ScriptEditor> {
+	OPEN.with_borrow_mut(|v| {
+		v.retain(|e| e.strong_count() > 0);
+		let open = v.iter().filter_map(std::rc::Weak::upgrade).map(ScriptEditor);
+		open.filter(|e| e.tab.upgrade().is_some_and(|t| &t == tab)).collect()
+	})
+}
+
+/// Whether a Script Editor of `tab` holds text the document does not have.
+pub fn dirty(tab: &DocTab) -> bool {
+	editors(tab).iter().any(ScriptEditor::dirty)
+}
+
 /// Before `tab` closes or the app quits: each Script Editor of the document asks about text not yet set, as its
 /// Close does, and closes. `false` when the user cancelled.
 pub async fn close_all(tab: &DocTab) -> bool {
-	let open: Vec<ScriptEditor> = OPEN.with_borrow_mut(|v| {
-		v.retain(|e| e.strong_count() > 0);
-		v.iter().filter_map(std::rc::Weak::upgrade).map(ScriptEditor).collect()
-	});
-	for e in open {
-		if e.tab.upgrade().is_some_and(|t| &t == tab) {
-			e.win.present();
-			if !e.close().await {
-				return false;
-			}
+	for e in editors(tab) {
+		e.win.present();
+		if !e.close().await {
+			return false;
 		}
 	}
 	true
@@ -365,6 +380,12 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 		guid: script.guid.clone(),
 	}));
 	ed.retitle();
+	let weak = Rc::downgrade(&ed.0);
+	ed.view.buffer().connect_changed(move |_| {
+		if let Some(e) = weak.upgrade() {
+			ScriptEditor(e).hold_session();
+		}
+	});
 	let group = gio::SimpleActionGroup::new();
 	let add = |name: &str, f: Box<dyn Fn(&ScriptEditor)>| {
 		let a = gio::SimpleAction::new(name, None);

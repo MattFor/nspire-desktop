@@ -2267,7 +2267,8 @@ impl Window {
 	}
 
 	fn unsaved(&self) -> bool {
-		self.captures.unsaved() || self.docs.borrow().iter().any(DocTab::dirty)
+		let unsaved = |t: &DocTab| t.dirty() || super::scripteditor::dirty(t);
+		self.captures.unsaved() || self.docs.borrow().iter().any(unsaved)
 	}
 
 	/// Close without a question.
@@ -2317,7 +2318,7 @@ impl Window {
 	}
 
 	/// Asks the session not to end while something is unsaved. On XFCE, [`super::session`] does it.
-	fn hold_session(&self) {
+	pub(super) fn hold_session(&self) {
 		let Some(app) = self.win.application() else { return };
 		match (self.held.get(), self.unsaved()) {
 			(None, true) => {

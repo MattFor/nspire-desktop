@@ -12,6 +12,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("files_changed_by_another_program", files_changed_by_another_program),
 	("files_send_name", files_send_name),
 	("files_save_while_calculating", files_save_while_calculating),
+	("files_close_over_script", files_close_over_script),
 ];
 
 /// A new document with a Notes page that holds `text`, saved in the documents folder.
@@ -357,4 +358,38 @@ fn files_copy_through_a_link(c: &Ctx) -> Result<(), String> {
 	let _ = std::fs::remove_file(&link);
 	let _ = std::fs::remove_dir_all(&real);
 	Ok(())
+}
+
+/// Text in a Script Editor that is not in the document yet counts as unsaved when the window closes.
+fn files_close_over_script(c: &Ctx) -> Result<(), String> {
+	fn text_view(w: &gtk::Widget) -> Option<gtk::TextView> {
+		if let Some(t) = w.downcast_ref::<gtk::TextView>() {
+			return Some(t.clone());
+		}
+		std::iter::successors(w.first_child(), |c| c.next_sibling()).find_map(|c| text_view(&c))
+	}
+	let open = c.w.tabs().len();
+	let t = c.w.new_document();
+	c.w.activate("insert-script");
+	let (d, _) = c.h.dialog("Script Title", 20)?;
+	find_entry(d.upcast_ref())
+		.ok_or("no title field")?
+		.set_text("Stopwatch");
+	drop(d);
+	c.h.answer("Script Title", "OK")?;
+	c.wait("the editor", || c.h.window("Script Editor - Stopwatch").is_some())?;
+	c.w.save_tab_to(&t, &c.docs.join("script.tns"))?;
+	let ed = c.h.window("Script Editor - Stopwatch").ok_or("no editor")?;
+	text_view(ed.upcast_ref())
+		.ok_or("no script text")?
+		.buffer()
+		.insert_at_cursor("-- an hour of work\n");
+	check(!t.dirty(), || "the document itself is unsaved".into())?;
+	drop(ed);
+	c.w.win.close();
+	c.h.answer("Save Script", "Cancel")?;
+	check(c.w.win.is_visible(), || "closed after Cancel".into())?;
+	c.w.activate("close-document");
+	c.h.answer("Save Script", "No")?;
+	c.wait("closed", || c.w.tabs().len() == open)
 }
