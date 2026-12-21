@@ -1,0 +1,174 @@
+//! The Geometry submenu on a Graphs page, with the mouse.
+
+use nspire_desktop::ui::geometry::Tool;
+use nspire_doc::apps::{FigObject, Graphs, Window};
+
+use super::*;
+
+/// Points in graph coordinates, on a graph and on an axis, a line with its crossings, a tangent and a length, all
+/// on a page with a function. The pointer drags a point without panning the page, and pans it beside the figure;
+/// Graph Trace, the entry line and Hide/Show work with the figure there.
+pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "2"])?;
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	let t = tab(c)?;
+	let g = t.graphs_view().ok_or("no Graphs view")?;
+	// Undo builds the page again, and its figure with it.
+	let v = || {
+		tab(c)?
+			.graphs_view()
+			.and_then(|g| g.figure())
+			.ok_or_else(|| "no figure over the graphs".to_owned())
+	};
+	g.entry.set_text("x^2/4-3");
+	g.entry.set_position(-1);
+	g.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1", || !g.entry_shown() && !g.values_at(0.0).is_empty())?;
+
+	let objects = || figure(&t.doc.borrow()).map(|p| p.objects).unwrap_or_default();
+	let count = |ctor: &str| objects().iter().filter(|o| o.constructor == ctor).count();
+	let last = |ctor: &str| -> Result<FigObject, String> {
+		let found = objects().into_iter().rfind(|o| o.constructor == ctor);
+		found.ok_or_else(|| format!("no {ctor}"))
+	};
+	let window = || match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {
+		Ok(nspire_doc::apps::App::Graphs(Graphs { window, .. })) => window.unwrap_or(Window::STANDARD),
+		_ => Window::STANDARD,
+	};
+	// The page position of graph coordinates.
+	let page = |x: f64, y: f64| -> Result<(f64, f64), String> {
+		let [px, py] = figure(&t.doc.borrow())?.to_page([x, y]);
+		Ok((px, py))
+	};
+	let click_at = |x: f64, y: f64| -> Result<(), String> {
+		let (px, py) = page(x, y)?;
+		click(c, &v()?, px, py)
+	};
+	let pick = |command: &str| w.activate_with("graphs-menu", command);
+
+	pick("point");
+	click_at(-6.0, 4.0)?;
+	c.wait("a free point", || count("pton_axes") == 1)?;
+	let p = last("pton_axes")?;
+	check(
+		p.param("x").is_some_and(|x| (x + 6.0).abs() < 0.05) && p.param("y").is_some_and(|y| (y - 4.0).abs() < 0.05),
+		|| format!("{p:?}"),
+	)?;
+	focus_main(c)?;
+	c.h.xdotool(&["type", "P"])?;
+	c.wait("its name", || {
+		v().is_ok_and(|v| v.mark_texts().iter().any(|m| m == "P"))
+	})?;
+	// The Point tool on the graph and on an axis puts the point on them.
+	click_at(2.0, -2.0)?;
+	c.wait("a point on the graph", || count("pton_g") == 1)?;
+	click_at(7.0, 0.0)?;
+	c.wait("a point on the axis", || count("pton_a") == 1)?;
+	let shown = v()?.mark_texts();
+	check(shown.iter().filter(|m| m.starts_with('(')).count() == 2, || {
+		format!("{shown:?}")
+	})?;
+
+	pick("line");
+	click_at(-6.0, 4.0)?;
+	click_at(6.0, 0.0)?;
+	c.wait("a line", || count("line_p") == 1)?;
+	pick("intersection");
+	click_at(-3.0, 3.0)?;
+	click_at(-2.0, -2.0)?;
+	c.wait("the crossings", || count("obj_seq") == 16)?;
+	let seen: Vec<f64> = {
+		let p = figure(&t.doc.borrow())?;
+		let (fig, ti) = p.figure();
+		let of = |id: u32| p.objects.iter().any(|o| o.id == id && o.constructor == "obj_seq");
+		let points = fig.shapes().into_iter().zip(ti).filter(|(_, id)| of(*id));
+		points
+			.filter_map(|(s, _)| match s {
+				Some(Shape::Point(q)) => Some(p.to_graph([q.x, q.y])[0]),
+				_ => None,
+			})
+			.collect()
+	};
+	check(seen.len() == 2, || format!("{seen:?}"))?;
+	pick("tangent");
+	click_at(4.0, 1.0)?;
+	click_at(4.0, 1.0)?;
+	c.wait("a tangent", || count("tgline_p") == 1)?;
+	let equation = |m: &String| m.starts_with("y=2") && m.contains('x');
+	c.wait("its equation", || {
+		v().is_ok_and(|v| v.mark_texts().iter().any(equation))
+	})?;
+	pick("length");
+	click_at(-6.0, 4.0)?;
+	click_at(7.0, 0.0)?;
+	click_at(-9.0, -4.0)?;
+	c.wait("a length in graph units", || {
+		v().is_ok_and(|v| v.mark_texts().iter().any(|m| m.ends_with(" u")))
+	})?;
+	c.h.shot("graphs-geometry.png")?;
+
+	// Escape ends the tool. A drag of P moves it and leaves the window alone.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("pointer", || v().is_ok_and(|v| v.tool() == Tool::Pointer))?;
+	let drag = |from: (f64, f64), to: (f64, f64)| -> Result<(), String> {
+		let (a, b) = (page(from.0, from.1)?, page(to.0, to.1)?);
+		let ((x0, y0), (x1, y1)) = (screen(c, &v()?, a.0, a.1)?, screen(c, &v()?, b.0, b.1)?);
+		c.h.xdotool(&["mousemove", &x0.to_string(), &y0.to_string()])?;
+		c.h.pump(150);
+		c.h.xdotool(&["mousedown", "1"])?;
+		c.h.pump(100);
+		for i in 1..=8 {
+			let (x, y) = (x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8);
+			c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+			c.h.pump(30);
+		}
+		c.h.xdotool(&["mouseup", "1"])?;
+		c.h.pump(150);
+		Ok(())
+	};
+	let before = window();
+	let x_of = || last("pton_axes").ok().and_then(|p| p.param("x")).unwrap_or(f64::NAN);
+	drag((-6.0, 4.0), (-7.0, 5.0))?;
+	c.wait("P dragged", || (x_of() + 7.0).abs() < 0.1)?;
+	check(window() == before, || format!("the page panned to {:?}", window()))?;
+	// Beside the figure the page pans, and P keeps its coordinates.
+	let x = x_of();
+	drag((-8.5, -5.0), (-6.5, -5.0))?;
+	c.wait("the page panned", || (window().xmin - before.xmin + 2.0).abs() < 0.2)?;
+	check(x_of() == x, || format!("P went from {x} to {}", x_of()))?;
+	c.h.shot("graphs-geometry-panned.png")?;
+	w.activate("undo");
+	c.wait("undo the pan", || window() == before)?;
+
+	// Hide/Show takes the figure's objects as it takes graphs.
+	pick("hide-show");
+	click_at(x, 5.0)?;
+	c.wait("P hidden", || last("pton_axes").is_ok_and(|p| !p.shown))?;
+	click_at(-2.0, -2.0)?;
+	c.wait("f1 hidden", || objects().iter().any(|o| o.class == "graph" && !o.shown))?;
+	click_at(-2.0, -2.0)?;
+	c.wait("f1 shown", || objects().iter().all(|o| o.class != "graph" || o.shown))?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("pointer again", || v().is_ok_and(|v| v.tool() == Tool::Pointer))?;
+	// A menu command of the graphs ends a geometry tool.
+	pick("circle");
+	check(v()?.tool() == Tool::Circle, || format!("not {:?}", Tool::Circle))?;
+	pick("graph-trace");
+	check(v()?.tool() == Tool::Pointer, || format!("not {:?}", Tool::Pointer))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.h.pump(100);
+	keep_sample(&t, "geometry-on-graphs")?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	Ok(())
+}

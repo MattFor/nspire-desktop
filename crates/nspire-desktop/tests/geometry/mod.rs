@@ -1,5 +1,7 @@
 //! GUI cases for Geometry pages.
 
+mod on_graphs;
+
 use gtk::prelude::*;
 use nspire_desktop::ui::geometry::{GeometryView, Tool};
 use nspire_doc::apps::{Geometry, GraphsEdit};
@@ -25,6 +27,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_analytic_view", editor_geometry_analytic_view),
 	("editor_geometry_analytic_functions", editor_geometry_analytic_functions),
 	("editor_geometry_entry_line", editor_geometry_entry_line),
+	("editor_graphs_geometry", on_graphs::editor_graphs_geometry),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1436,6 +1439,24 @@ pub fn editor_geometry_analytic_functions(c: &Ctx) -> Result<(), String> {
 	c.wait("the labels", label)?;
 	c.h.pump(100);
 	c.h.shot("geometry-analytic-functions.png")?;
+	// A changed function that another one reads is drawn again with it.
+	let redefine = |name: &str, body: &str| -> Result<(), String> {
+		let edit = GraphsEdit::SetFunction {
+			name: name.into(),
+			expr: nspire_math::parse(body).map_err(|e| e.to_string())?,
+		};
+		check(t.apply(Edit::Graphs { pane: PAGE, edit }), || {
+			format!("{name} was refused")
+		})
+	};
+	redefine("f2", "f1(x)+1")?;
+	let f2 = || t.geometry_view().and_then(|v| v.curve_value("f2", 2.0));
+	c.wait("f2 reads f1", || f2() == Some(5.0))?;
+	redefine("f1", "x^2+x")?;
+	c.wait("f2 follows f1", || f2() == Some(7.0))?;
+	w.activate("undo");
+	w.activate("undo");
+	c.wait("f2 as it was", || f2() == Some(-1.0))?;
 	w.activate_with("geometry-menu", "analytic-window");
 	c.wait("hidden with the window", || drawn().is_empty() && !label())?;
 	w.activate("undo");

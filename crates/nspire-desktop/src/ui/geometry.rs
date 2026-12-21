@@ -10,7 +10,7 @@
 //! document.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -177,9 +177,9 @@ impl Tool {
 			Tool::Reflection => &[Takes::Straight, Takes::Image],
 			Tool::Translation => &[Takes::Image, Takes::Vector],
 			Tool::PointOn => &[Takes::Path],
-			Tool::Intersection => &[Takes::Path, Takes::Path],
+			Tool::Intersection => &[Takes::Crossed, Takes::Crossed],
 			Tool::Polygon => &[Takes::Point],
-			Tool::Tangent => &[Takes::Circle],
+			Tool::Tangent => &[Takes::Curved],
 			Tool::Rectangle | Tool::RegularPolygon | Tool::Locus => &[Takes::Point, Takes::Point],
 			// TI's Compass takes the radius first; its object lists the centre first.
 			Tool::Compass => &[Takes::Segment, Takes::Point],
@@ -239,6 +239,10 @@ pub struct Inner {
 	pub root: gtk::Overlay,
 	/// The drawing.
 	pub area: gtk::DrawingArea,
+	/// What takes the pointer, the keyboard and the cursor: the drawing, or the Graphs page's under this layer.
+	input: gtk::DrawingArea,
+	/// The Graphs page this view is a layer of.
+	host: Option<Host>,
 	/// Names and measurements over the drawing.
 	marks: gtk::Fixed,
 	/// The scale at the top right (`1 cm` under a bar one unit long).
@@ -250,6 +254,8 @@ pub struct Inner {
 	page: RefCell<Option<Geometry>>,
 	/// Each object's place in the page's object list, by TI id.
 	index: RefCell<HashMap<u32, usize>>,
+	/// The objects the axes and graphs under the figure draw (TI ids).
+	of_graphs: RefCell<HashSet<u32>>,
 	figure: RefCell<Figure>,
 	/// TI's id of each figure object, by figure id.
 	ti: RefCell<Vec<u32>>,
@@ -279,6 +285,9 @@ pub struct Inner {
 	/// While the analytic window shows: the page as a Graphs page, whose entry line is over this page.
 	graphs: RefCell<Option<(super::graphs::GraphsView, gtk::Widget)>>,
 }
+
+/// What a layer asks its Graphs page: the window it shows now, and whether its own tool is the pointer.
+type Host = Box<dyn Fn() -> Option<(nspire_plot::Window, bool)>>;
 
 impl std::ops::Deref for GeometryView {
 	type Target = Inner;
@@ -477,10 +486,28 @@ impl GeometryView {
 	/// The Geometry pane `pane` of `tab`'s document.
 	pub fn new(tab: &DocTab, pane: PaneId) -> GeometryView {
 		let area = gtk::DrawingArea::new();
-		area.set_hexpand(true);
-		area.set_vexpand(true);
 		area.set_focusable(true);
 		area.update_property(&[gtk::accessible::Property::Label("Geometry")]);
+		Self::build(tab, pane, area.clone(), area, None)
+	}
+
+	/// The figure on the Graphs page `pane`, a layer over its drawing `input`: it takes the clicks and keys a
+	/// geometry tool or an object needs before the page does and leaves the rest.
+	pub fn over(tab: &DocTab, pane: PaneId, input: &gtk::DrawingArea, host: Host) -> GeometryView {
+		let v = Self::build(tab, pane, gtk::DrawingArea::new(), input.clone(), Some(host));
+		v.root.set_can_target(false);
+		v
+	}
+
+	fn build(
+		tab: &DocTab,
+		pane: PaneId,
+		area: gtk::DrawingArea,
+		input: gtk::DrawingArea,
+		host: Option<Host>,
+	) -> GeometryView {
+		area.set_hexpand(true);
+		area.set_vexpand(true);
 		let marks = gtk::Fixed::new();
 		marks.set_can_target(false);
 		let bar = gtk::DrawingArea::new();
@@ -515,6 +542,8 @@ impl GeometryView {
 		let v = GeometryView(Rc::new(Inner {
 			root,
 			area,
+			input,
+			host,
 			marks,
 			scale,
 			bar,
@@ -523,6 +552,7 @@ impl GeometryView {
 			pane,
 			page: RefCell::new(None),
 			index: RefCell::new(HashMap::new()),
+			of_graphs: RefCell::new(HashSet::new()),
 			figure: RefCell::new(Figure::new()),
 			ti: RefCell::new(Vec::new()),
 			tool: Cell::new(Tool::Pointer),
@@ -549,12 +579,15 @@ impl GeometryView {
 		});
 		v.add_pointer();
 		let keys = super::keypad::controller();
+		if v.host.is_some() {
+			keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		}
 		let weak = Rc::downgrade(&v.0);
 		keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
 			Some(v) => GeometryView(v).key(key, state),
 			None => glib::Propagation::Proceed,
 		});
-		v.area.add_controller(keys);
+		v.input.add_controller(keys);
 		v.reload();
 		v
 	}
@@ -585,7 +618,7 @@ impl GeometryView {
 		*self.ti.borrow_mut() = ti;
 		if let Some(p) = &page {
 			// TI hides the scale while the analytic window shows (run 11).
-			self.scale.set_visible(p.scale_bar && !p.analytic);
+			self.scale.set_visible(p.scale_bar && !p.analytic && !p.graphing);
 			self.bar
 				.set_content_width((K * p.scale).round().clamp(1.0, 1000.0) as i32);
 			self.unit
@@ -595,6 +628,7 @@ impl GeometryView {
 			.iter()
 			.flat_map(|p| p.objects.iter().enumerate().map(|(i, o)| (o.id, i)))
 			.collect();
+		*self.of_graphs.borrow_mut() = page.as_ref().map(Geometry::of_graphs).unwrap_or_default();
 		*self.page.borrow_mut() = page;
 		if self.selected.get().is_some_and(|s| self.fig_id(s).is_none()) {
 			self.selected.set(None);
@@ -603,8 +637,8 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
-	/// Take the page's functions; those not compiled before are compiled on the problem's CAS thread, with its
-	/// variables, as a Graphs page compiles them.
+	/// Take the page's functions and compile them on the problem's CAS thread, with its variables as they are now;
+	/// until the answer an unchanged function is drawn as before, as on a Graphs page.
 	fn set_curves(&self, tab: &DocTab, functions: Vec<nspire_doc::apps::Function>) {
 		let old = std::mem::take(&mut *self.curves.borrow_mut());
 		let curves: Vec<Curve> = functions
@@ -628,9 +662,9 @@ impl GeometryView {
 				})
 			})
 			.collect();
-		let new = curves.iter().any(|c| c.compiled.is_none());
+		let none = curves.is_empty();
 		*self.curves.borrow_mut() = curves;
-		if !new {
+		if none {
 			return;
 		}
 		let generation = self.generation.get() + 1;
@@ -814,7 +848,23 @@ impl GeometryView {
 	}
 
 	fn map(&self) -> Map {
-		Map::page(self.page.borrow().as_ref().and_then(|p| p.view).unwrap_or([0.0, 0.0]))
+		let page = self.page.borrow();
+		if let (Some((win, _)), Some(p)) = (self.host.as_ref().and_then(|h| h()), page.as_ref()) {
+			// The window fills the widget, as the page under this layer shows it now.
+			let (origin, end) = (p.to_page([win.xmin, win.ymax]), p.to_page([win.xmax, win.ymin]));
+			return Map {
+				origin,
+				kx: f64::from(self.input.width().max(1)) / (end[0] - origin[0]),
+				ky: f64::from(self.input.height().max(1)) / (origin[1] - end[1]),
+			};
+		}
+		Map::page(page.as_ref().and_then(|p| p.view).unwrap_or([0.0, 0.0]))
+	}
+
+	/// Follow the page under this layer: its window moved.
+	pub fn follow(&self) {
+		self.place_marks();
+		self.area.queue_draw();
 	}
 
 	/// The widget pixel of a page point.
@@ -886,7 +936,7 @@ impl GeometryView {
 				let (Some(s), Some(o)) = (s, self.object(page, ti[i])) else {
 					continue;
 				};
-				if !self.shown(o.id) || matches!(s, Shape::Point(_)) != pass {
+				if !self.drawn(o.id) || matches!(s, Shape::Point(_)) != pass {
 					continue;
 				}
 				let colour = colour_of(o.colour, &fg);
@@ -1217,6 +1267,10 @@ impl GeometryView {
 			.filter(|o| (o.shown || all) && matches!(o.class.as_str(), "label" | "text"))
 		{
 			let live = measured.get(&o.id);
+			// Under a layer the Graphs page shows its own labels.
+			if self.host.is_some() && self.of_graphs.borrow().contains(&o.id) {
+				continue;
+			}
 			let Some(text) = live
 				.map(|(t, _)| t.as_str())
 				.or(o.text.as_deref())
@@ -1310,7 +1364,7 @@ impl GeometryView {
 				.iter()
 				.enumerate()
 				.filter_map(|(i, s)| Some((i, s.as_ref()?)))
-				.filter(|(i, s)| want(s) && self.shown(ti[*i]))
+				.filter(|(i, s)| want(s) && self.clickable(ti[*i]))
 				.map(|(i, s)| (i, distance(&figure, &shapes, i, s, at) * k))
 				.filter(|(_, d)| *d <= NEAR)
 				.min_by(|a, b| a.1.total_cmp(&b.1))
@@ -1325,14 +1379,15 @@ impl GeometryView {
 				}
 			})
 			.or_else(|| {
-				(!points_only)
+				// Inside a shape a Graphs page pans, or takes its own graphs.
+				(!points_only && self.host.is_none())
 					.then(|| shapes.iter().enumerate().rev())
 					.into_iter()
 					.flatten()
 					// A locus is a path, not an area.
 					.find(|(i, s)| {
 						s.as_ref().is_some_and(|s| s.contains(at))
-							&& self.shown(ti[*i])
+							&& self.drawn(ti[*i])
 							&& self.class(ti[*i]).as_deref() != Some("polyline")
 					})
 					.map(|(i, _)| ti[i])
@@ -1353,7 +1408,9 @@ impl GeometryView {
 			.iter()
 			.enumerate()
 			.filter_map(|(i, s)| Some((i, ti[i], s.as_ref()?)))
-			.filter(|(_, t, _)| self.object(page, *t).is_some_and(|o| o.shown && want.fits(&o.class)))
+			.filter(|(_, t, _)| {
+				self.object(page, *t).is_some_and(|o| o.shown && want.fits(&o.class)) && self.reachable(page, *t)
+			})
 			.map(|(i, t, s)| {
 				(
 					t,
@@ -1378,6 +1435,35 @@ impl GeometryView {
 		page.as_ref()
 			.and_then(|p| self.object(p, ti))
 			.is_some_and(|o| o.shown || all)
+	}
+
+	/// Drawn by this view, not by the axes and graphs under it.
+	fn drawn(&self, ti: u32) -> bool {
+		self.shown(ti) && !self.of_graphs.borrow().contains(&ti)
+	}
+
+	/// Whether a tool can take object `ti` here: of the axes and graphs only what their window shows.
+	fn reachable(&self, page: &Geometry, ti: u32) -> bool {
+		if !self.of_graphs.borrow().contains(&ti) {
+			return true;
+		}
+		let axes = || page.objects.iter().any(|o| o.class == "axes_system" && o.shown);
+		(page.graphing || page.analytic)
+			&& self.object(page, ti).is_some_and(|o| match o.class.as_str() {
+				"axis" => axes(),
+				class => class == "graph" || class == "point",
+			})
+	}
+
+	/// Under a click: what this view draws, and for a tool that builds also the points Analyze Graph found.
+	fn clickable(&self, ti: u32) -> bool {
+		let page = self.page.borrow();
+		self.drawn(ti)
+			|| !self.tool.get().takes().is_empty()
+				&& self.shown(ti)
+				&& page
+					.as_ref()
+					.is_some_and(|p| self.object(p, ti).is_some_and(|o| o.class == "point") && self.reachable(p, ti))
 	}
 
 	fn apply(&self, label: &str, edit: GeometryEdit) -> Option<u32> {
@@ -1625,11 +1711,11 @@ impl GeometryView {
 			self.area.queue_draw();
 			return;
 		}
-		// An existing point, a new point on the line under the pointer, or a free point.
+		// An existing point, a new point on the line, graph or axis under the pointer, or a free point.
 		let point = self.hit(x, y, true).or_else(|| {
 			let on = self
-				.hit(x, y, false)
-				.filter(|id| self.class(*id).as_deref() == Some("line"));
+				.hit_fitting(x, y, Takes::Path)
+				.filter(|id| matches!(self.class(*id).as_deref(), Some("line" | "graph" | "axis")));
 			let edit = match on {
 				Some(on) => GeometryEdit::AddPointOn { on, at: [at.x, at.y] },
 				None => GeometryEdit::AddPoint { at: [at.x, at.y] },
@@ -1737,9 +1823,24 @@ impl GeometryView {
 		}
 	}
 
+	/// Whether a press at widget pixel `(x, y)` is this view's. A layer leaves the Graphs page what its own tools
+	/// and its pointer do where no object is.
+	fn takes_press(&self, x: f64, y: f64) -> bool {
+		let Some(host) = &self.host else {
+			return true;
+		};
+		match self.tool.get() {
+			Tool::Pointer => host().is_some_and(|(_, idle)| idle) && self.hit(x, y, false).is_some(),
+			Tool::HideShow => self.hit(x, y, false).is_some() || self.hit_label(x, y).is_some(),
+			Tool::Attributes => self.hit_fitting(x, y, Takes::Lined).is_some(),
+			Tool::Trace => self.hit(x, y, false).is_some(),
+			_ => true,
+		}
+	}
+
 	/// Start a drag at widget pixel `(x, y)`: on a point or object with the pointer, the free points it rests on.
 	fn drag_begin(&self, x: f64, y: f64) {
-		self.area.grab_focus();
+		self.input.grab_focus();
 		if !matches!(self.tool.get(), Tool::Pointer | Tool::Trace) {
 			return;
 		}
@@ -1766,6 +1867,8 @@ impl GeometryView {
 		};
 		let points = movers
 			.into_iter()
+			// The axes' origin is a point of the figure, not of the page.
+			.filter(|&i| self.class(ids[i]).as_deref() == Some("point"))
 			.filter_map(|i| match shapes.get(i)? {
 				Some(Shape::Point(p)) => Some((ids[i], i, *p)),
 				_ => None,
@@ -1846,7 +1949,7 @@ impl GeometryView {
 			return;
 		}
 		let shapes = self.figure.borrow().shapes();
-		let moves = d
+		let moves: Vec<_> = d
 			.points
 			.iter()
 			.filter_map(|&(ti, i, _)| match shapes.get(i)? {
@@ -1854,16 +1957,32 @@ impl GeometryView {
 				_ => None,
 			})
 			.collect();
-		self.apply("Move", GeometryEdit::Move(moves));
+		if !moves.is_empty() {
+			self.apply("Move", GeometryEdit::Move(moves));
+		}
 	}
 
 	fn add_pointer(&self) {
 		let drag = gtk::GestureDrag::new();
+		if self.host.is_some() {
+			drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+		}
 		let weak = Rc::downgrade(&self.0);
-		drag.connect_drag_begin(move |_, x, y| {
-			if let Some(v) = weak.upgrade() {
-				GeometryView(v).drag_begin(x, y);
+		drag.connect_drag_begin(move |g, x, y| {
+			let Some(v) = weak.upgrade().map(GeometryView) else {
+				return;
+			};
+			if !v.takes_press(x, y) {
+				if v.selected.take().is_some() {
+					v.area.queue_draw();
+				}
+				g.set_state(gtk::EventSequenceState::Denied);
+				return;
 			}
+			if v.host.is_some() {
+				g.set_state(gtk::EventSequenceState::Claimed);
+			}
+			v.drag_begin(x, y);
 		});
 		let weak = Rc::downgrade(&self.0);
 		drag.connect_drag_update(move |g, dx, dy| {
@@ -1878,6 +1997,12 @@ impl GeometryView {
 			let (Some(v), Some((x, y))) = (weak.upgrade().map(GeometryView), g.start_point()) else {
 				return;
 			};
+			let denied = g
+				.current_sequence()
+				.is_some_and(|s| g.sequence_state(&s) == gtk::EventSequenceState::Denied);
+			if denied {
+				return;
+			}
 			let moved = v.drag.borrow().as_ref().is_some_and(|d| d.moved);
 			if moved {
 				v.drag_end();
@@ -1887,7 +2012,7 @@ impl GeometryView {
 				v.click(x + dx, y + dy);
 			}
 		});
-		self.area.add_controller(drag);
+		self.input.add_controller(drag);
 		let motion = gtk::EventControllerMotion::new();
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
@@ -1901,12 +2026,20 @@ impl GeometryView {
 				}
 			}
 		});
-		self.area.add_controller(motion);
+		self.input.add_controller(motion);
 	}
 
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		let plain = !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+		// A layer with nothing to do leaves the page its keys.
+		if self.host.is_some()
+			&& self.tool.get() == Tool::Pointer
+			&& self.selected.get().is_none()
+			&& self.naming.borrow().is_none()
+		{
+			return glib::Propagation::Proceed;
+		}
 		if state.contains(gdk::ModifierType::CONTROL_MASK)
 			&& matches!(key, gdk::Key::g | gdk::Key::G)
 			&& self.graphs.borrow().is_some()
@@ -1949,6 +2082,11 @@ impl GeometryView {
 			gdk::Key::Escape => {
 				self.commit_name();
 				self.set_tool(Tool::Pointer);
+				if self.host.is_some() {
+					self.selected.set(None);
+					// The page's own tool ends too.
+					return glib::Propagation::Proceed;
+				}
 			}
 			gdk::Key::Delete | gdk::Key::BackSpace => {
 				if let Some(id) = self.selected.take() {
@@ -2054,9 +2192,12 @@ impl GeometryView {
 		self.tool.set(tool);
 		self.taken.borrow_mut().clear();
 		self.typing.borrow_mut().take();
-		self.area
+		self.input
 			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
-		self.area.grab_focus();
+		// A layer's pointer is what is left when the page's own tools and its entry line work.
+		if self.host.is_none() || tool != Tool::Pointer {
+			self.input.grab_focus();
+		}
 		// Hide/Show shows hidden names while it is on.
 		self.place_marks();
 		self.area.queue_draw();
@@ -2084,7 +2225,7 @@ impl GeometryView {
 
 	/// Give the keyboard to the drawing.
 	pub fn focus(&self) {
-		self.area.grab_focus();
+		self.input.grab_focus();
 	}
 
 	/// A `win.geometry-menu` command.
@@ -2241,6 +2382,17 @@ impl GeometryView {
 			.filter(|c| c.visible && c.compiled.is_some())
 			.map(|c| c.name.clone())
 			.collect()
+	}
+
+	/// For tests: the drawn function `name` at `x`.
+	pub fn curve_value(&self, name: &str, x: f64) -> Option<f64> {
+		let curves = self.curves.borrow();
+		curves
+			.iter()
+			.find(|c| c.name == name)?
+			.compiled
+			.as_ref()
+			.map(|f| f.eval(x))
 	}
 
 	/// For tests: whether the scale bar shows.

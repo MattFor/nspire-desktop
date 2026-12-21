@@ -91,6 +91,18 @@ impl Variable {
 		}
 	}
 
+	/// The parameter names of a function or program.
+	pub fn param_names(&self) -> Vec<String> {
+		self.params
+			.as_deref()
+			.unwrap_or("")
+			.split(',')
+			.map(str::trim)
+			.filter(|s| !s.is_empty())
+			.map(str::to_owned)
+			.collect()
+	}
+
 	/// The value as an expression tree (a [`MathNode::Block`] for functions and programs).
 	///
 	/// # Errors

@@ -26,6 +26,7 @@ use nspire_plot::Viewport;
 
 use super::editor::{DocTab, WeakTab};
 use super::functable;
+use super::geometry::{self, GeometryView};
 use super::mathview::{MathEdit, MathView};
 
 /// The page is laid out at 150 % of the handheld's pixels (`zoom::BASE`); ticks and marks are sized in handheld
@@ -359,6 +360,8 @@ pub struct Inner {
 	pub root: gtk::Overlay,
 	/// The drawing.
 	pub area: gtk::DrawingArea,
+	/// The geometry on the page, over the drawing; none on a page that shows no Graphing view.
+	figure: RefCell<Option<GeometryView>>,
 	/// The entry line: its row, and the second row of a parametric entry.
 	entry_box: gtk::Box,
 	/// The entry line's row: box, prompt, expression.
@@ -731,6 +734,7 @@ impl GraphsView {
 		let v = GraphsView(Rc::new(Inner {
 			root,
 			area,
+			figure: RefCell::new(None),
 			entry_box,
 			entry_row,
 			row2,
@@ -1109,6 +1113,11 @@ impl GraphsView {
 				.and_then(|p| function_table(p.element()))
 		{
 			*t = now;
+		}
+		match self.figure() {
+			Some(f) => f.reload(),
+			None if graphs.mode.as_deref().map(str::trim) == Some("1") => self.add_figure(&tab),
+			None => {}
 		}
 		self.show_current(true);
 		self.recompile(&tab);
@@ -1946,6 +1955,9 @@ impl GraphsView {
 				self.marks.move_(&c.label, x, y);
 			}
 		}
+		if let Some(f) = self.figure() {
+			f.follow();
+		}
 	}
 
 	/// The traced graph's colour and point, while tracing.
@@ -2716,7 +2728,30 @@ impl GraphsView {
 		}
 	}
 
+	/// The geometry on the page.
+	pub fn figure(&self) -> Option<GeometryView> {
+		self.figure.borrow().clone()
+	}
+
+	/// Put the geometry over the drawing, under the entry line.
+	fn add_figure(&self, tab: &DocTab) {
+		let weak = Rc::downgrade(&self.0);
+		let host = move || weak.upgrade().map(|v| (v.window.get(), v.tool.get() == Tool::Pointer));
+		let figure = GeometryView::over(tab, self.pane, &self.area, Box::new(host));
+		self.root.add_overlay(&figure.root);
+		figure.root.insert_after(&self.root, Some(&self.marks));
+		*self.figure.borrow_mut() = Some(figure);
+	}
+
 	fn set_tool(&self, tool: Tool) {
+		// The figure's objects are hidden, shown and styled by the same tools.
+		if let Some(f) = self.figure() {
+			f.set_tool(match tool {
+				Tool::HideShow => geometry::Tool::HideShow,
+				Tool::Attributes => geometry::Tool::Attributes,
+				_ => geometry::Tool::Pointer,
+			});
+		}
 		self.tool.set(tool);
 		self.pointer.set(None);
 		self.hover.set(None);
@@ -3367,6 +3402,10 @@ impl GraphsView {
 
 	/// A `win.graphs-menu` command.
 	pub fn menu(&self, command: &str) {
+		let figure = self.figure();
+		if let Some(f) = &figure {
+			f.set_tool(geometry::Tool::Pointer);
+		}
 		match command {
 			"entry-line" => self.show_entry(!self.entry_shown(), true),
 			"function" => self.show_entry(true, true),
@@ -3439,7 +3478,13 @@ impl GraphsView {
 			"analyze-dydx" => self.start_analyze(Analysis::Slope),
 			"analyze-integral" => self.start_analyze(Analysis::Integral),
 			"analyze-bounded-area" => self.start_analyze(Analysis::Area),
-			_ => {}
+			_ => {
+				if let Some(f) = figure {
+					self.set_tool(Tool::Pointer);
+					self.show_entry(false, true);
+					f.menu(command);
+				}
+			}
 		}
 		if command.starts_with("zoom-") {
 			self.area.grab_focus();

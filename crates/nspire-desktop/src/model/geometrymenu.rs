@@ -85,7 +85,8 @@ const POINTS: Item = Sub(
 	],
 );
 
-const SHAPES: Item = Sub(
+/// Shapes, the same on a Geometry and on a Graphs page.
+pub const SHAPES: Item = Sub(
 	"Shapes",
 	&[
 		Insert("Circle", "circle"),
@@ -100,7 +101,8 @@ const SHAPES: Item = Sub(
 	],
 );
 
-const MEASUREMENT: Item = Sub(
+/// Measurement, the same on both.
+pub const MEASUREMENT: Item = Sub(
 	"Measurement",
 	&[
 		Insert("Length", "length"),
@@ -111,7 +113,8 @@ const MEASUREMENT: Item = Sub(
 	],
 );
 
-const CONSTRUCTION: Item = Sub(
+/// Construction, the same on both.
+pub const CONSTRUCTION: Item = Sub(
 	"Construction",
 	&[
 		Insert("Perpendicular", "perpendicular"),
@@ -126,7 +129,8 @@ const CONSTRUCTION: Item = Sub(
 	],
 );
 
-const TRANSFORMATION: Item = Sub(
+/// Transformation, the same on both.
+pub const TRANSFORMATION: Item = Sub(
 	"Transformation",
 	&[
 		Insert("Symmetry", "symmetry"),

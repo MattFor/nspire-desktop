@@ -743,7 +743,11 @@ impl Document {
 			Edit::Graphs { pane, edit } => {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
-				self.mutate_problem(pane.problem, |root| apps::apply_graphs(root, path, &ns, edit))
+				let settings = apps::geometry_settings(self);
+				self.mutate_problem(pane.problem, |root| {
+					apps::apply_graphs(root, path, &ns, edit)?;
+					apps::follow_graphs(root, path, &ns, settings)
+				})
 			}
 			Edit::Geometry { pane, edit } => {
 				let path = self.pane_path(pane)?;

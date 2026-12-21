@@ -1,7 +1,26 @@
 //! The Graphs application menu (ui-reference 12.15; labels and order as TI 6.3 shows them). Items the page has run
 //! `win.graphs-menu` with their command; the rest are shown insensitive.
 
-use super::calcmenu::Item::{self, Insert, Off, Sub};
+use super::calcmenu::Item::{self, Insert, Off, Separator, Sub};
+use super::geometrymenu::{CONSTRUCTION, MEASUREMENT, SHAPES, TRANSFORMATION};
+
+/// Geometry ▸ Points & Lines: Geometry's, with Point by Coordinates.
+const POINTS: Item = Sub(
+	"Points & Lines",
+	&[
+		Insert("Point", "point"),
+		Insert("Point On", "point-on"),
+		Off("Point by Coordinates"),
+		Insert("Intersection Point(s)", "intersection"),
+		Separator,
+		Insert("Line", "line"),
+		Insert("Segment", "segment"),
+		Insert("Ray", "ray"),
+		Insert("Tangent", "tangent"),
+		Insert("Vector", "vector"),
+		Insert("Circle arc", "circle-arc"),
+	],
+);
 
 /// TI's Graphs menu.
 pub const MENU: &[Item] = &[
@@ -121,73 +140,7 @@ pub const MENU: &[Item] = &[
 			Insert("Remove Table", "remove-table"),
 		],
 	),
-	Sub(
-		"Geometry",
-		&[
-			Sub(
-				"Points & Lines",
-				&[
-					Off("Point"),
-					Off("Point On"),
-					Off("Point by Coordinates"),
-					Off("Intersection Point(s)"),
-					Off("Line"),
-					Off("Segment"),
-					Off("Ray"),
-					Off("Tangent"),
-					Off("Vector"),
-					Off("Circle arc"),
-				],
-			),
-			Sub(
-				"Shapes",
-				&[
-					Off("Circle"),
-					Off("Triangle"),
-					Off("Rectangle"),
-					Off("Polygon"),
-					Off("Regular Polygon"),
-					Off("Ellipse"),
-					Off("Parabola"),
-					Off("Hyperbola"),
-					Off("Conic by Five Points"),
-				],
-			),
-			Sub(
-				"Measurement",
-				&[
-					Off("Length"),
-					Off("Area"),
-					Off("Slope"),
-					Off("Angle"),
-					Off("Directed Angle"),
-				],
-			),
-			Sub(
-				"Construction",
-				&[
-					Off("Perpendicular"),
-					Off("Parallel"),
-					Off("Perpendicular Bisector"),
-					Off("Angle Bisector"),
-					Off("Midpoint"),
-					Off("Locus"),
-					Off("Compass"),
-					Off("Measurement transfer"),
-				],
-			),
-			Sub(
-				"Transformation",
-				&[
-					Off("Symmetry"),
-					Off("Reflection"),
-					Off("Translation"),
-					Off("Rotation"),
-					Off("Dilation"),
-				],
-			),
-		],
-	),
+	Sub("Geometry", &[POINTS, SHAPES, MEASUREMENT, CONSTRUCTION, TRANSFORMATION]),
 	Sub("Settings...", &[Off("Settings...")]),
 ];
 

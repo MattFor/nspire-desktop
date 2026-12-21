@@ -207,15 +207,7 @@ pub fn variable_of(name: &str, def: &Definition, existing: Option<&Variable>) ->
 /// The CAS definition of a stored variable; `None` for values the parser does not read.
 pub fn definition_of(v: &Variable) -> Option<Definition> {
 	let expr = v.expr().ok()?;
-	let params: Vec<String> = v
-		.params
-		.as_deref()
-		.unwrap_or("")
-		.split(',')
-		.map(str::trim)
-		.filter(|s| !s.is_empty())
-		.map(str::to_owned)
-		.collect();
+	let params = v.param_names();
 	Some(match (v.kind, expr) {
 		(_, MathNode::Block { kind, lines, .. }) => Definition::Program { kind, params, lines },
 		(VarKind::Function, body) => Definition::Function { params, body },

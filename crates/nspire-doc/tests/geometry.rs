@@ -30,6 +30,14 @@ fn keep(doc: &Document, name: &str) {
 	}
 }
 
+/// A page of `objects` whose angles are in unit `angle` (1 radian, 2 degree, 3 gradian).
+fn figure_of(angle: u8, objects: Vec<FigObject>) -> Geometry {
+	let mut g = Geometry::default();
+	g.angle = angle;
+	g.objects = objects;
+	g
+}
+
 fn point_at(doc: &Document, id: u32) -> Pt {
 	let g = page(doc);
 	let (fig, ti) = g.figure();
@@ -598,13 +606,9 @@ fn hostile_measurements_stay_as_saved() {
 		shown: true,
 		..FigObject::default()
 	};
-	let g = Geometry {
-		scale: 1.0,
-		unit: "cm".into(),
-		view: None,
-		scale_bar: false,
-		analytic: false,
-		objects: vec![
+	let g = figure_of(
+		2,
+		vec![
 			o(22, "point", "point_", &[], None, None),
 			o(23, "point", "point_", &[], None, None),
 			o(24, "segment", "seg_pp", &[22, 23], None, None),
@@ -623,9 +627,7 @@ fn hostile_measurements_stay_as_saved() {
 			o(42, "number", "perim_c", &[24], Some(1.0), None),
 			o(43, "text", "text_", &[42], None, Some("1 cm")),
 		],
-		digits: 4,
-		angle: 2,
-	};
+	);
 	let (fig, ti) = g.figure();
 	assert!(!ti.contains(&36), "a mark needs an angle");
 	let texts = g.texts(&fig.shapes(), &ti);
@@ -758,22 +760,16 @@ fn star_polygons_put_corners_where_ti_does() {
 		shown: true,
 		..FigObject::default()
 	};
-	let g = Geometry {
-		scale: 1.0,
-		unit: "cm".into(),
-		view: None,
-		scale_bar: false,
-		analytic: false,
-		objects: vec![
+	let g = figure_of(
+		2,
+		vec![
 			o(61, "point_", &[], &[], Some([62.440251572327, 41.3081761006289])),
 			o(62, "point_", &[], &[], Some([64.0503144654088, 41.3081761006289])),
 			o(63, "pol_reg", &[61, 62], &[("s", "15"), ("r", "2")], None),
 			o(64, "vx_pol", &[63], &[("i", "1")], None),
 			o(77, "vx_pol", &[63], &[("i", "14")], None),
 		],
-		digits: 4,
-		angle: 2,
-	};
+	);
 	let (fig, ti) = g.figure();
 	let at = |id: u32| match fig.shapes()[ti.iter().position(|&t| t == id).expect("drawn")] {
 		Some(Shape::Point(p)) => p,
@@ -1480,16 +1476,7 @@ fn a_hostile_figure_reads_quickly_and_draws_only_finite_shapes() {
 	let n = 40_000;
 	objects.extend((0..n).map(|i| o(100 + i, "point", "point_", &[], Some([f64::from(i), 0.0]))));
 	objects.extend((1..n).map(|i| o(100 + n + i, "segment", "seg_pp", &[100 + i - 1, 100 + i], None)));
-	let g = Geometry {
-		scale: 1.0,
-		unit: "cm".into(),
-		view: None,
-		scale_bar: false,
-		analytic: false,
-		objects,
-		digits: 4,
-		angle: 2,
-	};
+	let g = figure_of(2, objects);
 	let start = nspire_test::CpuInstant::now();
 	let (fig, ti) = g.figure();
 	let shapes = fig.shapes();
@@ -1520,13 +1507,9 @@ fn hostile_crossings_stars_and_directed_marks_stay_undrawn() {
 		shown: true,
 		..FigObject::default()
 	};
-	let g = Geometry {
-		scale: 1.0,
-		unit: "cm".into(),
-		view: None,
-		scale_bar: false,
-		analytic: false,
-		objects: vec![
+	let g = figure_of(
+		2,
+		vec![
 			o(1, "point", "point_", &[], &[]),
 			o(2, "point", "point_", &[], &[]),
 			o(3, "circle", "circle_p", &[1], &[("r", "2")]),
@@ -1545,9 +1528,7 @@ fn hostile_crossings_stars_and_directed_marks_stay_undrawn() {
 			o(16, "sequence", "pts_cc", &[3, 3], &[]),
 			o(17, "point", "obj_seq", &[16], &[("i", "1")]),
 		],
-		digits: 4,
-		angle: 2,
-	};
+	);
 	let (fig, ti) = g.figure();
 	let shapes = fig.shapes();
 	let drawn: Vec<u32> = ti
@@ -1638,16 +1619,7 @@ fn amplifying_figures_stay_quick() {
 	let traced = next();
 	objects.push(o(traced, "point", "vx_pol", vec![last], &[("i", "5")]));
 	objects.push(o(next(), "polyline", "locus_pt", vec![driver, traced], &[]));
-	let g = Geometry {
-		scale: 1.0,
-		unit: "cm".into(),
-		view: None,
-		scale_bar: false,
-		analytic: false,
-		objects,
-		digits: 4,
-		angle: 2,
-	};
+	let g = figure_of(2, objects);
 	let start = nspire_test::CpuInstant::now();
 	let (fig, ti) = g.figure();
 	let shapes = fig.shapes();
@@ -1955,22 +1927,16 @@ fn a_rotation_by_a_measured_angle_reads_it_in_geometry_angle() {
 		..FigObject::default()
 	};
 	for (angle, v) in [(2, 90.0), (3, 100.0), (1, std::f64::consts::FRAC_PI_2)] {
-		let g = Geometry {
-			scale: 1.0,
-			unit: "cm".into(),
-			view: None,
-			scale_bar: false,
-			analytic: false,
-			digits: 4,
+		let g = figure_of(
 			angle,
-			objects: vec![
+			vec![
 				o(1, "point", "point_", &[], Some([0.0, 0.0]), None),
 				o(2, "point", "point_", &[], Some([1.0, 0.0]), None),
 				o(3, "point", "point_", &[], Some([0.0, 1.0]), None),
 				o(4, "number", "angle_ppp", &[2, 1, 3], None, Some(v)),
 				o(5, "point", "rot_ao", &[2, 4, 1], None, None),
 			],
-		};
+		);
 		let (fig, ti) = g.figure();
 		let i = ti.iter().position(|&t| t == 5).expect("the image");
 		match fig.shapes()[i] {
@@ -2417,16 +2383,7 @@ fn hostile_conics_stay_undrawn_or_finite() {
 		o(39, "geohyperbola", "hyperb_ffp", &[22, 23, 25], None),
 		o(40, "geohyperbola", "hyperb_ffp", &[23, 23, 25], None),
 	];
-	let g = Geometry {
-		scale: 1.0,
-		unit: "cm".into(),
-		view: None,
-		scale_bar: false,
-		analytic: false,
-		objects,
-		digits: 4,
-		angle: 2,
-	};
+	let g = figure_of(2, objects);
 	let (fig, ti) = g.figure();
 	let shapes = fig.shapes();
 	// Built: the huge conics and a focus on its directrix (undrawn or finite); not: a conic on the NaN point, a

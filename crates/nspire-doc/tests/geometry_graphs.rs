@@ -1,0 +1,334 @@
+//! Geometry on a Graphs page: points in graph coordinates, on graphs and on axes, crossings and tangents of graphs,
+//! and measurements in graph units, written as TI writes them and following the functions and the window.
+
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Window};
+use nspire_doc::{Document, Edit, NewApp, PaneId};
+use nspire_geo::{Pt, Shape};
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+fn page(doc: &Document) -> Geometry {
+	Geometry::of(&doc.pane(PANE).expect("pane")).expect("a Graphs & Geometry pane")
+}
+
+fn edit(doc: &mut Document, edit: GeometryEdit) -> u32 {
+	doc.apply(Edit::Geometry { pane: PANE, edit }).expect("applies");
+	page(doc).objects.iter().map(|o| o.id).max().expect("objects")
+}
+
+fn graph(doc: &mut Document, name: &str, expr: &str) -> u32 {
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetFunction {
+			name: name.into(),
+			expr: nspire_math::parse(expr).expect("parses"),
+		},
+	})
+	.expect("defines");
+	let g = page(doc);
+	g.objects.iter().rfind(|o| o.class == "graph").expect("a graph").id
+}
+
+fn window(doc: &mut Document, w: Window) {
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::SetWindow(w),
+	})
+	.expect("sets the window");
+}
+
+fn object(doc: &Document, id: u32) -> FigObject {
+	page(doc).objects.iter().find(|o| o.id == id).expect("object").clone()
+}
+
+/// The page position of graph coordinates `x`, `y`.
+fn at(doc: &Document, x: f64, y: f64) -> [f64; 2] {
+	page(doc).to_page([x, y])
+}
+
+/// The graph coordinates of every point of class `ctor` as the figure draws it.
+fn drawn(doc: &Document, ctor: &str) -> Vec<[f64; 2]> {
+	let g = page(doc);
+	let (fig, ti) = g.figure();
+	let mut out: Vec<[f64; 2]> = fig
+		.shapes()
+		.iter()
+		.zip(ti)
+		.filter(|(_, t)| g.objects.iter().any(|o| o.id == *t && o.constructor == ctor))
+		.filter_map(|(s, _)| match s {
+			Some(Shape::Point(p)) => Some(g.to_graph([p.x, p.y])),
+			_ => None,
+		})
+		.collect();
+	out.sort_by(|a, b| a[0].total_cmp(&b[0]));
+	out
+}
+
+fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+	(a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
+}
+
+const CLOSE: Window = Window {
+	xmin: -5.0,
+	xmax: 5.0,
+	ymin: -10.0 / 3.0,
+	ymax: 10.0 / 3.0,
+};
+
+#[test]
+fn points_keep_their_graph_coordinates_through_a_zoom() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let to = at(&doc, 3.0, 2.0);
+	let p = edit(&mut doc, GeometryEdit::AddPoint { at: to });
+	let o = object(&doc, p);
+	assert_eq!((o.constructor.as_str(), &o.parents[..]), ("pton_axes", &[1][..]));
+	assert!(near([o.param("x").unwrap(), o.param("y").unwrap()], [3.0, 2.0]));
+	window(&mut doc, CLOSE);
+	let o = object(&doc, p);
+	assert!(near([o.param("x").unwrap(), o.param("y").unwrap()], [3.0, 2.0]));
+	// TI keeps the cached place on the page in step.
+	assert!(near(o.at.unwrap(), at(&doc, 3.0, 2.0)) && !near(o.at.unwrap(), to));
+	let to = at(&doc, -1.0, 0.5);
+	edit(&mut doc, GeometryEdit::Move(vec![(p, to)]));
+	assert!(near(drawn(&doc, "pton_axes")[0], [-1.0, 0.5]));
+}
+
+#[test]
+fn a_point_on_a_graph_shows_its_coordinates_and_follows_the_function() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let f = graph(&mut doc, "f1", "x^2/4");
+	let place = at(&doc, 2.0, 1.0);
+	let text = edit(&mut doc, GeometryEdit::AddPointOn { on: f, at: place });
+	let g = page(&doc);
+	let point = g
+		.objects
+		.iter()
+		.find(|o| o.constructor == "pton_g")
+		.expect("on the graph");
+	assert_eq!(point.parents, [f]);
+	assert!((point.param("t").unwrap() - 2.0).abs() < 0.01);
+	let shown = |doc: &Document| {
+		let g = page(doc);
+		let (fig, ti) = g.figure();
+		g.texts(&fig.shapes(), &ti)[&text].0.clone()
+	};
+	let coordinates: Vec<f64> = g
+		.objects
+		.iter()
+		.filter(|o| o.constructor == "coord_p")
+		.map(|o| o.value.unwrap())
+		.collect();
+	assert!(near([coordinates[0], coordinates[1]], [2.0, 1.0]) || (coordinates[0] - 2.0).abs() < 0.01);
+	let id = point.id;
+	let to = at(&doc, 4.0, 4.0);
+	edit(&mut doc, GeometryEdit::Move(vec![(id, to)]));
+	assert_eq!(shown(&doc), "(4, 4)");
+	assert_eq!(object(&doc, text).text.as_deref(), Some("(4,4)"), "as TI stores it");
+	graph(&mut doc, "f1", "x-1");
+	assert_eq!(shown(&doc), "(4, 3)");
+	let y = page(&doc)
+		.objects
+		.iter()
+		.rfind(|o| o.constructor == "coord_p")
+		.unwrap()
+		.value;
+	assert!(y.is_some_and(|y| (y - 3.0).abs() < 1e-3), "{y:?}");
+	// On an axis, by its coordinate.
+	let axis = page(&doc).objects.iter().find(|o| o.constructor == "yaxis").unwrap().id;
+	let place = at(&doc, 0.2, -3.0);
+	edit(&mut doc, GeometryEdit::AddPointOn { on: axis, at: place });
+	let on = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.constructor == "pton_a")
+		.unwrap()
+		.clone();
+	assert!((on.param("t").unwrap() + 3.0).abs() < 1e-9);
+	assert!(near(drawn(&doc, "pton_a")[0], [0.0, -3.0]));
+}
+
+#[test]
+fn crossings_of_graphs_are_those_ti_finds() {
+	let mut doc = Document::new(NewApp::Graphs);
+	doc.apply(Edit::SetSetting {
+		name: "angf".into(),
+		value: "1".into(),
+	})
+	.expect("radian");
+	let f = graph(&mut doc, "f1", "sin(x)");
+	let g = graph(&mut doc, "f2", "1/(x-2)");
+	edit(&mut doc, GeometryEdit::AddIntersection { a: f, b: g });
+	let objects = page(&doc).objects;
+	let sequence = objects.iter().find(|o| o.class == "sequence").expect("a sequence");
+	assert_eq!(
+		(sequence.constructor.as_str(), &sequence.parents[..]),
+		("pts_gg", &[f, g][..])
+	);
+	assert_eq!(sequence.param("xmin").zip(sequence.param("xmax")), Some((-10.0, 10.0)));
+	assert_eq!(objects.iter().filter(|o| o.constructor == "obj_seq").count(), 16);
+	// The x values TI 6.3 stores for these functions.
+	let ti = [
+		-9.336_452_141_220_8,
+		-6.402,
+		-2.937_656_764_428_7,
+		-0.425,
+		6.506_928_052_908_3,
+		9.287_115_044_191,
+	];
+	let found = drawn(&doc, "obj_seq");
+	assert_eq!(found.len(), ti.len());
+	for (p, x) in found.iter().zip(ti) {
+		assert!((p[0] - x).abs() < 1e-3, "{} is not {x}", p[0]);
+	}
+	assert!((found[0][0] - ti[0]).abs() < 1e-9 && (found[4][0] - ti[4]).abs() < 1e-9);
+	// Fewer crossings: the points left over have no place and no text.
+	graph(&mut doc, "f1", "0.25");
+	assert_eq!(drawn(&doc, "obj_seq").len(), 1);
+	assert!(near(drawn(&doc, "obj_seq")[0], [6.0, 0.25]));
+	let g = page(&doc);
+	let (fig, ids) = g.figure();
+	let texts = g.texts(&fig.shapes(), &ids);
+	let mut shown: Vec<&str> = texts.values().map(|t| t.0.as_str()).filter(|t| !t.is_empty()).collect();
+	shown.sort_unstable();
+	assert_eq!(shown, ["(6, 0.25)"]);
+	// They come back.
+	graph(&mut doc, "f1", "sin(x)");
+	assert_eq!(drawn(&doc, "obj_seq").len(), ti.len());
+	assert!(doc.undo().is_some());
+}
+
+#[test]
+fn lines_circles_and_tangents_meet_a_graph() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let f = graph(&mut doc, "f1", "x^2-4");
+	let (a, b) = (at(&doc, 0.0, 0.0), at(&doc, 3.0, 0.0));
+	let a = edit(&mut doc, GeometryEdit::AddPoint { at: a });
+	let line = edit(
+		&mut doc,
+		GeometryEdit::AddLine {
+			from: a,
+			toward: b,
+			ray: false,
+		},
+	);
+	edit(&mut doc, GeometryEdit::AddIntersection { a: f, b: line });
+	let s = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.constructor == "pts_lg")
+		.unwrap()
+		.clone();
+	assert_eq!(s.parents, [line, f], "the line first");
+	let found = drawn(&doc, "obj_seq");
+	assert!(near(found[0], [-2.0, 0.0]) && near(found[1], [2.0, 0.0]) && found.len() == 2);
+	// A circle's radius is stored in graph units.
+	let radius = b[0] - at(&doc, 0.0, 0.0)[0];
+	let circle = edit(&mut doc, GeometryEdit::AddCircle { centre: a, radius });
+	assert!((object(&doc, circle).param("r").unwrap() - 3.0).abs() < 1e-9);
+	edit(&mut doc, GeometryEdit::AddIntersection { a: circle, b: f });
+	assert!(page(&doc).objects.iter().any(|o| o.constructor == "pts_cg"));
+	for [x, y] in drawn(&doc, "obj_seq") {
+		assert!((y - (x * x - 4.0)).abs() < 1e-6);
+	}
+	// The tangent at x = 1 is y = 2x − 5, and shows it.
+	let place = at(&doc, 1.0, -3.0);
+	let text = edit(&mut doc, GeometryEdit::AddTangent { on: f, at: place });
+	let point = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.constructor == "pton_g")
+		.unwrap()
+		.id;
+	edit(&mut doc, GeometryEdit::Move(vec![(point, place)]));
+	assert_eq!(object(&doc, text).constructor, "equa_l");
+	assert_eq!(object(&doc, text).text.as_deref(), Some("y=2x\u{2212}5"));
+	let g = page(&doc);
+	let (fig, ti) = g.figure();
+	let tangent = g.objects.iter().find(|o| o.constructor == "tgline_p").unwrap().id;
+	let i = ti.iter().position(|&t| t == tangent).unwrap();
+	let Some(Shape::Line(p, q)) = fig.shapes()[i] else {
+		panic!("no tangent")
+	};
+	assert!(((q.y - p.y) / (q.x - p.x) - 2.0).abs() < 1e-3);
+}
+
+#[test]
+fn measurements_are_in_graph_units() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let point = |doc: &mut Document, x: f64, y: f64| {
+		let to = at(doc, x, y);
+		edit(doc, GeometryEdit::AddPoint { at: to })
+	};
+	let (a, b) = (point(&mut doc, 1.0, 1.0), point(&mut doc, 4.0, 5.0));
+	let s = edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::Segment,
+			parents: vec![a, b],
+		},
+	);
+	let place = at(&doc, 0.0, 5.0);
+	let text = edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measurement::Length,
+			of: vec![s],
+			at: Some(place),
+		},
+	);
+	let o = object(&doc, text);
+	assert_eq!((o.constructor.as_str(), o.text.as_deref()), ("an_text_", Some("5 u")));
+	assert!(near([o.param("px").unwrap(), o.param("py").unwrap()], [0.0, 5.0]));
+	// A zoom changes no length; the text stays inside the page.
+	window(&mut doc, CLOSE);
+	let o = object(&doc, text);
+	assert_eq!(o.text.as_deref(), Some("5 u"));
+	let top = at(&doc, 0.0, CLOSE.ymax)[1];
+	assert!(o.at.unwrap()[1] <= top + 1e-9, "{:?} is above {top}", o.at);
+	let to = at(&doc, 1.0, 2.0);
+	edit(&mut doc, GeometryEdit::Move(vec![(b, to)]));
+	assert_eq!(object(&doc, text).text.as_deref(), Some("1 u"));
+}
+
+#[test]
+fn a_perpendicular_to_an_axis_and_a_missing_graph_are_safe() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let to = at(&doc, 2.0, 3.0);
+	let p = edit(&mut doc, GeometryEdit::AddPoint { at: to });
+	let axis = page(&doc).objects.iter().find(|o| o.constructor == "xaxis").unwrap().id;
+	edit(&mut doc, GeometryEdit::AddPointOn { on: axis, at: to });
+	assert!(near(drawn(&doc, "pton_a")[0], [2.0, 0.0]));
+	// A function only the CAS can work out keeps its points where they were saved.
+	let f = graph(&mut doc, "f1", "x");
+	let place = at(&doc, 1.0, 1.0);
+	edit(&mut doc, GeometryEdit::AddPointOn { on: f, at: place });
+	let was = drawn(&doc, "pton_g")[0];
+	graph(&mut doc, "f1", "integral(t^2,t,0,x)");
+	assert!(near(drawn(&doc, "pton_g")[0], was));
+	let before = page(&doc).objects.len();
+	for bad in [
+		GeometryEdit::AddIntersection { a: f, b: f },
+		GeometryEdit::AddIntersection { a: f, b: p },
+		GeometryEdit::AddTangent { on: axis, at: place },
+		GeometryEdit::AddPointOn {
+			on: f,
+			at: [f64::NAN, 0.0],
+		},
+		GeometryEdit::Move(vec![(1, place)]),
+	] {
+		assert!(
+			doc.apply(Edit::Geometry {
+				pane: PANE,
+				edit: bad.clone()
+			})
+			.is_err(),
+			"{bad:?}"
+		);
+	}
+	assert_eq!(page(&doc).objects.len(), before);
+	assert!(Pt::new(was[0], was[1]).is_finite());
+}

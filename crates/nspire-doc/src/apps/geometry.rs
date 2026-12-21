@@ -22,19 +22,25 @@
 //! `symm_po`, `refl_lo`, `transl_vo`, `rot_ao` and `rot_pno` (Dilation) with a typed `num_` number between. Points
 //! a shape makes (`vx_pol`, `vx_subl`, `center_c`) have `stat` 64. Free texts: `text_` without `par`.
 
+mod analytic;
+
 use std::collections::{HashMap, HashSet};
 
+use super::graphs::Page;
 use crate::document::PaneRef;
 use crate::xml::{self, Element, Node, Ns};
-use crate::{AppKind, Error, invalid, structure};
-use nspire_geo::{Def, Distance, Figure, Id, Map, Pt, Shape};
+use crate::{AppKind, Error, invalid, structure, sym};
+use analytic::{is_graph_sequence, is_text};
+use nspire_geo::{Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
+use nspire_math::format::AngleMode;
 
 /// A Geometry page's figure.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Geometry {
-	/// Page units per length unit (`geos`): a length shows as page distance / `scale`.
+	/// Page units per length unit (`geos`, on a page in graph units its window's): a length shows as page
+	/// distance / `scale`.
 	pub scale: f64,
-	/// The length unit (`geou`), `cm`.
+	/// The length unit (`geou`), `cm`; `u` on a page in graph units.
 	pub unit: String,
 	/// The top left corner of the visible part of the page (`vpx`, `vpy`; page units, y up).
 	pub view: Option<[f64; 2]>,
@@ -48,17 +54,57 @@ pub struct Geometry {
 	pub digits: u8,
 	/// Settings ▸ Geometry Angle: 1 radian, 2 degree (unless the document says), 3 gradian.
 	pub angle: u8,
+	/// View ▸ Graphing shows the page (`mode` 1): lengths and new points are in graph units.
+	pub graphing: bool,
+	/// Where the analytic window lies on the page.
+	frame: Page,
+	/// The functions' graphs by object id.
+	graphs: HashMap<u32, Graph>,
+}
+
+impl Default for Geometry {
+	/// An empty page in cm.
+	fn default() -> Self {
+		Geometry {
+			scale: 1.0,
+			unit: "cm".into(),
+			view: None,
+			scale_bar: false,
+			analytic: false,
+			objects: Vec::new(),
+			digits: 4,
+			angle: 2,
+			graphing: false,
+			frame: Page::new(None, None),
+			graphs: HashMap::new(),
+		}
+	}
+}
+
+/// The document's settings a figure follows.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Settings {
+	/// Graphs & Geometry Settings ▸ Display Digits as significant digits.
+	digits: u8,
+	/// Graphs & Geometry Settings ▸ Geometry Angle: 1 radian, 2 degree, 3 gradian.
+	angle: u8,
+	/// The angle functions' graphs are worked out in.
+	mode: AngleMode,
 }
 
 /// The document's Graphs & Geometry Settings that measurements follow: Display Digits as significant digits (Float n
 /// is `gg_ddig` n + 1, run 8; other choices give 4) and Geometry Angle (`gg_geomang` 1 radian, 2 degree, 3 gradian;
 /// Auto, 0, takes the document's Angle).
 // ponytail: Auto, Float and Fix n are not mapped; TI's measurement digits for them were not seen.
-pub(crate) fn settings(doc: &crate::Document) -> (u8, u8) {
+pub(crate) fn settings(doc: &crate::Document) -> Settings {
 	let n = |k: &str| doc.setting(k).and_then(|v| v.trim().parse::<u8>().ok());
 	let digits = n("gg_ddig").filter(|d| (2..=13).contains(d)).map_or(4, |d| d - 1);
 	let unit = |k: &str| n(k).filter(|a| (1..=3).contains(a));
-	(digits, unit("gg_geomang").or_else(|| unit("angf")).unwrap_or(2))
+	Settings {
+		digits,
+		angle: unit("gg_geomang").or_else(|| unit("angf")).unwrap_or(2),
+		mode: doc.display_settings().angle,
+	}
 }
 
 /// One object of a construction.
@@ -120,10 +166,19 @@ impl Geometry {
 		if pane.kind() != AppKind::Graphs {
 			return Err(structure("not a Graphs & Geometry pane"));
 		}
-		let mut page = read(w, &AppKind::Graphs.ns(w)?);
-		(page.digits, page.angle) = settings(pane.document());
-		Ok(page)
+		let doc = pane.document();
+		let vars = doc.problem(pane.id().problem)?.variables();
+		Ok(load(w, &AppKind::Graphs.ns(w)?, &vars, settings(doc)))
 	}
+}
+
+/// The figure with what it takes from the document: its settings and the problem's variables `vars`.
+fn load(w: &Element, ns: &Ns, vars: &[sym::Variable], settings: Settings) -> Geometry {
+	let mut page = read(w, ns);
+	(page.digits, page.angle) = (settings.digits, settings.angle);
+	let objs = ns.child(w, "fig").and_then(|f| ns.child(f, "objs"));
+	page.graphs = analytic::graphs(objs, ns, page.frame, vars, settings.mode);
+	page
 }
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
@@ -138,15 +193,28 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		.and_then(|t| ns.child(t, "ToolScale"))
 		.and_then(|t| ns.text(t, "vis"))
 		.is_some_and(|v| v.trim() == "1");
+	let graphing = f("mode") == Some(1.0);
+	let frame = Page::of(fig.and_then(|f| ns.child(f, "objs")), ns);
 	Geometry {
-		scale: f("geos").filter(|s| *s > 0.0).unwrap_or(1.0),
-		unit: fig.and_then(|f| ns.text(f, "geou")).unwrap_or_else(|| "cm".into()),
+		scale: if graphing {
+			frame.s[2] / (frame.win.xmax - frame.win.xmin)
+		} else {
+			f("geos").filter(|s| *s > 0.0).unwrap_or(1.0)
+		},
+		unit: if graphing {
+			"u".into()
+		} else {
+			fig.and_then(|f| ns.text(f, "geou")).unwrap_or_else(|| "cm".into())
+		},
 		view: f("vpx").zip(f("vpy")).map(|(x, y)| [x, y]),
 		scale_bar,
 		analytic: f("mode") == Some(0.0),
 		objects,
 		digits: 4,
 		angle: 2,
+		graphing,
+		frame,
+		graphs: HashMap::new(),
 	}
 }
 
@@ -170,12 +238,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.unwrap_or_default(),
 		at: num("x").zip(num("y")).map(|(x, y)| [x, y]),
 		name: text("lbl").filter(|l| !l.is_empty()),
-		text: text("chrs")
-			.map(|c| {
-				let body = c.splitn(7, ' ').nth(6).unwrap_or_default();
-				body.strip_suffix('\n').unwrap_or(body).to_owned()
-			})
-			.or_else(|| text("expr")),
+		text: text("chrs").map(|c| characters(&c)).or_else(|| text("expr")),
 		colour: colour("alco").or_else(|| colour("acol")).or_else(|| colour("atco")),
 		fill: colour("afco"),
 		shown: text("asho").is_none_or(|s| s.trim() != "0"),
@@ -187,6 +250,24 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.and_then(|t| t.trim().parse().ok())
 			.filter(|d| (1..=12).contains(d)),
 	}
+}
+
+/// The characters of a text (`chrs`): runs of six format numbers and their characters, one run a line; a line
+/// without the numbers continues its run.
+fn characters(chrs: &str) -> String {
+	let mut out = String::new();
+	for (i, line) in chrs.strip_suffix('\n').unwrap_or(chrs).split('\n').enumerate() {
+		let run: Vec<&str> = line.splitn(7, ' ').collect();
+		match run[..] {
+			[.., text] if run.len() == 7 && run[..6].iter().all(|f| f.parse::<u32>().is_ok()) => out += text,
+			_ if i == 0 => {}
+			_ => {
+				out.push('\n');
+				out += line;
+			}
+		}
+	}
+	out
 }
 
 impl Geometry {
@@ -212,10 +293,52 @@ impl Geometry {
 		let mut ti = Vec::new();
 		let mut map: HashMap<u32, Id> = HashMap::new();
 		let by_id: HashMap<u32, &FigObject> = self.objects.iter().map(|o| (o.id, o)).collect();
+		let (slots, found) = (self.slots(), self.found_points());
+		let point = |at: [f64; 2]| {
+			let [x, y] = self.to_page(at);
+			(x.is_finite() && y.is_finite()).then_some(Def::Point(Pt::new(x, y)))
+		};
+		let origin = self.to_page([0.0, 0.0]);
+		let window = self.graphing || self.analytic;
 		for o in &self.objects {
+			// Nothing of a hidden analytic window is there to click or to meet.
+			if !window && (ANALYTIC.contains(&o.class.as_str()) || o.class == "graph") {
+				continue;
+			}
 			let p = |i: usize| o.parents.get(i).and_then(|t| map.get(t)).copied();
 			let pp = || Some((p(0)?, p(1)?));
+			let on = || o.parents.first().and_then(|t| by_id.get(t));
 			let def = match o.constructor.as_str() {
+				"axes" => point([0.0, 0.0]),
+				"xaxis" | "yaxis" => p(0).map(|point| Def::LineDir {
+					point,
+					dir: if o.constructor == "xaxis" {
+						Pt::new(1.0, 0.0)
+					} else {
+						Pt::new(0.0, 1.0)
+					},
+				}),
+				_ if o.class == "graph" => self.graphs.get(&o.id).cloned().map(Def::Graph),
+				"pton_axes" => o.param("x").zip(o.param("y")).and_then(|(x, y)| point([x, y])),
+				"pgrng" | "pggrng" => found.get(&o.id).and_then(|at| point(*at)),
+				"pton_g" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
+					on,
+					t: self.to_page([t, 0.0])[0],
+				}),
+				"pton_a" => p(0).zip(o.param("t")).map(|(on_axis, t)| Def::PointOn {
+					on: on_axis,
+					t: if on().is_some_and(|a| a.constructor == "yaxis") {
+						self.to_page([0.0, t])[1] - origin[1]
+					} else {
+						self.to_page([t, 0.0])[0] - origin[0]
+					},
+				}),
+				"pton_l" if on().is_some_and(|l| matches!(l.class.as_str(), "line" | "ray")) => {
+					p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
+						on,
+						t: t * self.reach(),
+					})
+				}
 				"point_" => {
 					o.at.filter(|a| a.iter().all(|v| v.is_finite()))
 						.map(|[x, y]| Def::Point(Pt::new(x, y)))
@@ -229,9 +352,11 @@ impl Geometry {
 						at,
 					})
 				}),
-				"rect_pp" => pp()
-					.zip(o.param("d"))
-					.map(|((a, b), height)| Def::RectSide { a, b, height }),
+				"rect_pp" => pp().zip(o.param("d")).map(|((a, b), height)| Def::RectSide {
+					a,
+					b,
+					height: height * self.reach(),
+				}),
 				"pol_pts" => o
 					.parents
 					.iter()
@@ -251,17 +376,19 @@ impl Geometry {
 				"point_ll" => pp().map(|(a, b)| Def::Intersection { a, b, index: 0 }),
 				"locus_pt" => pp().map(|(driver, traced)| Def::Locus { driver, traced }),
 				// A crossing hangs on its sequence; the sequence names the two objects.
-				"obj_seq" => o
-					.parents
-					.first()
-					.and_then(|s| by_id.get(s))
-					.filter(|s| matches!(s.constructor.as_str(), "pts_lc" | "pts_cc"))
+				"obj_seq" => on()
+					.filter(|s| {
+						matches!(s.constructor.as_str(), "pts_lc" | "pts_cc") || is_graph_sequence(&s.constructor)
+					})
 					.and_then(|s| {
 						let q = |i: usize| s.parents.get(i).and_then(|t| map.get(t)).copied();
 						Some(Def::Intersection {
 							a: q(0)?,
 							b: q(1)?,
-							index: o.param("i").filter(|i| *i == 0.0 || *i == 1.0)? as usize,
+							index: match slots.get(&o.id) {
+								Some(i) => *i,
+								None => o.param("i").filter(|i| *i == 0.0 || *i == 1.0)? as usize,
+							},
 						})
 					}),
 				// Images: the object first, then a centre, a line or a vector; a rotation or dilation names its
@@ -301,9 +428,10 @@ impl Geometry {
 				"vx_pol" | "vx_subl" => p(0)
 					.zip(o.param("i").filter(|i| (0.0..1000.0).contains(i)))
 					.map(|(of, i)| Def::Vertex { of, index: i as usize }),
-				"circle_p" => p(0)
-					.zip(o.param("r"))
-					.map(|(centre, radius)| Def::CircleRadius { centre, radius }),
+				"circle_p" => p(0).zip(o.param("r")).map(|(centre, radius)| Def::CircleRadius {
+					centre,
+					radius: radius * self.reach(),
+				}),
 				"line_p" | "ray_p" => p(0).zip(o.param("ux").zip(o.param("uy"))).map(|(point, (x, y))| {
 					let dir = Pt::new(x, y);
 					if o.constructor == "line_p" {
@@ -752,9 +880,10 @@ impl Geometry {
 		let shown: HashMap<u32, &str> = self
 			.objects
 			.iter()
-			.filter(|o| o.constructor == "text_")
+			.filter(|o| is_text(&o.constructor))
 			.filter_map(|o| Some((*o.parents.first()?, o.text.as_deref()?)))
 			.collect();
+		let coordinates = self.coordinates(&by_ti);
 		let class: HashMap<u32, &str> = self.objects.iter().map(|o| (o.id, o.class.as_str())).collect();
 		let by_id: HashMap<u32, &FigObject> = self.objects.iter().map(|o| (o.id, o)).collect();
 		let mut out: HashMap<u32, Measured> = HashMap::new();
@@ -780,7 +909,11 @@ impl Geometry {
 				}
 				let values: Option<Vec<f64>> = vars
 					.iter()
-					.map(|v| out.get(v).map(|m| m.value).or_else(|| by_id.get(v)?.value))
+					.map(|v| match (out.get(v), coordinates.get(v)) {
+						(Some(m), _) => Some(m.value),
+						(_, Some(c)) => *c,
+						_ => by_id.get(v)?.value,
+					})
 					.collect();
 				if let Some((names, Some(value))) = values.and_then(|v| calculate(expr, &v))
 					&& names.len() == vars.len()
@@ -841,21 +974,35 @@ impl Geometry {
 		out
 	}
 
-	/// Each measurement text's characters and top left corner after the figure moved (TI ids; `shapes` by figure
-	/// id, as [`Geometry::figure`] numbers them).
+	/// The characters and top left corner of each text on a measurement, on coordinates or on a tangent after the
+	/// figure moved (TI ids; `shapes` by figure id, as [`Geometry::figure`] numbers them); no characters where its
+	/// point has no place now.
 	pub fn texts(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, (String, Pt)> {
 		let measured = self.measured(shapes, ti);
 		let by_ti = by_ti(shapes, ti);
+		let coordinates = self.coordinates(&by_ti);
+		let points: HashMap<u32, u32> = self
+			.objects
+			.iter()
+			.filter(|o| coordinates.contains_key(&o.id))
+			.filter_map(|o| Some((o.id, *o.parents.first()?)))
+			.collect();
 		let mut budget = WORK;
 		let mut out = HashMap::new();
-		for o in self.objects.iter().filter(|o| o.constructor == "text_") {
+		for o in &self.objects {
+			if !is_text(&o.constructor) && o.constructor != "equa_l" {
+				continue;
+			}
 			let Some(m) = o.parents.first().and_then(|p| measured.get(p)) else {
+				if let Some(t) = self.analytic_text(o, &by_ti, &coordinates, &points) {
+					out.insert(o.id, t);
+				}
 				continue;
 			};
 			// A Calculate result and an unattached text stay where they were put.
 			let Some(kind) = m.kind.filter(|_| !o.detached) else {
-				if let Some([x, y]) = o.at {
-					out.insert(o.id, (m.text.clone(), Pt::new(x, y)));
+				if let Some(at) = self.kept_place(o) {
+					out.insert(o.id, (m.text.clone(), at));
 				}
 				continue;
 			};
@@ -863,11 +1010,13 @@ impl Geometry {
 			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
 				break;
 			}
-			let Some(at) = kind.anchor(&parents, o.param("t").unwrap_or(0.0), m.ellipse) else {
+			let t = o.param("t").unwrap_or(0.0);
+			let t = parents.first().map_or(t, |s| self.shape_t(s, t));
+			let Some(at) = kind.anchor(&parents, t, m.ellipse) else {
 				continue;
 			};
 			let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
-			out.insert(o.id, (m.text.clone(), at + d));
+			out.insert(o.id, (m.text.clone(), self.inside(at + d, &m.text)));
 		}
 		out
 	}
@@ -993,8 +1142,12 @@ pub enum Takes {
 	Segment,
 	/// A circle.
 	Circle,
-	/// A line, segment, ray, vector or circle: what a point can be put on.
+	/// A line, segment, ray, vector or circle, or a function's graph or an axis: what a point can be put on.
 	Path,
+	/// A circle or a function's graph: what a tangent touches.
+	Curved,
+	/// A line, segment, ray, vector, axis, circle or a function's graph: what Intersection Point(s) crosses.
+	Crossed,
 	/// A vector.
 	Vector,
 	/// A point, line, segment, ray, vector, circle, arc, triangle or polygon: what the transformations make an
@@ -1018,7 +1171,11 @@ impl Takes {
 			Takes::Straight => matches!(class, "line" | "segment" | "ray" | "vector"),
 			Takes::Segment => class == "segment",
 			Takes::Circle => class == "circle",
-			Takes::Path => matches!(class, "line" | "segment" | "ray" | "vector" | "circle"),
+			Takes::Path | Takes::Crossed => matches!(
+				class,
+				"line" | "segment" | "ray" | "vector" | "circle" | "graph" | "axis"
+			),
+			Takes::Curved => matches!(class, "circle" | "graph"),
 			Takes::Vector => class == "vector",
 			Takes::Image => matches!(
 				class,
@@ -1470,10 +1627,17 @@ fn measurement_texts_have_four_significant_digits() {
 	);
 }
 
-/// The width TI gives a measurement's text.
-// ponytail: 7.5 handheld pixels a character (four of TI's texts measured); TI measures its own font when it opens.
+/// The width TI gives a measurement's text, from the widths of 40 texts it stored; it measures its own font when it
+/// opens the page.
 fn text_width(text: &str) -> f64 {
-	text.chars().count() as f64 * 7.5 * PX
+	let width = |c: char| match c {
+		'.' | ',' | ' ' | 'i' | 'l' => 4.0,
+		'\u{b0}' | '\u{b2}' | 'r' | 't' => 6.0,
+		'\u{2212}' => 7.0,
+		'm' => 11.0,
+		_ => 8.0,
+	};
+	(2.0 + text.chars().map(width).sum::<f64>()) * PX
 }
 
 /// The width TI gives a name label.
@@ -1482,20 +1646,35 @@ fn label_width(name: &str) -> f64 {
 	name.chars().count() as f64 * 11.0 * PX
 }
 
-/// Applies `edit` to the Geometry pane at `path`; `settings` are the document's Display Digits and Geometry Angle
-/// ([`settings`]).
+/// Brings what is built on the analytic window of the pane at `path` in step after an edit of its graphs or its
+/// window: the cached positions, coordinates and crossings.
+pub(crate) fn follow_graphs(root: &mut Element, path: [usize; 2], ns: &Ns, settings: Settings) -> Result<(), Error> {
+	let vars = sym::read(root);
+	let Some(w) = root.element_mut(&path).filter(|w| AppKind::of(w) == AppKind::Graphs) else {
+		return Ok(());
+	};
+	if !read(w, ns).objects.iter().any(|o| o.class == "point") {
+		return Ok(());
+	}
+	let page = load(w, ns, &vars, settings);
+	let (fig, ti) = page.figure();
+	write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
+	Ok(())
+}
+
+/// Applies `edit` to the Geometry pane at `path`; `settings` are the document's ([`settings`]).
 pub(crate) fn apply(
 	root: &mut Element,
 	path: [usize; 2],
 	ns: &Ns,
 	edit: GeometryEdit,
-	settings: (u8, u8),
+	settings: Settings,
 ) -> Result<(), Error> {
+	let vars = sym::read(root);
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-	let mut page = read(w, ns);
-	(page.digits, page.angle) = settings;
-	// Up to five objects at a time (a typed value, its text, an image and its two ends; a polygon's image checks
-	// its corners itself); TI's ids are 32 bits.
+	let page = load(w, ns, &vars, settings);
+	// The most objects at a time are a graph's crossings, each with its coordinates (a polygon's image checks its
+	// corners itself); TI's ids are 32 bits.
 	let next = page
 		.objects
 		.iter()
@@ -1503,21 +1682,29 @@ pub(crate) fn apply(
 		.max()
 		.unwrap_or(0)
 		.checked_add(1)
-		.filter(|n| n.checked_add(4).is_some())
+		.filter(|n| n.checked_add(4 * analytic::SLOTS).is_some())
 		.ok_or_else(|| invalid("the page has no free object id"))?;
 	let (fig, ti) = page.figure();
 	let shapes = fig.shapes();
 	let shape_of = |id: u32| ti.iter().position(|&t| t == id).and_then(|i| shapes[i].clone());
 	let p = ns.prefix().to_owned();
 	let finite = |at: [f64; 2]| at.iter().all(|v| v.is_finite()).then(|| Pt::new(at[0], at[1]));
+	let axes = page
+		.objects
+		.iter()
+		.find(|o| o.class == "axes_system")
+		.map_or(1, |o| o.id);
+	let class_of = |id: u32| page.objects.iter().find(|o| o.id == id).map(|o| o.class.as_str());
 	match edit {
 		GeometryEdit::AddPoint { at } => {
 			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
-			append(
-				objs_mut(w, ns)?,
-				ns,
-				&point_xml(&p, next, &[], &format!("<{p}:point_></{p}:point_>"), at),
-			)
+			let body = if page.graphing {
+				let ctor = analytic::on_axes_xml(&p, page.to_graph([at.x, at.y]));
+				point_xml(&p, next, &[axes], &ctor, at)
+			} else {
+				point_xml(&p, next, &[], &format!("<{p}:point_></{p}:point_>"), at)
+			};
+			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::AddPointOn { on, at } => {
 			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
@@ -1527,19 +1714,42 @@ pub(crate) fn apply(
 				.find(|o| o.id == on)
 				.ok_or_else(|| invalid(format!("no object {on}")))?;
 			let shape = shape_of(on).filter(|_| Takes::Path.fits(&line.class));
-			let (t, q) = shape
-				.and_then(|s| s.project(at))
-				.ok_or_else(|| invalid("points can be put on lines, segments, rays, vectors and circles only"))?;
-			let ctor = point_on_xml(&p, &line.class, t);
-			append(objs_mut(w, ns)?, ns, &point_xml(&p, next, &[on], &ctor, q))
+			let (t, q) = shape.as_ref().and_then(|s| s.project(at)).ok_or_else(|| {
+				invalid("points can be put on lines, segments, rays, vectors, circles, axes and functions' graphs only")
+			})?;
+			let coordinates = |of: u32, q: Pt| analytic::coordinates_xml(&page, &p, axes, of, next + 1, Some(q));
+			let body = if let Some(g) = page.graphs.get(&on) {
+				let (x, q) = on_graph(&page, g, q)?;
+				point_xml(&p, next, &[on], &analytic::on_curve_xml(&p, true, x), q) + &coordinates(next, q)
+			} else if line.class == "axis" {
+				let [x, y] = page.to_graph([q.x, q.y]);
+				let t = if line.constructor == "yaxis" { y } else { x };
+				point_xml(&p, next, &[on], &analytic::on_curve_xml(&p, false, t), q) + &coordinates(next, q)
+			} else {
+				let t = shape.map_or(t, |s| page.stored_t(&s, t));
+				point_xml(&p, next, &[on], &point_on_xml(&p, &line.class, t), q)
+			};
+			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::AddTangent { on, at } => {
 			let at = finite(at).ok_or_else(|| invalid("a tangent needs a finite position"))?;
 			let (t, q) = shape_of(on)
-				.filter(|_| page.objects.iter().any(|o| o.id == on && o.class == "circle"))
+				.filter(|_| class_of(on).is_some_and(|c| Takes::Curved.fits(c)))
 				.and_then(|s| s.project(at))
-				.ok_or_else(|| invalid("a tangent needs a circle"))?;
-			let mut body = point_xml(&p, next, &[on], &point_on_xml(&p, "circle", t), q);
+				.ok_or_else(|| invalid("a tangent needs a circle or a function's graph"))?;
+			let mut body = String::new();
+			let mut equation = String::new();
+			if let Some(g) = page.graphs.get(&on) {
+				let (x, q) = on_graph(&page, g, q)?;
+				let dir = g
+					.direction(q.x)
+					.ok_or_else(|| invalid("the graph has no tangent there"))?;
+				body += &point_xml(&p, next, &[on], &analytic::on_curve_xml(&p, true, x), q);
+				equation = analytic::equation_xml(&page, &p, axes, next + 1, next + 2, q, q + dir)
+					.ok_or_else(|| invalid("the graph has no tangent there"))?;
+			} else {
+				body += &point_xml(&p, next, &[on], &point_on_xml(&p, "circle", t), q);
+			}
 			body += &format!(
 				"<{p}:line><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:tgline_p></{p}:tgline_p><{p}:smrt>1</{p}:smrt>\
 				<{p}:sm1>\u{2212}3</{p}:sm1><{p}:sm2>3</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:acst>1</{p}:acst>\
@@ -1548,7 +1758,7 @@ pub(crate) fn apply(
 				id = next + 1,
 				t = tail(&p),
 			);
-			append(objs_mut(w, ns)?, ns, &body)
+			append(objs_mut(w, ns)?, ns, &(body + &equation))
 		}
 		GeometryEdit::AddPolygon(corners) => {
 			if corners.len() == 3 {
@@ -1581,9 +1791,43 @@ pub(crate) fn apply(
 			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::AddIntersection { a, b } => {
-			let class = |id: u32| page.objects.iter().find(|o| o.id == id).map(|o| o.class.as_str());
-			let straight = |id: u32| class(id).is_some_and(|c| Takes::Straight.fits(c));
-			let circle = |id: u32| class(id) == Some("circle");
+			let straight = |id: u32| class_of(id).is_some_and(|c| c == "axis" || Takes::Straight.fits(c));
+			let circle = |id: u32| class_of(id) == Some("circle");
+			if let Some((g, other)) = (page.graphs.get(&b).map(|g| (g, a))).or(page.graphs.get(&a).map(|g| (g, b))) {
+				let (graph, seq) = match (page.graphs.get(&other), straight(other), circle(other)) {
+					(Some(h), ..) if a != b => (Some(h), "pts_gg"),
+					(None, true, _) => (None, "pts_lg"),
+					(None, _, true) => (None, "pts_cg"),
+					_ => return Err(invalid("Intersection Point(s) takes two different objects")),
+				};
+				let found = shape_of(other)
+					.map(|s| nspire_geo::crossings(g, &s, graph))
+					.filter(|c| !c.is_empty())
+					.ok_or_else(|| invalid("the objects do not cross"))?;
+				// Two graphs in the order clicked; another object before its graph.
+				let of = if graph.is_some() || other == a { [a, b] } else { [b, a] };
+				let win = page.frame.win;
+				let mut body = format!(
+					"<{p}:sequence><{p}:id>{next}</{p}:id>{par}<{p}:{seq}><{p}:xmin>{lo}</{p}:xmin><{p}:xmax>{hi}</{p}:xmax>\
+					</{p}:{seq}><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{t}</{p}:sequence>",
+					par = par_xml(&p, &of),
+					lo = n(win.xmin),
+					hi = n(win.xmax),
+					t = tail(&p),
+				);
+				let mut id = next + 1;
+				for i in 0..analytic::SLOTS {
+					let q = found.get(i as usize).copied();
+					let ctor = format!("<{p}:obj_seq><{p}:i>{i}</{p}:i></{p}:obj_seq>");
+					body += &point_xml(&p, id, &[next], &ctor, q.unwrap_or(Pt::new(0.0, 0.0)));
+					if graph.is_some() {
+						body += &analytic::coordinates_xml(&page, &p, axes, id, id + 1, q);
+						id += 3;
+					}
+					id += 1;
+				}
+				return append(objs_mut(w, ns)?, ns, &body);
+			}
 			// Two straight objects cross once, in a point of their own; a straight object and a circle, or two
 			// circles, cross twice, in a sequence (TI names the straight object first).
 			let (first, second, seq, count) = match (straight(a), straight(b), circle(a), circle(b)) {
@@ -1593,7 +1837,7 @@ pub(crate) fn apply(
 				(.., true, true) if a != b => (a, b, "pts_cc", 2),
 				_ => {
 					return Err(invalid(
-						"Intersection Point(s) takes lines, segments, rays, vectors and circles",
+						"Intersection Point(s) takes lines, segments, rays, vectors, circles, axes and functions' graphs",
 					));
 				}
 			};
@@ -1782,7 +2026,7 @@ pub(crate) fn apply(
 				<{p}:avst>0</{p}:avst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>\
 				{t}</{p}:polygon>",
 				par = par_xml(&p, &[a, b]),
-				d = n(d),
+				d = n(d / page.reach()),
 				ux = n(u.x),
 				uy = n(u.y),
 				t = tail(&p),
@@ -1806,7 +2050,7 @@ pub(crate) fn apply(
 				"<{p}:circle><{p}:id>{next}</{p}:id><{p}:par>{centre} </{p}:par><{p}:circle_p><{p}:r>{r}</{p}:r></{p}:circle_p>\
 				<{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:afco>{NO_FILL}</{p}:afco><{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth>\
 				<{p}:asho>1</{p}:asho><{p}:aces>0</{p}:aces><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:circle>",
-				r = n(radius),
+				r = n(radius / page.reach()),
 				t = tail(&p)
 			);
 			append(objs_mut(w, ns)?, ns, &body)
@@ -1955,22 +2199,33 @@ pub(crate) fn apply(
 			};
 			// TI leaves the text of two points' distance and of an ellipse's area unattached (runs 4 and 10).
 			let atta = u8::from(!matches!(ctor, "length_pp" | "area_e"));
+			let corner = page.inside(corner, &text);
+			let stored = parents.first().map_or(t, |s| page.stored_t(s, t));
+			// A page in graph units keeps the text's place in them too.
+			let (text_par, text_ctor, place) = if page.graphing {
+				let [x, y] = page.to_graph([corner.x, corner.y]);
+				let place = format!("<{p}:px>{}</{p}:px><{p}:py>{}</{p}:py>", n(x), n(y));
+				(vec![next, axes], "an_text_", place)
+			} else {
+				(vec![next], "text_", String::new())
+			};
 			let mut body = format!(
 				"<{p}:number><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}>{params}</{p}:{ctor}><{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr>\
 				<{p}:anst>0</{p}:anst><{p}:apre>{d}</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol>\
 				<{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
-				<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{next} </{p}:par><{p}:text_><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
-				<{p}:t>{t}</{p}:t></{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>{atta}</{p}:atta>\
+				<{p}:text><{p}:id>{id}</{p}:id>{text_par}<{p}:{text_ctor}><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
+				<{p}:t>{t}</{p}:t>{place}</{p}:{text_ctor}><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>{atta}</{p}:atta>\
 				<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{tw}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon>\
 				<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
 				<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
 				par = par_xml(&p, &of),
+				text_par = par_xml(&p, &text_par),
 				d = page.digits,
 				v = n(value),
 				id = next + 1,
 				dx = n(d.x),
 				dy = n(d.y),
-				t = n(t),
+				t = n(stored),
 				chrs = xml::escape(&format!("1 1 1 0 0 1 {text}\n")),
 				x = n(corner.x),
 				y = n(corner.y),
@@ -2003,10 +2258,13 @@ pub(crate) fn apply(
 					.iter()
 					.position(|&t| t == id)
 					.ok_or_else(|| invalid(format!("no point {id}")))?;
-				let free = page
-					.objects
-					.iter()
-					.any(|o| o.id == id && matches!(o.constructor.as_str(), "point_" | "pton_l"));
+				let free = page.objects.iter().any(|o| {
+					o.id == id
+						&& matches!(
+							o.constructor.as_str(),
+							"point_" | "pton_l" | "pton_c" | "pton_axes" | "pton_g" | "pton_a"
+						)
+				});
 				if !free || !fig.move_point(i, at) {
 					return Err(invalid(format!("object {id} cannot be moved")));
 				}
@@ -2240,7 +2498,7 @@ pub(crate) fn apply(
 			let texts: HashMap<u32, u32> = page
 				.objects
 				.iter()
-				.filter(|o| o.constructor == "text_")
+				.filter(|o| is_text(&o.constructor))
 				.filter_map(|o| Some((*o.parents.first()?, o.id)))
 				.collect();
 			let mut new_texts = HashMap::new();
@@ -2427,8 +2685,22 @@ pub(crate) fn new_widget(guid: &str) -> Result<Element, Error> {
 	})
 }
 
-/// Writes every point's position from `fig` (and a moved point on a line's `t`), moves the names with them, and
-/// works out every measurement and its text again.
+/// The point of graph `g` at the x of `q`, a place on it, and that x in graph units.
+fn on_graph(page: &Geometry, g: &Graph, q: Pt) -> Result<(f64, Pt), Error> {
+	let q = g.at(q.x).ok_or_else(|| invalid("the graph has no point there"))?;
+	Ok((page.to_graph([q.x, q.y])[0], q))
+}
+
+/// Writes `v` as the number in `local`, unless it stands there already but for the last digits.
+fn set_number(e: &mut Element, ns: &Ns, local: &str, v: f64) {
+	let stored = ns.text(e, local).and_then(|t| number(&t));
+	if stored.is_none_or(|s| (s - v).abs() > 1e-12 * v.abs().max(1.0)) {
+		set_text(e, ns, local, &n(v));
+	}
+}
+
+/// Writes every point's position from `fig` (and a moved point's own parameters), moves the names with them, and
+/// works out every measurement, coordinate and text again.
 fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, ti: &[u32]) {
 	let shapes = fig.shapes();
 	let mut at: HashMap<u32, Pt> = HashMap::new();
@@ -2441,6 +2713,8 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 	}
 	let measured = page.measured(&shapes, ti);
 	let texts = page.texts(&shapes, ti);
+	let coordinates = page.coordinates(&by_ti(&shapes, ti));
+	let slots = page.slots();
 	let objects: HashMap<u32, &FigObject> = page.objects.iter().map(|o| (o.id, o)).collect();
 	for e in objs.children.iter_mut().filter_map(Node::as_element_mut) {
 		let Some(o) = ns
@@ -2452,19 +2726,55 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 		};
 		if let Some(m) = measured.get(&o.id) {
 			set_text(e, ns, "num", &n(m.value));
+		} else if let Some(c) = coordinates.get(&o.id) {
+			set_number(e, ns, "num", c.unwrap_or(0.0));
+			// A crossing's number that is not used has one digit and no colour.
+			if c.is_some() != (o.precision != Some(1)) {
+				set_text(e, ns, "apre", if c.is_some() { "4" } else { "1" });
+				let colour = if c.is_some() { POINT_COLOUR } else { 0 };
+				set_text(e, ns, "acol", &colour.to_string());
+			}
 		} else if let Some((text, q)) = texts.get(&o.id) {
-			// The six style fields before the text stay as saved.
-			let chrs = ns.text(e, "chrs").unwrap_or_default();
-			let head: Vec<&str> = chrs.splitn(7, ' ').take(6).collect();
-			set_text(e, ns, "chrs", &format!("{} {text}\n", head.join(" ")));
-			set_text(e, ns, "w", &n(text_width(text)));
-			set_text(e, ns, "x", &n(q.x));
-			set_text(e, ns, "y", &n(q.y));
+			if o.parents.first().is_some_and(|p| coordinates.contains_key(p)) {
+				set_text(e, ns, "chrs", &analytic::coordinate_chrs(text));
+			} else {
+				// The six style fields before the text stay as saved.
+				let chrs = ns.text(e, "chrs").unwrap_or_default();
+				let head: Vec<&str> = chrs.splitn(7, ' ').take(6).collect();
+				set_text(e, ns, "chrs", &format!("{} {text}\n", head.join(" ")));
+			}
+			if o.text.as_ref() != Some(text) {
+				set_text(e, ns, "w", &n(text_width(text)));
+			}
+			set_number(e, ns, "x", q.x);
+			set_number(e, ns, "y", q.y);
+		} else if o.class == "point" && slots.contains_key(&o.id) && !at.contains_key(&o.id) {
+			set_number(e, ns, "x", 0.0);
+			set_number(e, ns, "y", 0.0);
 		} else if o.class == "point"
 			&& let Some(q) = at.get(&o.id)
 		{
-			set_text(e, ns, "x", &n(q.x));
-			set_text(e, ns, "y", &n(q.y));
+			set_number(e, ns, "x", q.x);
+			set_number(e, ns, "y", q.y);
+			let [x, y] = page.to_graph([q.x, q.y]);
+			let vertical = o
+				.parents
+				.first()
+				.and_then(|p| objects.get(p))
+				.is_some_and(|a| a.constructor == "yaxis");
+			let own: &[(&str, f64)] = match o.constructor.as_str() {
+				"pton_axes" => &[("x", x), ("y", y)],
+				"pton_g" => &[("t", x)],
+				"pton_a" => &[("t", if vertical { y } else { x })],
+				_ => &[],
+			};
+			if let Some((k, _)) = ns.find(e, &o.constructor).filter(|_| !own.is_empty())
+				&& let Some(c) = e.children[k].as_element_mut()
+			{
+				for (key, v) in own {
+					set_number(c, ns, key, *v);
+				}
+			}
 			if let (Some(i), ctor @ ("pton_l" | "pton_c")) = (index.get(&o.id), o.constructor.as_str())
 				&& let Some(Def::PointOn { t, .. }) = fig.get(*i)
 				&& let Some((k, _)) = ns.find(e, ctor)
@@ -2473,10 +2783,12 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 				// TI keeps a circle's angle between 0 and 2π.
 				let t = if ctor == "pton_c" {
 					t.rem_euclid(std::f64::consts::TAU)
+				} else if let Some(l) = o.parents.first().and_then(|p| index.get(p)) {
+					shapes[*l].as_ref().map_or(*t, |s| page.stored_t(s, *t))
 				} else {
 					*t
 				};
-				set_text(c, ns, "t", &n(t));
+				set_number(c, ns, "t", t);
 			}
 		} else if o.constructor == "rect_pp"
 			&& let Some(Some(Shape::Polygon(v))) = index.get(&o.id).map(|&i| &shapes[i])
@@ -2517,5 +2829,10 @@ fn ids_at_the_top_of_their_range_refuse_new_objects() {
 	);
 	append(objs_mut(page, &ns).expect("objects"), &ns, &point).expect("appends");
 	let add = GeometryEdit::AddPoint { at: [0.0, 0.0] };
-	assert!(apply(&mut root, [0, 0], &ns, add, (4, 2)).is_err());
+	let settings = Settings {
+		digits: 4,
+		angle: 2,
+		mode: AngleMode::Radian,
+	};
+	assert!(apply(&mut root, [0, 0], &ns, add, settings).is_err());
 }

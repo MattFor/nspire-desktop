@@ -1521,6 +1521,7 @@ impl DocTab {
 			match v {
 				View::Notes(n) => n.evaluate_all(),
 				View::Graphs(g) => g.reload(),
+				View::Geometry(g) => g.reload(),
 				View::DataStats(d) => d.reload(),
 				_ => {}
 			}

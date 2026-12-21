@@ -452,7 +452,10 @@ fn by_parent<'e>(objs: &'e Element, ns: &Ns, local: &str) -> HashMap<u32, &'e El
 }
 
 /// The function graphs: a `graph` of `type` 0 over the axes and an `expression`.
-fn function_graphs<'e>(objs: &'e Element, ns: &'e Ns) -> impl Iterator<Item = (&'e Element, &'e Element)> + 'e {
+pub(crate) fn function_graphs<'e>(
+	objs: &'e Element,
+	ns: &'e Ns,
+) -> impl Iterator<Item = (&'e Element, &'e Element)> + 'e {
 	let exprs = by_id(objs, ns, "expression");
 	objs.elements().filter(|e| ns.is(e, "graph")).filter_map(move |g| {
 		if ns.text(g, "type").is_some_and(|t| t.trim() != "0") {
@@ -472,6 +475,25 @@ fn function_name(g: &Element, expr: &Element, ns: &Ns) -> String {
 	})
 }
 
+/// The window and the axes' rectangle of a construction's `axes_system`.
+fn axes_of(objs: Option<&Element>, ns: &Ns) -> (Option<Window>, Option<[f64; 4]>) {
+	let Some(a) = objs.and_then(|o| ns.child(o, "axes_system")) else {
+		return (None, None);
+	};
+	let v = |k: &str| ns.text(a, k).and_then(|t| parse_number(&t));
+	// TI 6 writes umin…vmax; xmin…ymax is an older spelling.
+	let end = |new: &str, old: &str| if ns.child(a, new).is_some() { v(new) } else { v(old) };
+	let window = end("umin", "xmin")
+		.zip(end("umax", "xmax"))
+		.zip(end("vmin", "ymin").zip(end("vmax", "ymax")))
+		.map(|((xmin, xmax), (ymin, ymax))| Window { xmin, xmax, ymin, ymax });
+	let surface = v("srfx")
+		.zip(v("srfy"))
+		.zip(v("srfw").zip(v("srfh")))
+		.map(|((x, y), (w, h))| [x, y, w, h]);
+	(window, surface)
+}
+
 pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let fig = ns.child(w, "fig");
 	let objs = objs(w, ns);
@@ -488,27 +510,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 				.collect()
 		})
 		.unwrap_or_default();
-	let window = objs.and_then(|o| ns.child(o, "axes_system")).and_then(|a| {
-		// TI 6 writes umin…vmax; xmin…ymax is an older spelling.
-		let v = |new: &str, old: &str| {
-			ns.text(a, new)
-				.or_else(|| ns.text(a, old))
-				.and_then(|t| parse_number(&t))
-		};
-		Some(Window {
-			xmin: v("umin", "xmin")?,
-			xmax: v("umax", "xmax")?,
-			ymin: v("vmin", "ymin")?,
-			ymax: v("vmax", "ymax")?,
-		})
-	});
-	let numbers = |e: &Element, keys: [&str; 4]| -> Option<[f64; 4]> {
-		let v = |k| ns.text(e, k).and_then(|t| parse_number(&t));
-		Some([v(keys[0])?, v(keys[1])?, v(keys[2])?, v(keys[3])?])
-	};
-	let surface = objs
-		.and_then(|o| ns.child(o, "axes_system"))
-		.and_then(|a| numbers(a, ["srfx", "srfy", "srfw", "srfh"]));
+	let (window, surface) = axes_of(objs, ns);
 	let labels = objs.map(|o| by_parent(o, ns, "label")).unwrap_or_default();
 	let label_of = |g: &Element| {
 		let l = labels.get(&id_of(g, ns)?)?;
@@ -707,20 +709,28 @@ fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Er
 }
 
 /// Graph units against page units: the window over the axes' rectangle (y up in both).
-struct Page {
-	win: Window,
-	s: [f64; 4],
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Page {
+	pub(crate) win: Window,
+	pub(crate) s: [f64; 4],
 }
 
 impl Page {
-	fn new(win: Option<Window>, surface: Option<[f64; 4]>) -> Page {
+	pub(crate) fn new(win: Option<Window>, surface: Option<[f64; 4]>) -> Page {
 		Page {
-			win: win.unwrap_or(Window::STANDARD),
-			s: surface.unwrap_or([33.962_264_150_943_4, 38.691_823_899_371_1, 32.0, 64.0 / 3.0]),
+			win: win.filter(Window::is_valid).unwrap_or(Window::STANDARD),
+			s: surface
+				.filter(|s| s.iter().all(|v| v.is_finite()) && s[2] > 0.0 && s[3] > 0.0)
+				.unwrap_or([33.962_264_150_943_4, 38.691_823_899_371_1, 32.0, 64.0 / 3.0]),
 		}
 	}
 
-	fn to_page(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+	pub(crate) fn of(objs: Option<&Element>, ns: &Ns) -> Page {
+		let (win, surface) = axes_of(objs, ns);
+		Page::new(win, surface)
+	}
+
+	pub(crate) fn to_page(self, [x, y]: [f64; 2]) -> [f64; 2] {
 		let (w, s) = (self.win, self.s);
 		[
 			s[0] + (x - w.xmin) / (w.xmax - w.xmin) * s[2],
@@ -728,7 +738,7 @@ impl Page {
 		]
 	}
 
-	fn to_graph(&self, [px, py]: [f64; 2]) -> [f64; 2] {
+	pub(crate) fn to_graph(self, [px, py]: [f64; 2]) -> [f64; 2] {
 		let (w, s) = (self.win, self.s);
 		[
 			w.xmin + (px - s[0]) / s[2] * (w.xmax - w.xmin),
