@@ -75,6 +75,15 @@ impl View {
 		}
 	}
 
+	/// The graphs of a Graphs page, or of a Geometry page's analytic window.
+	fn graphs(&self) -> Option<graphs::GraphsView> {
+		match self {
+			View::Graphs(g) => Some(g.clone()),
+			View::Geometry(v) => v.graphs(),
+			_ => None,
+		}
+	}
+
 	/// Store what the user typed and the document does not have yet.
 	fn flush(&self) {
 		match self {
@@ -182,8 +191,8 @@ impl PartialEq for DocTab {
 	}
 }
 
-/// TI's three-letter angle mode of the page frame and status bar.
-pub fn angle_text(doc: &Document) -> &'static str {
+/// TI's three-letter angle mode of the document.
+fn angle_text(doc: &Document) -> &'static str {
 	match doc.display_settings().angle {
 		nspire_math::format::AngleMode::Radian => "RAD",
 		nspire_math::format::AngleMode::Degree => "DEG",
@@ -966,10 +975,7 @@ impl DocTab {
 		let mut frames = Vec::new();
 		for (i, (id, app, table)) in apps.into_iter().enumerate() {
 			// A Graphs page's split-screen table is drawn by the page beside it.
-			let graphs = views.iter().find_map(|v| match v {
-				View::Graphs(g) => Some(g.clone()),
-				_ => None,
-			});
+			let graphs = views.iter().find_map(View::graphs);
 			let view = match app {
 				Ok(App::Calculator(c)) => View::Calc(calc::CalcView::new(self, id, &c)),
 				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
@@ -1052,8 +1058,6 @@ impl DocTab {
 		*self.frames.borrow_mut() = frames;
 		self.mark_active();
 		self.page_label.set_label(&model::page_label(page));
-		self.title.set_label(&self.display_name());
-		self.angle.set_label(angle_text(&self.doc.borrow()));
 		self.refresh_window();
 		self.focus_page();
 	}
@@ -1092,9 +1096,19 @@ impl DocTab {
 		}
 	}
 
+	/// The angle unit the page frame and the status bar show: the document's, on a Geometry page its Geometry
+	/// Angle.
+	pub fn angle_shown(&self) -> &'static str {
+		match self.geometry_view() {
+			Some(v) => v.angle_text(),
+			None => angle_text(&self.doc.borrow()),
+		}
+	}
+
 	fn refresh_window(&self) {
 		self.tab_label.set_label(&self.display_name());
 		self.title.set_label(&self.display_name());
+		self.angle.set_label(self.angle_shown());
 		if let Some(w) = self.window() {
 			w.document_changed(self);
 		}
@@ -1539,10 +1553,9 @@ impl DocTab {
 	/// The Graphs view whose split-screen table is the active pane: the table's menu acts on it.
 	pub fn table_owner(&self) -> Option<graphs::GraphsView> {
 		let active = self.active_pane();
-		self.views.borrow().iter().find_map(|v| match v {
-			View::Graphs(g) if g.table_pane() == Some(active) => Some(g.clone()),
-			_ => None,
-		})
+		let views = self.views.borrow();
+		let mut graphs = views.iter().filter_map(View::graphs);
+		graphs.find(|g| g.table_pane() == Some(active))
 	}
 
 	/// The active Geometry view, if it is one.

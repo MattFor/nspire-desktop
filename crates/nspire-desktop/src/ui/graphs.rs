@@ -362,6 +362,8 @@ pub struct Inner {
 	pub area: gtk::DrawingArea,
 	/// The geometry on the page, over the drawing; none on a page that shows no Graphing view.
 	figure: RefCell<Option<GeometryView>>,
+	/// Told after each reload: a Geometry page that shows this one as its analytic window.
+	on_reload: RefCell<Option<Box<dyn Fn()>>>,
 	/// The entry line: its row, and the second row of a parametric entry.
 	entry_box: gtk::Box,
 	/// The entry line's row: box, prompt, expression.
@@ -735,6 +737,7 @@ impl GraphsView {
 			root,
 			area,
 			figure: RefCell::new(None),
+			on_reload: RefCell::new(None),
 			entry_box,
 			entry_row,
 			row2,
@@ -1123,6 +1126,9 @@ impl GraphsView {
 		self.recompile(&tab);
 		self.place_marks();
 		self.area.queue_draw();
+		if let Some(f) = self.on_reload.borrow().as_ref() {
+			f();
+		}
 	}
 
 	/// Compile every function on the CAS thread; the graph is drawn again when they arrive.
@@ -2728,6 +2734,16 @@ impl GraphsView {
 		}
 	}
 
+	/// Call `f` after each reload of the page.
+	pub fn connect_reload(&self, f: impl Fn() + 'static) {
+		*self.on_reload.borrow_mut() = Some(Box::new(f));
+	}
+
+	/// Back to the pointer.
+	pub fn end_tool(&self) {
+		self.set_tool(Tool::Pointer);
+	}
+
 	/// The geometry on the page.
 	pub fn figure(&self) -> Option<GeometryView> {
 		self.figure.borrow().clone()
@@ -3400,8 +3416,8 @@ impl GraphsView {
 		}
 	}
 
-	/// A `win.graphs-menu` command.
-	pub fn menu(&self, command: &str) {
+	/// A `win.graphs-menu` command; whether it is one of the graphs' own, not the geometry's.
+	pub fn menu(&self, command: &str) -> bool {
 		let figure = self.figure();
 		if let Some(f) = &figure {
 			f.set_tool(geometry::Tool::Pointer);
@@ -3479,16 +3495,18 @@ impl GraphsView {
 			"analyze-integral" => self.start_analyze(Analysis::Integral),
 			"analyze-bounded-area" => self.start_analyze(Analysis::Area),
 			_ => {
+				self.set_tool(Tool::Pointer);
+				self.show_entry(false, true);
 				if let Some(f) = figure {
-					self.set_tool(Tool::Pointer);
-					self.show_entry(false, true);
 					f.menu(command);
 				}
+				return false;
 			}
 		}
 		if command.starts_with("zoom-") {
 			self.area.grab_focus();
 		}
+		true
 	}
 
 	/// For tests: a click on the drawing at graph point `(x, y)`, as the zoom tools take it.

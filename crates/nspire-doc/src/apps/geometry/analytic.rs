@@ -107,6 +107,11 @@ impl Geometry {
 		self.frame.to_page(at)
 	}
 
+	/// The analytic window's rectangle on the page: its bottom left corner, width and height (page units).
+	pub fn window_rect(&self) -> [f64; 4] {
+		self.frame.s
+	}
+
 	/// Page units per unit of lengths stored in graph units: 1 where the page stores page units.
 	pub(super) fn reach(&self) -> f64 {
 		if self.graphing { self.scale } else { 1.0 }

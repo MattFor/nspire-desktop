@@ -172,3 +172,100 @@ pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
 	c.wait("closed", || w.document_titles().len() == open)?;
 	Ok(())
 }
+
+/// The analytic window of a Geometry page is a Graphs page in its rectangle: a drag inside it pans its window, one
+/// beside it the page; Zoom, Graph Trace, Analyze Graph and the split-screen table work there, and a point on its
+/// graph follows a zoom.
+pub fn editor_geometry_analytic_tools(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = || t.geometry_view().ok_or_else(|| "no Geometry view".to_owned());
+	let graphs = || v()?.graphs().ok_or_else(|| "no analytic window".to_owned());
+	let pick = |command: &str| w.activate_with("geometry-menu", command);
+	pick("analytic-window");
+	c.wait("the window", || graphs().is_ok_and(|g| g.entry_shown()))?;
+	focus_main(c)?;
+	c.h.xdotool(&["type", "x*x-4"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1", || v().is_ok_and(|v| v.curve_value("f1", 2.0) == Some(0.0)))?;
+	let page = |x: f64, y: f64| -> Result<(f64, f64), String> {
+		let [px, py] = figure(&t.doc.borrow())?.to_page([x, y]);
+		Ok((px, py))
+	};
+	let drag = |(ax, ay): (f64, f64), (bx, by): (f64, f64)| -> Result<(), String> {
+		let ((x0, y0), (x1, y1)) = (screen(c, &v()?, ax, ay)?, screen(c, &v()?, bx, by)?);
+		c.h.xdotool(&["mousemove", &x0.to_string(), &y0.to_string()])?;
+		c.h.pump(100);
+		c.h.xdotool(&["mousedown", "1"])?;
+		for i in 1..=6 {
+			let (x, y) = (x0 + (x1 - x0) * i / 6, y0 + (y1 - y0) * i / 6);
+			c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+			c.h.pump(30);
+		}
+		c.h.xdotool(&["mouseup", "1"])?;
+		c.h.pump(150);
+		Ok(())
+	};
+	c.h.pump(200);
+	c.h.shot("geometry-analytic-tools.png")?;
+	let view = || figure(&t.doc.borrow()).ok().and_then(|g| g.view);
+	let window = || graphs().map(|g| g.window());
+	let (at, was) = (view(), window()?);
+	drag(page(-6.0, 4.0)?, page(-4.0, 4.0)?)?;
+	c.wait("the window panned", || {
+		window().is_ok_and(|n| (n.xmin - was.xmin + 2.0).abs() < 0.4)
+	})?;
+	check(view() == at, || format!("the page went to {:?}", view()))?;
+	w.activate("undo");
+	c.wait("the window back", || window().is_ok_and(|n| n == was))?;
+	drag((60.0, 55.0), (58.0, 55.0))?;
+	c.wait("the page panned", || view() != at)?;
+	check(window()? == was, || format!("the window went to {:?}", window()))?;
+
+	pick("point-on");
+	let (x, y) = page(3.0, 5.0)?;
+	click(c, &v()?, x, y)?;
+	click(c, &v()?, x, y)?;
+	let on = || {
+		let p = figure(&t.doc.borrow()).ok()?;
+		let o = p.objects.iter().find(|o| o.constructor == "pton_g")?;
+		let [x, y] = p.to_graph(o.at?);
+		Some((o.param("t")?, x, y))
+	};
+	c.wait("a point on f1", || on().is_some())?;
+	pick("zoom-quadrant-1");
+	c.wait("Quadrant 1", || window().is_ok_and(|n| n == Window::QUADRANT_1))?;
+	let (kept, x, y) = on().ok_or("no point")?;
+	check(
+		(x - kept).abs() < 1e-6 && (y - (kept * kept - 4.0)).abs() < 1e-6,
+		|| format!("the point at {kept} is drawn at {x}, {y}"),
+	)?;
+	pick("zoom-standard");
+	c.wait("Standard", || window().is_ok_and(|n| n == Window::STANDARD))?;
+	pick("graph-trace");
+	c.wait("a trace", || graphs().is_ok_and(|g| g.trace_text().is_some()))?;
+	let before = graphs()?.trace_text();
+	c.h.xdotool(&["key", "Right"])?;
+	c.wait("a step", || graphs().is_ok_and(|g| g.trace_text() != before))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	pick("analyze-zero");
+	for x in [0.5, 4.0] {
+		let (x, y) = page(x, 3.0)?;
+		click(c, &v()?, x, y)?;
+	}
+	c.wait("the zero", || {
+		graphs().is_ok_and(|g| g.point_texts().iter().any(|p| p == "(2, 0)"))
+	})?;
+	c.h.shot("geometry-analytic-zero.png")?;
+	pick("split-table");
+	c.wait("a table", || graphs().is_ok_and(|g| g.table_pane().is_some()))?;
+	c.h.pump(200);
+	c.h.shot("geometry-analytic-table.png")?;
+	Ok(())
+}

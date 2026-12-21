@@ -12,15 +12,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Takes, Transform};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, Measurement, Takes, Transform};
 use nspire_doc::{Edit, PaneId};
 use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces};
-use nspire_math::MathNode;
-use nspire_math::eval::CompiledFunction;
 
 use super::editor::{DocTab, WeakTab};
 
@@ -201,34 +198,6 @@ struct Drag {
 	pan: Option<([f64; 2], (f64, f64))>,
 }
 
-/// View ▸ Show Analytic Window as the page stores it.
-#[derive(Clone, Copy)]
-struct Analytic {
-	/// The axes' rectangle on the page (`srfx` … `srfh`).
-	surface: [f64; 4],
-	window: nspire_doc::apps::Window,
-	/// View ▸ Hide Axes, Hide Axes End Values and Grid (0 none, 1 dots, 2 lines), as Graphs reads them.
-	axes: bool,
-	end_values: bool,
-	grid: u8,
-}
-
-/// A function of the page as the analytic window draws it.
-struct Curve {
-	/// The graph object's id: the function's label hangs on it.
-	id: Option<u32>,
-	name: String,
-	body: MathNode,
-	/// As stored (`alco`).
-	colour: u32,
-	visible: bool,
-	weight: u8,
-	style: u8,
-	/// Where the label hangs: `[t, dx, dy]`, its top left corner `(dx, dy)` page units from the point at `x = t`.
-	anchor: Option<[f64; 3]>,
-	compiled: Option<Arc<CompiledFunction>>,
-}
-
 /// A Geometry pane. Clones share it.
 #[derive(Clone)]
 pub struct GeometryView(Rc<Inner>);
@@ -239,8 +208,10 @@ pub struct Inner {
 	pub root: gtk::Overlay,
 	/// The drawing.
 	pub area: gtk::DrawingArea,
-	/// What takes the pointer, the keyboard and the cursor: the drawing, or the Graphs page's under this layer.
+	/// What takes the keyboard: the drawing, or the Graphs page's under this layer.
 	input: gtk::DrawingArea,
+	/// What takes the pointer and the cursor: the page, or the Graphs page's drawing under this layer.
+	pointed: gtk::Widget,
 	/// The Graphs page this view is a layer of.
 	host: Option<Host>,
 	/// Names and measurements over the drawing.
@@ -276,14 +247,13 @@ pub struct Inner {
 	/// The objects Geometry Trace follows (TI ids) and the copies their drags left; TI saves neither (run 10).
 	traced: RefCell<Vec<u32>>,
 	trail: RefCell<Vec<Shape>>,
-	/// View ▸ Show Analytic Window: the window, its place on the page and how it is drawn.
-	analytic: RefCell<Option<Analytic>>,
-	/// The functions the analytic window draws; none while it is hidden.
-	curves: RefCell<Vec<Curve>>,
-	/// Bumped on every compile request; a late answer to an older one is dropped.
-	generation: Cell<u64>,
-	/// While the analytic window shows: the page as a Graphs page, whose entry line is over this page.
+	/// Where the analytic window lies on the page.
+	window: gtk::Fixed,
+	/// While the analytic window shows: the page as a Graphs page in the window's rectangle, and its entry line,
+	/// which is over this page.
 	graphs: RefCell<Option<(super::graphs::GraphsView, gtk::Widget)>>,
+	/// This view is reading the page again, and the window's page with it.
+	reloading: Cell<bool>,
 }
 
 /// What a layer asks its Graphs page: the window it shows now, and whether its own tool is the pointer.
@@ -305,23 +275,6 @@ fn colour_of(stored: Option<u32>, fg: &gdk::RGBA) -> gdk::RGBA {
 	}
 	let c = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
 	gdk::RGBA::new(c(16), c(8), c(0), 1.0)
-}
-
-/// Light text means a dark page.
-fn dark(fg: &gdk::RGBA) -> bool {
-	0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5
-}
-
-/// A function's stored colour as a Graphs page draws it: TI's palette, lighter on a dark page.
-fn graph_colour(stored: u32, fg: &gdk::RGBA) -> gdk::RGBA {
-	let c = colour_of(Some(stored), fg);
-	if c == *fg {
-		return c;
-	}
-	let byte = |v: f32| u32::from((v * 255.0).round() as u8);
-	let rgb = nspire_plot::page_colour(byte(c.red()) << 16 | byte(c.green()) << 8 | byte(c.blue()), dark(fg));
-	let part = |shift: u32| f32::from(((rgb >> shift) & 0xFF) as u8) / 255.0;
-	gdk::RGBA::new(part(16), part(8), part(0), 1.0)
 }
 
 /// Farther than this from the widget, in pixels, cairo's fixed-point coordinates no longer hold a curve.
@@ -535,14 +488,26 @@ impl GeometryView {
 		scale.set_margin_top(6);
 		scale.set_margin_end(8);
 		scale.set_can_target(false);
+		// The pointer's controllers are on `page`: they see a press before the analytic window under it does.
+		let window = gtk::Fixed::new();
+		let page = gtk::Overlay::new();
+		page.set_child(Some(&area));
+		page.set_overflow(gtk::Overflow::Hidden);
+		page.add_overlay(&window);
+		page.add_overlay(&marks);
 		let root = gtk::Overlay::new();
-		root.set_child(Some(&area));
-		root.add_overlay(&marks);
+		root.set_child(Some(&page));
 		root.add_overlay(&scale);
+		let pointed = if host.is_some() {
+			input.clone().upcast::<gtk::Widget>()
+		} else {
+			page.upcast()
+		};
 		let v = GeometryView(Rc::new(Inner {
 			root,
 			area,
 			input,
+			pointed,
 			host,
 			marks,
 			scale,
@@ -566,10 +531,9 @@ impl GeometryView {
 			labels: RefCell::new(Vec::new()),
 			traced: RefCell::new(Vec::new()),
 			trail: RefCell::new(Vec::new()),
-			analytic: RefCell::new(None),
-			curves: RefCell::new(Vec::new()),
-			generation: Cell::new(0),
+			window,
 			graphs: RefCell::new(None),
+			reloading: Cell::new(false),
 		}));
 		let weak = Rc::downgrade(&v.0);
 		v.area.set_draw_func(move |_, cr, _, _| {
@@ -594,25 +558,17 @@ impl GeometryView {
 
 	/// Re-read the page from the document.
 	pub fn reload(&self) {
+		self.read_page();
+		self.reloading.set(true);
+		self.show_window();
+		self.reloading.set(false);
+	}
+
+	fn read_page(&self) {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let page = tab.doc.borrow().pane(self.pane).and_then(|p| Geometry::of(&p)).ok();
-		let graphs = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			Ok(nspire_doc::apps::App::Graphs(g)) if page.as_ref().is_some_and(|p| p.analytic) => Some(g),
-			_ => None,
-		};
-		*self.analytic.borrow_mut() = graphs.as_ref().and_then(|g| {
-			g.surface.zip(g.window).map(|(surface, window)| Analytic {
-				surface,
-				window,
-				axes: g.axes,
-				end_values: g.end_values,
-				grid: g.grid,
-			})
-		});
-		self.set_curves(&tab, graphs.map(|g| g.functions).unwrap_or_default());
-		self.entry_line(&tab);
 		let (figure, ti) = page.as_ref().map(Geometry::figure).unwrap_or_default();
 		*self.figure.borrow_mut() = figure;
 		*self.ti.borrow_mut() = ti;
@@ -637,205 +593,77 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
-	/// Take the page's functions and compile them on the problem's CAS thread, with its variables as they are now;
-	/// until the answer an unchanged function is drawn as before, as on a Graphs page.
-	fn set_curves(&self, tab: &DocTab, functions: Vec<nspire_doc::apps::Function>) {
-		let old = std::mem::take(&mut *self.curves.borrow_mut());
-		let curves: Vec<Curve> = functions
-			.into_iter()
-			.filter_map(|f| {
-				let body = nspire_math::parse(&f.expr).ok()?;
-				let compiled = old
-					.iter()
-					.find(|c| c.name == f.name && c.body == body)
-					.and_then(|c| c.compiled.clone());
-				Some(Curve {
-					id: f.id,
-					name: f.name,
-					body,
-					colour: f.colour,
-					visible: f.visible,
-					weight: f.weight,
-					style: f.style,
-					anchor: f.label,
-					compiled,
-				})
-			})
-			.collect();
-		let none = curves.is_empty();
-		*self.curves.borrow_mut() = curves;
-		if none {
-			return;
-		}
-		let generation = self.generation.get() + 1;
-		self.generation.set(generation);
-		let bodies: Vec<MathNode> = self.curves.borrow().iter().map(|c| c.body.clone()).collect();
-		let settings = tab.doc.borrow().display_settings();
-		let cas = tab.cas(self.pane.problem);
-		let weak = Rc::downgrade(&self.0);
-		glib::spawn_future_local(async move {
-			let compiled = cas
-				.call(move |c| {
-					bodies
-						.iter()
-						.map(|b| super::graphs::compile(c, b, "x", &settings).map(Arc::new))
-						.collect::<Vec<_>>()
-				})
-				.await;
-			let (Some(v), Some(compiled)) = (weak.upgrade().map(GeometryView), compiled) else {
-				return;
-			};
-			if v.generation.get() != generation {
-				return;
+	/// The analytic window as a Graphs page of its own: its graphs, tools, trace and entry line `f1(x)=` work as
+	/// there, and TI has the entry line over the whole page (run 11).
+	fn show_window(&self) {
+		let analytic = self.page.borrow().as_ref().is_some_and(|p| p.analytic);
+		if let Some(g) = self.graphs() {
+			if analytic {
+				g.reload();
+			} else if let Some((g, line)) = self.graphs.borrow_mut().take() {
+				self.window.remove(&g.root);
+				self.root.remove_overlay(&line);
 			}
-			for (c, f) in v.curves.borrow_mut().iter_mut().zip(compiled) {
-				c.compiled = f;
-			}
-			v.place_marks();
-			v.area.queue_draw();
-		});
-	}
-
-	/// While the analytic window shows, TI's entry line `f1(x)=` is over the page (run 11). It is the Graphs page's
-	/// own: Enter, Up and Down, its box and Ctrl+G work as there. That page's drawing is never shown.
-	fn entry_line(&self, tab: &DocTab) {
-		let analytic = self.analytic.borrow().is_some();
-		if analytic == self.graphs.borrow().is_some() {
 			return;
 		}
-		if let Some((_, line)) = self.graphs.borrow_mut().take() {
-			self.root.remove_overlay(&line);
+		let Some(tab) = self.tab.upgrade().filter(|_| analytic) else {
 			return;
-		}
-		let g = super::graphs::GraphsView::new(tab, self.pane);
+		};
+		let g = super::graphs::GraphsView::new(&tab, self.pane);
 		let Some(line) = g.entry_row.parent() else {
 			return;
 		};
 		g.root.remove_overlay(&line);
 		self.root.add_overlay(&line);
-		// Ctrl+T would split the page with a table no Geometry page shows.
-		let keys = super::keypad::controller();
-		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-		keys.connect_key_pressed(|_, key, _, state| {
-			if state.contains(gdk::ModifierType::CONTROL_MASK) && matches!(key, gdk::Key::t | gdk::Key::T) {
-				glib::Propagation::Stop
-			} else {
-				glib::Propagation::Proceed
-			}
-		});
-		line.add_controller(keys);
-		// Enter defines the function and hides the line; the box shows or hides the graph.
+		self.window.put(&g.root, 0.0, 0.0);
+		// What it changes on the page changes the figure too.
 		let weak = Rc::downgrade(&self.0);
-		line.connect_visible_notify(move |l| {
-			if let Some(v) = weak.upgrade().map(GeometryView) {
-				if !l.is_visible() {
-					v.area.grab_focus();
-				}
-				glib::idle_add_local_once(move || v.reload());
-			}
-		});
-		let weak = Rc::downgrade(&self.0);
-		g.check.connect_toggled(move |_| {
-			if let Some(v) = weak.upgrade().map(GeometryView) {
-				glib::idle_add_local_once(move || v.reload());
+		g.connect_reload(move || {
+			if let Some(v) = weak.upgrade().filter(|v| !v.reloading.get()) {
+				GeometryView(v).read_page();
 			}
 		});
 		*self.graphs.borrow_mut() = Some((g, line));
+		self.place_window();
+	}
+
+	/// The analytic window's page, while the window shows.
+	pub fn graphs(&self) -> Option<super::graphs::GraphsView> {
+		self.graphs.borrow().as_ref().map(|(g, _)| g.clone())
+	}
+
+	/// The analytic window's rectangle on the widget: its corner and size.
+	fn window_px(&self) -> Option<(f64, f64, f64, f64)> {
+		let [x, y, w, h] = self.page.borrow().as_ref().filter(|p| p.analytic)?.window_rect();
+		let (left, top) = self.px_of(Pt::new(x, y + h));
+		let (w, h) = (w * K, h * K);
+		// A document's rectangle can be anything; TI's is a third of the page.
+		let sane =
+			[left, top].iter().all(|v| v.abs() <= FAR) && (1.0..=4096.0).contains(&w) && (1.0..=4096.0).contains(&h);
+		sane.then_some((left, top, w, h))
+	}
+
+	/// The analytic window goes with the page when it is panned.
+	fn place_window(&self) {
+		let Some(g) = self.graphs() else { return };
+		let place = self.window_px();
+		g.root.set_visible(place.is_some());
+		if let Some((x, y, w, h)) = place {
+			g.root.set_size_request(w.round() as i32, h.round() as i32);
+			self.window.move_(&g.root, x, y);
+		}
 	}
 
 	/// Whether the entry line shows.
 	pub fn entry_shown(&self) -> bool {
-		self.graphs.borrow().as_ref().is_some_and(|(g, _)| g.entry_shown())
-	}
-
-	/// Ctrl+G, View ▸ Hide Entry Line and Graph Entry/Edit ▸ Function: the entry line, while the window shows.
-	fn show_entry(&self, shown: bool) {
-		let g = self.graphs.borrow().as_ref().map(|(g, _)| g.clone());
-		if let Some(g) = g {
-			g.show_entry(shown, true);
-			if !shown {
-				self.area.grab_focus();
-			}
-		}
+		self.graphs().is_some_and(|g| g.entry_shown())
 	}
 
 	/// Before a save or a page change: the entry line's state goes to the page as on a Graphs page.
 	pub fn flush(&self) {
-		let g = self.graphs.borrow().as_ref().map(|(g, _)| g.clone());
-		if let Some(g) = g {
+		if let Some(g) = self.graphs() {
 			g.flush();
 		}
-	}
-
-	/// The page point of `(x, y)` in the analytic window's coordinates.
-	fn window_point(a: &Analytic, x: f64, y: f64) -> Pt {
-		let ([sx, sy, sw, sh], w) = (a.surface, a.window);
-		Pt::new(
-			sx + (x - w.xmin) / (w.xmax - w.xmin) * sw,
-			sy + (y - w.ymin) / (w.ymax - w.ymin) * sh,
-		)
-	}
-
-	/// The functions inside the analytic window, clipped to it, one sample a pixel as on a Graphs page.
-	fn draw_curves(&self, cr: &gtk::cairo::Context, a: Analytic) {
-		let win = a.window;
-		let ((x0, y0), (x1, y1)) = (
-			self.px_of(Self::window_point(&a, win.xmin, win.ymax)),
-			self.px_of(Self::window_point(&a, win.xmax, win.ymin)),
-		);
-		let (w, h) = (x1 - x0, y1 - y0);
-		// A document's window can be anything; cairo holds coordinates up to `FAR` only.
-		if !win.is_valid() || ![x0, y0, x1, y1].iter().all(|v| v.abs() <= FAR) || w < 1.0 || h < 1.0 {
-			return;
-		}
-		let vp = nspire_plot::Viewport {
-			window: win,
-			width: w,
-			height: h,
-		};
-		let fg = self.area.color();
-		let limit = 4.0 * (w + h);
-		let _ = cr.save();
-		cr.rectangle(x0, y0, w, h);
-		cr.clip();
-		cr.translate(x0, y0);
-		for c in self.curves.borrow().iter().filter(|c| c.visible) {
-			let Some(f) = c.compiled.clone() else {
-				continue;
-			};
-			super::graphs::pen(cr, c.weight, c.style, false);
-			let colour = graph_colour(c.colour, &fg);
-			cr.set_source_rgba(
-				f64::from(colour.red()),
-				f64::from(colour.green()),
-				f64::from(colour.blue()),
-				1.0,
-			);
-			for seg in nspire_plot::sample(|x| f.eval(x), &win, (w as usize).clamp(2, 4096)) {
-				for (i, &(x, y)) in seg.iter().enumerate() {
-					let (px, py) = vp.to_px(x, y);
-					let py = py.clamp(-limit, limit);
-					if i == 0 {
-						cr.move_to(px, py);
-					} else {
-						cr.line_to(px, py);
-					}
-				}
-			}
-			let _ = cr.stroke();
-		}
-		let _ = cr.restore();
-	}
-
-	/// Where the label of graph `id` goes while the analytic window shows: its top left corner, and its colour.
-	fn curve_label(&self, id: u32) -> Option<(Pt, u32)> {
-		let a = (*self.analytic.borrow())?;
-		let curves = self.curves.borrow();
-		let c = curves.iter().find(|c| c.id == Some(id) && c.visible)?;
-		let [t, dx, dy] = c.anchor?;
-		let y = c.compiled.as_ref()?.eval(t);
-		let at = Self::window_point(&a, t, y.clamp(a.window.ymin, a.window.ymax)) + Pt::new(dx, dy);
-		(at.x.is_finite() && at.y.is_finite()).then_some((at, c.colour))
 	}
 
 	fn fig_id(&self, ti: u32) -> Option<Id> {
@@ -891,13 +719,13 @@ impl GeometryView {
 		};
 		let (w, h) = (f64::from(self.area.width()), f64::from(self.area.height()));
 		cr.set_line_join(gtk::cairo::LineJoin::Round);
-		if let Some(a) = *self.analytic.borrow() {
-			self.draw_window(cr, a, page);
-			self.draw_curves(cr, a);
-		}
 		// Geometry Trace's copies, under the figure: points filled, the rest as thin outlines.
 		set(&fg, 1.0);
 		cr.set_line_width(hh);
+		if let Some((x, y, w, h)) = self.window_px() {
+			cr.rectangle(x, y, w, h);
+			let _ = cr.stroke();
+		}
 		for s in self.trail.borrow().iter() {
 			cr.new_sub_path();
 			match s {
@@ -1072,112 +900,6 @@ impl GeometryView {
 			let _ = cr.stroke();
 		}
 	}
-
-	/// The analytic window as TI shows it on a Geometry page: a frame round the axes' rectangle, the grid, the axes
-	/// with arrows at the right and top ends and a tick at each step; the end values are labels (`place_marks`).
-	fn draw_window(&self, cr: &gtk::cairo::Context, a: Analytic, page: &Geometry) {
-		let ([sx, sy, sw, sh], win) = (a.surface, a.window);
-		let (du, dv) = (win.xmax - win.xmin, win.ymax - win.ymin);
-		if ![sx, sy, sw, sh, win.xmin, win.ymin, du, dv]
-			.iter()
-			.all(|v| v.is_finite())
-			|| sw <= 0.0
-			|| sh <= 0.0
-			|| du <= 0.0
-			|| dv <= 0.0
-		{
-			return;
-		}
-		let at = |u: f64, v: f64| self.px_of(Pt::new(sx + (u - win.xmin) / du * sw, sy + (v - win.ymin) / dv * sh));
-		let fg = self.area.color();
-		cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 1.0);
-		cr.set_line_width(HH);
-		let ((x0, y0), (x1, y1)) = (at(win.xmin, win.ymax), at(win.xmax, win.ymin));
-		cr.rectangle(x0, y0, x1 - x0, y1 - y0);
-		let _ = cr.stroke();
-		let step = |ty: f64| {
-			page.objects
-				.iter()
-				.find(|o| o.constructor == "axistic" && o.param("ty") == Some(ty))
-				.and_then(|o| o.value)
-				.filter(|s| s.is_finite() && *s > 0.0)
-		};
-		// At most 200 ticks a side: a hostile step could ask for millions. Counted in integers: far from 0, `k + 1.0`
-		// can equal `k`.
-		let marks = |lo: f64, hi: f64, s: Option<f64>| {
-			s.filter(|s| (hi - lo) / s <= 200.0)
-				.map(|s| nspire_plot::ticks(lo, hi, s))
-				.unwrap_or_default()
-		};
-		// View ▸ Grid at the tick steps, under the axes: black at 15 % is TI's light grey 0xDADADA on white; a dark
-		// page needs more to show it.
-		if a.grid > 0 {
-			let alpha = if dark(&fg) { 0.3 } else { 0.15 };
-			cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), alpha);
-			cr.set_line_width(1.0);
-			let xs: Vec<f64> = marks(win.xmin, win.xmax, step(0.0))
-				.into_iter()
-				.map(|t| at(t, 0.0).0)
-				.collect();
-			let ys: Vec<f64> = marks(win.ymin, win.ymax, step(1.0))
-				.into_iter()
-				.map(|t| at(0.0, t).1)
-				.collect();
-			for &x in &xs {
-				if a.grid == 2 {
-					cr.move_to(x, y0);
-					cr.line_to(x, y1);
-				}
-				for &y in ys.iter().filter(|_| a.grid == 1) {
-					cr.rectangle(x - HH / 2.0, y - HH / 2.0, HH, HH);
-				}
-			}
-			for &y in ys.iter().filter(|_| a.grid == 2) {
-				cr.move_to(x0, y);
-				cr.line_to(x1, y);
-			}
-			if a.grid == 2 {
-				let _ = cr.stroke();
-			} else {
-				let _ = cr.fill();
-			}
-			cr.set_source_rgba(f64::from(fg.red()), f64::from(fg.green()), f64::from(fg.blue()), 1.0);
-			cr.set_line_width(HH);
-		}
-		if !a.axes {
-			return;
-		}
-		let len = 3.0 * HH;
-		for (x_axis, lo, hi, step) in [
-			(true, win.xmin, win.xmax, step(0.0)),
-			(false, win.ymin, win.ymax, step(1.0)),
-		] {
-			let (other_lo, other_hi) = if x_axis {
-				(win.ymin, win.ymax)
-			} else {
-				(win.xmin, win.xmax)
-			};
-			if !(other_lo..=other_hi).contains(&0.0) {
-				continue;
-			}
-			let p = |t: f64| if x_axis { at(t, 0.0) } else { at(0.0, t) };
-			let ((ax, ay), (bx, by)) = (p(lo), p(hi));
-			cr.move_to(ax, ay);
-			cr.line_to(bx, by);
-			// The arrow head at the far end.
-			let (ux, uy) = if x_axis { (1.0, 0.0) } else { (0.0, -1.0) };
-			cr.move_to(bx - ux * 2.0 * len - uy * len, by - uy * 2.0 * len + ux * len);
-			cr.line_to(bx, by);
-			cr.line_to(bx - ux * 2.0 * len + uy * len, by - uy * 2.0 * len - ux * len);
-			for t in marks(lo, hi, step) {
-				let (tx, ty) = p(t);
-				cr.move_to(tx - uy * len, ty + ux * len);
-				cr.line_to(tx + uy * len, ty - ux * len);
-			}
-		}
-		let _ = cr.stroke();
-	}
-
 	/// Put names and measurement texts where TI stores them, points' names following their points.
 	fn place_marks(&self) {
 		// A drag moves the labels there are: no new widgets at each motion.
@@ -1198,22 +920,13 @@ impl GeometryView {
 		let measured = page.texts(&shapes, &ti);
 		let mut labels = Vec::new();
 		let naming = self.naming.borrow();
-		let fg = self.area.color();
-		// TI draws names in italics, a function's label in its graph's colour.
-		let mut put = |text: &str, at: Pt, name: bool, id: Option<u32>, faint: bool, colour: Option<u32>| {
+		// TI draws names in italics.
+		let mut put = |text: &str, at: Pt, name: bool, id: Option<u32>, faint: bool| {
 			let plain = glib::markup_escape_text(text);
 			let markup = if name {
 				format!("<i>{plain}</i>")
 			} else {
 				plain.to_string()
-			};
-			let markup = match colour.map(|c| graph_colour(c, &fg)).filter(|c| *c != fg) {
-				Some(c) => {
-					let byte = |v: f32| (v * 255.0).round() as u8;
-					let hex = format!("{:02x}{:02x}{:02x}", byte(c.red()), byte(c.green()), byte(c.blue()));
-					format!("<span foreground=\"#{hex}\">{markup}</span>")
-				}
-				None => markup,
 			};
 			// TI stores a text's top left corner.
 			let (x, y) = self.px_of(at);
@@ -1238,7 +951,7 @@ impl GeometryView {
 		if let Some((id, text)) = naming.as_ref()
 			&& let Some(p) = point_at(*id)
 		{
-			put(text, p, true, None, false, None);
+			put(text, p, true, None, false);
 		}
 		// Regular Polygon's sides by the pointer, as TI shows them: `{8}`.
 		if let (Tool::RegularPolygon, &[centre, vertex], Some((px, py))) =
@@ -1251,13 +964,13 @@ impl GeometryView {
 				} else {
 					format!("{{{n}/{step}}}")
 				};
-				put(&text, at + Pt::new(0.4, 0.4), false, None, false, None);
+				put(&text, at + Pt::new(0.4, 0.4), false, None, false);
 			}
 		}
 		if let Some((at, text)) = self.typing.borrow().as_ref() {
 			// A typed value shows half a unit above the click, a text at it.
 			let lift = if self.tool.get() == Tool::Text { 0.0 } else { 0.5 };
-			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false, None);
+			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false);
 		}
 		// Hide/Show shows hidden texts and names faint.
 		let all = self.tool.get() == Tool::HideShow;
@@ -1267,8 +980,8 @@ impl GeometryView {
 			.filter(|o| (o.shown || all) && matches!(o.class.as_str(), "label" | "text"))
 		{
 			let live = measured.get(&o.id);
-			// Under a layer the Graphs page shows its own labels.
-			if self.host.is_some() && self.of_graphs.borrow().contains(&o.id) {
+			// The axes and graphs show their own labels.
+			if self.of_graphs.borrow().contains(&o.id) {
 				continue;
 			}
 			let Some(text) = live
@@ -1281,34 +994,11 @@ impl GeometryView {
 			if naming.as_ref().is_some_and(|(id, _)| o.parents == [*id]) {
 				continue;
 			}
-			// A function's label hangs on its graph in the analytic window, and only while the window shows.
-			if o.constructor == "lbl_g" {
-				if let Some((at, colour)) = o.parents.first().and_then(|&g| self.curve_label(g)) {
-					put(text, at, false, None, false, Some(colour));
-				}
-				continue;
-			}
 			// A name goes with its hidden point.
 			if o.constructor == "lbl_p" && o.parents.first().is_some_and(|&p| !self.shown(p)) {
 				continue;
 			}
-			// Names, measurements and free texts; the analytic window's labels only while it shows.
 			let owner = o.parents.first().and_then(|p| self.object(page, *p));
-			let free = o.class == "text" && o.parents.is_empty();
-			let frame = !free
-				&& owner.is_none_or(|q| {
-					nspire_doc::apps::ANALYTIC.contains(&q.class.as_str())
-						|| q.class == "number" && q.constructor == "axisval"
-						|| q.constructor == "axistic"
-				});
-			if frame && !page.analytic {
-				continue;
-			}
-			// Hide Axes takes the window's numbers and axis names; Hide Axes End Values the end values only.
-			let (axes, ends) = self.analytic.borrow().map_or((true, true), |a| (a.axes, a.end_values));
-			if frame && (!axes || !ends && owner.is_some_and(|q| q.constructor == "axisval")) {
-				continue;
-			}
 			// A name hangs at its point plus its offset; other texts stay where TI put them.
 			let at = match (o.constructor.as_str(), o.parents.first().and_then(|&p| point_at(p))) {
 				("lbl_p", Some(p)) => Some(p + Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0))),
@@ -1316,20 +1006,14 @@ impl GeometryView {
 			};
 			if let Some(at) = at {
 				let faint = !o.shown || owner.is_some_and(|q| !q.shown);
-				// The window's labels take no clicks: a page keeps its 21 analytic objects.
-				put(
-					text,
-					at,
-					o.constructor == "lbl_p",
-					(!frame).then_some(o.id),
-					faint,
-					None,
-				);
+				put(text, at, o.constructor == "lbl_p", Some(o.id), faint);
 			}
 		}
 		drop(put);
 		old.for_each(|(l, _)| self.marks.remove(&l));
 		*self.labels.borrow_mut() = labels;
+		drop(naming);
+		self.place_window();
 	}
 
 	/// The text or name under widget pixel `(x, y)` (TI id).
@@ -1823,14 +1507,22 @@ impl GeometryView {
 		}
 	}
 
-	/// Whether a press at widget pixel `(x, y)` is this view's. A layer leaves the Graphs page what its own tools
-	/// and its pointer do where no object is.
+	/// Whether a press at widget pixel `(x, y)` is this view's. A layer, and the figure over the analytic window,
+	/// leave the graphs' page what its own tools and its pointer do where no object is.
 	fn takes_press(&self, x: f64, y: f64) -> bool {
-		let Some(host) = &self.host else {
-			return true;
+		let idle = match (&self.host, self.graphs()) {
+			(Some(host), _) => host().is_some_and(|(_, idle)| idle),
+			(None, Some(g))
+				if self
+					.window_px()
+					.is_some_and(|(l, t, w, h)| (l..=l + w).contains(&x) && (t..=t + h).contains(&y)) =>
+			{
+				!g.tool_on()
+			}
+			_ => return true,
 		};
 		match self.tool.get() {
-			Tool::Pointer => host().is_some_and(|(_, idle)| idle) && self.hit(x, y, false).is_some(),
+			Tool::Pointer => idle && self.hit(x, y, false).is_some(),
 			Tool::HideShow => self.hit(x, y, false).is_some() || self.hit_label(x, y).is_some(),
 			Tool::Attributes => self.hit_fitting(x, y, Takes::Lined).is_some(),
 			Tool::Trace => self.hit(x, y, false).is_some(),
@@ -1964,9 +1656,7 @@ impl GeometryView {
 
 	fn add_pointer(&self) {
 		let drag = gtk::GestureDrag::new();
-		if self.host.is_some() {
-			drag.set_propagation_phase(gtk::PropagationPhase::Capture);
-		}
+		drag.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&self.0);
 		drag.connect_drag_begin(move |g, x, y| {
 			let Some(v) = weak.upgrade().map(GeometryView) else {
@@ -1979,9 +1669,7 @@ impl GeometryView {
 				g.set_state(gtk::EventSequenceState::Denied);
 				return;
 			}
-			if v.host.is_some() {
-				g.set_state(gtk::EventSequenceState::Claimed);
-			}
+			g.set_state(gtk::EventSequenceState::Claimed);
 			v.drag_begin(x, y);
 		});
 		let weak = Rc::downgrade(&self.0);
@@ -2012,7 +1700,7 @@ impl GeometryView {
 				v.click(x + dx, y + dy);
 			}
 		});
-		self.input.add_controller(drag);
+		self.pointed.add_controller(drag);
 		let motion = gtk::EventControllerMotion::new();
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
@@ -2026,7 +1714,7 @@ impl GeometryView {
 				}
 			}
 		});
-		self.input.add_controller(motion);
+		self.pointed.add_controller(motion);
 	}
 
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
@@ -2041,10 +1729,14 @@ impl GeometryView {
 			return glib::Propagation::Proceed;
 		}
 		if state.contains(gdk::ModifierType::CONTROL_MASK)
-			&& matches!(key, gdk::Key::g | gdk::Key::G)
-			&& self.graphs.borrow().is_some()
-		{
-			self.show_entry(!self.entry_shown());
+			&& let Some(g) = self.graphs()
+			&& let Some(command) = match key {
+				gdk::Key::g | gdk::Key::G => Some("entry-line"),
+				gdk::Key::t | gdk::Key::T if g.table_pane().is_some() => Some("remove-table"),
+				gdk::Key::t | gdk::Key::T => Some("split-table"),
+				_ => None,
+			} {
+			g.menu(command);
 			return glib::Propagation::Stop;
 		}
 		// Ctrl and Alt keys stay the app's shortcuts while a value or text is typed.
@@ -2082,6 +1774,9 @@ impl GeometryView {
 			gdk::Key::Escape => {
 				self.commit_name();
 				self.set_tool(Tool::Pointer);
+				if let Some(g) = self.graphs() {
+					g.end_tool();
+				}
 				if self.host.is_some() {
 					self.selected.set(None);
 					// The page's own tool ends too.
@@ -2192,8 +1887,11 @@ impl GeometryView {
 		self.tool.set(tool);
 		self.taken.borrow_mut().clear();
 		self.typing.borrow_mut().take();
-		self.input
-			.set_cursor_from_name(Some(if tool == Tool::Pointer { "default" } else { "crosshair" }));
+		let cursor = Some(if tool == Tool::Pointer { "default" } else { "crosshair" });
+		self.pointed.set_cursor_from_name(cursor);
+		if let Some(g) = self.graphs() {
+			g.area.set_cursor_from_name(cursor);
+		}
 		// A layer's pointer is what is left when the page's own tools and its entry line work.
 		if self.host.is_none() || tool != Tool::Pointer {
 			self.input.grab_focus();
@@ -2210,14 +1908,6 @@ impl GeometryView {
 		crate::model::geometrymenu::menu(analytic, scale, self.entry_shown())
 	}
 
-	/// A View item of the analytic window as one undo step, as on a Graphs page.
-	fn window_view(&self, edit: GraphsEdit) {
-		if let Some(tab) = self.tab.upgrade() {
-			tab.apply_from(Edit::Graphs { pane: self.pane, edit }, Some(self.pane));
-			self.reload();
-		}
-	}
-
 	/// The tool in use.
 	pub fn tool(&self) -> Tool {
 		self.tool.get()
@@ -2230,6 +1920,22 @@ impl GeometryView {
 
 	/// A `win.geometry-menu` command.
 	pub fn menu(&self, command: &str) {
+		// The analytic window's page does what a Graphs page does; its tools and this view's end each other.
+		if let Some(g) = self.graphs().filter(|_| command != "settings") {
+			self.set_tool(Tool::Pointer);
+			let own = g.menu(command);
+			let both = match command {
+				"hide-show" if g.tool_on() => Some(Tool::HideShow),
+				"attributes" => Some(Tool::Attributes),
+				_ => None,
+			};
+			if let Some(tool) = both {
+				self.set_tool(tool);
+			}
+			if own {
+				return;
+			}
+		}
 		let tool = match command {
 			"delete-all" => {
 				self.set_tool(Tool::Pointer);
@@ -2263,8 +1969,8 @@ impl GeometryView {
 					GeometryEdit::AnalyticWindow(!shown),
 				);
 				// TI puts the caret in the entry line (run 9).
-				if !shown {
-					self.show_entry(true);
+				if let Some(g) = self.graphs() {
+					g.show_entry(true, true);
 				}
 				return;
 			}
@@ -2274,25 +1980,6 @@ impl GeometryView {
 					if shown { "Hide Scale" } else { "Show Scale" },
 					GeometryEdit::ScaleBar(!shown),
 				);
-				return;
-			}
-			"entry-line" => {
-				self.show_entry(!self.entry_shown());
-				return;
-			}
-			"function" => {
-				self.show_entry(true);
-				return;
-			}
-			"hide-axes" | "hide-end-values" | "grid-none" | "grid-dots" | "grid-lines" => {
-				let Some(a) = *self.analytic.borrow() else { return };
-				self.window_view(match command {
-					"hide-axes" => GraphsEdit::SetAxes(!a.axes),
-					"hide-end-values" => GraphsEdit::SetEndValues(!a.end_values),
-					"grid-none" => GraphsEdit::SetGrid(0),
-					"grid-dots" => GraphsEdit::SetGrid(1),
-					_ => GraphsEdit::SetGrid(2),
-				});
 				return;
 			}
 			"erase-trace" => {
@@ -2376,23 +2063,25 @@ impl GeometryView {
 
 	/// For tests: the functions the analytic window draws.
 	pub fn curve_names(&self) -> Vec<String> {
-		self.curves
-			.borrow()
-			.iter()
-			.filter(|c| c.visible && c.compiled.is_some())
-			.map(|c| c.name.clone())
+		let drawn = self.graphs().map(|g| g.values_at(0.0)).unwrap_or_default();
+		drawn
+			.into_iter()
+			.filter(|(_, shown, y)| *shown && y.is_some())
+			.map(|c| c.0)
 			.collect()
 	}
 
 	/// For tests: the drawn function `name` at `x`.
 	pub fn curve_value(&self, name: &str, x: f64) -> Option<f64> {
-		let curves = self.curves.borrow();
-		curves
-			.iter()
-			.find(|c| c.name == name)?
-			.compiled
-			.as_ref()
-			.map(|f| f.eval(x))
+		self.graphs()?.values_at(x).into_iter().find(|c| c.0 == name)?.2
+	}
+
+	/// Geometry Angle for the page frame; with the analytic window, whose graphs have their own unit, TI shows none.
+	pub fn angle_text(&self) -> &'static str {
+		match self.page.borrow().as_ref() {
+			Some(g) if !g.analytic => ["RAD", "DEG", "GRAD"][usize::from(g.angle.clamp(1, 3)) - 1],
+			_ => "",
+		}
 	}
 
 	/// For tests: whether the scale bar shows.
@@ -2402,7 +2091,8 @@ impl GeometryView {
 
 	/// For tests: the names and measurements shown.
 	pub fn mark_texts(&self) -> Vec<String> {
-		self.labels.borrow().iter().map(|(l, _)| l.text().to_string()).collect()
+		let own = self.labels.borrow().iter().map(|(l, _)| l.text().to_string()).collect();
+		[own, self.graphs().map(|g| g.mark_texts()).unwrap_or_default()].concat()
 	}
 }
 

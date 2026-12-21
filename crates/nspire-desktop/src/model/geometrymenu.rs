@@ -156,102 +156,27 @@ const MENU: &[Item] = &[
 	SETTINGS,
 ];
 
-/// The Graphs menu TI shows while the analytic window does (run 11). Graphs items that act on the window run here;
-/// the others stay insensitive.
-const WINDOW: &[Item] = &[
-	Sub(
-		"Actions",
-		&[
-			Insert("Pointer", "pointer"),
-			Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
-			Insert("Hide/Show", "hide-show"),
-			Separator,
-			Insert("Attributes", "attributes"),
-			Off("Set Conditions"),
-			Insert("Delete all", "delete-all"),
-			Separator,
-			Insert("Text", "text"),
-			Off("Coordinates and Equations"),
-			Insert("Calculate", "calculate"),
-			Off("Redefine"),
-			Off("Insert Slider"),
-			Separator,
-			Off("MathDraw"),
-		],
-	),
-	WINDOW_VIEW[0],
-	Sub(
-		"Graph Entry/Edit",
-		&[
-			Insert("Function", "function"),
-			Off("Relation"),
-			Off("Equation Templates"),
-			Off("Parametric"),
-			Off("Polar"),
-			Off("Scatter Plot"),
-			Sub("Sequence", &[Off("Sequence"), Off("Custom")]),
-			Off("Diff Eq"),
-		],
-	),
-	Sub(
-		"Window / Zoom",
-		&[
-			Off("Window Settings..."),
-			Off("Zoom – Box"),
-			Off("Zoom – In"),
-			Off("Zoom – Out"),
-			Off("Zoom – Standard"),
-			Off("Zoom – Quadrant 1"),
-			Off("Zoom – User"),
-			Off("Zoom – Trig"),
-			Off("Zoom – Data"),
-			Off("Zoom – Fit"),
-			Off("Zoom – Square"),
-			Off("Zoom – Decimal"),
-		],
-	),
-	Sub(
-		"Trace",
-		&[
-			Off("Graph Trace"),
-			Off("Trace All"),
-			Off("Trace Step..."),
-			PATH_PLOT,
-			Insert("Geometry Trace", "geometry-trace"),
-			Insert("Erase Geometry Trace", "erase-trace"),
-		],
-	),
-	Sub(
-		"Analyze Graph",
-		&[
-			Off("Zero"),
-			Off("Minimum"),
-			Off("Maximum"),
-			Off("Intersection"),
-			Off("Inflection"),
-			Off("dy/dx"),
-			Off("Integral"),
-			Off("Bounded Area"),
-			Sub(
-				"Analyze Conics",
-				&[
-					Off("Center"),
-					Off("Vertices"),
-					Off("Foci"),
-					Off("Axes of Symmetry"),
-					Off("Directrix"),
-					Off("Asymptotes"),
-					Off("Radius"),
-					Off("Eccentricity"),
-					Off("Latus Rectum"),
-				],
-			),
-		],
-	),
-	Sub("Table", &[Off("Split-screen Table"), Off("Remove Table")]),
-	Sub("Geometry", &[POINTS, SHAPES, MEASUREMENT, CONSTRUCTION, TRANSFORMATION]),
-	SETTINGS,
-];
+/// Actions while the analytic window shows.
+const WINDOW_ACTIONS: Item = Sub(
+	"Actions",
+	&[
+		Insert("Pointer", "pointer"),
+		Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
+		Insert("Hide/Show", "hide-show"),
+		Separator,
+		Insert("Attributes", "attributes"),
+		Off("Set Conditions"),
+		Insert("Delete all", "delete-all"),
+		Separator,
+		Insert("Text", "text"),
+		Off("Coordinates and Equations"),
+		Insert("Calculate", "calculate"),
+		Off("Redefine"),
+		Off("Insert Slider"),
+		Separator,
+		Off("MathDraw"),
+	],
+);
 
 const GRID: Item = Sub(
 	"Grid",
@@ -298,11 +223,13 @@ const WINDOW_VIEW: [Item; 2] = [
 	),
 ];
 
-/// The menu of a Geometry page: Geometry's own, or the Graphs menu while the analytic window shows.
+/// The menu of a Geometry page: Geometry's own, or while the analytic window shows the Graphs menu (run 11).
 pub fn menu(analytic: bool, scale_bar: bool, entry_line: bool) -> Vec<Item> {
 	if analytic {
-		let mut m = WINDOW.to_vec();
+		let mut m = super::graphsmenu::MENU.to_vec();
+		m[0] = WINDOW_ACTIONS;
 		m[1] = WINDOW_VIEW[usize::from(!entry_line)];
+		m[8] = SETTINGS;
 		return m;
 	}
 	let mut m = MENU.to_vec();

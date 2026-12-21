@@ -27,7 +27,7 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Actions",
 		&[
-			Off("Pointer"),
+			Insert("Pointer", "pointer"),
 			Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
 			Insert("Hide/Show", "hide-show"),
 			Insert("Attributes", "attributes"),
@@ -102,8 +102,8 @@ pub const MENU: &[Item] = &[
 				"Path Plot",
 				&[Off("Function"), Off("Parametric"), Off("Polar"), Off("Path Setup...")],
 			),
-			Off("Geometry Trace"),
-			Off("Erase Geometry Trace"),
+			Insert("Geometry Trace", "geometry-trace"),
+			Insert("Erase Geometry Trace", "erase-trace"),
 		],
 	),
 	Sub(

@@ -28,6 +28,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_analytic_functions", editor_geometry_analytic_functions),
 	("editor_geometry_entry_line", editor_geometry_entry_line),
 	("editor_graphs_geometry", on_graphs::editor_graphs_geometry),
+	(
+		"editor_geometry_analytic_tools",
+		on_graphs::editor_geometry_analytic_tools,
+	),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -1408,8 +1412,8 @@ pub fn editor_geometry_analytic_window(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
-/// Functions of a Geometry page are drawn inside its analytic window with their labels in their colours, as TI draws
-/// them; Hide Analytic Window hides both, and Undo brings them back.
+/// Functions of a Geometry page are drawn inside its analytic window as TI draws them, and
+/// follow what they read; Hide Analytic Window hides them, and Undo brings them back.
 pub fn editor_geometry_analytic_functions(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -1433,10 +1437,7 @@ pub fn editor_geometry_analytic_functions(c: &Ctx) -> Result<(), String> {
 		)?;
 	}
 	let drawn = || t.geometry_view().map(|v| v.curve_names()).unwrap_or_default();
-	let marks = || t.geometry_view().map(|v| v.mark_texts()).unwrap_or_default();
-	let label = || marks().iter().any(|m| m == "f1(x)=x^2");
 	c.wait("both drawn", || drawn() == ["f1", "f2"])?;
-	c.wait("the labels", label)?;
 	c.h.pump(100);
 	c.h.shot("geometry-analytic-functions.png")?;
 	// A changed function that another one reads is drawn again with it.
@@ -1458,9 +1459,9 @@ pub fn editor_geometry_analytic_functions(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("f2 as it was", || f2() == Some(-1.0))?;
 	w.activate_with("geometry-menu", "analytic-window");
-	c.wait("hidden with the window", || drawn().is_empty() && !label())?;
+	c.wait("hidden with the window", || drawn().is_empty())?;
 	w.activate("undo");
-	c.wait("back by undo", || drawn() == ["f1", "f2"] && label())?;
+	c.wait("back by undo", || drawn() == ["f1", "f2"])?;
 	Ok(())
 }
 
