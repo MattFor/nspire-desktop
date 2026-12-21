@@ -88,6 +88,14 @@ impl std::ops::Deref for Captures {
 	}
 }
 
+/// TI's question before a capture replaces the file `path`.
+fn present(path: &Path) -> String {
+	format!(
+		"File \"{}\" already present.  Do you wish to replace it?",
+		path.file_name().unwrap_or_default().to_string_lossy()
+	)
+}
+
 fn item(label: &str, action: &str, accel: Option<&str>) -> gio::MenuItem {
 	let i = gio::MenuItem::new(Some(label), Some(action));
 	if let Some(a) = accel {
@@ -698,10 +706,10 @@ impl Captures {
 		self.save_one_to(i, &path).await
 	}
 
-	/// Save capture `i` to `path` (the format follows the extension; none means the preferred format).
-	pub async fn save_one_to(&self, i: usize, path: &Path) -> bool {
+	/// Save capture `i` to `chosen` (the format follows the extension; none means the preferred format).
+	pub async fn save_one_to(&self, i: usize, chosen: &Path) -> bool {
 		let format = self.config.borrow().capture_format();
-		let (path, format) = match capture::target(path, format) {
+		let (path, format) = match capture::target(chosen, format) {
 			Ok(t) => t,
 			Err(msg) => {
 				self.error(&msg).await;
@@ -711,6 +719,10 @@ impl Captures {
 		let Some(image) = self.shots.borrow().get(i).map(Shot::image) else {
 			return false;
 		};
+		// The dialog asked about the name without the extension.
+		if chosen != path && path.exists() && !dialogs::yes_no(&self.window, &present(&path)).await {
+			return false;
+		}
 		let p = path.clone();
 		let res = gio::spawn_blocking(move || {
 			let bytes = capture::encode(&image, format).map_err(std::io::Error::other)?;
@@ -763,14 +775,10 @@ impl Captures {
 		for (n, &i) in indices.iter().enumerate() {
 			let path: PathBuf = folder.join(capture::file_in_folder(&name, n + 1, format));
 			if replace.must_ask(path.exists()) {
-				let q = format!(
-					"File \"{}\" already present.  Do you wish to replace it?",
-					path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
-				);
 				let a = match dialogs::ask(
 					&self.window,
 					dialogs::WARNING,
-					&q,
+					&present(&path),
 					&["Replace", "Replace All", "Skip", "Cancel"],
 					0,
 				)

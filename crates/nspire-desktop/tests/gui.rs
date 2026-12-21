@@ -764,6 +764,17 @@ fn capture(c: &Ctx) -> Result<(), String> {
 	check(u32::from_be_bytes([png[16], png[17], png[18], png[19]]) == 320, || {
 		"unbordered width".into()
 	})?;
+	// The name gets its extension after the dialog, so the file of the whole name is asked about here.
+	let (caps, again) = (w.captures.clone(), out.join("one"));
+	std::fs::write(out.join("one.png"), "the user's").map_err(|e| e.to_string())?;
+	glib::spawn_future_local(async move {
+		caps.save_one_to(0, &again).await;
+	});
+	let text = c.h.answer("Warning", "No")?;
+	let kept = std::fs::read(out.join("one.png")).is_ok_and(|b| b == b"the user's");
+	check(kept && text.contains("File \"one.png\" already present."), || {
+		format!("kept: {kept}; {text}")
+	})?;
 	let folder = out.join("11-17-2026 Image");
 	let (caps, f1) = (w.captures.clone(), folder.clone());
 	let ok = save_capture(c, async move { caps.save_into(&f1, &[0, 1]).await })?;

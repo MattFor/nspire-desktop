@@ -754,6 +754,10 @@ pub async fn save_to_handheld(w: Window) {
 /// The title of the Save As dialog.
 const SAVE_TITLE: &str = "Save TI-Nspire\u{2122} Document";
 
+/// Save As to a file that exists.
+const NAME_TAKEN: &str =
+	"This File name already exists. Do you want to replace the contents of the existing file with this new file?";
+
 /// The Save As dialog; `None` when cancelled. Adds `.tns` when missing.
 pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
 	let filter = gtk::FileFilter::new();
@@ -773,13 +777,19 @@ pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
 		.initial_folder(&gio::File::for_path(folder))
 		.initial_name(format!("{}.tns", tab.name()))
 		.build();
-	let mut path = dialog.save_future(Some(&w.win)).await.ok()?.path()?;
-	if crate::model::listing::extension(&path.to_string_lossy()).as_deref() != Some("tns") {
+	loop {
+		let mut path = dialog.save_future(Some(&w.win)).await.ok()?.path()?;
+		if crate::model::listing::extension(&path.to_string_lossy()).as_deref() == Some("tns") {
+			return Some(path);
+		}
 		let mut name = path.file_name()?.to_os_string();
 		name.push(".tns");
 		path.set_file_name(name);
+		// The dialog asked about the name without `.tns`.
+		if !path.exists() || dialogs::yes_no(&w.win, NAME_TAKEN).await {
+			return Some(path);
+		}
 	}
-	Some(path)
 }
 
 /// File ▸ Save Document (Save As... with `ask`, or when the document has no file or its file is gone). `true` once
