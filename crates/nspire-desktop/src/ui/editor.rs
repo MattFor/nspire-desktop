@@ -14,7 +14,7 @@ use nspire_doc::apps::{App, AppKind, NewApp};
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip};
 
 use super::window::{WeakWindow, Window};
-use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python};
+use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python, slider};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
 use crate::model::{errors, files};
@@ -89,6 +89,7 @@ impl View {
 			View::Program(v) => v.flush(),
 			View::Graphs(v) => v.flush(),
 			View::Geometry(v) => v.flush(),
+			View::DataStats(v) => v.sliders.flush(),
 			View::Question(v) => v.flush(),
 			_ => {}
 		}
@@ -1627,7 +1628,10 @@ impl DocTab {
 		let views = self.views.borrow().clone();
 		for v in views {
 			match v {
-				View::Notes(n) => n.evaluate_all(),
+				View::Notes(n) => {
+					n.evaluate_all();
+					n.sliders().iter().for_each(slider::Control::read_value);
+				}
 				View::Graphs(g) => g.reload(),
 				View::Geometry(g) => g.reload(),
 				View::DataStats(d) => d.reload(),

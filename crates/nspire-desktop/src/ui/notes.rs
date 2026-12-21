@@ -16,7 +16,7 @@ use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
 use nspire_doc::apps::{
 	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
-	Template, TextFormat, TextStyle, chem_box, chem_text,
+	Template, TextFormat, TextStyle, chem_box, chem_text, slider_of,
 };
 use nspire_doc::deps::symbols;
 use nspire_doc::image::Image;
@@ -31,6 +31,8 @@ use super::window::WeakWindow;
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Piece};
 use crate::model::mathbox;
+
+mod slider;
 
 /// Typing is stored after this pause.
 const FLUSH_DELAY: Duration = Duration::from_millis(600);
@@ -54,6 +56,11 @@ enum Anchor {
 		kind: usize,
 		entry: gtk::Text,
 		original: Option<nspire_doc::xml::Element>,
+	},
+	/// A slider and the leaf it is stored in.
+	Slider {
+		control: super::slider::Control,
+		original: nspire_doc::xml::Element,
 	},
 	Keep(Inline),
 	/// The end of a page past `MAX_ANCHORS`, kept as read: its paragraphs, the first one continuing the paragraph
@@ -1047,7 +1054,11 @@ impl NotesView {
 				Anchor::Math {
 					entry, result, active, ..
 				} => Some((entry.clone(), result.clone(), *active)),
-				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) | Anchor::Rest(_) => None,
+				Anchor::Chem { .. }
+				| Anchor::Shape { .. }
+				| Anchor::Slider { .. }
+				| Anchor::Keep(_)
+				| Anchor::Rest(_) => None,
 			})
 			.collect()
 	}
@@ -1436,6 +1447,11 @@ impl NotesView {
 				self.insert_chem(it, Some(e));
 			}
 			Piece::Keep(inline) => {
+				if let Inline::Other(e) = &inline
+					&& let Some(s) = slider_of(e)
+				{
+					return self.insert_slider_box(it, e.clone(), s);
+				}
 				let image = match (&inline, self.tab.upgrade()) {
 					(Inline::Image(i), Some(tab)) => textures
 						.entry(i.name.clone())
@@ -1678,6 +1694,7 @@ impl NotesView {
 						text: entry.text().into(),
 						original: original.clone(),
 					}),
+					Some(Anchor::Slider { control, original }) => para.push(slider::piece(control, original)),
 					Some(Anchor::Keep(i)) => para.push(Piece::Keep(i.clone())),
 					Some(Anchor::Rest(r)) => {
 						para.extend(r.first().into_iter().flatten().cloned());
@@ -1741,6 +1758,7 @@ impl NotesView {
 			a.flush();
 		}
 		self.store();
+		self.own_sliders().iter().for_each(super::slider::Control::flush);
 	}
 
 	/// [`NotesView::flush`] for this part only; `false` when the document refused the change.
@@ -1778,7 +1796,7 @@ impl NotesView {
 			suf += 1;
 		}
 		let lead: Vec<Edit> = self.pending.borrow_mut().drain(..).collect();
-		if (old.len() - pre - suf, new.len() - pre - suf) == (0, 0) {
+		if (old.len() - pre - suf, new.len() - pre - suf) == (0, 0) && lead.is_empty() {
 			return true;
 		}
 		// The formats this change needs that the note lacks.
@@ -1810,6 +1828,8 @@ impl NotesView {
 			paras.push(NotesEdit::RemoveParagraph(pre + nm));
 		}
 		let answer = self.answer_part;
+		// A slider's value is the engine's already.
+		let synced = lead.iter().any(|e| matches!(e, Edit::SetVariable { .. }));
 		let edits = lead
 			.into_iter()
 			.chain(
@@ -1827,7 +1847,7 @@ impl NotesView {
 					}),
 			)
 			.collect();
-		tab.transaction("Edit Notes", edits, Some(self.pane), false)
+		tab.transaction("Edit Notes", edits, Some(self.pane), synced)
 	}
 
 	/// Format ▸ Bold / Italic / Underline / Strikethrough / Superscript / Subscript (`bold`, `italic`, `underline`,
@@ -2555,7 +2575,11 @@ impl NotesView {
 							.unwrap_or_default(),
 					})
 				}
-				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) | Anchor::Rest(_) => None,
+				Anchor::Chem { .. }
+				| Anchor::Shape { .. }
+				| Anchor::Slider { .. }
+				| Anchor::Keep(_)
+				| Anchor::Rest(_) => None,
 			})
 			.collect()
 	}
@@ -2567,7 +2591,11 @@ impl NotesView {
 			.iter()
 			.filter_map(|(_, a)| match a {
 				Anchor::Math { entry, .. } => Some(entry.clone()),
-				Anchor::Chem { .. } | Anchor::Shape { .. } | Anchor::Keep(_) | Anchor::Rest(_) => None,
+				Anchor::Chem { .. }
+				| Anchor::Shape { .. }
+				| Anchor::Slider { .. }
+				| Anchor::Keep(_)
+				| Anchor::Rest(_) => None,
 			})
 			.collect()
 	}

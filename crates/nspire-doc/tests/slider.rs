@@ -116,9 +116,7 @@ fn a_change_keeps_what_it_is_not_about() {
 
 #[test]
 fn a_notes_leaf_holds_the_slider_as_text() {
-	let nspire_doc::apps::Inline::Other(leaf) = slider_leaf(None, &Slider::new("a<b")) else {
-		panic!("a leaf");
-	};
+	let leaf = slider_leaf(None, &Slider::new("a<b"));
 	assert_eq!(slider_of(&leaf).map(|s| s.name).as_deref(), Some("a<b"));
 	assert_eq!(slider_of(&nspire_doc::xml::Element::new("leaf")), None);
 }

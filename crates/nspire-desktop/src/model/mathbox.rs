@@ -80,7 +80,7 @@ pub const MENU: &[Item] = &[
 					Action("Reviewer", "notes-comment::Reviewer"),
 				],
 			),
-			Off("Slider"),
+			Action("Slider", "notes-slider"),
 		],
 	),
 	Sub(

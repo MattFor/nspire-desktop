@@ -3,9 +3,13 @@
 use gtk::prelude::*;
 use nspire_desktop::ui::editor::DocTab;
 use nspire_desktop::ui::slider::Control;
-use nspire_doc::PaneId;
+use nspire_doc::sym::{VarKind, Variable};
+use nspire_doc::{Edit, NewApp, PageId, PaneId};
 
-use super::{Ctx, activate_with, check, find_button, find_named, focus_main, keep_sample, tab};
+use super::{Ctx, activate_with, calc_type, check, find_button, find_named, focus_main, giac, keep_sample, tab};
+
+mod notes;
+mod stats;
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -236,4 +240,8 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 	})
 }
 
-pub(super) const TESTS: &[(&str, super::Test)] = &[("editor_slider_graphs", editor_slider_graphs)];
+pub(super) const TESTS: &[(&str, super::Test)] = &[
+	("editor_slider_graphs", editor_slider_graphs),
+	("editor_slider_notes", notes::editor_slider_notes),
+	("editor_slider_datastats", stats::editor_slider_datastats),
+];

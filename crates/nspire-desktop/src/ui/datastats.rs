@@ -362,6 +362,8 @@ pub struct DataStatsView(Rc<Inner>);
 pub struct Inner {
 	/// The pane's widget.
 	pub root: gtk::Overlay,
+	/// The page's sliders.
+	pub sliders: super::slider::Layer,
 	/// The drawing.
 	pub area: gtk::DrawingArea,
 	marks: gtk::Fixed,
@@ -575,6 +577,7 @@ impl DataStatsView {
 		root.set_child(Some(&area));
 		root.add_overlay(&marks);
 		root.set_measure_overlay(&marks, false);
+		let sliders = super::slider::Layer::new(tab, pane, &root);
 		let v = DataStatsView(Rc::new(Inner {
 			root,
 			area,
@@ -586,6 +589,7 @@ impl DataStatsView {
 			empty,
 			labels: RefCell::new(Vec::new()),
 			legend,
+			sliders,
 			entry_row,
 			entry_prompt,
 			entry,
@@ -706,6 +710,7 @@ impl DataStatsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
+		self.sliders.reload();
 		let (page, columns, curve) = {
 			let doc = tab.doc.borrow();
 			let page = match doc.pane(self.pane).and_then(|p| p.app()) {
@@ -1245,6 +1250,9 @@ impl DataStatsView {
 
 	/// A `win.datastats-menu` command: a Plot Type or Plot Properties item.
 	pub fn menu(&self, command: &str) {
+		if command == "insert-slider" {
+			return self.sliders.insert();
+		}
 		if self.state.borrow().curve.is_some() {
 			return;
 		}

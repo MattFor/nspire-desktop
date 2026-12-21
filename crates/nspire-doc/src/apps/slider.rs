@@ -3,7 +3,7 @@
 //! inline leaf.
 
 use super::graphs::ti_number;
-use super::notes::{Inline, parse_inner};
+use super::notes::parse_inner;
 use crate::xml::{Element, Node};
 use crate::{Error, invalid};
 
@@ -273,7 +273,7 @@ pub fn slider_of(leaf: &Element) -> Option<Slider> {
 }
 
 /// A slider as a part of a Notes paragraph; `old` is the leaf it came from.
-pub fn slider_leaf(old: Option<&Element>, slider: &Slider) -> Inline {
+pub fn slider_leaf(old: Option<&Element>, slider: &Slider) -> Element {
 	let mut leaf = old.cloned().unwrap_or_else(|| {
 		Element::new("leaf")
 			.attr_with("name", "1widgetNode")
@@ -289,5 +289,5 @@ pub fn slider_leaf(old: Option<&Element>, slider: &Slider) -> Inline {
 		);
 	slider.write(&mut e);
 	leaf.set_attr("sliderString", &e.to_xml());
-	Inline::Other(leaf)
+	leaf
 }

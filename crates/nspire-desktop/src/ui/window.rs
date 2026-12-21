@@ -1619,6 +1619,11 @@ impl Window {
 				v.insert_chem_box();
 			}
 		});
+		self.add_doc_action("notes-slider", |_, t| {
+			if let Some(v) = t.notes_view() {
+				v.insert_slider();
+			}
+		});
 		self.add_doc_action("notes-math-attributes", |_, t| {
 			if let Some(v) = t.notes_view() {
 				mathbox::show(t, &v);
@@ -3266,6 +3271,7 @@ impl Window {
 			("math-template", math),
 			("notes-math-box", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-chem-box", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-slider", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-math-attributes", in_box),
 			// TI disables these with the caret in text (ui-reference 12.13).
 			("notes-evaluate", in_box),

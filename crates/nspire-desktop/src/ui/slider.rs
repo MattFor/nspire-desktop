@@ -61,8 +61,8 @@ struct Shape {
 	ends: Option<[(f64, f64); 2]>,
 }
 
-/// Makes the edit that stores a slider's new state, or deletes it with `None`.
-type Store = Box<dyn Fn(Option<&Slider>) -> Option<Edit>>;
+/// Stores what the control shows now together with one more edit, or with `true` deletes the slider.
+type Store = Box<dyn Fn(bool, Option<Edit>) -> bool>;
 
 /// The parts and the state of a [`Control`].
 pub struct Inner {
@@ -152,7 +152,7 @@ fn set_variable(tab: &DocTab, problem: usize, name: &str, text: &str) -> Option<
 }
 
 /// The edit that gives the variable of `s` its value, when it does not have it.
-fn new_value(tab: &DocTab, problem: usize, s: &Slider) -> Option<Edit> {
+pub(super) fn new_value(tab: &DocTab, problem: usize, s: &Slider) -> Option<Edit> {
 	let now = variable(tab, problem, &s.name).and_then(|v| value_of(&v.value));
 	if now == value_of(&s.value) {
 		return None;
@@ -178,7 +178,7 @@ async fn drive(tab: &DocTab, problem: usize, name: String, text: &str) {
 }
 
 impl Control {
-	/// The control of `slider`. `store` makes the edits of a page that keeps its sliders elsewhere than a layer.
+	/// The control of `slider`. `store` is for a page that keeps its sliders elsewhere than in a layer.
 	pub fn new(tab: &DocTab, pane: PaneId, slider: Slider, store: Option<Store>) -> Control {
 		let root = gtk::Fixed::builder()
 			.focusable(true)
@@ -614,28 +614,16 @@ impl Control {
 
 	/// Store the slider as `s` with `more` in one undo step.
 	fn put(&self, tab: &DocTab, label: &str, s: Slider, more: Option<Edit>) -> bool {
-		let Some(edit) = self.edit(Some(&s)) else {
-			return false;
+		*self.slider.borrow_mut() = s.clone();
+		if let Some(f) = &self.store {
+			return f(false, more);
+		}
+		let edit = Edit::Slider {
+			pane: self.pane,
+			edit: SliderEdit::Set(self.index.get(), Box::new(s)),
 		};
-		*self.slider.borrow_mut() = s;
 		let edits = std::iter::once(edit).chain(more).collect();
 		tab.transaction(label, edits, Some(self.pane), true)
-	}
-
-	fn edit(&self, slider: Option<&Slider>) -> Option<Edit> {
-		match &self.store {
-			Some(f) => f(slider),
-			None => {
-				let n = self.index.get();
-				Some(Edit::Slider {
-					pane: self.pane,
-					edit: match slider {
-						Some(s) => SliderEdit::Set(n, Box::new(s.clone())),
-						None => SliderEdit::Remove(n),
-					},
-				})
-			}
-		}
 	}
 
 	/// Change how the slider looks, as one undo step.
@@ -664,7 +652,8 @@ impl Control {
 		}
 		let weak = Rc::downgrade(&self.0);
 		let id = glib::timeout_add_local(model::TICK, move || {
-			let Some(c) = weak.upgrade().map(Control) else {
+			// Deleted with the text around it, a Notes page's slider is off the page before it is gone.
+			let Some(c) = weak.upgrade().map(Control).filter(|c| c.root.parent().is_some()) else {
 				return glib::ControlFlow::Break;
 			};
 			if c.grab.get().is_none()
@@ -798,9 +787,15 @@ impl Control {
 		let weak = Rc::downgrade(&self.0);
 		keys.connect_key_pressed(move |_, key, _, state| {
 			let with = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK;
-			match weak.upgrade().filter(|_| !state.intersects(with)) {
-				Some(c) => Control(c).key(key),
-				None => glib::Propagation::Proceed,
+			let Some(c) = weak.upgrade().map(Control).filter(|_| !state.intersects(with)) else {
+				return glib::Propagation::Proceed;
+			};
+			let typed = key.to_unicode().is_some_and(|k| !matches!(k, '\t' | '\u{1b}'));
+			// The text a Notes slider stands in must not get what is typed on the slider.
+			if c.key(key).is_stop() || (typed && c.store.is_some()) {
+				glib::Propagation::Stop
+			} else {
+				glib::Propagation::Proceed
 			}
 		});
 		self.root.add_controller(keys);
@@ -934,8 +929,15 @@ impl Control {
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
-		if let Some(edit) = self.edit(None)
-			&& tab.transaction("Delete Slider", vec![edit], Some(self.pane), true)
+		if let Some(f) = &self.store {
+			f(true, None);
+			return;
+		}
+		let edit = Edit::Slider {
+			pane: self.pane,
+			edit: SliderEdit::Remove(self.index.get()),
+		};
+		if tab.transaction("Delete Slider", vec![edit], Some(self.pane), true)
 			&& let Some(l) = self.on_layer()
 		{
 			l.reload();
@@ -1300,7 +1302,7 @@ fn settings(
 	problem: usize,
 	s: Slider,
 	value: f64,
-	done: impl Fn(Slider) + 'static,
+	done: impl Fn(&DocTab, Slider) + 'static,
 ) {
 	let (fields, grid) = Fields::new(tab, problem, &s, value);
 	let (dlg, ok) = dialog(parent, "Slider Settings", &grid);
@@ -1314,7 +1316,7 @@ fn settings(
 			Ok(s) => {
 				let range = scale_of(&s).zip(value_of(&s.value));
 				let outside = range.is_some_and(|(k, v)| v < k.min || v > k.max);
-				done(s);
+				done(&tab, s);
 				let parent = win.transient_for();
 				dialogs::close_window(b);
 				if let Some(p) = parent.filter(|_| outside) {
@@ -1347,7 +1349,7 @@ impl Control {
 		}
 		let (s, v) = (self.slider.borrow().clone(), self.value.get().unwrap_or(1.0));
 		let weak = Rc::downgrade(&self.0);
-		settings(&tab, win.upcast_ref(), self.pane.problem, s, v, move |s| {
+		settings(&tab, win.upcast_ref(), self.pane.problem, s, v, move |_, s| {
 			if let Some(c) = weak.upgrade().map(Control) {
 				c.take_settings(s);
 			}
@@ -1363,7 +1365,7 @@ impl Control {
 		}
 		if self.put(&tab, "Slider Settings", s.clone(), value) {
 			self.show(s.clone());
-			glib::spawn_future_local(async move { drive(&tab, problem, s.name, &s.value).await });
+			tell_engine(&tab, problem, vec![s]);
 		}
 	}
 }
@@ -1374,18 +1376,11 @@ impl Layer {
 	/// Insert Slider: Slider Settings for a new variable, then the slider at TI's place, to be moved from there.
 	pub fn insert(&self) {
 		self.flush();
-		let Some((tab, win)) = self
-			.tab
-			.upgrade()
-			.filter(|t| !t.is_read_only())
-			.and_then(|t| Some((t.clone(), t.window()?.win.clone())))
-		else {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
-		let used: Vec<String> = self.controls().iter().map(|c| c.state().1.name).collect();
-		let s = Slider::new(&free_name(&tab, self.pane.problem, &used));
 		let weak = Rc::downgrade(&self.0);
-		settings(&tab, win.upcast_ref(), self.pane.problem, s, 1.0, move |s| {
+		ask_new(&tab, self.pane.problem, &self.controls(), move |_, s| {
 			let Some(l) = weak.upgrade().map(Layer) else { return };
 			if l.add("Insert Slider", vec![s])
 				&& let Some(c) = l.controls().pop()
@@ -1411,11 +1406,7 @@ impl Layer {
 			return false;
 		}
 		self.reload();
-		glib::spawn_future_local(async move {
-			for s in sliders {
-				drive(&tab, problem, s.name, &s.value).await;
-			}
-		});
+		tell_engine(&tab, problem, sliders);
 		true
 	}
 
@@ -1489,10 +1480,31 @@ impl Layer {
 	}
 }
 
-/// TI's name for a new slider: neither a variable of the problem nor one of `used` has it.
-pub(super) fn free_name(tab: &DocTab, problem: usize, used: &[String]) -> String {
-	let doc = tab.doc.borrow();
-	let vars = doc.problem(problem).map(|p| p.variables()).unwrap_or_default();
-	let taken = vars.iter().map(|v| v.name.as_str());
-	model::free_name(taken.chain(used.iter().map(String::as_str)))
+/// Slider Settings for a new slider on a page that has the sliders `there`; `done` gets it.
+pub(super) fn ask_new(tab: &DocTab, problem: usize, there: &[Control], done: impl Fn(&DocTab, Slider) + 'static) {
+	let Some(win) = tab.window().map(|w| w.win.clone()) else {
+		return;
+	};
+	let vars = tab
+		.doc
+		.borrow()
+		.problem(problem)
+		.map(|p| p.variables())
+		.unwrap_or_default();
+	let used = there.iter().map(|c| c.state().1.name);
+	let taken: Vec<String> = vars.into_iter().map(|v| v.name).chain(used).collect();
+	let s = Slider::new(&model::free_name(taken.iter().map(String::as_str)));
+	settings(tab, win.upcast_ref(), problem, s, 1.0, done);
+}
+
+/// Give the engine the document's values of the sliders' variables.
+pub(super) fn tell_engine(tab: &DocTab, problem: usize, sliders: Vec<Slider>) {
+	let tab = tab.clone();
+	glib::spawn_future_local(async move {
+		for s in sliders {
+			if let Some(v) = variable(&tab, problem, &s.name) {
+				drive(&tab, problem, s.name, &v.value).await;
+			}
+		}
+	});
 }
