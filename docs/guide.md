@@ -44,6 +44,8 @@ If the handheld does not show:
 - Ctrl+I adds a page. Ctrl+Page Up and Ctrl+Page Down move between pages.
 - The Page Sorter tab shows every page. Select a page there to cut, copy, paste or delete it.
 - The Keypad tab is the handheld's keypad. Its keys act on the page that has the focus.
+- The keypad's scratch key opens the Scratchpad: a Calculator page and a Graphs page outside your documents. The
+  Scratchpad keeps its contents until you close the app.
 - Ctrl+S saves. Parts of a document that you did not change are saved byte for byte as they were.
 - Save to Handheld sends the open document to a connected handheld.
 

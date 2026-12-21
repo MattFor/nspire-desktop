@@ -65,6 +65,10 @@ pub enum Popup {
 	Context,
 	/// `doc`: the Documents menu.
 	Doc,
+	/// `on`: TI's home screen.
+	Home,
+	/// `ctrl ▲`: the document's pages.
+	Sorter,
 	/// `var`: the problem's variables.
 	Variables,
 	/// The trig key.
@@ -86,7 +90,7 @@ pub enum Popup {
 /// What a key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-	/// Nothing (TI's contrast keys, the touchpad's grab).
+	/// Nothing, as in TI's software (ui-reference 12.4).
 	None,
 	/// Typed as the keyboard types it.
 	Type(&'static str),
@@ -112,16 +116,16 @@ pub enum Act {
 	Quote,
 	/// Approximate: `approx(` in text, Ctrl+Enter elsewhere (TI's ctrl enter).
 	Approx,
-	/// A new line in text; nothing in a math field (TI's ↵ on a Calculator line).
+	/// A new line in text; in a math field a new row of the matrix with the caret, else nothing.
 	Newline,
+	/// A new column of the matrix with the caret, else nothing.
+	Column,
 	/// The shift key: latched for the next key.
 	Shift,
 	/// The ctrl key: latched for the next key.
 	Ctrl,
 	/// The Caps Lock (`ctrl shift`).
 	Caps,
-	/// A TI function the app does not have yet; the key is drawn insensitive.
-	Later,
 }
 
 /// One key.
@@ -163,13 +167,6 @@ impl Key {
 		} else {
 			self.plain
 		}
-	}
-
-	/// Whether the key does anything the app has.
-	pub fn available(&self) -> bool {
-		[self.plain, self.shift, self.ctrl]
-			.iter()
-			.any(|a| !matches!(a, Act::Later | Act::None))
 	}
 }
 
@@ -229,23 +226,23 @@ const fn letter(id: &'static str, lower: &'static str, upper: &'static str, col:
 pub const KEYS: &[Key] = &[
 	// Around the touchpad.
 	key("esc", "esc", "undo", "Escape; ctrl: Undo; shift: Redo", (Top, 0, 0, 1), General, K(Escape, false, false), Action("redo"), Action("undo")),
-	key("scratchpad", "scratch", "save", "Scratchpad; ctrl: Save", (Top, 0, 1, 1), General, Act::Later, Act::None, Action("save")),
+	key("scratchpad", "scratch", "save", "Scratchpad; ctrl: Save", (Top, 0, 1, 1), General, Action("scratchpad"), Act::None, Action("save")),
 	key("tab", "tab", "", "Next field; shift: previous; ctrl: next application", (Top, 0, 2, 1), General, K(Tab, false, false), K(Tab, true, false), K(Tab, false, true)),
 	key("ctrl", "ctrl", "", "Ctrl: the function above the next key", (Top, 0, 3, 1), Ctrl, Act::Ctrl, Act::Ctrl, Act::Ctrl),
 	key("shift", "shift", "CAPS", "Shift; ctrl: Caps Lock", (Top, 1, 3, 1), General, Act::Shift, Act::Shift, Act::Caps),
-	key("up", "▲", "", "Up; ctrl: Page Sorter", (Top, 3, 0, 1), Arrow, K(Up, false, false), K(Up, true, false), Action("show-sorter")),
+	key("up", "▲", "", "Up; ctrl: Page Sorter", (Top, 3, 0, 1), Arrow, K(Up, false, false), K(Up, true, false), P(Popup::Sorter)),
 	key("left", "◀", "", "Left; ctrl: previous page", (Top, 2, 1, 1), Arrow, K(Left, false, false), K(Left, true, false), Action("prev-page")),
 	key("centerclick", "●", "", "Click", (Top, 3, 1, 1), Arrow, Act::Click, Act::Click, Act::None),
 	key("right", "▶", "", "Right; ctrl: next page", (Top, 4, 1, 1), Arrow, K(Right, false, false), K(Right, true, false), Action("next-page")),
-	key("down", "▼", "", "Down", (Top, 3, 2, 1), Arrow, K(Down, false, false), K(Down, true, false), Act::Later),
+	key("down", "▼", "", "Down; ctrl: back from the Page Sorter", (Top, 3, 2, 1), Arrow, K(Down, false, false), K(Down, true, false), Act::None),
 	key("var", "var", "sto→", "Variables; ctrl: store", (Top, 5, 3, 1), General, P(Popup::Variables), Act::None, Operator("→")),
-	key("home", "on", "", "Home screen", (Top, 6, 0, 1), General, Act::Later, Act::None, Act::None),
+	key("home", "on", "", "Home screen", (Top, 6, 0, 1), General, P(Popup::Home), Act::None, Act::None),
 	key("doc", "doc", "+page", "Documents menu; ctrl: insert a page", (Top, 6, 1, 1), General, P(Popup::Doc), Act::None, Action("insert-page")),
 	key("menu", "menu", "context", "Application menu; ctrl: context menu", (Top, 6, 2, 1), General, P(Popup::Menu), Act::None, P(Popup::Context)),
 	key("backspace", "del", "clear", "Delete; ctrl: clear the line", (Top, 6, 3, 1), General, K(BackSpace, false, false), Act::None, Act::Clear),
 	// The math block.
 	key("equal", "=", "≠≥▸", "=; ctrl: relations", (Math, 0, 0, 1), General, Operator("="), Act::None, P(Popup::Relations)),
-	key("trigpopup", "trig", "?", "Trigonometric functions; ctrl: hints", (Math, 1, 0, 1), General, P(Popup::Trig), Act::None, Act::Later),
+	key("trigpopup", "trig", "?", "Trigonometric functions; ctrl: help", (Math, 1, 0, 1), General, P(Popup::Trig), Act::None, Action("help")),
 	digit("seven", "7", 2, 0, K(Home, false, false)),
 	digit("eight", "8", 3, 0, Act::None),
 	digit("nine", "9", 4, 0, K(PageUp, false, false)),
@@ -289,7 +286,7 @@ pub const KEYS: &[Key] = &[
 	letter("lcl", "l", "L", 5, 1, 'l'),
 	letter("lcm", "m", "M", 6, 1, 'm'),
 	letter("lcn", "n", "N", 7, 1, 'n'),
-	key("flagpopup", "⚑", "⊞", "Flags; ctrl: Math Templates", (Alpha, 8, 1, 1), Letter, Act::Later, Act::None, P(Popup::Templates)),
+	key("flagpopup", "⚑", "⊞", "ctrl: Math Templates", (Alpha, 8, 1, 1), Letter, Act::None, Act::None, P(Popup::Templates)),
 	key("comma", ",", "", "Comma", (Alpha, 0, 2, 1), Letter, Type(","), Act::None, Act::None),
 	letter("lco", "o", "O", 1, 2, 'o'),
 	letter("lcp", "p", "P", 2, 2, 'p'),
@@ -298,7 +295,7 @@ pub const KEYS: &[Key] = &[
 	letter("lcs", "s", "S", 5, 2, 's'),
 	letter("lct", "t", "T", 6, 2, 't'),
 	letter("lcu", "u", "U", 7, 2, 'u'),
-	key("return", "↵", "", "New line", (Alpha, 8, 2, 1), Letter, Act::Newline, Act::None, Act::None),
+	key("return", "↵", "", "New line, new matrix row; shift: new matrix column", (Alpha, 8, 2, 1), Letter, Act::Newline, Act::Column, Act::None),
 	letter("lcv", "v", "V", 1, 3, 'v'),
 	letter("lcw", "w", "W", 2, 3, 'w'),
 	letter("lcx", "x", "X", 3, 3, 'x'),
@@ -351,11 +348,9 @@ mod tests {
 		assert_eq!(a.act(false, false), Type("a"));
 		assert_eq!(a.act(true, false), Type("A"));
 		assert_eq!(a.act(true, true), Act::CtrlLetter('a'));
-		// Only keys whose functions the app lacks are drawn insensitive.
-		let off: Vec<&str> = KEYS.iter().filter(|k| !k.available()).map(|k| k.id).collect();
-		assert_eq!(off, ["home"]);
-		// TI's ctrl ▲ shows the page sorter inside the screen; here the Page Sorter pane.
-		assert_eq!(KEYS.iter().find(|k| k.id == "up").unwrap().ctrl, Action("show-sorter"));
+		// Every key does something.
+		let idle = |k: &&Key| [k.plain, k.shift, k.ctrl].iter().all(|a| *a == Act::None);
+		assert_eq!(KEYS.iter().find(idle).map(|k| k.id), None);
 		// Templates point at the palette entries they name.
 		let palette = nspire_math::edit::palette();
 		for (id, name) in [

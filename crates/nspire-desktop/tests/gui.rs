@@ -3921,14 +3921,7 @@ fn editor_keypad(c: &Ctx) -> Result<(), String> {
 	c.h.shot("42-keypad-dark.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
-	c.wait("closed", || w.document_titles().len() == open)?;
-	// ctrl ▲ shows the Page Sorter, as TI's shows its page sorter.
-	key("ctrl")?.emit_clicked();
-	key("up")?.emit_clicked();
-	c.wait("ctrl up shows the sorter", || {
-		w.toolbox_page().as_deref() == Some("sorter")
-	})?;
-	Ok(())
+	c.wait("closed", || w.document_titles().len() == open)
 }
 
 fn editor_layouts(c: &Ctx) -> Result<(), String> {
@@ -4273,6 +4266,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("utilities_categories", utilities::utilities_categories),
 		("utilities_accordion", utilities::utilities_accordion),
 		("calculator_wide_items", calculator::calculator_wide_items),
+		("keypad_screens", calculator::keypad_screens),
 		("utilities_template_fields", utilities::utilities_template_fields),
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),

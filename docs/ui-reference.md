@@ -760,49 +760,68 @@ Keys on an empty Calculator entry line, observed with `drv-keypad-pass.sh` (6.3,
 function known only from the key's id in TI's keypad image (`NSPIRE_KEY_<PLAIN>_<SHIFT>_<CTRL>`); nothing
 visible happened on the entry line.
 
-| Key       | Plain                                                      | shift                  | ctrl                                      |
-|-----------|------------------------------------------------------------|------------------------|-------------------------------------------|
-| `esc`     | Escape                                                     | Redo `[id]`            | Undo                                      |
-| `tab`     | next field                                                 | previous field `[id]`  | next application on the page `[id]`       |
-| `var`     | Variables popup                                            |                        | `Ans→`                                    |
-| `del`     | Backspace                                                  |                        | clear the line, also a one-line note      |
-| `doc`     | Documents popup                                            |                        | insert a page `[id]`                      |
-| `menu`    | application menu popup                                     |                        | context menu popup                        |
-| `◀` `▶`   | move                                                       | select `[id]`          | previous / next page `[id]`               |
-| `▲` `▼`   | move, select history                                       | select `[id]`          | page sorter inside the screen; `▼` `[id]` |
-| `=`       | `Ans=`                                                     |                        | relations popup `>` `<` `≠` `≥` `≤`       |
-| `trig`    | popup of the 12 trig functions                             |                        | hints (a page of TI's text)               |
-| `7 9 1 3` | digit                                                      |                        | Home, Page Up, End, Page Down `[id]`      |
-| `4` `6`   | digit                                                      |                        | group / ungroup pages `[id]`              |
-| `⊞`       | Math Templates popup                                       |                        | `:=`                                      |
-| `catalog` | Catalog popup                                              |                        | symbols popup                             |
-| `^`       | `Ans^()`, caret in the exponent                            |                        | nth root template                         |
-| `x²`      | `Ans^(2)`, caret after the 2                               |                        | square root template                      |
-| `×`       | `Ans*`                                                     |                        | `""` in the Calculator, `"` in Notes text |
-| `÷`       | `Ans/`: a plain slash, no fraction                         | `\`                    | fraction template                         |
-| `eˣ`      | U+F03F and an exponent                                     |                        | `ln()`                                    |
-| `10ˣ`     | `10^()`                                                    |                        | `log()`                                   |
-| `+` `−`   | `Ans+`, `Ans-`                                             | `∫(,)`, the derivative | contrast `[id]`                           |
-| `(` `)`   | `()`                                                       |                        | `[]`, `{}`                                |
-| `(−)`     | `−` (U+2212)                                               |                        | `Ans`                                     |
-| `enter`   | evaluate                                                   | `[id]`                 | approximate; `approx(` in Notes text      |
-| `EE`      | U+F000                                                     |                        | `[id]`                                    |
-| letters   | lower case                                                 | upper case             | the Ctrl+letter shortcut `[id]`           |
-| `↵`       | nothing in the Calculator, also on `12`; new line in Notes | column template `[id]` |                                           |
-| `space`   | space                                                      |                        | `_`                                       |
-| `⚑`       | nothing                                                    |                        | template palette `[id]`                   |
-| `on`      | home screen                                                | page bar `[id]`        | off `[id]`                                |
-| `scratch` | Scratchpad                                                 |                        | save `[id]`                               |
-| `●`       | click                                                      |                        | grab `[id]`                               |
-| `.`       | decimal point                                              |                        | data sample trigger `[id]`                |
+| Key       | Plain                                                                             | shift                                  | ctrl                                                                          |
+|-----------|-----------------------------------------------------------------------------------|----------------------------------------|-------------------------------------------------------------------------------|
+| `esc`     | Escape                                                                            | Redo `[id]`                            | Undo                                                                          |
+| `tab`     | next field                                                                        | previous field `[id]`                  | next application on the page `[id]`                                           |
+| `var`     | Variables popup                                                                   |                                        | `Ans→`                                                                        |
+| `del`     | Backspace                                                                         |                                        | clear the line, also a one-line note                                          |
+| `doc`     | Documents popup                                                                   |                                        | insert a page `[id]`                                                          |
+| `menu`    | application menu popup                                                            |                                        | context menu popup                                                            |
+| `◀` `▶`   | move                                                                              | select `[id]`                          | previous / next page `[id]`                                                   |
+| `▲` `▼`   | move, select history                                                              | select `[id]`                          | `▲` page sorter inside the screen; `▼` back from it to the page, else nothing |
+| `=`       | `Ans=`                                                                            |                                        | relations popup `>` `<` `≠` `≥` `≤`                                           |
+| `trig`    | popup of the 12 trig functions                                                    |                                        | an in-page window of TI's hints                                               |
+| `7 9 1 3` | digit                                                                             |                                        | Home, Page Up, End, Page Down `[id]`                                          |
+| `4` `6`   | digit                                                                             |                                        | group / ungroup pages `[id]`                                                  |
+| `⊞`       | Math Templates popup                                                              |                                        | `:=`                                                                          |
+| `catalog` | Catalog popup                                                                     |                                        | symbols popup                                                                 |
+| `^`       | `Ans^()`, caret in the exponent                                                   |                                        | nth root template                                                             |
+| `x²`      | `Ans^(2)`, caret after the 2                                                      |                                        | square root template                                                          |
+| `×`       | `Ans*`                                                                            |                                        | `""` in the Calculator, `"` in Notes text                                     |
+| `÷`       | `Ans/`: a plain slash, no fraction                                                | `\`                                    | fraction template                                                             |
+| `eˣ`      | U+F03F and an exponent                                                            |                                        | `ln()`                                                                        |
+| `10ˣ`     | `10^()`                                                                           |                                        | `log()`                                                                       |
+| `+` `−`   | `Ans+`, `Ans-`                                                                    | `∫(,)`, the derivative                 | nothing (the handheld's contrast)                                             |
+| `(` `)`   | `()`                                                                              |                                        | `[]`, `{}`                                                                    |
+| `(−)`     | `−` (U+2212)                                                                      |                                        | `Ans`                                                                         |
+| `enter`   | evaluate                                                                          | `[id]`                                 | approximate; `approx(` in Notes text                                          |
+| `EE`      | U+F000                                                                            |                                        | `[id]`                                                                        |
+| letters   | lower case                                                                        | upper case                             | the Ctrl+letter shortcut `[id]`                                               |
+| `↵`       | nothing in the Calculator, also on `12`; a new row in a matrix; new line in Notes | a new column in a matrix, else nothing |                                                                               |
+| `space`   | space                                                                             |                                        | `_`                                                                           |
+| `⚑`       | nothing                                                                           |                                        | template palette `[id]`                                                       |
+| `on`      | home screen; again: back to the page                                              | nothing (`[id]` page bar)              | nothing (`[id]` off)                                                          |
+| `scratch` | Scratchpad; again: its other page                                                 |                                        | save `[id]`                                                                   |
+| `●`       | click                                                                             |                                        | nothing on a Calculator (`[id]` grab)                                         |
+| `.`       | decimal point                                                                     |                                        | nothing without a running collection (`[id]` data sample trigger)             |
 
 The popups are grids the keypad drives: arrows move, `enter` takes, `esc` closes. `trig` is 6 × 2 (`sin(` …
 `cot(`, then the `⁻¹` forms), `π▸` holds π, e, ∞, i, θ, °, ʳ, ᵍ and ′, `?!▸` 11 punctuation marks, and
 `ctrl catalog` 55 symbols in 11 columns. Menus (`menu`, `ctrl menu`, `doc`) take an item's number or letter.
 
 Nspire Desktop draws its own keypad (no TI faceplate) and replays each key on the field with the keyboard.
-`ctrl ▲` shows the Page Sorter pane. Keys with no desktop counterpart stay without a function: `on` (drawn
-off), `scratch`, `ctrl trig`, `ctrl ▼`, `shift on`, `ctrl on`, `ctrl ●`, `ctrl .`, `shift ↵`, `ctrl +`/`−`.
+`ctrl trig` opens the app's own guide. The keys that do nothing in TI's software do nothing here either: `ctrl +`,
+`ctrl −`, `ctrl .`, `ctrl ●`, `shift on`, `ctrl on` and `⚑`.
+
+#### 12.4.1 Home screen, page sorter and Scratchpad
+
+Observed 2026-12-21 in 6.3 **[TI]**, with the keypad's keys on a Calculator page. All three take the place of the page
+in the work area; the toolbox, the menus and the document's tab stay as they are.
+
+- **Home screen** (`on`): under `Scratchpad` the items `A Calculate` and `B Graph`; under `Documents` the items `1 New`,
+  `2 Browse`, `3 Recent...` (grey without a recent document), `4 Current` and `5 Settings...`. Seven application icons
+  stand below: Calculator, Graphs, Geometry, Lists & Spreadsheet, Data & Statistics, Notes, Vernier DataQuest.
+- **Page sorter** (`ctrl ▲`): the document's name with `*` when it has changes, then each problem as a heading that
+  folds, with a picture of each of its pages and their number.
+- **Scratchpad** (`scratch`): a Calculator page and a Graphs page outside the document, with a tab for each and an X
+  that closes it. `scratch` changes between the two.
+
+Nspire Desktop shows the home screen and the page sorter as keypad popups over the page. The keypad's arrows, `enter`,
+`esc` and TI's keys drive them. An application of the home screen goes on a page of the document shown last. The Scratchpad
+is a document tab of its own with the two pages `Calculate` and `Graph`. It never asks to be saved, and closing its tab
+keeps its contents until the app ends. File ▸ Save turns it into a document; the next Scratchpad is empty.
+
 A realistic later phase for us: a "Handheld view" pane that mirrors the real handheld's screen by repeated
 screenshots, with an on-screen keypad that sends key presses (the protocol has a key-press service, 0x4042, see
 the driver's `docs/protocol.md` §11). That gives the SmartView workflow without a document engine.

@@ -9,6 +9,8 @@ use std::rc::Rc;
 use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+use nspire_doc::PageId;
+use nspire_math::edit::Editor;
 
 use super::mathview::MathEdit;
 use super::window::{WeakWindow, Window};
@@ -179,6 +181,9 @@ enum Run {
 	Template(usize),
 	Catalog(String),
 	Popup(Popup),
+	Page(PageId),
+	/// `insert-` and an application: on a page of the document shown last, a new one when none is open.
+	App(&'static str),
 }
 
 /// One popup entry.
@@ -206,7 +211,7 @@ struct Open {
 impl Open {
 	/// Menus pick by key; lists jump to the first entry with a letter.
 	fn picks(&self) -> bool {
-		matches!(self.kind, Popup::Menu | Popup::Context | Popup::Doc)
+		matches!(self.kind, Popup::Menu | Popup::Context | Popup::Doc | Popup::Home)
 	}
 
 	fn jumps(&self) -> bool {
@@ -386,7 +391,6 @@ impl Keypad {
 			.tooltip_text(k.tip)
 			.focusable(false)
 			.focus_on_click(false)
-			.sensitive(k.available())
 			.build();
 		b.set_widget_name(k.id);
 		b.add_css_class("keypad-key");
@@ -503,12 +507,12 @@ impl Keypad {
 		let win: &gtk::Window = w.win.upcast_ref();
 		if !matches!(
 			act,
-			Act::None | Act::Later | Act::Shift | Act::Ctrl | Act::Caps | Act::Click
+			Act::None | Act::Shift | Act::Ctrl | Act::Caps | Act::Click
 		) {
 			self.focus_document(w);
 		}
 		match act {
-			Act::None | Act::Later | Act::Shift | Act::Ctrl | Act::Caps | Act::Click => {}
+			Act::None | Act::Shift | Act::Ctrl | Act::Caps | Act::Click => {}
 			Act::Type(s) => {
 				let letter = s.len() == 1 && s.chars().all(|c| c.is_ascii_lowercase());
 				if letter && self.caps.get() {
@@ -552,9 +556,13 @@ impl Keypad {
 					type_text(win, "\"");
 				}
 			}
-			Act::Newline => {
-				if math_focus(win).is_none() {
-					press(win, gdk::Key::Return, gdk::ModifierType::empty());
+			Act::Newline => match math_focus(win).filter(MathEdit::is_editable) {
+				Some(e) => _ = e.edit(Editor::add_matrix_row),
+				None => _ = press(win, gdk::Key::Return, gdk::ModifierType::empty()),
+			},
+			Act::Column => {
+				if let Some(e) = math_focus(win).filter(MathEdit::is_editable) {
+					e.edit(Editor::add_matrix_column);
 				}
 			}
 			Act::Approx => {
@@ -584,17 +592,20 @@ impl Keypad {
 		self.close();
 		// The popup reads which actions are enabled; a selection change may not have reached them yet.
 		w.update_actions();
-		let Some(tab) = w.current_tab() else { return };
+		let tab = w.current_tab();
 		self.focus_document(w);
 		let numbered = |m: &gio::MenuModel| menu_items(w, m);
-		let (items, cols) = match kind {
-			Popup::Menu => (
+		let (items, cols) = match (kind, &tab) {
+			(Popup::Home, _) => (home_items(w), 1),
+			(_, None) => return,
+			(Popup::Menu, Some(tab)) => (
 				tab.tools_menu().map(|m| numbered(m.upcast_ref())).unwrap_or_default(),
 				1,
 			),
-			Popup::Context => (context_items(&tab), 1),
-			Popup::Doc => (numbered(w.doc_menu().upcast_ref()), 1),
-			Popup::Variables => {
+			(Popup::Context, Some(tab)) => (context_items(tab), 1),
+			(Popup::Doc, _) => (numbered(w.doc_menu().upcast_ref()), 1),
+			(Popup::Sorter, Some(tab)) => (page_items(tab), 3),
+			(Popup::Variables, Some(tab)) => {
 				let menu = tab.calc_view().map(|v| v.variables_menu()).unwrap_or_else(|| {
 					let m = gio::Menu::new();
 					m.append(Some("<none>"), Some("win.unavailable"));
@@ -606,7 +617,7 @@ impl Keypad {
 				}
 				(items, 1)
 			}
-			Popup::Templates => (
+			(Popup::Templates, _) => (
 				nspire_math::edit::palette()
 					.iter()
 					.enumerate()
@@ -619,7 +630,7 @@ impl Keypad {
 					.collect(),
 				7,
 			),
-			Popup::Catalog => (
+			(Popup::Catalog, _) => (
 				crate::model::catalog::catalog()
 					.into_iter()
 					.map(|r| Item {
@@ -667,18 +678,30 @@ impl Keypad {
 		} else {
 			popover.set_child(Some(&grid));
 		}
-		popover.set_parent(&tab.root);
-		if let Some(b) = GtkWindowExt::focus(&w.win).and_then(|f| f.compute_bounds(&tab.root)) {
+		let over: &gtk::Widget = tab.as_ref().map_or(self.root.upcast_ref(), |t| t.root.upcast_ref());
+		popover.set_parent(over);
+		// TI's home screen and page sorter cover the page; the others open at the field with the keyboard.
+		let field = GtkWindowExt::focus(&w.win).and_then(|f| f.compute_bounds(over));
+		if matches!(kind, Popup::Home | Popup::Sorter) {
+			popover.set_pointing_to(Some(&gdk::Rectangle::new(0, 0, over.width().max(1), 1)));
+		} else if let Some(b) = field {
 			let r = gdk::Rectangle::new(b.x() as i32, b.y() as i32, b.width().max(1.0) as i32, b.height() as i32);
 			popover.set_pointing_to(Some(&r));
 		}
+		let sel = match (kind, &tab) {
+			(Popup::Sorter, Some(t)) => items
+				.iter()
+				.position(|i| matches!(i.run, Run::Page(p) if p == t.page()))
+				.unwrap_or(0),
+			_ => 0,
+		};
 		*self.popup.borrow_mut() = Some(Open {
 			kind,
 			popover: popover.clone(),
 			grid,
 			cols,
 			items,
-			sel: 0,
+			sel,
 			back: Vec::new(),
 		});
 		self.fill();
@@ -703,10 +726,24 @@ impl Keypad {
 			o.grid.remove(&c);
 		}
 		let palette = (o.kind == Popup::Templates).then(nspire_math::edit::palette);
-		let mut chosen = None;
+		let tab = self.window().and_then(|w| w.current_tab());
+		let mut pictures = match (o.kind, tab) {
+			(Popup::Sorter, Some(t)) => t.page_pictures(),
+			_ => Vec::new(),
+		}
+		.into_iter();
 		for (i, item) in o.items.iter().enumerate() {
 			let child: gtk::Widget = match (&palette, &item.run) {
 				(Some(p), Run::Template(t)) => super::mathview::MathEdit::display(p[*t].row.clone()).upcast(),
+				(_, Run::Page(_)) => {
+					let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+					b.append(&gtk::Label::builder().label(&item.label).xalign(0.0).build());
+					if let Some((_, picture)) = pictures.next() {
+						picture.set_margin_start(0);
+						b.append(&picture);
+					}
+					b.upcast()
+				}
 				_ => {
 					let arrow = if matches!(item.run, Run::Submenu(_)) {
 						"  \u{25B8}"
@@ -730,10 +767,6 @@ impl Keypad {
 				.tooltip_text(item.label.as_str())
 				.css_classes(["flat"])
 				.build();
-			if i == o.sel {
-				b.add_css_class("keypad-sel");
-				chosen = Some(b.clone());
-			}
 			let weak = Rc::downgrade(&self.0);
 			b.connect_clicked(move |_| {
 				let Some(kp) = weak.upgrade().map(Keypad) else { return };
@@ -746,6 +779,26 @@ impl Keypad {
 			});
 			let (col, row) = (i % o.cols, i / o.cols);
 			o.grid.attach(&b, col as i32, row as i32, 1, 1);
+		}
+		drop(popup);
+		self.mark();
+	}
+
+	/// Mark the chosen entry.
+	fn mark(&self) {
+		let popup = self.popup.borrow();
+		let Some(o) = popup.as_ref() else { return };
+		let mut chosen = None;
+		let mut next = o.grid.first_child();
+		for i in 0.. {
+			let Some(b) = next else { break };
+			next = b.next_sibling();
+			if i == o.sel {
+				b.add_css_class("keypad-sel");
+				chosen = Some(b);
+			} else {
+				b.remove_css_class("keypad-sel");
+			}
 		}
 		// Keep the chosen entry in view in a scrolled list.
 		if let (Some(b), Some(scroll)) = (
@@ -785,7 +838,7 @@ impl Keypad {
 				let n = o.items.len() as isize;
 				o.sel = (o.sel as isize + d).rem_euclid(n.max(1)) as usize;
 			}
-			self.fill();
+			self.mark();
 		};
 		match act {
 			Act::Key(Nav::Escape, ..) => self.back_or_close(),
@@ -837,7 +890,7 @@ impl Keypad {
 			if picks {
 				self.take(w);
 			} else {
-				self.fill();
+				self.mark();
 			}
 		}
 		true
@@ -894,8 +947,76 @@ impl Keypad {
 				let _ = WidgetExt::activate_action(&w.win, "win.catalog-insert", Some(&text.to_variant()));
 			}
 			Run::Popup(p) => self.open(w, p),
+			Run::Page(p) => {
+				if let Some(t) = w.current_tab() {
+					t.go_to(p);
+					t.focus_page();
+				}
+			}
+			Run::App(insert) => {
+				match w.last_document() {
+					Some(t) => w.show_tab(&t),
+					None => _ = w.new_document(),
+				}
+				w.activate(insert);
+			}
 		}
 	}
+}
+
+/// `on`: TI's home screen as a list, with its keys: the Scratchpad, the document commands, then the applications.
+fn home_items(w: &Window) -> Vec<Item> {
+	let m = gio::Menu::new();
+	let add = |key: &str, label: &str, action: &str| {
+		let i = gio::MenuItem::new(Some(label), Some(action));
+		i.set_attribute_value("key", Some(&key.to_variant()));
+		m.append_item(&i);
+	};
+	add("A", "Scratchpad: Calculate", "win.scratchpad-calculate");
+	add("B", "Scratchpad: Graph", "win.scratchpad-graph");
+	add("1", "New", "win.new");
+	add("2", "Browse", "win.show-explorer");
+	if w.recent_menu.n_items() == 0 {
+		add("3", "Recent", "win.unavailable");
+	} else {
+		let i = gio::MenuItem::new_submenu(Some("Recent"), &w.recent_menu);
+		i.set_attribute_value("key", Some(&"3".to_variant()));
+		m.append_item(&i);
+	}
+	add("4", "Current", "win.last-document");
+	add("5", "Settings...", "win.preferences");
+	let mut items = menu_items(w, m.upcast_ref());
+	items.extend(
+		[
+			("Calculator", "insert-calculator"),
+			("Graphs", "insert-graphs"),
+			("Geometry", "insert-geometry"),
+			("Lists & Spreadsheet", "insert-lists"),
+			("Data & Statistics", "insert-datastats"),
+			("Notes", "insert-notes"),
+		]
+		.map(|(label, insert)| Item {
+			label: label.to_owned(),
+			key: None,
+			enabled: true,
+			run: Run::App(insert),
+		}),
+	);
+	items
+}
+
+/// `ctrl ▲`: the document's pages.
+fn page_items(tab: &super::editor::DocTab) -> Vec<Item> {
+	let doc = tab.doc.borrow();
+	doc.problems()
+		.flat_map(|p| p.pages().map(|p| p.id()).collect::<Vec<_>>())
+		.map(|id| Item {
+			label: crate::model::doc::page_label(id),
+			key: None,
+			enabled: true,
+			run: Run::Page(id),
+		})
+		.collect()
 }
 
 /// A menu model's entries, sections flattened, numbered as TI numbers menus (its `key` attribute, else 1-9 then

@@ -574,9 +574,13 @@ impl DocTab {
 		self.is_file(path) && self.seen.borrow().as_ref().is_some_and(|s| s.changed(path))
 	}
 
-	/// Whether there are unsaved changes.
+	/// Whether there are unsaved changes. The Scratchpad never asks to be saved.
 	pub fn dirty(&self) -> bool {
-		self.steps.borrow().dirty()
+		self.steps.borrow().dirty() && !self.is_scratchpad()
+	}
+
+	fn is_scratchpad(&self) -> bool {
+		self.window().is_some_and(|w| w.is_scratchpad(self))
 	}
 
 	/// The page shown.
@@ -1135,7 +1139,6 @@ impl DocTab {
 		*self.views.borrow_mut() = views;
 		*self.frames.borrow_mut() = frames;
 		self.mark_active();
-		self.page_label.set_label(&model::page_label(page));
 		self.refresh_window();
 		self.focus_page();
 	}
@@ -1184,6 +1187,12 @@ impl DocTab {
 	}
 
 	pub(super) fn refresh_window(&self) {
+		let page = self.page.get();
+		let scratch = super::scratchpad::PAGES
+			.get(page.page)
+			.filter(|_| self.is_scratchpad());
+		self.page_label
+			.set_label(&scratch.map_or_else(|| model::page_label(page), |s| (*s).to_owned()));
 		self.tab_label.set_label(&self.display_name());
 		self.title.set_label(&self.display_name());
 		self.angle.set_label(self.angle_shown());
@@ -1930,6 +1939,19 @@ impl DocTab {
 		stamp
 	}
 
+	/// The Page Sorter's key of page `id`, the `nth` page that shows the same.
+	fn page_key(&self, id: PageId, nth: usize) -> RowKey {
+		if id == self.page.get() {
+			return RowKey::Shown;
+		}
+		let stamp = self.stamp(id);
+		RowKey::Page {
+			stamp,
+			nth,
+			picture: self.thumbs.borrow().contains_key(&stamp),
+		}
+	}
+
 	/// Bring the Page Sorter up to date: problems with their pages, the current page selected. A row whose page did
 	/// not change stays, also where pages before it came or went.
 	pub fn fill_sorter(&self, list: &gtk::ListBox) {
@@ -1951,18 +1973,12 @@ impl DocTab {
 			rows.push(row);
 			for page in problem.pages() {
 				let id = page.id();
-				let key = if id == self.page.get() {
-					RowKey::Shown
-				} else {
-					let stamp = self.stamp(id);
-					let nth = seen.entry(stamp).or_default();
-					*nth += 1;
-					RowKey::Page {
-						stamp,
-						nth: *nth,
-						picture: self.thumbs.borrow().contains_key(&stamp),
-					}
-				};
+				let mut key = self.page_key(id, 1);
+				if let RowKey::Page { stamp, nth, .. } = &mut key {
+					let n = seen.entry(*stamp).or_default();
+					*n += 1;
+					*nth = *n;
+				}
 				let row = old
 					.remove(&key)
 					.unwrap_or_else(|| self.page_row(key, &page, &mut saved));
@@ -2148,7 +2164,10 @@ impl DocTab {
 		if !self.is_read_only() {
 			let drag = gtk::DragSource::new();
 			drag.set_actions(gtk::gdk::DragAction::MOVE);
-			drag.connect_prepare(|d, _, _| {
+			let weak = self.downgrade();
+			drag.connect_prepare(move |d, _, _| {
+				// The Scratchpad keeps its two pages.
+				weak.upgrade().filter(|t| !t.is_scratchpad())?;
 				let id = row_page(&d.widget()?)?;
 				let value = format!("{}:{}", id.problem, id.page);
 				Some(gtk::gdk::ContentProvider::for_value(&value.to_value()))
@@ -2176,6 +2195,19 @@ impl DocTab {
 			zoom,
 			views: Vec::new(),
 		}
+	}
+
+	/// Every page with its Page Sorter picture, for the keypad's page sorter.
+	pub fn page_pictures(&self) -> Vec<(PageId, gtk::Widget)> {
+		let doc = self.doc.borrow();
+		let mut saved = None;
+		doc.problems()
+			.flat_map(|p| p.pages().map(|p| (p.id(), p.layout())).collect::<Vec<_>>())
+			.map(|(id, layout)| {
+				let (picture, _) = self.thumbnail(&self.page_key(id, 1), id, layout, &mut saved);
+				(id, picture.upcast())
+			})
+			.collect()
 	}
 
 	/// The Page Sorter's picture of page `id`: the page itself when it is the one shown, else the page as it was

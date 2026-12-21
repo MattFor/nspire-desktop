@@ -89,6 +89,10 @@ pub struct Inner {
 	tiles_menu: gio::Menu,
 	handheld_page: gtk::Box,
 	docs: RefCell<Vec<DocTab>>,
+	/// The Scratchpad once it was opened, also while its tab is closed.
+	pub(super) scratchpad: RefCell<Option<DocTab>>,
+	/// The document shown last that is not the Scratchpad.
+	pub(super) last_document: RefCell<Option<super::editor::WeakTab>>,
 	untitled: Cell<usize>,
 	status: Status,
 	toast: Toast,
@@ -110,7 +114,7 @@ pub struct Inner {
 	paned: gtk::Paned,
 	/// The sidebar width the user chose; a tab that needs more gets more while it shows.
 	sidebar_width: Cell<i32>,
-	recent_menu: gio::Menu,
+	pub(super) recent_menu: gio::Menu,
 	docs_menu: gio::Menu,
 	actions: RefCell<HashMap<&'static str, gio::SimpleAction>>,
 	closing: Cell<bool>,
@@ -810,6 +814,8 @@ impl Window {
 			tiles_menu,
 			handheld_page,
 			docs: RefCell::new(Vec::new()),
+			scratchpad: RefCell::new(None),
+			last_document: RefCell::new(None),
 			untitled: Cell::new(0),
 			status,
 			toast,
@@ -1228,6 +1234,10 @@ impl Window {
 		self.add_action("new", |w| {
 			w.new_document();
 		});
+		self.add_action("scratchpad", Window::toggle_scratchpad);
+		self.add_action("scratchpad-calculate", |w| w.show_scratchpad(Some(0)));
+		self.add_action("scratchpad-graph", |w| w.show_scratchpad(Some(1)));
+		self.add_action("last-document", Window::show_last_document);
 		self.add_doc_action("save", |w, t| {
 			let t = t.clone();
 			w.spawn(|w| async move {
@@ -3107,6 +3117,8 @@ impl Window {
 		let tab = self.current_tab();
 		let doc = tab.is_some();
 		let editable = tab.as_ref().is_some_and(|t| !t.is_read_only());
+		// The Scratchpad keeps its two pages.
+		let paged = editable && !tab.as_ref().is_some_and(|t| self.is_scratchpad(t));
 		let (undo, redo) = tab.as_ref().map_or((false, false), DocTab::can_undo_redo);
 		let (prev, next) = tab.as_ref().map_or((false, false), DocTab::can_step);
 		let kind = tab.as_ref().and_then(DocTab::active_kind);
@@ -3126,9 +3138,9 @@ impl Window {
 				.is_some_and(|v| v.in_math_box());
 		let pages = self.sorter_tab().is_some();
 		let lists = self.cells().is_some();
-		let clip = editable && (self.page_clip.borrow().is_some() || self.problem_clip.borrow().is_some());
+		let clip = paged && (self.page_clip.borrow().is_some() || self.problem_clip.borrow().is_some());
 		// A document keeps its last problem.
-		let problems = editable && tab.as_ref().is_some_and(|t| t.doc.borrow().problem_count() > 1);
+		let problems = paged && tab.as_ref().is_some_and(|t| t.doc.borrow().problem_count() > 1);
 		let (layout, panes, next_panes) = tab
 			.as_ref()
 			.map_or((nspire_doc::Layout::SINGLE, 0, None), DocTab::layout_info);
@@ -3151,12 +3163,12 @@ impl Window {
 			(
 				"rename",
 				if pages {
-					editable
+					paged
 				} else {
 					in_folder && sel.len() == 1 && files
 				},
 			),
-			("cut", editable && (pages || lists)),
+			("cut", (pages && paged) || (lists && editable)),
 			(
 				"copy",
 				if pages {
@@ -3175,18 +3187,18 @@ impl Window {
 						|| !self.clipboard.borrow().is_empty() && self.drop_target(&pane).is_some()
 				},
 			),
-			("delete", if pages { editable } else { in_folder && files }),
-			("cut-page", editable),
+			("delete", if pages { paged } else { in_folder && files }),
+			("cut-page", paged),
 			("copy-page", doc),
 			("paste-page", clip),
-			("rename-problem", editable),
+			("rename-problem", paged),
 			("cut-problem", problems),
 			("copy-problem", doc),
 			("delete-problem", problems),
 			("select-app", panes >= 1),
-			("swap-app", editable && panes >= 2),
-			("delete-app", editable && panes >= 1),
-			("group", editable && next_panes.is_some_and(|m| panes + m <= 4)),
+			("swap-app", paged && panes >= 2),
+			("delete-app", paged && panes >= 1),
+			("group", paged && next_panes.is_some_and(|m| panes + m <= 4)),
 			("ungroup", editable && panes >= 2),
 			(
 				"convert-handheld",
@@ -3215,6 +3227,7 @@ impl Window {
 			("copyright", doc),
 			// Any open document, also while the Handheld tab is the one shown.
 			("tiles", !self.docs.borrow().is_empty()),
+			("last-document", self.last_document().is_some()),
 			("install-os", handheld),
 			("check-os-update", handheld),
 			("handheld-info", handheld),
@@ -3231,25 +3244,25 @@ impl Window {
 			("redo", redo),
 			("prev-page", prev),
 			("next-page", next),
-			("insert-problem", doc && editable),
-			("insert-page", doc && editable),
-			("insert-calculator", doc && editable),
-			("insert-graphs", doc && editable),
-			("insert-geometry", doc && editable),
-			("insert-notes", doc && editable),
-			("insert-lists", doc && editable),
-			("insert-datastats", doc && editable),
-			("insert-dataquest", doc && editable),
-			("insert-python", doc && editable),
-			("insert-program", doc && editable),
-			("program-open", doc && editable),
-			("program-import", doc && editable),
+			("insert-problem", paged),
+			("insert-page", paged),
+			("insert-calculator", paged),
+			("insert-graphs", paged),
+			("insert-geometry", paged),
+			("insert-notes", paged),
+			("insert-lists", paged),
+			("insert-datastats", paged),
+			("insert-dataquest", paged),
+			("insert-python", paged),
+			("insert-program", paged),
+			("program-open", paged),
+			("program-import", paged),
 			("program-view", doc),
-			("insert-script", doc && editable),
-			("insert-widget", doc && editable),
+			("insert-script", paged),
+			("insert-widget", paged),
 			("edit-script", editable && is(nspire_doc::AppKind::Lua)),
-			("insert-shell", doc && editable),
-			("delete-page", doc && editable),
+			("insert-shell", paged),
+			("delete-page", paged),
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
 			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
@@ -3348,7 +3361,7 @@ impl Window {
 		// A layout needs room for the page's applications; the current one is disabled, as in TI's pictures.
 		let layouts = LAYOUTS.iter().map(|&(name, _, l)| {
 			let slots = crate::model::doc::layout_slots(l.code).unwrap_or(0);
-			(name, editable && panes <= slots && (slots == 1 || layout != l))
+			(name, paged && panes <= slots && (slots == 1 || layout != l))
 		});
 		let template = tab.as_ref().and_then(|t| t.notes_view()).map(|v| v.template());
 		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes), template);
@@ -3472,6 +3485,10 @@ impl Window {
 	pub fn add_tab(&self, tab: &DocTab) {
 		let label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		label.append(&gtk::Image::from_icon_name("nspire-document-symbolic"));
+		// The Scratchpad's tab was closed before: its name is still in the old label.
+		if let Some(old) = tab.tab_label.parent().and_downcast::<gtk::Box>() {
+			old.remove(&tab.tab_label);
+		}
 		label.append(&tab.tab_label);
 		let close = gtk::Button::builder()
 			.icon_name("window-close-symbolic")
@@ -3869,8 +3886,11 @@ impl Window {
 			let i = current.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1);
 			a.set_state(&i.to_variant());
 		}
-		self.tiles
-			.mark(current.and_then(|i| self.docs.borrow().get(i).cloned()).as_ref());
+		let tab = current.and_then(|i| self.docs.borrow().get(i).cloned());
+		if let Some(t) = tab.as_ref().filter(|t| !self.is_scratchpad(t)) {
+			*self.last_document.borrow_mut() = Some(t.downgrade());
+		}
+		self.tiles.mark(tab.as_ref());
 		self.refresh_document_ui(true);
 	}
 

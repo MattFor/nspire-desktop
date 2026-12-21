@@ -43,6 +43,7 @@ mod progactions;
 pub mod program;
 pub mod python;
 pub mod question;
+mod scratchpad;
 pub mod scripteditor;
 pub mod session;
 mod sheetclip;

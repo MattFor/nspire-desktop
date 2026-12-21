@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_doc::NewApp;
 
-use super::{Ctx, calc_keys, calc_type, check, focus_main};
+use super::{Ctx, DocTab, calc_keys, calc_type, check, focus_main};
 
 /// A place in `w` in screen pixels, `x` px from its left edge at half its height (the window sits at 0, 0).
 fn place(c: &Ctx, w: &gtk::Widget, x: f32) -> Result<(String, String), String> {
@@ -100,6 +100,99 @@ pub fn calculator_wide_items(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Return"])?;
 	c.wait("copied", || v.entry.text() == "2+3")?;
 	drop((wide, first, v));
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// The keypad keys that show a screen of their own: `on`, `scratch`, `ctrl ▲` and `ctrl trig`; and `↵` in a matrix.
+pub fn keypad_screens(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("show-keypad");
+	let kp = &w.keypad;
+	let press = |ids: &[&str]| {
+		ids.iter().try_for_each(|id| {
+			kp.key(id).ok_or_else(|| format!("key {id}"))?.emit_clicked();
+			Ok::<(), String>(())
+		})
+	};
+	let labels = || kp.popup_items().map(|(l, _)| l).unwrap_or_default();
+	// on works without a document. Its keys are TI's: 1 New.
+	press(&["home"])?;
+	check(labels().starts_with(&["Scratchpad: Calculate".into()]), || {
+		format!("{:?}", labels())
+	})?;
+	press(&["one"])?;
+	c.wait("New", || w.document_titles().len() == open + 1)?;
+	let t = w.current_tab().ok_or("document")?;
+	// The applications stand last: Notes.
+	press(&["home"])?;
+	c.h.pump(300);
+	c.h.shot("keypad-home.png")?;
+	press(&["up", "enter"])?;
+	c.wait("Notes", || t.notes_view().is_some())?;
+	// scratch: the Scratchpad, then its other page. It keeps its two pages.
+	press(&["scratchpad"])?;
+	let s = w.current_tab().ok_or("Scratchpad")?;
+	check(w.is_scratchpad(&s) && s != t, || "scratch shows no Scratchpad".into())?;
+	check(
+		!w.action_enabled("insert-page") && !w.action_enabled("delete-page"),
+		|| "the Scratchpad's pages can change".into(),
+	)?;
+	let rows = |s: &DocTab| s.calc_view().map(|v| v.rows()).unwrap_or_default();
+	press(&["two", "plus", "three", "enter"])?;
+	c.wait("2+3", || rows(&s) == [("2+3".to_owned(), "5".to_owned())])?;
+	c.h.pump(300);
+	c.h.shot("keypad-scratchpad.png")?;
+	press(&["scratchpad"])?;
+	c.wait("Graph", || s.graphs_view().is_some())?;
+	c.h.pump(300);
+	c.h.shot("keypad-scratchpad-graph.png")?;
+	// 4 Current goes back to the document; closing the Scratchpad asks nothing and keeps what is in it.
+	press(&["home", "four"])?;
+	c.wait("Current", || w.current_tab().as_ref() == Some(&t))?;
+	press(&["home", "lca"])?;
+	c.wait("Calculate", || s.calc_view().is_some())?;
+	w.activate("close-document");
+	c.wait("Scratchpad closed", || w.document_titles().len() == open + 1)?;
+	press(&["scratchpad"])?;
+	c.wait("kept", || rows(&s) == [("2+3".to_owned(), "5".to_owned())] && s.root.is_mapped())?;
+	w.activate("close-document");
+	c.wait("closed again", || w.document_titles().len() == open + 1)?;
+	// ctrl ▲: the pages, the shown one chosen; enter goes to one, ctrl ▼ leaves.
+	w.show_tab(&t);
+	t.insert_app(NewApp::Calculator);
+	press(&["ctrl", "up"])?;
+	check(kp.popup_items() == Some((vec!["1.1".into(), "1.2".into()], 1)), || {
+		format!("{:?}", kp.popup_items())
+	})?;
+	c.h.pump(300);
+	c.h.shot("keypad-pages.png")?;
+	press(&["ctrl", "down"])?;
+	check(kp.popup_items().is_none() && t.page().page == 1, || "ctrl ▼".into())?;
+	press(&["ctrl", "up", "left", "enter"])?;
+	c.wait("page 1.1", || t.page().page == 0)?;
+	press(&["ctrl", "right"])?;
+	// ↵ adds a matrix row, shift ↵ a column.
+	let v = t.calc_view().ok_or("calculator")?;
+	v.entry.edit(|e| e.insert(nspire_math::edit::matrix(1, 2)));
+	press(&["one", "return", "shift", "return"])?;
+	check(v.entry.text() == "[1,,;,,]", || format!("{:?}", v.entry.text()))?;
+	press(&["ctrl", "backspace"])?;
+	// ctrl trig: the guide.
+	press(&["ctrl", "trigpopup"])?;
+	let help = || {
+		gtk::Window::list_toplevels()
+			.into_iter()
+			.filter_map(|w| w.downcast::<gtk::Window>().ok())
+			.find(|w| w.title().is_some_and(|t| t.ends_with("Help")))
+	};
+	c.wait("help", || help().is_some())?;
+	if let Some(h) = help() {
+		h.close();
+	}
+	drop((v, s));
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
