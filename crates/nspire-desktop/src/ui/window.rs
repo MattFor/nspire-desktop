@@ -102,6 +102,8 @@ pub struct Inner {
 	tools_shown: RefCell<Option<(nspire_doc::AppKind, String)>>,
 	/// The Keypad tab.
 	pub keypad: super::keypad::Keypad,
+	/// The Utilities tab ([`super::utilities::pane`]).
+	utilities: gtk::Stack,
 	/// The Page Sorter list.
 	pub sorter: gtk::ListBox,
 	filling_sorter: Cell<bool>,
@@ -612,6 +614,7 @@ impl Window {
 		let sorter = gtk::ListBox::new();
 		sorter.add_css_class("page-sorter");
 		sorter.update_property(&[gtk::accessible::Property::Label("Page Sorter")]);
+		sorter.set_placeholder(Some(&super::utilities::no_document()));
 		let toolbox = gtk::Stack::new();
 		toolbox.set_widget_name("toolbox");
 		toolbox.set_vexpand(true);
@@ -627,20 +630,11 @@ impl Window {
 		tab(sorter.upcast_ref(), "sorter");
 		let keypad = super::keypad::Keypad::new(&config.borrow().keypad_faceplate());
 		tab(keypad.root.upcast_ref(), "keypad");
-		let utilities = gtk::Box::new(gtk::Orientation::Vertical, 4);
-		// The pane's overlay scrollbar covers its right edge: keep the grids and boxes clear of it.
-		utilities.set_margin_end(8);
-		utilities.append(&super::mathview::template_palette());
-		utilities.append(&super::mathview::symbol_palette());
-		for bar in super::calc::catalog_bars() {
-			utilities.append(&bar);
-		}
 		// Libraries ▸ Current Problem reads the current tab's problem once the window exists.
 		let this: Rc<RefCell<Option<WeakWindow>>> = Rc::default();
 		let t = this.clone();
-		utilities.append(&super::calc::libraries_bar(move || {
-			t.borrow().as_ref().and_then(WeakWindow::upgrade)?.current_tab()
-		}));
+		let utilities =
+			super::utilities::pane(move || t.borrow().as_ref().and_then(WeakWindow::upgrade)?.current_tab());
 		tab(utilities.upcast_ref(), "utilities");
 		toolbox.add_named(&explorer, Some("explorer"));
 		let mut toolbox_tabs: Vec<(&'static str, gtk::ToggleButton)> = Vec::new();
@@ -826,6 +820,7 @@ impl Window {
 			tools,
 			tools_shown: RefCell::default(),
 			keypad,
+			utilities,
 			sorter,
 			filling_sorter: Cell::new(false),
 			sidebar_width: Cell::new(paned.position()),
@@ -3764,6 +3759,8 @@ impl Window {
 		for p in &self.status.doc_parts {
 			p.set_visible(tab.is_some());
 		}
+		let page = if tab.is_some() { "sections" } else { "none" };
+		self.utilities.set_visible_child_name(page);
 		self.fill_tools(tab.as_ref());
 		// Refilling removes the focused row; GTK must not keep it as the focus widget (see release_focus).
 		let in_sorter = rows

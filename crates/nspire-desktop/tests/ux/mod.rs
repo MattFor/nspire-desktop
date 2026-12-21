@@ -425,25 +425,17 @@ fn ux_accessible_names(c: &Ctx) -> Result<(), String> {
 	look("sorter, document open", w.win.upcast_ref());
 	w.show_toolbox("utilities");
 	c.h.pump(200);
-	let mut opened: Vec<gtk::Expander> = Vec::new();
-	let mut shown = 0;
-	// Sections inside sections show once their parent is open; earlier cases may have left some open.
-	for _ in 0..3 {
-		let mut all = Vec::new();
-		expanders(w.win.upcast_ref(), &mut all);
-		all.retain(gtk::Expander::is_mapped);
-		shown = all.len();
-		for e in all.into_iter().filter(|e| !e.is_expanded()) {
-			e.set_expanded(true);
-			opened.push(e);
-		}
+	let mut sections = Vec::new();
+	expanders(w.win.upcast_ref(), &mut sections);
+	sections.retain(gtk::Expander::is_mapped);
+	check(!sections.is_empty(), || "Utilities shows no section".into())?;
+	for e in &sections {
+		e.set_expanded(true);
 		c.h.pump(400);
+		let title = e.label().unwrap_or_default();
+		look(&format!("utilities, {title}"), w.win.upcast_ref());
 	}
-	check(shown > 0, || "Utilities shows no section".into())?;
-	look("utilities, every section open", w.win.upcast_ref());
-	for e in opened.iter().rev() {
-		e.set_expanded(false);
-	}
+	sections[0].set_expanded(true);
 	c.h.pump(200);
 	for (action, title) in [
 		("preferences", "Preferences"),

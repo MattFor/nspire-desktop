@@ -1587,7 +1587,7 @@ fn editor_calculator_history(c: &Ctx) -> Result<(), String> {
 	c.wait("cleared", || v.rows().is_empty())?;
 	check(v.entry.text() == "1+", || v.entry.text().to_string())?;
 	// Utilities ▸ Unit Conversions inserts a unit at the cursor; ► converts.
-	w.show_toolbox("utilities");
+	section(c, "Unit Conversions")?;
 	v.entry.set_text("3_m\u{25ba}");
 	v.entry.set_position(-1);
 	let ft = find_named(w.win.upcast_ref(), "_ft")
@@ -1637,6 +1637,18 @@ fn editor_calculator_history(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Show the Toolbox's Utilities with the section `title` open (one is open at a time) and give its bar.
+fn section(c: &Ctx, title: &str) -> Result<gtk::Expander, String> {
+	c.w.show_toolbox("utilities");
+	let bar = find_label(c.w.win.upcast_ref(), title)
+		.and_then(|l| l.ancestor(gtk::Expander::static_type()))
+		.and_downcast::<gtk::Expander>()
+		.ok_or_else(|| format!("no {title} bar"))?;
+	bar.set_expanded(true);
+	c.h.pump(200);
+	Ok(bar)
 }
 
 /// Open every expander below `w` (GTK keeps a closed expander's child out of the widget tree).
@@ -1737,26 +1749,13 @@ fn editor_catalog(c: &Ctx) -> Result<(), String> {
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
 	let v = t.calc_view().ok_or("calculator")?;
-	w.show_toolbox("utilities");
 	let root = w.win.upcast_ref::<gtk::Widget>();
-	for bar in ["Math Templates", "Catalog", "Math Operators", "Unit Conversions"] {
-		find_label(root, bar).ok_or_else(|| format!("no {bar} bar"))?;
-	}
-	expand_all(root);
 	let row = |name: &str| {
 		find_named(root, name)
 			.and_then(|r| r.downcast::<gtk::ListBoxRow>().ok())
 			.ok_or_else(|| format!("no {name} row"))
 	};
-	// Catalog: TI's list in its order, the syntax as a tooltip; double-click inserts with the caret in the bracket.
-	let abs = row("catalog-abs(")?;
-	check(abs.index() == 0, || format!("abs( at {}", abs.index()))?;
-	check(abs.tooltip_text().is_some_and(|s| s.starts_with("abs(Expr)")), || {
-		format!("{:?}", abs.tooltip_text())
-	})?;
-	c.h.shot("32-catalog.png")?;
 	// Nothing in Utilities is wider than the pane: the template grid wraps, long descriptions end in ….
-	c.h.pump(200);
 	let fits = |w: &gtk::Widget| {
 		let scroll = w
 			.ancestor(gtk::ScrolledWindow::static_type())
@@ -1770,11 +1769,20 @@ fn editor_catalog(c: &Ctx) -> Result<(), String> {
 			)
 		})
 	};
+	section(c, "Math Templates")?;
 	fits(
 		&find_named(root, "template-2")
 			.and_then(|t| t.parent())
 			.ok_or("template grid")?,
 	)?;
+	// Catalog: TI's list in its order, the syntax as a tooltip; double-click inserts with the caret in the bracket.
+	section(c, "Catalog")?;
+	let abs = row("catalog-abs(")?;
+	check(abs.index() == 0, || format!("abs( at {}", abs.index()))?;
+	check(abs.tooltip_text().is_some_and(|s| s.starts_with("abs(Expr)")), || {
+		format!("{:?}", abs.tooltip_text())
+	})?;
+	c.h.shot("32-catalog.png")?;
 	fits(&abs.parent().ok_or("catalog list")?)?;
 	abs.activate();
 	check(v.entry.text() == "abs()", || v.entry.text())?;
@@ -1786,11 +1794,13 @@ fn editor_catalog(c: &Ctx) -> Result<(), String> {
 	row("catalog-ANOVA")?.activate();
 	check(v.entry.text() == "ANOVA ", || format!("{:?}", v.entry.text()))?;
 	// Math Operators: entries under TI's categories.
+	section(c, "Math Operators")?;
 	find_label(root, "Fraction Tools").ok_or("no Fraction Tools heading")?;
 	v.entry.set_text("");
 	row("math-Least Common Multiple")?.activate();
 	check(v.entry.text() == "lcm()", || v.entry.text())?;
 	// Unit Conversions: TI's units; the selected one's description shows in the box below.
+	section(c, "Unit Conversions")?;
 	let c_row = row("_c")?;
 	c_row
 		.parent()
@@ -1948,7 +1958,7 @@ fn editor_math_input(c: &Ctx) -> Result<(), String> {
 	})?;
 	// Utilities ▸ Math Templates inserts into the entry line with the caret in the first field.
 	v.entry.set_text("");
-	w.show_toolbox("utilities");
+	section(c, "Math Templates")?;
 	let sqrt = find_named(w.win.upcast_ref(), "template-2")
 		.and_then(|r| r.downcast::<gtk::FlowBoxChild>().ok())
 		.ok_or("no square root template")?;
@@ -4260,6 +4270,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("utilities_libraries", utilities::utilities_libraries),
 		("utilities_symbols", utilities::utilities_symbols),
 		("utilities_categories", utilities::utilities_categories),
+		("utilities_accordion", utilities::utilities_accordion),
 		("utilities_template_fields", utilities::utilities_template_fields),
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),

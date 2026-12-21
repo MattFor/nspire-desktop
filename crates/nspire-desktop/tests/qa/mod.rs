@@ -16,14 +16,14 @@ pub fn ti_characters(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	w.show_toolbox("utilities");
 	let root = w.win.upcast_ref::<gtk::Widget>();
-	expand_all(root);
-	c.h.pump(100);
-	let raw: Vec<String> = texts(root).into_iter().filter(|s| ti_private(s)).collect();
-	check(raw.is_empty(), || {
-		format!("labels with TI's private characters: {raw:?}")
-	})?;
+	for title in ["Catalog", "Unit Conversions", "Math Operators"] {
+		section(c, title)?;
+		let raw: Vec<String> = texts(root).into_iter().filter(|s| ti_private(s)).collect();
+		check(raw.is_empty(), || {
+			format!("{title} labels with TI's private characters: {raw:?}")
+		})?;
+	}
 	c.h.shot("qa-01-math-operators.png")?;
 
 	w.activate("show-keypad");

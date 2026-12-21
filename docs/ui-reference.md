@@ -1414,7 +1414,9 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   superscripts, subscripts and punctuation. Some characters show twice (`π`, `θ`, `σ`, `→`, `▶`, `$`, `∠`, `²`,
   `⁻¹`, `₁`).
 
-Nspire Desktop now has the wand mark (its own drawing: a stick with a spark), the box under the Catalog, Math
+Nspire Desktop has the accordion: a click on a closed section's bar opens it and closes the open one, and a click
+on the open one's bar does nothing. Without an open document the pane reads `Open a document to enable this view.`,
+as the Page Sorter does. It has the wand mark (its own drawing: a stick with a spark), the box under the Catalog, Math
 Operators and Unit Conversions lists and under the Math Templates grid, and lists that scroll on their own. It
 has Symbols with TI's 535 characters in TI's order, without TI's 8 icons. The Math Operators and Unit
 Conversions categories open and close as in TI, all closed at first. Unit Conversions has TI's two buttons
@@ -1424,7 +1426,7 @@ Calculator dialog (`normCdf(` opens `Normal Cdf`), and outside a Calculator page
 Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
 the list is read again when the section opens and on Refresh. The Conversion Assistant has TI's three fields;
 TI's 11 categories each start on TI's unit. `Current Problem` comes first, closed: the current problem's `LibPub`
-objects by name (a function inserts `f(`), else TI's grey line. Not done: the accordion. TI did not list a
+objects by name (a function inserts `f(`), else TI's grey line. TI did not list a
 `Define LibPub` made on the Calculator page; Nspire Desktop lists every `LibPub` object of the problem.
 
 ### 12.10 Finance Solver

@@ -49,6 +49,7 @@ mod sheetclip;
 pub mod slider;
 pub mod textsearch;
 mod tiles;
+mod utilities;
 pub mod widgets;
 mod window;
 pub mod wizards;
@@ -134,6 +135,8 @@ const CONTENT_CSS: &str = r"
 	min-width: 0; }
 .template-grid flowboxchild:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }
 .symbol-grid label { font-size: 1.15em; min-height: 26px; }
+.utilities > expander-widget > box > title { min-height: 22px; padding: 3px 6px;
+	background-color: alpha(currentColor, 0.10); border: 1px solid alpha(currentColor, 0.15); }
 .utilities-list row.utilities-category { border: 1px solid alpha(currentColor, 0.25); border-radius: 3px;
 	padding: 2px 6px; }
 .utilities-list row:selected, .widget-list row:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }

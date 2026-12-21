@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_doc::NewApp;
 
-use super::{Ctx, calc_keys, check, find_button, find_label, find_named, focus_main, giac, type_keys};
+use super::{Ctx, calc_keys, check, find_button, find_label, find_named, focus_main, giac, section, texts, type_keys};
 
 /// Math Templates: TI's grid of equal icons, 7 to a row, each field a box that reads at once.
 pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
@@ -12,8 +12,7 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	w.show_toolbox("utilities");
-	c.h.pump(300);
+	section(c, "Math Templates")?;
 	let root = w.win.upcast_ref::<gtk::Widget>();
 	let cells: Vec<gtk::Widget> = (0..nspire_math::edit::palette().len())
 		.map(|i| find_named(root, &format!("template-{i}")).ok_or_else(|| format!("no template {i}")))
@@ -51,8 +50,7 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 	gtk::style_context_add_provider_for_display(&display, &wide, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
 	c.h.pump(300);
 	let (_, y0, _, _) = bounds(0)?;
-	let page = cells[0]
-		.ancestor(gtk::ScrolledWindow::static_type())
+	let page = root_scroller(&cells[0])
 		.and_downcast::<gtk::ScrolledWindow>()
 		.ok_or("no Utilities page")?
 		.hadjustment();
@@ -128,16 +126,9 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	w.show_toolbox("utilities");
 	let root = w.win.upcast_ref::<gtk::Widget>();
 	let named = |name: &str| find_named(root, name).ok_or_else(|| format!("no {name}"));
-	// A closed expander holds its list outside the widget tree.
-	let catalog = find_label(root, "Catalog")
-		.and_then(|l| l.ancestor(gtk::Expander::static_type()))
-		.and_downcast::<gtk::Expander>()
-		.ok_or("Catalog bar")?;
-	catalog.set_expanded(true);
-	c.h.pump(200);
+	section(c, "Catalog")?;
 	let row = |name: &str| {
 		named(name)?
 			.downcast::<gtk::ListBoxRow>()
@@ -178,7 +169,9 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	c.h.pump(200);
 	check(v.entry.text().starts_with("normCdf("), || v.entry.text())?;
 	v.entry.set_text("");
-	// The Toolbox now scrolls: its scrollbar covers the right 8 px, the 7th template stays clear of it.
+	c.h.shot("utilities-catalog.png")?;
+	// The Toolbox can scroll: its scrollbar covers the right 8 px, the 7th template stays clear of it.
+	section(c, "Math Templates")?;
 	let pane = root_scroller(&named("template-6")?).ok_or("Toolbox pane")?;
 	let right = named("template-6")?
 		.compute_bounds(&pane)
@@ -187,7 +180,6 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 	check(right <= f64::from(pane.width()) - 8.0, || {
 		format!("template 6 ends at {right} in a {} px pane", pane.width())
 	})?;
-	c.h.shot("utilities-catalog.png")?;
 	// The Math Templates box names the selected template.
 	let grid = named("template-21")?
 		.parent()
@@ -203,7 +195,6 @@ pub fn utilities_catalog(c: &Ctx) -> Result<(), String> {
 		.map_err(|_| "templates box")?
 		.text();
 	check(name == "definite integral", || name.to_string())?;
-	catalog.set_expanded(false);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -217,14 +208,8 @@ pub fn utilities_symbols(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	w.show_toolbox("utilities");
 	let root = w.win.upcast_ref::<gtk::Widget>();
-	let bar = find_label(root, "Symbols")
-		.and_then(|l| l.ancestor(gtk::Expander::static_type()))
-		.and_downcast::<gtk::Expander>()
-		.ok_or("Symbols bar")?;
-	bar.set_expanded(true);
-	c.h.pump(300);
+	section(c, "Symbols")?;
 	let n = nspire_desktop::model::symbols::SYMBOLS.chars().count();
 	let cells: Vec<gtk::FlowBoxChild> = (0..n)
 		.map(|i| {
@@ -272,10 +257,62 @@ pub fn utilities_symbols(c: &Ctx) -> Result<(), String> {
 		cells[i].activate();
 		check(v.entry.text() == want, || format!("{ch} inserts {:?}", v.entry.text()))?;
 	}
-	bar.set_expanded(false);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// The accordion: one section is open at a time and takes the height left, the bars above it stand at the top and
+/// those below it at the bottom; a click on the open one's bar leaves it open. Without a document, TI's line.
+pub fn utilities_accordion(c: &Ctx) -> Result<(), String> {
+	const TITLES: [&str; 6] = [
+		"Math Templates",
+		"Symbols",
+		"Catalog",
+		"Math Operators",
+		"Unit Conversions",
+		"Libraries",
+	];
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.show_toolbox("utilities");
+	let root = w.win.upcast_ref::<gtk::Widget>();
+	let line = find_named(root, "utilities-none").ok_or("no line")?;
+	check(texts(&line) == ["Open a document to enable this view."], || {
+		format!("{:?}", texts(&line))
+	})?;
+	check(line.is_mapped() == (open == 0), || {
+		format!("the line shows with {open} documents: {}", line.is_mapped())
+	})?;
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let mut bars = Vec::new();
+	for title in TITLES {
+		bars.push(section(c, title)?);
+	}
+	let pane = root_scroller(bars[0].upcast_ref()).ok_or("no pane")?;
+	for (i, title) in TITLES.iter().enumerate().rev() {
+		bars[i].set_expanded(true);
+		c.h.pump(200);
+		let states: Vec<bool> = bars.iter().map(gtk::Expander::is_expanded).collect();
+		check(states.iter().enumerate().all(|(j, &e)| e == (i == j)), || {
+			format!("{title} opened: {states:?}")
+		})?;
+		let last = bars[5].compute_bounds(&pane).ok_or("last bar not shown")?;
+		let gap = f64::from(pane.height()) - f64::from(last.y() + last.height());
+		check(gap.abs() <= 2.0, || {
+			format!("{title} open: {gap} px between the last bar and the pane's end")
+		})?;
+	}
+	c.h.shot("utilities-accordion.png")?;
+	bars[0].set_expanded(false);
+	c.h.pump(200);
+	check(bars[0].is_expanded(), || "the open section closed".into())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	c.wait("the line again", || line.is_mapped() == (open == 0))
 }
 
 /// Math Operators and Unit Conversions: TI's categories open and close, all closed at first; Unit Conversions
@@ -286,18 +323,8 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	w.show_toolbox("utilities");
 	let root = w.win.upcast_ref::<gtk::Widget>();
-	let bar = |title: &str| {
-		find_label(root, title)
-			.and_then(|l| l.ancestor(gtk::Expander::static_type()))
-			.and_downcast::<gtk::Expander>()
-			.ok_or_else(|| format!("no {title} bar"))
-	};
-	let (ops, units) = (bar("Math Operators")?, bar("Unit Conversions")?);
-	ops.set_expanded(true);
-	units.set_expanded(true);
-	c.h.pump(200);
+	section(c, "Math Operators")?;
 	let row = |name: &str| {
 		find_named(root, name)
 			.and_downcast::<gtk::ListBoxRow>()
@@ -366,6 +393,10 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 	check(proper.is_child_visible(), || {
 		"a double-click opened Fraction Tools and shut it".into()
 	})?;
+	heading("Number")?.activate();
+	c.h.pump(100);
+	check(!lcm.is_child_visible(), || "Number did not close".into())?;
+	section(c, "Unit Conversions")?;
 	heading("Constants")?.activate();
 	c.h.pump(100);
 	check(row("_c")?.is_child_visible() && !row("_m")?.is_child_visible(), || {
@@ -417,11 +448,6 @@ pub fn utilities_categories(c: &Ctx) -> Result<(), String> {
 	c.h.shot("utilities-conversion-assistant.png")?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
 	c.wait("conversion inserted", || v.entry.text() == "Ans _m▶_µm")?;
-	heading("Number")?.activate();
-	c.h.pump(100);
-	check(!lcm.is_child_visible(), || "Number did not close".into())?;
-	ops.set_expanded(false);
-	units.set_expanded(false);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
@@ -476,8 +502,7 @@ pub fn utilities_template_fields(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	w.show_toolbox("utilities");
-	c.h.pump(300);
+	section(c, "Math Templates")?;
 	let root = w.win.upcast_ref::<gtk::Widget>();
 	let cell = find_named(root, "template-0")
 		.and_then(|c| c.downcast::<gtk::FlowBoxChild>().ok())
@@ -554,16 +579,10 @@ pub fn utilities_libraries(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	t.insert_app(NewApp::Calculator);
 	c.wait("Calculator", || t.calc_view().is_some())?;
-	w.show_toolbox("utilities");
 	let root = w.win.upcast_ref::<gtk::Widget>();
-	let bar = find_label(root, "Libraries")
-		.and_then(|l| l.ancestor(gtk::Expander::static_type()))
-		.and_downcast::<gtk::Expander>()
-		.ok_or("Libraries bar")?;
 	// An earlier case may have left the section open: open it afresh, which reads the folder.
-	bar.set_expanded(false);
-	bar.set_expanded(true);
-	c.h.pump(300);
+	section(c, "Math Templates")?;
+	section(c, "Libraries")?;
 	let row = |name: &str| {
 		find_named(root, name)
 			.and_downcast::<gtk::ListBoxRow>()
@@ -625,14 +644,12 @@ pub fn utilities_libraries(c: &Ctx) -> Result<(), String> {
 	check(t.apply(Edit::SetVariable { problem: 0, variable }), || {
 		"cube not stored".into()
 	})?;
-	bar.set_expanded(false);
-	bar.set_expanded(true);
-	c.h.pump(300);
+	section(c, "Math Templates")?;
+	section(c, "Libraries")?;
 	check(row("libs-cube").is_ok(), || "cube not listed".into())?;
 	check(row("libs-No public library variables defined").is_err(), || {
 		"grey line beside cube".into()
 	})?;
-	bar.set_expanded(false);
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

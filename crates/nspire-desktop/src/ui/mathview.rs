@@ -716,9 +716,12 @@ impl MathEdit {
 	}
 }
 
+/// The least height of a Utilities section's list or grid; the open section takes what the bars leave.
+pub(crate) const SECTION_HEIGHT: i32 = 150;
+
 /// Utilities ▸ Math Templates: the templates of `nspire_math::edit::palette()` drawn with empty fields. Activating
 /// one (double-click, Enter) runs `win.math-template` with its index there.
-pub fn template_palette() -> gtk::Widget {
+pub fn template_palette() -> gtk::Expander {
 	let flow = gtk::FlowBox::builder()
 		.selection_mode(gtk::SelectionMode::Single)
 		.activate_on_single_click(false)
@@ -761,19 +764,25 @@ pub fn template_palette() -> gtk::Widget {
 	});
 	let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
 	content.append(&hint);
-	content.append(&flow);
+	content.append(
+		&gtk::ScrolledWindow::builder()
+			.child(&flow)
+			.hscrollbar_policy(gtk::PolicyType::Never)
+			.min_content_height(SECTION_HEIGHT)
+			.vexpand(true)
+			.build(),
+	);
 	content.append(&help);
 	gtk::Expander::builder()
 		.label("Math Templates")
 		.expanded(true)
 		.child(&content)
 		.build()
-		.upcast()
 }
 
 /// Utilities ▸ Symbols: TI's character grid, 7 to a row, in a pane that scrolls on its own. Activating a cell
 /// (double-click, Enter) inserts its character into the current math field (`win.catalog-insert`).
-pub fn symbol_palette() -> gtk::Widget {
+pub fn symbol_palette() -> gtk::Expander {
 	use crate::model::symbols::SYMBOLS;
 	let flow = gtk::FlowBox::builder()
 		.selection_mode(gtk::SelectionMode::Single)
@@ -826,16 +835,13 @@ pub fn symbol_palette() -> gtk::Widget {
 		&gtk::ScrolledWindow::builder()
 			.child(&flow)
 			.hscrollbar_policy(gtk::PolicyType::Never)
-			.min_content_height(280)
+			.min_content_height(SECTION_HEIGHT)
+			.vexpand(true)
 			.margin_start(4)
 			.margin_end(4)
 			.build(),
 	);
-	gtk::Expander::builder()
-		.label("Symbols")
-		.child(&content)
-		.build()
-		.upcast()
+	gtk::Expander::builder().label("Symbols").child(&content).build()
 }
 
 thread_local! {

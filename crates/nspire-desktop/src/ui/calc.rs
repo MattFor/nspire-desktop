@@ -59,7 +59,7 @@ impl std::ops::Deref for CalcView {
 /// Utilities ▸ Catalog, Math Operators and Unit Conversions from TI's Catalog data (ui-reference 12.9): the `All`
 /// list sorted, the `Math` list under its categories, the `Units` list with each unit's description.
 /// Double-click or Enter inserts an entry into the current math field (`win.catalog-insert`).
-pub fn catalog_bars() -> [gtk::Widget; 3] {
+pub fn catalog_bars() -> [gtk::Expander; 3] {
 	[
 		catalog_bar("Catalog", catalog::catalog(), "catalog-", false),
 		catalog_bar("Math Operators", catalog::tab("Math"), "math-", false),
@@ -70,7 +70,7 @@ pub fn catalog_bars() -> [gtk::Widget; 3] {
 /// Utilities ▸ Libraries (ui-reference 12.9.2): `Refresh Libraries`, then `Current Problem` with the `LibPub`
 /// objects of `current`'s problem, then one closed category per library in MyLib with its `LibPub` objects. The
 /// list is read again when the section opens and on Refresh.
-pub fn libraries_bar(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Widget {
+pub fn libraries_bar(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Expander {
 	let fill = move |holder: &gtk::Box| {
 		while let Some(c) = holder.first_child() {
 			holder.remove(&c);
@@ -109,15 +109,15 @@ pub fn libraries_bar(current: impl Fn() -> Option<DocTab> + 'static) -> gtk::Wid
 			(*fill)(&holder);
 		}
 	});
-	bar.upcast()
+	bar
 }
 
 /// One bar: TI's categories as rows that open and close (all closed at first; ` ▸ ` separates the second level),
 /// each entry named `prefix` + its name, its syntax as the tooltip. For units, the entries without a category
 /// (Conversion Assistant, Conversion Symbol) are buttons above the list, as in TI.
-fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Widget {
+fn catalog_bar(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bool) -> gtk::Expander {
 	let content = catalog_content(title, rows, prefix, units);
-	gtk::Expander::builder().label(title).child(&content).build().upcast()
+	gtk::Expander::builder().label(title).child(&content).build()
 }
 
 /// A bar's list (named `title` for screen readers), the `Wizards On` check and the box under the list.
@@ -327,7 +327,8 @@ fn catalog_content(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bo
 		&gtk::ScrolledWindow::builder()
 			.child(&list)
 			.hscrollbar_policy(gtk::PolicyType::Never)
-			.min_content_height(280)
+			.min_content_height(super::mathview::SECTION_HEIGHT)
+			.vexpand(true)
 			.build(),
 	);
 	content.append(&wizards_on);
