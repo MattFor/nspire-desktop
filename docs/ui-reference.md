@@ -3077,11 +3077,27 @@ column is `Manual`, `M`, two decimals; a calculated one is `Calculated`, `C`, th
 manual column take typed numbers. New Data Set starts an empty `runN` with the same columns. Store Data Set does so
 only when the newest run holds data. A data set holds at most 2500 rows.
 
+**Replay [TI].** Experiment ▸ Replay plays a recorded run as if it were being collected. Start Playback becomes Stop
+Playback, and Pause/Resume works, while it plays. Advance One works while it is paused. Playback Rate... takes a
+number greater than 0. Advanced Settings... opens `Advanced Replay Settings`: `Data Set:` (`Most current` or a run),
+`Base Column:` (`Row Numbers` or a column), `Playback Rate:` and `Repeat`. The settings are the `vst:replay_…` fields
+of `vst:dataWorld`.
+
+**Send To [TI].** Lists & Spreadsheet, Data & Statistics or Graphs: a new page after this one with the run's lists.
+
+**Print All Settings [TI].** Print Current View, Print All Views, or More... with a box for each view. Stored as
+`vst:printAllflags`: 1 for the view shown, else the sum of 2 (Meter), 4 (Graph) and 8 (Table).
+
 **Greyed without a sensor [TI].** Start Collection, Keep Current Reading, Extend Collection, Photogate Timing, Drop
 Counting, Triggering ▸ Set Up, Enabled and Disabled, and Calibrate.
 
 **This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. The items
-that TI greys without a sensor stay grey. Undo covers every change, one step each.
+that TI greys without a sensor stay grey. New Experiment, Events With Entry, Selected Events, Set Up Sensors and
+Configure Sensor are grey too: they only prepare a collection. In a replay by a base column, its values count as
+seconds; by row numbers, one row comes each second. Send To gives a sheet the columns of every run, Data & Statistics
+a scatter plot of Graph 1's first trace, and Graphs a scatter plot of each trace of Graph 1. Print puts each view that
+Print All Settings names on its own sheet. Undo covers every change, one step each; a playback changes nothing in the
+document.
 
 ### 12.27 Script Editor
 

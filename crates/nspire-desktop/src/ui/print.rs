@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{cairo, glib};
+use nspire_doc::PageId;
 
 use super::dialogs::Progress;
 use super::editor::DocTab;
@@ -76,9 +77,9 @@ async fn shown_page(t: &DocTab) -> Option<nspire_link::Screenshot> {
 	rx.recv().await.ok()
 }
 
-/// Each page of `t` as Print draws it: white paper, dark text; none after Cancel. The tab is back on its page
-/// afterwards.
-pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
+/// Each page of `t` as Print draws it: white paper, dark text; a DataQuest page gives a sheet for each view its
+/// Print All Settings name; none after Cancel. The tab is back on its page afterwards.
+pub async fn sheets(t: &DocTab) -> Vec<(PageId, nspire_link::Screenshot)> {
 	// Ctrl+P again while the pages are being taken.
 	if t.content.has_css_class("paper") {
 		return Vec::new();
@@ -104,9 +105,22 @@ pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
 		}
 		let mut chrome = Vec::new();
 		hide_chrome(t.content.upcast_ref(), &mut chrome);
-		let ready = results(t, &mut dialog, page, pages.len()).await;
-		if ready {
-			sheets.extend(shown_page(t).await);
+		let mut ready = results(t, &mut dialog, page, pages.len()).await;
+		let data = t.dataquest_view();
+		let views = data.as_ref().map(|v| v.printed_views()).unwrap_or_default();
+		if let Some(v) = data.filter(|_| ready && !views.is_empty()) {
+			let shown = v.view();
+			for view in views {
+				v.show(view);
+				ready = results(t, &mut dialog, page, pages.len()).await;
+				if !ready {
+					break;
+				}
+				sheets.extend(shown_page(t).await.map(|s| (p, s)));
+			}
+			v.show(shown);
+		} else if ready {
+			sheets.extend(shown_page(t).await.map(|s| (p, s)));
 		}
 		for w in chrome {
 			w.set_visible(true);
@@ -133,8 +147,11 @@ pub async fn sheets(t: &DocTab) -> Vec<nspire_link::Screenshot> {
 /// the time the dialog closes (the GUI tests).
 pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
 	let back = t.page();
-	let pages = crate::model::doc::pages(&t.doc.borrow());
-	let sheets: Vec<_> = sheets(&t).await.iter().filter_map(surface).collect();
+	let (pages, sheets): (Vec<_>, Vec<_>) = sheets(&t)
+		.await
+		.iter()
+		.filter_map(|(p, s)| Some((*p, surface(s)?)))
+		.unzip();
 	if sheets.is_empty() {
 		return 0;
 	}

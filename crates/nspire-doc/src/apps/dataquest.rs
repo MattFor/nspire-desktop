@@ -57,6 +57,8 @@ pub struct Vernier {
 	pub delta: bool,
 	/// The columns whose meter is hidden.
 	pub hidden_meters: Vec<u32>,
+	/// `vst:printAllflags` **[TI]**: 1 prints the view shown, else 2 the meters, 4 the graphs and 8 the table.
+	pub print: u8,
 }
 
 /// One axis of the graph view.
@@ -438,6 +440,10 @@ pub(crate) fn vernier(w: &Element, ns: &Ns) -> Vernier {
 					.collect()
 			})
 			.unwrap_or_default(),
+		print: app
+			.and_then(|a| whole(a, ns, "printAllflags"))
+			.and_then(|v| v.try_into().ok())
+			.unwrap_or(1),
 	}
 }
 

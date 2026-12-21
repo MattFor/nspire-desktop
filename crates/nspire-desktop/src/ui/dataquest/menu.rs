@@ -12,8 +12,8 @@ use crate::model::calcmenu::key;
 /// The action the items run, with the command as its target.
 const ACTION: &str = "win.dataquest-menu";
 
-/// TI's menu. An empty submenu is filled from the page ([`listed`]). An `Off` item needs a sensor: TI's software
-/// greys it with none connected **[TI]**.
+/// TI's menu. An empty submenu is filled from the page ([`listed`]). An `Off` item runs or prepares a collection,
+/// which needs a sensor.
 pub const MENU: &[Item] = &[
 	Sub(
 		"Experiment",
@@ -26,24 +26,24 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Replay",
 				&[
-					Off("Start Playback"),
-					Off("Pause/Resume"),
-					Off("Advance One"),
-					Off("Playback Rate..."),
-					Off("Advanced Settings..."),
+					Insert("Start Playback", "replay-start"),
+					Insert("Pause/Resume", "replay-pause"),
+					Insert("Advance One", "replay-step"),
+					Insert("Playback Rate...", "replay-rate"),
+					Insert("Advanced Settings...", "replay-advanced"),
 				],
 			),
 			Sub(
 				"Collection Mode",
 				&[
-					Off("Time Based"),
+					Insert("Time Based", "mode-time"),
 					Off("Events With Entry"),
 					Off("Selected Events"),
 					Off("Photogate Timing"),
 					Off("Drop Counting"),
 				],
 			),
-			Off("Collection Setup"),
+			Insert("Collection Setup", "collection-setup"),
 			Off("Set Up Sensors"),
 			Sub(
 				"Advanced Setup",
@@ -142,10 +142,10 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Print All Settings...",
 				&[
-					Off("Print Current View"),
-					Off("Print All Views"),
+					Insert("Print Current View", "print-current"),
+					Insert("Print All Views", "print-all"),
 					Separator,
-					Off("More..."),
+					Insert("More...", "print-more"),
 				],
 			),
 			Insert("Show/Hide Meters...", "meters"),
@@ -155,7 +155,11 @@ pub const MENU: &[Item] = &[
 	),
 	Sub(
 		"Send To",
-		&[Off("Lists & Spreadsheet"), Off("Data & Statistics"), Off("Graphs")],
+		&[
+			Insert("Lists & Spreadsheet", "send-lists"),
+			Insert("Data & Statistics", "send-datastats"),
+			Insert("Graphs", "send-graphs"),
+		],
 	),
 ];
 
@@ -240,6 +244,13 @@ pub fn enabled(v: &DataQuestView, command: &str) -> bool {
 				.last()
 				.is_some_and(|r| r.columns.iter().any(|c| !c.values.is_empty()))
 		}
+		"replay-start" => v.is_playing() || v.can_play(),
+		"replay-pause" => v.is_playing(),
+		"replay-step" => v.is_paused(),
+		"replay-rate" | "replay-advanced" => v.can_play(),
+		"collection-setup" => v.world().mode.unwrap_or(1) == 1,
+		"send-lists" => !v.world().runs.is_empty(),
+		"send-datastats" | "send-graphs" => v.has_data(),
 		"prediction-clear" => drawn.is_some_and(|g| !g.prediction.is_empty()),
 		"match-remove" => drawn.is_some_and(|g| !g.motion.is_empty()),
 		"show-graph-2" | "show-graph-both" => page.graphs.len() > 1,
@@ -255,6 +266,14 @@ fn label(v: &DataQuestView, item: &'static str, command: &str) -> String {
 	let on = match command {
 		"details" if !v.details_shown() => return "Show Details".into(),
 		"tick-labels" if !page.tick_labels => return "Show Tick Labels".into(),
+		"replay-start" if v.is_playing() => return "Stop Playback".into(),
+		"replay-pause" if v.is_playing() => {
+			return if v.is_paused() { "Resume" } else { "Pause" }.into();
+		}
+		"mode-time" => v.world().mode == Some(1),
+		"print-current" => page.print & 1 != 0,
+		"print-all" => page.print == 14,
+		"print-more" => !matches!(page.print, 1 | 14),
 		"interpolate" => page.interpolate,
 		"tangent" => page.tangent,
 		"show-graph-1" => v.shown_graphs() == [0],

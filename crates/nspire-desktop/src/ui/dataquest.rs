@@ -8,6 +8,8 @@ mod columns;
 mod dialogs;
 mod graph;
 mod menu;
+mod replay;
+mod send;
 mod table;
 
 use std::cell::{Cell, RefCell};
@@ -16,7 +18,7 @@ use std::rc::Rc;
 use gtk::gdk;
 use gtk::prelude::*;
 use nspire_doc::apps::{
-	App, DataWorld, GRAPH, GraphHelper, HelperKind, METER, Run, TABLE, Vernier, VernierEdit, data_world,
+	App, DataWorld, GRAPH, GraphHelper, HelperKind, METER, NewApp, Run, TABLE, Vernier, VernierEdit, data_world,
 };
 use nspire_doc::{Edit, PaneId};
 use nspire_math::format::AngleMode;
@@ -27,6 +29,11 @@ use self::graph::{Tool, Trace};
 pub use self::menu::tools_menu;
 use self::table::Table;
 use super::editor::{DocTab, WeakTab};
+
+/// `vst:printAllflags` **[TI]**: the view shown, or one bit for each view, above it.
+const PRINT_SHOWN: u8 = 1;
+/// See [`PRINT_SHOWN`].
+const PRINT_ALL: u8 = (METER | GRAPH | TABLE) << 1;
 
 /// The tooltip of the collection buttons.
 pub const NEEDS_SENSOR: &str = "Collection needs a sensor on the handheld.";
@@ -57,6 +64,7 @@ pub struct Inner {
 	detached: Cell<bool>,
 	page: RefCell<Rc<Vernier>>,
 	world: RefCell<Rc<DataWorld>>,
+	playback: RefCell<Option<replay::Playback>>,
 	tab: WeakTab,
 	pane: PaneId,
 	quiet: Cell<bool>,
@@ -186,6 +194,7 @@ impl DataQuestView {
 			detached: Cell::new(false),
 			page: RefCell::new(Rc::new(page.clone())),
 			world: RefCell::new(Rc::new(world)),
+			playback: RefCell::default(),
 			tab: tab.downgrade(),
 			pane,
 			quiet: Cell::new(true),
@@ -218,8 +227,13 @@ impl DataQuestView {
 		self.page.borrow().clone()
 	}
 
-	/// The recorded data of the page's problem.
+	/// The data the views show: the recorded data of the page's problem, or what has played back of it.
 	pub fn world(&self) -> Rc<DataWorld> {
+		self.played_world().unwrap_or_else(|| self.recorded())
+	}
+
+	/// The recorded data of the page's problem.
+	fn recorded(&self) -> Rc<DataWorld> {
 		self.world.borrow().clone()
 	}
 
@@ -239,6 +253,7 @@ impl DataQuestView {
 	/// The view is going away.
 	pub fn detach(&self) {
 		self.detached.set(true);
+		self.stop_playback();
 	}
 
 	/// The region of x selected on the graph.
@@ -274,11 +289,14 @@ impl DataQuestView {
 			let world = doc.problem(self.pane.problem).map(|p| data_world(p.element()));
 			(page, world.unwrap_or_default())
 		};
-		let meters = page.hidden_meters != self.page().hidden_meters || world.sensors != self.world().sensors;
-		let runs = world.runs != self.world().runs;
+		let meters = page.hidden_meters != self.page().hidden_meters || world.sensors != self.recorded().sensors;
+		let runs = world.runs != self.recorded().runs;
 		let view = stored_view(&page);
 		self.page.replace(Rc::new(page));
 		self.world.replace(Rc::new(world));
+		if runs {
+			self.stop_playback();
+		}
 		if meters {
 			self.fill_meters();
 		}
@@ -289,6 +307,15 @@ impl DataQuestView {
 		if !self.quiet.get() {
 			self.show(view);
 		}
+		self.area.queue_draw();
+	}
+
+	/// Shows other data in the same views.
+	fn data_changed(&self) {
+		let view = self.view();
+		self.fill_table();
+		self.fill_meters();
+		self.show(view);
 		self.area.queue_draw();
 	}
 
@@ -325,7 +352,8 @@ impl DataQuestView {
 		}
 	}
 
-	fn show(&self, view: u8) {
+	/// Shows a view; the page keeps the one it stores.
+	pub fn show(&self, view: u8) {
 		let (name, i) = match view {
 			GRAPH => ("graph", 1),
 			TABLE => ("table", 2),
@@ -347,16 +375,19 @@ impl DataQuestView {
 		let add = |text: &str, class: &str| self.details.append(&label(text, class));
 		if self.view() == METER {
 			let mode = match world.mode {
-				Some(1) => "Time Based".to_owned(),
-				Some(m) => m.to_string(),
-				None => String::new(),
+				Some(1) => "Time Based",
+				Some(2) => "Events with Entry",
+				Some(3) => "Selected Events",
+				Some(4) => "Photogate Timing",
+				Some(5) => "Drop Counting",
+				_ => "",
 			};
 			let rate = world
 				.interval
 				.filter(|i| *i > 0.0)
 				.map(|i| format!("{} samples/s", analysis::plain(1.0 / i)));
 			let duration = world.duration.map(|d| format!("{} s", analysis::plain(d)));
-			for (head, value) in [("Mode", Some(mode)), ("Rate", rate), ("Duration", duration)] {
+			for (head, value) in [("Mode", Some(mode.into())), ("Rate", rate), ("Duration", duration)] {
 				add(head, "dataquest-detail-head");
 				add(&value.unwrap_or_default(), "");
 			}
@@ -687,7 +718,15 @@ impl DataQuestView {
 				| "new-calculated"
 				| "new-run"
 				| "store"
-		) && !command.starts_with("column:");
+				| "mode-time"
+				| "collection-setup"
+		) && !["column:", "replay-", "send-", "print-"]
+			.iter()
+			.any(|p| command.starts_with(p));
+		// Every other command is about all of the data.
+		if !matches!(command, "meter" | "graph" | "table" | "details") && !command.starts_with("replay-") {
+			self.stop_playback();
+		}
 		if on_graph && self.view() != GRAPH {
 			self.set_view(GRAPH);
 		}
@@ -705,6 +744,21 @@ impl DataQuestView {
 			"meter" => self.set_view(METER),
 			"graph" => self.set_view(GRAPH),
 			"table" => self.set_view(TABLE),
+			"replay-start" => self.play(),
+			"replay-pause" => self.pause(),
+			"replay-step" => self.advance(),
+			"replay-rate" => self.ask_rate(),
+			"replay-advanced" => self.ask_replay(),
+			"mode-time" => {
+				self.edit(VernierEdit::Data(vec![("dataCollection/mode".into(), "1".into())]));
+			}
+			"collection-setup" => self.ask_collection(),
+			"print-current" => self.set_print(PRINT_SHOWN),
+			"print-all" => self.set_print(PRINT_ALL),
+			"print-more" => self.ask_print(),
+			"send-lists" => self.send_to(NewApp::Lists),
+			"send-datastats" => self.send_to(NewApp::DataStats),
+			"send-graphs" => self.send_to(NewApp::Graphs),
 			"new-manual" => self.ask_column(Target::Manual),
 			"new-calculated" => self.ask_column(Target::Calculated),
 			"new-run" | "store" => {
@@ -845,7 +899,8 @@ impl DataQuestView {
 				continue;
 			}
 			let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
-			let unit = label(&s.unit, "dataquest-meter-unit");
+			let reading = self.played_reading(&s.name).unwrap_or_default();
+			let unit = label(format!("{reading} {}", s.unit).trim(), "dataquest-meter-unit");
 			unit.set_xalign(1.0);
 			let name = label(&s.name, "");
 			name.set_xalign(1.0);
@@ -857,6 +912,21 @@ impl DataQuestView {
 			b.append(&label("No sensors set up.", "dim-label"));
 		}
 		self.stack.add_named(&b, Some("meter"));
+	}
+
+	fn set_print(&self, views: u8) {
+		self.edit(VernierEdit::Page(vec![("printAllflags".into(), views.to_string())]));
+	}
+
+	/// The views Print puts on paper, each on a sheet; none is the view shown.
+	pub fn printed_views(&self) -> Vec<u8> {
+		let views = self.page().print;
+		let on = |v: &u8| views & (v << 1) != 0;
+		if views & PRINT_SHOWN != 0 {
+			Vec::new()
+		} else {
+			[METER, GRAPH, TABLE].into_iter().filter(on).collect()
+		}
 	}
 
 	/// The Table view: the same cells with new contents, or other columns.

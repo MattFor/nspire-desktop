@@ -616,7 +616,7 @@ fn default_range(angle: AngleMode) -> [f64; 3] {
 /// Zoom – Data's window around `points`, a tenth of each range added at both ends as Data & Statistics does; `None`
 /// without a point.
 // Not seen in TI: its margin on a Graphs page; Data & Statistics' rule is the nearest one known.
-fn data_window(points: impl Iterator<Item = (f64, f64)> + Clone) -> Option<Window> {
+pub(super) fn data_window(points: impl Iterator<Item = (f64, f64)> + Clone) -> Option<Window> {
 	let (xmin, xmax) = crate::model::datastats::data_range(points.clone().map(|p| p.0))?;
 	let (ymin, ymax) = crate::model::datastats::data_range(points.map(|p| p.1))?;
 	Some(Window { xmin, xmax, ymin, ymax })

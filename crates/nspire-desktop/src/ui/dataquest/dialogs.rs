@@ -2,7 +2,7 @@
 
 use gtk::glib;
 use gtk::prelude::*;
-use nspire_doc::apps::{GraphHelper, HelperKind, VernierEdit};
+use nspire_doc::apps::{GRAPH, GraphHelper, HelperKind, MAX_DATA_ROWS, METER, TABLE, VernierEdit};
 
 use super::graph::{MARK_ALL, MARK_NONE, MARK_SOME, Trace};
 use super::{DataQuestView, analysis};
@@ -35,6 +35,20 @@ pub(super) fn check(label: &str, on: bool) -> (String, Input) {
 	let c = gtk::CheckButton::with_label(label);
 	c.set_active(on);
 	(String::new(), Input::Check(c))
+}
+
+/// Why a collection cannot be set up with this interval and duration, in seconds.
+fn collection_fault(interval: Option<f64>, duration: Option<f64>) -> Option<String> {
+	let (Some(i), Some(d)) = (interval, duration) else {
+		return Some(NOT_A_NUMBER.into());
+	};
+	if i <= 0.0 || d <= 0.0 {
+		return Some("Number must be greater than 0.  Please re-type.".into());
+	}
+	// A run starts with a reading at 0.
+	(d / i + 1.0 > MAX_DATA_ROWS as f64).then(|| {
+		format!("A Data Set holds at most {MAX_DATA_ROWS} points. Use a longer interval or a shorter duration.")
+	})
 }
 
 impl DataQuestView {
@@ -194,6 +208,69 @@ impl DataQuestView {
 				("graphView/autoscaleDuring".into(), got[0].clone()),
 				("graphView/autoscaleAfter".into(), got[1].clone()),
 			]));
+		});
+	}
+
+	/// Options ▸ Print All Settings ▸ More.
+	pub(super) fn ask_print(&self) {
+		self.with_window(|v, win| async move {
+			let now = v.page().print;
+			let views = [
+				("Meter View", METER << 1),
+				("Graph View", GRAPH << 1),
+				("Table View", TABLE << 1),
+			];
+			let mut rows = vec![("Print these views of the page:".to_owned(), Input::Note)];
+			rows.extend(views.map(|(name, bit)| check(name, now & bit != 0)));
+			let some = |t: &[String]| {
+				if t.iter().all(String::is_empty) {
+					return Err(("Print All Settings", "You must select at least one item.".to_owned()));
+				}
+				Ok(())
+			};
+			if let Some(got) = form(&win, "Print All Settings", rows, some).await {
+				let on = views.iter().zip(&got[1..]).filter(|(_, t)| !t.is_empty());
+				v.set_print(on.map(|((_, bit), _)| bit).sum());
+			}
+		});
+	}
+
+	/// Experiment ▸ Collection Setup of a time based collection. Rate and Interval follow each other.
+	pub(super) fn ask_collection(&self) {
+		self.with_window(|v, win| async move {
+			const TITLE: &str = "Collection Setup";
+			let world = v.world();
+			let interval = world.interval.filter(|i| *i > 0.0).unwrap_or(1.0);
+			let rate = entry(&analysis::plain(1.0 / interval));
+			let between = entry(&analysis::plain(interval));
+			for (from, to) in [(&rate, &between), (&between, &rate)] {
+				let to = to.clone();
+				from.connect_changed(move |e| {
+					// Only the field typed into changes the other one.
+					if e.delegate().is_some_and(|d| d.has_focus())
+						&& let Some(n) = number(&e.text()).filter(|n| *n > 0.0)
+					{
+						to.set_text(&analysis::plain(1.0 / n));
+					}
+				});
+			}
+			let duration = analysis::plain(world.duration.unwrap_or(180.0));
+			let rows = vec![
+				("Rate (samples/second):".to_owned(), Input::Plain(rate)),
+				("Interval (seconds/sample):".to_owned(), Input::Plain(between)),
+				plain_entry("Duration (seconds):", &duration),
+			];
+			let checked =
+				|t: &[String]| collection_fault(number(&t[1]), number(&t[2])).map_or(Ok(()), |text| Err((TITLE, text)));
+			let Some(got) = form(&win, TITLE, rows, checked).await else {
+				return;
+			};
+			let texts = [("tbi", &got[1]), ("tbd", &got[2])];
+			let texts = texts.map(|(name, t)| {
+				let n = number(t).unwrap_or(1.0);
+				(format!("dataCollection/{name}"), format!("{n:.16}"))
+			});
+			v.edit(VernierEdit::Data(texts.to_vec()));
 		});
 	}
 
@@ -415,4 +492,20 @@ fn coefficients(body: &str) -> Vec<String> {
 		.into_iter()
 		.filter(|n| n != "x" && !called(n))
 		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_collection_fits_a_data_set() {
+		assert_eq!(collection_fault(Some(0.5), Some(1249.5)), None);
+		for (interval, duration) in [(Some(0.5), Some(1250.0)), (Some(0.0), Some(1.0)), (None, Some(1.0))] {
+			assert!(
+				collection_fault(interval, duration).is_some(),
+				"{interval:?} {duration:?}"
+			);
+		}
+	}
 }

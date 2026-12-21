@@ -18,7 +18,8 @@ fn printing(t: &DocTab) -> Rc<RefCell<Option<Vec<Screenshot>>>> {
 	let got = Rc::new(RefCell::new(None));
 	let (g, t) = (got.clone(), t.clone());
 	glib::spawn_future_local(async move {
-		*g.borrow_mut() = Some(nspire_desktop::ui::print::sheets(&t).await);
+		let sheets = nspire_desktop::ui::print::sheets(&t).await;
+		*g.borrow_mut() = Some(sheets.into_iter().map(|(_, s)| s).collect());
 	});
 	got
 }

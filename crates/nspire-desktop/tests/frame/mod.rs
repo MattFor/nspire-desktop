@@ -509,7 +509,8 @@ pub(super) fn frame_print(c: &Ctx) -> Result<(), String> {
 	let got = std::rc::Rc::new(std::cell::RefCell::new(None));
 	let (g, t2) = (got.clone(), t.clone());
 	glib::spawn_future_local(async move {
-		*g.borrow_mut() = Some(nspire_desktop::ui::print::sheets(&t2).await);
+		let sheets = nspire_desktop::ui::print::sheets(&t2).await;
+		*g.borrow_mut() = Some(sheets.into_iter().map(|(_, s)| s).collect::<Vec<_>>());
 	});
 	c.wait("sheets", || got.borrow().is_some())?;
 	check(!w.toast_visible(), || "the capture popup over the printed pages".into())?;

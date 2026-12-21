@@ -256,6 +256,16 @@ impl DataQuestView {
 				Some(trace(i, x, y))
 			})
 			.collect();
+		let played = self.playing_run();
+		if let Some(run) = played.filter(|&run| found.iter().all(|t| t.run != run)) {
+			// A run that plays back takes the place of the traced ones.
+			let place = |name: &str| world.runs[run].columns.iter().position(|c| c.name == name);
+			let mut own: Vec<(usize, usize)> = Vec::new();
+			for t in &found {
+				own.extend(place(&t.x().name).zip(place(&t.y().name)).filter(|p| !own.contains(p)));
+			}
+			return own.into_iter().map(|(x, y)| trace(run, x, y)).collect();
+		}
 		if !found.is_empty() || graph > 0 || !stored.is_empty() {
 			return found;
 		}

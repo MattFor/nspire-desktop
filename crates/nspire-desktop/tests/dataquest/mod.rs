@@ -13,6 +13,9 @@ pub const TESTS: &[(&str, Test)] = &[
 	("dataquest_graph", dataquest_graph),
 	("dataquest_analyze", dataquest_analyze),
 	("dataquest_columns", dataquest_columns),
+	("dataquest_replay", dataquest_replay),
+	("dataquest_send", dataquest_send),
+	("dataquest_print", dataquest_print),
 ];
 
 const PANE: PaneId = PaneId {
@@ -308,6 +311,10 @@ fn set_fields(c: &Ctx, title: &str, values: &[(&str, &str)]) -> Result<(), Strin
 		let f = field(d.upcast_ref(), name).ok_or_else(|| format!("no field {name}"))?;
 		if let Some(b) = f.downcast_ref::<gtk::CheckButton>() {
 			b.set_active(true);
+		} else if let Some(d) = f.downcast_ref::<gtk::DropDown>() {
+			let names = d.model().and_downcast::<gtk::StringList>().ok_or("no list")?;
+			let at = (0..names.n_items()).find(|&i| names.string(i).is_some_and(|s| s == *text));
+			d.set_selected(at.ok_or_else(|| format!("{name} lists no {text}"))?);
 		} else {
 			f.downcast_ref::<gtk::Entry>()
 				.ok_or_else(|| format!("{name} is no entry"))?
@@ -407,5 +414,161 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 			now().runs.len() == 2 && now().runs[1].columns[2].name == "Mass" && values(1, "Mass").len() == 5
 		})
 		.map_err(|e| format!("{e}: {:?}", values(1, "Mass")))
+	})
+}
+
+/// Experiment ▸ Replay plays the newest run by its base column: the views show the rows due, Pause stops them, Advance
+/// One adds a row, and at the end or on Stop Playback all data is back. The document keeps the settings, not the
+/// playback.
+fn dataquest_replay(c: &Ctx) -> Result<(), String> {
+	on_graph(c, "zzdataquest-replay.tns", 2, |t, v| {
+		let w = &c.w;
+		let run = |command: &str| w.activate_with("dataquest-menu", command);
+		let shown = || v.world().runs[1].columns[0].values.len();
+		check(!v.allows("replay-pause") && !v.allows("replay-step"), || {
+			"Pause without a playback".into()
+		})?;
+		run("replay-advanced");
+		set_fields(
+			c,
+			"Advanced Replay Settings",
+			&[("Base Column:", "Time"), ("Playback Rate:", "fast"), ("Repeat", "")],
+		)?;
+		let (_, text) = c.h.dialog("Playback Rate", 20)?;
+		check(text.contains("must be a number"), || text.clone())?;
+		c.h.answer("Playback Rate", "OK")?;
+		set_fields(c, "Advanced Replay Settings", &[("Playback Rate:", "0.001")])?;
+		let settings = || world(&t.doc.borrow()).replay;
+		c.wait("settings stored", || {
+			let r = settings();
+			r.newest && r.base == Some(1431) && r.repeat && r.rate == 0.001
+		})
+		.map_err(|e| format!("{e}: {:?}", settings()))?;
+
+		run("replay-start");
+		c.wait("the first row", || shown() == 1)?;
+		check(v.world().runs[0].columns[0].values.len() == 20, || {
+			"the other run stays".into()
+		})?;
+		check(!v.allows("replay-step"), || "Advance One while it plays".into())?;
+		run("replay-pause");
+		check(v.is_paused(), || "not paused".into())?;
+		for _ in 0..4 {
+			run("replay-step");
+		}
+		check(shown() == 5, || format!("{} rows", shown()))?;
+		// The graph traces run1 on the page.
+		let traced = || {
+			v.traces(0)
+				.iter()
+				.map(|t| (t.run().name.clone(), t.points().len()))
+				.collect::<Vec<_>>()
+		};
+		check(traced() == [("run2".to_owned(), 5)], || format!("{:?}", traced()))?;
+		c.h.shot("dataquest-replay.png")?;
+		let undo = t.doc.borrow().can_undo();
+		run("table");
+		check(v.is_playing() && shown() == 5, || {
+			"another view ends the playback".into()
+		})?;
+		run("replay-start");
+		check(!v.is_playing() && shown() == 20, || {
+			format!("{} rows after Stop", shown())
+		})?;
+		check(
+			undo && world(&t.doc.borrow()).runs[1].columns[0].values.len() == 20,
+			|| "the playback reached the document".into(),
+		)?;
+
+		// A fast playback starts again at the end, until Repeat is off.
+		run("replay-rate");
+		set_fields(c, "Playback Rate", &[("Playback Rate:", "100")])?;
+		c.wait("rate stored", || settings().rate == 100.0)?;
+		run("replay-start");
+		c.wait("half of it", || shown() > 10)?;
+		c.wait("started again", || shown() < 10)?;
+		run("store");
+		check(!v.is_playing() && world(&t.doc.borrow()).runs.len() == 3, || {
+			"a command about the data ends the playback".into()
+		})
+	})
+}
+
+/// Send To puts a page after this one with the data in it: every list in a sheet, a plot of Graph 1's columns, or
+/// a scatter plot of each trace. One Undo takes the page away.
+fn dataquest_send(c: &Ctx) -> Result<(), String> {
+	on_graph(c, "zzdataquest-send.tns", 2, |t, v| {
+		let w = &c.w;
+		// A problem gets its lists when the data changes.
+		for run in ["run:run1", "run:run2"] {
+			w.activate_with("dataquest-menu", run);
+			drag(c, v, &[(5.1, 120.0), (9.0, 130.0)])?;
+			w.activate_with("dataquest-menu", "strike-in");
+			w.activate_with("dataquest-menu", "restore-all");
+		}
+		let sent = PaneId { page: 1, ..PANE };
+		let app = || t.doc.borrow().pane(sent).and_then(|p| p.app());
+		for command in ["send-lists", "send-datastats", "send-graphs"] {
+			w.activate_with("dataquest-menu", command);
+			c.wait(command, || t.page().page == 1)?;
+			c.h.pump(300);
+			c.h.shot(&format!("dataquest-{command}.png"))?;
+			match (command, app()) {
+				("send-lists", Ok(App::Lists(s))) => {
+					let names: Vec<_> = s.columns.iter().filter_map(|c| c.name.as_deref()).collect();
+					check(
+						names == ["run1.time", "run1.temperature", "run2.time", "run2.temperature"],
+						|| format!("{names:?}"),
+					)?;
+				}
+				("send-datastats", Ok(App::DataStats(_))) | ("send-graphs", Ok(App::Graphs(_))) => {}
+				other => return Err(format!("{other:?}")),
+			}
+			w.activate("undo");
+			c.wait("one page", || t.page().page == 0 && app().is_err())?;
+			c.wait("DataQuest again", || t.dataquest_view().is_some())?;
+		}
+		Ok(())
+	})
+}
+
+/// Options ▸ Print All Settings is stored with the page, and Print gives a sheet for each view it names. Collection
+/// Setup stores the time between samples and the duration.
+fn dataquest_print(c: &Ctx) -> Result<(), String> {
+	use gtk::glib;
+	on_graph(c, "zzdataquest-print.tns", 1, |t, v| {
+		let run = |command: &str| c.w.activate_with("dataquest-menu", command);
+		let now = || page(&t.doc.borrow()).unwrap_or_default().print;
+		let sheets = || {
+			let got = std::rc::Rc::new(std::cell::Cell::new(None));
+			let (g, t) = (got.clone(), t.clone());
+			glib::spawn_future_local(async move {
+				g.set(Some(nspire_desktop::ui::print::sheets(&t).await.len()));
+			});
+			c.wait("sheets", || got.get().is_some())?;
+			Ok::<_, String>(got.get().unwrap_or(0))
+		};
+		check(now() == 1 && sheets()? == 1, || "the view shown".into())?;
+		run("print-all");
+		c.wait("every view", || now() == 14)?;
+		let n = sheets()?;
+		check(n == 3 && v.view() == nspire_doc::apps::GRAPH, || format!("{n} sheets"))?;
+		run("print-more");
+		c.h.dialog("Print All Settings", 20)?;
+		c.h.shot("dataquest-print-settings.png")?;
+		c.h.answer("Print All Settings", "Cancel")?;
+		run("print-current");
+		c.wait("the view shown", || now() == 1)?;
+
+		run("collection-setup");
+		set_fields(
+			c,
+			"Collection Setup",
+			&[("Interval (seconds/sample):", "0.5"), ("Duration (seconds):", "60")],
+		)?;
+		c.wait("stored", || {
+			let w = world(&t.doc.borrow());
+			w.interval == Some(0.5) && w.duration == Some(60.0)
+		})
 	})
 }
