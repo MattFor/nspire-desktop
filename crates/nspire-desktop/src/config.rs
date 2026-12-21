@@ -8,6 +8,8 @@ use nspire_doc::PageSize;
 use crate::model::capture::Format;
 
 const GROUP: &str = "nspire-desktop";
+/// Document Settings ▸ Make Default, by the names a document stores them under.
+const DOCUMENT_GROUP: &str = "document-settings";
 /// Recent Documents keeps this many entries, as TI does.
 pub const RECENT_MAX: usize = 10;
 
@@ -147,6 +149,19 @@ impl Config {
 			"handheld"
 		};
 		self.file.set_string(GROUP, "new-page-size", v);
+		self.save();
+	}
+
+	/// The setting `name` of new documents, once Make Default stored it.
+	pub fn document_setting(&self, name: &str) -> Option<u8> {
+		self.file.string(DOCUMENT_GROUP, name).ok()?.parse().ok()
+	}
+
+	/// Document Settings ▸ Make Default: the settings of new documents.
+	pub fn set_document_settings(&mut self, settings: &[(&str, u8)]) {
+		for (name, value) in settings {
+			self.file.set_string(DOCUMENT_GROUP, name, &value.to_string());
+		}
 		self.save();
 	}
 

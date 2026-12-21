@@ -3287,9 +3287,14 @@ impl Window {
 		let n = self.untitled.get() + 1;
 		self.untitled.set(n);
 		let mut doc = nspire_doc::Document::empty();
-		if size != doc.page_size_kind() && doc.apply(nspire_doc::Edit::SetPageSize { size }).is_ok() {
-			doc.clear_history();
+		let mut edits = super::docsettings::defaults(&self.config.borrow());
+		if size != doc.page_size_kind() {
+			edits.push(nspire_doc::Edit::SetPageSize { size });
 		}
+		for e in edits {
+			let _ = doc.apply(e);
+		}
+		doc.clear_history();
 		let tab = DocTab::new(self, doc, &crate::model::doc::untitled(n), None);
 		self.add_tab(&tab);
 		tab

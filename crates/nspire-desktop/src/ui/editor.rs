@@ -2062,7 +2062,6 @@ fn end_rename(entry: &gtk::Widget) {
 	}
 }
 
-/// The row of `list` with this widget name.
 /// What a page shows, as a number: pages with the same one draw alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Stamp(u64);
@@ -2096,6 +2095,7 @@ pub(super) fn row_page(row: &gtk::Widget) -> Option<PageId> {
 	})
 }
 
+/// The row of `list` with this widget name.
 fn find_row(list: &gtk::ListBox, name: &str) -> Option<gtk::ListBoxRow> {
 	let mut c = list.first_child();
 	while let Some(w) = c {

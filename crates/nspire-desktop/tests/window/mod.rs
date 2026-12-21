@@ -11,6 +11,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_half_screen", window_half_screen),
 	("window_tab_menu", window_tab_menu),
 	("window_sorter_rows", window_sorter_rows),
+	("window_default_settings", window_default_settings),
 ];
 
 /// The words in quotes in `text` that name a symbolic icon.
@@ -287,4 +288,67 @@ fn window_sorter_rows(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().is_empty())?;
 	std::fs::remove_file(&path).map_err(|e| e.to_string())
+}
+
+/// Document Settings: Restore asks and fills in the factory values; Make Default asks, stores the settings in this
+/// document and gives them to every new one.
+fn window_default_settings(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	let t = w.new_document();
+	let open = || -> Result<(gtk::Window, gtk::DropDown), String> {
+		w.activate("document-settings");
+		let (d, _) = c.h.dialog("Document Settings", 10)?;
+		let angle = find_named(d.upcast_ref(), "angf").and_downcast::<gtk::DropDown>();
+		Ok((d, angle.ok_or("no Angle")?))
+	};
+	let press = |d: &gtk::Window, label: &str| -> Result<(), String> {
+		find_button(d.upcast_ref(), label)
+			.ok_or(format!("no {label}"))?
+			.emit_clicked();
+		Ok(())
+	};
+	let (d, angle) = open()?;
+	c.h.shot("window-document-settings.png")?;
+	angle.set_selected(1);
+	press(&d, "Restore")?;
+	c.h.answer("Restore Defaults", "Cancel")?;
+	check(angle.selected() == 1, || "Cancel restored the settings".into())?;
+	press(&d, "Restore")?;
+	c.h.answer("Restore Defaults", "OK")?;
+	c.wait("factory values", || angle.selected() == 0)?;
+	angle.set_selected(2);
+	press(&d, "Make Default")?;
+	c.h.answer("Apply and Save as Default", "Cancel")?;
+	check(
+		d.is_visible() && t.doc.borrow().setting("angf").as_deref() != Some("3"),
+		|| "Cancel stored the settings".into(),
+	)?;
+	press(&d, "Make Default")?;
+	c.h.answer("Apply and Save as Default", "OK")?;
+	c.wait("stored in this document", || {
+		t.doc.borrow().setting("angf").as_deref() == Some("3")
+	})?;
+	drop((d, angle));
+	let new = w.new_document();
+	check(new.doc.borrow().setting("angf").as_deref() == Some("3"), || {
+		"a new document has other settings".into()
+	})?;
+	check(!w.action_enabled("undo"), || {
+		"a new document has a change to undo".into()
+	})?;
+	// Factory values again, for the other cases.
+	let (d, angle) = open()?;
+	angle.set_selected(0);
+	press(&d, "Make Default")?;
+	c.h.answer("Apply and Save as Default", "OK")?;
+	c.wait("closed", || c.h.window("Document Settings").is_none())?;
+	drop((d, angle));
+	let last = w.new_document();
+	check(last.doc.borrow().setting("angf").as_deref() != Some("3"), || {
+		"factory values are not the default again".into()
+	})?;
+	drop((t, new, last));
+	close_documents(c, &[]);
+	Ok(())
 }
