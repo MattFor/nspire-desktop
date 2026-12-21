@@ -3158,6 +3158,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_photo_is_scaled_to_what_a_page_takes() {
+		let red = vec![[200_u8, 0, 0, 255]; 4000 * 30].concat();
+		let bytes = glib::Bytes::from_owned(red);
+		let photo = gdk::MemoryTexture::new(4000, 30, gdk::MemoryFormat::R8g8b8a8, &bytes, 16_000);
+		let image = image_of(photo.upcast_ref()).unwrap();
+		assert_eq!((image.width, image.height), (845, 6));
+		assert!(image.rgba.as_chunks::<4>().0.iter().all(|p| *p == [200, 0, 0, 255]));
+	}
+
+	#[test]
 	fn foreign_image_sizes_are_capped() {
 		assert_eq!(image_size(64, 48), (96, 72));
 		assert_eq!(image_size(u32::MAX, u32::MAX), (1272, 1272));

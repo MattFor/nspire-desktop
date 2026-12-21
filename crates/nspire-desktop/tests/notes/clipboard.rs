@@ -143,6 +143,26 @@ pub(super) fn editor_notes_clipboard(c: &Ctx) -> Result<(), String> {
 		look(&other).is_ok_and(|l| l[0] == "(5x3 true)*one* two")
 	})
 	.map_err(|e| format!("{e}: {:?}", look(&other)))?;
+	// The same from another process, where xclip is installed.
+	let png = c.docs.join("pasted.png");
+	texture.save_to_png(&png).map_err(|e| e.to_string())?;
+	let clip = std::process::Command::new("xclip")
+		.args(["-selection", "clipboard", "-t", "image/png", "-i"])
+		.arg(&png)
+		.env("DISPLAY", &c.h.display)
+		.stdout(std::process::Stdio::null())
+		.status();
+	if clip.is_ok_and(|s| s.success()) {
+		// Its formats come after the change of owner.
+		c.wait("the other program's clipboard", || {
+			v.view.clipboard().formats().contain_mime_type("image/png")
+		})?;
+		c.h.xdotool(&["key", "ctrl+v"])?;
+		c.wait("picture of another process pasted", || {
+			look(&other).is_ok_and(|l| l[0] == "(5x3 true)(5x3 true)*one* two")
+		})
+		.map_err(|e| format!("{e}: {:?}", look(&other)))?;
+	}
 	for _ in 0..2 {
 		w.activate("close-document");
 		c.h.answer("Save Document", "No")?;
