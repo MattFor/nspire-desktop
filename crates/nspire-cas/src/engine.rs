@@ -2218,7 +2218,7 @@ impl GiacCas {
 	}
 
 	/// `expr|v=number` in Real mode with the stored values of `expr` put in, so the translator sees a stored odd
-	/// root and keeps it real (defect row 47: root(b,3)→r, then r|b=−8 is −2 in TI).
+	/// root and keeps it real (root(b,3)→r, then r|b=−8 is −2 in TI).
 	fn inline_numeric_with(&self, n: &MathNode, s: &DisplaySettings) -> MathNode {
 		let MathNode::Binary {
 			op: BinaryOp::With,

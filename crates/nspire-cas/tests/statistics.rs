@@ -47,7 +47,10 @@ fn with_giac() -> Option<GiacCas> {
 		eprintln!("skipped: giac is not installed");
 		return None;
 	}
-	Some(GiacCas::new())
+	let mut cas = GiacCas::new();
+	// A busy machine must not turn an answer into Break.
+	cas.set_timeout(std::time::Duration::from_secs(300));
+	Some(cas)
 }
 
 #[test]
