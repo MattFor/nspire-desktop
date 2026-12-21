@@ -24,6 +24,10 @@ pub(crate) const PRELUDE: &str = include_str!("prelude.giac");
 
 /// How long the child may take to start and read the prelude.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Memory the child may write to: a short expression can ask for hundreds of megabytes a second. Not its address
+/// space, of which every thread reserves 72 MB: an inverse of a matrix takes 2.3 GB of that on 32 cores.
+#[cfg(target_os = "linux")]
+const MAX_DATA: u64 = 2 << 30;
 /// Poll interval for Break while waiting for a reply.
 const POLL: Duration = Duration::from_millis(10);
 
@@ -76,6 +80,11 @@ impl GiacProcess {
 			.env_remove("WAYLAND_DISPLAY")
 			.spawn()
 			.map_err(|e| Failure::Spawn(format!("cannot start {}: {e}", program.display())))?;
+		// Without the limit the engine still works.
+		#[cfg(target_os = "linux")]
+		if let Ok(pid) = i32::try_from(child.id()) {
+			let _ = rlimit::prlimit(pid, rlimit::Resource::DATA, Some((MAX_DATA, MAX_DATA)), None);
+		}
 		let (Some(mut stdin), Some(stdout), Some(stderr)) =
 			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {
@@ -310,6 +319,15 @@ mod tests {
 		assert_eq!(decode_codes(".206.187."), Some("λ".into()));
 		assert_eq!(decode_codes("104"), None);
 		assert_eq!(decode_codes(".999."), None);
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn memory_is_limited() {
+		let Some(g) = giac() else { return };
+		let limits = std::fs::read_to_string(format!("/proc/{}/limits", g.child.id())).unwrap();
+		let line = limits.lines().find(|l| l.starts_with("Max data size")).unwrap();
+		assert!(line.contains(&MAX_DATA.to_string()), "{line}");
 	}
 
 	#[test]

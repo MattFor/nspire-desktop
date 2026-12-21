@@ -901,6 +901,7 @@ dependencies = [
  "num-rational",
  "num-traits",
  "proptest",
+ "rlimit",
  "serde_json",
 ]
 
