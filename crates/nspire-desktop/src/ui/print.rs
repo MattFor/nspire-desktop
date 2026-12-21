@@ -103,8 +103,6 @@ pub async fn sheets(t: &DocTab) -> Vec<(PageId, nspire_link::Screenshot)> {
 		if let Some(w) = &win {
 			w.set_focus(None::<&gtk::Widget>);
 		}
-		let mut chrome = Vec::new();
-		hide_chrome(t.content.upcast_ref(), &mut chrome);
 		let mut ready = results(t, &mut dialog, page, pages.len()).await;
 		let data = t.dataquest_view();
 		let views = data.as_ref().map(|v| v.printed_views()).unwrap_or_default();
@@ -121,9 +119,6 @@ pub async fn sheets(t: &DocTab) -> Vec<(PageId, nspire_link::Screenshot)> {
 			v.show(shown);
 		} else if ready {
 			sheets.extend(shown_page(t).await.map(|s| (p, s)));
-		}
-		for w in chrome {
-			w.set_visible(true);
 		}
 		if !ready {
 			sheets.clear();
@@ -192,21 +187,6 @@ pub async fn print(w: Window, t: DocTab, pdf: Option<PathBuf>) -> usize {
 		super::dialogs::show_error(w.win.upcast_ref(), format!("The document could not be printed: {e}"));
 	}
 	drawn.get()
-}
-
-/// Hide the controls a view draws inside its page (`page-chrome`, such as the Notes format bar): TI shows them
-/// outside the page. Gives them back in `hidden`.
-fn hide_chrome(w: &gtk::Widget, hidden: &mut Vec<gtk::Widget>) {
-	if w.has_css_class("page-chrome") && w.is_visible() {
-		w.set_visible(false);
-		hidden.push(w.clone());
-		return;
-	}
-	let mut c = w.first_child();
-	while let Some(ch) = c {
-		hide_chrome(&ch, hidden);
-		c = ch.next_sibling();
-	}
 }
 
 fn surface(s: &nspire_link::Screenshot) -> Option<cairo::ImageSurface> {

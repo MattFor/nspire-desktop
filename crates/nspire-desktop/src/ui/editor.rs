@@ -158,6 +158,8 @@ pub struct TabInner {
 	angle: gtk::Label,
 	/// The page: what Capture Page takes.
 	pub content: gtk::Box,
+	/// Holds the active pane's format bar, above the page.
+	format_bar: gtk::Box,
 	page_area: gtk::Box,
 	aspect: gtk::AspectFrame,
 	magnifier: super::zoom::Zoom,
@@ -261,7 +263,9 @@ impl DocTab {
 		let aspect = gtk::AspectFrame::new(0.5, 0.5, 320.0 / 217.0, false);
 		aspect.set_vexpand(true);
 		aspect.set_hexpand(true);
+		let format_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		root.append(&header);
+		root.append(&format_bar);
 		root.append(&page_area);
 		let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		holder.append(&root);
@@ -296,6 +300,7 @@ impl DocTab {
 			title,
 			angle,
 			content,
+			format_bar,
 			page_area,
 			aspect,
 			magnifier,
@@ -637,6 +642,22 @@ impl DocTab {
 				f.add_css_class("active-pane");
 			} else {
 				f.remove_css_class("active-pane");
+			}
+		}
+		drop(frames);
+		self.show_format_bar();
+	}
+
+	/// The active application's format bar, above the page and outside its zoom, as TI has it.
+	fn show_format_bar(&self) {
+		let bar = self.notes_view().and_then(|v| v.format_bar.clone());
+		let shown = self.format_bar.first_child();
+		if shown != bar.clone().map(Cast::upcast) {
+			if let Some(old) = shown {
+				self.format_bar.remove(&old);
+			}
+			if let Some(new) = bar {
+				self.format_bar.append(&new);
 			}
 		}
 	}
@@ -1949,7 +1970,10 @@ impl DocTab {
 				let shown = menu.len() - usize::from(self.is_scratchpad());
 				Some(calc_menu(&menu[..shown], "calc-menu"))
 			}
-			AppKind::Notes => Some(calc_menu(crate::model::mathbox::MENU, "calc-menu")),
+			AppKind::Notes => {
+				let hidden = self.notes_view().is_some_and(|v| v.answer_hidden());
+				Some(calc_menu(&crate::model::mathbox::menu(hidden), "calc-menu"))
+			}
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::Graphs if self.geometry_view().is_some() => {
 				self.geometry_view().map(|v| calc_menu(&v.tools(), "geometry-menu"))

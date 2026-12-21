@@ -1,5 +1,7 @@
 //! GUI cases for Notes formats, templates, comments and shapes (ui-reference 12.13, tns-format 7.1).
 
+mod bar;
+
 use super::*;
 use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, SHAPES, Template, TextFormat, shape_text};
 
@@ -14,6 +16,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_image_resize", editor_notes_image_resize),
 	("editor_notes_hide_answer", editor_notes_hide_answer),
 	("editor_notes_format_text", editor_notes_format_text),
+	("editor_notes_format_bar", bar::editor_notes_format_bar),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through
@@ -72,6 +75,17 @@ fn editor_notes_hide_answer(c: &Ctx) -> Result<(), String> {
 	let item = find_label(root, "4:Hide Answer (Q&A)").ok_or("no Hide Answer in Document Tools")?;
 	check(item.parent().is_some_and(|b| b.is_sensitive()), || {
 		"Hide Answer insensitive".into()
+	})?;
+	// The label follows the answer, as TI's does.
+	w.activate("notes-hide-answer");
+	c.wait("Show Answer in Document Tools", || {
+		expand_all(root);
+		find_label(root, "4:Show Answer (Q&A)").is_some() && find_label(root, "4:Hide Answer (Q&A)").is_none()
+	})?;
+	w.activate("undo");
+	c.wait("Hide Answer in Document Tools", || {
+		expand_all(root);
+		find_label(root, "4:Hide Answer (Q&A)").is_some()
 	})?;
 	c.h.pump(100);
 	c.h.shot("notes-show-answer.png")?;
@@ -474,7 +488,7 @@ fn editor_notes_colors(c: &Ctx) -> Result<(), String> {
 		|| format!("{:?} {:?} {:?}", look(1, fg), look(6, bg), look(12, fg)),
 	)?;
 	// The format bar's text colour palette, the caret's colour framed.
-	let button = find_tip(v.root.upcast_ref(), "Text Color")
+	let button = find_tip(w.win.upcast_ref(), "Text Color")
 		.and_downcast::<gtk::MenuButton>()
 		.ok_or("no Text Color button")?;
 	button.popup();
@@ -724,7 +738,7 @@ fn editor_notes_fonts(c: &Ctx) -> Result<(), String> {
 	let b = v.buffer();
 	b.insert_at_cursor("sans math big small");
 	v.flush();
-	let root = v.root.upcast_ref::<gtk::Widget>();
+	let root = w.win.upcast_ref::<gtk::Widget>();
 	let font = find_tip(root, "Font")
 		.and_downcast::<gtk::DropDown>()
 		.ok_or("no font list")?;

@@ -109,6 +109,8 @@ pub struct NotesView(Rc<Inner>);
 pub struct Inner {
 	/// The pane's widget.
 	pub root: gtk::Box,
+	/// The format bar, which the tab shows above the page while this pane is active; `None` for an answer.
+	pub format_bar: Option<gtk::FlowBox>,
 	/// The text.
 	pub view: gtk::TextView,
 	buffer: gtk::TextBuffer,
@@ -187,6 +189,30 @@ fn size_box() -> (gtk::MenuButton, gtk::Label) {
 	(button, text)
 }
 
+/// The style buttons in TI's order: face, tooltip and action. The faces are text, not theme icons, which some
+/// desktops lack.
+const STYLE_BUTTONS: [(&str, &str, &str); 6] = [
+	("<b>B</b>", "Bold", "win.notes-bold"),
+	("<i>I</i>", "Italic", "win.notes-italic"),
+	("<u>U</u>", "Underline", "win.notes-underline"),
+	("A<sup>a</sup>", "Superscript", "win.notes-superscript"),
+	("A<sub>a</sub>", "Subscript", "win.notes-subscript"),
+	("<s>ABC</s>", "Strikethrough", "win.notes-strike"),
+];
+
+fn style_button((face, tip, action): (&str, &str, &str)) -> gtk::Button {
+	let button = gtk::Button::builder()
+		.child(&gtk::Label::builder().label(face).use_markup(true).build())
+		.tooltip_text(tip)
+		.action_name(action)
+		.css_classes(["flat"])
+		.focus_on_click(false)
+		.build();
+	// The letter is a drawing: a screen reader says what the button does.
+	button.update_property(&[gtk::accessible::Property::Label(tip)]);
+	button
+}
+
 /// Format ▸ Format text...: TI's Format Text palette (corpus run o6), which applies each choice at once: font and
 /// size, then bold, italic, underline, superscript, subscript and strikethrough.
 fn format_text(w: &super::window::Window) {
@@ -215,23 +241,8 @@ fn format_text(w: &super::window::Window) {
 		.column_spacing(4)
 		.column_homogeneous(true)
 		.build();
-	for (i, (markup, tip, action)) in (0..).zip([
-		("<b>B</b>", "Bold", "win.notes-bold"),
-		("<i>I</i>", "Italic", "win.notes-italic"),
-		("<u>U</u>", "Underline", "win.notes-underline"),
-		("A<sup>a</sup>", "Superscript", "win.notes-superscript"),
-		("A<sub>a</sub>", "Subscript", "win.notes-subscript"),
-		("<s>ABC</s>", "Strikethrough", "win.notes-strike"),
-	]) {
-		let label = gtk::Label::builder().label(markup).use_markup(true).build();
-		let b = gtk::Button::builder()
-			.child(&label)
-			.tooltip_text(tip)
-			.action_name(action)
-			.css_classes(["flat"])
-			.focus_on_click(false)
-			.build();
-		grid.attach(&b, i % 3, i / 3, 1, 1);
+	for (i, style) in (0..).zip(STYLE_BUTTONS) {
+		grid.attach(&style_button(style), i % 3, i / 3, 1, 1);
 	}
 	let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
 	body.set_margin_top(12);
@@ -456,7 +467,7 @@ fn to_page(px: u32) -> i32 {
 }
 
 /// The page size of an image shown at `w` × `h` handheld pixels: at most four text areas (305 × 212) each way, its
-/// shape kept. A foreign document can ask for 2^32 (defect row 74); what is stored stays as it is.
+/// shape kept. A foreign document can ask for 2^32; what is stored stays as it is.
 fn image_size(w: u32, h: u32) -> (i32, i32) {
 	let k = (1220.0 / f64::from(w.max(1))).min(848.0 / f64::from(h.max(1))).min(1.0);
 	let fit = |v: u32| to_page((f64::from(v) * k).round().max(1.0) as u32);
@@ -748,8 +759,7 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		});
 		out.push((name, a));
 	}
-	// Its state checks the menu item while the answer is hidden.
-	let a = gio::SimpleAction::new_stateful("notes-hide-answer", None, &false.to_variant());
+	let a = gio::SimpleAction::new("notes-hide-answer", None);
 	let weak = w.clone();
 	a.connect_activate(move |_, _| {
 		if let Some(v) = current_view(&weak) {
@@ -832,9 +842,8 @@ impl NotesView {
 		view.update_property(&[gtk::accessible::Property::Label("Notes")]);
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		let mut controls = None;
-		if !answer_part {
+		let format_bar = (!answer_part).then(|| {
 			let bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-			bar.add_css_class("format-bar");
 			// TI's order: fill, line and text colour, font, size, A+, A−, then bold … strikethrough.
 			let (fill, color) = (Rc::new(Cell::new(NO_FILL)), Rc::new(Cell::new(BLACK)));
 			let fill_face = color_face(&fill, true);
@@ -891,37 +900,28 @@ impl NotesView {
 				font_shown,
 				size,
 			}));
-			for (markup, tip, action) in [
+			let styles = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+			for button in [
 				("A+", "Increase Font Size", "win.notes-grow"),
 				("A\u{2212}", "Decrease Font Size", "win.notes-shrink"),
-				("<b>B</b>", "Bold", "win.notes-bold"),
-				("<i>I</i>", "Italic", "win.notes-italic"),
-				("<u>U</u>", "Underline", "win.notes-underline"),
-				("x\u{b2}", "Superscript", "win.notes-superscript"),
-				("x\u{2082}", "Subscript", "win.notes-subscript"),
-				("<s>S</s>", "Strikethrough", "win.notes-strike"),
-			] {
-				let b = gtk::Button::builder()
-					.child(&gtk::Label::builder().label(markup).use_markup(true).build())
-					.tooltip_text(tip)
-					.action_name(action)
-					.css_classes(["flat"])
-					.focus_on_click(false)
-					.build();
-				// The letter is a drawing: a screen reader says what the button does.
-				b.update_property(&[gtk::accessible::Property::Label(tip)]);
-				bar.append(&b);
+			]
+			.iter()
+			.chain(&STYLE_BUTTONS)
+			{
+				styles.append(&style_button(*button));
 			}
-			// TI's bar is wider than a page beside the toolbox: it scrolls rather than widening the window.
-			root.append(
-				&gtk::ScrolledWindow::builder()
-					.child(&bar)
-					.vscrollbar_policy(gtk::PolicyType::Never)
-					.propagate_natural_height(true)
-					.css_classes(["page-chrome"])
-					.build(),
-			);
-		}
+			// Beside the toolbox in a narrow window the bar takes two lines rather than widening the window.
+			let lines = gtk::FlowBox::builder()
+				.selection_mode(gtk::SelectionMode::None)
+				.max_children_per_line(2)
+				.halign(gtk::Align::Start)
+				.css_classes(["format-bar"])
+				.build();
+			for group in [&bar, &styles] {
+				lines.append(&gtk::FlowBoxChild::builder().child(group).focusable(false).build());
+			}
+			lines
+		});
 		let text = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
 		let heading = |title: &str| {
 			let label = gtk::Label::new(Some(title));
@@ -963,6 +963,7 @@ impl NotesView {
 		}
 		let v = NotesView(Rc::new(Inner {
 			root,
+			format_bar,
 			view,
 			buffer,
 			tab: tab.downgrade(),
@@ -1026,7 +1027,6 @@ impl NotesView {
 		for (name, value) in [
 			("notes-text-color", color_name(f.color, false).to_variant()),
 			("notes-fill-color", color_name(f.fill, true).to_variant()),
-			("notes-hide-answer", self.answer_hidden.to_variant()),
 		] {
 			if let Some(a) = w.win.lookup_action(name).and_downcast::<gio::SimpleAction>() {
 				a.set_state(&value);

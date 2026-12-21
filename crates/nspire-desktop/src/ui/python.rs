@@ -107,7 +107,7 @@ pub struct PythonState {
 }
 
 /// Whether `code` ends inside a triple-quoted string.
-// ponytail: counts the quotes, blind to escapes and to quotes inside other strings.
+// Counts the quotes, blind to escapes and to quotes inside other strings.
 fn in_string(code: &str) -> bool {
 	(code.matches("\"\"\"").count() + code.matches("'''").count()) % 2 == 1
 }

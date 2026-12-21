@@ -48,7 +48,7 @@ pub const COLOR: &[Item] = &[
 
 /// The Notes Document Tools menu in TI's order (ui-reference 12.13). Items the app does not have yet are shown
 /// insensitive. The Format menu ends with the format bar's bold … subscript, which TI has on the bar only.
-pub const MENU: &[Item] = &[
+const MENU: &[Item] = &[
 	Sub("Actions", ACTIONS),
 	Sub(
 		"Templates",
@@ -113,6 +113,26 @@ pub const MENU: &[Item] = &[
 	),
 	Sub("Calculations", super::calcmenu::CALCULATIONS),
 ];
+
+/// The Templates menu while the answer is hidden: TI changes the last label.
+const TEMPLATES_HIDDEN: Item = Sub(
+	"Templates",
+	&[
+		Action("Q&A", "notes-template-qa"),
+		Action("Proof", "notes-template-proof"),
+		Action("Default", "notes-template-default"),
+		Action("Show Answer (Q&A)", "notes-hide-answer"),
+	],
+);
+
+/// The menu of a Notes page whose answer is `hidden` or not.
+pub fn menu(hidden: bool) -> Vec<Item> {
+	let mut menu = MENU.to_vec();
+	if hidden {
+		menu[1] = TEMPLATES_HIDDEN;
+	}
+	menu
+}
 
 /// The Notes Actions menu in TI's order (ui-reference 12.13).
 pub const ACTIONS: &[Item] = &[
@@ -264,6 +284,12 @@ mod tests {
 				"Calculations"
 			]
 		);
+		for (hidden, last) in [(false, "Hide Answer (Q&A)"), (true, "Show Answer (Q&A)")] {
+			let Sub("Templates", items) = menu(hidden)[1] else {
+				panic!("Templates")
+			};
+			assert_eq!(labels(items), ["Q&A", "Proof", "Default", last]);
+		}
 		// The palettes name TI's colours in the document model's order, each with its own target.
 		let names: Vec<&str> = nspire_doc::apps::PALETTE.iter().map(|p| p.0).collect();
 		assert_eq!(labels(TEXT_COLORS), names);
