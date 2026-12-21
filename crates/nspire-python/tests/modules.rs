@@ -453,6 +453,19 @@ fn ti_system_get_key_polls_and_waits() {
 }
 
 #[test]
+fn ti_system_has_the_names_its_menu_does_not_list() {
+	let mut h = Host::start();
+	let o = h.run("from ti_system import *\nt = clock()\nwait(0.05)\nprint(clock() - t > 0.04, escape())");
+	assert_eq!(o.ok(), "True False\n");
+	h.session.press_key("esc");
+	assert_eq!(h.exec("escape()").ok(), "True\n");
+	assert_eq!(
+		draws("from ti_system import *\nfrom ti_draw import *\nsys_color(255, 0, 0)\ndraw_line(0, 0, 1, 1)"),
+		draws("from ti_draw import *\nset_color(255, 0, 0)\ndraw_line(0, 0, 1, 1)")
+	);
+}
+
+#[test]
 fn reads_keys_follows_the_current_command() {
 	let mut h = Host::start();
 	h.run("from ti_system import *");
@@ -778,6 +791,8 @@ fn ti_hub_devices_fail_without_hardware() {
 		"led('OUT 1')",
 		"sound.note('A4', 1)",
 		"rgb_array()",
+		"serial()",
+		"onboard_light()",
 	] {
 		let o = run(&format!("from ti_hub import *\n{call}"));
 		let e = o.err();

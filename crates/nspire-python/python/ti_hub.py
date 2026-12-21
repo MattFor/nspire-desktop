@@ -20,4 +20,5 @@ brightness = _BuiltinDevice()
 analog_in = analog_out = bb_port = button = buzzer = color_input = continuous_servo = dht = digital = _absent
 hub_time = led = light_level = loudness = magnetic = moisture = motion = potentiometer = power = pump = _absent
 ranger = relay = rgb = rgb_array = servo = speaker = squarewave = stepper = temperature = thermistor = _absent
-vernier = vibration_motor = _absent
+vernier = vibration_motor = io = serial = _absent
+onboard_brightness = onboard_color = onboard_light = onboard_sound = _absent

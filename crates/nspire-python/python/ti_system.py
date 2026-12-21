@@ -58,3 +58,22 @@ def clear_history():
 
 def get_time_ms():
 	return _time.time_ns() // 1000000
+
+
+# Not in TI's menus, but in its module.
+def clock():
+	return _time.ticks_ms() / 1000
+
+
+def wait(seconds):
+	_time.sleep_ms(int(seconds * 1000))
+
+
+def escape():
+	return get_key() == 'esc'
+
+
+def sys_color(red, green, blue):
+	import ti_draw
+
+	ti_draw.set_color(red, green, blue)
