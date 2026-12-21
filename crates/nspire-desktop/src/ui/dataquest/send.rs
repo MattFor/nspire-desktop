@@ -62,7 +62,7 @@ impl DataQuestView {
 				}]
 			}
 			NewApp::DataStats => {
-				let columns = plots::columns(&vars);
+				let columns = plots::columns_in(&vars, tab.doc.borrow().display_settings().angle);
 				let spec = lists
 					.map(|(x, y)| plots::spec(&columns, Some(&x.name), Some(&y.name), PlotKind::Case))
 					.next();

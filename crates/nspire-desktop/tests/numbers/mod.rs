@@ -8,6 +8,7 @@ use nspire_doc::sym::{VarKind, Variable};
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("numbers_graphs_of_graphs", numbers_graphs_of_graphs),
 	("numbers_python_keeps_values", numbers_python_keeps_values),
+	("numbers_exact_lists_plot", numbers_exact_lists_plot),
 ];
 
 const PANE: PaneId = PaneId {
@@ -31,6 +32,11 @@ fn graphs_doc(c: &Ctx, name: &str, variables: Vec<Variable>, functions: &[&str])
 		doc.apply(Edit::Graphs { pane: PANE, edit })
 			.map_err(|e| e.to_string())?;
 	}
+	open(c, name, &mut doc)
+}
+
+/// `doc` saved as `name` and opened on its Graphs page.
+fn open(c: &Ctx, name: &str, doc: &mut Document) -> Result<DocTab, String> {
 	let path = c.docs.join(name);
 	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
 	let open = c.w.document_titles().len();
@@ -49,6 +55,30 @@ fn close(c: &Ctx) -> Result<(), String> {
 		c.h.answer("Save Document", "No")?;
 	}
 	c.wait("closed", || c.w.document_titles().len() + 1 == open)
+}
+
+/// A list with a root or π, as the Calculator stores it, has its dots in a scatter plot.
+fn numbers_exact_lists_plot(c: &Ctx) -> Result<(), String> {
+	let list = |name: &str, value: &str| Variable::new(name, VarKind::List, value);
+	let vars = vec![list("n", "{1,2,3,4}"), list("root", "{1,√(2),√(3),π/2}")];
+	let mut doc = Document::new(NewApp::Graphs);
+	for variable in vars {
+		doc.apply(Edit::SetVariable { problem: 0, variable })
+			.map_err(|e| e.to_string())?;
+	}
+	let edit = GraphsEdit::SetScatter {
+		name: "s1".into(),
+		x: "n".into(),
+		y: "root".into(),
+	};
+	doc.apply(Edit::Graphs { pane: PANE, edit })
+		.map_err(|e| e.to_string())?;
+	let t = open(c, "numbers-exact-lists.tns", &mut doc)?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let dots = || v.scatter_dots("s1").map_or(0, |d| d.1.len());
+	c.wait("the dots", || dots() == 4)?;
+	c.h.shot("numbers-exact-lists.png")?;
+	close(c)
 }
 
 /// `f1(x-3)` is f1 moved to the right, `f1(2*x)` is half as wide, and a function of a function of a function (twenty

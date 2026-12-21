@@ -13,8 +13,8 @@ use nspire_doc::apps::{
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
-use nspire_math::eval::{CompiledFunction, NoEnvironment, Value};
-use nspire_math::format::DisplaySettings;
+use nspire_math::eval::{CompiledFunction, NoEnvironment, Value, decimal_value};
+use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
 pub use shade::{Shading, curve_at, inside, shade, shade_target};
 use std::collections::BTreeMap;
 pub use trace::{Mark, Stop, cases_at, lit, stops};
@@ -136,13 +136,13 @@ fn item(v: &Value) -> Item {
 }
 
 /// The list of a stored value (`{1,2,−3.5}`, `{"a","b"}`), if it evaluates to one.
-pub fn items(value: &str) -> Option<Vec<Item>> {
-	if let Some(Value::List(v)) = approximate(value) {
+pub fn items(value: &str, angle: AngleMode) -> Option<Vec<Item>> {
+	if let Some(Value::List(v)) = approximate(value, angle) {
 		return Some(v.iter().map(item).collect());
 	}
 	// An item without a value is a void, the others stay.
 	let texts = nspire_doc::apps::list_items(value)?;
-	let values: Vec<_> = texts.iter().map(|t| approximate(t)).collect();
+	let values: Vec<_> = texts.iter().map(|t| approximate(t, angle)).collect();
 	let item = |v: &Option<Value>| v.as_ref().map_or(Item::Void, item);
 	values
 		.iter()
@@ -151,29 +151,34 @@ pub fn items(value: &str) -> Option<Vec<Item>> {
 }
 
 /// A stored value as decimals: `√(2)` and `π/6` have a place on an axis too.
-fn approximate(text: &str) -> Option<Value> {
+fn approximate(text: &str, angle: AngleMode) -> Option<Value> {
 	let settings = DisplaySettings {
-		calculation: nspire_math::format::CalculationMode::Approximate,
+		angle,
 		..DisplaySettings::default()
 	};
-	let node = nspire_math::parse(text).ok()?;
-	nspire_math::eval::evaluate(&node, &NoEnvironment, &settings).ok()
+	decimal_value(&nspire_math::parse(text).ok()?, &settings).ok()
 }
 
 /// The problem's lists, sorted by name as the variable list on an axis shows them. Hidden variables are left out.
-pub fn columns(vars: &[Variable]) -> Vec<Column> {
+/// `angle` is the document's unit, for an exact `sin(1)` in one.
+pub fn columns_in(vars: &[Variable], angle: AngleMode) -> Vec<Column> {
 	let mut out: Vec<Column> = vars
 		.iter()
 		.filter(|v| v.kind == VarKind::List && !v.is_hidden())
 		.filter_map(|v| {
 			Some(Column {
 				name: v.name.clone(),
-				items: items(&v.value)?,
+				items: items(&v.value, angle)?,
 			})
 		})
 		.collect();
 	out.sort_by_key(|c| c.name.to_lowercase());
 	out
+}
+
+#[cfg(test)]
+pub fn columns(vars: &[Variable]) -> Vec<Column> {
+	columns_in(vars, AngleMode::Radian)
 }
 
 /// The lists as `page` reads them: the numbers of one it takes as categories are names.
@@ -1994,7 +1999,7 @@ pub fn number(text: &str) -> Option<f64> {
 		"-∞" => return Some(f64::NEG_INFINITY),
 		_ => {}
 	}
-	match approximate(text)? {
+	match approximate(text, AngleMode::Radian)? {
 		Value::Number(n) => Some(n.to_f64()),
 		_ => None,
 	}
@@ -2397,6 +2402,31 @@ mod tests {
 				"{\"a\",\"b\",\"a\",\"c\",\"b\",\"a\",\"c\",\"a\"}",
 			),
 		])
+	}
+
+	/// Exact values (`√(2)`, `π/6`, `sin(1)`), as the Calculator stores them, are numbers for a plot.
+	#[test]
+	fn exact_lists_are_numbers() {
+		use std::f64::consts::{FRAC_PI_6, PI, SQRT_2};
+		let vars = [
+			Variable::new("angle", VarKind::List, "{0,π/6,π}"),
+			Variable::new("mixed", VarKind::List, "{√(2),\"a\",_}"),
+			Variable::new("root", VarKind::List, "{1,√(2),1/4}"),
+			Variable::new("sine", VarKind::List, "{sin(30),0}"),
+		];
+		let numbers =
+			|angle| -> Vec<Vec<f64>> { columns_in(&vars, angle).iter().map(|c| c.numbers().collect()).collect() };
+		let near = |got: &[f64], want: &[f64]| {
+			got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-12)
+		};
+		let all = numbers(AngleMode::Degree);
+		assert_eq!(all.len(), 4);
+		assert!(near(&all[0], &[0.0, FRAC_PI_6, PI]), "{all:?}");
+		assert!(near(&all[1], &[SQRT_2]), "{all:?}");
+		assert!(near(&all[2], &[1.0, SQRT_2, 0.25]), "{all:?}");
+		assert!(near(&all[3], &[0.5, 0.0]), "{all:?}");
+		assert!(near(&numbers(AngleMode::Radian)[3], &[-0.98803162409286, 0.0]));
+		assert_eq!(number("√(2)/2").map(|v| (v * 1e6).round()), Some(707_107.0));
 	}
 
 	#[test]
@@ -3328,8 +3358,8 @@ mod tests {
 	/// usize::MAX and `format!` panicked in the draw callback.
 	#[test]
 	fn datastats_tiny_span_does_not_panic() {
-		let stored =
-			["{0,3.5E-323}", "{0,4E-323}", "{0,2.5\u{F000}-323}", "{0,7*5E-324}"].map(|v| items(v).unwrap_or_default());
+		let stored = ["{0,3.5E-323}", "{0,4E-323}", "{0,2.5\u{F000}-323}", "{0,7*5E-324}"]
+			.map(|v| items(v, AngleMode::Radian).unwrap_or_default());
 		let direct = [3.5e-323, 4e-323, 2.5e-323, f64::MIN_POSITIVE].map(|v| vec![Item::Num(0.0), Item::Num(v)]);
 		for read in stored.into_iter().chain(direct) {
 			let columns = [Column {

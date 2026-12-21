@@ -12,7 +12,7 @@ impl DataStatsView {
 		};
 		let doc = tab.doc.borrow();
 		doc.problem(self.pane.problem)
-			.map(|p| model::columns(&p.variables()))
+			.map(|p| model::columns_in(&p.variables(), doc.display_settings().angle))
 			.unwrap_or_default()
 	}
 

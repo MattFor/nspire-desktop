@@ -41,7 +41,8 @@ pub fn quick_graph(tab: &DocTab, x: &str, y: Option<&str>) -> bool {
 	let spec = {
 		let doc = tab.doc.borrow();
 		let vars = doc.problem(page.problem).map(|p| p.variables()).unwrap_or_default();
-		model::spec(&model::columns(&vars), Some(x), y, PlotKind::Case)
+		let lists = model::columns_in(&vars, doc.display_settings().angle);
+		model::spec(&lists, Some(x), y, PlotKind::Case)
 	};
 	let Some(spec) = spec else {
 		return false;

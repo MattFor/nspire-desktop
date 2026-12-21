@@ -557,14 +557,29 @@ impl<'a> Parser<'a> {
 		}
 	}
 
-	/// After `[`: `[[a,b][c,d]]` or the row vector `[a,b]`.
+	/// After `[`: `[[a,b][c,d]]`, its short form `[a,b;c,d]`, or the row vector `[a,b]`.
 	fn matrix(&mut self) -> Result<MathNode, ParseError> {
 		if self.peek() != Some(&Tok::LBracket) {
-			let row = self.items(&Tok::RBracket, "Missing ]")?;
-			if row.is_empty() {
+			if self.peek() == Some(&Tok::RBracket) {
+				self.pos += 1;
 				return self.error("Syntax error: empty matrix");
 			}
-			return Ok(MathNode::Matrix(vec![row]));
+			let mut rows = vec![Vec::new()];
+			loop {
+				let item = self.expr(prec::ASSIGN)?;
+				if let Some(row) = rows.last_mut() {
+					row.push(item);
+				}
+				match self.bump() {
+					Some(Tok::Comma) => {}
+					Some(Tok::Semicolon) => rows.push(Vec::new()),
+					Some(Tok::RBracket) => return Ok(MathNode::Matrix(rows)),
+					other => {
+						self.pos -= usize::from(other.is_some());
+						return self.error("Missing ]");
+					}
+				}
+			}
 		}
 		let mut rows = Vec::new();
 		while self.peek() == Some(&Tok::LBracket) {
@@ -978,6 +993,12 @@ mod tests {
 		assert_eq!(parse("f(1,2").unwrap_err().message, "Missing )");
 		assert_eq!(parse("{1,2").unwrap_err().message, "Missing }");
 		assert_eq!(parse("[[1,2]").unwrap_err().message, "Missing ]");
+		assert_eq!(parse("[1,2;3").unwrap_err().message, "Missing ]");
+		assert!(parse("[1,2;]").is_err() && parse("[]").is_err() && parse("{1;2}").is_err());
+		// The short form of a matrix is the same matrix.
+		assert_eq!(parse("[1,2;3,4]"), parse("[[1,2][3,4]]"));
+		assert_eq!(parse("det([1,x+1;3,4])"), parse("det([[1,x+1][3,4]])"));
+		assert_eq!(parse("[1;2;3]"), parse("[[1][2][3]]"));
 		assert_eq!(parse("1+2)").unwrap_err().message, "Too many )");
 		assert!(parse("").is_err());
 		assert!(parse("1+").is_err());

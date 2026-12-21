@@ -31,7 +31,7 @@ impl ListsView {
 			.problem(page.problem)
 			.map(|p| p.variables())
 			.unwrap_or_default();
-		let lists = model::columns(&vars);
+		let lists = model::columns_in(&vars, tab.doc.borrow().display_settings().angle);
 		if lists.is_empty() {
 			glib::spawn_future_local(async move {
 				dialogs::ask(&win, TITLE, model::NO_LISTS, &["OK"], 0).await;

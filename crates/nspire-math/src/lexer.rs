@@ -23,6 +23,7 @@ pub(crate) enum Tok {
 	RBrace,
 	Comma,
 	Colon,
+	Semicolon,
 	Newline,
 	/// A finished subtree (a 2D fraction from r2dtotree).
 	Node(MathNode),
@@ -281,6 +282,7 @@ impl Lexer<'_> {
 			'\r' | '\n' => (Tok::Newline, 1),
 			':' if two(self, ":=") => (Tok::Op(Op::Assign), 2),
 			':' => (Tok::Colon, 1),
+			';' => (Tok::Semicolon, 1),
 			'+' => (Tok::Op(Op::Plus), 1),
 			'-' => (Tok::Op(Op::Minus), 1),
 			NEGATE => (Tok::Op(Op::Negate), 1),

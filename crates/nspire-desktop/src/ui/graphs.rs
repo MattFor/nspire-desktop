@@ -1226,7 +1226,7 @@ impl GraphsView {
 				.nth(self.pane.problem)
 				.map(|p| p.variables())
 				.unwrap_or_default();
-			crate::model::datastats::columns(&vars)
+			crate::model::datastats::columns_in(&vars, doc.display_settings().angle)
 		};
 		let list = |name: &str| lists.iter().find(|c| nspire_doc::sym::same_name(&c.name, name));
 		for s in self.scatters.take() {

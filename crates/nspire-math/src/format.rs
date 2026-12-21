@@ -10,7 +10,7 @@
 //!   **\[inferred\]**.
 //! - **Scientific / Engineering**: one (or one to three, exponent a multiple of 3) integer digits and an
 //!   exponent, which is always written, even `ᴇ0`.
-//! - `sp:full` uses 14 significant digits ([`format_full`]).
+//! - `sp:full` uses 14 significant digits ([`format_full`]), in E notation below 0.001.
 //! - Base Hex/Binary shows integer results as `0h…`/`0b…`, negative ones in 64-bit two's complement.
 //! - Approximate mode shows exact integers and integer fractions as decimals; Auto keeps them exact.
 //! - Complex results: rectangular `a+b·𝒊` with `𝒊` last; polar `r·ℯ^(θ·𝒊)` in Radian mode, `(r∠θ)` otherwise.
@@ -580,7 +580,11 @@ impl Formatter<'_> {
 					}
 					return r.to_decimal(Some(n), None);
 				}
-				if d.point >= 1 {
+				// Full precision keeps 14 digits of a small number too (`0.0010116770082777`, `1.0313282166025ᴇ−4`).
+				if self.significant.is_some() && d.point < -2 {
+					return self.e_notation(d, n, false, 1);
+				}
+				if d.point >= 1 || self.significant.is_some() {
 					let r = d.significant(n);
 					if r.point > i64::from(n) {
 						return self.e_notation(d, n, false, 1);
@@ -890,6 +894,13 @@ mod tests {
 		assert_eq!(full(1.0 / 3.0), "0.33333333333333");
 		assert_eq!(full(3426.6996771353), "3426.6996771353");
 		assert_eq!(full(1.1051709180756477), "1.1051709180756");
+		// Small numbers of TI's statistics results.
+		assert_eq!(full(0.0010116770082777), "0.0010116770082777");
+		assert_eq!(full(0.007042535122336), "0.007042535122336");
+		assert_eq!(full(1.0313282166025e-4), "1.0313282166025\u{F000}\u{2212}4");
+		assert_eq!(full(4.342085225e-5), "4.342085225\u{F000}\u{2212}5");
+		assert_eq!(full(1.23456789e-10), "1.23456789\u{F000}\u{2212}10");
+		assert_eq!(full(1e-4), "1.\u{F000}\u{2212}4");
 	}
 
 	fn dec(x: f64) -> Decimal {
