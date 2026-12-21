@@ -73,8 +73,11 @@ enum Anchor {
 /// one image 20 000 times took over a minute to open.
 const BATCH: usize = 500;
 
-/// A paragraph with more images than this draws them in the text, without the drag that resizes one.
+/// A paragraph with more images than this draws them in strips in the text, without the drag that resizes one.
 const CROWD: usize = 200;
+
+/// The width of a strip. GTK and Pango lay a paragraph out in quadratic time, so small images must share one.
+const STRIP: i32 = 96;
 
 /// What a Notes page puts on the clipboard for Notes pages. Every other field and program gets its text.
 struct Copied {
@@ -218,8 +221,8 @@ pub struct Inner {
 	anchors: RefCell<Vec<(gtk::TextChildAnchor, Anchor)>>,
 	/// One decoded texture per attachment: a page may name one image thousands of times.
 	textures: RefCell<HashMap<String, Option<gdk::Texture>>>,
-	/// The images drawn in the text of a crowded paragraph.
-	images: RefCell<HashMap<gdk::Paintable, ImageRef>>,
+	/// The images each strip of a crowded paragraph draws.
+	images: RefCell<HashMap<gdk::Paintable, Vec<ImageRef>>>,
 	/// The rest of the page is built without waiting for the reader.
 	whole: Cell<bool>,
 	building: Cell<bool>,
@@ -1563,19 +1566,6 @@ impl NotesView {
 			let crowded = images.count() > CROWD;
 			let mut pieces = para.into_iter().peekable();
 			while let Some(piece) = pieces.next() {
-				if crowded && let Some(p) = self.drawn(&piece) {
-					let mut run = vec![p];
-					while let Some(p) = pieces.peek().and_then(|p| self.drawn(p)) {
-						run.push(p);
-						pieces.next();
-					}
-					// The last one first: GTK walks the line from its start to each insertion.
-					let offset = here().offset();
-					for p in run.iter().rev() {
-						self.buffer.insert_paintable(&mut self.buffer.iter_at_offset(offset), p);
-					}
-					continue;
-				}
 				if !matches!(piece, Piece::Text { .. }) {
 					if built == BATCH {
 						let rest: Vec<Vec<Piece>> = std::iter::once(std::iter::once(piece).chain(pieces).collect())
@@ -1591,6 +1581,19 @@ impl NotesView {
 						return;
 					}
 					built += 1;
+				}
+				if crowded && let Some((first, mut width)) = self.drawable(&piece) {
+					let mut strip = vec![first];
+					while let Some((next, w)) = pieces.peek().and_then(|p| self.drawable(p)) {
+						if width + w > STRIP {
+							break;
+						}
+						width += w;
+						strip.push(next);
+						pieces.next();
+					}
+					self.insert_strip(&mut here(), strip);
+					continue;
 				}
 				self.insert_piece(&mut here(), piece);
 			}
@@ -1720,22 +1723,37 @@ impl NotesView {
 		image
 	}
 
-	/// An image at its shown size, for a paragraph too crowded for widgets; `None` for every other piece.
-	fn drawn(&self, piece: &Piece) -> Option<gdk::Paintable> {
+	/// An image that decodes, and the width it shows at; `None` for every other piece.
+	fn drawable(&self, piece: &Piece) -> Option<(ImageRef, i32)> {
 		let Piece::Keep(Inline::Image(i)) = piece else {
 			return None;
 		};
-		let texture = self.texture_of(&i.name)?;
-		let (w, h) = image_size(i.shown_size().0, i.shown_size().1);
-		let size = gtk::graphene::Size::new(w as f32, h as f32);
+		self.texture_of(&i.name)?;
+		Some((i.clone(), image_size(i.shown_size().0, i.shown_size().1).0))
+	}
+
+	/// Images side by side as one drawing in the text, standing on the line.
+	fn insert_strip(&self, it: &mut gtk::TextIter, strip: Vec<ImageRef>) {
+		let sizes = strip.iter().map(|i| image_size(i.shown_size().0, i.shown_size().1));
+		let sizes: Vec<(f32, f32)> = sizes.map(|(w, h)| (w as f32, h as f32)).collect();
+		let height = sizes.iter().fold(0.0, |most: f32, s| most.max(s.1));
 		let s = gtk::Snapshot::new();
-		s.append_texture(
-			&texture,
-			&gtk::graphene::Rect::new(0.0, 0.0, size.width(), size.height()),
-		);
-		let p = s.to_paintable(Some(&size))?;
-		self.images.borrow_mut().insert(p.clone(), i.clone());
-		Some(p)
+		let mut x = 0.0;
+		for (i, (w, h)) in strip.iter().zip(sizes) {
+			if let Some(t) = self.texture_of(&i.name) {
+				s.append_texture(&t, &gtk::graphene::Rect::new(x, height - h, w, h));
+			}
+			x += w;
+		}
+		if let Some(p) = s.to_paintable(Some(&gtk::graphene::Size::new(x, height))) {
+			self.buffer.insert_paintable(it, &p);
+			self.images.borrow_mut().insert(p, strip);
+		} else {
+			// Every image must stand in the text, or the next store deletes it.
+			for i in strip {
+				self.insert_keep(it, Inline::Image(i), None);
+			}
+		}
 	}
 
 	/// Content shown but not edited: an image (drawn when its attachment decodes), chemistry boxes, shapes.
@@ -2084,8 +2102,8 @@ impl NotesView {
 					None => {}
 				}
 			} else if let Some(p) = it.paintable() {
-				let image = self.images.borrow().get(&p).cloned();
-				para.extend(image.map(|i| Piece::Keep(Inline::Image(i))));
+				let strip = self.images.borrow().get(&p).cloned().unwrap_or_default();
+				para.extend(strip.into_iter().map(|i| Piece::Keep(Inline::Image(i))));
 			} else if it.char() == '\n' {
 				paras.push(Vec::new());
 			} else {

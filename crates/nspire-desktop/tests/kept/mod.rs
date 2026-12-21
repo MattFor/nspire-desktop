@@ -382,25 +382,33 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 	let turn = t.elapsed();
 	let tab = tab(c)?;
 	let v = tab.notes_view().ok_or("notes")?;
-	let (first, last) = v.buffer().bounds();
-	let shown = v.buffer().slice(&first, &last, true).matches('\u{FFFC}').count();
 	let _ = c.h.shot("kept-image-refs.png");
+	// With the caret at the end the whole page is built: 6 page units an image, 16 in a strip.
+	let strips = 1500usize.div_ceil(16) + (REFS - 1500).div_ceil(16);
+	let b = v.buffer();
+	b.place_cursor(&b.end_iter());
+	let t = std::time::Instant::now();
+	let whole = c.wait("the whole page", || {
+		let (first, last) = b.bounds();
+		b.slice(&first, &last, true).matches('\u{FFFC}').count() == strips
+	});
+	let rest = t.elapsed();
+	b.place_cursor(&b.start_iter());
 	// A flush with no edit stores nothing.
 	v.flush();
 	let untouched = (tab.dirty(), summary(&stored_notes(&tab)?) == before);
-	let b = v.buffer();
 	b.insert(&mut b.start_iter(), "Typed. ");
 	v.flush();
 	let after = summary(&stored_notes(&tab)?);
-	drop(v);
+	drop((b, v));
 	c.w.activate("undo");
 	let undone = c.wait("undone", || stored_notes(&tab).is_ok_and(|n| summary(&n) == before));
 	drop(tab);
 	close_unsaved(c)?;
 	// Unbounded, it took 78 s to 138 s in a debug build.
 	check(
-		took + turn < std::time::Duration::from_secs(20) && shown == REFS,
-		|| format!("{REFS} references opened in {took:?}, next turn {turn:?}, {shown} pictures"),
+		took + turn + rest < std::time::Duration::from_secs(20) && whole.is_ok(),
+		|| format!("{REFS} references opened in {took:?}, next turn {turn:?}, the rest {rest:?}: {whole:?}"),
 	)?;
 	check(untouched == (false, true), || {
 		format!("a flush with no edit left the tab dirty or the page changed: {untouched:?}")
