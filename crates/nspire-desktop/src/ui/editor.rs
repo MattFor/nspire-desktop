@@ -136,6 +136,8 @@ pub struct TabInner {
 	pub doc: RefCell<Document>,
 	name: RefCell<String>,
 	path: RefCell<Option<PathBuf>>,
+	/// What the file at `path` held when this tab read or wrote it.
+	seen: RefCell<Option<files::Seen>>,
 	steps: RefCell<Steps>,
 	page: Cell<PageId>,
 	active: Cell<usize>,
@@ -267,6 +269,7 @@ impl DocTab {
 			doc: RefCell::new(doc),
 			name: RefCell::new(name.to_owned()),
 			path: RefCell::new(path),
+			seen: RefCell::default(),
 			steps: RefCell::new(Steps::default()),
 			page: Cell::new(PageId { problem: 0, page: 0 }),
 			active: Cell::new(0),
@@ -548,6 +551,16 @@ impl DocTab {
 		self.path.borrow().as_deref().is_some_and(|p| files::same(p, path))
 	}
 
+	/// The file was read as `seen`.
+	pub fn set_seen(&self, seen: files::Seen) {
+		*self.seen.borrow_mut() = Some(seen);
+	}
+
+	/// Whether `path` is this tab's file and another program has changed it since the tab read or wrote it.
+	pub fn changed_outside(&self, path: &std::path::Path) -> bool {
+		self.is_file(path) && self.seen.borrow().as_ref().is_some_and(|s| s.changed(path))
+	}
+
 	/// Whether there are unsaved changes.
 	pub fn dirty(&self) -> bool {
 		self.steps.borrow().dirty()
@@ -702,6 +715,7 @@ impl DocTab {
 		self.flush();
 		let bytes = self.doc.borrow().save().map_err(|e| e.to_string())?;
 		files::write(path, &bytes).map_err(|e| errors::save(path, &e))?;
+		*self.seen.borrow_mut() = std::fs::metadata(path).ok().map(|m| files::Seen::new(&m, &bytes));
 		self.steps.borrow_mut().saved();
 		let name = path
 			.file_stem()

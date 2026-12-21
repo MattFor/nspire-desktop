@@ -558,16 +558,9 @@ pub async fn rename(w: Window, pane: Pane, old: String, typed: String) {
 	let res = match &dir {
 		Place::Computer(d) => {
 			let (from, to) = (d.join(&old), d.join(&new));
-			let case_only = old.eq_ignore_ascii_case(&new);
-			blocking(move || {
-				// rename(2) replaces an existing target; TI refuses instead.
-				if to.exists() && !case_only {
-					return Err(io::Error::from(io::ErrorKind::AlreadyExists));
-				}
-				std::fs::rename(from, to)
-			})
-			.await
-			.map_err(|e| errors::computer(Op::Rename, &e))
+			blocking(move || files::rename(&from, &to))
+				.await
+				.map_err(|e| errors::computer(Op::Rename, &e))
 		}
 		Place::Handheld { port, path } => {
 			let (from, to) = (names::join(path, &old), names::join(path, &new));
@@ -674,7 +667,8 @@ pub async fn open_document(w: Window, place: Place) {
 					)
 				};
 				let f = std::fs::File::open(p)?;
-				if f.metadata()?.len() > MAX_DOCUMENT {
+				let meta = f.metadata()?;
+				if meta.len() > MAX_DOCUMENT {
 					return Err(too_large());
 				}
 				let mut data = Vec::new();
@@ -682,7 +676,7 @@ pub async fn open_document(w: Window, place: Place) {
 				if data.len() as u64 > MAX_DOCUMENT {
 					return Err(too_large());
 				}
-				Ok(data)
+				Ok((Some(files::Seen::new(&meta, &data)), data))
 			})
 			.await
 			.map_err(|e| match e.kind() {
@@ -692,10 +686,12 @@ pub async fn open_document(w: Window, place: Place) {
 		}
 		Place::Handheld { port, path } => {
 			let path = path.clone();
-			on_handheld(&w, port, Op::Receive, move |c| c.read_file(&path, &mut |_| {})).await
+			on_handheld(&w, port, Op::Receive, move |c| c.read_file(&path, &mut |_| {}))
+				.await
+				.map(|d| (None, d))
 		}
 	};
-	let data = match data {
+	let (seen, data) = match data {
 		Ok(d) => d,
 		Err(msg) => {
 			dialogs::error(&w.win, &msg).await;
@@ -719,6 +715,9 @@ pub async fn open_document(w: Window, place: Place) {
 			let file = place.name();
 			let name = file.strip_suffix(".tns").unwrap_or(&file).to_owned();
 			let tab = DocTab::new(&w, doc, &name, path);
+			if let Some(s) = seen {
+				tab.set_seen(s);
+			}
 			w.add_tab(&tab);
 		}
 		Ok(Err(e)) => dialogs::error(&w.win, &format!("The document could not be opened.\n{e}")).await,
@@ -740,9 +739,10 @@ pub async fn save_to_handheld(w: Window) {
 			return;
 		}
 	};
-	// The driver sends files, so the document goes through a private copy.
+	// The driver sends files, so the document goes through a private copy. The typed name may hold a path: it names
+	// the document on the handheld only.
 	let dir = glib::user_runtime_dir().join("nspire-desktop").join("send");
-	let path = dir.join(&name);
+	let path = dir.join("document.tns");
 	if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, bytes)) {
 		dialogs::error(&w.win, &errors::computer(Op::Send, &e)).await;
 		return;
@@ -798,6 +798,16 @@ pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
 			dialogs::ask(&w.win, dialogs::WARNING, errors::OPEN_NAME, &["OK"], 0).await;
 		} else if files::write_protected(&path) {
 			dialogs::ask(&w.win, SAVE_TITLE, &errors::read_only_file(&path), &["OK"], 0).await;
+		} else if tab.changed_outside(&path) {
+			let msg = format!(
+				"{} was changed by another program after it was opened here.\nDo you want to replace it with this document?",
+				path.file_name().unwrap_or_default().to_string_lossy()
+			);
+			match dialogs::ask(&w.win, dialogs::WARNING, &msg, &["Replace", "Save As...", "Cancel"], 1).await {
+				Some(0) => break path,
+				Some(1) => {}
+				_ => return false,
+			}
 		} else {
 			break path;
 		}

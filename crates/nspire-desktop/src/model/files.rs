@@ -94,6 +94,52 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	})
 }
 
+/// Renames `from` to `to` in one folder.
+///
+/// # Errors
+/// [`ErrorKind::AlreadyExists`] when another file or link is named `to`: rename(2) would replace it. On a file system
+/// that ignores case, `a` and `A` name one file, which gets the new name.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+	let id = |p: &Path| fs::symlink_metadata(p).map(|m| (m.dev(), m.ino()));
+	if let Ok(there) = id(to)
+		&& there != id(from)?
+	{
+		return Err(ErrorKind::AlreadyExists.into());
+	}
+	fs::rename(from, to)
+}
+
+/// What a file held when it was last read or written here.
+#[derive(Debug, Clone)]
+pub struct Seen {
+	stamp: Option<(SystemTime, u64)>,
+	hash: u64,
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+	use std::hash::{DefaultHasher, Hasher};
+	let mut h = DefaultHasher::new();
+	h.write(bytes);
+	h.finish()
+}
+
+impl Seen {
+	/// A file with `meta`, taken before it was read, that held `bytes`.
+	pub fn new(meta: &fs::Metadata, bytes: &[u8]) -> Seen {
+		Seen {
+			stamp: meta.modified().ok().map(|t| (t, meta.len())),
+			hash: hash(bytes),
+		}
+	}
+
+	/// Whether the file at `path` holds something else now. It is read only when its time or size is another one.
+	pub fn changed(&self, path: &Path) -> bool {
+		let Ok(meta) = fs::metadata(path) else { return false };
+		let stamp = meta.modified().ok().map(|t| (t, meta.len()));
+		stamp != self.stamp && fs::read(path).map_or(true, |b| hash(&b) != self.hash)
+	}
+}
+
 /// Whether `path` is a file that may not be written.
 pub fn write_protected(path: &Path) -> bool {
 	path.is_file() && OpenOptions::new().write(true).open(path).is_err()
@@ -195,6 +241,44 @@ mod tests {
 		assert!(write_protected(&file) && !write_protected(dir.path()));
 		assert_eq!(write(&file, b"x").unwrap_err().kind(), ErrorKind::PermissionDenied);
 		assert_eq!(fs::read(&file).unwrap(), b"old");
+	}
+
+	#[test]
+	fn a_rename_replaces_nothing() {
+		let dir = tempfile::tempdir().unwrap();
+		let at = |n: &str| dir.path().join(n);
+		fs::write(at("a.tns"), b"small").unwrap();
+		fs::write(at("A.tns"), b"large").unwrap();
+		symlink("A.tns", at("link.tns")).unwrap();
+		symlink("gone.tns", at("dangling.tns")).unwrap();
+		for to in ["A.tns", "link.tns", "dangling.tns"] {
+			assert_eq!(
+				rename(&at("a.tns"), &at(to)).unwrap_err().kind(),
+				ErrorKind::AlreadyExists
+			);
+		}
+		assert!(rename(&at("link.tns"), &at("A.tns")).is_err());
+		assert_eq!(fs::read(at("A.tns")).unwrap(), b"large");
+		rename(&at("a.tns"), &at("B.tns")).unwrap();
+		assert_eq!(names(dir.path()), ["A.tns", "B.tns", "dangling.tns", "link.tns"]);
+	}
+
+	#[test]
+	fn a_change_by_another_program_is_seen() {
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("a.tns");
+		fs::write(&file, b"one").unwrap();
+		let seen = Seen::new(&fs::metadata(&file).unwrap(), b"one");
+		assert!(!seen.changed(&file));
+		// Written again with the same contents, then with others of the same size.
+		let later = SystemTime::now() + std::time::Duration::from_secs(5);
+		File::open(&file).unwrap().set_modified(later).unwrap();
+		assert!(!seen.changed(&file));
+		fs::write(&file, b"two").unwrap();
+		File::open(&file).unwrap().set_modified(later).unwrap();
+		assert!(seen.changed(&file));
+		fs::remove_file(&file).unwrap();
+		assert!(!seen.changed(&file));
 	}
 
 	#[test]

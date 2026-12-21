@@ -9,6 +9,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("files_one_tab_each", files_one_tab_each),
 	("files_save_through_a_link", files_save_through_a_link),
 	("files_save_that_fails", files_save_that_fails),
+	("files_changed_by_another_program", files_changed_by_another_program),
+	("files_send_name", files_send_name),
 ];
 
 /// A new document with a Notes page that holds `text`, saved in the documents folder.
@@ -148,6 +150,70 @@ fn files_save_that_fails(c: &Ctx) -> Result<(), String> {
 	let _ = std::fs::remove_file(&file);
 	let _ = std::fs::remove_dir_all(&folder);
 	Ok(())
+}
+
+/// Save asks before it replaces what another program (a file synchroniser) wrote since the document was opened or
+/// last saved, and only then.
+fn files_changed_by_another_program(c: &Ctx) -> Result<(), String> {
+	let start = c.w.tabs().len();
+	let file = note(c, "files-synced.tns", "mine")?;
+	let other = std::fs::read(note(c, "files-other.tns", "theirs")?).map_err(|e| e.to_string())?;
+	let t = open_note(c, &file)?;
+	let typed = |text: &str| -> Result<(), String> {
+		t.notes_view().ok_or("notes")?.buffer().insert_at_cursor(text);
+		c.w.activate("save-document");
+		Ok(())
+	};
+	typed("first ")?;
+	c.wait("saved without a question", || !t.dirty())?;
+	std::fs::write(&file, &other).map_err(|e| e.to_string())?;
+	typed("second ")?;
+	let text = c.h.answer("Warning", "Cancel")?;
+	check(text.contains("files-synced.tns was changed by another program"), || text.clone())?;
+	check(t.dirty() && std::fs::read(&file).is_ok_and(|b| b == other), || {
+		"Cancel did not keep the other program's file".into()
+	})?;
+	c.w.activate("save-document");
+	c.h.answer("Warning", "Replace")?;
+	c.wait("replaced", || !t.dirty())?;
+	check(holds(&file, "first second mine"), || "not replaced".into())?;
+	typed("third ")?;
+	c.wait("saved again without a question", || !t.dirty())?;
+	drop(t);
+	close_all(c, start)
+}
+
+/// The document name typed in Save to Handheld names nothing on the computer.
+fn files_send_name(c: &Ctx) -> Result<(), String> {
+	let start = c.w.tabs().len();
+	let kept = c.docs.join("files-kept.tns");
+	std::fs::write(&kept, "the user's").map_err(|e| e.to_string())?;
+	if c.w.selected_handheld().is_none() {
+		c.connect()?;
+	}
+	c.w.new_document();
+	c.w.activate("save-to-handheld");
+	let (dlg, _) = c.h.dialog("Save to Handheld", 10)?;
+	c.h.wait("the handheld in the dialog", 10, || {
+		texts(dlg.upcast_ref()).iter().any(|t| t == "TI-Nspire CX II CAS")
+	})?;
+	find_type(dlg.upcast_ref(), "GtkEntry")
+		.and_downcast::<gtk::Entry>()
+		.ok_or("no name field")?
+		.set_text(&kept.to_string_lossy());
+	common::find_button(dlg.upcast_ref(), "Save")
+		.ok_or("Save button")?
+		.emit_clicked();
+	drop(dlg);
+	c.h.pump(1500);
+	if c.h.window("Error").is_some() {
+		c.h.answer("Error", "OK")?;
+	}
+	check(std::fs::read(&kept).is_ok_and(|b| b == b"the user's"), || {
+		"the file of that name on the computer is gone or changed".into()
+	})?;
+	let _ = std::fs::remove_file(&kept);
+	close_all(c, start)
 }
 
 /// A file has one tab: a fast second open, an open through a link, and a Save As onto a file that is open do not
