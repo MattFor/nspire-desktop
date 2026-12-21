@@ -3,7 +3,12 @@
 //! change in how a box is shown and evaluated; a chem box's text.
 
 use super::calcmenu::Item::{self, Action, Off, Separator, Sub};
+use nspire_doc::apps::{App, Inline, MathBox};
+use nspire_doc::deps::{Dependent, symbols};
+use nspire_doc::{PaneId, ProblemRef};
 use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
+use nspire_math::{BinaryOp, MathNode};
+use std::collections::BTreeSet;
 
 /// TI's fifteen colours in its palette's order (`nspire_doc::apps::PALETTE`), each running `win.<action>` with the
 /// colour's name; items before them come first.
@@ -132,6 +137,102 @@ pub fn menu(hidden: bool) -> Vec<Item> {
 		menu[1] = TEMPLATES_HIDDEN;
 	}
 	menu
+}
+
+/// The variable or function a definition (`a:=5`, `5→a`, `Define f(x)=x`) names, in lower case, and the value a math
+/// box shows for it (`None`: `Done`). `None` for any other expression.
+pub fn defines(n: &MathNode) -> Option<(String, Option<&MathNode>)> {
+	let (target, value) = match n {
+		MathNode::Binary {
+			op: BinaryOp::Assign,
+			lhs,
+			rhs,
+		} => (lhs, Some(&**rhs)),
+		MathNode::Binary {
+			op: BinaryOp::Store,
+			lhs,
+			rhs,
+		} => (rhs, Some(&**lhs)),
+		MathNode::Define { target, .. } => (target, None),
+		_ => return None,
+	};
+	match &**target {
+		MathNode::Symbol(s) => Some((s.to_lowercase(), value)),
+		MathNode::Call { name, .. } => Some((name.to_lowercase(), None)),
+		_ => None,
+	}
+}
+
+/// What a math box shows without storing again: a definition's value, any other expression itself; `None` for a
+/// definition that shows `Done` or counts on its own variable.
+pub fn shown(n: MathNode) -> Option<MathNode> {
+	match defines(&n) {
+		Some((name, value)) => value.filter(|v| !symbols(v).contains(&name)).cloned(),
+		None => Some(n),
+	}
+}
+
+/// The math boxes of a problem's Notes pages that define a variable from one of `changed` (`b:=a+1` after `a`
+/// changed), in page order. Only active boxes that were evaluated count, and none that its own variable leads back
+/// to (`a:=a+1`): it would never settle.
+pub fn followers(problem: &ProblemRef<'_>, changed: &[String]) -> Vec<(PaneId, MathBox)> {
+	let (mut boxes, mut columns) = (Vec::new(), Vec::new());
+	for page in problem.pages() {
+		for pane in page.panes() {
+			match pane.app() {
+				Ok(App::Notes(n)) => {
+					let all = n.paragraphs.into_iter().flat_map(|p| p.items).filter_map(|i| match i {
+						Inline::Math(m) => Some(m),
+						_ => None,
+					});
+					boxes.extend(all.enumerate().filter_map(|(index, m)| {
+						let name = m.expr().filter(|_| m.active() && m.evaluated()).and_then(defines)?.0;
+						let me = Dependent::MathBox { pane: pane.id(), index };
+						Some((me, name, pane.id(), m))
+					}));
+				}
+				Ok(App::Lists(s)) => columns.extend(s.columns.into_iter().enumerate().filter_map(|(column, c)| {
+					let me = Dependent::Column {
+						pane: pane.id(),
+						column,
+					};
+					Some((me, c.formula.and(c.name)?.to_lowercase()))
+				})),
+				_ => {}
+			}
+		}
+	}
+	if boxes.is_empty() {
+		return Vec::new();
+	}
+	let graph = problem.dependencies();
+	let affected = |names: &BTreeSet<String>| graph.affected(&names.iter().map(String::as_str).collect::<Vec<_>>());
+	let hit = affected(&changed.iter().cloned().collect());
+	let settles = |me: &Dependent, name: &str| {
+		let mut names = BTreeSet::from([name.to_owned()]);
+		loop {
+			let next = affected(&names);
+			if next.contains(me) {
+				return false;
+			}
+			let known = names.len();
+			names.extend(boxes.iter().filter(|b| next.contains(&b.0)).map(|b| b.1.clone()));
+			names.extend(columns.iter().filter(|c| next.contains(&c.0)).map(|c| c.1.clone()));
+			if names.len() == known {
+				return true;
+			}
+		}
+	};
+	let run: Vec<bool> = boxes
+		.iter()
+		.map(|(me, name, ..)| hit.contains(me) && settles(me, name))
+		.collect();
+	boxes
+		.into_iter()
+		.zip(run)
+		.filter(|(_, run)| *run)
+		.map(|((_, _, pane, m), _)| (pane, m))
+		.collect()
 }
 
 /// The Notes Actions menu in TI's order (ui-reference 12.13).
@@ -269,6 +370,91 @@ pub fn chem_text(typed: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn boxes_that_define_from_a_changed_variable() {
+		use nspire_doc::apps::{ListsEdit, NewApp, NotesEdit, Paragraph};
+		use nspire_doc::sym::{VarKind, Variable};
+		use nspire_doc::{Document, Edit, PageId};
+		let parse = |t: &str| nspire_math::parse(t).unwrap();
+		let defined = |t: &str| defines(&parse(t)).map(|(n, v)| (n, v.map(nspire_math::to_linear)));
+		assert_eq!(defined("A:=5+1"), Some(("a".into(), Some("5+1".into()))));
+		assert_eq!(defined("7→c"), Some(("c".into(), Some("7".into()))));
+		assert_eq!(defined("Define f(x)=x^2"), Some(("f".into(), None)));
+		assert_eq!(defined("f(x):=x^2"), Some(("f".into(), None)));
+		assert_eq!(defined("a+1"), None);
+		assert_eq!(shown(parse("a:=5")), Some(parse("5")));
+		assert_eq!(shown(parse("a+1")), Some(parse("a+1")));
+		assert_eq!(shown(parse("a:=a+1")), None);
+
+		let mut d = Document::new(NewApp::Notes);
+		let pane = PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		};
+		let one = MathNode::int(1);
+		let boxed = |t: &str| Inline::Math(MathBox::from_text(t).with_result(&one, &one, false));
+		let texts = [
+			"b:=a+1",
+			"b*2",
+			"c:=b+f(1)",
+			"a:=a+1",
+			"s:=sum(l)",
+			"t:=sum(m)",
+			"u:=v+1",
+			"v:=u+a",
+		];
+		let mut items: Vec<Inline> = texts.iter().map(|t| boxed(t)).collect();
+		// A box never evaluated and a deactivated one define nothing.
+		items.push(Inline::Math(MathBox::from_text("w:=a")));
+		if let Inline::Math(m) = boxed("x:=a") {
+			items.push(Inline::Math(m.with_active(false)));
+		}
+		let paragraph = Paragraph::new(items);
+		let edit = NotesEdit::SetParagraph { index: 0, paragraph };
+		d.apply(Edit::Notes { pane, edit }).unwrap();
+		let mut f = Variable::new("f", VarKind::Function, "a*x");
+		f.params = Some("x".into());
+		d.apply(Edit::SetVariable {
+			problem: 0,
+			variable: f,
+		})
+		.unwrap();
+		// Column m reads t, and t reads m.
+		let at = PageId { problem: 0, page: 1 };
+		d.apply(Edit::AddPage {
+			at,
+			app: Some(NewApp::Lists),
+		})
+		.unwrap();
+		let sheet = PaneId {
+			problem: 0,
+			page: 1,
+			pane: 0,
+		};
+		for edit in [
+			ListsEdit::SetColumnFormula {
+				column: 0,
+				formula: Some("=t+{1,2}".into()),
+			},
+			ListsEdit::SetColumnName {
+				column: 0,
+				name: Some("m".into()),
+			},
+		] {
+			d.apply(Edit::Lists { pane: sheet, edit }).unwrap();
+		}
+		let follow = |names: &[&str]| -> Vec<String> {
+			let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+			let boxes = followers(&d.problem(0).unwrap(), &names);
+			boxes.into_iter().map(|(_, m)| m.text().to_owned()).collect()
+		};
+		assert_eq!(follow(&["A"]), ["b:=a+1", "c:=b+f(1)"]);
+		assert_eq!(follow(&["b"]), ["c:=b+f(1)"]);
+		assert_eq!(follow(&["l"]), ["s:=sum(l)"]);
+		assert!(follow(&["m"]).is_empty() && follow(&["u"]).is_empty());
+	}
 
 	#[test]
 	fn menus_follow_ti() {

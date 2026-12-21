@@ -13,14 +13,14 @@ use std::time::Duration;
 use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
-use nspire_cas::Cas;
+use nspire_cas::{Cas, CasError, Definition, GiacCas, Outcome};
 use nspire_doc::apps::{
 	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
 	Template, TextFormat, TextStyle, chem_box, chem_text, slider_of,
 };
 use nspire_doc::deps::symbols;
 use nspire_doc::image::Image;
-use nspire_doc::{Edit, PaneId};
+use nspire_doc::{Change, Edit, PaneId};
 use nspire_math::MathNode;
 use nspire_math::format::{CalculationMode, DisplaySettings};
 
@@ -98,6 +98,69 @@ fn plain(paras: &[Vec<Piece>]) -> String {
 /// What stands at each anchor.
 fn by_anchor(anchors: &[(gtk::TextChildAnchor, Anchor)]) -> HashMap<&gtk::TextChildAnchor, &Anchor> {
 	anchors.iter().map(|(a, k)| (a, k)).collect()
+}
+
+/// A math box's entry evaluated as the Calculator does; a program it runs shows and asks nothing.
+fn run(c: &mut GiacCas, node: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
+	nspire_basic::run_entry(c, node, settings, &mut nspire_basic::NoIo).map_err(|e| e.error)
+}
+
+/// The edits that store what an evaluation defined.
+fn variables_stored(
+	tab: &DocTab,
+	problem: usize,
+	before: &[(String, Definition)],
+	after: &[(String, Definition)],
+) -> Vec<Edit> {
+	let doc = tab.doc.borrow();
+	let vars = doc.problem(problem).map(|p| p.variables()).unwrap_or_default();
+	model::variable_edits(problem, &vars, before, after)
+}
+
+/// After variables changed: the math boxes that define others from them run again, and what they define is stored
+/// as a step of its own ([`mathbox::followers`]).
+pub fn follow(tab: &DocTab, changes: &[Change]) {
+	for c in changes {
+		let Change::Variables { problem, names } = c else {
+			continue;
+		};
+		let problem = *problem;
+		let (boxes, document) = {
+			let doc = tab.doc.borrow();
+			let boxes = doc.problem(problem).map(|p| mathbox::followers(&p, names));
+			(boxes.unwrap_or_default(), doc.display_settings())
+		};
+		let Some(pane) = boxes.first().map(|b| b.0) else {
+			continue;
+		};
+		let jobs: Vec<_> = boxes
+			.into_iter()
+			.filter_map(|(_, m)| {
+				let mut s = mathbox::box_settings(document, m.setting("digits"), m.setting("angle"));
+				if m.setting("comp") == Some("3") {
+					s.calculation = CalculationMode::Approximate;
+				}
+				Some((m.expr()?.clone(), s))
+			})
+			.collect();
+		let (cas, weak) = (tab.cas(problem), tab.downgrade());
+		glib::spawn_future_local(async move {
+			let ran = cas
+				.call(move |c| {
+					let before = c.definitions();
+					for (node, settings) in &jobs {
+						// A box that fails now keeps its variable as it is.
+						let _ = run(c, node, settings);
+					}
+					(before, c.definitions())
+				})
+				.await;
+			if let (Some((before, after)), Some(tab)) = (ran, weak.upgrade()) {
+				let edits = variables_stored(&tab, problem, &before, &after);
+				tab.transaction("Evaluate", edits, Some(pane), true);
+			}
+		});
+	}
 }
 
 /// The tag that sets a shape on the text's baseline; formats leave it alone.
@@ -1498,14 +1561,19 @@ impl NotesView {
 			}
 			let images = para.iter().filter(|p| matches!(p, Piece::Keep(Inline::Image(_))));
 			let crowded = images.count() > CROWD;
-			let mut pieces = para.into_iter();
+			let mut pieces = para.into_iter().peekable();
 			while let Some(piece) = pieces.next() {
-				if crowded
-					&& let Piece::Keep(Inline::Image(i)) = &piece
-					&& let Some(p) = self.drawn(i)
-				{
-					self.buffer.insert_paintable(&mut here(), &p);
-					self.images.borrow_mut().insert(p, i.clone());
+				if crowded && let Some(p) = self.drawn(&piece) {
+					let mut run = vec![p];
+					while let Some(p) = pieces.peek().and_then(|p| self.drawn(p)) {
+						run.push(p);
+						pieces.next();
+					}
+					// The last one first: GTK walks the line from its start to each insertion.
+					let offset = here().offset();
+					for p in run.iter().rev() {
+						self.buffer.insert_paintable(&mut self.buffer.iter_at_offset(offset), p);
+					}
 					continue;
 				}
 				if !matches!(piece, Piece::Text { .. }) {
@@ -1652,8 +1720,11 @@ impl NotesView {
 		image
 	}
 
-	/// An image at its shown size, for a paragraph too crowded for widgets.
-	fn drawn(&self, i: &ImageRef) -> Option<gdk::Paintable> {
+	/// An image at its shown size, for a paragraph too crowded for widgets; `None` for every other piece.
+	fn drawn(&self, piece: &Piece) -> Option<gdk::Paintable> {
+		let Piece::Keep(Inline::Image(i)) = piece else {
+			return None;
+		};
 		let texture = self.texture_of(&i.name)?;
 		let (w, h) = image_size(i.shown_size().0, i.shown_size().1);
 		let size = gtk::graphene::Size::new(w as f32, h as f32);
@@ -1662,7 +1733,9 @@ impl NotesView {
 			&texture,
 			&gtk::graphene::Rect::new(0.0, 0.0, size.width(), size.height()),
 		);
-		s.to_paintable(Some(&size))
+		let p = s.to_paintable(Some(&size))?;
+		self.images.borrow_mut().insert(p.clone(), i.clone());
+		Some(p)
 	}
 
 	/// Content shown but not edited: an image (drawn when its attachment decodes), chemistry boxes, shapes.
@@ -2670,10 +2743,26 @@ impl NotesView {
 			Err(_) if keep => return,
 			Err(msg) => return show(result, Some(gtk::Label::new(Some(&msg)).upcast())),
 		};
+		// Drawing a page must not store `a:=5` again over a newer `a`.
+		let node = if store.is_some() {
+			Some(node)
+		} else {
+			mathbox::shown(node)
+		};
+		let Some(node) = node else { return };
 		let r = result.clone();
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
 		glib::spawn_future_local(async move {
-			let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
+			let ran = cas
+				.call(move |c| {
+					let before = c.definitions();
+					(run(c, &node, &settings), before, c.definitions())
+				})
+				.await;
+			let (out, before, after) = match ran {
+				Some((out, before, after)) => (Some(out), before, after),
+				None => (None, Vec::new(), Vec::new()),
+			};
 			let w: gtk::Widget = match &out {
 				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
 				_ if keep => return,
@@ -2683,10 +2772,14 @@ impl NotesView {
 			r.set_widget_name("evaluated");
 			show(&r, Some(w));
 			// Errors are not stored: tns-format 7.1 records only results. Text typed meanwhile is not evaluated.
-			if let (Some(approx), Some(Ok(o)), Some(v)) = (store, out, weak.upgrade().map(NotesView))
+			if let (Some(approx), Some(v)) = (store, weak.upgrade().map(NotesView))
 				&& e.text() == text
 			{
-				v.change_box(&e, "Evaluate", false, |m| m.with_result(&o.display, &o.full, approx));
+				let with = variables_stored(&tab, v.pane.problem, &before, &after);
+				v.change_box(&e, "Evaluate", with, false, |m| match &out {
+					Some(Ok(o)) => m.with_result(&o.display, &o.full, approx),
+					_ => m,
+				});
 			}
 		});
 	}
@@ -2713,9 +2806,16 @@ impl NotesView {
 		Ok((tab.cas(self.pane.problem), node, settings))
 	}
 
-	/// Stores `change` of the box of `entry` as one undo step; with `redraw` the page is then drawn again from the
-	/// document. `false` when nothing was stored.
-	fn change_box(&self, entry: &MathEdit, label: &str, redraw: bool, change: impl FnOnce(MathBox) -> MathBox) -> bool {
+	/// Stores `change` of the box of `entry` and `with` as one undo step; with `redraw` the page is then drawn again
+	/// from the document. `false` when nothing was stored.
+	fn change_box(
+		&self,
+		entry: &MathEdit,
+		label: &str,
+		with: Vec<Edit>,
+		redraw: bool,
+		change: impl FnOnce(MathBox) -> MathBox,
+	) -> bool {
 		let Some(v) = self.part_of(entry) else { return false };
 		let Some(tab) = self.tab.upgrade() else { return false };
 		// A page drawn again since (a late result) no longer stands for the document.
@@ -2736,7 +2836,7 @@ impl NotesView {
 			return false;
 		};
 		let new = change(m.clone());
-		if new == *m {
+		if new == *m && with.is_empty() {
 			return false;
 		}
 		*m = new.clone();
@@ -2750,7 +2850,9 @@ impl NotesView {
 			edit
 		};
 		let origin = (!redraw).then_some(self.pane);
-		if !tab.transaction(label, vec![Edit::Notes { pane: self.pane, edit }], origin, false) {
+		let mut edits = vec![Edit::Notes { pane: self.pane, edit }];
+		edits.extend(with);
+		if !tab.transaction(label, edits, origin, true) {
 			return false;
 		}
 		// The paragraph's next store starts from the stored box.
@@ -2834,21 +2936,22 @@ impl NotesView {
 		};
 		// No Calculation leaves the box never evaluated (tns-format 7.1).
 		if new.setting("iomode") == Some("4") {
-			return self.change_box(entry, LABEL, true, |m| apply(m).without_result());
+			return self.change_box(entry, LABEL, Vec::new(), true, |m| apply(m).without_result());
 		}
 		let Some(tab) = self.tab.upgrade().filter(|_| rescale && new.evaluated()) else {
-			return self.change_box(entry, LABEL, true, apply);
+			return self.change_box(entry, LABEL, Vec::new(), true, apply);
 		};
 		let approx = new.setting("comp") == Some("3");
-		let Ok((cas, node, settings)) = self.evaluation(&tab, &entry.text(), &new, approx) else {
-			return self.change_box(entry, LABEL, true, apply);
+		let ready = self.evaluation(&tab, &entry.text(), &new, approx).ok();
+		let Some((cas, node, settings)) = ready.and_then(|(c, n, s)| Some((c, mathbox::shown(n)?, s))) else {
+			return self.change_box(entry, LABEL, Vec::new(), true, apply);
 		};
 		// An evaluated box shows its result in the new digits or angle: evaluated first, stored with them as one step.
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
 		glib::spawn_future_local(async move {
-			let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
+			let out = cas.call(move |c| run(c, &node, &settings)).await;
 			if let Some(v) = weak.upgrade().map(NotesView) {
-				v.change_box(&e, LABEL, true, |m| match out {
+				v.change_box(&e, LABEL, Vec::new(), true, |m| match out {
 					Some(Ok(o)) => apply(m).with_result(&o.display, &o.full, approx),
 					_ => apply(m),
 				});

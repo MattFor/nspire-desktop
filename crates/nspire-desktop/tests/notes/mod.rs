@@ -2,6 +2,7 @@
 
 mod bar;
 mod clipboard;
+mod defines;
 mod long;
 
 use super::*;
@@ -21,6 +22,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_format_bar", bar::editor_notes_format_bar),
 	("editor_notes_long_page", long::editor_notes_long_page),
 	("editor_notes_clipboard", clipboard::editor_notes_clipboard),
+	("editor_notes_box_defines", defines::editor_notes_box_defines),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through

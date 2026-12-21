@@ -978,6 +978,10 @@ impl DocTab {
 				}
 			});
 		}
+		// So do the math boxes that define a variable from it. Undo (no origin) takes back their steps itself.
+		if variables && origin.is_some() {
+			notes::follow(self, changes);
+		}
 		// DataQuest views read their page and data again in place: the selected region and the examined reading stay.
 		let edits_only = changes
 			.iter()

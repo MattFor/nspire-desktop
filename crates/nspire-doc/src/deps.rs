@@ -6,7 +6,7 @@
 
 use crate::apps::{App, Inline, Spreadsheet};
 use crate::document::{PaneId, ProblemRef};
-use nspire_math::{MathNode, name_key};
+use nspire_math::{BinaryOp, MathNode, name_key};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Something that has to be recomputed when a variable changes.
@@ -47,7 +47,7 @@ pub struct DependencyGraph {
 	edges: BTreeMap<String, BTreeSet<Dependent>>,
 }
 
-/// The names an expression reads (variables and called functions), as [`name_key`] gives them.
+/// The names an expression reads (variables and called functions), as [`name_key`] gives them; not the one it defines.
 pub fn symbols(node: &MathNode) -> BTreeSet<String> {
 	let mut out = BTreeSet::new();
 	collect(node, &mut out);
@@ -71,13 +71,20 @@ fn collect(n: &MathNode, out: &mut BTreeSet<String>) {
 			indices.iter().for_each(|a| collect(a, out));
 		}
 		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => collect(arg, out),
+		MathNode::Binary {
+			op: BinaryOp::Assign,
+			lhs,
+			rhs,
+		} => definition(lhs, rhs, out),
+		MathNode::Binary {
+			op: BinaryOp::Store,
+			lhs,
+			rhs,
+		} => definition(rhs, lhs, out),
+		MathNode::Define { target, body, .. } => definition(target, body, out),
 		MathNode::Binary { lhs, rhs, .. } => {
 			collect(lhs, out);
 			collect(rhs, out);
-		}
-		MathNode::Define { target, body, .. } => {
-			collect(target, out);
-			collect(body, out);
 		}
 		MathNode::Block { lines, .. } => {
 			for l in lines {
@@ -94,6 +101,19 @@ fn collect(n: &MathNode, out: &mut BTreeSet<String>) {
 		| MathNode::Missing
 		| MathNode::Dms { .. } => {}
 	}
+}
+
+/// What a definition reads: its value without the parameters; an element (`l[i]:=…`) reads its list too.
+fn definition(target: &MathNode, value: &MathNode, out: &mut BTreeSet<String>) {
+	let mut names = symbols(value);
+	match target {
+		MathNode::Symbol(_) => {}
+		MathNode::Call { args, .. } => args.iter().flat_map(symbols).for_each(|p| {
+			names.remove(&p);
+		}),
+		other => collect(other, out),
+	}
+	out.append(&mut names);
 }
 
 /// Names read by linear text; spreadsheet formulas (`='x^2`) lose their `=` and quote marks first.
@@ -233,6 +253,12 @@ mod tests {
 	fn symbols_and_text() {
 		let s = symbols(&nspire_math::parse("f(x)+a[2]*{b,Sin(c)}").unwrap());
 		assert_eq!(s.into_iter().collect::<Vec<_>>(), ["a", "b", "c", "f", "sin", "x"]);
+		let reads = |t: &str| text_symbols(t).into_iter().collect::<Vec<_>>().join(" ");
+		assert_eq!(reads("b:=a+1"), "a");
+		assert_eq!(reads("n:=n+a"), "a n");
+		assert_eq!(reads("2*c→d"), "c");
+		assert_eq!(reads("Define f(x)=a*x"), "a");
+		assert_eq!(reads("l[i]:=x"), "i l x");
 		assert!(text_symbols("='x^2").contains("x"));
 		assert!(text_symbols("=1/'x").contains("x"));
 		assert!(text_symbols("((").is_empty());
