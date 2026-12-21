@@ -1,0 +1,106 @@
+//! GUI cases for the Calculator page.
+
+use gtk::prelude::*;
+use nspire_doc::NewApp;
+
+use super::{Ctx, calc_keys, calc_type, check, focus_main};
+
+/// A place in `w` in screen pixels, `x` px from its left edge at half its height (the window sits at 0, 0).
+fn place(c: &Ctx, w: &gtk::Widget, x: f32) -> Result<(String, String), String> {
+	let p = w
+		.compute_point(&c.w.win, &gtk::graphene::Point::new(x, w.height() as f32 / 2.0))
+		.ok_or("not shown")?;
+	Ok((p.x().round().to_string(), p.y().round().to_string()))
+}
+
+/// A history item wider than the page shows its beginning and scrolls with its caret; its result stands under it, a
+/// short one beside its entry. A click puts the caret in an item, a drag selects, Enter copies to the entry line.
+pub fn calculator_wide_items(c: &Ctx) -> Result<(), String> {
+	const LONG: &str = "1+2+3+4+5+6+7+8+9+10+11+12+13+14+15+16+17+18+19+20+21+22+23+24+25+26+27+28+29+30+31+32+33+34+35+36+37+38+39+40";
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "2+3", false)?;
+	calc_type(c, LONG, false)?;
+	calc_type(c, "\"a wide text \"&\"and another one\"", false)?;
+	c.h.pump(300);
+	let v = t.calc_view().ok_or("calculator")?;
+	let item = |slot: usize| v.item(slot).ok_or_else(|| format!("no item {slot}"));
+	let bounds = |slot: usize| {
+		item(slot)?
+			.compute_bounds(&v.root)
+			.ok_or_else(|| format!("item {slot} not shown"))
+	};
+	let (short, five) = (bounds(0)?, bounds(1)?);
+	check(five.y() < short.y() + short.height(), || {
+		"the result of 2+3 is not beside it".into()
+	})?;
+	check(short.x() >= 8.0, || format!("an entry starts at {}", short.x()))?;
+	let (long, sum) = (bounds(2)?, bounds(3)?);
+	check(sum.y() >= long.y() + long.height(), || {
+		"the result of a wide entry is not under it".into()
+	})?;
+	let right = |b: &gtk::graphene::Rect| b.x() + b.width();
+	check((right(&sum) - right(&five)).abs() < 1.0, || {
+		format!("results end at {} and {}", right(&sum), right(&five))
+	})?;
+	check(right(&long) <= v.root.width() as f32, || {
+		"a wide entry widens the page".into()
+	})?;
+	check(item(2)?.scrolled_by() == 0.0, || "a wide entry starts scrolled".into())?;
+	c.h.shot("calculator-wide-start.png")?;
+	// Up to the wide entry, Right into it: the caret stands at its end, which shows.
+	calc_keys(c, &v, &["Up", "Up", "Up", "Up"])?;
+	c.wait("wide entry selected", || v.selected() == Some(2))?;
+	c.h.xdotool(&["key", "Right"])?;
+	let wide = item(2)?;
+	c.wait("caret in the item", || wide.has_focus() && wide.scrolled_by() > 0.0)?;
+	check(v.selected().is_none(), || "still selected as a whole".into())?;
+	c.h.shot("calculator-wide-end.png")?;
+	// Its last two digits go to the entry line; End leaves the history; typing in an item goes on in the entry line.
+	c.h.xdotool(&["key", "shift+Left", "shift+Left", "Return"])?;
+	c.wait("part copied", || v.entry.text() == "40" && v.entry.has_focus())?;
+	calc_keys(c, &v, &["Up", "Up", "Left"])?;
+	c.wait("caret in the text", || !v.entry.has_focus())?;
+	c.h.xdotool(&["key", "End"])?;
+	c.wait("entry line", || v.entry.has_focus())?;
+	calc_keys(c, &v, &["Up", "Up", "Left", "7"])?;
+	c.wait("typed on", || v.entry.text() == "407" && v.entry.has_focus())?;
+	// The mouse: a click, then a drag over `2+3`.
+	v.entry.set_text("");
+	v.show_first();
+	c.h.pump(200);
+	focus_main(c)?;
+	let first = item(0)?;
+	let (x, y) = place(c, first.upcast_ref(), 6.0)?;
+	c.h.xdotool(&["mousemove", &x, &y])?;
+	c.h.pump(200);
+	c.h.xdotool(&["click", "1"])?;
+	c.wait("clicked", || first.has_focus())?;
+	check(v.entry.is_empty(), || format!("the click typed {:?}", v.entry.text()))?;
+	let (end, _) = place(c, first.upcast_ref(), first.width() as f32 - 1.0)?;
+	c.h.xdotool(&[
+		"mousedown",
+		"1",
+		"mousemove",
+		"--sync",
+		&end,
+		&y,
+		"mousemove_relative",
+		"--",
+		"-1",
+		"0",
+		"mouseup",
+		"1",
+	])?;
+	c.wait("dragged", || first.editor().selection() == Some((0, 3)))?;
+	c.h.shot("calculator-drag.png")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("copied", || v.entry.text() == "2+3")?;
+	drop((wide, first, v));
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}

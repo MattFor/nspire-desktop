@@ -2445,8 +2445,7 @@ fn add_css() {
 		let css = gtk::CssProvider::new();
 		css.load_from_string(
 			"frame.active-pane { border: 2px solid @theme_selected_bg_color; }\n\
-			 frame.selected-app { border: 2px solid @theme_fg_color; }\n\
-			 .calc-selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }",
+			 frame.selected-app { border: 2px solid @theme_fg_color; }",
 		);
 		gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	}

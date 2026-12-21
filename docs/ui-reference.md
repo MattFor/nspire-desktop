@@ -1240,6 +1240,28 @@ What the insertions have in common **[TI]**:
     - `B:Get Platform Info` → `getPlatform(▮)`
   - `9:Add New Line` (action, inserts nothing)
 
+#### 12.8.1 The history
+
+Observed 2026-12-21 in 6.3 **[TI]** (1500 × 950 window, Handheld page size).
+
+- **Place of a result.** A result stands at the right end of its entry's line. When the two do not fit in one line,
+  the result goes under the entry, still at the right end (`1+2+…+28`, then `406`).
+- **Wider than the page.** An entry or a result wider than the page shows its beginning and a black `▶` at its right
+  end. The rest is cut, not wrapped (`expand((a+b)^12)`, `2^400`). The entry line does the same while an entry is
+  typed: its end shows, with a black `◀` at the left end.
+- **Selection.** `▲` from the entry line selects the newest result, then its entry, then the result before. The
+  selection covers the item, or the page's width when the item is wider. The empty entry line then shows a dashed
+  field.
+- **Caret.** `▶` on a selected item puts the caret at the item's end, and a wide item scrolls there: `◀` at its left
+  end, no `▶`. The item stays scrolled after the caret leaves it. `End` in an item goes to the entry line.
+- **Mouse.** A click puts the caret in the item. A drag selects a part of it; a drag that leaves a template takes the
+  whole template.
+- **Look.** Names of variables are italic, functions and `Ans` upright, `*` shows as `·`; the entry line does the same.
+
+Nspire Desktop does all of this. `Enter` copies the selected item, or the part selected in it, to the entry line.
+The page shows its whole history; only the rows near the visible part have widgets, so a history of 50 000 entries
+opens at once.
+
 ### 12.9 Catalog
 
 The handheld's Catalog has numbered tabs; the desktop shows the same lists as separate bars of the Utilities

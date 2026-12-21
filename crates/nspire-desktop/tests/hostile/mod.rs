@@ -81,8 +81,8 @@ fn editor_notes_image_named_many_times(c: &Ctx) -> Result<(), String> {
 	})
 }
 
-/// A Calculator page with 50 000 history entries (about 6 MB of XML) opens with only its newest 1000 entries built
-/// on the GTK thread; Delete on the newest shown row removes the document's last entry, not one 49 000 earlier.
+/// A Calculator page with 50 000 history entries (about 6 MB of XML) shows its newest entry and has all of them, with
+/// widgets only for the rows near the visible part; Delete on the newest row removes the document's last entry.
 fn editor_calc_long_history(c: &Ctx) -> Result<(), String> {
 	const ROWS: usize = 50_000;
 	let mut doc = Document::new(NewApp::Calculator);
@@ -110,21 +110,26 @@ fn editor_calc_long_history(c: &Ctx) -> Result<(), String> {
 	c.h.pump(200);
 	let t = c.w.current_tab().ok_or("no tab")?;
 	let v = t.calc_view().ok_or("calc view")?;
-	let shown = v.rows().len();
 	let entries = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
 		Ok(App::Calculator(calc)) => calc.entries.len(),
 		_ => 0,
 	};
-	check(shown == 1000, || {
-		format!("a {ROWS}-entry history took {took:?} to open, {shown} rows built on the GTK thread")
+	let (all, built) = (v.rows().len(), v.built_rows());
+	check(all == ROWS && (1..500).contains(&built), || {
+		format!("a {ROWS}-entry history took {took:?} to open: {all} rows, {built} with widgets")
+	})?;
+	check(v.item(2 * ROWS - 1).is_some_and(|w| w.is_mapped()), || {
+		"the newest entry does not show".into()
 	})?;
 	// The newest result, then Delete: the document loses its last entry.
 	v.entry.grab_focus();
 	c.h.xdotool(&["key", "Up"])?;
-	c.wait("selected", || v.selected() == Some(1999))?;
+	c.wait("selected", || v.selected() == Some(2 * ROWS - 1))?;
 	c.h.xdotool(&["key", "Delete"])?;
 	c.wait("deleted", || entries() == ROWS - 1)?;
-	check(v.rows().len() == 999, || format!("{} rows", v.rows().len()))?;
+	check(v.rows().len() == ROWS - 1, || format!("{} rows", v.rows().len()))?;
+	v.show_first();
+	c.wait("the oldest entry shows", || v.item(0).is_some_and(|w| w.is_mapped()))?;
 	drop((v, t));
 	let open = c.w.document_titles().len();
 	c.w.activate("close-document");

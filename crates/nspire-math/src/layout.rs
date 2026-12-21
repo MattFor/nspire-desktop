@@ -723,9 +723,16 @@ impl Ctx<'_> {
 	/// An editor row at `path`, with a caret stop before each element and at the end.
 	fn edit_row(self, row: &[Elem], path: &[(usize, usize)]) -> LBox {
 		let mut boxes: Vec<LBox> = Vec::with_capacity(row.len());
+		let looks = looks(row);
 		for (k, e) in row.iter().enumerate() {
 			let b = match e {
-				Elem::Char(c) => self.plain(&chars::to_unicode(c.encode_utf8(&mut [0; 4]))),
+				Elem::Char('*') if looks[k] != Look::Quoted => self.plain("·"),
+				Elem::Char(c) => self.text(
+					&chars::to_unicode(c.encode_utf8(&mut [0; 4])),
+					TextStyle {
+						italic: looks[k] == Look::Variable,
+					},
+				),
 				Elem::Tpl(t) => {
 					let base = boxes.last().map_or(self.size * 0.7, |b| b.a);
 					self.edit_template(t, path, k, base)
@@ -876,6 +883,72 @@ fn raise(b: LBox, dy: f64) -> LBox {
 	out
 }
 
+/// How a character of the editor's row is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+	Plain,
+	/// Part of a variable's name: italic.
+	Variable,
+	/// Inside quotes: as typed.
+	Quoted,
+}
+
+/// Names TI draws upright though nothing in brackets follows them.
+fn upright(name: &str) -> bool {
+	matches!(
+		name,
+		"Ans" | "Done" | "undef" | "true" | "false" | "and" | "or" | "xor" | "not"
+	)
+}
+
+/// The look of each element of an editor row: names of variables are italic; functions (a bracket follows), commands
+/// (an argument follows after a space), units and quoted text are upright.
+fn looks(row: &[Elem]) -> Vec<Look> {
+	let char_at = |i: usize| match row.get(i) {
+		Some(Elem::Char(c)) => Some(*c),
+		_ => None,
+	};
+	let starts = |c: char| c.is_alphabetic() && !matches!(c, 'π' | 'ʳ' | 'ᵍ' | 'ℯ' | '𝒊');
+	// The end of the name or number that starts at `i`.
+	let end = |i: usize| {
+		(i..)
+			.find(|&j| !char_at(j).is_some_and(|c| starts(c) || c.is_ascii_digit() || matches!(c, '_' | '.')))
+			.unwrap_or(i)
+	};
+	let word = |i: usize| (i..end(i)).filter_map(char_at).collect::<String>();
+	let mut out = vec![Look::Plain; row.len()];
+	let mut i = 0;
+	while i < row.len() {
+		i = match char_at(i) {
+			Some('"') => {
+				let close = (i + 1..row.len())
+					.find(|&j| char_at(j) == Some('"'))
+					.unwrap_or(row.len());
+				out[i..close].fill(Look::Quoted);
+				close + 1
+			}
+			Some('_') => end(i),
+			Some(c) if c.is_ascii_digit() => (i..)
+				.find(|&j| !char_at(j).is_some_and(|c| c.is_ascii_digit() || c == '.'))
+				.unwrap_or(i),
+			Some(c) if starts(c) => {
+				let e = end(i);
+				let call = char_at(e) == Some('(')
+					|| matches!(row.get(e), Some(Elem::Tpl(t)) if matches!(t.kind, Kind::Paren { .. }));
+				let command = char_at(e) == Some(' ')
+					&& char_at(e + 1).is_some_and(|c| starts(c) || c.is_ascii_digit() || c == '"')
+					&& !matches!(word(e + 1).as_str(), "and" | "or" | "xor");
+				if !(call || command || upright(&word(i))) {
+					out[i..e].fill(Look::Variable);
+				}
+				e
+			}
+			_ => i + 1,
+		};
+	}
+	out
+}
+
 /// Collects one row of boxes from the printer.
 struct RowSink<'a> {
 	c: Ctx<'a>,
@@ -946,7 +1019,7 @@ impl Sink for RowSink<'_> {
 			_ => chars::to_unicode(s),
 		};
 		let style = TextStyle {
-			italic: kind == TextKind::Variable,
+			italic: kind == TextKind::Variable && !upright(s),
 		};
 		let b = self.c.text(&text, style);
 		self.boxes.push(b);
@@ -1043,6 +1116,30 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(italic, vec![false, false, true, false, false]);
+	}
+
+	#[test]
+	fn the_editor_draws_names_as_ti_does() {
+		let styled = |text: &str| -> String {
+			let e = crate::edit::Editor::from_text(text);
+			let l = layout_edit(e.row(), &Mono, 10.0);
+			l.items
+				.iter()
+				.filter_map(|i| match i {
+					Item::Text { text, style, .. } if style.italic => Some(text.to_uppercase()),
+					Item::Text { text, .. } => Some(text.to_lowercase()),
+					_ => None,
+				})
+				.collect()
+		};
+		// Italic names show in upper case here.
+		assert_eq!(styled("2*xy+3x1"), "2·XY+3·X1");
+		assert_eq!(styled("sin(a)"), "sinA");
+		assert_eq!(styled("Ans+a"), "ans+A");
+		assert_eq!(styled("a or b"), "A or B");
+		assert_eq!(styled("OneVar a,b"), "onevar A,B");
+		assert_eq!(styled("\"a*b\""), "\"a*b\"");
+		assert_eq!(styled("5*_m"), "5·_m");
 	}
 
 	#[test]

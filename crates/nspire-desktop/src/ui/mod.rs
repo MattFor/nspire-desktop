@@ -111,7 +111,6 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 	border-bottom: 1px solid alpha(currentColor, 0.15); }
 .page-number { font-weight: bold; padding: 0 6px; }
 .page-thumb { background-color: @theme_base_color; color: @theme_text_color; }
-.calc-row { padding: 4px 8px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .calc-entry { border-radius: 0; }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }
@@ -135,6 +134,12 @@ const CONTENT_CSS: &str = r"
 	min-width: 0; }
 .template-grid flowboxchild:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }
 .symbol-grid label { font-size: 1.15em; min-height: 26px; }
+.calc-history { background: none; }
+.calc-history > row { padding: 0; margin: 0; border: none; background: none; box-shadow: none; }
+.calc-row { padding: 4px 8px; border-bottom: 1px solid alpha(currentColor, 0.12); background: none; }
+.calc-item { border: none; background: none; box-shadow: none; outline: none; padding: 0; margin: 0;
+	min-height: 0; min-width: 0; }
+.calc-selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
 .utilities > expander-widget > box > title { min-height: 22px; padding: 3px 6px;
 	background-color: alpha(currentColor, 0.10); border: 1px solid alpha(currentColor, 0.15); }
 .utilities-list row.utilities-category { border: 1px solid alpha(currentColor, 0.25); border-radius: 3px;

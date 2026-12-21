@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gtk::prelude::*;
+use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gdk, gio, glib};
 use nspire_cas::Cas;
 use nspire_doc::apps::{App, Calculator, CalculatorEdit, HistoryEntry};
@@ -34,8 +35,11 @@ pub struct Inner {
 	pub entry: MathEdit,
 	/// The Variables menu (Ctrl+L).
 	pub vars: gtk::PopoverMenu,
-	list: gtk::Box,
-	scroll: gtk::ScrolledWindow,
+	list: gtk::ListView,
+	/// The history, a [`HistoryEntry`] a row. Rows have widgets only while they are near the visible part.
+	history: gio::ListStore,
+	/// The list's cells: which row each shows changes as the list scrolls.
+	cells: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
 	tab: WeakTab,
 	pane: PaneId,
 	busy: Cell<bool>,
@@ -44,8 +48,6 @@ pub struct Inner {
 	/// The entry line as the document has it.
 	stored: RefCell<String>,
 	detached: Cell<bool>,
-	/// History entries before the first row: a long history from a document shows its newest [`MAX_ROWS`].
-	hidden: Cell<usize>,
 }
 
 impl std::ops::Deref for CalcView {
@@ -420,10 +422,10 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 	});
 }
 
-/// An expression in 2D, or the text as it is when it does not parse. Each can be narrower than its text: a long error
-/// or text wraps, a long expression is cut off at the right (its tooltip and a click give it whole), so no row
-/// widens the history past the pane.
-fn math_or_text(text: &str) -> gtk::Widget {
+/// An expression in 2D whose caret moves and selects, or the text as it is when it does not parse. Each can be
+/// narrower than its text: a long error or text wraps, a long expression scrolls, so no row widens the history past
+/// the pane.
+fn history_item(text: &str) -> gtk::Widget {
 	let label = |text: &str| {
 		gtk::Label::builder()
 			.label(text)
@@ -437,24 +439,128 @@ fn math_or_text(text: &str) -> gtk::Widget {
 		return l.upcast();
 	}
 	match nspire_math::parse(text) {
-		Ok(n) => {
+		// A `Define` of a program shows its lines under each other.
+		Ok(n) if text.contains(['\r', '\n']) => {
 			let v = MathView::new(Some(&n));
 			v.set_shrinkable();
 			v.upcast()
 		}
+		Ok(_) => MathEdit::item(text).upcast(),
 		Err(_) => label(text).upcast(),
 	}
 }
 
-/// History rows built when a page opens: each is a dozen widgets made on the GTK thread, and a document can hold any
-/// number of entries. Older entries stay in the document unseen; a ListView would show them all.
-const MAX_ROWS: usize = 1000;
+mod imp {
+	use std::cell::Cell;
+
+	use gtk::prelude::*;
+	use gtk::subclass::prelude::*;
+	use gtk::{Orientation, glib};
+
+	/// Between an entry and the result beside it, in pixels.
+	const GAP: i32 = 12;
+
+	#[derive(Default)]
+	pub struct RowLayout {
+		/// The second child always goes under the first, at the left.
+		pub stacked: Cell<bool>,
+	}
+
+	#[glib::object_subclass]
+	impl ObjectSubclass for RowLayout {
+		const NAME: &'static str = "NspireCalcRowLayout";
+		type Type = super::RowLayout;
+		type ParentType = gtk::LayoutManager;
+	}
+
+	impl ObjectImpl for RowLayout {}
+
+	/// The least and the natural width.
+	fn widths(w: &gtk::Widget) -> (i32, i32) {
+		let (min, natural, ..) = w.measure(Orientation::Horizontal, -1);
+		(min, natural)
+	}
+
+	fn height(w: &gtk::Widget, width: i32) -> i32 {
+		w.measure(Orientation::Vertical, width).1
+	}
+
+	impl RowLayout {
+		/// The entry and the result (or its column of program lines) with their widths in `room`, and whether they
+		/// stand side by side.
+		fn parts(&self, row: &gtk::Widget, room: i32) -> Option<[(gtk::Widget, i32); 2]> {
+			let (a, b) = (row.first_child()?, row.last_child()?);
+			let (wa, wb) = (widths(&a).1.min(room), widths(&b).1.min(room));
+			Some([(a, wa), (b, if self.stacked.get() { room } else { wb })])
+		}
+
+		fn beside(&self, wa: i32, wb: i32, room: i32) -> bool {
+			!self.stacked.get() && wa + GAP + wb <= room
+		}
+	}
+
+	impl LayoutManagerImpl for RowLayout {
+		fn request_mode(&self, _row: &gtk::Widget) -> gtk::SizeRequestMode {
+			gtk::SizeRequestMode::HeightForWidth
+		}
+
+		fn measure(&self, row: &gtk::Widget, orientation: Orientation, size: i32) -> (i32, i32, i32, i32) {
+			let room = if size < 0 { i32::MAX } else { size };
+			let Some([(a, wa), (b, wb)]) = self.parts(row, room) else {
+				return (0, 0, -1, -1);
+			};
+			if orientation == Orientation::Horizontal {
+				let ((min_a, a), (min_b, b)) = (widths(&a), widths(&b));
+				return (min_a.max(min_b), a + GAP + b, -1, -1);
+			}
+			let (ha, hb) = (height(&a, wa), height(&b, wb));
+			let h = if self.beside(wa, wb, room) { ha.max(hb) } else { ha + hb };
+			(h, h, -1, -1)
+		}
+
+		fn allocate(&self, row: &gtk::Widget, room: i32, h: i32, _baseline: i32) {
+			let Some([(a, wa), (b, wb)]) = self.parts(row, room) else {
+				return;
+			};
+			let (ha, hb) = (height(&a, wa), height(&b, wb));
+			let (ya, yb) = if self.beside(wa, wb, room) {
+				((h - ha) / 2, (h - hb) / 2)
+			} else {
+				(0, ha)
+			};
+			a.size_allocate(&gtk::Allocation::new(0, ya, wa, ha), -1);
+			b.size_allocate(&gtk::Allocation::new(room - wb, yb, wb, hb), -1);
+		}
+	}
+}
+
+glib::wrapper! {
+	/// Where TI puts a result: beside its entry at the right end, or under it when the two do not fit in one line.
+	/// The echoes of `Request` and `Text` (`stacked`) always stand under the entry, at the left.
+	pub struct RowLayout(ObjectSubclass<imp::RowLayout>)
+		@extends gtk::LayoutManager;
+}
+
+impl RowLayout {
+	fn new(stacked: bool) -> RowLayout {
+		let l: RowLayout = glib::Object::new();
+		l.imp().stacked.set(stacked);
+		l
+	}
+}
 
 impl CalcView {
 	/// The view of `calc` on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, calc: &Calculator) -> CalcView {
-		let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-		list.add_css_class("calc-history");
+		let history = gio::ListStore::new::<glib::BoxedAnyObject>();
+		let rows: Vec<_> = calc.entries.iter().cloned().map(glib::BoxedAnyObject::new).collect();
+		history.splice(0, 0, &rows);
+		let list = gtk::ListView::builder()
+			.model(&gtk::NoSelection::new(Some(history.clone())))
+			.focusable(false)
+			.css_classes(["calc-history"])
+			.build();
+		list.update_property(&[gtk::accessible::Property::Label("History")]);
 		// The scrollbar takes its own strip: drawn over the rows it hid the right end of every result.
 		let scroll = gtk::ScrolledWindow::builder()
 			.child(&list)
@@ -483,18 +589,16 @@ impl CalcView {
 			entry,
 			vars,
 			list,
-			scroll,
+			history,
+			cells: RefCell::default(),
 			tab: tab.downgrade(),
 			pane,
 			busy: Cell::new(false),
 			selected: Cell::new(None),
 			stored: RefCell::new(stored),
 			detached: Cell::new(false),
-			hidden: Cell::new(calc.entries.len().saturating_sub(MAX_ROWS)),
 		}));
-		for e in &calc.entries[v.hidden.get()..] {
-			v.add_row(e);
-		}
+		v.list.set_factory(Some(&v.factory()));
 		v.scroll_to_end();
 		let weak = Rc::downgrade(&v.0);
 		v.entry.connect_activate(move |e| {
@@ -535,6 +639,8 @@ impl CalcView {
 			Key::Up | Key::KP_Up => self.move_selection(-1),
 			Key::Down | Key::KP_Down => self.move_selection(1),
 			Key::Return | Key::KP_Enter if selected.is_some() => self.copy_selected(),
+			Key::Left | Key::KP_Left if selected.is_some() => self.enter_selected(false),
+			Key::Right | Key::KP_Right if selected.is_some() => self.enter_selected(true),
 			Key::Delete | Key::KP_Delete if selected.is_some() => self.delete_selected(),
 			Key::Escape if selected.is_some() => self.select(None),
 			_ => {
@@ -548,18 +654,24 @@ impl CalcView {
 		glib::Propagation::Stop
 	}
 
-	/// The history as shown: (input, result) linear texts.
+	/// The history: (input, result) linear texts.
 	pub fn rows(&self) -> Vec<(String, String)> {
-		let mut out = Vec::new();
-		let mut c = self.list.first_child();
-		while let Some(row) = c {
-			let name = row.widget_name();
-			if let Some((i, r)) = name.split_once('\u{1}') {
-				out.push((i.to_owned(), r.to_owned()));
-			}
-			c = row.next_sibling();
-		}
-		out
+		(0..self.history.n_items())
+			.filter_map(|i| self.row(i as usize, |e| (e.input.clone(), e.display.clone())))
+			.collect()
+	}
+
+	/// `f` of the `i`-th history entry.
+	fn row<R>(&self, i: usize, f: impl FnOnce(&HistoryEntry) -> R) -> Option<R> {
+		let o = self.history.item(u32::try_from(i).ok()?)?;
+		let o = o.downcast::<glib::BoxedAnyObject>().ok()?;
+		let e = o.try_borrow::<HistoryEntry>().ok()?;
+		Some(f(&e))
+	}
+
+	/// How many history rows have widgets (tests: far fewer than a long history's entries).
+	pub fn built_rows(&self) -> usize {
+		self.cells().filter(|c| c.child().is_some()).count()
 	}
 
 	/// Whether an entry is being evaluated.
@@ -572,21 +684,52 @@ impl CalcView {
 		self.selected.get()
 	}
 
-	fn add_row(&self, e: &HistoryEntry) {
-		let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+	fn factory(&self) -> gtk::SignalListItemFactory {
+		let factory = gtk::SignalListItemFactory::new();
+		let weak = Rc::downgrade(&self.0);
+		factory.connect_setup(move |_, cell| {
+			let (Some(v), Some(cell)) = (weak.upgrade(), cell.downcast_ref::<gtk::ListItem>()) else {
+				return;
+			};
+			// The items inside take the keyboard, not the row.
+			cell.set_focusable(false);
+			cell.set_activatable(false);
+			let mut cells = v.cells.borrow_mut();
+			cells.retain(|c| c.upgrade().is_some());
+			cells.push(cell.downgrade());
+		});
+		let weak = Rc::downgrade(&self.0);
+		factory.connect_bind(move |_, cell| {
+			let (Some(v), Some(cell)) = (weak.upgrade().map(CalcView), cell.downcast_ref::<gtk::ListItem>()) else {
+				return;
+			};
+			let i = cell.position() as usize;
+			cell.set_child(v.row(i, |e| v.build_row(cell, e)).as_ref());
+			if let Some(w) = v.selected.get().filter(|s| s / 2 == i).and_then(|s| v.slot_widget(s)) {
+				w.add_css_class("calc-selected");
+			}
+		});
+		factory.connect_unbind(|_, cell| {
+			if let Some(cell) = cell.downcast_ref::<gtk::ListItem>() {
+				cell.set_child(None::<&gtk::Widget>);
+			}
+		});
+		factory
+	}
+
+	fn build_row(&self, cell: &gtk::ListItem, e: &HistoryEntry) -> gtk::Box {
+		let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 		row.add_css_class("calc-row");
-		// Tests and accessibility read the row's texts from its name.
-		row.set_widget_name(&format!("{}\u{1}{}", e.input, e.display));
 		let shown = e.output.as_deref().map(nspire_basic::output_lines).unwrap_or_default();
 		// TI shows the echoes of Request and Text left-aligned on their own line, under the entry.
 		let left = e.left && !shown.is_empty();
-		if left {
-			row.set_orientation(gtk::Orientation::Vertical);
-		}
-		for (text, align) in [(&e.input, gtk::Align::Start), (&e.display, gtk::Align::End)] {
-			let w = math_or_text(text);
+		row.set_layout_manager(Some(RowLayout::new(left)));
+		for (slot, text) in [&e.input, &e.display].into_iter().enumerate() {
+			let w = history_item(text);
+			w.set_tooltip_text(Some(text));
+			self.connect_item(cell, slot, &w);
 			// A program's lines stand above its result, right-aligned like TI's.
-			let w = if align == gtk::Align::End && !shown.is_empty() {
+			if slot == 1 && !shown.is_empty() {
 				let lines = gtk::Box::new(gtk::Orientation::Vertical, 4);
 				for line in &shown {
 					let l = gtk::Label::new(Some(line));
@@ -597,51 +740,116 @@ impl CalcView {
 				}
 				w.set_halign(gtk::Align::End);
 				lines.append(&w);
-				lines.upcast()
+				row.append(&lines);
 			} else {
-				w
-			};
-			w.set_halign(if left && align == gtk::Align::End {
-				gtk::Align::Fill
-			} else {
-				align
-			});
-			w.set_valign(if shown.is_empty() {
-				gtk::Align::Center
-			} else {
-				gtk::Align::Start
-			});
-			w.set_hexpand(align == gtk::Align::Start);
-			w.set_tooltip_text(Some(text));
-			// TI copies a history entry or result into the entry line.
+				row.append(&w);
+			}
+		}
+		row
+	}
+
+	/// The mouse and the keyboard in a history item: as in TI, a click puts the caret in it, Up and Down go on to the
+	/// items around it, and Enter copies its selection, else all of it, to the entry line.
+	fn connect_item(&self, cell: &gtk::ListItem, slot: usize, w: &gtk::Widget) {
+		let (weak, cell) = (Rc::downgrade(&self.0), cell.downgrade());
+		let at = move || {
+			Some((
+				weak.upgrade().map(CalcView)?,
+				cell.upgrade()?.position() as usize * 2 + slot,
+			))
+		};
+		let Some(item) = w.downcast_ref::<MathEdit>() else {
+			// Text without a caret: a click selects it.
 			let click = gtk::GestureClick::new();
-			let weak = Rc::downgrade(&self.0);
-			let t = text.clone();
 			click.connect_released(move |_, _, _, _| {
-				if let Some(v) = weak.upgrade() {
-					CalcView(v).insert_text(&t);
+				if let Some((v, slot)) = at() {
+					v.entry.grab_focus();
+					v.select(Some(slot));
 				}
 			});
 			w.add_controller(click);
-			row.append(&w);
-		}
-		self.list.append(&row);
+			return;
+		};
+		let keys = super::keypad::controller();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let of = item.downgrade();
+		let here = at.clone();
+		keys.connect_key_pressed(move |keys, key, _, state| {
+			let (Some((v, slot)), Some(item)) = (here(), of.upgrade()) else {
+				return glib::Propagation::Proceed;
+			};
+			v.item_key(slot, &item, keys, key, state)
+		});
+		item.add_controller(keys);
+		let focus = gtk::EventControllerFocus::new();
+		focus.connect_enter(move |_| {
+			if let Some((v, _)) = at() {
+				v.select(None);
+			}
+		});
+		item.add_controller(focus);
 	}
 
-	fn row_widget(&self, index: usize) -> Option<gtk::Widget> {
-		let mut c = self.list.first_child();
-		for _ in 0..index {
-			c = c?.next_sibling();
+	fn item_key(
+		&self,
+		slot: usize,
+		item: &MathEdit,
+		keys: &gtk::EventControllerKey,
+		key: gdk::Key,
+		state: gdk::ModifierType,
+	) -> glib::Propagation {
+		use gdk::Key;
+		match key {
+			Key::Up | Key::KP_Up => {
+				if !item.move_vertically(true) {
+					self.entry.grab_focus();
+					self.select(Some(slot.saturating_sub(1)));
+				}
+			}
+			Key::Down | Key::KP_Down => {
+				if !item.move_vertically(false) {
+					self.entry.grab_focus();
+					self.select(Some(slot + 1).filter(|&s| s < self.slots()));
+				}
+			}
+			Key::Return | Key::KP_Enter => {
+				let text = item.editor().copy().unwrap_or_else(|| item.text());
+				self.insert_text(&text);
+			}
+			// TI's End leaves the history for the entry line.
+			Key::Escape | Key::End | Key::KP_End => {
+				self.entry.grab_focus();
+			}
+			_ if state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) => {
+				return glib::Propagation::Proceed;
+			}
+			// Typing goes on in the entry line.
+			_ if key.to_unicode().is_some_and(|c| !c.is_control()) => {
+				self.entry.grab_focus();
+				keys.forward(&self.entry);
+			}
+			_ => return glib::Propagation::Proceed,
 		}
-		c
+		glib::Propagation::Stop
 	}
 
+	fn cells(&self) -> impl Iterator<Item = gtk::ListItem> {
+		self.cells
+			.borrow()
+			.iter()
+			.filter_map(glib::WeakRef::upgrade)
+			.collect::<Vec<_>>()
+			.into_iter()
+	}
+
+	/// The widget of a history item, while its row is near the visible part.
 	fn slot_widget(&self, slot: usize) -> Option<gtk::Widget> {
-		let first = self.row_widget(slot / 2)?.first_child()?;
+		let i = u32::try_from(slot / 2).ok()?;
+		let row = self.cells().find(|c| c.position() == i).and_then(|c| c.child())?;
 		if slot.is_multiple_of(2) {
-			Some(first)
+			row.first_child()
 		} else {
-			first.next_sibling()
+			row.last_child()
 		}
 	}
 
@@ -650,21 +858,48 @@ impl CalcView {
 			w.remove_css_class("calc-selected");
 		}
 		self.selected.set(slot);
-		let Some(w) = slot.and_then(|s| self.slot_widget(s)) else {
-			return;
-		};
-		w.add_css_class("calc-selected");
-		if let Some(b) = w.compute_bounds(&self.list) {
-			self.scroll
-				.vadjustment()
-				.clamp_page(f64::from(b.y()), f64::from(b.y() + b.height()));
+		let Some(s) = slot else { return };
+		if let Some(w) = self.slot_widget(s) {
+			w.add_css_class("calc-selected");
+		}
+		self.show_row(s / 2);
+	}
+
+	/// A history item's expression (2n is entry n, 2n + 1 its result), while its row has widgets.
+	pub fn item(&self, slot: usize) -> Option<MathEdit> {
+		let w = self.slot_widget(slot)?;
+		// A program's result stands under its lines.
+		w.last_child().unwrap_or(w).downcast().ok()
+	}
+
+	/// Scroll to the oldest entry.
+	pub fn show_first(&self) {
+		self.show_row(0);
+	}
+
+	fn show_row(&self, i: usize) {
+		if let Ok(i) = u32::try_from(i) {
+			self.list.scroll_to(i, gtk::ListScrollFlags::NONE, None);
+		}
+	}
+
+	/// Two for each history entry: the entry and its result.
+	fn slots(&self) -> usize {
+		self.history.n_items() as usize * 2
+	}
+
+	/// Left or Right on a selected item: the caret goes into it.
+	fn enter_selected(&self, end: bool) {
+		if let Some(item) = self.selected.get().and_then(|s| self.item(s)) {
+			item.grab_focus();
+			item.edit(|e| if end { e.end() } else { e.home() });
 		}
 	}
 
 	/// Up (`-1`) and Down (`1`): from the entry line, Up selects the newest result, then its entry, then the
 	/// result before; Down past the newest result returns to the entry line.
 	fn move_selection(&self, delta: isize) {
-		let slots = self.rows().len() * 2;
+		let slots = self.slots();
 		let next = match self.selected.get() {
 			None if delta < 0 => slots.checked_sub(1),
 			None => None,
@@ -677,10 +912,7 @@ impl CalcView {
 
 	fn copy_selected(&self) {
 		let Some(s) = self.selected.get() else { return };
-		let text = self
-			.rows()
-			.get(s / 2)
-			.map(|(i, r)| if s % 2 == 0 { i.clone() } else { r.clone() });
+		let text = self.row(s / 2, |e| if s % 2 == 0 { e.input.clone() } else { e.display.clone() });
 		self.select(None);
 		if let Some(t) = text {
 			self.insert_text(&t);
@@ -697,14 +929,16 @@ impl CalcView {
 		}
 		let edit = Edit::Calculator {
 			pane: self.pane,
-			edit: CalculatorEdit::Remove(self.hidden.get() + s / 2),
+			edit: CalculatorEdit::Remove(s / 2),
 		};
-		let Some(row) = self.row_widget(s / 2) else { return };
 		self.select(None);
-		if tab.apply_from(edit, Some(self.pane)) {
-			self.list.remove(&row);
+		if let Some(i) = u32::try_from(s / 2)
+			.ok()
+			.filter(|_| tab.apply_from(edit, Some(self.pane)))
+		{
+			self.history.remove(i);
 		}
-		let slots = self.rows().len() * 2;
+		let slots = self.slots();
 		self.select((slots > 0).then(|| s.min(slots - 1)));
 	}
 
@@ -771,8 +1005,14 @@ impl CalcView {
 	}
 
 	fn scroll_to_end(&self) {
-		let adj = self.scroll.vadjustment();
-		glib::idle_add_local_once(move || adj.set_value(adj.upper()));
+		let weak = Rc::downgrade(&self.0);
+		glib::idle_add_local_once(move || {
+			if let Some(v) = weak.upgrade().map(CalcView)
+				&& let Some(last) = (v.history.n_items() as usize).checked_sub(1)
+			{
+				v.show_row(last);
+			}
+		});
 	}
 
 	/// This Calculator's `Ans`, from its history.
@@ -910,7 +1150,7 @@ impl CalcView {
 		}
 		edits.extend(model::variable_edits(self.pane.problem, &vars, before, after));
 		if tab.transaction("Calculate", edits, Some(self.pane), true) {
-			self.add_row(&entry);
+			self.history.append(&glib::BoxedAnyObject::new(entry));
 			self.entry.set_text("");
 			self.stored.borrow_mut().clear();
 			self.scroll_to_end();
@@ -966,10 +1206,7 @@ impl CalcView {
 		};
 		self.select(None);
 		if t.apply_from(edit, Some(self.pane)) {
-			self.hidden.set(0);
-			while let Some(c) = self.list.first_child() {
-				self.list.remove(&c);
-			}
+			self.history.remove_all();
 		}
 	}
 }

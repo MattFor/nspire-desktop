@@ -302,6 +302,21 @@ impl Editor {
 		self.anchor = None;
 	}
 
+	/// Select from `from` to `to`, as a drag does: between two places of one row what lies between them, else whole
+	/// templates in the innermost row that holds both. The caret ends on `to`'s side.
+	pub fn select(&mut self, from: &Caret, to: &Caret) {
+		let shared = from.path.iter().zip(&to.path).take_while(|(a, b)| a == b).count();
+		// What each end covers in the shared row: its place, or the template it is in.
+		let span = |c: &Caret| c.path.get(shared).map_or((c.pos, c.pos), |&(i, _)| (i, i + 1));
+		let (a, b) = (span(from), span(to));
+		let (anchor, pos) = if a <= b { (a.0, b.1) } else { (a.1, b.0) };
+		self.set_caret(Caret {
+			path: from.path[..shared].to_vec(),
+			pos,
+		});
+		self.anchor = Some(anchor.min(self.current().len()));
+	}
+
 	/// A typed character, with TI's keys: `/` takes the operand before the caret (or the selection) as the
 	/// numerator of a fraction, `^` opens an exponent, `(` opens brackets, `)` closes the brackets the caret is in.
 	pub fn type_char(&mut self, c: char) {
@@ -1311,6 +1326,33 @@ mod tests {
 		let mut e = typed("(ab");
 		assert!(e.delete());
 		assert_eq!(e.row(), &chars("ab"));
+	}
+
+	#[test]
+	fn a_drag_selects_across_templates() {
+		// `a+(1)/(2)*b`: the fraction is element 2.
+		let mut e = Editor::from_text("a+1/2*b");
+		let at = |path: &[(usize, usize)], pos| Caret {
+			path: path.to_vec(),
+			pos,
+		};
+		let mut drag = |from: &Caret, to: &Caret| {
+			e.select(from, to);
+			(e.selection(), e.caret().clone())
+		};
+		assert_eq!(drag(&at(&[], 0), &at(&[], 2)), (Some((0, 2)), at(&[], 2)));
+		assert_eq!(drag(&at(&[], 5), &at(&[], 4)), (Some((4, 5)), at(&[], 4)));
+		// Out of a field or into one: the whole fraction.
+		assert_eq!(drag(&at(&[(2, 0)], 1), &at(&[], 5)), (Some((2, 5)), at(&[], 5)));
+		assert_eq!(drag(&at(&[], 5), &at(&[(2, 1)], 0)), (Some((2, 5)), at(&[], 2)));
+		assert_eq!(drag(&at(&[(2, 0)], 0), &at(&[(2, 1)], 1)), (Some((2, 3)), at(&[], 3)));
+		// Inside one field.
+		assert_eq!(
+			drag(&at(&[(2, 1)], 0), &at(&[(2, 1)], 1)),
+			(Some((0, 1)), at(&[(2, 1)], 1))
+		);
+		// No move selects nothing.
+		assert_eq!(drag(&at(&[], 1), &at(&[], 1)), (None, at(&[], 1)));
 	}
 
 	#[test]

@@ -3,6 +3,7 @@
 //! editor over `nspire_math::edit`, and [`template_palette`] is Utilities ▸ Math Templates.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -141,9 +142,14 @@ mod imp {
 			}
 			let l = obj.layout();
 			if orientation == gtk::Orientation::Horizontal {
-				// At least two characters wide. A field that expands (the entry line) scrolls instead of widening the
-				// page; a math box grows with its content.
-				let w = (l.width.max(font_px(obj.upcast_ref()) * 1.2) + 2.0 * PAD + 1.0).ceil() as i32;
+				// A field is at least two characters wide. One that expands (the entry line) scrolls instead of
+				// widening the page; a math box grows with its content.
+				let least = if self.editable.get() {
+					font_px(obj.upcast_ref()) * 1.2
+				} else {
+					0.0
+				};
+				let w = (l.width.max(least) + 2.0 * PAD + 1.0).ceil() as i32;
 				let min = if obj.hexpands() { w.min(48) } else { w };
 				(min, w, -1, -1)
 			} else {
@@ -174,13 +180,22 @@ mod imp {
 			let (width, height) = (f64::from(obj.width()), f64::from(obj.height()));
 			let caret = l.carets.iter().find(|c| c.at == *editor.caret());
 			let room = width - 2.0 * PAD - 1.0;
-			let scroll = match caret {
-				Some(c) if l.width > room => (c.x - room).clamp(0.0, l.width - room),
-				_ => 0.0,
-			};
+			let mark = font_px(obj.upcast_ref()) * 0.3;
+			let scroll = caret.map_or(0.0, |c| scrolled(self.scroll.get(), c.x, l.width, room, mark));
 			self.scroll.set(scroll);
+			// TI's ◀ and ▶ stand where the expression goes on past the field's ends.
+			let (before, after) = (scroll > 0.0, scroll < l.width - room);
 			let color = obj.color();
-			snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
+			let (from, to) = (
+				if before { mark + PAD } else { 0.0 },
+				if after { width - mark - PAD } else { width },
+			);
+			snapshot.push_clip(&graphene::Rect::new(
+				from as f32,
+				0.0,
+				(to - from).max(0.0) as f32,
+				height as f32,
+			));
 			let x0 = PAD - scroll;
 			if let Some((a, b)) = editor.selection() {
 				let stop = |pos| {
@@ -210,8 +225,36 @@ mod imp {
 				);
 			}
 			snapshot.pop();
+			if before || after {
+				let cr = snapshot.append_cairo(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
+				cr.set_source_rgba(
+					f64::from(color.red()),
+					f64::from(color.green()),
+					f64::from(color.blue()),
+					f64::from(color.alpha()),
+				);
+				for (shown, base, tip) in [(before, mark, 0.0), (after, width - mark, width)] {
+					if shown {
+						cr.move_to(base, height / 2.0 - mark);
+						cr.line_to(tip, height / 2.0);
+						cr.line_to(base, height / 2.0 + mark);
+						cr.close_path();
+						let _ = cr.fill();
+					}
+				}
+			}
 		}
 	}
+}
+
+/// How far a field of `room` px is scrolled to show the caret at `x` in an expression `width` wide: as little as
+/// possible from `now`, clear of the `mark` px at an end where the expression goes on.
+fn scrolled(now: f64, x: f64, width: f64, room: f64, mark: f64) -> f64 {
+	let max = (width - room).max(0.0);
+	now.clamp(0.0, max)
+		.min(x - mark - PAD)
+		.max(x - room + mark + PAD)
+		.clamp(0.0, max)
 }
 
 /// Where the baseline of `l` goes in `w`.
@@ -227,8 +270,11 @@ fn baseline_y(w: &gtk::Widget, l: &Layout) -> f64 {
 fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64, icon: bool) {
 	let color = w.color();
 	let mut strokes = Vec::new();
+	let shown = f64::from(w.width()) - x0;
 	for item in &l.items {
 		match item {
+			// Past the widget's end: a result can have thousands of digits.
+			Item::Text { x, .. } if *x > shown => {}
 			Item::Text {
 				x,
 				y,
@@ -313,19 +359,40 @@ fn text_layout(w: &gtk::Widget, text: &str, style: TextStyle, size: f64, bold: b
 	pl
 }
 
-/// Text measures for a layout; `.1` is bold (icons).
-struct Metrics<'a>(&'a gtk::Widget, bool);
+/// Text measures for one layout. The editor measures character by character: each is measured once.
+struct Metrics<'a> {
+	widget: &'a gtk::Widget,
+	/// Icons are bold.
+	bold: bool,
+	seen: RefCell<HashMap<(String, bool, u64), TextExtent>>,
+}
+
+impl Metrics<'_> {
+	fn new(widget: &gtk::Widget, bold: bool) -> Metrics<'_> {
+		Metrics {
+			widget,
+			bold,
+			seen: RefCell::default(),
+		}
+	}
+}
 
 impl FontMetrics for Metrics<'_> {
 	fn measure(&self, text: &str, style: TextStyle, size: f64) -> TextExtent {
-		let pl = text_layout(self.0, text, style, size, self.1);
-		let (_, logical) = pl.pixel_extents();
-		let base = f64::from(pl.baseline()) / f64::from(pango::SCALE);
-		TextExtent {
-			width: f64::from(logical.width()),
-			ascent: base - f64::from(logical.y()),
-			descent: f64::from(logical.y() + logical.height()) - base,
-		}
+		*self
+			.seen
+			.borrow_mut()
+			.entry((text.to_owned(), style.italic, size.to_bits()))
+			.or_insert_with(|| {
+				let pl = text_layout(self.widget, text, style, size, self.bold);
+				let (_, logical) = pl.pixel_extents();
+				let base = f64::from(pl.baseline()) / f64::from(pango::SCALE);
+				TextExtent {
+					width: f64::from(logical.width()),
+					ascent: base - f64::from(logical.y()),
+					descent: f64::from(logical.y() + logical.height()) - base,
+				}
+			})
 	}
 }
 
@@ -379,7 +446,7 @@ impl MathView {
 		}
 		let w: &gtk::Widget = self.upcast_ref();
 		let l = Rc::new(match self.imp().node.borrow().as_ref() {
-			Some(n) => nspire_math::layout::layout(n, &Metrics(w, false), font_px(w)),
+			Some(n) => nspire_math::layout::layout(n, &Metrics::new(w, false), font_px(w)),
 			None => Layout::default(),
 		});
 		*self.imp().layout.borrow_mut() = Some(l.clone());
@@ -430,6 +497,22 @@ impl MathEdit {
 		e
 	}
 
+	/// A read-only expression that scrolls when it is wider than its place: a Calculator history item. The caret
+	/// starts before it, so its beginning shows.
+	pub(crate) fn item(text: &str) -> MathEdit {
+		let e = MathEdit::new();
+		e.set_text(text);
+		e.edit(Editor::home);
+		e.set_editable(false);
+		e.set_hexpand(true);
+		e.add_css_class("calc-item");
+		e.update_property(&[
+			gtk::accessible::Property::Label(text),
+			gtk::accessible::Property::ReadOnly(true),
+		]);
+		e
+	}
+
 	fn connect_controllers(&self) {
 		let keys = super::keypad::controller();
 		let weak = self.downgrade();
@@ -442,10 +525,30 @@ impl MathEdit {
 		click.connect_pressed(move |_, _, x, y| {
 			if let Some(e) = weak.upgrade() {
 				e.grab_focus();
-				e.click(x, y);
+				if let Some(c) = e.caret_at(x, y) {
+					e.edit(|ed| ed.set_caret(c));
+				}
 			}
 		});
 		self.add_controller(click);
+		// A drag selects.
+		let drag = gtk::GestureDrag::new();
+		let from: Rc<RefCell<Option<Caret>>> = Rc::default();
+		let (weak, start) = (self.downgrade(), from.clone());
+		drag.connect_drag_begin(move |_, x, y| {
+			*start.borrow_mut() = weak.upgrade().and_then(|e| e.caret_at(x, y));
+		});
+		let weak = self.downgrade();
+		drag.connect_drag_update(move |g, dx, dy| {
+			let (Some(e), Some((x, y))) = (weak.upgrade(), g.start_point()) else {
+				return;
+			};
+			if let (Some(a), Some(b)) = (from.borrow().as_ref(), e.caret_at(x + dx, y + dy)) {
+				g.set_state(gtk::EventSequenceState::Claimed);
+				e.edit(|ed| ed.select(a, &b));
+			}
+		});
+		self.add_controller(drag);
 		let focus = gtk::EventControllerFocus::new();
 		let weak = self.downgrade();
 		focus.connect_enter(move |_| {
@@ -476,9 +579,9 @@ impl MathEdit {
 			// The earlier look: the entry line's faint fields and regular text.
 			let lay = |size| {
 				if faint {
-					nspire_math::layout::layout_edit(&row, &Metrics(w, false), size)
+					nspire_math::layout::layout_edit(&row, &Metrics::new(w, false), size)
 				} else {
-					nspire_math::layout::layout_icon(&row, &Metrics(w, true), size)
+					nspire_math::layout::layout_icon(&row, &Metrics::new(w, true), size)
 				}
 			};
 			// Lay a large template out again at a smaller size until it fits the cell.
@@ -495,7 +598,7 @@ impl MathEdit {
 			}
 			l
 		} else {
-			nspire_math::layout::layout_edit(&row, &Metrics(w, false), font_px(w))
+			nspire_math::layout::layout_edit(&row, &Metrics::new(w, false), font_px(w))
 		};
 		*self.imp().layout.borrow_mut() = Some(l.clone());
 		l
@@ -593,13 +696,12 @@ impl MathEdit {
 		if handled { Stop } else { Proceed }
 	}
 
-	fn click(&self, x: f64, y: f64) {
+	/// The caret position nearest to a point of the widget.
+	fn caret_at(&self, x: f64, y: f64) -> Option<Caret> {
 		let l = self.layout();
 		let lx = x - PAD + self.imp().scroll.get();
 		let ly = y - baseline_y(self.upcast_ref(), &l);
-		if let Some(c) = nspire_math::layout::caret_at(&l.carets, lx, ly) {
-			self.edit(|e| e.set_caret(c));
-		}
+		nspire_math::layout::caret_at(&l.carets, lx, ly)
 	}
 
 	fn copy_clipboard(&self, cut: bool) {
@@ -673,6 +775,16 @@ impl MathEdit {
 	/// The editor's state (tests read the caret and the rows).
 	pub fn editor(&self) -> Editor {
 		self.imp().editor.borrow().clone()
+	}
+
+	/// Whether nothing is entered.
+	pub fn is_empty(&self) -> bool {
+		self.imp().editor.borrow().is_empty()
+	}
+
+	/// How far an expression wider than the field is scrolled, in pixels.
+	pub fn scrolled_by(&self) -> f64 {
+		self.imp().scroll.get()
 	}
 
 	/// Whether typing edits the field.
@@ -987,4 +1099,25 @@ pub async fn wizard_size(parent: &impl IsA<gtk::Window>, wizard: Wizard) -> Opti
 	win.present();
 	rows.grab_focus();
 	rx.recv().await.ok().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::scrolled;
+
+	#[test]
+	fn a_field_scrolls_no_further_than_the_caret_needs() {
+		// An expression 500 wide in a field of 100, marks of 8 and PAD 2.
+		let at = |now, x| scrolled(now, x, 500.0, 100.0, 8.0);
+		assert_eq!(at(0.0, 0.0), 0.0);
+		assert_eq!(at(0.0, 80.0), 0.0);
+		// Clear of the mark at the right, then no move until the caret reaches the left one.
+		assert_eq!(at(0.0, 95.0), 5.0);
+		assert_eq!(at(400.0, 500.0), 400.0);
+		assert_eq!(at(400.0, 420.0), 400.0);
+		assert_eq!(at(400.0, 405.0), 395.0);
+		assert_eq!(at(0.0, 500.0), 400.0);
+		// An expression that fits never scrolls.
+		assert_eq!(scrolled(50.0, 60.0, 80.0, 100.0, 8.0), 0.0);
+	}
 }

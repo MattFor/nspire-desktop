@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod apps;
+mod calculator;
 mod common;
 mod dataquest;
 mod datastats;
@@ -4271,6 +4272,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("utilities_symbols", utilities::utilities_symbols),
 		("utilities_categories", utilities::utilities_categories),
 		("utilities_accordion", utilities::utilities_accordion),
+		("calculator_wide_items", calculator::calculator_wide_items),
 		("utilities_template_fields", utilities::utilities_template_fields),
 		("frame_zoom", frame::frame_zoom),
 		("editor_graphs", graphs::editor_graphs),
