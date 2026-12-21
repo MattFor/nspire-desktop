@@ -711,7 +711,8 @@ impl DocTab {
 		for v in views {
 			match &v {
 				View::Graphs(g) if !entry_lines => g.sliders.flush(),
-				View::Calc(_) | View::Geometry(_) if !entry_lines => {}
+				View::Geometry(g) if !entry_lines => g.sliders.flush(),
+				View::Calc(_) if !entry_lines => {}
 				_ => v.flush(),
 			}
 		}
@@ -1665,6 +1666,11 @@ impl DocTab {
 			match v {
 				View::Notes(n) => n.evaluate_all(),
 				View::Graphs(g) => g.recompile(self),
+				View::Geometry(g) => {
+					if let Some(g) = g.graphs() {
+						g.recompile(self);
+					}
+				}
 				View::DataStats(d) => d.reload(),
 				_ => {}
 			}

@@ -3147,10 +3147,10 @@ above the other at the left. More than four names open nothing. One undo takes t
 text, in the attribute `sliderString` of a leaf. When a document opens, the value of the variable wins over the saved
 one.
 
-**This app.** All of the above on Graphs, Notes and Data & Statistics pages, with these differences. TI also lets you
-type over the name and the value in the slider itself; here that is in the settings. The sliders of Create Sliders are
-an undo step of their own. While a slider moves, the page computes the newest value only, at most once a frame. The
-value goes into the document when the slider rests; spreadsheet formulas follow then.
+**This app.** All of the above, with these differences. TI also lets you type over the name and the value in the
+slider itself; here that is in the settings. The sliders of Create Sliders are an undo step of their own. While a
+slider moves, the page computes the newest value only, at most once a frame. The value goes into the document when the
+slider rests; spreadsheet formulas follow then.
 
 ## 13. Recommendation
 

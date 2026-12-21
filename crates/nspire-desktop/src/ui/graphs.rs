@@ -696,6 +696,11 @@ pub(super) fn compile(
 impl GraphsView {
 	/// The view of the Graphs page on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId) -> GraphsView {
+		Self::with_sliders(tab, pane, None)
+	}
+
+	/// As [`GraphsView::new`], for a page of which it is a part and that shows the `sliders` itself.
+	pub fn with_sliders(tab: &DocTab, pane: PaneId, sliders: Option<super::slider::Layer>) -> GraphsView {
 		add_css();
 		let area = gtk::DrawingArea::new();
 		area.set_hexpand(true);
@@ -799,7 +804,7 @@ impl GraphsView {
 		root.add_overlay(&trace_entry);
 		root.add_overlay(&ask);
 		let v = GraphsView(Rc::new(Inner {
-			sliders: super::slider::Layer::new(tab, pane, &root),
+			sliders: sliders.unwrap_or_else(|| super::slider::Layer::new(tab, pane, &root)),
 			root,
 			area,
 			figure: RefCell::new(None),

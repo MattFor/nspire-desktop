@@ -213,6 +213,8 @@ pub struct GeometryView(Rc<Inner>);
 pub struct Inner {
 	/// The pane's widget.
 	pub root: gtk::Overlay,
+	/// The page's sliders, the analytic window's too; empty in a layer of a Graphs page, which has its own.
+	pub sliders: super::slider::Layer,
 	/// The drawing.
 	pub area: gtk::DrawingArea,
 	/// What takes the keyboard: the drawing, or the Graphs page's under this layer.
@@ -511,6 +513,7 @@ impl GeometryView {
 			page.upcast()
 		};
 		let v = GeometryView(Rc::new(Inner {
+			sliders: super::slider::Layer::new(tab, pane, &root),
 			root,
 			area,
 			input,
@@ -565,6 +568,9 @@ impl GeometryView {
 
 	/// Re-read the page from the document.
 	pub fn reload(&self) {
+		if self.host.is_none() {
+			self.sliders.reload();
+		}
 		self.read_page();
 		self.reloading.set(true);
 		self.show_window();
@@ -616,7 +622,7 @@ impl GeometryView {
 		let Some(tab) = self.tab.upgrade().filter(|_| analytic) else {
 			return;
 		};
-		let g = super::graphs::GraphsView::new(&tab, self.pane);
+		let g = super::graphs::GraphsView::with_sliders(&tab, self.pane, Some(self.sliders.clone()));
 		let Some(line) = g.entry_row.parent() else {
 			return;
 		};
@@ -669,6 +675,7 @@ impl GeometryView {
 	/// Before a save or a page change: a name still being typed, and the entry line's state as on a Graphs page.
 	pub fn flush(&self) {
 		self.commit_name();
+		self.sliders.flush();
 		if let Some(g) = self.graphs() {
 			g.flush();
 		}
@@ -2017,6 +2024,9 @@ impl GeometryView {
 
 	/// A `win.geometry-menu` command.
 	pub fn menu(&self, command: &str) {
+		if command == "insert-slider" {
+			return self.sliders.insert();
+		}
 		// The analytic window's page does what a Graphs page does; its tools and this view's end each other.
 		if let Some(g) = self.graphs().filter(|_| command != "settings") {
 			self.set_tool(Tool::Pointer);
