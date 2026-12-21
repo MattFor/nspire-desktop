@@ -1265,10 +1265,27 @@ impl NotesView {
 		});
 		let weak = Rc::downgrade(&self.0);
 		self.view.connect_paste_clipboard(move |t| {
-			if weak.upgrade().is_some_and(|v| NotesView(v).paste_copied()) {
+			let Some(v) = weak.upgrade().map(NotesView) else { return };
+			if v.paste_copied() || v.paste_picture() {
 				t.stop_signal_emission_by_name("paste-clipboard");
 			}
 		});
+		// GTK moves only the text of a dragged selection: one with boxes or images would lose them.
+		let drag = gtk::GestureDrag::new();
+		drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_update(move |g, dx, dy| {
+			let (Some(v), Some((x, y))) = (weak.upgrade().map(NotesView), g.start_point()) else {
+				return;
+			};
+			if v.view
+				.drag_check_threshold(x as i32, y as i32, (x + dx) as i32, (y + dy) as i32)
+				&& v.holds_anchors_at(x, y)
+			{
+				g.set_state(gtk::EventSequenceState::Claimed);
+			}
+		});
+		self.view.add_controller(drag);
 		let focus = gtk::EventControllerFocus::new();
 		let weak = Rc::downgrade(&self.0);
 		focus.connect_leave(move |_| {
@@ -1981,6 +1998,38 @@ impl NotesView {
 			.view
 			.clipboard()
 			.set_content(Some(&gdk::ContentProvider::new_union(&[own, text])));
+	}
+
+	/// Whether the point of the view is in a selection with a box or an image.
+	fn holds_anchors_at(&self, x: f64, y: f64) -> bool {
+		let Some((start, end)) = self.buffer.selection_bounds() else {
+			return false;
+		};
+		let (x, y) = self
+			.view
+			.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+		self.view
+			.iter_at_location(x, y)
+			.is_some_and(|at| at.in_range(&start, &end))
+			&& self.buffer.slice(&start, &end, true).contains('\u{FFFC}')
+	}
+
+	/// Pastes a picture another program copied, at the caret; `false` when the clipboard holds none, or text too.
+	fn paste_picture(&self) -> bool {
+		let clipboard = self.view.clipboard();
+		let formats = clipboard.formats();
+		if !formats.contains_type(gdk::Texture::static_type()) || formats.contains_type(String::static_type()) {
+			return false;
+		}
+		let weak = Rc::downgrade(&self.0);
+		clipboard.read_texture_async(None::<&gio::Cancellable>, move |t| {
+			if let (Ok(Some(t)), Some(v)) = (t, weak.upgrade().map(NotesView))
+				&& let Some(image) = image_of(&t)
+			{
+				v.insert_image(image);
+			}
+		});
+		true
 	}
 
 	/// Edit ▸ Paste of what a Notes page copied, as one undo step; `false` when the clipboard holds something else.
@@ -3043,25 +3092,26 @@ impl NotesView {
 /// An image file (PNG, JPEG, BMP) for a Notes page, made smaller when it passes the size TI's software stores.
 pub fn load_image(path: &Path) -> Result<Image, String> {
 	let texture = gdk::Texture::from_filename(path).map_err(|e| e.to_string())?;
-	let mut d = gdk::TextureDownloader::new(&texture);
+	image_of(&texture).ok_or_else(|| "The image could not be read.".to_owned())
+}
+
+fn image_of(texture: &gdk::Texture) -> Option<Image> {
+	let mut d = gdk::TextureDownloader::new(texture);
 	d.set_format(gdk::MemoryFormat::R8g8b8a8);
 	let (bytes, stride) = d.download_bytes();
 	let (w, h) = (
 		u32::try_from(texture.width()).unwrap_or(0),
 		u32::try_from(texture.height()).unwrap_or(0),
 	);
-	let unread = || "The image could not be read.".to_owned();
 	let size = model::stored_image_size(w, h);
 	if size == (w, h) {
-		return model::image_on_white(w, h, stride, &bytes).ok_or_else(unread);
+		return model::image_on_white(w, h, stride, &bytes);
 	}
-	let row = i32::try_from(stride).map_err(|_| unread())?;
+	let row = i32::try_from(stride).ok()?;
 	let full = Pixbuf::from_bytes(&bytes, Colorspace::Rgb, true, 8, texture.width(), texture.height(), row);
-	let small = full
-		.scale_simple(size.0 as i32, size.1 as i32, InterpType::Bilinear)
-		.ok_or_else(unread)?;
-	let stride = usize::try_from(small.rowstride()).map_err(|_| unread())?;
-	model::image_on_white(size.0, size.1, stride, &small.read_pixel_bytes()).ok_or_else(unread)
+	let small = full.scale_simple(size.0 as i32, size.1 as i32, InterpType::Bilinear)?;
+	let stride = usize::try_from(small.rowstride()).ok()?;
+	model::image_on_white(size.0, size.1, stride, &small.read_pixel_bytes())
 }
 
 /// Insert ▸ Image...: a chooser for PNG, JPEG and BMP files; the image goes into the active Notes page or

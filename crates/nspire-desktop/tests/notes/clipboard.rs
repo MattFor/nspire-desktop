@@ -87,6 +87,30 @@ pub(super) fn editor_notes_clipboard(c: &Ctx) -> Result<(), String> {
 	b.select_range(&b.start_iter(), &b.end_iter());
 	c.h.xdotool(&["key", "ctrl+c"])?;
 	c.h.pump(100);
+	// Dragging a selection moves text only, so one with boxes stays where it is.
+	let at = |offset: i32, right: i32| -> Result<(i32, i32), String> {
+		let r = v.view.iter_location(&b.iter_at_offset(offset));
+		let widget = gtk::TextWindowType::Widget;
+		let (x, y) = v
+			.view
+			.buffer_to_window_coords(widget, r.x() + right, r.y() + r.height() / 2);
+		let p = gtk::graphene::Point::new(x as f32, y as f32);
+		let q = v.view.compute_point(&w.win, &p).ok_or("text position")?;
+		Ok((q.x() as i32, q.y() as i32))
+	};
+	let (from, to) = (at(1, 2)?, at(b.char_count(), 80)?);
+	c.h.xdotool(&["mousemove", &from.0.to_string(), &from.1.to_string()])?;
+	c.h.pump(100);
+	c.h.xdotool(&["mousedown", "1"])?;
+	for i in 1..=10 {
+		let (x, y) = (from.0 + (to.0 - from.0) * i / 10, from.1 + (to.1 - from.1) * i / 10);
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+		c.h.pump(30);
+	}
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.h.pump(200);
+	v.flush();
+	check(look(&t)? == page, || format!("dragged: {:?}", look(&t)))?;
 	// Another document gets the attachment too, in the same step.
 	let other = w.new_document();
 	other.insert_app(NewApp::Notes);
@@ -103,6 +127,22 @@ pub(super) fn editor_notes_clipboard(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "ctrl+v"])?;
 	c.wait("pasted in the box", || m.text() == "x^2+1")
 		.map_err(|e| format!("{e}: {}", m.text()))?;
+	// A picture from another program comes in at its size.
+	let texture = gtk::gdk::MemoryTexture::new(
+		5,
+		3,
+		gtk::gdk::MemoryFormat::R8g8b8a8,
+		&gtk::glib::Bytes::from_owned([0, 90, 200, 255].repeat(15)),
+		20,
+	);
+	v.view.grab_focus();
+	v.buffer().place_cursor(&v.buffer().start_iter());
+	v.view.clipboard().set_texture(&texture);
+	c.h.xdotool(&["key", "ctrl+v"])?;
+	c.wait("picture pasted", || {
+		look(&other).is_ok_and(|l| l[0] == "(5x3 true)*one* two")
+	})
+	.map_err(|e| format!("{e}: {:?}", look(&other)))?;
 	for _ in 0..2 {
 		w.activate("close-document");
 		c.h.answer("Save Document", "No")?;
