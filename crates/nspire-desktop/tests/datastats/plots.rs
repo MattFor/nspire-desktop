@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_desktop::ui::datastats::DataStatsView;
 use nspire_desktop::ui::editor::DocTab;
-use nspire_doc::apps::{App, DataStats, Plot, PlotKind, ResidualTarget};
+use nspire_doc::apps::{App, Cell, DataStats, ListsEdit, Plot, PlotKind, ResidualTarget};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, PaneId};
 
@@ -17,6 +17,10 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_histogram", editor_datastats_histogram),
 	("editor_datastats_categories", editor_datastats_categories),
 	("editor_datastats_select", editor_datastats_select),
+	("editor_datastats_text", editor_datastats_text),
+	("editor_datastats_shade", editor_datastats_shade),
+	("editor_datastats_curves", editor_datastats_curves),
+	("editor_datastats_cell_formulas", editor_datastats_cell_formulas),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -467,5 +471,191 @@ pub fn editor_datastats_select(c: &Ctx) -> Result<(), String> {
 	p.drag((x, y - 60.0), (x, y - 60.0))?;
 	c.wait("nothing selected", || cases().is_empty())
 		.map_err(|e| format!("{e}: {:?}", cases()))?;
+	p.close()
+}
+
+/// Insert Text, a click elsewhere, moving, Hide Text, Show Text, editing with Enter and Remove.
+pub fn editor_datastats_text(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,2,3,10}"), ("b1", "{2,4,4,6,15}")];
+	let p = Page::new(c, &lists, Some("a1"), Some("b1"))?;
+	let texts = || {
+		p.page()
+			.ok()
+			.and_then(|d| d.plots.first().map(|q| q.texts.clone()))
+			.unwrap_or_default()
+	};
+	let text = || texts().first().map(|t| t.text.clone()).unwrap_or_default();
+	p.menu("insert-text")?;
+	c.wait("a text box", || {
+		p.view().is_ok_and(|v| v.text_entry().is_some_and(|e| e.has_focus()))
+	})?;
+	c.h.shot("datastats-text-box.png")?;
+	c.h.xdotool(&["type", "--delay", "30", "hello there"])?;
+	c.h.pump(100);
+	p.drag((90.0, 20.0), (90.0, 20.0))?;
+	c.wait("the text", || text() == "hello there")
+		.map_err(|e| format!("{e}: {:?}", texts()))?;
+	check(p.view()?.text_entry().is_none(), || "still typing".into())?;
+	// A click selects it and a drag moves it.
+	let scale = {
+		let area = p.view()?.area.clone();
+		(f64::from(area.width()) / 318.0, f64::from(area.height()) / 212.0)
+	};
+	let [x, y, ..] = texts()[0].area;
+	let from = ((x + 8.0) * scale.0, (y + 8.0) * scale.1);
+	p.has_item("Insert Text")?;
+	p.drag(from, (from.0 + 40.0 * scale.0, from.1))?;
+	c.wait("moved", || (texts()[0].area[0] - x - 40.0).abs() < 1.5)
+		.map_err(|e| format!("{e}: {:?}", texts()))?;
+	c.h.shot("datastats-text.png")?;
+	p.menu("hide-text")?;
+	c.wait("hidden", || !texts()[0].shown)?;
+	p.has_item("Show Text")?;
+	p.menu("hide-text")?;
+	c.wait("shown", || texts()[0].shown)?;
+	let at = (from.0 + 40.0 * scale.0, from.1);
+	p.drag(at, at)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("typing again", || {
+		p.view().is_ok_and(|v| v.text_entry().is_some_and(|e| e.has_focus()))
+	})?;
+	c.h.xdotool(&["key", "ctrl+End"])?;
+	c.h.xdotool(&["type", "--delay", "30", " you"])?;
+	c.h.pump(100);
+	// Leaving the page keeps what was typed.
+	p.t.flush();
+	c.wait("edited", || text() == "hello there you")
+		.map_err(|e| format!("{e}: {}", text()))?;
+	p.drag(at, at)?;
+	p.menu("remove")?;
+	c.wait("removed", || texts().is_empty())?;
+	c.w.activate("undo");
+	c.wait("back", || text() == "hello there you")?;
+	p.close()
+}
+
+/// Shade Under Function under a plotted function: two clicks, Escape, the region's menu item and undo.
+pub fn editor_datastats_shade(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,2,3,10}"), ("b1", "{2,4,4,6,15}")];
+	let p = Page::new(c, &lists, Some("a1"), Some("b1"))?;
+	let shades = || {
+		p.page()
+			.ok()
+			.and_then(|d| d.plots.first().map(|q| q.shades.clone()))
+			.unwrap_or_default()
+	};
+	p.menu("plot-function")?;
+	c.h.xdotool(&["type", "--delay", "30", "x+1"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the function", || p.page().is_ok_and(|d| d.plots[0].plotted.len() == 1))?;
+	c.wait("drawn", || p.view().is_ok_and(|v| v.shade_ready()))?;
+	let (w, h) = {
+		let area = p.view()?.area.clone();
+		(f64::from(area.width()), f64::from(area.height()))
+	};
+	let at = |x: f64| (w * x, h * 0.75);
+	p.menu("shade")?;
+	p.drag(at(0.5), at(0.5))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.h.pump(100);
+	check(shades().is_empty(), || format!("{:?}", shades()))?;
+	p.menu("shade")?;
+	p.drag(at(0.5), at(0.5))?;
+	c.h.shot("datastats-shade-half.png")?;
+	p.drag(at(0.7), at(0.7))?;
+	c.wait("shaded", || shades().len() == 1)?;
+	let [a, b] = shades()[0].1;
+	let area = format!("{:.3}", (b * b / 2.0 + b) - (a * a / 2.0 + a));
+	c.wait("its area", || p.view().is_ok_and(|v| v.anchored().contains(&area)))
+		.map_err(|e| format!("{e}: {area} {:?}", p.view().map(|v| v.anchored())))?;
+	c.h.shot("datastats-shade.png")?;
+	p.drag((w * 0.6, h * 0.79), (w * 0.6, h * 0.79))?;
+	p.has_item("Remove Shaded Region")?;
+	p.menu("remove")?;
+	c.wait("gone", || shades().is_empty())?;
+	c.w.activate("undo");
+	c.wait("back", || shades().len() == 1)?;
+	p.close()
+}
+
+/// A new fit is selected and its menu items are there at once; a click beside it ends that, a click on it brings it
+/// back.
+pub fn editor_datastats_curves(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,3,4,10}"), ("b1", "{1,2,3,4,10}")];
+	let p = Page::new(c, &lists, Some("a1"), Some("b1"))?;
+	let dots = || p.view().map(|v| v.dots()).unwrap_or_default();
+	c.wait("five points", || dots().len() == 5)?;
+	p.menu("regression-0")?;
+	// Remove in Actions and in Analyze names the selected curve; its own item stands in Regression.
+	let items = || p.t.tools_menu().map(|m| menu_labels(&m)).unwrap_or_default();
+	let selected = || items().iter().filter(|l| *l == "Hide Linear (mx+b)").count() == 3;
+	c.wait("the new fit is selected", selected)?;
+	let (a, b) = (dots()[3], dots()[4]);
+	let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+	let beside = (middle.0, middle.1 + 60.0);
+	p.drag(beside, beside)?;
+	c.wait("nothing selected", || !selected())?;
+	p.drag(middle, middle)?;
+	c.wait("selected by a click", selected)?;
+	p.close()
+}
+
+/// A drag of a point writes its cell only when the column holds formulas, and a cell with a formula does not move.
+pub fn editor_datastats_cell_formulas(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	let t = c.w.new_document();
+	focus_main(c)?;
+	c.wait("Press menu page", || c.w.action_enabled("insert-lists"))?;
+	c.h.xdotool(&["key", "4"])?;
+	c.wait("Lists page", || t.lists_view().is_some())?;
+	let lists = |edit| t.apply(Edit::Lists { pane: PAGE, edit });
+	for (column, name) in [(0, "xs"), (1, "ys")] {
+		let name = Some(name.into());
+		lists(ListsEdit::SetColumnName { column, name });
+	}
+	for row in 1..=5u32 {
+		let y = if row == 3 { "=9".into() } else { format!("=a{row}^2") };
+		for (column, formula, data) in [(0, format!("={row}"), row), (1, y, row * row)] {
+			let data = data.to_string();
+			let cell = Cell { row, formula, data };
+			lists(ListsEdit::SetCell { column, cell });
+		}
+	}
+	let formulas = || match t.doc.borrow().pane(PAGE).and_then(|p| p.app()) {
+		Ok(App::Lists(s)) => s.columns[1].cells.iter().map(|c| c.formula.clone()).collect::<Vec<_>>(),
+		_ => Vec::new(),
+	};
+	let list = || {
+		let var = t.doc.borrow().problem(0).ok().and_then(|p| p.variable("ys"));
+		nspire_doc::apps::list_items(&var.map(|v| v.value).unwrap_or_default()).unwrap_or_default()
+	};
+	c.wait("computed", || list() == ["1", "4", "9", "16", "25"])
+		.map_err(|e| format!("{e}: {:?}", list()))?;
+	let before = formulas();
+	c.w.activate("insert-datastats");
+	c.wait("Data & Statistics", || t.datastats_view().is_some())?;
+	let p = Page { c, t: t.clone(), open };
+	p.view()?.set_variable(true, Some("xs".into()));
+	c.h.pump(300);
+	p.view()?.set_variable(false, Some("ys".into()));
+	c.wait("five points", || {
+		p.view().is_ok_and(|v| v.dots().len() == 5 && v.captions().1 == "ys")
+	})?;
+	let dot = |i: usize| p.view().map(|v| (v.dots()[i].0, v.dots()[i].1));
+	let at = dot(3)?;
+	p.drag(at, (at.0, at.1 - 40.0))?;
+	c.h.pump(500);
+	check(formulas() == before && list()[3] == "16", || {
+		format!("{:?} {:?}", formulas(), list())
+	})?;
+	let at = dot(2)?;
+	p.drag(at, (at.0, at.1 - 40.0))?;
+	c.wait("point 3 moved", || list()[2] != "9")
+		.map_err(|e| format!("{e}: {:?} {:?}", list(), formulas()))?;
+	let now = formulas();
+	check(now[2] == format!("={}", list()[2]), || format!("{now:?} {:?}", list()))?;
+	check((0..5).filter(|&i| i != 2).all(|i| now[i] == before[i]), || {
+		format!("{before:?} {now:?}")
+	})?;
 	p.close()
 }

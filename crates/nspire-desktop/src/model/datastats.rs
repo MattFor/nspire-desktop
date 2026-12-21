@@ -1,6 +1,7 @@
 //! Data & Statistics without widgets: the problem's lists as the page plots them.
 
 pub mod histogram;
+mod shade;
 mod trace;
 
 use nspire_cas::commands::distributions::inv_phi;
@@ -8,12 +9,14 @@ use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
 	AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, PlotKind, PlotSpec, Plotted,
-	Regression, ResidualTarget, Sort, StatCurve, squares_text,
+	Regression, ResidualTarget, ShadeTarget, Sort, StatCurve, squares_text,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value};
 use nspire_math::format::{DisplayDigits, DisplaySettings};
+pub use shade::{Shading, curve_at, inside, shade, shade_target};
+use std::collections::BTreeMap;
 pub use trace::{Mark, Stop, cases_at, lit, stops};
 
 /// One case of a list.
@@ -129,11 +132,27 @@ fn item(v: &Value) -> Item {
 
 /// The list of a stored value (`{1,2,−3.5}`, `{"a","b"}`), if it evaluates to one.
 pub fn items(value: &str) -> Option<Vec<Item>> {
-	let node = nspire_math::parse(value).ok()?;
-	match nspire_math::eval::evaluate(&node, &NoEnvironment, &DisplaySettings::default()).ok()? {
-		Value::List(v) => Some(v.iter().map(item).collect()),
-		_ => None,
+	if let Some(Value::List(v)) = approximate(value) {
+		return Some(v.iter().map(item).collect());
 	}
+	// An item without a value is a void, the others stay.
+	let texts = nspire_doc::apps::list_items(value)?;
+	let values: Vec<_> = texts.iter().map(|t| approximate(t)).collect();
+	let item = |v: &Option<Value>| v.as_ref().map_or(Item::Void, item);
+	values
+		.iter()
+		.any(Option::is_some)
+		.then(|| values.iter().map(item).collect())
+}
+
+/// A stored value as decimals: `√(2)` and `π/6` have a place on an axis too.
+fn approximate(text: &str) -> Option<Value> {
+	let settings = DisplaySettings {
+		calculation: nspire_math::format::CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	let node = nspire_math::parse(text).ok()?;
+	nspire_math::eval::evaluate(&node, &NoEnvironment, &settings).ok()
 }
 
 /// The problem's lists, sorted by name as the variable list on an axis shows them. Hidden variables are left out.
@@ -182,14 +201,15 @@ pub fn as_read(mut columns: Vec<Column>, page: &DataStats) -> Vec<Column> {
 	columns
 }
 
-/// The cases of each category of `x` (alphabetical) in each category of `by`.
-fn cells(x: &Column, by: &Column) -> Vec<Vec<Vec<usize>>> {
+/// The cases that fall in category `x` (alphabetical) and category `by`; pairs without a case are left out, as two
+/// long lists have millions of them.
+fn cells(x: &Column, by: &Column) -> BTreeMap<(usize, usize), Vec<usize>> {
 	let (names, parts) = (x.categories(), by.categories());
-	let mut out = vec![vec![Vec::new(); parts.len()]; names.len()];
+	let mut out: BTreeMap<_, Vec<usize>> = BTreeMap::new();
 	for i in 0..x.items.len() {
 		let at = |c: &Column, among: &[String]| among.binary_search(&c.text(i)?).ok();
 		if let (Some(n), Some(p)) = (at(x, &names), at(by, &parts)) {
-			out[n][p].push(i);
+			out.entry((n, p)).or_default().push(i);
 		}
 	}
 	out
@@ -209,7 +229,7 @@ pub fn split(columns: &[Column], page: &DataStats, by: Option<&str>) -> Option<(
 		None => None,
 	};
 	let highest = match by {
-		Some(by) => cells(x, by).iter().flatten().map(Vec::len).max(),
+		Some(by) => cells(x, by).values().map(Vec::len).max(),
 		None => x.tally().1.into_iter().max(),
 	};
 	let var = by.map(|by| AxisVar {
@@ -317,6 +337,10 @@ pub enum Selected {
 	Plotted(String),
 	/// The normal curve of a histogram.
 	NormalPdf,
+	/// A text, by its number.
+	Text(u32),
+	/// The shaded region under a curve.
+	Region(ShadeTarget),
 }
 
 /// A plotted value or function as the page draws it, worked out for the problem's variables now.
@@ -1043,6 +1067,12 @@ pub struct Scene {
 	pub anchored: Vec<(String, f64, f64, f64, f64)>,
 	/// Shaded regions under a curve, filled in TI's grey without an outline.
 	pub areas: Vec<Vec<(f64, f64)>>,
+	/// The curve and both edges of each region of Shade Under Function, in the order of `areas`.
+	pub shaded: Vec<(ShadeTarget, [f64; 2])>,
+	/// The dotted line of a region being drawn: its place and lower end.
+	pub dotted: Option<(f64, f64)>,
+	/// Mean, deviation and factor of a histogram's normal curve.
+	pub normal: Option<[f64; 3]>,
 	/// Data points with their fill colour.
 	pub dots: Vec<(f64, f64, u32)>,
 	/// Their radius.
@@ -1501,7 +1531,7 @@ pub fn layout(
 			let labelled = match selected {
 				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == *f).map(Ok),
 				Some(Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n)).map(Err),
-				Some(Selected::Plotted(_) | Selected::NormalPdf) => None,
+				Some(Selected::Plotted(_) | Selected::NormalPdf | Selected::Text(_) | Selected::Region(_)) => None,
 				None => fits.last().map(Ok).or_else(|| lines.last().map(Err)),
 			};
 			let right = width - 2.0 * unit;
@@ -1561,10 +1591,9 @@ pub fn layout(
 				.filter(|p| p.normal_pdf.is_some())
 				.and_then(|p| histogram::normal(&values, p.bins?[0], scale));
 			if let Some((pdf, factor)) = curve {
-				let at = |v: f64| {
-					let z = (v - pdf.mean) / pdf.sd;
-					factor * (-0.5 * z * z).exp() / (pdf.sd * std::f64::consts::TAU.sqrt())
-				};
+				let bell = [pdf.mean, pdf.sd, factor];
+				s.normal = Some(bell);
+				let at = |v: f64| histogram::bell(bell, v);
 				let steps = ((width - left) as usize).clamp(2, 4000);
 				let points: Vec<(f64, f64)> = (0..=steps)
 					.map(|i| lo + (hi - lo) * i as f64 / steps as f64)
@@ -1873,8 +1902,7 @@ pub fn number(text: &str) -> Option<f64> {
 		"-∞" => return Some(f64::NEG_INFINITY),
 		_ => {}
 	}
-	let node = nspire_math::parse(text).ok()?;
-	match nspire_math::eval::evaluate(&node, &NoEnvironment, &DisplaySettings::default()).ok()? {
+	match approximate(text)? {
 		Value::Number(n) => Some(n.to_f64()),
 		_ => None,
 	}
@@ -2008,7 +2036,7 @@ fn split_chart(
 ) -> Scene {
 	let (names, parts, cells) = (x.categories(), by.categories(), cells(x, by));
 	let bars = spec.kind == PlotKind::BarChart;
-	let highest = cells.iter().flatten().map(Vec::len).max().unwrap_or(1).max(1) as f64;
+	let highest = cells.values().map(Vec::len).max().unwrap_or(1).max(1) as f64;
 	let slot = (width - left) / order.len().max(1) as f64;
 	// The room left free beside a category's bars or stacks, fit to TI's pages.
 	let margin = if bars { 0.14 } else { 0.066 } * slot;
@@ -2037,18 +2065,31 @@ fn split_chart(
 		if slot >= 8.0 * unit {
 			s.texts.push((names[c].clone(), from + slot / 2.0, bottom + 3.0 * unit));
 		}
-		let all = cells[c].iter().map(Vec::len).sum::<usize>().max(1);
-		for (p, rows) in cells[c].iter().enumerate() {
+		let here = || {
+			cells
+				.range((c, 0)..(c + 1, 0))
+				.map(|(&(_, p), rows)| (p, rows.as_slice()))
+		};
+		let all = here().map(|(_, rows)| rows.len()).sum::<usize>().max(1);
+		// A pair without a case shows its place on the axis where that is a pixel wide.
+		let shown: Vec<(usize, &[usize])> = if part >= 1.0 {
+			let rows = |p| cells.get(&(c, p)).map_or(&[][..], Vec::as_slice);
+			(0..parts.len()).map(|p| (p, rows(p))).collect()
+		} else {
+			here().collect()
+		};
+		for (p, rows) in shown {
 			let n = rows.len();
 			let colour = CATEGORY_COLOURS[p % CATEGORY_COLOURS.len()];
 			let at = from + margin + part * p as f64;
 			if bars {
 				let top = bottom - n as f64 / (hi - lo) * bottom;
 				s.rects.push((at, top, part, bottom - top, colour));
-				s.cases.bars.push(rows.clone());
-				if labels {
+				s.cases.bars.push(rows.to_vec());
+				if labels && part >= LABEL_ROOM * unit {
 					let percent = 100.0 * n as f64 / all as f64;
-					bar_label(&mut s, i * parts.len() + p, format!("({n}/{all}) {percent:.1}%"), unit);
+					let bar = s.rects.len() - 1;
+					bar_label(&mut s, bar, format!("({n}/{all}) {percent:.1}%"), unit);
 					// The legend covers the labels under it.
 					s.turned.pop_if(|t| t.1 < left + area[0] && t.2 < area[1]);
 				}
@@ -2083,6 +2124,9 @@ fn split_chart(
 	s
 }
 
+/// Bars and slices narrower than this many handheld pixels show no label: it would cover its neighbours.
+const LABEL_ROOM: f64 = 4.0;
+
 /// The height of a legend's row, in handheld pixels.
 const LEGEND_ROW: f64 = 21.0;
 
@@ -2107,6 +2151,9 @@ fn count_labels(s: &mut Scene, x: &Column, order: &[usize], unit: f64) {
 		(n, format!("{:.1}%", 100.0 * n as f64 / total))
 	};
 	for slot in 0..s.rects.len() {
+		if s.rects[slot].2 < LABEL_ROOM * unit {
+			break;
+		}
 		let (n, percent) = label(slot);
 		bar_label(s, slot, format!("{n} ({percent})"), unit);
 	}
@@ -2115,6 +2162,9 @@ fn count_labels(s: &mut Scene, x: &Column, order: &[usize], unit: f64) {
 		let a = (a0 + a1) / 2.0;
 		let (x, y) = (cx + 0.65 * r * a.cos(), cy + 0.65 * r * a.sin());
 		let room = 1.3 * r * ((a1 - a0) / 2.0).min(std::f64::consts::FRAC_PI_2).sin();
+		if room < LABEL_ROOM * unit {
+			continue;
+		}
 		if room < label_width(&percent) * unit && a.cos().abs() < 0.3 {
 			s.turned.push((percent, x, y, 0.5));
 		} else {
@@ -2883,6 +2933,46 @@ mod tests {
 		}
 		let legend = s.legend.expect("a legend");
 		assert_eq!((legend.symbols.len(), legend.area[2], legend.area[3]), (6, 42.0, 147.0));
+	}
+
+	/// Roots, π and functions have a place on an axis; an item without a value is a void and the others stay.
+	#[test]
+	fn exact_lists_are_numbers() {
+		let list = |v: &str| items(v).expect(v);
+		assert!(matches!(list("{1,√(2),2}")[1], Item::Num(v) if (v - 2f64.sqrt()).abs() < 1e-9));
+		assert!(matches!(list("{0,π/6}")[1], Item::Num(v) if (v - std::f64::consts::FRAC_PI_6).abs() < 1e-9));
+		assert!(matches!(list("{sin(1),0}")[0], Item::Num(_)));
+		assert_eq!(list("{1,nothere,3}"), [Item::Num(1.0), Item::Void, Item::Num(3.0)]);
+		assert_eq!(items("{nothere}"), None);
+		assert!(number("√(4)/3").is_some_and(|v| (v - 2.0 / 3.0).abs() < 1e-9));
+	}
+
+	/// Two lists with 2500 different names have 6.25 million pairs: only those with a case are drawn.
+	#[test]
+	fn long_split_charts_stay_small() {
+		let names = |c: char| Column {
+			name: c.into(),
+			items: (0..2500).map(|i| Item::Cat(format!("{c}{i}"))).collect(),
+		};
+		let lists = [names('a'), names('b')];
+		let mut page = DataStats {
+			nominal: [false; 2],
+			split: Some("b".into()),
+			x: Some("a".into()),
+			y: None,
+			plots: vec![nspire_doc::apps::Plot {
+				plot_type: Some(8),
+				all_labels: true,
+				..Default::default()
+			}],
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		let s = layout(&lists, Some(&page), &[], None, 1000.0, 700.0);
+		assert_eq!((s.rects.len(), s.turned.len()), (2500, 0));
+		page.split = None;
+		let s = layout(&lists, Some(&page), &[], None, 1000.0, 700.0);
+		assert_eq!((s.rects.len(), s.turned.len()), (2500, 0));
 	}
 
 	/// Run 9: Graph Trace's labels on each plot type, lowest first, and the cases a click takes.

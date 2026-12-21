@@ -2,6 +2,13 @@
 //! ranges of a page, read from `dg:DG_WIDGET`, and the edit that plots variables the way TI 6.3 writes the page.
 //! Elements the edit does not know keep their XML.
 
+mod shade;
+mod texts;
+
+pub use shade::ShadeTarget;
+pub use texts::{UserText, new_text_id};
+
+use super::check_text;
 use super::readonly::all_named;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
@@ -92,6 +99,10 @@ pub struct Plot {
 	pub extended: bool,
 	/// The order of the categories.
 	pub sort: Sort,
+	/// The texts on the page.
+	pub texts: Vec<UserText>,
+	/// The regions of Shade Under Function: the curve and the edges.
+	pub shades: Vec<(ShadeTarget, [f64; 2])>,
 	/// Analyze ▸ Show Normal PDF: the label's text.
 	pub normal_pdf: Option<String>,
 	/// A bar or pie chart's `allLabelsShowing`: Plot Properties ▸ Show All Labels.
@@ -580,6 +591,10 @@ pub enum DataStatsEdit {
 	BinList(String, f64),
 	/// Analyze ▸ Show Normal PDF on a histogram (`Some`) or Hide Normal PDF.
 	NormalPdf(Option<NormalPdf>),
+	/// Analyze ▸ Shade Under Function between two edges, or Remove Shaded Region.
+	Shade(ShadeTarget, Option<[f64; 2]>),
+	/// Actions ▸ Insert Text, Hide Text and Show Text (`Some`), or Remove: the text with this number.
+	Text(u32, Option<UserText>),
 	/// Actions ▸ Sort: the order, and the categories in it as places in alphabetical order.
 	Sort(Sort, Vec<usize>),
 	/// Plot Properties ▸ Split Categories by Variable (`Some`) or Remove Split Variable on a dot chart or bar chart,
@@ -986,27 +1001,8 @@ fn curve_element(ns: &Ns, curve: &StatCurve) -> Result<Element, Error> {
 		.child_with(t("TextFixed", "1"))
 		.child_with(t("DrawSquares", "0"))
 		.child_with(t("ColorPlotLine", "65536"));
-	if let Some(([lower, upper], [a, b])) = &curve.shade {
-		let flag = Element::new(&ns.name("DisableAreaCalculation"))
-			.attr_with("value", "0")
-			.attr_with("name", "false")
-			.closed();
-		e = e.child_with(
-			Element::new(&ns.name("ShadedRegion"))
-				.child_with(t("RegionEdge1", &dg_number(*a)))
-				.child_with(t("ObjectType1", "-1"))
-				.child_with(t("ObjectId1", "-1"))
-				.child_with(t("RegionEdge2", &dg_number(*b)))
-				.child_with(t("ObjectType", "-1"))
-				.child_with(t("ObjectId2", "-1"))
-				.child_with(t("IsCDF", "1"))
-				.child_with(t("LowerBoundStr", lower))
-				.child_with(t("UpperBoundStr", upper))
-				// TI's grey, 0xC0C0C0.
-				.child_with(t("ShadedColor", "12632512"))
-				.child_with(t("RegionLineColor", "65536"))
-				.child_with(flag),
-		);
+	if let Some((bounds, edges)) = &curve.shade {
+		e = e.child_with(shade::region(ns, *edges, Some(bounds)));
 	}
 	Ok(e)
 }
@@ -1180,6 +1176,8 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				}),
 				all_labels: ns.text(p, "allLabelsShowing").is_some_and(|t| t.trim() == "1"),
 				residual: residual_of(p, ns),
+				texts: texts::read(p, ns),
+				shades: shade::read(p, ns),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -1733,6 +1731,8 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Scale(scale, top) => return set_scale(w, ns, scale, top),
 		DataStatsEdit::BinList(list, edge) => return set_bin_list(w, ns, &list, edge),
 		DataStatsEdit::NormalPdf(pdf) => return set_normal_pdf(w, ns, pdf.as_ref()),
+		DataStatsEdit::Text(id, text) => return texts::set(w, ns, id, text.as_ref()),
+		DataStatsEdit::Shade(target, edges) => return shade::set(w, ns, &target, edges),
 		DataStatsEdit::Sort(sort, places) => return set_sort(w, ns, sort, &places),
 		DataStatsEdit::Split(split, top) => return set_split(w, ns, split.as_ref(), top),
 		other => return analyze(w, ns, other),
@@ -2229,7 +2229,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 mod tests {
 	use super::*;
 
-	fn widget(dg: &str) -> Element {
+	pub(super) fn widget(dg: &str) -> Element {
 		let text = format!(
 			"<wdgt xmlns:dg=\"urn:TI.DataGrapher\" type=\"TI.DataGrapher\" ver=\"1.0\">{}<dg:mFlags>3072</dg:mFlags></wdgt>",
 			dg.trim_end()

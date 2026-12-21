@@ -418,7 +418,7 @@ pub fn answer_text(runs: &[AnswerRun]) -> String {
 }
 
 /// The plain text of an r2dtotree held in an element, either as escaped text (as TI writes it) or as elements.
-fn r2d_text(e: &Element) -> String {
+pub(crate) fn r2d_text(e: &Element) -> String {
 	if e.elements().next().is_some() {
 		return r2d_plain_text(e);
 	}

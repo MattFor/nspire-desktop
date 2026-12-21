@@ -70,8 +70,8 @@ pub const MENU: &[Item] = &[
 		&[
 			// TI's Actions ▸ Remove is Analyze ▸ Remove (both command 0x12d).
 			Insert("Remove", "remove"),
-			Off("Hide Text"),
-			Off("Insert Text"),
+			Insert("Hide Text", "hide-text"),
+			Insert("Insert Text", "insert-text"),
 			Insert("Insert Slider", "insert-slider"),
 			Insert("Select All Points", "select-all"),
 			Off("Select Image"),
@@ -94,7 +94,7 @@ pub const MENU: &[Item] = &[
 			Insert("Add Movable Line", "movable-line"),
 			Insert("Lock Intercept at Zero", "lock-intercept"),
 			Insert("Plot Function", "plot-function"),
-			Off("Shade Under Function"),
+			Insert("Shade Under Function", "shade"),
 			Sub(
 				"Regression",
 				// `regression-N` is the N-th of nspire_doc's `Regression::ALL`; a fit shown reads `Hide …`.

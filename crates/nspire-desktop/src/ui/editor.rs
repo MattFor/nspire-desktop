@@ -89,7 +89,10 @@ impl View {
 			View::Program(v) => v.flush(),
 			View::Graphs(v) => v.flush(),
 			View::Geometry(v) => v.flush(),
-			View::DataStats(v) => v.sliders.flush(),
+			View::DataStats(v) => {
+				v.sliders.flush();
+				v.end_text();
+			}
 			View::Question(v) => v.flush(),
 			View::DataQuest(v) => v.flush(),
 			_ => {}
@@ -99,6 +102,7 @@ impl View {
 	/// The view is going away: it must not store its (now stale) text any more.
 	fn detach(&self) {
 		match self {
+			View::DataStats(v) => v.drop_typing(),
 			View::Calc(v) => v.detach(),
 			View::Notes(v) => v.detach(),
 			View::Python(v) => v.detach(),

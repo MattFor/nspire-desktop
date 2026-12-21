@@ -104,6 +104,12 @@ pub fn window(bins: &[Bin], scale: HistogramScale) -> Option<([f64; 2], [f64; 2]
 	))
 }
 
+/// The height of the normal curve `[mean, sd, factor]` at `v`.
+pub fn bell([mean, sd, factor]: [f64; 3], v: f64) -> f64 {
+	let z = (v - mean) / sd;
+	factor * (-0.5 * z * z).exp() / (sd * std::f64::consts::TAU.sqrt())
+}
+
 /// The normal curve over bars of `width`, and the factor its density is drawn with (0x180c88340 **[TI]**): cases ×
 /// width for frequency, 100 × width for percent. `None` for data without a deviation.
 pub fn normal(values: &[f64], width: f64, scale: HistogramScale) -> Option<(NormalPdf, f64)> {

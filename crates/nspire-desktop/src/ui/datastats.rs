@@ -8,8 +8,8 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{
-	App, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, NewApp, PlotKind, PlotSpec, Regression,
-	ResidualTarget, Sort, StatCurve,
+	self, App, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, ListsEdit, Movable, NewApp, PlotKind,
+	PlotSpec, Regression, ResidualTarget, Sort, StatCurve,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
@@ -19,6 +19,8 @@ mod bars;
 mod categories;
 mod dialog;
 mod select;
+mod shade;
+mod texts;
 mod window;
 
 use self::dialog::{Field, ask};
@@ -182,6 +184,8 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			None => ("Remove".to_owned(), false),
 		},
 		Some(model::Selected::NormalPdf) if curved => ("Hide Normal PDF".to_owned(), true),
+		Some(model::Selected::Text(_)) => ("Remove".to_owned(), true),
+		Some(model::Selected::Region(_)) => ("Remove Shaded Region".to_owned(), true),
 		_ => ("Remove".to_owned(), false),
 	};
 	// TI's labels follow the page: strings 33, 38 and the Hide of each fit shown (95 to 117).
@@ -192,10 +196,18 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			.find(|l| nspire_doc::sym::same_name(&l.name, &n))
 			.map(|l| l.squares.is_some()),
 		Some(model::Selected::Fit(f)) => fits.contains(&f).then(|| squared.contains(&f)),
-		Some(model::Selected::Plotted(_) | model::Selected::NormalPdf) | None => None,
+		Some(
+			model::Selected::Plotted(_)
+			| model::Selected::NormalPdf
+			| model::Selected::Text(_)
+			| model::Selected::Region(_),
+		)
+		| None => None,
 	};
 	patch(&menu, &|command, label| match command {
 		"remove" => Some(remove.clone()),
+		"hide-text" => view.map(DataStatsView::hide_item),
+		"shade" => view.map(|v| (label.to_owned(), v.shade_target().is_some())),
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
 		"bin-equal" | "bin-list" | "scale-0" | "scale-1" | "scale-2" => {
@@ -379,6 +391,8 @@ pub struct Inner {
 	labels: RefCell<Vec<gtk::Label>>,
 	/// The box of a split's legend, under its texts.
 	legend: gtk::DrawingArea,
+	/// The text being typed.
+	typing: RefCell<Option<texts::TextEntry>>,
 	/// Plot Value's and Plot Function's entry in the axis band: `v1 :=` and the text.
 	entry_row: gtk::Box,
 	entry_prompt: gtk::Label,
@@ -410,6 +424,10 @@ struct State {
 	point: Option<PointDrag>,
 	/// The case Graph Trace is on (row from 0).
 	trace: Option<usize>,
+	/// The text being dragged.
+	text: Option<texts::TextDrag>,
+	/// The region being drawn or resized.
+	shading: Option<model::Shading>,
 	/// Where the trace stops in the scene, and where it starts.
 	stops: (Vec<model::Stop>, usize),
 	/// Zoom - In (true) or Zoom - Out waits for a click or a box on the page, until Escape or another command.
@@ -449,6 +467,21 @@ struct PointDrag {
 	centre: (f64, f64),
 	from: (f64, f64),
 	at: Option<(f64, f64)>,
+}
+
+/// Where a drag writes a value of a list.
+enum Home {
+	/// The variable; the cells of a column bound to it follow.
+	List,
+	/// The cell of this column, as other cells of the column hold formulas.
+	Cell(PaneId, usize),
+}
+
+/// Whether a formula gives the cell its value: `=a1^2`, not `=2.5` or `="a"`.
+fn computed(cell: &apps::Cell) -> bool {
+	let text = cell.formula.trim_start_matches('=').trim();
+	let constant = text.replace('−', "-").parse::<f64>().is_ok() || text.starts_with('"') || text == cell.data.trim();
+	!(constant || text.is_empty())
 }
 
 /// The edits that put `line` on the page and its function in the problem.
@@ -588,6 +621,7 @@ impl DataStatsView {
 			labels: RefCell::new(Vec::new()),
 			legend,
 			sliders,
+			typing: RefCell::default(),
 			entry_row,
 			entry_prompt,
 			entry,
@@ -619,6 +653,22 @@ impl DataStatsView {
 				let _ = cr.stroke();
 			}
 		});
+		let motion = gtk::EventControllerMotion::new();
+		let weak = Rc::downgrade(&v.0);
+		motion.connect_motion(move |_, x, _| {
+			if let Some(v) = weak.upgrade().map(DataStatsView) {
+				v.move_shade(x);
+			}
+		});
+		v.marks.add_controller(motion);
+		let twice = gtk::GestureClick::new();
+		let weak = Rc::downgrade(&v.0);
+		twice.connect_pressed(move |_, n, _, _| {
+			if let Some(v) = weak.upgrade().filter(|_| n == 2) {
+				DataStatsView(v).open_text();
+			}
+		});
+		v.marks.add_controller(twice);
 		// Dragging a movable line; on the overlay, as its labels lie over the drawing.
 		let drag = gtk::GestureDrag::new();
 		let weak = Rc::downgrade(&v.0);
@@ -675,11 +725,26 @@ impl DataStatsView {
 				gdk::Key::Left => -1,
 				gdk::Key::Right => 1,
 				gdk::Key::Escape => 0,
+				gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::Delete | gdk::Key::BackSpace => {
+					let Some(v) = weak
+						.upgrade()
+						.map(DataStatsView)
+						.filter(|v| v.selected_text().is_some())
+					else {
+						return glib::Propagation::Proceed;
+					};
+					if matches!(key, gdk::Key::Delete | gdk::Key::BackSpace) {
+						v.remove();
+					} else {
+						v.open_text();
+					}
+					return glib::Propagation::Stop;
+				}
 				_ => return glib::Propagation::Proceed,
 			};
 			if step == 0
 				&& let Some(v) = weak.upgrade().map(DataStatsView)
-				&& v.set_zoom(None)
+				&& (v.set_zoom(None) || v.end_shade())
 			{
 				return glib::Propagation::Stop;
 			}
@@ -745,6 +810,8 @@ impl DataStatsView {
 					plot.is_some_and(|p| p.plotted.iter().any(|q| nspire_doc::sym::same_name(&q.name, n)))
 				}
 				Some(model::Selected::NormalPdf) => plot.is_some_and(|p| p.normal_pdf.is_some()),
+				Some(model::Selected::Text(id)) => plot.is_some_and(|p| p.texts.iter().any(|t| t.id == *id)),
+				Some(model::Selected::Region(t)) => plot.is_some_and(|p| p.shades.iter().any(|s| s.0 == *t)),
 				None => true,
 			};
 			if !kept {
@@ -842,6 +909,8 @@ impl DataStatsView {
 						let points = model::residuals(&s.columns, p, &s.fits, &s.overlays, target);
 						model::residual_plot(&mut scene, &points, width, height);
 					}
+					let regions = page.and_then(|p| p.plots.first()).map_or(&[][..], |p| &p.shades);
+					model::shade(&mut scene, regions, s.shading.as_ref(), &s.fits, &s.overlays, height);
 					scene.lit = model::lit(&scene, &cases);
 					// A point being dragged is drawn where the pointer has it; an X-Y line's joins and the fits
 					// follow on release only.
@@ -985,6 +1054,7 @@ impl DataStatsView {
 			self.marks.put(&l, clear(stop.at.0, width - lw), clear(y, height - lh));
 			labels.push(l);
 		}
+		labels.extend(self.text_labels());
 		*self.labels.borrow_mut() = labels;
 		{
 			let mut s = self.state.borrow_mut();
@@ -1089,12 +1159,28 @@ impl DataStatsView {
 			cr.line_to(x1, y - 0.5);
 			let _ = cr.stroke();
 		}
-		for (i, &(x, y, rgb)) in s.scene.dots.iter().enumerate() {
-			bars::symbol(cr, s.scene.shapes.get(i).copied().unwrap_or(0), (x, y, r), rgb);
-			ink(1.0);
-			let _ = cr.stroke();
-		}
+		bars::dots(cr, &s.scene, &fg);
+		ink(1.0);
 		let _ = cr.restore();
+		if let Some(model::Selected::Region(t)) = &s.selected
+			&& let Some(i) = s.scene.shaded.iter().position(|r| r.0 == *t)
+			&& let Some(area) = s.scene.areas.get(i)
+		{
+			cr.set_line_width(2.0);
+			for &(x, y) in area {
+				cr.line_to(x, y);
+			}
+			cr.close_path();
+			let _ = cr.stroke();
+			cr.set_line_width(1.0);
+		}
+		if let Some((x, bottom)) = s.scene.dotted {
+			cr.set_dash(&[1.0, 2.0], 0.0);
+			cr.move_to(x.round() + 0.5, 0.0);
+			cr.line_to(x.round() + 0.5, bottom);
+			let _ = cr.stroke();
+			cr.set_dash(&[], 0.0);
+		}
 		if let Some((x, y, w, h)) = s.scene.rubber {
 			cr.rectangle(x.round() + 0.5, y.round() + 0.5, w.round(), h.round());
 			let _ = cr.stroke();
@@ -1303,6 +1389,9 @@ impl DataStatsView {
 			"normal-pdf" => return self.normal_pdf(),
 			"graph-trace" => return self.start_trace(),
 			"select-all" => return self.select_all(),
+			"insert-text" => return self.insert_text(),
+			"shade" => return self.start_shade(),
+			"hide-text" => return self.hide_text(),
 			"all-labels" => return self.all_labels(),
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
@@ -1519,7 +1608,10 @@ impl DataStatsView {
 					let edit = DataStatsEdit::FitSquares { fit, sum };
 					(selected, shown, vec![Edit::DataStats { pane, edit }])
 				}
-				model::Selected::Plotted(_) | model::Selected::NormalPdf => return,
+				model::Selected::Plotted(_)
+				| model::Selected::NormalPdf
+				| model::Selected::Text(_)
+				| model::Selected::Region(_) => return,
 			}
 		};
 		let label = if shown {
@@ -1546,7 +1638,7 @@ impl DataStatsView {
 				.iter()
 				.any(|p| p.function && nspire_doc::sym::same_name(&p.name, n))
 				.then(|| ResidualTarget::Function(n.clone())),
-			model::Selected::NormalPdf => None,
+			model::Selected::NormalPdf | model::Selected::Text(_) | model::Selected::Region(_) => None,
 		}
 	}
 
@@ -1621,6 +1713,20 @@ impl DataStatsView {
 				}],
 			),
 			model::Selected::NormalPdf => return self.normal_pdf(),
+			model::Selected::Region(target) => (
+				"Remove Shaded Region".to_owned(),
+				vec![Edit::DataStats {
+					pane,
+					edit: DataStatsEdit::Shade(target, None),
+				}],
+			),
+			model::Selected::Text(id) => (
+				"Remove Text".to_owned(),
+				vec![Edit::DataStats {
+					pane,
+					edit: DataStatsEdit::Text(id, None),
+				}],
+			),
 			// Run 6: the variable stays.
 			model::Selected::Plotted(name) => {
 				let function = self
@@ -1660,6 +1766,9 @@ impl DataStatsView {
 			self.state.borrow_mut().rubber = Some([(x, y); 2]);
 			return true;
 		}
+		if self.press_shade(x) || self.press_text(x, y) {
+			return true;
+		}
 		let taken = {
 			let s = self.state.borrow();
 			let lines = s
@@ -1682,10 +1791,29 @@ impl DataStatsView {
 		};
 		let Some(drag) = taken else {
 			let point = self.begin_point(x, y);
-			if !point {
-				self.pick_cases(x, y);
+			if point {
+				return true;
 			}
-			return point;
+			// A point over a curve or a region is the one that is meant.
+			let on = |s: &State| s.scene.dots.iter().any(|d| (d.0 - x).hypot(d.1 - y) <= s.scene.radius);
+			let over_dot = on(&self.state.borrow());
+			let curve = {
+				let s = self.state.borrow();
+				let curve = model::curve_at(&s.scene, &s.fits, &s.overlays, x, y);
+				curve.filter(|_| !over_dot)
+			};
+			if curve.is_some() {
+				self.select(curve);
+				return true;
+			}
+			if !over_dot && self.press_region(x, y) {
+				return true;
+			}
+			if self.state.borrow().selected.is_some() {
+				self.select(None);
+			}
+			self.pick_cases(x, y);
+			return false;
 		};
 		let name = drag.line.name.clone();
 		self.state.borrow_mut().drag = Some(drag);
@@ -1707,7 +1835,7 @@ impl DataStatsView {
 				let [xs, ys] = names.map(|n| s.columns.iter().find(|c| nspire_doc::sym::same_name(&c.name, n)));
 				let (xs, ys) = (xs?, ys?);
 				let row = model::point_at(&s.scene, xs, ys, x, y)?;
-				names.iter().all(|n| self.literal_list(&tab, n)).then_some(())?;
+				names.iter().all(|n| self.home(&tab, n, row).is_some()).then_some(())?;
 				let dot = xs
 					.items
 					.iter()
@@ -1761,24 +1889,29 @@ impl DataStatsView {
 		self.state.borrow().scene.turned.iter().map(|t| t.0.clone()).collect()
 	}
 
-	/// Whether list `name` holds values a drag may change: a list of items that no Lists & Spreadsheet column
-	/// computes with a formula.
-	fn literal_list(&self, tab: &DocTab, name: &str) -> bool {
+	/// Where a drag writes item `row` of list `name`; `None` for a value that a formula computes, which stays.
+	fn home(&self, tab: &DocTab, name: &str, row: usize) -> Option<Home> {
 		let doc = tab.doc.borrow();
-		let Ok(problem) = doc.problem(self.pane.problem) else {
-			return false;
-		};
-		let literal = problem
-			.variable(name)
-			.is_some_and(|v| !v.is_locked() && nspire_doc::apps::list_items(&v.value).is_some());
-		let computed = problem.pages().any(|page| {
-			page.panes().any(|pane| {
-				matches!(pane.app(), Ok(App::Lists(sheet)) if sheet.columns.iter().any(|c| {
-					c.formula.is_some() && c.name.as_deref().is_some_and(|n| nspire_doc::sym::same_name(n, name))
-				}))
-			})
-		});
-		literal && !computed
+		let problem = doc.problem(self.pane.problem).ok()?;
+		let var = problem.variable(name)?;
+		nspire_doc::apps::list_items(&var.value).filter(|_| !var.is_locked())?;
+		let mut home = Home::List;
+		for pane in problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>()) {
+			let Ok(App::Lists(sheet)) = pane.app() else {
+				continue;
+			};
+			let bound = |c: &apps::Column| c.name.as_deref().is_some_and(|n| nspire_doc::sym::same_name(n, name));
+			for (i, column) in sheet.columns.iter().enumerate().filter(|c| bound(c.1)) {
+				if column.formula.is_some() || column.cell(row as u32 + 1).is_some_and(computed) {
+					return None;
+				}
+				// The list written whole would replace the formulas of its other cells.
+				if column.cells.iter().any(computed) {
+					home = Home::Cell(pane.id(), i);
+				}
+			}
+		}
+		Some(home)
 	}
 
 	/// The drag of a point ends: its lists take the values under the pointer, as one undo step; the cells of
@@ -1811,12 +1944,25 @@ impl DataStatsView {
 					let new = model::dragged_value(v, per_pixel);
 					let item = items.get_mut(p.row)?;
 					if item.trim() != new {
-						*item = new;
-						edits.push(Edit::SetVariable {
-							problem: self.pane.problem,
-							variable: Variable {
-								value: format!("{{{}}}", items.join(",")),
-								..var
+						*item = new.clone();
+						edits.push(match self.home(&tab, name, p.row)? {
+							Home::List => Edit::SetVariable {
+								problem: self.pane.problem,
+								variable: Variable {
+									value: format!("{{{}}}", items.join(",")),
+									..var
+								},
+							},
+							Home::Cell(pane, column) => Edit::Lists {
+								pane,
+								edit: ListsEdit::SetCell {
+									column,
+									cell: apps::Cell {
+										row: p.row as u32 + 1,
+										formula: format!("={new}"),
+										data: new,
+									},
+								},
 							},
 						});
 					}
@@ -1834,6 +1980,12 @@ impl DataStatsView {
 
 	/// The pointer of a drag is at `(x, y)`: the line or point follows it.
 	fn update_drag(&self, x: f64, y: f64) {
+		if self.drag_text(x, y) {
+			return;
+		}
+		if self.state.borrow().shading.is_some() {
+			return self.move_shade(x);
+		}
 		{
 			let mut s = self.state.borrow_mut();
 			if let Some(r) = s.rubber.as_mut() {
@@ -1865,6 +2017,9 @@ impl DataStatsView {
 
 	/// The drag ends: the line and its function, or the point's lists, change as one undo step.
 	fn end_drag(&self) {
+		if self.drop_text() || self.drop_edge() {
+			return;
+		}
 		let rubber = self.state.borrow_mut().rubber.take();
 		if let Some([from, to]) = rubber {
 			return self.zoom_at(from, to);
@@ -2173,8 +2328,8 @@ impl DataStatsView {
 				return undo(before).await;
 			}
 			if let Some(v) = view.upgrade().map(DataStatsView) {
-				v.state.borrow_mut().selected = Some(model::Selected::Fit(fit));
 				v.reload();
+				v.select(Some(model::Selected::Fit(fit)));
 			}
 		});
 	}

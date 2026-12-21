@@ -1302,7 +1302,7 @@ fn push_text(items: &mut Vec<Inline>, run: TextRun) {
 }
 
 /// Words with their trailing spaces (spec section 8.4).
-fn words(text: &str) -> Vec<&str> {
+pub(crate) fn words(text: &str) -> Vec<&str> {
 	let mut out = Vec::new();
 	let mut start = 0;
 	let mut in_space = false;

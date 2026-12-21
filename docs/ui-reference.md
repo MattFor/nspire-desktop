@@ -2752,6 +2752,13 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   value of that list, and a legend stands in the plot's top left corner. A bar's label is `(1/2) 50.0%`. The horizontal
   axis reads `e1 / a1`. A case without a value in the second list is not drawn. While a split shows, the menu has Remove
   Split Variable, and Add X Variable and Add Y Variable are grey.
+- **Insert Text** opens an empty box of 63 by 54 pixels near the middle of the plot. A click elsewhere ends the typing.
+  A click on a text selects it: the menu then has Remove and **Hide Text**, which reads Show Text while a text is
+  hidden. In the app a drag moves a text, and a double click or Enter opens it again.
+- **Shade Under Function** draws a dotted line that follows the pointer. The first click sets one edge; the line then
+  shows its place (`6.220`) and the area so far. The second click ends it: the region under the curve is grey and holds
+  its area (`9.384`). It works on a plotted function, a fit and a normal curve. **[TI]** A tap on a region selects it,
+  its edges can be dragged, and the menu has Remove Shaded Region.
 
 ### 12.19 Program Editor (TI-Basic)
 

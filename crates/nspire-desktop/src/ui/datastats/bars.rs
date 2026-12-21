@@ -105,6 +105,43 @@ impl DataStatsView {
 	}
 }
 
+/// Draws the dots of a page. Many dots are copies of one drawing for each symbol and colour, on whole pixels: a list
+/// of 2500 values stays quick to drag.
+pub(super) fn dots(cr: &gtk::cairo::Context, s: &model::Scene, fg: &gtk::gdk::RGBA) {
+	const DRAWN: usize = 200;
+	let one = |cr: &gtk::cairo::Context, number: usize, x: f64, y: f64, rgb: u32| {
+		symbol(cr, number, (x, y, s.radius), rgb);
+		gtk::gdk::prelude::GdkCairoContextExt::set_source_color(cr, fg);
+		let _ = cr.stroke();
+	};
+	let half = (1.3 * s.radius).ceil() + 2.0;
+	let side = 2.0 * half;
+	let mut copies = std::collections::HashMap::new();
+	for (i, &(x, y, rgb)) in s.dots.iter().enumerate() {
+		let number = s.shapes.get(i).map_or(0, |n| n % 4);
+		if s.dots.len() <= DRAWN {
+			one(cr, number, x, y, rgb);
+			continue;
+		}
+		let copy = copies.entry((number, rgb)).or_insert_with(|| {
+			let content = gtk::cairo::Content::ColorAlpha;
+			let surface = cr.target().create_similar(content, side as i32, side as i32).ok()?;
+			let to = gtk::cairo::Context::new(&surface).ok()?;
+			to.set_line_width(1.0);
+			one(&to, number, half, half, rgb);
+			Some(surface)
+		});
+		let (left, top) = ((x - half).round(), (y - half).round());
+		match copy {
+			Some(surface) if cr.set_source_surface(&*surface, left, top).is_ok() => {
+				cr.rectangle(left, top, side, side);
+				let _ = cr.fill();
+			}
+			_ => one(cr, number, x, y, rgb),
+		}
+	}
+}
+
 /// Fills a symbol of a dot chart and leaves its outline as the path.
 pub(super) fn symbol(cr: &gtk::cairo::Context, number: usize, at: (f64, f64, f64), rgb: u32) {
 	shape(cr, number, at);
