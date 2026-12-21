@@ -15,6 +15,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_sorter_pictures", window_sorter_pictures),
 	("window_keyboard_home", window_keyboard_home),
 	("window_sorter_kept_picture", window_sorter_kept_picture),
+	("window_group_four", window_group_four),
 ];
 
 /// The words in quotes in `text` that name a symbolic icon.
@@ -503,4 +504,26 @@ fn drawn_colours(w: &gtk::Widget) -> Result<usize, String> {
 		.iter()
 		.collect::<std::collections::HashSet<_>>()
 		.len())
+}
+
+/// Group joins the next page until the page holds four applications, in TI's layouts, and stops there.
+fn window_group_four(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::Layout;
+	let w = &c.w;
+	super::close_documents(c, &[]);
+	let t = w.new_document();
+	for _ in 0..5 {
+		t.insert_app(NewApp::Notes);
+	}
+	t.go_to(PageId { problem: 0, page: 0 });
+	for (panes, layout) in [(2, Layout::LEFT_RIGHT), (3, Layout::TALL_LEFT), (4, Layout::FOUR)] {
+		check(w.action_enabled("group"), || {
+			format!("Group is off before {panes} panes")
+		})?;
+		w.activate("group");
+		c.wait("grouped", || t.pane_count() == panes)?;
+		check(t.layout_info().0 == layout, || format!("{:?}", t.layout_info()))?;
+	}
+	c.h.shot("window-group-four.png")?;
+	check(!w.action_enabled("group"), || "a fifth application has no place".into())
 }

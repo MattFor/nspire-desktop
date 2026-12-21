@@ -103,7 +103,7 @@ pub enum Edit {
 		b: usize,
 	},
 	/// Moves the applications of the next page of the same problem onto `page` and deletes that page. At most
-	/// two applications result: the layout codes of TI's three- and four-pane layouts are not decoded.
+	/// four applications result, in TI's layout for their number.
 	GroupPages {
 		/// The first of the two pages.
 		page: PageId,
@@ -524,9 +524,11 @@ impl Document {
 					let layout = match card.elements().filter(|e| is_widget(e)).count() + moved.len() {
 						0 | 1 => Layout::SINGLE,
 						2 => Layout::LEFT_RIGHT,
+						3 => Layout::TALL_LEFT,
+						4 => Layout::FOUR,
 						_ => {
 							return Err(invalid(
-								"pages with more than two applications in all cannot be grouped",
+								"pages with more than four applications in all cannot be grouped",
 							));
 						}
 					};

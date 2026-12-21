@@ -764,6 +764,44 @@ fn grouping_with_an_empty_page_keeps_the_layout() {
 }
 
 #[test]
+fn group_joins_up_to_four_applications() {
+	use AppKind::{Calculator, Graphs, Lists, Notes};
+	let page = |page| PageId { problem: 0, page };
+	let mut doc = Document::new(NewApp::Calculator);
+	for (at, app) in [NewApp::Notes, NewApp::Lists, NewApp::Graphs, NewApp::Notes]
+		.into_iter()
+		.enumerate()
+	{
+		doc.apply(Edit::AddPage {
+			at: page(at + 1),
+			app: Some(app),
+		})
+		.unwrap();
+	}
+	let original = doc.save().unwrap();
+	let order = [Calculator, Notes, Lists, Graphs];
+	for (n, layout) in [Layout::LEFT_RIGHT, Layout::TALL_LEFT, Layout::FOUR]
+		.into_iter()
+		.enumerate()
+	{
+		doc.apply(Edit::GroupPages { page: page(0) }).unwrap();
+		let first = doc.problem(0).unwrap().page(0).unwrap();
+		assert_eq!(first.layout(), layout);
+		assert_eq!(first.panes().map(|w| w.kind()).collect::<Vec<_>>(), order[..n + 2]);
+	}
+	assert!(
+		doc.apply(Edit::GroupPages { page: page(0) }).is_err(),
+		"five applications"
+	);
+	doc.apply(Edit::UngroupPage { page: page(0) }).unwrap();
+	assert_eq!(doc.problem(0).unwrap().page_count(), 5);
+	for _ in 0..4 {
+		doc.undo().unwrap();
+	}
+	assert_eq!(doc.save().unwrap(), original);
+}
+
+#[test]
 fn dependencies_follow_variables() {
 	let mut doc = Document::new(NewApp::Notes);
 	for v in [
@@ -1120,10 +1158,6 @@ fn copy_paste_group_and_page_size() {
 	assert_eq!(doc.problem(0).unwrap().page_count(), 2);
 	assert_eq!(doc.problem(0).unwrap().page(0).unwrap().layout(), Layout::LEFT_RIGHT);
 	assert_eq!(kinds(&doc, 0), [AppKind::Notes, AppKind::Lists]);
-	assert!(
-		doc.apply(Edit::GroupPages { page: page(0) }).is_err(),
-		"three applications"
-	);
 	assert!(doc.apply(Edit::GroupPages { page: page(1) }).is_err(), "no next page");
 	doc.apply(Edit::SwapApps {
 		page: page(0),

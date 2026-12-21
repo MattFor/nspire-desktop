@@ -2036,6 +2036,8 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
 - **Document Settings [TI]:** `Restore` asks `Restore settings to factory defaults?` (OK, Cancel) and only fills
   the fields. `Make Default` asks `Apply your settings and save them as defaults for new documents?` (OK, Cancel),
   stores the settings in the document and as the default of new documents, then closes the dialog.
+- **Group [TI]:** joins pages up to four applications in all. Two applications get `clay` `1`, three get `6` (a
+  tall pane on the left) and four get `7`, each split in the middle.
 - **Page Sorter:** a page's picture is the page as it was last shown. A page not shown yet is drawn from what it
   stores. Graphs, Geometry and Data & Statistics pages are drawn by their own views, only those in sight.
 - **Ours:** `Alt` with a menu's letter opens it. When a menu closes, the keyboard goes back to where it was. With

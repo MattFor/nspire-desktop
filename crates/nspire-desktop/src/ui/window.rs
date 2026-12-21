@@ -3136,7 +3136,7 @@ impl Window {
 			("select-app", panes >= 1),
 			("swap-app", editable && panes >= 2),
 			("delete-app", editable && panes >= 1),
-			("group", editable && next_panes.is_some_and(|m| panes + m <= 2)),
+			("group", editable && next_panes.is_some_and(|m| panes + m <= 4)),
 			("ungroup", editable && panes >= 2),
 			(
 				"convert-handheld",
