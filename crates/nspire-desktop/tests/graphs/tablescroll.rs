@@ -42,49 +42,40 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
 			.map_err(|e| e.to_string())
 	};
-	// The split rebuilds the page's views: fetch the view each time, the page's or the table's owner.
-	let view = || t.graphs_view().or_else(|| t.table_owner());
-	let rows = || view().map(|v| v.table_rows()).unwrap_or_default();
+	// Undo rebuilds the page's views: fetch the table each time.
+	let table = || t.tables().first().cloned();
+	let rows = || table().map(|v| v.texts()).unwrap_or_default();
 	let row = |i: usize| rows().get(i).cloned().unwrap_or_default();
 	menu("split-table")?;
 	c.wait("table", || {
 		t.pane_count() == 2 && row(2) == "0.|0." && row(3) == "1.|1."
 	})
 	.map_err(|e| format!("{e}; {:?}", rows()))?;
-	let g = t.graphs_view().ok_or("no Graphs view")?;
-	let table = g.table_widget().ok_or("no table widget")?;
-	let first = || x_of(&g.table_rows().get(2).cloned().unwrap_or_default());
+	let first = || x_of(&row(2));
 	// Up on the first row: the rows above the start come in, x = −1 at the top as in TI (s8, j07).
-	table.grab_focus();
+	t.set_active(1);
+	table().ok_or("no table")?.grid.grab_focus();
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Up"])?;
-	c.wait("rows above the start", || first() == Some(-40.0))
-		.map_err(|e| format!("{e}; {:?}", g.table_rows()))?;
-	check(
-		g.table_rows().iter().any(|r| r == "\u{2212}1.|1." || r == "-1.|1."),
-		|| format!("{:?}", g.table_rows()),
-	)?;
-	let adj = table.vadjustment();
-	check(adj.value() > 0.0, || "the first row x = −1 stays in view".into())?;
+	c.wait("the row above the start", || row(2) == "\u{2212}1.|1.")
+		.map_err(|e| format!("{e}; {:?}", rows()))?;
 	c.h.pump(200);
 	c.h.shot("graphs-table-above.png")?;
-	// Page Down past the rows the table holds: it moves them on.
+	// Page Down goes on past the rows the scroll bar covers at a time.
 	for _ in 0..40 {
 		c.h.xdotool(&["key", "Page_Down"])?;
 		c.h.pump(20);
 	}
 	c.wait("rows past the first hundred", || first().is_some_and(|x| x > 100.0))
-		.map_err(|e| format!("{e}; {:?}", g.table_rows().get(2)))?;
-	let shown: Vec<f64> = g.table_rows().iter().skip(2).filter_map(|r| x_of(r)).collect();
+		.map_err(|e| format!("{e}; {:?}", row(2)))?;
+	let shown: Vec<f64> = rows().iter().skip(2).filter_map(|r| x_of(r)).collect();
 	check(shown.windows(2).all(|p| p[1] - p[0] == 1.0), || {
 		format!("steps of 1: {shown:?}")
 	})?;
 	// Edit Table Settings from the table's own menu: TI's fields and messages, the x at the top of the view as the
 	// start (s8, k06), then a start of −2 in steps of 0.5.
-	let top = g.table_settings().map(|s| s.0).ok_or("no table")?;
-	check(top > 100.0, || format!("start {top} at the top"))?;
-	t.set_active(1);
-	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"table-settings".to_variant()))
+	let top = first().ok_or("no table")?;
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.lists-menu", Some(&"table-settings".to_variant()))
 		.map_err(|e| e.to_string())?;
 	let (dlg, text) = c.h.dialog("Table", 10)?;
 	for label in ["Table Start:", "Table Step:", "Independent:", "Dependent:"] {
@@ -100,7 +91,7 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 		format!("start {start} for {top}")
 	})?;
 	let ok = || crate::common::find_button(dlg.upcast_ref(), "OK").ok_or("OK");
-	field("table-step")?.set_text("0");
+	field("table-step")?.set_text("q");
 	ok()?.emit_clicked();
 	let said = c.h.answer("Error", "OK")?;
 	check(
@@ -123,12 +114,6 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 		x_of(&row(2)) == Some(-2.0) && row(2).ends_with("|4.") && row(3).ends_with("|2.25")
 	})
 	.map_err(|e| format!("{e}; {:?}", &rows()[..4.min(rows().len())]))?;
-	check(
-		view()
-			.and_then(|v| v.table_widget())
-			.is_some_and(|tb| tb.vadjustment().value() == 0.0),
-		|| "the start row at the top".into(),
-	)?;
 	c.h.pump(200);
 	c.h.shot("graphs-table-settings.png")?;
 	w.activate("undo");
@@ -136,7 +121,7 @@ pub fn editor_graphs_table_scroll(c: &Ctx) -> Result<(), String> {
 	c.wait("rows from 0 again", || row(2) == "0.|0.")?;
 	// Table ▸ Remove Table from the table's own menu.
 	t.set_active(1);
-	gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&"remove-table".to_variant()))
+	gtk::prelude::WidgetExt::activate_action(&w.win, "win.lists-menu", Some(&"remove-table".to_variant()))
 		.map_err(|e| e.to_string())?;
 	c.wait("table removed", || t.pane_count() == 1)?;
 	w.activate("close-document");

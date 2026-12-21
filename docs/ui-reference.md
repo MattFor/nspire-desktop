@@ -2430,8 +2430,47 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 - The other twelve (the inverses, Binomial, Geometric, Poisson) open the Calculator's form. OK types the command into
   the cell editor; Enter stores it, also in lower case: `=binompdf(10,0.5,3)`.
 - Plot pdf or Shade area also writes a link block into the cell and adds a Data & Statistics pane with the curve
-  (facts run 7). This app has neither the check box nor the pane yet.
+  (facts run 7).
 - What OK writes into a formula cell is not observed; this app stores the same text as the column formula.
+
+#### 12.16.5 Cells, rows and the clipboard, TI runs 9 and 10
+
+- **Resize Row Height.** A row is 27 handheld pixels high. One press of Down or Up changes the height by 27, Enter
+  stores it, and Up on a default row does nothing. A taller row shows its text in the middle.
+- **Copy.** The text is tab-separated. Rows end with a line feed, the last one does not. A string keeps its quotes, a
+  formula cell gives its value, and a whole column gives its name, its formula, then its values.
+- **Paste of copied cells.** Relative references move and `$` keeps them. One cell fills the selected range. A copy
+  tiles a range that is a multiple of its size; another size gives `Cannot Paste`. The pasted range is selected.
+- **Paste of another program's text.** `1`, `2.5` and `-3` are numbers. `1/2` and `50%` are expressions. `hello`,
+  `3 km`, `1,5`, `1e5` and `=a1*2` are strings.
+- **Questions.** A paste past column Z asks `Too Many Columns`, one past row 2500 `Too Many Rows`, and one over a
+  column formula `Data Loss`, each with `OK` and `Cancel`.
+- **Cut** leaves references to the cut cells as they are. A reference to an empty cell or to a string shows `_`.
+- **Select Formula Range** works only while a cell is edited. Shift and the arrows extend a dotted range from the
+  edited cell, and its reference replaces the selected text of the editor. A text without `=` gives "Cannot do a range
+  selection in a formula not beginning with an equals".
+
+#### 12.16.6 Function table, TI runs 9 and 11
+
+- Ctrl+T on a Lists page, also beside a Graphs page, shows its function table. A problem without functions first gets
+  the box `Table` with "There are no functions available to display. Please define a function in Graphs & Geometry or
+  Calculator first."
+- The x column is grey. Each function column has a `▼` in its head, and so does the empty column at the end. The head
+  and the body have the colour of the graph; a function without a graph on the page is black. A line at the bottom
+  shows the current cell in full (`f1(x):=x²+1` for a head or a body).
+- The rows go on above and below Table Start.
+- **Menu**: `1:Actions` ▸ `1:Resize ▸` (`1:Resize Column Width`, `2:Maximize Column Width`, `3:Minimize Column Width`,
+  `4:Auto-size`, always grey) and `2:Table`: `1:Switch to Lists & Spreadsheet (Ctrl+T)`, or `1:Remove Table (Ctrl+T)`
+  beside a graph, `2:Delete Column`, `3:Choose...`, `4:Edit Expression`, `5:Edit Table Settings...`.
+- **Widths.** One press adds 8, Enter stores. Maximize gives 228 on a full page and 143 beside a graph, Minimize 44.
+- **Delete Column** takes the column off the table; the function and its graph stay. On the x column it says
+  `Selection Error`, "Invalid selection for command".
+- **Choose...** and the `▼` list every function of the problem. The one picked replaces the function of the column, or
+  fills the empty column.
+- **Edit Expression** edits the body in place. Enter defines the function everywhere: graph, other tables, problem.
+- **Edit Table Settings**: `Table Start:`, `Table Step:`, `Independent:` and `Dependent:` (`Auto`, `Ask`). With
+  `Independent: Ask` the x cells are empty and take typed text (`1/2`, `a`); the values are approximate. With
+  `Dependent: Ask` Enter shows the value of a cell and a second Enter hides it.
 
 ### 12.17 Calculator dialogs
 

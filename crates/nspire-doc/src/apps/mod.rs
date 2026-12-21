@@ -6,6 +6,7 @@
 mod calculator;
 mod dataquest;
 mod datastats;
+mod functable;
 mod geometry;
 mod graphs;
 mod lists;
@@ -26,14 +27,15 @@ pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Movable, Plot, PlotKind, PlotSpec, Plotted, Regression,
 	ResidualTarget, StatCurve, dg_number, line_text, significant, squares_text,
 };
+pub use functable::{FunctionTable, MAX_TABLE_COLUMNS, TableColumn, function_table, graph_columns};
 pub use geometry::{
 	ANALYTIC, CONDITION_COLOURS, Conditions, Construct, FigObject, Geometry, GeometryEdit, Measurement, POINTS, Takes,
 	Transform,
 };
 pub use graphs::{
-	COLOURS, CURVE_RANGE, Function, FunctionTable, GraphObject, Graphs, GraphsEdit, Interest, MAX_TABLE_COLUMNS,
-	Measure, MeasureKind, ParamGraph, PointOfInterest, Relation, ScatterPlot, TableColumn, TraceStep, Window,
-	coordinate_text, curve_names, function_table, is_relation, point_text, ti_number,
+	COLOURS, CURVE_RANGE, Function, GraphObject, Graphs, GraphsEdit, Interest, Measure, MeasureKind, ParamGraph,
+	PointOfInterest, Relation, ScatterPlot, TraceStep, Window, coordinate_text, curve_names, is_relation, point_text,
+	ti_number,
 };
 pub use lists::{
 	COLUMNS, Cell, Column, ColumnKind, DEFAULT_HEIGHT, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_HEIGHT, MAX_ROWS,

@@ -3,8 +3,8 @@
 //! With `NSPIRE_TI_SAMPLES=DIR` the documents are also written there, to open in TI's software.
 
 use nspire_doc::apps::{
-	COLOURS, CURVE_RANGE, FunctionTable, Graphs, GraphsEdit, Interest, MAX_TABLE_COLUMNS, Measure, MeasureKind,
-	PointOfInterest, ScatterPlot, TraceStep, Window, function_table,
+	COLOURS, CURVE_RANGE, FunctionTable, Graphs, GraphsEdit, Interest, ListsEdit, MAX_TABLE_COLUMNS, Measure,
+	MeasureKind, PointOfInterest, ScatterPlot, TraceStep, Window, function_table,
 };
 use nspire_doc::{App, Document, Edit, Layout, NewApp, PageId, PaneId};
 
@@ -787,17 +787,91 @@ fn split_screen_table_is_saved_as_ti_writes_it() {
 	assert_eq!(formulas(&doc).len(), 4);
 }
 
+/// The page's own table follows its graphs: a new body, a graph that is gone, a new graph; a column deleted from it
+/// stays away, and then new graphs do too, as in TI. Widths, typed x and shown values stay.
+#[test]
+fn split_screen_table_follows_the_graphs() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "x");
+	define(&mut doc, "f2", "2*x");
+	split_table(&mut doc);
+	let mut t = table(&doc).expect("a table");
+	assert!(t.linked);
+	t.width = 44;
+	t.typed = vec![(1, "1/2".into()), (3, "a".into())];
+	t.set_auto([false, false]);
+	t.columns[0].width = 100;
+	t.columns[0].asked = vec![3];
+	let set = |t: &FunctionTable| Edit::Lists {
+		pane: TABLE,
+		edit: ListsEdit::SetTable(Box::new(t.clone())),
+	};
+	doc.apply(set(&t)).expect("table set");
+	assert_eq!(table(&doc).as_ref(), Some(&t));
+	let xml = problem_xml(&doc);
+	for part in [
+		"<tb:defaultIndependantAutoModeValue>0</tb:defaultIndependantAutoModeValue>",
+		"<tb:defaultDependantAutoModeValue>0</tb:defaultDependantAutoModeValue>",
+		"<tb:cells><tb:cell><tb:rowId>1</tb:rowId><tb:formula>=1/2</tb:formula><tb:data>1/2</tb:data></tb:cell>",
+		"<tb:columnWidthNative>46</tb:columnWidthNative><tb:columnWidth>44</tb:columnWidth>\
+		 <tb:columnCharWidth>5.000000</tb:columnCharWidth>",
+	] {
+		assert!(xml.contains(part), "{part} missing in {xml}");
+	}
+	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
+	assert_eq!(table(&back).as_ref(), Some(&t), "read back as written");
+	define(&mut doc, "f1", "x^2");
+	define(&mut doc, "f3", "3");
+	assert_eq!(formulas(&doc), ["f1(x):=x^2 254", "f2(x):=2*x 16711681", "f3(x):=3 1"]);
+	let now = table(&doc).expect("a table");
+	assert_eq!(
+		(now.width, now.columns[0].width, &now.columns[0].asked),
+		(44, 100, &vec![3])
+	);
+	assert_eq!(now.typed, t.typed);
+	let mut less = now.clone();
+	less.columns.remove(1);
+	doc.apply(set(&less)).expect("column deleted");
+	define(&mut doc, "f1", "x^3");
+	define(&mut doc, "f4", "4");
+	assert_eq!(formulas(&doc), ["f1(x):=x^3 254", "f3(x):=3 1"]);
+	doc.apply(Edit::Graphs {
+		pane: PANE,
+		edit: GraphsEdit::DeleteAll,
+	})
+	.expect("graphs deleted");
+	assert!(formulas(&doc).is_empty());
+	// Rows and widths out of range are refused.
+	for bad in [
+		FunctionTable { width: 0, ..t.clone() },
+		FunctionTable {
+			typed: vec![(2501, "1".into())],
+			..t.clone()
+		},
+		FunctionTable {
+			typed: vec![(1, " ".into())],
+			..t.clone()
+		},
+	] {
+		assert!(doc.apply(set(&bad)).is_err());
+	}
+}
+
 /// Edit Table Settings writes the start and step as TI does (`13.` for a whole number) and refuses what TI refuses.
 #[test]
 fn table_settings_are_saved_as_ti_writes_them() {
 	let mut doc = Document::new(NewApp::Graphs);
 	define(&mut doc, "f1", "x^2");
-	let settings = |start: f64, step: f64| Edit::Graphs {
-		pane: PANE,
-		edit: GraphsEdit::SetTableSettings { start, step },
-	};
-	assert!(doc.apply(settings(1.0, 1.0)).is_err(), "no table beside the page yet");
 	split_table(&mut doc);
+	let now = table(&doc).expect("a table");
+	let settings = |start: f64, step: f64| Edit::Lists {
+		pane: TABLE,
+		edit: ListsEdit::SetTable(Box::new(FunctionTable {
+			start,
+			step,
+			..now.clone()
+		})),
+	};
 	doc.apply(settings(-13.0, 0.25)).expect("settings set");
 	let xml = problem_xml(&doc);
 	for part in [
@@ -809,11 +883,7 @@ fn table_settings_are_saved_as_ti_writes_them() {
 	let back = Document::open(&doc.save().expect("saves")).expect("reopens");
 	let t = table(&back).expect("a table");
 	assert_eq!((t.start, t.step), (-13.0, 0.25));
-	for (start, step, message) in [
-		(f64::NAN, 1.0, "start value"),
-		(0.0, 0.0, "step size"),
-		(0.0, f64::INFINITY, "step size"),
-	] {
+	for (start, step, message) in [(f64::NAN, 1.0, "start value"), (0.0, f64::INFINITY, "step size")] {
 		let e = doc.apply(settings(start, step)).expect_err("refused").to_string();
 		assert!(
 			e.contains(&format!("Only real number values are allowed for {message}.")),
@@ -845,7 +915,7 @@ fn hostile_function_tables_are_read_safely() {
 		 <tb:column><tb:formula>=g(x):=x</tb:formula><tb:columnSpecifics><tb:color>-7</tb:color></tb:columnSpecifics></tb:column>",
 	)
 	.expect("a table");
-	assert_eq!((t.start, t.step), (-2.5, 1.0), "a zero step reads as 1");
+	assert_eq!((t.start, t.step), (-2.5, 0.0), "TI stores a zero step too");
 	assert_eq!(t.columns.len(), 1, "formulas without := or a name are skipped");
 	assert_eq!(
 		(t.columns[0].name.as_str(), t.columns[0].body.as_str()),

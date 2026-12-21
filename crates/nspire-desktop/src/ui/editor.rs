@@ -76,15 +76,6 @@ impl View {
 		}
 	}
 
-	/// The graphs of a Graphs page, or of a Geometry page's analytic window.
-	fn graphs(&self) -> Option<graphs::GraphsView> {
-		match self {
-			View::Graphs(g) => Some(g.clone()),
-			View::Geometry(v) => v.graphs(),
-			_ => None,
-		}
-	}
-
 	/// Store what the user typed and the document does not have yet.
 	fn flush(&self) {
 		match self {
@@ -995,8 +986,6 @@ impl DocTab {
 		let mut views = Vec::new();
 		let mut frames = Vec::new();
 		for (i, (id, app, table)) in apps.into_iter().enumerate() {
-			// A Graphs page's split-screen table is drawn by the page beside it.
-			let graphs = views.iter().find_map(View::graphs);
 			let view = match app {
 				Ok(App::Calculator(c)) => View::Calc(calc::CalcView::new(self, id, &c)),
 				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
@@ -1007,10 +996,7 @@ impl DocTab {
 					View::Geometry(geometry::GeometryView::new(self, id))
 				}
 				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
-				Ok(App::Lists(s)) => match (table, graphs) {
-					(Some(t), Some(g)) => View::Other(g.attach_table(id, t)),
-					(t, _) => View::Lists(lists::ListsView::new(self, id, &s, t)),
-				},
+				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s, table)),
 				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
 				Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
 				Ok(App::Question(q)) => View::Question(super::question::QuestionView::new(self, id, &q)),
@@ -1561,6 +1547,24 @@ impl DocTab {
 				_ => {}
 			}
 		}
+		self.refresh_tables();
+	}
+
+	/// The function tables the current page shows.
+	pub fn tables(&self) -> Vec<super::functable::TableView> {
+		let views = self.views.borrow();
+		let tables = views.iter().filter_map(|v| match v {
+			View::Lists(l) => l.table(),
+			_ => None,
+		});
+		tables.collect()
+	}
+
+	/// The function tables of the current page compute again.
+	pub fn refresh_tables(&self) {
+		for t in self.tables() {
+			t.refresh();
+		}
 	}
 
 	/// The active Graphs view, if it is one.
@@ -1569,14 +1573,6 @@ impl DocTab {
 			Some(View::Graphs(v)) => Some(v.clone()),
 			_ => None,
 		}
-	}
-
-	/// The Graphs view whose split-screen table is the active pane: the table's menu acts on it.
-	pub fn table_owner(&self) -> Option<graphs::GraphsView> {
-		let active = self.active_pane();
-		let views = self.views.borrow();
-		let mut graphs = views.iter().filter_map(View::graphs);
-		graphs.find(|g| g.table_pane() == Some(active))
 	}
 
 	/// The active Geometry view, if it is one.
@@ -1698,13 +1694,11 @@ impl DocTab {
 				crate::model::graphsmenu::MENU,
 				&crate::model::graphsmenu::action,
 			)),
-			AppKind::Lists if self.table_owner().is_some() => {
-				Some(calc_menu(crate::model::graphsmenu::TABLE, "graphs-menu"))
-			}
 			// Each item's action greys with the selection as TI's (facts "Enable rules").
-			AppKind::Lists => Some(action_menu(crate::model::lists::MENU, &|c| {
-				crate::model::lists::action(c).into()
-			})),
+			AppKind::Lists => {
+				let items = self.lists_view().map_or(crate::model::lists::MENU, |v| v.items());
+				Some(action_menu(items, &|c| crate::model::lists::action(c).into()))
+			}
 			AppKind::ProgramEditor => Some(calc_menu(program::MENU, "program-menu")),
 			AppKind::DataStats => Some(datastats::tools_menu(self.datastats_view().as_ref())),
 			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),

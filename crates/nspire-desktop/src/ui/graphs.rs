@@ -15,8 +15,8 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, COLOURS, CURVE_RANGE, FunctionTable, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep,
-	Window, coordinate_text, curve_names, function_table, point_text,
+	App, COLOURS, CURVE_RANGE, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window,
+	coordinate_text, curve_names, function_table, point_text,
 };
 use nspire_doc::{Edit, Layout, PaneId};
 use nspire_math::MathNode;
@@ -447,10 +447,6 @@ pub struct Inner {
 	generation: Cell<u64>,
 	/// The page is dark: colours are drawn lighter.
 	dark: Cell<bool>,
-	/// The split-screen table beside the page: its pane, what the document says it shows, its widget.
-	table: RefCell<Option<(PaneId, FunctionTable, functable::Table)>>,
-	/// The table's first row as a count of steps from its start value; the scroll moves it.
-	table_first: Cell<i64>,
 	/// View ▸ Hide Axes, Hide Axes End Values and Grid as the page stores them: axes, end values, grid style.
 	view: Cell<(bool, bool, u8)>,
 }
@@ -465,7 +461,7 @@ impl std::ops::Deref for GraphsView {
 
 /// TI's construction colour as drawn: the palette's own value (lightened on a dark page), black as the theme's
 /// text colour.
-fn colour_of(stored: u32, dark: bool) -> Option<gdk::RGBA> {
+pub(super) fn colour_of(stored: u32, dark: bool) -> Option<gdk::RGBA> {
 	let rgb = COLOURS.iter().find(|c| c.1 == stored).map_or(stored, |c| c.0);
 	if rgb == 0 {
 		return None;
@@ -476,7 +472,7 @@ fn colour_of(stored: u32, dark: bool) -> Option<gdk::RGBA> {
 }
 
 /// Light text means a dark page.
-fn is_dark(fg: &gdk::RGBA) -> bool {
+pub(super) fn is_dark(fg: &gdk::RGBA) -> bool {
 	0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5
 }
 
@@ -783,8 +779,6 @@ impl GraphsView {
 			slot: Cell::new(1),
 			generation: Cell::new(0),
 			dark: Cell::new(false),
-			table: RefCell::new(None),
-			table_first: Cell::new(0),
 			view: Cell::new((true, true, 0)),
 		}));
 		let weak = Rc::downgrade(&v.0);
@@ -1106,17 +1100,7 @@ impl GraphsView {
 			})
 			.collect();
 		*self.measures.borrow_mut() = measures;
-		// The table's columns follow the graphs in the document (a new graph, a redefinition, an undo).
-		if let Some((pane, t, _)) = self.table.borrow_mut().as_mut()
-			&& let Some(now) = tab
-				.doc
-				.borrow()
-				.pane(*pane)
-				.ok()
-				.and_then(|p| function_table(p.element()))
-		{
-			*t = now;
-		}
+
 		match self.figure() {
 			Some(f) => f.reload(),
 			None if graphs.mode.as_deref().map(str::trim) == Some("1") => self.add_figure(&tab),
@@ -1187,94 +1171,11 @@ impl GraphsView {
 			}
 			v.place_marks();
 			v.area.queue_draw();
-			v.fill_table();
-		});
-	}
-
-	/// The widget of the split-screen table on `pane`, which shows `t` for this page.
-	pub fn attach_table(&self, pane: PaneId, t: FunctionTable) -> gtk::Widget {
-		let weak = Rc::downgrade(&self.0);
-		let table = functable::Table::new(move |key, state| {
-			let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
-			match (weak.upgrade(), key) {
-				(Some(v), gdk::Key::t | gdk::Key::T) if ctrl => {
-					GraphsView(v).toggle_table();
-					glib::Propagation::Stop
-				}
-				_ => glib::Propagation::Proceed,
+			// A table beside the page shows the new graphs.
+			if let Some(tab) = v.tab.upgrade() {
+				tab.refresh_tables();
 			}
 		});
-		let weak = Rc::downgrade(&self.0);
-		table.connect_shift(move |by| {
-			if let Some(v) = weak.upgrade().map(GraphsView) {
-				v.table_first.set(v.table_first.get().saturating_add(by));
-				v.fill_table();
-			}
-		});
-		let root = table.root.clone().upcast();
-		*self.table.borrow_mut() = Some((pane, t, table));
-		self.table_first.set(0);
-		self.fill_table();
-		root
-	}
-
-	/// Fill the table from the compiled graphs: x in the table's steps, each column's graph at it.
-	fn fill_table(&self) {
-		let Some(tab) = self.tab.upgrade() else {
-			return;
-		};
-		let settings = tab.doc.borrow().display_settings();
-		let number = |v: f64| nspire_math::to_linear(&nspire_math::format::format_float(v, &settings));
-		let guard = self.table.borrow();
-		let Some((_, t, table)) = guard.as_ref() else {
-			return;
-		};
-		let first = self.table_first.get();
-		let xs: Vec<f64> = (0..functable::ROWS as i64)
-			.map(|i| t.start + (first + i) as f64 * t.step)
-			.collect();
-		let curves = self.curves.borrow();
-		let params = self.params.borrow();
-		let columns: Vec<functable::Column> = t
-			.columns
-			.iter()
-			.map(|c| {
-				let same = |n: &String| n.eq_ignore_ascii_case(&c.name);
-				let (f, colour) = match curves.iter().find(|k| same(&k.name)) {
-					Some(k) => (k.compiled.clone(), k.colour),
-					None => params
-						.iter()
-						.find_map(|p| {
-							let i = p.names.iter().position(same)?;
-							Some((p.compiled.get(i).cloned().flatten(), p.colour))
-						})
-						.unwrap_or((None, None)),
-				};
-				let cells = xs
-					.iter()
-					.map(|&x| match &f {
-						Some(f) => Some(f.eval(x)).filter(|v| v.is_finite()).map_or("undef".into(), number),
-						None => String::new(),
-					})
-					.collect();
-				functable::Column {
-					head: format!("{}({}):=", c.name, c.var),
-					body: c.body.clone(),
-					colour,
-					cells,
-				}
-			})
-			.collect();
-		let vars: Vec<&str> = ["x", "t", "θ"]
-			.into_iter()
-			.filter(|v| t.columns.iter().any(|c| c.var == *v))
-			.collect();
-		let var = if vars.is_empty() {
-			"x".to_owned()
-		} else {
-			vars.join(",")
-		};
-		table.fill(&var, &xs.iter().map(|&x| number(x)).collect::<Vec<_>>(), &columns);
 	}
 
 	/// A View item as one undo step; the page draws again when the document answers.
@@ -1318,41 +1219,17 @@ impl GraphsView {
 		self.view.get()
 	}
 
-	/// The split-screen table's start value and step, when the page has one. The start is the x at the top of the
-	/// view, as TI's dialog shows it after a scroll (s8, k06).
-	pub fn table_settings(&self) -> Option<(f64, f64)> {
-		self.table.borrow().as_ref().map(|(_, t, table)| {
-			let top = self.table_first.get() + table.top_row() as i64;
-			(t.start + top as f64 * t.step, t.step)
-		})
-	}
-
 	/// The pane of the split-screen table beside the page, when it has one.
 	pub fn table_pane(&self) -> Option<PaneId> {
-		self.table.borrow().as_ref().map(|(pane, ..)| *pane)
-	}
-
-	/// Edit Table Settings: one undo step; the table shows its first row from the new start.
-	pub fn set_table_settings(&self, start: f64, step: f64) {
-		self.table_first.set(0);
-		if let Some((_, _, t)) = self.table.borrow().as_ref() {
-			t.scroller().vadjustment().set_value(0.0);
-		}
-		self.set_view(GraphsEdit::SetTableSettings { start, step });
-	}
-
-	/// For tests: the split-screen table's scrolled window, which takes its keys.
-	pub fn table_widget(&self) -> Option<gtk::ScrolledWindow> {
-		self.table.borrow().as_ref().map(|(_, _, t)| t.scroller().clone())
-	}
-
-	/// For tests: the table's rows, cells joined by `|`.
-	pub fn table_rows(&self) -> Vec<String> {
-		self.table
-			.borrow()
-			.as_ref()
-			.map(|(_, _, t)| t.rows())
-			.unwrap_or_default()
+		let tab = self.tab.upgrade()?;
+		let doc = tab.doc.borrow();
+		let page = doc
+			.problem(self.pane.problem)
+			.and_then(|p| p.page(self.pane.page))
+			.ok()?;
+		page.panes()
+			.find(|p| function_table(p.element()).is_some_and(|t| t.linked))
+			.map(|p| p.id())
 	}
 
 	/// Table ▸ Split-screen Table and Remove Table (Ctrl+T both): the table beside the page, or the page alone again.
@@ -1362,6 +1239,11 @@ impl GraphsView {
 			return;
 		};
 		if tab.is_read_only() || self.pane.pane != 0 {
+			return;
+		}
+		self.flush();
+		if let Some(table) = self.table_pane() {
+			functable::remove(&tab, table);
 			return;
 		}
 		let page = nspire_doc::PageId {
@@ -1375,17 +1257,8 @@ impl GraphsView {
 				.problem(page.problem)
 				.and_then(|p| p.page(page.page))
 				.map(|p| p.pane_count());
-			match (count, doc.pane(other)) {
-				(Ok(2), Ok(p)) if function_table(p.element()).is_some() => {
-					vec![
-						Edit::RemoveApp { pane: other },
-						Edit::SetLayout {
-							page,
-							layout: Layout::SINGLE,
-						},
-					]
-				}
-				(Ok(1), _) => match doc.function_table_clip(self.pane) {
+			match count {
+				Ok(1) => match doc.function_table_clip(self.pane) {
 					Ok(app) => vec![
 						Edit::PasteApp { pane: other, app },
 						Edit::Graphs {
@@ -1408,13 +1281,7 @@ impl GraphsView {
 				_ => return,
 			}
 		};
-		let label = if matches!(edits[0], Edit::RemoveApp { .. }) {
-			"Remove Table"
-		} else {
-			"Split-screen Table"
-		};
-		self.flush();
-		tab.transaction(label, edits, None, false);
+		tab.transaction("Split-screen Table", edits, None, false);
 	}
 
 	fn viewport(&self) -> Viewport {
@@ -3446,8 +3313,8 @@ impl GraphsView {
 			"grid-dots" => self.set_view(GraphsEdit::SetGrid(1)),
 			"grid-lines" => self.set_view(GraphsEdit::SetGrid(2)),
 			"delete-all" => self.delete_all(),
-			"split-table" if self.table.borrow().is_none() => self.toggle_table(),
-			"remove-table" if self.table.borrow().is_some() => self.toggle_table(),
+			"split-table" if self.table_pane().is_none() => self.toggle_table(),
+			"remove-table" if self.table_pane().is_some() => self.toggle_table(),
 			"parametric" => self.start_curve(EntryKind::Parametric),
 			"polar" => self.start_curve(EntryKind::Polar),
 			"scatter-plot" => self.start_curve(EntryKind::Scatter),
@@ -3465,11 +3332,6 @@ impl GraphsView {
 			"window-settings" => {
 				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
 					super::graphwindow::show(self, w.win.upcast_ref());
-				}
-			}
-			"table-settings" => {
-				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
-					super::graphwindow::table_settings(self, w.win.upcast_ref());
 				}
 			}
 			"zoom-box" => self.set_tool(Tool::Box(None)),

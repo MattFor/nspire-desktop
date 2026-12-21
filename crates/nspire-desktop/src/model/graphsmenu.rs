@@ -144,32 +144,6 @@ pub const MENU: &[Item] = &[
 	Sub("Settings...", &[Off("Settings...")]),
 ];
 
-/// The menu of the split-screen table's pane, as TI 6.3 shows it for a table it split off itself (s8, K).
-pub const TABLE: &[Item] = &[
-	Sub(
-		"Actions",
-		&[Sub(
-			"Resize",
-			&[
-				Off("Resize Column Width"),
-				Off("Maximize Column Width"),
-				Off("Minimize Column Width"),
-				Off("Auto-size"),
-			],
-		)],
-	),
-	Sub(
-		"Table",
-		&[
-			Insert("Remove Table", "remove-table"),
-			Off("Delete Column"),
-			Off("Choose..."),
-			Off("Edit Expression"),
-			Insert("Edit Table Settings...", "table-settings"),
-		],
-	),
-];
-
 /// The items greyed by the page's state, with the action of each, which the window enables: the current Grid item
 /// (as TI, s7) and the table item that does not apply.
 pub const STATEFUL: [(&str, &str); 5] = [

@@ -2,6 +2,7 @@
 
 mod clip;
 mod rows;
+mod table;
 
 use super::*;
 use nspire_desktop::model::lists::{Pos, Selection};
@@ -12,6 +13,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_clipboard", clip::editor_lists_clipboard),
 	("editor_lists_row_height", rows::editor_lists_row_height),
 	("editor_lists_select_range", rows::editor_lists_select_range),
+	("editor_lists_table_menu", table::editor_lists_table_menu),
 ];
 
 const PANE: PaneId = PaneId {
@@ -179,7 +181,7 @@ pub fn editor_lists_switch_table(c: &Ctx) -> Result<(), String> {
 	v.end_edit(true);
 	c.wait("A1", || sheet().as_deref() == Some("5"))?;
 	drop(v);
-	let rows = || t.lists_view().and_then(|v| v.table_rows());
+	let rows = || t.tables().first().map(|v| v.texts());
 	let row = |i: usize| rows().and_then(|r| r.get(i).cloned()).unwrap_or_default();
 	super::activate_with(c, "lists-menu", "switch-table")?;
 	c.h.answer("Table", "OK")?;
@@ -195,23 +197,10 @@ pub fn editor_lists_switch_table(c: &Ctx) -> Result<(), String> {
 	});
 	super::activate_with(c, "lists-menu", "switch-table")?;
 	c.wait("the table, no message", || rows().is_some())?;
-	fn drop_down(w: &gtk::Widget) -> Option<gtk::DropDown> {
-		if let Some(d) = w.downcast_ref::<gtk::DropDown>() {
-			return Some(d.clone());
-		}
-		let mut c = w.first_child();
-		while let Some(ch) = c {
-			if let Some(d) = drop_down(&ch) {
-				return Some(d);
-			}
-			c = ch.next_sibling();
-		}
-		None
-	}
-	let pick = || t.lists_view().and_then(|v| drop_down(v.root.upcast_ref()));
-	c.wait("▼ over the empty column", || pick().is_some())
-		.map_err(|e| format!("{e}: {:?}", rows()))?;
-	pick().ok_or("▼")?.set_selected(1);
+	// Choose on the empty column lists f1; Enter takes it.
+	super::activate_with(c, "lists-menu", "table-choose")?;
+	c.h.pump(300);
+	c.h.xdotool(&["key", "Return"])?;
 	c.wait("f1's column", || row(0) == "x|f1(x):=" && row(4) == "2.|4.")
 		.map_err(|e| format!("{e}: {:?}", rows()))?;
 	let stored = || {
@@ -229,7 +218,7 @@ pub fn editor_lists_switch_table(c: &Ctx) -> Result<(), String> {
 	super::activate_with(c, "lists-menu", "switch-lists")?;
 	c.wait("the cells again", || t.lists_view().is_some() && rows().is_none())?;
 	check(sheet().as_deref() == Some("5"), || format!("A1 holds {:?}", sheet()))?;
-	// Beside a Graphs pane the item is grey and does nothing: a table there is the Graphs page's split table.
+	// Beside a Graphs pane the page still has a table of its own, which Ctrl+T on the graph leaves alone.
 	let page = PageId { problem: 0, page: 0 };
 	t.apply(Edit::SetLayout {
 		page,
@@ -240,15 +229,15 @@ pub fn editor_lists_switch_table(c: &Ctx) -> Result<(), String> {
 		app: NewApp::Graphs,
 	});
 	c.wait("Graphs beside", || t.pane_count() == 2 && t.lists_view().is_some())?;
-	let on = |a: &str| nspire_desktop::ui::lists::enabled(t.lists_view()).any(|(b, on)| a == b && on);
-	check(!on("lists-table"), || {
-		"Switch to Table is active beside a Graphs pane".into()
-	})?;
-	t.lists_view().ok_or("lists")?.switch_table(true);
-	c.h.pump(300);
-	check(rows().is_none() && t.lists_view().is_some(), || {
-		"the page switched beside a Graphs pane".into()
-	})?;
+	super::activate_with(c, "lists-menu", "switch-table")?;
+	c.wait("the table beside the graph", || rows().is_some() && t.pane_count() == 2)?;
+	t.set_active(1);
+	super::activate_with(c, "graphs-menu", "split-table")?;
+	c.h.pump(200);
+	check(rows().is_some() && t.pane_count() == 2, || "the table went".into())?;
+	t.set_active(0);
+	super::activate_with(c, "lists-menu", "switch-lists")?;
+	c.wait("the cells beside the graph", || rows().is_none() && t.pane_count() == 2)?;
 	check(sheet().as_deref() == Some("5"), || format!("A1 holds {:?}", sheet()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

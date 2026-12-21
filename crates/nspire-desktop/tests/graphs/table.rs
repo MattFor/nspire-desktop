@@ -35,15 +35,16 @@ pub fn editor_graphs_table(c: &Ctx) -> Result<(), String> {
 		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
 			.map_err(|e| e.to_string())
 	};
-	let rows = || t.graphs_view().map(|v| v.table_rows()).unwrap_or_default();
+	let rows = || t.tables().first().map(|v| v.texts()).unwrap_or_default();
 	let row = |i: usize| rows().get(i).cloned().unwrap_or_default();
 	menu("split-table")?;
 	c.wait("table beside the graph", || {
 		t.pane_count() == 2 && row(3).starts_with("1.|0.84")
 	})?;
-	check(row(0) == "x|f1(x):=" && row(1) == "sin(x)" && row(2) == "0.|0.", || {
-		format!("{:?}", rows())
-	})?;
+	check(
+		row(0) == "x|f1(x):=" && row(1) == "|sin(x)" && row(2) == "0.|0.",
+		|| format!("{:?}", rows()),
+	)?;
 	c.h.pump(200);
 	c.h.shot("graphs-table.png")?;
 	// A graph typed in the entry line gets a column; Undo takes it away again.
@@ -66,7 +67,6 @@ pub fn editor_graphs_table(c: &Ctx) -> Result<(), String> {
 	w.activate("redo");
 	c.wait("table redone", || t.pane_count() == 2 && row(3).starts_with("1.|0.84"))?;
 	// The table pane takes TI's table menu (s8, K); Lists commands leave the function table alone.
-	let g = t.graphs_view().ok_or("no Graphs view")?;
 	t.set_active(1);
 	c.wait("table pane active", || {
 		t.active_kind() == Some(nspire_doc::AppKind::Lists)
@@ -91,12 +91,11 @@ pub fn editor_graphs_table(c: &Ctx) -> Result<(), String> {
 	for want in ["Actions", "Resize", "Table", "Remove Table", "Edit Table Settings..."] {
 		check(all.iter().any(|l| l == want), || format!("{want} in {all:?}"))?;
 	}
-	check(w.action_enabled("graphs-menu"), || "the table's menu is live".into())?;
+	check(w.action_enabled("lists-in-table"), || "the table's menu is live".into())?;
 	activate_with(c, "lists-menu", "fill")?;
 	c.h.pump(200);
-	let rows3 = || g.table_rows().get(3).cloned().unwrap_or_default();
-	check(t.pane_count() == 2 && rows3().starts_with("1.|0.84"), || {
-		format!("table after a Lists command: {:?}", g.table_rows())
+	check(t.pane_count() == 2 && row(3).starts_with("1.|0.84"), || {
+		format!("table after a Lists command: {:?}", rows())
 	})?;
 	t.set_active(0);
 	// Ctrl+T on the page removes the table, one undo step.
@@ -105,9 +104,7 @@ pub fn editor_graphs_table(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	c.h.xdotool(&["key", "ctrl+t"])?;
 	c.wait("table removed", || t.pane_count() == 1)?;
-	check(t.graphs_view().is_some_and(|v| v.table_rows().is_empty()), || {
-		"no table rows".into()
-	})?;
+	check(rows().is_empty(), || "no table rows".into())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

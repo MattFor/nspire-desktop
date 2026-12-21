@@ -203,6 +203,60 @@ pub const MENU: &[Item] = &[
 		],
 	),
 ];
+
+const TABLE_RESIZE: Item = Sub(
+	"Resize",
+	&[
+		Insert("Resize Column Width", "table-resize"),
+		Insert("Maximize Column Width", "table-max"),
+		Insert("Minimize Column Width", "table-min"),
+		Off("Auto-size"),
+	],
+);
+const DELETE_COLUMN: Item = Insert("Delete Column", "table-delete");
+const CHOOSE: Item = Insert("Choose...", "table-choose");
+const EDIT_EXPRESSION: Item = Insert("Edit Expression", "table-edit");
+const EDIT_SETTINGS: Item = Insert("Edit Table Settings...", "table-settings");
+
+/// The menu of a page that shows its function table (TI runs 9 and 11).
+pub const TABLE_MENU: &[Item] = &[
+	Sub("Actions", &[TABLE_RESIZE]),
+	Sub(
+		"Table",
+		&[
+			Insert("Switch to Lists & Spreadsheet", "switch-lists"),
+			DELETE_COLUMN,
+			CHOOSE,
+			EDIT_EXPRESSION,
+			EDIT_SETTINGS,
+		],
+	),
+];
+
+/// The menu of the split-screen table beside a Graphs page.
+pub const SPLIT_TABLE_MENU: &[Item] = &[
+	Sub("Actions", &[TABLE_RESIZE]),
+	Sub(
+		"Table",
+		&[
+			Insert("Remove Table", "remove-table"),
+			DELETE_COLUMN,
+			CHOOSE,
+			EDIT_EXPRESSION,
+			EDIT_SETTINGS,
+		],
+	),
+];
+
+/// The context menu of a function table.
+pub const TABLE_CONTEXT: &[Item] = &[
+	Insert("Copy", "table-copy"),
+	DELETE_COLUMN,
+	CHOOSE,
+	EDIT_EXPRESSION,
+	TABLE_RESIZE,
+];
+
 /// The whole row is selected (Left from column A).
 pub const ROW_COL: i32 = -1;
 const LAST_COL: i32 = COLUMNS as i32 - 1;
@@ -686,7 +740,7 @@ pub fn resize_step(width: u32, wider: bool) -> u32 {
 }
 
 /// The window actions of the menu items that grey with the selection, one per enable rule ([`enabled`]).
-pub const ACTIONS: [&str; 22] = [
+pub const ACTIONS: [&str; 25] = [
 	"lists-any",
 	"lists-recalculate",
 	"lists-single",
@@ -708,8 +762,11 @@ pub const ACTIONS: [&str; 22] = [
 	"lists-stat",
 	"lists-dist",
 	"lists-table",
-	// Only the function table turns it on ([`crate::ui::lists::enabled`]).
+	// Only the function table turns these on ([`crate::ui::lists::enabled`]).
 	"lists-in-table",
+	"lists-table-width",
+	"lists-table-max",
+	"lists-table-min",
 ];
 
 /// The Distributions submenu's dialogs, the `stat:` ids that follow TI's distribution rule.
@@ -888,7 +945,10 @@ pub fn action(command: &str) -> &'static str {
 		"select-column" => "lists-select-column",
 		"sort" => "lists-sort",
 		"switch-table" => "lists-table",
-		"switch-lists" => "lists-in-table",
+		"table-resize" => "lists-table-width",
+		"table-max" => "lists-table-max",
+		"table-min" => "lists-table-min",
+		c if c == "switch-lists" || c == "remove-table" || c.starts_with("table-") => "lists-in-table",
 		"insert-cell" => "lists-insert-cell",
 		"insert-row" => "lists-insert-row",
 		"fill" => "lists-fill",
@@ -1882,6 +1942,9 @@ mod tests {
 			("lists-dist", "100000011"),
 			("lists-table", "111111110"),
 			("lists-in-table", "000000000"),
+			("lists-table-width", "000000000"),
+			("lists-table-max", "000000000"),
+			("lists-table-min", "000000000"),
 		];
 		assert_eq!(table.map(|(a, _)| a), ACTIONS, "one row per action, in order");
 		let range = |a: Pos, b: Pos| Selection { cursor: b, anchor: a };

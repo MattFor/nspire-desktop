@@ -129,7 +129,7 @@ pub struct Cell {
 }
 
 /// Changes to a Lists & Spreadsheet page.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ListsEdit {
 	/// Stores a cell (replacing the one in the same row).
 	SetCell {
@@ -231,8 +231,8 @@ pub enum ListsEdit {
 	},
 	/// Table ▸ Switch to Table (`true`) and back: the page shows its function table or its cells; both stay stored.
 	ShowTable(bool),
-	/// Sets the function table's columns, one per function shown.
-	SetTableColumns(Vec<super::TableColumn>),
+	/// Writes the function table: its settings, widths, typed x and columns.
+	SetTable(Box<super::FunctionTable>),
 	/// Several edits in order as one change of the page (a computation's results); cells are stored a column at a
 	/// time. Its column names are not checked against each other.
 	Batch(Vec<ListsEdit>),
@@ -577,16 +577,8 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		return set_cells(w, ns, cells);
 	}
 	match edit {
-		ListsEdit::ShowTable(table) => return super::graphs::show_table(w, ns, table),
-		ListsEdit::SetTableColumns(columns) => {
-			for c in &columns {
-				if !crate::sym::valid_name(&c.name) || !crate::sym::valid_name(&c.var) || c.body.trim().is_empty() {
-					return Err(invalid("a table column needs a function name, its variable and a body"));
-				}
-				check_text(&c.body)?;
-			}
-			return super::graphs::set_table_columns(w, &columns);
-		}
+		ListsEdit::ShowTable(table) => return super::functable::show_table(w, ns, table),
+		ListsEdit::SetTable(t) => return super::functable::set_table(w, &t),
 		ListsEdit::SetRowHeight { row, height } => {
 			if !(1..=MAX_ROWS).contains(&row) || !(DEFAULT_HEIGHT..=MAX_HEIGHT).contains(&height) {
 				return Err(invalid(format!("row {row} cannot be {height} high")));
@@ -638,10 +630,9 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			}
 			return Ok(());
 		}
-		ListsEdit::Batch(_)
-		| ListsEdit::ShowTable(_)
-		| ListsEdit::SetTableColumns(_)
-		| ListsEdit::SetRowHeight { .. } => unreachable!("handled above"),
+		ListsEdit::Batch(_) | ListsEdit::ShowTable(_) | ListsEdit::SetTable(_) | ListsEdit::SetRowHeight { .. } => {
+			unreachable!("handled above")
+		}
 		ListsEdit::InsertColumn { at } | ListsEdit::DeleteColumn { at } => {
 			let i = at_of(cols, *at)?;
 			// A page from another tool may store fewer than 26 columns: then no column drops off the end.
@@ -804,7 +795,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		| ListsEdit::DeleteColumn { .. }
 		| ListsEdit::MoveColumn { .. }
 		| ListsEdit::ShowTable(_)
-		| ListsEdit::SetTableColumns(_)
+		| ListsEdit::SetTable(_)
 		| ListsEdit::SetRowHeight { .. }
 		| ListsEdit::Batch(_) => unreachable!("handled above"),
 	}
@@ -917,13 +908,14 @@ mod tests {
 		let t = super::super::function_table(&w).unwrap();
 		assert!(t.columns.is_empty());
 		assert_eq!((t.start, t.step), (0.0, 1.0));
-		let f1 = super::super::TableColumn {
-			name: "f1".into(),
-			var: "x".into(),
-			body: "x*x".into(),
-			colour: 1,
+		let with = |c: super::super::TableColumn| {
+			ListsEdit::SetTable(Box::new(super::super::FunctionTable {
+				columns: vec![c],
+				..Default::default()
+			}))
 		};
-		apply(&mut w, &ns, ListsEdit::SetTableColumns(vec![f1.clone()])).unwrap();
+		let f1 = super::super::TableColumn::new("f1", "x", "x*x", 1);
+		apply(&mut w, &ns, with(f1.clone())).unwrap();
 		assert_eq!(super::super::function_table(&w).unwrap().columns, vec![f1.clone()]);
 		// TI run 9: the chosen column, then an empty one.
 		let xml = w.to_xml();
@@ -933,7 +925,7 @@ mod tests {
 			name: "1f".into(),
 			..f1
 		};
-		assert!(apply(&mut w, &ns, ListsEdit::SetTableColumns(vec![bad])).is_err());
+		assert!(apply(&mut w, &ns, with(bad)).is_err());
 		apply(&mut w, &ns, ListsEdit::ShowTable(false)).unwrap();
 		assert!(super::super::function_table(&w).is_none());
 		assert_eq!(read(&w, &ns).columns[0].cells[0].data, "5");

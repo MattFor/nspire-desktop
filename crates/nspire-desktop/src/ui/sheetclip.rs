@@ -23,11 +23,14 @@ thread_local! {
 
 impl ListsView {
 	fn editable(&self) -> bool {
-		self.tab.upgrade().is_some_and(|t| !t.is_read_only())
+		self.table().is_none() && self.tab.upgrade().is_some_and(|t| !t.is_read_only())
 	}
 
 	/// Put the selected cells on the clipboard; whether there were any.
 	pub fn copy(&self) -> bool {
+		if let Some(t) = self.table() {
+			return t.copy();
+		}
 		let s = self.selection();
 		let clip = copy(&self.sheet(), &s).or_else(|| {
 			// A name or a column formula, as its text.

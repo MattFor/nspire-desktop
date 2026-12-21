@@ -17,7 +17,7 @@ mod dragout;
 pub mod editor;
 pub mod finance;
 mod fitrow;
-mod functable;
+pub mod functable;
 pub mod geometry;
 mod graphs;
 mod graphwindow;

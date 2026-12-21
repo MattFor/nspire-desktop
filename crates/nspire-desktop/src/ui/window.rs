@@ -1424,8 +1424,7 @@ impl Window {
 			let weak = self.downgrade();
 			item.connect_activate(move |_, p| {
 				let tab = weak.upgrade().and_then(|w| w.current_tab());
-				// The split-screen table's menu acts on the page beside it.
-				let view = tab.and_then(|t| t.graphs_view().or_else(|| t.table_owner()));
+				let view = tab.and_then(|t| t.graphs_view());
 				if let (Some(v), Some(command)) = (view, p.and_then(glib::Variant::str)) {
 					v.menu(command);
 				}
@@ -3183,11 +3182,7 @@ impl Window {
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
 			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
-			(
-				"graphs-menu",
-				editable
-					&& (is(nspire_doc::AppKind::Graphs) || tab.as_ref().is_some_and(|t| t.table_owner().is_some())),
-			),
+			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			// The current Grid item is grey, as in TI; so is the table item that does not apply.
 			("graphs-grid-none", graphs.is_some_and(|(grid, _)| grid != 0)),
 			("graphs-grid-dots", graphs.is_some_and(|(grid, _)| grid != 1)),

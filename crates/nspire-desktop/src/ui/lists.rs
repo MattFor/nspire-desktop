@@ -11,13 +11,13 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, pango};
 use nspire_doc::apps::{
-	App, DEFAULT_HEIGHT, DEFAULT_WIDTH, FunctionTable, ListsEdit, MAX_HEIGHT, MAX_TABLE_COLUMNS, MAX_WIDTH,
-	Spreadsheet, TableColumn,
+	App, DEFAULT_HEIGHT, DEFAULT_WIDTH, FunctionTable, ListsEdit, MAX_HEIGHT, MAX_WIDTH, Spreadsheet,
 };
 use nspire_doc::{Change, Edit, PageId, PaneId};
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
+use super::functable::{NO_FUNCTIONS, TableView, functions};
 use super::wizards::Input;
 use crate::model::calcmenu::CARET;
 use crate::model::lists::{self as model, COLUMN_ROW, FORMULA_ROW, NAME_ROW, Pos, ROW_COL, Selection};
@@ -35,9 +35,6 @@ pub(super) const TOO_MANY_ROWS: (&str, &str) = (
 );
 /// TI's message when Select Formula Range is chosen for a text that is not a formula.
 const NOT_A_FORMULA: &str = "Cannot do a range selection in a formula not beginning with an equals";
-/// TI's message when Switch to Table finds no function in the problem (TI run 9).
-const NO_FUNCTIONS: &str =
-	"There are no functions available to display. Please define a function in Graphs & Geometry or Calculator first.";
 /// TI's error when Quick Graph's columns have no list name.
 const UNNAMED: &str = "The left hand column of the selection must be named.";
 /// TI's error when a statistics output column is left of a column the command reads.
@@ -94,6 +91,77 @@ glib::wrapper! {
 		@implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+impl Grid {
+	/// An empty grid that takes the keyboard, called `label` for a screen reader.
+	pub(super) fn new(label: &str) -> Grid {
+		let grid: Grid = glib::Object::new();
+		grid.set_focusable(true);
+		grid.set_focus_on_click(true);
+		// The last row shows in part.
+		grid.set_overflow(gtk::Overflow::Hidden);
+		grid.set_hexpand(true);
+		grid.set_vexpand(true);
+		grid.update_property(&[gtk::accessible::Property::Label(label)]);
+		grid
+	}
+
+	/// `f` draws the grid; it must hold its view weakly.
+	pub(super) fn on_draw(&self, f: impl Fn(&gtk::Widget, &gtk::Snapshot) + 'static) {
+		*self.imp().draw.borrow_mut() = Some(Box::new(f));
+	}
+
+	/// The height of a row of one line, from the font.
+	pub(super) fn row_height(&self) -> f64 {
+		let (_, logical) = self.create_pango_layout(Some("2500")).pixel_extents();
+		(f64::from(logical.height()) * 1.45).round().max(12.0)
+	}
+}
+
+/// Draw `t` in one line of the cell `at`, cut off with an ellipsis where it does not fit.
+pub(super) fn draw_text(
+	w: &gtk::Widget,
+	s: &gtk::Snapshot,
+	t: &str,
+	at: &graphene::Rect,
+	right: bool,
+	color: &gdk::RGBA,
+) {
+	if t.is_empty() {
+		return;
+	}
+	let pl = w.create_pango_layout(Some(t));
+	pl.set_width(((at.width() - 6.0).max(1.0) as i32).saturating_mul(pango::SCALE));
+	pl.set_ellipsize(pango::EllipsizeMode::End);
+	pl.set_alignment(if right {
+		pango::Alignment::Right
+	} else {
+		pango::Alignment::Left
+	});
+	let (_, logical) = pl.pixel_extents();
+	s.save();
+	s.push_clip(at);
+	s.translate(&graphene::Point::new(
+		at.x() + 3.0,
+		at.y() + (at.height() - logical.height() as f32) / 2.0,
+	));
+	s.append_layout(&pl, color);
+	s.pop();
+	s.restore();
+}
+
+/// Draw the cursor: a frame around the cell `at`.
+pub(super) fn draw_frame(s: &gtk::Snapshot, at: &graphene::Rect, color: &gdk::RGBA) {
+	let (x, y, w, h) = (at.x(), at.y(), at.width(), at.height());
+	for r in [
+		graphene::Rect::new(x, y, w + 1.0, 2.0),
+		graphene::Rect::new(x, y + h - 1.0, w + 1.0, 2.0),
+		graphene::Rect::new(x, y, 2.0, h + 1.0),
+		graphene::Rect::new(x + w - 1.0, y, 2.0, h + 1.0),
+	] {
+		s.append_color(color, &r);
+	}
+}
+
 /// Sizes in pixels, from the font: TI's handheld pixels times `k`.
 #[derive(Clone, Copy)]
 struct Metrics {
@@ -141,8 +209,8 @@ pub struct Inner {
 	detached: Cell<bool>,
 	/// The window's menu waits for an update to the selection ([`ListsView::menu_changed`]).
 	menu_due: Cell<bool>,
-	/// Table ▸ Switch to Table: the function table the page shows instead of its cells, and its widget.
-	table: RefCell<Option<(FunctionTable, super::functable::Table)>>,
+	/// The function table the page shows instead of its cells.
+	table: RefCell<Option<TableView>>,
 }
 
 impl std::ops::Deref for ListsView {
@@ -164,14 +232,7 @@ thread_local! {
 impl ListsView {
 	/// The view of `sheet` on `pane`, or of `table` when the page shows its function table.
 	pub fn new(tab: &DocTab, pane: PaneId, sheet: &Spreadsheet, table: Option<FunctionTable>) -> ListsView {
-		let grid: Grid = glib::Object::new();
-		grid.set_focusable(true);
-		grid.set_focus_on_click(true);
-		// The last row shows in part.
-		grid.set_overflow(gtk::Overflow::Hidden);
-		grid.set_hexpand(true);
-		grid.set_vexpand(true);
-		grid.update_property(&[gtk::accessible::Property::Label("Spreadsheet")]);
+		let grid = Grid::new("Spreadsheet");
 		let entry = gtk::Entry::builder()
 			.halign(gtk::Align::Start)
 			.valign(gtk::Align::Start)
@@ -241,16 +302,16 @@ impl ListsView {
 		}));
 		adj.set_value(f64::from(top));
 		let weak = Rc::downgrade(&v.0);
-		*v.grid.imp().draw.borrow_mut() = Some(Box::new(move |w, s| {
+		v.grid.on_draw(move |w, s| {
 			if let Some(v) = weak.upgrade() {
 				ListsView(v).draw(w, s);
 			}
-		}));
+		});
 		v.connect_input();
 		v.connect_go_to();
 		v.redraw();
 		if let Some(t) = table {
-			v.show_table(t);
+			v.show_table(tab, t);
 		}
 		v
 	}
@@ -439,10 +500,8 @@ impl ListsView {
 	// ----- geometry -----
 
 	fn metrics(&self) -> Metrics {
-		let w: &gtk::Widget = self.grid.upcast_ref();
-		let pl = w.create_pango_layout(Some("2500"));
-		let (_, logical) = pl.pixel_extents();
-		let row = (f64::from(logical.height()) * 1.45).round().max(12.0);
+		let (_, logical) = self.grid.create_pango_layout(Some("2500")).pixel_extents();
+		let row = self.grid.row_height();
 		Metrics {
 			row,
 			head: f64::from(logical.width()) + 10.0,
@@ -583,27 +642,7 @@ impl ListsView {
 		let tint = |a: f32| gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), a);
 		let rect = |x: f64, y: f64, rw: f64, rh: f64| graphene::Rect::new(x as f32, y as f32, rw as f32, rh as f32);
 		let text = |t: &str, x: f64, y: f64, cw: f64, right: bool, color: &gdk::RGBA| {
-			if t.is_empty() {
-				return;
-			}
-			let pl = w.create_pango_layout(Some(t));
-			pl.set_width(((cw - 6.0).max(1.0) as i32).saturating_mul(pango::SCALE));
-			pl.set_ellipsize(pango::EllipsizeMode::End);
-			pl.set_alignment(if right {
-				pango::Alignment::Right
-			} else {
-				pango::Alignment::Left
-			});
-			let (_, logical) = pl.pixel_extents();
-			s.save();
-			s.push_clip(&rect(x, y, cw, m.row));
-			s.translate(&graphene::Point::new(
-				(x + 3.0) as f32,
-				(y + (m.row - f64::from(logical.height())) / 2.0) as f32,
-			));
-			s.append_layout(&pl, color);
-			s.pop();
-			s.restore();
+			draw_text(w, s, t, &rect(x, y, cw, m.row), right, color);
 		};
 		let sheet = self.sheet.borrow();
 		let settings = self
@@ -710,16 +749,8 @@ impl ListsView {
 			&& let Some((x, cw)) = self.col_x(&m, c)
 			&& (p.row < 1 || (p.row >= top && p.row <= top + rows))
 		{
-			let (y, h) = (self.row_y(&m, p.row), height_of(p.row));
-			let b = tint(0.9);
-			for r in [
-				rect(x, y, cw + 1.0, 2.0),
-				rect(x, y + h - 1.0, cw + 1.0, 2.0),
-				rect(x, y, 2.0, h + 1.0),
-				rect(x + cw - 1.0, y, 2.0, h + 1.0),
-			] {
-				s.append_color(&b, &r);
-			}
+			let cell = rect(x, self.row_y(&m, p.row), cw, height_of(p.row));
+			draw_frame(s, &cell, &tint(0.9));
 		}
 	}
 
@@ -896,7 +927,7 @@ impl ListsView {
 				self.select(Selection::at(Pos::new(col, row)));
 			}
 			Key::g | Key::G if ctrl => self.go_to(),
-			Key::t | Key::T if ctrl => self.switch_table(true),
+			Key::t | Key::T if ctrl => self.switch_table(),
 			Key::r | Key::R if ctrl => self.recalculate(),
 			Key::c | Key::C if ctrl => {
 				self.copy();
@@ -1234,6 +1265,9 @@ impl ListsView {
 
 	/// Run an item of TI's menu ([`model::MENU`]): a command, or text to type into the cell.
 	pub fn menu(&self, command: &str) {
+		if let Some(t) = self.table() {
+			return t.menu(command);
+		}
 		let p = self.sel.get().cursor;
 		let (col, row) = (p.col.max(0), p.row.max(1));
 		// From the toolbox the keyboard goes back to the cell being edited.
@@ -1290,8 +1324,7 @@ impl ListsView {
 			}
 			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),
-			"switch-table" => self.switch_table(true),
-			"switch-lists" => self.switch_table(false),
+			"switch-table" => self.switch_table(),
 			text if text.contains(CARET) => self.type_text(text),
 			_ => {}
 		}
@@ -1312,24 +1345,22 @@ impl ListsView {
 		self.entry.set_position(pos - after.chars().count() as i32);
 	}
 
-	/// Table ▸ Switch to Table (Ctrl+T) when `on`, and back, as one step. With no function in the problem TI says so
-	/// first and still switches (TI run 9).
-	pub fn switch_table(&self, on: bool) {
-		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() || on == self.table.borrow().is_some() || (on && self.beside_graphs()) {
+	/// Table ▸ Switch to Table (Ctrl+T), as one step; [`TableView::switch`] goes back. With no function in the
+	/// problem TI says so first and still switches (TI run 9).
+	pub fn switch_table(&self) {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		if self.table.borrow().is_some() {
 			return;
 		}
 		let edit = Edit::Lists {
 			pane: self.pane,
-			edit: ListsEdit::ShowTable(on),
+			edit: ListsEdit::ShowTable(true),
 		};
-		let label = if on {
-			"Switch to Table"
-		} else {
-			"Switch to Lists & Spreadsheet"
-		};
+		let label = "Switch to Table";
 		let win = self.root.root().and_downcast::<gtk::Window>();
-		match win.filter(|_| on && self.functions(&tab).is_empty()) {
+		match win.filter(|_| functions(&tab, self.pane).is_empty()) {
 			Some(win) => {
 				let weak = tab.downgrade();
 				glib::spawn_future_local(async move {
@@ -1345,172 +1376,31 @@ impl ListsView {
 		}
 	}
 
-	/// Whether a Graphs pane shares the page: a table there is the Graphs page's split table, which Ctrl+T removes.
-	fn beside_graphs(&self) -> bool {
-		let Some(tab) = self.tab.upgrade() else { return false };
-		let doc = tab.doc.borrow();
-		doc.problem(self.pane.problem)
-			.and_then(|p| p.page(self.pane.page))
-			.is_ok_and(|g| g.panes().any(|p| p.kind() == nspire_doc::AppKind::Graphs))
+	/// The function table, when the page shows it.
+	pub fn table(&self) -> Option<TableView> {
+		self.table.borrow().clone()
 	}
 
-	/// The problem's functions of one variable, as table columns: TI's ▼ list over the table's empty column.
-	fn functions(&self, tab: &DocTab) -> Vec<TableColumn> {
-		let doc = tab.doc.borrow();
-		let vars = doc
-			.problem(self.pane.problem)
-			.map(|p| p.variables())
-			.unwrap_or_default();
-		vars.into_iter()
-			.filter(|v| v.kind == nspire_doc::sym::VarKind::Function)
-			.filter_map(|v| {
-				let var = v.params.filter(|p| nspire_doc::sym::valid_name(p))?;
-				// TI run 9 stored colour 1 for a function chosen in the table.
-				Some(TableColumn {
-					name: v.name,
-					var,
-					body: v.value,
-					colour: 1,
-				})
-			})
-			.collect()
+	/// The menu of the page as it is: the cells', or its table's.
+	pub fn items(&self) -> &'static [crate::model::calcmenu::Item] {
+		match self.table() {
+			Some(t) if t.table().linked => model::SPLIT_TABLE_MENU,
+			Some(_) => model::TABLE_MENU,
+			None => model::MENU,
+		}
 	}
 
-	/// Show the page's function table instead of its cells; Ctrl+T in it switches back.
-	fn show_table(&self, t: FunctionTable) {
-		let weak = self.weak();
-		let table = super::functable::Table::new(move |key, state| match (weak.upgrade(), key) {
-			(Some(v), gdk::Key::t | gdk::Key::T) if state.contains(gdk::ModifierType::CONTROL_MASK) => {
-				ListsView(v).switch_table(false);
-				glib::Propagation::Stop
-			}
-			_ => glib::Propagation::Proceed,
-		});
-		table.root.set_vexpand(true);
+	/// Show the page's function table instead of its cells.
+	fn show_table(&self, tab: &DocTab, t: FunctionTable) {
+		let table = TableView::new(tab, self.pane, t);
 		let mut child = self.root.first_child();
 		while let Some(c) = child {
 			c.set_visible(false);
 			child = c.next_sibling();
 		}
 		self.root.prepend(&table.root);
-		*self.table.borrow_mut() = Some((t, table));
-		self.fill_table();
+		*self.table.borrow_mut() = Some(table);
 		self.menu_changed();
-	}
-
-	/// Compute the table's columns: each function as the problem defines it now, or its stored body when it is gone.
-	fn fill_table(&self) {
-		let Some(tab) = self.tab.upgrade() else { return };
-		let Some(t) = self.table.borrow().as_ref().map(|(t, _)| t.clone()) else {
-			return;
-		};
-		let settings = tab.doc.borrow().display_settings();
-		let parse = |s: &str| nspire_math::parse(s).ok();
-		let candidates: Vec<(String, Vec<nspire_math::MathNode>)> = t
-			.columns
-			.iter()
-			.map(|c| {
-				let call = format!("{}({})", c.name, c.var);
-				(
-					c.var.clone(),
-					[call.as_str(), &c.body].into_iter().filter_map(parse).collect(),
-				)
-			})
-			.collect();
-		let cas = tab.cas(self.pane.problem);
-		let weak = self.weak();
-		glib::spawn_future_local(async move {
-			let compiled = cas
-				.call(move |c| {
-					candidates
-						.iter()
-						.map(|(var, nodes)| nodes.iter().find_map(|n| super::graphs::compile(c, n, var, &settings)))
-						.collect::<Vec<_>>()
-				})
-				.await;
-			if let (Some(v), Some(compiled)) = (weak.upgrade().map(ListsView), compiled) {
-				v.show_values(&compiled);
-			}
-		});
-	}
-
-	/// Show x from the table's start in its steps and each function at it, then ▼ with the functions not shown.
-	fn show_values(&self, compiled: &[Option<nspire_math::eval::CompiledFunction>]) {
-		let Some(tab) = self.tab.upgrade() else { return };
-		let guard = self.table.borrow();
-		let Some((t, table)) = guard.as_ref() else { return };
-		let settings = tab.doc.borrow().display_settings();
-		let number = |v: f64| nspire_math::to_linear(&nspire_math::format::format_float(v, &settings));
-		let xs: Vec<f64> = (0..super::functable::ROWS)
-			.map(|i| t.start + i as f64 * t.step)
-			.collect();
-		let columns: Vec<super::functable::Column> = t
-			.columns
-			.iter()
-			.zip(compiled)
-			.map(|(c, f)| super::functable::Column {
-				head: format!("{}({}):=", c.name, c.var),
-				body: c.body.clone(),
-				colour: None,
-				cells: xs
-					.iter()
-					.map(|&x| match f {
-						Some(f) => Some(f.eval(x)).filter(|v| v.is_finite()).map_or("undef".into(), number),
-						None => String::new(),
-					})
-					.collect(),
-			})
-			.collect();
-		table.fill("x", &xs.iter().map(|&x| number(x)).collect::<Vec<_>>(), &columns);
-		let shown = |n: &str| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n));
-		let others: Vec<TableColumn> = self.functions(&tab).into_iter().filter(|f| !shown(&f.name)).collect();
-		if others.is_empty() || t.columns.len() >= MAX_TABLE_COLUMNS || tab.is_read_only() {
-			return;
-		}
-		let names: Vec<&str> = std::iter::once("")
-			.chain(others.iter().map(|f| f.name.as_str()))
-			.collect();
-		let pick = gtk::DropDown::from_strings(&names);
-		pick.update_property(&[gtk::accessible::Property::Label("Choose a function")]);
-		let weak = self.weak();
-		pick.connect_selected_notify(move |d| {
-			let Some(f) = (d.selected() as usize)
-				.checked_sub(1)
-				.and_then(|i| others.get(i))
-				.cloned()
-			else {
-				return;
-			};
-			let weak = weak.clone();
-			// The page renders again: leave the list's handler first.
-			glib::idle_add_local_once(move || {
-				if let Some(v) = weak.upgrade().map(ListsView) {
-					v.add_table_column(f);
-				}
-			});
-		});
-		table.attach_head(&pick, columns.len() as i32 + 1);
-	}
-
-	/// Show `f` as the table's last function, as one step (TI run 9: `f1(x):=x*x`, then an empty column).
-	fn add_table_column(&self, f: TableColumn) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
-			return;
-		};
-		let Some(mut columns) = self.table.borrow().as_ref().map(|(t, _)| t.columns.clone()) else {
-			return;
-		};
-		columns.push(f);
-		let edit = Edit::Lists {
-			pane: self.pane,
-			edit: ListsEdit::SetTableColumns(columns),
-		};
-		tab.transaction("Choose", vec![edit], None, false);
-	}
-
-	/// For tests: the function table's rows as [`super::functable::Table::rows`] gives them, when the page shows it.
-	pub fn table_rows(&self) -> Option<Vec<String>> {
-		self.table.borrow().as_ref().map(|(_, t)| t.rows())
 	}
 
 	/// Actions ▸ Go To (Ctrl+G): the cell box of the entry line takes a reference; Enter goes there.
@@ -2109,7 +1999,7 @@ impl ListsView {
 	}
 
 	/// Let the window grey its menu items for the new selection, edit state or contents, once the page is in place.
-	fn menu_changed(&self) {
+	pub(super) fn menu_changed(&self) {
 		if self.menu_due.replace(true) {
 			return;
 		}
@@ -2130,14 +2020,17 @@ impl ListsView {
 
 	/// Give the keyboard to the grid.
 	pub fn focus(&self) {
-		match self.table.borrow().as_ref() {
-			Some((_, t)) => t.root.grab_focus(),
+		match self.table() {
+			Some(t) => t.grid.grab_focus(),
 			None => self.grid.grab_focus(),
 		};
 	}
 
 	/// Store a cell still being edited.
 	pub fn flush(&self) {
+		if let Some(t) = self.table() {
+			t.end_edit(true);
+		}
 		if !self.detached.get() && self.editing.get().is_some() {
 			self.end_edit(true);
 		}
@@ -2146,6 +2039,9 @@ impl ListsView {
 	/// The page is re-rendered: this view never stores again.
 	pub fn detach(&self) {
 		self.detached.set(true);
+		if let Some(t) = self.table() {
+			t.detach();
+		}
 	}
 }
 
@@ -2237,14 +2133,9 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 pub fn enabled(view: Option<ListsView>) -> impl Iterator<Item = (&'static str, bool)> {
 	model::ACTIONS
 		.map(|a| {
-			// The function table keeps only the way back (TI run 9).
-			let on = view.as_ref().is_some_and(|v| match v.table.borrow().is_some() {
-				true => a == "lists-in-table",
-				// Beside a Graphs pane the table is the Graphs page's own.
-				false => {
-					model::enabled(a, &v.sel.get(), v.editing.get().is_some(), &v.sheet.borrow())
-						&& (a != "lists-table" || !v.beside_graphs())
-				}
+			let on = view.as_ref().is_some_and(|v| match v.table() {
+				Some(t) => t.enabled(a),
+				None => model::enabled(a, &v.sel.get(), v.editing.get().is_some(), &v.sheet.borrow()),
 			});
 			(a, on)
 		})
