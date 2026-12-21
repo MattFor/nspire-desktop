@@ -173,8 +173,8 @@ NSPIRE_GUI_THEME=Adwaita-dark NSPIRE_GUI_CSS=~/.config/gtk-4.0/gtk.css cargo tes
 NSPIRE_GUI_SOAK=600 NSPIRE_GUI_ONLY=editor_soak cargo test -p nspire-desktop --test gui   # memory over 600 documents
 ```
 
-The last line runs the suite in a user's look: `NSPIRE_GUI_THEME` becomes `GTK_THEME`, and `NSPIRE_GUI_CSS` is
-copied in as the scratch home's `gtk.css`.
+The `NSPIRE_GUI_THEME` line runs the suite in a user's look: the variable becomes `GTK_THEME`, and `NSPIRE_GUI_CSS`
+is copied in as the scratch home's `gtk.css`.
 
 - **Unit tests** in `src/model` and `src/ui/preview.rs`.
 - **Editor steps of the GUI suite** (`editor_*`): a new document, Calculator entries typed with real keys
