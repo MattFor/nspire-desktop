@@ -84,7 +84,8 @@ impl Slider {
 		let text = |local: &str| {
 			e.elements()
 				.find(|c| c.local_name() == local)
-				.map(|c| c.text().trim().to_owned())
+				// A file may hold anything, and each of these is laid out as one line.
+				.map(|c| c.text().trim().chars().take(255).collect::<String>())
 		};
 		let flag = |local: &str, default: bool| text(local).map_or(default, |t| t != "0");
 		let int = |local: &str| text(local).and_then(|t| number(&t));

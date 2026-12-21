@@ -3,6 +3,7 @@
 use gtk::prelude::*;
 use nspire_desktop::ui::editor::DocTab;
 use nspire_desktop::ui::slider::Control;
+use nspire_doc::apps::{Slider, SliderEdit};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, NewApp, PageId, PaneId};
 
@@ -21,6 +22,20 @@ const PANE: PaneId = PaneId {
 /// The value of `name` in the document.
 fn stored(t: &DocTab, name: &str) -> Option<String> {
 	Some(t.doc.borrow().problem(0).ok()?.variable(name)?.value)
+}
+
+/// How many sliders the window draws, whichever view holds them.
+fn drawn(c: &Ctx) -> usize {
+	fn count(w: &gtk::Widget) -> usize {
+		let mut n = usize::from(w.has_css_class("slider") && w.is_mapped());
+		let mut child = w.first_child();
+		while let Some(x) = child {
+			n += count(&x);
+			child = x.next_sibling();
+		}
+		n
+	}
+	count(c.w.win.upcast_ref())
 }
 
 /// The point `(x, y)` of the control on the screen.
@@ -106,6 +121,7 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 	})?;
 	w.activate("undo");
 	c.wait("the drag is one step", || stored(&t, "a").as_deref() == Some("2."))?;
+	check(drawn(c) == 1, || format!("{} sliders drawn after an undo", drawn(c)))?;
 
 	// A burst no engine can follow: the first and the last value are computed, nothing is queued.
 	let v = t.graphs_view().ok_or("no Graphs view")?;
@@ -125,6 +141,41 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 	check(s.computed() - before <= 2, || {
 		format!("400 keys computed {} values", s.computed() - before)
 	})?;
+
+	// A click on the value and on the name opens a field there; wrong text is refused and Escape stores nothing.
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let s = v.sliders.controls().remove(0);
+	let click = |dx: f64| -> Result<(), String> {
+		let (x, y) = on_screen(c, &s, (dx, 12.0))?;
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+		c.wait("a field", || find_named(s.root.upcast_ref(), "slider-field").is_some())
+	};
+	let closed = || find_named(s.root.upcast_ref(), "slider-field").is_none();
+	click(40.0)?;
+	c.h.xdotool(&["key", "ctrl+a"])?;
+	c.h.xdotool(&["type", "x+1"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.answer("Error", "OK")?;
+	check(!closed() && stored(&t, "a").as_deref() == Some("5."), || {
+		"wrong text stored".into()
+	})?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+a"])?;
+	c.h.xdotool(&["type", "1.5"])?;
+	c.h.shot("slider-typing.png")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("1.5 stored", || {
+		closed() && stored(&t, "a").as_deref() == Some("1.5") && at(2.0) == Some(3.0)
+	})?;
+	click(8.0)?;
+	c.h.xdotool(&["type", "b"])?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("closed", closed)?;
+	check(s.label() == "a = 1.5" && stored(&t, "b").is_none(), || s.label())?;
+	w.activate("undo");
+	c.wait("typing is one step", || stored(&t, "a").as_deref() == Some("5."))?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let s = v.sliders.controls().remove(0);
 
 	// Settings.
 	s.settings();
@@ -179,13 +230,13 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 		t.graphs_view()
 			.and_then(|v| Some(v.sliders.controls().first()?.state().1.animate))
 	};
-	for _ in 0..3 {
-		if animated() == Some(true) {
-			w.activate("undo");
-			c.h.pump(100);
-		}
-	}
-	c.wait("undo stops it", || animated() == Some(false))?;
+	// What passes by is no change of the document: a save stores no step of its own.
+	t.bytes()?;
+	check(stored(&t, "a").as_ref() == Some(&kept), || {
+		"a save stored a passing value".into()
+	})?;
+	w.activate("undo");
+	c.wait("one undo stops it", || animated() == Some(false))?;
 	c.h.pump(700);
 	check(stored(&t, "a").as_ref() == Some(&kept) && at(2.0) == height, || {
 		format!(
@@ -238,7 +289,17 @@ pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("inserting is one step", || {
 		sliders().len() == 1 && stored(&t, "v1").is_none()
-	})
+	})?;
+	check(drawn(c) == 1, || format!("{} sliders drawn", drawn(c)))?;
+
+	// A file can hold any number of them.
+	let many = (0..60).map(|_| Edit::Slider {
+		pane: PANE,
+		edit: SliderEdit::Add(Box::new(Slider::new("v1"))),
+	});
+	t.transaction("Many", many.collect(), None, false);
+	c.wait("the first 50 of them", || drawn(c) == 50)?;
+	check(sliders().len() == 61, || format!("{} kept", sliders().len()))
 }
 
 pub(super) const TESTS: &[(&str, super::Test)] = &[

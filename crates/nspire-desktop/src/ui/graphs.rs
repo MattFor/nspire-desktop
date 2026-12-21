@@ -629,7 +629,8 @@ pub(super) fn number(text: &str) -> Option<f64> {
 
 /// A result without variables as a number.
 fn value_of(e: &MathNode) -> Option<f64> {
-	let f = nspire_math::eval::compile(e, "x", &nspire_math::eval::NoEnvironment, AngleMode::Radian).ok()?;
+	// No name is the variable: `x` is not a number.
+	let f = nspire_math::eval::compile(e, "", &nspire_math::eval::NoEnvironment, AngleMode::Radian).ok()?;
 	Some(f.eval(0.0)).filter(|v| v.is_finite())
 }
 

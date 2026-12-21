@@ -99,5 +99,6 @@ pub(super) fn editor_slider_datastats(c: &Ctx) -> Result<(), String> {
 		stored(&t, "v1").as_deref() == Some("3") && slider().is_some_and(|s| s.label() == "v1 = 3.")
 	})
 	.map_err(|e| format!("{e}: {:?} {:?} {:?}", stored(&t, "v1"), cell(), labels()))?;
+	check(drawn(c) == 1, || format!("{} sliders drawn", drawn(c)))?;
 	keep_sample(&t, "slider-datastats")
 }

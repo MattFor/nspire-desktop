@@ -10,6 +10,9 @@ use nspire_math::{DERIVATIVE, INTEGRAL, MathNode, PRODUCT, SUM};
 /// TI makes at most this many sliders for one function.
 pub const MAX_CREATED: usize = 4;
 
+/// A page shows at most this many sliders; a file can hold any number, and each is a widget with its texts.
+pub const MAX_SHOWN: usize = 50;
+
 /// The time between two values of an animated slider.
 pub const TICK: std::time::Duration = std::time::Duration::from_millis(500);
 

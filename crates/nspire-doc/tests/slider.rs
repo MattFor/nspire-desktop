@@ -99,6 +99,15 @@ fn a_change_keeps_what_it_is_not_about() {
 	a.value = "2".into();
 	edit(&mut doc, SliderEdit::Set(0, Box::new(a)));
 	assert_eq!(xml(&doc), before.replace("SliderValue>1<", "SliderValue>2<"));
+	// A name of any length is read short and kept whole.
+	let long = "a".repeat(300);
+	edit(&mut doc, SliderEdit::Add(Box::new(Slider::new(&long))));
+	let mut s = sliders(&doc).remove(1);
+	assert_eq!(s.name.len(), 255);
+	s.max = "7".into();
+	edit(&mut doc, SliderEdit::Set(1, Box::new(s)));
+	assert!(xml(&doc).contains(&long));
+	edit(&mut doc, SliderEdit::Remove(1));
 	assert!(
 		doc.apply(Edit::Slider {
 			pane: PANE,

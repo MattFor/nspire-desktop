@@ -115,6 +115,7 @@ pub(super) fn editor_slider_notes(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.pump(300);
 	check(!t.dirty(), || "opening the page changed the document".into())?;
+	check(drawn(c) == 1, || format!("{} sliders drawn", drawn(c)))?;
 	w.activate("close-document");
 	c.wait("closed again", || w.document_titles().len() == open)
 }

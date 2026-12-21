@@ -36,8 +36,8 @@ const FRAME: Duration = Duration::from_millis(16);
 enum Grab {
 	/// The thumb, taken at this distance from its middle.
 	Thumb(f64),
-	/// The slider itself, at this point of it.
-	Body(f64, f64),
+	/// The slider itself, at this point of it, and whether it moved: a press that does not is a click.
+	Body(f64, f64, bool),
 }
 
 /// A part of the control under a point.
@@ -82,6 +82,8 @@ pub struct Inner {
 	timer: RefCell<Option<glib::SourceId>>,
 	/// Move is on: the arrow keys move the slider itself, until Enter, Escape or a click elsewhere.
 	carried: Cell<bool>,
+	/// The field open over the name (`true`) or the value.
+	typing: RefCell<Option<(gtk::Text, bool)>>,
 	/// How many values the engine was given.
 	computed: Cell<u32>,
 	/// How a page that is not a layer stores the slider (Notes).
@@ -89,6 +91,23 @@ pub struct Inner {
 	/// The slider's number on its pane, on a layer.
 	index: Cell<usize>,
 	layer: RefCell<Weak<LayerInner>>,
+}
+
+impl Inner {
+	/// The clock stops because the slider leaves the screen: the engine gets the document's value back.
+	fn stop(&self) {
+		let Some(t) = self.timer.take() else { return };
+		t.remove();
+		if let Some(tab) = self.tab.upgrade().filter(|_| self.moved.replace(false)) {
+			tell_engine(&tab, self.pane.problem, vec![self.slider.borrow().clone()]);
+		}
+	}
+}
+
+impl Drop for Inner {
+	fn drop(&mut self) {
+		self.stop();
+	}
 }
 
 /// One slider on a page. Clones share it.
@@ -211,6 +230,7 @@ impl Control {
 			grab: Cell::new(None),
 			timer: RefCell::new(None),
 			carried: Cell::new(false),
+			typing: RefCell::default(),
 			computed: Cell::new(0),
 			store,
 			index: Cell::new(0),
@@ -234,8 +254,8 @@ impl Control {
 		// A page that is gone animates nothing.
 		let weak = Rc::downgrade(&c.0);
 		c.root.connect_unrealize(move |_| {
-			if let Some(t) = weak.upgrade().and_then(|c| c.timer.take()) {
-				t.remove();
+			if let Some(c) = weak.upgrade() {
+				c.stop();
 			}
 		});
 		let weak = Rc::downgrade(&c.0);
@@ -586,13 +606,27 @@ impl Control {
 	/// Store a value the document does not have yet, as one undo step.
 	pub fn flush(&self) {
 		self.put_down();
+		self.close_field(true);
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
-		let (Some(v), true) = (self.value.get(), self.moved.replace(false)) else {
+		// The values of an animation pass: a step for each would push the user's own out of Undo.
+		if self.playing() {
 			return;
-		};
+		}
 		let mut s = self.slider.borrow().clone();
+		if let Some(value) = self.settle(&tab, &mut s) {
+			self.put(&tab, "Move Slider", s, Some(value));
+		}
+	}
+
+	fn playing(&self) -> bool {
+		self.timer.borrow().is_some()
+	}
+
+	/// Give `s` the value shown, when the document does not have it, and the edit for its variable.
+	fn settle(&self, tab: &DocTab, s: &mut Slider) -> Option<Edit> {
+		let v = self.value.get().filter(|_| self.moved.replace(false))?;
 		s.value = decimal(v);
 		let name = s.name.clone();
 		// The loop that tells the engine ends with this control; the document's value must be the engine's too.
@@ -608,8 +642,7 @@ impl Control {
 				.await
 			});
 		}
-		let value = set_variable(&tab, self.pane.problem, &name, &s.value);
-		self.put(&tab, "Move Slider", s, value);
+		set_variable(tab, self.pane.problem, &name, &s.value)
 	}
 
 	/// Store the slider as `s` with `more` in one undo step.
@@ -634,7 +667,9 @@ impl Control {
 		};
 		let mut s = self.slider.borrow().clone();
 		f(&mut s);
-		self.put(&tab, label, s.clone(), None);
+		// An animation that stops leaves its value, in the same step.
+		let value = if s.animate { None } else { self.settle(&tab, &mut s) };
+		self.put(&tab, label, s.clone(), value);
 		self.show(s);
 	}
 
@@ -653,9 +688,14 @@ impl Control {
 		let weak = Rc::downgrade(&self.0);
 		let id = glib::timeout_add_local(model::TICK, move || {
 			// Deleted with the text around it, a Notes page's slider is off the page before it is gone.
-			let Some(c) = weak.upgrade().map(Control).filter(|c| c.root.parent().is_some()) else {
+			let Some(c) = weak.upgrade().map(Control) else {
 				return glib::ControlFlow::Break;
 			};
+			if c.root.parent().is_none() {
+				// Ending here ends the clock: nothing is left to remove.
+				c.timer.take();
+				return glib::ControlFlow::Break;
+			}
 			if c.grab.get().is_none()
 				&& let (Some(k), Some(v)) = (scale_of(&c.slider.borrow()), c.value.get())
 			{
@@ -675,6 +715,10 @@ impl Control {
 		let weak = Rc::downgrade(&self.0);
 		drag.connect_drag_begin(move |g, x, y| {
 			let Some(c) = weak.upgrade().map(Control) else { return };
+			if c.in_field(x, y) {
+				g.set_state(gtk::EventSequenceState::Denied);
+				return;
+			}
 			c.root.grab_focus();
 			// The page under the control must not pan or trace.
 			g.set_state(gtk::EventSequenceState::Claimed);
@@ -719,7 +763,7 @@ impl Control {
 			}
 			// A click on the track brings the thumb there.
 			Part::Track => Grab::Thumb(0.0),
-			Part::Body => Grab::Body(x, y),
+			Part::Body => Grab::Body(x, y, false),
 		};
 		self.grab.set(Some(grab));
 		if grab == Grab::Thumb(0.0) {
@@ -742,7 +786,11 @@ impl Control {
 					self.go(k.at(v, t));
 				}
 			}
-			Some(Grab::Body(gx, gy)) => {
+			Some(Grab::Body(gx, gy, moved)) => {
+				if !moved && (x - gx).hypot(y - gy) < 3.0 {
+					return;
+				}
+				self.grab.set(Some(Grab::Body(gx, gy, true)));
 				if let Some(l) = self.on_layer() {
 					l.shift(self, x - gx, y - gy);
 				}
@@ -754,6 +802,7 @@ impl Control {
 	fn release(&self) {
 		match self.grab.take() {
 			Some(Grab::Thumb(_)) if !self.live.busy() => self.rest(),
+			Some(Grab::Body(x, y, false)) => self.click(x, y),
 			Some(Grab::Body(..)) => {
 				let place = self.slider.borrow().place;
 				self.keep_place(place);
@@ -790,6 +839,14 @@ impl Control {
 			let Some(c) = weak.upgrade().map(Control).filter(|_| !state.intersects(with)) else {
 				return glib::Propagation::Proceed;
 			};
+			if c.typing.borrow().is_some() {
+				let tab = matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab);
+				return if tab {
+					glib::Propagation::Proceed
+				} else {
+					glib::Propagation::Stop
+				};
+			}
 			let typed = key.to_unicode().is_some_and(|k| !matches!(k, '\t' | '\u{1b}'));
 			// The text a Notes slider stands in must not get what is typed on the slider.
 			if c.key(key).is_stop() || (typed && c.store.is_some()) {
@@ -917,9 +974,6 @@ impl Control {
 
 	fn toggle_animation(&self) {
 		let on = !self.slider.borrow().animate;
-		if !on && let Some(t) = self.timer.take() {
-			t.remove();
-		}
 		self.change(if on { "Animate Slider" } else { "Stop Animate" }, |s| s.animate = on);
 	}
 
@@ -986,7 +1040,7 @@ impl std::ops::Deref for Layer {
 }
 
 impl Layer {
-	/// The sliders of `pane` over `root`.
+	/// The sliders of `pane` over `root`, still empty: the page that owns them reads them with [`Layer::reload`].
 	pub fn new(tab: &DocTab, pane: PaneId, root: &gtk::Overlay) -> Layer {
 		let l = Layer(Rc::new(LayerInner {
 			root: root.downgrade(),
@@ -1016,7 +1070,6 @@ impl Layer {
 				h,
 			))
 		});
-		l.reload();
 		l
 	}
 
@@ -1037,12 +1090,15 @@ impl Layer {
 				root.remove_overlay(&c.root);
 			}
 		}
-		for (n, s) in sliders.into_iter().enumerate() {
+		for (n, s) in sliders.into_iter().take(model::MAX_SHOWN).enumerate() {
 			match controls.get(n) {
 				Some(c) if *c.slider.borrow() == s => c.read_value(),
 				// The one that moves keeps its state until it rests.
-				Some(c) if c.moved.get() || c.grab.get().is_some() => {}
-				Some(c) => c.show(s),
+				Some(c) if c.grab.get().is_some() || (c.moved.get() && !c.playing()) => {}
+				Some(c) => {
+					c.moved.set(false);
+					c.show(s);
+				}
 				None => {
 					let c = Control::new(&tab, self.pane, s, None);
 					c.index.set(n);
@@ -1121,6 +1177,18 @@ fn bad_name(name: &str) -> String {
 		 \u{25c6}  does not use underscore or period in invalid manner\n\
 		 \u{25c6}  does not exceed the maximum length"
 	)
+}
+
+/// The variable `name` if there is one, or TI's words about a name a slider cannot take.
+fn numeric_or_new(tab: &DocTab, problem: usize, name: &str) -> Result<Option<Variable>, String> {
+	if !valid_name(name) {
+		return Err(bad_name(name));
+	}
+	let var = variable(tab, problem, name);
+	if var.as_ref().is_some_and(|v| !model::numeric(v)) {
+		return Err("Variable type can only be numeric.".into());
+	}
+	Ok(var)
 }
 
 /// The names of the problem's numeric variables.
@@ -1257,13 +1325,7 @@ impl Fields {
 	/// The slider the fields describe, or TI's message about the first wrong one.
 	fn read(&self, tab: &DocTab, problem: usize, old: &Slider) -> Result<Slider, String> {
 		let name = self.name.text().trim().to_owned();
-		if !valid_name(&name) {
-			return Err(bad_name(&name));
-		}
-		let var = variable(tab, problem, &name);
-		if var.as_ref().is_some_and(|v| !model::numeric(v)) {
-			return Err("Variable type can only be numeric.".into());
-		}
+		let var = numeric_or_new(tab, problem, &name)?;
 		let text = |e: &gtk::Entry| e.text().trim().to_owned();
 		let own_step = self.step.selected() == 1;
 		let mut s = Slider {
@@ -1364,9 +1426,136 @@ impl Control {
 			return;
 		}
 		if self.put(&tab, "Slider Settings", s.clone(), value) {
+			self.moved.set(false);
 			self.show(s.clone());
 			tell_engine(&tab, problem, vec![s]);
 		}
+	}
+}
+
+// ----- typing on the slider -----
+
+impl Control {
+	/// Where the value starts in `a = 1.`, from the control's left edge.
+	fn value_left(&self) -> f64 {
+		let before = format!("{} = ", self.slider.borrow().name);
+		self.shape().label.0 + f64::from(self.root.create_pango_layout(Some(&before)).pixel_size().0)
+	}
+
+	/// A click at `(x, y)`: on the name or the value it opens a field there.
+	fn click(&self, x: f64, y: f64) {
+		if self.texts[0].is_visible() && self.over(&self.texts[0], x, y) {
+			self.type_over(x < self.value_left());
+		}
+	}
+
+	/// Whether the point `(x, y)` of the control is on `part`.
+	fn over(&self, part: &impl IsA<gtk::Widget>, x: f64, y: f64) -> bool {
+		let at = self
+			.root
+			.compute_point(part, &gtk::graphene::Point::new(x as f32, y as f32));
+		at.is_some_and(|p| part.contains(p.x().into(), p.y().into()))
+	}
+
+	/// A field over the name or the value. Enter stores what is typed, Escape does not.
+	fn type_over(&self, name: bool) {
+		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) || !(name || self.can_move()) {
+			return;
+		}
+		self.flush();
+		let (left, old) = if name {
+			(self.shape().label.0, self.slider.borrow().name.clone())
+		} else {
+			(self.value_left(), self.value.get().map(text_of).unwrap_or_default())
+		};
+		let field = gtk::Text::builder().text(&old).css_classes(["view"]).build();
+		field.set_widget_name("slider-field");
+		field.update_property(&[gtk::accessible::Property::Label(if name {
+			"Variable"
+		} else {
+			"Value"
+		})]);
+		let fit = |t: &gtk::Text| t.set_width_chars(i32::from(t.text_length()).max(3) + 1);
+		fit(&field);
+		field.connect_changed(fit);
+		let weak = Rc::downgrade(&self.0);
+		field.connect_activate(move |t| {
+			let Some(c) = weak.upgrade().map(Control) else { return };
+			match c.take_text(name, &t.text()) {
+				Ok(()) => c.close_field(false),
+				// The field stays open for a correction.
+				Err(msg) => {
+					if let Some(w) = c.tab.upgrade().and_then(|t| t.window()) {
+						dialogs::show_error(w.win.upcast_ref(), msg);
+					}
+				}
+			}
+		});
+		let keys = gtk::EventControllerKey::new();
+		let weak = Rc::downgrade(&self.0);
+		keys.connect_key_pressed(move |_, key, _, _| {
+			if key != gdk::Key::Escape {
+				return glib::Propagation::Proceed;
+			}
+			if let Some(c) = weak.upgrade().map(Control) {
+				c.close_field(false);
+			}
+			glib::Propagation::Stop
+		});
+		field.add_controller(keys);
+		let weak = Rc::downgrade(&self.0);
+		field.connect_has_focus_notify(move |t| {
+			let (weak, t) = (weak.clone(), t.clone());
+			// The window's focus widget changes after this signal. Under a dialog it is still the field, which stays.
+			glib::idle_add_local_once(move || {
+				let Some(c) = weak.upgrade().map(Control) else { return };
+				if !t.is_focus() && c.typing.borrow().as_ref().is_some_and(|(f, _)| *f == t) {
+					c.close_field(true);
+				}
+			});
+		});
+		self.root.put(&field, left, self.shape().label.1);
+		*self.typing.borrow_mut() = Some((field.clone(), name));
+		field.grab_focus();
+	}
+
+	/// Whether `(x, y)` is in the open field.
+	fn in_field(&self, x: f64, y: f64) -> bool {
+		self.typing.borrow().as_ref().is_some_and(|(f, _)| self.over(f, x, y))
+	}
+
+	/// Close the field; with `store` the document gets what is typed in it, when it is right.
+	fn close_field(&self, store: bool) {
+		let Some((field, name)) = self.typing.take() else {
+			return;
+		};
+		if store {
+			let _ = self.take_text(name, &field.text());
+		}
+		if field.has_focus() {
+			self.root.grab_focus();
+		}
+		self.root.remove(&field);
+	}
+
+	/// Store a typed name or value, or say in TI's words what is wrong with it.
+	fn take_text(&self, name: bool, text: &str) -> Result<(), String> {
+		let Some(tab) = self.tab.upgrade() else { return Ok(()) };
+		let text = text.trim();
+		let mut s = self.slider.borrow().clone();
+		let value = if name {
+			s.name = text.to_owned();
+			let old = numeric_or_new(&tab, self.pane.problem, text)?;
+			old.and_then(|v| value_of(&v.value)).or(self.value.get())
+		} else {
+			let number = "Error: Input argument must be numeric\nOnly inputs containing numeric values are allowed.";
+			Some(value_of(text).ok_or(number)?)
+		};
+		if let Some(v) = value.filter(|&v| value_of(&s.value) != Some(v)) {
+			s.value = text_of(v);
+		}
+		self.take_settings(s);
+		Ok(())
 	}
 }
 
@@ -1393,6 +1582,13 @@ impl Layer {
 	/// Add `sliders` with their values, as one undo step.
 	fn add(&self, label: &str, sliders: Vec<Slider>) -> bool {
 		let Some(tab) = self.tab.upgrade() else { return false };
+		if self.controls().len() + sliders.len() > model::MAX_SHOWN {
+			if let Some(w) = tab.window() {
+				let msg = format!("A page can have {} sliders at most.", model::MAX_SHOWN);
+				dialogs::show_error(w.win.upcast_ref(), msg);
+			}
+			return false;
+		}
 		let problem = self.pane.problem;
 		let edits = sliders.iter().flat_map(|s| {
 			let slider = Edit::Slider {

@@ -61,6 +61,7 @@ pub(super) fn editor_slider_geometry(c: &Ctx) -> Result<(), String> {
 	c.wait("undo", || {
 		at(2.0) == Some(3.0) && stored(&t, "v1").as_deref() == Some("1")
 	})?;
+	check(drawn(c) == 2, || format!("{} sliders drawn", drawn(c)))?;
 
 	activate_with(c, "geometry-menu", "analytic-window")?;
 	c.wait("no window", || view().is_ok_and(|v| v.graphs().is_none()))?;

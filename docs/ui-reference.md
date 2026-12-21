@@ -3119,6 +3119,9 @@ three quarters of the range without the minimum. So on −5 to 5, Page Down goes
 delete the slider; its variable stays. While the slider is moved, the arrows shift it by 2 pixels. Each key is one
 undo step, and so is a whole drag.
 
+**Typing on the slider [TI].** A click on the name or the value opens a field there. Enter stores the text. A value
+that is no number gives `Error: Input argument must be numeric`.
+
 **Animation [TI].** An animated slider goes one step every 500 ms and starts again at the minimum after the maximum.
 A document saved with an animated slider opens with it moving.
 
@@ -3147,10 +3150,11 @@ above the other at the left. More than four names open nothing. One undo takes t
 text, in the attribute `sliderString` of a leaf. When a document opens, the value of the variable wins over the saved
 one.
 
-**This app.** All of the above, with these differences. TI also lets you type over the name and the value in the
-slider itself; here that is in the settings. The sliders of Create Sliders are an undo step of their own. While a
-slider moves, the page computes the newest value only, at most once a frame. The value goes into the document when the
-slider rests; spreadsheet formulas follow then.
+**This app.** All of the above, with these differences. The sliders of Create Sliders are an undo step of their own.
+A name typed on the slider is checked as in the settings; TI's answer to a wrong one was not observed. While a slider
+moves, the page computes the newest value only, at most once a frame. The value goes into the document when the slider
+rests; spreadsheet formulas follow then. The values of an animation are no undo steps and are not saved; `Stop Animate`
+stores the one shown. A page shows its first 50 sliders and keeps the others.
 
 ## 13. Recommendation
 
