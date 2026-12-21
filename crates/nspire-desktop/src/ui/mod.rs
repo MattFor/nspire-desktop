@@ -15,6 +15,7 @@ mod docsettings;
 mod dragout;
 pub mod editor;
 pub mod finance;
+mod fitrow;
 mod functable;
 pub mod geometry;
 mod graphs;
@@ -101,7 +102,7 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .calc-entry { border-radius: 0; }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }
-.status-button { padding: 0 4px; min-height: 0; }
+.status-button { padding: 0 4px; min-height: 0; min-width: 18px; }
 .status-entry { padding: 0 4px; min-height: 0; }
 .add-app { padding: 4px 16px; }
 .notice { padding: 6px 12px; border-bottom: 1px solid alpha(currentColor, 0.15);
@@ -178,6 +179,24 @@ fn hold_focus(win: &gtk::Window) {
 		let old = held.replace(GtkWindowExt::focus(w));
 		glib::idle_add_local_once(move || drop(old));
 	});
+}
+
+/// Open `menu` at `(x, y)` of `parent`, as a right click does.
+fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
+	let pop = gtk::PopoverMenu::from_model(Some(menu));
+	pop.set_parent(parent);
+	pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+	// Unparent the menu after its action ran; until then the parent lives on, though its list may drop it (GTK warns
+	// of a widget finalized with its menu still inside).
+	let parent = parent.clone();
+	pop.connect_closed(move |p| {
+		let (p, parent) = (p.clone(), parent.clone());
+		glib::idle_add_local_once(move || {
+			p.unparent();
+			drop(parent);
+		});
+	});
+	pop.popup();
 }
 
 /// Load our CSS and icons (handheld, OS image, app icon) into the display; guard the focus of every window.

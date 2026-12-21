@@ -1746,6 +1746,7 @@ pub(super) fn frame_dividers_return(c: &Ctx) -> Result<(), String> {
 		}
 	}
 	w.show_toolbox("explorer");
+	c.h.pump(300);
 	// The Name column of each Content Explorer list made wider, as a drag of its edge does, and then as narrow as
 	// before: the column comes back, and the sidebar never grows (the user could not drag it back).
 	for (name, pane) in [("Computer", &w.computer), ("Connected Handhelds", &w.handheld)] {

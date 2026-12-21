@@ -13,6 +13,7 @@ use nspire_link::{DeviceInfo, EntryKind};
 
 use super::capture::Captures;
 use super::editor::DocTab;
+use super::fitrow::FitRow;
 use super::pane::{LookIn, Pane, Row, Side};
 use super::{Location, dialogs, docsettings, info, mathbox, notes, ops, osinstall, prefs, python};
 use crate::backend::Backend;
@@ -27,20 +28,22 @@ use crate::model::transfer::{Item, Place};
 /// The status bar: TI's document items (page number, Settings, angle mode), then the handheld's.
 #[derive(Debug)]
 struct Status {
-	spacer: gtk::Box,
+	row: FitRow,
 	size: gtk::Label,
 	page: gtk::Label,
 	settings: gtk::Label,
 	angle: gtk::Label,
 	zoom: StatusCombo,
-	zoom_fit: gtk::ToggleButton,
+	zoom_part: gtk::Box,
 	boldness: StatusCombo,
-	boldness_label: gtk::Label,
-	doc_items: gtk::Box,
+	boldness_part: gtk::Box,
+	/// The parts about the current document, the page size first.
+	doc_parts: [gtk::Box; 6],
 	handheld: gtk::Label,
 	battery: gtk::Label,
 	storage: gtk::Label,
-	separators: [gtk::Separator; 2],
+	/// Battery and storage, there only with a handheld.
+	info_parts: [gtk::Box; 2],
 }
 
 /// The in-app "Screen Capture taken. View it." popup.
@@ -101,6 +104,8 @@ pub struct Inner {
 	pub sorter: gtk::ListBox,
 	filling_sorter: Cell<bool>,
 	paned: gtk::Paned,
+	/// The sidebar width the user chose; a tab that needs more gets more while it shows.
+	sidebar_width: Cell<i32>,
 	recent_menu: gio::Menu,
 	docs_menu: gio::Menu,
 	actions: RefCell<HashMap<&'static str, gio::SimpleAction>>,
@@ -292,12 +297,26 @@ pub fn step10(percent: u32, dir: i32, range: (u32, u32)) -> u32 {
 	next.clamp(range.0, range.1)
 }
 
-/// A status bar text; it gives way in a narrow window (tiled at half a screen, or with large text).
-fn status_label() -> gtk::Label {
-	gtk::Label::builder()
-		.xalign(0.0)
-		.ellipsize(gtk::pango::EllipsizeMode::End)
-		.build()
+/// The width the sidebar leaves the page, whatever a Documents Toolbox tab needs.
+const PAGE_MIN: i32 = 280;
+
+/// A part of the status bar: a separator, then `first`.
+fn status_part(first: &impl IsA<gtk::Widget>) -> gtk::Box {
+	let b = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+	b.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+	b.append(first);
+	b.set_margin_end(8);
+	b
+}
+
+/// A group of toolbar buttons, led by a separator when `separated`.
+fn tool_group(separated: bool) -> gtk::Box {
+	let b = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+	if separated {
+		b.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+	}
+	b.set_margin_end(2);
+	b
 }
 
 /// TI's editable combo of Zoom and Boldness: type a percent and press Enter, or pick one from the list.
@@ -456,41 +475,49 @@ impl Window {
 		let tiles_menu = section(&[item("Show Documents in Tiles", "win.tiles", None)]);
 		let menubar = gtk::PopoverMenuBar::from_model(Some(&Self::menubar(&recent_menu, &docs_menu, &tiles_menu)));
 
-		let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+		// In a narrow window the page arrows go first (the page's own tab bar has them), then Document Preview and
+		// Cut, Copy, Paste: the menus have them all.
+		let toolbar = FitRow::default();
 		toolbar.add_css_class("toolbar");
-		toolbar.append(&split_button(
+		let file = tool_group(false);
+		file.append(&split_button(
 			&tool_button("nspire-document-new-symbolic", "New document", "win.new"),
 			"New document",
 			&Self::new_menu(),
 		));
-		toolbar.append(&tool_button(
+		file.append(&tool_button(
 			"nspire-document-open-symbolic",
 			"Opens a document",
 			"win.open",
 		));
-		toolbar.append(&tool_button(
+		file.append(&tool_button(
 			"nspire-document-save-symbolic",
 			"Saves a document",
 			"win.save",
 		));
-		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		toolbar.append(&tool_button("nspire-undo-symbolic", "Undo", "win.undo"));
-		toolbar.append(&tool_button("nspire-redo-symbolic", "Redo", "win.redo"));
-		toolbar.append(&tool_button("nspire-cut-symbolic", "Cut", "win.cut"));
-		toolbar.append(&tool_button("nspire-copy-symbolic", "Copy", "win.copy"));
-		toolbar.append(&tool_button("nspire-paste-symbolic", "Paste", "win.paste"));
-		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		toolbar.append(&file, 0);
+		let steps = tool_group(true);
+		steps.append(&tool_button("nspire-undo-symbolic", "Undo", "win.undo"));
+		steps.append(&tool_button("nspire-redo-symbolic", "Redo", "win.redo"));
+		toolbar.append(&steps, 1);
+		let clip = tool_group(false);
+		clip.append(&tool_button("nspire-cut-symbolic", "Cut", "win.cut"));
+		clip.append(&tool_button("nspire-copy-symbolic", "Copy", "win.copy"));
+		clip.append(&tool_button("nspire-paste-symbolic", "Paste", "win.paste"));
+		toolbar.append(&clip, 3);
 		let insert_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		insert_label.append(&gtk::Image::from_icon_name("nspire-insert-symbolic"));
 		insert_label.append(&gtk::Label::new(Some("Insert")));
-		let insert = gtk::MenuButton::builder()
-			.child(&insert_label)
-			.menu_model(&Self::insert_menu())
-			.tooltip_text("Insert")
-			.has_frame(false)
-			.build();
-		toolbar.append(&insert);
-		toolbar.append(
+		let page = tool_group(true);
+		page.append(
+			&gtk::MenuButton::builder()
+				.child(&insert_label)
+				.menu_model(&Self::insert_menu())
+				.tooltip_text("Insert")
+				.has_frame(false)
+				.build(),
+		);
+		page.append(
 			&gtk::Button::builder()
 				.label("var")
 				.tooltip_text("Opens Variables menu")
@@ -499,7 +526,7 @@ impl Window {
 				.focus_on_click(false)
 				.build(),
 		);
-		toolbar.append(
+		page.append(
 			&gtk::MenuButton::builder()
 				.icon_name("nspire-page-layout-symbolic")
 				.menu_model(&Self::layout_menu())
@@ -507,33 +534,30 @@ impl Window {
 				.has_frame(false)
 				.build(),
 		);
-		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+		toolbar.append(&page, 0);
+		let capture = tool_group(true);
 		let capture_menu = section(&[
 			item("Capture Page", "win.capture-page", Some("<Control>j")),
 			item("Capture Selected Handheld", "win.capture", None),
 		]);
-		toolbar.append(&split_button(
+		capture.append(&split_button(
 			&tool_button("nspire-camera-symbolic", "Take Screen Capture", "win.capture-page"),
 			"Take Screen Capture",
 			&capture_menu,
 		));
-		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		toolbar.append(&tool_button(
+		toolbar.append(&capture, 2);
+		let arrows = tool_group(true);
+		arrows.append(&tool_button(
 			"nspire-previous-symbolic",
 			"Go to previous page",
 			"win.prev-page",
 		));
-		toolbar.append(&tool_button("nspire-next-symbolic", "Go to next page", "win.next-page"));
+		arrows.append(&tool_button("nspire-next-symbolic", "Go to next page", "win.next-page"));
+		toolbar.append(&arrows, 5);
 		// TI's Document Preview at the right end: handheld picture, text and ▾.
 		let preview_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		preview_label.append(&gtk::Image::from_icon_name("nspire-handheld-symbolic"));
-		// Its text gives way first in a narrow window (tiled at half a screen, or at 200 %).
-		preview_label.append(
-			&gtk::Label::builder()
-				.label("Document Preview")
-				.ellipsize(gtk::pango::EllipsizeMode::End)
-				.build(),
-		);
+		preview_label.append(&gtk::Label::new(Some("Document Preview")));
 		toolbar.append(
 			&gtk::MenuButton::builder()
 				.child(&preview_label)
@@ -543,6 +567,7 @@ impl Window {
 				.halign(gtk::Align::End)
 				.hexpand(true)
 				.build(),
+			4,
 		);
 
 		let computer = Pane::new(Side::Computer, "Computer", &options_menu(Side::Computer));
@@ -566,17 +591,20 @@ impl Window {
 		sorter.add_css_class("page-sorter");
 		sorter.update_property(&[gtk::accessible::Property::Label("Page Sorter")]);
 		let toolbox = gtk::Stack::new();
+		toolbox.set_widget_name("toolbox");
 		toolbox.set_vexpand(true);
-		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&tools).build(), Some("tools"));
-		toolbox.add_named(&gtk::ScrolledWindow::builder().child(&sorter).build(), Some("sorter"));
+		// Each tab is as wide as its contents, and scrolls sideways where a narrow window leaves it less.
+		let tab = |child: &gtk::Widget, name: &str| {
+			let scroll = gtk::ScrolledWindow::builder()
+				.child(child)
+				.propagate_natural_width(true)
+				.build();
+			toolbox.add_named(&scroll, Some(name));
+		};
+		tab(tools.upcast_ref(), "tools");
+		tab(sorter.upcast_ref(), "sorter");
 		let keypad = super::keypad::Keypad::new(&config.borrow().keypad_faceplate());
-		toolbox.add_named(
-			&gtk::ScrolledWindow::builder()
-				.child(&keypad.root)
-				.hscrollbar_policy(gtk::PolicyType::Never)
-				.build(),
-			Some("keypad"),
-		);
+		tab(keypad.root.upcast_ref(), "keypad");
 		let utilities = gtk::Box::new(gtk::Orientation::Vertical, 4);
 		// The pane's overlay scrollbar covers its right edge: keep the grids and boxes clear of it.
 		utilities.set_margin_end(8);
@@ -591,14 +619,7 @@ impl Window {
 		utilities.append(&super::calc::libraries_bar(move || {
 			t.borrow().as_ref().and_then(WeakWindow::upgrade)?.current_tab()
 		}));
-		// No sideways scrolling: the Toolbox is as wide as the Math Templates' row of 7.
-		toolbox.add_named(
-			&gtk::ScrolledWindow::builder()
-				.child(&utilities)
-				.hscrollbar_policy(gtk::PolicyType::Never)
-				.build(),
-			Some("utilities"),
-		);
+		tab(utilities.upcast_ref(), "utilities");
 		toolbox.add_named(&explorer, Some("explorer"));
 		let mut toolbox_tabs: Vec<(&'static str, gtk::ToggleButton)> = Vec::new();
 		for (name, icon, tip) in [
@@ -666,40 +687,59 @@ impl Window {
 			.vexpand(true)
 			.build();
 
-		let statusbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-		statusbar.add_css_class("statusbar");
-		let doc_items = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+		let zoom = StatusCombo::new(&zoom_menu(), "Zoom", "win.zoom", ZOOM_RANGE);
+		let zoom_fit = gtk::ToggleButton::builder()
+			.icon_name("nspire-zoom-fit-symbolic")
+			.action_name("win.zoom-fit")
+			.tooltip_text("Zoom to Fit")
+			.css_classes(["flat", "status-button"])
+			.build();
+		let boldness = StatusCombo::new(&boldness_menu(), "Boldness", "win.boldness", BOLDNESS);
+		let (size, page, settings, angle) = (
+			gtk::Label::new(None),
+			gtk::Label::new(None),
+			gtk::Label::new(Some("Settings")),
+			gtk::Label::new(None),
+		);
+		settings.set_widget_name("status-settings");
+		let zoom_part = status_part(&gtk::Label::new(Some("Zoom:")));
+		zoom_part.append(&zoom.root);
+		zoom_part.append(&status_step("\u{2212}", "Zoom Out", "win.zoom-out"));
+		zoom_part.append(&status_step("+", "Zoom In", "win.zoom-in"));
+		zoom_part.append(&zoom_fit);
+		let boldness_part = status_part(&gtk::Label::new(Some("Boldness:")));
+		boldness_part.append(&boldness.root);
+		boldness_part.append(&status_step("\u{2212}", "Less Bold", "win.boldness-down"));
+		boldness_part.append(&status_step("+", "Bolder", "win.boldness-up"));
+		let (battery, storage) = (gtk::Label::new(None), gtk::Label::new(None));
+		storage.set_tooltip_text(Some("Space used of the storage capacity"));
 		let status = Status {
-			spacer: gtk::Box::new(gtk::Orientation::Horizontal, 0),
-			size: status_label(),
-			page: status_label(),
-			settings: gtk::Label::builder().label("Settings").name("status-settings").build(),
-			angle: status_label(),
-			zoom: StatusCombo::new(&zoom_menu(), "Zoom", "win.zoom", ZOOM_RANGE),
-			zoom_fit: gtk::ToggleButton::builder()
-				.icon_name("nspire-zoom-fit-symbolic")
-				.action_name("win.zoom-fit")
-				.tooltip_text("Zoom to Fit")
-				.css_classes(["flat", "status-button"])
-				.build(),
-			boldness: StatusCombo::new(&boldness_menu(), "Boldness", "win.boldness", BOLDNESS),
-			boldness_label: gtk::Label::new(Some("Boldness:")),
-			doc_items: doc_items.clone(),
-			// Gives way in a narrow window, after the empty part under the sidebar.
+			row: FitRow::default(),
+			doc_parts: [
+				status_part(&size),
+				status_part(&page),
+				status_part(&settings),
+				status_part(&angle),
+				zoom_part.clone(),
+				boldness_part.clone(),
+			],
+			size,
+			page,
+			settings,
+			angle,
+			zoom,
+			zoom_part,
+			boldness,
+			boldness_part,
 			handheld: gtk::Label::builder()
 				.xalign(0.0)
 				.ellipsize(gtk::pango::EllipsizeMode::End)
+				.margin_end(8)
 				.build(),
-			battery: status_label(),
-			storage: status_label(),
-			separators: [
-				gtk::Separator::new(gtk::Orientation::Vertical),
-				gtk::Separator::new(gtk::Orientation::Vertical),
-			],
+			info_parts: [status_part(&battery), status_part(&storage)],
+			battery,
+			storage,
 		};
-		status
-			.storage
-			.set_tooltip_text(Some("Space used of the storage capacity"));
 		// TI opens the document settings on a double-click only.
 		let open = gtk::GestureClick::new();
 		open.connect_pressed(|g, n, _, _| {
@@ -708,41 +748,17 @@ impl Window {
 			}
 		});
 		status.settings.add_controller(open);
-		// The empty part under the sidebar, as TI's; it gives way first in a narrow window.
-		statusbar.append(
-			&gtk::ScrolledWindow::builder()
-				.child(&status.spacer)
-				.hscrollbar_policy(gtk::PolicyType::External)
-				.vscrollbar_policy(gtk::PolicyType::Never)
-				.propagate_natural_width(true)
-				.build(),
-		);
-		doc_items.append(&status.size);
-		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		doc_items.append(&status.page);
-		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		doc_items.append(&status.settings);
-		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		doc_items.append(&status.angle);
-		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		doc_items.append(&gtk::Label::new(Some("Zoom:")));
-		doc_items.append(&status.zoom.root);
-		doc_items.append(&status_step("\u{2212}", "Zoom Out", "win.zoom-out"));
-		doc_items.append(&status_step("+", "Zoom In", "win.zoom-in"));
-		doc_items.append(&status.zoom_fit);
-		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		doc_items.append(&status.boldness_label);
-		doc_items.append(&status.boldness.root);
-		doc_items.append(&status_step("\u{2212}", "Less Bold", "win.boldness-down"));
-		doc_items.append(&status_step("+", "Bolder", "win.boldness-up"));
-		doc_items.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		doc_items.set_visible(false);
-		statusbar.append(&doc_items);
-		statusbar.append(&status.handheld);
-		statusbar.append(&status.separators[0]);
-		statusbar.append(&status.battery);
-		statusbar.append(&status.separators[1]);
-		statusbar.append(&status.storage);
+		// The handheld under the sidebar, where TI's bar is empty, and the document's parts under the work area.
+		let statusbar = status.row.clone();
+		statusbar.add_css_class("statusbar");
+		statusbar.append(&status.handheld, 0);
+		statusbar.append(&status.info_parts[0], 7);
+		statusbar.append(&status.info_parts[1], 8);
+		// Zoom and Boldness get their levels with the preview (`zoom_shown`): TI greys the one that does not apply.
+		for (part, level) in status.doc_parts.iter().zip([5, 0, 2, 1, 0, 6]) {
+			part.set_visible(false);
+			statusbar.append(part, level);
+		}
 
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		root.append(&menubar);
@@ -791,6 +807,7 @@ impl Window {
 			keypad,
 			sorter,
 			filling_sorter: Cell::new(false),
+			sidebar_width: Cell::new(paned.position()),
 			paned,
 			recent_menu,
 			docs_menu,
@@ -1855,6 +1872,10 @@ impl Window {
 	fn setup_actions(&self) {
 		self.add_action("open", |w| w.spawn(ops::open_dialog));
 		self.add_action("close-document", |w| w.close_current_document());
+		self.add_action("close-others", |w| w.close_documents(w.current_tab()));
+		self.add_action("close-all", |w| w.close_documents(None));
+		self.add_action("next-document", |w| w.step_document(1));
+		self.add_action("previous-document", |w| w.step_document(-1));
 		self.add_action("save-to-handheld", |w| w.spawn(ops::save_to_handheld));
 		self.setup_document_actions();
 		self.add_action("preferences", |w| {
@@ -1966,7 +1987,8 @@ impl Window {
 
 		self.add_action("reset-layout", |w| {
 			w.show_toolbox("explorer");
-			w.paned.set_position(300);
+			w.sidebar_width.set(300);
+			w.place_sidebar();
 			w.computer.expand();
 			w.handheld.expand();
 		});
@@ -2164,13 +2186,48 @@ impl Window {
 				w.on_page_switched(n);
 			}
 		});
+		let largest = Rc::new(Cell::new(self.paned.max_position()));
+		let largest_now = largest.clone();
 		let weak = self.downgrade();
 		self.paned.connect_position_notify(move |p| {
 			if let Some(w) = weak.upgrade() {
-				w.status.spacer.set_size_request(p.position() - 8, -1);
+				w.status.row.set_start(&w.status.doc_parts[0], p.position());
+				// Moved by the user: a resize of the window changes the largest position too, and `place_sidebar`
+				// sets the width it wants.
+				if p.max_position() == largest.get() && p.position() != w.wanted_sidebar() {
+					w.sidebar_width.set(p.position());
+					w.place_sidebar();
+				}
 			}
 		});
-		self.status.spacer.set_size_request(self.paned.position() - 8, -1);
+		let weak = self.downgrade();
+		self.paned.connect_max_position_notify(move |p| {
+			largest_now.set(p.max_position());
+			if let Some(w) = weak.upgrade() {
+				w.place_sidebar_soon();
+			}
+		});
+		let weak = self.downgrade();
+		self.toolbox.connect_visible_child_notify(move |_| {
+			if let Some(w) = weak.upgrade() {
+				w.place_sidebar();
+			}
+		});
+		let mut page = self.toolbox.first_child();
+		while let Some(p) = page {
+			if let Some(s) = p.downcast_ref::<gtk::ScrolledWindow>() {
+				let weak = self.downgrade();
+				s.hadjustment().connect_upper_notify(move |a| {
+					if let Some(w) = weak.upgrade().filter(|_| a.upper() > a.page_size()) {
+						w.place_sidebar_soon();
+					}
+				});
+			}
+			page = p.next_sibling();
+		}
+		self.status
+			.row
+			.set_start(&self.status.doc_parts[0], self.paned.position());
 		let weak = self.downgrade();
 		self.win.connect_close_request(move |win| {
 			let Some(w) = weak.upgrade() else {
@@ -2220,7 +2277,37 @@ impl Window {
 		let (width, height) = (self.win.default_width(), self.win.default_height());
 		self.config
 			.borrow_mut()
-			.set_layout(width, height, self.paned.position());
+			.set_layout(width, height, self.sidebar_width.get());
+	}
+
+	/// The sidebar's width: what the user chose, or what the tab shown needs, as long as the page keeps
+	/// [`PAGE_MIN`].
+	fn wanted_sidebar(&self) -> i32 {
+		let Some(page) = self.toolbox.visible_child() else {
+			return self.sidebar_width.get();
+		};
+		let inner = page.downcast_ref::<gtk::ScrolledWindow>().and_then(|s| s.child());
+		let (need, ..) = inner.unwrap_or(page).measure(gtk::Orientation::Horizontal, -1);
+		let (least, ..) = self.sidebar.measure(gtk::Orientation::Horizontal, -1);
+		let most = self.paned.width() - PAGE_MIN;
+		self.sidebar_width.get().max(need).min(most).max(least)
+	}
+
+	fn place_sidebar(&self) {
+		if self.paned.width() > 0 && self.sidebar.is_visible() {
+			self.paned.set_position(self.wanted_sidebar());
+		}
+	}
+
+	/// Place the sidebar once the layout now running is done.
+	fn place_sidebar_soon(&self) {
+		let weak = self.downgrade();
+		glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+			if let Some(w) = weak.upgrade() {
+				w.place_sidebar();
+			}
+			glib::ControlFlow::Break
+		});
 	}
 
 	/// The pane on `side`.
@@ -2481,13 +2568,8 @@ impl Window {
 				self.status.storage.set_label("");
 			}
 		}
-		for w in [
-			self.status.battery.upcast_ref::<gtk::Widget>(),
-			self.status.storage.upcast_ref(),
-			self.status.separators[0].upcast_ref(),
-			self.status.separators[1].upcast_ref(),
-		] {
-			w.set_visible(info.is_some());
+		for p in &self.status.info_parts {
+			p.set_visible(info.is_some());
 		}
 		let label = port.as_deref().map(|p| self.handheld_label(p));
 		let problem = self.handhelds.borrow().iter().find_map(|h| h.problem.clone());
@@ -3002,6 +3084,10 @@ impl Window {
 			("check-os-update", handheld),
 			("handheld-info", handheld),
 			("close-document", doc),
+			("close-others", doc),
+			("close-all", doc),
+			("next-document", doc),
+			("previous-document", doc),
 			("save-to-handheld", doc && !self.handheld_rows().is_empty()),
 			("save", doc),
 			("save-as", doc),
@@ -3236,6 +3322,15 @@ impl Window {
 			}
 		});
 		label.append(&close);
+		let menu = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+		let (weak, t) = (self.downgrade(), tab.downgrade());
+		menu.connect_pressed(move |g, _, x, y| {
+			if let (Some(w), Some(t), Some(label)) = (weak.upgrade(), t.upgrade(), g.widget()) {
+				w.show_tab(&t);
+				super::popup_menu(&label, &w.tab_menu(&t), x, y);
+			}
+		});
+		label.add_controller(menu);
 		self.docs.borrow_mut().push(tab.clone());
 		// GTK (4.22, main too) never frees append_page's label, nor the default label it makes while tabs show.
 		self.notebook.set_show_tabs(false);
@@ -3257,6 +3352,59 @@ impl Window {
 		self.notebook.set_current_page(Some(n));
 		self.on_page_switched(n);
 		tab.focus_page();
+	}
+
+	/// TI's right-click menu of a document tab. What needs another document is there only with one.
+	fn tab_menu(&self, tab: &DocTab) -> gio::Menu {
+		let docs = self.docs.borrow();
+		let at = docs.iter().position(|d| d == tab).unwrap_or(0);
+		let close = section(&[item("Close", "win.close-document", None)]);
+		if docs.len() > 1 {
+			close.append(Some("Close Others"), Some("win.close-others"));
+			close.append(Some("Close All"), Some("win.close-all"));
+		}
+		let go = gio::Menu::new();
+		if at + 1 < docs.len() {
+			go.append(Some("Next"), Some("win.next-document"));
+		}
+		if at > 0 {
+			go.append(Some("Previous"), Some("win.previous-document"));
+		}
+		menu(&[close, go])
+	}
+
+	/// Close every document but `keep`, one after the other, until the user cancels.
+	fn close_documents(&self, keep: Option<DocTab>) {
+		let docs: Vec<DocTab> = self
+			.docs
+			.borrow()
+			.iter()
+			.filter(|d| Some(*d) != keep.as_ref())
+			.cloned()
+			.collect();
+		self.spawn(|w| async move {
+			for t in docs {
+				w.show_tab(&t);
+				if !w.close_tab(&t).await {
+					return;
+				}
+			}
+			if let Some(t) = keep {
+				w.show_tab(&t);
+			}
+		});
+	}
+
+	/// Put the document `by` places after the current one in front.
+	fn step_document(&self, by: isize) {
+		let next = self.current_tab().and_then(|t| {
+			let docs = self.docs.borrow();
+			let at = docs.iter().position(|d| *d == t)?;
+			docs.get(at.checked_add_signed(by)?).cloned()
+		});
+		if let Some(t) = next {
+			self.show_tab(&t);
+		}
 	}
 
 	/// Once per run, with the first document: say that symbolic results need Giac and how to install it here.
@@ -3439,7 +3587,9 @@ impl Window {
 			None => super::NAME.to_owned(),
 		};
 		self.win.set_title(Some(&title));
-		self.status.doc_items.set_visible(tab.is_some());
+		for p in &self.status.doc_parts {
+			p.set_visible(tab.is_some());
+		}
 		// The Calculator's and the Python editor's menus stay as they are (expanders open or closed) while that
 		// application is active; they do not change with the document.
 		let fixed = match tab.as_ref().and_then(DocTab::active_kind) {
@@ -3516,7 +3666,13 @@ impl Window {
 		let computer = tab
 			.as_ref()
 			.is_some_and(|t| t.preview() == nspire_doc::PageSize::Computer);
-		self.status.boldness_label.set_sensitive(computer && !self.tiled());
+		self.status.boldness_part.set_sensitive(computer && !self.tiled());
+		self.status
+			.row
+			.set_level(&self.status.zoom_part, if computer { 6 } else { 0 });
+		self.status
+			.row
+			.set_level(&self.status.boldness_part, if computer { 0 } else { 6 });
 		if let Some(t) = &tab {
 			t.show_boldness();
 		}

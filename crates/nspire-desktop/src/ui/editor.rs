@@ -1924,19 +1924,7 @@ impl DocTab {
 				}
 				m.append_section(None, &s);
 			}
-			let pop = gtk::PopoverMenu::from_model(Some(&m));
-			pop.set_parent(&row);
-			pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-			// Unparent the menu after its action ran; until then the row lives on, though a refill drops it (GTK
-			// warns of a row finalized with its menu still inside).
-			pop.connect_closed(move |p| {
-				let (p, row) = (p.clone(), row.clone());
-				glib::idle_add_local_once(move || {
-					p.unparent();
-					drop(row);
-				});
-			});
-			pop.popup();
+			super::popup_menu(row.upcast_ref(), &m, x, y);
 		});
 		row.add_controller(menu);
 	}
