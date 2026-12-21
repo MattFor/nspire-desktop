@@ -1465,7 +1465,7 @@ Conversions categories open and close as in TI, all closed at first. Unit Conver
 above its list; the units show only their names, the description shows in the box. `Wizards On` sits under the
 Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
 Calculator dialog (`normCdf(` opens `Normal Cdf`). With the caret in a Notes math box the dialog's command goes in the
-box and waits for Enter; elsewhere the text goes in as before.
+box and waits for Enter; elsewhere the text goes in as before. The Finance Solver opens from a math box too.
 Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
 the list is read again when the section opens and on Refresh. The Conversion Assistant has TI's three fields;
 TI's 11 categories each start on TI's unit. `Current Problem` comes first, closed: the current problem's `LibPub`

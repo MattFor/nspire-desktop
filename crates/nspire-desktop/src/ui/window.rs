@@ -3136,6 +3136,7 @@ impl Window {
 				.as_ref()
 				.and_then(DocTab::notes_view)
 				.is_some_and(|v| v.in_math_box());
+		let calculates = in_box || (editable && is(nspire_doc::AppKind::Calculator));
 		let pages = self.sorter_tab().is_some();
 		let lists = self.cells().is_some();
 		let clip = paged && (self.page_clip.borrow().is_some() || self.problem_clip.borrow().is_some());
@@ -3265,7 +3266,7 @@ impl Window {
 			("delete-page", paged),
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
 			("variables", editable && is(nspire_doc::AppKind::Calculator)),
-			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
+			("calc-menu", calculates),
 			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			// The current Grid item is grey, as in TI; so is the table item that does not apply.
 			(
@@ -3293,11 +3294,8 @@ impl Window {
 			("datastats-menu", editable && is(nspire_doc::AppKind::DataStats)),
 			("question-menu", editable && is(nspire_doc::AppKind::Question)),
 			("dataquest-menu", editable && is(nspire_doc::AppKind::Vernier)),
-			("finance-solver", editable && is(nspire_doc::AppKind::Calculator)),
-			(
-				"calc-dialog",
-				(editable && is(nspire_doc::AppKind::Calculator)) || in_box,
-			),
+			("finance-solver", calculates),
+			("calc-dialog", calculates),
 			("unavailable", false),
 			("calc-insert", math),
 			("catalog-insert", math),

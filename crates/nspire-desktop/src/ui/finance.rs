@@ -49,7 +49,7 @@ impl Fields {
 	}
 }
 
-/// Open the Finance Solver for the active Calculator's problem, showing the values stored there.
+/// Open the Finance Solver for the active page's problem, showing the values stored there.
 pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 	let w = tab.window()?;
 	let pane = tab.active_pane();
