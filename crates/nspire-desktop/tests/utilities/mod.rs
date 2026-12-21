@@ -68,13 +68,12 @@ pub fn utilities_math_templates(c: &Ctx) -> Result<(), String> {
 		},
 	);
 	gtk::style_context_remove_provider_for_display(&display, &wide);
-	c.h.pump(300);
-	paned.set_position(sidebar);
-	c.h.pump(300);
-	r?;
-	check(paned.position() == sidebar, || {
-		format!("the Toolbox stayed {} px wide, not {sidebar}", paned.position())
+	// The divider goes back only once the narrow cells are laid out.
+	c.wait("the Toolbox as wide as before", || {
+		paned.set_position(sidebar);
+		paned.position() == sidebar
 	})?;
+	r?;
 	// dd°mm'ss.ss'' and subscript fill as TI copies them and give TI's results (session U1).
 	let v = t.calc_view().ok_or("calculator")?;
 	let cas = giac("utilities_math_templates");
