@@ -47,6 +47,9 @@
 - Save keeps a Calculator entry that is still being computed.
 - Logging out, shutting down and closing the window ask about unsaved documents and about script text that is not set
   yet.
+- A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
+- Python: `store_value` and `store_list` keep very small and very large numbers, such as `1e-7`. Before, the document got
+  a wrong value. `recall_value` also reads exact values, such as 1/4 and √2.
 - A slow Lua script no longer blocks the window.
 - An edit in a long document is quick while the Page Sorter shows.
 - A name typed into the Content Explorer is no longer lost when the list refreshes.
