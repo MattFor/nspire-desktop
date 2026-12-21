@@ -1248,18 +1248,15 @@ impl Window {
 		self.add_doc_action("insert-shell", |_, t| t.insert_app(NewApp::PythonShell));
 		{
 			use super::progactions::{What, run};
-			for (name, what, beside) in [
-				("insert-program", What::New, false),
-				("program-open", What::Open, false),
-				("program-import", What::Import, false),
-				("program-view", What::View, false),
-				("calc-program-new", What::New, true),
-				("calc-program-open", What::Open, true),
-				("calc-program-import", What::Import, true),
+			for (name, what) in [
+				("insert-program", What::New),
+				("program-open", What::Open),
+				("program-import", What::Import),
+				("program-view", What::View),
 			] {
 				self.add_doc_action(name, move |w, t| {
 					let t = t.clone();
-					w.spawn(move |_| run(t, what, beside));
+					w.spawn(move |_| run(t, what));
 				});
 			}
 		}
@@ -3218,9 +3215,6 @@ impl Window {
 			("program-open", doc && editable),
 			("program-import", doc && editable),
 			("program-view", doc),
-			("calc-program-new", editable && is(nspire_doc::AppKind::Calculator)),
-			("calc-program-open", editable && is(nspire_doc::AppKind::Calculator)),
-			("calc-program-import", editable && is(nspire_doc::AppKind::Calculator)),
 			("insert-script", doc && editable),
 			("insert-widget", doc && editable),
 			("edit-script", editable && is(nspire_doc::AppKind::Lua)),

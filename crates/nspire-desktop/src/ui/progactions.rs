@@ -5,7 +5,7 @@
 use gtk::prelude::*;
 use nspire_doc::apps::{App, AppKind, Program, ProgramEdit};
 use nspire_doc::sym::{self, VarKind, Variable};
-use nspire_doc::{Document, Edit, Layout, NewApp, PaneId};
+use nspire_doc::{Document, Edit, NewApp, PaneId};
 use nspire_math::{BlockKind, LibraryAccess};
 
 use super::dialogs;
@@ -28,9 +28,8 @@ pub enum What {
 	View,
 }
 
-/// Runs a menu item. From the Calculator's own menu (`beside`) an editor opens next to the Calculator, as in TI;
-/// else on a page of its own.
-pub async fn run(tab: DocTab, what: What, beside: bool) {
+/// Runs a menu item.
+pub async fn run(tab: DocTab, what: What) {
 	let Some(win) = tab.window().map(|w| w.win.clone().upcast::<gtk::Window>()) else {
 		return;
 	};
@@ -38,13 +37,13 @@ pub async fn run(tab: DocTab, what: What, beside: bool) {
 	match what {
 		What::View => view(&tab, &win).await,
 		_ if tab.is_read_only() => {}
-		What::New => program::new_program(tab, beside).await,
-		What::Open => open_list(&tab, beside),
-		What::Import => import(&tab, &win, beside).await,
+		What::New => new(&tab, &win).await,
+		What::Open => open_list(&tab),
+		What::Import => import(&tab, &win).await,
 	}
 }
 
-/// The functions, then the programs of a problem, each by name.
+/// The functions and programs of a problem by name.
 fn programs(tab: &DocTab) -> Vec<Variable> {
 	let problem = tab.page().problem;
 	let mut all = tab
@@ -54,7 +53,7 @@ fn programs(tab: &DocTab) -> Vec<Variable> {
 		.map(|p| p.variables())
 		.unwrap_or_default();
 	all.retain(is_program);
-	all.sort_by_key(|v| (v.kind.code(), v.name.to_lowercase()));
+	all.sort_by_key(|v| v.name.to_lowercase());
 	all
 }
 
@@ -112,25 +111,35 @@ fn show(tab: &DocTab, pane: PaneId) {
 	tab.focus_page();
 }
 
-/// A new Program Editor for `name` with `edits` applied to it. `false` when the document refused the page.
-pub fn add(tab: &DocTab, name: &str, kind: BlockKind, beside: bool, label: &str, edits: Vec<ProgramEdit>) -> bool {
+/// A new Program Editor for `name` on the page, with the edits `more` makes for it. `false` when the document
+/// refused it.
+fn add(tab: &DocTab, name: &str, kind: BlockKind, label: &str, more: impl FnOnce(PaneId) -> Vec<Edit>) -> bool {
 	let from = here(tab);
-	if beside && tab.active_kind() == Some(AppKind::Calculator) && tab.pane_count() == 1 {
-		tab.select_layout(Layout::LEFT_RIGHT);
-	}
-	tab.insert_app(NewApp::Program {
+	let app = NewApp::Program {
 		name: name.to_owned(),
 		kind,
-	});
-	let pane = tab.active_pane();
-	if program_at(&tab.doc.borrow(), pane).is_none_or(|p| p.name != name) {
+	};
+	if !tab.add_beside(app, label, more) {
 		return false;
 	}
-	let edits = edits.into_iter().map(|edit| Edit::Program { pane, edit }).collect();
-	let ok = tab.transaction(label, edits, None, false);
 	remember(tab, name, from);
 	tab.focus_page();
-	ok
+	true
+}
+
+/// The same for the stored function or program `v`.
+fn add_stored(tab: &DocTab, v: &Variable, label: &str, set: bool) {
+	add(tab, &v.name, block_kind(v), label, |pane| {
+		let store = set.then(|| Edit::SetVariable {
+			problem: pane.problem,
+			variable: v.clone(),
+		});
+		let load = Edit::Program {
+			pane,
+			edit: ProgramEdit::Load,
+		};
+		store.into_iter().chain([load]).collect()
+	});
 }
 
 fn here(tab: &DocTab) -> From {
@@ -183,26 +192,19 @@ pub fn go_back(tab: &DocTab) {
 }
 
 /// Opens the stored `v` for editing, or shows the editor that has it.
-fn open(tab: &DocTab, v: &Variable, beside: bool) {
+fn open(tab: &DocTab, v: &Variable) {
 	let from = here(tab);
 	let editor = editor_of(&tab.doc.borrow(), from.0.problem, &v.name);
 	if let Some(pane) = editor {
 		show(tab, pane);
 		remember(tab, &v.name, from);
 	} else {
-		add(
-			tab,
-			&v.name,
-			block_kind(v),
-			beside,
-			"Open Program",
-			vec![ProgramEdit::Load],
-		);
+		add_stored(tab, v, "Open Program", false);
 	}
 }
 
 /// Open...: TI's list of the problem's functions and programs, over the middle of the page.
-fn open_list(tab: &DocTab, beside: bool) {
+fn open_list(tab: &DocTab) {
 	let all = programs(tab);
 	if all.is_empty() {
 		if let Some(w) = tab.window() {
@@ -213,7 +215,18 @@ fn open_list(tab: &DocTab, beside: bool) {
 	let list = gtk::ListBox::new();
 	list.set_widget_name("program-list");
 	for v in &all {
-		let row = gtk::Label::builder().label(&v.name).xalign(0.0).build();
+		let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+		let kind = match block_kind(v) {
+			BlockKind::Func => "f(x)",
+			BlockKind::Prgm => "Prgm",
+		};
+		let kind = gtk::Label::builder().label(kind).width_chars(5).xalign(0.0).build();
+		kind.add_css_class("dim-label");
+		row.append(&kind);
+		row.append(&gtk::Label::new(Some(&v.name)));
+		if v.is_locked() {
+			row.append(&gtk::Label::new(Some("(Locked)")));
+		}
 		list.append(&row);
 	}
 	list.update_property(&[gtk::accessible::Property::Label("Functions and programs")]);
@@ -243,7 +256,7 @@ fn open_list(tab: &DocTab, beside: bool) {
 		}
 		let v = usize::try_from(r.index()).ok().and_then(|i| all.get(i));
 		if let (Some(t), Some(v)) = (weak.upgrade(), v) {
-			open(&t, v, beside);
+			open(&t, v);
 		}
 	});
 	pop.popup();
@@ -328,7 +341,7 @@ async fn confirm(parent: &gtk::Window, title: &str, child: &impl IsA<gtk::Widget
 		.title(title)
 		.transient_for(parent)
 		.modal(true)
-		.resizable(child.is::<gtk::ScrolledWindow>())
+		.resizable(!child.is::<gtk::Grid>())
 		.build();
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 	bar.set_halign(gtk::Align::End);
@@ -391,27 +404,14 @@ async fn view(tab: &DocTab, win: &gtk::Window) {
 		return;
 	};
 	let editable = here && place.selected() == 0;
-	if !confirm(win, "View", &viewer(v), ("Edit", editable && !tab.is_read_only())).await {
+	if !confirm(win, &v.name, &viewer(v), ("Edit", editable && !tab.is_read_only())).await {
 		return;
 	}
-	let unstored = {
-		let doc = tab.doc.borrow();
-		let editor = editor_of(&doc, tab.page().problem, &v.name).and_then(|p| program_at(&doc, p));
-		editor.is_some_and(|p| p.dirty)
-	};
-	if unstored {
-		let text = format!(
-			"\"{}\" is being edited in Program Editor and it has changed since it was last stored.\n\nYou will now be \
-			 taken to this modified, un-stored version.",
-			v.name
-		);
-		dialogs::ask(win, "Recent Changes Not Stored", &text, &["OK"], 0).await;
-	}
-	open(tab, v, false);
+	open(tab, v);
 }
 
-/// The definition of `v` in the editor's colours.
-fn viewer(v: &Variable) -> gtk::ScrolledWindow {
+/// The definition of `v` in the editor's colours, under the editor's line counter.
+fn viewer(v: &Variable) -> gtk::Box {
 	let text = gtk::TextView::builder()
 		.editable(false)
 		.monospace(true)
@@ -420,16 +420,41 @@ fn viewer(v: &Variable) -> gtk::ScrolledWindow {
 		.top_margin(4)
 		.bottom_margin(4)
 		.build();
-	text.buffer().set_text(&definition(v));
-	text.connect_map(|t| program::colour(t, 0, i32::MAX));
+	let b = text.buffer();
+	b.set_text(&definition(v));
+	// The `Define` line has no colours, and the name is bold.
+	text.connect_map(|t| program::colour(t, 1, i32::MAX));
+	let head = b.text(&b.start_iter(), &b.end_iter(), false);
+	let at = |c: usize| b.iter_at_offset(i32::try_from(c).unwrap_or(0));
+	let open = head.chars().position(|c| c == '(').unwrap_or(0);
+	if let Some(bold) = b.create_tag(None, &[("weight", &700)]) {
+		b.apply_tag(&bold, &at(open - v.name.chars().count().min(open)), &at(open));
+	}
 	text.set_widget_name("program-viewer");
-	gtk::ScrolledWindow::builder()
+	let lines = gtk::Label::builder().xalign(1.0).build();
+	// The body follows `Define` and, in a block, `Prgm` or `Func`.
+	let (before, count) = v
+		.body_lines()
+		.map_or((0, 1), |l| (1, i32::try_from(l.len()).unwrap_or(i32::MAX)));
+	let (l, show) = (lines.clone(), move |b: &gtk::TextBuffer| {
+		let line = b.iter_at_mark(&b.get_insert()).line();
+		format!("{}/{count}", (line - before).clamp(0, count))
+	});
+	b.connect_cursor_position_notify(move |b| l.set_label(&show(b)));
+	if let Some(body) = b.iter_at_line(before + 1) {
+		b.place_cursor(&body);
+	}
+	let page = gtk::ScrolledWindow::builder()
 		.child(&text)
 		.width_request(420)
 		.height_request(260)
 		.vexpand(true)
 		.has_frame(true)
-		.build()
+		.build();
+	let all = gtk::Box::new(gtk::Orientation::Vertical, 6);
+	all.append(&lines);
+	all.append(&page);
+	all
 }
 
 fn definition(v: &Variable) -> String {
@@ -451,12 +476,68 @@ fn definition(v: &Variable) -> String {
 			};
 			format!("{head}\n{start}\n{}\n{end}", body.join("\n"))
 		}
-		None => format!("{head}{}", v.value),
+		None => format!("{head}\n{}", v.value),
+	}
+}
+
+/// New...: TI's dialog, which stays until the name is a new one, then a Program Editor for the new program or
+/// function.
+async fn new(tab: &DocTab, win: &gtk::Window) {
+	let name = gtk::Entry::builder().activates_default(true).build();
+	let kind = gtk::DropDown::from_strings(&["Program", "Function"]);
+	let access = gtk::DropDown::from_strings(&program::ACCESS);
+	let rows = [
+		("Name:", name.upcast_ref::<gtk::Widget>()),
+		("Type:", kind.upcast_ref()),
+		("Library Access:", access.upcast_ref()),
+	];
+	if !named(tab, win, "New", &rows, &name, "Name").await {
+		return;
+	}
+	let kind = if kind.selected() == 1 {
+		BlockKind::Func
+	} else {
+		BlockKind::Prgm
+	};
+	let access = program::access_of(access.selected());
+	add(tab, name.text().trim(), kind, "New Program", |pane| {
+		// TI stores the new, empty program at once (one empty body line); its header then shows no `*`.
+		let body = ProgramEdit::SetBody {
+			params: String::new(),
+			body: vec![String::new()],
+		};
+		[ProgramEdit::SetAccess(access), body, ProgramEdit::Store]
+			.map(|edit| Edit::Program { pane, edit })
+			.to_vec()
+	});
+}
+
+/// Shows a dialog of `rows` until its `name` field, called `field` in the messages, holds a name that is free.
+/// `false` for Cancel.
+async fn named(
+	tab: &DocTab,
+	win: &gtk::Window,
+	title: &str,
+	rows: &[(&str, &gtk::Widget)],
+	name: &gtk::Entry,
+	field: &str,
+) -> bool {
+	loop {
+		let fields = grid(rows);
+		let ok = confirm(win, title, &fields, ("OK", true)).await;
+		// The fields go into the next dialog when the name is refused.
+		rows.iter().for_each(|(_, w)| fields.remove(*w));
+		if !ok {
+			return false;
+		}
+		if name_ok(tab, win, name.text().trim(), field).await {
+			return true;
+		}
 	}
 }
 
 /// Import...: a library's function or program becomes one of the problem, under a name of its own.
-async fn import(tab: &DocTab, win: &gtk::Window, beside: bool) {
+async fn import(tab: &DocTab, win: &gtk::Window) {
 	let places = std::rc::Rc::new(libraries());
 	if places.is_empty() {
 		dialogs::ask(win, "Import", "No library documents found.", &["OK"], 0).await;
@@ -474,35 +555,22 @@ async fn import(tab: &DocTab, win: &gtk::Window, beside: bool) {
 	};
 	propose(&name);
 	name.connect_selected_item_notify(propose);
-	let source = loop {
-		let fields = grid(&[
-			("Library Name:", place.upcast_ref()),
-			("Name:", name.upcast_ref()),
-			("Import As:", to.upcast_ref()),
-		]);
-		let ok = confirm(win, "Import", &fields, ("OK", true)).await;
-		// The fields go into the next dialog when the name is refused.
-		[place.upcast_ref::<gtk::Widget>(), name.upcast_ref(), to.upcast_ref()]
-			.into_iter()
-			.for_each(|w| fields.remove(w));
-		if !ok {
-			return;
-		}
-		if name_ok(tab, win, to.text().trim(), "Import As").await {
-			break chosen(&places, &place, &name).map(|(_, v)| v.clone());
-		}
-	};
-	let Some(v) = source else { return };
-	let Some(body) = v.editor_lines() else { return };
-	let edits = vec![
-		ProgramEdit::SetAccess(v.access()),
-		ProgramEdit::SetBody {
-			params: v.params.clone().unwrap_or_default(),
-			body,
-		},
-		ProgramEdit::Store,
+	let rows = [
+		("Library Name:", place.upcast_ref::<gtk::Widget>()),
+		("Name:", name.upcast_ref()),
+		("Import As:", to.upcast_ref()),
 	];
-	add(tab, to.text().trim(), block_kind(&v), beside, "Import Program", edits);
+	if !named(tab, win, "Import", &rows, &to, "Import As").await {
+		return;
+	}
+	if let Some((_, v)) = chosen(&places, &place, &name) {
+		let v = Variable {
+			name: to.text().trim().to_owned(),
+			flags: sym::with_access(0, v.access()),
+			..v.clone()
+		};
+		add_stored(tab, &v, "Import Program", true);
+	}
 }
 
 /// TI's checks of a new name; shows the refusal.
@@ -523,41 +591,42 @@ async fn name_ok(tab: &DocTab, win: &gtk::Window, name: &str, field: &str) -> bo
 /// Create Copy...: the editor's program under another name, with its library access and never locked.
 pub async fn create_copy(v: ProgramView, win: &gtk::Window) {
 	let Some((tab, p)) = v.stored() else { return };
+	let from = gtk::Entry::builder().text(&p.name).sensitive(false).build();
 	let to = gtk::Entry::builder()
 		.text(free_name(&p.name, |n| taken(&tab, n)))
 		.activates_default(true)
 		.build();
-	loop {
-		let fields = grid(&[
-			(
-				"Name:",
-				gtk::Label::builder().label(&p.name).xalign(0.0).build().upcast_ref(),
-			),
-			("Save As:", to.upcast_ref()),
-		]);
-		let ok = confirm(win, "Create Copy", &fields, ("OK", true)).await;
-		fields.remove(&to);
-		if !ok {
-			return;
-		}
-		if name_ok(&tab, win, to.text().trim(), "Name").await {
-			break;
-		}
-	}
-	let mut edits = vec![
-		ProgramEdit::SetAccess(p.access),
-		ProgramEdit::SetBody {
-			params: p.params.clone(),
-			body: p.body.clone(),
-		},
+	let rows = [
+		("Name:", from.upcast_ref::<gtk::Widget>()),
+		("Save As:", to.upcast_ref()),
 	];
-	if nspire_basic::check(p.kind, &p.body).is_ok() {
-		edits.push(ProgramEdit::Store);
+	if !named(&tab, win, "Create Copy", &rows, &to, "Name").await {
+		return;
 	}
-	add(&tab, to.text().trim(), p.kind, false, "Create Copy", edits);
+	let name = to.text().trim().to_owned();
+	if program::check_syntax(&p).is_err() {
+		// It cannot be stored yet: the copy has the text only.
+		let (params, body) = (p.params, p.body);
+		let edits = [ProgramEdit::SetAccess(p.access), ProgramEdit::SetBody { params, body }];
+		add(&tab, &name, p.kind, "Create Copy", |pane| {
+			edits.map(|edit| Edit::Program { pane, edit }).to_vec()
+		});
+		return;
+	}
+	let kind = match p.kind {
+		BlockKind::Func => VarKind::Function,
+		BlockKind::Prgm => VarKind::Program,
+	};
+	let copy = Variable {
+		params: Some(p.params.clone()),
+		flags: sym::with_access(0, p.access),
+		..Variable::new(&name, kind, &p.value())
+	};
+	add_stored(&tab, &copy, "Create Copy", true);
 }
 
-/// Close: the editor leaves the page; changes not stored are stored, dropped or kept first.
+/// Close: the editor leaves its page, a page of its own goes too, and the application it was opened from is active
+/// again. Changes not stored are stored, dropped or kept first.
 pub async fn close(v: ProgramView, win: &gtk::Window) {
 	let Some((tab, p)) = v.stored() else { return };
 	if p.dirty {
@@ -579,7 +648,24 @@ pub async fn close(v: ProgramView, win: &gtk::Window) {
 			return;
 		}
 	}
-	tab.delete_app();
+	let (closed, back) = (tab.active_pane(), back(&tab));
+	let page = closed.page_id();
+	let pages = tab.doc.borrow().problem(closed.problem).map_or(1, |p| p.page_count());
+	let alone = tab.pane_count() == 1 && pages > 1;
+	if alone {
+		tab.apply(Edit::DeletePage { page });
+	} else {
+		tab.delete_app();
+	}
+	// What stood after the editor moved up.
+	if let Some(mut pane) = back {
+		if alone && pane.page > page.page {
+			pane.page -= 1;
+		} else if pane.page_id() == page && pane.pane > closed.pane {
+			pane.pane -= 1;
+		}
+		show(&tab, pane);
+	}
 	tab.focus_page();
 }
 

@@ -289,105 +289,8 @@ async fn dialog(
 	rx.recv().await.ok().flatten()
 }
 
-/// Insert ▸ Program Editor ▸ New... and the page list's `Add Program Editor ▸ New...`: TI's New dialog (Name, Type,
-/// Library Access), then a Program Editor for the new program or function, `beside` the Calculator or on a page.
-pub async fn new_program(tab: DocTab, beside: bool) {
-	let Some(w) = tab.window() else { return };
-	let (tx, rx) = async_channel::bounded::<Option<(String, u32, u32)>>(1);
-	let dlg = gtk::Window::builder()
-		.title("New")
-		.transient_for(&w.win)
-		.modal(true)
-		.resizable(false)
-		.build();
-	let name = gtk::Entry::builder().hexpand(true).activates_default(true).build();
-	let kind = gtk::DropDown::from_strings(&["Program", "Function"]);
-	let access = gtk::DropDown::from_strings(&ACCESS);
-	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(8).build();
-	for (i, (label, widget)) in [
-		("Name:", name.upcast_ref::<gtk::Widget>()),
-		("Type:", kind.upcast_ref()),
-		("Library Access:", access.upcast_ref()),
-	]
-	.into_iter()
-	.enumerate()
-	{
-		let i = i32::try_from(i).unwrap_or(0);
-		grid.attach(&gtk::Label::builder().label(label).xalign(0.0).build(), 0, i, 1, 1);
-		grid.attach(widget, 1, i, 1, 1);
-	}
-	let ok = gtk::Button::with_label("OK");
-	let cancel = gtk::Button::with_label("Cancel");
-	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-	bar.set_halign(gtk::Align::End);
-	bar.append(&ok);
-	bar.append(&cancel);
-	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-	body.set_margin_top(12);
-	body.set_margin_bottom(12);
-	body.set_margin_start(12);
-	body.set_margin_end(12);
-	body.append(&grid);
-	body.append(&bar);
-	dlg.set_child(Some(&body));
-	dlg.set_default_widget(Some(&ok));
-	let (t, n) = (tx.clone(), name.clone());
-	ok.connect_clicked(move |b| {
-		let _ = t.try_send(Some((n.text().trim().to_owned(), kind.selected(), access.selected())));
-		super::dialogs::close_window(b);
-	});
-	let t = tx.clone();
-	cancel.connect_clicked(move |b| {
-		let _ = t.try_send(None);
-		super::dialogs::close_window(b);
-	});
-	dlg.connect_close_request(move |_| {
-		let _ = tx.try_send(None);
-		glib::Propagation::Proceed
-	});
-	super::dialogs::add_escape(&dlg);
-	dlg.present();
-	name.grab_focus();
-	let Some(Some((name, kind, access))) = rx.recv().await.ok() else {
-		return;
-	};
-	let problem = tab.page().problem;
-	let taken = tab
-		.doc
-		.borrow()
-		.problem(problem)
-		.map(|p| p.variables())
-		.unwrap_or_default()
-		.iter()
-		.any(|v| nspire_doc::sym::same_name(&v.name, &name));
-	let refusal = if name.is_empty() {
-		Some("\"Name\" field is empty")
-	} else if !nspire_doc::sym::valid_name(&name) {
-		Some("Name is invalid")
-	} else if taken {
-		Some("Name already in use. Choose a different name.")
-	} else {
-		None
-	};
-	if let Some(message) = refusal {
-		super::dialogs::ask(&w.win, "Input Error", message, &["OK"], 0).await;
-		return;
-	}
-	let kind = if kind == 1 { BlockKind::Func } else { BlockKind::Prgm };
-	// TI stores the new, empty program at once (one empty body line); its header then shows no `*`.
-	let edits = vec![
-		ProgramEdit::SetAccess(access_of(access)),
-		ProgramEdit::SetBody {
-			params: String::new(),
-			body: vec![String::new()],
-		},
-		ProgramEdit::Store,
-	];
-	super::progactions::add(&tab, &name, kind, beside, "New Program", edits);
-}
-
 /// TI's Library Access choices, in the order of its drop-down.
-const ACCESS: [&str; 3] = ["None", "LibPriv", "LibPub (Show in Catalog)"];
+pub(super) const ACCESS: [&str; 3] = ["None", "LibPriv", "LibPub (Show in Catalog)"];
 
 fn access_index(a: Option<LibraryAccess>) -> u32 {
 	match a {
@@ -397,7 +300,7 @@ fn access_index(a: Option<LibraryAccess>) -> u32 {
 	}
 }
 
-fn access_of(i: u32) -> Option<LibraryAccess> {
+pub(super) fn access_of(i: u32) -> Option<LibraryAccess> {
 	match i {
 		1 => Some(LibraryAccess::Private),
 		2 => Some(LibraryAccess::Public),
@@ -514,45 +417,25 @@ async fn form(
 	rx.recv().await.ok().flatten()
 }
 
-/// Words TI's editor shows in blue: the block, control and I/O statements.
-const BLUE_WORDS: &[&str] = &[
-	"define",
-	"prgm",
-	"endprgm",
-	"func",
-	"endfunc",
-	"if",
-	"then",
-	"else",
-	"elseif",
-	"endif",
-	"for",
-	"endfor",
-	"while",
-	"endwhile",
-	"loop",
-	"endloop",
-	"try",
-	"endtry",
-	"cycle",
-	"exit",
-	"goto",
-	"lbl",
-	"return",
-	"stop",
-	"local",
-	"disp",
-	"dispat",
-	"request",
-	"requeststr",
-	"text",
-	"clrerr",
-	"passerr",
-	"delvar",
-	"input",
-	"inputstr",
-	"getkey",
-];
+/// Words TI's editor shows in blue: control, input and output. Other built-in names are upright.
+const BLUE_WORDS: &str = "define local if then else elseif endif for endfor while endwhile loop endloop try endtry \
+                          cycle exit goto lbl disp dispat request requeststr text getkey send get getstr \
+                          refreshprobevars";
+
+/// The built-in names in lowercase, from the Catalog.
+static BUILT_IN: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
+	let word = |r: crate::model::catalog::Row| {
+		let name: String = r
+			.name
+			.chars()
+			.take_while(|c| c.is_alphanumeric() || *c == '_')
+			.collect();
+		name.to_lowercase()
+	};
+
+	let catalog = crate::model::catalog::catalog().into_iter().map(word);
+	catalog.filter(|w| w.len() > 1).collect()
+});
 
 /// Characters of a `Request` or `Text` prompt the dialog shows: a few screens.
 const PROMPT_CHARS: usize = 4000;
@@ -579,7 +462,8 @@ pub struct ViewInner {
 	tab: WeakTab,
 	pane: PaneId,
 	name: String,
-	kind: BlockKind,
+	/// `Prgm` or `Func` and its end word.
+	block: [gtk::Label; 2],
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
 	/// The first and last line edited since the last colouring.
@@ -611,13 +495,12 @@ fn access_word(access: Option<LibraryAccess>) -> &'static str {
 impl ProgramView {
 	/// The view of `p` on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, p: &Program) -> ProgramView {
-		let editable = !tab.is_read_only();
-		let (open, close) = match p.kind {
-			BlockKind::Func => ("Func", "EndFunc"),
-			BlockKind::Prgm => ("Prgm", "EndPrgm"),
-		};
-		let locked = super::progactions::is_locked(&tab.doc.borrow(), pane.problem, &p.name);
-		let header = gtk::Label::builder().label(header_text(p, locked)).xalign(0.0).build();
+		let block = match p.kind {
+			BlockKind::Func => ["Func", "EndFunc"],
+			BlockKind::Prgm => ["Prgm", "EndPrgm"],
+		}
+		.map(fixed_label);
+		let header = gtk::Label::builder().xalign(0.0).build();
 		header.add_css_class("python-name");
 		let lines = gtk::Label::new(None);
 		lines.add_css_class("python-name");
@@ -625,15 +508,12 @@ impl ProgramView {
 		header.set_hexpand(true);
 		top.append(&header);
 		top.append(&lines);
-		let params = gtk::Entry::builder()
-			.text(&p.params)
-			.has_frame(false)
-			.editable(editable)
-			.build();
+		let params = gtk::Entry::builder().text(&p.params).has_frame(false).build();
 		params.add_css_class("monospace");
+		params.add_css_class("program-params");
 		// As wide as its text, as TI's header field.
 		let fit = |e: &gtk::Entry| {
-			let n = i32::try_from(e.text().chars().count()).unwrap_or(0).max(1) + 1;
+			let n = i32::try_from(e.text().chars().count()).unwrap_or(0).max(1);
 			e.set_width_chars(n);
 			e.set_max_width_chars(n);
 		};
@@ -654,20 +534,16 @@ impl ProgramView {
 		buffer.set_text(&p.body.join("\n"));
 		buffer.set_enable_undo(false);
 		buffer.place_cursor(&buffer.start_iter());
-		let view = gtk::TextView::builder()
-			.buffer(&buffer)
-			.monospace(true)
-			.editable(editable)
-			.left_margin(6)
-			.build();
+		let view = gtk::TextView::builder().buffer(&buffer).monospace(true).build();
+		view.add_css_class("program-body");
 		view.update_property(&[gtk::accessible::Property::Label("Program body")]);
 		let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		page.set_margin_start(6);
 		page.set_margin_top(6);
 		page.append(&define);
-		page.append(&fixed_label(open));
+		page.append(&block[0]);
 		page.append(&view);
-		page.append(&fixed_label(close));
+		page.append(&block[1]);
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		root.append(&top);
 		root.append(&gtk::ScrolledWindow::builder().child(&page).vexpand(true).build());
@@ -681,11 +557,12 @@ impl ProgramView {
 			tab: tab.downgrade(),
 			pane,
 			name: p.name.clone(),
-			kind: p.kind,
+			block,
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
 			edited: Cell::new(None),
 		}));
+		v.show_program(tab, p);
 		v.show_position();
 		v.colour(0, i32::MAX);
 		super::notes::keep_xml_chars(&v.buffer);
@@ -758,6 +635,13 @@ impl ProgramView {
 		});
 		v.root.add_controller(keys);
 		let focus = gtk::EventControllerFocus::new();
+		let weak = Rc::downgrade(&v.0);
+		focus.connect_enter(move |_| {
+			// A Calculator beside it may have locked the program.
+			if let Some(v) = weak.upgrade() {
+				ProgramView(v).refresh_header();
+			}
+		});
 		let weak = Rc::downgrade(&v.0);
 		focus.connect_leave(move |_| {
 			if let Some(v) = weak.upgrade() {
@@ -957,22 +841,29 @@ impl ProgramView {
 
 	fn refresh_header(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
-		if let Ok(App::Program(p)) = tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			let locked = super::progactions::is_locked(&tab.doc.borrow(), self.pane.problem, &p.name);
-			self.header.set_label(&header_text(&p, locked));
+		let app = tab.doc.borrow().pane(self.pane).and_then(|p| p.app());
+		if let Ok(App::Program(p)) = app {
+			self.show_program(&tab, &p);
 		}
+	}
+
+	/// The parts of the view that follow the document: the header, the block's words, and no typing in a locked
+	/// program.
+	fn show_program(&self, tab: &DocTab, p: &Program) {
+		let locked = super::progactions::is_locked(&tab.doc.borrow(), self.pane.problem, &p.name);
+		self.header.set_label(&header_text(p, locked));
+		self.block.iter().for_each(|l| l.set_visible(!p.expression));
+		let editable = !locked && !tab.is_read_only();
+		self.view.set_editable(editable);
+		self.params.set_editable(editable);
 	}
 
 	/// Check Syntax & Store (Ctrl+B), or Check Syntax alone: TI's message with the cursor on the line, else the
 	/// definition goes to the problem's variables. `true` when the program passed (and was stored).
 	pub fn check(&self, store: bool) -> bool {
-		let Some(tab) = self.tab.upgrade() else { return false };
-		if tab.is_read_only() {
-			return false;
-		}
-		self.flush();
+		let Some((tab, p)) = self.stored() else { return false };
 		let Some(w) = tab.window() else { return false };
-		match nspire_basic::check(self.kind, &self.body()) {
+		match check_syntax(&p) {
 			Err(e) => {
 				if let Some(it) = e
 					.line
@@ -995,7 +886,10 @@ impl ProgramView {
 			}
 			Ok(_) => {
 				if super::progactions::is_locked(&tab.doc.borrow(), self.pane.problem, &self.name) {
-					super::dialogs::show_error(w.win.upcast_ref(), LOCKED.to_owned());
+					// TI says nothing while there is nothing to store.
+					if p.dirty {
+						super::dialogs::show_error(w.win.upcast_ref(), LOCKED.to_owned());
+					}
 					return false;
 				}
 				let edit = Edit::Program {
@@ -1014,10 +908,10 @@ impl ProgramView {
 	/// Run (Ctrl+R): stores the program, then puts `name()` on the entry line of the page's Calculator, or of a
 	/// Calculator added on the next page.
 	pub fn run(&self) {
-		if !self.check(true) {
+		let Some((tab, p)) = self.stored() else { return };
+		if p.dirty && !self.check(true) {
 			return;
 		}
-		let Some(tab) = self.tab.upgrade() else { return };
 		let calc = tab.program_view().1.or_else(|| {
 			tab.insert_app(nspire_doc::NewApp::Calculator);
 			tab.calc_view()
@@ -1251,8 +1145,8 @@ impl ProgramView {
 	}
 }
 
-/// TI's colours on lines `from..=to` of a program: statement words blue, relations red, strings green, comments grey,
-/// names italic. A dark theme gets lighter shades of the same colours.
+/// TI's colours on lines `from..=to` of a program: control and I/O words blue, operators red, strings green, comments
+/// grey, the user's names italic. A dark theme gets lighter shades of the same colours.
 pub(super) fn colour(view: &gtk::TextView, from: i32, to: i32) {
 	let b = &view.buffer();
 	let table = b.tag_table();
@@ -1261,7 +1155,7 @@ pub(super) fn colour(view: &gtk::TextView, from: i32, to: i32) {
 	let shade = |light, dark_shade| if dark { dark_shade } else { light };
 	for (name, colour) in [
 		("word", shade("#0000fe", "#7aa2ff")),
-		("relation", shade("#ff0001", "#ff6b6b")),
+		("operator", shade("#ff0001", "#ff6b6b")),
 		("string", shade("#008000", "#6fcf6f")),
 		("comment", shade("#808080", "#9a9a9a")),
 	] {
@@ -1302,16 +1196,14 @@ pub(super) fn colour(view: &gtk::TextView, from: i32, to: i32) {
 					.take_while(|c| c.is_alphanumeric() || **c == '_')
 					.count();
 				let word = chars[i..i + n].iter().collect::<String>().to_lowercase();
-				(
-					n,
-					Some(if BLUE_WORDS.contains(&word.as_str()) {
-						"word"
-					} else {
-						"name"
-					}),
-				)
-			} else if "=<>≠≤≥".contains(c) {
-				(1, Some("relation"))
+				let tag = if BLUE_WORDS.split_whitespace().any(|w| w == word) {
+					Some("word")
+				} else {
+					(!BUILT_IN.contains(&word)).then_some("name")
+				};
+				(n, tag)
+			} else if "=<>≠≤≥→+-−*·/".contains(c) || (c == ':' && chars.get(i + 1) == Some(&'=')) {
+				(1, Some("operator"))
 			} else {
 				(1, None)
 			};
@@ -1321,6 +1213,14 @@ pub(super) fn colour(view: &gtk::TextView, from: i32, to: i32) {
 			}
 			i += len;
 		}
+	}
+}
+
+/// TI's Check Syntax for what the editor holds.
+pub(super) fn check_syntax(p: &Program) -> Result<(), nspire_basic::Error> {
+	match p.body.as_slice() {
+		[line] if p.expression => nspire_basic::check(p.kind, &[format!("Return {line}")]),
+		body => nspire_basic::check(p.kind, body),
 	}
 }
 

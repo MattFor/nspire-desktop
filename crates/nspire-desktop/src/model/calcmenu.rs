@@ -558,9 +558,9 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Program Editor",
 				&[
-					Action("New...", "calc-program-new"),
-					Action("Open...", "calc-program-open"),
-					Action("Import...", "calc-program-import"),
+					Action("New...", "insert-program"),
+					Action("Open...", "program-open"),
+					Action("Import...", "program-import"),
 					Action("View...", "program-view"),
 				],
 			),

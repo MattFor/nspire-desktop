@@ -650,7 +650,10 @@ impl DocTab {
 			pane: n,
 		};
 		let ok = match self.free_slots(n) {
-			Some((layout, slots)) => self.fill_slot(Edit::PasteApp { pane, app }, layout, slots, "Paste"),
+			Some((layout, slots)) => {
+				let edits = vec![Edit::PasteApp { pane, app }, Edit::SetLayout { page: p, layout }];
+				self.fill_slot(edits, layout, slots, "Paste")
+			}
 			None if n == 0 => self.apply(Edit::PasteApp { pane, app }),
 			None => false,
 		};
@@ -667,16 +670,15 @@ impl DocTab {
 			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)))
 	}
 
-	/// Put an application into the next free pane with `edit`, keeping `layout` of `slots` panes. TI drops the
-	/// applications a card's layout has no slot for, and keeps empty slots.
-	fn fill_slot(&self, edit: Edit, layout: Layout, slots: usize, label: &str) -> bool {
-		let p = self.page.get();
+	/// Put an application into the next free pane with `edits`, which also set `layout` of `slots` panes: TI drops
+	/// the applications a card's layout has no slot for, and keeps empty slots.
+	fn fill_slot(&self, edits: Vec<Edit>, layout: Layout, slots: usize, label: &str) -> bool {
 		let n = self.pane_count();
 		if n + 1 == slots {
 			self.pending.set(None);
 		}
 		let before = self.active.replace(n);
-		let ok = self.transaction(label, vec![edit, Edit::SetLayout { page: p, layout }], None, false);
+		let ok = self.transaction(label, edits, None, false);
 		if !ok {
 			self.active.set(before);
 			self.pending.set(Some(layout));
@@ -1279,7 +1281,8 @@ impl DocTab {
 				page: p.page,
 				pane: n,
 			};
-			self.fill_slot(Edit::InsertApp { pane, app }, layout, slots, "Add Application");
+			let edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page: p, layout }];
+			self.fill_slot(edits, layout, slots, "Add Application");
 			self.focus_page();
 		} else if n == 0 {
 			self.apply(Edit::InsertApp {
@@ -1300,6 +1303,47 @@ impl DocTab {
 				self.go_to(at);
 			}
 		}
+	}
+
+	/// Puts `app` on the page beside its applications, as TI's Program Editor commands do; a full page gets a new
+	/// page after it. The edits that `more` makes for the new pane belong to the same undo step.
+	pub fn add_beside(&self, app: NewApp, label: &str, more: impl FnOnce(PaneId) -> Vec<Edit>) -> bool {
+		if self.is_read_only() {
+			return false;
+		}
+		self.flush();
+		let (page, n) = (self.page.get(), self.pane_count());
+		let grown = [
+			(Layout::SINGLE, 1),
+			(Layout::LEFT_RIGHT, 2),
+			(Layout::TALL_LEFT, 3),
+			(Layout::FOUR, 4),
+		];
+		let Some((layout, slots)) = self.free_slots(n).or_else(|| grown.get(n).copied()) else {
+			let at = PageId {
+				page: page.page + 1,
+				..page
+			};
+			let mut edits = vec![Edit::AddPage { at, app: Some(app) }];
+			edits.extend(more(PaneId {
+				problem: at.problem,
+				page: at.page,
+				pane: 0,
+			}));
+			let ok = self.transaction(label, edits, None, false);
+			if ok {
+				self.go_to(at);
+			}
+			return ok;
+		};
+		let pane = PaneId {
+			problem: page.problem,
+			page: page.page,
+			pane: n,
+		};
+		let mut edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page, layout }];
+		edits.extend(more(pane));
+		self.fill_slot(edits, layout, slots, label)
 	}
 
 	/// Edit ▸ Page Layout ▸ Delete Page. The last page of a problem deletes the problem; the document's last page

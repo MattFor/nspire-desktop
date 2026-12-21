@@ -1906,7 +1906,7 @@ fn a_program_editor_opens_a_stored_program() {
 		},
 		Variable {
 			params: Some("x".into()),
-			..Variable::new("f", VarKind::Function, "x+1")
+			..Variable::new("f", VarKind::Function, "x^2+1")
 		},
 	] {
 		doc.apply(Edit::SetVariable {
@@ -1915,7 +1915,7 @@ fn a_program_editor_opens_a_stored_program() {
 		})
 		.unwrap();
 	}
-	let mut open = |page: usize, name: &str| {
+	let open = |doc: &mut Document, page: usize, name: &str| {
 		let at = PageId { problem: 0, page };
 		let app = NewApp::Program {
 			name: name.into(),
@@ -1937,18 +1937,30 @@ fn a_program_editor_opens_a_stored_program() {
 		};
 		(p, pane)
 	};
-	let (p, two) = open(1, "two");
+	let (p, two) = open(&mut doc, 1, "two");
 	assert_eq!(
 		(p.params.as_str(), p.body.as_slice(), p.dirty),
 		("a,b", &lines[..], false)
 	);
 	assert_eq!(p.access, Some(LibraryAccess::Public));
-	// A function without a block gets one, which is not stored yet.
-	let (p, _) = open(2, "f");
+	// A function of one expression keeps that form, until it has a second line.
+	let (p, f) = open(&mut doc, 2, "f");
 	assert_eq!(
-		(p.kind, p.body, p.dirty),
-		(BlockKind::Func, vec!["Return x+1".into()], true)
+		(p.kind, p.expression, p.body, p.dirty),
+		(BlockKind::Func, true, vec!["x^2+1".into()], false)
 	);
+	assert_eq!(p.stored.as_deref(), Some("Define f(x)=\nx^(2)+1"));
+	let body = ["If x=0", "x^3"];
+	for lines in [&body[1..], &body[..]] {
+		let body = lines.iter().map(|l| (*l).to_owned()).collect();
+		let params = "x".into();
+		for edit in [ProgramEdit::SetBody { params, body }, ProgramEdit::Store] {
+			doc.apply(Edit::Program { pane: f, edit }).unwrap();
+		}
+		let v = doc.problem(0).unwrap().variable("f").unwrap();
+		let block = "Func\r:If x=0\r:x^3\r:EndFunc";
+		assert_eq!(v.value, if lines.len() == 1 { "x^3" } else { block });
+	}
 	// The editor of a locked program cannot store, and its variable stays as it was.
 	let before = doc.problem(0).unwrap().variable("two");
 	let refused = doc.apply(Edit::Program {

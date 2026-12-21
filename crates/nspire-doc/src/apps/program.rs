@@ -15,6 +15,8 @@ pub struct Program {
 	pub name: String,
 	/// `Prgm` or `Func`.
 	pub kind: BlockKind,
+	/// A function of one expression, `f(x)=x+1`: no `Func` … `EndFunc` around its one line.
+	pub expression: bool,
 	/// Library access (`pe:visibility`, absent outside libraries).
 	pub access: Option<LibraryAccess>,
 	/// Parameter list as typed, e.g. `a,b`.
@@ -40,8 +42,7 @@ pub enum ProgramEdit {
 	/// Stores the editor's definition: `pe:laststoredexpr` and the problem variable; clears the dirty mark.
 	/// Syntax checking belongs to the interpreter, before this edit.
 	Store,
-	/// Takes the stored definition into the editor (TI's Open): nothing is left to store, except for a function
-	/// that gets its block here.
+	/// Takes the stored definition into the editor (TI's Open): nothing is left to store.
 	Load,
 	/// Changes the library access (TI's Change Library Access); takes effect in `sym` at the next store.
 	SetAccess(Option<LibraryAccess>),
@@ -230,29 +231,38 @@ fn text_leaf(text: &str, attrs: &str) -> String {
 	}
 }
 
-/// (params, body) from the editor tree.
-fn from_editor(editor: &str) -> Option<(String, Vec<String>)> {
+/// (params, body, whether it is one expression) from the editor tree.
+fn from_editor(editor: &str) -> Option<(String, Vec<String>, bool)> {
 	let doc = parse_inner(editor, "pe:editor").ok()?;
 	let statement = find_node(&doc.root, &|e| named(e, "0mlstatement"))?;
-	let header = text_of(statement.elements().find(|e| named(e, "0el"))?);
+	let mut rows = statement.elements().filter(|e| named(e, "0el"));
+	let header = text_of(rows.next()?);
 	let params = header
 		.split_once('(')
 		.and_then(|(_, r)| r.rsplit_once(')'))
 		.map(|(p, _)| p.to_owned())?;
-	let block = find_node(statement, &|e| named(e, "0prgm") || named(e, "0func"))?;
-	let body = block.elements().filter(|e| named(e, "0el")).map(text_of).collect();
-	Some((params, body))
+	Some(
+		match find_node(statement, &|e| named(e, "0prgm") || named(e, "0func")) {
+			Some(block) => {
+				let body = block.elements().filter(|e| named(e, "0el")).map(text_of).collect();
+				(params, body, false)
+			}
+			None => (params, vec![text_of(rows.next()?)], true),
+		},
+	)
 }
 
-/// (params, body) from a stored definition `Define name(params)=\nPrgm\r:…\r:EndPrgm`.
-fn from_stored(stored: &str) -> Option<(String, Vec<String>)> {
+/// The same from a stored definition `Define name(params)=\nPrgm\r:…\r:EndPrgm`.
+fn from_stored(stored: &str) -> Option<(String, Vec<String>, bool)> {
 	let (header, block) = stored.split_once('=')?;
 	let params = header
 		.split_once('(')
 		.and_then(|(_, r)| r.rsplit_once(')'))
 		.map(|(p, _)| p.to_owned())?;
-	match nspire_math::parse(block.trim_start_matches(['\n', '\r'])) {
-		Ok(MathNode::Block { lines, .. }) => Some((params, lines)),
+	let block = block.trim_start_matches(['\n', '\r']);
+	match nspire_math::parse(block) {
+		Ok(MathNode::Block { lines, .. }) => Some((params, lines, false)),
+		Ok(_) => Some((params, vec![block.to_owned()], true)),
 		_ => None,
 	}
 }
@@ -272,7 +282,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Program, Error> {
 		_ => None,
 	};
 	let stored = text("laststoredexpr").filter(|s| !s.is_empty());
-	let (params, body) = text("editor")
+	let (params, body, expression) = text("editor")
 		.as_deref()
 		.and_then(from_editor)
 		.or_else(|| stored.as_deref().and_then(from_stored))
@@ -280,6 +290,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Program, Error> {
 	Ok(Program {
 		name: text("name").unwrap_or_default(),
 		kind,
+		expression: expression && kind == BlockKind::Func,
 		access,
 		params,
 		body,
@@ -289,26 +300,43 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Result<Program, Error> {
 }
 
 /// The editor tree in TI's layout: the read-only `Define … name(params)=` header, then one row per body line.
-fn editor_tree(name: &str, access: Option<LibraryAccess>, kind: BlockKind, params: &str, body: &[String]) -> String {
+fn editor_tree(p: &Program) -> String {
 	let leaf = text_leaf;
-	let block = match kind {
-		BlockKind::Func => "0func",
-		BlockKind::Prgm => "0prgm",
-	};
-	let mut lines: String = body.iter().map(|l| row(l)).collect();
+	let hidden = leaf("", " hide=\"1\"");
+	let mut lines: String = p.body.iter().map(|l| row(l)).collect();
 	if lines.is_empty() {
 		lines = format!("<node name=\"0el\">{}</node>", leaf("", ""));
 	}
-	let hidden = leaf("", " hide=\"1\"");
+	if !p.expression {
+		let block = match p.kind {
+			BlockKind::Func => "0func",
+			BlockKind::Prgm => "0prgm",
+		};
+		lines =
+			format!("<node name=\"0el\">{hidden}<node name=\"{block}\" readonly=\"1\">{lines}</node>{hidden}</node>");
+	}
 	format!(
 		"<r2dtotree><node name=\"0el\">{hidden}<node name=\"0mlstatement\"><node name=\"0el\">{}<leaf name=\"0paren\" \
 		 readonly=\"1\" data=\"0\">(</leaf>{}<leaf name=\"0paren\" readonly=\"1\" data=\"2147483648\">)</leaf>{}</node>\\:\
-		 <node name=\"0el\">{hidden}<node name=\"{block}\" readonly=\"1\">{lines}</node>{hidden}</node></node>{hidden}\
-		 </node></r2dtotree>",
-		leaf(&format!("Define {}{name}", visibility(access)), " readonly=\"1\""),
-		leaf(params, ""),
+		 {lines}</node>{hidden}</node></r2dtotree>",
+		leaf(&format!("Define {}{}", visibility(p.access), p.name), " readonly=\"1\""),
+		leaf(&p.params, ""),
 		leaf("=", " readonly=\"1\""),
 	)
+}
+
+impl Program {
+	/// The variable's value: what follows `Define name(…)=`, the block or the one expression.
+	pub fn value(&self) -> String {
+		self.value_of(&self.body)
+	}
+
+	fn value_of(&self, body: &[String]) -> String {
+		match body {
+			[line] if self.expression => line.clone(),
+			_ => sym::block_value(self.kind, body),
+		}
+	}
 }
 
 fn check_program(name: &str, params: &str, body: &[String]) -> Result<(), Error> {
@@ -327,12 +355,22 @@ fn check_program(name: &str, params: &str, body: &[String]) -> Result<(), Error>
 pub(crate) fn new_widget(w: Element, ns: &Ns, name: &str, kind: BlockKind) -> Result<Element, Error> {
 	check_program(name, "", &[])?;
 	let t = |local: &str, text: &str| ns.text_element(local, text);
+	let program = Program {
+		name: name.to_owned(),
+		kind,
+		expression: false,
+		access: None,
+		params: String::new(),
+		body: Vec::new(),
+		stored: None,
+		dirty: true,
+	};
 	let data = Element::new(&ns.name("data"))
 		.child_with(t("dirty", "1"))
 		.child_with(t("name", name))
 		.child_with(t("type", kind_word(kind)))
 		.child_with(t("laststoredexpr", ""))
-		.child_with(t("editor", &editor_tree(name, None, kind, "", &[])));
+		.child_with(t("editor", &editor_tree(&program)));
 	Ok(w.child_with(data)
 		.child_with(t("mFlags", "1024"))
 		.child_with(t("value", "6")))
@@ -348,6 +386,8 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 		ProgramEdit::SetBody { params, body } => {
 			p.params = params;
 			p.body = body;
+			// More than one line needs a block.
+			p.expression &= p.body.len() == 1;
 		}
 		ProgramEdit::Store => {
 			if previous(&p.name).is_some_and(|v| v.is_locked()) {
@@ -357,10 +397,12 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 		}
 		ProgramEdit::Load => {
 			let v = previous(&p.name).ok_or_else(|| invalid(format!("{} is not stored", p.name)))?;
-			load = v.body_lines().is_some();
-			p.body = v
-				.editor_lines()
-				.ok_or_else(|| invalid(format!("{} is no program", p.name)))?;
+			load = true;
+			(p.body, p.expression) = match (v.body_lines(), v.kind) {
+				(Some(lines), _) => (lines, false),
+				(None, VarKind::Function) => (vec![v.value.clone()], true),
+				_ => return Err(invalid(format!("{} is no program", p.name))),
+			};
 			p.access = v.access();
 			p.kind = if v.kind == VarKind::Function {
 				BlockKind::Func
@@ -374,7 +416,6 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 		ProgramEdit::Rename(n) => p.name = n,
 	}
 	check_program(&p.name, &p.params, &p.body)?;
-	let block = sym::block_value(p.kind, &p.body);
 	if store {
 		let flags = previous(&p.name).map_or(0, |v| v.flags);
 		let var = Variable {
@@ -384,7 +425,7 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 			} else {
 				VarKind::Program
 			},
-			value: block.clone(),
+			value: p.value(),
 			params: Some(p.params.clone()),
 			flags: sym::with_access(flags, p.access),
 		};
@@ -422,17 +463,17 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 			visibility(p.access),
 			p.name,
 			p.params,
-			sym::block_value(p.kind, &raw)
+			p.value_of(&raw)
 		);
 		set(data, "laststoredexpr", &stored, &["type"]);
 	}
 	// Keep TI's own editor tree (format runs, caret) while it still says the same thing.
 	let current = ns.text(data, "editor").unwrap_or_default();
 	let header = format!(">Define {}{}<", visibility(p.access), p.name);
-	let same = current.contains(&header) && from_editor(&current) == Some((p.params.clone(), p.body.clone()));
+	let same =
+		current.contains(&header) && from_editor(&current) == Some((p.params.clone(), p.body.clone(), p.expression));
 	if !same {
-		let editor = editor_tree(&p.name, p.access, p.kind, &p.params, &p.body);
-		set(data, "editor", &editor, &["laststoredexpr", "type"]);
+		set(data, "editor", &editor_tree(&p), &["laststoredexpr", "type"]);
 	}
 	Ok(())
 }
@@ -441,6 +482,19 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 mod tests {
 	use super::*;
 	use crate::xml::parse;
+
+	fn tree(body: &[String]) -> String {
+		editor_tree(&Program {
+			name: "p".into(),
+			kind: BlockKind::Prgm,
+			expression: false,
+			access: None,
+			params: String::new(),
+			body: body.to_vec(),
+			stored: None,
+			dirty: true,
+		})
+	}
 
 	#[test]
 	fn exponents_are_templates() {
@@ -455,9 +509,9 @@ mod tests {
 		]
 		.map(String::from)
 		.to_vec();
-		let tree = editor_tree("p", None, BlockKind::Prgm, "", &lines);
-		assert_eq!(tree.matches("0power").count(), 6);
-		let (_, body) = from_editor(&tree).unwrap();
+		let xml = tree(&lines);
+		assert_eq!(xml.matches("0power").count(), 6);
+		let (_, body, _) = from_editor(&xml).unwrap();
 		assert_eq!(
 			body,
 			[
@@ -471,12 +525,7 @@ mod tests {
 			]
 		);
 		// Stable once normalised.
-		assert_eq!(
-			from_editor(&editor_tree("p", None, BlockKind::Prgm, "", &body))
-				.unwrap()
-				.1,
-			body
-		);
+		assert_eq!(from_editor(&tree(&body)).unwrap().1, body);
 	}
 
 	/// The tree TI 6.3 wrote for a string with a quote in it, formatting left out (oracle).
@@ -492,9 +541,9 @@ mod tests {
 			r#"Disp "not closed"#,
 		]
 		.map(String::from);
-		let tree = editor_tree("p", None, BlockKind::Prgm, "", &lines);
-		assert_eq!(tree.matches("0mline").count(), 5);
-		assert_eq!(from_editor(&tree).unwrap().1, lines);
+		let xml = tree(&lines);
+		assert_eq!(xml.matches("0mline").count(), 5);
+		assert_eq!(from_editor(&xml).unwrap().1, lines);
 	}
 
 	/// The forms TI 6.3 wrote for a program typed as `Disp i^2+1` and stored (oracle).
@@ -588,7 +637,10 @@ mod tests {
 		assert_eq!(v.body_lines().unwrap(), body);
 		assert!(root.to_xml().contains("lib\\\\f(1)"));
 		assert!(apply(&mut root, at, &ns, ProgramEdit::Rename("1x".into())).is_err());
-		assert_eq!(from_stored(p.stored.as_deref().unwrap()).unwrap(), ("n".into(), body));
+		assert_eq!(
+			from_stored(p.stored.as_deref().unwrap()).unwrap(),
+			("n".into(), body, false)
+		);
 		apply(&mut root, at, &ns, ProgramEdit::SetAccess(None)).unwrap();
 		assert!(!root.to_xml().contains("visibility"));
 		assert_eq!(read(root.element(&at).unwrap(), &ns).unwrap().access, None);

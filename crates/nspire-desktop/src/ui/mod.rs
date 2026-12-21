@@ -110,6 +110,8 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .format-bar { padding: 1px 4px; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .python-name { padding: 3px 8px; font-weight: bold; border-bottom: 1px solid alpha(currentColor, 0.12); }
 .status-button { padding: 0 4px; min-height: 0; min-width: 18px; }
+.program-params, .program-params > text { padding: 0; min-height: 0; font-style: italic; }
+.program-body { min-height: 1.3em; }
 .status-entry { padding: 0 4px; min-height: 0; }
 .add-app { min-height: 24px; padding: 1px 16px; }
 .notice { padding: 6px 12px; border-bottom: 1px solid alpha(currentColor, 0.15);

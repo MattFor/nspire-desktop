@@ -2677,15 +2677,15 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
 
 **New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`
 (focused), `Type:` (`Program`, `Function`), `Library Access:` (`None`, `LibPriv`, `LibPub (Show in Catalog)`),
-`OK` and `Cancel`. Down moves to the next field; Right drops a choice list open. Refusals come in a dialog `Input Error`:
-`"Name" field is empty`, `Name is invalid`, `Name already in use. Choose a different name.`
+`OK` and `Cancel`. Down moves to the next field; Right drops a choice list open. Refusals are those of 12.19.1; the dialog
+stays open.
 
 **Editor page [TI].** A header with the name (`*` before it while changes are not stored; a fresh program has
 none) and the line counter at the right: the caret's body line over the number of body lines (`1/1` when fresh,
 `0/1` while the caret is in the `Define` line). Below: `Define name(params)=` with the name in bold, `Prgm` or
 `Func`, the body, `EndPrgm` or `EndFunc`. Enter indents the new line one level inside `If…Then`, `For`, `While`,
 `Loop` and `Try` blocks; an end word, `Else` and `ElseIf` go back to the level of their opening line. Control and
-I/O words are blue, relational operators red, strings green, comments grey, variables italic. The app uses
+I/O words are blue, operators red, strings green, comments grey, variables italic (12.19.1). The app uses
 lighter shades of these colours in a dark theme.
 
 **Check Syntax & Store [TI].** Ctrl+B stores; the header then reads `"name" stored successfully`. `Check Syntax`
@@ -2737,29 +2737,44 @@ reads the folder on first use and again on Refresh Libraries. Objects of one lib
 
 #### 12.19.1 Actions, Hub and Draw, read from TI's code (2026-12-21)
 
-**Other programs [TI].**
+**Other programs [TI].** Seen in a session on 2026-12-21; the rules for names are from TI's code.
 
-- `Open...` drops a list over the middle of the application: the problem's functions, then its programs. A program that has an editor
-  already is shown there. Else a Program Editor opens with the stored definition.
+- `Open...` drops a list over the middle of the page: the problem's functions and programs by name, each with a mark for its kind and a
+  lock on a locked one. A program that has an editor already is shown there. Else a Program Editor opens with the stored definition.
 - `View...` asks `Location:` and `Name:`. `Current Problem` comes first, when the problem has functions or programs; each library with
-  some follows. The definition is then shown read only, with `Edit` and `Cancel`. `Edit` is off for a library object.
+  some follows. The definition is then shown read only under its name, with the line counter, `Edit` and `Cancel`. `Edit` is off for a
+  library object.
 - `Import...` asks `Library Name:`, `Name:` and `Import As:`. The copy keeps the library access of the original and is not locked.
-- `Create Copy...` shows `Name:` and asks `Save As:`. The copy keeps the library access.
+- `Create Copy...` shows `Name:` greyed and asks `Save As:`. The copy keeps the library access.
 - Without a library: `No library documents found.`
 - The proposed name is the name itself while it is free. Else the number at its end counts up in as many digits (`f1`, `f2`, …, `f9`,
   `f0`), or a `1` goes after it. It has at most 15 characters.
 - Refusals: an empty field gives `Input Error`; `Name already in use. Choose a different name.` and the `Invalid name.` text have the
   title `Error`. The dialog stays open.
 
-**Go Back and Close [TI].** `Go Back` shows the application from which the editor was opened, while that is still in the document. `Close`
-deletes the application from the page. With changes that are not stored it asks first, under `Save`: `Do you wish to check the syntax and
-store?`, `Yes`, `No`, `Cancel`. `Yes` on a program with an error leaves the editor open.
+**Place of the editor [TI].** `New...`, `Open...`, `Import...` and `Create Copy...` put the editor on the same page, from every menu. One
+application gets it at its right, two get it at the bottom right, three at the bottom left. A page of four gets a new page after it. One
+Undo takes the whole step back.
 
-**Locked programs [TI].** The header is `(Locked) name`. Check Syntax & Store gives `Variable is locked.`. Close asks `Do you wish to
-discard changes and close?` under `Recent Changes Not Stored`.
+**One-line functions [TI].** A function from `f(x):=x²+1` opens as `Define f(x)=` over `x²+1`, without `Func` and `EndFunc`, and there is
+nothing to store. The app gives it a block when it gets a second line (TI not seen).
 
-**From the Calculator's menu [TI].** `Functions & Programs ▸ Program Editor` has `New...`, `Open...`, `Import...` and `View...`. TI splits the
-page and puts the editor beside the Calculator. From Insert ▸ Program Editor and from an editor it gets a page of its own.
+**Go Back and Close [TI].** `Go Back` shows the application from which the editor was opened, while that is still in the document; else it
+is grey. `Close` deletes the application from the page, and the page when it was alone there. The application from which the editor was
+opened is active then. With changes that are not stored it asks first, under `Save`: `Do you wish to check the syntax and store?`, `Yes`,
+`No`, `Cancel`. `Yes` on a program with an error leaves the editor open.
+
+**Locked programs [TI].** The header is `(Locked) name`. The editor takes no typing, and Ctrl+B does nothing. For a program that was
+locked after a change, Check Syntax & Store gives `Variable is locked.`, and Close asks `Do you wish to discard changes and close?` under
+`Recent Changes Not Stored`.
+
+**Colours [TI].** Blue: `Define` in a body, `Local`, the words of the Control menu, `Disp`, `DispAt`, `Request`, `RequestStr`, `Text`,
+`getKey`, `Send`, `Get`, `GetStr`, `RefreshProbeVars`. Black: every other built-in name, `Return`, `Stop`, `ClrErr`, `PassErr`, `Wait` and
+the Draw words among them, and the `Define` line. Red: `=`, `:=`, `→`, `≤`, `≠`, `+`, `·`. Green: strings. Italic: names of the user.
+
+**Strings in the file [TI].** The editor's tree holds a string as a `0mline` template: quote, a row with the text, quote. In that text a
+quote is one character; the linear text doubles it. A quote in a plain text leaf is a character too: TI shows such a string without its
+colour, and its next Check Syntax & Store makes `""*a*""` of `"a"`.
 
 **Hub [TI].** 278 items: the text of each goes in at the caret, and the caret stays inside the quotes of a `Send` or before the
 closing bracket. The app has no Hub: `Send`, `Get`, `GetStr` and `RefreshProbeVars` do what TI does with none attached.

@@ -13,10 +13,13 @@ pub fn editor_program(c: &Ctx) -> Result<(), String> {
 	check(text.contains("Library Access:"), || text.clone())?;
 	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("2x");
 	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
-	let text = c.h.answer("Input Error", "OK")?;
-	check(text.contains("Name is invalid"), || text.clone())?;
-	w.activate("insert-program");
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("Invalid name."), || text.clone())?;
+	// The dialog is back, with what was typed.
 	let (dlg, _) = c.h.dialog("New", 10)?;
+	check(find_entry(dlg.upcast_ref()).is_some_and(|e| e.text() == "2x"), || {
+		"name kept".into()
+	})?;
 	find_entry(dlg.upcast_ref()).ok_or("name entry")?.set_text("squares");
 	common::find_button(dlg.upcast_ref(), "OK").ok_or("OK")?.emit_clicked();
 	c.wait("Program Editor", || t.program_view().0.is_some())?;
@@ -548,24 +551,32 @@ pub fn editor_program_files(c: &Ctx) -> Result<(), String> {
 			.emit_clicked();
 		Ok(())
 	};
-	// Open... lists functions, then programs; the editor opens beside the Calculator it came from.
+	// Open... lists functions and programs by name; the editor opens beside the Calculator it came from.
 	let pick = |action: &str, n: i32| -> Result<(), String> {
 		w.activate(action);
 		let list = || find_named(t.content.upcast_ref(), "program-list").and_downcast::<gtk::ListBox>();
 		c.wait("list of programs", || list().is_some_and(|l| l.is_mapped()))?;
 		let list = list().ok_or("list")?;
 		let names = texts(list.upcast_ref());
-		check(names == ["ff", "one", "zlock"], || format!("{names:?}"))?;
+		let end = ["Prgm", "zlock", "(Locked)"].map(String::from);
+		check(
+			names[..4] == ["f(x)", "ff", "Prgm", "one"] && names.ends_with(&end),
+			|| format!("{names:?}"),
+		)?;
 		c.h.shot("72-program-open.png")?;
 		list.row_at_index(n).ok_or("row")?.activate();
 		Ok(())
 	};
-	pick("calc-program-open", 1)?;
+	pick("program-open", 1)?;
 	c.wait("editor of one", || is("one"))?;
 	check(
 		t.pane_count() == 2 && app().is_some_and(|p| p.params == "n" && !p.dirty),
 		|| format!("{:?}", app()),
 	)?;
+	c.wait("the body has a line", || {
+		t.program_view().0.is_some_and(|v| v.view.height() >= 10)
+	})?;
+	c.h.pump(100);
 	c.h.shot("73-program-beside.png")?;
 	c.wait("Go Back", || w.action_enabled("program-back"))?;
 	w.activate("program-back");
@@ -589,6 +600,10 @@ pub fn editor_program_files(c: &Ctx) -> Result<(), String> {
 	c.wait("copy", || {
 		is("two") && vars("two").is_some_and(|v| v.params.as_deref() == Some("n"))
 	})?;
+	check(
+		t.layout_info().0 == nspire_doc::Layout::TALL_LEFT && t.pane_count() == 3,
+		|| format!("{:?}", t.layout_info()),
+	)?;
 	// Close asks about changes that are not stored.
 	let edit = |text: &str| -> Result<(), String> {
 		t.program_view().0.ok_or("editor")?.buffer().set_text(text);
@@ -602,9 +617,36 @@ pub fn editor_program_files(c: &Ctx) -> Result<(), String> {
 	check(is("two"), || "Cancel keeps the editor".into())?;
 	w.activate("program-close");
 	c.h.answer("Save", "Yes")?;
-	c.wait("closed and stored", || {
-		app().is_none() && vars("two").is_some_and(|v| v.value.contains("Disp n,n"))
+	c.wait("closed and stored; the editor it was made from is active", || {
+		is("one") && t.pane_count() == 2 && vars("two").is_some_and(|v| v.value.contains("Disp n,n"))
 	})?;
+	// A function of one expression keeps that form.
+	pick("program-open", 0)?;
+	c.wait("editor of ff", || is("ff") && t.pane_count() == 3)?;
+	check(
+		app().is_some_and(|p| p.expression && !p.dirty && p.body == ["x+1"]),
+		|| format!("{:?}", app()),
+	)?;
+	let shown = |word: &str| -> Result<bool, String> {
+		let root = t.program_view().0.ok_or("editor")?.root.clone();
+		Ok(all_of::<gtk::Label>(root.upcast_ref())
+			.iter()
+			.any(|l| l.label() == word && l.is_visible()))
+	};
+	check(!shown("Func")? && !shown("EndFunc")?, || "no block".into())?;
+	edit("x+2")?;
+	w.activate("program-store");
+	check(vars("ff").is_some_and(|v| v.value == "x+2"), || {
+		format!("{:?}", vars("ff"))
+	})?;
+	edit("If x>0\nReturn 1\n2")?;
+	w.activate("program-store");
+	check(vars("ff").is_some_and(|v| v.value.starts_with("Func")), || {
+		format!("{:?}", vars("ff"))
+	})?;
+	check(shown("Func")? && shown("EndFunc")?, || "a block of lines".into())?;
+	w.activate("program-close");
+	c.wait("closed", || is("one") && t.pane_count() == 2)?;
 	// View shows a library's object; only the problem's own can be edited.
 	w.activate("program-view");
 	let (dlg, text) = c.h.dialog("View", 10)?;
@@ -614,8 +656,8 @@ pub fn editor_program_files(c: &Ctx) -> Result<(), String> {
 	let drops = |d: &gtk::Window| all_of::<gtk::DropDown>(d.upcast_ref());
 	drops(&dlg).first().ok_or("location")?.set_selected(1);
 	ok(&dlg, "OK")?;
-	c.wait("viewer", || c.h.window("View").is_some_and(|d| drops(&d).is_empty()))?;
-	let (dlg, _) = c.h.dialog("View", 10)?;
+	let (dlg, text) = c.h.dialog("one", 10)?;
+	check(text.contains("1/1"), || text.clone())?;
 	let view = find_named(dlg.upcast_ref(), "program-viewer")
 		.and_downcast::<gtk::TextView>()
 		.ok_or("viewer")?;
@@ -628,18 +670,25 @@ pub fn editor_program_files(c: &Ctx) -> Result<(), String> {
 	check(!button.is_sensitive(), || "a library object is not edited here".into())?;
 	c.h.shot("75-program-view.png")?;
 	ok(&dlg, "Cancel")?;
-	// A locked program opens, says so, and cannot be stored.
+	// A locked program opens, says so, and cannot be changed.
 	w.activate("program-view");
 	let (dlg, _) = c.h.dialog("View", 10)?;
 	drops(&dlg).get(1).ok_or("name")?.set_selected(3);
 	ok(&dlg, "OK")?;
-	c.wait("viewer", || c.h.window("View").is_some_and(|d| drops(&d).is_empty()))?;
-	let (dlg, _) = c.h.dialog("View", 10)?;
+	let (dlg, _) = c.h.dialog("zlock", 10)?;
 	ok(&dlg, "Edit")?;
 	c.wait("locked program", || is("zlock"))?;
 	let all = texts(t.program_view().0.ok_or("editor")?.root.upcast_ref()).join("\n");
 	check(all.contains("(Locked) zlock"), || all.clone())?;
+	check(!t.program_view().0.ok_or("editor")?.view.is_editable(), || {
+		"a locked program takes no typing".into()
+	})?;
+	w.activate("program-close");
+	c.wait("closed", || is("one"))?;
+	// One that was locked after it was changed cannot be stored.
 	edit("Disp 10")?;
+	t.flush();
+	set(&mut t.doc.borrow_mut(), program("one", "n", FLAG_LOCKED, "Disp n"))?;
 	w.activate("program-store");
 	let text = c.h.answer("Error", "OK")?;
 	check(text.contains("Variable is locked."), || text.clone())?;
@@ -647,7 +696,7 @@ pub fn editor_program_files(c: &Ctx) -> Result<(), String> {
 	let text = c.h.answer("Recent Changes Not Stored", "Yes")?;
 	check(text.contains("discard changes and close?"), || text.clone())?;
 	c.wait("closed", || app().is_none())?;
-	check(vars("zlock").is_some_and(|v| v.value.contains("Disp 9")), || {
+	check(vars("one").is_some_and(|v| v.value.contains("Disp n")), || {
 		"changed".into()
 	})?;
 	// Import brings a library's program under a free name, not locked.
