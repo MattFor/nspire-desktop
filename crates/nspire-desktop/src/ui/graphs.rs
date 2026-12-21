@@ -15,8 +15,9 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, COLOURS, CURVE_RANGE, ConicPart, GraphsEdit, Interest, MAX_EQUATIONS, Measure, MeasureKind, PointOfInterest,
-	TraceStep, Window, coordinate_text, curve_names, function_table, graph_settings, point_text,
+	App, CURVE_RANGE, ConicPart, GraphsEdit, Interest, MAX_EQUATIONS, Measure, MeasureKind, PALETTE, PointOfInterest,
+	TraceStep, Window, coordinate_text, curve_names, function_table, graph_settings, palette_colour, point_text,
+	shown_colour,
 };
 use nspire_doc::{Edit, Layout, PaneId};
 use nspire_math::MathNode;
@@ -33,6 +34,7 @@ mod conic;
 mod diffeq;
 mod follow;
 mod image;
+mod pick;
 mod sequence;
 mod template;
 use diffeq::DiffEqs;
@@ -198,7 +200,7 @@ impl Relation {
 			return None;
 		};
 		let label = MathView::new(nspire_math::parse(&r.expr).ok().as_ref());
-		let rgb = COLOURS.iter().find(|c| c.1 == r.colour).map_or(r.colour, |c| c.0);
+		let rgb = shown_colour(r.colour);
 		if rgb != 0 {
 			label.add_css_class(&format!("graph-{rgb:06x}"));
 		}
@@ -506,6 +508,8 @@ pub struct Inner {
 	graph_tip: gtk::Label,
 	/// The curve under the pointer, drawn thick while Analyze Graph asks for a graph.
 	hover: Cell<Option<usize>>,
+	/// What the pointer picked, for Delete.
+	picked: RefCell<Option<pick::Picked>>,
 	/// Bumped when Analyze Graph starts or ends; a late result of an older search is dropped.
 	search: Cell<u64>,
 	/// Points Analyze Graph found, each with its `(x, y)` label.
@@ -536,7 +540,7 @@ impl std::ops::Deref for GraphsView {
 /// TI's construction colour as drawn: the palette's own value (lightened on a dark page), black as the theme's
 /// text colour.
 pub(super) fn colour_of(stored: u32, dark: bool) -> Option<gdk::RGBA> {
-	let rgb = COLOURS.iter().find(|c| c.1 == stored).map_or(stored, |c| c.0);
+	let rgb = shown_colour(stored);
 	if rgb == 0 {
 		return None;
 	}
@@ -556,14 +560,14 @@ fn add_css() {
 	if DONE.replace(true) {
 		return;
 	}
-	let css: String = COLOURS
+	let css: String = PALETTE
 		.iter()
-		.filter(|c| c.0 != 0)
+		.filter_map(|p| palette_colour(p.0))
+		.filter(|&c| c != 0)
 		.map(|c| {
 			format!(
-				".graph-{0:06x} {{ color: #{0:06x}; }}\n.graphs-dark .graph-{0:06x} {{ color: #{1:06x}; }}\n",
-				c.0,
-				nspire_plot::page_colour(c.0, true)
+				".graph-{c:06x} {{ color: #{c:06x}; }}\n.graphs-dark .graph-{c:06x} {{ color: #{:06x}; }}\n",
+				nspire_plot::page_colour(c, true)
 			)
 		})
 		.collect();
@@ -860,6 +864,7 @@ impl GraphsView {
 			ask,
 			graph_tip,
 			hover: Cell::new(None),
+			picked: RefCell::new(None),
 			search: Cell::new(0),
 			points: RefCell::new(Vec::new()),
 			measures: RefCell::new(Vec::new()),
@@ -1001,6 +1006,7 @@ impl GraphsView {
 			Ok(App::Graphs(g)) => g,
 			_ => return,
 		};
+		self.set_picked(None);
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
 		self.surface.set(graphs.surface);
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
@@ -1038,7 +1044,7 @@ impl GraphsView {
 						.ok()
 						.as_ref(),
 				);
-				let rgb = COLOURS.iter().find(|c| c.1 == f.colour).map_or(f.colour, |c| c.0);
+				let rgb = shown_colour(f.colour);
 				if rgb != 0 {
 					label.add_css_class(&format!("graph-{rgb:06x}"));
 				}
@@ -1085,7 +1091,7 @@ impl GraphsView {
 					format!("system({})", rows.join(","))
 				};
 				let label = MathView::new(nspire_math::parse(&text).ok().as_ref());
-				let rgb = COLOURS.iter().find(|k| k.1 == c.colour).map_or(c.colour, |k| k.0);
+				let rgb = shown_colour(c.colour);
 				if rgb != 0 {
 					label.add_css_class(&format!("graph-{rgb:06x}"));
 				}
@@ -1150,7 +1156,7 @@ impl GraphsView {
 						"<b>{}</b>",
 						glib::markup_escape_text(&format!("({},{})", s.x, s.y))
 					));
-					let rgb = COLOURS.iter().find(|k| k.1 == s.colour).map_or(s.colour, |k| k.0);
+					let rgb = shown_colour(s.colour);
 					if rgb != 0 {
 						l.add_css_class(&format!("graph-{rgb:06x}"));
 					}
@@ -1657,7 +1663,12 @@ impl GraphsView {
 		}
 		// Parametric and polar graphs.
 		for c in self.params.borrow().iter().filter(|c| c.visible || hide_show) {
-			pen(cr, c.weight, c.style, false);
+			pen(
+				cr,
+				c.weight,
+				c.style,
+				c.names.first().is_some_and(|n| self.is_picked(n)),
+			);
 			set(&colour(c.colour.as_ref(), c.visible));
 			let mut pen = false;
 			for p in c.points() {
@@ -1699,7 +1710,8 @@ impl GraphsView {
 				let _ = cr.fill();
 			}
 			set(&c);
-			let picked = matches!(self.tool.get(), Tool::Conic(_)) && self.under.borrow().as_ref() == Some(&r.name);
+			let under = matches!(self.tool.get(), Tool::Conic(_)) && self.under.borrow().as_ref() == Some(&r.name);
+			let picked = under || self.is_picked(&r.name);
 			pen(cr, r.weight, r.style, picked);
 			cr.set_line_cap(gtk::cairo::LineCap::Round);
 			// A strict boundary keeps the segments in every other square of a fine checkerboard, which reads as TI's
@@ -1728,25 +1740,26 @@ impl GraphsView {
 		self.draw_diffeq(cr, &vp, &fg, hide_show);
 		self.draw_conics(cr, &vp);
 		// Scatter plots and sequences: a dot per pair in the plot's colour, the size of Analyze Graph's points.
-		let dots = |c: Option<&gdk::RGBA>, visible: bool, points: &[(f64, f64)]| {
+		let dots = |c: Option<&gdk::RGBA>, visible: bool, points: &[(f64, f64)], r: f64| {
 			set(&colour(c, visible));
 			for &(x, y) in points {
 				let (px, py) = vp.to_px(x, y);
 				if px.abs() <= limit && py.abs() <= limit {
 					cr.new_sub_path();
-					cr.arc(px, py, 2.0 * HANDHELD, 0.0, std::f64::consts::TAU);
+					cr.arc(px, py, r * HANDHELD, 0.0, std::f64::consts::TAU);
 				}
 			}
 			let _ = cr.fill();
 		};
+		let size = |name: &str| if self.is_picked(name) { 3.0 } else { 2.0 };
 		for s in self.scatters.borrow().iter().filter(|s| s.visible || hide_show) {
-			dots(s.colour.as_ref(), s.visible, &s.points);
+			dots(s.colour.as_ref(), s.visible, &s.points, size(&s.name));
 		}
 		for s in self.sequences.borrow().iter().filter(|s| s.visible || hide_show) {
-			dots(s.colour.as_ref(), s.visible, &s.terms);
+			dots(s.colour.as_ref(), s.visible, &s.terms, size(&s.name));
 			// The initial terms, where TI has its green points.
 			let first = s.initial.len().min(s.terms.len());
-			dots(Some(&FIRST_TERM), s.visible, &s.terms[..first]);
+			dots(Some(&FIRST_TERM), s.visible, &s.terms[..first], size(&s.name));
 		}
 		pen(cr, 0, 0, false);
 		// The trace point: a circle crossed by an X, in the curve's colour; Trace All has one per function and a
@@ -1802,6 +1815,7 @@ impl GraphsView {
 			cr.arc(px, py, 2.0 * HANDHELD, 0.0, std::f64::consts::TAU);
 		}
 		let _ = cr.fill();
+		self.draw_picked(cr);
 		// A bound to click: a dotted vertical line at the pointer.
 		if let (Some("lower bound?" | "upper bound?"), Some((x, _))) = (self.tool.get().prompt(), self.pointer.get()) {
 			cr.set_line_width(HANDHELD);
@@ -2210,9 +2224,19 @@ impl GraphsView {
 			})?;
 			Some((s.name.clone(), s.visible))
 		};
+		let scatter = || {
+			let scatters = self.scatters.borrow();
+			let near = |&(x, y): &(f64, f64)| {
+				let (cx, cy) = vp.to_px(x, y);
+				(cx - px).hypot(cy - py) <= reach
+			};
+			let s = scatters.iter().find(|s| s.points.iter().any(near))?;
+			Some((s.name.clone(), s.visible))
+		};
 		function
 			.or(param)
 			.or_else(sequence)
+			.or_else(scatter)
 			.or_else(|| self.solution_near(&vp, (px, py), reach))
 	}
 
@@ -2366,6 +2390,7 @@ impl GraphsView {
 			let edit = Edit::Graphs {
 				pane: v.pane,
 				edit: GraphsEdit::AddPoint(PointOfInterest {
+					id: 0,
 					kind,
 					graphs: names,
 					bounds,
@@ -2437,6 +2462,7 @@ impl GraphsView {
 				_ => vec![[xs[0], 0.0], [xs[1], 0.0]],
 			};
 			let mut m = Measure {
+				id: 0,
 				kind,
 				graphs: names,
 				points,
@@ -2845,12 +2871,20 @@ impl GraphsView {
 			let moved = dx.hypot(dy) >= 4.0;
 			match v.tool.get() {
 				Tool::Pointer if moved => v.set_window(v.window.get()),
-				Tool::Pointer => {}
+				Tool::Pointer => v.pick((x, y)),
 				Tool::Image => v.picture_up(),
 				tool => v.click(tool, (x + dx, y + dy)),
 			}
 		});
 		self.area.add_controller(drag);
+		let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+		let weak = Rc::downgrade(&self.0);
+		click.connect_pressed(move |_, _, x, y| {
+			if let Some(v) = weak.upgrade().map(GraphsView) {
+				v.context((x, y));
+			}
+		});
+		self.area.add_controller(click);
 		let motion = gtk::EventControllerMotion::new();
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
@@ -2948,40 +2982,45 @@ impl GraphsView {
 				}
 			}
 			Tool::Attributes => {
-				let Some((name, _)) = self.any_graph_at(at.0, at.1).or_else(|| self.relation_at(at)) else {
-					return;
-				};
-				// Their dots have no line attributes.
-				if self.sequences.borrow().iter().any(|s| s.name == name) {
-					return;
-				}
-				let now = self
-					.curves
-					.borrow()
-					.iter()
-					.find(|c| c.name == name)
-					.map(|c| (c.weight, c.style))
-					.or_else(|| {
-						let params = self.params.borrow();
-						params
-							.iter()
-							.find(|c| c.names.first() == Some(&name))
-							.map(|c| (c.weight, c.style))
-					})
-					.or_else(|| {
-						let relations = self.relations.borrow();
-						relations.iter().find(|r| r.name == name).map(|r| (r.weight, r.style))
-					})
-					.or_else(|| self.solution_line(&name))
-					.unwrap_or_default();
-				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
-					let view = self.clone();
-					super::graphwindow::attributes(w.win.upcast_ref(), name.clone(), now, move |weight, style| {
-						view.set_attributes(name.clone(), weight, style);
-					});
+				if let Some((name, _)) = self.any_graph_at(at.0, at.1).or_else(|| self.relation_at(at)) {
+					self.ask_attributes(name);
 				}
 			}
 			Tool::Pointer | Tool::Image => {}
+		}
+	}
+
+	/// The dialog for the line weight and style of graph `name`.
+	fn ask_attributes(&self, name: String) {
+		// Their dots have no line attributes.
+		let scatter = self.scatters.borrow().iter().any(|s| s.name == name);
+		if scatter || self.sequences.borrow().iter().any(|s| s.name == name) {
+			return;
+		}
+		let now = self
+			.curves
+			.borrow()
+			.iter()
+			.find(|c| c.name == name)
+			.map(|c| (c.weight, c.style))
+			.or_else(|| {
+				let params = self.params.borrow();
+				params
+					.iter()
+					.find(|c| c.names.first() == Some(&name))
+					.map(|c| (c.weight, c.style))
+			})
+			.or_else(|| {
+				let relations = self.relations.borrow();
+				relations.iter().find(|r| r.name == name).map(|r| (r.weight, r.style))
+			})
+			.or_else(|| self.solution_line(&name))
+			.unwrap_or_default();
+		if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+			let view = self.clone();
+			super::graphwindow::attributes(w.win.upcast_ref(), name.clone(), now, move |weight, style| {
+				view.set_attributes(name.clone(), weight, style);
+			});
 		}
 	}
 
@@ -3012,6 +3051,7 @@ impl GraphsView {
 
 	fn set_tool(&self, tool: Tool) {
 		self.drop_picture();
+		self.set_picked(None);
 		// The figure's objects are hidden, shown and styled by the same tools.
 		if let Some(f) = self.figure() {
 			f.set_tool(match tool {
@@ -3580,6 +3620,13 @@ impl GraphsView {
 			_ if !self.entry_shown()
 				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
 				&& (self.picture_key(key) || self.conic_key(key) || self.bound_key(key) || self.trace_key(key)) => {}
+			Key::Menu if self.area.has_focus() => self.context_at_pointer(),
+			Key::F10 if self.area.has_focus() && state.contains(gdk::ModifierType::SHIFT_MASK) => {
+				self.context_at_pointer();
+			}
+			_ if self.area.has_focus()
+				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+				&& self.picked_key(key) => {}
 			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
 			Key::t | Key::T if ctrl => self.toggle_table(),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
@@ -3768,6 +3815,9 @@ impl GraphsView {
 			"grid-dots" => self.set_view(GraphsEdit::SetGrid(1)),
 			"grid-lines" => self.set_view(GraphsEdit::SetGrid(2)),
 			"delete-all" => self.delete_all(),
+			"picked-attributes" => self.picked_attributes(),
+			"picked-hide" => self.picked_hide(),
+			"picked-delete" => self.delete_picked(),
 			"split-table" if self.table_pane().is_none() => self.toggle_table(),
 			"remove-table" if self.table_pane().is_some() => self.toggle_table(),
 			"parametric" => self.start_curve(EntryKind::Parametric),

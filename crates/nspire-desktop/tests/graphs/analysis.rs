@@ -71,6 +71,27 @@ pub fn editor_graphs_analyze_follow(c: &Ctx) -> Result<(), String> {
 	})?;
 	w.activate("undo");
 	shows(&["(3, 0)"], &["3"])?;
+	// A function of a function with a variable: the integral follows the variable.
+	let store = |name: &str, kind: VarKind, params: Option<&str>, value: &str| {
+		let mut variable = Variable::new(name, kind, value);
+		variable.params = params.map(str::to_owned);
+		t.apply(Edit::SetVariable { problem: 0, variable });
+	};
+	store("a", VarKind::Number, None, "2");
+	store("g", VarKind::Function, Some("x"), "a*x^2-1");
+	t.apply(function("g(x)")?);
+	menu("analyze-integral")?;
+	c.wait("lower", || asks("lower bound?"))?;
+	focus_main(c)?;
+	typed("0")?;
+	c.wait("upper", || asks("upper bound?"))?;
+	typed("3")?;
+	let numbers = || view().map(|v| v.measure_texts()).unwrap_or_default();
+	c.wait("the integral", || numbers().last().is_some_and(|n| n == "15"))
+		.map_err(|e| format!("{e}: {:?}", numbers()))?;
+	store("a", VarKind::Number, None, "1");
+	c.wait("the integral with a = 1", || numbers().last().is_some_and(|n| n == "6"))
+		.map_err(|e| format!("{e}: {:?}", numbers()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

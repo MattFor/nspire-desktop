@@ -154,6 +154,7 @@ impl GraphsView {
 			.map(|l| (conic::equation(*l), conic::on_line(*l, at, [w.xmin, w.xmax])))
 			.collect();
 		let mark = ConicMark {
+			id: 0,
 			graph: name.to_owned(),
 			part,
 			points,
@@ -276,6 +277,35 @@ impl GraphsView {
 				}
 			}
 		}
+	}
+
+	/// The result whose point (`near`) or text (`on`) the pointer is at.
+	pub(super) fn conic_result_at(
+		&self,
+		near: &dyn Fn(&[f64; 2]) -> bool,
+		on: &dyn Fn(&gtk::Widget) -> bool,
+	) -> Option<u32> {
+		let conics = self.conics.borrow();
+		let hit = conics.iter().find(|m| {
+			m.equations.iter().any(|(_, l)| on(l.upcast_ref()))
+				|| m.number.iter().chain(&m.coordinates).any(|l| on(l.upcast_ref()))
+				|| self.conic_spots(m.mark.id).iter().any(near)
+		})?;
+		Some(hit.mark.id)
+	}
+
+	/// The points of result `id`, with the ends of its segments.
+	pub(super) fn conic_spots(&self, id: u32) -> Vec<[f64; 2]> {
+		let conics = self.conics.borrow();
+		let shapes = conics
+			.iter()
+			.find(|m| m.mark.id == id)
+			.and_then(|m| self.conic_shapes(&m.mark));
+		let Some((_, s)) = shapes else {
+			return Vec::new();
+		};
+		let ends = s.segments.iter().flatten();
+		s.points.iter().chain(ends).map(|p| [p.x, p.y]).collect()
 	}
 
 	/// For tests: what Analyze Conics shows, the item with its points, equations and number.

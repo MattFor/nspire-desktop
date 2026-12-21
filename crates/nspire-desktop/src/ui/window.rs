@@ -1474,6 +1474,16 @@ impl Window {
 			self.win.add_action(&item);
 			self.actions.borrow_mut().insert(name, item);
 		}
+		let item = gio::SimpleAction::new("line-color", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		item.connect_activate(move |_, p| {
+			let tab = weak.upgrade().and_then(|w| w.current_tab());
+			if let (Some(v), Some(name)) = (tab.and_then(|t| t.graphs_view()), p.and_then(glib::Variant::str)) {
+				v.set_line_colour(name);
+			}
+		});
+		self.win.add_action(&item);
+		self.actions.borrow_mut().insert("line-color", item);
 		// `lists-menu` runs any item; the menu's items use one action per enable rule.
 		for name in std::iter::once("lists-menu").chain(crate::model::lists::ACTIONS) {
 			let item = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
@@ -3253,6 +3263,13 @@ impl Window {
 					.filter(|_| editable)
 					.and_then(DocTab::graphs_view)
 					.is_some_and(|v| v.has_pictures()),
+			),
+			(
+				"line-color",
+				tab.as_ref()
+					.filter(|_| editable)
+					.and_then(DocTab::graphs_view)
+					.is_some_and(|v| v.picked_graph().is_some()),
 			),
 			("graphs-grid-none", graphs.is_some_and(|(grid, _)| grid != 0)),
 			("graphs-grid-dots", graphs.is_some_and(|(grid, _)| grid != 1)),

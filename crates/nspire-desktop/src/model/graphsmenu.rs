@@ -22,6 +22,43 @@ const POINTS: Item = Sub(
 	],
 );
 
+const ZOOM: Item = Sub(
+	"Window / Zoom",
+	&[
+		Insert("Window Settings...", "window-settings"),
+		Insert("Zoom – Box", "zoom-box"),
+		Insert("Zoom – In", "zoom-in"),
+		Insert("Zoom – Out", "zoom-out"),
+		Insert("Zoom – Standard", "zoom-standard"),
+		Insert("Zoom – Quadrant 1", "zoom-quadrant-1"),
+		Insert("Zoom – User", "zoom-user"),
+		Insert("Zoom – Trig", "zoom-trig"),
+		Insert("Zoom – Data", "zoom-data"),
+		Insert("Zoom – Fit", "zoom-fit"),
+		Insert("Zoom – Square", "zoom-square"),
+		Insert("Zoom – Decimal", "zoom-decimal"),
+	],
+);
+
+/// The menu of one graph (a right click on it).
+pub const GRAPH_CONTEXT: &[Item] = &[
+	Insert("Attributes", "picked-attributes"),
+	Insert("Hide", "picked-hide"),
+	Insert("Delete", "picked-delete"),
+	Sub("Color", super::mathbox::COLOR),
+];
+
+/// The menu of a point or number of Analyze Graph.
+pub const RESULT_CONTEXT: &[Item] = &[Insert("Delete", "picked-delete")];
+
+/// The menu of the empty page.
+pub const PAGE_CONTEXT: &[Item] = &[
+	Insert("Hide/Show", "hide-show"),
+	ZOOM,
+	Insert("Text", "text"),
+	Insert("Delete all", "delete-all"),
+];
+
 /// TI's Graphs menu.
 pub const MENU: &[Item] = &[
 	Sub(
@@ -115,23 +152,7 @@ pub const MENU: &[Item] = &[
 			Insert("Diff Eq", "diff-eq"),
 		],
 	),
-	Sub(
-		"Window / Zoom",
-		&[
-			Insert("Window Settings...", "window-settings"),
-			Insert("Zoom – Box", "zoom-box"),
-			Insert("Zoom – In", "zoom-in"),
-			Insert("Zoom – Out", "zoom-out"),
-			Insert("Zoom – Standard", "zoom-standard"),
-			Insert("Zoom – Quadrant 1", "zoom-quadrant-1"),
-			Insert("Zoom – User", "zoom-user"),
-			Insert("Zoom – Trig", "zoom-trig"),
-			Insert("Zoom – Data", "zoom-data"),
-			Insert("Zoom – Fit", "zoom-fit"),
-			Insert("Zoom – Square", "zoom-square"),
-			Insert("Zoom – Decimal", "zoom-decimal"),
-		],
-	),
+	ZOOM,
 	Sub(
 		"Trace",
 		&[

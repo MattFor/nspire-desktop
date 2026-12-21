@@ -252,10 +252,7 @@ impl GraphsView {
 				},
 			};
 			let label = MathView::new(Some(&shown));
-			let rgb = super::COLOURS
-				.iter()
-				.find(|c| c.1 == s.colour)
-				.map_or(s.colour, |c| c.0);
+			let rgb = super::shown_colour(s.colour);
 			if rgb != 0 {
 				label.add_css_class(&format!("graph-{rgb:06x}"));
 			}

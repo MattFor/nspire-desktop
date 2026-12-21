@@ -5,7 +5,7 @@
 use super::{
 	COLOURS, Error, LabelObject, Ns, Page, Variable, append, attribute, by_parent, check_text, child_mut, fields,
 	free_ids, id_of, invalid, object, object_mut, objs_mut, parents, parse_number, read, set_child_text,
-	set_sym_colour, set_text, stored_bodies, structure, sym, ti_number,
+	set_sym_colour, set_text, shown_colour, stored_bodies, structure, sym, ti_number,
 };
 use crate::xml::Element;
 use nspire_math::MathNode;
@@ -325,7 +325,7 @@ pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed:
 				let id = free_ids(objs, ns, values.len() as u32)?;
 				append(objs, ns, &points(gid, id))?;
 			}
-			let rgb = COLOURS.iter().find(|c| c.1 == s.colour).map_or(s.colour, |c| c.0);
+			let rgb = shown_colour(s.colour);
 			(s.name.clone(), rgb)
 		}
 		None => {

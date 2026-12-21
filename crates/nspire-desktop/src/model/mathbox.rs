@@ -36,10 +36,13 @@ pub const TEXT_COLORS: &[Item] = palette!("notes-text-color");
 /// Fill colours: the fifteen colours, then `None`, as Edit ▸ Color ▸ Fill Color lists them (ui-reference 12.13.1).
 pub const FILL_COLORS: &[Item] = palette!("notes-fill-color", Action("None", "notes-fill-color::None"));
 
-/// Edit ▸ Color in TI's order. Line colour is for shapes; on text TI disables it.
+/// Line colours, as Edit ▸ Color ▸ Line Color lists them.
+pub const LINE_COLORS: &[Item] = palette!("line-color");
+
+/// Edit ▸ Color in TI's order. Line colour is for graphs; on text TI disables it.
 pub const COLOR: &[Item] = &[
 	Sub("Fill Color", FILL_COLORS),
-	Off("Line Color"),
+	Sub("Line Color", LINE_COLORS),
 	Sub("Text Color", TEXT_COLORS),
 ];
 

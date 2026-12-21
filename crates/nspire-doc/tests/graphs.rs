@@ -300,6 +300,7 @@ fn analyze_points_are_saved_as_ti_writes_them() {
 	];
 	for (kind, graphs, bounds, at) in &points {
 		let point = PointOfInterest {
+			id: 0,
 			kind: *kind,
 			graphs: graphs.iter().map(|g| g.to_string()).collect(),
 			bounds: *bounds,
@@ -338,6 +339,7 @@ fn analyze_points_are_saved_as_ti_writes_them() {
 	assert!((read[0].at[0] - pi).abs() < 1e-12 && read[0].at[1].abs() < 1e-12);
 	// A point needs its graphs.
 	let lonely = PointOfInterest {
+		id: 0,
 		kind: Interest::Intersection,
 		graphs: vec!["f1".into()],
 		bounds: [0.0, 1.0],
@@ -383,6 +385,7 @@ fn measures_are_saved_as_ti_writes_them() {
 	for (kind, graphs, points, value) in &measures {
 		let mid = (points[0][0] + points[points.len() - 1][0]) / 2.0;
 		let m = Measure {
+			id: 0,
 			kind: *kind,
 			graphs: graphs.iter().map(|g| g.to_string()).collect(),
 			points: points.clone(),
@@ -429,6 +432,7 @@ fn measures_are_saved_as_ti_writes_them() {
 		}
 	}
 	let wrong = Measure {
+		id: 0,
 		kind: MeasureKind::Area,
 		graphs: vec!["f1".into()],
 		points: vec![[0.0, 0.0], [1.0, 0.0]],

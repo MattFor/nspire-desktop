@@ -8,11 +8,14 @@
 
 use std::collections::HashMap;
 
+mod colour;
 mod conic;
 mod diffeq;
 mod equation;
 mod image;
+mod remove;
 mod sequence;
+pub use colour::{palette_colour, shown_colour};
 pub use conic::{ConicMark, ConicPart};
 pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
 pub use image::PageImage;
@@ -185,6 +188,8 @@ pub enum MeasureKind {
 /// A number Analyze Graph measured, shown at its spot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Measure {
+	/// Its object's id in the file; 0 for a new one.
+	pub id: u32,
 	/// Slope, integral or bounded area.
 	pub kind: MeasureKind,
 	/// The functions, by name: two for a bounded area.
@@ -201,6 +206,8 @@ pub struct Measure {
 /// A point Analyze Graph found (`point` built with `pgrng`, `pggrng` on two graphs).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PointOfInterest {
+	/// Its object's id in the file; 0 for a new one.
+	pub id: u32,
 	/// Zero, minimum, maximum, inflection or intersection.
 	pub kind: Interest,
 	/// The functions it lies on, by name (two for an intersection).
@@ -303,6 +310,18 @@ pub enum GraphsEdit {
 	},
 	/// Takes a picture off the page.
 	RemoveImage(usize),
+	/// A graph's line colour, `0xRRGGBB`.
+	SetColour {
+		/// Its first name.
+		name: String,
+		/// The colour.
+		rgb: u32,
+	},
+	/// Takes a graph off the page by its first name (`f1`, `x1`, `e1`, `y1_1`), with its label, what is built on it and
+	/// the variables no other page draws. A solution curve takes its whole system.
+	Remove(String),
+	/// Takes a result of Analyze Graph off the page, by its id.
+	RemoveResult(u32),
 	/// Adds what an Analyze Conics item shows.
 	AddConic(ConicMark),
 	/// Adds a parametric graph `x(t)`, `y(t)`, named `xN`, `yN`. The problem's variables `xN` and `yN` follow.
@@ -710,6 +729,7 @@ fn points_of(objs: &Element, ns: &Ns) -> Vec<PointOfInterest> {
 			.find(|&k| poi(k) == code)?;
 			let bound = |k| ns.text(range, k).and_then(|t| parse_number(&t));
 			Some(PointOfInterest {
+				id: pid,
 				kind,
 				graphs: parents(p, ns).iter().filter_map(|id| names.get(id).cloned()).collect(),
 				bounds: [bound("min")?, bound("max")?],
@@ -1284,6 +1304,7 @@ fn measures_of(objs: &Element, ns: &Ns, page: &Page) -> Vec<Measure> {
 				.and_then(|t| position(t))
 				.or_else(|| points.first().copied())?;
 			Some(Measure {
+				id: nid,
 				kind,
 				graphs,
 				points,
@@ -1671,6 +1692,12 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			image::remove_image(w, ns, index)
 		}
+		GraphsEdit::SetColour { name, rgb } => colour::set_colour(root, path, ns, &name, rgb),
+		GraphsEdit::Remove(name) => remove::remove_graph(root, path, ns, &name),
+		GraphsEdit::RemoveResult(id) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			remove::remove_result(w, ns, id)
+		}
 		GraphsEdit::AddConic(mark) => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			conic::add_conic(w, ns, &mark)
@@ -1978,7 +2005,7 @@ fn set_relation(
 			{
 				set_text(l, ns, "chrs", &format!("1 1 3 0 0 0 {typed}\n"));
 			}
-			(name, COLOURS.iter().find(|c| c.1 == alco).map_or(COLOURS[0].0, |c| c.0))
+			(name, shown_colour(alco))
 		}
 		None => {
 			let free = |n: &String| {
@@ -2132,7 +2159,7 @@ fn set_curve(
 	if let Some(l) = label.and_then(|l| object_mut(objs, ns, l)) {
 		set_text(l, ns, "chrs", &format!("1 1 3 0 0 0 {}\n", curve_label(&names, bodies)));
 	}
-	Ok((names, COLOURS.iter().find(|c| c.1 == colour).map_or(colour, |c| c.0)))
+	Ok((names, shown_colour(colour)))
 }
 
 /// Writes the `sym` colour of a function (`c`, plain `0xRRGGBB` in decimal).
@@ -2181,7 +2208,7 @@ fn set_function(
 		if let Some(l) = lid.and_then(|l| object_mut(objs, ns, l)) {
 			set_text(l, ns, "chrs", &label_chrs(name, linear));
 		}
-		return Ok(COLOURS.iter().find(|c| c.1 == colour).map_or(colour, |c| c.0));
+		return Ok(shown_colour(colour));
 	}
 	let index = usize::try_from(gcid + 1).unwrap_or(0) % COLOURS.len();
 	let (sym_colour, colour) = COLOURS[index];

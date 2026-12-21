@@ -10,7 +10,7 @@ use nspire_math::MathNode;
 use nspire_math::eval::{Environment, NoEnvironment, compile};
 use nspire_math::format::AngleMode;
 
-use super::{COLOURS, Definitions, EntryKind, GraphsView, MathView, SLOTS, colour_of, gdk};
+use super::{Definitions, EntryKind, GraphsView, MathView, SLOTS, colour_of, gdk, shown_colour};
 use crate::model::sequence::{Rule, Sequences};
 use crate::ui::editor::DocTab;
 use nspire_cas::Cas;
@@ -122,7 +122,7 @@ impl GraphsView {
 					}
 				};
 				let label = MathView::new(shown.as_ref());
-				let rgb = COLOURS.iter().find(|c| c.1 == s.colour).map_or(s.colour, |c| c.0);
+				let rgb = shown_colour(s.colour);
 				if rgb != 0 {
 					label.add_css_class(&format!("graph-{rgb:06x}"));
 				}

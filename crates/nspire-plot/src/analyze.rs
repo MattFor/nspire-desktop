@@ -33,8 +33,8 @@ const PIECES: usize = 256;
 
 /// The x of the point of `kind` of `f` between `lo` and `hi` (either order) nearest `lo`. `g` is the other curve
 /// of an intersection. `None` where TI says "No zero found within the specified bounds" and the like: a pole or
-/// a jump is not a zero, and an end of the range is not an extremum.
-// ponytail: a zero that touches without a sign change (x² at 0) is found as an extremum only.
+/// a jump is not a zero, and an end of the range is not an extremum. A curve that only touches has a zero there, and so
+/// has one that ends there (`√(x)`).
 pub fn locate(kind: Interest, f: &dyn Fn(f64) -> f64, g: Option<&dyn Fn(f64) -> f64>, lo: f64, hi: f64) -> Option<f64> {
 	if !(lo.is_finite() && hi.is_finite()) || lo == hi {
 		return None;
@@ -76,10 +76,26 @@ pub fn locate(kind: Interest, f: &dyn Fn(f64) -> f64, g: Option<&dyn Fn(f64) -> 
 	if a == 0.0 && matches!(kind, Interest::Zero | Interest::Intersection) {
 		return Some(lo);
 	}
+	let crosses = matches!(kind, Interest::Zero | Interest::Intersection);
+	let mut before = f64::NAN;
 	for i in 1..=PIECES {
 		let x0 = lo + (i - 1) as f64 * d;
 		let x1 = if i == PIECES { hi } else { lo + i as f64 * d };
 		let b = flip(h(x1));
+		if crosses {
+			let touches = before * a > 0.0 && a * b > 0.0 && a.abs() <= before.abs() && a.abs() <= b.abs();
+			let x = if touches {
+				touch(&h, x0 - d, x1, before.abs().max(b.abs()))
+			} else if a.is_finite() != b.is_finite() {
+				domain_end(&h, x0, x1)
+			} else {
+				None
+			};
+			if x.is_some() {
+				return x;
+			}
+			before = a;
+		}
 		if a.is_finite() && b.is_finite() && (wanted(a, b) || (b == 0.0 && a != 0.0 && wanted(a, -a))) {
 			let x = bisect(&|x| flip(h(x)), x0, x1, a);
 			// Halving towards 0 would end at 1e-60; a point that close to the origin is the origin.
@@ -117,6 +133,46 @@ pub fn next_interest(
 	found
 		.into_iter()
 		.min_by(|a, b| (a.0 - from).abs().total_cmp(&(b.0 - from).abs()))
+}
+
+/// Where |h| is least between `a` and `b`, when it is 0 there but for rounding; `size` is |h| at the ends.
+fn touch(h: &dyn Fn(f64) -> f64, mut a: f64, mut b: f64, size: f64) -> Option<f64> {
+	let range = (b - a).abs();
+	for _ in 0..80 {
+		let (m, n) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+		if h(m).abs() <= h(n).abs() {
+			b = n;
+		} else {
+			a = m;
+		}
+	}
+	let x = (a + b) / 2.0;
+	// Around a double root the values are lost in rounding: the shortest number in there is the root, if one is.
+	let unit = 10f64.powf((range * 1e-6).log10().floor());
+	let short = (x / unit).round() * unit;
+	let x = if h(short).abs() <= h(x).abs() { short } else { x };
+	(h(x).abs() <= 1e-9 * size).then_some(x)
+}
+
+/// The end of the domain of `h` between `a` and `b`, one of which is outside it, when `h` is 0 there.
+fn domain_end(h: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Option<f64> {
+	let (mut inside, mut outside) = if h(a).is_finite() { (a, b) } else { (b, a) };
+	let (start, size) = (inside, h(inside).abs());
+	for _ in 0..200 {
+		let m = (inside + outside) / 2.0;
+		if m == inside || m == outside {
+			break;
+		}
+		if h(m).is_finite() {
+			inside = m;
+		} else {
+			outside = m;
+		}
+	}
+	let near_zero = inside.abs() < (start - outside).abs() * 1e-12;
+	let x = if near_zero { 0.0 } else { inside };
+	// A root leaves about the root of f64's step at the last number it takes.
+	(h(x).abs() <= 1e-6 * size).then_some(x)
 }
 
 /// Halves `[a, b]` around the sign change of `h` (`ha` = h(a)) down to f64's precision.

@@ -63,6 +63,8 @@ impl ConicPart {
 /// One use of an Analyze Conics item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConicMark {
+	/// Its object's id in the file; 0 for a new one.
+	pub id: u32,
 	/// The conic: a function, a relation or an equation (`e1`).
 	pub graph: String,
 	/// What it shows.
@@ -125,6 +127,7 @@ pub(super) fn conics_of(objs: &Element, ns: &Ns, page: &Page, graphs: &[&str]) -
 				})
 				.collect();
 			Some(ConicMark {
+				id,
 				graph,
 				part,
 				points,

@@ -25,18 +25,20 @@ fn is_image(e: &Element, ns: &Ns) -> bool {
 }
 
 pub(super) fn images_of(w: &Element, ns: &Ns) -> Vec<PageImage> {
-	let one = |e: &Element| {
-		let number = |k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
-		let at = [
-			number("ratiox")?,
-			number("ratioy")?,
-			number("ratiow")?,
-			number("ratioh")?,
-		];
-		let name = ns.text(e, "name")?.trim().to_owned();
-		usable(at).then_some(PageImage { name, at })
-	};
-	w.elements().filter(|e| is_image(e, ns)).filter_map(one).collect()
+	w.elements().filter_map(|e| image_of(e, ns)).collect()
+}
+
+/// The picture `e` is, if it is one with a usable place.
+fn image_of(e: &Element, ns: &Ns) -> Option<PageImage> {
+	let number = |k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
+	let at = [
+		number("ratiox")?,
+		number("ratioy")?,
+		number("ratiow")?,
+		number("ratioh")?,
+	];
+	let name = ns.text(e, "name")?.trim().to_owned();
+	(is_image(e, ns) && usable(at)).then_some(PageImage { name, at })
 }
 
 /// `0.050000`, as TI writes these numbers.
@@ -84,7 +86,7 @@ pub(super) fn add_image(w: &mut Element, ns: &Ns, name: &str, size: (u32, u32), 
 }
 
 fn position(w: &Element, ns: &Ns, index: usize) -> Result<usize, Error> {
-	let mut images = w.indexed_elements().filter(|(_, e)| is_image(e, ns));
+	let mut images = w.indexed_elements().filter(|(_, e)| image_of(e, ns).is_some());
 	images
 		.nth(index)
 		.map(|(i, _)| i)
