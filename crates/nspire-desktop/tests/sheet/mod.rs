@@ -8,6 +8,7 @@ mod pvalue;
 mod rows;
 mod summary;
 mod table;
+mod undo;
 
 use super::*;
 use nspire_desktop::model::lists::{Pos, Selection};
@@ -21,8 +22,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_table_menu", table::editor_lists_table_menu),
 	("editor_lists_shade_p_value", pvalue::editor_lists_shade_p_value),
 	("editor_lists_open_cell", open_cell::editor_lists_open_cell),
+	("editor_lists_reads_itself", open_cell::editor_lists_reads_itself),
 	("editor_lists_context_menu", context::editor_lists_context_menu),
 	("editor_lists_full_page", full_page::editor_lists_full_page),
+	("editor_lists_undo", undo::editor_lists_undo),
 	("editor_lists_summary_plot", summary::editor_lists_summary_plot),
 ];
 

@@ -2609,8 +2609,11 @@ Read from `phoenix.dll` (the stat dialog module and the tblt handler); notes and
   `=capture(var,0)`. TI stores `=capture('v,1)` in a column of type `capture column`; each captured cell is `=1` /
   `1` (TI run 6).
 - Automatic records the value at once into row 1, then a row each time another application stores a new value. A
-  store of the same value records nothing (TI run 6). This app records nothing for an undefined variable
-  **[inferred]**, and Undo records nothing.
+  store of the same value records nothing (TI run 6). For an undefined variable TI records a `0` (TI run 12), this app
+  nothing.
+- While a slider moves its variable, Automatic records each value on the way, by keys and by a drag. A captured cell is
+  stored as `=2.` with the value `2.`. Undo moves the slider back and leaves the captured rows; the value that comes back
+  is recorded too (TI run 12).
 - Manual records nothing on Enter. Ctrl+. records the value into the next row of each Manual column of the problem,
   the same value too; it does not record into Automatic columns (TI run 6). In this app Ctrl+. is tested on the
   Lists page only, not from a Calculator page.
@@ -2663,7 +2666,7 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   `t = 1.7321` and `PVal = 0.2254`. TI's page is observed for the z Test. The windows of the χ² and F tests and the
   number of decimals of other values are **[inferred]**.
 
-#### 12.16.5 Cells, rows and the clipboard, TI runs 9 and 10
+#### 12.16.5 Cells, rows and the clipboard, TI runs 9, 10 and 12
 
 - **Resize Row Height.** A row is 27 handheld pixels high. One press of Down or Up changes the height by 27, Enter
   stores it, and Up on a default row does nothing. A taller row shows its text in the middle.
@@ -2681,11 +2684,16 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   selection in a formula not beginning with an equals".
 
 - **An open cell.** Save, Close, Undo and Redo first store the text of a cell that is still edited.
-- **Order of computing.** Cells and column formulas compute in one order, each after the ones it reads. Formulas that
-  read each other in a circle show `Error: Circular definition`. An error in a cell reads as `undef` in the formulas that
-  use it. A column formula that fails after a change of another cell shows its error in row 1 **[inferred]**.
-- **Right click** on a cell, row, column, name or formula opens a menu of its own. The orders for cells and rows are
-  **[inferred]**. TI's `Symbols...`, `Math Templates...` and `Color ▸` are not in it.
+- **Order of computing.** Cells and column formulas compute in one order, each after the ones it reads. An error in a
+  cell reads as `undef` in the formulas that use it, and `undef` shows as `#UNDEF`. A column formula that fails after a
+  change of another cell shows its error in row 1 **[inferred]**.
+- **A formula that reads itself** does not go in: `Syntax Error` with "Circular definition", then the editor with the
+  text again. A circle that closes in another way (a paste, a click elsewhere, Save) shows `Error: Circular definition`
+  in its cells **[inferred]**.
+- **Text typed over a value of a column formula** asks `Data Loss`, as a paste does.
+- **Right click** on a cell, row, column, name or formula opens a menu of its own, in TI's order. TI's `Symbols...`,
+  `Math Templates...` and `Color ▸` are not in it. TI greys `Variables` while no cell is edited; here it types the name
+  into the selected cell.
 
 #### 12.16.6 Function table, TI runs 9 and 11
 

@@ -263,9 +263,8 @@ pub const TABLE_CONTEXT: &[Item] = &[
 	TABLE_RESIZE,
 ];
 
-/// The right-click menu of the selection, in sections. The formula cell's, the name cell's and a column's have TI's
-/// order; those of cells and rows follow TI's texts [inferred]. The view puts `Variables` first in the second section of
-/// the cells that take text.
+/// The right-click menu of the selection, in TI's sections and order (runs 9 and 12). The view puts `Variables` first in
+/// the last section of a data cell, in the second one of a name or formula cell.
 pub fn context(s: &Selection) -> Vec<Item> {
 	let (c0, c1, r0, r1) = s.rect();
 	let several = |one: Item, more: Item, many: bool| if many { more } else { one };
@@ -287,9 +286,9 @@ pub fn context(s: &Selection) -> Vec<Item> {
 		]
 	} else if s.rows() {
 		vec![
+			Insert("Resize Row", "resize-height"),
 			Insert("Insert Row", "insert-row"),
 			several(Insert("Delete Row", "delete"), Insert("Delete Rows", "delete"), r1 > r0),
-			Insert("Resize Row", "resize-height"),
 		]
 	} else if s.cursor.row == NAME_ROW {
 		out.remove(1);
@@ -455,6 +454,9 @@ impl Selection {
 /// What a cell shows: its value in the document's display format (the value is stored in full precision); a
 /// string without its quotes.
 pub fn shown(data: &str, settings: &DisplaySettings) -> String {
+	if data == "undef" {
+		return "#UNDEF".to_owned();
+	}
 	let (sign, d) = data.strip_prefix('−').map_or(("", data), |d| ("−", d));
 	// A typed fraction is stored as typed (`2/4`) and shown reduced (`1/2`).
 	// ponytail: exact form only; TI's Approximate mode would show a decimal.
@@ -781,7 +783,7 @@ pub fn capture_formula(name: &str, automatic: bool) -> String {
 /// capture one of them; with `None` (Ctrl+.), every Manual column.
 pub fn captures(sheet: &Spreadsheet, names: Option<&[String]>) -> Vec<Job> {
 	let columns = sheet.columns.iter().enumerate();
-	columns
+	let mut jobs: Vec<Job> = columns
 		.filter_map(|(c, col)| {
 			let (name, automatic) = capture_of(col.formula.as_deref()?)?;
 			let hit = match names {
@@ -790,7 +792,40 @@ pub fn captures(sheet: &Spreadsheet, names: Option<&[String]>) -> Vec<Job> {
 			};
 			hit.then(|| Job::Capture(c, name.to_owned(), !automatic))
 		})
-		.collect()
+		.collect();
+	let captured = jobs.iter().filter_map(|j| match j {
+		Job::Capture(c, ..) => Some((*c, 0)),
+		_ => None,
+	});
+	let captured: Vec<(usize, u32)> = captured.collect();
+	jobs.extend(dependents(sheet, &captured));
+	jobs.retain(|j| !matches!(j, Job::Column(_, f) if is_capture(f)));
+	jobs
+}
+
+/// Captured cells among the results of a run with captures go after the rows the page holds `now`: it may have recorded
+/// another value since the run started. Automatic records no value twice in a row. Returns the columns where that
+/// happened, for [`dependents`]: the run computed what reads them without the other value.
+pub fn place_captured(now: &Spreadsheet, edits: &mut Vec<ListsEdit>) -> Vec<(usize, u32)> {
+	let mut moved = Vec::new();
+	edits.retain_mut(|e| {
+		let ListsEdit::SetCell { column, cell } = e else {
+			return true;
+		};
+		let col = now
+			.columns
+			.get(*column)
+			.filter(|_| cell.formula[..] == format!("={}", cell.data));
+		let kind = col.and_then(|c| Some((c, capture_of(c.formula.as_deref()?)?.1)));
+		let Some((col, automatic)) = kind else { return true };
+		let last = col.cells.iter().filter(|x| !x.data.is_empty()).max_by_key(|x| x.row);
+		let row = last.map_or(1, |x| x.row + 1);
+		if row != std::mem::replace(&mut cell.row, row) {
+			moved.push((*column, 0));
+		}
+		cell.row <= MAX_ROWS && !(automatic && last.is_some_and(|x| x.data == cell.data))
+	});
+	moved
 }
 
 /// Actions ▸ Resize ▸ Maximize and Minimize Column Width: TI's 228 and 44 handheld pixels on any contents (TI run 6).
@@ -1577,6 +1612,27 @@ pub fn dependents(sheet: &Spreadsheet, changed: &[(usize, u32)]) -> Vec<Job> {
 	jobs
 }
 
+/// Whether the formula `text`, typed in `row` of `column` (row 0: the column's formula), would read itself.
+pub fn circular(sheet: &Spreadsheet, (column, row): (usize, u32), text: &str) -> bool {
+	let mut sheet = sheet.clone();
+	let Some(col) = sheet.columns.get_mut(column).filter(|_| text.starts_with('=')) else {
+		return false;
+	};
+	if row == 0 {
+		col.formula = Some(text.to_owned());
+	} else {
+		col.formula = None;
+		col.cells.retain(|c| c.row != row);
+		col.cells.push(Cell {
+			row,
+			formula: text.to_owned(),
+			data: String::new(),
+		});
+	}
+	let itself = |j: &Job| matches!(j, Job::Circular(c, r, _) if (*c, *r) == (column, row));
+	dependents(&sheet, &[(column, row)]).iter().any(itself)
+}
+
 /// Most cells one formula may read, and most text its references may expand to: one full page. Past either the
 /// formula gives TI's memory error **\[inferred\]**; so does a computation past [`MAX_RUN_TEXT`].
 pub const MAX_READ: usize = COLUMNS * MAX_ROWS as usize;
@@ -2091,6 +2147,40 @@ mod tests {
 		assert_eq!(run(&mut cas, Job::Capture(0, "v".into(), true), &[(1, "5")]), [cell(2)]);
 		assert!(run(&mut cas, Job::Capture(0, "nothere".into(), true), &[]).is_empty());
 		assert!(run(&mut cas, auto(), &[(MAX_ROWS, "1")]).is_empty());
+	}
+
+	/// Two captures under way at once each keep their row, and what reads the column computes after them.
+	#[test]
+	fn quick_captures_each_get_a_row() {
+		let mut sheet = Spreadsheet {
+			columns: vec![col(Vec::new()); 3],
+			..Spreadsheet::default()
+		};
+		sheet.columns[0].formula = Some("=capture('v,1)".into());
+		sheet.columns[1].formula = Some("=a[]*2".into());
+		let v = ["v".to_owned()];
+		assert_eq!(
+			captures(&sheet, Some(&v)),
+			[Job::Capture(0, "v".into(), false), Job::Follow(1, "=a[]*2".into())]
+		);
+		let cell = |row: u32, data: &str| Cell {
+			row,
+			formula: format!("={data}"),
+			data: data.into(),
+		};
+		let mut came = |data: &str| {
+			let mut edits = vec![ListsEdit::SetCell {
+				column: 0,
+				cell: cell(1, data),
+			}];
+			let moved = place_captured(&sheet, &mut edits);
+			assert_eq!(moved.is_empty(), sheet.columns[0].cells.is_empty());
+			if let Some(ListsEdit::SetCell { cell, .. }) = edits.pop() {
+				sheet.columns[0].cells.push(cell);
+			}
+		};
+		["2", "3", "3", "4"].into_iter().for_each(&mut came);
+		assert_eq!(sheet.columns[0].cells, [cell(1, "2"), cell(2, "3"), cell(3, "4")]);
 	}
 
 	/// Resize Column Width: 8 pixels a press between 44 and 228 (TI run 6); a document's width never panics.
@@ -3169,6 +3259,7 @@ mod tests {
 		assert_eq!(shown("−4.8986173004293", &s), "−4.89862");
 		assert_eq!(shown("2/4", &s), "1/2");
 		assert_eq!(shown("2+3", &s), "2+3");
+		assert_eq!(shown("undef", &s), "#UNDEF");
 		assert_eq!(shown("−6/3", &s), "−2");
 		for (v, number) in [
 			("1/3", true),

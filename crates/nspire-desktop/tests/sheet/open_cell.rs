@@ -1,6 +1,7 @@
 //! What is typed in a cell and not entered yet when the document is saved, closed or undone.
 
 use super::*;
+use nspire_desktop::model::lists::FORMULA_ROW;
 
 /// A saved document with a Lists page, and `text` typed in A1 without Enter.
 fn type_in_cell(c: &Ctx, name: &str, text: &str) -> Result<DocTab, String> {
@@ -22,6 +23,29 @@ fn a1(doc: &Document) -> String {
 		_ => None,
 	}
 	.unwrap_or_default()
+}
+
+/// A formula that reads itself does not go in: TI's message, then the editor with the text again.
+pub fn editor_lists_reads_itself(c: &Ctx) -> Result<(), String> {
+	let t = type_in_cell(c, "reads-itself.tns", "=a1+1")?;
+	let v = t.lists_view().ok_or("lists")?;
+	c.h.xdotool(&["key", "Return"])?;
+	let text = c.h.answer("Syntax Error", "OK")?;
+	check(text.contains("Circular definition"), || text)?;
+	c.h.pump(200);
+	check(
+		v.entry.is_mapped() && v.entry.text() == "=a1+1" && a1(&t.doc.borrow()).is_empty(),
+		|| format!("{:?} {}", v.entry.text(), a1(&t.doc.borrow())),
+	)?;
+	v.entry.set_text("=b1+1");
+	v.entry.emit_activate();
+	c.wait("the formula", || a1(&t.doc.borrow()).starts_with("=b1+1="))?;
+	v.select(Selection::at(Pos::new(1, FORMULA_ROW)));
+	v.begin_edit(Some("b[]".into()));
+	v.entry.emit_activate();
+	c.h.answer("Syntax Error", "OK")?;
+	v.end_edit(false);
+	close_unsaved(c)
 }
 
 /// Save, Close and closing the window store what is typed in an open cell, the value of a formula too; Undo takes it

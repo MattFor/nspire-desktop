@@ -342,18 +342,9 @@ impl ListsView {
 			}
 			match key {
 				gdk::Key::Escape => v.end_edit(false),
-				gdk::Key::Up | gdk::Key::KP_Up => {
-					v.end_edit(true);
-					v.step(0, -1, false);
-				}
-				gdk::Key::Down | gdk::Key::KP_Down => {
-					v.end_edit(true);
-					v.step(0, 1, false);
-				}
-				gdk::Key::Tab => {
-					v.end_edit(true);
-					v.step(1, 0, false);
-				}
+				gdk::Key::Up | gdk::Key::KP_Up => v.enter(0, -1),
+				gdk::Key::Down | gdk::Key::KP_Down => v.enter(0, 1),
+				gdk::Key::Tab => v.enter(1, 0),
 				_ => return glib::Propagation::Proceed,
 			}
 			glib::Propagation::Stop
@@ -362,8 +353,7 @@ impl ListsView {
 		let weak = self.weak();
 		self.entry.connect_activate(move |_| {
 			if let Some(v) = weak.upgrade().map(ListsView) {
-				v.end_edit(true);
-				v.step(0, 1, false);
+				v.enter(0, 1);
 			}
 		});
 		let focus = gtk::EventControllerFocus::new();
@@ -1102,6 +1092,25 @@ impl ListsView {
 		}
 	}
 
+	/// Enters the open cell and moves on. A formula that reads itself stays open, under TI's message (run 12).
+	fn enter(&self, dx: i32, dy: i32) {
+		if let Some(p) = self.editing.get()
+			&& let (Some(column), r @ (FORMULA_ROW | 1..)) = (p.column(), p.row)
+			&& let Some(win) = self.root.root().and_downcast::<gtk::Window>()
+			&& let text = self.entry.text()
+			&& (r == FORMULA_ROW || text.trim().starts_with('='))
+			&& let text = format!("={}", text.trim().trim_start_matches('='))
+			&& model::circular(&self.sheet.borrow(), (column, u32::try_from(r).unwrap_or(0)), &text)
+		{
+			glib::spawn_future_local(async move {
+				dialogs::ask(&win, "Syntax Error", "Circular definition", &["OK"], 0).await;
+			});
+			return;
+		}
+		self.end_edit(true);
+		self.step(dx, dy, false);
+	}
+
 	/// Store typed text in a cell: a name, a column formula or a cell entry.
 	pub(super) fn store(&self, p: Pos, text: &str) {
 		let Some(column) = p.column() else { return };
@@ -1234,7 +1243,7 @@ impl ListsView {
 		// Data Capture ▸ Automatic records the variable's value at once (TI run 6).
 		for (column, formula) in &formulas {
 			if let Some((name, true)) = formula.as_deref().and_then(model::capture_of) {
-				jobs.push(model::Job::Capture(*column, name.to_owned(), false));
+				jobs.insert(0, model::Job::Capture(*column, name.to_owned(), false));
 			}
 		}
 		let mut job = model::Run::new(&sheet, jobs, edits);
@@ -1918,9 +1927,13 @@ impl ListsView {
 	fn context_menu(&self, x: f64, y: f64) {
 		let s = self.sel.get();
 		let menu = super::editor::action_menu(&model::context(&s), &|c| model::action(c).into());
-		let second = menu.item_link(1, gio::MENU_LINK_SECTION).and_downcast::<gio::Menu>();
-		if let (Some(m), false, false) = (second, s.columns(), s.rows()) {
-			m.prepend_submenu(Some("Variables"), &self.variables_menu());
+		// GMenu crashes on a section it does not have.
+		let section = if s.cursor.row >= 1 { 2 } else { 1 };
+		if !s.columns() && !s.rows() && section < menu.n_items() {
+			let section = menu.item_link(section, gio::MENU_LINK_SECTION);
+			if let Some(m) = section.and_downcast::<gio::Menu>() {
+				m.prepend_submenu(Some("Variables"), &self.variables_menu());
+			}
 		}
 		super::functable::popup(&self.overlay, &menu, x, y);
 	}

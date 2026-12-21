@@ -36,7 +36,7 @@ pub fn editor_lists_context_menu(c: &Ctx) -> Result<(), String> {
 	for (at, want) in [
 		(
 			Pos::new(1, 2),
-			"Cut, Copy, Paste | Variables, Insert Cell, Delete Cell, Fill | Resize, Summary Plot, Quick Graph",
+			"Cut, Copy, Paste | Insert Cell, Delete Cell, Fill | Variables, Resize, Summary Plot, Quick Graph",
 		),
 		(
 			Pos::new(1, 0),
@@ -50,7 +50,7 @@ pub fn editor_lists_context_menu(c: &Ctx) -> Result<(), String> {
 			Pos::new(1, -2),
 			"Cut, Copy, Paste | Insert Column, Delete Column, Move Column, Resize, Data",
 		),
-		(Pos::new(-1, 2), "Cut, Copy, Paste | Insert Row, Delete Row, Resize Row"),
+		(Pos::new(-1, 2), "Cut, Copy, Paste | Resize Row, Insert Row, Delete Row"),
 	] {
 		v.select(Selection::at(at));
 		v.grid.grab_focus();

@@ -34,6 +34,8 @@ struct Waiting {
 	show: Option<PageId>,
 	/// The cells the engine computes, without a value.
 	cells: Vec<(usize, Cell)>,
+	/// The run records values of Data Capture columns.
+	captures: bool,
 	/// The edits went into the document without the values.
 	stored: Option<Vec<ListsEdit>>,
 }
@@ -72,6 +74,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	});
 	let waiting = Waiting {
 		cells: cells.collect(),
+		captures: jobs.iter().any(|j| matches!(j, model::Job::Capture(..))),
 		edits,
 		after,
 		show,
@@ -189,7 +192,11 @@ impl Pending {
 		};
 		let view = self.view();
 		match answer.result {
-			Ok(more) => {
+			Ok(mut more) => {
+				let mut moved = Vec::new();
+				if let Some(now) = now.as_ref().filter(|_| w.captures) {
+					moved = model::place_captured(now, &mut more);
+				}
 				edits.extend(more);
 				if let Some(now) = &now {
 					model::drop_unchanged(now, &mut edits);
@@ -204,6 +211,10 @@ impl Pending {
 					&& let Some(page) = show
 				{
 					tab.go_to(page);
+				}
+				if let Some(sheet) = self.sheet(tab).filter(|_| !moved.is_empty()) {
+					let jobs = model::dependents(&sheet, &moved);
+					spawn(tab, pane, self.view.clone(), model::Run::new(&sheet, jobs, Vec::new()));
 				}
 			}
 			Err(msg) => {
