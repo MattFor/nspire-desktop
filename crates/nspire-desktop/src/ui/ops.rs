@@ -831,8 +831,9 @@ pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
 	}
 }
 
-/// TI's question before a document with unsaved content closes. `false` when the user cancelled.
-pub async fn confirm_close(w: &Window, tab: &DocTab) -> bool {
+/// TI's question before a document with unsaved content closes, with Cancel if `can_cancel`. `false` when it is still
+/// unsaved and the user did not give it up.
+pub async fn confirm_close(w: &Window, tab: &DocTab, can_cancel: bool) -> bool {
 	if !super::scripteditor::close_all(tab).await {
 		return false;
 	}
@@ -845,7 +846,8 @@ pub async fn confirm_close(w: &Window, tab: &DocTab) -> bool {
 		"You have unsaved content in {}. Do you want to save before this document is closed?",
 		tab.name()
 	);
-	match dialogs::ask(&w.win, "Save Document", &msg, &["Yes", "No", "Cancel"], 0).await {
+	let buttons = &["Yes", "No", "Cancel"][..if can_cancel { 3 } else { 2 }];
+	match dialogs::ask(&w.win, "Save Document", &msg, buttons, 0).await {
 		Some(0) => save(w.clone(), tab.clone(), false).await,
 		Some(1) => true,
 		_ => false,

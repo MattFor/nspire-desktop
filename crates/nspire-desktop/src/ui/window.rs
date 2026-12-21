@@ -110,6 +110,10 @@ pub struct Inner {
 	docs_menu: gio::Menu,
 	actions: RefCell<HashMap<&'static str, gio::SimpleAction>>,
 	closing: Cell<bool>,
+	/// The questions about unsaved documents are open.
+	asking: Cell<bool>,
+	/// GTK's cookie while the session is asked not to end.
+	held: Cell<Option<u32>>,
 }
 
 impl std::ops::Deref for Window {
@@ -813,6 +817,8 @@ impl Window {
 			docs_menu,
 			actions: RefCell::new(HashMap::new()),
 			closing: Cell::new(false),
+			asking: Cell::new(false),
+			held: Cell::new(None),
 		}));
 		w.setup_actions();
 		w.keypad.attach(&w);
@@ -2236,48 +2242,97 @@ impl Window {
 			.row
 			.set_start(&self.status.doc_parts[0], self.paned.position());
 		let weak = self.downgrade();
-		self.win.connect_close_request(move |win| {
+		self.win.connect_close_request(move |_| {
 			let Some(w) = weak.upgrade() else {
 				return glib::Propagation::Proceed;
 			};
-			let dirty = w.docs.borrow().iter().any(DocTab::dirty);
-			if w.closing.get() || (!w.captures.unsaved() && !dirty) {
+			// Text typed a moment ago is not in the document yet.
+			if !w.closing.get() {
+				w.tabs().iter().for_each(DocTab::flush);
+			}
+			if w.closing.get() || !w.unsaved() {
 				// Widgets emit signals while they are torn down; the handlers check this.
 				w.closing.set(true);
 				w.save_layout();
 				w.captures.window().destroy();
 				return glib::Propagation::Proceed;
 			}
-			let win = win.clone();
-			w.spawn(move |w| async move {
-				let docs = w.docs.borrow().clone();
-				for t in docs {
-					if !ops::confirm_close(&w, &t).await {
-						return;
-					}
-				}
-				if !w.captures.unsaved() {
-					w.closing.set(true);
-					win.close();
-					return;
-				}
-				let msg = "Screens that have been added have not been saved.\nDo you want to save the screen shots?";
-				match dialogs::ask(&win, dialogs::WARNING, msg, &["Save All", "No", "Cancel"], 0).await {
-					Some(0) => {
-						if w.captures.save_all().await {
-							w.closing.set(true);
-							win.close();
-						}
-					}
-					Some(1) => {
-						w.closing.set(true);
-						win.close();
-					}
-					_ => {}
+			w.spawn(|w| async move {
+				if w.ask_unsaved(true).await {
+					w.end();
 				}
 			});
 			glib::Propagation::Stop
 		});
+	}
+
+	fn unsaved(&self) -> bool {
+		self.captures.unsaved() || self.docs.borrow().iter().any(DocTab::dirty)
+	}
+
+	/// Close without a question.
+	pub(super) fn end(&self) {
+		self.closing.set(true);
+		self.win.close();
+	}
+
+	/// TI's questions about each unsaved document and the captures. `false` when the user cancelled, or when they are
+	/// open already. Without `can_cancel`, for an end that nobody can stop, there is no Cancel and each comes back
+	/// until it is answered.
+	pub(super) async fn ask_unsaved(&self, can_cancel: bool) -> bool {
+		while self.asking.get() {
+			if can_cancel {
+				return false;
+			}
+			glib::timeout_future(std::time::Duration::from_millis(100)).await;
+		}
+		self.asking.set(true);
+		let done = self.ask_each(can_cancel).await;
+		self.asking.set(false);
+		done
+	}
+
+	async fn ask_each(&self, can_cancel: bool) -> bool {
+		let docs = self.docs.borrow().clone();
+		for t in docs {
+			while !ops::confirm_close(self, &t, can_cancel).await {
+				if can_cancel {
+					return false;
+				}
+			}
+		}
+		let msg = "Screens that have been added have not been saved.\nDo you want to save the screen shots?";
+		let buttons = &["Save All", "No", "Cancel"][..if can_cancel { 3 } else { 2 }];
+		while self.captures.unsaved() {
+			let saved = match dialogs::ask(&self.win, dialogs::WARNING, msg, buttons, 0).await {
+				Some(0) => self.captures.save_all().await,
+				Some(1) => return true,
+				_ => false,
+			};
+			if can_cancel {
+				return saved;
+			}
+		}
+		true
+	}
+
+	/// Asks the session not to end while something is unsaved. On XFCE, [`super::session`] does it.
+	fn hold_session(&self) {
+		let Some(app) = self.win.application() else { return };
+		match (self.held.get(), self.unsaved()) {
+			(None, true) => {
+				let why = Some("There are unsaved documents.");
+				let cookie = app.inhibit(Some(&self.win), gtk::ApplicationInhibitFlags::LOGOUT, why);
+				self.held.set(Some(cookie));
+			}
+			(Some(cookie), false) => {
+				if cookie != 0 {
+					app.uninhibit(cookie);
+				}
+				self.held.set(None);
+			}
+			_ => {}
+		}
 	}
 
 	fn save_layout(&self) {
@@ -3529,7 +3584,7 @@ impl Window {
 
 	/// Close a document tab, asking about unsaved content first. `false` when the user cancelled.
 	pub async fn close_tab(&self, tab: &DocTab) -> bool {
-		if !ops::confirm_close(self, tab).await {
+		if !ops::confirm_close(self, tab, true).await {
 			return false;
 		}
 		self.release_focus(tab.root.upcast_ref());
@@ -3544,6 +3599,7 @@ impl Window {
 		self.docs.borrow_mut().retain(|d| d != tab);
 		self.rebuild_docs_menu();
 		self.on_page_switched(self.notebook.current_page().unwrap_or(0));
+		self.hold_session();
 		true
 	}
 
@@ -3592,6 +3648,7 @@ impl Window {
 
 	/// As `document_changed`; the Page Sorter changes only with `sorter`.
 	pub fn document_edited(&self, tab: &DocTab, sorter: bool) {
+		self.hold_session();
 		if self.closing.get() || self.current_tab().as_ref() != Some(tab) {
 			return;
 		}
@@ -3746,6 +3803,7 @@ impl Window {
 	/// Add a capture: Screen Capture window, clipboard, popup.
 	pub fn add_capture(&self, shot: nspire_link::Screenshot) {
 		let texture = self.captures.add(shot);
+		self.hold_session();
 		self.win.clipboard().set_texture(&texture);
 		self.show_toast();
 	}

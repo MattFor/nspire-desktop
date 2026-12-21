@@ -23,6 +23,7 @@ mod notes;
 mod program;
 mod pyeditor;
 mod qa;
+mod session;
 mod sheet;
 mod utilities;
 mod ux;
@@ -4251,6 +4252,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			kept::TESTS,
 			lua::TESTS,
 			pyeditor::TESTS,
+			session::TESTS,
 			sheet::TESTS,
 			ux::TESTS,
 			window::TESTS,

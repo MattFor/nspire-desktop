@@ -41,6 +41,7 @@ pub mod program;
 pub mod python;
 pub mod question;
 pub mod scripteditor;
+pub mod session;
 mod sheetclip;
 pub mod textsearch;
 mod tiles;
@@ -260,6 +261,8 @@ pub fn run() -> glib::ExitCode {
 	let app = gtk::Application::builder()
 		.application_id(APP_ID)
 		.flags(gio::ApplicationFlags::HANDLES_OPEN)
+		// GTK before 4.20 holds a logout up only for an app that registers.
+		.register_session(true)
 		.build();
 	// ASCII: GLib prints --help in the locale's character set, and the C locale turns "…" into "?".
 	app.set_option_context_parameter_string(Some("[FILE.tns...]"));
@@ -287,17 +290,17 @@ pub fn run() -> glib::ExitCode {
 		dragout::prune(&dragout::base(), dragout::KEEP);
 	});
 	let main: Rc<RefCell<Option<Window>>> = Rc::default();
+	let new = |app: &gtk::Application| {
+		let w = new_window(app, Arc::new(Nspired));
+		session::watch(&w);
+		w
+	};
 	let m = main.clone();
 	app.connect_activate(move |app| {
-		m.borrow_mut()
-			.get_or_insert_with(|| new_window(app, Arc::new(Nspired)))
-			.present();
+		m.borrow_mut().get_or_insert_with(|| new(app)).present();
 	});
 	app.connect_open(move |app, files, _| {
-		let w = main
-			.borrow_mut()
-			.get_or_insert_with(|| new_window(app, Arc::new(Nspired)))
-			.clone();
+		let w = main.borrow_mut().get_or_insert_with(|| new(app)).clone();
 		w.present();
 		for p in files.iter().filter_map(gio::File::path) {
 			w.open_computer_document(p);
