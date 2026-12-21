@@ -1,5 +1,5 @@
-//! Actions ▸ Set Conditions: an object shows only while its condition holds, and takes its colours from expressions
-//! of the problem's variables.
+//! What expressions of the problem's variables decide: Actions ▸ Set Conditions, where an object shows only while its
+//! condition holds and takes its colours from expressions, and a point's typed coordinates.
 
 use std::collections::HashMap;
 
@@ -33,10 +33,20 @@ impl Environment for Known {
 	}
 }
 
+/// The number `expr` stands for.
+fn finite(v: Option<Value>) -> Option<f64> {
+	match v? {
+		Value::Number(n) => Some(n.to_f64()).filter(|v| v.is_finite()),
+		_ => None,
+	}
+}
+
 impl Geometry {
-	/// Hides and colours the objects as their conditions say with the variables `vars`.
-	pub(super) fn meet_conditions(&mut self, vars: &[Variable]) {
-		if self.objects.iter().all(|o| o.conditions == Conditions::default()) {
+	/// Hides and colours the objects as their conditions say with the variables `vars`, and puts the points with
+	/// typed coordinates where these say; one without a value has no place.
+	pub(super) fn follow_variables(&mut self, vars: &[Variable]) {
+		let plain = |o: &super::FigObject| o.conditions == Conditions::default() && o.typed.is_none();
+		if self.objects.iter().all(plain) {
 			return;
 		}
 		let mut budget = WORK;
@@ -64,6 +74,18 @@ impl Geometry {
 			approximate(&node, &known)
 		};
 		for o in &mut self.objects {
+			for (k, expr) in ["x", "y"].into_iter().zip(o.typed.iter().flatten()) {
+				if expr.is_empty() {
+					continue;
+				}
+				o.params.retain(|(p, _)| p != k);
+				if let Some(v) = finite(value(expr)) {
+					o.params.push((k.to_owned(), super::n(v)));
+				} else {
+					// Its stored place is that of an older value.
+					o.at = None;
+				}
+			}
 			let c = &o.conditions;
 			if !c.show_when.is_empty() {
 				o.shown &= matches!(value(&c.show_when), Some(Value::Bool(true)));

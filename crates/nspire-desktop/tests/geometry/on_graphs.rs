@@ -2,6 +2,7 @@
 
 use nspire_desktop::ui::geometry::Tool;
 use nspire_doc::apps::{FigObject, Graphs, Window};
+use nspire_doc::sym::{VarKind, Variable};
 
 use super::*;
 
@@ -72,7 +73,7 @@ pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
 	click_at(7.0, 0.0)?;
 	c.wait("a point on the axis", || count("pton_a") == 1)?;
 	let shown = v()?.mark_texts();
-	check(shown.iter().filter(|m| m.starts_with('(')).count() == 2, || {
+	check(shown.iter().filter(|m| m.starts_with('(')).count() == 1, || {
 		format!("{shown:?}")
 	})?;
 
@@ -147,6 +148,14 @@ pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
 	c.h.shot("graphs-geometry-panned.png")?;
 	w.activate("undo");
 	c.wait("undo the pan", || window() == before)?;
+
+	// Redefine puts P on the graph.
+	pick("redefine");
+	click_at(x, 5.0)?;
+	click_at(-4.0, 1.0)?;
+	c.wait("P on the graph", || count("pton_g") == 3 && count("pton_axes") == 0)?;
+	w.activate("undo");
+	c.wait("P free again", || (x_of() - x).abs() < 1e-9)?;
 
 	// Hide/Show takes the figure's objects as it takes graphs.
 	pick("hide-show");
@@ -268,7 +277,23 @@ pub fn editor_geometry_analytic_tools(c: &Ctx) -> Result<(), String> {
 	c.wait("a table", || graphs().is_ok_and(|g| g.table_pane().is_some()))?;
 	c.h.pump(200);
 	c.h.shot("geometry-analytic-table.png")?;
-	Ok(())
+	// A graph follows the variable in its function.
+	let a = |value: &str| Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("a", VarKind::Number, value),
+	};
+	let f2 = Edit::Graphs {
+		pane: PAGE,
+		edit: GraphsEdit::SetFunction {
+			name: "f2".into(),
+			expr: nspire_math::parse("a*x").map_err(|e| e.to_string())?,
+		},
+	};
+	let at_one = || v().ok().and_then(|v| v.curve_value("f2", 1.0));
+	check(t.apply(a("2")) && t.apply(f2), || "refused".into())?;
+	c.wait("f2", || at_one() == Some(2.0))?;
+	check(t.apply(a("4")), || "refused".into())?;
+	c.wait("f2 after a:=4", || at_one() == Some(4.0))
 }
 
 /// View ▸ Plane Geometry on a Graphs page and Graphing on a Geometry page: the page changes its view, menu and

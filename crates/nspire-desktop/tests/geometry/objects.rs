@@ -222,3 +222,145 @@ pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 		.emit_clicked();
 	Ok(())
 }
+
+/// Point by Coordinates types x and y; the point stays there under the pointer and follows a variable typed for it
+/// after a double click on its coordinates. `(` types the corners of a segment and the point a circle goes through.
+pub fn editor_graphs_coordinates(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "2"])?;
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	let t = tab(c)?;
+	let g = t.graphs_view().ok_or("no Graphs view")?;
+	let v = g.figure().ok_or("no figure")?;
+	let wide = || v.px_of(Pt::new(40.0, 50.0)).0 - v.px_of(Pt::new(35.0, 50.0)).0 > 20.0;
+	c.wait("the page's size", wide)?;
+	let objects = || figure(&t.doc.borrow()).map(|p| p.objects).unwrap_or_default();
+	let count = |ctor: &str| objects().iter().filter(|o| o.constructor == ctor).count();
+	let place = |i: usize| {
+		let points = objects().into_iter().filter(|o| o.constructor == "pton_axes");
+		points.skip(i).find_map(|o| Some((o.param("x")?, o.param("y")?)))
+	};
+	let keys = |text: &str| c.h.xdotool(&["type", "--delay", "30", "--", text]);
+	let page = |x: f64, y: f64| -> Result<(f64, f64), String> {
+		let [px, py] = figure(&t.doc.borrow())?.to_page([x, y]);
+		Ok((px, py))
+	};
+
+	w.activate_with("graphs-menu", "point-by-coordinates");
+	focus_main(c)?;
+	keys("3")?;
+	c.h.xdotool(&["key", "Return"])?;
+	keys("4")?;
+	c.wait("both typed", || v.mark_texts().iter().any(|m| m == "(3, 4|)"))?;
+	c.h.shot("graphs-coordinates-typed.png")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the point", || place(0) == Some((3.0, 4.0)))?;
+	check(v.tool() == Tool::Pointer, || format!("{:?}", v.tool()))?;
+	v.drag_page(page(3.0, 4.0)?, page(-3.0, 1.0)?);
+	check(place(0) == Some((3.0, 4.0)), || format!("{:?}", place(0)))?;
+
+	// Coordinates of a variable that is not there are refused; the prompt stays for a correction.
+	let (px, py) = page(3.0, 4.0)?;
+	let (px, py) = v.px_of(Pt::new(px, py));
+	let text = v.page_at(px + 10.0, py + 10.0);
+	let (x, y) = screen(c, &v, text.x, text.y)?;
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+	c.h.xdotool(&["click", "--repeat", "2", "--delay", "60", "1"])?;
+	c.wait("typed again", || v.mark_texts().iter().any(|m| m == "(3, 4|)"))?;
+	c.h.xdotool(&["key", "BackSpace"])?;
+	keys("nn")?;
+	c.h.xdotool(&["key", "Return"])?;
+	let error = c.h.answer("Error", "OK")?;
+	c.h.pump(300);
+	check(v.mark_texts().iter().any(|m| m == "(3, nn|)"), || {
+		format!("{error} {:?}", v.mark_texts())
+	})?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "BackSpace", "BackSpace", "BackSpace", "BackSpace", "BackSpace"])?;
+	keys("-5, 2*3")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the new place", || place(0) == Some((-5.0, 6.0)))?;
+
+	w.activate_with("graphs-menu", "segment");
+	focus_main(c)?;
+	for corner in ["(-7,-4)", "(-3,-1)"] {
+		keys(corner)?;
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("typed", || !v.mark_texts().iter().any(|m| m.contains('|')))?;
+	}
+	c.wait("a segment", || count("seg_pp") == 1)?;
+	w.activate_with("graphs-menu", "circle");
+	focus_main(c)?;
+	click(c, &v, page(5.0, -3.0)?.0, page(5.0, -3.0)?.1)?;
+	c.wait("the centre", || count("pton_axes") == 4)?;
+	keys("(7,-3")?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("a circle through a typed point", || count("circle_pp") == 1)?;
+	c.h.shot("graphs-coordinates.png").map(|_| ())
+}
+
+/// The pointer names what is under it; Tab goes on to the next object there, which a click then selects. View hides
+/// the names and shows them again.
+pub fn editor_geometry_guides(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	c.wait("the page laid out", || v.area.width() > 0 && v.area.height() > 0)?;
+	let point_to = |x: f64, y: f64| -> Result<(), String> {
+		let (sx, sy) = screen(c, &v, x, y)?;
+		c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string()])
+			.map(|_| ())
+	};
+	let shows = |text: Option<&str>| v.guide_shown().as_deref() == text;
+
+	w.activate_with("geometry-menu", "segment");
+	click(c, &v, 40.0, 50.0)?;
+	click(c, &v, 50.0, 50.0)?;
+	let class = |id: Option<u32>| {
+		let objects = figure(&t.doc.borrow()).map(|g| g.objects).unwrap_or_default();
+		objects.into_iter().find(|o| Some(o.id) == id).map(|o| o.class)
+	};
+	c.wait("a segment", || {
+		figure(&t.doc.borrow()).is_ok_and(|g| g.objects.iter().any(|o| o.class == "segment"))
+	})?;
+	point_to(45.0, 50.0)?;
+	c.wait("a new point on it", || shows(Some("point on")))?;
+	w.activate_with("geometry-menu", "pointer");
+	point_to(45.2, 50.0)?;
+	c.wait("its name", || shows(Some("segment")))?;
+	point_to(50.0, 50.0)?;
+	c.wait("its end", || shows(Some("point  tab")))?;
+	focus_main(c)?;
+	v.focus();
+	c.h.xdotool(&["key", "Tab"])?;
+	c.wait("the next object", || shows(Some("segment  tab")))?;
+	c.h.shot("geometry-guides.png")?;
+	c.h.xdotool(&["click", "1"])?;
+	c.wait("the segment selected", || {
+		class(v.selected()).as_deref() == Some("segment")
+	})?;
+	point_to(45.0, 40.0)?;
+	c.wait("nothing there", || shows(None))?;
+
+	w.activate_with("geometry-menu", "selection-guides");
+	point_to(45.0, 50.0)?;
+	c.h.pump(200);
+	check(shows(None), || format!("{:?}", v.guide_shown()))?;
+	let menu = t.tools_menu().ok_or("no menu")?;
+	let labels = menu_labels(menu.upcast_ref());
+	let show = |l: &String| l == "Show Object Selection Guides";
+	check(labels.0.iter().chain(&labels.1).any(show), || format!("{labels:?}"))?;
+	w.activate_with("geometry-menu", "selection-guides");
+	point_to(45.2, 50.0)?;
+	c.wait("shown again", || shows(Some("segment")))
+}

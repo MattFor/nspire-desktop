@@ -4,13 +4,13 @@
 use super::calcmenu::Item::{self, Insert, Off, Separator, Sub};
 use super::geometrymenu::{CONSTRUCTION, MEASUREMENT, SHAPES, TRANSFORMATION};
 
-/// Geometry ▸ Points & Lines: Geometry's, with Point by Coordinates.
+/// Geometry ▸ Points & Lines: Geometry's, and Point by Coordinates.
 const POINTS: Item = Sub(
 	"Points & Lines",
 	&[
 		Insert("Point", "point"),
 		Insert("Point On", "point-on"),
-		Off("Point by Coordinates"),
+		Insert("Point by Coordinates", "point-by-coordinates"),
 		Insert("Intersection Point(s)", "intersection"),
 		Separator,
 		Insert("Line", "line"),
@@ -75,12 +75,12 @@ pub const MENU: &[Item] = &[
 			),
 			Insert("Hide/Show", "hide-show"),
 			Insert("Attributes", "attributes"),
-			Off("Set Conditions"),
+			Insert("Set Conditions", "set-conditions"),
 			Insert("Delete all", "delete-all"),
 			Insert("Text", "text"),
 			Insert("Coordinates and Equations", "coordinates"),
 			Insert("Calculate", "calculate"),
-			Off("Redefine"),
+			Insert("Redefine", "redefine"),
 			Insert("Insert Slider", "insert-slider"),
 			Insert("MathDraw", "mathdraw"),
 		],
@@ -103,7 +103,7 @@ pub const MENU: &[Item] = &[
 			),
 			Insert("Show Entry Line", "entry-line"),
 			Insert("Hide Axes End Values", "hide-end-values"),
-			Off("Hide Object Selection Guides"),
+			Insert("Hide Object Selection Guides", "selection-guides"),
 		],
 	),
 	Sub(

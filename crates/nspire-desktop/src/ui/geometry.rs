@@ -21,6 +21,8 @@ use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces
 
 use super::editor::{DocTab, WeakTab};
 
+mod coordinates;
+pub mod guides;
 mod mathdraw;
 
 /// Widget pixels per page unit: one handheld pixel is 16/159 of a unit, and the page is laid out at 150 %. A
@@ -56,6 +58,8 @@ pub enum Tool {
 	Coordinates,
 	/// Points & Lines ▸ Point.
 	Point,
+	/// Points & Lines ▸ Point by Coordinates: x and y are typed.
+	Coordinates,
 	/// Points & Lines ▸ Segment.
 	Segment,
 	/// Points & Lines ▸ Line.
@@ -231,6 +235,11 @@ pub struct Inner {
 	host: Option<Host>,
 	/// Names and measurements over the drawing.
 	marks: gtk::Fixed,
+	/// The name of the object under the pointer, among the marks.
+	guide: gtk::Label,
+	/// That object, and how often Tab went on from the nearest one.
+	under: Cell<Option<u32>>,
+	turn: Cell<usize>,
 	/// The scale at the top right (`1 cm` under a bar one unit long).
 	scale: gtk::Box,
 	bar: gtk::DrawingArea,
@@ -258,8 +267,10 @@ pub struct Inner {
 	on_function: RefCell<Option<OnFunction>>,
 	/// The point placed last, which a typed name labels.
 	placed: Cell<Option<u32>>,
-	/// Rotation's angle or Dilation's factor being typed, and where.
+	/// Rotation's angle, Dilation's factor, a text or a point's coordinates being typed, and where.
 	typing: RefCell<Option<(Pt, String)>>,
+	/// The point whose coordinates are typed again; none for a new point.
+	retyped: Cell<Option<u32>>,
 	/// A name being typed for a point.
 	naming: RefCell<Option<(u32, String)>>,
 	/// The labels over the drawing and the text object each shows (none for a typed value or a name being typed).
@@ -361,6 +372,89 @@ fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], map: Map) {
 		}
 	}
 	cr.close_path();
+}
+
+/// The part of the way from `a` to `b` inside the box from (0, 0) to `(w, h)`.
+fn inside(a: (f64, f64), b: (f64, f64), w: f64, h: f64) -> Option<[(f64, f64); 2]> {
+	let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+	let (mut from, mut to) = (0.0_f64, 1.0_f64);
+	for (d, room) in [(-dx, a.0), (dx, w - a.0), (-dy, a.1), (dy, h - a.1)] {
+		if d == 0.0 && room < 0.0 {
+			return None;
+		}
+		if d < 0.0 {
+			from = from.max(room / d);
+		} else if d > 0.0 {
+			to = to.min(room / d);
+		}
+	}
+	let at = |t: f64, end: (f64, f64)| {
+		if t == 0.0 || t == 1.0 {
+			end
+		} else {
+			(a.0 + dx * t, a.1 + dy * t)
+		}
+	};
+	(from <= to).then(|| [at(from, a), at(to, b)])
+}
+
+/// Strokes cairo's path. A dashed outline far larger than the `w` × `h` widget is cut to what shows, because cairo
+/// would walk each of its dashes.
+fn stroke_outline(cr: &gtk::cairo::Context, w: f64, h: f64) {
+	use gtk::cairo::PathSegment;
+	let far = 4.0 * (w + h);
+	if cr.dash_count() > 0
+		&& let Ok((x0, y0, x1, y1)) = cr.path_extents()
+		&& (x1 - x0 > far || y1 - y0 > far)
+		&& let Ok(path) = cr.copy_path_flat()
+	{
+		cr.new_path();
+		let (mut start, mut last, mut pen) = ((0.0, 0.0), (0.0, 0.0), None);
+		for s in path.iter() {
+			let to = match s {
+				PathSegment::MoveTo(p) => {
+					(start, last) = (p, p);
+					continue;
+				}
+				PathSegment::LineTo(p) | PathSegment::CurveTo(_, _, p) => p,
+				PathSegment::ClosePath => start,
+			};
+			if let Some([a, b]) = inside(last, to, w, h) {
+				if pen != Some(a) {
+					cr.move_to(a.0, a.1);
+				}
+				cr.line_to(b.0, b.1);
+				pen = Some(b);
+			}
+			last = to;
+		}
+	}
+	let _ = cr.stroke();
+}
+
+#[test]
+fn a_dashed_outline_far_larger_than_the_widget_is_cut() {
+	assert_eq!(
+		inside((-10.0, 5.0), (30.0, 5.0), 20.0, 10.0),
+		Some([(0.0, 5.0), (20.0, 5.0)])
+	);
+	assert_eq!(
+		inside((1.0, 1.0), (2.0, 2.0), 20.0, 10.0),
+		Some([(1.0, 1.0), (2.0, 2.0)])
+	);
+	assert_eq!(inside((-5.0, 1.0), (1.0, -9.0), 20.0, 10.0), None);
+	assert_eq!(inside((-5.0, 11.0), (30.0, 11.0), 20.0, 10.0), None);
+	let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::A8, 100, 100).expect("a surface");
+	let cr = gtk::cairo::Context::new(&surface).expect("a context");
+	super::graphs::pen(&cr, 0, 2, false);
+	// Four million pixels wide, through the middle of the widget.
+	cr.arc(2_000_050.0, 50.0, 2_000_000.0, 0.0, std::f64::consts::TAU);
+	let start = nspire_test::CpuInstant::now();
+	stroke_outline(&cr, 100.0, 100.0);
+	assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
+	drop(cr);
+	let data = surface.take_data().expect("the pixels");
+	assert!(data.iter().any(|&p| p > 0), "the part in the widget is drawn");
 }
 
 /// The distance from `at` to object `i` of shape `s`: to a conic's exact curve, so a click on a parabola or a
@@ -485,6 +579,8 @@ impl GeometryView {
 		area.set_vexpand(true);
 		let marks = gtk::Fixed::new();
 		marks.set_can_target(false);
+		let guide = gtk::Label::builder().visible(false).build();
+		marks.put(&guide, 0.0, 0.0);
 		let bar = gtk::DrawingArea::new();
 		bar.set_content_height(5);
 		bar.set_halign(gtk::Align::Start);
@@ -533,6 +629,9 @@ impl GeometryView {
 			pointed,
 			host,
 			marks,
+			guide,
+			under: Cell::new(None),
+			turn: Cell::new(0),
 			scale,
 			bar,
 			unit,
@@ -552,6 +651,7 @@ impl GeometryView {
 			on_function: RefCell::default(),
 			placed: Cell::new(None),
 			typing: RefCell::new(None),
+			retyped: Cell::new(None),
 			naming: RefCell::new(None),
 			labels: RefCell::new(Vec::new()),
 			traced: RefCell::new(Vec::new()),
@@ -795,8 +895,13 @@ impl GeometryView {
 				if !self.drawn(o.id) || matches!(s, Shape::Point(_)) != pass {
 					continue;
 				}
-				let colour = colour_of(o.colour, &fg);
-				let selected = self.selected.borrow().contains(&o.id);
+				let colour = if o.held() == [true; 2] {
+					// TI greys a point that cannot be dragged.
+					gdk::RGBA::new(0.75, 0.75, 0.75, 1.0)
+				} else {
+					colour_of(o.colour, &fg)
+				};
+				let selected = self.selected.borrow().contains(&o.id) || self.under.get() == Some(o.id);
 				let alpha = if o.shown { 1.0 } else { 0.35 };
 				// An angle's mark keeps its line: its `apst` is no line style.
 				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
@@ -846,7 +951,7 @@ impl GeometryView {
 					Shape::Circle { centre, radius } => {
 						cr.new_sub_path();
 						arc_path(cr, map, *centre, *radius, ROUND);
-						let _ = cr.stroke();
+						stroke_outline(cr, w, h);
 					}
 					Shape::Arc {
 						centre,
@@ -856,7 +961,7 @@ impl GeometryView {
 					} => {
 						cr.new_sub_path();
 						arc_path(cr, map, *centre, *radius, (*start, *sweep));
-						let _ = cr.stroke();
+						stroke_outline(cr, w, h);
 						// A directed angle's mark ends in an arrow, as in TI.
 						if o.constructor == "dirangle_ca" {
 							let end = start + sweep;
@@ -879,14 +984,14 @@ impl GeometryView {
 							let _ = cr.fill_preserve();
 							set(&colour, alpha);
 						}
-						let _ = cr.stroke();
+						stroke_outline(cr, w, h);
 					}
 					Shape::Curve(pieces) => {
 						let conic = figure.conic(i, &shapes);
 						if !conic.is_some_and(|c| conic_path(cr, c, map, w, h)) {
 							curve_path(cr, pieces, map);
 						}
-						let _ = cr.stroke();
+						stroke_outline(cr, w, h);
 					}
 				}
 			}
@@ -1009,11 +1114,15 @@ impl GeometryView {
 				put(&text, at + Pt::new(0.4, 0.4), false, None, false);
 			}
 		}
-		if let Some((at, text)) = self.typing.borrow().as_ref() {
+		if let Some(text) = self.typed_coordinates() {
+			let at = self.typing.borrow().as_ref().map(|t| t.0);
+			put(&text, at.unwrap_or_default(), false, None, false);
+		} else if let Some((at, text)) = self.typing.borrow().as_ref() {
 			// A typed value shows half a unit above the click, a text at it.
 			let lift = if self.tool.get() == Tool::Text { 0.0 } else { 0.5 };
 			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false);
 		}
+		let retyped = self.retyped.get().filter(|_| self.typed_coordinates().is_some());
 		// Hide/Show shows hidden texts and names faint.
 		let all = self.tool.get() == Tool::HideShow;
 		for o in page
@@ -1034,6 +1143,10 @@ impl GeometryView {
 				continue;
 			};
 			if naming.as_ref().is_some_and(|(id, _)| o.parents == [*id]) {
+				continue;
+			}
+			// The prompt stands in for the coordinates typed again.
+			if retyped.is_some() && self.coordinates_of(page, o) == retyped {
 				continue;
 			}
 			// A name goes with its hidden point.
@@ -1080,73 +1193,74 @@ impl GeometryView {
 
 	/// The shown object under widget pixel `(x, y)` (TI id): a point first, then an outline, then a filled shape.
 	fn hit(&self, x: f64, y: f64, points_only: bool) -> Option<u32> {
+		self.turned(&self.hits(x, y, points_only))
+	}
+
+	/// All of them, the first one first.
+	fn hits(&self, x: f64, y: f64, points_only: bool) -> Vec<u32> {
+		let at = self.page_at(x, y);
+		let mut found = self.near(x, y, &|t, s| {
+			(!points_only || matches!(s, Shape::Point(_))) && self.clickable(t)
+		});
+		// Inside a shape a Graphs page pans, or takes its own graphs.
+		if found.is_empty() && !points_only && self.host.is_none() {
+			let shapes = self.figure.borrow().shapes();
+			let ti = self.ti.borrow();
+			found.extend(
+				shapes
+					.iter()
+					.zip(ti.iter())
+					.rev()
+					// A locus is a path, not an area.
+					.filter(|(s, t)| {
+						s.as_ref().is_some_and(|s| s.contains(at))
+							&& self.drawn(**t)
+							&& self.class(**t).as_deref() != Some("polyline")
+					})
+					.map(|(_, t)| *t),
+			);
+		}
+		found
+	}
+
+	/// The objects next to widget pixel `(x, y)` that `want` takes: the points, then the rest, each nearest first.
+	fn near(&self, x: f64, y: f64, want: &dyn Fn(u32, &Shape) -> bool) -> Vec<u32> {
 		let at = self.page_at(x, y);
 		let k = self.map().k();
 		let figure = self.figure.borrow();
 		let shapes = figure.shapes();
 		let ti = self.ti.borrow();
-		let near = |want: &dyn Fn(&Shape) -> bool| {
-			shapes
-				.iter()
-				.enumerate()
-				.filter_map(|(i, s)| Some((i, s.as_ref()?)))
-				.filter(|(i, s)| want(s) && self.clickable(ti[*i]))
-				.map(|(i, s)| (i, distance(&figure, &shapes, i, s, at) * k))
-				.filter(|(_, d)| *d <= NEAR)
-				.min_by(|a, b| a.1.total_cmp(&b.1))
-				.map(|(i, _)| ti[i])
-		};
-		near(&|s| matches!(s, Shape::Point(_)))
-			.or_else(|| {
-				if points_only {
-					None
-				} else {
-					near(&|s| !matches!(s, Shape::Point(_)))
-				}
+		let mut found: Vec<(bool, f64, u32)> = shapes
+			.iter()
+			.enumerate()
+			.filter_map(|(i, s)| Some((i, ti[i], s.as_ref()?)))
+			.filter(|(_, t, s)| want(*t, s))
+			.map(|(i, t, s)| {
+				(
+					!matches!(s, Shape::Point(_)),
+					distance(&figure, &shapes, i, s, at) * k,
+					t,
+				)
 			})
-			.or_else(|| {
-				// Inside a shape a Graphs page pans, or takes its own graphs.
-				(!points_only && self.host.is_none())
-					.then(|| shapes.iter().enumerate().rev())
-					.into_iter()
-					.flatten()
-					// A locus is a path, not an area.
-					.find(|(i, s)| {
-						s.as_ref().is_some_and(|s| s.contains(at))
-							&& self.drawn(ti[*i])
-							&& self.class(ti[*i]).as_deref() != Some("polyline")
-					})
-					.map(|(i, _)| ti[i])
-			})
+			.filter(|(_, d, _)| *d <= NEAR)
+			.collect();
+		found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+		found.into_iter().map(|(.., t)| t).collect()
 	}
 
 	/// The shown object nearest widget pixel `(x, y)` that a tool step can take; a point near enough wins over a
 	/// line through it, as in [`Self::hit`].
 	fn hit_fitting(&self, x: f64, y: f64, want: Takes) -> Option<u32> {
-		let at = self.page_at(x, y);
-		let k = self.map().k();
-		let figure = self.figure.borrow();
-		let shapes = figure.shapes();
-		let ti = self.ti.borrow();
+		self.turned(&self.hits_fitting(x, y, want))
+	}
+
+	/// All of them, the first one first.
+	fn hits_fitting(&self, x: f64, y: f64, want: Takes) -> Vec<u32> {
 		let page = self.page.borrow();
-		let page = page.as_ref()?;
-		shapes
-			.iter()
-			.enumerate()
-			.filter_map(|(i, s)| Some((i, ti[i], s.as_ref()?)))
-			.filter(|(_, t, _)| {
-				self.object(page, *t).is_some_and(|o| o.shown && want.fits(&o.class)) && self.reachable(page, *t)
-			})
-			.map(|(i, t, s)| {
-				(
-					t,
-					!matches!(s, Shape::Point(_)),
-					distance(&figure, &shapes, i, s, at) * k,
-				)
-			})
-			.filter(|(_, _, d)| *d <= NEAR)
-			.min_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)))
-			.map(|(t, _, _)| t)
+		let Some(page) = page.as_ref() else { return Vec::new() };
+		self.near(x, y, &|t, _| {
+			self.object(page, t).is_some_and(|o| o.shown && want.fits(&o.class)) && self.reachable(page, t)
+		})
 	}
 
 	fn class(&self, ti: u32) -> Option<String> {
@@ -1193,25 +1307,25 @@ impl GeometryView {
 	}
 
 	fn apply(&self, label: &str, edit: GeometryEdit) -> Option<u32> {
-		let tab = self.tab.upgrade()?;
-		let before = self
-			.page
-			.borrow()
-			.as_ref()
-			.map_or(0, |p| p.objects.iter().map(|o| o.id).max().unwrap_or(0));
-		let ok = tab.transaction(
-			label,
-			vec![Edit::Geometry { pane: self.pane, edit }],
-			Some(self.pane),
-			true,
-		);
-		self.reload();
-		let after = self
-			.page
-			.borrow()
-			.as_ref()
-			.map_or(0, |p| p.objects.iter().map(|o| o.id).max().unwrap_or(0));
+		let newest = || {
+			self.page
+				.borrow()
+				.as_ref()
+				.map_or(0, |p| p.objects.iter().map(|o| o.id).max().unwrap_or(0))
+		};
+		let before = newest();
+		let ok = self.transact(label, edit);
+		let after = newest();
 		(ok && after > before).then_some(after)
+	}
+
+	/// One edit as an undo step; whether the document took it.
+	fn transact(&self, label: &str, edit: GeometryEdit) -> bool {
+		let Some(tab) = self.tab.upgrade() else { return false };
+		let edits = vec![Edit::Geometry { pane: self.pane, edit }];
+		let ok = tab.transaction(label, edits, Some(self.pane), true);
+		self.reload();
+		ok
 	}
 
 	/// Set Conditions of object `id`.
@@ -1262,7 +1376,16 @@ impl GeometryView {
 
 	/// A click with the current tool at widget pixel `(x, y)`.
 	fn click(&self, x: f64, y: f64) {
+		// A click lets coordinates that are being typed go.
+		if self.typed_coordinates().is_some() {
+			self.typing.borrow_mut().take();
+			self.place_marks();
+		}
 		let tool = self.tool.get();
+		if tool == Tool::Coordinates {
+			self.set_tool(Tool::Pointer);
+			return;
+		}
 		if tool == Tool::Pointer {
 			// Each object clicked joins the selection; a click beside all of them ends it.
 			let mut selected = self.selected.borrow_mut();
@@ -1433,40 +1556,23 @@ impl GeometryView {
 		let two_step = matches!(tool, Tool::Circle | Tool::Line | Tool::Ray);
 		let first = two_step.then(|| self.taken.borrow().first().copied()).flatten();
 		if let Some(from) = first {
+			if let Some(p) = self.hit(x, y, true).filter(|p| *p != from) {
+				self.use_point(p);
+				return;
+			}
 			self.taken.borrow_mut().clear();
-			let on = self.hit(x, y, true).filter(|p| *p != from);
-			let c = self.fig_id(from).and_then(|i| self.figure.borrow().shapes()[i].clone());
-			let edit = match (tool, on, c) {
-				(Tool::Line | Tool::Ray, Some(p), _) => Some(GeometryEdit::Add {
-					kind: if tool == Tool::Line {
-						Construct::Line
-					} else {
-						Construct::Ray
+			if tool != Tool::Circle {
+				self.apply(
+					if tool == Tool::Ray { "Ray" } else { "Line" },
+					GeometryEdit::AddLine {
+						from,
+						toward: [at.x, at.y],
+						ray: tool == Tool::Ray,
 					},
-					parents: vec![from, p],
-				}),
-				(Tool::Circle, Some(p), _) => Some(GeometryEdit::Add {
-					kind: Construct::Circle,
-					parents: vec![from, p],
-				}),
-				(Tool::Circle, None, Some(Shape::Point(c))) => Some(GeometryEdit::AddCircle {
-					centre: from,
-					radius: c.dist(at),
-				}),
-				(Tool::Circle, ..) => None,
-				_ => Some(GeometryEdit::AddLine {
-					from,
-					toward: [at.x, at.y],
-					ray: tool == Tool::Ray,
-				}),
-			};
-			let title = match tool {
-				Tool::Circle => "Circle",
-				Tool::Ray => "Ray",
-				_ => "Line",
-			};
-			if let Some(edit) = edit {
-				self.apply(title, edit);
+				);
+			} else if let Some(c) = self.point_at(from) {
+				let radius = c.dist(at);
+				self.apply("Circle", GeometryEdit::AddCircle { centre: from, radius });
 			}
 			self.area.queue_draw();
 			return;
@@ -1561,11 +1667,30 @@ impl GeometryView {
 				.filter(|id| matches!(self.class(*id).as_deref(), Some("line" | "graph" | "axis")));
 			self.add_point(on, at)
 		});
-		let Some(point) = point else { return };
-		self.placed.set(Some(point));
-		if two_step {
+		if let Some(point) = point {
+			self.use_point(point);
+		}
+	}
+
+	/// The tool in use takes the point clicked or typed.
+	fn use_point(&self, point: u32) {
+		let kind = match self.tool.get() {
+			Tool::Circle => Some(Construct::Circle),
+			Tool::Line => Some(Construct::Line),
+			Tool::Ray => Some(Construct::Ray),
+			_ => None,
+		};
+		if let Some(kind) = kind {
+			let from = self.taken.borrow_mut().pop();
+			if let Some(from) = from.filter(|&from| from != point) {
+				let parents = vec![from, point];
+				self.apply(kind.title(), GeometryEdit::Add { kind, parents });
+				self.area.queue_draw();
+				return;
+			}
 			self.taken.borrow_mut().push(point);
 		}
+		self.placed.set(Some(point));
 		self.take(point);
 		self.area.queue_draw();
 	}
@@ -1591,6 +1716,11 @@ impl GeometryView {
 			Some(on) => GeometryEdit::AddPointOn { on, at: [at.x, at.y] },
 			None => GeometryEdit::AddPoint { at: [at.x, at.y] },
 		};
+		self.new_point(edit)
+	}
+
+	/// The point `edit` makes.
+	fn new_point(&self, edit: GeometryEdit) -> Option<u32> {
 		let id = self.apply("Point", edit)?;
 		// The new point is the last point object; its label follows it.
 		self.page
@@ -1757,7 +1887,7 @@ impl GeometryView {
 		let points = movers
 			.into_iter()
 			// The axes' origin is a point of the figure, not of the page.
-			.filter(|&i| self.class(ids[i]).as_deref() == Some("point"))
+			.filter(|&i| self.class(ids[i]).as_deref() == Some("point") && self.held(ids[i]) != [true; 2])
 			.filter_map(|i| match shapes.get(i)? {
 				Some(Shape::Point(p)) => Some((ids[i], i, *p)),
 				_ => None,
@@ -1801,8 +1931,10 @@ impl GeometryView {
 		} else {
 			Vec::new()
 		};
-		for &(_, i, p) in &d.points {
-			fig.move_point(i, p + delta);
+		for &(id, i, p) in &d.points {
+			let [x, y] = self.held(id);
+			let by = Pt::new(if x { 0.0 } else { delta.x }, if y { 0.0 } else { delta.y });
+			fig.move_point(i, p + by);
 		}
 		if tracing {
 			let shapes = fig.shapes();
@@ -1854,6 +1986,13 @@ impl GeometryView {
 		if !moves.is_empty() {
 			self.apply("Move", GeometryEdit::Move(moves));
 		}
+	}
+
+	/// Whether typed expressions hold point `ti` in x, and in y.
+	fn held(&self, ti: u32) -> [bool; 2] {
+		let page = self.page.borrow();
+		let point = page.as_ref().and_then(|p| self.object(p, ti));
+		point.map_or([false; 2], FigObject::held)
 	}
 
 	fn add_pointer(&self) {
@@ -1908,6 +2047,8 @@ impl GeometryView {
 				v.drag.borrow_mut().take();
 				v.commit_name();
 				v.click(x + dx, y + dy);
+				v.turn.set(0);
+				v.place_guide();
 			}
 		});
 		self.pointed.add_controller(drag);
@@ -1915,7 +2056,10 @@ impl GeometryView {
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
 			if let Some(v) = weak.upgrade() {
-				v.pointer.set(Some((x, y)));
+				if v.pointer.replace(Some((x, y))) != Some((x, y)) {
+					v.turn.set(0);
+					GeometryView(v.clone()).place_guide();
+				}
 				if !v.taken.borrow().is_empty() || !v.stroke.borrow().is_empty() {
 					v.area.queue_draw();
 				}
@@ -1924,17 +2068,31 @@ impl GeometryView {
 				}
 			}
 		});
+		let weak = Rc::downgrade(&self.0);
+		motion.connect_leave(move |_| {
+			if let Some(v) = weak.upgrade().map(GeometryView) {
+				v.guide.set_visible(false);
+				if v.under.take().is_some() {
+					v.area.queue_draw();
+				}
+			}
+		});
 		self.pointed.add_controller(motion);
+		self.add_coordinates();
 	}
 
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
 		let plain = !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+		if key == gdk::Key::Tab && plain && self.typing.borrow().is_none() && self.turn_guide() {
+			return glib::Propagation::Stop;
+		}
 		// A layer with nothing to do leaves the page its keys.
 		if self.host.is_some()
 			&& self.tool.get() == Tool::Pointer
 			&& self.selected.borrow().is_empty()
 			&& self.naming.borrow().is_none()
+			&& self.typing.borrow().is_none()
 		{
 			return glib::Propagation::Proceed;
 		}
@@ -1951,7 +2109,16 @@ impl GeometryView {
 		}
 		// Ctrl and Alt keys stay the app's shortcuts while a value or text is typed.
 		if plain && self.typing.borrow().is_some() {
-			self.type_value(key);
+			if self.typed_coordinates().is_some() {
+				self.type_coordinates(key);
+			} else {
+				self.type_value(key);
+			}
+			return glib::Propagation::Stop;
+		}
+		if plain && key.to_unicode() == Some('(') && self.takes_coordinates() {
+			self.commit_name();
+			self.ask_coordinates(None, "(".to_owned());
 			return glib::Propagation::Stop;
 		}
 		if let (Some(id), Some(c), true) = (self.placed.get(), key.to_unicode(), plain)
@@ -2110,6 +2277,7 @@ impl GeometryView {
 		}
 		// Hide/Show shows hidden names while it is on.
 		self.place_marks();
+		self.place_guide();
 		self.area.queue_draw();
 	}
 
@@ -2210,6 +2378,10 @@ impl GeometryView {
 				);
 				return;
 			}
+			"selection-guides" => {
+				self.toggle_guides();
+				return;
+			}
 			"erase-trace" => {
 				self.traced.borrow_mut().clear();
 				self.trail.borrow_mut().clear();
@@ -2222,6 +2394,11 @@ impl GeometryView {
 			"text" => Tool::Text,
 			"coordinates" => Tool::Coordinates,
 			"point" => Tool::Point,
+			"point-by-coordinates" => {
+				self.set_tool(Tool::Coordinates);
+				self.ask_coordinates(None, "(".to_owned());
+				return;
+			}
 			"segment" => Tool::Segment,
 			"line" => Tool::Line,
 			"ray" => Tool::Ray,

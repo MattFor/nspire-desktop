@@ -39,7 +39,7 @@ const VIEW: [Item; 2] = [
 			Insert("Show Analytic Window", "analytic-window"),
 			Insert("Hide Scale", "scale"),
 			Separator,
-			Off("Hide Object Selection Guides"),
+			Insert("Hide Object Selection Guides", "selection-guides"),
 		],
 	),
 	Sub(
@@ -52,7 +52,7 @@ const VIEW: [Item; 2] = [
 			Insert("Show Analytic Window", "analytic-window"),
 			Insert("Show Scale", "scale"),
 			Separator,
-			Off("Hide Object Selection Guides"),
+			Insert("Hide Object Selection Guides", "selection-guides"),
 		],
 	),
 ];
@@ -208,7 +208,7 @@ const WINDOW_VIEW: [Item; 2] = [
 			Insert("Hide Entry Line", "entry-line"),
 			Insert("Hide Axes End Values", "hide-end-values"),
 			Separator,
-			Off("Hide Object Selection Guides"),
+			Insert("Hide Object Selection Guides", "selection-guides"),
 		],
 	),
 	Sub(
@@ -224,7 +224,7 @@ const WINDOW_VIEW: [Item; 2] = [
 			Insert("Show Entry Line", "entry-line"),
 			Insert("Hide Axes End Values", "hide-end-values"),
 			Separator,
-			Off("Hide Object Selection Guides"),
+			Insert("Hide Object Selection Guides", "selection-guides"),
 		],
 	),
 ];

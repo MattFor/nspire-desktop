@@ -90,7 +90,7 @@ pub(crate) struct Settings {
 	digits: u8,
 	/// Graphs & Geometry Settings ▸ Geometry Angle: 1 radian, 2 degree, 3 gradian.
 	angle: u8,
-	/// The angle functions' graphs are worked out in.
+	/// Graphs & Geometry Settings ▸ Graphing Angle, for functions' graphs and the angles measured on a Graphs page.
 	mode: AngleMode,
 }
 
@@ -152,6 +152,8 @@ pub struct FigObject {
 	pub shown: bool,
 	/// Actions ▸ Set Conditions.
 	pub conditions: Conditions,
+	/// The expressions typed for a point's x and y (`xx`, `xy`), in TI's linear form; one not typed is empty.
+	pub typed: Option<[String; 2]>,
 	/// A text that stays where it was put (`atta` 0), as two points' distance does (run 7).
 	pub detached: bool,
 	/// Line weight (`apth`): 0 thin, 1 medium, 2 thick.
@@ -169,6 +171,13 @@ impl FigObject {
 	pub fn param(&self, name: &str) -> Option<f64> {
 		self.params.iter().find(|(k, _)| k == name).and_then(|(_, v)| number(v))
 	}
+
+	/// Whether an expression holds a point's x, and its y.
+	pub fn held(&self) -> [bool; 2] {
+		self.typed
+			.as_ref()
+			.map_or([false; 2], |t| [!t[0].is_empty(), !t[1].is_empty()])
+	}
 }
 
 /// The points a drag moves and Redefine takes: free ones, and points on an object.
@@ -182,6 +191,11 @@ pub(crate) fn number(s: &str) -> Option<f64> {
 }
 
 impl Geometry {
+	/// A coordinate as the page shows it.
+	pub fn coordinate(v: f64) -> String {
+		float(v, 4)
+	}
+
 	/// The figure of a Graphs & Geometry pane, whichever view it shows.
 	pub fn of(pane: &PaneRef) -> Result<Geometry, Error> {
 		let w = pane.element();
@@ -197,10 +211,19 @@ impl Geometry {
 /// The figure with what it takes from the document: its settings and the problem's variables `vars`.
 fn load(w: &Element, ns: &Ns, vars: &[sym::Variable], settings: Settings) -> Geometry {
 	let mut page = read(w, ns);
-	(page.digits, page.angle) = (settings.digits, settings.angle);
+	page.digits = settings.digits;
+	page.angle = if page.graphing {
+		match settings.mode {
+			AngleMode::Radian => 1,
+			AngleMode::Degree => 2,
+			AngleMode::Gradian => 3,
+		}
+	} else {
+		settings.angle
+	};
 	let objs = ns.child(w, "fig").and_then(|f| ns.child(f, "objs"));
 	page.graphs = analytic::graphs(objs, ns, page.frame, vars, settings.mode);
-	page.meet_conditions(vars);
+	page.follow_variables(vars);
 	page
 }
 
@@ -270,6 +293,10 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			line: text("dlc").unwrap_or_default(),
 			fill: text("dfc").unwrap_or_default(),
 		},
+		typed: text("xx")
+			.zip(text("xy"))
+			.filter(|(x, y)| !(x.is_empty() && y.is_empty()))
+			.map(|(x, y)| [x, y]),
 		detached: text("atta").is_some_and(|s| s.trim() == "0"),
 		weight: text("apth").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
 		style: text("apst").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
@@ -435,26 +462,18 @@ impl Geometry {
 				}),
 				"rot_ao" | "rot_pno" => p(0)
 					.zip(p(2))
-					.zip(o.parents.get(1).and_then(|n| by_id.get(n)).and_then(|n| {
-						// A measured angle is in Geometry Angle's unit; a typed one in degrees, as this app writes it.
-						let measured = matches!(
-							Measurement::of_ctor(&n.constructor),
-							Some(Measurement::Angle | Measurement::DirAngle)
-						);
-						let unit = if measured {
-							Measurement::Angle.in_unit(1.0, self.angle)
+					// A measured angle is in the page's unit, and TI reads any other number so.
+					.zip(o.parents.get(1).and_then(|n| by_id.get(n)?.value))
+					.map(|((of, centre), v)| {
+						let kind = if o.constructor == "rot_ao" {
+							Transform::Rotation
 						} else {
-							1.0
+							Transform::Dilation
 						};
-						Some(n.value? / unit)
-					}))
-					.map(|((of, centre), v)| Def::Image {
-						of,
-						by: if o.constructor == "rot_ao" {
-							Map::Turn { centre, degrees: v }
-						} else {
-							Map::Scale { centre, factor: v }
-						},
+						Def::Image {
+							of,
+							by: kind.map(centre, v, self.angle),
+						}
 					}),
 				"center_c" => p(0).map(|of| Def::Vertex { of, index: 0 }),
 				"vx_pol" | "vx_subl" => p(0)
@@ -1094,7 +1113,7 @@ pub enum Transform {
 	Reflection,
 	/// A shift by a vector.
 	Translation,
-	/// A turn about a point by a typed angle in degrees.
+	/// A turn about a point by a typed angle, in the page's angle unit.
 	Rotation,
 	/// A scale about a point by a typed factor.
 	Dilation,
@@ -1136,14 +1155,15 @@ impl Transform {
 		}
 	}
 
-	fn map(self, by: Id, value: f64) -> Map {
+	/// The figure's transformation by `value`, an angle in unit `angle` or a factor.
+	fn map(self, by: Id, value: f64, angle: u8) -> Map {
 		match self {
 			Transform::Symmetry => Map::HalfTurn(by),
 			Transform::Reflection => Map::Mirror(by),
 			Transform::Translation => Map::Shift(by),
 			Transform::Rotation => Map::Turn {
 				centre: by,
-				degrees: value,
+				degrees: value / Measurement::Angle.in_unit(1.0, angle),
 			},
 			Transform::Dilation => Map::Scale {
 				centre: by,
@@ -1483,7 +1503,7 @@ pub enum GeometryEdit {
 		of: u32,
 		/// The centre, line or vector.
 		by: u32,
-		/// Rotation's angle in degrees, Dilation's factor.
+		/// Rotation's angle in the page's unit ([`Geometry::angle`]), Dilation's factor.
 		value: Option<f64>,
 		/// Where the typed value was typed.
 		at: [f64; 2],
@@ -1552,6 +1572,18 @@ pub enum GeometryEdit {
 		id: u32,
 		/// Shown, not hidden.
 		shown: bool,
+	},
+	/// Points & Lines ▸ Point by Coordinates on a page with graphs: a new point at the values of two expressions,
+	/// which it follows, or new expressions for `point`.
+	Coordinates {
+		/// The free point whose coordinates were typed.
+		point: Option<u32>,
+		/// The new point's graph coordinates where an expression is empty.
+		at: [f64; 2],
+		/// The expression typed for x; the point is free along an axis without one.
+		x: String,
+		/// The one for y.
+		y: String,
 	},
 	/// Actions ▸ Redefine: `point`, free or on an object, goes to `at` or onto object `on`; onto another point,
 	/// which takes its place in everything built on it.
@@ -1656,6 +1688,41 @@ fn object_mut<'e>(objs: &'e mut Element, ns: &Ns, id: u32) -> Option<&'e mut Ele
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
 		.find(|e| ns.text(e, "id").and_then(|t| t.trim().parse().ok()) == Some(id))
+}
+
+/// The parents, constructor and further parameters of the text at page position `at` that shows `number`: a page in
+/// graph units keeps the text's place in them too.
+fn text_form(page: &Geometry, p: &str, number: u32, axes: u32, at: [f64; 2]) -> (String, &'static str, String) {
+	if !page.graphing {
+		return (par_xml(p, &[number]), "text_", String::new());
+	}
+	let [x, y] = page.to_graph(at);
+	let place = format!("<{p}:px>{}</{p}:px><{p}:py>{}</{p}:py>", n(x), n(y));
+	(par_xml(p, &[number, axes]), "an_text_", place)
+}
+
+/// Stores the expressions of a point's coordinates in the point and in the numbers that show them.
+fn type_coordinates(objs: &mut Element, ns: &Ns, point: u32, typed: [&str; 2]) -> Result<(), Error> {
+	let e = object_mut(objs, ns, point).ok_or_else(|| invalid(format!("no point {point}")))?;
+	if ns.find(e, "xx").is_none() || ns.find(e, "xy").is_none() {
+		// A point that was clicked gets the fields before its name, where TI has them.
+		let at = ns.find(e, "lbl").map_or(e.children.len(), |(i, _)| i);
+		let p = ns.prefix();
+		let fields = format!("<{p}:xx></{p}:xx><{p}:xy></{p}:xy><{p}:qy>0</{p}:qy><{p}:qr>0</{p}:qr>");
+		e.children.splice(at..at, parse_objects(ns, &fields)?);
+	}
+	set_text(e, ns, "xx", typed[0]);
+	set_text(e, ns, "xy", typed[1]);
+	for e in objs.children.iter_mut().filter_map(Node::as_element_mut) {
+		let of = ns.text(e, "par").unwrap_or_default();
+		let ty = ns.child(e, "coord_p").and_then(|c| ns.text(c, "ty"));
+		if let (Some(q), Some(ty)) = (of.split_whitespace().next(), ty)
+			&& q.parse() == Ok(point)
+		{
+			set_text(e, ns, "tge", typed[usize::from(ty.trim() == "1")]);
+		}
+	}
+	Ok(())
 }
 
 fn set_text(e: &mut Element, ns: &Ns, local: &str, text: &str) {
@@ -1845,7 +1912,7 @@ pub(crate) fn apply(
 		} else if line.class == "axis" {
 			let [x, y] = page.to_graph([q.x, q.y]);
 			let t = if line.constructor == "yaxis" { y } else { x };
-			(analytic::on_curve_xml(&p, false, t), q, true)
+			(analytic::on_curve_xml(&p, false, t), q, false)
 		} else {
 			let t = shape.map_or(t, |s| page.stored_t(&s, t));
 			(point_on_xml(&p, &line.class, t), q, false)
@@ -1862,9 +1929,55 @@ pub(crate) fn apply(
 			let (ctor, q, coordinates) = rest_xml(on, at)?;
 			let mut body = point_xml(&p, next, &[on], &ctor, q);
 			if coordinates {
-				body += &analytic::coordinates_xml(&page, &p, axes, [next, next + 1], Some(q), Pt::new(0.0, 0.0));
+				body += &analytic::coordinates_xml(&page, &p, axes, [next, next + 1], Some(q), ["", ""], Pt::new(0.0, 0.0));
 			}
 			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::Coordinates { point, at, x, y } => {
+			if !page.graphing {
+				return Err(invalid("typed coordinates need a page with graphs"));
+			}
+			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
+			let linear = |text: &str| -> Result<String, Error> {
+				if text.trim().is_empty() {
+					return Ok(String::new());
+				}
+				let node = formula(text, false).ok_or_else(|| invalid(format!("{text}: not an expression")))?;
+				Ok(nspire_math::to_linear(&node))
+			};
+			let (x, y) = (linear(&x)?, linear(&y)?);
+			if let Some(point) = point {
+				if !page
+					.objects
+					.iter()
+					.any(|o| o.id == point && o.constructor == "pton_axes")
+				{
+					return Err(invalid(format!("point {point} is not free")));
+				}
+				type_coordinates(objs_mut(w, ns)?, ns, point, [&x, &y])?;
+			} else {
+				let ctor = analytic::on_axes_xml(&p, [at.x, at.y]);
+				let fields = format!(
+					"<{p}:xx>{x}</{p}:xx><{p}:xy>{y}</{p}:xy><{p}:qy>0</{p}:qy><{p}:qr>0</{p}:qr><{p}:lbl>",
+					x = xml::escape(&x),
+					y = xml::escape(&y),
+				);
+				let body = point_xml(&p, next, &[axes], &ctor, at).replacen(&format!("<{p}:lbl>"), &fields, 1)
+					+ &analytic::coordinates_xml(&page, &p, axes, [next, next + 1], Some(at), [&x, &y], Pt::new(0.0, 0.0));
+				append(objs_mut(w, ns)?, ns, &body)?;
+			}
+			let page = load(w, ns, &vars, settings);
+			let (fig, ti) = page.figure();
+			let id = point.unwrap_or(next);
+			let placed = ti
+				.iter()
+				.position(|&t| t == id)
+				.is_some_and(|i| fig.shapes()[i].is_some());
+			if !placed {
+				return Err(invalid(format!("({x}, {y}) has no value")));
+			}
+			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
+			Ok(())
 		}
 		GeometryEdit::Redefine { point, on, at } => {
 			let at = finite(at).ok_or_else(|| invalid("a point needs a finite position"))?;
@@ -1899,6 +2012,9 @@ pub(crate) fn apply(
 			}
 			let new_ctor = parse_objects(ns, &(par_xml(&p, &parents) + &ctor))?;
 			let objs = objs_mut(w, ns)?;
+			if old.typed.is_some() {
+				type_coordinates(objs, ns, point, ["", ""])?;
+			}
 			let id_of = |c: &Node| -> Option<u32> { ns.text(c.as_element()?, "id")?.trim().parse().ok() };
 			let (behind, kept): (Vec<Node>, Vec<Node>) = std::mem::take(&mut objs.children)
 				.into_iter()
@@ -2059,7 +2175,7 @@ pub(crate) fn apply(
 					let ctor = format!("<{p}:obj_seq><{p}:i>{i}</{p}:i></{p}:obj_seq>");
 					body += &point_xml(&p, id, &[next], &ctor, q.unwrap_or(Pt::new(0.0, 0.0)));
 					if graph.is_some() {
-						body += &analytic::coordinates_xml(&page, &p, axes, [id, id + 1], q, Pt::new(0.0, 0.0));
+						body += &analytic::coordinates_xml(&page, &p, axes, [id, id + 1], q, ["", ""], Pt::new(0.0, 0.0));
 						id += 3;
 					}
 					id += 1;
@@ -2121,7 +2237,7 @@ pub(crate) fn apply(
 				.and_then(|(o, b)| {
 					fig.add(Def::Image {
 						of: o,
-						by: kind.map(b, value.unwrap_or(0.0)),
+						by: kind.map(b, value.unwrap_or(0.0), page.angle),
 					})
 					.ok()
 				})
@@ -2133,20 +2249,22 @@ pub(crate) fn apply(
 			if let Some(v) = value {
 				let at = finite(at).ok_or_else(|| invalid("a value needs a finite place"))?;
 				let typed = n(v);
+				// TI puts the typed value half a unit above where it was typed.
+				let corner = [at.x, at.y + 0.5];
+				let (text_par, text_ctor, place) = text_form(&page, &p, id, axes, corner);
 				body += &format!(
 					"<{p}:number><{p}:id>{id}</{p}:id><{p}:num_><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
 					<{p}:sg>0</{p}:sg></{p}:num_><{p}:num>{typed}</{p}:num><{p}:cpr>1</{p}:cpr><{p}:anst>0</{p}:anst>\
 					<{p}:apre>9</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol><{p}:tge>{typed}</{p}:tge>\
 					<{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
-					<{p}:text><{p}:id>{text}</{p}:id><{p}:par>{id} </{p}:par><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
-					<{p}:t>0</{p}:t></{p}:text_><{p}:chrs>1 1 1 0 0 1 {typed}\n</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
+					<{p}:text><{p}:id>{text}</{p}:id>{text_par}<{p}:{text_ctor}><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
+					<{p}:t>0</{p}:t>{place}</{p}:{text_ctor}><{p}:chrs>1 1 1 0 0 1 {typed}\n</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta>\
 					<{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon>\
 					<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
 					<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
 					text = id + 1,
-					// TI puts the typed value half a unit above where it was typed.
-					x = n(at.x),
-					y = n(at.y + 0.5),
+					x = n(corner[0]),
+					y = n(corner[1]),
 					w = n(text_width(&typed)),
 					h = n(LINE_H),
 					tl = tail(&p),
@@ -2308,8 +2426,8 @@ pub(crate) fn apply(
 			let dir = (to - a)
 				.unit()
 				.ok_or_else(|| invalid("a line needs two different places"))?;
-			// Both keep the click's distance in `sm2` (runs 1 and 6).
-			let (class, sm2) = (if ray { "ray" } else { "line" }, a.dist(to));
+			// TI shows a line as far as the click, at least 6 units.
+			let (class, sm2) = (if ray { "ray" } else { "line" }, a.dist(to).max(6.0));
 			let body = format!(
 				"<{p}:{class}><{p}:id>{next}</{p}:id><{p}:par>{from} </{p}:par><{p}:{class}_p><{p}:ux>{ux}</{p}:ux>\
 				<{p}:uy>{uy}</{p}:uy></{p}:{class}_p><{p}:smrt>1</{p}:smrt><{p}:sm1>0</{p}:sm1><{p}:sm2>{sm2}</{p}:sm2>\
@@ -2439,14 +2557,7 @@ pub(crate) fn apply(
 			let atta = u8::from(!matches!(ctor, "length_pp" | "area_e"));
 			let corner = page.inside(corner, &text);
 			let stored = parents.first().map_or(t, |s| page.stored_t(s, t));
-			// A page in graph units keeps the text's place in them too.
-			let (text_par, text_ctor, place) = if page.graphing {
-				let [x, y] = page.to_graph([corner.x, corner.y]);
-				let place = format!("<{p}:px>{}</{p}:px><{p}:py>{}</{p}:py>", n(x), n(y));
-				(vec![next, axes], "an_text_", place)
-			} else {
-				(vec![next], "text_", String::new())
-			};
+			let (text_par, text_ctor, place) = text_form(&page, &p, next, axes, [corner.x, corner.y]);
 			let mut body = format!(
 				"<{p}:number><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}>{params}</{p}:{ctor}><{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr>\
 				<{p}:anst>0</{p}:anst><{p}:apre>{d}</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol>\
@@ -2457,7 +2568,6 @@ pub(crate) fn apply(
 				<{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr>\
 				<{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tl}</{p}:text>",
 				par = par_xml(&p, &of),
-				text_par = par_xml(&p, &text_par),
 				d = page.digits,
 				v = n(value),
 				id = next + 1,
@@ -2496,11 +2606,19 @@ pub(crate) fn apply(
 					.iter()
 					.position(|&t| t == id)
 					.ok_or_else(|| invalid(format!("no point {id}")))?;
-				let free = page
+				let held = page
 					.objects
 					.iter()
-					.any(|o| o.id == id && POINTS.contains(&o.constructor.as_str()));
-				if !free || !fig.move_point(i, at) {
+					.find(|o| o.id == id && POINTS.contains(&o.constructor.as_str()))
+					.map(FigObject::held);
+				let to = match (held, shape_of(id)) {
+					(Some([false, false]), _) => Some(at),
+					(Some([x, y]), Some(Shape::Point(q))) if !(x && y) => {
+						Some(Pt::new(if x { q.x } else { at.x }, if y { q.y } else { at.y }))
+					}
+					_ => None,
+				};
+				if !to.is_some_and(|to| fig.move_point(i, to)) {
 					return Err(invalid(format!("object {id} cannot be moved")));
 				}
 			}
@@ -2658,7 +2776,7 @@ pub(crate) fn apply(
 				.filter(|_| page.graphing || page.analytic)
 				.ok_or_else(wrong)?;
 			let body = match (&shape, class_of(of)) {
-				(Shape::Point(q), _) => analytic::coordinates_xml(&page, &p, axes, [of, next], Some(*q), at - *q),
+				(Shape::Point(q), _) => analytic::coordinates_xml(&page, &p, axes, [of, next], Some(*q), ["", ""], at - *q),
 				(s, Some(c)) if Takes::Straight.fits(c) => {
 					let (t, q) = s.project(at).ok_or_else(wrong)?;
 					let (a, b, ..) = s.linear().ok_or_else(wrong)?;
@@ -2748,6 +2866,8 @@ pub(crate) fn apply(
 			if !(1..=12).contains(&digits) || !(1..=3).contains(&angle) {
 				return Err(invalid("Display Digits is 1 to 12, Geometry Angle 1 to 3"));
 			}
+			// Angles on a Graphs page do not follow Geometry Angle.
+			let angle = if page.graphing { page.angle } else { angle };
 			// What follows the settings now; the rest keeps its digits.
 			let live = page.measured(&shapes, &ti);
 			let mut after = page.clone();

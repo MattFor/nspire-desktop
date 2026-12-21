@@ -2981,11 +2981,44 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   the Graphs menu with `8:Geometry` (View: `4:Hide Analytic Window`, `5:Hide Axes`, `6:Grid`, `7:Hide Entry Line`,
   `8:Hide Axes End Values`). TI saves `ToolGrapher/vis` 1, `gg:mode` 0 and the lowest y's text one handheld pixel
   lower. A saved page reopens the same way. Hide Analytic Window writes it all back (runs 9 and 11).
-- This app shows the window's frame, axes, ticks and end values and saves TI's form. The entry line, graphs in the
-  window and the Graphs menu are not there yet; the menu label stays "Show Analytic Window".
+- This app does the same: the window is a Graphs page with its own tools.
 - This app draws ellipses and parabolas as exact curves at every zoom, the parabola out to the window's edges.
   Clicks find a parabola only within 100 units of its vertex. Point On, crossings and measurements do not take
   conics yet. Geometry Trace traces points only.
+
+#### Geometry on a Graphs page, the views, the guides (2026-12-21, runs 13 and 14)
+
+**Graphs ▸ Geometry [TI].** The five submenus are Geometry's own (12.21), with `Point by Coordinates` and
+`Coordinates and Equations` beside them. The objects live in graph coordinates:
+
+- `Point` on empty space makes a free point with its coordinates in a text, `(3.02,2.01)`. On a graph the point stays
+  on the graph, with coordinates. On an axis it stays on the axis, without coordinates.
+- `Point by Coordinates` shows the pointer's own coordinates at the pointer, x selected. Typing replaces it, Return goes
+  to y, and Return again makes the point. The point is light grey, and a drag does not move it. A coordinate that was
+  not typed stays free. The expressions may name variables.
+- `Intersection Point(s)` of two graphs, of a line and a graph, or of a circle and a graph makes every crossing in the
+  window at once. Only the crossings of two graphs get coordinates.
+- `Tangent` on a graph makes the point, a short tangent with arrows and its equation (`y=0.77x+4.75`). A click near a
+  zero puts the point on the zero.
+- `Perpendicular` and `Parallel` take an axis as they take a line.
+- Lengths are in graph units and read `u`, areas `u²`. Angles follow Graphing Angle, not Geometry Angle: `1.344 rad` in
+  a new document. A typed Rotation value is in the same unit.
+- Zoom and a drag of the page move the objects with the graphs.
+
+**Views [TI].** View ▸ Plane Geometry on a Graphs page hides the axes, the entry line and every graph, and shows the
+scale and Geometry's menu. The graph stays in the document. View ▸ Graphing brings the first view back. Each view shows
+only the objects that were made in it. Nothing asks first, and Undo goes back.
+
+**Object selection guides [TI].** The object under the pointer draws thick, with its name beside the pointer: `point`,
+`point Q`, `graph f2`, `axis x`, `text`. A point tool over a path shows `point on`. Where several objects lie at the
+pointer, a `tab` badge follows the name, and Tab goes on to the next one. View ▸ Hide Object Selection Guides turns this
+off, and the item then reads `Show Object Selection Guides`.
+
+This app differs:
+
+- Set Conditions, MathDraw and Select ▸ Region work as TI's guidebook says. The saved form of a condition was not
+  compared with a file of TI's.
+- An angle's text stays right of the vertex. TI puts it left where it would leave the page.
 
 ### 12.25 Question (student side)
 

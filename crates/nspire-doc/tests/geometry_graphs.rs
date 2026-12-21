@@ -1,7 +1,8 @@
 //! Geometry on a Graphs page: points in graph coordinates, on graphs and on axes, crossings and tangents of graphs,
 //! and measurements in graph units, written as TI writes them and following the functions and the window.
 
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Window};
+use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Transform, Window};
+use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Document, Edit, NewApp, PaneId};
 use nspire_geo::{Pt, Shape};
 
@@ -245,7 +246,7 @@ fn lines_circles_and_tangents_meet_a_graph() {
 		.id;
 	edit(&mut doc, GeometryEdit::Move(vec![(point, place)]));
 	assert_eq!(object(&doc, text).constructor, "equa_l");
-	assert_eq!(object(&doc, text).text.as_deref(), Some("y=2x\u{2212}5"));
+	assert_eq!(object(&doc, text).text.as_deref(), Some("y=2x-5"));
 	let g = page(&doc);
 	let (fig, ti) = g.figure();
 	let tangent = g.objects.iter().find(|o| o.constructor == "tgline_p").unwrap().id;
@@ -292,6 +293,134 @@ fn measurements_are_in_graph_units() {
 	let to = at(&doc, 1.0, 2.0);
 	edit(&mut doc, GeometryEdit::Move(vec![(b, to)]));
 	assert_eq!(object(&doc, text).text.as_deref(), Some("1 u"));
+}
+
+/// TI's numbers for a new document, whose Geometry Angle is degree and whose Angle is radian.
+#[test]
+fn angles_on_a_graphs_page_are_in_the_graphing_angle() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let mut point = |x: f64, y: f64| {
+		let to = at(&doc, x, y);
+		edit(&mut doc, GeometryEdit::AddPoint { at: to })
+	};
+	let arms = [
+		point(7.1069182389937, -6.0377358490566),
+		point(8.0503144654088, -4.5283018867925),
+		point(9.559748427673, -6.0377358490566),
+	];
+	let (of, centre) = (
+		point(-8.9308176100629, 2.9559748427673),
+		point(-7.9245283018868, 2.9559748427673),
+	);
+	edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measurement::Angle,
+			of: arms.to_vec(),
+			at: None,
+		},
+	);
+	let g = page(&doc);
+	let angle = g.objects.iter().find(|o| o.constructor == "angle_ppp").expect("angle");
+	assert!(
+		angle.value.is_some_and(|v| (v - 1.343997478741).abs() < 1e-9),
+		"{angle:?}"
+	);
+	let text = g.objects.iter().find(|o| o.constructor == "an_text_").expect("text");
+	assert_eq!(text.text.as_deref(), Some("1.344 rad"));
+	let place = at(&doc, 0.0, 0.0);
+	edit(
+		&mut doc,
+		GeometryEdit::Transform {
+			kind: Transform::Rotation,
+			of,
+			by: centre,
+			value: Some(90.0),
+			at: place,
+		},
+	);
+	let image = drawn(&doc, "rot_ao")[0];
+	assert!(
+		(image[0] + 7.47361).abs() < 1e-4 && (image[1] - 2.05636).abs() < 1e-4,
+		"{image:?}"
+	);
+}
+
+#[test]
+fn typed_coordinates_follow_their_variables() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let of = edit(
+		&mut doc,
+		GeometryEdit::Coordinates {
+			point: None,
+			at: [7.0, 7.0],
+			x: "3".into(),
+			y: "2".into(),
+		},
+	) - 3;
+	let p = object(&doc, of);
+	assert_eq!((p.param("x"), p.param("y")), (Some(3.0), Some(2.0)));
+	assert_eq!(p.typed, Some(["3".to_owned(), "2".to_owned()]));
+	assert_eq!(object(&doc, of + 3).text.as_deref(), Some("(3,2)"));
+	let typed = |doc: &mut Document, x: &str, y: &str| {
+		doc.apply(Edit::Geometry {
+			pane: PANE,
+			edit: GeometryEdit::Coordinates {
+				point: Some(of),
+				at: [0.0, 0.0],
+				x: x.into(),
+				y: y.into(),
+			},
+		})
+	};
+	assert!(typed(&mut doc, "a", "a^2").is_err(), "a is not there");
+	assert_eq!(object(&doc, of).typed, Some(["3".to_owned(), "2".to_owned()]));
+	let store = |doc: &mut Document, value: &str| {
+		doc.apply(Edit::SetVariable {
+			problem: 0,
+			variable: Variable::new("a", VarKind::Number, value),
+		})
+		.expect("stores");
+	};
+	store(&mut doc, "2");
+	typed(&mut doc, "a", "a^2-1").expect("types");
+	assert!(near(drawn(&doc, "pton_axes")[0], [2.0, 3.0]));
+	store(&mut doc, "\u{2212}1.5");
+	assert!(near(drawn(&doc, "pton_axes")[0], [-1.5, 1.25]));
+	// Only its expressions move it, and only Redefine takes them away.
+	let to = at(&doc, 5.0, 5.0);
+	let moved = GeometryEdit::Move(vec![(of, to)]);
+	assert!(
+		doc.apply(Edit::Geometry {
+			pane: PANE,
+			edit: moved
+		})
+		.is_err()
+	);
+	for (x, y) in [("3+", "2"), ("nn", "2"), ("{1,2}", "2")] {
+		assert!(typed(&mut doc, x, y).is_err(), "{x}");
+	}
+	// With one expression it moves along the other axis.
+	typed(&mut doc, "a", "").expect("types");
+	let moved = GeometryEdit::Move(vec![(of, to)]);
+	doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: moved,
+	})
+	.expect("moves");
+	assert!(near(drawn(&doc, "pton_axes")[0], [-1.5, 5.0]));
+	edit(
+		&mut doc,
+		GeometryEdit::Redefine {
+			point: of,
+			on: None,
+			at: to,
+		},
+	);
+	let free = page(&doc).objects.into_iter().find(|o| o.constructor == "pton_axes");
+	let free = free.expect("the point");
+	assert_eq!(free.typed, None);
+	assert!(free.param("x").is_some_and(|x| (x - 5.0).abs() < 1e-9));
 }
 
 #[test]

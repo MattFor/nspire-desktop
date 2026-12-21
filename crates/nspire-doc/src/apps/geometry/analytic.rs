@@ -21,17 +21,23 @@ pub(super) const SLOTS: u32 = 16;
 /// Pixel columns of a handheld's page: how finely a graph is followed.
 const COLUMNS: usize = 318;
 
-/// The longest function text and the most calls of other functions a page's figure works out itself: it is built
-/// again on every edit. A graph past them leaves what is built on it where it was saved.
-const MAX_BODY: usize = 10_000;
-const MAX_CALLS: u32 = 1_000;
+/// The characters of functions, with those of the functions they call, that a page's figure works out itself: it is
+/// built again on every edit. A graph past them leaves what is built on it where it was saved.
+const MAX_TEXT: usize = 20_000;
 
-/// The problem's variables as functions' graphs read them, and the function calls left.
-struct Symbols<'v>(&'v [Variable], Cell<u32>);
+/// The problem's variables as functions' graphs read them, and what is left of [`MAX_TEXT`].
+struct Symbols<'v>(&'v [Variable], Cell<usize>);
 
 impl Symbols<'_> {
 	fn find(&self, name: &str) -> Option<&Variable> {
 		self.0.iter().find(|v| sym::same_name(&v.name, name))
+	}
+
+	/// Takes `text` from what is left; none once it is used up.
+	fn take<'t>(&self, text: &'t str) -> Option<&'t str> {
+		// A call costs something however short its function is.
+		self.1.set(self.1.get().checked_sub(text.len() + 10)?);
+		Some(text)
 	}
 }
 
@@ -44,8 +50,8 @@ impl Environment for Symbols<'_> {
 	}
 
 	fn function(&self, name: &str) -> Option<UserFunction> {
-		self.1.set(self.1.get().checked_sub(1)?);
 		let v = self.find(name).filter(|v| v.kind == VarKind::Function)?;
+		self.take(&v.value)?;
 		Some(UserFunction {
 			params: v.param_names(),
 			body: v.expr().ok()?,
@@ -62,11 +68,11 @@ pub(super) fn graphs(
 	vars: &[Variable],
 	angle: AngleMode,
 ) -> HashMap<u32, Graph> {
-	let env = Symbols(vars, Cell::new(MAX_CALLS));
+	let env = Symbols(vars, Cell::new(MAX_TEXT));
 	objs.into_iter()
 		.flat_map(|o| function_graphs(o, ns))
 		.filter_map(|(g, e)| {
-			let body = nspire_math::parse(&ns.text(e, "expr").filter(|t| t.len() <= MAX_BODY)?).ok()?;
+			let body = nspire_math::parse(env.take(&ns.text(e, "expr")?)?).ok()?;
 			let f = nspire_math::eval::compile(&body, "x", &env, angle).ok()?;
 			let pieces = nspire_plot::sample(|x| f.eval(x), &page.win, COLUMNS)
 				.into_iter()
@@ -319,27 +325,36 @@ impl Geometry {
 	}
 }
 
-/// A line through two points of the graph as TI writes it, `y=0.77x+4.75`.
+/// A line through two points of the graph as TI writes it, `y=0.77x+4.75`, `y=-x-3.14`: two decimals, or two digits
+/// of a number under 0.1.
 fn equation([x0, y0]: [f64; 2], [x1, y1]: [f64; 2]) -> Option<String> {
 	let short = |v: f64| {
-		let s = format!("{v:.2}");
-		let s = s.trim_end_matches('0').trim_end_matches('.');
-		if s == "-0" {
-			"0".to_owned()
+		// What is left of a rounding error is 0.
+		let small = if v.abs() < 1e-9 { 0.0 } else { v };
+		let decimals = if small == 0.0 {
+			0.0
 		} else {
-			s.replace('-', "\u{2212}")
-		}
+			1.0 - small.abs().log10().floor()
+		};
+		let s = format!("{small:.*}", decimals.clamp(2.0, 11.0) as usize);
+		let s = s.trim_end_matches('0').trim_end_matches('.');
+		if s == "-0" { "0".to_owned() } else { s.to_owned() }
 	};
 	let m = (y1 - y0) / (x1 - x0);
 	if !m.is_finite() || m.abs() > 1e9 {
 		return x0.is_finite().then(|| format!("x={}", short(x0)));
 	}
 	let (slope, b) = (short(m), short((y0 - m * x0).abs()));
-	let sign = if y0 - m * x0 < 0.0 { '\u{2212}' } else { '+' };
-	Some(match (slope.as_str(), b.as_str()) {
-		("0", _) => format!("y={}", short(y0 - m * x0)),
-		(_, "0") => format!("y={slope}x"),
-		_ => format!("y={slope}x{sign}{b}"),
+	let sign = if y0 - m * x0 < 0.0 { '-' } else { '+' };
+	let slope = match slope.as_str() {
+		"0" => return Some(format!("y={}", short(y0 - m * x0))),
+		"1" => "",
+		"-1" => "-",
+		s => s,
+	};
+	Some(match b.as_str() {
+		"0" => format!("y={slope}x"),
+		b => format!("y={slope}x{sign}{b}"),
 	})
 }
 
@@ -377,13 +392,14 @@ pub(super) fn on_axes_xml(p: &str, [x, y]: [f64; 2]) -> String {
 }
 
 /// The two numbers and the text that show point `of`'s coordinates, with ids from `first`; without `shown` those of
-/// a crossing's unused point. The text stands `d` from the point.
+/// a crossing's unused point. `typed` has the expressions they were typed as. The text stands `d` from the point.
 pub(super) fn coordinates_xml(
 	page: &Geometry,
 	p: &str,
 	axes: u32,
 	[of, first]: [u32; 2],
 	shown: Option<Pt>,
+	typed: [&str; 2],
 	d: Pt,
 ) -> String {
 	let t = tail(p);
@@ -394,9 +410,10 @@ pub(super) fn coordinates_xml(
 		body += &format!(
 			"<{p}:number><{p}:id>{id}</{p}:id><{p}:par>{of} {axes} </{p}:par><{p}:coord_p><{p}:ty>{ty}</{p}:ty></{p}:coord_p>\
 			<{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>{digits}</{p}:apre><{p}:aloc>0</{p}:aloc>\
-			<{p}:asho>1</{p}:asho><{p}:acol>{colour}</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl>\
+			<{p}:asho>1</{p}:asho><{p}:acol>{colour}</{p}:acol><{p}:tge>{tge}</{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl>\
 			<{p}:stat>16</{p}:stat>{t}</{p}:number>",
 			id = first + ty,
+			tge = xml::escape(typed[ty as usize]),
 			v = n(v),
 		);
 	}
@@ -467,9 +484,16 @@ fn equations_read_as_ti_writes_them() {
 		equation([0.0, 4.746], [1.0, 4.746 + 0.7719]).as_deref(),
 		Some("y=0.77x+4.75")
 	);
+	assert_eq!(equation([0.0, -1.0], [2.0, -5.0]).as_deref(), Some("y=-2x-1"));
+	// TI's tangents of sin(x) near its top and at a zero, and of 1/(x-2).
 	assert_eq!(
-		equation([0.0, -1.0], [2.0, -5.0]).as_deref(),
-		Some("y=\u{2212}2x\u{2212}1")
+		equation([0.0, 1.11], [1.0, 1.11 - 0.06854]).as_deref(),
+		Some("y=-0.069x+1.11")
+	);
+	assert_eq!(equation([-4.0, 0.86], [-2.0, -1.14]).as_deref(), Some("y=-x-3.14"));
+	assert_eq!(
+		equation([0.0, 10.8806], [1.0, 10.8806 - 3.5549]).as_deref(),
+		Some("y=-3.55x+10.88")
 	);
 	assert_eq!(equation([0.0, 1.0], [2.0, 1.0]).as_deref(), Some("y=1"));
 	assert_eq!(equation([3.0, 1.0], [3.0, 2.0]).as_deref(), Some("x=3"));
