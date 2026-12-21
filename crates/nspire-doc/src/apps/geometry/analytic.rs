@@ -91,6 +91,11 @@ pub(super) fn is_graph_sequence(ctor: &str) -> bool {
 	matches!(ctor, "pts_gg" | "pts_lg" | "pts_cg")
 }
 
+/// A text on no object (Actions ▸ Text); a page in graph units hangs it on its axes.
+pub(super) fn is_free_text(o: &FigObject) -> bool {
+	o.class == "text" && (o.parents.is_empty() || (o.constructor == "an_text_" && o.parents.len() == 1))
+}
+
 /// A text on a measurement: `text_`, or `an_text_` on a page in graph units, which also keeps its place as `px py`.
 pub(super) fn is_text(ctor: &str) -> bool {
 	matches!(ctor, "text_" | "an_text_")
@@ -304,6 +309,7 @@ impl Geometry {
 				);
 			let shows = matches!(o.class.as_str(), "number" | "text" | "label" | "region")
 				&& super::Measurement::of_ctor(&o.constructor).is_none()
+				&& !is_free_text(o)
 				&& o.parents.first().is_some_and(|p| out.contains(p));
 			if own || shows {
 				out.insert(o.id);
@@ -371,8 +377,15 @@ pub(super) fn on_axes_xml(p: &str, [x, y]: [f64; 2]) -> String {
 }
 
 /// The two numbers and the text that show point `of`'s coordinates, with ids from `first`; without `shown` those of
-/// a crossing's unused point.
-pub(super) fn coordinates_xml(page: &Geometry, p: &str, axes: u32, of: u32, first: u32, shown: Option<Pt>) -> String {
+/// a crossing's unused point. The text stands `d` from the point.
+pub(super) fn coordinates_xml(
+	page: &Geometry,
+	p: &str,
+	axes: u32,
+	[of, first]: [u32; 2],
+	shown: Option<Pt>,
+	d: Pt,
+) -> String {
 	let t = tail(p);
 	let value = shown.map(|q| page.near_zero(page.to_graph([q.x, q.y])));
 	let mut body = String::new();
@@ -390,10 +403,12 @@ pub(super) fn coordinates_xml(page: &Geometry, p: &str, axes: u32, of: u32, firs
 	let text = value.map_or("(, )".to_owned(), |[x, y]| {
 		format!("({}, {})", float(x, 4), float(y, 4))
 	});
-	let corner = shown.map_or(Pt::new(0.0, 0.0), |q| page.inside(q, &text));
+	let corner = shown.map_or(Pt::new(0.0, 0.0), |q| page.inside(q + d, &text));
 	body += &format!(
-		"<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{first} {second} </{p}:par><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy>\
+		"<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{first} {second} </{p}:par><{p}:text_><{p}:dx>{dx}</{p}:dx><{p}:dy>{dy}</{p}:dy>\
 		<{p}:t>0</{p}:t></{p}:text_>{attrs}</{p}:text>",
+		dx = n(d.x),
+		dy = n(d.y),
 		id = first + 2,
 		second = first + 1,
 		attrs = text_attrs(p, &coordinate_chrs(&text), true, corner, text_width(&text), 1),
@@ -401,17 +416,27 @@ pub(super) fn coordinates_xml(page: &Geometry, p: &str, axes: u32, of: u32, firs
 	body
 }
 
-/// The text with the equation of tangent `line`, whose point is `at`.
-pub(super) fn equation_xml(page: &Geometry, p: &str, axes: u32, line: u32, id: u32, at: Pt, to: Pt) -> Option<String> {
-	let text = equation(page.to_graph([at.x, at.y]), page.to_graph([to.x, to.y]))?;
+/// The text with the equation of `line` through `a` and `b`, `d` from its place `t` (as stored), which is `at`.
+pub(super) fn equation_xml(
+	page: &Geometry,
+	p: &str,
+	[axes, line, id]: [u32; 3],
+	(t, at): (f64, Pt),
+	[a, b]: [Pt; 2],
+	d: Pt,
+) -> Option<String> {
+	let text = equation(page.to_graph([a.x, a.y]), page.to_graph([b.x, b.y]))?;
 	Some(format!(
-		"<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{line} {axes} </{p}:par><{p}:equa_l><{p}:t>0</{p}:t><{p}:dx>0</{p}:dx>\
-		<{p}:dy>0</{p}:dy></{p}:equa_l>{attrs}</{p}:text>",
+		"<{p}:text><{p}:id>{id}</{p}:id><{p}:par>{line} {axes} </{p}:par><{p}:equa_l><{p}:t>{t}</{p}:t><{p}:dx>{dx}</{p}:dx>\
+		<{p}:dy>{dy}</{p}:dy></{p}:equa_l>{attrs}</{p}:text>",
+		t = n(t),
+		dx = n(d.x),
+		dy = n(d.y),
 		attrs = text_attrs(
 			p,
 			&format!("1 1 2 1 0 0 {text}\n"),
 			true,
-			page.inside(at, &text),
+			page.inside(at + d, &text),
 			text_width(&text),
 			super::LINE_COLOUR,
 		),

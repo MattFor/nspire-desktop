@@ -303,7 +303,7 @@ impl Geometry {
 	fn free_text(&self, id: u32) -> Option<&str> {
 		self.objects
 			.iter()
-			.find(|o| o.id == id && o.class == "text" && o.parents.is_empty())?
+			.find(|o| o.id == id && analytic::is_free_text(o))?
 			.text
 			.as_deref()
 	}
@@ -1049,6 +1049,13 @@ impl Geometry {
 			if !is_text(&o.constructor) && o.constructor != "equa_l" {
 				continue;
 			}
+			// A free text on a page in graph units goes with its place there.
+			if analytic::is_free_text(o) {
+				if let Some((at, text)) = self.kept_place(o).filter(|_| self.graphing).zip(o.text.clone()) {
+					out.insert(o.id, (text, at));
+				}
+				continue;
+			}
 			let Some(m) = o.parents.first().and_then(|p| measured.get(p)) else {
 				if let Some(t) = self.analytic_text(o, &by_ti, &coordinates, &points) {
 					out.insert(o.id, t);
@@ -1217,6 +1224,8 @@ pub enum Takes {
 	Lined,
 	/// A ray: what Measurement transfer puts a value on.
 	Ray,
+	/// A point, line, segment, ray or vector: what has coordinates or an equation of a line.
+	Equation,
 }
 
 impl Takes {
@@ -1256,6 +1265,7 @@ impl Takes {
 					| "geogenericconic"
 			),
 			Takes::Ray => class == "ray",
+			Takes::Equation => class == "point" || Takes::Straight.fits(class),
 		}
 	}
 }
@@ -1520,6 +1530,14 @@ pub enum GeometryEdit {
 		/// The text, without line breaks.
 		text: String,
 	},
+	/// Actions ▸ Coordinates and Equations: the coordinates of point `of` or the equation of line `of`, with its top
+	/// left corner at `at` (page units, y up). They follow the object.
+	AddCoordinates {
+		/// The point, line, segment, ray or vector.
+		of: u32,
+		/// Page units, y up.
+		at: [f64; 2],
+	},
 	/// Pans the page: the visible part's top left corner goes to `to` (`vpx`, `vpy`; page units, y up).
 	Pan([f64; 2]),
 	/// Actions ▸ Hide/Show: hides or shows one object (`asho`); what is built on it stays as it is.
@@ -1781,6 +1799,16 @@ pub(crate) fn apply(
 	let shape_of = |id: u32| ti.iter().position(|&t| t == id).and_then(|i| shapes[i].clone());
 	let p = ns.prefix().to_owned();
 	let finite = |at: [f64; 2]| at.iter().all(|v| v.is_finite()).then(|| Pt::new(at[0], at[1]));
+	// A text's parents, how it is made and, on a page in graph units, its place in them.
+	let on_page = |at: Pt, of: &[u32]| {
+		let par = par_xml(&p, of);
+		if !page.graphing {
+			return (par, "text_", String::new());
+		}
+		let [x, y] = page.to_graph([at.x, at.y]);
+		let place = format!("<{p}:px>{}</{p}:px><{p}:py>{}</{p}:py>", n(x), n(y));
+		(par, "an_text_", place)
+	};
 	let axes = page
 		.objects
 		.iter()
@@ -1828,7 +1856,7 @@ pub(crate) fn apply(
 			let (ctor, q, coordinates) = rest_xml(on, at)?;
 			let mut body = point_xml(&p, next, &[on], &ctor, q);
 			if coordinates {
-				body += &analytic::coordinates_xml(&page, &p, axes, next, next + 1, Some(q));
+				body += &analytic::coordinates_xml(&page, &p, axes, [next, next + 1], Some(q), Pt::new(0.0, 0.0));
 			}
 			append(objs_mut(w, ns)?, ns, &body)
 		}
@@ -1942,8 +1970,15 @@ pub(crate) fn apply(
 					.direction(q.x)
 					.ok_or_else(|| invalid("the graph has no tangent there"))?;
 				body += &point_xml(&p, next, &[on], &analytic::on_curve_xml(&p, true, x), q);
-				equation = analytic::equation_xml(&page, &p, axes, next + 1, next + 2, q, q + dir)
-					.ok_or_else(|| invalid("the graph has no tangent there"))?;
+				equation = analytic::equation_xml(
+					&page,
+					&p,
+					[axes, next + 1, next + 2],
+					(0.0, q),
+					[q, q + dir],
+					Pt::new(0.0, 0.0),
+				)
+				.ok_or_else(|| invalid("the graph has no tangent there"))?;
 			} else {
 				body += &point_xml(&p, next, &[on], &point_on_xml(&p, "circle", t), q);
 			}
@@ -2018,7 +2053,7 @@ pub(crate) fn apply(
 					let ctor = format!("<{p}:obj_seq><{p}:i>{i}</{p}:i></{p}:obj_seq>");
 					body += &point_xml(&p, id, &[next], &ctor, q.unwrap_or(Pt::new(0.0, 0.0)));
 					if graph.is_some() {
-						body += &analytic::coordinates_xml(&page, &p, axes, id, id + 1, q);
+						body += &analytic::coordinates_xml(&page, &p, axes, [id, id + 1], q, Pt::new(0.0, 0.0));
 						id += 3;
 					}
 					id += 1;
@@ -2592,10 +2627,12 @@ pub(crate) fn apply(
 			if text.trim().is_empty() || text.chars().any(char::is_control) {
 				return Err(invalid("a text is one line that is not empty"));
 			}
-			// Run 3: `chrs` type 2, unattached.
+			// Run 3: `chrs` type 2, unattached; run 14: on a page in graph units with its place there.
+			let (par, ctor, place) = on_page(at, &[axes]);
+			let par = if page.graphing { par } else { String::new() };
 			let body = format!(
-				"<{p}:text><{p}:id>{next}</{p}:id><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>0</{p}:t></{p}:text_>\
-				<{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>0</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
+				"<{p}:text><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>0</{p}:t>\
+				{place}</{p}:{ctor}><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>0</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
 				<{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho>\
 				<{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb>\
 				<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:text>",
@@ -2606,6 +2643,24 @@ pub(crate) fn apply(
 				h = n(LINE_H),
 				t = tail(&p),
 			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
+		GeometryEdit::AddCoordinates { of, at } => {
+			let at = finite(at).ok_or_else(|| invalid("a text needs a finite place"))?;
+			let wrong = || invalid("Coordinates and Equations takes a point or a line of a page with axes");
+			let shape = shape_of(of)
+				.filter(|_| page.graphing || page.analytic)
+				.ok_or_else(wrong)?;
+			let body = match (&shape, class_of(of)) {
+				(Shape::Point(q), _) => analytic::coordinates_xml(&page, &p, axes, [of, next], Some(*q), at - *q),
+				(s, Some(c)) if Takes::Straight.fits(c) => {
+					let (t, q) = s.project(at).ok_or_else(wrong)?;
+					let (a, b, ..) = s.linear().ok_or_else(wrong)?;
+					let t = page.stored_t(s, t);
+					analytic::equation_xml(&page, &p, [axes, of, next], (t, q), [a, b], at - q).ok_or_else(wrong)?
+				}
+				_ => return Err(wrong()),
+			};
 			append(objs_mut(w, ns)?, ns, &body)
 		}
 		GeometryEdit::Pan(to) => {
@@ -2647,6 +2702,8 @@ pub(crate) fn apply(
 			let shown = float(value, page.digits);
 			let mut parents = vec![next];
 			parents.extend(&values);
+			let of = [next + 2, axes];
+			let (text_par, ctor, place) = on_page(at, if page.graphing { &of } else { &of[..1] });
 			// Run 6: the expression, its link to the text, the result and the result's text.
 			let body = format!(
 				"<{p}:expression><{p}:id>{next}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{expr}</{p}:expr><{p}:prms></{p}:prms>\
@@ -2658,8 +2715,8 @@ pub(crate) fn apply(
 				<{p}:iobj>{iobj}</{p}:iobj><{p}:varl></{p}:varl><{p}:isgm>1</{p}:isgm></{p}:calc><{p}:num>{v}</{p}:num>\
 				<{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>{d}</{p}:apre><{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho>\
 				<{p}:acol>0</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{tl}</{p}:number>\
-				<{p}:text><{p}:id>{tid}</{p}:id><{p}:par>{c} </{p}:par><{p}:text_><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>0</{p}:t>\
-				</{p}:text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
+				<{p}:text><{p}:id>{tid}</{p}:id>{text_par}<{p}:{ctor}><{p}:dx>0</{p}:dx><{p}:dy>0</{p}:dy><{p}:t>0</{p}:t>\
+				{place}</{p}:{ctor}><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta><{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y>\
 				<{p}:w>{w}</{p}:w><{p}:h>{h}</{p}:h><{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis>\
 				<{p}:tgtr>0</{p}:tgtr><{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl>\
 				<{p}:stat>0</{p}:stat>{tl}</{p}:text>",
@@ -2942,7 +2999,7 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 		} else if let Some((text, q)) = texts.get(&o.id) {
 			if o.parents.first().is_some_and(|p| coordinates.contains_key(p)) {
 				set_text(e, ns, "chrs", &analytic::coordinate_chrs(text));
-			} else {
+			} else if !analytic::is_free_text(o) {
 				// The six style fields before the text stay as saved.
 				let chrs = ns.text(e, "chrs").unwrap_or_default();
 				let head: Vec<&str> = chrs.splitn(7, ' ').take(6).collect();

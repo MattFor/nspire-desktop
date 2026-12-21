@@ -147,3 +147,51 @@ fn an_equation_is_saved_as_ti_writes_it() {
 	assert_eq!((r[0].expr.as_str(), r.len()), ("(x-1)^2/4^2+(y-2)^2/3^2=1", 1));
 	assert!(problem_xml(&doc).contains("ellip_center(1,4,2,3)"));
 }
+
+/// A parametric graph, a scatter plot and a Custom sequence are systems of two expressions too: no differential
+/// equation is read from them, and one beside them comes and goes without them.
+#[test]
+fn a_system_leaves_the_other_graphs_alone() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let parse = |t: &str| nspire_math::parse(t).expect("parses");
+	for edit in [
+		GraphsEdit::AddParametric {
+			x: parse("t"),
+			y: parse("t^2"),
+			range: nspire_doc::apps::CURVE_RANGE,
+			slot: None,
+		},
+		GraphsEdit::SetScatter {
+			name: "s1".into(),
+			x: "a".into(),
+			y: "b".into(),
+		},
+		GraphsEdit::SetCustom {
+			name: "p1".into(),
+			pair: ["u1".into(), "u2".into()],
+			range: nspire_doc::apps::SEQUENCE_RANGE,
+		},
+	] {
+		apply(&mut doc, edit).expect("added");
+	}
+	assert_eq!(doc.diff_eq(PANE), None);
+	let before = graphs(&doc);
+	let de = |equations| DiffEq {
+		name: String::new(),
+		equations,
+		settings: DiffEqSettings::default(),
+		starts: Vec::new(),
+		solutions: Vec::new(),
+	};
+	apply(&mut doc, GraphsEdit::SetDiffEq(de(vec![body("0.2*y1")]))).expect("defined");
+	assert_eq!(doc.diff_eq(PANE).map(|d| d.name), Some("de1".into()));
+	apply(&mut doc, GraphsEdit::SetDiffEq(de(Vec::new()))).expect("removed");
+	let after = graphs(&doc);
+	assert_eq!(after.curves, before.curves);
+	assert_eq!(after.scatters, before.scatters);
+	assert_eq!(after.sequences, before.sequences);
+	assert_eq!(
+		(after.curves.len(), after.scatters.len(), after.sequences.len()),
+		(1, 1, 1)
+	);
+}

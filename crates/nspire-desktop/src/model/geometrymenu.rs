@@ -169,7 +169,7 @@ const WINDOW_ACTIONS: Item = Sub(
 		Insert("Delete all", "delete-all"),
 		Separator,
 		Insert("Text", "text"),
-		Off("Coordinates and Equations"),
+		Insert("Coordinates and Equations", "coordinates"),
 		Insert("Calculate", "calculate"),
 		Insert("Redefine", "redefine"),
 		Off("Insert Slider"),

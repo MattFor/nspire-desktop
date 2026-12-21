@@ -300,7 +300,7 @@ impl crate::Document {
 		let w = p.element();
 		let ns = Ns::of(w, "urn:TI.GeoGrapher")?;
 		let objs = super::objs(w, &ns)?;
-		let system = objs.elements().find(|e| ns.is(e, "systexpression"))?;
+		let system = objs.elements().find(|e| is_system(e, &ns))?;
 		let name = ns.text(system, "lbl")?.trim().to_lowercase();
 		let ids = super::parents(system, &ns);
 		let bodies = super::by_id(objs, &ns, "expression");
@@ -381,9 +381,16 @@ fn solutions_of(objs: &Element, ns: &Ns) -> Vec<Solution> {
 		.collect()
 }
 
+/// Whether `e` is a system `DE1`. Parametric graphs, scatter plots and Custom sequences have a `systexpression` too.
+fn is_system(e: &Element, ns: &Ns) -> bool {
+	let name = ns.text(e, "lbl").unwrap_or_default().trim().to_lowercase();
+	ns.is(e, "systexpression") && name.strip_prefix("de").is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
 /// Whether `e` is an object of the page's system.
 fn is_part(e: &Element, ns: &Ns, bodies: &[u32]) -> bool {
-	["systexpression", "diffeqfoc", "graphdfq"].iter().any(|k| ns.is(e, k))
+	is_system(e, ns)
+		|| ["diffeqfoc", "graphdfq"].iter().any(|k| ns.is(e, k))
 		|| ns.child(e, "lbl_gdfq").is_some()
 		|| ns.child(e, "pton_gdfq_it").is_some()
 		|| (ns.is(e, "expression") && id_of(e, ns).is_some_and(|id| bodies.contains(&id)))
@@ -419,7 +426,7 @@ pub(super) fn set_diff_eq(root: &mut Element, path: [usize; 2], ns: &Ns, mut de:
 	let w = root.element(&path).ok_or_else(|| structure("pane"))?;
 	let page = read(w, ns);
 	let objs = super::objs(w, ns).ok_or_else(|| structure("Graphs page without objects"))?;
-	let system = objs.elements().find(|e| ns.is(e, "systexpression"));
+	let system = objs.elements().find(|e| is_system(e, ns));
 	let old_bodies = system.map(|s| super::parents(s, ns)).unwrap_or_default();
 	let old_name = system.and_then(|s| ns.text(s, "lbl")).map(|n| n.trim().to_lowercase());
 	let parts = objs.elements().filter(|e| is_part(e, ns, &old_bodies));
@@ -657,7 +664,7 @@ pub(super) fn variables_of(w: &Element, ns: &Ns) -> Vec<String> {
 	};
 	let name = objs
 		.elements()
-		.find(|e| ns.is(e, "systexpression"))
+		.find(|e| is_system(e, ns))
 		.and_then(|e| ns.text(e, "lbl"));
 	let Some(name) = name.map(|n| n.trim().to_lowercase()) else {
 		return Vec::new();

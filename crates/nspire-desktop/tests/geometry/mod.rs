@@ -1,5 +1,6 @@
 //! GUI cases for Geometry pages.
 
+mod graph_texts;
 mod objects;
 mod on_graphs;
 
@@ -29,6 +30,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_analytic_functions", editor_geometry_analytic_functions),
 	("editor_geometry_entry_line", editor_geometry_entry_line),
 	("editor_graphs_geometry", on_graphs::editor_graphs_geometry),
+	("editor_graphs_texts", graph_texts::editor_graphs_texts),
 	(
 		"editor_geometry_analytic_tools",
 		on_graphs::editor_geometry_analytic_tools,

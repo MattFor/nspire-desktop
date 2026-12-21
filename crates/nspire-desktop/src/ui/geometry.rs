@@ -46,6 +46,8 @@ pub enum Tool {
 	Trace,
 	/// Actions ▸ Text: a click, then the typed text and Return.
 	Text,
+	/// Actions ▸ Coordinates and Equations: an object, then the text's place.
+	Coordinates,
 	/// Points & Lines ▸ Point.
 	Point,
 	/// Points & Lines ▸ Segment.
@@ -179,6 +181,7 @@ impl Tool {
 			Tool::Translation => &[Takes::Image, Takes::Vector],
 			Tool::PointOn => &[Takes::Path],
 			Tool::Intersection => &[Takes::Crossed, Takes::Crossed],
+			Tool::Coordinates => &[Takes::Equation],
 			Tool::Polygon => &[Takes::Point],
 			Tool::Tangent => &[Takes::Curved],
 			Tool::Rectangle | Tool::RegularPolygon | Tool::Locus => &[Takes::Point, Takes::Point],
@@ -1429,6 +1432,10 @@ impl GeometryView {
 			let place = [at.x, at.y];
 			let edit = match (tool, taken.as_slice()) {
 				(Tool::PointOn, &[on]) => Some(("Point On", GeometryEdit::AddPointOn { on, at: place })),
+				(Tool::Coordinates, &[of]) => Some((
+					"Coordinates and Equations",
+					GeometryEdit::AddCoordinates { of, at: place },
+				)),
 				(Tool::Tangent, &[on]) => Some(("Tangent", GeometryEdit::AddTangent { on, at: place })),
 				(Tool::Rectangle, &[a, b]) => Some(("Rectangle", GeometryEdit::AddRectangle { a, b, at: place })),
 				(Tool::RegularPolygon, &[centre, vertex]) => self.sides(centre, vertex, at).map(|(sides, step)| {
@@ -2095,6 +2102,7 @@ impl GeometryView {
 			"hide-show" => Tool::HideShow,
 			"geometry-trace" => Tool::Trace,
 			"text" => Tool::Text,
+			"coordinates" => Tool::Coordinates,
 			"point" => Tool::Point,
 			"segment" => Tool::Segment,
 			"line" => Tool::Line,
@@ -2198,6 +2206,14 @@ impl GeometryView {
 	pub fn mark_texts(&self) -> Vec<String> {
 		let own = self.labels.borrow().iter().map(|(l, _)| l.text().to_string()).collect();
 		[own, self.graphs().map(|g| g.mark_texts()).unwrap_or_default()].concat()
+	}
+	/// For tests: where the text `text` stands, in widget pixels.
+	pub fn mark_place(&self, text: &str) -> Option<(f64, f64)> {
+		let labels = self.labels.borrow();
+		labels
+			.iter()
+			.find(|(l, _)| l.text() == text)
+			.map(|(l, _)| self.marks.child_position(l))
 	}
 }
 
