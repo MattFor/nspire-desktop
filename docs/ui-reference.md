@@ -2579,6 +2579,21 @@ plot is cut at its edge, and the label shows `y = …` and `Sum of squares = 41.
 document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 12) sets only `LineBetweenPoints`
 1, as XY Line Plot does; the item then reads `Hide Connecting Lines` (string 13).
 
+#### Window, Zoom and residual plots (2026-12-21, run 9)
+
+- **Window Settings...** asks for `XMin:`, `XMax:`, `YMin:`, `YMax:`. A histogram has no `YMin:`: its axis of counts
+  starts at 0.
+- **Zoom - In** and **Zoom - Out** wait for a click; a magnifier stands in the page's top left corner. The click halves
+  or doubles the window, and the value under the pointer stays where it is. The next click zooms again, until Escape or
+  another menu command. **[TI]** A drag draws a box: Zoom - In goes to it, Zoom - Out fits the old window into it. A
+  click in the band of an axis zooms that axis only. An axis of counts keeps its foot at 0.
+- **Zoom - Data** fits both axes to the data again. Only this item does: a page keeps its window when its lists change,
+  also a window that nobody set by hand.
+- **[TI]** A histogram's window starts half a bin before the multiple of the bin width at or below the first edge. It
+  ends 1.5 bins after the multiple at or below the end of the last bin with data.
+- **Show Residual Plot** adds a plot of the residuals under the scatter plot, for the selected line or fit. The plot
+  moves to a line added later, and back when that line goes.
+
 ### 12.19 Program Editor (TI-Basic)
 
 **New program [TI].** `9 Add Program Editor ▸ 1 New...` on the app list opens the in-page dialog `New`: `Name:`

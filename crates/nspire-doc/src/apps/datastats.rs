@@ -48,7 +48,7 @@ impl DataStats {
 }
 
 /// One plot of a Data & Statistics page.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plot {
 	/// `PlotType`, as written.
 	pub kind: Option<String>,
@@ -77,6 +77,19 @@ pub struct Plot {
 	pub bins: Option<[f64; 3]>,
 	/// A bar or pie chart's `allLabelsShowing`: Plot Properties ▸ Show All Labels.
 	pub all_labels: bool,
+	/// Analyze ▸ Residuals ▸ Show Residual Plot: whose residuals the plot under a scatter plot shows.
+	pub residual: Option<ResidualTarget>,
+}
+
+/// The line, fit or function whose residual plot a page shows (`ResidualTarget`, runs 6 and 7).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResidualTarget {
+	/// A movable line, by its function's name.
+	Line(String),
+	/// A fit.
+	Fit(Regression),
+	/// A plotted function, by its name.
+	Function(String),
 }
 
 /// Analyze ▸ Plot Value (`v1 := 3`) or Plot Function (`f1(x) := x+1`): a variable of the problem drawn on the page,
@@ -91,8 +104,6 @@ pub struct Plotted {
 	pub shown: String,
 	/// Plot Function (a function of x), not Plot Value.
 	pub function: bool,
-	/// The residual plot shows this element's residuals (`ResidualTarget`): the page cannot take it off yet.
-	pub residuals: bool,
 }
 
 impl Plotted {
@@ -510,8 +521,13 @@ pub enum DataStatsEdit {
 	Plotted(Plotted),
 	/// Analyze ▸ Remove Plotted Value or Remove Plotted Function (strings 35 and 36): the variable stays (run 6).
 	RemovePlotted(String),
+	/// Analyze ▸ Residuals ▸ Show Residual Plot (`Some`: whose residuals, and the range of its axis) or Hide Residual
+	/// Plot on a scatter plot.
+	ResidualPlot(Option<(ResidualTarget, [f64; 2])>),
 	/// Plot Properties ▸ Show All Labels (true) or Hide All Labels (strings 214 and 215) on a bar or pie chart.
 	AllLabels(bool),
+	/// Window / Zoom: the world range of the horizontal and of the vertical axis, `None` for one that keeps its own.
+	Window([Option<[f64; 2]>; 2]),
 	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width: the histogram's bins and the window
 	/// that shows them.
 	Bins {
@@ -603,17 +619,150 @@ fn curve_of(e: &Element, ns: &Ns) -> Option<StatCurve> {
 	})
 }
 
-/// The plotted values and functions of a `DG_PLOT`. `ResidualTarget` names its element by `functionType` and
-/// `functionIndex`, the element's place among those of its type counted from 1 (run 6: `f1` after `v1` is 6, 1).
+/// The movable lines of a `DG_PLOT`, in page order.
+fn movable_lines<'a>(p: &'a Element, ns: &'a Ns) -> impl Iterator<Item = &'a Element> {
+	ns.children(p, "PlotLine")
+		.filter(|l| l.attr("type").as_deref() == Some("Movable"))
+}
+
+/// Whose residuals a scatter plot's `ResidualTarget` names: `movableIndex` is a line's place, else `functionType` with
+/// a fit's `functionSubType` or a function's `functionIndex`, its place among the plotted functions. Places count from
+/// 1 (runs 6 and 7).
+fn residual_of(p: &Element, ns: &Ns) -> Option<ResidualTarget> {
+	let t = ns.child(ns.child(p, "PlotInstance")?, "ResidualTarget")?;
+	let n = |k: &str| t.attr(k)?.trim().parse::<usize>().ok();
+	if let Some(i) = n("movableIndex").filter(|i| *i > 0) {
+		let line = movable_lines(p, ns).nth(i - 1)?;
+		return ns
+			.text(line, "SymName")
+			.filter(|n| crate::sym::valid_name(n))
+			.map(ResidualTarget::Line);
+	}
+	match n("functionType")? {
+		7 => Regression::from_subtype(u32::try_from(n("functionSubType")?).ok()?).map(ResidualTarget::Fit),
+		6 => plotted_in(p, ns)
+			.into_iter()
+			.filter(|q| q.function)
+			.nth(n("functionIndex")?.checked_sub(1)?)
+			.map(|q| ResidualTarget::Function(q.name)),
+		_ => None,
+	}
+}
+
+/// The attributes of `ResidualTarget` for `target`, if the plot shows it: `movableIndex`, `functionType`,
+/// `functionSubType` and `functionIndex`.
+fn residual_place(p: &Element, ns: &Ns, target: &ResidualTarget) -> Option<[usize; 4]> {
+	match target {
+		ResidualTarget::Line(name) => movable_lines(p, ns)
+			.position(|l| ns.text(l, "SymName").is_some_and(|n| crate::sym::same_name(&n, name)))
+			.map(|i| [i + 1, 0, 0, 0]),
+		ResidualTarget::Fit(fit) => ns
+			.children(p, "PlotElement")
+			.any(|e| fit_of(e, ns) == Some(*fit))
+			.then(|| [0, 7, fit.subtype().0 as usize, 1]),
+		ResidualTarget::Function(name) => plotted_in(p, ns)
+			.iter()
+			.filter(|q| q.function)
+			.position(|q| crate::sym::same_name(&q.name, name))
+			.map(|i| [0, 6, 0, i + 1]),
+	}
+}
+
+/// The line, fit or function added last, which TI's residual plot falls back to when its own goes (run 6).
+fn newest_target(p: &Element, ns: &Ns) -> Option<ResidualTarget> {
+	let function = |e: &Element| {
+		let q = plotted_in(p, ns);
+		let name = ns.text(e, "Expression")?;
+		q.into_iter()
+			.find(|q| q.function && name.starts_with(&q.lhs()))
+			.map(|q| ResidualTarget::Function(q.name))
+	};
+	ns.children(p, "PlotElement")
+		.filter_map(|e| fit_of(e, ns).map(ResidualTarget::Fit).or_else(|| function(e)))
+		.last()
+		.or_else(|| {
+			movable_lines(p, ns)
+				.filter_map(|l| ns.text(l, "SymName"))
+				.last()
+				.map(ResidualTarget::Line)
+		})
+}
+
+/// The bands of a scatter plot with its residual plot (`true`) or without: the plot's bottom and left, and the
+/// horizontal axis band, 42 high. TI gives the residual plot the page's foot (runs 6 and 7: 143 to 212).
+fn residual_bands(graph: &mut Element, ns: &Ns, on: bool) -> Result<(), Error> {
+	let [foot, left, top, bottom] = if on {
+		["212", "52", "101", "143"]
+	} else {
+		["170", "48", "170", "212"]
+	};
+	let plot = need(graph, ns, "DG_PLOT")?;
+	put(plot, ns, "bottom", foot, &["top"]);
+	put(plot, ns, "left", left, &["bottom"]);
+	let axes = graph
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.filter(|e| ns.is(e, "DG_AXIS"));
+	for (i, axis) in axes.take(2).enumerate() {
+		if i == 0 {
+			put(axis, ns, "top", top, &["AXIS_DATA"]);
+			put(axis, ns, "bottom", bottom, &["top"]);
+			put(axis, ns, "left", left, &["bottom"]);
+			put(axis, ns, "AxisMin", left, &["right"]);
+		} else {
+			put(axis, ns, "bottom", foot, &["top"]);
+			put(axis, ns, "right", left, &["left"]);
+			put(axis, ns, "AxisMax", foot, &["AxisMin"]);
+		}
+	}
+	Ok(())
+}
+
+/// Shows the residual plot of `target` (keeping the axis range the page has when `range` is none) or takes it off.
+fn set_residual(
+	graph: &mut Element,
+	ns: &Ns,
+	target: Option<ResidualTarget>,
+	range: Option<[f64; 2]>,
+) -> Result<(), Error> {
+	let plot = need(graph, ns, "DG_PLOT")?;
+	let had = ns
+		.child(plot, "PlotInstance")
+		.is_some_and(|i| ns.child(i, "ResidualTarget").is_some());
+	let place = target.map(|t| residual_place(plot, ns, &t).ok_or_else(|| invalid("the page does not show this line")));
+	let place = place.transpose()?;
+	let instance = need(plot, ns, "PlotInstance")?;
+	match place {
+		Some(place) => {
+			let mut e = Element::new(&ns.name("ResidualTarget"));
+			for (k, v) in ["movableIndex", "functionType", "functionSubType", "functionIndex"]
+				.into_iter()
+				.zip(place)
+			{
+				e = e.attr_with(k, &v.to_string());
+			}
+			remove(instance, ns, "ResidualTarget");
+			insert(instance, ns, e.closed(), &["LegendHasDragged"]);
+			if let Some([lo, hi]) = range {
+				put(instance, ns, "ResidualAxisMin", &dg_number(lo), &["ResidualTarget"]);
+				put(instance, ns, "ResidualAxisMax", &dg_number(hi), &["ResidualAxisMin"]);
+			}
+		}
+		None => {
+			for local in ["ResidualTarget", "ResidualAxisMin", "ResidualAxisMax"] {
+				remove(instance, ns, local);
+			}
+		}
+	}
+	if had != place.is_some() {
+		residual_bands(graph, ns, place.is_some())?;
+	}
+	Ok(())
+}
+
+/// The plotted values and functions of a `DG_PLOT`.
 fn plotted_in(p: &Element, ns: &Ns) -> Vec<Plotted> {
-	let target = ns
-		.child(p, "PlotInstance")
-		.and_then(|i| ns.child(i, "ResidualTarget"))
-		.and_then(|t| {
-			let n = |k: &str| t.attr(k)?.trim().parse::<u32>().ok();
-			n("functionType").zip(n("functionIndex"))
-		});
-	let mut seen = [0u32; 2];
 	ns.children(p, "PlotElement")
 		.filter_map(|e| {
 			let ty: u32 = ns.child(e, "FunctionType")?.attr("value")?.trim().parse().ok()?;
@@ -622,9 +771,6 @@ fn plotted_in(p: &Element, ns: &Ns) -> Vec<Plotted> {
 				6 => true,
 				_ => return None,
 			};
-			let n = &mut seen[usize::from(function)];
-			*n += 1;
-			let place = *n;
 			let expression = ns.text(e, "Expression")?;
 			let (lhs, rhs) = expression.split_once(":=")?;
 			let name = lhs.split('(').next()?.trim();
@@ -638,7 +784,6 @@ fn plotted_in(p: &Element, ns: &Ns) -> Vec<Plotted> {
 				expression: rhs.trim().to_owned(),
 				shown,
 				function,
-				residuals: target == Some((ty, place)),
 			})
 		})
 		.collect()
@@ -827,9 +972,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				expressions: exprs.into_iter().map(Element::text).collect(),
 				world,
 				lines: ns.text(p, "LineBetweenPoints").is_some_and(|t| t.trim() == "1"),
-				movables: ns
-					.children(p, "PlotLine")
-					.filter(|l| l.attr("type").as_deref() == Some("Movable"))
+				movables: movable_lines(p, ns)
 					.filter_map(|l| {
 						Some(Movable {
 							name: ns.text(l, "SymName").filter(|n| crate::sym::valid_name(n))?,
@@ -877,6 +1020,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					])
 				}),
 				all_labels: ns.text(p, "allLabelsShowing").is_some_and(|t| t.trim() == "1"),
+				residual: residual_of(p, ns),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -1121,10 +1265,37 @@ fn squares_line(text: &mut Element, ns: &Ns, squares: Option<f64>, grow: [i64; 2
 	}
 }
 
-/// Adds a movable line or a regression to a scatter plot.
+/// Adds or takes off a line, fit, value or function. The residual plot follows: it shows the newest line, fit or
+/// function, and goes back to the one before when its own is taken off (run 6).
 fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
-	let numbers_ok = |v: &[f64]| v.iter().all(|x| x.is_finite());
 	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	if let DataStatsEdit::ResidualPlot(shown) = edit {
+		let (target, range) = shown.unzip();
+		if range.is_some_and(|[lo, hi]| !(lo.is_finite() && hi.is_finite() && lo < hi)) {
+			return Err(invalid("the residual axis is empty"));
+		}
+		return set_residual(graph, ns, target, range);
+	}
+	let shown = residual_of(need(graph, ns, "DG_PLOT")?, ns);
+	let edited = match &edit {
+		DataStatsEdit::Regression { fit, .. } => Some(ResidualTarget::Fit(*fit)),
+		DataStatsEdit::MovableLine(l) => Some(ResidualTarget::Line(l.name.clone())),
+		DataStatsEdit::Plotted(p) if p.function => Some(ResidualTarget::Function(p.name.clone())),
+		_ => None,
+	};
+	change(graph, ns, edit)?;
+	let Some(shown) = shown else {
+		return Ok(());
+	};
+	let plot = need(graph, ns, "DG_PLOT")?;
+	let kept = |t: &ResidualTarget| residual_place(plot, ns, t).is_some();
+	let target = edited.or(Some(shown)).filter(kept).or_else(|| newest_target(plot, ns));
+	set_residual(graph, ns, target, None)
+}
+
+/// One change of [`analyze`] on the page's plot.
+fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
+	let numbers_ok = |v: &[f64]| v.iter().all(|x| x.is_finite());
 	let numeric_x = ns
 		.child(graph, "XAttr")
 		.is_some_and(|x| x.attr("role").as_deref() == Some("PrimaryNumeric"));
@@ -1231,19 +1402,7 @@ fn analyze(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 				None => insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]),
 			}
 		}
-		DataStatsEdit::RemovePlotted(name) => {
-			// The residual plot names its element by its place among those of its type: taking one off would point
-			// it elsewhere (TI moves it, by a rule not known).
-			let read = plotted_in(plot, ns);
-			let target = read.iter().find(|p| p.residuals).map(Plotted::function_type);
-			if read
-				.iter()
-				.any(|p| Some(p.function_type()) == target && crate::sym::same_name(&p.name, &name))
-			{
-				return Err(invalid("the residual plot shows an element of this kind"));
-			}
-			plot.children.retain(|c| !is_plotted(c, &name));
-		}
+		DataStatsEdit::RemovePlotted(name) => plot.children.retain(|c| !is_plotted(c, &name)),
 		DataStatsEdit::RemoveMovableLine(name) => {
 			plot.children.retain(|c| !is_line(c, &name));
 			if ns.child(plot, "PlotLine").is_none() {
@@ -1374,6 +1533,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Plot(spec) => spec,
 		DataStatsEdit::Curve { curve, window } => return curve_page(w, ns, &curve, window),
 		DataStatsEdit::Bins { bins, x_range, y_range } => return set_bins(w, ns, bins, [x_range, y_range]),
+		DataStatsEdit::Window(ranges) => return set_window(w, ns, ranges),
 		DataStatsEdit::AllLabels(on) => return all_labels(w, ns, on),
 		other => return analyze(w, ns, other),
 	};
@@ -1422,15 +1582,17 @@ fn all_labels(w: &mut Element, ns: &Ns, on: bool) -> Result<(), Error> {
 
 /// Sets a histogram's bins and its axes' world ranges, as [`DataStatsEdit::Bins`]; everything else stays.
 fn set_bins(w: &mut Element, ns: &Ns, bins: [f64; 3], ranges: [[f64; 2]; 2]) -> Result<(), Error> {
-	let ok = bins.iter().chain(ranges.iter().flatten()).all(|v| v.is_finite())
-		&& bins[0] > 0.0
-		&& ranges.iter().all(|[lo, hi]| lo < hi);
-	if !ok {
+	if !(bins.iter().all(|v| v.is_finite()) && bins[0] > 0.0) {
 		return Err(invalid("these bins cannot be written"));
 	}
-	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
-	let plot = need(graph, ns, "DG_PLOT")?;
-	let h = child_mut(plot, ns, "Histogram").ok_or_else(|| invalid("this page shows no histogram"))?;
+	let plot = plot_of(w, ns).ok_or_else(|| invalid("this page shows no plot"))?;
+	if ns.child(plot, "Histogram").is_none() {
+		return Err(invalid("this page shows no histogram"));
+	}
+	set_window(w, ns, ranges.map(Some))?;
+	let h = plot_of(w, ns)
+		.and_then(|p| child_mut(p, ns, "Histogram"))
+		.ok_or_else(|| invalid("this page shows no histogram"))?;
 	for (local, v, after) in [
 		("BinWidth", bins[0], "Orientation"),
 		("BinEdge", bins[1], "BinWidth"),
@@ -1438,14 +1600,26 @@ fn set_bins(w: &mut Element, ns: &Ns, bins: [f64; 3], ranges: [[f64; 2]; 2]) -> 
 	] {
 		put(h, ns, local, &dg_number(v), &[after]);
 	}
+	Ok(())
+}
+
+/// Sets the world ranges of the page's axes, the horizontal one first.
+fn set_window(w: &mut Element, ns: &Ns, ranges: [Option<[f64; 2]>; 2]) -> Result<(), Error> {
+	let ok = |[lo, hi]: &[f64; 2]| lo.is_finite() && hi.is_finite() && lo < hi;
+	if !ranges.iter().flatten().all(ok) {
+		return Err(invalid("this window is empty"));
+	}
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
 	let axes = graph
 		.children
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
 		.filter(|e| ns.is(e, "DG_AXIS"));
-	for (axis, [lo, hi]) in axes.zip(ranges) {
-		put(axis, ns, "WorldMin", &dg_number(lo), &["AxisMax"]);
-		put(axis, ns, "WorldMax", &dg_number(hi), &["WorldMin"]);
+	for (axis, range) in axes.zip(ranges) {
+		if let Some([lo, hi]) = range {
+			put(axis, ns, "WorldMin", &dg_number(lo), &["AxisMax"]);
+			put(axis, ns, "WorldMax", &dg_number(hi), &["WorldMin"]);
+		}
 	}
 	Ok(())
 }
@@ -1609,6 +1783,8 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		return Err(structure("Data & Statistics page without its two axes"));
 	};
 	put(h, ns, "top", bottom, &["AXIS_DATA"]);
+	// A residual plot had moved it up.
+	put(h, ns, "bottom", "212", &["top"]);
 	put(h, ns, "left", &band, &["bottom"]);
 	put(h, ns, "AxisMin", &band, &["right"]);
 	put(h, ns, "WorldMin", &dg_number(x_range[0]), &["AxisMax"]);
@@ -1830,42 +2006,36 @@ mod tests {
 			expression: "3".into(),
 			shown: "3.".into(),
 			function: false,
-			residuals: false,
 		};
 		let function = Plotted {
 			name: "f1".into(),
 			expression: "x+1".into(),
 			shown: "x+1".into(),
 			function: true,
-			residuals: false,
 		};
 		let mut w = widget(s4);
 		apply(&mut w, &ns, DataStatsEdit::Plotted(value.clone())).expect("plot value");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(s5)));
 		assert_eq!(read(&w, &ns).plots[0].plotted, std::slice::from_ref(&value));
-		// TI also points the residual plot at the new function; the app leaves it on the line.
+		// The residual plot moves to the new function.
 		apply(&mut w, &ns, DataStatsEdit::Plotted(function.clone())).expect("plot function");
-		let line = r#"movableIndex="1" functionType="0" functionSubType="0" functionIndex="0""#;
-		let on_f1 = r#"movableIndex="0" functionType="6" functionSubType="0" functionIndex="1""#;
-		assert_eq!(dg_widget(&w), dg_widget(&widget(s6)).replace(on_f1, line));
-		// Run 6, s-07: Remove takes the function's element off; f1 stays a variable of the problem.
+		assert_eq!(dg_widget(&w), dg_widget(&widget(s6)));
+		// Run 6, s-07: Remove takes the function's element off and the residual plot goes back to the line; f1 stays a
+		// variable of the problem.
 		apply(&mut w, &ns, DataStatsEdit::RemovePlotted("f1".into())).expect("remove");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(s5)));
 		// The same value again replaces its own element.
 		apply(&mut w, &ns, DataStatsEdit::Plotted(value.clone())).expect("again");
 		assert_eq!(dg_widget(&w), dg_widget(&widget(s5)));
-		// TI's page with the residual plot on f1: both read back; f1 cannot go, v1 can.
+		// TI's page with the residual plot on f1 reads back; without v1 the plot stays on f1.
 		let mut w = widget(s6);
-		let read_back = read(&w, &ns).plots[0].plotted.clone();
-		let targeted = Plotted {
-			residuals: true,
-			..function
-		};
-		assert_eq!(read_back, [value, targeted]);
-		assert!(apply(&mut w, &ns, DataStatsEdit::RemovePlotted("f1".into())).is_err());
-		assert_eq!(dg_widget(&w), dg_widget(&widget(s6)));
+		assert_eq!(read(&w, &ns).plots[0].plotted, [value, function]);
 		apply(&mut w, &ns, DataStatsEdit::RemovePlotted("v1".into())).expect("remove v1");
-		assert_eq!(read(&w, &ns).plots[0].plotted.len(), 1);
+		let plot = read(&w, &ns).plots.remove(0);
+		assert_eq!(
+			(plot.plotted.len(), plot.residual),
+			(1, Some(ResidualTarget::Function("f1".into())))
+		);
 		// A case plot has no numeric axis for a value.
 		let mut empty = new_widget().expect("new page");
 		let p = Plotted {
@@ -1873,9 +2043,61 @@ mod tests {
 			expression: "3".into(),
 			shown: "3.".into(),
 			function: false,
-			residuals: false,
 		};
 		assert!(apply(&mut empty, &ns, DataStatsEdit::Plotted(p)).is_err());
+	}
+
+	/// Runs 6 and 7: Show Residual Plot on TI's pages, of a movable line and of a fit, gives TI's pages but for the
+	/// places of the labels; Hide gives them back.
+	#[test]
+	fn residual_plots_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		// TI places the labels anew, and starts from its own band.
+		let same = |xml: String| -> String {
+			xml.split("<dg:Text")
+				.map(|t| {
+					t.split_once('>').map_or(t, |(k, r)| {
+						if k.len() < 7 {
+							r.trim_start_matches(char::is_numeric)
+						} else {
+							t
+						}
+					})
+				})
+				.collect()
+		};
+		let line = ResidualTarget::Line("m2".into());
+		for (before, after, target, range) in [
+			(
+				include_str!("../../tests/datastats/ti-63.xml"),
+				include_str!("../../tests/datastats/ti-64.xml"),
+				line,
+				[-6.154637482900139e-1, 1.778823529411766],
+			),
+			(
+				include_str!("../../tests/datastats/ti-71.xml"),
+				include_str!("../../tests/datastats/ti-72.xml"),
+				ResidualTarget::Fit(Regression::LinearMx),
+				[-3.004761904761959, 3.98095238095236],
+			),
+		] {
+			let mut w = widget(before);
+			assert_eq!(read(&w, &ns).plots[0].residual, None);
+			apply(&mut w, &ns, DataStatsEdit::ResidualPlot(Some((target.clone(), range)))).expect("show");
+			assert_eq!(same(dg_widget(&w)), same(dg_widget(&widget(after))));
+			assert_eq!(read(&w, &ns).plots[0].residual, Some(target));
+			apply(&mut w, &ns, DataStatsEdit::ResidualPlot(None)).expect("hide");
+			let ti = dg_widget(&widget(before)).replace(">40</dg:", ">48</dg:");
+			assert_eq!(dg_widget(&w), ti);
+			let gone = ResidualTarget::Fit(Regression::Cubic);
+			assert!(apply(&mut w, &ns, DataStatsEdit::ResidualPlot(Some((gone, range)))).is_err());
+			assert_eq!(dg_widget(&w), ti);
+		}
+		// Without its last line the residual plot goes too.
+		let mut w = widget(include_str!("../../tests/datastats/ti-64.xml"));
+		apply(&mut w, &ns, DataStatsEdit::RemoveMovableLine("m2".into())).expect("remove");
+		assert_eq!(read(&w, &ns).plots[0].residual, None);
+		assert!(!dg_widget(&w).contains("Residual"));
 	}
 
 	/// Show All Labels on TI's bar chart sets `allLabelsShowing` in the plot and its `PlotInstance`; Hide

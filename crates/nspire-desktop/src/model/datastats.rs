@@ -4,7 +4,8 @@ use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	AxisVar, CATEGORY_COLOURS, DataStats, Movable, PlotKind, PlotSpec, Plotted, Regression, StatCurve, squares_text,
+	AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Movable, PlotKind, PlotSpec, Plotted, Regression,
+	ResidualTarget, StatCurve, squares_text,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
@@ -149,6 +150,10 @@ const BAND_CATEGORIES: f64 = 41.0;
 const BAND_SPLIT: f64 = 41.0;
 /// The vertical band beside the value labels of a scatter plot (TI's 48 for two-digit labels).
 const BAND_SCATTER: f64 = 48.0;
+/// The vertical band beside a residual plot, whose labels have a decimal.
+const BAND_RESIDUAL: f64 = 52.0;
+/// The share of the height above the horizontal band of a scatter plot over its residual plot (TI's 101 of 170 px).
+const RESIDUAL_SPLIT: f64 = 101.0 / 170.0;
 /// TI's dot radius for a few cases, in handheld pixels.
 const RADIUS: f64 = 6.0;
 /// The case plot labels its dots only up to this many cases.
@@ -274,7 +279,6 @@ pub fn plotted(name: &str, expression: &str, shown: &str, function: bool) -> Plo
 		expression: expression.trim().to_owned(),
 		shown: shown.to_owned(),
 		function,
-		residuals: false,
 	}
 }
 
@@ -323,6 +327,84 @@ pub fn overlay(s: &mut Scene, items: &[Overlay], selected: Option<&Selected>, wi
 			s.lines.extend(pieces);
 		}
 	}
+}
+
+/// The residuals of lists `x` and `y` about the line, fit or function `target`: a point per case. A fit or function the
+/// engine has not worked out gives none.
+pub fn residuals(
+	columns: &[Column],
+	page: &DataStats,
+	fits: &[Fit],
+	overlays: &[Overlay],
+	target: &ResidualTarget,
+) -> Vec<(f64, f64)> {
+	let (Some(x), Some(y)) = (find(columns, page.x.as_deref()), find(columns, page.y.as_deref())) else {
+		return Vec::new();
+	};
+	let line = |n: &str| {
+		let lines = &page.plots.first()?.movables;
+		lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n))
+	};
+	let at: Box<dyn Fn(f64) -> f64> = match target {
+		ResidualTarget::Line(n) => match line(n) {
+			Some(l) => Box::new(|x| l.m * x + l.b),
+			None => return Vec::new(),
+		},
+		ResidualTarget::Fit(f) => match fits.iter().find(|x| x.fit == *f) {
+			Some(f) => Box::new(|x| f.curve.eval(x)),
+			None => return Vec::new(),
+		},
+		ResidualTarget::Function(n) => {
+			let found = overlays
+				.iter()
+				.find(|o| nspire_doc::sym::same_name(&o.name, n))
+				.and_then(|o| match &o.draw {
+					Drawn::Function(f) => Some(f),
+					Drawn::Value(_) => None,
+				});
+			match found {
+				Some(f) => Box::new(|x| f.eval(x)),
+				None => return Vec::new(),
+			}
+		}
+	};
+	pairs(x, y)
+		.into_iter()
+		.filter_map(|(a, c)| {
+			let r = c - at(a);
+			// What rounding leaves of a point on the line is no residual.
+			let r = if r.abs() <= 1e-12 * c.abs().max(1.0) { 0.0 } else { r };
+			r.is_finite().then_some((a, r))
+		})
+		.collect()
+}
+
+/// Draws the residual plot under a scatter plot: `points` (x, residual) over the same x axis, with a scale of their own
+/// (runs 6 and 7).
+pub fn residual_plot(s: &mut Scene, points: &[(f64, f64)], width: f64, height: f64) {
+	let Some([lo, hi, _, _, left, right, bottom]) = s.frame else {
+		return;
+	};
+	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
+	let top = bottom + BAND_X * unit;
+	s.side = Some(("Residual".into(), (top + height) / 2.0));
+	let Some((rlo, rhi)) = data_range(points.iter().map(|p| p.1)).filter(|_| height > top) else {
+		return;
+	};
+	vertical_axis(s, [rlo, rhi], left, width, [top, height], unit, false);
+	// A label the page's foot would cut is left out (run 7: no −3.0).
+	s.y_texts.retain(|t| t.2 <= height - 6.0 * unit);
+	let py = |v: f64| height - (v - rlo) / (rhi - rlo) * (height - top);
+	if rlo < 0.0 && rhi > 0.0 {
+		let zero = py(0.0).round() + 0.5;
+		s.axes.push((left, zero, width, zero));
+	}
+	s.small.extend(
+		points
+			.iter()
+			.filter(|p| (lo..=hi).contains(&p.0))
+			.map(|p| (left + (p.0 - lo) / (hi - lo) * (right - left), py(p.1))),
+	);
 }
 
 /// How a drag takes a movable line: by the middle it moves, by an outer part it turns (run 6).
@@ -708,20 +790,22 @@ pub fn equal_bins(values: &[f64], width: f64, alignment: f64) -> Option<[f64; 3]
 	edge.is_finite().then_some([width, edge, alignment])
 }
 
-/// A histogram's window for `bins` over `values` (fits TI's four pages): one bin of margin at each end, half a unit
-/// to the right for whole numbers; counts from 0 to 1.15 times the highest bin.
+/// A histogram's window for `bins` over `values` (0x180bff780 **[TI]**): half a width before the multiple of the width
+/// at or below the first edge, and a width and a half past the one at or below the end of the last bin with data; counts
+/// from 0 to 1.15 times the highest bin.
 pub fn histogram_window(values: &[f64], [width, edge, _]: [f64; 3]) -> ([f64; 2], [f64; 2]) {
 	let n = counts(values, width, edge);
 	let highest = n.iter().copied().max().unwrap_or(0).max(1);
-	let shift = if values.iter().all(|v| v.fract() == 0.0) {
-		0.5
-	} else {
-		0.0
-	};
+	let end = edge + n.len() as f64 * width;
 	(
-		[edge - width + shift, edge + (n.len() as f64 + 1.0) * width + shift],
+		[(whole(edge / width) - 0.5) * width, (whole(end / width) + 1.5) * width],
 		[0.0, highest as f64 * 1.15],
 	)
+}
+
+/// `v` rounded down; a hair under a whole number, which rounding leaves, reads as that number.
+fn whole(v: f64) -> f64 {
+	(v + 1e-9).floor()
 }
 
 /// The numbers of list `name`, voids left out.
@@ -868,7 +952,9 @@ pub struct Scene {
 	pub bands: Vec<(f64, f64, f64, f64)>,
 	/// Grid lines at the ticks: `(x0, y0, x1, y1)`.
 	pub grid: Vec<(f64, f64, f64, f64)>,
-	/// Axis lines, tick marks and whiskers.
+	/// Axis lines and tick marks.
+	pub axes: Vec<(f64, f64, f64, f64)>,
+	/// Whiskers, joins and thin fitted lines.
 	pub lines: Vec<(f64, f64, f64, f64)>,
 	/// Fitted lines, drawn thick.
 	pub fits: Vec<(f64, f64, f64, f64)>,
@@ -887,6 +973,8 @@ pub struct Scene {
 	pub dots: Vec<(f64, f64, u32)>,
 	/// Their radius.
 	pub radius: f64,
+	/// The points of a residual plot, smaller than the data points.
+	pub small: Vec<(f64, f64)>,
 	/// Tick labels of the horizontal axis: text and the top centre where it goes.
 	pub texts: Vec<(String, f64, f64)>,
 	/// Tick labels of the vertical axis: text and the right middle where it goes.
@@ -899,6 +987,10 @@ pub struct Scene {
 	pub x_caption: Option<String>,
 	/// The vertical axis's, or its title (`Frequency`).
 	pub y_caption: Option<String>,
+	/// The box being dragged: `(x, y, width, height)`.
+	pub rubber: Option<(f64, f64, f64, f64)>,
+	/// The residual plot's title beside its axis and the height of its centre.
+	pub side: Option<(String, f64)>,
 	/// The case plot's caption list (`Caption: NAME`).
 	pub caption: Option<String>,
 	/// The problem has no list.
@@ -953,7 +1045,7 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 	} else {
 		0
 	};
-	let px = (length * minor / span).round().max(1.0);
+	let px = (length * minor / span).floor().max(1.0);
 	let skip = if (length / px).floor() < 3.0 {
 		0.0
 	} else if horizontal {
@@ -986,6 +1078,98 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 		.collect()
 }
 
+/// What the page plots of its lists as they are now, in the window that shows all of them.
+pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
+	let kind = page.kind().unwrap_or(PlotKind::Case);
+	let x = find(columns, page.x.as_deref());
+	let y = find(columns, page.y.as_deref());
+	let mut s = spec(columns, x.map(|c| c.name.as_str()), y.map(|c| c.name.as_str()), kind)?;
+	// TI picks bins once (when the plot has none) and keeps their width and alignment; the first edge and the
+	// window follow the data.
+	let stored = page.plots.first().and_then(|p| p.bins);
+	if let (Some([width, _, alignment]), Some(x), PlotKind::Histogram) = (stored, x, s.kind) {
+		let values: Vec<f64> = x.numbers().collect();
+		if let Some(b) = equal_bins(&values, width, alignment) {
+			let (xr, yr) = histogram_window(&values, b);
+			(s.bins, s.x_range, s.y_range) = (Some(b), Some(xr), Some(yr));
+		}
+	}
+	Some(s)
+}
+
+/// The edit that shows all data of the page (Window / Zoom ▸ Zoom - Data).
+pub fn zoom_data(columns: &[Column], page: &DataStats) -> Option<DataStatsEdit> {
+	let s = page_spec(columns, page)?;
+	match (s.bins, s.x_range, s.y_range) {
+		(Some(bins), Some(x_range), Some(y_range)) => Some(DataStatsEdit::Bins { bins, x_range, y_range }),
+		(_, None, None) => None,
+		(_, x, y) => Some(DataStatsEdit::Window([x, y])),
+	}
+}
+
+/// Where a page's plot can be zoomed: the plot itself or one axis band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+	Plot,
+	Horizontal,
+	Vertical,
+}
+
+/// The window after Zoom - In (`closer`) or Zoom - Out with a press at `from` and a release at `to`, `None` for an axis
+/// that keeps its own. As TI's (0x180be4550, 0x180c12e80 **[TI]**): a click halves or doubles the window and leaves the
+/// value under the pointer where it is; a drag zooms in to its box or shrinks the window into it; a click on an axis
+/// band zooms that axis alone. An axis of counts (`counted`) keeps its foot at 0; a bar chart's zooms from its band only.
+pub fn zoomed(scene: &Scene, kind: PlotKind, from: (f64, f64), to: (f64, f64), closer: bool) -> [Option<[f64; 2]>; 2] {
+	let Some([lo, hi, vlo, vhi, left, right, bottom]) = scene.frame else {
+		return [None, None];
+	};
+	let place = if from.0 < left {
+		Place::Vertical
+	} else if from.1 > bottom {
+		Place::Horizontal
+	} else {
+		Place::Plot
+	};
+	let counted = matches!(kind, PlotKind::Histogram | PlotKind::BarChart);
+	let numbers = kind != PlotKind::BarChart;
+	let scaled = counted || kind.two_lists() || kind == PlotKind::NormalProbability;
+	let across = numbers && place != Place::Vertical;
+	let up = scaled && (place == Place::Vertical || (place == Place::Plot && numbers));
+	// The new ends of an axis from `lo` at pixel `p0` to `hi` at `p1`; `a` and `b` are the drag's ends in pixels.
+	let axis = |[lo, hi]: [f64; 2], [p0, p1]: [f64; 2], [a, b]: [f64; 2], fixed: bool| {
+		let at = |p: f64| lo + (p - p0) / (p1 - p0) * (hi - lo);
+		let (first, last) = (at(a).min(at(b)), at(a).max(at(b)));
+		if place != Place::Plot || from == to {
+			let f = if closer { 0.5 } else { 2.0 };
+			return if fixed {
+				[0.0, hi * f]
+			} else {
+				[(lo - first) * f + first, (hi - first) * f + first]
+			};
+		}
+		if closer {
+			return [if fixed { 0.0 } else { first }, last];
+		}
+		let part = (last - first) / (hi - lo);
+		let (mid, span) = ((first + last) / 2.0, (hi - lo) / part);
+		let foot = if fixed {
+			0.0
+		} else {
+			mid - (mid - lo) / (hi - lo) * span
+		};
+		[foot, foot + span]
+	};
+	let to = (to.0.clamp(left, right), to.1.clamp(0.0, bottom));
+	let usable = |r: &[f64; 2]| r[0] < r[1] && r.iter().all(|v| v.is_finite());
+	[
+		across
+			.then(|| axis([lo, hi], [left, right], [from.0, to.0], false))
+			.filter(usable),
+		up.then(|| axis([vlo, vhi], [bottom, 0.0], [from.1, to.1], counted))
+			.filter(usable),
+	]
+}
+
 /// The page's plot for an area of `width` x `height` pixels: the case plot without variables, else a dot plot,
 /// box plot, histogram or normal probability plot of a numeric list on x, in rows by a string list on y.
 pub fn layout(
@@ -1000,7 +1184,6 @@ pub fn layout(
 	let x = find(columns, page.and_then(|p| p.x.as_deref()));
 	let y = find(columns, page.and_then(|p| p.y.as_deref()));
 	let split = y.filter(|c| !c.is_numeric());
-	let kind = page.and_then(DataStats::kind).unwrap_or(PlotKind::Case);
 	let mut s = Scene {
 		radius: RADIUS * unit,
 		x_caption: x.map(|c| c.name.clone()),
@@ -1008,23 +1191,27 @@ pub fn layout(
 		empty: columns.is_empty(),
 		..Scene::default()
 	};
-	let mut spec = spec(columns, x.map(|c| c.name.as_str()), y.map(|c| c.name.as_str()), kind);
-	// TI picks bins once (when the plot has none) and keeps their width and alignment; the first edge and the
-	// window follow the data.
-	let stored = page.and_then(|p| p.plots.first()).and_then(|p| p.bins);
-	if let (Some(s), Some([width, _, alignment]), Some(x)) = (spec.as_mut(), stored, x)
-		&& s.kind == PlotKind::Histogram
-	{
-		let values: Vec<f64> = x.numbers().collect();
-		if let Some(b) = equal_bins(&values, width, alignment) {
-			let (xr, yr) = histogram_window(&values, b);
-			(s.bins, s.x_range, s.y_range) = (Some(b), Some(xr), Some(yr));
+	let mut spec = match page {
+		Some(page) => page_spec(columns, page),
+		None => spec(columns, None, None, PlotKind::Case),
+	};
+	// The page keeps its window; data outside it is cut off.
+	if let (Some(s), Some(page)) = (spec.as_mut(), page) {
+		for (shown, kept) in [(&mut s.x_range, page.range(true)), (&mut s.y_range, page.range(false))] {
+			if let Some([lo, hi]) = kept.filter(|[lo, hi]| lo < hi && (hi - lo).is_finite())
+				&& let Some(shown) = shown
+			{
+				*shown = [lo, hi];
+			}
 		}
 	}
 	let kind = spec.as_ref().map(|s| s.kind);
+	let residual = kind.is_some_and(PlotKind::two_lists)
+		&& page.and_then(|p| p.plots.first()).is_some_and(|p| p.residual.is_some());
 	let band = match kind {
 		Some(PlotKind::Histogram | PlotKind::BarChart) => 40.0,
 		Some(PlotKind::NormalProbability) => 61.0,
+		Some(PlotKind::Scatter | PlotKind::XyLine) if residual => BAND_RESIDUAL,
 		Some(PlotKind::Scatter | PlotKind::XyLine) => BAND_SCATTER,
 		_ if split.is_some() => BAND_SPLIT,
 		_ => BAND,
@@ -1036,8 +1223,15 @@ pub fn layout(
 		_ => BAND_X,
 	};
 	let bottom = height - foot * unit;
-	s.bands.push((0.0, 0.0, left, bottom));
-	s.bands.push((0.0, bottom, width, height - bottom));
+	// The residual plot takes the page's foot, under the horizontal axis.
+	let bottom = if residual {
+		(bottom * RESIDUAL_SPLIT).round()
+	} else {
+		bottom
+	};
+	s.bands.push((0.0, 0.0, left, if residual { height } else { bottom }));
+	s.bands
+		.push((0.0, bottom, width, if residual { foot * unit } else { height - bottom }));
 	if x.is_none() && y.is_none() {
 		// The case plot: a dot per case, labelled with its value in the caption list.
 		let caption = find(columns, page.and_then(DataStats::caption)).or(columns.first());
@@ -1085,7 +1279,7 @@ pub fn layout(
 			[vlo, vhi],
 			left,
 			width,
-			bottom,
+			[0.0, bottom],
 			unit,
 			spec.kind == PlotKind::Histogram,
 		);
@@ -1178,6 +1372,8 @@ pub fn layout(
 				None => fits.last().map(Ok).or_else(|| lines.last().map(Err)),
 			};
 			let right = width - 2.0 * unit;
+			// Over a residual plot TI's labels sit higher (run 7: 47 and 71 for 71 and 105).
+			let down = unit * if residual { 0.7 } else { 1.0 };
 			match labelled {
 				// TI's r² line sits right under the equation, both flush left (run 5).
 				// Run 7: while squares show, the sum takes r²'s place.
@@ -1189,7 +1385,7 @@ pub fn layout(
 						text = format!("{text}\n{r2}");
 					}
 					let first = 0.5 / text.lines().count() as f64;
-					s.anchored.push((shown(&text), right, 81.5 * unit, 1.0, first));
+					s.anchored.push((shown(&text), right, 81.5 * down, 1.0, first));
 				}
 				Some(Err(l)) => {
 					let (text, first) = match l.squares {
@@ -1199,7 +1395,7 @@ pub fn layout(
 						),
 						None => (l.label(), 0.5),
 					};
-					s.anchored.push((shown(&text), right, 115.5 * unit, 1.0, first));
+					s.anchored.push((shown(&text), right, 115.5 * down, 1.0, first));
 				}
 				None => {}
 			}
@@ -1331,10 +1527,9 @@ pub fn layout(
 	s
 }
 
-/// The vertical axis from `lo` to `hi`: its line, TI's marks, grid lines and labels (`counts`: whole numbers).
 /// The horizontal axis: its line, grid lines and long marks at the labels, short marks between them.
 fn horizontal_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bottom: f64, unit: f64) {
-	s.lines.push((left, bottom + 0.5, width, bottom + 0.5));
+	s.axes.push((left, bottom + 0.5, width, bottom + 0.5));
 	for (t, text) in marks(lo, hi, (width - left) / unit, true, false) {
 		let x = (left + (t - lo) / (hi - lo) * (width - left)).round() + 0.5;
 		let long = !text.is_empty();
@@ -1342,21 +1537,31 @@ fn horizontal_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bot
 			s.grid.push((x, 0.0, x, bottom));
 			s.texts.push((text, x, bottom + 3.0 * unit));
 		}
-		s.lines
+		s.axes
 			.push((x, bottom, x, bottom + if long { 3.0 } else { 1.5 } * unit));
 	}
 }
 
-fn vertical_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bottom: f64, unit: f64, counts: bool) {
-	s.lines.push((left - 0.5, 0.0, left - 0.5, bottom));
-	for (t, text) in marks(lo, hi, bottom / unit, false, counts) {
-		let y = (bottom - (t - lo) / (hi - lo) * bottom).round() + 0.5;
+/// The vertical axis from `lo` at `bottom` to `hi` at `top`: its line, TI's marks, grid lines and labels (`counts`:
+/// whole numbers).
+fn vertical_axis(
+	s: &mut Scene,
+	[lo, hi]: [f64; 2],
+	left: f64,
+	width: f64,
+	[top, bottom]: [f64; 2],
+	unit: f64,
+	counts: bool,
+) {
+	s.axes.push((left - 0.5, top, left - 0.5, bottom));
+	for (t, text) in marks(lo, hi, (bottom - top) / unit, false, counts) {
+		let y = (bottom - (t - lo) / (hi - lo) * (bottom - top)).round() + 0.5;
 		let long = !text.is_empty();
 		if long {
 			s.grid.push((left, y, width, y));
 			s.y_texts.push((text, left - 4.0 * unit, y));
 		}
-		s.lines.push((left - if long { 3.0 } else { 1.5 } * unit, y, left, y));
+		s.axes.push((left - if long { 3.0 } else { 1.5 } * unit, y, left, y));
 	}
 }
 
@@ -1505,7 +1710,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 		return s;
 	}
 	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit);
-	vertical_axis(&mut s, [vlo, vhi], left, width, bottom, unit, false);
+	vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, false);
 	let px = |x: f64| left + (x - lo) / (hi - lo) * (width - left);
 	let py = |y: f64| (bottom - (y - vlo) / (vhi - vlo) * bottom).clamp(0.0, bottom);
 	let at = |x: f64| {
@@ -1603,7 +1808,7 @@ fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, widt
 	}
 	let slot = (width - left) / names.len().max(1) as f64;
 	let mid = |i: usize| left + slot * (i as f64 + 0.5);
-	s.lines.push((left, bottom + 0.5, width, bottom + 0.5));
+	s.axes.push((left, bottom + 0.5, width, bottom + 0.5));
 	if slot >= 8.0 * unit {
 		for (i, name) in names.iter().enumerate() {
 			s.texts.push((name.clone(), mid(i), bottom + 3.0 * unit));
@@ -1614,7 +1819,8 @@ fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, widt
 			return s;
 		};
 		s.y_caption = Some("Frequency".into());
-		vertical_axis(&mut s, [lo, hi], left, width, bottom, unit, true);
+		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, true);
+		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
 		// 0.8 of the slot, at most 200 handheld px, fits TI's bars for 7 categories and for 1.
 		let w = (0.8 * slot).min(200.0 * unit);
 		for (i, &n) in counts.iter().enumerate() {
@@ -1777,19 +1983,8 @@ mod tests {
 			x: Some("u".into()),
 			y: Some("v".into()),
 			plots: vec![nspire_doc::apps::Plot {
-				kind: None,
 				plot_type: Some(plot_type),
-				caption: None,
-				expressions: Vec::new(),
-				world: None,
-				lines: false,
-				movables: Vec::new(),
-				regressions: Vec::new(),
-				fit_squares: Vec::new(),
-				curves: Vec::new(),
-				plotted: Vec::new(),
-				bins: None,
-				all_labels: false,
+				..nspire_doc::apps::Plot::default()
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1831,19 +2026,8 @@ mod tests {
 			x: x.map(Into::into),
 			y: y.map(Into::into),
 			plots: vec![nspire_doc::apps::Plot {
-				kind: None,
 				plot_type: Some(plot_type),
-				caption: None,
-				expressions: Vec::new(),
-				world: None,
-				lines: false,
-				movables: Vec::new(),
-				regressions: Vec::new(),
-				fit_squares: Vec::new(),
-				curves: Vec::new(),
-				plotted: Vec::new(),
-				bins: None,
-				all_labels: false,
+				..nspire_doc::apps::Plot::default()
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -1923,19 +2107,9 @@ mod tests {
 			x: Some("x3".into()),
 			y: Some("y3".into()),
 			plots: vec![nspire_doc::apps::Plot {
-				kind: None,
 				plot_type: Some(PlotKind::Scatter.code()),
-				caption: None,
-				expressions: Vec::new(),
-				world: None,
-				lines: false,
 				movables: vec![line("m1", 1.0, 2.0, false), line("m2", -1.5, 8.82118, false)],
-				regressions: Vec::new(),
-				fit_squares: Vec::new(),
-				curves: Vec::new(),
-				plotted: Vec::new(),
-				bins: None,
-				all_labels: false,
+				..nspire_doc::apps::Plot::default()
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2130,19 +2304,10 @@ mod tests {
 			x: Some("a1".into()),
 			y: Some("b1".into()),
 			plots: vec![nspire_doc::apps::Plot {
-				kind: None,
 				plot_type: Some(PlotKind::Scatter.code()),
-				caption: None,
-				expressions: Vec::new(),
-				world: None,
-				lines: false,
-				movables: Vec::new(),
 				regressions: vec![Regression::LinearMx],
 				fit_squares: vec![Regression::LinearMx],
-				curves: Vec::new(),
-				plotted: Vec::new(),
-				bins: None,
-				all_labels: false,
+				..nspire_doc::apps::Plot::default()
 			}],
 			attributes: Vec::new(),
 			axes: vec![
@@ -2162,6 +2327,55 @@ mod tests {
 		assert_eq!(squares_text(sum), "Sum of squares = 41.8393");
 		let want = format!("y = 1.47024\u{B7}x+2.72024\n{}", squares_text(sum));
 		assert!(scene.anchored.iter().any(|a| a.0 == want), "{:?}", scene.anchored);
+		// The fit's residual plot (run 7) on the handheld page: the scatter plot ends at 101, the residuals' axis runs
+		// from −3.00476 at the foot to 3.98095 at 143.
+		let mut page = page;
+		page.plots[0].residual = Some(ResidualTarget::Fit(Regression::LinearMx));
+		let mut scene = layout(&cols, Some(&page), &fits[..1], None, 318.0, 212.0);
+		let frame = scene.frame.expect("a window");
+		assert_eq!((frame[4], frame[6]), (52.0, 101.0));
+		let points = residuals(&cols, &page, &fits, &[], &ResidualTarget::Fit(Regression::LinearMx));
+		let (lo, hi) = data_range(points.iter().map(|p| p.1)).expect("range");
+		assert!(
+			(lo + 3.004_761_904).abs() < 1e-6 && (hi - 3.980_952_380).abs() < 1e-6,
+			"{lo} {hi}"
+		);
+		residual_plot(&mut scene, &points, 318.0, 212.0);
+		let below: Vec<&str> = scene
+			.y_texts
+			.iter()
+			.filter(|t| t.2 > 143.0)
+			.map(|t| t.0.as_str())
+			.collect();
+		assert_eq!((scene.small.len(), below), (9, vec!["0.0", "3.0"]));
+		assert!(
+			scene.small.iter().all(|p| p.1 > 143.0 && p.1 < 212.0),
+			"{:?}",
+			scene.small
+		);
+		// Points on their line leave no residual, whatever rounding makes of them.
+		let exact = columns(&[
+			Variable::new("u", VarKind::List, "{0.1,0.2,0.3}"),
+			Variable::new("v", VarKind::List, "{0.3,0.6,0.9}"),
+		]);
+		let line = Movable {
+			name: "m1".into(),
+			m: 3.0,
+			b: 0.0,
+			locked: false,
+			squares: None,
+		};
+		let on = DataStats {
+			x: Some("u".into()),
+			y: Some("v".into()),
+			plots: vec![nspire_doc::apps::Plot {
+				movables: vec![line],
+				..nspire_doc::apps::Plot::default()
+			}],
+			..page
+		};
+		let points = residuals(&exact, &on, &[], &[], &ResidualTarget::Line("m1".into()));
+		assert!(points.iter().all(|p| p.1 == 0.0) && points.len() == 3, "{points:?}");
 	}
 
 	#[test]
@@ -2195,19 +2409,8 @@ mod tests {
 			x: Some("e1".into()),
 			y: None,
 			plots: vec![nspire_doc::apps::Plot {
-				kind: None,
 				plot_type: Some(galileo),
-				caption: None,
-				expressions: Vec::new(),
-				world: None,
-				lines: false,
-				movables: Vec::new(),
-				regressions: Vec::new(),
-				fit_squares: Vec::new(),
-				curves: Vec::new(),
-				plotted: Vec::new(),
-				bins: None,
-				all_labels: false,
+				..nspire_doc::apps::Plot::default()
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2287,6 +2490,42 @@ mod tests {
 		assert!(bins(&[-1e308, 1e308]).is_none_or(|[w, ..]| w.is_finite()));
 	}
 
+	/// TI's pages of Zoom - In and Zoom - Out by a click at 170, 85 on a histogram 0..14 by 0..3.45, and what its code does
+	/// with a box and with a click on an axis.
+	#[test]
+	fn zooms_are_tis() {
+		let scene = Scene {
+			frame: Some([0.0, 14.0, 0.0, 3.0, 40.0, 320.0, 170.0]),
+			..Scene::default()
+		};
+		let zoom = |from, to, closer| zoomed(&scene, PlotKind::Histogram, from, to, closer);
+		assert_eq!(
+			zoom((180.0, 85.0), (180.0, 85.0), true),
+			[Some([3.5, 10.5]), Some([0.0, 1.5])]
+		);
+		assert_eq!(
+			zoom((180.0, 85.0), (180.0, 85.0), false),
+			[Some([-7.0, 21.0]), Some([0.0, 6.0])]
+		);
+		assert_eq!(zoom((60.0, 200.0), (60.0, 200.0), true), [Some([0.5, 7.5]), None]);
+		assert_eq!(zoom((10.0, 85.0), (10.0, 85.0), true), [None, Some([0.0, 1.5])]);
+		let points = |from, to, closer| zoomed(&scene, PlotKind::Scatter, from, to, closer);
+		assert_eq!(
+			points((60.0, 170.0), (180.0, 85.0), true),
+			[Some([1.0, 7.0]), Some([0.0, 1.5])]
+		);
+		assert_eq!(
+			points((110.0, 127.5), (250.0, 42.5), false),
+			[Some([-7.0, 21.0]), Some([-1.5, 4.5])]
+		);
+		// A box without a width leaves its axis; a page without a scale does nothing.
+		assert_eq!(points((60.0, 170.0), (60.0, 85.0), true), [None, Some([0.0, 1.5])]);
+		assert_eq!(
+			zoomed(&Scene::default(), PlotKind::Scatter, (0.0, 0.0), (0.0, 0.0), true),
+			[None, None]
+		);
+	}
+
 	/// A list with 0 and a value near the smallest f64 plots: its mark step underflowed to 0, the decimals became
 	/// usize::MAX and `format!` panicked in the draw callback.
 	#[test]
@@ -2305,19 +2544,8 @@ mod tests {
 					y: None,
 					plots: plot_type
 						.map(|t| nspire_doc::apps::Plot {
-							kind: None,
 							plot_type: Some(t),
-							caption: None,
-							expressions: Vec::new(),
-							world: None,
-							lines: false,
-							movables: Vec::new(),
-							regressions: Vec::new(),
-							fit_squares: Vec::new(),
-							curves: Vec::new(),
-							plotted: Vec::new(),
-							bins: None,
-							all_labels: false,
+							..nspire_doc::apps::Plot::default()
 						})
 						.into_iter()
 						.collect(),
@@ -2369,6 +2597,17 @@ mod tests {
 			["0.8", "1.2", "1.6", "2.0", "2.4", "2.8", "3.2", "3.6", "4.0"]
 		);
 		assert_eq!(labels(0.7, 4.3, 170.0, false, false), ["1.2", "2.0", "2.8", "3.6"]);
+		// Runs 6 and 7: the lower scatter plot over a residual plot, and the residuals' own axis, 69 px high.
+		assert_eq!(labels(1.3, 9.7, 101.0, false, false), ["3", "6", "9"]);
+		assert_eq!(labels(0.7, 16.3, 101.0, false, false), ["4", "9", "14"]);
+		assert_eq!(
+			labels(-3.004_761_904_761_959, 3.980_952_380_952_36, 69.0, false, false),
+			["\u{2212}3.0", "0.0", "3.0"]
+		);
+		assert_eq!(
+			labels(-6.154_637_482_900_139e-1, 1.778_823_529_411_766, 69.0, false, false),
+			["0.0", "1.0"]
+		);
 		assert!(marks(0.0, f64::INFINITY, 170.0, false, false).is_empty());
 		assert!(marks(1e300, 1e300 + 1e290, 170.0, true, false).len() <= 1000);
 	}
@@ -2380,19 +2619,8 @@ mod tests {
 			x: Some("num2".into()),
 			y: None,
 			plots: vec![nspire_doc::apps::Plot {
-				kind: None,
 				plot_type: Some(kind),
-				caption: None,
-				expressions: Vec::new(),
-				world: None,
-				lines: false,
-				movables: Vec::new(),
-				regressions: Vec::new(),
-				fit_squares: Vec::new(),
-				curves: Vec::new(),
-				plotted: Vec::new(),
-				bins: None,
-				all_labels: false,
+				..nspire_doc::apps::Plot::default()
 			}],
 			attributes: Vec::new(),
 			axes: Vec::new(),
@@ -2480,24 +2708,14 @@ mod tests {
 			x: None,
 			y: None,
 			plots: vec![nspire_doc::apps::Plot {
-				kind: None,
 				plot_type: Some(4),
-				caption: None,
-				expressions: Vec::new(),
-				world: None,
-				lines: false,
-				movables: Vec::new(),
-				regressions: Vec::new(),
-				fit_squares: Vec::new(),
 				curves: vec![StatCurve {
 					subtype: 14,
 					params: vec!["zzz_p3".into(), "zzz_p4".into()],
 					label: "normPdf(x,\u{2009}0,\u{2009}1)".into(),
 					shade: Some((["zzz_p1".into(), "zzz_p2".into()], [0.0, 1.0])),
 				}],
-				plotted: Vec::new(),
-				bins: None,
-				all_labels: false,
+				..nspire_doc::apps::Plot::default()
 			}],
 			attributes: Vec::new(),
 			axes: vec![

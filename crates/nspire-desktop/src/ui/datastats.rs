@@ -7,11 +7,18 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use nspire_doc::apps::{App, DataStats, DataStatsEdit, Movable, NewApp, PlotKind, PlotSpec, Regression, StatCurve};
+use nspire_doc::apps::{
+	App, CATEGORY_COLOURS, DataStats, DataStatsEdit, Movable, NewApp, PlotKind, PlotSpec, Regression, ResidualTarget,
+	StatCurve,
+};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
 use nspire_math::format::DisplaySettings;
 
+mod dialog;
+mod window;
+
+use self::dialog::{Field, ask};
 use super::editor::{DocTab, WeakTab};
 use crate::model::datastats::{self as model, Column, Scene};
 
@@ -127,6 +134,10 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		.as_ref()
 		.and_then(|p| p.plots.first())
 		.is_some_and(|p| p.all_labels);
+	let residual = page
+		.as_ref()
+		.and_then(|p| p.plots.first())
+		.is_some_and(|p| p.residual.is_some());
 	let (lines, fits, squared, plotted) = page
 		.and_then(|p| p.plots.into_iter().next())
 		.map(|p| (p.movables, p.regressions, p.fit_squares, p.plotted))
@@ -145,8 +156,7 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			("Remove Movable Line".to_owned(), true)
 		}
 		Some(model::Selected::Fit(f)) if fits.contains(&f) => (format!("Hide {}", f.name()), true),
-		// Strings 35 and 36. The residual plot names its element by its place among those of its kind, so none of
-		// that kind can go.
+		// Strings 35 and 36.
 		Some(model::Selected::Plotted(n)) => match plotted.iter().find(|p| nspire_doc::sym::same_name(&p.name, &n)) {
 			Some(p) => (
 				if p.function {
@@ -155,7 +165,7 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 					"Remove Plotted Value"
 				}
 				.to_owned(),
-				!plotted.iter().any(|q| q.residuals && q.function == p.function),
+				true,
 			),
 			None => ("Remove".to_owned(), false),
 		},
@@ -171,7 +181,7 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		Some(model::Selected::Fit(f)) => fits.contains(&f).then(|| squared.contains(&f)),
 		Some(model::Selected::Plotted(_)) | None => None,
 	};
-	patch(&menu, &|command| match command {
+	patch(&menu, &|command, label| match command {
 		"remove" => Some(remove.clone()),
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
@@ -194,6 +204,19 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			Some(true) => ("Hide Residual Squares".to_owned(), true),
 			on => ("Show Residual Squares".to_owned(), on.is_some()),
 		}),
+		// Strings 44 and 45.
+		"residual-plot" => Some(if residual {
+			("Hide Residual Plot".to_owned(), true)
+		} else {
+			(
+				"Show Residual Plot".to_owned(),
+				view.and_then(DataStatsView::residual_target).is_some(),
+			)
+		}),
+		"window-settings" | "zoom-data" | "zoom-in" | "zoom-out" => {
+			let numbers = view.is_some_and(|v| v.window().iter().any(Option::is_some));
+			Some((label.to_owned(), numbers))
+		}
 		"lock-intercept" => Some(match &line {
 			Some(l) if l.locked => ("Unlock Movable Line Intercept".to_owned(), true),
 			l => ("Lock Intercept at Zero".to_owned(), l.is_some()),
@@ -207,17 +230,23 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 	menu
 }
 
-/// Relabels or greys items of `menu`, its sections and submenus: `patch` takes an item's command and gives its
-/// label and whether it can be used, or none to leave it.
-fn patch(menu: &gio::Menu, patch: &dyn Fn(&str) -> Option<(String, bool)>) {
+/// Takes an item's command and label and gives its label and whether it can be used, or none to leave it.
+type Relabel<'a> = &'a dyn Fn(&str, &str) -> Option<(String, bool)>;
+
+/// Relabels or greys items of `menu`, its sections and submenus.
+fn patch(menu: &gio::Menu, patch: Relabel) {
 	for i in 0..menu.n_items() {
 		for link in [gio::MENU_LINK_SECTION, gio::MENU_LINK_SUBMENU] {
 			if let Some(sub) = menu.item_link(i, link).and_downcast::<gio::Menu>() {
 				self::patch(&sub, patch);
 			}
 		}
-		let target = menu.item_attribute_value(i, gio::MENU_ATTRIBUTE_TARGET, Some(glib::VariantTy::STRING));
-		if let Some((label, on)) = target.and_then(|t| t.get::<String>()).and_then(|t| patch(&t)) {
+		let text = |name: &str| {
+			menu.item_attribute_value(i, name, Some(glib::VariantTy::STRING))
+				.and_then(|v| v.get::<String>())
+		};
+		let label = text(gio::MENU_ATTRIBUTE_LABEL).unwrap_or_default();
+		if let Some((label, on)) = text(gio::MENU_ATTRIBUTE_TARGET).and_then(|t| patch(&t, &label)) {
 			let item = gio::MenuItem::from_model(menu, i);
 			item.set_label(Some(&label));
 			if !on {
@@ -337,6 +366,10 @@ struct State {
 	point: Option<PointDrag>,
 	/// The case Graph Trace is on (row from 0).
 	trace: Option<usize>,
+	/// Zoom - In (true) or Zoom - Out waits for a click or a box on the page, until Escape or another command.
+	zoom: Option<bool>,
+	/// The ends of the box being dragged.
+	rubber: Option<[(f64, f64); 2]>,
 	/// Counts engine runs: a result older than the newest is dropped.
 	runs: u64,
 	/// The plotted values and functions, as the engine worked them out for the current variables.
@@ -572,6 +605,12 @@ impl DataStatsView {
 				gdk::Key::Escape => 0,
 				_ => return glib::Propagation::Proceed,
 			};
+			if step == 0
+				&& let Some(v) = weak.upgrade().map(DataStatsView)
+				&& v.set_zoom(None)
+			{
+				return glib::Propagation::Stop;
+			}
 			if weak.upgrade().is_some_and(|v| DataStatsView(v).trace_step(step)) {
 				glib::Propagation::Stop
 			} else {
@@ -717,8 +756,17 @@ impl DataStatsView {
 			let scene = match &s.curve {
 				Some(c) => model::curve_layout(c, width, height),
 				None => {
+					let rubber = s
+						.rubber
+						.map(|[a, b]| (a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs()));
 					let mut scene = model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height);
 					model::overlay(&mut scene, &s.overlays, s.selected.as_ref(), width, height);
+					if let Some(p) = page
+						&& let Some(target) = p.plots.first().and_then(|q| q.residual.as_ref())
+					{
+						let points = model::residuals(&s.columns, p, &s.fits, &s.overlays, target);
+						model::residual_plot(&mut scene, &points, width, height);
+					}
 					if let Some(row) = s.trace
 						&& let Some((xs, ys)) = s.scatter_lists()
 					{
@@ -732,6 +780,7 @@ impl DataStatsView {
 					{
 						(d.0, d.1) = at;
 					}
+					scene.rubber = rubber;
 					scene
 				}
 			};
@@ -753,13 +802,19 @@ impl DataStatsView {
 			.set_label(scene.x_caption.as_deref().unwrap_or(model::ADD_VARIABLE));
 		self.y_caption
 			.set_label(scene.y_caption.as_deref().unwrap_or(model::ADD_VARIABLE));
+		// Each caption is centred on its axis (run 7), the horizontal one at the foot of its band.
+		let side = scene.bands.first().copied().unwrap_or((0.0, 0.0, 0.0, height));
+		let foot = scene.bands.get(1).map_or(height, |b| b.1 + b.3);
 		let (xw, xh) = size(&self.x_caption);
-		self.marks
-			.move_(&self.x_caption, ((width - xw) / 2.0).max(0.0), (height - xh).max(0.0));
+		self.marks.move_(
+			&self.x_caption,
+			((side.2 + width - xw) / 2.0).max(0.0),
+			(foot - xh).max(0.0),
+		);
 		// The vertical caption reads bottom to top in the left band.
 		let (yw, yh) = size(&self.y_caption);
 		self.marks
-			.set_child_transform(&self.y_caption, Some(&upright(yh / 2.0, height / 2.0, yw, yh)));
+			.set_child_transform(&self.y_caption, Some(&upright(yh / 2.0, side.3 / 2.0, yw, yh)));
 		self.caption.set_visible(scene.caption.is_some());
 		self.caption.set_label(
 			&scene
@@ -812,6 +867,15 @@ impl DataStatsView {
 			self.marks.set_child_transform(&l, Some(&upright(*x, *y, lw, lh)));
 			labels.push(l);
 		}
+		// Under the vertical caption, in the same column.
+		if let Some((text, y)) = &scene.side {
+			let l = gtk::Label::new(Some(text));
+			l.set_can_target(false);
+			self.marks.put(&l, 0.0, 0.0);
+			let (lw, lh) = size(&l);
+			self.marks.set_child_transform(&l, Some(&upright(yh / 2.0, *y, lw, lh)));
+			labels.push(l);
+		}
 		*self.labels.borrow_mut() = labels;
 		self.state.borrow_mut().scene = scene;
 		self.area.queue_draw();
@@ -840,6 +904,17 @@ impl DataStatsView {
 			cr.line_to(x1, y1);
 		}
 		let _ = cr.stroke();
+		ink(1.0);
+		for &(x0, y0, x1, y1) in &s.scene.axes {
+			cr.move_to(x0, y0);
+			cr.line_to(x1, y1);
+		}
+		let _ = cr.stroke();
+		let _ = cr.save();
+		if let Some([_, _, _, _, left, right, bottom]) = s.scene.frame {
+			cr.rectangle(left, 0.0, right - left, bottom);
+			cr.clip();
+		}
 		// A shaded region in TI's grey, as a shade of the text colour so it reads on a dark theme too.
 		ink(0.3);
 		for area in &s.scene.areas {
@@ -900,6 +975,21 @@ impl DataStatsView {
 			cr.new_sub_path();
 			cr.arc(x, y, r, 0.0, std::f64::consts::TAU);
 			cr.set_source_rgb(ch(16), ch(8), ch(0));
+			let _ = cr.fill_preserve();
+			ink(1.0);
+			let _ = cr.stroke();
+		}
+		let _ = cr.restore();
+		if let Some((x, y, w, h)) = s.scene.rubber {
+			cr.rectangle(x.round() + 0.5, y.round() + 0.5, w.round(), h.round());
+			let _ = cr.stroke();
+		}
+		// TI's residual points are two thirds of the data points' size.
+		for &(x, y) in &s.scene.small {
+			cr.new_sub_path();
+			cr.arc(x, y, (r * 0.65).max(1.0), 0.0, std::f64::consts::TAU);
+			let [red, green, blue] = [16, 8, 0].map(|shift| f64::from((CATEGORY_COLOURS[0] >> shift) & 0xFF) / 255.0);
+			cr.set_source_rgb(red, green, blue);
 			let _ = cr.fill_preserve();
 			ink(1.0);
 			let _ = cr.stroke();
@@ -1046,6 +1136,7 @@ impl DataStatsView {
 		if self.state.borrow().curve.is_some() {
 			return;
 		}
+		self.set_zoom(None);
 		match command {
 			"add-x" => return self.pick(true),
 			"add-y" => return self.pick(false),
@@ -1064,6 +1155,8 @@ impl DataStatsView {
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
 			"residual-squares" => return self.residual_squares(),
+			"residual-plot" => return self.residual_plot(),
+			"window-settings" | "zoom-data" | "zoom-in" | "zoom-out" => return self.zoom(command),
 			// Plot Properties ▸ Connect Data Points sets what XY Line Plot sets (LineBetweenPoints).
 			"connect-points" => {
 				let kind = self.state.borrow().page.as_ref().and_then(DataStats::kind);
@@ -1275,6 +1368,65 @@ impl DataStatsView {
 		}
 	}
 
+	/// Whose residuals Show Residual Plot shows: the selected line, fit or function.
+	fn residual_target(&self) -> Option<ResidualTarget> {
+		let s = self.state.borrow();
+		let plot = s.page.as_ref()?.plots.first()?;
+		s.page.as_ref()?.kind().filter(|k| k.two_lists())?;
+		match s.selected.as_ref()? {
+			model::Selected::Line(n) => Some(ResidualTarget::Line(n.clone())),
+			model::Selected::Fit(f) => Some(ResidualTarget::Fit(*f)),
+			model::Selected::Plotted(n) => plot
+				.plotted
+				.iter()
+				.any(|p| p.function && nspire_doc::sym::same_name(&p.name, n))
+				.then(|| ResidualTarget::Function(n.clone())),
+		}
+	}
+
+	/// Analyze ▸ Residuals ▸ Show Residual Plot of the selected line, fit or function, or Hide Residual Plot, as one
+	/// undo step.
+	fn residual_plot(&self) {
+		let Some(tab) = self.tab.upgrade() else {
+			return;
+		};
+		let shown = self
+			.state
+			.borrow()
+			.page
+			.as_ref()
+			.and_then(|p| p.plots.first())
+			.is_some_and(|p| p.residual.is_some());
+		let plot = if shown {
+			None
+		} else {
+			let Some(target) = self.residual_target() else {
+				return;
+			};
+			let s = self.state.borrow();
+			let Some(page) = s.page.as_ref() else {
+				return;
+			};
+			let points = model::residuals(&s.columns, page, &s.fits, &s.overlays, &target);
+			let Some((lo, hi)) = model::data_range(points.iter().map(|p| p.1)) else {
+				return;
+			};
+			Some((target, [lo, hi]))
+		};
+		let label = if shown {
+			"Hide Residual Plot"
+		} else {
+			"Show Residual Plot"
+		};
+		let edits = vec![Edit::DataStats {
+			pane: self.pane,
+			edit: DataStatsEdit::ResidualPlot(plot),
+		}];
+		if tab.transaction(label, edits, Some(self.pane), false) {
+			self.reload();
+		}
+	}
+
 	/// Analyze ▸ Remove Movable Line (also deletes its function, run 5) or Hide of the fit, on the selection.
 	fn remove(&self) {
 		let (Some(tab), Some(selected)) = (self.tab.upgrade(), self.state.borrow().selected.clone()) else {
@@ -1336,6 +1488,10 @@ impl DataStatsView {
 	fn begin_drag(&self, x: f64, y: f64) -> bool {
 		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
 			return false;
+		}
+		if self.state.borrow().zoom.is_some() {
+			self.state.borrow_mut().rubber = Some([(x, y); 2]);
+			return true;
 		}
 		let taken = {
 			let s = self.state.borrow();
@@ -1550,6 +1706,11 @@ impl DataStatsView {
 	fn update_drag(&self, x: f64, y: f64) {
 		{
 			let mut s = self.state.borrow_mut();
+			if let Some(r) = s.rubber.as_mut() {
+				r[1] = (x, y);
+				drop(s);
+				return self.relayout();
+			}
 			// The point keeps its offset from the pointer; a press without a move leaves it.
 			if let Some(p) = s.point.as_mut() {
 				if (x, y) != p.from {
@@ -1574,6 +1735,10 @@ impl DataStatsView {
 
 	/// The drag ends: the line and its function, or the point's lists, change as one undo step.
 	fn end_drag(&self) {
+		let rubber = self.state.borrow_mut().rubber.take();
+		if let Some([from, to]) = rubber {
+			return self.zoom_at(from, to);
+		}
 		let point = self.state.borrow_mut().point.take();
 		if let Some(p) = point {
 			return self.end_point(p);
@@ -1598,10 +1763,7 @@ impl DataStatsView {
 	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width: TI's dialog (strings 154 to 159) sets
 	/// the width and alignment of the bins; the first edge and the window follow, as one undo step.
 	fn bin_settings(&self) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
-			return;
-		};
-		let Some(parent) = tab.window().map(|w| w.win.clone()) else {
+		let Some(parent) = self.dialog_parent() else {
 			return;
 		};
 		let found = {
@@ -1615,79 +1777,44 @@ impl DataStatsView {
 		let Some(([width, _, alignment], values)) = found else {
 			return;
 		};
-		let dlg = gtk::Window::builder()
-			.title("Equal Bin Width Settings")
-			.transient_for(&parent)
-			.modal(true)
-			.resizable(false)
-			.build();
-		let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
-		let field = |row: i32, label: &str, v: f64| {
-			let l = gtk::Label::builder().label(label).xalign(1.0).build();
-			let e = gtk::Entry::builder()
-				.text(nspire_doc::apps::ti_number(v))
-				.activates_default(true)
-				.build();
-			let name = label.trim_end_matches(':');
-			e.set_widget_name(&name.to_lowercase());
-			e.update_property(&[gtk::accessible::Property::Label(name)]);
-			grid.attach(&l, 0, row, 1, 1);
-			grid.attach(&e, 1, row, 1, 1);
-			e
-		};
-		let fields = [field(0, "Width:", width), field(1, "Alignment:", alignment)];
-		let ok = gtk::Button::with_label("OK");
-		let cancel = gtk::Button::with_label("Cancel");
-		let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-		bar.set_homogeneous(true);
-		bar.set_halign(gtk::Align::End);
-		bar.append(&ok);
-		bar.append(&cancel);
-		let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-		body.set_margin_top(12);
-		body.set_margin_bottom(12);
-		body.set_margin_start(12);
-		body.set_margin_end(12);
-		body.append(&grid);
-		body.append(&bar);
-		dlg.set_child(Some(&body));
-		dlg.set_default_widget(Some(&ok));
-		super::dialogs::add_escape(&dlg);
+		let rows = vec![
+			Field::Text("Width:", nspire_doc::apps::ti_number(width)),
+			Field::Text("Alignment:", nspire_doc::apps::ti_number(alignment)),
+		];
 		let view = self.clone();
-		ok.connect_clicked(move |b| {
-			let [w, a] = [&fields[0], &fields[1]].map(|e| model::number(&e.text()).filter(|v| v.is_finite()));
-			let bins = match (w.filter(|w| *w > 0.0), a) {
-				(None, _) => Err("Width must be a number greater than zero"),
-				(_, None) => Err("Alignment must be a numeric value"),
-				// More bins than the page draws reads as a width too small.
-				(Some(w), Some(a)) => {
-					model::equal_bins(&values, w, a).ok_or("Width must be a number greater than zero")
-				}
-			};
-			let bins = match bins {
-				Ok(b) => b,
-				// The dialog stays open for a correction.
-				Err(msg) => {
-					if let Some(p) = b.root().and_downcast::<gtk::Window>() {
-						super::dialogs::show_error(&p, msg.to_owned());
-					}
-					return;
-				}
-			};
+		ask(&parent, "Equal Bin Width Settings", rows, move |v| {
+			let number = |i: usize| v.get(i).and_then(|t| model::number(t)).filter(|v| v.is_finite());
+			// More bins than the page draws reads as a width too small.
+			let small = "Width must be a number greater than zero";
+			let w = number(0).filter(|w| *w > 0.0).ok_or(small)?;
+			let a = number(1).ok_or("Alignment must be a numeric value")?;
+			let bins = model::equal_bins(&values, w, a).ok_or(small)?;
 			let (x_range, y_range) = model::histogram_window(&values, bins);
-			let edit = Edit::DataStats {
-				pane: view.pane,
-				edit: DataStatsEdit::Bins { bins, x_range, y_range },
-			};
-			super::dialogs::close_window(b);
-			if let Some(tab) = view.tab.upgrade()
-				&& tab.apply_from(edit, Some(view.pane))
-			{
-				view.reload();
-			}
+			view.step("Bin Settings", vec![DataStatsEdit::Bins { bins, x_range, y_range }]);
+			Ok(())
 		});
-		cancel.connect_clicked(super::dialogs::close_window);
-		dlg.present();
+	}
+
+	/// The window a settings dialog belongs to; none on a document that cannot change.
+	fn dialog_parent(&self) -> Option<gtk::Window> {
+		let tab = self.tab.upgrade().filter(|t| !t.is_read_only())?;
+		Some(tab.window()?.win.clone().upcast())
+	}
+
+	/// Applies `edits` to this page as one undo step and shows the result.
+	fn step(&self, label: &str, edits: Vec<DataStatsEdit>) -> bool {
+		let Some(tab) = self.tab.upgrade() else {
+			return false;
+		};
+		let edits = edits
+			.into_iter()
+			.map(|edit| Edit::DataStats { pane: self.pane, edit })
+			.collect();
+		let done = tab.transaction(label, edits, Some(self.pane), false);
+		if done {
+			self.reload();
+		}
+		done
 	}
 
 	/// Analyze ▸ Plot Value or Plot Function: TI's entry in the axis band, `v1 :=` or `f1(x) :=` for the first free
@@ -1993,6 +2120,11 @@ impl DataStatsView {
 			.iter()
 			.find_map(|a| a.0.lines().find(|l| l.starts_with("Sum of squares")).map(str::to_owned));
 		(s.scene.squares.len(), sum)
+	}
+
+	/// For tests: the points of the residual plot, in pixels.
+	pub fn residual_points(&self) -> Vec<(f64, f64)> {
+		self.state.borrow().scene.small.clone()
 	}
 
 	/// For tests: the number of boxes and bars drawn.

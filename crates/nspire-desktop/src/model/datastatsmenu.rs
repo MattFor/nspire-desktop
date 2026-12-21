@@ -98,7 +98,7 @@ pub const MENU: &[Item] = &[
 				"Residuals",
 				&[
 					Insert("Show Residual Squares", "residual-squares"),
-					Off("Show Residual Plot"),
+					Insert("Show Residual Plot", "residual-plot"),
 				],
 			),
 			Separator,
@@ -110,10 +110,10 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Window/Zoom",
 		&[
-			Off("Window Settings..."),
-			Off("Zoom – Data"),
-			Off("Zoom – In"),
-			Off("Zoom – Out"),
+			Insert("Window Settings...", "window-settings"),
+			Insert("Zoom – Data", "zoom-data"),
+			Insert("Zoom – In", "zoom-in"),
+			Insert("Zoom – Out", "zoom-out"),
 		],
 	),
 	Sub("Settings...", &[Off("Settings...")]),

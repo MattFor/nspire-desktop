@@ -1,5 +1,7 @@
 //! GUI cases for Data & Statistics pages.
 
+pub mod plots;
+
 use gtk::prelude::*;
 use nspire_doc::apps::{App, DataStats, PlotKind};
 use nspire_doc::sym::{VarKind, Variable};

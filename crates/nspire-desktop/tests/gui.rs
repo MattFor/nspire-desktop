@@ -4180,6 +4180,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		[
 			notes::TESTS,
 			geometry::TESTS,
+			datastats::plots::TESTS,
 			hostile::TESTS,
 			kept::TESTS,
 			lua::TESTS,
