@@ -79,14 +79,14 @@ fn a_sequence_is_redefined_hidden_deleted_and_undone() {
 		"10 is above the window"
 	);
 	assert!(xml.contains("<x>1,\u{2212}2,0,u1(n-1)+u1(n-2)</x>"));
-	assert_eq!(xml.matches("<gg:pton_gseq_it>").count(), 1);
+	assert_eq!(xml.matches("<gg:pton_gseq_it>").count(), 2, "a point per initial term");
 	let s = graphs(&doc).sequences;
 	assert_eq!(s.len(), 1);
 	assert_eq!((s[0].initial.len(), s[0].range), (2, [0, 20, 2]));
 	sequence(&mut doc, "u1", "n/2", &[], SEQUENCE_RANGE).expect("redefined");
 	assert!(
 		!problem_xml(&doc).contains("<gg:pton_gseq_it>"),
-		"its point goes with the initial terms"
+		"the points go with the initial terms"
 	);
 	doc.undo().expect("undone");
 	doc.undo().expect("undone");

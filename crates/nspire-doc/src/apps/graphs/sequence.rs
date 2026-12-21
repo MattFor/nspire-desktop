@@ -7,7 +7,7 @@ use super::{
 	free_ids, id_of, invalid, object, object_mut, objs_mut, parents, parse_number, read, set_child_text,
 	set_sym_colour, set_text, stored_bodies, structure, sym, ti_number,
 };
-use crate::xml::{Element, Node};
+use crate::xml::Element;
 use nspire_math::MathNode;
 use nspire_plot::Window;
 
@@ -123,9 +123,23 @@ pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed:
 		("iniv", initial_marks(&initial, first, g.window)),
 	];
 	let label = format!("{name}(n)={linear}");
-	let start = (!initial.is_empty()).then(|| first_term(&initial));
-	let at = Page::new(g.window, g.surface).to_page([first as f64, start.unwrap_or(0.0)]);
-	let term = |gid: u32| start.map(|v| term_point(ns.prefix(), gid, first, v, at, g.window));
+	let page = Page::new(g.window, g.surface);
+	let values: Vec<f64> = (0..initial.len()).map(|i| first_term(&initial[i..])).collect();
+	let at = page.to_page([first as f64, values.first().copied().unwrap_or(0.0)]);
+	// A green point on each initial term.
+	let points = |gid: u32, id: u32| -> String {
+		let term = |(i, v): (usize, &f64)| {
+			let n = first + i as i64;
+			let at = page.to_page([n as f64, *v]);
+			object(
+				ns.prefix(),
+				"point",
+				id + i as u32,
+				&term_point(ns.prefix(), gid, n, *v, at, g.window),
+			)
+		};
+		values.iter().enumerate().map(term).collect()
+	};
 	let (name, sym_colour) = match g.sequences.iter().find(|s| sym::same_name(&s.name, name)) {
 		Some(s) => {
 			let gid = s.id.ok_or_else(|| structure("graphseq"))?;
@@ -147,15 +161,12 @@ pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed:
 			if let Some(l) = hung.and_then(|l| object_mut(objs, ns, l)) {
 				set_text(l, ns, "chrs", &format!("1 1 3 0 0 0 {label}\n"));
 			}
-			// The first term's point comes and goes with the initial terms.
-			let point = by_parent(objs, ns, "point").get(&gid).and_then(|p| id_of(p, ns));
-			let id = point.map_or_else(|| free_ids(objs, ns, 1), Ok)?;
-			objs.children.retain(|c| match c {
-				Node::Element(e) => point.is_none() || id_of(e, ns) != point,
-				_ => true,
-			});
-			if let Some(term) = term(gid) {
-				append(objs, ns, &object(ns.prefix(), "point", id, &term))?;
+			// The points come and go with the initial terms.
+			let on = |e: &Element| ns.child(e, "pton_gseq_it").is_some() && parents(e, ns).contains(&gid);
+			objs.children.retain(|c| !c.as_element().is_some_and(on));
+			if !values.is_empty() {
+				let id = free_ids(objs, ns, values.len() as u32)?;
+				append(objs, ns, &points(gid, id))?;
 			}
 			let rgb = COLOURS.iter().find(|c| c.1 == s.colour).map_or(s.colour, |c| c.0);
 			(s.name.clone(), rgb)
@@ -163,11 +174,9 @@ pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed:
 		None => {
 			let (sym_colour, colour) = COLOURS[g.sequences.len() % COLOURS.len()];
 			let objs = objs_mut(w, ns)?;
-			let eid = free_ids(objs, ns, 4)?;
+			let eid = free_ids(objs, ns, 3 + values.len() as u32)?;
 			let mut body = new_objects(ns.prefix(), eid, colour, (name, &stored), &numbers, (&label, at));
-			if let Some(term) = term(eid + 1) {
-				body += &object(ns.prefix(), "point", eid + 3, &term);
-			}
+			body += &points(eid + 1, eid + 3);
 			append(objs, ns, &body)?;
 			let tool = child_mut(w, ns, "fig")
 				.and_then(|f| child_mut(f, ns, "tool"))
@@ -209,7 +218,7 @@ fn first_term(initial: &[MathNode]) -> f64 {
 	compiled.map(|f| f.eval(0.0)).filter(|v| v.is_finite()).unwrap_or(0.0)
 }
 
-fn outside(window: Option<Window>, [x, y]: [f64; 2]) -> bool {
+pub(super) fn outside(window: Option<Window>, [x, y]: [f64; 2]) -> bool {
 	window.is_some_and(|w| !(w.xmin..=w.xmax).contains(&x) || !(w.ymin..=w.ymax).contains(&y))
 }
 

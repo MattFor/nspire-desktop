@@ -1,7 +1,10 @@
 //! GUI cases for Graphs pages.
 
+mod analysis;
 mod analyze;
+mod conics;
 mod curves;
+mod diffeq;
 mod relation;
 mod scatter;
 mod sequence;
@@ -11,8 +14,11 @@ mod tablescroll;
 mod template;
 mod trace_all;
 mod view;
+pub use analysis::editor_graphs_analyze_follow;
 pub use analyze::editor_graphs_analyze;
+pub use conics::editor_graphs_conics;
 pub use curves::editor_graphs_curves;
+pub use diffeq::editor_graphs_diff_eq;
 pub use relation::editor_graphs_relation;
 pub use scatter::editor_graphs_scatter;
 pub use sequence::editor_graphs_sequence;

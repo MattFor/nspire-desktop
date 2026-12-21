@@ -1,5 +1,7 @@
 //! Relations in x and y: the zero line of `lhs − rhs` on a grid of samples (marching squares).
 
+use std::collections::{HashMap, VecDeque};
+
 /// A grid of samples `cell` pixels apart: `values[row * cols + col]` is the value at pixel
 /// `(col * cell, row * cell)`.
 pub struct Grid<'a> {
@@ -64,6 +66,42 @@ impl Grid<'_> {
 	}
 }
 
+/// Segments joined at their common ends into lines, so a dash goes along the line.
+pub fn chains(segments: &[[(f64, f64); 2]]) -> Vec<Vec<(f64, f64)>> {
+	// Two cells work a common point out in a different order.
+	let key = |(x, y): (f64, f64)| ((x * 1e6).round() as i64, (y * 1e6).round() as i64);
+	let mut at: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+	for (i, s) in segments.iter().enumerate() {
+		for p in s {
+			at.entry(key(*p)).or_default().push(i);
+		}
+	}
+	let mut used = vec![false; segments.len()];
+	let mut lines = Vec::new();
+	for i in 0..segments.len() {
+		if std::mem::replace(&mut used[i], true) {
+			continue;
+		}
+		let [a, b] = segments[i];
+		let mut line = VecDeque::from([a, b]);
+		for front in [false, true] {
+			let mut end = if front { a } else { b };
+			while let Some(&next) = at.get(&key(end)).and_then(|l| l.iter().find(|j| !used[**j])) {
+				used[next] = true;
+				let [p, q] = segments[next];
+				end = if key(p) == key(end) { q } else { p };
+				if front {
+					line.push_front(end);
+				} else {
+					line.push_back(end);
+				}
+			}
+		}
+		lines.push(line.into());
+	}
+	lines
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -85,6 +123,9 @@ mod tests {
 		}
 		.contour();
 		assert!(segments.len() > 40, "{}", segments.len());
+		let lines = chains(&segments);
+		assert_eq!(lines.len(), 1, "one closed line");
+		assert_eq!(lines[0].len(), segments.len() + 1);
 		for (px, py) in segments.iter().flatten() {
 			let r = ((px - 24.0).powi(2) + (py - 24.0).powi(2)).sqrt() / 4.0;
 			assert!((r - 3.0).abs() < 0.05, "radius {r}");

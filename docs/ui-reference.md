@@ -2291,14 +2291,14 @@ Observed on 2026-12-21 (`_study/graphs/s9/`). Strings: `[str: phoenix/geog]`.
 
 - Three rows after the box: `u1(n)=`, `Initial Terms:=` and `1≤n≤99 nstep=1`. A brace joins the first two.
 - Two or more initial terms are typed `1,1`. `{1,1}` gives `Error` / `Invalid initial terms`, and the line stays.
-- The graph is a dot per term in the graph's colour. The dot of the first initial term is green.
+- The graph is a dot per term in the graph's colour. The dot of each initial term is green.
 - Trace goes from term to term and shows `u1: ( 3 , 4.75 ), n= 3`.
 - `Custom` has the rows `p1` `x←`, `y←` and `1≤n≤99 nstep=1`. Each field takes only a sequence name, `u1` or
   `u1(n)`; all else gives `Invalid input.` and an example.
 
 **Equation Templates [TI].** The entry line shows the box, `e1`, a small picture and the equation with a dotted box
 for each number. Tab goes through the boxes in the order of the equation (ellipse: h, a, k, b). `a` = 0 in a fraction
-gives `Error` / `Denominator cannot be zero`.
+gives `Error` / `Denominator cannot be zero`. The label is the equation without `−0` and `+0`: `x^2/2^2-y^2/1^2=1`.
 
 **Diff Eq entry [TI].**
 
@@ -2307,6 +2307,18 @@ gives `Error` / `Denominator cannot be zero`.
 - Tab goes to the expression, `...`, x, y and the add button.
 - Enter without an initial condition draws the slope field and hides the line. The field has 14 grey segments
   across; each is about 60 % of a cell long.
+- With (0,1) for `y1'=0.2*y1` the page also shows the solution, a large dot on the condition and the label `y1_1`.
+- A page has one system: the next `Diff Eq` shows `d2:` `y2'=` with the same x₀. Enter without its y₀ gives `Error` /
+  `Wrong number of initial conditions`.
+- `...` opens `Differential Equation`. Its fields are `Solution Method` (Euler, Runge-Kutta), `Iterations Between
+  Plot Step`, `Field` (None, Slope, Direction), `Axes` (Default (x and y), Custom), `Plot Start`, `Plot End`,
+  `Plot Step` and `Field Resolution`. Return is OK. This app computes with TI's methods but keeps no solution
+  variables (`de1.x_01`).
+
+**Analyze Conics [TI].** The pointer on a conic shows it thick with `equation plot e1` beside it. A click puts the
+item's parts on the page; a click on nothing does nothing. Asymptotes are blue lines with their equations
+(`y=−1/2*x`). For `Radius` the click sets where the radius ends. The value follows the pointer in grey until a second
+click or Enter places it.
 
 **Zoom – Decimal [TI].** It gives −32…32 while the entry line shows and −31.95…31.95 without it.
 

@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod conic;
 pub mod datastats;
 pub mod datastatsmenu;
+pub mod diffeq;
 pub mod doc;
 pub mod errors;
 pub mod files;

@@ -275,6 +275,14 @@ pub(crate) fn set(root: &mut Element, var: &Variable) -> Result<(), Error> {
 	Ok(())
 }
 
+/// The `x` field of a variable ([`set_extra`]).
+pub(crate) fn extra(root: &Element, name: &str) -> Option<String> {
+	let (_, sym) = sym_of(root)?;
+	let named = |e: &&Element| names_in_entry(e).is_some_and(|n| same_name(&n, name));
+	let e = sym.elements().find(named)?;
+	e.elements().find(|c| c.local_name() == "x").map(Element::text)
+}
+
 /// Sets the `x` field of a variable: the settings TI keeps beside a sequence or a differential equation.
 pub(crate) fn set_extra(root: &mut Element, name: &str, text: &str) {
 	let entries = root

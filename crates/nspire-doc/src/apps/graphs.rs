@@ -8,7 +8,12 @@
 
 use std::collections::HashMap;
 
+mod conic;
+mod diffeq;
+mod equation;
 mod sequence;
+pub use conic::{ConicMark, ConicPart};
+pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
 pub use sequence::{SEQUENCE_RANGE, Sequence};
 
 use super::functable::{field, follow_graphs, function_table, graphed};
@@ -62,6 +67,8 @@ pub struct Graphs {
 	pub relations: Vec<Relation>,
 	/// Sequences.
 	pub sequences: Vec<Sequence>,
+	/// What Analyze Conics shows.
+	pub conics: Vec<ConicMark>,
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
@@ -153,6 +160,10 @@ pub struct Relation {
 	pub colour: u32,
 	/// Whether it is drawn.
 	pub visible: bool,
+	/// Line weight and style of the line, as [`Function`].
+	pub weight: u8,
+	/// Line style.
+	pub style: u8,
 	/// The `graph_r` object's id.
 	pub id: Option<u32>,
 	/// The top left corner of its shown label, in graph units.
@@ -273,6 +284,8 @@ pub enum GraphsEdit {
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
 	AddMeasure(Measure),
+	/// Adds what an Analyze Conics item shows.
+	AddConic(ConicMark),
 	/// Adds a parametric graph `x(t)`, `y(t)`, named `xN`, `yN`. The problem's variables `xN` and `yN` follow.
 	AddParametric {
 		/// The body of `xN(t)`.
@@ -302,6 +315,16 @@ pub enum GraphsEdit {
 		/// The relation: `=`, `<`, `≤`, `>` or `≥` between two expressions in x and y.
 		relation: MathNode,
 	},
+	/// Defines equation `e1` to `e99` from a template: a new graph in the next colour, or a new relation for an
+	/// existing one. TI keeps no variable for it.
+	SetEquation {
+		/// `e1`.
+		name: String,
+		/// The equation with its coefficients.
+		relation: MathNode,
+		/// TI's name for the template with its coefficients, `ellip_center(1,4,0,2)`.
+		form: String,
+	},
 	/// Defines sequence `u1` to `u99`: a new plot in the next colour, or new bodies for an existing one. The
 	/// problem's variables `u1` and `u1.initialterms` follow.
 	SetSequence {
@@ -314,6 +337,9 @@ pub enum GraphsEdit {
 		/// nmin, nmax and nstep ([`SEQUENCE_RANGE`] as TI starts it).
 		range: [i64; 3],
 	},
+	/// Sets the page's system of differential equations; without an equation it goes away. The problem's variables
+	/// `de1` and `y1p` follow.
+	SetDiffEq(DiffEq),
 	/// Redefines the parametric or polar graph whose first name is `name` (`x1`, `r1`): its bodies (two or one)
 	/// and its range. The problem's variables follow.
 	SetCurve {
@@ -545,7 +571,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		let v = |k| ns.text(at, k).and_then(|t| parse_number(&t));
 		Some([v("t")?, v("dx")?, v("dy")?])
 	};
-	let functions = objs
+	let functions: Vec<Function> = objs
 		.map(|o| {
 			function_graphs(o, ns)
 				.map(|(g, e)| Function {
@@ -578,6 +604,14 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let scatters = objs.map(|o| scatters_of(o, ns)).unwrap_or_default();
 	let relations = objs.map(|o| relations_of(o, ns, &page)).unwrap_or_default();
 	let sequences = objs.map(|o| sequence::sequences_of(o, ns)).unwrap_or_default();
+	let names: Vec<&str> = functions
+		.iter()
+		.map(|f| f.name.as_str())
+		.chain(relations.iter().map(|r| r.name.as_str()))
+		.collect();
+	let conics = objs
+		.map(|o| conic::conics_of(o, ns, &Page::new(window, surface), &names))
+		.unwrap_or_default();
 	let trace_step = match (
 		fig.and_then(|f| ns.text(f, "trmd")).as_deref().map(str::trim),
 		fig.and_then(|f| ns.text(f, "trst")).and_then(|t| parse_number(&t)),
@@ -604,6 +638,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		scatters,
 		relations,
 		sequences,
+		conics,
 		entry_line,
 		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
@@ -791,7 +826,7 @@ fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 	function_ids(objs, ns, name).map(|ids| ids.0).or_else(|| {
 		objs.elements()
 			.filter(|g| {
-				["graphp", "graphpol", "graph_r", "graphseq"]
+				["graphp", "graphpol", "graph_r", "graph_c", "graphseq"]
 					.iter()
 					.any(|k| ns.is(g, k))
 			})
@@ -800,10 +835,12 @@ fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 					.or_else(|| ns.text(g, "pre"))
 					.or_else(|| ns.text(g, "pre1"))
 					.or_else(|| ns.text(g, "rllb"))
+					.or_else(|| ns.text(g, "clab"))
 					.is_some_and(|n| sym::same_name(n.trim(), name))
 			})
 			.and_then(|g| id_of(g, ns))
 			.or_else(|| scatter_ids(objs, ns, name).map(|ids| ids.0))
+			.or_else(|| diffeq::solution_id(objs, ns, name))
 	})
 }
 
@@ -895,7 +932,7 @@ fn relations_of(objs: &Element, ns: &Ns, page: &Page) -> Vec<Relation> {
 	let labels = by_parent(objs, ns, "label");
 	let num = |e: &Element, k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
 	objs.elements()
-		.filter(|g| ns.is(g, "graph_r"))
+		.filter(|g| ns.is(g, "graph_r") || ns.is(g, "graph_c"))
 		.filter_map(|g| {
 			let e = parents(g, ns).iter().find_map(|id| exprs.get(id)).copied();
 			let text = |el: Option<&Element>, k: &str| {
@@ -904,12 +941,17 @@ fn relations_of(objs: &Element, ns: &Ns, page: &Page) -> Vec<Relation> {
 					.filter(|t| !t.is_empty())
 			};
 			Some(Relation {
-				name: text(Some(g), "rllb").or_else(|| text(e, "lbl")).unwrap_or_default(),
+				name: text(Some(g), "rllb")
+					.or_else(|| text(e, "lbl"))
+					.or_else(|| text(Some(g), "clab"))
+					.unwrap_or_default(),
 				expr: text(e, "expr").or_else(|| text(Some(g), "rlst"))?,
 				colour: text(Some(g), "alco")
 					.and_then(|c| c.parse().ok())
 					.unwrap_or(COLOURS[0].1),
 				visible: text(Some(g), "asho").is_none_or(|v| v != "0"),
+				weight: attribute(g, ns, "apth"),
+				style: attribute(g, ns, "apst"),
 				id: id_of(g, ns),
 				label: id_of(g, ns)
 					.and_then(|id| labels.get(&id))
@@ -1503,8 +1545,8 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let objs = objs_mut(w, ns)?;
 			let gid = graph_id(objs, ns, &name).ok_or_else(|| invalid(format!("no graph {name}")))?;
 			let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
-			// A scatter plot has dot attributes (`adst`), not line ones.
-			if ns.is(g, "scatter_plot") {
+			// Scatter plots and sequences have dot attributes (`adst`), not line ones.
+			if ns.is(g, "scatter_plot") || ns.is(g, "graphseq") {
 				return Err(invalid(format!("{name} has no line attributes")));
 			}
 			set_text(g, ns, "apth", &weight.to_string());
@@ -1550,11 +1592,18 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_point(w, ns, &point)
 		}
+		GraphsEdit::AddConic(mark) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			conic::add_conic(w, ns, &mark)
+		}
 		GraphsEdit::AddParametric { x, y, range, slot } => {
 			add_curve_edit(root, path, ns, (&["x", "y"], slot), vec![x, y], range)
 		}
 		GraphsEdit::AddPolar { r, range, slot } => add_curve_edit(root, path, ns, (&["r"], slot), vec![r], range),
 		GraphsEdit::SetRelation { name, relation } => set_relation(root, path, ns, name, &relation),
+		GraphsEdit::SetEquation { name, relation, form } => {
+			equation::set_equation(root, path, ns, &name, &relation, &form)
+		}
 		GraphsEdit::SetSequence {
 			name,
 			expr,
@@ -1571,6 +1620,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 				range,
 			},
 		),
+		GraphsEdit::SetDiffEq(de) => diffeq::set_diff_eq(root, path, ns, de),
 		GraphsEdit::SetCurve { name, exprs, range } => {
 			check_range(range)?;
 			let bodies = stored_bodies(exprs)?;
@@ -1639,6 +1689,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 		GraphsEdit::DeleteAll => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			let g = read(w, ns);
+			let equations = diffeq::variables_of(w, ns);
 			let objs = objs_mut(w, ns)?;
 			// A new page's objects are 1 to 21; TI keeps those, its grid and window too (s7, I).
 			objs.children
@@ -1649,12 +1700,18 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 				.iter()
 				.map(|f| f.name.clone())
 				.chain(g.curves.into_iter().flat_map(|c| c.names))
-				.chain(g.relations.into_iter().map(|r| r.name))
+				.chain(
+					g.relations
+						.into_iter()
+						.map(|r| r.name)
+						.filter(|n| !equation::is_equation(n)),
+				)
 				.chain(
 					g.sequences
 						.into_iter()
 						.flat_map(|s| [format!("{}.initialterms", s.name), s.name]),
-				);
+				)
+				.chain(equations);
 			for name in names.collect::<Vec<_>>() {
 				sym::remove(root, &name);
 			}
@@ -2352,6 +2409,8 @@ mod tests {
 					expr: "x^2+y^2=9".into(),
 					colour: 65791,
 					visible: true,
+					weight: 0,
+					style: 0,
 					id: Some(31),
 					label: None,
 				},
@@ -2360,6 +2419,8 @@ mod tests {
 					expr: "y>x^2".into(),
 					colour: 16646144,
 					visible: false,
+					weight: 0,
+					style: 0,
 					id: Some(34),
 					label: None,
 				},

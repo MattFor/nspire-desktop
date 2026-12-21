@@ -1,0 +1,692 @@
+//! The differential equations of a Graphs page: up to eight unknowns `y1'=…` in one system, its field and its
+//! solution curves. The page holds the bodies, the system and a `graphdfq` per solution; the problem holds the
+//! settings and the initial conditions in the variable `de1`, and the bodies as the functions `y1p`.
+
+use super::{
+	COLOURS, Error, LabelObject, Ns, Page, Variable, append, attribute, by_parent, fields, free_ids, id_of, invalid,
+	object, objs_mut, parse_number, read, stored_bodies, structure, sym, ti_number,
+};
+use crate::xml::Element;
+use nspire_math::MathNode;
+
+/// The unknowns a system can have.
+pub const MAX_EQUATIONS: usize = 8;
+
+/// The initial conditions a system can have.
+pub const MAX_STARTS: usize = 4;
+
+/// `f` bit of a system's variable.
+const FLAG_SYSTEM: u32 = 0x10_0000;
+
+/// What TI's `Differential Equation` dialog sets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiffEqSettings {
+	/// Solution Method: Runge-Kutta instead of Euler.
+	pub runge_kutta: bool,
+	/// Field: 0 none, 1 slope, 2 direction.
+	pub field: u8,
+	/// Axes ▸ Custom: what the x and the y axis show, `x` or an unknown.
+	pub axes: Option<[String; 2]>,
+	/// Plot Start, Plot End and Plot Step.
+	pub range: [f64; 3],
+	/// Field Resolution: the field's lines across the page.
+	pub resolution: u32,
+	/// Iterations Between Plot Step.
+	pub iterations: u32,
+	/// Error Tolerance.
+	pub tolerance: f64,
+	/// Direction Field at x=.
+	pub at: f64,
+}
+
+impl Default for DiffEqSettings {
+	fn default() -> DiffEqSettings {
+		DiffEqSettings {
+			runge_kutta: false,
+			field: 1,
+			axes: None,
+			range: [-10.0, 10.0, 0.1],
+			resolution: 14,
+			iterations: 1,
+			tolerance: 0.001,
+			at: 0.0,
+		}
+	}
+}
+
+impl DiffEqSettings {
+	/// TI's message for the first value it refuses.
+	///
+	/// # Errors
+	/// The message.
+	pub fn check(&self) -> Result<(), &'static str> {
+		let [start, end, step] = self.range;
+		let refused = [
+			(!start.is_finite(), "Invalid plot start"),
+			(!end.is_finite() || end <= start, "Invalid plot end"),
+			(
+				!(step.is_finite() && step > 0.0) || (end - start) / step > 100_000.0,
+				"Invalid plot step",
+			),
+			(!(1..=100).contains(&self.resolution), "Invalid field resolution"),
+			(
+				!(1..=1000).contains(&self.iterations),
+				"Invalid iterations between steps",
+			),
+			(
+				!(self.tolerance.is_finite() && self.tolerance > 0.0),
+				"Invalid error tolerance",
+			),
+			(!self.at.is_finite(), "Invalid direction field"),
+			(
+				self.axes.as_ref().is_some_and(|[x, y]| x == y),
+				"Custom axes cannot be identical",
+			),
+			(
+				self.field == 2 && self.axes.as_ref().is_some_and(|a| a.iter().any(|n| n == "x")),
+				"Custom axis for direction field cannot be x",
+			),
+		];
+		refused.iter().find(|r| r.0).map_or(Ok(()), |r| Err(r.1))
+	}
+}
+
+/// An equation `y1'=…`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Equation {
+	/// The body in x and the unknowns, as typed.
+	pub expr: String,
+	/// Whether its solution curves are drawn.
+	pub visible: bool,
+}
+
+/// Where a solution starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Start {
+	/// x₀, the same for every unknown.
+	pub x: f64,
+	/// The value of each unknown there, in the order of the equations.
+	pub y: Vec<f64>,
+}
+
+/// How a solution curve is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Solution {
+	/// The start it belongs to.
+	pub start: usize,
+	/// What it plots along x and y: 0 is x, 1 is y1.
+	pub axes: [usize; 2],
+	/// The colour as TI stores it (`alco`).
+	pub colour: u32,
+	/// Whether it is drawn.
+	pub visible: bool,
+	/// Line weight and style, as [`super::Function`].
+	pub weight: u8,
+	/// Line style.
+	pub style: u8,
+	/// The `graphdfq` object's id.
+	pub id: u32,
+	/// Its label's offset in page units from the start's dot.
+	pub label: [f64; 2],
+}
+
+/// The page's system of differential equations.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DiffEq {
+	/// `de1`; empty for a new one.
+	pub name: String,
+	/// `y1` to `y8`; `None` for one not defined.
+	pub equations: Vec<Option<Equation>>,
+	/// The dialog's settings.
+	pub settings: DiffEqSettings,
+	/// The initial conditions.
+	pub starts: Vec<Start>,
+	/// The solution curves; an edit takes the looks of those that stay from here.
+	pub solutions: Vec<Solution>,
+}
+
+impl DiffEq {
+	/// The unknowns drawn, counted from 0.
+	pub fn drawn(&self) -> Vec<usize> {
+		let shown = |e: &Option<Equation>| e.as_ref().is_some_and(|e| e.visible);
+		(0..self.equations.len())
+			.filter(|&i| shown(&self.equations[i]))
+			.collect()
+	}
+
+	/// The unknown `name` counted from 1, 0 for `x`.
+	pub fn axis(name: &str) -> Option<usize> {
+		match name {
+			"x" => Some(0),
+			_ => name
+				.strip_prefix('y')
+				.and_then(|n| n.parse().ok())
+				.filter(|n| (1..=MAX_EQUATIONS).contains(n)),
+		}
+	}
+
+	/// What each solution curve of a start plots, `[x axis, y axis]`.
+	pub fn plots(&self) -> Vec<[usize; 2]> {
+		match &self.settings.axes {
+			Some([x, y]) => DiffEq::axis(x)
+				.zip(DiffEq::axis(y))
+				.map(|(x, y)| vec![[x, y]])
+				.unwrap_or_default(),
+			None => self.drawn().into_iter().map(|i| [0, i + 1]).collect(),
+		}
+	}
+}
+
+/// The `x` field of a system's variable cut at its commas; a quoted name is one piece without its quotes.
+fn pieces(text: &str) -> Vec<String> {
+	let mut out = Vec::new();
+	for (i, part) in text.split('"').enumerate() {
+		if i % 2 == 1 {
+			out.push(part.to_owned());
+		} else {
+			out.extend(
+				part.split(',')
+					.filter(|p| !p.trim().is_empty())
+					.map(|p| p.trim().to_owned()),
+			);
+		}
+	}
+	out
+}
+
+/// Settings, the unknowns drawn and the starts of the `x` field `text`; what is missing stays as a new one has it.
+fn settings_of(text: &str, unknowns: usize) -> (DiffEqSettings, Vec<String>, Vec<Start>) {
+	let mut list = pieces(text).into_iter();
+	let number = |t: Option<String>| t.and_then(|t| parse_number(&t));
+	let count = |t: Option<String>| number(t).unwrap_or(0.0).clamp(0.0, MAX_EQUATIONS as f64) as usize;
+	let new = DiffEqSettings::default();
+	let head: Vec<Option<f64>> = (0..10).map(|_| number(list.next())).collect();
+	let value = |i: usize, or: f64| head[i].unwrap_or(or);
+	let mut settings = DiffEqSettings {
+		runge_kutta: head[0] == Some(1.0),
+		field: value(1, 1.0).clamp(0.0, 2.0) as u8,
+		axes: None,
+		range: [value(3, new.range[0]), value(4, new.range[1]), value(5, new.range[2])],
+		resolution: value(6, 14.0).clamp(1.0, 100.0) as u32,
+		iterations: value(7, 1.0).clamp(1.0, 1000.0) as u32,
+		tolerance: head[8].filter(|t| *t > 0.0).unwrap_or(new.tolerance),
+		at: value(9, 0.0),
+	};
+	// None drawn is `0,""`.
+	let shown = count(list.next()).max(1);
+	let drawn: Vec<String> = list.by_ref().take(shown).filter(|n| !n.is_empty()).collect();
+	let starts = count(list.next());
+	let xs: Vec<Option<f64>> = (0..starts).map(|_| number(list.next())).collect();
+	let each = count(list.next()).min(unknowns);
+	let mut out = Vec::new();
+	for x in xs {
+		let y: Vec<Option<f64>> = (0..each).map(|_| number(list.next())).collect();
+		let y: Option<Vec<f64>> = y.into_iter().collect();
+		if let (Some(x), Some(y)) = (x, y) {
+			out.push(Start { x, y });
+		}
+	}
+	// `−1,4,1,` and the two axes.
+	if head[2] == Some(1.0) {
+		let names: Vec<String> = list.filter(|n| DiffEq::axis(n).is_some()).collect();
+		if let [x, y, ..] = names.as_slice() {
+			settings.axes = Some([x.clone(), y.clone()]);
+		}
+	}
+	(settings, drawn, out)
+}
+
+fn variable_text(de: &DiffEq) -> String {
+	let s = &de.settings;
+	let quoted = |n: String| format!("\"{n}\"");
+	let drawn = de.drawn();
+	let names: Vec<String> = drawn.iter().map(|i| quoted(format!("y{}", i + 1))).collect();
+	let unknowns = de.equations.len();
+	let mut out = vec![
+		u8::from(s.runge_kutta).to_string(),
+		s.field.to_string(),
+		u8::from(s.axes.is_some()).to_string(),
+		ti_number(s.range[0]),
+		ti_number(s.range[1]),
+		ti_number(s.range[2]),
+		s.resolution.to_string(),
+		s.iterations.to_string(),
+		ti_number(s.tolerance),
+		ti_number(s.at),
+		drawn.len().to_string(),
+	];
+	out.push(if names.is_empty() {
+		quoted(String::new())
+	} else {
+		names.join(",")
+	});
+	out.push(de.starts.len().to_string());
+	out.extend(de.starts.iter().map(|p| ti_number(p.x)));
+	out.push(unknowns.to_string());
+	out.extend(de.starts.iter().flat_map(|p| p.y.iter().map(|v| ti_number(*v))));
+	let ([x, y], [i, j]) = match (&s.axes, de.plots().first()) {
+		(Some(names), Some(plot)) => (names.clone(), [plot[0] + 1, plot[1] + 1]),
+		_ => ([String::new(), "y1".into()], [1, 2]),
+	};
+	format!(
+		"{},\u{2212}1,{MAX_STARTS},1,{},{}{i},{j},",
+		out.join(","),
+		quoted(x),
+		quoted(y)
+	)
+}
+
+impl crate::Document {
+	/// The system of differential equations of the Graphs page on `pane`, when it has one.
+	pub fn diff_eq(&self, pane: crate::PaneId) -> Option<DiffEq> {
+		let p = self.pane(pane).ok()?;
+		let w = p.element();
+		let ns = Ns::of(w, "urn:TI.GeoGrapher")?;
+		let objs = super::objs(w, &ns)?;
+		let system = objs.elements().find(|e| ns.is(e, "systexpression"))?;
+		let name = ns.text(system, "lbl")?.trim().to_lowercase();
+		let ids = super::parents(system, &ns);
+		let bodies = super::by_id(objs, &ns, "expression");
+		let mut equations: Vec<Option<Equation>> = ids
+			.iter()
+			.take(MAX_EQUATIONS)
+			.map(|id| {
+				let expr = ns.text(bodies.get(id)?, "expr").filter(|t| !t.trim().is_empty())?;
+				Some(Equation { expr, visible: false })
+			})
+			.collect();
+		while equations.last().is_some_and(Option::is_none) {
+			equations.pop();
+		}
+		let text = sym::extra(self.problem(pane.problem).ok()?.element(), &name).unwrap_or_default();
+		let (settings, drawn, starts) = settings_of(&text, equations.len());
+		for (i, e) in equations.iter_mut().enumerate() {
+			if let Some(e) = e {
+				e.visible = drawn.iter().any(|n| DiffEq::axis(n) == Some(i + 1));
+			}
+		}
+		Some(DiffEq {
+			name,
+			equations,
+			settings,
+			starts,
+			solutions: solutions_of(objs, &ns),
+		})
+	}
+}
+
+fn solutions_of(objs: &Element, ns: &Ns) -> Vec<Solution> {
+	let labels = by_parent(objs, ns, "label");
+	objs.elements()
+		.filter(|g| ns.is(g, "graphdfq"))
+		.filter_map(|g| {
+			let number = |k: &str| ns.text(g, k).and_then(|t| t.trim().parse::<usize>().ok());
+			let id = id_of(g, ns)?;
+			let hung = labels.get(&id).and_then(|l| ns.child(l, "lbl_gdfq"));
+			let offset = |k: &str| {
+				hung.and_then(|h| ns.text(h, k))
+					.and_then(|t| parse_number(&t))
+					.unwrap_or(0.0)
+			};
+			Some(Solution {
+				start: number("dsln")?.checked_sub(1)?,
+				axes: [number("deq1")?.checked_sub(1)?, number("deq2")?.checked_sub(1)?],
+				colour: ns
+					.text(g, "alco")
+					.and_then(|c| c.trim().parse().ok())
+					.unwrap_or(COLOURS[0].1),
+				visible: ns.text(g, "asho").is_none_or(|v| v.trim() != "0"),
+				weight: attribute(g, ns, "apth"),
+				style: attribute(g, ns, "apst"),
+				id,
+				label: [offset("dx"), offset("dy")],
+			})
+		})
+		.collect()
+}
+
+/// Whether `e` is an object of the page's system.
+fn is_part(e: &Element, ns: &Ns, bodies: &[u32]) -> bool {
+	["systexpression", "diffeqfoc", "graphdfq"].iter().any(|k| ns.is(e, k))
+		|| ns.child(e, "lbl_gdfq").is_some()
+		|| ns.child(e, "pton_gdfq_it").is_some()
+		|| (ns.is(e, "expression") && id_of(e, ns).is_some_and(|id| bodies.contains(&id)))
+}
+
+/// Defines the page's system anew; without an equation it goes away. Its variables follow.
+pub(super) fn set_diff_eq(root: &mut Element, path: [usize; 2], ns: &Ns, mut de: DiffEq) -> Result<(), Error> {
+	while de.equations.last().is_some_and(Option::is_none) {
+		de.equations.pop();
+	}
+	de.settings.check().map_err(invalid)?;
+	let unknowns = de.equations.len();
+	if unknowns > MAX_EQUATIONS {
+		return Err(invalid("Max number of differential equations reached"));
+	}
+	if de.starts.len() > MAX_STARTS {
+		return Err(invalid("Max number of initial conditions reached"));
+	}
+	let complete = |s: &Start| s.y.len() == unknowns && s.x.is_finite() && s.y.iter().all(|v| v.is_finite());
+	if !de.starts.iter().all(complete) {
+		return Err(invalid("Wrong number of initial conditions"));
+	}
+	let params = (1..=unknowns).fold("x".to_owned(), |t, i| format!("{t},y{i}"));
+	let mut bodies = Vec::new();
+	for e in &de.equations {
+		let node = e.as_ref().map(|e| nspire_math::parse(&e.expr)).transpose();
+		let node: Option<MathNode> = node.map_err(|_| invalid("Invalid math expression"))?;
+		bodies.push(match node {
+			Some(n) => Some((nspire_math::to_linear(&n), stored_bodies(vec![n])?.remove(0).1)),
+			None => None,
+		});
+	}
+	let w = root.element(&path).ok_or_else(|| structure("pane"))?;
+	let page = read(w, ns);
+	let objs = super::objs(w, ns).ok_or_else(|| structure("Graphs page without objects"))?;
+	let system = objs.elements().find(|e| ns.is(e, "systexpression"));
+	let old_bodies = system.map(|s| super::parents(s, ns)).unwrap_or_default();
+	let old_name = system.and_then(|s| ns.text(s, "lbl")).map(|n| n.trim().to_lowercase());
+	let parts = objs.elements().filter(|e| is_part(e, ns, &old_bodies));
+	let (first, old_count) = parts.fold((u32::MAX, 0), |(low, n), e| {
+		(low.min(id_of(e, ns).unwrap_or(u32::MAX)), n + 1)
+	});
+	let taken = sym::read(root);
+	let name = old_name.unwrap_or_else(|| {
+		(1..)
+			.map(|n| format!("de{n}"))
+			.find(|n| !taken.iter().any(|v| sym::same_name(&v.name, n)))
+			.unwrap_or_default()
+	});
+	let gone: Vec<String> = taken
+		.iter()
+		.map(|v| v.name.clone())
+		.filter(|n| sym::same_name(n, &name) || n.to_lowercase().starts_with(&format!("{name}.")))
+		.collect();
+	for n in gone {
+		sym::remove(root, &n);
+	}
+	for i in unknowns..old_bodies.len() {
+		sym::remove(root, &format!("y{}p", i + 1));
+	}
+	let objs = objs_mut(root.element_mut(&path).ok_or_else(|| structure("pane"))?, ns)?;
+	objs.children
+		.retain(|c| c.as_element().is_none_or(|e| !is_part(e, ns, &old_bodies)));
+	if de.equations.iter().all(Option::is_none) {
+		return Ok(());
+	}
+	let plots = de.plots();
+	let curves = plots.len().max(1) * MAX_STARTS;
+	let count = (MAX_EQUATIONS + 2 + 3 * curves) as u32;
+	// The same ids while the count stays, so an edit back gives the page it came from.
+	let id = if old_count == count {
+		first
+	} else {
+		free_ids(objs, ns, count)?
+	};
+	let graphs = page.functions.len() + page.curves.len() + page.relations.len() + page.sequences.len();
+	let body = new_objects(
+		ns.prefix(),
+		id,
+		&de,
+		&bodies,
+		(&name, &params),
+		graphs + page.scatters.len(),
+		|at| {
+			(
+				Page::new(page.window, page.surface).to_page(at),
+				super::sequence::outside(page.window, at),
+			)
+		},
+	);
+	append(objs, ns, &body)?;
+	let mut v = Variable::new(&name, sym::VarKind::String, "\"DIFEQ\"");
+	v.flags = FLAG_SYSTEM;
+	sym::set(root, &v)?;
+	sym::set_extra(root, &name, &variable_text(&de));
+	for (i, b) in bodies.iter().enumerate() {
+		let var = format!("y{}p", i + 1);
+		match b {
+			Some((linear, _)) => {
+				let mut v = Variable::new(&var, sym::VarKind::Function, linear);
+				v.params = Some(params.clone());
+				sym::set(root, &v)?;
+			}
+			None => {
+				sym::remove(root, &var);
+			}
+		}
+	}
+	Ok(())
+}
+
+/// Every object of a system from id `first` on; `place` gives a point's place in page units and whether it is
+/// outside the window.
+fn new_objects(
+	p: &str,
+	first: u32,
+	de: &DiffEq,
+	bodies: &[Option<(String, String)>],
+	(name, params): (&str, &str),
+	graphs: usize,
+	place: impl Fn([f64; 2]) -> ([f64; 2], bool),
+) -> String {
+	let mut out = String::new();
+	for i in 0..MAX_EQUATIONS {
+		let body = bodies.get(i).and_then(Option::as_ref).map(|b| b.1.as_str());
+		let label = format!("y{}p", i + 1);
+		let text = body.unwrap_or_default();
+		let inner = format!("<{p}:r_expr></{p}:r_expr>")
+			+ &fields(
+				p,
+				&[
+					("expr", text),
+					("prms", if body.is_some() { params } else { "" }),
+					("xtpe", if body.is_some() { "1" } else { "0" }),
+					("acol", "65536"),
+					("relv", text),
+					("lbl", if body.is_some() { &label } else { "" }),
+					("stat", if body.is_some() { "8208" } else { "16" }),
+				],
+			);
+		out += &object(p, "expression", first + i as u32, &inner);
+	}
+	let system = first + MAX_EQUATIONS as u32;
+	let parents: String = (first..system).map(|id| format!("{id} ")).collect();
+	let upper = name.to_uppercase();
+	out += &object(
+		p,
+		"systexpression",
+		system,
+		&(format!("<{p}:par>{parents}</{p}:par><{p}:r_systexpr></{p}:r_systexpr>")
+			+ &fields(p, &[("lbl", &upper), ("stat", "73744")])),
+	);
+	out += &object(
+		p,
+		"diffeqfoc",
+		system + 1,
+		&(format!("<{p}:par>1 {system} </{p}:par><{p}:rdfqfoc></{p}:rdfqfoc>")
+			+ &fields(p, &[("asho", "1"), ("lbl", &format!("{name}_1")), ("stat", "73744")])),
+	);
+	let plots = de.plots();
+	let plots = if plots.is_empty() { vec![[0, 1]] } else { plots };
+	for (n, (axes, start)) in plots
+		.iter()
+		.flat_map(|a| (0..MAX_STARTS).map(move |s| (*a, s)))
+		.enumerate()
+	{
+		let id = system + 2 + 3 * n as u32;
+		let old = de.solutions.iter().find(|s| (s.axes, s.start) == (axes, start));
+		let colour = old
+			.map_or(COLOURS[(graphs + n) % COLOURS.len()].1, |s| s.colour)
+			.to_string();
+		let look = |v: Option<u8>| v.unwrap_or(0).to_string();
+		out += &object(
+			p,
+			"graphdfq",
+			id,
+			&(format!(
+				"<{p}:par>{} </{p}:par><{p}:obj_seq><{p}:i>{n}</{p}:i></{p}:obj_seq>",
+				system + 1
+			) + &fields(
+				p,
+				&[
+					("dfqn", &upper),
+					("dsln", &(start + 1).to_string()),
+					("deq1", &(axes[0] + 1).to_string()),
+					("deq2", &(axes[1] + 1).to_string()),
+					("alco", &colour),
+					("apst", &look(old.map(|s| s.style))),
+					("apth", &look(old.map(|s| s.weight))),
+					("asho", if old.is_none_or(|s| s.visible) { "1" } else { "0" }),
+					("adst", "2"),
+					("ansy", "2"),
+					("adcn", "0"),
+					("lbl", ""),
+					("stat", "64"),
+				],
+			)),
+		);
+		let at = de.starts.get(start).filter(|_| !de.drawn().is_empty()).map(|s| {
+			axes.map(|a| {
+				if a == 0 {
+					s.x
+				} else {
+					s.y.get(a - 1).copied().unwrap_or(0.0)
+				}
+			})
+		});
+		let (page, outside) = at.map_or(([0.0; 2], false), &place);
+		let text = at.map_or(String::new(), |_| format!("y{}_{}", axes[1], start + 1));
+		let [dx, dy] = old.map_or([0.0; 2], |s| s.label);
+		out += &LabelObject {
+			id: id + 1,
+			on: id,
+			constructor: (
+				"lbl_gdfq",
+				&[("t", "0"), ("dx", &ti_number(dx)), ("dy", &ti_number(dy))],
+			),
+			text: &text,
+			at: [page[0] + dx, page[1] + dy],
+			size: [
+				if at.is_some() {
+					3.320_754_716_981_1
+				} else {
+					1.610_062_893_081_8
+				},
+				2.213_836_477_987_4,
+			],
+			colour: colour.parse().unwrap_or(COLOURS[0].1),
+			stat: if outside { "16" } else { "0" },
+		}
+		.xml(p);
+		let [x, y] = at.unwrap_or([0.0; 2]).map(ti_number);
+		out += &object(
+			p,
+			"point",
+			id + 2,
+			&(format!(
+				"<{p}:par>{id} </{p}:par><{p}:pton_gdfq_it>{}</{p}:pton_gdfq_it>",
+				fields(p, &[("n", "0"), ("xic", &x), ("yic", &y), ("iniv", "*")])
+			) + &fields(
+				p,
+				&[
+					("x", &ti_number(page[0])),
+					("y", &ti_number(page[1])),
+					("acol", &colour),
+					("adst", "7"),
+					("ansy", "7"),
+					("asho", if at.is_some() { "1" } else { "0" }),
+					("aloc", "0"),
+					("lbl", ""),
+					("stat", "0"),
+				],
+			)),
+		);
+	}
+	out
+}
+
+/// The variables of the system on the page `w`: what TI removes with it.
+pub(super) fn variables_of(w: &Element, ns: &Ns) -> Vec<String> {
+	let Some(objs) = super::objs(w, ns) else {
+		return Vec::new();
+	};
+	let name = objs
+		.elements()
+		.find(|e| ns.is(e, "systexpression"))
+		.and_then(|e| ns.text(e, "lbl"));
+	let Some(name) = name.map(|n| n.trim().to_lowercase()) else {
+		return Vec::new();
+	};
+	(1..=MAX_EQUATIONS).map(|i| format!("y{i}p")).chain([name]).collect()
+}
+
+/// The `graphdfq` drawn as `name` (`y1_2`).
+pub(super) fn solution_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
+	let (unknown, start) = name.split_once('_')?;
+	let found = |s: &Solution| Some(s.axes[1]) == DiffEq::axis(unknown) && Some(s.start + 1) == start.parse().ok();
+	solutions_of(objs, ns).iter().find(|s| found(s)).map(|s| s.id)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// What TI 6.3 saved for y1'=0.2*y1 with (0,1), and without an initial condition.
+	#[test]
+	fn tis_settings_are_read_and_written() {
+		let with = "0,1,0,\u{2212}10,10,0.1,14,1,0.001,0,1,\"y1\",1,0,1,1,\u{2212}1,4,1,\"\",\"y1\"1,2,";
+		let without = "0,1,0,\u{2212}10,10,0.1,14,1,0.001,0,1,\"y1\",0,1,\u{2212}1,4,1,\"\",\"y1\"1,2,";
+		let (settings, drawn, starts) = settings_of(with, 1);
+		assert_eq!(settings, DiffEqSettings::default());
+		assert_eq!(drawn, ["y1"]);
+		assert_eq!(starts, [Start { x: 0.0, y: vec![1.0] }]);
+		let mut de = DiffEq {
+			equations: vec![Some(Equation {
+				expr: "0.2*y1".into(),
+				visible: true,
+			})],
+			starts,
+			..DiffEq::default()
+		};
+		assert_eq!(variable_text(&de), with);
+		de.starts.clear();
+		assert_eq!(variable_text(&de), without);
+		assert_eq!(settings_of(without, 1).2, []);
+		assert_eq!(settings_of("", 1).0, DiffEqSettings::default());
+	}
+
+	#[test]
+	fn a_custom_axis_and_two_unknowns_come_back() {
+		let e = |t: &str| {
+			Some(Equation {
+				expr: t.into(),
+				visible: true,
+			})
+		};
+		let de = DiffEq {
+			equations: vec![e("y2"), e("-y1")],
+			settings: DiffEqSettings {
+				field: 2,
+				axes: Some(["y1".into(), "y2".into()]),
+				runge_kutta: true,
+				..DiffEqSettings::default()
+			},
+			starts: vec![
+				Start {
+					x: 0.0,
+					y: vec![1.0, 0.0],
+				},
+				Start {
+					x: 0.5,
+					y: vec![2.0, 3.0],
+				},
+			],
+			..DiffEq::default()
+		};
+		let (settings, drawn, starts) = settings_of(&variable_text(&de), 2);
+		assert_eq!((settings, starts), (de.settings.clone(), de.starts.clone()));
+		assert_eq!(drawn, ["y1", "y2"]);
+		assert_eq!(de.plots(), [[1, 2]]);
+	}
+}

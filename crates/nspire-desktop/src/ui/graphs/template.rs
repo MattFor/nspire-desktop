@@ -120,8 +120,9 @@ impl GraphsView {
 		};
 		let value = |name: &str| values.iter().find(|v| v.0 == name).map_or("", |v| v.1.as_str());
 		match template::relation(self.template.equation.get(), value) {
-			Ok(relation) => self.define(GraphsEdit::SetRelation {
-				name: Some(format!("e{}", self.slot.get())),
+			Ok(relation) => self.define(GraphsEdit::SetEquation {
+				name: format!("e{}", self.slot.get()),
+				form: template::form(self.template.equation.get(), value),
 				relation,
 			}),
 			Err(message) => self.refuse(message.into()),
