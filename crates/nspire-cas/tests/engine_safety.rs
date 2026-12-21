@@ -153,6 +153,14 @@ fn recursive_expr_functions_end_in_an_error() {
 				"r(1)",
 				r#"Define t(n)=when(n>0,expr("t(n-1)")+1,0)"#,
 				"t(500)",
+				// A text that names itself, alone and twice, and one that nests as deep as t(30).
+				r#"s:="expr(s)""#,
+				"expr(s)",
+				"1+expr(s)",
+				r#"d:="expr(d)+expr(d)""#,
+				"expr(d)",
+				"t(30)",
+				r#"expr("1+1")"#,
 			] {
 				let e = nspire_math::parse(entry).unwrap();
 				out.push(cas.evaluate(&e, &s).map(|o| nspire_math::to_linear(&o.display)));
@@ -162,6 +170,11 @@ fn recursive_expr_functions_end_in_an_error() {
 		.unwrap();
 	let out = run.join().expect("the CAS thread survives");
 	assert!(out[1].is_err() && out[3].is_err(), "{out:?}");
+	assert!([5, 6, 8].iter().all(|i| out[*i].is_err()), "{out:?}");
+	assert!(
+		out[9].as_deref() == Ok("30") && out[10].as_deref() == Ok("2"),
+		"{out:?}"
+	);
 	// Its parameters reach the text expr reads: t(10) is 10, as in TI.
 	let mut cas = GiacCas::new();
 	let s = DisplaySettings::default();

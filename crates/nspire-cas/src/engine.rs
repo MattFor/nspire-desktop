@@ -62,6 +62,10 @@ pub struct GiacCas {
 	/// entry (bounds a doubly recursive one, which never reaches the engine's time limit).
 	inlining: u32,
 	inlined: u32,
+	/// The same for the texts that `expr` evaluates (`s:="expr(s)"`). Apart, or a function that calls itself through
+	/// `expr` would count twice.
+	text_depth: u32,
+	texts: u32,
 	/// Engine names under an assumption from `|` (x>0) while that entry runs: not purged.
 	assumed: Vec<String>,
 }
@@ -102,6 +106,8 @@ impl GiacCas {
 			timeout: DEFAULT_TIMEOUT,
 			inlining: 0,
 			inlined: 0,
+			text_depth: 0,
+			texts: 0,
 			assumed: Vec::new(),
 		}
 	}
@@ -2396,6 +2402,7 @@ impl Cas for GiacCas {
 	fn evaluate(&mut self, entry: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
 		self.brk.clear();
 		self.inlined = 0;
+		self.texts = 0;
 		let value = self.entry(entry, settings)?;
 		if nested_list(&value) {
 			return Err(CasError::ti(INVALID_LIST));
@@ -2521,6 +2528,18 @@ impl Host for EngineHost<'_> {
 	fn evaluate(&mut self, n: &MathNode) -> Result<MathNode, CasError> {
 		let s = *self.settings;
 		self.cas.entry(n, &s)
+	}
+
+	fn evaluate_text(&mut self, n: &MathNode) -> Result<MathNode, CasError> {
+		let s = *self.settings;
+		if self.cas.text_depth >= 32 || self.cas.texts >= 2000 {
+			return Err(CasError::ti(670));
+		}
+		self.cas.text_depth += 1;
+		self.cas.texts += 1;
+		let r = self.cas.entry(n, &s);
+		self.cas.text_depth -= 1;
+		r
 	}
 
 	fn copy(&mut self, from: &str, to: &str) -> Result<(), CasError> {

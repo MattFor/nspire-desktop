@@ -32,6 +32,8 @@ pub(crate) trait Host {
 	fn concrete(&mut self, n: &MathNode) -> Result<Value, CasError>;
 	/// Full evaluation of an expression (symbolic results allowed).
 	fn evaluate(&mut self, n: &MathNode) -> Result<MathNode, CasError>;
+	/// [`Host::evaluate`] for what a text of the document says, with a bound on the nesting: it can name itself.
+	fn evaluate_text(&mut self, n: &MathNode) -> Result<MathNode, CasError>;
 	/// Store a variable (`stat.*` results, `SortA`, `Fill`, …).
 	fn store(&mut self, name: &str, value: MathNode) -> Result<(), CasError>;
 	/// Delete every variable whose name starts with `prefix` (the previous `stat.*` results).
@@ -194,7 +196,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				return Err(CasError::ti(130));
 			};
 			let parsed = nspire_math::parse(&text).map_err(|_| CasError::ti(910))?;
-			Ok(Some(host.evaluate(&parsed)?))
+			Ok(Some(host.evaluate_text(&parsed)?))
 		}
 		"string" => {
 			let [a] = args else { return Err(arity(args, 1)) };
