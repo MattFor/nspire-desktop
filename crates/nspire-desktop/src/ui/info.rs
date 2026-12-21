@@ -115,24 +115,80 @@ pub fn dialog(parent: &impl IsA<gtk::Window>, info: &DeviceInfo) -> gtk::Window 
 	win
 }
 
-/// Help ▸ About Nspire Desktop.
-pub fn about(parent: &impl IsA<gtk::Window>) {
-	gtk::AboutDialog::builder()
+/// Help ▸ About Nspire Desktop. Not `gtk::AboutDialog`: its first page has room for one link.
+pub fn about(parent: &impl IsA<gtk::Window>) -> gtk::Window {
+	let win = gtk::Window::builder()
+		.title(format!("About {}", super::NAME))
 		.transient_for(parent)
 		.modal(true)
-		.program_name(super::NAME)
-		.version(env!("CARGO_PKG_VERSION"))
-		.logo_icon_name(super::APP_ID)
-		.comments(
-			"Desktop software for TI-Nspire\u{2122} handhelds on Linux: files, screen captures and OS updates.\n\n\
-			 TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by \
-			 Texas Instruments.",
-		)
-		.website(super::HOME_URL)
-		.website_label("Project page")
-		.copyright("\u{a9} 2026 MattFor")
-		.license_type(gtk::License::MitX11)
-		.authors(["MattFor"])
-		.build()
-		.present();
+		.resizable(false)
+		.build();
+	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+	body.set_margin_top(16);
+	body.set_margin_bottom(12);
+	body.set_margin_start(16);
+	body.set_margin_end(16);
+	let text = |s: &str| {
+		gtk::Label::builder()
+			.label(s)
+			.xalign(0.0)
+			.wrap(true)
+			.max_width_chars(56)
+			.build()
+	};
+	let head = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+	head.append(&gtk::Image::builder().icon_name(super::APP_ID).pixel_size(64).build());
+	let names = gtk::Box::new(gtk::Orientation::Vertical, 2);
+	names.set_valign(gtk::Align::Center);
+	let name = text(super::NAME);
+	name.add_css_class("title-2");
+	names.append(&name);
+	names.append(&text(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
+	names.append(&text("Made by MattFor"));
+	head.append(&names);
+	body.append(&head);
+	body.append(&text(
+		"Desktop software for TI-Nspire\u{2122} handhelds on Linux: files, screen captures and OS updates.",
+	));
+	let links = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+	for (url, label) in [
+		(super::HOME_URL, "Project page"),
+		(super::SUPPORT_URL, "Support on Ko-fi"),
+	] {
+		let link = gtk::LinkButton::with_label(url, label);
+		link.add_css_class("about-link");
+		links.append(&link);
+	}
+	body.append(&links);
+	body.append(&text(
+		"TI-Nspire is a trademark of Texas Instruments. This project is not affiliated with or endorsed by Texas \
+		 Instruments.",
+	));
+	// The file's lines are shorter than the window: each paragraph wraps as one.
+	let terms = include_str!("../../../../LICENSE").trim_end();
+	let terms: Vec<String> = terms.split("\n\n").map(|p| p.replace('\n', " ")).collect();
+	let terms = text(&terms.join("\n\n"));
+	terms.set_margin_top(6);
+	terms.set_margin_end(12);
+	let scroller = gtk::ScrolledWindow::builder()
+		.hscrollbar_policy(gtk::PolicyType::Never)
+		.overlay_scrolling(false)
+		.min_content_height(200)
+		.child(&terms)
+		.build();
+	let licence = gtk::Expander::builder()
+		.label("\u{a9} 2026 MattFor, MIT licence")
+		.child(&scroller)
+		.build();
+	body.append(&licence);
+	let close = gtk::Button::with_label("Close");
+	close.set_halign(gtk::Align::End);
+	close.connect_clicked(super::dialogs::close_window);
+	body.append(&close);
+	win.set_child(Some(&body));
+	win.set_default_widget(Some(&close));
+	GtkWindowExt::set_focus(&win, Some(&close));
+	super::dialogs::add_escape(&win);
+	win.present();
+	win
 }

@@ -75,6 +75,8 @@ pub const APP_ID: &str = "com.mattfor.NspireDesktop";
 pub const NAME: &str = "Nspire Desktop";
 /// Project home, linked from About.
 pub const HOME_URL: &str = "https://github.com/MattFor/nspire-desktop";
+/// Where to support the project, linked from About.
+pub const SUPPORT_URL: &str = "https://ko-fi.com/mattfor";
 /// Help ▸ Visit education.ti.com: TI's English link `ti.education.home` **\[TI\]** (`upgrade.jar`
 /// `links/links.properties`).
 pub const TI_URL: &str = "http://education.ti.com/go/en";
@@ -117,6 +119,7 @@ flowboxchild:selected { background: none; color: @theme_fg_color; }
 .program-body { min-height: 1.3em; }
 .status-entry { padding: 0 4px; min-height: 0; }
 .add-app { min-height: 24px; padding: 1px 16px; }
+.about-link { min-height: 0; padding: 0; }
 .notice { padding: 6px 12px; border-bottom: 1px solid alpha(currentColor, 0.15);
 	background-color: alpha(@theme_selected_bg_color, 0.12); }
 ";

@@ -946,24 +946,61 @@ fn info_and_about(c: &Ctx) -> Result<(), String> {
 		status.contains("Handheld: TI-Nspire CX II CAS") && status.contains("Battery: "),
 		|| status.clone(),
 	)?;
-	w.activate("about");
-	c.h.wait("about", 10, || {
-		gtk::Window::list_toplevels()
-			.into_iter()
-			.any(|t| t.is::<gtk::AboutDialog>() && t.is_visible())
-	})?;
-	c.h.shot("09-about.png")?;
-	for t in gtk::Window::list_toplevels() {
-		if let Ok(a) = t.downcast::<gtk::AboutDialog>() {
-			a.close();
-		}
-	}
+	about(c)?;
 	w.activate("preferences");
 	let (prefs, text) = c.h.dialog("Preferences", 10)?;
 	check(text.contains("Screen capture format:"), || text.clone())?;
 	c.h.shot("10-preferences.png")?;
 	prefs.close();
 	Ok(())
+}
+
+/// Help ▸ About names the author, links the project and Ko-fi without a click, has the licence, and closes with
+/// Escape.
+fn about(c: &Ctx) -> Result<(), String> {
+	fn links(w: &gtk::Widget, out: &mut Vec<(String, String)>) {
+		if let Some(l) = w.downcast_ref::<gtk::LinkButton>()
+			&& l.is_mapped()
+		{
+			out.push((l.label().unwrap_or_default().into(), l.uri().into()));
+		}
+		let mut c = w.first_child();
+		while let Some(ch) = c {
+			links(&ch, out);
+			c = ch.next_sibling();
+		}
+	}
+	c.w.activate("about");
+	let (dlg, text) = c.h.dialog("About Nspire Desktop", 10)?;
+	for want in [
+		"Made by MattFor",
+		env!("CARGO_PKG_VERSION"),
+		"MIT licence",
+		"not affiliated with or endorsed by Texas Instruments",
+	] {
+		check(text.contains(want), || format!("no {want:?} in {text}"))?;
+	}
+	let mut found = Vec::new();
+	links(dlg.upcast_ref(), &mut found);
+	let want = [
+		("Project page", "https://github.com/MattFor/nspire-desktop"),
+		("Support on Ko-fi", "https://ko-fi.com/mattfor"),
+	]
+	.map(|(l, u)| (l.to_owned(), u.to_owned()));
+	check(found == want, || format!("{found:?}"))?;
+	c.h.shot("09-about.png")?;
+	let licence = frame::find_type(dlg.upcast_ref(), "GtkExpander").and_downcast::<gtk::Expander>();
+	licence.ok_or("no licence")?.set_expanded(true);
+	c.wait("the licence", || {
+		texts(dlg.upcast_ref())
+			.join("\n")
+			.contains("Permission is hereby granted")
+	})?;
+	c.h.shot("09-about-licence.png")?;
+	c.h.focus(&dlg)?;
+	c.h.pump(100);
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("About closed", || c.h.window("About Nspire Desktop").is_none())
 }
 
 fn preview(c: &Ctx) -> Result<(), String> {

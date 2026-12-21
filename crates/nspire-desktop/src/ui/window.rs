@@ -2104,7 +2104,9 @@ impl Window {
 				super::help::show_shortcuts(w.win.upcast_ref(), &app, bar.upcast_ref());
 			}
 		});
-		self.add_action("about", |w| info::about(&w.win));
+		self.add_action("about", |w| {
+			info::about(&w.win);
+		});
 	}
 
 	fn setup_panes(&self, explorer: &gtk::Box) {
