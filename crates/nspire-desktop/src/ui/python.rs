@@ -1713,6 +1713,62 @@ fn rgb(cr: &cairo::Context, c: nspire_python::Rgb) {
 	cr.set_source_rgb(f64::from(c.r) / 255.0, f64::from(c.g) / 255.0, f64::from(c.b) / 255.0);
 }
 
+/// Strokes the path with `dashes`. Cairo works a dashed line through dash by dash, off the screen too, so of a path
+/// that goes far outside only the pieces that show are stroked, each at its place in the pattern.
+fn stroke(cr: &cairo::Context, dashes: &[f64]) -> Result<(), cairo::Error> {
+	const FAR: f64 = 2000.0;
+	let (x1, y1, x2, y2) = cr.path_extents()?;
+	if dashes.is_empty() || (x1.min(y1) > -FAR && x2.max(y2) < FAR) {
+		cr.set_dash(dashes, 0.0);
+		return cr.stroke();
+	}
+	let path = cr.copy_path_flat()?;
+	cr.new_path();
+	let period: f64 = dashes.iter().sum();
+	let (mut at, mut start, mut along) = ((0.0, 0.0), (0.0, 0.0), 0.0);
+	for s in path.iter() {
+		let to = match s {
+			cairo::PathSegment::MoveTo(p) => {
+				(at, start, along) = (p, p, 0.0);
+				continue;
+			}
+			cairo::PathSegment::LineTo(p) => p,
+			cairo::PathSegment::ClosePath => start,
+			cairo::PathSegment::CurveTo(..) => continue,
+		};
+		let d: (f64, f64) = (to.0 - at.0, to.1 - at.1);
+		let length = d.0.hypot(d.1);
+		if let Some((a, b)) = on_screen(at, d) {
+			cr.set_dash(dashes, (along + a * length) % period);
+			cr.move_to(at.0 + a * d.0, at.1 + a * d.1);
+			cr.line_to(at.0 + b * d.0, at.1 + b * d.1);
+			cr.stroke()?;
+		}
+		along += length;
+		at = to;
+	}
+	Ok(())
+}
+
+/// The part of the line from `at` along `d` that is on the drawing screen or just beside it, as fractions of `d`.
+fn on_screen(at: (f64, f64), d: (f64, f64)) -> Option<(f64, f64)> {
+	const MARGIN: f64 = 16.0;
+	let (mut a, mut b) = (0.0_f64, 1.0_f64);
+	for (at, d, size) in [(at.0, d.0, SCREEN_WIDTH), (at.1, d.1, SCREEN_HEIGHT)] {
+		let (low, high) = (-MARGIN - at, f64::from(size) + MARGIN - at);
+		if d == 0.0 {
+			if low > 0.0 || high < 0.0 {
+				return None;
+			}
+			continue;
+		}
+		let (t, u) = (low / d, high / d);
+		a = a.max(t.min(u));
+		b = b.min(t.max(u));
+	}
+	(a <= b).then_some((a, b))
+}
+
 /// Paints the shapes in screen pixels on a white background, without smoothing, as the handheld does.
 fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 	let f = f64::from;
@@ -1729,20 +1785,20 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 		rgb(cr, s.color);
 		let width = f64::from(s.pen.0.pixels());
 		cr.set_line_width(width);
-		match s.pen.1 {
-			PenStyle::Solid => cr.set_dash(&[], 0.0),
-			PenStyle::Dotted => cr.set_dash(&[0.0, 3.0 * width], 0.0),
-			PenStyle::Dashed => cr.set_dash(&[3.0 * width, 4.0 * width], 0.0),
-		}
+		let dashes: &[f64] = match s.pen.1 {
+			PenStyle::Solid => &[],
+			PenStyle::Dotted => &[0.0, 3.0 * width],
+			PenStyle::Dashed => &[3.0 * width, 4.0 * width],
+		};
 		match &s.op {
 			DrawOp::Line { x1, y1, x2, y2 } => {
 				cr.move_to(p(*x1), p(*y1));
 				cr.line_to(p(*x2), p(*y2));
-				cr.stroke()?;
+				stroke(cr, dashes)?;
 			}
 			DrawOp::Rect { x, y, w, h } => {
 				cr.rectangle(p(*x), p(*y), f(*w), f(*h));
-				cr.stroke()?;
+				stroke(cr, dashes)?;
 			}
 			DrawOp::FillRect { x, y, w, h } => {
 				cr.rectangle(f(*x), f(*y), f(*w), f(*h));
@@ -1754,7 +1810,7 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 				if matches!(s.op, DrawOp::FillCircle { .. }) {
 					cr.fill()?;
 				} else {
-					cr.stroke()?;
+					stroke(cr, dashes)?;
 				}
 			}
 			DrawOp::Arc {
@@ -1800,7 +1856,7 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 				if fill {
 					cr.fill()?;
 				} else {
-					cr.stroke()?;
+					stroke(cr, dashes)?;
 				}
 			}
 			DrawOp::Poly(points) | DrawOp::FillPoly(points) => {
@@ -1815,7 +1871,7 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 				if matches!(s.op, DrawOp::FillPoly(_)) {
 					cr.fill()?;
 				} else {
-					cr.stroke()?;
+					stroke(cr, dashes)?;
 				}
 			}
 			DrawOp::Text { x, y, text } => {
@@ -2382,6 +2438,31 @@ mod tests {
 		let many = arcs(3.6e6);
 		assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
 		assert!(many == arcs(360.0), "the same pixels as one turn");
+	}
+
+	#[test]
+	fn dashes_off_the_screen_cost_nothing() {
+		let image = |op: DrawOp, n: usize| {
+			let mut canvas = Canvas::new();
+			canvas.apply(&[DrawOp::SetPen(nspire_python::PenSize::Thin, PenStyle::Dashed)]);
+			canvas.apply(&vec![op; n]);
+			render(&canvas).unwrap()
+		};
+		let line = |x1: i32, x2: i32| DrawOp::Line { x1, y1: 50, x2, y2: 50 };
+		let (mut far, mut near) = (image(line(-7000, 7000), 1), image(line(0, 700), 1));
+		let row = |i: &mut cairo::ImageSurface| (0..318).map(|x| pixel(i, x, 50)).collect::<Vec<_>>();
+		assert_eq!(row(&mut far), row(&mut near), "the dashes keep their places");
+		// A circle this large took 1.4 s, on each paint.
+		let start = nspire_test::CpuInstant::now();
+		let circle = DrawOp::Circle {
+			x: 8_000_159,
+			y: 106,
+			r: 8_000_000,
+		};
+		let mut edge = image(circle, 20);
+		assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+		let black = (0..212).filter(|&y| pixel(&mut edge, 159, y) == (0, 0, 0)).count();
+		assert!((90..=150).contains(&black), "{black} of 212 pixels of a dashed edge");
 	}
 
 	#[test]
