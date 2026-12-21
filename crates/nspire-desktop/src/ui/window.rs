@@ -3263,13 +3263,14 @@ impl Window {
 		self.current_tab().and_then(|d| d.path())
 	}
 
-	/// The open tab of the document saved at `path`.
+	/// The open tab of the file `path`, also when it was opened through a link.
 	pub fn tab_for_path(&self, path: &Path) -> Option<DocTab> {
-		self.docs
-			.borrow()
-			.iter()
-			.find(|d| d.path().as_deref() == Some(path))
-			.cloned()
+		self.docs.borrow().iter().find(|d| d.is_file(path)).cloned()
+	}
+
+	/// Whether a tab other than `tab` holds the file `path`.
+	pub fn open_elsewhere(&self, tab: &DocTab, path: &Path) -> bool {
+		self.docs.borrow().iter().any(|d| d != tab && d.is_file(path))
 	}
 
 	/// Open a `.tns` from the computer in a document tab.
@@ -3512,8 +3513,12 @@ impl Window {
 		}
 	}
 
-	/// Save a document to `path` (File ▸ Save As... without the dialog).
+	/// Save a document to `path` (File ▸ Save As... without the dialog). A file that another tab holds is refused, as
+	/// by TI's software: a later Save in that tab would replace this one's work.
 	pub fn save_tab_to(&self, tab: &DocTab, path: &Path) -> Result<(), String> {
+		if self.open_elsewhere(tab, path) {
+			return Err(errors::OPEN_NAME.to_owned());
+		}
 		tab.save_to(path)?;
 		self.remember_recent(path);
 		self.rebuild_docs_menu();

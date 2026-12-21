@@ -703,6 +703,13 @@ pub async fn open_document(w: Window, place: Place) {
 		}
 	};
 	let parsed = gio::spawn_blocking(move || nspire_doc::Document::open(&data).map_err(|e| e.to_string())).await;
+	// A second open of the file may have been faster.
+	if let Place::Computer(p) = &place
+		&& let Some(t) = w.tab_for_path(p)
+	{
+		w.show_tab(&t);
+		return;
+	}
 	match parsed {
 		Ok(Ok(doc)) => {
 			let path = match &place {
@@ -774,12 +781,19 @@ pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
 
 /// File ▸ Save Document (Save As... with `ask`, or when the document has no file yet). `true` once saved.
 pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
-	let path = match tab.path().filter(|_| !ask) {
-		Some(p) => p,
-		None => match choose_save_path(&w, &tab).await {
+	let mut own = tab.path().filter(|_| !ask);
+	let path = loop {
+		let path = match own.take() {
 			Some(p) => p,
-			None => return false,
-		},
+			None => match choose_save_path(&w, &tab).await {
+				Some(p) => p,
+				None => return false,
+			},
+		};
+		if !w.open_elsewhere(&tab, &path) {
+			break path;
+		}
+		dialogs::ask(&w.win, dialogs::WARNING, errors::OPEN_NAME, &["OK"], 0).await;
 	};
 	match w.save_tab_to(&tab, &path) {
 		Ok(()) => true,

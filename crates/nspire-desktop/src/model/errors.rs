@@ -21,6 +21,10 @@ pub const NO_HANDHELD: &str = "No handheld selected... please connect a handheld
 /// The handheld pane when the connectivity layer failed.
 pub const NO_CONNECTIVITY: &str = "Connectivity with TI-Nspire\u{2122} handhelds is unavailable";
 
+/// Save As to a file that is open in another tab.
+pub const OPEN_NAME: &str =
+	"Cannot give a document the same name as an open document. Type a different name for the document you want to save.";
+
 /// The operation that failed; it picks the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {

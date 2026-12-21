@@ -17,6 +17,7 @@ use super::window::{WeakWindow, Window};
 use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python};
 use crate::cas::CasWorker;
 use crate::model::doc::{self as model, Steps};
+use crate::model::files;
 
 /// The Insert items of TI's Page Sorter menus **\[TI\]** (`CardTreeMenu`, `ProblemTreeMenu`).
 const INSERT_ITEMS: &[(&str, &str)] = &[("Page", "win.insert-page"), ("Problem", "win.insert-problem")];
@@ -540,6 +541,11 @@ impl DocTab {
 	/// Where it is saved on the computer.
 	pub fn path(&self) -> Option<PathBuf> {
 		self.path.borrow().clone()
+	}
+
+	/// Whether this is the tab of the file `path`, whatever links name it.
+	pub fn is_file(&self, path: &std::path::Path) -> bool {
+		self.path.borrow().as_deref().is_some_and(|p| files::same(p, path))
 	}
 
 	/// Whether there are unsaved changes.
