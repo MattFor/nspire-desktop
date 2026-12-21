@@ -484,10 +484,19 @@ impl<'a> Translator<'a> {
 		if let [MathNode::List(items)] = args
 			&& ELEMENTWISE.contains(&lower.trim_end_matches('\u{F005}').trim_end_matches("⁻¹"))
 		{
+			// Giac's ceil and floor of a decimal are whole numbers; TI's stay decimal (ceiling({1.5,x}) is {2.,…}).
+			let decimal = |e: &MathNode| {
+				let mut f = false;
+				crate::engine::visit(e, &mut |c| f |= matches!(c, MathNode::Number(Number::Float(_))));
+				f && matches!(lower.as_str(), "floor" | "ceiling" | "int" | "ipart" | "round")
+			};
 			let parts = items
 				.iter()
-				.map(|i| self.call(name, std::slice::from_ref(i)))
-				.collect::<Result<Vec<_>, _>>()?;
+				.map(|i| {
+					let c = self.call(name, std::slice::from_ref(i))?;
+					Ok(if decimal(i) { format!("evalf({c})") } else { c })
+				})
+				.collect::<Result<Vec<_>, CasError>>()?;
 			return Ok(format!("{{{}}}", parts.join(",")));
 		}
 		// Of a matrix, rounding goes element by element and the statistics column by column, each keeping its own
@@ -835,6 +844,15 @@ impl<'a> Translator<'a> {
 				),
 				_ => return Err(CasError::ti(if n < 4 { 930 } else { 940 })),
 			},
+			// Orders above one: the total derivative of the first, with y' put in.
+			"impdif" if n == 4 => {
+				let (x, y) = (&a[1], &a[2]);
+				let k = small_int(&args[3])
+					.filter(|k| (1..=10).contains(k))
+					.ok_or_else(|| CasError::ti(260))?;
+				let first = format!("implicitdiff({},{y},{x})", a[0]);
+				(1..k).fold(first.clone(), |d, _| format!("(diff({d},{x})+diff({d},{y})*{first})"))
+			}
 			"impdif" => format!("implicitdiff({all})"),
 			"avgrc" => {
 				let h = a.get(2).cloned().unwrap_or_else(|| "0.001".into());
@@ -857,6 +875,16 @@ impl<'a> Translator<'a> {
 			"approxrational" => format!("exact({})", arg(0)?),
 			_ if lower == DERIVATIVE || lower == "derivative" || lower == "d" => match n {
 				2 => format!("diff({},{})", arg(0)?, arg(1)?),
+				// An order below zero integrates: d(x^2,x,−1) is x^3/3.
+				3 if matches!(&args[2], MathNode::Prefix { op: PrefixOp::Neg, .. }) => {
+					let MathNode::Prefix { arg: k, .. } = &args[2] else {
+						return Err(CasError::ti(40));
+					};
+					let k = small_int(k)
+						.filter(|k| (1..=20).contains(k))
+						.ok_or_else(|| CasError::ti(260))?;
+					(0..k).fold(arg(0)?, |f, _| format!("integrate({f},{})", a[1]))
+				}
 				3 => format!("diff({},{},{})", arg(0)?, arg(1)?, arg(2)?),
 				_ => return Err(CasError::ti(if n < 2 { 930 } else { 940 })),
 			},
@@ -973,15 +1001,7 @@ fn collect_equations<'n>(n: &'n MathNode, out: &mut Vec<&'n MathNode>) {
 pub(crate) const INTERNAL: &str = "\u{1}";
 
 /// TI built-ins that are neither translated nor our own yet: refused rather than sent as unknown functions.
-const TI_ONLY: &[&str] = &[
-	"getlockinfo",
-	"getlanginfo",
-	"libshortcut",
-	"seqn",
-	"rk23",
-	"getkey",
-	"randsamp",
-];
+const TI_ONLY: &[&str] = &["getlockinfo", "getlanginfo", "seqn", "rk23", "getkey", "randsamp"];
 
 fn is_relation_op(op: BinaryOp) -> bool {
 	matches!(

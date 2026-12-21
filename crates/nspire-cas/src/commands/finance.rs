@@ -248,7 +248,11 @@ pub fn parse_date(x: f64) -> Option<(i64, i64, i64)> {
 		let yy: i64 = digits[2..4].parse().ok()?;
 		(dd, int, yy)
 	};
-	let year = if yy < 50 { 2000 + yy } else { 1900 + yy };
+	date(if yy < 50 { 2000 + yy } else { 1900 + yy }, month, day)
+}
+
+/// The date, when the calendar has it.
+fn date(year: i64, month: i64, day: i64) -> Option<(i64, i64, i64)> {
 	let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
 	let days_in = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 	if !(1..=12).contains(&month) || day < 1 || day > days_in[(month - 1) as usize] {
@@ -266,6 +270,17 @@ fn day_number((y, m, d): (i64, i64, i64)) -> i64 {
 /// `dbd(date1, date2)`: days from `date1` to `date2`.
 pub fn dbd(d1: f64, d2: f64) -> Option<i64> {
 	Some(day_number(parse_date(d2)?) - day_number(parse_date(d1)?))
+}
+
+/// `dbd_MDY({m,d,y},{m,d,y})`, `dbd_DMY({d,m,y},{d,m,y})`.
+pub fn dbd_lists(d1: &[f64], d2: &[f64], day_first: bool) -> Option<i64> {
+	let days = |v: &[f64]| {
+		let [a, b, y] = v else { return None };
+		let (m, d) = if day_first { (*b, *a) } else { (*a, *b) };
+		let whole = |x: f64| (x.fract() == 0.0 && (1.0..=9999.0).contains(&x)).then_some(x as i64);
+		Some(day_number(date(whole(*y)?, whole(m)?, whole(d)?)?))
+	};
+	Some(days(d2)? - days(d1)?)
 }
 
 #[cfg(test)]

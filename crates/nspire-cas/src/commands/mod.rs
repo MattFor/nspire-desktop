@@ -98,6 +98,8 @@ const OWN: &[&str] = &[
 	"eff",
 	"nom",
 	"dbd",
+	"dbd_mdy",
+	"dbd_dmy",
 	"tmpcnv",
 	"δtmpcnv",
 	"r▶pr",
@@ -120,6 +122,7 @@ const OWN: &[&str] = &[
 	"getmode",
 	"getlanginfo",
 	"getlockinfo",
+	"libshortcut",
 	"format",
 	"nderivative",
 	"nfmax",
@@ -229,11 +232,10 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		}
 		"gettype" => {
 			let [a] = args else { return Err(arity(args, 1)) };
-			let t = match a {
-				MathNode::Symbol(name) => host.type_of(name),
-				other => type_name(&host.evaluate(other)?),
+			let MathNode::Symbol(name) = a else {
+				return Err(CasError::ti(140));
 			};
-			Ok(Some(MathNode::Str(t.into())))
+			Ok(Some(MathNode::Str(host.type_of(name).into())))
 		}
 		"getmode" => {
 			let [a] = args else { return Err(arity(args, 1)) };
@@ -250,6 +252,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				.ok_or_else(|| CasError::ti(40))?;
 			Ok(Some(MathNode::int(u64::from(m))))
 		}
+		"libshortcut" => Err(CasError::ti(if args.len() < 2 { 930 } else { 1190 })),
 		"getlanginfo" => Ok(Some(MathNode::Str("en".into()))),
 		// The desktop software's answer ("hh" on a handheld).
 		"getplatform" => Ok(Some(MathNode::Str("dt".into()))),
@@ -406,7 +409,8 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		"getvarinfo" => {
 			match args.first() {
 				None => {}
-				Some(MathNode::Str(_)) => return Err(CasError::Unsupported("getVarInfo of a library".into())),
+				// No library documents are read here.
+				Some(MathNode::Str(_)) => return Err(CasError::ti(1190)),
 				// Reference Guide: getVarInfo(tmp3) is `Argument must be a string`.
 				Some(_) => return Err(CasError::ti(130)),
 			}
@@ -441,7 +445,18 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		_ if lower.starts_with("tvm")
 			|| matches!(
 				lower,
-				"amorttbl" | "bal" | "σint" | "σprn" | "npv" | "irr" | "mirr" | "eff" | "nom" | "dbd"
+				"amorttbl"
+					| "bal"
+					| "σint"
+					| "σprn"
+					| "npv"
+					| "irr"
+					| "mirr"
+					| "eff"
+					| "nom"
+					| "dbd"
+					| "dbd_mdy"
+					| "dbd_dmy"
 			) =>
 		{
 			finance_function(host, lower, args)
@@ -455,6 +470,8 @@ pub(crate) fn command(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Res
 	let lower = name.to_lowercase();
 	match lower.as_str() {
 		"sorta" | "sortd" => lists::sort(host, args, lower == "sorta").map(Some),
+		// Without a hub TI's Get and GetStr end at once and store nothing.
+		"get" | "getstr" => Ok(Some(done())),
 		// No hub is attached: Send only builds its string (eval(…) parts filled in) into iostr.SendAns.
 		"send" => {
 			let mut text = String::new();
@@ -1282,6 +1299,11 @@ fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Resu
 			let [a, b] = args else { return Err(arity(args, 2)) };
 			let (a, b) = (num_arg(host, a)?, num_arg(host, b)?);
 			integer(finance::dbd(a, b).ok_or_else(|| CasError::ti(260))?)
+		}
+		"dbd_mdy" | "dbd_dmy" => {
+			let [a, b] = args else { return Err(arity(args, 2)) };
+			let (a, b) = (num_list(host, a)?, num_list(host, b)?);
+			integer(finance::dbd_lists(&a, &b, lower == "dbd_dmy").ok_or_else(|| CasError::ti(260))?)
 		}
 		_ => return Ok(None),
 	};

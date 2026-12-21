@@ -16,7 +16,7 @@
 //! Rows out of scope, as in the study: no result, draw commands, programs, random numbers, unclear transcripts.
 
 use nspire_cas::{Cas, CasError, GiacCas, locate_giac};
-use nspire_math::format::{AngleMode, Base, CalculationMode, ComplexFormat, DisplaySettings};
+use nspire_math::format::{AngleMode, Base, CalculationMode, ComplexFormat, DisplaySettings, VectorFormat};
 use nspire_math::{BinaryOp, MathNode, Notation, Number, PrintOptions, parse, to_linear_with};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -129,6 +129,12 @@ fn settings_for(ex: &Example) -> DisplaySettings {
 	if text.contains("polar") {
 		s.complex = ComplexFormat::Polar;
 	}
+	if text.contains("cylindrical") {
+		s.vector = VectorFormat::Cylindrical;
+	}
+	if text.contains("spherical") {
+		s.vector = VectorFormat::Spherical;
+	}
 	if text.contains("hex base") {
 		s.base = Base::Hex;
 	}
@@ -160,6 +166,30 @@ fn squeeze(s: &str) -> String {
 		.replace("@n", "n")
 		.replace("@c", "c")
 		.replace("{}", "{_}")
+}
+
+/// Arbitrary constants (`c3`, `n7`) numbered from 1 in the order they appear.
+fn renumber(s: &str) -> String {
+	let mut seen: Vec<String> = Vec::new();
+	let mut out = String::new();
+	let mut rest = s;
+	while let Some(c) = rest.chars().next() {
+		let digits = rest[c.len_utf8()..].chars().take_while(char::is_ascii_digit).count();
+		let starts = !out.ends_with(|p: char| p.is_alphanumeric() || p == '_');
+		if starts && matches!(c, 'c' | 'n') && digits > 0 {
+			let name = &rest[..1 + digits];
+			let k = seen.iter().position(|n| n == name).unwrap_or_else(|| {
+				seen.push(name.into());
+				seen.len() - 1
+			});
+			let _ = write!(out, "{c}{}", k + 1);
+			rest = &rest[1 + digits..];
+		} else {
+			out.push(c);
+			rest = &rest[c.len_utf8()..];
+		}
+	}
+	out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +259,7 @@ struct Row {
 	class: Class,
 }
 
-/// Examples run in one problem: an example that starts from `Ans` continues the previous screenshot of its entry.
+/// Examples run in one problem: an example whose first row uses `Ans` continues the previous screenshot of its entry.
 fn run_group(group: &[&Example], giac: &Path) -> Vec<Row> {
 	let mut cas = GiacCas::with_program(Some(giac.to_path_buf()));
 	let mut checker = GiacCas::with_program(Some(giac.to_path_buf()));
@@ -244,7 +274,10 @@ fn run_group(group: &[&Example], giac: &Path) -> Vec<Row> {
 fn groups(examples: &[Example]) -> Vec<Vec<&Example>> {
 	let mut out: Vec<Vec<&Example>> = Vec::new();
 	for ex in examples {
-		let continues = ex.rows.first().is_some_and(|(i, _)| i.starts_with("Ans"));
+		let continues = ex
+			.rows
+			.first()
+			.is_some_and(|(i, _)| i.split(|c: char| !c.is_alphanumeric()).any(|w| w == "Ans"));
 		match out.last_mut() {
 			Some(g) if continues && g.last().is_some_and(|p| p.entry == ex.entry) => g.push(ex),
 			_ => out.push(vec![ex]),
@@ -270,6 +303,10 @@ fn run_example(ex: &Example, cas: &mut GiacCas, checker: &mut GiacCas) -> Vec<Ro
 				let class = match parse(expected) {
 					Ok(e) if plain(&e) == got => Class::Identical,
 					_ if squeeze(expected) == squeeze(&got) => Class::Identical,
+					// The guide numbers a constant by the examples before it on the calculator that ran them.
+					_ if ex.entry != "*" && renumber(&squeeze(expected)) == renumber(&squeeze(&got)) => {
+						Class::Identical
+					}
 					Ok(e) if floats_close(&plain(&e), &got) || same_value(checker, &e, &o.value, &s) => {
 						Class::RightValue
 					}

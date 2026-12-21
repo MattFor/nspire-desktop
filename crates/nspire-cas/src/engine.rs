@@ -496,6 +496,8 @@ impl GiacCas {
 			let env = Env { vars: &self.vars };
 			match evaluate(&n, &env, s) {
 				Ok(v) => return Ok(v.to_node()),
+				// TI leaves "a">0 as it is.
+				Err(EvalError::Ti { code: 210, .. }) if string_order(&n) => return Ok(n),
 				Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
 				Err(EvalError::NeedsCas) => {}
 			}
@@ -1427,27 +1429,14 @@ impl GiacCas {
 			&& ["nsolve", "fmax", "fmin"].contains(&name.to_lowercase().as_str())
 			&& let [eq, MathNode::Symbol(x)] = args.as_slice()
 		{
-			let (mut lo, mut hi) = (MathNode::int(0), MathNode::int(0));
-			let (mut has_lo, mut has_hi) = (false, false);
-			for c in conds {
-				if let MathNode::Binary { op, lhs, rhs } = c
-					&& matches!(lhs.as_ref(), MathNode::Symbol(v) if v.eq_ignore_ascii_case(x))
-				{
-					match op {
-						BinaryOp::Gt | BinaryOp::Ge => (lo, has_lo) = (rhs.as_ref().clone(), true),
-						BinaryOp::Lt | BinaryOp::Le => (hi, has_hi) = (rhs.as_ref().clone(), true),
-						_ => {}
-					}
-				}
-			}
-			if has_lo || has_hi {
-				let far = |sign: bool| {
-					let big = MathNode::Number(nspire_math::Number::Float(nspire_math::Decimal::new(1u32.into(), 10)));
-					if sign { big } else { MathNode::negate(big) }
-				};
-				let lo = if has_lo { lo } else { far(false) };
-				let hi = if has_hi { hi } else { far(true) };
-				let call = MathNode::call(name, vec![eq.clone(), MathNode::Symbol(x.clone()), lo, hi]);
+			let (lo, hi) = bounds_of(conds, x);
+			if lo.is_some() || hi.is_some() {
+				let big = MathNode::Number(nspire_math::Number::Float(nspire_math::Decimal::new(1u32.into(), 10)));
+				let lo = lo.unwrap_or_else(|| MathNode::negate(big.clone()));
+				let call = MathNode::call(
+					name,
+					vec![eq.clone(), MathNode::Symbol(x.clone()), lo, hi.unwrap_or(big)],
+				);
 				return self.symbolic(&call, s);
 			}
 		}
@@ -3063,8 +3052,35 @@ pub(crate) fn substitute(n: &MathNode, var: &str, value: &MathNode) -> MathNode 
 	}
 }
 
-/// `nDerivative(f,x)|x=a` is `nDerivative(f,x=a)` (the constraint gives the point).
+/// `nDerivative(f,x)|x=a` is `nDerivative(f,x=a)` (the constraint gives the point), and
+/// `nfMin(f,x)|a≤x and x≤b` is `nfMin(f,x,a,b)`.
 fn rewrite_constraint(n: MathNode) -> MathNode {
+	// avgRC(f,x=a,h) and centralDiff(f,x=a,h) are the value at a.
+	if let MathNode::Call { name, args } = &n
+		&& ["avgrc", "centraldiff"].contains(&name.to_lowercase().as_str())
+		&& let Some(at) = args.get(1).filter(|a| is_equation(a))
+		&& let MathNode::Binary { lhs: x, .. } = at
+	{
+		let mut free = args.clone();
+		free[1] = x.as_ref().clone();
+		return MathNode::binary(BinaryOp::With, MathNode::call(name, free), at.clone());
+	}
+	if let MathNode::Binary {
+		op: BinaryOp::With,
+		lhs,
+		rhs,
+	} = &n
+		&& let MathNode::Call { name, args } = lhs.as_ref()
+		&& ["nfmin", "nfmax"].contains(&name.to_lowercase().as_str())
+		&& let [f, x @ MathNode::Symbol(v)] = args.as_slice()
+	{
+		let mut conds = Vec::new();
+		split_and(rhs, &mut conds);
+		let (lo, hi) = bounds_of(&conds, v);
+		if let (Some(lo), Some(hi)) = (lo, hi) {
+			return MathNode::call(name, vec![f.clone(), x.clone(), lo, hi]);
+		}
+	}
 	if let MathNode::Binary {
 		op: BinaryOp::With,
 		lhs,
@@ -3087,6 +3103,24 @@ fn rewrite_constraint(n: MathNode) -> MathNode {
 		return MathNode::call(name, args);
 	}
 	n
+}
+
+/// The lower and upper bound that `conds` put on the variable `x`.
+fn bounds_of(conds: &[&MathNode], x: &str) -> (Option<MathNode>, Option<MathNode>) {
+	let is_x = |n: &MathNode| matches!(n, MathNode::Symbol(v) if v.eq_ignore_ascii_case(x));
+	let (mut lo, mut hi) = (None, None);
+	for c in conds {
+		let MathNode::Binary { op, lhs, rhs } = c else { continue };
+		let (bound, below) = match op {
+			BinaryOp::Gt | BinaryOp::Ge if is_x(lhs) => (rhs, true),
+			BinaryOp::Lt | BinaryOp::Le if is_x(lhs) => (rhs, false),
+			BinaryOp::Gt | BinaryOp::Ge if is_x(rhs) => (lhs, false),
+			BinaryOp::Lt | BinaryOp::Le if is_x(rhs) => (lhs, true),
+			_ => continue,
+		};
+		*(if below { &mut lo } else { &mut hi }) = Some(bound.as_ref().clone());
+	}
+	(lo, hi)
 }
 
 /// Entries whose complex results are wanted even in Real mode.
@@ -3314,6 +3348,22 @@ fn string_for_variable(n: &MathNode) -> bool {
 		found |= args.iter().skip(1).take(vars).any(|a| not_a_name(a, solver));
 	});
 	found
+}
+
+/// An inequality of one string and one number.
+fn string_order(n: &MathNode) -> bool {
+	let MathNode::Binary {
+		op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
+		lhs,
+		rhs,
+	} = n
+	else {
+		return false;
+	};
+	matches!(
+		(lhs.as_ref(), rhs.as_ref()),
+		(MathNode::Str(_), MathNode::Number(_)) | (MathNode::Number(_), MathNode::Str(_))
+	)
 }
 
 /// A string, or with `numbers` a number, where a variable belongs (`solve(x=1,2)`, `solve({x+y=2},{1,2})`).

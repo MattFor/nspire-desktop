@@ -938,6 +938,31 @@ fn stored_variable_and_percent_as_ti() {
 /// Defect row 46: angle() of a string failed while Giac worked in radians, and later trig entries stayed in
 /// radians. The mode goes to Giac again after any failed request.
 #[test]
+fn points_bounds_and_orders_as_ti() {
+	let s = DisplaySettings::default();
+	session(
+		&s,
+		&[
+			("dbd_MDY({1,1,2024},{3,1,2024})", "60"),
+			("dbd_DMY({1,1,2024},{1,3,2024})", "60"),
+			("dbd_DMY({1,1,2024},{31,2,2024})", "Error: Domain error"),
+			("nfMin(0.5*x^3-x-2,x)|-5≤x≤5", "-5."),
+			("avgRC(x^2,x=3,0.1)", "6.1"),
+			("centralDiff(x^3,x=2)", "12."),
+			("derivative(x^2,x,-1)", "x^3/3"),
+			("impDif(x^2+y^2=100,x,y,2)", "-x^2/y^3-1/y"),
+			("ceiling({-1.5,2.1,x})", "{-1.,3.,-floor(-x)}"),
+			("\"a\">0", "\"a\">0"),
+			("getType(1.5)", "Error: Argument must be a variable name."),
+			("getVarInfo(\"tmp3\")", "Error: Library document not found"),
+			("libShortcut(\"linalg2\",\"la\")", "Error: Library document not found"),
+			("Get lightval", "Done"),
+			("lightval", "lightval"),
+		],
+	);
+}
+
+#[test]
 fn degree_mode_survives_a_failed_angle() {
 	session(
 		&degrees(),
