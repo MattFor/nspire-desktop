@@ -1142,3 +1142,95 @@ fn parabola_pieces_reach_the_edges_of_any_box() {
 			.all(|q| q.is_finite())
 	);
 }
+
+/// The graph of `f` from `lo` to `hi`, a corner every tenth of a unit.
+fn graph(f: impl Fn(f64) -> f64 + Send + Sync + 'static, lo: f64, hi: f64) -> Graph {
+	let n = ((hi - lo) * 10.0).round() as usize;
+	let corners = (0..=n).map(|k| lo + (hi - lo) * k as f64 / n as f64);
+	let pieces = vec![corners.map(|x| Pt::new(x, f(x))).collect()];
+	Graph {
+		f: std::sync::Arc::new(f),
+		pieces,
+	}
+}
+
+#[test]
+fn points_and_tangents_follow_a_graph() {
+	let mut f = Figure::new();
+	let g = f.add(Def::Graph(graph(|x| x * x / 4.0, -8.0, 8.0))).unwrap();
+	let p = f.add(Def::PointOn { on: g, t: 2.0 }).unwrap();
+	let t = f.add(Def::Tangent { to: g, at: p }).unwrap();
+	let shapes = f.shapes();
+	assert_eq!(shapes[p], Some(Shape::Point(Pt::new(2.0, 1.0))));
+	let Some(Shape::Line(a, b)) = shapes[t] else { panic!() };
+	assert!((b - a).unit().unwrap().dist(Pt::new(1.0, 1.0).unit().unwrap()) < 1e-9);
+	// Dragged, the point stays on the graph and the tangent goes with it.
+	assert!(f.move_point(p, Pt::new(-4.0, 4.0)));
+	let shapes = f.shapes();
+	let Some(Shape::Point(q)) = shapes[p] else { panic!() };
+	assert!(
+		q.dist(Pt::new(-4.0, 4.0)) < 0.01 && (q.y - q.x * q.x / 4.0).abs() < 1e-12,
+		"{q:?}"
+	);
+	// A locus over the graph: the point's mirror image across a segment's middle.
+	let o = f.add(Def::Point(Pt::new(0.0, 0.0))).unwrap();
+	let s = f.add(Def::Segment(o, p)).unwrap();
+	let m = f.add(Def::Midpoint(s)).unwrap();
+	let l = f.add(Def::Locus { driver: p, traced: m }).unwrap();
+	let Some(Shape::Polygon(v)) = f.shapes()[l].clone() else {
+		panic!()
+	};
+	assert!(v.iter().all(|q| (q.y - q.x * q.x / 2.0).abs() < 1e-9));
+	// A tangent needs a round object or a graph.
+	assert!(f.add(Def::Tangent { to: s, at: p }).is_err());
+}
+
+#[test]
+fn graphs_cross_graphs_lines_and_circles() {
+	let near = |v: Vec<Pt>, want: &[(f64, f64)]| {
+		assert_eq!(v.len(), want.len(), "{v:?}");
+		for (p, w) in v.iter().zip(want) {
+			assert!(p.dist(Pt::new(w.0, w.1)) < 1e-6, "{p:?} is not {w:?}");
+		}
+	};
+	let any = Shape::Point(Pt::new(0.0, 0.0));
+	let parabola = graph(|x| x * x, -3.05, 3.02);
+	let line = graph(|x| x + 2.0, -5.0, 5.0);
+	near(crossings(&parabola, &any, Some(&line)), &[(-1.0, 1.0), (2.0, 4.0)]);
+	let at = |y: f64| Shape::Line(Pt::new(0.0, y), Pt::new(1.0, y));
+	near(crossings(&parabola, &at(2.25), None), &[(-1.5, 2.25), (1.5, 2.25)]);
+	// Touching, between two corners.
+	near(crossings(&parabola, &at(0.0), None), &[(0.0, 0.0)]);
+	near(crossings(&parabola, &at(-0.1), None), &[]);
+	// A segment ends before the second crossing; a vertical line crosses once.
+	near(
+		crossings(
+			&parabola,
+			&Shape::Segment(Pt::new(-2.0, 2.25), Pt::new(0.0, 2.25)),
+			None,
+		),
+		&[(-1.5, 2.25)],
+	);
+	near(
+		crossings(&parabola, &Shape::Line(Pt::new(1.23, 0.0), Pt::new(1.23, 1.0)), None),
+		&[(1.23, 1.5129)],
+	);
+	let circle = Shape::Circle {
+		centre: Pt::new(0.0, 1.0),
+		radius: 1.0,
+	};
+	near(
+		crossings(&parabola, &circle, None),
+		&[(-1.0, 1.0), (0.0, 0.0), (1.0, 1.0)],
+	);
+	// The sign change at a pole is no crossing.
+	near(crossings(&graph(|x| 1.0 / (x - 0.55), -3.0, 3.0), &at(0.0), None), &[]);
+	// Through a figure, on either side of the pair.
+	let mut f = Figure::new();
+	let g = f.add(Def::Graph(parabola)).unwrap();
+	let o = f.add(Def::Point(Pt::new(0.0, 1.0))).unwrap();
+	let c = f.add(Def::CircleRadius { centre: o, radius: 1.0 }).unwrap();
+	let i = f.add(Def::Intersection { a: c, b: g, index: 2 }).unwrap();
+	let Some(Shape::Point(p)) = f.shapes()[i] else { panic!() };
+	assert!(p.dist(Pt::new(1.0, 1.0)) < 1e-6);
+}

@@ -318,15 +318,58 @@ fn graph_colour(stored: u32, fg: &gdk::RGBA) -> gdk::RGBA {
 /// Farther than this from the widget, in pixels, cairo's fixed-point coordinates no longer hold a curve.
 const FAR: f64 = 1e6;
 
-/// The widget pixel of page point `p` when the page's top left corner is `view`.
-fn px(view: [f64; 2], p: Pt) -> (f64, f64) {
-	((p.x - view[0]) * K, (view[1] - p.y) * K)
+/// How page units lie on the widget: the page point at its top left corner, and the pixels a unit takes each way.
+#[derive(Clone, Copy, Debug)]
+struct Map {
+	origin: [f64; 2],
+	kx: f64,
+	ky: f64,
 }
 
+impl Map {
+	/// A Geometry page's, whose scale is fixed.
+	fn page(origin: [f64; 2]) -> Map {
+		Map { origin, kx: K, ky: K }
+	}
+
+	/// The widget pixel of page point `p`.
+	fn px(self, p: Pt) -> (f64, f64) {
+		((p.x - self.origin[0]) * self.kx, (self.origin[1] - p.y) * self.ky)
+	}
+
+	/// The page point of a widget pixel.
+	fn at(self, x: f64, y: f64) -> Pt {
+		Pt::new(self.origin[0] + x / self.kx, self.origin[1] - y / self.ky)
+	}
+
+	/// Pixels a page unit, for distances.
+	fn k(self) -> f64 {
+		(self.kx * self.ky).sqrt()
+	}
+}
+
+/// Puts an arc of a circle on cairo's path: from `start` by `sweep` radians, counter-clockwise when positive.
+fn arc_path(cr: &gtk::cairo::Context, map: Map, centre: Pt, radius: f64, (start, sweep): (f64, f64)) {
+	let (x, y) = map.px(centre);
+	let _ = cr.save();
+	cr.translate(x, y);
+	// y grows downwards on screen: angles turn the other way.
+	cr.scale(map.kx, map.ky);
+	if sweep >= 0.0 {
+		cr.arc_negative(0.0, 0.0, radius, -start, -(start + sweep));
+	} else {
+		cr.arc(0.0, 0.0, radius, -start, -(start + sweep));
+	}
+	let _ = cr.restore();
+}
+
+/// A whole circle's start and sweep.
+const ROUND: (f64, f64) = (0.0, std::f64::consts::TAU);
+
 /// Puts a closed path through corners `v` on cairo's path, in widget pixels.
-fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], view: [f64; 2]) {
+fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], map: Map) {
 	for (k, p) in v.iter().enumerate() {
-		let (x, y) = px(view, *p);
+		let (x, y) = map.px(*p);
 		if k == 0 {
 			cr.move_to(x, y);
 		} else {
@@ -345,10 +388,10 @@ fn distance(figure: &Figure, shapes: &[Option<Shape>], i: Id, s: &Shape, at: Pt)
 }
 
 /// Puts open pieces through corners `v` on cairo's path, in widget pixels.
-fn curve_path(cr: &gtk::cairo::Context, pieces: &[Vec<Pt>], view: [f64; 2]) {
+fn curve_path(cr: &gtk::cairo::Context, pieces: &[Vec<Pt>], map: Map) {
 	for v in pieces {
 		for (k, p) in v.iter().enumerate() {
-			let (x, y) = px(view, *p);
+			let (x, y) = map.px(*p);
 			if k == 0 {
 				cr.move_to(x, y);
 			} else {
@@ -358,16 +401,16 @@ fn curve_path(cr: &gtk::cairo::Context, pieces: &[Vec<Pt>], view: [f64; 2]) {
 	}
 }
 
-/// Puts conic `c` on cairo's path as its exact curve, in widget pixels of a `w` × `h` widget showing the page from
-/// `view`: an ellipse as the unit circle under a transform, the parabola as one Bézier piece per stretch inside the
+/// Puts conic `c` on cairo's path as its exact curve, in widget pixels of a `w` × `h` widget showing the page
+/// as `map` says: an ellipse as the unit circle under a transform, the parabola as one Bézier piece per stretch inside the
 /// widget, a hyperbola's branches as short chords out past the widget. `false` when cairo cannot hold the curve;
 /// the path is then unchanged.
-fn conic_path(cr: &gtk::cairo::Context, c: Conic, view: [f64; 2], w: f64, h: f64) -> bool {
+fn conic_path(cr: &gtk::cairo::Context, c: Conic, map: Map, w: f64, h: f64) -> bool {
 	match c {
 		Conic::Ellipse { centre, u, v } => {
-			let (x, y) = px(view, centre);
+			let (x, y) = map.px(centre);
 			// y grows downwards on screen.
-			let m = gtk::cairo::Matrix::new(u.x * K, -u.y * K, v.x * K, -v.y * K, x, y);
+			let m = gtk::cairo::Matrix::new(u.x * map.kx, -u.y * map.ky, v.x * map.kx, -v.y * map.ky, x, y);
 			let det = m.xx() * m.yy() - m.xy() * m.yx();
 			let far = [m.xx(), m.yx(), m.xy(), m.yy(), x, y]
 				.iter()
@@ -385,9 +428,8 @@ fn conic_path(cr: &gtk::cairo::Context, c: Conic, view: [f64; 2], w: f64, h: f64
 		}
 		Conic::Parabola { focus, vertex } => {
 			// The widget in page units, with room for a thick line.
-			let page = |x: f64, y: f64| Pt::new(view[0] + x / K, view[1] - y / K);
-			let pieces = parabola_pieces(focus, vertex, page(-10.0, h + 10.0), page(w + 10.0, -10.0));
-			let pieces: Vec<[(f64, f64); 3]> = pieces.iter().map(|q| q.map(|p| px(view, p))).collect();
+			let pieces = parabola_pieces(focus, vertex, map.at(-10.0, h + 10.0), map.at(w + 10.0, -10.0));
+			let pieces: Vec<[(f64, f64); 3]> = pieces.iter().map(|q| q.map(|p| map.px(p))).collect();
 			if pieces
 				.iter()
 				.flatten()
@@ -415,17 +457,17 @@ fn conic_path(cr: &gtk::cairo::Context, c: Conic, view: [f64; 2], w: f64, h: f64
 				(w + 10.0, h + 10.0),
 			]
 			.iter()
-			.map(|&(x, y)| Pt::new(view[0] + x / K, view[1] - y / K).dist(centre))
+			.map(|&(x, y)| map.at(x, y).dist(centre))
 			.fold(0.0, f64::max);
 			let pieces = hyperbola_pieces(centre, u, v, reach);
 			if pieces.is_empty()
 				|| pieces.iter().flatten().any(|p| {
-					let (x, y) = px(view, *p);
+					let (x, y) = map.px(*p);
 					!(x.abs() <= FAR && y.abs() <= FAR)
 				}) {
 				return false;
 			}
-			curve_path(cr, &pieces, view);
+			curve_path(cr, &pieces, map);
 			true
 		}
 	}
@@ -771,23 +813,23 @@ impl GeometryView {
 		self.index.borrow().get(&id).and_then(|&i| page.objects.get(i))
 	}
 
-	fn view(&self) -> [f64; 2] {
-		self.page.borrow().as_ref().and_then(|p| p.view).unwrap_or([0.0, 0.0])
+	fn map(&self) -> Map {
+		Map::page(self.page.borrow().as_ref().and_then(|p| p.view).unwrap_or([0.0, 0.0]))
 	}
 
 	/// The widget pixel of a page point.
 	pub fn px_of(&self, p: Pt) -> (f64, f64) {
-		px(self.view(), p)
+		self.map().px(p)
 	}
 
 	/// The page point of a widget pixel.
 	pub fn page_at(&self, x: f64, y: f64) -> Pt {
-		let [vx, vy] = self.view();
-		Pt::new(vx + x / K, vy - y / K)
+		self.map().at(x, y)
 	}
 
 	fn draw(&self, cr: &gtk::cairo::Context) {
-		let (k, hh) = (K, HH);
+		let (map, hh) = (self.map(), HH);
+		let k = map.k();
 		let fg = self.area.color();
 		let page = self.page.borrow();
 		let Some(page) = page.as_ref() else { return };
@@ -807,7 +849,6 @@ impl GeometryView {
 		set(&fg, 1.0);
 		cr.set_line_width(hh);
 		for s in self.trail.borrow().iter() {
-			let view = self.view();
 			cr.new_sub_path();
 			match s {
 				Shape::Point(p) => {
@@ -817,7 +858,7 @@ impl GeometryView {
 				}
 				Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
 					// Lines and rays out past the widget, as the figure draws them.
-					let span = (w + h) / K / a.dist(*b).max(1e-9);
+					let span = (w + h) / k / a.dist(*b).max(1e-9);
 					let (lo, hi) = match s {
 						Shape::Line(..) => (-span, span + 1.0),
 						Shape::Ray(..) => (0.0, span + 1.0),
@@ -827,26 +868,15 @@ impl GeometryView {
 					cr.move_to(x0, y0);
 					cr.line_to(x1, y1);
 				}
-				Shape::Circle { centre, radius } => {
-					let (x, y) = self.px_of(*centre);
-					cr.arc(x, y, radius * K, 0.0, std::f64::consts::TAU);
-				}
+				Shape::Circle { centre, radius } => arc_path(cr, map, *centre, *radius, ROUND),
 				Shape::Arc {
 					centre,
 					radius,
 					start,
 					sweep,
-				} => {
-					let (x, y) = self.px_of(*centre);
-					let (from, to) = (-start, -(start + sweep));
-					if *sweep >= 0.0 {
-						cr.arc_negative(x, y, radius * K, from, to);
-					} else {
-						cr.arc(x, y, radius * K, from, to);
-					}
-				}
-				Shape::Polygon(v) => polygon_path(cr, v, view),
-				Shape::Curve(pieces) => curve_path(cr, pieces, view),
+				} => arc_path(cr, map, *centre, *radius, (*start, *sweep)),
+				Shape::Polygon(v) => polygon_path(cr, v, map),
+				Shape::Curve(pieces) => curve_path(cr, pieces, map),
 			}
 			let _ = cr.stroke();
 		}
@@ -908,9 +938,8 @@ impl GeometryView {
 						}
 					}
 					Shape::Circle { centre, radius } => {
-						let (x, y) = self.px_of(*centre);
 						cr.new_sub_path();
-						cr.arc(x, y, radius * k, 0.0, std::f64::consts::TAU);
+						arc_path(cr, map, *centre, *radius, ROUND);
 						let _ = cr.stroke();
 					}
 					Shape::Arc {
@@ -919,27 +948,21 @@ impl GeometryView {
 						start,
 						sweep,
 					} => {
-						let (x, y) = self.px_of(*centre);
-						// y grows downwards on screen: angles turn the other way.
 						cr.new_sub_path();
-						if *sweep >= 0.0 {
-							cr.arc_negative(x, y, radius * k, -start, -(start + sweep));
-						} else {
-							cr.arc(x, y, radius * k, -start, -(start + sweep));
-						}
+						arc_path(cr, map, *centre, *radius, (*start, *sweep));
 						let _ = cr.stroke();
 						// A directed angle's mark ends in an arrow, as in TI.
 						if o.constructor == "dirangle_ca" {
 							let end = start + sweep;
-							let (ex, ey) = (x + radius * k * end.cos(), y - radius * k * end.sin());
+							let (ex, ey) = map.px(*centre + Pt::new(end.cos(), end.sin()) * *radius);
 							arrow(ex, ey, (-end.cos()).atan2(-end.sin()));
 						}
 					}
 					Shape::Polygon(v) => {
 						// Conics are drawn as exact curves; their corners only when cairo cannot take the curve.
 						let conic = figure.conic(i, &shapes);
-						if !conic.is_some_and(|c| conic_path(cr, c, self.view(), w, h)) {
-							polygon_path(cr, v, self.view());
+						if !conic.is_some_and(|c| conic_path(cr, c, map, w, h)) {
+							polygon_path(cr, v, map);
 						}
 						// A fill flips bit 8, not 16; above 24 bits (TI's 268435199) it is no fill. A parabola has none.
 						let fill = o.fill.filter(|f| *f <= 0xFF_FFFF).map(|f| f ^ 0x100);
@@ -954,8 +977,8 @@ impl GeometryView {
 					}
 					Shape::Curve(pieces) => {
 						let conic = figure.conic(i, &shapes);
-						if !conic.is_some_and(|c| conic_path(cr, c, self.view(), w, h)) {
-							curve_path(cr, pieces, self.view());
+						if !conic.is_some_and(|c| conic_path(cr, c, map, w, h)) {
+							curve_path(cr, pieces, map);
 						}
 						let _ = cr.stroke();
 					}
@@ -991,7 +1014,7 @@ impl GeometryView {
 				cr.close_path();
 			} else if self.tool.get() == Tool::Circle {
 				cr.new_sub_path();
-				cr.arc(x, y, (px - x).hypot(py - y), 0.0, std::f64::consts::TAU);
+				arc_path(cr, map, p, p.dist(map.at(px, py)), ROUND);
 			} else {
 				cr.move_to(x, y);
 				cr.line_to(px, py);
@@ -1278,7 +1301,7 @@ impl GeometryView {
 	/// The shown object under widget pixel `(x, y)` (TI id): a point first, then an outline, then a filled shape.
 	fn hit(&self, x: f64, y: f64, points_only: bool) -> Option<u32> {
 		let at = self.page_at(x, y);
-		let k = K;
+		let k = self.map().k();
 		let figure = self.figure.borrow();
 		let shapes = figure.shapes();
 		let ti = self.ti.borrow();
@@ -1320,6 +1343,7 @@ impl GeometryView {
 	/// line through it, as in [`Self::hit`].
 	fn hit_fitting(&self, x: f64, y: f64, want: Takes) -> Option<u32> {
 		let at = self.page_at(x, y);
+		let k = self.map().k();
 		let figure = self.figure.borrow();
 		let shapes = figure.shapes();
 		let ti = self.ti.borrow();
@@ -1334,7 +1358,7 @@ impl GeometryView {
 				(
 					t,
 					!matches!(s, Shape::Point(_)),
-					distance(&figure, &shapes, i, s, at) * K,
+					distance(&figure, &shapes, i, s, at) * k,
 				)
 			})
 			.filter(|(_, _, d)| *d <= NEAR)
@@ -2337,7 +2361,7 @@ mod tests {
 		let s = ImageSurface::create(Format::ARgb32, 4, 4).unwrap();
 		let cr = Context::new(&s).unwrap();
 		cr.scale(z, z);
-		assert!(conic_path(&cr, c, view, W, H));
+		assert!(conic_path(&cr, c, Map::page(view), W, H));
 		let path = cr.copy_path_flat().unwrap();
 		path.iter()
 			.filter_map(|seg| match seg {
@@ -2350,7 +2374,7 @@ mod tests {
 
 	/// How far widget pixel `q` is from conic `c`, in page units (an upper bound).
 	fn off(c: Conic, view: [f64; 2], q: (f64, f64)) -> f64 {
-		let p = Pt::new(view[0] + q.0 / K, view[1] - q.1 / K);
+		let p = Map::page(view).at(q.0, q.1);
 		match c {
 			Conic::Ellipse { centre, u, v } => {
 				// Back onto the unit circle, then the point of the ellipse at that angle.
@@ -2424,7 +2448,7 @@ mod tests {
 			for side in [1.0, -1.0] {
 				for k in -20_000..=20_000 {
 					let s = f64::from(k) / 1000.0;
-					let (x, y) = px(view, centre + u * (side * s.cosh()) + v * s.sinh());
+					let (x, y) = Map::page(view).px(centre + u * (side * s.cosh()) + v * s.sinh());
 					if (0.0..=W).contains(&x) && (0.0..=H).contains(&y) {
 						crossed += 1;
 						let near = lines.iter().map(|l| l.distance(Pt::new(x, y)));
@@ -2499,7 +2523,7 @@ mod tests {
 				let axis = (focus - vertex).unit().unwrap();
 				for k in -200_000..=200_000 {
 					let s = f64::from(k) / 100.0;
-					let (x, y) = px(view, vertex + axis.perp() * s + axis * (s * s / (4.0 * fp)));
+					let (x, y) = Map::page(view).px(vertex + axis.perp() * s + axis * (s * s / (4.0 * fp)));
 					if (0.0..=W).contains(&x) && (0.0..=H).contains(&y) {
 						crossed += 1;
 						let near = lines.iter().map(|l| l.distance(Pt::new(x, y)));
@@ -2543,7 +2567,7 @@ mod tests {
 			},
 		];
 		for c in bad {
-			assert!(!conic_path(&cr, c, VIEW, W, H), "{c:?}");
+			assert!(!conic_path(&cr, c, Map::page(VIEW), W, H), "{c:?}");
 		}
 		for c in [
 			Conic::Parabola {
@@ -2579,10 +2603,10 @@ mod tests {
 				v: Pt::new(0.0, 1.0),
 			},
 		] {
-			conic_path(&cr, c, VIEW, W, H);
+			conic_path(&cr, c, Map::page(VIEW), W, H);
 		}
-		conic_path(&cr, conics()[0], [n, 1e300], W, H);
-		conic_path(&cr, conics()[4], [n, 1e300], W, H);
+		conic_path(&cr, conics()[0], Map::page([n, 1e300]), W, H);
+		conic_path(&cr, conics()[4], Map::page([n, 1e300]), W, H);
 		assert!(cr.copy_path_flat().unwrap().iter().all(|seg| match seg {
 			PathSegment::MoveTo((x, y)) | PathSegment::LineTo((x, y)) => x.is_finite() && y.is_finite(),
 			_ => true,
@@ -2615,8 +2639,11 @@ mod tests {
 					let shapes = f.shapes();
 					for &i in &ids {
 						let Some(Shape::Polygon(v)) = &shapes[i] else { panic!() };
-						if !(smooth && f.conic(i, &shapes).is_some_and(|c| conic_path(&cr, c, VIEW, W, H))) {
-							polygon_path(&cr, v, VIEW);
+						if !(smooth
+							&& f.conic(i, &shapes)
+								.is_some_and(|c| conic_path(&cr, c, Map::page(VIEW), W, H)))
+						{
+							polygon_path(&cr, v, Map::page(VIEW));
 						}
 						cr.stroke().unwrap();
 					}

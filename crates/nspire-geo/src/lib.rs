@@ -5,8 +5,10 @@
 //! Coordinates are TI's figure coordinates: page units, y up. Geometry pages draw with it; `nspire-doc` maps TI's
 //! saved constructions onto it.
 
+mod graph;
 mod shape;
 
+pub use graph::{Graph, crossings};
 pub use shape::{EPS, Pt, Shape, circumcircle, intersect};
 
 use std::f64::consts::TAU;
@@ -19,6 +21,8 @@ pub type Id = usize;
 pub enum Def {
 	/// A free point.
 	Point(Pt),
+	/// A function's graph in the page's analytic window. A point on it is at `t` its x, page units.
+	Graph(Graph),
 	/// A point on an object at position `t` ([`Shape::at`]).
 	PointOn {
 		/// The object.
@@ -57,9 +61,9 @@ pub enum Def {
 	},
 	/// The vector from a point to another.
 	Vector(Id, Id),
-	/// The tangent to a circle or arc at a point on it.
+	/// The tangent to a circle, an arc or a graph at a point on it.
 	Tangent {
-		/// The circle or arc.
+		/// The circle, arc or graph.
 		to: Id,
 		/// The point.
 		at: Id,
@@ -310,7 +314,7 @@ impl Def {
 	fn needs(&self) -> Vec<(Id, Need)> {
 		use Need::{Any, Point as P, Round, Segment as Seg, Straight};
 		match self {
-			Def::Point(_) => Vec::new(),
+			Def::Point(_) | Def::Graph(_) => Vec::new(),
 			Def::Locus { driver, traced } => vec![(*driver, P), (*traced, P)],
 			Def::PointOn { on, .. } => vec![(*on, Any)],
 			Def::Intersection { a, b, .. } => vec![(*a, Any), (*b, Any)],
@@ -393,6 +397,10 @@ impl Def {
 			Def::Circle { .. } | Def::CircleRadius { .. } | Def::CircleSeg { .. } | Def::Arc(..)
 		)
 	}
+
+	fn is_graph(&self) -> bool {
+		matches!(self, Def::Graph(_))
+	}
 }
 
 /// Why an object cannot be added.
@@ -444,7 +452,7 @@ impl Figure {
 			let parent = self.kind(id).ok_or(Error::NoObject(id))?;
 			let fits = match need {
 				Need::Point => parent.is_point(),
-				Need::Round => parent.is_round(),
+				Need::Round => parent.is_round() || self.graph(id).is_some(),
 				Need::Straight => parent.is_straight(),
 				Need::Segment => matches!(parent, Def::Segment(..)),
 				Need::Any => true,
@@ -465,7 +473,10 @@ impl Figure {
 			Def::RegularPolygon { sides, step, .. } => *sides >= 3 && (1..*sides).contains(step) && distinct(2),
 			// One of them straight or round: two polygons would cross every side with every side.
 			Def::Intersection { a, b, .. } => {
-				let path = |id: Id| self.kind(id).is_some_and(|d| d.is_straight() || d.is_round());
+				let path = |id: Id| {
+					self.kind(id)
+						.is_some_and(|d| d.is_straight() || d.is_round() || d.is_graph())
+				};
 				a != b && (path(*a) || path(*b))
 			}
 			Def::Locus { driver, traced } => driver < traced && matches!(self.get(*driver), Some(Def::PointOn { .. })),
@@ -486,6 +497,7 @@ impl Figure {
 			| Def::Tangent { .. }
 			| Def::CircleRadius { .. }
 			| Def::Point(_)
+			| Def::Graph(_)
 			| Def::Perpendicular { .. }
 			| Def::Parallel { .. }
 			| Def::PerpBisector(_)
@@ -528,12 +540,56 @@ impl Figure {
 		for def in &self.objects {
 			let s = match def {
 				Some(Def::Locus { driver, traced }) => self.locus(*driver, *traced, &out, &mut budget),
-				Some(d) => charged(d, &out, &mut budget),
+				Some(d) => self.charged(d, &out, &mut budget),
 				None => None,
 			};
 			out.push(s);
 		}
 		out
+	}
+
+	/// The graph that object `id` is.
+	fn graph(&self, id: Id) -> Option<&Graph> {
+		match self.get(id)? {
+			Def::Graph(g) => Some(g),
+			_ => None,
+		}
+	}
+
+	/// [`charged`], with what hangs on a graph worked out from its function, not from its corners.
+	fn charged(&self, def: &Def, out: &[Option<Shape>], budget: &mut usize) -> Option<Shape> {
+		let (on, graph) = match def {
+			Def::PointOn { on: a, .. } | Def::Tangent { to: a, .. } => (*a, self.graph(*a)),
+			Def::Intersection { a, b, .. } => (*a, self.graph(*a).or(self.graph(*b))),
+			_ => (0, None),
+		};
+		let Some(g) = graph else {
+			return charged(def, out, budget);
+		};
+		match def {
+			Def::PointOn { t, .. } => g.at(*t).map(Shape::Point),
+			Def::Intersection { b, index, .. } => self.meet(on, *b, out, budget).get(*index).copied().map(Shape::Point),
+			Def::Tangent { at, .. } => {
+				let p = point(out, *at)?;
+				Some(Shape::Line(p, p + g.direction(p.x)?))
+			}
+			_ => None,
+		}
+	}
+
+	/// Where objects `a` and `b` cross, one of them a graph, from left to right.
+	fn meet(&self, a: Id, b: Id, out: &[Option<Shape>], budget: &mut usize) -> Vec<Pt> {
+		let (graph, other) = if self.graph(a).is_some() { (a, b) } else { (b, a) };
+		let (Some(g), Some(Some(s))) = (self.graph(graph), out.get(other)) else {
+			return Vec::new();
+		};
+		// Each corner of the graph costs some evaluations of its function.
+		let Some(left) = budget.checked_sub(g.corners().saturating_mul(4)) else {
+			*budget = 0;
+			return Vec::new();
+		};
+		*budget = left;
+		crossings(g, s, self.graph(other))
 	}
 
 	/// A locus: point `traced` worked out again with `driver` at each of [`LOCUS_POINTS`] places on its path.
@@ -543,7 +599,12 @@ impl Figure {
 		};
 		let path = out.get(*on)?.as_ref()?;
 		let n = LOCUS_POINTS;
+		let graph = self.graph(*on);
 		let ts: Vec<f64> = match path {
+			Shape::Curve(_) => {
+				let (lo, hi) = graph?.span()?;
+				(0..n).map(|k| lo + (hi - lo) * k as f64 / (n - 1) as f64).collect()
+			}
 			Shape::Circle { .. } => (0..n).map(|k| TAU * k as f64 / n as f64).collect(),
 			Shape::Segment(..) => (0..n).map(|k| k as f64 / (n - 1) as f64).collect(),
 			_ => return None,
@@ -558,12 +619,12 @@ impl Figure {
 		let mut tmp = out[..=traced].to_vec();
 		let mut pts = Vec::with_capacity(n);
 		for t in ts {
-			tmp[driver] = path.at(t).map(Shape::Point);
+			tmp[driver] = graph.map_or_else(|| path.at(t), |g| g.at(t)).map(Shape::Point);
 			for j in driver + 1..=traced {
 				tmp[j] = match &self.objects[j] {
 					Some(Def::Locus { .. }) | None => None,
 					Some(d) => {
-						let s = charged(d, &tmp, budget);
+						let s = self.charged(d, &tmp, budget);
 						if *budget == 0 {
 							return None;
 						}
@@ -575,7 +636,7 @@ impl Figure {
 				pts.push(p);
 			}
 		}
-		if matches!(path, Shape::Segment(..)) {
+		if matches!(path, Shape::Segment(..) | Shape::Curve(_)) {
 			let back: Vec<Pt> = pts
 				.iter()
 				.rev()
@@ -602,9 +663,10 @@ impl Figure {
 			}
 			_ => return false,
 		};
-		let Some((t, _)) = self.shapes().get(on).cloned().flatten().and_then(|s| s.project(to)) else {
+		let Some((t, at)) = self.shapes().get(on).cloned().flatten().and_then(|s| s.project(to)) else {
 			return false;
 		};
+		let t = if self.graph(on).is_some() { at.x } else { t };
 		self.objects[id] = Some(Def::PointOn { on, t });
 		true
 	}
@@ -1103,6 +1165,7 @@ fn charged(def: &Def, s: &[Option<Shape>], budget: &mut usize) -> Option<Shape> 
 		Def::Ellipse(..) => ELLIPSE_POINTS,
 		Def::Hyperbola(..) | Def::Conic5(_) => 2 * HYPERBOLA_POINTS.max(PARABOLA_POINTS),
 		Def::Parabola(..) | Def::ParabolaLine { .. } => 2 * PARABOLA_POINTS,
+		Def::Graph(g) => g.corners(),
 		_ => 1,
 	};
 	match budget.checked_sub(read.saturating_add(made)) {
@@ -1125,6 +1188,7 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 		// Worked out by Figure::locus, which knows the definitions between its points.
 		Def::Locus { .. } => return None,
 		Def::Point(q) => Shape::Point(*q),
+		Def::Graph(g) => Shape::Curve(g.pieces.clone()),
 		Def::PointOn { on, t } => Shape::Point(s.get(*on)?.as_ref()?.at(*t)?),
 		Def::Intersection { a, b, index } => {
 			Shape::Point(*intersect(s.get(*a)?.as_ref()?, s.get(*b)?.as_ref()?).get(*index)?)
