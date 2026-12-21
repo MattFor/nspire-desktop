@@ -360,7 +360,7 @@ fn symbolic_with_giac() {
 	define(&mut c, "Define sq(x)=Func\nLocal r\nr:=x^2\nReturn r\nEndFunc");
 	define(
 		&mut c,
-		"Define dp()=Prgm\nLocal a\nDisp expand((a+1)^2)\nDefine g(t)=t+1\nDisp g(2)\nEndPrgm",
+		"Define dp()=Prgm\nDisp expand((a+1)^2)\nDefine g(t)=t+1\nDisp g(2)\nEndPrgm",
 	);
 	let mut io = Log::default();
 	assert_eq!(enter(&mut c, &mut io, "sq(y+1)"), "(y+1)^2");
@@ -382,9 +382,9 @@ fn symbolic_with_giac() {
 		enter(&mut c, &mut io, "sv(4)"),
 		"Error: Argument must be a variable name."
 	);
-	// An unassigned local stays a name.
+	// A local without a value is no free name (TI 6.3: 960).
 	define(&mut c, "Define su()=Func\nLocal x\nReturn solve(x+1=0,x)\nEndFunc");
-	assert_eq!(enter(&mut c, &mut io, "su()"), "x=\u{2212}1");
+	assert_eq!(enter(&mut c, &mut io, "su()"), "Error: Variable is not defined");
 	define(
 		&mut c,
 		"Define dv()=Prgm\nLocal n\nn:=5\nDelVar n\nDisp n\nDrawLine √(2),π,1,1\nEndPrgm",
@@ -394,7 +394,7 @@ fn symbolic_with_giac() {
 		..Log::default()
 	};
 	assert_eq!(enter(&mut c, &mut drawn, "dv()"), "Done");
-	assert_eq!(drawn.lines, ["n"]);
+	assert_eq!(drawn.lines, ["5"]);
 	assert_eq!(drawn.screen, Some(vec![Draw::Line((1, 3), (1, 1))]));
 	// A long string comes back from the engine (it hung for 30 s and gave Break past about 1000 characters).
 	define(
@@ -450,6 +450,108 @@ fn built_in_arguments_see_locals() {
 		"Define sq(n)=Func\nLocal k\nk:=5\nReturn seq(k^2,k,1,n+k-5)\nEndFunc",
 	);
 	assert_eq!(enter(&mut c, &mut io, "sq(3)"), "{1,4,9}");
+}
+
+/// Lines of a program that show one value each, on their own.
+fn shows(c: &mut GiacCas, setup: &str, lines: &[&str]) -> Vec<String> {
+	let mut io = Log::default();
+	let body: Vec<String> = lines
+		.iter()
+		.map(|l| format!("Try\n{l}\nElse\nDisp \"err\",errCode\nEndTry"))
+		.collect();
+	define(c, &format!("Define zp()=Prgm\n{setup}\n{}\nEndPrgm", body.join("\n")));
+	assert_eq!(enter(c, &mut io, "zp()"), "Done");
+	io.lines
+}
+
+#[test]
+fn bound_names_leave_the_locals_alone() {
+	// TI 6.3's answers with a local x=2; the problem's own x must not matter.
+	if nspire_cas::locate_giac().is_none() {
+		eprintln!("skipped: giac not installed");
+		return;
+	}
+	let mut c = GiacCas::new();
+	enter(&mut c, &mut Log::default(), "x:=7");
+	let (cases, expected): (Vec<_>, Vec<_>) = [
+		("Disp zeros(x^2-4,x)", "{−2,2}"),
+		("Disp zeros(t^2-x,t)", "{−√(2),√(2)}"),
+		("Disp nSolve(x^2=9,x)", "3."),
+		("Disp taylor(x^2,x,3)", "4"),
+		("Disp tangentLine(x^2,x,1)", "3"),
+		("Disp factor(x^2-4,x)", "0"),
+		("Disp expand((x+1)^2,x)", "9"),
+		("Disp solve(x^2=4,x)", "err 140"),
+		("Disp x|x=5", "5"),
+		("Disp t|t=x", "2"),
+		("Disp x", "2"),
+	]
+	.into_iter()
+	.unzip();
+	assert_eq!(shows(&mut c, "Local x\nx:=2", &cases), expected);
+	let (cases, expected): (Vec<_>, Vec<_>) = [
+		("For i,1,zq:EndFor", "err 260"),
+		("For zi,zi,3:EndFor", "err 190"),
+		("zj+1→zj", "err 190"),
+	]
+	.into_iter()
+	.unzip();
+	assert_eq!(shows(&mut c, "", &cases), expected);
+}
+
+#[test]
+fn values_and_errors_as_ti_gives_them() {
+	let mut c = cas();
+	let (cases, expected): (Vec<_>, Vec<_>) = [
+		("Disp u+1", "err 960"),
+		("u[1]:=3:Disp u", "{3}"),
+		("If {true,false}:Disp \"no\"", ""),
+		("Disp #s,expr(s),expr(s&\"+1\")", "4 4 5"),
+		("#s:=6:Disp n", "6"),
+		("expr(\"7→\"&s):Disp n", "7"),
+		("For i,1,2,0:EndFor", "err 260"),
+		("For i,\"a\",3:EndFor", "err 260"),
+		("Disp setMode(5,2)", "1"),
+		("setMode(5,1):Disp {1,2}+{1,2,3}", "err 240"),
+		("Disp errCode", "0"),
+		("n:=5:Disp n(3)", "err 750"),
+		("setMode(5,2):Disp setMode({5,1})", "{5,2}"),
+	]
+	.into_iter()
+	.unzip();
+	let expected: Vec<&str> = expected.into_iter().filter(|e: &&str| !e.is_empty()).collect();
+	assert_eq!(shows(&mut c, "Local n,s,u\nn:=4\ns:=\"n\"", &cases), expected);
+}
+
+#[test]
+fn a_try_block_and_the_ends_of_programs() {
+	let mut c = cas();
+	define(&mut c, "Define st()=Prgm\nStop\nEndPrgm");
+	let mut io = Log::default();
+	define(
+		&mut c,
+		"Define zp()=Prgm\nTry\nst()\nElse\nDisp \"else\",errCode\nEndTry\nDisp \"end\"\nEndPrgm",
+	);
+	assert_eq!(enter(&mut c, &mut io, "zp()"), "Done");
+	assert_eq!(io.lines, ["else 0", "end"]);
+	define(
+		&mut c,
+		"Define zp()=Prgm\nTry\nGoto a\nElse\nDisp \"else\"\nEndTry\nEndPrgm",
+	);
+	assert_eq!(enter(&mut c, &mut io, "zp()"), "Error: Invalid in Try..EndTry block");
+	assert_eq!(io.lines.len(), 2);
+}
+
+#[test]
+fn an_index_runs_a_stored_function_for_each_value() {
+	let mut c = cas();
+	define(&mut c, "Define g(n)=Func\nIf n>2:Return 1\nReturn n\nEndFunc");
+	let mut io = Log::default();
+	enter(&mut c, &mut io, "k:=9");
+	assert_eq!(enter(&mut c, &mut io, "seq(g(k),k,1,4)"), "{1,2,1,1}");
+	assert_eq!(enter(&mut c, &mut io, "seq(g(k)+k,k,5,1,−2)"), "{6,4,2}");
+	assert_eq!(enter(&mut c, &mut io, "Σ(g(k)/2,k,1,4)"), "5/2");
+	assert_eq!(enter(&mut c, &mut io, "seq(seq(g(i*k),i,1,2),k,1,2)"), "[[1,2][2,1]]");
 }
 
 #[test]

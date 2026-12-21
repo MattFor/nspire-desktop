@@ -234,6 +234,7 @@ pub fn compile(lines: &[String]) -> Result<Code, Error> {
 		match c.labels.iter().find(|(l, _)| *l == name) {
 			Some(&(_, to)) => c.patch(at, to),
 			// A missing label fails when the Goto runs.
+			None if c.ins[at].tries > 0 => c.ins[at].op = Op::Fail(CasError::ti(490)),
 			None => c.ins[at].op = Op::Fail(error::INVALID_LABEL),
 		}
 	}
@@ -530,7 +531,11 @@ impl Compiler {
 				self.patch_here(exits.into_iter().chain(skip));
 			}
 			Some(Block::Try { line, over, .. }) => match over {
-				Some(jump) => self.patch_here([jump]),
+				Some(jump) => {
+					// The error ends with its handler: errCode is 0 after EndTry.
+					self.emit(self.end_line, Op::ClrErr);
+					self.patch_here([jump]);
+				}
 				None => return Err(at(line, error::ELSE_MISSING_TRY)),
 			},
 			Some(Block::IfLine { .. }) | None => {}
@@ -734,7 +739,7 @@ mod tests {
 		// Try, body, EndTry, over, handler; an If without Then takes the whole block behind it.
 		assert_eq!(
 			to("If a=1:Try\nDisp 1\nElse\nClrErr\nEndTry\nDisp 2"),
-			[Some(6), Some(5), None, None, Some(6), None, None]
+			[Some(7), Some(5), None, None, Some(7), None, None, None]
 		);
 	}
 
