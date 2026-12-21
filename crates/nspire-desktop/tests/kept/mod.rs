@@ -327,9 +327,8 @@ fn editor_lists_char_dependent(c: &Ctx) -> Result<(), String> {
 	)
 }
 
-/// A Notes page that names one 4 × 4 image 20 000 times opens in seconds and shows its first 1000 behind a
-/// `[19000 more]` mark. A flush with no edit stores nothing; text typed on the page stores with every reference
-/// kept, in order; Undo takes the text back.
+/// A Notes page that names one 4 × 4 image 20 000 times opens in seconds and shows every one. A flush with no edit
+/// stores nothing; text typed on the page stores with every reference kept, in order; Undo takes the text back.
 fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 	use nspire_doc::apps::{ImageRef, Inline, NotesEdit, Paragraph};
 	use nspire_doc::image::Image;
@@ -383,7 +382,8 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 	let turn = t.elapsed();
 	let tab = tab(c)?;
 	let v = tab.notes_view().ok_or("notes")?;
-	let shown = v.pictures().len();
+	let (first, last) = v.buffer().bounds();
+	let shown = v.buffer().slice(&first, &last, true).matches('\u{FFFC}').count();
 	let _ = c.h.shot("kept-image-refs.png");
 	// A flush with no edit stores nothing.
 	v.flush();
@@ -399,7 +399,7 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 	close_unsaved(c)?;
 	// Unbounded, it took 78 s to 138 s in a debug build.
 	check(
-		took + turn < std::time::Duration::from_secs(20) && (500..REFS / 4).contains(&shown),
+		took + turn < std::time::Duration::from_secs(20) && shown == REFS,
 		|| format!("{REFS} references opened in {took:?}, next turn {turn:?}, {shown} pictures"),
 	)?;
 	check(untouched == (false, true), || {

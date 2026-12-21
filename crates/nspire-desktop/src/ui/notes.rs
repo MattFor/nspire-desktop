@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
@@ -73,6 +73,28 @@ enum Anchor {
 /// one image 20 000 times took over a minute to open.
 const BATCH: usize = 500;
 
+/// A paragraph with more images than this draws them in the text, without the drag that resizes one.
+const CROWD: usize = 200;
+
+/// What a Notes page puts on the clipboard for Notes pages. Every other field and program gets its text.
+struct Copied {
+	paras: Vec<Vec<Piece>>,
+	/// The attachments its images name.
+	images: HashMap<String, Vec<u8>>,
+	from: Weak<Inner>,
+}
+
+/// Paragraphs as text, a box as its linear text.
+fn plain(paras: &[Vec<Piece>]) -> String {
+	let text = |p: &Piece| match p {
+		Piece::Text { text, .. } | Piece::Math { text, .. } | Piece::Shape { text, .. } => text.clone(),
+		Piece::Keep(Inline::Other(e)) => chem_text(e).unwrap_or_default(),
+		Piece::Keep(_) => String::new(),
+	};
+	let lines: Vec<String> = paras.iter().map(|p| p.iter().map(text).collect()).collect();
+	lines.join("\n")
+}
+
 /// What stands at each anchor.
 fn by_anchor(anchors: &[(gtk::TextChildAnchor, Anchor)]) -> HashMap<&gtk::TextChildAnchor, &Anchor> {
 	anchors.iter().map(|(a, k)| (a, k)).collect()
@@ -133,6 +155,8 @@ pub struct Inner {
 	anchors: RefCell<Vec<(gtk::TextChildAnchor, Anchor)>>,
 	/// One decoded texture per attachment: a page may name one image thousands of times.
 	textures: RefCell<HashMap<String, Option<gdk::Texture>>>,
+	/// The images drawn in the text of a crowded paragraph.
+	images: RefCell<HashMap<gdk::Paintable, ImageRef>>,
 	/// The rest of the page is built without waiting for the reader.
 	whole: Cell<bool>,
 	building: Cell<bool>,
@@ -985,6 +1009,7 @@ impl NotesView {
 			answer_hidden: notes.answer_hidden && !tab.is_read_only(),
 			anchors: RefCell::new(Vec::new()),
 			textures: RefCell::new(HashMap::new()),
+			images: RefCell::new(HashMap::new()),
 			whole: Cell::new(false),
 			building: Cell::new(false),
 			default_format: Cell::new(notes.format_of(None)),
@@ -1156,6 +1181,28 @@ impl NotesView {
 				}
 			});
 		}
+		// GTK's own copy of a text leaves out what is anchored in it.
+		let weak = Rc::downgrade(&self.0);
+		self.view.connect_copy_clipboard(move |t| {
+			t.stop_signal_emission_by_name("copy-clipboard");
+			if let Some(v) = weak.upgrade() {
+				NotesView(v).copy();
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		self.view.connect_cut_clipboard(move |t| {
+			t.stop_signal_emission_by_name("cut-clipboard");
+			if let Some(v) = weak.upgrade().map(NotesView) {
+				v.copy();
+				v.buffer.delete_selection(true, v.view.is_editable());
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		self.view.connect_paste_clipboard(move |t| {
+			if weak.upgrade().is_some_and(|v| NotesView(v).paste_copied()) {
+				t.stop_signal_emission_by_name("paste-clipboard");
+			}
+		});
 		let focus = gtk::EventControllerFocus::new();
 		let weak = Rc::downgrade(&self.0);
 		focus.connect_leave(move |_| {
@@ -1449,8 +1496,18 @@ impl NotesView {
 			if !std::mem::take(&mut first) {
 				self.buffer.insert(&mut here(), "\n");
 			}
+			let images = para.iter().filter(|p| matches!(p, Piece::Keep(Inline::Image(_))));
+			let crowded = images.count() > CROWD;
 			let mut pieces = para.into_iter();
 			while let Some(piece) = pieces.next() {
+				if crowded
+					&& let Piece::Keep(Inline::Image(i)) = &piece
+					&& let Some(p) = self.drawn(i)
+				{
+					self.buffer.insert_paintable(&mut here(), &p);
+					self.images.borrow_mut().insert(p, i.clone());
+					continue;
+				}
 				if !matches!(piece, Piece::Text { .. }) {
 					if built == BATCH {
 						let rest: Vec<Vec<Piece>> = std::iter::once(std::iter::once(piece).chain(pieces).collect())
@@ -1569,24 +1626,43 @@ impl NotesView {
 				{
 					return self.insert_slider_box(it, e.clone(), s);
 				}
-				let image = match (&inline, self.tab.upgrade()) {
-					(Inline::Image(i), Some(tab)) => self
-						.textures
-						.borrow_mut()
-						.entry(i.name.clone())
-						.or_insert_with(|| {
-							let doc = tab.doc.borrow();
-							doc.file(&i.name)
-								.and_then(|f| Image::from_bmp(&f.data).ok())
-								.as_ref()
-								.map(texture)
-						})
-						.clone(),
+				let image = match &inline {
+					Inline::Image(i) => self.texture_of(&i.name),
 					_ => None,
 				};
 				self.insert_keep(it, inline, image.as_ref());
 			}
 		}
+	}
+
+	/// The attachment `name` decoded, once for each page.
+	fn texture_of(&self, name: &str) -> Option<gdk::Texture> {
+		if let Some(t) = self.textures.borrow().get(name) {
+			return t.clone();
+		}
+		let tab = self.tab.upgrade()?;
+		let image = tab
+			.doc
+			.borrow()
+			.file(name)
+			.and_then(|f| Image::from_bmp(&f.data).ok())
+			.as_ref()
+			.map(texture);
+		self.textures.borrow_mut().insert(name.to_owned(), image.clone());
+		image
+	}
+
+	/// An image at its shown size, for a paragraph too crowded for widgets.
+	fn drawn(&self, i: &ImageRef) -> Option<gdk::Paintable> {
+		let texture = self.texture_of(&i.name)?;
+		let (w, h) = image_size(i.shown_size().0, i.shown_size().1);
+		let size = gtk::graphene::Size::new(w as f32, h as f32);
+		let s = gtk::Snapshot::new();
+		s.append_texture(
+			&texture,
+			&gtk::graphene::Rect::new(0.0, 0.0, size.width(), size.height()),
+		);
+		s.to_paintable(Some(&size))
 	}
 
 	/// Content shown but not edited: an image (drawn when its attachment decodes), chemistry boxes, shapes.
@@ -1786,13 +1862,125 @@ impl NotesView {
 		entry
 	}
 
+	/// Edit ▸ Copy: the selection with its boxes, images and formats for Notes pages, its text for all else.
+	fn copy(&self) {
+		let Some((start, end)) = self.buffer.selection_bounds() else {
+			return;
+		};
+		let Some(tab) = self.tab.upgrade() else { return };
+		let paras = self.pieces_in(start, end);
+		let doc = tab.doc.borrow();
+		let images = paras
+			.iter()
+			.flatten()
+			.filter_map(|p| match p {
+				Piece::Keep(Inline::Image(i)) => Some((i.name.clone(), doc.file(&i.name)?.data.clone())),
+				_ => None,
+			})
+			.collect();
+		let text = gdk::ContentProvider::for_value(&plain(&paras).to_value());
+		let copied = glib::BoxedAnyObject::new(Copied {
+			paras,
+			images,
+			from: Rc::downgrade(&self.0),
+		});
+		let own = gdk::ContentProvider::for_value(&copied.to_value());
+		// Refused only while another program holds the clipboard; what it holds then stays.
+		let _ = self
+			.view
+			.clipboard()
+			.set_content(Some(&gdk::ContentProvider::new_union(&[own, text])));
+	}
+
+	/// Edit ▸ Paste of what a Notes page copied, as one undo step; `false` when the clipboard holds something else.
+	fn paste_copied(&self) -> bool {
+		let content = self.view.clipboard().content();
+		let copied = content.and_then(|c| c.value(glib::BoxedAnyObject::static_type()).ok());
+		let Some(copied) = copied.and_then(|v| v.get::<glib::BoxedAnyObject>().ok()) else {
+			return false;
+		};
+		let Ok(copied) = copied.try_borrow::<Copied>() else {
+			return false;
+		};
+		let Some(tab) = self.tab.upgrade().filter(|_| self.view.is_editable()) else {
+			return true;
+		};
+		self.flush();
+		let same = Weak::ptr_eq(&copied.from, &Rc::downgrade(&self.0));
+		// Attachments this document lacks come along under names of its own.
+		let mut names = HashMap::new();
+		for (name, data) in &copied.images {
+			let doc = tab.doc.borrow();
+			if doc.file(name).is_some_and(|f| f.data == *data) {
+				continue;
+			}
+			let Ok(image) = Image::from_bmp(data) else { continue };
+			let Ok(new) = doc.next_image_name(&image) else { continue };
+			// The name follows from the picture: two attachments with one picture become one.
+			if !names.values().any(|n| *n == new) {
+				self.textures.borrow_mut().insert(new.clone(), Some(texture(&image)));
+				self.pending.borrow_mut().push(Edit::AddImage { image });
+			}
+			names.insert(name.as_str(), new);
+		}
+		let mut paras = copied.paras.clone();
+		for p in paras.iter_mut().flatten() {
+			match p {
+				// The other page's format entries are not this one's: the format itself finds or makes one here.
+				Piece::Text { id, .. } => *id = None,
+				Piece::Shape { original, .. } if !same => *original = None,
+				Piece::Keep(Inline::Image(i)) => {
+					if let Some(new) = names.get(i.name.as_str()) {
+						let (own, shown) = ((i.width, i.height), i.shown_size());
+						let new = ImageRef::new(new, own.0, own.1);
+						*i = if own == shown {
+							new
+						} else {
+							new.with_size(shown.0, shown.1)
+						};
+					}
+				}
+				Piece::Keep(inline) if !same => {
+					if let Inline::Other(e) = &*inline
+						&& let Some(text) = chem_text(e)
+					{
+						*inline = chem_box(None, &text);
+					}
+				}
+				_ => {}
+			}
+		}
+		let from = self.anchors.borrow().len();
+		self.loading.set(true);
+		self.buffer.delete_selection(false, true);
+		let caret = self.buffer.get_insert();
+		self.append(&self.buffer.iter_at_mark(&caret), paras);
+		self.loading.set(false);
+		self.whole.set(true);
+		self.build_soon();
+		self.show_results(from);
+		self.typing.set(self.attrs_before(&self.buffer.iter_at_mark(&caret)));
+		self.sync();
+		if self.store() {
+			self.view.scroll_mark_onscreen(&caret);
+		} else {
+			// Refused (the error is shown): the page goes back to what the document holds.
+			tab.render();
+		}
+		true
+	}
+
 	/// The text as paragraphs of pieces.
 	fn pieces(&self) -> Vec<Vec<Piece>> {
+		self.pieces_in(self.buffer.start_iter(), self.buffer.end_iter())
+	}
+
+	/// The text from `it` to `end` as paragraphs of pieces.
+	fn pieces_in(&self, mut it: gtk::TextIter, end: gtk::TextIter) -> Vec<Vec<Piece>> {
 		let anchors = self.anchors.borrow();
 		let anchors = by_anchor(&anchors);
 		let mut paras: Vec<Vec<Piece>> = vec![Vec::new()];
-		let mut it = self.buffer.start_iter();
-		while !it.is_end() {
+		while it < end {
 			let Some(para) = paras.last_mut() else { break };
 			if let Some(a) = it.child_anchor() {
 				match anchors.get(&a) {
@@ -1822,6 +2010,9 @@ impl NotesView {
 					}
 					None => {}
 				}
+			} else if let Some(p) = it.paintable() {
+				let image = self.images.borrow().get(&p).cloned();
+				para.extend(image.map(|i| Piece::Keep(Inline::Image(i))));
 			} else if it.char() == '\n' {
 				paras.push(Vec::new());
 			} else {
@@ -2668,20 +2859,7 @@ impl NotesView {
 
 	/// The text with math boxes as their linear text (tests read it).
 	pub fn text(&self) -> String {
-		self.pieces()
-			.iter()
-			.map(|p| {
-				p.iter()
-					.map(|x| match x {
-						Piece::Text { text, .. } | Piece::Math { text, .. } | Piece::Shape { text, .. } => {
-							text.as_str()
-						}
-						Piece::Keep(_) => "",
-					})
-					.collect::<String>()
-			})
-			.collect::<Vec<_>>()
-			.join("\n")
+		plain(&self.pieces())
 	}
 
 	/// The results shown after the math boxes, as linear text (tests read them).

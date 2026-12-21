@@ -64,8 +64,7 @@ pub(super) fn editor_notes_long_page(c: &Ctx) -> Result<(), String> {
 		for page in [1, 0] {
 			t.go_to(PageId { problem: 0, page });
 			c.wait("the other page", || {
-				t.notes_view()
-					.is_some_and(|v| v.math_boxes().is_empty() == (page == 1))
+				t.notes_view().is_some_and(|v| v.math_boxes().is_empty() == (page == 1))
 			})?;
 		}
 		t.notes_view().ok_or_else(|| "notes".into())
@@ -91,9 +90,7 @@ pub(super) fn editor_notes_long_page(c: &Ctx) -> Result<(), String> {
 	w.activate("notes-deactivate-all");
 	let n = stored_notes(&t)?;
 	let items = n.paragraphs.iter().flat_map(|p| &p.items);
-	let off = items
-		.filter(|i| matches!(i, Inline::Math(m) if !m.active()))
-		.count();
+	let off = items.filter(|i| matches!(i, Inline::Math(m) if !m.active())).count();
 	check(off == BOXES, || format!("{off} of {BOXES} boxes deactivated"))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
