@@ -20,6 +20,7 @@ mod kept;
 mod lists;
 mod lua;
 mod notes;
+mod numbers;
 mod program;
 mod pyeditor;
 mod qa;
@@ -4251,6 +4252,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			hostile::TESTS,
 			kept::TESTS,
 			lua::TESTS,
+			numbers::TESTS,
 			pyeditor::TESTS,
 			session::TESTS,
 			sheet::TESTS,

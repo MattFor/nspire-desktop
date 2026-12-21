@@ -154,6 +154,16 @@ pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettin
 	.eval(node)
 }
 
+/// The decimal value of a stored value: `1/4`, `√(2)` and `{0,π/2}` are exact in the document, and a program or a
+/// plot wants numbers. `settings` give the angle unit of a stored `sin(1)`.
+pub fn decimal_value(node: &MathNode, settings: &DisplaySettings) -> Result<Value, EvalError> {
+	let approximate = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..settings.clone()
+	};
+	evaluate(node, &NoEnvironment, &approximate)
+}
+
 fn contains_float(n: &MathNode) -> bool {
 	match n {
 		MathNode::Number(Number::Float(_)) => true,
@@ -1438,12 +1448,12 @@ pub fn unit_value(node: &MathNode) -> Option<(f64, Dimension)> {
 }
 
 /// A function of one variable compiled for fast sampling.
-pub struct CompiledFunction(Box<dyn Fn(f64) -> f64 + Send + Sync>);
+pub struct CompiledFunction(F);
 
 impl CompiledFunction {
 	/// The function's value at `x`; `NaN` where it is undefined or not real.
 	pub fn eval(&self, x: f64) -> f64 {
-		(self.0)(x)
+		(self.0)(&[x])
 	}
 }
 
@@ -1453,8 +1463,10 @@ impl fmt::Debug for CompiledFunction {
 	}
 }
 
-type F = Box<dyn Fn(f64) -> f64 + Send + Sync>;
-type Shared = std::sync::Arc<dyn Fn(f64) -> f64 + Send + Sync>;
+/// Reads its frame: the variable's value, then one place for each of [`Compiler::params`] (a place that a parameter
+/// does not read stays 0).
+type F = Box<dyn Fn(&[f64]) -> f64 + Send + Sync>;
+type Shared = std::sync::Arc<dyn Fn(&[f64]) -> f64 + Send + Sync>;
 
 /// Compile `node` as a function of `variable` for plotting. Other names are read from `env` once, now; user
 /// functions are inlined. Trigonometric functions follow `angle`, as TI's graphs do. Anything else
@@ -1481,7 +1493,7 @@ struct Compiler<'a> {
 	var: String,
 	env: &'a dyn Environment,
 	angle: AngleMode,
-	/// Inlined user-function parameters, bound to compiled arguments by index into `args`.
+	/// Names with a value of their own, innermost last: the parameters of the functions around this expression.
 	params: Vec<(String, Shared)>,
 	depth: u32,
 	/// User functions inlined so far ([`MAX_CALLS`]).
@@ -1512,12 +1524,13 @@ impl Compiler<'_> {
 			MathNode::Constant(Constant::Undef) => Box::new(|_| f64::NAN),
 			MathNode::Symbol(name) => {
 				let lower = name.to_lowercase();
-				if lower == self.var {
-					return Ok(Box::new(|x| x));
-				}
+				// A parameter hides the variable of the graph: `f1(x-3)` with `f1(x)=x^2`.
 				if let Some((_, f)) = self.params.iter().rev().find(|(k, _)| *k == lower) {
 					let f = f.clone();
 					return Ok(Box::new(move |x| f(x)));
+				}
+				if lower == self.var {
+					return Ok(Box::new(|x| x[0]));
 				}
 				match self.env.variable(name) {
 					Some(Value::Number(v)) => {
@@ -1738,10 +1751,22 @@ impl Compiler<'_> {
 					depth: self.depth + 1,
 					calls: self.calls,
 				};
-				for (p, a) in f.params.iter().zip(it) {
-					inner.params.push((p.to_lowercase(), std::sync::Arc::from(a)));
+				let first = 1 + self.params.len();
+				for (i, p) in f.params.iter().enumerate() {
+					inner
+						.params
+						.push((p.to_lowercase(), std::sync::Arc::new(move |x: &[f64]| x[first + i])));
 				}
-				inner.compile(&f.body)?
+				let args: Vec<F> = it.collect();
+				let body = inner.compile(&f.body)?;
+				// Each argument is worked out once, whatever the number of its uses: nested calls stay cheap.
+				Box::new(move |x| {
+					let mut frame = Vec::with_capacity(first + args.len());
+					frame.extend_from_slice(x);
+					frame.resize(first, 0.0);
+					frame.extend(args.iter().map(|a| a(x)));
+					body(&frame)
+				})
 			}
 		})
 	}
@@ -1992,6 +2017,87 @@ mod tests {
 		let user = Vars(HashMap::new(), funcs);
 		let c = compile(&parse("g(x)+g(1)").expect("valid"), "x", &user, AngleMode::Radian).expect("compiles");
 		assert_eq!(c.eval(5.0), 12.0);
+	}
+
+	/// A graph that calls a function reads the function at its argument, whatever the parameter's name.
+	#[test]
+	fn a_call_in_a_graph_takes_its_argument() {
+		let function = |params: &[&str], body: &str| UserFunction {
+			params: params.iter().map(|p| (*p).to_owned()).collect(),
+			body: parse(body).expect("valid"),
+		};
+		let env = Vars(
+			HashMap::from([("k".to_owned(), Value::int(7))]),
+			HashMap::from([
+				("p".to_owned(), function(&["x"], "x^2+1")),
+				("q".to_owned(), function(&["t"], "3*t-k")),
+				("h".to_owned(), function(&["u", "X"], "u-2*x")),
+				("k2".to_owned(), function(&["k"], "k/2")),
+			]),
+		);
+		let p = |x: f64| x * x + 1.0;
+		type Case<'a> = (&'a str, &'a dyn Fn(f64) -> f64);
+		let cases: [Case; 9] = [
+			("p(x-3)", &|x| p(x - 3.0)),
+			("p(2*x)", &|x| p(2.0 * x)),
+			("p(p(x))", &|x| p(p(x))),
+			("p(4)+x", &|x| p(4.0) + x),
+			("q(p(x))", &|x| 3.0 * p(x) - 7.0),
+			("h(x,1)", &|x| x - 2.0),
+			("h(1,x)", &|x| 1.0 - 2.0 * x),
+			("h(p(x),p(x+1))", &|x| p(x) - 2.0 * p(x + 1.0)),
+			("k2(x)+k", &|x| x / 2.0 + 7.0),
+		];
+		for var in ["x", "t", "θ"] {
+			for (text, want) in &cases {
+				let body = parse(&text.replace('x', var)).expect("valid");
+				let f = compile(&body, var, &env, AngleMode::Radian).expect("compiles");
+				for x in [-2.5, 0.0, 1.0, 3.25] {
+					assert_eq!(f.eval(x), want(x), "{text} with {var}={x}");
+				}
+			}
+		}
+	}
+
+	/// An argument is worked out once however often its parameter is used: forty calls inside each other with three
+	/// uses each would be 3^40 evaluations otherwise.
+	#[test]
+	fn nested_calls_in_a_graph_are_cheap() {
+		let logistic = UserFunction {
+			params: vec!["x".into()],
+			body: parse("3.5*x*(1-x)+0*x").expect("valid"),
+		};
+		let env = Vars(HashMap::new(), HashMap::from([("f".to_owned(), logistic)]));
+		let body = parse(&("f(".repeat(40) + "x" + &")".repeat(40))).expect("valid");
+		let f = compile(&body, "x", &env, AngleMode::Radian).expect("compiles");
+		let start = nspire_test::CpuInstant::now();
+		for i in 0..100 {
+			let x = f64::from(i) / 100.0;
+			let want = (0..40).fold(x, |v, _| 3.5 * v * (1.0 - v) + 0.0 * v);
+			assert_eq!(f.eval(x), want, "x={x}");
+		}
+		assert!(start.elapsed().as_secs() < 1, "took {:?}", start.elapsed());
+	}
+
+	#[test]
+	fn exact_values_have_decimals() {
+		let deg = DisplaySettings {
+			angle: AngleMode::Degree,
+			..DisplaySettings::default()
+		};
+		let value = |text: &str, s: &DisplaySettings| decimal_value(&parse(text).expect("valid"), s);
+		let number = |text: &str, s: &DisplaySettings| match value(text, s) {
+			Ok(Value::Number(n)) => n.to_f64(),
+			other => panic!("{text}: {other:?}"),
+		};
+		let rad = DisplaySettings::default();
+		assert_eq!(number("1/4", &rad), 0.25);
+		assert!((number("√(2)", &rad) - std::f64::consts::SQRT_2).abs() < 1e-13);
+		assert!((number("π/6", &rad) - PI / 6.0).abs() < 1e-13);
+		assert!((number("sin(1)", &rad) - 1f64.sin()).abs() < 1e-13);
+		assert!((number("sin(1)", &deg) - 1f64.to_radians().sin()).abs() < 1e-13);
+		assert!(matches!(value("{1/2,√(3),π}", &rad), Ok(Value::List(l)) if l.len() == 3));
+		assert_eq!(value("x+1", &rad), Err(EvalError::NeedsCas));
 	}
 
 	#[test]

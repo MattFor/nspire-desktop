@@ -18,6 +18,8 @@ use nspire_cas::Cas;
 use nspire_doc::apps::{App, AppKind, NewApp, PythonEdit, PythonEditor};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, PageId, PaneId};
+use nspire_math::eval::{Value as TiValue, decimal_value};
+use nspire_math::format::DisplaySettings;
 use nspire_python::{
 	Canvas, Config, DrawOp, Event, HostError, HostErrorKind, PenStyle, ProgramError, Request, SCREEN_HEIGHT,
 	SCREEN_WIDTH, Session, Shape, Value,
@@ -697,8 +699,8 @@ fn handle(tab: &DocTab, ev: Event) {
 	}
 }
 
-/// A TI number as a Python value.
-fn number(text: &str) -> Option<Value> {
+/// A TI number as a Python value; an exact one (`1/4`, `√(2)`) as its decimal.
+fn number(text: &str, settings: &DisplaySettings) -> Option<Value> {
 	let t: String = text
 		.chars()
 		.map(|c| match c {
@@ -711,6 +713,21 @@ fn number(text: &str) -> Option<Value> {
 		.map(Value::Int)
 		.ok()
 		.or_else(|| t.parse::<f64>().ok().map(Value::Float))
+		.or_else(|| match decimal_value(&nspire_math::parse(text).ok()?, settings) {
+			Ok(TiValue::Number(n)) => Some(Value::Float(n.to_f64())),
+			_ => None,
+		})
+}
+
+/// The items of a TI list as Python values.
+fn numbers(text: &str, settings: &DisplaySettings) -> Option<Vec<Value>> {
+	match nspire_math::parse(text).ok()? {
+		nspire_math::MathNode::List(items) => items
+			.iter()
+			.map(|i| number(&nspire_math::to_linear(i), settings))
+			.collect(),
+		_ => None,
+	}
 }
 
 /// Most digits of an int a program stores or passes to `eval_function`.
@@ -722,7 +739,8 @@ fn ti_number(v: &Value) -> Option<String> {
 		Value::Int(i) => i.to_string(),
 		// The digits go through quadratic parsing on the app's thread: bound them.
 		Value::BigInt(s) if s.len() <= MAX_DIGITS => s.clone(),
-		Value::Float(f) => format!("{f:?}"),
+		// `1e-7` is 1·e−7 to TI: its exponent sign is U+F000.
+		Value::Float(f) if f.is_finite() => format!("{f:?}").replace('e', "\u{F000}"),
 		Value::Bool(b) => i32::from(*b).to_string(),
 		_ => return None,
 	};
@@ -747,6 +765,7 @@ fn request(tab: &DocTab, r: Request) {
 		}
 	};
 	let problem = tab.page().problem;
+	let settings = tab.doc.borrow().display_settings();
 	match r {
 		Request::Input { prompt } => {
 			append(tab, &prompt);
@@ -757,18 +776,13 @@ fn request(tab: &DocTab, r: Request) {
 		}
 		Request::Recall { name } => reply(
 			variable(tab, &name)
-				.and_then(|v| number(&v.value))
+				.and_then(|v| number(&v.value, &settings))
 				.ok_or_else(|| missing(&name)),
 		),
 		Request::RecallList { name } => {
-			let list = variable(tab, &name).filter(|v| v.kind == VarKind::List).and_then(|v| {
-				v.value
-					.trim_matches(|c| c == '{' || c == '}')
-					.split(',')
-					.filter(|s| !s.is_empty())
-					.map(number)
-					.collect::<Option<Vec<_>>>()
-			});
+			let list = variable(tab, &name)
+				.filter(|v| v.kind == VarKind::List)
+				.and_then(|v| numbers(&v.value, &settings));
 			reply(list.map(Value::List).ok_or_else(|| missing(&name)));
 		}
 		Request::Store { name, value } => {
@@ -812,15 +826,16 @@ fn request(tab: &DocTab, r: Request) {
 				reply(Err(missing(&name)));
 				return;
 			};
-			let mut settings = tab.doc.borrow().display_settings();
+			let mut settings = settings;
 			settings.calculation = nspire_math::format::CalculationMode::Approximate;
 			let cas = tab.cas(problem);
 			let weak = tab.downgrade();
 			glib::spawn_future_local(async move {
-				let out = cas.call(move |c| c.evaluate(&node, &settings)).await;
+				let s = settings.clone();
+				let out = cas.call(move |c| c.evaluate(&node, &s)).await;
 				let Some(tab) = weak.upgrade() else { return };
 				let v = match out {
-					Some(Ok(o)) => number(&nspire_math::to_linear(&o.full)),
+					Some(Ok(o)) => number(&nspire_math::to_linear(&o.full), &settings),
 					_ => None,
 				};
 				if let Some(s) = tab.python.session.borrow().as_ref() {
@@ -2431,6 +2446,54 @@ mod tests {
 			}],
 		);
 		assert!(render(&c).is_some());
+	}
+
+	/// A float of a program reaches the document as the same number, and back.
+	#[test]
+	fn floats_keep_their_value_in_the_document() {
+		let s = DisplaySettings::default();
+		for f in [
+			0.0,
+			0.5,
+			-2.0,
+			1e-5,
+			9.9e-6,
+			1e-7,
+			-1e-7,
+			2.5e-6,
+			1e15,
+			1e16,
+			-1.5e16,
+			6.022e23,
+			1.23456789e-10,
+			1e300,
+			-3e-300,
+		] {
+			let text = ti_number(&Value::Float(f)).expect("a number");
+			let node = nspire_math::parse(&text).expect("TI's own text");
+			let Ok(TiValue::Number(n)) = decimal_value(&node, &s) else {
+				panic!("{text} is no number")
+			};
+			assert_eq!(n.to_f64(), f, "{text}");
+			assert_eq!(number(&text, &s), Some(Value::Float(f)), "{text}");
+		}
+		assert_eq!(ti_number(&Value::Float(1e-7)).as_deref(), Some("1.\u{F000}\u{2212}7"));
+		assert_eq!(ti_number(&Value::Float(f64::INFINITY)), None);
+		assert_eq!(ti_number(&Value::Float(f64::NAN)), None);
+	}
+
+	#[test]
+	fn exact_values_are_recalled_as_decimals() {
+		let s = DisplaySettings::default();
+		assert_eq!(number("5", &s), Some(Value::Int(5)));
+		assert_eq!(number("\u{2212}5/2", &s), Some(Value::Float(-2.5)));
+		assert_eq!(
+			numbers("{1/2,3,root(8,3)}", &s),
+			Some(vec![Value::Float(0.5), Value::Int(3), Value::Float(2.0)])
+		);
+		assert_eq!(numbers("{}", &s), Some(Vec::new()));
+		assert_eq!(numbers("{1,\"a\"}", &s), None);
+		assert_eq!(number("x+1", &s), None);
 	}
 
 	#[test]

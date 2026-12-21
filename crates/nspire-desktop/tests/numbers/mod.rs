@@ -1,0 +1,141 @@
+//! The numbers that pages draw and store are the right ones.
+
+use super::*;
+use nspire_doc::apps::GraphsEdit;
+use nspire_doc::sym::{VarKind, Variable};
+
+/// The cases of this file, run after those of `gui.rs`.
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("numbers_graphs_of_graphs", numbers_graphs_of_graphs),
+	("numbers_python_keeps_values", numbers_python_keeps_values),
+];
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+/// A saved document whose first page is a Graphs page with `functions` as f1, f2, … and `variables` in its problem.
+fn graphs_doc(c: &Ctx, name: &str, variables: Vec<Variable>, functions: &[&str]) -> Result<DocTab, String> {
+	let mut doc = Document::new(NewApp::Graphs);
+	for variable in variables {
+		doc.apply(Edit::SetVariable { problem: 0, variable })
+			.map_err(|e| e.to_string())?;
+	}
+	for (i, e) in functions.iter().enumerate() {
+		let edit = GraphsEdit::SetFunction {
+			name: format!("f{}", i + 1),
+			expr: nspire_math::parse(e).map_err(|e| e.to_string())?,
+		};
+		doc.apply(Edit::Graphs { pane: PANE, edit })
+			.map_err(|e| e.to_string())?;
+	}
+	let path = c.docs.join(name);
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let open = c.w.document_titles().len();
+	c.w.open_computer_document(path);
+	c.wait("opened", || c.w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Graphs page", || t.graphs_view().is_some())?;
+	Ok(t)
+}
+
+fn close(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	let dirty = c.w.current_tab().is_some_and(|t| t.dirty());
+	c.w.activate("close-document");
+	if dirty {
+		c.h.answer("Save Document", "No")?;
+	}
+	c.wait("closed", || c.w.document_titles().len() + 1 == open)
+}
+
+/// `f1(x-3)` is f1 moved to the right, `f1(2*x)` is half as wide, and a function of a function of a function (twenty
+/// deep) draws at once.
+fn numbers_graphs_of_graphs(c: &Ctx) -> Result<(), String> {
+	let mut g = Variable::new("g", VarKind::Function, "3.5*t*(1-t)");
+	g.params = Some("t".into());
+	let deep = "g(".repeat(20) + "x" + &")".repeat(20);
+	let t = graphs_doc(
+		c,
+		"graphs-of-graphs.tns",
+		vec![g],
+		&["x^2", "f1(x-3)", "f1(2*x)", "f1(x)+1", &deep],
+	)?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	c.wait("compiled", || v.values_at(1.0).iter().all(|f| f.2.is_some()))?;
+	c.h.pump(300);
+	c.h.shot("numbers-graphs-of-graphs.png")?;
+	let values = |x: f64| {
+		v.values_at(x)
+			.iter()
+			.map(|f| f.2.unwrap_or(f64::NAN))
+			.collect::<Vec<_>>()
+	};
+	for x in [1.0, 0.25] {
+		let twenty = (0..20).fold(x, |v: f64, _| 3.5 * v * (1.0 - v));
+		let want = [x * x, (x - 3.0) * (x - 3.0), 4.0 * x * x, x * x + 1.0, twenty];
+		let got = values(x);
+		check(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-12), || {
+			format!("at x = {x} the graphs are {got:?}, not {want:?}")
+		})?;
+	}
+	close(c)
+}
+
+/// A program stores 1e-7 as 1e-7, and reads the exact values that the Calculator stores.
+fn numbers_python_keeps_values(c: &Ctx) -> Result<(), String> {
+	let open = c.w.document_titles().len();
+	let t = c.w.new_document();
+	t.insert_app(NewApp::PythonShell);
+	c.wait("Shell page", || !t.shell_views().is_empty())?;
+	let shell = t.shell_views().first().cloned().ok_or("shell")?;
+	let problem = t.page().problem;
+	for (name, kind, value) in [
+		("p", VarKind::Number, "1/4"),
+		("q", VarKind::Number, "\u{221A}(2)"),
+		("l", VarKind::List, "{1/2,3}"),
+	] {
+		let variable = Variable::new(name, kind, value);
+		check(t.apply(Edit::SetVariable { problem, variable }), || {
+			format!("{name} is not stored")
+		})?;
+	}
+	for line in [
+		"from ti_system import *",
+		"store_value('a', 1e-7)",
+		"store_value('b', -2.5e16)",
+		"store_list('m', [2.5e-6, 1])",
+		"print('back', recall_value('a'), recall_value('b'), recall_list('m'))",
+		"print('exact', recall_value('p'), round(recall_value('q'), 5), recall_list('l'))",
+		"print('abs', eval_function('abs', -1e-7))",
+		"store_value('n', float('nan'))",
+		"print('done')",
+	] {
+		c.h.wait(line, 20, || !t.python.running())?;
+		shell.entry.set_text(line);
+		shell.entry.emit_activate();
+	}
+	c.h.wait("done", 20, || t.python.transcript().ends_with("done\n"))?;
+	let said = t.python.transcript();
+	let stored: Vec<String> = {
+		let doc = t.doc.borrow();
+		let problem = doc.problem(problem).map_err(|e| e.to_string())?;
+		let value = |n: &str| problem.variable(n).map(|v| v.value);
+		["a", "b", "m", "n"].iter().map(|n| format!("{:?}", value(n))).collect()
+	};
+	c.h.shot("numbers-python.png")?;
+	let want = [
+		"back 1e-07 -2.5e+16 [2.5e-06, 1]\n",
+		"exact 0.25 1.41421 [0.5, 3]\n",
+		"abs 1e-07\n",
+		"n cannot be stored",
+	];
+	let missing: Vec<_> = want.iter().filter(|w| !said.contains(**w)).collect();
+	close(c)?;
+	c.wait("one document less", || c.w.document_titles().len() == open)?;
+	check(missing.is_empty() && stored[3] == "None", || {
+		format!("not said: {missing:?}; stored {stored:?}; the Shell: {said:?}")
+	})
+}
