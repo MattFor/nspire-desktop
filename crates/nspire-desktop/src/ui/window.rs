@@ -477,7 +477,7 @@ impl Window {
 		let recent_menu = gio::Menu::new();
 		let docs_menu = gio::Menu::new();
 		let tiles_menu = section(&[item("Show Documents in Tiles", "win.tiles", None)]);
-		let menubar = gtk::PopoverMenuBar::from_model(Some(&Self::menubar(&recent_menu, &docs_menu, &tiles_menu)));
+		let menubar = super::menubar::new(&Self::menubar(&recent_menu, &docs_menu, &tiles_menu));
 
 		// In a narrow window the page arrows go first (the page's own tab bar has them), then Document Preview and
 		// Cut, Copy, Paste: the menus have them all.
@@ -586,9 +586,10 @@ impl Window {
 		let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		let header = gtk::Label::new(Some("Documents Toolbox"));
 		header.add_css_class("toolbox-header");
-		let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+		// At fixed places: a tab that needs a wider sidebar must not move the buttons under the pointer.
+		let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 20);
+		tabs.set_widget_name("toolbox-tabs");
 		tabs.add_css_class("toolbox-tabs");
-		tabs.set_halign(gtk::Align::Fill);
 		let tools = gtk::Box::new(gtk::Orientation::Vertical, 2);
 		tools.set_margin_top(4);
 		let sorter = gtk::ListBox::new();
@@ -636,8 +637,6 @@ impl Window {
 			let b = gtk::ToggleButton::builder()
 				.icon_name(icon)
 				.tooltip_text(tip)
-				.halign(gtk::Align::Center)
-				.hexpand(true)
 				.css_classes(["flat"])
 				.build();
 			if let Some((_, first)) = toolbox_tabs.first() {
@@ -854,9 +853,17 @@ impl Window {
 		WeakWindow(Rc::downgrade(&self.0))
 	}
 
-	/// Show the window.
+	/// Show the window, with the keyboard in the file list.
 	pub fn present(&self) {
 		self.win.present();
+		self.focus_explorer();
+	}
+
+	/// Give the keyboard to the active list of the Content Explorer while no document is shown.
+	fn focus_explorer(&self) {
+		if self.toolbox_page().as_deref() == Some("explorer") && self.current_tab().is_none() {
+			self.active_pane().take_focus();
+		}
 	}
 
 	/// TI's Insert menu, as far as the editor has the applications.
@@ -1090,13 +1097,13 @@ impl Window {
 		]);
 		let bar = gio::Menu::new();
 		for (label, m) in [
-			("File", file),
-			("Edit", edit),
-			("View", view),
-			("Insert", Self::insert_menu()),
-			("Tools", tools),
-			("Window", window),
-			("Help", help),
+			("_File", file),
+			("_Edit", edit),
+			("_View", view),
+			("_Insert", Self::insert_menu()),
+			("_Tools", tools),
+			("_Window", window),
+			("_Help", help),
 		] {
 			bar.append_submenu(Some(label), &m);
 		}
@@ -3606,6 +3613,7 @@ impl Window {
 		self.rebuild_docs_menu();
 		self.on_page_switched(self.notebook.current_page().unwrap_or(0));
 		self.hold_session();
+		self.focus_explorer();
 		true
 	}
 

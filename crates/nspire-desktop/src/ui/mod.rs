@@ -29,6 +29,7 @@ mod luaview;
 mod mathbox;
 mod mathview;
 mod mathwiz;
+mod menubar;
 pub mod notes;
 mod ops;
 mod osinstall;
@@ -77,7 +78,7 @@ pub const TI_URL: &str = "http://education.ti.com/go/en";
 
 const CSS: &str = r"
 .toolbox-header { font-weight: bold; padding: 4px; background-color: alpha(currentColor, 0.10); }
-.toolbox-tabs { padding: 2px; background-color: alpha(currentColor, 0.06); }
+.toolbox-tabs { padding: 2px 10px; background-color: alpha(currentColor, 0.06); }
 .ce-pane-header { padding: 0 2px 0 8px; min-height: 26px; background-color: alpha(currentColor, 0.06);
 	border-bottom: 1px solid alpha(currentColor, 0.15); }
 .ce-pane:focus-within scrolledwindow.frame { border-color: @theme_selected_bg_color; }

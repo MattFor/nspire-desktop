@@ -87,14 +87,14 @@ fn section(entries: &[Entry]) -> gio::Menu {
 
 fn menubar() -> gio::Menu {
 	let bar = gio::Menu::new();
-	bar.append_submenu(Some("File"), &section(FILE));
-	bar.append_submenu(Some("Edit"), &section(EDIT));
-	bar.append_submenu(Some("Debug"), &section(DEBUG));
+	bar.append_submenu(Some("_File"), &section(FILE));
+	bar.append_submenu(Some("_Edit"), &section(EDIT));
+	bar.append_submenu(Some("_Debug"), &section(DEBUG));
 	let view = section(VIEW);
 	view.insert_submenu(1, Some("Zoom"), &section(ZOOM));
 	view.append_submenu(Some("Tools"), &section(TOOLS));
-	bar.append_submenu(Some("View"), &view);
-	bar.append_submenu(Some("Help"), &section(HELP));
+	bar.append_submenu(Some("_View"), &view);
+	bar.append_submenu(Some("_Help"), &section(HELP));
 	bar
 }
 
@@ -362,7 +362,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 	super::notes::keep_xml_chars(&view.buffer());
 	let scroll = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
 	let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-	body.append(&gtk::PopoverMenuBar::from_model(Some(&menubar())));
+	body.append(&super::menubar::new(&menubar()));
 	body.append(&scroll);
 	let win = gtk::Window::builder()
 		.transient_for(&parent.win)

@@ -5,7 +5,8 @@ handheld. This guide is built into the app: Help ▸ Nspire Desktop Help (F1) sh
 
 ## The window
 
-- The menu bar and the toolbar are at the top. Press F10 to go to the menu bar with the keyboard.
+- The menu bar and the toolbar are at the top. Press F10 to go to the menu bar with the keyboard, or
+  Alt with a menu's letter: Alt+F opens File.
 - The Documents Toolbox is on the left. Its five tabs are Document Tools, Page Sorter, Keypad, Utilities and
   Content Explorer.
 - The work area is on the right. Its first tab, Handheld, shows the selected handheld. Each open document gets a

@@ -289,6 +289,13 @@ pub(super) fn frame_thumbnails(c: &Ctx) -> Result<(), String> {
 	c.wait("Calculator", || t.calc_view().is_some())?;
 	let (_, r) = calc_type(c, "2+3", false)?;
 	check(r == "5", || r.clone())?;
+	// The page keeps a picture of what is drawn, so its result must be on screen.
+	c.wait("the result drawn", || {
+		let now = gtk::Snapshot::new();
+		let page = gtk::WidgetPaintable::new(Some(&t.content));
+		page.snapshot(&now, 100.0, 100.0);
+		now.to_node().is_some()
+	})?;
 	w.activate("insert-page");
 	c.wait("page 1.2", || t.page().page == 1)?;
 	w.activate("insert-notes");
@@ -1282,7 +1289,7 @@ pub fn frame_help_menu(c: &Ctx) -> Result<(), String> {
 			bar.item_attribute_value(i, "label", Some(glib::VariantTy::STRING))
 				.and_then(|v| v.get::<String>())
 				.as_deref()
-				== Some("Help")
+				== Some("_Help")
 		})
 		.and_then(|i| bar.item_link(i, "submenu"))
 		.ok_or("Help menu")?;

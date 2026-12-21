@@ -13,6 +13,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_sorter_rows", window_sorter_rows),
 	("window_default_settings", window_default_settings),
 	("window_sorter_pictures", window_sorter_pictures),
+	("window_keyboard_home", window_keyboard_home),
+	("window_sorter_kept_picture", window_sorter_kept_picture),
 ];
 
 /// The words in quotes in `text` that name a symbolic icon.
@@ -412,4 +414,93 @@ fn window_sorter_pictures(c: &Ctx) -> Result<(), String> {
 	drop(t);
 	close_documents(c, &[]);
 	std::fs::remove_file(&path).map_err(|e| e.to_string())
+}
+
+/// The keyboard starts in the file list, goes back to the page after a menu, and to the list after the last
+/// document; the toolbox buttons stay in place when a tab makes the sidebar wider.
+fn window_keyboard_home(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	let focus = || GtkWindowExt::focus(&w.win);
+	let bar = find_type(w.win.upcast_ref(), "GtkPopoverMenuBar").ok_or("menu bar")?;
+	w.new_document();
+	let t = w.current_tab().ok_or("tab")?;
+	t.insert_app(NewApp::Calculator);
+	c.wait("the entry line has the keyboard", || {
+		focus().is_some_and(|f| f.is_ancestor(&t.root))
+	})?;
+	let had = focus();
+	let item = bar.first_child().ok_or("File")?;
+	let menu = item
+		.first_child()
+		.and_then(|l| l.next_sibling())
+		.and_then(|p| p.downcast::<gtk::Popover>().ok())
+		.ok_or("its menu")?;
+	item.grab_focus();
+	menu.popup();
+	c.wait("the menu", || menu.is_mapped())?;
+	menu.popdown();
+	c.wait("the keyboard back on the page", || focus() == had)?;
+	drop(t);
+	w.show_toolbox("explorer");
+	let last = || {
+		find_named(w.win.upcast_ref(), "toolbox-tabs")
+			.and_then(|b| b.last_child())
+			.and_then(|b| b.compute_bounds(&w.win))
+			.map(|b| b.x())
+	};
+	c.h.pump(300);
+	let narrow = last();
+	w.show_toolbox("keypad");
+	c.h.pump(300);
+	check(narrow.is_some() && last() == narrow, || {
+		format!("Content Explorer's button moved from {narrow:?} to {:?}", last())
+	})?;
+	w.show_toolbox("explorer");
+	close_documents(c, &[]);
+	let list = w.active_pane().view.clone();
+	c.wait("the file list has the keyboard", || {
+		focus().is_some_and(|f| f.is_ancestor(&list))
+	})
+}
+
+/// A page left right after a change to it, before the next frame, keeps a picture of itself, not an empty one.
+fn window_sorter_kept_picture(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	w.new_document();
+	let t = w.current_tab().ok_or("tab")?;
+	t.insert_app(NewApp::Graphs);
+	w.show_toolbox("sorter");
+	c.h.pump(300);
+	let root: gtk::Widget = t.root.clone().upcast();
+	find_type(&root, "GtkDrawingArea").ok_or("no graph")?.queue_draw();
+	w.activate("insert-page");
+	c.wait("page 1.2", || t.page().page == 1)?;
+	c.wait("a picture of page 1.1 that is not empty", || {
+		let row = find_named(w.sorter.upcast_ref(), "page:0:0");
+		let zoom = row.and_then(|r| find_type(&r, "NspireZoom"));
+		zoom.is_some_and(|z| drawn_colours(&z).is_ok_and(|ink| ink > 1))
+	})?;
+	drop(t);
+	w.show_toolbox("explorer");
+	close_documents(c, &[]);
+	Ok(())
+}
+
+/// How many colours `w` draws.
+fn drawn_colours(w: &gtk::Widget) -> Result<usize, String> {
+	let snapshot = gtk::Snapshot::new();
+	gtk::WidgetPaintable::new(Some(w)).snapshot(&snapshot, f64::from(w.width()), f64::from(w.height()));
+	let Some(node) = snapshot.to_node() else { return Ok(0) };
+	let renderer = w.native().and_then(|n| n.renderer()).ok_or("no renderer")?;
+	let mut d = gtk::gdk::TextureDownloader::new(&renderer.render_texture(&node, None));
+	d.set_format(gtk::gdk::MemoryFormat::R8g8b8a8);
+	let (bytes, _) = d.download_bytes();
+	Ok(bytes
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.collect::<std::collections::HashSet<_>>()
+		.len())
 }

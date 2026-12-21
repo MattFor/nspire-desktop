@@ -171,9 +171,9 @@ impl Captures {
 		view.append_section(None, &nav);
 		view.append_section(None, &zoom);
 		let bar = gio::Menu::new();
-		bar.append_submenu(Some("File"), &file);
-		bar.append_submenu(Some("Edit"), &edit);
-		bar.append_submenu(Some("View"), &view);
+		bar.append_submenu(Some("_File"), &file);
+		bar.append_submenu(Some("_Edit"), &edit);
+		bar.append_submenu(Some("_View"), &view);
 		let context_menu = gio::Menu::new();
 		context_menu.append_section(None, &save);
 		context_menu.append_section(
@@ -241,7 +241,7 @@ impl Captures {
 		stack.add_named(&gtk::ScrolledWindow::builder().child(&single).build(), Some("single"));
 		stack.set_vexpand(true);
 		let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-		body.append(&gtk::PopoverMenuBar::from_model(Some(&bar)));
+		body.append(&super::menubar::new(&bar));
 		body.append(&toolbar);
 		body.append(&stack);
 		window.set_child(Some(&body));

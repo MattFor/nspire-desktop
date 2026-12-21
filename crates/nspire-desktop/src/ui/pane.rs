@@ -610,6 +610,12 @@ impl Pane {
 			.map(|c| c.entry.clone())
 	}
 
+	/// Give the keyboard to the list, now or once it has rows.
+	pub fn take_focus(&self) {
+		self.refocus.set(self.store.n_items() == 0);
+		self.view.grab_focus();
+	}
+
 	/// Empty the list for a new folder, remembering whether it had the keyboard focus (removing the focused
 	/// row moves the focus elsewhere; [`Pane::set_rows`] brings it back).
 	pub fn clear_for_navigation(&self) {

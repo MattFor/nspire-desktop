@@ -916,22 +916,27 @@ impl DocTab {
 		self.flush();
 		let p = model::clamp(&self.doc.borrow(), p);
 		if p != self.page.get() {
-			let picture = gtk::WidgetPaintable::new(Some(&self.content)).current_image();
-			if picture.intrinsic_width() > 0 {
-				let left = self.stamp(self.page.get());
-				// Only the pictures of what the document holds now.
-				let held: HashSet<Stamp> = model::pages(&self.doc.borrow())
-					.into_iter()
-					.map(|p| self.stamp(p))
-					.collect();
-				let mut thumbs = self.thumbs.borrow_mut();
-				thumbs.retain(|s, _| held.contains(s));
-				thumbs.insert(left, picture);
-			}
+			self.keep_picture();
 			self.page.set(p);
 			self.active.set(0);
 			self.pending.set(None);
 			self.render();
+		}
+	}
+
+	/// Keep a picture of the page shown for the Page Sorter. After an edit the views have nothing to draw until the
+	/// next frame, so an edit that goes on to a new page calls this first.
+	fn keep_picture(&self) {
+		if let Some(picture) = picture_of(&self.content) {
+			let left = self.stamp(self.page.get());
+			// Only the pictures of what the document holds now.
+			let held: HashSet<Stamp> = model::pages(&self.doc.borrow())
+				.into_iter()
+				.map(|p| self.stamp(p))
+				.collect();
+			let mut thumbs = self.thumbs.borrow_mut();
+			thumbs.retain(|s, _| held.contains(s));
+			thumbs.insert(left, picture);
 		}
 	}
 
@@ -1228,6 +1233,7 @@ impl DocTab {
 			return;
 		}
 		self.flush();
+		self.keep_picture();
 		let at = self.page.get().problem + 1;
 		if self.apply(Edit::AddProblem { at, app: None }) {
 			self.go_to(PageId { problem: at, page: 0 });
@@ -1240,6 +1246,7 @@ impl DocTab {
 			return;
 		}
 		self.flush();
+		self.keep_picture();
 		let p = self.page.get();
 		let at = PageId {
 			problem: p.problem,
@@ -1256,6 +1263,7 @@ impl DocTab {
 			return;
 		}
 		self.flush();
+		self.keep_picture();
 		let p = self.page.get();
 		let n = self.pane_count();
 		if let Some((layout, slots)) = self.free_slots(n) {
@@ -1377,6 +1385,7 @@ impl DocTab {
 			return;
 		}
 		self.flush();
+		self.keep_picture();
 		let p = self.page.get();
 		let at = PageId {
 			problem: p.problem,
@@ -1399,6 +1408,7 @@ impl DocTab {
 			return;
 		}
 		self.flush();
+		self.keep_picture();
 		let at = self.page.get().problem + 1;
 		if self.apply(Edit::PasteProblem { at, problem: clip }) {
 			self.go_to(PageId { problem: at, page: 0 });
@@ -2225,6 +2235,17 @@ enum RowKey {
 	Shown,
 	/// The `nth` page that shows this, drawn from its picture or from what it stores.
 	Page { stamp: Stamp, nth: usize, picture: bool },
+}
+
+/// What `w` shows now; `None` while it has nothing to draw. A paintable's own `current_image` is empty from a change
+/// to the next frame.
+fn picture_of(w: &impl IsA<gtk::Widget>) -> Option<gtk::gdk::Paintable> {
+	let (width, height) = (w.width() as f32, w.height() as f32);
+	let now = gtk::Snapshot::new();
+	gtk::WidgetPaintable::new(Some(w)).snapshot(&now, width.into(), height.into());
+	let picture = gtk::Snapshot::new();
+	picture.append_node(now.to_node()?);
+	picture.to_paintable(Some(&gtk::graphene::Size::new(width, height)))
 }
 
 /// A row of the Page Sorter.

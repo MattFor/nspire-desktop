@@ -134,6 +134,7 @@ fn reuse_or_new(parent: &gtk::Window, title: &str, build: impl FnOnce() -> gtk::
 		return;
 	}
 	let scroll = gtk::ScrolledWindow::builder()
+		.focusable(true)
 		.hscrollbar_policy(gtk::PolicyType::Never)
 		.child(&build())
 		.build();
@@ -150,9 +151,9 @@ fn reuse_or_new(parent: &gtk::Window, title: &str, build: impl FnOnce() -> gtk::
 		Some(gtk::NamedAction::new("window.close")),
 	));
 	win.add_controller(keys);
-	win.present();
 	// The page scrolls with the arrow keys; a focused first label would show all its text selected.
-	scroll.grab_focus();
+	GtkWindowExt::set_focus(&win, Some(&scroll));
+	win.present();
 }
 
 /// Help ▸ Nspire Desktop Help.

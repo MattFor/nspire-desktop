@@ -2028,6 +2028,20 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
   the size on paper follows the sheet layout, not the zoom on screen. Nspire Desktop also scales each page to the
   printable area; only the picture's resolution follows the zoom shown.
 
+#### Document tab menu, Document Settings buttons, toolbox width (frame, static reading of TI 6.3, 2026-12-21)
+
+- **Document tab menu [TI]:** a right click on a document tab opens `Close`. With more than one document it also
+  has `Close Others` and `Close All`, then `Next` and `Previous` where there is a tab on that side. TI's tab
+  groups are left out.
+- **Document Settings [TI]:** `Restore` asks `Restore settings to factory defaults?` (OK, Cancel) and only fills
+  the fields. `Make Default` asks `Apply your settings and save them as defaults for new documents?` (OK, Cancel),
+  stores the settings in the document and as the default of new documents, then closes the dialog.
+- **Page Sorter:** a page's picture is the page as it was last shown. A page not shown yet is drawn from what it
+  stores. Graphs, Geometry and Data & Statistics pages are drawn by their own views, only those in sight.
+- **Ours:** `Alt` with a menu's letter opens it. When a menu closes, the keyboard goes back to where it was. With
+  no document open the keyboard is in the file list. The Documents Toolbox gets wider for a tab that needs it
+  while that tab shows; its five buttons keep their places.
+
 ### 12.13 Notes
 
 **Menu [TI]** (labels `[str: phoenix/ntpd]`; the strings put a tab before a shortcut, `Math Box\t (Ctrl+M)`,
@@ -3021,8 +3035,8 @@ a fresh one; a new GUID for every insert is not done.
 - **Notifications**: the capture toast is in-app (an overlay at the bottom-right of _our window_, auto-hide ~5 s,
   `View it.` button) rather than a screen-corner popup. Use desktop notifications (`GNotification`) only for long
   operations that finish while the window is unfocused (OS install done, large transfer done).
-- **Capture formats**: default **PNG** (handheld screens are flat-colour pixel art; JPEG smears them), offer JPEG too.
-  Drop GIF and TIFF: gdk-pixbuf cannot write GIF and nobody needs TIFF. Default capture folder: XDG Pictures. Keep
+- **Capture formats**: default **PNG** (handheld screens are flat-colour pixel art; JPEG smears them), offer JPEG,
+  GIF and TIFF too. Default capture folder: XDG Pictures. Keep
   the TI naming pattern but in ISO order (`2026-11-17 Image001`) only if the user agrees; the safe 1:1 choice is
   TI's `MM-DD-YYYY ImageNNN`.
 - **Window behaviour**: Screen Capture window as a normal transient `GtkWindow`; remember sizes with GSettings or a
