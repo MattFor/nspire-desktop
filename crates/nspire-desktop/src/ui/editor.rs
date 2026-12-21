@@ -52,6 +52,7 @@ enum View {
 	DataStats(datastats::DataStatsView),
 	Question(super::question::QuestionView),
 	DataQuest(super::dataquest::DataQuestView),
+	Lua(super::luaview::LuaView),
 	Other(gtk::Widget),
 }
 
@@ -69,6 +70,7 @@ impl View {
 			View::DataStats(v) => v.root.clone().upcast(),
 			View::Question(v) => v.root.clone().upcast(),
 			View::DataQuest(v) => v.root.clone().upcast(),
+			View::Lua(v) => v.root.clone(),
 			View::Other(w) => w.clone(),
 		}
 	}
@@ -426,6 +428,15 @@ impl DocTab {
 		let scale = f64::from(self.boldness().clamp(low, high)) / 150.0;
 		self.magnifier
 			.set_bold((self.preview.get() == PageSize::Computer).then_some(scale));
+	}
+
+	/// The page is magnified anew: the pictures of its scripts follow.
+	pub fn rescale(&self) {
+		for v in self.views.borrow().iter() {
+			if let View::Lua(l) = v {
+				l.rescale();
+			}
+		}
 	}
 
 	/// The zoom the Handheld preview shows, in percent; `None` in the Computer preview.
@@ -989,7 +1000,7 @@ impl DocTab {
 						world.unwrap_or_default(),
 					))
 				}
-				Ok(App::Lua(s)) => View::Other(super::luaview::new(&s, id)),
+				Ok(App::Lua(s)) => View::Lua(super::luaview::LuaView::new(self, &s, id)),
 				Ok(_) => View::Other(self.read_only_view(id)),
 				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 			};

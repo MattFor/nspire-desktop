@@ -24,6 +24,8 @@ nspire-python = { path = "../nspire-python" }
 nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
 nspire-update = { path = "../../../nspire-driver/crates/nspire-update" }
 nspired = { path = "../../../nspire-driver/crates/nspired", default-features = false }
+# A Lua page draws its text on the script's thread, where GTK's own text drawing cannot run.
+pangocairo = "0.22"
 
 [dev-dependencies]
 # The X id of a window, which xdotool focuses without searching the window tree.

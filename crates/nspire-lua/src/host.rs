@@ -1,7 +1,7 @@
 //! The child process: one Lua 5.1 state with `string`, `table`, `math` and the safe part of the base library, and
 //! the subset of TI's API built so far. It reads requests on stdin and answers on stdout (see `protocol`).
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 use mlua::{
@@ -21,22 +21,40 @@ const MAX_OP_BYTES: usize = 512 << 10;
 const MAX_TEXT: usize = 1024;
 /// A request that runs longer ends with an error; the app kills the process a little later.
 const SOFT_LIMIT: Duration = Duration::from_secs(1);
-/// TI's default font size.
-const DEFAULT_SIZE: f64 = 12.0;
+/// Characters `print` writes during one request; the rest is dropped.
+const MAX_PRINT: usize = 256 << 10;
 
 #[derive(Default)]
 struct Out {
 	lines: Vec<String>,
 	ops: usize,
 	op_bytes: usize,
+	printed: usize,
 	width: f64,
 	height: f64,
 	/// The gc in use records drawing calls (`on.paint`) rather than only measuring.
 	record: bool,
-	/// Its font size.
-	size: f64,
+	/// Its font: family, style, size.
+	font: Font,
 	/// `platform.window:setBackgroundColor`, painted before `on.paint`.
 	background: Option<(u8, u8, u8)>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Font {
+	family: String,
+	style: String,
+	size: f64,
+}
+
+impl Default for Font {
+	fn default() -> Self {
+		Font {
+			family: "sansserif".into(),
+			style: "r".into(),
+			size: 12.0,
+		}
+	}
 }
 
 struct Deadline(Instant);
@@ -47,6 +65,51 @@ fn emit<S: AsRef<str>>(lua: &Lua, parts: &[S]) {
 	if let Some(mut out) = lua.app_data_mut::<Out>() {
 		out.lines.push(protocol::line(parts));
 	}
+}
+
+/// Asks the app and waits for its answer. The script's time stands still, except while the app only measures text.
+fn ask<S: AsRef<str>>(lua: &Lua, parts: &[S]) -> mlua::Result<Vec<String>> {
+	let mut fields = vec!["ask"];
+	fields.extend(parts.iter().map(AsRef::as_ref));
+	emit(lua, &fields);
+	flush(lua, "").map_err(Error::external)?;
+	let t0 = Instant::now();
+	let mut line = String::new();
+	if !matches!(std::io::stdin().read_line(&mut line), Ok(n) if n > 0) {
+		// The app is gone.
+		std::process::exit(0);
+	}
+	if parts.first().is_some_and(|p| p.as_ref() != "measure")
+		&& let Some(mut d) = lua.app_data_mut::<Deadline>()
+	{
+		d.0 += t0.elapsed();
+	}
+	let mut answer = protocol::fields(line.trim_end_matches('\n'));
+	answer.remove(0);
+	Ok(answer)
+}
+
+/// Writes what the script did so far, then `end`.
+fn flush(lua: &Lua, end: &str) -> std::io::Result<()> {
+	let lines = lua
+		.app_data_mut::<Out>()
+		.map(|mut o| std::mem::take(&mut o.lines))
+		.unwrap_or_default();
+	let mut stdout = std::io::stdout().lock();
+	for l in lines {
+		stdout.write_all(l.as_bytes())?;
+	}
+	stdout.write_all(end.as_bytes())?;
+	stdout.flush()
+}
+
+/// The width and height of `text` in the gc's font.
+fn measure(lua: &Lua, text: &str) -> mlua::Result<(f64, f64)> {
+	let font = lua.app_data_ref::<Out>().map(|o| o.font.clone()).unwrap_or_default();
+	let size = font.size.to_string();
+	let a = ask(lua, &["measure", &font.family, &font.style, &size, text])?;
+	let n = |i: usize| a.get(i).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+	Ok((n(0), n(1)))
 }
 
 /// A message without mlua's wrapping and tracebacks.
@@ -91,8 +154,12 @@ fn points(t: &Table) -> mlua::Result<Vec<(f64, f64)>> {
 	Ok(v.as_chunks::<2>().0.iter().map(|&[x, y]| (x, y)).collect())
 }
 
-fn size(lua: &Lua) -> f64 {
-	lua.app_data_ref::<Out>().map_or(DEFAULT_SIZE, |o| o.size)
+/// The part of a string that can show on a page.
+fn cut(mut text: String) -> String {
+	if let Some((at, _)) = text.char_indices().nth(MAX_TEXT) {
+		text.truncate(at);
+	}
+	text
 }
 
 /// The `gc` metatable. The methods live in it (`__index` is itself), so scripts can add their own, as TI's
@@ -117,7 +184,11 @@ fn gc_metatable(lua: &Lua) -> mlua::Result<Table> {
 		"setFont",
 		lua.create_function(|lua, (_, family, style, size): (Value, String, String, f64)| {
 			if let Some(mut out) = lua.app_data_mut::<Out>() {
-				out.size = size;
+				out.font = Font {
+					family: family.clone(),
+					style: style.clone(),
+					size,
+				};
 			}
 			op(
 				lua,
@@ -145,11 +216,9 @@ fn gc_metatable(lua: &Lua) -> mlua::Result<Table> {
 	mt.raw_set(
 		"drawString",
 		lua.create_function(
-			|lua, (_, mut text, x, y, align): (Value, String, f64, f64, Option<String>)| {
-				if let Some((cut, _)) = text.char_indices().nth(MAX_TEXT) {
-					text.truncate(cut);
-				}
+			|lua, (_, text, x, y, align): (Value, String, f64, f64, Option<String>)| {
 				let align = align.unwrap_or_else(|| "top".into());
+				let text = cut(text);
 				op(lua, DrawOp::Text { text, x, y, align })
 			},
 		)?,
@@ -192,14 +261,13 @@ fn gc_metatable(lua: &Lua) -> mlua::Result<Table> {
 		)?;
 		mt.raw_set(name, f)?;
 	}
-	// ponytail: fixed metrics (0.6 em per character); send the app's font metrics at start when layouts need them.
 	mt.raw_set(
 		"getStringWidth",
-		lua.create_function(|lua, (_, s): (Value, String)| Ok((s.chars().count() as f64 * size(lua) * 0.6).round()))?,
+		lua.create_function(|lua, (_, s): (Value, String)| Ok(measure(lua, &cut(s))?.0))?,
 	)?;
 	mt.raw_set(
 		"getStringHeight",
-		lua.create_function(|lua, _: MultiValue| Ok((size(lua) * 1.4).round()))?,
+		lua.create_function(|lua, (_, s): (Value, Option<String>)| Ok(measure(lua, &cut(s.unwrap_or_default()))?.1))?,
 	)?;
 	mt.raw_set("clipRect", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
 	Ok(mt)
@@ -209,7 +277,7 @@ fn gc_metatable(lua: &Lua) -> mlua::Result<Table> {
 fn new_gc(lua: &Lua, record: bool) -> mlua::Result<Table> {
 	if let Some(mut out) = lua.app_data_mut::<Out>() {
 		out.record = record;
-		out.size = DEFAULT_SIZE;
+		out.font = Font::default();
 	}
 	let gc = lua.create_table()?;
 	gc.set_metatable(Some(lua.named_registry_value::<Table>("nspire.gc")?))?;
@@ -293,7 +361,14 @@ pub fn state() -> mlua::Result<Lua> {
 		"print",
 		lua.create_function(|lua, args: MultiValue| {
 			let text: Vec<String> = args.iter().map(|v| v.to_string()).collect::<mlua::Result<_>>()?;
-			emit(lua, &["print".to_string(), text.join("\t")]);
+			let text = text.join("\t");
+			let fits = lua.app_data_mut::<Out>().is_some_and(|mut o| {
+				o.printed = o.printed.saturating_add(text.len() + 1);
+				o.printed <= MAX_PRINT
+			});
+			if fits {
+				emit(lua, &["print", &text]);
+			}
 			Ok(())
 		})?,
 	)?;
@@ -304,14 +379,15 @@ pub fn state() -> mlua::Result<Lua> {
 	platform.raw_set(
 		"withGC",
 		lua.create_function(|lua, (f, rest): (mlua::Function, MultiValue)| {
-			let (record, size) = lua
+			let (record, font) = lua
 				.app_data_ref::<Out>()
-				.map_or((false, DEFAULT_SIZE), |o| (o.record, o.size));
+				.map(|o| (o.record, o.font.clone()))
+				.unwrap_or_default();
 			let mut args = rest;
 			args.push_back(Value::Table(new_gc(lua, false)?));
 			let result = f.call::<MultiValue>(args);
 			if let Some(mut out) = lua.app_data_mut::<Out>() {
-				(out.record, out.size) = (record, size);
+				(out.record, out.font) = (record, font);
 			}
 			result
 		})?,
@@ -402,7 +478,7 @@ fn set_size(lua: &Lua, w: Option<&String>, h: Option<&String>) {
 pub fn handle(lua: &Lua, f: &[String]) -> mlua::Result<()> {
 	lua.set_app_data(Deadline(Instant::now() + SOFT_LIMIT));
 	if let Some(mut out) = lua.app_data_mut::<Out>() {
-		(out.ops, out.op_bytes) = (0, 0);
+		(out.ops, out.op_bytes, out.printed) = (0, 0, 0);
 	}
 	match f.first().map(String::as_str) {
 		Some("start") => {
@@ -468,25 +544,19 @@ pub fn run() -> std::process::ExitCode {
 			return std::process::ExitCode::FAILURE;
 		}
 	};
-	let stdin = std::io::stdin().lock();
-	let mut stdout = std::io::stdout().lock();
-	for line in stdin.lines() {
-		let Ok(line) = line else { break };
-		if let Err(e) = handle(&lua, &protocol::fields(&line)) {
+	let mut line = String::new();
+	loop {
+		line.clear();
+		// Not `lines()`, which holds the lock that `ask` needs.
+		match std::io::stdin().read_line(&mut line) {
+			Ok(n) if n > 0 => {}
+			_ => return std::process::ExitCode::SUCCESS,
+		}
+		if let Err(e) = handle(&lua, &protocol::fields(line.trim_end_matches('\n'))) {
 			emit(&lua, &["error".to_string(), message(&e)]);
 		}
-		let lines = lua
-			.app_data_mut::<Out>()
-			.map(|mut o| std::mem::take(&mut o.lines))
-			.unwrap_or_default();
-		for l in lines {
-			if stdout.write_all(l.as_bytes()).is_err() {
-				return std::process::ExitCode::FAILURE;
-			}
-		}
-		if stdout.write_all(b"done\n").and_then(|()| stdout.flush()).is_err() {
+		if flush(&lua, "done\n").is_err() {
 			return std::process::ExitCode::FAILURE;
 		}
 	}
-	std::process::ExitCode::SUCCESS
 }

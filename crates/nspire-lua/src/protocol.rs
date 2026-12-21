@@ -2,7 +2,9 @@
 //! break.
 //!
 //! App to host: `start W H SOURCE`, `paint W H`, `ev NAME ARGS…`. The host answers each with any number of `op …`,
-//! `print TEXT`, `error TEXT`, `timer MS` (0 stops) and `invalidate` lines, then `done`.
+//! `print TEXT`, `error TEXT`, `timer MS` (0 stops) and `invalidate` lines, then `done`. In between it may ask the
+//! app: `ask NAME ARGS…`, and it waits for one line `answer FIELDS…`. `ask measure FAMILY STYLE SIZE TEXT` answers
+//! the text's width and height.
 
 /// Escapes one field.
 pub fn escape(s: &str) -> String {

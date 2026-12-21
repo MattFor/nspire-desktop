@@ -1,155 +1,155 @@
 //! A Lua page running its script (editor-design 7.9.1): `on.paint` draws on a white page, timers, keys and the mouse
-//! reach the script's `on.*` handlers, and errors show under the page. The script runs in a confined
-//! `nspire-lua-host`; the page going away stops it.
+//! reach the script's `on.*` handlers, and TI's error page takes the page's place when the script fails. The script
+//! runs in a confined `nspire-lua-host` on a thread of its own (`crate::lua`), so nothing here waits for it; the page
+//! going away stops it.
 
-use std::cell::{Cell, RefCell};
-use std::f64::consts::PI;
-use std::rc::{Rc, Weak};
-use std::time::{Duration, Instant};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{cairo, gdk, glib};
+use gtk::{gdk, glib};
+use nspire_doc::PageSize;
 use nspire_doc::apps::LuaScript;
-use nspire_lua::{DrawOp, Event, Request, Session};
 
-/// The host ends a request with an error after 1 s; the app kills it after this.
-const BUDGET: Duration = Duration::from_secs(2);
+use super::editor::DocTab;
+use crate::lua::{Out, Size, Worker};
+
+/// The app's pixels of one of TI's: a page is laid out at the 150 % look (see `zoom`).
+const UNIT: f64 = 1.5;
+
+mod imp {
+	use std::cell::{Cell, RefCell};
+
+	use gtk::subclass::prelude::*;
+	use gtk::{gdk, glib, graphene, prelude::*};
+
+	/// The page's picture: the last frame at the top left on white.
+	#[derive(Default)]
+	pub struct Screen {
+		pub frame: RefCell<Option<gdk::MemoryTexture>>,
+		/// The frame's size in this widget's pixels.
+		pub size: Cell<(f32, f32)>,
+	}
+
+	#[glib::object_subclass]
+	impl ObjectSubclass for Screen {
+		const NAME: &'static str = "NspireLuaScreen";
+		type Type = super::Screen;
+		type ParentType = gtk::DrawingArea;
+	}
+
+	impl ObjectImpl for Screen {}
+
+	impl WidgetImpl for Screen {
+		fn snapshot(&self, snapshot: &gtk::Snapshot) {
+			let w = self.obj();
+			let page = graphene::Rect::new(0.0, 0.0, w.width() as f32, w.height() as f32);
+			snapshot.append_color(&gdk::RGBA::WHITE, &page);
+			if let Some(t) = self.frame.borrow().as_ref() {
+				let (width, height) = self.size.get();
+				snapshot.append_texture(t, &graphene::Rect::new(0.0, 0.0, width, height));
+			}
+		}
+	}
+
+	impl DrawingAreaImpl for Screen {}
+}
+
+glib::wrapper! {
+	/// The picture of a Lua page.
+	pub struct Screen(ObjectSubclass<imp::Screen>)
+		@extends gtk::DrawingArea, gtk::Widget,
+		@implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
 
 struct State {
-	session: RefCell<Option<Session>>,
+	host: PathBuf,
 	source: String,
-	started: Cell<bool>,
-	timer: RefCell<Option<glib::SourceId>>,
-	area: glib::WeakRef<gtk::DrawingArea>,
+	/// Runs once the page has a size, until the script fails.
+	worker: RefCell<Option<Worker>>,
+	started: std::cell::Cell<bool>,
+	screen: glib::WeakRef<Screen>,
 	error: glib::WeakRef<gtk::Label>,
 	/// `1.1`: the page's number, for TI's error page.
 	page: String,
-	/// No timer tick or redraw before this: a slow handler or paint leaves the GUI thread free four times as long as
-	/// it took.
-	rest_until: Cell<Option<Instant>>,
-	/// A redraw waits for the rest to end.
-	redraw_due: Cell<bool>,
-}
-
-impl Drop for State {
-	fn drop(&mut self) {
-		if let Some(id) = self.timer.take() {
-			id.remove();
-		}
-	}
+	/// The Handheld preview, whose page is TI's 318 × 212.
+	handheld: bool,
 }
 
 impl State {
-	/// Stops the script and puts TI's error page in place of the page **[TI]**.
-	fn fail(&self, message: &str) {
-		self.stop();
-		let (area, label, text) = (self.area.clone(), self.error.clone(), error_page(&self.page, message));
-		// on.paint fails inside the draw function, where GTK ignores the switch: make it once GTK is out.
-		glib::idle_add_local_once(move || {
-			if let Some(a) = area.upgrade() {
-				a.set_visible(false);
+	/// The page in TI's pixels, and the device pixels of one.
+	fn size(&self, screen: &Screen) -> Size {
+		let magnified = screen
+			.root()
+			.and_then(|r| screen.compute_transform(&r))
+			.map_or(1.0, |m| f64::from(m.value(0, 0)));
+		let (w, h) = (f64::from(screen.width()) / UNIT, f64::from(screen.height()) / UNIT);
+		// The frame around a page takes one pixel of ours on each side, one of TI's there, and TI keeps three more
+		// rows at the bottom.
+		let (w, h) = if self.handheld { (w - 0.67, h - 3.67) } else { (w, h) };
+		Size {
+			width: w.max(1.0).round() as u32,
+			height: h.max(1.0).round() as u32,
+			scale: (UNIT * magnified * f64::from(screen.scale_factor())).clamp(0.25, 16.0),
+		}
+	}
+
+	/// Starts the script with the page's first size, or tells it the new one.
+	fn resized(self: &Rc<Self>) {
+		let Some(screen) = self.screen.upgrade() else { return };
+		let size = self.size(&screen);
+		if self.started.replace(true) {
+			if let Some(w) = self.worker.borrow().as_ref() {
+				w.resize(size);
 			}
-			if let Some(l) = label.upgrade() {
-				l.set_text(&text);
-				l.set_visible(true);
+			return;
+		}
+		let worker = Worker::spawn(self.host.clone(), self.source.clone(), size);
+		let out = worker.out.clone();
+		*self.worker.borrow_mut() = Some(worker);
+		let weak = Rc::downgrade(self);
+		glib::spawn_future_local(async move {
+			while let Ok(o) = out.recv().await {
+				let Some(st) = weak.upgrade() else { break };
+				match o {
+					Out::Frame(f, size) => st.show(f, size),
+					Out::Failed(m) => st.fail(&m),
+				}
 			}
 		});
 	}
 
-	/// Sends `req`; a script that ran too long or died stops for good, as Break does.
-	fn send(self: &Rc<Self>, req: Request) -> Vec<DrawOp> {
-		let reply = match self.session.borrow_mut().as_mut() {
-			Some(s) => s.request(req, BUDGET),
-			None => return Vec::new(),
-		};
-		match reply {
-			Ok(r) => {
-				self.events(r.events);
-				r.ops
-			}
-			Err(e) => {
-				self.stop();
-				self.fail(&e.to_string());
-				Vec::new()
-			}
+	fn show(&self, frame: gdk::MemoryTexture, size: Size) {
+		use gtk::subclass::prelude::ObjectSubclassIsExt;
+		let Some(screen) = self.screen.upgrade() else { return };
+		let ours = |v: u32| (f64::from(v) * UNIT) as f32;
+		screen.imp().size.set((ours(size.width), ours(size.height)));
+		*screen.imp().frame.borrow_mut() = Some(frame);
+		screen.queue_draw();
+	}
+
+	/// Stops the script and puts TI's error page in place of the page **[TI]**.
+	fn fail(&self, message: &str) {
+		self.worker.take();
+		if let Some(s) = self.screen.upgrade() {
+			s.set_visible(false);
+		}
+		if let Some(l) = self.error.upgrade() {
+			l.set_text(&error_page(&self.page, message));
+			l.set_visible(true);
 		}
 	}
 
-	fn stop(&self) {
-		self.session.borrow_mut().take();
-		if let Some(id) = self.timer.take() {
-			id.remove();
+	fn handler(&self, name: &'static str, args: Vec<String>) {
+		if let Some(w) = self.worker.borrow().as_ref() {
+			w.event(name, args);
 		}
 	}
 
-	fn events(self: &Rc<Self>, events: Vec<Event>) {
-		for e in events {
-			match e {
-				Event::Error(m) => self.fail(&m),
-				Event::Invalidate => self.redraw(),
-				Event::Timer(period) => {
-					if let Some(id) = self.timer.take() {
-						id.remove();
-					}
-					if let Some(p) = period {
-						let weak = Rc::downgrade(self);
-						let id = glib::timeout_add_local(p, move || tick(&weak));
-						*self.timer.borrow_mut() = Some(id);
-					}
-				}
-				Event::Print(_) => {}
-			}
-		}
-	}
-
-	fn handler(self: &Rc<Self>, name: &str, args: &[String]) {
-		self.send(Request::Handler { name, args });
-	}
-
-	/// Rests four times as long as the work since `t0` took; an earlier, longer rest stays.
-	fn rest(&self, t0: Instant) {
-		let until = Instant::now() + t0.elapsed() * 4;
-		self.rest_until
-			.set(Some(self.rest_until.get().map_or(until, |t| t.max(until))));
-	}
-
-	/// Redraws now, or once when the rest ends (an `on.paint` that invalidates would redraw at once again).
-	fn redraw(self: &Rc<Self>) {
-		let wait = self
-			.rest_until
-			.get()
-			.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
-		if wait.is_zero() {
-			if let Some(a) = self.area.upgrade() {
-				a.queue_draw();
-			}
-		} else if !self.redraw_due.replace(true) {
-			let weak = Rc::downgrade(self);
-			glib::timeout_add_local_once(wait, move || {
-				if let Some(st) = weak.upgrade() {
-					st.redraw_due.set(false);
-					st.redraw();
-				}
-			});
-		}
-	}
-}
-
-fn tick(weak: &Weak<State>) -> glib::ControlFlow {
-	let Some(st) = weak.upgrade() else {
-		return glib::ControlFlow::Break;
-	};
-	let t0 = Instant::now();
-	if st.rest_until.get().is_some_and(|t| t0 < t) {
-		return glib::ControlFlow::Continue;
-	}
-	st.handler("timer", &[]);
-	st.rest(t0);
-	if st.session.borrow().is_some() {
-		glib::ControlFlow::Continue
-	} else {
-		// stop() already took the source id; returning Break removes it.
-		glib::ControlFlow::Break
+	fn mouse(&self, name: &'static str, x: f64, y: f64) {
+		let at = |v: f64| (v / UNIT).round().to_string();
+		self.handler(name, vec![at(x), at(y)]);
 	}
 }
 
@@ -170,80 +170,74 @@ pub fn error_page(page: &str, message: &str) -> String {
 	)
 }
 
-/// The page for `script` on `pane`.
-pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
-	let Some(host) = nspire_lua::locate_host() else {
-		let l = gtk::Label::new(Some(
-			"This page runs a Lua script, which needs nspire-lua-host. It comes with Nspire Desktop but was not \
-			 found. Install the app again, or see docs/install.md to build it.",
-		));
-		l.set_wrap(true);
-		return l.upcast();
-	};
-	let area = gtk::DrawingArea::new();
-	area.set_hexpand(true);
-	area.set_vexpand(true);
-	area.set_focusable(true);
-	area.update_property(&[gtk::accessible::Property::Label("Lua page")]);
-	let error = gtk::Label::new(None);
-	error.set_xalign(0.0);
-	error.set_yalign(0.0);
-	error.set_wrap(true);
-	error.set_selectable(true);
-	error.set_visible(false);
-	error.set_vexpand(true);
-	error.add_css_class("lua-error");
-	let root = gtk::Box::new(gtk::Orientation::Vertical, 2);
-	root.append(&area);
-	root.append(&error);
-	let session = match Session::start(&host) {
-		Ok(s) => Some(s),
-		Err(e) => {
-			error.set_text(&format!("The script could not start: {e}"));
-			error.set_visible(true);
-			None
-		}
-	};
-	let st = Rc::new(State {
-		session: RefCell::new(session),
-		source: script.source.clone(),
-		started: Cell::new(false),
-		timer: RefCell::new(None),
-		area: area.downgrade(),
-		error: error.downgrade(),
-		page: format!("{}.{}", pane.problem + 1, pane.page + 1),
-		rest_until: Cell::new(None),
-		redraw_due: Cell::new(false),
-	});
-	let s = st.clone();
-	area.connect_resize(move |_, w, h| {
-		let (width, height) = (w.max(0) as u32, h.max(0) as u32);
-		if s.started.replace(true) {
-			s.handler("resize", &[width.to_string(), height.to_string()]);
-		} else {
-			let source = s.source.clone();
-			s.send(Request::Start {
-				source: &source,
-				width,
-				height,
-			});
-		}
-	});
-	let s = st.clone();
-	area.set_draw_func(move |_, cr, w, h| {
-		cr.set_source_rgb(1.0, 1.0, 1.0);
-		let _ = cr.paint();
-		if !s.started.get() {
-			return;
-		}
-		let t0 = Instant::now();
-		let ops = s.send(Request::Paint {
-			width: w.max(0) as u32,
-			height: h.max(0) as u32,
+/// A page that runs a script.
+#[derive(Clone)]
+pub struct LuaView {
+	pub root: gtk::Widget,
+	/// `None` without the host program.
+	state: Option<Rc<State>>,
+}
+
+impl LuaView {
+	/// The page for `script` on `pane`.
+	pub fn new(tab: &DocTab, script: &LuaScript, pane: nspire_doc::PaneId) -> LuaView {
+		let Some(host) = nspire_lua::locate_host() else {
+			let l = gtk::Label::new(Some(
+				"This page runs a Lua script, which needs nspire-lua-host. It comes with Nspire Desktop but was not \
+				 found. Install the app again, or see docs/install.md to build it.",
+			));
+			l.set_wrap(true);
+			return LuaView {
+				root: l.upcast(),
+				state: None,
+			};
+		};
+		let screen = glib::Object::new::<Screen>();
+		screen.set_hexpand(true);
+		screen.set_vexpand(true);
+		screen.set_focusable(true);
+		screen.update_property(&[gtk::accessible::Property::Label("Lua page")]);
+		let error = gtk::Label::new(None);
+		error.set_xalign(0.0);
+		error.set_yalign(0.0);
+		error.set_wrap(true);
+		error.set_selectable(true);
+		error.set_visible(false);
+		error.set_vexpand(true);
+		error.add_css_class("lua-error");
+		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+		root.append(&screen);
+		root.append(&error);
+		let st = Rc::new(State {
+			host,
+			source: script.source.clone(),
+			worker: RefCell::default(),
+			started: std::cell::Cell::default(),
+			screen: screen.downgrade(),
+			error: error.downgrade(),
+			page: format!("{}.{}", pane.problem + 1, pane.page + 1),
+			handheld: tab.preview() == PageSize::Handheld,
 		});
-		render(cr, &ops);
-		s.rest(t0);
-	});
+		let s = st.clone();
+		screen.connect_resize(move |_, _, _| s.resized());
+		connect_input(&st, &screen);
+		LuaView {
+			root: root.upcast(),
+			state: Some(st),
+		}
+	}
+
+	/// The magnification changed: a sharp picture needs a new one.
+	pub fn rescale(&self) {
+		if let Some(st) = &self.state
+			&& st.started.get()
+		{
+			st.resized();
+		}
+	}
+}
+
+fn connect_input(st: &Rc<State>, screen: &Screen) {
 	let keys = gtk::EventControllerKey::new();
 	let s = st.clone();
 	keys.connect_key_pressed(move |_, key, _, mods| {
@@ -266,125 +260,21 @@ pub fn new(script: &LuaScript, pane: nspire_doc::PaneId) -> gtk::Widget {
 				None => return glib::Propagation::Proceed,
 			},
 		};
-		s.handler(name, &args);
+		s.handler(name, args);
 		glib::Propagation::Stop
 	});
-	area.add_controller(keys);
+	screen.add_controller(keys);
 	let click = gtk::GestureClick::new();
 	let s = st.clone();
 	click.connect_pressed(move |g, _, x, y| {
 		if let Some(w) = g.widget() {
 			w.grab_focus();
 		}
-		s.handler("mouseDown", &[x.round().to_string(), y.round().to_string()]);
+		s.mouse("mouseDown", x, y);
 	});
 	let s = st.clone();
-	click.connect_released(move |_, _, x, y| s.handler("mouseUp", &[x.round().to_string(), y.round().to_string()]));
-	area.add_controller(click);
-	root.upcast()
-}
-
-/// Draws the recorded calls from TI's defaults: black, sans-serif 12, a thin solid pen.
-/// Points of one polygon drawn: plenty for a 318 x 212 page.
-const MAX_POINTS: usize = 4096;
-
-fn render(cr: &cairo::Context, ops: &[DrawOp]) {
-	cr.set_source_rgb(0.0, 0.0, 0.0);
-	cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-	cr.set_font_size(12.0);
-	cr.set_line_width(1.0);
-	for op in ops {
-		match op {
-			DrawOp::Color(r, g, b) => {
-				cr.set_source_rgb(f64::from(*r) / 255.0, f64::from(*g) / 255.0, f64::from(*b) / 255.0)
-			}
-			DrawOp::Font {
-				serif,
-				bold,
-				italic,
-				size,
-			} => {
-				let slant = if *italic {
-					cairo::FontSlant::Italic
-				} else {
-					cairo::FontSlant::Normal
-				};
-				let weight = if *bold {
-					cairo::FontWeight::Bold
-				} else {
-					cairo::FontWeight::Normal
-				};
-				cr.select_font_face(if *serif { "Serif" } else { "Sans" }, slant, weight);
-				cr.set_font_size(size.clamp(1.0, 400.0));
-			}
-			DrawOp::Pen { width, broken } => {
-				cr.set_line_width(*width);
-				cr.set_dash(if *broken { &[3.0, 3.0] } else { &[] }, 0.0);
-			}
-			DrawOp::Text { text, x, y, align } => {
-				let Ok(fe) = cr.font_extents() else { continue };
-				let base = match align.as_str() {
-					"baseline" => *y,
-					"bottom" => y - fe.descent(),
-					"middle" => y + (fe.ascent() - fe.descent()) / 2.0,
-					_ => y + fe.ascent(),
-				};
-				cr.move_to(*x, base);
-				// cairo panics on a NUL, which would abort the app inside GTK's draw callback.
-				let _ = cr.show_text(&text.replace('\0', ""));
-			}
-			DrawOp::Rect { x, y, w, h, fill } => {
-				cr.rectangle(*x, *y, *w, *h);
-				let _ = if *fill { cr.fill() } else { cr.stroke() };
-			}
-			DrawOp::Line(a, b, c, d) => {
-				cr.move_to(*a, *b);
-				cr.line_to(*c, *d);
-				let _ = cr.stroke();
-			}
-			DrawOp::Poly { points, fill } => {
-				for (i, (x, y)) in points.iter().take(MAX_POINTS).enumerate() {
-					if i == 0 { cr.move_to(*x, *y) } else { cr.line_to(*x, *y) }
-				}
-				if *fill {
-					cr.close_path();
-					let _ = cr.fill();
-				} else {
-					let _ = cr.stroke();
-				}
-			}
-			DrawOp::Arc {
-				rect: [x, y, w, h],
-				start,
-				sweep,
-				fill,
-			} => {
-				// cairo draws every turn of a huge sweep, up to 65 536 of them.
-				let sweep = if sweep.is_finite() {
-					sweep.clamp(-360.0, 360.0)
-				} else {
-					0.0
-				};
-				let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-				let (a0, a1) = (-start * PI / 180.0, -(start + sweep) * PI / 180.0);
-				cr.save().ok();
-				cr.translate(cx, cy);
-				cr.scale((w / 2.0).max(0.01), (h / 2.0).max(0.01));
-				if *fill {
-					cr.move_to(0.0, 0.0);
-				} else {
-					cr.new_path();
-				}
-				if sweep >= 0.0 {
-					cr.arc_negative(0.0, 0.0, 1.0, a0, a1)
-				} else {
-					cr.arc(0.0, 0.0, 1.0, a0, a1)
-				}
-				cr.restore().ok();
-				let _ = if *fill { cr.fill() } else { cr.stroke() };
-			}
-		}
-	}
+	click.connect_released(move |_, _, x, y| s.mouse("mouseUp", x, y));
+	screen.add_controller(click);
 }
 
 #[cfg(test)]
@@ -404,37 +294,5 @@ mod tests {
 		);
 		assert!(error_page("1.1", "not enough memory").starts_with("Insufficient Memory\n\n"));
 		assert!(error_page("1.1", "script:2: a\0b").ends_with("Line 2:\nab"));
-	}
-
-	#[test]
-	fn one_paint_stays_cheap() {
-		use nspire_lua::DrawOp;
-		let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 318, 212).unwrap();
-		let cr = gtk::cairo::Context::new(&surface).unwrap();
-		let arc = DrawOp::Arc {
-			rect: [0.0, 0.0, 200.0, 200.0],
-			start: 0.0,
-			sweep: 1e9,
-			fill: false,
-		};
-		let ops: Vec<DrawOp> = std::iter::repeat_n(arc, 1000)
-			.chain([
-				DrawOp::Text {
-					text: "a\0b".into(),
-					x: 0.0,
-					y: 0.0,
-					align: "top".into(),
-				},
-				DrawOp::Poly {
-					points: (0..1_000_000)
-						.map(|i| (f64::from(i % 300), f64::from(i % 200)))
-						.collect(),
-					fill: true,
-				},
-			])
-			.collect();
-		let t = nspire_test::CpuInstant::now();
-		super::render(&cr, &ops);
-		assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
 	}
 }

@@ -17,6 +17,7 @@ mod graphs;
 mod hostile;
 mod kept;
 mod lists;
+mod lua;
 mod notes;
 mod program;
 mod pyeditor;
@@ -4139,7 +4140,6 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("editor_dataquest", apps::editor_dataquest),
 		("editor_script", apps::editor_script),
 		("editor_widget", apps::editor_widget),
-		("editor_lua", apps::editor_lua),
 		("qa_hostile_documents", qa::hostile_documents),
 		("qa_shell_blocks", qa::shell_blocks),
 		("qa_window_sizes", qa::window_sizes),
@@ -4182,6 +4182,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			geometry::TESTS,
 			hostile::TESTS,
 			kept::TESTS,
+			lua::TESTS,
 			pyeditor::TESTS,
 			ux::TESTS,
 			window::TESTS,

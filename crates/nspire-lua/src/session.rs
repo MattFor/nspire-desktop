@@ -3,7 +3,7 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::protocol::{self, DrawOp};
@@ -83,10 +83,34 @@ impl std::fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// What the script does or needs while it handles a request, in order.
+#[derive(Debug)]
+pub enum Step<'a> {
+	/// Something it did; the answer is not used.
+	Event(Event),
+	/// A question (`measure`, …) and its arguments: the script waits for the answer's fields.
+	Ask(&'a [String]),
+}
+
 enum Line {
 	Op(DrawOp),
 	Event(Event),
+	Ask(Vec<String>),
 	Done,
+	/// Break, or the host ended.
+	End,
+}
+
+/// Ends a running request from another thread: [`Session::request_with`] kills the host and returns
+/// [`RunError::Stopped`].
+#[derive(Clone)]
+pub struct Breaker(Sender<Line>);
+
+impl Breaker {
+	/// Break.
+	pub fn trigger(&self) {
+		let _ = self.0.send(Line::End);
+	}
 }
 
 /// One running script in a confined `nspire-lua-host`.
@@ -94,6 +118,7 @@ pub struct Session {
 	child: Child,
 	stdin: Option<ChildStdin>,
 	lines: Receiver<Line>,
+	breaker: Breaker,
 	_dir: tempfile::TempDir,
 	/// The confinement the host got.
 	pub report: SandboxReport,
@@ -106,6 +131,7 @@ impl Session {
 		let stdout = s.child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
 		let stdin = s.child.stdin.take();
 		let (tx, rx) = channel();
+		let breaker = Breaker(tx.clone());
 		std::thread::spawn(move || {
 			for line in BufReader::new(stdout).lines() {
 				let Ok(line) = line else { break };
@@ -119,6 +145,7 @@ impl Session {
 						Some(Line::Event(Event::Timer((ms > 0).then(|| Duration::from_millis(ms)))))
 					}
 					Some("invalidate") => Some(Line::Event(Event::Invalidate)),
+					Some("ask") => Some(Line::Ask(f[1..].to_vec())),
 					Some("done") => Some(Line::Done),
 					_ => None,
 				};
@@ -128,19 +155,45 @@ impl Session {
 					break;
 				}
 			}
+			let _ = tx.send(Line::End);
 		});
 		Ok(Session {
 			child: s.child,
 			stdin,
 			lines: rx,
+			breaker,
 			_dir: s.dir,
 			report: s.report,
 		})
 	}
 
-	/// Sends `req` and waits for its reply; a script that takes longer than `budget` is killed (Break).
+	/// Ends a request that runs, from another thread.
+	pub fn breaker(&self) -> Breaker {
+		self.breaker.clone()
+	}
+
+	/// Sends `req` and waits for its reply; a script that takes longer than `budget` is killed (Break). Its questions
+	/// get empty answers.
 	pub fn request(&mut self, req: Request, budget: Duration) -> Result<Reply, RunError> {
-		let line = match req {
+		let mut events = Vec::new();
+		let ops = self.request_with(req, budget, &mut |step| {
+			if let Step::Event(e) = step {
+				events.push(e);
+			}
+			Some(Vec::new())
+		})?;
+		Ok(Reply { ops, events })
+	}
+
+	/// Sends `req` and hands its events and questions to `step` as they come; `None` from it stops the script. The
+	/// time `step` takes to answer is not the script's: `budget` leaves it out. Returns the drawing calls.
+	pub fn request_with(
+		&mut self,
+		req: Request,
+		budget: Duration,
+		step: &mut dyn FnMut(Step) -> Option<Vec<String>>,
+	) -> Result<Vec<DrawOp>, RunError> {
+		self.write(&match req {
 			Request::Start { source, width, height } => {
 				protocol::line(&["start", &width.to_string(), &height.to_string(), source])
 			}
@@ -150,7 +203,40 @@ impl Session {
 				parts.extend(args.iter().map(String::as_str));
 				protocol::line(&parts)
 			}
-		};
+		})?;
+		let mut end = Instant::now() + budget;
+		let mut ops = Vec::new();
+		loop {
+			match self.lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
+				Ok(Line::Op(op)) => ops.push(op),
+				Ok(Line::Event(e)) => {
+					step(Step::Event(e));
+				}
+				Ok(Line::Ask(q)) => {
+					let t0 = Instant::now();
+					let Some(answer) = step(Step::Ask(&q)) else {
+						self.kill();
+						return Err(RunError::Stopped);
+					};
+					let mut parts = vec!["answer".to_owned()];
+					parts.extend(answer);
+					self.write(&protocol::line(&parts))?;
+					end += t0.elapsed();
+				}
+				Ok(Line::Done) => return Ok(ops),
+				Ok(Line::End) | Err(RecvTimeoutError::Disconnected) => {
+					self.kill();
+					return Err(RunError::Stopped);
+				}
+				Err(RecvTimeoutError::Timeout) => {
+					self.kill();
+					return Err(RunError::TooLong);
+				}
+			}
+		}
+	}
+
+	fn write(&mut self, line: &str) -> Result<(), RunError> {
 		let stdin = self.stdin.as_mut().ok_or(RunError::Stopped)?;
 		stdin
 			.write_all(line.as_bytes())
@@ -161,24 +247,7 @@ impl Session {
 				} else {
 					RunError::Io(e)
 				}
-			})?;
-		let end = Instant::now() + budget;
-		let mut reply = Reply::default();
-		loop {
-			match self.lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-				Ok(Line::Op(op)) => reply.ops.push(op),
-				Ok(Line::Event(e)) => reply.events.push(e),
-				Ok(Line::Done) => return Ok(reply),
-				Err(RecvTimeoutError::Timeout) => {
-					self.kill();
-					return Err(RunError::TooLong);
-				}
-				Err(RecvTimeoutError::Disconnected) => {
-					self.kill();
-					return Err(RunError::Stopped);
-				}
-			}
-		}
+			})
 	}
 
 	/// Stops the script at once (Break).

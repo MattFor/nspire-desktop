@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 pub use protocol::DrawOp;
 pub use sandbox::SandboxReport;
-pub use session::{Event, Reply, Request, RunError, Session};
+pub use session::{Breaker, Event, Reply, Request, RunError, Session, Step};
 
 /// File name of the host binary.
 pub const HOST_NAME: &str = "nspire-lua-host";

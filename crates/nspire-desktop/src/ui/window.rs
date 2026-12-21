@@ -3668,6 +3668,7 @@ impl Window {
 			.set_level(&self.status.boldness_part, if computer { 0 } else { 6 });
 		if let Some(t) = &tab {
 			t.show_boldness();
+			t.rescale();
 		}
 		self.status
 			.boldness
