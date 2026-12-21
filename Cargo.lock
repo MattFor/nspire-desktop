@@ -889,6 +889,7 @@ dependencies = [
  "nspire-cas",
  "nspire-doc",
  "nspire-math",
+ "nspire-test",
 ]
 
 [[package]]
@@ -920,6 +921,7 @@ dependencies = [
  "nspire-plot",
  "nspire-python",
  "nspire-sim",
+ "nspire-test",
  "nspire-tns",
  "nspire-update",
  "nspired",
@@ -933,6 +935,7 @@ dependencies = [
  "nspire-geo",
  "nspire-math",
  "nspire-plot",
+ "nspire-test",
  "nspire-tns",
  "proptest",
 ]
@@ -940,6 +943,9 @@ dependencies = [
 [[package]]
 name = "nspire-geo"
 version = "1.0.1"
+dependencies = [
+ "nspire-test",
+]
 
 [[package]]
 name = "nspire-link"
@@ -965,6 +971,7 @@ dependencies = [
 name = "nspire-math"
 version = "1.0.1"
 dependencies = [
+ "nspire-test",
  "num-bigint",
  "num-integer",
  "num-rational",
@@ -994,6 +1001,10 @@ version = "1.0.0"
 dependencies = [
  "nspire-link",
 ]
+
+[[package]]
+name = "nspire-test"
+version = "1.0.1"
 
 [[package]]
 name = "nspire-tns"

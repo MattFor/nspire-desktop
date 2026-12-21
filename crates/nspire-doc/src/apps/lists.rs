@@ -971,7 +971,7 @@ mod tests {
 		assert_eq!(batch.to_xml(), one.to_xml());
 		let mut full = new;
 		let all = (0..COLUMNS).flat_map(|c| (1..=MAX_ROWS).rev().map(move |r| set(c, r, "=a1")));
-		let t = std::time::Instant::now();
+		let t = nspire_test::CpuInstant::now();
 		apply(&mut full, &ns, ListsEdit::Batch(all.collect())).unwrap();
 		assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
 		let sheet = read(&full, &ns);
@@ -983,7 +983,7 @@ mod tests {
 		);
 		// Clear Data over the whole page: one pass a column too.
 		let all = (0..COLUMNS).flat_map(|column| (1..=MAX_ROWS).map(move |row| ListsEdit::ClearCell { column, row }));
-		let t = std::time::Instant::now();
+		let t = nspire_test::CpuInstant::now();
 		apply(&mut full, &ns, ListsEdit::Batch(all.collect())).unwrap();
 		assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
 		assert!(read(&full, &ns).columns.iter().all(|c| c.cells.is_empty()));

@@ -230,7 +230,7 @@ fn big_polygons_and_image_chains_come_quickly() {
 	let n = 100_000;
 	let ps: Vec<(f64, f64)> = (0..n).map(|i| (f64::from(i), f64::from(i % 7))).collect();
 	let (mut f, p) = points(&ps);
-	let start = std::time::Instant::now();
+	let start = nspire_test::CpuInstant::now();
 	f.add(Def::Polygon(p.clone())).unwrap();
 	let mut last = f.add(Def::Segment(p[0], p[1])).unwrap();
 	for _ in 0..n {
@@ -281,7 +281,7 @@ fn loci_pay_for_the_polygons_before_them() {
 			.unwrap()
 		})
 		.collect();
-	let start = std::time::Instant::now();
+	let start = nspire_test::CpuInstant::now();
 	let s = f.shapes();
 	let drawn = loci.iter().filter(|&&l| s[l].is_some()).count();
 	assert!((1..5).contains(&drawn), "{drawn}");
@@ -357,7 +357,7 @@ fn loci_trace_their_point() {
 		})
 		.unwrap();
 	}
-	let start = std::time::Instant::now();
+	let start = nspire_test::CpuInstant::now();
 	let s = f.shapes();
 	assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 	assert!(s.last().unwrap().is_none() && s[s.len() - 2000].is_some());

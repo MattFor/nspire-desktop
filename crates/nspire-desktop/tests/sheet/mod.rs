@@ -21,25 +21,6 @@ fn close_unsaved(c: &Ctx) -> Result<(), String> {
 	c.h.wait("closed", 60, || w.document_titles().len() + 1 == open)
 }
 
-/// Opens `bytes` as `name`; the time until `ready` holds.
-fn open_timed(
-	c: &Ctx,
-	name: &str,
-	bytes: &[u8],
-	ready: impl Fn(&DocTab) -> bool,
-) -> Result<std::time::Duration, String> {
-	let w = &c.w;
-	let open = w.document_titles().len();
-	let path = c.docs.join(name);
-	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-	let start = std::time::Instant::now();
-	w.open_computer_document(path);
-	c.h.wait("opened", 300, || {
-		w.document_titles().len() == open + 1 && w.current_tab().is_some_and(|t| ready(&t))
-	})?;
-	Ok(start.elapsed())
-}
-
 /// Insert ▸ Insert Cell is grey on a column with a column formula. The right-click menu's Insert Cell runs
 /// `ListsView::insert`: it must leave the page as the grey main-menu item does.
 pub fn editor_lists_insert_cell_in_formula_column(c: &Ctx) -> Result<(), String> {

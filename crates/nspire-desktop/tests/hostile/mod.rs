@@ -4,7 +4,6 @@
 use super::*;
 use nspire_doc::apps::{App, CalculatorEdit, HistoryEntry, ImageRef, Inline, NotesEdit, Paragraph};
 use nspire_doc::image::Image;
-use std::time::Instant;
 
 /// The cases of this file, run after those of `gui.rs`.
 pub(super) const TESTS: &[(&str, Test)] = &[
@@ -38,20 +37,6 @@ fn rss_mb() -> u64 {
 		.unwrap_or(0)
 		* 4
 		/ 1024
-}
-
-/// Writes `bytes` to the test folder and opens them; the time until `ready` holds.
-fn open_timed(c: &Ctx, name: &str, bytes: &[u8], ready: impl Fn(&DocTab) -> bool) -> Result<Duration, String> {
-	let w = &c.w;
-	let open = w.document_titles().len();
-	let path = c.docs.join(name);
-	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-	let start = Instant::now();
-	w.open_computer_document(path);
-	c.h.wait("opened", 300, || {
-		w.document_titles().len() == open + 1 && w.current_tab().is_some_and(|t| ready(&t))
-	})?;
-	Ok(start.elapsed())
 }
 
 fn close_current(c: &Ctx) -> Result<(), String> {
@@ -194,11 +179,11 @@ fn editor_python_long_program_typing(c: &Ctx) -> Result<(), String> {
 			.ok_or("python view")?
 			.buffer();
 	let mut it = b.start_iter();
-	let start = thread_cpu();
+	let start = CpuInstant::now();
 	for _ in 0..5 {
 		b.insert(&mut it, "y");
 	}
-	let per_key = (thread_cpu() - start) / 5;
+	let per_key = start.elapsed() / 5;
 	b.insert(&mut it, " = 'z' ");
 	c.h.pump(600);
 	// `yyyyy = 'z' x = 1`: the new string is coloured once typing paused.

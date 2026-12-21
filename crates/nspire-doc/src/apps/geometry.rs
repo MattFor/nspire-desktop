@@ -700,7 +700,7 @@ fn calculate_finds_the_variables_in_order() {
 	assert_eq!(float(19.320754716981, 4), "19.32");
 	// The work limit lets a page evaluate WORK / 1000 results: each of the longest must stay quick.
 	let long = format!("{}a", "sin(a)^2.5+".repeat(90));
-	let start = std::time::Instant::now();
+	let start = nspire_test::CpuInstant::now();
 	for _ in 0..WORK / 2000 {
 		assert!(calculate(&long, &[1.0]).is_some_and(|r| r.1.is_some()));
 	}

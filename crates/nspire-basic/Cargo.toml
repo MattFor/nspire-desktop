@@ -18,3 +18,4 @@ workspace = true
 
 [dev-dependencies]
 nspire-doc = { path = "../nspire-doc" }
+nspire-test = { path = "../nspire-test" }

@@ -33,7 +33,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use common::{Harness, check, find_button, giac, texts, thread_cpu};
+use common::{Harness, check, find_button, giac, texts};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_desktop::backend::{Backend, Events};
@@ -45,6 +45,7 @@ use nspire_desktop::ui::{Location, Pane, Side, Window};
 use nspire_doc::{Document, Edit, NewApp, PageId, PaneId};
 use nspire_link::{Calculator, Device, Version};
 use nspire_sim::{Model, SimCalculator};
+use nspire_test::CpuInstant;
 use nspire_update::test_server::{Route, Server};
 use nspire_update::version_string;
 use nspired::{ConnectError, DeviceEvent, DeviceState, DeviceSummary};
@@ -4264,6 +4265,20 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 			(*name, r)
 		})
 		.collect()
+}
+
+/// Writes `bytes` to the test folder and opens them; the CPU time the GTK thread took until `ready` holds.
+fn open_timed(c: &Ctx, name: &str, bytes: &[u8], ready: impl Fn(&DocTab) -> bool) -> Result<Duration, String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.docs.join(name);
+	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+	let start = CpuInstant::now();
+	w.open_computer_document(path);
+	c.h.wait("opened", 300, || {
+		w.document_titles().len() == open + 1 && w.current_tab().is_some_and(|t| ready(&t))
+	})?;
+	Ok(start.elapsed())
 }
 
 /// The files in `dir`, none when it is missing.

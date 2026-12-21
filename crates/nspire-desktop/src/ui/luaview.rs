@@ -433,13 +433,8 @@ mod tests {
 				},
 			])
 			.collect();
-		// CPU time of this thread: the paint's own cost, which a busy machine does not inflate as it does wall time.
-		let cpu = || {
-			let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
-			std::time::Duration::from_nanos(stat.split_whitespace().next().unwrap().parse().unwrap())
-		};
-		let t = cpu();
+		let t = nspire_test::CpuInstant::now();
 		super::render(&cr, &ops);
-		assert!(cpu() - t < std::time::Duration::from_secs(1), "{:?}", cpu() - t);
+		assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
 	}
 }

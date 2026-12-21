@@ -1848,7 +1848,7 @@ mod tests {
 			attributes: Vec::new(),
 			axes: Vec::new(),
 		};
-		let start = std::time::Instant::now();
+		let start = nspire_test::CpuInstant::now();
 		let case = layout(&cols, Some(&page(None, None, 5)), &[], None, 636.0, 424.0);
 		assert_eq!((case.dots.len(), case.notes.len()), (n as usize, 0));
 		let split = layout(&cols, Some(&page(Some("big"), Some("cat"), 1)), &[], None, 636.0, 424.0);

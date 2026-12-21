@@ -157,25 +157,6 @@ fn editor_question_answer_control_char(c: &Ctx) -> Result<(), String> {
 	})
 }
 
-/// Opens `bytes` as `name`; the time until `ready` holds.
-fn open_timed(
-	c: &Ctx,
-	name: &str,
-	bytes: &[u8],
-	ready: impl Fn(&DocTab) -> bool,
-) -> Result<std::time::Duration, String> {
-	let w = &c.w;
-	let open = w.document_titles().len();
-	let path = c.docs.join(name);
-	std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-	let start = std::time::Instant::now();
-	w.open_computer_document(path);
-	c.h.wait("opened", 300, || {
-		w.document_titles().len() == open + 1 && w.current_tab().is_some_and(|t| ready(&t))
-	})?;
-	Ok(start.elapsed())
-}
-
 /// A Geometry page whose analytic window runs from 10^17 to 10^17 + 96 with a tick step of 2. Each tick position is
 /// past 2^53, where `k + 1.0 == k`: the page still draws and the window keeps answering.
 fn editor_geometry_far_analytic_window(c: &Ctx) -> Result<(), String> {
@@ -397,7 +378,7 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 	};
 	let bytes = doc.save().map_err(|e| e.to_string())?;
 	let took = open_timed(c, "kept-image-refs.tns", &bytes, |t| t.notes_view().is_some())?;
-	let t = std::time::Instant::now();
+	let t = CpuInstant::now();
 	c.wait("a turn", || true)?;
 	let turn = t.elapsed();
 	let tab = tab(c)?;
@@ -416,8 +397,7 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 	let undone = c.wait("undone", || stored_notes(&tab).is_ok_and(|n| summary(&n) == before));
 	drop(tab);
 	close_unsaved(c)?;
-	// Unbounded, it took 78 s to 138 s in a debug build; reading the document's 20 000 references takes some of
-	// the 20 s on a loaded machine.
+	// Unbounded, it took 78 s to 138 s in a debug build.
 	check(
 		took + turn < std::time::Duration::from_secs(20) && shown == 1000,
 		|| format!("{REFS} references opened in {took:?}, next turn {turn:?}, {shown} pictures"),

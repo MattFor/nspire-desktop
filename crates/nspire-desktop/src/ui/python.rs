@@ -2332,7 +2332,7 @@ mod tests {
 			let stride = usize::try_from(image.stride()).unwrap();
 			image.data().unwrap()[..stride * 212].to_vec()
 		};
-		let start = std::time::Instant::now();
+		let start = nspire_test::CpuInstant::now();
 		let many = arcs(3.6e6);
 		assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
 		assert!(many == arcs(360.0), "the same pixels as one turn");

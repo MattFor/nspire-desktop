@@ -16,6 +16,7 @@ nspire-plot = { path = "../nspire-plot" }
 nspire-tns = { path = "../../../nspire-driver/crates/nspire-tns" }
 
 [dev-dependencies]
+nspire-test = { path = "../nspire-test" }
 proptest = "1"
 
 [lints]

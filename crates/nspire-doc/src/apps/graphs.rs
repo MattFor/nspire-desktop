@@ -2434,7 +2434,7 @@ mod tests {
 			.collect();
 		let (mut root, ns) = page_with(&objects);
 		let page = root.element_mut(&[0, 0]).expect("page");
-		let start = std::time::Instant::now();
+		let start = nspire_test::CpuInstant::now();
 		let g = read(page, &ns);
 		// A scan of the page per point made this about 1.6e8 element checks.
 		assert!(

@@ -1490,7 +1490,7 @@ fn a_hostile_figure_reads_quickly_and_draws_only_finite_shapes() {
 		digits: 4,
 		angle: 2,
 	};
-	let start = std::time::Instant::now();
+	let start = nspire_test::CpuInstant::now();
 	let (fig, ti) = g.figure();
 	let shapes = fig.shapes();
 	assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
@@ -1648,7 +1648,7 @@ fn amplifying_figures_stay_quick() {
 		digits: 4,
 		angle: 2,
 	};
-	let start = std::time::Instant::now();
+	let start = nspire_test::CpuInstant::now();
 	let (fig, ti) = g.figure();
 	let shapes = fig.shapes();
 	let texts = g.texts(&shapes, &ti);

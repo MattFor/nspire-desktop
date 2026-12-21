@@ -2396,7 +2396,7 @@ mod tests {
 			data: String::new(),
 		};
 		let rows = || 1..=MAX_ROWS;
-		let t = std::time::Instant::now();
+		let t = nspire_test::CpuInstant::now();
 		// 25 columns × 2500 rows of `=a1`.
 		let wide = Spreadsheet {
 			columns: (0..COLUMNS)

@@ -325,7 +325,7 @@ fn a_thousand_passes_stay_fast() {
 		&mut c,
 		"Define sm(n)=Func\nLocal s,k\n0→s\nFor k,1,n\ns+k^2→s\nEndFor\nReturn s\nEndFunc",
 	);
-	let t = std::time::Instant::now();
+	let t = nspire_test::CpuInstant::now();
 	assert_eq!(enter(&mut c, &mut Log::default(), "sm(1000)"), "333833500");
 	// Debug build: far under a second on the fast path.
 	assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
@@ -378,7 +378,7 @@ fn symbolic_with_giac() {
 		&mut c,
 		"Define dbl()=Prgm\ns:=\"ab\"\nFor i,1,11\ns:=s&s\nEndFor\nDisp dim(s)\nEndPrgm",
 	);
-	let t = std::time::Instant::now();
+	let t = nspire_test::CpuInstant::now();
 	assert_eq!(enter(&mut c, &mut io, "dbl()"), "Done");
 	assert_eq!(io.lines.last().map(String::as_str), Some("4096"));
 	assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
@@ -451,7 +451,7 @@ fn values_end_in_low_memory() {
 		"Define dl()=Func\nLocal s\ns:={1}\nLoop\ns:=augment(s,s)\nEndLoop\nEndFunc",
 	);
 	let mut io = Log::default();
-	let t = std::time::Instant::now();
+	let t = nspire_test::CpuInstant::now();
 	assert_eq!(enter(&mut c, &mut io, "dbl()"), "Error: Low Memory");
 	assert_eq!(enter(&mut c, &mut io, "dl()"), "Error: Low Memory");
 	assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());

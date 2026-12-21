@@ -2087,7 +2087,7 @@ mod tests {
 		let (small, deep) = (doubling(10), doubling(30));
 		let s = DisplaySettings::default();
 		assert_eq!(run_with("a1(1)", &small, &s).as_deref(), Ok("512"));
-		let start = std::time::Instant::now();
+		let start = nspire_test::CpuInstant::now();
 		assert_eq!(run_with("a1(1)", &deep, &s), Err(EvalError::NeedsCas));
 		let f = compile(&parse("a1(x)").expect("valid"), "x", &deep, AngleMode::Radian);
 		assert!(matches!(f, Err(EvalError::NeedsCas)));

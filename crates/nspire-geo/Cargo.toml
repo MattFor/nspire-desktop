@@ -11,5 +11,8 @@ repository.workspace = true
 
 [dependencies]
 
+[dev-dependencies]
+nspire-test = { path = "../nspire-test" }
+
 [lints]
 workspace = true

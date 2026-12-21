@@ -212,7 +212,7 @@ mod tests {
 		assert!(find_all(text, "", false, false).is_empty());
 		// One pass: 300 000 characters with 30 000 matches took about 10^10 steps when each match rescanned.
 		let big = "x".repeat(10).repeat(30_000);
-		let start = std::time::Instant::now();
+		let start = nspire_test::CpuInstant::now();
 		assert_eq!(find_all(&big, "xxxxxxxxxx", true, false).len(), 30_000);
 		assert!(
 			start.elapsed() < std::time::Duration::from_secs(2),

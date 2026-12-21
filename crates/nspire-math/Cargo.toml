@@ -17,6 +17,7 @@ num-traits = "0.2"
 roxmltree = "0.21"
 
 [dev-dependencies]
+nspire-test = { path = "../nspire-test" }
 proptest = "1"
 serde_json = "1"
 
