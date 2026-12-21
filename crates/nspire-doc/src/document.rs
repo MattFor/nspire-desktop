@@ -52,6 +52,8 @@ pub struct File {
 	/// Contents.
 	pub data: Vec<u8>,
 	origin: Option<usize>,
+	/// Whether `data` is still what the entry held.
+	unchanged: bool,
 }
 
 impl File {
@@ -60,6 +62,7 @@ impl File {
 			name: name.to_owned(),
 			data,
 			origin: None,
+			unchanged: false,
 		}
 	}
 
@@ -73,11 +76,16 @@ impl File {
 
 	/// New contents, keeping the entry it came from (for its ZIP attributes).
 	pub(crate) fn with_data(&self, data: Vec<u8>) -> File {
-		File { data, ..self.clone() }
+		File {
+			name: self.name.clone(),
+			data,
+			origin: self.origin,
+			unchanged: false,
+		}
 	}
 }
 
-/// A loaded entry: as stored, and its expanded contents (the XML for an XML entry).
+/// A loaded entry: as stored, and its XML (empty for an attachment, whose contents its [`File`] holds).
 #[derive(Debug, Clone)]
 struct Source {
 	raw: RawEntry,
@@ -358,7 +366,7 @@ impl Document {
 		let mut files = Vec::new();
 		let mut sources = Vec::new();
 		for (i, raw) in pkg.entries.into_iter().enumerate() {
-			let content = raw.decode()?;
+			let mut content = raw.decode()?;
 			if raw.name == "Document.xml" && doc_xml.is_none() {
 				doc_xml = Some((parse_entry(&raw.name, &content, "doc")?, i));
 			} else if let Some(n) = problem_number(&raw.name) {
@@ -367,8 +375,9 @@ impl Document {
 			} else {
 				files.push(File {
 					name: raw.name.clone(),
-					data: content.clone(),
+					data: std::mem::take(&mut content),
 					origin: Some(i),
+					unchanged: true,
 				});
 			}
 			sources.push(Source { raw, content });
@@ -436,16 +445,21 @@ impl Document {
 	/// entries use the writer's fixed header and TI's ZIP attributes. The output is deterministic.
 	///
 	/// # Errors
-	/// [`Error::Tns`] if an entry cannot be encoded (it exceeds 32 MiB).
+	/// [`Error::Tns`] if an entry cannot be encoded (it exceeds 32 MiB), [`Error::TooLarge`] if [`Document::open`]
+	/// would refuse the result for its size.
 	pub fn save(&self) -> Result<Vec<u8>, Error> {
 		let mut entries = Vec::with_capacity(1 + self.problems.len() + self.files.len());
-		entries.push(self.xml_entry("Document.xml", &self.doc_xml, self.doc_origin)?);
+		let mut size = self.files.iter().map(|f| f.data.len()).sum();
+		entries.push(self.xml_entry("Document.xml", &self.doc_xml, self.doc_origin, &mut size)?);
 		for (i, p) in self.problems.iter().enumerate() {
-			entries.push(self.xml_entry(&format!("Problem{}.xml", i + 1), &p.dom, p.origin)?);
+			entries.push(self.xml_entry(&format!("Problem{}.xml", i + 1), &p.dom, p.origin, &mut size)?);
+		}
+		if size > nspire_tns::MAX_TOTAL {
+			return Err(Error::TooLarge);
 		}
 		for f in &self.files {
 			let raw = match f.origin.map(|o| &self.sources[o]) {
-				Some(s) if s.content == f.data => RawEntry {
+				Some(s) if f.unchanged => RawEntry {
 					name: f.name.clone(),
 					..s.raw.clone()
 				},
@@ -468,8 +482,10 @@ impl Document {
 		.write()?)
 	}
 
-	fn xml_entry(&self, name: &str, dom: &XmlDoc, origin: Option<usize>) -> Result<RawEntry, Error> {
+	/// The entry of an XML part; its length is added to `size`.
+	fn xml_entry(&self, name: &str, dom: &XmlDoc, origin: Option<usize>, size: &mut usize) -> Result<RawEntry, Error> {
 		let xml = dom.to_xml();
+		*size += xml.len();
 		Ok(match origin.map(|o| &self.sources[o]) {
 			Some(s) if s.content == xml.as_bytes() => RawEntry {
 				name: name.to_owned(),

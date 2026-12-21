@@ -34,6 +34,43 @@ fn reopen(doc: &Document) -> Document {
 	back
 }
 
+/// A document of `n` files of 30 MiB each, as inserted photos make it.
+fn with_files(n: usize) -> Document {
+	let mut doc = Document::new(NewApp::Notes);
+	for i in 0..n {
+		doc.apply(Edit::SetFile {
+			name: format!("{i}.BMP"),
+			data: Some(vec![i as u8; 30 << 20]),
+		})
+		.unwrap();
+	}
+	doc
+}
+
+#[test]
+fn a_document_past_128_mib_opens_again() {
+	let bytes = with_files(5).save().unwrap();
+	let mut back = Document::open(&bytes).unwrap();
+	assert!(back.file("4.BMP").unwrap().data.iter().all(|b| *b == 4));
+	assert_eq!(back.save().unwrap(), bytes);
+	// An attachment that changes, and one put back by Undo, are written as they are now.
+	back.apply(Edit::SetFile {
+		name: "4.BMP".into(),
+		data: Some(vec![9; 100]),
+	})
+	.unwrap();
+	let edited = Document::open(&back.save().unwrap()).unwrap();
+	assert_eq!(edited.file("4.BMP").unwrap().data, [9; 100]);
+	back.undo().unwrap();
+	assert_eq!(back.save().unwrap(), bytes);
+}
+
+#[test]
+fn a_document_that_could_not_open_again_is_not_saved() {
+	let doc = with_files((nspire_tns::MAX_TOTAL / (30 << 20)) + 1);
+	assert!(matches!(doc.save(), Err(Error::TooLarge)));
+}
+
 #[test]
 fn new_documents_open_as_created() {
 	let apps = [

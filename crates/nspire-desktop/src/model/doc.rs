@@ -401,6 +401,20 @@ pub fn paragraph_of(pieces: &[Piece], notes: &Notes, added: &mut Vec<(u32, TextF
 	Paragraph::new(items)
 }
 
+/// The size an image of `width` × `height` pixels gets in a document: at most 845 wide, then at most 573 high, as
+/// TI's software stores it. A photo at its own size makes a document that no handheld holds.
+pub fn stored_image_size(width: u32, height: u32) -> (u32, u32) {
+	const MAX: (u64, u64) = (845, 573);
+	let (mut w, mut h) = (u64::from(width), u64::from(height));
+	if w > MAX.0 {
+		(w, h) = (MAX.0, h * MAX.0 / w);
+	}
+	if h > MAX.1 {
+		(w, h) = (w * MAX.1 / h, MAX.1);
+	}
+	(w.max(1) as u32, h.max(1) as u32)
+}
+
 /// An image for a Notes page from 8-bit RGBA rows of `stride` bytes, laid on white: TI's page images have no
 /// transparency (RGB565).
 pub fn image_on_white(width: u32, height: u32, stride: usize, rgba: &[u8]) -> Option<Image> {
@@ -758,6 +772,12 @@ mod tests {
 	fn images_on_white() {
 		// One opaque red pixel, one transparent pixel, one half-transparent black pixel; rows padded to 16 bytes.
 		let rgba = [255, 0, 0, 255, 9, 9, 9, 0, 0, 0, 0, 128, 0, 0, 0, 0];
+		assert_eq!(stored_image_size(845, 573), (845, 573));
+		assert_eq!(stored_image_size(40, 30), (40, 30));
+		assert_eq!(stored_image_size(4000, 3000), (764, 573));
+		assert_eq!(stored_image_size(4000, 1000), (845, 211));
+		assert_eq!(stored_image_size(100, 5000), (11, 573));
+		assert_eq!(stored_image_size(60_000, 2), (845, 1));
 		let img = image_on_white(3, 1, 16, &rgba).unwrap();
 		assert_eq!(img.rgba, [255, 0, 0, 255, 255, 255, 255, 255, 127, 127, 127, 255]);
 		assert!(image_on_white(3, 2, 16, &rgba).is_none(), "short data");

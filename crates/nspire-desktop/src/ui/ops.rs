@@ -650,9 +650,9 @@ pub async fn open_dialog(w: Window) {
 	}
 }
 
-/// The largest `.tns` read: nspire-tns refuses a document over 128 MiB of entries, so a larger file is not read
-/// into memory whole (a FIFO or `/dev/zero` behind a `.tns` name never ends).
-const MAX_DOCUMENT: u64 = 256 << 20;
+/// The largest `.tns` read: a document of incompressible pictures and its container. A larger file is not read into
+/// memory whole (a FIFO or `/dev/zero` behind a `.tns` name never ends).
+const MAX_DOCUMENT: u64 = nspire_tns::MAX_TOTAL as u64 + (16 << 20);
 
 /// Read and parse a `.tns` and open it in a document tab (or show its tab when it is open already).
 pub async fn open_document(w: Window, place: Place) {

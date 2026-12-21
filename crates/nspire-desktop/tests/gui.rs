@@ -2120,6 +2120,22 @@ fn editor_notes_tools(c: &Ctx) -> Result<(), String> {
 			format!("{ext}: {}x{}", img.width, img.height)
 		})?;
 	}
+	// A photo is stored no larger than TI's software stores it.
+	let photo = c.docs.join("photo.png");
+	pixbuf
+		.scale_simple(4000, 3000, gtk::gdk_pixbuf::InterpType::Nearest)
+		.ok_or("no photo")?
+		.savev(&photo, "png", &[])
+		.map_err(|e| e.to_string())?;
+	let small = nspire_desktop::ui::notes::load_image(&photo)?;
+	let bytes = small.to_bmp().map_err(|e| e.to_string())?.len();
+	check((small.width, small.height) == (764, 573) && bytes < 1 << 20, || {
+		format!("{}x{}, {bytes} bytes", small.width, small.height)
+	})?;
+	// The left edge of the picture keeps its color.
+	let at = |img: &nspire_doc::image::Image| img.rgba[..3].to_vec();
+	let dot = nspire_desktop::ui::notes::load_image(&png)?;
+	check(at(&small) == at(&dot), || format!("{:?} {:?}", at(&small), at(&dot)))?;
 	// An image too large for a document is refused and leaves the text as it was.
 	let v = t.notes_view().ok_or("notes")?;
 	let before = v.text();

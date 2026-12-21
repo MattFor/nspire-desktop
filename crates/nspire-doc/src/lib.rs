@@ -69,6 +69,8 @@ pub enum Error {
 	InvalidEdit(String),
 	/// An image is not a BMP this crate reads, or cannot be encoded.
 	Image(String),
+	/// The contents pass [`nspire_tns::MAX_TOTAL`]: the saved document could not be opened again.
+	TooLarge,
 }
 
 impl std::fmt::Display for Error {
@@ -79,6 +81,10 @@ impl std::fmt::Display for Error {
 			Error::Structure(m) => write!(f, "unexpected document structure: {m}"),
 			Error::InvalidEdit(m) => write!(f, "invalid edit: {m}"),
 			Error::Image(m) => write!(f, "image: {m}"),
+			Error::TooLarge => write!(
+				f,
+				"The document holds more than 1 GB of pictures and other files, so it could not be opened again.\nRemove some of them before you save it."
+			),
 		}
 	}
 }

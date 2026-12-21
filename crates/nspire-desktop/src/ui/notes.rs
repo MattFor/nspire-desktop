@@ -10,6 +10,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use nspire_cas::Cas;
@@ -2587,7 +2588,7 @@ impl NotesView {
 	}
 }
 
-/// An image file (PNG, JPEG, BMP) for a Notes page, at its own size.
+/// An image file (PNG, JPEG, BMP) for a Notes page, made smaller when it passes the size TI's software stores.
 pub fn load_image(path: &Path) -> Result<Image, String> {
 	let texture = gdk::Texture::from_filename(path).map_err(|e| e.to_string())?;
 	let mut d = gdk::TextureDownloader::new(&texture);
@@ -2597,7 +2598,18 @@ pub fn load_image(path: &Path) -> Result<Image, String> {
 		u32::try_from(texture.width()).unwrap_or(0),
 		u32::try_from(texture.height()).unwrap_or(0),
 	);
-	model::image_on_white(w, h, stride, &bytes).ok_or_else(|| "The image could not be read.".to_owned())
+	let unread = || "The image could not be read.".to_owned();
+	let size = model::stored_image_size(w, h);
+	if size == (w, h) {
+		return model::image_on_white(w, h, stride, &bytes).ok_or_else(unread);
+	}
+	let row = i32::try_from(stride).map_err(|_| unread())?;
+	let full = Pixbuf::from_bytes(&bytes, Colorspace::Rgb, true, 8, texture.width(), texture.height(), row);
+	let small = full
+		.scale_simple(size.0 as i32, size.1 as i32, InterpType::Bilinear)
+		.ok_or_else(unread)?;
+	let stride = usize::try_from(small.rowstride()).map_err(|_| unread())?;
+	model::image_on_white(size.0, size.1, stride, &small.read_pixel_bytes()).ok_or_else(unread)
 }
 
 /// Insert ▸ Image...: a chooser for PNG, JPEG and BMP files; the image goes into the active Notes page.
