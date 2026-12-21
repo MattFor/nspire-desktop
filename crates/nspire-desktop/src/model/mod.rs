@@ -26,6 +26,7 @@ pub mod names;
 pub mod osupdate;
 pub mod pymenu;
 pub mod setup;
+pub mod sheetclip;
 pub mod symbols;
 pub mod transfer;
 pub mod wizards;

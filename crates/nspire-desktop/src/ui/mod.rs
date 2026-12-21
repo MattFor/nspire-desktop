@@ -40,6 +40,7 @@ pub mod program;
 pub mod python;
 pub mod question;
 pub mod scripteditor;
+mod sheetclip;
 pub mod textsearch;
 mod tiles;
 pub mod widgets;

@@ -1774,6 +1774,13 @@ impl Window {
 		}
 	}
 
+	/// The spreadsheet whose cells Edit ▸ Cut, Copy and Paste act on: the active one, unless files are selected in
+	/// the Content Explorer beside it.
+	fn cells(&self) -> Option<super::lists::ListsView> {
+		let files = self.toolbox_page().as_deref() == Some("explorer") && !self.active_pane().selected().is_empty();
+		self.current_tab().filter(|_| !files)?.lists_view()
+	}
+
 	/// Give the keyboard to the Page Sorter's current page.
 	pub fn focus_sorter(&self) {
 		if let Some(r) = self.sorter.selected_row() {
@@ -1883,10 +1890,10 @@ impl Window {
 		});
 		self.win.add_action(&recent);
 
-		self.add_action("cut", |w| {
-			if let Some(t) = w.sorter_tab() {
-				w.cut_page(&t);
-			}
+		self.add_action("cut", |w| match (w.sorter_tab(), w.cells()) {
+			(Some(t), _) => w.cut_page(&t),
+			(None, Some(v)) => v.cut(),
+			_ => {}
 		});
 		self.add_action("copy", |w| match (w.sorter_tab(), w.current_tab()) {
 			(Some(t), _) => w.copy_page(&t),
@@ -1896,7 +1903,12 @@ impl Window {
 					w.set_app_clip(app);
 				}
 			}
-			_ => w.copy_selection(),
+			_ => match w.cells() {
+				Some(v) => {
+					v.copy();
+				}
+				None => w.copy_selection(),
+			},
 		});
 		self.add_action("paste", |w| match (w.sorter_tab(), w.current_tab()) {
 			(Some(t), _) => w.paste_page(&t),
@@ -1905,7 +1917,10 @@ impl Window {
 					t.paste_app(app);
 				}
 			}
-			_ => w.spawn(ops::paste),
+			_ => match w.cells() {
+				Some(v) => v.paste(),
+				None => w.spawn(ops::paste),
+			},
 		});
 		self.add_action("rename", |w| match w.sorter_tab() {
 			Some(t) => t.rename_problem(&w.sorter),
@@ -2985,6 +3000,7 @@ impl Window {
 				.and_then(DocTab::notes_view)
 				.is_some_and(|v| v.in_math_box());
 		let pages = self.sorter_tab().is_some();
+		let lists = self.cells().is_some();
 		let clip = editable && (self.page_clip.borrow().is_some() || self.problem_clip.borrow().is_some());
 		// A document keeps its last problem.
 		let problems = editable && tab.as_ref().is_some_and(|t| t.doc.borrow().problem_count() > 1);
@@ -3015,13 +3031,13 @@ impl Window {
 					in_folder && sel.len() == 1 && files
 				},
 			),
-			("cut", pages && editable),
+			("cut", editable && (pages || lists)),
 			(
 				"copy",
 				if pages {
 					doc
 				} else {
-					files || tab.as_ref().is_some_and(DocTab::app_selected)
+					files || lists || tab.as_ref().is_some_and(DocTab::app_selected)
 				},
 			),
 			(
@@ -3029,7 +3045,9 @@ impl Window {
 				if pages {
 					clip
 				} else {
-					self.app_paste_target() || !self.clipboard.borrow().is_empty() && self.drop_target(&pane).is_some()
+					self.app_paste_target()
+						|| (lists && editable)
+						|| !self.clipboard.borrow().is_empty() && self.drop_target(&pane).is_some()
 				},
 			),
 			("delete", if pages { editable } else { in_folder && files }),

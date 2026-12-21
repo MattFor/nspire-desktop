@@ -37,7 +37,7 @@ pub const MENU: &[Item] = &[
 					Insert("Resize Column Width", "resize-width"),
 					Insert("Maximize Column Width", "max-width"),
 					Insert("Minimize Column Width", "min-width"),
-					Off("Resize Row Height"),
+					Insert("Resize Row Height", "resize-height"),
 				],
 			),
 			Sub(
@@ -45,7 +45,7 @@ pub const MENU: &[Item] = &[
 				&[
 					Insert("Select Row", "select-row"),
 					Insert("Select Column", "select-column"),
-					Off("Select Formula Range"),
+					Insert("Select Formula Range", "select-range"),
 				],
 			),
 			Insert("Go To", "goto"),
@@ -362,7 +362,7 @@ pub fn shown(data: &str, settings: &DisplaySettings) -> String {
 }
 
 /// A stored number as Rust reads it: TI's minus and exponent signs (U+2212, U+F000 `ᴇ`) in ASCII.
-fn ascii_number(data: &str) -> String {
+pub fn ascii_number(data: &str) -> String {
 	data.chars()
 		.map(|c| match c {
 			'−' => '-',
@@ -502,7 +502,7 @@ pub enum Ref {
 	Cell(usize, u32),
 	/// `a1:b3`, corners in any order.
 	Range(usize, u32, usize, u32),
-	/// `a[]`.
+	/// `a[]`, or the list of `a[n]`.
 	Column(usize),
 }
 
@@ -523,6 +523,19 @@ fn cell_ref(s: &str) -> Option<(usize, u32, usize)> {
 		return None;
 	}
 	Some((usize::from(col), row, i))
+}
+
+/// A column's list at the start of `s`: `a[]`, its element `a[12]`, or the `a` of `a[n+1]`; not a matrix's `m[1,2]`.
+/// The reference and its length in bytes.
+fn element_ref(s: &str) -> Option<(Ref, usize)> {
+	let c = s.bytes().next().filter(u8::is_ascii_alphabetic)?;
+	let col = usize::from(c.to_ascii_lowercase() - b'a');
+	let index = s[1..].strip_prefix('[')?.split_once(']')?.0;
+	match index.parse::<u32>() {
+		_ if index.is_empty() => Some((Ref::Column(col), 3)),
+		Ok(row) if (1..=MAX_ROWS).contains(&row) => Some((Ref::Cell(col, row), index.len() + 3)),
+		_ => (!index.contains(',')).then_some((Ref::Column(col), 1)),
+	}
 }
 
 /// The cell a typed reference names (`b12`, `$B$12`), for Go To.
@@ -673,14 +686,16 @@ pub fn resize_step(width: u32, wider: bool) -> u32 {
 }
 
 /// The window actions of the menu items that grey with the selection, one per enable rule ([`enabled`]).
-pub const ACTIONS: [&str; 20] = [
+pub const ACTIONS: [&str; 22] = [
 	"lists-any",
 	"lists-recalculate",
 	"lists-single",
 	"lists-max-width",
 	"lists-min-width",
+	"lists-row-height",
 	"lists-select-row",
 	"lists-select-column",
+	"lists-select-range",
 	"lists-sort",
 	"lists-insert-cell",
 	"lists-insert-row",
@@ -867,6 +882,8 @@ pub fn action(command: &str) -> &'static str {
 		"resize-width" | "insert-column" | "sequence" => "lists-single",
 		"max-width" => "lists-max-width",
 		"min-width" => "lists-min-width",
+		"resize-height" => "lists-row-height",
+		"select-range" => "lists-select-range",
 		"select-row" => "lists-select-row",
 		"select-column" => "lists-select-column",
 		"sort" => "lists-sort",
@@ -914,6 +931,7 @@ pub fn enabled(action: &str, s: &Selection, editing: bool, sheet: &Spreadsheet) 
 		return match action {
 			"lists-recalculate" => true,
 			"lists-fill" => range,
+			"lists-select-range" => cell,
 			"lists-typed" | "lists-dist" => cell || formula,
 			"lists-list-ops" => formula,
 			_ => false,
@@ -924,6 +942,7 @@ pub fn enabled(action: &str, s: &Selection, editing: bool, sheet: &Spreadsheet) 
 		"lists-single" => single,
 		"lists-max-width" => single && width() < MAX_RESIZE,
 		"lists-min-width" => single && width() > MIN_RESIZE,
+		"lists-row-height" => rows && !tall,
 		"lists-select-row" => cell,
 		"lists-select-column" => cell || header,
 		"lists-sort" => columns || header || ((rows || range) && r1 > r0),
@@ -981,7 +1000,9 @@ fn remapped(sheet: &Spreadsheet, at: &dyn Fn(usize) -> usize, gone: &dyn Fn(usiz
 	let rewrite = |f: &str, to: &dyn Fn(usize) -> usize| {
 		let cells = move_refs(f, |c, r, _, _| (to(c), r));
 		let (text, _) = scan(&cells, true, |r, t| match r {
-			Ref::Column(c) => format!("{}[]", letter(to(c).min(COLUMNS - 1)).to_lowercase()),
+			Ref::Column(c) | Ref::Cell(c, _) if t.len() == 1 || t[1..].starts_with('[') => {
+				format!("{}{}", letter(to(c).min(COLUMNS - 1)).to_lowercase(), &t[1..])
+			}
 			_ => t.to_owned(),
 		});
 		format!("={text}")
@@ -1046,15 +1067,10 @@ fn scan(formula: &str, keep_quotes: bool, mut value: impl FnMut(Ref, &str) -> St
 			continue;
 		}
 		if !name_char(prev) && (c == '$' || c.is_ascii_alphabetic()) {
-			if let Some(col) = rest
-				.strip_prefix(c)
-				.filter(|r| r.starts_with("[]"))
-				.and(c.is_ascii_alphabetic().then_some(c))
-			{
-				let r = Ref::Column(usize::from(col.to_ascii_lowercase() as u8 - b'a'));
-				out.push_str(&value(r, &rest[..3]));
+			if let Some((r, n)) = element_ref(rest) {
+				out.push_str(&value(r, &rest[..n]));
 				refs.push(r);
-				i += 3;
+				i += n;
 				prev = Some(']');
 				continue;
 			}
@@ -1775,6 +1791,7 @@ mod tests {
 				col("=v*2"),
 				col("=capture('w,1)"),
 			],
+			..Default::default()
 		};
 		assert_eq!(
 			captures(&sheet, Some(&["V".into()])),
@@ -1847,8 +1864,10 @@ mod tests {
 			("lists-single", "101000110"),
 			("lists-max-width", "101000110"),
 			("lists-min-width", "101000110"),
+			("lists-row-height", "000010000"),
 			("lists-select-row", "100000000"),
 			("lists-select-column", "100000110"),
+			("lists-select-range", "000000001"),
 			("lists-sort", "011101110"),
 			("lists-insert-cell", "100000000"),
 			("lists-insert-row", "100010000"),
@@ -1880,6 +1899,7 @@ mod tests {
 		// Column B is named and at the default width.
 		let mut sheet = Spreadsheet {
 			columns: vec![col(Vec::new()), col(Vec::new())],
+			..Default::default()
 		};
 		sheet.columns[1].name = Some("ys".into());
 		for (action, row) in table {
@@ -1903,6 +1923,7 @@ mod tests {
 		// Insert Row, Fill and Quick Graph (B unnamed) are grey, Clear Data and Convert Matrix to List as shown.
 		let plain = Spreadsheet {
 			columns: vec![col(Vec::new()), col(Vec::new())],
+			..Default::default()
 		};
 		let a2 = Selection::at(Pos::new(0, 2));
 		let b_formula = Selection::at(Pos::new(1, FORMULA_ROW));
@@ -2069,6 +2090,7 @@ mod tests {
 		};
 		let mut sheet = Spreadsheet {
 			columns: vec![xs, col(Vec::new())],
+			..Default::default()
 		};
 		let first = stat_output(&sheet, one, "OneVar xs,1: stat.results", "c[]", &[]);
 		let formula = "=OneVar(xs,1): CopyVar Stat., Stat1.";
@@ -2181,7 +2203,10 @@ mod tests {
 			("c", [1, 3, 2, 5, 4, 6]),
 			("d", [3, 5, 4, 6, 8, 9]),
 		];
-		let mut sheet = Spreadsheet { columns: Vec::new() };
+		let mut sheet = Spreadsheet {
+			columns: Vec::new(),
+			..Default::default()
+		};
 		let mut values = HashMap::new();
 		for (c, (name, items)) in data.iter().enumerate() {
 			let cells = (1..).zip(items).map(|(row, v)| Cell {
@@ -2408,6 +2433,7 @@ mod tests {
 					})
 				})
 				.collect(),
+			..Default::default()
 		};
 		assert_eq!(dependents(&wide, &[(0, 1)]).len(), 25 * 2500);
 		assert_eq!(formula_cells(&wide).len(), 25 * 2500);
@@ -2417,6 +2443,7 @@ mod tests {
 				col(Vec::new()),
 				col(rows().rev().map(|r| cell(r, format!("=a1+b{}", r + 1))).collect()),
 			],
+			..Default::default()
 		};
 		let order = at(dependents(&chain, &[(0, 1)]));
 		assert_eq!((order.len(), order[0], order[2499]), (2500, (1, 2500), (1, 1)));
@@ -2426,6 +2453,7 @@ mod tests {
 				col((2..=MAX_ROWS).map(|r| cell(r, format!("=a{}", r - 1))).collect()),
 				col(rows().map(|r| cell(r, "=sum(a1:a2500)".into())).collect()),
 			],
+			..Default::default()
 		};
 		let order = at(dependents(&ranges, &[(0, 1)]));
 		assert_eq!(order.len(), 2499 + 2500);
@@ -2486,6 +2514,7 @@ mod tests {
 				col(vec![cell(1, "=1"), cell(2, "=b1+1"), cell(3, "=a3")]),
 				col(vec![cell(1, "=a1*2"), cell(2, "=sum(a1:a2)")]),
 			],
+			..Default::default()
 		};
 		// b1 reads a1; a2 reads b1; b2 reads a1:a2, so it waits for a2.
 		assert_eq!(at(dependents(&sheet, &[(0, 1)])), [(1, 1), (0, 2), (1, 2)]);
@@ -2528,6 +2557,7 @@ mod tests {
 				col(vec![cell(1, "=sum('ys)")]),
 				d,
 			],
+			..Default::default()
 		};
 		assert_eq!(at(dependents(&sheet, &[(0, 2)])), [(1, 1), (1, 2)]);
 		// The Calculator stored ys: C1 and column D follow; xs did not change.
@@ -2571,6 +2601,7 @@ mod tests {
 		c.formula = Some("=b[]*2".into());
 		let sheet = Spreadsheet {
 			columns: vec![a, col(vec![cell(1, "=c3")]), c],
+			..Default::default()
 		};
 		let set = |column, row, f: &str| ListsEdit::SetCell {
 			column,
@@ -2624,7 +2655,10 @@ mod tests {
 			.filter(|(v, _)| !v.is_empty())
 			.map(|(v, r)| cell(r, v, v))
 			.collect());
-		let sheet = Spreadsheet { columns: vec![a, b] };
+		let sheet = Spreadsheet {
+			columns: vec![a, b],
+			..Default::default()
+		};
 		let e = |c, r, t: &str| (c, r, t.to_owned());
 		let (entries, formulas, overwrites) = sort(&sheet, 0..=1, 1..=7, 0, false);
 		assert_eq!(
@@ -2703,6 +2737,16 @@ mod tests {
 			]
 		);
 		assert_eq!(substitute("x2501+a0", |_| "?".into()).0, "x2501+a0");
+		// TI's element form, and a matrix's.
+		assert_eq!(
+			substitute("=A[1]+b[n+1]+m[1,2]", |r| match r {
+				Ref::Column(c) => format!("<col {c}>"),
+				r => format!("{r:?}"),
+			})
+			.0,
+			"Cell(0, 1)+<col 1>[n+1]+m[1,2]"
+		);
+		assert_eq!(move_refs("=a[1]+b[n]+c1", |c, r, _, _| (c + 1, r + 1)), "=a[1]+b[n]+d2");
 		// Getting Started's column formula reads lists and defines f2: no references in it.
 		let gs = "=QuadReg('xcoord,'ycoord,1 ): CopyVar Stat.RegEqn,'f2: CopyVar Stat., Stat2.";
 		let (t, refs) = substitute(gs, |_| "?".into());
@@ -2855,6 +2899,7 @@ mod tests {
 				col(vec![cell(1, "=b1+c1"), cell(2, "=a1:b1")]),
 				col(vec![cell(1, "=a1"), cell(MAX_ROWS, "=$z$2500")]),
 			],
+			..Default::default()
 		};
 		assert!(dependents(&sheet, &[(2, 1)]).is_empty());
 		assert_eq!(column_dependents(&sheet, &[0]), [1]);
@@ -2865,6 +2910,7 @@ mod tests {
 				cell(1, "=c1*2"),
 				cell(2, "=a1"),
 			])],
+			..Default::default()
 		};
 		assert_eq!(at(dependents(&sheet, &[(2, 1)])), [(0, 1), (0, 1), (0, 2)]);
 	}

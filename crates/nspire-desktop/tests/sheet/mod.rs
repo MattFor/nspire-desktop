@@ -1,8 +1,18 @@
 //! Lists & Spreadsheet pages a document can hold but TI never writes, and menu rules that must hold on every path.
 
+mod clip;
+mod rows;
+
 use super::*;
 use nspire_desktop::model::lists::{Pos, Selection};
 use nspire_doc::apps::{App, Cell, ListsEdit};
+
+/// The cases of the files beside this one, a group with its own app.
+pub(super) const TESTS: &[(&str, Test)] = &[
+	("editor_lists_clipboard", clip::editor_lists_clipboard),
+	("editor_lists_row_height", rows::editor_lists_row_height),
+	("editor_lists_select_range", rows::editor_lists_select_range),
+];
 
 const PANE: PaneId = PaneId {
 	problem: 0,

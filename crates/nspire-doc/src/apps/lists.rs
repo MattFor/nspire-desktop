@@ -14,11 +14,19 @@ pub const COLUMNS: usize = 26;
 /// TI 6.3's column width on a new page, in handheld pixels (`tb:columnWidth`; older documents have 72).
 pub const DEFAULT_WIDTH: u32 = 68;
 
+/// TI's row height, in handheld pixels (`tb:rowHeights` holds the others), and the step of its Resize Row Height.
+pub const DEFAULT_HEIGHT: u32 = 27;
+
+/// Tallest row, in handheld pixels: the screen of a handheld **\[inferred\]**.
+pub const MAX_HEIGHT: u32 = 8 * DEFAULT_HEIGHT;
+
 /// A Lists & Spreadsheet page.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Spreadsheet {
 	/// Columns in order (A, B, …).
 	pub columns: Vec<Column>,
+	/// The rows that are not [`DEFAULT_HEIGHT`] high (`tb:rowHeights`).
+	pub heights: BTreeMap<u32, u32>,
 }
 
 impl Spreadsheet {
@@ -204,6 +212,13 @@ pub enum ListsEdit {
 		/// Width.
 		width: u32,
 	},
+	/// Sets a row's height in handheld pixels.
+	SetRowHeight {
+		/// Row number, from 1.
+		row: u32,
+		/// Height.
+		height: u32,
+	},
 	/// Links a cell to the Data & Statistics pane its statistics dialog drew, or removes the link. The cell must
 	/// exist; a link stays while the cell's formula does.
 	SetLink {
@@ -374,7 +389,42 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Spreadsheet {
 		.and_then(|p| w.element(&p))
 		.map(|cols| ns.children(cols, "column").map(|c| read_column(c, ns)).collect())
 		.unwrap_or_default();
-	Spreadsheet { columns }
+	Spreadsheet {
+		columns,
+		heights: heights(w, ns),
+	}
+}
+
+/// The rows of `tb:rowHeights` and their heights, within what [`ListsEdit::SetRowHeight`] stores.
+fn heights(w: &Element, ns: &Ns) -> BTreeMap<u32, u32> {
+	let rows = ns.child(w, "table").and_then(|t| ns.child(t, "rowHeights"));
+	let number = |e: &Element, k: &str| ns.text(e, k).and_then(|t| t.trim().parse::<u32>().ok());
+	rows.into_iter()
+		.flat_map(|h| ns.children(h, "rowHeight"))
+		.filter_map(|e| Some((number(e, "id")?, number(e, "height")?)))
+		.filter(|(row, _)| (1..=MAX_ROWS).contains(row))
+		.map(|(row, height)| (row, height.clamp(DEFAULT_HEIGHT, MAX_HEIGHT)))
+		.collect()
+}
+
+/// Writes `tb:rowHeights`, first in `tb:table` as TI does.
+fn set_heights(w: &mut Element, ns: &Ns, heights: &BTreeMap<u32, u32>) -> Result<(), Error> {
+	let table = ns.find(w, "table").map(|(i, _)| i);
+	let table = table.and_then(|i| w.children[i].as_element_mut());
+	let table = table.ok_or_else(|| structure("Lists & Spreadsheet page without tb:table"))?;
+	let mut rows = Element::new(&ns.name("rowHeights"));
+	for (row, height) in heights.iter().filter(|(_, h)| **h != DEFAULT_HEIGHT) {
+		rows = rows.child_with(
+			Element::new(&ns.name("rowHeight"))
+				.child_with(ns.text_element("id", &row.to_string()))
+				.child_with(ns.text_element("height", &height.to_string())),
+		);
+	}
+	match ns.find(table, "rowHeights").map(|(i, _)| i) {
+		Some(i) => table.children[i] = Node::Element(rows),
+		None => table.children.insert(0, Node::Element(rows)),
+	}
+	Ok(())
 }
 
 pub(crate) fn new_widget(w: Element, ns: &Ns, guid: &str) -> Element {
@@ -537,6 +587,14 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			}
 			return super::graphs::set_table_columns(w, &columns);
 		}
+		ListsEdit::SetRowHeight { row, height } => {
+			if !(1..=MAX_ROWS).contains(&row) || !(DEFAULT_HEIGHT..=MAX_HEIGHT).contains(&height) {
+				return Err(invalid(format!("row {row} cannot be {height} high")));
+			}
+			let mut all = heights(w, ns);
+			all.insert(row, height);
+			return set_heights(w, ns, &all);
+		}
 		_ => {}
 	}
 	let cols = columns_mut(w, ns)?;
@@ -567,11 +625,23 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 					shift_rows(cells_mut(col, ns), ns, *at, *count, insert);
 				}
 			}
+			// Whole rows keep their heights as they move.
+			let old = heights(w, ns);
+			if column.is_none() && !old.is_empty() {
+				let end = at.saturating_add(*count);
+				let moved = old.into_iter().filter_map(|(row, h)| match row {
+					r if r < *at => Some((r, h)),
+					r if insert => Some((r.saturating_add(*count), h)).filter(|(r, _)| *r <= MAX_ROWS),
+					r => (r >= end).then(|| (r - count, h)),
+				});
+				set_heights(w, ns, &moved.collect())?;
+			}
 			return Ok(());
 		}
-		ListsEdit::Batch(_) | ListsEdit::ShowTable(_) | ListsEdit::SetTableColumns(_) => {
-			unreachable!("handled above")
-		}
+		ListsEdit::Batch(_)
+		| ListsEdit::ShowTable(_)
+		| ListsEdit::SetTableColumns(_)
+		| ListsEdit::SetRowHeight { .. } => unreachable!("handled above"),
 		ListsEdit::InsertColumn { at } | ListsEdit::DeleteColumn { at } => {
 			let i = at_of(cols, *at)?;
 			// A page from another tool may store fewer than 26 columns: then no column drops off the end.
@@ -735,6 +805,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		| ListsEdit::MoveColumn { .. }
 		| ListsEdit::ShowTable(_)
 		| ListsEdit::SetTableColumns(_)
+		| ListsEdit::SetRowHeight { .. }
 		| ListsEdit::Batch(_) => unreachable!("handled above"),
 	}
 	Ok(())
@@ -866,6 +937,36 @@ mod tests {
 		apply(&mut w, &ns, ListsEdit::ShowTable(false)).unwrap();
 		assert!(super::super::function_table(&w).is_none());
 		assert_eq!(read(&w, &ns).columns[0].cells[0].data, "5");
+	}
+
+	#[test]
+	fn row_heights_are_stored_as_ti_stores_them() {
+		let ns = Ns::fixed("tb", "urn:tabulator");
+		let mut w = new_widget(Element::new("wdgt").attr_with("xmlns:tb", "urn:tabulator"), &ns, "G");
+		let set = |row, height| ListsEdit::SetRowHeight { row, height };
+		apply(&mut w, &ns, set(2, 108)).unwrap();
+		let ti = "<tb:table><tb:rowHeights><tb:rowHeight><tb:id>2</tb:id><tb:height>108</tb:height></tb:rowHeight>\
+		          </tb:rowHeights><tb:columns>";
+		assert!(w.to_xml().contains(ti), "{}", w.to_xml());
+		let rows = |insert: bool, column, at| match insert {
+			true => ListsEdit::InsertRows { column, at, count: 1 },
+			false => ListsEdit::DeleteRows { column, at, count: 1 },
+		};
+		let all = |w: &Element| read(w, &ns).heights.into_iter().collect::<Vec<_>>();
+		for (edit, want) in [
+			(rows(true, None, 1), vec![(3, 108)]),
+			(rows(true, Some(0), 1), vec![(3, 108)]),
+			(rows(false, None, 1), vec![(2, 108)]),
+			(rows(false, None, 2), vec![]),
+			(set(9, 54), vec![(9, 54)]),
+			(set(9, DEFAULT_HEIGHT), vec![]),
+		] {
+			apply(&mut w, &ns, edit.clone()).unwrap();
+			assert_eq!(all(&w), want, "{edit:?}");
+		}
+		for (row, height) in [(0, 54), (2501, 54), (1, 26), (1, 9999)] {
+			assert!(apply(&mut w, &ns, set(row, height)).is_err());
+		}
 	}
 
 	#[test]

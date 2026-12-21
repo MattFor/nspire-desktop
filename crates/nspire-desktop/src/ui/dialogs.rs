@@ -135,6 +135,11 @@ pub fn show_error(parent: &gtk::Window, message: String) {
 	glib::spawn_future_local(async move { error(&parent, &message).await });
 }
 
+/// TI's question before an action that loses data: whether the user goes on.
+pub async fn proceed(parent: &impl IsA<gtk::Window>, title: &str, message: &str) -> bool {
+	ask(parent, title, message, &["OK", "Cancel"], 0).await == Some(0)
+}
+
 /// A modal progress dialog: a title, a heading, a detail line, a bar and optionally Cancel.
 #[derive(Clone, Debug)]
 pub struct Progress {

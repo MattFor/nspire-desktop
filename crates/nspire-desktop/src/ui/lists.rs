@@ -11,7 +11,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, pango};
 use nspire_doc::apps::{
-	App, DEFAULT_WIDTH, FunctionTable, ListsEdit, MAX_TABLE_COLUMNS, MAX_WIDTH, Spreadsheet, TableColumn,
+	App, DEFAULT_HEIGHT, DEFAULT_WIDTH, FunctionTable, ListsEdit, MAX_HEIGHT, MAX_TABLE_COLUMNS, MAX_WIDTH,
+	Spreadsheet, TableColumn,
 };
 use nspire_doc::{Change, Edit, PageId, PaneId};
 
@@ -22,16 +23,18 @@ use crate::model::calcmenu::CARET;
 use crate::model::lists::{self as model, COLUMN_ROW, FORMULA_ROW, NAME_ROW, Pos, ROW_COL, Selection};
 
 /// TI's warnings (tblt strings 138, 140, 148 and 150).
-const TOO_MANY_COLUMNS: (&str, &str) = (
+pub(super) const TOO_MANY_COLUMNS: (&str, &str) = (
 	"Too Many Columns",
 	"This application supports a maximum of 26 columns.  Continuing with this action may result in loss of some \
 	 of your data. Do you wish to continue?",
 );
-const TOO_MANY_ROWS: (&str, &str) = (
+pub(super) const TOO_MANY_ROWS: (&str, &str) = (
 	"Too Many Rows",
 	"This application supports a maximum of 2500 rows. Continuing with this action may result in loss of some of \
 	 your data. Do you wish to continue?",
 );
+/// TI's message when Select Formula Range is chosen for a text that is not a formula.
+const NOT_A_FORMULA: &str = "Cannot do a range selection in a formula not beginning with an equals";
 /// TI's message when Switch to Table finds no function in the problem (TI run 9).
 const NO_FUNCTIONS: &str =
 	"There are no functions available to display. Please define a function in Graphs & Geometry or Calculator first.";
@@ -101,7 +104,7 @@ struct Metrics {
 
 /// A Lists & Spreadsheet pane. Clones share it.
 #[derive(Clone)]
-pub struct ListsView(Rc<Inner>);
+pub struct ListsView(pub(super) Rc<Inner>);
 
 /// Its widgets and state.
 pub struct Inner {
@@ -116,7 +119,7 @@ pub struct Inner {
 	/// TI's entry line under the grid: the current cell's name and its contents.
 	cell_ref: gtk::Entry,
 	contents: gtk::Label,
-	tab: WeakTab,
+	pub(super) tab: WeakTab,
 	pane: PaneId,
 	sheet: RefCell<Spreadsheet>,
 	sel: Cell<Selection>,
@@ -131,6 +134,10 @@ pub struct Inner {
 	moving: Cell<Option<(usize, usize)>>,
 	/// Actions ▸ Resize ▸ Resize Column Width under way: the column and the width it shows.
 	widening: Cell<Option<(usize, u32)>>,
+	/// Actions ▸ Resize ▸ Resize Row Height under way: the row and the height it shows.
+	raising: Cell<Option<(u32, u32)>>,
+	/// Actions ▸ Select ▸ Select Formula Range under way: the cells whose reference goes into the edited formula.
+	picking: Cell<Option<Selection>>,
 	detached: Cell<bool>,
 	/// The window's menu waits for an update to the selection ([`ListsView::menu_changed`]).
 	menu_due: Cell<bool>,
@@ -160,6 +167,8 @@ impl ListsView {
 		let grid: Grid = glib::Object::new();
 		grid.set_focusable(true);
 		grid.set_focus_on_click(true);
+		// The last row shows in part.
+		grid.set_overflow(gtk::Overflow::Hidden);
 		grid.set_hexpand(true);
 		grid.set_vexpand(true);
 		grid.update_property(&[gtk::accessible::Property::Label("Spreadsheet")]);
@@ -224,6 +233,8 @@ impl ListsView {
 			resizing: Cell::new(None),
 			moving: Cell::new(None),
 			widening: Cell::new(None),
+			raising: Cell::new(None),
+			picking: Cell::new(None),
 			detached: Cell::new(false),
 			menu_due: Cell::new(false),
 			table: RefCell::new(None),
@@ -244,7 +255,7 @@ impl ListsView {
 		v
 	}
 
-	fn weak(&self) -> Weak<Inner> {
+	pub(super) fn weak(&self) -> Weak<Inner> {
 		Rc::downgrade(&self.0)
 	}
 
@@ -260,10 +271,13 @@ impl ListsView {
 		let keys = gtk::EventControllerKey::new();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = self.weak();
-		keys.connect_key_pressed(move |_, key, _, _| {
+		keys.connect_key_pressed(move |_, key, _, state| {
 			let Some(v) = weak.upgrade().map(ListsView) else {
 				return glib::Propagation::Proceed;
 			};
+			if v.picking.get().is_some() {
+				return v.pick_key(key, state.contains(gdk::ModifierType::SHIFT_MASK));
+			}
 			match key {
 				gdk::Key::Escape => v.end_edit(false),
 				gdk::Key::Up | gdk::Key::KP_Up => {
@@ -293,11 +307,20 @@ impl ListsView {
 		let focus = gtk::EventControllerFocus::new();
 		let weak = self.weak();
 		focus.connect_leave(move |_| {
-			if let Some(v) = weak.upgrade().map(ListsView)
-				&& v.editing.get().is_some()
-			{
-				v.end_edit(true);
-			}
+			let weak = weak.clone();
+			// The menus and the toolbox act on the cell being edited; the new focus is known after this signal.
+			glib::idle_add_local_once(move || {
+				let Some(v) = weak.upgrade().map(ListsView).filter(|v| v.editing.get().is_some()) else {
+					return;
+				};
+				let elsewhere = |f: &gtk::Widget| {
+					let page = v.tab.upgrade().map(|t| t.content.clone());
+					f.is_ancestor(&v.entry) || page.is_some_and(|p| !f.is_ancestor(&p))
+				};
+				if !v.root.root().and_then(|r| r.focus()).is_some_and(|f| elsewhere(&f)) {
+					v.flush();
+				}
+			});
 		});
 		self.entry.add_controller(focus);
 		// Clicks select; a double click edits; a drag on a column border in the top row resizes the column.
@@ -306,9 +329,17 @@ impl ListsView {
 		let weak = self.weak();
 		click.connect_pressed(move |g, n, x, y| {
 			let Some(v) = weak.upgrade().map(ListsView) else { return };
+			let extend = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+			if let Some(s) = v.picking.get() {
+				if let Some(p) = v.pick(x, y).filter(|p| p.data_row().is_some()) {
+					let anchor = if extend { s.anchor } else { p };
+					v.show_picked(Selection { anchor, cursor: p });
+				}
+				return;
+			}
+			v.end_edit(true);
 			v.grid.grab_focus();
 			let Some(p) = v.pick(x, y) else { return };
-			let extend = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
 			if g.current_button() == gdk::BUTTON_SECONDARY {
 				if !v.sel.get().contains(p) {
 					v.select(Selection::at(p));
@@ -329,16 +360,37 @@ impl ListsView {
 		self.grid.add_controller(click);
 		let drag = gtk::GestureDrag::new();
 		let weak = self.weak();
-		drag.connect_drag_begin(move |g, x, y| {
+		drag.connect_drag_begin(move |_, x, y| {
 			let Some(v) = weak.upgrade().map(ListsView) else { return };
-			match v.border_at(x, y) {
-				Some(c) => {
-					let w = v.sheet.borrow().columns.get(c).map_or(DEFAULT_WIDTH, |c| c.width);
-					v.resizing.set(Some((c, w)));
-				}
-				None => {
-					g.set_state(gtk::EventSequenceState::Denied);
-				}
+			if let Some(c) = v.border_at(x, y) {
+				let w = v.sheet.borrow().columns.get(c).map_or(DEFAULT_WIDTH, |c| c.width);
+				v.resizing.set(Some((c, w)));
+			}
+		});
+		// A drag over cells selects them, as Shift and the arrows do.
+		let weak = self.weak();
+		drag.connect_drag_update(move |g, dx, dy| {
+			let Some(v) = weak.upgrade().map(ListsView) else { return };
+			let at = g.start_point().and_then(|(x, y)| v.pick(x + dx, y + dy));
+			let (Some(p), None) = (at, v.resizing.get()) else {
+				return;
+			};
+			let picked = v.picking.get();
+			let mut s = picked.unwrap_or_else(|| v.sel.get());
+			let same = if s.rows() {
+				p.col == ROW_COL
+			} else if s.columns() {
+				p.row < 1
+			} else {
+				p.data_row().is_some() && s.anchor.data_row().is_some()
+			};
+			if !same || p == s.cursor {
+				return;
+			}
+			s.cursor = if s.columns() { Pos::new(p.col, COLUMN_ROW) } else { p };
+			match picked {
+				Some(_) => v.show_picked(s),
+				None => v.select(s),
 			}
 		});
 		let weak = self.weak();
@@ -421,17 +473,44 @@ impl ListsView {
 		None
 	}
 
+	/// The height of a data row in handheld pixels.
+	fn row_height(&self, row: i32) -> u32 {
+		let row = row.max(0) as u32;
+		match self.raising.get() {
+			Some((r, h)) if r == row => h,
+			_ => self.sheet.borrow().heights.get(&row).copied().unwrap_or(DEFAULT_HEIGHT),
+		}
+	}
+
+	/// The height of a row on screen.
+	fn row_h(&self, m: &Metrics, row: i32) -> f64 {
+		(m.row * f64::from(self.row_height(row)) / f64::from(DEFAULT_HEIGHT)).round()
+	}
+
 	/// Top of a row on screen (the two header rows are always shown).
 	fn row_y(&self, m: &Metrics, row: i32) -> f64 {
 		match row {
 			NAME_ROW | COLUMN_ROW => 0.0,
 			FORMULA_ROW => m.row,
-			r => m.row * f64::from(r - self.top.get() + 2),
+			r => 2.0 * m.row + (self.top.get()..r).map(|r| self.row_h(m, r)).sum::<f64>(),
+		}
+	}
+
+	/// How many of the rows from `from` on, up or down by `by`, are shown in full together.
+	fn rows_from(&self, m: &Metrics, from: i32, by: i32) -> i32 {
+		let room = f64::from(self.grid.height()) - 2.0 * m.row;
+		let (mut used, mut n) = (self.row_h(m, from), 1);
+		loop {
+			used += self.row_h(m, from + by * n);
+			if used > room {
+				return n;
+			}
+			n += 1;
 		}
 	}
 
 	fn visible_rows(&self, m: &Metrics) -> i32 {
-		((f64::from(self.grid.height()) / m.row).floor() as i32 - 2).max(1)
+		self.rows_from(m, self.top.get(), 1)
 	}
 
 	/// The cell under a point; the row number column gives a row, the letter part of the top row a column.
@@ -440,7 +519,16 @@ impl ListsView {
 		let row = match (y / m.row).floor() as i32 {
 			0 => NAME_ROW,
 			1 => FORMULA_ROW,
-			n => self.top.get() + n - 2,
+			_ => {
+				let (mut row, mut end) = (self.top.get(), 2.0 * m.row);
+				loop {
+					end += self.row_h(&m, row);
+					if y < end || row > model::LAST_ROW {
+						break row;
+					}
+					row += 1;
+				}
+			}
 		};
 		if row > model::LAST_ROW {
 			return None;
@@ -526,6 +614,9 @@ impl ListsView {
 		let sel = self.sel.get();
 		let rows = self.visible_rows(&m);
 		let top = self.top.get();
+		let height_of = |r: i32| if r < 1 { m.row } else { self.row_h(&m, r) };
+		// A line of text in the middle of a taller row, as TI shows it.
+		let middle = |r: i32| self.row_y(&m, r) + ((height_of(r) - m.row) / 2.0).round();
 		// Header backgrounds: the two top rows and the row numbers.
 		s.append_color(&tint(0.07), &rect(0.0, 0.0, width, 2.0 * m.row));
 		s.append_color(&tint(0.07), &rect(0.0, 2.0 * m.row, m.head, height));
@@ -541,7 +632,7 @@ impl ListsView {
 			if (c0..=c1).contains(&ci) || (sel.rows() && ci >= 0) {
 				for r in [NAME_ROW, FORMULA_ROW].into_iter().chain(top..top + rows + 1) {
 					if r >= r0.max(NAME_ROW) && r <= r1 && !(sel.columns() && r < 1) {
-						s.append_color(&sel_tint, &rect(x, self.row_y(&m, r), cw, m.row));
+						s.append_color(&sel_tint, &rect(x, self.row_y(&m, r), cw, height_of(r)));
 					}
 				}
 			}
@@ -559,7 +650,7 @@ impl ListsView {
 					if r >= top && r <= top + rows {
 						let shown = model::shown(&cell.data, &settings);
 						let right = model::is_number(&cell.data);
-						text(&shown, x, self.row_y(&m, r), cw, right, &fg);
+						text(&shown, x, middle(r), cw, right, &fg);
 					}
 				}
 			}
@@ -568,16 +659,14 @@ impl ListsView {
 		text("=", 0.0, m.row, m.head, false, &tint(0.6));
 		for r in top..=(top + rows).min(model::LAST_ROW) {
 			if sel.rows() && (r0..=r1).contains(&r) {
-				s.append_color(&sel_tint, &rect(0.0, self.row_y(&m, r), m.head, m.row));
+				s.append_color(&sel_tint, &rect(0.0, self.row_y(&m, r), m.head, height_of(r)));
 			}
-			text(&r.to_string(), 0.0, self.row_y(&m, r), m.head, true, &tint(0.6));
+			text(&r.to_string(), 0.0, middle(r), m.head, true, &tint(0.6));
 		}
 		// Grid lines.
 		let line = tint(0.22);
-		let mut y = 0.0;
-		while y <= height {
-			s.append_color(&line, &rect(0.0, y, width, 1.0));
-			y += m.row;
+		for r in [NAME_ROW, FORMULA_ROW].into_iter().chain(top..=top + rows + 1) {
+			s.append_color(&line, &rect(0.0, self.row_y(&m, r), width, 1.0));
 		}
 		s.append_color(&tint(0.5), &rect(0.0, 2.0 * m.row, width, 1.0));
 		s.append_color(&line, &rect(m.head, 0.0, 1.0, height));
@@ -596,19 +685,38 @@ impl ListsView {
 			let x = if to > from { x + cw - 1.0 } else { x - 1.0 };
 			s.append_color(&tint(0.9), &rect(x, 0.0, 3.0, height));
 		}
+		// Select Formula Range: a dotted frame.
+		if let Some((x0, y0, x1, y1)) = self.picking.get().and_then(|p| {
+			let (c0, c1, r0, r1) = p.rect();
+			let (r0, r1) = (r0.max(top), r1.min(top + rows));
+			let left = self.left.get().max(c0.max(0) as usize);
+			let (x0, _) = self.col_x(&m, left)?;
+			let (x1, w1) = self.col_x(&m, c1.max(0) as usize)?;
+			(r0 <= r1).then(|| (x0, self.row_y(&m, r0), x1 + w1, self.row_y(&m, r1) + height_of(r1)))
+		}) {
+			let dot = |x: f64, y: f64| s.append_color(&tint(0.9), &rect(x, y, 2.0, 2.0));
+			for i in 0..=((x1 - x0) / 5.0) as i32 {
+				dot(x0 + 5.0 * f64::from(i), y0);
+				dot(x0 + 5.0 * f64::from(i), y1 - 1.0);
+			}
+			for i in 0..=((y1 - y0) / 5.0) as i32 {
+				dot(x0, y0 + 5.0 * f64::from(i));
+				dot(x1 - 1.0, y0 + 5.0 * f64::from(i));
+			}
+		}
 		// The cursor: a frame around the current cell.
 		let p = sel.cursor;
 		if let (Some(c), true) = (p.column(), p.row >= NAME_ROW)
 			&& let Some((x, cw)) = self.col_x(&m, c)
 			&& (p.row < 1 || (p.row >= top && p.row <= top + rows))
 		{
-			let y = self.row_y(&m, p.row);
+			let (y, h) = (self.row_y(&m, p.row), height_of(p.row));
 			let b = tint(0.9);
 			for r in [
 				rect(x, y, cw + 1.0, 2.0),
-				rect(x, y + m.row - 1.0, cw + 1.0, 2.0),
-				rect(x, y, 2.0, m.row + 1.0),
-				rect(x + cw - 1.0, y, 2.0, m.row + 1.0),
+				rect(x, y + h - 1.0, cw + 1.0, 2.0),
+				rect(x, y, 2.0, h + 1.0),
+				rect(x + cw - 1.0, y, 2.0, h + 1.0),
 			] {
 				s.append_color(&b, &r);
 			}
@@ -627,19 +735,27 @@ impl ListsView {
 		// Any other move ends Move Column and Resize Column Width (storing nothing); their own steps set them again.
 		self.moving.set(None);
 		self.widening.set(None);
+		self.raising.set(None);
 		self.sel.set(s);
 		self.menu_changed();
+		self.scroll_to(s.cursor);
+		self.keep();
+		self.redraw();
+	}
+
+	/// Scroll until the cell `p` is shown.
+	fn scroll_to(&self, p: Pos) {
 		let m = self.metrics();
 		let rows = self.visible_rows(&m);
-		let r = s.cursor.row;
+		let r = p.row;
 		if r >= 1 {
 			if r < self.top.get() {
 				self.set_top(r);
 			} else if r > self.top.get() + rows - 1 {
-				self.set_top(r - rows + 1);
+				self.set_top(r - self.rows_from(&m, r, -1) + 1);
 			}
 		}
-		if let Some(c) = s.cursor.column() {
+		if let Some(c) = p.column() {
 			if c < self.left.get() {
 				self.left.set(c);
 			} else {
@@ -653,8 +769,6 @@ impl ListsView {
 				}
 			}
 		}
-		self.keep();
-		self.redraw();
 	}
 
 	fn set_top(&self, top: i32) {
@@ -722,6 +836,24 @@ impl ListsView {
 			}
 			return glib::Propagation::Stop;
 		}
+		// Resize Row Height, the same with Up and Down in steps of TI's row height.
+		if let Some((row, height)) = self.raising.get() {
+			let show = |h: u32| self.raising.set(Some((row, h.clamp(DEFAULT_HEIGHT, MAX_HEIGHT))));
+			match key {
+				Key::Up | Key::KP_Up => show(height - DEFAULT_HEIGHT),
+				Key::Down | Key::KP_Down => show(height + DEFAULT_HEIGHT),
+				Key::Return | Key::KP_Enter => {
+					self.raising.set(None);
+					if self.row_height(row as i32) != height {
+						self.apply_all("Resize Row Height", vec![ListsEdit::SetRowHeight { row, height }]);
+					}
+				}
+				Key::Escape => self.raising.set(None),
+				_ => return glib::Propagation::Proceed,
+			}
+			self.redraw();
+			return glib::Propagation::Stop;
+		}
 		// Move Column: Left and Right pick the place, Enter moves, Escape leaves it.
 		if let Some((from, to)) = self.moving.get() {
 			let at = |to: usize| {
@@ -766,6 +898,11 @@ impl ListsView {
 			Key::g | Key::G if ctrl => self.go_to(),
 			Key::t | Key::T if ctrl => self.switch_table(true),
 			Key::r | Key::R if ctrl => self.recalculate(),
+			Key::c | Key::C if ctrl => {
+				self.copy();
+			}
+			Key::x | Key::X if ctrl => self.cut(),
+			Key::v | Key::V if ctrl => self.paste(),
 			Key::Return | Key::KP_Enter => self.begin_edit(None),
 			Key::Delete | Key::KP_Delete => self.clear_selection(),
 			Key::BackSpace => {
@@ -784,7 +921,7 @@ impl ListsView {
 	// ----- editing -----
 
 	/// The text the editor of a cell starts with.
-	fn cell_text(&self, p: Pos) -> String {
+	pub(super) fn cell_text(&self, p: Pos) -> String {
 		let sheet = self.sheet.borrow();
 		let Some(col) = p.column().and_then(|c| sheet.columns.get(c)) else {
 			return String::new();
@@ -800,6 +937,98 @@ impl ListsView {
 		}
 	}
 
+	/// Actions ▸ Select ▸ Select Formula Range, while a cell's formula is edited: Shift and the arrows or the mouse
+	/// mark cells from the edited one on, Enter puts their reference in place of the editor's selected text.
+	fn select_range(&self) {
+		let Some(p) = self.editing.get().filter(|p| p.data_row().is_some()) else {
+			return;
+		};
+		if self.entry.text().trim_start().starts_with('=') {
+			self.show_picked(Selection::at(p));
+		} else if let Some(win) = self.root.root().and_downcast::<gtk::Window>() {
+			glib::spawn_future_local(async move {
+				dialogs::ask(&win, "Selection Error", NOT_A_FORMULA, &["OK"], 0).await;
+			});
+		}
+	}
+
+	/// Mark the cells `s` for the formula, the last one in view.
+	fn show_picked(&self, s: Selection) {
+		self.picking.set(Some(s));
+		self.scroll_to(s.cursor);
+		self.place_entry();
+		self.grid.queue_draw();
+	}
+
+	fn pick_key(&self, key: gdk::Key, shift: bool) -> glib::Propagation {
+		use gdk::Key;
+		let Some(mut s) = self.picking.get() else {
+			return glib::Propagation::Proceed;
+		};
+		let page = self.visible_rows(&self.metrics());
+		let by = match key {
+			Key::Up | Key::KP_Up => (0, -1),
+			Key::Down | Key::KP_Down => (0, 1),
+			Key::Left | Key::KP_Left => (-1, 0),
+			Key::Right | Key::KP_Right => (1, 0),
+			Key::Page_Up | Key::KP_Page_Up => (0, -page),
+			Key::Page_Down | Key::KP_Page_Down => (0, page),
+			Key::Return | Key::KP_Enter => {
+				self.picking.set(None);
+				let name = |p: Pos| format!("{}{}", model::letter(p.col.max(0) as usize).to_lowercase(), p.row);
+				let mut text = name(s.anchor);
+				if s.anchor != s.cursor {
+					text = format!("{text}:{}", name(s.cursor));
+				}
+				self.entry.delete_selection();
+				let mut at = self.entry.position();
+				self.entry.insert_text(&text, &mut at);
+				self.entry.set_position(at);
+				self.scroll_to(self.sel.get().cursor);
+				self.place_entry();
+				self.grid.queue_draw();
+				return glib::Propagation::Stop;
+			}
+			Key::Escape => {
+				self.picking.set(None);
+				self.scroll_to(self.sel.get().cursor);
+				self.place_entry();
+				self.grid.queue_draw();
+				return glib::Propagation::Stop;
+			}
+			Key::Shift_L | Key::Shift_R => return glib::Propagation::Proceed,
+			_ => return glib::Propagation::Stop,
+		};
+		if shift {
+			s.step(by.0, by.1, true);
+			self.show_picked(s);
+		}
+		glib::Propagation::Stop
+	}
+
+	/// Put the editor over its cell, or at the edge of the grid nearest to it.
+	fn place_entry(&self) {
+		let Some(p) = self.editing.get() else { return };
+		let m = self.metrics();
+		let c = p.column().unwrap_or(0);
+		let (x, w) = self.col_x(&m, c).unwrap_or_else(|| (m.head, self.col_width(&m, c)));
+		let top = if p.row < 1 {
+			self.row_y(&m, p.row)
+		} else {
+			let bottom = (f64::from(self.grid.height()) - m.row).max(2.0 * m.row);
+			let spare = self.row_h(&m, p.row) - m.row;
+			let y = if p.row < self.top.get() {
+				0.0
+			} else {
+				self.row_y(&m, p.row) + spare / 2.0
+			};
+			y.clamp(2.0 * m.row, bottom)
+		};
+		self.entry.set_margin_start(x as i32);
+		self.entry.set_margin_top(top as i32);
+		self.entry.set_width_request(w.max(m.row * 3.0) as i32);
+	}
+
 	/// Edit the cursor's cell in place, starting with `text` (typing) or the cell's own text (Enter).
 	pub fn begin_edit(&self, text: Option<String>) {
 		let Some(tab) = self.tab.upgrade() else { return };
@@ -808,10 +1037,6 @@ impl ListsView {
 			return;
 		}
 		self.select(Selection::at(p));
-		let m = self.metrics();
-		let Some((x, w)) = p.column().and_then(|c| self.col_x(&m, c)) else {
-			return;
-		};
 		let mut text = text.unwrap_or_else(|| self.cell_text(p));
 		// TI starts a column formula's edit with its `=`.
 		if p.row == FORMULA_ROW && !text.starts_with('=') {
@@ -820,9 +1045,7 @@ impl ListsView {
 		self.editing.set(Some(p));
 		self.menu_changed();
 		self.entry.set_text(&text);
-		self.entry.set_margin_start(x as i32);
-		self.entry.set_margin_top(self.row_y(&m, p.row) as i32);
-		self.entry.set_width_request(w.max(m.row * 3.0) as i32);
+		self.place_entry();
 		self.entry.set_visible(true);
 		// Select-on-focus would clear a selection made just after it (Data Capture's `var`).
 		self.entry.grab_focus_without_selecting();
@@ -832,6 +1055,7 @@ impl ListsView {
 	/// Leave the editor, storing what was typed (`store`) or not.
 	pub fn end_edit(&self, store: bool) {
 		let Some(p) = self.editing.take() else { return };
+		self.picking.set(None);
 		self.menu_changed();
 		let mut text = self.entry.text().to_string();
 		if p.row == FORMULA_ROW && text.trim() == "=" {
@@ -845,7 +1069,7 @@ impl ListsView {
 	}
 
 	/// Store typed text in a cell: a name, a column formula or a cell entry.
-	fn store(&self, p: Pos, text: &str) {
+	pub(super) fn store(&self, p: Pos, text: &str) {
 		let Some(column) = p.column() else { return };
 		let opt = (!text.is_empty()).then(|| text.to_owned());
 		let edit = match p.row {
@@ -876,7 +1100,7 @@ impl ListsView {
 			}
 			r => {
 				let row = u32::try_from(r).unwrap_or(1);
-				self.store_cells(vec![(column, row, text.to_owned())], Vec::new());
+				self.store_over(vec![(column, row, text.to_owned())], |_| {});
 				return;
 			}
 		};
@@ -885,8 +1109,31 @@ impl ListsView {
 
 	/// Store typed entries (empty text clears a cell) and column formulas (`None` removes one), and compute them
 	/// and every formula that reads them on the problem's engine; all of it goes into the document as one step.
-	fn store_cells(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>) {
+	pub(super) fn store_cells(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>) {
 		self.store_with(entries, formulas, (Vec::new(), None));
+	}
+
+	/// [`Self::store_cells`], then `stored`. A column that takes a cell loses its formula, after TI's question.
+	pub(super) fn store_over(&self, entries: Vec<(usize, u32, String)>, stored: impl FnOnce(&ListsView) + 'static) {
+		let mut over: Vec<usize> = entries.iter().map(|e| e.0).collect();
+		over.sort_unstable();
+		over.dedup();
+		over.retain(|&c| self.sheet.borrow().columns.get(c).is_some_and(|c| c.formula.is_some()));
+		let win = self.root.root().and_downcast::<gtk::Window>();
+		let Some(win) = win.filter(|_| !over.is_empty()) else {
+			self.store_cells(entries, Vec::new());
+			stored(self);
+			return;
+		};
+		let weak = self.weak();
+		glib::spawn_future_local(async move {
+			if dialogs::proceed(&win, DATA_LOSS.0, DATA_LOSS.1).await
+				&& let Some(v) = weak.upgrade().map(ListsView)
+			{
+				v.store_cells(entries, over.into_iter().map(|c| (c, None)).collect());
+				stored(&v);
+			}
+		});
 	}
 
 	/// [`Self::store_cells`] with edits stored in the same step and a page shown after it ([`model::Run::after`]).
@@ -989,9 +1236,14 @@ impl ListsView {
 	pub fn menu(&self, command: &str) {
 		let p = self.sel.get().cursor;
 		let (col, row) = (p.col.max(0), p.row.max(1));
+		// From the toolbox the keyboard goes back to the cell being edited.
+		if self.editing.get().is_some() {
+			self.entry.grab_focus_without_selecting();
+		}
 		match command {
 			"select-row" => self.select(Selection::at(Pos::new(ROW_COL, row))),
 			"select-column" => self.select(Selection::at(Pos::new(col, COLUMN_ROW))),
+			"select-range" => self.select_range(),
 			"goto" => self.go_to(),
 			"recalculate" => self.recalculate(),
 			"insert-cell" if p.row >= 1 => self.insert_as(Selection::at(p)),
@@ -1024,6 +1276,10 @@ impl ListsView {
 					.map_or(DEFAULT_WIDTH, |c| c.width);
 				self.select(Selection::at(Pos::new(col, COLUMN_ROW)));
 				self.widening.set(Some((col as usize, width.clamp(1, MAX_WIDTH))));
+			}
+			"resize-height" if self.sel.get().rows() => {
+				self.select(Selection::at(Pos::new(ROW_COL, row)));
+				self.raising.set(Some((row as u32, self.row_height(row))));
 			}
 			// TI types `=capture(var,1)` into the formula cell with `var` selected (TI run 6).
 			id if id.starts_with("capture:") => {
@@ -1464,7 +1720,7 @@ impl ListsView {
 			};
 			let key = v[1].parse().unwrap_or(c0);
 			let (entries, formulas, overwrites) = model::sort(&sheet, c0..=c1, rows, key, v[2] == "1");
-			if overwrites && dialogs::ask(&win, "Sort", SORT_OVERWRITES, &["Yes", "No"], 0).await != Some(0) {
+			if overwrites && !dialogs::proceed(&win, "Sort", SORT_OVERWRITES).await {
 				return;
 			}
 			if let Some(view) = weak.upgrade().map(ListsView) {
@@ -1577,7 +1833,7 @@ impl ListsView {
 			};
 			let mut used = [r, r + 1].into_iter().filter_map(|c| sheet.columns.get(c));
 			if used.any(|c| !c.cells.is_empty() || c.formula.is_some())
-				&& dialogs::ask(&win, DATA_LOSS.0, DATA_LOSS.1, &["Yes", "No"], 0).await != Some(0)
+				&& !dialogs::proceed(&win, DATA_LOSS.0, DATA_LOSS.1).await
 			{
 				return;
 			}
@@ -1742,7 +1998,7 @@ impl ListsView {
 		};
 		let weak = self.weak();
 		glib::spawn_future_local(async move {
-			let yes = dialogs::ask(&win, title, message, &["Yes", "No"], 0).await == Some(0);
+			let yes = dialogs::proceed(&win, title, message).await;
 			if let (true, Some(v)) = (yes, weak.upgrade().map(ListsView)) {
 				v.apply_all("Insert", edits);
 			}

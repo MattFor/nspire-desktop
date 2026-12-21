@@ -4185,6 +4185,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			kept::TESTS,
 			lua::TESTS,
 			pyeditor::TESTS,
+			sheet::TESTS,
 			ux::TESTS,
 			window::TESTS,
 			// The last one closes the window.

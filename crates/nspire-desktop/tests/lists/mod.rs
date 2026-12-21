@@ -456,7 +456,7 @@ pub fn editor_lists_sort(c: &Ctx) -> Result<(), String> {
 	pick("Sort By:", 0)?;
 	pick("Sort:", 1)?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
-	c.h.answer("Sort", "Yes")?;
+	c.h.answer("Sort", "OK")?;
 	let down = |s: &Spreadsheet| {
 		(
 			data(s, 0),
@@ -564,7 +564,7 @@ pub fn editor_lists_statistics(c: &Ctx) -> Result<(), String> {
 		format!("{texts:?}")
 	})?;
 	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
-	let text = c.h.answer("Data Loss", "No")?;
+	let text = c.h.answer("Data Loss", "Cancel")?;
 	check(text.contains("may overwrite data"), || text.clone())?;
 	check(
 		stored(&t).is_ok_and(|s| s.columns[3].formula.as_deref() == Some(formula)),
