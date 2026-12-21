@@ -101,6 +101,5 @@ pub fn editor_graphs_template(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("undone", || stored().is_empty())?;
 	w.activate("close-document");
-	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }

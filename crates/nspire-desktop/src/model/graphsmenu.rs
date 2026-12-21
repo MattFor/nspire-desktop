@@ -121,7 +121,7 @@ pub const MENU: &[Item] = &[
 			Insert("Zoom – Out", "zoom-out"),
 			Insert("Zoom – Standard", "zoom-standard"),
 			Insert("Zoom – Quadrant 1", "zoom-quadrant-1"),
-			Off("Zoom – User"),
+			Insert("Zoom – User", "zoom-user"),
 			Insert("Zoom – Trig", "zoom-trig"),
 			Insert("Zoom – Data", "zoom-data"),
 			Insert("Zoom – Fit", "zoom-fit"),

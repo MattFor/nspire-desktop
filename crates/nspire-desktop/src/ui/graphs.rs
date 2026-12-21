@@ -440,6 +440,9 @@ pub struct Inner {
 	trace_step: Cell<TraceStep>,
 	/// The step Zoom – Decimal replaced; a later zoom brings it back, as TI does (it keeps it in memory only).
 	before_decimal: Cell<TraceStep>,
+	/// The last window that was typed, dragged or zoomed to by a click, and the window of the last other zoom item.
+	user_window: Cell<Option<Window>>,
+	preset: Cell<Option<Window>>,
 	/// Shows or hides the function in the entry line.
 	pub check: gtk::CheckButton,
 	/// `f1(x)=`.
@@ -794,6 +797,8 @@ impl GraphsView {
 			sequences: RefCell::default(),
 			trace_step: Cell::new(TraceStep::Automatic),
 			before_decimal: Cell::new(TraceStep::Automatic),
+			user_window: Cell::new(None),
+			preset: Cell::new(None),
 			check,
 			prompt,
 			entry,
@@ -3261,6 +3266,20 @@ impl GraphsView {
 		}
 	}
 
+	/// A zoom item with a window of its own. Zoom – User goes back to the window before it.
+	fn preset(&self, w: Window) {
+		self.keep_user_window();
+		self.zoom(w);
+		self.preset.set(Some(self.window.get()));
+	}
+
+	fn keep_user_window(&self) {
+		let now = self.window.get();
+		if self.preset.get() != Some(now) {
+			self.user_window.set(Some(now));
+		}
+	}
+
 	/// Set a graph's line weight and style as one undo step.
 	pub fn set_attributes(&self, name: String, weight: u8, style: u8) {
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
@@ -3530,7 +3549,7 @@ impl GraphsView {
 			"sequence" => self.start_curve(EntryKind::Sequence),
 			"zoom-data" => {
 				if let Some(w) = self.data_window() {
-					self.zoom(w);
+					self.preset(w);
 				}
 			}
 			"trace-step" => {
@@ -3546,17 +3565,38 @@ impl GraphsView {
 			"zoom-box" => self.set_tool(Tool::Box(None)),
 			"zoom-in" => self.set_tool(Tool::Zoom(0.5)),
 			"zoom-out" => self.set_tool(Tool::Zoom(2.0)),
-			"zoom-standard" => self.zoom(Window::STANDARD),
-			"zoom-quadrant-1" => self.zoom(Window::QUADRANT_1),
-			"zoom-trig" => self.zoom(Window::trig(self.aspect())),
-			"zoom-fit" => self.zoom(self.fit()),
-			"zoom-square" => self.zoom(self.window.get().square(self.aspect())),
+			"zoom-standard" => self.preset(Window::STANDARD),
+			"zoom-quadrant-1" => self.preset(Window::QUADRANT_1),
+			"zoom-trig" => self.preset(Window::trig(self.aspect())),
+			"zoom-fit" => self.preset(self.fit()),
+			"zoom-square" => self.preset(self.window.get().square(self.aspect())),
+			"zoom-user" => {
+				if let Some(w) = self
+					.user_window
+					.get()
+					.filter(|_| self.preset.get() == Some(self.window.get()))
+				{
+					self.zoom(w);
+				}
+			}
 			// TI's Zoom – Decimal sets Trace Step to 0.1 too (z-decimal, d-dec).
 			"zoom-decimal" => {
 				if self.trace_step.get() != TraceStep::Decimal {
 					self.before_decimal.set(self.trace_step.get());
 				}
-				self.set_window_and(Window::DECIMAL, &[GraphsEdit::SetTraceStep(TraceStep::Decimal)]);
+				// TI counts a pixel more while the entry line shows.
+				let w = if self.entry_shown() {
+					Window {
+						xmin: -32.0,
+						xmax: 32.0,
+						..Window::DECIMAL
+					}
+				} else {
+					Window::DECIMAL
+				};
+				self.keep_user_window();
+				self.set_window_and(w, &[GraphsEdit::SetTraceStep(TraceStep::Decimal)]);
+				self.preset.set(Some(self.window.get()));
 			}
 			"graph-trace" => self.start_trace(false),
 			"trace-all" => self.start_trace(true),

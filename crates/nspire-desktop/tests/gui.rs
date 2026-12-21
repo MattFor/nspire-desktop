@@ -4224,6 +4224,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("editor_graphs_relation", graphs::editor_graphs_relation),
 		("editor_graphs_sequence", graphs::editor_graphs_sequence),
 		("editor_graphs_settings", graphs::editor_graphs_settings),
+		("editor_graphs_zoom_user", graphs::editor_graphs_zoom_user),
 		("editor_graphs_template", graphs::editor_graphs_template),
 		("editor_graphs_table", graphs::editor_graphs_table),
 		("editor_graphs_view", graphs::editor_graphs_view),

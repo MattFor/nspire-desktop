@@ -88,6 +88,42 @@ pub fn editor_graphs_settings(c: &Ctx) -> Result<(), String> {
 		page() == (0, true) && value(90.0).is_some_and(|y| y != 1.0)
 	})?;
 	w.activate("close-document");
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Zoom – User goes back to the window the user made; the other zoom items are not such windows. Zoom – Decimal is a
+/// pixel wider while the entry line shows.
+pub fn editor_graphs_zoom_user(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let path = c.h.home.join("graphs-zoom.tns");
+	let doc = Document::new(NewApp::Graphs);
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let zoom = |cmd: &str, xs: [f64; 2]| {
+		gtk::prelude::WidgetExt::activate_action(&w.win, "win.graphs-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())?;
+		c.wait(cmd, || [v.window().xmin, v.window().xmax] == xs)
+			.map_err(|e| format!("{e}: {:?}", v.window()))
+	};
+	v.set_window(nspire_plot::Window {
+		xmin: -3.0,
+		xmax: 5.0,
+		..nspire_plot::Window::STANDARD
+	});
+	zoom("zoom-user", [-3.0, 5.0])?;
+	zoom("zoom-standard", [-10.0, 10.0])?;
+	zoom("zoom-quadrant-1", [-4.0, 20.0])?;
+	zoom("zoom-user", [-3.0, 5.0])?;
+	v.show_entry(true, false);
+	zoom("zoom-decimal", [-32.0, 32.0])?;
+	v.show_entry(false, false);
+	zoom("zoom-decimal", [-31.95, 31.95])?;
+	zoom("zoom-user", [-3.0, 5.0])?;
+	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
 }

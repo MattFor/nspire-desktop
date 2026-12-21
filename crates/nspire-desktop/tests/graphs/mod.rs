@@ -16,7 +16,7 @@ pub use curves::editor_graphs_curves;
 pub use relation::editor_graphs_relation;
 pub use scatter::editor_graphs_scatter;
 pub use sequence::editor_graphs_sequence;
-pub use settings::editor_graphs_settings;
+pub use settings::{editor_graphs_settings, editor_graphs_zoom_user};
 pub use table::editor_graphs_table;
 pub use tablescroll::editor_graphs_table_scroll;
 pub use template::editor_graphs_template;
