@@ -15,7 +15,8 @@
       <li>Browse, copy, rename and delete documents on the computer and on connected handhelds</li>
       <li>Take screen captures from a handheld and install OS updates</li>
       <li>Calculator pages with 2D math entry and templates, evaluated by Giac</li>
-      <li>Notes pages with math boxes, and Python pages that run in a sandboxed MicroPython</li>
+      <li>Graphs, Geometry, Lists &amp; Spreadsheet, Data &amp; Statistics, Notes and TI-Basic program pages</li>
+      <li>Python and Lua pages that run in a sandbox, Question pages and recorded DataQuest runs</li>
       <li>Lossless saving: what you did not edit is written back byte for byte</li>
     </ul>
     <p><em>A connected handheld needs a one-time udev rule.</em> The app shows the rule and the commands that apply it

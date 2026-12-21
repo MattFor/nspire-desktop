@@ -1,5 +1,40 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Graphs: the Geometry menu draws points, lines, shapes, constructions, transformations and measurements on a Graphs
+  page, in graph units. A point can sit on a graph, crossings show their coordinates, and Tangent works on a graph.
+- Graphs: View ▸ Graphing and Plane Geometry switch the page between the two views.
+- Geometry: Show Analytic Window graphs functions in the window and has the Graphs page's own tools.
+- Geometry: Actions ▸ Redefine moves a point onto another object, and Set Conditions shows or colours objects by a
+  condition.
+- Data & Statistics: Window/Zoom has Window Settings, Zoom - Data, Zoom - In and Zoom - Out, and Analyze ▸ Residuals has
+  Show Residual Plot.
+- Lists & Spreadsheet: cut, copy and paste cells, also from and to other programs. Resize Row Height and Select Formula
+  Range work.
+- Document Settings ▸ Make Default gives new documents your settings.
+- A right click on a document tab offers Close, Close Others, Close All, Next and Previous.
+- Screen captures can be saved as GIF and TIFF.
+
+### Changed
+
+- The toolbar, toolbox, file and format icons are drawn by the app, so none is missing on KDE Plasma or any other
+  desktop.
+- The window fits in half of a 1366 px screen.
+- Document Settings ▸ Restore asks before it changes the settings.
+- The header of a Geometry page shows the Geometry Angle.
+- Results come closer to TI's: `solve` works factor by factor, `deSolve` gives implicit solutions, `rk23` takes TI's
+  steps, and terms and factors stand in TI's order.
+- `impDif` takes a higher order, `dbd` takes lists of dates, and `avgRC` and `centralDiff` take a point (`x=3`).
+
+### Fixed
+
+- A slow Lua script no longer blocks the window.
+- An edit in a long document is quick while the Page Sorter shows.
+- A name typed into the Content Explorer is no longer lost when the list refreshes.
+
 ## [1.0.1] - 23:24 CET 19-12-2026
 
 ### Fixed

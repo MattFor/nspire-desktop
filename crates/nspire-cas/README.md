@@ -76,12 +76,12 @@ software):
 | This crate, round 1                                | 74.3 %    | 9.8 %                   | 10.4 % | 2.7 % | 2.8 %    |
 | This crate, 2026-12-05 (Giac 2.0.0-21)             | 87.0 %    | 8.3 %                   | 3.3 %  | 0.7 % | 0.7 %    |
 | This crate, 2026-12-19 (Giac 2.0 and 2.1)          | 89.8 %    | 6.2 %                   | 2.5 %  | 0.7 % | 0.8 %    |
+| This crate, 2026-12-21 (Giac 2.0)                  | 96.0 %    | 2.2 %                   | 1.4 %  | 0.4 % | 0.0 %    |
 
 ¹ The first run's right-value check was broken; later runs compare values numerically.
 
-On 2026-12-19 the reference guide is **89.8 % identical (1022 of 1138), 96.0 % identical or right value**, the same
-with Giac 2.0 and 2.1. The TI oracle set (573 rows since 2026-12-12) is **95.3 % identical (546), 97.2 % identical
-or right value**.
+On 2026-12-21 the reference guide is **96.0 % identical (1092 of 1138), 98.2 % identical or right value** with Giac 2.0.
+The TI oracle set (573 rows since 2026-12-12) is **98.6 % identical (565)**, and the other 8 rows have the right value.
 Its 113 rows of 2026-12-05 cover commands with
 no guide example (`eigVl`, `eigVc`, `interpolate`, `rk23`, `getPlatform`, `warnCodes`, `▶sin`, `▶cos`) and
 `domain`, `series` and the inverse hyperbolic functions. Its 98 rows of 2026-11-28 cover the statistics commands
@@ -109,19 +109,16 @@ TI 6.3 (the guide's example is outdated).
 
 **What Giac cannot reach, and why:**
 
-- `deSolve` beyond what Giac's `desolve` solves explicitly: TI answers with implicit solutions
-  (`tan(y)=x^2/2+c4`, `2*y^(3/4)/3=t`), Giac with explicit branches or nothing.
+- `deSolve`: the layer writes the implicit solutions of separable and exact equations as TI does
+  (`2*y^(3/4)/3=t`), but TI collects some of them in another form.
 - Nonlinear systems without a starting guess (`zeros({ℯ^z*y-1,-y-sin(z)},{y,z})`): TI's own numeric search finds
   several roots, Giac none. With a guess (`{y,z=2*π}`) the layer asks Giac's `fsolve`, which finds TI's root.
 - `eigVc` of a matrix larger than 2×2: TI's signs and order come from LAPACK's Schur form, which the layer
   reproduces only for 2×2.
-- Numeric factoring in Auto mode (`factor(x^5+4*x^4+…,x)` → real linear and quadratic factors): Giac factors over
-  the rationals only.
-- `-(x-y)` and similar unexpanded negations: Giac normalises the input before the layer sees it.
 - TI's display of list results that mix exactness inside one element (`log({-3,1.2,5},10)`).
 - Not this crate: TI writes the seconds of `▶DMS` as two apostrophes (`45.''`), `nspire-math`'s printer as `"`.
-- The guide itself: `amortTbl`'s example predates TI 6.3's CpY default; some rows use `i` where the image shows TI's
-  imaginary unit; hub rows (`Get`) need hardware.
+- The guide itself: rows with a TI-Innovator Hub (`Get`, `Send`, `eval`), a library document or a program run cannot
+  match, and in some rows TI 6.3 answers as the app does (`ln` of a list with a negative number).
 
 **Reproduce:**
 
@@ -136,8 +133,8 @@ NSPIRE_CAS_ONLY='solve(),X036' …  # one entry or example id
 - Both folders hold `transcripts/*.jsonl` and `examples-index.json`. Without the variables the tests only say they
   were skipped.
 - The report lists the per-entry table and every row with TI's display and ours.
-- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (88.8 %) or
-  `MIN_ORACLE_IDENTICAL_PERCENT` (94.1 %). Raise them as the layer improves, and look at the report first after a
+- The tests fail when the identical share drops below `MIN_IDENTICAL_PERCENT` (95.7 %) or
+  `MIN_ORACLE_IDENTICAL_PERCENT` (98.2 %). Raise them as the layer improves, and look at the report first after a
   Giac update.
 
 ## Tests

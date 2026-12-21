@@ -13,7 +13,7 @@ Open-source desktop software for TI-Nspire calculators on Linux, modelled on TI-
 - Content Explorer for the computer and connected handhelds, screen capture, and OS installation with checks
   before anything is sent.
 - Calculator, Notes, Graphs, Geometry, Lists & Spreadsheet, Data & Statistics and Program Editor pages with TI's
-  menus and dialogs. Results come from Giac, shown in TI's forms.
+  menus and dialogs. Giac computes the results, shown in TI's forms.
 - Python pages in a sandboxed MicroPython, and Lua pages and widgets in a confined Lua 5.1.
 - Question pages that can be answered, and DataQuest pages on their recorded runs.
 - Lossless saving: what you did not edit is written back byte for byte.
@@ -24,18 +24,17 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-Nspire Desktop covers about 74 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
-weighted by how much each application is used. The largest gaps:
+Nspire Desktop covers about 82 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
+weighted by use. The largest gaps:
 
-- Graphs (42 of 116 items): no sequences, differential equations or equation templates.
-- Program Editor (96 of 397): the 278 TI-Innovator Hub items are left out.
-- Data & Statistics (38 of 70): no window settings, residual plot or shading under a function.
-- Lua widgets (13 of 54), DataQuest (14 of 71) and Question (7 of 19) are partial. DataQuest only shows recorded
-  runs, and differs from TI on struck data.
+- Graphs: no sequences, differential equations, equation templates or 3D graphs.
+- Program Editor: the 278 TI-Innovator Hub items and the Draw commands are left out.
+- Data & Statistics: no histogram scales, summary lists or shading under a function.
+- DataQuest only shows recorded runs. Question and Lua pages are partial.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
 
 The [parity table](crates/nspire-desktop/README.md#parity-with-ti-nspire-cx-cas-student-software-63) counts each
-application and lists every difference from TI's software.
+application and lists every difference.
 
 ![The Content Explorer with a folder of documents on the computer and the Maths folder of a connected handheld](docs/images/content-explorer.png)
 
