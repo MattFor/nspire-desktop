@@ -2306,7 +2306,8 @@ impl Window {
 		while let Some(p) = page {
 			if let Some(s) = p.downcast_ref::<gtk::ScrolledWindow>() {
 				let weak = self.downgrade();
-				s.hadjustment().connect_upper_notify(move |a| {
+				// Not only `upper`: the tab may come back narrower with contents as wide as before.
+				s.hadjustment().connect_changed(move |a| {
 					if let Some(w) = weak.upgrade().filter(|_| a.upper() > a.page_size()) {
 						w.place_sidebar_soon();
 					}
