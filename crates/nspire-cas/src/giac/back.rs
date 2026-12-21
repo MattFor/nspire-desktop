@@ -93,7 +93,7 @@ fn lambert_w(x: f64, lower: bool) -> Option<f64> {
 }
 
 pub(crate) fn float_node(text: &str) -> Option<MathNode> {
-	let (neg, body) = match text.strip_prefix('-') {
+	let (mut neg, body) = match text.strip_prefix('-') {
 		Some(rest) => (true, rest),
 		None => (false, text),
 	};
@@ -105,7 +105,11 @@ pub(crate) fn float_node(text: &str) -> Option<MathNode> {
 				Some(k) => (&body[..k], body[k + 1..].trim_start_matches('+').parse::<i64>().ok()?),
 				None => (body, 0),
 			};
-			let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+			let (int, mut frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+			// Giac writes a tiny negative number as 0.-00000000000000.
+			if let Some(rest) = frac.strip_prefix('-') {
+				(neg, frac) = (!neg, rest);
+			}
 			if int.is_empty() && frac.is_empty() || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit()) {
 				return None;
 			}
@@ -1743,6 +1747,7 @@ mod tests {
 
 	#[test]
 	fn floats() {
+		assert_eq!(float_node("0.-00000000000000"), float_node("0."));
 		assert_eq!(
 			float_node("0.1234567890123450e15").map(|n| n.to_string()),
 			Some("123456789012345.".into())

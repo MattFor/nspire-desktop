@@ -11,6 +11,7 @@
 //! Break, timeouts and engine crashes kill the child; the next evaluation starts a new one and replays the
 //! definitions.
 
+use self::solve::high_polynomial;
 use crate::commands::{self, Host};
 use crate::error::CasError;
 use crate::giac::back::{Back, factored, has_imaginary};
@@ -522,13 +523,66 @@ impl GiacCas {
 				exact.calculation = CalculationMode::Exact;
 				return self.symbolic(inner, &exact);
 			}
+			if let Some(r) = self.solve_in_decimals(&lower, n, s)? {
+				return Ok(r);
+			}
+			// solve(a or b,x) has the solutions of both.
+			if let (
+				"solve" | "csolve",
+				[
+					MathNode::Binary {
+						op: BinaryOp::Or,
+						lhs,
+						rhs,
+					},
+					x,
+				],
+			) = (lower.as_str(), args.as_slice())
+			{
+				let mut found = Vec::new();
+				for eq in [lhs, rhs] {
+					let r = self.symbolic(&MathNode::call(name, vec![eq.as_ref().clone(), x.clone()]), s)?;
+					if r != MathNode::Constant(Constant::False) {
+						split_or(&r, &mut found);
+					}
+				}
+				let mut seen = Vec::new();
+				found.retain(|a| {
+					!seen.contains(a) && {
+						seen.push(a.clone());
+						true
+					}
+				});
+				let all = found.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b));
+				return Ok(all.map_or(MathNode::Constant(Constant::False), |all| sort_solutions(all, s)));
+			}
+			if let ("csolve" | "czeros", [eq, x @ MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())
+				&& self.find(v).is_none()
+				&& let Some(f) = high_polynomial(eq, v)
+			{
+				let whole = self.engine_answer(n, s);
+				if free_names(&f).iter().any(|k| *k != name_key(v)) || s.calculation == CalculationMode::Exact {
+					return whole;
+				}
+				return self.all_roots(&lower, &f, x, whole, s);
+			}
 			if let ("solve" | "zeros", [eq, x @ MathNode::Symbol(v)]) = (lower.as_str(), args.as_slice())
 				&& self.find(v).is_none()
 			{
 				let whole = self.engine_answer(n, s);
+				let polynomial = high_polynomial(eq, v);
+				if let Some(f) = &polynomial
+					&& free_names(f).iter().all(|k| *k == name_key(v))
+					&& s.calculation != CalculationMode::Exact
+				{
+					return self.all_roots(&lower, f, x, whole, s);
+				}
 				let poor = match &whole {
 					// Not Break nor the time limit.
 					Err(e) => e.code() != 180,
+					// x^3+a*x+1=0 has a root; the engine finds no form for it.
+					Ok(MathNode::Constant(Constant::False)) => polynomial.is_some(),
+					Ok(MathNode::List(l)) if l.is_empty() => polynomial.is_some(),
 					Ok(r) => s.calculation == CalculationMode::Exact && contains_float(r) && !contains_float(n),
 				};
 				if poor && let Ok(Some(r)) = self.solve_factors(&lower, eq, x, s) {
@@ -537,7 +591,26 @@ impl GiacCas {
 				return whole;
 			}
 		}
-		self.engine_answer(n, s)
+		match self.engine_answer(n, s) {
+			// right(solve(x^3+x+1=0,x)): the inner roots first, then the call around them.
+			Err(CasError::Unsupported(what)) if what == "engine result rootof" => {
+				let inner = map_children(n, |c| self.solved(c, s))?;
+				if inner == *n {
+					return Err(CasError::Unsupported(what));
+				}
+				self.engine_answer(&inner, s)
+			}
+			r => r,
+		}
+	}
+
+	/// `n` with each solve() and its relatives answered.
+	fn solved(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		const SOLVERS: [&str; 6] = ["solve", "zeros", "csolve", "czeros", "polyroots", "cpolyroots"];
+		match n {
+			MathNode::Call { name, .. } if SOLVERS.contains(&name.to_lowercase().as_str()) => self.symbolic(n, s),
+			other => map_children(other, |c| self.solved(c, s)),
+		}
 	}
 
 	fn engine_answer(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
