@@ -428,23 +428,41 @@ impl QuestionView {
 		tab.apply_from(Edit::Question { pane: self.pane, edit }, Some(self.pane))
 	}
 
-	/// Stores typed answers the document does not have yet. A half-typed expression stays on the page, which says so.
+	/// Stores typed answers the document does not have yet. A half-typed expression stays on the page, which says so;
+	/// the document keeps what that box held.
 	pub fn flush(&self) {
 		if self.detached.get() || !self.choices.is_empty() {
 			return;
 		}
-		let now = self.answer();
+		let mut now = self.answer();
 		if *self.stored.borrow() == now {
 			return;
 		}
-		let bad = self.fields.iter().map(MathEdit::text).find(|t| {
-			// The list boxes take the elements without their braces.
-			!t.trim().is_empty() && nspire_math::parse(t).is_err() && nspire_math::parse(&format!("{{{t}}}")).is_err()
-		});
-		self.shown.set_visible(bad.is_some());
-		if bad.is_some() {
+		let mut bad = false;
+		if let Some(Answer::Fields(texts)) = &mut now {
+			for (i, t) in texts.iter_mut().enumerate() {
+				// The list boxes take the elements without their braces.
+				if !t.trim().is_empty()
+					&& nspire_math::parse(t).is_err()
+					&& nspire_math::parse(&format!("{{{t}}}")).is_err()
+				{
+					bad = true;
+					*t = match &*self.stored.borrow() {
+						Some(Answer::Fields(old)) => old.get(i).cloned().unwrap_or_default(),
+						_ => String::new(),
+					};
+				}
+			}
+		}
+		if matches!(&now, Some(Answer::Fields(t)) if t.iter().all(String::is_empty)) {
+			now = None;
+		}
+		self.shown.set_visible(bad);
+		if bad {
 			self.shown.set_label("Not saved: an answer is not complete.");
-			return;
+			if *self.stored.borrow() == now {
+				return;
+			}
 		}
 		if self.store(now.clone()) {
 			*self.stored.borrow_mut() = now;

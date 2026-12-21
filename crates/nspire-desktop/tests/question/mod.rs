@@ -155,6 +155,13 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 
 		let v = show(2)?;
 		v.fields[0].set_text("x^2+2x+1");
+		v.fields[1].set_text("y=(x");
+		v.flush();
+		// The complete answer is stored, the other one stays in its box.
+		is(2, "equation(y=x^2+2*x+1);equation(y=_)")?;
+		check(v.shown.is_visible() && v.fields[1].text() == "y=(x", || {
+			v.fields[1].text()
+		})?;
 		v.fields[1].set_text("y=x+x");
 		v.flush();
 		is(2, "equation(y=x^2+2*x+1);equation(y=x+x)")?;

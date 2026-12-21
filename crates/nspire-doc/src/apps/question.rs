@@ -683,9 +683,12 @@ fn stored(q: &Question, answer: &Answer) -> Result<Stored, Error> {
 			}
 			super::check_text(t)?;
 			let text = quoted(t);
-			let v = out.keep("ors", VarKind::String, &text, &text);
-			let open = q.kind == QuestionKind::Open;
-			out.call(if open { "text(" } else { "chemistry(" }, v, ")");
+			let (suffix, call) = match q.kind {
+				QuestionKind::Open => ("ors", "text("),
+				_ => ("chem", "chemistry("),
+			};
+			let v = out.keep(suffix, VarKind::String, &text, &text);
+			out.call(call, v, ")");
 		}
 		(Answer::Fields(texts), _) if !q.fields.is_empty() => return stored_fields(q, texts),
 		_ => return Err(crate::invalid("this answer does not fit the question")),
@@ -1075,7 +1078,7 @@ mod tests {
 			.is_err()
 		);
 
-		// Chemistry: stored as an open response, graded against the teacher's formula.
+		// Chemistry: a string like an open response, under its own name; graded against the teacher's formula.
 		let chem = format!("<qn:chem><qn:mtxt>{R2D}</qn:mtxt><qn:crct><qn:xact>H2O</qn:xact></qn:crct></qn:chem>");
 		let mut root = problem(&chem, "<qn:schk>true</qn:schk>");
 		apply(
@@ -1086,7 +1089,7 @@ mod tests {
 			FRESH,
 		)
 		.unwrap();
-		assert!(root.to_xml().contains("_ors</n>"));
+		assert!(root.to_xml().contains("_chem</n>"));
 		let q = read(root.element(&PATH).unwrap(), &ns());
 		let verdicts = (
 			q.check(&Answer::Text("H2 O".into()), &mut never),
