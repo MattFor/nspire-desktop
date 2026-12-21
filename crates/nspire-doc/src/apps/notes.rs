@@ -560,11 +560,12 @@ impl MathBox {
 	/// The box with its result stored as tns-format 7.1 records an evaluated box: `display` as the read-only result
 	/// node, `full` in `out/full`, `comp` 2 (Enter) or 3 (`approx`, Ctrl+Enter). The result run keeps the format
 	/// entry of the box's previous result (`attr id0`); a box without one gets a result without format runs and no
-	/// `attr id0`. The same result again changes nothing.
+	/// `attr id0`. The same result again changes nothing but the warnings, which go.
 	pub fn with_result(&self, display: &MathNode, full: &MathNode, approx: bool) -> MathBox {
 		let comp = if approx { "3" } else { "2" };
 		let full = to_linear(full);
 		if self.setting("comp") == Some(comp)
+			&& self.warnings().is_empty()
 			&& self.full_result().as_deref() == Some(full.as_str())
 			&& matches!(self.result(), Some(Ok(n)) if to_linear(&n) == to_linear(display))
 		{

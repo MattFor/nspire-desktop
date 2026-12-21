@@ -3,9 +3,9 @@
 //! change in how a box is shown and evaluated; a chem box's text.
 
 use super::calcmenu::Item::{self, Action, Off, Separator, Sub};
-use nspire_doc::apps::{App, MathBox};
+use nspire_doc::apps::{App, Inline, MathBox, Notes, NotesEdit, Paragraph};
 use nspire_doc::deps::{Dependent, symbols};
-use nspire_doc::{PaneId, ProblemRef};
+use nspire_doc::{Edit, PaneId, ProblemRef};
 use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
 use nspire_math::{BinaryOp, MathNode};
 use std::collections::BTreeSet;
@@ -337,6 +337,73 @@ pub fn box_settings(mut doc: DisplaySettings, digits: Option<&str>, angle: Optio
 	doc
 }
 
+/// The math boxes that gave a variable of `changed` its value (`a:=5`, `5→a`) before something else did, with the
+/// variable's name: TI leaves only the name in them (ui-reference 12.13.2). `own` are the boxes whose run made the
+/// change.
+pub fn overtaken(problem: &ProblemRef<'_>, changed: &[String], own: &[MathBox]) -> Vec<(PaneId, MathBox, String)> {
+	let changed: BTreeSet<String> = changed.iter().map(|n| n.to_lowercase()).collect();
+	let mut found = Vec::new();
+	for pane in problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>()) {
+		let Ok(App::Notes(n)) = pane.app() else { continue };
+		found.extend(n.boxes().filter_map(|m| {
+			let expr = m.expr().filter(|_| m.active() && m.evaluated())?;
+			let target = match expr {
+				MathNode::Binary {
+					op: BinaryOp::Assign,
+					lhs: target,
+					..
+				}
+				| MathNode::Binary {
+					op: BinaryOp::Store,
+					rhs: target,
+					..
+				} => target,
+				_ => return None,
+			};
+			match &**target {
+				MathNode::Symbol(s) if changed.contains(&s.to_lowercase()) && !own.contains(m) => {
+					Some((pane.id(), m.clone(), s.clone()))
+				}
+				_ => None,
+			}
+		}));
+	}
+	found
+}
+
+/// The edits that put the second box of each pair where the first one stands.
+pub fn swap(problem: &ProblemRef<'_>, swaps: &[(MathBox, MathBox)]) -> Vec<Edit> {
+	fn part(notes: &Notes, swaps: &[(MathBox, MathBox)]) -> Vec<NotesEdit> {
+		let changed = notes.paragraphs.iter().enumerate().filter_map(|(index, p)| {
+			let mut items = p.items.clone();
+			let mut any = false;
+			for i in &mut items {
+				if let Inline::Math(m) = i
+					&& let Some((_, new)) = swaps.iter().find(|(old, _)| old == m)
+				{
+					*m = new.clone();
+					any = true;
+				}
+			}
+			any.then(|| NotesEdit::SetParagraph {
+				index,
+				paragraph: Paragraph::new(items),
+			})
+		});
+		changed.collect()
+	}
+	let mut edits = Vec::new();
+	for pane in problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>()) {
+		let Ok(App::Notes(n)) = pane.app() else { continue };
+		let answer = n.answer.iter().flat_map(|a| part(a, swaps));
+		let all = part(&n, swaps)
+			.into_iter()
+			.chain(answer.map(|e| NotesEdit::Answer(Box::new(e))));
+		edits.extend(all.map(|edit| Edit::Notes { pane: pane.id(), edit }));
+	}
+	edits
+}
+
 /// A chem box's text as TI shows what was typed (ui-reference 12.13): digits as subscripts, one space either side
 /// of `+`. Text already in that form stays as it is.
 pub fn chem_text(typed: &str) -> String {
@@ -525,6 +592,28 @@ mod tests {
 		assert_eq!(follow(&["b"]), ["c:=b+f(1)"]);
 		assert_eq!(follow(&["l"]), ["s:=sum(l)"]);
 		assert!(follow(&["m"]).is_empty() && follow(&["u"]).is_empty());
+
+		// The boxes that gave a changed variable its value, without the one that changed it.
+		let problem = d.problem(0).unwrap();
+		let old = |names: &[&str], own: &[MathBox]| -> Vec<String> {
+			let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+			let boxes = overtaken(&problem, &names, own);
+			boxes
+				.into_iter()
+				.map(|(_, m, name)| format!("{} {name}", m.text()))
+				.collect()
+		};
+		assert_eq!(old(&["B", "x", "w"], &[]), ["b:=a+1 b"]);
+		let (_, b, _) = overtaken(&problem, &["b".into()], &[]).remove(0);
+		assert!(old(&["b"], std::slice::from_ref(&b)).is_empty());
+		let edits = swap(&problem, &[(b.clone(), b.with_text("b"))]);
+		assert_eq!(edits.len(), 1);
+		d.apply(edits.into_iter().next().unwrap()).unwrap();
+		let Ok(App::Notes(n)) = d.pane(pane).unwrap().app() else {
+			panic!("Notes")
+		};
+		let texts: Vec<_> = n.boxes().map(MathBox::text).collect();
+		assert!(texts.contains(&"b") && !texts.contains(&"b:=a+1"), "{texts:?}");
 	}
 
 	#[test]

@@ -87,10 +87,25 @@ struct Copied {
 	from: Weak<Inner>,
 }
 
-/// Paragraphs as text, a box as its linear text.
-fn plain(paras: &[Vec<Piece>]) -> String {
+/// A math box as text for other programs: its input and, once evaluated, its result after the box's symbol, as TI
+/// copies them.
+fn box_text(text: &str, stored: Option<&MathBox>) -> String {
+	let shown = stored.filter(|m| m.text() == text && !matches!(m.setting("iomode"), Some("2" | "3" | "4")));
+	match shown.and_then(|m| Some((m, m.result()?.ok()?))) {
+		Some((m, r)) => format!(
+			"{text} {} {}",
+			mathbox::symbol(m.setting("symbol")),
+			nspire_math::to_linear(&r)
+		),
+		None => text.to_owned(),
+	}
+}
+
+/// Paragraphs as text, a box as its linear text, with its result for a copy.
+fn plain(paras: &[Vec<Piece>], results: bool) -> String {
 	let text = |p: &Piece| match p {
-		Piece::Text { text, .. } | Piece::Math { text, .. } | Piece::Shape { text, .. } => text.clone(),
+		Piece::Math { text, original, .. } => box_text(text, original.as_ref().filter(|_| results)),
+		Piece::Text { text, .. } | Piece::Shape { text, .. } => text.clone(),
 		Piece::Keep(Inline::Other(e)) => chem_text(e).unwrap_or_default(),
 		Piece::Keep(_) => String::new(),
 	};
@@ -120,31 +135,49 @@ fn variables_stored(
 	model::variable_edits(problem, &vars, before, after)
 }
 
-/// After variables changed: the math boxes that define others from them run again, and what they define is stored
-/// as a step of its own ([`mathbox::followers`]).
+/// A math box's own settings on top of the document's; one last approximated stays so.
+fn settings_of(document: DisplaySettings, m: &MathBox) -> DisplaySettings {
+	let mut s = mathbox::box_settings(document, m.setting("digits"), m.setting("angle"));
+	if m.setting("comp") == Some("3") {
+		s.calculation = CalculationMode::Approximate;
+	}
+	s
+}
+
+/// After variables changed: the math boxes that define others from them run again ([`mathbox::followers`]), and a
+/// box that had given one of them its value keeps only the name ([`mathbox::overtaken`]). That is a step of its own.
 pub fn follow(tab: &DocTab, changes: &[Change]) {
+	let own = tab.own_boxes.take();
 	for c in changes {
 		let Change::Variables { problem, names } = c else {
 			continue;
 		};
 		let problem = *problem;
-		let (boxes, document) = {
+		let (mut boxes, old, document) = {
 			let doc = tab.doc.borrow();
-			let boxes = doc.problem(problem).map(|p| mathbox::followers(&p, names));
-			(boxes.unwrap_or_default(), doc.display_settings())
+			let Ok(p) = doc.problem(problem) else { continue };
+			let old = mathbox::overtaken(&p, names, &own);
+			(mathbox::followers(&p, names), old, doc.display_settings())
 		};
-		let Some(pane) = boxes.first().map(|b| b.0) else {
+		boxes.retain(|(_, m)| !old.iter().any(|(_, o, _)| o == m));
+		// The page in sight keeps its caret when the change starts from it.
+		let shown = tab.page();
+		let mut panes = old.iter().map(|o| o.0).chain(boxes.iter().map(|b| b.0));
+		let first = panes.clone().next();
+		let Some(pane) = panes
+			.find(|p| (p.problem, p.page) == (shown.problem, shown.page))
+			.or(first)
+		else {
 			continue;
 		};
-		let jobs: Vec<_> = boxes
-			.into_iter()
-			.filter_map(|(_, m)| {
-				let mut s = mathbox::box_settings(document, m.setting("digits"), m.setting("angle"));
-				if m.setting("comp") == Some("3") {
-					s.calculation = CalculationMode::Approximate;
-				}
-				Some((m.expr()?.clone(), s))
-			})
+		let runs: Vec<MathBox> = boxes.into_iter().map(|(_, m)| m).collect();
+		let jobs: Vec<_> = runs
+			.iter()
+			.filter_map(|m| Some((m.expr()?.clone(), settings_of(document, m))))
+			.collect();
+		let names: Vec<_> = old
+			.iter()
+			.map(|(_, m, name)| (MathNode::Symbol(name.clone()), settings_of(document, m)))
 			.collect();
 		let (cas, weak) = (tab.cas(problem), tab.downgrade());
 		glib::spawn_future_local(async move {
@@ -155,12 +188,32 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 						// A box that fails now keeps its variable as it is.
 						let _ = run(c, node, settings);
 					}
-					(before, c.definitions())
+					let values: Vec<_> = names.iter().map(|(n, s)| run(c, n, s).ok()).collect();
+					(before, c.definitions(), values)
 				})
 				.await;
-			if let (Some((before, after)), Some(tab)) = (ran, weak.upgrade()) {
-				let edits = variables_stored(&tab, problem, &before, &after);
-				tab.transaction("Evaluate", edits, Some(pane), true);
+			let (Some((before, after, values)), Some(tab)) = (ran, weak.upgrade()) else {
+				return;
+			};
+			let swaps: Vec<_> = old
+				.into_iter()
+				.zip(values)
+				.filter_map(|((_, m, name), o)| {
+					let (o, approx) = (o?, m.setting("comp") == Some("3"));
+					let new = m.with_text(&name).with_result(&o.display, &o.full, approx);
+					Some((m, new))
+				})
+				.collect();
+			let mut edits = variables_stored(&tab, problem, &before, &after);
+			if let Ok(p) = tab.doc.borrow().problem(problem) {
+				edits.extend(mathbox::swap(&p, &swaps));
+			}
+			tab.own_boxes.replace(runs);
+			if tab.transaction("Evaluate", edits, Some(pane), true) {
+				tab.own_boxes.take();
+				for v in tab.notes_views() {
+					v.adopt(&swaps);
+				}
 			}
 		});
 	}
@@ -535,6 +588,13 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 	if let Some(w) = w {
 		r.append(&gtk::Label::new(Some(symbol)));
 		r.append(&w);
+	}
+}
+
+/// A math box's warning mark, which stands after the result area `r`: shown while the result came with a warning.
+fn show_mark(r: &gtk::Box, m: &MathBox) {
+	if let Some(mark) = r.next_sibling() {
+		mark.set_visible(r.is_visible() && m.setting("warn") != Some("false") && !m.warnings().is_empty());
 	}
 }
 
@@ -1199,6 +1259,7 @@ impl NotesView {
 			None => return false,
 		};
 		show_result(result, mathbox::symbol(m.setting("symbol")), Some(w));
+		show_mark(result, &m);
 		true
 	}
 
@@ -1911,6 +1972,30 @@ impl NotesView {
 		}
 		b.append(&entry);
 		b.append(&result);
+		// A click on the mark shows the warning, as Math Box Options ▸ Show Warning Info... does.
+		let mark = gtk::Button::builder()
+			.label("\u{26A0}")
+			.has_frame(false)
+			.focus_on_click(false)
+			.tooltip_text("Show Warning Info")
+			.css_classes(["warning"])
+			.visible(false)
+			.build();
+		let (weak, e) = (Rc::downgrade(&self.0), entry.downgrade());
+		mark.connect_clicked(move |_| {
+			let Some((v, e)) = weak.upgrade().map(NotesView).zip(e.upgrade()) else {
+				return;
+			};
+			e.grab_focus();
+			let text = v.box_of(&e).and_then(|m| mathbox::warnings(&m));
+			if let (Some(text), Some(w)) = (text, v.tab.upgrade().and_then(|t| t.window())) {
+				let win = w.win.clone();
+				glib::spawn_future_local(async move {
+					dialogs::ask(&win, dialogs::WARNING, &text, &["OK"], 0).await;
+				});
+			}
+		});
+		b.append(&mark);
 		self.view.add_child_at_anchor(&b, &anchor);
 		let iomode = original.as_ref().and_then(|m| m.setting("iomode"));
 		result.set_visible(iomode != Some("3"));
@@ -1992,7 +2077,7 @@ impl NotesView {
 				_ => None,
 			})
 			.collect();
-		let text = gdk::ContentProvider::for_value(&plain(&paras).to_value());
+		let text = gdk::ContentProvider::for_value(&plain(&paras, true).to_value());
 		let copied = glib::BoxedAnyObject::new(Copied {
 			paras,
 			images,
@@ -2867,8 +2952,54 @@ impl NotesView {
 					Some(Ok(o)) => m.with_result(&o.display, &o.full, approx),
 					_ => m,
 				});
+				if let Some(m) = v.box_of(&e) {
+					show_mark(&r, &m);
+				}
 			}
 		});
+	}
+
+	/// The document has the second box of each pair where the first stood: the page shows it too.
+	fn adopt(&self, swaps: &[(MathBox, MathBox)]) {
+		let new_of = |m: &MathBox| swaps.iter().find(|(old, _)| old == m).map(|(_, new)| new);
+		for v in self.parts() {
+			let mut again = Vec::new();
+			for (_, a) in v.anchors.borrow_mut().iter_mut() {
+				match a {
+					Anchor::Math {
+						entry,
+						result,
+						original: Some(m),
+						..
+					} => {
+						let Some(new) = new_of(m) else { continue };
+						if entry.text() == m.text() {
+							entry.set_text(new.text());
+							again.push((entry.clone(), result.clone()));
+						}
+						*m = new.clone();
+					}
+					Anchor::Rest(paras) => {
+						for p in paras.iter_mut().flatten() {
+							if let Piece::Math {
+								text,
+								original: Some(m),
+								..
+							} = p
+								&& let Some(new) = new_of(m)
+							{
+								new.text().clone_into(text);
+								*m = new.clone();
+							}
+						}
+					}
+					_ => {}
+				}
+			}
+			for (entry, result) in again {
+				v.evaluate_box(&entry, &result, None);
+			}
+		}
 	}
 
 	/// What evaluating `text`, the input of box `m`, takes: the problem's engine, the parsed text and the document's
@@ -2939,7 +3070,10 @@ impl NotesView {
 		let origin = (!redraw).then_some(self.pane);
 		let mut edits = vec![Edit::Notes { pane: self.pane, edit }];
 		edits.extend(with);
-		if !tab.transaction(label, edits, origin, true) {
+		tab.own_boxes.replace(vec![new.clone()]);
+		let stored = tab.transaction(label, edits, origin, true);
+		tab.own_boxes.take();
+		if !stored {
 			return false;
 		}
 		// The paragraph's next store starts from the stored box.
@@ -3066,7 +3200,7 @@ impl NotesView {
 
 	/// The text with math boxes as their linear text (tests read it).
 	pub fn text(&self) -> String {
-		plain(&self.pieces())
+		plain(&self.pieces(), false)
 	}
 
 	/// The results shown after the math boxes, as linear text (tests read them).
@@ -3192,6 +3326,21 @@ mod tests {
 	fn storable_text_has_only_what_a_document_holds() {
 		assert_eq!(storable("a\tb \u{F000}\n"), None);
 		assert_eq!(storable("a\r\nb\rc\u{c}d\u{1}").as_deref(), Some("a\nb\ncd"));
+	}
+
+	#[test]
+	fn a_copied_box_brings_its_result_as_text() {
+		let node = |t: &str| nspire_math::parse(t).unwrap();
+		let m = MathBox::from_text("x^2").with_result(&node("1/4"), &node("1/4"), false);
+		assert_eq!(box_text("x^2", Some(&m)), "x^2 \u{25b8} 1/4");
+		assert_eq!(
+			box_text("x^2", Some(&m.clone().with_setting("symbol", "2"))),
+			"x^2 = 1/4"
+		);
+		// Edited since, never evaluated, and Hide Output.
+		assert_eq!(box_text("x^3", Some(&m)), "x^3");
+		assert_eq!(box_text("x^2", Some(&MathBox::from_text("x^2"))), "x^2");
+		assert_eq!(box_text("x^2", Some(&m.clone().with_setting("iomode", "3"))), "x^2");
 	}
 
 	#[test]

@@ -10,7 +10,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use nspire_doc::apps::{App, AppKind, NewApp};
+use nspire_doc::apps::{App, AppKind, MathBox, NewApp};
 use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip};
 
 use super::window::{WeakWindow, Window};
@@ -188,6 +188,8 @@ pub struct TabInner {
 	pub(super) runs: RefCell<Vec<calc::Run>>,
 	/// Set once a variable changed: math box results stored before may be out of date.
 	pub vars_changed: Cell<bool>,
+	/// The math boxes whose run made the change that is being applied ([`notes::follow`] takes them).
+	pub own_boxes: RefCell<Vec<MathBox>>,
 	/// Graphs entry lines shown or hidden with Ctrl+G: view state outside the undo journal, as in TI.
 	pub(super) entry_lines: RefCell<HashMap<PaneId, bool>>,
 	/// Where Go Back leads from a Program Editor: by problem and lowercase program name.
@@ -319,6 +321,7 @@ impl DocTab {
 			cas: RefCell::new(HashMap::new()),
 			runs: RefCell::default(),
 			vars_changed: Cell::new(false),
+			own_boxes: RefCell::default(),
 			entry_lines: RefCell::default(),
 			program_back: RefCell::default(),
 			cases: RefCell::default(),
@@ -1908,6 +1911,16 @@ impl DocTab {
 			Some(View::Question(v)) => Some(v.clone()),
 			_ => None,
 		}
+	}
+
+	/// The Notes views on the current page.
+	pub fn notes_views(&self) -> Vec<notes::NotesView> {
+		let views = self.views.borrow();
+		let notes = views.iter().filter_map(|v| match v {
+			View::Notes(n) => Some(n.clone()),
+			_ => None,
+		});
+		notes.collect()
 	}
 
 	/// The Shell views on the current page.
