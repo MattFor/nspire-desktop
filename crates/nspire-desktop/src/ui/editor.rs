@@ -1286,7 +1286,7 @@ impl DocTab {
 			("7", "Add Vernier DataQuest\u{2122}", "win.insert-dataquest"),
 			("8", "Add Widget", "win.insert-widget"),
 			("9", "Add Program Editor", "win.insert-program"),
-			("A", "Add Python", "win.insert-python"),
+			("A", "Add Python \u{25B8}", ""),
 		] {
 			let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
 			let k = gtk::Label::new(Some(key));
@@ -1295,11 +1295,22 @@ impl DocTab {
 			row.append(&gtk::Label::new(Some(label)));
 			let button = gtk::Button::builder()
 				.child(&row)
-				.action_name(action)
 				.css_classes(["flat", "add-app"])
 				.build();
+			if action.is_empty() {
+				button.connect_clicked(|b| {
+					let menu = gio::Menu::new();
+					menu.append(Some("_1 New..."), Some("win.insert-python"));
+					menu.append(Some("_2 Open..."), Some("win.python-open"));
+					menu.append(Some("_3 Shell"), Some("win.insert-shell"));
+					super::popup_menu(b.upcast_ref(), &menu, f64::from(b.width()) / 2.0, f64::from(b.height()));
+				});
+			} else {
+				button.set_action_name(Some(action));
+			}
 			b.append(&button);
 		}
+		let python = b.last_child().and_downcast::<gtk::Button>().map(|b| b.downgrade());
 		let keys = super::keypad::controller();
 		let weak = self.window.clone();
 		keys.connect_key_pressed(move |_, key, _, _| {
@@ -1313,7 +1324,12 @@ impl DocTab {
 				Some('7') => "insert-dataquest",
 				Some('8') => "insert-widget",
 				Some('9') => "insert-program",
-				Some('a') => "insert-python",
+				Some('a') => {
+					if let Some(b) = python.as_ref().and_then(glib::WeakRef::upgrade) {
+						b.emit_clicked();
+					}
+					return glib::Propagation::Stop;
+				}
 				_ => return glib::Propagation::Proceed,
 			};
 			if let Some(w) = weak.upgrade() {

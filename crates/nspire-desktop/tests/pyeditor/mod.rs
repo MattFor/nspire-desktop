@@ -20,6 +20,15 @@ fn editor_python_open_close(c: &Ctx) -> Result<(), String> {
 	let t = w.new_document();
 	c.h.pump(100);
 	check(!w.action_enabled("python-open"), || "Open... without a program".into())?;
+	// A on an empty page lists what Python offers, with TI's numbers as keys.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "a"])?;
+	c.h.pump(400);
+	c.h.shot("python-add.png")?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Shell from the list", || t.shell_view().is_some())?;
+	w.activate("undo");
+	c.wait("empty page again", || t.shell_view().is_none())?;
 	for name in ["first", "second"] {
 		t.insert_app(NewApp::PythonEditor {
 			name: name.into(),
