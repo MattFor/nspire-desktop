@@ -4,6 +4,7 @@
 //! that records data is shown insensitive with TI's wording.
 
 mod analysis;
+mod columns;
 mod dialogs;
 mod graph;
 mod menu;
@@ -20,9 +21,11 @@ use nspire_doc::apps::{
 use nspire_doc::{Edit, PaneId};
 use nspire_math::format::AngleMode;
 
+use self::columns::Target;
 use self::dialogs::Make;
 use self::graph::{Tool, Trace};
 pub use self::menu::tools_menu;
+use self::table::Table;
 use super::editor::{DocTab, WeakTab};
 
 /// The tooltip of the collection buttons.
@@ -46,8 +49,12 @@ pub struct Inner {
 	details: gtk::Box,
 	/// The graph.
 	pub area: gtk::DrawingArea,
-	/// The table's scroller; its child is made again when the runs change.
+	/// The table's scroller.
 	table: gtk::ScrolledWindow,
+	/// The table, made again when the columns change.
+	cells: RefCell<Option<Rc<Table>>>,
+	/// The page is gone: typed cells have no place to go.
+	detached: Cell<bool>,
 	page: RefCell<Rc<Vernier>>,
 	world: RefCell<Rc<DataWorld>>,
 	tab: WeakTab,
@@ -175,6 +182,8 @@ impl DataQuestView {
 			details,
 			area,
 			table,
+			cells: RefCell::default(),
+			detached: Cell::new(false),
 			page: RefCell::new(Rc::new(page.clone())),
 			world: RefCell::new(Rc::new(world)),
 			tab: tab.downgrade(),
@@ -216,7 +225,20 @@ impl DataQuestView {
 
 	/// The columns of the Table view.
 	pub fn table(&self) -> Option<gtk::ColumnView> {
-		self.table.child().and_downcast()
+		self.cells.borrow().as_ref().map(|t| t.view.clone())
+	}
+
+	/// Stores a cell still being typed.
+	pub fn flush(&self) {
+		let table = self.cells.borrow().clone();
+		if let Some(t) = table.filter(|_| !self.detached.get()) {
+			t.flush(self);
+		}
+	}
+
+	/// The view is going away.
+	pub fn detach(&self) {
+		self.detached.set(true);
 	}
 
 	/// The region of x selected on the graph.
@@ -655,8 +677,17 @@ impl DataQuestView {
 		// The Graph and Analyze menus act on the graph: TI switches to it.
 		let on_graph = !matches!(
 			command,
-			"meter" | "table" | "restore-all" | "derivative-settings" | "meters" | "details"
-		);
+			"meter"
+				| "table"
+				| "restore-all"
+				| "derivative-settings"
+				| "meters"
+				| "details"
+				| "new-manual"
+				| "new-calculated"
+				| "new-run"
+				| "store"
+		) && !command.starts_with("column:");
 		if on_graph && self.view() != GRAPH {
 			self.set_view(GRAPH);
 		}
@@ -674,6 +705,11 @@ impl DataQuestView {
 			"meter" => self.set_view(METER),
 			"graph" => self.set_view(GRAPH),
 			"table" => self.set_view(TABLE),
+			"new-manual" => self.ask_column(Target::Manual),
+			"new-calculated" => self.ask_column(Target::Calculated),
+			"new-run" | "store" => {
+				self.edit(VernierEdit::NewRun);
+			}
 			"strike-in" => self.strike(true, Some(true)),
 			"strike-outside" => self.strike(true, Some(false)),
 			"restore-in" => self.strike(false, Some(true)),
@@ -754,6 +790,11 @@ impl DataQuestView {
 	fn choose(&self, what: &str, name: &str) {
 		let (names, runs) = self.traced();
 		match what {
+			"column" => {
+				if let Ok(id) = name.parse() {
+					self.ask_column(Target::Column(id));
+				}
+			}
 			"y" => self.trace(&[name.to_owned()], &runs),
 			"run" => self.trace(&names, &[name.to_owned()]),
 			"x" => {
@@ -818,12 +859,17 @@ impl DataQuestView {
 		self.stack.add_named(&b, Some("meter"));
 	}
 
-	/// The Table view, keeping its scroll position.
+	/// The Table view: the same cells with new contents, or other columns.
 	fn fill_table(&self) {
-		let at = [self.table.hadjustment().value(), self.table.vadjustment().value()];
-		self.table.set_child(Some(&table::view(&self.world())));
-		self.table.hadjustment().set_value(at[0]);
-		self.table.vadjustment().set_value(at[1]);
+		let world = self.world();
+		let old = self.cells.borrow().clone();
+		if old.is_some_and(|t| t.refresh(&world)) {
+			return;
+		}
+		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
+		let t = Table::new(&world, self, editable);
+		self.table.set_child(Some(&t.view));
+		self.cells.replace(Some(t));
 	}
 }
 

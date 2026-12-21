@@ -3053,6 +3053,13 @@ show it.
 collection. Derivative Settings is the number of points of a slope (5). Window Settings refuses equal limits. All of
 them are fields of `vst:graphView`, except the derivative points (`vst:slopeoffset` of the controller).
 
+**Columns and data sets [TI].** Data ▸ New Manual Column... and New Calculated Column... add a column to every data
+set. Column Options has Name (30 characters, no commas), Short Name, Units, Color, Point Marker and Displayed
+Precision; a manual column also has Generate Values (Start, End, Increment), a calculated one Expression. A new manual
+column is `Manual`, `M`, two decimals; a calculated one is `Calculated`, `C`, three significant figures. Cells of a
+manual column take typed numbers. New Data Set starts an empty `runN` with the same columns. Store Data Set does so
+only when the newest run holds data. A data set holds at most 2500 rows.
+
 **Greyed without a sensor [TI].** Start Collection, Keep Current Reading, Extend Collection, Photogate Timing, Drop
 Counting, Triggering ▸ Set Up, Enabled and Disabled, and Calibrate.
 

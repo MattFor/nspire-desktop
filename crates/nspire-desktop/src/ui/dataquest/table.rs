@@ -1,70 +1,267 @@
-//! The Table view of a DataQuest page.
+//! The Table view of a DataQuest page: every run's columns side by side. The cells of manual columns are typed.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use nspire_doc::apps::{DataColumn, DataWorld};
+use gtk::{gdk, glib};
+use nspire_doc::apps::{DataColumn, DataWorld, MAX_DATA_ROWS};
+
+use super::DataQuestView;
 
 /// Columns shown over all runs, far above what a handheld records: GTK builds a cell for each column of every row it
 /// shows, and a hostile file may hold thousands of columns.
 const MAX_TABLE_COLUMNS: usize = 512;
 
-/// The Table view: every run's columns side by side, headed `run` and the column name. Rows are built only
-/// while they show, so long runs cost nothing.
-pub fn view(world: &DataWorld) -> gtk::ColumnView {
-	let shown = || {
-		world
-			.runs
-			.iter()
-			.flat_map(|r| r.columns.iter().map(move |c| (r, c)))
-			.take(MAX_TABLE_COLUMNS)
-	};
-	let rows = shown().map(|(_, c)| c.values.len()).max().unwrap_or(0);
-	let model = gtk::StringList::new(&[]);
-	for i in 0..rows {
-		model.append(&i.to_string());
+/// A cell that shows now: its widget, and the place of its column and its row.
+struct Bound {
+	widget: gtk::Widget,
+	column: usize,
+	row: usize,
+}
+
+/// The columns of all runs and the cells that show.
+pub struct Table {
+	/// The widget.
+	pub view: gtk::ColumnView,
+	rows: gtk::StringList,
+	columns: RefCell<Vec<DataColumn>>,
+	bound: RefCell<Vec<Bound>>,
+	/// Set while cells are filled: their text is not typed then.
+	filling: Cell<bool>,
+}
+
+fn columns(world: &DataWorld) -> Vec<DataColumn> {
+	let all = world.runs.iter().flat_map(|r| &r.columns);
+	all.take(MAX_TABLE_COLUMNS).cloned().collect()
+}
+
+/// The rows shown: a manual column leaves an empty one to type into.
+fn row_count(columns: &[DataColumn]) -> usize {
+	let used = columns.iter().map(|c| c.values.len()).max().unwrap_or(0);
+	if columns.iter().any(|c| c.manual) {
+		(used + 1).max(20).min(MAX_DATA_ROWS.max(used))
+	} else {
+		used
 	}
-	let view = gtk::ColumnView::new(Some(gtk::NoSelection::new(Some(model))));
-	view.set_show_column_separators(true);
-	view.set_show_row_separators(true);
-	view.update_property(&[gtk::accessible::Property::Label("Table")]);
-	let short = |c: &DataColumn| {
-		world
-			.sensors
-			.iter()
-			.find(|s| s.column.is_some() && s.column == c.id && !s.short.is_empty())
-			.map_or_else(|| c.name.clone(), |s| s.short.clone())
-	};
-	for (r, c) in shown() {
-		let column = Rc::new(c.clone());
-		let factory = gtk::SignalListItemFactory::new();
-		factory.connect_setup(|_, item| {
-			let l = gtk::Label::new(None);
-			l.set_xalign(1.0);
-			if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
-				item.set_child(Some(&l));
-			}
+}
+
+impl Table {
+	/// The table of `world`; typed cells go to `owner`.
+	pub fn new(world: &DataWorld, owner: &DataQuestView, editable: bool) -> Rc<Table> {
+		let rows = gtk::StringList::new(&[]);
+		let view = gtk::ColumnView::new(Some(gtk::NoSelection::new(Some(rows.clone()))));
+		view.set_show_column_separators(true);
+		view.set_show_row_separators(true);
+		view.update_property(&[gtk::accessible::Property::Label("Table")]);
+		let t = Rc::new(Table {
+			view,
+			rows,
+			columns: RefCell::new(columns(world)),
+			bound: RefCell::default(),
+			filling: Cell::new(false),
 		});
-		factory.connect_bind(move |_, item| {
+		t.fit_rows();
+		let short = |c: &DataColumn| {
+			let sensor = world.sensors.iter().find(|s| s.column.is_some() && s.column == c.id);
+			let names = [sensor.map(|s| s.short.clone()), Some(c.short.clone())];
+			names
+				.into_iter()
+				.flatten()
+				.find(|n| !n.is_empty())
+				.unwrap_or_else(|| c.name.clone())
+		};
+		let all = world.runs.iter().flat_map(|r| r.columns.iter().map(move |c| (r, c)));
+		for (i, (r, c)) in all.take(MAX_TABLE_COLUMNS).enumerate() {
+			let col = gtk::ColumnViewColumn::new(
+				Some(&format!("{}\n{}", r.name, short(c))),
+				Some(t.factory(i, c.manual && editable, owner)),
+			);
+			col.set_fixed_width(90);
+			t.view.append_column(&col);
+		}
+		t
+	}
+
+	fn fit_rows(&self) {
+		let want = row_count(&self.columns.borrow());
+		let have = self.rows.n_items() as usize;
+		if want > have {
+			let new: Vec<String> = (have..want).map(|i| (i + 1).to_string()).collect();
+			let new: Vec<&str> = new.iter().map(String::as_str).collect();
+			self.rows.splice(have as u32, 0, &new);
+		} else if want < have {
+			self.rows.splice(want as u32, (have - want) as u32, &[]);
+		}
+	}
+
+	/// Shows `world` in the same cells; `false` when its columns are others.
+	pub fn refresh(&self, world: &DataWorld) -> bool {
+		let new = columns(world);
+		let shape = |c: &DataColumn| (c.id, c.name.clone(), c.short.clone(), c.manual);
+		if !new.iter().map(shape).eq(self.columns.borrow().iter().map(shape)) {
+			return false;
+		}
+		self.columns.replace(new);
+		self.fit_rows();
+		for b in self.bound.borrow().iter() {
+			self.fill(b);
+		}
+		true
+	}
+
+	fn fill(&self, b: &Bound) {
+		let columns = self.columns.borrow();
+		let Some(c) = columns.get(b.column) else { return };
+		self.filling.set(true);
+		if let Some(l) = b.widget.downcast_ref::<gtk::Label>() {
+			l.set_label(&c.cell(b.row));
+		} else if let Some(e) = b.widget.downcast_ref::<gtk::Entry>()
+			&& e.text() != c.cell(b.row)
+		{
+			e.set_text(&c.cell(b.row));
+		}
+		self.filling.set(false);
+		if c.is_struck(b.row) {
+			b.widget.add_css_class("dataquest-struck");
+		} else {
+			b.widget.remove_css_class("dataquest-struck");
+		}
+	}
+
+	fn factory(self: &Rc<Self>, column: usize, typed: bool, owner: &DataQuestView) -> gtk::SignalListItemFactory {
+		let factory = gtk::SignalListItemFactory::new();
+		let (table, owner) = (Rc::downgrade(self), Rc::downgrade(&owner.0));
+		factory.connect_setup(move |_, item| {
 			let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
 				return;
 			};
-			let row = item
-				.item()
-				.and_downcast::<gtk::StringObject>()
-				.and_then(|s| s.string().parse::<usize>().ok());
-			if let (Some(row), Some(l)) = (row, item.child().and_downcast::<gtk::Label>()) {
-				l.set_label(&column.cell(row));
-				if column.is_struck(row) {
-					l.add_css_class("dataquest-struck");
-				} else {
-					l.remove_css_class("dataquest-struck");
+			if !typed {
+				let l = gtk::Label::new(None);
+				l.set_xalign(1.0);
+				item.set_child(Some(&l));
+				return;
+			}
+			let e = gtk::Entry::builder().has_frame(false).width_chars(4).build();
+			gtk::prelude::EntryExt::set_alignment(&e, 1.0);
+			e.update_property(&[gtk::accessible::Property::Label("Cell")]);
+			let commit = {
+				let (table, owner, item) = (table.clone(), owner.clone(), item.downgrade());
+				move |e: &gtk::Entry| -> Option<(Rc<Table>, usize)> {
+					let (t, item) = (table.upgrade()?, item.upgrade()?);
+					let row = item.position() as usize;
+					t.commit(&DataQuestView(owner.upgrade()?), column, row, e);
+					Some((t, row))
 				}
+			};
+			let done = commit.clone();
+			e.connect_activate(move |e| {
+				if let Some((t, row)) = done(e) {
+					t.focus(column, row + 1);
+				}
+			});
+			let leave = gtk::EventControllerFocus::new();
+			let weak = e.downgrade();
+			leave.connect_leave(move |_| {
+				if let Some(e) = weak.upgrade() {
+					commit(&e);
+				}
+			});
+			e.add_controller(leave);
+			let keys = gtk::EventControllerKey::new();
+			let (table, at) = (table.clone(), item.downgrade());
+			keys.connect_key_pressed(move |_, key, _, _| {
+				let (Some(t), Some(item)) = (table.upgrade(), at.upgrade()) else {
+					return glib::Propagation::Proceed;
+				};
+				let row = item.position() as usize;
+				match key {
+					gdk::Key::Escape => {
+						t.bound
+							.borrow()
+							.iter()
+							.filter(|b| (b.column, b.row) == (column, row))
+							.for_each(|b| t.fill(b));
+						glib::Propagation::Stop
+					}
+					gdk::Key::Down => t.focus(column, row + 1),
+					gdk::Key::Up if row > 0 => t.focus(column, row - 1),
+					_ => glib::Propagation::Proceed,
+				}
+			});
+			e.add_controller(keys);
+			item.set_child(Some(&e));
+		});
+		let table = Rc::downgrade(self);
+		factory.connect_bind(move |_, item| {
+			let (Some(t), Some(item)) = (table.upgrade(), item.downcast_ref::<gtk::ListItem>()) else {
+				return;
+			};
+			if let Some(widget) = item.child() {
+				let row = item.position() as usize;
+				let b = Bound { widget, column, row };
+				t.fill(&b);
+				t.bound.borrow_mut().push(b);
 			}
 		});
-		let col = gtk::ColumnViewColumn::new(Some(&format!("{}\n{}", r.name, short(c))), Some(factory));
-		col.set_fixed_width(90);
-		view.append_column(&col);
+		let table = Rc::downgrade(self);
+		factory.connect_unbind(move |_, item| {
+			let (Some(t), Some(item)) = (table.upgrade(), item.downcast_ref::<gtk::ListItem>()) else {
+				return;
+			};
+			if let Some(w) = item.child() {
+				t.bound.borrow_mut().retain(|b| b.widget != w);
+			}
+		});
+		factory
 	}
-	view
+
+	/// Gives the keyboard to a typed cell and selects its text.
+	pub fn focus(&self, column: usize, row: usize) -> glib::Propagation {
+		if row >= self.rows.n_items() as usize {
+			return glib::Propagation::Stop;
+		}
+		self.view.scroll_to(row as u32, None, gtk::ListScrollFlags::NONE, None);
+		let cell = self
+			.bound
+			.borrow()
+			.iter()
+			.find(|b| (b.column, b.row) == (column, row))
+			.map(|b| b.widget.clone());
+		if let Some(w) = cell {
+			w.grab_focus();
+		}
+		glib::Propagation::Stop
+	}
+
+	/// The typed cells' text goes to the document.
+	fn commit(&self, owner: &DataQuestView, column: usize, row: usize, e: &gtk::Entry) {
+		if self.filling.get() {
+			return;
+		}
+		let (id, shown) = match self.columns.borrow().get(column) {
+			Some(c) => (c.id, c.cell(row)),
+			None => return,
+		};
+		let text = e.text();
+		if text == shown {
+			return;
+		}
+		if !id.is_some_and(|id| owner.type_cell(id, row, &text)) {
+			e.set_text(&shown);
+		}
+	}
+
+	/// Stores a cell still being typed.
+	pub fn flush(&self, owner: &DataQuestView) {
+		let typed = self
+			.bound
+			.borrow()
+			.iter()
+			.filter_map(|b| Some((b.column, b.row, b.widget.downcast_ref::<gtk::Entry>()?.clone())))
+			.find(|(.., e)| e.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN));
+		if let Some((column, row, e)) = typed {
+			self.commit(owner, column, row, &e);
+		}
+	}
 }

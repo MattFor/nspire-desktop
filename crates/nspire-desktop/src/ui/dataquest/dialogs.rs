@@ -21,17 +21,17 @@ pub(super) fn number(text: &str) -> Option<f64> {
 	t.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
-fn plain_entry(label: &str, text: &str) -> (String, Input) {
+pub(super) fn plain_entry(label: &str, text: &str) -> (String, Input) {
 	(label.to_owned(), Input::Plain(entry(text)))
 }
 
-fn pick(label: &str, choices: &[(&str, i32)], now: i32) -> (String, Input) {
+pub(super) fn pick(label: &str, choices: &[(&str, i32)], now: i32) -> (String, Input) {
 	let at = choices.iter().position(|c| c.1 == now).unwrap_or(0);
 	let (labels, values) = choices.iter().map(|&(l, v)| (l.to_owned(), v)).unzip();
 	(label.to_owned(), Input::Pick(choice(labels, at), values))
 }
 
-fn check(label: &str, on: bool) -> (String, Input) {
+pub(super) fn check(label: &str, on: bool) -> (String, Input) {
 	let c = gtk::CheckButton::with_label(label);
 	c.set_active(on);
 	(String::new(), Input::Check(c))
@@ -39,7 +39,10 @@ fn check(label: &str, on: bool) -> (String, Input) {
 
 impl DataQuestView {
 	/// Runs `f` on the main loop with the window the boxes belong to.
-	fn with_window<F: Future<Output = ()> + 'static>(&self, f: impl FnOnce(DataQuestView, gtk::Window) -> F) {
+	pub(super) fn with_window<F: Future<Output = ()> + 'static>(
+		&self,
+		f: impl FnOnce(DataQuestView, gtk::Window) -> F,
+	) {
 		let Some(win) = self.tab.upgrade().and_then(|t| t.window()) else {
 			return;
 		};

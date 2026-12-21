@@ -6,7 +6,14 @@ use nspire_doc::apps::{App, DataWorld, HelperKind, Vernier, data_world};
 use nspire_doc::{Document, PaneId};
 
 use super::apps::dataquest_doc;
-use super::{Ctx, check, find_entry, focus_main, tab};
+use super::{Ctx, Test, check, find_entry, focus_main, tab};
+
+pub const TESTS: &[(&str, Test)] = &[
+	("dataquest_strike", dataquest_strike),
+	("dataquest_graph", dataquest_graph),
+	("dataquest_analyze", dataquest_analyze),
+	("dataquest_columns", dataquest_columns),
+];
 
 const PANE: PaneId = PaneId {
 	problem: 0,
@@ -107,7 +114,7 @@ fn fill(c: &Ctx, title: &str, texts: &[&str]) -> Result<(), String> {
 /// Dragging over the graph selects a region. Strike Data takes its rows out of the graph, the analyses and the
 /// run's lists, and leaves them struck in the table; Restore Data and Undo bring them back. The region stays
 /// selected for the next command.
-pub fn dataquest_strike(c: &Ctx) -> Result<(), String> {
+fn dataquest_strike(c: &Ctx) -> Result<(), String> {
 	on_graph(c, "zzdataquest-strike.tns", 2, |t, v| {
 		let w = &c.w;
 		let struck = |run: usize| -> Vec<usize> {
@@ -166,7 +173,7 @@ pub fn dataquest_strike(c: &Ctx) -> Result<(), String> {
 
 /// Graph ▸ Show Graph, Graph Title, the variable and data set lists, Window Settings, Autoscale and Zoom, and the
 /// options of the graph: each is stored in the page, and the view follows it and Undo.
-pub fn dataquest_graph(c: &Ctx) -> Result<(), String> {
+fn dataquest_graph(c: &Ctx) -> Result<(), String> {
 	on_graph(c, "zzdataquest-graph.tns", 3, |t, v| {
 		let w = &c.w;
 		let run = |command: &str| w.activate_with("dataquest-menu", command);
@@ -229,7 +236,7 @@ pub fn dataquest_graph(c: &Ctx) -> Result<(), String> {
 
 /// Analyze ▸ Model asks for a function and its coefficients and draws it; Draw Prediction draws under the pointer;
 /// Motion Match and Remove; each analysis is on the page after saving.
-pub fn dataquest_analyze(c: &Ctx) -> Result<(), String> {
+fn dataquest_analyze(c: &Ctx) -> Result<(), String> {
 	on_graph(c, "zzdataquest-analyze.tns", 1, |t, v| {
 		let w = &c.w;
 		let run = |command: &str| w.activate_with("dataquest-menu", command);
@@ -273,5 +280,132 @@ pub fn dataquest_analyze(c: &Ctx) -> Result<(), String> {
 		})?;
 		w.activate("undo");
 		c.wait("match back", || !now().graphs[0].motion.is_empty())
+	})
+}
+
+/// The widget of a box that has the label `name`, or stands beside it.
+fn field(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+	let labelled = w
+		.downcast_ref::<gtk::CheckButton>()
+		.is_some_and(|b| b.label().is_some_and(|l| l == name));
+	if labelled || w.widget_name() == name {
+		return Some(w.clone());
+	}
+	let mut child = w.first_child();
+	while let Some(c) = child {
+		if let Some(found) = field(&c, name) {
+			return Some(found);
+		}
+		child = c.next_sibling();
+	}
+	None
+}
+
+/// Sets the texts and check boxes of the box `title` by their labels and accepts it.
+fn set_fields(c: &Ctx, title: &str, values: &[(&str, &str)]) -> Result<(), String> {
+	let (d, _) = c.h.dialog(title, 20)?;
+	for (name, text) in values {
+		let f = field(d.upcast_ref(), name).ok_or_else(|| format!("no field {name}"))?;
+		if let Some(b) = f.downcast_ref::<gtk::CheckButton>() {
+			b.set_active(true);
+		} else {
+			f.downcast_ref::<gtk::Entry>()
+				.ok_or_else(|| format!("{name} is no entry"))?
+				.set_text(text);
+		}
+	}
+	drop(d);
+	c.h.answer(title, "OK").map(|_| ())
+}
+
+/// Data ▸ New Manual Column with generated values, New Calculated Column, typed cells, Column Options and Store Data
+/// Set: the calculated column follows every step, and Undo takes each one back.
+fn dataquest_columns(c: &Ctx) -> Result<(), String> {
+	on_graph(c, "zzdataquest-columns.tns", 2, |t, v| {
+		let w = &c.w;
+		let run = |command: &str| w.activate_with("dataquest-menu", command);
+		let now = || world(&t.doc.borrow());
+		let values = |run: usize, name: &str| -> Vec<Option<f64>> {
+			let w = now();
+			let c = w.runs[run].columns.iter().find(|c| c.name == name);
+			c.map(|c| c.values.clone()).unwrap_or_default()
+		};
+		run("table");
+		c.wait("Table", || v.table().is_some_and(|t| t.is_mapped()))?;
+		run("new-manual");
+		set_fields(
+			c,
+			"Column Options",
+			&[
+				("Name:", "Mass"),
+				("Units:", "g"),
+				("Generate Values", ""),
+				("End:", "3"),
+				("Increment:", "0.5"),
+			],
+		)?;
+		c.wait("manual column", || {
+			values(1, "Mass") == [1.0, 1.5, 2.0, 2.5, 3.0].map(Some)
+		})?;
+		check(now().runs[0].columns.len() == 3 && values(0, "Mass").is_empty(), || {
+			"the other run gets an empty column".into()
+		})?;
+		run("new-calculated");
+		set_fields(c, "Column Options", &[("Name:", "Twice"), ("Expression:", "2Mass")])?;
+		c.wait("calculated column", || {
+			values(1, "Twice").first() == Some(&Some(2.0)) && values(1, "Twice").get(4) == Some(&Some(6.0))
+		})?;
+		// The first empty cell of the newest run's Mass: 2 columns and 2 new ones in each run.
+		let cells = v.table().ok_or("no table")?;
+		c.h.pump(200);
+		let entry = {
+			let all = entries(cells.upcast_ref());
+			// Each row holds a typed cell for either run.
+			all.into_iter().nth(5 * 2 + 1).ok_or("no typed cell")?
+		};
+		entry.grab_focus();
+		c.h.xdotool(&["type", "8"])?;
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("typed", || values(1, "Mass").get(5) == Some(&Some(8.0)))?;
+		c.h.xdotool(&["type", "--", "-1.5"])?;
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("the next row", || values(1, "Twice").get(6) == Some(&Some(-3.0)))
+			.map_err(|e| format!("{e}: {:?}", values(1, "Mass")))?;
+		check(v.table().as_ref() == Some(&cells), || "typing keeps the table".into())?;
+		c.h.shot("dataquest-columns.png")?;
+		c.h.xdotool(&["type", "x"])?;
+		c.h.xdotool(&["key", "Return"])?;
+		let (_, text) = c.h.dialog("Table", 20)?;
+		check(text.contains("must be a number"), || text.clone())?;
+		c.h.answer("Table", "OK")?;
+		check(values(1, "Mass").len() == 7, || "no text in the column".into())?;
+		let mass = v.listed_columns().into_iter().find(|(n, _)| n == "run2.Mass");
+		run(&format!("column:{}", mass.ok_or("Column Options lists no Mass")?.1));
+		c.h.dialog("Column Options", 20)?;
+		c.h.shot("dataquest-column-options.png")?;
+		set_fields(
+			c,
+			"Column Options",
+			&[("Name:", "Load"), ("Apply changes to all Data Sets", "")],
+		)?;
+		c.wait("renamed", || {
+			let w = now();
+			w.runs
+				.iter()
+				.all(|r| r.columns[2].name == "Load" && r.columns[3].formula.as_deref() == Some("2Load"))
+		})?;
+		check(v.allows("store"), || "Store Data Set with data".into())?;
+		run("store");
+		c.wait("third run", || now().runs.len() == 3)?;
+		check(!v.allows("store") && now().runs[2].columns.len() == 4, || {
+			"an empty run is not stored".into()
+		})?;
+		for _ in 0..4 {
+			w.activate("undo");
+		}
+		c.wait("undone", || {
+			now().runs.len() == 2 && now().runs[1].columns[2].name == "Mass" && values(1, "Mass").len() == 5
+		})
+		.map_err(|e| format!("{e}: {:?}", values(1, "Mass")))
 	})
 }

@@ -22,8 +22,9 @@ pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
 pub(crate) use dataquest::apply as apply_vernier;
 pub(crate) use dataquest::new::new_page as new_dataquest_page;
 pub use dataquest::{
-	DataColumn, DataWorld, GRAPH, GraphHelper, HelperKind, MAX_CELLS, METER, Replay, Run, TABLE, Vernier, VernierAxis,
-	VernierEdit, VernierGraph, data_world,
+	ColumnSpec, DataColumn, DataWorld, FormulaFault, GRAPH, GraphHelper, HelperKind, MAX_CELLS, MAX_COLUMN_NAME,
+	MAX_DATA_ROWS, METER, Replay, Run, TABLE, Vernier, VernierAxis, VernierEdit, VernierGraph, check_formula,
+	data_world,
 };
 pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, NormalPdf, Plot, PlotKind,

@@ -713,7 +713,8 @@ impl Document {
 			Edit::Vernier { pane, edit } => {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::Vernier)?;
-				self.mutate_problem(pane.problem, |root| apps::apply_vernier(root, &path, &ns, edit))
+				let angle = self.display_settings().angle;
+				self.mutate_problem(pane.problem, |root| apps::apply_vernier(root, &path, &ns, edit, angle))
 			}
 			Edit::Question { pane, edit } => {
 				let path = self.pane_path(pane)?;

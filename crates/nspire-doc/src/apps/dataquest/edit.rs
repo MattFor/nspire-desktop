@@ -2,7 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use super::{CONTROLLER, GRAPH, GraphHelper, HIDDEN, HelperKind, METER, TABLE, data_world, raw_cells, stamp};
+use nspire_math::format::AngleMode;
+
+use super::{
+	CONTROLLER, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, METER, TABLE, columns, data_world, raw_cells, stamp,
+};
 use crate::sym::{VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, invalid, structure};
@@ -67,6 +71,31 @@ pub enum VernierEdit {
 		/// Struck, or back in the data.
 		struck: bool,
 	},
+	/// Data ▸ New Data Set: an empty run with the columns of the newest one.
+	NewRun,
+	/// Data ▸ New Manual Column (no formula) or New Calculated Column, in every run.
+	AddColumn {
+		/// What Column Options set.
+		spec: ColumnSpec,
+		/// The cells of Generate Values, for the newest run.
+		values: Vec<Option<f64>>,
+	},
+	/// Data ▸ Column Options.
+	SetColumns {
+		/// The columns, by stamp: one, or the same one of every run.
+		columns: Vec<u32>,
+		/// What it sets.
+		spec: ColumnSpec,
+	},
+	/// Typed cells of a manual column.
+	SetCells {
+		/// The column, by stamp.
+		column: u32,
+		/// The first row, from 0.
+		row: usize,
+		/// The values; `None` empties a cell.
+		values: Vec<Option<f64>>,
+	},
 }
 
 impl VernierEdit {
@@ -80,13 +109,18 @@ impl VernierEdit {
 			VernierEdit::Helpers { .. } | VernierEdit::Prediction { .. } | VernierEdit::Motion { .. } => "Analyze",
 			VernierEdit::Strike { struck: true, .. } => "Strike Data",
 			VernierEdit::Strike { struck: false, .. } => "Restore Data",
+			VernierEdit::NewRun => "New Data Set",
+			VernierEdit::AddColumn { spec, .. } if spec.formula.is_some() => "New Calculated Column",
+			VernierEdit::AddColumn { .. } => "New Manual Column",
+			VernierEdit::SetColumns { .. } => "Column Options",
+			VernierEdit::SetCells { .. } => "Edit Cell",
 		}
 	}
 }
 
 /// Child `local` of `e`, for writing.
-fn child_mut<'e>(e: &'e mut Element, ns: &Ns, local: &str) -> Result<&'e mut Element, Error> {
-	nth_mut(e, ns, local, 0).ok_or_else(|| structure(&format!("DataQuest data without vst:{local}")))
+pub(super) fn child_mut<'e>(e: &'e mut Element, ns: &Ns, local: &str) -> Result<&'e mut Element, Error> {
+	nth_mut(e, ns, local, 0).ok_or_else(|| structure(format!("DataQuest data without vst:{local}")))
 }
 
 fn nth_mut<'e>(e: &'e mut Element, ns: &Ns, local: &str, n: usize) -> Option<&'e mut Element> {
@@ -103,7 +137,7 @@ fn graph_mut<'e>(app: &'e mut Element, ns: &Ns, graph: usize) -> Result<&'e mut 
 }
 
 /// Adds `new` to a TI object, whose last element is `vst:start`.
-fn push(e: &mut Element, ns: &Ns, new: Element) {
+pub(super) fn push(e: &mut Element, ns: &Ns, new: Element) {
 	let end = e
 		.children
 		.iter()
@@ -127,7 +161,7 @@ fn replace(e: &mut Element, ns: &Ns, local: &str, after: &str, new: Vec<Element>
 }
 
 /// Sets the text of the element at `path`; a missing last element is added.
-fn set_text(e: &mut Element, ns: &Ns, path: &str, text: &str) -> Result<(), Error> {
+pub(super) fn set_text(e: &mut Element, ns: &Ns, path: &str, text: &str) -> Result<(), Error> {
 	let (here, rest) = path.split_once('/').map_or((path, None), |(a, b)| (a, Some(b)));
 	let (name, n) = here
 		.split_once('.')
@@ -143,12 +177,12 @@ fn set_text(e: &mut Element, ns: &Ns, path: &str, text: &str) -> Result<(), Erro
 			push(e, ns, Element::with_text(&ns.name(name), text));
 			Ok(())
 		}
-		(None, Some(_)) => Err(structure(&format!("DataQuest data without vst:{here}"))),
+		(None, Some(_)) => Err(structure(format!("DataQuest data without vst:{here}"))),
 	}
 }
 
 /// A number as TI writes it in this data: nine decimals, zero as `0`.
-fn decimal(v: f64) -> String {
+pub(super) fn decimal(v: f64) -> String {
 	if v == 0.0 { "0".into() } else { format!("{v:.9}") }
 }
 
@@ -172,7 +206,7 @@ fn axis_ticks((lo, hi): (f64, f64)) -> Vec<f64> {
 }
 
 /// The highest stamp of a problem: TI numbers the objects of all its DataQuest pages and data together.
-fn last_stamp(root: &Element) -> u32 {
+pub(super) fn last_stamp(root: &Element) -> u32 {
 	fn walk(e: &Element, max: &mut u32) {
 		if e.local_name() == "stamp" {
 			*max = (*max).max(e.text().trim().parse().unwrap_or(0));
@@ -185,7 +219,7 @@ fn last_stamp(root: &Element) -> u32 {
 }
 
 /// One of TI's objects, with the elements all of them start and end with.
-fn object(ns: &Ns, local: &str, class: &str, stamp: u32, fields: Vec<(&str, String)>) -> Element {
+pub(super) fn object(ns: &Ns, local: &str, class: &str, stamp: u32, fields: Vec<(&str, String)>) -> Element {
 	let field = |name: &str, text: &str| Element::with_text(&ns.name(name), text);
 	let mut e = Element::new(&ns.name(local)).attr_with("type", class);
 	e = e
@@ -243,7 +277,13 @@ fn app_mut<'e>(root: &'e mut Element, path: &[usize], ns: &Ns) -> Result<&'e mut
 }
 
 /// Applies an edit to the problem `root`, whose pane widget is at `path`.
-pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: VernierEdit) -> Result<(), Error> {
+pub(crate) fn apply(
+	root: &mut Element,
+	path: &[usize],
+	ns: &Ns,
+	edit: VernierEdit,
+	angle: AngleMode,
+) -> Result<(), Error> {
 	let stamps = last_stamp(root);
 	match edit {
 		VernierEdit::SetView(view) => {
@@ -358,6 +398,20 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: VernierEd
 				Ok(())
 			})?;
 			store_lists(root, run)?;
+			columns::recalculate(root, angle)?;
+		}
+		VernierEdit::NewRun => columns::new_run(root)?,
+		VernierEdit::AddColumn { spec, values } => {
+			columns::add_column(root, &spec, &values)?;
+			columns::recalculate(root, angle)?;
+		}
+		VernierEdit::SetColumns { columns: ids, spec } => {
+			columns::set_columns(root, &ids, &spec)?;
+			columns::recalculate(root, angle)?;
+		}
+		VernierEdit::SetCells { column, row, values } => {
+			columns::set_cells(root, column, row, &values)?;
+			columns::recalculate(root, angle)?;
 		}
 	}
 	Ok(())
@@ -369,7 +423,7 @@ fn pair((x, y): (f64, f64)) -> String {
 }
 
 /// The problem's DataQuest controller, for writing.
-fn controller_mut(root: &mut Element) -> Result<(&mut Element, Ns), Error> {
+pub(super) fn controller_mut(root: &mut Element) -> Result<(&mut Element, Ns), Error> {
 	root.children
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
@@ -380,7 +434,11 @@ fn controller_mut(root: &mut Element) -> Result<(&mut Element, Ns), Error> {
 }
 
 /// Runs `f` on the `vst:dataSet` with stamp `run`.
-fn edit_run(root: &mut Element, run: u32, f: impl FnOnce(&mut Element, &Ns) -> Result<(), Error>) -> Result<(), Error> {
+pub(super) fn edit_run(
+	root: &mut Element,
+	run: u32,
+	f: impl FnOnce(&mut Element, &Ns) -> Result<(), Error>,
+) -> Result<(), Error> {
 	let (c, ns) = controller_mut(root)?;
 	let world = child_mut(c, &ns, "dataWorld")?;
 	let set = world
@@ -405,7 +463,7 @@ fn strike_cells(text: &str, rows: &BTreeSet<usize>, struck: bool) -> String {
 
 /// Each column of a run is the list variable `run.column`; TI writes a struck or an empty cell as `_`. An element that
 /// already says what its cell says keeps its digits: TI stores more of them in the list than in the cell.
-fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
+pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 	let world = data_world(root);
 	let Some(r) = world.runs.iter().find(|r| r.id == Some(run)) else {
 		return Ok(());
@@ -489,7 +547,7 @@ mod tests {
 				rows: vec![0, 2],
 				struck,
 			};
-			apply(&mut root, &[], &ns, edit).unwrap();
+			apply(&mut root, &[], &ns, edit, AngleMode::Radian).unwrap();
 			root.clone()
 		};
 		let root = strike(true);
@@ -504,7 +562,7 @@ mod tests {
 			(temp.values[0], temp.kept(0), temp.kept(1)),
 			(Some(163.399129927), None, Some(-2.5))
 		);
-		assert_eq!(temp.is_struck(2), true);
+		assert!(temp.is_struck(2));
 		let root = strike(false);
 		assert_eq!(list(&root, "run2.temperature"), "{163.399129927,\u{2212}2.5,0.25}");
 		let cells = |x: &str| x.split("<controller>").nth(1).map(str::to_owned);
@@ -529,7 +587,7 @@ mod tests {
 		let mut root = crate::xml::parse(PAGE).unwrap().root;
 		let ns = Ns::fixed("vst", "urn:TI.vstAppC1W");
 		let mut set = |edit| {
-			apply(&mut root, &[0, 0], &ns, edit).unwrap();
+			apply(&mut root, &[0, 0], &ns, edit, AngleMode::Radian).unwrap();
 			super::super::vernier(root.element(&[0, 0]).unwrap(), &ns)
 		};
 		let page = set(VernierEdit::Page(vec![

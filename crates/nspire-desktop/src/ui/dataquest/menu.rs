@@ -20,7 +20,7 @@ pub const MENU: &[Item] = &[
 		&[
 			Off("New Experiment"),
 			Off("Start Collection"),
-			Off("Store Data Set"),
+			Insert("Store Data Set", "store"),
 			Off("Keep Current Reading"),
 			Off("Extend Collection"),
 			Sub(
@@ -58,10 +58,10 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Data",
 		&[
-			Off("Column Options"),
-			Off("New Manual Column..."),
-			Off("New Calculated Column..."),
-			Off("New Data Set"),
+			Sub("Column Options", &[]),
+			Insert("New Manual Column...", "new-manual"),
+			Insert("New Calculated Column...", "new-calculated"),
+			Insert("New Data Set", "new-run"),
 			Sub(
 				"Strike Data",
 				&[
@@ -169,6 +169,10 @@ fn listed(v: &DataQuestView, label: &str) -> Vec<Listed> {
 	let traces = v.traces(graph);
 	let names = v.column_names();
 	match label {
+		"Column Options" => {
+			let item = |(name, id): (String, u32)| (name, format!("column:{id}"), false);
+			v.listed_columns().into_iter().map(item).collect()
+		}
 		"Select X-axis Variable" => {
 			let now = traces.first().map(|t| t.x().name.clone());
 			let item = |n: &String| (n.clone(), format!("x:{n}"), Some(n) == now.as_ref());
@@ -227,6 +231,15 @@ pub fn enabled(v: &DataQuestView, command: &str) -> bool {
 			.iter()
 			.flat_map(|r| &r.columns)
 			.any(|c| c.struck.contains(&true)),
+		"new-manual" | "new-calculated" | "new-run" => !v.world().runs.is_empty(),
+		// It keeps the newest run and starts the next one.
+		"store" => {
+			let world = v.world();
+			world
+				.runs
+				.last()
+				.is_some_and(|r| r.columns.iter().any(|c| !c.values.is_empty()))
+		}
 		"prediction-clear" => drawn.is_some_and(|g| !g.prediction.is_empty()),
 		"match-remove" => drawn.is_some_and(|g| !g.motion.is_empty()),
 		"show-graph-2" | "show-graph-both" => page.graphs.len() > 1,

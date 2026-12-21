@@ -91,6 +91,7 @@ impl View {
 			View::Geometry(v) => v.flush(),
 			View::DataStats(v) => v.sliders.flush(),
 			View::Question(v) => v.flush(),
+			View::DataQuest(v) => v.flush(),
 			_ => {}
 		}
 	}
@@ -104,6 +105,7 @@ impl View {
 			View::Lists(v) => v.detach(),
 			View::Program(v) => v.detach(),
 			View::Question(v) => v.detach(),
+			View::DataQuest(v) => v.detach(),
 			_ => {}
 		}
 	}

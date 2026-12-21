@@ -88,30 +88,74 @@ const COLOURS: [u32; 16] = [
 	0xFF8000, 0xDC0000, 0xFFFFFF, 0xC8AA00, 0x800080,
 ];
 
-/// The corners of a marker of radius 1 (empty for a circle), by its number in a document.
-fn marker(kind: i32) -> Vec<(f64, f64)> {
-	let regular = |n: u32, turn: f64| -> Vec<(f64, f64)> {
-		(0..n)
-			.map(|k| {
-				let t = turn - std::f64::consts::FRAC_PI_2 + f64::from(k) * std::f64::consts::TAU / f64::from(n);
-				(t.cos(), t.sin())
-			})
-			.collect()
+/// The names of [`COLOURS`] **[TI]**.
+pub const COLOUR_NAMES: [&str; 16] = [
+	"Black",
+	"Blue",
+	"Brown",
+	"Dark Gray",
+	"Dodger Blue",
+	"Gray",
+	"Green",
+	"Light Gray",
+	"Magenta",
+	"Medium Gray",
+	"Navy",
+	"Orange",
+	"Red",
+	"White",
+	"Yellow",
+	"Purple",
+];
+
+/// The names of the markers **[TI]**; the place is the number a document stores.
+pub const MARKER_NAMES: [&str; 17] = [
+	"Filled Circle",
+	"Square",
+	"Filled Triangle",
+	"Rectangle",
+	"Filled Diamond",
+	"Inverted Triangle",
+	"Circle",
+	"Filled Square",
+	"Triangle",
+	"Filled Rectangle",
+	"Diamond",
+	"Filled Inverted Triangle",
+	"Double Hash",
+	"Tilted Square",
+	"Pennant",
+	"Rotated Rectangle",
+	"Rotated Diamond",
+];
+
+/// The outline of a marker of radius 1 (empty for a circle).
+fn marker(kind: usize) -> Vec<(f64, f64)> {
+	let turned = |corners: &[(f64, f64)], degrees: f64| -> Vec<(f64, f64)> {
+		let (s, c) = degrees.to_radians().sin_cos();
+		corners.iter().map(|&(x, y)| (x * c - y * s, x * s + y * c)).collect()
 	};
-	match kind.rem_euclid(7) {
-		1 => regular(4, std::f64::consts::FRAC_PI_4),
-		2 => regular(3, 0.0),
-		3 => regular(4, 0.0),
-		4 => Vec::new(),
-		5 => regular(3, std::f64::consts::PI),
-		6 => vec![(-1.0, -0.6), (1.0, -0.6), (1.0, 0.6), (-1.0, 0.6)],
-		_ => regular(5, 0.0),
+	let square = [(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)];
+	let triangle = [(0.0, -1.0), (0.95, 0.75), (-0.95, 0.75)];
+	let rectangle = [(-1.0, -0.55), (1.0, -0.55), (1.0, 0.55), (-1.0, 0.55)];
+	let diamond = [(0.0, -1.0), (0.75, 0.0), (0.0, 1.0), (-0.75, 0.0)];
+	match kind {
+		1 | 7 => square.into(),
+		2 | 8 => triangle.into(),
+		3 | 9 => rectangle.into(),
+		4 | 10 => diamond.into(),
+		5 | 11 => turned(&triangle, 180.0),
+		13 => turned(&square, 20.0),
+		14 => vec![(-0.8, -1.0), (1.0, -0.4), (-0.8, 0.2), (-0.8, 1.0)],
+		15 => turned(&rectangle, 45.0),
+		16 => turned(&diamond, 90.0),
+		_ => Vec::new(),
 	}
 }
 
 /// Colour number `colour` of a document as the page draws it; black is the text colour `fg`.
 fn set_colour(cr: &cairo::Context, fg: &gdk::RGBA, colour: i32, alpha: f64) {
-	let at = usize::try_from(colour - 1).unwrap_or(0) % COLOURS.len();
+	let at = usize::try_from(colour.saturating_sub(1)).unwrap_or(0) % COLOURS.len();
 	if at == 0 {
 		cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), alpha);
 		return;
@@ -121,16 +165,33 @@ fn set_colour(cr: &cairo::Context, fg: &gdk::RGBA, colour: i32, alpha: f64) {
 	cr.set_source_rgba(part(16), part(8), part(0), alpha);
 }
 
-fn marker_path(cr: &cairo::Context, kind: i32, x: f64, y: f64, r: f64) {
+fn draw_marker(cr: &cairo::Context, kind: i32, x: f64, y: f64, r: f64) {
+	// A column without a marker of its own has −1.
+	let kind = usize::try_from(kind).unwrap_or(0) % MARKER_NAMES.len();
+	cr.new_path();
+	if MARKER_NAMES[kind] == "Double Hash" {
+		for d in [-0.35 * r, 0.35 * r] {
+			cr.move_to(x + d, y - r);
+			cr.line_to(x + d, y + r);
+			cr.move_to(x - r, y + d);
+			cr.line_to(x + r, y + d);
+		}
+		let _ = cr.stroke();
+		return;
+	}
 	let corners = marker(kind);
-	cr.new_sub_path();
 	if corners.is_empty() {
-		cr.arc(x, y, r, 0.0, std::f64::consts::TAU);
+		cr.arc(x, y, 0.85 * r, 0.0, std::f64::consts::TAU);
 	}
 	for (dx, dy) in corners {
 		cr.line_to(x + r * dx, y + r * dy);
 	}
 	cr.close_path();
+	let _ = if MARKER_NAMES[kind].starts_with("Filled") {
+		cr.fill()
+	} else {
+		cr.stroke()
+	};
 }
 
 /// The marker and colour of a column, for the details beside the graph.
@@ -139,8 +200,8 @@ pub fn swatch(column: &DataColumn) -> gtk::DrawingArea {
 	let (kind, colour) = (column.marker, column.colour);
 	area.set_draw_func(move |a, cr, w, h| {
 		set_colour(cr, &a.color(), colour, 1.0);
-		marker_path(cr, kind, f64::from(w) / 2.0, f64::from(h) / 2.0, 5.5);
-		let _ = cr.fill();
+		cr.set_line_width(1.5);
+		draw_marker(cr, kind, f64::from(w) / 2.0, f64::from(h) / 2.0, 5.5);
 	});
 	area
 }
@@ -354,8 +415,7 @@ impl DataQuestView {
 				_ => (points.len() / 8).max(1),
 			};
 			for &(x, y) in points.iter().step_by(step).filter(|_| step != usize::MAX) {
-				marker_path(cr, t.y().marker, x, y, 5.0);
-				let _ = cr.stroke();
+				draw_marker(cr, t.y().marker, x, y, 4.5);
 			}
 		}
 		if let Some(g) = graph {

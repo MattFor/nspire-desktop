@@ -3,8 +3,10 @@
 //! → `vst:dataSetPrettyName` + `vst:dataSet` per run → `vst:dataColumnPrettyName` + `vst:dataColumn` per column,
 //! cells in `vst:cels` as `0-1;"1.000000000",…` **[files]**. Objects refer to each other by `vst:stamp`.
 
+mod columns;
 mod edit;
 
+pub use columns::{ColumnSpec, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, check_formula};
 pub use edit::VernierEdit;
 pub(crate) use edit::apply;
 
