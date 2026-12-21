@@ -2235,6 +2235,26 @@ Student Software 6.3.0.119, read from the program and not seen on its screen, un
   `EndPrgm`, `ClearAZ`, and a `Define` without `name=` or `name(…)=` after it. For each it shows a notice in a dialog
   `Error` and leaves the box as it is.
 
+#### 12.13.3 Notes boxes and Python drawings on TI's screen [TI]
+
+Student Software 6.3.0.119, Handheld page size, 2026-12-21.
+
+- **An evaluated math box** shows its input in blue and its result in green. The caret goes behind the box.
+- **A variable set elsewhere.** A box `a:=5` keeps only `a`, with the new value, when another box, the Calculator or
+  `DelVar` changes `a`. `:a:=5` becomes `:a` and `7→c` becomes `c`; the document stores the new text. A box that sets
+  the variable to the value it has already changes no other box. `Define f(x)=…` stays. Boxes that read the variable
+  show their new results at once.
+- **Commands in a box.** `DelVar c`, `OneVar {1,2,3}` and a program call run and show `Done`. The notices of 12.13.2 have
+  the title `Error`.
+- **A result with a warning** has a yellow triangle behind it, inside the box: `ln(x)-ln(x) ▸ 0`. A click on it opens the
+  dialog `Warning` with the text and `OK`, as `Show Warning Info...` does. `1/0` is `undef` without a warning.
+- **Copy** gives other programs plain text: ` ▸ 0` follows an evaluated box, `1/4` is `((1)/(4))`, `x²` is `x^(2)`.
+- **Python drawings.** The 13 symbols of `plot_xy` are bitmaps around the point: filled and open circles of radius 2
+  (1, 2), a filled and an open 3 × 3 square (3, 4), `×` and `+` (5, 6), one pixel (7), and filled and open circles of
+  radius 3 (8, 9), 5 (10, 11) and 7 (12, 13). `draw_poly` does not close the outline.
+- **Python `Actions ▸ Settings...`** is a dialog `Settings...` with the list `Font Size`, `OK` and `Cancel`. `Open...`
+  marks the current program in its list.
+
 ### 12.14 Items of the app's "Not verified against TI" list settled here
 
 | Item (`crates/nspire-desktop/README.md`)                    | What TI 6.3 does **[TI]**                                                                                                                                                       |
