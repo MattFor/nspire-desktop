@@ -2709,6 +2709,17 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
   `Independent: Ask` the x cells are empty and take typed text (`1/2`, `a`); the values are approximate. With
   `Dependent: Ask` Enter shows the value of a cell and a second Enter hides it.
 
+#### 12.16.7 Summary Plot, TI run 10
+
+- `Data ▸ Summary Plot` asks for `X List:`, `Summary List:` and `Display On:` (`Split Page` or `New Page`). All three are
+  choices. Both lists start on the cursor's column.
+- A summary list of strings gives `Evaluation Error` and "Invalid summary list. The list must be numeric."
+- An x list of numbers gives a histogram whose bars are the sums of the summary list. The vertical axis has the name of
+  that list, and its window ends at 1.15 times the highest bar.
+- An x list of strings gives a bar chart of the sums **[inferred]**. A sum below zero hangs from the zero line
+  **[inferred]**.
+- The file holds `AddFreqAttr` and `FreqAttr` with the name of the summary list.
+
 ### 12.17 Calculator dialogs
 
 **Statistics dialogs.** `Probability ▸ Distributions`, `Statistics ▸ Stat Calculations`, `Confidence Intervals`

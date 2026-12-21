@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use nspire_doc::apps::{DataStats, HistogramScale, PlotKind};
 
-use super::{Column, Item, Scene, find, histogram, significant};
+use super::{Column, Item, Scene, find, histogram, significant, summary, whole_of};
 
 /// A part of the drawing that stands for cases, by its place in the scene's list.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,6 +121,8 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 		Some(Item::Num(v)) => Some(*v),
 		_ => None,
 	};
+	// The bars of a Summary Plot are sums of this list, not cases.
+	let sums = summary(columns, page);
 	let mut out: Vec<Stop> = Vec::new();
 	match kind {
 		PlotKind::Scatter | PlotKind::XyLine | PlotKind::Dot | PlotKind::DotChart => {
@@ -158,18 +160,21 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 			let per_pixel = s.frame.map_or(1.0, |[lo, hi, _, _, left, right, _]| {
 				(hi - lo) / ((right - left) / unit).max(1.0)
 			});
-			for (i, b) in bins.iter().filter(|b| b.cases > 0).enumerate() {
+			for (i, b) in bins.iter().filter(|b| b.cases != 0.0).enumerate() {
 				let Some(&(x0, top, w, _, _)) = s.rects.get(i) else {
 					break;
 				};
 				let range = format!("[{}, {})", edge(b.lo, per_pixel), edge(b.hi, per_pixel));
 				let height = histogram::height(scale, b, total);
-				let label = match scale {
-					HistogramScale::Frequency => {
-						format!("{range} {} point{}", b.cases, if b.cases == 1 { "" } else { "s" })
+				let label = match (sums, scale) {
+					(Some(list), _) => format!("{range} {} = {}", list.name, significant(b.cases)),
+					(None, HistogramScale::Frequency) => {
+						format!("{range} {} point{}", b.cases, if b.cases == 1.0 { "" } else { "s" })
 					}
-					HistogramScale::Percent => format!("{range} {}%", significant(height)),
-					HistogramScale::Density => format!("{range} {} area", significant(height * (b.hi - b.lo))),
+					(None, HistogramScale::Percent) => format!("{range} {}%", significant(height)),
+					(None, HistogramScale::Density) => {
+						format!("{range} {} area", significant(height * (b.hi - b.lo)))
+					}
 				};
 				out.push(Stop {
 					mark: Mark::Bar(i),
@@ -184,26 +189,29 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 			let Some(x) = x else {
 				return (out, 0);
 			};
-			let by = find(columns, page.split.as_deref());
+			let by = find(columns, page.split.as_deref()).filter(|_| sums.is_none());
 			let bars = kind == PlotKind::BarChart;
 			let marks = if bars { &s.cases.bars } else { &s.cases.slices };
-			let (_, counts) = x.tally();
-			let names = x.categories();
+			let (names, counts) = x.tally(sums);
 			for (i, rows) in marks.iter().enumerate() {
 				let Some(&first) = rows.first() else {
 					continue;
 				};
 				let name = x.text(first).unwrap_or_default();
-				let all = match by {
-					Some(_) => names.binary_search(&name).map_or(1, |c| counts[c]),
-					None => counts.iter().sum::<usize>(),
-				};
+				let of_name = names.binary_search(&name).map_or(0.0, |c| counts[c]);
+				let all = if by.is_some() { of_name } else { whole_of(&counts) };
 				let title = match by.and_then(|by| by.text(first)) {
 					Some(part) => format!("{name} / {part}"),
 					None => name,
 				};
 				let n = rows.len();
-				let percent = 100.0 * n as f64 / all.max(1) as f64;
+				let label = match sums {
+					Some(list) => format!("{title}\n{} = {}", list.name, significant(of_name)),
+					None => {
+						let percent = 100.0 * n as f64 / all;
+						format!("{title}\n{n} case{} ({percent:.1}%)", if n == 1 { "" } else { "s" })
+					}
+				};
 				let at = if bars {
 					let (x0, top, w, _, _) = s.rects[i];
 					(x0 + w + 2.0 * unit, top + 11.0 * unit)
@@ -214,7 +222,7 @@ pub fn stops(s: &Scene, columns: &[Column], page: &DataStats, unit: f64) -> (Vec
 				};
 				out.push(Stop {
 					mark: if bars { Mark::Bar(i) } else { Mark::Slice(i) },
-					label: format!("{title}\n{n} case{} ({percent:.1}%)", if n == 1 { "" } else { "s" }),
+					label,
 					at,
 					card: true,
 				});

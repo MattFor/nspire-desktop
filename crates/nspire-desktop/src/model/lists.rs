@@ -83,8 +83,7 @@ const DATA: Item = Sub(
 				Insert("Right", "right(▮)"),
 			],
 		),
-		// ponytail: Data & Statistics has no summary plot yet.
-		Off("Summary Plot"),
+		Insert("Summary Plot", "summary-plot"),
 		Insert("Quick Graph", "quick-graph"),
 	],
 );
@@ -272,6 +271,7 @@ pub fn context(s: &Selection) -> Vec<Item> {
 	let several = |one: Item, more: Item, many: bool| if many { more } else { one };
 	let (cut, copy, paste) = (Action("Cut", "cut"), Action("Copy", "copy"), Action("Paste", "paste"));
 	let quick = Insert("Quick Graph", "quick-graph");
+	let summary = Insert("Summary Plot", "summary-plot");
 	let mut out = vec![cut, copy, paste, Separator];
 	let rest = if s.columns() {
 		vec![
@@ -293,7 +293,7 @@ pub fn context(s: &Selection) -> Vec<Item> {
 		]
 	} else if s.cursor.row == NAME_ROW {
 		out.remove(1);
-		vec![Separator, RESIZE, quick]
+		vec![Separator, RESIZE, summary, quick]
 	} else if s.cursor.row == FORMULA_ROW {
 		vec![
 			Insert("Generate Sequence", "sequence"),
@@ -301,6 +301,7 @@ pub fn context(s: &Selection) -> Vec<Item> {
 			Insert("Clear Data", "clear"),
 			Separator,
 			RESIZE,
+			summary,
 			quick,
 		]
 	} else {
@@ -314,6 +315,7 @@ pub fn context(s: &Selection) -> Vec<Item> {
 			Insert("Fill", "fill"),
 			Separator,
 			RESIZE,
+			summary,
 			quick,
 		]
 	};

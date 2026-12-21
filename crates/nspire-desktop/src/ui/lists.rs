@@ -1279,6 +1279,7 @@ impl ListsView {
 			"fill" => self.fill(),
 			"sort" => self.sort(),
 			"quick-graph" => self.quick_graph(),
+			"summary-plot" => self.summary_plot(),
 			"move-column" => {
 				self.select(Selection::at(Pos::new(col, COLUMN_ROW)));
 				self.moving.set(Some((col as usize, col as usize)));

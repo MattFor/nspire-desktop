@@ -2,7 +2,7 @@
 
 use nspire_doc::apps::{DataStats, HistogramScale, NormalPdf};
 
-use super::{Column, MAX_BINS, counts, equal_bins, find, whole};
+use super::{Column, MAX_BINS, counts, equal_bins, find, pairs, summary, whole};
 
 /// A bar: its edges and its cases.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -11,8 +11,8 @@ pub struct Bin {
 	pub lo: f64,
 	/// The right edge, where the next bar starts.
 	pub hi: f64,
-	/// How many values lie in it.
-	pub cases: usize,
+	/// How many values lie in it, or the sum of the page's summary list over them.
+	pub cases: f64,
 }
 
 /// Bars of `width` from `edge` to the last one with data.
@@ -24,7 +24,7 @@ pub fn equal(values: &[f64], [width, edge, _]: [f64; 3]) -> Vec<Bin> {
 		.map(|(b, cases)| Bin {
 			lo: at(b),
 			hi: at(b + 1),
-			cases,
+			cases: cases as f64,
 		})
 		.collect()
 }
@@ -48,13 +48,29 @@ pub fn variable(values: &[f64], edges: &[f64]) -> Result<Vec<Bin>, &'static str>
 		.map(|w| Bin {
 			lo: w[0],
 			hi: w[1],
-			cases: 0,
+			cases: 0.0,
 		})
 		.collect();
 	for v in values {
-		bins[edges.partition_point(|e| e <= v) - 1].cases += 1;
+		bins[edges.partition_point(|e| e <= v) - 1].cases += 1.0;
 	}
 	Ok(bins)
+}
+
+/// The bars of the page as sums of its summary list, if it has one: a bar's cases become the list's values beside them.
+pub fn sums(mut bins: Vec<Bin>, columns: &[Column], page: &DataStats) -> Vec<Bin> {
+	let (Some(x), Some(list)) = (find(columns, page.x.as_deref()), summary(columns, page)) else {
+		return bins;
+	};
+	bins.iter_mut().for_each(|b| b.cases = 0.0);
+	for (v, amount) in pairs(x, list) {
+		// A value on an edge belongs to the bar it starts, also after rounding.
+		let bin = bins.partition_point(|b| b.lo <= v + 1e-9 * (b.hi - b.lo));
+		if let Some(b) = bin.checked_sub(1).and_then(|i| bins.get_mut(i)) {
+			b.cases += amount;
+		}
+	}
+	bins
 }
 
 /// The bars of the page's histogram of `x`: by its list of boundaries, else equal ones of its stored width.
@@ -63,27 +79,28 @@ pub fn of_page(columns: &[Column], page: &DataStats, x: &Column) -> Result<Vec<B
 	let plot = page.plots.first();
 	if let Some(list) = plot.and_then(|p| p.bin_list.as_deref()) {
 		let edges: Vec<f64> = find(columns, Some(list)).map_or(Vec::new(), |c| c.numbers().collect());
-		return variable(&values, &edges);
+		return variable(&values, &edges).map(|bins| sums(bins, columns, page));
 	}
 	let bins = match plot.and_then(|p| p.bins) {
 		Some([width, _, alignment]) => equal_bins(&values, width, alignment),
 		None => super::bins(&values),
 	};
-	Ok(bins.map_or(Vec::new(), |b| equal(&values, b)))
+	let bars = bins.map_or(Vec::new(), |b| equal(&values, b));
+	Ok(sums(bars, columns, page))
 }
 
 /// How high the axis `scale` draws `bin`, one of bars that hold `total` cases.
-pub fn height(scale: HistogramScale, bin: &Bin, total: usize) -> f64 {
-	let part = bin.cases as f64 / total.max(1) as f64;
+pub fn height(scale: HistogramScale, bin: &Bin, total: f64) -> f64 {
+	let part = if total == 0.0 { 0.0 } else { bin.cases / total };
 	match scale {
-		HistogramScale::Frequency => bin.cases as f64,
+		HistogramScale::Frequency => bin.cases,
 		HistogramScale::Percent => 100.0 * part,
 		HistogramScale::Density => part / (bin.hi - bin.lo),
 	}
 }
 
 /// All cases of `bins`.
-pub fn total(bins: &[Bin]) -> usize {
+pub fn total(bins: &[Bin]) -> f64 {
 	bins.iter().map(|b| b.cases).sum()
 }
 
@@ -94,14 +111,23 @@ pub fn window(bins: &[Bin], scale: HistogramScale) -> Option<([f64; 2], [f64; 2]
 	let (first, last) = (bins.first()?, bins.last()?);
 	let width = bins.iter().map(|b| b.hi - b.lo).fold(f64::INFINITY, f64::min);
 	let n = total(bins);
-	let highest = bins.iter().map(|b| height(scale, b, n)).fold(0.0, f64::max);
+	let bars = heights(bins.iter().map(|b| height(scale, b, n)), 1.15);
 	Some((
 		[
 			(whole(first.lo / width) - 0.5) * width,
 			(whole(last.hi / width) + 1.5) * width,
 		],
-		[0.0, highest * 1.15],
+		bars,
 	))
+}
+
+/// The vertical window of bars this high, `room` times the highest: from zero, or from the lowest bar when sums go
+/// below it **[inferred]**.
+pub fn heights(bars: impl Iterator<Item = f64>, room: f64) -> [f64; 2] {
+	match bars.fold((0.0, 0.0), |(a, b), v| (f64::min(a, v), f64::max(b, v))) {
+		(0.0, 0.0) => [0.0, room],
+		(lo, hi) => [lo * room, hi * room],
+	}
 }
 
 /// The height of the normal curve `[mean, sd, factor]` at `v`.
@@ -156,7 +182,7 @@ mod tests {
 			[0.5, 12.5, 0.0, 0.38333],
 		);
 		let bins = variable(&data, &[0.0, 2.0, 3.0, 6.0, 12.0]).expect("bins");
-		assert_eq!(bins.iter().map(|b| b.cases).collect::<Vec<_>>(), [1, 2, 5, 1]);
+		assert_eq!(bins.iter().map(|b| b.cases).collect::<Vec<_>>(), [1.0, 2.0, 5.0, 1.0]);
 		near(
 			window(&bins, HistogramScale::Frequency).expect("window"),
 			[-0.5, 13.5, 0.0, 5.75],

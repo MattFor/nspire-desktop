@@ -99,7 +99,7 @@ impl DataStatsView {
 				.flatten()
 				.filter_map(|n| s.columns.iter().find(|c| nspire_doc::sym::same_name(&c.name, n)))
 				.find(|c| !c.is_numeric())
-				.map(|c| c.order(sort))
+				.map(|c| c.order(sort, model::summary(&s.columns, p)))
 		};
 		if let Some(places) = places {
 			self.step("Sort", vec![DataStatsEdit::Sort(sort, places)]);

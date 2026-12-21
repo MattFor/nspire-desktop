@@ -72,27 +72,32 @@ impl Column {
 			.collect()
 	}
 
-	/// The categories and the cases in each.
-	fn tally(&self) -> (Vec<String>, Vec<usize>) {
+	/// The categories and the cases in each, or the sums of the list `amounts` over them.
+	fn tally(&self, amounts: Option<&Column>) -> (Vec<String>, Vec<f64>) {
 		let names = self.categories();
 		let index: std::collections::HashMap<&str, usize> =
 			names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
-		let mut counts = vec![0; names.len()];
-		for t in (0..self.items.len()).filter_map(|i| self.text(i)) {
+		let mut counts = vec![0.0; names.len()];
+		for (row, t) in (0..self.items.len()).filter_map(|i| Some((i, self.text(i)?))) {
 			if let Some(&i) = index.get(t.as_str()) {
-				counts[i] += 1;
+				counts[i] += match amounts.map(|l| l.items.get(row)) {
+					None => 1.0,
+					Some(Some(Item::Num(v))) => *v,
+					Some(_) => 0.0,
+				};
 			}
 		}
 		(names, counts)
 	}
 
-	/// The categories, as places in alphabetical order, in the order `sort` draws them.
-	pub fn order(&self, sort: Sort) -> Vec<usize> {
-		let (names, counts) = self.tally();
+	/// The categories, as places in alphabetical order, in the order `sort` draws them: by their cases or by the sums of
+	/// `amounts`.
+	pub fn order(&self, sort: Sort, amounts: Option<&Column>) -> Vec<usize> {
+		let (names, counts) = self.tally(amounts);
 		let mut order: Vec<usize> = (0..names.len()).collect();
 		match sort {
 			Sort::Alpha => {}
-			Sort::Value => order.sort_by_key(|&i| std::cmp::Reverse(counts[i])),
+			Sort::Value => order.sort_by(|&a, &b| counts[b].total_cmp(&counts[a])),
 			Sort::List => {
 				let mut first = vec![usize::MAX; names.len()];
 				for t in (0..self.items.len()).rev() {
@@ -229,19 +234,24 @@ pub fn split(columns: &[Column], page: &DataStats, by: Option<&str>) -> Option<(
 		None => None,
 	};
 	let highest = match by {
-		Some(by) => cells(x, by).values().map(Vec::len).max(),
-		None => x.tally().1.into_iter().max(),
+		Some(by) => cells(x, by).values().map(|c| c.len() as f64).max_by(f64::total_cmp),
+		None => x.tally(None).1.into_iter().max_by(f64::total_cmp),
 	};
 	let var = by.map(|by| AxisVar {
 		name: by.name.clone(),
 		categories: by.categories(),
 	});
-	Some((var, 1.1 * highest.filter(|&n| n > 0)? as f64))
+	Some((var, 1.1 * highest.filter(|&n| n > 0.0)?))
 }
 
 fn find<'c>(columns: &'c [Column], name: Option<&str>) -> Option<&'c Column> {
 	let name = name?;
 	columns.iter().find(|c| nspire_doc::sym::same_name(&c.name, name))
+}
+
+/// The page's summary list, if it has one of numbers: its bars are the list's sums.
+pub fn summary<'c>(columns: &'c [Column], page: &DataStats) -> Option<&'c Column> {
+	find(columns, page.plots.first()?.summary.as_deref()).filter(|c| c.is_numeric())
 }
 
 /// TI's prompt on an axis without a variable.
@@ -956,7 +966,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	};
 	if !x.is_numeric() {
 		// A string list: TI's quick plot is a dot chart.
-		let (names, counts) = x.tally();
+		let (names, counts) = x.tally(None);
 		if names.is_empty() {
 			return None;
 		}
@@ -969,8 +979,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 			_ => PlotKind::DotChart,
 		};
 		if s.kind == PlotKind::BarChart {
-			let highest = counts.into_iter().max().unwrap_or(1);
-			s.y_range = Some([0.0, 1.1 * highest as f64]);
+			s.y_range = Some(histogram::heights(counts.into_iter(), 1.1));
 		}
 		return Some(s);
 	}
@@ -1234,6 +1243,32 @@ fn marks(lo: f64, hi: f64, length: f64, horizontal: bool, whole: bool) -> Vec<(f
 		.collect()
 }
 
+/// The edit that plots `x` with the sums of the numeric list `list` for bars: a histogram of numbers **[TI]**, a bar
+/// chart of strings, or their pie chart when `kind` asks for one.
+pub fn summary_plot(columns: &[Column], x: &str, list: &str, kind: PlotKind) -> Option<DataStatsEdit> {
+	let kind = match find(columns, Some(x))?.is_numeric() {
+		true => PlotKind::Histogram,
+		false if kind == PlotKind::PieChart => kind,
+		false => PlotKind::BarChart,
+	};
+	let page = DataStats {
+		x: Some(x.to_owned()),
+		y: None,
+		plots: vec![nspire_doc::apps::Plot {
+			plot_type: Some(kind.galileo()),
+			summary: Some(list.to_owned()),
+			..Default::default()
+		}],
+		nominal: [false; 2],
+		split: None,
+		attributes: Vec::new(),
+		axes: Vec::new(),
+	};
+	let list = summary(columns, &page)?.name.clone();
+	let plot = page_spec(columns, &page)?;
+	Some(DataStatsEdit::Summary { plot, list })
+}
+
 /// What the page plots of its lists as they are now, in the window that shows all of them.
 pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
 	let kind = page.kind().unwrap_or(PlotKind::Case);
@@ -1251,6 +1286,9 @@ pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
 		if let Some((xr, yr)) = histogram::window(&bars, page.scale()) {
 			(s.x_range, s.y_range) = (Some(xr), Some(yr));
 		}
+	}
+	if let (Some(x), PlotKind::BarChart, Some(list)) = (x, s.kind, summary(columns, page)) {
+		s.y_range = Some(histogram::heights(x.tally(Some(list)).1.into_iter(), 1.1));
 	}
 	Some(s)
 }
@@ -1376,12 +1414,14 @@ pub fn layout(
 		_ => BAND_X,
 	};
 	let bottom = height - foot * unit;
-	// What a vertical axis of cases counts.
+	let sums = page.and_then(|p| summary(columns, p));
+	// What a vertical axis of cases counts; sums need no whole marks.
 	let scale = match kind {
 		Some(PlotKind::Histogram) => Some(page.map(DataStats::scale).unwrap_or_default()),
 		Some(PlotKind::BarChart) => Some(HistogramScale::Frequency),
 		_ => None,
-	};
+	}
+	.filter(|s| sums.is_none() || *s != HistogramScale::Frequency);
 	let band = match kind {
 		Some(PlotKind::Scatter | PlotKind::XyLine) if residual => BAND_RESIDUAL,
 		Some(
@@ -1438,7 +1478,9 @@ pub fn layout(
 		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, None);
 		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
 		// Without a list on x every number is in one place that has no name.
-		let (names, order) = x.map_or((vec![String::new()], vec![0]), |x| (x.categories(), x.order(sort)));
+		let (names, order) = x.map_or((vec![String::new()], vec![0]), |x| {
+			(x.categories(), x.order(sort, None))
+		});
 		let slot = (width - left) / names.len().max(1) as f64;
 		if slot >= 8.0 * unit && x.is_some() {
 			for (i, &c) in order.iter().enumerate() {
@@ -1456,15 +1498,15 @@ pub fn layout(
 		return s;
 	};
 	if spec.kind.chart() {
-		let order = x.order(sort);
+		let order = x.order(sort, sums);
 		let labels = page.and_then(|p| p.plots.first()).is_some_and(|p| p.all_labels);
 		let by = page.and_then(|p| find(columns, p.split.as_deref()));
-		if let (Some(by), true) = (by, spec.kind != PlotKind::PieChart) {
+		if let (Some(by), None, true) = (by, sums, spec.kind != PlotKind::PieChart) {
 			return split_chart(s, [x, by], &order, &spec, labels, [left, bottom, width, unit]);
 		}
-		let mut s = chart(s, x, &order, &spec, left, bottom, width, unit);
+		let mut s = chart(s, x, sums, &order, &spec, left, bottom, width, unit);
 		if labels {
-			count_labels(&mut s, x, &order, unit);
+			count_labels(&mut s, x, sums, &order, unit);
 		}
 		return s;
 	}
@@ -1479,7 +1521,10 @@ pub fn layout(
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
 	if matches!(spec.kind, PlotKind::Histogram | PlotKind::NormalProbability) || two {
 		match spec.kind {
-			PlotKind::Histogram => s.y_caption = scale.map(|s| s.name().into()),
+			PlotKind::Histogram => {
+				let name = |s: HistogramScale| s.name().to_owned();
+				s.y_caption = scale.map(name).or(sums.map(|l| l.name.clone()));
+			}
 			PlotKind::NormalProbability => s.y_caption = Some("Expected z".into()),
 			_ => {}
 		}
@@ -1608,9 +1653,10 @@ pub fn layout(
 			return s;
 		}
 		PlotKind::Histogram => {
-			let (Some(page), Some(scale)) = (page, scale) else {
+			let Some(page) = page else {
 				return s;
 			};
+			let scale = page.scale();
 			let bars = match histogram::of_page(columns, page, x) {
 				Ok(bars) => bars,
 				// TI writes the reason in the plot's place.
@@ -1621,10 +1667,11 @@ pub fn layout(
 				}
 			};
 			let total = histogram::total(&bars);
-			for b in bars.iter().filter(|b| b.cases > 0) {
+			for b in bars.iter().filter(|b| b.cases != 0.0) {
 				let (x0, x1) = (px(b.lo), px(b.hi));
-				let top = py(histogram::height(scale, b, total));
-				s.rects.push((x0, top, x1 - x0, bottom - top, CATEGORY_COLOURS[0]));
+				let (top, foot) = (py(histogram::height(scale, b, total)), py(0.0).min(bottom));
+				let (top, foot) = (top.min(foot), top.max(foot));
+				s.rects.push((x0, top, x1 - x0, foot - top, CATEGORY_COLOURS[0]));
 				let inside = |it: &Item| matches!(it, Item::Num(v) if (b.lo..b.hi).contains(v));
 				let rows = x.items.iter().enumerate().filter(|c| inside(c.1));
 				s.cases.bars.push(rows.map(|c| c.0).collect());
@@ -1679,7 +1726,7 @@ pub fn layout(
 	}
 	// One row per category of the split list, the first at the top; names only where a row is high enough.
 	let names = split.map(Column::categories).unwrap_or_default();
-	let order = split.map_or(vec![0], |c| c.order(sort));
+	let order = split.map_or(vec![0], |c| c.order(sort, None));
 	let row_h = bottom / names.len().max(1) as f64;
 	if row_h >= 8.0 * unit {
 		for (r, name) in order.iter().filter_map(|&i| names.get(i)).enumerate() {
@@ -2206,14 +2253,20 @@ pub struct Legend {
 	pub radius: f64,
 }
 
+/// The parts of a pie make up this; a category below zero has no place in it.
+fn whole_of(counts: &[f64]) -> f64 {
+	let all: f64 = counts.iter().map(|n| n.max(0.0)).sum();
+	if all > 0.0 { all } else { 1.0 }
+}
+
 /// Show All Labels (run 9): `3 (30.0%)` along each bar, over it or, without the room, inside its top; `30.0%` inside
 /// each slice, upright in a narrow one at the top or bottom.
-fn count_labels(s: &mut Scene, x: &Column, order: &[usize], unit: f64) {
-	let (_, counts) = x.tally();
-	let total = counts.iter().sum::<usize>().max(1) as f64;
+fn count_labels(s: &mut Scene, x: &Column, sums: Option<&Column>, order: &[usize], unit: f64) {
+	let (_, counts) = x.tally(sums);
+	let total = whole_of(&counts);
 	let label = |slot: usize| {
-		let n = order.get(slot).map_or(0, |&i| counts[i]);
-		(n, format!("{:.1}%", 100.0 * n as f64 / total))
+		let n = order.get(slot).map_or(0.0, |&i| counts[i]);
+		(nspire_plot::number(n, 6), format!("{:.1}%", 100.0 * n / total))
 	};
 	for slot in 0..s.rects.len() {
 		if s.rects[slot].2 < LABEL_ROOM * unit {
@@ -2244,6 +2297,7 @@ fn count_labels(s: &mut Scene, x: &Column, order: &[usize], unit: f64) {
 fn chart(
 	mut s: Scene,
 	x: &Column,
+	sums: Option<&Column>,
 	order: &[usize],
 	spec: &PlotSpec,
 	left: f64,
@@ -2251,7 +2305,8 @@ fn chart(
 	width: f64,
 	unit: f64,
 ) -> Scene {
-	let (names, counts) = x.tally();
+	let (names, counts) = x.tally(sums);
+	let total = whole_of(&counts);
 	let mut rows = vec![Vec::new(); names.len()];
 	for i in 0..x.items.len() {
 		if let Some(c) = x.text(i).and_then(|t| names.binary_search(&t).ok()) {
@@ -2260,18 +2315,17 @@ fn chart(
 	}
 	let rows: Vec<Vec<usize>> = order.iter().map(|&i| std::mem::take(&mut rows[i])).collect();
 	let names: Vec<&String> = order.iter().map(|&i| &names[i]).collect();
-	let counts: Vec<usize> = order.iter().map(|&i| counts[i]).collect();
+	let counts: Vec<f64> = order.iter().map(|&i| counts[i]).collect();
 	// A category keeps its colour wherever it is sorted to.
 	let colour = |slot: usize| CATEGORY_COLOURS[order[slot] % CATEGORY_COLOURS.len()];
 	if spec.kind == PlotKind::PieChart {
-		let total = counts.iter().sum::<usize>().max(1) as f64;
 		let (cx, cy) = ((left + width) / 2.0, bottom / 2.0);
 		// TI's radius: 0.35 of the plot's shorter side, in whole handheld pixels (phoenix.dll).
 		let r = (0.35 * ((width - left) / unit).min(bottom / unit)).trunc() * unit;
 		// Slices run clockwise from 3 o'clock; a name sits just outside the middle of its slice.
 		let mut a = 0.0;
 		for (i, &n) in counts.iter().enumerate() {
-			let sweep = std::f64::consts::TAU * n as f64 / total;
+			let sweep = std::f64::consts::TAU * n.max(0.0) / total;
 			s.wedges.push((cx, cy, r, a, a + sweep, colour(i)));
 			let (c, sn) = ((a + sweep / 2.0).cos(), (a + sweep / 2.0).sin());
 			// names of slices thinner than a line of text are left out (TI's rule is not observed).
@@ -2302,21 +2356,22 @@ fn chart(
 		let Some([lo, hi]) = spec.y_range else {
 			return s;
 		};
-		s.y_caption = Some("Frequency".into());
-		let scale = Some(HistogramScale::Frequency);
+		let scale = sums.is_none().then_some(HistogramScale::Frequency);
+		s.y_caption = Some(sums.map_or("Frequency".into(), |l| l.name.clone()));
 		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, scale);
 		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
 		// 0.8 of the slot, at most 200 handheld px, fits TI's bars for 7 categories and for 1.
 		let w = (0.8 * slot).min(200.0 * unit);
+		let py = |v: f64| bottom - (v - lo) / (hi - lo) * bottom;
 		for (i, &n) in counts.iter().enumerate() {
-			let top = bottom - n as f64 / (hi - lo) * bottom;
-			s.rects.push((mid(i) - w / 2.0, top, w, bottom - top, colour(i)));
+			let (top, foot) = (py(n.max(0.0)), py(n.min(0.0)));
+			s.rects.push((mid(i) - w / 2.0, top, w, foot - top, colour(i)));
 		}
 		s.cases.bars = rows;
 		return s;
 	}
 	// The dot chart: dots shrink so the highest stack fits; a stack stops at the top of the plot.
-	let highest = counts.iter().copied().max().unwrap_or(1).max(1) as f64;
+	let highest = counts.iter().copied().fold(1.0, f64::max);
 	let r = s.radius.min((bottom - 4.0 * unit) / (2.0 * highest)).max(unit);
 	s.radius = r;
 	for (i, rows) in rows.into_iter().enumerate() {
@@ -2921,6 +2976,84 @@ mod tests {
 		assert_eq!(pie.anchored.len(), 7);
 	}
 
+	/// Summary plots: the histogram of TI's page (`a1` by `b1`: sums in bars of 1, up to 23), bars and slices of
+	/// strings, and sums below zero.
+	#[test]
+	fn summary_plots_draw_sums() {
+		let list = |name: &str, value: &str| Variable::new(name, VarKind::List, value);
+		let cols = columns(&[
+			list("a1", "{1,2,2,3,3,3,4,5,10}"),
+			list("b1", "{3,5,4,7,8,8,6,_,15}"),
+			list("cats", "{\"a\",\"b\",\"a\",\"c\"}"),
+			list("down", "{1.5,−2,2.5}"),
+			list("low", "{1,−2}"),
+		]);
+		let plot = |x: &str, l: &str, kind| match summary_plot(&cols, x, l, kind) {
+			Some(DataStatsEdit::Summary { plot, list }) => Some((plot, list)),
+			_ => None,
+		};
+		let (hist, name) = plot("a1", "B1", PlotKind::Case).expect("histogram");
+		assert_eq!((hist.kind, name.as_str()), (PlotKind::Histogram, "b1"));
+		assert_eq!(
+			(hist.x_range, hist.y_range),
+			(Some([0.5, 12.5]), Some([0.0, 1.15 * 23.0]))
+		);
+		let (bars, _) = plot("cats", "down", PlotKind::Case).expect("bar chart");
+		assert_eq!((bars.kind, bars.y_range), (PlotKind::BarChart, Some([-2.2, 4.4])));
+		assert_eq!(
+			plot("cats", "down", PlotKind::PieChart).map(|p| p.0.kind),
+			Some(PlotKind::PieChart)
+		);
+		assert!(plot("a1", "cats", PlotKind::Case).is_none(), "strings have no sums");
+		let page = |x: &str, l: &str, galileo: u32| DataStats {
+			nominal: [false; 2],
+			split: None,
+			x: Some(x.into()),
+			y: None,
+			plots: vec![nspire_doc::apps::Plot {
+				plot_type: Some(galileo),
+				summary: Some(l.into()),
+				bins: Some([1.0, 1.0, 0.0]),
+				..nspire_doc::apps::Plot::default()
+			}],
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+		let s = layout(&cols, Some(&page("a1", "b1", 2)), &[], None, 318.0, 212.0);
+		let heights: Vec<f64> = s.rects.iter().map(|r| r.3 / 170.0 * 1.15 * 23.0).collect();
+		assert_eq!(s.y_caption.as_deref(), Some("b1"));
+		// The case beside a void adds nothing: no bar at 5.
+		assert!(
+			heights.len() == 5
+				&& heights
+					.iter()
+					.zip([3.0, 9.0, 23.0, 6.0, 15.0])
+					.all(|(a, b)| near(*a, b))
+		);
+		let s = layout(&cols, Some(&page("cats", "down", 8)), &[], None, 318.0, 212.0);
+		// a: 1.5 + 2.5, b hangs from the zero line, c has no value beside it.
+		let zero = s.rects[0].1 + s.rects[0].3;
+		assert!(near(s.rects[0].3, 4.0 / 6.6 * 171.0) && near(s.rects[1].1, zero) && near(s.rects[2].3, 0.0));
+		assert_eq!(s.y_caption.as_deref(), Some("down"));
+		// Graph Trace stops once at each drawn bar, those below zero too, and names the sum.
+		let labels = |p: &DataStats| -> Vec<String> {
+			let s = layout(&cols, Some(p), &[], None, 318.0, 212.0);
+			stops(&s, &cols, p, 1.0).0.into_iter().map(|t| t.label).collect()
+		};
+		assert_eq!(
+			labels(&page("cats", "down", 8))[..2],
+			["a\ndown = 4", "b\ndown = \u{2212}2"]
+		);
+		assert_eq!(labels(&page("a1", "b1", 2)).len(), 5);
+		assert_eq!(labels(&page("a1", "b1", 2))[1], "[2.000, 3.000) b1 = 9");
+		assert_eq!(
+			labels(&page("a1", "low", 2)),
+			["[1.000, 2.000) low = 1", "[2.000, 3.000) low = \u{2212}2"]
+		);
+		let s = layout(&cols, Some(&page("cats", "down", 9)), &[], None, 318.0, 212.0);
+		assert!(near(s.wedges[0].4, std::f64::consts::TAU) && s.y_caption.is_none());
+	}
 	/// Run 9: a1 read as categories under b1, its dots to the right from the left edge of each category; sorted charts.
 	#[test]
 	fn categories_are_tis() {
@@ -2956,9 +3089,9 @@ mod tests {
 		let s = layout(&read, Some(&page), &[], None, 318.0, 212.0);
 		assert_eq!(s.rects.len(), 6, "a box per category");
 		let e1 = &lists[2];
-		assert_eq!(e1.order(Sort::List), [3, 1, 0, 2, 4, 5, 6]);
-		assert_eq!(e1.order(Sort::Value), [3, 1, 0, 2, 4, 5, 6]);
-		assert_eq!(e1.order(Sort::Alpha), [0, 1, 2, 3, 4, 5, 6]);
+		assert_eq!(e1.order(Sort::List, None), [3, 1, 0, 2, 4, 5, 6]);
+		assert_eq!(e1.order(Sort::Value, None), [3, 1, 0, 2, 4, 5, 6]);
+		assert_eq!(e1.order(Sort::Alpha, None), [0, 1, 2, 3, 4, 5, 6]);
 		// The tallest bar comes first and keeps its colour; its label goes inside, the others stand over theirs.
 		(page.x, page.y, page.nominal) = (Some("e1".into()), None, [true, false]);
 		page.plots[0] = nspire_doc::apps::Plot {

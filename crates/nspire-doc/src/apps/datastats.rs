@@ -97,6 +97,8 @@ pub struct Plot {
 	pub bin_list: Option<String>,
 	/// What a histogram's or bar chart's vertical axis counts.
 	pub scale: HistogramScale,
+	/// The summary list (`FreqAttr`): the bars are its sums, not cases.
+	pub summary: Option<String>,
 	/// Extend Box Plot Whiskers (`WhiskerType` 0): the whiskers end at the extremes, without outliers.
 	pub extended: bool,
 	/// The order of the categories.
@@ -617,6 +619,14 @@ pub enum DataStatsEdit {
 	/// an axis or a Plot Type item. Takes off the movable lines and fits, except between a scatter plot and an X-Y
 	/// line plot of the same lists, as TI.
 	Plot(PlotSpec),
+	/// Lists & Spreadsheet's Summary Plot: a histogram, bar chart or pie chart whose bars are the sums of a numeric
+	/// list.
+	Summary {
+		/// The list on x, with the bins and the window of the sums.
+		plot: PlotSpec,
+		/// The summary list.
+		list: String,
+	},
 	/// Analyze ▸ Regression ▸ Show …: a fit of the scatter plot of `x` and `y`, with the equation and r² the
 	/// statistics command gave. Fits add up, as in TI; the same fit again replaces its own.
 	Regression {
@@ -1282,6 +1292,10 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					.and_then(|a| ns.text(a, "ScaleMode"))
 					.and_then(|t| HistogramScale::ALL.get(t.trim().parse::<usize>().ok()?).copied())
 					.unwrap_or_default(),
+				summary: ns
+					.text(p, "FreqAttr")
+					.map(|t| t.trim().to_owned())
+					.filter(|t| crate::sym::valid_name(t)),
 				extended: ns.text(p, "WhiskerType").is_some_and(|t| t.trim() == "0"),
 				// TI also writes 1 on pages in alphabetical order; those have no cells.
 				sort: match ns.text(p, "sortOrder").as_deref().map(str::trim) {
@@ -1843,6 +1857,7 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error> {
 	let spec = match edit {
 		DataStatsEdit::Plot(spec) => spec,
+		DataStatsEdit::Summary { plot, list } => return summary_page(w, ns, plot, &list),
 		DataStatsEdit::Curve { curve, window } => return curve_page(w, ns, &curve, window),
 		DataStatsEdit::Bins { bins, x_range, y_range } => return set_bins(w, ns, bins, [x_range, y_range]),
 		DataStatsEdit::Window(ranges) => return set_window(w, ns, ranges),
@@ -2121,29 +2136,66 @@ fn plot_of<'a>(w: &'a mut Element, ns: &Ns) -> Option<&'a mut Element> {
 	need(graph, ns, "DG_PLOT").ok()
 }
 
+/// Adds a list to the data source, which keeps every list the page has used.
+fn add_source(root: &mut Element, ns: &Ns, v: &AxisVar) -> Result<(), Error> {
+	let src = need(root, ns, "DG_DATASRC")?;
+	let known = src.elements().any(|a| {
+		ns.child(a, "AttrName")
+			.is_some_and(|n| crate::sym::same_name(&n.text(), &v.name))
+	});
+	if !known {
+		insert(src, ns, source_entry(ns, v), &["DG_ATTRIBUTE"]);
+	} else if !v.categories.is_empty() {
+		colour_categories(src, ns, v);
+	}
+	Ok(())
+}
+
+/// Plots `plot` with the sums of `list` for bars, as [`DataStatsEdit::Summary`]: TI's plot of the list on x with the
+/// summary list on the vertical axis.
+fn summary_page(w: &mut Element, ns: &Ns, plot: PlotSpec, list: &str) -> Result<(), Error> {
+	let kind = plot.kind;
+	if !matches!(kind, PlotKind::Histogram | PlotKind::BarChart | PlotKind::PieChart) || !crate::sym::valid_name(list) {
+		return Err(invalid("a summary list needs a histogram, a bar chart or a pie chart"));
+	}
+	plot_page(w, ns, plot)?;
+	let root = need(w, ns, "DG_WIDGET")?;
+	let name = list.to_owned();
+	let categories = Vec::new();
+	add_source(root, ns, &AxisVar { name, categories })?;
+	let graph = need(root, ns, "DG_GRAPH")?;
+	let attr = attr_element(ns, "AddFreqAttr", list, ("2", "YAxis"), ("3", "FrequencyNumeric"));
+	insert(graph, ns, attr, &["right", "XAttr"]);
+	put(need(graph, ns, "DG_PLOT")?, ns, "FreqAttr", list, &["Caption"]);
+	if kind == PlotKind::PieChart {
+		return Ok(());
+	}
+	let axis = graph
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.find(|e| ns.is(e, "DG_AXIS") && e.attr("Orientation").as_deref() == Some("vertical"))
+		.ok_or_else(|| structure("Data & Statistics page without its vertical axis"))?;
+	put(axis, ns, "ScaleMode", "3", &["TicsEnabled"]);
+	put(axis, ns, "ScaleMode2", "3", &["ScaleMode"]);
+	put(axis, ns, "ScaleMode3", "5", &["ScaleMode2"]);
+	put(axis, ns, "Label", list, &["LabelMode"]);
+	Ok(())
+}
+
 /// Plots lists on the page, as [`DataStatsEdit::Plot`].
 fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	check(&spec)?;
 	let old = read(w, ns);
 	editor_states(w, ns, spec.kind);
 	let root = need(w, ns, "DG_WIDGET")?;
-	// The data source keeps every list the page has used.
-	let src = need(root, ns, "DG_DATASRC")?;
 	for v in [&spec.x, &spec.y].into_iter().flatten() {
-		let known = src.elements().any(|a| {
-			ns.child(a, "AttrName")
-				.is_some_and(|n| crate::sym::same_name(&n.text(), &v.name))
-		});
-		if !known {
-			insert(src, ns, source_entry(ns, v), &["DG_ATTRIBUTE"]);
-		} else if !v.categories.is_empty() {
-			colour_categories(src, ns, v);
-		}
+		add_source(root, ns, v)?;
 	}
 	let graph = need(root, ns, "DG_GRAPH")?;
-	remove(graph, ns, "XAttr");
-	remove(graph, ns, "YAttr");
-	remove(graph, ns, "AddAttr");
+	for old in ["XAttr", "YAttr", "AddAttr", "AddFreqAttr"] {
+		remove(graph, ns, old);
+	}
 	let categorical = spec.x.as_ref().is_some_and(|x| !x.categories.is_empty());
 	let upright = (categorical || spec.x.is_none()) && spec.y.is_some();
 	let alone = upright && !categorical;
@@ -2195,6 +2247,9 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		})
 		.collect();
 	let plot = need(graph, ns, "DG_PLOT")?;
+	if ns.text(plot, "FreqAttr").is_some_and(|t| !t.trim().is_empty()) {
+		put(plot, ns, "FreqAttr", " ", &[]);
+	}
 	let ty = need(plot, ns, "PlotType")?;
 	ty.set_attr("galileoType", &kind.galileo().to_string());
 	// TI leaves `>` unescaped here.
@@ -3021,6 +3076,45 @@ mod tests {
 			assert_eq!(dg_widget(&w), want, "{kind:?}");
 			assert_eq!(read(&w, &ns).kind(), Some(kind));
 		}
+	}
+
+	/// A dot plot of `a1`, then Add Y Summary List with `b1`: TI's histogram of the sums. Another plot takes it off.
+	#[test]
+	fn summary_plots_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let dot = include_str!("../../tests/datastats/ti-121.xml");
+		let mut w = widget(dot);
+		let sums = PlotSpec {
+			x: num("a1"),
+			y: None,
+			kind: PlotKind::Histogram,
+			x_range: Some([0.5, 12.5]),
+			y_range: Some([0.0, 1.15 * 23.0]),
+			bins: Some([1.0, 1.0, 0.0]),
+			normal: None,
+		};
+		let edit = |plot: &PlotSpec, list: &str| DataStatsEdit::Summary {
+			plot: plot.clone(),
+			list: list.into(),
+		};
+		apply(&mut w, &ns, edit(&sums, "b1")).expect("applies");
+		// TI's band fits the labels, and the page is laid out anew when it opens; TI's 1.15 × 23 is one digit lower.
+		let want = dg_widget(&widget(include_str!("../../tests/datastats/ti-122.xml")))
+			.replace(">48<", ">40<")
+			.replace("2.644999999999999E+00001", &dg_number(1.15 * 23.0));
+		assert_eq!(dg_widget(&w), want);
+		assert_eq!(read(&w, &ns).plots[0].summary.as_deref(), Some("b1"));
+		let plain = PlotSpec {
+			kind: PlotKind::Dot,
+			bins: None,
+			..sums.clone()
+		};
+		assert!(apply(&mut w, &ns, edit(&plain, "b1")).is_err() && apply(&mut w, &ns, edit(&sums, "2b")).is_err());
+		assert_eq!(dg_widget(&w), want);
+		apply(&mut w, &ns, DataStatsEdit::Plot(plain)).expect("dot plot");
+		assert_eq!(read(&w, &ns).plots[0].summary, None);
+		assert!(!dg_widget(&w).contains("AddFreqAttr"));
+		assert_eq!(read(&widget(dot), &ns).plots[0].summary, None);
 	}
 
 	/// Run 6: Residuals ▸ Show Residual Squares on m2 of page 1.3, then Hide; X-Y Line Plot keeps them.

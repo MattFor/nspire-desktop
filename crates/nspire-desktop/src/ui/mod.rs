@@ -49,6 +49,7 @@ pub mod session;
 mod sheetclip;
 mod sheetstore;
 pub mod slider;
+mod summary;
 mod surface;
 pub mod textsearch;
 pub mod threed;

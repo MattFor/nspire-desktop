@@ -73,17 +73,20 @@ pub fn quick_graph(tab: &DocTab, x: &str, y: Option<&str>) -> bool {
 /// the second, the fourth below the first; on a page of four the curve goes on a new page after it, which the second
 /// value names.
 pub fn curve_edits(tab: &DocTab, page: PageId, curve: StatCurve, window: [f64; 4]) -> (Vec<Edit>, Option<PageId>) {
+	beside(tab, page, DataStatsEdit::Curve { curve, window }, false)
+}
+
+/// The edits that make `edit` on a new Data & Statistics pane of `page`, placed as [`curve_edits`] says, or on a new
+/// page after it (`new_page`).
+pub fn beside(tab: &DocTab, page: PageId, edit: DataStatsEdit, new_page: bool) -> (Vec<Edit>, Option<PageId>) {
 	let panes = tab
 		.doc
 		.borrow()
 		.problem(page.problem)
 		.and_then(|p| p.page(page.page).map(|p| p.pane_count()))
 		.unwrap_or(1);
-	let plot = |pane| Edit::DataStats {
-		pane,
-		edit: DataStatsEdit::Curve { curve, window },
-	};
-	let layout = match panes {
+	let plot = |pane| Edit::DataStats { pane, edit };
+	let layout = match if new_page { usize::MAX } else { panes } {
 		0 | 1 => Layout::LEFT_RIGHT,
 		2 => Layout::TALL_LEFT,
 		3 => Layout::FOUR,
@@ -1492,6 +1495,19 @@ impl DataStatsView {
 		let Some(kind) = plot_type(command) else {
 			return;
 		};
+		// A plot of sums keeps its summary list while the new plot can show it.
+		let sums = {
+			let s = self.state.borrow();
+			let page = s.page.as_ref();
+			page.and_then(|p| model::summary(&s.columns, p))
+				.zip(page.and_then(|p| p.x.as_deref()))
+				.and_then(|(list, x)| model::summary_plot(&s.columns, x, &list.name, kind))
+				.filter(|e| matches!(e, DataStatsEdit::Summary { plot, .. } if plot.kind == kind))
+		};
+		if let Some(edit) = sums {
+			self.step("Plot Type", vec![edit]);
+			return;
+		}
 		let spec = self.spec_of(kind);
 		// A dot chart and a bar chart keep the split of the other.
 		let by = self.state.borrow().page.as_ref().and_then(|p| p.split.clone());
@@ -2124,7 +2140,12 @@ impl DataStatsView {
 			let w = number(0).filter(|w| *w > 0.0).ok_or(small)?;
 			let a = number(1).ok_or("Alignment must be a numeric value")?;
 			let bins = model::equal_bins(&values, w, a).ok_or(small)?;
-			let bars = model::histogram::equal(&values, bins);
+			let mut bars = model::histogram::equal(&values, bins);
+			let state = view.state.borrow();
+			if let Some(page) = &state.page {
+				bars = model::histogram::sums(bars, &state.columns, page);
+			}
+			drop(state);
 			let (x_range, y_range) = model::histogram::window(&bars, scale).ok_or(small)?;
 			let mut edits = vec![DataStatsEdit::Bins { bins, x_range, y_range }];
 			if curved {
@@ -2415,6 +2436,11 @@ impl DataStatsView {
 	/// For tests: the dots drawn, in pixels, with their fill.
 	pub fn dots(&self) -> Vec<(f64, f64, u32)> {
 		self.state.borrow().scene.dots.clone()
+	}
+
+	/// For tests: how many bars are drawn.
+	pub fn bars(&self) -> usize {
+		self.state.borrow().scene.rects.len()
 	}
 
 	/// For tests: the point at `t` (0 to 1) along the visible part of movable line `name`, in the drawing's pixels.

@@ -6,6 +6,7 @@ mod full_page;
 mod open_cell;
 mod pvalue;
 mod rows;
+mod summary;
 mod table;
 
 use super::*;
@@ -22,6 +23,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_lists_open_cell", open_cell::editor_lists_open_cell),
 	("editor_lists_context_menu", context::editor_lists_context_menu),
 	("editor_lists_full_page", full_page::editor_lists_full_page),
+	("editor_lists_summary_plot", summary::editor_lists_summary_plot),
 ];
 
 const PANE: PaneId = PaneId {

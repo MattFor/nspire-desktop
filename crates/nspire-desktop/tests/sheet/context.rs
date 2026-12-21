@@ -36,13 +36,16 @@ pub fn editor_lists_context_menu(c: &Ctx) -> Result<(), String> {
 	for (at, want) in [
 		(
 			Pos::new(1, 2),
-			"Cut, Copy, Paste | Variables, Insert Cell, Delete Cell, Fill | Resize, Quick Graph",
+			"Cut, Copy, Paste | Variables, Insert Cell, Delete Cell, Fill | Resize, Summary Plot, Quick Graph",
 		),
 		(
 			Pos::new(1, 0),
-			"Cut, Copy, Paste | Variables, Generate Sequence, Data Capture, Clear Data | Resize, Quick Graph",
+			"Cut, Copy, Paste | Variables, Generate Sequence, Data Capture, Clear Data | Resize, Summary Plot, Quick Graph",
 		),
-		(Pos::new(1, -1), "Cut, Paste | Variables | Resize, Quick Graph"),
+		(
+			Pos::new(1, -1),
+			"Cut, Paste | Variables | Resize, Summary Plot, Quick Graph",
+		),
 		(
 			Pos::new(1, -2),
 			"Cut, Copy, Paste | Insert Column, Delete Column, Move Column, Resize, Data",
