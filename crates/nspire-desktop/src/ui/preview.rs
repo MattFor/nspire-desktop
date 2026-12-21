@@ -155,7 +155,9 @@ fn spreadsheet(columns: &[nspire_tns::Column]) -> gtk::Widget {
 	}
 	let max_row = columns.iter().flat_map(|c| &c.cells).map(|c| c.row).max().unwrap_or(0);
 	for r in 1..=max_row {
-		let l = label(&r.to_string());
+		// Not `label`: it wraps, and a narrow picture breaks 10 into two lines.
+		let l = gtk::Label::new(Some(&r.to_string()));
+		l.set_xalign(0.0);
 		l.add_css_class("dim-label");
 		g.attach(&l, 0, i32::try_from(r).unwrap_or(i32::MAX), 1, 1);
 	}
