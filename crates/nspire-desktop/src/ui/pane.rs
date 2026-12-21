@@ -106,8 +106,9 @@ pub struct Inner {
 	location: RefCell<Location>,
 	ti_only: Rc<Cell<bool>>,
 	cells: RefCell<HashMap<String, NameCell>>,
-	/// A rename asked for before the list bound the row's cell.
-	pending_rename: RefCell<Option<String>>,
+	/// A rename to start once the list has bound the row's cell: the row's name, and what was typed when a new
+	/// listing interrupted it.
+	pending_rename: RefCell<Option<(String, Option<glib::GString>)>>,
 	generation: Cell<u64>,
 	refocus: Cell<bool>,
 	on_rename: RefCell<Option<RenameFn>>,
@@ -396,7 +397,7 @@ impl Pane {
 					cell.stack.set_visible_child_name("label");
 				}
 				// After the bind: a focus grab here would run inside GTK's update of the list.
-				if row.as_ref().map(|r| &r.entry.name) == p.pending_rename.borrow().as_ref() {
+				if row.as_ref().map(|r| &r.entry.name) == p.pending_rename.borrow().as_ref().map(|(name, _)| name) {
 					let weak = p.downgrade();
 					glib::idle_add_local_once(move || {
 						if let Some(p) = weak.upgrade() {
@@ -572,24 +573,28 @@ impl Pane {
 			gtk::ListScrollFlags::NONE,
 			None,
 		);
-		*self.pending_rename.borrow_mut() = Some(name.to_owned());
+		*self.pending_rename.borrow_mut() = Some((name.to_owned(), None));
 		self.try_rename();
 		true
 	}
 
 	/// Start the pending rename once the list has bound the row's cell (a frame or more after a scroll or reload).
 	fn try_rename(&self) {
-		let Some(name) = self.pending_rename.borrow().clone() else {
+		let Some((name, typed)) = self.pending_rename.borrow().clone() else {
 			return;
 		};
 		let Some(cell) = self.cells.borrow().get(&name).cloned() else {
 			return;
 		};
 		self.pending_rename.take();
-		cell.entry.set_text(&name);
+		cell.entry.set_text(typed.as_deref().unwrap_or(&name));
 		cell.editing.set(true);
 		cell.stack.set_visible_child_name("entry");
 		cell.entry.grab_focus();
+		if typed.is_some() {
+			cell.entry.set_position(-1);
+			return;
+		}
 		// Select the name without its extension, as file managers do.
 		let stem = name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len());
 		cell.entry
@@ -616,6 +621,18 @@ impl Pane {
 
 	/// Replace the rows.
 	pub fn set_rows(&self, rows: Vec<Row>) {
+		// A rename goes on in the new rows. Leaving its entry here would commit a half-typed name.
+		let renaming = self.cells.borrow().iter().find_map(|(name, cell)| {
+			cell.editing.replace(false).then(|| {
+				cell.stack.set_visible_child_name("label");
+				(name.clone(), Some(cell.entry.text()))
+			})
+		});
+		if let Some(renaming) = renaming
+			&& rows.iter().any(|r| r.entry.name == renaming.0)
+		{
+			*self.pending_rename.borrow_mut() = Some(renaming);
+		}
 		let objs: Vec<glib::BoxedAnyObject> = rows.into_iter().map(glib::BoxedAnyObject::new).collect();
 		// GTK 4.22 frees a focused row it drops and then reads it when the empty text takes the focus: a crash.
 		// The list was losing the focus anyway; a navigation gives it back below.

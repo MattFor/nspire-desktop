@@ -566,8 +566,19 @@ pub async fn rename(w: Window, pane: Pane, old: String, typed: String) {
 		dialogs::error(&w.win, &msg).await;
 		return;
 	}
-	w.load(&pane).await;
-	pane.select_names(&[new.as_str()]);
+	select_new(&w, &pane, &new).await;
+}
+
+/// List the folder `pane` shows again and select the entry `name`, which was just made there. A refresh may overtake
+/// the listing, so its rows do not count: list again, a few times at most.
+async fn select_new(w: &Window, pane: &Pane, name: &str) {
+	let loc = pane.location();
+	for _ in 0..3 {
+		if w.load(pane).await || pane.location() != loc {
+			break;
+		}
+	}
+	pane.select_names(&[name]);
 }
 
 /// New Folder: create `Folder` (numbered when taken) and start renaming it.
@@ -592,8 +603,7 @@ pub async fn new_folder(w: Window) {
 		dialogs::error(&w.win, &msg).await;
 		return;
 	}
-	w.load(&pane).await;
-	pane.select_names(&[name.as_str()]);
+	select_new(&w, &pane, &name).await;
 	pane.start_rename(&name);
 }
 

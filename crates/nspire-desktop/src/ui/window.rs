@@ -2703,11 +2703,13 @@ impl Window {
 	/// Reload a pane in the background.
 	pub fn reload(&self, pane: &Pane) {
 		let pane = pane.clone();
-		self.spawn(|w| async move { w.load(&pane).await });
+		self.spawn(|w| async move {
+			w.load(&pane).await;
+		});
 	}
 
-	/// Load what `pane` shows; returns once the rows are in.
-	pub async fn load(&self, pane: &Pane) {
+	/// Load what `pane` shows; returns once the rows are in, or `false` when a later load or a navigation overtook it.
+	pub async fn load(&self, pane: &Pane) -> bool {
 		let generation = pane.next_generation();
 		let loc = pane.location();
 		let rows = match &loc {
@@ -2782,7 +2784,7 @@ impl Window {
 			}
 		};
 		if generation != pane.generation() || loc != pane.location() {
-			return;
+			return false;
 		}
 		match rows {
 			Ok(rows) => {
@@ -2810,6 +2812,7 @@ impl Window {
 		if pane.side == Side::Handheld {
 			self.refresh_status();
 		}
+		true
 	}
 
 	fn up_a_level(&self) {

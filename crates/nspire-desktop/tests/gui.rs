@@ -410,7 +410,34 @@ fn new_folder_and_rename(c: &Ctx) -> Result<(), String> {
 	c.wait("rename to Lab", || {
 		c.docs.join("Lab").is_dir() && names_of(p).contains(&"Lab".to_owned())
 	})?;
-	check(!c.docs.join("Folder").exists(), || "old name gone".into())
+	check(!c.docs.join("Folder").exists(), || "old name gone".into())?;
+	// A refresh neither loses the rename of a new folder nor ends it with a half-typed name.
+	c.w.activate("new-folder");
+	let made = c.docs.join("Folder");
+	c.wait("a second folder", || {
+		if made.exists() {
+			c.w.activate("refresh");
+		}
+		made.exists()
+	})?;
+	c.wait("inline rename after a refresh", || p.rename_entry().is_some())?;
+	c.h.pump(200);
+	p.rename_entry().ok_or("no rename after the refresh")?.set_text("La");
+	c.w.activate("refresh");
+	c.h.pump(300);
+	c.wait("the rename goes on", || {
+		p.rename_entry().is_some_and(|e| e.text() == "La")
+	})?;
+	check(made.is_dir() && !c.docs.join("La").exists(), || {
+		"renamed by a refresh".into()
+	})?;
+	let e = p.rename_entry().ok_or("entry")?;
+	e.set_text("Lab2");
+	e.emit_activate();
+	c.wait("rename to Lab2", || c.docs.join("Lab2").is_dir())?;
+	std::fs::remove_dir(c.docs.join("Lab2")).map_err(|e| e.to_string())?;
+	c.w.activate("refresh");
+	c.wait("rows", || !names_of(p).contains(&"Lab2".to_owned()))
 }
 
 fn copy_paste_same_folder(c: &Ctx) -> Result<(), String> {
