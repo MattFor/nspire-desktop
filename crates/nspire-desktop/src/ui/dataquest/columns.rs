@@ -1,7 +1,7 @@
 //! Data ▸ Column Options, New Manual Column, New Calculated Column, New Data Set and typed cells.
 
 use nspire_doc::apps::{
-	ColumnSpec, DataColumn, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, VernierEdit, check_formula,
+	ColumnSpec, DataColumn, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, VernierEdit, check_formula, column_style,
 };
 
 use super::DataQuestView;
@@ -86,14 +86,13 @@ impl DataQuestView {
 				_ => (newest, None),
 			};
 			let calculated = target == Target::Calculated || column.is_some_and(|c| c.formula.is_some());
-			let count = run.columns.len() as i32;
+			let (colour, marker) = column_style(run.columns.len() as i32);
 			let old = column.map_or_else(
 				|| ColumnSpec {
 					name: free_name(&v.column_names(), if calculated { "Calculated" } else { "Manual" }),
 					short: if calculated { "C" } else { "M" }.into(),
-					// TI gives each new column the next colour and marker; white would not show.
-					colour: count % 13 + 1,
-					marker: count % MARKER_NAMES.len() as i32,
+					colour,
+					marker,
 					precision: if calculated { 3 } else { 2 },
 					significant: calculated,
 					..ColumnSpec::default()

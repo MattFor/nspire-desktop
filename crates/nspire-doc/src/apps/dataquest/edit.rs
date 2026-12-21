@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use nspire_math::format::AngleMode;
 
 use super::{
-	CONTROLLER, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, METER, TABLE, columns, data_world, raw_cells, stamp,
+	CONTROLLER, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, columns, data_world,
+	raw_cells, stamp,
 };
-use crate::sym::{VarKind, Variable};
+use crate::sym::{FLAG_DATAQUEST, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, invalid, structure};
 
@@ -27,6 +28,13 @@ pub enum VernierEdit {
 		graph: Option<usize>,
 		/// The range shown.
 		range: (f64, f64),
+	},
+	/// Graph ▸ Autoscale Now of an axis.
+	Autoscale {
+		/// The graph, or `None` for the horizontal axis.
+		graph: Option<usize>,
+		/// The least and the greatest reading.
+		data: (f64, f64),
 	},
 	/// Graph ▸ Select Y-axis Variables and Select Data Set: the columns a graph traces and its label.
 	Traces {
@@ -48,12 +56,12 @@ pub enum VernierEdit {
 		/// All of them, in order.
 		helpers: Vec<GraphHelper>,
 	},
-	/// Analyze ▸ Draw Prediction: the points drawn; none clears it.
+	/// Analyze ▸ Draw Prediction: the strokes drawn; none clears it.
 	Prediction {
 		/// The graph.
 		graph: usize,
-		/// The points.
-		points: Vec<(f64, f64)>,
+		/// The points of each stroke.
+		strokes: Vec<Vec<(f64, f64)>>,
 	},
 	/// Analyze ▸ Motion Match: the corners of the curve to match; none removes it.
 	Motion {
@@ -106,6 +114,7 @@ impl VernierEdit {
 			VernierEdit::Page(_) | VernierEdit::HideMeters(_) => "Options",
 			VernierEdit::Data(_) => "Settings",
 			VernierEdit::Axis { .. } | VernierEdit::Traces { .. } | VernierEdit::ShowGraphs(_) => "Graph",
+			VernierEdit::Autoscale { .. } => "Autoscale",
 			VernierEdit::Helpers { .. } | VernierEdit::Prediction { .. } | VernierEdit::Motion { .. } => "Analyze",
 			VernierEdit::Strike { struck: true, .. } => "Strike Data",
 			VernierEdit::Strike { struck: false, .. } => "Restore Data",
@@ -146,12 +155,13 @@ pub(super) fn push(e: &mut Element, ns: &Ns, new: Element) {
 	e.children.insert(end, Node::Element(new));
 }
 
-/// Puts `new` where the elements `local` were, or after the last `after`.
-fn replace(e: &mut Element, ns: &Ns, local: &str, after: &str, new: Vec<Element>) {
+/// Puts `new` where the elements `local` were, or after the last of `after`.
+fn replace(e: &mut Element, ns: &Ns, local: &str, after: &[&str], new: Vec<Element>) {
 	let is = |c: &Node, name: &str| c.as_element().is_some_and(|c| ns.is(c, name));
 	let first = e.children.iter().position(|c| is(c, local));
 	e.children.retain(|c| !is(c, local));
-	let at = first.or_else(|| e.children.iter().rposition(|c| is(c, after)).map(|i| i + 1));
+	let last = |e: &Element| e.children.iter().rposition(|c| after.iter().any(|a| is(c, a)));
+	let at = first.or_else(|| last(e).map(|i| i + 1));
 	match at {
 		Some(at) => {
 			e.children.splice(at..at, new.into_iter().map(Node::Element));
@@ -193,16 +203,42 @@ fn set_hidden(e: &mut Element, ns: &Ns, hidden: bool) -> Result<(), Error> {
 	set_text(e, ns, "mFlags", &new.to_string())
 }
 
-/// The ticks of an axis: at multiples of 1, 2 or 5 times a power of ten, at most six of them.
-fn axis_ticks((lo, hi): (f64, f64)) -> Vec<f64> {
-	let least = (hi - lo) / 5.0;
+/// The distance of the ticks for a span: 1, 2 or 5 times a power of ten, at least a fifth of it. Also that first digit.
+fn tick_step(span: f64) -> (f64, f64) {
+	let least = span / 5.0;
 	let power = 10f64.powf(least.log10().floor());
-	let step = [1.0, 2.0, 5.0, 10.0]
+	[1.0, 2.0, 5.0]
 		.into_iter()
-		.map(|m| m * power)
-		.find(|s| *s >= least * (1.0 - 1e-9))
-		.unwrap_or(10.0 * power);
-	nspire_plot::ticks(lo, hi, step)
+		.map(|m| (m * power, m))
+		.find(|s| s.0 >= least * (1.0 - 1e-9))
+		.unwrap_or((10.0 * power, 1.0))
+}
+
+/// The range and the ticks Autoscale gives readings from `lo` to `hi`: 70 to 170 with a tick each 20 for 72 to 163.4,
+/// 50 to 350 with a tick each 50 for 86 to 305, 0 to 600 with a tick each 200 for 1 to 600 **[TI]**.
+fn autoscale((lo, hi): (f64, f64)) -> ((f64, f64), Vec<f64>) {
+	let (step, digit) = tick_step(hi - lo);
+	let unit = if digit == 2.0 { step / 2.0 } else { step };
+	let (a, b) = ((lo / unit).floor() * unit, (hi / unit).ceil() * unit);
+	let ticks = (0..12).map(|i| a + f64::from(i) * step);
+	((a, b), ticks.take_while(|t| *t <= b + step * 1e-9).collect())
+}
+
+/// Sets an axis: the horizontal one, or the vertical one of `graph`.
+fn set_axis(app: &mut Element, ns: &Ns, graph: Option<usize>, range: (f64, f64), ticks: Vec<f64>) -> Result<(), Error> {
+	if !(range.0.is_finite() && range.1.is_finite() && range.0 < range.1) {
+		return Err(invalid(format!("no axis from {} to {}", range.0, range.1)));
+	}
+	let owner = match graph {
+		Some(g) => graph_mut(app, ns, g)?,
+		None => child_mut(app, ns, "graphView")?,
+	};
+	let axis = child_mut(owner, ns, "axis")?;
+	set_text(axis, ns, "rangeMin", &decimal(range.0))?;
+	set_text(axis, ns, "rangeMax", &decimal(range.1))?;
+	let tick = |v: f64| Element::with_text(&ns.name("tick"), &decimal(v));
+	replace(axis, ns, "tick", &["rangeMax"], ticks.into_iter().map(tick).collect());
+	Ok(())
 }
 
 /// The highest stamp of a problem: TI numbers the objects of all its DataQuest pages and data together.
@@ -290,7 +326,13 @@ pub(crate) fn apply(
 			if ![METER, GRAPH, TABLE].contains(&view) {
 				return Err(invalid(format!("no DataQuest view {view}")));
 			}
-			child_mut(app_mut(root, path, ns)?, ns, "view")?.set_text(&view.to_string());
+			let app = app_mut(root, path, ns)?;
+			child_mut(app, ns, "view")?.set_text(&view.to_string());
+			for (v, name) in [(METER, "mtrv"), (GRAPH, "graphView"), (TABLE, "tblv")] {
+				if let Some(e) = nth_mut(app, ns, name, 0) {
+					set_hidden(e, ns, v != view)?;
+				}
+			}
 		}
 		VernierEdit::Page(texts) => {
 			let app = app_mut(root, path, ns)?;
@@ -305,20 +347,12 @@ pub(crate) fn apply(
 			}
 		}
 		VernierEdit::Axis { graph, range } => {
-			if !(range.0.is_finite() && range.1.is_finite() && range.0 < range.1) {
-				return Err(invalid(format!("no axis from {} to {}", range.0, range.1)));
-			}
-			let app = app_mut(root, path, ns)?;
-			let owner = match graph {
-				Some(g) => graph_mut(app, ns, g)?,
-				None => child_mut(app, ns, "graphView")?,
-			};
-			let axis = child_mut(owner, ns, "axis")?;
-			set_text(axis, ns, "rangeMin", &decimal(range.0))?;
-			set_text(axis, ns, "rangeMax", &decimal(range.1))?;
-			let tick = |v: f64| Element::with_text(&ns.name("tick"), &decimal(v));
-			let ticks = axis_ticks(range).into_iter().map(tick).collect();
-			replace(axis, ns, "tick", "rangeMax", ticks);
+			let ticks = nspire_plot::ticks(range.0, range.1, tick_step(range.1 - range.0).0);
+			set_axis(app_mut(root, path, ns)?, ns, graph, range, ticks)?;
+		}
+		VernierEdit::Autoscale { graph, data } => {
+			let (range, ticks) = autoscale(data);
+			set_axis(app_mut(root, path, ns)?, ns, graph, range, ticks)?;
 		}
 		VernierEdit::Traces { graph, columns, label } => {
 			let g = graph_mut(app_mut(root, path, ns)?, ns, graph)?;
@@ -332,9 +366,9 @@ pub(crate) fn apply(
 				}
 			}
 			for name in ["examineOn", "expandMarker"] {
-				replace(g, ns, name, name, Vec::new());
+				replace(g, ns, name, &[], Vec::new());
 			}
-			replace(g, ns, "traceId", "title", new);
+			replace(g, ns, "traceId", &["title"], new);
 			set_text(g, ns, "axis/label", &label)?;
 		}
 		VernierEdit::ShowGraphs(shown) => {
@@ -360,21 +394,24 @@ pub(crate) fn apply(
 		}
 		VernierEdit::Helpers { graph, helpers } => {
 			let g = graph_mut(app_mut(root, path, ns)?, ns, graph)?;
-			let new = helpers
-				.iter()
-				.zip(stamps + 1..)
-				.map(|(h, s)| helper(ns, h, s))
-				.collect();
-			replace(g, ns, "graphHelper", "nextCommentPositionY", new);
+			let new = helpers.iter().zip(stamps + 1..).map(|(h, s)| helper(ns, h, s));
+			// An analysis this app cannot read stays in the file.
+			let old = ns.children(g, "graphHelper").enumerate();
+			let unread = old.filter(|(i, h)| *i >= MAX_COLUMNS || super::helper(h, ns).is_none());
+			let new = new.chain(unread.map(|(_, h)| h.clone())).collect();
+			replace(g, ns, "graphHelper", &["axis"], new);
 		}
-		VernierEdit::Prediction { graph, points } => {
+		VernierEdit::Prediction { graph, strokes } => {
 			let g = graph_mut(app_mut(root, path, ns)?, ns, graph)?;
-			let new = (!points.is_empty()).then(|| {
-				points.iter().fold(Element::new(&ns.name("predPoints")), |e, p| {
-					e.child_with(Element::with_text(&ns.name("point"), &pair(*p)))
-				})
-			});
-			replace(g, ns, "predPoints", "nextCommentPositionY", new.into_iter().collect());
+			let mut new = Vec::new();
+			for stroke in &strokes {
+				new.push(Element::with_text(&ns.name("predPoints"), "1"));
+				let points = stroke.iter().map(|p| Element::with_text(&ns.name("point"), &pair(*p)));
+				new.extend(points);
+			}
+			replace(g, ns, "point", &[], Vec::new());
+			// TI reads these elements in this order, and forgets the drawn points at `showMotionMatch`.
+			replace(g, ns, "predPoints", &["showMotionMatch", "motionMatchPoint"], new);
 		}
 		VernierEdit::Motion { graph, points } => {
 			let g = graph_mut(app_mut(root, path, ns)?, ns, graph)?;
@@ -383,7 +420,7 @@ pub(crate) fn apply(
 				.iter()
 				.map(|p| Element::with_text(&ns.name("motionMatchPoint"), &pair(*p)))
 				.collect();
-			replace(g, ns, "motionMatchPoint", "showMotionMatch", new);
+			replace(g, ns, "motionMatchPoint", &["showMotionMatch"], new);
 		}
 		VernierEdit::Strike { run, rows, struck } => {
 			let rows = rows.into_iter().collect();
@@ -419,7 +456,7 @@ pub(crate) fn apply(
 
 /// A drawn point.
 fn pair((x, y): (f64, f64)) -> String {
-	format!("{} {}", decimal(x), decimal(y))
+	format!("{},{}", decimal(x), decimal(y))
 }
 
 /// The problem's DataQuest controller, for writing.
@@ -461,19 +498,16 @@ fn strike_cells(text: &str, rows: &BTreeSet<usize>, struck: bool) -> String {
 		.collect()
 }
 
-/// Each column of a run is the list variable `run.column`; TI writes a struck or an empty cell as `_`. An element that
-/// already says what its cell says keeps its digits: TI stores more of them in the list than in the cell.
+/// Each column of a run is a list variable; TI writes a struck cell as `_` and an empty one as `1.*undef`. An element
+/// that already says what its cell says keeps its digits: TI stores more of them in the list than in the cell.
 pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 	let world = data_world(root);
 	let Some(r) = world.runs.iter().find(|r| r.id == Some(run)) else {
 		return Ok(());
 	};
 	let vars = crate::sym::read(root);
-	for c in &r.columns {
-		let name = format!("{}.{}", r.name, c.name).to_lowercase();
-		if !crate::sym::valid_name(&name) {
-			continue;
-		}
+	for (i, c) in r.columns.iter().enumerate() {
+		let Some(name) = r.variable(i) else { continue };
 		let old = vars.iter().find(|v| crate::sym::same_name(&v.name, &name));
 		if old.is_some_and(Variable::is_locked) {
 			return Err(invalid(format!("{name} is locked")));
@@ -481,7 +515,8 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 		let had = old.and_then(|v| super::super::list_items(&v.value)).unwrap_or_default();
 		let items: Vec<String> = (0..c.values.len())
 			.map(|i| match (c.kept(i), had.get(i)) {
-				(None, _) => "_".into(),
+				(None, _) if c.is_struck(i) => "_".into(),
+				(None, _) => "1.*undef".into(),
 				(Some(v), Some(t)) if number_of(t).is_some_and(|h| (h - v).abs() <= 5e-10) => t.trim().to_owned(),
 				(Some(v), _) => list_number(v),
 			})
@@ -490,7 +525,12 @@ pub(super) fn store_lists(root: &mut Element, run: u32) -> Result<(), Error> {
 		if old.is_some_and(|v| v.value == value) {
 			continue;
 		}
-		crate::sym::set(root, &Variable::new(&name, VarKind::List, &value))?;
+		let mut var = Variable::new(&name, VarKind::List, &value);
+		// TI drops the flag of a list with a struck element **[TI]**.
+		if !(0..c.values.len()).any(|i| c.is_struck(i)) {
+			var.flags = FLAG_DATAQUEST;
+		}
+		crate::sym::set(root, &var)?;
 	}
 	Ok(())
 }
@@ -532,6 +572,20 @@ mod tests {
 			.find(|v| v.name == name)
 			.map(|v| v.value)
 			.unwrap_or_default()
+	}
+
+	/// The ranges and ticks TI 6.3 stored for these readings.
+	#[test]
+	fn autoscales_as_ti() {
+		assert_eq!(autoscale((1.0, 600.0)), ((0.0, 600.0), vec![0.0, 200.0, 400.0, 600.0]));
+		assert_eq!(
+			autoscale((72.049, 163.399)),
+			((70.0, 170.0), vec![70.0, 90.0, 110.0, 130.0, 150.0, 170.0])
+		);
+		let ticks = vec![50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0];
+		assert_eq!(autoscale((86.0, 305.0)), ((50.0, 350.0), ticks));
+		let ticks = vec![70.0, 80.0, 90.0, 100.0, 110.0, 120.0];
+		assert_eq!(autoscale((76.324, 111.987)), ((70.0, 120.0), ticks));
 	}
 
 	/// TI 6.3 sets the first digit of each struck cell to 1 in every column of the run and writes `_` for it in the
@@ -577,7 +631,8 @@ mod tests {
 		<vst:baseId>431</vst:baseId><vst:snapToData>1</vst:snapToData><vst:graph type=\"31\"><vst:stamp>282\
 		</vst:stamp><vst:mFlags>2048</vst:mFlags><vst:title></vst:title><vst:traceId>428</vst:traceId><vst:axis>\
 		<vst:label>Temperature (°F) </vst:label><vst:rangeMin>70.000000000</vst:rangeMin>\
-		<vst:rangeMax>170.000000000</vst:rangeMax></vst:axis><vst:start>1</vst:start></vst:graph><vst:graph \
+		<vst:rangeMax>170.000000000</vst:rangeMax></vst:axis><vst:showMotionMatch>0</vst:showMotionMatch>\
+		<vst:start>1</vst:start></vst:graph><vst:graph \
 		type=\"31\"><vst:mFlags>2056</vst:mFlags><vst:title></vst:title><vst:axis><vst:label></vst:label></vst:axis>\
 		<vst:start>1</vst:start></vst:graph><vst:start>1</vst:start></vst:graphView></vst:app></wdgt></card></prob>";
 
@@ -668,24 +723,27 @@ mod tests {
 		});
 		assert_eq!(page.graphs[0].helpers, helpers);
 		let points = vec![(1.0, 2.5), (3.0, -4.0)];
-		let page = set(VernierEdit::Prediction {
-			graph: 0,
-			points: points.clone(),
-		});
-		assert_eq!(page.graphs[0].prediction, points);
+		for strokes in [vec![points.clone()], Vec::new(), vec![points.clone(), vec![(5.0, 0.0)]]] {
+			let page = set(VernierEdit::Prediction {
+				graph: 0,
+				strokes: strokes.clone(),
+			});
+			assert_eq!(page.graphs[0].prediction, strokes);
+		}
 		let page = set(VernierEdit::Motion {
 			graph: 0,
 			points: points.clone(),
 		});
 		assert_eq!(page.graphs[0].motion, points);
-		let none = set(VernierEdit::Prediction {
-			graph: 0,
-			points: Vec::new(),
-		});
-		assert_eq!(none.graphs[0].prediction, []);
-		assert!(
-			root.to_xml()
-				.contains("<vst:graphHelper type=\"36\" helperType=\"36\"><vst:stop>1</vst:stop>")
-		);
+		let xml = root.to_xml();
+		assert!(xml.contains("<vst:graphHelper type=\"36\" helperType=\"36\"><vst:stop>1</vst:stop>"));
+		// TI reads the drawings in this order only.
+		assert!(xml.contains(
+			"<vst:showMotionMatch>1</vst:showMotionMatch><vst:motionMatchPoint>1.000000000,2.500000000\
+			</vst:motionMatchPoint><vst:motionMatchPoint>3.000000000,-4.000000000</vst:motionMatchPoint>\
+			<vst:predPoints>1</vst:predPoints><vst:point>1.000000000,2.500000000</vst:point>\
+			<vst:point>3.000000000,-4.000000000</vst:point><vst:predPoints>1</vst:predPoints>\
+			<vst:point>5.000000000,0</vst:point>"
+		));
 	}
 }

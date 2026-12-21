@@ -4,7 +4,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk::glib;
-use nspire_doc::apps::{DataWorld, Replay, Run, VernierEdit};
+use gtk::prelude::*;
+use nspire_doc::apps::{DataColumn, DataWorld, Replay, Run, VernierEdit};
 
 use super::DataQuestView;
 use super::dialogs::{check, number, pick, plain_entry};
@@ -42,10 +43,19 @@ fn played_run(world: &DataWorld) -> Option<usize> {
 	world.runs.iter().position(|r| r.id == world.replay.run && holds(r))
 }
 
+/// The column of `run` that times it: the one picked, by name, or the one it was recorded over. None counts rows.
+fn base<'r>(world: &DataWorld, run: &'r Run) -> Option<&'r DataColumn> {
+	let Some(id) = world.replay.base else {
+		return run.columns.iter().find(|c| c.base);
+	};
+	let name = &world.column(id)?.1.name;
+	run.columns.iter().find(|c| c.name == *name)
+}
+
 /// When each row of `run` comes: the base column counts seconds; without one a row comes each second.
-fn due(run: &Run, base: Option<u32>) -> Vec<f64> {
+fn due(run: &Run, base: Option<&DataColumn>) -> Vec<f64> {
 	let rows = run.columns.iter().map(|c| c.values.len()).max().unwrap_or(0);
-	let Some(c) = run.columns.iter().find(|c| c.id.is_some() && c.id == base) else {
+	let Some(c) = base else {
 		return (0..rows).map(|i| i as f64).collect();
 	};
 	let (mut at, mut last) = (0.0, None);
@@ -150,7 +160,7 @@ impl DataQuestView {
 		});
 		self.playback.replace(Some(Playback {
 			run,
-			due: due(&world.runs[run], world.replay.base),
+			due: due(&world.runs[run], base(&world, &world.runs[run])),
 			shown: 1,
 			played: 0.0,
 			since: Some(Instant::now()),
@@ -160,6 +170,19 @@ impl DataQuestView {
 			world: Rc::new(cut(&world, run, 1)),
 		}));
 		self.data_changed();
+		self.player_changed();
+	}
+
+	/// The buttons of the left column and the menu follow the playback.
+	fn player_changed(&self) {
+		let (playing, paused) = (self.is_playing(), self.is_paused());
+		self.start.set_visible(!playing);
+		for b in &self.player {
+			b.set_visible(playing);
+		}
+		let [pause, _, step] = &self.player;
+		pause.set_label(if paused { "Resume" } else { "Pause" });
+		step.set_sensitive(paused);
 		self.menu_changed();
 	}
 
@@ -169,7 +192,7 @@ impl DataQuestView {
 		p.timer.remove();
 		if !self.detached.get() {
 			self.data_changed();
-			self.menu_changed();
+			self.player_changed();
 		}
 	}
 
@@ -179,7 +202,7 @@ impl DataQuestView {
 			p.played = p.position();
 			p.since = p.since.is_none().then(Instant::now);
 		}
-		self.menu_changed();
+		self.player_changed();
 	}
 
 	/// Advance One: the next row of a paused playback.
@@ -231,21 +254,25 @@ impl DataQuestView {
 		self.data_changed();
 	}
 
-	/// Replay ▸ Playback Rate.
+	/// Replay ▸ Playback Rate: the rate and Repeat.
 	pub(super) fn ask_rate(&self) {
 		self.with_window(|v, win| async move {
-			let rate = v.recorded().replay.rate;
-			let rows = vec![plain_entry("Playback Rate:", &super::analysis::plain(rate))];
+			let now = v.recorded().replay.clone();
+			let rows = vec![
+				plain_entry("Playback Rate:", &super::analysis::plain(now.rate)),
+				check("Repeat", now.repeat),
+			];
 			if let Some(got) = form(&win, "Playback Rate", rows, |t| rate_fault(&t[0])).await {
 				v.set_replay(&Replay {
-					rate: number(&got[0]).unwrap_or(rate),
+					rate: number(&got[0]).unwrap_or(now.rate),
+					repeat: !got[1].is_empty(),
 					..v.recorded().replay.clone()
 				});
 			}
 		});
 	}
 
-	/// Replay ▸ Advanced Settings: the run, the column that times it, the rate and Repeat.
+	/// Replay ▸ Advanced Settings: the run and the column that times it.
 	pub(super) fn ask_replay(&self) {
 		self.with_window(|v, win| async move {
 			let world = v.recorded();
@@ -255,17 +282,16 @@ impl DataQuestView {
 			runs.extend(world.runs.iter().map(|r| (r.name.as_str(), id(r.id))));
 			// A column stands for the one of that name in the run played.
 			let names = v.column_names();
-			let mut columns = vec![("Row Numbers", 0)];
-			columns.extend(names.iter().zip(1..).map(|(n, i)| (n.as_str(), i)));
-			let base = now.base.and_then(|b| Some(world.column(b)?.1.name.clone()));
-			let base = names.iter().position(|n| Some(n) == base.as_ref()).map_or(0, |i| i + 1);
+			let mut columns: Vec<(&str, i32)> = names.iter().map(String::as_str).zip(0..).collect();
+			columns.push(("Row Numbers", -1));
+			let shown = played_run(&world).or(world.runs.len().checked_sub(1));
+			let timed = shown.and_then(|i| base(&world, &world.runs[i]));
+			let timed = timed.and_then(|c| names.iter().position(|n| *n == c.name));
 			let rows = vec![
 				pick("Data Set:", &runs, if now.newest { 0 } else { id(now.run) }),
-				pick("Base Column:", &columns, base as i32),
-				plain_entry("Playback Rate:", &super::analysis::plain(now.rate)),
-				check("Repeat", now.repeat),
+				pick("Base Column:", &columns, timed.map_or(-1, |i| i as i32)),
 			];
-			let Some(got) = form(&win, "Advanced Replay Settings", rows, |t| rate_fault(&t[2])).await else {
+			let Some(got) = form(&win, "Advanced Replay Settings", rows, |_| Ok(())).await else {
 				return;
 			};
 			let run: u32 = got[0].parse().unwrap_or(0);
@@ -276,14 +302,17 @@ impl DataQuestView {
 				world.runs.iter().position(|r| r.id == Some(run))
 			};
 			let played = place.and_then(|i| world.runs.get(i));
-			let name = got[1].parse().ok().and_then(|i: usize| names.get(i.checked_sub(1)?));
-			let base = name.and_then(|n| played?.columns.iter().find(|c| c.name == *n)?.id);
+			let name = got[1].parse().ok().and_then(|i: usize| names.get(i));
+			let run = played.and_then(|r| r.id);
+			let base = match name {
+				Some(n) => played.and_then(|r| r.columns.iter().find(|c| c.name == *n)?.id),
+				None => run,
+			};
 			v.set_replay(&Replay {
-				run: played.and_then(|r| r.id),
+				run,
 				newest,
 				base,
-				repeat: !got[3].is_empty(),
-				rate: number(&got[2]).unwrap_or(1.0),
+				..now.clone()
 			});
 		});
 	}
@@ -316,8 +345,6 @@ fn rate_fault(text: &str) -> Result<(), (&'static str, String)> {
 
 #[cfg(test)]
 mod tests {
-	use nspire_doc::apps::DataColumn;
-
 	use super::*;
 
 	fn run(id: u32, values: &[Option<f64>]) -> Run {
@@ -335,11 +362,23 @@ mod tests {
 
 	#[test]
 	fn rows_come_at_the_times_of_the_base_column() {
-		let r = run(1, &[Some(2.0), Some(2.5), None, Some(2.0)]);
-		assert_eq!(due(&r, Some(2)), [0.0, 0.5, 0.5, 1.0]);
-		assert_eq!(due(&r, None), [0.0, 1.0, 2.0, 3.0]);
-		// A column that is gone counts rows.
-		assert_eq!(due(&r, Some(9)), [0.0, 1.0, 2.0, 3.0]);
+		let mut r = run(1, &[Some(2.0), Some(2.5), None, Some(2.0)]);
+		r.columns[0].base = true;
+		let mut world = DataWorld {
+			runs: vec![r.clone(), run(3, &[])],
+			..DataWorld::default()
+		};
+		world.runs[1].columns[0].name = "x".into();
+		let mut times = |id| {
+			world.replay.base = id;
+			due(&r, base(&world, &r))
+		};
+		assert_eq!(times(None), [0.0, 0.5, 0.5, 1.0]);
+		assert_eq!(times(Some(2)), [0.0, 0.5, 0.5, 1.0]);
+		// The run itself, a column it lacks and one that is gone count rows.
+		for id in [1, 4, 9] {
+			assert_eq!(times(Some(id)), [0.0, 1.0, 2.0, 3.0]);
+		}
 	}
 
 	#[test]

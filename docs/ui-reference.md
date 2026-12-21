@@ -3055,33 +3055,38 @@ with five decimals. After OK the fit stays drawn in black and listed in the deta
 analysis (`Fit1: Linear`, `Fit2: …`) and `Remove All`.
 
 **Strike and Restore [TI].** Dragging over the graph selects a region of x: a grey band between two lines. Data ▸
-Strike Data ▸ In Selected Region strikes the rows inside it, Outside Selected Region the other rows of the plotted
-run. Struck rows stay in the table, struck through. They leave the graph (the line runs straight from the last row
-kept to the next), every analysis and the run's lists, where they are `_`. Restore Data ▸ All Data brings back every
-row of every run. A selected region is also the range of Integral, Statistics and Curve Fit.
+Strike Data ▸ In Selected Region strikes the rows inside it, Outside Selected Region the other rows of the plotted run.
+Struck rows stay in the table, struck through. They leave the graph (the line runs straight from the last row kept to
+the next), every analysis and the run's lists, where they are `_` (an empty cell is `#UNDEF`). Restore Data ▸ All Data
+brings back every row of every run. A selected region is also the range of Integral, Statistics and Curve Fit.
 
 **Analyses on the page [TI].** Each analysis is a `vst:graphHelper` of its graph: kind, traced column, range, fold
 state, and for a fit its coefficients, `r`, `r²` and `RMSE`. The details show three digits, the box nine. `r`, `r²`
 and `RMSE` have significant digits without trailing zeros. RMSE is √SSE. Only Sinusoidal, Logistic and Proportional
 show it.
 
-**Graph settings [TI].** Examine Settings has `Position and Delta` and a box for each trace. Point Options has
-`Mark:` None, Regional or All, and `Connect Data Points`. Autoscale Settings has a choice for during and after a
-collection. Derivative Settings is the number of points of a slope (5). Window Settings refuses equal limits. All of
-them are fields of `vst:graphView`, except the derivative points (`vst:slopeoffset` of the controller).
+**Graph settings [TI].** Examine Settings has `Position and Delta` and a box for each trace. Point Options has `Mark:`
+None, Regional or All, and `Connect Data Points`. Autoscale Settings has a choice for during and after a collection.
+Derivative Settings is the number of points of a slope (5). Window Settings refuses equal limits. All of them are
+fields of `vst:graphView`, except the derivative points (`vst:slopeoffset` of the controller). Autoscale Now puts
+readings from 72 to 163.4 on an axis from 70 to 170 with a tick each 20, and 86 to 305 on 50 to 350 with a tick each
+50.
 
 **Columns and data sets [TI].** Data ▸ New Manual Column... and New Calculated Column... add a column to every data
 set. Column Options has Name (30 characters, no commas), Short Name, Units, Color, Point Marker and Displayed
 Precision; a manual column also has Generate Values (Start, End, Increment), a calculated one Expression. A new manual
 column is `Manual`, `M`, two decimals; a calculated one is `Calculated`, `C`, three significant figures. Cells of a
-manual column take typed numbers. New Data Set starts an empty `runN` with the same columns. Store Data Set does so
-only when the newest run holds data. A data set holds at most 2500 rows.
+manual column take typed numbers. New Data Set starts an empty `runN` with the same columns, each in the next colour
+and marker; the sensors and meters go over to it. Store Data Set does so only when the newest run holds data. A data
+set holds at most 2500 rows. The list of a column is `run1.temperature`; a name that starts with a digit gets `var_`
+(`run1.var_2dist`).
 
 **Replay [TI].** Experiment ▸ Replay plays a recorded run as if it were being collected. Start Playback becomes Stop
-Playback, and Pause/Resume works, while it plays. Advance One works while it is paused. Playback Rate... takes a
-number greater than 0. Advanced Settings... opens `Advanced Replay Settings`: `Data Set:` (`Most current` or a run),
-`Base Column:` (`Row Numbers` or a column), `Playback Rate:` and `Repeat`. The settings are the `vst:replay_…` fields
-of `vst:dataWorld`.
+Playback, and Pause/Resume works, while it plays. Advance One works while it is paused. Playback Rate... has `Playback
+Rate:`, a number greater than 0, and `Repeat`. Advanced Settings... opens `Advanced Replay Settings`: `Data Set:`
+(`Most current` or a run) and `Base Column:` (a column, at first Time, or `Row Numbers`). Both boxes also have Start.
+Advanced Settings, Collection Setup and Store Data Set are grey during a playback, and the collection button becomes
+Pause or Resume, with Stop and Advance One. The settings are the `vst:replay_…` fields of `vst:dataWorld`.
 
 **Send To [TI].** Lists & Spreadsheet, Data & Statistics or Graphs: a new page after this one with the run's lists.
 
@@ -3094,7 +3099,8 @@ Counting, Triggering ▸ Set Up, Enabled and Disabled, and Calibrate.
 **This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. The items
 that TI greys without a sensor stay grey. New Experiment, Events With Entry, Selected Events, Set Up Sensors and
 Configure Sensor are grey too: they only prepare a collection. In a replay by a base column, its values count as
-seconds; by row numbers, one row comes each second. Send To gives a sheet the columns of every run, Data & Statistics
+seconds; by row numbers, one row comes each second. The playback boxes have no Start button. Zoom In and Zoom Out halve
+and double the ranges exactly, where TI rounds them. Send To gives a sheet the columns of every run, Data & Statistics
 a scatter plot of Graph 1's first trace, and Graphs a scatter plot of each trace of Graph 1. Print puts each view that
 Print All Settings names on its own sheet. Undo covers every change, one step each; a playback changes nothing in the
 document.

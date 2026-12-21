@@ -52,6 +52,10 @@ pub struct Inner {
 	pub buttons: [gtk::ToggleButton; 3],
 	/// The left column.
 	side: gtk::Box,
+	/// Start Collection.
+	start: gtk::Button,
+	/// Pause, Stop and Advance One in its place while a run plays back.
+	pub player: [gtk::Button; 3],
 	/// The details of the view shown.
 	details: gtk::Box,
 	/// The graph.
@@ -141,6 +145,14 @@ impl DataQuestView {
 		start.set_margin_start(6);
 		start.set_margin_end(6);
 		side.append(&start);
+		let player = ["Pause", "Stop", "Advance One"].map(gtk::Button::with_label);
+		for b in &player {
+			b.set_margin_start(6);
+			b.set_margin_end(6);
+			b.set_visible(false);
+			side.append(b);
+		}
+		player[0].set_margin_top(6);
 		let details = gtk::Box::new(gtk::Orientation::Vertical, 4);
 		details.set_margin_start(6);
 		details.set_margin_end(6);
@@ -187,6 +199,8 @@ impl DataQuestView {
 			stack,
 			buttons,
 			side,
+			start,
+			player,
 			details,
 			area,
 			table,
@@ -215,6 +229,14 @@ impl DataQuestView {
 					&& !v.quiet.get()
 				{
 					v.set_view(view);
+				}
+			});
+		}
+		for (b, command) in v.player.iter().zip(["replay-pause", "replay-start", "replay-step"]) {
+			let weak = Rc::downgrade(&v.0);
+			b.connect_clicked(move |_| {
+				if let Some(v) = weak.upgrade().map(DataQuestView) {
+					v.menu(command);
 				}
 			});
 		}
@@ -629,16 +651,10 @@ impl DataQuestView {
 		let points = |g: usize| -> Vec<(f64, f64)> { self.traces(g).iter().flat_map(Trace::points).collect() };
 		let all: Vec<(f64, f64)> = shown.iter().flat_map(|&g| points(g)).collect();
 		let Some((x, _)) = graph::data_span(&all) else { return };
-		let mut edits = vec![VernierEdit::Axis {
-			graph: None,
-			range: graph::autoscale(x),
-		}];
+		let mut edits = vec![VernierEdit::Autoscale { graph: None, data: x }];
 		edits.extend(shown.into_iter().filter_map(|g| {
-			let (_, y) = graph::data_span(&points(g))?;
-			Some(VernierEdit::Axis {
-				graph: Some(g),
-				range: graph::autoscale(y),
-			})
+			let (_, data) = graph::data_span(&points(g))?;
+			Some(VernierEdit::Autoscale { graph: Some(g), data })
 		}));
 		self.edits("Autoscale", edits);
 	}
@@ -818,8 +834,8 @@ impl DataQuestView {
 				self.menu_changed();
 			}
 			"prediction-clear" => {
-				let points = Vec::new();
-				self.edit(VernierEdit::Prediction { graph, points });
+				let strokes = Vec::new();
+				self.edit(VernierEdit::Prediction { graph, strokes });
 			}
 			"match-remove" => {
 				let points = Vec::new();

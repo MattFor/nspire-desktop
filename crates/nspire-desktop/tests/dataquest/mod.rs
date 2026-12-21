@@ -270,8 +270,11 @@ fn dataquest_analyze(c: &Ctx) -> Result<(), String> {
 		})?;
 		run("prediction-draw");
 		drag(c, v, &[(2.0, 80.0), (4.0, 90.0), (8.0, 100.0), (15.0, 140.0)])?;
-		c.wait("prediction stored", || now().graphs[0].prediction.len() > 2)?;
+		c.wait("prediction stored", || now().graphs[0].prediction.len() == 1)?;
 		check(v.region().is_none(), || format!("{:?}", v.region()))?;
+		run("prediction-draw");
+		drag(c, v, &[(2.0, 150.0), (6.0, 140.0), (10.0, 150.0)])?;
+		c.wait("second stroke", || now().graphs[0].prediction.len() == 2)?;
 		run("match-position");
 		c.wait("match", || now().graphs[0].motion.len() > 2)?;
 		c.h.shot("dataquest-prediction.png")?;
@@ -428,33 +431,41 @@ fn dataquest_replay(c: &Ctx) -> Result<(), String> {
 		check(!v.allows("replay-pause") && !v.allows("replay-step"), || {
 			"Pause without a playback".into()
 		})?;
+		let settings = || world(&t.doc.borrow()).replay;
 		run("replay-advanced");
-		set_fields(
-			c,
-			"Advanced Replay Settings",
-			&[("Base Column:", "Time"), ("Playback Rate:", "fast"), ("Repeat", "")],
-		)?;
+		set_fields(c, "Advanced Replay Settings", &[("Base Column:", "Row Numbers")])?;
+		// The run itself stands for its rows.
+		c.wait("rows", || {
+			settings().base == settings().run && settings().base.is_some()
+		})?;
+		run("replay-advanced");
+		set_fields(c, "Advanced Replay Settings", &[("Base Column:", "Time")])?;
+		c.wait("Time", || settings().newest && settings().base == Some(1431))?;
+		run("replay-rate");
+		set_fields(c, "Playback Rate", &[("Playback Rate:", "fast"), ("Repeat", "")])?;
 		let (_, text) = c.h.dialog("Playback Rate", 20)?;
 		check(text.contains("must be a number"), || text.clone())?;
 		c.h.answer("Playback Rate", "OK")?;
-		set_fields(c, "Advanced Replay Settings", &[("Playback Rate:", "0.001")])?;
-		let settings = || world(&t.doc.borrow()).replay;
-		c.wait("settings stored", || {
-			let r = settings();
-			r.newest && r.base == Some(1431) && r.repeat && r.rate == 0.001
-		})
-		.map_err(|e| format!("{e}: {:?}", settings()))?;
+		set_fields(c, "Playback Rate", &[("Playback Rate:", "0.001")])?;
+		c.wait("rate stored", || settings().repeat && settings().rate == 0.001)
+			.map_err(|e| format!("{e}: {:?}", settings()))?;
 
 		run("replay-start");
 		c.wait("the first row", || shown() == 1)?;
 		check(v.world().runs[0].columns[0].values.len() == 20, || {
 			"the other run stays".into()
 		})?;
-		check(!v.allows("replay-step"), || "Advance One while it plays".into())?;
-		run("replay-pause");
-		check(v.is_paused(), || "not paused".into())?;
+		check(!v.allows("replay-step") && !v.allows("replay-advanced"), || {
+			"Advance One and Advanced Settings while it plays".into()
+		})?;
+		let [pause, stop, step] = &v.player;
+		check(pause.is_mapped() && !step.is_sensitive(), || "the buttons".into())?;
+		pause.emit_clicked();
+		check(v.is_paused() && pause.label().is_some_and(|l| l == "Resume"), || {
+			"not paused".into()
+		})?;
 		for _ in 0..4 {
-			run("replay-step");
+			step.emit_clicked();
 		}
 		check(shown() == 5, || format!("{} rows", shown()))?;
 		// The graph traces run1 on the page.
@@ -471,8 +482,8 @@ fn dataquest_replay(c: &Ctx) -> Result<(), String> {
 		check(v.is_playing() && shown() == 5, || {
 			"another view ends the playback".into()
 		})?;
-		run("replay-start");
-		check(!v.is_playing() && shown() == 20, || {
+		stop.emit_clicked();
+		check(!v.is_playing() && !stop.is_visible() && shown() == 20, || {
 			format!("{} rows after Stop", shown())
 		})?;
 		check(
@@ -487,7 +498,7 @@ fn dataquest_replay(c: &Ctx) -> Result<(), String> {
 		run("replay-start");
 		c.wait("half of it", || shown() > 10)?;
 		c.wait("started again", || shown() < 10)?;
-		run("store");
+		run("new-run");
 		check(!v.is_playing() && world(&t.doc.borrow()).runs.len() == 3, || {
 			"a command about the data ends the playback".into()
 		})

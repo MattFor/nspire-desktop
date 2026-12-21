@@ -1,12 +1,14 @@
 //! Data sets and columns: New Data Set, New Manual Column, New Calculated Column, Column Options and typed cells.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use nspire_math::eval::{self, Environment, Num, Value};
 use nspire_math::format::{AngleMode, CalculationMode, DisplaySettings};
 
 use super::edit::{child_mut, controller_mut, decimal, edit_run, last_stamp, object, push, set_text, store_lists};
-use super::{DataColumn, MAX_CELLS, MAX_COLUMNS, MAX_RUNS, Run, data_world, stamp};
+use super::{DataColumn, MAX_CELLS, MAX_COLUMNS, MAX_RUNS, Run, data_world, stamp, variable_name};
+use crate::sym::{VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, invalid, structure};
 
@@ -14,6 +16,10 @@ use crate::{Error, invalid, structure};
 pub const MAX_COLUMN_NAME: usize = 30;
 /// The rows TI's table takes **[TI]**.
 pub const MAX_DATA_ROWS: usize = 2500;
+/// The longest expression calculated, in bytes: a hostile file must not stop the window at each edit.
+const MAX_FORMULA: usize = 2000;
+/// The markers of a column, numbered from 0 **[TI]**.
+const MARKERS: i32 = 17;
 
 /// What Column Options sets of a column.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -70,36 +76,40 @@ fn same(a: &str, b: &str) -> bool {
 	a.to_lowercase() == b.to_lowercase()
 }
 
+/// The end of `name` at the start of `text`, if it stands there.
+fn starts(text: &str, name: &str) -> Option<usize> {
+	let mut rest = text.chars();
+	name.chars()
+		.all(|n| rest.next().is_some_and(|c| c.to_lowercase().eq(n.to_lowercase())))
+		.then(|| text.len() - rest.as_str().len())
+}
+
 /// The columns an expression names, in its order: where the name stands and the column's place. Names may hold
-/// spaces, so the longest name that fits counts.
+/// spaces, so the longest name that fits counts. Nothing in an expression over [`MAX_FORMULA`].
 fn names(formula: &str, columns: &[DataColumn]) -> Vec<(Range<usize>, usize)> {
-	let letter = |c: char| c.is_alphanumeric() || c == '_';
-	let mut order: Vec<usize> = (0..columns.len()).filter(|&i| !columns[i].name.is_empty()).collect();
-	order.sort_by_key(|&i| std::cmp::Reverse(columns[i].name.chars().count()));
 	let mut out = Vec::new();
+	if formula.len() > MAX_FORMULA {
+		return out;
+	}
+	let letter = |c: char| c.is_alphanumeric() || c == '_';
+	let length = |i: &usize| columns[*i].name.chars().count();
+	let mut order: Vec<usize> = (0..columns.len()).collect();
+	order.retain(|i| (1..=MAX_COLUMN_NAME).contains(&length(i)));
+	order.sort_by_key(|i| std::cmp::Reverse(length(i)));
 	let mut at = 0;
+	// `2Time` is a product, `aTime` another name.
+	let mut inside = false;
 	while let Some(first) = formula[at..].chars().next() {
-		// `2Time` is a product, `aTime` another name.
-		let inside = formula[..at]
-			.chars()
-			.rev()
-			.take_while(|c| letter(*c))
-			.any(|c| !c.is_ascii_digit());
 		let hit = order.iter().filter(|_| !inside).find_map(|&i| {
-			let name = &columns[i].name;
-			let end = formula[at..]
-				.char_indices()
-				.nth(name.chars().count())
-				.map_or(formula.len(), |(n, _)| at + n);
-			(same(&formula[at..end], name) && !formula[end..].starts_with(letter)).then_some((at..end, i))
+			let end = at + starts(&formula[at..], &columns[i].name)?;
+			(!formula[end..].starts_with(letter)).then_some((at..end, i))
 		});
-		match hit {
-			Some((r, i)) => {
-				at = r.end;
-				out.push((r, i));
-			}
-			None => at += first.len_utf8(),
+		let end = hit.as_ref().map_or(at + first.len_utf8(), |h| h.0.end);
+		for c in formula[at..end].chars() {
+			inside = letter(c) && (inside || !c.is_ascii_digit());
 		}
+		at = end;
+		out.extend(hit);
 	}
 	out
 }
@@ -120,6 +130,9 @@ fn rename(formula: &str, columns: &[DataColumn], f: impl Fn(usize) -> String) ->
 /// The rows an expression gives over the columns of a run; struck and empty cells are void in it.
 fn calculate(formula: &str, columns: &[DataColumn], angle: AngleMode) -> Option<Vec<Option<f64>>> {
 	const NAME: &str = "dqcol";
+	if formula.len() > MAX_FORMULA {
+		return None;
+	}
 	struct Columns<'a>(&'a [DataColumn], usize);
 	impl Environment for Columns<'_> {
 		fn variable(&self, name: &str) -> Option<Value> {
@@ -274,6 +287,30 @@ fn check_name(run: &Run, id: Option<u32>, name: &str) -> Result<(), Error> {
 	Ok(())
 }
 
+/// The colour and the marker of the `n`th column: TI counts the columns it makes and takes them in turn **[TI]**.
+pub fn column_style(n: i32) -> (i32, i32) {
+	const COLOURS: [i32; 7] = [2, 3, 12, 7, 10, 11, 1];
+	(COLOURS[n.rem_euclid(7) as usize], n.rem_euclid(MARKERS))
+}
+
+/// The meter of a column is a variable too: `meter.x`. A renamed column takes the value along.
+fn store_meter(root: &mut Element, old: Option<&str>, column: &str) -> Result<(), Error> {
+	let Some(name) = variable_name("meter", column) else {
+		return Ok(());
+	};
+	let vars = crate::sym::read(root);
+	let find = |n: &str| vars.iter().find(|v| crate::sym::same_name(&v.name, n));
+	if find(&name).is_some() {
+		return Ok(());
+	}
+	let old = old.and_then(|o| variable_name("meter", o)).and_then(|o| find(&o));
+	if let Some(v) = old {
+		crate::sym::remove(root, &v.name);
+	}
+	let value = old.map_or("0.", |v| &v.value);
+	crate::sym::set(root, &Variable::new(&name, VarKind::Number, value))
+}
+
 /// The highest number the elements `local` below `e` hold.
 fn highest(e: &Element, local: &str) -> u32 {
 	let own = if e.local_name() == local {
@@ -302,7 +339,7 @@ pub(super) fn add_column(root: &mut Element, spec: &ColumnSpec, values: &[Option
 		let Some(id) = run.id else { continue };
 		stamps += 1;
 		tracker += 1;
-		added.push(stamps);
+		added.push((run.columns.last().and_then(|c| c.id), stamps));
 		edit_run(root, id, |set, ns| {
 			push(
 				set,
@@ -343,27 +380,38 @@ pub(super) fn add_column(root: &mut Element, spec: &ColumnSpec, values: &[Option
 	if added.is_empty() {
 		return Err(structure("problem without a DataQuest data set"));
 	}
-	show_in_tables(root, &added);
-	Ok(())
+	show_in_tables(root, &added, 0);
+	store_meter(root, None, &spec.name)
 }
 
-/// Adds columns to the tables of the problem's pages: `COLUMN shown width 0 0`.
-fn show_in_tables(e: &mut Element, columns: &[u32]) {
+/// Adds columns to the tables of the problem's pages, each after its neighbour or at the end: `COLUMN shown width
+/// new 0`, where `new` is 1 for the columns of a new data set **[TI]**.
+fn show_in_tables(e: &mut Element, columns: &[(Option<u32>, u32)], new: u8) {
 	if e.local_name() == "table" {
-		let last = e
-			.children
-			.iter()
-			.rposition(|c| c.as_element().is_some_and(|c| c.local_name() == "tableinfo"));
-		if let Some((at, name)) = last.and_then(|at| Some((at, e.children[at].as_element()?.name.clone()))) {
-			let new = columns
-				.iter()
-				.map(|c| Node::Element(Element::with_text(&name, &format!("{c} 1 65 0 0"))));
-			e.children.splice(at + 1..at + 1, new.collect::<Vec<_>>());
+		let info = |c: &Node| {
+			c.as_element()
+				.filter(|c| c.local_name() == "tableinfo")
+				.map(Element::text)
+		};
+		for (neighbour, id) in columns {
+			let is_neighbour = |c: &Node| {
+				let first = info(c).and_then(|t| t.split_whitespace().next()?.parse().ok());
+				first.is_some() && first == *neighbour
+			};
+			let after = e.children.iter().position(is_neighbour);
+			let Some(at) = after.or_else(|| e.children.iter().rposition(|c| info(c).is_some())) else {
+				return;
+			};
+			let Some(name) = e.children[at].as_element().map(|c| c.name.clone()) else {
+				return;
+			};
+			let added = Element::with_text(&name, &format!("{id} 1 65 {new} 0"));
+			e.children.insert(at + 1, Node::Element(added));
 		}
 		return;
 	}
 	for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
-		show_in_tables(c, columns);
+		show_in_tables(c, columns, new);
 	}
 }
 
@@ -418,7 +466,10 @@ pub(super) fn set_columns(root: &mut Element, ids: &[u32], spec: &ColumnSpec) ->
 			Ok(())
 		})?;
 		if renamed {
-			crate::sym::remove(root, &format!("{}.{}", run.name, old.name).to_lowercase());
+			if let Some(name) = place.and_then(|i| run.variable(i)) {
+				crate::sym::remove(root, &name);
+			}
+			store_meter(root, Some(&old.name), &spec.name)?;
 		}
 		store_lists(root, run_id)?;
 		let new = DataColumn {
@@ -478,6 +529,7 @@ pub(super) fn new_run(root: &mut Element) -> Result<(), Error> {
 	let name = format!("run{}", world.runs.iter().filter_map(number).max().unwrap_or(0) + 1);
 	let mut stamps = last_stamp(root);
 	let mut tracker = highest(root, "trackerId");
+	let mut style = highest(root, "PPType") as i32;
 	let (c, ns) = controller_mut(root)?;
 	let data = child_mut(c, &ns, "dataWorld")?;
 	let last = data
@@ -500,6 +552,10 @@ pub(super) fn new_run(root: &mut Element) -> Result<(), Error> {
 		if ns.is(column, "dataColumn") {
 			renumber(column, &ns)?;
 			tracker += 1;
+			style += 1;
+			let (colour, marker) = column_style(style);
+			set_text(column, &ns, "color", &colour.to_string())?;
+			set_text(column, &ns, "PPType", &marker.to_string())?;
 			set_text(column, &ns, "trackerId", &tracker.to_string())?;
 			set_text(column, &ns, "cels", "")?;
 		}
@@ -511,19 +567,17 @@ pub(super) fn new_run(root: &mut Element) -> Result<(), Error> {
 	if ns.text(data, "replay_most_current").is_some_and(|v| v.trim() == "1") {
 		set_text(data, &ns, "replay_datasetid", &id.to_string())?;
 	}
-	follow(root, &moved);
-	let columns: Vec<u32> = moved[1..].iter().map(|m| m.1).collect();
-	show_in_tables(root, &columns);
+	let new: Vec<(Option<u32>, u32)> = moved[1..].iter().map(|m| (None, m.1)).collect();
+	// The runs have the same columns in the same order.
+	let moved = world.runs.iter().flat_map(|r| r.columns.iter().zip(&new));
+	follow(root, &moved.filter_map(|(c, n)| Some((c.id?, n.1))).collect());
+	show_in_tables(root, &new, 1);
 	store_lists(root, id)
 }
 
 /// Points the sensors and the meters of the pages at the columns of the new run.
-fn follow(e: &mut Element, moved: &[(Option<u32>, u32)]) {
-	let new = |text: &str| {
-		let old: Option<u32> = text.trim().parse().ok();
-		old.and_then(|o| moved.iter().find(|m| m.0 == Some(o)))
-			.map(|m| m.1.to_string())
-	};
+fn follow(e: &mut Element, moved: &HashMap<u32, u32>) {
+	let new = |text: &str| Some(moved.get(&text.trim().parse().ok()?)?.to_string());
 	if e.local_name() == "snsr" {
 		for c in e.children.iter_mut().filter_map(Node::as_element_mut) {
 			if c.local_name() == "col"
@@ -577,6 +631,13 @@ mod tests {
 		}
 	}
 
+	fn column(name: &str) -> DataColumn {
+		DataColumn {
+			name: name.into(),
+			..DataColumn::default()
+		}
+	}
+
 	fn list(root: &Element, name: &str) -> Option<String> {
 		crate::sym::read(root)
 			.into_iter()
@@ -599,7 +660,7 @@ mod tests {
 		assert_eq!(values(&run, 2), [Some(21.0), Some(42.0), None]);
 		assert_eq!(values(&run, 3), values(&run, 2));
 		assert_eq!((run.columns[1].manual, run.columns[2].manual), (true, false));
-		assert_eq!(list(&root, "run1.next").as_deref(), Some("{21.,42.,_}"));
+		assert_eq!(list(&root, "run1.next").as_deref(), Some("{21.,42.,1.*undef}"));
 		let run = edit(
 			&mut root,
 			VernierEdit::SetCells {
@@ -635,6 +696,39 @@ mod tests {
 		assert!(
 			root.to_xml()
 				.contains("<vst:tableinfo>431 1 65 0 0</vst:tableinfo><vst:tableinfo>432 1 65 0 0")
+		);
+	}
+
+	/// A name that is no variable name still has its list; two names that shorten to one have one list.
+	#[test]
+	fn names_lists_as_ti() {
+		let names = [
+			"Time",
+			"2dist",
+			"Both hands",
+			"time",
+			"Temperature of tea",
+			"Temperature of milk",
+		];
+		let run = Run {
+			name: "run1".into(),
+			columns: names.map(column).into(),
+			..Run::default()
+		};
+		let lists: Vec<Option<String>> = (0..7).map(|i| run.variable(i)).collect();
+		let lists: Vec<Option<&str>> = lists.iter().map(Option::as_deref).collect();
+		let tea = Some("run1.temperature_of_");
+		assert_eq!(
+			lists,
+			[
+				Some("run1.time"),
+				Some("run1.var_2dist"),
+				Some("run1.both_hands"),
+				None,
+				tea,
+				None,
+				None
+			]
 		);
 	}
 
@@ -680,11 +774,13 @@ mod tests {
 		assert!(new.columns[0].values.is_empty() && w.runs[0].columns[0].values.len() == 3);
 		let id = new.columns[0].id;
 		assert_eq!((w.sensors[0].column, w.replay.run), (id, new.id));
+		assert_eq!((new.columns[0].colour, new.columns[0].marker), column_style(1));
 		assert!(id != w.runs[0].columns[0].id && new.id != w.runs[0].id);
 		assert_eq!(list(&root, "run2.time").as_deref(), Some("{}"));
 		let xml = root.to_xml();
 		assert!(xml.contains(&format!("cstm=\"{}\"", id.unwrap())));
 		assert_eq!(xml.matches("first").count(), 1);
+		assert!(xml.contains(&format!("0 0</vst:tableinfo><vst:tableinfo>{} 1 65 1 0<", id.unwrap())));
 	}
 
 	#[test]
@@ -704,5 +800,8 @@ mod tests {
 		assert_eq!(check(Some(1), "Double+1"), Err(FormulaFault::Loop));
 		assert_eq!(check(Some(0), "Double+1"), Err(FormulaFault::Loop));
 		assert_eq!(check(None, "Time+("), Err(FormulaFault::NoList));
+		assert_eq!(check(None, "2time+time2"), Err(FormulaFault::NoList));
+		let long = format!("Time+{}", "1".repeat(200_000));
+		assert_eq!(check(None, &long), Err(FormulaFault::NoColumn));
 	}
 }

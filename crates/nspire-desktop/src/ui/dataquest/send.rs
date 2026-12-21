@@ -15,7 +15,7 @@ const SCATTERS: usize = 99;
 
 /// The list variable that holds a column, if the problem has it.
 fn list_of<'v>(vars: &'v [Variable], run: &Run, column: &DataColumn) -> Option<&'v Variable> {
-	let name = format!("{}.{}", run.name, column.name);
+	let name = run.variable(run.columns.iter().position(|c| c.id == column.id)?)?;
 	vars.iter()
 		.find(|v| v.kind == VarKind::List && same_name(&v.name, &name))
 }

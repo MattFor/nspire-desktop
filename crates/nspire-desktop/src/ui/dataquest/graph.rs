@@ -433,7 +433,9 @@ impl DataQuestView {
 			set(0.55);
 			polyline(cr, g.motion.iter().map(|p| f.at(*p)));
 			set_colour(cr, &fg, 7, 1.0);
-			polyline(cr, g.prediction.iter().map(|p| f.at(*p)));
+			for stroke in &g.prediction {
+				polyline(cr, stroke.iter().map(|p| f.at(*p)));
+			}
 		}
 		if self.tool.get() == Tool::Predict(f.graph) {
 			set_colour(cr, &fg, 7, 1.0);
@@ -650,10 +652,12 @@ impl DataQuestView {
 			};
 			match v.tool.get() {
 				Tool::Predict(graph) => {
-					let points = v.drawn.take();
-					if points.len() > 1 {
+					let stroke = v.drawn.take();
+					if stroke.len() > 1 {
 						v.tool.set(Tool::Region);
-						v.edit(VernierEdit::Prediction { graph, points });
+						let old = v.page().graphs.get(graph).map(|g| g.prediction.clone());
+						let strokes = old.into_iter().flatten().chain([stroke]).collect();
+						v.edit(VernierEdit::Prediction { graph, strokes });
 						v.menu_changed();
 					}
 				}
@@ -713,14 +717,6 @@ pub const MARK_ALL: u8 = 2;
 fn span(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
 	let (lo, hi) = values.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
 	(lo.is_finite() && hi > lo).then_some((lo, hi))
-}
-
-/// The range Autoscale gives data from `lo` to `hi`: out to the next power of ten below their distance, as TI's
-/// 0 to 600 for 1 to 600 and 70 to 170 for 71.9 to 163.4.
-pub fn autoscale((lo, hi): (f64, f64)) -> (f64, f64) {
-	let unit = 10f64.powf((hi - lo).log10().floor());
-	let (a, b) = ((lo / unit).floor() * unit, (hi / unit).ceil() * unit);
-	if b > a { (a, b) } else { (lo, hi) }
 }
 
 /// The span of the readings a graph shows, for Autoscale: horizontal and vertical.

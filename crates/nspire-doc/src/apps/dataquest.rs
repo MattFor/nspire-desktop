@@ -6,7 +6,7 @@
 mod columns;
 mod edit;
 
-pub use columns::{ColumnSpec, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, check_formula};
+pub use columns::{ColumnSpec, FormulaFault, MAX_COLUMN_NAME, MAX_DATA_ROWS, check_formula, column_style};
 pub use edit::VernierEdit;
 pub(crate) use edit::apply;
 
@@ -19,6 +19,8 @@ pub(super) mod new;
 pub const MAX_RUNS: usize = 64;
 /// See [`MAX_RUNS`].
 pub const MAX_COLUMNS: usize = 64;
+/// The columns one graph draws; each is drawn again at every change.
+const MAX_TRACES: usize = 128;
 /// See [`MAX_RUNS`].
 pub const MAX_CELLS: usize = 100_000;
 /// The most coefficients of a fit or a model read.
@@ -87,8 +89,8 @@ pub struct VernierGraph {
 	pub hidden: bool,
 	/// The analyses on it, in the order they were made.
 	pub helpers: Vec<GraphHelper>,
-	/// Analyze ▸ Draw Prediction: `vst:predPoints/vst:point`.
-	pub prediction: Vec<(f64, f64)>,
+	/// Analyze ▸ Draw Prediction: the points of each stroke, `vst:predPoints` and the `vst:point` after it **[TI]**.
+	pub prediction: Vec<Vec<(f64, f64)>>,
 	/// Analyze ▸ Motion Match: `vst:motionMatchPoint`; empty when it does not show.
 	pub motion: Vec<(f64, f64)>,
 }
@@ -175,7 +177,8 @@ pub struct Replay {
 	pub run: Option<u32>,
 	/// `vst:replay_most_current`: the newest run with data instead.
 	pub newest: bool,
-	/// `vst:replay_basecolumnid`: the column that times it; none counts rows.
+	/// `vst:replay_basecolumnid`: the column that times it; none is the run's own ([`DataColumn::base`]), and the
+	/// stamp of the run counts rows **[TI]**.
 	pub base: Option<u32>,
 	/// `vst:replay_repeat`.
 	pub repeat: bool,
@@ -207,6 +210,30 @@ pub struct Run {
 	pub columns: Vec<DataColumn>,
 }
 
+/// The variable of a column: `run1.var_2dist` for 2dist. TI writes `var_` before a digit, `_` for a space and a hyphen,
+/// and keeps 15 characters **[TI]**.
+fn variable_name(owner: &str, column: &str) -> Option<String> {
+	let column = column.trim();
+	let start = if column.starts_with(|c: char| c.is_ascii_digit()) {
+		"var_"
+	} else {
+		""
+	};
+	let legal = |c| if matches!(c, ' ' | '-') { '_' } else { c };
+	let short: String = start.chars().chain(column.chars().map(legal)).take(15).collect();
+	Some(format!("{owner}.{short}").to_lowercase()).filter(|n| crate::sym::valid_name(n))
+}
+
+impl Run {
+	/// The list variable that holds column number `column`; none when an earlier column has that variable.
+	pub fn variable(&self, column: usize) -> Option<String> {
+		let name = |c: &DataColumn| variable_name(&self.name, &c.name);
+		let own = name(self.columns.get(column)?)?;
+		let taken = self.columns[..column].iter().filter_map(name).any(|n| n == own);
+		(!taken).then_some(own)
+	}
+}
+
 /// One column of a run.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DataColumn {
@@ -228,6 +255,8 @@ pub struct DataColumn {
 	pub marker: i32,
 	/// `vst:edit`: its cells can be typed over.
 	pub manual: bool,
+	/// Whether the run was recorded over it, as over Time: bit 2 of `dataColumnFlags` **[TI]**.
+	pub base: bool,
 	/// `vst:usf`: `precision` counts significant figures, not decimals.
 	pub significant: bool,
 	/// `vst:cels`: the cells; `None` for an empty one.
@@ -372,34 +401,46 @@ fn helper(e: &Element, ns: &Ns) -> Option<GraphHelper> {
 }
 
 fn graph(g: &Element, ns: &Ns) -> VernierGraph {
-	let points = |e: &Element, local: &'static str| -> Vec<(f64, f64)> {
-		ns.children(e, local).take(MAX_CELLS).filter_map(point).collect()
-	};
+	let mut prediction: Vec<Vec<(f64, f64)>> = Vec::new();
+	for e in g.elements().take(MAX_CELLS) {
+		if ns.is(e, "predPoints") {
+			prediction.push(Vec::new());
+		} else if ns.is(e, "point")
+			&& let Some(stroke) = prediction.last_mut()
+		{
+			stroke.extend(point(e));
+		}
+	}
+	let mut examine = ns.children(g, "examineOn").map(|t| t.text().trim() != "0");
+	let mut traces: Vec<(u32, bool)> = Vec::new();
+	for t in ns.children(g, "traceId") {
+		let on = examine.next().unwrap_or(true);
+		if traces.len() == MAX_TRACES {
+			break;
+		}
+		if let Ok(id) = t.text().trim().parse()
+			&& !traces.iter().any(|t| t.0 == id)
+		{
+			traces.push((id, on));
+		}
+	}
+	// A graph that nobody drew on has a stroke without points.
+	prediction.retain(|s| !s.is_empty());
 	VernierGraph {
 		title: ns.text(g, "title").unwrap_or_default(),
 		y_axis: ns.child(g, "axis").map(|a| axis(a, ns)).unwrap_or_default(),
-		traces: ns
-			.children(g, "traceId")
-			.take(MAX_RUNS * MAX_COLUMNS)
-			.filter_map(|t| t.text().trim().parse().ok())
-			.collect(),
-		examined: ns
-			.children(g, "examineOn")
-			.take(MAX_RUNS * MAX_COLUMNS)
-			.map(|t| t.text().trim() != "0")
-			.collect(),
+		traces: traces.iter().map(|t| t.0).collect(),
+		examined: traces.iter().map(|t| t.1).collect(),
 		hidden: is_hidden(g, ns),
 		helpers: ns
 			.children(g, "graphHelper")
 			.take(MAX_COLUMNS)
 			.filter_map(|h| helper(h, ns))
 			.collect(),
-		prediction: ns
-			.child(g, "predPoints")
-			.map(|p| points(p, "point"))
-			.unwrap_or_default(),
+		prediction,
 		motion: if whole(g, ns, "showMotionMatch").is_some_and(|v| v != 0) {
-			points(g, "motionMatchPoint")
+			let points = ns.children(g, "motionMatchPoint").take(MAX_CELLS);
+			points.filter_map(point).collect()
 		} else {
 			Vec::new()
 		},
@@ -536,6 +577,10 @@ pub fn data_world(problem: &Element) -> DataWorld {
 						colour: signed(c, &ns, "color").unwrap_or(1),
 						marker: signed(c, &ns, "PPType").unwrap_or(0),
 						manual: whole(c, &ns, "edit").is_some_and(|v| v != 0),
+						base: c
+							.attr("dataColumnFlags")
+							.and_then(|f| f.trim().parse::<u32>().ok())
+							.is_some_and(|f| f & 2 != 0),
 						significant: whole(c, &ns, "usf").is_some_and(|v| v != 0),
 						values,
 						struck,

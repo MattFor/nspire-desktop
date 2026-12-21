@@ -24,7 +24,7 @@ pub(crate) use dataquest::new::new_page as new_dataquest_page;
 pub use dataquest::{
 	ColumnSpec, DataColumn, DataWorld, FormulaFault, GRAPH, GraphHelper, HelperKind, MAX_CELLS, MAX_COLUMN_NAME,
 	MAX_DATA_ROWS, METER, Replay, Run, TABLE, Vernier, VernierAxis, VernierEdit, VernierGraph, check_formula,
-	data_world,
+	column_style, data_world,
 };
 pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, NormalPdf, Plot, PlotKind,

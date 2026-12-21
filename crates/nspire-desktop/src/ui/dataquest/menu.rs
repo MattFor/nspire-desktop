@@ -236,6 +236,7 @@ pub fn enabled(v: &DataQuestView, command: &str) -> bool {
 			.flat_map(|r| &r.columns)
 			.any(|c| c.struck.contains(&true)),
 		"new-manual" | "new-calculated" | "new-run" => !v.world().runs.is_empty(),
+		"store" | "collection-setup" | "replay-advanced" if v.is_playing() => false,
 		// It keeps the newest run and starts the next one.
 		"store" => {
 			let world = v.world();
