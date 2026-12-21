@@ -6,6 +6,8 @@
 
 - Graphs: the Geometry menu draws points, lines, shapes, constructions, transformations and measurements on a Graphs
   page, in graph units. A point can sit on a graph, crossings show their coordinates, and Tangent works on a graph.
+- Graphs: sequences, differential equations with their slope field, the equation templates of lines and conics, Analyze
+  Conics, Zoom - User, texts, and pictures behind the page.
 - Graphs: View ▸ Graphing and Plane Geometry switch the page between the two views.
 - Geometry: Show Analytic Window graphs functions in the window and has the Graphs page's own tools.
 - Geometry: Actions ▸ Redefine moves a point onto another object, and Set Conditions shows or colours objects by a
@@ -18,6 +20,10 @@
   Range work.
 - The function table has a cursor and its own menu: Choose, Edit Expression, Delete Column, column widths, and `Ask` in
   the table settings. It also works beside a graph.
+- Program Editor: TI's whole menu, with Open, Import, View and Create Copy, the Draw commands and the TI-Innovator Hub
+  commands. Programs draw on a screen over the page.
+- Insert ▸ Vernier DataQuest adds a page.
+- Group joins up to four applications on a page.
 - Document Settings ▸ Make Default gives new documents your settings.
 - A right click on a document tab offers Close, Close Others, Close All, Next and Previous.
 - Screen captures can be saved as GIF and TIFF.
@@ -30,6 +36,10 @@
 - Photos are stored at the size a page takes, as in TI's software, so documents stay small.
 - A calculation can use 2 GB of memory at most, so a runaway one no longer fills the computer's memory.
 - Document Settings ▸ Restore asks before it changes the settings.
+- The points and numbers of Analyze Graph follow their graph when its function changes.
+- Programs call themselves up to 255 deep and nest blocks to any depth. Errors have TI's codes and texts.
+- Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
+- The Page Sorter draws graph and data pages and follows the current page.
 - The header of a Geometry page shows the Geometry Angle.
 - Results come closer to TI's: `solve` works factor by factor, `deSolve` gives implicit solutions, `rk23` takes TI's
   steps, and terms and factors stand in TI's order.
@@ -48,6 +58,10 @@
 - Logging out, shutting down and closing the window ask about unsaved documents and about script text that is not set
   yet.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. Before, it drew `f1` itself.
+- `solve` answers equations with decimals, and systems in Approximate mode. Before, it gave `false` or zeros. It also
+  finds every root of a cubic or quartic.
+- Strings in a program keep their quotes when TI's software stores the program again. For a program from an older
+  version, use Check Syntax & Store once.
 - Python: `store_value` and `store_list` keep very small and very large numbers, such as `1e-7`. Before, the document got
   a wrong value. `recall_value` also reads exact values, such as 1/4 and √2.
 - A slow Lua script no longer blocks the window.

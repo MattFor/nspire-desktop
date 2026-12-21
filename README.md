@@ -24,11 +24,11 @@ of TI's artwork, fonts or prose.
 
 ### What does not work yet
 
-Nspire Desktop covers about 83 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
+Nspire Desktop covers about 90 % of TI-Nspire CX CAS Student Software 6.3, counted over TI's menu items and
 weighted by use. The largest gaps:
 
-- Graphs: no sequences, differential equations, equation templates or 3D graphs.
-- Program Editor: the 278 TI-Innovator Hub items and the Draw commands are left out.
+- Graphs and Geometry: no 3D graphs, sliders or Path Plot.
+- TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.
 - Data & Statistics: no summary lists, text or shading under a function.
 - DataQuest only shows recorded runs. Question and Lua pages are partial.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
