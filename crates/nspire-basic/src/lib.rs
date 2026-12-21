@@ -9,17 +9,19 @@
 //!   the problem's variables. `Local` variables and parameters live in the interpreter; stores to other names go
 //!   to the CAS (a function may change only its locals, as in TI).
 //! - [`Io`] is what a program asks of the application: `Disp` lines, the `Request`, `RequestStr` and `Text`
-//!   dialogs, and Break.
+//!   dialogs, the drawing screen, and Break.
 
+mod draw;
 mod error;
 mod output;
 mod parse;
 mod run;
 
+pub use draw::{Draw, Point};
 pub use error::Error;
 pub use output::{LINE_CHARS, MAX_LINES, Shown, cut, output_lines, output_tree};
-pub use parse::indent_levels;
-pub use run::{Code, Interpreter, Io, NoIo, check, compile, run_entry};
+pub use parse::{Code, compile, indent_levels};
+pub use run::{Interpreter, Io, NoIo, STACK, check, run_entry};
 
 #[cfg(test)]
 mod tests;

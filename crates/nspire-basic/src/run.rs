@@ -1,11 +1,11 @@
-//! The interpreter: statements compiled to a flat list with jumps (so `Goto`, `Exit` and `Cycle` are plain
-//! jumps), run against a [`Cas`] that holds the problem's variables.
+//! The interpreter: runs compiled bodies ([`crate::compile`]) against a [`Cas`] that holds the problem's variables.
 
+use crate::draw::{self, Draw, Window};
 use crate::error::{self, Error};
-use crate::parse::{self, Kind, Stmt};
+use crate::parse::{Code, Ins, Op, compile};
 use nspire_cas::{Cas, CasError, Definition, Outcome};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
-use nspire_math::format::{DisplaySettings, format_full, format_result};
+use nspire_math::format::{CalculationMode, DisplaySettings, format_full, format_result};
 use nspire_math::{BinaryOp, BlockKind, Constant, MathNode, Number, PRODUCT, SUM};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -28,6 +28,12 @@ pub trait Io {
 	fn disp_at(&mut self, line: usize, values: &[MathNode]) {
 		let _ = line;
 		self.disp(values);
+	}
+	/// A drawing command. `false` when there is no drawing screen: TI has one on the handheld and in the handheld
+	/// view of its computer software.
+	fn draw(&mut self, what: Draw) -> bool {
+		let _ = what;
+		false
 	}
 	/// Whether the user asked for Break; checked before every statement.
 	fn interrupted(&self) -> bool {
@@ -54,19 +60,24 @@ impl Io for NoIo {
 	fn text(&mut self, _: &str) {}
 }
 
-/// TI-Innovator Hub commands: with no hub attached TI 6.3 runs them without an error and stores nothing (session
-/// S4); the app never has one (ui-reference 13.3).
+/// TI-Innovator Hub commands: with no hub attached TI 6.3 runs them without an error and stores nothing; the app
+/// never has one (ui-reference 13.3).
 const HUB: &[&str] = &["Send", "Get", "GetStr", "RefreshProbeVars"];
 
-/// Deepest chain of function and program calls before TI's `Recursion too deep`. TI 6.3 runs 101 nested calls and
-/// refuses 255 (session S4); the app stops at 64. [`MAX_STACK`] keeps the stack safe whatever the count.
-// ponytail: 64, not TI's 101, until MattFor decides; MAX_STACK makes a higher count safe.
-const MAX_DEPTH: usize = 64;
+/// Starts the engine's name for a local variable that a command works on; no variable of a document has it.
+const LOCAL: char = '\u{2}';
+
+/// Calls of one function or program that may be active at once before TI's `Recursion too deep`. [`MAX_STACK`] keeps
+/// the stack safe whatever the count.
+const MAX_CALLS: usize = 255;
+
+/// Stack of a thread that runs entries: TI's 255 active calls fit, about 40 KiB each in a debug build.
+pub const STACK: usize = 32 << 20;
 
 /// Stack that calls and nested expressions together may take before TI's `Recursion too deep`. The work after the
-/// last check (the engine on a tree up to 1000 tall) needs the rest of the CAS thread's 16 MiB; a debug build takes
-/// about 10 KiB for each level of an expression, so a call count alone cannot bound it.
-const MAX_STACK: usize = 8 << 20;
+/// last check (the engine on a tree up to 1000 tall) needs the rest of [`STACK`]; a debug build takes about 10 KiB
+/// for each level of an expression, so a call count alone cannot bound it.
+const MAX_STACK: usize = STACK - (8 << 20);
 
 /// Address of a local: how far the stack reaches now.
 fn stack_here() -> usize {
@@ -120,277 +131,6 @@ pub(crate) fn size(n: &MathNode, cap: usize) -> Option<usize> {
 	Some(cap - left)
 }
 
-#[derive(Debug, Clone)]
-enum Op {
-	Expr(MathNode),
-	Disp(Vec<MathNode>),
-	Local(Vec<String>),
-	JumpUnless(MathNode, usize),
-	Jump(usize),
-	ForInit {
-		var: String,
-		start: MathNode,
-		end: MathNode,
-		step: Option<MathNode>,
-		slot: usize,
-		exit: usize,
-	},
-	ForNext {
-		var: String,
-		slot: usize,
-		body: usize,
-	},
-	Try(usize),
-	EndTry,
-	Return(Option<MathNode>),
-	Stop,
-	ClrErr,
-	PassErr,
-	Request {
-		prompt: MathNode,
-		target: MathNode,
-		flag: Option<MathNode>,
-		status: Option<String>,
-		string: bool,
-	},
-	Text(MathNode, Option<MathNode>),
-	Wait(MathNode),
-	DispAt(Vec<MathNode>),
-	Fail(CasError),
-	Nop,
-}
-
-#[derive(Debug, Clone)]
-struct Ins {
-	line: usize,
-	/// Enclosing `Try` blocks: a jump drops the handlers its target is outside of.
-	tries: usize,
-	op: Op,
-}
-
-/// A checked program or function body, ready to run.
-#[derive(Debug, Clone)]
-pub struct Code {
-	ins: Vec<Ins>,
-	slots: usize,
-}
-
-const PATCH: usize = usize::MAX;
-
-#[derive(Default)]
-struct LoopCtx {
-	/// `Cycle` target once known, else the jumps to patch.
-	cycle: Option<usize>,
-	cycles: Vec<usize>,
-	exits: Vec<usize>,
-}
-
-#[derive(Default)]
-struct Compiler {
-	ins: Vec<Ins>,
-	tries: usize,
-	loops: Vec<LoopCtx>,
-	labels: Vec<(String, usize)>,
-	gotos: Vec<(usize, String)>,
-	slots: usize,
-}
-
-impl Compiler {
-	fn emit(&mut self, line: usize, op: Op) -> usize {
-		self.ins.push(Ins {
-			line,
-			tries: self.tries,
-			op,
-		});
-		self.ins.len() - 1
-	}
-
-	fn patch(&mut self, at: usize, to: usize) {
-		match &mut self.ins[at].op {
-			Op::Jump(t) | Op::JumpUnless(_, t) | Op::Try(t) | Op::ForInit { exit: t, .. } => *t = to,
-			_ => unreachable!("patched a jump"),
-		}
-	}
-
-	fn block(&mut self, stmts: &[Stmt]) -> Result<(), Error> {
-		stmts.iter().try_for_each(|s| self.stmt(s))
-	}
-
-	fn loop_body(&mut self, cycle: Option<usize>, body: &[Stmt]) -> Result<LoopCtx, Error> {
-		self.loops.push(LoopCtx {
-			cycle,
-			..LoopCtx::default()
-		});
-		self.block(body)?;
-		Ok(self.loops.pop().unwrap_or_default())
-	}
-
-	fn stmt(&mut self, s: &Stmt) -> Result<(), Error> {
-		let line = s.line;
-		match &s.kind {
-			Kind::Expr(n) => _ = self.emit(line, Op::Expr(n.clone())),
-			Kind::Disp(v) => _ = self.emit(line, Op::Disp(v.clone())),
-			Kind::Local(v) => _ = self.emit(line, Op::Local(v.clone())),
-			Kind::If { arms, els } => {
-				let mut ends = Vec::new();
-				for (l, cond, body) in arms {
-					let skip = self.emit(*l, Op::JumpUnless(cond.clone(), PATCH));
-					self.block(body)?;
-					ends.push(self.emit(*l, Op::Jump(PATCH)));
-					let next = self.ins.len();
-					self.patch(skip, next);
-				}
-				if let Some(b) = els {
-					self.block(b)?;
-				}
-				let end = self.ins.len();
-				ends.into_iter().for_each(|j| self.patch(j, end));
-			}
-			Kind::IfLine(cond, stmt) => {
-				let skip = self.emit(line, Op::JumpUnless(cond.clone(), PATCH));
-				self.stmt(stmt)?;
-				let end = self.ins.len();
-				self.patch(skip, end);
-			}
-			Kind::For {
-				var,
-				start,
-				end,
-				step,
-				body,
-			} => {
-				let slot = self.slots;
-				self.slots += 1;
-				let init = self.emit(
-					line,
-					Op::ForInit {
-						var: var.clone(),
-						start: start.clone(),
-						end: end.clone(),
-						step: step.clone(),
-						slot,
-						exit: PATCH,
-					},
-				);
-				let ctx = self.loop_body(None, body)?;
-				let next = self.ins.len();
-				ctx.cycles.iter().for_each(|&j| self.patch(j, next));
-				self.emit(
-					line,
-					Op::ForNext {
-						var: var.clone(),
-						slot,
-						body: init + 1,
-					},
-				);
-				let out = self.ins.len();
-				self.patch(init, out);
-				ctx.exits.iter().for_each(|&j| self.patch(j, out));
-			}
-			Kind::While(cond, body) => {
-				let top = self.ins.len();
-				let skip = self.emit(line, Op::JumpUnless(cond.clone(), PATCH));
-				let ctx = self.loop_body(Some(top), body)?;
-				self.emit(line, Op::Jump(top));
-				let out = self.ins.len();
-				self.patch(skip, out);
-				ctx.exits.iter().for_each(|&j| self.patch(j, out));
-			}
-			Kind::Loop(body) => {
-				let top = self.ins.len();
-				let ctx = self.loop_body(Some(top), body)?;
-				self.emit(line, Op::Jump(top));
-				let out = self.ins.len();
-				ctx.exits.iter().for_each(|&j| self.patch(j, out));
-			}
-			Kind::Try(body, handler) => {
-				let t = self.emit(line, Op::Try(PATCH));
-				self.tries += 1;
-				self.block(body)?;
-				self.emit(line, Op::EndTry);
-				self.tries -= 1;
-				let over = self.emit(line, Op::Jump(PATCH));
-				let h = self.ins.len();
-				self.patch(t, h);
-				self.block(handler)?;
-				let end = self.ins.len();
-				self.patch(over, end);
-			}
-			Kind::Lbl(name) => {
-				let at = self.emit(line, Op::Nop);
-				self.labels.push((name.to_lowercase(), at));
-			}
-			Kind::Goto(name) => {
-				let at = self.emit(line, Op::Jump(PATCH));
-				self.gotos.push((at, name.to_lowercase()));
-			}
-			Kind::Exit | Kind::Cycle => {
-				let at = self.emit(line, Op::Jump(PATCH));
-				let exit = matches!(s.kind, Kind::Exit);
-				let Some(ctx) = self.loops.last_mut() else {
-					return Err(Error {
-						error: CasError::ti(560),
-						line: Some(line),
-						program: None,
-					});
-				};
-				match (exit, ctx.cycle) {
-					(true, _) => ctx.exits.push(at),
-					(false, Some(top)) => self.patch(at, top),
-					(false, None) => ctx.cycles.push(at),
-				}
-			}
-			Kind::Return(v) => _ = self.emit(line, Op::Return(v.clone())),
-			Kind::Stop => _ = self.emit(line, Op::Stop),
-			Kind::ClrErr => _ = self.emit(line, Op::ClrErr),
-			Kind::PassErr => _ = self.emit(line, Op::PassErr),
-			Kind::Request {
-				prompt,
-				target,
-				flag,
-				status,
-				string,
-			} => {
-				_ = self.emit(
-					line,
-					Op::Request {
-						prompt: prompt.clone(),
-						target: target.clone(),
-						flag: flag.clone(),
-						status: status.clone(),
-						string: *string,
-					},
-				)
-			}
-			Kind::Text(p, f) => _ = self.emit(line, Op::Text(p.clone(), f.clone())),
-			Kind::Wait(t) => _ = self.emit(line, Op::Wait(t.clone())),
-			Kind::DispAt(v) => _ = self.emit(line, Op::DispAt(v.clone())),
-		}
-		Ok(())
-	}
-}
-
-/// Checks a body (the lines between `Prgm`/`Func` and its end word) and compiles it: TI's Check Syntax.
-///
-/// # Errors
-/// TI's syntax message and the line it is on.
-pub fn compile(lines: &[String]) -> Result<Code, Error> {
-	let stmts = parse::parse(lines)?;
-	let mut c = Compiler::default();
-	c.block(&stmts)?;
-	for (at, name) in std::mem::take(&mut c.gotos) {
-		match c.labels.iter().find(|(l, _)| *l == name) {
-			Some(&(_, to)) => c.patch(at, to),
-			// A missing label fails when the Goto runs.
-			None => c.ins[at].op = Op::Fail(error::INVALID_LABEL),
-		}
-	}
-	Ok(Code {
-		ins: c.ins,
-		slots: c.slots,
-	})
-}
-
 /// Why a run stopped early.
 enum Halt {
 	Error(Error),
@@ -412,6 +152,8 @@ struct Frame {
 	/// Locals and parameters by lowercase name; `None` until assigned (the name stays symbolic).
 	locals: Vec<(String, Option<MathNode>)>,
 	func: bool,
+	/// Functions and programs defined under a local name, with the engine's names for them.
+	functions: Vec<(String, String)>,
 	/// `For` end and step, per loop.
 	slots: Vec<(MathNode, MathNode)>,
 	tries: Vec<usize>,
@@ -425,6 +167,7 @@ impl Frame {
 	fn new(func: bool, slots: usize) -> Frame {
 		Frame {
 			locals: Vec::new(),
+			functions: Vec::new(),
 			func,
 			slots: vec![(MathNode::Void, MathNode::Void); slots],
 			tries: Vec::new(),
@@ -453,9 +196,14 @@ pub struct Interpreter<'a> {
 	cas: &'a mut dyn Cas,
 	io: &'a mut dyn Io,
 	settings: DisplaySettings,
-	depth: usize,
+	/// The functions and programs that run now, the outermost first.
+	calls: Vec<String>,
 	/// [`stack_here`] when the run started.
 	base: usize,
+	/// `SetWindow` of the run.
+	window: Option<Window>,
+	/// Whether the drawing screen is shown: no dialogs then, as in TI.
+	graphics: bool,
 	/// Compiled bodies by lowercase name, kept while the body is unchanged.
 	cache: HashMap<String, (Vec<String>, Rc<Code>)>,
 }
@@ -550,7 +298,7 @@ fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode
 }
 
 /// TI's Check Syntax for a `Func` or `Prgm` body: [`compile`], and a function may not hold `Request`,
-/// `RequestStr`, `Text` or `Wait` (TI 6.3 refuses them at `Define`, session S3).
+/// `RequestStr`, `Text` or `Wait` (TI 6.3 refuses them at `Define`).
 ///
 /// # Errors
 /// TI's message and the line it is on.
@@ -639,8 +387,10 @@ impl<'a> Interpreter<'a> {
 			cas,
 			io,
 			settings: *settings,
-			depth: 0,
+			calls: Vec::new(),
 			base: stack_here(),
+			window: None,
+			graphics: false,
 			cache: HashMap::new(),
 		}
 	}
@@ -694,8 +444,12 @@ impl<'a> Interpreter<'a> {
 		Ok(code)
 	}
 
-	/// Inside a library object, a name of its own library without the `library\` prefix.
+	/// The engine's name for `name`: a local function has one of its own, and inside a library object a name of its
+	/// library needs no `library\` prefix.
 	fn resolve(&self, f: &Frame, name: &str) -> String {
+		if let Some((_, own)) = f.functions.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+			return own.clone();
+		}
 		match &f.library {
 			Some(lib) if !name.contains('\\') && f.local(name).is_none() => {
 				let qualified = format!("{lib}\\{name}");
@@ -720,7 +474,7 @@ impl<'a> Interpreter<'a> {
 		if args.len() < params.len() {
 			return Err(CasError::ti(930).into());
 		}
-		if self.depth >= MAX_DEPTH {
+		if self.calls.iter().filter(|c| c.eq_ignore_ascii_case(name)).count() >= MAX_CALLS {
 			return Err(error::RECURSION.into());
 		}
 		self.room()?;
@@ -731,9 +485,15 @@ impl<'a> Interpreter<'a> {
 		for (p, a) in params.iter().zip(args) {
 			f.set_local(p, Some(a));
 		}
-		self.depth += 1;
+		self.calls.push(name.to_owned());
+		// setMode() lasts until the program or function that called it ends.
+		let settings = self.settings;
 		let r = self.exec(&code, &mut f, Some(name));
-		self.depth -= 1;
+		self.settings = settings;
+		self.calls.pop();
+		for (_, own) in std::mem::take(&mut f.functions) {
+			self.cas.delete(&own)?;
+		}
 		match r? {
 			Flow::Return(Some(v)) if func => Ok(Some(v)),
 			_ if func => f.last.map(Some).ok_or_else(|| CasError::ti(10).into()),
@@ -832,6 +592,7 @@ impl<'a> Interpreter<'a> {
 				let values = values.iter().map(|a| self.shown(f, a)).collect::<Result<Vec<_>, _>>()?;
 				self.io.disp_at(at as usize, &values);
 			}
+			Op::Draw(word, args) => self.draw(f, word, args)?,
 			Op::Local(names) => names.iter().for_each(|n| f.set_local(n, None)),
 			Op::JumpUnless(cond, to) => {
 				if !self.condition(f, cond)? {
@@ -898,6 +659,9 @@ impl<'a> Interpreter<'a> {
 				if f.func {
 					return Err(CasError::ti(450).into());
 				}
+				if self.graphics {
+					return Err(error::TEXT_IN_GRAPHICS.into());
+				}
 				let prompt = self.text_of(f, prompt)?;
 				self.io.text(&prompt);
 				self.broken()?;
@@ -909,6 +673,135 @@ impl<'a> Interpreter<'a> {
 			Op::Nop => {}
 		}
 		Ok(next)
+	}
+
+	/// The number an argument of a drawing command stands for (`√(2)` and `π` too).
+	fn real(&mut self, f: &Frame, n: &MathNode) -> Result<f64, Halt> {
+		let v = self.eval(f, n)?;
+		self.approximate(&v)
+	}
+
+	fn approximate(&mut self, v: &MathNode) -> Result<f64, Halt> {
+		let settings = DisplaySettings {
+			calculation: CalculationMode::Approximate,
+			..self.settings
+		};
+		if let Ok(x) = number(v, &settings) {
+			return Ok(x);
+		}
+		Ok(number(&self.cas.evaluate(v, &settings)?.value, &settings)?)
+	}
+
+	fn draw(&mut self, f: &Frame, word: &str, args: &[MathNode]) -> Result<(), Halt> {
+		let what = match word {
+			"drawtext" => {
+				let at = [self.real(f, &args[0])?, self.real(f, &args[1])?];
+				let values = args[2..].iter().map(|a| self.shown(f, a)).collect::<Result<_, _>>()?;
+				draw::text(&at, values, self.window)?
+			}
+			"drawpoly" | "fillpoly" => {
+				let values = args.iter().map(|a| self.eval(f, a)).collect::<Result<Vec<_>, _>>()?;
+				let numbers = |it: &mut Self, v: &[MathNode]| v.iter().map(|n| it.approximate(n)).collect();
+				let (xs, ys): (Vec<f64>, Vec<f64>) = match values.as_slice() {
+					[MathNode::List(xs), MathNode::List(ys)] => (numbers(self, xs)?, numbers(self, ys)?),
+					all => {
+						let all: Result<Vec<f64>, Halt> = numbers(self, all);
+						let all = all?;
+						let every = |from: usize| all.iter().skip(from).step_by(2).copied().collect();
+						(every(0), every(1))
+					}
+				};
+				draw::poly(word, &xs, &ys, self.window)?
+			}
+			_ => {
+				let numbers = args.iter().map(|a| self.real(f, a)).collect::<Result<Vec<_>, _>>()?;
+				draw::command(word, &numbers, &mut self.window)?
+			}
+		};
+		if !self.io.draw(what) {
+			return Err(error::DRAW_UNAVAILABLE.into());
+		}
+		self.graphics = true;
+		Ok(())
+	}
+
+	/// `setMode(mode,setting)` or a list of such pairs: what was set before, in the same form.
+	fn set_modes(&mut self, args: &[MathNode]) -> Result<MathNode, Halt> {
+		let pairs = match args {
+			[MathNode::List(pairs)] => pairs.as_slice(),
+			[_, _] => args,
+			[_] | [] => return Err(CasError::ti(930).into()),
+			_ => return Err(CasError::ti(940).into()),
+		};
+		let (pairs, []) = pairs.as_chunks::<2>() else {
+			return Err(CasError::ti(40).into());
+		};
+		let mut old = Vec::new();
+		let mut settings = self.settings;
+		for [mode, value] in pairs {
+			let number = |n| index(n, &self.settings).and_then(|m| u8::try_from(m).map_err(|_| CasError::ti(40)));
+			let (key, value) = (mode, number(value)?);
+			let mode = number(key)?;
+			let before = settings.mode(mode).ok_or(CasError::ti(40))?;
+			if !settings.set_mode(mode, value) {
+				return Err(CasError::ti(40).into());
+			}
+			old.extend([key.clone(), MathNode::int(u64::from(before))]);
+		}
+		self.settings = settings;
+		Ok(match args {
+			[_] => MathNode::List(old),
+			_ => old.swap_remove(1),
+		})
+	}
+
+	/// A command. Its names may be locals (`SortA l`, `DelVar x`): the engine gets them under a name of their own,
+	/// and what the command left there goes back.
+	fn command(&mut self, f: &mut Frame, name: &str, args: &[MathNode]) -> Result<(), Halt> {
+		let mut lent: Vec<(String, String)> = Vec::new();
+		let mut given = Vec::with_capacity(args.len());
+		for a in args {
+			given.push(match a {
+				MathNode::Symbol(s) if f.local(s).is_some() => {
+					let own = format!("{LOCAL}{}", s.to_lowercase());
+					if !lent.iter().any(|(_, o)| *o == own) {
+						lent.push((s.clone(), own.clone()));
+					}
+					MathNode::Symbol(own)
+				}
+				MathNode::Symbol(_) => a.clone(),
+				_ => self.prepare(f, a, &[], true)?,
+			});
+		}
+		let mut result = Ok(());
+		for (local, own) in &lent {
+			if let Some(Some(v)) = f.local(local) {
+				let v = Definition::Value(v.clone());
+				result = result.and_then(|()| self.cas.define(own, v, &self.settings));
+			}
+		}
+		let result = result.map_err(Halt::from).and_then(|()| {
+			self.evaluate(&MathNode::Command {
+				name: name.to_owned(),
+				args: given,
+			})
+		});
+		// The engine keeps a lock with the name, which the next local of that name would meet.
+		if name.eq_ignore_ascii_case("lock") && !lent.is_empty() {
+			self.evaluate(&MathNode::Command {
+				name: "unLock".to_owned(),
+				args: lent.iter().map(|(_, own)| MathNode::Symbol(own.clone())).collect(),
+			})?;
+		}
+		for (local, own) in lent {
+			let left = match self.cas.definition(&own) {
+				Some(Definition::Value(v)) => Some(v.clone()),
+				_ => None,
+			};
+			f.set_local(&local, left);
+			self.cas.delete(&own)?;
+		}
+		result.map(|_| ())
 	}
 
 	/// `For`: whether `v` is still within the end value (above it for a negative step).
@@ -950,6 +843,14 @@ impl<'a> Interpreter<'a> {
 		if f.func {
 			return Err(CasError::ti(450).into());
 		}
+		if self.graphics {
+			return Err(if string {
+				error::REQUESTSTR_IN_GRAPHICS
+			} else {
+				error::REQUEST_IN_GRAPHICS
+			}
+			.into());
+		}
 		let prompt = self.text_of(f, prompt)?;
 		let shows = self.shows(f, flag)?;
 		let answer = self.io.request(&prompt, string);
@@ -974,7 +875,7 @@ impl<'a> Interpreter<'a> {
 				}
 			}
 			if shows {
-				// TI 6.3 shows `Width 7` (session S3); the guide's `Request "Radius: ",r` shows `Radius: 6/2`.
+				// TI 6.3 shows `Width 7`; the guide's `Request "Radius: ",r` shows `Radius: 6/2`.
 				let gap = if prompt.ends_with(char::is_whitespace) { "" } else { " " };
 				self.io.echo(&[format!("{prompt}{gap}"), text.clone()]);
 			}
@@ -1025,19 +926,9 @@ impl<'a> Interpreter<'a> {
 					f.set_local(name, Some(v));
 					return Ok(());
 				}
-				if f.func {
-					return Err(CasError::ti(450).into());
-				}
 				// The error is at this statement's line, not the inner body's.
 				check_define(n).map_err(|e| Halt::from(e.error))?;
-				let skip = params_of(target);
-				let body = self.prepare(f, body, &skip, false)?;
-				let define = MathNode::Define {
-					access: None,
-					target: target.clone(),
-					body: Box::new(body),
-				};
-				self.evaluate(&define)?;
+				self.define(f, target, body)?;
 			}
 			MathNode::Call { name, args } if self.program(&self.resolve(f, name)).is_some() => {
 				if f.func {
@@ -1048,28 +939,40 @@ impl<'a> Interpreter<'a> {
 			}
 			MathNode::Statements(v) => v.iter().try_for_each(|s| self.statement(f, s))?,
 			MathNode::Command { name, .. } if HUB.contains(&name.as_str()) => {}
-			// Commands take names (`DelVar a`): only their other arguments see the locals.
-			MathNode::Command { name, args } => {
-				let args = args
-					.iter()
-					.map(|a| match a {
-						MathNode::Symbol(_) => Ok(a.clone()),
-						_ => self.prepare(f, a, &[], true),
-					})
-					.collect::<Result<Vec<_>, _>>()?;
-				let c = MathNode::Command {
-					name: name.clone(),
-					args,
-				};
-				self.evaluate(&c)?;
-			}
+			MathNode::Command { name, args } => self.command(f, name, args)?,
 			_ => f.last = Some(self.eval(f, n)?),
 		}
 		Ok(())
 	}
 
+	/// `Define` and the other stores to `name(…)`: a function may only define one under a local name, and what has a
+	/// local name goes with its program.
+	fn define(&mut self, f: &mut Frame, target: &MathNode, body: &MathNode) -> Result<(), Halt> {
+		let body = self.prepare(f, body, &params_of(target), false)?;
+		let mut target = target.clone();
+		match &mut target {
+			MathNode::Call { name, .. } if f.local(name).is_some() => {
+				let key = name.to_lowercase();
+				let own = format!("{LOCAL}{}{LOCAL}{key}", self.calls.len());
+				if !f.functions.iter().any(|(n, _)| *n == key) {
+					f.functions.push((key, own.clone()));
+				}
+				*name = own;
+			}
+			_ if f.func => return Err(CasError::ti(450).into()),
+			_ => {}
+		}
+		self.evaluate(&MathNode::Define {
+			access: None,
+			target: Box::new(target),
+			body: Box::new(body),
+		})?;
+		Ok(())
+	}
+
 	fn store(&mut self, f: &mut Frame, target: &MathNode, value: &MathNode) -> Result<(), Halt> {
 		match target {
+			MathNode::Call { .. } => self.define(f, target, value)?,
 			MathNode::Symbol(name) => {
 				let v = self.eval(f, value)?;
 				self.set_var(f, name, v.clone())?;
@@ -1094,8 +997,7 @@ impl<'a> Interpreter<'a> {
 				if f.func {
 					return Err(CasError::ti(450).into());
 				}
-				let skip = params_of(target);
-				let value = self.prepare(f, value, &skip, skip.is_empty())?;
+				let value = self.prepare(f, value, &[], true)?;
 				let target = match target {
 					MathNode::Index { base, indices } => MathNode::Index {
 						base: base.clone(),
@@ -1139,7 +1041,8 @@ impl<'a> Interpreter<'a> {
 		match n {
 			MathNode::Symbol(s) if !skip.iter().any(|k| k.eq_ignore_ascii_case(s)) => Ok(match f.local(s) {
 				Some(Some(v)) => v.clone(),
-				_ => MathNode::Symbol(self.resolve(f, s)),
+				Some(None) => n.clone(),
+				None => MathNode::Symbol(self.resolve(f, s)),
 			}),
 			MathNode::Call { name, args } if name.eq_ignore_ascii_case("getKey") => {
 				let wait = match args.as_slice() {
@@ -1150,6 +1053,12 @@ impl<'a> Interpreter<'a> {
 				let k = self.io.key(wait);
 				self.broken()?;
 				Ok(MathNode::Str(k))
+			}
+			MathNode::Call { name, args }
+				if expand && name.eq_ignore_ascii_case("setMode") && !self.calls.is_empty() =>
+			{
+				let args = args.iter().map(|a| self.eval(f, a)).collect::<Result<Vec<_>, _>>()?;
+				self.set_modes(&args)
 			}
 			MathNode::Call { name, args } => {
 				let name = &self.resolve(f, name);
@@ -1178,7 +1087,7 @@ impl<'a> Interpreter<'a> {
 						.iter()
 						.map(|a| Ok(self.evaluate(a)?.value))
 						.collect::<Result<Vec<_>, Halt>>()?;
-					// ponytail: a Func inside seq()/solve() runs once on the symbolic argument, not per value.
+					// A Func inside seq()/solve() runs once on the symbolic argument, not for each value.
 					return self.call(name, values).map(|v| v.unwrap_or_else(done));
 				}
 				Ok(MathNode::Call {
@@ -1192,7 +1101,7 @@ impl<'a> Interpreter<'a> {
 }
 
 /// Whether argument `i` of a built-in is a variable the call binds: the index of `seq`, Σ and Π. TI 6.3 binds
-/// Σ's but gives `d(x^p,x)` and `solve(…,x,y)` the locals' values (session S3), so other calls see the locals.
+/// Σ's but gives `d(x^p,x)` and `solve(…,x,y)` the locals' values, so other calls see the locals.
 fn binds(name: &str, i: usize) -> bool {
 	i == 1 && (name.eq_ignore_ascii_case("seq") || [SUM, PRODUCT].contains(&name))
 }

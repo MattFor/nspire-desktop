@@ -1,7 +1,7 @@
-//! Behaviour from TI's reference guide and from programs entered in TI 6.3 (oracle session P), on the numeric
-//! engine (no Giac), so every case runs everywhere.
+//! Behaviour from TI's reference guide and from programs entered in TI 6.3, on the numeric engine (no Giac), so
+//! every case runs everywhere.
 
-use crate::{Io, compile, run_entry};
+use crate::{Draw, Io, STACK, compile, run_entry};
 use nspire_cas::{Cas, GiacCas};
 use nspire_math::format::DisplaySettings;
 use nspire_math::{MathNode, parse, to_linear};
@@ -13,6 +13,8 @@ struct Log {
 	texts: Vec<String>,
 	/// Keys for getKey, oldest first.
 	keys: Vec<&'static str>,
+	/// The drawing screen, when there is one.
+	screen: Option<Vec<Draw>>,
 	/// Break after this many checks.
 	break_after: Option<std::cell::Cell<usize>>,
 	/// Break once set (the desktop's flag, set with the engine's own).
@@ -53,6 +55,15 @@ impl Io for Log {
 		}
 	}
 
+	fn draw(&mut self, what: Draw) -> bool {
+		let on = self.screen.is_some();
+		self.screen.get_or_insert_default().push(what);
+		if !on {
+			self.screen = None;
+		}
+		on
+	}
+
 	fn interrupted(&self) -> bool {
 		if self
 			.stop
@@ -89,8 +100,8 @@ fn define(cas: &mut GiacCas, src: &str) {
 }
 
 #[test]
-fn oracle_functions() {
-	// Oracle session P: TI 6.3 gave 1, 10, 3, 5.
+fn functions_as_ti_gives_them() {
+	// TI 6.3 gave 1, 10, 3, 5.
 	let mut c = cas();
 	define(
 		&mut c,
@@ -195,23 +206,24 @@ fn function_rules() {
 		enter(&mut c, &mut io, "cond(2)"),
 		"Error: A conditional statement did not resolve to TRUE or FALSE"
 	);
-	// On a stack as large as the desktop's CAS thread: 63 nested calls run (TI runs 101, session S4).
+	// On a stack as large as the desktop's CAS thread TI's 255 active calls run, and no more.
 	define(
 		&mut c,
 		"Define zzr(n)=Func\nIf n=0:Return 0\nReturn zzr(n-1)+1\nEndFunc",
 	);
-	let (deep, zzr) = std::thread::scope(|s| {
+	let answers = std::thread::scope(|s| {
 		std::thread::Builder::new()
-			.stack_size(16 << 20)
+			.stack_size(STACK)
 			.spawn_scoped(s, || {
 				let mut io = Log::default();
-				(enter(&mut c, &mut io, "deep(1)"), enter(&mut c, &mut io, "zzr(63)"))
+				["deep(1)", "zzr(254)", "zzr(255)"].map(|t| enter(&mut c, &mut io, t))
 			})
 			.unwrap()
 			.join()
 			.unwrap()
 	});
-	assert_eq!((deep.as_str(), zzr.as_str()), ("Error: Recursion too deep", "63"));
+	let refused = "Error: Recursion too deep";
+	assert_eq!(answers, [refused, "254", refused]);
 	assert_eq!(enter(&mut c, &mut io, "fact(10)"), "3628800");
 	assert_eq!(enter(&mut c, &mut io, "last(1)"), "2");
 	assert_eq!(enter(&mut c, &mut io, "fact(1,2)"), "Error: Too many arguments");
@@ -247,14 +259,14 @@ fn dialogs() {
 	assert_eq!(io.texts, ["bye"]);
 	assert_eq!(enter(&mut c, &mut io, "nm"), "\"Ann\"");
 	assert_eq!(enter(&mut c, &mut io, "ok"), "0");
-	// TI 6.3 echoes `Request "Width",wd` as `Width 7` (session S3).
+	// TI 6.3 echoes `Request "Width",wd` as `Width 7`.
 	let mut io = Log {
 		answers: vec![Some("7".into())],
 		..Log::default()
 	};
 	assert_eq!(enter(&mut c, &mut io, "Request \"Width\",wd"), "Done");
 	assert_eq!(io.lines, ["Width 7"]);
-	// A function may not ask: TI 6.3 refuses Wait at Define (session S3); Request, RequestStr and Text the same
+	// A function may not ask: TI 6.3 refuses Wait at Define; Request, RequestStr and Text the same
 	// way is inferred.
 	for body in [
 		"Request \"x\",x",
@@ -356,8 +368,8 @@ fn symbolic_with_giac() {
 	assert_eq!(enter(&mut c, &mut io, "dp()"), "Done");
 	assert_eq!(io.lines, ["a^2+2*a+1", "3"]);
 	assert_eq!(enter(&mut c, &mut io, "seq(sq(k),k,1,4)"), "{1,4,9,16}");
-	// Σ binds its index over a local's value; d() and solve() take the locals' values (TI 6.3, session S3:
-	// zzsm(4) 10, zzdd(2) d(9,3), zzs(4) "Argument must be a variable name"; defect row 26).
+	// Σ binds its index over a local's value; d() and solve() take the locals' values (TI 6.3:
+	// zzsm(4) 10, zzdd(2) d(9,3), zzs(4) "Argument must be a variable name").
 	define(&mut c, "Define sm(n)=Func\nLocal k\nk:=2\nReturn Σ(k,k,1,n*k)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut io, "sm(2)"), "10");
 	define(&mut c, "Define dd(p)=Func\nLocal x\nx:=3\nReturn d(x^p,x)\nEndFunc");
@@ -373,6 +385,17 @@ fn symbolic_with_giac() {
 	// An unassigned local stays a name.
 	define(&mut c, "Define su()=Func\nLocal x\nReturn solve(x+1=0,x)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut io, "su()"), "x=\u{2212}1");
+	define(
+		&mut c,
+		"Define dv()=Prgm\nLocal n\nn:=5\nDelVar n\nDisp n\nDrawLine √(2),π,1,1\nEndPrgm",
+	);
+	let mut drawn = Log {
+		screen: Some(Vec::new()),
+		..Log::default()
+	};
+	assert_eq!(enter(&mut c, &mut drawn, "dv()"), "Done");
+	assert_eq!(drawn.lines, ["n"]);
+	assert_eq!(drawn.screen, Some(vec![Draw::Line((1, 3), (1, 1))]));
 	// A long string comes back from the engine (it hung for 30 s and gave Break past about 1000 characters).
 	define(
 		&mut c,
@@ -404,7 +427,7 @@ fn library_objects_by_qualified_name() {
 
 #[test]
 fn built_in_arguments_see_locals() {
-	// Defect row 26: only the variable argument of seq(), solve() and the like binds a name; TI gives 9, 1, "he".
+	// Only the variable argument of seq(), solve() and the like binds a name; TI gives 9, 1, "he".
 	let mut c = cas();
 	define(&mut c, "Define g(a,b)=Func\nReturn max(a,b)\nEndFunc");
 	define(
@@ -440,7 +463,7 @@ fn later_arguments_of_stored_functions_see_locals() {
 
 #[test]
 fn values_end_in_low_memory() {
-	// Defect row 27: a document's program doubles a string 31 times; it ends with TI's memory error, at once.
+	// A document's program doubles a string 31 times; it ends with TI's memory error, at once.
 	let mut c = cas();
 	define(
 		&mut c,
@@ -459,7 +482,7 @@ fn values_end_in_low_memory() {
 
 #[test]
 fn break_stops_an_engine_step_at_once() {
-	// Defect row 27: Break must not wait for a long engine step (a double integral takes seconds in Giac).
+	// Break must not wait for a long engine step (a double integral takes seconds in Giac).
 	if nspire_cas::locate_giac().is_none() {
 		eprintln!("skipped: giac not installed");
 		return;
@@ -537,7 +560,7 @@ fn wait_and_dispat() {
 #[test]
 fn get_key_and_hub_commands() {
 	let mut c = cas();
-	// TI 6.3 gives "" for getKey() on the entry line (session S4).
+	// TI 6.3 gives "" for getKey() on the entry line.
 	assert_eq!(enter(&mut c, &mut Log::default(), "getKey()"), "\"\"");
 	define(
 		&mut c,
@@ -596,13 +619,13 @@ fn deep_recursion_ends_in_an_error() {
 			abs("zzb(n-1)")
 		),
 	);
-	// On a stack smaller than the CAS thread's 16 MiB: no shape may overflow it.
+	// On a smaller stack than an entry gets: no shape may overflow it.
 	std::thread::scope(|s| {
 		std::thread::Builder::new()
-			.stack_size(12 << 20)
+			.stack_size(STACK - (4 << 20))
 			.spawn_scoped(s, || {
 				let mut io = Log::default();
-				for t in ["zzw(127)", "zzv(127)"] {
+				for t in ["zzw(255)", "zzv(255)"] {
 					assert_eq!(enter(&mut c, &mut io, t), "Error: Recursion too deep", "{t}");
 				}
 				// No call: the parser takes 1000 terms, so the sum shows 990; a debug build of stable Rust has frames
@@ -610,14 +633,15 @@ fn deep_recursion_ends_in_an_error() {
 				let r = enter(&mut c, &mut io, &format!("Disp {}", sum(990)));
 				let shown = r == "Done" && io.lines.last().is_some_and(|l| l == "990");
 				assert!(shown || r.starts_with("Error: "), "{r}");
-				let all: Vec<String> = (1..=64).map(|n| enter(&mut c, &mut io, &format!("zzb({n})"))).collect();
+				let depths = (1..=256).step_by(15);
+				let all: Vec<String> = depths.map(|n| enter(&mut c, &mut io, &format!("zzb({n})"))).collect();
 				assert!(
 					all.iter()
 						.all(|r| ["190", "Error: Recursion too deep"].contains(&r.as_str())),
 					"{all:?}"
 				);
 				assert_eq!(
-					(all[0].as_str(), all[63].as_str()),
+					(all[0].as_str(), all[17].as_str()),
 					("190", "Error: Recursion too deep")
 				);
 			})
@@ -625,4 +649,144 @@ fn deep_recursion_ends_in_an_error() {
 			.join()
 			.unwrap();
 	});
+}
+
+/// Runs `body` as a program with a drawing screen; what it drew and what it showed.
+fn draws(body: &str) -> (Vec<Draw>, Vec<String>, String) {
+	let mut c = cas();
+	define(&mut c, &format!("Define p()=Prgm\n{body}\nEndPrgm"));
+	let mut io = Log {
+		screen: Some(Vec::new()),
+		..Log::default()
+	};
+	let r = enter(&mut c, &mut io, "p()");
+	(io.screen.unwrap_or_default(), io.lines, r)
+}
+
+#[test]
+fn drawing_commands_give_pixels() {
+	let (d, lines, r) = draws(
+		"Local x\nx:={10,20,30.4}\nDrawLine 1/3,1.4,10.5,−3\nFillRect 1,2,3,4\nDrawPoly x,{1,2,3}\nFillPoly 0,0,9,0,9,9\nDrawArc 1,2,30,40,0,90\nSetColor 255,0,7\nSetPen 2,3\nPlotXY 5,6,13\nDrawText 7,8,\"n=\",dim(x)\nDisp \"later\"\nClear\nClear 1,2,3,4\nUseBuffer\nPaintBuffer",
+	);
+	assert_eq!((r.as_str(), lines), ("Done", vec!["later".to_owned()]));
+	assert_eq!(
+		d,
+		[
+			Draw::Line((0, 1), (11, -3)),
+			Draw::Rect((1, 2), (3, 4), true),
+			Draw::Poly(vec![(10, 1), (20, 2), (30, 3)], false),
+			Draw::Poly(vec![(0, 0), (9, 0), (9, 9)], true),
+			Draw::Arc((1, 2), (30, 40), (0, 90), false),
+			Draw::Color(255, 0, 7),
+			Draw::Pen(2, 3),
+			Draw::Plot((5, 6), 13),
+			Draw::Text((7, 8), vec![MathNode::Str("n=".into()), MathNode::int(3)]),
+			Draw::Clear(None),
+			Draw::Clear(Some(((1, 2), (3, 4)))),
+			Draw::UseBuffer,
+			Draw::PaintBuffer,
+		]
+	);
+	// SetWindow puts the origin at the bottom left; four zeros give the pixels back.
+	let (d, ..) = draws(
+		"SetWindow 0,159,0,106\nDrawLine 0,0,159,106\nFillRect 0,0,1,2\nDrawCircle 1,1,3\nSetWindow 0,0,0,0\nDrawLine 0,0,1,1",
+	);
+	assert_eq!(
+		d,
+		[
+			Draw::Window,
+			Draw::Line((0, 212), (318, 0)),
+			Draw::Rect((0, 208), (2, 4), true),
+			Draw::Circle((2, 210), 6, false),
+			Draw::Window,
+			Draw::Line((0, 0), (1, 1)),
+		]
+	);
+}
+
+#[test]
+fn drawing_errors_have_tis_codes() {
+	for (body, code) in [
+		("Clear 1,2", 1420),
+		("DrawRect 1,1,−1,1", 1470),
+		("FillCircle 1,1,−1", 1480),
+		("PlotXY 1,1,14", 1490),
+		("SetColor 256,0,0", 1500),
+		("SetPen 1,4", 1510),
+		("SetPen 0,1", 1520),
+		("DrawPoly {1,2},{1}", 1530),
+		("SetWindow 1,0,0,1", 1540),
+		("DrawLine 3000000000,1,1,1", 1550),
+		("DrawLine \"a\",1,1,1", 210),
+		("DrawLine 1,1,1,1\nRequest \"a\",b", 1440),
+		("DrawLine 1,1,1,1\nRequestStr \"a\",b", 1450),
+		("DrawLine 1,1,1,1\nText \"a\"", 1460),
+	] {
+		let (_, lines, _) = draws(&format!("Try\n{body}\nElse\nDisp errCode\nEndTry"));
+		assert_eq!(lines, [code.to_string()], "{body}");
+	}
+	// Without a screen: TI's computer view.
+	let mut c = cas();
+	define(&mut c, "Define p()=Prgm\nDrawLine 1,1,2,2\nEndPrgm");
+	assert_eq!(
+		enter(&mut c, &mut Log::default(), "p()"),
+		"Error: Draw commands are only available on the handheld and in handheld view on desktop"
+	);
+	let e = compile(&["DrawLine 1,2,3".to_owned()]).unwrap_err();
+	assert_eq!(e.error.code(), 930);
+}
+
+#[test]
+fn set_mode_lasts_until_the_program_ends() {
+	let mut c = cas();
+	define(&mut c, "Define inner()=Prgm\nsetMode(1,16)\nDisp 1/3.\nEndPrgm");
+	define(
+		&mut c,
+		"Define outer()=Prgm\nLocal m\nm:=getMode(0)\nDisp setMode(1,17),1/3.\ninner()\nDisp 1/3.\nDisp setMode({1,4,2,2})\nDisp 1/3.,getMode(2)\nsetMode(m)\nDisp 1/3.\nEndPrgm",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "outer()"), "Done");
+	assert_eq!(
+		io.lines,
+		["7 0.333", "0.33", "0.333", "{1,17,2,1}", "0.333 2", "0.333333"]
+	);
+	assert_eq!(enter(&mut c, &mut io, "1/3."), "0.333333");
+}
+
+#[test]
+fn commands_work_on_locals() {
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define p()=Prgm\nLocal l,k,m,n\nl:={3,1,2}\nk:={7,8,9}\nm:=[[1,2][3,4]]\nn:=5\nSortA l,k\nDisp l,k\nSortD l\nDisp l\nFill n,m\nDisp m\nCopyVar l,k\nDisp k\nLock n\nn:=6\nLock n\nDisp n\nEndPrgm",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "p()"), "Done");
+	assert_eq!(io.lines, ["{1,2,3} {8,9,7}", "{3,2,1}", "[[5,5][5,5]]", "{3,2,1}", "6"]);
+	assert!(c.definitions().iter().all(|(n, _)| n == "p"), "{:?}", c.definitions());
+}
+
+#[test]
+fn functions_under_a_local_name_stay_local() {
+	// TI's Program Editor guide: a subroutine inside its program, and a function that defines one of its own.
+	let mut c = cas();
+	define(
+		&mut c,
+		"Define s1()=Prgm\nLocal s2\nDefine s2(x,y)=Prgm\nDisp x,y\nEndPrgm\nFor i,1,2,1\ns2(i,i*1000)\nEndFor\nEndPrgm",
+	);
+	define(
+		&mut c,
+		"Define f()=Func\nLocal g\nDefine g(t)=t+1\nReturn g(3)*g(1)\nEndFunc",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "s1()"), "Done");
+	assert_eq!(io.lines, ["1 1000", "2 2000"]);
+	assert_eq!(enter(&mut c, &mut io, "f()"), "8");
+	let names: Vec<String> = c.definitions().into_iter().map(|(n, _)| n).collect();
+	assert_eq!(names, ["s1", "f", "i"]);
+	define(&mut c, "Define b()=Func\nDefine g(t)=t+1\nReturn g(3)\nEndFunc");
+	assert_eq!(
+		enter(&mut c, &mut io, "b()"),
+		"Error: Invalid in a function or current expression"
+	);
 }

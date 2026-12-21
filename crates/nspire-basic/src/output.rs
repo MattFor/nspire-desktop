@@ -6,11 +6,11 @@ use crate::run::{MAX_VALUE, size};
 use nspire_math::{BinaryOp, MathNode, to_linear};
 use std::collections::VecDeque;
 
-/// The lines one history entry keeps, the newest (defect row 48: TI's own cap is not known).
+/// The lines one history entry keeps, the newest; TI's own cap is not known.
 pub const MAX_LINES: usize = 1000;
 /// About the bytes those lines may take.
 const MAX_SHOWN: usize = 1 << 20;
-/// Characters of one line the history shows; the saved tree keeps the whole line (defect row 58).
+/// Characters of one line the history shows; the saved tree keeps the whole line.
 pub const LINE_CHARS: usize = 1000;
 
 /// `text` cut to `max` characters, `…` after a cut: a label gets no more (a program's string can hold 16 MiB).
@@ -67,8 +67,8 @@ impl Shown {
 		}
 	}
 
-	/// Whether the lines are left-aligned, as TI shows and saves (`sp:left` 1) the echoes of `Request` and `Text`
-	/// (session S3). TI's rule for echoes mixed with `Disp` lines is not known: the app keeps those right-aligned.
+	/// Whether the lines are left-aligned, as TI shows and saves (`sp:left` 1) the echoes of `Request` and `Text`.
+	/// TI's rule for echoes mixed with `Disp` lines is not known: the app keeps those right-aligned.
 	pub fn left(&self) -> bool {
 		!self.plain && !self.lines.is_empty()
 	}
@@ -84,7 +84,7 @@ impl Shown {
 	/// (TI's reference guide: line 1 is the first line after the command).
 	pub fn set(&mut self, line: usize, values: &[MathNode]) {
 		self.make_plain();
-		// ponytail: a line already dropped past the caps is not shown again.
+		// A line already dropped past the caps is not shown again.
 		let Some(i) = line.saturating_sub(1).checked_sub(self.dropped) else {
 			return;
 		};
@@ -158,7 +158,7 @@ pub fn output_tree(lines: &[Vec<MathNode>], left: bool) -> Option<String> {
 	))
 }
 
-/// A value of a line as TI saves it: fractions and lists as its `0fraction` and `0list` templates (session S3), the
+/// A value of a line as TI saves it: fractions and lists as its `0fraction` and `0list` templates, the
 /// rest as linear text, which TI reads on load.
 fn value_row(v: &MathNode, refs: &mut usize) -> String {
 	let template = match v {
@@ -340,7 +340,7 @@ mod tests {
 
 	#[test]
 	fn writes_templates_as_ti_does() {
-		// `Disp 1/3,0.5,x+1,{1,2}` as TI 6.3 saved it (session S3), the thin spaces written as escapes here.
+		// `Disp 1/3,0.5,x+1,{1,2}` as TI 6.3 saved it, the thin spaces written as escapes here.
 		let ti = r#"<r2dtotree version="1"><formatManager tableSize="1" capacity="10"><formatEntry entryIndex="0" entryID="0" entryRefCnt="24" tc="1" fc="268435199" fs="11" fst="0" cc="0" fest="0" feun="0" fesub="0" fesup="0" fn0="TI-Nspire"></formatEntry></formatManager><node name="1doc"><node name="1para"><node name="1rtline"><leaf name="1word" np="1" id0="0" pp0="0"/><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="0"/><node name="0fraction" id0="0">((<node name="0el" id0="0"><leaf name="0text" np="1" id0="0" pp0="1">1</leaf></node>)/(<node name="0el" id0="0"><leaf name="0text" np="1" id0="0" pp0="1">3</leaf></node>))</node><leaf name="0text" np="1" id0="0" pp0="0"/></node><leaf name="1word" np="1" id0="0" pp0="1">THIN</leaf><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="3">0.5</leaf></node><leaf name="1word" np="1" id0="0" pp0="1">THIN</leaf><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="3">x+1</leaf></node><leaf name="1word" np="1" id0="0" pp0="1">THIN</leaf><node name="0el" flags="16" id0="0"><leaf name="0text" np="1" id0="0" pp0="0"/><node name="0list" id0="0">{<node name="0el" id0="0"><leaf name="0text" np="1" id0="0" pp0="3">1,2</leaf></node>}</node><leaf name="0text" np="1" id0="0" pp0="0"/></node><leaf name="1word" np="1" id0="0" pp0="0"><cursor index="0"/></leaf></node></node></node></r2dtotree>"#
 			.replace("THIN", "\u{2009}");
 		let p = |s| nspire_math::parse(s).unwrap();
@@ -363,7 +363,7 @@ mod tests {
 
 	#[test]
 	fn writes_echoes_as_ti_does() {
-		// `Request "Width",wd` answered 7 and `Text "hi"`, as TI 6.3 saved them (session S3, `sp:left` 1).
+		// `Request "Width",wd` answered 7 and `Text "hi"`, as TI 6.3 saved them (`sp:left` 1).
 		let head = |refs| {
 			format!(
 				r#"<r2dtotree version="1"><formatManager tableSize="1" capacity="10"><formatEntry entryIndex="0" entryID="0" entryRefCnt="{refs}" tc="1" fc="268435199" fs="11" fst="0" cc="0" fest="0" feun="0" fesub="0" fesup="0" fn0="TI-Nspire"></formatEntry></formatManager><node name="1doc"><node name="1para"><node name="1rtline">"#
@@ -393,7 +393,7 @@ mod tests {
 
 	#[test]
 	fn keeps_the_newest_lines() {
-		// Defect row 48: `For i,1,100000:Disp i` keeps the last 1000 lines, a long string the last few.
+		// `For i,1,100000:Disp i` keeps the last 1000 lines, a long string the last few.
 		let mut s = Shown::default();
 		(1..=100_000).for_each(|i| s.push(&[MathNode::int(i)]));
 		let lines = s.into_lines();

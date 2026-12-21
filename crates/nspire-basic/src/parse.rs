@@ -1,49 +1,39 @@
-//! Program text to statements: lines split at `:` and line breaks, comments dropped, blocks matched, each
-//! expression parsed by [`nspire_math::parse`]. Errors carry TI 6.3's messages and the body line they are on.
+//! Program text to instructions: lines split at `:` and line breaks, comments dropped, each expression parsed by
+//! [`nspire_math::parse`], blocks matched on a stack and compiled to jumps (so `Goto`, `Exit` and `Cycle` are plain
+//! jumps). Nothing recurses per block: a document from anyone may nest them as deep as it likes. Errors carry TI
+//! 6.3's messages and the body line they are on.
 
+use crate::draw;
 use crate::error::{self, Error};
 use nspire_cas::CasError;
 use nspire_math::MathNode;
 
-/// One statement and the body line (0-based) it starts on.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Stmt {
-	pub line: usize,
-	pub kind: Kind,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Kind {
-	/// An expression, store, `Define`, command or call.
+#[derive(Debug, Clone)]
+pub(crate) enum Op {
 	Expr(MathNode),
 	Disp(Vec<MathNode>),
 	Local(Vec<String>),
-	If {
-		/// `(line, condition, block)` for `If` and each `ElseIf`.
-		arms: Vec<(usize, MathNode, Vec<Stmt>)>,
-		els: Option<Vec<Stmt>>,
-	},
-	/// `If condition` without `Then`: the next statement only.
-	IfLine(MathNode, Box<Stmt>),
-	For {
+	JumpUnless(MathNode, usize),
+	Jump(usize),
+	ForInit {
 		var: String,
 		start: MathNode,
 		end: MathNode,
 		step: Option<MathNode>,
-		body: Vec<Stmt>,
+		slot: usize,
+		exit: usize,
 	},
-	While(MathNode, Vec<Stmt>),
-	Loop(Vec<Stmt>),
-	Try(Vec<Stmt>, Vec<Stmt>),
-	Lbl(String),
-	Goto(String),
+	ForNext {
+		var: String,
+		slot: usize,
+		body: usize,
+	},
+	Try(usize),
+	EndTry,
 	Return(Option<MathNode>),
-	Exit,
-	Cycle,
 	Stop,
 	ClrErr,
 	PassErr,
-	/// `Request` (`string` false) and `RequestStr`.
 	Request {
 		prompt: MathNode,
 		target: MathNode,
@@ -52,10 +42,27 @@ pub(crate) enum Kind {
 		string: bool,
 	},
 	Text(MathNode, Option<MathNode>),
-	/// `Wait seconds`.
 	Wait(MathNode),
-	/// `DispAt line, values…`.
 	DispAt(Vec<MathNode>),
+	/// A drawing command by its lowercase name.
+	Draw(String, Vec<MathNode>),
+	Fail(CasError),
+	Nop,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Ins {
+	pub line: usize,
+	/// Enclosing `Try` blocks: a jump drops the handlers its target is outside of.
+	pub tries: usize,
+	pub op: Op,
+}
+
+/// A checked program or function body, ready to run.
+#[derive(Debug, Clone)]
+pub struct Code {
+	pub(crate) ins: Vec<Ins>,
+	pub(crate) slots: usize,
 }
 
 /// A statement as text.
@@ -139,78 +146,101 @@ fn keyword(text: &str) -> Option<String> {
 	// `Disp(x)` and `If(` stay keywords; `text:=1` or `If2` do not.
 	let rest = text[end..].trim_start();
 	let assigned = rest.starts_with(":=") || rest.starts_with('→');
-	(WORDS.contains(&word.as_str()) && !assigned).then_some(word)
+	((WORDS.contains(&word.as_str()) || draw::arity(&word).is_some()) && !assigned).then_some(word)
 }
 
-/// The block a parser is inside, for TI's mismatch messages.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Open {
-	Top,
-	If,
-	For,
-	While,
-	Loop,
-	Try,
+/// A block the compiler is inside, with the jumps still to patch.
+enum Block {
+	/// `If … Then`: the jump past the current arm (`None` in the `Else` arm) and the jumps to the end.
+	If { skip: Option<usize>, ends: Vec<usize> },
+	/// `If condition` without `Then`: the next statement only.
+	IfLine { skip: usize },
+	For {
+		var: String,
+		init: usize,
+		slot: usize,
+		cycles: Vec<usize>,
+		exits: Vec<usize>,
+	},
+	/// `While` (with the jump of its condition) and `Loop`.
+	Loop {
+		top: usize,
+		skip: Option<usize>,
+		exits: Vec<usize>,
+	},
+	/// `Try` on a line; `over` is the jump past the handler once `Else` came.
+	Try {
+		line: usize,
+		start: usize,
+		over: Option<usize>,
+	},
 }
 
-impl Open {
-	fn end_word(self) -> &'static str {
+impl Block {
+	/// Its end word and what TI says when another one comes.
+	fn end(&self) -> (&'static str, CasError) {
 		match self {
-			Open::Top => "",
-			Open::If => "endif",
-			Open::For => "endfor",
-			Open::While => "endwhile",
-			Open::Loop => "endloop",
-			Open::Try => "endtry",
+			Block::If { .. } => ("endif", error::EXPECTED_ENDIF),
+			Block::IfLine { .. } => ("", error::BLOCK),
+			Block::For { .. } => ("endfor", error::EXPECTED_ENDFOR),
+			Block::Loop { skip: Some(_), .. } => ("endwhile", error::EXPECTED_ENDWHILE),
+			Block::Loop { skip: None, .. } => ("endloop", error::EXPECTED_ENDLOOP),
+			Block::Try { .. } => ("endtry", error::EXPECTED_ENDTRY),
 		}
 	}
-
-	fn expected(self) -> CasError {
-		match self {
-			Open::If => error::EXPECTED_ENDIF,
-			Open::For => error::EXPECTED_ENDFOR,
-			Open::While => error::EXPECTED_ENDWHILE,
-			Open::Loop => error::EXPECTED_ENDLOOP,
-			Open::Try => error::EXPECTED_ENDTRY,
-			Open::Top => error::BLOCK,
-		}
-	}
 }
 
-/// What ended a block.
-enum End {
-	/// The block's own end word.
-	Closed,
-	/// `ElseIf condition Then` inside an `If` block.
-	ElseIf(usize, MathNode),
-	/// `Else` inside an `If` or `Try` block.
-	Else,
-	/// The end of the body.
-	Eof,
-}
+/// A jump target not known yet.
+const PATCH: usize = usize::MAX;
 
-/// Blocks nested deeper than this are refused: the parser and compiler recurse per level, and a document from
-/// anyone must not overflow the stack. The limit is the app's: TI 6.3 takes 256 levels (session S4).
-const MAX_NESTING: usize = 32;
-
-struct Parser {
+struct Compiler {
 	raw: Vec<Raw>,
 	pos: usize,
-	depth: usize,
 	/// The line after the last body line, where TI's `EndPrgm`/`EndFunc` is.
 	end_line: usize,
+	ins: Vec<Ins>,
+	tries: usize,
+	blocks: Vec<Block>,
+	labels: Vec<(String, usize)>,
+	gotos: Vec<(usize, String)>,
+	slots: usize,
 }
 
-/// Parses the body lines of a `Prgm` or `Func`.
-pub(crate) fn parse(lines: &[String]) -> Result<Vec<Stmt>, Error> {
-	let mut p = Parser {
+/// Checks a body (the lines between `Prgm`/`Func` and its end word) and compiles it: TI's Check Syntax.
+///
+/// # Errors
+/// TI's syntax message and the line it is on.
+pub fn compile(lines: &[String]) -> Result<Code, Error> {
+	let mut c = Compiler {
 		raw: split(lines),
 		pos: 0,
-		depth: 0,
 		end_line: lines.len(),
+		ins: Vec::new(),
+		tries: 0,
+		blocks: Vec::new(),
+		labels: Vec::new(),
+		gotos: Vec::new(),
+		slots: 0,
 	};
-	let (body, _) = p.block(Open::Top)?;
-	Ok(body)
+	while let Some(r) = c.raw.get(c.pos) {
+		let (line, text) = (r.line, r.text.clone());
+		c.pos += 1;
+		c.statement(line, &text)?;
+	}
+	if let Some(open) = c.blocks.last() {
+		return Err(at(c.end_line, open.end().1));
+	}
+	for (at, name) in std::mem::take(&mut c.gotos) {
+		match c.labels.iter().find(|(l, _)| *l == name) {
+			Some(&(_, to)) => c.patch(at, to),
+			// A missing label fails when the Goto runs.
+			None => c.ins[at].op = Op::Fail(error::INVALID_LABEL),
+		}
+	}
+	Ok(Code {
+		ins: c.ins,
+		slots: c.slots,
+	})
 }
 
 fn at(line: usize, error: CasError) -> Error {
@@ -267,143 +297,267 @@ pub(crate) fn valid_name(s: &str) -> bool {
 		&& s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-impl Parser {
-	fn peek_word(&self) -> Option<String> {
-		self.raw.get(self.pos).and_then(|r| keyword(&r.text))
+impl Compiler {
+	fn emit(&mut self, line: usize, op: Op) -> usize {
+		self.ins.push(Ins {
+			line,
+			tries: self.tries,
+			op,
+		});
+		self.ins.len() - 1
 	}
 
-	/// Statements up to the end of block `open`.
-	fn block(&mut self, open: Open) -> Result<(Vec<Stmt>, End), Error> {
-		let mut out = Vec::new();
-		while let Some(r) = self.raw.get(self.pos) {
-			let line = r.line;
-			match keyword(&r.text).as_deref() {
-				Some(w @ ("endif" | "endfor" | "endwhile" | "endloop" | "endtry" | "endprgm" | "endfunc")) => {
-					if w == open.end_word() {
-						self.pos += 1;
-						return Ok((out, End::Closed));
+	fn patch(&mut self, at: usize, to: usize) {
+		match &mut self.ins[at].op {
+			Op::Jump(t) | Op::JumpUnless(_, t) | Op::Try(t) | Op::ForInit { exit: t, .. } => *t = to,
+			_ => unreachable!("patched a jump"),
+		}
+	}
+
+	/// Sends the jumps at `from` to the next instruction.
+	fn patch_here(&mut self, from: impl IntoIterator<Item = usize>) {
+		let here = self.ins.len();
+		from.into_iter().for_each(|j| self.patch(j, here));
+	}
+
+	/// Whether the statement that comes is `word`.
+	fn next_is(&self, word: &str) -> bool {
+		self.raw
+			.get(self.pos)
+			.is_some_and(|r| keyword(&r.text).as_deref() == Some(word))
+	}
+
+	/// The condition of an `If` or `ElseIf`, and whether `Then` follows it (on its line or alone on the next).
+	fn condition(&mut self, line: usize, text: &str) -> Result<(MathNode, bool), Error> {
+		if let Some(c) = strip_then(text) {
+			return Ok((expr(line, c)?, true));
+		}
+		let then = self.next_is("then");
+		self.pos += usize::from(then);
+		Ok((expr(line, text)?, then))
+	}
+
+	fn statement(&mut self, line: usize, text: &str) -> Result<(), Error> {
+		let word = keyword(text);
+		match word.as_deref() {
+			Some("if") => {
+				let (cond, then) = self.condition(line, &rest(text, "If"))?;
+				let skip = self.emit(line, Op::JumpUnless(cond, PATCH));
+				self.blocks.push(if then {
+					Block::If {
+						skip: Some(skip),
+						ends: Vec::new(),
 					}
-					return Err(at(
-						line,
-						match (open, w) {
-							(Open::Top, "endif") => error::MISSING_IF,
-							(Open::Top, "endfor") => error::MISSING_FOR,
-							(Open::Top, "endwhile") => error::MISSING_WHILE,
-							(Open::Top, "endloop") => error::MISSING_LOOP,
-							(Open::Top, "endtry") => error::MISSING_TRY,
-							_ => open.expected(),
-						},
-					));
-				}
-				Some("elseif") => {
-					if open != Open::If {
-						return Err(at(line, error::ELSEIF_OUTSIDE));
-					}
-					let text = rest(&r.text, "ElseIf");
-					self.pos += 1;
-					let cond = match strip_then(&text) {
-						Some(c) => c.to_owned(),
-						None if self.peek_word().as_deref() == Some("then") => {
-							self.pos += 1;
-							text
-						}
-						None => return Err(at(line, error::THEN_MISSING)),
-					};
-					return Ok((out, End::ElseIf(line, expr(line, &cond)?)));
-				}
-				Some("else") => {
-					if !matches!(open, Open::If | Open::Try) {
-						return Err(at(line, error::ELSE_OUTSIDE));
-					}
-					self.pos += 1;
-					return Ok((out, End::Else));
-				}
-				Some("then") => return Err(at(line, error::THEN_OUTSIDE)),
-				_ => out.push(self.statement()?),
+				} else {
+					Block::IfLine { skip }
+				});
+				return Ok(());
 			}
-		}
-		if open == Open::Top {
-			Ok((out, End::Eof))
-		} else {
-			Err(at(self.end_line, open.expected()))
-		}
-	}
-
-	/// One statement, a whole block for block openers; `Recursion too deep` past [`MAX_NESTING`] levels (the app's
-	/// limit and message; TI 6.3 takes 256 levels, session S4).
-	fn statement(&mut self) -> Result<Stmt, Error> {
-		if self.depth == MAX_NESTING {
-			return Err(at(self.raw[self.pos].line, error::RECURSION));
-		}
-		self.depth += 1;
-		let s = self.statement_inner();
-		self.depth -= 1;
-		s
-	}
-
-	fn statement_inner(&mut self) -> Result<Stmt, Error> {
-		let r = &self.raw[self.pos];
-		let (line, text) = (r.line, r.text.clone());
-		self.pos += 1;
-		let word = keyword(&text);
-		let kind = match word.as_deref() {
-			Some("if") => self.if_block(line, &text)?,
-			Some("for") => {
-				let args = command_args(line, &text)?;
-				arity(line, &args, 3, 4)?;
-				let var = match &args[0] {
-					MathNode::Symbol(v) => v.clone(),
-					_ => return Err(at(line, CasError::ti(140))),
+			Some("elseif") => {
+				let Some(Block::If { skip: Some(_), .. }) = self.blocks.last() else {
+					return Err(at(line, error::ELSEIF_OUTSIDE));
 				};
-				let (body, _) = self.block(Open::For)?;
-				let mut a = args.into_iter().skip(1);
-				Kind::For {
-					var,
-					start: a.next().unwrap_or(MathNode::Void),
-					end: a.next().unwrap_or(MathNode::Void),
+				self.next_arm(line);
+				let (cond, then) = self.condition(line, &rest(text, "ElseIf"))?;
+				if !then {
+					return Err(at(line, error::THEN_MISSING));
+				}
+				let jump = self.emit(line, Op::JumpUnless(cond, PATCH));
+				if let Some(Block::If { skip, .. }) = self.blocks.last_mut() {
+					*skip = Some(jump);
+				}
+				return Ok(());
+			}
+			Some("else") => {
+				match self.blocks.last() {
+					Some(Block::If { skip: Some(_), .. }) => self.next_arm(line),
+					Some(&Block::Try { over: None, start, .. }) => {
+						self.emit(line, Op::EndTry);
+						self.tries -= 1;
+						let jump = self.emit(line, Op::Jump(PATCH));
+						self.patch_here([start]);
+						if let Some(Block::Try { over, .. }) = self.blocks.last_mut() {
+							*over = Some(jump);
+						}
+					}
+					_ => return Err(at(line, error::ELSE_OUTSIDE)),
+				}
+				return Ok(());
+			}
+			Some("then") => return Err(at(line, error::THEN_OUTSIDE)),
+			Some("for") => {
+				let args = command_args(line, text)?;
+				arity(line, &args, 3, 4)?;
+				let mut a = args.into_iter();
+				let mut next = || a.next().unwrap_or(MathNode::Void);
+				let MathNode::Symbol(var) = next() else {
+					return Err(at(line, CasError::ti(140)));
+				};
+				let slot = self.slots;
+				self.slots += 1;
+				let op = Op::ForInit {
+					var: var.clone(),
+					start: next(),
+					end: next(),
 					step: a.next(),
-					body,
-				}
+					slot,
+					exit: PATCH,
+				};
+				let init = self.emit(line, op);
+				self.blocks.push(Block::For {
+					var,
+					init,
+					slot,
+					cycles: Vec::new(),
+					exits: Vec::new(),
+				});
+				return Ok(());
 			}
-			Some("while") => {
-				let cond = expr(line, &rest(&text, "While"))?;
-				Kind::While(cond, self.block(Open::While)?.0)
+			Some(w @ ("while" | "loop")) => {
+				let top = self.ins.len();
+				let skip = match w {
+					"while" => {
+						let cond = expr(line, &rest(text, w))?;
+						Some(self.emit(line, Op::JumpUnless(cond, PATCH)))
+					}
+					_ => None,
+				};
+				self.blocks.push(Block::Loop {
+					top,
+					skip,
+					exits: Vec::new(),
+				});
+				return Ok(());
 			}
-			Some("loop") => Kind::Loop(self.block(Open::Loop)?.0),
 			Some("try") => {
-				let (body, end) = self.block(Open::Try)?;
-				if !matches!(end, End::Else) {
-					return Err(at(line, error::ELSE_MISSING_TRY));
+				let start = self.emit(line, Op::Try(PATCH));
+				self.tries += 1;
+				self.blocks.push(Block::Try {
+					line,
+					start,
+					over: None,
+				});
+				return Ok(());
+			}
+			Some(w @ ("endif" | "endfor" | "endwhile" | "endloop" | "endtry" | "endprgm" | "endfunc")) => {
+				self.end(line, w)?
+			}
+			Some(w @ ("exit" | "cycle")) => {
+				let jump = self.emit(line, Op::Jump(PATCH));
+				let inner = self.blocks.iter_mut().rev().find_map(|b| match b {
+					Block::For { cycles, exits, .. } => Some((exits, Err(cycles))),
+					Block::Loop { top, exits, .. } => Some((exits, Ok(*top))),
+					_ => None,
+				});
+				match (w, inner) {
+					("exit", Some((exits, _))) => exits.push(jump),
+					(_, Some((_, Err(cycles)))) => cycles.push(jump),
+					(_, Some((_, Ok(top)))) => self.patch(jump, top),
+					(_, None) => return Err(at(line, CasError::ti(560))),
 				}
-				let (handler, _) = self.block(Open::Try)?;
-				Kind::Try(body, handler)
 			}
 			Some(w @ ("lbl" | "goto")) => {
-				let name = rest(&text, w);
+				let name = rest(text, w).to_lowercase();
 				if !valid_name(&name) {
 					return Err(at(line, error::INVALID_LABEL));
 				}
-				if w == "lbl" { Kind::Lbl(name) } else { Kind::Goto(name) }
+				if w == "lbl" {
+					self.labels.push((name, self.ins.len()));
+					self.emit(line, Op::Nop);
+				} else {
+					let jump = self.emit(line, Op::Jump(PATCH));
+					self.gotos.push((jump, name));
+				}
 			}
+			_ => {
+				let op = self.simple(line, text, word.as_deref())?;
+				self.emit(line, op);
+			}
+		}
+		// An `If` without `Then` ends with the statement, or the block, that follows it.
+		while let Some(&Block::IfLine { skip }) = self.blocks.last() {
+			self.blocks.pop();
+			self.patch_here([skip]);
+		}
+		Ok(())
+	}
+
+	/// Ends an arm of the `If` block: a jump to the block's end, and the arm's condition jumps here.
+	fn next_arm(&mut self, line: usize) {
+		let jump = self.emit(line, Op::Jump(PATCH));
+		if let Some(Block::If { skip, ends }) = self.blocks.last_mut() {
+			ends.push(jump);
+			let skip = skip.take();
+			self.patch_here(skip);
+		}
+	}
+
+	/// An end word: closes the block it belongs to.
+	fn end(&mut self, line: usize, word: &str) -> Result<(), Error> {
+		let Some(open) = self.blocks.last() else {
+			return Err(at(
+				line,
+				match word {
+					"endif" => error::MISSING_IF,
+					"endfor" => error::MISSING_FOR,
+					"endwhile" => error::MISSING_WHILE,
+					"endloop" => error::MISSING_LOOP,
+					"endtry" => error::MISSING_TRY,
+					_ => error::BLOCK,
+				},
+			));
+		};
+		let (own, expected) = open.end();
+		if word != own {
+			return Err(at(line, expected));
+		}
+		match self.blocks.pop() {
+			Some(Block::If { skip, ends }) => self.patch_here(ends.into_iter().chain(skip)),
+			Some(Block::For {
+				var,
+				init,
+				slot,
+				cycles,
+				exits,
+			}) => {
+				self.patch_here(cycles);
+				let body = init + 1;
+				self.emit(line, Op::ForNext { var, slot, body });
+				self.patch_here(exits.into_iter().chain([init]));
+			}
+			Some(Block::Loop { top, skip, exits }) => {
+				self.emit(line, Op::Jump(top));
+				self.patch_here(exits.into_iter().chain(skip));
+			}
+			Some(Block::Try { line, over, .. }) => match over {
+				Some(jump) => self.patch_here([jump]),
+				None => return Err(at(line, error::ELSE_MISSING_TRY)),
+			},
+			Some(Block::IfLine { .. }) | None => {}
+		}
+		Ok(())
+	}
+
+	/// A statement that is no block and no jump.
+	fn simple(&mut self, line: usize, text: &str, word: Option<&str>) -> Result<Op, Error> {
+		Ok(match word {
 			Some("return") => {
-				let r = rest(&text, "Return");
-				Kind::Return(if r.is_empty() { None } else { Some(expr(line, &r)?) })
+				let r = rest(text, "Return");
+				Op::Return(if r.is_empty() { None } else { Some(expr(line, &r)?) })
 			}
-			Some("exit") => Kind::Exit,
-			Some("cycle") => Kind::Cycle,
-			Some("stop") => Kind::Stop,
-			Some("clrerr") => Kind::ClrErr,
-			Some("passerr") => Kind::PassErr,
+			Some("stop") => Op::Stop,
+			Some("clrerr") => Op::ClrErr,
+			Some("passerr") => Op::PassErr,
 			Some("local") => {
-				let names: Vec<String> = rest(&text, "Local").split(',').map(|s| s.trim().to_owned()).collect();
+				let names: Vec<String> = rest(text, "Local").split(',').map(|s| s.trim().to_owned()).collect();
 				if names.iter().any(|n| !valid_name(n)) {
 					return Err(at(line, CasError::ti(610)));
 				}
-				Kind::Local(names)
+				Op::Local(names)
 			}
-			Some("disp") => Kind::Disp(command_args(line, &text)?),
+			Some("disp") => Op::Disp(command_args(line, text)?),
 			Some(w @ ("request" | "requeststr")) => {
-				let args = command_args(line, &text)?;
+				let args = command_args(line, text)?;
 				let string = w == "requeststr";
 				arity(line, &args, 2, if string { 3 } else { 4 })?;
 				let mut a = args.into_iter();
@@ -418,7 +572,7 @@ impl Parser {
 					Some(_) => return Err(at(line, CasError::ti(140))),
 					None => None,
 				};
-				Kind::Request {
+				Op::Request {
 					prompt,
 					target,
 					flag,
@@ -427,62 +581,30 @@ impl Parser {
 				}
 			}
 			Some("text") => {
-				let args = command_args(line, &text)?;
+				let args = command_args(line, text)?;
 				arity(line, &args, 1, 2)?;
 				let mut a = args.into_iter();
-				Kind::Text(a.next().unwrap_or(MathNode::Void), a.next())
+				Op::Text(a.next().unwrap_or(MathNode::Void), a.next())
 			}
 			Some("wait") => {
-				let args = command_args(line, &text)?;
+				let args = command_args(line, text)?;
 				arity(line, &args, 1, 1)?;
-				Kind::Wait(args.into_iter().next().unwrap_or(MathNode::Void))
+				Op::Wait(args.into_iter().next().unwrap_or(MathNode::Void))
 			}
 			Some("dispat") => {
-				let args = command_args(line, &text)?;
+				let args = command_args(line, text)?;
 				arity(line, &args, 2, usize::MAX)?;
-				Kind::DispAt(args)
+				Op::DispAt(args)
 			}
-			_ if is_block_define(&text) => Kind::Expr(self.define_block(line, text)?),
-			_ => Kind::Expr(expr(line, &text)?),
-		};
-		Ok(Stmt { line, kind })
-	}
-
-	fn if_block(&mut self, line: usize, text: &str) -> Result<Kind, Error> {
-		let cond_text = rest(text, "If");
-		let (cond_text, block) = match strip_then(&cond_text) {
-			Some(c) => (c.to_owned(), true),
-			None if self.peek_word().as_deref() == Some("then") => {
-				self.pos += 1;
-				(cond_text, true)
+			Some(w) if draw::arity(w).is_some() => {
+				let (min, max) = draw::arity(w).unwrap_or_default();
+				let args = command_args(line, text)?;
+				arity(line, &args, min, max)?;
+				Op::Draw(w.to_owned(), args)
 			}
-			None => (cond_text, false),
-		};
-		let cond = expr(line, &cond_text)?;
-		if !block {
-			if self.raw.get(self.pos).is_none() {
-				return Err(at(self.end_line, error::BLOCK));
-			}
-			return Ok(Kind::IfLine(cond, Box::new(self.statement()?)));
-		}
-		let mut arms = Vec::new();
-		let (mut arm_line, mut arm_cond) = (line, cond);
-		loop {
-			let (body, end) = self.block(Open::If)?;
-			arms.push((arm_line, arm_cond, body));
-			match end {
-				End::ElseIf(l, c) => (arm_line, arm_cond) = (l, c),
-				End::Else => {
-					let (els, end) = self.block(Open::If)?;
-					if !matches!(end, End::Closed) {
-						return Err(at(self.end_line, error::EXPECTED_ENDIF));
-					}
-					return Ok(Kind::If { arms, els: Some(els) });
-				}
-				End::Closed => return Ok(Kind::If { arms, els: None }),
-				End::Eof => return Err(at(self.end_line, error::EXPECTED_ENDIF)),
-			}
-		}
+			_ if is_block_define(text) => Op::Expr(self.define_block(line, text.to_owned())?),
+			_ => Op::Expr(expr(line, text)?),
+		})
 	}
 
 	/// `Define f(x)=Func` … `EndFunc` inside a body: the statements up to the matching end, parsed as one entry.
@@ -570,7 +692,7 @@ mod tests {
 	}
 
 	fn message(src: &str) -> (Option<usize>, String) {
-		let e = parse(&lines(src)).expect_err(src);
+		let e = compile(&lines(src)).expect_err(src);
 		(e.line, e.error.display())
 	}
 
@@ -582,25 +704,38 @@ mod tests {
 	}
 
 	#[test]
-	fn blocks_nest() {
-		let src = "For k,1,n\n  If k>2 Then\n    Disp k\n  ElseIf k=1 Then\n    Cycle\n  Else\n    Exit\n  EndIf\nEndFor\nWhile true:Loop:Exit:EndLoop:EndWhile\nTry\n1/0\nElse\nClrErr\nEndTry\nIf a=1:Disp 2";
-		let body = parse(&lines(src)).unwrap();
-		assert_eq!(body.len(), 4);
-		let Kind::For {
-			var, step, body: inner, ..
-		} = &body[0].kind
-		else {
-			panic!()
+	fn blocks_become_jumps() {
+		let to = |src: &str| -> Vec<Option<usize>> {
+			compile(&lines(src))
+				.unwrap()
+				.ins
+				.iter()
+				.map(|i| match i.op {
+					Op::Jump(t) | Op::JumpUnless(_, t) | Op::Try(t) | Op::ForInit { exit: t, .. } => Some(t),
+					Op::ForNext { body, .. } => Some(body),
+					_ => None,
+				})
+				.collect()
 		};
-		assert_eq!((var.as_str(), step.is_none(), inner.len()), ("k", true, 1));
-		let Kind::If { arms, els } = &inner[0].kind else {
-			panic!()
-		};
-		assert_eq!((arms.len(), arms[1].0, els.as_ref().map(Vec::len)), (2, 3, Some(1)));
-		assert!(
-			matches!(&body[2].kind, Kind::Try(b, h) if b.len() == 1 && h == &[Stmt { line: 13, kind: Kind::ClrErr }])
+		// If, Disp, over; ElseIf, Disp, over; Disp.
+		assert_eq!(
+			to("If a=1 Then\nDisp 1\nElseIf a=2 Then\nDisp 2\nElse\nDisp 3\nEndIf"),
+			[Some(3), None, Some(7), Some(6), None, Some(7), None]
 		);
-		assert!(matches!(&body[3].kind, Kind::IfLine(_, s) if matches!(s.kind, Kind::Disp(_))));
+		// Cycle goes to the next pass, Exit behind the loop.
+		assert_eq!(
+			to("For k,1,3\nIf k=1:Cycle\nIf k=2:Exit\nEndFor"),
+			[Some(6), Some(3), Some(5), Some(5), Some(6), Some(1)]
+		);
+		assert_eq!(
+			to("While a\nLoop:Exit:EndLoop:EndWhile"),
+			[Some(4), Some(3), Some(1), Some(0)]
+		);
+		// Try, body, EndTry, over, handler; an If without Then takes the whole block behind it.
+		assert_eq!(
+			to("If a=1:Try\nDisp 1\nElse\nClrErr\nEndTry\nDisp 2"),
+			[Some(6), Some(5), None, None, Some(6), None, None]
+		);
 	}
 
 	#[test]
@@ -658,9 +793,9 @@ mod tests {
 
 	#[test]
 	fn then_on_its_own_line_and_keywords_as_names() {
-		let body = parse(&lines("If a\nThen\nDisp 1\nEndIf\ntext:=2")).unwrap();
-		assert!(matches!(body[0].kind, Kind::If { .. }));
-		assert!(matches!(body[1].kind, Kind::Expr(MathNode::Binary { .. })));
+		let code = compile(&lines("If a\nThen\nDisp 1\nEndIf\ntext:=2")).unwrap();
+		assert!(matches!(code.ins[0].op, Op::JumpUnless(_, 2)));
+		assert!(matches!(code.ins[2].op, Op::Expr(MathNode::Binary { .. })));
 	}
 
 	#[test]
@@ -670,53 +805,40 @@ mod tests {
 	}
 
 	#[test]
-	fn deep_nesting_is_an_error_not_a_crash() {
-		// On a spawned thread's default 2 MiB stack (a debug If level takes about 35 KB): a document may nest
-		// anything.
-		let compile = |src: String| {
-			std::thread::Builder::new()
-				.stack_size(2 << 20)
-				.spawn(move || {
-					crate::compile(&lines(&src))
-						.map(|_| ())
-						.map_err(|e| (e.line, e.error.code()))
-				})
-				.unwrap()
-				.join()
-				.unwrap()
-		};
-		let nest = |open: &str, close: &str, n: usize| {
-			compile(format!(
-				"{}Disp 1\n{}",
-				format!("{open}\n").repeat(n),
-				format!("{close}\n").repeat(n)
-			))
-		};
-		for (open, close) in [
-			("While true", "EndWhile"),
-			("If true Then", "EndIf"),
-			("Try", "Else\nEndTry"),
-		] {
-			// The innermost statement is a level too.
-			assert_eq!(nest(open, close, MAX_NESTING - 1), Ok(()), "{open}");
-			assert_eq!(nest(open, close, 10_000), Err((Some(MAX_NESTING), 860)), "{open}");
-		}
-		assert_eq!(nest("If true", "", 10_000), Err((Some(MAX_NESTING), 860)));
-		// ElseIf arms do not nest: a long menu chain compiles.
-		let arms = |n: usize| {
-			let tail: String = (1..n).map(|i| format!("ElseIf x={i} Then\nDisp {i}\n")).collect();
-			compile(format!("If x=0 Then\nDisp 0\n{tail}EndIf"))
-		};
-		assert_eq!(arms(40), Ok(()));
-		assert_eq!(arms(10_000), Ok(()));
+	fn deep_nesting_compiles_on_a_small_stack() {
+		// TI 6.3 takes 256 levels; a document may nest anything, and Check Syntax runs on the main thread.
+		std::thread::Builder::new()
+			.stack_size(256 << 10)
+			.spawn(|| {
+				let n = 10_000;
+				for (open, close) in [
+					("While true", "EndWhile"),
+					("If true Then", "EndIf"),
+					("Try", "Else\nEndTry"),
+					("For k,1,2", "EndFor"),
+				] {
+					let src = format!(
+						"{}Disp 1\n{}",
+						format!("{open}\n").repeat(n),
+						format!("{close}\n").repeat(n)
+					);
+					assert!(compile(&lines(&src)).is_ok(), "{open}");
+				}
+				assert!(compile(&lines(&format!("{}Disp 1", "If true\n".repeat(n)))).is_ok());
+				let arms: String = (1..n).map(|i| format!("ElseIf x={i} Then\nDisp {i}\n")).collect();
+				assert!(compile(&lines(&format!("If x=0 Then\nDisp 0\n{arms}EndIf"))).is_ok());
+			})
+			.unwrap()
+			.join()
+			.unwrap();
 	}
 
 	#[test]
 	fn nested_define_block() {
-		let body = parse(&lines("Define g(m)=Func\nReturn m\nEndFunc\nDisp g(2)")).unwrap();
+		let code = compile(&lines("Define g(m)=Func\nReturn m\nEndFunc\nDisp g(2)")).unwrap();
 		assert!(
-			matches!(&body[0].kind, Kind::Expr(MathNode::Define { body, .. }) if matches!(**body, MathNode::Block { .. }))
+			matches!(&code.ins[0].op, Op::Expr(MathNode::Define { body, .. }) if matches!(**body, MathNode::Block { .. }))
 		);
-		assert_eq!(body[1].line, 3);
+		assert_eq!(code.ins[1].line, 3);
 	}
 }
