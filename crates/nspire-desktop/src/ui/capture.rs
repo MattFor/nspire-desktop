@@ -714,7 +714,7 @@ impl Captures {
 		let p = path.clone();
 		let res = gio::spawn_blocking(move || {
 			let bytes = capture::encode(&image, format).map_err(std::io::Error::other)?;
-			std::fs::write(&p, bytes)
+			crate::model::files::write(&p, &bytes)
 		})
 		.await;
 		if !matches!(res, Ok(Ok(()))) {

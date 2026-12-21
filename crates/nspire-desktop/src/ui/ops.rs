@@ -15,6 +15,7 @@ use super::editor::DocTab;
 use super::pane::{Location, Pane, Side};
 use super::window::Window;
 use crate::model::errors::{self, Op};
+use crate::model::files;
 use crate::model::listing::Kind;
 use crate::model::names;
 use crate::model::transfer::{self, Answer, Item, Place, Replace, Step, Verdict, Walked};
@@ -177,6 +178,14 @@ async fn exists(w: &Window, p: &Place) -> bool {
 	}
 }
 
+/// Whether both places are one file on the computer: a copy onto itself, for which there is nothing to ask or do.
+async fn one_file(a: &Place, b: &Place) -> bool {
+	let (Place::Computer(a), Place::Computer(b)) = (a.clone(), b.clone()) else {
+		return false;
+	};
+	blocking(move || Ok(files::same(&a, &b))).await.unwrap_or(false)
+}
+
 async fn make_dir(w: &Window, p: &Place) -> Result<(), String> {
 	match p {
 		Place::Computer(path) => {
@@ -219,7 +228,7 @@ async fn copy_one(
 	match (from, to) {
 		(Place::Computer(a), Place::Computer(b)) => {
 			let (a, b) = (a.clone(), b.clone());
-			blocking(move || std::fs::copy(a, b))
+			blocking(move || files::copy(&a, &b))
 				.await
 				.map_err(|e| errors::computer(Op::Copy, &e))?;
 		}
@@ -251,7 +260,7 @@ async fn copy_one(
 			}
 			let data = r?;
 			let b = b.clone();
-			blocking(move || std::fs::write(b, data))
+			blocking(move || files::write(&b, &data))
 				.await
 				.map_err(|e| errors::computer(Op::Receive, &e))?;
 		}
@@ -304,7 +313,7 @@ pub async fn transfer(w: Window, items: Vec<Item>, target: Place, duplicate: boo
 	let mut walked = Vec::new();
 	for item in &items {
 		let name = item.place.name();
-		let top = if duplicate && item.place.parent().as_ref() == Some(&target) {
+		let top = if duplicate && item.place.is_in(&target) {
 			let n = names::copy_name(&name, |c| taken.contains(c));
 			taken.insert(n.clone());
 			n
@@ -340,6 +349,9 @@ pub async fn transfer(w: Window, items: Vec<Item>, target: Place, duplicate: boo
 			}
 			Step::Copy { from, to, .. } => {
 				done += 1;
+				if one_file(from, to).await {
+					continue;
+				}
 				dialog.set_title(&format!("Copying {done} of {total}"));
 				dialog.set_text(
 					&format!("Copying {}", from.name()),

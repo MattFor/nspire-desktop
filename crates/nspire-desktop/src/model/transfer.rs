@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use super::files;
 use super::listing::{Kind, kind_of};
 use super::names;
 
@@ -61,10 +62,18 @@ impl Place {
 		}
 	}
 
-	/// Whether this place is `other` or lies inside it.
+	/// Whether `folder` holds this place, through links to folders too.
+	pub fn is_in(&self, folder: &Place) -> bool {
+		match (self.parent(), folder) {
+			(Some(Place::Computer(a)), Place::Computer(b)) => files::same(&a, b),
+			(a, b) => a.as_ref() == Some(b),
+		}
+	}
+
+	/// Whether this place is `other` or lies inside it, through links to folders too.
 	pub fn is_within(&self, other: &Place) -> bool {
 		match (self, other) {
-			(Place::Computer(a), Place::Computer(b)) => a.starts_with(b),
+			(Place::Computer(a), Place::Computer(b)) => files::real(a).starts_with(files::real(b)),
 			(Place::Handheld { port: pa, path: a }, Place::Handheld { port: pb, path: b }) => {
 				pa == pb && (a == b || b == "/" || a.starts_with(&format!("{b}/")))
 			}
@@ -121,7 +130,7 @@ pub fn decide_drop(items: &[Item], target: &Place) -> Drop {
 			_ => return Drop::Refuse(OS_ALONE),
 		}
 	}
-	if items.iter().all(|i| i.place.parent().as_ref() == Some(target)) {
+	if items.iter().all(|i| i.place.is_in(target)) {
 		return Drop::Ignore;
 	}
 	if items.iter().any(|i| i.is_dir && target.is_within(&i.place)) {
@@ -320,6 +329,23 @@ mod tests {
 		assert_eq!(decide_drop(std::slice::from_ref(&dir), &pc("/tmp")), Drop::Transfer);
 		assert_eq!(
 			decide_drop(&[item(hh("/a.tns"), false)], &hh("/School")),
+			Drop::Transfer
+		);
+	}
+
+	/// A folder and a link to it are one folder: a drop of its file or of itself onto the link does nothing.
+	#[test]
+	fn drops_through_a_link() {
+		let dir = tempfile::tempdir().unwrap();
+		let at = |n: &str| Place::Computer(dir.path().join(n));
+		std::fs::create_dir_all(dir.path().join("real/sub")).unwrap();
+		std::fs::write(dir.path().join("real/a.tns"), b"x").unwrap();
+		std::os::unix::fs::symlink("real", dir.path().join("link")).unwrap();
+		assert_eq!(decide_drop(&[item(at("real/a.tns"), false)], &at("link")), Drop::Ignore);
+		assert_eq!(decide_drop(&[item(at("link/a.tns"), false)], &at("real")), Drop::Ignore);
+		assert_eq!(decide_drop(&[item(at("real"), true)], &at("link/sub")), Drop::Ignore);
+		assert_eq!(
+			decide_drop(&[item(at("link/a.tns"), false)], &at("real/sub")),
 			Drop::Transfer
 		);
 	}

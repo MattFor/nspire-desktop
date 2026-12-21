@@ -11,6 +11,7 @@ mod apps;
 mod common;
 mod datastats;
 mod draw;
+mod files;
 mod frame;
 mod geometry;
 mod graphs;
@@ -4216,6 +4217,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 	groups.extend(
 		[
 			notes::TESTS,
+			files::TESTS,
 			geometry::TESTS,
 			datastats::plots::TESTS,
 			hostile::TESTS,

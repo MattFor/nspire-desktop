@@ -1,5 +1,5 @@
 //! The app's logic without widgets, unit-tested on its own: formats, rows and sorting, names, transfer plans
-//! and drop decisions, error messages, screen capture naming, the OS update checks, document editing, the
+//! and drop decisions, error messages, writes to files, screen capture naming, the OS update checks, document editing, the
 //! Calculator menu, the Catalog, the Finance Solver, the Notes math boxes and chem boxes, the Python menus and
 //! the keypad, the Utilities Symbols grid, the Calculator's statistics dialogs, the Graphs menu, what to install
 //! when a part is missing.
@@ -11,6 +11,7 @@ pub mod datastats;
 pub mod datastatsmenu;
 pub mod doc;
 pub mod errors;
+pub mod files;
 pub mod finance;
 pub mod format;
 pub mod geometrymenu;
