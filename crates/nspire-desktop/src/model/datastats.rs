@@ -1874,8 +1874,10 @@ pub struct Curve {
 	pub subtype: u32,
 	/// The parameters in the command's order: μ and σ, df, or both dfs.
 	pub params: Vec<f64>,
-	/// The shaded region's bounds.
-	pub shade: Option<[f64; 2]>,
+	/// The shaded regions' bounds.
+	pub shade: Vec<[f64; 2]>,
+	/// A test: its two lines stand at the top left and give the area.
+	pub test: bool,
 	/// `[xmin, xmax, ymin, ymax]`.
 	pub window: [f64; 4],
 	/// TI's label: `normPdf(x, 0, 1)`.
@@ -1955,11 +1957,28 @@ pub fn number(text: &str) -> Option<f64> {
 /// variable is gone stays where TI stored it.
 pub fn curve(page: &DataStats, vars: &[Variable]) -> Option<Curve> {
 	let c = page.plots.first()?.curves.first()?;
-	let value = |name: &str| {
-		vars.iter()
-			.find(|v| nspire_doc::sym::same_name(&v.name, name))
-			.and_then(|v| number(&v.value))
-	};
+	let held = |name: &str| vars.iter().find(|v| nspire_doc::sym::same_name(&v.name, name));
+	if c.is_test() {
+		// An argument left out stays empty; one whose variable is gone is no value.
+		let text = |p: &String| match p.is_empty() {
+			true => Some(String::new()),
+			false => held(p).map(|v| v.value.clone()),
+		};
+		let args = c.params.iter().map(text).collect::<Option<Vec<_>>>()?;
+		let t = super::testcurve::test(c.subtype, &args)?;
+		return Some(Curve {
+			subtype: t.curve,
+			params: t.params,
+			shade: t.shade,
+			test: true,
+			window: match (page.range(true), page.range(false)) {
+				(Some([a, b]), Some([c, d])) => [a, b, c, d],
+				_ => t.window,
+			},
+			label: t.label,
+		});
+	}
+	let value = |name: &str| held(name).and_then(|v| number(&v.value));
 	let params = c.params.iter().map(|p| value(p)).collect::<Option<Vec<f64>>>()?;
 	let shade = c
 		.shade
@@ -1972,7 +1991,8 @@ pub fn curve(page: &DataStats, vars: &[Variable]) -> Option<Curve> {
 	Some(Curve {
 		subtype: c.subtype,
 		params,
-		shade,
+		shade: shade.into_iter().collect(),
+		test: false,
 		window,
 		label: c.label.clone(),
 	})
@@ -1995,12 +2015,13 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 	let unit = (width / PAGE.0).min(height / PAGE.1).max(0.1);
 	let left = BAND_CURVE * unit;
 	let bottom = height - BAND_X * unit;
-	let name = c
-		.subtype
-		.checked_sub(14)
-		.and_then(|i| StatCurve::NAMES.get(usize::try_from(i).ok()?));
+	// A z test's axis reads z, a normal density's x.
+	let caption = match (c.test, c.subtype) {
+		(true, 14) => Some("z".to_owned()),
+		_ => StatCurve::names(c.subtype).map(|n| plain_f(n.4)),
+	};
 	let mut s = Scene {
-		x_caption: name.map(|n| plain_f(n.4)),
+		x_caption: caption,
 		y_caption: Some("Density".into()),
 		..Scene::default()
 	};
@@ -2025,7 +2046,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 	let points: Vec<(f64, f64)> = xs(lo, hi).filter_map(at).collect();
 	s.fits
 		.extend(points.windows(2).map(|p| (p[0].0, p[0].1, p[1].0, p[1].1)));
-	if let Some(bounds) = c.shade {
+	for &bounds in &c.shade {
 		let [a, b] = bounds;
 		let (a, b) = (a.max(lo), b.min(hi));
 		if a < b {
@@ -2039,19 +2060,20 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 			// The area between the bounds, also where they lie outside the window; TI starts it on the curve
 			// over the region's middle.
 			let mid = (a + b) / 2.0;
-			if let (Some(v), Some((x, y))) = (area(c.subtype, &c.params, bounds), at(mid)) {
+			if !c.test
+				&& let (Some(v), Some((x, y))) = (area(c.subtype, &c.params, bounds), at(mid))
+			{
 				s.anchored.push((area_text(v), x, y, 0.0, 0.0));
 			}
 			s.areas.push(region);
 		}
 	}
-	s.anchored.push((
-		plain_f(&c.label),
-		width * 189.0 / PAGE.0,
-		height * 97.0 / PAGE.1,
-		0.0,
-		0.0,
-	));
+	let place = if c.test {
+		(left + 4.0 * unit, 0.0)
+	} else {
+		(width * 189.0 / PAGE.0, height * 97.0 / PAGE.1)
+	};
+	s.anchored.push((plain_f(&c.label), place.0, place.1, 0.0, 0.0));
 	s
 }
 
@@ -3385,7 +3407,7 @@ mod tests {
 		let c = curve(&page, &vars).expect("curve");
 		assert_eq!(c.params, vec![0.0, 1.0]);
 		// zzz_p2 is gone: its bound stays where TI stored it.
-		assert_eq!(c.shade, Some([f64::NEG_INFINITY, 1.0]));
+		assert_eq!(c.shade, [[f64::NEG_INFINITY, 1.0]]);
 		assert_eq!(c.window, [-3.5, 3.5, 0.0, 0.5]);
 		assert!(curve(&page, &vars[..2]).is_none());
 		let s = curve_layout(&c, 318.0, 212.0);

@@ -224,7 +224,7 @@ pub enum ListsEdit {
 	SetLink {
 		/// Column index.
 		column: usize,
-		/// Row number, from 1.
+		/// Row number, from 1; 0 for the column's formula (a test's Shade P Value).
 		row: u32,
 		/// The link.
 		link: Option<StatLink>,
@@ -249,6 +249,8 @@ pub struct StatLink {
 	pub values: Vec<String>,
 	/// The command's place in the Calculator's statistics menu (Normal Pdf 36).
 	pub stat_index: u32,
+	/// TI's `stat`: a test with Data Input Method Stats, or one whose dialog has no such choice (χ² GOF).
+	pub stats: bool,
 }
 
 /// The `dnsLink` element of `link`: each name and value after a space, as TI writes them.
@@ -270,7 +272,7 @@ fn link_element(ns: &Ns, link: &StatLink) -> Result<Element, Error> {
 		.child_with(ns.text_element("paramValues", &spaced(&link.values)))
 		.child_with(ns.text_element("numberOfParams", &link.values.len().to_string()))
 		.child_with(ns.text_element("statIndex", &link.stat_index.to_string()))
-		.child_with(ns.text_element("stat", "0")))
+		.child_with(ns.text_element("stat", if link.stats { "1" } else { "0" })))
 }
 
 /// Corrects the links of F Pdf and F Cdf that versions up to 1.0.1 wrote: TI's software ends when it opens one.
@@ -292,6 +294,12 @@ pub(crate) fn mend_links(e: &mut Element) {
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
 		.for_each(mend_links);
+}
+
+/// Takes the link of a cell or a column's formula off.
+fn unlink(e: &mut Element, ns: &Ns) {
+	e.children
+		.retain(|c| !c.as_element().is_some_and(|e| ns.is(e, "dnsLink")));
 }
 
 /// `new` in place of the cell `old`, with `old`'s link when the formula stays.
@@ -712,6 +720,17 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		}
 		ListsEdit::SetLink { row, link, .. } => {
 			let new = link.as_ref().map(|l| link_element(ns, l)).transpose()?;
+			if row == 0 {
+				unlink(col, ns);
+				let Some((at, _)) = ns.find(col, "formula") else {
+					return Err(invalid("a column without a formula has nothing to link"));
+				};
+				// TI writes it before the formula.
+				if let Some(new) = new {
+					col.children.insert(at, Node::Element(new));
+				}
+				return Ok(());
+			}
 			let cells = cells_mut(col, ns);
 			let Some((i, _)) = rows_of(cells, ns).into_iter().find(|(_, r)| *r == row) else {
 				return Err(invalid(format!("no cell at row {row} to link")));
@@ -719,8 +738,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			let Some(cell) = cells.children[i].as_element_mut() else {
 				unreachable!("found as element")
 			};
-			cell.children
-				.retain(|c| !c.as_element().is_some_and(|e| ns.is(e, "dnsLink")));
+			unlink(cell, ns);
 			if let Some(new) = new {
 				// TI writes it after the value.
 				let at = ns.find(cell, "data").map_or(cell.children.len(), |(k, _)| k + 1);
@@ -730,6 +748,10 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 		ListsEdit::SetColumnFormula { formula, .. } => match formula {
 			Some(f) => {
 				check_text(&f)?;
+				// A link belongs to its command.
+				if ns.text(col, "formula").as_ref() != Some(&f) {
+					unlink(col, ns);
+				}
 				// Data Capture's column has its own type, with a space (TI run 6).
 				let capture = f
 					.trim_start_matches('=')
@@ -748,6 +770,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: ListsEdit) -> Result<(), Err
 			}
 			None => {
 				col.set_attr("type", "cell-column");
+				unlink(col, ns);
 				if let Some((i, _)) = ns.find(col, "formula") {
 					col.children.remove(i);
 				}
@@ -1003,6 +1026,7 @@ mod tests {
 				symbols: words("zzz_p1 zzz_p2 zzz_p3 zzz_p4"),
 				values: words(values),
 				stat_index: 37,
+				stats: false,
 			}),
 		};
 		assert!(apply(&mut w, &ns, link("0 1 0 1")).is_err());
@@ -1024,6 +1048,7 @@ mod tests {
 				symbols: words(symbols),
 				values: vec![value.into()],
 				stat_index: 37,
+				stats: false,
 			}),
 		};
 		for (symbols, value) in [("zzz_p1", "1 +2"), ("zzz_p1", ""), ("1x", "1")] {

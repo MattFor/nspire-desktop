@@ -5,7 +5,8 @@
 //! - [`finance`]: TVM functions, `amortTbl`, `bal`, `ΣInt`, `ΣPrn`, `npv`, `irr`, `mirr`, `eff`, `nom`, `dbd`;
 //! - [`stats`]: `OneVar`, `TwoVar`, the regressions, tests, ANOVA, `corrMat` and the `stat.*` result variables;
 //! - [`convert`]: `▶` conversions, bases, bitwise operations on 64-bit integers, temperature conversion;
-//! - [`lists`]: void handling, `count`, `countIf`, `sumIf`, `frequency`, `shift`, `rotate`, sorting.
+//! - [`lists`]: void handling, `count`, `countIf`, `sumIf`, `frequency`, `shift`, `rotate`, sorting;
+//! - [`plain`]: the statistics commands on plain values, without an engine.
 //!
 //! Each submodule has plain numeric functions (for Graphs, Lists & Spreadsheet and Data & Statistics too) and the
 //! glue here reads TI arguments and builds TI results. A command returns `None` when its arguments are not
@@ -15,6 +16,7 @@ pub mod convert;
 pub mod distributions;
 pub mod finance;
 pub mod lists;
+pub mod plain;
 pub mod stats;
 
 use crate::error::CasError;

@@ -1702,7 +1702,9 @@ impl ListsView {
 				}
 				return;
 			}
-			let Some((command, result)) = super::wizards::ask_lists(&win, d, &vars, &columns, &next).await else {
+			let draw = model::draw_label(d.id);
+			let asked = super::wizards::ask_lists(&win, d, &vars, &columns, &next, draw).await;
+			let Some((command, result, draw)) = asked else {
 				return;
 			};
 			let Some(view) = weak.upgrade().map(ListsView) else {
@@ -1719,7 +1721,13 @@ impl ListsView {
 			{
 				return;
 			}
-			view.write_results(r, formula);
+			let test = model::test_arguments(&command).filter(|_| draw).map(|(function, args)| model::DrawnTest {
+				id: d.id,
+				column: r + 1,
+				function,
+				args,
+			});
+			view.write_results(r, formula, test);
 		});
 	}
 
@@ -1727,45 +1735,15 @@ impl ListsView {
 	/// values and a Data & Statistics pane with the curve (TI runs 7 and 8), and the page to show when the curve went
 	/// on a new one. No edits when a value is not a number.
 	fn draw_edits(&self, id: &str, command: &str, column: usize, row: u32) -> (Vec<Edit>, Option<PageId>) {
-		let Some(tab) = self.tab.upgrade() else {
-			return (Vec::new(), None);
-		};
-		let vars = {
-			let doc = tab.doc.borrow();
-			doc.problem(self.pane.problem)
-				.map(|p| p.variables())
-				.unwrap_or_default()
-		};
-		let Some(d) = model::drawn(id, command, model::first_free(&vars)) else {
-			return (Vec::new(), None);
-		};
-		let link = Edit::Lists {
-			pane: self.pane,
-			edit: ListsEdit::SetLink {
-				column,
-				row,
-				link: Some(d.link),
-			},
-		};
-		let problem = self.pane.problem;
-		let mut edits = vec![link];
-		edits.extend(
-			d.variables
-				.into_iter()
-				.map(|variable| Edit::SetVariable { problem, variable }),
-		);
-		let page = PageId {
-			problem,
-			page: self.pane.page,
-		};
-		let (pane, show) = super::datastats::curve_edits(&tab, page, d.curve, d.window);
-		edits.extend(pane);
-		(edits, show)
+		let drawn = |tab: &DocTab| model::drawn(id, command, first_free(tab, self.pane.problem));
+		let tab = self.tab.upgrade();
+		tab.and_then(|t| Some(pane_edits(&t, self.pane, column, row, drawn(&t)?)))
+			.unwrap_or_default()
 	}
 
 	/// A statistics dialog's output: column `r` loses its formula and gets the labels, `r + 1` gets `formula` and
-	/// its values ([`model::Job::Results`]).
-	fn write_results(&self, r: usize, formula: String) {
+	/// its values ([`model::Job::Results`]), with a drawn page for `test`.
+	fn write_results(&self, r: usize, formula: String, test: Option<model::DrawnTest>) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let mut sheet = self.sheet.borrow().clone();
 		let formulas = [(r, None), (r + 1, Some(formula.clone()))];
@@ -1776,7 +1754,9 @@ impl ListsView {
 			}
 			edits.push(ListsEdit::SetColumnFormula { column, formula });
 		}
-		self.run(&tab, sheet, vec![model::Job::Results(r + 1, formula)], edits);
+		let mut run = model::Run::new(&sheet, vec![model::Job::Results(r + 1, formula)], edits);
+		run.test = test;
+		self.run_job(&tab, sheet, run);
 	}
 
 	/// Delete: empties every cell of the selection, as one step.
@@ -2154,6 +2134,32 @@ pub fn capture_now(tab: &DocTab) {
 	}
 }
 
+/// The number of the problem's next `zzz_pN` variable.
+fn first_free(tab: &DocTab, problem: usize) -> u32 {
+	let doc = tab.doc.borrow();
+	model::first_free(&doc.problem(problem).map(|p| p.variables()).unwrap_or_default())
+}
+
+/// What Draw stores beside the cell at `column`, `row` (0: the column's formula): its link, the variables and a Data &
+/// Statistics pane with the curve; and the page to show when the curve went on a new one.
+fn pane_edits(tab: &DocTab, pane: PaneId, column: usize, row: u32, d: model::Drawn) -> (Vec<Edit>, Option<PageId>) {
+	let PaneId { problem, page, .. } = pane;
+	let link = ListsEdit::SetLink {
+		column,
+		row,
+		link: Some(d.link),
+	};
+	let mut edits = vec![Edit::Lists { pane, edit: link }];
+	edits.extend(
+		d.variables
+			.into_iter()
+			.map(|variable| Edit::SetVariable { problem, variable }),
+	);
+	let (curve, show) = super::datastats::curve_edits(tab, PageId { problem, page }, d.curve, d.window);
+	edits.extend(curve);
+	(edits, show)
+}
+
 /// Computes a run on the problem's engine; its results go into the document with its edits as one step, even when
 /// the view is gone by then (page changed). Edits that change nothing are dropped.
 fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
@@ -2165,8 +2171,9 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 		jobs,
 		values,
 		mut edits,
-		after: later,
-		show,
+		after: mut later,
+		mut show,
+		test,
 	} = job;
 	glib::spawn_future_local(async move {
 		let results = cas
@@ -2177,13 +2184,23 @@ fn spawn(tab: &DocTab, pane: PaneId, weak: Weak<Inner>, job: model::Run) {
 					all.into_iter().filter(|(n, _)| model::stat_variable(n)).collect()
 				};
 				let before = stats(c);
+				let test = test.map(|t| {
+					let held = model::argument_values(c, &t.args, &values, &settings);
+					(t, held)
+				});
 				let r = model::compute(c, &names, jobs, values, &settings);
-				(r, before, stats(c))
+				(r, before, stats(c), test)
 			})
 			.await;
-		let (Some(tab), Some((results, before, after))) = (tab.upgrade(), results) else {
+		let (Some(tab), Some((results, before, after, test))) = (tab.upgrade(), results) else {
 			return;
 		};
+		if let (Some((t, held)), Ok(_)) = (test, &results) {
+			let drawn = model::drawn_test(t.id, &t.function, &t.args, &held, first_free(&tab, pane.problem));
+			if let Some(d) = drawn {
+				(later, show) = pane_edits(&tab, pane, t.column, 0, d);
+			}
+		}
 		let variables = {
 			let doc = tab.doc.borrow();
 			let vars = doc.problem(pane.problem).map(|p| p.variables()).unwrap_or_default();

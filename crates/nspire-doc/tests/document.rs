@@ -1333,6 +1333,7 @@ fn f_distributions_of_1_0_1_get_the_place_that_ti_knows() {
 			symbols: vec!["zzz_p1".into()],
 			values: vec!["5".into()],
 			stat_index,
+			stats: false,
 		};
 		let edit = ListsEdit::Batch(vec![
 			ListsEdit::SetCell { column: 0, cell },

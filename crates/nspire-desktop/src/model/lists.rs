@@ -823,12 +823,97 @@ const DRAWN: [(&str, u32, u32); 8] = [
 	("FCdf", 17, 45),
 ];
 
-/// The `Draw:` box of form `id` in Lists & Spreadsheet: `Plot pdf` for a Pdf, `Shade area` for a Cdf.
+/// The tests that Draw shows: the dialog, TI's `FunctionSubType` of the test, and its `statIndex` as in [`DRAWN`].
+const DRAWN_TESTS: [(&str, u32, u32); 8] = [
+	("zTest", 18, 15),
+	("tTest", 19, 16),
+	("zTest_2Samp", 20, 17),
+	("tTest_2Samp", 21, 18),
+	("zTest_1Prop", 22, 19),
+	("zTest_2Prop", 23, 20),
+	("chi2GOF", 24, 21),
+	("FTest_2Samp", 25, 23),
+];
+
+/// The `Draw:` box of form `id` in Lists & Spreadsheet: `Plot pdf` for a Pdf, `Shade area` for a Cdf, `Shade P
+/// Value` for a test.
 pub fn draw_label(id: &str) -> Option<&'static str> {
+	if DRAWN_TESTS.iter().any(|d| d.0 == id) {
+		return Some("Shade P Value");
+	}
 	DRAWN
 		.iter()
 		.find(|d| d.0 == id)
 		.map(|d| if d.0.ends_with("Cdf") { "Shade area" } else { "Plot pdf" })
+}
+
+/// A test's command (`tTest 1,a[],1,0: stat.results`) as its name and arguments.
+pub fn test_arguments(command: &str) -> Option<(String, Vec<String>)> {
+	let (name, args) = command.trim().trim_end_matches(": stat.results").split_once(' ')?;
+	let call = format!("{name}({args})");
+	let (name, args) = arguments(&call)?;
+	Some((name.to_owned(), args.iter().map(|a| a.replace('−', "-").split_whitespace().collect()).collect()))
+}
+
+/// The values of a test's arguments (`a[]` as `{1,2,3}`), which Draw stores in the problem [TI].
+pub fn argument_values(
+	cas: &mut impl Cas,
+	args: &[String],
+	values: &HashMap<(usize, u32), String>,
+	settings: &DisplaySettings,
+) -> Vec<String> {
+	let mut last: HashMap<usize, u32> = HashMap::new();
+	for &(c, r) in values.keys() {
+		let l = last.entry(c).or_default();
+		*l = (*l).max(r);
+	}
+	let value = |a: &String| {
+		let (text, _) = substitute(a, |r| ref_value(r, values, &last));
+		let full = nspire_math::parse(&text)
+			.ok()
+			.and_then(|n| cas.evaluate(&n, settings).ok());
+		full.map_or(text, |o| nspire_math::to_linear(&o.full))
+	};
+	args.iter().map(value).collect()
+}
+
+/// Shade P Value for test form `id`: `args` as typed, `values` what they hold ([`argument_values`]), its variables
+/// numbered from `zzz_p{first}`. The link goes on the formula of the results' column. None when the test has no
+/// result on the values.
+pub fn drawn_test(id: &str, function: &str, args: &[String], values: &[String], first: u32) -> Option<Drawn> {
+	let &(_, subtype, stat_index) = DRAWN_TESTS.iter().find(|d| d.0 == id)?;
+	let t = super::testcurve::test(subtype, values)?;
+	// An argument left out has neither a variable nor a value in the link.
+	let mut next = first;
+	let mut variables = Vec::new();
+	let mut params = Vec::new();
+	for v in values {
+		if v.is_empty() {
+			params.push(String::new());
+			continue;
+		}
+		let name = format!("zzz_p{next}");
+		next = next.saturating_add(1);
+		variables.push(Variable::new(&name, VarKind::Function, v));
+		params.push(name);
+	}
+	Some(Drawn {
+		link: StatLink {
+			function: function.to_owned(),
+			symbols: params.iter().filter(|p| !p.is_empty()).cloned().collect(),
+			values: args.iter().filter(|a| !a.is_empty()).cloned().collect(),
+			stat_index,
+			stats: id == "chi2GOF" || !values.iter().any(|v| v.starts_with('{')),
+		},
+		variables,
+		curve: StatCurve {
+			subtype,
+			params,
+			label: t.label,
+			shade: None,
+		},
+		window: t.window,
+	})
 }
 
 /// What Draw stores with a distribution's cell (TI runs 7 and 8): the cell's link, the variables that hold the
@@ -913,6 +998,7 @@ pub fn drawn(id: &str, command: &str, first: u32) -> Option<Drawn> {
 		symbols,
 		values: args,
 		stat_index,
+		stats: false,
 	};
 	Some(Drawn {
 		link,
@@ -1439,6 +1525,21 @@ pub struct Run {
 	pub after: Vec<nspire_doc::Edit>,
 	/// The page to show once stored (the new page of a fourth Draw).
 	pub show: Option<nspire_doc::PageId>,
+	/// Shade P Value: the test whose column this run fills.
+	pub test: Option<DrawnTest>,
+}
+
+/// A test dialog's command with Shade P Value checked.
+#[derive(Debug, Clone)]
+pub struct DrawnTest {
+	/// The dialog.
+	pub id: &'static str,
+	/// The column of its formula.
+	pub column: usize,
+	/// TI's name of the command.
+	pub function: String,
+	/// Its arguments.
+	pub args: Vec<String>,
 }
 
 impl Run {
@@ -1457,6 +1558,7 @@ impl Run {
 			edits,
 			after: Vec::new(),
 			show: None,
+			test: None,
 		}
 	}
 }
@@ -1822,6 +1924,21 @@ mod tests {
 	use super::*;
 	use nspire_doc::apps::{Column, ColumnKind};
 
+	#[test]
+	fn a_test_draws_from_its_dialogs_command() {
+		let d = super::super::wizards::find("tTest").unwrap();
+		let fields = ["1", "a[]", "1", "−1"].map(String::from);
+		let (function, args) = test_arguments(&d.command(&[0], &fields).unwrap()).unwrap();
+		assert_eq!((function.as_str(), args.join(";")), ("tTest", "1;a[];1;-1".into()));
+		let values = ["1", "{1,2,3}", "1", "-1"].map(String::from);
+		let drawn = drawn_test("tTest", &function, &args, &values, 3).unwrap();
+		assert_eq!(drawn.link.symbols, ["zzz_p3", "zzz_p4", "zzz_p5", "zzz_p6"]);
+		assert_eq!(drawn.link.values, args);
+		let values = ["0.5", "6", "10", "0"].map(String::from);
+		let counts = drawn_test("zTest_1Prop", "zTest_1Prop", &values, &values, 1).unwrap();
+		assert!(counts.link.stats && !drawn.link.stats);
+	}
+
 	/// Data Capture's formula as typed and as TI stores it; anything else, hostile text included, is not one.
 	#[test]
 	fn reads_data_capture_formulas() {
@@ -2037,6 +2154,7 @@ mod tests {
 			symbols: words("zzz_p1 zzz_p2 zzz_p3 zzz_p4"),
 			values: words("0 1 0 1"),
 			stat_index: 37,
+			stats: false,
 		};
 		assert_eq!(d.link, link);
 		let held: Vec<(&str, &str)> = d

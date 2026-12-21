@@ -185,16 +185,19 @@ impl Plotted {
 	}
 }
 
-/// A distribution's density that Draw (Plot pdf, Shade area) in Lists & Spreadsheet's statistics dialogs puts on a
-/// page: a `PlotElement` of `FunctionType` 8 (StatFunction). Its parameters are functions of the problem
-/// (`zzz_p3()`), so the curve follows them (TI runs 7 and 8).
+/// What Draw in Lists & Spreadsheet's statistics dialogs puts on a page. Plot pdf and Shade area: a distribution's
+/// density, a `PlotElement` of `FunctionType` 8 (StatFunction). Shade P Value: a test, of `FunctionType` 9
+/// (TestFunction), from subtype 18 on. Its parameters are functions of the problem (`zzz_p3()`), so the curve
+/// follows them (TI runs 7 to 9).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatCurve {
-	/// `FunctionSubType`: 14 normal, 15 t, 16 χ², 17 F ([`StatCurve::NAMES`]).
+	/// `FunctionSubType`: 14 normal, 15 t, 16 χ², 17 F, 18 to 25 the tests ([`StatCurve::NAMES`]).
 	pub subtype: u32,
-	/// The functions that hold the parameters, in the command's order (`AutoLaunchVars`): `zzz_p3`, `zzz_p4`.
+	/// The functions that hold the parameters, in the command's order (`AutoLaunchVars`): `zzz_p3`, `zzz_p4`. A
+	/// test's hold all its arguments, an empty name where one was left out.
 	pub params: Vec<String>,
-	/// The label, the parameters as typed after a comma and a thin space (U+2009): `normPdf(x, 0, 1)`.
+	/// The label, the parameters as typed after a comma and a thin space (U+2009): `normPdf(x, 0, 1)`; a test's two
+	/// lines, `t = 1.7321` and `PVal = 0.2254`.
 	pub label: String,
 	/// Shade area: the functions that hold the bounds (`LowerBoundStr`, `UpperBoundStr`) and the bounds when drawn
 	/// (`RegionEdge1`, `RegionEdge2`).
@@ -204,24 +207,57 @@ pub struct StatCurve {
 impl StatCurve {
 	/// Per `FunctionSubType` from 14: TI's name of it (phoenix.dll's table), the density's command, and the x axis's
 	/// `LabelMode` value, text and label (run 8; F's label is inferred).
-	pub const NAMES: [(&'static str, &'static str, u32, &'static str, &'static str); 4] = [
+	pub const NAMES: [(&'static str, &'static str, u32, &'static str, &'static str); 12] = [
 		("Auto_Normal_PDF", "normPdf", 2, "x", "x"),
 		("Auto_t_PDF", "tPdf", 4, "t", "t"),
 		("Auto_chi2_PDF", "χ²Pdf", 5, "Chi2", "χ²"),
 		("Auto_F_PDF", "\u{F021}Pdf", 6, "F", "\u{F021}"),
+		("zTest_1Sample", "zTest", 3, "z", "z"),
+		("tTest_1Sample", "tTest", 4, "t", "t"),
+		("zTest_2Sample", "zTest_2Samp", 3, "z", "z"),
+		("tTest_2Sample", "tTest_2Samp", 4, "t", "t"),
+		("zTest_1Proportion", "zTest_1Prop", 3, "z", "z"),
+		("zTest_2Proportion", "zTest_2Prop", 3, "z", "z"),
+		("chi2Test_GoodnessOfFit", "χ²GOF", 5, "Chi2", "χ²"),
+		("FTest_2Sample", "\u{F021}Test_2Samp", 6, "F", "\u{F021}"),
 	];
 
-	fn names(&self) -> Option<(&'static str, &'static str, u32, &'static str, &'static str)> {
+	/// The row of [`StatCurve::NAMES`] of a `FunctionSubType`.
+	pub fn names(subtype: u32) -> Option<(&'static str, &'static str, u32, &'static str, &'static str)> {
 		Self::NAMES
-			.get(usize::try_from(self.subtype.checked_sub(14)?).ok()?)
+			.get(usize::try_from(subtype.checked_sub(14)?).ok()?)
 			.copied()
 	}
 
-	/// TI's `Expression`: `normPdf(zzz_dummy,zzz_p3(),zzz_p4())`.
+	/// Whether it shows a test (Shade P Value).
+	pub fn is_test(&self) -> bool {
+		self.subtype >= 18
+	}
+
+	/// The test's parameter that holds the alternate hypothesis; the χ² GOF test has none.
+	pub fn hypothesis(&self) -> Option<&str> {
+		let from_end = match self.subtype {
+			24 => return None,
+			// `Pooled:` follows it.
+			21 => 2,
+			18..=25 => 1,
+			_ => return None,
+		};
+		let at = self.params.len().checked_sub(from_end)?;
+		self.params.get(at).map(String::as_str)
+	}
+
+	/// TI's `Expression`: `normPdf(zzz_dummy,zzz_p3(),zzz_p4())`, `tTest zzz_p1(),zzz_p2(),zzz_p3(),zzz_p4()`.
 	pub fn expression(&self) -> Option<String> {
-		let (_, command, ..) = self.names()?;
-		let args: String = self.params.iter().map(|p| format!(",{p}()")).collect();
-		Some(format!("{command}(zzz_dummy{args})"))
+		let (_, command, ..) = Self::names(self.subtype)?;
+		let call = |p: &String| if p.is_empty() { String::new() } else { format!("{p}()") };
+		let args: Vec<String> = self.params.iter().map(call).collect();
+		let args = args.join(",");
+		Some(if self.is_test() {
+			format!("{command} {args}")
+		} else {
+			format!("{command}(zzz_dummy,{args})")
+		})
 	}
 }
 
@@ -765,8 +801,28 @@ fn fit_of(e: &Element, ns: &Ns) -> Option<Regression> {
 /// The distribution curve of a `PlotElement`, if it is one (`FunctionType` 8).
 fn curve_of(e: &Element, ns: &Ns) -> Option<StatCurve> {
 	let value = |local: &str| -> Option<u32> { ns.child(e, local)?.attr("value")?.trim().parse().ok() };
-	if value("FunctionType")? != 8 || is_normal_pdf(e, ns) {
-		return None;
+	let line = |local: &str| ns.child(e, "TextDisplay").and_then(|d| ns.text(d, local));
+	match value("FunctionType")? {
+		8 if !is_normal_pdf(e, ns) => {}
+		9 => {
+			// A test's parameters are the calls after the command's name.
+			let expression = ns.text(e, "Expression")?;
+			let (_, args) = expression.trim().split_once(' ')?;
+			return Some(StatCurve {
+				subtype: value("FunctionSubType").filter(|s| (18..=25).contains(s))?,
+				params: args
+					.split(',')
+					.map(|a| a.trim().trim_end_matches("()").to_owned())
+					.collect(),
+				label: [line("TextLine1"), line("TextLine2")]
+					.into_iter()
+					.flatten()
+					.collect::<Vec<_>>()
+					.join("\n"),
+				shade: None,
+			});
+		}
+		_ => return None,
 	}
 	let shade = ns.child(e, "ShadedRegion").and_then(|r| {
 		let edge = |k: &str| ns.text(r, k).and_then(|t| parse_number(&t));
@@ -786,10 +842,7 @@ fn curve_of(e: &Element, ns: &Ns) -> Option<StatCurve> {
 			.filter(|p| !p.is_empty())
 			.map(str::to_owned)
 			.collect(),
-		label: ns
-			.child(e, "TextDisplay")
-			.and_then(|d| ns.text(d, "TextLine1"))
-			.unwrap_or_default(),
+		label: line("TextLine1").unwrap_or_default(),
 		shade,
 	})
 }
@@ -1010,10 +1063,16 @@ fn plotted_element(ns: &Ns, p: &Plotted) -> Element {
 /// A distribution curve as TI writes it (runs 7 and 8); its label box where TI first placed it on a full page.
 fn curve_element(ns: &Ns, curve: &StatCurve) -> Result<Element, Error> {
 	let t = |local: &str, text: &str| ns.text_element(local, text);
-	let (Some((name, ..)), Some(expression)) = (curve.names(), curve.expression()) else {
+	let (Some((name, ..)), Some(expression)) = (StatCurve::names(curve.subtype), curve.expression()) else {
 		return Err(invalid(format!("no distribution curve of subtype {}", curve.subtype)));
 	};
-	let names: Vec<&str> = curve.params.iter().map(String::as_str).collect();
+	let test = curve.is_test();
+	let names: Vec<&str> = curve
+		.params
+		.iter()
+		.map(String::as_str)
+		.filter(|p| !(test && p.is_empty()))
+		.collect();
 	let bounds: Vec<&str> = curve
 		.shade
 		.iter()
@@ -1023,16 +1082,39 @@ fn curve_element(ns: &Ns, curve: &StatCurve) -> Result<Element, Error> {
 		return Err(invalid("a curve's parameter is not a variable name"));
 	}
 	super::check_text(&curve.label)?;
-	let mut text = text_display(ns, ["189", "97", "255", "118"], &[("TextLine1", curve.label.clone())]);
+	let lines: Vec<(&str, String)> = ["TextLine1", "TextLine2"]
+		.into_iter()
+		.zip(curve.label.lines().map(str::to_owned))
+		.collect();
+	let place = if test {
+		["64", "0", "157", "48"]
+	} else {
+		["189", "97", "255", "118"]
+	};
+	let mut text = text_display(ns, place, &lines);
 	put(&mut text, ns, "TextPersistent", "1", &[]);
+	if test {
+		put(&mut text, ns, "AutoPlacementDisabled", "1", &[]);
+	}
+	let (value, kind) = if test {
+		("9", "TestFunction")
+	} else {
+		("8", "StatFunction")
+	};
 	let mut e = Element::new(&ns.name("PlotElement"))
 		.attr_with("ElementType", "Function")
-		.child_with(t("FunctionType", "StatFunction").attr_with("value", "8"))
+		.child_with(t("FunctionType", kind).attr_with("value", value))
 		.child_with(t("FunctionSubType", name).attr_with("value", &curve.subtype.to_string()))
 		.child_with(Element::new(&ns.name("Association")))
-		.child_with(t("Expression", &expression))
-		.child_with(t("IndependentVar", "zzz_dummy"))
-		.child_with(t("AutoLaunchVars", &names.join(",")))
+		.child_with(t("Expression", &expression));
+	if !test {
+		e = e
+			.child_with(t("IndependentVar", "zzz_dummy"))
+			.child_with(t("AutoLaunchVars", &names.join(",")));
+	} else if let Some(h) = curve.hypothesis().filter(|h| !h.is_empty()) {
+		e = e.child_with(t("Hypothesis", &format!("{h}()")));
+	}
+	let mut e = e
 		.child_with(t("Orientation", "horizontal"))
 		.child_with(text)
 		.child_with(t("TextFixed", "1"))
@@ -1047,7 +1129,7 @@ fn curve_element(ns: &Ns, curve: &StatCurve) -> Result<Element, Error> {
 /// Shows `curve` alone on the page, as [`DataStatsEdit::Curve`]: TI's full-page sizes (it sizes a smaller pane anew
 /// on opening), no lists on the axes.
 fn curve_page(w: &mut Element, ns: &Ns, curve: &StatCurve, window: [f64; 4]) -> Result<(), Error> {
-	let Some((_, _, mode, mode_text, label)) = curve.names() else {
+	let Some((_, _, mode, mode_text, label)) = StatCurve::names(curve.subtype) else {
 		return Err(invalid(format!("no distribution curve of subtype {}", curve.subtype)));
 	};
 	if !window.iter().all(|v| v.is_finite()) || window[0] >= window[1] || window[2] >= window[3] {

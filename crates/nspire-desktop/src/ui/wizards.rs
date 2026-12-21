@@ -77,9 +77,11 @@ pub async fn ask_lists(
 	vars: &Vars,
 	columns: &[String],
 	result: &str,
-) -> Option<(String, String)> {
-	let (command, rest) = ask_in(parent, d, vars, Some((columns, result)), None).await?;
-	Some((command, rest.into_iter().next().unwrap_or_default()))
+	draw: Option<&str>,
+) -> Option<(String, String, bool)> {
+	let (command, rest) = ask_in(parent, d, vars, Some((columns, result)), draw).await?;
+	let checked = draw.is_some() && rest.get(1).is_some_and(|v| v == CHECKED);
+	Some((command, rest.into_iter().next().unwrap_or_default(), checked))
 }
 
 /// The command and the values of the rows after the fields (`1st Result Column:`, `Draw:`).

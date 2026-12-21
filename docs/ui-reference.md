@@ -2658,6 +2658,10 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 - Plot pdf or Shade area also writes a link block into the cell and adds a Data & Statistics pane with the curve
   (facts run 7).
 - What OK writes into a formula cell is not observed; this app stores the same text as the column formula.
+- **Shade P Value** of the eight Stat Tests stores the arguments as `zzz_pN` variables and links the results column to
+  them. A Data & Statistics pane shows the test's distribution with the P area shaded and two lines of text, such as
+  `t = 1.7321` and `PVal = 0.2254`. TI's page is observed for the z Test. The windows of the χ² and F tests and the
+  number of decimals of other values are **[inferred]**.
 
 #### 12.16.5 Cells, rows and the clipboard, TI runs 9 and 10
 

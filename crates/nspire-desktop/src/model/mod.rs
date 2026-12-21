@@ -35,6 +35,7 @@ pub mod sheetclip;
 pub mod slider;
 pub mod symbols;
 pub mod template;
+pub mod testcurve;
 pub mod threedmenu;
 pub mod transfer;
 pub mod wizards;
