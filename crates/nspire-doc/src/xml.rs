@@ -14,6 +14,10 @@ use std::fmt;
 /// Deepest element nesting accepted; TI documents stay far below it.
 pub const MAX_DEPTH: usize = 256;
 
+/// Most elements, attributes and texts in one document, all entries together. Each takes about 200 bytes here but
+/// as few as 4 in the file. TI's pages use 11 bytes or more for each, so [`nspire_tns::MAX_XML`] of them stay below.
+pub(crate) const MAX_ITEMS: usize = 12_000_000;
+
 /// Why XML text could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XmlError {
@@ -97,9 +101,14 @@ impl Attr {
 ///
 /// # Errors
 /// [`XmlError`] for text that is not well-formed XML, holds comments, DOCTYPE or processing instructions other
-/// than a leading declaration, or nests deeper than [`MAX_DEPTH`].
+/// than a leading declaration, nests deeper than [`MAX_DEPTH`], or holds more than 12 000 000 items.
 pub fn parse(xml: &str) -> Result<XmlDoc, XmlError> {
-	let mut p = Parser { s: xml, pos: 0 };
+	parse_within(xml, &mut { MAX_ITEMS })
+}
+
+/// As [`parse`], but takes each item from `room`, which the entries of one document share.
+pub(crate) fn parse_within(xml: &str, room: &mut usize) -> Result<XmlDoc, XmlError> {
+	let mut p = Parser { s: xml, pos: 0, room };
 	p.space();
 	if p.rest().starts_with("<?xml") {
 		let end = p.find("?>").ok_or(p.err("unterminated XML declaration"))?;
@@ -169,6 +178,15 @@ impl Node {
 }
 
 impl Element {
+	/// The elements, attributes and texts from here down, as [`parse_within`] counts them.
+	pub(crate) fn items(&self) -> usize {
+		let below = |n: &Node| match n {
+			Node::Element(e) => e.items(),
+			Node::Text(_) | Node::CData(_) => 1,
+		};
+		1 + self.attrs.len() + self.children.iter().map(below).sum::<usize>()
+	}
+
 	/// An element without attributes or children, written `<name></name>`.
 	pub fn new(name: &str) -> Element {
 		Element {
@@ -434,12 +452,21 @@ fn reference(s: &str) -> Option<(char, usize)> {
 	Some((c, end + 1))
 }
 
-struct Parser<'a> {
+struct Parser<'a, 'r> {
 	s: &'a str,
 	pos: usize,
+	room: &'r mut usize,
 }
 
-impl<'a> Parser<'a> {
+impl<'a> Parser<'a, '_> {
+	fn take(&mut self) -> Result<(), XmlError> {
+		*self.room = self
+			.room
+			.checked_sub(1)
+			.ok_or(self.err("too many elements and attributes"))?;
+		Ok(())
+	}
+
 	fn rest(&self) -> &'a str {
 		&self.s[self.pos..]
 	}
@@ -515,6 +542,7 @@ impl<'a> Parser<'a> {
 		if depth > MAX_DEPTH {
 			return Err(self.err("elements nested too deeply"));
 		}
+		self.take()?;
 		self.pos += 1; // '<'
 		let mut e = Element::new(self.name()?);
 		loop {
@@ -560,6 +588,7 @@ impl<'a> Parser<'a> {
 						reason: "character not allowed in XML",
 					});
 				}
+				self.take()?;
 				e.children.push(Node::CData(body[..len].to_owned()));
 				self.pos = start + len + 3;
 			} else if rest.starts_with("<!") || rest.starts_with("<?") {
@@ -572,6 +601,7 @@ impl<'a> Parser<'a> {
 			} else {
 				let len = rest.find('<').unwrap_or(rest.len());
 				self.check_data(self.pos, self.pos + len)?;
+				self.take()?;
 				e.children.push(Node::Text(rest[..len].to_owned()));
 				self.pos += len;
 			}
@@ -579,6 +609,7 @@ impl<'a> Parser<'a> {
 	}
 
 	fn attribute(&mut self, lead: &str) -> Result<Attr, XmlError> {
+		self.take()?;
 		let name = self.name()?;
 		let eq_start = self.pos;
 		self.space();
@@ -742,6 +773,19 @@ mod tests {
 		}
 		let deep = format!("{}{}", "<a>".repeat(MAX_DEPTH + 1), "</a>".repeat(MAX_DEPTH + 1));
 		assert_eq!(parse(&deep).unwrap_err().reason, "elements nested too deeply");
+	}
+
+	#[test]
+	fn entries_share_one_budget() {
+		// Two elements, an attribute, a text and a CDATA section.
+		let xml = "<a x=\"1\"><b/>t<![CDATA[c]]></a>";
+		let mut room = 8;
+		assert_eq!(parse_within(xml, &mut room).unwrap().root.items(), 5);
+		assert_eq!(room, 3);
+		assert_eq!(
+			parse_within(xml, &mut room).unwrap_err().reason,
+			"too many elements and attributes"
+		);
 	}
 
 	#[test]

@@ -365,12 +365,13 @@ impl Document {
 		let mut problems = Vec::new();
 		let mut files = Vec::new();
 		let mut sources = Vec::new();
+		let mut room = xml::MAX_ITEMS;
 		for (i, raw) in pkg.entries.into_iter().enumerate() {
 			let mut content = raw.decode()?;
 			if raw.name == "Document.xml" && doc_xml.is_none() {
-				doc_xml = Some((parse_entry(&raw.name, &content, "doc")?, i));
+				doc_xml = Some((parse_entry(&raw.name, &content, "doc", &mut room)?, i));
 			} else if let Some(n) = problem_number(&raw.name) {
-				let dom = parse_entry(&raw.name, &content, "prob")?;
+				let dom = parse_entry(&raw.name, &content, "prob", &mut room)?;
 				problems.push((n, ProblemData { dom, origin: Some(i) }));
 			} else {
 				files.push(File {
@@ -445,16 +446,23 @@ impl Document {
 	/// entries use the writer's fixed header and TI's ZIP attributes. The output is deterministic.
 	///
 	/// # Errors
-	/// [`Error::Tns`] if an entry cannot be encoded (it exceeds 32 MiB), [`Error::TooLarge`] if [`Document::open`]
-	/// would refuse the result for its size.
+	/// [`Error::Tns`] if an entry cannot be encoded, [`Error::TooLarge`] if [`Document::open`] would refuse the
+	/// result for its size.
 	pub fn save(&self) -> Result<Vec<u8>, Error> {
+		let files: usize = self.files.iter().map(|f| f.data.len()).sum();
+		let parts = std::iter::once(&self.doc_xml).chain(self.problems.iter().map(|p| &p.dom));
+		if files > nspire_tns::MAX_TOTAL - nspire_tns::MAX_XML
+			|| parts.map(|x| x.root.items()).sum::<usize>() > xml::MAX_ITEMS
+		{
+			return Err(Error::TooLarge);
+		}
 		let mut entries = Vec::with_capacity(1 + self.problems.len() + self.files.len());
-		let mut size = self.files.iter().map(|f| f.data.len()).sum();
+		let mut size = 0;
 		entries.push(self.xml_entry("Document.xml", &self.doc_xml, self.doc_origin, &mut size)?);
 		for (i, p) in self.problems.iter().enumerate() {
 			entries.push(self.xml_entry(&format!("Problem{}.xml", i + 1), &p.dom, p.origin, &mut size)?);
 		}
-		if size > nspire_tns::MAX_TOTAL {
+		if size > nspire_tns::MAX_XML {
 			return Err(Error::TooLarge);
 		}
 		for f in &self.files {
@@ -485,6 +493,9 @@ impl Document {
 	/// The entry of an XML part; its length is added to `size`.
 	fn xml_entry(&self, name: &str, dom: &XmlDoc, origin: Option<usize>, size: &mut usize) -> Result<RawEntry, Error> {
 		let xml = dom.to_xml();
+		if xml.len() > nspire_tns::MAX_ENTRY {
+			return Err(Error::TooLarge);
+		}
 		*size += xml.len();
 		Ok(match origin.map(|o| &self.sources[o]) {
 			Some(s) if s.content == xml.as_bytes() => RawEntry {
@@ -1374,9 +1385,9 @@ fn problem_number(name: &str) -> Option<u32> {
 		.flatten()
 }
 
-fn parse_entry(name: &str, content: &[u8], root: &str) -> Result<XmlDoc, Error> {
+fn parse_entry(name: &str, content: &[u8], root: &str, room: &mut usize) -> Result<XmlDoc, Error> {
 	let text = std::str::from_utf8(content).map_err(|_| structure(format!("{name} is not UTF-8")))?;
-	let dom = xml::parse(text).map_err(|error| Error::Xml {
+	let dom = xml::parse_within(text, room).map_err(|error| Error::Xml {
 		entry: name.to_owned(),
 		error,
 	})?;

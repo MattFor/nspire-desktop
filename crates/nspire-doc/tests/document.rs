@@ -8,7 +8,8 @@ mod common;
 
 use common::{panes_of, random_edit, sample_document};
 use nspire_doc::apps::{
-	CalculatorEdit, HistoryEntry, ImageRef, Inline, ListsEdit, MathBox, NotesEdit, Paragraph, ProgramEdit, PythonEdit,
+	CalculatorEdit, Cell, HistoryEntry, ImageRef, Inline, ListsEdit, MathBox, NotesEdit, Paragraph, ProgramEdit,
+	PythonEdit,
 };
 use nspire_doc::deps::Dependent;
 use nspire_doc::image::Image;
@@ -68,6 +69,60 @@ fn a_document_past_128_mib_opens_again() {
 #[test]
 fn a_document_that_could_not_open_again_is_not_saved() {
 	let doc = with_files((nspire_tns::MAX_TOTAL / (30 << 20)) + 1);
+	assert!(matches!(doc.save(), Err(Error::TooLarge)));
+}
+
+/// Pages of one problem with every cell of their spreadsheets filled.
+fn full_sheets(n: usize) -> Document {
+	let mut doc = Document::new(NewApp::Lists);
+	for _ in 1..n {
+		doc.apply(Edit::AddPage {
+			at: PageId { problem: 0, page: 1 },
+			app: Some(NewApp::Lists),
+		})
+		.unwrap();
+	}
+	for page in 0..n {
+		let cell = |column, row| ListsEdit::SetCell {
+			column,
+			cell: Cell {
+				row,
+				formula: "=a1+1".into(),
+				data: "1234.5678".into(),
+			},
+		};
+		let all = (0..26).flat_map(|c| (1..=2500).map(move |r| cell(c, r)));
+		doc.apply(Edit::Lists {
+			pane: PaneId {
+				problem: 0,
+				page,
+				pane: 0,
+			},
+			edit: ListsEdit::Batch(all.collect()),
+		})
+		.unwrap();
+	}
+	doc
+}
+
+#[test]
+fn a_problem_of_full_spreadsheets_opens_again_or_is_not_saved() {
+	let mut doc = full_sheets(3);
+	let bytes = doc.save().unwrap();
+	assert_eq!(Document::open(&bytes).unwrap().save().unwrap(), bytes);
+	// One problem is one entry of at most 32 MiB.
+	doc.apply(Edit::Lists {
+		pane: P0,
+		edit: ListsEdit::SetCell {
+			column: 0,
+			cell: Cell {
+				row: 1,
+				formula: String::new(),
+				data: "1".repeat(nspire_tns::MAX_ENTRY),
+			},
+		},
+	})
+	.unwrap();
 	assert!(matches!(doc.save(), Err(Error::TooLarge)));
 }
 
