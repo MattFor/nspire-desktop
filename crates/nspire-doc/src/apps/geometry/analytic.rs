@@ -270,7 +270,6 @@ impl Geometry {
 		for o in &self.objects {
 			let own = super::ANALYTIC.contains(&o.class.as_str())
 				|| o.class.starts_with("graph")
-				|| o.class == "expression"
 				|| matches!(
 					o.constructor.as_str(),
 					"pgrng" | "pggrng" | "dydx_g" | "intg_g" | "area_gg" | "axisval" | "axistic"

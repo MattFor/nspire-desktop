@@ -736,6 +736,9 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
 	let t = tab(c)?;
 	let v = t.geometry_view().ok_or("no Geometry view")?;
+	check(t.angle_shown() == "DEG", || {
+		format!("the header shows {}", t.angle_shown())
+	})?;
 	let count =
 		|ctor: &str| figure(&t.doc.borrow()).map_or(0, |g| g.objects.iter().filter(|o| o.constructor == ctor).count());
 	let steps: &[(&str, &[(f64, f64)])] = &[
@@ -871,6 +874,9 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 	})?;
 	check(t.doc.borrow().setting("gg_geomang").as_deref() == Some("3"), || {
 		"gg_geomang".into()
+	})?;
+	check(t.angle_shown() == "GRAD", || {
+		format!("the header shows {}", t.angle_shown())
 	})?;
 	// A change of the document's settings builds the page's view again.
 	let v = t.geometry_view().ok_or("no Geometry view")?;

@@ -256,7 +256,7 @@ pub fn editor_geometry_analytic_tools(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Escape"])?;
 	pick("analyze-zero");
 	for x in [0.5, 4.0] {
-		let (x, y) = page(x, 3.0)?;
+		let (x, y) = page(x, -5.0)?;
 		click(c, &v()?, x, y)?;
 	}
 	c.wait("the zero", || {

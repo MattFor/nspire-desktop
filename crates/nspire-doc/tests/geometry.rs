@@ -1795,6 +1795,10 @@ fn calculate_writes_ti_s_objects_and_follows_the_figure() {
 		(n, t)
 	};
 	assert_eq!(result(&doc), (Some(16.0), Some("16".to_owned())));
+	assert!(
+		!page(&doc).of_graphs().contains(&last),
+		"a graph takes the result's text"
+	);
 	doc.apply(Edit::Geometry {
 		pane: PANE,
 		edit: GeometryEdit::Move(vec![(b, [50.0, 30.0])]),

@@ -3582,7 +3582,8 @@ impl GraphsView {
 
 	/// For tests: the end values and tick labels as shown.
 	pub fn mark_texts(&self) -> Vec<String> {
-		self.end_labels.iter().map(|l| l.label().to_string()).collect()
+		let shown = self.end_labels.iter().filter(|l| l.is_visible());
+		shown.map(|l| l.label().to_string()).collect()
 	}
 }
 
