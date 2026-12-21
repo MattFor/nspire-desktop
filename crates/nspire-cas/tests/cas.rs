@@ -963,6 +963,49 @@ fn points_bounds_and_orders_as_ti() {
 }
 
 #[test]
+fn results_factored_and_signed_as_ti() {
+	let s = DisplaySettings::default();
+	session(
+		&s,
+		&[
+			("det([[1,x][x,1]])", "-(x-1)*(x+1)"),
+			("avgRC(x^2-x+2,x)", "2.*(x-0.4995)"),
+			("avgRC(f(x),x,h)", "(f(x+h)-f(x))/h"),
+			("centralDiff(cos(x),x,h)", "(-(cos(x-h)-cos(x+h)))/(2*h)"),
+			("polyQuotient((x-y)*(y-z),x+y+z,z)", "-(x-y)"),
+			("polyRemainder((x-y)*(y-z),x+y+z,x)", "-(y-z)*(2*y+z)"),
+			("polyRemainder((x-y)*(y-z),x+y+z,y)", "-2*x^2-5*x*z-2*z^2"),
+			("stDevPop({a,b,c})", "(√(2*(a^2-a*(b+c)+b^2-b*c+c^2)))/3"),
+			("stDevPop({1,2,5})", "(√(26))/3"),
+			("comDenom((x+1)/(y+2)+x,x)", "(x*(y+3)+1)/(y+2)"),
+			("cFactor(x^2+3)", "x^2+3"),
+			("factor(a*x^2-a,x)", "a*(x-1)*(x+1)"),
+			("[[1,2][a,4]]^(-1)", "[[-2/(a-2),1/(a-2)][a/(2*(a-2)),-1/(2*(a-2))]]"),
+			("angle(x+@i*y)", "(π*sign(y))/2-tan⁻¹(x/y)"),
+			("angle(1+2*@i)", "π/2-tan⁻¹(1/2)"),
+			("angle(3+2*@i)", "tan⁻¹(2/3)"),
+			("(1-x)/(1+x)", "(-(x-1))/(x+1)"),
+			("cos(h-x)+sin(1-x)", "cos(x-h)-sin(x-1)"),
+			("3-2*x-x^2", "-x^2-2*x+3"),
+			("(@e^x+@e^(-x))/2", "cosh(x)"),
+			("2*sinh(x)▶exp", "@e^x-@e^(-x)"),
+			("√(x/4)", "(√(x))/2"),
+			("√(3)/√(2)", "(√(6))/2"),
+			("1/√(2)", "(√(2))/2"),
+			("√(x)/x", "1/(√(x))"),
+			("ln(2*x*y)+√(2*x*y)", "ln(2*x*y)+√(2*x*y)"),
+			("sign(x*y)+abs(x*y)", "sign(x*y)+abs(x*y)"),
+			("ln(3)+ln(2)", "ln(6)"),
+			("log(10,3)-log(5,3)", "log(2,3)"),
+			("log(2)+log(5)", "1"),
+			("propFrac((x^2+x+1)/(x+1)+(y^2+y+1)/(y+1))", "1/(x+1)+x+1/(y+1)+y"),
+			("cos(π/12)", "((√(3)+1)*√(2))/4"),
+			("x^(1/3)+x^2+√(x)+x^(3/2)+x", "x^2+x^(3/2)+x+√(x)+x^(1/3)"),
+		],
+	);
+}
+
+#[test]
 fn rk23_takes_the_steps_of_ti() {
 	let s = DisplaySettings::default();
 	session(
@@ -1200,7 +1243,7 @@ fn shared_exponentials_and_tcollect_as_ti() {
 			("∫(x*@e^x,x)", "(x-1)*@e^x"),
 			("x^2*@e^x+x*@e^x", "(x^2+x)*@e^x"),
 			("x*@e^x+sin(x)", "sin(x)+x*@e^x"),
-			("@e^x-@e^(-x)", "@e^x-@e^(-x)"),
+			("@e^x-@e^(-x)", "2*sinh(x)"),
 			("sin(@e^x)*@e^x+x*@e^x", "@e^x*sin(@e^x)+x*@e^x"),
 			("tCollect((cos(x))^2)", "(cos(2*x)+1)/2"),
 			("tCollect((sin(x))^2)", "−(cos(2*x)-1)/2"),

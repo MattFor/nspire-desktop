@@ -13,7 +13,7 @@
 
 use crate::commands::{self, Host};
 use crate::error::CasError;
-use crate::giac::back::{Back, has_imaginary};
+use crate::giac::back::{Back, factored, has_imaginary};
 use crate::giac::process::{BreakHandle, Failure, GiacProcess, Reply, locate_giac};
 use crate::giac::translate::{Translator, mangle};
 use crate::giac::tree::{Tree, parse_tree};
@@ -749,7 +749,18 @@ impl GiacCas {
 		{
 			code = format!("ap__({code})");
 		}
-		if !top.as_deref().is_some_and(|t| FORM_COMMANDS.contains(&t)) {
+		let mut names = free_names(n);
+		names.sort();
+		names.dedup();
+		let formed = top
+			.as_deref()
+			.is_some_and(|t| FORMED_COMMANDS.contains(&t) && names.len() > usize::from(t.starts_with("poly")));
+		let inverse =
+			matches!(n, MathNode::Binary { op: BinaryOp::Pow, rhs, .. } if **rhs == MathNode::negate(MathNode::int(1)));
+		let factors = inverse || top.as_deref().is_some_and(|t| FACTORED_COMMANDS.contains(&t));
+		if factors {
+			code = format!("fs__({code})");
+		} else if !formed && !top.as_deref().is_some_and(|t| FORM_COMMANDS.contains(&t)) {
 			code = format!("ts__({code})");
 		}
 		// Giac 1.9 keeps an assumption on a definite integral's variable, and an empty one on the variable of an
@@ -795,7 +806,7 @@ impl GiacCas {
 				rhs,
 				..
 			} => match rhs.as_ref() {
-				MathNode::Symbol(t) if t.eq_ignore_ascii_case("ln") => Some(None),
+				MathNode::Symbol(t) if ["ln", "exp"].contains(&t.to_lowercase().as_str()) => Some(None),
 				MathNode::Call { name, args } if name.eq_ignore_ascii_case("logbase") => Some(args.first().cloned()),
 				_ => None,
 			},
@@ -805,12 +816,18 @@ impl GiacCas {
 			settings: s,
 			flat_is_vector: prefers_vector(n, &self.vars) && !top.as_deref().is_some_and(|t| LIST_RESULTS.contains(&t)),
 			keep_ln: log_base.is_some(),
-			// tExpand's factors still go in TI's order (2*sin(x)*cos(x)).
-			keep_order: top
-				.as_deref()
-				.is_some_and(|t| FORM_COMMANDS.contains(&t) && t != "texpand"),
+			// Factors go in TI's order (2*sin(x)*cos(x), a*(x-1)*(x+1)).
+			keep_order: top.as_deref().is_some_and(|t| {
+				FORM_COMMANDS.contains(&t) && !["texpand", "tcollect", "factor", "cfactor"].contains(&t)
+			}) && !whole_denominator(n),
 		};
 		let mut result = back.node(&tree)?;
+		if factors
+			|| matches!(top.as_deref(), Some("csolve" | "czeros"))
+			|| (formed && top.as_deref() == Some("polyquotient"))
+		{
+			result = factored(result);
+		}
 		// Giac's + joins a string with anything, spelling engine names out; TI refuses such data.
 		let typed = || {
 			spells_engine_name(n)
@@ -848,11 +865,14 @@ impl GiacCas {
 			} => !free_names(rhs).is_empty(),
 			_ => false,
 		};
-		// propFrac shows the proper fractions first: 2/(x-1)+x+1.
+		// propFrac shows each variable's proper fractions first: 2/(x-1)+x+1, 1/(x+1)+x+1/(y+1)+y.
 		if top.as_deref() == Some("propfrac") {
 			let mut terms = Vec::new();
 			signed_terms(&result, false, &mut terms);
-			terms.sort_by_key(|(_, t)| !fraction(t));
+			terms.sort_by_key(|(_, t)| {
+				let variable = free_names(t).into_iter().min();
+				(variable.is_none(), variable, !fraction(t))
+			});
 			result = join_terms(terms).unwrap_or(result);
 		}
 		// expand lists partial fractions by variable (its own first, then by name), in each the fractions over a sum
@@ -3291,6 +3311,29 @@ const FORM_COMMANDS: &[&str] = &[
 	"polycoeffs",
 ];
 
+/// Commands whose results TI factors: det is -(98*x^3-55*x^2+12*x-1), avgRC 2*(x+1).
+const FACTORED_COMMANDS: &[&str] = &["avgrc", "centraldiff", "det"];
+
+/// Of symbols, these answer in a form of their own: (a^2-a*(b+c)+b^2-b*c+c^2)/3, -(y-z)*(2*y+z).
+const FORMED_COMMANDS: &[&str] = &[
+	"varpop",
+	"varsamp",
+	"stdevpop",
+	"stdevsamp",
+	"polyquotient",
+	"polyremainder",
+];
+
+/// comDenom with a variable that is not in the expression, which factors it.
+fn whole_denominator(n: &MathNode) -> bool {
+	match n {
+		MathNode::Call { name, args } if name.eq_ignore_ascii_case("comdenom") => {
+			matches!(args.as_slice(), [e, MathNode::Symbol(v)] if !free_names(e).contains(&v.to_lowercase()))
+		}
+		_ => false,
+	}
+}
+
 /// Commands whose flat vector results are TI lists even when the entry has a matrix.
 const LIST_RESULTS: &[&str] = &[
 	"mat\u{25B6}list",
@@ -3541,7 +3584,7 @@ fn has_definite_integral(n: &MathNode) -> bool {
 }
 
 /// Free variable names of a result (integration variables excluded).
-fn free_names(n: &MathNode) -> Vec<String> {
+pub(crate) fn free_names(n: &MathNode) -> Vec<String> {
 	let mut names = Vec::new();
 	let mut bound = Vec::new();
 	visit(n, &mut |c| match c {

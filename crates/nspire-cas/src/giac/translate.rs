@@ -668,6 +668,12 @@ impl<'a> Translator<'a> {
 				};
 				format!("linsolve([{}],[{vars}])", eqs.join(","))
 			}
+			// With a variable the coefficients are factored; one that is not in the expression factors it whole.
+			"comdenom" if n == 2 && !matches!(args[0], MathNode::List(_)) => format!("cx__({all})"),
+			"propfrac" if (1..3).contains(&n) => format!("pf__({},{})", a[0], a.get(1).map_or("0", String::as_str)),
+			"cfactor" if (1..3).contains(&n) && !matches!(args[0], MathNode::List(_)) => {
+				format!("cf__({},{})", a[0], a.get(1).map_or("0", String::as_str))
+			}
 			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "dim" | "augment" | "simult"
 			| "string" | "left" | "right" | "mid" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac"
 			| "comdenom" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap" | "rowadd" | "mrow"
@@ -757,14 +763,11 @@ impl<'a> Translator<'a> {
 				1 => format!("degree({0},mv__({0}))", arg(0)?),
 				_ => format!("degree({all})"),
 			},
-			"polyquotient" => match n {
-				2 => format!("quo({0},{1},mv__(({0})*({1})))", arg(0)?, arg(1)?),
-				_ => format!("quo({all})"),
-			},
-			"polyremainder" => match n {
-				2 => format!("rem({0},{1},mv__(({0})*({1})))", arg(0)?, arg(1)?),
-				_ => format!("rem({all})"),
-			},
+			"polyquotient" | "polyremainder" => {
+				let (p, q) = (arg(0)?, arg(1)?);
+				let x = a.get(2).cloned().unwrap_or_else(|| format!("mv__(({p})*({q}))"));
+				format!("pl__({p},{q},{x},{})", u8::from(lower == "polyremainder"))
+			}
 			"polygcd" => format!("gcd({all})"),
 			"polyroots" | "cpolyroots" => {
 				let complex = u8::from(lower == "cpolyroots");
@@ -780,6 +783,17 @@ impl<'a> Translator<'a> {
 				_ => format!("fsolve({all})"),
 			},
 			"nint" => format!("romberg({all})"),
+			"varpop" | "varsamp" | "stdevpop" | "stdevsamp"
+				if n == 1 && !crate::engine::free_names(&args[0]).is_empty() =>
+			{
+				let x = arg(0)?;
+				let sample = if lower.ends_with("samp") {
+					format!("*size({x})/(size({x})-1)")
+				} else {
+					String::new()
+				};
+				format!("vf__(variance({x}){sample},{})", u8::from(lower.starts_with("st")))
+			}
 			"stdevpop" => format!("stddev({all})"),
 			"stdevsamp" => format!("stdDev({all})"),
 			"varpop" => format!("variance({all})"),

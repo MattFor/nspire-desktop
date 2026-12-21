@@ -49,6 +49,8 @@ impl GiacCas {
 		}
 		found.extend(free);
 		found.retain(|a| *a != MathNode::Constant(Constant::False));
+		// A factor that stays an equation leads: ℯ^x+x=0 or x=a.
+		found.sort_by_key(|a| !matches!(a, MathNode::Binary { op: BinaryOp::Eq, lhs, rhs } if **lhs != *x && free_names(lhs).contains(&name_key(v)) && **rhs == MathNode::int(0)));
 		if cmd == "zeros" {
 			let value = |a: MathNode| match a {
 				MathNode::Binary {

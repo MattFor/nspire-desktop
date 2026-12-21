@@ -593,12 +593,14 @@ fn suite(name: &str, folder_var: &str, report_var: &str, floor: f64) {
 
 /// Identical-display share the layer has reached (Giac 2.0.0-21); falling below it fails the test. Raise it as
 /// the layer improves; a Giac update that moves outputs may need a look at the report first (88.8 with expand's
-/// partial fractions; 90.9 with equations solved factor by factor and implicit ODEs).
-const MIN_IDENTICAL_PERCENT: f64 = 90.9;
+/// partial fractions; 90.9 with equations solved factor by factor and implicit ODEs; 95 with
+/// results factored and signed as TI does).
+const MIN_IDENTICAL_PERCENT: f64 = 95.7;
 
 /// The same floor for the oracle set (93 on its first 283 rows; 86 when statistics and unit rows joined it; 95 since
 /// the layer covers those rows; 97 with `stat.stat` and the inverse hyperbolic forms; 96 since the set grew to 476
 /// rows with commands that had no row; 96.5 after round 2's slices; 91 since sessions W and X grew it to 573 rows
 /// with forms the layer lacks: deSolve's implicit answers, rk23, factor's order, solve with a parameter; 91.8 with
-/// shared ℯ^u collected and tCollect over one denominator; 94.1 with deSolve's separable forms; 97.0 with rk23).
-const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 97.0;
+/// shared ℯ^u collected and tCollect over one denominator; 94.1 with deSolve's separable forms; 98.2 with rk23 and factor's
+/// order).
+const MIN_ORACLE_IDENTICAL_PERCENT: f64 = 98.2;

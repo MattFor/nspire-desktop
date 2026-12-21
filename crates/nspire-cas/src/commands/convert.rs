@@ -416,7 +416,13 @@ fn vector_form(host: &mut dyn Host, value: &MathNode, sphere: bool) -> Result<Ma
 		(Some(z), false) => vec![r, angle(theta), z.clone()],
 		(Some(z), true) => {
 			let rho = host.evaluate(&MathNode::call(SQRT, vec![add(add(sq(&x), sq(&y)), sq(z))]))?;
-			let phi = host.evaluate(&MathNode::call("R\u{25B6}P\u{3B8}", vec![z.clone(), r]))?;
+			// TI gives φ as sin⁻¹(r/ρ) above the plane.
+			let above = matches!(z, MathNode::Number(Number::Integer(v)) if v.bits() > 0);
+			let phi = host.evaluate(&if above {
+				call1("sin\u{F005}", MathNode::binary(BinaryOp::Div, r, rho.clone()))
+			} else {
+				MathNode::call("R\u{25B6}P\u{3B8}", vec![z.clone(), r])
+			})?;
 			vec![rho, angle(theta), angle(phi)]
 		}
 	};
