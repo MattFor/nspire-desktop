@@ -62,7 +62,7 @@ const LENGTH: f64 = 0.62;
 /// `(dx, dy)` of `along` there, in pixels from the tail to the head.
 pub fn field(vp: &Viewport, resolution: u32, along: impl Fn(f64, f64) -> (f64, f64)) -> Vec<[(f64, f64); 2]> {
 	let cell = vp.width / f64::from(resolution.max(1));
-	if !(cell > 1.0) {
+	if cell.is_nan() || cell <= 1.0 {
 		return Vec::new();
 	}
 	let rows = (vp.height / cell).ceil();

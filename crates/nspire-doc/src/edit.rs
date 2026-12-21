@@ -747,6 +747,10 @@ impl Document {
 			Edit::Graphs { pane, edit } => {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
+				if matches!(edit, apps::GraphsEdit::RemoveImage(_)) {
+					let named = self.files_named_in(self.pane(pane)?.element());
+					self.journal.sweep.extend(named);
+				}
 				let settings = apps::geometry_settings(self);
 				self.mutate_problem(pane.problem, |root| {
 					apps::apply_graphs(root, path, &ns, edit)?;

@@ -71,7 +71,6 @@ pub fn editor_graphs_diff_eq(c: &Ctx) -> Result<(), String> {
 			.is_some_and(|t| t.contains("y1_1") && t.contains("( 0.1 , 1.02 )"))
 	})
 	.map_err(|e| format!("{e}: {:?}", v.trace_text()))?;
-	c.h.xdotool(&["key", "Escape"])?;
 	// The next entry is y2'; Up goes back to the first with its condition, where one more is added.
 	menu("diff-eq")?;
 	c.wait("y2", || v.prompt.label() == "y2'=")?;
@@ -115,11 +114,9 @@ pub fn editor_graphs_diff_eq(c: &Ctx) -> Result<(), String> {
 	let said = c.h.answer("Error", "OK")?;
 	check(said.contains("Wrong number of initial conditions"), || said.clone())?;
 	focus_main(c)?;
+	// `...`, x and y of the first condition; the add button, x and y of the second.
 	for value in ["0", "3"] {
-		c.h.xdotool(&["key", "Tab", "Tab"])?;
-		if value == "0" {
-			c.h.xdotool(&["key", "Tab"])?;
-		}
+		c.h.xdotool(&["key", "Tab", "Tab", "Tab"])?;
 		c.h.xdotool(&["type", value])?;
 	}
 	c.h.pump(100);

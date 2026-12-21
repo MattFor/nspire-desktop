@@ -32,6 +32,7 @@ use super::mathview::{MathEdit, MathView};
 mod conic;
 mod diffeq;
 mod follow;
+mod image;
 mod sequence;
 mod template;
 use diffeq::DiffEqs;
@@ -330,6 +331,8 @@ enum Tool {
 	},
 	/// An Analyze Conics item: a click picks the conic, for a number a second one its place.
 	Conic(ConicPart),
+	/// Actions ▸ Select ▸ Image: a click selects a picture behind the page, a drag moves or resizes it.
+	Image,
 	/// Actions ▸ Hide/Show: hidden graphs show faint, a click hides or shows one.
 	HideShow,
 	/// Actions ▸ Attributes: a click on a graph asks for its line weight and style.
@@ -451,6 +454,7 @@ pub struct Inner {
 	relations: RefCell<Vec<Relation>>,
 	sequences: RefCell<Vec<Sequence>>,
 	conics: RefCell<Vec<conic::Mark>>,
+	pictures: image::Pictures,
 	/// The circle or conic whose number waits for its place, and the way its radius goes.
 	conic_pick: RefCell<Option<(String, nspire_geo::Pt)>>,
 	/// Trace Step.
@@ -817,6 +821,7 @@ impl GraphsView {
 			relations: RefCell::new(Vec::new()),
 			sequences: RefCell::default(),
 			conics: RefCell::default(),
+			pictures: image::Pictures::default(),
 			conic_pick: RefCell::default(),
 			trace_step: Cell::new(TraceStep::Automatic),
 			before_decimal: Cell::new(TraceStep::Automatic),
@@ -1161,6 +1166,7 @@ impl GraphsView {
 		}
 		self.reload_sequences(&graphs, dark);
 		self.reload_conics(&graphs);
+		self.reload_pictures(&tab, &graphs);
 		self.reload_diffeq(&tab, dark);
 		self.trace_step.set(graphs.trace_step);
 		let old = self.points.take();
@@ -1455,6 +1461,7 @@ impl GraphsView {
 				f64::from(c.alpha()),
 			)
 		};
+		self.draw_pictures(cr, width, height);
 		let limit = 4.0 * (width + height);
 		// Integrals and bounded areas: TI's grey (lighter on a dark page) under the curves and axes.
 		if self.dark.get() {
@@ -2245,9 +2252,7 @@ impl GraphsView {
 	/// An Analyze Graph item: ask for the graph. With one function graph drawn, an item on one graph takes it
 	/// without asking, as TI does (round 5, e21, e23); parametric and polar graphs are not analyzed.
 	fn start_analyze(&self, kind: Analysis) {
-		self.trace.set(None);
-		self.trace_all.set(false);
-		self.trace_tip.set_visible(false);
+		self.end_trace();
 		self.show_entry(false, true);
 		let shown: Vec<usize> = {
 			let curves = self.curves.borrow();
@@ -2469,6 +2474,12 @@ impl GraphsView {
 			.collect()
 	}
 
+	fn end_trace(&self) {
+		self.trace.set(None);
+		self.trace_all.set(false);
+		self.trace_tip.set_visible(false);
+	}
+
 	/// Graph Trace: where the last trace ended, as TI does (round 5, e36); else on the first drawn graph, at the
 	/// middle of the window.
 	fn start_trace(&self, all: bool) {
@@ -2685,9 +2696,7 @@ impl GraphsView {
 			Key::Up | Key::KP_Up => self.arrive(next(1), here),
 			Key::Down | Key::KP_Down => self.arrive(next(-1), here),
 			Key::Escape => {
-				self.trace.set(None);
-				self.trace_all.set(false);
-				self.trace_tip.set_visible(false);
+				self.end_trace();
 				self.place_marks();
 				self.area.queue_draw();
 			}
@@ -2776,13 +2785,16 @@ impl GraphsView {
 		let start = Rc::new(Cell::new(Window::STANDARD));
 		let weak = Rc::downgrade(&self.0);
 		let s = start.clone();
-		drag.connect_drag_begin(move |_, _, _| {
+		drag.connect_drag_begin(move |_, x, y| {
 			if let Some(v) = weak.upgrade() {
 				v.area.grab_focus();
 				s.set(v.window.get());
 				// A message of Analyze Graph goes with the next click.
 				if v.tool.get().prompt().is_none() {
 					v.ask.set_visible(false);
+				}
+				if v.tool.get() == Tool::Image {
+					GraphsView(v).picture_down((x, y));
 				}
 			}
 		});
@@ -2799,6 +2811,8 @@ impl GraphsView {
 					.set(w.pan(-dx / vp.width * (w.xmax - w.xmin), dy / vp.height * (w.ymax - w.ymin)));
 				v.place_marks();
 				v.area.queue_draw();
+			} else if v.tool.get() == Tool::Image {
+				v.picture_drag(dx, dy);
 			}
 		});
 		let weak = Rc::downgrade(&self.0);
@@ -2810,6 +2824,7 @@ impl GraphsView {
 			match v.tool.get() {
 				Tool::Pointer if moved => v.set_window(v.window.get()),
 				Tool::Pointer => {}
+				Tool::Image => v.picture_up(),
 				tool => v.click(tool, (x + dx, y + dy)),
 			}
 		});
@@ -2944,7 +2959,7 @@ impl GraphsView {
 					});
 				}
 			}
-			Tool::Pointer => {}
+			Tool::Pointer | Tool::Image => {}
 		}
 	}
 
@@ -2974,6 +2989,7 @@ impl GraphsView {
 	}
 
 	fn set_tool(&self, tool: Tool) {
+		self.drop_picture();
 		// The figure's objects are hidden, shown and styled by the same tools.
 		if let Some(f) = self.figure() {
 			f.set_tool(match tool {
@@ -3310,6 +3326,7 @@ impl GraphsView {
 
 	/// Graph Entry/Edit ▸ Parametric or Polar: the entry line with a new graph of that kind.
 	fn start_curve(&self, kind: EntryKind) {
+		self.end_trace();
 		self.set_tool(Tool::Pointer);
 		self.kind.set(kind);
 		let slot = match kind {
@@ -3531,7 +3548,7 @@ impl GraphsView {
 			// Shortcuts with Ctrl or Alt (Ctrl+Z, Ctrl+1) pass through a trace.
 			_ if !self.entry_shown()
 				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
-				&& (self.conic_key(key) || self.bound_key(key) || self.trace_key(key)) => {}
+				&& (self.picture_key(key) || self.conic_key(key) || self.bound_key(key) || self.trace_key(key)) => {}
 			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
 			Key::t | Key::T if ctrl => self.toggle_table(),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
@@ -3791,6 +3808,10 @@ impl GraphsView {
 			"conic-radius" => self.start_conic(ConicPart::Radius),
 			"conic-eccentricity" => self.start_conic(ConicPart::Eccentricity),
 			"conic-latus-rectum" => self.start_conic(ConicPart::LatusRectum),
+			"select-image" => {
+				self.show_entry(false, true);
+				self.set_tool(Tool::Image);
+			}
 			"settings" => {
 				if let Some(tab) = self.tab.upgrade() {
 					super::docsettings::show_graphs(&tab);

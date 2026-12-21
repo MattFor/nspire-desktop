@@ -2612,7 +2612,8 @@ pub fn load_image(path: &Path) -> Result<Image, String> {
 	model::image_on_white(size.0, size.1, stride, &small.read_pixel_bytes()).ok_or_else(unread)
 }
 
-/// Insert ▸ Image...: a chooser for PNG, JPEG and BMP files; the image goes into the active Notes page.
+/// Insert ▸ Image...: a chooser for PNG, JPEG and BMP files; the image goes into the active Notes page or
+/// behind the active Graphs page.
 pub async fn insert_image_dialog(tab: DocTab) {
 	let Some(w) = tab.window() else { return };
 	let filter = gtk::FileFilter::new();
@@ -2635,6 +2636,8 @@ pub async fn insert_image_dialog(tab: DocTab) {
 	match load_image(&path) {
 		Ok(image) => {
 			if let Some(v) = tab.notes_view() {
+				v.insert_image(image);
+			} else if let Some(v) = tab.graphs_view() {
 				v.insert_image(image);
 			}
 		}

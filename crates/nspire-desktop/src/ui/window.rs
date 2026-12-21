@@ -3225,6 +3225,13 @@ impl Window {
 			("calc-menu", (editable && is(nspire_doc::AppKind::Calculator)) || in_box),
 			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			// The current Grid item is grey, as in TI; so is the table item that does not apply.
+			(
+				"graphs-select-image",
+				tab.as_ref()
+					.filter(|_| editable)
+					.and_then(DocTab::graphs_view)
+					.is_some_and(|v| v.has_pictures()),
+			),
 			("graphs-grid-none", graphs.is_some_and(|(grid, _)| grid != 0)),
 			("graphs-grid-dots", graphs.is_some_and(|(grid, _)| grid != 1)),
 			("graphs-grid-lines", graphs.is_some_and(|(grid, _)| grid != 2)),
@@ -3254,7 +3261,10 @@ impl Window {
 			("notes-activate", in_box),
 			("notes-deactivate-all", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-activate-all", editable && is(nspire_doc::AppKind::Notes)),
-			("insert-image", editable && is(nspire_doc::AppKind::Notes)),
+			(
+				"insert-image",
+				(editable && is(nspire_doc::AppKind::Notes)) || graphs.is_some(),
+			),
 			("notes-bold", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-italic", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-underline", editable && is(nspire_doc::AppKind::Notes)),

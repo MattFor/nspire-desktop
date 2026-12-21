@@ -35,8 +35,8 @@ pub use geometry::{
 };
 pub use graphs::{
 	COLOURS, CURVE_RANGE, ConicMark, ConicPart, DiffEq, DiffEqSettings, Equation, Function, GraphObject, Graphs,
-	GraphsEdit, Interest, MAX_EQUATIONS, MAX_STARTS, Measure, MeasureKind, ParamGraph, PointOfInterest, Relation,
-	SEQUENCE_RANGE, ScatterPlot, Sequence, Solution, Start, TraceStep, Window, coordinate_text, curve_names,
+	GraphsEdit, Interest, MAX_EQUATIONS, MAX_STARTS, Measure, MeasureKind, PageImage, ParamGraph, PointOfInterest,
+	Relation, SEQUENCE_RANGE, ScatterPlot, Sequence, Solution, Start, TraceStep, Window, coordinate_text, curve_names,
 	graph_settings, is_relation, point_text, ti_number,
 };
 pub use lists::{

@@ -11,13 +11,14 @@ use std::collections::HashMap;
 mod conic;
 mod diffeq;
 mod equation;
+mod image;
 mod sequence;
 pub use conic::{ConicMark, ConicPart};
 pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
+pub use image::PageImage;
 pub use sequence::{SEQUENCE_RANGE, Sequence};
 
 use super::functable::{field, follow_graphs, function_table, graphed};
-use super::readonly::all_named;
 use super::{check_text, set_child_text};
 use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
@@ -49,8 +50,8 @@ pub struct Graphs {
 	pub functions: Vec<Function>,
 	/// The construction (`gg:fig/gg:objs`) in file order.
 	pub objects: Vec<GraphObject>,
-	/// Image entries shown on the page.
-	pub images: Vec<String>,
+	/// Pictures behind the page.
+	pub images: Vec<PageImage>,
 	/// Whether the entry line shows (`ToolGrapher/vis`).
 	pub entry_line: bool,
 	/// The axes' rectangle on the page (`srfx`, `srfy`, `srfw`, `srfh`; page units, y up).
@@ -284,6 +285,24 @@ pub enum GraphsEdit {
 	AddPoint(PointOfInterest),
 	/// Adds dy/dx, an integral or a bounded area with its number and, for the last two, the grey region.
 	AddMeasure(Measure),
+	/// Puts a picture behind the page ([`crate::Edit::AddImage`] adds its attachment).
+	AddImage {
+		/// The attachment's name.
+		name: String,
+		/// Its width and height in pixels.
+		size: (u32, u32),
+		/// x, y, width and height as parts of the page.
+		at: [f64; 4],
+	},
+	/// Moves or resizes a picture.
+	PlaceImage {
+		/// Its index in [`Graphs::images`].
+		index: usize,
+		/// x, y, width and height as parts of the page.
+		at: [f64; 4],
+	},
+	/// Takes a picture off the page.
+	RemoveImage(usize),
 	/// Adds what an Analyze Conics item shows.
 	AddConic(ConicMark),
 	/// Adds a parametric graph `x(t)`, `y(t)`, named `xN`, `yN`. The problem's variables `xN` and `yN` follow.
@@ -590,8 +609,6 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 				.collect()
 		})
 		.unwrap_or_default();
-	let mut widgets = Vec::new();
-	all_named(w, "wdgt", &mut widgets);
 	let entry_line = fig
 		.and_then(|f| ns.child(f, "tool"))
 		.and_then(|t| ns.child(t, "ToolGrapher"))
@@ -645,11 +662,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		window,
 		functions,
 		objects,
-		images: widgets
-			.into_iter()
-			.filter(|e| e.attr("type").as_deref() == Some("Image"))
-			.filter_map(|e| find_named(e, "name").map(Element::text))
-			.collect(),
+		images: image::images_of(w, ns),
 	}
 }
 
@@ -1426,12 +1439,6 @@ fn free_ids(objs: &Element, ns: &Ns, count: u32) -> Result<u32, Error> {
 		.ok_or_else(|| invalid("the page has no free object id"))
 }
 
-fn find_named<'e>(e: &'e Element, local: &str) -> Option<&'e Element> {
-	e.elements()
-		.find(|c| c.local_name() == local)
-		.or_else(|| e.elements().find_map(|c| find_named(c, local)))
-}
-
 /// A new, empty Graphs page in the form TI 6.3 writes it on a handheld page.
 pub(crate) fn new_widget(guid: &str) -> Result<Element, Error> {
 	let text = include_str!("graphs-empty.xml").replace("{GUID}", guid);
@@ -1591,6 +1598,18 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			}
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 			add_point(w, ns, &point)
+		}
+		GraphsEdit::AddImage { name, size, at } => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			image::add_image(w, ns, &name, size, at)
+		}
+		GraphsEdit::PlaceImage { index, at } => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			image::place_image(w, ns, index, at)
+		}
+		GraphsEdit::RemoveImage(index) => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			image::remove_image(w, ns, index)
 		}
 		GraphsEdit::AddConic(mark) => {
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;

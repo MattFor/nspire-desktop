@@ -28,7 +28,7 @@ pub const MENU: &[Item] = &[
 		"Actions",
 		&[
 			Insert("Pointer", "pointer"),
-			Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
+			Sub("Select", &[Off("Region"), Insert("Image", "select-image"), Off("Grid")]),
 			Insert("Hide/Show", "hide-show"),
 			Insert("Attributes", "attributes"),
 			Off("Set Conditions"),
@@ -182,8 +182,9 @@ pub const MENU: &[Item] = &[
 ];
 
 /// The items greyed by the page's state, with the action of each, which the window enables: the current Grid item
-/// (as TI, s7) and the table item that does not apply.
-pub const STATEFUL: [(&str, &str); 5] = [
+/// (as TI, s7), the table item that does not apply, and Select ▸ Image on a page without one.
+pub const STATEFUL: [(&str, &str); 6] = [
+	("select-image", "graphs-select-image"),
 	("grid-none", "graphs-grid-none"),
 	("grid-dots", "graphs-grid-dots"),
 	("grid-lines", "graphs-grid-lines"),

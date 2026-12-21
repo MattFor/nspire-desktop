@@ -1,0 +1,182 @@
+//! Pictures behind a Graphs or Geometry page: `gg:wdgt type="Image"`, with the picture in an attachment.
+
+use super::{Error, Ns, append, fields, invalid, parse_number, set_text, structure};
+use crate::xml::Element;
+
+/// The page a picture's place is measured on, in handheld pixels.
+const PAGE: [f64; 2] = [318.0, 212.0];
+
+/// A picture behind the page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageImage {
+	/// Its attachment, `7F90D22CC0AF4F48759A41D8C006F525.BMP`.
+	pub name: String,
+	/// x, y, width and height as parts of the page, from its top left corner.
+	pub at: [f64; 4],
+}
+
+/// Whether `at` is a place TI can hold.
+fn usable(at: [f64; 4]) -> bool {
+	at.iter().all(|v| v.is_finite() && v.abs() <= 100.0) && at[2] > 0.0 && at[3] > 0.0
+}
+
+fn is_image(e: &Element, ns: &Ns) -> bool {
+	ns.is(e, "wdgt") && e.attr("type").as_deref() == Some("Image")
+}
+
+pub(super) fn images_of(w: &Element, ns: &Ns) -> Vec<PageImage> {
+	let one = |e: &Element| {
+		let number = |k: &str| ns.text(e, k).and_then(|t| parse_number(&t));
+		let at = [
+			number("ratiox")?,
+			number("ratioy")?,
+			number("ratiow")?,
+			number("ratioh")?,
+		];
+		let name = ns.text(e, "name")?.trim().to_owned();
+		usable(at).then_some(PageImage { name, at })
+	};
+	w.elements().filter(|e| is_image(e, ns)).filter_map(one).collect()
+}
+
+/// `0.050000`, as TI writes these numbers.
+fn six(v: f64) -> String {
+	format!("{v:.6}")
+}
+
+/// A new picture of `size` pixels, before the page's other widgets, where TI has it.
+pub(super) fn add_image(w: &mut Element, ns: &Ns, name: &str, size: (u32, u32), at: [f64; 4]) -> Result<(), Error> {
+	if !usable(at) || size.0 == 0 || size.1 == 0 {
+		return Err(invalid("not a place for a picture"));
+	}
+	let p = ns.prefix();
+	let (width, height) = (size.0.to_string(), size.1.to_string());
+	let head = fields(
+		p,
+		&[("path", ""), ("name", name), ("width", &width), ("height", &height)],
+	);
+	let tail = fields(
+		p,
+		&[
+			("scfactorw", &six(at[2] * PAGE[0] / f64::from(size.0))),
+			("scfactorh", &six(at[3] * PAGE[1] / f64::from(size.1))),
+			("ratiox", &six(at[0])),
+			("ratioy", &six(at[1])),
+			("ratiow", &six(at[2])),
+			("ratioh", &six(at[3])),
+			("transp", "0"),
+			("appstate", "-1"),
+			("ispinned", "0"),
+			("bg", "1"),
+		],
+	);
+	let xml = format!(
+		"<{p}:wdgt type=\"Image\">{head}<{p}:crop x=\"0\" y=\"0\" w=\"{width}\" h=\"{height}\"/>{tail}</{p}:wdgt>"
+	);
+	let mut parsed = Element::new("wdgt");
+	append(&mut parsed, ns, &xml)?;
+	let before = w
+		.indexed_elements()
+		.find(|(_, e)| ns.is(e, "wdgt"))
+		.map_or(w.children.len(), |(i, _)| i);
+	w.children.splice(before..before, parsed.children);
+	Ok(())
+}
+
+fn position(w: &Element, ns: &Ns, index: usize) -> Result<usize, Error> {
+	let mut images = w.indexed_elements().filter(|(_, e)| is_image(e, ns));
+	images
+		.nth(index)
+		.map(|(i, _)| i)
+		.ok_or_else(|| invalid("no such picture"))
+}
+
+/// Moves and resizes the picture `index`; TI keeps the size of the picture itself.
+pub(super) fn place_image(w: &mut Element, ns: &Ns, index: usize, at: [f64; 4]) -> Result<(), Error> {
+	if !usable(at) {
+		return Err(invalid("not a place for a picture"));
+	}
+	let i = position(w, ns, index)?;
+	let e = w.children[i].as_element_mut().ok_or_else(|| structure("wdgt"))?;
+	let side = |k: &str| ns.text(e, k).and_then(|t| parse_number(&t)).filter(|v| *v > 0.0);
+	let (width, height) = (side("width"), side("height"));
+	for (k, v) in ["ratiox", "ratioy", "ratiow", "ratioh"].iter().zip(at) {
+		set_text(e, ns, k, &six(v));
+	}
+	if let Some(width) = width {
+		set_text(e, ns, "scfactorw", &six(at[2] * PAGE[0] / width));
+	}
+	if let Some(height) = height {
+		set_text(e, ns, "scfactorh", &six(at[3] * PAGE[1] / height));
+	}
+	Ok(())
+}
+
+pub(super) fn remove_image(w: &mut Element, ns: &Ns, index: usize) -> Result<(), Error> {
+	let i = position(w, ns, index)?;
+	w.children.remove(i);
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use crate::apps::{Graphs, GraphsEdit, PageImage};
+	use crate::image::Image;
+	use crate::{App, Document, Edit, NewApp, PaneId};
+
+	const PANE: PaneId = PaneId {
+		problem: 0,
+		page: 0,
+		pane: 0,
+	};
+
+	fn graphs(doc: &Document) -> Graphs {
+		match doc.pane(PANE).and_then(|p| p.app()) {
+			Ok(App::Graphs(g)) => g,
+			other => panic!("not a Graphs page: {other:?}"),
+		}
+	}
+
+	/// The numbers are those of a picture on a Graphs page of TI's own Getting Started document.
+	#[test]
+	fn a_picture_is_kept_as_ti_keeps_it() {
+		let mut doc = Document::new(NewApp::Graphs);
+		let image = Image {
+			width: 240,
+			height: 179,
+			rgba: vec![255; 240 * 179 * 4],
+		};
+		let name = doc.next_image_name(&image).expect("encodes");
+		doc.apply(Edit::AddImage { image }).expect("added");
+		let at = [0.05, 0.0, 0.89, 1.0];
+		let edit = |edit| Edit::Graphs { pane: PANE, edit };
+		let add = GraphsEdit::AddImage {
+			name: name.clone(),
+			size: (240, 179),
+			at,
+		};
+		doc.apply(edit(add)).expect("placed");
+		let xml = |doc: &Document| doc.problem(0).expect("problem").element().to_xml();
+		let part = format!(
+			"</gg:fig><gg:wdgt type=\"Image\"><gg:path></gg:path><gg:name>{name}</gg:name><gg:width>240</gg:width>\
+			 <gg:height>179</gg:height><gg:crop x=\"0\" y=\"0\" w=\"240\" h=\"179\"/><gg:scfactorw>1.179250</gg:scfactorw>\
+			 <gg:scfactorh>1.184358</gg:scfactorh><gg:ratiox>0.050000</gg:ratiox><gg:ratioy>0.000000</gg:ratioy>\
+			 <gg:ratiow>0.890000</gg:ratiow><gg:ratioh>1.000000</gg:ratioh><gg:transp>0</gg:transp>\
+			 <gg:appstate>-1</gg:appstate><gg:ispinned>0</gg:ispinned><gg:bg>1</gg:bg></gg:wdgt><gg:wdgt type=\"Container\">"
+		);
+		assert!(xml(&doc).contains(&part), "{}", xml(&doc));
+		assert_eq!(graphs(&doc).images, [PageImage { name: name.clone(), at }]);
+		let at = [0.5, 0.25, 0.25, 0.5];
+		doc.apply(edit(GraphsEdit::PlaceImage { index: 0, at })).expect("moved");
+		assert_eq!(graphs(&doc).images[0].at, at);
+		assert!(xml(&doc).contains("<gg:scfactorw>0.331250</gg:scfactorw>"));
+		for bad in [[0.0, 0.0, 0.0, 1.0], [f64::NAN, 0.0, 1.0, 1.0]] {
+			assert!(doc.apply(edit(GraphsEdit::PlaceImage { index: 0, at: bad })).is_err());
+		}
+		assert!(doc.apply(edit(GraphsEdit::RemoveImage(1))).is_err());
+		doc.apply(edit(GraphsEdit::RemoveImage(0))).expect("removed");
+		assert!(graphs(&doc).images.is_empty() && doc.file(&name).is_none());
+		doc.undo().expect("undone");
+		assert!(doc.file(&name).is_some());
+	}
+}

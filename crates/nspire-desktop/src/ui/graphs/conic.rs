@@ -42,9 +42,7 @@ impl GraphsView {
 
 	/// Starts an item: the next click picks the conic.
 	pub(super) fn start_conic(&self, part: ConicPart) {
-		self.trace.set(None);
-		self.trace_all.set(false);
-		self.trace_tip.set_visible(false);
+		self.end_trace();
 		self.show_entry(false, true);
 		self.conic_pick.take();
 		self.set_tool(Tool::Conic(part));

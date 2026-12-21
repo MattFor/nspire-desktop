@@ -2320,6 +2320,10 @@ item's parts on the page; a click on nothing does nothing. Asymptotes are blue l
 (`y=−1/2*x`). For `Radius` the click sets where the radius ends. The value follows the pointer in grey until a second
 click or Enter places it.
 
+**Pictures [files].** A picture lies behind the graphs. Its place and size are parts of the page's width and height.
+In this app a new picture keeps its proportions and fits the page. `Select ▸ Image` picks it: a drag moves it, a drag
+of its lower right corner resizes it, and Backspace removes it.
+
 **Zoom – Decimal [TI].** It gives −32…32 while the entry line shows and −31.95…31.95 without it.
 
 **Backspace [TI].** In an empty function entry it starts a relation entry with `y<`.
