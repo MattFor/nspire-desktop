@@ -537,6 +537,16 @@ impl MathBox {
 		Some(m.child("out")?.child("full")?.text())
 	}
 
+	/// The codes of the warnings that came with the stored result (`out/warn`).
+	pub fn warnings(&self) -> Vec<u32> {
+		let m = self
+			.element
+			.as_ref()
+			.and_then(|e| e.elements().find(|c| c.name == "mbox"));
+		let warn = m.and_then(|m| m.child("out")?.child("warn").map(Element::text));
+		super::calculator::warning_codes(&warn.unwrap_or_default())
+	}
+
 	/// The box with its result stored as tns-format 7.1 records an evaluated box: `display` as the read-only result
 	/// node, `full` in `out/full`, `comp` 2 (Enter) or 3 (`approx`, Ctrl+Enter). The result run keeps the format
 	/// entry of the box's previous result (`attr id0`); a box without one gets a result without format runs and no
@@ -1535,6 +1545,21 @@ mod tests {
 		Element::new("wdgt")
 			.attr_with("xmlns:np", "urn:TI.Notepad")
 			.child_with(ns.text_element("fmtxt", fmtxt))
+	}
+
+	#[test]
+	fn a_box_has_the_warnings_of_its_result() {
+		let n = nspire_math::parse("x^2").unwrap();
+		let m = MathBox::from_text("√(x^2)^2").with_result(&n, &n, false);
+		assert_eq!(m.warnings(), [0; 0]);
+		let mut e = m.write().unwrap();
+		*mbox_mut(&mut e)
+			.and_then(|m| child_mut(child_mut(m, "out")?, "warn"))
+			.unwrap() = Element::with_text("warn", "{10009,10012}");
+		let m = MathBox::read(&e);
+		assert_eq!(m.warnings(), [10009, 10012]);
+		assert_eq!(m.with_result(&n, &n, true).warnings(), [0; 0], "evaluated again");
+		assert_eq!(m.with_text("x").warnings(), [0; 0], "another input");
 	}
 
 	#[test]

@@ -1654,6 +1654,19 @@ impl Window {
 				mathbox::show(t, &v);
 			}
 		});
+		self.add_doc_action("notes-show-warning", |w, t| {
+			if let Some(msg) = t.notes_view().and_then(|v| v.current_warnings()) {
+				let win = w.win.clone();
+				glib::spawn_future_local(async move {
+					dialogs::ask(&win, dialogs::WARNING, &msg, &["OK"], 0).await;
+				});
+			}
+		});
+		self.add_doc_action("notes-show-error", |w, t| {
+			if let Some(msg) = t.notes_view().and_then(|v| v.current_error()) {
+				dialogs::show_error(w.win.upcast_ref(), msg);
+			}
+		});
 		for (name, approx) in [("notes-evaluate", false), ("notes-approximate", true)] {
 			self.add_doc_action(name, move |_, t| {
 				if let Some(v) = t.notes_view() {
@@ -3141,12 +3154,8 @@ impl Window {
 			.and_then(DocTab::graphs_view)
 			.map(|v| (v.view_state().2, v.table_pane().is_some()));
 		let math = editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Notes));
-		let in_box = editable
-			&& is(nspire_doc::AppKind::Notes)
-			&& tab
-				.as_ref()
-				.and_then(DocTab::notes_view)
-				.is_some_and(|v| v.in_math_box());
+		let notes = tab.as_ref().filter(|_| editable).and_then(DocTab::notes_view);
+		let in_box = notes.as_ref().is_some_and(notes::NotesView::in_math_box);
 		let calculates = in_box || (editable && is(nspire_doc::AppKind::Calculator));
 		let pages = self.sorter_tab().is_some();
 		let lists = self.cells().is_some();
@@ -3322,6 +3331,14 @@ impl Window {
 			("notes-chem-box", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-slider", editable && is(nspire_doc::AppKind::Notes)),
 			("notes-math-attributes", in_box),
+			(
+				"notes-show-warning",
+				in_box && notes.as_ref().is_some_and(|v| v.current_warnings().is_some()),
+			),
+			(
+				"notes-show-error",
+				in_box && notes.as_ref().is_some_and(|v| v.current_error().is_some()),
+			),
 			// TI disables these with the caret in text (ui-reference 12.13).
 			("notes-evaluate", in_box),
 			("notes-approximate", in_box),

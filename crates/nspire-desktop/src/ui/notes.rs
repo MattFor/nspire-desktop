@@ -538,7 +538,13 @@ fn show_result(r: &gtk::Box, symbol: &str, w: Option<gtk::Widget>) {
 	}
 }
 
-/// An image as a picture at its own size.
+/// The widget name of an error in a result area.
+const ERROR: &str = "box-error";
+
+fn error_label(text: &str) -> gtk::Widget {
+	gtk::Label::builder().label(text).name(ERROR).build().upcast()
+}
+
 /// The `Answer` heading of a Q&A page with TI's chevron at its right, which hides or shows the answer; a hidden
 /// answer's heading is grey.
 fn answer_heading(label: gtk::Label, hidden: bool) -> gtk::Box {
@@ -2801,6 +2807,14 @@ impl NotesView {
 			show(result, None);
 			return;
 		}
+		if let Some(notice) = mathbox::notice(&text) {
+			if store.is_some()
+				&& let Some(w) = tab.window()
+			{
+				super::dialogs::show_error(w.win.upcast_ref(), notice.into());
+			}
+			return;
+		}
 		// Shown only: a failure keeps the stored result (TI's engine made it; ours may lack a function).
 		let keep = store.is_none() && m.result().is_some();
 		// A box last approximated (`comp="3"`) stays approximated when it is evaluated again for display.
@@ -2808,7 +2822,10 @@ impl NotesView {
 		let (cas, node, settings) = match self.evaluation(&tab, &text, &m, approx) {
 			Ok(e) => e,
 			Err(_) if keep => return,
-			Err(msg) => return show(result, Some(gtk::Label::new(Some(&msg)).upcast())),
+			Err(msg) => {
+				show(result, Some(error_label(&msg)));
+				return self.update_actions();
+			}
 		};
 		// Drawing a page must not store `a:=5` again over a newer `a`.
 		let node = if store.is_some() {
@@ -2833,11 +2850,14 @@ impl NotesView {
 			let w: gtk::Widget = match &out {
 				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
 				_ if keep => return,
-				Some(Err(e)) => gtk::Label::new(Some(&model::error_text(e))).upcast(),
-				None => gtk::Label::new(Some("Error: Internal error")).upcast(),
+				Some(Err(e)) => error_label(&model::error_text(e)),
+				None => error_label("Error: Internal error"),
 			};
 			r.set_widget_name("evaluated");
 			show(&r, Some(w));
+			if let Some(v) = weak.upgrade() {
+				NotesView(v).update_actions();
+			}
 			// Errors are not stored: tns-format 7.1 records only results. Text typed meanwhile is not evaluated.
 			if let (Some(approx), Some(v)) = (store, weak.upgrade().map(NotesView))
 				&& e.text() == text
@@ -2935,14 +2955,31 @@ impl NotesView {
 
 	fn set_in_box(&self, on: bool) {
 		if self.in_box.replace(on) != on {
-			// After the page that may be drawing this view is in place.
-			let tab = self.tab.clone();
-			glib::idle_add_local_once(move || {
-				if let Some(w) = tab.upgrade().and_then(|t| t.window()) {
-					w.update_actions();
-				}
-			});
+			self.update_actions();
 		}
+	}
+
+	/// Enables and disables the menu items, after the page that may be drawing this view is in place.
+	fn update_actions(&self) {
+		let tab = self.tab.clone();
+		glib::idle_add_local_once(move || {
+			if let Some(w) = tab.upgrade().and_then(|t| t.window()) {
+				w.update_actions();
+			}
+		});
+	}
+
+	/// The warnings that came with the current math box's result (Math Box Options ▸ Show Warning Info...).
+	pub fn current_warnings(&self) -> Option<String> {
+		mathbox::warnings(&self.current_box()?.2)
+	}
+
+	/// The error the current math box shows (Math Box Options ▸ Show Error...).
+	pub fn current_error(&self) -> Option<String> {
+		let (v, entry, _) = self.current_box()?;
+		let (_, result, _) = v.boxes(0).into_iter().find(|(e, ..)| *e == entry)?;
+		let label = result.last_child().filter(|w| w.widget_name() == ERROR)?;
+		Some(label.downcast::<gtk::Label>().ok()?.label().into())
 	}
 
 	/// Whether a math box, not the text, had the keyboard last (Math Box Options apply to it).

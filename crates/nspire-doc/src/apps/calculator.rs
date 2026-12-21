@@ -117,6 +117,11 @@ fn warnings_of(rslt: &Element, ns: &Ns) -> Vec<u32> {
 		.text(rslt, "warn2")
 		.or_else(|| ns.text(rslt, "warn"))
 		.unwrap_or_default();
+	warning_codes(&text)
+}
+
+/// The codes in a stored list of warnings, `{10009,10012}`.
+pub(super) fn warning_codes(text: &str) -> Vec<u32> {
 	text.trim_matches(|c: char| c == '{' || c == '}' || c.is_whitespace())
 		.split(',')
 		.filter_map(|s| s.trim().parse::<u32>().ok())

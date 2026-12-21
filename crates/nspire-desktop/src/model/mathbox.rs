@@ -112,8 +112,8 @@ const MENU: &[Item] = &[
 		&[
 			Action("Math Box Attributes...", "notes-math-attributes"),
 			Separator,
-			Off("Show Warning Info..."),
-			Off("Show Error..."),
+			Action("Show Warning Info...", "notes-show-warning"),
+			Action("Show Error...", "notes-show-error"),
 		],
 	),
 	Sub("Calculations", super::calcmenu::CALCULATIONS),
@@ -367,9 +367,84 @@ pub fn chem_text(typed: &str) -> String {
 	out
 }
 
+/// The messages of the warnings a box's stored result came with, a line each.
+pub fn warnings(m: &nspire_doc::apps::MathBox) -> Option<String> {
+	let lines: Vec<String> = m
+		.warnings()
+		.into_iter()
+		.map(|code| {
+			let known = nspire_cas::error::WARNINGS.iter().find(|(c, _)| u32::from(*c) == code);
+			known.map_or_else(|| format!("Warning {code}"), |(_, text)| (*text).to_owned())
+		})
+		.collect();
+	(!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// What TI says instead of evaluating a math box that edits a program, locks a variable, clears the one-letter
+/// variables, or defines something that is not `name=` or `name(…)=` **\[TI\]**.
+pub fn notice(text: &str) -> Option<&'static str> {
+	// Neither strings nor a comment hold commands.
+	let code = text.split('\u{a9}').next().unwrap_or_default();
+	let code: Vec<&str> = code.split('"').step_by(2).collect();
+	let code = code.join("\"\"").to_lowercase();
+	let words: Vec<&str> = code
+		.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == '\\'))
+		.filter(|w| !w.is_empty())
+		.collect();
+	for w in &words {
+		match *w {
+			"prgm" | "endprgm" => return Some("Notes does not support editing programs. Use Program Editor."),
+			"lock" | "unlock" => {
+				return Some("Notes does not support executing Lock or Unlock commands. Use Calculator instead.");
+			}
+			"clearaz" => return Some("Notes does not support executing ClearAZ command. Use Calculator instead."),
+			_ => {}
+		}
+	}
+	let rest = code.trim_start().strip_prefix("define ")?.trim_start();
+	let rest = ["libpub ", "libpriv "]
+		.iter()
+		.find_map(|p| rest.strip_prefix(p))
+		.unwrap_or(rest)
+		.trim_start();
+	let after = rest.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.');
+	let named = after.len() < rest.len() && !rest.starts_with(|c: char| c.is_ascii_digit());
+	let defined = named && after.trim_start().starts_with(['=', '(']);
+	(!defined).then_some(
+		"This syntax for defining variables is not supported in Notes math boxes. Use Calculator or a user-defined \
+		 program instead.",
+	)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn notices_name_what_a_box_does_not_run() {
+		for (text, says) in [
+			("Define p()=Prgm:Disp 1:EndPrgm", "editing programs"),
+			("Lock a", "Lock or Unlock"),
+			("unLock a", "Lock or Unlock"),
+			("ClearAZ", "ClearAZ"),
+			("Define 5=a", "This syntax"),
+			("Define a", "This syntax"),
+		] {
+			assert!(notice(text).is_some_and(|n| n.contains(says)), "{text}");
+		}
+		for text in [
+			"a:=5",
+			"Define a=5",
+			"Define LibPub f(x)=x^2",
+			"Define f(x)=Func:Return x:EndFunc",
+			"lock1+2",
+			"\"Lock a\"",
+			"1+1\u{a9}Lock a",
+			"",
+		] {
+			assert_eq!(notice(text), None, "{text}");
+		}
+	}
 
 	#[test]
 	fn boxes_that_define_from_a_changed_variable() {

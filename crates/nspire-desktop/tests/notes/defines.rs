@@ -74,6 +74,17 @@ pub(super) fn editor_notes_box_defines(c: &Ctx) -> Result<(), String> {
 	c.wait("Notes page reopened", || t.notes_view().is_some())?;
 	is(&t, &[("a", "10"), ("b", "11"), ("n", "6")])?;
 	check(!t.dirty(), || "opening the page changed the document".into())?;
+	// TI's notice for a command that a math box does not run; the variable stays unlocked.
+	let v = t.notes_view().ok_or("notes again")?;
+	let m = v.math_boxes().into_iter().next().ok_or("no box")?;
+	m.set_text("Lock b");
+	m.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	let says = c.h.answer("Error", "OK")?;
+	check(says.contains("Lock or Unlock"), || says)?;
+	drop((m, v));
+	w.activate("undo");
+	is(&t, &[("b", "11")])?;
 	w.activate("close-document");
 	c.wait("closed again", || w.document_titles().len() == open)
 }

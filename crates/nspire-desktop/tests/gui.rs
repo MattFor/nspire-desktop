@@ -2327,6 +2327,21 @@ fn editor_notes_math_box(c: &Ctx) -> Result<(), String> {
 	m.grab_focus();
 	focus_main(c)?;
 	enabled()?;
+	check(!w.action_enabled("notes-show-error"), || {
+		"Show Error... without an error".into()
+	})?;
+	m.set_text("1/");
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("Show Error... for a box with an error", || {
+		w.action_enabled("notes-show-error")
+	})?;
+	w.activate("notes-show-error");
+	c.h.answer("Error", "OK")?;
+	m.grab_focus();
+	focus_main(c)?;
+	m.set_text("2/3.");
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("no error left", || !w.action_enabled("notes-show-error"))?;
 	let attrs = |t: &DocTab| -> Vec<(String, String)> {
 		stored_notes(t)
 			.ok()
