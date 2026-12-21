@@ -1965,6 +1965,7 @@ impl DocTab {
 			.margin_bottom(4)
 			.build();
 		frame.set_widget_name("thumb");
+		frame.add_css_class("page-thumb");
 		frame.upcast()
 	}
 
@@ -1991,8 +1992,14 @@ impl DocTab {
 			content.set_margin_start(8);
 			content.set_margin_end(8);
 			content.set_valign(gtk::Align::Start);
+			// A long history is cut at the pane's edge, as on the page.
+			let cut = gtk::ScrolledWindow::builder()
+				.child(&content)
+				.hscrollbar_policy(gtk::PolicyType::External)
+				.vscrollbar_policy(gtk::PolicyType::External)
+				.build();
 			let frame = gtk::Frame::new(None);
-			frame.set_child(Some(&content));
+			frame.set_child(Some(&cut));
 			page.attach(&frame, model::layout_cell(layout.code, panes.len(), i));
 		}
 		page.upcast()

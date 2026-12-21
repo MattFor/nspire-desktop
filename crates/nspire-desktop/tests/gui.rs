@@ -11,6 +11,7 @@ mod apps;
 mod common;
 mod datastats;
 mod draw;
+mod explorer;
 mod files;
 mod frame;
 mod geometry;
@@ -4290,6 +4291,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			sheet::TESTS,
 			ux::TESTS,
 			window::TESTS,
+			explorer::TESTS,
 			// The last one closes the window.
 			&[
 				("watch_stream", watch_stream),
