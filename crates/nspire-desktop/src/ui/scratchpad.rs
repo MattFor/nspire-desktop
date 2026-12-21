@@ -1,11 +1,13 @@
 //! TI's Scratchpad: a Calculator page and a Graphs page outside every document, for the keypad's `scratch` key and
 //! home popup (ui-reference 12.4.1). It is a document tab that never asks to be saved: closing the tab keeps its
-//! contents until the app ends. Saved under a name, it becomes that document and the next Scratchpad is empty.
+//! contents until the app ends. Save copies them to a document.
 
-use nspire_doc::{Document, Edit, NewApp, PageId, PaneId};
+use gtk::prelude::*;
+use nspire_doc::{Document, Edit, NewApp, PageId, PaneId, ProblemClip};
 
 use super::editor::DocTab;
 use super::window::Window;
+use super::wizards::{CHECKED, Input, choice, form};
 
 /// Its name, and what its document tab shows.
 pub const NAME: &str = "Scratchpad";
@@ -16,12 +18,59 @@ pub const PAGES: [&str; 2] = ["Calculate", "Graph"];
 impl Window {
 	/// Whether `tab` is the Scratchpad.
 	pub fn is_scratchpad(&self, tab: &DocTab) -> bool {
-		tab.path().is_none() && self.scratchpad.borrow().as_ref() == Some(tab)
+		self.scratchpad.borrow().as_ref() == Some(tab)
+	}
+
+	/// Save in the Scratchpad, TI's `Save to Document...`: the pages chosen go to a new document or to the one shown
+	/// last. There they are a problem of their own, so no variable of that document changes. The Scratchpad keeps
+	/// its contents. `false` when it is cancelled.
+	pub async fn save_scratchpad(&self, tab: &DocTab) -> bool {
+		let current = self.last_document().filter(|t| !t.is_read_only());
+		let mut places = vec!["New Document".to_owned()];
+		places.extend(current.iter().map(|_| "Current Document".to_owned()));
+		let last = places.len() - 1;
+		let page = |label: &str| {
+			let c = gtk::CheckButton::builder().active(true).build();
+			(label.to_owned(), Input::Check(c))
+		};
+		let rows = vec![
+			page(PAGES[0]),
+			page(PAGES[1]),
+			("Save to:".to_owned(), Input::Pick(choice(places, last), vec![0, 1])),
+		];
+		let check = |v: &[String]| match v {
+			[a, b, _] if a != CHECKED && b != CHECKED => {
+				Err(("Save to Document", "Choose Calculate, Graph or both.".into()))
+			}
+			_ => Ok(()),
+		};
+		let Some(v) = form(self.win.upcast_ref(), "Save to Document", rows, check).await else {
+			return false;
+		};
+		let clip = match scratch_problem(tab, [v[0] == CHECKED, v[1] == CHECKED]) {
+			Ok(c) => c,
+			Err(e) => {
+				super::dialogs::error(&self.win, &e).await;
+				return false;
+			}
+		};
+		if let Some(t) = current.filter(|_| v[2] == "1") {
+			t.paste_problem(clip);
+			self.show_tab(&t);
+		} else {
+			let t = self.new_document_sized(tab.doc.borrow().page_size_kind());
+			let edits = vec![
+				Edit::PasteProblem { at: 1, problem: clip },
+				Edit::DeleteProblem { problem: 0 },
+			];
+			t.transaction("Save to Document", edits, None, false);
+		}
+		true
 	}
 
 	/// Show the Scratchpad at `page` of [`PAGES`], or at the page it was left at.
 	pub fn show_scratchpad(&self, page: Option<usize>) {
-		let kept = self.scratchpad.borrow().clone().filter(|t| self.is_scratchpad(t));
+		let kept = self.scratchpad.borrow().clone();
 		let tab = kept.unwrap_or_else(|| {
 			let tab = DocTab::new(self, self.scratch_pages(), NAME, None);
 			*self.scratchpad.borrow_mut() = Some(tab.clone());
@@ -61,6 +110,21 @@ impl Window {
 		}
 	}
 
+	/// TI's `Clear Scratchpad`: both pages empty again, after a question.
+	pub async fn clear_scratchpad(&self) {
+		let Some(old) = self.scratchpad.borrow().clone() else {
+			return;
+		};
+		if !super::dialogs::proceed(&self.win, "Clear Scratchpad", "Clear Calculate and Graph?").await {
+			return;
+		}
+		let page = old.page().page;
+		if self.close_tab(&old).await {
+			self.scratchpad.take();
+			self.show_scratchpad(Some(page));
+		}
+	}
+
 	fn scratch_pages(&self) -> Document {
 		let mut doc = Document::empty();
 		let pane = PaneId {
@@ -88,4 +152,16 @@ impl Window {
 		doc.clear_history();
 		doc
 	}
+}
+
+/// The Scratchpad's problem with the pages `keep` names.
+fn scratch_problem(tab: &DocTab, keep: [bool; 2]) -> Result<ProblemClip, String> {
+	let mut doc = Document::open(&tab.bytes()?).map_err(|e| e.to_string())?;
+	for page in [1, 0] {
+		if !keep[page] {
+			let page = PageId { problem: 0, page };
+			doc.apply(Edit::DeletePage { page }).map_err(|e| e.to_string())?;
+		}
+	}
+	doc.copy_problem(0).map_err(|e| e.to_string())
 }

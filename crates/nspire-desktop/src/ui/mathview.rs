@@ -562,10 +562,12 @@ impl MathEdit {
 		self.add_controller(keys);
 		let click = gtk::GestureClick::new();
 		let weak = self.downgrade();
-		click.connect_pressed(move |_, _, x, y| {
+		click.connect_pressed(move |_, n, x, y| {
 			if let Some(e) = weak.upgrade() {
 				e.grab_focus();
-				if let Some(c) = e.caret_at(x, y) {
+				if n == 3 {
+					e.edit(Editor::select_all);
+				} else if let Some(c) = e.caret_at(x, y) {
 					e.edit(|ed| ed.set_caret(c));
 				}
 			}
@@ -678,6 +680,10 @@ impl MathEdit {
 				if !matrix {
 					self.emit_activate();
 				}
+				true
+			}
+			Key::a | Key::A if ctrl => {
+				self.edit(Editor::select_all);
 				true
 			}
 			Key::c | Key::C if ctrl => {

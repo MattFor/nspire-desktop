@@ -930,7 +930,7 @@ impl Window {
 	}
 
 	/// The keypad's `doc` popup: TI's Documents menu, made of the menu bar's File, Edit, View and Insert, the
-	/// Page Layout menu and Document Settings.
+	/// Page Layout menu and Document Settings; the Scratchpad's items with it.
 	pub(super) fn doc_menu(&self) -> gio::Menu {
 		let bar = Self::menubar(&self.recent_menu, &self.docs_menu, &self.tiles_menu);
 		let m = gio::Menu::new();
@@ -948,6 +948,10 @@ impl Window {
 		}
 		m.append_submenu(Some("Page Layout"), &Self::layout_menu());
 		m.append(Some("Document Settings..."), Some("win.document-settings"));
+		if self.current_tab().is_some_and(|t| self.is_scratchpad(&t)) {
+			m.append(Some("Save to Document..."), Some("win.save"));
+			m.append(Some("Clear Scratchpad"), Some("win.clear-scratchpad"));
+		}
 		m
 	}
 
@@ -1238,6 +1242,9 @@ impl Window {
 		self.add_action("scratchpad-calculate", |w| w.show_scratchpad(Some(0)));
 		self.add_action("scratchpad-graph", |w| w.show_scratchpad(Some(1)));
 		self.add_action("last-document", Window::show_last_document);
+		self.add_action("clear-scratchpad", |w| {
+			w.spawn(|w| async move { w.clear_scratchpad().await });
+		});
 		self.add_doc_action("save", |w, t| {
 			let t = t.clone();
 			w.spawn(|w| async move {

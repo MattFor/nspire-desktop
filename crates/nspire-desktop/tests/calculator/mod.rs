@@ -1,9 +1,9 @@
 //! GUI cases for the Calculator page.
 
 use gtk::prelude::*;
-use nspire_doc::NewApp;
+use nspire_doc::{NewApp, PageId};
 
-use super::{Ctx, DocTab, Test, calc_keys, calc_type, check, focus_main};
+use super::{Ctx, DocTab, Test, calc_keys, calc_type, check, find_button, find_named, focus_main};
 
 pub const TESTS: &[(&str, Test)] = &[
 	("calculator_wide_items", calculator_wide_items),
@@ -84,6 +84,16 @@ fn calculator_wide_items(c: &Ctx) -> Result<(), String> {
 	c.h.pump(200);
 	c.h.xdotool(&["click", "1"])?;
 	c.wait("clicked", || first.has_focus())?;
+	c.h.xdotool(&["key", "ctrl+a"])?;
+	c.wait("Ctrl+A", || first.editor().selection() == Some((0, 3)))?;
+	c.h.xdotool(&["key", "Up", "Down", "Home"])?;
+	c.wait("Home", || v.selected() == Some(0) && v.entry.has_focus())?;
+	c.h.pump(600);
+	c.h.xdotool(&["click", "--repeat", "3", "--delay", "50", "1"])?;
+	c.wait("triple click", || {
+		first.has_focus() && first.editor().selection() == Some((0, 3))
+	})?;
+	c.h.pump(600);
 	check(v.entry.is_empty(), || format!("the click typed {:?}", v.entry.text()))?;
 	let (end, _) = place(c, first.upcast_ref(), first.width() as f32 - 1.0)?;
 	c.h.xdotool(&[
@@ -165,17 +175,56 @@ fn keypad_screens(c: &Ctx) -> Result<(), String> {
 	c.wait("kept", || {
 		rows(&s) == [("2+3".to_owned(), "5".to_owned())] && s.root.is_mapped()
 	})?;
-	// Saved, it is a document like any other, and the next Scratchpad is empty.
-	w.save_tab_to(&s, &c.docs.join("from-scratch.tns"))?;
-	check(!w.is_scratchpad(&s) && w.action_enabled("insert-page"), || {
-		"still the Scratchpad after Save".into()
+	// All but Functions & Programs.
+	let menu = s.tools_menu().and_then(|m| m.item_link(0, "section"));
+	let menu = menu.map_or(0, |m| m.n_items());
+	check(menu == 8, || format!("{menu} items in the Calculate menu"))?;
+	// Save copies its pages to the document shown last, as a problem of their own.
+	press(&["ctrl", "scratchpad"])?;
+	let (dlg, text) = c.h.dialog("Save to Document", 10)?;
+	check(text.contains("Calculate") && text.contains("Save to:"), || text.clone())?;
+	c.h.shot("scratchpad-save.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("saved to the document", || {
+		w.current_tab().as_ref() == Some(&t) && t.page() == PageId { problem: 1, page: 0 }
 	})?;
+	check(rows(&t) == rows(&s), || format!("{:?}", rows(&t)))?;
+	let pages = |t: &DocTab| -> Vec<usize> { t.doc.borrow().problems().map(|p| p.page_count()).collect() };
+	check(pages(&t) == [1, 2], || format!("{:?}", pages(&t)))?;
+	w.activate("undo");
+	c.wait("undone", || pages(&t) == [1])?;
+	// To a new document, Calculate only.
 	press(&["scratchpad"])?;
-	c.wait("a new Scratchpad", || {
-		w.current_tab().is_some_and(|n| n != s && rows(&n).is_empty())
+	press(&["ctrl", "scratchpad"])?;
+	let (dlg, _) = c.h.dialog("Save to Document", 10)?;
+	find_named(dlg.upcast_ref(), "Graph")
+		.and_downcast::<gtk::CheckButton>()
+		.ok_or("no Graph")?
+		.set_active(false);
+	find_named(dlg.upcast_ref(), "Save to:")
+		.and_downcast::<gtk::DropDown>()
+		.ok_or("no Save to")?
+		.set_selected(0);
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("a new document", || w.document_titles().len() == open + 3)?;
+	let new = w.current_tab().ok_or("new document")?;
+	c.wait("its Calculate page", || {
+		new != s && new != t && new.dirty() && pages(&new) == [1] && rows(&new) == rows(&s)
 	})?;
 	w.activate("close-document");
-	w.show_tab(&s);
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed the new document", || w.document_titles().len() == open + 2)?;
+	// Clear Scratchpad.
+	w.show_scratchpad(Some(0));
+	press(&["doc"])?;
+	c.wait("the doc menu", || labels().iter().any(|l| l == "Clear Scratchpad"))?;
+	press(&["esc"])?;
+	w.activate("clear-scratchpad");
+	c.h.answer("Clear Scratchpad", "OK")?;
+	c.wait("cleared", || {
+		w.current_tab()
+			.is_some_and(|n| n != s && w.is_scratchpad(&n) && rows(&n).is_empty())
+	})?;
 	w.activate("close-document");
 	c.wait("closed again", || w.document_titles().len() == open + 1)?;
 	// ctrl ▲: the pages, the shown one chosen; enter goes to one, ctrl ▼ leaves.

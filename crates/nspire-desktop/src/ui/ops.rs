@@ -795,6 +795,9 @@ pub async fn choose_save_path(w: &Window, tab: &DocTab) -> Option<PathBuf> {
 /// File ▸ Save Document (Save As... with `ask`, or when the document has no file or its file is gone). `true` once
 /// saved. A name that cannot be taken is explained and asked for again, as in TI's software.
 pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
+	if w.is_scratchpad(&tab) {
+		return w.save_scratchpad(&tab).await;
+	}
 	let mut own = tab.path().filter(|p| !ask && p.exists());
 	let path = loop {
 		let path = match own.take() {

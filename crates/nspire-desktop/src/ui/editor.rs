@@ -1860,7 +1860,12 @@ impl DocTab {
 	pub fn tools_menu(&self) -> Option<gio::Menu> {
 		let kind = self.active_kind()?;
 		match kind {
-			AppKind::Calculator => Some(calc_menu(crate::model::calcmenu::MENU, "calc-menu")),
+			AppKind::Calculator => {
+				let menu = crate::model::calcmenu::MENU;
+				// The Scratchpad has no Functions & Programs, the last item.
+				let shown = menu.len() - usize::from(self.is_scratchpad());
+				Some(calc_menu(&menu[..shown], "calc-menu"))
+			}
 			AppKind::Notes => Some(calc_menu(crate::model::mathbox::MENU, "calc-menu")),
 			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
 			AppKind::Graphs if self.geometry_view().is_some() => {

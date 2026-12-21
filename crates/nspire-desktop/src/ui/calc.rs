@@ -630,6 +630,7 @@ impl CalcView {
 			Key::Left | Key::KP_Left if selected.is_some() => self.enter_selected(false),
 			Key::Right | Key::KP_Right if selected.is_some() => self.enter_selected(true),
 			Key::Delete | Key::KP_Delete if selected.is_some() => self.delete_selected(),
+			Key::Home | Key::KP_Home if selected.is_some() => self.select(Some(0)),
 			Key::Escape if selected.is_some() => self.select(None),
 			_ => {
 				// Typing goes back to the entry line.

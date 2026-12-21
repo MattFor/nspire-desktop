@@ -815,12 +815,20 @@ in the work area; the toolbox, the menus and the document's tab stay as they are
 - **Page sorter** (`ctrl ▲`): the document's name with `*` when it has changes, then each problem as a heading that
   folds, with a picture of each of its pages and their number.
 - **Scratchpad** (`scratch`): a Calculator page and a Graphs page outside the document, with a tab for each and an X
-  that closes it. `scratch` changes between the two.
+  that closes it. `scratch` changes between the two. The contents stay when the X closes it. `on`, `scratch` and
+  `ctrl ▲` do nothing in the Computer view.
+- **Scratchpad menus.** The `Calculate` menu has the Calculator's items 1 to 8, without `9 Functions & Programs`.
+  `ctrl scratch` (`save`) opens the dialog `Save to Document...`: `Select Scratchpad contents to save to a document:`
+  with the check boxes `Calculate` and `Graph` (both checked), then `Save to:` with `New Document` and
+  `Current Document` (chosen while a document is open); buttons `Save`, `Cancel`. TI's strings also have
+  `Clear Scratchpad` and `Scratchpad has been cleared.` `[str: phoenix/syst]`.
 
 Nspire Desktop shows the home screen and the page sorter as keypad popups over the page. The keypad's arrows, `enter`,
 `esc` and TI's keys drive them. An application of the home screen goes on a page of the document shown last. The Scratchpad
 is a document tab of its own with the two pages `Calculate` and `Graph`. It never asks to be saved, and closing its tab
-keeps its contents until the app ends. File ▸ Save turns it into a document; the next Scratchpad is empty.
+keeps its contents until the app ends. File ▸ Save opens `Save to Document`. It copies the pages chosen to a new document,
+or to the document shown last as a new problem, so no variable of that document changes. The keypad's `doc` menu has both
+Scratchpad items while the Scratchpad shows; `Clear Scratchpad` asks first.
 
 A realistic later phase for us: a "Handheld view" pane that mirrors the real handheld's screen by repeated
 screenshots, with an on-screen keypad that sends key presses (the protocol has a key-press service, 0x4042, see
@@ -1273,13 +1281,14 @@ Observed 2026-12-21 in 6.3 **[TI]** (1500 × 950 window, Handheld page size).
   field.
 - **Caret.** `▶` on a selected item puts the caret at the item's end, and a wide item scrolls there: `◀` at its left
   end, no `▶`. The item stays scrolled after the caret leaves it. `End` in an item goes to the entry line.
-- **Mouse.** A click puts the caret in the item. A drag selects a part of it; a drag that leaves a template takes the
-  whole template.
+- **Mouse.** A click puts the caret in the item, a triple click selects all of it. A drag selects a part of it; a drag
+  that leaves a template takes the whole template.
+- **Keys.** With an item selected, `Home` selects the oldest one. `Enter` copies what is selected to the entry line, a
+  whole item or a part of it. `Esc` goes back to the entry line.
 - **Look.** Names of variables are italic, functions and `Ans` upright, `*` shows as `·`; the entry line does the same.
 
-Nspire Desktop does all of this. `Enter` copies the selected item, or the part selected in it, to the entry line.
-The page shows its whole history; only the rows near the visible part have widgets, so a history of 50 000 entries
-opens at once.
+Nspire Desktop does all of this. `Enter` with only the caret in an item copies the whole item. The page shows its whole
+history; only the rows near the visible part have widgets, so a history of 50 000 entries opens at once.
 
 ### 12.9 Catalog
 
@@ -1465,7 +1474,8 @@ Conversions categories open and close as in TI, all closed at first. Unit Conver
 above its list; the units show only their names, the description shows in the box. `Wizards On` sits under the
 Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
 Calculator dialog (`normCdf(` opens `Normal Cdf`). With the caret in a Notes math box the dialog's command goes in the
-box and waits for Enter; elsewhere the text goes in as before. The Finance Solver opens from a math box too.
+box and waits for Enter; elsewhere the text goes in as before. TI opens the wizard over a math box too **[TI]**, seen
+with `ANOVA`. The Finance Solver opens from a math box too.
 Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
 the list is read again when the section opens and on Refresh. The Conversion Assistant has TI's three fields;
 TI's 11 categories each start on TI's unit. `Current Problem` comes first, closed: the current problem's `LibPub`
@@ -2629,7 +2639,8 @@ the table is `model/wizards.rs`. Seen in TI **[TI]**:
   first of `f1`, `f2`, … not defined yet. A cleared `Save RegEqn to:` or `Period:` shows a grey `(optional)`; the
   category fields stay blank.
 - Tab moves to the next field (the `▸` buttons take no focus); Up and Down move between controls too. Enter in a
-  field just typed in only selects its text; a second Enter, or Enter in an untouched field, presses `OK`.
+  field just typed in only selects its text; a second Enter, or Enter in an untouched field, presses `OK`. In Nspire
+  Desktop Enter always presses `OK`, and Alt+Down in a field opens its `▸` list.
 - An empty required field opens `Input Error`: `Required field is empty!`, `Field # 1:`, then the label indented
   (`X Value:`), and `OK`. `Include Categories:` filled with `Category List:` empty gives `Field # 5:` /
   `Category List:`.

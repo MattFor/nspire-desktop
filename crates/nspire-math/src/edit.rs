@@ -317,6 +317,15 @@ impl Editor {
 		self.anchor = Some(anchor.min(self.current().len()));
 	}
 
+	/// Select everything, the caret at the end.
+	pub fn select_all(&mut self) {
+		let end = Caret {
+			path: Vec::new(),
+			pos: self.row.len(),
+		};
+		self.select(&Caret::default(), &end);
+	}
+
 	/// A typed character, with TI's keys: `/` takes the operand before the caret (or the selection) as the
 	/// numerator of a fraction, `^` opens an exponent, `(` opens brackets, `)` closes the brackets the caret is in.
 	pub fn type_char(&mut self, c: char) {
@@ -1353,6 +1362,10 @@ mod tests {
 		);
 		// No move selects nothing.
 		assert_eq!(drag(&at(&[], 1), &at(&[], 1)), (None, at(&[], 1)));
+		// Everything, also from inside a template.
+		e.set_caret(at(&[(2, 1)], 0));
+		e.select_all();
+		assert_eq!((e.selection(), e.caret()), (Some((0, 5)), &at(&[], 5)));
 	}
 
 	#[test]
