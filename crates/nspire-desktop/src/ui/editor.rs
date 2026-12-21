@@ -223,6 +223,8 @@ pub struct TabInner {
 	pub(super) cases: RefCell<HashMap<usize, std::collections::BTreeSet<usize>>>,
 	/// The document's Python session, transcript and Shell state.
 	pub python: python::PythonState,
+	/// The Lua pages shown so far: a script goes on where it was when its page comes back.
+	scripts: RefCell<HashMap<PaneId, super::luaview::LuaView>>,
 }
 
 impl Drop for TabInner {
@@ -368,6 +370,7 @@ impl DocTab {
 			program_back: RefCell::default(),
 			cases: RefCell::default(),
 			python: python::PythonState::default(),
+			scripts: RefCell::default(),
 		}));
 		t.place_content();
 		// Capture phase: text views and the notebook bind Ctrl+Tab themselves.
@@ -1062,6 +1065,95 @@ impl DocTab {
 		self.changed(&changes, None, true, false);
 	}
 
+	/// Applies what the script on `pane` stores. Several in a row are one undo step. An edit that does not fit gives
+	/// `false` and no message.
+	pub(super) fn script_step(&self, edits: Vec<Edit>, pane: PaneId) -> bool {
+		const LABEL: &str = "Script";
+		let before = self.newest_step();
+		let (changes, join) = {
+			let mut doc = self.doc.borrow_mut();
+			let join = doc.undo_label() == Some(LABEL);
+			doc.begin(LABEL);
+			let mut all = Vec::new();
+			for e in edits {
+				match doc.apply(e) {
+					Ok(c) => all.extend(c),
+					Err(_) => {
+						doc.rollback();
+						return false;
+					}
+				}
+			}
+			doc.commit();
+			if all.is_empty() {
+				return true;
+			}
+			self.steps.borrow_mut().did();
+			(all, join)
+		};
+		if join {
+			self.join(before);
+		}
+		let view = self.scripts.borrow().get(&pane).cloned();
+		if let Some(v) = view {
+			v.variables_changed(true);
+		}
+		self.changed(&changes, Some(pane), true, true);
+		true
+	}
+
+	/// Stores what a script saves in its page; no undo step of its own.
+	pub(super) fn keep_state(&self, edit: Edit) {
+		let before = self.newest_step();
+		if !self.doc.borrow_mut().apply(edit).is_ok_and(|c| !c.is_empty()) {
+			return;
+		}
+		if before.is_some() {
+			self.steps.borrow_mut().did();
+			self.join(before);
+		} else {
+			self.doc.borrow_mut().clear_history();
+			self.steps.borrow_mut().cleared();
+		}
+	}
+
+	/// The document is not saved any more, whatever Undo takes back.
+	pub fn touch(&self) {
+		if !self.dirty() {
+			self.steps.borrow_mut().touch();
+			self.refresh_window();
+		}
+	}
+
+	/// Before the document is saved: each script that ran puts its state in it.
+	pub async fn save_scripts(&self) {
+		if self.is_read_only() {
+			return;
+		}
+		super::scripteditor::set_scripts(self);
+		let views: Vec<_> = self.scripts.borrow().values().cloned().collect();
+		for v in views {
+			v.save().await;
+		}
+	}
+
+	/// The Lua page for `script` on `pane`: the one that ran there before when nothing changed.
+	fn script_view(&self, pane: PaneId, script: &nspire_doc::apps::LuaScript) -> super::luaview::LuaView {
+		/// Scripts that stay in memory for their page to come back.
+		const KEPT: usize = 8;
+		let old = self.scripts.borrow_mut().remove(&pane).filter(|v| v.runs(self, script));
+		let view = old.unwrap_or_else(|| super::luaview::LuaView::new(self, script, pane));
+		if let Some(f) = view.root.parent().and_downcast::<gtk::Frame>() {
+			f.set_child(None::<&gtk::Widget>);
+		}
+		let mut scripts = self.scripts.borrow_mut();
+		if scripts.len() >= KEPT {
+			scripts.retain(|p, _| p.page_id() == pane.page_id());
+		}
+		scripts.insert(pane, view.clone());
+		view
+	}
+
 	/// Undo the last step; with a cell open in the editor, only what is typed there.
 	pub fn undo(&self) {
 		super::sheetstore::settle(self);
@@ -1172,6 +1264,21 @@ impl DocTab {
 					}
 				}
 				_ => {}
+			}
+		}
+		if (changes.iter()).any(|c| matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_))) {
+			// Each script goes on with its page.
+			let scripts = std::mem::take(&mut *self.scripts.borrow_mut());
+			for v in scripts.into_values() {
+				if let Some(pane) = v.follow(&self.doc.borrow()) {
+					self.scripts.borrow_mut().insert(pane, v);
+				}
+			}
+		}
+		if variables {
+			let views: Vec<_> = self.scripts.borrow().values().cloned().collect();
+			for v in views {
+				v.variables_changed(false);
 			}
 		}
 		// A list or variable stored elsewhere: the Lists formulas that read it follow (TI recalculates them too).
@@ -1330,7 +1437,7 @@ impl DocTab {
 					world.unwrap_or_default(),
 				))
 			}
-			Ok(App::Lua(s)) => View::Lua(super::luaview::LuaView::new(self, &s, id)),
+			Ok(App::Lua(s)) => View::Lua(self.script_view(id, &s)),
 			Ok(_) => View::Other(self.read_only_view(id)),
 			Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
 		}
@@ -1478,6 +1585,7 @@ impl DocTab {
 			Some(View::DataStats(v)) => v.focus(),
 			Some(View::Question(v)) => v.focus(),
 			Some(View::DataQuest(v)) => v.focus(),
+			Some(View::Lua(v)) => v.focus(),
 			_ => {}
 		}
 	}
@@ -2051,6 +2159,15 @@ impl DocTab {
 		}
 	}
 
+	/// The engine of `problem` when it has started.
+	pub(super) fn running_cas(&self, problem: usize) -> Option<CasWorker> {
+		self.cas
+			.borrow()
+			.get(&problem)
+			.filter(|c| c.0.alive())
+			.map(|c| c.0.clone())
+	}
+
 	/// The views of the current page that show Notes math boxes re-evaluate them, Graphs redraw (variables
 	/// changed).
 	pub fn refresh_math(&self) {
@@ -2175,6 +2292,27 @@ impl DocTab {
 		drop(views);
 		found.iter().for_each(|v| v.reload());
 		only
+	}
+
+	/// The Lua page on `pane`, if it was shown.
+	pub(super) fn script_on(&self, pane: PaneId) -> Option<super::luaview::LuaView> {
+		self.scripts.borrow().get(&pane).cloned()
+	}
+
+	/// The script on `pane` starts anew.
+	pub(super) fn restart_script(&self, pane: PaneId) {
+		self.scripts.borrow_mut().remove(&pane);
+		if self.page() == pane.page_id() {
+			self.render();
+		}
+	}
+
+	/// The active Lua page, if it is one.
+	pub fn lua_view(&self) -> Option<super::luaview::LuaView> {
+		match self.views.borrow().get(self.active.get()) {
+			Some(View::Lua(v)) => Some(v.clone()),
+			_ => None,
+		}
 	}
 
 	/// The active DataQuest view, if it is one.
@@ -2319,6 +2457,7 @@ impl DocTab {
 			AppKind::DataStats => Some(datastats::tools_menu(self.datastats_view().as_ref())),
 			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),
 			AppKind::Vernier => Some(super::dataquest::tools_menu(self.dataquest_view().as_ref())),
+			AppKind::Lua => self.lua_view()?.tools_menu(),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {

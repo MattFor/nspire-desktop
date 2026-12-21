@@ -2,14 +2,15 @@
 //! draws each `on.paint` into a texture, so a slow, stuck or hostile script never holds up the main loop: the page
 //! posts events and takes finished pictures.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use gtk::{cairo, gdk, glib, pango};
-use nspire_lua::{Breaker, DrawOp, Event, Request, Session, Step};
+use nspire_doc::image::Image;
+use nspire_lua::{Breaker, DrawOp, Event, Request, Session, Start, Step};
 
 /// The host ends a request with an error after 1 s; the app kills it after this.
 const BUDGET: Duration = Duration::from_secs(2);
@@ -23,6 +24,8 @@ const MAX_WAITING: usize = 64;
 const MAX_POINTS: usize = 4096;
 /// Pixels a coordinate can lie outside the page; cairo works through every dash of a line.
 const FAR: f64 = 10_000.0;
+/// Pixels of all images a script holds.
+const MAX_PIXELS: usize = 16 << 20;
 
 /// The page as the script sees it, and the device pixels of one of its pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,10 +38,31 @@ pub struct Size {
 	pub scale: f64,
 }
 
+/// A script and what the document holds for it.
+#[derive(Default)]
+pub struct Script {
+	/// The text.
+	pub source: String,
+	/// The API level of a script that names none.
+	pub api: String,
+	/// The Handheld preview.
+	pub handheld: bool,
+	/// What `on.save` gave.
+	pub state: String,
+	/// The images of `_R.IMG` by name.
+	pub images: Vec<(String, Image)>,
+	/// Lines to stop at.
+	pub breakpoints: Vec<String>,
+}
+
 /// What the script gives the page.
 pub enum Out {
 	/// The page after an `on.paint`, and the size it was drawn for.
 	Frame(gdk::MemoryTexture, Size),
+	/// What it asked of the app, in order: the `call` lines of `nspire_lua::protocol`, and `print TEXT`.
+	Calls(Vec<Vec<String>>),
+	/// A question the script waits on: the `ask` lines, and where the answer's fields go.
+	Ask(Vec<String>, async_channel::Sender<Vec<String>>),
 	/// The script stopped for good: its error, or why it could not run.
 	Failed(String),
 }
@@ -49,6 +73,8 @@ type Posted = (&'static str, Vec<String>);
 struct Queue {
 	events: VecDeque<Posted>,
 	size: Option<Size>,
+	/// Suspended: no handler runs.
+	paused: bool,
 	stop: bool,
 	breaker: Option<Breaker>,
 }
@@ -73,8 +99,8 @@ pub struct Worker {
 }
 
 impl Worker {
-	/// Runs `source` in the host program `host`.
-	pub fn spawn(host: PathBuf, source: String, size: Size) -> Worker {
+	/// Runs `script` in the host program `host`.
+	pub fn spawn(host: PathBuf, script: Script, size: Size) -> Worker {
 		let shared = Arc::<Shared>::default();
 		let (tx, out) = async_channel::bounded(2);
 		let queue = shared.clone();
@@ -89,7 +115,7 @@ impl Worker {
 						q.breaker = Some(session.breaker());
 					}
 					let mut run = Run::new(session, &queue, &tx, size);
-					run.run(&source);
+					run.run(script);
 					run.failed
 				}
 				Err(e) => Some(format!("The script could not start: {e}")),
@@ -104,9 +130,18 @@ impl Worker {
 		Worker { shared, out }
 	}
 
+	/// Suspends or resumes the script: a suspended one gets no events and does not repaint.
+	pub fn pause(&self, on: bool) {
+		self.shared.lock().paused = on;
+		self.shared.wake.notify_one();
+	}
+
 	/// Calls `on.NAME` with `args` once the script is free.
 	pub fn event(&self, name: &'static str, args: Vec<String>) {
 		let mut q = self.shared.lock();
+		if q.paused && name != "save" {
+			return;
+		}
 		// Only the newest place of the pointer counts.
 		if name == "mouseMove" && q.events.back().is_some_and(|(n, _)| *n == name) {
 			q.events.pop_back();
@@ -114,6 +149,14 @@ impl Worker {
 		if q.events.len() < MAX_WAITING {
 			q.events.push_back((name, args));
 		}
+		self.shared.wake.notify_one();
+	}
+
+	/// Stops the script at these lines from now on; none: nowhere.
+	pub fn debug(&self, lines: Vec<String>) {
+		let mut q = self.shared.lock();
+		q.events.retain(|(n, _)| *n != "debug");
+		q.events.push_back(("debug", lines));
 		self.shared.wake.notify_one();
 	}
 
@@ -144,6 +187,10 @@ struct Run<'a> {
 	timer: Option<(Duration, Instant)>,
 	/// The page waits for an `on.paint`.
 	dirty: bool,
+	/// `platform.window:setBackgroundColor`.
+	background: [f64; 3],
+	/// By the number of `op image`: the script's own from 1, the document's from -1 down.
+	images: HashMap<i64, cairo::ImageSurface>,
 	failed: Option<String>,
 }
 
@@ -157,13 +204,34 @@ impl<'a> Run<'a> {
 			size,
 			timer: None,
 			dirty: true,
+			background: [1.0; 3],
+			images: HashMap::new(),
 			failed: None,
 		}
 	}
 
-	fn run(&mut self, source: &str) {
+	fn run(&mut self, script: Script) {
 		let Size { width, height, .. } = self.size;
-		self.send(Request::Start { source, width, height });
+		let mut names = Vec::new();
+		for (id, (name, image)) in (1..).zip(&script.images) {
+			let pixels = image.rgba.as_chunks::<4>().0.iter().copied();
+			if let Some(s) = surface(image.width, image.height, pixels) {
+				self.images.insert(-id, s);
+			}
+			names.push((name.clone(), image.width, image.height));
+		}
+		if !script.breakpoints.is_empty() {
+			self.handler("debug", &script.breakpoints);
+		}
+		self.send(Request::Start(Start {
+			source: &script.source,
+			width,
+			height,
+			api: &script.api,
+			handheld: script.handheld,
+			state: &script.state,
+			images: &names,
+		}));
 		let mut next_paint = Instant::now();
 		while self.failed.is_none() {
 			let Some((size, events)) = self.wait(self.dirty.then_some(next_paint)) else {
@@ -198,12 +266,13 @@ impl<'a> Run<'a> {
 
 	/// The next size and events, or none of them at the timer's or the repaint's time; `None` to stop.
 	fn wait(&self, paint: Option<Instant>) -> Option<(Option<Size>, VecDeque<Posted>)> {
-		let until = [paint, self.timer.map(|t| t.1)].into_iter().flatten().min();
+		let next = [paint, self.timer.map(|t| t.1)].into_iter().flatten().min();
 		let mut q = self.shared.lock();
 		loop {
 			if q.stop {
 				return None;
 			}
+			let until = next.filter(|_| !q.paused);
 			let left = until.map(|t| t.saturating_duration_since(Instant::now()));
 			if q.size.is_some() || !q.events.is_empty() || left.is_some_and(|d| d.is_zero()) {
 				return Some((q.size.take(), std::mem::take(&mut q.events)));
@@ -226,6 +295,8 @@ impl<'a> Run<'a> {
 			return Vec::new();
 		}
 		let (text, timer, dirty, failed) = (&self.text, &mut self.timer, &mut self.dirty, &mut self.failed);
+		let (background, images, out) = (&mut self.background, &mut self.images, self.out);
+		let mut calls = Vec::new();
 		let reply = self.session.request_with(req, BUDGET, &mut |step| {
 			match step {
 				Step::Event(Event::Error(m)) => {
@@ -233,11 +304,44 @@ impl<'a> Run<'a> {
 				}
 				Step::Event(Event::Timer(period)) => *timer = period.map(|p| (p, Instant::now() + p)),
 				Step::Event(Event::Invalidate) => *dirty = true,
-				Step::Event(Event::Print(_)) => {}
-				Step::Ask(q) => return Some(answer(text, q)),
+				Step::Event(Event::Print(m)) => calls.push(vec!["print".into(), m]),
+				Step::Event(Event::Call(c)) => match &c.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+					["image", id, w, h, stride, data] => {
+						let held: usize = images.values().map(|i| (i.width() * i.height()) as usize).sum();
+						if held > MAX_PIXELS {
+							failed.get_or_insert("The images of the script need too much memory.".into());
+						} else if let (Ok(id), Some(i)) = (id.parse(), ti_image(w, h, stride, data)) {
+							images.insert(id, i);
+						}
+					}
+					["drop", id] => {
+						id.parse().ok().and_then(|id: i64| images.remove(&id));
+					}
+					["background", c] => {
+						let c: u32 = c.parse().unwrap_or(0xff_ffff);
+						*background = [16, 8, 0].map(|s| f64::from((c >> s) as u8) / 255.0);
+						*dirty = true;
+					}
+					_ => calls.push(c),
+				},
+				Step::Ask(q) => {
+					if let Some(a) = measured(text, q) {
+						return Some(a);
+					}
+					// What it did before it asked comes first; `None` when the page is gone.
+					if !calls.is_empty() {
+						out.send_blocking(Out::Calls(std::mem::take(&mut calls))).ok()?;
+					}
+					let (tx, rx) = async_channel::bounded(1);
+					out.send_blocking(Out::Ask(q.to_vec(), tx)).ok()?;
+					return rx.recv_blocking().ok();
+				}
 			}
 			Some(Vec::new())
 		});
+		if !calls.is_empty() {
+			let _ = out.send_blocking(Out::Calls(calls));
+		}
 		reply.unwrap_or_else(|e| {
 			self.failed.get_or_insert(e.to_string());
 			Vec::new()
@@ -248,7 +352,7 @@ impl<'a> Run<'a> {
 		let Size { width, height, .. } = self.size;
 		let ops = self.send(Request::Paint { width, height });
 		if self.failed.is_none()
-			&& let Some(frame) = self.text.frame(self.size, &ops)
+			&& let Some(frame) = self.text.frame(self.size, self.background, &self.images, &ops)
 			&& self.out.send_blocking(Out::Frame(frame, self.size)).is_err()
 		{
 			self.shared.lock().stop = true;
@@ -256,15 +360,50 @@ impl<'a> Run<'a> {
 	}
 }
 
-fn answer(text: &Text, q: &[String]) -> Vec<String> {
-	match q {
-		[name, family, style, size, s] if name == "measure" => {
-			let size = size.parse().unwrap_or(12.0);
-			let (w, h) = text.measure(&Font::new(family == "serif", style, size), s);
-			vec![w.to_string(), h.to_string()]
-		}
-		_ => Vec::new(),
+/// The answer to `measure`.
+fn measured(text: &Text, q: &[String]) -> Option<Vec<String>> {
+	let [name, family, style, size, s] = q else { return None };
+	(name == "measure").then(|| {
+		let size = size.parse().unwrap_or(12.0);
+		let (w, h) = text.measure(&Font::new(family == "serif", style, size), s);
+		vec![w.to_string(), h.to_string()]
+	})
+}
+
+/// A picture for cairo from RGBA pixels, row by row.
+fn surface(width: u32, height: u32, rgba: impl Iterator<Item = [u8; 4]>) -> Option<cairo::ImageSurface> {
+	let (w, h) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
+	let mut s = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).ok()?;
+	let stride = usize::try_from(s.stride()).ok()?;
+	let mut data = s.data().ok()?;
+	for (i, [r, g, b, a]) in rgba.take(width as usize * height as usize).enumerate() {
+		let at = i / width as usize * stride + i % width as usize * 4;
+		let by_alpha = |v: u8| u32::from(v) * u32::from(a) / 255;
+		let argb = u32::from(a) << 24 | by_alpha(r) << 16 | by_alpha(g) << 8 | by_alpha(b);
+		data[at..at + 4].copy_from_slice(&argb.to_ne_bytes());
 	}
+	drop(data);
+	Some(s)
+}
+
+/// TI's image text: a header of 20 bytes, then rows of 16-bit pixels, opacity in the highest bit and five bits each
+/// of red, green and blue. `data` holds one character a byte.
+fn ti_image(width: &str, height: &str, stride: &str, data: &str) -> Option<cairo::ImageSurface> {
+	let (w, h, stride): (u32, u32, usize) = (width.parse().ok()?, height.parse().ok()?, stride.parse().ok()?);
+	if w == 0 || h == 0 || w as usize * h as usize > MAX_PIXELS {
+		return None;
+	}
+	let bytes: Vec<u8> = data.chars().skip(20).map(|c| c as u8).collect();
+	let pixels = (0..h as usize).flat_map(|y| {
+		let bytes = &bytes;
+		(0..w as usize).map(move |x| {
+			let at = y * stride + x * 2;
+			let v = bytes.get(at..at + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
+			let five = |s: u32| ((v >> s & 31) * 255 / 31) as u8;
+			[five(10), five(5), five(0), if v >> 15 == 1 { 255 } else { 0 }]
+		})
+	});
+	surface(w, h, pixels)
 }
 
 /// The font of a `gc`.
@@ -326,16 +465,22 @@ impl Text {
 	}
 
 	/// The page after `ops`, in device pixels.
-	fn frame(&self, size: Size, ops: &[DrawOp]) -> Option<gdk::MemoryTexture> {
+	fn frame(
+		&self,
+		size: Size,
+		[r, g, b]: [f64; 3],
+		images: &HashMap<i64, cairo::ImageSurface>,
+		ops: &[DrawOp],
+	) -> Option<gdk::MemoryTexture> {
 		let device = |v: u32| (f64::from(v) * size.scale).ceil().clamp(1.0, 8192.0) as i32;
 		let (w, h) = (device(size.width), device(size.height));
 		let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).ok()?;
 		{
 			let cr = cairo::Context::new(&surface).ok()?;
 			cr.scale(size.scale, size.scale);
-			cr.set_source_rgb(1.0, 1.0, 1.0);
+			cr.set_source_rgb(r, g, b);
 			cr.paint().ok()?;
-			self.draw(&cr, ops);
+			self.draw(&cr, images, ops);
 		}
 		let stride = usize::try_from(surface.stride()).ok()?;
 		let bytes = glib::Bytes::from_owned(surface.take_data().ok()?);
@@ -343,24 +488,55 @@ impl Text {
 	}
 
 	/// Draws the recorded calls from TI's defaults: black, sans-serif 12, a thin solid pen.
-	fn draw(&self, cr: &cairo::Context, ops: &[DrawOp]) {
+	fn draw(&self, cr: &cairo::Context, images: &HashMap<i64, cairo::ImageSurface>, ops: &[DrawOp]) {
 		let end = Instant::now() + DRAW;
 		cr.set_source_rgb(0.0, 0.0, 0.0);
 		cr.set_line_width(1.0);
 		let mut font = Font::new(false, "r", 12.0);
+		let mut color = [0.0, 0.0, 0.0, 1.0];
 		for op in ops {
 			if Instant::now() > end {
 				return;
 			}
-			self.op(cr, &mut font, op);
+			match op {
+				DrawOp::Color(r, g, b) => {
+					color = [
+						f64::from(*r) / 255.0,
+						f64::from(*g) / 255.0,
+						f64::from(*b) / 255.0,
+						color[3],
+					];
+				}
+				DrawOp::Alpha(a) => color[3] = f64::from(*a) / 255.0,
+				DrawOp::Image { id, at, matrix } => {
+					if let Some(i) = images.get(id) {
+						picture(cr, i, *at, *matrix, color[3]);
+					}
+				}
+				op => self.op(cr, &mut font, op),
+			}
+			let [r, g, b, a] = color;
+			cr.set_source_rgba(r, g, b, a);
 		}
 	}
 
 	fn op(&self, cr: &cairo::Context, font: &mut Font, op: &DrawOp) {
 		let near = |v: f64| v.clamp(-FAR, FAR);
 		match op {
-			DrawOp::Color(r, g, b) => {
-				cr.set_source_rgb(f64::from(*r) / 255.0, f64::from(*g) / 255.0, f64::from(*b) / 255.0)
+			DrawOp::Color(..) | DrawOp::Alpha(_) | DrawOp::Image { .. } => {}
+			DrawOp::Clip {
+				what,
+				rect: [x, y, w, h],
+			} => {
+				if what != "intersect" {
+					cr.reset_clip();
+				}
+				match what.as_str() {
+					"reset" => return,
+					"null" => cr.rectangle(0.0, 0.0, 0.0, 0.0),
+					_ => cr.rectangle(near(*x), near(*y), near(*w), near(*h)),
+				}
+				cr.clip();
 			}
 			DrawOp::Font {
 				serif,
@@ -375,9 +551,14 @@ impl Text {
 					size: *size,
 				}
 			}
-			DrawOp::Pen { width, broken } => {
+			DrawOp::Pen { width, style } => {
 				cr.set_line_width(*width);
-				cr.set_dash(if *broken { &[3.0, 3.0] } else { &[] }, 0.0);
+				let dash: &[f64] = match style.as_str() {
+					"dotted" => &[1.0, 2.0],
+					"dashed" => &[4.0, 3.0],
+					_ => &[],
+				};
+				cr.set_dash(dash, 0.0);
 			}
 			DrawOp::Text { text, x, y, align } => {
 				let l = self.layout(font, text);
@@ -435,6 +616,25 @@ impl Text {
 	}
 }
 
+/// Draws an image around `at`, turned and stretched by `[a, b, c, d]`.
+fn picture(cr: &cairo::Context, i: &cairo::ImageSurface, at: (f64, f64), [a, b, c, d]: [f64; 4], alpha: f64) {
+	// A matrix that cairo cannot invert would spoil the rest of the page.
+	let sane = |v: f64| v.abs() < 1e5;
+	if ![a, b, c, d, at.0, at.1].into_iter().all(sane) || (a * d - b * c).abs() < 1e-6 {
+		return;
+	}
+	let _ = cr.save();
+	cr.transform(cairo::Matrix::new(a, c, b, d, at.0, at.1));
+	if cr
+		.set_source_surface(i, f64::from(-i.width()) / 2.0, f64::from(-i.height()) / 2.0)
+		.is_ok()
+	{
+		cr.source().set_filter(cairo::Filter::Nearest);
+		let _ = cr.paint_with_alpha(alpha);
+	}
+	let _ = cr.restore();
+}
+
 /// Fills or strokes the path. A thin line covers one row of pixels, not two halves.
 fn paint(cr: &cairo::Context, fill: bool) {
 	if fill {
@@ -465,12 +665,13 @@ mod tests {
 
 	const PAGE: (i32, i32) = (318, 212);
 
-	fn surface(ops: &[DrawOp]) -> cairo::ImageSurface {
+	fn page(ops: &[DrawOp]) -> cairo::ImageSurface {
 		let s = cairo::ImageSurface::create(cairo::Format::Rgb24, PAGE.0, PAGE.1).unwrap();
 		let cr = cairo::Context::new(&s).unwrap();
 		cr.set_source_rgb(1.0, 1.0, 1.0);
 		cr.paint().unwrap();
-		Text::new().draw(&cr, ops);
+		let red = surface(2, 1, [[255, 0, 0, 255], [0, 0, 0, 0]].into_iter()).unwrap();
+		Text::new().draw(&cr, &HashMap::from([(1, red)]), ops);
 		drop(cr);
 		s
 	}
@@ -507,7 +708,7 @@ mod tests {
 		for (serif, style, size) in [(false, "r", 12.0), (true, "bi", 24.0), (false, "b", 9.0)] {
 			let s = "Hamburgefonts 0123H";
 			let (w, h) = Text::new().measure(&Font::new(serif, style, size), s);
-			let ink = inked(surface(&[
+			let ink = inked(page(&[
 				font(serif, style.contains('b'), style.contains('i'), size),
 				text(s, 10.0, 10.0),
 			]));
@@ -536,7 +737,7 @@ mod tests {
 				},
 				DrawOp::Pen {
 					width: 1.0,
-					broken: true,
+					style: "dotted".into(),
 				},
 				DrawOp::Line(0.0, 0.0, 1e300, 1e300),
 				DrawOp::Rect {
@@ -549,13 +750,69 @@ mod tests {
 			])
 			.collect();
 		let t = nspire_test::CpuInstant::now();
-		surface(&ops);
+		page(&ops);
 		assert!(t.elapsed() < DRAW * 2, "{:?}", t.elapsed());
 	}
 
 	#[test]
+	fn images_and_the_clip() {
+		let image = |x: f64, matrix: [f64; 4]| DrawOp::Image {
+			id: 1,
+			at: (x, 50.0),
+			matrix,
+		};
+		let clip = |what: &str, x: f64, w: f64| DrawOp::Clip {
+			what: what.into(),
+			rect: [x, 0.0, w, 200.0],
+		};
+		// Ten times as wide: the left half is red, the right half shows the page.
+		assert_eq!(
+			inked(page(&[image(20.0, [10.0, 0.0, 0.0, 10.0])])),
+			(10..20).collect::<Vec<_>>()
+		);
+		// Half a turn: the red half is at the right.
+		assert_eq!(
+			inked(page(&[image(20.0, [-10.0, 0.0, 0.0, -10.0])])),
+			(20..30).collect::<Vec<_>>()
+		);
+		let bar = DrawOp::Rect {
+			x: 0.0,
+			y: 0.0,
+			w: 300.0,
+			h: 9.0,
+			fill: true,
+		};
+		for (clips, seen) in [
+			(vec![clip("set", 5.0, 10.0)], 5..15),
+			(vec![clip("set", 5.0, 10.0), clip("intersect", 8.0, 90.0)], 8..15),
+			(vec![clip("set", 5.0, 10.0), clip("set", 50.0, 3.0)], 50..53),
+			(vec![clip("null", 0.0, 90.0)], 0..0),
+			(vec![clip("null", 0.0, 90.0), clip("reset", 0.0, 0.0)], 0..300),
+		] {
+			let ops: Vec<_> = clips.into_iter().chain([bar.clone()]).collect();
+			assert_eq!(inked(page(&ops)), seen.collect::<Vec<_>>(), "{ops:?}");
+		}
+		// The colour and the opacity last until the script changes them.
+		let ops = [
+			DrawOp::Alpha(0),
+			image(20.0, [10.0, 0.0, 0.0, 10.0]),
+			DrawOp::Color(9, 9, 9),
+			bar,
+		];
+		assert!(inked(page(&ops)).is_empty());
+	}
+
+	#[test]
 	fn an_extreme_shape_does_not_spoil_the_page() {
-		let ink = inked(surface(&[
+		let matrix = |matrix: [f64; 4]| DrawOp::Image {
+			id: 1,
+			at: (5.0, 5.0),
+			matrix,
+		};
+		let ink = inked(page(&[
+			matrix([0.0; 4]),
+			matrix([1e200, 0.0, 0.0, 1.0]),
+			matrix([1.0, 1.0, 1.0, 1.0]),
 			DrawOp::Arc {
 				rect: [0.0, 0.0, 0.0, 0.0],
 				start: f64::MAX,

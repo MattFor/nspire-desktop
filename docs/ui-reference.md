@@ -3490,11 +3490,9 @@ Into, Step Over. View: Restore Editor to Defaults, Zoom ▸, Title in Document V
 this script is closed?` (title `Save Script`).
 
 This app asks the same question when the document closes or the app quits with an editor open; Cancel keeps
-both open. Save Document stores only what Set Script stored, as the page holds it.
+both open.
 
-**This app.** Insert Script, Edit Script, Set Script, Set Script Title, Close with its question, Focus Script and
-the Edit items Undo to Paste work. Debug, the tool panels, Find, Replace, Goto Line, Zoom and the line-number
-gutter are not built yet.
+**This app.** All items work except Set Permissions; 12.31 says how, and what differs.
 
 **Lua pages.** A Lua page runs its script (editor-design 7.9.1): `on.paint` draws on a white page, the timer,
 keys and clicks reach the `on.*` handlers. An error stops the script and puts TI's error page in place of the
@@ -3503,10 +3501,9 @@ page. TI's Stopwatch runs.
 **Error page [TI].** Observed in 6.3 with a script that indexes a nil local: bold black text on white, `Error`,
 `Page 1.1 has encountered an error.`, `Please contact the author with the following information.`, then
 `Line 5:` and Lua's message `attempt to index local 't' (a nil value)`. No buttons showed. The fault was on line
-4 of the stored script, so TI's line can be one higher than Lua's (one case seen); this app shows Lua's line.
+4 of the stored script; 12.31 says why.
 The strings also hold `Insufficient Memory`, `This application was stopped because of insufficient available
-memory.`, `Recover` and `Restart Script`; this app shows the memory text for a script out of memory. `var.store` and `var.recall` keep values inside the script; they do not reach the
-document's variables yet.
+memory.`, `Recover` and `Restart Script`; this app shows the memory text for a script out of memory.
 
 ### 12.28 Insert ▸ Widget
 
@@ -3654,6 +3651,53 @@ step before it. The graphs of a page share 40 000 points, one graph at the fines
 box turns. A new line takes the first name that the whole problem does not use. Up and Down also show the functions of
 other pages and pass a name that holds something else. In the parametric form Enter goes to the next empty row; TI
 answers `No function name specified`. Off: `Recent ▸`.
+
+### 12.31 Lua pages and the Script Editor's tools
+
+The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts are TI's.
+
+**What a script reaches.**
+
+| Library                              | In this app                                                                                                                                             |
+|--------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `platform`, `gc`, `image`, `cursor`  | all of it; text has the measures of the app's fonts, which are not TI's                                                                                 |
+| `on.*`                               | every event except `on.destroy`, whose result nobody could see, and `on.getSymbolList`, which serves library documents                                  |
+| `timer`, `clipboard`, `document`     | all of it; timers rest while the page does not show, and only the active page reaches the clipboard                                                     |
+| `var`, `math.eval`, `math.evalStr`   | the variables of the page's problem, and the CAS with the document's settings                                                                           |
+| `toolpalette`                        | the menu shows in Document Tools                                                                                                                        |
+| `D2Editor`                           | text fields over the page; math shows as one line of text in a tinted box, and the script reads and writes TI's `\0el {…}`                              |
+| `class`, `locale`, `require 'color'` | all of it; the locale is `en`                                                                                                                           |
+| `require 'physics'`                  | left out: Chipmunk is C code that needs unsafe bindings, which this workspace forbids. The script gets TI's error for an API level without this library |
+
+**Variables.** What a script stores is one undo step until the user changes something. A locked variable stays, and
+`var.store` returns `cannot store`. `on.varChange` hears of changes that others make to monitored variables. When it
+returns a nonzero code, the old values come back, as in TI.
+
+**State.** Save Document asks `on.save` for the script's state and stores it in the page; `on.restore` gets it when the
+document opens. A page that was left and shown again goes on where it was. The eight newest scripts stay in memory.
+
+**Set Minimum API [TI].** The dialog `Set Minimum API Level` takes `[1-255].[0-255]`; an empty value removes the entry.
+Another form gets `The API Level must be provided in MAJOR.MINOR format.`
+
+**Line numbers [TI].** TI puts a line of its own before a script whose version entry is not 2.7, so an error there
+shows one line more than the editor counts. The error page does the same.
+
+**Tools of the Script Editor.**
+
+- The strip left of the text shows line numbers. A click sets or removes a breakpoint. Breakpoints work while Debug ▸
+  Enable Breakpoints is on.
+- At a breakpoint the script stands still and the window stays free. The line is marked, Callstack lists the callers
+  and Globals the global variables. Step Into, Step Over and Resume Script go on from there.
+- Console shows what the script prints, and its error. Suspend Script stops events, timer and painting.
+- TI's Globals panel shows the variables that the user names; this one lists all globals. Locals stays empty: the safe
+  interface to Lua cannot read local variables. Resources lists the page's images by name.
+- The status bar shows `Running`, `Paused`, `Debugging`, `Stepping` or `Error`, the caret, and `INS` or `OVR`.
+- View keeps the text size, Toolbar Text Labels and the panels between runs. Restore Editor to Defaults resets them.
+- Set Script starts the script anew, also when the text did not change. Save Document sets the text of an open editor
+  first, so that the file holds what the user sees. TI stores only what was set before.
+- Set Permissions is grey: how TI writes the password (`PASSW`) is not known well enough, and a wrong form would lock the
+  author out in TI's software. A script that TI protected keeps its protection: view only opens read-only, and run only
+  does not open.
 
 ## 13. Recommendation
 

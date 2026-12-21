@@ -1,6 +1,8 @@
 //! Find, Replace and Go to Line for the text editors (the Python editor; the Program and Script Editors can use it
 //! too): TI's small forms and the search they run.
 
+use std::cell::RefCell;
+
 use gtk::glib;
 use gtk::prelude::*;
 
@@ -96,6 +98,81 @@ pub async fn search(parent: &impl IsA<gtk::Window>, last: &Search) -> Option<Sea
 		whole: whole.is_active(),
 		all: all.is_some_and(|a| a.is_active()),
 	})
+}
+
+/// Find or Replace in `view` from the caret (after the selection), wrapping; TI keeps the form open over its error
+/// when nothing is found. Whether text was replaced.
+pub async fn run(win: &gtk::Window, view: &gtk::TextView, last: &RefCell<Search>, replace: bool) -> bool {
+	let b = view.buffer();
+	let picked = b.selection_bounds().map(|(s, e)| b.slice(&s, &e, true).to_string());
+	let mut form = last.take();
+	form.find = picked.filter(|p| !p.contains('\n')).unwrap_or(form.find);
+	form.replace = replace.then(|| form.replace.clone().unwrap_or_default());
+	let mut replaced = false;
+	while let Some(s) = search(win, &form).await {
+		let (start, end) = b.bounds();
+		let text = b.slice(&start, &end, true).to_string();
+		let caret = b
+			.selection_bounds()
+			.map_or_else(|| b.iter_at_mark(&b.get_insert()), |(_, e)| e)
+			.offset();
+		let at = |o: usize| b.iter_at_offset(i32::try_from(o).unwrap_or(i32::MAX));
+		let found = if s.all {
+			find_all(&text, &s.find, s.case, s.whole)
+		} else {
+			let from = usize::try_from(caret).unwrap_or(0);
+			find(&text, &s.find, from, s.case, s.whole).into_iter().collect()
+		};
+		let Some(&(first, end)) = found.first() else {
+			let empty = s.find.is_empty();
+			let message = if empty {
+				"Input Error. \"Find\" field is empty."
+			} else {
+				NOT_FOUND
+			};
+			super::dialogs::error(win, message).await;
+			form = s;
+			continue;
+		};
+		if let Some(with) = &s.replace {
+			b.begin_user_action();
+			for &(a, z) in found.iter().rev() {
+				let (mut a, mut z) = (at(a), at(z));
+				b.delete(&mut a, &mut z);
+				b.insert(&mut a, with);
+			}
+			b.end_user_action();
+			b.select_range(&at(first + with.chars().count()), &at(first));
+			replaced = true;
+		} else {
+			b.select_range(&at(end), &at(first));
+		}
+		view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
+		view.grab_focus();
+		form = s;
+		break;
+	}
+	last.replace(form);
+	replaced
+}
+
+/// Goto Line in `view`.
+pub async fn go_to_line(win: &gtk::Window, view: &gtk::TextView) {
+	let b = view.buffer();
+	let line = b.iter_at_mark(&b.get_insert()).line();
+	let n = |l: i32| u32::try_from(l + 1).unwrap_or(1);
+	if let Some(to) = line_number(win, n(line), n(b.line_count() - 1)).await {
+		show_line(view, i32::try_from(to).unwrap_or(1) - 1);
+		view.grab_focus();
+	}
+}
+
+/// Puts the caret at the start of `line` (from 0) and shows it.
+pub fn show_line(view: &gtk::TextView, line: i32) {
+	let b = view.buffer();
+	let at = b.iter_at_line(line).unwrap_or_else(|| b.end_iter());
+	b.place_cursor(&at);
+	view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
 }
 
 /// Go to Line: TI's form, a `Line Number:` spin button from 1 to `lines`, at `current` **[TI session r2]**.

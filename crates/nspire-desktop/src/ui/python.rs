@@ -1141,7 +1141,7 @@ impl std::ops::Deref for EditorView {
 	}
 }
 
-fn colour_tags(buffer: &gtk::TextBuffer) {
+pub(super) fn colour_tags(buffer: &gtk::TextBuffer) {
 	let table = buffer.tag_table();
 	for tag in [
 		gtk::TextTag::builder()
@@ -1161,14 +1161,15 @@ fn colour_tags(buffer: &gtk::TextBuffer) {
 	}
 }
 
-fn colour(buffer: &gtk::TextBuffer) {
+/// Colours the text by the `tokens` of its language.
+pub(super) fn colour(buffer: &gtk::TextBuffer, tokens: fn(&str) -> Vec<(usize, usize, Token)>) {
 	let (start, end) = buffer.bounds();
 	for n in ["py-keyword", "py-string", "py-comment", "py-number"] {
 		buffer.remove_tag_by_name(n, &start, &end);
 	}
 	// The slice holds a character for each field, so its offsets are the buffer's.
 	let text = buffer.slice(&start, &end, true);
-	for (s, e, tok) in model::python_tokens(&text) {
+	for (s, e, tok) in tokens(&text) {
 		let name = match tok {
 			Token::Keyword => "py-keyword",
 			Token::String => "py-string",
@@ -1346,7 +1347,7 @@ impl EditorView {
 			.upcast();
 		insert_program(&view, &mut buffer.start_iter(), py.source.as_deref().unwrap_or(""));
 		buffer.set_enable_undo(false);
-		colour(&buffer);
+		colour(&buffer, model::python_tokens);
 		// Drawn again (Undo): the caret stays where it was.
 		let caret = tab
 			.python
@@ -1395,7 +1396,7 @@ impl EditorView {
 			*pause.borrow_mut() = Some(glib::timeout_add_local_once(Duration::from_millis(150), move || {
 				p.take();
 				if let Some(b) = b.upgrade() {
-					colour(&b);
+					colour(&b, model::python_tokens);
 				}
 			}));
 			if let Some(v) = weak.upgrade().map(EditorView) {
@@ -1463,19 +1464,7 @@ impl EditorView {
 		let what = what.to_owned();
 		glib::spawn_future_local(async move {
 			match what.as_str() {
-				"goto" => {
-					let b = &v.buffer;
-					let line = b.iter_at_mark(&b.get_insert()).line();
-					let n = |l: i32| u32::try_from(l + 1).unwrap_or(1);
-					if let Some(to) = super::textsearch::line_number(&win, n(line), n(b.line_count() - 1)).await {
-						let at = b
-							.iter_at_line(i32::try_from(to).unwrap_or(1) - 1)
-							.unwrap_or_else(|| b.end_iter());
-						b.place_cursor(&at);
-						v.view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
-						v.view.grab_focus();
-					}
-				}
+				"goto" => super::textsearch::go_to_line(&win, &v.view).await,
 				"paste-below" => {
 					let Ok(Some(text)) = v.view.clipboard().read_text_future().await else {
 						return;
@@ -1571,61 +1560,12 @@ impl EditorView {
 		}
 	}
 
-	/// Find or Replace from the caret (after the selection), wrapping; TI keeps the form open over its error when
-	/// nothing is found.
+	/// Find or Replace from the caret.
 	async fn search(&self, win: &gtk::Window, replace: bool) {
-		let b = &self.buffer;
-		let picked = b.selection_bounds().map(|(s, e)| b.slice(&s, &e, true).to_string());
-		let mut last = self.last_search.take();
-		last.find = picked.filter(|p| !p.contains('\n')).unwrap_or(last.find);
-		last.replace = replace.then(|| last.replace.clone().unwrap_or_default());
-		while let Some(s) = super::textsearch::search(win, &last).await {
-			let (start, end) = b.bounds();
-			let text = b.slice(&start, &end, true).to_string();
-			let caret = b
-				.selection_bounds()
-				.map_or_else(|| b.iter_at_mark(&b.get_insert()), |(_, e)| e)
-				.offset();
-			let at = |o: usize| b.iter_at_offset(i32::try_from(o).unwrap_or(i32::MAX));
-			if s.find.is_empty() {
-				super::dialogs::error(win, "Input Error. \"Find\" field is empty.").await;
-				last = s;
-				continue;
-			}
-			let found = if s.all {
-				super::textsearch::find_all(&text, &s.find, s.case, s.whole)
-			} else {
-				let from = usize::try_from(caret).unwrap_or(0);
-				super::textsearch::find(&text, &s.find, from, s.case, s.whole)
-					.into_iter()
-					.collect()
-			};
-			if found.is_empty() {
-				super::dialogs::error(win, super::textsearch::NOT_FOUND).await;
-				last = s;
-				continue;
-			}
+		self.flush();
+		if super::textsearch::run(win, &self.view, &self.last_search, replace).await {
 			self.flush();
-			if let Some(with) = &s.replace {
-				for &(a, z) in found.iter().rev() {
-					let (mut a, mut z) = (at(a), at(z));
-					b.delete(&mut a, &mut z);
-					b.insert(&mut a, with);
-				}
-				let (a, _) = found[0];
-				let n = with.chars().count();
-				b.select_range(&at(a + n), &at(a));
-				self.flush();
-			} else {
-				let (a, z) = found[0];
-				b.select_range(&at(z), &at(a));
-			}
-			self.view.scroll_to_mark(&b.get_insert(), 0.1, false, 0.0, 0.0);
-			self.view.grab_focus();
-			last = s;
-			break;
 		}
-		self.last_search.replace(last);
 	}
 
 	/// Edit ▸ Indent, Dedent and Comment/Uncomment on the lines of the selection, else the caret's line; Go to Next

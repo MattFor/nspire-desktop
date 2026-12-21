@@ -106,6 +106,8 @@ pub struct Steps {
 	redo: Vec<u64>,
 	next: u64,
 	saved: Option<u64>,
+	/// Changed outside the undo steps.
+	touched: bool,
 }
 
 impl Steps {
@@ -141,6 +143,11 @@ impl Steps {
 		}
 	}
 
+	/// Something changed that Undo does not take back.
+	pub fn touch(&mut self) {
+		self.touched = true;
+	}
+
 	/// The newest step was undone.
 	pub fn undid(&mut self) {
 		if let Some(s) = self.undo.pop() {
@@ -165,6 +172,7 @@ impl Steps {
 	/// The document was written.
 	pub fn saved(&mut self) {
 		self.saved = self.undo.last().copied();
+		self.touched = false;
 	}
 
 	/// The newest step that is not undone.
@@ -179,7 +187,7 @@ impl Steps {
 
 	/// Whether there are unsaved changes.
 	pub fn dirty(&self) -> bool {
-		self.newest() != self.saved
+		self.touched || self.newest() != self.saved
 	}
 }
 
@@ -494,7 +502,7 @@ pub fn image_on_white(width: u32, height: u32, stride: usize, rgba: &[u8]) -> Op
 	})
 }
 
-/// A coloured span of Python source.
+/// A coloured span of Python or Lua source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
 	/// A keyword.

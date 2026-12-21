@@ -1773,6 +1773,15 @@ impl Window {
 		});
 		self.win.add_action(&var);
 		self.actions.borrow_mut().insert("python-var", var);
+		let item = gio::SimpleAction::new("lua-menu", Some(glib::VariantTy::STRING));
+		let weak = self.downgrade();
+		item.connect_activate(move |_, p| {
+			let view = weak.upgrade().and_then(|w| w.current_tab()?.lua_view());
+			if let (Some(v), Some(n)) = (view, p.and_then(glib::Variant::str)) {
+				v.choose(n);
+			}
+		});
+		self.win.add_action(&item);
 		let snippet = gio::SimpleAction::new("python-menu", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		snippet.connect_activate(move |_, p| {

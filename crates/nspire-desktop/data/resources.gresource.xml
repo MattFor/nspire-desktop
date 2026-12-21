@@ -3,6 +3,7 @@
   <gresource prefix="/com/mattfor/NspireDesktop">
     <!-- Our own drawings (MIT, as the rest of the project): no desktop's icon theme has to provide them. -->
     <file>icons/scalable/actions/nspire-border-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-breakpoint-off-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-camera-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-copy-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-cut-symbolic.svg</file>
@@ -14,6 +15,7 @@
     <file>icons/scalable/actions/nspire-drive-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-explorer-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-file-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-focus-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-folder-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-handheld-symbolic.svg</file>
     <file>icons/scalable/actions/nspire-home-symbolic.svg</file>

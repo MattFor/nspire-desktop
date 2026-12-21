@@ -752,6 +752,7 @@ pub async fn save_to_handheld(w: Window) {
 	let Some((target, name)) = choose_handheld_folder(&w, Path::new(&file)).await else {
 		return;
 	};
+	tab.save_scripts().await;
 	let bytes = match tab.bytes() {
 		Ok(b) => b,
 		Err(e) => {
@@ -845,6 +846,7 @@ pub async fn save(w: Window, tab: DocTab, ask: bool) -> bool {
 			break path;
 		}
 	};
+	tab.save_scripts().await;
 	match w.save_tab_to(&tab, &path) {
 		Ok(()) => true,
 		Err(msg) => {

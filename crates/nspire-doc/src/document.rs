@@ -758,13 +758,41 @@ impl Document {
 		}
 	}
 
-	/// Makes the last step part of the one before it: one undo takes both back.
+	/// Makes the last step part of the one before it: one undo takes both back. An older value of a node that the
+	/// older step holds already is dropped, so a step that repeats all day stays small.
 	pub fn join_steps(&mut self) {
-		if self.journal.undo.len() > 1
-			&& let Some(last) = self.journal.undo.pop()
-			&& let Some(step) = self.journal.undo.last_mut()
-		{
-			step.ops.extend(last.ops);
+		let undo = &mut self.journal.undo;
+		if undo.len() < 2 {
+			return;
+		}
+		let Some(new) = undo.pop() else { return };
+		let Some(old) = undo.last_mut() else { return };
+		let moves = |op: &Op| {
+			!matches!(
+				op,
+				Op::Dom {
+					op: DomOp::Replace(_) | DomOp::Tag(_),
+					..
+				}
+			)
+		};
+		for op in new.ops {
+			// The paths of older operations name the same nodes only while nothing moved since.
+			let since = old.ops.iter().rposition(moves).map_or(0, |i| i + 1);
+			let same = |o: &Op| match (o, &op) {
+				(
+					Op::Dom {
+						target: t,
+						path: p,
+						op: a,
+					},
+					Op::Dom { target, path, op: b },
+				) => t == target && p == path && std::mem::discriminant(a) == std::mem::discriminant(b),
+				_ => false,
+			};
+			if moves(&op) || !old.ops[since..].iter().any(same) {
+				old.ops.push(op);
+			}
 		}
 	}
 

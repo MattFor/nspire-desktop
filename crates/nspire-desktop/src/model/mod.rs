@@ -2,7 +2,7 @@
 //! and drop decisions, error messages, writes to files, screen capture naming, the OS update checks, document editing, the
 //! Calculator menu, the Catalog, the Finance Solver, the Notes math boxes and chem boxes, the Python menus and
 //! the keypad, the Utilities Symbols grid, the Calculator's statistics dialogs, the Graphs menu, what to install
-//! when a part is missing.
+//! when a part is missing, the colours of a Lua script.
 
 pub mod calcmenu;
 pub mod capture;
@@ -24,6 +24,7 @@ pub mod imagefile;
 pub mod keypad;
 pub mod listing;
 pub mod lists;
+pub mod luasyntax;
 pub mod mathbox;
 pub mod mathwiz;
 pub mod names;

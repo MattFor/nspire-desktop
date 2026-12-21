@@ -18,8 +18,54 @@ pub struct LuaScript {
 	pub script_version: Option<String>,
 	/// The page's GUID (`sc:guid`), when present.
 	pub guid: Option<String>,
-	/// Image entries the script uses (`sc:img_info/sc:iname`).
-	pub images: Vec<String>,
+	/// The images of `_R.IMG`: the name the script uses and the attachment (`_RES` metadata).
+	pub resources: Vec<(String, String)>,
+	/// What the script's `on.save` gave: Lua text that builds a table (`sc:state`).
+	pub state: Option<String>,
+	/// File ▸ Set Minimum API (`REQAL` metadata).
+	pub minimum_api: Option<(u8, u8)>,
+	/// What its author lets others do with it (`PERM` metadata **[TI]**).
+	pub access: ScriptAccess,
+}
+
+/// File ▸ Set Permissions of TI's Script Editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScriptAccess {
+	/// Unprotected.
+	#[default]
+	All,
+	/// The script can be viewed, but not edited.
+	View,
+	/// It only runs.
+	Run,
+}
+
+impl LuaScript {
+	/// The lower half of `version`.
+	fn level(&self) -> Option<u32> {
+		let version = self.script_version.as_deref().and_then(|v| v.parse::<u32>().ok());
+		version.map(|v| v & 0xffff)
+	}
+
+	/// Lines TI puts before the script: one unless its version is 2.7, which its error page counts **[TI]**.
+	pub fn lines_before(&self) -> u32 {
+		u32::from(self.level() != Some(0x207))
+	}
+
+	/// The API level the script runs at when it names none: the lower half of `version` (512 is 2.0, 34013703 is 2.7);
+	/// scripts from before 2.0 have no version **[TI]**.
+	pub fn default_api(&self) -> &'static str {
+		match self.level() {
+			None | Some(0..0x200) => "1.0",
+			Some(0x200) => "2.0",
+			Some(0x201..=0x202) => "2.2",
+			Some(0x203) => "2.3",
+			Some(0x204) => "2.4",
+			Some(0x205) => "2.5",
+			Some(0x206) => "2.6",
+			Some(_) => "2.7",
+		}
+	}
 }
 
 /// Changes to a Lua page.
@@ -29,6 +75,10 @@ pub enum LuaEdit {
 	SetSource(String),
 	/// Edit ▸ Set Script Title: the `TITLE` metadata, at most [`MAX_TITLE`] characters.
 	SetTitle(String),
+	/// Saving a document: what `on.save` gave, or nothing (removes the last one).
+	SetState(String),
+	/// File ▸ Set Minimum API: the lowest level that runs the script; `None` removes it.
+	SetMinimumApi(Option<(u8, u8)>),
 }
 
 /// TI's limit: "The script name must not exceed 32 characters." **[TI]**
@@ -36,6 +86,7 @@ pub const MAX_TITLE: usize = 32;
 
 /// The `prop` TI writes on the `TITLE` entry (Stopwatch) **[files]**.
 const TITLE_PROP: &str = "2147549184";
+const NUMBERS_PROP: &str = "134217728";
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> LuaScript {
 	let meta = |key: &str| {
@@ -50,8 +101,43 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> LuaScript {
 		api_level: meta("TARAL"),
 		script_version: script.and_then(|s| s.attr("version")).map(|v| v.into_owned()),
 		guid: ns.text(w, "guid"),
-		images: ns.children(w, "img_info").filter_map(|i| ns.text(i, "iname")).collect(),
+		resources: meta("_RES").and_then(|r| resources(&r)).unwrap_or_default(),
+		state: ns.text(w, "state"),
+		minimum_api: meta("REQAL").and_then(|v| {
+			let (major, minor) = v.split_once(':')?;
+			Some((major.trim().parse().ok()?, minor.trim().parse().ok()?))
+		}),
+		access: match meta("PERM").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0) {
+			p if p & 4 != 0 => ScriptAccess::Run,
+			p if p & (2 | 8) != 0 => ScriptAccess::View,
+			_ => ScriptAccess::All,
+		},
 	}
+}
+
+/// `_RES`: a count, then that many strings with their lengths, each number as three letters `A`-`P` for hex digits.
+/// The strings are pairs of attachment and name.
+fn resources(text: &str) -> Option<Vec<(String, String)>> {
+	let text: Vec<char> = text.chars().collect();
+	let mut at = 0_usize;
+	let mut take = |n: usize| {
+		let s = text.get(at..at.checked_add(n)?)?;
+		at += n;
+		Some(s.iter().collect::<String>())
+	};
+	let number = |s: String| {
+		s.bytes().try_fold(0, |n, b| {
+			matches!(b, b'A'..=b'P').then(|| n * 16 + usize::from(b - b'A'))
+		})
+	};
+	let count = number(take(3)?)?;
+	let mut strings = Vec::new();
+	for _ in 0..count {
+		let n = number(take(3)?)?;
+		strings.push(take(n)?);
+	}
+	let pairs = strings.as_chunks::<2>().0;
+	Some(pairs.iter().map(|[file, name]| (name.clone(), file.clone())).collect())
 }
 
 /// CDATA sections holding `source`; a `]]>` is split across two sections.
@@ -79,22 +165,38 @@ fn normalise(source: &str) -> String {
 	source.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-pub(crate) fn new_widget(w: Element, ns: &Ns, source: &str) -> Result<Element, Error> {
+/// The page as TI 6.3 writes a new one: API level 2.7 (`version`) for a script that names none.
+pub(crate) fn new_widget(w: Element, ns: &Ns, guid: &str, source: &str) -> Result<Element, Error> {
 	let source = normalise(source);
 	check_text(&source)?;
 	let mut script = Element::new(&ns.name("script"))
-		.attr_with("version", "512")
+		.attr_with("version", "34013703")
 		.attr_with("id", "0");
 	script.children = cdata(&source);
-	Ok(w.child_with(ns.text_element("mFlags", "0"))
-		.child_with(ns.text_element("value", "-1"))
-		.child_with(script))
+	let fields = [
+		("mFlags", "0"),
+		("value", "0"),
+		("cry", "0"),
+		("legal", "none"),
+		("schk", "false"),
+		("guid", guid),
+	];
+	let mut w = (fields.iter())
+		.fold(w, |w, (name, text)| w.child_with(ns.text_element(name, text)))
+		.child_with(script);
+	set_meta(&mut w, ns, "_VER", NUMBERS_PROP, Some("1:1"))?;
+	Ok(w)
 }
 
 pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error> {
 	let source = match edit {
 		LuaEdit::SetSource(s) => s,
 		LuaEdit::SetTitle(title) => return set_title(w, ns, &title),
+		LuaEdit::SetState(state) => return set_state(w, ns, &state),
+		LuaEdit::SetMinimumApi(level) => {
+			let level = level.map(|(major, minor)| format!("{major}:{minor}"));
+			return set_meta(w, ns, "REQAL", NUMBERS_PROP, level.as_deref());
+		}
 	};
 	let source = normalise(&source);
 	check_text(&source)?;
@@ -109,15 +211,38 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error
 	Ok(())
 }
 
+fn set_state(w: &mut Element, ns: &Ns, state: &str) -> Result<(), Error> {
+	check_text(state)?;
+	match ns.find(w, "state") {
+		Some((i, _)) if state.is_empty() => {
+			w.children.remove(i);
+		}
+		Some((i, _)) => {
+			if let Some(e) = w.children[i].as_element_mut() {
+				e.set_text(state);
+			}
+		}
+		None if state.is_empty() => {}
+		None => w.children.push(Node::Element(ns.text_element("state", state))),
+	}
+	Ok(())
+}
+
 fn set_title(w: &mut Element, ns: &Ns, title: &str) -> Result<(), Error> {
 	let title = title.trim();
 	if title.is_empty() || title.chars().count() > MAX_TITLE {
 		return Err(crate::invalid("The script name must not exceed 32 characters."));
 	}
 	check_text(title)?;
+	set_meta(w, ns, "TITLE", TITLE_PROP, Some(title))
+}
+
+/// Sets the entry `name` of `sc:md`, or removes it.
+fn set_meta(w: &mut Element, ns: &Ns, name: &str, prop: &str, value: Option<&str>) -> Result<(), Error> {
 	// `sc:md` goes before `sc:script`, as TI writes it.
 	let md = match ns.find(w, "md") {
 		Some((i, _)) => i,
+		None if value.is_none() => return Ok(()),
 		None => {
 			let at = ns.find(w, "script").map_or(w.children.len(), |(i, _)| i);
 			w.children.insert(at, Node::Element(Element::new(&ns.name("md"))));
@@ -128,18 +253,20 @@ fn set_title(w: &mut Element, ns: &Ns, title: &str) -> Result<(), Error> {
 	md.self_closing = false;
 	let found = md
 		.indexed_elements()
-		.find(|(_, e)| ns.is(e, "mde") && e.attr("name").as_deref() == Some("TITLE"))
+		.find(|(_, e)| ns.is(e, "mde") && e.attr("name").as_deref() == Some(name))
 		.map(|(i, _)| i);
-	match found {
-		Some(i) => md.children[i]
+	match (found, value) {
+		(Some(i), Some(value)) => md.children[i]
 			.as_element_mut()
 			.ok_or_else(|| structure("sc:mde"))?
-			.set_text(title),
-		None => md.children.push(Node::Element(
-			ns.text_element("mde", title)
-				.attr_with("name", "TITLE")
-				.attr_with("prop", TITLE_PROP),
+			.set_text(value),
+		(Some(i), None) => _ = md.children.remove(i),
+		(None, Some(value)) => md.children.push(Node::Element(
+			ns.text_element("mde", value)
+				.attr_with("name", name)
+				.attr_with("prop", prop),
 		)),
+		(None, None) => {}
 	}
 	Ok(())
 }
@@ -151,11 +278,14 @@ mod tests {
 	#[test]
 	fn title_is_stored_as_ti_writes_it() {
 		let ns = Ns::fixed("sc", "urn:TI.ScriptApp");
-		let mut w = new_widget(Element::new("wdgt"), &ns, "x = 1").unwrap();
+		let mut w = new_widget(Element::new("wdgt"), &ns, "A1", "x = 1").unwrap();
 		apply(&mut w, &ns, LuaEdit::SetTitle(" Stopwatch ".into())).unwrap();
 		let xml = w.to_xml();
 		assert!(
-			xml.contains("<sc:md><sc:mde name=\"TITLE\" prop=\"2147549184\">Stopwatch</sc:mde></sc:md><sc:script"),
+			xml.contains(
+				"<sc:guid>A1</sc:guid><sc:md><sc:mde name=\"_VER\" prop=\"134217728\">1:1</sc:mde>\
+				<sc:mde name=\"TITLE\" prop=\"2147549184\">Stopwatch</sc:mde></sc:md><sc:script version=\"34013703\""
+			),
 			"{xml}"
 		);
 		apply(&mut w, &ns, LuaEdit::SetTitle("Clock".into())).unwrap();
@@ -165,10 +295,53 @@ mod tests {
 	}
 
 	#[test]
+	fn what_a_script_keeps_in_its_page() {
+		let ns = Ns::fixed("sc", "urn:TI.ScriptApp");
+		let mut w = new_widget(Element::new("wdgt"), &ns, "A1", "x = 1").unwrap();
+		let before = w.to_xml();
+		apply(&mut w, &ns, LuaEdit::SetState("local s\ns={}\nreturn s".into())).unwrap();
+		assert_eq!(read(&w, &ns).state.as_deref(), Some("local s\ns={}\nreturn s"));
+		apply(&mut w, &ns, LuaEdit::SetState(String::new())).unwrap();
+		assert_eq!(w.to_xml(), before);
+		assert!(apply(&mut w, &ns, LuaEdit::SetState("\u{1}".into())).is_err());
+		apply(&mut w, &ns, LuaEdit::SetMinimumApi(Some((2, 3)))).unwrap();
+		assert_eq!(read(&w, &ns).minimum_api, Some((2, 3)));
+		apply(&mut w, &ns, LuaEdit::SetMinimumApi(None)).unwrap();
+		assert_eq!(w.to_xml(), before);
+		for (bits, access) in [
+			("12", ScriptAccess::Run),
+			("10", ScriptAccess::View),
+			("1", ScriptAccess::All),
+			("0", ScriptAccess::All),
+		] {
+			set_meta(&mut w, &ns, "PERM", NUMBERS_PROP, Some(bits)).unwrap();
+			assert_eq!(read(&w, &ns).access, access, "{bits}");
+		}
+		set_meta(&mut w, &ns, "PERM", NUMBERS_PROP, None).unwrap();
+		assert_eq!((read(&w, &ns).default_api(), read(&w, &ns).lines_before()), ("2.7", 0));
+		let luna = LuaScript {
+			script_version: Some("512".into()),
+			..read(&w, &ns)
+		};
+		assert_eq!((luna.default_api(), luna.lines_before()), ("2.0", 1));
+		let found = resources("AACAAFA.BMPAADcat").unwrap();
+		assert_eq!(found, [("cat".to_owned(), "A.BMP".to_owned())]);
+		for bad in ["", "AAB", "AABAAZ", "AABPPPx", "aab"] {
+			assert_eq!(resources(bad), None, "{bad}");
+		}
+	}
+
+	#[test]
 	fn source_round_trips_through_cdata() {
 		let ns = Ns::fixed("sc", "urn:TI.ScriptApp");
 		let src = "s = \"a]]>b\" -- <&>\r\nprint(s)";
-		let mut w = new_widget(Element::new("wdgt").attr_with("xmlns:sc", "urn:TI.ScriptApp"), &ns, src).unwrap();
+		let mut w = new_widget(
+			Element::new("wdgt").attr_with("xmlns:sc", "urn:TI.ScriptApp"),
+			&ns,
+			"A1",
+			src,
+		)
+		.unwrap();
 		assert!(
 			w.to_xml()
 				.contains("<![CDATA[s = \"a]]]]><![CDATA[>b\" -- <&>\nprint(s)]]>")
@@ -177,7 +350,7 @@ mod tests {
 		assert_eq!(read(&back, &ns).source, normalise(src));
 		apply(&mut w, &ns, LuaEdit::SetSource("x".into())).unwrap();
 		assert_eq!(read(&w, &ns).source, "x");
-		assert_eq!(read(&w, &ns).script_version.as_deref(), Some("512"));
+		assert_eq!(read(&w, &ns).script_version.as_deref(), Some("34013703"));
 		assert!(apply(&mut w, &ns, LuaEdit::SetSource("\u{1}".into())).is_err());
 	}
 }

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use nspire_lua::{DrawOp, Event, Reply, Request, RunError, Session};
+use nspire_lua::{DrawOp, Event, Reply, Request, RunError, Session, Start};
 
 const BUDGET: Duration = Duration::from_secs(3);
 
@@ -13,11 +13,12 @@ fn session() -> Session {
 
 fn start(s: &mut Session, source: &str) -> Result<Reply, RunError> {
 	s.request(
-		Request::Start {
+		Request::Start(Start {
 			source,
 			width: 318,
 			height: 212,
-		},
+			..Start::default()
+		}),
 		BUDGET,
 	)
 }
@@ -110,18 +111,20 @@ fn host_access_is_gone() {
 	let mut s = session();
 	let r = start(
 		&mut s,
-		"for _, n in ipairs({'io', 'os', 'package', 'require', 'debug', 'dofile', 'loadfile', 'module'}) do\n\
+		"for _, n in ipairs({'io', 'os', 'debug', 'dofile', 'loadfile', 'module', 'newproxy'}) do\n\
 		 print(n, tostring(_G[n]))\nend\nprint('dump', tostring(string.dump))\n\
+		 for _, n in ipairs({'io', 'os', 'debug', 'package', '/etc/passwd'}) do print(n, (pcall(require, n))) end\n\
 		 local f, e = loadstring('\\27Lua' .. string.rep('x', 20))\nprint('binary', tostring(f), e ~= nil)\n\
 		 local g = loadstring('return 6 * 7')\nprint('text', g())",
 	)
 	.unwrap();
 	assert!(errors(&r).is_empty(), "{r:?}");
 	let out = printed(&r);
-	for n in [
-		"io", "os", "package", "require", "debug", "dofile", "loadfile", "module", "dump",
-	] {
+	for n in ["io", "os", "debug", "dofile", "loadfile", "module", "newproxy", "dump"] {
 		assert!(out.contains(&format!("{n}\tnil")), "{n}: {out}");
+	}
+	for n in ["io", "os", "debug", "package", "/etc/passwd"] {
+		assert!(out.contains(&format!("{n}\tfalse")), "{n}: {out}");
 	}
 	assert!(out.contains("binary\tnil\ttrue"), "{out}");
 	assert!(out.contains("text\t42"), "{out}");
@@ -144,11 +147,10 @@ fn a_stuck_c_call_is_killed_at_the_budget() {
 	let t = Instant::now();
 	// One string.find call that backtracks for minutes: the instruction hook cannot stop it.
 	let r = s.request(
-		Request::Start {
+		Request::Start(Start {
 			source: "string.find(string.rep('a', 30000), '.-.-.-.-.-b')",
-			width: 1,
-			height: 1,
-		},
+			..Start::default()
+		}),
 		Duration::from_millis(500),
 	);
 	assert!(matches!(r, Err(RunError::TooLong)), "{r:?}");
@@ -192,51 +194,6 @@ fn the_host_cannot_read_files() {
 }
 
 #[test]
-fn ti_helpers_work_as_the_stopwatch_uses_them() {
-	let mut s = session();
-	let r = start(
-		&mut s,
-		"local mt = platform.withGC(getmetatable)\n\
-		 mt.box = function(gc, w) gc:fillRect(0, 0, w, w) end\n\
-		 Shape = class()\nfunction Shape:init(w) self.w = w end\nfunction Shape:area() return self.w * self.w end\n\
-		 Square = class(Shape)\nlocal q = Square(3)\nprint(q:area(), platform.hw() > 3, var.recall('x'))\n\
-		 var.store('x', 5)\nprint(var.recall('X'))\nplatform.window:setBackgroundColor(0x102030)\n\
-		 function on.paint(gc) gc:box(4) end",
-	)
-	.unwrap();
-	assert!(errors(&r).is_empty(), "{r:?}");
-	assert_eq!(printed(&r), "9\ttrue\tnil\n5");
-	let r = s.request(Request::Paint { width: 20, height: 10 }, BUDGET).unwrap();
-	assert_eq!(r.ops[0], DrawOp::Color(0x10, 0x20, 0x30));
-	assert!(
-		matches!(
-			r.ops[1],
-			DrawOp::Rect {
-				w: 20.0,
-				h: 10.0,
-				fill: true,
-				..
-			}
-		),
-		"{:?}",
-		r.ops
-	);
-	assert!(
-		matches!(
-			r.ops.last(),
-			Some(DrawOp::Rect {
-				w: 4.0,
-				h: 4.0,
-				fill: true,
-				..
-			})
-		),
-		"{:?}",
-		r.ops
-	);
-}
-
-#[test]
 fn one_paint_cannot_send_unbounded_drawing() {
 	let mut s = session();
 	let paint = |s: &mut Session| {
@@ -249,7 +206,7 @@ fn one_paint_cannot_send_unbounded_drawing() {
 		)
 		.unwrap()
 	};
-	// 20 MB of text arrives as one string of 1024 characters.
+	// 20 MB of text arrives as one string of 1000 characters.
 	start(
 		&mut s,
 		"function on.paint(gc) gc:drawString(string.rep('x', 2e7), 0, 0) end",
@@ -257,7 +214,7 @@ fn one_paint_cannot_send_unbounded_drawing() {
 	.unwrap();
 	let r = paint(&mut s);
 	assert!(errors(&r).is_empty(), "{:?}", errors(&r));
-	assert!(matches!(&r.ops[..], [DrawOp::Text { text, .. }] if text.chars().count() == 1024));
+	assert!(matches!(&r.ops[..], [DrawOp::Text { text, .. }] if text.chars().count() == 1000));
 	// Many long strings stop at the paint's byte cap, with an error.
 	let mut s = session();
 	start(

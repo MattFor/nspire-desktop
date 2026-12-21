@@ -20,20 +20,34 @@ pub enum Event {
 	Timer(Option<Duration>),
 	/// `platform.window:invalidate()`.
 	Invalidate,
+	/// Anything else it asks of the app: a name and its arguments, as `protocol` lists them.
+	Call(Vec<String>),
+}
+
+/// A script and the page it runs on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Start<'a> {
+	/// The script.
+	pub source: &'a str,
+	/// Page width in pixels.
+	pub width: u32,
+	/// Page height in pixels.
+	pub height: u32,
+	/// The API level of a script that names none; empty: the newest.
+	pub api: &'a str,
+	/// The page shows as on the handheld.
+	pub handheld: bool,
+	/// What `on.save` gave when the document was saved (Lua text), or nothing.
+	pub state: &'a str,
+	/// The images of `_R.IMG`: name, width and height. `gc:drawImage` names the first one -1, the next -2.
+	pub images: &'a [(String, u32, u32)],
 }
 
 /// A request to the script.
 #[derive(Clone, Copy, Debug)]
 pub enum Request<'a> {
-	/// Runs the script, then `on.construction`, `on.resize` and `on.activate`.
-	Start {
-		/// The script.
-		source: &'a str,
-		/// Page width in pixels.
-		width: u32,
-		/// Page height in pixels.
-		height: u32,
-	},
+	/// Runs the script, then `on.construction`, `on.restore`, `on.resize`, `on.getFocus` and `on.activate`.
+	Start(Start<'a>),
 	/// `on.paint` on a page of this size.
 	Paint {
 		/// Page width in pixels.
@@ -41,8 +55,8 @@ pub enum Request<'a> {
 		/// Page height in pixels.
 		height: u32,
 	},
-	/// Another `on.NAME` handler: `timer`, `charIn` (the character), `enterKey`, `escapeKey`, `tabKey`,
-	/// `arrowKey` (`up`, `down`, `left`, `right`), `mouseDown`/`mouseUp`/`mouseMove` (x, y), `resize` (w, h).
+	/// Another `on.NAME` handler: `timer`, `charIn` (the character), `enterKey`, `arrowKey` (`up`, `down`, `left`,
+	/// `right`), `mouseMove` (x, y), `resize` (w, h), `varChange` (names), `menu` (the item's number), ….
 	Handler {
 		/// The handler name.
 		name: &'a str,
@@ -138,6 +152,7 @@ impl Session {
 				let f = protocol::fields(&line);
 				let parsed = match f.first().map(String::as_str) {
 					Some("op") => DrawOp::decode(&f[1..]).map(Line::Op),
+					Some("call") => Some(Line::Event(Event::Call(f[1..].to_vec()))),
 					Some("print") => Some(Line::Event(Event::Print(f.get(1).cloned().unwrap_or_default()))),
 					Some("error") => Some(Line::Event(Event::Error(f.get(1).cloned().unwrap_or_default()))),
 					Some("timer") => {
@@ -194,8 +209,20 @@ impl Session {
 		step: &mut dyn FnMut(Step) -> Option<Vec<String>>,
 	) -> Result<Vec<DrawOp>, RunError> {
 		self.write(&match req {
-			Request::Start { source, width, height } => {
-				protocol::line(&["start", &width.to_string(), &height.to_string(), source])
+			Request::Start(s) => {
+				let mut parts = vec![
+					"start".to_owned(),
+					s.width.to_string(),
+					s.height.to_string(),
+					s.api.to_owned(),
+					u8::from(s.handheld).to_string(),
+					s.state.to_owned(),
+					s.source.to_owned(),
+				];
+				for (name, w, h) in s.images {
+					parts.extend([name.clone(), w.to_string(), h.to_string()]);
+				}
+				protocol::line(&parts)
 			}
 			Request::Paint { width, height } => protocol::line(&["paint", &width.to_string(), &height.to_string()]),
 			Request::Handler { name, args } => {

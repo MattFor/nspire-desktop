@@ -641,47 +641,43 @@ take them away from it. The app opens a node only after sysfs says that it is Ve
 - **TI's widgets are Lua.** Running them needs:
   - a Lua runtime: `mlua` with vendored Lua, MIT;
   - TI's Lua API (`platform`, `gc` drawing, events, `timer`, `image`, `var`, `D2Editor`, `cursor`, `toolpalette`,
-    `math.eval`). None of it is documented in the guidebooks used here, so its scope must come from TI's separate
-    Lua API reference.
-- **Plan:** a subset that runs the Stopwatch-class widgets first.
+    `math.eval`), as TI's scripting documentation names it.
 - **Storage:** Luna's minimal page form for writing `[tns §7.5]`. Protected scripts (`sc:cry` ≠ 0) are refused.
 - **Script Editor (built):** Insert ▸ Script Editor ▸ Insert Script and Edit Script open a window with TI's menu
-  bar; Set Script stores the text and Set Script Title the `TITLE` entry. Debug and the tool panels are not built.
+  bar, toolbar, breakpoints and tool panels; Set Script stores the text and Set Script Title the `TITLE` entry.
 
 #### 7.9.1 Lua runner
 
-Built: the crate, the confinement, Break as a kill, the drawing calls, timers, keys, clicks and TI's Stopwatch.
-Not built: the font metrics from the app, `var` linked to the document, `math.eval`, `image`, `D2Editor`, and
-`toolpalette` menus.
-
 The runner follows `nspire-python`: the crate `nspire-lua` has a host binary, `nspire-lua-host`, that runs one
-script in a child process. The app talks to it in tab-separated lines on stdin and stdout (`protocol.rs`).
+script in a child process. The app talks to it in tab-separated lines on stdin and stdout (`protocol.rs`). TI's API
+is Lua code (`prelude.lua`) over three calls of the host: `emit` tells the app something, `ask` waits for its answer,
+`op` records a drawing call. [ui-reference 12.31](ui-reference.md) lists what of the API there is.
 
 - **Runtime:** `mlua` with features `lua51` and `vendored` (TI's scripts are Lua 5.1). `mlua` and the vendored
   Lua sources are MIT; nothing GPL is linked. `cargo deny check bans licenses sources` passes.
 - **Confinement:** the `nspire-python` sandbox, copied into `sandbox.rs`: empty environment, Landlock with no
   file-system access beyond the system libraries and no TCP, and `rlimit` caps on address space (Lua heap
   64 MiB plus 256 MiB), open files, processes and file writes. The Lua state opens only `base` (without
-  `dofile`, `loadfile`, `require`, `module`), `string` (without `dump`), `table` and `math`; no `io`, `os`,
-  `package` or `debug`. `load` and `loadstring` take text only.
+  `dofile`, `loadfile`, `module`), `string` (without `dump`), `table` and `math`; no `io`, `os` or `debug`.
+  `require` knows only `color` and `strict`. `load` and `loadstring` take text only.
+- **Threads:** each page has a worker thread that waits for the host and draws the frames. The GTK thread takes results
+  below input and drawing, and for a quarter of its time at most. It never waits for a script.
 - **Break and time:** a count hook every 10 000 instructions ends a request after 1 s with an error. A script
-  stuck in one C call does not reach the hook, so the app kills the host when a request takes 2 s. Break is the
-  same kill, so it acts at once. After a timer handler the app waits four times as long as it took before the
-  next tick. One paint sends at most 5000 calls and 512 KiB; the app draws at most a full turn of an arc and
-  4096 points of a polygon, and drops NUL from text.
-- **Messages:** the app sends `start` (page size, source), `paint` (page size) and `ev` (handler name and
-  arguments). The host answers with drawing calls, `print`, errors with the line number, timer start and stop and
-  invalidate, then `done`. An error stops the host; the page shows TI's error page with the line and message.
-- **Drawing:** `on.paint(gc)` records `gc` calls in the host; the app replays them with cairo. The `gc` is a
-  table whose metatable holds the methods, so scripts can add their own, as the Stopwatch does. String widths
-  are 0.6 em a character for now.
-- **API order:** by use in the Stopwatch, the only script in the corpus (it defines `math.round` itself):
-  `gc:setColorRGB`, `gc:setFont`, `gc:drawString`, `platform.window`, `var.monitor`, `gc:fillPolygon`,
-  `gc:drawPolyLine`, `var.store`, `timer.getMilliSecCounter`, `gc:fillRect`, `gc:drawRect`, `var.recall`,
-  `timer.start`/`stop`, `on.varChange`, `on.resize`, `math.eval`, `gc:setPen`, the `getString*` measures,
-  `cursor.set`, then `toolpalette.register`, `platform.withGC`, `platform.hw`, `platform.apilevel` and the
-  mouse and key events.
-- **Limits:** at most 100 000 draw calls a frame, timers no faster than 10 ms, one runner per visible Lua page.
+  stuck in one C call does not reach the hook, so the app kills the host when a request takes 2 s. Time that the script
+  waits for the app, or stands at a breakpoint, does not count.
+- **Values:** `var` and `math` pass TI linear text, never paths or code. The app takes numbers, strings, lists and
+  matrices of these, 256 KiB a value and 4 MiB a problem.
+- **Drawing:** `on.paint(gc)` records `gc` calls in the host; the app replays them with cairo in device pixels.
+  Text is measured by the app (`ask measure`), so its size and its picture agree. Frames follow each other after 16 ms
+  at least, and after four times what the last one took.
+- **Limits for one request:** 5000 drawing calls and 512 KiB of them, 2000 other calls and 1 MiB, 16 MiB of new images,
+  256 KiB of prints. A page has 200 text editors at most, 16 million pixels of images, and 64 events that wait; pointer
+  moves, timer ticks and repaints that wait are merged. The text fields of a page show 32 768 characters together.
+- **Clipboard:** only the script on the active page reaches it, with 65 536 characters at most. It may hold a secret,
+  and a script can store what it reads in the document.
+- **CAS:** one `math.eval` takes 10 s at most. Then the app breaks it, because the whole problem uses the engine.
+- **Debugger:** `ev debug LINE…` sets breakpoints. At one the host asks `pause` with the line, the callers and the
+  globals, and goes on when the answer says `run`, `into` or `over`.
 
 ## 8. Architecture
 

@@ -49,7 +49,7 @@ pub use lists::{
 	CELL_ERROR, COLUMNS, Cell, Column, ColumnKind, DEFAULT_HEIGHT, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_HEIGHT,
 	MAX_ROWS, MAX_WIDTH, Spreadsheet, StatLink, list_items,
 };
-pub use lua::{LuaEdit, LuaScript, MAX_TITLE};
+pub use lua::{LuaEdit, LuaScript, MAX_TITLE, ScriptAccess};
 pub use notes::{
 	BLACK, Font, FormatEntry, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
 	Template, TextFormat, TextRun, TextStyle, chem_box, chem_text, new_format_id, r2d_plain_text, shape, shape_text,
@@ -261,7 +261,7 @@ impl NewApp {
 	}
 }
 
-/// The `wdgt` element of a new application, in the form TI writes (or Luna, for Lua).
+/// The `wdgt` element of a new application, in the form TI writes.
 pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 	let kind = app.kind();
 	match app {
@@ -306,7 +306,7 @@ pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 			.child_with(t("mFlags", "0"))
 			.child_with(t("value", "11")),
 		NewApp::Program { name, kind } => program::new_widget(w, &ns, name, *kind)?,
-		NewApp::Lua { source } => lua::new_widget(w, &ns, source)?,
+		NewApp::Lua { source } => lua::new_widget(w, &ns, guid, source)?,
 	})
 }
 

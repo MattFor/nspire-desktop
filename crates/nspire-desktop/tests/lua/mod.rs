@@ -4,13 +4,15 @@ use std::time::Duration;
 
 use gtk::gdk;
 use gtk::prelude::*;
-use nspire_doc::apps::NewApp;
+use nspire_desktop::ui::scripteditor::{self, ScriptEditor};
+use nspire_doc::apps::{App, NewApp};
+use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Document, Edit, PaneId};
 
 use super::common::texts;
+use super::frame::find_type;
+use super::pyeditor::fill_form;
 use super::{Ctx, check, tab};
-
-pub const TESTS: &[(&str, super::Test)] = &[("lua_page", lua_page), ("lua_slow_scripts", lua_slow_scripts)];
 
 /// The `nspire-lua-host` processes this test started.
 fn hosts() -> usize {
@@ -171,3 +173,612 @@ fn lua_slow_scripts(c: &Ctx) -> Result<(), String> {
 	drop(tab(c)?);
 	close(c)
 }
+
+/// A variable of the first problem, as the document holds it.
+fn value(c: &Ctx, name: &str) -> Option<String> {
+	let t = tab(c).ok()?;
+	let doc = t.doc.borrow();
+	Some(doc.problem(0).ok()?.variable(name)?.value)
+}
+
+fn wait_value(c: &Ctx, name: &str, want: &str) -> Result<(), String> {
+	c.wait(name, || value(c, name).as_deref() == Some(want))
+		.map_err(|e| format!("{e}: {:?}, not {want}; {:?}", value(c, name), errors(c)))
+}
+
+fn set(c: &Ctx, name: &str, text: &str) -> Result<(), String> {
+	let kind = if text.starts_with('{') {
+		VarKind::List
+	} else {
+		VarKind::Number
+	};
+	let variable = Variable::new(name, kind, text);
+	check(tab(c)?.apply(Edit::SetVariable { problem: 0, variable }), || {
+		format!("{name} not set")
+	})
+}
+
+/// Closes the document without saving it.
+fn discard(c: &Ctx) -> Result<(), String> {
+	let n = c.w.document_titles().len();
+	c.w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || c.w.document_titles().len() + 1 == n)?;
+	c.wait("hosts stopped", || hosts() == 0)
+}
+
+/// Where the script's pixel (x, y) is in the window.
+fn place(c: &Ctx, x: f32, y: f32) -> Result<[String; 2], String> {
+	let page = find_type(c.w.win.upcast_ref(), "NspireLuaScreen").ok_or("no Lua page")?;
+	let at = gtk::graphene::Point::new((x + 0.5) * 1.5, (y + 0.5) * 1.5);
+	let at = page.compute_point(&c.w.win, &at).ok_or("page position")?;
+	Ok([at.x(), at.y()].map(|v| (v.round() as i32).to_string()))
+}
+
+/// A game: a timer moves the ball and the arrow keys move the paddle.
+fn lua_game(c: &Ctx) -> Result<(), String> {
+	let source = "platform.apilevel = '2.4'
+local x, y, dx, dy, paddle, hits, last = 100, 20, 3, 4, 140, 0
+local w, h = 318, 212
+function on.construction() timer.start(0.02) cursor.hide() end
+function on.resize(a, b) w, h = a, b end
+function on.timer()
+  local now = timer.getMilliSecCounter()
+  if last and now < last then error('time ran backwards') end
+  last = now
+  x, y = x + dx, y + dy
+  if x < 5 or x > w - 5 then dx = -dx end
+  if y < 5 then dy = -dy end
+  if y > h - 15 then dy, hits = -math.abs(dy), hits + 1 var.store('hits', hits) end
+  platform.window:invalidate()
+end
+function on.arrowKey(k)
+  paddle = paddle + (k == 'left' and -40 or k == 'right' and 40 or 0)
+  var.store('paddle', paddle)
+end
+function on.paint(gc)
+  gc:setColorRGB(0, 90, 160) gc:fillRect(paddle, h - 10, 50, 6)
+  gc:setColorRGB(200, 0, 0) gc:fillArc(x - 5, y - 5, 10, 10, 0, 360)
+end
+";
+	open(c, "zzluagame.tns", &[source])?;
+	c.wait("the paddle", || {
+		count(c, "lua-game.png", [0, 90, 160]).is_ok_and(|n| n > 300)
+	})?;
+	c.wait("the third hit", || {
+		value(c, "hits").is_some_and(|v| v.parse::<u32>().is_ok_and(|n| n >= 3))
+	})?;
+	c.h.focus(&c.w.win)?;
+	tab(c)?.focus_page();
+	c.h.xdotool(&["key", "Left"])?;
+	wait_value(c, "paddle", "100")?;
+	c.h.xdotool(&["key", "Right"])?;
+	wait_value(c, "paddle", "140")?;
+	check(errors(c).is_empty(), || format!("{:?}", errors(c)))?;
+	discard(c)
+}
+
+/// A plot: the arrow keys move a point along a curve, the pointer reads coordinates, and the other keys arrive as TI
+/// names them.
+fn lua_plot(c: &Ctx) -> Result<(), String> {
+	let source = "platform.apilevel = '2.4'
+local color = require 'color'
+local at, w, h = 0, 1, 1
+local function log(name)
+  return function(...) var.store('last', name .. table.concat({...}, ' ')) end
+end
+local function y(x) return h / 2 - 40 * math.sin(x / 20) end
+function on.resize(a, b) w, h = a, b end
+function on.paint(gc)
+  gc:setColorRGB(color.lightgray) gc:setPen('thin', 'dotted')
+  for x = 0, w, 20 do gc:drawLine(x, 0, x, h) end
+  gc:setPen('medium', 'smooth') gc:setColorRGB(0, 90, 160)
+  local p = {}
+  for x = 0, w, 2 do p[#p + 1] = x p[#p + 1] = y(x) end
+  gc:drawPolyLine(p)
+  gc:setColorRGB(200, 0, 0) gc:fillArc(at - 4, y(at) - 4, 8, 8, 0, 360)
+  gc:setFont('serif', 'i', 11) gc:drawString('x = ' .. at, 4, h - 4, 'bottom')
+end
+function on.arrowRight() at = at + 10 var.store('at', at) platform.window:invalidate() end
+function on.arrowKey(k) var.store('arrow', k) end
+on.charIn, on.returnKey, on.escapeKey, on.tabKey = log 'char ', log 'return', log 'escape', log 'tab'
+on.mouseDown, on.rightMouseDown, on.clearKey = log 'down ', log 'right ', log 'clear'
+function on.mouseMove(x, y) var.store('where', {x, y}) end
+";
+	open(c, "zzluaplot.tns", &[source])?;
+	c.wait("the curve", || {
+		count(c, "lua-plot.png", [0, 90, 160]).is_ok_and(|n| n > 300)
+	})?;
+	c.h.focus(&c.w.win)?;
+	tab(c)?.focus_page();
+	for _ in 0..3 {
+		c.h.xdotool(&["key", "Right"])?;
+	}
+	wait_value(c, "at", "30")?;
+	for (key, name, want) in [
+		("Left", "arrow", "\"left\""),
+		("a", "last", "\"char a\""),
+		("Return", "last", "\"return\""),
+		("Escape", "last", "\"escape\""),
+		("Tab", "last", "\"tab\""),
+		("ctrl+Delete", "last", "\"clear\""),
+	] {
+		c.h.xdotool(&["key", key])?;
+		wait_value(c, name, want)?;
+	}
+	let [x, y] = place(c, 40.0, 25.0)?;
+	c.h.xdotool(&["mousemove", &x, &y])?;
+	wait_value(c, "where", "{40,25}")?;
+	c.h.xdotool(&["click", "1"])?;
+	wait_value(c, "last", "\"down 40 25\"")?;
+	c.h.xdotool(&["click", "3"])?;
+	wait_value(c, "last", "\"right 40 25\"")?;
+	c.h.shot("lua-plot.png")?;
+	// All that a script stores is one undo step.
+	check(tab(c)?.can_undo_redo() == (true, false), || "no undo".into())?;
+	tab(c)?.undo();
+	check(value(c, "at").is_none() && !tab(c)?.can_undo_redo().0, || {
+		format!("more than one step: {:?}", value(c, "at"))
+	})?;
+	close(c)
+}
+
+/// `var` and `math` reach the document: a list that one page stores shows in the other, `on.varChange` sees what the
+/// user changes and can refuse it, and the CAS answers.
+fn lua_variables(c: &Ctx) -> Result<(), String> {
+	if !super::common::giac("lua_variables") {
+		return Ok(());
+	}
+	let writer = "function on.construction()
+  var.store('squares', {1, 4, 9}) var.store('half', 0.5) var.store('m', {{1, 2}, {3, 4}})
+  var.monitor('n')
+end
+function on.varChange(names)
+  local n = var.recall('n')
+  if type(n) ~= 'number' or n > 100 then return -1 end
+  var.store('twice', math.eval('2*n')) var.store('shown', math.evalStr('1/3+1/3'))
+  local v, e = math.eval('1+') var.store('syntax', e)
+  var.store('third', var.recall('exact'))
+  var.store('refused', tostring(var.store('squares', 1)))
+end
+";
+	let reader = "var.monitor('squares')
+function on.varChange(names) var.store('seen', var.recall(names[1])[3]) end
+";
+	open(c, "zzluavar.tns", &[writer, reader])?;
+	wait_value(c, "squares", "{1,4,9}")?;
+	wait_value(c, "half", "0.5")?;
+	wait_value(c, "m", "[[1,2][3,4]]")?;
+	set(c, "exact", "1/3")?;
+	set(c, "squares", "{1,4,16}")?;
+	wait_value(c, "seen", "16")?;
+	let lock = |name: &str| {
+		tab(c).map(|t| {
+			t.apply(Edit::LockVariable {
+				problem: 0,
+				name: name.into(),
+				locked: true,
+			})
+		})
+	};
+	lock("squares")?;
+	set(c, "n", "21")?;
+	wait_value(c, "twice", "42")?;
+	wait_value(c, "shown", "\"2/3\"")?;
+	wait_value(c, "syntax", "910")?;
+	c.wait("third", || {
+		value(c, "third").is_some_and(|v| v.starts_with("0.33333333333"))
+	})?;
+	// A locked variable stays, and only the script hears of it.
+	wait_value(c, "refused", "\"cannot store\"")?;
+	check(
+		value(c, "squares").as_deref() == Some("{1,4,16}") && errors(c).is_empty(),
+		|| format!("{:?} {:?}", value(c, "squares"), errors(c)),
+	)?;
+	// Refused by the script: the value from before comes back.
+	set(c, "n", "500")?;
+	wait_value(c, "n", "21")?;
+	discard(c)?;
+
+	// An evaluation without end is broken off, and the problem's engine serves the next one.
+	let endless = "function on.construction()
+  math.eval('Define spin()=Prgm:Loop:EndLoop:EndPrgm')
+  local v, e = math.eval('spin()')
+  var.store('ended', e) var.store('after', math.eval('2*3'))
+end
+";
+	open(c, "zzluaspin.tns", &[endless])?;
+	wait_value(c, "ended", "\"cannot evaluate expression\"")?;
+	wait_value(c, "after", "6")?;
+	discard(c)
+}
+
+/// `toolpalette` shows in Document Tools, a page left and shown again goes on where it was, and what `on.save` gives
+/// comes back with the file.
+fn lua_tools(c: &Ctx) -> Result<(), String> {
+	let source = "local n = 0
+local function add(box, item) n = n + (item == 'Add 10' and 10 or 1) var.store('n', n) end
+toolpalette.register({
+  {'Count', {'Add 1', add}, {'Add 10', add}, '-', {'Never', add}},
+  {'View', {'Reset', function() n = 0 var.store('n', n) end}},
+})
+toolpalette.enable('Count', 'Never', false)
+function on.save() return {n = n} end
+function on.restore(s) n = s.n var.store('restored', n) end
+function on.deactivate() var.store('away', n) end
+";
+	open(c, "zzluatools.tns", &[source])?;
+	c.wait("a running host", || hosts() == 1)?;
+	c.w.show_toolbox("tools");
+	let shown = || texts(c.w.win.upcast_ref());
+	c.wait("the tool boxes", || {
+		let t = shown();
+		["Count", "View"].iter().all(|n| t.iter().any(|s| s == n))
+	})
+	.map_err(|e| format!("{e}: {:?}", shown()))?;
+	c.h.shot("lua-tools.png")?;
+	let view = |c: &Ctx| tab(c)?.lua_view().ok_or_else(|| "no Lua view".to_owned());
+	view(c)?.choose("1");
+	view(c)?.choose("2");
+	wait_value(c, "n", "11")?;
+	// Another page and back: the same script goes on.
+	let first = tab(c)?.page();
+	tab(c)?.insert_page();
+	wait_value(c, "away", "11")?;
+	tab(c)?.go_to(first);
+	view(c)?.choose("1");
+	wait_value(c, "n", "12")?;
+	check(hosts() == 1, || format!("{} hosts", hosts()))?;
+	c.w.activate("save");
+	c.wait("saved", || tab(c).is_ok_and(|t| !t.dirty()))?;
+	close(c)?;
+	let n = c.w.document_titles().len();
+	c.w.open_computer_document(c.docs.join("zzluatools.tns"));
+	c.wait("opened again", || c.w.document_titles().len() == n + 1)?;
+	wait_value(c, "restored", "12")?;
+	discard(c)
+}
+
+/// Whether a label with the text `t` shows below `w`.
+fn shows(w: &gtk::Widget, t: &str) -> bool {
+	w.is_mapped()
+		&& (w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == t)
+			|| std::iter::successors(w.first_child(), WidgetExt::next_sibling).any(|c| shows(&c, t)))
+}
+
+/// The Script Editor on the document's active Lua page.
+fn editor(c: &Ctx) -> Result<ScriptEditor, String> {
+	c.wait("the script's page", || tab(c).is_ok_and(|t| t.lua_view().is_some()))?;
+	scripteditor::edit_script(&tab(c)?).ok_or_else(|| "no Script Editor".into())
+}
+
+fn script_action(e: &ScriptEditor, name: &str) -> Result<(), String> {
+	WidgetExt::activate_action(&e.win, &format!("script.{name}"), None).map_err(|e| format!("{name}: {e}"))
+}
+
+fn text(v: &gtk::TextView) -> String {
+	let b = v.buffer();
+	b.text(&b.start_iter(), &b.end_iter(), false).into()
+}
+
+/// Debug in the Script Editor: a breakpoint stops the script, Step Into and Step Over go on from there, the panels
+/// show its callers, globals and prints, and the window stays free all the time.
+fn lua_debugger(c: &Ctx) -> Result<(), String> {
+	let source = "local function add(a)
+  total = total + a
+  return total
+end
+total, name = 0, 'x'
+function on.charIn(c)
+  add(1)
+  print('done', total)
+  var.store('total', total)
+end
+";
+	open(c, "zzluadebug.tns", &[source])?;
+	let e = editor(c)?;
+	let status = |want: &str| {
+		c.wait(want, || e.status.text() == want)
+			.map_err(|m| format!("{m}: {:?}", e.status.text()))
+	};
+	let key = |k: &str| {
+		c.h.focus(&c.w.win)?;
+		tab(c)?.lua_view().ok_or("no Lua view")?.focus();
+		c.h.xdotool(&["key", k]).map(drop)
+	};
+	status("Running")?;
+	// Breakpoints wait until they are enabled.
+	e.toggle_breakpoint(7);
+	key("a")?;
+	wait_value(c, "total", "1")?;
+	c.wait("the print", || text(&e.panels[0]) == "done\t1\n")?;
+	script_action(&e, "enable-breakpoints")?;
+	status("Debugging")?;
+	key("a")?;
+	status("Stepping")?;
+	check(text(&e.panels[2]) == "on.charIn, line 7", || text(&e.panels[2]))?;
+	let globals = text(&e.panels[1]);
+	check(globals.contains("name\t\"x\"") && globals.contains("total\t1"), || {
+		globals.clone()
+	})?;
+	c.h.focus(&e.win)?;
+	c.h.xdotool(&["key", "ctrl+i"])?;
+	c.wait("inside the function", || {
+		text(&e.panels[2]) == "add, line 2\non.charIn, line 7"
+	})
+	.map_err(|m| format!("{m}: {}", text(&e.panels[2])))?;
+	c.h.shot("lua-debugger.png")?;
+	c.h.xdotool(&["key", "ctrl+o"])?;
+	c.wait("the next line", || {
+		text(&e.panels[2]).starts_with("add, line 3") && text(&e.panels[1]).contains("total\t2")
+	})?;
+	check(value(c, "total").as_deref() == Some("1"), || "the script ran on".into())?;
+	c.h.xdotool(&["key", "alt+r"])?;
+	wait_value(c, "total", "2")?;
+	status("Debugging")?;
+	// A suspended script gets no keys.
+	script_action(&e, "suspend")?;
+	status("Paused")?;
+	key("a")?;
+	c.h.pump(300);
+	check(value(c, "total").as_deref() == Some("2"), || "it did not rest".into())?;
+	script_action(&e, "resume")?;
+	status("Debugging")?;
+	// The breakpoint is gone with a second click; closing the editor lets a standing script run on.
+	e.toggle_breakpoint(7);
+	key("a")?;
+	wait_value(c, "total", "3")?;
+	e.toggle_breakpoint(9);
+	key("a")?;
+	status("Stepping")?;
+	script_action(&e, "close")?;
+	wait_value(c, "total", "4")?;
+	drop(e);
+	discard(c)
+}
+
+/// The Script Editor's other items: Find, Replace, Goto Line, Set Minimum API, Print, the View menu, an error's
+/// place in the Console, and Save Document with a text that was not set.
+fn lua_editor(c: &Ctx) -> Result<(), String> {
+	open(
+		c,
+		"zzluaeditor.tns",
+		&["-- first\nlocal first = 'first' .. 1\nprint(first)\n"],
+	)?;
+	let e = editor(c)?;
+	let b = e.view.buffer();
+	// The Console shows what comes while the editor is open; Set Script starts the same text anew.
+	script_action(&e, "set-script")?;
+	c.wait("the print", || text(&e.panels[0]).ends_with("first1\n"))?;
+	let tags = |line: i32, column: i32| -> Vec<String> {
+		let at = b
+			.iter_at_line_offset(line, column)
+			.map(|i| i.tags())
+			.unwrap_or_default();
+		at.iter().filter_map(|t| t.name()).map(String::from).collect()
+	};
+	check(tags(0, 3) == ["py-comment"] && tags(1, 0) == ["py-keyword"], || {
+		format!("{:?} {:?}", tags(0, 3), tags(1, 0))
+	})?;
+	let selected = || b.selection_bounds().map(|(s, _)| (s.line(), s.line_offset()));
+	c.h.focus(&e.win)?;
+	c.h.xdotool(&["key", "ctrl+f"])?;
+	fill_form(c, "Find", &["first"], &[])?;
+	c.wait("the first match", || selected() == Some((0, 3)))?;
+	script_action(&e, "replace")?;
+	fill_form(c, "Replace", &["first", "again"], &["Replace All"])?;
+	c.wait("all replaced", || {
+		text(&e.view) == "-- again\nlocal again = 'again' .. 1\nprint(again)\n"
+	})?;
+	check(e.win.title().is_some_and(|t| t.ends_with('*')), || {
+		"no * in the title".into()
+	})?;
+	c.h.focus(&e.win)?;
+	c.h.xdotool(&["key", "ctrl+g"])?;
+	let (d, _) = c.h.dialog("Go to Line", 10)?;
+	c.h.focus(&d)?;
+	c.h.xdotool(&["type", "2"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("line 2", || b.iter_at_mark(&b.get_insert()).line() == 1)?;
+
+	let first = PaneId {
+		problem: 0,
+		page: 0,
+		pane: 0,
+	};
+	let api = || match tab(c).ok()?.doc.borrow().pane(first).ok()?.app() {
+		Ok(App::Lua(s)) => s.minimum_api,
+		_ => None,
+	};
+	script_action(&e, "set-api")?;
+	fill_form(c, "Set Minimum API Level", &["2"], &[])?;
+	let refused = c.h.answer("Error", "OK")?;
+	check(refused.contains("MAJOR.MINOR"), || refused.clone())?;
+	fill_form(c, "Set Minimum API Level", &["2.3"], &[])?;
+	c.wait("the API level", || api() == Some((2, 3)))?;
+	let pdf = c.docs.join("zzluaeditor.pdf");
+	let printed = e.print(Some(pdf.clone()));
+	// The font of the text makes most of the file.
+	let bytes = std::fs::metadata(&pdf).map_err(|e| e.to_string())?.len();
+	check(printed == 1 && bytes > 3000, || {
+		format!("{printed} pages, {bytes} bytes")
+	})?;
+
+	// View: a panel, the toolbar's words, and the title over the page.
+	c.h.shot("lua-editor.png")?;
+	let shown = |t: &str| shows(e.win.upcast_ref(), t);
+	c.wait("the panels", || shown("Callstack") && shown("Step\nInto"))?;
+	script_action(&e, "callstack")?;
+	script_action(&e, "labels")?;
+	c.wait("fewer panels", || !shown("Callstack") && !shown("Step\nInto"))?;
+	script_action(&e, "defaults")?;
+	c.wait("the panels again", || shown("Callstack") && shown("Step\nInto"))?;
+	script_action(&e, "set-title")?;
+	fill_form(c, "Script Title", &["Clock face"], &[])?;
+	let titled = || tab(c).is_ok_and(|t| shows(t.root.upcast_ref(), "Clock face"));
+	c.h.pump(200);
+	check(!titled(), || "a title that nobody asked for".into())?;
+	script_action(&e, "title-shown")?;
+	c.wait("the title over the page", titled)?;
+	script_action(&e, "title-shown")?;
+	c.wait("no title", || !titled())?;
+	drop(e);
+
+	// Save Document takes the text along; the script starts anew and its error shows here too.
+	let e = editor(c)?;
+	b.insert(&mut b.end_iter(), "error('at the end')\n");
+	c.w.activate("save");
+	c.wait("saved", || tab(c).is_ok_and(|t| !t.dirty()))?;
+	check(!e.dirty(), || "the editor's text was not set".into())?;
+	c.wait("the error", || e.status.text() == "Error")?;
+	c.wait("the error in the Console", || {
+		text(&e.panels[0]).ends_with("again1\nscript:4: at the end\n")
+	})
+	.map_err(|m| format!("{m}: {:?}", text(&e.panels[0])))?;
+	script_action(&e, "close")?;
+	drop((e, b));
+	close(c)
+}
+
+/// A form of `D2Editor`s: Tab goes from field to field, a filter refuses letters, the listener sees each change, and
+/// what shows in a math box is TI's expression in the script.
+fn lua_form(c: &Ctx) -> Result<(), String> {
+	let source = "local name, count, sum = D2Editor.newRichText(), D2Editor.newRichText(), D2Editor.newRichText()
+name:move(20, 30):resize(150, 22):setBorder(1):setBorderColor(0x808080):setFocus()
+count:move(20, 70):resize(150, 22):setBorder(1):setTextColor(0x0000C0):setText('7')
+sum:move(20, 110):resize(150, 22):setBorder(1):setReadOnly(true)
+local function show()
+  sum:setExpression(name:getText() .. ' \\\\0el {' .. count:getText() .. '}')
+  var.store('shown', sum:getExpression())
+end
+name:setTextChangeListener(show) count:setTextChangeListener(show)
+name:registerFilter { tabKey = function() count:setFocus() return true end }
+count:registerFilter {
+  charIn = function(ch) return not ch:find('%d') end,
+  enterKey = function() name:setFocus() var.store('where', {count:hasFocus() and 1 or 0, name:hasFocus() and 1 or 0}) end,
+}
+function on.tabKey() var.store('page', 'tab') end
+function on.escapeKey() var.store('page', 'escape') end
+function on.paint(gc)
+  gc:setFont('sansserif', 'b', 12) gc:drawString('Name', 20, 26, 'bottom') gc:drawString('Count', 20, 66, 'bottom')
+end
+";
+	open(c, "zzluaform.tns", &[source])?;
+	c.wait("a running host", || hosts() == 1)?;
+	c.h.focus(&c.w.win)?;
+	tab(c)?.focus_page();
+	let typed = |s: &str| c.h.xdotool(&["type", "--delay", "20", s]).map(drop);
+	let key = |s: &str| c.h.xdotool(&["key", s]).map(drop);
+	c.h.pump(500);
+	typed("Ada")?;
+	wait_value(c, "shown", "\"Ada \\0el {7}\"")?;
+	key("Tab")?;
+	c.h.pump(300);
+	typed("x4y2")?;
+	wait_value(c, "shown", "\"Ada \\0el {742}\"")?;
+	c.h.shot("lua-form.png")?;
+	key("BackSpace")?;
+	wait_value(c, "shown", "\"Ada \\0el {74}\"")?;
+	key("Return")?;
+	wait_value(c, "where", "{0,1}")?;
+	c.h.pump(300);
+	// An editor has no use for Escape: the page gets it.
+	key("Escape")?;
+	wait_value(c, "page", "\"escape\"")?;
+	typed("!")?;
+	wait_value(c, "shown", "\"Ada! \\0el {74}\"")?;
+	// A click beside the fields takes the keyboard from them, a click on one gives it back.
+	let [x, y] = place(c, 250.0, 60.0)?;
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	key("Tab")?;
+	wait_value(c, "page", "\"tab\"")?;
+	let [x, y] = place(c, 160.0, 80.0)?;
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	c.h.pump(300);
+	typed("0")?;
+	wait_value(c, "shown", "\"Ada! \\0el {740}\"")?;
+	discard(c)
+}
+
+/// A script that fills the document with variables, and one that changes ten long text fields all the time, meet their
+/// limits: `var.store` fails, and the window stays free.
+fn lua_floods(c: &Ctx) -> Result<(), String> {
+	open(
+		c,
+		"zzluahoard.tns",
+		&["local n = 0
+function on.timer()
+  n = n + 1
+  if var.store('v' .. n, string.rep('x', 200000)) == 'cannot store' then timer.stop() var.store('count', n) end
+end
+timer.start(0.01)
+"],
+	)?;
+	c.wait("a refused variable", || value(c, "count").is_some())?;
+	let held: usize = {
+		let t = tab(c)?;
+		let doc = t.doc.borrow();
+		let problem = doc.problem(0).map_err(|e| e.to_string())?;
+		problem.variables().iter().map(|v| v.value.len()).sum()
+	};
+	check((3 << 20..=5 << 20).contains(&held), || {
+		format!("{held} bytes of variables")
+	})?;
+	discard(c)?;
+
+	open(
+		c,
+		"zzluafields.tns",
+		&["local big, e, n = string.rep('wide ', 12000), {}, 0
+for i = 1, 10 do e[i] = D2Editor.newRichText():move(i * 10, 10):resize(100, 100) end
+function on.timer()
+  n = n + 1
+  for i = 1, 10 do e[i]:setText(big .. n):setFontSize(6 + n % 20):setFocus() end
+end
+timer.start(0.01)
+"],
+	)?;
+	c.wait("a running host", || hosts() == 1)?;
+	let (cpu, mut slowest) = (nspire_test::CpuInstant::now(), Duration::ZERO);
+	let (ctx, start) = (gtk::glib::MainContext::default(), std::time::Instant::now());
+	while start.elapsed() < Duration::from_secs(3) {
+		let turn = nspire_test::CpuInstant::now();
+		if !ctx.iteration(false) {
+			std::thread::sleep(Duration::from_millis(2));
+		}
+		slowest = slowest.max(turn.elapsed());
+	}
+	let used = cpu.elapsed();
+	check(
+		used < Duration::from_millis(2000) && slowest < Duration::from_millis(400),
+		|| format!("the GTK thread worked {used:?} of 3 s, {slowest:?} at once"),
+	)?;
+	check(errors(c).is_empty() && hosts() == 1, || format!("{:?}", errors(c)))?;
+	close(c)?;
+
+	// 1000 x 1000 pixels each time, all kept.
+	open(
+		c,
+		"zzluaimages.tns",
+		&["local data = '\\232\\3\\0\\0\\232\\3\\0\\0\\0\\0\\16\\0\\208\\7\\0\\0\\16\\0\\1\\0' .. string.rep('a', 2000000)
+local kept = {}
+function on.timer() kept[#kept + 1] = image.new(data) end
+timer.start(0.01)
+"],
+	)?;
+	error_line(c, "The images of the script need too much memory.")?;
+	close(c)
+}
+
+pub const TESTS: &[(&str, super::Test)] = &[
+	("lua_floods", lua_floods),
+	("lua_form", lua_form),
+	("lua_debugger", lua_debugger),
+	("lua_editor", lua_editor),
+	("lua_page", lua_page),
+	("lua_slow_scripts", lua_slow_scripts),
+	("lua_game", lua_game),
+	("lua_plot", lua_plot),
+	("lua_variables", lua_variables),
+	("lua_tools", lua_tools),
+];

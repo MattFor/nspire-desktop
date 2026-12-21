@@ -1,8 +1,9 @@
 //! Lua for Nspire Desktop: runs TI-Nspire Lua scripts (Lua 5.1) in a confined child process, `nspire-lua-host`,
-//! with the part of TI's API built so far. See `docs/editor-design.md` 7.9.1.
+//! with TI's API. See `docs/editor-design.md` 7.9.1.
 //!
 //! The host has only `string`, `table`, `math` and the safe part of the base library: no `io`, `os`, `package`,
-//! `debug`, `dofile`, `loadfile`, `require` or `string.dump`, and `load`/`loadstring` take text only. It runs under
+//! `debug`, `dofile`, `loadfile` or `string.dump`; `load`/`loadstring` take text only, and `require` knows TI's
+//! modules only. It runs under
 //! Landlock and resource limits, and [`Session::request`] kills it when a request takes longer than its budget.
 
 #[cfg(not(target_os = "linux"))]
@@ -13,12 +14,13 @@ pub mod host;
 pub mod protocol;
 mod sandbox;
 mod session;
+mod value;
 
 use std::path::PathBuf;
 
 pub use protocol::DrawOp;
 pub use sandbox::SandboxReport;
-pub use session::{Breaker, Event, Reply, Request, RunError, Session, Step};
+pub use session::{Breaker, Event, Reply, Request, RunError, Session, Start, Step};
 
 /// File name of the host binary.
 pub const HOST_NAME: &str = "nspire-lua-host";

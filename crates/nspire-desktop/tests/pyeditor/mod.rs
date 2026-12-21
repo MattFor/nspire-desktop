@@ -162,7 +162,7 @@ fn all<T: IsA<gtk::Widget>>(w: &gtk::Widget) -> Vec<T> {
 }
 
 /// Fill the form `title`'s entries with `texts`, tick `checks` and press OK.
-fn fill_form(c: &Ctx, title: &str, texts: &[&str], checks: &[&str]) -> Result<String, String> {
+pub fn fill_form(c: &Ctx, title: &str, texts: &[&str], checks: &[&str]) -> Result<String, String> {
 	let (d, text) = c.h.dialog(title, 10)?;
 	for (e, s) in all::<gtk::Entry>(d.upcast_ref()).iter().zip(texts) {
 		e.set_text(s);

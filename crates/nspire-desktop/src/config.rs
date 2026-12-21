@@ -278,6 +278,18 @@ impl Config {
 		self.save();
 	}
 
+	/// The Script Editor's View settings; empty before the first change.
+	pub fn script_editor(&self) -> Vec<i32> {
+		self.file.integer_list(GROUP, "script-editor").unwrap_or_default()
+	}
+
+	/// Remember the Script Editor's View settings.
+	pub fn set_script_editor(&mut self, settings: &[i32]) {
+		let list: String = settings.iter().map(|n| format!("{n};")).collect();
+		self.file.set_string(GROUP, "script-editor", &list);
+		self.save();
+	}
+
 	/// Window size (TI's first-launch client size by default).
 	pub fn window_size(&self) -> (i32, i32) {
 		(self.int("width", 1006), self.int("height", 704))
