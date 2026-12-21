@@ -12,8 +12,12 @@
   condition.
 - Data & Statistics: Window/Zoom has Window Settings, Zoom - Data, Zoom - In and Zoom - Out, and Analyze ▸ Residuals has
   Show Residual Plot.
+- Data & Statistics: histogram scales, bins of variable width, Show Normal PDF, Extend Box Plot Whiskers, Sort, Split
+  Categories by Variable, and Force Categorical for a list of numbers.
 - Lists & Spreadsheet: cut, copy and paste cells, also from and to other programs. Resize Row Height and Select Formula
   Range work.
+- The function table has a cursor and its own menu: Choose, Edit Expression, Delete Column, column widths, and `Ask` in
+  the table settings. It also works beside a graph.
 - Document Settings ▸ Make Default gives new documents your settings.
 - A right click on a document tab offers Close, Close Others, Close All, Next and Previous.
 - Screen captures can be saved as GIF and TIFF.
@@ -23,6 +27,8 @@
 - The toolbar, toolbox, file and format icons are drawn by the app, so none is missing on KDE Plasma or any other
   desktop.
 - The window fits in half of a 1366 px screen.
+- Photos are stored at the size a page takes, as in TI's software, so documents stay small.
+- A calculation can use 2 GB of memory at most, so a runaway one no longer fills the computer's memory.
 - Document Settings ▸ Restore asks before it changes the settings.
 - The header of a Geometry page shows the Geometry Angle.
 - Results come closer to TI's: `solve` works factor by factor, `deSolve` gives implicit solutions, `rk23` takes TI's
@@ -31,6 +37,16 @@
 
 ### Fixed
 
+- A file copied onto itself through a linked folder keeps its contents.
+- A copy or save that fails leaves the file that was there as it was.
+- A document with large photos or very full spreadsheets opens again after saving. Such documents from 1.0.1 open too.
+- Save no longer replaces a write-protected file. It asks before it replaces changes that another program made to the
+  file.
+- Renaming a file never replaces another one, and saving asks before it does, also when `.tns` is added to the name.
+- A file opens in one tab only, so two tabs cannot overwrite each other's changes.
+- Save keeps a Calculator entry that is still being computed.
+- Logging out, shutting down and closing the window ask about unsaved documents and about script text that is not set
+  yet.
 - A slow Lua script no longer blocks the window.
 - An edit in a long document is quick while the Page Sorter shows.
 - A name typed into the Content Explorer is no longer lost when the list refreshes.
