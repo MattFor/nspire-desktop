@@ -5,7 +5,7 @@
 //! level, and each Private Use Area character an empty field (tns-format 7.3), kept in the program text.
 
 use super::calcmenu::Item;
-use Item::{Action, Insert, Off, Separator, Sub};
+use Item::{Action, Insert, Separator, Sub};
 
 /// The Python editor's menu, in TI's order. The last item is the More Modules entry used last; in a new program
 /// TI shows TI Draw there.
@@ -14,11 +14,11 @@ pub const EDITOR: &[Item] = &[
 		"Actions",
 		&[
 			Action("New...", "insert-python"),
-			Off("Open..."),
+			Action("Open...", "python-edit::open"),
 			Action("Create Copy...", "python-edit::copy"),
 			Action("Rename...", "python-edit::rename"),
-			Off("Close"),
-			Off("Settings..."),
+			Action("Close", "python-edit::close"),
+			Action("Settings...", "python-edit::settings"),
 			Action("Install as Python module", "python-install"),
 		],
 	),
@@ -71,7 +71,7 @@ pub const SHELL: &[Item] = &[
 			Action("Reinitialize Shell", "python-reinit"),
 			Action("dir()", "python-edit::dir"),
 			Action("From PROGRAM import *...", "python-edit::import"),
-			Off("Install as Python module"),
+			Action("Install as Python module", "python-install"),
 		],
 	),
 	Sub(

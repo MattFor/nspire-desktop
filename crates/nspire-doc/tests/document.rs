@@ -765,6 +765,37 @@ fn deleting_a_page_keeps_attachments_that_only_contain_its_name() {
 }
 
 #[test]
+fn an_editor_opens_a_program_the_document_holds() {
+	let mut doc = Document::new(NewApp::Notes);
+	let at = |page| PageId { problem: 0, page };
+	let open = |page| Edit::AddPage {
+		at: at(page),
+		app: Some(NewApp::PythonFile { name: "kept".into() }),
+	};
+	assert!(doc.apply(open(1)).is_err(), "no such program");
+	doc.apply(Edit::SetFile {
+		name: "kept.py".into(),
+		data: Some(b"print(1)\n".to_vec()),
+	})
+	.unwrap();
+	doc.apply(open(1)).unwrap();
+	let back = reopen(&doc);
+	let App::PythonEditor(e) = back
+		.problem(0)
+		.unwrap()
+		.page(1)
+		.unwrap()
+		.pane(0)
+		.unwrap()
+		.app()
+		.unwrap()
+	else {
+		panic!("not an editor");
+	};
+	assert_eq!((e.name.as_str(), e.source.as_deref()), ("kept.py", Some("print(1)\n")));
+}
+
+#[test]
 fn grouping_with_an_empty_page_keeps_the_layout() {
 	let page = |page| PageId { problem: 0, page };
 	let mut doc = Document::new(NewApp::Notes);

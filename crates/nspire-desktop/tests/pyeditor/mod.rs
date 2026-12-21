@@ -8,7 +8,108 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_python_edit", editor_python_edit),
 	("editor_python_undo", editor_python_undo),
 	("editor_python_search", editor_python_search),
+	("editor_python_open_close", editor_python_open_close),
+	("editor_python_text_size", editor_python_text_size),
 ];
+
+/// Actions ▸ Close takes the editor off the page and keeps its program; Open... lists the document's programs and
+/// shows the one picked in its editor, or in a new one.
+fn editor_python_open_close(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	c.h.pump(100);
+	check(!w.action_enabled("python-open"), || "Open... without a program".into())?;
+	for name in ["first", "second"] {
+		t.insert_app(NewApp::PythonEditor {
+			name: name.into(),
+			source: format!("print({name:?})\n"),
+		});
+	}
+	let shown = || t.python_view().map(|v| v.source());
+	let pages = || t.doc.borrow().problem(0).map_or(0, |p| p.page_count());
+	c.wait("the second editor", || shown().is_some_and(|s| s.contains("second")))?;
+	// Typed a moment ago, not stored yet: Close keeps it.
+	let b = t.python_view().ok_or("python")?.buffer();
+	b.insert(&mut b.end_iter(), "x=5\n");
+	drop(b);
+	activate_with(c, "python-edit", "close")?;
+	c.wait("closed", || t.python_view().is_none())?;
+	let kept = t.doc.borrow().file("second.py").map(|f| f.data.clone());
+	check(kept.as_deref() == Some(b"print(\"second\")\nx=5\n".as_slice()), || {
+		format!("kept {:?}", kept.map(|k| String::from_utf8_lossy(&k).into_owned()))
+	})?;
+	w.activate("undo");
+	c.wait("back with Undo", || shown().is_some_and(|s| s.contains("x=5")))?;
+	w.activate("redo");
+	c.wait("closed again", || t.python_view().is_none())?;
+	// From the first program's page: the list has both, and the closed one opens in a new editor.
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("the first editor", || shown().is_some_and(|s| s.contains("first")))
+		.map_err(|e| format!("{e}: {} pages, {:?}", pages(), shown()))?;
+	let before = pages();
+	focus_main(c)?;
+	activate_with(c, "python-edit", "open")?;
+	c.h.pump(400);
+	c.h.shot("python-open.png")?;
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("the closed program", || shown().is_some_and(|s| s.contains("x=5")))
+		.map_err(|e| format!("{e}: {:?}", shown()))?;
+	// The first one has an editor: Open shows it and adds none.
+	let after = pages();
+	w.activate("python-open");
+	c.h.pump(400);
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the first program", || shown().is_some_and(|s| s.contains("first")))
+		.map_err(|e| format!("{e}: {:?}", shown()))?;
+	check(after == before + 1 && pages() == after, || {
+		format!("{before} pages, then {after}, then {}", pages())
+	})?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Actions ▸ Settings...: a text size for the Python pages of each view; the Shell follows it.
+fn editor_python_text_size(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::PythonEditor {
+		name: "size".into(),
+		source: "abcdefghij".into(),
+	});
+	t.set_preview(nspire_doc::PageSize::Computer);
+	c.h.pump(300);
+	let width = || {
+		t.python_view()
+			.map_or(0, |p| p.view.iter_location(&p.buffer().end_iter()).x())
+	};
+	let usual = width();
+	activate_with(c, "python-edit", "settings")?;
+	let (d, _) = c.h.dialog("Settings", 10)?;
+	let sizes = all::<gtk::DropDown>(d.upcast_ref());
+	check(sizes.len() == 1 && sizes[0].selected() == 3, || {
+		format!("{} lists", sizes.len())
+	})?;
+	sizes[0].set_selected(0);
+	drop((sizes, d));
+	c.h.answer("Settings", "OK")?;
+	c.wait("smaller text", || width() < usual * 8 / 10)
+		.map_err(|e| format!("{e}: {usual} px, then {} px", width()))?;
+	c.h.shot("python-text-size.png")?;
+	// The other view keeps its own size.
+	t.set_preview(nspire_doc::PageSize::Handheld);
+	c.wait("the usual size in the Handheld view", || (width() - usual).abs() <= 2)
+		.map_err(|e| format!("{e}: {usual} px, now {} px", width()))?;
+	check(w.config.borrow().python_text_size(false) == 7, || {
+		"size not kept".into()
+	})?;
+	w.config.borrow_mut().set_python_text_size(false, 11);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
 
 /// The widgets of type `T` under `w`, in order.
 fn all<T: IsA<gtk::Widget>>(w: &gtk::Widget) -> Vec<T> {

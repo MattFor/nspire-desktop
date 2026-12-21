@@ -3157,7 +3157,7 @@ fn editor_python_menu(c: &Ctx) -> Result<(), String> {
 		"the editor has a Variables item".into()
 	})?;
 	let open_item = find_label(root, "2:Open...").ok_or("no Open...")?;
-	check(!open_item.is_sensitive(), || "Open... is sensitive".into())?;
+	check(open_item.is_sensitive(), || "Open... is insensitive".into())?;
 	let item = find_label(root, "4:for index in range(size):").ok_or("no for")?;
 	item.parent()
 		.and_downcast::<gtk::Button>()
@@ -3260,6 +3260,19 @@ fn editor_python_module(c: &Ctx) -> Result<(), String> {
 	check(src.as_deref() == Some("def value():\n    return 42\n"), || {
 		format!("{src:?}")
 	})?;
+	// The Shell's item lists the document's programs first.
+	t.insert_app(NewApp::PythonEditor {
+		name: "second".into(),
+		source: "two = 2\n".into(),
+	});
+	t.insert_app(NewApp::PythonShell);
+	c.wait("Shell", || t.shell_view().is_some())?;
+	focus_main(c)?;
+	c.wait("install enabled in the Shell", || w.action_enabled("python-install"))?;
+	w.activate("python-install");
+	c.h.pump(400);
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("the second module", || c.sim().file("/PyLib/second.tns").is_some())?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

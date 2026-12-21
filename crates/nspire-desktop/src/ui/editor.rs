@@ -514,6 +514,11 @@ impl DocTab {
 		self.magnifier.set_child(Some(&self.content));
 		// The Computer preview's page fills the work area.
 		let computer = self.preview.get() == PageSize::Computer;
+		if computer {
+			self.magnifier.remove_css_class("handheld-view");
+		} else {
+			self.magnifier.add_css_class("handheld-view");
+		}
 		self.magnifier.set_hexpand(computer);
 		self.magnifier.set_vexpand(computer);
 		if computer {
@@ -1660,6 +1665,11 @@ impl DocTab {
 
 	/// Edit ▸ Page Layout ▸ Delete Application: the active application goes; the layout follows the rest.
 	pub fn delete_app(&self) {
+		self.remove_app("Delete Application", None);
+	}
+
+	/// Remove the active application; `keep` puts back a file that went with it.
+	pub fn remove_app(&self, label: &str, keep: Option<Edit>) {
 		let (layout, n, _) = self.layout_info();
 		if self.is_read_only() || n == 0 {
 			return;
@@ -1676,9 +1686,10 @@ impl DocTab {
 		if let Some(layout) = model::layout_after_delete(layout, n) {
 			edits.push(Edit::SetLayout { page, layout });
 		}
+		edits.extend(keep);
 		self.active.set(0);
 		self.pending.set(None);
-		self.transaction("Delete Application", edits, None, false);
+		self.transaction(label, edits, None, false);
 	}
 
 	/// Edit ▸ Page Layout ▸ Group: the next page's applications join the current page.

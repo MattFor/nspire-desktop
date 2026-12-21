@@ -1006,6 +1006,12 @@ impl Document {
 				self.set_version(Some(*b"0901"))?;
 			}
 		}
+		if let NewApp::PythonFile { name } = &app {
+			let file = apps::python_file_name(name)?;
+			if self.file(&file).is_none() {
+				return Err(invalid(format!("the document holds no {file}")));
+			}
+		}
 		self.put_widget(pane, ci, widget)?;
 		let grid = self.setting("gg_grid").and_then(|v| v.trim().parse().ok());
 		if let (NewApp::Graphs, Some(style @ 1..=2)) = (&app, grid) {

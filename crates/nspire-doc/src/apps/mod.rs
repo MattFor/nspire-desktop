@@ -214,6 +214,11 @@ pub enum NewApp {
 		/// Source text.
 		source: String,
 	},
+	/// A Python editor for a program file that the document holds.
+	PythonFile {
+		/// Program file name, with or without `.py`.
+		name: String,
+	},
 	/// A Python shell.
 	PythonShell,
 	/// A Program Editor for a new, not yet stored program or function.
@@ -240,7 +245,7 @@ impl NewApp {
 			NewApp::Graphs | NewApp::Geometry => AppKind::Graphs,
 			NewApp::DataStats => AppKind::DataStats,
 			NewApp::DataQuest => AppKind::Vernier,
-			NewApp::PythonEditor { .. } => AppKind::PythonEditor,
+			NewApp::PythonEditor { .. } | NewApp::PythonFile { .. } => AppKind::PythonEditor,
 			NewApp::PythonShell => AppKind::PythonShell,
 			NewApp::Program { .. } => AppKind::ProgramEditor,
 			NewApp::Lua { .. } => AppKind::Lua,
@@ -278,7 +283,7 @@ pub(crate) fn new_widget(app: &NewApp, guid: &str) -> Result<Element, Error> {
 		NewApp::Lists => lists::new_widget(w, &ns, guid),
 		NewApp::Graphs | NewApp::Geometry | NewApp::DataStats => unreachable!("written from TI's templates above"),
 		NewApp::DataQuest => unreachable!("made with the problem's data by `Edit::InsertApp`"),
-		NewApp::PythonEditor { name, .. } => {
+		NewApp::PythonEditor { name, .. } | NewApp::PythonFile { name } => {
 			let file = python::file_name(name)?;
 			w.child_with(
 				Element::new(&ns.name("data"))

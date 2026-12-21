@@ -889,6 +889,7 @@ impl Window {
 	fn insert_menu() -> gio::Menu {
 		let python = section(&[
 			item("New...", "win.insert-python", None),
+			item("Open...", "win.python-open", None),
 			item("Shell", "win.insert-shell", None),
 		]);
 		let py = gio::Menu::new();
@@ -1273,6 +1274,7 @@ impl Window {
 			let t = t.clone();
 			w.spawn(|_| python::new_program(t));
 		});
+		self.add_doc_action("python-open", |_, t| python::open_list(t));
 		self.add_doc_action("insert-shell", |_, t| t.insert_app(NewApp::PythonShell));
 		{
 			use super::progactions::{What, run};
@@ -1776,6 +1778,7 @@ impl Window {
 		self.add_action("show-tools", |w| w.show_toolbox("tools"));
 		self.add_action("show-sorter", |w| w.show_toolbox("sorter"));
 		self.add_action("show-keypad", |w| w.show_toolbox("keypad"));
+		python::show_text_sizes(&self.config.borrow());
 		let face = self.config.borrow().keypad_faceplate();
 		let faceplate =
 			gio::SimpleAction::new_stateful("keypad-faceplate", Some(glib::VariantTy::STRING), &face.to_variant());
@@ -3263,6 +3266,13 @@ impl Window {
 			("insert-datastats", paged),
 			("insert-dataquest", paged),
 			("insert-python", paged),
+			(
+				"python-open",
+				paged
+					&& tab
+						.as_ref()
+						.is_some_and(|t| t.doc.borrow().files().iter().any(|f| f.name.ends_with(".py"))),
+			),
 			("insert-program", paged),
 			("program-open", paged),
 			("program-import", paged),
@@ -3353,7 +3363,9 @@ impl Window {
 			("python-go-shell", editable && is(nspire_doc::AppKind::PythonEditor)),
 			(
 				"python-install",
-				editable && is(nspire_doc::AppKind::PythonEditor) && !self.handheld_rows().is_empty(),
+				editable
+					&& (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell))
+					&& !self.handheld_rows().is_empty(),
 			),
 			("python-rerun", editable && is(nspire_doc::AppKind::PythonShell)),
 			("python-clear-history", editable && is(nspire_doc::AppKind::PythonShell)),

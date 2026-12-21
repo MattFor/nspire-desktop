@@ -20,6 +20,14 @@ pub struct Config {
 	path: PathBuf,
 }
 
+fn python_text_key(handheld: bool) -> &'static str {
+	if handheld {
+		"python-text-handheld"
+	} else {
+		"python-text-computer"
+	}
+}
+
 fn special(dir: glib::UserDirectory) -> PathBuf {
 	glib::user_special_dir(dir).unwrap_or_else(glib::home_dir)
 }
@@ -103,6 +111,18 @@ impl Config {
 	/// View ▸ Zoom in percent; `None` is Fit, TI's default.
 	pub fn zoom(&self) -> Option<u32> {
 		self.string("zoom").and_then(|z| z.parse().ok())
+	}
+
+	/// The text size of Python pages in the Handheld or the Computer view: one of `python::TEXT_SIZES`.
+	pub fn python_text_size(&self, handheld: bool) -> i32 {
+		let size = self.int(python_text_key(handheld), 11);
+		if (7..=12).contains(&size) { size } else { 11 }
+	}
+
+	/// Set it.
+	pub fn set_python_text_size(&mut self, handheld: bool, size: i32) {
+		self.file.set_integer(GROUP, python_text_key(handheld), size);
+		self.save();
 	}
 
 	/// Set the zoom (`None`: Fit).

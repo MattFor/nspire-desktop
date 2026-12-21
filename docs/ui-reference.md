@@ -2210,6 +2210,31 @@ Screenshots and saved copies: `_study/notes/run/o6-*.png`, `_study/notes/docs/zz
 - **Context menu on selected text:** `1 Cut`, `2 Copy`, `3 Paste`, `4 Delete`, separator, `5 Format text...`,
   `6 Color`, separator, `7 Convert to Math Box`.
 
+#### 12.13.2 Notes and Python commands, read from TI's program [TI]
+
+Student Software 6.3.0.119, read from the program and not seen on its screen, unless a line says otherwise.
+
+- **Python editor, `Actions ▸ Open...`** is a list over the middle of the application with the programs of the
+  document. It does nothing in a document without programs. A program that has an editor in the problem shows
+  there. Another one opens in a new editor.
+- **`Actions ▸ Close`** deletes the application when the program is saved. With unsaved changes the dialog `Close`
+  asks `Do you wish to save your changes?` with `Yes` (default), `No` and `Cancel`. The app stores a program while it
+  is typed, so it asks nothing. The program stays in the document, and `Open...` lists it.
+- **`Actions ▸ Settings...`** has one list, `Font Size`, with 7, 9, 10, 11 (default) and 12. The Handheld view and the
+  Computer view keep a size each. The Shell uses the same size.
+- **`Install as Python module`** is in the menus of the editor and of the Shell. In the Computer view TI only says that
+  the feature needs the handheld or the Handheld view.
+- **`ti_system`** has five names that no menu lists: `clock()` (seconds), `wait(seconds)`, `escape()` (the key read is
+  `esc`), `sys_color(red, green, blue)` (the drawing colour) and `isFloat`. `ti_hub` has `io`, `serial` and four
+  `onboard_…` devices that no menu lists.
+- **Pictures** wider than 845 pixels or higher than 573 are scaled down on `Insert ▸ Image...`: first to the width,
+  then to the height. Smaller ones keep their size.
+- **`Show Warning Info...` and `Show Error...`** show the warnings and the error of the current math box again. They are
+  off for a box without any. The codes of the warnings are stored with the result (`out/warn`, tns-format §7.1).
+- **Math boxes that Notes does not run.** Before it evaluates a box, TI looks for `Lock` and `UnLock`, `Prgm` and
+  `EndPrgm`, `ClearAZ`, and a `Define` without `name=` or `name(…)=` after it. For each it shows a notice in a dialog
+  `Error` and leaves the box as it is.
+
 ### 12.14 Items of the app's "Not verified against TI" list settled here
 
 | Item (`crates/nspire-desktop/README.md`)                    | What TI 6.3 does **[TI]**                                                                                                                                                       |

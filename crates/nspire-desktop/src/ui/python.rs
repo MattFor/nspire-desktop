@@ -444,7 +444,12 @@ pub fn edit(tab: &DocTab, what: &str) -> bool {
 		}
 	}
 	if let Some(v) = tab.python_view() {
-		v.edit(what)
+		match what {
+			"open" => open_list(tab),
+			"close" => v.close(),
+			_ => return v.edit(what),
+		}
+		true
 	} else if let Some(s) = tab.shell_view() {
 		s.edit(what)
 	} else {
@@ -470,6 +475,14 @@ fn name_error(tab: &DocTab, name: &str) -> Option<&'static str> {
 	}
 }
 
+/// The program `stem` of the document, with what is typed so far.
+fn program_source(tab: &DocTab, stem: &str) -> Option<String> {
+	tab.flush();
+	let doc = tab.doc.borrow();
+	doc.file(&format!("{stem}.py"))
+		.map(|f| String::from_utf8_lossy(&f.data).into_owned())
+}
+
 /// The document's programs, by stem, sorted.
 fn programs(tab: &DocTab) -> Vec<String> {
 	let mut stems: Vec<String> = tab
@@ -486,42 +499,113 @@ fn programs(tab: &DocTab) -> Vec<String> {
 /// Tools ▸ Run... and From PROGRAM import *...: TI lists the document's programs at the input line **[TI
 /// session r2]**; Run runs the one picked, import puts `from NAME import *` in the input line.
 fn pick_program(tab: &DocTab, shell: &ShellView, run_it: bool) {
+	let pop = program_list(tab, &shell.entry, move |tab, stem| {
+		if run_it {
+			if let Some(source) = program_source(tab, stem) {
+				run(tab, stem, &source);
+			}
+		} else if let Some(s) = tab.shell_view() {
+			s.insert_snippet(tab, &format!("from {stem} import *"));
+		}
+	});
+	pop.popup();
+}
+
+/// Actions ▸ Open... and Insert ▸ Python ▸ Open...: the document's programs over the middle of the page. The one picked shows in its editor, or
+/// in a new one on the program **\[TI\]**.
+pub fn open_list(tab: &DocTab) {
+	let pop = program_list(tab, &tab.content, |tab, stem| {
+		let file = format!("{stem}.py");
+		let editor = {
+			let doc = tab.doc.borrow();
+			let problem = tab.page().problem;
+			let pages = doc.problem(problem).map_or(0, |p| p.page_count());
+			(0..pages)
+				.flat_map(|page| {
+					let panes = doc
+						.problem(problem)
+						.and_then(|p| p.page(page))
+						.map_or(0, |p| p.pane_count());
+					(0..panes).map(move |pane| PaneId { problem, page, pane })
+				})
+				.find(|&at| matches!(doc.pane(at).and_then(|p| p.app()), Ok(App::PythonEditor(e)) if e.name == file))
+		};
+		if let Some(at) = editor {
+			tab.go_to(at.page_id());
+			tab.set_active(at.pane);
+		} else {
+			tab.insert_app(NewApp::PythonFile { name: file });
+		}
+		tab.focus_page();
+	});
+	let (w, h) = (tab.content.width(), tab.content.height());
+	pop.set_pointing_to(Some(&gdk::Rectangle::new(w / 2, h / 3, 1, 1)));
+	pop.popup();
+}
+
+/// A list of the document's programs over `parent`; `picked` gets the tab and the program picked.
+fn program_list(
+	tab: &DocTab,
+	parent: &impl IsA<gtk::Widget>,
+	picked: impl Fn(&DocTab, &str) + 'static,
+) -> gtk::Popover {
 	let list = gtk::ListBox::new();
+	list.update_property(&[gtk::accessible::Property::Label("Programs")]);
 	for stem in programs(tab) {
 		let row = gtk::Label::builder().label(format!("{stem}.py")).xalign(0.0).build();
 		row.set_widget_name(&stem);
 		list.append(&row);
 	}
-	let pop = gtk::Popover::builder().child(&list).has_arrow(false).build();
-	pop.set_parent(&shell.entry);
+	let scroll = gtk::ScrolledWindow::builder()
+		.child(&list)
+		.hscrollbar_policy(gtk::PolicyType::Never)
+		.propagate_natural_height(true)
+		.max_content_height(300)
+		.build();
+	let pop = gtk::Popover::builder().child(&scroll).has_arrow(false).build();
+	pop.set_parent(parent);
 	let weak = tab.downgrade();
-	let entry = shell.entry.downgrade();
 	list.connect_row_activated(move |l, row| {
 		let stem = row.child().map(|c| c.widget_name().to_string()).unwrap_or_default();
 		if let Some(p) = l.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
 			p.popdown();
 		}
-		let Some(tab) = weak.upgrade() else { return };
-		if run_it {
-			tab.flush();
-			let source = tab
-				.doc
-				.borrow()
-				.file(&format!("{stem}.py"))
-				.map(|f| String::from_utf8_lossy(&f.data).into_owned());
-			if let Some(source) = source {
-				run(&tab, &stem, &source);
-			}
-		} else if let (Some(s), Some(_)) = (tab.shell_view(), entry.upgrade()) {
-			s.insert_snippet(&tab, &format!("from {stem} import *"));
+		if let Some(tab) = weak.upgrade() {
+			picked(&tab, &stem);
 		}
 	});
-	pop.connect_closed(|p| p.unparent());
-	pop.popup();
-	if let Some(first) = list.row_at_index(0) {
-		list.select_row(Some(&first));
-		first.grab_focus();
-	}
+	pop.connect_closed(|p| {
+		let p = p.clone();
+		glib::idle_add_local_once(move || p.unparent());
+	});
+	pop.connect_map(move |_| {
+		if let Some(first) = list.row_at_index(0) {
+			list.select_row(Some(&first));
+			first.grab_focus();
+		}
+	});
+	pop
+}
+
+/// The text sizes TI's Settings... offers for Python pages **\[TI\]**; 11, its default, is the app's own text size.
+const TEXT_SIZES: [i32; 5] = [7, 9, 10, 11, 12];
+
+/// Show the text sizes of `config` on every Python page.
+pub fn show_text_sizes(config: &crate::config::Config) {
+	thread_local!(static STYLE: gtk::CssProvider = {
+		let p = gtk::CssProvider::new();
+		if let Some(d) = gdk::Display::default() {
+			gtk::style_context_add_provider_for_display(&d, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+		}
+		p
+	});
+	let em = |handheld| f64::from(config.python_text_size(handheld)) / 11.0;
+	let css = format!(
+		".python-text {{ font-size: {:.3}em; }}\n.handheld-view .python-text {{ font-size: {:.3}em; }}",
+		em(false),
+		em(true)
+	);
+	STYLE.with(|p| p.load_from_string(&css));
 }
 
 /// Tools ▸ Go to Python Editor: the page of the program Run ran last, else the nearest editor page before the
@@ -607,6 +691,24 @@ fn check(stem: &str, source: &str) -> Result<Option<ProgramError>, String> {
 		}
 	}
 	Err(nspire_python::SessionError::Exited.to_string())
+}
+
+/// What the compiler says about `source`: the line of its error and a message; `None` when it compiles.
+async fn syntax_error(stem: &str, source: &str) -> Option<(Option<i32>, String)> {
+	let (stem, source) = (stem.to_owned(), source.to_owned());
+	let e = match gio::spawn_blocking(move || check(&stem, &source)).await {
+		Ok(Ok(None)) => return None,
+		Ok(Ok(Some(e))) => e,
+		Ok(Err(e)) => return Some((None, e)),
+		Err(_) => return Some((None, "The program could not be checked.".into())),
+	};
+	let what = if e.message.is_empty() {
+		e.kind
+	} else {
+		format!("{}: {}", e.kind, e.message)
+	};
+	let line = e.line.and_then(|l| i32::try_from(l).ok());
+	Some((line, line.map_or(what.clone(), |l| format!("Line {l}: {what}"))))
 }
 
 /// Break (F12, or Esc in a program that reads no keys).
@@ -848,13 +950,35 @@ fn request(tab: &DocTab, r: Request) {
 
 /// Actions ▸ Install as Python module: check the program's syntax, then save it as a module document,
 /// `/PyLib/<name>.tns`, on the handheld on `port` (the folder is created when missing), through the usual transfer
-/// with its progress and replace prompt.
+/// with its progress and replace prompt. The Shell's item lists the document's programs first, as its Run... does.
 pub async fn install_module(w: Window, tab: DocTab, port: String) {
-	let Some(v) = tab.python_view() else { return };
-	if tab.is_read_only() || !v.checked().await {
+	if tab.is_read_only() {
 		return;
 	}
-	let (stem, source) = (v.stem(), v.source());
+	if let Some(v) = tab.python_view() {
+		if v.checked().await {
+			install(w, v.stem(), v.source(), port).await;
+		}
+		return;
+	}
+	let Some(shell) = tab.shell_view() else { return };
+	let pop = program_list(&tab, &shell.entry, move |tab, stem| {
+		let Some(source) = program_source(tab, stem) else {
+			return;
+		};
+		let (stem, port) = (stem.to_owned(), port.clone());
+		w.spawn(|w| async move {
+			match syntax_error(&stem, &source).await {
+				None => install(w, stem, source, port).await,
+				Some((_, message)) => super::dialogs::error(&w.win, &message).await,
+			}
+		});
+	});
+	pop.popup();
+}
+
+/// Saves the program `stem` as a module on the handheld on `port`.
+async fn install(w: Window, stem: String, source: String, port: String) {
 	let bytes = match nspire_tns::python_module(&stem, &source) {
 		Ok(b) => b,
 		Err(e) => {
@@ -1221,6 +1345,7 @@ impl EditorView {
 		}
 		view.set_editable(!tab.is_read_only());
 		view.add_css_class("python-editor");
+		view.add_css_class("python-text");
 		view.update_property(&[gtk::accessible::Property::Label(&format!("Python Editor: {}", py.name))]);
 		let header = gtk::Label::builder().label(&py.name).xalign(0.0).build();
 		header.add_css_class("python-name");
@@ -1343,10 +1468,48 @@ impl EditorView {
 					}
 				}
 				"rename" | "copy" => v.name_as(&win, what == "rename").await,
+				"settings" => v.settings(&win).await,
 				_ => v.search(&win, what == "replace").await,
 			}
 		});
 		true
+	}
+
+	/// Actions ▸ Close: the editor leaves the page, and its program stays in the document for Open... The app stores
+	/// a program as it is typed, so TI's question about unsaved changes has nothing to ask.
+	fn close(&self) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		if tab.is_read_only() {
+			return;
+		}
+		self.flush();
+		let file = tab.doc.borrow().file(&self.name).map(|f| f.data.clone());
+		let keep = file.map(|data| Edit::SetFile {
+			name: self.name.clone(),
+			data: Some(data),
+		});
+		tab.remove_app("Close Program", keep);
+		tab.focus_page();
+	}
+
+	/// Actions ▸ Settings...: the text size of Python pages in the view shown; the Handheld and the Computer view
+	/// each have their own **\[TI\]**.
+	async fn settings(&self, win: &gtk::Window) {
+		let Some((tab, w)) = self.tab.upgrade().and_then(|t| Some((t.clone(), t.window()?))) else {
+			return;
+		};
+		let handheld = tab.preview() == nspire_doc::PageSize::Handheld;
+		let labels = TEXT_SIZES.map(|n| n.to_string());
+		let sizes = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
+		let now = w.config.borrow().python_text_size(handheld);
+		let at = TEXT_SIZES.iter().position(|&n| n == now).unwrap_or(3);
+		sizes.set_selected(u32::try_from(at).unwrap_or(3));
+		if super::textsearch::form(win, "Settings", &[("Font Size", sizes.clone().upcast())], &[]).await
+			&& let Some(&size) = TEXT_SIZES.get(sizes.selected() as usize)
+		{
+			w.config.borrow_mut().set_python_text_size(handheld, size);
+			show_text_sizes(&w.config.borrow());
+		}
 	}
 
 	/// Actions ▸ Rename... and Create Copy...: a name form (pyed 6), checked with TI's messages (pyed 8); the copy
@@ -1450,7 +1613,10 @@ impl EditorView {
 		if self.buffer.char_count() == 0 && matches!(what, "find" | "replace" | "line-above") {
 			return true;
 		}
-		if matches!(what, "find" | "replace" | "goto" | "paste-below" | "rename" | "copy") {
+		if matches!(
+			what,
+			"find" | "replace" | "goto" | "paste-below" | "rename" | "copy" | "settings"
+		) {
 			return self.edit_later(what);
 		}
 		if what == "tab" {
@@ -1649,35 +1815,19 @@ impl EditorView {
 	/// the cursor goes there. `true` when the program compiles.
 	async fn checked(&self) -> bool {
 		self.flush();
-		let (stem, source) = (self.stem(), self.source());
-		let out = gio::spawn_blocking(move || check(&stem, &source)).await;
+		let error = syntax_error(&self.stem(), &self.source()).await;
 		let Some(w) = self.tab.upgrade().and_then(|t| t.window()) else {
 			return false;
 		};
-		let message = match out {
-			Ok(Ok(None)) => return true,
-			Ok(Ok(Some(e))) => {
-				if let Some(at) = e.line.and_then(|l| i32::try_from(l).ok()) {
-					if let Some(it) = self.buffer.iter_at_line(at - 1) {
-						self.buffer.place_cursor(&it);
-						self.view
-							.scroll_to_mark(&self.buffer.get_insert(), 0.0, false, 0.0, 0.0);
-					}
-					self.view.grab_focus();
-				}
-				let what = if e.message.is_empty() {
-					e.kind
-				} else {
-					format!("{}: {}", e.kind, e.message)
-				};
-				match e.line {
-					Some(line) => format!("Line {line}: {what}"),
-					None => what,
-				}
+		let Some((line, message)) = error else { return true };
+		if let Some(at) = line {
+			if let Some(it) = self.buffer.iter_at_line(at - 1) {
+				self.buffer.place_cursor(&it);
+				self.view
+					.scroll_to_mark(&self.buffer.get_insert(), 0.0, false, 0.0, 0.0);
 			}
-			Ok(Err(e)) => e,
-			Err(_) => return false,
-		};
+			self.view.grab_focus();
+		}
 		super::dialogs::error(&w.win, &message).await;
 		false
 	}
@@ -2061,6 +2211,7 @@ impl ShellView {
 		view.set_editable(false);
 		view.set_cursor_visible(false);
 		view.add_css_class("python-shell");
+		view.add_css_class("python-text");
 		view.update_property(&[gtk::accessible::Property::Label("Python Shell")]);
 		let scroll = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
 		let entry = gtk::Entry::builder()
@@ -2069,10 +2220,12 @@ impl ShellView {
 			.editable(!tab.is_read_only())
 			.build();
 		entry.add_css_class("monospace");
+		entry.add_css_class("python-text");
 		entry.update_property(&[gtk::accessible::Property::Label("Python Shell")]);
 		let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 		let prompt = gtk::Label::new(Some(">>>"));
 		prompt.add_css_class("monospace");
+		prompt.add_css_class("python-text");
 		line.append(&prompt);
 		line.append(&entry);
 		let shell = gtk::Box::new(gtk::Orientation::Vertical, 0);
