@@ -40,7 +40,7 @@ impl Tiles {
 		tab.holder.remove(&tab.root);
 		let title = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		title.add_css_class("doc-tile-title");
-		title.append(&gtk::Image::from_icon_name("x-office-document"));
+		title.append(&gtk::Image::from_icon_name("nspire-document-symbolic"));
 		let name = gtk::Label::builder()
 			.xalign(0.0)
 			.hexpand(true)

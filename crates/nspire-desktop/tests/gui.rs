@@ -24,6 +24,7 @@ mod qa;
 mod sheet;
 mod utilities;
 mod ux;
+mod window;
 mod wizards;
 
 use std::cell::RefCell;
@@ -4177,6 +4178,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			kept::TESTS,
 			pyeditor::TESTS,
 			ux::TESTS,
+			window::TESTS,
 			// The last one closes the window.
 			&[
 				("watch_stream", watch_stream),

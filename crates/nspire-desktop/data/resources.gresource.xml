@@ -1,11 +1,40 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
   <gresource prefix="/com/mattfor/NspireDesktop">
-    <file>icons/scalable/actions/nspire-handheld-symbolic.svg</file>
-    <file>icons/scalable/actions/nspire-os-image-symbolic.svg</file>
+    <!-- Our own drawings (MIT, as the rest of the project): no desktop's icon theme has to provide them. -->
     <file>icons/scalable/actions/nspire-border-symbolic.svg</file>
-    <!-- A GNOME icon name that Breeze lacks: the theme's own drawing wins where it has one. -->
-    <file>icons/scalable/actions/view-paged-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-camera-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-copy-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-cut-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-delete-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-document-new-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-document-open-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-document-save-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-document-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-drive-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-explorer-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-file-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-folder-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-handheld-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-home-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-insert-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-keypad-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-list-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-next-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-os-image-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-page-layout-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-page-sorter-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-paste-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-previous-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-redo-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-single-screen-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-thumbnails-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-tools-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-undo-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-utilities-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-zoom-fit-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-zoom-in-symbolic.svg</file>
+    <file>icons/scalable/actions/nspire-zoom-out-symbolic.svg</file>
     <file alias="icons/scalable/apps/com.mattfor.NspireDesktop.svg">com.mattfor.NspireDesktop.svg</file>
   </gresource>
 </gresources>

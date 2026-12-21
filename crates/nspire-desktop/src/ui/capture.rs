@@ -182,21 +182,29 @@ impl Captures {
 
 		let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 		toolbar.add_css_class("toolbar");
-		toolbar.append(&button("document-save", "Save Selected Screen(s)", "cap.save"));
-		toolbar.append(&button("edit-copy", "Copy Screen", "cap.copy"));
-		toolbar.append(&button("edit-delete", "Delete Screen", "cap.delete"));
+		toolbar.append(&button(
+			"nspire-document-save-symbolic",
+			"Save Selected Screen(s)",
+			"cap.save",
+		));
+		toolbar.append(&button("nspire-copy-symbolic", "Copy Screen", "cap.copy"));
+		toolbar.append(&button("nspire-delete-symbolic", "Delete Screen", "cap.delete"));
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		toolbar.append(&button("zoom-in", "Zoom In", "cap.zoom-in"));
-		toolbar.append(&button("zoom-out", "Zoom Out", "cap.zoom-out"));
-		toolbar.append(&button("view-paged", "Single Screen View", "cap.single"));
-		toolbar.append(&button("view-grid", "Thumbnail View", "cap.thumbs"));
+		toolbar.append(&button("nspire-zoom-in-symbolic", "Zoom In", "cap.zoom-in"));
+		toolbar.append(&button("nspire-zoom-out-symbolic", "Zoom Out", "cap.zoom-out"));
+		toolbar.append(&button(
+			"nspire-single-screen-symbolic",
+			"Single Screen View",
+			"cap.single",
+		));
+		toolbar.append(&button("nspire-thumbnails-symbolic", "Thumbnail View", "cap.thumbs"));
 		let border_button = button("nspire-border-symbolic", "Remove Border from Screen(s)", "cap.border");
 		toolbar.append(&border_button);
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		toolbar.append(&button("go-previous", "Previous Screen", "cap.prev"));
+		toolbar.append(&button("nspire-previous-symbolic", "Previous Screen", "cap.prev"));
 		let counter = gtk::Label::new(Some("0 of 0"));
 		toolbar.append(&counter);
-		toolbar.append(&button("go-next", "Next Screen", "cap.next"));
+		toolbar.append(&button("nspire-next-symbolic", "Next Screen", "cap.next"));
 
 		let flow = gtk::FlowBox::builder()
 			.selection_mode(gtk::SelectionMode::Multiple)

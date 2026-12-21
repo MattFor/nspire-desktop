@@ -195,13 +195,13 @@ impl DocTab {
 		header.add_css_class("page-header");
 		let nav = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 		let prev = gtk::Button::builder()
-			.icon_name("go-previous-symbolic")
+			.icon_name("nspire-previous-symbolic")
 			.tooltip_text("Go to previous page")
 			.action_name("win.prev-page")
 			.css_classes(["flat"])
 			.build();
 		let next = gtk::Button::builder()
-			.icon_name("go-next-symbolic")
+			.icon_name("nspire-next-symbolic")
 			.tooltip_text("Go to next page")
 			.action_name("win.next-page")
 			.css_classes(["flat"])

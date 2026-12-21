@@ -459,21 +459,29 @@ impl Window {
 		let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 		toolbar.add_css_class("toolbar");
 		toolbar.append(&split_button(
-			&tool_button("document-new", "New document", "win.new"),
+			&tool_button("nspire-document-new-symbolic", "New document", "win.new"),
 			"New document",
 			&Self::new_menu(),
 		));
-		toolbar.append(&tool_button("document-open", "Opens a document", "win.open"));
-		toolbar.append(&tool_button("document-save", "Saves a document", "win.save"));
+		toolbar.append(&tool_button(
+			"nspire-document-open-symbolic",
+			"Opens a document",
+			"win.open",
+		));
+		toolbar.append(&tool_button(
+			"nspire-document-save-symbolic",
+			"Saves a document",
+			"win.save",
+		));
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		toolbar.append(&tool_button("edit-undo", "Undo", "win.undo"));
-		toolbar.append(&tool_button("edit-redo", "Redo", "win.redo"));
-		toolbar.append(&tool_button("edit-cut", "Cut", "win.cut"));
-		toolbar.append(&tool_button("edit-copy", "Copy", "win.copy"));
-		toolbar.append(&tool_button("edit-paste", "Paste", "win.paste"));
+		toolbar.append(&tool_button("nspire-undo-symbolic", "Undo", "win.undo"));
+		toolbar.append(&tool_button("nspire-redo-symbolic", "Redo", "win.redo"));
+		toolbar.append(&tool_button("nspire-cut-symbolic", "Cut", "win.cut"));
+		toolbar.append(&tool_button("nspire-copy-symbolic", "Copy", "win.copy"));
+		toolbar.append(&tool_button("nspire-paste-symbolic", "Paste", "win.paste"));
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 		let insert_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-		insert_label.append(&gtk::Image::from_icon_name("list-add"));
+		insert_label.append(&gtk::Image::from_icon_name("nspire-insert-symbolic"));
 		insert_label.append(&gtk::Label::new(Some("Insert")));
 		let insert = gtk::MenuButton::builder()
 			.child(&insert_label)
@@ -493,7 +501,7 @@ impl Window {
 		);
 		toolbar.append(
 			&gtk::MenuButton::builder()
-				.icon_name("view-grid-symbolic")
+				.icon_name("nspire-page-layout-symbolic")
 				.menu_model(&Self::layout_menu())
 				.tooltip_text("Page Layout")
 				.has_frame(false)
@@ -505,13 +513,17 @@ impl Window {
 			item("Capture Selected Handheld", "win.capture", None),
 		]);
 		toolbar.append(&split_button(
-			&tool_button("camera-photo", "Take Screen Capture", "win.capture-page"),
+			&tool_button("nspire-camera-symbolic", "Take Screen Capture", "win.capture-page"),
 			"Take Screen Capture",
 			&capture_menu,
 		));
 		toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-		toolbar.append(&tool_button("go-previous", "Go to previous page", "win.prev-page"));
-		toolbar.append(&tool_button("go-next", "Go to next page", "win.next-page"));
+		toolbar.append(&tool_button(
+			"nspire-previous-symbolic",
+			"Go to previous page",
+			"win.prev-page",
+		));
+		toolbar.append(&tool_button("nspire-next-symbolic", "Go to next page", "win.next-page"));
 		// TI's Document Preview at the right end: handheld picture, text and ▾.
 		let preview_label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 		preview_label.append(&gtk::Image::from_icon_name("nspire-handheld-symbolic"));
@@ -590,11 +602,11 @@ impl Window {
 		toolbox.add_named(&explorer, Some("explorer"));
 		let mut toolbox_tabs: Vec<(&'static str, gtk::ToggleButton)> = Vec::new();
 		for (name, icon, tip) in [
-			("tools", "applications-engineering-symbolic", "Document Tools"),
-			("sorter", "view-paged-symbolic", "Page Sorter"),
-			("keypad", "input-dialpad-symbolic", "Keypad"),
-			("utilities", "accessories-dictionary-symbolic", "Utilities"),
-			("explorer", "system-file-manager", "Content Explorer"),
+			("tools", "nspire-tools-symbolic", "Document Tools"),
+			("sorter", "nspire-page-sorter-symbolic", "Page Sorter"),
+			("keypad", "nspire-keypad-symbolic", "Keypad"),
+			("utilities", "nspire-utilities-symbolic", "Utilities"),
+			("explorer", "nspire-explorer-symbolic", "Content Explorer"),
 		] {
 			let b = gtk::ToggleButton::builder()
 				.icon_name(icon)
@@ -629,7 +641,7 @@ impl Window {
 		// TI's ≡ at the right end of the document tabs: the open documents.
 		notebook.set_action_widget(
 			&gtk::MenuButton::builder()
-				.icon_name("view-list-symbolic")
+				.icon_name("nspire-list-symbolic")
 				.menu_model(&docs_menu)
 				.tooltip_text("Show List")
 				.has_frame(false)
@@ -665,7 +677,7 @@ impl Window {
 			angle: status_label(),
 			zoom: StatusCombo::new(&zoom_menu(), "Zoom", "win.zoom", ZOOM_RANGE),
 			zoom_fit: gtk::ToggleButton::builder()
-				.icon_name("zoom-fit-best-symbolic")
+				.icon_name("nspire-zoom-fit-symbolic")
 				.action_name("win.zoom-fit")
 				.tooltip_text("Zoom to Fit")
 				.css_classes(["flat", "status-button"])
@@ -1076,7 +1088,7 @@ impl Window {
 		widget.set_margin_end(12);
 		widget.set_margin_bottom(36);
 		widget.set_visible(false);
-		let icon = gtk::Image::from_icon_name("camera-photo");
+		let icon = gtk::Image::from_icon_name("nspire-camera-symbolic");
 		let text = gtk::Label::new(Some("Screen Capture taken."));
 		text.set_markup("<b>Screen Capture taken.</b>");
 		let view = gtk::Button::builder()
@@ -2504,38 +2516,35 @@ impl Window {
 						.map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
 				},
 				icon: if p == home {
-					"user-home"
+					"nspire-home-symbolic"
 				} else if p.parent().is_none() {
-					"drive-harddisk"
+					"nspire-drive-symbolic"
 				} else {
-					"folder"
+					"nspire-folder-symbolic"
 				},
 				target: Location::Folder(Place::Computer(p.to_owned())),
 			})
 			.collect();
-		let mut places = vec![("Home", home.clone(), "user-home")];
-		for (label, dir, icon) in [
-			("Desktop", glib::UserDirectory::Desktop, "user-desktop"),
-			("Documents", glib::UserDirectory::Documents, "folder-documents"),
-			("Downloads", glib::UserDirectory::Downloads, "folder-download"),
-			("Music", glib::UserDirectory::Music, "folder-music"),
-			("Pictures", glib::UserDirectory::Pictures, "folder-pictures"),
-			("Videos", glib::UserDirectory::Videos, "folder-videos"),
+		const FOLDER: &str = "nspire-folder-symbolic";
+		let mut places = vec![("Home".to_owned(), home.clone(), "nspire-home-symbolic")];
+		for (label, dir) in [
+			("Desktop", glib::UserDirectory::Desktop),
+			("Documents", glib::UserDirectory::Documents),
+			("Downloads", glib::UserDirectory::Downloads),
+			("Music", glib::UserDirectory::Music),
+			("Pictures", glib::UserDirectory::Pictures),
+			("Videos", glib::UserDirectory::Videos),
 		] {
 			if let Some(d) = glib::user_special_dir(dir).filter(|d| *d != home && d.is_dir()) {
-				places.push((label, d, icon));
+				places.push((label.to_owned(), d, FOLDER));
 			}
 		}
-		let mounts: Vec<(String, PathBuf)> = gio::VolumeMonitor::get()
-			.mounts()
-			.iter()
-			.filter_map(|m| m.root().path().map(|p| (m.name().to_string(), p)))
-			.collect();
-		for (label, p, icon) in places
-			.into_iter()
-			.map(|(l, p, i)| (l.to_owned(), p, i))
-			.chain(mounts.into_iter().map(|(l, p)| (l, p, "drive-removable-media")))
-		{
+		for m in gio::VolumeMonitor::get().mounts() {
+			if let Some(p) = m.root().path() {
+				places.push((m.name().to_string(), p, "nspire-drive-symbolic"));
+			}
+		}
+		for (label, p, icon) in places {
 			let loc = Location::Folder(Place::Computer(p));
 			if !out.iter().any(|l| l.target == loc) {
 				out.push(LookIn {
@@ -2566,7 +2575,11 @@ impl Window {
 						} else {
 							crate::model::names::base(cur).to_owned()
 						},
-						icon: if at_root { "nspire-handheld-symbolic" } else { "folder" },
+						icon: if at_root {
+							"nspire-handheld-symbolic"
+						} else {
+							"nspire-folder-symbolic"
+						},
 						target: Location::Folder(Place::Handheld {
 							port: port.clone(),
 							path: cur.to_owned(),
@@ -3207,7 +3220,7 @@ impl Window {
 	/// Show a document in a new tab.
 	pub fn add_tab(&self, tab: &DocTab) {
 		let label = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-		label.append(&gtk::Image::from_icon_name("x-office-document"));
+		label.append(&gtk::Image::from_icon_name("nspire-document-symbolic"));
 		label.append(&tab.tab_label);
 		let close = gtk::Button::builder()
 			.icon_name("window-close-symbolic")

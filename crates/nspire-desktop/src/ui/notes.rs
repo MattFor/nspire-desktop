@@ -868,32 +868,25 @@ impl NotesView {
 				font_shown,
 				size,
 			}));
-			for (icon, label, tip, action) in [
-				("", "A+", "Increase Font Size", "win.notes-grow"),
-				("", "A\u{2212}", "Decrease Font Size", "win.notes-shrink"),
-				("format-text-bold-symbolic", "", "Bold", "win.notes-bold"),
-				("format-text-italic-symbolic", "", "Italic", "win.notes-italic"),
-				("format-text-underline-symbolic", "", "Underline", "win.notes-underline"),
-				("", "x\u{b2}", "Superscript", "win.notes-superscript"),
-				("", "x\u{2082}", "Subscript", "win.notes-subscript"),
-				(
-					"format-text-strikethrough-symbolic",
-					"",
-					"Strikethrough",
-					"win.notes-strike",
-				),
+			for (markup, tip, action) in [
+				("A+", "Increase Font Size", "win.notes-grow"),
+				("A\u{2212}", "Decrease Font Size", "win.notes-shrink"),
+				("<b>B</b>", "Bold", "win.notes-bold"),
+				("<i>I</i>", "Italic", "win.notes-italic"),
+				("<u>U</u>", "Underline", "win.notes-underline"),
+				("x\u{b2}", "Superscript", "win.notes-superscript"),
+				("x\u{2082}", "Subscript", "win.notes-subscript"),
+				("<s>S</s>", "Strikethrough", "win.notes-strike"),
 			] {
 				let b = gtk::Button::builder()
+					.child(&gtk::Label::builder().label(markup).use_markup(true).build())
 					.tooltip_text(tip)
 					.action_name(action)
 					.css_classes(["flat"])
 					.focus_on_click(false)
 					.build();
-				if icon.is_empty() {
-					b.set_label(label);
-				} else {
-					b.set_icon_name(icon);
-				}
+				// The letter is a drawing: a screen reader says what the button does.
+				b.update_property(&[gtk::accessible::Property::Label(tip)]);
 				bar.append(&b);
 			}
 			// TI's bar is wider than a page beside the toolbox: it scrolls rather than widening the window.

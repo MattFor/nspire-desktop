@@ -116,13 +116,13 @@ pub fn compare(a: &Entry, b: &Entry, column: Column) -> Ordering {
 	}
 }
 
-/// Freedesktop icon name of a row.
+/// Icon of a row, from the app's own set.
 pub fn icon_name(kind: Kind) -> &'static str {
 	match kind {
-		Kind::Folder => "folder",
-		Kind::Document => "x-office-document",
+		Kind::Folder => "nspire-folder-symbolic",
+		Kind::Document => "nspire-document-symbolic",
 		Kind::OsImage => "nspire-os-image-symbolic",
-		Kind::File => "text-x-generic",
+		Kind::File => "nspire-file-symbolic",
 		Kind::Handheld => "nspire-handheld-symbolic",
 	}
 }
