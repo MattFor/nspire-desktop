@@ -3,7 +3,7 @@
 
 use gtk::prelude::*;
 use nspire_doc::Edit;
-use nspire_doc::apps::{ConicMark, ConicPart, Graphs, GraphsEdit, coordinate_text};
+use nspire_doc::apps::{ConicMark, ConicPart, Graphs, GraphsEdit, coordinate_text, point_text};
 use nspire_geo::{Conic, Pt};
 use nspire_plot::Viewport;
 
@@ -16,9 +16,16 @@ pub(super) struct Mark {
 	/// The equation beside each line, with the text it shows.
 	equations: Vec<(String, MathView)>,
 	number: Option<gtk::Label>,
+	/// The coordinates beside each point.
+	coordinates: Vec<gtk::Label>,
 }
 
-/// TI's blue of the points and lines, and the grey of a radius.
+/// Whether TI writes the coordinates beside the points of `part`.
+fn has_coordinates(part: ConicPart) -> bool {
+	matches!(part, ConicPart::Center | ConicPart::Vertices | ConicPart::Foci)
+}
+
+/// TI's blue of the lines and a radius's ends, and the grey of a radius.
 const BLUE: (f64, f64, f64) = (0.2, 0.2, 1.0);
 
 impl GraphsView {
@@ -169,7 +176,7 @@ impl GraphsView {
 			for (_, l) in &m.equations {
 				self.marks.remove(l);
 			}
-			if let Some(l) = &m.number {
+			for l in m.number.iter().chain(&m.coordinates) {
 				self.marks.remove(l);
 			}
 		}
@@ -191,6 +198,14 @@ impl GraphsView {
 				self.marks.put(&l, 0.0, 0.0);
 				l
 			}),
+			coordinates: (0..if has_coordinates(m.part) { 2 } else { 0 })
+				.map(|_| {
+					let l = gtk::Label::new(None);
+					l.set_visible(false);
+					self.marks.put(&l, 0.0, 0.0);
+					l
+				})
+				.collect(),
 			mark: m.clone(),
 		});
 		*self.conics.borrow_mut() = marks.collect();
@@ -215,10 +230,18 @@ impl GraphsView {
 		{
 			draw(cr, vp, &conic::shapes(c, part, *along), part);
 		}
+		// The points a click would put, as TI shows them before it.
+		if let (Tool::Conic(part), Some(name)) = (self.tool.get(), self.under.borrow().as_ref())
+			&& has_coordinates(part)
+			&& let Some(c) = self.conic_of(name)
+		{
+			draw(cr, vp, &conic::shapes(c, part, Pt::new(1.0, 0.0)), part);
+		}
 	}
 
-	/// Put the equations and numbers where the document has them, a line's equation back on its line.
-	pub(super) fn place_conics(&self, vp: &Viewport) {
+	/// Put the equations and numbers where the document has them, a line's equation back on its line; coordinates hang
+	/// `below` their point.
+	pub(super) fn place_conics(&self, vp: &Viewport, below: f64) {
 		let w = vp.window;
 		for m in self.conics.borrow_mut().iter_mut() {
 			let shapes = self.conic_shapes(&m.mark);
@@ -235,6 +258,13 @@ impl GraphsView {
 					let (px, py) = vp.to_px(x, y);
 					self.marks.move_(l, px.clamp(0.0, vp.width), py.clamp(0.0, vp.height));
 				}
+			}
+			for (i, l) in m.coordinates.iter().enumerate() {
+				let at = shapes.as_ref().and_then(|(_, s)| s.points.get(i)).map(|p| [p.x, p.y]);
+				if let Some(at) = at {
+					l.set_label(&point_text(at, &w, self.digits.get()));
+				}
+				self.place_mark(l, at, vp, below);
 			}
 			if let (Some(l), Some((_, at))) = (&m.number, m.mark.value) {
 				let value = shapes.as_ref().and_then(|(c, _)| conic::value(*c, m.mark.part));
@@ -259,6 +289,8 @@ impl GraphsView {
 			parts.extend(s.segments.iter().map(|[a, b]| format!("{}-{}", at(a), at(b))));
 			parts.extend(m.equations.iter().map(|e| e.0.clone()));
 			parts.extend(m.number.iter().map(|l| l.text().to_string()));
+			let shown = m.coordinates.iter().filter(|l| l.is_visible());
+			parts.extend(shown.map(|l| format!("label {}", l.text())));
 			Some(parts.join(" "))
 		};
 		conics.iter().filter_map(text).collect()
@@ -290,7 +322,11 @@ fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart) {
 		}
 	}
 	let _ = cr.stroke();
-	cr.set_source_rgb(BLUE.0, BLUE.1, BLUE.2);
+	if has_coordinates(part) {
+		cr.set_source_rgb(0.0, 0.0, 0.0);
+	} else {
+		cr.set_source_rgb(BLUE.0, BLUE.1, BLUE.2);
+	}
 	for p in &s.points {
 		let (x, y) = px(*p);
 		if x.abs() <= limit && y.abs() <= limit {

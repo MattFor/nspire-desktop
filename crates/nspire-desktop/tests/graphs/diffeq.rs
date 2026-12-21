@@ -68,7 +68,7 @@ pub fn editor_graphs_diff_eq(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Right"])?;
 	c.wait("a traced solution", || {
 		v.trace_text()
-			.is_some_and(|t| t.contains("y1_1") && t.contains("( 0.1 , 1.02 )"))
+			.is_some_and(|t| t.contains("y1_1") && t.contains("( 0.1 , 1.02 ), x= 0.1"))
 	})
 	.map_err(|e| format!("{e}: {:?}", v.trace_text()))?;
 	// The next entry is y2'; Up goes back to the first with its condition, where one more is added.

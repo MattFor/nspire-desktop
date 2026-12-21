@@ -1513,7 +1513,10 @@ pub fn compile_with(
 			.iter()
 			.map(|(name, slot)| {
 				let slot = slot.clone();
-				(name.to_lowercase(), Shared::from(Box::new(move |_: &[f64]| slot.get()) as F))
+				(
+					name.to_lowercase(),
+					Shared::from(Box::new(move |_: &[f64]| slot.get()) as F),
+				)
 			})
 			.collect(),
 		depth: 0,

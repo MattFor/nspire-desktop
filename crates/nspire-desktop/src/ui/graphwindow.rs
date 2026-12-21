@@ -242,22 +242,17 @@ pub fn diff_eq(parent: &gtk::Window, now: &DiffEqSettings, unknowns: usize, set:
 		.chain((1..=unknowns).map(|i| format!("y{i}")))
 		.collect();
 	let shown: Vec<&str> = names.iter().map(String::as_str).collect();
-	let [ax, ay] = now.axes.clone().unwrap_or_else(|| {
-		if unknowns > 1 {
-			["y1".into(), "y2".into()]
-		} else {
-			["x".into(), "y1".into()]
-		}
-	});
+	let [ax, ay] = now.axes.clone().unwrap_or(["x".into(), "y1".into()]);
 	let at = |n: &str| names.iter().position(|m| m == n).unwrap_or(0) as u32;
-	let x_axis = list(5, "x-axis:", &shown, at(&ax));
-	let y_axis = list(6, "y-axis:", &shown, at(&ay));
+	let x_axis = list(5, "x←", &shown, at(&ax));
+	let y_axis = list(6, "y←", &shown, at(&ay));
 	let (_, start) = entry(7, "Plot Start:", now.range[0]);
 	let (_, end) = entry(8, "Plot End:", now.range[1]);
 	let (_, step) = entry(9, "Plot Step:", now.range[2]);
 	let (_, resolution) = entry(10, "Field Resolution:", f64::from(now.resolution));
 	let direction = entry(11, "Direction Field at x=", now.at);
-	// Only the rows of the chosen method, axes and field show, as in TI's dialog.
+	axes.set_sensitive(unknowns > 1);
+	// As in TI's dialog: only the rows of the chosen method and field show, and the axes are grey unless custom.
 	let follow = {
 		let (method, field, axes) = (method.clone(), field.clone(), axes.clone());
 		let (iterations, tolerance, direction) = (iterations.clone(), tolerance.clone(), direction.clone());
@@ -271,8 +266,9 @@ pub fn diff_eq(parent: &gtk::Window, now: &DiffEqSettings, unknowns: usize, set:
 			row(&iterations.0, iterations.1.upcast_ref(), !runge_kutta);
 			row(&tolerance.0, tolerance.1.upcast_ref(), runge_kutta);
 			let custom = axes.selected() == 1;
-			row(&x_axis.0, x_axis.1.upcast_ref(), custom);
-			row(&y_axis.0, y_axis.1.upcast_ref(), custom);
+			for w in [&x_axis.1, &y_axis.1] {
+				w.set_sensitive(custom);
+			}
 			row(&direction.0, direction.1.upcast_ref(), field.selected() == 2);
 		}
 	};
@@ -281,6 +277,12 @@ pub fn diff_eq(parent: &gtk::Window, now: &DiffEqSettings, unknowns: usize, set:
 		let follow = follow.clone();
 		d.connect_selected_notify(move |_| follow());
 	}
+	// Custom starts with y1 and y2; Default is x and y1.
+	let (xs, ys) = (x_axis.1.clone(), y_axis.1.clone());
+	axes.connect_selected_notify(move |a| {
+		xs.set_selected(a.selected());
+		ys.set_selected(a.selected() + 1);
+	});
 	let ok = gtk::Button::with_label("OK");
 	let cancel = gtk::Button::with_label("Cancel");
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);

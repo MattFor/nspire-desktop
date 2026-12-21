@@ -111,7 +111,62 @@ pub fn editor_graphs_sequence(c: &Ctx) -> Result<(), String> {
 	check(stored().len() == 2, || "redefined in place".into())?;
 	w.activate("undo");
 	c.wait("undone", || stored().first().is_some_and(|s| s.initial == ["1"]))?;
+	custom(c, &t)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Sequence ▸ Custom: `p1` with `x←u1` over `y←u2` is a dot per n, traced and hidden as a sequence is. Anything but a
+/// sequence's name is refused with TI's words.
+fn custom(c: &Ctx, t: &nspire_desktop::ui::editor::DocTab) -> Result<(), String> {
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let menu = |cmd: &str| {
+		gtk::prelude::WidgetExt::activate_action(&c.w.win, "win.graphs-menu", Some(&cmd.to_variant()))
+			.map_err(|e| e.to_string())
+	};
+	menu("sequence-custom")?;
+	c.wait("Custom entry", || {
+		v.entry_shown() && v.prompt.label() == "p1  x←" && v.prompt2.label() == "y←"
+	})?;
+	focus_main(c)?;
+	v.entry.set_text("u1(n-1)");
+	v.entry.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.pump(100);
+	c.h.xdotool(&["type", "u2(n)"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("Choose a sequence name from the VAR menu"), || {
+		said.clone()
+	})?;
+	v.entry.set_text("u1");
+	v.entry2.grab_focus();
+	focus_main(c)?;
+	c.h.shot("graphs-custom-entry.png")?;
+	c.h.xdotool(&["key", "Return"])?;
+	// u2 has its terms at n = 1, 3 and 5 only as drawn; the pair takes every n both rules reach.
+	c.wait("p1 drawn", || {
+		v.sequence_terms("p1")
+			.is_some_and(|p| p.get(..3) == Some(&[(1.0, 0.0), (3.5, 1.5), (4.75, 1.75)]))
+	})
+	.map_err(|e| format!("{e}: {:?}", v.sequence_terms("p1")))?;
+	menu("graph-trace")?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Up"])?;
+	c.h.pump(60);
+	for _ in 0..4 {
+		if v.trace_text().is_some_and(|t| t.starts_with("p1:")) {
+			break;
+		}
+		c.h.xdotool(&["key", "Up"])?;
+		c.h.pump(60);
+	}
+	c.wait("p1 traced", || v.trace_text().is_some_and(|t| t.starts_with("p1:")))
+		.map_err(|e| format!("{e}: {:?}", v.trace_text()))?;
+	c.h.xdotool(&["key", "Right"])?;
+	c.h.pump(100);
+	c.h.shot("graphs-custom.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	Ok(())
 }

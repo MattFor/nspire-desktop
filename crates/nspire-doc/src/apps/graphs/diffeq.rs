@@ -55,6 +55,12 @@ impl Default for DiffEqSettings {
 }
 
 impl DiffEqSettings {
+	/// The two custom axes as [`Solution::axes`].
+	fn custom(&self) -> Option<[usize; 2]> {
+		let [x, y] = self.axes.as_ref()?;
+		Some([DiffEq::axis(x)?, DiffEq::axis(y)?])
+	}
+
 	/// TI's message for the first value it refuses.
 	///
 	/// # Errors
@@ -168,10 +174,7 @@ impl DiffEq {
 	/// What each solution curve of a start plots, `[x axis, y axis]`.
 	pub fn plots(&self) -> Vec<[usize; 2]> {
 		match &self.settings.axes {
-			Some([x, y]) => DiffEq::axis(x)
-				.zip(DiffEq::axis(y))
-				.map(|(x, y)| vec![[x, y]])
-				.unwrap_or_default(),
+			Some(_) => self.settings.custom().into_iter().collect(),
 			None => self.drawn().into_iter().map(|i| [0, i + 1]).collect(),
 		}
 	}
@@ -194,8 +197,18 @@ fn pieces(text: &str) -> Vec<String> {
 	out
 }
 
-/// Settings, the unknowns drawn and the starts of the `x` field `text`; what is missing stays as a new one has it.
-fn settings_of(text: &str, unknowns: usize) -> (DiffEqSettings, Vec<String>, Vec<Start>) {
+/// The `x` field of a system's variable.
+struct Stored {
+	settings: DiffEqSettings,
+	/// The unknowns with an equation.
+	names: Vec<String>,
+	starts: Vec<Start>,
+	/// Bit i is off while the box of unknown i is not ticked.
+	ticked: i64,
+}
+
+/// Reads the `x` field `text`; what is missing stays as a new system has it.
+fn settings_of(text: &str) -> Stored {
 	let mut list = pieces(text).into_iter();
 	let number = |t: Option<String>| t.and_then(|t| parse_number(&t));
 	let count = |t: Option<String>| number(t).unwrap_or(0.0).clamp(0.0, MAX_EQUATIONS as f64) as usize;
@@ -212,36 +225,50 @@ fn settings_of(text: &str, unknowns: usize) -> (DiffEqSettings, Vec<String>, Vec
 		tolerance: head[8].filter(|t| *t > 0.0).unwrap_or(new.tolerance),
 		at: value(9, 0.0),
 	};
-	// None drawn is `0,""`.
-	let shown = count(list.next()).max(1);
-	let drawn: Vec<String> = list.by_ref().take(shown).filter(|n| !n.is_empty()).collect();
-	let starts = count(list.next());
-	let xs: Vec<Option<f64>> = (0..starts).map(|_| number(list.next())).collect();
-	let each = count(list.next()).min(unknowns);
-	let mut out = Vec::new();
+	// `2,"y1,y2"`, and `0,""` without one.
+	list.next();
+	let names: Vec<String> = list
+		.next()
+		.unwrap_or_default()
+		.split(',')
+		.filter(|n| DiffEq::axis(n).is_some())
+		.map(str::to_owned)
+		.collect();
+	let count = count(list.next());
+	let xs: Vec<Option<f64>> = (0..count).map(|_| number(list.next())).collect();
+	let mut starts = Vec::new();
 	for x in xs {
-		let y: Vec<Option<f64>> = (0..each).map(|_| number(list.next())).collect();
+		let y: Vec<Option<f64>> = names.iter().map(|_| number(list.next())).collect();
 		let y: Option<Vec<f64>> = y.into_iter().collect();
 		if let (Some(x), Some(y)) = (x, y) {
-			out.push(Start { x, y });
+			starts.push(Start { x, y });
 		}
 	}
-	// `−1,4,1,` and the two axes.
+	// `1`, the boxes, `4,1` (`1,1` with custom axes) and the two axes.
+	list.next();
+	let ticked = number(list.next()).unwrap_or(-1.0) as i64;
 	if head[2] == Some(1.0) {
-		let names: Vec<String> = list.filter(|n| DiffEq::axis(n).is_some()).collect();
-		if let [x, y, ..] = names.as_slice() {
+		let axes: Vec<String> = list.filter(|n| DiffEq::axis(n).is_some()).collect();
+		if let [x, y, ..] = axes.as_slice() {
 			settings.axes = Some([x.clone(), y.clone()]);
 		}
 	}
-	(settings, drawn, out)
+	Stored {
+		settings,
+		names,
+		starts,
+		ticked,
+	}
 }
 
 fn variable_text(de: &DiffEq) -> String {
 	let s = &de.settings;
-	let quoted = |n: String| format!("\"{n}\"");
-	let drawn = de.drawn();
-	let names: Vec<String> = drawn.iter().map(|i| quoted(format!("y{}", i + 1))).collect();
-	let unknowns = de.equations.len();
+	let names: Vec<String> = (1..=de.equations.len()).map(|i| format!("y{i}")).collect();
+	let hidden = de.equations.iter().enumerate();
+	let hidden: i64 = hidden
+		.filter(|(_, e)| e.as_ref().is_some_and(|e| !e.visible))
+		.map(|(i, _)| 1 << i)
+		.sum();
 	let mut out = vec![
 		u8::from(s.runge_kutta).to_string(),
 		s.field.to_string(),
@@ -250,30 +277,20 @@ fn variable_text(de: &DiffEq) -> String {
 		ti_number(s.range[1]),
 		ti_number(s.range[2]),
 		s.resolution.to_string(),
-		s.iterations.to_string(),
+		if s.runge_kutta { 0 } else { s.iterations }.to_string(),
 		ti_number(s.tolerance),
 		ti_number(s.at),
-		drawn.len().to_string(),
+		names.len().to_string(),
+		format!("\"{}\"", names.join(",")),
+		de.starts.len().to_string(),
 	];
-	out.push(if names.is_empty() {
-		quoted(String::new())
-	} else {
-		names.join(",")
-	});
-	out.push(de.starts.len().to_string());
 	out.extend(de.starts.iter().map(|p| ti_number(p.x)));
-	out.push(unknowns.to_string());
 	out.extend(de.starts.iter().flat_map(|p| p.y.iter().map(|v| ti_number(*v))));
-	let ([x, y], [i, j]) = match (&s.axes, de.plots().first()) {
-		(Some(names), Some(plot)) => (names.clone(), [plot[0] + 1, plot[1] + 1]),
-		_ => ([String::new(), "y1".into()], [1, 2]),
-	};
-	format!(
-		"{},\u{2212}1,{MAX_STARTS},1,{},{}{i},{j},",
-		out.join(","),
-		quoted(x),
-		quoted(y)
-	)
+	out.push("1".into());
+	out.push(ti_number((-1 - hidden) as f64));
+	let [x, y] = s.axes.clone().unwrap_or([String::new(), "y1".into()]);
+	let curves = if s.axes.is_some() { 1 } else { MAX_STARTS };
+	format!("{},{curves},1,\"{x}\",\"{y}\"1,2,", out.join(","))
 }
 
 impl crate::Document {
@@ -287,22 +304,41 @@ impl crate::Document {
 		let name = ns.text(system, "lbl")?.trim().to_lowercase();
 		let ids = super::parents(system, &ns);
 		let bodies = super::by_id(objs, &ns, "expression");
+		let problem = self.problem(pane.problem).ok()?;
+		let Stored {
+			settings,
+			names,
+			starts,
+			ticked,
+		} = settings_of(&sym::extra(problem.element(), &name).unwrap_or_default());
+		let vars = problem.variables();
 		let mut equations: Vec<Option<Equation>> = ids
 			.iter()
 			.take(MAX_EQUATIONS)
-			.map(|id| {
-				let expr = ns.text(bodies.get(id)?, "expr").filter(|t| !t.trim().is_empty())?;
-				Some(Equation { expr, visible: false })
+			.enumerate()
+			.map(|(i, id)| {
+				// TI keeps the body of an equation added later in its variable only.
+				let kept = || {
+					let var = format!("y{}p", i + 1);
+					let named = names.iter().any(|n| DiffEq::axis(n) == Some(i + 1));
+					let var = vars.iter().find(|v| named && sym::same_name(&v.name, &var))?;
+					Some(var.value.clone())
+				};
+				let text = ns.text(bodies.get(id)?, "expr").filter(|t| !t.trim().is_empty());
+				Some(Equation {
+					expr: text.or_else(kept)?,
+					visible: (ticked >> i) & 1 == 1,
+				})
 			})
 			.collect();
 		while equations.last().is_some_and(Option::is_none) {
 			equations.pop();
 		}
-		let text = sym::extra(self.problem(pane.problem).ok()?.element(), &name).unwrap_or_default();
-		let (settings, drawn, starts) = settings_of(&text, equations.len());
-		for (i, e) in equations.iter_mut().enumerate() {
-			if let Some(e) = e {
-				e.visible = drawn.iter().any(|n| DiffEq::axis(n) == Some(i + 1));
+		let mut solutions = solutions_of(objs, &ns);
+		// With custom axes the columns are those of the two axes.
+		if let Some(axes) = settings.custom() {
+			for s in solutions.iter_mut().filter(|s| s.axes == [0, 1]) {
+				s.axes = axes;
 			}
 		}
 		Some(DiffEq {
@@ -310,7 +346,7 @@ impl crate::Document {
 			equations,
 			settings,
 			starts,
-			solutions: solutions_of(objs, &ns),
+			solutions,
 		})
 	}
 }
@@ -511,15 +547,17 @@ fn new_objects(
 	let plots = if plots.is_empty() { vec![[0, 1]] } else { plots };
 	for (n, (axes, start)) in plots
 		.iter()
-		.flat_map(|a| (0..MAX_STARTS).map(move |s| (*a, s)))
+		.flat_map(|a| (0..MAX_STARTS).map(move |s| (a, s)))
 		.enumerate()
 	{
 		let id = system + 2 + 3 * n as u32;
-		let old = de.solutions.iter().find(|s| (s.axes, s.start) == (axes, start));
+		let old = de.solutions.iter().find(|s| (s.axes, s.start) == (*axes, start));
 		let colour = old
 			.map_or(COLOURS[(graphs + n) % COLOURS.len()].1, |s| s.colour)
 			.to_string();
 		let look = |v: Option<u8>| v.unwrap_or(0).to_string();
+		let custom = de.settings.axes.is_some();
+		let columns = if custom { [0, 1] } else { *axes };
 		out += &object(
 			p,
 			"graphdfq",
@@ -532,8 +570,8 @@ fn new_objects(
 				&[
 					("dfqn", &upper),
 					("dsln", &(start + 1).to_string()),
-					("deq1", &(axes[0] + 1).to_string()),
-					("deq2", &(axes[1] + 1).to_string()),
+					("deq1", &(columns[0] + 1).to_string()),
+					("deq2", &(columns[1] + 1).to_string()),
 					("alco", &colour),
 					("apst", &look(old.map(|s| s.style))),
 					("apth", &look(old.map(|s| s.weight))),
@@ -556,7 +594,12 @@ fn new_objects(
 			})
 		});
 		let (page, outside) = at.map_or(([0.0; 2], false), &place);
-		let text = at.map_or(String::new(), |_| format!("y{}_{}", axes[1], start + 1));
+		let part = |axis: usize| format!("y{axis}_{}", start + 1);
+		let text = match at {
+			Some(_) if custom => format!("({},{})", part(axes[0]), part(axes[1])),
+			Some(_) => part(axes[1]),
+			None => String::new(),
+		};
 		let [dx, dy] = old.map_or([0.0; 2], |s| s.label);
 		out += &LabelObject {
 			id: id + 1,
@@ -568,10 +611,10 @@ fn new_objects(
 			text: &text,
 			at: [page[0] + dx, page[1] + dy],
 			size: [
-				if at.is_some() {
-					3.320_754_716_981_1
-				} else {
-					1.610_062_893_081_8
+				match at {
+					Some(_) if custom => 7.849_056_603_773_6,
+					Some(_) => 3.320_754_716_981_1,
+					None => 1.610_062_893_081_8,
 				},
 				2.213_836_477_987_4,
 			],
@@ -580,13 +623,14 @@ fn new_objects(
 		}
 		.xml(p);
 		let [x, y] = at.unwrap_or([0.0; 2]).map(ti_number);
+		let n = de.starts.get(start).filter(|_| at.is_some()).map_or(0.0, |s| s.x);
 		out += &object(
 			p,
 			"point",
 			id + 2,
 			&(format!(
 				"<{p}:par>{id} </{p}:par><{p}:pton_gdfq_it>{}</{p}:pton_gdfq_it>",
-				fields(p, &[("n", "0"), ("xic", &x), ("yic", &y), ("iniv", "*")])
+				fields(p, &[("n", &ti_number(n)), ("xic", &x), ("yic", &y), ("iniv", "*")])
 			) + &fields(
 				p,
 				&[
@@ -624,69 +668,85 @@ pub(super) fn variables_of(w: &Element, ns: &Ns) -> Vec<String> {
 /// The `graphdfq` drawn as `name` (`y1_2`).
 pub(super) fn solution_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 	let (unknown, start) = name.split_once('_')?;
-	let found = |s: &Solution| Some(s.axes[1]) == DiffEq::axis(unknown) && Some(s.start + 1) == start.parse().ok();
-	solutions_of(objs, ns).iter().find(|s| found(s)).map(|s| s.id)
+	let mut of_start = solutions_of(objs, ns);
+	of_start.retain(|s| Some(s.start + 1) == start.parse().ok());
+	let named = of_start.iter().find(|s| Some(s.axes[1]) == DiffEq::axis(unknown));
+	// A curve on custom axes is the only one of its start, whatever its columns are.
+	named.or(of_start.first()).map(|s| s.id)
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 
-	/// What TI 6.3 saved for y1'=0.2*y1 with (0,1), and without an initial condition.
-	#[test]
-	fn tis_settings_are_read_and_written() {
-		let with = "0,1,0,\u{2212}10,10,0.1,14,1,0.001,0,1,\"y1\",1,0,1,1,\u{2212}1,4,1,\"\",\"y1\"1,2,";
-		let without = "0,1,0,\u{2212}10,10,0.1,14,1,0.001,0,1,\"y1\",0,1,\u{2212}1,4,1,\"\",\"y1\"1,2,";
-		let (settings, drawn, starts) = settings_of(with, 1);
-		assert_eq!(settings, DiffEqSettings::default());
-		assert_eq!(drawn, ["y1"]);
-		assert_eq!(starts, [Start { x: 0.0, y: vec![1.0] }]);
-		let mut de = DiffEq {
-			equations: vec![Some(Equation {
-				expr: "0.2*y1".into(),
-				visible: true,
-			})],
-			starts,
-			..DiffEq::default()
-		};
-		assert_eq!(variable_text(&de), with);
-		de.starts.clear();
-		assert_eq!(variable_text(&de), without);
-		assert_eq!(settings_of(without, 1).2, []);
-		assert_eq!(settings_of("", 1).0, DiffEqSettings::default());
+	fn equation(text: &str, visible: bool) -> Option<Equation> {
+		Some(Equation {
+			expr: text.into(),
+			visible,
+		})
 	}
 
+	/// What TI 6.3 saved for y1'=0.2*y1 with (0,1), without an initial condition, with Runge-Kutta from (1,2), and with
+	/// y2'=-y1 beside it: its box not ticked, then on custom axes with a direction field.
 	#[test]
-	fn a_custom_axis_and_two_unknowns_come_back() {
-		let e = |t: &str| {
-			Some(Equation {
-				expr: t.into(),
-				visible: true,
-			})
+	fn tis_settings_are_read_and_written() {
+		let text = |head: &str, tail: &str| format!("{head}\"y1{tail}\"1,2,").replace('-', "\u{2212}");
+		let start = |x: f64, y: &[f64]| Start { x, y: y.to_vec() };
+		let rk = DiffEqSettings {
+			runge_kutta: true,
+			..DiffEqSettings::default()
 		};
-		let de = DiffEq {
-			equations: vec![e("y2"), e("-y1")],
-			settings: DiffEqSettings {
-				field: 2,
-				axes: Some(["y1".into(), "y2".into()]),
-				runge_kutta: true,
-				..DiffEqSettings::default()
-			},
-			starts: vec![
-				Start {
-					x: 0.0,
-					y: vec![1.0, 0.0],
-				},
-				Start {
-					x: 0.5,
-					y: vec![2.0, 3.0],
-				},
-			],
-			..DiffEq::default()
+		let custom = DiffEqSettings {
+			field: 2,
+			axes: Some(["y1".into(), "y2".into()]),
+			..rk.clone()
 		};
-		let (settings, drawn, starts) = settings_of(&variable_text(&de), 2);
-		assert_eq!((settings, starts), (de.settings.clone(), de.starts.clone()));
-		assert_eq!(drawn, ["y1", "y2"]);
-		assert_eq!(de.plots(), [[1, 2]]);
+		let one = || vec![equation("0.2*y1", true)];
+		let two = || vec![equation("0.2*y1", true), equation("-y1", false)];
+		for (saved, settings, equations, starts) in [
+			(
+				text("0,1,0,-10,10,0.1,14,1,0.001,0,1,", "\",1,0,1,1,-1,4,1,\"\",\"y1"),
+				DiffEqSettings::default(),
+				one(),
+				vec![start(0.0, &[1.0])],
+			),
+			(
+				text("0,1,0,-10,10,0.1,14,1,0.001,0,1,", "\",0,1,-1,4,1,\"\",\"y1"),
+				DiffEqSettings::default(),
+				one(),
+				Vec::new(),
+			),
+			(
+				text("1,1,0,-10,10,0.1,14,0,0.001,0,1,", "\",1,1,2,1,-1,4,1,\"\",\"y1"),
+				rk.clone(),
+				one(),
+				vec![start(1.0, &[2.0])],
+			),
+			(
+				text("1,1,0,-10,10,0.1,14,0,0.001,0,2,", ",y2\",1,1,2,0,1,-3,4,1,\"\",\"y1"),
+				rk,
+				two(),
+				vec![start(1.0, &[2.0, 0.0])],
+			),
+			(
+				text("1,2,1,-10,10,0.1,14,0,0.001,0,2,", ",y2\",1,1,2,0,1,-3,1,1,\"y1\",\"y2"),
+				custom,
+				two(),
+				vec![start(1.0, &[2.0, 0.0])],
+			),
+		] {
+			let read = settings_of(&saved);
+			assert_eq!((&read.settings, &read.starts), (&settings, &starts), "{saved}");
+			assert_eq!(read.names.len(), equations.len(), "{saved}");
+			assert_eq!(read.ticked, if equations.len() == 2 { -3 } else { -1 }, "{saved}");
+			let de = DiffEq {
+				equations,
+				settings,
+				starts,
+				..DiffEq::default()
+			};
+			assert_eq!(variable_text(&de), saved);
+		}
+		assert_eq!(settings_of("").settings, DiffEqSettings::default());
 	}
 }

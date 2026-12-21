@@ -308,6 +308,8 @@ enum EntryKind {
 	Relation,
 	/// `u1(n)=` over `Initial Terms:=`.
 	Sequence,
+	/// `p1` with `x←` over `y←`, two sequences by name.
+	Custom,
 	/// `e1`: a relation from an equation template, its coefficients in fields.
 	Template,
 	/// `y1'=` over its initial conditions.
@@ -1348,6 +1350,23 @@ impl GraphsView {
 		});
 	}
 
+	/// Hang `l` from graph point `at`, `below` it and inside the view; hidden without a point in the window.
+	fn place_mark(&self, l: &gtk::Label, at: Option<[f64; 2]>, vp: &Viewport, below: f64) {
+		let spot = at
+			.map(|[x, y]| vp.to_px(x, y))
+			.filter(|(px, py)| (0.0..=vp.width).contains(px) && (0.0..=vp.height).contains(py));
+		l.set_visible(spot.is_some());
+		if let Some((px, py)) = spot {
+			let size = |o| f64::from(l.measure(o, -1).1);
+			let (lw, lh) = (size(gtk::Orientation::Horizontal), size(gtk::Orientation::Vertical));
+			self.marks.move_(
+				l,
+				px.min((vp.width - lw).max(0.0)),
+				(py + below).min((vp.height - lh).max(0.0)),
+			);
+		}
+	}
+
 	/// For tests: the page's axes, end values and grid as drawn.
 	pub fn view_state(&self) -> (bool, bool, u8) {
 		self.view.get()
@@ -1900,18 +1919,8 @@ impl GraphsView {
 			.iter()
 			.map(|(p, l)| (p.at, 0.3 * unit, l))
 			.chain(measures.iter().map(|(m, l)| (self.spots(m).1, 0.0, l)));
-		for ([x, y], below, l) in labels {
-			let (px, py) = vp.to_px(x, y);
-			let inside = (0.0..=vp.width).contains(&px) && (0.0..=vp.height).contains(&py);
-			l.set_visible(inside);
-			if inside {
-				let (lw, lh) = size(l.upcast_ref());
-				self.marks.move_(
-					l,
-					px.min((vp.width - lw).max(0.0)),
-					(py + below).min((vp.height - lh).max(0.0)),
-				);
-			}
+		for (at, below, l) in labels {
+			self.place_mark(l, Some(at), &vp, below);
 		}
 		drop((points, measures));
 		// A scatter plot's label: left edge at its dot, as TI hangs it (s8, j11).
@@ -2004,7 +2013,7 @@ impl GraphsView {
 			grey(&s.label, s.visible);
 		}
 		self.place_solution_labels(&vp, unit, |n, v| shows(n, v));
-		self.place_conics(&vp);
+		self.place_conics(&vp, 0.3 * unit);
 		for s in self.sequences.borrow().iter() {
 			grey(&s.label, s.visible);
 			let spot = s
@@ -2096,19 +2105,18 @@ impl GraphsView {
 		let (target, v) = self.trace.get()?;
 		match target {
 			Target::Sequence(i) => {
-				let (colour, n, u) = self.traced()?;
-				let name = self.sequences.borrow().get(i)?.name.clone();
-				let n = self.coordinate(n);
-				Some((
-					colour,
-					format!("<b>{name}:</b> ( {n} , {} ), <i>n</i>= {n}", self.coordinate(u)),
-				))
+				let (colour, x, y) = self.traced()?;
+				let sequences = self.sequences.borrow();
+				let s = sequences.get(i)?;
+				let n = self.coordinate(s.numbers[s.nearest(v)?]);
+				let (name, x, y) = (&s.name, self.coordinate(x), self.coordinate(y));
+				Some((colour, format!("<b>{name}:</b> ( {x} , {y} ), <i>n</i>= {n}")))
 			}
 			Target::Solution(_) => {
 				let (colour, x, y) = self.traced()?;
 				let name = self.traced_name()?;
-				let text = format!("<b>{name}:</b> ( {} , {} )", self.coordinate(x), self.coordinate(y));
-				Some((colour, text))
+				let (at, x, y) = (self.coordinate(v), self.coordinate(x), self.coordinate(y));
+				Some((colour, format!("<i>{name}:</i> ( {x} , {y} ), <i>x</i>= {at}")))
 			}
 			Target::Function(i) => {
 				let curves = self.curves.borrow();
@@ -2517,7 +2525,12 @@ impl GraphsView {
 					self.trace_to(target, t, None);
 				}
 			}
-			Target::Sequence(_) => self.trace_to(target, at.0, None),
+			Target::Sequence(i) => {
+				let n = self.sequences.borrow().get(i).and_then(|s| s.near(at));
+				if let Some(n) = n {
+					self.trace_to(target, n, None);
+				}
+			}
 			Target::Solution(i) => {
 				let vp = self.viewport();
 				let x = self
@@ -2662,7 +2675,7 @@ impl GraphsView {
 					(Target::Sequence(i), _) => {
 						let to = self.sequences.borrow().get(i).and_then(|s| {
 							let at = s.nearest(x)?.saturating_add_signed(dir as isize);
-							Some(s.terms.get(at)?.0)
+							s.numbers.get(at).copied()
 						});
 						if let Some(n) = to {
 							self.trace_to(target, n, None);
@@ -3041,6 +3054,7 @@ impl GraphsView {
 			EntryKind::Scatter => return self.show_scatter_entry(keep),
 			EntryKind::Relation => return self.show_relation_entry(keep),
 			EntryKind::Sequence => return self.show_sequence_entry(keep),
+			EntryKind::Custom => return self.show_custom_entry(keep),
 			EntryKind::Template => return self.show_template_entry(keep),
 			EntryKind::DiffEq => return self.show_diffeq_entry(keep),
 			_ => return self.show_curve_entry(keep),
@@ -3350,7 +3364,8 @@ impl GraphsView {
 				};
 				(1..=SLOTS).find(|&n| !used(n)).unwrap_or(SLOTS)
 			}
-			EntryKind::Sequence => self.free_sequence_slot(),
+			EntryKind::Sequence => self.free_sequence_slot(false),
+			EntryKind::Custom => self.free_sequence_slot(true),
 			EntryKind::Template => self.free_template_slot(),
 			EntryKind::DiffEq => self.free_equation_slot(),
 			_ => self.free_curve_slot(kind == EntryKind::Polar),
@@ -3602,7 +3617,11 @@ impl GraphsView {
 		match self.kind.get() {
 			EntryKind::Function => {}
 			EntryKind::Relation => return self.enter_relation(text),
-			EntryKind::Sequence => return self.enter_sequence(),
+			EntryKind::Custom if self.entry2.text().trim().is_empty() => {
+				self.entry2.grab_focus();
+				return;
+			}
+			EntryKind::Sequence | EntryKind::Custom => return self.enter_sequence(),
 			EntryKind::DiffEq => return self.enter_diffeq(),
 			// Its fields have their own Enter.
 			EntryKind::Template => return,
@@ -3675,8 +3694,9 @@ impl GraphsView {
 					.find(|r| r.name.eq_ignore_ascii_case(&name) && r.visible != visible)
 					.map(|r| r.name.clone())
 			}
-			EntryKind::Sequence => {
-				let name = format!("u{}", self.slot.get());
+			kind @ (EntryKind::Sequence | EntryKind::Custom) => {
+				let letter = if kind == EntryKind::Custom { 'p' } else { 'u' };
+				let name = format!("{letter}{}", self.slot.get());
 				self.sequences
 					.borrow()
 					.iter()
@@ -3737,6 +3757,7 @@ impl GraphsView {
 			"scatter-plot" => self.start_curve(EntryKind::Scatter),
 			"relation" => self.start_curve(EntryKind::Relation),
 			"sequence" => self.start_curve(EntryKind::Sequence),
+			"sequence-custom" => self.start_curve(EntryKind::Custom),
 			"diff-eq" => self.start_curve(EntryKind::DiffEq),
 			"zoom-data" => {
 				if let Some(w) = self.data_window() {

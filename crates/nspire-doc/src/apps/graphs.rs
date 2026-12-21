@@ -356,6 +356,15 @@ pub enum GraphsEdit {
 		/// nmin, nmax and nstep ([`SEQUENCE_RANGE`] as TI starts it).
 		range: [i64; 3],
 	},
+	/// Defines Custom plot `p1` to `p99`: a dot per n at a term of each of two sequences.
+	SetCustom {
+		/// `p1`.
+		name: String,
+		/// The sequences for x and y, `u1` and `u2`.
+		pair: [String; 2],
+		/// nmin, nmax and nstep.
+		range: [i64; 3],
+	},
 	/// Sets the page's system of differential equations; without an equation it goes away. The problem's variables
 	/// `de1` and `y1p` follow.
 	SetDiffEq(DiffEq),
@@ -710,6 +719,66 @@ fn points_of(objs: &Element, ns: &Ns) -> Vec<PointOfInterest> {
 		.collect()
 }
 
+/// The coordinates of point `pid` at `at` in graph units: its x and y `number`s and the `text` `(x, y)` below right of
+/// it. Without a place, TI's empty ones of a point that waits for one.
+fn coordinates_xml(
+	p: &str,
+	[pid, nx, ny, tid]: [u32; 4],
+	at: Option<[f64; 2]>,
+	win: &Window,
+	[sx, sy, sw, sh]: [f64; 4],
+) -> String {
+	let tail = format!(
+		"<{p}:gpid>0</{p}:gpid><{p}:pin>0</{p}:pin><{p}:lhf></{p}:lhf><{p}:dlc></{p}:dlc><{p}:dfc></{p}:dfc><{p}:dbc></{p}:dbc>"
+	);
+	let number = |id: u32, ty: usize| {
+		let v = ti_number(at.map_or(0.0, |a| a[ty]));
+		let (digits, colour) = if at.is_some() { (4, 65536) } else { (1, 0) };
+		format!(
+			"<{p}:number><{p}:id>{id}</{p}:id><{p}:par>{pid} 1 </{p}:par><{p}:coord_p><{p}:ty>{ty}</{p}:ty></{p}:coord_p>\
+			<{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>{digits}</{p}:apre><{p}:aloc>0</{p}:aloc>\
+			<{p}:asho>1</{p}:asho><{p}:acol>{colour}</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl>\
+			<{p}:stat>16</{p}:stat>{tail}</{p}:number>"
+		)
+	};
+	let text = at.map_or("(, )".to_owned(), |at| point_text(at, win, FLOAT_4));
+	let (xs, ys) = text[1..text.len() - 1].split_once(", ").unwrap_or_default();
+	let chrs = format!("4 1 2 1 0 0 (\n1 2 1 0 0 1 {xs}\n5 3 2 1 0 0 ,\n2 4 1 0 0 2 {ys}\n3 5 2 1 0 0 )\n");
+	// TI measures the text again on open; this is near its width for TI's font.
+	let width = 0.704 * (xs.chars().count() + ys.chars().count() + 3) as f64 + 0.7;
+	let by = fields(p, &[("dx", "0"), ("dy", "\u{2212}0.3"), ("t", "0")]);
+	let (parents, anchor, [x, y]) = match at {
+		Some(at) => {
+			let px = sx + (at[0] - win.xmin) / (win.xmax - win.xmin) * sw;
+			let py = sy + (at[1] - win.ymin) / (win.ymax - win.ymin) * sh;
+			let below = at[1] - 0.3 * (win.ymax - win.ymin) / sh;
+			let kept = fields(p, &[("px", &ti_number(at[0])), ("py", &ti_number(below))]);
+			(
+				format!("{nx} {ny} 1 "),
+				format!("<{p}:an_text_>{by}{kept}</{p}:an_text_>"),
+				[px, py - 0.3],
+			)
+		}
+		None => (
+			format!("{nx} {ny} "),
+			format!("<{p}:text_>{by}</{p}:text_>"),
+			[0.0, -0.3],
+		),
+	};
+	format!(
+		"{}{}<{p}:text><{p}:id>{tid}</{p}:id><{p}:par>{parents}</{p}:par>{anchor}<{p}:chrs>{}</{p}:chrs><{p}:deta>1</{p}:deta>\
+		<{p}:atta>1</{p}:atta><{p}:x>{}</{p}:x><{p}:y>{}</{p}:y><{p}:w>{}</{p}:w><{p}:h>2.2138364779874</{p}:h>\
+		<{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr>\
+		<{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:text>",
+		number(nx, 0),
+		number(ny, 1),
+		xml::escape(&chrs),
+		ti_number(x),
+		ti_number(y),
+		ti_number(width),
+	)
+}
+
 /// Writes the four objects of an Analyze Graph point (tns-format, Graphs): the `point`, its x and y `number`s
 /// and the `text` `(x, y)` below right of it.
 fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Error> {
@@ -734,20 +803,6 @@ fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Er
 	let at = point.at;
 	let px = sx + (at[0] - win.xmin) / (win.xmax - win.xmin) * sw;
 	let py = sy + (at[1] - win.ymin) / (win.ymax - win.ymin) * sh;
-	let number = |id: u32, ty: u8, v: f64| {
-		format!(
-			"<{p}:number><{p}:id>{id}</{p}:id><{p}:par>{pid} 1 </{p}:par><{p}:coord_p><{p}:ty>{ty}</{p}:ty></{p}:coord_p>\
-			<{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>4</{p}:apre><{p}:aloc>0</{p}:aloc>\
-			<{p}:asho>1</{p}:asho><{p}:acol>65536</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc><{p}:lbl></{p}:lbl>\
-			<{p}:stat>16</{p}:stat>{tail}</{p}:number>",
-			v = ti_number(v)
-		)
-	};
-	let text = point_text(at, &win, FLOAT_4);
-	let (xs, ys) = text[1..text.len() - 1].split_once(", ").unwrap_or_default();
-	let chrs = format!("4 1 2 1 0 0 (\n1 2 1 0 0 1 {xs}\n5 3 2 1 0 0 ,\n2 4 1 0 0 2 {ys}\n3 5 2 1 0 0 )\n");
-	// TI measures the text again on open; this is near its width for TI's font.
-	let width = 0.704 * (xs.chars().count() + ys.chars().count() + 3) as f64 + 0.7;
 	let [lo, hi] = point.bounds;
 	let xml_text = format!(
 		"<objs xmlns:{p}=\"{uri}\">\
@@ -755,25 +810,14 @@ fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Er
 		<{p}:poi>{kind}</{p}:poi><{p}:rgt>1</{p}:rgt><{p}:frtx>0</{p}:frtx><{p}:frty>0</{p}:frty><{p}:scdx>0</{p}:scdx>\
 		<{p}:scdy>0</{p}:scdy></{p}:{range}><{p}:x>{x}</{p}:x><{p}:y>{y}</{p}:y><{p}:acol>65536</{p}:acol><{p}:adst>0</{p}:adst>\
 		<{p}:ansy>0</{p}:ansy><{p}:asho>1</{p}:asho><{p}:aloc>0</{p}:aloc><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:point>\
-		{n0}{n1}\
-		<{p}:text><{p}:id>{tid}</{p}:id><{p}:par>{nx} {ny} 1 </{p}:par><{p}:an_text_><{p}:dx>0</{p}:dx><{p}:dy>\u{2212}0.3</{p}:dy>\
-		<{p}:t>0</{p}:t><{p}:px>{ax}</{p}:px><{p}:py>{tpy}</{p}:py></{p}:an_text_><{p}:chrs>{chrs}</{p}:chrs><{p}:deta>1</{p}:deta>\
-		<{p}:atta>1</{p}:atta><{p}:x>{x}</{p}:x><{p}:y>{ty}</{p}:y><{p}:w>{width}</{p}:w><{p}:h>2.2138364779874</{p}:h>\
-		<{p}:atco>1</{p}:atco><{p}:afon>0</{p}:afon><{p}:asho>1</{p}:asho><{p}:ldis>0</{p}:ldis><{p}:tgtr>0</{p}:tgtr>\
-		<{p}:tgtb>0</{p}:tgtb><{p}:tgfr>0</{p}:tgfr><{p}:tgfb>0</{p}:tgfb><{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{tail}</{p}:text></objs>",
+		{shown}</objs>",
 		uri = ns.uri(),
 		kind = poi(point.kind),
 		lo = ti_number(lo.min(hi)),
 		hi = ti_number(lo.max(hi)),
 		x = ti_number(px),
 		y = ti_number(py),
-		n0 = number(nx, 0, at[0]),
-		n1 = number(ny, 1, at[1]),
-		ax = ti_number(at[0]),
-		tpy = ti_number(at[1] - 0.3 * (win.ymax - win.ymin) / sh),
-		ty = ti_number(py - 0.3),
-		width = ti_number(width),
-		chrs = xml::escape(&chrs),
+		shown = coordinates_xml(p, [pid, nx, ny, tid], Some(at), &win, [sx, sy, sw, sh]),
 	);
 	let parsed = xml::parse(&xml_text).map_err(|error| Error::Xml {
 		entry: "Graphs".into(),
@@ -839,12 +883,13 @@ fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 	function_ids(objs, ns, name).map(|ids| ids.0).or_else(|| {
 		objs.elements()
 			.filter(|g| {
-				["graphp", "graphpol", "graph_r", "graph_c", "graphseq"]
+				["graphp", "graphpol", "graph_r", "graph_c", "graphseq", "graphphs"]
 					.iter()
 					.any(|k| ns.is(g, k))
 			})
 			.find(|g| {
-				ns.text(g, "preu")
+				ns.text(g, "pnam")
+					.or_else(|| ns.text(g, "preu"))
 					.or_else(|| ns.text(g, "pre"))
 					.or_else(|| ns.text(g, "pre1"))
 					.or_else(|| ns.text(g, "rllb"))
@@ -1553,7 +1598,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			let gid = graph_id(objs, ns, &name).ok_or_else(|| invalid(format!("no graph {name}")))?;
 			let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
 			// Scatter plots and sequences have dot attributes (`adst`), not line ones.
-			if ns.is(g, "scatter_plot") || ns.is(g, "graphseq") {
+			if ["scatter_plot", "graphseq", "graphphs"].iter().any(|k| ns.is(g, k)) {
 				return Err(invalid(format!("{name} has no line attributes")));
 			}
 			set_text(g, ns, "apth", &weight.to_string());
@@ -1639,6 +1684,10 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 				range,
 			},
 		),
+		GraphsEdit::SetCustom { name, pair, range } => {
+			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+			sequence::set_custom(w, ns, &name, &pair, range)
+		}
 		GraphsEdit::SetDiffEq(de) => diffeq::set_diff_eq(root, path, ns, de),
 		GraphsEdit::SetCurve { name, exprs, range } => {
 			check_range(range)?;
@@ -1728,6 +1777,7 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 				.chain(
 					g.sequences
 						.into_iter()
+						.filter(|s| s.pair.is_none())
 						.flat_map(|s| [format!("{}.initialterms", s.name), s.name]),
 				)
 				.chain(equations);

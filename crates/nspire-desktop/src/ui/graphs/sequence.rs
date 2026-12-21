@@ -29,17 +29,31 @@ pub(super) struct Sequence {
 	/// `[n, dx, dy]` ([`nspire_doc::apps::Sequence::label`]).
 	pub anchor: Option<[f64; 3]>,
 	pub id: u32,
-	/// `(n, u(n))`, once worked out.
+	/// Custom: the sequences x and y come from; `body` is the two calls then.
+	pub pair: Option<[String; 2]>,
+	/// `(n, u(n))`, or a term of each of the pair, once worked out.
 	pub terms: Vec<(f64, f64)>,
+	/// n of each term.
+	pub numbers: Vec<f64>,
 }
 
 impl Sequence {
 	/// The term nearest `n`, an index into `terms`.
 	pub fn nearest(&self, n: f64) -> Option<usize> {
 		(0..self.terms.len()).min_by(|&a, &b| {
-			let gap = |i: usize| (self.terms[i].0 - n).abs();
+			let gap = |i: usize| (self.numbers[i] - n).abs();
 			gap(a).total_cmp(&gap(b))
 		})
+	}
+
+	/// n where Trace arrives from graph point `at`: the same x, or the nearest dot of a Custom plot.
+	pub fn near(&self, at: (f64, f64)) -> Option<f64> {
+		if self.pair.is_none() {
+			return self.numbers.get(self.nearest(at.0)?).copied();
+		}
+		let apart = |i: &usize| (self.terms[*i].0 - at.0).hypot(self.terms[*i].1 - at.1);
+		let i = (0..self.terms.len()).min_by(|a, b| apart(a).total_cmp(&apart(b)))?;
+		self.numbers.get(i).copied()
 	}
 }
 
@@ -48,6 +62,35 @@ fn typed_terms(text: &str) -> Option<Vec<MathNode>> {
 	match nspire_math::parse(&format!("{{{text}}}")) {
 		Ok(MathNode::List(items)) if !items.iter().any(|i| matches!(i, MathNode::List(_))) => Some(items),
 		_ => None,
+	}
+}
+
+/// A Custom entry's sequence: `u1` or `u1(n)`.
+fn typed_name(text: &str) -> Option<String> {
+	let name = match nspire_math::parse(text).ok()? {
+		MathNode::Symbol(name) => name,
+		MathNode::Call { name, args } if matches!(args.as_slice(), [MathNode::Symbol(n)] if n.eq_ignore_ascii_case("n")) => {
+			name
+		}
+		_ => return None,
+	};
+	let slot = name.to_lowercase().strip_prefix('u')?.parse::<u32>().ok()?;
+	(1..=SLOTS).contains(&slot).then(|| format!("u{slot}"))
+}
+
+/// TI's message for anything else in a Custom entry.
+const NO_SEQUENCE: &str = "Invalid input.\nChoose a sequence name from the VAR menu or type the name of a sequence. \
+	For example, to choose sequence u1, select it from the VAR menu or type u1 or u1(n).";
+
+/// `name(u1(n),u2(n))`.
+fn calls(name: String, pair: &[String; 2]) -> MathNode {
+	let term = |u: &String| MathNode::Call {
+		name: u.clone(),
+		args: vec![MathNode::Symbol("n".into())],
+	};
+	MathNode::Call {
+		name,
+		args: pair.iter().map(term).collect(),
 	}
 }
 
@@ -70,21 +113,30 @@ impl GraphsView {
 			.iter()
 			.take(SLOTS as usize)
 			.filter_map(|s| {
-				let body = nspire_math::parse(&s.expr).ok()?;
-				let text = format!("{}(n)={}", s.name, nspire_math::to_linear(&body));
-				let label = MathView::new(nspire_math::parse(&text).ok().as_ref());
+				let (body, shown) = match &s.pair {
+					Some(pair) => (calls(String::new(), pair), Some(calls(format!("{}:", s.name), pair))),
+					None => {
+						let body = nspire_math::parse(&s.expr).ok()?;
+						let text = format!("{}(n)={}", s.name, nspire_math::to_linear(&body));
+						(body, nspire_math::parse(&text).ok())
+					}
+				};
+				let label = MathView::new(shown.as_ref());
 				let rgb = COLOURS.iter().find(|c| c.1 == s.colour).map_or(s.colour, |c| c.0);
 				if rgb != 0 {
 					label.add_css_class(&format!("graph-{rgb:06x}"));
 				}
 				label.set_visible(false);
 				self.marks.put(&label, 0.0, 0.0);
+				let (terms, numbers) = old
+					.iter()
+					.find(|o| o.name == s.name && o.body == body && o.range == s.range)
+					.map(|o| (o.terms.clone(), o.numbers.clone()))
+					.unwrap_or_default();
 				Some(Sequence {
-					terms: old
-						.iter()
-						.find(|o| o.name == s.name && o.body == body && o.range == s.range)
-						.map(|o| o.terms.clone())
-						.unwrap_or_default(),
+					terms,
+					numbers,
+					pair: s.pair.clone(),
 					name: s.name.clone(),
 					body,
 					initial: s.initial.iter().filter_map(|t| nspire_math::parse(t).ok()).collect(),
@@ -101,13 +153,21 @@ impl GraphsView {
 
 	/// Work the terms out on the problem's CAS thread, with its variables.
 	pub(super) fn compute_sequences(&self, tab: &DocTab) {
-		let rules: Vec<(String, MathNode, Vec<MathNode>, [i64; 3])> = self
-			.sequences
-			.borrow()
-			.iter()
-			.map(|s| (s.name.clone(), s.body.clone(), s.initial.clone(), s.range))
-			.collect();
-		if rules.is_empty() {
+		type Kept = (String, MathNode, Vec<MathNode>, [i64; 3]);
+		type Pair = ([String; 2], [i64; 3]);
+		let mut rules: Vec<Kept> = Vec::new();
+		// Per sequence of the page its rule, or the pair and the range of a Custom one.
+		let mut plots: Vec<Result<usize, Pair>> = Vec::new();
+		for s in self.sequences.borrow().iter() {
+			plots.push(match &s.pair {
+				Some(pair) => Err((pair.clone(), s.range)),
+				None => {
+					rules.push((s.name.clone(), s.body.clone(), s.initial.clone(), s.range));
+					Ok(rules.len() - 1)
+				}
+			});
+		}
+		if plots.is_empty() {
 			return;
 		}
 		let generation = self.generation.get();
@@ -129,7 +189,13 @@ impl GraphsView {
 							range: r.3,
 						})
 						.collect();
-					Sequences::new(&rules, &env, angle).terms()
+					let all = Sequences::new(&rules, &env, angle);
+					let terms = all.terms();
+					let points = |plot: &Result<usize, _>| match plot {
+						Ok(i) => terms[*i].iter().map(|t| (t.0, *t)).collect(),
+						Err((pair, range)) => all.pairs(pair, *range),
+					};
+					plots.iter().map(points).collect::<Vec<Vec<(f64, (f64, f64))>>>()
 				})
 				.await;
 			let (Some(v), Some(terms)) = (weak.upgrade().map(GraphsView), terms) else {
@@ -137,7 +203,7 @@ impl GraphsView {
 			};
 			if v.generation.get() == generation {
 				for (s, t) in v.sequences.borrow_mut().iter_mut().zip(terms) {
-					s.terms = t;
+					(s.numbers, s.terms) = t.into_iter().unzip();
 				}
 				v.place_marks();
 				v.area.queue_draw();
@@ -145,11 +211,11 @@ impl GraphsView {
 		});
 	}
 
-	/// The first free slot of a sequence on the page.
-	pub(super) fn free_sequence_slot(&self) -> u32 {
+	/// The first free slot of a sequence on the page, or of a Custom plot.
+	pub(super) fn free_sequence_slot(&self, custom: bool) -> u32 {
 		let sequences = self.sequences.borrow();
 		let used = |n: u32| {
-			let name = format!("u{n}");
+			let name = format!("{}{n}", if custom { 'p' } else { 'u' });
 			sequences.iter().any(|s| s.name.eq_ignore_ascii_case(&name))
 		};
 		(1..=SLOTS).find(|&n| !used(n)).unwrap_or(SLOTS)
@@ -173,6 +239,30 @@ impl GraphsView {
 		let (defined, visible) = (found.is_some(), found.is_some_and(|s| s.visible));
 		drop(sequences);
 		self.prompt2.set_label("Initial Terms:=");
+		self.show_term_rows(defined, visible);
+	}
+
+	/// A Custom plot in the entry line: `p1` with `x←` over `y←`.
+	pub(super) fn show_custom_entry(&self, keep: bool) {
+		let name = format!("p{}", self.slot.get());
+		let sequences = self.sequences.borrow();
+		let found = sequences.iter().find(|s| s.name.eq_ignore_ascii_case(&name));
+		let prompt = format!("{name}  x←");
+		if !(keep && self.prompt.label() == prompt) {
+			self.prompt.set_label(&prompt);
+			let [x, y] = found.and_then(|s| s.pair.clone()).unwrap_or_default();
+			self.entry.set_text(&x);
+			self.entry2.set_text(&y);
+			self.show_range(found.map_or(SEQUENCE_RANGE, |s| s.range).map(|v| v as f64));
+		}
+		let (defined, visible) = (found.is_some(), found.is_some_and(|s| s.visible));
+		drop(sequences);
+		self.prompt2.set_label("y←");
+		self.show_term_rows(defined, visible);
+	}
+
+	/// The rows and the box a sequence and a Custom plot share.
+	fn show_term_rows(&self, defined: bool, visible: bool) {
 		self.range_marks[0].set_label("≤n≤");
 		self.range_marks[1].set_label(" nstep=");
 		self.row2.set_visible(true);
@@ -182,6 +272,16 @@ impl GraphsView {
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
 		}
+	}
+
+	/// The Custom plot in the entry line as an edit, or TI's message.
+	fn typed_custom(&self) -> Result<GraphsEdit, String> {
+		let name = |text: &str| typed_name(text).ok_or(NO_SEQUENCE);
+		Ok(GraphsEdit::SetCustom {
+			name: format!("p{}", self.slot.get()),
+			pair: [name(&self.entry.text())?, name(&self.entry2.text())?],
+			range: self.typed_terms()?,
+		})
 	}
 
 	/// The sequence in the entry line as an edit, or TI's message.
@@ -194,18 +294,7 @@ impl GraphsView {
 		} else {
 			typed_terms(&text).ok_or("Invalid initial terms")?
 		};
-		let [first, last, step] = self.typed_range().ok_or("Invalid value(s)")?;
-		let whole = |v: f64| (v.fract() == 0.0 && v.abs() < 1e9).then_some(v as i64);
-		let (Some(first), Some(last)) = (whole(first), whole(last)) else {
-			return Err("Min and max must be integers".into());
-		};
-		let Some(step) = whole(step).filter(|s| *s > 0) else {
-			return Err("nStep must be a positive integer".into());
-		};
-		if first > last {
-			return Err("Error: Invalid value(s).  Minimums must be smaller than maximums".into());
-		}
-		let range = [first, last, step];
+		let range = self.typed_terms()?;
 		let known = values(&initial, &NoEnvironment, AngleMode::Radian);
 		let rules = [Rule {
 			name: &name,
@@ -224,9 +313,30 @@ impl GraphsView {
 		})
 	}
 
-	/// Enter on a sequence entry: define it, then hide the line.
+	/// nmin, nmax and nstep as typed, or TI's message.
+	fn typed_terms(&self) -> Result<[i64; 3], String> {
+		let [first, last, step] = self.typed_range().ok_or("Invalid value(s)")?;
+		let whole = |v: f64| (v.fract() == 0.0 && v.abs() < 1e9).then_some(v as i64);
+		let (Some(first), Some(last)) = (whole(first), whole(last)) else {
+			return Err("Min and max must be integers".into());
+		};
+		let Some(step) = whole(step).filter(|s| *s > 0) else {
+			return Err("nStep must be a positive integer".into());
+		};
+		if first > last {
+			return Err("Error: Invalid value(s).  Minimums must be smaller than maximums".into());
+		}
+		Ok([first, last, step])
+	}
+
+	/// Enter on a sequence or Custom entry: define it, then hide the line.
 	pub(super) fn enter_sequence(&self) {
-		match self.typed_sequence() {
+		let edit = if self.kind.get() == EntryKind::Custom {
+			self.typed_custom()
+		} else {
+			self.typed_sequence()
+		};
+		match edit {
 			Ok(edit) => self.define(edit),
 			Err(message) => self.refuse(message),
 		}
@@ -245,7 +355,7 @@ impl GraphsView {
 	pub(super) fn has_second_row(&self) -> bool {
 		matches!(
 			self.kind.get(),
-			EntryKind::Parametric | EntryKind::Scatter | EntryKind::Sequence
+			EntryKind::Parametric | EntryKind::Scatter | EntryKind::Sequence | EntryKind::Custom
 		)
 	}
 }

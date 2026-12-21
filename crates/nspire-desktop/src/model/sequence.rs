@@ -168,6 +168,21 @@ impl<'a> Sequences<'a> {
 		out
 	}
 
+	/// Custom: each n of `range` where both sequences of `pair` have a term, with the two terms.
+	pub fn pairs(&self, pair: &[String; 2], [lo, hi, step]: [i64; 3]) -> Vec<(f64, (f64, f64))> {
+		let named = |name: &String| self.rules.iter().position(|r| r.name.eq_ignore_ascii_case(name));
+		let (Some(x), Some(y)) = (named(&pair[0]), named(&pair[1])) else {
+			return Vec::new();
+		};
+		let step = usize::try_from(step).unwrap_or(1).max(1);
+		(lo..=hi)
+			.step_by(step)
+			.take(MAX_TERMS)
+			.map(|n| (n as f64, (self.term(x, n, 0), self.term(y, n, 0))))
+			.filter(|(_, (x, y))| x.is_finite() && y.is_finite())
+			.collect()
+	}
+
 	/// Whether sequence `i` asks for a term of its own before the first one: TI's `Too few initial terms`.
 	pub fn too_few_initial(&self, i: usize) -> bool {
 		let r = &self.rules[i];
@@ -198,6 +213,36 @@ mod tests {
 			})
 			.collect();
 		Sequences::new(&rules, &NoEnvironment, AngleMode::Radian).terms()
+	}
+
+	/// TI's Custom: a dot per n where both sequences have a term; an unknown sequence or a huge range ends at once.
+	#[test]
+	fn custom_pairs_the_terms_of_two_sequences() {
+		let bodies = ["u1(n-1)+u1(n-2)", "n/2"].map(|t| nspire_math::parse(t).expect("a body"));
+		let first = [1.0, 1.0];
+		let rules = [
+			Rule {
+				name: "u1",
+				body: &bodies[0],
+				initial: &first,
+				range: [1, 99, 1],
+			},
+			Rule {
+				name: "u2",
+				body: &bodies[1],
+				initial: &[],
+				range: [2, 99, 1],
+			},
+		];
+		let all = Sequences::new(&rules, &NoEnvironment, AngleMode::Radian);
+		let pair = |x: &str, y: &str| [x.to_owned(), y.to_owned()];
+		let want = [(3.0, (2.0, 1.5)), (5.0, (5.0, 2.5))];
+		assert_eq!(all.pairs(&pair("U1", "u2"), [1, 5, 2]), want);
+		assert_eq!(all.pairs(&pair("u1", "u3"), [1, 5, 1]), []);
+		assert!(
+			all.pairs(&pair("u1", "u2"), [-1_000_000_000, 1_000_000_000, 1])
+				.is_empty()
+		);
 	}
 
 	#[test]

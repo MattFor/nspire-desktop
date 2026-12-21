@@ -242,7 +242,16 @@ impl GraphsView {
 				n => start.y.get(n - 1).copied().unwrap_or(f64::NAN),
 			};
 			let name = format!("y{}_{}", s.axes[1], s.start + 1);
-			let label = MathView::new(nspire_math::parse(&name).ok().as_ref());
+			let part = |axis: usize| MathNode::Symbol(format!("y{axis}_{}", s.start + 1));
+			// Custom axes: `(y1_1,y2_1)`.
+			let shown = match s.axes {
+				[0, y] => part(y),
+				[x, y] => MathNode::Call {
+					name: String::new(),
+					args: vec![part(x), part(y)],
+				},
+			};
+			let label = MathView::new(Some(&shown));
 			let rgb = super::COLOURS
 				.iter()
 				.find(|c| c.1 == s.colour)

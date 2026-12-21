@@ -177,13 +177,29 @@ impl Geometry {
 		out
 	}
 
+	/// The points, lines and sequences Analyze Conics put on graphs: the Graphs view keeps and draws them.
+	fn of_conics(&self) -> std::collections::HashSet<u32> {
+		let mut out = std::collections::HashSet::new();
+		for o in &self.objects {
+			let made = o.constructor.starts_with("conic_") && o.constructor != "conic_5p";
+			let part = matches!(o.constructor.as_str(), "obj_seq" | "vx_subl")
+				&& o.parents.first().is_some_and(|p| out.contains(p));
+			if made || part {
+				out.insert(o.id);
+			}
+		}
+		out
+	}
+
 	/// The value of every live coordinate (`coord_p`) by its number's id, none where its point has no place now.
 	/// Those of Analyze Graph's points stay as found.
 	pub(super) fn coordinates(&self, by_ti: &HashMap<u32, &Shape>) -> HashMap<u32, Option<f64>> {
+		let conics = self.of_conics();
 		let class: HashMap<u32, &str> = self
 			.objects
 			.iter()
 			.filter(|o| o.class == "point" && !matches!(o.constructor.as_str(), "pgrng" | "pggrng"))
+			.filter(|o| !conics.contains(&o.id))
 			.map(|o| (o.id, o.constructor.as_str()))
 			.collect();
 		self.objects
@@ -267,7 +283,7 @@ impl Geometry {
 	/// Graph found with its texts. The rest of a page's construction is the figure drawn over them. Without axes on
 	/// the page, everything built on them too: Plane Geometry shows only what lies on the page itself.
 	pub fn of_graphs(&self) -> std::collections::HashSet<u32> {
-		let mut out = std::collections::HashSet::new();
+		let mut out = self.of_conics();
 		let plane = !self.graphing && !self.analytic;
 		for o in &self.objects {
 			// A text or number is where its object is, also when the axes give it its place.

@@ -2,8 +2,8 @@
 //! (`conic_foci` on the graph), not only where it is, so they follow their graph.
 
 use super::{
-	Error, Ns, Page, append, by_id, coordinate_text, fields, free_ids, graph_id, id_of, invalid, object, objs_mut,
-	parents, parse_number, ti_number,
+	Error, Ns, Page, append, by_id, coordinate_text, coordinates_xml, fields, free_ids, graph_id, id_of, invalid,
+	object, objs_mut, parents, parse_number, ti_number,
 };
 use crate::xml::Element;
 use std::collections::HashMap;
@@ -75,7 +75,7 @@ pub struct ConicMark {
 	pub value: Option<(f64, [f64; 2])>,
 }
 
-/// The colour of its points and lines.
+/// The colour of its lines and of a radius's ends.
 const COLOUR: &str = "3355647";
 
 pub(super) fn conics_of(objs: &Element, ns: &Ns, page: &Page, graphs: &[&str]) -> Vec<ConicMark> {
@@ -155,10 +155,39 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 	let first = free_ids(
 		objs,
 		ns,
-		1 + 3 * mark.points.len().max(mark.equations.len()).max(2) as u32,
+		1 + 4 * mark.points.len().max(mark.equations.len()).max(2) as u32,
 	)?;
 	let mut out = String::new();
 	let mut next = first;
+	// The points of these three are black with their coordinates; TI keeps two in a sequence, an unused one empty.
+	let found = |id: u32, head: String, at: Option<[f64; 2]>| {
+		let [x, y] = at.map_or([0.0; 2], |at| page.to_page(at)).map(ti_number);
+		let mut look = fields(
+			p,
+			&[("x", &x), ("y", &y), ("acol", "65536"), ("adst", "0"), ("ansy", "0")],
+		);
+		look += &fields(p, &[("asho", "1"), ("aloc", "0"), ("lbl", ""), ("stat", "0")]);
+		let ids = [id, id + 1, id + 2, id + 3];
+		object(p, "point", id, &(head + &look)) + &coordinates_xml(p, ids, at, &page.win, page.s)
+	};
+	if matches!(mark.part, ConicPart::Center | ConicPart::Vertices | ConicPart::Foci) {
+		if mark.points.is_empty() {
+			return Err(invalid("no such point"));
+		}
+		let par = |id: u32| format!("<{p}:par>{id} </{p}:par>");
+		if mark.part == ConicPart::Center {
+			out += &found(first, par(on) + &made(""), mark.points.first().copied());
+		} else {
+			let all = par(on) + &made("") + &fields(p, &[("lbl", ""), ("stat", "16")]);
+			out += &object(p, "sequence", first, &all);
+			for i in 0..2 {
+				let nth = format!("<{p}:obj_seq><{p}:i>{i}</{p}:i></{p}:obj_seq>");
+				let at = mark.points.get(i as usize).copied();
+				out += &found(first + 1 + 4 * i, par(first) + &nth, at);
+			}
+		}
+		return append(objs, ns, &out);
+	}
 	let mut add = |tag: &str, inner: String| {
 		let id = next;
 		next += 1;
@@ -211,16 +240,6 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 	let nth = |i: usize| format!("<{p}:obj_seq><{p}:i>{i}</{p}:i></{p}:obj_seq>");
 	let sequence = par(&[on]) + &made("") + &fields(p, &[("lbl", ""), ("stat", "16")]);
 	match mark.part {
-		ConicPart::Center => {
-			let at = *mark.points.first().ok_or_else(|| invalid("no centre"))?;
-			add("point", point(par(&[on]) + &made(""), at));
-		}
-		ConicPart::Vertices | ConicPart::Foci => {
-			let all = add("sequence", sequence);
-			for (i, at) in mark.points.iter().enumerate() {
-				add("point", point(par(&[all]) + &nth(i), *at));
-			}
-		}
 		ConicPart::LatusRectum => {
 			let all = add("sequence", sequence);
 			for i in 0..mark.points.len() / 2 {
@@ -241,7 +260,7 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 				);
 			}
 		}
-		ConicPart::Radius | ConicPart::Eccentricity => {
+		_ => {
 			let (value, at) = mark.value.ok_or_else(|| invalid("no value"))?;
 			let (made_by, parents) = if mark.part == ConicPart::Radius {
 				let u = *mark.points.first().ok_or_else(|| invalid("no radius"))?;

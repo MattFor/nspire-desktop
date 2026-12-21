@@ -2294,7 +2294,8 @@ Observed on 2026-12-21 (`_study/graphs/s9/`). Strings: `[str: phoenix/geog]`.
 - The graph is a dot per term in the graph's colour. The dot of each initial term is green.
 - Trace goes from term to term and shows `u1: ( 3 , 4.75 ), n= 3`.
 - `Custom` has the rows `p1` `x←`, `y←` and `1≤n≤99 nstep=1`. Each field takes only a sequence name, `u1` or
-  `u1(n)`; all else gives `Invalid input.` and an example.
+  `u1(n)`; all else gives `Invalid input.` and an example. The page shows a dot per n at (`u1(n)`, `u2(n)`) and the
+  label `p1:(u1(n),u2(n))`. The sequences need not be on the page yet. The colour counts the Custom plots alone.
 
 **Equation Templates [TI].** The entry line shows the box, `e1`, a small picture and the equation with a dotted box
 for each number. Tab goes through the boxes in the order of the equation (ellipse: h, a, k, b). `a` = 0 in a fraction
@@ -2311,12 +2312,17 @@ gives `Error` / `Denominator cannot be zero`. The label is the equation without 
 - A page has one system: the next `Diff Eq` shows `d2:` `y2'=` with the same x₀. Enter without its y₀ gives `Error` /
   `Wrong number of initial conditions`.
 - `...` opens `Differential Equation`. Its fields are `Solution Method` (Euler, Runge-Kutta), `Iterations Between
-  Plot Step`, `Field` (None, Slope, Direction), `Axes` (Default (x and y), Custom), `Plot Start`, `Plot End`,
-  `Plot Step` and `Field Resolution`. Return is OK. This app computes with TI's methods but keeps no solution
-  variables (`de1.x_01`).
+  Plot Step`, `Field` (None, Slope, Direction), `Axes` (Default (x and y), Custom), `x←`, `y←`, `Plot Start`,
+  `Plot End`, `Plot Step` and `Field Resolution`. Return is OK. This app computes with TI's methods but keeps no
+  solution variables (`de1.x_01`).
+- Runge-Kutta has `Error Tolerance` in the place of the iterations. `x←` and `y←` are grey without custom axes, and
+  `Axes` too for one equation. Custom starts with y1 and y2; the label of a solution is then `(y1_1,y2_1)`.
+- Trace shows `y1_1: ( 0 , 1 ), x= 0`.
+- TI's add button opens `Edit Initial Conditions`, four rows of x₀ and y1₀. This app adds a row to the entry instead.
 
 **Analyze Conics [TI].** The pointer on a conic shows it thick with `equation plot e1` beside it. A click puts the
-item's parts on the page; a click on nothing does nothing. Asymptotes are blue lines with their equations
+item's parts on the page; a click on nothing does nothing. Centre, vertices and foci are black points with their
+coordinates, and show under the pointer before the click. Asymptotes are blue lines with their equations
 (`y=−1/2*x`). For `Radius` the click sets where the radius ends. The value follows the pointer in grey until a second
 click or Enter places it.
 

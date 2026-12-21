@@ -108,7 +108,10 @@ pub const MENU: &[Item] = &[
 			Insert("Parametric", "parametric"),
 			Insert("Polar", "polar"),
 			Insert("Scatter Plot", "scatter-plot"),
-			Sub("Sequence", &[Insert("Sequence", "sequence"), Off("Custom")]),
+			Sub(
+				"Sequence",
+				&[Insert("Sequence", "sequence"), Insert("Custom", "sequence-custom")],
+			),
 			Insert("Diff Eq", "diff-eq"),
 		],
 	),

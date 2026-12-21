@@ -40,28 +40,37 @@ pub struct Sequence {
 	pub id: Option<u32>,
 	/// Where its label hangs: `[n, dx, dy]`, the term and the offset in page units from its dot.
 	pub label: Option<[f64; 3]>,
+	/// Custom, `p1`: the sequences its dots take x and y from; it has no body of its own.
+	pub pair: Option<[String; 2]>,
 }
 
 pub(super) fn sequences_of(objs: &Element, ns: &Ns) -> Vec<Sequence> {
 	let labels = by_parent(objs, ns, "label");
 	objs.elements()
-		.filter(|g| ns.is(g, "graphseq"))
+		.filter(|g| ns.is(g, "graphseq") || ns.is(g, "graphphs"))
 		.filter_map(|g| {
 			let text = |k: &str| ns.text(g, k).map(|t| t.trim().to_owned());
-			let e = ns.child(g, "graphseq_e")?;
+			let custom = ns.is(g, "graphphs");
+			let e = ns.child(g, if custom { "graphphs_e" } else { "graphseq_e" })?;
 			let whole = |k: &str| {
 				let v = ns.text(e, k).and_then(|t| parse_number(&t))?;
 				(v.fract() == 0.0 && v.abs() < 1e15).then_some(v as i64)
 			};
 			let initial = ns.text(e, "inis").unwrap_or_default();
 			let label = id_of(g, ns).and_then(|id| labels.get(&id)).and_then(|l| {
-				let at = ns.child(l, "lbl_gseq")?;
+				let at = ns.child(l, if custom { "lbl_gphs" } else { "lbl_gseq" })?;
 				let v = |k| ns.text(at, k).and_then(|t| parse_number(&t));
 				Some([v("n")?, v("dx")?, v("dy")?])
 			});
+			let expr = || text("orgs").filter(|t| !t.is_empty()).or_else(|| text("exp1"));
 			Some(Sequence {
-				name: text("pre1")?,
-				expr: text("orgs").filter(|t| !t.is_empty()).or_else(|| text("exp1"))?,
+				name: text(if custom { "pnam" } else { "pre1" })?,
+				expr: if custom { String::new() } else { expr()? },
+				pair: if custom {
+					Some([text("pre1")?, text("pre2")?])
+				} else {
+					None
+				},
 				initial: split_terms(&initial),
 				range: [whole("nmin")?, whole("nmax")?, whole("step")?],
 				colour: text("alco").and_then(|c| c.parse().ok()).unwrap_or(COLOURS[0].1),
@@ -91,6 +100,159 @@ pub(super) struct Typed<'a> {
 	pub range: [i64; 3],
 }
 
+/// `name` is `letter` and a slot from 1 to 99.
+fn check_name(name: &str, letter: char) -> Result<(), Error> {
+	let slot = name
+		.to_lowercase()
+		.strip_prefix(letter)
+		.and_then(|n| n.parse::<u32>().ok());
+	match slot.filter(|n| (1..=99).contains(n)) {
+		Some(_) => Ok(()),
+		None => Err(invalid(format!("{name:?} is not a sequence name"))),
+	}
+}
+
+fn check_terms([first, last, step]: [i64; 3]) -> Result<(), Error> {
+	if first > last || step < 1 || [first, last, step].iter().any(|v| v.abs() > 1_000_000_000) {
+		return Err(invalid("Invalid value(s)."));
+	}
+	Ok(())
+}
+
+/// Defines Custom plot `name`: a dot per n at a term of each sequence in `pair`. TI keeps no variable for it.
+pub(super) fn set_custom(
+	w: &mut Element,
+	ns: &Ns,
+	name: &str,
+	pair: &[String; 2],
+	range: [i64; 3],
+) -> Result<(), Error> {
+	check_name(name, 'p')?;
+	pair.iter().try_for_each(|u| check_name(u, 'u'))?;
+	check_terms(range)?;
+	let g = read(w, ns);
+	let p = ns.prefix();
+	let [x, y] = pair;
+	let [first, last, step] = range;
+	let numbers = [
+		("step", step.to_string()),
+		("nmpt", ((last - first) / step + 2).to_string()),
+		("nmin", ti_number(first as f64)),
+		("nmax", ti_number(last as f64)),
+	];
+	let shown = format!("{name}:({x}(n),{y}(n))");
+	let objs = objs_mut(w, ns)?;
+	if let Some(s) = g.sequences.iter().find(|s| sym::same_name(&s.name, name)) {
+		let gid = s.id.ok_or_else(|| structure("graphphs"))?;
+		let system = object_mut(objs, ns, gid).and_then(|g| parents(g, ns).get(1).copied());
+		let bodies = system
+			.and_then(|s| object_mut(objs, ns, s))
+			.map(|s| parents(s, ns))
+			.unwrap_or_default();
+		for (id, u) in bodies.iter().zip(pair) {
+			if let Some(e) = object_mut(objs, ns, *id) {
+				set_text(e, ns, "expr", &format!("{u}(n)"));
+				set_text(e, ns, "relv", &format!("{u}(n)"));
+				set_text(e, ns, "lbl", u);
+			}
+		}
+		let hung = by_parent(objs, ns, "label").get(&gid).and_then(|l| id_of(l, ns));
+		let graph = object_mut(objs, ns, gid).ok_or_else(|| structure("graphphs"))?;
+		set_text(graph, ns, "pre1", x);
+		set_text(graph, ns, "pre2", y);
+		if let Some(e) = child_mut(graph, ns, "graphphs_e") {
+			for (k, v) in &numbers {
+				set_text(e, ns, k, v);
+			}
+		}
+		if let Some(l) = hung.and_then(|l| object_mut(objs, ns, l)) {
+			set_text(l, ns, "chrs", &format!("1 1 3 0 0 0 {shown}\n"));
+		}
+		return Ok(());
+	}
+	let colour = COLOURS[g.sequences.iter().filter(|s| s.pair.is_some()).count() % COLOURS.len()].1;
+	let id = free_ids(objs, ns, 5)?;
+	let mut body = String::new();
+	for (i, u) in pair.iter().enumerate() {
+		let term = format!("{u}(n)");
+		body += &object(
+			p,
+			"expression",
+			id + i as u32,
+			&(format!("<{p}:r_expr></{p}:r_expr>")
+				+ &fields(
+					p,
+					&[
+						("expr", &term),
+						("prms", "n"),
+						("xtpe", "1"),
+						("acol", "65536"),
+						("relv", &term),
+						("lbl", u),
+						("stat", "73744"),
+					],
+				)),
+		);
+	}
+	body += &object(
+		p,
+		"systexpression",
+		id + 2,
+		&(format!("<{p}:par>{} {} </{p}:par><{p}:r_systexpr></{p}:r_systexpr>", id, id + 1)
+			+ &fields(p, &[("lbl", name), ("stat", "16")])),
+	);
+	let numbers: Vec<(&str, &str)> = numbers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+	body += &object(
+		p,
+		"graphphs",
+		id + 3,
+		&(format!(
+			"<{p}:par>1 {} </{p}:par><{p}:graphphs_e>{}</{p}:graphphs_e>",
+			id + 2,
+			fields(p, &numbers)
+		) + &fields(
+			p,
+			&[
+				("pre1", x),
+				("pre2", y),
+				("pvar", "n"),
+				("pnam", name),
+				("alco", &colour.to_string()),
+				("apst", "0"),
+				("apth", "0"),
+				("asho", "1"),
+				("adst", "0"),
+				("ansy", "0"),
+				("adcn", "0"),
+				("asqm", "3"),
+				("lbl", ""),
+				("stat", "0"),
+			],
+		)),
+	);
+	// TI leaves the label at 0,0 until it has worked the first dot out.
+	body += &LabelObject {
+		id: id + 4,
+		on: id + 3,
+		constructor: ("lbl_gphs", &[("n", &ti_number(first as f64)), ("dx", "0"), ("dy", "0")]),
+		text: &shown,
+		at: [0.0; 2],
+		size: [shown.chars().count() as f64 * 0.661, 2.415_094_339_622_6],
+		colour,
+		stat: "16",
+	}
+	.xml(p);
+	append(objs, ns, &body)?;
+	let tool = child_mut(w, ns, "fig")
+		.and_then(|f| child_mut(f, ns, "tool"))
+		.and_then(|t| child_mut(t, ns, "ToolCustomGrapher"));
+	if let Some(tool) = tool {
+		let history = format!("{}*{name}*", ns.text(tool, "phhs").unwrap_or_default());
+		set_child_text(tool, ns, "phhs", &history, &["vis"]);
+	}
+	Ok(())
+}
+
 /// Defines a sequence: a new plot in the next colour, or new bodies for an existing one; its variables follow.
 pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed: Typed) -> Result<(), Error> {
 	let Typed {
@@ -99,13 +261,8 @@ pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed:
 		initial,
 		range: [first, last, step],
 	} = typed;
-	let numbered = name.strip_prefix(['u', 'U']).and_then(|n| n.parse::<u32>().ok());
-	if !numbered.is_some_and(|n| (1..=99).contains(&n)) {
-		return Err(invalid(format!("{name:?} is not a sequence name")));
-	}
-	if first > last || step < 1 || [first, last, step].iter().any(|v| v.abs() > 1_000_000_000) {
-		return Err(invalid("Invalid value(s)."));
-	}
+	check_name(name, 'u')?;
+	check_terms([first, last, step])?;
 	let linear = nspire_math::to_linear(&expr);
 	let stored = stored_bodies(vec![expr])?.remove(0).1;
 	let terms: Vec<String> = initial.iter().map(nspire_math::to_linear).collect();
@@ -172,7 +329,7 @@ pub(super) fn set_sequence(root: &mut Element, path: [usize; 2], ns: &Ns, typed:
 			(s.name.clone(), rgb)
 		}
 		None => {
-			let (sym_colour, colour) = COLOURS[g.sequences.len() % COLOURS.len()];
+			let (sym_colour, colour) = COLOURS[g.sequences.iter().filter(|s| s.pair.is_none()).count() % COLOURS.len()];
 			let objs = objs_mut(w, ns)?;
 			let eid = free_ids(objs, ns, 3 + values.len() as u32)?;
 			let mut body = new_objects(ns.prefix(), eid, colour, (name, &stored), &numbers, (&label, at));

@@ -44,9 +44,15 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 	c.h.pump(300);
 	// The top of the ellipse: every item it has, in the menu's order.
 	for (n, (item, shown)) in [
-		("conic-center", "Center (1, 0)"),
-		("conic-vertices", "Vertices (\u{2212}3, 0) (5, 0)"),
-		("conic-foci", "Foci (\u{2212}2.4641, 0) (4.4641, 0)"),
+		("conic-center", "Center (1, 0) label (1, 0)"),
+		(
+			"conic-vertices",
+			"Vertices (\u{2212}3, 0) (5, 0) label (\u{2212}3, 0) label (5, 0)",
+		),
+		(
+			"conic-foci",
+			"Foci (\u{2212}2.4641, 0) (4.4641, 0) label (\u{2212}2.464, 0) label (4.464, 0)",
+		),
 		("conic-axes", "Axes y=0 x=1"),
 		("conic-directrix", "Directrix x=\u{2212}3.619 x=5.619"),
 		(
@@ -61,6 +67,7 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 		view()?.click_at(1.0, 2.0);
 		c.wait(item, || texts().len() == n + 1)
 			.map_err(|e| format!("{e}: {:?}", texts()))?;
+		c.h.pump(100);
 		let got = texts().pop().unwrap_or_default();
 		check(got == shown, || format!("{item}: {got}"))?;
 	}
@@ -101,7 +108,8 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 	view()?.reload();
 	c.wait("the parts follow", || {
 		let t = texts();
-		t.first().is_some_and(|t| t == "Center (1, 1)") && t.last().is_some_and(|t| t == "Eccentricity 0.8")
+		t.first().is_some_and(|t| t == "Center (1, 1) label (1, 1)")
+			&& t.last().is_some_and(|t| t == "Eccentricity 0.8")
 	})
 	.map_err(|e| format!("{e}: {:?}", texts()))?;
 	// Saved as TI makes them.
