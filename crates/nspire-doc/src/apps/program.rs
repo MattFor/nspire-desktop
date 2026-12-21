@@ -89,21 +89,33 @@ fn find_node<'e>(e: &'e Element, pred: &dyn Fn(&Element) -> bool) -> Option<&'e 
 }
 
 /// The linear text of an editor row. TI's editor keeps exponents as `0power` templates; they read back as TI
-/// writes them in linear text: `x^2`, `10^(−n)`.
+/// writes them in linear text: `x^2`, `10^(−n)`. A string is a `0mline` template, whose text holds a quote as it is.
 fn text_of(e: &Element) -> String {
+	linear(e, false)
+}
+
+/// The text of a row; `raw` keeps the parentheses of every exponent template (`x^(2)`).
+fn linear(e: &Element, raw: bool) -> String {
 	let mut s = String::new();
 	for c in &e.children {
 		match c {
 			Node::Element(p) if named(p, "0power") => {
-				let exp = p.elements().find(|r| named(r, "0el")).map(text_of).unwrap_or_default();
-				if simple_exponent(&exp) {
+				let exp = p
+					.elements()
+					.find(|r| named(r, "0el"))
+					.map_or_else(String::new, |r| linear(r, raw));
+				if !raw && simple_exponent(&exp) {
 					s.push('^');
 					s.push_str(&exp);
 				} else {
 					s.push_str(&format!("^({exp})"));
 				}
 			}
-			Node::Element(c) => s.push_str(&text_of(c)),
+			Node::Element(m) if named(m, "0mline") => {
+				let text: String = m.elements().map(|r| linear(r, raw)).collect();
+				s.push_str(&format!("\"{}\"", text.replace('"', "\"\"")));
+			}
+			Node::Element(c) => s.push_str(&linear(c, raw)),
 			Node::Text(t) => s.push_str(&unescape_r2d(&crate::xml::unescape(t))),
 			Node::CData(t) => s.push_str(t),
 		}
@@ -116,21 +128,29 @@ fn simple_exponent(exp: &str) -> bool {
 	!exp.is_empty() && exp.chars().all(|c| c.is_alphanumeric() || c == '.' || c == '_')
 }
 
-/// One editor row for a line of text. A `^` outside strings becomes a `0power` template, as TI's editor stores it:
-/// a caret in a text leaf is not an operator there, and TI then takes the editor for another program than the
-/// stored one.
+/// One editor row for a line of text. A `^` outside strings becomes a `0power` template and a string a `0mline`
+/// template, as TI's editor stores them. A caret in a text leaf is not an operator there. A quote in one is a
+/// character of the text: TI's next store makes `""*a*""` of `"a"`.
 fn row(line: &str) -> String {
 	let chars: Vec<char> = line.chars().collect();
 	let mut out = String::from("<node name=\"0el\">");
 	let mut text = String::new();
-	let (mut i, mut in_string) = (0, false);
+	let mut i = 0;
 	while i < chars.len() {
 		let c = chars[i];
-		if c == '"' {
-			in_string = !in_string;
+		if c == '"'
+			&& let Some((string, next)) = string(&chars, i + 1)
+		{
+			out.push_str(&text_leaf(&text, ""));
+			text.clear();
+			out.push_str(&format!(
+				"<node name=\"0mline\">&quot;<node name=\"0el\">{}</node>&quot;</node>",
+				text_leaf(&string, "")
+			));
+			i = next;
+			continue;
 		}
 		if c == '^'
-			&& !in_string
 			&& let Some((exp, next)) = exponent(&chars, i + 1)
 		{
 			out.push_str(&text_leaf(&text, ""));
@@ -145,6 +165,22 @@ fn row(line: &str) -> String {
 	out.push_str(&text_leaf(&text, ""));
 	out.push_str("</node>");
 	out
+}
+
+/// The text of a string from after its opening quote at `start`, and the index after its closing quote; `""` is a
+/// quote in the text. None without a closing quote.
+fn string(chars: &[char], start: usize) -> Option<(String, usize)> {
+	let mut text = String::new();
+	let mut i = start;
+	loop {
+		match (chars.get(i)?, chars.get(i + 1)) {
+			('"', Some('"')) => i += 1,
+			('"', _) => return Some((text, i + 1)),
+			_ => {}
+		}
+		text.push(chars[i]);
+		i += 1;
+	}
 }
 
 /// The exponent after a `^` at `start`: a parenthesised group (without its parentheses) or a signed name or
@@ -182,13 +218,7 @@ fn exponent(chars: &[char], start: usize) -> Option<(String, usize)> {
 
 /// A line as the text of its editor row, template punctuation included (`x^2` → `x^(2)`).
 fn raw_line(line: &str) -> String {
-	parse_inner(&row(line), "row")
-		.map(|d| {
-			let mut s = String::new();
-			super::deep_text(&d.root, &mut s);
-			unescape_r2d(&s)
-		})
-		.unwrap_or_else(|_| line.to_owned())
+	parse_inner(&row(line), "row").map_or_else(|_| line.to_owned(), |d| linear(&d.root, true))
 }
 
 fn text_leaf(text: &str, attrs: &str) -> String {
@@ -447,6 +477,24 @@ mod tests {
 				.1,
 			body
 		);
+	}
+
+	/// The tree TI 6.3 wrote for a string with a quote in it, formatting left out (oracle).
+	#[test]
+	fn strings_are_templates() {
+		let ti = r#"<node name="0el"><leaf name="0text">Disp </leaf><node name="0mline">&quot;<node name="0el"><leaf name="0text">hi there&quot;,a=2</leaf></node>&quot;</node><leaf name="0text"/></node>"#;
+		assert_eq!(row(r#"Disp "hi there"",a=2""#), ti);
+		assert_eq!(raw_line(r#"Disp "hi there"",a=2""#), r#"Disp "hi there"",a=2""#);
+		let lines = [
+			r#"Disp "k=",x,"a^b""#,
+			r#"s:="":t:="""""#,
+			r#"If s="lib\f(1)":x^2→y"#,
+			r#"Disp "not closed"#,
+		]
+		.map(String::from);
+		let tree = editor_tree("p", None, BlockKind::Prgm, "", &lines);
+		assert_eq!(tree.matches("0mline").count(), 5);
+		assert_eq!(from_editor(&tree).unwrap().1, lines);
 	}
 
 	/// The forms TI 6.3 wrote for a program typed as `Disp i^2+1` and stored (oracle).

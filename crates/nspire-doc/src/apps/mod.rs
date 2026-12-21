@@ -310,17 +310,6 @@ pub(crate) fn read(doc: &Document, w: &Element) -> Result<App, Error> {
 	})
 }
 
-/// The text content of an element and all its descendants, decoded.
-pub(crate) fn deep_text(e: &Element, out: &mut String) {
-	for c in &e.children {
-		match c {
-			crate::xml::Node::Text(t) => out.push_str(&crate::xml::unescape(t)),
-			crate::xml::Node::CData(t) => out.push_str(t),
-			crate::xml::Node::Element(c) => deep_text(c, out),
-		}
-	}
-}
-
 /// Sets the text of child `local` of `e`, creating it after the last of `after` that exists (else first).
 pub(crate) fn set_child_text(e: &mut Element, ns: &Ns, local: &str, text: &str, after: &[&str]) {
 	if let Some((i, _)) = ns.find(e, local) {
