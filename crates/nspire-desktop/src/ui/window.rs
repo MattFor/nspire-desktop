@@ -447,6 +447,21 @@ fn fit_screens((width, height): (i32, i32), screens: &[(i32, i32)]) -> (i32, i32
 		.fold((width, height), |(w, h), &(sw, sh)| (w.min(sw), h.min(sh - 64)))
 }
 
+/// How far left of the pointer a drag of `p` puts the divider: GTK before 4.18 counts the 6 pixels beside a narrow
+/// handle, where it can be grabbed too, as part of the handle.
+fn drag_error(p: &gtk::Paned) -> i32 {
+	let dragged = p
+		.observe_controllers()
+		.iter::<glib::Object>()
+		.flatten()
+		.any(|c| c.downcast_ref::<gtk::GestureDrag>().is_some_and(|g| g.is_active()));
+	if dragged && (gtk::major_version(), gtk::minor_version()) < (4, 18) {
+		6
+	} else {
+		0
+	}
+}
+
 fn place_text(w: &Window, p: &Place) -> String {
 	match p {
 		Place::Computer(path) => path.display().to_string(),
@@ -2244,7 +2259,7 @@ impl Window {
 				// Moved by the user: a resize of the window changes the largest position too, and `place_sidebar`
 				// sets the width it wants.
 				if p.max_position() == largest.get() && p.position() != w.wanted_sidebar() {
-					w.sidebar_width.set(p.position());
+					w.sidebar_width.set(p.position() + drag_error(p));
 					w.place_sidebar();
 				}
 			}

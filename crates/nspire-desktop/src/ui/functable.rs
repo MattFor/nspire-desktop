@@ -956,7 +956,7 @@ impl TableView {
 		pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
 		pop.connect_closed(|p| {
 			let p = p.clone();
-			glib::idle_add_local_once(move || p.unparent());
+			glib::idle_add_local_once(move || super::take_off(&p));
 		});
 		pop.popup();
 	}

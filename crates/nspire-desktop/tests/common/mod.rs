@@ -238,6 +238,9 @@ fn run_child(name: &str, wrap: &[String], env: &[(&str, String)], log: Option<&s
 		("XDG_CACHE_HOME", home.join(".cache")),
 		("XDG_RUNTIME_DIR", home.join("runtime")),
 	];
+	// Without these, each test bus starts four processes of the desktop (gvfs), which watch folders and drives; the
+	// system limits such watches per user.
+	let own_files = [("GIO_USE_VFS", "local"), ("GIO_USE_VOLUME_MONITOR", "unix")];
 	let mut dbus = Command::new("dbus-daemon")
 		.args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
 		.envs(private.iter().map(|(k, v)| (k, v)))
@@ -284,6 +287,7 @@ fn run_child(name: &str, wrap: &[String], env: &[(&str, String)], log: Option<&s
 		.env_remove("WAYLAND_DISPLAY")
 		// GTK's own words ("Ctrl", "Cancel") stay English; numbers follow the caller's locale, as for a user.
 		.env("LANGUAGE", "en")
+		.envs(own_files)
 		.env("GDK_BACKEND", "x11")
 		.env("GSK_RENDERER", "cairo")
 		.env("GTK_A11Y", "test")

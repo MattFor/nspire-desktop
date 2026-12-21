@@ -1167,9 +1167,7 @@ impl DataStatsView {
 				if open.borrow().as_ref() == Some(&p) {
 					open.borrow_mut().take();
 				}
-				if p.parent().is_some() {
-					p.unparent();
-				}
+				super::take_off(&p);
 			});
 		});
 		{

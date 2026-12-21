@@ -192,6 +192,13 @@ fn hold_focus(win: &gtk::Window) {
 	});
 }
 
+/// Take a closed popover off its parent. Insensitive, it gives up the pointer first: GTK 4.14 crashes when it
+/// lays out the window while the pointer still counts as inside a popover that is off its parent but not yet gone.
+fn take_off(pop: &impl IsA<gtk::Widget>) {
+	pop.set_sensitive(false);
+	pop.unparent();
+}
+
 /// Open `menu` at `(x, y)` of `parent`, as a right click does.
 fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 	let pop = gtk::PopoverMenu::from_model(Some(menu));
@@ -203,7 +210,7 @@ fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 	pop.connect_closed(move |p| {
 		let (p, parent) = (p.clone(), parent.clone());
 		glib::idle_add_local_once(move || {
-			p.unparent();
+			take_off(&p);
 			drop(parent);
 		});
 	});
