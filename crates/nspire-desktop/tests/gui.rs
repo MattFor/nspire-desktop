@@ -259,8 +259,18 @@ impl Ctx<'_> {
 		self.sim.borrow().clone()
 	}
 
+	/// Waits until `cond` holds, and then until the open page has its first layout: before it a page has no size,
+	/// and every place in it the same window coordinates.
 	fn wait(&self, what: &str, cond: impl FnMut() -> bool) -> Result<(), String> {
-		self.h.wait(what, 20, cond)
+		self.h.wait(what, 20, cond)?;
+		let laid_out = || {
+			let tab = self.w.current_tab();
+			tab.is_none_or(|t| !t.content.is_mapped() || t.content.height() > 0)
+		};
+		if laid_out() {
+			return Ok(());
+		}
+		self.h.wait("the layout of the page", 20, laid_out)
 	}
 
 	fn go(&self, pane: &Pane, loc: Location) -> Result<(), String> {
@@ -4306,7 +4316,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 }
 
 /// Writes `bytes` to the test folder and opens them; the CPU time the GTK thread took until `ready` holds and the
-/// page is laid out. Before its first layout a page has no size, and every place in it the same window coordinates.
+/// page is laid out.
 fn open_timed(c: &Ctx, name: &str, bytes: &[u8], ready: impl Fn(&DocTab) -> bool) -> Result<Duration, String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
