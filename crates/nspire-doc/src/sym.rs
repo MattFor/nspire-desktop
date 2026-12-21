@@ -137,6 +137,13 @@ impl Variable {
 			_ => None,
 		}
 	}
+
+	/// The lines the Program Editor shows for a function or program. A function without a block, `f(x)=x+1`,
+	/// returns its expression there.
+	pub fn editor_lines(&self) -> Option<Vec<String>> {
+		self.body_lines()
+			.or_else(|| (self.kind == VarKind::Function).then(|| vec![format!("Return {}", self.value)]))
+	}
 }
 
 /// The flag bits for a library access, keeping the other bits of `flags`.

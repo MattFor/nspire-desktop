@@ -40,6 +40,9 @@ pub enum ProgramEdit {
 	/// Stores the editor's definition: `pe:laststoredexpr` and the problem variable; clears the dirty mark.
 	/// Syntax checking belongs to the interpreter, before this edit.
 	Store,
+	/// Takes the stored definition into the editor (TI's Open): nothing is left to store, except for a function
+	/// that gets its block here.
+	Load,
 	/// Changes the library access (TI's Change Library Access); takes effect in `sym` at the next store.
 	SetAccess(Option<LibraryAccess>),
 	/// Renames the program in the editor; takes effect in `sym` at the next store.
@@ -309,20 +312,41 @@ pub(crate) fn new_widget(w: Element, ns: &Ns, name: &str, kind: BlockKind) -> Re
 pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: ProgramEdit) -> Result<(), Error> {
 	let w = root.element(&widget).ok_or_else(|| structure("Program Editor pane"))?;
 	let mut p = read(w, ns)?;
-	let mut store = false;
+	let previous = |name: &str| sym::read(root).into_iter().find(|v| sym::same_name(&v.name, name));
+	let (mut store, mut load) = (false, false);
 	match edit {
 		ProgramEdit::SetBody { params, body } => {
 			p.params = params;
 			p.body = body;
 		}
-		ProgramEdit::Store => store = true,
+		ProgramEdit::Store => {
+			if previous(&p.name).is_some_and(|v| v.is_locked()) {
+				return Err(invalid(format!("{} is locked", p.name)));
+			}
+			store = true;
+		}
+		ProgramEdit::Load => {
+			let v = previous(&p.name).ok_or_else(|| invalid(format!("{} is not stored", p.name)))?;
+			load = v.body_lines().is_some();
+			p.body = v
+				.editor_lines()
+				.ok_or_else(|| invalid(format!("{} is no program", p.name)))?;
+			p.access = v.access();
+			p.kind = if v.kind == VarKind::Function {
+				BlockKind::Func
+			} else {
+				BlockKind::Prgm
+			};
+			p.name = v.name;
+			p.params = v.params.unwrap_or_default();
+		}
 		ProgramEdit::SetAccess(a) => p.access = a,
 		ProgramEdit::Rename(n) => p.name = n,
 	}
 	check_program(&p.name, &p.params, &p.body)?;
 	let block = sym::block_value(p.kind, &p.body);
-	let previous = sym::read(root).into_iter().find(|v| sym::same_name(&v.name, &p.name));
 	if store {
+		let flags = previous(&p.name).map_or(0, |v| v.flags);
 		let var = Variable {
 			name: p.name.clone(),
 			kind: if p.kind == BlockKind::Func {
@@ -332,10 +356,11 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 			},
 			value: block.clone(),
 			params: Some(p.params.clone()),
-			flags: sym::with_access(previous.map_or(0, |v| v.flags), p.access),
+			flags: sym::with_access(flags, p.access),
 		};
 		sym::set(root, &var)?;
 	}
+	let stored = store || load;
 	let w = root
 		.element_mut(&widget)
 		.ok_or_else(|| structure("Program Editor pane"))?;
@@ -346,7 +371,7 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 		unreachable!("found as element")
 	};
 	let set = |data: &mut Element, k: &str, v: &str, after: &[&str]| set_child_text(data, ns, k, v, after);
-	set(data, "dirty", if store { "0" } else { "1" }, &[]);
+	set(data, "dirty", if stored { "0" } else { "1" }, &[]);
 	// TI writes no pe:visibility for a program outside libraries; an empty one makes it rename the program.
 	match p.access {
 		Some(a) => set(data, "visibility", visibility(Some(a)), &["dirty"]),
@@ -358,7 +383,7 @@ pub(crate) fn apply(root: &mut Element, widget: [usize; 2], ns: &Ns, edit: Progr
 	}
 	set(data, "name", &p.name, &["dirty", "visibility"]);
 	set(data, "type", kind_word(p.kind), &["name"]);
-	if store {
+	if stored {
 		// TI keeps the editor's own text here (`i^(2)`), the normal form in `sym` (`i^2`), and takes the editor
 		// for the stored program only while this text matches it (oracle, 6.3).
 		let raw: Vec<String> = p.body.iter().map(|l| raw_line(l)).collect();

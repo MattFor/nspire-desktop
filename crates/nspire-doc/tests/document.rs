@@ -1892,3 +1892,69 @@ fn lists_insert_column_keeps_data_with_few_columns() {
 	assert_eq!(cells(&doc), (3, 1), "Delete Column at A on a 4-column page");
 	doc.save().unwrap();
 }
+
+#[test]
+fn a_program_editor_opens_a_stored_program() {
+	use nspire_doc::sym::{FLAG_LOCKED, block_value};
+	let mut doc = Document::new(NewApp::Calculator);
+	let lines = ["Disp a^2".to_owned(), "Disp b".to_owned()];
+	for v in [
+		Variable {
+			params: Some("a,b".into()),
+			flags: FLAG_LIB_PUBLIC | FLAG_LOCKED,
+			..Variable::new("two", VarKind::Program, &block_value(BlockKind::Prgm, &lines))
+		},
+		Variable {
+			params: Some("x".into()),
+			..Variable::new("f", VarKind::Function, "x+1")
+		},
+	] {
+		doc.apply(Edit::SetVariable {
+			problem: 0,
+			variable: v,
+		})
+		.unwrap();
+	}
+	let mut open = |page: usize, name: &str| {
+		let at = PageId { problem: 0, page };
+		let app = NewApp::Program {
+			name: name.into(),
+			kind: BlockKind::Prgm,
+		};
+		doc.apply(Edit::AddPage { at, app: Some(app) }).unwrap();
+		let pane = PaneId {
+			problem: 0,
+			page,
+			pane: 0,
+		};
+		doc.apply(Edit::Program {
+			pane,
+			edit: ProgramEdit::Load,
+		})
+		.unwrap();
+		let Ok(App::Program(p)) = doc.pane(pane).unwrap().app() else {
+			panic!("a program")
+		};
+		(p, pane)
+	};
+	let (p, two) = open(1, "two");
+	assert_eq!(
+		(p.params.as_str(), p.body.as_slice(), p.dirty),
+		("a,b", &lines[..], false)
+	);
+	assert_eq!(p.access, Some(LibraryAccess::Public));
+	// A function without a block gets one, which is not stored yet.
+	let (p, _) = open(2, "f");
+	assert_eq!(
+		(p.kind, p.body, p.dirty),
+		(BlockKind::Func, vec!["Return x+1".into()], true)
+	);
+	// The editor of a locked program cannot store, and its variable stays as it was.
+	let before = doc.problem(0).unwrap().variable("two");
+	let refused = doc.apply(Edit::Program {
+		pane: two,
+		edit: ProgramEdit::Store,
+	});
+	assert!(refused.is_err());
+	assert_eq!(doc.problem(0).unwrap().variable("two"), before);
+}
