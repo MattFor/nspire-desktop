@@ -169,6 +169,9 @@ impl Worker {
 
 impl Drop for Worker {
 	fn drop(&mut self) {
+		// A question nobody read holds the sender of its answer, which the script waits for.
+		self.out.close();
+		while self.out.try_recv().is_ok() {}
 		let mut q = self.shared.lock();
 		q.stop = true;
 		if let Some(b) = &q.breaker {

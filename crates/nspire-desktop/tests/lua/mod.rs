@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gtk::gdk;
 use gtk::prelude::*;
+use nspire_desktop::lua::{Script, Size, Worker};
 use nspire_desktop::ui::scripteditor::{self, ScriptEditor};
 use nspire_doc::apps::{App, NewApp};
 use nspire_doc::sym::{VarKind, Variable};
@@ -773,6 +774,25 @@ function on.paint(gc) if cat then gc:drawImage(cat, 256, 60) end end
 	discard(c)
 }
 
+/// A script whose question nobody read stops with its page.
+fn lua_unread_question(c: &Ctx) -> Result<(), String> {
+	let script = Script {
+		source: "print(var.recall('a')) print(var.recall('b'))".into(),
+		api: "2.3".into(),
+		..Script::default()
+	};
+	let size = Size {
+		width: 318,
+		height: 212,
+		scale: 1.0,
+	};
+	let host = nspire_lua::locate_host().ok_or("no host")?;
+	let worker = Worker::spawn(host, script, size);
+	c.wait("a question", || worker.out.len() == 1)?;
+	drop(worker);
+	c.wait("hosts stopped", || hosts() == 0)
+}
+
 /// A script that fills the document with variables, and one that changes ten long text fields all the time, meet their
 /// limits: `var.store` fails, and the window stays free.
 fn lua_floods(c: &Ctx) -> Result<(), String> {
@@ -849,6 +869,7 @@ pub const TESTS: &[(&str, super::Test)] = &[
 	("lua_debugger", lua_debugger),
 	("lua_editor", lua_editor),
 	("lua_images", lua_images),
+	("lua_unread_question", lua_unread_question),
 	("lua_page", lua_page),
 	("lua_slow_scripts", lua_slow_scripts),
 	("lua_game", lua_game),
