@@ -4009,22 +4009,23 @@ fn editor_corpus(c: &Ctx) -> Result<(), String> {
 
 type Test = fn(&Ctx) -> Result<(), String>;
 
-fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
-	let docs = h.home.join("documents");
-	setup_files(&docs);
-	let backend = Arc::new(SimBackend::default());
-	let feed = Server::start().unwrap();
-	*backend.feed.lock().unwrap() = feed.url();
-	let w = nspire_desktop::ui::new_window(&h.app, backend.clone());
-	w.present();
-	let c = Ctx {
-		h,
-		w,
-		backend,
-		docs,
-		sim: std::cell::RefCell::new(new_sim()),
-		feed,
-	};
+/// Cases that start a new group; the ones after them share its app. The first group is a chain: each case uses the
+/// files, the handheld and the document that the ones before it left.
+const GROUP_STARTS: &[&str] = &[
+	"editor_calculator_menu",
+	"editor_lists",
+	"editor_program",
+	"editor_graphs",
+	"editor_datastats",
+	"editor_question",
+	"frame_dividers",
+	"frame_thumbnails",
+	"frame_cancel_inside_file",
+];
+
+/// Every case, in groups. A whole run gives each group an app, a display and a home of its own, so what a case finds
+/// depends on its group alone.
+fn groups() -> Vec<Vec<(&'static str, Test)>> {
 	let list: &[(&'static str, Test)] = &[
 		("startup_layout", startup_layout),
 		("sorting_and_filter", sorting_and_filter),
@@ -4155,8 +4156,55 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		("frame_cancel_inside_file", frame::frame_cancel_inside_file),
 		("frame_cancel_replacing", frame::frame_cancel_replacing),
 	];
+	let mut groups = vec![Vec::new()];
+	for case in list {
+		if GROUP_STARTS.contains(&case.0) {
+			groups.push(Vec::new());
+		}
+		groups.last_mut().unwrap().push(*case);
+	}
+	assert_eq!(
+		groups.len(),
+		GROUP_STARTS.len() + 1,
+		"GROUP_STARTS names a case that is gone"
+	);
+	groups.extend(
+		[
+			notes::TESTS,
+			geometry::TESTS,
+			hostile::TESTS,
+			kept::TESTS,
+			pyeditor::TESTS,
+			ux::TESTS,
+			// The last one closes the window.
+			&[
+				("watch_stream", watch_stream),
+				("close_with_unsaved_captures", close_with_unsaved_captures),
+			],
+		]
+		.map(<[_]>::to_vec),
+	);
+	groups
+}
+
+fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
+	let docs = h.home.join("documents");
+	setup_files(&docs);
+	let backend = Arc::new(SimBackend::default());
+	let feed = Server::start().unwrap();
+	*backend.feed.lock().unwrap() = feed.url();
+	let w = nspire_desktop::ui::new_window(&h.app, backend.clone());
+	w.present();
+	let c = Ctx {
+		h,
+		w,
+		backend,
+		docs,
+		sim: std::cell::RefCell::new(new_sim()),
+		feed,
+	};
 	// NSPIRE_GUI_ONLY=a,b runs only those tests (in order).
-	let only = std::env::var("NSPIRE_GUI_ONLY").ok();
+	let only = std::env::var(common::ONLY).ok();
 	let wanted = |n: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == n));
 	// Every window a test opens must be freed once it closes; a handler holding its own window keeps it.
 	let toplevels = gtk::Window::toplevels();
@@ -4187,14 +4235,10 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		open.retain(|w| w.upgrade().is_some_and(|w| w.is_visible()));
 		check(kept.is_empty(), || format!("closed windows still in memory: {kept:?}"))
 	};
-	let mut out: Vec<(&'static str, Result<(), String>)> = list
+	// The cases of a new file join the array in `groups` (`foo::TESTS`), not a chain here.
+	groups()
 		.iter()
-		.chain(notes::TESTS)
-		.chain(geometry::TESTS)
-		.chain(hostile::TESTS)
-		.chain(kept::TESTS)
-		.chain(pyeditor::TESTS)
-		.chain(ux::TESTS)
+		.flatten()
 		.filter(|(name, _)| wanted(name))
 		.map(|(name, f)| {
 			eprintln!("running {name}");
@@ -4219,19 +4263,7 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 			close_dialogs(&c);
 			(*name, r)
 		})
-		.collect();
-	if wanted("watch_stream") {
-		eprintln!("running watch_stream");
-		out.push(("watch_stream", watch_stream(&c).and_then(|()| kept())));
-	}
-	if wanted("close_with_unsaved_captures") {
-		eprintln!("running close_with_unsaved_captures");
-		out.push((
-			"close_with_unsaved_captures",
-			close_with_unsaved_captures(&c).and_then(|()| kept()),
-		));
-	}
-	out
+		.collect()
 }
 
 /// The files in `dir`, none when it is missing.
@@ -4296,10 +4328,15 @@ fn main() -> ExitCode {
 			.display()
 			.to_string()
 	});
-	common::run_with(
+	let names: Vec<Vec<&str>> = groups()
+		.iter()
+		.map(|g| g.iter().map(|(name, _)| *name).collect())
+		.collect();
+	common::run_groups(
 		"gui",
 		&wrap,
 		&[("NSPIRE_PYTHON_INTERPRETER", python), ("NSPIRE_LUA_HOST", lua)],
+		&names,
 		tests,
 	)
 }

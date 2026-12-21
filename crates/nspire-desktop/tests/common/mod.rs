@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
@@ -18,6 +18,8 @@ use gtk::{gio, glib};
 
 /// Set in the child.
 const CHILD: &str = "NSPIRE_GUI_CHILD";
+/// Names the cases to run, `a,b`.
+pub const ONLY: &str = "NSPIRE_GUI_ONLY";
 
 /// Kills its process on drop.
 struct Guard(Child);
@@ -104,6 +106,96 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 	if std::env::var_os(CHILD).is_some() {
 		return child(tests);
 	}
+	if run_child(name, wrap, env, None) {
+		ExitCode::SUCCESS
+	} else {
+		ExitCode::FAILURE
+	}
+}
+
+/// [`run_with`] for a suite whose cases come in groups. Each group has a child, a display and a home of its own, and
+/// `NSPIRE_GUI_JOBS` of them run side by side (by default half the cores, at most 4). `NSPIRE_GUI_ONLY` stands in
+/// for the groups: its cases run in one child.
+pub fn run_groups(
+	name: &str,
+	wrap: &[String],
+	env: &[(&str, String)],
+	groups: &[Vec<&'static str>],
+	tests: Tests,
+) -> ExitCode {
+	if std::env::var_os(CHILD).is_some() || std::env::var_os(ONLY).is_some() {
+		return run_with(name, wrap, env, tests);
+	}
+	let jobs = std::env::var("NSPIRE_GUI_JOBS")
+		.ok()
+		.and_then(|n| n.parse().ok())
+		.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4)));
+	let next = AtomicUsize::new(0);
+	let [passed, failed] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+	std::thread::scope(|s| {
+		for _ in 0..jobs.min(groups.len()) {
+			s.spawn(|| {
+				while let Some(group) = groups.get(next.fetch_add(1, Ordering::Relaxed)) {
+					let (ok, bad) = run_group(name, wrap, env, group);
+					passed.fetch_add(ok, Ordering::Relaxed);
+					failed.fetch_add(bad, Ordering::Relaxed);
+				}
+			});
+		}
+	});
+	let (passed, failed) = (passed.into_inner(), failed.into_inner());
+	summary(passed, failed);
+	if failed == 0 && passed == groups.iter().map(Vec::len).sum::<usize>() {
+		ExitCode::SUCCESS
+	} else {
+		ExitCode::FAILURE
+	}
+}
+
+/// Run one group and print its output in one piece. Gives how many cases passed and failed; a case without a result
+/// (the child died) counts as failed.
+fn run_group(name: &str, wrap: &[String], env: &[(&str, String)], group: &[&str]) -> (usize, usize) {
+	use std::io::{Read, Seek};
+	let start = Instant::now();
+	let mut log = tempfile::tempfile().expect("log of a group");
+	let env: Vec<_> = env.iter().cloned().chain([(ONLY, group.join(","))]).collect();
+	let ended_well = run_child(name, wrap, &env, Some(&log));
+	let mut text = Vec::new();
+	log.rewind().expect("log of a group");
+	log.read_to_end(&mut text).expect("log of a group");
+	// The group's own sum would read as the suite's.
+	let mut text: String = String::from_utf8_lossy(&text)
+		.lines()
+		.filter(|l| !l.starts_with("test result: "))
+		.fold(String::new(), |all, l| all + l + "\n");
+	let has = |text: &str, case: &str, result: &str| text.lines().any(|l| l == format!("test {case} ... {result}"));
+	let mut passed = 0;
+	for case in group {
+		if has(&text, case, "ok") {
+			passed += 1;
+		} else if !has(&text, case, "FAILED") {
+			text += &format!("test {case} ... FAILED\n    the test process ended without a result\n");
+		}
+	}
+	let mut failed = group.len() - passed;
+	if !ended_well && failed == 0 {
+		text += "    every case passed, but the test process did not end well\n";
+		failed = 1;
+	}
+	println!("{text}{name}: {} cases in {:.0?}\n", group.len(), start.elapsed());
+	(passed, failed)
+}
+
+fn summary(passed: usize, failed: usize) {
+	println!(
+		"\ntest result: {}. {passed} passed; {failed} failed",
+		if failed == 0 { "ok" } else { "FAILED" },
+	);
+}
+
+/// Run this binary as the child on a private display, bus and scratch home; its output goes to `log` when given.
+/// True when it ended with success.
+fn run_child(name: &str, wrap: &[String], env: &[(&str, String)], log: Option<&std::fs::File>) -> bool {
 	let scratch = tempfile::Builder::new()
 		.prefix("nspire-desktop-gui")
 		.tempdir()
@@ -182,6 +274,10 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 	} else {
 		cmd.env("GTK_THEME", &theme);
 	}
+	if let Some(log) = log {
+		cmd.stdout(log.try_clone().expect("log"))
+			.stderr(log.try_clone().expect("log"));
+	}
 	let status = cmd
 		.env(CHILD, "1")
 		.envs(private.iter().map(|(k, v)| (k, v)))
@@ -201,11 +297,7 @@ pub fn run_with(name: &str, wrap: &[String], env: &[(&str, String)], tests: Test
 	if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
 		eprintln!("{name}: the test process died of signal {signal} (11 is a crash)");
 	}
-	if status.success() {
-		ExitCode::SUCCESS
-	} else {
-		ExitCode::FAILURE
-	}
+	status.success()
 }
 
 static CHILD_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -268,11 +360,7 @@ fn child(tests: Tests) -> ExitCode {
 			}
 		}
 	}
-	println!(
-		"\ntest result: {}. {} passed; {failed} failed",
-		if failed == 0 { "ok" } else { "FAILED" },
-		results.len() - failed
-	);
+	summary(results.len() - failed, failed);
 	if failed == 0 {
 		ExitCode::SUCCESS
 	} else {

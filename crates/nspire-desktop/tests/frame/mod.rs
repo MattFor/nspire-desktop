@@ -1679,17 +1679,17 @@ fn drag_by(c: &Ctx, d: &gtk::Widget, dx: i32, dy: i32) -> Result<(), String> {
 	let pt = d.compute_point(&c.w.win, &grip).ok_or("divider position")?;
 	let (x, y) = (pt.x().round() as i32, pt.y().round() as i32);
 	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
-	c.h.pump(150);
+	c.h.pump(30);
 	c.h.xdotool(&["mousedown", "1"])?;
-	c.h.pump(150);
+	c.h.pump(30);
 	for i in 1..=10 {
 		let (nx, ny) = (x + dx * i / 10, y + dy * i / 10);
 		c.h.xdotool(&["mousemove", &nx.to_string(), &ny.to_string()])?;
-		c.h.pump(30);
+		c.h.pump(16);
 	}
-	c.h.pump(100);
+	c.h.pump(30);
 	c.h.xdotool(&["mouseup", "1"])?;
-	c.h.pump(300);
+	c.h.pump(100);
 	Ok(())
 }
 
