@@ -1285,10 +1285,14 @@ impl Document {
 }
 
 /// Whether `xml` names the attachment `name` as a whole: `data.py` holds `a.py`, which may be another page's program.
+/// In a script's list of images the name stands after its length, with no gap.
 pub(crate) fn names_file(xml: &str, name: &str) -> bool {
 	let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-	xml.match_indices(name)
-		.any(|(i, _)| !part(xml[..i].chars().next_back()) && !part(xml[i + name.len()..].chars().next()))
+	let length = crate::apps::letters(name.chars().count());
+	xml.match_indices(name).any(|(i, _)| {
+		!part(xml[..i].chars().next_back()) && !part(xml[i + name.len()..].chars().next())
+			|| name.ends_with(".BMP") && xml[..i].ends_with(&length)
+	})
 }
 
 /// A problem: a variable scope holding pages.

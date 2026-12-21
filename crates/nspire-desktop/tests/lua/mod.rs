@@ -700,6 +700,79 @@ end
 	discard(c)
 }
 
+/// The Resources panel: an image file goes into the page under a name, the script draws it, and it leaves the document
+/// with its last name.
+fn lua_images(c: &Ctx) -> Result<(), String> {
+	let blue = [0, 130, 255];
+	let source = "local cat = _R.IMG.cat and image.new(_R.IMG.cat)
+function on.paint(gc) if cat then gc:drawImage(cat, 256, 60) end end
+";
+	open(c, "zzluaimage.tns", &[source])?;
+	let photo = c.docs.join("zz-cat 1.png");
+	let pixels: Vec<u8> = [blue[0], blue[1], blue[2], 255].repeat(60 * 40);
+	let pixels = gtk::glib::Bytes::from_owned(pixels);
+	gdk::MemoryTexture::new(60, 40, gdk::MemoryFormat::R8g8b8a8, &pixels, 240)
+		.save_to_png(&photo)
+		.map_err(|e| e.to_string())?;
+	let e = editor(c)?;
+	let add = || {
+		let (e, photo) = (e.clone(), photo.clone());
+		let done = std::rc::Rc::new(std::cell::RefCell::new(None));
+		let out = done.clone();
+		gtk::glib::spawn_future_local(async move {
+			*out.borrow_mut() = Some(e.add_image_file(&photo).await);
+		});
+		done
+	};
+	let held = || -> Vec<(String, String)> {
+		let first = PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		};
+		match tab(c).map(|t| t.doc.borrow().pane(first).and_then(|p| p.app())) {
+			Ok(Ok(App::Lua(s))) => s.resources,
+			_ => Vec::new(),
+		}
+	};
+	let named = |name: &str| matches!(&held()[..], [(n, _)] if n == name);
+	let done = add();
+	fill_form(c, "Insert Image", &["my cat"], &[])?;
+	let refused = c.h.answer("Error", "OK")?;
+	check(refused.contains("letters, numbers, and underscores"), || {
+		refused.clone()
+	})?;
+	fill_form(c, "Insert Image", &["cat"], &[])?;
+	c.wait("the image in the page", || {
+		named("cat") && *done.borrow() == Some(Ok(()))
+	})?;
+	c.wait("the drawn image", || {
+		count(c, "lua-image.png", blue).is_ok_and(|n| n > 1000)
+	})?;
+	// The same picture again.
+	let done = add();
+	c.wait("a refusal", || {
+		*done.borrow() == Some(Err("Image already exists as \"cat\"".into()))
+	})?;
+	script_action(&e, "image-rename")?;
+	fill_form(c, "Rename Image", &["dog"], &[])?;
+	c.wait("the new name", || named("dog"))?;
+	e.book.set_current_page(Some(4));
+	script_action(&e, "image-preview")?;
+	c.wait("the preview", || c.h.window("60 by 40 image").is_some())?;
+	c.h.shot("lua-images.png")?;
+	c.h.window("60 by 40 image").ok_or("no preview")?.close();
+	let file = held()[0].1.clone();
+	script_action(&e, "image-remove")?;
+	let kept = || tab(c).is_ok_and(|t| t.doc.borrow().file(&file).is_some());
+	c.wait("no image", || held().is_empty() && !kept())?;
+	tab(c)?.undo();
+	check(named("dog") && kept(), || "Undo did not bring the image back".into())?;
+	script_action(&e, "close")?;
+	drop(e);
+	discard(c)
+}
+
 /// A script that fills the document with variables, and one that changes ten long text fields all the time, meet their
 /// limits: `var.store` fails, and the window stays free.
 fn lua_floods(c: &Ctx) -> Result<(), String> {
@@ -775,6 +848,7 @@ pub const TESTS: &[(&str, super::Test)] = &[
 	("lua_form", lua_form),
 	("lua_debugger", lua_debugger),
 	("lua_editor", lua_editor),
+	("lua_images", lua_images),
 	("lua_page", lua_page),
 	("lua_slow_scripts", lua_slow_scripts),
 	("lua_game", lua_game),

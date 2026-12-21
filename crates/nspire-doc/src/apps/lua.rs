@@ -79,6 +79,8 @@ pub enum LuaEdit {
 	SetState(String),
 	/// File ▸ Set Minimum API: the lowest level that runs the script; `None` removes it.
 	SetMinimumApi(Option<(u8, u8)>),
+	/// The images of `_R.IMG`: name and attachment, as in [`LuaScript::resources`].
+	SetImages(Vec<(String, String)>),
 }
 
 /// TI's limit: "The script name must not exceed 32 characters." **[TI]**
@@ -87,6 +89,7 @@ pub const MAX_TITLE: usize = 32;
 /// The `prop` TI writes on the `TITLE` entry (Stopwatch) **[files]**.
 const TITLE_PROP: &str = "2147549184";
 const NUMBERS_PROP: &str = "134217728";
+const STRINGS_PROP: &str = "67108864";
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> LuaScript {
 	let meta = |key: &str| {
@@ -138,6 +141,28 @@ fn resources(text: &str) -> Option<Vec<(String, String)>> {
 	}
 	let pairs = strings.as_chunks::<2>().0;
 	Some(pairs.iter().map(|[file, name]| (name.clone(), file.clone())).collect())
+}
+
+/// `n` as three letters `A`-`P` for hex digits.
+pub(crate) fn letters(n: usize) -> String {
+	[8, 4, 0]
+		.map(|bits| char::from(b'A' + (n >> bits & 15) as u8))
+		.iter()
+		.collect()
+}
+
+/// The text of `_RES`, the other way round from [`resources`].
+fn resource_list(images: &[(String, String)]) -> Result<String, Error> {
+	if images.len() * 2 > 0xFFF || images.iter().any(|(n, f)| n.len().max(f.len()) > 0xFFF) {
+		return Err(crate::invalid("A script holds at most 2047 images."));
+	}
+	let mut text = letters(images.len() * 2);
+	for s in images.iter().flat_map(|(name, file)| [file, name]) {
+		check_text(s)?;
+		text += &letters(s.chars().count());
+		text += s;
+	}
+	Ok(text)
 }
 
 /// CDATA sections holding `source`; a `]]>` is split across two sections.
@@ -196,6 +221,10 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error
 		LuaEdit::SetMinimumApi(level) => {
 			let level = level.map(|(major, minor)| format!("{major}:{minor}"));
 			return set_meta(w, ns, "REQAL", NUMBERS_PROP, level.as_deref());
+		}
+		LuaEdit::SetImages(images) => {
+			let list = (!images.is_empty()).then(|| resource_list(&images)).transpose()?;
+			return set_meta(w, ns, "_RES", STRINGS_PROP, list.as_deref());
 		}
 	};
 	let source = normalise(&source);
@@ -326,6 +355,7 @@ mod tests {
 		assert_eq!((luna.default_api(), luna.lines_before()), ("2.0", 1));
 		let found = resources("AACAAFA.BMPAADcat").unwrap();
 		assert_eq!(found, [("cat".to_owned(), "A.BMP".to_owned())]);
+		assert_eq!(resource_list(&found).unwrap(), "AACAAFA.BMPAADcat");
 		for bad in ["", "AAB", "AABAAZ", "AABPPPx", "aab"] {
 			assert_eq!(resources(bad), None, "{bad}");
 		}

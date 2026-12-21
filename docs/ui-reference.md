@@ -3690,7 +3690,12 @@ shows one line more than the editor counts. The error page does the same.
   and Globals the global variables. Step Into, Step Over and Resume Script go on from there.
 - Console shows what the script prints, and its error. Suspend Script stops events, timer and painting.
 - TI's Globals panel shows the variables that the user names; this one lists all globals. Locals stays empty: the safe
-  interface to Lua cannot read local variables. Resources lists the page's images by name.
+  interface to Lua cannot read local variables.
+- Resources lists the page's images, which the script gets as `_R.IMG.NAME`, and shows the selected one small. Search
+  shows only the names with its text. Insert Image takes a PNG, JPEG or BMP file of up to 3 145 728 pixels and asks for
+  a name: at most 32 letters, digits and underscores **[TI]**. A right click has Rename, Copy Name, Preview and Remove
+  **[TI]**. Each change is one undo step, and the script starts anew with the new images. TI also reads a CSV file with
+  a list of images; this app does not.
 - The status bar shows `Running`, `Paused`, `Debugging`, `Stepping` or `Error`, the caret, and `INS` or `OVR`.
 - View keeps the text size, Toolbar Text Labels and the panels between runs. Restore Editor to Defaults resets them.
 - Set Script starts the script anew, also when the text did not change. Save Document sets the text of an open editor

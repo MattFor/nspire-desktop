@@ -6,7 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -823,7 +823,7 @@ pub(super) fn subscript_typing(e: &gtk::Entry) {
 	});
 }
 
-fn texture(image: &Image) -> gdk::Texture {
+pub(super) fn texture(image: &Image) -> gdk::Texture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
 	gdk::MemoryTexture::new(
@@ -3650,10 +3650,8 @@ fn image_of(texture: &gdk::Texture) -> Option<Image> {
 	model::image_on_white(size.0, size.1, stride, &small.read_pixel_bytes())
 }
 
-/// Insert ▸ Image...: a chooser for PNG, JPEG and BMP files; the image goes into the active Notes page or
-/// behind the active Graphs page.
-pub async fn insert_image_dialog(tab: DocTab) {
-	let Some(w) = tab.window() else { return };
+/// A chooser for PNG, JPEG and BMP files.
+pub(super) async fn choose_image(parent: &gtk::Window) -> Option<PathBuf> {
 	let filter = gtk::FileFilter::new();
 	filter.set_name(Some("Images (*.png, *.jpg, *.jpeg, *.bmp)"));
 	for s in ["png", "jpg", "jpeg", "bmp"] {
@@ -3667,10 +3665,15 @@ pub async fn insert_image_dialog(tab: DocTab) {
 		.filters(&filters)
 		.default_filter(&filter)
 		.build();
-	let Ok(file) = dialog.open_future(Some(&w.win)).await else {
+	dialog.open_future(Some(parent)).await.ok()?.path()
+}
+
+/// Insert ▸ Image...: the image goes into the active Notes page or behind the active Graphs page.
+pub async fn insert_image_dialog(tab: DocTab) {
+	let Some(w) = tab.window() else { return };
+	let Some(path) = choose_image(w.win.upcast_ref()).await else {
 		return;
 	};
-	let Some(path) = file.path() else { return };
 	let image = gio::spawn_blocking(move || load_image(&path)).await;
 	match image.unwrap_or_else(|_| Err("The image could not be read.".to_owned())) {
 		Ok(image) => {

@@ -8,8 +8,8 @@ mod common;
 
 use common::{panes_of, random_edit, sample_document};
 use nspire_doc::apps::{
-	CalculatorEdit, Cell, GraphsEdit, HistoryEntry, ImageRef, Inline, ListsEdit, MathBox, NotesEdit, Paragraph,
-	ProgramEdit, PythonEdit, StatLink,
+	CalculatorEdit, Cell, GraphsEdit, HistoryEntry, ImageRef, Inline, ListsEdit, LuaEdit, MathBox, NotesEdit,
+	Paragraph, ProgramEdit, PythonEdit, StatLink,
 };
 use nspire_doc::deps::Dependent;
 use nspire_doc::image::Image;
@@ -1352,6 +1352,47 @@ fn f_distributions_of_1_0_1_get_the_place_that_ti_knows() {
 		.replacen(&pdf, "<tb:statIndex>44</tb:statIndex>", 1)
 		.replace(&cdf, "<tb:statIndex>45</tb:statIndex>");
 	assert_eq!(xml(&reopen(&Document::open(&doc.save().unwrap()).unwrap())), want);
+}
+
+#[test]
+fn a_scripts_images_go_where_its_page_goes() {
+	let script = || Document::new(NewApp::Lua { source: "x = 1".into() });
+	let mut doc = script();
+	let image = Image {
+		width: 2,
+		height: 1,
+		rgba: vec![255; 8],
+	};
+	let file = doc.next_image_name(&image).unwrap();
+	let images = |list: &[(&str, &str)]| Edit::Lua {
+		pane: P0,
+		edit: LuaEdit::SetImages(list.iter().map(|(n, f)| ((*n).into(), (*f).into())).collect()),
+	};
+	assert!(doc.apply(images(&[("cat", &file)])).is_err(), "no such attachment");
+	doc.begin("Insert Image");
+	doc.apply(Edit::AddImage { image }).unwrap();
+	doc.apply(images(&[("cat", &file), ("dog", &file)])).unwrap();
+	doc.commit();
+	let App::Lua(s) = app(&reopen(&doc), P0) else {
+		panic!("no script")
+	};
+	let named = |n: &str| (n.to_owned(), file.clone());
+	assert_eq!(s.resources, [named("cat"), named("dog")]);
+
+	// The attachment goes along to another document.
+	let page = PageId { problem: 0, page: 0 };
+	let clip = doc.copy_page(page).unwrap();
+	let mut other = script();
+	other.apply(Edit::PastePage { at: page, page: clip }).unwrap();
+	assert!(reopen(&other).file(&file).is_some());
+
+	// It stays while one name is left, and Undo brings it back.
+	doc.apply(images(&[("dog", &file)])).unwrap();
+	assert!(doc.file(&file).is_some());
+	doc.apply(images(&[])).unwrap();
+	assert!(doc.file(&file).is_none());
+	doc.undo();
+	assert!(doc.file(&file).is_some());
 }
 
 #[test]

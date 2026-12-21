@@ -722,7 +722,16 @@ impl Document {
 					apps::apply_calculator(w, ns, edit, ctx)
 				})
 			}
-			Edit::Lua { pane, edit } => self.edit_widget(pane, AppKind::Lua, |w, ns| apps::apply_lua(w, ns, edit)),
+			Edit::Lua { pane, edit } => {
+				if let apps::LuaEdit::SetImages(images) = &edit {
+					if let Some((_, f)) = images.iter().find(|(_, f)| self.file(f).is_none()) {
+						return Err(invalid(format!("the document holds no {f}")));
+					}
+					let named = self.files_named_in(self.pane(pane)?.element());
+					self.journal.sweep.extend(named);
+				}
+				self.edit_widget(pane, AppKind::Lua, |w, ns| apps::apply_lua(w, ns, edit))
+			}
 			Edit::Vernier { pane, edit } => {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::Vernier)?;

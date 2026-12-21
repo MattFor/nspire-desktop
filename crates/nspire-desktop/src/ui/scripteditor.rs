@@ -11,12 +11,16 @@ use gtk::{gio, glib, pango};
 use nspire_doc::apps::{App, LuaEdit, MAX_TITLE, NewApp, ScriptAccess};
 use nspire_doc::{Document, Edit, PageId, PaneId};
 
+use images::Images;
+
 use super::editor::{DocTab, WeakTab};
 use super::gutter::Gutter;
 use super::luaview::{LuaView, Note, Status};
 use super::python::{colour, colour_tags};
 use super::{dialogs, textsearch};
 use crate::model::luasyntax;
+
+mod images;
 
 /// TI's messages **[TI]** (`strings.properties`).
 pub const TITLE_PROMPT: &str = "Enter title for this script.";
@@ -89,7 +93,11 @@ const TOOLBAR: &[(&str, &str, &str)] = &[
 	("go-down-symbolic", "Step\nInto", "step-into"),
 	("go-next-symbolic", "Step\nOver", "step-over"),
 	("media-record-symbolic", "Enable\nBreakpoints", "enable-breakpoints"),
-	("nspire-breakpoint-off-symbolic", "Disable\nBreakpoints", "disable-breakpoints"),
+	(
+		"nspire-breakpoint-off-symbolic",
+		"Disable\nBreakpoints",
+		"disable-breakpoints",
+	),
 ];
 
 /// TI's shortcuts **[TI]**.
@@ -206,11 +214,14 @@ pub struct Inner {
 	pub win: gtk::Window,
 	/// The script text.
 	pub view: gtk::TextView,
-	/// The panels' texts, by [`PANELS`]: Console, Globals, Callstack, Locals, Resources.
-	pub panels: [gtk::TextView; 5],
+	/// The panels' texts, by [`PANELS`]: Console, Globals, Callstack, Locals.
+	pub panels: [gtk::TextView; 4],
+	/// The panel Resources.
+	pub images: Images,
 	/// The line numbers and breakpoints.
 	gutter: OnceCell<Gutter>,
-	book: gtk::Notebook,
+	/// The panels' tabs.
+	pub book: gtk::Notebook,
 	split: gtk::Paned,
 	/// `Running`, `Paused`, `Debugging`, `Stepping` or `Error`.
 	pub status: gtk::Label,
@@ -598,6 +609,7 @@ impl ScriptEditor {
 		});
 		let b = self.view.buffer();
 		let (text, editable) = (b.char_count() > 0, self.view.is_editable());
+		let images = self.images.selected().len();
 		for (name, on) in [
 			("suspend", status == Some(Status::Running)),
 			("resume", matches!(status, Some(Status::Paused | Status::Stepping))),
@@ -617,6 +629,11 @@ impl ScriptEditor {
 			("replace", text && editable),
 			("print", text),
 			("goto", b.line_count() > 1),
+			("image-add", editable),
+			("image-rename", editable && images == 1),
+			("image-copy-name", images == 1),
+			("image-preview", images == 1),
+			("image-remove", editable && images > 0),
 		] {
 			if let Some(a) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
 				a.set_enabled(on);
@@ -899,18 +916,19 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 			.build(),
 	);
 	super::notes::keep_xml_chars(&buffer);
-	let panels = PANELS.map(|(name, _)| text_view(name, false));
+	let panels = std::array::from_fn(|i| text_view(PANELS[i].0, false));
+	let images = Images::new();
 	let book = gtk::Notebook::new();
-	for (v, (name, _)) in panels.iter().zip(PANELS) {
-		let scroll = gtk::ScrolledWindow::builder().child(v).build();
-		book.append_page(&scroll, Some(&gtk::Label::new(Some(name))));
+	let scrolled = |v: &gtk::TextView| gtk::ScrolledWindow::builder().child(v).build().upcast();
+	let pages = panels.iter().map(scrolled).chain([images.root.clone().upcast()]);
+	for (page, (name, _)) in pages.zip(PANELS) {
+		let page: gtk::Widget = page;
+		book.append_page(&page, Some(&gtk::Label::new(Some(name))));
 	}
 	let mut tabs = pango::TabArray::new(1, true);
 	tabs.set_tab(0, pango::TabAlign::Left, 200);
 	panels[1].set_tabs(&tabs);
 	panels[3].buffer().set_text("Local variables cannot be read.");
-	let names: Vec<&str> = script.resources.iter().map(|(name, _)| name.as_str()).collect();
-	panels[4].buffer().set_text(&names.join("\n"));
 	let (bar, labels) = toolbar();
 	let split = gtk::Paned::builder()
 		.orientation(gtk::Orientation::Vertical)
@@ -947,6 +965,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 		win,
 		view,
 		panels,
+		images,
 		gutter: OnceCell::new(),
 		book,
 		split,
@@ -965,6 +984,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 		colouring: RefCell::default(),
 	}));
 	connect(&ed);
+	images::connect(&ed);
 	OPEN.with_borrow_mut(|v| v.push(Rc::downgrade(&ed.0)));
 	ed.show_look(ed.look());
 	ed.split.set_position(SIZE.1 - 320);
@@ -1084,7 +1104,7 @@ fn connect(ed: &ScriptEditor) {
 		a.connect_activate(move |_, _| f());
 		ed.actions.add_action(&a);
 	};
-	for (name, act) in ACTIONS {
+	for (name, act) in ACTIONS.iter().chain(images::ACTIONS) {
 		add(name, None, Box::new(weakly(ed, act)));
 	}
 	for (name, change) in TOGGLES {

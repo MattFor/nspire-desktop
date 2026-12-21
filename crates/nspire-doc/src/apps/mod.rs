@@ -74,7 +74,7 @@ pub(crate) use geometry::{apply as apply_geometry, follow_graphs, settings as ge
 pub(crate) use graphs::{apply as apply_graphs, redefine as redefine_function, variables_of as graph_variables};
 pub(crate) use graphs::{set_picture_place, set_vis_in_place};
 pub(crate) use lists::{apply as apply_lists, mend_links};
-pub(crate) use lua::apply as apply_lua;
+pub(crate) use lua::{apply as apply_lua, letters};
 pub(crate) use notes::apply as apply_notes;
 pub(crate) use program::apply as apply_program;
 pub(crate) use python::{file_name as python_file_name, normalise_source, set_dirf};
