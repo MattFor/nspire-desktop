@@ -5,6 +5,7 @@
 
 mod analyze;
 mod contour;
+pub mod ode;
 mod sample;
 mod zoom;
 

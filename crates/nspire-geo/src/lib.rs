@@ -5,9 +5,11 @@
 //! Coordinates are TI's figure coordinates: page units, y up. Geometry pages draw with it; `nspire-doc` maps TI's
 //! saved constructions onto it.
 
+mod conic;
 mod graph;
 mod shape;
 
+pub use conic::Line;
 pub use graph::{Graph, crossings};
 pub use shape::{EPS, Pt, Shape, circumcircle, intersect};
 
@@ -1083,19 +1085,44 @@ pub fn conic_through(p: [Pt; 5]) -> Option<Conic> {
 	if !(scale > 1e-12 && scale.is_finite()) {
 		return None;
 	}
-	let [a, b, c, d, e, f] = k.map(|v| v / scale);
+	let k @ [a, b, c, d, e, f] = k.map(|v| v / scale);
 	// A pair of lines: the 3 × 3 form is singular.
 	let full =
 		a * (c * f - e * e / 4.0) - b / 2.0 * (b / 2.0 * f - e * d / 4.0) + d / 2.0 * (b * e / 4.0 - c * d / 2.0);
 	if full.abs() < 1e-9 {
 		return None;
 	}
+	let back = |q: Pt| mid + q * spread;
+	Some(match conic_of(k)? {
+		Conic::Ellipse { centre, u, v } => Conic::Ellipse {
+			centre: back(centre),
+			u: u * spread,
+			v: v * spread,
+		},
+		Conic::Hyperbola { centre, u, v } => Conic::Hyperbola {
+			centre: back(centre),
+			u: u * spread,
+			v: v * spread,
+		},
+		Conic::Parabola { focus, vertex } => Conic::Parabola {
+			focus: back(focus),
+			vertex: back(vertex),
+		},
+	})
+}
+
+/// The conic `a·x² + b·x·y + c·y² + d·x + e·y + f = 0`; `None` for a line, a pair of lines, a point or no curve.
+pub fn conic_of(k: [f64; 6]) -> Option<Conic> {
+	let scale = k[0].abs().max(k[1].abs()).max(k[2].abs());
+	if !(scale > 0.0 && k.iter().all(|v| v.is_finite())) {
+		return None;
+	}
+	let [a, b, c, d, e, f] = k.map(|v| v / scale);
 	// The principal axes of the quadratic part.
 	let turn = 0.5 * b.atan2(a - c);
 	let (e1, e2) = (Pt::new(turn.cos(), turn.sin()), Pt::new(-turn.sin(), turn.cos()));
 	let along = |w: Pt| a * w.x * w.x + b * w.x * w.y + c * w.y * w.y;
 	let (l1, l2) = (along(e1), along(e2));
-	let back = |q: Pt| mid + q * spread;
 	if l1.abs().min(l2.abs()) < 1e-9 {
 		// A parabola: across its axis `n`, l s² + d' s + e' h + f = 0 along it.
 		let (l, n, w) = if l1.abs() > l2.abs() {
@@ -1104,7 +1131,7 @@ pub fn conic_through(p: [Pt; 5]) -> Option<Conic> {
 			(l2, e2, e1)
 		};
 		let (dn, dw) = (d * n.x + e * n.y, d * w.x + e * w.y);
-		if dw.abs() < 1e-9 {
+		if dw.abs() <= 1e-9 * dn.abs().max(1e-6) {
 			return None;
 		}
 		let s0 = -dn / (2.0 * l);
@@ -1113,14 +1140,16 @@ pub fn conic_through(p: [Pt; 5]) -> Option<Conic> {
 		// h − h0 = −(l / e')(s − s0)²: it opens towards −l/e' along `w`, 1/(4|l/e'|) to the focus.
 		let opens = w * (-(l / dw).signum());
 		let focus = vertex + opens * ((dw / l).abs() / 4.0);
-		return Some(Conic::Parabola {
-			focus: back(focus),
-			vertex: back(vertex),
-		});
+		return Some(Conic::Parabola { focus, vertex });
 	}
 	let det = 4.0 * a * c - b * b;
 	let centre = Pt::new((b * e - 2.0 * c * d) / det, (b * d - 2.0 * a * e) / det);
-	let f0 = f + (d * centre.x + e * centre.y) / 2.0;
+	let (at_x, at_y) = (d * centre.x / 2.0, e * centre.y / 2.0);
+	let f0 = f + at_x + at_y;
+	// The lines cross at the centre, a point's equation holds there.
+	if f0.abs() <= 1e-12 * f.abs().max(at_x.abs()).max(at_y.abs()) {
+		return None;
+	}
 	let (s1, s2) = (-f0 / l1, -f0 / l2);
 	let (u, v, hyperbola) = match (s1 > 0.0, s2 > 0.0) {
 		(true, true) => (e1 * s1.sqrt(), e2 * s2.sqrt(), false),
@@ -1128,7 +1157,6 @@ pub fn conic_through(p: [Pt; 5]) -> Option<Conic> {
 		(false, true) => (e2 * s2.sqrt(), e1 * (-s1).sqrt(), true),
 		(false, false) => return None,
 	};
-	let (centre, u, v) = (back(centre), u * spread, v * spread);
 	(centre.is_finite() && u.is_finite() && v.is_finite()).then_some(())?;
 	Some(if hyperbola {
 		Conic::Hyperbola { centre, u, v }

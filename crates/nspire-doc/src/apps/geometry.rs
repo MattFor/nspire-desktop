@@ -95,17 +95,32 @@ pub(crate) struct Settings {
 }
 
 /// The document's Graphs & Geometry Settings that measurements follow: Display Digits as significant digits (Float n
-/// is `gg_ddig` n + 1, run 8; other choices give 4) and Geometry Angle (`gg_geomang` 1 radian, 2 degree, 3 gradian;
-/// Auto, 0, takes the document's Angle).
-// ponytail: Auto, Float and Fix n are not mapped; TI's measurement digits for them were not seen.
-pub(crate) fn settings(doc: &crate::Document) -> Settings {
+/// is `gg_ddig` n + 1, run 8; Auto, 0, takes the document's) and Geometry Angle (`gg_geomang` 1 radian, 2 degree,
+/// 3 gradian; Auto, 0, takes the document's Angle). `ddig` and `geomang` stand in for the stored values.
+/// Measurements hold significant digits only, so Fix n gives 4 of them.
+pub fn measurement_settings(doc: &crate::Document, ddig: Option<u8>, geomang: Option<u8>) -> (u8, u8) {
 	let n = |k: &str| doc.setting(k).and_then(|v| v.trim().parse::<u8>().ok());
-	let digits = n("gg_ddig").filter(|d| (2..=13).contains(d)).map_or(4, |d| d - 1);
-	let unit = |k: &str| n(k).filter(|a| (1..=3).contains(a));
+	let digits = match ddig.or_else(|| n("gg_ddig")) {
+		Some(0) => n("ddig"),
+		d => d,
+	};
+	let digits = match digits {
+		Some(1) => 12,
+		Some(d @ 2..=13) => d - 1,
+		_ => 4,
+	};
+	let unit = |a: Option<u8>| a.filter(|a| (1..=3).contains(a));
+	let angle = unit(geomang.or_else(|| n("gg_geomang"))).or_else(|| unit(n("angf")));
+	(digits, angle.unwrap_or(2))
+}
+
+/// [`measurement_settings`] as the document has them, and the document's angle.
+pub(crate) fn settings(doc: &crate::Document) -> Settings {
+	let (digits, angle) = measurement_settings(doc, None, None);
 	Settings {
 		digits,
-		angle: unit("gg_geomang").or_else(|| unit("angf")).unwrap_or(2),
-		mode: doc.display_settings().angle,
+		angle,
+		mode: super::graphs::graph_settings(doc).angle,
 	}
 }
 

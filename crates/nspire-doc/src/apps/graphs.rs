@@ -8,6 +8,9 @@
 
 use std::collections::HashMap;
 
+mod sequence;
+pub use sequence::{SEQUENCE_RANGE, Sequence};
+
 use super::functable::{field, follow_graphs, function_table, graphed};
 use super::readonly::all_named;
 use super::{check_text, set_child_text};
@@ -15,6 +18,7 @@ use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
 use nspire_math::MathNode;
+use nspire_math::format::{DisplayDigits, DisplaySettings};
 pub use nspire_plot::{Interest, Window};
 
 /// TI's function colours in the order new functions take them: (`sym` colour, the construction's colour).
@@ -56,6 +60,8 @@ pub struct Graphs {
 	pub scatters: Vec<ScatterPlot>,
 	/// Relations and inequalities in x and y.
 	pub relations: Vec<Relation>,
+	/// Sequences.
+	pub sequences: Vec<Sequence>,
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
@@ -296,6 +302,18 @@ pub enum GraphsEdit {
 		/// The relation: `=`, `<`, `≤`, `>` or `≥` between two expressions in x and y.
 		relation: MathNode,
 	},
+	/// Defines sequence `u1` to `u99`: a new plot in the next colour, or new bodies for an existing one. The
+	/// problem's variables `u1` and `u1.initialterms` follow.
+	SetSequence {
+		/// `u1`.
+		name: String,
+		/// The body in `n`.
+		expr: MathNode,
+		/// The first terms.
+		initial: Vec<MathNode>,
+		/// nmin, nmax and nstep ([`SEQUENCE_RANGE`] as TI starts it).
+		range: [i64; 3],
+	},
 	/// Redefines the parametric or polar graph whose first name is `name` (`x1`, `r1`): its bodies (two or one)
 	/// and its range. The problem's variables follow.
 	SetCurve {
@@ -386,10 +404,26 @@ fn poi(kind: Interest) -> u8 {
 	}
 }
 
-/// A coordinate as the Graphs page shows it: Float 4, U+2212 for minus, no trailing point (`3.142`, `−1`).
-pub fn coordinate_text(v: f64) -> String {
-	let s = nspire_math::format::DisplaySettings {
-		digits: nspire_math::format::DisplayDigits::FloatN(4),
+/// The digits of a new coordinate or number: TI's Float 4.
+const FLOAT_4: DisplayDigits = DisplayDigits::FloatN(4);
+
+/// The document's settings as its Graphs pages take them: Display Digits and Graphing Angle of the Graphs & Geometry
+/// Settings, each the document's own where it is Auto.
+pub fn graph_settings(doc: &crate::Document) -> DisplaySettings {
+	let mut s = doc.display_settings();
+	for (name, mode, default) in [("gg_ddig", 1, 5), ("gg_graphang", 2, 0)] {
+		let set = doc.setting(name).and_then(|v| v.trim().parse().ok()).unwrap_or(default);
+		if set != 0 {
+			let _ = s.set_mode(mode, set);
+		}
+	}
+	s
+}
+
+/// A coordinate as the Graphs page shows it: `digits`, U+2212 for minus, no trailing point (`3.142`, `−1`).
+pub fn coordinate_text(v: f64, digits: DisplayDigits) -> String {
+	let s = DisplaySettings {
+		digits,
 		..Default::default()
 	};
 	let text = nspire_math::to_linear(&nspire_math::format::format_float(v, &s));
@@ -399,12 +433,12 @@ pub fn coordinate_text(v: f64) -> String {
 /// A point's coordinates as TI labels them, `(3.142, 0)`. A value under a billionth of the window's span shows
 /// as 0: TI labels a zero found at y = −2e−13 so.
 // ponytail: TI's own cut-off is not known; a billionth of the window is far below Float 4.
-pub fn point_text(at: [f64; 2], window: &Window) -> String {
+pub fn point_text(at: [f64; 2], window: &Window, digits: DisplayDigits) -> String {
 	let shown = |v: f64, span: f64| if v.abs() < span * 1e-9 { 0.0 } else { v };
 	format!(
 		"({}, {})",
-		coordinate_text(shown(at[0], window.xmax - window.xmin)),
-		coordinate_text(shown(at[1], window.ymax - window.ymin))
+		coordinate_text(shown(at[0], window.xmax - window.xmin), digits),
+		coordinate_text(shown(at[1], window.ymax - window.ymin), digits)
 	)
 }
 
@@ -543,6 +577,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 	let curves = objs.map(|o| curves_of(o, ns, &labels)).unwrap_or_default();
 	let scatters = objs.map(|o| scatters_of(o, ns)).unwrap_or_default();
 	let relations = objs.map(|o| relations_of(o, ns, &page)).unwrap_or_default();
+	let sequences = objs.map(|o| sequence::sequences_of(o, ns)).unwrap_or_default();
 	let trace_step = match (
 		fig.and_then(|f| ns.text(f, "trmd")).as_deref().map(str::trim),
 		fig.and_then(|f| ns.text(f, "trst")).and_then(|t| parse_number(&t)),
@@ -568,6 +603,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		curves,
 		scatters,
 		relations,
+		sequences,
 		entry_line,
 		surface,
 		mode: fig.and_then(|f| ns.text(f, "mode")),
@@ -659,7 +695,7 @@ fn add_point(w: &mut Element, ns: &Ns, point: &PointOfInterest) -> Result<(), Er
 			v = ti_number(v)
 		)
 	};
-	let text = point_text(at, &win);
+	let text = point_text(at, &win, FLOAT_4);
 	let (xs, ys) = text[1..text.len() - 1].split_once(", ").unwrap_or_default();
 	let chrs = format!("4 1 2 1 0 0 (\n1 2 1 0 0 1 {xs}\n5 3 2 1 0 0 ,\n2 4 1 0 0 2 {ys}\n3 5 2 1 0 0 )\n");
 	// TI measures the text again on open; this is near its width for TI's font.
@@ -754,10 +790,15 @@ fn attribute(g: &Element, ns: &Ns, key: &str) -> u8 {
 fn graph_id(objs: &Element, ns: &Ns, name: &str) -> Option<u32> {
 	function_ids(objs, ns, name).map(|ids| ids.0).or_else(|| {
 		objs.elements()
-			.filter(|g| ns.is(g, "graphp") || ns.is(g, "graphpol") || ns.is(g, "graph_r"))
+			.filter(|g| {
+				["graphp", "graphpol", "graph_r", "graphseq"]
+					.iter()
+					.any(|k| ns.is(g, k))
+			})
 			.find(|g| {
 				ns.text(g, "preu")
 					.or_else(|| ns.text(g, "pre"))
+					.or_else(|| ns.text(g, "pre1"))
 					.or_else(|| ns.text(g, "rllb"))
 					.is_some_and(|n| sym::same_name(n.trim(), name))
 			})
@@ -964,15 +1005,7 @@ fn set_scatter(w: &mut Element, ns: &Ns, name: &str, x: &str, y: &str) -> Result
 		ly = ti_number(ly),
 		lw = ti_number((x.chars().count() + y.chars().count() + 3) as f64 * 0.661),
 	));
-	let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
-		Error::Xml {
-			entry: "Graphs".into(),
-			error,
-		}
-	})?;
-	objs.self_closing = false;
-	objs.children
-		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	append(objs, ns, &body)?;
 	// The entry line's history of plots, as TI keeps it (`*s1**s2*`, s8, J).
 	if let Some(tool) = child_mut(w, ns, "fig")
 		.and_then(|f| child_mut(f, ns, "tool"))
@@ -1102,15 +1135,7 @@ fn add_curve(
 		y = ti_number(ly),
 		lw = ti_number(width),
 	));
-	let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
-		Error::Xml {
-			entry: "Graphs".into(),
-			error,
-		}
-	})?;
-	objs.self_closing = false;
-	objs.children
-		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+	append(objs, ns, &body)?;
 	let fig = child_mut(w, ns, "fig").ok_or_else(|| structure("gg:fig"))?;
 	if let Some(tool) = child_mut(fig, ns, "tool").and_then(|t| child_mut(t, ns, "ToolGrapher")) {
 		let (key, after) = if polar { ("pohs", "phs") } else { ("phs", "dhs") };
@@ -1225,7 +1250,7 @@ fn add_measure(w: &mut Element, ns: &Ns, m: &Measure) -> Result<(), Error> {
 	}
 	let nid = next + m.points.len() as u32;
 	let tag = MEASURES.iter().find(|k| k.1 == m.kind).map_or("dydx_g", |k| k.0);
-	let shown = coordinate_text(m.value);
+	let shown = coordinate_text(m.value, FLOAT_4);
 	let [tx, ty] = page.to_page(m.at);
 	// TI measures the text again on open; this is near its width for TI's font.
 	let width = 0.704 * shown.chars().count() as f64 + 0.4;
@@ -1259,16 +1284,93 @@ fn add_measure(w: &mut Element, ns: &Ns, m: &Measure) -> Result<(), Error> {
 			hid = nid + 2,
 		));
 	}
-	let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
-		Error::Xml {
-			entry: "Graphs".into(),
-			error,
-		}
+	append(objs, ns, &body)?;
+	Ok(())
+}
+
+/// Parses objects written with the page's prefix and adds them at the end of the construction.
+fn append(objs: &mut Element, ns: &Ns, body: &str) -> Result<(), Error> {
+	let (p, uri) = (ns.prefix(), ns.uri());
+	let parsed = xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>")).map_err(|error| Error::Xml {
+		entry: "Graphs".into(),
+		error,
 	})?;
 	objs.self_closing = false;
 	objs.children
 		.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
 	Ok(())
+}
+
+/// `<p:key>text</p:key>` for each field, the text escaped.
+fn fields(p: &str, list: &[(&str, &str)]) -> String {
+	list.iter()
+		.map(|(k, v)| format!("<{p}:{k}>{}</{p}:{k}>", xml::escape(v)))
+		.collect()
+}
+
+/// An object around `inner`, with the fields every object of TI's ends in.
+fn object(p: &str, tag: &str, id: u32, inner: &str) -> String {
+	let tail = fields(
+		p,
+		&[
+			("gpid", "0"),
+			("pin", "0"),
+			("lhf", ""),
+			("dlc", ""),
+			("dfc", ""),
+			("dbc", ""),
+		],
+	);
+	format!("<{p}:{tag}><{p}:id>{id}</{p}:id>{inner}{tail}</{p}:{tag}>")
+}
+
+/// A graph's label: `constructor` (`lbl_gseq`) hangs it on the graph `on`; `at` and `size` in page units.
+struct LabelObject<'a> {
+	id: u32,
+	on: u32,
+	constructor: (&'a str, &'a [(&'a str, &'a str)]),
+	/// The text after TI's six format numbers.
+	text: &'a str,
+	at: [f64; 2],
+	size: [f64; 2],
+	colour: u32,
+	stat: &'a str,
+}
+
+impl LabelObject<'_> {
+	fn xml(&self, p: &str) -> String {
+		let (tag, anchor) = self.constructor;
+		let [x, y] = self.at.map(ti_number);
+		let [w, h] = self.size.map(ti_number);
+		let mut inner = format!(
+			"<{p}:par>{} </{p}:par><{p}:{tag}>{}</{p}:{tag}>",
+			self.on,
+			fields(p, anchor)
+		);
+		inner += &fields(
+			p,
+			&[
+				("chrs", &format!("1 1 3 0 0 0 {}\n", self.text)),
+				("deta", "1"),
+				("atta", "1"),
+				("x", &x),
+				("y", &y),
+				("w", &w),
+				("h", &h),
+				("atco", &self.colour.to_string()),
+				("afon", "0"),
+				("asho", "1"),
+				("ldis", "0"),
+				("tgtr", "0"),
+				("tgtb", "0"),
+				("tgfr", "0"),
+				("tgfb", "0"),
+				("lbl", ""),
+				("stat", self.stat),
+			],
+		);
+		object(p, "label", self.id, &inner)
+	}
 }
 
 /// The first of `count` new object ids after the largest one; TI's ids are 32 bits.
@@ -1453,6 +1555,22 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 		}
 		GraphsEdit::AddPolar { r, range, slot } => add_curve_edit(root, path, ns, (&["r"], slot), vec![r], range),
 		GraphsEdit::SetRelation { name, relation } => set_relation(root, path, ns, name, &relation),
+		GraphsEdit::SetSequence {
+			name,
+			expr,
+			initial,
+			range,
+		} => sequence::set_sequence(
+			root,
+			path,
+			ns,
+			sequence::Typed {
+				name: &name,
+				expr,
+				initial,
+				range,
+			},
+		),
 		GraphsEdit::SetCurve { name, exprs, range } => {
 			check_range(range)?;
 			let bodies = stored_bodies(exprs)?;
@@ -1531,7 +1649,12 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 				.iter()
 				.map(|f| f.name.clone())
 				.chain(g.curves.into_iter().flat_map(|c| c.names))
-				.chain(g.relations.into_iter().map(|r| r.name));
+				.chain(g.relations.into_iter().map(|r| r.name))
+				.chain(
+					g.sequences
+						.into_iter()
+						.flat_map(|s| [format!("{}.initialterms", s.name), s.name]),
+				);
 			for name in names.collect::<Vec<_>>() {
 				sym::remove(root, &name);
 			}
@@ -1627,14 +1750,29 @@ fn add_curve_edit(
 	Ok(())
 }
 
-/// Whether `relation` is one TI graphs: `=`, `<`, `≤`, `>` or `≥` between expressions with no unknown but x and y.
-pub fn is_relation(relation: &MathNode) -> bool {
+/// Whether `relation` is one TI graphs: `=`, `<`, `≤`, `>` or `≥` between expressions in x, y and what the problem's
+/// `variables` define.
+pub fn is_relation(relation: &MathNode, variables: &[Variable]) -> bool {
 	use nspire_math::BinaryOp::{Eq, Ge, Gt, Le, Lt, Sub};
-	struct Y;
-	impl nspire_math::eval::Environment for Y {
-		fn variable(&self, name: &str) -> Option<nspire_math::eval::Value> {
-			name.eq_ignore_ascii_case("y")
-				.then_some(nspire_math::eval::Value::Number(nspire_math::eval::Num::Approx(0.5)))
+	use nspire_math::eval::{Environment, Num, UserFunction, Value};
+	struct Known<'a>(&'a [Variable]);
+	impl Known<'_> {
+		fn find(&self, name: &str, function: bool) -> Option<&Variable> {
+			let of_kind = |v: &&Variable| (v.kind == VarKind::Function) == function;
+			self.0.iter().filter(of_kind).find(|v| sym::same_name(&v.name, name))
+		}
+	}
+	impl Environment for Known<'_> {
+		fn variable(&self, name: &str) -> Option<Value> {
+			let known = name.eq_ignore_ascii_case("y") || self.find(name, false).is_some();
+			known.then_some(Value::Number(Num::Approx(0.5)))
+		}
+		fn function(&self, name: &str) -> Option<UserFunction> {
+			let v = self.find(name, true)?;
+			Some(UserFunction {
+				params: v.params.as_deref()?.split(',').map(|p| p.trim().to_owned()).collect(),
+				body: v.expr().ok()?,
+			})
 		}
 	}
 	match relation {
@@ -1648,7 +1786,7 @@ pub fn is_relation(relation: &MathNode) -> bool {
 				lhs: lhs.clone(),
 				rhs: rhs.clone(),
 			};
-			nspire_math::eval::compile(&body, "x", &Y, nspire_math::format::AngleMode::Radian).is_ok()
+			nspire_math::eval::compile(&body, "x", &Known(variables), nspire_math::format::AngleMode::Radian).is_ok()
 		}
 		_ => false,
 	}
@@ -1663,7 +1801,8 @@ fn set_relation(
 	relation: &MathNode,
 ) -> Result<(), Error> {
 	use nspire_math::BinaryOp::Eq;
-	if !is_relation(relation) {
+	let variables = sym::read(root);
+	if !is_relation(relation, &variables) {
 		return Err(invalid("Invalid Input"));
 	}
 	let typed = nspire_math::to_linear(relation);
@@ -1671,7 +1810,7 @@ fn set_relation(
 	check_text(&typed)?;
 	check_text(&stored)?;
 	let equation = matches!(relation, MathNode::Binary { op: Eq, .. });
-	let taken: Vec<String> = sym::read(root).into_iter().map(|v| v.name).collect();
+	let taken: Vec<String> = variables.into_iter().map(|v| v.name).collect();
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let g = read(w, ns);
 	let win = g.window.unwrap_or(Window::STANDARD);
@@ -1768,16 +1907,7 @@ fn set_relation(
 				y = ti_number(ly),
 				lw = ti_number(typed.chars().count() as f64 * 0.661),
 			);
-			let parsed =
-				xml::parse(&format!("<objs xmlns:{p}=\"{uri}\">{body}</objs>", uri = ns.uri())).map_err(|error| {
-					Error::Xml {
-						entry: "Graphs".into(),
-						error,
-					}
-				})?;
-			objs.self_closing = false;
-			objs.children
-				.extend(parsed.root.children.into_iter().filter(|c| c.as_element().is_some()));
+			append(objs, ns, &body)?;
 			(name, sym_colour)
 		}
 	};
@@ -2342,10 +2472,13 @@ mod tests {
 	#[test]
 	fn point_labels() {
 		let w = Window::STANDARD;
-		assert_eq!(point_text([std::f64::consts::PI, -1.998e-13], &w), "(3.142, 0)");
-		assert_eq!(point_text([-4.712_388_980_345, 1.0], &w), "(\u{2212}4.712, 1)");
 		assert_eq!(
-			point_text([std::f64::consts::FRAC_PI_6, 0.499_999_999_999_7], &w),
+			point_text([std::f64::consts::PI, -1.998e-13], &w, FLOAT_4),
+			"(3.142, 0)"
+		);
+		assert_eq!(point_text([-4.712_388_980_345, 1.0], &w, FLOAT_4), "(\u{2212}4.712, 1)");
+		assert_eq!(
+			point_text([std::f64::consts::FRAC_PI_6, 0.499_999_999_999_7], &w, FLOAT_4),
 			"(0.5236, 0.5)"
 		);
 	}

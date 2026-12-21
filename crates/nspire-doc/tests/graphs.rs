@@ -1199,7 +1199,19 @@ fn relations_are_saved_as_ti_writes_them() {
 	);
 	relation(&mut doc, None, "y=x").expect("again");
 	assert_eq!(shown(&doc)[0].0, "rel1");
-	assert!(nspire_doc::apps::is_relation(
-		&nspire_math::parse("x*y≤1").expect("parses")
-	));
+	let is = |text: &str, variables: &[nspire_doc::sym::Variable]| {
+		nspire_doc::apps::is_relation(&nspire_math::parse(text).expect("parses"), variables)
+	};
+	assert!(is("x*y≤1", &[]));
+	assert!(!is("y≤a*f1(x)", &[]));
+	// Names the problem defines may stand in a relation.
+	define(&mut doc, "f1", "x^2");
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: nspire_doc::sym::Variable::new("a", nspire_doc::sym::VarKind::Number, "2"),
+	})
+	.expect("stored");
+	assert!(is("y≤a*f1(x)", &doc.problem(0).expect("a problem").variables()));
+	relation(&mut doc, None, "y≤a*f1(x)").expect("drawn");
+	assert!(relation(&mut doc, None, "y≤b*x").is_err());
 }

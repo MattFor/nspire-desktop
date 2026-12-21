@@ -128,6 +128,21 @@ pub fn editor_graphs_relation(c: &Ctx) -> Result<(), String> {
 		_ => Vec::new(),
 	};
 	c.wait("rel4 defined", || names() == ["rel1", "rel2", "rel4"])?;
+	// Backspace in an empty function entry starts an inequality.
+	let v = view().ok_or("no Graphs view")?;
+	menu("function")?;
+	c.wait("a function entry", || {
+		v.entry_shown() && v.prompt.label().ends_with("(x)=")
+	})?;
+	v.entry.set_text("");
+	v.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "BackSpace"])?;
+	c.wait("an inequality", || {
+		v.prompt.label().starts_with("rel") && v.entry.text() == "y<"
+	})
+	.map_err(|e| format!("{e}: {} {}", v.prompt.label(), v.entry.text()))?;
+	c.h.xdotool(&["key", "Escape"])?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

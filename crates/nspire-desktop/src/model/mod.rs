@@ -7,6 +7,7 @@
 pub mod calcmenu;
 pub mod capture;
 pub mod catalog;
+pub mod conic;
 pub mod datastats;
 pub mod datastatsmenu;
 pub mod doc;
@@ -27,8 +28,10 @@ pub mod names;
 pub mod osupdate;
 pub mod progmenu;
 pub mod pymenu;
+pub mod sequence;
 pub mod setup;
 pub mod sheetclip;
 pub mod symbols;
+pub mod template;
 pub mod transfer;
 pub mod wizards;

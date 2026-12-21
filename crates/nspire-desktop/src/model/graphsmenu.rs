@@ -67,11 +67,48 @@ pub const MENU: &[Item] = &[
 		&[
 			Insert("Function", "function"),
 			Insert("Relation", "relation"),
-			Off("Equation Templates"),
+			Sub(
+				"Equation Templates",
+				&[
+					Sub(
+						"Line",
+						&[
+							Insert("y=m·x+b", "template-line-slope"),
+							Insert("x=c", "template-line-vertical"),
+							Insert("a·x+b·y=c", "template-line-standard"),
+						],
+					),
+					Sub(
+						"Parabola",
+						&[
+							Insert("y=a·(x-h)²+k", "template-parabola-vertex-y"),
+							Insert("y=a·x²+b·x+c", "template-parabola-standard-y"),
+							Insert("x=a·(y-k)²+h", "template-parabola-vertex-x"),
+							Insert("x=a·y²+b·y+c", "template-parabola-standard-x"),
+						],
+					),
+					Sub(
+						"Circle",
+						&[
+							Insert("(x-h)²+(y-k)²=r²", "template-circle-center"),
+							Insert("a·x²+a·y²+b·x+c·y+d=0", "template-circle-standard"),
+						],
+					),
+					Sub("Ellipse", &[Insert("(x-h)²/a²+(y-k)²/b²=1", "template-ellipse")]),
+					Sub(
+						"Hyperbola",
+						&[
+							Insert("(x-h)²/a²-(y-k)²/b²=1", "template-hyperbola-x"),
+							Insert("(y-k)²/a²-(x-h)²/b²=1", "template-hyperbola-y"),
+						],
+					),
+					Sub("Conic", &[Insert("a·x²+b·x·y+c·y²+d·x+e·y+f=0", "template-conic")]),
+				],
+			),
 			Insert("Parametric", "parametric"),
 			Insert("Polar", "polar"),
 			Insert("Scatter Plot", "scatter-plot"),
-			Sub("Sequence", &[Off("Sequence"), Off("Custom")]),
+			Sub("Sequence", &[Insert("Sequence", "sequence"), Off("Custom")]),
 			Off("Diff Eq"),
 		],
 	),
@@ -141,7 +178,7 @@ pub const MENU: &[Item] = &[
 		],
 	),
 	Sub("Geometry", &[POINTS, SHAPES, MEASUREMENT, CONSTRUCTION, TRANSFORMATION]),
-	Sub("Settings...", &[Off("Settings...")]),
+	Sub("Settings...", &[Insert("Settings...", "settings")]),
 ];
 
 /// The items greyed by the page's state, with the action of each, which the window enables: the current Grid item

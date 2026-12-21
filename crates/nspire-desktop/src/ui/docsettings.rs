@@ -1,25 +1,64 @@
-//! File ▸ Settings ▸ Document Settings...: TI's nine General Settings, stored in the document (`Document.xml`
-//! `settings`) as one undo step.
+//! File ▸ Settings ▸ Document Settings...: TI's nine General Settings, and the Graphs & Geometry Settings of those
+//! pages; stored in the document (`Document.xml` `settings`) as one undo step.
 
 use gtk::prelude::*;
-use nspire_doc::Edit;
+use nspire_doc::apps::{Geometry, GeometryEdit, GraphsEdit, measurement_settings};
+use nspire_doc::{App, Edit};
 
 use super::dialogs::ask;
 use super::editor::DocTab;
 use crate::config::Config;
 
-/// A setting: its name, TI's label and the choices as (text, stored value).
+/// A setting: its name, TI's label and the choices as (text, stored value); without choices a check box.
 type Field = (&'static str, &'static str, Vec<(String, u8)>);
+
+fn list(items: &[(&str, u8)]) -> Vec<(String, u8)> {
+	items.iter().map(|(t, v)| ((*t).to_owned(), *v)).collect()
+}
+
+/// Display Digits' choices, `space` between the word and the number.
+fn digits(space: &str) -> Vec<(String, u8)> {
+	std::iter::once(("Float".to_owned(), 1))
+		.chain((1..=12).map(|n| (format!("Float{space}{n}"), n + 1)))
+		.chain((0..=12).map(|n| (format!("Fix{space}{n}"), n + 14)))
+		.collect()
+}
+
+/// The Graphs & Geometry Settings in TI's order.
+fn graph_fields() -> Vec<Field> {
+	let angles = || list(&[("Auto", 0), ("Radian", 1), ("Degree", 2), ("Gradian", 3)]);
+	let mut digits = digits(" ");
+	digits.insert(0, ("Auto".to_owned(), 0));
+	vec![
+		("gg_ddig", "Display Digits:", digits),
+		("gg_graphang", "Graphing Angle:", angles()),
+		("gg_geomang", "Geometry Angle:", angles()),
+		(
+			"gg_grid",
+			"Grid:",
+			list(&[("No Grid", 0), ("Dot Grid", 1), ("Lined Grid", 2)]),
+		),
+		("gg_hideplotlabels", "Automatically hide plot labels", Vec::new()),
+		("gg_axisendv", "Show axes end values", Vec::new()),
+		(
+			"gg_tooltipfunman",
+			"Show tool tips for function manipulation",
+			Vec::new(),
+		),
+		("gg_autopoi", "Automatically find points of interest", Vec::new()),
+		(
+			"gg_integerangles",
+			"Force geometric triangle angles to integers",
+			Vec::new(),
+		),
+		("gg_autolabeling", "Automatically label points", Vec::new()),
+	]
+}
 
 /// The settings in TI's order; the first choice is TI's default except for Display Digits (Float6).
 fn fields() -> Vec<Field> {
-	let digits = std::iter::once(("Float".to_owned(), 1))
-		.chain((1..=12).map(|n| (format!("Float{n}"), n + 1)))
-		.chain((0..=12).map(|n| (format!("Fix{n}"), n + 14)))
-		.collect();
-	let list = |items: &[(&str, u8)]| items.iter().map(|(t, v)| ((*t).to_owned(), *v)).collect::<Vec<_>>();
 	vec![
-		("ddig", "Display Digits:", digits),
+		("ddig", "Display Digits:", digits("")),
 		("angf", "Angle:", list(&[("Radian", 1), ("Degree", 2), ("Gradian", 3)])),
 		(
 			"expf",
@@ -53,16 +92,29 @@ fn fields() -> Vec<Field> {
 
 /// TI's factory value of a setting.
 fn factory(name: &str) -> u8 {
-	if name == "ddig" { 7 } else { 1 }
+	match name {
+		"ddig" => 7,
+		"gg_ddig" => 5,
+		"gg_geomang" => 2,
+		"gg_graphang" | "gg_grid" | "gg_hideplotlabels" | "gg_tooltipfunman" | "gg_integerangles"
+		| "gg_autolabeling" => 0,
+		_ => 1,
+	}
 }
 
 /// What Make Default stored, for a new document.
 pub fn defaults(config: &Config) -> Vec<Edit> {
 	fields()
 		.into_iter()
+		.chain(graph_fields())
 		.filter_map(|(name, _, choices)| {
 			let v = config.document_setting(name)?;
-			(v != factory(name) && choices.iter().any(|(_, c)| *c == v)).then(|| Edit::SetSetting {
+			let valid = if choices.is_empty() {
+				v <= 1
+			} else {
+				choices.iter().any(|(_, c)| *c == v)
+			};
+			(v != factory(name) && valid).then(|| Edit::SetSetting {
 				name: name.to_owned(),
 				value: v.to_string(),
 			})
@@ -70,11 +122,87 @@ pub fn defaults(config: &Config) -> Vec<Edit> {
 		.collect()
 }
 
-/// Show the dialog for `tab`'s document.
+/// Document Settings for `tab`'s document.
 pub fn show(tab: &DocTab) {
+	dialog(tab, ("Document Settings", "General Settings"), fields(), |_, _| {
+		Vec::new()
+	});
+}
+
+/// Settings ▸ Settings... of a Graphs or Geometry page. What it changes reaches the pages too: every measurement's
+/// digits and unit, each Graphs page's grid and end values.
+pub fn show_graphs(tab: &DocTab) {
+	let title = "Graphs & Geometry Settings";
+	dialog(tab, (title, "Graphs & Geometry"), graph_fields(), page_edits);
+}
+
+/// The pages' part of changed Graphs & Geometry Settings, before the document's own: measurements are converted from
+/// the unit the document still holds.
+fn page_edits(tab: &DocTab, changed: &[(&str, u8)]) -> Vec<Edit> {
+	let new = |name: &str| changed.iter().find(|c| c.0 == name).map(|c| c.1);
+	let doc = tab.doc.borrow();
+	let (digits, angle) = measurement_settings(&doc, new("gg_ddig"), new("gg_geomang"));
+	let measures = new("gg_ddig").is_some() || new("gg_geomang").is_some();
+	let mut edits = Vec::new();
+	for page in doc.problems().flat_map(|p| p.pages().collect::<Vec<_>>()) {
+		for pane in page.panes() {
+			if measures && Geometry::of(&pane).is_ok() {
+				edits.push(Edit::Geometry {
+					pane: pane.id(),
+					edit: GeometryEdit::Settings { digits, angle },
+				});
+			}
+			if let Ok(App::Graphs(_)) = pane.app() {
+				let grid = new("gg_grid").map(GraphsEdit::SetGrid);
+				let ends = new("gg_axisendv").map(|v| GraphsEdit::SetEndValues(v != 0));
+				edits.extend(
+					[grid, ends]
+						.into_iter()
+						.flatten()
+						.map(|edit| Edit::Graphs { pane: pane.id(), edit }),
+				);
+			}
+		}
+	}
+	edits
+}
+
+/// A setting's control.
+#[derive(Clone)]
+enum Control {
+	List(gtk::DropDown, Vec<(String, u8)>),
+	Check(gtk::CheckButton),
+}
+
+impl Control {
+	fn set(&self, value: u8) {
+		match self {
+			Control::List(list, choices) => {
+				let at = choices.iter().position(|(_, v)| *v == value).unwrap_or(0);
+				list.set_selected(u32::try_from(at).unwrap_or(0));
+			}
+			Control::Check(check) => check.set_active(value != 0),
+		}
+	}
+
+	fn value(&self) -> Option<u8> {
+		match self {
+			Control::List(list, choices) => Some(choices.get(usize::try_from(list.selected()).ok()?)?.1),
+			Control::Check(check) => Some(check.is_active().into()),
+		}
+	}
+}
+
+/// A dialog of settings; `extra` adds the edits that go before the changed settings, in the same undo step.
+fn dialog(
+	tab: &DocTab,
+	(title, group): (&str, &str),
+	fields: Vec<Field>,
+	extra: impl Fn(&DocTab, &[(&str, u8)]) -> Vec<Edit> + 'static,
+) {
 	let Some(w) = tab.window() else { return };
 	let dlg = gtk::Window::builder()
-		.title("Document Settings")
+		.title(title)
 		.transient_for(&w.win)
 		.modal(true)
 		.resizable(false)
@@ -87,26 +215,33 @@ pub fn show(tab: &DocTab) {
 		.margin_start(12)
 		.margin_end(12)
 		.build();
-	let mut combos = Vec::new();
-	for (row, (name, label, choices)) in (0i32..).zip(fields()) {
-		let l = gtk::Label::builder().label(label).xalign(1.0).build();
-		let texts: Vec<&str> = choices.iter().map(|(t, _)| t.as_str()).collect();
-		let combo = gtk::DropDown::from_strings(&texts);
-		combo.set_widget_name(name);
-		combo.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
+	let mut controls = Vec::new();
+	for (row, (name, label, choices)) in (0i32..).zip(fields) {
 		let current = tab
 			.doc
 			.borrow()
 			.setting(name)
 			.and_then(|v| v.trim().parse::<u8>().ok())
 			.unwrap_or_else(|| factory(name));
-		let pos = choices.iter().position(|(_, v)| *v == current).unwrap_or(0);
-		combo.set_selected(u32::try_from(pos).unwrap_or(0));
-		grid.attach(&l, 0, row, 1, 1);
-		grid.attach(&combo, 1, row, 1, 1);
-		combos.push((name, combo, choices, current));
+		let control = if choices.is_empty() {
+			let check = gtk::CheckButton::with_label(label);
+			check.set_widget_name(name);
+			grid.attach(&check, 0, row, 2, 1);
+			Control::Check(check)
+		} else {
+			let l = gtk::Label::builder().label(label).xalign(1.0).build();
+			let texts: Vec<&str> = choices.iter().map(|(t, _)| t.as_str()).collect();
+			let combo = gtk::DropDown::from_strings(&texts);
+			combo.set_widget_name(name);
+			combo.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
+			grid.attach(&l, 0, row, 1, 1);
+			grid.attach(&combo, 1, row, 1, 1);
+			Control::List(combo, choices)
+		};
+		control.set(current);
+		controls.push((name, control, current));
 	}
-	let frame = gtk::Frame::builder().label("General Settings").child(&grid).build();
+	let frame = gtk::Frame::builder().label(group).child(&grid).build();
 	let make_default = gtk::Button::with_label("Make Default");
 	let restore = gtk::Button::with_label("Restore");
 	let ok = gtk::Button::with_label("OK");
@@ -126,7 +261,7 @@ pub fn show(tab: &DocTab) {
 	body.append(&bar);
 	dlg.set_child(Some(&body));
 	dlg.set_default_widget(Some(&ok));
-	let c = combos.clone();
+	let c = controls.clone();
 	let (win, d) = (w.downgrade(), dlg.downgrade());
 	restore.connect_clicked(move |_| {
 		let (Some(w), d, c) = (win.upgrade(), d.clone(), c.clone()) else {
@@ -138,33 +273,30 @@ pub fn show(tab: &DocTab) {
 			if ask(&d, "Restore Defaults", message, &["OK", "Cancel"], 0).await != Some(0) {
 				return;
 			}
-			for (name, combo, choices, _) in &c {
-				let pos = choices.iter().position(|(_, v)| *v == factory(name)).unwrap_or(0);
-				combo.set_selected(u32::try_from(pos).unwrap_or(0));
+			for (name, control, _) in &c {
+				control.set(factory(name));
 			}
 		});
 	});
 	// Stores what the fields show; the values, for Make Default.
 	let weak = tab.downgrade();
 	let apply = std::rc::Rc::new(move || -> Vec<(&'static str, u8)> {
-		let mut edits = Vec::new();
-		let mut values = Vec::new();
-		for (name, combo, choices, current) in &combos {
-			let Some((_, v)) = usize::try_from(combo.selected()).ok().and_then(|i| choices.get(i)) else {
-				continue;
-			};
-			values.push((*name, *v));
-			if v != current {
-				edits.push(Edit::SetSetting {
-					name: (*name).to_owned(),
-					value: v.to_string(),
-				});
-			}
-		}
-		if let Some(t) = weak.upgrade() {
+		let values: Vec<(&'static str, u8, u8)> = controls
+			.iter()
+			.filter_map(|(name, control, current)| Some((*name, control.value()?, *current)))
+			.collect();
+		let changed: Vec<(&str, u8)> = values.iter().filter(|v| v.1 != v.2).map(|v| (v.0, v.1)).collect();
+		if let Some(t) = weak.upgrade()
+			&& !changed.is_empty()
+		{
+			let mut edits = extra(&t, &changed);
+			edits.extend(changed.iter().map(|(name, value)| Edit::SetSetting {
+				name: (*name).to_owned(),
+				value: value.to_string(),
+			}));
 			t.transaction("Change Settings", edits, None, false);
 		}
-		values
+		values.iter().map(|v| (v.0, v.1)).collect()
 	});
 	let a = apply.clone();
 	ok.connect_clicked(move |b| {

@@ -855,7 +855,7 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 	w.activate_with("geometry-menu", "settings");
 	let (dlg, body) = c.h.dialog("Graphs & Geometry Settings", 10)?;
 	check(body.contains("Geometry Angle:"), || body.clone())?;
-	for (name, at) in [("display-digits", 5), ("geometry-angle", 2)] {
+	for (name, at) in [("gg_ddig", 7), ("gg_geomang", 3)] {
 		crate::find_named(dlg.upcast_ref(), name)
 			.and_then(|w| w.downcast::<gtk::DropDown>().ok())
 			.ok_or_else(|| format!("no {name}"))?

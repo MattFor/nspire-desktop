@@ -275,6 +275,21 @@ pub(crate) fn set(root: &mut Element, var: &Variable) -> Result<(), Error> {
 	Ok(())
 }
 
+/// Sets the `x` field of a variable: the settings TI keeps beside a sequence or a differential equation.
+pub(crate) fn set_extra(root: &mut Element, name: &str, text: &str) {
+	let entries = root
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.filter(|e| e.local_name() == "sym")
+		.flat_map(|s| s.children.iter_mut().filter_map(Node::as_element_mut));
+	for e in entries {
+		if names_in_entry(e).is_some_and(|n| same_name(&n, name)) {
+			set_field(e, "x", Some(text), Some("v"));
+		}
+	}
+}
+
 /// Sets, creates (after `after`, else after `n`, else first) or with `None` removes child `local` of `e`.
 fn set_field(e: &mut Element, local: &str, text: Option<&str>, after: Option<&str>) {
 	let at = e

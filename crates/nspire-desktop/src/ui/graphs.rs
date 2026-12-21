@@ -16,18 +16,23 @@ use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
 	App, COLOURS, CURVE_RANGE, GraphsEdit, Interest, Measure, MeasureKind, PointOfInterest, TraceStep, Window,
-	coordinate_text, curve_names, function_table, point_text,
+	coordinate_text, curve_names, function_table, graph_settings, point_text,
 };
 use nspire_doc::{Edit, Layout, PaneId};
 use nspire_math::MathNode;
-use nspire_math::eval::{CompiledFunction, Environment, EvalError, UserFunction, Value};
-use nspire_math::format::AngleMode;
+use nspire_math::eval::{CompiledFunction, Environment, EvalError, Slot, UserFunction, Value};
+use nspire_math::format::{AngleMode, DisplayDigits};
 use nspire_plot::Viewport;
 
 use super::editor::{DocTab, WeakTab};
 use super::functable;
 use super::geometry::{self, GeometryView};
 use super::mathview::{MathEdit, MathView};
+
+mod sequence;
+mod template;
+use sequence::Sequence;
+use template::TemplateRow;
 
 /// The page is laid out at 150 % of the handheld's pixels (`zoom::BASE`); ticks and marks are sized in handheld
 /// pixels.
@@ -169,8 +174,10 @@ struct Relation {
 	op: nspire_math::BinaryOp,
 	colour: Option<gdk::RGBA>,
 	visible: bool,
-	/// The document's angle, which the body is compiled in.
-	angle: AngleMode,
+	/// `lhs − rhs` in x with y in its slot, once compiled; one with problem variables comes from the CAS thread.
+	compiled: Option<(Arc<CompiledFunction>, Slot)>,
+	/// The samples of the last view drawn.
+	drawn: RefCell<Option<(Viewport, Rc<Samples>)>>,
 	/// Its label `x²+y²=9` and the label's top left corner in graph units (`nspire_doc::apps::Relation::label`).
 	label: MathView,
 	anchor: Option<[f64; 2]>,
@@ -188,17 +195,37 @@ impl Relation {
 		if rgb != 0 {
 			label.add_css_class(&format!("graph-{rgb:06x}"));
 		}
+		let body = MathNode::Binary { op: Sub, lhs, rhs };
 		matches!(op, Eq | Lt | Le | Gt | Ge).then(|| Relation {
 			label,
 			anchor: r.label,
 			name: r.name.clone(),
 			text: r.expr.clone(),
-			body: MathNode::Binary { op: Sub, lhs, rhs },
+			compiled: compile_relation(&body, &nspire_math::eval::NoEnvironment, angle),
+			drawn: RefCell::default(),
+			body,
 			op,
 			colour,
 			visible: r.visible,
-			angle,
 		})
+	}
+
+	/// `lhs − rhs` at `(x, y)`; NaN until it is compiled.
+	fn value(&self, x: f64, y: f64) -> f64 {
+		self.compiled.as_ref().map_or(f64::NAN, |(f, slot)| {
+			slot.set(y);
+			f.eval(x)
+		})
+	}
+
+	/// [`Relation::sample`] of the page's view, kept for the next redraw of the same view.
+	fn samples(&self, vp: &Viewport) -> Rc<Samples> {
+		if let Some((_, s)) = self.drawn.borrow().as_ref().filter(|(at, _)| at == vp) {
+			return s.clone();
+		}
+		let s = Rc::new(self.sample(vp, RELATION_CELL));
+		*self.drawn.borrow_mut() = Some((*vp, s.clone()));
+		s
 	}
 
 	/// Whether its line passes within `reach` pixels of `(px, py)`: `lhs − rhs` changes sign around it.
@@ -218,35 +245,42 @@ impl Relation {
 		signs.clone().any(|s| s) && signs.clone().any(|s| !s)
 	}
 
-	/// `lhs − rhs` on a grid over the view, `cell` pixels apart, one row compiled per y.
-	fn sample(&self, vp: &Viewport, cell: f64) -> (Vec<f64>, usize) {
-		let angle = self.angle;
-		struct Row(f64);
-		impl Environment for Row {
-			fn variable(&self, name: &str) -> Option<Value> {
-				name.eq_ignore_ascii_case("y")
-					.then_some(Value::Number(nspire_math::eval::Num::Approx(self.0)))
-			}
-		}
+	/// `lhs − rhs` on a grid over the view, `cell` pixels apart.
+	fn sample(&self, vp: &Viewport, cell: f64) -> Samples {
 		let cols = (vp.width / cell).ceil() as usize + 1;
 		let rows = (vp.height / cell).ceil() as usize + 1;
 		let mut values = Vec::with_capacity(cols * rows);
 		for r in 0..rows {
 			let y = vp.from_px(0.0, r as f64 * cell).1;
-			match nspire_math::eval::compile(&self.body, "x", &Row(y), angle) {
-				Ok(f) => values.extend((0..cols).map(|c| f.eval(vp.from_px(c as f64 * cell, 0.0).0))),
-				Err(_) => values.extend(std::iter::repeat_n(f64::NAN, cols)),
-			}
+			values.extend((0..cols).map(|c| self.value(vp.from_px(c as f64 * cell, 0.0).0, y)));
 		}
 		(values, cols)
 	}
 }
 
-/// What Graph Trace is on: a function (an index into `curves`) or a parametric or polar graph (into `params`).
+/// Values on a grid, row by row, and its columns.
+type Samples = (Vec<f64>, usize);
+
+/// The point on a sequence's first term (`acol` 98304).
+const FIRST_TERM: gdk::RGBA = gdk::RGBA::new(0.0, 0.5, 0.0, 1.0);
+
+/// Pixels between two samples of a drawn relation.
+const RELATION_CELL: f64 = 2.0;
+
+/// A relation's `lhs − rhs` as a function of x with y in a slot.
+fn compile_relation(body: &MathNode, env: &dyn Environment, angle: AngleMode) -> Option<(Arc<CompiledFunction>, Slot)> {
+	let y = Slot::default();
+	let f = nspire_math::eval::compile_with(body, "x", &[("y", y.clone())], env, angle).ok()?;
+	Some((Arc::new(f), y))
+}
+
+/// What Graph Trace is on: a function (an index into `curves`), a parametric or polar graph (into `params`) or a
+/// sequence (into `sequences`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Target {
 	Function(usize),
 	Curve(usize),
+	Sequence(usize),
 }
 
 /// What the entry line defines.
@@ -262,6 +296,10 @@ enum EntryKind {
 	Scatter,
 	/// `rel1(x,y)`: a relation or an inequality.
 	Relation,
+	/// `u1(n)=` over `Initial Terms:=`.
+	Sequence,
+	/// `e1`: a relation from an equation template, its coefficients in fields.
+	Template,
 }
 
 /// What a click on the drawing does.
@@ -368,6 +406,14 @@ pub struct Inner {
 	entry_box: gtk::Box,
 	/// The entry line's row: box, prompt, expression.
 	pub entry_row: gtk::Box,
+	template: TemplateRow,
+	/// Automatically hide plot labels, and the graph under the pointer while it is on.
+	hide_labels: Cell<bool>,
+	under: RefCell<Option<String>>,
+	/// Automatically find points of interest: Trace names a zero or an extremum it passes.
+	find_points: Cell<bool>,
+	/// Display Digits of the page's coordinates.
+	digits: Cell<DisplayDigits>,
 	/// The second row of a parametric entry: `y1(t)=` and its expression.
 	row2: gtk::Box,
 	/// A parametric or polar entry's last row: `0≤t≤6.28 tstep=0.13`, three fields.
@@ -389,6 +435,7 @@ pub struct Inner {
 	/// Scatter plots.
 	scatters: RefCell<Vec<Scatter>>,
 	relations: RefCell<Vec<Relation>>,
+	sequences: RefCell<Vec<Sequence>>,
 	/// Trace Step.
 	trace_step: Cell<TraceStep>,
 	/// The step Zoom – Decimal replaced; a later zoom brings it back, as TI does (it keeps it in memory only).
@@ -570,16 +617,6 @@ fn one_digit(raw: f64) -> f64 {
 	(raw / unit).round().max(1.0) * unit
 }
 
-/// A coordinate as Trace shows it: Float 4 without the Calculator's trailing point (`3`, not `3.`), `undef`
-/// where the function has no value.
-fn coordinate(v: f64) -> String {
-	if v.is_finite() {
-		nspire_doc::apps::coordinate_text(v)
-	} else {
-		"undef".into()
-	}
-}
-
 /// The problem's definitions as the numeric compiler reads them.
 struct Definitions(Vec<(String, Definition)>);
 
@@ -653,6 +690,8 @@ impl GraphsView {
 		] {
 			entry_row.append(w);
 		}
+		let template = TemplateRow::new();
+		entry_row.append(&template.root);
 		let prompt2 = gtk::Label::new(None);
 		let entry2 = MathEdit::new();
 		entry2.set_hexpand(true);
@@ -736,6 +775,11 @@ impl GraphsView {
 			on_reload: RefCell::new(None),
 			entry_box,
 			entry_row,
+			template,
+			hide_labels: Cell::new(false),
+			under: RefCell::new(None),
+			find_points: Cell::new(true),
+			digits: Cell::new(DisplayDigits::FloatN(4)),
 			row2,
 			range_row,
 			range_fields,
@@ -747,6 +791,7 @@ impl GraphsView {
 			params: RefCell::new(Vec::new()),
 			scatters: RefCell::new(Vec::new()),
 			relations: RefCell::new(Vec::new()),
+			sequences: RefCell::default(),
 			trace_step: Cell::new(TraceStep::Automatic),
 			before_decimal: Cell::new(TraceStep::Automatic),
 			check,
@@ -806,7 +851,7 @@ impl GraphsView {
 				if v.entry.text().trim().is_empty() {
 					v.entry.grab_focus();
 				} else {
-					v.enter_curve();
+					v.enter(&v.entry.text());
 				}
 			}
 		});
@@ -814,7 +859,7 @@ impl GraphsView {
 			let weak = Rc::downgrade(&v.0);
 			f.connect_activate(move |_| {
 				if let Some(v) = weak.upgrade().map(GraphsView) {
-					v.enter_curve();
+					v.enter(&v.entry.text());
 				}
 			});
 		}
@@ -866,7 +911,11 @@ impl GraphsView {
 			},
 		);
 		v.trace_x.add_controller(keys);
-		for w in [v.entry.upcast_ref::<gtk::Widget>(), v.area.upcast_ref()] {
+		for w in [
+			v.entry.upcast_ref::<gtk::Widget>(),
+			v.area.upcast_ref(),
+			v.template.root.upcast_ref(),
+		] {
 			let keys = super::keypad::controller();
 			keys.set_propagation_phase(gtk::PropagationPhase::Capture);
 			let weak = Rc::downgrade(&v.0);
@@ -908,7 +957,12 @@ impl GraphsView {
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
 		let dark = is_dark(&self.area.color());
 		self.dark.set(dark);
-		let angle = tab.doc.borrow().display_settings().angle;
+		let settings = graph_settings(&tab.doc.borrow());
+		let angle = settings.angle;
+		self.digits.set(settings.digits);
+		let on = |name: &str| tab.doc.borrow().setting(name).map(|v| v.trim() != "0");
+		self.hide_labels.set(on("gg_hideplotlabels").unwrap_or(false));
+		self.find_points.set(on("gg_autopoi").unwrap_or(true));
 		if dark {
 			self.root.add_css_class("graphs-dark");
 		} else {
@@ -1071,6 +1125,7 @@ impl GraphsView {
 			r.label.set_visible(false);
 			self.marks.put(&r.label, 0.0, 0.0);
 		}
+		self.reload_sequences(&graphs, dark);
 		self.trace_step.set(graphs.trace_step);
 		for (_, l) in self.points.take() {
 			self.marks.remove(&l);
@@ -1080,7 +1135,7 @@ impl GraphsView {
 			.iter()
 			.take(MAX_MARKS)
 			.map(|p| {
-				let l = gtk::Label::new(Some(&point_text(p.at, &self.window.get())));
+				let l = gtk::Label::new(Some(&point_text(p.at, &self.window.get(), self.digits.get())));
 				self.marks.put(&l, 0.0, 0.0);
 				(p.clone(), l)
 			})
@@ -1094,7 +1149,7 @@ impl GraphsView {
 			.iter()
 			.take(MAX_MARKS)
 			.map(|m| {
-				let l = gtk::Label::new(Some(&coordinate_text(m.value)));
+				let l = gtk::Label::new(Some(&coordinate_text(m.value, self.digits.get())));
 				self.marks.put(&l, 0.0, 0.0);
 				(m.clone(), l)
 			})
@@ -1119,6 +1174,7 @@ impl GraphsView {
 	fn recompile(&self, tab: &DocTab) {
 		let generation = self.generation.get() + 1;
 		self.generation.set(generation);
+		self.compute_sequences(tab);
 		let bodies: Vec<(String, MathNode)> = self
 			.curves
 			.borrow()
@@ -1131,7 +1187,13 @@ impl GraphsView {
 			.iter()
 			.flat_map(|c| c.bodies.iter().map(|b| (c.var.clone(), b.clone())))
 			.collect();
-		let settings = tab.doc.borrow().display_settings();
+		let relations: Vec<Option<MathNode>> = self
+			.relations
+			.borrow()
+			.iter()
+			.map(|r| r.compiled.is_none().then(|| r.body.clone()))
+			.collect();
+		let settings = graph_settings(&tab.doc.borrow());
 		let cas = tab.cas(self.pane.problem);
 		let weak = Rc::downgrade(&self.0);
 		glib::spawn_future_local(async move {
@@ -1153,10 +1215,15 @@ impl GraphsView {
 						.iter()
 						.map(|(var, b)| compile(c, b, var, &settings).map(Arc::new))
 						.collect::<Vec<_>>();
-					(functions, params)
+					let env = Definitions(c.definitions());
+					let relations = relations
+						.iter()
+						.map(|b| compile_relation(b.as_ref()?, &env, settings.angle))
+						.collect::<Vec<_>>();
+					(functions, params, relations)
 				})
 				.await;
-			let (Some(v), Some((compiled, params))) = (weak.upgrade().map(GraphsView), compiled) else {
+			let (Some(v), Some((compiled, params, relations))) = (weak.upgrade().map(GraphsView), compiled) else {
 				return;
 			};
 			if v.generation.get() != generation {
@@ -1168,6 +1235,12 @@ impl GraphsView {
 			let mut params = params.into_iter();
 			for c in v.params.borrow_mut().iter_mut() {
 				c.compiled = c.bodies.iter().map(|_| params.next().flatten()).collect();
+			}
+			for (r, f) in v.relations.borrow_mut().iter_mut().zip(relations) {
+				if f.is_some() {
+					r.compiled = f;
+					r.drawn.take();
+				}
 			}
 			v.place_marks();
 			v.area.queue_draw();
@@ -1518,8 +1591,9 @@ impl GraphsView {
 		for r in self.relations.borrow().iter().filter(|r| r.visible || hide_show) {
 			use nspire_math::BinaryOp::{Eq, Ge, Gt, Lt};
 			let c = colour(r.colour.as_ref(), r.visible);
-			let cell = 2.0;
-			let (values, cols) = r.sample(&vp, cell);
+			let cell = RELATION_CELL;
+			let samples = r.samples(&vp);
+			let (values, cols) = (&samples.0, samples.1);
 			if r.op != Eq {
 				// Lighter on a dark page, where the line colours are lightened too.
 				set(&c.with_alpha(if self.dark.get() { 0.3 } else { 0.45 } * c.alpha()));
@@ -1541,11 +1615,7 @@ impl GraphsView {
 			// square of a fine checkerboard, which reads as TI's dotted line in any direction (s8, L).
 			let square = 1.5 * HANDHELD;
 			let strict = matches!(r.op, Lt | Gt);
-			let grid = nspire_plot::Grid {
-				values: &values,
-				cols,
-				cell,
-			};
+			let grid = nspire_plot::Grid { values, cols, cell };
 			for [(x0, y0), (x1, y1)] in grid.contour() {
 				let (mx, my) = ((x0 + x1) / (2.0 * square), (y0 + y1) / (2.0 * square));
 				if !strict || (mx.floor() + my.floor()) as i64 % 2 == 0 {
@@ -1555,10 +1625,10 @@ impl GraphsView {
 			}
 			let _ = cr.stroke();
 		}
-		// Scatter plots: a dot per pair in the plot's colour, the size of Analyze Graph's points.
-		for s in self.scatters.borrow().iter().filter(|s| s.visible || hide_show) {
-			set(&colour(s.colour.as_ref(), s.visible));
-			for &(x, y) in &s.points {
+		// Scatter plots and sequences: a dot per pair in the plot's colour, the size of Analyze Graph's points.
+		let dots = |c: Option<&gdk::RGBA>, visible: bool, points: &[(f64, f64)]| {
+			set(&colour(c, visible));
+			for &(x, y) in points {
 				let (px, py) = vp.to_px(x, y);
 				if px.abs() <= limit && py.abs() <= limit {
 					cr.new_sub_path();
@@ -1566,6 +1636,16 @@ impl GraphsView {
 				}
 			}
 			let _ = cr.fill();
+		};
+		for s in self.scatters.borrow().iter().filter(|s| s.visible || hide_show) {
+			dots(s.colour.as_ref(), s.visible, &s.points);
+		}
+		for s in self.sequences.borrow().iter().filter(|s| s.visible || hide_show) {
+			dots(s.colour.as_ref(), s.visible, &s.terms);
+			// The first term, where TI has its green point.
+			if !s.initial.is_empty() {
+				dots(Some(&FIRST_TERM), s.visible, s.terms.get(..1).unwrap_or_default());
+			}
 		}
 		pen(cr, 0, 0, false);
 		// The trace point: a circle crossed by an X, in the curve's colour; Trace All has one per function and a
@@ -1701,7 +1781,7 @@ impl GraphsView {
 				.map(|((colour, x, y), c)| {
 					(
 						colour,
-						format!("<b>{}:</b> ( {} , {} )", c.name, coordinate(x), coordinate(y)),
+						format!("<b>{}:</b> ( {} , {} )", c.name, self.coordinate(x), self.coordinate(y)),
 					)
 				})
 				.collect(),
@@ -1775,6 +1855,15 @@ impl GraphsView {
 		}
 		// Hide/Show shows hidden graphs' labels grey too (round 4, d19).
 		let hide_show = self.tool.get() == Tool::HideShow;
+		// With Automatically hide plot labels, only the graph under the pointer or traced has its label.
+		let active = self
+			.hide_labels
+			.get()
+			.then(|| [self.under.borrow().clone(), self.traced_name()]);
+		let shows = |name: &str, visible: bool| {
+			let is = |a: &[Option<String>; 2]| a.iter().flatten().any(|n| n == name);
+			hide_show || visible && active.as_ref().is_none_or(is)
+		};
 		let grey = |l: &MathView, visible: bool| {
 			if visible {
 				l.remove_css_class("graph-hidden");
@@ -1787,7 +1876,7 @@ impl GraphsView {
 				.compiled
 				.as_ref()
 				.zip(c.anchor)
-				.filter(|_| c.visible || hide_show)
+				.filter(|_| shows(&c.name, c.visible))
 				.map(|(f, [t, dx, dy])| (vp.to_px(t, f.eval(t)), dx, dy))
 				.filter(|((_, py), ..)| py.is_finite());
 			grey(&c.label, c.visible);
@@ -1802,7 +1891,10 @@ impl GraphsView {
 		// A relation's label stays where the page put it (TI places it again on open).
 		for r in self.relations.borrow().iter() {
 			grey(&r.label, r.visible);
-			let spot = r.anchor.filter(|_| r.visible || hide_show).map(|[x, y]| vp.to_px(x, y));
+			let spot = r
+				.anchor
+				.filter(|_| shows(&r.name, r.visible))
+				.map(|[x, y]| vp.to_px(x, y));
 			r.label.set_visible(spot.is_some());
 			if let Some((px, py)) = spot {
 				let (lw, lh) = size(r.label.upcast_ref());
@@ -1817,7 +1909,7 @@ impl GraphsView {
 			grey(&c.label, c.visible);
 			let spot = c
 				.anchor
-				.filter(|_| c.visible || hide_show)
+				.filter(|_| shows(&c.names[0], c.visible))
 				.and_then(|[t, dx, dy]| Some((c.at(t)?, dx, dy)))
 				.map(|((x, y), dx, dy)| (vp.to_px(x, y), dx, dy));
 			c.label.set_visible(spot.is_some());
@@ -1828,8 +1920,35 @@ impl GraphsView {
 				self.marks.move_(&c.label, x, y);
 			}
 		}
+		for s in self.sequences.borrow().iter() {
+			grey(&s.label, s.visible);
+			let spot = s
+				.anchor
+				.filter(|_| shows(&s.name, s.visible))
+				.and_then(|[n, dx, dy]| {
+					let (x, y) = s.terms[s.nearest(n)?];
+					Some((vp.to_px(x, y), dx, dy))
+				})
+				.filter(|((px, _), ..)| (0.0..=vp.width).contains(px));
+			s.label.set_visible(spot.is_some());
+			if let Some(((px, py), dx, dy)) = spot {
+				let (lw, lh) = size(s.label.upcast_ref());
+				let x = (px + dx * unit).clamp(0.0, (vp.width - lw).max(0.0));
+				let y = (py - dy * unit).clamp(0.0, (vp.height - lh).max(0.0));
+				self.marks.move_(&s.label, x, y);
+			}
+		}
 		if let Some(f) = self.figure() {
 			f.follow();
+		}
+	}
+
+	/// The traced graph's name, a parametric one's first.
+	fn traced_name(&self) -> Option<String> {
+		match self.trace.get()?.0 {
+			Target::Function(i) => self.curves.borrow().get(i).map(|c| c.name.clone()),
+			Target::Curve(i) => self.params.borrow().get(i).and_then(|c| c.names.first().cloned()),
+			Target::Sequence(i) => self.sequences.borrow().get(i).map(|s| s.name.clone()),
 		}
 	}
 
@@ -1848,6 +1967,12 @@ impl GraphsView {
 				let (x, y) = c.at(v)?;
 				Some((c.colour, x, y))
 			}
+			Target::Sequence(i) => {
+				let sequences = self.sequences.borrow();
+				let s = sequences.get(i)?;
+				let (x, y) = s.terms[s.nearest(v)?];
+				Some((s.colour, x, y))
+			}
 		}
 	}
 
@@ -1864,11 +1989,29 @@ impl GraphsView {
 			.collect()
 	}
 
+	/// A coordinate as the page shows it, `undef` for none.
+	fn coordinate(&self, v: f64) -> String {
+		if v.is_finite() {
+			coordinate_text(v, self.digits.get())
+		} else {
+			"undef".into()
+		}
+	}
+
 	/// Trace's coordinates as TI shows them (round 5, e15 to e19), as markup, and their colour: `f1: ( 0.3 ,
 	/// 0.2955 )`, `x1,y1: ( 0.9914 , 0.1305 ), t= 0.1309`, or a polar graph's `r1: ( 1.013 , 0.3465 rad )`.
 	fn trace_text_now(&self) -> Option<(Option<gdk::RGBA>, String)> {
 		let (target, v) = self.trace.get()?;
 		match target {
+			Target::Sequence(i) => {
+				let (colour, n, u) = self.traced()?;
+				let name = self.sequences.borrow().get(i)?.name.clone();
+				let n = self.coordinate(n);
+				Some((
+					colour,
+					format!("<b>{name}:</b> ( {n} , {} ), <i>n</i>= {n}", self.coordinate(u)),
+				))
+			}
 			Target::Function(i) => {
 				let curves = self.curves.borrow();
 				let c = curves.get(i)?;
@@ -1877,7 +2020,7 @@ impl GraphsView {
 					Some(nspire_plot::Interest::Zero) => 0.0,
 					_ => c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(v)),
 				};
-				let text = format!("<b>{}:</b> ( {} , {} )", c.name, coordinate(v), coordinate(y));
+				let text = format!("<b>{}:</b> ( {} , {} )", c.name, self.coordinate(v), self.coordinate(y));
 				Some((c.colour, text))
 			}
 			Target::Curve(i) => {
@@ -1894,8 +2037,8 @@ impl GraphsView {
 						format!(
 							"<b>{}:</b> ( {} , {}{unit} )",
 							c.names[0],
-							coordinate(r.eval(v)),
-							coordinate(v)
+							self.coordinate(r.eval(v)),
+							self.coordinate(v)
 						)
 					}
 					_ => {
@@ -1903,10 +2046,10 @@ impl GraphsView {
 						format!(
 							"<b>{}:</b> ( {} , {} ), <i>{}</i>= {}",
 							c.names.join(","),
-							coordinate(x),
-							coordinate(y),
+							self.coordinate(x),
+							self.coordinate(y),
 							c.var,
-							coordinate(v)
+							self.coordinate(v)
 						)
 					}
 				};
@@ -1942,7 +2085,17 @@ impl GraphsView {
 			.filter(|(_, d)| *d <= reach)
 			.min_by(|a, b| a.1.total_cmp(&b.1))
 			.and_then(|(p, _)| Some((p.names.first()?.clone(), p.visible)));
-		function.or(param)
+		let sequence = || {
+			let sequences = self.sequences.borrow();
+			let s = sequences.iter().find(|s| {
+				s.terms.iter().any(|&(x, y)| {
+					let (cx, cy) = vp.to_px(x, y);
+					(cx - px).hypot(cy - py) <= reach
+				})
+			})?;
+			Some((s.name.clone(), s.visible))
+		};
+		function.or(param).or_else(sequence)
 	}
 
 	fn curve_at(&self, px: f64, py: f64) -> Option<usize> {
@@ -2141,7 +2294,7 @@ impl GraphsView {
 		let Ok(entry) = nspire_math::parse(&entry) else {
 			return;
 		};
-		let mut settings = tab.doc.borrow().display_settings();
+		let mut settings = graph_settings(&tab.doc.borrow());
 		settings.calculation = nspire_math::format::CalculationMode::Approximate;
 		let cas = tab.cas(self.pane.problem);
 		let search = self.search.get();
@@ -2255,6 +2408,7 @@ impl GraphsView {
 					self.trace_to(target, t, None);
 				}
 			}
+			Target::Sequence(_) => self.trace_to(target, at.0, None),
 		}
 	}
 
@@ -2269,7 +2423,13 @@ impl GraphsView {
 
 	/// The first zero or extremum of curve `i` after `from`, up to `to`. TI 6.3 does not snap to intersections.
 	fn interest(&self, i: usize, from: f64, to: f64) -> Option<(f64, nspire_plot::Interest)> {
-		let f = self.curves.borrow().get(i)?.compiled.clone()?;
+		let f = self
+			.curves
+			.borrow()
+			.get(i)?
+			.compiled
+			.clone()
+			.filter(|_| self.find_points.get())?;
 		nspire_plot::next_interest(&|x| f.eval(x), &[], from, to)
 	}
 
@@ -2324,6 +2484,14 @@ impl GraphsView {
 					.filter(|(_, c)| c.visible && c.compiled.iter().all(Option::is_some))
 					.map(|(i, c)| (c.id, Target::Curve(i))),
 			)
+			.chain(
+				self.sequences
+					.borrow()
+					.iter()
+					.enumerate()
+					.filter(|(_, s)| s.visible && !s.terms.is_empty())
+					.map(|(i, s)| (s.id, Target::Sequence(i))),
+			)
 			.collect();
 		list.sort_by_key(|t| t.0);
 		list.into_iter().map(|t| t.1).collect()
@@ -2339,7 +2507,7 @@ impl GraphsView {
 		// A parametric or polar graph steps in t on a 64th of its range (0.1 for 0 to 2π, as TI: round 5, e16).
 		let range = match target {
 			Target::Curve(i) => self.params.borrow().get(i).map(|c| c.range),
-			Target::Function(_) => None,
+			Target::Function(_) | Target::Sequence(_) => None,
 		};
 		let auto = range.map_or_else(|| trace_step(&w), |[t0, t1, _]| one_digit((t1 - t0) / 64.0));
 		let step = self.trace_step.get().value().unwrap_or(auto);
@@ -2360,6 +2528,16 @@ impl GraphsView {
 				};
 				let to = ((x + dir * step) / step).round() * step;
 				match (target, range) {
+					// A sequence goes from term to term.
+					(Target::Sequence(i), _) => {
+						let to = self.sequences.borrow().get(i).and_then(|s| {
+							let at = s.nearest(x)?.saturating_add_signed(dir as isize);
+							Some(s.terms.get(at)?.0)
+						});
+						if let Some(n) = to {
+							self.trace_to(target, n, None);
+						}
+					}
 					// ponytail: TI's behaviour past tmin or tmax was not seen; the point stops there.
 					(_, Some([t0, t1, _])) => self.trace_to(target, to.clamp(t0, t1), None),
 					// Trace All steps by the trace step only (TI, session I: 0 to 0.3).
@@ -2392,6 +2570,7 @@ impl GraphsView {
 					let var = match target {
 						Target::Curve(i) => self.params.borrow().get(i).map_or("t".into(), |c| c.var.clone()),
 						Target::Function(_) => "x".into(),
+						Target::Sequence(_) => "n".into(),
 					};
 					self.trace_prompt.set_label(&format!("{var}="));
 					self.trace_entry.set_margin_start((px + 4.0) as i32);
@@ -2520,10 +2699,28 @@ impl GraphsView {
 					v.pointer.set(Some((x, y)));
 					v.area.queue_draw();
 				}
+				None if v.hide_labels.get() => {
+					let under = v
+						.any_graph_at(x, y)
+						.map(|g| g.0)
+						.or_else(|| v.relation_at((x, y)).map(|r| r.0));
+					if *v.under.borrow() != under {
+						*v.under.borrow_mut() = under;
+						v.place_marks();
+					}
+				}
 				None => {}
 			}
 		});
 		self.area.add_controller(motion);
+	}
+
+	/// The relation drawn at widget point `at`: its name and whether it shows.
+	fn relation_at(&self, at: (f64, f64)) -> Option<(String, bool)> {
+		let vp = self.viewport();
+		let relations = self.relations.borrow();
+		let r = relations.iter().find(|r| r.near(&vp, at, 6.0 * HANDHELD))?;
+		Some((r.name.clone(), r.visible))
 	}
 
 	/// A click with a zoom tool at widget point `at`.
@@ -2547,15 +2744,7 @@ impl GraphsView {
 			}
 			Tool::Analyze { kind, graphs, lower } => self.analyze_click(kind, graphs, lower, at),
 			Tool::HideShow => {
-				let vp = self.viewport();
-				let relation = || {
-					self.relations
-						.borrow()
-						.iter()
-						.find(|r| r.near(&vp, at, 6.0 * HANDHELD))
-						.map(|r| (r.name.clone(), r.visible))
-				};
-				let Some((name, visible)) = self.any_graph_at(at.0, at.1).or_else(relation) else {
+				let Some((name, visible)) = self.any_graph_at(at.0, at.1).or_else(|| self.relation_at(at)) else {
 					return;
 				};
 				let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
@@ -2667,10 +2856,15 @@ impl GraphsView {
 	/// Fill the entry line with the current function, or an empty one with the next free name. `keep`: a redraw
 	/// (theme, variables, window) leaves what is typed for the same function alone.
 	fn show_current(&self, keep: bool) {
+		let template = self.kind.get() == EntryKind::Template;
+		self.entry.set_visible(!template);
+		self.template.root.set_visible(template);
 		match self.kind.get() {
 			EntryKind::Function => {}
 			EntryKind::Scatter => return self.show_scatter_entry(keep),
 			EntryKind::Relation => return self.show_relation_entry(keep),
+			EntryKind::Sequence => return self.show_sequence_entry(keep),
+			EntryKind::Template => return self.show_template_entry(keep),
 			_ => return self.show_curve_entry(keep),
 		}
 		self.row2.set_visible(false);
@@ -2797,26 +2991,34 @@ impl GraphsView {
 	/// Enter on a relation entry: define it, then hide the line. Anything but a relation in x and y gets TI's
 	/// `Invalid Input` (s8, J).
 	fn enter_relation(&self, text: &str) {
-		let Some(tab) = self.tab.upgrade() else {
-			return;
-		};
 		let name = format!("rel{}", self.slot.get());
 		let relation = match nspire_math::parse(text) {
-			Ok(r) if nspire_doc::apps::is_relation(&r) => r,
-			_ => {
-				if let Some(w) = tab.window() {
-					super::dialogs::show_error(w.win.upcast_ref(), "Invalid Input".into());
-				}
-				return;
-			}
+			Ok(r) if nspire_doc::apps::is_relation(&r, &self.variables()) => r,
+			_ => return self.refuse("Invalid Input".into()),
 		};
-		let edit = Edit::Graphs {
-			pane: self.pane,
-			edit: GraphsEdit::SetRelation {
-				name: Some(name),
-				relation,
-			},
+		self.define(GraphsEdit::SetRelation {
+			name: Some(name),
+			relation,
+		});
+	}
+
+	/// The problem's variables.
+	fn variables(&self) -> Vec<nspire_doc::sym::Variable> {
+		let Some(tab) = self.tab.upgrade() else {
+			return Vec::new();
 		};
+		let doc = tab.doc.borrow();
+		doc.problem(self.pane.problem)
+			.map(|p| p.variables())
+			.unwrap_or_default()
+	}
+
+	/// A graph of the entry line as one undo step with the line hidden, as TI's Enter does.
+	fn define(&self, edit: GraphsEdit) {
+		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+			return;
+		};
+		let edit = Edit::Graphs { pane: self.pane, edit };
 		let hide = Edit::Graphs {
 			pane: self.pane,
 			edit: GraphsEdit::SetEntryLine(false),
@@ -2825,6 +3027,13 @@ impl GraphsView {
 			self.kind.set(EntryKind::Function);
 			self.reload();
 			self.show_entry(false, true);
+		}
+	}
+
+	/// What the entry line cannot take, in a dialog; the line stays for a correction.
+	fn refuse(&self, message: String) {
+		if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+			super::dialogs::show_error(w.win.upcast_ref(), message);
 		}
 	}
 
@@ -2852,28 +3061,13 @@ impl GraphsView {
 				.cloned()
 		};
 		let (Some(x), Some(y)) = (list(self.entry.text()), list(self.entry2.text())) else {
-			if let Some(w) = tab.window() {
-				super::dialogs::show_error(w.win.upcast_ref(), "Invalid input.".into());
-			}
-			return;
+			return self.refuse("Invalid input.".into());
 		};
-		let edit = Edit::Graphs {
-			pane: self.pane,
-			edit: GraphsEdit::SetScatter {
-				name: format!("s{}", self.slot.get()),
-				x,
-				y,
-			},
-		};
-		let hide = Edit::Graphs {
-			pane: self.pane,
-			edit: GraphsEdit::SetEntryLine(false),
-		};
-		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
-			self.kind.set(EntryKind::Function);
-			self.reload();
-			self.show_entry(false, true);
-		}
+		self.define(GraphsEdit::SetScatter {
+			name: format!("s{}", self.slot.get()),
+			x,
+			y,
+		});
 	}
 
 	/// Zoom – Data: the window around the shown scatter plots' dots.
@@ -2903,11 +3097,11 @@ impl GraphsView {
 		l.is_visible().then(|| l.text().to_string())
 	}
 
-	/// The document's angle.
+	/// The angle the page's graphs take.
 	fn angle(&self) -> AngleMode {
 		self.tab
 			.upgrade()
-			.map_or(AngleMode::Radian, |t| t.doc.borrow().display_settings().angle)
+			.map_or(AngleMode::Radian, |t| graph_settings(&t.doc.borrow()).angle)
 	}
 
 	/// Fill the range fields with two decimals, as TI shows them (`6.28`, `0.13`), and keep the exact values.
@@ -2977,6 +3171,8 @@ impl GraphsView {
 				};
 				(1..=SLOTS).find(|&n| !used(n)).unwrap_or(SLOTS)
 			}
+			EntryKind::Sequence => self.free_sequence_slot(),
+			EntryKind::Template => self.free_template_slot(),
 			_ => self.free_curve_slot(kind == EntryKind::Polar),
 		};
 		self.slot.set(slot);
@@ -2985,7 +3181,15 @@ impl GraphsView {
 		if let Some(tab) = self.tab.upgrade() {
 			tab.entry_lines.borrow_mut().insert(self.pane, true);
 		}
-		self.entry.grab_focus();
+		self.focus_entry();
+	}
+
+	fn focus_entry(&self) {
+		if self.kind.get() == EntryKind::Template {
+			self.focus_template();
+		} else {
+			self.entry.grab_focus();
+		}
 	}
 
 	/// Enter on a parametric or polar entry: add the graph, then hide the line.
@@ -2993,9 +3197,6 @@ impl GraphsView {
 		if self.kind.get() == EntryKind::Scatter {
 			return self.enter_scatter();
 		}
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
-			return;
-		};
 		let parse = |t: &str| nspire_math::parse(t).map_err(|e| format!("Syntax error: {e}"));
 		let range = self.typed_range().ok_or_else(|| "Invalid value(s).".to_owned());
 		let name = self
@@ -3024,24 +3225,9 @@ impl GraphsView {
 				slot: Some(self.slot.get()),
 			}),
 		});
-		let edit = match edit {
-			Ok(e) => e,
-			Err(message) => {
-				if let Some(w) = tab.window() {
-					super::dialogs::show_error(w.win.upcast_ref(), message);
-				}
-				return;
-			}
-		};
-		let edit = Edit::Graphs { pane: self.pane, edit };
-		let hide = Edit::Graphs {
-			pane: self.pane,
-			edit: GraphsEdit::SetEntryLine(false),
-		};
-		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
-			self.kind.set(EntryKind::Function);
-			self.reload();
-			self.show_entry(false, true);
+		match edit {
+			Ok(edit) => self.define(edit),
+			Err(message) => self.refuse(message),
 		}
 	}
 
@@ -3155,7 +3341,7 @@ impl GraphsView {
 	/// Give the keyboard to the page: the entry line when it shows.
 	pub fn focus(&self) {
 		if self.entry_shown() {
-			self.entry.grab_focus();
+			self.focus_entry();
 		} else {
 			self.area.grab_focus();
 		}
@@ -3172,10 +3358,20 @@ impl GraphsView {
 			Key::g | Key::G if ctrl => self.show_entry(!self.entry_shown(), true),
 			Key::t | Key::T if ctrl => self.toggle_table(),
 			Key::Escape if self.tool.get() != Tool::Pointer => self.set_tool(Tool::Pointer),
+			// Backspace in an empty function entry starts an inequality.
+			Key::BackSpace
+				if self.entry_shown()
+					&& self.kind.get() == EntryKind::Function
+					&& self.entry.is_editable()
+					&& self.entry.text().is_empty() =>
+			{
+				self.start_curve(EntryKind::Relation);
+				self.entry.set_text("y<");
+			}
 			Key::Up | Key::KP_Up if self.entry_shown() && !self.entry.move_vertically(true) => self.step(-1),
 			// A parametric entry's Down goes to its y row first (round 5, e09).
 			Key::Down | Key::KP_Down if self.entry_shown() && !self.entry.move_vertically(false) => {
-				if matches!(self.kind.get(), EntryKind::Parametric | EntryKind::Scatter) {
+				if self.has_second_row() {
 					self.entry2.grab_focus();
 				} else {
 					self.step(1);
@@ -3192,7 +3388,7 @@ impl GraphsView {
 		let slot = (i64::from(self.slot.get()) - 1 + delta as i64).rem_euclid(i64::from(SLOTS)) + 1;
 		self.slot.set(slot as u32);
 		self.show_current(false);
-		self.entry.grab_focus();
+		self.focus_entry();
 	}
 
 	/// Enter: define the function in the entry line, then hide the line.
@@ -3206,6 +3402,9 @@ impl GraphsView {
 		match self.kind.get() {
 			EntryKind::Function => {}
 			EntryKind::Relation => return self.enter_relation(text),
+			EntryKind::Sequence => return self.enter_sequence(),
+			// Its fields have their own Enter.
+			EntryKind::Template => return,
 			EntryKind::Parametric | EntryKind::Scatter if self.entry2.text().trim().is_empty() => {
 				self.entry2.grab_focus();
 				return;
@@ -3258,13 +3457,22 @@ impl GraphsView {
 					.find(|s| s.name.eq_ignore_ascii_case(&name) && s.visible != visible)
 					.map(|s| s.name.clone())
 			}
-			EntryKind::Relation => {
-				let name = format!("rel{}", self.slot.get());
+			kind @ (EntryKind::Relation | EntryKind::Template) => {
+				let prefix = if kind == EntryKind::Relation { "rel" } else { "e" };
+				let name = format!("{prefix}{}", self.slot.get());
 				self.relations
 					.borrow()
 					.iter()
 					.find(|r| r.name.eq_ignore_ascii_case(&name) && r.visible != visible)
 					.map(|r| r.name.clone())
+			}
+			EntryKind::Sequence => {
+				let name = format!("u{}", self.slot.get());
+				self.sequences
+					.borrow()
+					.iter()
+					.find(|s| s.name.eq_ignore_ascii_case(&name) && s.visible != visible)
+					.map(|s| s.name.clone())
 			}
 			_ => self.slot_curve().and_then(|i| {
 				let params = self.params.borrow();
@@ -3319,6 +3527,7 @@ impl GraphsView {
 			"polar" => self.start_curve(EntryKind::Polar),
 			"scatter-plot" => self.start_curve(EntryKind::Scatter),
 			"relation" => self.start_curve(EntryKind::Relation),
+			"sequence" => self.start_curve(EntryKind::Sequence),
 			"zoom-data" => {
 				if let Some(w) = self.data_window() {
 					self.zoom(w);
@@ -3359,7 +3568,16 @@ impl GraphsView {
 			"analyze-dydx" => self.start_analyze(Analysis::Slope),
 			"analyze-integral" => self.start_analyze(Analysis::Integral),
 			"analyze-bounded-area" => self.start_analyze(Analysis::Area),
-			_ => {
+			"settings" => {
+				if let Some(tab) = self.tab.upgrade() {
+					super::docsettings::show_graphs(&tab);
+				}
+			}
+			other => {
+				if let Some(equation) = crate::model::template::equation(other) {
+					self.start_template(equation);
+					return true;
+				}
 				self.set_tool(Tool::Pointer);
 				self.show_entry(false, true);
 				if let Some(f) = figure {
@@ -3435,6 +3653,16 @@ impl GraphsView {
 			.collect()
 	}
 
+	/// For tests: the function graphs whose label shows.
+	pub fn function_labels(&self) -> Vec<String> {
+		let curves = self.curves.borrow();
+		curves
+			.iter()
+			.filter(|c| c.label.is_visible())
+			.map(|c| c.name.clone())
+			.collect()
+	}
+
 	/// For tests: the relations' labels while they show.
 	pub fn relation_labels(&self) -> Vec<String> {
 		self.relations
@@ -3456,7 +3684,7 @@ impl GraphsView {
 mod tests {
 	use super::*;
 
-	/// Body, turn and default range share the document's angle (defects row 78): a quarter turn points up and the
+	/// Body, turn and default range share the document's angle: a quarter turn points up and the
 	/// range ends after one turn in each mode.
 	#[test]
 	fn zoom_data_frames_the_dots() {

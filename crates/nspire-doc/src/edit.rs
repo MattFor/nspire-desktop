@@ -316,7 +316,9 @@ impl Document {
 	fn run_edit(&mut self, edit: Edit) -> Result<(), Error> {
 		match edit {
 			Edit::SetSetting { name, value } => {
-				if !crate::sym::valid_name(&name) {
+				// `gg_hideplotlabels` is longer than a variable's name may be.
+				let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+				if !plain || !name.starts_with(|c: char| c.is_ascii_alphabetic()) || name.len() > 32 {
 					return Err(invalid(format!("{name:?} is not a setting name")));
 				}
 				apps::check_text(&value)?;

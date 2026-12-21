@@ -2283,6 +2283,35 @@ grey area. Saved forms: `tns-format.md` (Graphs).
   bottom right lists one line per graph in its colour: `f1: ( 0.3 , 0.2955 )` over `f2: ( 0.3 , 0.5 )`. Right
   and Left move x by the trace step.
 
+#### 12.15.1 Sequences, equation templates and differential equations
+
+Observed on 2026-12-21 (`_study/graphs/s9/`). Strings: `[str: phoenix/geog]`.
+
+**Sequence entry [TI].**
+
+- Three rows after the box: `u1(n)=`, `Initial Terms:=` and `1≤n≤99 nstep=1`. A brace joins the first two.
+- Two or more initial terms are typed `1,1`. `{1,1}` gives `Error` / `Invalid initial terms`, and the line stays.
+- The graph is a dot per term in the graph's colour. The dot of the first initial term is green.
+- Trace goes from term to term and shows `u1: ( 3 , 4.75 ), n= 3`.
+- `Custom` has the rows `p1` `x←`, `y←` and `1≤n≤99 nstep=1`. Each field takes only a sequence name, `u1` or
+  `u1(n)`; all else gives `Invalid input.` and an example.
+
+**Equation Templates [TI].** The entry line shows the box, `e1`, a small picture and the equation with a dotted box
+for each number. Tab goes through the boxes in the order of the equation (ellipse: h, a, k, b). `a` = 0 in a fraction
+gives `Error` / `Denominator cannot be zero`.
+
+**Diff Eq entry [TI].**
+
+- `d1:`, a ticked box, `y1'=` with a boxed field and `...` (Edit Parameters). The second row is
+  `(x₀,y1₀): ( <x> , <y> )` with a button that adds a row.
+- Tab goes to the expression, `...`, x, y and the add button.
+- Enter without an initial condition draws the slope field and hides the line. The field has 14 grey segments
+  across; each is about 60 % of a cell long.
+
+**Zoom – Decimal [TI].** It gives −32…32 while the entry line shows and −31.95…31.95 without it.
+
+**Backspace [TI].** In an empty function entry it starts a relation entry with `y<`.
+
 ### 12.16 Lists & Spreadsheet
 
 Observed in TI 6.3.0.119 on a Handheld page at 313 % zoom (`_study/spreadsheet/run/`) **[TI]**.

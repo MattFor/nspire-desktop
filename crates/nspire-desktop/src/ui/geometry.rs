@@ -2042,9 +2042,8 @@ impl GeometryView {
 				return;
 			}
 			"settings" => {
-				let now = self.page.borrow().as_ref().map_or((4, 2), |p| (p.digits, p.angle));
 				if let Some(tab) = self.tab.upgrade() {
-					settings(&tab, now);
+					super::docsettings::show_graphs(&tab);
 				}
 				return;
 			}
@@ -2200,97 +2199,6 @@ impl GeometryView {
 		let own = self.labels.borrow().iter().map(|(l, _)| l.text().to_string()).collect();
 		[own, self.graphs().map(|g| g.mark_texts()).unwrap_or_default()].concat()
 	}
-}
-
-/// Settings ▸ Settings...: TI's Graphs & Geometry Settings, here Display Digits (Float 1 to Float 12) and Geometry
-/// Angle. OK changes every Graphs & Geometry page's measurements, then the document's settings, as one step.
-// ponytail: TI's Auto, Float and Fix digits, Graphing Angle, Grid and the check boxes are not offered.
-fn settings(tab: &DocTab, (digits, angle): (u8, u8)) {
-	let Some(w) = tab.window() else { return };
-	let dlg = gtk::Window::builder()
-		.title("Graphs & Geometry Settings")
-		.transient_for(&w.win)
-		.modal(true)
-		.resizable(false)
-		.build();
-	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
-	let floats: Vec<String> = (1..=12).map(|n| format!("Float {n}")).collect();
-	let floats: Vec<&str> = floats.iter().map(String::as_str).collect();
-	let rows = [
-		(
-			"display-digits",
-			"Display Digits:",
-			&floats[..],
-			u32::from(digits.clamp(1, 12)) - 1,
-		),
-		(
-			"geometry-angle",
-			"Geometry Angle:",
-			&["Radian", "Degree", "Gradian"][..],
-			u32::from(angle.clamp(1, 3)) - 1,
-		),
-	];
-	let mut lists = Vec::new();
-	for (row, (name, label, items, selected)) in (0..).zip(rows) {
-		let list = gtk::DropDown::from_strings(items);
-		list.set_widget_name(name);
-		list.set_selected(selected);
-		list.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
-		grid.attach(&gtk::Label::builder().label(label).xalign(1.0).build(), 0, row, 1, 1);
-		grid.attach(&list, 1, row, 1, 1);
-		lists.push(list);
-	}
-	let ok = gtk::Button::with_label("OK");
-	let cancel = gtk::Button::with_label("Cancel");
-	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-	bar.set_halign(gtk::Align::End);
-	bar.append(&ok);
-	bar.append(&cancel);
-	let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-	body.set_margin_top(12);
-	body.set_margin_bottom(12);
-	body.set_margin_start(12);
-	body.set_margin_end(12);
-	body.append(&grid);
-	body.append(&bar);
-	dlg.set_child(Some(&body));
-	dlg.set_default_widget(Some(&ok));
-	let weak = tab.downgrade();
-	ok.connect_clicked(move |b| {
-		let pick = |i: usize| u8::try_from(lists[i].selected()).unwrap_or(0) + 1;
-		let (d, a) = (pick(0), pick(1));
-		if let Some(t) = weak.upgrade()
-			&& (d, a) != (digits, angle)
-		{
-			// The pages first: they convert their angles from the unit the document still holds.
-			let mut edits: Vec<Edit> = {
-				let doc = t.doc.borrow();
-				doc.problems()
-					.flat_map(|p| p.pages().collect::<Vec<_>>())
-					.flat_map(|p| p.panes().collect::<Vec<_>>())
-					.filter(|p| Geometry::of(p).is_ok())
-					.map(|p| Edit::Geometry {
-						pane: p.id(),
-						edit: GeometryEdit::Settings { digits: d, angle: a },
-					})
-					.collect()
-			};
-			// Only what changed: a document's Auto or Fix digits stay when only the angle changes.
-			for (name, value, changed) in [("gg_ddig", d + 1, d != digits), ("gg_geomang", a, a != angle)] {
-				if changed {
-					edits.push(Edit::SetSetting {
-						name: name.to_owned(),
-						value: value.to_string(),
-					});
-				}
-			}
-			t.transaction("Change Settings", edits, None, false);
-		}
-		super::dialogs::close_window(b);
-	});
-	cancel.connect_clicked(super::dialogs::close_window);
-	super::dialogs::add_escape(&dlg);
-	dlg.present();
 }
 
 #[cfg(test)]

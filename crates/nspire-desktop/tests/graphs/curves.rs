@@ -85,7 +85,8 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "0", "Return"])?;
 	shows("x1,y1: ( 1 , 0 ), t= 0")?;
 	c.h.xdotool(&["key", "Right"])?;
-	let (x, y) = (coordinate_text(0.1f64.cos()), coordinate_text(0.1f64.sin()));
+	let text = |v: f64| coordinate_text(v, nspire_math::format::DisplayDigits::FloatN(4));
+	let (x, y) = (text(0.1f64.cos()), text(0.1f64.sin()));
 	shows(&format!("x1,y1: ( {x} , {y} ), t= 0.1"))?;
 	c.h.xdotool(&["key", "Up"])?;
 	c.wait("on the rose", || {

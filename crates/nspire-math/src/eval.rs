@@ -1477,12 +1477,45 @@ pub fn compile(
 	env: &dyn Environment,
 	angle: AngleMode,
 ) -> Result<CompiledFunction, EvalError> {
+	compile_with(node, variable, &[], env, angle)
+}
+
+/// The value of a second variable of a compiled function ([`compile_with`]): set it, then evaluate. Clones share it.
+#[derive(Debug, Clone, Default)]
+pub struct Slot(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl Slot {
+	/// Sets the value the next evaluations use.
+	pub fn set(&self, v: f64) {
+		self.0.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+	}
+
+	fn get(&self) -> f64 {
+		f64::from_bits(self.0.load(std::sync::atomic::Ordering::Relaxed))
+	}
+}
+
+/// [`compile`] for a body with more variables than one (`y` of a relation, the unknowns of a system of
+/// differential equations): each name in `slots` reads its [`Slot`] at every evaluation.
+pub fn compile_with(
+	node: &MathNode,
+	variable: &str,
+	slots: &[(&str, Slot)],
+	env: &dyn Environment,
+	angle: AngleMode,
+) -> Result<CompiledFunction, EvalError> {
 	let calls = Cell::new(0);
 	let c = Compiler {
 		var: variable.to_lowercase(),
 		env,
 		angle,
-		params: Vec::new(),
+		params: slots
+			.iter()
+			.map(|(name, slot)| {
+				let slot = slot.clone();
+				(name.to_lowercase(), Shared::from(Box::new(move |_: &[f64]| slot.get()) as F))
+			})
+			.collect(),
 		depth: 0,
 		calls: &calls,
 	};
@@ -2161,6 +2194,23 @@ mod tests {
 			})
 			.expect("thread");
 		handle.join().expect("no stack overflow");
+	}
+
+	/// A second variable is read at every evaluation, inside a function's argument too.
+	#[test]
+	fn slots_change_between_evaluations() {
+		let g = UserFunction {
+			params: vec!["t".into()],
+			body: parse("t^2").expect("valid"),
+		};
+		let env = Vars(HashMap::new(), HashMap::from([("g".to_string(), g)]));
+		let y = Slot::default();
+		let body = parse("x+g(Y)").expect("valid");
+		let f = compile_with(&body, "x", &[("y", y.clone())], &env, AngleMode::Radian).expect("compiles");
+		y.set(3.0);
+		assert_eq!(f.eval(1.0), 10.0);
+		y.set(-2.0);
+		assert_eq!(f.eval(1.0), 5.0);
 	}
 
 	/// A document's functions that each call the next twice, 30 deep (2^30 calls), end at once: neither the
