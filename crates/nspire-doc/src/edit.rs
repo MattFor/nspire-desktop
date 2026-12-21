@@ -251,6 +251,13 @@ pub enum Edit {
 		/// The change.
 		edit: DataStatsEdit,
 	},
+	/// Adds, changes or deletes a slider on a Graphs, Geometry or Data & Statistics page.
+	Slider {
+		/// The pane.
+		pane: PaneId,
+		/// The change.
+		edit: apps::SliderEdit,
+	},
 }
 
 impl Edit {
@@ -288,6 +295,7 @@ impl Edit {
 			Edit::Graphs { .. } => "Graph",
 			Edit::Geometry { .. } => "Geometry",
 			Edit::DataStats { .. } => "Plot",
+			Edit::Slider { .. } => "Slider",
 		}
 	}
 }
@@ -763,6 +771,16 @@ impl Document {
 				let settings = apps::geometry_settings(self);
 				self.mutate_problem(pane.problem, |root| {
 					apps::apply_geometry(root, path, &ns, edit, settings)
+				})
+			}
+			Edit::Slider { pane, edit } => {
+				let path = self.pane_path(pane)?;
+				let kind = self.pane(pane)?.kind();
+				if !matches!(kind, AppKind::Graphs | AppKind::DataStats) {
+					return Err(invalid(format!("a {} pane holds no sliders", kind.widget_type())));
+				}
+				self.mutate_problem(pane.problem, |root| {
+					apps::apply_slider(root.element_mut(&path).ok_or_else(|| structure("pane"))?, edit)
 				})
 			}
 			Edit::DataStats { pane, edit } => {

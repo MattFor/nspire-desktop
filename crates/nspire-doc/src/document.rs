@@ -1343,6 +1343,11 @@ impl<'a> PaneRef<'a> {
 		apps::read(self.doc, self.widget)
 	}
 
+	/// The sliders on a Graphs, Geometry or Data & Statistics pane, in document order.
+	pub fn sliders(&self) -> Vec<apps::Slider> {
+		apps::read_sliders(self.widget)
+	}
+
 	/// The document the pane is in.
 	pub(crate) fn document(&self) -> &'a Document {
 		self.doc

@@ -1278,7 +1278,9 @@ fn read_inline(e: &Element, items: &mut Vec<Inline>) {
 		}
 		// A chem box (`flags="32"`) has no `mbox` and is never evaluated.
 		("node", Some("0el")) if e.attr("flags").as_deref() != Some("32") => items.push(Inline::Math(MathBox::read(e))),
-		("leaf", Some("1widgetNode")) => items.push(Inline::Image(ImageRef::read(e))),
+		("leaf", Some("1widgetNode")) if e.attr("sliderString").is_none() => {
+			items.push(Inline::Image(ImageRef::read(e)))
+		}
 		("cursor", _) => {}
 		_ => items.push(Inline::Other(e.clone())),
 	}

@@ -27,6 +27,7 @@ mod pyeditor;
 mod qa;
 mod session;
 mod sheet;
+mod slider;
 mod utilities;
 mod ux;
 mod window;
@@ -4302,6 +4303,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			ux::TESTS,
 			window::TESTS,
 			explorer::TESTS,
+			slider::TESTS,
 			// The last one closes the window.
 			&[
 				("watch_stream", watch_stream),

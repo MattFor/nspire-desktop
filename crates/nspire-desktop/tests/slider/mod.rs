@@ -1,0 +1,239 @@
+//! GUI cases for sliders.
+
+use gtk::prelude::*;
+use nspire_desktop::ui::editor::DocTab;
+use nspire_desktop::ui::slider::Control;
+use nspire_doc::PaneId;
+
+use super::{Ctx, activate_with, check, find_button, find_named, focus_main, keep_sample, tab};
+
+const PANE: PaneId = PaneId {
+	problem: 0,
+	page: 0,
+	pane: 0,
+};
+
+/// The value of `name` in the document.
+fn stored(t: &DocTab, name: &str) -> Option<String> {
+	Some(t.doc.borrow().problem(0).ok()?.variable(name)?.value)
+}
+
+/// The point `(x, y)` of the control on the screen.
+fn on_screen(c: &Ctx, s: &Control, (x, y): (f64, f64)) -> Result<(i32, i32), String> {
+	let root = s.root.root().ok_or("not on a window")?;
+	let p = s
+		.root
+		.compute_point(&root, &gtk::graphene::Point::new(x as f32, y as f32))
+		.ok_or("no place")?;
+	let win = c.h.xdotool(&["getwindowfocus", "getwindowgeometry", "--shell"])?;
+	let at = |k: &str| {
+		win.lines()
+			.find_map(|l| l.strip_prefix(k)?.parse::<i32>().ok())
+			.ok_or_else(|| win.clone())
+	};
+	Ok((at("X=")? + p.x().round() as i32, at("Y=")? + p.y().round() as i32))
+}
+
+/// Graphs: a function with an undefined name offers a slider for it, the slider's keys and a drag move the graph,
+/// a drag computes no value twice and queues none, each rest is one undo step, and the settings, the context
+/// menu's items and Delete are stored.
+pub fn editor_slider_graphs(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let t = w.new_document();
+	t.insert_app(nspire_doc::NewApp::Graphs);
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	focus_main(c)?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let at = |x: f64| t.graphs_view().and_then(|v| v.values_at(x).first().and_then(|f| f.2));
+	v.entry.set_text("a*x");
+	v.entry.grab_focus();
+	c.h.xdotool(&["key", "Return"])?;
+	let (dlg, _) = c.h.dialog("Create Sliders", 10)?;
+	c.h.shot("slider-create.png")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("a slider for a", || v.sliders.controls().len() == 1)?;
+	let s = v.sliders.controls().remove(0);
+	c.wait("f1 with a = 1", || at(2.0) == Some(2.0))?;
+	check(stored(&t, "a").as_deref() == Some("1") && s.label() == "a = 1.", || {
+		s.label()
+	})?;
+	c.h.pump(200);
+	c.h.shot("slider-graphs.png")?;
+
+	// Keys.
+	focus_main(c)?;
+	s.root.grab_focus();
+	c.h.xdotool(&["key", "Right"])?;
+	c.wait("a = 2", || {
+		stored(&t, "a").as_deref() == Some("2.") && at(2.0) == Some(4.0)
+	})?;
+	c.h.xdotool(&["key", "End"])?;
+	c.wait("a = 5", || {
+		stored(&t, "a").as_deref() == Some("5.") && at(2.0) == Some(10.0)
+	})?;
+	w.activate("undo");
+	c.wait("undo", || {
+		stored(&t, "a").as_deref() == Some("2.") && at(2.0) == Some(4.0)
+	})?;
+
+	// A drag: the page was drawn again after the undo.
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let s = v.sliders.controls().remove(0);
+	c.h.pump(200);
+	let thumb = s.thumb_at().ok_or("no thumb")?;
+	let (x, y) = on_screen(c, &s, thumb)?;
+	let (before, started) = (s.computed(), std::time::Instant::now());
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "mousedown", "1"])?;
+	for i in 1..=60 {
+		c.h.xdotool(&["mousemove", &(x - i * 3).to_string(), &y.to_string()])?;
+	}
+	c.wait("the thumb at the left end", || s.label() == "a = \u{2212}5.")?;
+	c.wait("the graph follows before the button is up", || at(2.0) == Some(-10.0))?;
+	check(stored(&t, "a").as_deref() == Some("2."), || {
+		"a drag stores nothing before it ends".into()
+	})?;
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.wait("the value stored", || stored(&t, "a").as_deref() == Some("\u{2212}5."))?;
+	let computed = s.computed() - before;
+	let frames = started.elapsed().as_millis() / 16 + 1;
+	check((1..=7).contains(&computed) && u128::from(computed) <= frames, || {
+		format!("7 values passed, {computed} computed in {frames} frames")
+	})?;
+	w.activate("undo");
+	c.wait("the drag is one step", || stored(&t, "a").as_deref() == Some("2."))?;
+
+	// A burst no engine can follow: the first and the last value are computed, nothing is queued.
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let s = v.sliders.controls().remove(0);
+	let before = s.computed();
+	for i in 0..400 {
+		s.key(if i % 20 < 10 {
+			gtk::gdk::Key::Right
+		} else {
+			gtk::gdk::Key::Left
+		});
+	}
+	s.key(gtk::gdk::Key::End);
+	c.wait("the last value", || {
+		stored(&t, "a").as_deref() == Some("5.") && at(2.0) == Some(10.0)
+	})?;
+	check(s.computed() - before <= 2, || {
+		format!("400 keys computed {} values", s.computed() - before)
+	})?;
+
+	// Settings.
+	s.settings();
+	let (dlg, _) = c.h.dialog("Slider Settings", 10)?;
+	c.h.pump(200);
+	c.h.shot("slider-settings.png")?;
+	let field = |name: &str| {
+		find_named(dlg.upcast_ref(), name)
+			.and_then(|f| f.downcast::<gtk::Entry>().ok())
+			.ok_or_else(|| format!("no field {name}"))
+	};
+	field("minimum")?.set_text("9");
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.h.answer("Error", "OK")?;
+	field("minimum")?.set_text("0");
+	field("maximum")?.set_text("2\u{3c0}");
+	field("value")?.set_text("0.5");
+	let style = find_named(dlg.upcast_ref(), "style").and_then(|f| f.downcast::<gtk::DropDown>().ok());
+	style.ok_or("no Style")?.set_selected(1);
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("the settings", || s.state().1.vertical && at(2.0) == Some(1.0))?;
+	check(
+		s.state().1.max == "2\u{3c0}" && stored(&t, "a").as_deref() == Some("0.5"),
+		|| format!("{:?} {:?}", s.state(), stored(&t, "a")),
+	)?;
+	c.h.pump(200);
+	c.h.shot("slider-vertical.png")?;
+	keep_sample(&t, "slider-graphs")?;
+	let act = |s: &Control, name: &str| {
+		s.root
+			.activate_action(&format!("slider.{name}"), None)
+			.map_err(|e| e.to_string())
+	};
+	act(&s, "minimize")?;
+	c.wait("minimized", || s.state().1.minimized)?;
+	c.h.pump(200);
+	c.h.shot("slider-minimized.png")?;
+	act(&s, "animate")?;
+	c.wait("it moves by itself", || at(2.0).is_some_and(|v| v > 1.0))?;
+	act(&s, "animate")?;
+	let moved = s.label();
+	c.wait("the value stored", || stored(&t, "a").is_some_and(|v| v != "0.5"))?;
+	c.h.pump(700);
+	check(s.label() == moved, || {
+		format!("still moving: {moved} then {}", s.label())
+	})?;
+	// Undo while it moves by itself: the graph shows the document's value again, not the engine's last one.
+	let (kept, height) = (stored(&t, "a").ok_or("a")?, at(2.0));
+	act(&s, "animate")?;
+	c.wait("it moves again", || at(2.0).is_some_and(|f| Some(f) != height))?;
+	let animated = || {
+		t.graphs_view()
+			.and_then(|v| Some(v.sliders.controls().first()?.state().1.animate))
+	};
+	for _ in 0..3 {
+		if animated() == Some(true) {
+			w.activate("undo");
+			c.h.pump(100);
+		}
+	}
+	c.wait("undo stops it", || animated() == Some(false))?;
+	c.h.pump(700);
+	check(stored(&t, "a").as_ref() == Some(&kept) && at(2.0) == height, || {
+		format!(
+			"a is {:?}, not {kept}; f1(2) is {:?}, not {height:?}",
+			stored(&t, "a"),
+			at(2.0)
+		)
+	})?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	let s = v.sliders.controls().remove(0);
+	act(&s, "delete")?;
+	c.wait("deleted", || v.sliders.controls().is_empty())?;
+	check(stored(&t, "a").is_some(), || "the variable stays".into())?;
+	w.activate("undo");
+	c.wait("back", || {
+		t.graphs_view().is_some_and(|v| v.sliders.controls().len() == 1)
+	})?;
+
+	// Insert Slider asks for the settings first. The new slider can then be moved with the arrow keys.
+	let sliders = || t.doc.borrow().pane(PANE).map_or_else(|_| Vec::new(), |p| p.sliders());
+	focus_main(c)?;
+	activate_with(c, "graphs-menu", "insert-slider")?;
+	let (dlg, _) = c.h.dialog("Slider Settings", 10)?;
+	find_button(dlg.upcast_ref(), "Cancel")
+		.ok_or("no Cancel")?
+		.emit_clicked();
+	c.h.pump(200);
+	check(sliders().len() == 1 && stored(&t, "v1").is_none(), || {
+		"Cancel makes no slider".into()
+	})?;
+	activate_with(c, "graphs-menu", "insert-slider")?;
+	let (dlg, _) = c.h.dialog("Slider Settings", 10)?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	c.wait("v1", || sliders().len() == 2)?;
+	check(stored(&t, "v1").as_deref() == Some("1"), || {
+		format!("{:?}", stored(&t, "v1"))
+	})?;
+	let place = sliders()[1].place;
+	focus_main(c)?;
+	c.h.pump(200);
+	c.h.shot("slider-inserted.png")?;
+	c.h.xdotool(&["key", "Left", "Left", "Down", "Return"])?;
+	c.wait("the place", || sliders()[1].place != place)?;
+	let moved = [0, 1].map(|i| ((sliders()[1].place[i] - place[i]) * [320.0, 217.0][i]).round());
+	check(moved == [-4.0, 2.0] && stored(&t, "v1").as_deref() == Some("1"), || {
+		format!("moved by {moved:?}")
+	})?;
+	w.activate("undo");
+	c.wait("the move is one step", || sliders()[1].place == place)?;
+	w.activate("undo");
+	c.wait("inserting is one step", || {
+		sliders().len() == 1 && stored(&t, "v1").is_none()
+	})
+}
+
+pub(super) const TESTS: &[(&str, super::Test)] = &[("editor_slider_graphs", editor_slider_graphs)];

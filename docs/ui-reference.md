@@ -3094,6 +3094,64 @@ application a fresh GUID and sets `sc:schk` to the document's type.
 own document folder (`MyLib` and `MyWidgets` side by side). An application GUID the document already has gets
 a fresh one; a new GUID for every insert is not done.
 
+### 12.29 Sliders
+
+Read 2026-12-21 from TI's code (6.3.0.119, `phoenix.dll`) and watched the same day in TI's software. Sliders are on
+Graphs, Geometry, Notes and Data & Statistics pages.
+
+**New slider [TI].** Insert Slider opens Slider Settings with the first unused name of `v1`, `v2`, ... The names of the
+whole problem count. The slider starts at 1, from −5 to 5, with an automatic step, horizontal, `Float 3`, with its
+variable and its scale shown. OK puts it at the right of the page, always at the same place, ready to be moved: a
+frame is around it until a click elsewhere.
+
+**Look [TI].** The slider has no paper and no border: the page shows through. The marker on the track points at the
+scale. It takes the accent colour with the keyboard focus. A minimized slider shows two arrows before `v1 = 1.`, side
+by side, or one above the other when it is vertical. An arrow is grey at its end of the range. A minimized slider has
+a thin frame while it has the focus.
+
+**Values [TI].** The automatic step is a tenth of the range. The grid of values stands on the current value, not on
+the minimum. The thumb takes the nearest value of the grid, and a tie goes up. A value that the slider set is a
+decimal (`3.`); a value typed in the settings stays as typed.
+
+**Keys [TI].** Left and Down go one step down, Right and Up one step up. Home and End go to the ends. Page Up and
+Page Down go to the next of three points: the minimum plus a quarter of the range, the minimum plus half of it, and
+three quarters of the range without the minimum. So on −5 to 5, Page Down goes from 5 to 0. Delete and Backspace
+delete the slider; its variable stays. While the slider is moved, the arrows shift it by 2 pixels. Each key is one
+undo step, and so is a whole drag.
+
+**Animation [TI].** An animated slider goes one step every 500 ms and starts again at the minimum after the maximum.
+A document saved with an animated slider opens with it moving.
+
+**Context menu [TI].** `Move`, `Settings...`, `Minimize` (`Maximize`), `Animate` (`Stop Animate`), `Delete`.
+
+**Slider Settings [TI].** The dialog has, in this order:
+
+| Field                                      | Choices                                                           |
+|--------------------------------------------|-------------------------------------------------------------------|
+| `Variable:`                                | a name, or one of the problem's numeric variables, with its value |
+| `Value:`, `Minimum:`, `Maximum:`           | a number or an expression with a value, such as `2π`              |
+| `Step Size:`                               | `Automatic`, `Enter Value...`                                     |
+| `Style:`                                   | `Horizontal`, `Vertical`                                          |
+| `Display Digits:`                          | `Auto`, `Float`, `Float 1` to `Float 12`, `Fix 0` to `Fix 12`     |
+| `Minimized`, `Show Variable`, `Show Scale` | check boxes                                                       |
+
+OK checks the name, then the step (`Enter a valid step size value.`), then the range (`Error: Invalid value(s).
+Minimums must be smaller than maximums`). A value outside the range is stored, with the warning `Current Value is
+outside slider range. Slider will not display properly.`
+
+**Create Sliders [TI].** A graph entered with one to four names without a value opens `Create Sliders`: `Create a
+slider for:` and a check box for each name, all checked. OK makes a slider with the value 1 for each checked name, one
+above the other at the left. More than four names open nothing. One undo takes the graph and its sliders away.
+
+**Saved form [TI].** A page keeps a slider as `wdgt type="Slider" ver="2.0"`. A Notes page keeps the same XML, as
+text, in the attribute `sliderString` of a leaf. When a document opens, the value of the variable wins over the saved
+one.
+
+**This app.** All of the above on Graphs pages, with these differences. TI also lets you type over the name and the
+value in the slider itself; here that is in the settings. The sliders of Create Sliders are an undo step of their own.
+While a slider moves, the page computes the newest value only, at most once a frame. The value goes into the document
+when the slider rests; spreadsheet formulas follow then.
+
 ## 13. Recommendation
 
 ### 13.1 Reproduce 1:1

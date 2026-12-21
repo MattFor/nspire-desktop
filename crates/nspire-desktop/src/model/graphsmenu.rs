@@ -37,7 +37,7 @@ pub const MENU: &[Item] = &[
 			Insert("Coordinates and Equations", "coordinates"),
 			Insert("Calculate", "calculate"),
 			Off("Redefine"),
-			Off("Insert Slider"),
+			Insert("Insert Slider", "insert-slider"),
 			Off("MathDraw"),
 		],
 	),

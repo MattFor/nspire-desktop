@@ -32,6 +32,7 @@ pub mod pymenu;
 pub mod sequence;
 pub mod setup;
 pub mod sheetclip;
+pub mod slider;
 pub mod symbols;
 pub mod template;
 pub mod transfer;

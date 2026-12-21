@@ -16,6 +16,7 @@ mod program;
 mod python;
 mod question;
 mod readonly;
+mod slider;
 
 pub use calculator::{Calculator, CalculatorEdit, EvalContext, HistoryEntry};
 pub(crate) use dataquest::apply as apply_vernier;
@@ -51,6 +52,7 @@ pub use notes::{
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};
 pub use question::{Answer, Choice, MAX_TEXT, Question, QuestionEdit, QuestionKind};
+pub use slider::{Slider, SliderEdit, slider_leaf, slider_number, slider_of};
 
 pub(crate) use calculator::apply as apply_calculator;
 pub(crate) use datastats::apply as apply_datastats;
@@ -64,6 +66,7 @@ pub(crate) use notes::apply as apply_notes;
 pub(crate) use program::apply as apply_program;
 pub(crate) use python::{file_name as python_file_name, normalise_source, set_dirf};
 pub(crate) use question::apply as apply_question;
+pub(crate) use slider::{apply as apply_slider, read_all as read_sliders};
 
 use crate::document::Document;
 use crate::xml::{Element, Ns};

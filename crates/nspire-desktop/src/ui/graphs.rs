@@ -522,6 +522,7 @@ pub struct Inner {
 	dark: Cell<bool>,
 	/// View ▸ Hide Axes, Hide Axes End Values and Grid as the page stores them: axes, end values, grid style.
 	view: Cell<(bool, bool, u8)>,
+	pub sliders: super::slider::Layer,
 }
 
 impl std::ops::Deref for GraphsView {
@@ -798,6 +799,7 @@ impl GraphsView {
 		root.add_overlay(&trace_entry);
 		root.add_overlay(&ask);
 		let v = GraphsView(Rc::new(Inner {
+			sliders: super::slider::Layer::new(tab, pane, &root),
 			root,
 			area,
 			figure: RefCell::new(None),
@@ -1222,6 +1224,7 @@ impl GraphsView {
 			None if graphs.mode.as_deref().map(str::trim) == Some("1") => self.add_figure(&tab),
 			None => {}
 		}
+		self.sliders.reload();
 		self.show_current(true);
 		self.recompile(&tab);
 		self.place_marks();
@@ -1232,7 +1235,7 @@ impl GraphsView {
 	}
 
 	/// Compile every function on the CAS thread; the graph is drawn again when they arrive.
-	fn recompile(&self, tab: &DocTab) {
+	pub(super) fn recompile(&self, tab: &DocTab) {
 		let generation = self.generation.get() + 1;
 		self.generation.set(generation);
 		self.compute_sequences(tab);
@@ -3215,10 +3218,16 @@ impl GraphsView {
 			pane: self.pane,
 			edit: GraphsEdit::SetEntryLine(false),
 		};
+		let typed = match self.kind.get() {
+			EntryKind::Parametric => vec![self.entry.text(), self.entry2.text()],
+			EntryKind::Polar => vec![self.entry.text()],
+			_ => Vec::new(),
+		};
 		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
 			self.kind.set(EntryKind::Function);
 			self.reload();
 			self.show_entry(false, true);
+			self.sliders.offer(&typed, &["t", "\u{3b8}"]);
 		}
 	}
 
@@ -3522,6 +3531,7 @@ impl GraphsView {
 	/// Before a save or a page change: store whether the entry line shows (`ToolGrapher/vis`). TI's Ctrl+G is no
 	/// undo step and does not mark the document changed; the save writes it.
 	pub fn flush(&self) {
+		self.sliders.flush();
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
@@ -3652,6 +3662,7 @@ impl GraphsView {
 		if tab.transaction(edit.label(), vec![edit, hide], Some(self.pane), true) {
 			self.reload();
 			self.show_entry(false, true);
+			self.sliders.offer(&[text], &["x"]);
 		}
 	}
 
@@ -3732,6 +3743,7 @@ impl GraphsView {
 		match command {
 			"entry-line" => self.show_entry(!self.entry_shown(), true),
 			"function" => self.show_entry(true, true),
+			"insert-slider" => self.sliders.insert(),
 			"attributes" => {
 				self.show_entry(false, true);
 				self.set_tool(Tool::Attributes);

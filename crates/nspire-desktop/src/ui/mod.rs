@@ -46,6 +46,7 @@ pub mod question;
 pub mod scripteditor;
 pub mod session;
 mod sheetclip;
+pub mod slider;
 pub mod textsearch;
 mod tiles;
 pub mod widgets;
@@ -79,6 +80,8 @@ pub const HOME_URL: &str = "https://github.com/MattFor/nspire-desktop";
 pub const TI_URL: &str = "http://education.ti.com/go/en";
 
 const CSS: &str = r"
+.slider { color: alpha(@theme_fg_color, 0.75); }
+.slider:focus .slider-track { color: @theme_selected_bg_color; }
 .toolbox-header { font-weight: bold; padding: 4px; background-color: alpha(currentColor, 0.10); }
 .toolbox-tabs { padding: 2px 10px; background-color: alpha(currentColor, 0.06); }
 .ce-pane-header { padding: 0 2px 0 8px; min-height: 26px; background-color: alpha(currentColor, 0.06);

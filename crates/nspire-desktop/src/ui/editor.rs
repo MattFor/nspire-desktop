@@ -708,8 +708,10 @@ impl DocTab {
 	fn flush_views(&self, entry_lines: bool) {
 		let views = self.views.borrow().clone();
 		for v in views {
-			if entry_lines || !matches!(v, View::Calc(_) | View::Graphs(_) | View::Geometry(_)) {
-				v.flush();
+			match &v {
+				View::Graphs(g) if !entry_lines => g.sliders.flush(),
+				View::Calc(_) | View::Geometry(_) if !entry_lines => {}
+				_ => v.flush(),
 			}
 		}
 	}
@@ -1649,6 +1651,19 @@ impl DocTab {
 	pub fn refresh_tables(&self) {
 		for t in self.tables() {
 			t.refresh();
+		}
+	}
+
+	/// A slider moves: the engine has a new value and the document not yet. The current page computes with it.
+	pub(super) fn follow_engine(&self) {
+		let views = self.views.borrow().clone();
+		for v in views {
+			match v {
+				View::Notes(n) => n.evaluate_all(),
+				View::Graphs(g) => g.recompile(self),
+				View::DataStats(d) => d.reload(),
+				_ => {}
+			}
 		}
 	}
 
