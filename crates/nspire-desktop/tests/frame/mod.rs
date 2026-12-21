@@ -305,14 +305,14 @@ pub(super) fn frame_thumbnails(c: &Ctx) -> Result<(), String> {
 		kept.is_some_and(|p| !p.is::<gtk::WidgetPaintable>() && p.intrinsic_width() > 0),
 		|| "page 1.1 kept no picture".into(),
 	)?;
-	// New page numbers drop the pictures: pages not shown since are drawn from what they store.
+	// Another page keeps the pictures of the others.
 	w.activate("insert-page");
 	c.wait("page 1.3", || t.page().page == 2)?;
 	c.h.pump(300);
-	let (frame, stored) = thumb(c, "page:0:0")?;
-	check(stored.is_none() && texts(&frame).iter().any(|s| s == "5"), || {
-		format!("page 1.1: {:?}", texts(&frame))
-	})?;
+	check(
+		thumb(c, "page:0:0")?.1.is_some_and(|p| !p.is::<gtk::WidgetPaintable>()),
+		|| "page 1.1 lost its picture".into(),
+	)?;
 	check(
 		thumb(c, "page:0:1")?.1.is_some_and(|p| !p.is::<gtk::WidgetPaintable>()),
 		|| "page 1.2 kept no picture".into(),

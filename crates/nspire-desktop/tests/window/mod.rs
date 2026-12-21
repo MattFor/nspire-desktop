@@ -1,5 +1,7 @@
 //! The window on any desktop: its icons, its size on small screens, and the menus of the frame.
 
+use nspire_doc::apps::NotesEdit;
+
 use super::frame::find_type;
 use super::*;
 
@@ -8,6 +10,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_icons", window_icons),
 	("window_half_screen", window_half_screen),
 	("window_tab_menu", window_tab_menu),
+	("window_sorter_rows", window_sorter_rows),
 ];
 
 /// The words in quotes in `text` that name a symbolic icon.
@@ -171,4 +174,117 @@ fn window_tab_menu(c: &Ctx) -> Result<(), String> {
 	let only = pick(1, Some("Close"))?;
 	check(only == ["Close"], || format!("only tab: {only:?}"))?;
 	c.wait("all closed", || w.document_titles().is_empty())
+}
+
+/// The Page Sorter keeps the row of every page that stays as it was: when a page before it comes, goes or moves,
+/// when another page changes, and when Undo brings the old order back. Two pages alike have a row each.
+fn window_sorter_rows(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	let mut doc = Document::new(NewApp::Notes);
+	let page = |page| PageId { problem: 0, page };
+	let note = |at: usize| PaneId {
+		problem: 0,
+		page: at,
+		pane: 0,
+	};
+	for (at, text) in ["one", "two", "two", "four"].into_iter().enumerate() {
+		if at > 0 {
+			doc.apply(Edit::AddPage {
+				at: page(at),
+				app: Some(NewApp::Notes),
+			})
+			.map_err(|e| e.to_string())?;
+		}
+		doc.apply(Edit::Notes {
+			pane: note(at),
+			edit: NotesEdit::SetText(text.into()),
+		})
+		.map_err(|e| e.to_string())?;
+	}
+	let path = c.docs.join("sorter-rows.tns");
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path.clone());
+	c.wait("opened", || w.document_titles().len() == 1)?;
+	let t = w.current_tab().ok_or("tab")?;
+	w.show_toolbox("sorter");
+	c.wait("rows", || find_named(w.sorter.upcast_ref(), "page:0:3").is_some())?;
+	// Each page row from the top: its widget and the text of its thumbnail.
+	let rows = || -> Vec<(gtk::Widget, String)> {
+		(0..t.doc.borrow().problem(0).map_or(0, |p| p.page_count()))
+			.filter_map(|i| find_named(w.sorter.upcast_ref(), &format!("page:0:{i}")))
+			.map(|r| {
+				let text = texts(&r).join(" ");
+				(r, text)
+			})
+			.collect()
+	};
+	let order = || {
+		let mut at = 0;
+		std::iter::from_fn(|| {
+			at += 1;
+			w.sorter.row_at_index(at - 1).map(|r| r.widget_name().to_string())
+		})
+		.collect::<Vec<_>>()
+	};
+	let start = rows();
+	check(
+		start.len() == 4 && start[1].1.contains("two") && start[2].1.contains("two") && start[1].0 != start[2].0,
+		|| format!("rows at the start: {start:?}"),
+	)?;
+	// A new second page: the rows after it move down and take new numbers.
+	t.apply(Edit::AddPage {
+		at: page(1),
+		app: Some(NewApp::Calculator),
+	});
+	c.h.pump(200);
+	let more = rows();
+	check(
+		more.len() == 5 && more[2].0 == start[1].0 && more[3].0 == start[2].0 && more[4].0 == start[3].0,
+		|| format!("after a new page: {more:?}"),
+	)?;
+	check(more[4].1.starts_with("1.5  Notes"), || more[4].1.clone())?;
+	check(
+		order() == ["problem:0", "page:0:0", "page:0:1", "page:0:2", "page:0:3", "page:0:4"],
+		|| format!("{:?}", order()),
+	)?;
+	w.activate("undo");
+	c.h.pump(200);
+	let back = rows();
+	check(
+		back.len() == 4 && back[1..].iter().zip(&start[1..]).all(|(a, b)| a.0 == b.0),
+		|| format!("after Undo: {back:?}"),
+	)?;
+	// The last page moves up and shows; the two between keep their rows, in their new places.
+	t.move_page(page(3), page(1));
+	c.h.pump(200);
+	let moved = rows();
+	check(
+		moved.len() == 4 && moved[2].0 == start[1].0 && moved[3].0 == start[2].0 && order().len() == 5,
+		|| format!("after a move: {moved:?}"),
+	)?;
+	w.activate("undo");
+	c.h.pump(200);
+	// A page that is not shown changes: its row alone is new.
+	let before = rows();
+	let shown = t.page().page;
+	let other = if shown == 3 { 0 } else { 3 };
+	t.apply(Edit::Notes {
+		pane: note(other),
+		edit: NotesEdit::SetText("changed".into()),
+	});
+	c.h.pump(200);
+	let after = rows();
+	check(after[other].1.contains("changed"), || format!("{:?}", after[other]))?;
+	for i in (0..4).filter(|i| *i != other) {
+		check(before[i].0 == after[i].0, || {
+			format!("the row of page 1.{} was made again", i + 1)
+		})?;
+	}
+	w.show_toolbox("explorer");
+	drop(t);
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().is_empty())?;
+	std::fs::remove_file(&path).map_err(|e| e.to_string())
 }

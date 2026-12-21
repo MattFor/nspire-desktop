@@ -3,7 +3,8 @@
 //! the Python session of the document's Shell pages.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
@@ -148,11 +149,12 @@ pub struct TabInner {
 	resizing: Cell<bool>,
 	/// Select Application marked the active application: Ctrl+C copies it.
 	app_selected: Cell<bool>,
-	/// Page Sorter pictures of pages shown before, taken when the page was left; dropped when the page changes.
-	pub(super) thumbs: RefCell<HashMap<PageId, gtk::gdk::Paintable>>,
-	/// Page Sorter renderings of pages not shown yet, built from the stored document, with the program files they
-	/// show; dropped when the page or one of those files changes.
-	previews: RefCell<HashMap<PageId, (gtk::Widget, Vec<String>)>>,
+	/// The [`Stamp`] of each page, dropped when the page may have changed.
+	stamps: RefCell<HashMap<PageId, Stamp>>,
+	/// Page Sorter pictures of pages shown before, taken when the page was left.
+	pub(super) thumbs: RefCell<HashMap<Stamp, gtk::gdk::Paintable>>,
+	/// The Page Sorter's rows of this document, in order.
+	rows: RefCell<Vec<SorterRow>>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,
@@ -272,7 +274,8 @@ impl DocTab {
 			resizing: Cell::new(false),
 			app_selected: Cell::new(false),
 			thumbs: RefCell::default(),
-			previews: RefCell::default(),
+			stamps: RefCell::default(),
+			rows: RefCell::default(),
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
@@ -775,35 +778,32 @@ impl DocTab {
 		let page = self.page.get();
 		let mut rerender = false;
 		let mut variables = false;
-		// Pages whose contents changed: their Page Sorter thumbnails are out of date.
-		let mut named = Vec::new();
+		// A page that is not shown changed: its Page Sorter thumbnail is out of date.
+		let mut others = false;
 		for c in changes {
-			let (mut thumbs, mut previews) = (self.thumbs.borrow_mut(), self.previews.borrow_mut());
+			let changed = match c {
+				Change::Page(p) => Some(*p),
+				Change::Pane(id) => Some(id.page_id()),
+				_ => None,
+			};
 			match c {
-				// Page numbers moved, or every page looks different.
-				Change::Problems | Change::Pages(_) | Change::Settings => {
-					thumbs.clear();
-					previews.clear();
+				// Every page looks different.
+				Change::Settings => {
+					self.stamps.borrow_mut().clear();
+					self.thumbs.borrow_mut().clear();
+					self.rows.borrow_mut().clear();
 				}
-				Change::Page(p) => named.push(*p),
-				Change::Pane(id) => named.push(PageId {
-					problem: id.problem,
-					page: id.page,
-				}),
-				// A Python page's thumbnail shows its program file.
-				Change::File(f) => named.extend(
-					previews
-						.iter()
-						.filter(|(_, (_, files))| files.iter().any(|n| same_program(n, f)))
-						.map(|(p, _)| *p),
-				),
+				// Page numbers moved; a Python page's thumbnail shows its program file.
+				Change::Problems | Change::Pages(_) | Change::File(_) => {
+					self.stamps.borrow_mut().clear();
+					others = true;
+				}
 				_ => {}
 			}
-			for p in &named {
-				thumbs.remove(p);
-				previews.remove(p);
+			if let Some(p) = changed {
+				self.stamps.borrow_mut().remove(&p);
+				others |= p != page;
 			}
-			drop((thumbs, previews));
 			// Pane ids may now name other panes.
 			if matches!(c, Change::Problems | Change::Pages(_) | Change::Page(_)) {
 				self.entry_lines.borrow_mut().clear();
@@ -854,10 +854,9 @@ impl DocTab {
 			if variables {
 				self.refresh_math();
 			}
-			// No page was added, moved or relaid out: the Page Sorter keeps its rows.
 			self.tab_label.set_label(&self.display_name());
 			if let Some(w) = self.window() {
-				w.document_edited(self, Some(&named));
+				w.document_edited(self, others);
 			}
 		}
 	}
@@ -871,7 +870,15 @@ impl DocTab {
 		if p != self.page.get() {
 			let picture = gtk::WidgetPaintable::new(Some(&self.content)).current_image();
 			if picture.intrinsic_width() > 0 {
-				self.thumbs.borrow_mut().insert(self.page.get(), picture);
+				let left = self.stamp(self.page.get());
+				// Only the pictures of what the document holds now.
+				let held: HashSet<Stamp> = model::pages(&self.doc.borrow())
+					.into_iter()
+					.map(|p| self.stamp(p))
+					.collect();
+				let mut thumbs = self.thumbs.borrow_mut();
+				thumbs.retain(|s, _| held.contains(s));
+				thumbs.insert(left, picture);
 			}
 			self.page.set(p);
 			self.active.set(0);
@@ -1690,136 +1697,218 @@ impl DocTab {
 		}
 	}
 
-	/// Fill the Page Sorter: problems with their pages, the current page selected.
-	pub fn fill_sorter(&self, list: &gtk::ListBox) {
-		while let Some(c) = list.first_child() {
-			list.remove(&c);
+	/// What page `id` shows, as a number: what it stores, with the text of its programs.
+	fn stamp(&self, id: PageId) -> Stamp {
+		if let Some(s) = self.stamps.borrow().get(&id) {
+			return *s;
 		}
-		let current = self.page.get();
-		let editable = !self.is_read_only();
-		let doc = self.doc.borrow();
-		let mut saved = None;
-		for problem in doc.problems() {
-			let stored = problem.name();
-			let label = if stored.is_empty() {
-				format!("Problem {}", problem.index() + 1)
-			} else {
-				stored.clone()
-			};
-			let head = gtk::Label::builder().label(&label).xalign(0.0).build();
-			head.add_css_class("heading");
-			let entry = gtk::Entry::builder().text(&label).build();
-			entry.set_widget_name("problem-name");
-			super::notes::keep_xml_chars_in(&entry);
-			let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
-			stack.add_named(&head, Some("label"));
-			stack.add_named(&entry, Some("edit"));
-			let row = gtk::ListBoxRow::builder()
-				.child(&stack)
-				.selectable(false)
-				.activatable(false)
-				.build();
-			let first = PageId {
-				problem: problem.index(),
-				page: 0,
-			};
-			row.set_widget_name(&format!("problem:{}", problem.index()));
-			if editable {
-				self.add_drop(&row, first);
-				let (weak, index) = (self.downgrade(), problem.index());
-				entry.connect_activate(move |e| {
-					let Some(t) = weak.upgrade() else { return };
-					let name = e.text().trim().to_owned();
-					if name == label || name == stored {
-						end_rename(e.upcast_ref());
-					} else {
-						t.apply(Edit::RenameProblem { problem: index, name });
-					}
-				});
-				let keys = gtk::EventControllerKey::new();
-				keys.connect_key_pressed(|c, key, _, _| {
-					if key != gtk::gdk::Key::Escape {
-						return glib::Propagation::Proceed;
-					}
-					if let Some(e) = c.widget() {
-						end_rename(&e);
-					}
-					glib::Propagation::Stop
-				});
-				entry.add_controller(keys);
-				// TI's problem menu (ProblemTreeMenu); one clipboard holds a page or a problem, so Paste is shared.
-				self.add_menu(
-					&row,
-					first,
-					&[
-						&[
-							("Cut", "win.cut-problem"),
-							("Copy", "win.copy-problem"),
-							("Paste", "win.paste-page"),
-						],
-						INSERT_ITEMS,
-						&[("Rename", "win.rename-problem"), ("Delete", "win.delete-problem")],
-					],
-				);
+		let mut h = std::hash::DefaultHasher::new();
+		if let Ok(p) = self.doc.borrow().problem(id.problem).and_then(|p| p.page(id.page)) {
+			p.element().hash(&mut h);
+			for pane in p.panes().filter(|p| p.kind() == AppKind::PythonEditor) {
+				if let Ok(App::PythonEditor(e)) = pane.app() {
+					e.source.hash(&mut h);
+				}
 			}
-			list.append(&row);
+		}
+		let stamp = Stamp(h.finish());
+		self.stamps.borrow_mut().insert(id, stamp);
+		stamp
+	}
+
+	/// Bring the Page Sorter up to date: problems with their pages, the current page selected. A row whose page did
+	/// not change stays, also where pages before it came or went.
+	pub fn fill_sorter(&self, list: &gtk::ListBox) {
+		let mut old: HashMap<RowKey, SorterRow> = self.rows.take().into_iter().map(|r| (r.key.clone(), r)).collect();
+		let doc = self.doc.borrow();
+		let mut seen: HashMap<Stamp, usize> = HashMap::new();
+		let mut saved = None;
+		let mut rows = Vec::new();
+		let mut current = None;
+		for problem in doc.problems() {
+			let key = RowKey::Problem {
+				index: problem.index(),
+				name: problem.name(),
+			};
+			let row = old
+				.remove(&key)
+				.unwrap_or_else(|| self.problem_row(problem.index(), problem.name()));
+			row.row.set_widget_name(&format!("problem:{}", problem.index()));
+			rows.push(row);
 			for page in problem.pages() {
 				let id = page.id();
+				let key = if id == self.page.get() {
+					RowKey::Shown
+				} else {
+					let stamp = self.stamp(id);
+					let nth = seen.entry(stamp).or_default();
+					*nth += 1;
+					RowKey::Page {
+						stamp,
+						nth: *nth,
+						picture: self.thumbs.borrow().contains_key(&stamp),
+					}
+				};
+				let row = old
+					.remove(&key)
+					.unwrap_or_else(|| self.page_row(key, id, page.layout(), &mut saved));
 				let kinds: Vec<&str> = page.panes().map(|p| app_name(&p.kind())).collect();
 				let text = format!("{}  {}", model::page_label(id), kinds.join(", "));
-				let l = gtk::Label::builder().label(&text).xalign(0.0).margin_start(16).build();
-				let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
-				b.append(&l);
-				b.append(&self.thumbnail(id, page.layout(), &mut saved));
-				let row = gtk::ListBoxRow::builder().child(&b).build();
-				row.set_widget_name(&format!("page:{}:{}", id.problem, id.page));
-				if editable {
-					let drag = gtk::DragSource::new();
-					drag.set_actions(gtk::gdk::DragAction::MOVE);
-					let value = format!("{}:{}", id.problem, id.page);
-					drag.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&value.to_value())));
-					row.add_controller(drag);
-					self.add_drop(&row, id);
+				if row.label.label() != text {
+					row.label.set_label(&text);
 				}
-				self.add_menu(
-					&row,
-					id,
-					&[
-						&[
-							("Cut", "win.cut-page"),
-							("Copy", "win.copy-page"),
-							("Paste", "win.paste-page"),
-						],
-						INSERT_ITEMS,
-						&[("Delete", "win.delete-page")],
-					],
-				);
-				list.append(&row);
-				if id == current {
-					list.select_row(Some(&row));
+				row.row.set_widget_name(&format!("page:{}:{}", id.problem, id.page));
+				if row.key == RowKey::Shown {
+					current = Some(row.row.clone());
 				}
+				rows.push(row);
 			}
 		}
+		drop(doc);
+		// A row keeps its selected state outside the list, and then cannot be selected again.
+		list.unselect_all();
+		let keep: HashSet<&gtk::ListBoxRow> = rows.iter().map(|r| &r.row).collect();
+		let mut c = list.first_child();
+		while let Some(w) = c {
+			c = w.next_sibling();
+			if w.downcast_ref::<gtk::ListBoxRow>().is_none_or(|r| !keep.contains(r)) {
+				list.remove(&w);
+			}
+		}
+		for (at, r) in (0..).zip(&rows) {
+			if list.row_at_index(at).as_ref() != Some(&r.row) {
+				if r.row.parent().is_some() {
+					list.remove(&r.row);
+				}
+				list.insert(&r.row, at);
+			}
+		}
+		list.select_row(current.as_ref());
+		*self.rows.borrow_mut() = rows;
+	}
+
+	/// The Page Sorter row of a problem: its name, which Rename turns into an entry.
+	fn problem_row(&self, index: usize, stored: String) -> SorterRow {
+		let key = RowKey::Problem {
+			index,
+			name: stored.clone(),
+		};
+		let label = if stored.is_empty() {
+			format!("Problem {}", index + 1)
+		} else {
+			stored.clone()
+		};
+		let head = gtk::Label::builder().label(&label).xalign(0.0).build();
+		head.add_css_class("heading");
+		let entry = gtk::Entry::builder().text(&label).build();
+		entry.set_widget_name("problem-name");
+		super::notes::keep_xml_chars_in(&entry);
+		let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
+		stack.add_named(&head, Some("label"));
+		stack.add_named(&entry, Some("edit"));
+		let row = gtk::ListBoxRow::builder()
+			.child(&stack)
+			.selectable(false)
+			.activatable(false)
+			.build();
+		if !self.is_read_only() {
+			self.add_drop(&row);
+			let weak = self.downgrade();
+			entry.connect_activate(move |e| {
+				let Some(t) = weak.upgrade() else { return };
+				let name = e.text().trim().to_owned();
+				if name == label || name == stored {
+					end_rename(e.upcast_ref());
+				} else {
+					t.apply(Edit::RenameProblem { problem: index, name });
+				}
+			});
+			let keys = gtk::EventControllerKey::new();
+			keys.connect_key_pressed(|c, key, _, _| {
+				if key != gtk::gdk::Key::Escape {
+					return glib::Propagation::Proceed;
+				}
+				if let Some(e) = c.widget() {
+					end_rename(&e);
+				}
+				glib::Propagation::Stop
+			});
+			entry.add_controller(keys);
+			// TI's problem menu (ProblemTreeMenu); one clipboard holds a page or a problem, so Paste is shared.
+			self.add_menu(
+				&row,
+				&[
+					&[
+						("Cut", "win.cut-problem"),
+						("Copy", "win.copy-problem"),
+						("Paste", "win.paste-page"),
+					],
+					INSERT_ITEMS,
+					&[("Rename", "win.rename-problem"), ("Delete", "win.delete-problem")],
+				],
+			);
+		}
+		SorterRow { key, row, label: head }
+	}
+
+	/// The Page Sorter row of page `id`: its number and applications over its picture.
+	fn page_row(
+		&self,
+		key: RowKey,
+		id: PageId,
+		layout: Layout,
+		stored: &mut Option<Option<nspire_tns::Document>>,
+	) -> SorterRow {
+		let label = gtk::Label::builder().xalign(0.0).margin_start(16).build();
+		let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+		b.append(&label);
+		b.append(&self.thumbnail(&key, id, layout, stored));
+		let row = gtk::ListBoxRow::builder().child(&b).build();
+		if !self.is_read_only() {
+			let drag = gtk::DragSource::new();
+			drag.set_actions(gtk::gdk::DragAction::MOVE);
+			drag.connect_prepare(|d, _, _| {
+				let id = row_page(&d.widget()?)?;
+				let value = format!("{}:{}", id.problem, id.page);
+				Some(gtk::gdk::ContentProvider::for_value(&value.to_value()))
+			});
+			row.add_controller(drag);
+			self.add_drop(&row);
+		}
+		self.add_menu(
+			&row,
+			&[
+				&[
+					("Cut", "win.cut-page"),
+					("Copy", "win.copy-page"),
+					("Paste", "win.paste-page"),
+				],
+				INSERT_ITEMS,
+				&[("Delete", "win.delete-page")],
+			],
+		);
+		SorterRow { key, row, label }
 	}
 
 	/// The Page Sorter's picture of page `id`: the page itself when it is the one shown, else the page as it was
 	/// when it was left, else a read-only rendering of what it stores (`stored`, read once per fill).
-	fn thumbnail(&self, id: PageId, layout: Layout, stored: &mut Option<Option<nspire_tns::Document>>) -> gtk::Widget {
-		let cached = self.thumbs.borrow().get(&id).cloned();
-		let inner: gtk::Widget = match cached {
-			_ if id == self.page.get() => {
+	fn thumbnail(
+		&self,
+		key: &RowKey,
+		id: PageId,
+		layout: Layout,
+		stored: &mut Option<Option<nspire_tns::Document>>,
+	) -> gtk::Widget {
+		let left = match key {
+			RowKey::Page { stamp, .. } => self.thumbs.borrow().get(stamp).cloned(),
+			_ => None,
+		};
+		let inner: gtk::Widget = match left {
+			_ if *key == RowKey::Shown => {
 				gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(&self.content))).upcast()
 			}
 			Some(p) => gtk::Picture::for_paintable(&p).upcast(),
-			None => {
-				let built = self.previews.borrow().get(&id).map(|(w, _)| w.clone());
-				let page = built.unwrap_or_else(|| self.build_preview(id, layout, stored));
-				// A kept rendering is still in the thumbnail of the fill before.
-				if let Some(z) = page.parent().and_downcast::<super::zoom::Zoom>() {
-					z.set_child(None::<&gtk::Widget>);
-				}
-				page
-			}
+			None => self.build_preview(id, layout, stored),
 		};
 		// 50 %: 160 × 109 pixels for a handheld page.
 		let zoom = super::zoom::Zoom::default();
@@ -1839,8 +1928,7 @@ impl DocTab {
 		frame.upcast()
 	}
 
-	/// A read-only rendering of what page `id` stores (`stored`: the document as saved, read once per fill), kept
-	/// until the page changes.
+	/// A read-only rendering of what page `id` stores (`stored`: the document as saved, read once per fill).
 	fn build_preview(
 		&self,
 		id: PageId,
@@ -1857,11 +1945,7 @@ impl DocTab {
 			.map(|p| p.panes.as_slice())
 			.unwrap_or_default();
 		let page = super::panes::Panes::new(layout, false);
-		let mut files = Vec::new();
 		for (i, pane) in panes.iter().enumerate() {
-			if let nspire_tns::PageContent::Python { name, .. } = &pane.content {
-				files.push(name.clone());
-			}
 			let content = preview::pane_content(&pane.content);
 			content.set_margin_top(8);
 			content.set_margin_start(8);
@@ -1871,50 +1955,24 @@ impl DocTab {
 			frame.set_child(Some(&content));
 			page.attach(&frame, model::layout_cell(layout.code, panes.len(), i));
 		}
-		let page: gtk::Widget = page.upcast();
-		self.previews.borrow_mut().insert(id, (page.clone(), files));
-		page
+		page.upcast()
 	}
 
-	/// New Page Sorter thumbnails for `pages`, whose contents changed; the rows stay.
-	pub fn renew_thumbnails(&self, list: &gtk::ListBox, pages: &[PageId]) {
-		let mut saved = None;
-		for &id in pages.iter().filter(|&&p| p != self.page.get()) {
-			let name = format!("page:{}:{}", id.problem, id.page);
-			let Some(b) = find_row(list, &name).and_then(|r| r.child()).and_downcast::<gtk::Box>() else {
-				continue;
-			};
-			let Ok(layout) = self
-				.doc
-				.borrow()
-				.problem(id.problem)
-				.and_then(|p| p.page(id.page))
-				.map(|p| p.layout())
-			else {
-				continue;
-			};
-			if let Some(old) = b.last_child() {
-				b.remove(&old);
-			}
-			b.append(&self.thumbnail(id, layout, &mut saved));
-		}
-	}
-
-	/// A right-click menu on a Page Sorter row, in `sections`: goes to `page` first, as TI selects the row.
-	fn add_menu(
-		&self,
-		row: &gtk::ListBoxRow,
-		page: PageId,
-		sections: &'static [&'static [(&'static str, &'static str)]],
-	) {
+	/// A right-click menu on a Page Sorter row, in `sections`: goes to its page first, as TI selects the row.
+	fn add_menu(&self, row: &gtk::ListBoxRow, sections: &'static [&'static [(&'static str, &'static str)]]) {
 		let menu = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
-		let (weak, name) = (self.downgrade(), row.widget_name());
-		menu.connect_pressed(move |_, _, x, y| {
-			let Some(t) = weak.upgrade() else { return };
+		let weak = self.downgrade();
+		menu.connect_pressed(move |g, _, x, y| {
+			let (Some(t), Some(row)) = (weak.upgrade(), g.widget()) else {
+				return;
+			};
+			let (name, Some(page)) = (row.widget_name(), row_page(&row)) else {
+				return;
+			};
 			t.go_to(page);
 			let Some(w) = t.window() else { return };
 			w.focus_sorter();
-			// Going to the page refilled the sorter: the menu belongs to the new row.
+			// Going to the page made it a new row: the menu belongs there.
 			let Some(row) = find_row(&w.sorter, &name) else { return };
 			let m = gio::Menu::new();
 			for items in sections {
@@ -1929,11 +1987,13 @@ impl DocTab {
 		row.add_controller(menu);
 	}
 
-	fn add_drop(&self, row: &gtk::ListBoxRow, to: PageId) {
+	fn add_drop(&self, row: &gtk::ListBoxRow) {
 		let drop = gtk::DropTarget::new(glib::Type::STRING, gtk::gdk::DragAction::MOVE);
 		let weak = self.downgrade();
-		drop.connect_drop(move |_, value, _, _| {
-			let Some(t) = weak.upgrade() else { return false };
+		drop.connect_drop(move |d, value, _, _| {
+			let (Some(t), Some(to)) = (weak.upgrade(), d.widget().and_then(|r| row_page(&r))) else {
+				return false;
+			};
 			let Some(from) = value.get::<String>().ok().and_then(|s| {
 				let (a, b) = s.split_once(':')?;
 				Some(PageId {
@@ -2003,6 +2063,39 @@ fn end_rename(entry: &gtk::Widget) {
 }
 
 /// The row of `list` with this widget name.
+/// What a page shows, as a number: pages with the same one draw alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Stamp(u64);
+
+/// What a Page Sorter row draws: a row with the same key can stay.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum RowKey {
+	/// A problem's name.
+	Problem { index: usize, name: String },
+	/// The page shown, drawn live.
+	Shown,
+	/// The `nth` page that shows this, drawn from its picture or from what it stores.
+	Page { stamp: Stamp, nth: usize, picture: bool },
+}
+
+/// A row of the Page Sorter.
+#[derive(Debug)]
+struct SorterRow {
+	key: RowKey,
+	row: gtk::ListBoxRow,
+	label: gtk::Label,
+}
+
+/// The page a Page Sorter row stands for; a problem's row, for its first page.
+pub(super) fn row_page(row: &gtk::Widget) -> Option<PageId> {
+	let name = row.widget_name();
+	let mut numbers = name.split(':').skip(1).map(str::parse);
+	Some(PageId {
+		problem: numbers.next()?.ok()?,
+		page: numbers.next().unwrap_or(Ok(0)).ok()?,
+	})
+}
+
 fn find_row(list: &gtk::ListBox, name: &str) -> Option<gtk::ListBoxRow> {
 	let mut c = list.first_child();
 	while let Some(w) = c {
@@ -2035,25 +2128,4 @@ fn read_only_label(text: &str) -> gtk::Widget {
 	let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).build();
 	l.add_css_class("dim-label");
 	l.upcast()
-}
-
-/// Whether document entries `a` and `b` hold the same Python program (`hello.py` and its working copy `hello.pyt`).
-fn same_program(a: &str, b: &str) -> bool {
-	let stem = |f: &str| {
-		f.strip_suffix(".pyt")
-			.or_else(|| f.strip_suffix(".py"))
-			.map(str::to_owned)
-	};
-	stem(a).is_some_and(|s| stem(b) == Some(s))
-}
-
-#[cfg(test)]
-mod tests {
-	#[test]
-	fn a_program_and_its_working_copy_are_one_program() {
-		assert!(super::same_program("hello.py", "hello.pyt"));
-		assert!(super::same_program("hello.py", "hello.py"));
-		assert!(!super::same_program("hello.py", "hello2.py"));
-		assert!(!super::same_program("image.png", "image.png"));
-	}
 }

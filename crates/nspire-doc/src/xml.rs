@@ -43,7 +43,7 @@ pub struct XmlDoc {
 }
 
 /// A child of an element.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Node {
 	/// An element.
 	Element(Element),
@@ -54,7 +54,7 @@ pub enum Node {
 }
 
 /// An element with its attributes and children in document order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Element {
 	/// Qualified name as written, e.g. `sp:erow`.
 	pub name: String,
@@ -69,7 +69,7 @@ pub struct Element {
 }
 
 /// An attribute; `value` is kept as written, entity references included.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Attr {
 	/// Qualified name as written, e.g. `xmlns:sp`.
 	pub name: String,

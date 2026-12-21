@@ -1732,16 +1732,8 @@ impl Window {
 			if w.filling_sorter.get() {
 				return;
 			}
-			let name = row.widget_name();
-			let mut parts = name.strip_prefix("page:").into_iter().flat_map(|s| s.split(':'));
-			let (Some(Ok(problem)), Some(Ok(page))) = (
-				parts.next().map(str::parse::<usize>),
-				parts.next().map(str::parse::<usize>),
-			) else {
-				return;
-			};
-			if let Some(t) = w.current_tab() {
-				t.go_to(nspire_doc::PageId { problem, page });
+			if let (Some(t), Some(page)) = (w.current_tab(), super::editor::row_page(row.upcast_ref())) {
+				t.go_to(page);
 				w.focus_sorter();
 			}
 		});
@@ -3564,22 +3556,18 @@ impl Window {
 
 	/// A document tab changed: its name, page, edits or active application.
 	pub fn document_changed(&self, tab: &DocTab) {
-		self.document_edited(tab, None);
+		self.document_edited(tab, true);
 	}
 
-	/// As `document_changed`; `pages` names the only pages whose contents changed, and the Page Sorter then keeps its
-	/// rows and renews their thumbnails.
-	pub fn document_edited(&self, tab: &DocTab, pages: Option<&[nspire_doc::PageId]>) {
+	/// As `document_changed`; the Page Sorter changes only with `sorter`.
+	pub fn document_edited(&self, tab: &DocTab, sorter: bool) {
 		if self.closing.get() || self.current_tab().as_ref() != Some(tab) {
 			return;
 		}
-		self.refresh_document_ui(pages.is_none());
-		if let Some(p) = pages.filter(|_| self.toolbox_page().as_deref() == Some("sorter")) {
-			tab.renew_thumbnails(&self.sorter, p);
-		}
+		self.refresh_document_ui(sorter);
 	}
 
-	/// `rows`: refill the Page Sorter.
+	/// `rows`: bring the Page Sorter up to date.
 	fn refresh_document_ui(&self, rows: bool) {
 		let tab = self.current_tab();
 		let title = match &tab {
