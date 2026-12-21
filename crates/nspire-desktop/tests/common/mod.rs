@@ -40,9 +40,9 @@ fn looks_free(n: u32) -> bool {
 		}
 }
 
-/// Xvfb on the first display between :90 and :99 it can take. Another server may start on the same display
+/// Xvfb on the first display between :90 and :119 it can take. Another server may start on the same display
 /// between the check and the start; `-displayfd` settles it: Xvfb writes the number once it accepts clients, or
-/// exits when the display is taken, and the next one is tried. While all ten are taken (other suites, `xlab`),
+/// exits when the display is taken, and the next one is tried. While all thirty are taken (other suites, `xlab`),
 /// it waits up to 15 minutes for one.
 fn start_xvfb(screen: &str) -> (u32, Guard) {
 	const WAIT: Duration = Duration::from_secs(15 * 60);
@@ -55,16 +55,16 @@ fn start_xvfb(screen: &str) -> (u32, Guard) {
 			break;
 		}
 		if round == 0 {
-			eprintln!("gui: displays :90 to :99 are all taken; waiting for one");
+			eprintln!("gui: displays :90 to :119 are all taken; waiting for one");
 		}
 		std::thread::sleep(Duration::from_secs(3));
 	}
-	panic!("no free display between :90 and :99 for 15 minutes")
+	panic!("no free display between :90 and :119 for 15 minutes")
 }
 
 fn try_xvfb(screen: &str) -> Option<(u32, Guard)> {
 	use std::io::BufRead;
-	for n in (90..100).filter(|&n| looks_free(n)) {
+	for n in (90..120).filter(|&n| looks_free(n)) {
 		let mut xvfb = Command::new("Xvfb")
 			.args([
 				format!(":{n}"),
@@ -288,7 +288,7 @@ pub struct Harness {
 	pub home: PathBuf,
 	/// Screenshot folder.
 	pub shots: PathBuf,
-	/// `:9N`.
+	/// `:90` to `:119`.
 	pub display: String,
 }
 
