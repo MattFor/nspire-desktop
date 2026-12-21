@@ -73,7 +73,7 @@ pub const MENU: &[Item] = &[
 			Off("Hide Text"),
 			Off("Insert Text"),
 			Insert("Insert Slider", "insert-slider"),
-			Off("Select All Points"),
+			Insert("Select All Points", "select-all"),
 			Off("Select Image"),
 			Sub(
 				"Sort",

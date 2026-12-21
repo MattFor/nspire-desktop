@@ -2741,6 +2741,13 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   of a category stand on the left edge of its place and stack to the right.
 - **Sort** has List Order (as the list first names them), Value Order (most cases first; equal counts by name) and
   Alpha Order. A category keeps its colour.
+- **Graph Trace** starts at the lowest value and moves with Left and Right, on every plot with a variable. The label is
+  `(1, 2)` on a scatter plot, `2` on a dot plot, and `[2.000, 3.000) 2 points` on a histogram. On a box plot it is `1`,
+  `Q₁: 2`, `Median: 3`, `Q₃: 4.5`, `10`. A bar or slice shows a card, `d` over `3 cases (30.0%)`. On a normal
+  probability plot a cross moves along the line with its coordinates.
+- A click on a point, bar or slice selects its cases, and more clicks add to them. The selection is one for all pages of
+  the problem: each plot shows its part of it light with a thick outline. A click beside every part ends it. **Select
+  All Points** selects all cases. A document does not store the selection.
 - **Split Categories by Variable** opens the list of variables. Each category then has a bar or a stack of dots per
   value of that list, and a legend stands in the plot's top left corner. A bar's label is `(1/2) 50.0%`. The horizontal
   axis reads `e1 / a1`. A case without a value in the second list is not drawn. While a split shows, the menu has Remove

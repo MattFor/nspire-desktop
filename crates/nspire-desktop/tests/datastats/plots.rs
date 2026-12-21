@@ -16,6 +16,7 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_residual_plot", editor_datastats_residual_plot),
 	("editor_datastats_histogram", editor_datastats_histogram),
 	("editor_datastats_categories", editor_datastats_categories),
+	("editor_datastats_select", editor_datastats_select),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -419,4 +420,52 @@ pub fn editor_datastats_categories(c: &Ctx) -> Result<(), String> {
 
 fn kind_of(p: &Page) -> Option<PlotKind> {
 	p.page().ok().and_then(|d| d.kind())
+}
+
+/// A click selects cases on every page of the problem, Select All Points selects all, and Graph Trace walks over bars.
+pub fn editor_datastats_select(c: &Ctx) -> Result<(), String> {
+	let lists = [("a1", "{1,2,2,3,3,3,4,5,10}"), ("b1", "{2,4,4,6,8,9,12,13,15}")];
+	let p = Page::new(c, &lists, Some("a1"), Some("b1"))?;
+	let cases = || {
+		p.view()
+			.map(|v| v.selected_cases().into_iter().collect::<Vec<_>>())
+			.unwrap_or_default()
+	};
+	let at = |i: usize| p.view().map(|v| (v.dots()[i].0, v.dots()[i].1));
+	p.drag(at(0)?, at(0)?)?;
+	c.wait("one case", || cases() == [0])
+		.map_err(|e| format!("{e}: {:?}", cases()))?;
+	p.drag(at(7)?, at(7)?)?;
+	c.wait("two cases", || cases() == [0, 7])
+		.map_err(|e| format!("{e}: {:?}", cases()))?;
+	c.h.shot("datastats-selected.png")?;
+	// The histogram of the same list shows its share of them; a click beside every bar ends the selection.
+	p.menu("remove-y")?;
+	p.menu("histogram")?;
+	c.wait("histogram", || p.view().is_ok_and(|v| v.rects() == 6))?;
+	check(cases() == [0, 7], || format!("{:?}", cases()))?;
+	c.h.shot("datastats-selected-bars.png")?;
+	p.menu("graph-trace")?;
+	let label = || p.view().ok().and_then(|v| v.trace_label()).unwrap_or_default();
+	c.wait("the first bin", || label() == "[1.000, 2.000) 1 point")
+		.map_err(|e| format!("{e}: {}", label()))?;
+	c.h.xdotool(&["key", "Right"])?;
+	c.wait("the next bin", || label() == "[2.000, 3.000) 2 points")
+		.map_err(|e| format!("{e}: {}", label()))?;
+	c.h.shot("datastats-trace-bars.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("no trace", || label().is_empty())?;
+	p.menu("select-all")?;
+	c.wait("all cases", || cases().len() == 9)?;
+	for (kind, shot) in [("box-plot", "box"), ("normal-probability", "normal")] {
+		p.menu(kind)?;
+		p.menu("graph-trace")?;
+		c.wait("a trace", || !label().is_empty())?;
+		c.h.shot(&format!("datastats-trace-{shot}.png"))?;
+	}
+	let (x, y) = at(0)?;
+	p.drag((x, y - 60.0), (x, y - 60.0))?;
+	c.wait("nothing selected", || cases().is_empty())
+		.map_err(|e| format!("{e}: {:?}", cases()))?;
+	p.close()
 }

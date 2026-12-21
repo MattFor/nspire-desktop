@@ -105,9 +105,16 @@ impl DataStatsView {
 	}
 }
 
-/// Fills a symbol of a dot chart (TI's circle, square, triangle, diamond, and again) and leaves its outline as the
-/// path.
-pub(super) fn symbol(cr: &gtk::cairo::Context, shape: usize, (x, y, r): (f64, f64, f64), rgb: u32) {
+/// Fills a symbol of a dot chart and leaves its outline as the path.
+pub(super) fn symbol(cr: &gtk::cairo::Context, number: usize, at: (f64, f64, f64), rgb: u32) {
+	shape(cr, number, at);
+	let [red, green, blue] = [16, 8, 0].map(|shift| f64::from((rgb >> shift) & 0xFF) / 255.0);
+	cr.set_source_rgb(red, green, blue);
+	let _ = cr.fill_preserve();
+}
+
+/// Makes a symbol the path: TI's circle, square, triangle, diamond, and again.
+pub(super) fn shape(cr: &gtk::cairo::Context, shape: usize, (x, y, r): (f64, f64, f64)) {
 	cr.new_path();
 	match shape % 4 {
 		1 => cr.rectangle(x - r, y - r, 2.0 * r, 2.0 * r),
@@ -126,7 +133,4 @@ pub(super) fn symbol(cr: &gtk::cairo::Context, shape: usize, (x, y, r): (f64, f6
 		}
 		_ => cr.arc(x, y, r, 0.0, std::f64::consts::TAU),
 	}
-	let [red, green, blue] = [16, 8, 0].map(|shift| f64::from((rgb >> shift) & 0xFF) / 255.0);
-	cr.set_source_rgb(red, green, blue);
-	let _ = cr.fill_preserve();
 }

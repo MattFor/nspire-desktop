@@ -18,6 +18,7 @@ use nspire_math::format::DisplaySettings;
 mod bars;
 mod categories;
 mod dialog;
+mod select;
 mod window;
 
 use self::dialog::{Field, ask};
@@ -233,10 +234,7 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			if labelled { "Hide All Labels" } else { "Show All Labels" }.to_owned(),
 			matches!(kind, Some(PlotKind::BarChart | PlotKind::PieChart)),
 		)),
-		"graph-trace" => Some((
-			"Graph Trace".to_owned(),
-			matches!(kind, Some(PlotKind::Scatter | PlotKind::XyLine)),
-		)),
+		"graph-trace" => Some(("Graph Trace".to_owned(), kind.is_some_and(|k| k != PlotKind::Case))),
 		// Strings 12 and 13: an X-Y line plot is a scatter plot with connecting lines.
 		"connect-points" => Some(match kind {
 			Some(PlotKind::XyLine) => ("Hide Connecting Lines".to_owned(), true),
@@ -412,6 +410,8 @@ struct State {
 	point: Option<PointDrag>,
 	/// The case Graph Trace is on (row from 0).
 	trace: Option<usize>,
+	/// Where the trace stops in the scene, and where it starts.
+	stops: (Vec<model::Stop>, usize),
 	/// Zoom - In (true) or Zoom - Out waits for a click or a box on the page, until Escape or another command.
 	zoom: Option<bool>,
 	/// The ends of the box being dragged.
@@ -435,12 +435,9 @@ struct Drag {
 }
 
 impl State {
-	/// The lists of a scatter or X-Y line plot, x then y.
-	fn scatter_lists(&self) -> Option<(&Column, &Column)> {
-		let p = self.page.as_ref()?;
-		matches!(p.kind(), Some(PlotKind::Scatter | PlotKind::XyLine)).then_some(())?;
-		let find = |n: &str| self.columns.iter().find(|c| nspire_doc::sym::same_name(&c.name, n));
-		Some((find(p.x.as_deref()?)?, find(p.y.as_deref()?)?))
+	/// The plot type and lists, which a trace ends with.
+	fn plotted(&self) -> Option<(Option<PlotKind>, Option<&str>, Option<&str>)> {
+		self.page.as_ref().map(|p| (p.kind(), p.x.as_deref(), p.y.as_deref()))
 	}
 }
 
@@ -506,6 +503,7 @@ fn add_css() {
 			 .datastats-caption:not(:hover) { opacity: 0.6; }\n\
 			 .datastats-mark { font-size: 0.85em; }\n\
 			 .datastats-legend { border: 1px solid currentColor; }\n\
+			 .datastats-card { padding: 2px 4px; }\n\
 			 .datastats-halo { text-shadow: 1px 0 @theme_base_color, -1px 0 @theme_base_color, \
 			 0 1px @theme_base_color, 0 -1px @theme_base_color; }\n\
 			 .datastats-note { font-size: 0.8em; opacity: 0.7; }",
@@ -752,17 +750,13 @@ impl DataStatsView {
 			if !kept {
 				s.selected = None;
 			}
+			let same = page.as_ref().map(|p| (p.kind(), p.x.as_deref(), p.y.as_deref())) == s.plotted();
+			if !same {
+				s.trace = None;
+			}
 			s.page = page;
 			s.columns = columns;
 			s.curve = curve;
-			// The trace ends with its scatter plot or its point.
-			let traced = s.trace.is_some_and(|row| {
-				s.scatter_lists()
-					.is_some_and(|(xs, ys)| model::trace_order(xs, ys).contains(&row))
-			});
-			if !traced {
-				s.trace = None;
-			}
 			s.runs += 1;
 			if fits.is_none() {
 				s.fits.clear();
@@ -823,7 +817,8 @@ impl DataStatsView {
 	fn relayout(&self) {
 		let width = f64::from(self.area.width().max(1));
 		let height = f64::from(self.area.height().max(1));
-		let (scene, curve) = {
+		let cases = self.selected_cases();
+		let (scene, curve, stops) = {
 			let s = self.state.borrow();
 			// A line being dragged is drawn where the pointer has it.
 			let dragged = s.drag.as_ref().and_then(|d| {
@@ -847,11 +842,7 @@ impl DataStatsView {
 						let points = model::residuals(&s.columns, p, &s.fits, &s.overlays, target);
 						model::residual_plot(&mut scene, &points, width, height);
 					}
-					if let Some(row) = s.trace
-						&& let Some((xs, ys)) = s.scatter_lists()
-					{
-						model::trace(&mut scene, xs, ys, row, width, height);
-					}
+					scene.lit = model::lit(&scene, &cases);
 					// A point being dragged is drawn where the pointer has it; an X-Y line's joins and the fits
 					// follow on release only.
 					if let Some(p) = &s.point
@@ -864,7 +855,12 @@ impl DataStatsView {
 					scene
 				}
 			};
-			(scene, s.curve.is_some())
+			let unit = (width / model::PAGE.0).min(height / model::PAGE.1).max(0.1);
+			let stops = match page {
+				Some(p) if s.curve.is_none() => model::stops(&scene, &s.columns, p, unit),
+				_ => Default::default(),
+			};
+			(scene, s.curve.is_some(), stops)
 		};
 		// The entry sits in the middle of the horizontal axis band, as TI's.
 		if self.entry_row.is_visible() {
@@ -972,8 +968,28 @@ impl DataStatsView {
 			self.marks.set_child_transform(&l, Some(&upright(yh / 2.0, *y, lw, lh)));
 			labels.push(l);
 		}
+		let trace = self.state.borrow().trace;
+		if let Some(stop) = trace.and_then(|i| stops.0.get(i)) {
+			let l = label(&stop.label, "datastats-mark");
+			let classes: &[&str] = if stop.card {
+				&["view", "datastats-legend", "datastats-card"]
+			} else {
+				&["datastats-halo"]
+			};
+			for class in classes {
+				l.add_css_class(class);
+			}
+			let (lw, lh) = size(&l);
+			let y = if stop.card { stop.at.1 } else { stop.at.1 - lh / 2.0 };
+			let clear = |v: f64, end: f64| v.min(end).max(0.0);
+			self.marks.put(&l, clear(stop.at.0, width - lw), clear(y, height - lh));
+			labels.push(l);
+		}
 		*self.labels.borrow_mut() = labels;
-		self.state.borrow_mut().scene = scene;
+		{
+			let mut s = self.state.borrow_mut();
+			(s.scene, s.stops) = (scene, stops);
+		}
 		self.area.queue_draw();
 	}
 
@@ -1083,6 +1099,8 @@ impl DataStatsView {
 			cr.rectangle(x.round() + 0.5, y.round() + 0.5, w.round(), h.round());
 			let _ = cr.stroke();
 		}
+		let trace = s.trace.and_then(|i| s.stops.0.get(i)).map(|t| t.mark);
+		select::draw(cr, &s.scene, trace, &ink);
 		// TI's residual points are two thirds of the data points' size.
 		for &(x, y) in &s.scene.small {
 			cr.new_sub_path();
@@ -1284,6 +1302,7 @@ impl DataStatsView {
 			"whiskers" => return self.whiskers(),
 			"normal-pdf" => return self.normal_pdf(),
 			"graph-trace" => return self.start_trace(),
+			"select-all" => return self.select_all(),
 			"all-labels" => return self.all_labels(),
 			"remove" => return self.remove(),
 			"lock-intercept" => return self.lock(),
@@ -1662,7 +1681,11 @@ impl DataStatsView {
 			})
 		};
 		let Some(drag) = taken else {
-			return self.begin_point(x, y);
+			let point = self.begin_point(x, y);
+			if !point {
+				self.pick_cases(x, y);
+			}
+			return point;
 		};
 		let name = drag.line.name.clone();
 		self.state.borrow_mut().drag = Some(drag);
@@ -1736,52 +1759,6 @@ impl DataStatsView {
 	/// For tests: the labels that read bottom to top over the plot.
 	pub fn turned(&self) -> Vec<String> {
 		self.state.borrow().scene.turned.iter().map(|t| t.0.clone()).collect()
-	}
-
-	/// Analyze ▸ Graph Trace: the trace takes the first point by x and the keyboard.
-	fn start_trace(&self) {
-		let first = {
-			let s = self.state.borrow();
-			s.scatter_lists()
-				.and_then(|(xs, ys)| model::trace_order(xs, ys).first().copied())
-		};
-		self.state.borrow_mut().trace = first;
-		self.area.grab_focus();
-		self.relayout();
-	}
-
-	/// Moves the trace `step` points along by x (0 ends it); false when no trace is on.
-	// Whether TI wraps at the last point is not observed; the trace stops there.
-	fn trace_step(&self, step: i32) -> bool {
-		{
-			let mut s = self.state.borrow_mut();
-			let Some(row) = s.trace else {
-				return false;
-			};
-			let order = s
-				.scatter_lists()
-				.map(|(xs, ys)| model::trace_order(xs, ys))
-				.unwrap_or_default();
-			s.trace = match (step, order.iter().position(|&r| r == row)) {
-				(0, _) | (_, None) => None,
-				(_, Some(i)) => order
-					.get(i.saturating_add_signed(step as isize).min(order.len() - 1))
-					.copied(),
-			};
-		}
-		self.relayout();
-		true
-	}
-
-	/// For tests: the label of the Graph Trace point, `(x, y)`.
-	pub fn trace_label(&self) -> Option<String> {
-		let s = self.state.borrow();
-		s.trace?;
-		s.scene
-			.anchored
-			.iter()
-			.map(|a| a.0.clone())
-			.find(|t| t.starts_with('(') && t.ends_with(')'))
 	}
 
 	/// Whether list `name` holds values a drag may change: a list of items that no Lists & Spreadsheet column
@@ -1894,6 +1871,9 @@ impl DataStatsView {
 		}
 		let point = self.state.borrow_mut().point.take();
 		if let Some(p) = point {
+			if p.at.is_none() {
+				self.pick_cases(p.from.0, p.from.1);
+			}
 			return self.end_point(p);
 		}
 		let Some(d) = self.state.borrow_mut().drag.take() else {

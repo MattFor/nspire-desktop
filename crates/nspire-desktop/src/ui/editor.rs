@@ -179,6 +179,8 @@ pub struct TabInner {
 	pub(super) entry_lines: RefCell<HashMap<PaneId, bool>>,
 	/// Where Go Back leads from a Program Editor: by problem and lowercase program name.
 	pub(super) program_back: RefCell<HashMap<(usize, String), super::progactions::From>>,
+	/// The cases (rows of its lists) selected on the Data & Statistics pages of a problem, view state too.
+	pub(super) cases: RefCell<HashMap<usize, std::collections::BTreeSet<usize>>>,
 	/// The document's Python session, transcript and Shell state.
 	pub python: python::PythonState,
 }
@@ -302,6 +304,7 @@ impl DocTab {
 			vars_changed: Cell::new(false),
 			entry_lines: RefCell::default(),
 			program_back: RefCell::default(),
+			cases: RefCell::default(),
 			python: python::PythonState::default(),
 		}));
 		t.place_content();
@@ -1647,6 +1650,16 @@ impl DocTab {
 		let c = CasWorker::spawn(defs);
 		self.cas.borrow_mut().insert(problem, c.clone());
 		c
+	}
+
+	/// The Data & Statistics views of the page.
+	pub(super) fn datastats_views(&self) -> Vec<datastats::DataStatsView> {
+		let views = self.views.borrow();
+		let views = views.iter().filter_map(|v| match v {
+			View::DataStats(v) => Some(v.clone()),
+			_ => None,
+		});
+		views.collect()
 	}
 
 	/// The views of the current page that show Notes math boxes re-evaluate them, Graphs redraw (variables
