@@ -131,7 +131,7 @@ local gc = {}
 gc.__index = gc
 local families = { sansserif = true, serif = true, uiproportional = true }
 local styles = { r = true, b = true, i = true, bi = true, ib = true }
-local pens = { thin = 1, small = 1, medium = 2, thick = 3, ['extra-thick'] = 4 }
+local pens = { thin = 1, small = 1, medium = 3, thick = 5, ['extra-thick'] = 7 }
 local lines = { smooth = true, dotted = true, dashed = true }
 local aligns = { baseline = true, bottom = true, middle = true, top = true, none = true }
 local clips = { set = true, reset = true, intersect = true, null = true }

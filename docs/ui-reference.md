@@ -3660,7 +3660,7 @@ The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts ar
 
 | Library                              | In this app                                                                                                                                             |
 |--------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `platform`, `gc`, `image`, `cursor`  | all of it; text has the measures of the app's fonts, which are not TI's                                                                                 |
+| `platform`, `gc`, `image`, `cursor`  | all of it; pens, line heights and the width of a text are TI's                                                                                          |
 | `on.*`                               | every event except `on.destroy`, whose result nobody could see, and `on.getSymbolList`, which serves library documents                                  |
 | `timer`, `clipboard`, `document`     | all of it; timers rest while the page does not show, and only the active page reaches the clipboard                                                     |
 | `var`, `math.eval`, `math.evalStr`   | the variables of the page's problem, and the CAS with the document's settings                                                                           |
@@ -3668,6 +3668,11 @@ The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts ar
 | `D2Editor`                           | text fields over the page; math shows as one line of text in a tinted box, and the script reads and writes TI's `\0el {…}`                              |
 | `class`, `locale`, `require 'color'` | all of it; the locale is `en`                                                                                                                           |
 | `require 'physics'`                  | left out: Chipmunk is C code that needs unsafe bindings, which this workspace forbids. The script gets TI's error for an API level without this library |
+
+**Drawing `[live]`.** A pen is 1, 3 or 5 pixels of the page wide (thin, medium, thick). Of a dotted line one pen width
+shows and two do not, of a dashed one three show and two do not. A font size of 12 is an em of 16 pixels; a line of it
+is 20 pixels high with its baseline 17 below the top. Text without an alignment hangs from its top. The app scales the
+desktop's fonts to the width of TI's, so single letters can be a little wider or narrower.
 
 **Variables.** What a script stores is one undo step until the user changes something. A locked variable stays, and
 `var.store` returns `cannot store`. `on.varChange` hears of changes that others make to monitored variables. When it

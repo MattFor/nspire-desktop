@@ -147,7 +147,7 @@ fn drawing_reaches_the_app() {
 	assert_eq!(
 		ops[1],
 		DrawOp::Pen {
-			width: 3.0,
+			width: 5.0,
 			style: "dashed".into()
 		}
 	);

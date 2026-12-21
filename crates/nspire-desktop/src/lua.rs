@@ -2,6 +2,7 @@
 //! draws each `on.paint` into a texture, so a slow, stuck or hostile script never holds up the main loop: the page
 //! posts events and takes finished pictures.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::path::PathBuf;
@@ -203,7 +204,7 @@ impl<'a> Run<'a> {
 			session,
 			shared,
 			out,
-			text: Text::new(),
+			text: Text::default(),
 			size,
 			timer: None,
 			dirty: true,
@@ -409,8 +410,8 @@ fn ti_image(width: &str, height: &str, stride: &str, data: &str) -> Option<cairo
 	surface(w, h, pixels)
 }
 
-/// The font of a `gc`.
-struct Font {
+/// The font of a `gc` or a `D2Editor`.
+pub struct Font {
 	serif: bool,
 	bold: bool,
 	italic: bool,
@@ -418,7 +419,8 @@ struct Font {
 }
 
 impl Font {
-	fn new(serif: bool, style: &str, size: f64) -> Font {
+	/// A font of `size` points; `style` holds `b`, `i` or both.
+	pub fn new(serif: bool, style: &str, size: f64) -> Font {
 		Font {
 			serif,
 			bold: style.contains('b'),
@@ -428,11 +430,28 @@ impl Font {
 	}
 }
 
-/// Lays text out the same way to measure it and to draw it.
-struct Text(pango::Context);
+impl Font {
+	/// TI's points are at 96 dpi: pixels of an em.
+	fn em(&self) -> f64 {
+		self.size.clamp(1.0, 400.0) * 4.0 / 3.0
+	}
 
-impl Text {
-	fn new() -> Text {
+	/// The baseline below the top of a line, and the line's height, as TI's pages show them for both families.
+	fn line(&self) -> (f64, f64) {
+		((self.em() * 1.09).round(), (self.em() * 1.25).round())
+	}
+}
+
+/// How wide this is in TI's fonts, in em: regular, bold. Other fonts are scaled to it, so that a script's text has the
+/// width it has in TI's software.
+const SAMPLE: &str = "Hamburgefonts 0123";
+const SAMPLE_WIDTH: [f64; 2] = [8.5, 9.0];
+
+/// Lays text out the same way to measure it and to draw it.
+pub struct Text(pango::Context, RefCell<HashMap<(bool, bool, bool), f64>>);
+
+impl Default for Text {
+	fn default() -> Text {
 		let context = pango::prelude::FontMapExt::create_context(&pangocairo::FontMap::default());
 		// Widths that do not depend on the zoom.
 		context.set_round_glyph_positions(false);
@@ -441,10 +460,29 @@ impl Text {
 			o.set_hint_metrics(cairo::HintMetrics::Off);
 			pangocairo::functions::context_set_font_options(&context, Some(&o));
 		}
-		Text(context)
+		Text(context, RefCell::default())
+	}
+}
+
+impl Text {
+	/// The size of the desktop's font that is as wide as TI's at `font`, in pixels.
+	pub fn size(&self, font: &Font) -> f64 {
+		let look = (font.serif, font.bold, font.italic);
+		let known = self.1.borrow().get(&look).copied();
+		let scale = known.unwrap_or_else(|| {
+			let width = pixels(self.layout_at(font, 100.0, SAMPLE).size().0) / 100.0;
+			let scale = (SAMPLE_WIDTH[usize::from(font.bold)] / width).clamp(0.5, 2.0);
+			self.1.borrow_mut().insert(look, scale);
+			scale
+		});
+		font.em() * scale
 	}
 
 	fn layout(&self, font: &Font, text: &str) -> pango::Layout {
+		self.layout_at(font, self.size(font), text)
+	}
+
+	fn layout_at(&self, font: &Font, size: f64, text: &str) -> pango::Layout {
 		let mut d = pango::FontDescription::new();
 		d.set_family(if font.serif { "Serif" } else { "Sans" });
 		if font.bold {
@@ -453,7 +491,7 @@ impl Text {
 		if font.italic {
 			d.set_style(pango::Style::Italic);
 		}
-		d.set_absolute_size(font.size.clamp(1.0, 400.0) * f64::from(pango::SCALE));
+		d.set_absolute_size(size * f64::from(pango::SCALE));
 		let l = pango::Layout::new(&self.0);
 		l.set_font_description(Some(&d));
 		l.set_single_paragraph_mode(true);
@@ -463,8 +501,7 @@ impl Text {
 	}
 
 	fn measure(&self, font: &Font, text: &str) -> (f64, f64) {
-		let (w, h) = self.layout(font, text).size();
-		(pixels(w), pixels(h))
+		(pixels(self.layout(font, text).size().0), font.line().1)
 	}
 
 	/// The page after `ops`, in device pixels.
@@ -557,22 +594,22 @@ impl Text {
 			DrawOp::Pen { width, style } => {
 				cr.set_line_width(*width);
 				let dash: &[f64] = match style.as_str() {
-					"dotted" => &[1.0, 2.0],
-					"dashed" => &[4.0, 3.0],
+					"dotted" => &[*width, 2.0 * width],
+					"dashed" => &[3.0 * width, 2.0 * width],
 					_ => &[],
 				};
 				cr.set_dash(dash, 0.0);
 			}
 			DrawOp::Text { text, x, y, align } => {
 				let l = self.layout(font, text);
-				let (base, height) = (pixels(l.baseline()), pixels(l.size().1));
-				let top = match align.as_str() {
-					"baseline" => y - base,
-					"bottom" => y - height,
-					"middle" => y - height / 2.0,
-					_ => *y,
+				let (base, height) = font.line();
+				let baseline = match align.as_str() {
+					"baseline" => *y,
+					"bottom" => y - height + base,
+					"middle" => y - height / 2.0 + base,
+					_ => y + base,
 				};
-				cr.move_to(near(*x), near(top));
+				cr.move_to(near(*x), near(baseline) - pixels(l.baseline()));
 				pangocairo::functions::show_layout(cr, &l);
 				cr.new_path();
 			}
@@ -674,7 +711,7 @@ mod tests {
 		cr.set_source_rgb(1.0, 1.0, 1.0);
 		cr.paint().unwrap();
 		let red = surface(2, 1, [[255, 0, 0, 255], [0, 0, 0, 0]].into_iter()).unwrap();
-		Text::new().draw(&cr, &HashMap::from([(1, red)]), ops);
+		Text::default().draw(&cr, &HashMap::from([(1, red)]), ops);
 		drop(cr);
 		s
 	}
@@ -708,9 +745,9 @@ mod tests {
 
 	#[test]
 	fn measured_text_is_as_wide_as_drawn_text() {
-		for (serif, style, size) in [(false, "r", 12.0), (true, "bi", 24.0), (false, "b", 9.0)] {
+		for (serif, style, size) in [(false, "r", 12.0), (true, "bi", 20.0), (false, "b", 9.0)] {
 			let s = "Hamburgefonts 0123H";
-			let (w, h) = Text::new().measure(&Font::new(serif, style, size), s);
+			let (w, h) = Text::default().measure(&Font::new(serif, style, size), s);
 			let ink = inked(page(&[
 				font(serif, style.contains('b'), style.contains('i'), size),
 				text(s, 10.0, 10.0),
@@ -718,6 +755,9 @@ mod tests {
 			let drawn = (ink[ink.len() - 1] - ink[0]) as f64;
 			assert!((w - drawn).abs() < size / 3.0, "{serif} {style} {size}: {w} {drawn}");
 			assert!(h > size && h < size * 2.0, "{h}");
+			let ti = size * 4.0 / 3.0 * SAMPLE_WIDTH[usize::from(style.contains('b'))];
+			let sample = Text::default().measure(&Font::new(serif, style, size), SAMPLE).0;
+			assert!((sample / ti - 1.0).abs() < 0.02, "{sample} {ti}");
 		}
 	}
 

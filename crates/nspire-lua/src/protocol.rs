@@ -86,7 +86,7 @@ pub enum DrawOp {
 	},
 	/// `gc:setPen`: line width in pixels and TI's word for the line (`smooth`, `dotted`, `dashed`).
 	Pen {
-		/// 1 thin, 2 medium, 3 thick.
+		/// 1 thin, 3 medium, 5 thick.
 		width: f64,
 		/// TI's word.
 		style: String,

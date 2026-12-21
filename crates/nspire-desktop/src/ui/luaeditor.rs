@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use super::luaview::{UNIT, key_event};
+use crate::lua::{Font, Text};
 
 /// Characters that one editor shows and takes, and that all editors of a page show: GTK lays a line out as a whole.
 const MAX_CHARS: usize = 1 << 14;
@@ -33,6 +34,7 @@ pub struct Editors {
 	/// The editor that has the keyboard whenever the page has it.
 	focus: RefCell<Option<Weak<Editor>>>,
 	css: gtk::CssProvider,
+	text: Text,
 	/// Names this page's editors in the style sheet.
 	name: String,
 	/// The style sheet is written anew soon, and when it was last.
@@ -98,6 +100,7 @@ impl Editors {
 			list: RefCell::default(),
 			focus: RefCell::default(),
 			css,
+			text: Text::default(),
 			name: format!("lua-{}", glib::uuid_string_random()),
 			restyling: Cell::default(),
 			restyled: Cell::default(),
@@ -284,7 +287,7 @@ impl Editors {
 				l.background,
 				l.colour,
 				l.colour,
-				l.size * UNIT,
+				self.text.size(&Font::new(l.serif, &l.style, l.size)) * UNIT,
 				if l.serif { "Serif" } else { "Sans" },
 			);
 		}
