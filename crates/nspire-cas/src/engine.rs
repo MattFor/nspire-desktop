@@ -2660,7 +2660,14 @@ fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<S
 		Definition::Value(v) => Some(format!("{}:={}", mangle(key), t.expr(v).ok()?)),
 		Definition::Function { params, body } => {
 			let params: Vec<String> = params.iter().map(|p| mangle(p)).collect();
-			Some(format!("{}({}):={}", mangle(key), params.join(","), t.expr(body).ok()?))
+			// Not f(x):=…: once f was purged, Giac stores that as an entry of a table. Without the quote the body
+			// keeps today's values of the names in it.
+			let params = if params.is_empty() {
+				"NULL".to_owned()
+			} else {
+				params.join(",")
+			};
+			Some(format!("{}:=quote(({params})->({}))", mangle(key), t.expr(body).ok()?))
 		}
 		Definition::Program { .. } => None,
 	}

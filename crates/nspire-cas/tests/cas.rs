@@ -532,6 +532,63 @@ fn expand_rational_functions_as_ti() {
 	);
 }
 
+/// A function deleted and defined again, by hand or by the next regression.
+#[test]
+fn a_function_defined_again_after_delvar_works() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("f(x):=x^2+1", "Done"),
+			("DelVar f", "Done"),
+			("f(x):=x^2+1", "Done"),
+			("f(3)+a", "a+10"),
+			("g(x,y):=x+y", "Done"),
+			("DelVar g", "Done"),
+			("g(x,y):=x-y", "Done"),
+			("g(a,3)", "a-3"),
+			("h():=a+5", "Done"),
+			("DelVar h", "Done"),
+			("h():=a+6", "Done"),
+			("h()", "a+6"),
+			("LinRegMx {1,2,3},{2,4,6}", "Done"),
+			(
+				"QuadReg {1,1},{2,2}",
+				"Error: Dimension Error. Not enough elements in the lists",
+			),
+			("LinRegMx {1,2,3},{2,4,6}", "Done"),
+			("stat.RegEqn(4)", "8."),
+			("stat.RegEqn(4)+a", "a+8."),
+		],
+	);
+}
+
+/// A function follows the names in its body when they change later, in the engine as in our own evaluator.
+#[test]
+fn a_function_follows_the_names_in_its_body() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("a:=3", "3"),
+			("q(x):=a*x^2-6*x", "Done"),
+			("a:=5", "5"),
+			("solve(q(x)=0,x)", "x=0 or x=6/5"),
+			("factor(q(x))", "x*(5*x-6)"),
+			("nSolve(q(x)=0,x,0.5,9)", "1.2"),
+			("DelVar a", "Done"),
+			("polyCoeffs(q(x),x)", "{a,−6,0}"),
+			("f(x):=x^2", "Done"),
+			("g(x):=f(x)+1", "Done"),
+			("f(x):=x^3", "Done"),
+			("expand(g(x))", "x^3+1"),
+			("solve(g(x)=28,x)", "x=3"),
+			("r(n):=when(n>0,n*r(n-1),1)", "Done"),
+			("r(4)+b", "b+24"),
+			("r(n):=when(n>0,n+r(n-1),1)", "Done"),
+			("r(4)+b", "b+11"),
+		],
+	);
+}
+
 #[test]
 fn guide_style_extras() {
 	if !giac() {
