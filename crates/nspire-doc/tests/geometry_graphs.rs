@@ -362,7 +362,13 @@ fn typed_coordinates_follow_their_variables() {
 	assert_eq!((p.param("x"), p.param("y")), (Some(3.0), Some(2.0)));
 	assert_eq!(p.typed, Some(["3".to_owned(), "2".to_owned()]));
 	assert_eq!(object(&doc, of + 3).text.as_deref(), Some("(3,2)"));
+	// The point gets a new id when its coordinates begin or cease to name variables.
+	let point = |doc: &Document| {
+		let is = |o: &nspire_doc::apps::FigObject| matches!(o.constructor.as_str(), "pton_axes" | "ptby2num");
+		page(doc).objects.into_iter().find(is).expect("the point")
+	};
 	let typed = |doc: &mut Document, x: &str, y: &str| {
+		let of = point(doc).id;
 		doc.apply(Edit::Geometry {
 			pane: PANE,
 			edit: GeometryEdit::Coordinates {
@@ -384,9 +390,25 @@ fn typed_coordinates_follow_their_variables() {
 	};
 	store(&mut doc, "2");
 	typed(&mut doc, "a", "a^2-1").expect("types");
-	assert!(near(drawn(&doc, "pton_axes")[0], [2.0, 3.0]));
+	assert!(near(drawn(&doc, "ptby2num")[0], [2.0, 3.0]));
 	store(&mut doc, "\u{2212}1.5");
-	assert!(near(drawn(&doc, "pton_axes")[0], [-1.5, 1.25]));
+	assert!(near(drawn(&doc, "ptby2num")[0], [-1.5, 1.25]));
+	// TI's form: the axes, a number with the variable's name, and a number on an expression.
+	let of = point(&doc);
+	assert_eq!(of.typed, Some(["a".to_owned(), "a^(2)-1".to_owned()]));
+	let [axes, x, y] = of.parents[..] else {
+		panic!("{:?}", of.parents)
+	};
+	let (x, y) = (object(&doc, x), object(&doc, y));
+	assert_eq!(
+		(axes, x.constructor.as_str(), x.name.as_deref()),
+		(1, "num_", Some("a"))
+	);
+	assert_eq!((y.constructor.as_str(), y.param("type")), ("calc", Some(1.0)));
+	assert_eq!((x.value, y.value), (Some(-1.5), Some(1.25)));
+	assert_eq!(object(&doc, y.parents[0]).text.as_deref(), Some("a^(2)-1"));
+	let of = of.id;
+	assert!(of > y.id && of < object(&doc, of + 1).id, "parents come first");
 	// Only its expressions move it, and only Redefine takes them away.
 	let to = at(&doc, 5.0, 5.0);
 	let moved = GeometryEdit::Move(vec![(of, to)]);
@@ -400,8 +422,11 @@ fn typed_coordinates_follow_their_variables() {
 	for (x, y) in [("3+", "2"), ("nn", "2"), ("{1,2}", "2")] {
 		assert!(typed(&mut doc, x, y).is_err(), "{x}");
 	}
-	// With one expression it moves along the other axis.
-	typed(&mut doc, "a", "").expect("types");
+	// A number beside a variable stays, and one alone lets the point move along the other axis.
+	typed(&mut doc, "a", "3/2").expect("types");
+	assert!(near(drawn(&doc, "ptby2num")[0], [-1.5, 1.5]));
+	typed(&mut doc, "\u{2212}1.5", "").expect("types");
+	let of = point(&doc).id;
 	let moved = GeometryEdit::Move(vec![(of, to)]);
 	doc.apply(Edit::Geometry {
 		pane: PANE,

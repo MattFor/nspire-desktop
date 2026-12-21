@@ -439,8 +439,8 @@ fn point_on_each_kind_of_object() {
 			t: std::f64::consts::FRAC_PI_2,
 		})
 		.unwrap();
-	// Perimeter 12: a quarter is 3 along the first side.
-	let on_tri = f.add(Def::PointOn { on: tri, t: 0.25 }).unwrap();
+	// The first side is 4 long: three quarters of it.
+	let on_tri = f.add(Def::PointOn { on: tri, t: 0.75 }).unwrap();
 	assert!(close(pt(&f, on_line), Pt::new(6.0, 0.0)));
 	assert!(close(pt(&f, on_seg), Pt::new(1.0, 0.0)));
 	assert!(close(pt(&f, on_circle), Pt::new(0.0, 4.0)));
@@ -1233,6 +1233,45 @@ fn graphs_cross_graphs_lines_and_circles() {
 	let i = f.add(Def::Intersection { a: c, b: g, index: 2 }).unwrap();
 	let Some(Shape::Point(p)) = f.shapes()[i] else { panic!() };
 	assert!(p.dist(Pt::new(1.0, 1.0)) < 1e-6);
+}
+
+#[test]
+fn the_crossings_of_a_pair_are_worked_out_once() {
+	use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+	let calls = Arc::new(AtomicUsize::new(0));
+	let count = calls.clone();
+	let mut f = Figure::new();
+	let wave = graph(
+		move |x| {
+			count.fetch_add(1, Relaxed);
+			x.sin()
+		},
+		-25.0,
+		25.0,
+	);
+	let g = f.add(Def::Graph(wave)).unwrap();
+	let h = f.add(Def::Graph(graph(|x| x / 100.0, -25.0, 25.0))).unwrap();
+	let first = f.add(Def::Intersection { a: g, b: h, index: 0 }).unwrap();
+	calls.store(0, Relaxed);
+	let Some(Shape::Point(p)) = f.shapes()[first] else {
+		panic!()
+	};
+	let one = calls.swap(0, Relaxed);
+	assert!(one > 500, "{one}");
+	for index in 1..16 {
+		f.add(Def::Intersection { a: g, b: h, index }).unwrap();
+	}
+	let all = f.shapes();
+	assert_eq!(all.iter().skip(first).flatten().count(), 15);
+	assert_eq!(calls.swap(0, Relaxed), one, "sixteen points of one pair");
+	assert_eq!(all[first], Some(Shape::Point(p)));
+	// The figure did not change: nothing is worked out again.
+	f.shapes();
+	assert_eq!(calls.load(Relaxed), 0);
+	let free = f.add(Def::Point(Pt::new(1.0, 1.0))).unwrap();
+	f.shapes();
+	assert!(f.move_point(free, Pt::new(2.0, 1.0)));
+	assert_eq!(f.shapes()[free], Some(Shape::Point(Pt::new(2.0, 1.0))));
 }
 
 /// A closed or open path drawn with a hand that shakes by `wobble`.

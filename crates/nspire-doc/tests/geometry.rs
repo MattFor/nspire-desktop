@@ -27,6 +27,13 @@ fn edit(doc: &mut Document, edit: GeometryEdit) -> u32 {
 	page(doc).objects.iter().map(|o| o.id).max().expect("objects")
 }
 
+/// The page's objects of one constructor.
+fn find(doc: &Document, ctor: &str) -> Vec<FigObject> {
+	let mut objects = page(doc).objects;
+	objects.retain(|o| o.constructor == ctor);
+	objects
+}
+
 fn keep(doc: &Document, name: &str) {
 	if let Some(dir) = std::env::var_os("NSPIRE_TI_SAMPLES") {
 		let path = std::path::Path::new(&dir).join(format!("{name}.tns"));
@@ -85,10 +92,6 @@ fn a_point_is_redefined_onto_an_object_and_onto_a_point() {
 	let refused = doc.apply(redefine(p, Some(own), [40.0, 52.0]));
 	assert!(refused.is_err(), "a point rests on its own segment");
 	doc.apply(redefine(p, Some(on), [46.0, 45.0])).expect("redefines");
-	let find = |doc: &Document, ctor: &str| -> Vec<FigObject> {
-		let objects = page(doc).objects;
-		objects.into_iter().filter(|o| o.constructor == ctor).collect()
-	};
 	let moved = &find(&doc, "pton_l")[0];
 	assert_eq!(moved.parents, [on]);
 	assert_eq!(point_at(&doc, moved.id), Pt::new(46.0, 44.0));
@@ -143,6 +146,95 @@ fn a_midpoint_of_two_points_is_tis_form() {
 	assert!(point_at(&doc, middle.id).dist(half(&doc)) < 1e-9);
 	edit(&mut doc, GeometryEdit::Move(vec![(a, [40.0, 41.0])]));
 	assert!(point_at(&doc, middle.id).dist(half(&doc)) < 1e-9);
+}
+
+/// A triangle's side is a segment for the tools that take one, and two points have a perpendicular bisector.
+#[test]
+fn sides_of_a_triangle_and_two_points_are_built_on() {
+	let (mut doc, [a, b, c, ..]) = triangle();
+	let on = |doc: &mut Document, kind: Construct, parents: Vec<u32>| {
+		edit(doc, GeometryEdit::Add { kind, parents });
+	};
+	on(&mut doc, Construct::Triangle, vec![a, b, c]);
+	let of = find(&doc, "triangle_ppp")[0].id;
+	edit(&mut doc, GeometryEdit::AddSide { of, index: 1 });
+	let side = find(&doc, "side_pol").remove(0);
+	assert_eq!((side.class.as_str(), &side.parents[..]), ("segment", &[of][..]));
+	assert_eq!(side.param("i"), Some(1.0));
+	on(&mut doc, Construct::Midpoint, vec![side.id]);
+	on(&mut doc, Construct::PerpBisector, vec![side.id]);
+	on(&mut doc, Construct::PerpBisectorOfTwo, vec![b, c]);
+	assert_eq!(find(&doc, "perpbis_pp")[0].parents, [b, c]);
+	edit(&mut doc, GeometryEdit::Move(vec![(c, [40.0, 41.0])]));
+	let half = (point_at(&doc, b) + point_at(&doc, c)) * 0.5;
+	let middle = find(&doc, "midpt_s")[0].id;
+	assert!(point_at(&doc, middle).dist(half) < 1e-9);
+	let (fig, ti) = page(&doc).figure();
+	let line = |ctor: &str| {
+		let id = find(&doc, ctor)[0].id;
+		fig.shapes()[ti.iter().position(|&t| t == id).expect("in the figure")].clone()
+	};
+	assert_eq!(line("perpbis_s"), line("perpbis_pp"));
+	let past = doc.apply(Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::AddSide { of, index: 3 },
+	});
+	assert!(past.is_err(), "a triangle has three sides");
+}
+
+/// The place of a point on a triangle, an arc and an ellipse is the number TI 6.3 stores.
+#[test]
+fn points_on_polygons_arcs_and_ellipses_are_tis_forms() {
+	let mut doc = Document::new(NewApp::Geometry);
+	let shape = |doc: &mut Document, kind: Construct, at: [[f64; 2]; 3]| {
+		let parents = at.map(|at| edit(doc, GeometryEdit::AddPoint { at })).to_vec();
+		edit(doc, GeometryEdit::Add { kind, parents })
+	};
+	let triangle = [
+		[43.5853773584906, 40.4536163522013],
+		[50.0256289308176, 40.4536163522013],
+		[46.8055031446541, 45.9882075471698],
+	];
+	let arc = [
+		[59.987893081761, 50.8183962264151],
+		[62.1011006289308, 52.4284591194969],
+		[63.7772047166467, 50.419500469068],
+	];
+	let ellipse = [
+		[61.2960691823899, 57.2586477987421],
+		[64.4155660377358, 57.2586477987421],
+		[62.8055031446541, 59.1705974842767],
+	];
+	for (kind, corners, at, ctor, t) in [
+		(Construct::Triangle, triangle, [46.8055031446541, 40.4], "pton_pol", 0.5),
+		(
+			Construct::Arc,
+			arc,
+			[63.0420408094529, 52.0422685413365],
+			"pton_arc",
+			0.6816275462139,
+		),
+		(
+			Construct::Ellipse,
+			ellipse,
+			[62.8070442914349, 55.3466741315499],
+			"pton_gco",
+			1.01996335838,
+		),
+	] {
+		let on = shape(&mut doc, kind, corners);
+		let id = edit(&mut doc, GeometryEdit::AddPointOn { on, at });
+		let point = find(&doc, ctor).remove(0);
+		assert_eq!((point.id, &point.parents[..]), (id, &[on][..]));
+		let stored = point.param("t").expect("its place");
+		assert!((stored - t).abs() < 1e-3, "{ctor}: {stored} is not {t}");
+		assert!(point_at(&doc, id).dist(Pt::new(at[0], at[1])) < 0.1);
+	}
+	// Dragged, it goes to another side; dragged with its triangle, it keeps its place there.
+	let id = find(&doc, "pton_pol")[0].id;
+	edit(&mut doc, GeometryEdit::Move(vec![(id, [49.0, 43.5])]));
+	let t = find(&doc, "pton_pol")[0].param("t").expect("its place");
+	assert!((1.0..2.0).contains(&t), "{t}");
 }
 
 /// Actions ▸ Set Conditions: an object shows while its condition holds and takes its colours from numbers, both
@@ -1721,7 +1813,7 @@ fn hostile_crossings_stars_and_directed_marks_stay_undrawn() {
 	let shapes = fig.shapes();
 	let drawn: Vec<u32> = ti
 		.iter()
-		.zip(&shapes)
+		.zip(shapes.iter())
 		.filter(|(_, s)| s.is_some())
 		.map(|(t, _)| *t)
 		.collect();

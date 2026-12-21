@@ -158,8 +158,8 @@ impl Shape {
 	}
 
 	/// The point at position `t`: on a line or ray the signed distance from its first point towards the second;
-	/// on a segment or vector the fraction of the way; on a circle the angle in radians; on an arc, a polygon and a
-	/// curve the fraction of its length.
+	/// on a segment or vector the fraction of the way; on a circle the angle in radians; on a polygon the number of
+	/// the side and the fraction of the way along it; on an arc and a curve the fraction of its length.
 	pub fn at(&self, t: f64) -> Option<Pt> {
 		let p = match self {
 			Shape::Point(p) => *p,
@@ -178,16 +178,16 @@ impl Shape {
 				let a = start + sweep * t.clamp(0.0, 1.0);
 				*centre + Pt::new(a.cos(), a.sin()) * *radius
 			}
-			Shape::Polygon(_) | Shape::Curve(_) => {
+			Shape::Polygon(v) => {
+				let t = t.rem_euclid(v.len() as f64);
+				let a = *v.get(t as usize)?;
+				a + (v[(t as usize + 1) % v.len()] - a) * t.fract()
+			}
+			Shape::Curve(_) => {
 				let edges = self.edges();
 				let total: f64 = edges.iter().map(|(a, b)| a.dist(*b)).sum();
-				let t = if let Shape::Curve(_) = self {
-					t.clamp(0.0, 1.0)
-				} else {
-					t.rem_euclid(1.0)
-				};
-				let mut left = t * total;
-				// The end, where rounding can leave `left` past the last edge; a polygon's is its first corner.
+				let mut left = t.clamp(0.0, 1.0) * total;
+				// The end, where rounding can leave `left` past the last edge.
 				let mut out = edges.last()?.1;
 				for (a, b) in edges {
 					let l = a.dist(b);
@@ -252,11 +252,16 @@ impl Shape {
 				}
 				let mut best: Option<(f64, f64, Pt)> = None;
 				let mut before = 0.0;
-				for (a, b) in edges {
+				for (i, (a, b)) in edges.into_iter().enumerate() {
 					let (f, q) = Shape::Segment(a, b).project(p)?;
 					let d = p.dist(q);
 					if best.is_none_or(|(bd, _, _)| d < bd) {
-						best = Some((d, (before + f * a.dist(b)) / total, q));
+						let t = if let Shape::Polygon(_) = self {
+							i as f64 + f
+						} else {
+							(before + f * a.dist(b)) / total
+						};
+						best = Some((d, t, q));
 					}
 					before += a.dist(b);
 				}

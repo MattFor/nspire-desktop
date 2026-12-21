@@ -89,7 +89,8 @@ pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
 		let p = figure(&t.doc.borrow())?;
 		let (fig, ti) = p.figure();
 		let of = |id: u32| p.objects.iter().any(|o| o.id == id && o.constructor == "obj_seq");
-		let points = fig.shapes().into_iter().zip(ti).filter(|(_, id)| of(*id));
+		let shapes = fig.shapes();
+		let points = shapes.iter().zip(ti).filter(|(_, id)| of(*id));
 		points
 			.filter_map(|(s, _)| match s {
 				Some(Shape::Point(q)) => Some(p.to_graph([q.x, q.y])[0]),

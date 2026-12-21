@@ -43,8 +43,8 @@ impl GeometryView {
 			Tool::Attributes => Takes::Lined,
 			Tool::Transfer if !taken.is_empty() => Takes::Ray,
 			Tool::Redefine | Tool::Point | Tool::Circle | Tool::Line | Tool::Ray => Takes::Point,
-			_ => match self.steps(taken.first().copied()).get(taken.len()) {
-				Some(want) => *want,
+			_ => match self.wanted(x, y) {
+				Some(want) => want,
 				None if tool == Tool::Polygon => Takes::Point,
 				None => return (Vec::new(), false),
 			},

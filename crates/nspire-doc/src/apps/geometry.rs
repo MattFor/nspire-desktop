@@ -25,6 +25,7 @@
 mod analytic;
 mod automatic;
 mod conditions;
+mod numbers;
 
 use std::collections::{HashMap, HashSet};
 
@@ -190,7 +191,15 @@ impl FigObject {
 }
 
 /// The points a drag moves and Redefine takes: free ones, and points on an object.
-pub const POINTS: [&str; 6] = ["point_", "pton_axes", "pton_l", "pton_c", "pton_g", "pton_a"];
+pub const POINTS: [&str; 7] = [
+	"point_",
+	"pton_axes",
+	"pton_l",
+	"pton_c",
+	"pton_g",
+	"pton_a",
+	numbers::BY_NUMBERS,
+];
 
 /// The objects every Graphs & Geometry page holds for its analytic window.
 pub const ANALYTIC: [&str; 6] = ["axes_system", "axis", "grid", "axes_3d", "camera3d", "ztrace3d"];
@@ -239,10 +248,11 @@ fn load(w: &Element, ns: &Ns, vars: &[sym::Variable], settings: Settings) -> Geo
 pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 	let fig = ns.child(w, "fig");
 	let f = |k: &str| fig.and_then(|f| ns.text(f, k)).and_then(|t| number(&t));
-	let objects = fig
+	let mut objects: Vec<FigObject> = fig
 		.and_then(|f| ns.child(f, "objs"))
 		.map(|o| o.elements().map(|e| object(e, ns)).collect())
 		.unwrap_or_default();
+	numbers::read(&mut objects);
 	let scale_bar = fig
 		.and_then(|f| ns.child(f, "tool"))
 		.and_then(|t| ns.child(t, "ToolScale"))
@@ -387,7 +397,7 @@ impl Geometry {
 					},
 				}),
 				_ if o.class == "graph" => self.graphs.get(&o.id).cloned().map(Def::Graph),
-				"pton_axes" => o.param("x").zip(o.param("y")).and_then(|(x, y)| point([x, y])),
+				"pton_axes" | numbers::BY_NUMBERS => o.param("x").zip(o.param("y")).and_then(|(x, y)| point([x, y])),
 				"pgrng" | "pggrng" => found.get(&o.id).and_then(|at| point(*at)),
 				"pton_g" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
 					on,
@@ -411,7 +421,18 @@ impl Geometry {
 					o.at.filter(|a| a.iter().all(|v| v.is_finite()))
 						.map(|[x, y]| Def::Point(Pt::new(x, y)))
 				}
-				"pton_l" | "pton_c" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
+				"pton_l" | "pton_c" | "pton_pol" | "pton_arc" => {
+					p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t })
+				}
+				"pton_gco" if on().is_some_and(|e| e.constructor == "el_ffp") => {
+					p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
+						on,
+						t: ellipse_corner(t),
+					})
+				}
+				"side_pol" => p(0)
+					.zip(o.param("i").filter(|i| (0.0..1000.0).contains(i)))
+					.map(|(of, i)| Def::Side { of, index: i as usize }),
 				// A tangent hangs on its point; the circle is that point's parent.
 				"tgline_p" => p(0).and_then(|at| {
 					let point = by_id.get(o.parents.first()?)?;
@@ -1199,6 +1220,8 @@ pub enum Construct {
 	Parallel,
 	/// Construction ▸ Perpendicular Bisector of a segment.
 	PerpBisector,
+	/// Construction ▸ Perpendicular Bisector of two points.
+	PerpBisectorOfTwo,
 	/// Construction ▸ Angle Bisector: three points, the vertex second.
 	AngleBisector,
 	/// Construction ▸ Midpoint of a segment.
@@ -1236,7 +1259,8 @@ pub enum Takes {
 	Segment,
 	/// A circle.
 	Circle,
-	/// A line, segment, ray, vector or circle, or a function's graph or an axis: what a point can be put on.
+	/// A line, segment, ray, vector, circle, arc, triangle, polygon or ellipse, or a function's graph or an axis: what
+	/// a point can be put on.
 	Path,
 	/// A circle or a function's graph: what a tangent touches.
 	Curved,
@@ -1267,10 +1291,13 @@ impl Takes {
 			Takes::Straight => matches!(class, "line" | "segment" | "ray" | "vector"),
 			Takes::Segment => class == "segment",
 			Takes::Circle => class == "circle",
-			Takes::Path | Takes::Crossed => matches!(
+			Takes::Crossed => matches!(
 				class,
 				"line" | "segment" | "ray" | "vector" | "circle" | "graph" | "axis"
 			),
+			Takes::Path => {
+				Takes::Crossed.fits(class) || matches!(class, "circle_arc" | "triangle" | "polygon" | "geoellipse")
+			}
 			Takes::Curved => matches!(class, "circle" | "graph"),
 			Takes::Vector => class == "vector",
 			Takes::Image => matches!(
@@ -1302,7 +1329,7 @@ impl Takes {
 }
 
 impl Construct {
-	const ALL: [Construct; 19] = [
+	const ALL: [Construct; 20] = [
 		Construct::Ellipse,
 		Construct::Hyperbola,
 		Construct::Conic5,
@@ -1319,6 +1346,7 @@ impl Construct {
 		Construct::Perpendicular,
 		Construct::Parallel,
 		Construct::PerpBisector,
+		Construct::PerpBisectorOfTwo,
 		Construct::AngleBisector,
 		Construct::Midpoint,
 		Construct::MidpointOfTwo,
@@ -1333,7 +1361,7 @@ impl Construct {
 			Construct::Triangle => "Triangle",
 			Construct::Perpendicular => "Perpendicular",
 			Construct::Parallel => "Parallel",
-			Construct::PerpBisector => "Perpendicular Bisector",
+			Construct::PerpBisector | Construct::PerpBisectorOfTwo => "Perpendicular Bisector",
 			Construct::AngleBisector => "Angle Bisector",
 			Construct::Midpoint | Construct::MidpointOfTwo => "Midpoint",
 			Construct::Line => "Line",
@@ -1353,6 +1381,7 @@ impl Construct {
 		match self {
 			Construct::Segment
 			| Construct::MidpointOfTwo
+			| Construct::PerpBisectorOfTwo
 			| Construct::Vector
 			| Construct::Circle
 			| Construct::Line
@@ -1381,6 +1410,7 @@ impl Construct {
 			Construct::Perpendicular => ("line", "perpline_lp"),
 			Construct::Parallel => ("line", "paraline_lp"),
 			Construct::PerpBisector => ("line", "perpbis_s"),
+			Construct::PerpBisectorOfTwo => ("line", "perpbis_pp"),
 			Construct::AngleBisector => ("line", "anglebis_ppp"),
 			Construct::Midpoint => ("point", "midpt_s"),
 			Construct::MidpointOfTwo => ("point", "midpt_pp"),
@@ -1408,6 +1438,7 @@ impl Construct {
 			(Construct::Perpendicular, [l, p]) => Def::Perpendicular { to: *l, through: *p },
 			(Construct::Parallel, [l, p]) => Def::Parallel { to: *l, through: *p },
 			(Construct::PerpBisector, [s]) => Def::PerpBisector(*s),
+			(Construct::PerpBisectorOfTwo, [a, b]) => Def::PerpBisectorOf(*a, *b),
 			(Construct::AngleBisector, [a, v, c]) => Def::AngleBisector(*a, *v, *c),
 			(Construct::Midpoint, [s]) => Def::Midpoint(*s),
 			(Construct::MidpointOfTwo, [a, b]) => Def::Middle(*a, *b),
@@ -1435,6 +1466,13 @@ pub enum GeometryEdit {
 	AddPoint {
 		/// Page units, y up.
 		at: [f64; 2],
+	},
+	/// Side `index` of a triangle or polygon as a segment, for a tool that takes one.
+	AddSide {
+		/// The triangle's or polygon's id.
+		of: u32,
+		/// Which side, from corner `index` on, counted from 0.
+		index: usize,
 	},
 	/// A point on a line, at the position nearest `at`.
 	AddPointOn {
@@ -1734,6 +1772,58 @@ fn type_coordinates(objs: &mut Element, ns: &Ns, point: u32, typed: [&str; 2]) -
 	Ok(())
 }
 
+/// Ids from `first` for `point` and what is built on it, which go behind their new parents: TI's file order puts
+/// parents first.
+fn behind(page: &Geometry, point: u32, first: u32) -> Result<HashMap<u32, u32>, Error> {
+	let mut moved = HashMap::from([(point, first)]);
+	for o in &page.objects {
+		if o.parents.iter().any(|q| moved.contains_key(q)) {
+			let id = u32::try_from(moved.len()).ok().and_then(|i| first.checked_add(i));
+			moved.insert(o.id, id.ok_or_else(|| invalid("the page has no free object id"))?);
+		}
+	}
+	Ok(moved)
+}
+
+/// Moves the objects of `moved` to the end, under their new ids. Point `old` gets `ctor`, its new parents and
+/// constructor, and place `at`; without `ctor` another point takes its part.
+fn rebuild(objs: &mut Element, ns: &Ns, old: &FigObject, moved: &HashMap<u32, u32>, ctor: Option<&[Node]>, at: Pt) {
+	let id_of = |c: &Node| -> Option<u32> { ns.text(c.as_element()?, "id")?.trim().parse().ok() };
+	let (behind, kept): (Vec<Node>, Vec<Node>) = std::mem::take(&mut objs.children)
+		.into_iter()
+		.partition(|c| id_of(c).is_some_and(|id| moved.contains_key(&id)));
+	objs.children = kept;
+	for mut c in behind {
+		let (Some(id), Some(e)) = (id_of(&c), c.as_element_mut()) else {
+			continue;
+		};
+		if id == old.id {
+			let Some(ctor) = ctor else { continue };
+			let before = old.constructor.as_str();
+			e.children
+				.retain(|c| c.as_element().is_none_or(|c| !ns.is(c, "par") && !ns.is(c, before)));
+			let i = ns.find(e, "id").map_or(0, |(i, _)| i + 1);
+			e.children.splice(i..i, ctor.iter().cloned());
+			set_number(e, ns, "x", at.x);
+			set_number(e, ns, "y", at.y);
+		} else if ctor.is_none()
+			&& ns.find(e, "lbl_p").is_some()
+			&& ns.text(e, "par").is_some_and(|t| t.trim() == old.id.to_string())
+		{
+			// The name of a point that is gone.
+			continue;
+		} else if let Some(par) = ns.text(e, "par") {
+			let ids = par.split_whitespace().filter_map(|q| q.parse::<u32>().ok());
+			let par: String = ids
+				.map(|q| format!("{} ", moved.get(&q).copied().unwrap_or(q)))
+				.collect();
+			set_text(e, ns, "par", &par);
+		}
+		set_text(e, ns, "id", &moved[&id].to_string());
+		objs.children.push(c);
+	}
+}
+
 fn set_text(e: &mut Element, ns: &Ns, local: &str, text: &str) {
 	if let Some((i, _)) = ns.find(e, local)
 		&& let Some(c) = e.children[i].as_element_mut()
@@ -1769,13 +1859,32 @@ fn par_xml(p: &str, parents: &[u32]) -> String {
 	format!("<{p}:par>{ids}</{p}:par>")
 }
 
-/// A point on an object's constructor: `pton_c` with `t` an angle on a circle (TI's 0 to 2π), else `pton_l`.
+/// The place on an ellipse's corners that `t` of TI's `pton_gco` stands for, the tangent of half the angle from the
+/// second focus, clockwise.
+fn ellipse_corner(t: f64) -> f64 {
+	let corners = nspire_geo::ELLIPSE_POINTS as f64;
+	(-t.atan() / std::f64::consts::PI * corners).rem_euclid(corners)
+}
+
+/// `t` as constructor `ctor` of a point on an object holds it. TI keeps a circle's angle between 0 and 2π.
+fn position(ctor: &str, t: f64) -> f64 {
+	match ctor {
+		"pton_c" => t.rem_euclid(std::f64::consts::TAU),
+		"pton_gco" => (-t * std::f64::consts::PI / nspire_geo::ELLIPSE_POINTS as f64).tan(),
+		_ => t,
+	}
+}
+
+/// A point on an object's constructor, `t` its place there.
 fn point_on_xml(p: &str, class: &str, t: f64) -> String {
-	let (ctor, t) = if class == "circle" {
-		("pton_c", t.rem_euclid(std::f64::consts::TAU))
-	} else {
-		("pton_l", t)
+	let ctor = match class {
+		"circle" => "pton_c",
+		"circle_arc" => "pton_arc",
+		"triangle" | "polygon" => "pton_pol",
+		"geoellipse" => "pton_gco",
+		_ => "pton_l",
 	};
+	let t = position(ctor, t);
 	format!(
 		"<{p}:{ctor}><{p}:t>{t}</{p}:t><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
 		<{p}:sg>0</{p}:sg></{p}:{ctor}>",
@@ -1936,6 +2045,21 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			}
 			append(objs_mut(w, ns)?, ns, &body)
 		}
+		GeometryEdit::AddSide { of, index } => {
+			let polygon = matches!(class_of(of), Some("triangle" | "polygon"));
+			if !(polygon && matches!(shape_of(of), Some(Shape::Polygon(v)) if index < v.len())) {
+				return Err(invalid(format!("object {of} has no side {index}")));
+			}
+			let body = format!(
+				"<{p}:segment><{p}:id>{next}</{p}:id>{par}<{p}:side_pol><{p}:i>{index}</{p}:i></{p}:side_pol><{p}:smrt>0</{p}:smrt>\
+				<{p}:sm1>\u{2212}6</{p}:sm1><{p}:sm2>6</{p}:sm2><{p}:alco>{LINE_COLOUR}</{p}:alco><{p}:acst>0</{p}:acst>\
+				<{p}:apst>0</{p}:apst><{p}:apth>0</{p}:apth><{p}:asho>1</{p}:asho><{p}:ales>0</{p}:ales><{p}:lbl></{p}:lbl>\
+				<{p}:stat>16</{p}:stat>{t}</{p}:segment>",
+				par = par_xml(&p, &[of]),
+				t = tail(&p),
+			);
+			append(objs_mut(w, ns)?, ns, &body)
+		}
 		GeometryEdit::Coordinates { point, at, x, y } => {
 			if !page.graphing {
 				return Err(invalid("typed coordinates need a page with graphs"));
@@ -1949,37 +2073,67 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				Ok(nspire_math::to_linear(&node))
 			};
 			let (x, y) = (linear(&x)?, linear(&y)?);
-			if let Some(point) = point {
-				if !page
-					.objects
-					.iter()
-					.any(|o| o.id == point && o.constructor == "pton_axes")
-				{
-					return Err(invalid(format!("point {point} is not free")));
+			let old = point
+				.map(|point| {
+					let free = |o: &&FigObject| matches!(o.constructor.as_str(), "pton_axes" | numbers::BY_NUMBERS);
+					let old = page.objects.iter().filter(free).find(|o| o.id == point);
+					old.ok_or_else(|| invalid(format!("point {point} is not free")))
+				})
+				.transpose()?;
+			// Coordinates with variables stand on two numbers, which come before the point.
+			let mut id = next;
+			let mut on = None;
+			if numbers::needed([&x, &y]) {
+				let now = old.and_then(|o| Some([o.param("x")?, o.param("y")?]));
+				let (body, of) = numbers::numbers_xml(&p, axes, next, [&x, &y], now.unwrap_or([at.x, at.y]))
+					.ok_or_else(|| invalid(format!("({x}, {y}) has no value")))?;
+				append(objs_mut(w, ns)?, ns, &body)?;
+				id = of[1] + 1;
+				on = Some(of);
+			}
+			let ctor = |at: [f64; 2]| {
+				let ctor = analytic::on_axes_xml(&p, at);
+				if on.is_some() {
+					ctor.replace("pton_axes>", &format!("{}>", numbers::BY_NUMBERS))
+				} else {
+					ctor
 				}
-				type_coordinates(objs_mut(w, ns)?, ns, point, [&x, &y])?;
+			};
+			let parents: Vec<u32> = [axes].into_iter().chain(on.into_iter().flatten()).collect();
+			if let Some(old) = old {
+				let objs = objs_mut(w, ns)?;
+				if on.is_none() && old.constructor == "pton_axes" {
+					id = old.id;
+				} else {
+					let ctor = parse_objects(ns, &(par_xml(&p, &parents) + &ctor([at.x, at.y])))?;
+					let moved = behind(&page, old.id, id)?;
+					rebuild(objs, ns, old, &moved, Some(&ctor), at);
+				}
+				type_coordinates(objs, ns, id, [&x, &y])?;
 			} else {
-				let ctor = analytic::on_axes_xml(&p, [at.x, at.y]);
 				let fields = format!(
 					"<{p}:xx>{x}</{p}:xx><{p}:xy>{y}</{p}:xy><{p}:qy>0</{p}:qy><{p}:qr>0</{p}:qr><{p}:lbl>",
 					x = xml::escape(&x),
 					y = xml::escape(&y),
 				);
-				let body = point_xml(&p, next, &[axes], &ctor, at).replacen(&format!("<{p}:lbl>"), &fields, 1)
-					+ &analytic::coordinates_xml(&page, &p, axes, [next, next + 1], Some(at), [&x, &y], Pt::new(0.0, 0.0));
+				let body =
+					point_xml(&p, id, &parents, &ctor([at.x, at.y]), at).replacen(&format!("<{p}:lbl>"), &fields, 1)
+						+ &analytic::coordinates_xml(&page, &p, axes, [id, id + 1], Some(at), [&x, &y], Pt::new(0.0, 0.0));
 				append(objs_mut(w, ns)?, ns, &body)?;
 			}
 			let page = load(w, ns, &vars, settings);
 			let (fig, ti) = page.figure();
-			let id = point.unwrap_or(next);
-			let placed = ti
-				.iter()
-				.position(|&t| t == id)
-				.is_some_and(|i| fig.shapes()[i].is_some());
-			if !placed {
-				return Err(invalid(format!("({x}, {y}) has no value")));
+			let placed = ti.iter().position(|&t| t == id).and_then(|i| match fig.shapes()[i] {
+				Some(Shape::Point(q)) => Some(page.to_graph([q.x, q.y])),
+				_ => None,
+			});
+			let [vx, vy] = placed.ok_or_else(|| invalid(format!("({x}, {y}) has no value")))?;
+			let objs = objs_mut(w, ns)?;
+			write_positions(objs, ns, &page, &fig, &ti);
+			if on.is_some() {
+				// The numbers have the expressions; the point shows their values.
+				type_coordinates(objs, ns, id, [&n(vx), &n(vy)])?;
 			}
-			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
 			Ok(())
 		}
 		GeometryEdit::Redefine { point, on, at } => {
@@ -1989,14 +2143,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				.iter()
 				.find(|o| o.id == point && POINTS.contains(&o.constructor.as_str()))
 				.ok_or_else(|| invalid("Redefine takes a free point or a point on an object"))?;
-			// The point and what is built on it go behind their new parent: TI's file order puts parents first.
-			let mut moved = HashMap::from([(point, next)]);
-			for o in &page.objects {
-				if o.parents.iter().any(|q| moved.contains_key(q)) {
-					let id = u32::try_from(moved.len()).ok().and_then(|i| next.checked_add(i));
-					moved.insert(o.id, id.ok_or_else(|| invalid("the page has no free object id"))?);
-				}
-			}
+			let mut moved = behind(&page, point, next)?;
 			if on.is_some_and(|on| moved.contains_key(&on)) {
 				return Err(invalid("a point cannot rest on what is built on it"));
 			}
@@ -2013,49 +2160,15 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 					return Err(invalid("the two points belong to one object"));
 				}
 			}
-			let new_ctor = parse_objects(ns, &(par_xml(&p, &parents) + &ctor))?;
+			let new_ctor = merged
+				.is_none()
+				.then(|| parse_objects(ns, &(par_xml(&p, &parents) + &ctor)))
+				.transpose()?;
 			let objs = objs_mut(w, ns)?;
 			if old.typed.is_some() {
 				type_coordinates(objs, ns, point, ["", ""])?;
 			}
-			let id_of = |c: &Node| -> Option<u32> { ns.text(c.as_element()?, "id")?.trim().parse().ok() };
-			let (behind, kept): (Vec<Node>, Vec<Node>) = std::mem::take(&mut objs.children)
-				.into_iter()
-				.partition(|c| id_of(c).is_some_and(|id| moved.contains_key(&id)));
-			objs.children = kept;
-			for mut c in behind {
-				let (Some(id), Some(e)) = (id_of(&c), c.as_element_mut()) else {
-					continue;
-				};
-				if id == point {
-					if merged.is_some() {
-						continue;
-					}
-					let ctor = old.constructor.as_str();
-					e.children
-						.retain(|c| c.as_element().is_none_or(|c| !ns.is(c, "par") && !ns.is(c, ctor)));
-					let i = ns.find(e, "id").map_or(0, |(i, _)| i + 1);
-					e.children.splice(i..i, new_ctor.clone());
-				} else if merged.is_some()
-					&& ns.find(e, "lbl_p").is_some()
-					&& ns.text(e, "par").is_some_and(|t| t.trim() == point.to_string())
-				{
-					// The name of a point that is gone.
-					continue;
-				} else if let Some(par) = ns.text(e, "par") {
-					let ids = par.split_whitespace().filter_map(|q| q.parse::<u32>().ok());
-					let par: String = ids
-						.map(|q| format!("{} ", moved.get(&q).copied().unwrap_or(q)))
-						.collect();
-					set_text(e, ns, "par", &par);
-				}
-				set_text(e, ns, "id", &moved[&id].to_string());
-				if id == point {
-					set_number(e, ns, "x", at.x);
-					set_number(e, ns, "y", at.y);
-				}
-				objs.children.push(c);
-			}
+			rebuild(objs, ns, old, &moved, new_ctor.as_deref(), at);
 			let page = load(w, ns, &vars, settings);
 			let (fig, ti) = page.figure();
 			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
@@ -3105,6 +3218,7 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 	let measured = page.measured(&shapes, ti);
 	let texts = page.texts(&shapes, ti);
 	let coordinates = page.coordinates(&by_ti(&shapes, ti));
+	let numbers = numbers::values(&page.objects);
 	let slots = page.slots();
 	let objects: HashMap<u32, &FigObject> = page.objects.iter().map(|o| (o.id, o)).collect();
 	for e in objs.children.iter_mut().filter_map(Node::as_element_mut) {
@@ -3117,6 +3231,8 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 		};
 		if let Some(m) = measured.get(&o.id) {
 			set_text(e, ns, "num", &n(m.value));
+		} else if let Some(v) = numbers.get(&o.id) {
+			set_number(e, ns, "num", *v);
 		} else if let Some(c) = coordinates.get(&o.id) {
 			set_number(e, ns, "num", c.unwrap_or(0.0));
 			// A crossing's number that is not used has one digit and no colour.
@@ -3154,7 +3270,7 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 				.and_then(|p| objects.get(p))
 				.is_some_and(|a| a.constructor == "yaxis");
 			let own: &[(&str, f64)] = match o.constructor.as_str() {
-				"pton_axes" => &[("x", x), ("y", y)],
+				"pton_axes" | numbers::BY_NUMBERS => &[("x", x), ("y", y)],
 				"pton_g" => &[("t", x)],
 				"pton_a" => &[("t", if vertical { y } else { x })],
 				_ => &[],
@@ -3166,20 +3282,15 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 					set_number(c, ns, key, *v);
 				}
 			}
-			if let (Some(i), ctor @ ("pton_l" | "pton_c")) = (index.get(&o.id), o.constructor.as_str())
+			if let (Some(i), ctor @ ("pton_l" | "pton_c" | "pton_pol" | "pton_arc" | "pton_gco")) =
+				(index.get(&o.id), o.constructor.as_str())
 				&& let Some(Def::PointOn { t, .. }) = fig.get(*i)
 				&& let Some((k, _)) = ns.find(e, ctor)
 				&& let Some(c) = e.children[k].as_element_mut()
 			{
-				// TI keeps a circle's angle between 0 and 2π.
-				let t = if ctor == "pton_c" {
-					t.rem_euclid(std::f64::consts::TAU)
-				} else if let Some(l) = o.parents.first().and_then(|p| index.get(p)) {
-					shapes[*l].as_ref().map_or(*t, |s| page.stored_t(s, *t))
-				} else {
-					*t
-				};
-				set_number(c, ns, "t", t);
+				let on = o.parents.first().and_then(|p| shapes[*index.get(p)?].as_ref());
+				let t = on.map_or(*t, |s| page.stored_t(s, *t));
+				set_number(c, ns, "t", position(ctor, t));
 			}
 		} else if o.constructor == "rect_pp"
 			&& let Some(Some(Shape::Polygon(v))) = index.get(&o.id).map(|&i| &shapes[i])

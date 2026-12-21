@@ -2908,7 +2908,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 
 **Tools [TI].** From TI's tool hints `[str: phoenix/geog]` and observation runs 2 and 3:
 
-- Perpendicular and Parallel take a straight object, then the point the new line goes through. Perpendicular
+- Perpendicular and Parallel take a straight object, then the point the new line goes through. Perpendicular also
+  takes the point first; a click on a function's graph puts that point on the graph. Perpendicular
   Bisector and Midpoint take a segment. Angle Bisector takes three points, the vertex second.
 - Length, Area and Slope take an object; the next click places the result. Length takes a segment, a circle (its
   circumference), a triangle or polygon (its perimeter), or two points. Area takes a circle, triangle or polygon.
@@ -2995,7 +2996,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   on the graph, with coordinates. On an axis it stays on the axis, without coordinates.
 - `Point by Coordinates` shows the pointer's own coordinates at the pointer, x selected. Typing replaces it, Return goes
   to y, and Return again makes the point. The point is light grey, and a drag does not move it. A coordinate that was
-  not typed stays free. The expressions may name variables.
+  not typed stays free. The expressions may name variables: the point then follows them, and TI stores it on two
+  hidden numbers (`ptby2num`).
 - `Intersection Point(s)` of two graphs, of a line and a graph, or of a circle and a graph makes every crossing in the
   window at once. Only the crossings of two graphs get coordinates.
 - `Tangent` on a graph makes the point, a short tangent with arrows and its equation (`y=0.77x+4.75`). A click near a
@@ -3016,8 +3018,8 @@ off, and the item then reads `Show Object Selection Guides`.
 
 This app differs:
 
-- Set Conditions, MathDraw and Select ▸ Region work as TI's guidebook says. The saved form of a condition was not
-  compared with a file of TI's.
+- MathDraw and Select ▸ Region work as TI's guidebook says; they were not compared with TI's.
+- Beside a coordinate that names a variable, one that was not typed keeps its value.
 - An angle's text stays right of the vertex. TI puts it left where it would leave the page.
 
 ### 12.25 Question (student side)

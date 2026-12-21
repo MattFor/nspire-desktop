@@ -145,8 +145,8 @@ pub fn editor_geometry_mathdraw(c: &Ctx) -> Result<(), String> {
 		let (f, _) = g.figure();
 		f.shapes()
 			.into_iter()
-			.filter_map(|s| match s? {
-				nspire_geo::Shape::Line(a, b) => (b - a).unit(),
+			.filter_map(|s| match s.as_ref()? {
+				nspire_geo::Shape::Line(a, b) => (*b - *a).unit(),
 				_ => None,
 			})
 			.collect()
@@ -363,4 +363,73 @@ pub fn editor_geometry_guides(c: &Ctx) -> Result<(), String> {
 	w.activate_with("geometry-menu", "selection-guides");
 	point_to(45.2, 50.0)?;
 	c.wait("shown again", || shows(Some("segment")))
+}
+
+/// Midpoint takes a side of a triangle. A right click on an object opens its menu, one beside it the page's; the
+/// Menu key opens the menu of the object selected.
+pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let objects = || figure(&t.doc.borrow()).map(|g| g.objects).unwrap_or_default();
+	let count = |ctor: &str| objects().iter().filter(|o| o.constructor == ctor).count();
+	w.activate_with("geometry-menu", "triangle");
+	for (x, y) in [(40.0, 44.0), (54.0, 44.0), (47.0, 54.0)] {
+		click(c, &v, x, y)?;
+	}
+	c.wait("a triangle", || count("triangle_ppp") == 1)?;
+	w.activate_with("geometry-menu", "midpoint");
+	click(c, &v, 45.0, 44.0)?;
+	c.wait("the middle of a side", || {
+		count("side_pol") == 1 && count("midpt_s") == 1
+	})?;
+	w.activate_with("geometry-menu", "perpendicular-bisector");
+	click(c, &v, 40.0, 44.0)?;
+	click(c, &v, 47.0, 54.0)?;
+	c.wait("the bisector of two corners", || count("perpbis_pp") == 1)?;
+	w.activate_with("geometry-menu", "point-on");
+	click(c, &v, 50.5, 49.0)?;
+	c.wait("a point on the triangle", || count("pton_pol") == 1)?;
+	w.activate_with("geometry-menu", "pointer");
+
+	let items = || {
+		crate::frame::find_type(v.root.upcast_ref(), "GtkPopoverMenu")
+			.filter(gtk::Widget::is_visible)
+			.map(|p| crate::texts(&p))
+			.unwrap_or_default()
+	};
+	let right = |x: f64, y: f64| -> Result<(), String> {
+		let (sx, sy) = screen(c, &v, x, y)?;
+		c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "3"])
+			.map(|_| ())
+	};
+	right(42.0, 44.0)?;
+	c.wait("the side's menu", || !items().is_empty())?;
+	c.h.shot("geometry-context-menu.png")?;
+	check(items() == ["Attributes", "Hide", "Set Conditions", "Delete"], || {
+		format!("{:?}", items())
+	})?;
+	c.h.xdotool(&["key", "Down", "Down", "Return"])?;
+	c.wait("the side hidden", || {
+		objects().iter().any(|o| o.constructor == "side_pol" && !o.shown)
+	})?;
+	c.wait("the menu gone", || items().is_empty())?;
+	right(62.0, 58.0)?;
+	c.wait("the page's menu", || items().contains(&"Delete all".to_owned()))?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the menu gone", || items().is_empty())?;
+	click(c, &v, 43.5, 49.0)?;
+	c.wait("the triangle selected", || v.selected().is_some())?;
+	c.h.xdotool(&["key", "Menu"])?;
+	c.wait("the triangle's menu", || items().contains(&"Delete".to_owned()))?;
+	c.h.xdotool(&["key", "End", "Return"])?;
+	c.wait("the triangle deleted", || {
+		count("triangle_ppp") == 0 && count("side_pol") == 0
+	})
 }

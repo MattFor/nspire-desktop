@@ -142,7 +142,8 @@ impl GeometryView {
 	pub(super) fn coordinates_of(&self, page: &Geometry, text: &FigObject) -> Option<u32> {
 		let number = self.object(page, *text.parents.first()?)?;
 		let point = self.object(page, *number.parents.first()?)?;
-		(number.constructor == "coord_p" && point.constructor == "pton_axes").then_some(point.id)
+		(number.constructor == "coord_p" && matches!(point.constructor.as_str(), "pton_axes" | "ptby2num"))
+			.then_some(point.id)
 	}
 
 	/// A double click on coordinates types them again; the pointer over them shows what was typed.

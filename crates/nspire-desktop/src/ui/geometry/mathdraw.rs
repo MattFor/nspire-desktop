@@ -116,7 +116,7 @@ impl GeometryView {
 			let page = page.as_ref()?;
 			let ti = self.ti.borrow();
 			ti.iter()
-				.zip(&shapes)
+				.zip(shapes.iter())
 				.filter(|(t, _)| {
 					self.reachable(page, **t)
 						&& self
@@ -195,10 +195,10 @@ impl GeometryView {
 		let shapes = self.figure.borrow().shapes();
 		let ti = self.ti.borrow();
 		ti.iter()
-			.zip(shapes)
+			.zip(shapes.iter())
 			.filter(|(t, _)| self.drawn(**t))
-			.filter_map(|(t, s)| match s? {
-				Shape::Point(p) => Some((*t, p)),
+			.filter_map(|(t, s)| match s {
+				Some(Shape::Point(p)) => Some((*t, *p)),
 				_ => None,
 			})
 			.collect()
@@ -212,11 +212,11 @@ impl GeometryView {
 		let ti = self.ti.borrow();
 		let sides = ti
 			.iter()
-			.zip(shapes)
+			.zip(shapes.iter())
 			.filter(|(t, _)| self.drawn(**t))
-			.filter_map(|(_, s)| s)
+			.filter_map(|(_, s)| s.as_ref())
 			.flat_map(|s| match s {
-				Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => vec![(a, b)],
+				Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => vec![(*a, *b)],
 				Shape::Polygon(_) => s.edges(),
 				_ => Vec::new(),
 			});

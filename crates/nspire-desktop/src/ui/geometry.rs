@@ -21,6 +21,7 @@ use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces
 
 use super::editor::{DocTab, WeakTab};
 
+mod contextmenu;
 mod coordinates;
 pub mod guides;
 mod mathdraw;
@@ -346,6 +347,24 @@ impl Map {
 /// Puts an arc of a circle on cairo's path: from `start` by `sweep` radians, counter-clockwise when positive.
 fn arc_path(cr: &gtk::cairo::Context, map: Map, centre: Pt, radius: f64, (start, sweep): (f64, f64)) {
 	let (x, y) = map.px(centre);
+	if radius * map.kx.max(map.ky) > FAR {
+		// Only what the widget can show, as corners: seen from the centre it is less than half the way round.
+		let Ok((x0, y0, x1, y1)) = cr.clip_extents() else {
+			return;
+		};
+		let (from, to) = (map.at(x0, y0), map.at(x1, y1));
+		let way = (from + to) * 0.5 - centre;
+		let half = (from.dist(to) / way.len()).min(1.0).asin();
+		let angles = (0..=256).map(|k| way.y.atan2(way.x) + half * (f64::from(k) / 128.0 - 1.0));
+		let on = |a: f64| ((a - start) * sweep.signum()).rem_euclid(std::f64::consts::TAU) <= sweep.abs();
+		let corners: Vec<Option<(f64, f64)>> = angles
+			.map(|a| on(a).then(|| map.px(centre + Pt::new(a.cos(), a.sin()) * radius)))
+			.collect();
+		for part in corners.split(Option::is_none) {
+			path(cr, &part.iter().flatten().copied().collect::<Vec<_>>());
+		}
+		return;
+	}
 	let _ = cr.save();
 	cr.translate(x, y);
 	// y grows downwards on screen: angles turn the other way.
@@ -361,17 +380,55 @@ fn arc_path(cr: &gtk::cairo::Context, map: Map, centre: Pt, radius: f64, (start,
 /// A whole circle's start and sweep.
 const ROUND: (f64, f64) = (0.0, std::f64::consts::TAU);
 
-/// Puts a closed path through corners `v` on cairo's path, in widget pixels.
-fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], map: Map) {
-	for (k, p) in v.iter().enumerate() {
-		let (x, y) = map.px(*p);
+/// Puts an open path through widget pixels `v` on cairo's path. One too far out for cairo is cut to what shows.
+fn path(cr: &gtk::cairo::Context, v: &[(f64, f64)]) {
+	if v.iter().any(|p| p.0.abs().max(p.1.abs()) > FAR) {
+		let Ok((x0, y0, x1, y1)) = cr.clip_extents() else {
+			return;
+		};
+		for w in v.windows(2) {
+			let [a, b] = [w[0], w[1]].map(|p| (p.0 - x0, p.1 - y0));
+			if let Some([a, b]) = inside(a, b, x1 - x0, y1 - y0) {
+				cr.move_to(a.0 + x0, a.1 + y0);
+				cr.line_to(b.0 + x0, b.1 + y0);
+			}
+		}
+		return;
+	}
+	for (k, &(x, y)) in v.iter().enumerate() {
 		if k == 0 {
 			cr.move_to(x, y);
 		} else {
 			cr.line_to(x, y);
 		}
 	}
-	cr.close_path();
+}
+
+/// Puts a closed path through corners `v` on cairo's path, in widget pixels.
+fn polygon_path(cr: &gtk::cairo::Context, v: &[Pt], map: Map) {
+	let mut corners: Vec<(f64, f64)> = v.iter().map(|p| map.px(*p)).collect();
+	if corners.iter().all(|p| p.0.abs().max(p.1.abs()) <= FAR) {
+		path(cr, &corners);
+		cr.close_path();
+	} else {
+		corners.extend(corners.first().copied());
+		path(cr, &corners);
+	}
+}
+
+/// The ends of what is drawn of straight object `s` through `a` and `b`: a line or a ray leaves the widget, which lies
+/// about page point `c` and is less than `reach` wide.
+fn ends(s: &Shape, a: Pt, b: Pt, c: Pt, reach: f64) -> (Pt, Pt) {
+	let d = b - a;
+	let span = reach / d.len().max(1e-9);
+	// The widget can lie far from both points.
+	let near = (c - a).dot(d) / d.dot(d).max(1e-18);
+	let (lo, hi) = match s {
+		Shape::Line(..) => (near - span, near + span),
+		Shape::Ray(..) => ((near - span).max(0.0), (near + span).max(0.0)),
+		_ => (0.0, 1.0),
+	};
+	(a + d * lo, a + d * hi)
 }
 
 /// The part of the way from `a` to `b` inside the box from (0, 0) to `(w, h)`.
@@ -430,6 +487,45 @@ fn stroke_outline(cr: &gtk::cairo::Context, w: f64, h: f64) {
 		}
 	}
 	let _ = cr.stroke();
+}
+
+#[test]
+fn shapes_far_larger_than_the_widget_show_their_part_in_it() {
+	let drawn = |put: &dyn Fn(&gtk::cairo::Context)| {
+		let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::A8, 100, 100).expect("a surface");
+		let cr = gtk::cairo::Context::new(&surface).expect("a context");
+		put(&cr);
+		cr.stroke().expect("strokes");
+		drop(cr);
+		surface
+			.take_data()
+			.expect("the pixels")
+			.iter()
+			.filter(|&&p| p > 0)
+			.count()
+	};
+	assert!(drawn(&|cr| path(cr, &[(-1e9, 50.0), (1e9, 50.0)])) >= 100);
+	// The page point (0, 2) is in the middle; a unit is ten million pixels.
+	let map = Map {
+		origin: [-5e-6, 2.0 + 5e-6],
+		kx: 1e7,
+		ky: 1e7,
+	};
+	let (centre, radius) = (Pt::new(3.0, 2.0), 3.0);
+	assert!(drawn(&|cr| arc_path(cr, map, centre, radius, ROUND)) >= 100);
+	assert!(drawn(&|cr| arc_path(cr, map, centre, radius, (3.0, 1.0))) >= 100);
+	assert_eq!(drawn(&|cr| arc_path(cr, map, centre, radius, (0.0, 3.0))), 0);
+	assert_eq!(drawn(&|cr| arc_path(cr, map, centre, radius, (0.0, -3.0))), 0);
+	let (a, b) = (Pt::new(-6.0, 4.0), Pt::new(6.0, 0.0));
+	let line = Shape::Line(a, b);
+	let (from, to) = ends(&line, a, b, Pt::new(0.0, 2.0), 2e-5);
+	assert!(from.dist(to) < 1e-3, "{from:?} {to:?}");
+	assert!(drawn(&|cr| path(cr, &[map.px(from), map.px(to)])) >= 100);
+	// A ray that begins behind the widget, and one that leads away from it.
+	let to = ends(&Shape::Ray(a, b), a, b, Pt::new(60.0, -18.0), 1.0).1;
+	assert!(to.x > 60.0, "{to:?}");
+	let to = ends(&Shape::Ray(b, a), b, a, Pt::new(60.0, -18.0), 1.0).1;
+	assert!(to.x > -7.0, "{to:?}");
 }
 
 #[test]
@@ -835,7 +931,6 @@ impl GeometryView {
 
 	fn draw(&self, cr: &gtk::cairo::Context) {
 		let (map, hh) = (self.map(), HH);
-		let k = map.k();
 		let fg = self.area.color();
 		let page = self.page.borrow();
 		let Some(page) = page.as_ref() else { return };
@@ -854,6 +949,7 @@ impl GeometryView {
 			cr.rectangle(x, y, w, h);
 			let _ = cr.stroke();
 		}
+		let (centre, reach) = (self.page_at(w / 2.0, h / 2.0), (w + h) / map.kx.min(map.ky));
 		for s in self.trail.borrow().iter() {
 			cr.new_sub_path();
 			match s {
@@ -863,16 +959,8 @@ impl GeometryView {
 					let _ = cr.fill();
 				}
 				Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
-					// Lines and rays out past the widget, as the figure draws them.
-					let span = (w + h) / k / a.dist(*b).max(1e-9);
-					let (lo, hi) = match s {
-						Shape::Line(..) => (-span, span + 1.0),
-						Shape::Ray(..) => (0.0, span + 1.0),
-						_ => (0.0, 1.0),
-					};
-					let ((x0, y0), (x1, y1)) = (self.px_of(*a + (*b - *a) * lo), self.px_of(*a + (*b - *a) * hi));
-					cr.move_to(x0, y0);
-					cr.line_to(x1, y1);
+					let (from, to) = ends(s, *a, *b, centre, reach);
+					path(cr, &[self.px_of(from), self.px_of(to)]);
 				}
 				Shape::Circle { centre, radius } => arc_path(cr, map, *centre, *radius, ROUND),
 				Shape::Arc {
@@ -927,18 +1015,14 @@ impl GeometryView {
 					Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
 						// TI draws a tangent 3 units each side of its point, with arrows at both ends.
 						let tangent = o.constructor == "tgline_p";
-						let (lo, hi): (f64, f64) = match s {
-							Shape::Line(..) if tangent => (-3.0 / a.dist(*b).max(1e-9), 3.0 / a.dist(*b).max(1e-9)),
-							Shape::Line(..) => (-1e4, 1e4),
-							Shape::Ray(..) => (0.0, 1e4),
-							_ => (0.0, 1.0),
+						let (p0, p1) = if tangent {
+							let arm = (*b - *a) * (3.0 / a.dist(*b).max(1e-9));
+							(*a - arm, *a + arm)
+						} else {
+							ends(s, *a, *b, centre, reach)
 						};
-						// Long enough to leave the widget, short enough for cairo.
-						let span = (w + h) / k / a.dist(*b).max(1e-9);
-						let (p0, p1) = (*a + (*b - *a) * lo.max(-span), *a + (*b - *a) * hi.min(span + 1.0));
 						let ((x0, y0), (x1, y1)) = (self.px_of(p0), self.px_of(p1));
-						cr.move_to(x0, y0);
-						cr.line_to(x1, y1);
+						path(cr, &[(x0, y0), (x1, y1)]);
 						let _ = cr.stroke();
 						let ang = (y1 - y0).atan2(x1 - x0);
 						if matches!(s, Shape::Vector(..)) || tangent {
@@ -1263,6 +1347,21 @@ impl GeometryView {
 		})
 	}
 
+	/// The triangle or polygon with a side under widget pixel `(x, y)`, and which side it is.
+	fn side_at(&self, x: f64, y: f64) -> Option<(u32, usize)> {
+		let page = self.page.borrow();
+		let page = page.as_ref()?;
+		let polygon = |o: &FigObject| o.shown && matches!(o.class.as_str(), "triangle" | "polygon");
+		let of = *self
+			.near(x, y, &|t, _| self.object(page, t).is_some_and(polygon))
+			.first()?;
+		let shapes = self.figure.borrow().shapes();
+		let shape = shapes[self.fig_id(of)?].as_ref()?;
+		let Shape::Polygon(v) = shape else { return None };
+		let (t, _) = shape.project(self.page_at(x, y))?;
+		Some((of, (t as usize).min(v.len() - 1)))
+	}
+
 	fn class(&self, ti: u32) -> Option<String> {
 		let page = self.page.borrow();
 		self.object(page.as_ref()?, ti).map(|o| o.class.clone())
@@ -1481,20 +1580,8 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::Attributes {
-			let page = self.page.borrow();
-			let hit = self.hit_fitting(x, y, Takes::Lined).and_then(|id| {
-				let o = self.object(page.as_ref()?, id)?;
-				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
-				// TI names a conic without its class's `geo` (`ellipse`, [str: phoenix/geog] 305).
-				let name = o.class.trim_start_matches("geo").to_string();
-				(!mark).then(|| (id, name, (o.weight.min(2), o.style.min(2))))
-			});
-			drop(page);
-			if let (Some((id, class, now)), Some(w)) = (hit, self.tab.upgrade().and_then(|t| t.window())) {
-				let v = self.clone();
-				super::graphwindow::attributes(w.win.upcast_ref(), class, now, move |weight, style| {
-					v.apply("Attributes", GeometryEdit::Attributes { id, weight, style });
-				});
+			if let Some(id) = self.hit_fitting(x, y, Takes::Lined) {
+				self.ask_attributes(id);
 			}
 			return;
 		}
@@ -1635,10 +1722,16 @@ impl GeometryView {
 			return;
 		}
 		// A step that takes a line, a segment or a circle: a click elsewhere does nothing.
-		let want = steps.get(self.taken.borrow().len()).copied();
+		let want = self.wanted(x, y);
 		if let Some(want) = want.filter(|w| *w != Takes::Point) {
-			let point = (tool == Tool::Midpoint).then(|| self.hit(x, y, true)).flatten();
-			if let Some(id) = point.or_else(|| self.hit_fitting(x, y, want)) {
+			let either = matches!(tool, Tool::Midpoint | Tool::PerpBisector);
+			let point = either.then(|| self.hit(x, y, true)).flatten();
+			let straight = matches!(want, Takes::Segment | Takes::Straight);
+			let side = || {
+				let (of, index) = self.side_at(x, y).filter(|_| straight)?;
+				self.apply("Side", GeometryEdit::AddSide { of, index })
+			};
+			if let Some(id) = point.or_else(|| self.hit_fitting(x, y, want)).or_else(side) {
 				self.take(id);
 			}
 			self.area.queue_draw();
@@ -1663,9 +1756,9 @@ impl GeometryView {
 		}
 		// An existing point, a new point on the line, graph or axis under the pointer, or a free point.
 		let point = self.hit(x, y, true).or_else(|| {
-			let on = self
-				.hit_fitting(x, y, Takes::Path)
-				.filter(|id| matches!(self.class(*id).as_deref(), Some("line" | "graph" | "axis")));
+			let mut on = self.hits_fitting(x, y, Takes::Path);
+			on.retain(|id| matches!(self.class(*id).as_deref(), Some("line" | "graph" | "axis")));
+			let on = self.turned(&on);
 			self.add_point(on, at)
 		});
 		if let Some(point) = point {
@@ -1704,7 +1797,7 @@ impl GeometryView {
 			.ti
 			.borrow()
 			.iter()
-			.zip(shapes)
+			.zip(shapes.iter())
 			.filter(|(t, s)| self.drawn(**t) && s.as_ref().is_some_and(|s| s.within(lo, hi)))
 			.map(|(t, _)| *t)
 			.collect();
@@ -1718,6 +1811,24 @@ impl GeometryView {
 			None => GeometryEdit::AddPoint { at: [at.x, at.y] },
 		};
 		self.new_point(edit)
+	}
+
+	/// Actions ▸ Attributes of object `id`.
+	fn ask_attributes(&self, id: u32) {
+		let page = self.page.borrow();
+		let hit = page.as_ref().and_then(|p| self.object(p, id)).and_then(|o| {
+			let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
+			// TI names a conic without its class's `geo` (`ellipse`, [str: phoenix/geog] 305).
+			let name = o.class.trim_start_matches("geo").to_string();
+			(!mark).then(|| (name, (o.weight.min(2), o.style.min(2))))
+		});
+		drop(page);
+		if let (Some((class, now)), Some(w)) = (hit, self.tab.upgrade().and_then(|t| t.window())) {
+			let v = self.clone();
+			super::graphwindow::attributes(w.win.upcast_ref(), class, now, move |weight, style| {
+				v.apply("Attributes", GeometryEdit::Attributes { id, weight, style });
+			});
+		}
 	}
 
 	/// The point `edit` makes.
@@ -1737,12 +1848,27 @@ impl GeometryView {
 	/// What the tool takes, `first` the object it took first: Length and Midpoint of a point take a second point.
 	fn steps(&self, first: Option<u32>) -> &'static [Takes] {
 		let tool = self.tool.get();
-		if matches!(tool, Tool::Length | Tool::Midpoint)
+		if matches!(tool, Tool::Length | Tool::Midpoint | Tool::PerpBisector)
 			&& first.is_some_and(|id| self.class(id).as_deref() == Some("point"))
 		{
 			return &[Takes::Point, Takes::Point];
 		}
+		if tool == Tool::Perpendicular && first.is_some_and(|id| self.class(id).as_deref() == Some("point")) {
+			return &[Takes::Point, Takes::Straight];
+		}
 		tool.takes()
+	}
+
+	/// What a click at widget pixel `(x, y)` gives the building or measuring tool. Perpendicular takes its line and
+	/// its point in either order, as TI does.
+	fn wanted(&self, x: f64, y: f64) -> Option<Takes> {
+		let taken = self.taken.borrow();
+		let want = *self.steps(taken.first().copied()).get(taken.len())?;
+		let point_first = self.tool.get() == Tool::Perpendicular
+			&& taken.is_empty()
+			&& (self.hit(x, y, true).is_some()
+				|| self.hit_fitting(x, y, want).is_none() && self.side_at(x, y).is_none());
+		Some(if point_first { Takes::Point } else { want })
 	}
 
 	/// A building or measuring tool takes object `id`; with all it needs, it builds or measures (a measurement
@@ -1772,10 +1898,15 @@ impl GeometryView {
 		if let Some(mut kind) = tool.build() {
 			let mut parents = std::mem::take(&mut *taken);
 			drop(taken);
-			if tool == Tool::Midpoint && parents.len() == 2 {
-				kind = Construct::MidpointOfTwo;
+			if parents.len() == 2 {
+				kind = match kind {
+					Construct::Midpoint => Construct::MidpointOfTwo,
+					Construct::PerpBisector => Construct::PerpBisectorOfTwo,
+					kind => kind,
+				};
 			}
-			if kind == Construct::Compass {
+			let point_first = parents.first().and_then(|&id| self.class(id)).as_deref() == Some("point");
+			if kind == Construct::Compass || (kind == Construct::Perpendicular && point_first) {
 				parents.reverse();
 			}
 			self.apply(kind.title(), GeometryEdit::Add { kind, parents });
@@ -2079,6 +2210,7 @@ impl GeometryView {
 			}
 		});
 		self.pointed.add_controller(motion);
+		self.add_context_menu();
 		self.add_coordinates();
 	}
 
@@ -2161,15 +2293,19 @@ impl GeometryView {
 					return glib::Propagation::Proceed;
 				}
 			}
-			gdk::Key::Delete | gdk::Key::BackSpace => {
-				let ids = self.selected.take();
-				if !ids.is_empty() {
-					self.apply("Delete", GeometryEdit::Delete(ids));
-				}
-			}
+			gdk::Key::Delete | gdk::Key::BackSpace => self.delete_selected(),
+			gdk::Key::Menu if self.context_key() => {}
+			gdk::Key::F10 if state.contains(gdk::ModifierType::SHIFT_MASK) && self.context_key() => {}
 			_ => return glib::Propagation::Proceed,
 		}
 		glib::Propagation::Stop
+	}
+
+	fn delete_selected(&self) {
+		let ids = self.selected.take();
+		if !ids.is_empty() {
+			self.apply("Delete", GeometryEdit::Delete(ids));
+		}
 	}
 
 	/// A key while Rotation's angle or Dilation's factor is typed: Return makes the image, Escape lets it go.

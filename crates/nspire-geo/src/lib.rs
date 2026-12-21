@@ -15,7 +15,9 @@ pub use graph::{Graph, crossings};
 pub use shape::{EPS, Pt, Shape, circumcircle, intersect};
 pub use stroke::{Stroke, parabola_of, read_stroke};
 
+use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::sync::{Arc, OnceLock};
 
 /// An object's place in its figure.
 pub type Id = usize;
@@ -177,6 +179,15 @@ pub enum Def {
 		/// Which corner.
 		index: usize,
 	},
+	/// Side `index` of a polygon, from corner `index` to the next one.
+	Side {
+		/// The polygon, triangle or rectangle.
+		of: Id,
+		/// Which side, counted from 0.
+		index: usize,
+	},
+	/// The perpendicular bisector of two points.
+	PerpBisectorOf(Id, Id),
 	/// The image of an object under a transformation (TI's Transformation menu).
 	Image {
 		/// The object: a point, a straight object, a circle, an arc or a polygon.
@@ -343,13 +354,13 @@ impl Def {
 			}
 			Def::Perpendicular { to, through } | Def::Parallel { to, through } => vec![(*to, Straight), (*through, P)],
 			Def::PerpBisector(s) | Def::Midpoint(s) => vec![(*s, Seg)],
-			Def::Middle(a, b) => vec![(*a, P), (*b, P)],
+			Def::Middle(a, b) | Def::PerpBisectorOf(a, b) => vec![(*a, P), (*b, P)],
 			Def::Polygon(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::Conic5(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::RegularPolygon { centre, vertex, .. } => vec![(*centre, P), (*vertex, P)],
 			Def::CircleSeg { centre, segment } => vec![(*centre, P), (*segment, Seg)],
 			Def::RectSide { a, b, .. } => vec![(*a, P), (*b, P)],
-			Def::Vertex { of, .. } => vec![(*of, Any)],
+			Def::Vertex { of, .. } | Def::Side { of, .. } => vec![(*of, Any)],
 			Def::Transfer { on, by } => {
 				let mut v = vec![(*on, Straight)];
 				if let Distance::Length(ids) = by {
@@ -395,6 +406,8 @@ impl Def {
 				| Def::Perpendicular { .. }
 				| Def::Parallel { .. }
 				| Def::PerpBisector(_)
+				| Def::PerpBisectorOf(..)
+				| Def::Side { .. }
 				| Def::AngleBisector(..)
 		)
 	}
@@ -440,6 +453,25 @@ pub struct Figure {
 	objects: Vec<Option<Def>>,
 	/// For each object, the one whose kind it has: itself, or for an image what it is an image of.
 	base: Vec<Id>,
+	worked: Worked,
+}
+
+/// What [`Figure::shapes`] worked out, until the figure changes. It is no part of what a figure is.
+#[derive(Debug, Clone, Default)]
+struct Worked(OnceLock<Arc<[Option<Shape>]>>);
+
+impl PartialEq for Worked {
+	fn eq(&self, _: &Worked) -> bool {
+		true
+	}
+}
+
+/// What one run of [`Figure::shapes`] may still do, and what it need not do again.
+struct Work {
+	/// Corners it may read and make.
+	left: usize,
+	/// The crossings of a graph with another object: each of them is an object of its own.
+	met: HashMap<(Id, Id), Vec<Pt>>,
 }
 
 impl Figure {
@@ -462,7 +494,7 @@ impl Figure {
 				Need::Point => parent.is_point(),
 				Need::Round => parent.is_round() || self.graph(id).is_some(),
 				Need::Straight => parent.is_straight(),
-				Need::Segment => matches!(parent, Def::Segment(..)),
+				Need::Segment => matches!(parent, Def::Segment(..) | Def::Side { .. }),
 				Need::Any => true,
 			};
 			if !fits {
@@ -490,7 +522,7 @@ impl Figure {
 			Def::Locus { driver, traced } => driver < traced && matches!(self.get(*driver), Some(Def::PointOn { .. })),
 			Def::LineDir { dir, .. } | Def::RayDir { dir, .. } => dir.is_finite() && dir.len() > EPS,
 			Def::RectSide { height, .. } => height.is_finite() && height.abs() > EPS && distinct(2),
-			Def::CircleSeg { .. } | Def::Vertex { .. } => true,
+			Def::CircleSeg { .. } | Def::Vertex { .. } | Def::Side { .. } => true,
 			Def::Transfer { by, .. } => match by {
 				Distance::Fixed(d) => d.is_finite(),
 				Distance::Length(ids) => (1..=2).contains(&ids.len()) && distinct(parents.len()),
@@ -520,6 +552,7 @@ impl Figure {
 			_ => self.objects.len(),
 		});
 		self.objects.push(Some(def));
+		self.worked = Worked::default();
 		Ok(self.objects.len() - 1)
 	}
 
@@ -540,15 +573,22 @@ impl Figure {
 
 	/// Every object worked out, by id: `None` for removed objects and for those that do not exist in the current
 	/// position (two parallel lines' crossing, a point on a removed object).
-	pub fn shapes(&self) -> Vec<Option<Shape>> {
+	pub fn shapes(&self) -> Arc<[Option<Shape>]> {
+		self.worked.0.get_or_init(|| self.work_out().into()).clone()
+	}
+
+	fn work_out(&self) -> Vec<Option<Shape>> {
 		let mut out: Vec<Option<Shape>> = Vec::with_capacity(self.objects.len());
 		// A foreign file can make small objects into big work (many big polygons, their images, loci over them):
 		// past this many corners read and made, the rest stays undrawn.
-		let mut budget: usize = WORK;
+		let mut work = Work {
+			left: WORK,
+			met: HashMap::new(),
+		};
 		for def in &self.objects {
 			let s = match def {
-				Some(Def::Locus { driver, traced }) => self.locus(*driver, *traced, &out, &mut budget),
-				Some(d) => self.charged(d, &out, &mut budget),
+				Some(Def::Locus { driver, traced }) => self.locus(*driver, *traced, &out, &mut work.left),
+				Some(d) => self.charged(d, &out, &mut work),
 				None => None,
 			};
 			out.push(s);
@@ -565,18 +605,24 @@ impl Figure {
 	}
 
 	/// [`charged`], with what hangs on a graph worked out from its function, not from its corners.
-	fn charged(&self, def: &Def, out: &[Option<Shape>], budget: &mut usize) -> Option<Shape> {
+	fn charged(&self, def: &Def, out: &[Option<Shape>], work: &mut Work) -> Option<Shape> {
 		let (on, graph) = match def {
 			Def::PointOn { on: a, .. } | Def::Tangent { to: a, .. } => (*a, self.graph(*a)),
 			Def::Intersection { a, b, .. } => (*a, self.graph(*a).or(self.graph(*b))),
 			_ => (0, None),
 		};
 		let Some(g) = graph else {
-			return charged(def, out, budget);
+			return charged(def, out, &mut work.left);
 		};
 		match def {
 			Def::PointOn { t, .. } => g.at(*t).map(Shape::Point),
-			Def::Intersection { b, index, .. } => self.meet(on, *b, out, budget).get(*index).copied().map(Shape::Point),
+			Def::Intersection { b, index, .. } => {
+				if !work.met.contains_key(&(on, *b)) {
+					let met = self.meet(on, *b, out, &mut work.left);
+					work.met.insert((on, *b), met);
+				}
+				work.met[&(on, *b)].get(*index).copied().map(Shape::Point)
+			}
 			Def::Tangent { at, .. } => {
 				let p = point(out, *at)?;
 				Some(Shape::Line(p, p + g.direction(p.x)?))
@@ -628,11 +674,17 @@ impl Figure {
 		let mut pts = Vec::with_capacity(n);
 		for t in ts {
 			tmp[driver] = graph.map_or_else(|| path.at(t), |g| g.at(t)).map(Shape::Point);
+			// The crossings move with the driver.
+			let mut work = Work {
+				left: *budget,
+				met: HashMap::new(),
+			};
 			for j in driver + 1..=traced {
 				tmp[j] = match &self.objects[j] {
 					Some(Def::Locus { .. }) | None => None,
 					Some(d) => {
-						let s = self.charged(d, &tmp, budget);
+						let s = self.charged(d, &tmp, &mut work);
+						*budget = work.left;
 						if *budget == 0 {
 							return None;
 						}
@@ -667,6 +719,7 @@ impl Figure {
 			Some(Def::PointOn { on, .. }) => *on,
 			Some(Def::Point(_)) => {
 				self.objects[id] = Some(Def::Point(to));
+				self.worked = Worked::default();
 				return true;
 			}
 			_ => return false,
@@ -676,6 +729,7 @@ impl Figure {
 		};
 		let t = if self.graph(on).is_some() { at.x } else { t };
 		self.objects[id] = Some(Def::PointOn { on, t });
+		self.worked = Worked::default();
 		true
 	}
 
@@ -725,6 +779,7 @@ impl Figure {
 		for &i in &gone {
 			self.objects[i] = None;
 		}
+		self.worked = Worked::default();
 		gone
 	}
 }
@@ -1362,6 +1417,15 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			let m = (a + b) * 0.5;
 			Shape::Line(m, m + (b - a).unit()?.perp())
 		}
+		Def::PerpBisectorOf(a, b) => {
+			let (a, b) = two(*a, *b)?;
+			let m = (a + b) * 0.5;
+			Shape::Line(m, m + (b - a).unit()?.perp())
+		}
+		Def::Side { of, index } => match s.get(*of)?.as_ref()? {
+			Shape::Polygon(v) => Shape::Segment(*v.get(*index)?, v[(index + 1) % v.len()]),
+			_ => return None,
+		},
 		Def::Midpoint(seg) => {
 			let (a, b, ..) = s.get(*seg)?.as_ref()?.linear()?;
 			Shape::Point((a + b) * 0.5)

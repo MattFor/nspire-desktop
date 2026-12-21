@@ -41,6 +41,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_graphs_mathdraw", objects::editor_graphs_mathdraw),
 	("editor_graphs_coordinates", objects::editor_graphs_coordinates),
 	("editor_geometry_guides", objects::editor_geometry_guides),
+	("editor_geometry_context_menu", objects::editor_geometry_context_menu),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -152,9 +153,10 @@ pub fn editor_geometry_constructions(c: &Ctx) -> Result<(), String> {
 	let steps: &[(&str, &[(f64, f64)])] = &[
 		("point", &[(40.0, 50.0), (48.0, 50.0), (45.0, 44.0)]),
 		("segment", &[(40.0, 50.0), (48.0, 50.0)]),
-		// A click off a line or segment takes nothing: the perpendicular waits for its line.
-		("perpendicular", &[(30.0, 40.0), (41.5, 50.0), (45.0, 44.0)]),
-		("parallel", &[(45.0, 47.0), (40.0, 50.0)]),
+		// The point first; the line first works too, as in the next one.
+		("perpendicular", &[(45.0, 44.0), (41.5, 50.0)]),
+		// A click off a line or segment takes nothing: the parallel waits for its line.
+		("parallel", &[(30.0, 40.0), (45.0, 47.0), (40.0, 50.0)]),
 		("perpendicular-bisector", &[(46.5, 50.0)]),
 		("angle-bisector", &[(48.0, 50.0), (40.0, 50.0), (45.0, 44.0)]),
 		("midpoint", &[(42.5, 50.0)]),
@@ -1029,8 +1031,8 @@ pub fn editor_geometry_mouse(c: &Ctx) -> Result<(), String> {
 	})?;
 	let at = a_at().ok_or("A")?;
 	let (fig, _) = figure(&t.doc.borrow())?.figure();
-	let through = fig.shapes().into_iter().flatten().find_map(|s| match s {
-		Shape::Line(p, q) => Some((p, q)),
+	let through = fig.shapes().iter().flatten().find_map(|s| match s {
+		Shape::Line(p, q) => Some((*p, *q)),
 		_ => None,
 	});
 	check(
