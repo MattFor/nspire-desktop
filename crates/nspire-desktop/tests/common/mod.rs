@@ -282,6 +282,8 @@ fn run_child(name: &str, wrap: &[String], env: &[(&str, String)], log: Option<&s
 		.env(CHILD, "1")
 		.envs(private.iter().map(|(k, v)| (k, v)))
 		.env_remove("WAYLAND_DISPLAY")
+		// GTK's own words ("Ctrl", "Cancel") stay English; numbers follow the caller's locale, as for a user.
+		.env("LANGUAGE", "en")
 		.env("GDK_BACKEND", "x11")
 		.env("GSK_RENDERER", "cairo")
 		.env("GTK_A11Y", "test")
