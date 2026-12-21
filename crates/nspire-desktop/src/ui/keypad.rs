@@ -505,10 +505,7 @@ impl Keypad {
 
 	fn run(&self, w: &Window, act: Act) {
 		let win: &gtk::Window = w.win.upcast_ref();
-		if !matches!(
-			act,
-			Act::None | Act::Shift | Act::Ctrl | Act::Caps | Act::Click
-		) {
+		if !matches!(act, Act::None | Act::Shift | Act::Ctrl | Act::Caps | Act::Click) {
 			self.focus_document(w);
 		}
 		match act {

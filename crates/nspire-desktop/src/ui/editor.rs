@@ -1188,9 +1188,7 @@ impl DocTab {
 
 	pub(super) fn refresh_window(&self) {
 		let page = self.page.get();
-		let scratch = super::scratchpad::PAGES
-			.get(page.page)
-			.filter(|_| self.is_scratchpad());
+		let scratch = super::scratchpad::PAGES.get(page.page).filter(|_| self.is_scratchpad());
 		self.page_label
 			.set_label(&scratch.map_or_else(|| model::page_label(page), |s| (*s).to_owned()));
 		self.tab_label.set_label(&self.display_name());

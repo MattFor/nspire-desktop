@@ -3,7 +3,12 @@
 use gtk::prelude::*;
 use nspire_doc::NewApp;
 
-use super::{Ctx, DocTab, calc_keys, calc_type, check, focus_main};
+use super::{Ctx, DocTab, Test, calc_keys, calc_type, check, focus_main};
+
+pub const TESTS: &[(&str, Test)] = &[
+	("calculator_wide_items", calculator_wide_items),
+	("keypad_screens", keypad_screens),
+];
 
 /// A place in `w` in screen pixels, `x` px from its left edge at half its height (the window sits at 0, 0).
 fn place(c: &Ctx, w: &gtk::Widget, x: f32) -> Result<(String, String), String> {
@@ -15,7 +20,7 @@ fn place(c: &Ctx, w: &gtk::Widget, x: f32) -> Result<(String, String), String> {
 
 /// A history item wider than the page shows its beginning and scrolls with its caret; its result stands under it, a
 /// short one beside its entry. A click puts the caret in an item, a drag selects, Enter copies to the entry line.
-pub fn calculator_wide_items(c: &Ctx) -> Result<(), String> {
+fn calculator_wide_items(c: &Ctx) -> Result<(), String> {
 	const LONG: &str = "1+2+3+4+5+6+7+8+9+10+11+12+13+14+15+16+17+18+19+20+21+22+23+24+25+26+27+28+29+30+31+32+33+34+35+36+37+38+39+40";
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -106,7 +111,7 @@ pub fn calculator_wide_items(c: &Ctx) -> Result<(), String> {
 }
 
 /// The keypad keys that show a screen of their own: `on`, `scratch`, `ctrl ▲` and `ctrl trig`; and `↵` in a matrix.
-pub fn keypad_screens(c: &Ctx) -> Result<(), String> {
+fn keypad_screens(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
 	w.activate("show-keypad");
@@ -157,7 +162,20 @@ pub fn keypad_screens(c: &Ctx) -> Result<(), String> {
 	w.activate("close-document");
 	c.wait("Scratchpad closed", || w.document_titles().len() == open + 1)?;
 	press(&["scratchpad"])?;
-	c.wait("kept", || rows(&s) == [("2+3".to_owned(), "5".to_owned())] && s.root.is_mapped())?;
+	c.wait("kept", || {
+		rows(&s) == [("2+3".to_owned(), "5".to_owned())] && s.root.is_mapped()
+	})?;
+	// Saved, it is a document like any other, and the next Scratchpad is empty.
+	w.save_tab_to(&s, &c.docs.join("from-scratch.tns"))?;
+	check(!w.is_scratchpad(&s) && w.action_enabled("insert-page"), || {
+		"still the Scratchpad after Save".into()
+	})?;
+	press(&["scratchpad"])?;
+	c.wait("a new Scratchpad", || {
+		w.current_tab().is_some_and(|n| n != s && rows(&n).is_empty())
+	})?;
+	w.activate("close-document");
+	w.show_tab(&s);
 	w.activate("close-document");
 	c.wait("closed again", || w.document_titles().len() == open + 1)?;
 	// ctrl ▲: the pages, the shown one chosen; enter goes to one, ctrl ▼ leaves.
@@ -178,7 +196,7 @@ pub fn keypad_screens(c: &Ctx) -> Result<(), String> {
 	let v = t.calc_view().ok_or("calculator")?;
 	v.entry.edit(|e| e.insert(nspire_math::edit::matrix(1, 2)));
 	press(&["one", "return", "shift", "return"])?;
-	check(v.entry.text() == "[1,,;,,]", || format!("{:?}", v.entry.text()))?;
+	check(v.entry.text() == "[[1,,][,,]]", || format!("{:?}", v.entry.text()))?;
 	press(&["ctrl", "backspace"])?;
 	// ctrl trig: the guide.
 	press(&["ctrl", "trigpopup"])?;

@@ -25,6 +25,8 @@ impl Window {
 		let tab = kept.unwrap_or_else(|| {
 			let tab = DocTab::new(self, self.scratch_pages(), NAME, None);
 			*self.scratchpad.borrow_mut() = Some(tab.clone());
+			// Its page names, now that it is the Scratchpad.
+			tab.refresh_window();
 			tab
 		});
 		if self.tabs().contains(&tab) {

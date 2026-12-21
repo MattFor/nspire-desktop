@@ -9,7 +9,7 @@
 //! matrices, …) group by themselves. Following TI's display: variables are italic, multiplication is a centred dot
 //! and TI's private-use characters are drawn with their Unicode equivalents ([`crate::chars::to_unicode`]).
 //!
-//! [`layout_edit`] lays out the structural editor's rows ([`crate::edit`]) with the same templates, a dim box for
+//! [`layout_edit`] lays out the structural editor's rows ([`crate::edit`]) with the same templates, a box for
 //! each empty field and a [`CaretStop`] for every caret position.
 
 use crate::chars;
@@ -689,8 +689,8 @@ impl Ctx<'_> {
 		})
 	}
 
-	/// A box standing for an empty template field: dim in the editor; in an icon near-square and solid, its
-	/// stroke as heavy as a bold stem, so it reads as a field and not as a missing glyph.
+	/// A box standing for an empty template field. In an icon it is near-square and solid, its stroke as heavy as a
+	/// bold stem, so it reads as a field and not as a missing glyph.
 	fn placeholder(self) -> LBox {
 		let (w, a, d, i, width) = if self.icon {
 			// TI's icon fields: a box taller than wide (about 0.54 × 0.7 em) with an edge a quarter of its width.
@@ -699,10 +699,11 @@ impl Ctx<'_> {
 			let i = s * 0.05 + width / 2.0;
 			(s * 0.54 + 2.0 * i - width, s * 0.7 + i - width / 2.0, 0.0, i, width)
 		} else {
+			// TI's entry-line fields: 0.65 × 0.95 em.
 			(
-				self.size * 0.55,
-				self.size * 0.7,
-				self.size * 0.1,
+				self.size * 0.77,
+				self.size * 0.83,
+				self.size * 0.24,
 				self.size * 0.06,
 				self.stroke() * 0.75,
 			)
@@ -714,7 +715,7 @@ impl Ctx<'_> {
 			items: vec![Item::Polyline {
 				points: vec![(i, -a + i), (w - i, -a + i), (w - i, d - i), (i, d - i), (i, -a + i)],
 				width,
-				dim: !self.icon,
+				dim: false,
 			}],
 			carets: Vec::new(),
 		}
@@ -770,14 +771,25 @@ impl Ctx<'_> {
 		let field = |c: Ctx, s: usize| {
 			let mut p = path.to_vec();
 			p.push((k, s));
-			t.slots.get(s).map_or_else(|| c.placeholder(), |r| c.edit_row(r, &p))
+			let b = t.slots.get(s).map_or_else(|| c.placeholder(), |r| c.edit_row(r, &p));
+			// TI draws the fields that may stay empty light grey.
+			let optional = match &t.kind {
+				Kind::Dms => s > 0,
+				Kind::Call(name) => name == INTEGRAL && s > 1,
+				_ => false,
+			};
+			if optional && !self.icon && t.slots.get(s).is_none_or(Vec::is_empty) {
+				b.dim()
+			} else {
+				b
+			}
 		};
 		let n = t.slots.len();
 		match &t.kind {
 			Kind::Fraction => self.fraction(field(self, 0), field(self, 1)),
 			Kind::Power => {
 				let sup = field(small, 0);
-				// Nothing before the exponent: a dim box stands for its base.
+				// Nothing before the exponent: a box stands for its base.
 				let stand_in = (k == 0).then(|| self.placeholder());
 				let base = stand_in.as_ref().map_or(base, |p| p.a);
 				let dy = (base - sup.a * 0.5).max(self.size * 0.4);
@@ -1290,16 +1302,23 @@ mod tests {
 	}
 
 	#[test]
-	fn empty_fields_draw_a_dim_box_and_open_brackets_a_dim_close() {
-		let mut e = crate::edit::Editor::new();
-		e.insert(crate::edit::palette()[0].row.clone());
-		let l = layout_edit(e.row(), &Mono, 10.0);
-		let dims = l
-			.items
-			.iter()
-			.filter(|i| matches!(i, Item::Polyline { dim: true, .. }))
-			.count();
-		assert_eq!(dims, 2);
+	fn empty_fields_draw_a_box_and_open_brackets_a_dim_close() {
+		// Fields, and those of them that may stay empty: a fraction, the definite integral, degrees-minutes-seconds.
+		let palette = crate::edit::palette();
+		for (name, fields, optional) in [("fraction", 2, 0), ("definite integral", 4, 2), ("dd°mm'ss.ss''", 3, 2)] {
+			let t = palette.iter().find(|t| t.name == name).unwrap();
+			let l = layout_edit(&t.row, &Mono, 10.0);
+			let boxes: Vec<bool> = l
+				.items
+				.iter()
+				.filter_map(|i| match i {
+					Item::Polyline { points, dim, .. } if points.first() == points.last() => Some(*dim),
+					_ => None,
+				})
+				.collect();
+			let dim = boxes.iter().filter(|d| **d).count();
+			assert_eq!((boxes.len(), dim), (fields, optional), "{name}");
+		}
 		// An empty top row draws nothing but keeps a line's height for the caret.
 		let empty = layout_edit(&[], &Mono, 10.0);
 		assert!(empty.items.is_empty() && empty.ascent > 0.0 && empty.carets.len() == 1);

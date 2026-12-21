@@ -15,6 +15,7 @@ use gtk::{gdk, gio, glib};
 use nspire_cas::Cas;
 use nspire_doc::apps::{App, Calculator, CalculatorEdit, HistoryEntry};
 use nspire_doc::{Edit, PageSize, PaneId};
+use nspire_math::edit::Editor;
 use nspire_math::format::CalculationMode;
 
 use super::drawscreen::DrawScreen;
@@ -259,7 +260,7 @@ fn catalog_content(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bo
 			row.update_state(&[gtk::accessible::State::Expanded(Some(now))]);
 			l.invalidate_filter();
 		} else if let Some(Some(text)) = inserts.get(i) {
-			// The dialogs belong to the Calculator; elsewhere the text goes in as with Wizards On cleared.
+			// The dialogs need a Calculator or a math box; elsewhere the text goes in as with Wizards On cleared.
 			let dialog = wizards::catalog_dialog(text).filter(|_| {
 				on.is_active()
 					&& l.root()
@@ -338,86 +339,73 @@ fn catalog_content(title: &str, rows: Vec<catalog::Row>, prefix: &str, units: bo
 	content
 }
 
-/// A Calculator menu item with a dialog of its own (`win.calc-dialog`, the dialog's id): TI's statistics
-/// dialogs enter their command on OK and evaluate it.
+/// What a dialog of the Calculator menu asks for.
+enum Answer {
+	/// Put in the field with the keyboard; TI leaves it there unevaluated.
+	Edit(Box<dyn FnOnce(&mut Editor)>),
+	/// The same, as text.
+	Text(String),
+	/// A whole command, which the Calculator evaluates.
+	Command(String),
+}
+
+/// Ask the dialog `id` over `parent`; `None` when it is cancelled.
+async fn ask_dialog(parent: &gtk::Window, id: &str, vars: &super::wizards::Vars) -> Option<Answer> {
+	use super::mathwiz as ask;
+	Some(match id {
+		"ClearAZ" => {
+			let text = "Clear 1-character variables a-z?";
+			let ok = super::dialogs::ask(parent, "Clear a-z", text, &["OK", "Cancel"], 0).await;
+			(ok == Some(0)).then(|| Answer::Command("ClearAZ".to_owned()))?
+		}
+		"polyRoots" => Answer::Text(ask::find_roots(parent, vars).await?),
+		"deSolve" => Answer::Text(ask::de_solve(parent).await?),
+		"solveSystem" | "linSolveSystem" => {
+			let linear = id == "linSolveSystem";
+			let (n, names) = ask::solve_system(parent, linear).await?;
+			Answer::Edit(Box::new(move |e| {
+				crate::model::mathwiz::insert_system(e, n, &names, linear);
+			}))
+		}
+		"derivativeAt" => {
+			let row = ask::derivative_at(parent).await?;
+			Answer::Edit(Box::new(move |e| e.insert(row)))
+		}
+		_ => Answer::Command(super::wizards::ask(parent, wizards::find(id)?, vars).await?),
+	})
+}
+
+/// A Calculator menu item with a dialog of its own (`win.calc-dialog`, the dialog's id). In a Notes math box the
+/// command of a statistics dialog waits for Enter, as the box's other items do.
 pub fn open_dialog(tab: &DocTab, id: &str) {
-	let (Some(v), Some(w)) = (tab.calc_view(), tab.window()) else {
-		return;
-	};
+	let Some(w) = tab.window() else { return };
 	if id == "addNewLine" {
-		if v.entry.is_editable() && v.entry.edit(crate::model::mathwiz::add_new_line) {
+		if let Some(v) = tab.calc_view()
+			&& v.entry.is_editable()
+			&& v.entry.edit(crate::model::mathwiz::add_new_line)
+		{
 			v.entry.grab_focus();
 		}
 		return;
 	}
-	let weak = Rc::downgrade(&v.0);
-	let parent: gtk::Window = w.win.clone().upcast();
-	if id == "ClearAZ" {
-		glib::spawn_future_local(async move {
-			let ok = super::dialogs::ask(
-				&parent,
-				"Clear a-z",
-				"Clear 1-character variables a-z?",
-				&["OK", "Cancel"],
-				0,
-			);
-			if ok.await == Some(0)
-				&& let Some(v) = weak.upgrade()
-			{
-				CalcView(v).evaluate("ClearAZ", false);
+	let vars = super::wizards::Vars::of(tab, tab.page().problem);
+	let (weak, id) = (tab.downgrade(), id.to_owned());
+	w.spawn(move |w| async move {
+		let Some(answer) = ask_dialog(w.win.upcast_ref(), &id, &vars).await else {
+			return;
+		};
+		let calc = weak.upgrade().and_then(|t| t.calc_view());
+		let field = match (&answer, calc) {
+			(Answer::Command(c), Some(v)) => return v.evaluate(c, false),
+			(_, Some(v)) => Some(v.entry.clone()),
+			(_, None) => w.math_target(),
+		};
+		if let Some(field) = field.filter(MathEdit::is_editable) {
+			match answer {
+				Answer::Edit(put) => field.edit(put),
+				Answer::Text(t) | Answer::Command(t) => field.insert_text(&t),
 			}
-		});
-		return;
-	}
-	let vars = v.dialog_vars();
-	// The math wizards put their command in the entry line; TI leaves it there unevaluated.
-	if let paste @ ("polyRoots" | "deSolve") = id {
-		let paste = paste.to_owned();
-		glib::spawn_future_local(async move {
-			let text = match paste.as_str() {
-				"polyRoots" => super::mathwiz::find_roots(&parent, &vars).await,
-				_ => super::mathwiz::de_solve(&parent).await,
-			};
-			if let Some(text) = text
-				&& let Some(v) = weak.upgrade()
-			{
-				CalcView(v).insert_text(&text);
-			}
-		});
-		return;
-	}
-	if let linear @ ("solveSystem" | "linSolveSystem") = id {
-		let linear = linear == "linSolveSystem";
-		glib::spawn_future_local(async move {
-			if let Some((n, names)) = super::mathwiz::solve_system(&parent, linear).await
-				&& let Some(v) = weak.upgrade()
-				&& v.entry.is_editable()
-			{
-				v.entry
-					.edit(|e| crate::model::mathwiz::insert_system(e, n, &names, linear));
-				v.entry.grab_focus();
-			}
-		});
-		return;
-	}
-	if id == "derivativeAt" {
-		glib::spawn_future_local(async move {
-			if let Some(row) = super::mathwiz::derivative_at(&parent).await
-				&& let Some(v) = weak.upgrade()
-				&& v.entry.is_editable()
-			{
-				v.entry.edit(|e| e.insert(row));
-				v.entry.grab_focus();
-			}
-		});
-		return;
-	}
-	let Some(d) = wizards::find(id) else { return };
-	glib::spawn_future_local(async move {
-		if let Some(command) = super::wizards::ask(&parent, d, &vars).await
-			&& let Some(v) = weak.upgrade()
-		{
-			CalcView(v).evaluate(&command, false);
+			field.grab_focus();
 		}
 	});
 }
@@ -995,13 +983,6 @@ impl CalcView {
 			menu.append(Some("<none>"), Some("win.unavailable"));
 		}
 		menu
-	}
-
-	/// The problem's variables by kind, for the dialogs' fields.
-	pub fn dialog_vars(&self) -> super::wizards::Vars {
-		let tab = self.tab.upgrade();
-		tab.map(|t| super::wizards::Vars::of(&t, self.pane.problem))
-			.unwrap_or_default()
 	}
 
 	fn scroll_to_end(&self) {

@@ -66,7 +66,7 @@ mod imp {
 				&l,
 				PAD,
 				baseline_y(obj.upcast_ref(), &l),
-				false,
+				Look::Text,
 			);
 		}
 	}
@@ -171,7 +171,7 @@ mod imp {
 					&l,
 					(width - l.width) / 2.0,
 					top,
-					!self.faint.get(),
+					if self.faint.get() { Look::Faint } else { Look::Icon },
 				);
 				return;
 			}
@@ -217,7 +217,27 @@ mod imp {
 					);
 				}
 			}
-			draw(obj.upcast_ref(), snapshot, &l, x0, top, false);
+			draw(obj.upcast_ref(), snapshot, &l, x0, top, Look::Text);
+			// TI shows the empty entry line as a field while a history item has the keyboard.
+			if editor.row().is_empty() && !obj.is_focus() && obj.has_css_class("calc-entry") {
+				let em = font_px(obj.upcast_ref());
+				let cr = snapshot.append_cairo(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
+				cr.set_source_rgba(
+					f64::from(color.red()),
+					f64::from(color.green()),
+					f64::from(color.blue()),
+					f64::from(color.alpha()),
+				);
+				cr.set_line_width(1.0);
+				cr.set_dash(&DASH, 0.0);
+				cr.rectangle(
+					PAD + 0.5,
+					(top - em * 0.77).round() + 0.5,
+					(em * 0.65).round(),
+					(em * 0.95).round(),
+				);
+				let _ = cr.stroke();
+			}
 			if let Some(c) = caret.filter(|_| obj.has_focus()) {
 				snapshot.append_color(
 					&color,
@@ -265,9 +285,23 @@ fn baseline_y(w: &gtk::Widget, l: &Layout) -> f64 {
 	}
 }
 
-/// Draw `l` with its baseline at (`x0`, `top`) in `w`'s colour; dim strokes are faint. An `icon` has bold text
-/// and its straight strokes on whole pixels, so its small boxes keep sharp, full-colour edges.
-fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64, icon: bool) {
+/// The dashes of TI's empty fields.
+const DASH: [f64; 2] = [3.0, 2.0];
+
+/// How an expression is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+	/// On a page: empty fields are dashed boxes.
+	Text,
+	/// A palette icon: bold text, straight strokes on whole pixels, so its small boxes keep sharp edges.
+	Icon,
+	/// A palette icon with faint outlines for fields.
+	Faint,
+}
+
+/// Draw `l` with its baseline at (`x0`, `top`) in `w`'s colour; dim strokes are faint.
+fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64, look: Look) {
+	let icon = look == Look::Icon;
 	let color = w.color();
 	let mut strokes = Vec::new();
 	let shown = f64::from(w.width()) - x0;
@@ -299,8 +333,14 @@ fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64
 	let (width, height) = (f64::from(w.width()), f64::from(w.height()));
 	let cr = snapshot.append_cairo(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
 	for (points, lw, dim) in strokes {
-		// Empty fields: faint, but still readable on a dark background.
-		let alpha = if dim { 0.6 } else { 1.0 };
+		let field = points.first() == points.last();
+		// Faint, but still readable on a dark background.
+		let alpha = if dim || (field && look == Look::Faint) {
+			0.6
+		} else {
+			1.0
+		};
+		cr.set_dash(if field && look == Look::Text { &DASH } else { &[] }, 0.0);
 		cr.set_source_rgba(
 			f64::from(color.red()),
 			f64::from(color.green()),
@@ -308,7 +348,7 @@ fn draw(w: &gtk::Widget, snapshot: &gtk::Snapshot, l: &Layout, x0: f64, top: f64
 			f64::from(color.alpha()) * alpha,
 		);
 		let lw = if icon { lw.round().max(1.0) } else { lw.max(1.0) };
-		let straight = icon && points.windows(2).all(|p| p[0].0 == p[1].0 || p[0].1 == p[1].1);
+		let straight = (icon || field) && points.windows(2).all(|p| p[0].0 == p[1].0 || p[0].1 == p[1].1);
 		// An odd width is centred on a pixel, an even one on a pixel edge.
 		let off = if lw % 2.0 == 1.0 { 0.5 } else { 0.0 };
 		let snap = |v: f64| if straight { (v - off).round() + off } else { v };

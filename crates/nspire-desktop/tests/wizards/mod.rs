@@ -146,6 +146,16 @@ pub(super) fn editor_calc_dialogs(c: &Ctx) -> Result<(), String> {
 	let n = t.notes_view().ok_or("notes")?;
 	w.activate("notes-math-box");
 	focus_main(c)?;
+	// The dialogs answer into a math box too; the command waits there for Enter.
+	c.wait("the dialogs in a math box", || w.action_enabled("calc-dialog"))?;
+	activate_with(c, "calc-dialog", "normCdf")?;
+	let (dlg, _) = c.h.dialog("Normal Cdf", 10)?;
+	fill(&dlg, "Upper Bound:", "1.96")?;
+	find_button(dlg.upcast_ref(), "OK").ok_or("no OK")?.emit_clicked();
+	let m = n.math_boxes().pop().ok_or("no math box")?;
+	c.wait("normCdf in the box", || m.text() == "normCdf(\u{2212}∞,1.96,0,1)")?;
+	m.set_text("");
+	focus_main(c)?;
 	type_keys(c, "2+3")?;
 	let m = n.math_boxes().pop().ok_or("no math box")?;
 	check(w.action_enabled("notes-evaluate-replace"), || {

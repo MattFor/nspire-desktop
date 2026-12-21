@@ -1415,8 +1415,9 @@ Nspire Desktop draws its own icons from the 2D layout (`nspire_math::layout::lay
 template shrunk to fit one cell size. `File > Settings > Preferences...` has `Math Templates fields:` with
 `TI-Nspire boxes` (the default) and `Faint outlines`: the entry line's faint fields the size of a glyph, regular
 text. The change shows at once in the grid and in the keypad's Templates popup. TI has no such setting. The
-`log` icon has no brackets and the derivative icons put the order over `d` only (`dⁿ/d□`), as TI's do. Not done
-yet: the dashed entry-line fields.
+`log` icon has no brackets and the derivative icons put the order over `d` only (`dⁿ/d□`), as TI's do. Empty fields
+in the entry line are TI's dashed rectangles, fainter where TI's are grey. The empty entry line shows one while it
+does not have the keyboard.
 
 #### 12.9.2 The other Utilities sections
 
@@ -1453,7 +1454,7 @@ Observed 2026-12-05 in 6.3 **[TI]** (sessions U1 and U2, 1500 × 950 window).
   radian and gradian marks, `'`, `∠`, `=`, `≠`, …). Then come Greek, arrows, shapes, currency, math operators,
   TI's icons, the digits, a blank cell, `A`-`Z`, `a`-`z`, Latin-1 and Latin Extended-A letters, then
   superscripts, subscripts and punctuation. Some characters show twice (`π`, `θ`, `σ`, `→`, `▶`, `$`, `∠`, `²`,
-  `⁻¹`, `₁`).
+  `⁻¹`, `₁`). The box below the grid stays empty, also with a symbol selected.
 
 Nspire Desktop has the accordion: a click on a closed section's bar opens it and closes the open one, and a click
 on the open one's bar does nothing. Without an open document the pane reads `Open a document to enable this view.`,
@@ -1463,7 +1464,8 @@ has Symbols with TI's 535 characters in TI's order, without TI's 8 icons. The Ma
 Conversions categories open and close as in TI, all closed at first. Unit Conversions has TI's two buttons
 above its list; the units show only their names, the description shows in the box. `Wizards On` sits under the
 Catalog and Math Operators lists, off at first; checked, a double-click on an entry with a wand opens its
-Calculator dialog (`normCdf(` opens `Normal Cdf`), and outside a Calculator page the text goes in as before.
+Calculator dialog (`normCdf(` opens `Normal Cdf`). With the caret in a Notes math box the dialog's command goes in the
+box and waits for Enter; elsewhere the text goes in as before.
 Libraries has `Refresh Libraries` and one closed category per MyLib library with its `LibPub` objects by name;
 the list is read again when the section opens and on Refresh. The Conversion Assistant has TI's three fields;
 TI's 11 categories each start on TI's unit. `Current Problem` comes first, closed: the current problem's `LibPub`

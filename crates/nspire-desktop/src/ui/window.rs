@@ -3294,7 +3294,10 @@ impl Window {
 			("question-menu", editable && is(nspire_doc::AppKind::Question)),
 			("dataquest-menu", editable && is(nspire_doc::AppKind::Vernier)),
 			("finance-solver", editable && is(nspire_doc::AppKind::Calculator)),
-			("calc-dialog", editable && is(nspire_doc::AppKind::Calculator)),
+			(
+				"calc-dialog",
+				(editable && is(nspire_doc::AppKind::Calculator)) || in_box,
+			),
 			("unavailable", false),
 			("calc-insert", math),
 			("catalog-insert", math),
@@ -3723,7 +3726,7 @@ impl Window {
 
 	/// Where Utilities insert: the math field that last had the keyboard on the current page, else the active
 	/// Calculator's entry line, else a new math box on the active Notes page.
-	fn math_target(&self) -> Option<super::mathview::MathEdit> {
+	pub(super) fn math_target(&self) -> Option<super::mathview::MathEdit> {
 		let tab = self.current_tab()?;
 		if tab.is_read_only() {
 			return None;
