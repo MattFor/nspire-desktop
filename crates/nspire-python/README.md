@@ -271,8 +271,7 @@ These need TI hardware or the oracle to confirm:
 - The heap size of the CX II.
 - `ti_draw` is a C module on TI, so its error texts for bad arguments are guesses (MicroPython's own
   `can't convert … to int` style). `ti_image` and `ti_plotlib` texts come from TI's modules.
-- What `draw_text`'s y anchors to (we document the baseline); the meaning of `plot_xy` symbols 1–13 (left to the
-  renderer); arc angle direction.
+- What `draw_text`'s y anchors to (we document the baseline); arc angle direction.
 - In `ti_plotlib`: the exact layout of `axes("on"/"window")`, `labels`, the grid colour, mark sizes, and the text
   width (7 px per character is assumed for alignment).
 - Which exception classes `ti_system` raises for a missing variable: the app chooses through `HostErrorKind`.

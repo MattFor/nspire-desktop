@@ -19,14 +19,14 @@ pub enum Draw {
 	Line(Point, Point),
 	/// `DrawRect`, `FillRect`: the top left corner and the size.
 	Rect(Point, Point, bool),
-	/// `DrawCircle`, `FillCircle`: the centre and the radius.
+	/// `DrawCircle`, `FillCircle` without `SetWindow` (with it: an [`Draw::Arc`]): the centre and the radius.
 	Circle(Point, i32, bool),
 	/// `DrawArc`, `FillArc`: corner and size of the ellipse's box, then the start angle and the arc angle in degrees,
 	/// anticlockwise from 3 o'clock.
 	Arc(Point, Point, (i32, i32), bool),
 	/// `DrawPoly` (its ends are not joined), `FillPoly`.
 	Poly(Vec<Point>, bool),
-	/// `DrawText`: the bottom left corner and the values, as `Disp` gets them.
+	/// `DrawText`: the bottom left corner and the values, as `Disp` gets them; TI puts nothing between them.
 	Text(Point, Vec<MathNode>),
 	/// `PlotXY`: the centre and TI's shape number, 1 to 13.
 	Plot(Point, u8),
@@ -122,8 +122,19 @@ pub(crate) fn command(word: &str, a: &[f64], window: &mut Option<Window>) -> Res
 			if a[2] < 0.0 {
 				return Err(error::DRAW_RADIUS);
 			}
-			let radius = pixel(window.map_or(a[2], |w| a[2] * WIDTH / (w.x.1 - w.x.0)))?;
-			Draw::Circle(point(*window, a[0], a[1])?, radius, word == "fillcircle")
+			let fill = word == "fillcircle";
+			let at = point(*window, a[0], a[1])?;
+			let radius = |high: f64, (low, top): (f64, f64)| pixel(a[2] * high / (top - low));
+			match *window {
+				None => Draw::Circle(at, pixel(a[2])?, fill),
+				// Each axis has its own scale: an ellipse.
+				Some(w) => {
+					let (rx, ry) = (radius(WIDTH, w.x)?, radius(HEIGHT, w.y)?);
+					let corner = (at.0.saturating_sub(rx), at.1.saturating_sub(ry));
+					let size = (rx.saturating_mul(2), ry.saturating_mul(2));
+					Draw::Arc(corner, size, (0, 360), fill)
+				}
+			}
 		}
 		"drawarc" | "fillarc" => {
 			let (at, size) = area(*window, a)?;

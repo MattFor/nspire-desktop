@@ -17,6 +17,8 @@ const TITLE: f64 = 23.0;
 const TOP: f64 = 27.0;
 /// Most characters of a `DrawText`, some fifteen screen widths.
 const MAX_TEXT: usize = 1024;
+/// The pixels of a `DrawText` below its baseline; its y is their bottom.
+const DESCENT: i32 = 3;
 /// How often a running program's drawing is shown.
 const FRAME: Duration = Duration::from_millis(33);
 
@@ -37,8 +39,9 @@ impl DrawScreen {
 		self.changed.store(true, Ordering::Release);
 	}
 
-	/// The program ended: the title says so, and a key leaves the screen.
+	/// The program ended: what its buffer still holds shows, the title says so, and a key leaves the screen.
 	pub fn finish(&self) {
+		self.draw(Draw::PaintBuffer);
 		self.finished.store(true, Ordering::Release);
 	}
 
@@ -90,9 +93,11 @@ fn ops(what: Draw) -> Vec<DrawOp> {
 		// The canvas's own outline joins the ends.
 		Draw::Poly(points, false) => return points.windows(2).map(|p| line(p[0], p[1])).collect(),
 		Draw::Text((x, y), values) => {
-			let all: Vec<String> = values.iter().map(text).collect();
+			let all: String = values.iter().map(text).collect();
 			// Cairo's show_text panics on a NUL.
-			let text = all.join(" ").chars().filter(|&c| c != '\0').take(MAX_TEXT).collect();
+			let text = all.chars().filter(|&c| c != '\0').take(MAX_TEXT).collect();
+			// The canvas takes the baseline.
+			let y = y.saturating_sub(DESCENT);
 			DrawOp::Text { x, y, text }
 		}
 		Draw::Plot((x, y), shape) => DrawOp::PlotXY { x, y, shape },

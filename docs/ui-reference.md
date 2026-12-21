@@ -2779,9 +2779,16 @@ colour, and its next Check Syntax & Store makes `""*a*""` of `"a"`.
 **Hub [TI].** 278 items: the text of each goes in at the caret, and the caret stays inside the quotes of a `Send` or before the
 closing bracket. The app has no Hub: `Send`, `Get`, `GetStr` and `RefreshProbeVars` do what TI does with none attached.
 
-**Draw [TI].** 17 items. A drawing command opens a screen of 318 × 212 pixels over the page, with the title `Running…`, then `Finished`; a key
-closes it. `Disp` lines appear in the history after that. Without a handheld page the error is 1430, `Draw commands are only available on the
-handheld and in handheld view on desktop`: the Document Preview must be Handheld.
+**Draw [TI].** 17 items. A drawing command opens a screen of 318 × 212 pixels over the page, with the title `Running…`, then `Finished`; a
+key closes it. What the buffer still holds shows at the end of the program. `Disp` lines appear in the history after that. Without a
+handheld page the error is 1430, `Draw commands are only available on the handheld and in handheld view on desktop`: the Document Preview
+must be Handheld.
+
+- `DrawText` puts nothing between its values. Its y is the bottom of the text, 3 pixels below the baseline.
+- `PlotXY` shapes, with their width in pixels: 1 and 2 circle (5), 3 and 4 square (3), 5 `×` (5), 6 `+` (5), 7 one pixel, 8 and 9 square
+  with round corners (7), 10 and 11 circle (11), 12 and 13 circle (15). Of each pair the first is filled. The pen does not change them.
+- Under `SetWindow` y goes up, the corner of a box is its lower left one, and a circle is an ellipse when the axes have different scales.
+- `Request`, `RequestStr` and `Text` give errors 1440, 1450 and 1460 while the screen is open.
 
 ### 12.21 Geometry
 

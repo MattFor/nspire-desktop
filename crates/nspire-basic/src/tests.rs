@@ -799,7 +799,7 @@ fn drawing_commands_give_pixels() {
 			Draw::Window,
 			Draw::Line((0, 212), (318, 0)),
 			Draw::Rect((0, 208), (2, 4), true),
-			Draw::Circle((2, 210), 6, false),
+			Draw::Arc((-4, 204), (12, 12), (0, 360), false),
 			Draw::Window,
 			Draw::Line((0, 0), (1, 1)),
 		]

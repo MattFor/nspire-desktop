@@ -1822,9 +1822,10 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 				cr.move_to(f(*x), f(*y));
 				cr.show_text(text)?;
 			}
-			// ponytail: every plot_xy symbol is a 3 x 3 dot; TI's 13 symbols are not recorded yet.
-			DrawOp::PlotXY { x, y, .. } => {
-				cr.rectangle(f(*x) - 1.0, f(*y) - 1.0, 3.0, 3.0);
+			DrawOp::PlotXY { x, y, shape } => {
+				for (dx, dy) in symbol(*shape) {
+					cr.rectangle(f(*x) + f(dx), f(*y) + f(dy), 1.0, 1.0);
+				}
 				cr.fill()?;
 			}
 			DrawOp::Image {
@@ -1869,6 +1870,36 @@ const MAX_SHAPE_BYTES: usize = 16 << 20;
 pub fn draw(canvas: &mut Canvas, ops: &[DrawOp]) {
 	canvas.apply(ops);
 	canvas.compact(MAX_SHAPES, MAX_SHAPE_BYTES, picture);
+}
+
+/// The pixels of a `plot_xy` symbol around its centre, as TI draws them.
+fn symbol(shape: u8) -> Vec<(i32, i32)> {
+	// Half the width of the rows, from the middle one down.
+	let half: &[i32] = match shape {
+		1 | 2 | 5 | 6 => &[2, 2, 1],
+		3 | 4 => &[1, 1],
+		7 => &[0],
+		8 | 9 => &[3, 3, 3, 2],
+		10 | 11 => &[5, 5, 5, 4, 3, 2],
+		_ => &[7, 7, 7, 7, 6, 6, 5, 3],
+	};
+	let inside = |x: i32, y: i32| half.get(y.unsigned_abs() as usize).is_some_and(|w| x.abs() <= *w);
+	let shown = |x: i32, y: i32| match shape {
+		5 => x.abs() == y.abs(),
+		6 => x == 0 || y == 0,
+		2 | 4 | 9 | 11 | 13 => {
+			let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+				.iter()
+				.any(|(i, j)| !inside(x + i, y + j));
+			edge && inside(x, y)
+		}
+		_ => inside(x, y),
+	};
+	let size = half[0];
+	(-size..=size)
+		.flat_map(|y| (-size..=size).map(move |x| (x, y)))
+		.filter(|&(x, y)| shown(x, y))
+		.collect()
 }
 
 /// Shapes as one screen-sized image.
@@ -2494,6 +2525,30 @@ mod tests {
 		assert_eq!(numbers("{}", &s), Some(Vec::new()));
 		assert_eq!(numbers("{1,\"a\"}", &s), None);
 		assert_eq!(number("x+1", &s), None);
+	}
+
+	#[test]
+	fn plot_symbols_are_tis() {
+		// Sampled from TI's screen: 1 filled and 2 open circle, 4 open square, 5 ×, 6 +, 11 a wider circle.
+		let rows = |shape| {
+			let p = symbol(shape);
+			let n = p.iter().map(|(x, _)| *x).max().unwrap();
+			let row = |y| {
+				(-n..=n)
+					.map(|x| if p.contains(&(x, y)) { '#' } else { '.' })
+					.collect::<String>()
+			};
+			(-n..=n).map(row).collect::<Vec<_>>()
+		};
+		assert_eq!(rows(1), [".###.", "#####", "#####", "#####", ".###."]);
+		assert_eq!(rows(2), [".###.", "#...#", "#...#", "#...#", ".###."]);
+		assert_eq!(rows(4), ["###", "#.#", "###"]);
+		assert_eq!(rows(5), ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"]);
+		assert_eq!(rows(6), ["..#..", "..#..", "#####", "..#..", "..#.."]);
+		assert_eq!(rows(7), ["#"]);
+		assert_eq!(rows(11)[0], "...#####...");
+		assert_eq!(rows(11)[5], "#.........#");
+		assert_eq!(symbol(12).len(), 7 * 15 + 4 * 13 + 2 * 11 + 2 * 7);
 	}
 
 	#[test]
