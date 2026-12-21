@@ -4305,7 +4305,8 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 		.collect()
 }
 
-/// Writes `bytes` to the test folder and opens them; the CPU time the GTK thread took until `ready` holds.
+/// Writes `bytes` to the test folder and opens them; the CPU time the GTK thread took until `ready` holds and the
+/// page is laid out. Before its first layout a page has no size, and every place in it the same window coordinates.
 fn open_timed(c: &Ctx, name: &str, bytes: &[u8], ready: impl Fn(&DocTab) -> bool) -> Result<Duration, String> {
 	let w = &c.w;
 	let open = w.document_titles().len();
@@ -4314,7 +4315,9 @@ fn open_timed(c: &Ctx, name: &str, bytes: &[u8], ready: impl Fn(&DocTab) -> bool
 	let start = CpuInstant::now();
 	w.open_computer_document(path);
 	c.h.wait("opened", 300, || {
-		w.document_titles().len() == open + 1 && w.current_tab().is_some_and(|t| ready(&t))
+		w.document_titles().len() == open + 1
+			&& w.current_tab()
+				.is_some_and(|t| ready(&t) && t.content.is_mapped() && t.content.height() > 0)
 	})?;
 	Ok(start.elapsed())
 }
