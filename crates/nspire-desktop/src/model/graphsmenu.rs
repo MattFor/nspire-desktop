@@ -65,7 +65,14 @@ pub const MENU: &[Item] = &[
 		"Actions",
 		&[
 			Insert("Pointer", "pointer"),
-			Sub("Select", &[Off("Region"), Insert("Image", "select-image"), Off("Grid")]),
+			Sub(
+				"Select",
+				&[
+					Insert("Region", "select-region"),
+					Insert("Image", "select-image"),
+					Off("Grid"),
+				],
+			),
 			Insert("Hide/Show", "hide-show"),
 			Insert("Attributes", "attributes"),
 			Off("Set Conditions"),
@@ -75,7 +82,7 @@ pub const MENU: &[Item] = &[
 			Insert("Calculate", "calculate"),
 			Off("Redefine"),
 			Insert("Insert Slider", "insert-slider"),
-			Off("MathDraw"),
+			Insert("MathDraw", "mathdraw"),
 		],
 	),
 	Sub(

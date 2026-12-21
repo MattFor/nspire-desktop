@@ -1174,6 +1174,8 @@ pub enum Construct {
 	AngleBisector,
 	/// Construction ▸ Midpoint of a segment.
 	Midpoint,
+	/// Construction ▸ Midpoint of two points.
+	MidpointOfTwo,
 	/// Line through two points (the Line tool's second click on a point).
 	Line,
 	/// Ray from a point through another (the Ray tool's second click on a point).
@@ -1271,7 +1273,7 @@ impl Takes {
 }
 
 impl Construct {
-	const ALL: [Construct; 18] = [
+	const ALL: [Construct; 19] = [
 		Construct::Ellipse,
 		Construct::Hyperbola,
 		Construct::Conic5,
@@ -1290,6 +1292,7 @@ impl Construct {
 		Construct::PerpBisector,
 		Construct::AngleBisector,
 		Construct::Midpoint,
+		Construct::MidpointOfTwo,
 	];
 
 	/// TI's name of the tool, for the undo label.
@@ -1303,7 +1306,7 @@ impl Construct {
 			Construct::Parallel => "Parallel",
 			Construct::PerpBisector => "Perpendicular Bisector",
 			Construct::AngleBisector => "Angle Bisector",
-			Construct::Midpoint => "Midpoint",
+			Construct::Midpoint | Construct::MidpointOfTwo => "Midpoint",
 			Construct::Line => "Line",
 			Construct::Ray => "Ray",
 			Construct::Arc => "Circle Arc",
@@ -1320,6 +1323,7 @@ impl Construct {
 		use Takes::{Point as P, Segment as S, Straight as L};
 		match self {
 			Construct::Segment
+			| Construct::MidpointOfTwo
 			| Construct::Vector
 			| Construct::Circle
 			| Construct::Line
@@ -1350,6 +1354,7 @@ impl Construct {
 			Construct::PerpBisector => ("line", "perpbis_s"),
 			Construct::AngleBisector => ("line", "anglebis_ppp"),
 			Construct::Midpoint => ("point", "midpt_s"),
+			Construct::MidpointOfTwo => ("point", "midpt_pp"),
 			Construct::Line => ("line", "line_pp"),
 			Construct::Ray => ("ray", "ray_pp"),
 			Construct::Arc => ("circle_arc", "carc_ppp"),
@@ -1376,6 +1381,7 @@ impl Construct {
 			(Construct::PerpBisector, [s]) => Def::PerpBisector(*s),
 			(Construct::AngleBisector, [a, v, c]) => Def::AngleBisector(*a, *v, *c),
 			(Construct::Midpoint, [s]) => Def::Midpoint(*s),
+			(Construct::MidpointOfTwo, [a, b]) => Def::Middle(*a, *b),
 			(Construct::Line, [a, b]) => Def::Line(*a, *b),
 			(Construct::Ray, [a, b]) => Def::Ray(*a, *b),
 			(Construct::Arc, [a, b, c]) => Def::Arc(*a, *b, *c),

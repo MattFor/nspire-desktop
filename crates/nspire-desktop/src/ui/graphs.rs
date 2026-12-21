@@ -3061,6 +3061,12 @@ impl GraphsView {
 		let figure = GeometryView::over(tab, self.pane, &self.area, Box::new(host));
 		self.root.add_overlay(&figure.root);
 		figure.root.insert_after(&self.root, Some(&self.marks));
+		let weak = Rc::downgrade(&self.0);
+		figure.connect_function(move |body| {
+			if let Some(v) = weak.upgrade() {
+				GraphsView(v).define(body);
+			}
+		});
 		*self.figure.borrow_mut() = Some(figure);
 	}
 
@@ -3759,6 +3765,25 @@ impl GraphsView {
 			self.reload();
 			self.show_entry(false, true);
 			self.sliders.offer(&[text], &["x"]);
+		}
+	}
+
+	/// The next free function becomes `body`.
+	fn define(&self, body: &str) {
+		let (Some(tab), Ok(expr)) = (self.tab.upgrade(), nspire_math::parse(body)) else {
+			return;
+		};
+		let name = format!("f{}", free_slot(&self.curves.borrow()));
+		let edit = Edit::Graphs {
+			pane: self.pane,
+			edit: GraphsEdit::SetFunction { name, expr },
+		};
+		if tab.transaction(edit.label(), vec![edit], Some(self.pane), true) {
+			self.reload();
+			// An open entry line goes on to the next free name.
+			if self.entry_shown() {
+				self.show_entry(true, false);
+			}
 		}
 	}
 

@@ -270,6 +270,31 @@ impl Shape {
 		self.project(p).map_or(f64::INFINITY, |(_, q)| p.dist(q))
 	}
 
+	/// Whether the whole shape lies in the box from its lowest corner `lo` to its highest `hi`.
+	pub fn within(&self, lo: Pt, hi: Pt) -> bool {
+		let inside = |p: Pt| (lo.x..=hi.x).contains(&p.x) && (lo.y..=hi.y).contains(&p.y);
+		match self {
+			Shape::Point(p) => inside(*p),
+			Shape::Line(..) | Shape::Ray(..) => false,
+			Shape::Segment(a, b) | Shape::Vector(a, b) => inside(*a) && inside(*b),
+			Shape::Circle { centre, radius } => {
+				let r = Pt::new(*radius, *radius);
+				inside(*centre - r) && inside(*centre + r)
+			}
+			Shape::Arc {
+				centre,
+				radius,
+				start,
+				sweep,
+			} => (0..=32).all(|i| {
+				let a = start + sweep * f64::from(i) / 32.0;
+				inside(*centre + Pt::new(a.cos(), a.sin()) * *radius)
+			}),
+			Shape::Polygon(v) => v.iter().all(|p| inside(*p)),
+			Shape::Curve(v) => v.iter().flatten().all(|p| inside(*p)),
+		}
+	}
+
 	/// Whether `p` is inside a polygon or circle (for selecting a filled shape).
 	pub fn contains(&self, p: Pt) -> bool {
 		match self {

@@ -37,6 +37,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	),
 	("editor_geometry_views", on_graphs::editor_geometry_views),
 	("editor_geometry_redefine", objects::editor_geometry_redefine),
+	("editor_geometry_mathdraw", objects::editor_geometry_mathdraw),
+	("editor_graphs_mathdraw", objects::editor_graphs_mathdraw),
 ];
 
 const PAGE: PaneId = PaneId {

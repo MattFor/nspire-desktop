@@ -65,10 +65,160 @@ pub fn editor_geometry_redefine(c: &Ctx) -> Result<(), String> {
 		.emit_clicked();
 	conditions("")?;
 	c.wait("the segment again", || one("seg_pp").is_some_and(|s| s.shown))?;
+
+	// A box around the segment and its points takes them, not the point beside it; they move and go together.
+	pick("point");
+	click(c, &v, 60.0, 50.0)?;
+	pick("select-region");
+	click(c, &v, 38.0, 53.0)?;
+	click(c, &v, 48.0, 47.0)?;
+	c.h.shot("geometry-region.png")?;
+	v.drag_page((40.0, 50.0), (41.0, 52.0));
+	let segment = one("seg_pp").ok_or("the segment")?;
+	let ends: Vec<[f64; 2]> = figure(&t.doc.borrow())?
+		.objects
+		.iter()
+		.filter(|o| segment.parents.contains(&o.id))
+		.filter_map(|o| o.at)
+		.collect();
+	check(
+		ends.len() == 2 && ends.iter().all(|[_, y]| (y - 52.0).abs() < 0.1),
+		|| format!("{ends:?}"),
+	)?;
+	v.area.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Delete"])?;
+	c.wait("the box's objects gone", || {
+		one("seg_pp").is_none() && figure(&t.doc.borrow()).is_ok_and(|g| free_points(&g) == 1)
+	})?;
 	pick("pointer");
 	Ok(())
 }
 
 fn free_points(g: &Geometry) -> usize {
 	g.objects.iter().filter(|o| o.constructor == "point_").count()
+}
+
+/// MathDraw: strokes become a circle, a line and one square to it; clicks make named points, their midpoint, and a
+/// scribble takes all away.
+pub fn editor_geometry_mathdraw(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "3"])?;
+	c.wait("Geometry", || tab(c).is_ok_and(|t| t.geometry_view().is_some()))?;
+	let t = tab(c)?;
+	let v = t.geometry_view().ok_or("no Geometry view")?;
+	let count =
+		|ctor: &str| figure(&t.doc.borrow()).map_or(0, |g| g.objects.iter().filter(|o| o.constructor == ctor).count());
+	w.activate_with("geometry-menu", "mathdraw");
+
+	// With the mouse, a little out of round.
+	let (x, y) = screen(c, &v, 50.0, 50.0)?;
+	let ring = |i: i32| {
+		let a = f64::from(i) * std::f64::consts::TAU / 16.0;
+		(
+			(f64::from(x) + 62.0 * a.cos()).round(),
+			(f64::from(y) + 58.0 * a.sin()).round(),
+		)
+	};
+	// The page must see each step: GTK joins moves that come while it waits.
+	for i in 0..=16 {
+		let (px, py) = ring(i);
+		c.h.xdotool(&["mousemove", &px.to_string(), &py.to_string()])?;
+		if i == 0 {
+			c.h.xdotool(&["mousedown", "1"])?;
+		}
+		c.h.pump(30);
+	}
+	c.h.xdotool(&["mouseup", "1"])?;
+	c.wait("a circle", || count("circle_p") == 1)?;
+	c.h.shot("geometry-mathdraw.png")?;
+
+	v.draw_page(&[(38.5, 41.0), (45.0, 41.2), (62.0, 41.6)]);
+	v.draw_page(&[(66.0, 41.0), (66.3, 48.0), (66.4, 59.0)]);
+	check(count("line_p") == 2, || format!("{} lines", count("line_p")))?;
+	let directions: Vec<Pt> = {
+		let g = figure(&t.doc.borrow())?;
+		let (f, _) = g.figure();
+		f.shapes()
+			.into_iter()
+			.filter_map(|s| match s? {
+				nspire_geo::Shape::Line(a, b) => (b - a).unit(),
+				_ => None,
+			})
+			.collect()
+	};
+	check(directions[0].dot(directions[1]).abs() < 1e-9, || {
+		format!("the second line is not square to the first: {directions:?}")
+	})?;
+
+	v.click_page(41.0, 57.0);
+	v.click_page(45.0, 57.0);
+	c.wait("names", || {
+		let names = v.mark_texts();
+		["A", "B"].iter().all(|n| names.iter().any(|m| m == n))
+	})?;
+	for x in [41.0, 45.0, 41.0] {
+		v.click_page(x, 57.0);
+	}
+	let middle = figure(&t.doc.borrow())?
+		.objects
+		.into_iter()
+		.find(|o| o.constructor == "midpt_pp")
+		.ok_or("no midpoint")?;
+	check(middle.at.is_some_and(|[x, _]| (x - 43.0).abs() < 1e-6), || {
+		format!("{middle:?}")
+	})?;
+
+	v.draw_page(&[(38.0, 59.0), (68.0, 55.0), (38.0, 51.0), (68.0, 46.0), (38.0, 40.0)]);
+	let left = figure(&t.doc.borrow())?;
+	let points = left.objects.iter().filter(|o| o.class == "point" && o.shown).count();
+	check(points == 0 && count("circle_p") == 0, || {
+		format!("{points} points are left")
+	})?;
+	w.activate_with("geometry-menu", "pointer");
+	Ok(())
+}
+
+/// On a page with graphs a drawn bow is a function; scales that differ keep MathDraw off, in TI's words.
+pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "2"])?;
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	let t = tab(c)?;
+	let g = t.graphs_view().ok_or("no Graphs view")?;
+	// The page's scale is known only when it has its size.
+	let wide = |v: &GeometryView| v.px_of(Pt::new(40.0, 50.0)).0 - v.px_of(Pt::new(35.0, 50.0)).0 > 20.0;
+	c.wait("the page's size", || g.figure().is_some_and(|v| wide(&v)))?;
+	w.activate_with("graphs-menu", "mathdraw");
+	let page = figure(&t.doc.borrow())?;
+	let bow: Vec<(f64, f64)> = (0..=20)
+		.map(|i| f64::from(i) * 0.3 - 1.0)
+		.map(|x| page.to_page([x, 0.52 * (x - 2.0) * (x - 2.0) - 3.0]))
+		.map(|[x, y]| (x, y))
+		.collect();
+	g.figure().ok_or("no figure")?.draw_page(&bow);
+	c.wait("f1", || g.values_at(2.0).iter().any(|(_, _, y)| y.is_some()))?;
+	let at = g.values_at(2.0);
+	check(
+		at.iter().all(|(_, _, y)| y.is_some_and(|y| (y + 3.0).abs() < 0.3)),
+		|| format!("{at:?}"),
+	)?;
+	c.h.shot("graphs-mathdraw.png")?;
+
+	w.activate_with("graphs-menu", "zoom-fit");
+	w.activate_with("graphs-menu", "mathdraw");
+	let (dlg, text) = c.h.dialog("Information", 10)?;
+	check(text.contains("the x and y scales are not identical"), || text.clone())?;
+	crate::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	Ok(())
 }

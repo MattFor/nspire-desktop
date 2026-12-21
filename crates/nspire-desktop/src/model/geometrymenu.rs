@@ -8,7 +8,10 @@ const ACTIONS: Item = Sub(
 	"Actions",
 	&[
 		Insert("Pointer", "pointer"),
-		Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
+		Sub(
+			"Select",
+			&[Insert("Region", "select-region"), Off("Image"), Off("Grid")],
+		),
 		Insert("Hide/Show", "hide-show"),
 		Separator,
 		Insert("Attributes", "attributes"),
@@ -20,7 +23,7 @@ const ACTIONS: Item = Sub(
 		Insert("Redefine", "redefine"),
 		Insert("Insert Slider", "insert-slider"),
 		Separator,
-		Off("MathDraw"),
+		Insert("MathDraw", "mathdraw"),
 	],
 );
 
@@ -161,7 +164,10 @@ const WINDOW_ACTIONS: Item = Sub(
 	"Actions",
 	&[
 		Insert("Pointer", "pointer"),
-		Sub("Select", &[Off("Region"), Off("Image"), Off("Grid")]),
+		Sub(
+			"Select",
+			&[Insert("Region", "select-region"), Off("Image"), Off("Grid")],
+		),
 		Insert("Hide/Show", "hide-show"),
 		Separator,
 		Insert("Attributes", "attributes"),
@@ -174,7 +180,7 @@ const WINDOW_ACTIONS: Item = Sub(
 		Insert("Redefine", "redefine"),
 		Insert("Insert Slider", "insert-slider"),
 		Separator,
-		Off("MathDraw"),
+		Insert("MathDraw", "mathdraw"),
 	],
 );
 

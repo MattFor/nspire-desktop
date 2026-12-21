@@ -8,10 +8,12 @@
 mod conic;
 mod graph;
 mod shape;
+mod stroke;
 
 pub use conic::Line;
 pub use graph::{Graph, crossings};
 pub use shape::{EPS, Pt, Shape, circumcircle, intersect};
+pub use stroke::{Stroke, parabola_of, read_stroke};
 
 use std::f64::consts::TAU;
 
@@ -138,6 +140,8 @@ pub enum Def {
 	AngleBisector(Id, Id, Id),
 	/// The midpoint of a segment.
 	Midpoint(Id),
+	/// The point midway between two points.
+	Middle(Id, Id),
 	/// The mark of the angle at the second point: [`angle_mark`].
 	AngleMark(Id, Id, Id),
 	/// The mark of the directed angle at the second point: [`dir_angle_mark`].
@@ -339,6 +343,7 @@ impl Def {
 			}
 			Def::Perpendicular { to, through } | Def::Parallel { to, through } => vec![(*to, Straight), (*through, P)],
 			Def::PerpBisector(s) | Def::Midpoint(s) => vec![(*s, Seg)],
+			Def::Middle(a, b) => vec![(*a, P), (*b, P)],
 			Def::Polygon(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::Conic5(v) => v.iter().map(|&i| (i, P)).collect(),
 			Def::RegularPolygon { centre, vertex, .. } => vec![(*centre, P), (*vertex, P)],
@@ -371,6 +376,7 @@ impl Def {
 				| Def::PointOn { .. }
 				| Def::Intersection { .. }
 				| Def::Midpoint(_)
+				| Def::Middle(..)
 				| Def::Vertex { .. }
 				| Def::Transfer { .. }
 		)
@@ -1360,6 +1366,7 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			let (a, b, ..) = s.get(*seg)?.as_ref()?.linear()?;
 			Shape::Point((a + b) * 0.5)
 		}
+		Def::Middle(a, b) => Shape::Point((p(*a)? + p(*b)?) * 0.5),
 		Def::AngleMark(a, v, c) => angle_mark(p(*a)?, p(*v)?, p(*c)?)?,
 		Def::DirAngleMark(a, v, c) => dir_angle_mark(p(*a)?, p(*v)?, p(*c)?)?,
 		Def::AngleBisector(a, v, c) => {

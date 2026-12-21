@@ -1234,3 +1234,143 @@ fn graphs_cross_graphs_lines_and_circles() {
 	let Some(Shape::Point(p)) = f.shapes()[i] else { panic!() };
 	assert!(p.dist(Pt::new(1.0, 1.0)) < 1e-6);
 }
+
+/// A closed or open path drawn with a hand that shakes by `wobble`.
+fn drawn(corners: &[Pt], wobble: f64) -> Vec<Pt> {
+	let steps = |w: &[Pt]| {
+		(0..12)
+			.map(|i| w[0] + (w[1] - w[0]) * (f64::from(i) / 12.0))
+			.collect::<Vec<_>>()
+	};
+	let mut out: Vec<Pt> = corners.windows(2).flat_map(steps).collect();
+	out.extend(corners.last());
+	let shake = |(i, q): (usize, Pt)| {
+		let t = i as f64;
+		q + Pt::new((t * 1.7).sin(), (t * 2.3).cos()) * wobble
+	};
+	out.into_iter().enumerate().map(shake).collect()
+}
+
+fn ring(a: f64, b: f64, turn: f64) -> Vec<Pt> {
+	let at = |i: i32| {
+		let t = f64::from(i) * std::f64::consts::TAU / 24.0;
+		Pt::new(a * t.cos(), b * t.sin()).rotate(Pt::new(0.0, 0.0), turn) + Pt::new(5.0, 3.0)
+	};
+	drawn(&(0..=24).map(at).collect::<Vec<_>>(), 0.05)
+}
+
+#[test]
+fn strokes_are_read_as_what_they_look_like() {
+	let p = |x: f64, y: f64| Pt::new(x, y);
+	let line = read_stroke(&drawn(&[p(0.0, 0.0), p(5.0, 2.0)], 0.05));
+	assert!(
+		matches!(line, Some(Stroke::Line(a, b)) if a.dist(p(0.0, 0.0)) < 0.1 && b.dist(p(5.0, 2.0)) < 0.1),
+		"{line:?}"
+	);
+	let circle = read_stroke(&ring(3.0, 2.8, 0.4));
+	assert!(
+		matches!(circle, Some(Stroke::Circle { centre, radius }) if centre.dist(p(5.0, 3.0)) < 0.2 && (radius - 2.9).abs() < 0.15),
+		"{circle:?}"
+	);
+	for turn in [0.0, 0.5, 1.6] {
+		let e = read_stroke(&ring(6.0, 2.5, turn));
+		let along = p(turn.cos(), turn.sin());
+		assert!(
+			matches!(e, Some(Stroke::Ellipse([c, a, b])) if c.dist(p(5.0, 3.0)) < 0.2
+				&& (c.dist(a) - 6.0).abs() < 0.3 && (c.dist(b) - 2.5).abs() < 0.3
+				&& (a - c).unit().is_some_and(|u| u.cross(along).abs() < 0.1)),
+			"{turn}: {e:?}"
+		);
+	}
+	// Begun in the middle of a side as well as at a corner.
+	for corners in [
+		vec![p(0.0, 0.0), p(6.0, 0.0), p(2.0, 5.0), p(0.0, 0.0)],
+		vec![p(3.0, 0.0), p(6.0, 0.0), p(2.0, 5.0), p(0.0, 0.0), p(3.0, 0.0)],
+	] {
+		let t = read_stroke(&drawn(&corners, 0.05));
+		let Some(Stroke::Triangle(found)) = t else {
+			panic!("{t:?}");
+		};
+		for want in [p(0.0, 0.0), p(6.0, 0.0), p(2.0, 5.0)] {
+			assert!(found.iter().any(|q| q.dist(want) < 0.35), "{found:?} without {want:?}");
+		}
+	}
+	let r = read_stroke(&drawn(
+		&[p(0.0, 0.0), p(8.0, 0.0), p(8.0, 3.0), p(0.0, 3.0), p(0.0, 0.0)],
+		0.05,
+	));
+	let Some(Stroke::Rectangle(c)) = r else {
+		panic!("{r:?}");
+	};
+	assert!((c[1] - c[0]).dot(c[2] - c[1]).abs() < 1e-9, "a right corner: {c:?}");
+	for want in [p(0.0, 0.0), p(8.0, 0.0), p(8.0, 3.0), p(0.0, 3.0)] {
+		assert!(c.iter().any(|q| q.dist(want) < 0.35), "{c:?} without {want:?}");
+	}
+	let s = read_stroke(&drawn(
+		&[p(0.0, 0.0), p(4.0, 0.2), p(3.9, 4.0), p(0.0, 4.1), p(0.0, 0.0)],
+		0.05,
+	));
+	assert!(
+		matches!(s, Some(Stroke::Square(c, v)) if c.dist(p(2.0, 2.0)) < 0.2 && (c.dist(v) - 8_f64.sqrt()).abs() < 0.3),
+		"{s:?}"
+	);
+	let zigzag = [p(0.0, 0.0), p(4.0, 0.3), p(0.0, 0.6), p(4.0, 0.9), p(0.0, 1.2)];
+	let e = read_stroke(&drawn(&zigzag, 0.03));
+	assert!(
+		matches!(e, Some(Stroke::Erase(lo, hi)) if lo.dist(p(0.0, 0.0)) < 0.2 && hi.dist(p(4.0, 1.2)) < 0.2),
+		"{e:?}"
+	);
+	let arc: Vec<Pt> = (0..=12)
+		.map(|i| p(3.0, 0.0).rotate(p(0.0, 0.0), f64::from(i) * 0.1))
+		.collect();
+	assert!(matches!(read_stroke(&arc), Some(Stroke::Arc(_))));
+	assert_eq!(read_stroke(&[]), None);
+	assert_eq!(read_stroke(&[p(1.0, 1.0), p(1.0, 1.0)]), None);
+}
+
+#[test]
+fn a_bow_is_a_parabola_and_a_bent_line_is_not() {
+	let f = |x: f64| 0.5 * (x - 2.0) * (x - 2.0) - 3.0;
+	let bow: Vec<Pt> = (0..=20)
+		.map(|i| f64::from(i) * 0.25)
+		.map(|x| Pt::new(x, f(x)))
+		.collect();
+	let [a, b, c] = parabola_of(&bow).expect("a parabola");
+	assert!(
+		(a - 0.5).abs() < 0.02 && (b + 2.0).abs() < 0.08 && (c + 1.0).abs() < 0.08,
+		"{a} {b} {c}"
+	);
+	let back: Vec<Pt> = bow.iter().rev().copied().collect();
+	assert!(parabola_of(&back).is_some());
+	let bent: Vec<Pt> = (0..=20)
+		.map(|i| f64::from(i) * 0.25 + 4.0)
+		.map(|x| Pt::new(x, f(x)))
+		.collect();
+	assert_eq!(parabola_of(&bent), None);
+	assert_eq!(parabola_of(&ring(3.0, 3.0, 0.0)), None);
+}
+
+#[test]
+fn a_shape_is_in_a_box_when_all_of_it_is() {
+	let p = |x: f64, y: f64| Pt::new(x, y);
+	let (lo, hi) = (p(0.0, 0.0), p(4.0, 4.0));
+	let circle = |radius: f64| Shape::Circle {
+		centre: p(2.0, 2.0),
+		radius,
+	};
+	assert!(circle(2.0).within(lo, hi) && !circle(2.1).within(lo, hi));
+	assert!(Shape::Segment(p(1.0, 1.0), p(4.0, 0.0)).within(lo, hi));
+	assert!(!Shape::Segment(p(1.0, 1.0), p(5.0, 0.0)).within(lo, hi));
+	assert!(
+		!Shape::Line(p(1.0, 1.0), p(2.0, 2.0)).within(lo, hi),
+		"a line has no end"
+	);
+	// Half a circle that bulges out of the box between its ends.
+	let arc = Shape::Arc {
+		centre: p(3.0, 2.0),
+		radius: 1.5,
+		start: -std::f64::consts::FRAC_PI_2,
+		sweep: std::f64::consts::PI,
+	};
+	assert!(!arc.within(lo, hi));
+}

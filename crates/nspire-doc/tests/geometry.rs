@@ -125,6 +125,26 @@ fn a_point_is_redefined_onto_an_object_and_onto_a_point() {
 	assert_eq!(find(&doc, "seg_pp")[0].parents, [p, q]);
 }
 
+/// The midpoint of two points follows both.
+#[test]
+fn a_midpoint_of_two_points_is_tis_form() {
+	let (mut doc, [a, b, ..]) = triangle();
+	edit(
+		&mut doc,
+		GeometryEdit::Add {
+			kind: Construct::MidpointOfTwo,
+			parents: vec![a, b],
+		},
+	);
+	let middle = page(&doc).objects.into_iter().find(|o| o.constructor == "midpt_pp");
+	let middle = middle.expect("a midpoint");
+	assert_eq!((middle.class.as_str(), middle.parents), ("point", vec![a, b]));
+	let half = |doc: &Document| (point_at(doc, a) + point_at(doc, b)) * 0.5;
+	assert!(point_at(&doc, middle.id).dist(half(&doc)) < 1e-9);
+	edit(&mut doc, GeometryEdit::Move(vec![(a, [40.0, 41.0])]));
+	assert!(point_at(&doc, middle.id).dist(half(&doc)) < 1e-9);
+}
+
 /// Actions ▸ Set Conditions: an object shows while its condition holds and takes its colours from numbers, both
 /// with the problem's variables.
 #[test]

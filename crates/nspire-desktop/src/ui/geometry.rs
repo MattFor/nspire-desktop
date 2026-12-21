@@ -21,6 +21,8 @@ use nspire_geo::{Conic, Figure, Id, Pt, Shape, hyperbola_pieces, parabola_pieces
 
 use super::editor::{DocTab, WeakTab};
 
+mod mathdraw;
+
 /// Widget pixels per page unit: one handheld pixel is 16/159 of a unit, and the page is laid out at 150 %. A
 /// narrow pane shows less of the page, as TI's does.
 const K: f64 = 1.5 * 159.0 / 16.0;
@@ -42,6 +44,10 @@ pub enum Tool {
 	Conditions,
 	/// Actions ▸ Redefine: a point, then the object, the point or the place it goes to.
 	Redefine,
+	/// Actions ▸ MathDraw: clicks and strokes that make what they look like.
+	MathDraw,
+	/// Actions ▸ Select ▸ Region: two opposite corners of a box, whose objects it selects.
+	Region,
 	/// Trace ▸ Geometry Trace: a click on a point traces it; dragging it leaves a copy at each step (not saved).
 	Trace,
 	/// Actions ▸ Text: a click, then the typed text and Return.
@@ -242,9 +248,14 @@ pub struct Inner {
 	tool: Cell<Tool>,
 	/// The points a tool has taken so far (TI ids).
 	taken: RefCell<Vec<u32>>,
-	selected: Cell<Option<u32>>,
+	/// The selected objects (TI ids), in the order they were taken.
+	selected: RefCell<Vec<u32>>,
 	pointer: Cell<Option<(f64, f64)>>,
 	drag: RefCell<Option<Drag>>,
+	/// What MathDraw's pointer drew since the button went down, in widget pixels.
+	stroke: RefCell<Vec<(f64, f64)>>,
+	/// Makes a function of a parabola drawn on a page with graphs.
+	on_function: RefCell<Option<OnFunction>>,
 	/// The point placed last, which a typed name labels.
 	placed: Cell<Option<u32>>,
 	/// Rotation's angle or Dilation's factor being typed, and where.
@@ -267,6 +278,8 @@ pub struct Inner {
 
 /// What a layer asks its Graphs page: the window it shows now, and whether its own tool is the pointer.
 type Host = Box<dyn Fn() -> Option<(nspire_plot::Window, bool)>>;
+/// Takes the body of a function of x.
+type OnFunction = Box<dyn Fn(&str)>;
 
 impl std::ops::Deref for GeometryView {
 	type Target = Inner;
@@ -532,9 +545,11 @@ impl GeometryView {
 			ti: RefCell::new(Vec::new()),
 			tool: Cell::new(Tool::Pointer),
 			taken: RefCell::new(Vec::new()),
-			selected: Cell::new(None),
+			selected: RefCell::default(),
 			pointer: Cell::new(None),
 			drag: RefCell::new(None),
+			stroke: RefCell::default(),
+			on_function: RefCell::default(),
 			placed: Cell::new(None),
 			typing: RefCell::new(None),
 			naming: RefCell::new(None),
@@ -599,9 +614,7 @@ impl GeometryView {
 			.collect();
 		*self.of_graphs.borrow_mut() = page.as_ref().map(Geometry::of_graphs).unwrap_or_default();
 		*self.page.borrow_mut() = page;
-		if self.selected.get().is_some_and(|s| self.fig_id(s).is_none()) {
-			self.selected.set(None);
-		}
+		self.selected.borrow_mut().retain(|&s| self.fig_id(s).is_some());
 		self.place_marks();
 		self.area.queue_draw();
 	}
@@ -783,7 +796,7 @@ impl GeometryView {
 					continue;
 				}
 				let colour = colour_of(o.colour, &fg);
-				let selected = self.selected.get() == Some(o.id);
+				let selected = self.selected.borrow().contains(&o.id);
 				let alpha = if o.shown { 1.0 } else { 0.35 };
 				// An angle's mark keeps its line: its `apst` is no line style.
 				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
@@ -877,6 +890,20 @@ impl GeometryView {
 					}
 				}
 			}
+		}
+		if let (Tool::Region, &[(x, y)], Some((px, py))) =
+			(self.tool.get(), self.stroke.borrow().as_slice(), self.pointer.get())
+		{
+			set(&fg, 0.6);
+			cr.set_line_width(hh);
+			cr.rectangle(x.min(px), y.min(py), (px - x).abs(), (py - y).abs());
+			let _ = cr.stroke();
+		} else if let [first, rest @ ..] = self.stroke.borrow().as_slice() {
+			set(&fg, 0.6);
+			cr.set_line_width(hh);
+			cr.move_to(first.0, first.1);
+			rest.iter().for_each(|q| cr.line_to(q.0, q.1));
+			let _ = cr.stroke();
 		}
 		// The points a tool has taken, and a rubber band to the pointer.
 		if let (Some(&last), Some((px, py))) = (self.taken.borrow().last(), self.pointer.get())
@@ -1237,7 +1264,34 @@ impl GeometryView {
 	fn click(&self, x: f64, y: f64) {
 		let tool = self.tool.get();
 		if tool == Tool::Pointer {
-			self.selected.set(self.hit(x, y, false));
+			// Each object clicked joins the selection; a click beside all of them ends it.
+			let mut selected = self.selected.borrow_mut();
+			match self.hit(x, y, false) {
+				Some(id) => {
+					selected.retain(|&s| s != id);
+					selected.push(id);
+				}
+				None => selected.clear(),
+			}
+			drop(selected);
+			self.area.queue_draw();
+			return;
+		}
+		if tool == Tool::Region {
+			let corner = self.stroke.borrow_mut().pop();
+			match corner {
+				Some((x0, y0)) => {
+					self.select_region(self.page_at(x0, y0), self.page_at(x, y));
+					self.set_tool(Tool::Pointer);
+				}
+				None => self.stroke.borrow_mut().push((x, y)),
+			}
+			self.area.queue_draw();
+			return;
+		}
+		if tool == Tool::MathDraw {
+			self.stroke.borrow_mut().clear();
+			self.draw_click(x, y);
 			self.area.queue_draw();
 			return;
 		}
@@ -1476,7 +1530,8 @@ impl GeometryView {
 		// A step that takes a line, a segment or a circle: a click elsewhere does nothing.
 		let want = steps.get(self.taken.borrow().len()).copied();
 		if let Some(want) = want.filter(|w| *w != Takes::Point) {
-			if let Some(id) = self.hit_fitting(x, y, want) {
+			let point = (tool == Tool::Midpoint).then(|| self.hit(x, y, true)).flatten();
+			if let Some(id) = point.or_else(|| self.hit_fitting(x, y, want)) {
 				self.take(id);
 			}
 			self.area.queue_draw();
@@ -1504,20 +1559,7 @@ impl GeometryView {
 			let on = self
 				.hit_fitting(x, y, Takes::Path)
 				.filter(|id| matches!(self.class(*id).as_deref(), Some("line" | "graph" | "axis")));
-			let edit = match on {
-				Some(on) => GeometryEdit::AddPointOn { on, at: [at.x, at.y] },
-				None => GeometryEdit::AddPoint { at: [at.x, at.y] },
-			};
-			let id = self.apply("Point", edit)?;
-			// The new point is the last point object; its label follows it.
-			self.page
-				.borrow()
-				.as_ref()?
-				.objects
-				.iter()
-				.rev()
-				.find(|o| o.class == "point" && o.id <= id)
-				.map(|o| o.id)
+			self.add_point(on, at)
 		});
 		let Some(point) = point else { return };
 		self.placed.set(Some(point));
@@ -1528,10 +1570,45 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
-	/// What the tool takes, `first` the object it took first: Length of a point takes a second point.
+	/// Selects what lies in the box between two opposite corners.
+	fn select_region(&self, a: Pt, b: Pt) {
+		let (lo, hi) = (Pt::new(a.x.min(b.x), a.y.min(b.y)), Pt::new(a.x.max(b.x), a.y.max(b.y)));
+		let shapes = self.figure.borrow().shapes();
+		let inside: Vec<u32> = self
+			.ti
+			.borrow()
+			.iter()
+			.zip(shapes)
+			.filter(|(t, s)| self.drawn(**t) && s.as_ref().is_some_and(|s| s.within(lo, hi)))
+			.map(|(t, _)| *t)
+			.collect();
+		*self.selected.borrow_mut() = inside;
+	}
+
+	/// A new point at `at`, free or on object `on`.
+	fn add_point(&self, on: Option<u32>, at: Pt) -> Option<u32> {
+		let edit = match on {
+			Some(on) => GeometryEdit::AddPointOn { on, at: [at.x, at.y] },
+			None => GeometryEdit::AddPoint { at: [at.x, at.y] },
+		};
+		let id = self.apply("Point", edit)?;
+		// The new point is the last point object; its label follows it.
+		self.page
+			.borrow()
+			.as_ref()?
+			.objects
+			.iter()
+			.rev()
+			.find(|o| o.class == "point" && o.id <= id)
+			.map(|o| o.id)
+	}
+
+	/// What the tool takes, `first` the object it took first: Length and Midpoint of a point take a second point.
 	fn steps(&self, first: Option<u32>) -> &'static [Takes] {
 		let tool = self.tool.get();
-		if tool == Tool::Length && first.is_some_and(|id| self.class(id).as_deref() == Some("point")) {
+		if matches!(tool, Tool::Length | Tool::Midpoint)
+			&& first.is_some_and(|id| self.class(id).as_deref() == Some("point"))
+		{
 			return &[Takes::Point, Takes::Point];
 		}
 		tool.takes()
@@ -1561,9 +1638,12 @@ impl GeometryView {
 		if taken.len() < steps.len() {
 			return;
 		}
-		if let Some(kind) = tool.build() {
+		if let Some(mut kind) = tool.build() {
 			let mut parents = std::mem::take(&mut *taken);
 			drop(taken);
+			if tool == Tool::Midpoint && parents.len() == 2 {
+				kind = Construct::MidpointOfTwo;
+			}
 			if kind == Construct::Compass {
 				parents.reverse();
 			}
@@ -1637,6 +1717,9 @@ impl GeometryView {
 	/// Start a drag at widget pixel `(x, y)`: on a point or object with the pointer, the free points it rests on.
 	fn drag_begin(&self, x: f64, y: f64) {
 		self.input.grab_focus();
+		if self.tool.get() == Tool::MathDraw {
+			*self.stroke.borrow_mut() = vec![(x, y)];
+		}
 		if !matches!(self.tool.get(), Tool::Pointer | Tool::Trace) {
 			return;
 		}
@@ -1656,11 +1739,21 @@ impl GeometryView {
 		let shapes = fig.shapes();
 		let ids = self.ti.borrow();
 		let Some(id) = self.fig_id(ti) else { return };
+		// A selected object takes the whole selection along.
+		let mut together: Vec<Id> = self.selected.borrow().iter().filter_map(|&s| self.fig_id(s)).collect();
+		if !together.contains(&id) {
+			together = vec![id];
+		}
 		// A point on an object moves along it; anything else moves its free points.
-		let movers = match fig.get(id) {
-			Some(nspire_geo::Def::PointOn { .. }) => vec![id],
-			_ => fig.free_points(id),
-		};
+		let mut movers: Vec<Id> = together
+			.into_iter()
+			.flat_map(|id| match fig.get(id) {
+				Some(nspire_geo::Def::PointOn { .. }) => vec![id],
+				_ => fig.free_points(id),
+			})
+			.collect();
+		movers.sort_unstable();
+		movers.dedup();
 		let points = movers
 			.into_iter()
 			// The axes' origin is a point of the figure, not of the page.
@@ -1679,6 +1772,11 @@ impl GeometryView {
 	}
 
 	fn drag_update(&self, x: f64, y: f64) {
+		if self.tool.get() == Tool::MathDraw {
+			self.stroke.borrow_mut().push((x, y));
+			self.area.queue_draw();
+			return;
+		}
 		let now = self.page_at(x, y);
 		let mut drag = self.drag.borrow_mut();
 		let Some(d) = drag.as_mut() else { return };
@@ -1767,7 +1865,7 @@ impl GeometryView {
 				return;
 			};
 			if !v.takes_press(x, y) {
-				if v.selected.take().is_some() {
+				if !v.selected.take().is_empty() {
 					v.area.queue_draw();
 				}
 				g.set_state(gtk::EventSequenceState::Denied);
@@ -1778,10 +1876,14 @@ impl GeometryView {
 		});
 		let weak = Rc::downgrade(&self.0);
 		drag.connect_drag_update(move |g, dx, dy| {
-			if let (Some(v), Some((x, y))) = (weak.upgrade(), g.start_point())
+			if let (Some(v), Some((x, y))) = (weak.upgrade().map(GeometryView), g.start_point())
 				&& dx.hypot(dy) >= 3.0
 			{
-				GeometryView(v).drag_update(x + dx, y + dy);
+				// A box drawn in one drag starts where the button went down.
+				if v.tool.get() == Tool::Region && v.stroke.borrow().is_empty() {
+					v.click(x, y);
+				}
+				v.drag_update(x + dx, y + dy);
 			}
 		});
 		let weak = Rc::downgrade(&self.0);
@@ -1796,7 +1898,11 @@ impl GeometryView {
 				return;
 			}
 			let moved = v.drag.borrow().as_ref().is_some_and(|d| d.moved);
-			if moved {
+			if v.stroke.borrow().len() > 1 {
+				v.commit_name();
+				v.draw_stroke();
+				v.area.queue_draw();
+			} else if moved {
 				v.drag_end();
 			} else {
 				v.drag.borrow_mut().take();
@@ -1810,7 +1916,7 @@ impl GeometryView {
 		motion.connect_motion(move |_, x, y| {
 			if let Some(v) = weak.upgrade() {
 				v.pointer.set(Some((x, y)));
-				if !v.taken.borrow().is_empty() {
+				if !v.taken.borrow().is_empty() || !v.stroke.borrow().is_empty() {
 					v.area.queue_draw();
 				}
 				if v.tool.get() == Tool::RegularPolygon && v.taken.borrow().len() == 2 {
@@ -1827,7 +1933,7 @@ impl GeometryView {
 		// A layer with nothing to do leaves the page its keys.
 		if self.host.is_some()
 			&& self.tool.get() == Tool::Pointer
-			&& self.selected.get().is_none()
+			&& self.selected.borrow().is_empty()
 			&& self.naming.borrow().is_none()
 		{
 			return glib::Propagation::Proceed;
@@ -1882,14 +1988,15 @@ impl GeometryView {
 					g.end_tool();
 				}
 				if self.host.is_some() {
-					self.selected.set(None);
+					self.selected.borrow_mut().clear();
 					// The page's own tool ends too.
 					return glib::Propagation::Proceed;
 				}
 			}
 			gdk::Key::Delete | gdk::Key::BackSpace => {
-				if let Some(id) = self.selected.take() {
-					self.apply("Delete", GeometryEdit::Delete(vec![id]));
+				let ids = self.selected.take();
+				if !ids.is_empty() {
+					self.apply("Delete", GeometryEdit::Delete(ids));
 				}
 			}
 			_ => return glib::Propagation::Proceed,
@@ -1990,6 +2097,7 @@ impl GeometryView {
 		self.commit_name();
 		self.tool.set(tool);
 		self.taken.borrow_mut().clear();
+		self.stroke.borrow_mut().clear();
 		self.typing.borrow_mut().take();
 		let cursor = Some(if tool == Tool::Pointer { "default" } else { "crosshair" });
 		self.pointed.set_cursor_from_name(cursor);
@@ -2152,6 +2260,16 @@ impl GeometryView {
 			"measurement-transfer" => Tool::Transfer,
 			"calculate" => Tool::Calculate,
 			"redefine" => Tool::Redefine,
+			"select-region" => Tool::Region,
+			"mathdraw" => {
+				if let Some(why) = self.no_mathdraw() {
+					if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+						glib::spawn_future_local(async move { super::dialogs::info(&w.win, why).await });
+					}
+					return;
+				}
+				Tool::MathDraw
+			}
 			"set-conditions" => Tool::Conditions,
 			_ => return,
 		};
@@ -2174,9 +2292,22 @@ impl GeometryView {
 		self.drag_end();
 	}
 
-	/// For tests: the selected object.
+	/// For tests: a stroke with MathDraw through page points.
+	pub fn draw_page(&self, points: &[(f64, f64)]) {
+		self.stroke
+			.borrow_mut()
+			.extend(points.iter().map(|&(x, y)| self.px_of(Pt::new(x, y))));
+		self.draw_stroke();
+	}
+
+	/// What a parabola drawn with MathDraw on a page with graphs is given to.
+	pub fn connect_function(&self, f: impl Fn(&str) + 'static) {
+		*self.on_function.borrow_mut() = Some(Box::new(f));
+	}
+
+	/// For tests: the object selected last.
 	pub fn selected(&self) -> Option<u32> {
-		self.selected.get()
+		self.selected.borrow().last().copied()
 	}
 
 	/// For tests: the copies Geometry Trace has left.
