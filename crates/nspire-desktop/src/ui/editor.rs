@@ -11,7 +11,7 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use nspire_doc::apps::{App, AppKind, NewApp};
-use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageSize, PaneId, ProblemClip};
+use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, PageRef, PageSize, PaneId, ProblemClip};
 
 use super::window::{WeakWindow, Window};
 use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python};
@@ -38,6 +38,9 @@ pub fn app_name(kind: &AppKind) -> &'static str {
 		AppKind::Unknown(_) => "Unknown",
 	}
 }
+
+/// An application of a page with the table a Lists page shows of a graph.
+type PageApp = (PaneId, Result<App, String>, Option<nspire_doc::apps::FunctionTable>);
 
 /// One application on the current page.
 #[derive(Clone)]
@@ -160,6 +163,10 @@ pub struct TabInner {
 	pub(super) thumbs: RefCell<HashMap<Stamp, gtk::gdk::Paintable>>,
 	/// The Page Sorter's rows of this document, in order.
 	rows: RefCell<Vec<SorterRow>>,
+	/// The page the Page Sorter scrolled to last.
+	sorter_at: Cell<Option<PageId>>,
+	/// The Page Sorter's pictures are being drawn.
+	drawing: Cell<bool>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
 	cas: RefCell<HashMap<usize, CasWorker>>,
@@ -282,6 +289,8 @@ impl DocTab {
 			thumbs: RefCell::default(),
 			stamps: RefCell::default(),
 			rows: RefCell::default(),
+			sorter_at: Cell::default(),
+			drawing: Cell::default(),
 			frames: RefCell::new(Vec::new()),
 			views: RefCell::new(Vec::new()),
 			cas: RefCell::new(HashMap::new()),
@@ -860,6 +869,13 @@ impl DocTab {
 				}
 				Change::Variables { problem, .. } => {
 					variables = true;
+					// Graphs and plots draw the variables.
+					if let Ok(p) = self.doc.borrow().problem(*problem) {
+						for g in p.pages().filter(|g| draws_itself(g)) {
+							self.stamps.borrow_mut().remove(&g.id());
+							others |= g.id() != page;
+						}
+					}
 					self.vars_changed.set(true);
 					if !cas_sync {
 						self.cas.borrow_mut().remove(problem);
@@ -934,6 +950,58 @@ impl DocTab {
 		(model::step(&d, p, -1).is_some(), model::step(&d, p, 1).is_some())
 	}
 
+	/// The applications of `page` with the table each one shows, and the page's layout.
+	fn apps_of(&self, page: PageId) -> (Vec<PageApp>, Layout) {
+		let doc = self.doc.borrow();
+		match doc.problem(page.problem).and_then(|p| p.page(page.page)) {
+			Ok(pg) => (
+				pg.panes()
+					.map(|p| {
+						let table = nspire_doc::apps::function_table(p.element());
+						(p.id(), p.app().map_err(|e| e.to_string()), table)
+					})
+					.collect::<Vec<_>>(),
+				pg.layout(),
+			),
+			Err(_) => (Vec::new(), Layout::SINGLE),
+		}
+	}
+
+	/// The view of application `id`.
+	fn view_of(&self, id: PaneId, app: Result<App, String>, table: Option<nspire_doc::apps::FunctionTable>) -> View {
+		match app {
+			Ok(App::Calculator(c)) => View::Calc(calc::CalcView::new(self, id, &c)),
+			Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
+			Ok(App::PythonEditor(p)) => View::Python(python::EditorView::new(self, id, &p)),
+			Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
+			// Mode 0 is TI's Plane Geometry view with the analytic window shown (run 11).
+			Ok(App::Graphs(g)) if matches!(g.mode.as_deref(), Some("2" | "0")) => {
+				View::Geometry(geometry::GeometryView::new(self, id))
+			}
+			Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
+			Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s, table)),
+			Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
+			Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
+			Ok(App::Question(q)) => View::Question(super::question::QuestionView::new(self, id, &q)),
+			Ok(App::Vernier(v)) => {
+				let world = self
+					.doc
+					.borrow()
+					.problem(id.problem)
+					.map(|p| nspire_doc::apps::data_world(p.element()));
+				View::DataQuest(super::dataquest::DataQuestView::new(
+					self,
+					id,
+					&v,
+					world.unwrap_or_default(),
+				))
+			}
+			Ok(App::Lua(s)) => View::Lua(super::luaview::LuaView::new(self, &s, id)),
+			Ok(_) => View::Other(self.read_only_view(id)),
+			Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
+		}
+	}
+
 	/// Rebuild the current page's views. What they have not stored yet is lost: page and layout edits flush first.
 	pub fn render(&self) {
 		let page = self.page.get();
@@ -949,21 +1017,7 @@ impl DocTab {
 			self.content.remove(&c);
 		}
 		drop(old);
-		let (apps, layout) = {
-			let doc = self.doc.borrow();
-			match doc.problem(page.problem).and_then(|p| p.page(page.page)) {
-				Ok(pg) => (
-					pg.panes()
-						.map(|p| {
-							let table = nspire_doc::apps::function_table(p.element());
-							(p.id(), p.app().map_err(|e| e.to_string()), table)
-						})
-						.collect::<Vec<_>>(),
-					pg.layout(),
-				),
-				Err(_) => (Vec::new(), Layout::SINGLE),
-			}
-		};
+		let (apps, layout) = self.apps_of(page);
 		let n = apps.len();
 		// A stored layout with free panes (reopened, undone, after a delete) shows them as a pending one does.
 		let free = self.pending.get().or((n > 0).then_some(layout));
@@ -986,37 +1040,7 @@ impl DocTab {
 		let mut views = Vec::new();
 		let mut frames = Vec::new();
 		for (i, (id, app, table)) in apps.into_iter().enumerate() {
-			let view = match app {
-				Ok(App::Calculator(c)) => View::Calc(calc::CalcView::new(self, id, &c)),
-				Ok(App::Notes(n)) => View::Notes(notes::NotesView::new(self, id, &n)),
-				Ok(App::PythonEditor(p)) => View::Python(python::EditorView::new(self, id, &p)),
-				Ok(App::PythonShell(_)) => View::Shell(python::ShellView::new(self, id)),
-				// Mode 0 is TI's Plane Geometry view with the analytic window shown (run 11).
-				Ok(App::Graphs(g)) if matches!(g.mode.as_deref(), Some("2" | "0")) => {
-					View::Geometry(geometry::GeometryView::new(self, id))
-				}
-				Ok(App::Graphs(_)) => View::Graphs(graphs::GraphsView::new(self, id)),
-				Ok(App::Lists(s)) => View::Lists(lists::ListsView::new(self, id, &s, table)),
-				Ok(App::Program(p)) => View::Program(program::ProgramView::new(self, id, &p)),
-				Ok(App::DataStats(_)) => View::DataStats(datastats::DataStatsView::new(self, id)),
-				Ok(App::Question(q)) => View::Question(super::question::QuestionView::new(self, id, &q)),
-				Ok(App::Vernier(v)) => {
-					let world = self
-						.doc
-						.borrow()
-						.problem(id.problem)
-						.map(|p| nspire_doc::apps::data_world(p.element()));
-					View::DataQuest(super::dataquest::DataQuestView::new(
-						self,
-						id,
-						&v,
-						world.unwrap_or_default(),
-					))
-				}
-				Ok(App::Lua(s)) => View::Lua(super::luaview::LuaView::new(self, &s, id)),
-				Ok(_) => View::Other(self.read_only_view(id)),
-				Err(e) => View::Other(read_only_label(&format!("This application could not be read.\n{e}"))),
-			};
+			let view = self.view_of(id, app, table);
 			let w = view.widget();
 			w.set_hexpand(true);
 			w.set_vexpand(true);
@@ -1743,8 +1767,13 @@ impl DocTab {
 			return *s;
 		}
 		let mut h = std::hash::DefaultHasher::new();
-		if let Ok(p) = self.doc.borrow().problem(id.problem).and_then(|p| p.page(id.page)) {
+		let doc = self.doc.borrow();
+		if let Ok(p) = doc.problem(id.problem).and_then(|p| p.page(id.page)) {
 			p.element().hash(&mut h);
+			if draws_itself(&p) {
+				let symbols = doc.problem(id.problem).ok().and_then(|p| p.element().child("sym"));
+				symbols.hash(&mut h);
+			}
 			for pane in p.panes().filter(|p| p.kind() == AppKind::PythonEditor) {
 				if let Ok(App::PythonEditor(e)) = pane.app() {
 					e.source.hash(&mut h);
@@ -1791,7 +1820,7 @@ impl DocTab {
 				};
 				let row = old
 					.remove(&key)
-					.unwrap_or_else(|| self.page_row(key, id, page.layout(), &mut saved));
+					.unwrap_or_else(|| self.page_row(key, &page, &mut saved));
 				let kinds: Vec<&str> = page.panes().map(|p| app_name(&p.kind())).collect();
 				let text = format!("{}  {}", model::page_label(id), kinds.join(", "));
 				if row.label.label() != text {
@@ -1825,6 +1854,71 @@ impl DocTab {
 		}
 		list.select_row(current.as_ref());
 		*self.rows.borrow_mut() = rows;
+		self.draw_sorter(list);
+	}
+
+	/// Once the rows have their places: bring the current page into sight after a page change, and draw the graph
+	/// and data pages in sight, one each frame.
+	pub fn draw_sorter(&self, list: &gtk::ListBox) {
+		if self.drawing.replace(true) {
+			return;
+		}
+		let weak = self.downgrade();
+		let laid_out = Cell::new(false);
+		list.add_tick_callback(move |list, _| {
+			let Some(t) = weak.upgrade() else {
+				return glib::ControlFlow::Break;
+			};
+			// The first frame lays new rows out.
+			if !laid_out.replace(true) {
+				return glib::ControlFlow::Continue;
+			}
+			if t.sorter_at.replace(Some(t.page.get())) != Some(t.page.get())
+				&& let (Some(r), Some(a)) = (list.selected_row(), list.adjustment())
+				&& let Some(b) = r.compute_bounds(list)
+			{
+				a.clamp_page(b.y().into(), (b.y() + b.height()).into());
+			}
+			if t.draw_row(list) {
+				return glib::ControlFlow::Continue;
+			}
+			t.drawing.set(false);
+			glib::ControlFlow::Break
+		});
+	}
+
+	/// Put the page's own views into the first row in sight that waits for them.
+	fn draw_row(&self, list: &gtk::ListBox) -> bool {
+		let Some(a) = list.adjustment() else { return false };
+		let sight = a.value()..a.value() + a.page_size();
+		let next = self.rows.borrow().iter().find_map(|r| {
+			let b = r.row.compute_bounds(list).filter(|b| r.waits && b.height() > 0.0)?;
+			let (top, end) = (f64::from(b.y()), f64::from(b.y() + b.height()));
+			(top < sight.end && end > sight.start).then(|| r.row.clone())
+		});
+		let Some((row, page)) = next.and_then(|r| Some((r.clone(), row_page(r.upcast_ref())?))) else {
+			return false;
+		};
+		let (apps, layout) = self.apps_of(page);
+		let holder = super::panes::Panes::new(layout, false);
+		let total = apps.len();
+		let mut views: Vec<View> = Vec::new();
+		for (i, (id, app, table)) in apps.into_iter().enumerate() {
+			let view = self.view_of(id, app, table);
+			let frame = gtk::Frame::builder()
+				.child(&view.widget())
+				.hexpand(true)
+				.vexpand(true)
+				.build();
+			holder.attach(&frame, model::layout_cell(layout.code, total, i));
+			views.push(view);
+		}
+		if let Some(r) = self.rows.borrow_mut().iter_mut().find(|r| r.row == row) {
+			r.waits = false;
+			r.zoom.set_child(Some(&holder));
+			r.views = views;
+		}
+		true
 	}
 
 	/// The Page Sorter row of a problem: its name, which Rename turns into an entry.
@@ -1888,21 +1982,23 @@ impl DocTab {
 				],
 			);
 		}
-		SorterRow { key, row, label: head }
+		SorterRow {
+			key,
+			row,
+			label: head,
+			zoom: super::zoom::Zoom::default(),
+			waits: false,
+			views: Vec::new(),
+		}
 	}
 
-	/// The Page Sorter row of page `id`: its number and applications over its picture.
-	fn page_row(
-		&self,
-		key: RowKey,
-		id: PageId,
-		layout: Layout,
-		stored: &mut Option<Option<nspire_tns::Document>>,
-	) -> SorterRow {
+	/// The Page Sorter row of `page`: its number and applications over its picture.
+	fn page_row(&self, key: RowKey, page: &PageRef, stored: &mut Option<Option<nspire_tns::Document>>) -> SorterRow {
 		let label = gtk::Label::builder().xalign(0.0).margin_start(16).build();
 		let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
 		b.append(&label);
-		b.append(&self.thumbnail(&key, id, layout, stored));
+		let (picture, zoom) = self.thumbnail(&key, page.id(), page.layout(), stored);
+		b.append(&picture);
 		let row = gtk::ListBoxRow::builder().child(&b).build();
 		if !self.is_read_only() {
 			let drag = gtk::DragSource::new();
@@ -1927,7 +2023,14 @@ impl DocTab {
 				&[("Delete", "win.delete-page")],
 			],
 		);
-		SorterRow { key, row, label }
+		SorterRow {
+			waits: matches!(key, RowKey::Page { picture: false, .. }) && draws_itself(page),
+			key,
+			row,
+			label,
+			zoom,
+			views: Vec::new(),
+		}
 	}
 
 	/// The Page Sorter's picture of page `id`: the page itself when it is the one shown, else the page as it was
@@ -1938,7 +2041,7 @@ impl DocTab {
 		id: PageId,
 		layout: Layout,
 		stored: &mut Option<Option<nspire_tns::Document>>,
-	) -> gtk::Widget {
+	) -> (gtk::Frame, super::zoom::Zoom) {
 		let left = match key {
 			RowKey::Page { stamp, .. } => self.thumbs.borrow().get(stamp).cloned(),
 			_ => None,
@@ -1966,7 +2069,7 @@ impl DocTab {
 			.build();
 		frame.set_widget_name("thumb");
 		frame.add_css_class("page-thumb");
-		frame.upcast()
+		(frame, zoom)
 	}
 
 	/// A read-only rendering of what page `id` stores (`stored`: the document as saved, read once per fill).
@@ -2125,11 +2228,29 @@ enum RowKey {
 }
 
 /// A row of the Page Sorter.
-#[derive(Debug)]
 struct SorterRow {
 	key: RowKey,
 	row: gtk::ListBoxRow,
 	label: gtk::Label,
+	/// Holds the picture.
+	zoom: super::zoom::Zoom,
+	/// The page's own views are still to be put into `zoom`.
+	waits: bool,
+	views: Vec<View>,
+}
+
+/// Whether the Page Sorter draws `page` with its own views: what it stores of a graph or a plot has no picture.
+/// Pages that also run a program or a script keep the plain rendering.
+fn draws_itself(page: &PageRef) -> bool {
+	let mut kinds = page.panes().map(|p| p.kind());
+	page.panes()
+		.any(|p| matches!(p.kind(), AppKind::Graphs | AppKind::DataStats))
+		&& kinds.all(|k| {
+			matches!(
+				k,
+				AppKind::Graphs | AppKind::DataStats | AppKind::Lists | AppKind::Calculator | AppKind::Notes
+			)
+		})
 }
 
 /// The page a Page Sorter row stands for; a problem's row, for its first page.

@@ -1,6 +1,6 @@
 //! The window on any desktop: its icons, its size on small screens, and the menus of the frame.
 
-use nspire_doc::apps::NotesEdit;
+use nspire_doc::apps::{GraphsEdit, NotesEdit};
 
 use super::frame::find_type;
 use super::*;
@@ -12,6 +12,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_tab_menu", window_tab_menu),
 	("window_sorter_rows", window_sorter_rows),
 	("window_default_settings", window_default_settings),
+	("window_sorter_pictures", window_sorter_pictures),
 ];
 
 /// The words in quotes in `text` that name a symbolic icon.
@@ -351,4 +352,64 @@ fn window_default_settings(c: &Ctx) -> Result<(), String> {
 	drop((t, new, last));
 	close_documents(c, &[]);
 	Ok(())
+}
+
+/// The Page Sorter draws graph and data pages that were never shown, only those in sight, without a change to the
+/// document; it follows the page shown.
+fn window_sorter_pictures(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	close_documents(c, &[]);
+	let mut doc = Document::new(NewApp::Notes);
+	let page = |page| PageId { problem: 0, page };
+	for at in 1..13 {
+		let app = if at % 2 == 1 { NewApp::Graphs } else { NewApp::DataStats };
+		doc.apply(Edit::AddPage {
+			at: page(at),
+			app: Some(app),
+		})
+		.map_err(|e| e.to_string())?;
+	}
+	let expr = nspire_math::parse("x^2-3").map_err(|e| format!("{e:?}"))?;
+	doc.apply(Edit::Graphs {
+		pane: PaneId {
+			problem: 0,
+			page: 1,
+			pane: 0,
+		},
+		edit: GraphsEdit::SetFunction {
+			name: "f1".into(),
+			expr,
+		},
+	})
+	.map_err(|e| e.to_string())?;
+	let path = c.docs.join("sorter-pictures.tns");
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.show_toolbox("sorter");
+	w.open_computer_document(path.clone());
+	c.wait("opened", || w.document_titles().len() == 1)?;
+	let t = w.current_tab().ok_or("tab")?;
+	let row = |at: usize| find_named(w.sorter.upcast_ref(), &format!("page:0:{at}"));
+	// A page's own view holds a drawing; the plain rendering is text.
+	let drawn = |at: usize| row(at).is_some_and(|r| find_type(&r, "GtkDrawingArea").is_some());
+	c.wait("the graph in the sorter", || drawn(1) && drawn(2))?;
+	c.h.pump(500);
+	c.h.shot("window-sorter-pictures.png")?;
+	check(!drawn(11), || "a page out of sight is drawn".into())?;
+	check(!t.dirty() && !w.action_enabled("undo"), || {
+		"drawing changed the document".into()
+	})?;
+	// The page shown comes into sight, and its neighbours are drawn.
+	t.go_to(page(12));
+	let in_sight = || -> Option<bool> {
+		let (r, a) = (row(12)?, w.sorter.adjustment()?);
+		let b = r.compute_bounds(&w.sorter)?;
+		Some(f64::from(b.y()) >= a.value() - 1.0 && f64::from(b.y() + b.height()) <= a.value() + a.page_size() + 1.0)
+	};
+	c.wait("page 1.13 in sight", || in_sight() == Some(true))?;
+	c.wait("page 1.12 drawn", || drawn(11))?;
+	check(!t.dirty(), || "going to a page changed the document".into())?;
+	w.show_toolbox("explorer");
+	drop(t);
+	close_documents(c, &[]);
+	std::fs::remove_file(&path).map_err(|e| e.to_string())
 }

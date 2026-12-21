@@ -127,6 +127,8 @@ const CONTENT_CSS: &str = r"
 	padding: 2px 6px; }
 .utilities-list row:selected, .widget-list row:selected { background-color: alpha(@theme_selected_bg_color, 0.45); }
 .utilities-list box { background-color: transparent; background-image: none; }
+.page-sorter row:selected { background-color: alpha(@theme_selected_bg_color, 0.45); color: @theme_fg_color; }
+.page-sorter row:selected > box { background-color: transparent; background-image: none; }
 .lua-error { background-color: #ffffff; color: #000000; font-weight: bold; padding: 12px; }
 .utilities-help { min-height: 48px; padding: 4px 6px; margin: 0 4px; border: 1px solid alpha(currentColor, 0.2); }
 .doc-tools button.flat { border-color: transparent; }
