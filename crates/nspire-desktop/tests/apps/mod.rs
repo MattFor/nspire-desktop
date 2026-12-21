@@ -234,7 +234,7 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 
 /// A DataQuest page over one recorded run, laid out as Getting Started 5.7: Time against Temperature from a
 /// temperature sensor, 1 sample/s for 20 s.
-fn dataquest_doc(runs: usize) -> (Vec<u8>, Vec<f64>) {
+pub fn dataquest_doc(runs: usize) -> (Vec<u8>, Vec<f64>) {
 	let mut pkg = nspire_tns::Package::read(&nspire_tns::notes("", "x").unwrap()).unwrap();
 	let e = pkg.entries.iter_mut().find(|e| e.name == "Problem1.xml").unwrap();
 	let temps: Vec<f64> = (1..=20).map(|t| 70.0 + 90.0 * (-f64::from(t) / 5.0).exp()).collect();
@@ -254,7 +254,7 @@ fn dataquest_doc(runs: usize) -> (Vec<u8>, Vec<f64>) {
 			"<vst:axis><vst:label>{label}</vst:label><vst:rangeMin>{lo}</vst:rangeMin><vst:rangeMax>{hi}</vst:rangeMax>{ticks}</vst:axis>"
 		)
 	};
-	let column = |name: &str, id: u32, prec: u32, unit: &str, v: &[f64]| {
+	let column = |name: &str, id: usize, prec: u32, unit: &str, v: &[f64]| {
 		format!(
 			"<vst:dataColumnPrettyName>{name}</vst:dataColumnPrettyName><vst:dataColumn type=\"17\"><vst:stamp>{id}\
 			 </vst:stamp><vst:prec>{prec}</vst:prec><vst:unit>{unit}</vst:unit><vst:expr></vst:expr><vst:cels>{}\
@@ -268,8 +268,8 @@ fn dataquest_doc(runs: usize) -> (Vec<u8>, Vec<f64>) {
 			 {}{}</vst:dataSet>",
 			i + 1,
 			237 + i,
-			column("Time", 431, 0, "s", &times),
-			column("Temperature", 428, 1, "°F", &temps),
+			column("Time", 431 + 1000 * i, 0, "s", &times),
+			column("Temperature", 428 + 1000 * i, 1, "°F", &temps),
 		)
 	};
 	let controller = format!(
@@ -330,23 +330,20 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	v.buttons[1].set_active(true);
 	c.wait("Graph stored", || stored().as_deref() == Some("2"))?;
 	check(v.view() == GRAPH, || format!("{}", v.view()))?;
-	let (run, x, y) = v.plotted().ok_or("nothing plotted")?;
-	check(run == "run1" && x.name == "Time" && y.name == "Temperature", || {
-		format!("{run} {} {}", x.name, y.name)
-	})?;
+	let plotted: Vec<String> = v
+		.traces(0)
+		.iter()
+		.map(|t| format!("{} {} {}", t.run().name, t.x().name, t.y().name))
+		.collect();
+	check(plotted == ["run1 Time Temperature"], || format!("{plotted:?}"))?;
 	c.h.shot("dataquest-graph.png")?;
 
 	w.activate_with("dataquest-menu", "table");
-	c.wait("Table stored", || stored().as_deref() == Some("3"))?;
+	c.wait("Table stored", || stored().as_deref() == Some("4"))?;
 	check(v.view() == TABLE, || format!("{}", v.view()))?;
-	let heads: Vec<String> = (0..v.table.columns().n_items())
-		.filter_map(|i| {
-			v.table
-				.columns()
-				.item(i)
-				.and_downcast::<gtk::ColumnViewColumn>()?
-				.title()
-		})
+	let columns = v.table().ok_or("no table")?.columns();
+	let heads: Vec<String> = (0..columns.n_items())
+		.filter_map(|i| columns.item(i).and_downcast::<gtk::ColumnViewColumn>()?.title())
 		.map(String::from)
 		.collect();
 	check(heads == ["run1\nTime", "run1\nTemp"], || format!("{heads:?}"))?;
@@ -377,8 +374,10 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 		|| text.clone(),
 	)?;
 	c.h.answer("Integral", "OK")?;
+	// The details have three digits.
+	let short = format!("Area: {area:.3}");
 	c.wait("area beside the graph", || {
-		super::common::texts(v.root.upcast_ref()).contains(&want)
+		super::common::texts(v.root.upcast_ref()).contains(&short)
 	})?;
 	c.h.shot("dataquest-integral.png")?;
 
@@ -406,16 +405,20 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.shot("dataquest-fits.png")?;
 	w.activate_with("dataquest-menu", "remove-all");
-	c.wait("fits removed", || !listed("Fit: Linear") && !listed("Integral:"))?;
+	c.wait("fits removed", || !listed("Fit: Linear") && !listed("Integral"))?;
 
-	// Statistics went back to Graph, one step; Undo returns to Table.
+	// Each analysis is one step, and so is Remove All: Undo brings them back, then the Table view.
 	w.activate("undo");
-	c.wait("undo view", || stored().as_deref() == Some("3"))?;
+	c.wait("fits back", || listed("Fit: Linear") && listed("Integral"))?;
+	for _ in 0..6 {
+		w.activate("undo");
+	}
+	c.wait("undo view", || stored().as_deref() == Some("4") && v.view() == TABLE)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;
 
-	// 40 runs of two columns: the Table shows the first 32 columns of all runs together.
+	// 40 runs of two columns: the Table shows them side by side.
 	let path = c.docs.join("zzdataquest-runs.tns");
 	std::fs::write(&path, dataquest_doc(40).0).map_err(|e| e.to_string())?;
 	w.open_computer_document(path);
@@ -425,8 +428,8 @@ pub fn editor_dataquest(c: &Ctx) -> Result<(), String> {
 	let v = t.dataquest_view().ok_or("no DataQuest view")?;
 	w.activate_with("dataquest-menu", "table");
 	c.wait("Table", || v.view() == TABLE)?;
-	let n = v.table.columns().n_items();
-	check(n == 32, || format!("{n} columns"))?;
+	let n = v.table().ok_or("no table")?.columns().n_items();
+	check(n == 80, || format!("{n} columns"))?;
 	drop((v, t));
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;

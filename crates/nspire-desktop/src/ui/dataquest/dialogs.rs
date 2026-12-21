@@ -1,0 +1,415 @@
+//! The boxes of the DataQuest menu. Titles and labels are TI's **[TI]**.
+
+use gtk::glib;
+use gtk::prelude::*;
+use nspire_doc::apps::{GraphHelper, HelperKind, VernierEdit};
+
+use super::graph::{MARK_ALL, MARK_NONE, MARK_SOME, Trace};
+use super::{DataQuestView, analysis};
+use crate::ui::dialogs::ask;
+use crate::ui::wizards::{Input, choice, entry, form};
+
+/// What a box says about a field that is no number.
+const NOT_A_NUMBER: &str = "A non-numeric value is not allowed.  Please re-type.";
+
+/// A typed number: TI's minus and exponent signs or the keyboard's.
+pub(super) fn number(text: &str) -> Option<f64> {
+	let t = text
+		.trim()
+		.replace(['\u{2212}', '\u{F02D}'], "-")
+		.replace('\u{F000}', "e");
+	t.parse().ok().filter(|v: &f64| v.is_finite())
+}
+
+fn plain_entry(label: &str, text: &str) -> (String, Input) {
+	(label.to_owned(), Input::Plain(entry(text)))
+}
+
+fn pick(label: &str, choices: &[(&str, i32)], now: i32) -> (String, Input) {
+	let at = choices.iter().position(|c| c.1 == now).unwrap_or(0);
+	let (labels, values) = choices.iter().map(|&(l, v)| (l.to_owned(), v)).unzip();
+	(label.to_owned(), Input::Pick(choice(labels, at), values))
+}
+
+fn check(label: &str, on: bool) -> (String, Input) {
+	let c = gtk::CheckButton::with_label(label);
+	c.set_active(on);
+	(String::new(), Input::Check(c))
+}
+
+impl DataQuestView {
+	/// Runs `f` on the main loop with the window the boxes belong to.
+	fn with_window<F: Future<Output = ()> + 'static>(&self, f: impl FnOnce(DataQuestView, gtk::Window) -> F) {
+		let Some(win) = self.tab.upgrade().and_then(|t| t.window()) else {
+			return;
+		};
+		glib::spawn_future_local(f(self.clone(), win.win.clone().upcast()));
+	}
+
+	/// Graph ▸ Graph Title.
+	pub(super) fn ask_titles(&self) {
+		self.with_window(|v, win| async move {
+			let page = v.page();
+			let shown = v.shown_graphs();
+			let rows = shown
+				.iter()
+				.map(|&g| {
+					let label = match shown.len() {
+						1 => "Title:".to_owned(),
+						_ => format!("Graph {} Title:", g + 1),
+					};
+					plain_entry(&label, page.graphs.get(g).map_or("", |g| g.title.as_str()))
+				})
+				.collect();
+			let Some(got) = form(&win, "Graph Title", rows, |_| Ok(())).await else {
+				return;
+			};
+			let texts = shown
+				.iter()
+				.zip(got)
+				.map(|(g, t)| (format!("graphView/graph.{g}/title"), t));
+			v.edit(VernierEdit::Page(texts.collect()));
+		});
+	}
+
+	/// Graph ▸ Window Settings.
+	pub(super) fn ask_window(&self) {
+		self.with_window(|v, win| async move {
+			let shown = v.shown_graphs();
+			let mut rows = Vec::new();
+			let mut add = |prefix: &str, axis: &str, r: Option<(f64, f64)>| {
+				let (lo, hi) = r.unwrap_or((0.0, 10.0));
+				rows.push(plain_entry(&format!("{prefix}{axis} Min:"), &analysis::plain(lo)));
+				rows.push(plain_entry(&format!("{prefix}{axis} Max:"), &analysis::plain(hi)));
+			};
+			add("", "X", v.x_range());
+			for &g in &shown {
+				let prefix = if shown.len() > 1 {
+					format!("Graph {}: ", g + 1)
+				} else {
+					String::new()
+				};
+				add(&prefix, "Y", v.y_range(g));
+			}
+			let checked = |t: &[String]| {
+				let n: Option<Vec<f64>> = t.iter().map(|t| number(t)).collect();
+				let Some(n) = n else {
+					return Err(("Window Settings", NOT_A_NUMBER.to_owned()));
+				};
+				let wrong = |f: fn(&f64, &f64) -> bool| n.chunks(2).any(|c| f(&c[0], &c[1]));
+				if wrong(f64::eq) {
+					return Err((
+						"Window Settings",
+						"Min and Max should not be the same.  Please re-type".into(),
+					));
+				}
+				if wrong(f64::gt) {
+					return Err(("Window Settings", "Min must be less than Max.  Please re-type.".into()));
+				}
+				Ok(())
+			};
+			let Some(got) = form(&win, "Window Settings", rows, checked).await else {
+				return;
+			};
+			let n: Vec<f64> = got.iter().filter_map(|t| number(t)).collect();
+			let axes = std::iter::once(None).chain(shown.into_iter().map(Some));
+			let edits = axes.zip(n.chunks(2)).map(|(graph, r)| VernierEdit::Axis {
+				graph,
+				range: (r[0], r[1]),
+			});
+			v.edits("Window Settings", edits.collect());
+		});
+	}
+
+	/// Options ▸ Point Options.
+	pub(super) fn ask_points(&self) {
+		self.with_window(|v, win| async move {
+			let page = v.page();
+			let marks = [
+				("None", i32::from(MARK_NONE)),
+				("Regional", i32::from(MARK_SOME)),
+				("All", i32::from(MARK_ALL)),
+			];
+			let rows = vec![
+				pick("Mark:", &marks, i32::from(page.marks)),
+				check("Connect Data Points", page.connect),
+			];
+			let Some(got) = form(&win, "Point Options", rows, |_| Ok(())).await else {
+				return;
+			};
+			let on = if got[1].is_empty() { "0" } else { "1" };
+			v.edit(VernierEdit::Page(vec![
+				("graphView/ppNonEWE".into(), got[0].clone()),
+				("graphView/connectLinesNonEWE".into(), on.into()),
+			]));
+		});
+	}
+
+	/// Analyze ▸ Examine Settings.
+	pub(super) fn ask_examine(&self) {
+		self.with_window(|v, win| async move {
+			let page = v.page();
+			let mut rows = vec![
+				check("Position and Delta", page.delta),
+				("Show Examine:".into(), Input::Note),
+			];
+			let mut paths = Vec::new();
+			for g in v.shown_graphs() {
+				for (i, t) in v.traces(g).iter().enumerate() {
+					rows.push(check(&format!("{}.{}", t.run().name, t.y().name), v.examines(g, i)));
+					paths.push(format!("graphView/graph.{g}/examineOn.{i}"));
+				}
+			}
+			let Some(got) = form(&win, "Examine", rows, |_| Ok(())).await else {
+				return;
+			};
+			let on = |t: &String| u8::from(!t.is_empty()).to_string();
+			let mut texts = vec![("graphView/infoboxdelta".to_owned(), on(&got[0]))];
+			texts.extend(paths.into_iter().zip(got[2..].iter().map(on)));
+			v.edit(VernierEdit::Page(texts));
+		});
+	}
+
+	/// Options ▸ Autoscale Settings.
+	pub(super) fn ask_autoscale(&self) {
+		self.with_window(|v, win| async move {
+			let page = v.page();
+			let during = [("Autoscale Larger", 3), ("Do Not Autoscale", 2)];
+			let after = [
+				("Autoscale to Data", 0),
+				("Autoscale From Zero", 1),
+				("Do Not Autoscale", 2),
+			];
+			let rows = vec![
+				pick("During Collection:", &during, i32::from(page.autoscale_during)),
+				pick("After Collection:", &after, i32::from(page.autoscale_after)),
+			];
+			let Some(got) = form(&win, "Autoscale Settings", rows, |_| Ok(())).await else {
+				return;
+			};
+			v.edit(VernierEdit::Page(vec![
+				("graphView/autoscaleDuring".into(), got[0].clone()),
+				("graphView/autoscaleAfter".into(), got[1].clone()),
+			]));
+		});
+	}
+
+	/// Options ▸ Derivative Settings.
+	pub(super) fn ask_derivative(&self) {
+		self.with_window(|v, win| async move {
+			let spin = gtk::SpinButton::with_range(3.0, 99.0, 2.0);
+			spin.set_value(f64::from(v.world().derivative_points));
+			let rows = vec![(
+				"Number of Points for Derivative Calculations:".to_owned(),
+				Input::Spin(spin),
+			)];
+			let Some(got) = form(&win, "Settings", rows, |_| Ok(())).await else {
+				return;
+			};
+			v.edit(VernierEdit::Data(vec![("slopeoffset".into(), got[0].clone())]));
+		});
+	}
+
+	/// Options ▸ Show/Hide Meters.
+	pub(super) fn ask_meters(&self) {
+		self.with_window(|v, win| async move {
+			let world = v.world();
+			let columns: Vec<(u32, String)> = world
+				.sensors
+				.iter()
+				.filter_map(|s| Some((s.column?, s.name.clone())))
+				.collect();
+			if columns.is_empty() {
+				ask(&win, "Meter Settings", "No sensors set up.", &["OK"], 0).await;
+				return;
+			}
+			let hidden = v.page().hidden_meters.clone();
+			let rows = columns
+				.iter()
+				.map(|(id, name)| check(name, !hidden.contains(id)))
+				.collect();
+			let Some(got) = form(&win, "Meter Settings", rows, |_| Ok(())).await else {
+				return;
+			};
+			let off = columns
+				.iter()
+				.zip(&got)
+				.filter(|(_, on)| on.is_empty())
+				.map(|(c, _)| c.0);
+			v.edit(VernierEdit::HideMeters(off.collect()));
+		});
+	}
+
+	/// More... of Select Y-axis Variables and Select Data Set: any of `all`; at least one stays.
+	pub(super) fn ask_several(
+		&self,
+		title: &'static str,
+		all: Vec<String>,
+		now: Vec<String>,
+		then: impl FnOnce(&DataQuestView, Vec<String>) + 'static,
+	) {
+		self.with_window(|v, win| async move {
+			let rows = all.iter().map(|n| check(n, now.contains(n))).collect();
+			let some = move |t: &[String]| {
+				if t.iter().all(String::is_empty) {
+					return Err((title, "You must select at least one item.".to_owned()));
+				}
+				Ok(())
+			};
+			if let Some(got) = form(&win, title, rows, some).await {
+				let on = all
+					.into_iter()
+					.zip(got)
+					.filter(|(_, on)| !on.is_empty())
+					.map(|(n, _)| n);
+				then(&v, on.collect());
+			}
+		});
+	}
+
+	/// The trace an analysis is for: TI lists them when the graphs show more than one.
+	async fn which(&self, win: &gtk::Window, title: &str) -> Option<(usize, Trace)> {
+		let all: Vec<(usize, Trace)> = self
+			.shown_graphs()
+			.into_iter()
+			.flat_map(|g| self.traces(g).into_iter().map(move |t| (g, t)))
+			.filter(|(_, t)| !t.points().is_empty())
+			.collect();
+		if all.len() < 2 {
+			return all.into_iter().next();
+		}
+		let names: Vec<String> = all
+			.iter()
+			.map(|(_, t)| format!("{}.{}", t.run().name, t.y().name))
+			.collect();
+		let choices: Vec<(&str, i32)> = names.iter().map(String::as_str).zip(0..).collect();
+		let got = form(win, title, vec![pick("Column:", &choices, 0)], |_| Ok(())).await?;
+		let at: usize = got[0].parse().ok()?;
+		all.into_iter().nth(at)
+	}
+
+	/// Analyze ▸ Integral, Statistics, Curve Fit and Model: computes, shows TI's box and keeps the result on the page.
+	pub(super) fn analyse(&self, title: &'static str, make: Make) {
+		self.with_window(move |v, win| async move {
+			let Some((graph, t)) = v.which(&win, title).await else {
+				return;
+			};
+			let Some(range) = v.region.get().or_else(|| v.x_range()) else {
+				return;
+			};
+			let Some(trace) = t.y().id else { return };
+			let p = analysis::points(t.x(), t.y(), range);
+			let kind = match make {
+				_ if p.is_empty() => None,
+				Make::Integral => Some(HelperKind::Integral),
+				Make::Statistics => Some(HelperKind::Statistics),
+				Make::Fit(curve) => {
+					// The sinusoidal and logistic searches can take a second on a full column.
+					let p = p.clone();
+					gtk::gio::spawn_blocking(move || analysis::fit(curve, &p))
+						.await
+						.ok()
+						.flatten()
+				}
+				Make::Model => match v.ask_model(&win).await {
+					Some(m) => Some(m),
+					None => return,
+				},
+			};
+			let Some(kind) = kind else {
+				let text = match make {
+					Make::Fit(_) => "This curve cannot be fitted to the readings in the range.",
+					_ => "There are no readings in the range.",
+				};
+				ask(&win, title, text, &["OK"], 0).await;
+				return;
+			};
+			let mut helpers = v.helpers(graph);
+			let same = |h: &&GraphHelper| std::mem::discriminant(&h.kind) == std::mem::discriminant(&kind);
+			let number = v.all_helpers().iter().filter(same).count() + 1;
+			let h = GraphHelper {
+				drawn: !matches!(kind, HelperKind::Statistics),
+				kind,
+				trace,
+				range,
+				expanded: EXPANDED,
+			};
+			if make != Make::Model {
+				let lines = analysis::box_lines(&h, number, &t.run().name, &t.y().name, &p);
+				let head = analysis::title(&h.kind, number);
+				let answer = ask(
+					&win,
+					head.trim_end_matches(':'),
+					&lines.join("\n"),
+					&["OK", "Cancel"],
+					0,
+				)
+				.await;
+				if answer != Some(0) {
+					return;
+				}
+			}
+			helpers.push(h);
+			v.edit(VernierEdit::Helpers { graph, helpers });
+		});
+	}
+
+	/// Analyze ▸ Model: a function of x, then the values of its coefficients.
+	async fn ask_model(&self, win: &gtk::Window) -> Option<HelperKind> {
+		let angle = self.angle();
+		let checked = move |t: &[String]| {
+			let coef: Vec<_> = coefficients(&t[0]).into_iter().map(|c| (c, 1.0, 1.0)).collect();
+			match analysis::function(&t[0], &coef, angle) {
+				Some(_) => Ok(()),
+				None => Err(("Error Creating Model", "Type a function of x.".to_owned())),
+			}
+		};
+		let body = form(win, "Model", vec![plain_entry("f(x) =", "")], checked)
+			.await?
+			.remove(0);
+		let names = coefficients(&body);
+		if names.is_empty() {
+			return Some(HelperKind::Model { body, coef: Vec::new() });
+		}
+		let rows = names
+			.iter()
+			.flat_map(|n| [plain_entry(&format!("{n}:"), "1"), plain_entry("Spin Increment:", "1")])
+			.collect();
+		let numbers = |t: &[String]| match t.iter().all(|t| number(t).is_some()) {
+			true => Ok(()),
+			false => Err(("Error Setting Coefficient", NOT_A_NUMBER.to_owned())),
+		};
+		let got = form(win, "Set Coefficient Values", rows, numbers).await?;
+		let values: Vec<f64> = got.iter().filter_map(|t| number(t)).collect();
+		let coef = names.into_iter().zip(values.chunks(2)).map(|(n, v)| (n, v[0], v[1]));
+		Some(HelperKind::Model {
+			body,
+			coef: coef.collect(),
+		})
+	}
+}
+
+/// What [`DataQuestView::analyse`] makes.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Make {
+	Integral,
+	Statistics,
+	Fit(u8),
+	Model,
+}
+
+/// `vst:graphHelperExpandState` of an analysis whose figures show.
+pub(super) const EXPANDED: u8 = 2;
+
+/// The names in a model's function besides x and the functions it calls: its coefficients.
+fn coefficients(body: &str) -> Vec<String> {
+	let Ok(node) = nspire_math::parse(body) else {
+		return Vec::new();
+	};
+	let text = body.to_lowercase();
+	let called = |n: &String| text.contains(&format!("{n}("));
+	nspire_doc::deps::symbols(&node)
+		.into_iter()
+		.filter(|n| n != "x" && !called(n))
+		.collect()
+}

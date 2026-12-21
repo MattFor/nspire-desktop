@@ -3,6 +3,11 @@
 //! → `vst:dataSetPrettyName` + `vst:dataSet` per run → `vst:dataColumnPrettyName` + `vst:dataColumn` per column,
 //! cells in `vst:cels` as `0-1;"1.000000000",…` **[files]**. Objects refer to each other by `vst:stamp`.
 
+mod edit;
+
+pub use edit::VernierEdit;
+pub(crate) use edit::apply;
+
 use crate::xml::{Element, Ns};
 
 pub(super) mod new;
@@ -14,20 +19,42 @@ pub const MAX_RUNS: usize = 64;
 pub const MAX_COLUMNS: usize = 64;
 /// See [`MAX_RUNS`].
 pub const MAX_CELLS: usize = 100_000;
+/// The most coefficients of a fit or a model read.
+const MAX_COEFFICIENTS: usize = 32;
+/// Proportional, the last curve of the Curve Fit menu.
+const LAST_CURVE: u8 = 10;
 
-/// The page: which view it shows and how its graph is set up.
+/// The page: which view it shows and how its graphs are set up.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Vernier {
 	/// `vst:app type`.
 	pub app_type: Option<String>,
 	/// `vst:app/vst:view`: the view shown.
 	pub view: Option<String>,
-	/// The graph's horizontal axis.
+	/// The graphs' horizontal axis.
 	pub x_axis: Option<VernierAxis>,
-	/// The column the graph plots against (`vst:baseId`).
+	/// The column the graphs plot against (`vst:baseId`).
 	pub base: Option<u32>,
-	/// Graph 1 and 2: their vertical axis and the column each traces (`vst:traceId`).
+	/// Graph 1 and 2.
 	pub graphs: Vec<VernierGraph>,
+	/// `vst:tangent`: Analyze ▸ Tangent.
+	pub tangent: bool,
+	/// Analyze ▸ Interpolate: the cursor stops between points too (`vst:snapToData` 0).
+	pub interpolate: bool,
+	/// `vst:ppNonEWE`: which points are marked.
+	pub marks: u8,
+	/// `vst:connectLinesNonEWE`: a line through the points.
+	pub connect: bool,
+	/// `vst:autoscaleAfter`.
+	pub autoscale_after: u8,
+	/// `vst:autoscaleDuring`.
+	pub autoscale_during: u8,
+	/// `vst:showTickLabels`.
+	pub tick_labels: bool,
+	/// `vst:infoboxdelta`: Examine Settings ▸ Position and Delta.
+	pub delta: bool,
+	/// The columns whose meter is hidden.
+	pub hidden_meters: Vec<u32>,
 }
 
 /// One axis of the graph view.
@@ -48,45 +75,75 @@ pub struct VernierGraph {
 	pub title: String,
 	/// The vertical axis.
 	pub y_axis: VernierAxis,
-	/// The column traced, by stamp.
-	pub trace: Option<u32>,
+	/// The columns traced, by stamp.
+	pub traces: Vec<u32>,
+	/// Which of them Examine Settings shows a reading of (`vst:examineOn`).
+	pub examined: Vec<bool>,
+	/// Whether Graph ▸ Show Graph leaves it out.
+	pub hidden: bool,
+	/// The analyses on it, in the order they were made.
+	pub helpers: Vec<GraphHelper>,
+	/// Analyze ▸ Draw Prediction: `vst:predPoints/vst:point`.
+	pub prediction: Vec<(f64, f64)>,
+	/// Analyze ▸ Motion Match: `vst:motionMatchPoint`; empty when it does not show.
+	pub motion: Vec<(f64, f64)>,
 }
 
-/// The views of a DataQuest page, as `vst:view` stores them **[TI]** (Meter 1 and Graph 2 observed; Table 3
-/// inferred).
+/// An analysis on a graph (`vst:graphHelper`) **[TI]**.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphHelper {
+	/// What it computes.
+	pub kind: HelperKind,
+	/// The column analysed, by stamp.
+	pub trace: u32,
+	/// The range of x it covers.
+	pub range: (f64, f64),
+	/// Whether its details show beside the graph (0 is collapsed).
+	pub expanded: u8,
+	/// Whether it is drawn on the graph.
+	pub drawn: bool,
+}
+
+/// The kinds of [`GraphHelper`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum HelperKind {
+	/// Analyze ▸ Integral.
+	Integral,
+	/// Analyze ▸ Statistics.
+	Statistics,
+	/// Analyze ▸ Curve Fit.
+	Fit {
+		/// Which curve, numbered in the order of the menu from 0.
+		curve: u8,
+		/// The coefficients.
+		coef: Vec<f64>,
+		/// r.
+		r: Option<f64>,
+		/// r².
+		r2: Option<f64>,
+		/// The root mean square error.
+		rmse: Option<f64>,
+	},
+	/// Analyze ▸ Model.
+	Model {
+		/// The function of x.
+		body: String,
+		/// Each coefficient: its name, value and spin increment.
+		coef: Vec<(String, f64, f64)>,
+	},
+}
+
+/// The views of a DataQuest page, as `vst:view` stores them **[TI]**: one bit each.
 pub const METER: u8 = 1;
 /// See [`METER`].
 pub const GRAPH: u8 = 2;
 /// See [`METER`].
-pub const TABLE: u8 = 3;
+pub const TABLE: u8 = 4;
 
-/// Changes to a DataQuest page.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VernierEdit {
-	/// View ▸ Meter, Graph or Table.
-	SetView(u8),
-}
+/// `vst:mFlags` of what a page leaves out **[TI]**.
+const HIDDEN: u32 = 8;
 
-pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: VernierEdit) -> Result<(), crate::Error> {
-	let VernierEdit::SetView(view) = edit;
-	if ![METER, GRAPH, TABLE].contains(&view) {
-		return Err(crate::invalid(format!("no DataQuest view {view}")));
-	}
-	let (i, _) = ns
-		.find(w, "app")
-		.ok_or_else(|| crate::structure("DataQuest page without vst:app"))?;
-	let app = w.children[i]
-		.as_element_mut()
-		.ok_or_else(|| crate::structure("vst:app"))?;
-	let (j, _) = ns
-		.find(app, "view")
-		.ok_or_else(|| crate::structure("DataQuest page without vst:view"))?;
-	let e = app.children[j]
-		.as_element_mut()
-		.ok_or_else(|| crate::structure("vst:view"))?;
-	e.set_text(&view.to_string());
-	Ok(())
-}
+const CONTROLLER: &str = "urn:vstController";
 
 /// The problem's recorded data.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -101,6 +158,25 @@ pub struct DataWorld {
 	pub interval: Option<f64>,
 	/// `vst:tbd`: the duration in seconds.
 	pub duration: Option<f64>,
+	/// `vst:slopeoffset`: the points a slope is taken over.
+	pub derivative_points: u32,
+	/// Experiment ▸ Replay.
+	pub replay: Replay,
+}
+
+/// What Experiment ▸ Replay plays back, from `vst:dataWorld`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Replay {
+	/// `vst:replay_datasetid`: the run.
+	pub run: Option<u32>,
+	/// `vst:replay_most_current`: the newest run with data instead.
+	pub newest: bool,
+	/// `vst:replay_basecolumnid`: the column that times it; none counts rows.
+	pub base: Option<u32>,
+	/// `vst:replay_repeat`.
+	pub repeat: bool,
+	/// `vst:replay_playback_rate`.
+	pub rate: f64,
 }
 
 /// A sensor set up for collection.
@@ -140,8 +216,20 @@ pub struct DataColumn {
 	pub precision: usize,
 	/// `vst:expr`: the formula of a calculated column.
 	pub formula: Option<String>,
+	/// `vst:shnm`: the short name.
+	pub short: String,
+	/// `vst:color`: 1 is black, then the order of TI's list **[TI]**.
+	pub colour: i32,
+	/// `vst:PPType`: the marker of its points.
+	pub marker: i32,
+	/// `vst:edit`: its cells can be typed over.
+	pub manual: bool,
+	/// `vst:usf`: `precision` counts significant figures, not decimals.
+	pub significant: bool,
 	/// `vst:cels`: the cells; `None` for an empty one.
 	pub values: Vec<Option<f64>>,
+	/// The rows Data ▸ Strike Data took out: they stay in the table and leave graphs, analysis and lists.
+	pub struck: Vec<bool>,
 }
 
 impl DataColumn {
@@ -154,16 +242,40 @@ impl DataColumn {
 		}
 	}
 
+	/// Whether the cell is struck.
+	pub fn is_struck(&self, row: usize) -> bool {
+		self.struck.get(row).copied().unwrap_or(false)
+	}
+
+	/// A cell that counts: neither empty nor struck.
+	pub fn kept(&self, row: usize) -> Option<f64> {
+		self.values.get(row).copied().flatten().filter(|_| !self.is_struck(row))
+	}
+
 	/// A cell as TI shows it, with the column's digits after the point.
 	pub fn cell(&self, row: usize) -> String {
 		match self.values.get(row).copied().flatten() {
-			Some(v) => format!("{v:.*}", self.precision.min(12)),
+			Some(v) => self.show(v),
 			None => String::new(),
 		}
+	}
+
+	/// A value with the column's digits.
+	pub fn show(&self, v: f64) -> String {
+		if self.significant && v != 0.0 {
+			let decimals = self.precision as i32 - 1 - v.abs().log10().floor() as i32;
+			return format!("{v:.*}", decimals.clamp(0, 12) as usize);
+		}
+		format!("{v:.*}", self.precision.min(12))
 	}
 }
 
 impl DataWorld {
+	/// The newest run: collection writes to it, Store Data Set keeps it and starts the next.
+	pub fn latest(&self) -> Option<&Run> {
+		self.runs.last()
+	}
+
 	/// The run holding column `id`, and the column.
 	pub fn column(&self, id: u32) -> Option<(&Run, &DataColumn)> {
 		self.runs
@@ -176,8 +288,16 @@ fn number(e: &Element, ns: &Ns, local: &str) -> Option<f64> {
 	ns.text(e, local)?.trim().parse().ok().filter(|v: &f64| v.is_finite())
 }
 
+fn whole(e: &Element, ns: &Ns, local: &str) -> Option<u32> {
+	ns.text(e, local)?.trim().parse().ok()
+}
+
+fn signed(e: &Element, ns: &Ns, local: &str) -> Option<i32> {
+	ns.text(e, local)?.trim().parse().ok()
+}
+
 fn stamp(e: &Element, ns: &Ns) -> Option<u32> {
-	ns.text(e, "stamp")?.trim().parse().ok()
+	whole(e, ns, "stamp")
 }
 
 fn axis(e: &Element, ns: &Ns) -> VernierAxis {
@@ -192,41 +312,155 @@ fn axis(e: &Element, ns: &Ns) -> VernierAxis {
 	}
 }
 
+fn is_hidden(e: &Element, ns: &Ns) -> bool {
+	whole(e, ns, "mFlags").is_some_and(|f| f & HIDDEN != 0)
+}
+
+/// The two numbers of a drawn point.
+fn point(e: &Element) -> Option<(f64, f64)> {
+	let text = e.text();
+	let mut n = text
+		.split(|c: char| c.is_whitespace() || ",;()".contains(c))
+		.filter(|t| !t.is_empty())
+		.map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite()));
+	Some((n.next()??, n.next()??))
+}
+
+fn helper(e: &Element, ns: &Ns) -> Option<GraphHelper> {
+	let range = number(e, ns, "graphHelperRangeMin").zip(number(e, ns, "graphHelperRangeMax"))?;
+	let texts = |local: &'static str| ns.children(e, local).take(MAX_COEFFICIENTS).map(|c| c.text());
+	let kind = match e.attr("helperType")?.trim() {
+		"34" => HelperKind::Integral,
+		"35" => HelperKind::Statistics,
+		"36" => HelperKind::Fit {
+			curve: whole(e, ns, "graphHelperCurveFitType")?
+				.try_into()
+				.ok()
+				.filter(|c| *c <= LAST_CURVE)?,
+			coef: texts("graphHelperCurveFitCoefficient")
+				.map(|t| t.trim().parse().ok().filter(|v: &f64| v.is_finite()))
+				.collect::<Option<_>>()?,
+			r: number(e, ns, "graphHelperCurveFitR"),
+			r2: number(e, ns, "graphHelperCurveFitR2"),
+			rmse: number(e, ns, "graphHelperCurveFitRMSE"),
+		},
+		"37" => HelperKind::Model {
+			body: ns.text(e, "graphHelperModelBody")?,
+			coef: texts("graphHelperModelCoefficient")
+				.map(|t| {
+					let mut f = t.splitn(3, ',');
+					let (v, step) = (f.next()?.trim().parse().ok()?, f.next()?.trim().parse().ok()?);
+					Some((f.next()?.to_owned(), v, step))
+				})
+				.collect::<Option<_>>()?,
+		},
+		_ => return None,
+	};
+	Some(GraphHelper {
+		kind,
+		trace: whole(e, ns, "graphHelperTraceId")?,
+		range,
+		expanded: whole(e, ns, "graphHelperExpandState")
+			.and_then(|v| v.try_into().ok())
+			.unwrap_or(0),
+		drawn: whole(e, ns, "graphHelperViewOnGraph") != Some(0),
+	})
+}
+
+fn graph(g: &Element, ns: &Ns) -> VernierGraph {
+	let points = |e: &Element, local: &'static str| -> Vec<(f64, f64)> {
+		ns.children(e, local).take(MAX_CELLS).filter_map(point).collect()
+	};
+	VernierGraph {
+		title: ns.text(g, "title").unwrap_or_default(),
+		y_axis: ns.child(g, "axis").map(|a| axis(a, ns)).unwrap_or_default(),
+		traces: ns
+			.children(g, "traceId")
+			.take(MAX_RUNS * MAX_COLUMNS)
+			.filter_map(|t| t.text().trim().parse().ok())
+			.collect(),
+		examined: ns
+			.children(g, "examineOn")
+			.take(MAX_RUNS * MAX_COLUMNS)
+			.map(|t| t.text().trim() != "0")
+			.collect(),
+		hidden: is_hidden(g, ns),
+		helpers: ns
+			.children(g, "graphHelper")
+			.take(MAX_COLUMNS)
+			.filter_map(|h| helper(h, ns))
+			.collect(),
+		prediction: ns
+			.child(g, "predPoints")
+			.map(|p| points(p, "point"))
+			.unwrap_or_default(),
+		motion: if whole(g, ns, "showMotionMatch").is_some_and(|v| v != 0) {
+			points(g, "motionMatchPoint")
+		} else {
+			Vec::new()
+		},
+	}
+}
+
 pub(crate) fn vernier(w: &Element, ns: &Ns) -> Vernier {
 	let app = ns.child(w, "app");
 	let gv = app.and_then(|a| ns.child(a, "graphView"));
+	let is = |local: &str, default: bool| gv.and_then(|g| whole(g, ns, local)).map_or(default, |v| v != 0);
+	let small = |local: &str, default: u8| {
+		gv.and_then(|g| whole(g, ns, local))
+			.and_then(|v| v.try_into().ok())
+			.unwrap_or(default)
+	};
 	Vernier {
 		app_type: app.and_then(|a| a.attr("type")).map(|t| t.into_owned()),
 		view: app.and_then(|a| ns.text(a, "view")),
 		x_axis: gv.and_then(|g| ns.child(g, "axis")).map(|a| axis(a, ns)),
-		base: gv.and_then(|g| ns.text(g, "baseId")?.trim().parse().ok()),
+		base: gv.and_then(|g| whole(g, ns, "baseId")),
 		graphs: gv
-			.map(|g| {
-				ns.children(g, "graph")
-					.take(2)
-					.map(|g| VernierGraph {
-						title: ns.text(g, "title").unwrap_or_default(),
-						y_axis: ns.child(g, "axis").map(|a| axis(a, ns)).unwrap_or_default(),
-						trace: ns.text(g, "traceId").and_then(|t| t.trim().parse().ok()),
-					})
+			.map(|g| ns.children(g, "graph").take(2).map(|g| graph(g, ns)).collect())
+			.unwrap_or_default(),
+		tangent: is("tangent", false),
+		interpolate: !is("snapToData", true),
+		marks: small("ppNonEWE", 1),
+		connect: is("connectLinesNonEWE", true),
+		autoscale_after: small("autoscaleAfter", 0),
+		autoscale_during: small("autoscaleDuring", 3),
+		tick_labels: is("showTickLabels", true),
+		delta: is("infoboxdelta", false),
+		hidden_meters: app
+			.and_then(|a| ns.child(a, "mtrv"))
+			.map(|m| {
+				ns.children(m, "mtr")
+					.filter(|m| is_hidden(m, ns))
+					.filter_map(|m| m.attr("cstm")?.trim().parse().ok())
 					.collect()
 			})
 			.unwrap_or_default(),
 	}
 }
 
-/// `0-1;"1.000000000",0-1;"2.000000000"`: one cell per comma, the value quoted after `;`.
-// ponytail: `1-1` before `;` marks a struck cell **[TI]**; read as a plain value, so struck rows still count in graphs
-// and analysis. Saving keeps the prefix, as the cells are never written back.
-fn cells(text: &str) -> Vec<Option<f64>> {
-	text.split(',')
-		.filter(|c| !c.is_empty())
-		.take(MAX_CELLS)
+/// The cells of `0-1;"1.000000000",1-1;"2.000000000",`: a digit that is 1 on a struck cell, a whole number (−1 in
+/// recorded data), `;` and the quoted value, each cell followed by a comma **[TI]**.
+fn raw_cells(text: &str) -> impl Iterator<Item = &str> {
+	let mut quoted = false;
+	text.split(move |c| {
+		quoted ^= c == '"';
+		c == ',' && !quoted
+	})
+	.map(str::trim)
+	.filter(|c| !c.is_empty())
+	.take(MAX_CELLS)
+}
+
+/// The values of `vst:cels` and which of them are struck.
+fn cells(text: &str) -> (Vec<Option<f64>>, Vec<bool>) {
+	raw_cells(text)
 		.map(|c| {
-			let v = c.split_once(';').map_or(c, |(_, v)| v).trim().trim_matches('"');
-			v.parse().ok().filter(|v: &f64| v.is_finite())
+			let (flags, v) = c.split_once(';').unwrap_or(("", c));
+			let v = v.trim().trim_matches('"').parse().ok().filter(|v: &f64| v.is_finite());
+			(v, flags.starts_with('1'))
 		})
-		.collect()
+		.unzip()
 }
 
 /// The recorded runs of a problem (its root element `prob`); empty without DataQuest data.
@@ -235,7 +469,7 @@ pub fn data_world(problem: &Element) -> DataWorld {
 		.elements()
 		.filter(|e| e.name == "controller")
 		.flat_map(Element::elements)
-		.find_map(|c| Some((c, Ns::of(c, "urn:vstController")?)))
+		.find_map(|c| Some((c, Ns::of(c, CONTROLLER)?)))
 	else {
 		return DataWorld::default();
 	};
@@ -256,10 +490,20 @@ pub fn data_world(problem: &Element) -> DataWorld {
 		mode: dc.and_then(|d| ns.text(d, "mode")?.trim().parse().ok()),
 		interval: dc.and_then(|d| number(d, &ns, "tbi")),
 		duration: dc.and_then(|d| number(d, &ns, "tbd")),
+		derivative_points: whole(controller, &ns, "slopeoffset").unwrap_or(5),
 		..DataWorld::default()
 	};
 	let Some(world) = ns.child(controller, "dataWorld") else {
 		return out;
+	};
+	out.replay = Replay {
+		run: whole(world, &ns, "replay_datasetid"),
+		newest: whole(world, &ns, "replay_most_current") != Some(0),
+		base: whole(world, &ns, "replay_basecolumnid").filter(|b| *b != 0),
+		repeat: whole(world, &ns, "replay_repeat") == Some(1),
+		rate: number(world, &ns, "replay_playback_rate")
+			.filter(|r| *r > 0.0)
+			.unwrap_or(1.0),
 	};
 	let mut runs = Vec::new();
 	let mut name = String::new();
@@ -273,13 +517,20 @@ pub fn data_world(problem: &Element) -> DataWorld {
 				if ns.is(c, "dataColumnPrettyName") {
 					col_name = c.text();
 				} else if ns.is(c, "dataColumn") && columns.len() < MAX_COLUMNS {
+					let (values, struck) = ns.text(c, "cels").map(|t| cells(&t)).unwrap_or_default();
 					columns.push(DataColumn {
 						name: std::mem::take(&mut col_name),
 						id: stamp(c, &ns),
 						unit: ns.text(c, "unit").unwrap_or_default(),
 						precision: ns.text(c, "prec").and_then(|p| p.trim().parse().ok()).unwrap_or(0),
 						formula: ns.text(c, "expr").filter(|f| !f.is_empty()),
-						values: ns.text(c, "cels").map(|t| cells(&t)).unwrap_or_default(),
+						short: ns.text(c, "shnm").unwrap_or_default(),
+						colour: signed(c, &ns, "color").unwrap_or(1),
+						marker: signed(c, &ns, "PPType").unwrap_or(0),
+						manual: whole(c, &ns, "edit").is_some_and(|v| v != 0),
+						significant: whole(c, &ns, "usf").is_some_and(|v| v != 0),
+						values,
+						struck,
 					});
 				}
 			}
@@ -334,6 +585,6 @@ mod tests {
 			w.column(428).map(|(r, c)| (r.name.as_str(), c.name.as_str())),
 			Some(("run2", "Temperature"))
 		);
-		assert_eq!(cells(&"0-1;\"1\",".repeat(MAX_CELLS + 5)).len(), MAX_CELLS);
+		assert_eq!(cells(&"0-1;\"1\",".repeat(MAX_CELLS + 5)).0.len(), MAX_CELLS);
 	}
 }

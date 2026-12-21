@@ -903,6 +903,13 @@ impl DocTab {
 				}
 			});
 		}
+		// DataQuest views read their page and data again in place: the selected region and the examined reading stay.
+		let edits_only = changes
+			.iter()
+			.all(|c| matches!(c, Change::Problem(_) | Change::Pane(_) | Change::Variables { .. }));
+		if edits_only && self.reload_dataquest() {
+			rerender = false;
+		}
 		if rerender {
 			let clamped = model::clamp(&self.doc.borrow(), page);
 			self.page.set(clamped);
@@ -1715,6 +1722,22 @@ impl DocTab {
 		}
 	}
 
+	/// Reads the page's DataQuest views again; whether it has no other views.
+	fn reload_dataquest(&self) -> bool {
+		let views = self.views.borrow();
+		let found: Vec<_> = views
+			.iter()
+			.filter_map(|v| match v {
+				View::DataQuest(v) => Some(v.clone()),
+				_ => None,
+			})
+			.collect();
+		let only = !found.is_empty() && found.len() == views.len();
+		drop(views);
+		found.iter().for_each(|v| v.reload());
+		only
+	}
+
 	/// The active DataQuest view, if it is one.
 	pub fn dataquest_view(&self) -> Option<super::dataquest::DataQuestView> {
 		match self.views.borrow().get(self.active.get()) {
@@ -1826,7 +1849,7 @@ impl DocTab {
 			AppKind::ProgramEditor => Some(calc_menu(crate::model::progmenu::MENU, "program-menu")),
 			AppKind::DataStats => Some(datastats::tools_menu(self.datastats_view().as_ref())),
 			AppKind::Question => Some(super::question::tools_menu(self.question_view().as_ref())),
-			AppKind::Vernier => Some(super::dataquest::tools_menu()),
+			AppKind::Vernier => Some(super::dataquest::tools_menu(self.dataquest_view().as_ref())),
 			AppKind::PythonShell => {
 				let m = calc_menu(crate::model::pymenu::SHELL, "python-menu");
 				let names = |list: Vec<String>| {

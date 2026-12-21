@@ -9,6 +9,7 @@
 
 mod apps;
 mod common;
+mod dataquest;
 mod datastats;
 mod draw;
 mod explorer;
@@ -4288,6 +4289,9 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		),
 		("editor_question", apps::editor_question),
 		("editor_dataquest", apps::editor_dataquest),
+		("dataquest_strike", dataquest::dataquest_strike),
+		("dataquest_graph", dataquest::dataquest_graph),
+		("dataquest_analyze", dataquest::dataquest_analyze),
 		("editor_script", apps::editor_script),
 		("editor_widget", apps::editor_widget),
 		("qa_hostile_documents", qa::hostile_documents),

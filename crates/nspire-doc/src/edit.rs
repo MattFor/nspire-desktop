@@ -294,7 +294,7 @@ impl Edit {
 			Edit::Program { .. } => "Edit Program",
 			Edit::Lua { .. } => "Edit Script",
 			Edit::Question { .. } => "Answer",
-			Edit::Vernier { .. } => "View",
+			Edit::Vernier { edit, .. } => edit.label(),
 			Edit::Lists { .. } => "Edit Spreadsheet",
 			Edit::Graphs { .. } => "Graph",
 			Edit::Geometry { .. } => "Geometry",
@@ -711,7 +711,9 @@ impl Document {
 			}
 			Edit::Lua { pane, edit } => self.edit_widget(pane, AppKind::Lua, |w, ns| apps::apply_lua(w, ns, edit)),
 			Edit::Vernier { pane, edit } => {
-				self.edit_widget(pane, AppKind::Vernier, |w, ns| apps::apply_vernier(w, ns, edit))
+				let path = self.pane_path(pane)?;
+				let ns = self.widget_ns(pane, &AppKind::Vernier)?;
+				self.mutate_problem(pane.problem, |root| apps::apply_vernier(root, &path, &ns, edit))
 			}
 			Edit::Question { pane, edit } => {
 				let path = self.pane_path(pane)?;

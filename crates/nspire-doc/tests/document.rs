@@ -853,7 +853,10 @@ fn a_dataquest_page_brings_an_empty_run() {
 	for at in 1..3 {
 		let app = problem.page(at).unwrap().panes().next().unwrap().app().unwrap();
 		let App::Vernier(v) = app else { panic!("{app:?}") };
-		assert_eq!((v.base, v.graphs[0].trace), (columns[0].1, columns[1].1));
+		assert_eq!(
+			(v.base, v.graphs[0].traces.first().copied()),
+			(columns[0].1, columns[1].1)
+		);
 	}
 	let xml = problem.element().to_xml();
 	let mut stamps: Vec<&str> = xml.split("<vst:stamp>").skip(1).collect();

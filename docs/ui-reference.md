@@ -3007,7 +3007,7 @@ The Graph view plots the traced column against time on the stored axes. The Tabl
 columns under a run header.
 
 **Menu [TI].** Experiment, Data, Graph, Analyze, View, Options, Send To; 71 items (the tree is the `MENU` table of
-`crates/nspire-desktop/src/ui/dataquest.rs`).
+`crates/nspire-desktop/src/ui/dataquest/menu.rs`).
 
 **Statistics [TI].** Analyze ▸ Statistics opens a `Stats:` box: `Stats: on run2.Temperature`,
 `Range: [0, 600]`, then `Mean`, `Min`, `Max` and `Dev` with nine digits. Dev is the sample standard deviation.
@@ -3035,15 +3035,29 @@ kind, `Range`, `Samples`, the form, the coefficients with nine digits and a U+22
 
 All figures in rows 1 to 8 match TI's on Getting Started's run2 to the last digit. `RMSE: 1478.41190` is √SSE,
 with five decimals. After OK the fit stays drawn in black and listed in the details. Analyze ▸ Remove lists each
-fit (`Fit1: Linear`, `Fit2: …`) and `Remove All`.
+analysis (`Fit1: Linear`, `Fit2: …`) and `Remove All`.
 
-**This app.** The three views, View ▸ Meter, Graph and Table (stored in the page as TI does), Analyze ▸
-Statistics, Integral, Curve Fit (the first eight kinds of the table), and Remove ▸ Remove All work on recorded
-runs. Remove has only Remove All, and it also takes the Integral away. The details list each fit's form and
-coefficients, which TI's details were not seen to show. A fit on logarithms refuses data with x or y not above
+**Strike and Restore [TI].** Dragging over the graph selects a region of x: a grey band between two lines. Data ▸
+Strike Data ▸ In Selected Region strikes the rows inside it, Outside Selected Region the other rows of the plotted
+run. Struck rows stay in the table, struck through. They leave the graph (the line runs straight from the last row
+kept to the next), every analysis and the run's lists, where they are `_`. Restore Data ▸ All Data brings back every
+row of every run. A selected region is also the range of Integral, Statistics and Curve Fit.
 
-0. Items that record data stay grey without a sensor. Strike Data, Restore Data, manual entry, Sinusoidal,
-Logistic, Proportional and the graph tools are not built yet.
+**Analyses on the page [TI].** Each analysis is a `vst:graphHelper` of its graph: kind, traced column, range, fold
+state, and for a fit its coefficients, `r`, `r²` and `RMSE`. The details show three digits, the box nine. `r`, `r²`
+and `RMSE` have significant digits without trailing zeros. RMSE is √SSE. Only Sinusoidal, Logistic and Proportional
+show it.
+
+**Graph settings [TI].** Examine Settings has `Position and Delta` and a box for each trace. Point Options has
+`Mark:` None, Regional or All, and `Connect Data Points`. Autoscale Settings has a choice for during and after a
+collection. Derivative Settings is the number of points of a slope (5). Window Settings refuses equal limits. All of
+them are fields of `vst:graphView`, except the derivative points (`vst:slopeoffset` of the controller).
+
+**Greyed without a sensor [TI].** Start Collection, Keep Current Reading, Extend Collection, Photogate Timing, Drop
+Counting, Triggering ▸ Set Up, Enabled and Disabled, and Calibrate.
+
+**This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. The items
+that TI greys without a sensor stay grey. Undo covers every change, one step each.
 
 ### 12.27 Script Editor
 

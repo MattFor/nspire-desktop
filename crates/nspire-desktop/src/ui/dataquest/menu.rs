@@ -1,0 +1,316 @@
+//! The DataQuest menu **[TI]**: labels, order, and which items are grey.
+
+use gtk::gio;
+use gtk::prelude::*;
+use nspire_doc::apps::HelperKind;
+
+use super::graph::Tool;
+use super::{DataQuestView, analysis};
+use crate::model::calcmenu::Item::{self, Insert, Off, Separator, Sub};
+use crate::model::calcmenu::key;
+
+/// The action the items run, with the command as its target.
+const ACTION: &str = "win.dataquest-menu";
+
+/// TI's menu. An empty submenu is filled from the page ([`listed`]). An `Off` item needs a sensor: TI's software
+/// greys it with none connected **[TI]**.
+pub const MENU: &[Item] = &[
+	Sub(
+		"Experiment",
+		&[
+			Off("New Experiment"),
+			Off("Start Collection"),
+			Off("Store Data Set"),
+			Off("Keep Current Reading"),
+			Off("Extend Collection"),
+			Sub(
+				"Replay",
+				&[
+					Off("Start Playback"),
+					Off("Pause/Resume"),
+					Off("Advance One"),
+					Off("Playback Rate..."),
+					Off("Advanced Settings..."),
+				],
+			),
+			Sub(
+				"Collection Mode",
+				&[
+					Off("Time Based"),
+					Off("Events With Entry"),
+					Off("Selected Events"),
+					Off("Photogate Timing"),
+					Off("Drop Counting"),
+				],
+			),
+			Off("Collection Setup"),
+			Off("Set Up Sensors"),
+			Sub(
+				"Advanced Setup",
+				&[
+					Sub("Triggering", &[Off("Set Up..."), Off("Enabled"), Off("Disabled")]),
+					Off("Configure Sensor"),
+				],
+			),
+			Off("Calibrate"),
+		],
+	),
+	Sub(
+		"Data",
+		&[
+			Off("Column Options"),
+			Off("New Manual Column..."),
+			Off("New Calculated Column..."),
+			Off("New Data Set"),
+			Sub(
+				"Strike Data",
+				&[
+					Insert("In Selected Region", "strike-in"),
+					Insert("Outside Selected Region", "strike-outside"),
+				],
+			),
+			Sub(
+				"Restore Data",
+				&[
+					Insert("In Selected Region", "restore-in"),
+					Insert("Outside Selected Region", "restore-outside"),
+					Insert("All Data", "restore-all"),
+				],
+			),
+		],
+	),
+	Sub(
+		"Graph",
+		&[
+			Sub(
+				"Show Graph",
+				&[
+					Insert("Graph 1", "show-graph-1"),
+					Insert("Graph 2", "show-graph-2"),
+					Insert("Both", "show-graph-both"),
+				],
+			),
+			Insert("Graph Title", "graph-title"),
+			Sub("Select X-axis Variable", &[]),
+			Sub("Select Y-axis Variables", &[]),
+			Sub("Select Data Set", &[]),
+			Insert("Window Settings...", "window-settings"),
+			Insert("Autoscale Now", "autoscale"),
+			Insert("Zoom In", "zoom-in"),
+			Insert("Zoom Out", "zoom-out"),
+		],
+	),
+	Sub(
+		"Analyze",
+		&[
+			Insert("Interpolate", "interpolate"),
+			Insert("Tangent", "tangent"),
+			Insert("Examine Settings...", "examine-settings"),
+			Insert("Integral", "integral"),
+			Insert("Statistics", "statistics"),
+			Sub("Curve Fit", &[]),
+			Insert("Model", "model"),
+			Sub("Remove", &[]),
+			Sub(
+				"Draw Prediction",
+				&[Insert("Draw", "prediction-draw"), Insert("Clear", "prediction-clear")],
+			),
+			Sub(
+				"Motion Match",
+				&[
+					Insert("Remove Match", "match-remove"),
+					Insert("New Position Match", "match-position"),
+					Insert("New Velocity Match", "match-velocity"),
+				],
+			),
+		],
+	),
+	Sub(
+		"View",
+		&[
+			Insert("Meter", "meter"),
+			Insert("Graph", "graph"),
+			Insert("Table", "table"),
+		],
+	),
+	Sub(
+		"Options",
+		&[
+			Insert("Point Options...", "point-options"),
+			Insert("Autoscale Settings...", "autoscale-settings"),
+			Insert("Derivative Settings...", "derivative-settings"),
+			Sub(
+				"Print All Settings...",
+				&[
+					Off("Print Current View"),
+					Off("Print All Views"),
+					Separator,
+					Off("More..."),
+				],
+			),
+			Insert("Show/Hide Meters...", "meters"),
+			Insert("Hide Details", "details"),
+			Insert("Hide Tick Labels", "tick-labels"),
+		],
+	),
+	Sub(
+		"Send To",
+		&[Off("Lists & Spreadsheet"), Off("Data & Statistics"), Off("Graphs")],
+	),
+];
+
+/// An item of a submenu filled from the page: label, command, and whether it is the current choice.
+type Listed = (String, String, bool);
+
+/// The items of the submenu `label`.
+fn listed(v: &DataQuestView, label: &str) -> Vec<Listed> {
+	let (page, world) = (v.page(), v.world());
+	let graph = v.shown_graphs()[0];
+	let traces = v.traces(graph);
+	let names = v.column_names();
+	match label {
+		"Select X-axis Variable" => {
+			let now = traces.first().map(|t| t.x().name.clone());
+			let item = |n: &String| (n.clone(), format!("x:{n}"), Some(n) == now.as_ref());
+			names.iter().map(item).collect()
+		}
+		"Select Y-axis Variables" => {
+			let on = |n: &String| traces.iter().any(|t| t.y().name == *n);
+			let mut out: Vec<Listed> = names.iter().map(|n| (n.clone(), format!("y:{n}"), on(n))).collect();
+			out.push(("More...".into(), "y-more".into(), false));
+			out
+		}
+		"Select Data Set" => {
+			let on = |n: &str| traces.iter().any(|t| t.run().name == n);
+			let runs = world.runs.iter();
+			let mut out: Vec<Listed> = runs
+				.map(|r| (r.name.clone(), format!("run:{}", r.name), on(&r.name)))
+				.collect();
+			out.push(("All".into(), "run-all".into(), false));
+			out.push(("More...".into(), "run-more".into(), false));
+			out
+		}
+		"Curve Fit" => {
+			let item = |c: &analysis::Curve| (c.name.to_owned(), c.command.to_owned(), false);
+			analysis::CURVES.iter().map(item).collect()
+		}
+		"Remove" => {
+			let helpers = page.graphs.iter().flat_map(|g| g.helpers.iter());
+			let titled = super::numbered(helpers.map(|h| &h.kind));
+			let mut out: Vec<Listed> = titled
+				.into_iter()
+				.enumerate()
+				.map(|(i, t)| {
+					let t = t.trim_end_matches(':').replacen("Fit:", "Fit1:", 1);
+					(t, format!("remove:{i}"), false)
+				})
+				.collect();
+			if !out.is_empty() {
+				out.push(("Remove All".into(), "remove-all".into(), false));
+			}
+			out
+		}
+		_ => Vec::new(),
+	}
+}
+
+/// Whether TI's software would let the command run on this page now.
+pub fn enabled(v: &DataQuestView, command: &str) -> bool {
+	let page = v.page();
+	let graph = v.shown_graphs()[0];
+	let drawn = page.graphs.get(graph);
+	match command {
+		"strike-in" | "strike-outside" | "restore-in" | "restore-outside" => v.region().is_some(),
+		"restore-all" => v
+			.world()
+			.runs
+			.iter()
+			.flat_map(|r| &r.columns)
+			.any(|c| c.struck.contains(&true)),
+		"prediction-clear" => drawn.is_some_and(|g| !g.prediction.is_empty()),
+		"match-remove" => drawn.is_some_and(|g| !g.motion.is_empty()),
+		"show-graph-2" | "show-graph-both" => page.graphs.len() > 1,
+		"integral" | "statistics" | "model" | "autoscale" => v.has_data(),
+		c if c.starts_with("fit-") => v.has_data(),
+		_ => true,
+	}
+}
+
+/// The label for the state the page is in.
+fn label(v: &DataQuestView, item: &'static str, command: &str) -> String {
+	let page = v.page();
+	let on = match command {
+		"details" if !v.details_shown() => return "Show Details".into(),
+		"tick-labels" if !page.tick_labels => return "Show Tick Labels".into(),
+		"interpolate" => page.interpolate,
+		"tangent" => page.tangent,
+		"show-graph-1" => v.shown_graphs() == [0],
+		"show-graph-2" => v.shown_graphs() == [1],
+		"show-graph-both" => v.shown_graphs().len() == 2,
+		"prediction-draw" => v.tool() != Tool::Region,
+		_ => false,
+	};
+	mark(item, on)
+}
+
+/// The current choice of a list carries a bullet, as in TI's menus.
+fn mark(label: &str, on: bool) -> String {
+	if on { format!("• {label}") } else { label.to_owned() }
+}
+
+fn build(v: Option<&DataQuestView>, items: &[Item]) -> gio::Menu {
+	let menu = gio::Menu::new();
+	let mut section = gio::Menu::new();
+	let mut n = 0;
+	let mut add = |section: &gio::Menu, item: gio::MenuItem| {
+		item.set_attribute_value("key", Some(&key(n).to_string().to_variant()));
+		n += 1;
+		section.append_item(&item);
+	};
+	let run = |label: &str, command: &str, on: bool| {
+		let item = gio::MenuItem::new(Some(label), None);
+		let action = if on { ACTION } else { "win.unavailable" };
+		item.set_action_and_target_value(Some(action), on.then(|| command.to_variant()).as_ref());
+		item
+	};
+	for i in items {
+		match i {
+			Separator => {
+				menu.append_section(None, &section);
+				section = gio::Menu::new();
+			}
+			Sub(name, []) => {
+				let sub = gio::Menu::new();
+				for (at, (text, command, on)) in v.map(|v| listed(v, name)).unwrap_or_default().iter().enumerate() {
+					let item = run(&mark(text, *on), command, v.is_some_and(|v| enabled(v, command)));
+					item.set_attribute_value("key", Some(&key(at).to_string().to_variant()));
+					sub.append_item(&item);
+				}
+				let item = if sub.n_items() == 0 {
+					run(name, "", false)
+				} else {
+					gio::MenuItem::new_submenu(Some(name), &sub)
+				};
+				add(&section, item);
+			}
+			Sub(name, sub) => add(&section, gio::MenuItem::new_submenu(Some(name), &build(v, sub))),
+			Insert(name, command) => {
+				let text = v.map_or_else(|| (*name).to_owned(), |v| label(v, name, command));
+				add(&section, run(&text, command, v.is_some_and(|v| enabled(v, command))));
+			}
+			Item::Action(name, _) | Off(name) => add(&section, run(name, "", false)),
+		}
+	}
+	menu.append_section(None, &section);
+	menu
+}
+
+/// The Document Tools menu of a DataQuest page.
+pub fn tools_menu(view: Option<&DataQuestView>) -> gio::Menu {
+	build(view, MENU)
+}
+
+/// Whether the figures of an analysis belong to a curve drawn over the points.
+pub(super) fn is_curve(kind: &HelperKind) -> bool {
+	matches!(kind, HelperKind::Fit { .. } | HelperKind::Model { .. })
+}

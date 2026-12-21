@@ -1,0 +1,664 @@
+//! The Graph view of a DataQuest page: drawing, the examined point, the selected region and drawn predictions.
+
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{cairo, gdk, glib};
+use nspire_doc::apps::{DataColumn, DataWorld, HelperKind, Run, VernierEdit};
+
+use super::{DataQuestView, analysis};
+use crate::ui::graphs::is_dark;
+
+/// A column plotted against its run's column of the horizontal axis.
+#[derive(Clone)]
+pub struct Trace {
+	world: Rc<DataWorld>,
+	run: usize,
+	x: usize,
+	y: usize,
+}
+
+impl Trace {
+	/// The run.
+	pub fn run(&self) -> &Run {
+		&self.world.runs[self.run]
+	}
+
+	/// The column plotted against.
+	pub fn x(&self) -> &DataColumn {
+		&self.run().columns[self.x]
+	}
+
+	/// The column plotted.
+	pub fn y(&self) -> &DataColumn {
+		&self.run().columns[self.y]
+	}
+
+	/// The points that count, in the order of x.
+	pub fn points(&self) -> Vec<(f64, f64)> {
+		analysis::points(self.x(), self.y(), (f64::NEG_INFINITY, f64::INFINITY))
+	}
+}
+
+/// Where a graph is drawn, and the ranges it shows.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+	/// Graph 1 is 0.
+	pub graph: usize,
+	left: f64,
+	right: f64,
+	top: f64,
+	bottom: f64,
+	x: (f64, f64),
+	y: (f64, f64),
+}
+
+impl Frame {
+	/// The place of a point.
+	pub fn at(&self, (x, y): (f64, f64)) -> (f64, f64) {
+		(
+			self.left + (x - self.x.0) / (self.x.1 - self.x.0) * (self.right - self.left),
+			self.bottom - (y - self.y.0) / (self.y.1 - self.y.0) * (self.bottom - self.top),
+		)
+	}
+
+	/// The point at a place, kept inside the graph.
+	fn point(&self, px: f64, py: f64) -> (f64, f64) {
+		let part = |v: f64, a: f64, b: f64| ((v - a) / (b - a)).clamp(0.0, 1.0);
+		(
+			self.x.0 + part(px, self.left, self.right) * (self.x.1 - self.x.0),
+			self.y.0 + part(py, self.bottom, self.top) * (self.y.1 - self.y.0),
+		)
+	}
+}
+
+/// What dragging on the graph does.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Tool {
+	/// Selects a region.
+	#[default]
+	Region,
+	/// Draws a prediction on this graph.
+	Predict(usize),
+}
+
+/// The colours a column's `vst:color` names, in the order of TI's list.
+const COLOURS: [u32; 16] = [
+	0x000000, 0x0000FF, 0x964B00, 0x505050, 0x1E90FF, 0x808080, 0x008C00, 0xC0C0C0, 0xE600E6, 0xA0A0A0, 0x000080,
+	0xFF8000, 0xDC0000, 0xFFFFFF, 0xC8AA00, 0x800080,
+];
+
+/// The corners of a marker of radius 1 (empty for a circle), by its number in a document.
+fn marker(kind: i32) -> Vec<(f64, f64)> {
+	let regular = |n: u32, turn: f64| -> Vec<(f64, f64)> {
+		(0..n)
+			.map(|k| {
+				let t = turn - std::f64::consts::FRAC_PI_2 + f64::from(k) * std::f64::consts::TAU / f64::from(n);
+				(t.cos(), t.sin())
+			})
+			.collect()
+	};
+	match kind.rem_euclid(7) {
+		1 => regular(4, std::f64::consts::FRAC_PI_4),
+		2 => regular(3, 0.0),
+		3 => regular(4, 0.0),
+		4 => Vec::new(),
+		5 => regular(3, std::f64::consts::PI),
+		6 => vec![(-1.0, -0.6), (1.0, -0.6), (1.0, 0.6), (-1.0, 0.6)],
+		_ => regular(5, 0.0),
+	}
+}
+
+/// Colour number `colour` of a document as the page draws it; black is the text colour `fg`.
+fn set_colour(cr: &cairo::Context, fg: &gdk::RGBA, colour: i32, alpha: f64) {
+	let at = usize::try_from(colour - 1).unwrap_or(0) % COLOURS.len();
+	if at == 0 {
+		cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), alpha);
+		return;
+	}
+	let rgb = nspire_plot::page_colour(COLOURS[at], is_dark(fg));
+	let part = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
+	cr.set_source_rgba(part(16), part(8), part(0), alpha);
+}
+
+fn marker_path(cr: &cairo::Context, kind: i32, x: f64, y: f64, r: f64) {
+	let corners = marker(kind);
+	cr.new_sub_path();
+	if corners.is_empty() {
+		cr.arc(x, y, r, 0.0, std::f64::consts::TAU);
+	}
+	for (dx, dy) in corners {
+		cr.line_to(x + r * dx, y + r * dy);
+	}
+	cr.close_path();
+}
+
+/// The marker and colour of a column, for the details beside the graph.
+pub fn swatch(column: &DataColumn) -> gtk::DrawingArea {
+	let area = gtk::DrawingArea::builder().content_width(14).content_height(14).build();
+	let (kind, colour) = (column.marker, column.colour);
+	area.set_draw_func(move |a, cr, w, h| {
+		set_colour(cr, &a.color(), colour, 1.0);
+		marker_path(cr, kind, f64::from(w) / 2.0, f64::from(h) / 2.0, 5.5);
+		let _ = cr.fill();
+	});
+	area
+}
+
+/// A polyline; a break where a point has no place.
+fn polyline(cr: &cairo::Context, points: impl Iterator<Item = (f64, f64)>) {
+	let mut pen = false;
+	for (x, y) in points {
+		// Cairo's coordinates end at 2^23: a pole's branch is cut far outside the graph.
+		if !(x.is_finite() && y.is_finite()) {
+			pen = false;
+			continue;
+		}
+		let y = y.clamp(-1e5, 1e5);
+		if pen {
+			cr.line_to(x, y)
+		} else {
+			cr.move_to(x, y)
+		}
+		pen = true;
+	}
+	let _ = cr.stroke();
+}
+
+impl DataQuestView {
+	/// The columns a graph traces. A page that names none shows the first run's first two columns on Graph 1.
+	pub fn traces(&self, graph: usize) -> Vec<Trace> {
+		let (page, world) = (self.page(), self.world());
+		let trace = |run: usize, x: usize, y: usize| Trace {
+			world: world.clone(),
+			run,
+			x,
+			y,
+		};
+		let stored = page.graphs.get(graph).map(|g| g.traces.clone()).unwrap_or_default();
+		let base = page.base.and_then(|b| world.column(b)).map(|(_, c)| c.name.clone());
+		let found: Vec<Trace> = stored
+			.iter()
+			.filter_map(|id| {
+				let (i, r) = world
+					.runs
+					.iter()
+					.enumerate()
+					.find(|(_, r)| r.columns.iter().any(|c| c.id == Some(*id)))?;
+				let y = r.columns.iter().position(|c| c.id == Some(*id))?;
+				let x = r
+					.columns
+					.iter()
+					.position(|c| c.id.is_some() && c.id == page.base)
+					.or_else(|| r.columns.iter().position(|c| Some(&c.name) == base.as_ref()))
+					.unwrap_or(0);
+				Some(trace(i, x, y))
+			})
+			.collect();
+		if !found.is_empty() || graph > 0 || !stored.is_empty() {
+			return found;
+		}
+		let first = world.runs.iter().position(|r| r.columns.len() > 1);
+		first.map(|i| trace(i, 0, 1)).into_iter().collect()
+	}
+
+	/// The graphs Show Graph leaves on the page.
+	pub fn shown_graphs(&self) -> Vec<usize> {
+		let page = self.page();
+		let shown: Vec<usize> = (0..page.graphs.len()).filter(|&i| !page.graphs[i].hidden).collect();
+		if shown.is_empty() { vec![0] } else { shown }
+	}
+
+	/// The stored range of an axis, or the span of its data.
+	pub fn x_range(&self) -> Option<(f64, f64)> {
+		let stored = self.page().x_axis.as_ref().and_then(|a| a.range);
+		let span = || {
+			let traces: Vec<Trace> = self.shown_graphs().into_iter().flat_map(|g| self.traces(g)).collect();
+			span(traces.iter().flat_map(Trace::points).map(|p| p.0))
+		};
+		stored.or_else(span).filter(|r| r.1 > r.0)
+	}
+
+	/// The same for a graph's vertical axis.
+	pub fn y_range(&self, graph: usize) -> Option<(f64, f64)> {
+		let stored = self.page().graphs.get(graph).and_then(|g| g.y_axis.range);
+		let span = || span(self.traces(graph).iter().flat_map(Trace::points).map(|p| p.1));
+		stored.or_else(span).filter(|r| r.1 > r.0)
+	}
+
+	/// Where each graph shown is drawn on an area of `w` by `h`.
+	pub fn frames(&self, w: f64, h: f64) -> Vec<Frame> {
+		let Some(x) = self.x_range() else { return Vec::new() };
+		let page = self.page();
+		let shown = self.shown_graphs();
+		let each = h / shown.len() as f64;
+		let labels = if page.tick_labels { 1.0 } else { 0.0 };
+		shown
+			.iter()
+			.enumerate()
+			.filter_map(|(i, &graph)| {
+				let titled = page.graphs.get(graph).is_some_and(|g| !g.title.is_empty());
+				let top = each * i as f64 + 14.0 + if titled { 20.0 } else { 0.0 };
+				let f = Frame {
+					graph,
+					left: 28.0 + 42.0 * labels,
+					right: w - 16.0,
+					top,
+					bottom: each * (i + 1) as f64 - 34.0 - 18.0 * labels,
+					x,
+					y: self.y_range(graph)?,
+				};
+				(f.right > f.left && f.bottom > f.top).then_some(f)
+			})
+			.collect()
+	}
+
+	/// The value of a trace at the examined point: its nearest reading, or the line between readings with
+	/// Interpolate on.
+	pub fn value_at(&self, trace: &Trace, x: f64) -> Option<(f64, f64)> {
+		let p = trace.points();
+		let near = *p.iter().min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()))?;
+		if !self.page().interpolate {
+			return Some(near);
+		}
+		let i = p.partition_point(|q| q.0 < x);
+		match (i.checked_sub(1).and_then(|i| p.get(i)), p.get(i)) {
+			(Some(a), Some(b)) if b.0 > a.0 => Some((x, a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0))),
+			_ => Some(near),
+		}
+	}
+
+	/// The slope of a trace at `x` over the readings Derivative Settings names.
+	pub fn slope_at(&self, trace: &Trace, x: f64) -> Option<f64> {
+		let p = trace.points();
+		let n = self.world().derivative_points.clamp(3, 99) as usize;
+		let near = p
+			.iter()
+			.enumerate()
+			.min_by(|a, b| (a.1.0 - x).abs().total_cmp(&(b.1.0 - x).abs()))?
+			.0;
+		let from = near.saturating_sub(n / 2);
+		let to = (near + n / 2 + 1).min(p.len());
+		analysis::slope(&p[from..to])
+	}
+
+	pub(super) fn draw(&self, cr: &cairo::Context, w: f64, h: f64) {
+		for f in self.frames(w, h) {
+			let _ = cr.save();
+			self.draw_graph(cr, &f);
+			let _ = cr.restore();
+		}
+	}
+
+	fn draw_graph(&self, cr: &cairo::Context, f: &Frame) {
+		let page = self.page();
+		let fg = self.area.color();
+		let set = |a: f64| cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), a);
+		let traces = self.traces(f.graph);
+		let graph = page.graphs.get(f.graph);
+		cr.set_font_size(12.0);
+		let ticks = |axis: Option<&nspire_doc::apps::VernierAxis>, lo: f64, hi: f64| {
+			axis.map(|a| a.ticks.clone())
+				.filter(|t| !t.is_empty())
+				.unwrap_or_else(|| nspire_plot::ticks(lo, hi, nspire_plot::tick_step(hi - lo, 300.0)))
+		};
+		let inside = |v: &&f64, r: (f64, f64)| (r.0..=r.1).contains(*v);
+		let xticks = ticks(page.x_axis.as_ref(), f.x.0, f.x.1);
+		let yticks = ticks(graph.map(|g| &g.y_axis), f.y.0, f.y.1);
+		// The selected region: a grey band between two lines.
+		if let Some((a, b)) = self.region.get() {
+			let (l, r) = (f.at((a.max(f.x.0), 0.0)).0, f.at((b.min(f.x.1), 0.0)).0);
+			if r >= l {
+				set(0.13);
+				cr.rectangle(l, f.top, r - l, f.bottom - f.top);
+				let _ = cr.fill();
+				set(1.0);
+				cr.set_line_width(1.5);
+				for x in [l, r] {
+					cr.move_to(x, f.top);
+					cr.line_to(x, f.bottom);
+				}
+				let _ = cr.stroke();
+			}
+		}
+		set(0.25);
+		cr.set_line_width(1.0);
+		for &t in xticks.iter().filter(|t| inside(t, f.x)) {
+			let x = f.at((t, 0.0)).0;
+			cr.move_to(x, f.top);
+			cr.line_to(x, f.bottom);
+		}
+		for &t in yticks.iter().filter(|t| inside(t, f.y)) {
+			let y = f.at((0.0, t)).1;
+			cr.move_to(f.left, y);
+			cr.line_to(f.right, y);
+		}
+		let _ = cr.stroke();
+		set(1.0);
+		cr.rectangle(f.left, f.top, f.right - f.left, f.bottom - f.top);
+		let _ = cr.stroke();
+		self.draw_labels(cr, f, &traces, (&xticks, &yticks));
+		cr.rectangle(f.left, f.top, f.right - f.left, f.bottom - f.top);
+		cr.clip();
+		self.draw_helpers(cr, f, &traces, &set);
+		for t in &traces {
+			let points: Vec<(f64, f64)> = t.points().into_iter().map(|p| f.at(p)).collect();
+			set_colour(cr, &fg, t.y().colour, 1.0);
+			cr.set_line_width(1.5);
+			if page.connect {
+				polyline(cr, points.iter().copied());
+			}
+			let step = match page.marks {
+				MARK_NONE => usize::MAX,
+				MARK_ALL => 1,
+				_ => (points.len() / 8).max(1),
+			};
+			for &(x, y) in points.iter().step_by(step).filter(|_| step != usize::MAX) {
+				marker_path(cr, t.y().marker, x, y, 5.0);
+				let _ = cr.stroke();
+			}
+		}
+		if let Some(g) = graph {
+			cr.set_line_width(2.5);
+			set(0.55);
+			polyline(cr, g.motion.iter().map(|p| f.at(*p)));
+			set_colour(cr, &fg, 7, 1.0);
+			polyline(cr, g.prediction.iter().map(|p| f.at(*p)));
+		}
+		if self.tool.get() == Tool::Predict(f.graph) {
+			set_colour(cr, &fg, 7, 1.0);
+			polyline(cr, self.drawn.borrow().iter().map(|p| f.at(*p)));
+		}
+		self.draw_examined(cr, f, &traces, &set);
+	}
+
+	fn draw_labels(&self, cr: &cairo::Context, f: &Frame, traces: &[Trace], (xt, yt): (&[f64], &[f64])) {
+		let page = self.page();
+		let graph = page.graphs.get(f.graph);
+		let text = |s: &str, x: f64, y: f64, centre: bool| {
+			let width = cr.text_extents(s).map_or(0.0, |e| e.width());
+			cr.move_to(if centre { x - width / 2.0 } else { x - width }, y);
+			let _ = cr.show_text(s);
+		};
+		let digits = |c: Option<&DataColumn>| c.map_or(1, |c| c.precision.min(6));
+		if page.tick_labels {
+			for &t in xt.iter().filter(|t| (f.x.0..=f.x.1).contains(t)) {
+				let d = digits(traces.first().map(Trace::x));
+				text(&format!("{t:.d$}"), f.at((t, 0.0)).0, f.bottom + 16.0, true);
+			}
+			for &t in yt.iter().filter(|t| (f.y.0..=f.y.1).contains(t)) {
+				let d = digits(traces.first().map(Trace::y));
+				text(&format!("{t:.d$}"), f.left - 6.0, f.at((0.0, t)).1 + 4.0, false);
+			}
+		}
+		let stored = |l: Option<&String>| l.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
+		let xlabel = stored(page.x_axis.as_ref().map(|a| &a.label))
+			.or_else(|| traces.first().map(|t| t.x().heading()))
+			.unwrap_or_default();
+		let under = f.bottom + if page.tick_labels { 38.0 } else { 20.0 };
+		text(&xlabel, (f.left + f.right) / 2.0, under, true);
+		let ylabel = stored(graph.map(|g| &g.y_axis.label))
+			.or_else(|| traces.first().map(|t| t.y().heading()))
+			.unwrap_or_default();
+		let _ = cr.save();
+		cr.translate(16.0, (f.top + f.bottom) / 2.0);
+		cr.rotate(-std::f64::consts::FRAC_PI_2);
+		text(&ylabel, 0.0, 0.0, true);
+		let _ = cr.restore();
+		if let Some(title) = graph.map(|g| &g.title).filter(|t| !t.is_empty()) {
+			cr.set_font_size(14.0);
+			text(title, (f.left + f.right) / 2.0, f.top - 8.0, true);
+			cr.set_font_size(12.0);
+		}
+	}
+
+	/// Integrals shade their area; fits and models are lines in the text colour, as TI draws them in black.
+	fn draw_helpers(&self, cr: &cairo::Context, f: &Frame, traces: &[Trace], set: &dyn Fn(f64)) {
+		let page = self.page();
+		let Some(g) = page.graphs.get(f.graph) else { return };
+		for h in g.helpers.iter().filter(|h| h.drawn) {
+			let Some(t) = traces.iter().find(|t| t.y().id == Some(h.trace)) else {
+				continue;
+			};
+			match &h.kind {
+				HelperKind::Integral => {
+					let p = analysis::points(t.x(), t.y(), h.range);
+					let (Some(first), Some(last)) = (p.first(), p.last()) else {
+						continue;
+					};
+					let start = f.at((first.0, 0.0));
+					cr.move_to(start.0, start.1.clamp(-1e5, 1e5));
+					for q in &p {
+						let (x, y) = f.at(*q);
+						cr.line_to(x, y);
+					}
+					let end = f.at((last.0, 0.0));
+					cr.line_to(end.0, end.1.clamp(-1e5, 1e5));
+					cr.close_path();
+					set_colour(cr, &self.area.color(), t.y().colour, 0.3);
+					let _ = cr.fill();
+				}
+				HelperKind::Statistics => {}
+				kind => {
+					let Some(at) = self.curve(kind) else { continue };
+					set(1.0);
+					cr.set_line_width(1.2);
+					let n = 400;
+					let xs = (0..=n).map(|i| f.x.0 + (f.x.1 - f.x.0) * f64::from(i) / f64::from(n));
+					polyline(cr, xs.map(|x| f.at((x, at(x)))));
+				}
+			}
+		}
+	}
+
+	/// A fit or a model as a function of x.
+	pub(super) fn curve(&self, kind: &HelperKind) -> Option<Box<dyn Fn(f64) -> f64>> {
+		match kind {
+			HelperKind::Fit { curve, coef, .. } => {
+				let (curve, coef) = (*curve, coef.clone());
+				Some(Box::new(move |x| analysis::curve_at(curve, &coef, x)))
+			}
+			HelperKind::Model { body, coef } => {
+				let f = analysis::function(body, coef, self.angle())?;
+				Some(Box::new(move |x| f.eval(x)))
+			}
+			_ => None,
+		}
+	}
+
+	/// The circle on the examined point of each trace, and its tangent.
+	fn draw_examined(&self, cr: &cairo::Context, f: &Frame, traces: &[Trace], set: &dyn Fn(f64)) {
+		let Some(x) = self.cursor.get() else { return };
+		let tangent = self.page().tangent;
+		for (i, t) in traces.iter().enumerate() {
+			let Some(p) = self.value_at(t, x).filter(|_| self.examines(f.graph, i)) else {
+				continue;
+			};
+			let (px, py) = f.at(p);
+			set(1.0);
+			cr.set_line_width(1.5);
+			cr.new_sub_path();
+			cr.arc(px, py, 7.0, 0.0, std::f64::consts::TAU);
+			let _ = cr.stroke();
+			if let Some(m) = self.slope_at(t, p.0).filter(|_| tangent) {
+				let end = |x: f64| f.at((x, p.1 + m * (x - p.0)));
+				polyline(cr, [f.x.0, f.x.1].map(end).into_iter());
+			}
+		}
+	}
+
+	/// Puts the examined point at `x`.
+	pub fn examine(&self, x: Option<f64>) {
+		self.cursor.set(x);
+		self.refresh_details();
+		self.area.queue_draw();
+	}
+
+	/// Selects the readings from `a` to `b`, or none.
+	pub fn select(&self, region: Option<(f64, f64)>) {
+		let old = self.region.replace(region.map(|(a, b)| (a.min(b), a.max(b))));
+		if old.is_some() != region.is_some() {
+			self.menu_changed();
+		}
+		self.area.queue_draw();
+	}
+
+	/// The x of the reading nearest to `x`, as the pointer picks it; `x` itself with Interpolate on.
+	fn snap(&self, x: f64) -> f64 {
+		let traces: Vec<Trace> = self.shown_graphs().into_iter().flat_map(|g| self.traces(g)).collect();
+		traces
+			.iter()
+			.filter_map(|t| self.value_at(t, x))
+			.map(|p| p.0)
+			.min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+			.unwrap_or(x)
+	}
+
+	fn step(&self, back: bool) {
+		let Some(t) = self.shown_graphs().into_iter().flat_map(|g| self.traces(g)).next() else {
+			return;
+		};
+		let p = t.points();
+		let next = match self.cursor.get() {
+			None => p.first(),
+			Some(x) if back => p.iter().rev().find(|q| q.0 < x),
+			Some(x) => p.iter().find(|q| q.0 > x),
+		};
+		if let Some(q) = next {
+			self.examine(Some(q.0));
+		}
+	}
+
+	pub(super) fn connect_graph(&self) {
+		self.area.set_focusable(true);
+		self.area.set_focus_on_click(true);
+		let weak = Rc::downgrade(&self.0);
+		self.area.set_draw_func(move |_, cr, w, h| {
+			if let Some(v) = weak.upgrade() {
+				DataQuestView(v).draw(cr, f64::from(w), f64::from(h));
+			}
+		});
+		let drag = gtk::GestureDrag::new();
+		let frame = |v: &DataQuestView, y: f64| {
+			let all = v.frames(f64::from(v.area.width()), f64::from(v.area.height()));
+			all.iter().find(|f| y <= f.bottom).or(all.last()).copied()
+		};
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_begin(move |_, _, _| {
+			if let Some(v) = weak.upgrade().map(DataQuestView) {
+				v.area.grab_focus();
+				v.drawn.borrow_mut().clear();
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_update(move |g, dx, dy| {
+			let (Some(v), Some((x, y))) = (weak.upgrade().map(DataQuestView), g.start_point()) else {
+				return;
+			};
+			let Some(f) = frame(&v, y) else { return };
+			let p = f.point(x + dx, y + dy);
+			match v.tool.get() {
+				Tool::Predict(graph) => {
+					if f.graph == graph && v.drawn.borrow().last().is_none_or(|q| p.0 > q.0) {
+						v.drawn.borrow_mut().push(p);
+						v.area.queue_draw();
+					}
+				}
+				Tool::Region => {
+					if dx.abs() >= 4.0 || v.region.get().is_some() {
+						let to = v.snap(p.0);
+						v.select(Some((v.snap(f.point(x, y).0), to)));
+						v.examine(Some(to));
+					}
+				}
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		drag.connect_drag_end(move |g, dx, _| {
+			let (Some(v), Some((x, y))) = (weak.upgrade().map(DataQuestView), g.start_point()) else {
+				return;
+			};
+			match v.tool.get() {
+				Tool::Predict(graph) => {
+					let points = v.drawn.take();
+					if points.len() > 1 {
+						v.tool.set(Tool::Region);
+						v.edit(VernierEdit::Prediction { graph, points });
+						v.menu_changed();
+					}
+				}
+				Tool::Region if dx.abs() < 4.0 => {
+					v.select(None);
+					if let Some(f) = frame(&v, y) {
+						v.examine(Some(v.snap(f.point(x, y).0)));
+					}
+				}
+				Tool::Region => {}
+			}
+		});
+		self.area.add_controller(drag);
+		let keys = gtk::EventControllerKey::new();
+		let weak = Rc::downgrade(&self.0);
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let Some(v) = weak.upgrade().map(DataQuestView) else {
+				return glib::Propagation::Proceed;
+			};
+			match key {
+				gdk::Key::Left | gdk::Key::Right => {
+					let from = v.cursor.get();
+					v.step(key == gdk::Key::Left);
+					if state.contains(gdk::ModifierType::SHIFT_MASK)
+						&& let (Some(from), Some(to)) = (from, v.cursor.get())
+					{
+						// The end the cursor was on moves.
+						let fixed = match v.region.get() {
+							Some((a, b)) if (from - b).abs() < (from - a).abs() => a,
+							Some((_, b)) => b,
+							None => from,
+						};
+						v.select(Some((fixed, to)));
+					}
+				}
+				gdk::Key::Escape if v.tool.get() != Tool::Region => {
+					v.tool.set(Tool::Region);
+					v.drawn.borrow_mut().clear();
+					v.area.queue_draw();
+				}
+				gdk::Key::Escape if v.region.get().is_some() => v.select(None),
+				_ => return glib::Propagation::Proceed,
+			}
+			glib::Propagation::Stop
+		});
+		self.area.add_controller(keys);
+	}
+}
+
+/// `vst:ppNonEWE`: which readings carry a marker.
+pub const MARK_NONE: u8 = 0;
+/// See [`MARK_NONE`]: some of them, spread over the run.
+pub const MARK_SOME: u8 = 1;
+/// See [`MARK_NONE`].
+pub const MARK_ALL: u8 = 2;
+
+fn span(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+	let (lo, hi) = values.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+	(lo.is_finite() && hi > lo).then_some((lo, hi))
+}
+
+/// The range Autoscale gives data from `lo` to `hi`: out to the next power of ten below their distance, as TI's
+/// 0 to 600 for 1 to 600 and 70 to 170 for 71.9 to 163.4.
+pub fn autoscale((lo, hi): (f64, f64)) -> (f64, f64) {
+	let unit = 10f64.powf((hi - lo).log10().floor());
+	let (a, b) = ((lo / unit).floor() * unit, (hi / unit).ceil() * unit);
+	if b > a { (a, b) } else { (lo, hi) }
+}
+
+/// The span of the readings a graph shows, for Autoscale: horizontal and vertical.
+pub fn data_span(points: &[(f64, f64)]) -> Option<((f64, f64), (f64, f64))> {
+	let widen = |r: Option<(f64, f64)>, one: f64| r.unwrap_or((one - 1.0, one + 1.0));
+	let first = points.first()?;
+	Some((
+		widen(span(points.iter().map(|p| p.0)), first.0),
+		widen(span(points.iter().map(|p| p.1)), first.1),
+	))
+}
