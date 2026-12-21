@@ -752,18 +752,24 @@ fn capture(c: &Ctx) -> Result<(), String> {
 		ok && std::fs::read(out.join("two.jpg")).is_ok_and(|b| b[..2] == [0xFF, 0xD8]),
 		|| "JPEG".into(),
 	)?;
+	let (caps, gif) = (w.captures.clone(), out.join("two.gif"));
+	let ok = save_capture(c, async move { caps.save_one_to(1, &gif).await })?;
+	check(
+		ok && std::fs::read(out.join("two.gif")).is_ok_and(|b| b.starts_with(b"GIF89a")),
+		|| "GIF by its extension".into(),
+	)?;
 	w.config
 		.borrow_mut()
 		.set_capture_format(nspire_desktop::model::capture::Format::Png);
 	let text_err = {
 		let caps = w.captures.clone();
-		let bad = out.join("x.gif");
+		let bad = out.join("x.bmp");
 		glib::spawn_future_local(async move {
 			caps.save_one_to(0, &bad).await;
 		});
 		c.h.answer("Error Saving ScreenShot(s)", "OK")?
 	};
-	check(text_err.contains(".gif is not supported."), || text_err.clone())?;
+	check(text_err.contains(".bmp is not supported."), || text_err.clone())?;
 	cap.activate_action("cap.close", None).map_err(|e| e.to_string())?;
 	c.wait("capture window hidden", || !cap.is_visible())?;
 	check(w.captures.count() == 2, || "captures stay after Close".into())

@@ -16,6 +16,7 @@ pub mod format;
 pub mod geometrymenu;
 pub mod graphsmenu;
 pub mod handhelds;
+pub mod imagefile;
 pub mod keypad;
 pub mod listing;
 pub mod lists;

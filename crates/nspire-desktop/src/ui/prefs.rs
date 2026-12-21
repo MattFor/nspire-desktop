@@ -195,14 +195,16 @@ pub fn show(w: &Window) -> gtk::Window {
 		.label("Screen capture format:")
 		.xalign(1.0)
 		.build();
-	let formats = gtk::DropDown::from_strings(&["PNG (*.png)", "JPEG (*.jpg)"]);
-	formats.set_selected(u32::from(format == Format::Jpeg));
+	let labels = Format::ALL.map(Format::label);
+	let formats = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
+	formats.set_widget_name("capture-format");
+	formats.set_selected(Format::ALL.iter().position(|f| *f == format).unwrap_or(0) as u32);
 	formats.set_halign(gtk::Align::Start);
 	let weak = w.downgrade();
 	formats.connect_selected_notify(move |d| {
 		if let Some(w) = weak.upgrade() {
-			let f = if d.selected() == 1 { Format::Jpeg } else { Format::Png };
-			w.config.borrow_mut().set_capture_format(f);
+			let f = Format::ALL.get(d.selected() as usize);
+			w.config.borrow_mut().set_capture_format(*f.unwrap_or(&Format::Png));
 		}
 	});
 	grid.attach(&l, 0, 4, 1, 1);

@@ -668,21 +668,27 @@ impl Captures {
 		let Some(caption) = self.shots.borrow().get(i).map(|s| s.caption.clone()) else {
 			return false;
 		};
-		let png = gtk::FileFilter::new();
-		png.set_name(Some("PNG (*.png)"));
-		png.add_suffix("png");
-		let jpeg = gtk::FileFilter::new();
-		jpeg.set_name(Some("JPEG (*.jpg, *.jpeg)"));
-		jpeg.add_suffix("jpg");
-		jpeg.add_suffix("jpeg");
-		let filters = gio::ListStore::new::<gtk::FileFilter>();
-		filters.append(&png);
-		filters.append(&jpeg);
+		let filters: gio::ListStore = Format::ALL
+			.iter()
+			.map(|f| {
+				let filter = gtk::FileFilter::new();
+				filter.set_name(Some(&f.label()));
+				for e in f.extensions() {
+					filter.add_suffix(e);
+				}
+				filter
+			})
+			.collect();
+		let preferred = Format::ALL
+			.iter()
+			.position(|f| *f == format)
+			.and_then(|i| filters.item(i as u32))
+			.and_downcast::<gtk::FileFilter>();
 		let dialog = gtk::FileDialog::builder()
 			.title("Save as")
 			.modal(true)
 			.filters(&filters)
-			.default_filter(if format == Format::Jpeg { &jpeg } else { &png })
+			.default_filter(&preferred.unwrap_or_default())
 			.initial_folder(&gio::File::for_path(self.config.borrow().capture_folder()))
 			.initial_name(format!("{caption}.{}", format.extension()))
 			.build();

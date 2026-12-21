@@ -6,6 +6,8 @@ use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
 use gtk::glib;
 use nspire_link::Screenshot;
 
+use super::imagefile;
+
 /// A calendar day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Day {
@@ -59,32 +61,51 @@ pub fn counter(current: Option<usize>, total: usize) -> String {
 	format!("{} of {total}", current.map_or(0, |c| c + 1))
 }
 
-/// Image formats a capture can be saved as. PNG keeps the handheld's flat colours exact; JPEG is offered as TI
-/// does.
+/// Image formats a capture can be saved as: TI's four. PNG keeps the handheld's flat colours exact, and so do GIF
+/// (up to 256 colours) and TIFF.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
 	/// PNG (default).
 	Png,
 	/// JPEG.
 	Jpeg,
+	/// GIF.
+	Gif,
+	/// TIFF.
+	Tiff,
 }
 
 impl Format {
-	/// File extension without the dot.
-	pub fn extension(self) -> &'static str {
+	/// Every format, in the order the program offers them.
+	pub const ALL: [Format; 4] = [Format::Png, Format::Jpeg, Format::Gif, Format::Tiff];
+
+	/// Its file extensions without the dot; new files get the first.
+	pub fn extensions(self) -> &'static [&'static str] {
 		match self {
-			Format::Png => "png",
-			Format::Jpeg => "jpg",
+			Format::Png => &["png"],
+			Format::Jpeg => &["jpg", "jpeg"],
+			Format::Gif => &["gif"],
+			Format::Tiff => &["tif", "tiff"],
 		}
 	}
 
-	/// The setting value (`png`, `jpeg`); anything else is PNG.
+	/// The extension of new files.
+	pub fn extension(self) -> &'static str {
+		self.extensions()[0]
+	}
+
+	/// What a list of formats calls it: `JPEG (*.jpg, *.jpeg)`.
+	pub fn label(self) -> String {
+		let ext: Vec<String> = self.extensions().iter().map(|e| format!("*.{e}")).collect();
+		format!("{} ({})", self.setting().to_uppercase(), ext.join(", "))
+	}
+
+	/// The format of a setting value; an unknown one is PNG.
 	pub fn from_setting(s: &str) -> Format {
-		if s.eq_ignore_ascii_case("jpeg") {
-			Format::Jpeg
-		} else {
-			Format::Png
-		}
+		Format::ALL
+			.into_iter()
+			.find(|f| s.eq_ignore_ascii_case(f.setting()))
+			.unwrap_or(Format::Png)
 	}
 
 	/// The setting value.
@@ -92,23 +113,24 @@ impl Format {
 		match self {
 			Format::Png => "png",
 			Format::Jpeg => "jpeg",
+			Format::Gif => "gif",
+			Format::Tiff => "tiff",
 		}
 	}
 }
 
 /// The file a capture is saved to and its format, from the name chosen in the Save dialog: no extension gets
-/// `default`'s; `.png`, `.jpg` and `.jpeg` pick the format; anything else is TI's error.
+/// `default`'s; the extension of a format picks it; anything else is TI's error.
 pub fn target(path: &Path, default: Format) -> Result<(PathBuf, Format), String> {
 	let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()) else {
 		let mut p = path.as_os_str().to_owned();
 		p.push(format!(".{}", default.extension()));
 		return Ok((PathBuf::from(p), default));
 	};
-	match ext.as_str() {
-		"png" => Ok((path.to_owned(), Format::Png)),
-		"jpg" | "jpeg" => Ok((path.to_owned(), Format::Jpeg)),
-		_ => Err(format!(
-			".{ext} is not supported.\nA screen image can only be saved as .png or .jpg."
+	match Format::ALL.into_iter().find(|f| f.extensions().contains(&ext.as_str())) {
+		Some(f) => Ok((path.to_owned(), f)),
+		None => Err(format!(
+			".{ext} is not supported.\nA screen image can only be saved as .png, .jpg, .gif or .tif."
 		)),
 	}
 }
@@ -162,6 +184,8 @@ pub fn encode(s: &Screenshot, format: Format) -> Result<Vec<u8>, String> {
 				.save_to_bufferv("jpeg", &[("quality", "95")])
 				.map_err(|e| e.to_string())
 		}
+		Format::Gif => Ok(imagefile::gif(s.width, s.height, &s.rgb)),
+		Format::Tiff => Ok(imagefile::tiff(s.width, s.height, &s.rgb)),
 	}
 }
 
@@ -220,11 +244,19 @@ mod tests {
 			Ok((PathBuf::from("/x/a.png"), Format::Png))
 		);
 		assert_eq!(
-			target(Path::new("/x/a.gif"), Format::Png),
-			Err(".gif is not supported.\nA screen image can only be saved as .png or .jpg.".into())
+			target(Path::new("/x/a.TIF"), Format::Png),
+			Ok((PathBuf::from("/x/a.TIF"), Format::Tiff))
+		);
+		assert_eq!(
+			target(Path::new("/x/a.bmp"), Format::Png),
+			Err(".bmp is not supported.\nA screen image can only be saved as .png, .jpg, .gif or .tif.".into())
 		);
 		assert_eq!(Format::from_setting("JPEG"), Format::Jpeg);
 		assert_eq!(Format::from_setting("bmp"), Format::Png);
+		for f in Format::ALL {
+			assert_eq!(Format::from_setting(f.setting()), f);
+		}
+		assert_eq!(Format::Jpeg.label(), "JPEG (*.jpg, *.jpeg)");
 	}
 
 	#[test]
@@ -251,5 +283,7 @@ mod tests {
 		assert_eq!(&png[1..4], b"PNG");
 		let jpg = encode(&s, Format::Jpeg).unwrap();
 		assert_eq!(&jpg[..3], [0xFF, 0xD8, 0xFF]);
+		assert_eq!(&encode(&s, Format::Gif).unwrap()[..6], b"GIF89a");
+		assert_eq!(&encode(&s, Format::Tiff).unwrap()[..4], b"II*\0");
 	}
 }
