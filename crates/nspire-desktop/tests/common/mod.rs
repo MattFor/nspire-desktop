@@ -543,6 +543,10 @@ fn function_keys_by_code(args: &[&str]) -> Vec<String> {
 /// Every label text below `w`.
 pub fn texts(w: &gtk::Widget) -> Vec<String> {
 	let mut out = Vec::new();
+	// GTK keeps its tooltip, hidden and with its last text, in the window or menu last under the pointer.
+	if w.type_().name() == "GtkTooltipWindow" && !w.is_visible() {
+		return out;
+	}
 	if let Some(l) = w.downcast_ref::<gtk::Label>()
 		&& !l.label().is_empty()
 	{
