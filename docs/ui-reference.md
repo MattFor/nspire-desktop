@@ -2643,6 +2643,17 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
 - **[TI]** The band beside a vertical axis is 32 pixels and the widest label.
 - **Show Residual Plot** adds a plot of the residuals under the scatter plot, for the selected line or fit. The plot
   moves to a line added later, and back when that line goes.
+- **Show All Labels** writes `3 (30.0%)` along each bar, from the bottom up: over the bar, or inside its top when the
+  page has no room above. A pie chart gets `30.0%` in each slice.
+- **Force Categorical X** and **Force Categorical Y** read the numbers of a list as names, sorted as text (1, 10, 2).
+  The item then reads Force Numeric. Categories on x with numbers on y give a dot plot turned by 90 degrees: the dots
+  of a category stand on the left edge of its place and stack to the right.
+- **Sort** has List Order (as the list first names them), Value Order (most cases first; equal counts by name) and
+  Alpha Order. A category keeps its colour.
+- **Split Categories by Variable** opens the list of variables. Each category then has a bar or a stack of dots per
+  value of that list, and a legend stands in the plot's top left corner. A bar's label is `(1/2) 50.0%`. The horizontal
+  axis reads `e1 / a1`. A case without a value in the second list is not drawn. While a split shows, the menu has Remove
+  Split Variable, and Add X Variable and Add Y Variable are grey.
 
 ### 12.19 Program Editor (TI-Basic)
 

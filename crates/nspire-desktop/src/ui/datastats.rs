@@ -9,13 +9,14 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{
 	App, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, NewApp, PlotKind, PlotSpec, Regression,
-	ResidualTarget, StatCurve,
+	ResidualTarget, Sort, StatCurve,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
 use nspire_math::format::DisplaySettings;
 
 mod bars;
+mod categories;
 mod dialog;
 mod window;
 
@@ -135,6 +136,12 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		.as_ref()
 		.and_then(|p| p.plots.first())
 		.is_some_and(|p| p.all_labels);
+	// Categories on x and numbers on y.
+	let upright = page
+		.as_ref()
+		.is_some_and(|p| p.y.is_some() && matches!(p.nominal, [true, false]));
+	let split = page.as_ref().is_some_and(|p| p.split.is_some());
+	let has = page.as_ref().map_or([false; 2], |p| [p.x.is_some(), p.y.is_some()]);
 	let first = page.as_ref().and_then(|p| p.plots.first());
 	let curved = first.is_some_and(|p| p.normal_pdf.is_some());
 	let extended = first.is_some_and(|p| p.extended);
@@ -147,7 +154,7 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		.map(|p| (p.movables, p.regressions, p.fit_squares, p.plotted))
 		.unwrap_or_default();
 	// Plot Value needs a numeric x axis; Plot Function also a vertical scale.
-	let numeric = kind.is_some_and(|k| k != PlotKind::Case && !k.chart());
+	let numeric = kind.is_some_and(|k| k != PlotKind::Case && !k.chart()) && !upright;
 	let scaled = matches!(
 		kind,
 		Some(PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::Scatter | PlotKind::XyLine)
@@ -193,6 +200,21 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		"bin-equal" | "bin-list" | "scale-0" | "scale-1" | "scale-2" => {
 			Some((label.to_owned(), kind == Some(PlotKind::Histogram)))
 		}
+		// Run 9: a split page and a pie chart take no second list.
+		"add-x" => Some((
+			label.to_owned(),
+			!split && !matches!(kind, Some(PlotKind::PieChart | PlotKind::Scatter | PlotKind::XyLine)),
+		)),
+		"add-y" => Some((label.to_owned(), !split)),
+		"remove-x" => Some((label.to_owned(), has[0])),
+		"remove-y" => Some((label.to_owned(), has[1])),
+		"split" => Some((
+			label.to_owned(),
+			!split && matches!(kind, Some(PlotKind::DotChart | PlotKind::BarChart)),
+		)),
+		"unsplit" => Some((label.to_owned(), split)),
+		"force-x" => view.map(|v| v.force_item(true)),
+		"force-y" => view.map(|v| v.force_item(false)),
 		"normal-pdf" => Some((
 			if curved { "Hide Normal PDF" } else { "Show Normal PDF" }.to_owned(),
 			kind == Some(PlotKind::Histogram),
@@ -355,6 +377,8 @@ pub struct Inner {
 	empty: gtk::Label,
 	/// Tick values, case labels and row names.
 	labels: RefCell<Vec<gtk::Label>>,
+	/// The box of a split's legend, under its texts.
+	legend: gtk::DrawingArea,
 	/// Plot Value's and Plot Function's entry in the axis band: `v1 :=` and the text.
 	entry_row: gtk::Box,
 	entry_prompt: gtk::Label,
@@ -372,8 +396,8 @@ struct State {
 	/// The page's distribution curve (Lists & Spreadsheet's Draw), drawn instead of lists.
 	curve: Option<model::Curve>,
 	scene: Scene,
-	/// The axis whose variable list is open: true for the horizontal one.
-	picking: bool,
+	/// The axis whose variable list is open: true for the horizontal one, None for the split.
+	picking: Option<bool>,
 	/// The rows of that list.
 	choices: Vec<String>,
 	/// The fits shown, as the engine computed them for the current lists.
@@ -479,6 +503,9 @@ fn add_css() {
 			".datastats-caption { padding: 0 4px; min-height: 0; }\n\
 			 .datastats-caption:not(:hover) { opacity: 0.6; }\n\
 			 .datastats-mark { font-size: 0.85em; }\n\
+			 .datastats-legend { border: 1px solid currentColor; }\n\
+			 .datastats-halo { text-shadow: 1px 0 @theme_base_color, -1px 0 @theme_base_color, \
+			 0 1px @theme_base_color, 0 -1px @theme_base_color; }\n\
 			 .datastats-note { font-size: 0.8em; opacity: 0.7; }",
 		);
 		gtk::style_context_add_provider_for_display(&display, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -523,8 +550,12 @@ impl DataStatsView {
 		entry_row.append(&entry_prompt);
 		entry_row.append(&entry);
 		entry_row.set_visible(false);
+		let legend = gtk::DrawingArea::new();
+		legend.set_css_classes(&["view", "datastats-legend"]);
+		legend.set_can_target(false);
 		for w in [
-			x_caption.upcast_ref::<gtk::Widget>(),
+			legend.upcast_ref::<gtk::Widget>(),
+			x_caption.upcast_ref(),
 			y_caption.upcast_ref(),
 			caption.upcast_ref(),
 			empty.upcast_ref(),
@@ -554,6 +585,7 @@ impl DataStatsView {
 			caption,
 			empty,
 			labels: RefCell::new(Vec::new()),
+			legend,
 			entry_row,
 			entry_prompt,
 			entry,
@@ -565,6 +597,24 @@ impl DataStatsView {
 		v.area.set_draw_func(move |_, cr, _, _| {
 			if let Some(v) = weak.upgrade() {
 				DataStatsView(v).draw(cr);
+			}
+		});
+		let weak = Rc::downgrade(&v.0);
+		v.legend.set_draw_func(move |area, cr, _, _| {
+			let Some(v) = weak.upgrade() else {
+				return;
+			};
+			let s = v.state.borrow();
+			let Some(legend) = &s.scene.legend else {
+				return;
+			};
+			let fg = area.color();
+			let [x0, y0, ..] = legend.area;
+			cr.set_line_width(1.0);
+			for &(x, y, rgb, shape) in &legend.symbols {
+				bars::symbol(cr, shape, (x - x0, y - y0, legend.radius), rgb);
+				cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), fg.alpha().into());
+				let _ = cr.stroke();
 			}
 		});
 		// Dragging a movable line; on the overlay, as its labels lie over the drawing.
@@ -667,7 +717,11 @@ impl DataStatsView {
 				.map(|p| p.variables())
 				.unwrap_or_default();
 			let curve = page.as_ref().and_then(|p| model::curve(p, &vars));
-			(page, model::columns(&vars), curve)
+			let mut columns = model::columns(&vars);
+			if let Some(p) = &page {
+				columns = model::as_read(columns, p);
+			}
+			(page, columns, curve)
 		};
 		let fits = page.as_ref().and_then(fits_of);
 		let plotted = page
@@ -816,6 +870,13 @@ impl DataStatsView {
 				(height - eh - 2.0).max(0.0),
 			);
 		}
+		self.legend.set_visible(scene.legend.is_some());
+		if let Some([x, y, w, h]) = scene.legend.as_ref().map(|l| l.area) {
+			self.legend.set_content_width(w.ceil() as i32);
+			self.legend.set_content_height(h.ceil() as i32);
+			self.marks.move_(&self.legend, x, y);
+			self.legend.queue_draw();
+		}
 		// A curve's axes name its variable and density: they list no variables.
 		self.x_caption.set_can_target(!curve);
 		self.y_caption.set_can_target(!curve);
@@ -881,11 +942,20 @@ impl DataStatsView {
 			self.marks.put(&l, x - ax * lw, y - ay * lh);
 			labels.push(l);
 		}
-		for (text, x, y) in &scene.rows {
+		let rows = scene.rows.iter().map(|(text, x, y)| (text, *x, *y, 0.5, false));
+		let turned = scene
+			.turned
+			.iter()
+			.map(|(text, x, y, above)| (text, *x, *y, *above, true));
+		for (text, x, y, above, halo) in rows.chain(turned) {
 			let l = label(text, "datastats-mark");
+			if halo {
+				l.add_css_class("datastats-halo");
+			}
 			self.marks.put(&l, 0.0, 0.0);
 			let (lw, lh) = size(&l);
-			self.marks.set_child_transform(&l, Some(&upright(*x, *y, lw, lh)));
+			let y = y + (0.5 - above) * lw;
+			self.marks.set_child_transform(&l, Some(&upright(x, y, lw, lh)));
 			labels.push(l);
 		}
 		// Under the vertical caption, in the same column.
@@ -991,12 +1061,15 @@ impl DataStatsView {
 		}
 		let _ = cr.stroke();
 		let r = s.scene.radius;
-		for &(x, y, rgb) in &s.scene.dots {
+		for &(x0, y, x1, rgb) in &s.scene.feet {
 			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
-			cr.new_sub_path();
-			cr.arc(x, y, r, 0.0, std::f64::consts::TAU);
 			cr.set_source_rgb(ch(16), ch(8), ch(0));
-			let _ = cr.fill_preserve();
+			cr.move_to(x0, y - 0.5);
+			cr.line_to(x1, y - 0.5);
+			let _ = cr.stroke();
+		}
+		for (i, &(x, y, rgb)) in s.scene.dots.iter().enumerate() {
+			bars::symbol(cr, s.scene.shapes.get(i).copied().unwrap_or(0), (x, y, r), rgb);
 			ink(1.0);
 			let _ = cr.stroke();
 		}
@@ -1020,20 +1093,37 @@ impl DataStatsView {
 	/// Open the variable list of an axis: `<none>` once the axis has a variable, then the lists by name. A list the
 	/// page cannot plot on that axis yet is shown greyed.
 	fn pick(&self, horizontal: bool) {
+		if self.state.borrow().page.as_ref().is_some_and(|p| p.split.is_some()) {
+			return;
+		}
+		self.pick_for(Some(horizontal));
+	}
+
+	/// Opens the list of variables for an axis (true: the horizontal one) or, with None, for the split.
+	fn pick_for(&self, axis: Option<bool>) {
 		self.close_popup();
+		let horizontal = axis != Some(false);
+		let stored = if axis.is_none() {
+			self.stored_lists()
+		} else {
+			Vec::new()
+		};
 		let (choices, usable) = {
 			let s = self.state.borrow();
 			let x = s.page.as_ref().and_then(|p| p.x.clone());
 			let y = s.page.as_ref().and_then(|p| p.y.clone());
 			let kind = s.page.as_ref().and_then(DataStats::kind).unwrap_or(PlotKind::Case);
 			let current = if horizontal { &x } else { &y };
-			let none = current.is_some() || s.columns.is_empty();
+			let none = axis.is_some() && current.is_some() || s.columns.is_empty();
 			let mut choices: Vec<String> = none.then(|| model::NONE.to_owned()).into_iter().collect();
 			choices.extend(s.columns.iter().map(|c| c.name.clone()));
 			let usable: Vec<bool> = choices
 				.iter()
 				.map(|n| {
 					let n = (n != model::NONE).then_some(n.as_str());
+					if axis.is_none() {
+						return s.page.as_ref().is_some_and(|p| model::split(&stored, p, n).is_some());
+					}
 					let (x, y) = if horizontal {
 						(n, y.as_deref())
 					} else {
@@ -1084,7 +1174,7 @@ impl DataStatsView {
 		});
 		{
 			let mut s = self.state.borrow_mut();
-			s.picking = horizontal;
+			s.picking = axis;
 			s.choices = choices;
 		}
 		let b = if horizontal { &self.x_caption } else { &self.y_caption };
@@ -1130,9 +1220,12 @@ impl DataStatsView {
 		if let Some(p) = open {
 			p.popdown();
 		}
-		let horizontal = self.state.borrow().picking;
+		let axis = self.state.borrow().picking;
 		let name = (choice != model::NONE).then(|| choice.to_owned());
-		self.set_variable(horizontal, name);
+		match axis {
+			Some(horizontal) => self.set_variable(horizontal, name),
+			None => self.split(name.as_deref()),
+		}
 	}
 
 	/// Put `name` on an axis (or take the variable off) as one undo step, plotted as TI's quick plot does.
@@ -1175,6 +1268,13 @@ impl DataStatsView {
 			"scale-0" => return self.set_scale(HistogramScale::Frequency),
 			"scale-1" => return self.set_scale(HistogramScale::Percent),
 			"scale-2" => return self.set_scale(HistogramScale::Density),
+			"split" => return self.pick_for(None),
+			"unsplit" => return self.split(None),
+			"force-x" => return self.force(true),
+			"force-y" => return self.force(false),
+			"sort-list" => return self.sort(Sort::List),
+			"sort-value" => return self.sort(Sort::Value),
+			"sort-alpha" => return self.sort(Sort::Alpha),
 			"whiskers" => return self.whiskers(),
 			"normal-pdf" => return self.normal_pdf(),
 			"graph-trace" => return self.start_trace(),
@@ -1220,6 +1320,19 @@ impl DataStatsView {
 			let y = s.page.as_ref().and_then(|p| p.y.clone());
 			model::spec(&s.columns, x.as_deref(), y.as_deref(), kind).filter(|p| p.kind == kind)
 		};
+		// A dot chart and a bar chart keep the split of the other.
+		let by = self.state.borrow().page.as_ref().and_then(|p| p.split.clone());
+		if let (Some(spec), Some(by), PlotKind::DotChart | PlotKind::BarChart) = (&spec, &by, kind) {
+			let mut edits = vec![DataStatsEdit::Plot(spec.clone())];
+			edits.extend(self.split_edit(Some(by)));
+			let label = if kind == PlotKind::BarChart {
+				"Bar Chart"
+			} else {
+				"Dot Chart"
+			};
+			self.step(label, edits);
+			return;
+		}
 		self.plot(spec);
 	}
 
@@ -1612,6 +1725,11 @@ impl DataStatsView {
 	/// For tests: the texts placed by an anchor (labels of lines, fits, slices and counts).
 	pub fn anchored(&self) -> Vec<String> {
 		self.state.borrow().scene.anchored.iter().map(|a| a.0.clone()).collect()
+	}
+
+	/// For tests: the labels that read bottom to top over the plot.
+	pub fn turned(&self) -> Vec<String> {
+		self.state.borrow().scene.turned.iter().map(|t| t.0.clone()).collect()
 	}
 
 	/// Analyze ▸ Graph Trace: the trace takes the first point by x and the keyboard.

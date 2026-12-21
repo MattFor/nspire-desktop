@@ -7,7 +7,7 @@ use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
 	AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, PlotKind, PlotSpec, Plotted,
-	Regression, ResidualTarget, StatCurve, squares_text,
+	Regression, ResidualTarget, Sort, StatCurve, squares_text,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
@@ -81,6 +81,26 @@ impl Column {
 		(names, counts)
 	}
 
+	/// The categories, as places in alphabetical order, in the order `sort` draws them.
+	pub fn order(&self, sort: Sort) -> Vec<usize> {
+		let (names, counts) = self.tally();
+		let mut order: Vec<usize> = (0..names.len()).collect();
+		match sort {
+			Sort::Alpha => {}
+			Sort::Value => order.sort_by_key(|&i| std::cmp::Reverse(counts[i])),
+			Sort::List => {
+				let mut first = vec![usize::MAX; names.len()];
+				for t in (0..self.items.len()).rev() {
+					if let Some(i) = self.text(t).and_then(|n| names.binary_search(&n).ok()) {
+						first[i] = t;
+					}
+				}
+				order.sort_by_key(|&i| first[i]);
+			}
+		}
+		order
+	}
+
 	fn axis_var(&self) -> AxisVar {
 		AxisVar {
 			name: self.name.clone(),
@@ -128,6 +148,73 @@ pub fn columns(vars: &[Variable]) -> Vec<Column> {
 		.collect();
 	out.sort_by_key(|c| c.name.to_lowercase());
 	out
+}
+
+/// The lists as `page` reads them: the numbers of one it takes as categories are names.
+pub fn as_read(mut columns: Vec<Column>, page: &DataStats) -> Vec<Column> {
+	for (name, _) in [&page.x, &page.y].into_iter().zip(page.nominal).filter(|a| a.1) {
+		let same = |c: &&mut Column| name.as_deref().is_some_and(|n| nspire_doc::sym::same_name(&c.name, n));
+		if let Some(c) = columns.iter_mut().find(same) {
+			for i in 0..c.items.len() {
+				if let (Item::Num(_), Some(t)) = (&c.items[i], c.text(i)) {
+					c.items[i] = Item::Cat(t);
+				}
+			}
+		}
+	}
+	// A case without a value in the split list is not drawn.
+	if let Some(by) = find(&columns, page.split.as_deref()).cloned() {
+		let same = |c: &&mut Column| {
+			page.x
+				.as_deref()
+				.is_some_and(|n| nspire_doc::sym::same_name(&c.name, n))
+		};
+		if let Some(x) = columns.iter_mut().find(same) {
+			for (i, item) in x.items.iter_mut().enumerate() {
+				if by.text(i).is_none() {
+					*item = Item::Void;
+				}
+			}
+		}
+	}
+	columns
+}
+
+/// The cases of each category of `x` (alphabetical), counted per category of `by`.
+fn cells(x: &Column, by: &Column) -> Vec<Vec<usize>> {
+	let (names, parts) = (x.categories(), by.categories());
+	let mut out = vec![vec![0; parts.len()]; names.len()];
+	for i in 0..x.items.len() {
+		let at = |c: &Column, among: &[String]| among.binary_search(&c.text(i)?).ok();
+		if let (Some(n), Some(p)) = (at(x, &names), at(by, &parts)) {
+			out[n][p] += 1;
+		}
+	}
+	out
+}
+
+/// Split Categories by Variable: `by` as TI writes it, and the top of a bar chart's axis: 1.1 of the highest bar.
+/// None when no case has a value in both lists.
+pub fn split(columns: &[Column], page: &DataStats, by: Option<&str>) -> Option<(Option<AxisVar>, f64)> {
+	let page = DataStats {
+		split: by.map(str::to_owned),
+		..page.clone()
+	};
+	let columns = as_read(columns.to_vec(), &page);
+	let x = find(&columns, page.x.as_deref())?;
+	let by = match by {
+		Some(n) => Some(find(&columns, Some(n))?),
+		None => None,
+	};
+	let highest = match by {
+		Some(by) => cells(x, by).into_iter().flatten().max(),
+		None => x.tally().1.into_iter().max(),
+	};
+	let var = by.map(|by| AxisVar {
+		name: by.name.clone(),
+		categories: by.categories(),
+	});
+	Some((var, 1.1 * highest.filter(|&n| n > 0)? as f64))
 }
 
 fn find<'c>(columns: &'c [Column], name: Option<&str>) -> Option<&'c Column> {
@@ -844,12 +931,22 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	};
 	if !x.is_numeric() {
 		// A string list: TI's quick plot is a dot chart.
-		// a second list beside a string list on x (TI's split charts) is not drawn yet.
 		let (names, counts) = x.tally();
-		if y.is_some() || names.is_empty() {
+		if names.is_empty() {
 			return None;
 		}
 		s.x = Some(x.axis_var());
+		if let Some(y) = y {
+			// Numbers on y: a dot plot or box plot upright over each category.
+			if !y.is_numeric() {
+				return None;
+			}
+			let (lo, hi) = data_range(split_cases(y, Some(x), &[]).iter().map(|c| c.1))?;
+			s.y = Some(y.axis_var());
+			s.y_range = Some([lo, hi]);
+			s.kind = if kind == PlotKind::Box { kind } else { PlotKind::Dot };
+			return Some(s);
+		}
 		s.kind = match kind {
 			PlotKind::BarChart | PlotKind::PieChart => kind,
 			_ => PlotKind::DotChart,
@@ -865,9 +962,8 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	if let Some(y) = y.filter(|c| c.is_numeric()) {
 		// Two numeric lists: TI's quick plot is a scatter plot.
 		s.kind = match kind {
-			PlotKind::Case | PlotKind::Dot | PlotKind::Scatter => PlotKind::Scatter,
 			PlotKind::XyLine => PlotKind::XyLine,
-			_ => return None,
+			_ => PlotKind::Scatter,
 		};
 		let p = pairs(x, y);
 		let (xlo, xhi) = data_range(p.iter().map(|p| p.0))?;
@@ -909,6 +1005,35 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 		_ => {}
 	}
 	Some(s)
+}
+
+/// The numbers of `values` with the place in `order` (alphabetical when empty) of their category in `split`, sorted by
+/// place, then value. Without `split` all are in place 0.
+fn split_cases(values: &Column, split: Option<&Column>, order: &[usize]) -> Vec<(usize, f64)> {
+	let names = split.map(Column::categories).unwrap_or_default();
+	let mut place: Vec<usize> = (0..names.len()).collect();
+	for (slot, &i) in order.iter().enumerate() {
+		if let Some(p) = place.get_mut(i) {
+			*p = slot;
+		}
+	}
+	let mut out: Vec<(usize, f64)> = values
+		.items
+		.iter()
+		.enumerate()
+		.filter_map(|(i, it)| {
+			let Item::Num(v) = it else {
+				return None;
+			};
+			let row = match split {
+				Some(c) => place[names.binary_search(&c.text(i)?).ok()?],
+				None => 0,
+			};
+			Some((row, *v))
+		})
+		.collect();
+	out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+	out
 }
 
 /// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus.
@@ -978,6 +1103,15 @@ pub struct Scene {
 	pub y_caption: Option<String>,
 	/// The box being dragged: `(x, y, width, height)`.
 	pub rubber: Option<(f64, f64, f64, f64)>,
+	/// Labels that read bottom to top over the plot: the middle of their line, a height, and the share of the label
+	/// above it.
+	pub turned: Vec<(String, f64, f64, f64)>,
+	/// The shape of each dot (circle, square, triangle, diamond, and again); empty when all are circles.
+	pub shapes: Vec<usize>,
+	/// The strokes under the stacks of a split dot chart: from x, y, to x, colour.
+	pub feet: Vec<(f64, f64, f64, u32)>,
+	/// The legend of a split.
+	pub legend: Option<Legend>,
 	/// The residual plot's title beside its axis and the height of its centre.
 	pub side: Option<(String, f64)>,
 	/// The case plot's caption list (`Caption: NAME`).
@@ -1177,6 +1311,8 @@ pub fn layout(
 	let x = find(columns, page.and_then(|p| p.x.as_deref()));
 	let y = find(columns, page.and_then(|p| p.y.as_deref()));
 	let split = y.filter(|c| !c.is_numeric());
+	let upright = x.is_some_and(|c| !c.is_numeric()) && y.is_some_and(Column::is_numeric);
+	let sort = page.and_then(|p| p.plots.first()).map(|p| p.sort).unwrap_or_default();
 	let mut s = Scene {
 		radius: RADIUS * unit,
 		x_caption: x.map(|c| c.name.clone()),
@@ -1203,7 +1339,7 @@ pub fn layout(
 		&& page.and_then(|p| p.plots.first()).is_some_and(|p| p.residual.is_some());
 	let foot = match (x, kind) {
 		(None, _) | (_, Some(PlotKind::PieChart)) => BAND,
-		(_, Some(k)) if k.chart() => BAND_CATEGORIES,
+		(_, Some(k)) if k.chart() || upright => BAND_CATEGORIES,
 		_ => BAND_X,
 	};
 	let bottom = height - foot * unit;
@@ -1225,6 +1361,10 @@ pub fn layout(
 			.as_ref()
 			.and_then(|s| s.y_range)
 			.map_or(BAND, |range| label_band(range, bottom / unit, scale)),
+		_ if upright => spec
+			.as_ref()
+			.and_then(|s| s.y_range)
+			.map_or(BAND, |range| label_band(range, bottom / unit, None)),
 		_ if split.is_some() => BAND_SPLIT,
 		_ => BAND,
 	};
@@ -1259,10 +1399,35 @@ pub fn layout(
 		return s;
 	};
 	if spec.kind.chart() {
-		let mut s = chart(s, x, &spec, left, bottom, width, unit);
-		if page.and_then(|p| p.plots.first()).is_some_and(|p| p.all_labels) {
-			count_labels(&mut s, x, unit);
+		let order = x.order(sort);
+		let labels = page.and_then(|p| p.plots.first()).is_some_and(|p| p.all_labels);
+		let by = page.and_then(|p| find(columns, p.split.as_deref()));
+		if let (Some(by), true) = (by, spec.kind != PlotKind::PieChart) {
+			return split_chart(s, [x, by], &order, &spec, labels, [left, bottom, width, unit]);
 		}
+		let mut s = chart(s, x, &order, &spec, left, bottom, width, unit);
+		if labels {
+			count_labels(&mut s, x, &order, unit);
+		}
+		return s;
+	}
+	let extended = page.and_then(|p| p.plots.first()).is_some_and(|p| p.extended);
+	let boxes = (spec.kind == PlotKind::Box).then_some(extended);
+	if let (true, Some(y), Some([lo, hi])) = (upright, y, spec.y_range) {
+		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, None);
+		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
+		let (names, order) = (x.categories(), x.order(sort));
+		let slot = (width - left) / names.len().max(1) as f64;
+		if slot >= 8.0 * unit {
+			for (i, &c) in order.iter().enumerate() {
+				s.texts
+					.push((names[c].clone(), left + slot * (i as f64 + 0.5), bottom + 3.0 * unit));
+			}
+		}
+		// The stacks grow to the right from the left edge of their category.
+		let at = |row: usize, v: f64, up: f64| (left + slot * row as f64 + up, bottom - (v - lo) / (hi - lo) * bottom);
+		let cases = split_cases(y, Some(x), &order);
+		rows(&mut s, &cases, &order, slot, boxes, unit, &at);
 		return s;
 	}
 	let Some([lo, hi]) = spec.x_range else {
@@ -1469,43 +1634,37 @@ pub fn layout(
 	}
 	// One row per category of the split list, the first at the top; names only where a row is high enough.
 	let names = split.map(Column::categories).unwrap_or_default();
+	let order = split.map_or(vec![0], |c| c.order(sort));
 	let row_h = bottom / names.len().max(1) as f64;
 	if row_h >= 8.0 * unit {
-		for (r, name) in names.iter().enumerate() {
+		for (r, name) in order.iter().filter_map(|&i| names.get(i)).enumerate() {
 			s.rows.push((name.clone(), left * 0.72, row_h * (r as f64 + 0.5)));
 		}
 	}
-	let row_of: std::collections::HashMap<&str, usize> =
-		names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
-	let mut cases: Vec<(usize, f64)> = x
-		.items
-		.iter()
-		.enumerate()
-		.filter_map(|(i, it)| {
-			let Item::Num(v) = it else {
-				return None;
-			};
-			let row = match split {
-				Some(c) => *row_of.get(c.text(i)?.as_str())?,
-				None => 0,
-			};
-			Some((row, *v))
-		})
-		.collect();
-	cases.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-	let colour = |row: usize| {
-		if split.is_some() {
-			CATEGORY_COLOURS[row % CATEGORY_COLOURS.len()]
-		} else {
-			CATEGORY_COLOURS[0]
-		}
-	};
-	if spec.kind == PlotKind::Box {
+	let cases = split_cases(x, split, &order);
+	let at = |row: usize, v: f64, up: f64| (px(v), row_h * (row as f64 + 1.0) - up);
+	rows(&mut s, &cases, &order, row_h, boxes, unit, &at);
+	s
+}
+
+/// Draws `cases` (place and value, sorted) as box plots (`boxes`: with extended whiskers) or stacked dots. A place is
+/// `size` pixels across; `at` gives the point for a place, a value and a height above the place's base. `order` holds
+/// the category of each place, which colours it.
+fn rows(
+	s: &mut Scene,
+	cases: &[(usize, f64)],
+	order: &[usize],
+	size: f64,
+	boxes: Option<bool>,
+	unit: f64,
+	at: &dyn Fn(usize, f64, f64) -> (f64, f64),
+) {
+	let colour = |row: usize| CATEGORY_COLOURS[order.get(row).copied().unwrap_or(0) % CATEGORY_COLOURS.len()];
+	if let Some(extended) = boxes {
 		// A modified box plot: whiskers to the last values within 1.5 IQR of the box, the rest as dots; extended ones
 		// reach every value.
-		let extended = page.and_then(|p| p.plots.first()).is_some_and(|p| p.extended);
-		let mut rows: Vec<Vec<(f64, f64)>> = vec![Vec::new(); names.len().max(1)];
-		for c in &cases {
+		let mut rows: Vec<Vec<(f64, f64)>> = vec![Vec::new(); order.len().max(1)];
+		for c in cases {
 			rows[c.0].push((c.1, 1.0));
 		}
 		for (row, v) in rows.iter().enumerate() {
@@ -1522,22 +1681,26 @@ pub fn layout(
 			let (wlo, whi) = inside
 				.iter()
 				.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
-			let top = row_h * row as f64;
-			let (y0, y1, mid) = (
-				top + 0.26 * row_h,
-				top + 0.76 * row_h,
-				(top + 0.51 * row_h).round() + 0.5,
-			);
-			s.rects.push((px(q1), y0, px(q3) - px(q1), y1 - y0, colour(row)));
-			s.lines.push((px(med), y0, px(med), y1));
-			s.lines.push((px(wlo), mid, px(q1), mid));
-			s.lines.push((px(q3), mid, px(whi), mid));
+			let [low, mid, high] = [0.24, 0.49, 0.74].map(|part| (part * size).round());
+			let line = |a: (f64, f64), b: (f64, f64)| (a.0, a.1, b.0, b.1);
+			let (a, b) = (at(row, q1, high), at(row, q3, low));
+			s.rects.push((
+				a.0.min(b.0),
+				a.1.min(b.1),
+				(b.0 - a.0).abs(),
+				(b.1 - a.1).abs(),
+				colour(row),
+			));
+			s.lines.push(line(at(row, med, high), at(row, med, low)));
+			s.lines.push(line(at(row, wlo, mid), at(row, q1, mid)));
+			s.lines.push(line(at(row, q3, mid), at(row, whi, mid)));
 			for p in v.iter().filter(|p| p.0 < q1 - fence || p.0 > q3 + fence) {
-				s.dots.push((px(p.0), mid, colour(row)));
+				let (x, y) = at(row, p.0, mid);
+				s.dots.push((x, y, colour(row)));
 			}
 		}
 		s.radius = s.radius.min(3.0 * unit);
-		return s;
+		return;
 	}
 	// A dot plot: equal values stack upwards.
 	let mut levels = Vec::with_capacity(cases.len());
@@ -1550,13 +1713,13 @@ pub fn layout(
 	}
 	// dots shrink so the highest stack fits its row; TI's own rule for many cases is not observed yet.
 	let highest = levels.iter().max().map_or(1.0, |&l| f64::from(l + 1));
-	s.radius = s.radius.min((row_h - 4.0 * unit) / (2.0 * highest)).max(unit);
+	// Each dot has a pixel of room around it (run 9: 14 apart, the first 9 above the base).
+	s.radius = s.radius.min((size - 4.0 * unit) / (2.0 * highest) - unit).max(unit);
 	for (&(row, v), &level) in cases.iter().zip(&levels) {
-		let base = row_h * (row as f64 + 1.0);
-		let y = base - s.radius - 2.0 * unit - f64::from(level) * 2.0 * s.radius;
-		s.dots.push((px(v), y, colour(row)));
+		let step = 2.0 * (s.radius + unit);
+		let (x, y) = at(row, v, step / 2.0 + 2.0 * unit + f64::from(level) * step);
+		s.dots.push((x, y, colour(row)));
 	}
-	s
 }
 
 /// The horizontal axis: its line, grid lines and long marks at the labels, short marks between them.
@@ -1585,22 +1748,25 @@ fn vertical_marks([lo, hi]: [f64; 2], length: f64, scale: Option<HistogramScale>
 	out
 }
 
+/// The width of a label in TI's font, in handheld pixels (fit to its pages).
+fn label_width(text: &str) -> f64 {
+	text.chars()
+		.map(|c| match c {
+			'.' | ' ' => POINT,
+			'(' | ')' => 5.0,
+			'%' => 13.0,
+			'\u{2212}' => 9.0,
+			_ => DIGIT,
+		})
+		.sum()
+}
+
 /// TI's band beside a vertical axis: 32 handheld pixels and its widest label.
 fn label_band(range: [f64; 2], length: f64, scale: Option<HistogramScale>) -> f64 {
-	let width = |text: &str| {
-		text.chars()
-			.map(|c| match c {
-				'.' => POINT,
-				'%' => 13.0,
-				'\u{2212}' => 9.0,
-				_ => DIGIT,
-			})
-			.sum::<f64>()
-	};
 	// Labels that would push the plot off the page are cut.
 	let widest = vertical_marks(range, length, scale)
 		.iter()
-		.map(|m| width(&m.1))
+		.map(|m| label_width(&m.1))
 		.fold(DIGIT, f64::max);
 	32.0 + widest.min(80.0)
 }
@@ -1817,32 +1983,160 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 	s
 }
 
-/// Show All Labels on a bar or pie chart: each category's count over its bar or inside its slice.
-// TI's label text is not observed; the count stands for it.
-fn count_labels(s: &mut Scene, x: &Column, unit: f64) {
-	let (_, counts) = x.tally();
-	let bars = s
-		.rects
+/// Puts `text` along bar `i`: over it or, without the room, inside its top.
+fn bar_label(s: &mut Scene, i: usize, text: String, unit: f64) {
+	let (x, top, w, ..) = s.rects[i];
+	let gap = 2.0 * unit;
+	let (y, above) = if top < label_width(&text) * unit + 2.0 * gap {
+		(top + gap, 0.0)
+	} else {
+		(top - gap, 1.0)
+	};
+	s.turned.push((text, x + w / 2.0, y, above));
+}
+
+/// A dot chart or bar chart of `x` split by a second list (run 9): each category's slot holds a bar or a stack per
+/// split value, in that value's colour, with a legend in the plot's top left corner.
+fn split_chart(
+	mut s: Scene,
+	[x, by]: [&Column; 2],
+	order: &[usize],
+	spec: &PlotSpec,
+	labels: bool,
+	[left, bottom, width, unit]: [f64; 4],
+) -> Scene {
+	let (names, parts, cells) = (x.categories(), by.categories(), cells(x, by));
+	let bars = spec.kind == PlotKind::BarChart;
+	let highest = cells.iter().flatten().copied().max().unwrap_or(1).max(1) as f64;
+	let slot = (width - left) / order.len().max(1) as f64;
+	// The room left free beside a category's bars or stacks, fit to TI's pages.
+	let margin = if bars { 0.14 } else { 0.066 } * slot;
+	let part = (slot - 2.0 * margin) / parts.len().max(1) as f64;
+	let [lo, hi] = spec.y_range.unwrap_or([0.0, 1.1 * highest]);
+	s.axes.push((left, bottom + 0.5, width, bottom + 0.5));
+	if bars {
+		s.y_caption = Some("Frequency".into());
+		let scale = Some(HistogramScale::Frequency);
+		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, scale);
+		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
+	}
+	let r = s.radius.min((bottom - 4.0 * unit) / (2.0 * highest)).max(unit);
+	s.radius = r;
+	let rows = ((bottom / unit / LEGEND_ROW) as usize)
+		.saturating_sub(1)
+		.min(parts.len());
+	let widest = parts
 		.iter()
-		.map(|&(x0, top, w, _, _)| (x0 + w / 2.0, top - 2.0 * unit, 0.5, 1.0));
-	let slices = s.wedges.iter().map(|&(cx, cy, r, a0, a1, _)| {
-		let a = (a0 + a1) / 2.0;
-		(cx + 0.6 * r * a.cos(), cy + 0.6 * r * a.sin(), 0.5, 0.5)
+		.chain([&by.name])
+		.map(|t| label_width(t))
+		.fold(0.0, f64::max);
+	let area = [(26.0 + widest) * unit, LEGEND_ROW * unit * (rows + 1) as f64];
+	for (i, &c) in order.iter().enumerate() {
+		let from = left + slot * i as f64;
+		if slot >= 8.0 * unit {
+			s.texts.push((names[c].clone(), from + slot / 2.0, bottom + 3.0 * unit));
+		}
+		let all = cells[c].iter().sum::<usize>().max(1);
+		for (p, &n) in cells[c].iter().enumerate() {
+			let colour = CATEGORY_COLOURS[p % CATEGORY_COLOURS.len()];
+			let at = from + margin + part * p as f64;
+			if bars {
+				let top = bottom - n as f64 / (hi - lo) * bottom;
+				s.rects.push((at, top, part, bottom - top, colour));
+				if labels {
+					let percent = 100.0 * n as f64 / all as f64;
+					bar_label(&mut s, i * parts.len() + p, format!("({n}/{all}) {percent:.1}%"), unit);
+					// The legend covers the labels under it.
+					s.turned.pop_if(|t| t.1 < left + area[0] && t.2 < area[1]);
+				}
+				continue;
+			}
+			s.feet.push((at, bottom, at + part, colour));
+			let y = |level: usize| bottom - r - unit - level as f64 * 2.0 * r;
+			for level in (0..n).take_while(|&l| y(l) > -r) {
+				s.dots.push((at + part / 2.0, y(level), colour));
+				s.shapes.push(p);
+			}
+		}
+	}
+	let row = LEGEND_ROW * unit;
+	let line = |i: usize| row * (i as f64 + 0.5);
+	s.x_caption = Some(format!("{} / {}", x.name, by.name));
+	s.anchored.push((by.name.clone(), left + 4.0 * unit, line(0), 0.0, 0.5));
+	for (p, name) in parts.into_iter().take(rows).enumerate() {
+		s.anchored.push((name, left + 22.0 * unit, line(p + 1), 0.0, 0.5));
+	}
+	s.legend = Some(Legend {
+		area: [left, 0.0, area[0], area[1]],
+		radius: RADIUS * unit,
+		symbols: (0..rows)
+			.map(|p| {
+				let colour = CATEGORY_COLOURS[p % CATEGORY_COLOURS.len()];
+				(left + 10.0 * unit, line(p + 1), colour, if bars { 1 } else { p })
+			})
+			.collect(),
 	});
-	let at: Vec<_> = bars.chain(slices).collect();
-	s.anchored.extend(
-		counts
-			.iter()
-			.zip(at)
-			.map(|(n, (x, y, ax, ay))| (n.to_string(), x, y, ax, ay)),
-	);
+	s
+}
+
+/// The height of a legend's row, in handheld pixels.
+const LEGEND_ROW: f64 = 21.0;
+
+/// The box that names the values of a split; its texts are among the scene's `anchored` ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Legend {
+	/// Left, top, width and height.
+	pub area: [f64; 4],
+	/// The symbol of each value: its centre, colour and shape.
+	pub symbols: Vec<(f64, f64, u32, usize)>,
+	/// Half the size of a symbol.
+	pub radius: f64,
+}
+
+/// Show All Labels (run 9): `3 (30.0%)` along each bar, over it or, without the room, inside its top; `30.0%` inside
+/// each slice, upright in a narrow one at the top or bottom.
+fn count_labels(s: &mut Scene, x: &Column, order: &[usize], unit: f64) {
+	let (_, counts) = x.tally();
+	let total = counts.iter().sum::<usize>().max(1) as f64;
+	let label = |slot: usize| {
+		let n = order.get(slot).map_or(0, |&i| counts[i]);
+		(n, format!("{:.1}%", 100.0 * n as f64 / total))
+	};
+	for slot in 0..s.rects.len() {
+		let (n, percent) = label(slot);
+		bar_label(s, slot, format!("{n} ({percent})"), unit);
+	}
+	for (slot, &(cx, cy, r, a0, a1, _)) in s.wedges.iter().enumerate() {
+		let (_, percent) = label(slot);
+		let a = (a0 + a1) / 2.0;
+		let (x, y) = (cx + 0.65 * r * a.cos(), cy + 0.65 * r * a.sin());
+		let room = 1.3 * r * ((a1 - a0) / 2.0).min(std::f64::consts::FRAC_PI_2).sin();
+		if room < label_width(&percent) * unit && a.cos().abs() < 0.3 {
+			s.turned.push((percent, x, y, 0.5));
+		} else {
+			s.anchored.push((percent, x, y, 0.5, 0.5));
+		}
+	}
 }
 
 /// A string list on x (run 4): a dot chart stacks a dot per case over its category, a bar chart draws the counts,
 /// a pie chart their shares. Categories in TI's order and colours, each in an equal slot across the plot.
-fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, width: f64, unit: f64) -> Scene {
+#[allow(clippy::too_many_arguments)]
+fn chart(
+	mut s: Scene,
+	x: &Column,
+	order: &[usize],
+	spec: &PlotSpec,
+	left: f64,
+	bottom: f64,
+	width: f64,
+	unit: f64,
+) -> Scene {
 	let (names, counts) = x.tally();
-	let colour = |i: usize| CATEGORY_COLOURS[i % CATEGORY_COLOURS.len()];
+	let names: Vec<&String> = order.iter().map(|&i| &names[i]).collect();
+	let counts: Vec<usize> = order.iter().map(|&i| counts[i]).collect();
+	// A category keeps its colour wherever it is sorted to.
+	let colour = |slot: usize| CATEGORY_COLOURS[order[slot] % CATEGORY_COLOURS.len()];
 	if spec.kind == PlotKind::PieChart {
 		let total = counts.iter().sum::<usize>().max(1) as f64;
 		let (cx, cy) = ((left + width) / 2.0, bottom / 2.0);
@@ -1858,7 +2152,7 @@ fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, widt
 			if sweep * r >= 8.0 * unit {
 				let d = r + 6.0 * unit;
 				s.anchored.push((
-					names[i].clone(),
+					names[i].to_string(),
 					cx + d * c,
 					cy + d * sn,
 					(1.0 - c) / 2.0,
@@ -1874,7 +2168,7 @@ fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, widt
 	s.axes.push((left, bottom + 0.5, width, bottom + 0.5));
 	if slot >= 8.0 * unit {
 		for (i, name) in names.iter().enumerate() {
-			s.texts.push((name.clone(), mid(i), bottom + 3.0 * unit));
+			s.texts.push((name.to_string(), mid(i), bottom + 3.0 * unit));
 		}
 	}
 	if spec.kind == PlotKind::BarChart {
@@ -2028,7 +2322,8 @@ mod tests {
 		let s = spec(&cols, Some("a1"), Some("b1"), PlotKind::XyLine).expect("X-Y line");
 		assert_eq!((s.kind, s.y_range), (PlotKind::XyLine, Some([y0, y1])));
 		for kind in [PlotKind::Box, PlotKind::Histogram, PlotKind::NormalProbability] {
-			assert!(spec(&cols, Some("a1"), Some("b1"), kind).is_none(), "{kind:?}");
+			let both = spec(&cols, Some("a1"), Some("b1"), kind).map(|s| s.kind);
+			assert_eq!(both, Some(PlotKind::Scatter), "{kind:?}");
 		}
 		// Without y, or with a string list on y, a scatter plot falls back to a dot plot.
 		let one = spec(&cols, Some("a1"), None, PlotKind::Scatter).map(|s| s.kind);
@@ -2044,6 +2339,8 @@ mod tests {
 			Variable::new("v", VarKind::List, "{10,20,30,_}"),
 		]);
 		let page = |plot_type: u32| DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: Some("u".into()),
 			y: Some("v".into()),
 			plots: vec![nspire_doc::apps::Plot {
@@ -2087,6 +2384,8 @@ mod tests {
 			},
 		];
 		let page = |x: Option<&str>, y: Option<&str>, plot_type: u32| DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: x.map(Into::into),
 			y: y.map(Into::into),
 			plots: vec![nspire_doc::apps::Plot {
@@ -2168,6 +2467,8 @@ mod tests {
 			squares: None,
 		};
 		let mut page = DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: Some("x3".into()),
 			y: Some("y3".into()),
 			plots: vec![nspire_doc::apps::Plot {
@@ -2365,6 +2666,8 @@ mod tests {
 		assert!((sum - by_hand).abs() < 1e-6, "{sum} {by_hand}");
 		let spec = spec(&cols, Some("a1"), Some("b1"), PlotKind::Scatter).expect("scatter");
 		let page = DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: Some("a1".into()),
 			y: Some("b1".into()),
 			plots: vec![nspire_doc::apps::Plot {
@@ -2430,6 +2733,8 @@ mod tests {
 			squares: None,
 		};
 		let on = DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: Some("u".into()),
 			y: Some("v".into()),
 			plots: vec![nspire_doc::apps::Plot {
@@ -2465,11 +2770,12 @@ mod tests {
 			spec(&cols, Some("n1"), None, PlotKind::PieChart).map(|s| s.kind),
 			Some(PlotKind::Dot)
 		);
-		assert!(
-			spec(&cols, Some("e1"), Some("n1"), PlotKind::Case).is_none(),
-			"not drawn yet"
-		);
+		let upright = spec(&cols, Some("e1"), Some("n1"), PlotKind::Case).expect("numbers over categories");
+		assert_eq!((upright.kind, upright.x_range), (PlotKind::Dot, None));
+		assert!(upright.y_range.is_some_and(|[lo, hi]| lo < 1.0 && hi > 10.0));
 		let page = |galileo: u32| DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: Some("e1".into()),
 			y: None,
 			plots: vec![nspire_doc::apps::Plot {
@@ -2503,6 +2809,85 @@ mod tests {
 		assert!(near(cx, 169.0) && near(cy, 96.0) && near(r, 67.0) && near(a0, 0.0));
 		assert!(near(a1, std::f64::consts::TAU / 10.0) && rgb == CATEGORY_COLOURS[0]);
 		assert_eq!(pie.anchored.len(), 7);
+	}
+
+	/// Run 9: a1 read as categories under b1, its dots to the right from the left edge of each category; sorted charts.
+	#[test]
+	fn categories_are_tis() {
+		let list = |n: &str, v: &str| Variable::new(n, VarKind::List, v);
+		let mut page = DataStats {
+			nominal: [true, false],
+			split: None,
+			x: Some("a1".into()),
+			y: Some("b1".into()),
+			plots: vec![nspire_doc::apps::Plot {
+				plot_type: Some(1),
+				..Default::default()
+			}],
+			attributes: Vec::new(),
+			axes: Vec::new(),
+		};
+		let lists = columns(&[
+			list("a1", "{1,2,2,3,3,3,4,5,10}"),
+			list("b1", "{2,4,4,6,8,9,12,13,15}"),
+			list("e1", "{\"d\",\"b\",\"a\",\"d\",\"c\",\"b\",\"d\",\"e\",\"f\",\"g\"}"),
+		]);
+		let read = as_read(lists.clone(), &page);
+		assert!(lists[0].is_numeric() && !read[0].is_numeric() && read[1].is_numeric());
+		let s = layout(&read, Some(&page), &[], None, 318.0, 212.0);
+		let names: Vec<&str> = s.texts.iter().map(|t| t.0.as_str()).collect();
+		assert_eq!(names, ["1", "10", "2", "3", "4", "5"]);
+		// TI: 1 at 57.8, the two cases 2, 4 at 147.4 and 161.6.
+		let at: Vec<f64> = s.dots.iter().map(|d| d.0).collect();
+		assert!((at[0] - 57.8).abs() < 1.5, "{at:?}");
+		assert!((at[2] - 147.4).abs() < 1.5 && (at[3] - 161.6).abs() < 1.5, "{at:?}");
+		assert!(s.dots[2].1 == s.dots[3].1 && s.dots[2].2 == CATEGORY_COLOURS[2]);
+		page.plots[0].plot_type = Some(3);
+		let s = layout(&read, Some(&page), &[], None, 318.0, 212.0);
+		assert_eq!(s.rects.len(), 6, "a box per category");
+		let e1 = &lists[2];
+		assert_eq!(e1.order(Sort::List), [3, 1, 0, 2, 4, 5, 6]);
+		assert_eq!(e1.order(Sort::Value), [3, 1, 0, 2, 4, 5, 6]);
+		assert_eq!(e1.order(Sort::Alpha), [0, 1, 2, 3, 4, 5, 6]);
+		// The tallest bar comes first and keeps its colour; its label goes inside, the others stand over theirs.
+		(page.x, page.y, page.nominal) = (Some("e1".into()), None, [true, false]);
+		page.plots[0] = nspire_doc::apps::Plot {
+			plot_type: Some(8),
+			all_labels: true,
+			sort: Sort::Value,
+			..Default::default()
+		};
+		let s = layout(&lists, Some(&page), &[], None, 318.0, 212.0);
+		assert_eq!(s.rects[0].4, CATEGORY_COLOURS[3]);
+		let labels: Vec<&str> = s.turned.iter().map(|t| t.0.as_str()).collect();
+		assert_eq!(labels[..3], ["3 (30.0%)", "2 (20.0%)", "1 (10.0%)"]);
+		assert!(s.turned[0].3 == 0.0 && s.turned[0].2 > s.rects[0].1);
+		assert!(s.turned[1].3 == 1.0 && s.turned[1].2 < s.rects[1].1);
+
+		// Split by a1: the case `g` has no value there and goes; the others stand in their part of each slot.
+		page.split = Some("a1".into());
+		page.plots[0].sort = Sort::Alpha;
+		let (by, top) = split(&lists, &page, Some("a1")).expect("a split");
+		assert_eq!(by.map(|v| v.categories.len()), Some(6));
+		assert!((top - 1.1).abs() < 1e-12);
+		assert!(split(&lists, &page, None).is_some_and(|(by, top)| by.is_none() && (top - 3.3).abs() < 1e-12));
+		let read = as_read(lists.clone(), &page);
+		let s = layout(&read, Some(&page), &[], None, 318.0, 212.0);
+		assert_eq!((s.rects.len(), s.x_caption.as_deref()), (36, Some("e1 / a1")));
+		assert!(
+			s.turned.iter().any(|t| t.0 == "(1/2) 50.0%") && s.turned.iter().any(|t| t.0 == "(0/1) 0.0%"),
+			"{:?}",
+			s.turned
+		);
+		page.plots[0].plot_type = Some(7);
+		let s = layout(&read, Some(&page), &[], None, 318.0, 212.0);
+		// TI's first dots: a at 43.0 in the shape of 2, b at 93.4 and 99.5.
+		assert_eq!(s.shapes, [2, 2, 3, 3, 0, 3, 4, 5, 1]);
+		for (got, want) in s.dots.iter().zip([43.0, 91.5, 99.5]) {
+			assert!((got.0 - want).abs() < 2.5, "{got:?} {want}");
+		}
+		let legend = s.legend.expect("a legend");
+		assert_eq!((legend.symbols.len(), legend.area[2], legend.area[3]), (6, 42.0, 147.0));
 	}
 
 	/// TI's histogram and normal probability plot of 1 to 7 (run 1): bins of 1 from 1, 0.5 to 9.5 by 0 to 2.3;
@@ -2604,6 +2989,8 @@ mod tests {
 			}];
 			for plot_type in [None, Some(1), Some(2), Some(3), Some(6)] {
 				let page = DataStats {
+					nominal: [false; 2],
+					split: None,
 					x: Some("a".into()),
 					y: None,
 					plots: plot_type
@@ -2680,6 +3067,8 @@ mod tests {
 	fn box_plot_and_histogram_shapes() {
 		let cols = lists();
 		let page = |kind: u32| DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: Some("num2".into()),
 			y: None,
 			plots: vec![nspire_doc::apps::Plot {
@@ -2711,6 +3100,8 @@ mod tests {
 	fn dot_plot_stacks_equal_values_and_splits_rows() {
 		let cols = lists();
 		let page = |x: Option<&str>, y: Option<&str>| DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: x.map(Into::into),
 			y: y.map(Into::into),
 			plots: Vec::new(),
@@ -2769,6 +3160,8 @@ mod tests {
 	#[test]
 	fn curves_follow_their_variables() {
 		let page = DataStats {
+			nominal: [false; 2],
+			split: None,
 			x: None,
 			y: None,
 			plots: vec![nspire_doc::apps::Plot {

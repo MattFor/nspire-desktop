@@ -19,6 +19,10 @@ pub struct DataStats {
 	pub attributes: Vec<String>,
 	/// The axes, horizontal first when both are there.
 	pub axes: Vec<Axis>,
+	/// Whether the list on x and the one on y are read as categories, whatever they hold.
+	pub nominal: [bool; 2],
+	/// The list that splits the categories of a dot chart or bar chart (`AddAttr`).
+	pub split: Option<String>,
 }
 
 impl DataStats {
@@ -86,6 +90,8 @@ pub struct Plot {
 	pub scale: HistogramScale,
 	/// Extend Box Plot Whiskers (`WhiskerType` 0): the whiskers end at the extremes, without outliers.
 	pub extended: bool,
+	/// The order of the categories.
+	pub sort: Sort,
 	/// Analyze ▸ Show Normal PDF: the label's text.
 	pub normal_pdf: Option<String>,
 	/// A bar or pie chart's `allLabelsShowing`: Plot Properties ▸ Show All Labels.
@@ -574,6 +580,11 @@ pub enum DataStatsEdit {
 	BinList(String, f64),
 	/// Analyze ▸ Show Normal PDF on a histogram (`Some`) or Hide Normal PDF.
 	NormalPdf(Option<NormalPdf>),
+	/// Actions ▸ Sort: the order, and the categories in it as places in alphabetical order.
+	Sort(Sort, Vec<usize>),
+	/// Plot Properties ▸ Split Categories by Variable (`Some`) or Remove Split Variable on a dot chart or bar chart,
+	/// and the top of a bar chart's axis with it. The categories go back to alphabetical order.
+	Split(Option<AxisVar>, f64),
 	/// Window / Zoom: the world range of the horizontal and of the vertical axis, `None` for one that keeps its own.
 	Window([Option<[f64; 2]>; 2]),
 	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width: the histogram's bins and the window
@@ -594,6 +605,18 @@ pub enum DataStatsEdit {
 		/// The window.
 		window: [f64; 4],
 	},
+}
+
+/// Actions ▸ Sort: the order of the categories along their axis (`sortOrder`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sort {
+	/// Alpha Order (0).
+	#[default]
+	Alpha,
+	/// List Order (1): as the list first names them.
+	List,
+	/// Value Order (3): the one with the most cases first.
+	Value,
 }
 
 /// The normal density over a histogram: a `PlotElement` of `FunctionType` 8, `FunctionSubType` 13 (run 9).
@@ -1143,6 +1166,13 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 					.and_then(|t| HistogramScale::ALL.get(t.trim().parse::<usize>().ok()?).copied())
 					.unwrap_or_default(),
 				extended: ns.text(p, "WhiskerType").is_some_and(|t| t.trim() == "0"),
+				// TI also writes 1 on pages in alphabetical order; those have no cells.
+				sort: match ns.text(p, "sortOrder").as_deref().map(str::trim) {
+					_ if !ns.children(g, "DG_AXIS").any(|a| ns.child(a, "AxisCell").is_some()) => Sort::Alpha,
+					Some("1") => Sort::List,
+					Some("3") => Sort::Value,
+					_ => Sort::Alpha,
+				},
 				normal_pdf: ns.children(p, "PlotElement").find(|e| is_normal_pdf(e, ns)).map(|e| {
 					ns.child(e, "TextDisplay")
 						.and_then(|d| ns.text(d, "TextLine1"))
@@ -1164,6 +1194,14 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 		all_named(src, "AttrName", &mut attrs);
 	}
 	DataStats {
+		split: graph.and_then(|g| ns.text(g, "AddAttr")),
+		// Roles 4 to 6: `PrimaryNominal`, `ScondaryNominal`, `SplitNominal`.
+		nominal: ["XAttr", "YAttr"].map(|local| {
+			graph
+				.and_then(|g| ns.child(g, local))
+				.and_then(|a| a.attr("intRole"))
+				.is_some_and(|r| matches!(r.trim(), "4" | "5" | "6"))
+		}),
 		x: graph.and_then(|g| ns.text(g, "XAttr")),
 		y: graph.and_then(|g| ns.text(g, "YAttr")),
 		plots,
@@ -1237,6 +1275,25 @@ fn source_entry(ns: &Ns, v: &AxisVar) -> Element {
 		e = e.child_with(ns.text_element("Color", c).attr_with("value", &colour.to_string()));
 	}
 	e
+}
+
+/// Gives the categories of a list the page knows their colours, as TI does when it reads numbers as categories.
+fn colour_categories(src: &mut Element, ns: &Ns, v: &AxisVar) {
+	let entry = src.children.iter_mut().filter_map(Node::as_element_mut).find(|a| {
+		ns.child(a, "AttrName")
+			.is_some_and(|n| crate::sym::same_name(&n.text(), &v.name))
+	});
+	let Some(entry) = entry else {
+		return;
+	};
+	let known: std::collections::HashSet<String> = ns.children(entry, "Color").map(|c| c.text()).collect();
+	for c in source_entry(ns, v).children {
+		if c.as_element()
+			.is_some_and(|c| ns.is(c, "Color") && !known.contains(&c.text()))
+		{
+			entry.children.push(c);
+		}
+	}
 }
 
 /// The fitted line of a normal probability plot, as TI writes it.
@@ -1556,7 +1613,10 @@ fn check(spec: &PlotSpec) -> Result<(), Error> {
 	let numeric = |v: &Option<AxisVar>| v.as_ref().is_some_and(|v| v.categories.is_empty());
 	let ok = match spec.kind {
 		PlotKind::Case => spec.x.is_none() && spec.y.is_none(),
-		PlotKind::Dot | PlotKind::Box => numeric(&spec.x) && spec.y.as_ref().is_none_or(|y| !y.categories.is_empty()),
+		// Categories on one axis split the numbers of the other.
+		PlotKind::Dot | PlotKind::Box => {
+			(numeric(&spec.x) && !numeric(&spec.y)) || (spec.x.is_some() && !numeric(&spec.x) && numeric(&spec.y))
+		}
 		PlotKind::Histogram => numeric(&spec.x) && spec.y.is_none() && spec.bins.is_some(),
 		PlotKind::NormalProbability => numeric(&spec.x) && spec.y.is_none() && spec.normal.is_some(),
 		PlotKind::Scatter | PlotKind::XyLine => numeric(&spec.x) && numeric(&spec.y),
@@ -1673,6 +1733,8 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Scale(scale, top) => return set_scale(w, ns, scale, top),
 		DataStatsEdit::BinList(list, edge) => return set_bin_list(w, ns, &list, edge),
 		DataStatsEdit::NormalPdf(pdf) => return set_normal_pdf(w, ns, pdf.as_ref()),
+		DataStatsEdit::Sort(sort, places) => return set_sort(w, ns, sort, &places),
+		DataStatsEdit::Split(split, top) => return set_split(w, ns, split.as_ref(), top),
 		other => return analyze(w, ns, other),
 	};
 	let before = read(w, ns);
@@ -1702,8 +1764,83 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 	plot_page(w, ns, spec)
 }
 
+/// Plot Properties ▸ Split Categories by Variable: the split list and, on a bar chart, the top of its axis.
+fn set_split(w: &mut Element, ns: &Ns, split: Option<&AxisVar>, top: f64) -> Result<(), Error> {
+	let widget = need(w, ns, "DG_WIDGET")?;
+	if let (Some(v), Some(src)) = (split, child_mut(widget, ns, "DG_DATASRC")) {
+		if ns.children(src, "DG_ATTRIBUTE").all(|a| {
+			ns.text(a, "AttrName")
+				.is_none_or(|n| !crate::sym::same_name(&n, &v.name))
+		}) {
+			insert(src, ns, source_entry(ns, v), &["DG_ATTRIBUTE"]);
+		} else {
+			colour_categories(src, ns, v);
+		}
+	}
+	let graph = need(widget, ns, "DG_GRAPH")?;
+	let x = ns.text(graph, "XAttr").unwrap_or_default();
+	remove(graph, ns, "AddAttr");
+	if let Some(v) = split {
+		let e = attr_element(ns, "AddAttr", &v.name, ("3", "Legend"), ("6", "SplitNominal"));
+		insert(graph, ns, e, &["XAttr"]);
+	}
+	let plot = need(graph, ns, "DG_PLOT")?;
+	let bars = match ns
+		.child(plot, "PlotType")
+		.and_then(|t| t.attr("galileoType"))
+		.as_deref()
+	{
+		Some("7") => false,
+		Some("8") => true,
+		_ => return Err(invalid("this page shows no dot chart or bar chart")),
+	};
+	legend(plot, ns, split.is_some(), &["allLabelsShowing", "ShowMoveableLine"]);
+	if let Some(inst) = child_mut(plot, ns, "PlotInstance") {
+		legend(inst, ns, split.is_some(), &["allLabelsShowing"]);
+	}
+	let mut axes = graph
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.filter(|e| ns.is(e, "DG_AXIS"));
+	if let Some(h) = axes.next() {
+		let label = split.map_or_else(|| x.clone(), |v| format!("{x} / {}", v.name));
+		put(h, ns, "Label", &label, &["LabelMode"]);
+		remove(h, ns, "AxisCell");
+	}
+	if let Some(v) = axes.next() {
+		if bars {
+			put(v, ns, "WorldMax", &dg_number(top), &["WorldMin"]);
+		} else {
+			put(
+				v,
+				ns,
+				"FrequencyAxis",
+				if split.is_some() { "0" } else { "1" },
+				&["LockedZero"],
+			);
+		}
+	}
+	Ok(())
+}
+
+/// Puts or takes TI's legend, in the plot's top left corner.
+fn legend(e: &mut Element, ns: &Ns, on: bool, after: &[&str]) {
+	remove(e, ns, "ShowLegend");
+	remove(e, ns, "LegendLocation");
+	if on {
+		insert(e, ns, ns.text_element("ShowLegend", "1"), after);
+		let mut at = ns
+			.text_element("LegendLocation", "")
+			.attr_with("x", "0")
+			.attr_with("y", "0");
+		at.children.clear();
+		at.self_closing = true;
+		insert(e, ns, at, &["ShowLegend"]);
+	}
+}
+
 /// Sets a bar or pie chart's `allLabelsShowing`, in the plot and in its `PlotInstance` where TI writes both.
-// TI's "on" form is not observed (runs 3 and 4 wrote 0); 1 stands for it.
 fn all_labels(w: &mut Element, ns: &Ns, on: bool) -> Result<(), Error> {
 	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
 	let plot = need(graph, ns, "DG_PLOT")?;
@@ -1806,6 +1943,32 @@ fn set_normal_pdf(w: &mut Element, ns: &Ns, pdf: Option<&NormalPdf>) -> Result<(
 	Ok(())
 }
 
+/// Actions ▸ Sort: `sortOrder`, and an `AxisCell` per category at the end of the horizontal axis (none for
+/// alphabetical order, run 9).
+fn set_sort(w: &mut Element, ns: &Ns, sort: Sort, places: &[usize]) -> Result<(), Error> {
+	let plot = plot_of(w, ns).ok_or_else(|| structure("Data & Statistics page without a plot"))?;
+	let order = match sort {
+		Sort::Alpha => "0",
+		Sort::List => "1",
+		Sort::Value => "3",
+	};
+	put(plot, ns, "sortOrder", order, &["right"]);
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	let axis = need(graph, ns, "DG_AXIS")?;
+	remove(axis, ns, "AxisCell");
+	if sort != Sort::Alpha {
+		for p in places {
+			insert(
+				axis,
+				ns,
+				ns.text_element("AxisCell", &p.to_string()),
+				&["Label", "AxisCell"],
+			);
+		}
+	}
+	Ok(())
+}
+
 /// Sets the world ranges of the page's axes, the horizontal one first.
 fn set_window(w: &mut Element, ns: &Ns, ranges: [Option<[f64; 2]>; 2]) -> Result<(), Error> {
 	let ok = |[lo, hi]: &[f64; 2]| lo.is_finite() && hi.is_finite() && lo < hi;
@@ -1847,14 +2010,20 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		});
 		if !known {
 			insert(src, ns, source_entry(ns, v), &["DG_ATTRIBUTE"]);
+		} else if !v.categories.is_empty() {
+			colour_categories(src, ns, v);
 		}
 	}
 	let graph = need(root, ns, "DG_GRAPH")?;
 	remove(graph, ns, "XAttr");
 	remove(graph, ns, "YAttr");
+	remove(graph, ns, "AddAttr");
 	let categorical = spec.x.as_ref().is_some_and(|x| !x.categories.is_empty());
+	let upright = categorical && spec.y.is_some();
 	if let Some(x) = &spec.x {
-		let role = if categorical {
+		let role = if upright {
+			("6", "SplitNominal")
+		} else if categorical {
 			("4", "PrimaryNominal")
 		} else {
 			("1", "PrimaryNumeric")
@@ -1863,7 +2032,9 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		insert(graph, ns, e, &["right"]);
 	}
 	if let Some(y) = &spec.y {
-		let role = if y.categories.is_empty() {
+		let role = if upright {
+			("1", "PrimaryNumeric")
+		} else if y.categories.is_empty() {
 			("2", "SecondaryNumeric")
 		} else {
 			("6", "SplitNominal")
@@ -1878,7 +2049,7 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		(Some(_), true) => "171",
 		(Some(_), false) => "170",
 	};
-	let band = kind.band(spec.y.is_some()).to_string();
+	let band = if upright { 48 } else { kind.band(spec.y.is_some()) }.to_string();
 	let x_range = spec.x_range.unwrap_or([0.0, 1.0]);
 	let y_range = spec.y_range.unwrap_or([0.0, 1.0]);
 	// The plot's world fields cache the axis ranges shown before (TI's own values carried over).
@@ -2001,6 +2172,8 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 		&["FrequencyAxis"],
 	);
 	put(h, ns, "ScaleMode3", if numeric_x { "5" } else { "3" }, &["ScaleMode2"]);
+	put(h, ns, "FrequencyAxis", if upright { "1" } else { "0" }, &["LockedZero"]);
+	remove(h, ns, "AxisCell");
 	match &spec.x {
 		Some(x) => put(h, ns, "Label", &x.name, &["LabelMode"]),
 		None => remove(h, ns, "Label"),
@@ -2010,13 +2183,13 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	put(v, ns, "AxisMax", bottom, &["AxisMin"]);
 	put(v, ns, "WorldMin", &dg_number(y_range[0]), &["AxisMax"]);
 	put(v, ns, "WorldMax", &dg_number(y_range[1]), &["WorldMin"]);
-	let locked = matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::BarChart);
+	let locked = !upright && matches!(kind, PlotKind::Box | PlotKind::Histogram | PlotKind::BarChart);
 	put(v, ns, "LockedZero", if locked { "1" } else { "0" }, &["WorldMax"]);
 	// A split dot plot stacks counts; a split box plot does not.
 	let frequency = matches!(
 		kind,
 		PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
-	) || (spec.y.is_some() && kind == PlotKind::Dot);
+	) || (spec.y.is_some() && !upright && kind == PlotKind::Dot);
 	put(
 		v,
 		ns,
@@ -2027,12 +2200,14 @@ fn plot_page(w: &mut Element, ns: &Ns, spec: PlotSpec) -> Result<(), Error> {
 	let ticks = matches!(
 		kind,
 		PlotKind::Histogram | PlotKind::NormalProbability | PlotKind::BarChart
-	) || kind.two_lists();
+	) || kind.two_lists()
+		|| upright;
 	put(v, ns, "TicsEnabled", if ticks { "1" } else { "0" }, &["FrequencyAxis"]);
 	let modes = match kind {
 		PlotKind::Histogram | PlotKind::BarChart => ["0", "0", "0"],
 		PlotKind::NormalProbability => ["3", "4", "4"],
 		PlotKind::Scatter | PlotKind::XyLine => ["3", "3", "5"],
+		_ if upright => ["3", "3", "5"],
 		_ => ["3", "3", "3"],
 	};
 	put(v, ns, "ScaleMode", modes[0], &["TicsEnabled"]);
@@ -2319,6 +2494,134 @@ mod tests {
 		assert_eq!(dg_widget(&w), dg_widget(&widget(ti)));
 		let mut hist = widget(include_str!("../../tests/datastats/ti-14.xml"));
 		assert!(apply(&mut hist, &ns, DataStatsEdit::AllLabels(true)).is_err());
+	}
+
+	/// Run 9: List Order and Value Order on a bar chart, then Alpha Order.
+	#[test]
+	fn sorting_is_written_as_ti_writes_it() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let mut w = widget(include_str!("../../tests/datastats/ti-99.xml"));
+		let sort = |w: &Element| read(w, &ns).plots[0].sort;
+		// TI wrote 1 here and drew a to g.
+		assert_eq!(sort(&w), Sort::Alpha);
+		let places = vec![3, 1, 0, 2, 4, 5, 6];
+		apply(&mut w, &ns, DataStatsEdit::Sort(Sort::List, places.clone())).expect("list order");
+		assert_eq!(sort(&w), Sort::List);
+		apply(&mut w, &ns, DataStatsEdit::Sort(Sort::Value, places)).expect("value order");
+		let ti = widget(include_str!("../../tests/datastats/ti-100.xml"));
+		assert_eq!(dg_widget(&w), dg_widget(&ti));
+		assert_eq!(sort(&w), Sort::Value);
+		apply(&mut w, &ns, DataStatsEdit::Sort(Sort::Alpha, Vec::new())).expect("alpha order");
+		assert_eq!(sort(&w), Sort::Alpha);
+	}
+
+	/// Run 9: Split Categories by Variable on a bar chart and on a dot chart, and Remove Split Variable.
+	#[test]
+	fn split_categories_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let by = AxisVar {
+			name: "a1".into(),
+			categories: ["1", "10", "2", "3", "4", "5"].map(String::from).to_vec(),
+		};
+		for (before, after, top) in [
+			(
+				include_str!("../../tests/datastats/ti-101.xml"),
+				include_str!("../../tests/datastats/ti-102.xml"),
+				[3.3, 1.1],
+			),
+			(
+				include_str!("../../tests/datastats/ti-103.xml"),
+				include_str!("../../tests/datastats/ti-104.xml"),
+				[1.0, 1.0],
+			),
+		] {
+			let mut w = widget(before);
+			// TI goes back to an earlier list order on the bar chart, and colours the split list at a later save.
+			let colours = source_entry(&ns, &by).children.split_off(1);
+			let colours: String = colours
+				.iter()
+				.filter_map(Node::as_element)
+				.map(|c| {
+					let value = c.attr("value").unwrap_or_default().into_owned();
+					format!("<dg:Color value=\"{value}\">{}</dg:Color>", c.text())
+				})
+				.collect();
+			let ti = dg_widget(&widget(after));
+			let (head, rest) = ti.split_once("<dg:AxisCell>").unwrap_or((&ti, ""));
+			let ti = format!("{head}{}", rest.rsplit_once("</dg:AxisCell>").map_or(rest, |r| r.1));
+			apply(&mut w, &ns, DataStatsEdit::Split(Some(by.clone()), top[1])).expect("split");
+			assert_eq!(dg_widget(&w).replace(&colours, ""), ti.replace(&colours, ""));
+			assert!(dg_widget(&w).contains(&colours));
+			assert_eq!(read(&w, &ns).split.as_deref(), Some("a1"));
+			apply(&mut w, &ns, DataStatsEdit::Split(None, top[0])).expect("remove the split");
+			let gone = read(&w, &ns);
+			assert!(gone.split.is_none() && gone.axes[1].range.is_some_and(|r| (r[1] - top[0]).abs() < 1e-9));
+			assert!(!dg_widget(&w).contains("Legend"));
+		}
+		let mut pie = widget(include_str!("../../tests/datastats/ti-14.xml"));
+		assert!(apply(&mut pie, &ns, DataStatsEdit::Split(Some(by), 1.0)).is_err());
+	}
+
+	/// Run 9: Force Categorical X on a scatter plot (its note stays) and on a dot plot.
+	#[test]
+	fn forced_categories_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let plain = |w: &Element| {
+			let mut out = dg_widget(w);
+			// TI's caches: the windows shown before.
+			for local in [
+				"MinWorldX",
+				"MaxWorldX",
+				"MinWorldY",
+				"MaxWorldY",
+				"WorldMin",
+				"WorldMax",
+			] {
+				let (open, close) = (format!("<dg:{local}>"), format!("</dg:{local}>"));
+				out = out
+					.split(&open)
+					.map(|p| p.split_once(&close).map_or(p, |(_, rest)| rest))
+					.collect::<Vec<_>>()
+					.join(&open);
+			}
+			out
+		};
+		let a1 = || AxisVar {
+			name: "a1".into(),
+			categories: ["1", "10", "2", "3", "4", "5"].map(String::from).to_vec(),
+		};
+		let b1 = AxisVar {
+			name: "b1".into(),
+			categories: Vec::new(),
+		};
+		for (before, after, y, kind) in [
+			(
+				include_str!("../../tests/datastats/ti-95.xml"),
+				include_str!("../../tests/datastats/ti-96.xml"),
+				Some(b1),
+				PlotKind::Dot,
+			),
+			(
+				include_str!("../../tests/datastats/ti-97.xml"),
+				include_str!("../../tests/datastats/ti-98.xml"),
+				None,
+				PlotKind::DotChart,
+			),
+		] {
+			let mut w = widget(before);
+			let spec = PlotSpec {
+				x: Some(a1()),
+				y_range: y.is_some().then_some([0.7, 16.3]),
+				y,
+				kind,
+				x_range: None,
+				bins: None,
+				normal: None,
+			};
+			apply(&mut w, &ns, DataStatsEdit::Plot(spec)).expect("force categories");
+			assert_eq!(plain(&w), plain(&widget(after)));
+			assert_eq!(read(&w, &ns).nominal, [true, false]);
+		}
 	}
 
 	/// Run 9, a histogram of `a1`: Show Normal PDF on the density scale, Frequency, Variable Bin Width by `bb`.

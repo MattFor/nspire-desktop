@@ -416,7 +416,8 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	let all_labels = || page().is_ok_and(|d| d.plots.first().is_some_and(|p| p.all_labels));
 	plot_type("all-labels")?;
 	c.wait("all labels", all_labels)?;
-	c.wait("counts drawn", || v.anchored() == ["4", "2", "2"])
+	let labels = ["4 (50.0%)", "2 (25.0%)", "2 (25.0%)"];
+	c.wait("counts drawn", || v.turned() == labels)
 		.map_err(|e| format!("{e}: {:?}", v.anchored()))?;
 	let labels = menu_labels(&t.tools_menu().ok_or("tools")?);
 	check(labels.iter().any(|l| l == "Hide All Labels"), || format!("{labels:?}"))?;
@@ -424,7 +425,7 @@ pub fn editor_datastats(c: &Ctx) -> Result<(), String> {
 	w.activate("undo");
 	c.wait("labels undone", || !all_labels())?;
 	let v = t.datastats_view().ok_or("no Data & Statistics view")?;
-	c.wait("counts gone", || v.anchored().is_empty())?;
+	c.wait("counts gone", || v.turned().is_empty())?;
 	plot_type("pie-chart")?;
 	c.wait("pie chart", || {
 		page().is_ok_and(|d| d.kind() == Some(PlotKind::PieChart))

@@ -25,7 +25,7 @@ pub use dataquest::{
 };
 pub use datastats::{
 	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, NormalPdf, Plot, PlotKind,
-	PlotSpec, Plotted, Regression, ResidualTarget, StatCurve, dg_number, line_text, significant, squares_text,
+	PlotSpec, Plotted, Regression, ResidualTarget, Sort, StatCurve, dg_number, line_text, significant, squares_text,
 };
 pub use functable::{FunctionTable, MAX_TABLE_COLUMNS, TableColumn, function_table, graph_columns};
 pub use geometry::{

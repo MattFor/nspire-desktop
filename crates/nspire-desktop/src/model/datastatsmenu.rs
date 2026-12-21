@@ -56,10 +56,11 @@ pub const MENU: &[Item] = &[
 			Off("Add Y Summary List"),
 			Insert("Remove Y Variable", "remove-y"),
 			Separator,
-			Off("Force Categorical X"),
-			Off("Force Numeric Y"),
-			Off("Split Categories by Variable"),
-			Off("Remove Split Variable"),
+			// The app relabels these for what the page reads its lists as.
+			Insert("Force Categorical X", "force-x"),
+			Insert("Force Numeric Y", "force-y"),
+			Insert("Split Categories by Variable", "split"),
+			Insert("Remove Split Variable", "unsplit"),
 			Separator,
 			Insert("Clear All", "clear-all"),
 		],
@@ -74,7 +75,14 @@ pub const MENU: &[Item] = &[
 			Off("Insert Slider"),
 			Off("Select All Points"),
 			Off("Select Image"),
-			Off("Sort"),
+			Sub(
+				"Sort",
+				&[
+					Insert("List Order", "sort-list"),
+					Insert("Value Order", "sort-value"),
+					Insert("Alpha Order", "sort-alpha"),
+				],
+			),
 		],
 	),
 	Sub(

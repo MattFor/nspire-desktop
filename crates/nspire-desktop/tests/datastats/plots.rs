@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_desktop::ui::datastats::DataStatsView;
 use nspire_desktop::ui::editor::DocTab;
-use nspire_doc::apps::{App, DataStats, Plot, ResidualTarget};
+use nspire_doc::apps::{App, DataStats, Plot, PlotKind, ResidualTarget};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, PaneId};
 
@@ -15,6 +15,7 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_window", editor_datastats_window),
 	("editor_datastats_residual_plot", editor_datastats_residual_plot),
 	("editor_datastats_histogram", editor_datastats_histogram),
+	("editor_datastats_categories", editor_datastats_categories),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -228,17 +229,21 @@ pub fn editor_datastats_window(c: &Ctx) -> Result<(), String> {
 	p.drag(case, case)?;
 	c.wait("zoomed in twice", || near([2.25, 3.5, 4.5, 7.0]))
 		.map_err(|e| format!("{e}: {:?}", p.window()))?;
+	// The labels need a decimal now, so the plot begins further right, as TI's does.
 	let there = at(3)?;
-	check((there.0 - case.0).abs() < 1.5 && (there.1 - case.1).abs() < 1.5, || {
-		format!("{there:?} {case:?}")
-	})?;
+	check(
+		(5.0..20.0).contains(&(there.0 - case.0)) && (there.1 - case.1).abs() < 1.5,
+		|| format!("{there:?} {case:?}"),
+	)?;
 	// Escape ends it: the click after it picks a point.
 	c.h.xdotool(&["key", "Escape"])?;
 	c.h.pump(150);
 	p.drag(case, case)?;
 	check(near([2.25, 3.5, 4.5, 7.0]), || format!("{:?}", p.window()))?;
 	p.menu("zoom-out")?;
-	p.drag(case, case)?;
+	p.drag(there, there)?;
+	c.wait("zoomed out", || near([1.5, 4.0, 3.0, 8.0]))
+		.map_err(|e| format!("{e}: {:?}", p.window()))?;
 	p.drag(case, case)?;
 	c.wait("zoomed out twice", || near([0.0, 5.0, 0.0, 10.0]))
 		.map_err(|e| format!("{e}: {:?}", p.window()))?;
@@ -349,4 +354,69 @@ pub fn editor_datastats_histogram(c: &Ctx) -> Result<(), String> {
 	let said = c.h.answer("Error", "OK")?;
 	check(said.contains("cannot be computed"), || said.clone())?;
 	p.close()
+}
+
+/// Force Categorical and Force Numeric on both axes, a box plot per category, and Actions ▸ Sort.
+pub fn editor_datastats_categories(c: &Ctx) -> Result<(), String> {
+	let lists = [
+		("a1", "{1,2,2,3,3,3,4,5,10}"),
+		("b1", "{2,4,4,6,8,9,12,13,15}"),
+		("e1", "{\"d\",\"b\",\"a\",\"d\",\"c\",\"b\",\"d\",\"e\",\"f\",\"g\"}"),
+	];
+	let p = Page::new(c, &lists, Some("a1"), Some("b1"))?;
+	let kind = |k: PlotKind, nominal: [bool; 2]| p.page().is_ok_and(|d| d.kind() == Some(k) && d.nominal == nominal);
+	p.has_item("Force Categorical Y")?;
+	p.menu("force-x")?;
+	c.wait("categories on x", || kind(PlotKind::Dot, [true, false]))?;
+	p.has_item("Force Numeric X")?;
+	c.h.shot("datastats-force-x.png")?;
+	p.menu("box-plot")?;
+	c.wait("a box per category", || p.view().is_ok_and(|v| v.rects() == 6))?;
+	c.h.shot("datastats-boxes-upright.png")?;
+	p.menu("force-x")?;
+	c.wait("numbers again", || kind(PlotKind::Scatter, [false, false]))?;
+	p.menu("force-y")?;
+	c.wait("categories on y", || kind(PlotKind::Dot, [false, true]))?;
+	c.w.activate("undo");
+	c.wait("undo", || kind(PlotKind::Scatter, [false, false]))?;
+	p.close()?;
+	let p = Page::new(c, &lists, Some("e1"), None)?;
+	p.menu("bar-chart")?;
+	p.menu("all-labels")?;
+	let first = || {
+		p.view()
+			.ok()
+			.and_then(|v| v.turned().first().cloned())
+			.unwrap_or_default()
+	};
+	c.wait("a first", || first() == "1 (10.0%)")?;
+	p.menu("sort-value")?;
+	c.wait("the tallest first", || first() == "3 (30.0%)")
+		.map_err(|e| format!("{e}: {}", first()))?;
+	c.h.shot("datastats-sorted.png")?;
+	p.menu("sort-alpha")?;
+	c.wait("a first again", || first() == "1 (10.0%)")?;
+	// Split Categories by Variable: the list comes from a popup; a dot chart keeps the split.
+	p.menu("split")?;
+	c.wait("the lists", || p.view().is_ok_and(|v| v.picking()))?;
+	p.view()?.choose("a1");
+	c.wait("split bars", || p.view().is_ok_and(|v| v.rects() == 36))?;
+	c.h.shot("datastats-split-bars.png")?;
+	p.menu("dot-chart")?;
+	let split = || p.page().ok().and_then(|d| d.split);
+	c.wait("split dots", || {
+		kind_of(&p) == Some(PlotKind::DotChart) && split().as_deref() == Some("a1")
+	})?;
+	c.h.shot("datastats-split-dots.png")?;
+	p.menu("unsplit")?;
+	c.wait("no split", || {
+		split().is_none() && p.view().is_ok_and(|v| v.dots().len() == 10)
+	})?;
+	c.w.activate("undo");
+	c.wait("split again", || split().is_some())?;
+	p.close()
+}
+
+fn kind_of(p: &Page) -> Option<PlotKind> {
+	p.page().ok().and_then(|d| d.kind())
 }

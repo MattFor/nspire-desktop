@@ -104,3 +104,29 @@ impl DataStatsView {
 		}
 	}
 }
+
+/// Fills a symbol of a dot chart (TI's circle, square, triangle, diamond, and again) and leaves its outline as the
+/// path.
+pub(super) fn symbol(cr: &gtk::cairo::Context, shape: usize, (x, y, r): (f64, f64, f64), rgb: u32) {
+	cr.new_path();
+	match shape % 4 {
+		1 => cr.rectangle(x - r, y - r, 2.0 * r, 2.0 * r),
+		2 => {
+			cr.move_to(x, y - 1.2 * r);
+			cr.line_to(x + 1.2 * r, y + r);
+			cr.line_to(x - 1.2 * r, y + r);
+			cr.close_path();
+		}
+		3 => {
+			cr.move_to(x, y - 1.3 * r);
+			cr.line_to(x + 1.3 * r, y);
+			cr.line_to(x, y + 1.3 * r);
+			cr.line_to(x - 1.3 * r, y);
+			cr.close_path();
+		}
+		_ => cr.arc(x, y, r, 0.0, std::f64::consts::TAU),
+	}
+	let [red, green, blue] = [16, 8, 0].map(|shift| f64::from((rgb >> shift) & 0xFF) / 255.0);
+	cr.set_source_rgb(red, green, blue);
+	let _ = cr.fill_preserve();
+}
