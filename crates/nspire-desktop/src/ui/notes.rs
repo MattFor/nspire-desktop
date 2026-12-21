@@ -502,6 +502,21 @@ pub(super) fn keep_xml_chars_in(field: &impl IsA<gtk::Editable>) {
 	});
 }
 
+/// Shows what is typed into a chem field as TI does (subscript digits, spaces around `+`).
+pub(super) fn subscript_typing(e: &gtk::Entry) {
+	if mathbox::chem_text(&e.text()) == e.text() {
+		return;
+	}
+	// After the key's insertion has moved the caret.
+	let e = e.clone();
+	glib::idle_add_local_once(move || {
+		let at = usize::try_from(e.position()).unwrap_or(0);
+		let before: String = e.text().chars().take(at).collect();
+		e.set_text(&mathbox::chem_text(&e.text()));
+		e.set_position(i32::try_from(mathbox::chem_text(&before).chars().count()).unwrap_or(-1));
+	});
+}
+
 fn texture(image: &Image) -> gdk::Texture {
 	let w = i32::try_from(image.width).unwrap_or(i32::MAX);
 	let h = i32::try_from(image.height).unwrap_or(i32::MAX);
@@ -1933,16 +1948,7 @@ impl NotesView {
 			if v.loading.get() {
 				return;
 			}
-			if mathbox::chem_text(&e.text()) != e.text() {
-				// After the key's insertion has moved the caret.
-				let e = e.clone();
-				glib::idle_add_local_once(move || {
-					let at = usize::try_from(e.position()).unwrap_or(0);
-					let before: String = e.text().chars().take(at).collect();
-					e.set_text(&mathbox::chem_text(&e.text()));
-					e.set_position(i32::try_from(mathbox::chem_text(&before).chars().count()).unwrap_or(-1));
-				});
-			}
+			subscript_typing(e);
 			v.schedule_flush();
 		});
 		self.anchors.borrow_mut().push((

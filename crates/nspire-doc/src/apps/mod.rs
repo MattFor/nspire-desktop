@@ -52,7 +52,10 @@ pub use notes::{
 };
 pub use program::{Program, ProgramEdit};
 pub use python::{PythonEdit, PythonEditor, PythonShell, valid_python_name};
-pub use question::{Answer, Choice, MAX_TEXT, Question, QuestionEdit, QuestionKind};
+pub use question::{
+	Answer, AnswerRun, Choice, Field, FieldRole, MAX_TEXT, Question, QuestionEdit, QuestionKind, answer_runs,
+	answer_text,
+};
 pub use slider::{Slider, SliderEdit, slider_leaf, slider_number, slider_of};
 
 pub(crate) use calculator::apply as apply_calculator;

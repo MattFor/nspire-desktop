@@ -7,7 +7,7 @@ use nspire_doc::{Document, PageId, PaneId};
 
 use super::{Ctx, check, tab};
 
-fn r2d(text: &str) -> String {
+pub fn r2d(text: &str) -> String {
 	let words: Vec<String> = text.split(' ').map(str::to_owned).collect();
 	let leaves: String = words
 		.iter()
@@ -23,7 +23,7 @@ fn r2d(text: &str) -> String {
 	)
 }
 
-fn card(schk: bool, tmpl: u32, body: &str) -> String {
+pub fn card(schk: bool, tmpl: u32, body: &str) -> String {
 	format!(
 		"<card clay=\"0\" h1=\"10000\" h2=\"10000\" w1=\"10000\" w2=\"10000\"><isDummyCard>0</isDummyCard><flag>0\
 		 </flag><wdgt xmlns:qn=\"urn:TI.QuestionApp\" type=\"TI.QuestionApp\" ver=\"1.0\"><qn:mFlags>0</qn:mFlags>\
@@ -188,7 +188,8 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 	c.wait("two choices", || {
 		stored(&t.doc.borrow(), 1).is_ok_and(|q| q.response.as_deref() == Some("choices({1,3})"))
 	})?;
-	check(v.verdict() == Some(true), || format!("{:?}", v.verdict()))?;
+	let verdict = gtk::glib::MainContext::default().block_on(v.verdict())?;
+	check(verdict == Some(true), || format!("{verdict:?}"))?;
 
 	// Open response: typed text is stored when the box loses the keyboard.
 	t.go_to(PageId { problem: 0, page: 2 });
@@ -204,7 +205,8 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 		format!("{q:?}")
 	})?;
 	// The teacher left no answer to compare with: Check Answer has nothing to say.
-	check(v.verdict().is_none(), || format!("{:?}", v.verdict()))?;
+	let verdict = gtk::glib::MainContext::default().block_on(v.verdict())?;
+	check(verdict.is_none(), || format!("{verdict:?}"))?;
 
 	// Saving keeps every answer; Clear Answers ▸ Document takes all of them off in one step.
 	t.save_to(&path)?;

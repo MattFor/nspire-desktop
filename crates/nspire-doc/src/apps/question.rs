@@ -1,7 +1,13 @@
 //! Question pages (`TI.QuestionApp`, spec section 7.9): what a student sees and answers. Authoring is Teacher
 //! Software and not here; an edit only stores or clears the student's response, as TI 6.3 saves it **[TI]**:
-//! the response in `qn:srsp/qn:frsp` (`choice(2)`, `choices({1,3})`, `text("green")`) and in a hidden variable
-//! of the problem named in `qn:vinfo/qn:vnam` (`{2}`, `{1,3}`, `"green"`).
+//! the response in `qn:srsp/qn:frsp` (`choice(2)`, `choices({1,3})`, `text("green")`) and in hidden variables of
+//! the problem named in `qn:vinfo/qn:vnam` (`{2}`, `{1,3}`, `"green"`). `qn:rfmt` is the response with those names
+//! in place of the values. A question answered in boxes has a variable for each box:
+//! `promptexpression(…);steps({…});expression(…)`, `equation(y=…);equation(y=…)`, `point(…,…);point(…,…)`,
+//! `list({…},"list1")`, where `_` is an empty box.
+
+use nspire_math::eval::{self, NoEnvironment, Value};
+use nspire_math::format::{CalculationMode, DisplaySettings};
 
 use super::notes::r2d_plain_text;
 use crate::sym::{FLAG_HIDDEN, VarKind, Variable};
@@ -9,7 +15,7 @@ use crate::xml::{Element, Node, Ns};
 use crate::{Error, structure};
 
 /// A question.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Question {
 	/// The template (`tmpl`).
 	pub template: Option<String>,
@@ -19,13 +25,23 @@ pub struct Question {
 	pub prompt: String,
 	/// The choices of a multiple-choice question.
 	pub choices: Vec<Choice>,
-	/// Accepted answers the teacher stored (`qn:crct/qn:xact`, `qn:rstr` of a text match), for Check Answer.
+	/// The boxes of a question answered in boxes: expression, number, equation, points and lists.
+	pub fields: Vec<Field>,
+	/// Accepted answers the teacher stored, for Check Answer: a word, an expression, `x,y` of a point.
 	pub accepted: Vec<String>,
+	/// How far a number may be from the accepted one (`qn:tolr`).
+	pub tolerance: f64,
+	/// `eqve`: an answer equivalent to an accepted one is right too.
+	pub equivalent: bool,
+	/// `sywk`: the student shows the steps.
+	pub show_work: bool,
+	/// `type="2"` of an equation: `f(x)=` instead of `y=`.
+	pub function: bool,
 	/// The teacher allows Check Answer (`qn:schk`, a self-check document).
 	pub self_check: bool,
 	/// The student's response as TI stores it (`qn:srsp/qn:frsp`), if any.
 	pub response: Option<String>,
-	/// The hidden variable holding the response (`qn:vinfo/qn:vnam`), once the question has one.
+	/// The first hidden variable holding the response (`qn:vinfo/qn:vnam`), once the question has one.
 	pub variable: Option<String>,
 }
 
@@ -38,8 +54,10 @@ pub enum QuestionKind {
 	MultipleResponse,
 	/// `qn:open`.
 	Open,
-	/// `qn:expn` (expression or number).
+	/// `qn:expn eval="1"`.
 	Expression,
+	/// `qn:expn eval="3"`.
+	Number,
 	/// `qn:equa`.
 	Equation,
 	/// `qn:chem`.
@@ -48,8 +66,30 @@ pub enum QuestionKind {
 	Coordinates,
 	/// `qn:list`.
 	Lists,
-	/// Anything else (the element's local name).
+	/// Anything else (the element's local name), such as an image question (`qn:scrp`).
 	Other(String),
+}
+
+/// What a box of a question is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldRole {
+	/// The teacher's starting expression or equation: shown, not typed.
+	Start,
+	/// A step of the student's work.
+	Step,
+	/// An answer.
+	Answer,
+}
+
+/// One box of a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+	/// What it is for.
+	pub role: FieldRole,
+	/// The end of its variable's name **[TI]**: `ex2`, `eq2`, `sw1`, `x1`, `l1`.
+	pub suffix: String,
+	/// Its text in TI's linear form, empty without one.
+	pub text: String,
 }
 
 /// A multiple-choice answer.
@@ -68,8 +108,10 @@ pub struct Choice {
 pub enum Answer {
 	/// The chosen choices, by `idnt` (one for a multiple-choice question).
 	Choices(Vec<u32>),
-	/// Typed text (open response).
+	/// Typed text (open response, chemistry).
 	Text(String),
+	/// The text of every box but [`FieldRole::Start`], in order.
+	Fields(Vec<String>),
 }
 
 /// Changes to a Question page.
@@ -89,9 +131,92 @@ pub const MAX_TEXT: usize = 4096;
 /// the page build without end.
 pub const MAX_CHOICES: usize = 100;
 
+/// The most boxes of one sort read from a page; TI's own limit is five responses.
+const MAX_FIELDS: usize = 30;
+
+/// Splits at `sep` outside brackets and strings.
+fn split(text: &str, sep: char) -> Vec<&str> {
+	let (mut depth, mut quoted, mut from, mut out) = (0_u32, false, 0, Vec::new());
+	for (i, c) in text.char_indices() {
+		match c {
+			'"' => quoted = !quoted,
+			_ if quoted => {}
+			'(' | '[' | '{' => depth += 1,
+			')' | ']' | '}' => depth = depth.saturating_sub(1),
+			c if c == sep && depth == 0 => {
+				out.push(&text[from..i]);
+				from = i + c.len_utf8();
+			}
+			_ => {}
+		}
+	}
+	out.push(&text[from..]);
+	out
+}
+
+/// What the parts `name(…)` of a stored answer hold.
+fn calls<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
+	split(text, ';')
+		.into_iter()
+		.filter_map(|p| p.trim().strip_prefix(name)?.strip_prefix('(')?.strip_suffix(')'))
+		.collect()
+}
+
+/// A stored text without its call `name(…)`: hand-made documents hold the bare text, which TI reads too.
+fn unwrapped<'t>(text: &'t str, name: &str) -> &'t str {
+	calls(text, name).first().copied().unwrap_or(text)
+}
+
+/// `_` is an empty box.
+fn filled(text: &str) -> String {
+	let t = text.trim();
+	if t == "_" { String::new() } else { t.to_owned() }
+}
+
+/// The right side of an equation in x: `2*x` of `y=2*x` and `f1(x)=2*x`.
+pub fn right_side(text: &str) -> &str {
+	let Some((left, right)) = text.split_once('=') else {
+		return text.trim();
+	};
+	let left: String = left.to_lowercase().split_whitespace().collect();
+	let function = left
+		.strip_prefix('f')
+		.and_then(|l| l.strip_suffix("(x)"))
+		.is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()));
+	if left == "y" || function {
+		right.trim()
+	} else {
+		text.trim()
+	}
+}
+
+/// The number an expression without variables gives.
+pub fn number(text: &str) -> Option<f64> {
+	let settings = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	match eval::evaluate(&nspire_math::parse(text).ok()?, &NoEnvironment, &settings).ok()? {
+		Value::Number(n) => Some(n.to_f64()).filter(|v| v.is_finite()),
+		_ => None,
+	}
+}
+
+/// Whether two texts are the same but for spaces, letter case and needless brackets **[TI]**.
+fn same_text(a: &str, b: &str) -> bool {
+	let (a, b) = (a.to_lowercase(), b.to_lowercase());
+	let bare = |t: &str| t.split_whitespace().collect::<String>();
+	bare(&a) == bare(&b) || matches!((nspire_math::parse(&a), nspire_math::parse(&b)), (Ok(a), Ok(b)) if a == b)
+}
+
 impl Question {
 	/// The student's answer, read back from the stored response.
 	pub fn answer(&self) -> Option<Answer> {
+		if !self.fields.is_empty() {
+			let typed = self.fields.iter().filter(|f| f.role != FieldRole::Start);
+			let texts: Vec<String> = typed.map(|f| f.text.clone()).collect();
+			return texts.iter().any(|t| !t.is_empty()).then_some(Answer::Fields(texts));
+		}
 		let r = self.response.as_deref()?;
 		if let Some(n) = r.strip_prefix("choice(").and_then(|r| r.strip_suffix(')')) {
 			return n.trim().parse().ok().map(|n| Answer::Choices(vec![n]));
@@ -101,13 +226,33 @@ impl Question {
 				list.split(',').filter_map(|n| n.trim().parse().ok()).collect(),
 			));
 		}
-		let s = r.strip_prefix("text(\"").and_then(|r| r.strip_suffix("\")"))?;
-		Some(Answer::Text(s.replace("\"\"", "\"")))
+		// Chemistry answers of Nspire Desktop 1.0 are `text("…")`.
+		let s = ["text(\"", "chemistry(\""]
+			.iter()
+			.find_map(|p| r.strip_prefix(p))
+			.and_then(|r| r.strip_suffix("\")"))?;
+		(!s.is_empty()).then(|| Answer::Text(s.replace("\"\"", "\"")))
+	}
+
+	/// The answers in `texts` to compare, one text each: the last box of an expression, `x,y` of a point.
+	fn answers(&self, texts: &[String]) -> Vec<String> {
+		let typed = self.fields.iter().filter(|f| f.role != FieldRole::Start).zip(texts);
+		let answers = typed.filter(|(f, _)| f.role == FieldRole::Answer).map(|(_, t)| t);
+		if self.kind == QuestionKind::Coordinates {
+			let all: Vec<&String> = answers.collect();
+			let point = |p: &[&String]| match p {
+				[x, y] if !x.is_empty() && !y.is_empty() => format!("{x},{y}"),
+				_ => String::new(),
+			};
+			return all.chunks(2).map(point).collect();
+		}
+		answers.cloned().collect()
 	}
 
 	/// Check Answer: whether the answer is right; `None` when the question has nothing to compare with. An open
-	/// response is never graded: TI shows its suggested answer instead **[TI]**.
-	pub fn check(&self, answer: &Answer) -> Option<bool> {
+	/// response is never graded: TI shows its suggested answer instead **[TI]**. `same` tells whether two
+	/// expressions are equivalent, for the questions that accept that.
+	pub fn check(&self, answer: &Answer, same: &mut dyn FnMut(&str, &str) -> bool) -> Option<bool> {
 		match answer {
 			Answer::Choices(ids) => {
 				let right: Vec<u32> = self
@@ -130,12 +275,146 @@ impl Question {
 				if self.kind != QuestionKind::Chemistry || self.accepted.is_empty() {
 					return None;
 				}
-				// ponytail: spaces ignored, letter case kept (Co is not CO); TI's own chemistry match is not observed.
-				let norm = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+				// Letter case counts: Co is not CO. A subscript digit is that digit.
+				let digit = |c| match c {
+					'\u{2080}'..='\u{2089}' => char::from_digit(c as u32 - 0x2080, 10).unwrap_or(c),
+					c => c,
+				};
+				let bare = |c: &char| !c.is_whitespace();
+				let norm = |s: &str| s.chars().filter(bare).map(digit).collect::<String>();
 				Some(self.accepted.iter().any(|a| norm(a) == norm(t)))
+			}
+			Answer::Fields(texts) => {
+				if self.accepted.is_empty() || self.kind == QuestionKind::Lists {
+					return None;
+				}
+				let mut right = |given: &str, want: &str| match self.kind {
+					QuestionKind::Number => {
+						let near = |a: f64, b: f64| (a - b).abs() <= self.tolerance + 1e-12 * b.abs();
+						matches!((number(given), number(want)), (Some(a), Some(b)) if near(a, b))
+					}
+					QuestionKind::Coordinates => {
+						let (a, b) = (split(given, ','), split(want, ','));
+						let near = |a: &str, b: &str| {
+							same_text(a, b)
+								|| matches!((number(a), number(b)), (Some(a), Some(b)) if (a - b).abs() <= 1e-9 * b.abs().max(1.0))
+						};
+						a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| near(a, b))
+					}
+					QuestionKind::Equation => {
+						let (a, b) = (right_side(given), right_side(want));
+						same_text(a, b) || self.equivalent && same(a, b)
+					}
+					_ => same_text(given, want) || self.equivalent && same(given, want),
+				};
+				// Every answer needs an accepted one of its own, in any order.
+				let mut left: Vec<&String> = self.accepted.iter().collect();
+				Some(self.answers(texts).iter().all(|given| {
+					let hit = left.iter().position(|want| !given.is_empty() && right(given, want));
+					hit.map(|i| left.remove(i)).is_some()
+				}))
 			}
 		}
 	}
+
+	/// The accepted answer as Show Correct Answer writes it.
+	pub fn correct_answer(&self) -> Option<String> {
+		let first = self.accepted.first()?;
+		Some(match self.kind {
+			QuestionKind::Number if self.tolerance > 0.0 => format!("{first} \u{b1} {}", self.tolerance),
+			QuestionKind::Equation => {
+				let left = if self.function { "f(x)" } else { "y" };
+				let all: Vec<String> = self
+					.accepted
+					.iter()
+					.map(|a| format!("{left}={}", right_side(a)))
+					.collect();
+				all[..self.answer_count().clamp(1, all.len())].join(", ")
+			}
+			QuestionKind::Coordinates => {
+				let all: Vec<String> = self.accepted.iter().map(|a| format!("({a})")).collect();
+				all.join(", ")
+			}
+			_ => first.clone(),
+		})
+	}
+
+	fn answer_count(&self) -> usize {
+		self.fields.iter().filter(|f| f.role == FieldRole::Answer).count()
+	}
+}
+
+/// A piece of an open response, which holds boxes between its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswerRun {
+	/// Words.
+	Text(String),
+	/// An expression box, in TI's linear form.
+	Expression(String),
+	/// A chem box.
+	Chem(String),
+}
+
+/// The words and boxes of an open response. TI writes them as `\0el {x^2}` and `\chem {H₂O}` **[TI]**.
+pub fn answer_runs(text: &str) -> Vec<AnswerRun> {
+	let mut out = Vec::new();
+	let mut words = String::new();
+	let mut rest = text;
+	while let Some(at) = rest.find('\\') {
+		words.push_str(&rest[..at]);
+		rest = &rest[at..];
+		let head = [("\\0el {", true), ("\\chem {", false)]
+			.into_iter()
+			.find_map(|(head, math)| Some((rest.strip_prefix(head)?, math)));
+		if let Some((inner, math)) = head
+			&& let Some(end) = split_end(inner)
+		{
+			if !words.is_empty() {
+				out.push(AnswerRun::Text(std::mem::take(&mut words)));
+			}
+			let held = inner[..end].to_owned();
+			out.push(if math {
+				AnswerRun::Expression(held)
+			} else {
+				AnswerRun::Chem(held)
+			});
+			rest = &inner[end + 1..];
+		} else {
+			words.push('\\');
+			rest = rest.strip_prefix("\\\\").unwrap_or(&rest[1..]);
+		}
+	}
+	words.push_str(rest);
+	if !words.is_empty() {
+		out.push(AnswerRun::Text(words));
+	}
+	out
+}
+
+/// The `}` that ends a box whose content starts at `inner`.
+fn split_end(inner: &str) -> Option<usize> {
+	let (mut depth, mut quoted) = (0_u32, false);
+	for (i, c) in inner.char_indices() {
+		match c {
+			'"' => quoted = !quoted,
+			_ if quoted => {}
+			'{' => depth += 1,
+			'}' if depth == 0 => return Some(i),
+			'}' => depth -= 1,
+			_ => {}
+		}
+	}
+	None
+}
+
+/// The stored text of words and boxes: the reverse of [`answer_runs`].
+pub fn answer_text(runs: &[AnswerRun]) -> String {
+	let text = runs.iter().map(|r| match r {
+		AnswerRun::Text(t) => t.replace('\\', "\\\\"),
+		AnswerRun::Expression(t) => format!("\\0el {{{t}}}"),
+		AnswerRun::Chem(t) => format!("\\chem {{{t}}}"),
+	});
+	text.collect()
 }
 
 /// The plain text of an r2dtotree held in an element, either as escaped text (as TI writes it) or as elements.
@@ -153,39 +432,147 @@ fn body<'e>(ques: &'e Element, ns: &Ns) -> Option<&'e Element> {
 		.find(|e| !["lout", "srsp", "vinfo"].iter().any(|n| ns.is(e, n)))
 }
 
+/// The boxes of a question and what `response` holds in them.
+fn fields(kind: &QuestionKind, body: &Element, names: usize, response: &str) -> Vec<Field> {
+	let count = |name: &str| -> usize {
+		let n = body.attr(name).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+		MAX_FIELDS.min(n)
+	};
+	let field = |role, suffix: String, text: Option<&str>| Field {
+		role,
+		suffix,
+		text: filled(text.unwrap_or_default()),
+	};
+	let mut out = Vec::new();
+	// `promptexpression(…);steps({…});expression(…)` when the work is shown.
+	let mut work = |start: &str, prompt: &str| {
+		if count("sywk") != 1 {
+			return false;
+		}
+		out.push(field(
+			FieldRole::Start,
+			start.into(),
+			calls(response, prompt).first().copied(),
+		));
+		let steps = calls(response, "steps").first().copied().unwrap_or_default().trim();
+		let steps = steps
+			.strip_prefix('{')
+			.and_then(|s| s.strip_suffix('}'))
+			.unwrap_or(steps);
+		let steps = split(steps, ',');
+		for i in 0..count("stno") {
+			out.push(field(FieldRole::Step, format!("sw{}", i + 1), steps.get(i).copied()));
+		}
+		true
+	};
+	match kind {
+		QuestionKind::Expression | QuestionKind::Number => {
+			work("ex1", "promptexpression");
+			let given = calls(response, "expression");
+			out.push(field(FieldRole::Answer, "ex2".into(), given.first().copied()));
+		}
+		QuestionKind::Equation => {
+			let answers = if work("eq1", "promptequation") {
+				1
+			} else {
+				count("eqno").clamp(1, 5)
+			};
+			let given = calls(response, "equation");
+			for i in 0..answers {
+				let text = given.get(i).map(|t| right_side(t));
+				out.push(field(FieldRole::Answer, format!("eq{}", i + 2), text));
+			}
+		}
+		QuestionKind::Coordinates => {
+			let given = calls(response, "point");
+			for i in 0..names.clamp(1, MAX_FIELDS) {
+				let point = given.get(i).map(|t| split(t, ',')).unwrap_or_default();
+				out.push(field(FieldRole::Answer, format!("x{}", i + 1), point.first().copied()));
+				out.push(field(FieldRole::Answer, format!("y{}", i + 1), point.get(1).copied()));
+			}
+		}
+		QuestionKind::Lists => {
+			let given = calls(response, "list");
+			for i in 0..count("nlst").max(1) {
+				let list = given.get(i).and_then(|t| split(t, ',').first().copied()).map(str::trim);
+				let bare = list.map(|l| l.strip_prefix('{').and_then(|l| l.strip_suffix('}')).unwrap_or(l));
+				out.push(field(FieldRole::Answer, format!("l{}", i + 1), bare));
+			}
+		}
+		_ => {}
+	}
+	out
+}
+
+/// The accepted answers of a body.
+fn accepted(kind: &QuestionKind, body: &Element, ns: &Ns) -> Vec<String> {
+	let each = |name: &str, call: &str| -> Vec<String> {
+		let stored = ns.children(body, "crct").flat_map(|c| ns.children(c, name));
+		stored
+			.map(|e| filled(unwrapped(&e.text(), call)))
+			.filter(|t| !t.is_empty())
+			.collect()
+	};
+	match kind {
+		QuestionKind::Expression => each("xact", "expression"),
+		QuestionKind::Number => each("tolr", "value"),
+		QuestionKind::Equation => each("xact", "equation"),
+		QuestionKind::Coordinates => each("crcp", "point"),
+		QuestionKind::Chemistry => each("xact", "chemistry")
+			.iter()
+			.map(|t| t.trim_matches('"').to_owned())
+			.collect(),
+		// A text match keeps its accepted words as `text("…")` (empty for an explanation).
+		QuestionKind::Open => ns
+			.text(body, "rstr")
+			.and_then(|r| Some(r.strip_prefix("text(\"")?.strip_suffix("\")")?.to_owned()))
+			.filter(|t| !t.is_empty())
+			.map(|t| t.split('\n').map(str::to_owned).collect())
+			.unwrap_or_default(),
+		_ => Vec::new(),
+	}
+}
+
 pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 	let ques = ns.child(w, "ques");
 	let body = ques.and_then(|q| body(q, ns));
-	let kind = match body.map(|b| (b.local_name(), b.attr("type"))) {
-		Some(("mltc", t)) if t.as_deref() == Some("2") => QuestionKind::MultipleResponse,
-		Some(("mltc", _)) => QuestionKind::MultipleChoice,
-		Some(("open", _)) => QuestionKind::Open,
-		Some(("expn", _)) => QuestionKind::Expression,
-		Some(("equa", _)) => QuestionKind::Equation,
-		Some(("chem", _)) => QuestionKind::Chemistry,
-		Some(("coor", _)) => QuestionKind::Coordinates,
-		Some(("list", _)) => QuestionKind::Lists,
-		Some((other, _)) => QuestionKind::Other(other.to_owned()),
+	let attr = |name: &str| {
+		body.and_then(|b| b.attr(name))
+			.map(|v| v.into_owned())
+			.unwrap_or_default()
+	};
+	let kind = match body.map(Element::local_name) {
+		Some("mltc") if attr("type") == "2" => QuestionKind::MultipleResponse,
+		Some("mltc") => QuestionKind::MultipleChoice,
+		Some("open") => QuestionKind::Open,
+		Some("expn") if attr("eval") == "3" => QuestionKind::Number,
+		Some("expn") => QuestionKind::Expression,
+		Some("equa") => QuestionKind::Equation,
+		Some("chem") => QuestionKind::Chemistry,
+		Some("coor") => QuestionKind::Coordinates,
+		Some("list") => QuestionKind::Lists,
+		Some(other) => QuestionKind::Other(other.to_owned()),
 		None => QuestionKind::Other(String::new()),
 	};
-	let mut accepted = Vec::new();
-	if let Some(b) = body {
-		for c in ns.children(b, "crct") {
-			accepted.extend(ns.children(c, "xact").map(Element::text).filter(|t| !t.is_empty()));
-		}
-		// A text match keeps its accepted words as `text("…")` (empty for an explanation).
-		if let Some(t) = ns
-			.text(b, "rstr")
-			.and_then(|r| Some(r.strip_prefix("text(\"")?.strip_suffix("\")")?.to_owned()))
-			&& !t.is_empty()
-		{
-			accepted.extend(t.split('\n').map(str::to_owned));
-		}
-	}
 	let vinfo = ques.and_then(|q| ns.child(q, "vinfo"));
+	let variables: Vec<String> = vinfo
+		.map(|v| {
+			let names = ns.children(v, "vnam").map(Element::text);
+			names.filter(|t| !t.is_empty()).collect()
+		})
+		.unwrap_or_default();
+	let response = ques
+		.and_then(|q| ns.child(q, "srsp"))
+		.and_then(|s| ns.text(s, "frsp"))
+		.filter(|t| !t.is_empty());
+	let accepted = body.map(|b| accepted(&kind, b, ns)).unwrap_or_default();
+	let points = (variables.len() / 2).max(accepted.len());
+	let tolerance = body
+		.and_then(|b| ns.child(b, "crct"))
+		.and_then(|c| ns.text(c, "tolr"))
+		.and_then(|t| number(calls(&t, "tolerance").first()?));
 	Question {
 		template: ques.and_then(|q| q.attr("tmpl")).map(|t| t.into_owned()),
-		kind,
 		prompt: body.and_then(|b| ns.child(b, "mtxt")).map(r2d_text).unwrap_or_default(),
 		choices: body
 			.map(|b| {
@@ -199,57 +586,210 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 					.collect()
 			})
 			.unwrap_or_default(),
+		fields: body
+			.map(|b| fields(&kind, b, points, response.as_deref().unwrap_or_default()))
+			.unwrap_or_default(),
 		accepted,
+		tolerance: tolerance.unwrap_or(0.0).abs(),
+		equivalent: attr("eqve") == "1",
+		show_work: attr("sywk") == "1",
+		function: kind == QuestionKind::Equation && attr("type") == "2",
 		self_check: ns.text(w, "schk").as_deref() == Some("true"),
-		response: ques
-			.and_then(|q| ns.child(q, "srsp"))
-			.and_then(|s| ns.text(s, "frsp"))
-			.filter(|t| !t.is_empty()),
-		variable: vinfo.and_then(|v| ns.text(v, "vnam")).filter(|t| !t.is_empty()),
+		response,
+		variable: variables.into_iter().next(),
+		kind,
 	}
 }
 
-/// TI's response text and variable for an answer: (`frsp`, `rfmt` function, variable suffix, variable).
-fn stored(q: &Question, answer: &Answer) -> Result<(String, &'static str, &'static str, VarKind, String), Error> {
-	Ok(match (answer, &q.kind) {
-		(Answer::Choices(ids), QuestionKind::MultipleChoice) if ids.len() == 1 => (
-			format!("choice({})", ids[0]),
-			"choice",
-			"mcl",
-			VarKind::List,
-			format!("{{{}}}", ids[0]),
-		),
+/// A stored answer: the variables that hold it and the text that names them **[TI]**.
+#[derive(Default)]
+struct Stored {
+	/// The variables by the end of their names, with what the response text shows of each.
+	variables: Vec<(String, Variable, String)>,
+	/// The response text: words, and places in `variables`.
+	pieces: Vec<Piece>,
+}
+
+enum Piece {
+	Text(String),
+	Variable(usize),
+}
+
+impl Stored {
+	fn word(&mut self, text: &str) {
+		self.pieces.push(Piece::Text(text.to_owned()));
+	}
+
+	/// A variable with its value, and what the response shows of it.
+	fn keep(&mut self, suffix: &str, kind: VarKind, value: &str, shown: &str) -> usize {
+		let variable = Variable::new("", kind, value);
+		self.variables.push((suffix.to_owned(), variable, shown.to_owned()));
+		self.variables.len() - 1
+	}
+
+	/// `head VARIABLE tail`, after a `;` when something stands before it.
+	fn call(&mut self, head: &str, variable: usize, tail: &str) {
+		if !self.pieces.is_empty() {
+			self.word(";");
+		}
+		self.word(head);
+		self.pieces.push(Piece::Variable(variable));
+		self.word(tail);
+	}
+
+	fn text(&self, variable: impl Fn(usize) -> String) -> String {
+		let pieces = self.pieces.iter().map(|p| match p {
+			Piece::Text(t) => t.clone(),
+			Piece::Variable(i) => variable(*i),
+		});
+		pieces.collect()
+	}
+}
+
+/// A TI-Basic string: a quote inside is doubled **[TI]**.
+fn quoted(text: &str) -> String {
+	format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// `text` as TI's linear form writes it; an answer TI could not read is refused.
+fn linear(text: &str) -> Result<String, Error> {
+	if text.trim().is_empty() {
+		return Ok(String::new());
+	}
+	super::check_text(text)?;
+	let node = nspire_math::parse(text).map_err(|e| crate::invalid(format!("{text:?}: {}", e.message)))?;
+	Ok(nspire_math::to_linear(&node))
+}
+
+fn stored(q: &Question, answer: &Answer) -> Result<Stored, Error> {
+	let mut out = Stored::default();
+	match (answer, &q.kind) {
+		(Answer::Choices(ids), QuestionKind::MultipleChoice) if ids.len() == 1 => {
+			let v = out.keep("mcl", VarKind::List, &format!("{{{}}}", ids[0]), &ids[0].to_string());
+			out.call("choice(", v, ")");
+		}
 		(Answer::Choices(ids), QuestionKind::MultipleResponse) if !ids.is_empty() => {
 			let mut ids = ids.clone();
 			ids.sort_unstable();
 			ids.dedup();
 			let list = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-			(
-				format!("choices({{{list}}})"),
-				"choices",
-				"mcl",
-				VarKind::List,
-				format!("{{{list}}}"),
-			)
+			let list = format!("{{{list}}}");
+			let v = out.keep("mcl", VarKind::List, &list, &list);
+			out.call("choices(", v, ")");
 		}
-		// TI 6.3 stores a chemistry answer as it stores an open response (zzq-b, 2026-12-12).
 		(Answer::Text(t), QuestionKind::Open | QuestionKind::Chemistry) => {
 			if t.chars().count() > MAX_TEXT {
 				return Err(crate::invalid("the answer is too long"));
 			}
 			super::check_text(t)?;
-			// ponytail: a quote inside the answer is doubled as in TI-Basic strings; TI's own form is not observed.
-			let quoted = t.replace('"', "\"\"");
-			(
-				format!("text(\"{quoted}\")"),
-				"text",
-				"ors",
-				VarKind::String,
-				format!("\"{quoted}\""),
-			)
+			let text = quoted(t);
+			let v = out.keep("ors", VarKind::String, &text, &text);
+			let open = q.kind == QuestionKind::Open;
+			out.call(if open { "text(" } else { "chemistry(" }, v, ")");
 		}
+		(Answer::Fields(texts), _) if !q.fields.is_empty() => return stored_fields(q, texts),
 		_ => return Err(crate::invalid("this answer does not fit the question")),
-	})
+	}
+	Ok(out)
+}
+
+fn stored_fields(q: &Question, texts: &[String]) -> Result<Stored, Error> {
+	let typed = q.fields.iter().filter(|f| f.role != FieldRole::Start).count();
+	if texts.len() != typed {
+		return Err(crate::invalid("this answer does not fit the question"));
+	}
+	if texts.iter().any(|t| t.chars().count() > MAX_TEXT) {
+		return Err(crate::invalid("the answer is too long"));
+	}
+	let mut texts = texts.iter().map(|t| t.trim());
+	let mut boxes: Vec<(&Field, String)> = Vec::new();
+	for f in &q.fields {
+		let text = if f.role == FieldRole::Start {
+			f.text.clone()
+		} else {
+			let t = texts.next().unwrap_or_default();
+			match q.kind {
+				QuestionKind::Lists if t.starts_with('{') => linear(t)?,
+				QuestionKind::Lists => linear(&format!("{{{t}}}"))?,
+				QuestionKind::Equation => linear(right_side(t))?,
+				_ => linear(t)?,
+			}
+		};
+		boxes.push((f, text));
+	}
+	let blank = |t: &str| if t.is_empty() { "_".to_owned() } else { t.to_owned() };
+	let mut out = Stored::default();
+	match q.kind {
+		QuestionKind::Coordinates => {
+			for p in boxes.as_chunks::<2>().0 {
+				let [x, y] = p.each_ref().map(|(f, text)| {
+					let text = blank(text);
+					out.keep(&f.suffix, VarKind::Number, &text, &text)
+				});
+				out.call("point(", x, ",");
+				out.pieces.push(Piece::Variable(y));
+				out.word(")");
+			}
+		}
+		QuestionKind::Lists => {
+			for (i, (f, text)) in boxes.iter().enumerate() {
+				let v = out.keep(&f.suffix, VarKind::List, text, text);
+				out.call("list(", v, &format!(",\"list{}\")", i + 1));
+			}
+		}
+		_ => {
+			let equation = q.kind == QuestionKind::Equation;
+			let (kind, name) = if equation {
+				(VarKind::Function, "equation")
+			} else {
+				(VarKind::String, "expression")
+			};
+			let keep = |out: &mut Stored, suffix: &str, text: &str| {
+				if equation {
+					out.keep(suffix, kind, &blank(text), &blank(text))
+				} else {
+					out.keep(suffix, kind, &quoted(text), text)
+				}
+			};
+			if !q.show_work {
+				keep(&mut out, if equation { "eq1" } else { "ex1" }, "");
+			}
+			let left = match (equation, q.function) {
+				(false, _) => "",
+				(true, false) => "y=",
+				(true, true) => "f(x)=",
+			};
+			let mut steps = Vec::new();
+			for (f, text) in &boxes {
+				let v = keep(&mut out, &f.suffix, text);
+				match f.role {
+					FieldRole::Start => out.call(&format!("prompt{name}("), v, ")"),
+					FieldRole::Step if text.is_empty() => {}
+					FieldRole::Step => steps.push(v),
+					FieldRole::Answer => {
+						if q.show_work {
+							out.word(";steps({");
+							for (i, s) in steps.iter().enumerate() {
+								if i > 0 {
+									out.word(",");
+								}
+								out.pieces.push(Piece::Variable(*s));
+							}
+							out.word("})");
+						}
+						out.call(&format!("{name}({left}"), v, ")");
+					}
+				}
+			}
+			// TI keeps five answers for an equation, however few the question asks for.
+			if equation {
+				for i in q.answer_count() + 2..7 {
+					keep(&mut out, &format!("eq{i}"), "");
+				}
+			}
+		}
+	}
+	Ok(out)
 }
 
 /// Applies an edit to the problem `root`, whose pane widget is at `path`. `fresh` is a fresh 32-digit hex GUID:
@@ -257,7 +797,13 @@ fn stored(q: &Question, answer: &Answer) -> Result<(String, &'static str, &'stat
 pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionEdit, fresh: &str) -> Result<(), Error> {
 	let w = root.element(path).ok_or_else(|| structure("pane"))?;
 	let q = read(w, ns);
-	match edit {
+	let answer = match edit {
+		QuestionEdit::Answer(answer) => answer,
+		// Its boxes stay, empty: the teacher's starting expression lives among them.
+		QuestionEdit::Clear if !q.fields.is_empty() => {
+			let typed = q.fields.iter().filter(|f| f.role != FieldRole::Start);
+			Answer::Fields(typed.map(|_| String::new()).collect())
+		}
 		QuestionEdit::Clear => {
 			let w = root.element_mut(path).ok_or_else(|| structure("pane"))?;
 			if let Some(s) = ques_child_mut(w, ns, "srsp") {
@@ -267,47 +813,73 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 			if let Some(v) = &q.variable {
 				crate::sym::remove(root, v);
 			}
-			Ok(())
+			return Ok(());
 		}
-		QuestionEdit::Answer(answer) => {
-			let (frsp, func, suffix, kind, value) = stored(&q, &answer)?;
-			let guid = ns
-				.text(w, "guid")
-				.filter(|g| g.len() >= 15 && g.chars().all(|c| c.is_ascii_hexdigit()))
-				.unwrap_or_else(|| fresh.to_owned());
-			let name = match &q.variable {
-				Some(v) => v.clone(),
-				None => format!("q{}.q{}_{suffix}", &guid[..15], &fresh[fresh.len() - 8..]),
-			};
-			let w = root.element_mut(path).ok_or_else(|| structure("pane"))?;
-			if ns.child(w, "guid").is_none() {
-				let at = ns.find(w, "ques").map_or(w.children.len(), |(i, _)| i);
-				w.children.insert(at, Node::Element(ns.text_element("guid", &guid)));
-			}
-			let ques = ques_mut(w, ns)?;
-			let srsp = ensure(ques, ns, "srsp", &[]);
-			srsp.children.clear();
-			srsp.self_closing = false;
-			srsp.children.push(Node::Element(ns.text_element("frsp", &frsp)));
-			if q.variable.is_none() {
-				let lnam = format!("{}_l0", name.rsplit_once('_').map_or(name.as_str(), |(a, _)| a));
-				let vinfo = ensure(ques, ns, "vinfo", &["srsp"]);
-				vinfo.children.clear();
-				vinfo.self_closing = false;
-				for (k, v) in [
-					("rfmt", format!("{func}({name})")),
-					("vnam", name.clone()),
-					("lnam", lnam),
-					("ouid", guid),
-				] {
-					vinfo.children.push(Node::Element(ns.text_element(k, &v)));
-				}
-			}
-			let mut var = Variable::new(&name.to_lowercase(), kind, &value);
-			var.flags = FLAG_HIDDEN;
-			crate::sym::set(root, &var)
-		}
+	};
+	let stored = stored(&q, &answer)?;
+	let guid = ns
+		.text(w, "guid")
+		.filter(|g| g.len() >= 15 && g.chars().all(|c| c.is_ascii_hexdigit()))
+		.unwrap_or_else(|| fresh.to_owned());
+	// `q33F7C25075CC47B.qBCDEF012`: the names TI made stay.
+	let stem = match q.variable.as_deref().and_then(|v| v.rsplit_once('_')) {
+		Some((stem, _)) => stem.to_owned(),
+		None => format!("q{}.q{}", &guid[..15], &fresh[fresh.len() - 8..]),
+	};
+	let name = |i: usize| format!("{stem}_{}", stored.variables[i].0);
+	let response = stored.text(|i| stored.variables[i].2.clone());
+	let format = stored.text(name);
+	let w = root.element_mut(path).ok_or_else(|| structure("pane"))?;
+	if ns.child(w, "guid").is_none() {
+		let at = ns.find(w, "ques").map_or(w.children.len(), |(i, _)| i);
+		w.children.insert(at, Node::Element(ns.text_element("guid", &guid)));
 	}
+	let ques = ques_mut(w, ns)?;
+	let srsp = ensure(ques, ns, "srsp", &[]);
+	srsp.children.clear();
+	srsp.self_closing = false;
+	srsp.children.push(Node::Element(ns.text_element("frsp", &response)));
+	let vinfo = ensure(ques, ns, "vinfo", &["srsp"]);
+	let kept = |name: &str| ns.text(vinfo, name).filter(|t| !t.is_empty());
+	let labels = kept("lnam").unwrap_or_else(|| format!("{stem}_l0"));
+	let owner = kept("ouid").unwrap_or(guid);
+	vinfo.children.clear();
+	vinfo.self_closing = false;
+	let mut info = vec![("rfmt", format)];
+	info.extend((0..stored.variables.len()).map(|i| ("vnam", name(i))));
+	info.extend([("lnam", labels.clone()), ("ouid", owner)]);
+	for (k, v) in info {
+		vinfo.children.push(Node::Element(ns.text_element(k, &v)));
+	}
+	let known = crate::sym::read(root);
+	for (i, (suffix, var, _)) in stored.variables.iter().enumerate() {
+		let mut var = var.clone();
+		var.name = name(i).to_lowercase();
+		// The teacher's start is not the student's to change.
+		if matches!(suffix.as_str(), "ex1" | "eq1") && known.iter().any(|v| v.name == var.name) {
+			continue;
+		}
+		if var.kind == VarKind::Function {
+			var.params = Some("x".into());
+		}
+		var.flags = FLAG_HIDDEN;
+		crate::sym::set(root, &var)?;
+	}
+	if q.kind == QuestionKind::Lists {
+		// The names the lists show under, each with the end of its variable.
+		let pairs = stored.variables.iter().enumerate();
+		let pairs: Vec<String> = pairs
+			.map(|(i, (suffix, ..))| format!("\"list{}\",\"{suffix}\"", i + 1))
+			.collect();
+		let mut var = Variable::new(
+			&labels.to_lowercase(),
+			VarKind::List,
+			&format!("{{{}}}", pairs.join(",")),
+		);
+		var.flags = FLAG_HIDDEN;
+		crate::sym::set(root, &var)?;
+	}
+	Ok(())
 }
 
 fn ques_mut<'e>(w: &'e mut Element, ns: &Ns) -> Result<&'e mut Element, Error> {
@@ -369,6 +941,10 @@ mod tests {
 		Ns::fixed("qn", "urn:TI.QuestionApp")
 	}
 
+	fn never(_: &str, _: &str) -> bool {
+		false
+	}
+
 	const PATH: [usize; 2] = [1, 1];
 	const FRESH: &str = "00000000000000000000000ABCDEF012";
 
@@ -387,8 +963,8 @@ mod tests {
 			(QuestionKind::MultipleChoice, "Pick one", 2)
 		);
 		assert!(q.self_check && q.response.is_none());
-		assert_eq!(q.check(&Answer::Choices(vec![2])), Some(true));
-		assert_eq!(q.check(&Answer::Choices(vec![1])), Some(false));
+		assert_eq!(q.check(&Answer::Choices(vec![2]), &mut never), Some(true));
+		assert_eq!(q.check(&Answer::Choices(vec![1]), &mut never), Some(false));
 		apply(
 			&mut root,
 			&PATH,
@@ -485,7 +1061,7 @@ mod tests {
 		);
 		let q = read(root.element(&PATH).unwrap(), &ns());
 		assert_eq!(
-			(q.answer(), q.check(&Answer::Text("x".into()))),
+			(q.answer(), q.check(&Answer::Text("x".into()), &mut never)),
 			(Some(Answer::Text("green".into())), None)
 		);
 		assert!(
@@ -513,9 +1089,198 @@ mod tests {
 		assert!(root.to_xml().contains("_ors</n>"));
 		let q = read(root.element(&PATH).unwrap(), &ns());
 		let verdicts = (
-			q.check(&Answer::Text("H2 O".into())),
-			q.check(&Answer::Text("h2o".into())),
+			q.check(&Answer::Text("H2 O".into()), &mut never),
+			q.check(&Answer::Text("h2o".into()), &mut never),
 		);
 		assert_eq!(verdicts, (Some(true), Some(false)));
+	}
+
+	fn set(root: &mut Element, answer: Answer) -> Question {
+		apply(root, &PATH, &ns(), QuestionEdit::Answer(answer), FRESH).unwrap();
+		read(root.element(&PATH).unwrap(), &ns())
+	}
+
+	fn boxes(texts: &[&str]) -> Answer {
+		Answer::Fields(texts.iter().map(|&t| t.to_owned()).collect())
+	}
+
+	/// The response, its `rfmt` with the stem of the names taken off, and those names.
+	fn saved(root: &Element) -> (String, String, Vec<String>) {
+		let ques = ns().child(root.element(&PATH).unwrap(), "ques").unwrap().clone();
+		let info = ns().child(&ques, "vinfo").unwrap().clone();
+		let bare = |t: String| t.replace("q33F7C25075CC47B.qBCDEF012_", "");
+		let response = ns().text(ns().child(&ques, "srsp").unwrap(), "frsp").unwrap();
+		let names = ns().children(&info, "vnam").map(|e| bare(e.text())).collect();
+		(response, bare(ns().text(&info, "rfmt").unwrap()), names)
+	}
+
+	fn value(root: &Element, suffix: &str) -> (VarKind, String) {
+		let name = format!("q33f7c25075cc47b.qbcdef012_{suffix}");
+		let v = crate::sym::read(root).into_iter().find(|v| v.name == name).unwrap();
+		assert!(v.is_hidden());
+		(v.kind, v.value)
+	}
+
+	#[test]
+	fn expression_answers() {
+		let body = |attrs: &str, answer: &str| {
+			format!("<qn:expn {attrs}><qn:mtxt>{R2D}</qn:mtxt><qn:crct>{answer}</qn:crct></qn:expn>")
+		};
+		let accepted = "<qn:xact>expression(2*x+2)</qn:xact>";
+		let mut root = problem(
+			&body("type=\"1\" sywk=\"0\" stno=\"0\" eval=\"1\" eqve=\"1\"", accepted),
+			"",
+		);
+		let q = set(&mut root, boxes(&["2(x+1)"]));
+		assert_eq!(
+			(q.kind.clone(), q.fields.len(), q.equivalent),
+			(QuestionKind::Expression, 1, true)
+		);
+		assert_eq!(
+			saved(&root),
+			(
+				"expression(2*(x+1))".into(),
+				"expression(ex2)".into(),
+				vec!["ex1".into(), "ex2".into()]
+			)
+		);
+		assert_eq!(value(&root, "ex2"), (VarKind::String, "\"2*(x+1)\"".into()));
+		assert_eq!(q.answer(), Some(boxes(&["2*(x+1)"])));
+		let mut asked = Vec::new();
+		let verdict = q.check(&q.answer().unwrap(), &mut |a, b| {
+			asked.push((a.to_owned(), b.to_owned()));
+			true
+		});
+		assert_eq!((verdict, asked), (Some(true), vec![("2*(x+1)".into(), "2*x+2".into())]));
+		// Spaces, letter case and needless brackets never matter; an empty box is wrong.
+		assert_eq!(q.check(&boxes(&["(2 X) + 2"]), &mut never), Some(true));
+		assert_eq!(q.check(&boxes(&[""]), &mut |_, _| true), Some(false));
+		apply(&mut root, &PATH, &ns(), QuestionEdit::Clear, FRESH).unwrap();
+		assert_eq!(read(root.element(&PATH).unwrap(), &ns()).answer(), None);
+		let refused = apply(&mut root, &PATH, &ns(), QuestionEdit::Answer(boxes(&["2*(x"])), FRESH);
+		assert!(refused.is_err());
+
+		// With the steps: the teacher's start stays, and only written steps are listed.
+		let mut root = problem(
+			&body("type=\"1\" sywk=\"1\" stno=\"3\" eval=\"1\" eqve=\"0\"", accepted),
+			"",
+		);
+		let ques = root.element_mut(&PATH).unwrap();
+		let ques = ques_mut(ques, &ns()).unwrap();
+		ensure(ques, &ns(), "srsp", &[]).children.push(Node::Element(
+			ns().text_element("frsp", "promptexpression(2*(x+1));steps({});expression()"),
+		));
+		let q = read(root.element(&PATH).unwrap(), &ns());
+		assert_eq!(
+			(q.fields[0].role, q.fields[0].text.as_str()),
+			(FieldRole::Start, "2*(x+1)")
+		);
+		let q = set(&mut root, boxes(&["2x+2*1", "", "", "2x+2"]));
+		assert_eq!(
+			saved(&root),
+			(
+				"promptexpression(2*(x+1));steps({2*x+2*1});expression(2*x+2)".into(),
+				"promptexpression(ex1);steps({sw1});expression(ex2)".into(),
+				["ex1", "sw1", "sw2", "sw3", "ex2"].map(String::from).to_vec()
+			)
+		);
+		assert_eq!(q.check(&q.answer().unwrap(), &mut never), Some(true));
+	}
+
+	#[test]
+	fn number_answers() {
+		let body = format!(
+			"<qn:expn type=\"1\" sywk=\"0\" stno=\"0\" eval=\"3\" eqve=\"0\"><qn:mtxt>{R2D}</qn:mtxt><qn:crct>\
+			 <qn:tolr>value(5);tolerance(0.1)</qn:tolr></qn:crct></qn:expn>"
+		);
+		let q = set(&mut problem(&body, ""), boxes(&["4.95"]));
+		assert_eq!((q.kind.clone(), q.tolerance), (QuestionKind::Number, 0.1));
+		let verdict = |t: &str| q.check(&boxes(&[t]), &mut never);
+		assert_eq!(
+			["4.95", "5.1", "10/2", "5.2", "x"].map(verdict),
+			[true, true, true, false, false].map(Some)
+		);
+		assert_eq!(q.correct_answer().as_deref(), Some("5 \u{b1} 0.1"));
+	}
+
+	#[test]
+	fn equation_answers() {
+		let body = format!(
+			"<qn:equa type=\"1\" sywk=\"0\" prev=\"0\" stno=\"0\" eqno=\"2\" eqve=\"0\"><qn:mtxt>{R2D}</qn:mtxt>\
+			 <qn:crct><qn:xact>equation(y=2*x)</qn:xact></qn:crct><qn:crct><qn:xact>equation(y=x+1)</qn:xact></qn:crct>\
+			 </qn:equa>"
+		);
+		let mut root = problem(&body, "");
+		let q = set(&mut root, boxes(&["y=x+1", ""]));
+		let names = ["eq1", "eq2", "eq3", "eq4", "eq5", "eq6"].map(String::from).to_vec();
+		assert_eq!(
+			saved(&root),
+			(
+				"equation(y=x+1);equation(y=_)".into(),
+				"equation(y=eq2);equation(y=eq3)".into(),
+				names
+			)
+		);
+		assert_eq!(value(&root, "eq2"), (VarKind::Function, "x+1".into()));
+		assert_eq!(q.answer(), Some(boxes(&["x+1", ""])));
+		// Any order, but each accepted equation once.
+		let verdict = |a: &str, b: &str| q.check(&boxes(&[a, b]), &mut never);
+		assert_eq!(verdict("x+1", "2x"), Some(true));
+		assert_eq!(verdict("x+1", "x+1"), Some(false));
+		assert_eq!(verdict("x+1", ""), Some(false));
+		assert_eq!(q.correct_answer().as_deref(), Some("y=2*x, y=x+1"));
+		let mut root = problem(&body.replace("type=\"1\"", "type=\"2\""), "");
+		set(&mut root, boxes(&["f1(x)=x^2", ""]));
+		assert_eq!(saved(&root).0, "equation(f(x)=x^2);equation(f(x)=_)");
+	}
+
+	#[test]
+	fn point_and_list_answers() {
+		let body = format!(
+			"<qn:coor type=\"1\" prev=\"0\" show=\"1\" eqve=\"0\"><qn:mtxt>{R2D}</qn:mtxt><qn:crct><qn:crcp>point(1,2)\
+			 </qn:crcp><qn:crcp>point(-3,1/2)</qn:crcp></qn:crct></qn:coor>"
+		);
+		let mut root = problem(&body, "");
+		let q = set(&mut root, boxes(&["-3", "0.5", "1", "2"]));
+		assert_eq!(
+			(saved(&root).0, saved(&root).1),
+			(
+				"point(\u{2212}3,0.5);point(1,2)".into(),
+				"point(x1,y1);point(x2,y2)".into()
+			)
+		);
+		assert_eq!(q.check(&q.answer().unwrap(), &mut never), Some(true));
+		assert_eq!(q.check(&boxes(&["1", "2", "", ""]), &mut never), Some(false));
+
+		let body = format!("<qn:list nlst=\"2\"><qn:mtxt>{R2D}</qn:mtxt></qn:list>");
+		let mut root = problem(&body, "");
+		let q = set(&mut root, boxes(&["1,2,3", "{x,y}"]));
+		assert_eq!(saved(&root).0, "list({1,2,3},\"list1\");list({x,y},\"list2\")");
+		assert_eq!(
+			value(&root, "l0"),
+			(VarKind::List, "{\"list1\",\"l1\",\"list2\",\"l2\"}".into())
+		);
+		assert_eq!(q.answer(), Some(boxes(&["1,2,3", "x,y"])));
+		assert_eq!(q.check(&q.answer().unwrap(), &mut never), None);
+	}
+
+	/// Boxes between the words of an open response, as TI writes them.
+	#[test]
+	fn open_responses_hold_boxes() {
+		let text = "so \\0el {{1,2}+x} and \\chem {H\u{2082}O} on C:\\\\";
+		let runs = answer_runs(text);
+		assert_eq!(
+			runs,
+			[
+				AnswerRun::Text("so ".into()),
+				AnswerRun::Expression("{1,2}+x".into()),
+				AnswerRun::Text(" and ".into()),
+				AnswerRun::Chem("H\u{2082}O".into()),
+				AnswerRun::Text(" on C:\\".into()),
+			]
+		);
+		assert_eq!(answer_text(&runs), text);
+		// No box, no end, a single backslash: words.
+		assert_eq!(answer_runs("a\\b \\0el {x"), [AnswerRun::Text("a\\b \\0el {x".into())]);
 	}
 }

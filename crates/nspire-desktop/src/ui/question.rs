@@ -1,47 +1,38 @@
 //! The Question page as a student sees it (TI 6.3, ui-reference 12.25): the question in a grey band, the answer
-//! area below. Multiple choice shows round buttons, multiple response check boxes, an open response a text box.
-//! Every answer is stored in the document as TI saves it (`nspire-doc`'s Question edits); Check Answer, only in a
-//! self-check document, compares with the teacher's answer; Clear Answers takes answers off again.
+//! area below. Multiple choice shows round buttons, multiple response check boxes, an open response a text box
+//! that takes expression and chem boxes, and the other types a box for each part of the answer. Every answer is
+//! stored in the document as TI saves it (`nspire-doc`'s Question edits); Check Answer, only in a self-check
+//! document, compares with the teacher's answer; Clear Answers takes answers off again.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use nspire_doc::apps::{Answer, App, Question, QuestionEdit, QuestionKind};
+use nspire_cas::{Cas, CasError, GiacCas};
+use nspire_doc::apps::{
+	Answer, AnswerRun, App, FieldRole, Question, QuestionEdit, QuestionKind, answer_runs, answer_text,
+};
 use nspire_doc::{Edit, PaneId};
+use nspire_math::BinaryOp;
+use nspire_math::MathNode;
+use nspire_math::eval::{NoEnvironment, Value};
+use nspire_math::format::DisplaySettings;
 
 use super::dialogs;
 use super::editor::{DocTab, WeakTab};
+use super::mathview::MathEdit;
+use crate::cas::CasWorker;
 use crate::model::calcmenu::Item::{self, Insert, Off, Sub};
+use crate::model::mathbox::chem_text;
 
-/// TI's Question menu. Check Answer works only in a self-check document once an answer is selected **[TI]**.
-pub const MENU: &[Item] = &[
-	Sub(
-		"Clear Answers",
-		&[
-			Insert("Current Question", "clear"),
-			Insert("Document", "clear-document"),
-		],
-	),
-	Sub("Check Answer", &[Off("Check Answer")]),
-	Sub("Insert", &[Off("Expression Box"), Off("Chem Box")]),
-	Sub("Format", &[Off("Format text...")]),
-];
-
-/// The menu once Check Answer works.
-pub const CHECK_MENU: &[Item] = &[
-	Sub(
-		"Clear Answers",
-		&[
-			Insert("Current Question", "clear"),
-			Insert("Document", "clear-document"),
-		],
-	),
-	Sub("Check Answer", &[Insert("Check Answer", "check")]),
-	Sub("Insert", &[Off("Expression Box"), Off("Chem Box")]),
-	Sub("Format", &[Off("Format text...")]),
-];
+const CLEAR: Item = Sub(
+	"Clear Answers",
+	&[
+		Insert("Current Question", "clear"),
+		Insert("Document", "clear-document"),
+	],
+);
 
 /// TI's Check Answer messages.
 pub const CORRECT: &str = "Your current answer is correct.";
@@ -62,16 +53,28 @@ pub struct Inner {
 	pub choices: Vec<gtk::CheckButton>,
 	/// The answer box of an open response.
 	pub text: Option<gtk::TextView>,
-	/// `Correct Answer:` after Show Correct Answer.
+	/// The answer box of a chemistry question.
+	pub chem: Option<gtk::Entry>,
+	/// The boxes of the other questions, with the teacher's start, in the document's order.
+	pub fields: Vec<MathEdit>,
+	/// `Correct Answer:` after Show Correct Answer, or why an answer is not stored.
 	pub shown: gtk::Label,
+	/// The expression and chem boxes in the open response.
+	insets: RefCell<Vec<(gtk::TextChildAnchor, Inset)>>,
 	question: Question,
 	tab: WeakTab,
 	pane: PaneId,
 	/// The view is being filled or rebuilt: toggles are not answers.
 	quiet: Cell<bool>,
 	detached: Cell<bool>,
-	/// The text last stored, so a flush without a change stores nothing.
-	stored: RefCell<String>,
+	/// The answer last stored, so a flush without a change stores nothing.
+	stored: RefCell<Option<Answer>>,
+}
+
+/// A box between the words of an open response.
+enum Inset {
+	Expression(MathEdit),
+	Chem(gtk::Entry),
 }
 
 impl std::ops::Deref for QuestionView {
@@ -93,10 +96,84 @@ fn add_css() {
 			".question-prompt { background: alpha(currentColor, 0.1); padding: 10px 12px; }\n\
 			 .question-answer { padding: 12px 24px; }\n\
 			 .question-text { border: 2px solid alpha(currentColor, 0.3); padding: 6px; min-height: 5em; }\n\
+			 .question-field { border: 2px solid alpha(currentColor, 0.3); padding: 4px 6px; }\n\
 			 .question-correct { font-weight: bold; }",
 		);
 		gtk::style_context_add_provider_for_display(&display, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	}
+}
+
+/// A chem field: digits typed after an element become subscripts, as TI shows them.
+fn chem_entry(text: &str, editable: bool) -> gtk::Entry {
+	let e = gtk::Entry::builder()
+		.text(text)
+		.editable(editable)
+		.has_frame(false)
+		.build();
+	super::notes::keep_xml_chars_in(&e);
+	e.connect_changed(super::notes::subscript_typing);
+	e
+}
+
+/// One box per part of the answer, with TI's labels; the two boxes of a point share a row.
+fn field_boxes(q: &Question, editable: bool, answer: &gtk::Box) -> Vec<MathEdit> {
+	let equation = q.kind == QuestionKind::Equation;
+	let left = match (equation, q.function) {
+		(false, _) => "",
+		(true, false) => "y=",
+		(true, true) => "f(x)=",
+	};
+	let row = || {
+		let r = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+		answer.append(&r);
+		r
+	};
+	let word = |r: &gtk::Box, text: &str| r.append(&gtk::Label::new(Some(text)));
+	let mut current = row();
+	let mut steps = 0;
+	let mut out = Vec::new();
+	for (i, f) in q.fields.iter().enumerate() {
+		let e = MathEdit::new();
+		e.set_text(&f.text);
+		e.set_editable(editable && f.role != FieldRole::Start);
+		e.set_hexpand(true);
+		e.add_css_class("question-field");
+		let second = q.kind == QuestionKind::Coordinates && i % 2 == 1;
+		if i > 0 && !second {
+			current = row();
+		}
+		let name = match (f.role, &q.kind) {
+			(FieldRole::Start, _) if equation => "Starting equation:".to_owned(),
+			(FieldRole::Start, _) => "Starting expression:".to_owned(),
+			(FieldRole::Step, _) => {
+				steps += 1;
+				if steps == 1 {
+					word(&current, "Steps:");
+					current = row();
+				}
+				format!("{steps}.")
+			}
+			(FieldRole::Answer, QuestionKind::Coordinates) => if second { "," } else { "(" }.to_owned(),
+			(FieldRole::Answer, QuestionKind::Lists) => format!("list{}", i + 1),
+			(FieldRole::Answer, _) if q.show_work => format!("Final answer: {left}"),
+			(FieldRole::Answer, QuestionKind::Number) => "Enter number:".to_owned(),
+			(FieldRole::Answer, _) if equation => left.to_owned(),
+			(FieldRole::Answer, _) => "Enter expression:".to_owned(),
+		};
+		word(&current, &name);
+		current.append(&e);
+		if second {
+			word(&current, ")");
+		}
+		let name = match (&q.kind, second) {
+			(QuestionKind::Coordinates, false) => "x",
+			(QuestionKind::Coordinates, true) => "y",
+			_ => name.trim(),
+		};
+		e.update_property(&[gtk::accessible::Property::Label(name)]);
+		out.push(e);
+	}
+	out
 }
 
 impl QuestionView {
@@ -118,6 +195,8 @@ impl QuestionView {
 		body.append(&answer);
 		let mut choices = Vec::new();
 		let mut text = None;
+		let mut chem = None;
+		let mut fields = Vec::new();
 		match q.kind {
 			QuestionKind::MultipleChoice | QuestionKind::MultipleResponse => {
 				let single = q.kind == QuestionKind::MultipleChoice;
@@ -131,7 +210,7 @@ impl QuestionView {
 					choices.push(b);
 				}
 			}
-			QuestionKind::Open | QuestionKind::Chemistry => {
+			QuestionKind::Open => {
 				let t = gtk::TextView::builder()
 					.wrap_mode(gtk::WrapMode::WordChar)
 					.editable(editable)
@@ -142,14 +221,23 @@ impl QuestionView {
 				answer.append(&t);
 				text = Some(t);
 			}
-			_ => {
-				// ponytail: expression, equation, point and list answers are not built yet; the
-				// question shows read-only until they are (status file `next:`).
-				let l = gtk::Label::new(Some("This question type cannot be answered here yet."));
+			QuestionKind::Chemistry => {
+				let e = chem_entry("", editable);
+				e.add_css_class("question-field");
+				e.update_property(&[gtk::accessible::Property::Label("Answer")]);
+				answer.append(&e);
+				chem = Some(e);
+			}
+			QuestionKind::Other(_) => {
+				let l = gtk::Label::new(Some(
+					"This question is an image or a script of TI's software. It cannot be answered here.",
+				));
 				l.set_xalign(0.0);
+				l.set_wrap(true);
 				l.add_css_class("dim-label");
 				answer.append(&l);
 			}
+			_ => fields = field_boxes(q, editable, &answer),
 		}
 		let shown = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
 		answer.append(&shown);
@@ -163,7 +251,10 @@ impl QuestionView {
 			prompt,
 			choices,
 			text,
+			chem,
+			fields,
 			shown,
+			insets: RefCell::default(),
 			question: q.clone(),
 			tab: tab.downgrade(),
 			pane,
@@ -179,11 +270,13 @@ impl QuestionView {
 					&& !v.quiet.get()
 					&& (b.is_active() || v.question.kind == QuestionKind::MultipleResponse)
 				{
-					v.store_choices();
+					v.store(v.answer());
 				}
 			});
 		}
-		if let Some(t) = &v.text {
+		let boxes = v.fields.iter().map(|f| f.upcast_ref::<gtk::Widget>());
+		let boxes = boxes.chain(v.text.iter().map(|t| t.upcast_ref()));
+		for b in boxes.chain(v.chem.iter().map(|e| e.upcast_ref())) {
 			let focus = gtk::EventControllerFocus::new();
 			let weak = Rc::downgrade(&v.0);
 			focus.connect_leave(move |_| {
@@ -191,13 +284,32 @@ impl QuestionView {
 					QuestionView(v).flush();
 				}
 			});
-			t.add_controller(focus);
+			b.add_controller(focus);
+		}
+		for f in &v.fields {
+			let weak = Rc::downgrade(&v.0);
+			f.connect_activate(move |_| {
+				if let Some(v) = weak.upgrade() {
+					QuestionView(v).flush();
+				}
+			});
 		}
 		v.quiet.set(false);
 		v
 	}
 
-	/// Shows the stored answer.
+	/// Insert ▸ Expression Box and Chem Box: an empty box at the cursor of the open response, with the keyboard.
+	fn add_box(&self, held: &AnswerRun) {
+		let Some(view) = self.text.as_ref().filter(|v| v.is_editable()) else {
+			return;
+		};
+		let b = view.buffer();
+		if let Some(w) = self.insert_box(&mut b.iter_at_mark(&b.get_insert()), held) {
+			w.grab_focus();
+		}
+	}
+
+	/// Shows the stored answer; the boxes of the other questions have theirs from the start.
 	fn fill(&self) {
 		match self.question.answer() {
 			Some(Answer::Choices(ids)) => {
@@ -207,26 +319,98 @@ impl QuestionView {
 				}
 			}
 			Some(Answer::Text(t)) => {
-				if let Some(v) = &self.text {
-					v.buffer().set_text(&t);
+				if let Some(e) = &self.chem {
+					e.set_text(&chem_text(&t));
 				}
-				// As shown: the box's filter makes a stored CR a LF, which is no edit to store.
-				let shown = match self.answer() {
-					Some(Answer::Text(s)) => s,
-					_ => t,
-				};
-				*self.stored.borrow_mut() = shown;
+				if let Some(b) = self.text.as_ref().map(TextViewExt::buffer) {
+					for run in answer_runs(&t) {
+						match run {
+							AnswerRun::Text(t) => b.insert(&mut b.end_iter(), &t),
+							held => _ = self.insert_box(&mut b.end_iter(), &held),
+						}
+					}
+				}
 			}
-			None => {}
+			_ => {}
 		}
+		// As shown: the box's filter makes a stored CR a LF, which is no edit to store.
+		*self.stored.borrow_mut() = self.answer();
+	}
+
+	/// Puts an expression or chem box into the open response at `at`; the box, for the keyboard.
+	fn insert_box(&self, at: &mut gtk::TextIter, held: &AnswerRun) -> Option<gtk::Widget> {
+		let view = self.text.as_ref()?;
+		let anchor = view.buffer().create_child_anchor(at);
+		let (inset, widget, name) = match held {
+			AnswerRun::Text(_) => return None,
+			AnswerRun::Expression(t) => {
+				let e = MathEdit::new();
+				e.set_text(t);
+				e.set_editable(view.is_editable());
+				(
+					Inset::Expression(e.clone()),
+					e.upcast::<gtk::Widget>(),
+					"Expression Box",
+				)
+			}
+			AnswerRun::Chem(t) => {
+				let e = chem_entry(t, view.is_editable());
+				e.set_width_chars(8);
+				(Inset::Chem(e.clone()), e.upcast(), "Chem Box")
+			}
+		};
+		widget.add_css_class("math-box");
+		widget.update_property(&[gtk::accessible::Property::Label(name)]);
+		view.add_child_at_anchor(&widget, &anchor);
+		self.insets.borrow_mut().push((anchor, inset));
+		Some(widget)
+	}
+
+	/// The open response as TI writes it: its words, and its boxes in place.
+	fn open_text(&self, view: &gtk::TextView) -> String {
+		let b = view.buffer();
+		let insets = self.insets.borrow();
+		let mut runs = Vec::new();
+		let mut words = String::new();
+		let mut it = b.start_iter();
+		while !it.is_end() {
+			let anchor = it.child_anchor();
+			let held = anchor
+				.and_then(|a| insets.iter().find(|(x, _)| *x == a))
+				.map(|(_, i)| match i {
+					Inset::Expression(e) => AnswerRun::Expression(e.text()),
+					Inset::Chem(e) => AnswerRun::Chem(e.text().into()),
+				});
+			match held {
+				Some(run) => {
+					runs.push(AnswerRun::Text(std::mem::take(&mut words)));
+					runs.push(run);
+				}
+				None => words.push(it.char()),
+			}
+			it.forward_char();
+		}
+		runs.push(AnswerRun::Text(words));
+		answer_text(&runs)
 	}
 
 	/// The answer the page shows now.
 	pub fn answer(&self) -> Option<Answer> {
-		if let Some(t) = &self.text {
-			let b = t.buffer();
-			let s = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
-			return (!s.is_empty()).then_some(Answer::Text(s));
+		let text = match (&self.text, &self.chem) {
+			(Some(t), _) => Some(self.open_text(t)),
+			(_, Some(e)) => Some(e.text().into()),
+			_ => None,
+		};
+		if let Some(t) = text {
+			return (!t.is_empty()).then_some(Answer::Text(t));
+		}
+		if !self.fields.is_empty() {
+			let typed = self.fields.iter().zip(&self.question.fields);
+			let texts: Vec<String> = typed
+				.filter(|(_, f)| f.role != FieldRole::Start)
+				.map(|(e, _)| e.text())
+				.collect();
+			return texts.iter().any(|t| !t.is_empty()).then_some(Answer::Fields(texts));
 		}
 		let ids: Vec<u32> = self
 			.choices
@@ -238,34 +422,31 @@ impl QuestionView {
 		(!ids.is_empty()).then_some(Answer::Choices(ids))
 	}
 
-	fn store_choices(&self) {
-		let Some(tab) = self.tab.upgrade() else { return };
-		let edit = match self.answer() {
-			Some(a) => QuestionEdit::Answer(a),
-			None => QuestionEdit::Clear,
-		};
-		tab.apply_from(Edit::Question { pane: self.pane, edit }, Some(self.pane));
+	fn store(&self, answer: Option<Answer>) -> bool {
+		let Some(tab) = self.tab.upgrade() else { return false };
+		let edit = answer.map_or(QuestionEdit::Clear, QuestionEdit::Answer);
+		tab.apply_from(Edit::Question { pane: self.pane, edit }, Some(self.pane))
 	}
 
-	/// Stores typed text the document does not have yet.
+	/// Stores typed answers the document does not have yet. A half-typed expression stays on the page, which says so.
 	pub fn flush(&self) {
-		if self.detached.get() || self.text.is_none() {
+		if self.detached.get() || !self.choices.is_empty() {
 			return;
 		}
-		let now = match self.answer() {
-			Some(Answer::Text(t)) => t,
-			_ => String::new(),
-		};
+		let now = self.answer();
 		if *self.stored.borrow() == now {
 			return;
 		}
-		let Some(tab) = self.tab.upgrade() else { return };
-		let edit = if now.is_empty() {
-			QuestionEdit::Clear
-		} else {
-			QuestionEdit::Answer(Answer::Text(now.clone()))
-		};
-		if tab.apply_from(Edit::Question { pane: self.pane, edit }, Some(self.pane)) {
+		let bad = self.fields.iter().map(MathEdit::text).find(|t| {
+			// The list boxes take the elements without their braces.
+			!t.trim().is_empty() && nspire_math::parse(t).is_err() && nspire_math::parse(&format!("{{{t}}}")).is_err()
+		});
+		self.shown.set_visible(bad.is_some());
+		if bad.is_some() {
+			self.shown.set_label("Not saved: an answer is not complete.");
+			return;
+		}
+		if self.store(now.clone()) {
 			*self.stored.borrow_mut() = now;
 		}
 	}
@@ -277,10 +458,19 @@ impl QuestionView {
 
 	/// Gives the keyboard to the answer area.
 	pub fn focus(&self) {
-		match (&self.text, self.choices.first()) {
-			(Some(t), _) => _ = t.grab_focus(),
-			(None, Some(b)) => _ = b.grab_focus(),
-			_ => _ = self.prompt.grab_focus(),
+		let typed = self
+			.fields
+			.iter()
+			.find(|f| f.is_editable())
+			.map(|f| f.upcast_ref::<gtk::Widget>());
+		let other = [
+			self.text.as_ref().map(|t| t.upcast_ref()),
+			self.chem.as_ref().map(|e| e.upcast_ref()),
+			self.choices.first().map(|b| b.upcast_ref()),
+			Some(self.prompt.upcast_ref()),
+		];
+		if let Some(w) = typed.or(other.into_iter().flatten().next()) {
+			w.grab_focus();
 		}
 	}
 
@@ -289,9 +479,28 @@ impl QuestionView {
 		self.question.self_check && self.answer().is_some()
 	}
 
-	/// TI's verdict on the shown answer: `None` without an answer or anything to compare with.
-	pub fn verdict(&self) -> Option<bool> {
-		self.question.check(&self.answer()?)
+	/// TI's verdict on the shown answer: `None` without an answer or anything to compare with, an error when the
+	/// math engine could not tell.
+	pub async fn verdict(&self) -> Result<Option<bool>, String> {
+		let Some(answer) = self.answer() else { return Ok(None) };
+		let q = self.question.clone();
+		let settings = self.tab.upgrade().map(|t| t.doc.borrow().display_settings());
+		let Some(settings) = settings.filter(|_| q.equivalent && matches!(answer, Answer::Fields(_))) else {
+			return Ok(q.check(&answer, &mut |_, _| false));
+		};
+		// An engine of its own: a value the problem gives x would make 5x and x² the same.
+		let cas = CasWorker::spawn(Vec::new());
+		let told = cas.call(move |c| {
+			let mut fault = None;
+			let verdict = q.check(&answer, &mut |a, b| {
+				equivalent(c, a, b, &settings).unwrap_or_else(|e| {
+					fault = Some(e);
+					false
+				})
+			});
+			fault.filter(|_| verdict == Some(false)).map_or(Ok(verdict), Err)
+		});
+		told.await.unwrap_or_else(|| Err("The math engine stopped.".into()))
 	}
 
 	/// Show Correct Answer: marks the right choices, or shows the accepted answer under the box.
@@ -302,8 +511,14 @@ impl QuestionView {
 				b.set_label(Some(&format!("{} \u{2713}", c.text)));
 			}
 		}
-		if let Some(a) = self.question.accepted.first() {
-			self.shown.set_label(&format!("Correct Answer: {a}"));
+		if let Some(a) = self.question.correct_answer() {
+			let suggested = self.question.kind == QuestionKind::Open;
+			let label = if suggested {
+				"Suggested Response:"
+			} else {
+				"Correct Answer:"
+			};
+			self.shown.set_label(&format!("{label} {a}"));
 			self.shown.set_visible(true);
 		}
 	}
@@ -318,13 +533,17 @@ impl QuestionView {
 		let Some(win) = self.tab.upgrade().and_then(|t| t.window()) else {
 			return;
 		};
-		let Some(right) = self.verdict() else {
-			self.show_correct();
-			return;
-		};
 		let v = self.clone();
 		let parent = win.win.clone();
 		glib::spawn_future_local(async move {
+			let right = match v.verdict().await {
+				Ok(Some(right)) => right,
+				Ok(None) => return v.show_correct(),
+				Err(e) => {
+					let text = format!("The answer could not be checked: {e}");
+					return dialogs::error(&parent, &text).await;
+				}
+			};
 			if right {
 				dialogs::ask(&parent, "Check Answer", CORRECT, &["OK"], 0).await;
 			} else if dialogs::ask(
@@ -343,20 +562,63 @@ impl QuestionView {
 	}
 }
 
-/// The Document Tools menu of the active Question page.
-pub fn tools_menu(view: Option<&QuestionView>) -> gio::Menu {
-	let items = if view.is_some_and(QuestionView::can_check) {
-		CHECK_MENU
-	} else {
-		MENU
+/// Whether two expressions are equivalent: their difference is zero, as it stands or multiplied out.
+fn equivalent(c: &mut GiacCas, a: &str, b: &str, settings: &DisplaySettings) -> Result<bool, String> {
+	let (Ok(a), Ok(b)) = (nspire_math::parse(a), nspire_math::parse(b)) else {
+		return Ok(false);
 	};
-	super::editor::calc_menu(items, "question-menu")
+	let difference = MathNode::binary(BinaryOp::Sub, a, b);
+	for entry in [difference.clone(), MathNode::call("expand", vec![difference])] {
+		match c.evaluate(&entry, settings) {
+			Ok(o) if is_zero(&o.value, settings) => return Ok(true),
+			Ok(_) | Err(CasError::Ti(_)) => {}
+			Err(e) => return Err(e.to_string()),
+		}
+	}
+	Ok(false)
+}
+
+fn is_zero(value: &MathNode, settings: &DisplaySettings) -> bool {
+	matches!(
+		nspire_math::eval::evaluate(value, &NoEnvironment, settings),
+		Ok(Value::Number(n)) if n.to_f64().abs() < 1e-9
+	)
+}
+
+/// The Document Tools menu of the active Question page: Check Answer works in a self-check document once there is an
+/// answer, Insert in an open response **[TI]**.
+pub fn tools_menu(view: Option<&QuestionView>) -> gio::Menu {
+	let check = view.is_some_and(QuestionView::can_check);
+	let open = view.is_some_and(|v| v.text.as_ref().is_some_and(gtk::TextView::is_editable));
+	let items = [
+		CLEAR,
+		if check {
+			Sub("Check Answer", &[Insert("Check Answer", "check")])
+		} else {
+			Sub("Check Answer", &[Off("Check Answer")])
+		},
+		if open {
+			Sub(
+				"Insert",
+				&[
+					Insert("Expression Box", "expression-box"),
+					Insert("Chem Box", "chem-box"),
+				],
+			)
+		} else {
+			Sub("Insert", &[Off("Expression Box"), Off("Chem Box")])
+		},
+		Sub("Format", &[Off("Format text...")]),
+	];
+	super::editor::calc_menu(&items, "question-menu")
 }
 
 /// Runs a menu command of the Question page.
 pub fn menu(tab: &DocTab, view: &QuestionView, command: &str) {
 	match command {
 		"check" => view.check_answer(),
+		"expression-box" => view.add_box(&AnswerRun::Expression(String::new())),
+		"chem-box" => view.add_box(&AnswerRun::Chem(String::new())),
 		"clear" => {
 			view.flush();
 			tab.apply(Edit::Question {
@@ -379,7 +641,8 @@ pub fn clear_document(tab: &DocTab) -> bool {
 		doc.problems()
 			.flat_map(|p| p.pages().collect::<Vec<_>>())
 			.flat_map(|pg| pg.panes().collect::<Vec<_>>())
-			.filter(|p| matches!(p.app(), Ok(App::Question(q)) if q.response.is_some()))
+			// The empty boxes of a question are a response too.
+			.filter(|p| matches!(p.app(), Ok(App::Question(q)) if q.response.is_some() && (q.fields.is_empty() || q.answer().is_some())))
 			.map(|p| Edit::Question {
 				pane: p.id(),
 				edit: QuestionEdit::Clear,

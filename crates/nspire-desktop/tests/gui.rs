@@ -28,6 +28,7 @@ mod print;
 mod program;
 mod pyeditor;
 mod qa;
+mod question;
 mod session;
 mod sheet;
 mod slider;
@@ -4333,6 +4334,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			files::TESTS,
 			geometry::TESTS,
 			dataquest::TESTS,
+			question::TESTS,
 			datastats::plots::TESTS,
 			hostile::TESTS,
 			kept::TESTS,

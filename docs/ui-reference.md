@@ -2986,13 +2986,30 @@ question to the answer area, Down moves between choices, Enter selects one.
 The context menu holds Check Answer and Clear Answer in Question. The Check Answer submenu shows in exam
 documents too. Its item works only in a self-check document once an answer is selected (TI's help text).
 
+**Question types [TI].** Each type has its own answer area:
+
+| Type               | Answer area                                                                          |
+|--------------------|--------------------------------------------------------------------------------------|
+| Expression, number | `Enter expression:`; with work, `Starting expression:`, `Steps:` and `Final answer:` |
+| Equation           | one box for each answer behind `y=` or `f(x)=` (at most 5), with work the same three |
+| Coordinate points  | `(` box `,` box `)` for each point                                                   |
+| Lists              | one box for each list, behind its name                                               |
+| Chemistry          | one line; digits after a symbol become subscripts                                    |
+| Open response      | text; Insert puts an expression box or a chem box at the caret                       |
+
+The saved answer names its parts: `expression(x^2)`, `equation(y=2*x)`, `point(1,2)`, `list({1,2},"list1")`,
+`chemistry("H₂O")`. In an open response, a box is `\0el {x^2}` or `\chem {H₂O}` inside `text("…")`.
+
 **Check Answer [TI].** A right answer gives `Your current answer is correct.` with OK. A wrong one gives
 `Your current answer is incorrect.` with Show Correct Answer and Try Again. Show Correct Answer marks the
-right choices with a check mark; an open response shows its suggested answer at the bottom of the page. The
-marks stay until the document is opened again.
+right choices with a check mark; other types show the correct answer at the bottom of the page. The marks stay
+until the document is opened again. A number is right within the tolerance of the question. An expression or an
+equation is compared as text, without spaces, case and extra parentheses. If the question accepts equivalent
+answers, the math engine compares the two instead.
 
-**This app.** Multiple choice, multiple response, open response and chemistry answers are stored as TI stores
-them. Expression, equation, points and lists questions show their text and are not answered yet. Authoring
+**This app.** Every type is answered in boxes and stored as TI stores it. Points of a question with a graph
+are typed as numbers; the graph to drop them on is not drawn. An image question is a script inside TI's
+software and shows its text only. Format text... is grey: TI's saved response holds no formatting. Authoring
 (Teacher Software) is left out.
 
 ### 12.26 Vernier DataQuest (recorded data)
