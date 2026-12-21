@@ -14,6 +14,7 @@ use crate::{Ctx, check, focus_main};
 pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_window", editor_datastats_window),
 	("editor_datastats_residual_plot", editor_datastats_residual_plot),
+	("editor_datastats_histogram", editor_datastats_histogram),
 ];
 
 const PAGE: PaneId = PaneId {
@@ -92,10 +93,15 @@ impl<'c> Page<'c> {
 	fn answer(&self, title: &str, values: &[(&str, &str)]) -> Result<(), String> {
 		let (dlg, _) = self.c.h.dialog(title, 10)?;
 		for (name, value) in values {
-			crate::find_named(dlg.upcast_ref(), name)
-				.and_then(|w| w.downcast::<gtk::Entry>().ok())
-				.ok_or_else(|| format!("no {name}"))?
-				.set_text(value);
+			let w = crate::find_named(dlg.upcast_ref(), name).ok_or_else(|| format!("no {name}"))?;
+			if let Some(e) = w.downcast_ref::<gtk::Entry>() {
+				e.set_text(value);
+				continue;
+			}
+			let list = w.downcast::<gtk::DropDown>().map_err(|_| format!("{name}: no value"))?;
+			let names = list.model().and_downcast::<gtk::StringList>().ok_or("names")?;
+			let at = (0..names.n_items()).find(|&i| names.string(i).is_some_and(|s| s == *value));
+			list.set_selected(at.ok_or_else(|| format!("no {value}"))?);
 		}
 		crate::common::find_button(dlg.upcast_ref(), "OK")
 			.ok_or("OK")?
@@ -274,5 +280,73 @@ pub fn editor_datastats_window(c: &Ctx) -> Result<(), String> {
 	})?;
 	p.answer("Window Settings", &[("xmax", "14"), ("ymax", "6")])?;
 	c.wait("new window", || p.window() == [Some([0.5, 14.0]), Some([0.0, 6.0])])?;
+	p.close()
+}
+
+/// Histogram Properties, Show Normal PDF and the box plot's whiskers, on the data of TI's pages.
+pub fn editor_datastats_histogram(c: &Ctx) -> Result<(), String> {
+	let lists = [
+		("a1", "{1,2,2,3,3,3,4,5,10}"),
+		("bb", "{0,2,3,6,12}"),
+		("down", "{0,6,3,12}"),
+	];
+	let p = Page::new(c, &lists, Some("a1"), None)?;
+	p.has_item("Extend Box Plot Whiskers")?;
+	p.menu("histogram")?;
+	c.wait("histogram", || p.window() == [Some([0.5, 12.5]), Some([0.0, 3.45])])?;
+	let top = |want: f64| p.window()[1].is_some_and(|y| (y[1] - want).abs() < 1e-3);
+	p.menu("normal-pdf")?;
+	c.wait("normal PDF", || p.plot().normal_pdf.is_some())?;
+	p.has_item("Hide Normal PDF")?;
+	c.h.shot("datastats-normal-pdf.png")?;
+	p.menu("scale-1")?;
+	c.wait("percent", || top(38.3333))?;
+	let label = || p.plot().normal_pdf.unwrap_or_default();
+	check(label() == "100*normPdf(x,3.66667,2.64575)", label)?;
+	c.h.shot("datastats-percent.png")?;
+	p.menu("scale-2")?;
+	c.wait("density", || top(0.383333))?;
+	check(label() == "normPdf(x,3.66667,2.64575)", label)?;
+	// One undo step takes the scale and the curve's label back.
+	c.w.activate("undo");
+	c.wait("undo", || top(38.3333) && label().starts_with("100*"))?;
+	p.menu("scale-0")?;
+	c.wait("frequency", || top(3.45))?;
+	// The boundaries take the curve off and leave the window; Zoom - Data then fits it.
+	p.menu("bin-list")?;
+	p.answer("Variable Bin Width Settings", &[("list of bin boundaries", "bb")])?;
+	c.wait("boundaries", || p.plot().bin_list.as_deref() == Some("bb"))?;
+	check(p.plot().normal_pdf.is_none() && top(3.45), || {
+		format!("{:?}", p.window())
+	})?;
+	p.menu("zoom-data")?;
+	c.wait("all bars", || p.window() == [Some([-0.5, 13.5]), Some([0.0, 5.75])])
+		.map_err(|e| format!("{e}: {:?}", p.window()))?;
+	check(p.plot().bin_list.is_some(), || {
+		"Zoom - Data took the boundaries off".into()
+	})?;
+	c.h.shot("datastats-variable-bins.png")?;
+	p.menu("bin-list")?;
+	p.answer("Variable Bin Width Settings", &[("list of bin boundaries", "down")])?;
+	c.wait("descending", || p.plot().bin_list.as_deref() == Some("down"))?;
+	c.h.shot("datastats-bins-message.png")?;
+	p.menu("bin-equal")?;
+	p.answer("Equal Bin Width Settings", &[("width", "2")])?;
+	c.wait("equal bins", || p.plot().bin_list.is_none())?;
+	p.menu("box-plot")?;
+	c.wait("box plot", || p.view().is_ok_and(|v| v.dots().len() == 1))?;
+	p.menu("whiskers")?;
+	c.wait("whiskers to the ends", || p.view().is_ok_and(|v| v.dots().is_empty()))?;
+	p.has_item("Show Box Plot Outliers")?;
+	c.w.activate("undo");
+	c.wait("outlier again", || p.view().is_ok_and(|v| v.dots().len() == 1))?;
+	p.close()?;
+	// Equal values have no deviation.
+	let p = Page::new(c, &[("k", "{3,3,3}")], Some("k"), None)?;
+	p.menu("histogram")?;
+	c.wait("one bar", || p.plot().bins.is_some())?;
+	p.menu("normal-pdf")?;
+	let said = c.h.answer("Error", "OK")?;
+	check(said.contains("cannot be computed"), || said.clone())?;
 	p.close()
 }

@@ -1,0 +1,106 @@
+//! Plot Properties of a histogram and a box plot, and the normal curve.
+
+use nspire_doc::apps::{DataStatsEdit, HistogramScale, Plot, PlotKind};
+
+use super::super::dialogs;
+use super::dialog::{Field, ask};
+use super::{DataStatsView, model};
+
+impl DataStatsView {
+	/// The page's plot when it is a histogram, with its values.
+	fn histogram(&self) -> Option<(Plot, Vec<f64>)> {
+		let s = self.state.borrow();
+		let page = s.page.as_ref().filter(|p| p.kind() == Some(PlotKind::Histogram))?;
+		Some((
+			page.plots.first()?.clone(),
+			model::values(&s.columns, page.x.as_deref()?),
+		))
+	}
+
+	/// Histogram Scale ▸ Frequency, Percent, Density: the axis runs to the highest bar again, and the normal curve
+	/// follows.
+	pub(super) fn set_scale(&self, scale: HistogramScale) {
+		let Some((plot, values)) = self.histogram().filter(|(p, _)| p.scale != scale) else {
+			return;
+		};
+		let spec = {
+			let s = self.state.borrow();
+			s.page.clone().and_then(|mut page| {
+				page.plots.first_mut()?.scale = scale;
+				model::page_spec(&s.columns, &page)
+			})
+		};
+		let Some([_, top]) = spec.and_then(|s| s.y_range) else {
+			return;
+		};
+		let mut edits = vec![DataStatsEdit::Scale(scale, top)];
+		if let (Some(_), Some([width, ..])) = (&plot.normal_pdf, plot.bins) {
+			let pdf = model::histogram::normal(&values, width, scale).map(|(pdf, _)| pdf);
+			edits.push(DataStatsEdit::NormalPdf(pdf));
+		}
+		self.step("Histogram Scale", edits);
+	}
+
+	/// Bin Settings ▸ Variable Bin Width: TI's dialog (strings 158 and 223) names the list of boundaries. The window
+	/// stays (run 9).
+	pub(super) fn bin_list(&self) {
+		let (Some(parent), Some((plot, _))) = (self.dialog_parent(), self.histogram()) else {
+			return;
+		};
+		let lists: Vec<String> = self.state.borrow().columns.iter().map(|c| c.name.clone()).collect();
+		let now = plot.bin_list.unwrap_or_default();
+		let rows = vec![Field::Choice("List of Bin Boundaries:", lists, now)];
+		let view = self.clone();
+		ask(&parent, "Variable Bin Width Settings", rows, move |v| {
+			let list = v.into_iter().next().unwrap_or_default();
+			// A list that does not fit is taken: the plot then says why.
+			let first = model::values(&view.state.borrow().columns, &list)
+				.first()
+				.copied()
+				.unwrap_or(0.0);
+			view.step("Bin Settings", vec![DataStatsEdit::BinList(list, first)]);
+			Ok(())
+		});
+	}
+
+	/// Extend Box Plot Whiskers, or Show Box Plot Outliers.
+	pub(super) fn whiskers(&self) {
+		let extended = {
+			let s = self.state.borrow();
+			let page = s.page.as_ref().filter(|p| p.kind() == Some(PlotKind::Box));
+			page.and_then(|p| p.plots.first()).map(|p| p.extended)
+		};
+		if let Some(extended) = extended {
+			let label = if extended {
+				"Show Box Plot Outliers"
+			} else {
+				"Extend Box Plot Whiskers"
+			};
+			self.step(label, vec![DataStatsEdit::ExtendWhiskers(!extended)]);
+		}
+	}
+
+	/// Analyze ▸ Show Normal PDF, or Hide Normal PDF. The new curve is selected, as TI's.
+	pub(super) fn normal_pdf(&self) {
+		let Some((plot, values)) = self.histogram() else {
+			return;
+		};
+		if plot.normal_pdf.is_some() {
+			self.step("Hide Normal PDF", vec![DataStatsEdit::NormalPdf(None)]);
+			return;
+		}
+		let width = plot.bins.map_or(1.0, |b| b[0]);
+		match model::histogram::normal(&values, width, plot.scale) {
+			Some((pdf, _)) => {
+				if self.step("Show Normal PDF", vec![DataStatsEdit::NormalPdf(Some(pdf))]) {
+					self.select(Some(model::Selected::NormalPdf));
+				}
+			}
+			None => {
+				if let Some(w) = self.dialog_parent() {
+					dialogs::show_error(&w, "Normal PDF cannot be computed".into());
+				}
+			}
+		}
+	}
+}

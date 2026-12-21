@@ -28,14 +28,25 @@ pub const MENU: &[Item] = &[
 			Sub(
 				"Histogram Properties",
 				&[
-					Sub("Histogram Scale", &[Off("Frequency"), Off("Percent"), Off("Density")]),
+					// `scale-N` is the N-th of nspire_doc's `HistogramScale::ALL`.
+					Sub(
+						"Histogram Scale",
+						&[
+							Insert("Frequency", "scale-0"),
+							Insert("Percent", "scale-1"),
+							Insert("Density", "scale-2"),
+						],
+					),
 					Sub(
 						"Bin Settings",
-						&[Insert("Equal Bin Width", "bin-equal"), Off("Variable Bin Width")],
+						&[
+							Insert("Equal Bin Width", "bin-equal"),
+							Insert("Variable Bin Width", "bin-list"),
+						],
 					),
 				],
 			),
-			Off("Extend Box Plot Whiskers"),
+			Insert("Extend Box Plot Whiskers", "whiskers"),
 			Insert("Show All Labels", "all-labels"),
 			Separator,
 			Insert("Add X Variable", "add-x"),
@@ -103,7 +114,7 @@ pub const MENU: &[Item] = &[
 			),
 			Separator,
 			Insert("Plot Value", "plot-value"),
-			Off("Show Normal PDF"),
+			Insert("Show Normal PDF", "normal-pdf"),
 			Insert("Graph Trace", "graph-trace"),
 		],
 	),

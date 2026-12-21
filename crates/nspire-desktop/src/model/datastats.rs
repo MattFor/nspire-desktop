@@ -1,11 +1,13 @@
 //! Data & Statistics without widgets: the problem's lists as the page plots them.
 
+pub mod histogram;
+
 use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, Movable, PlotKind, PlotSpec, Plotted, Regression,
-	ResidualTarget, StatCurve, squares_text,
+	AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, PlotKind, PlotSpec, Plotted,
+	Regression, ResidualTarget, StatCurve, squares_text,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
@@ -148,8 +150,6 @@ const BAND_X: f64 = 42.0;
 const BAND_CATEGORIES: f64 = 41.0;
 /// The vertical band beside rows of categories.
 const BAND_SPLIT: f64 = 41.0;
-/// The vertical band beside the value labels of a scatter plot (TI's 48 for two-digit labels).
-const BAND_SCATTER: f64 = 48.0;
 /// The vertical band beside a residual plot, whose labels have a decimal.
 const BAND_RESIDUAL: f64 = 52.0;
 /// The share of the height above the horizontal band of a scatter plot over its residual plot (TI's 101 of 170 px).
@@ -226,6 +226,8 @@ pub enum Selected {
 	Fit(Regression),
 	/// A plotted value or function, by its variable's name.
 	Plotted(String),
+	/// The normal curve of a histogram.
+	NormalPdf,
 }
 
 /// A plotted value or function as the page draws it, worked out for the problem's variables now.
@@ -391,7 +393,7 @@ pub fn residual_plot(s: &mut Scene, points: &[(f64, f64)], width: f64, height: f
 	let Some((rlo, rhi)) = data_range(points.iter().map(|p| p.1)).filter(|_| height > top) else {
 		return;
 	};
-	vertical_axis(s, [rlo, rhi], left, width, [top, height], unit, false);
+	vertical_axis(s, [rlo, rhi], left, width, [top, height], unit, None);
 	// A label the page's foot would cut is left out (run 7: no −3.0).
 	s.y_texts.retain(|t| t.2 <= height - 6.0 * unit);
 	let py = |v: f64| height - (v - rlo) / (rhi - rlo) * (height - top);
@@ -790,19 +792,6 @@ pub fn equal_bins(values: &[f64], width: f64, alignment: f64) -> Option<[f64; 3]
 	edge.is_finite().then_some([width, edge, alignment])
 }
 
-/// A histogram's window for `bins` over `values` (0x180bff780 **[TI]**): half a width before the multiple of the width
-/// at or below the first edge, and a width and a half past the one at or below the end of the last bin with data; counts
-/// from 0 to 1.15 times the highest bin.
-pub fn histogram_window(values: &[f64], [width, edge, _]: [f64; 3]) -> ([f64; 2], [f64; 2]) {
-	let n = counts(values, width, edge);
-	let highest = n.iter().copied().max().unwrap_or(0).max(1);
-	let end = edge + n.len() as f64 * width;
-	(
-		[(whole(edge / width) - 0.5) * width, (whole(end / width) + 1.5) * width],
-		[0.0, highest as f64 * 1.15],
-	)
-}
-
 /// `v` rounded down; a hair under a whole number, which rounding leaves, reads as that number.
 fn whole(v: f64) -> f64 {
 	(v + 1e-9).floor()
@@ -898,7 +887,7 @@ pub fn spec(columns: &[Column], x: Option<&str>, y: Option<&str>, kind: PlotKind
 	match s.kind {
 		PlotKind::Histogram if y.is_none() => {
 			let b = bins(&values)?;
-			let (xr, yr) = histogram_window(&values, b);
+			let (xr, yr) = histogram::window(&histogram::equal(&values, b), HistogramScale::Frequency)?;
 			s.x_range = Some(xr);
 			s.y_range = Some(yr);
 			s.bins = Some(b);
@@ -1086,12 +1075,14 @@ pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
 	let mut s = spec(columns, x.map(|c| c.name.as_str()), y.map(|c| c.name.as_str()), kind)?;
 	// TI picks bins once (when the plot has none) and keeps their width and alignment; the first edge and the
 	// window follow the data.
-	let stored = page.plots.first().and_then(|p| p.bins);
-	if let (Some([width, _, alignment]), Some(x), PlotKind::Histogram) = (stored, x, s.kind) {
-		let values: Vec<f64> = x.numbers().collect();
-		if let Some(b) = equal_bins(&values, width, alignment) {
-			let (xr, yr) = histogram_window(&values, b);
-			(s.bins, s.x_range, s.y_range) = (Some(b), Some(xr), Some(yr));
+	if let (Some(x), PlotKind::Histogram) = (x, s.kind) {
+		if let Some([width, _, alignment]) = page.plots.first().and_then(|p| p.bins) {
+			s.bins = equal_bins(&x.numbers().collect::<Vec<_>>(), width, alignment).or(s.bins);
+		}
+		// Boundaries that do not fit the data leave the window of TI's own bins.
+		let bars = histogram::of_page(columns, page, x).unwrap_or_default();
+		if let Some((xr, yr)) = histogram::window(&bars, page.scale()) {
+			(s.x_range, s.y_range) = (Some(xr), Some(yr));
 		}
 	}
 	Some(s)
@@ -1100,7 +1091,9 @@ pub fn page_spec(columns: &[Column], page: &DataStats) -> Option<PlotSpec> {
 /// The edit that shows all data of the page (Window / Zoom ▸ Zoom - Data).
 pub fn zoom_data(columns: &[Column], page: &DataStats) -> Option<DataStatsEdit> {
 	let s = page_spec(columns, page)?;
-	match (s.bins, s.x_range, s.y_range) {
+	// Setting equal bins would take a list of boundaries off.
+	let listed = page.plots.first().is_some_and(|p| p.bin_list.is_some());
+	match (s.bins.filter(|_| !listed), s.x_range, s.y_range) {
 		(Some(bins), Some(x_range), Some(y_range)) => Some(DataStatsEdit::Bins { bins, x_range, y_range }),
 		(_, None, None) => None,
 		(_, x, y) => Some(DataStatsEdit::Window([x, y])),
@@ -1208,21 +1201,34 @@ pub fn layout(
 	let kind = spec.as_ref().map(|s| s.kind);
 	let residual = kind.is_some_and(PlotKind::two_lists)
 		&& page.and_then(|p| p.plots.first()).is_some_and(|p| p.residual.is_some());
-	let band = match kind {
-		Some(PlotKind::Histogram | PlotKind::BarChart) => 40.0,
-		Some(PlotKind::NormalProbability) => 61.0,
-		Some(PlotKind::Scatter | PlotKind::XyLine) if residual => BAND_RESIDUAL,
-		Some(PlotKind::Scatter | PlotKind::XyLine) => BAND_SCATTER,
-		_ if split.is_some() => BAND_SPLIT,
-		_ => BAND,
-	};
-	let left = band * unit;
 	let foot = match (x, kind) {
 		(None, _) | (_, Some(PlotKind::PieChart)) => BAND,
 		(_, Some(k)) if k.chart() => BAND_CATEGORIES,
 		_ => BAND_X,
 	};
 	let bottom = height - foot * unit;
+	// What a vertical axis of cases counts.
+	let scale = match kind {
+		Some(PlotKind::Histogram) => Some(page.map(DataStats::scale).unwrap_or_default()),
+		Some(PlotKind::BarChart) => Some(HistogramScale::Frequency),
+		_ => None,
+	};
+	let band = match kind {
+		Some(PlotKind::Scatter | PlotKind::XyLine) if residual => BAND_RESIDUAL,
+		Some(
+			PlotKind::Histogram
+			| PlotKind::BarChart
+			| PlotKind::NormalProbability
+			| PlotKind::Scatter
+			| PlotKind::XyLine,
+		) => spec
+			.as_ref()
+			.and_then(|s| s.y_range)
+			.map_or(BAND, |range| label_band(range, bottom / unit, scale)),
+		_ if split.is_some() => BAND_SPLIT,
+		_ => BAND,
+	};
+	let left = band * unit;
 	// The residual plot takes the page's foot, under the horizontal axis.
 	let bottom = if residual {
 		(bottom * RESIDUAL_SPLIT).round()
@@ -1270,19 +1276,11 @@ pub fn layout(
 	let py = |v: f64| bottom - (v - vlo) / (vhi - vlo) * bottom;
 	if matches!(spec.kind, PlotKind::Histogram | PlotKind::NormalProbability) || two {
 		match spec.kind {
-			PlotKind::Histogram => s.y_caption = Some("Frequency".into()),
+			PlotKind::Histogram => s.y_caption = scale.map(|s| s.name().into()),
 			PlotKind::NormalProbability => s.y_caption = Some("Expected z".into()),
 			_ => {}
 		}
-		vertical_axis(
-			&mut s,
-			[vlo, vhi],
-			left,
-			width,
-			[0.0, bottom],
-			unit,
-			spec.kind == PlotKind::Histogram,
-		);
+		vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, scale);
 	}
 	s.frame = Some([lo, hi, vlo, vhi, left, width, bottom]);
 	let values: Vec<f64> = x.numbers().collect();
@@ -1368,7 +1366,7 @@ pub fn layout(
 			let labelled = match selected {
 				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == *f).map(Ok),
 				Some(Selected::Line(n)) => lines.iter().find(|l| nspire_doc::sym::same_name(&l.name, n)).map(Err),
-				Some(Selected::Plotted(_)) => None,
+				Some(Selected::Plotted(_) | Selected::NormalPdf) => None,
 				None => fits.last().map(Ok).or_else(|| lines.last().map(Err)),
 			};
 			let right = width - 2.0 * unit;
@@ -1402,14 +1400,46 @@ pub fn layout(
 			return s;
 		}
 		PlotKind::Histogram => {
-			let Some([w, edge, _]) = spec.bins else {
+			let (Some(page), Some(scale)) = (page, scale) else {
 				return s;
 			};
-			for (b, &n) in counts(&values, w, edge).iter().enumerate() {
-				if n > 0 {
-					let (x0, x1) = (px(edge + b as f64 * w), px(edge + (b + 1) as f64 * w));
-					s.rects
-						.push((x0, py(n as f64), x1 - x0, bottom - py(n as f64), CATEGORY_COLOURS[0]));
+			let bars = match histogram::of_page(columns, page, x) {
+				Ok(bars) => bars,
+				// TI writes the reason in the plot's place.
+				Err(why) => {
+					s.anchored
+						.push((why.into(), (left + width) / 2.0, bottom / 2.0, 0.5, 0.5));
+					return s;
+				}
+			};
+			let total = histogram::total(&bars);
+			for b in bars.iter().filter(|b| b.cases > 0) {
+				let (x0, x1) = (px(b.lo), px(b.hi));
+				let top = py(histogram::height(scale, b, total));
+				s.rects.push((x0, top, x1 - x0, bottom - top, CATEGORY_COLOURS[0]));
+			}
+			let plot = page.plots.first();
+			let curve = plot
+				.filter(|p| p.normal_pdf.is_some())
+				.and_then(|p| histogram::normal(&values, p.bins?[0], scale));
+			if let Some((pdf, factor)) = curve {
+				let at = |v: f64| {
+					let z = (v - pdf.mean) / pdf.sd;
+					factor * (-0.5 * z * z).exp() / (pdf.sd * std::f64::consts::TAU.sqrt())
+				};
+				let steps = ((width - left) as usize).clamp(2, 4000);
+				let points: Vec<(f64, f64)> = (0..=steps)
+					.map(|i| lo + (hi - lo) * i as f64 / steps as f64)
+					.map(|v| (px(v), py(at(v))))
+					.collect();
+				let pieces = points.windows(2).map(|w| (w[0].0, w[0].1, w[1].0, w[1].1));
+				if selected == Some(&Selected::NormalPdf) {
+					s.fits.extend(pieces);
+					// TI's text box: 125 to 146, up to the page's right edge.
+					let right = width - 2.0 * unit;
+					s.anchored.push((shown(&pdf.label()), right, 135.5 * unit, 1.0, 0.5));
+				} else {
+					s.lines.extend(pieces);
 				}
 			}
 			return s;
@@ -1471,7 +1501,9 @@ pub fn layout(
 		}
 	};
 	if spec.kind == PlotKind::Box {
-		// A modified box plot: whiskers to the last values within 1.5 IQR of the box, the rest as dots.
+		// A modified box plot: whiskers to the last values within 1.5 IQR of the box, the rest as dots; extended ones
+		// reach every value.
+		let extended = page.and_then(|p| p.plots.first()).is_some_and(|p| p.extended);
 		let mut rows: Vec<Vec<(f64, f64)>> = vec![Vec::new(); names.len().max(1)];
 		for c in &cases {
 			rows[c.0].push((c.1, 1.0));
@@ -1481,7 +1513,7 @@ pub fn layout(
 				continue;
 			}
 			let (_, q1, med, q3, _) = stats::quartiles(v);
-			let fence = 1.5 * (q3 - q1);
+			let fence = if extended { f64::INFINITY } else { 1.5 * (q3 - q1) };
 			let inside: Vec<f64> = v
 				.iter()
 				.map(|p| p.0)
@@ -1542,8 +1574,39 @@ fn horizontal_axis(s: &mut Scene, [lo, hi]: [f64; 2], left: f64, width: f64, bot
 	}
 }
 
-/// The vertical axis from `lo` at `bottom` to `hi` at `top`: its line, TI's marks, grid lines and labels (`counts`:
-/// whole numbers).
+/// The marks of a vertical axis `length` handheld pixels long: whole numbers for `scale`'s cases, `%` for its percent.
+fn vertical_marks([lo, hi]: [f64; 2], length: f64, scale: Option<HistogramScale>) -> Vec<(f64, String)> {
+	let mut out = marks(lo, hi, length, false, scale == Some(HistogramScale::Frequency));
+	if scale == Some(HistogramScale::Percent) {
+		for (_, text) in out.iter_mut().filter(|m| !m.1.is_empty()) {
+			text.push('%');
+		}
+	}
+	out
+}
+
+/// TI's band beside a vertical axis: 32 handheld pixels and its widest label.
+fn label_band(range: [f64; 2], length: f64, scale: Option<HistogramScale>) -> f64 {
+	let width = |text: &str| {
+		text.chars()
+			.map(|c| match c {
+				'.' => POINT,
+				'%' => 13.0,
+				'\u{2212}' => 9.0,
+				_ => DIGIT,
+			})
+			.sum::<f64>()
+	};
+	// Labels that would push the plot off the page are cut.
+	let widest = vertical_marks(range, length, scale)
+		.iter()
+		.map(|m| width(&m.1))
+		.fold(DIGIT, f64::max);
+	32.0 + widest.min(80.0)
+}
+
+/// The vertical axis from `lo` at `bottom` to `hi` at `top`: its line, TI's marks, grid lines and labels (`scale`:
+/// what an axis of cases counts).
 fn vertical_axis(
 	s: &mut Scene,
 	[lo, hi]: [f64; 2],
@@ -1551,10 +1614,10 @@ fn vertical_axis(
 	width: f64,
 	[top, bottom]: [f64; 2],
 	unit: f64,
-	counts: bool,
+	scale: Option<HistogramScale>,
 ) {
 	s.axes.push((left - 0.5, top, left - 0.5, bottom));
-	for (t, text) in marks(lo, hi, (bottom - top) / unit, false, counts) {
+	for (t, text) in vertical_marks([lo, hi], (bottom - top) / unit, scale) {
 		let y = (bottom - (t - lo) / (hi - lo) * (bottom - top)).round() + 0.5;
 		let long = !text.is_empty();
 		if long {
@@ -1710,7 +1773,7 @@ pub fn curve_layout(c: &Curve, width: f64, height: f64) -> Scene {
 		return s;
 	}
 	horizontal_axis(&mut s, [lo, hi], left, width, bottom, unit);
-	vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, false);
+	vertical_axis(&mut s, [vlo, vhi], left, width, [0.0, bottom], unit, None);
 	let px = |x: f64| left + (x - lo) / (hi - lo) * (width - left);
 	let py = |y: f64| (bottom - (y - vlo) / (vhi - vlo) * bottom).clamp(0.0, bottom);
 	let at = |x: f64| {
@@ -1819,7 +1882,8 @@ fn chart(mut s: Scene, x: &Column, spec: &PlotSpec, left: f64, bottom: f64, widt
 			return s;
 		};
 		s.y_caption = Some("Frequency".into());
-		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, true);
+		let scale = Some(HistogramScale::Frequency);
+		vertical_axis(&mut s, [lo, hi], left, width, [0.0, bottom], unit, scale);
 		s.frame = Some([0.0, 1.0, lo, hi, left, width, bottom]);
 		// 0.8 of the slot, at most 200 handheld px, fits TI's bars for 7 categories and for 1.
 		let w = (0.8 * slot).min(200.0 * unit);

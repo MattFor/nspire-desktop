@@ -8,6 +8,8 @@ use super::super::dialogs;
 pub enum Field {
 	/// A typed value.
 	Text(&'static str, String),
+	/// One of some names, and the one chosen now.
+	Choice(&'static str, Vec<String>, String),
 }
 
 /// Shows TI's dialog of `rows`, their labels left of their values. OK hands the values to `accept`; an error it
@@ -42,6 +44,12 @@ pub fn ask(
 					let e = gtk::Entry::builder().text(text).activates_default(true).build();
 					place(label, e.upcast_ref());
 					Box::new(move || e.text().into()) as Box<dyn Fn() -> String>
+				}
+				Field::Choice(label, names, now) => {
+					let list = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
+					list.set_selected(names.iter().position(|n| *n == now).unwrap_or(0) as u32);
+					place(label, list.upcast_ref());
+					Box::new(move || names.get(list.selected() as usize).cloned().unwrap_or_default())
 				}
 			}
 		})

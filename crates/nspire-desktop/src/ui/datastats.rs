@@ -8,13 +8,14 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{
-	App, CATEGORY_COLOURS, DataStats, DataStatsEdit, Movable, NewApp, PlotKind, PlotSpec, Regression, ResidualTarget,
-	StatCurve,
+	App, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, NewApp, PlotKind, PlotSpec, Regression,
+	ResidualTarget, StatCurve,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
 use nspire_math::format::DisplaySettings;
 
+mod bars;
 mod dialog;
 mod window;
 
@@ -134,6 +135,9 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 		.as_ref()
 		.and_then(|p| p.plots.first())
 		.is_some_and(|p| p.all_labels);
+	let first = page.as_ref().and_then(|p| p.plots.first());
+	let curved = first.is_some_and(|p| p.normal_pdf.is_some());
+	let extended = first.is_some_and(|p| p.extended);
 	let residual = page
 		.as_ref()
 		.and_then(|p| p.plots.first())
@@ -169,6 +173,7 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			),
 			None => ("Remove".to_owned(), false),
 		},
+		Some(model::Selected::NormalPdf) if curved => ("Hide Normal PDF".to_owned(), true),
 		_ => ("Remove".to_owned(), false),
 	};
 	// TI's labels follow the page: strings 33, 38 and the Hide of each fit shown (95 to 117).
@@ -179,13 +184,28 @@ pub fn tools_menu(view: Option<&DataStatsView>) -> gio::Menu {
 			.find(|l| nspire_doc::sym::same_name(&l.name, &n))
 			.map(|l| l.squares.is_some()),
 		Some(model::Selected::Fit(f)) => fits.contains(&f).then(|| squared.contains(&f)),
-		Some(model::Selected::Plotted(_)) | None => None,
+		Some(model::Selected::Plotted(_) | model::Selected::NormalPdf) | None => None,
 	};
 	patch(&menu, &|command, label| match command {
 		"remove" => Some(remove.clone()),
 		"plot-value" => Some(("Plot Value".to_owned(), numeric)),
 		"plot-function" => Some(("Plot Function".to_owned(), scaled)),
-		"bin-equal" => Some(("Equal Bin Width".to_owned(), kind == Some(PlotKind::Histogram))),
+		"bin-equal" | "bin-list" | "scale-0" | "scale-1" | "scale-2" => {
+			Some((label.to_owned(), kind == Some(PlotKind::Histogram)))
+		}
+		"normal-pdf" => Some((
+			if curved { "Hide Normal PDF" } else { "Show Normal PDF" }.to_owned(),
+			kind == Some(PlotKind::Histogram),
+		)),
+		"whiskers" => Some((
+			if extended {
+				"Show Box Plot Outliers"
+			} else {
+				"Extend Box Plot Whiskers"
+			}
+			.to_owned(),
+			kind == Some(PlotKind::Box),
+		)),
 		// Strings 214 and 215.
 		"all-labels" => Some((
 			if labelled { "Hide All Labels" } else { "Show All Labels" }.to_owned(),
@@ -667,6 +687,7 @@ impl DataStatsView {
 				Some(model::Selected::Plotted(n)) => {
 					plot.is_some_and(|p| p.plotted.iter().any(|q| nspire_doc::sym::same_name(&q.name, n)))
 				}
+				Some(model::Selected::NormalPdf) => plot.is_some_and(|p| p.normal_pdf.is_some()),
 				None => true,
 			};
 			if !kept {
@@ -1150,6 +1171,12 @@ impl DataStatsView {
 			"plot-value" => return self.open_entry(false),
 			"plot-function" => return self.open_entry(true),
 			"bin-equal" => return self.bin_settings(),
+			"bin-list" => return self.bin_list(),
+			"scale-0" => return self.set_scale(HistogramScale::Frequency),
+			"scale-1" => return self.set_scale(HistogramScale::Percent),
+			"scale-2" => return self.set_scale(HistogramScale::Density),
+			"whiskers" => return self.whiskers(),
+			"normal-pdf" => return self.normal_pdf(),
 			"graph-trace" => return self.start_trace(),
 			"all-labels" => return self.all_labels(),
 			"remove" => return self.remove(),
@@ -1354,7 +1381,7 @@ impl DataStatsView {
 					let edit = DataStatsEdit::FitSquares { fit, sum };
 					(selected, shown, vec![Edit::DataStats { pane, edit }])
 				}
-				model::Selected::Plotted(_) => return,
+				model::Selected::Plotted(_) | model::Selected::NormalPdf => return,
 			}
 		};
 		let label = if shown {
@@ -1381,6 +1408,7 @@ impl DataStatsView {
 				.iter()
 				.any(|p| p.function && nspire_doc::sym::same_name(&p.name, n))
 				.then(|| ResidualTarget::Function(n.clone())),
+			model::Selected::NormalPdf => None,
 		}
 	}
 
@@ -1454,6 +1482,7 @@ impl DataStatsView {
 					edit: DataStatsEdit::HideRegression(fit),
 				}],
 			),
+			model::Selected::NormalPdf => return self.normal_pdf(),
 			// Run 6: the variable stays.
 			model::Selected::Plotted(name) => {
 				let function = self
@@ -1770,11 +1799,12 @@ impl DataStatsView {
 			let s = self.state.borrow();
 			s.page.as_ref().and_then(|p| {
 				p.kind().filter(|k| *k == PlotKind::Histogram)?;
-				let bins = p.plots.first()?.bins?;
-				Some((bins, model::values(&s.columns, p.x.as_deref()?)))
+				let plot = p.plots.first()?;
+				let values = model::values(&s.columns, p.x.as_deref()?);
+				Some((plot.bins?, plot.scale, plot.normal_pdf.is_some(), values))
 			})
 		};
-		let Some(([width, _, alignment], values)) = found else {
+		let Some(([width, _, alignment], scale, curved, values)) = found else {
 			return;
 		};
 		let rows = vec![
@@ -1789,8 +1819,14 @@ impl DataStatsView {
 			let w = number(0).filter(|w| *w > 0.0).ok_or(small)?;
 			let a = number(1).ok_or("Alignment must be a numeric value")?;
 			let bins = model::equal_bins(&values, w, a).ok_or(small)?;
-			let (x_range, y_range) = model::histogram_window(&values, bins);
-			view.step("Bin Settings", vec![DataStatsEdit::Bins { bins, x_range, y_range }]);
+			let bars = model::histogram::equal(&values, bins);
+			let (x_range, y_range) = model::histogram::window(&bars, scale).ok_or(small)?;
+			let mut edits = vec![DataStatsEdit::Bins { bins, x_range, y_range }];
+			if curved {
+				let pdf = model::histogram::normal(&values, w, scale).map(|(pdf, _)| pdf);
+				edits.push(DataStatsEdit::NormalPdf(pdf));
+			}
+			view.step("Bin Settings", edits);
 			Ok(())
 		});
 	}

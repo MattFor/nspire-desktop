@@ -2618,7 +2618,7 @@ plot is cut at its edge, and the label shows `y = …` and `Sum of squares = 41.
 document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 12) sets only `LineBetweenPoints`
 1, as XY Line Plot does; the item then reads `Hide Connecting Lines` (string 13).
 
-#### Window, Zoom and residual plots (2026-12-21, run 9)
+#### Window, Zoom and plot properties (2026-12-21, run 9)
 
 - **Window Settings...** asks for `XMin:`, `XMax:`, `YMin:`, `YMax:`. A histogram has no `YMin:`: its axis of counts
   starts at 0.
@@ -2630,6 +2630,17 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   also a window that nobody set by hand.
 - **[TI]** A histogram's window starts half a bin before the multiple of the bin width at or below the first edge. It
   ends 1.5 bins after the multiple at or below the end of the last bin with data.
+- **Histogram Scale** counts cases (`Frequency`), percent of all cases (`Percent`, labels with `%`) or the part of the
+  cases per unit of width (`Density`). The axis runs to 1.15 times the highest bar again.
+- **Variable Bin Width** asks for a list, `List of Bin Boundaries:`. The window stays, and the normal curve goes. A list
+  that does not ascend shows `Bin listing is not ascending.` in the plot's place. **[TI]** One that does not hold all
+  data shows `Data/Bin location mismatch.`: the last boundary must be above the highest value.
+- **Show Normal PDF** draws the normal density of the data's mean and sample deviation, scaled to the bars, thick and
+  with its label while it is selected. The menu then has Hide Normal PDF in two places. **[TI]** The label's factor is
+  cases × width for Frequency and `100*` with the width for Percent.
+- **Extend Box Plot Whiskers** draws the whiskers to the lowest and highest value. The item then reads Show Box Plot
+  Outliers.
+- **[TI]** The band beside a vertical axis is 32 pixels and the widest label.
 - **Show Residual Plot** adds a plot of the residuals under the scatter plot, for the selected line or fit. The plot
   moves to a line added later, and back when that line goes.
 

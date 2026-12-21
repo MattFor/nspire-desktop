@@ -40,6 +40,11 @@ impl DataStats {
 			.filter(|c| !c.is_empty())
 	}
 
+	/// What a histogram's vertical axis counts.
+	pub fn scale(&self) -> HistogramScale {
+		self.plots.first().map(|p| p.scale).unwrap_or_default()
+	}
+
 	/// The world range of the horizontal (`true`) or vertical axis.
 	pub fn range(&self, horizontal: bool) -> Option<[f64; 2]> {
 		let o = if horizontal { "horizontal" } else { "vertical" };
@@ -75,10 +80,44 @@ pub struct Plot {
 	pub plotted: Vec<Plotted>,
 	/// A histogram's bins: `BinWidth`, `BinEdge` (the first bin's left edge) and `BinAlignment`.
 	pub bins: Option<[f64; 3]>,
+	/// Variable Bin Width: the list of the bins' boundaries (`BinRanges`).
+	pub bin_list: Option<String>,
+	/// What a histogram's or bar chart's vertical axis counts.
+	pub scale: HistogramScale,
+	/// Extend Box Plot Whiskers (`WhiskerType` 0): the whiskers end at the extremes, without outliers.
+	pub extended: bool,
+	/// Analyze ▸ Show Normal PDF: the label's text.
+	pub normal_pdf: Option<String>,
 	/// A bar or pie chart's `allLabelsShowing`: Plot Properties ▸ Show All Labels.
 	pub all_labels: bool,
 	/// Analyze ▸ Residuals ▸ Show Residual Plot: whose residuals the plot under a scatter plot shows.
 	pub residual: Option<ResidualTarget>,
+}
+
+/// Plot Properties ▸ Histogram Properties ▸ Histogram Scale: what the vertical axis counts (its `ScaleMode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HistogramScale {
+	/// Cases (0).
+	#[default]
+	Frequency,
+	/// Percent of all cases (1).
+	Percent,
+	/// Part of all cases per unit of the bin's width (2).
+	Density,
+}
+
+impl HistogramScale {
+	/// All, in menu order: the place is TI's number.
+	pub const ALL: [HistogramScale; 3] = [
+		HistogramScale::Frequency,
+		HistogramScale::Percent,
+		HistogramScale::Density,
+	];
+
+	/// The menu item's name, which is also the axis's title.
+	pub fn name(self) -> &'static str {
+		["Frequency", "Percent", "Density"][self as usize]
+	}
 }
 
 /// The line, fit or function whose residual plot a page shows (`ResidualTarget`, runs 6 and 7).
@@ -526,6 +565,15 @@ pub enum DataStatsEdit {
 	ResidualPlot(Option<(ResidualTarget, [f64; 2])>),
 	/// Plot Properties ▸ Show All Labels (true) or Hide All Labels (strings 214 and 215) on a bar or pie chart.
 	AllLabels(bool),
+	/// Plot Properties ▸ Extend Box Plot Whiskers (true) or Show Box Plot Outliers.
+	ExtendWhiskers(bool),
+	/// Plot Properties ▸ Histogram Properties ▸ Histogram Scale: what the vertical axis counts, and its top.
+	Scale(HistogramScale, f64),
+	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Variable Bin Width: the list of boundaries and the first
+	/// of them. Takes the normal PDF off, as TI.
+	BinList(String, f64),
+	/// Analyze ▸ Show Normal PDF on a histogram (`Some`) or Hide Normal PDF.
+	NormalPdf(Option<NormalPdf>),
 	/// Window / Zoom: the world range of the horizontal and of the vertical axis, `None` for one that keeps its own.
 	Window([Option<[f64; 2]>; 2]),
 	/// Plot Properties ▸ Histogram Properties ▸ Bin Settings ▸ Equal Bin Width: the histogram's bins and the window
@@ -546,6 +594,58 @@ pub enum DataStatsEdit {
 		/// The window.
 		window: [f64; 4],
 	},
+}
+
+/// The normal density over a histogram: a `PlotElement` of `FunctionType` 8, `FunctionSubType` 13 (run 9).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalPdf {
+	/// The mean of the data.
+	pub mean: f64,
+	/// Their sample standard deviation.
+	pub sd: f64,
+	/// What the label multiplies the density by: `9*`, `100*`, or nothing.
+	pub factor: String,
+}
+
+impl NormalPdf {
+	/// TI's label: `9*normPdf(x,3.66667,2.64575)`.
+	pub fn label(&self) -> String {
+		format!(
+			"{}normPdf(x,{},{})",
+			self.factor,
+			significant(self.mean, 6),
+			significant(self.sd, 6)
+		)
+	}
+
+	fn element(&self, ns: &Ns) -> Element {
+		// Twelve digits and U+F000, TI's exponent sign.
+		let number = |v: f64| {
+			let s = format!("{v:.11e}");
+			let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
+			let sign = if e.starts_with('-') { "" } else { "+" };
+			format!("{}\u{F000}{sign}{e}", m.trim_end_matches('0').trim_end_matches('.'))
+		};
+		let label = self.label();
+		// TI's text box ends at the page's right edge.
+		let left = (318 - label.chars().count() as i64 * 37 / 5).max(0).to_string();
+		let kind = |local: &str, value: &str, text: &str| ns.text_element(local, text).attr_with("value", value);
+		Element::new(&ns.name("PlotElement"))
+			.attr_with("ElementType", "Function")
+			.child_with(kind("FunctionType", "8", "StatFunction"))
+			.child_with(kind("FunctionSubType", "13", "Normal_PDF"))
+			.child_with(Element::new(&ns.name("Association")))
+			.child_with(ns.text_element(
+				"Expression",
+				&format!("normPdf(x,{},{})", number(self.mean), number(self.sd)),
+			))
+			.child_with(ns.text_element("IndependentVar", "x"))
+			.child_with(ns.text_element("Orientation", "horizontal"))
+			.child_with(text_display(ns, [&left, "125", "318", "146"], &[("TextLine1", label)]))
+			.child_with(ns.text_element("TextFixed", "1"))
+			.child_with(ns.text_element("DrawSquares", "0"))
+			.child_with(ns.text_element("ColorPlotLine", "65536"))
+	}
 }
 
 /// TI's colours of categories, in their order (run 4); numeric lists take the first.
@@ -590,7 +690,7 @@ fn fit_of(e: &Element, ns: &Ns) -> Option<Regression> {
 /// The distribution curve of a `PlotElement`, if it is one (`FunctionType` 8).
 fn curve_of(e: &Element, ns: &Ns) -> Option<StatCurve> {
 	let value = |local: &str| -> Option<u32> { ns.child(e, local)?.attr("value")?.trim().parse().ok() };
-	if value("FunctionType")? != 8 {
+	if value("FunctionType")? != 8 || is_normal_pdf(e, ns) {
 		return None;
 	}
 	let shade = ns.child(e, "ShadedRegion").and_then(|r| {
@@ -617,6 +717,18 @@ fn curve_of(e: &Element, ns: &Ns) -> Option<StatCurve> {
 			.unwrap_or_default(),
 		shade,
 	})
+}
+
+/// Show Normal PDF's `PlotElement`: `FunctionType` 8, `FunctionSubType` 13.
+fn is_normal_pdf(e: &Element, ns: &Ns) -> bool {
+	let is = |local: &str, v: &str| {
+		ns.child(e, local)
+			.and_then(|t| t.attr("value"))
+			.as_deref()
+			.map(str::trim)
+			== Some(v)
+	};
+	is("FunctionType", "8") && is("FunctionSubType", "13")
 }
 
 /// The movable lines of a `DG_PLOT`, in page order.
@@ -1018,6 +1130,23 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 						num(h, "BinEdge").filter(|v| v.is_finite())?,
 						num(h, "BinAlignment").filter(|v| v.is_finite())?,
 					])
+				}),
+				bin_list: ns
+					.child(p, "Histogram")
+					.and_then(|h| ns.text(h, "BinRanges"))
+					.map(|t| t.trim().to_owned())
+					.filter(|t| crate::sym::valid_name(t)),
+				scale: ns
+					.children(g, "DG_AXIS")
+					.find(|a| a.attr("Orientation").as_deref() == Some("vertical"))
+					.and_then(|a| ns.text(a, "ScaleMode"))
+					.and_then(|t| HistogramScale::ALL.get(t.trim().parse::<usize>().ok()?).copied())
+					.unwrap_or_default(),
+				extended: ns.text(p, "WhiskerType").is_some_and(|t| t.trim() == "0"),
+				normal_pdf: ns.children(p, "PlotElement").find(|e| is_normal_pdf(e, ns)).map(|e| {
+					ns.child(e, "TextDisplay")
+						.and_then(|d| ns.text(d, "TextLine1"))
+						.unwrap_or_default()
 				}),
 				all_labels: ns.text(p, "allLabelsShowing").is_some_and(|t| t.trim() == "1"),
 				residual: residual_of(p, ns),
@@ -1535,6 +1664,15 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Bins { bins, x_range, y_range } => return set_bins(w, ns, bins, [x_range, y_range]),
 		DataStatsEdit::Window(ranges) => return set_window(w, ns, ranges),
 		DataStatsEdit::AllLabels(on) => return all_labels(w, ns, on),
+		DataStatsEdit::ExtendWhiskers(on) => {
+			let plot = plot_of(w, ns).filter(|p| ns.child(p, "WhiskerType").is_some());
+			let plot = plot.ok_or_else(|| invalid("this page shows no box plot"))?;
+			put(plot, ns, "WhiskerType", if on { "0" } else { "1" }, &[]);
+			return Ok(());
+		}
+		DataStatsEdit::Scale(scale, top) => return set_scale(w, ns, scale, top),
+		DataStatsEdit::BinList(list, edge) => return set_bin_list(w, ns, &list, edge),
+		DataStatsEdit::NormalPdf(pdf) => return set_normal_pdf(w, ns, pdf.as_ref()),
 		other => return analyze(w, ns, other),
 	};
 	let before = read(w, ns);
@@ -1599,6 +1737,71 @@ fn set_bins(w: &mut Element, ns: &Ns, bins: [f64; 3], ranges: [[f64; 2]; 2]) -> 
 		("BinAlignment", bins[2], "BinEdge"),
 	] {
 		put(h, ns, local, &dg_number(v), &[after]);
+	}
+	if ns.text(h, "BinRanges").is_some_and(|t| !t.trim().is_empty()) {
+		put(h, ns, "BinRanges", "", &[]);
+	}
+	Ok(())
+}
+
+/// The page's plot when it is a histogram.
+fn histogram_of<'a>(w: &'a mut Element, ns: &Ns) -> Result<&'a mut Element, Error> {
+	plot_of(w, ns)
+		.filter(|p| ns.child(p, "Histogram").is_some())
+		.ok_or_else(|| invalid("this page shows no histogram"))
+}
+
+/// Histogram Scale: the vertical axis's `ScaleMode`s, title and range (run 9).
+fn set_scale(w: &mut Element, ns: &Ns, scale: HistogramScale, top: f64) -> Result<(), Error> {
+	histogram_of(w, ns)?;
+	set_window(w, ns, [None, Some([0.0, top])])?;
+	let graph = need(need(w, ns, "DG_WIDGET")?, ns, "DG_GRAPH")?;
+	let axis = graph
+		.children
+		.iter_mut()
+		.filter_map(Node::as_element_mut)
+		.find(|e| ns.is(e, "DG_AXIS") && e.attr("Orientation").as_deref() == Some("vertical"))
+		.ok_or_else(|| structure("Data & Statistics page without its vertical axis"))?;
+	let mode = (scale as usize).to_string();
+	put(axis, ns, "TicsEnabled", "1", &["FrequencyAxis"]);
+	for (local, after) in [
+		("ScaleMode", "TicsEnabled"),
+		("ScaleMode2", "ScaleMode"),
+		("ScaleMode3", "ScaleMode2"),
+	] {
+		put(axis, ns, local, &mode, &[after]);
+	}
+	put(axis, ns, "Label", scale.name(), &["LabelMode"]);
+	Ok(())
+}
+
+/// Variable Bin Width: `BinRanges` names the list; the width and alignment of equal bins stay (run 9).
+fn set_bin_list(w: &mut Element, ns: &Ns, list: &str, edge: f64) -> Result<(), Error> {
+	if !crate::sym::valid_name(list) || !edge.is_finite() {
+		return Err(invalid("these bins cannot be written"));
+	}
+	let plot = histogram_of(w, ns)?;
+	plot.children
+		.retain(|c| !c.as_element().is_some_and(|e| is_normal_pdf(e, ns)));
+	let h = need(plot, ns, "Histogram")?;
+	put(h, ns, "BinEdge", &dg_number(edge), &["BinWidth"]);
+	put(h, ns, "BinRanges", list, &["BinAlignment"]);
+	Ok(())
+}
+
+/// Show Normal PDF puts its element before `Histogram`, or refreshes it; Hide takes it off.
+fn set_normal_pdf(w: &mut Element, ns: &Ns, pdf: Option<&NormalPdf>) -> Result<(), Error> {
+	let plot = histogram_of(w, ns)?;
+	if let Some(p) = pdf
+		&& !(p.mean.is_finite() && p.sd.is_finite() && p.sd > 0.0 && super::check_text(&p.factor).is_ok())
+	{
+		return Err(invalid("the normal PDF cannot be computed"));
+	}
+	plot.children
+		.retain(|c| !c.as_element().is_some_and(|e| is_normal_pdf(e, ns)));
+	if let Some(p) = pdf {
+		let e = p.element(ns);
+		insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]);
 	}
 	Ok(())
 }
@@ -2116,6 +2319,70 @@ mod tests {
 		assert_eq!(dg_widget(&w), dg_widget(&widget(ti)));
 		let mut hist = widget(include_str!("../../tests/datastats/ti-14.xml"));
 		assert!(apply(&mut hist, &ns, DataStatsEdit::AllLabels(true)).is_err());
+	}
+
+	/// Run 9, a histogram of `a1`: Show Normal PDF on the density scale, Frequency, Variable Bin Width by `bb`.
+	#[test]
+	fn histogram_properties_are_written_as_ti_writes_them() {
+		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
+		let [density, pdf, frequency, variable] = [
+			include_str!("../../tests/datastats/ti-91.xml"),
+			include_str!("../../tests/datastats/ti-92.xml"),
+			include_str!("../../tests/datastats/ti-93.xml"),
+			include_str!("../../tests/datastats/ti-94.xml"),
+		];
+		// The bands and the plot's world fields are TI's caches of the last drawing.
+		let plain = |w: &Element| {
+			let mut out = dg_widget(w);
+			for local in ["left", "right", "AxisMin", "MinWorldY", "MaxWorldY", "TextLeft"] {
+				let (open, close) = (format!("<dg:{local}>"), format!("</dg:{local}>"));
+				out = out
+					.split(&open)
+					.map(|p| p.split_once(&close).map_or(p, |(_, rest)| rest))
+					.collect::<Vec<_>>()
+					.join(&open);
+			}
+			out.replace(&dg_number(3.45), "3.449999999999999E+00000")
+		};
+		let normal = |factor: &str| {
+			DataStatsEdit::NormalPdf(Some(NormalPdf {
+				mean: 33.0 / 9.0,
+				sd: 7f64.sqrt(),
+				factor: factor.into(),
+			}))
+		};
+		let mut w = widget(density);
+		let plot = |w: &Element| read(w, &ns).plots[0].clone();
+		assert_eq!((plot(&w).scale, plot(&w).normal_pdf), (HistogramScale::Density, None));
+		apply(&mut w, &ns, normal("")).expect("PDF");
+		assert_eq!(plain(&w), plain(&widget(pdf)));
+		assert!(plot(&w).curves.is_empty(), "not a distribution's page");
+		apply(&mut w, &ns, DataStatsEdit::Scale(HistogramScale::Frequency, 3.45)).expect("scale");
+		apply(&mut w, &ns, normal("9*")).expect("PDF again");
+		assert_eq!(plain(&w), plain(&widget(frequency)));
+		assert_eq!(plot(&w).normal_pdf.as_deref(), Some("9*normPdf(x,3.66667,2.64575)"));
+		apply(&mut w, &ns, DataStatsEdit::BinList("bb".into(), 0.0)).expect("bins");
+		assert_eq!(plain(&w), plain(&widget(variable)));
+		assert_eq!(plot(&w).bin_list.as_deref(), Some("bb"));
+		// Equal Bin Width takes the list off again.
+		let equal = DataStatsEdit::Bins {
+			bins: [1.0, 1.0, 0.0],
+			x_range: [0.5, 12.5],
+			y_range: [0.0, 3.45],
+		};
+		apply(&mut w, &ns, equal).expect("equal bins");
+		assert_eq!(plot(&w).bin_list, None);
+		// Refused: a page without a histogram, a deviation of 0, a name that is none.
+		let mut dot = widget(include_str!("../../tests/datastats/ti-11.xml"));
+		assert!(apply(&mut dot, &ns, DataStatsEdit::Scale(HistogramScale::Percent, 40.0)).is_err());
+		assert!(apply(&mut dot, &ns, DataStatsEdit::ExtendWhiskers(true)).is_err());
+		let flat = NormalPdf {
+			mean: 1.0,
+			sd: 0.0,
+			factor: String::new(),
+		};
+		assert!(apply(&mut w, &ns, DataStatsEdit::NormalPdf(Some(flat))).is_err());
+		assert!(apply(&mut w, &ns, DataStatsEdit::BinList("1+1".into(), 0.0)).is_err());
 	}
 
 	/// Equal Bin Width on TI's histogram of run 1 (data 1 to 7): only the three bin numbers and the two windows
