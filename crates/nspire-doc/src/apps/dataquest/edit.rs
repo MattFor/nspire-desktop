@@ -6,7 +6,7 @@ use nspire_math::format::AngleMode;
 
 use super::{
 	CONTROLLER, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, columns, data_world,
-	raw_cells, stamp,
+	new, raw_cells, stamp,
 };
 use crate::sym::{FLAG_DATAQUEST, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -79,6 +79,8 @@ pub enum VernierEdit {
 		/// Struck, or back in the data.
 		struck: bool,
 	},
+	/// Experiment ▸ New Experiment: the problem's data and the settings of its DataQuest pages start again.
+	NewExperiment,
 	/// Data ▸ New Data Set: an empty run with the columns of the newest one.
 	NewRun,
 	/// Data ▸ New Manual Column (no formula) or New Calculated Column, in every run.
@@ -118,6 +120,7 @@ impl VernierEdit {
 			VernierEdit::Helpers { .. } | VernierEdit::Prediction { .. } | VernierEdit::Motion { .. } => "Analyze",
 			VernierEdit::Strike { struck: true, .. } => "Strike Data",
 			VernierEdit::Strike { struck: false, .. } => "Restore Data",
+			VernierEdit::NewExperiment => "New Experiment",
 			VernierEdit::NewRun => "New Data Set",
 			VernierEdit::AddColumn { spec, .. } if spec.formula.is_some() => "New Calculated Column",
 			VernierEdit::AddColumn { .. } => "New Manual Column",
@@ -312,6 +315,17 @@ fn app_mut<'e>(root: &'e mut Element, path: &[usize], ns: &Ns) -> Result<&'e mut
 	child_mut(root.element_mut(path).ok_or_else(|| structure("pane"))?, ns, "app")
 }
 
+/// Puts the page on a view; the others are hidden.
+pub(super) fn show(app: &mut Element, ns: &Ns, view: u8) -> Result<(), Error> {
+	child_mut(app, ns, "view")?.set_text(&view.to_string());
+	for (v, name) in [(METER, "mtrv"), (GRAPH, "graphView"), (TABLE, "tblv")] {
+		if let Some(e) = nth_mut(app, ns, name, 0) {
+			set_hidden(e, ns, v != view)?;
+		}
+	}
+	Ok(())
+}
+
 /// Applies an edit to the problem `root`, whose pane widget is at `path`.
 pub(crate) fn apply(
 	root: &mut Element,
@@ -326,13 +340,7 @@ pub(crate) fn apply(
 			if ![METER, GRAPH, TABLE].contains(&view) {
 				return Err(invalid(format!("no DataQuest view {view}")));
 			}
-			let app = app_mut(root, path, ns)?;
-			child_mut(app, ns, "view")?.set_text(&view.to_string());
-			for (v, name) in [(METER, "mtrv"), (GRAPH, "graphView"), (TABLE, "tblv")] {
-				if let Some(e) = nth_mut(app, ns, name, 0) {
-					set_hidden(e, ns, v != view)?;
-				}
-			}
+			show(app_mut(root, path, ns)?, ns, view)?;
 		}
 		VernierEdit::Page(texts) => {
 			let app = app_mut(root, path, ns)?;
@@ -437,6 +445,7 @@ pub(crate) fn apply(
 			store_lists(root, run)?;
 			columns::recalculate(root, angle)?;
 		}
+		VernierEdit::NewExperiment => new::new_experiment(root, path)?,
 		VernierEdit::NewRun => columns::new_run(root)?,
 		VernierEdit::AddColumn { spec, values } => {
 			columns::add_column(root, &spec, &values)?;

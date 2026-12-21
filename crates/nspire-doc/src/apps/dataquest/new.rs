@@ -1,9 +1,15 @@
 //! A new DataQuest page, and the empty experiment of a problem without DataQuest data, as TI 6.3 writes them.
 
-use super::data_world;
+use std::collections::HashSet;
+
+use super::edit::{child_mut, show};
+use super::{CONTROLLER, METER, data_world, vernier};
 use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
-use crate::{Error, structure};
+use crate::{Error, invalid, structure};
+
+/// The namespace of a DataQuest page.
+const PAGE: &str = "urn:TI.vstAppC1W";
 
 /// The elements whose text is, or starts with, the stamp of an object.
 const STAMPS: [&str; 5] = ["stamp", "baseId", "traceId", "tableinfo", "replay_datasetid"];
@@ -17,7 +23,7 @@ pub(crate) fn new_page(root: &mut Element) -> Result<Element, Error> {
 		.elements()
 		.filter(|e| e.name == "controller")
 		.flat_map(Element::elements)
-		.any(|c| Ns::of(c, "urn:vstController").is_some());
+		.any(|c| Ns::of(c, CONTROLLER).is_some());
 	if !has_data {
 		return empty_experiment(root).map(|()| page);
 	}
@@ -25,7 +31,7 @@ pub(crate) fn new_page(root: &mut Element) -> Result<Element, Error> {
 	let ids = |r: &super::Run| r.columns.iter().filter_map(|c| c.id).collect::<Vec<u32>>();
 	let newest = world.runs.last().map(ids).unwrap_or_default();
 	let id = |i: usize| newest.get(i).or(newest.first()).copied().unwrap_or(0).to_string();
-	let ns = Ns::of(&page, "urn:TI.vstAppC1W").ok_or_else(|| structure("DataQuest page"))?;
+	let ns = Ns::of(&page, PAGE).ok_or_else(|| structure("DataQuest page"))?;
 	each(&mut page, &mut |e| {
 		match e.local_name() {
 			"baseId" => e.set_text(&id(0)),
@@ -76,6 +82,61 @@ pub(crate) fn empty_experiment(root: &mut Element) -> Result<(), Error> {
 	Ok(())
 }
 
+/// Experiment ▸ New Experiment: the data of the problem `root` goes, each of its DataQuest pages starts again on the
+/// empty experiment. The page at `path` goes to Meter, the others keep their view.
+pub(super) fn new_experiment(root: &mut Element, path: &[usize]) -> Result<(), Error> {
+	// `run1.time`, `meter.time`: a column without a name has variables too.
+	let mut owners: HashSet<String> = data_world(root).runs.iter().map(|r| r.name.to_lowercase()).collect();
+	owners.insert("meter".into());
+	let mut vars = sym::read(root);
+	vars.retain(|v| {
+		v.name
+			.split_once('.')
+			.is_some_and(|(o, _)| owners.contains(&o.to_lowercase()))
+	});
+	if let Some(v) = vars.iter().find(|v| v.is_locked()) {
+		return Err(invalid(format!("{} is locked", v.name)));
+	}
+	for v in &vars {
+		sym::remove(root, &v.name);
+	}
+	for outer in root.children.iter_mut().filter_map(Node::as_element_mut) {
+		if outer.name == "controller" {
+			let data = |c: &Node| c.as_element().is_some_and(|c| Ns::of(c, CONTROLLER).is_some());
+			outer.children.retain(|c| !data(c));
+		}
+	}
+	empty_experiment(root)?;
+	let mut pages = Vec::new();
+	find_pages(root, &mut Vec::new(), &mut pages);
+	for (at, view) in pages {
+		let mut page = new_page(root)?;
+		let ns = Ns::of(&page, PAGE).ok_or_else(|| structure("DataQuest page"))?;
+		show(
+			child_mut(&mut page, &ns, "app")?,
+			&ns,
+			if at == path { METER } else { view },
+		)?;
+		*root.element_mut(&at).ok_or_else(|| structure("DataQuest page"))? = page;
+	}
+	Ok(())
+}
+
+/// The DataQuest pages below `e`, which is at `at`: where each one is and the view it shows.
+fn find_pages(e: &Element, at: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, u8)>) {
+	for (i, c) in e.indexed_elements() {
+		at.push(i);
+		match Ns::of(c, PAGE) {
+			Some(ns) if c.name == "wdgt" => {
+				let view = vernier(c, &ns).view.and_then(|v| v.trim().parse().ok());
+				out.push((at.clone(), view.unwrap_or(METER)));
+			}
+			_ => find_pages(c, at, out),
+		}
+		at.pop();
+	}
+}
+
 /// The highest stamp in use: TI numbers the objects of a problem's DataQuest pages and data together.
 fn last_stamp(e: &Element) -> u32 {
 	let own = (e.local_name() == "stamp")
@@ -114,4 +175,64 @@ fn each(e: &mut Element, f: &mut dyn FnMut(&mut Element)) {
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
 		.for_each(|c| each(c, f));
+}
+
+#[cfg(test)]
+mod tests {
+	use nspire_math::format::AngleMode;
+
+	use super::super::{ColumnSpec, TABLE, VernierEdit, apply};
+	use super::*;
+
+	/// The data and the settings of every DataQuest page of the problem start again; other variables stay.
+	#[test]
+	fn new_experiment_starts_again() {
+		let text = "<prob xmlns=\"urn:TI.Problem\"><sym></sym><card></card><card></card></prob>";
+		let mut root = xml::parse(text).unwrap().root;
+		let page = new_page(&mut root).unwrap();
+		// The controller stands after `sym` now.
+		let paths = [[2, 0], [3, 0]];
+		root.element_mut(&[2]).unwrap().children.push(Node::Element(page));
+		let page = new_page(&mut root).unwrap();
+		root.element_mut(&[3]).unwrap().children.push(Node::Element(page));
+		sym::set(&mut root, &Variable::new("a", VarKind::Number, "5")).unwrap();
+		let ns = Ns::fixed("vst", PAGE);
+		let state = |root: &Element| {
+			let page = |i: usize| vernier(root.element(&paths[i]).unwrap(), &ns);
+			let mut names: Vec<String> = sym::read(root).into_iter().map(|v| v.name).collect();
+			names.sort();
+			let world = data_world(root);
+			let runs: Vec<_> = world.runs.iter().map(|r| (r.name.clone(), r.columns.len())).collect();
+			(names, runs, page(0).view, page(1).view)
+		};
+		let mut edit = |i: usize, e| apply(&mut root, &paths[i], &ns, e, AngleMode::Radian).map(|()| root.clone());
+		edit(1, VernierEdit::SetView(TABLE)).unwrap();
+		let fresh = state(&edit(0, VernierEdit::SetView(METER)).unwrap());
+		edit(0, VernierEdit::NewRun).unwrap();
+		let spec = ColumnSpec {
+			name: "2 dist".into(),
+			..ColumnSpec::default()
+		};
+		let values = vec![Some(1.0), Some(2.0)];
+		edit(0, VernierEdit::AddColumn { spec, values }).unwrap();
+		edit(0, VernierEdit::Page(vec![("graphView/graph/title".into(), "T".into())])).unwrap();
+		let full = state(&edit(0, VernierEdit::SetView(TABLE)).unwrap());
+		assert!(
+			full.0.iter().any(|n| n == "run2.var_2_dist") && full.1.len() == 2,
+			"{full:?}"
+		);
+
+		let root = edit(0, VernierEdit::NewExperiment).unwrap();
+		assert_eq!(state(&root), fresh);
+		assert_eq!(fresh.0, ["a", "meter.x", "meter.y", "run1.x", "run1.y"]);
+		assert_eq!((fresh.2.as_deref(), fresh.3.as_deref()), (Some("1"), Some("4")));
+		let ids: Vec<u32> = data_world(&root).runs[0].columns.iter().filter_map(|c| c.id).collect();
+		for path in &paths {
+			let page = vernier(root.element(path).unwrap(), &ns);
+			assert_eq!(
+				(page.graphs[0].title.as_str(), &page.graphs[0].traces[..]),
+				("", &ids[1..])
+			);
+		}
+	}
 }

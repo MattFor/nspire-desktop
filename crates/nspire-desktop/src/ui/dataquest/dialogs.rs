@@ -63,6 +63,16 @@ impl DataQuestView {
 		glib::spawn_future_local(f(self.clone(), win.win.clone().upcast()));
 	}
 
+	/// Experiment ▸ New Experiment.
+	pub(super) fn ask_new_experiment(&self) {
+		self.with_window(|v, win| async move {
+			let text = "Are you sure you want to clear all of the data and settings?";
+			if ask(&win, "Unsaved Data", text, &["Yes", "No"], 0).await == Some(0) {
+				v.edit(VernierEdit::NewExperiment);
+			}
+		});
+	}
+
 	/// Graph ▸ Graph Title.
 	pub(super) fn ask_titles(&self) {
 		self.with_window(|v, win| async move {

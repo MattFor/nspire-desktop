@@ -3081,6 +3081,10 @@ and marker; the sensors and meters go over to it. Store Data Set does so only wh
 set holds at most 2500 rows. The list of a column is `run1.temperature`; a name that starts with a digit gets `var_`
 (`run1.var_2dist`).
 
+**New Experiment [TI].** A box `Unsaved Data` asks `Are you sure you want to clear all of the data and settings?`,
+with Yes and No. Yes leaves the problem one empty `run1` with the columns `x` and `y`, and every DataQuest page of it
+starts again: axes from 0 to 100, no title, no analysis, no meters. The page shown goes to Meter.
+
 **Replay [TI].** Experiment ▸ Replay plays a recorded run as if it were being collected. Start Playback becomes Stop
 Playback, and Pause/Resume works, while it plays. Advance One works while it is paused. Playback Rate... has `Playback
 Rate:`, a number greater than 0, and `Repeat`. Advanced Settings... opens `Advanced Replay Settings`: `Data Set:`
@@ -3097,9 +3101,9 @@ Pause or Resume, with Stop and Advance One. The settings are the `vst:replay_…
 Counting, Triggering ▸ Set Up, Enabled and Disabled, and Calibrate.
 
 **This app.** The left and right arrow keys move the examined reading; with Shift they extend the region. The items
-that TI greys without a sensor stay grey. New Experiment, Events With Entry, Selected Events, Set Up Sensors and
-Configure Sensor are grey too: they only prepare a collection. In a replay by a base column, its values count as
-seconds; by row numbers, one row comes each second. The playback boxes have no Start button. Zoom In and Zoom Out halve
+that TI greys without a sensor stay grey. Events With Entry, Selected Events, Set Up Sensors and Configure Sensor are
+grey too: they only prepare a collection. In a replay by a base column, its values count as seconds; by row numbers,
+one row comes each second. The playback boxes have no Start button. Zoom In and Zoom Out halve
 and double the ranges exactly, where TI rounds them. Send To gives a sheet the columns of every run, Data & Statistics
 a scatter plot of Graph 1's first trace, and Graphs a scatter plot of each trace of Graph 1. Print puts each view that
 Print All Settings names on its own sheet. Undo covers every change, one step each; a playback changes nothing in the

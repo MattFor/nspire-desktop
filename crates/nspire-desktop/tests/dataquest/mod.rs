@@ -2,7 +2,7 @@
 
 use gtk::prelude::*;
 use nspire_desktop::ui::dataquest::DataQuestView;
-use nspire_doc::apps::{App, DataWorld, HelperKind, Vernier, data_world};
+use nspire_doc::apps::{App, DataWorld, HelperKind, METER, Vernier, data_world};
 use nspire_doc::{Document, PaneId};
 
 use super::apps::dataquest_doc;
@@ -413,10 +413,44 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 		for _ in 0..4 {
 			w.activate("undo");
 		}
-		c.wait("undone", || {
-			now().runs.len() == 2 && now().runs[1].columns[2].name == "Mass" && values(1, "Mass").len() == 5
-		})
-		.map_err(|e| format!("{e}: {:?}", values(1, "Mass")))
+		let typed = || now().runs.len() == 2 && now().runs[1].columns[2].name == "Mass" && values(1, "Mass").len() == 5;
+		c.wait("undone", typed)
+			.map_err(|e| format!("{e}: {:?}", values(1, "Mass")))?;
+
+		run("new-experiment");
+		c.h.answer("Unsaved Data", "No")?;
+		c.h.pump(200);
+		check(typed(), || "No keeps the data".into())?;
+		run("new-experiment");
+		c.h.answer("Unsaved Data", "Yes")?;
+		c.wait("an empty experiment on Meter", || {
+			let runs = now().runs;
+			runs.len() == 1 && runs[0].columns.iter().all(|c| c.values.is_empty()) && v.view() == METER
+		})?;
+		c.h.shot("dataquest-new-experiment.png")?;
+		check(!v.allows("statistics") && v.allows("new-manual"), || {
+			"the menu of an empty experiment".into()
+		})?;
+		for view in ["graph", "table"] {
+			run(view);
+			c.h.pump(200);
+			c.h.shot(&format!("dataquest-new-{view}.png"))?;
+		}
+		let cells = v.table().ok_or("no table")?;
+		let first = entries(cells.upcast_ref())
+			.into_iter()
+			.next()
+			.ok_or("no cell to type into")?;
+		let at = first
+			.compute_point(&cells, &gtk::graphene::Point::zero())
+			.map(|p| p.x());
+		check(at.is_some_and(|x| x >= 0.0), || {
+			format!("the first column is at {at:?}")
+		})?;
+		for _ in 0..3 {
+			w.activate("undo");
+		}
+		c.wait("the data back", typed)
 	})
 }
 

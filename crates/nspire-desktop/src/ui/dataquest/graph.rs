@@ -449,7 +449,9 @@ impl DataQuestView {
 		let graph = page.graphs.get(f.graph);
 		let text = |s: &str, x: f64, y: f64, centre: bool| {
 			let width = cr.text_extents(s).map_or(0.0, |e| e.width());
-			cr.move_to(if centre { x - width / 2.0 } else { x - width }, y);
+			// The last number of the x axis stays on the page.
+			let centred = (x - width / 2.0).min(f.right + 15.0 - width);
+			cr.move_to(if centre { centred } else { x - width }, y);
 			let _ = cr.show_text(s);
 		};
 		let digits = |c: Option<&DataColumn>| c.map_or(1, |c| c.precision.min(6));

@@ -734,6 +734,7 @@ impl DataQuestView {
 				| "new-calculated"
 				| "new-run"
 				| "store"
+				| "new-experiment"
 				| "mode-time"
 				| "collection-setup"
 		) && !["column:", "replay-", "send-", "print-"]
@@ -780,6 +781,7 @@ impl DataQuestView {
 			"new-run" | "store" => {
 				self.edit(VernierEdit::NewRun);
 			}
+			"new-experiment" => self.ask_new_experiment(),
 			"strike-in" => self.strike(true, Some(true)),
 			"strike-outside" => self.strike(true, Some(false)),
 			"restore-in" => self.strike(false, Some(true)),
@@ -949,11 +951,15 @@ impl DataQuestView {
 	fn fill_table(&self) {
 		let world = self.world();
 		let old = self.cells.borrow().clone();
-		if old.is_some_and(|t| t.refresh(&world)) {
+		if old.as_ref().is_some_and(|t| t.refresh(&world)) {
 			return;
 		}
 		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		let t = Table::new(&world, self, editable);
+		if old.is_some_and(|old| old.view.columns().n_items() > t.view.columns().n_items()) {
+			// GTK keeps the old scroll position, which can lie past the last column.
+			self.table.hadjustment().set_value(0.0);
+		}
 		self.table.set_child(Some(&t.view));
 		self.cells.replace(Some(t));
 	}

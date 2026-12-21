@@ -18,7 +18,7 @@ pub const MENU: &[Item] = &[
 	Sub(
 		"Experiment",
 		&[
-			Off("New Experiment"),
+			Insert("New Experiment", "new-experiment"),
 			Off("Start Collection"),
 			Insert("Store Data Set", "store"),
 			Off("Keep Current Reading"),
