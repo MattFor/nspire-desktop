@@ -453,6 +453,37 @@ fn new_folder_and_rename(c: &Ctx) -> Result<(), String> {
 	c.wait("rows", || !names_of(p).contains(&"Lab2".to_owned()))
 }
 
+/// A refresh in the middle of a rename far down a long list keeps the entry in view, with its text.
+fn rename_in_a_long_list(c: &Ctx) -> Result<(), String> {
+	let p = &c.w.computer;
+	let (home, dir) = (p.location(), c.docs.join("long"));
+	std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+	for i in 10..90 {
+		std::fs::write(dir.join(format!("f{i}.tns")), notes_doc()).map_err(|e| e.to_string())?;
+	}
+	c.go(p, Location::Folder(Place::Computer(dir.clone())))?;
+	c.wait("rows", || names_of(p).len() == 80)?;
+	c.select(p, &["f85.tns"])?;
+	c.w.activate("rename");
+	c.wait("rename entry", || p.rename_entry().is_some())?;
+	p.rename_entry().ok_or("entry")?.set_text("half");
+	c.w.activate("refresh");
+	c.h.pump(300);
+	c.wait("the rename goes on", || {
+		p.rename_entry().is_some_and(|e| e.text() == "half" && e.is_mapped())
+	})?;
+	let e = p.rename_entry().ok_or("entry")?;
+	e.set_text("whole.tns");
+	e.emit_activate();
+	c.wait("renamed", || {
+		dir.join("whole.tns").is_file() && !dir.join("f85.tns").exists()
+	})?;
+	c.go(p, home)?;
+	std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+	c.w.activate("refresh");
+	c.wait("rows", || !names_of(p).contains(&"long".to_owned()))
+}
+
 fn copy_paste_same_folder(c: &Ctx) -> Result<(), String> {
 	let p = &c.w.computer;
 	c.select(p, &["Getting Started.tns"])?;
@@ -4107,6 +4138,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
 		("new_folder_and_rename", new_folder_and_rename),
+		("rename_in_a_long_list", rename_in_a_long_list),
 		("copy_paste_same_folder", copy_paste_same_folder),
 		("rename_clash", rename_clash),
 		("delete_to_trash", delete_to_trash),
