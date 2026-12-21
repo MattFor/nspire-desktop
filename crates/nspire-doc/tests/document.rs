@@ -1084,6 +1084,20 @@ fn dependencies_follow_variables() {
 			Dependent::MathBox { pane: P0, index: 0 },
 		]
 	);
+	// A box in the answer of a Q&A page counts after those of the question.
+	let boxed = |text: &str| NotesEdit::SetParagraph {
+		index: 0,
+		paragraph: Paragraph::new(vec![Inline::Math(MathBox::from_text(text))]),
+	};
+	for edit in [
+		NotesEdit::Template(nspire_doc::apps::Template::Qa),
+		boxed("1+1"),
+		NotesEdit::Answer(Box::new(boxed("b*3"))),
+	] {
+		doc.apply(Edit::Notes { pane: P0, edit }).unwrap();
+	}
+	let graph = doc.problem(0).unwrap().dependencies();
+	assert_eq!(graph.dependents("b"), [&Dependent::MathBox { pane: P0, index: 1 }]);
 }
 
 #[test]

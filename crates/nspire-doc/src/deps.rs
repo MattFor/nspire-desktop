@@ -4,7 +4,7 @@
 //! Names are collected syntactically from the linear text and math trees, compared by [`name_key`], so the graph
 //! over-approximates (a built-in function name is an edge to nothing). Calculator history is not reactive.
 
-use crate::apps::{App, Inline, Spreadsheet};
+use crate::apps::{App, Spreadsheet};
 use crate::document::{PaneId, ProblemRef};
 use nspire_math::{BinaryOp, MathNode, name_key};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub enum Dependent {
 	/// Another variable (a function, program or expression that reads it).
 	Variable(String),
-	/// A math box on a Notes page, by its order on the page.
+	/// A math box on a Notes page, by its order in [`Notes::boxes`](crate::apps::Notes::boxes).
 	MathBox {
 		/// The pane.
 		pane: PaneId,
@@ -139,11 +139,7 @@ impl DependencyGraph {
 				let Ok(app) = pane.app() else { continue };
 				match app {
 					App::Notes(n) => {
-						let boxes = n.paragraphs.iter().flat_map(|p| &p.items).filter_map(|i| match i {
-							Inline::Math(m) => Some(m),
-							_ => None,
-						});
-						for (index, m) in boxes.enumerate() {
+						for (index, m) in n.boxes().enumerate() {
 							let names = m.expr().map_or_else(|| text_symbols(m.text()), symbols);
 							g.add(names, Dependent::MathBox { pane: id, index });
 						}

@@ -211,6 +211,16 @@ impl Notes {
 }
 
 impl Notes {
+	/// The math boxes of the page in order; those of the second part (answer, reasons) come last.
+	pub fn boxes(&self) -> impl Iterator<Item = &MathBox> {
+		let second = self.answer.iter().flat_map(|a| &a.paragraphs);
+		let items = self.paragraphs.iter().chain(second).flat_map(|p| &p.items);
+		items.filter_map(|i| match i {
+			Inline::Math(m) => Some(m),
+			_ => None,
+		})
+	}
+
 	/// The text, one line per paragraph; math boxes as their linear text.
 	pub fn plain_text(&self) -> String {
 		self.paragraphs

@@ -3,7 +3,7 @@
 //! change in how a box is shown and evaluated; a chem box's text.
 
 use super::calcmenu::Item::{self, Action, Off, Separator, Sub};
-use nspire_doc::apps::{App, Inline, MathBox};
+use nspire_doc::apps::{App, MathBox};
 use nspire_doc::deps::{Dependent, symbols};
 use nspire_doc::{PaneId, ProblemRef};
 use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
@@ -181,14 +181,10 @@ pub fn followers(problem: &ProblemRef<'_>, changed: &[String]) -> Vec<(PaneId, M
 		for pane in page.panes() {
 			match pane.app() {
 				Ok(App::Notes(n)) => {
-					let all = n.paragraphs.into_iter().flat_map(|p| p.items).filter_map(|i| match i {
-						Inline::Math(m) => Some(m),
-						_ => None,
-					});
-					boxes.extend(all.enumerate().filter_map(|(index, m)| {
+					boxes.extend(n.boxes().enumerate().filter_map(|(index, m)| {
 						let name = m.expr().filter(|_| m.active() && m.evaluated()).and_then(defines)?.0;
 						let me = Dependent::MathBox { pane: pane.id(), index };
-						Some((me, name, pane.id(), m))
+						Some((me, name, pane.id(), m.clone()))
 					}));
 				}
 				Ok(App::Lists(s)) => columns.extend(s.columns.into_iter().enumerate().filter_map(|(column, c)| {
@@ -448,7 +444,7 @@ mod tests {
 
 	#[test]
 	fn boxes_that_define_from_a_changed_variable() {
-		use nspire_doc::apps::{ListsEdit, NewApp, NotesEdit, Paragraph};
+		use nspire_doc::apps::{Inline, ListsEdit, NewApp, NotesEdit, Paragraph};
 		use nspire_doc::sym::{VarKind, Variable};
 		use nspire_doc::{Document, Edit, PageId};
 		let parse = |t: &str| nspire_math::parse(t).unwrap();
