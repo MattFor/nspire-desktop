@@ -399,7 +399,7 @@ fn editor_notes_many_image_refs(c: &Ctx) -> Result<(), String> {
 	close_unsaved(c)?;
 	// Unbounded, it took 78 s to 138 s in a debug build.
 	check(
-		took + turn < std::time::Duration::from_secs(20) && shown == 1000,
+		took + turn < std::time::Duration::from_secs(20) && (500..REFS / 4).contains(&shown),
 		|| format!("{REFS} references opened in {took:?}, next turn {turn:?}, {shown} pictures"),
 	)?;
 	check(untouched == (false, true), || {

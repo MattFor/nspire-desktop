@@ -63,14 +63,20 @@ enum Anchor {
 		original: nspire_doc::xml::Element,
 	},
 	Keep(Inline),
-	/// The end of a page past `MAX_ANCHORS`, kept as read: its paragraphs, the first one continuing the paragraph
+	/// The end of the page that is not built yet, as read: its paragraphs, the first one continuing the paragraph
 	/// the anchor stands in.
 	Rest(Vec<Vec<Piece>>),
 }
 
-/// At most this many boxes and images a Notes page builds. Each is anchored in the text, and GTK's text view slows
-/// with every anchor faster than linearly: a page naming one image 20 000 times took over a minute to open.
-const MAX_ANCHORS: usize = 1000;
+/// The boxes and images a Notes page builds at once: the first when it opens, more when the reader or the caret
+/// comes near the end of what is built. GTK's text view slows with every anchor faster than linearly: a page naming
+/// one image 20 000 times took over a minute to open.
+const BATCH: usize = 500;
+
+/// What stands at each anchor.
+fn by_anchor(anchors: &[(gtk::TextChildAnchor, Anchor)]) -> HashMap<&gtk::TextChildAnchor, &Anchor> {
+	anchors.iter().map(|(a, k)| (a, k)).collect()
+}
 
 /// The tag that sets a shape on the text's baseline; formats leave it alone.
 const SHAPE_RISE: &str = "shape-rise";
@@ -125,6 +131,11 @@ pub struct Inner {
 	/// A Q&A page's answer is hidden (Templates ▸ Hide Answer (Q&A)): it is not drawn.
 	answer_hidden: bool,
 	anchors: RefCell<Vec<(gtk::TextChildAnchor, Anchor)>>,
+	/// One decoded texture per attachment: a page may name one image thousands of times.
+	textures: RefCell<HashMap<String, Option<gdk::Texture>>>,
+	/// The rest of the page is built without waiting for the reader.
+	whole: Cell<bool>,
+	building: Cell<bool>,
 	default_format: Cell<TextFormat>,
 	typing: Cell<(TextFormat, TextStyle, Option<u32>)>,
 	inserted: Cell<Option<(i32, i32)>>,
@@ -973,6 +984,9 @@ impl NotesView {
 			answer_focus: Cell::new(false),
 			answer_hidden: notes.answer_hidden && !tab.is_read_only(),
 			anchors: RefCell::new(Vec::new()),
+			textures: RefCell::new(HashMap::new()),
+			whole: Cell::new(false),
+			building: Cell::new(false),
 			default_format: Cell::new(notes.format_of(None)),
 			typing: Cell::new((notes.format_of(None), TextStyle::Word, None)),
 			inserted: Cell::new(None),
@@ -993,7 +1007,7 @@ impl NotesView {
 		}
 		v.load(notes);
 		v.connect_signals();
-		v.show_results();
+		v.show_results(0);
 		v
 	}
 
@@ -1037,7 +1051,7 @@ impl NotesView {
 	/// Each box shows its stored result. An active box evaluated before is evaluated again (shown, not stored) when
 	/// it has no stored result, reads a variable of the problem or a variable changed: TI evaluates such a box when
 	/// it opens the document (the handheld's round trip notes-variables). A box never evaluated shows no result.
-	fn show_results(&self) {
+	fn show_results(&self, from: usize) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		let stale = tab.vars_changed.get();
 		let names: BTreeSet<String> = tab
@@ -1049,7 +1063,7 @@ impl NotesView {
 			.iter()
 			.map(|v| nspire_math::name_key(&v.name))
 			.collect();
-		for (entry, result, active) in self.boxes() {
+		for (entry, result, active) in self.boxes(from) {
 			let stored = self.show_stored(&entry, &result);
 			let Some(m) = self.box_of(&entry).filter(|m| active && m.evaluated()) else {
 				continue;
@@ -1060,11 +1074,12 @@ impl NotesView {
 		}
 	}
 
-	/// The math boxes with their result areas and whether they are active.
-	fn boxes(&self) -> Vec<(MathEdit, gtk::Box, bool)> {
+	/// The math boxes built since the page had `from` anchors, with their result areas and whether they are active.
+	fn boxes(&self, from: usize) -> Vec<(MathEdit, gtk::Box, bool)> {
 		self.anchors
 			.borrow()
 			.iter()
+			.skip(from)
 			.filter_map(|(_, a)| match a {
 				Anchor::Math {
 					entry, result, active, ..
@@ -1118,11 +1133,29 @@ impl NotesView {
 		let weak = Rc::downgrade(&self.0);
 		self.buffer.connect_mark_set(move |buf, it, mark| {
 			let Some(v) = weak.upgrade().map(NotesView) else { return };
-			if !v.loading.get() && *mark == buf.get_insert() {
+			if v.loading.get() {
+				return;
+			}
+			if *mark == buf.get_insert() {
 				v.typing.set(v.attrs_before(it));
 				v.sync();
 			}
+			v.build_soon();
 		});
+		if let Some(a) = self.view.vadjustment() {
+			let weak = Rc::downgrade(&self.0);
+			a.connect_value_changed(move |_| {
+				if let Some(v) = weak.upgrade() {
+					NotesView(v).build_soon();
+				}
+			});
+			let weak = Rc::downgrade(&self.0);
+			a.connect_changed(move |_| {
+				if let Some(v) = weak.upgrade() {
+					NotesView(v).build_soon();
+				}
+			});
+		}
 		let focus = gtk::EventControllerFocus::new();
 		let weak = Rc::downgrade(&self.0);
 		focus.connect_leave(move |_| {
@@ -1398,49 +1431,118 @@ impl NotesView {
 
 	fn load(&self, notes: &Notes) {
 		self.loading.set(true);
-		self.buffer.set_text("");
-		self.anchors.borrow_mut().clear();
-		// One decoded texture per attachment: a page may name one image thousands of times.
-		let mut textures = HashMap::new();
-		let (mut built, mut rest) = (0, None::<Vec<Vec<Piece>>>);
-		for (i, p) in notes.paragraphs.iter().enumerate() {
-			if let Some(r) = rest.as_mut() {
-				r.push(model::pieces_of(notes, p));
-				continue;
-			}
-			let mut end = self.buffer.end_iter();
-			if i > 0 {
-				self.buffer.insert(&mut end, "\n");
-			}
-			let mut pieces = model::pieces_of(notes, p).into_iter();
-			while let Some(piece) = pieces.next() {
-				if !matches!(piece, Piece::Text { .. }) {
-					if built == MAX_ANCHORS {
-						rest = Some(vec![std::iter::once(piece).chain(&mut pieces).collect()]);
-						break;
-					}
-					built += 1;
-				}
-				let mut end = self.buffer.end_iter();
-				self.insert_piece(&mut end, piece, &mut textures);
-			}
-		}
-		if let Some(r) = rest {
-			let anchor = self.buffer.create_child_anchor(&mut self.buffer.end_iter());
-			let n = r.iter().flatten().filter(|p| !matches!(p, Piece::Text { .. })).count();
-			let l = gtk::Label::new(Some(&format!("[{n} more]")));
-			l.add_css_class("dim-label");
-			l.set_tooltip_text(Some(
-				"The rest of the page is not shown: it holds more boxes and images than a page shows.",
-			));
-			self.view.add_child_at_anchor(&l, &anchor);
-			self.anchors.borrow_mut().push((anchor, Anchor::Rest(r)));
-		}
+		let paras = notes.paragraphs.iter().map(|p| model::pieces_of(notes, p)).collect();
+		self.append(&self.buffer.start_iter(), paras);
 		self.buffer.place_cursor(&self.buffer.start_iter());
 		self.loading.set(false);
 	}
 
-	fn insert_piece(&self, it: &mut gtk::TextIter, piece: Piece, textures: &mut HashMap<String, Option<gdk::Texture>>) {
+	/// Builds `paras` at `it`, the first one continuing the paragraph there, up to [`BATCH`] boxes and images; the
+	/// rest stands behind one anchor.
+	fn append(&self, it: &gtk::TextIter, paras: Vec<Vec<Piece>>) {
+		let at = self.buffer.create_mark(None, it, false);
+		let here = || self.buffer.iter_at_mark(&at);
+		let mut built = 0;
+		let mut paras = paras.into_iter();
+		let mut first = true;
+		while let Some(para) = paras.next() {
+			if !std::mem::take(&mut first) {
+				self.buffer.insert(&mut here(), "\n");
+			}
+			let mut pieces = para.into_iter();
+			while let Some(piece) = pieces.next() {
+				if !matches!(piece, Piece::Text { .. }) {
+					if built == BATCH {
+						let rest: Vec<Vec<Piece>> = std::iter::once(std::iter::once(piece).chain(pieces).collect())
+							.chain(paras)
+							.collect();
+						let left = rest.iter().flatten().filter(|p| !matches!(p, Piece::Text { .. }));
+						let l = gtk::Label::new(Some(&format!("[{} more]", left.count())));
+						l.add_css_class("dim-label");
+						let anchor = self.buffer.create_child_anchor(&mut here());
+						self.view.add_child_at_anchor(&l, &anchor);
+						self.anchors.borrow_mut().push((anchor, Anchor::Rest(rest)));
+						self.buffer.delete_mark(&at);
+						return;
+					}
+					built += 1;
+				}
+				self.insert_piece(&mut here(), piece);
+			}
+		}
+		self.buffer.delete_mark(&at);
+	}
+
+	/// Where the part of the page starts that is not built yet.
+	fn rest(&self) -> Option<gtk::TextIter> {
+		let anchors = self.anchors.borrow();
+		let (a, _) = anchors.iter().find(|(_, k)| matches!(k, Anchor::Rest(_)))?;
+		(!a.is_deleted()).then(|| self.buffer.iter_at_child_anchor(a))
+	}
+
+	/// Builds the next boxes, once GTK has laid out the text, when the end of what is built is near the visible
+	/// part, or the caret or a selection is past it.
+	fn build_soon(&self) {
+		if self.building.get() || self.rest().is_none() {
+			return;
+		}
+		self.building.set(true);
+		let weak = Rc::downgrade(&self.0);
+		glib::idle_add_local_once(move || {
+			let Some(v) = weak.upgrade().map(NotesView) else { return };
+			v.building.set(false);
+			let Some(rest) = v.rest().filter(|_| !v.detached.get()) else {
+				return;
+			};
+			let b = &v.buffer;
+			let caret = b.iter_at_mark(&b.get_insert()) > rest;
+			let selected = b.iter_at_mark(&b.selection_bound()) > rest;
+			let near = v
+				.view
+				.vadjustment()
+				.is_some_and(|a| a.page_size() > 0.0 && a.value() + 1.5 * a.page_size() >= a.upper());
+			if near || caret || selected || v.whole.get() {
+				v.build_more();
+				if caret {
+					v.view.scroll_mark_onscreen(&b.get_insert());
+				}
+				v.build_soon();
+			}
+		});
+	}
+
+	/// The next boxes of a page that is not whole yet; its text, the caret and the document stay as they are.
+	fn build_more(&self) {
+		let Some(mut start) = self.rest() else { return };
+		let paras = {
+			let mut anchors = self.anchors.borrow_mut();
+			let Some(i) = anchors.iter().position(|(_, k)| matches!(k, Anchor::Rest(_))) else {
+				return;
+			};
+			match anchors.remove(i).1 {
+				Anchor::Rest(p) => p,
+				_ => return,
+			}
+		};
+		let from = self.anchors.borrow().len();
+		self.loading.set(true);
+		let at = start.offset();
+		let marks = [self.buffer.get_insert(), self.buffer.selection_bound()];
+		let places = marks.clone().map(|m| self.buffer.iter_at_mark(&m).offset());
+		let mut end = start;
+		end.forward_char();
+		self.buffer.delete(&mut start, &mut end);
+		self.append(&start, paras);
+		for (mark, place) in marks.iter().zip(places) {
+			if place <= at {
+				self.buffer.move_mark(mark, &self.buffer.iter_at_offset(place));
+			}
+		}
+		self.loading.set(false);
+		self.show_results(from);
+	}
+
+	fn insert_piece(&self, it: &mut gtk::TextIter, piece: Piece) {
 		match piece {
 			Piece::Text {
 				text,
@@ -1468,7 +1570,9 @@ impl NotesView {
 					return self.insert_slider_box(it, e.clone(), s);
 				}
 				let image = match (&inline, self.tab.upgrade()) {
-					(Inline::Image(i), Some(tab)) => textures
+					(Inline::Image(i), Some(tab)) => self
+						.textures
+						.borrow_mut()
 						.entry(i.name.clone())
 						.or_insert_with(|| {
 							let doc = tab.doc.borrow();
@@ -1685,12 +1789,13 @@ impl NotesView {
 	/// The text as paragraphs of pieces.
 	fn pieces(&self) -> Vec<Vec<Piece>> {
 		let anchors = self.anchors.borrow();
+		let anchors = by_anchor(&anchors);
 		let mut paras: Vec<Vec<Piece>> = vec![Vec::new()];
 		let mut it = self.buffer.start_iter();
 		while !it.is_end() {
 			let Some(para) = paras.last_mut() else { break };
 			if let Some(a) = it.child_anchor() {
-				match anchors.iter().find(|(x, _)| *x == a).map(|(_, k)| k) {
+				match anchors.get(&a) {
 					Some(Anchor::Math {
 						entry,
 						original,
@@ -2152,7 +2257,10 @@ impl NotesView {
 	}
 
 	fn evaluate_own(&self) {
-		for (entry, result, active) in self.boxes() {
+		// A box further down may define what others use: the rest of the page is built, and so evaluated, step by step.
+		self.whole.set(true);
+		self.build_soon();
+		for (entry, result, active) in self.boxes(0) {
 			if active {
 				self.evaluate_box(&entry, &result, None);
 			}
@@ -2216,6 +2324,14 @@ impl NotesView {
 						*flag = active;
 						Some((entry.clone(), result.clone()))
 					}
+					Anchor::Rest(paras) => {
+						for p in paras.iter_mut().flatten() {
+							if let Piece::Math { active: flag, .. } = p {
+								*flag = active;
+							}
+						}
+						None
+					}
 					_ => None,
 				})
 				.collect();
@@ -2224,6 +2340,8 @@ impl NotesView {
 			}
 			v.flush();
 			if active {
+				v.whole.set(true);
+				v.build_soon();
 				for (entry, result) in &changed {
 					v.evaluate_box(entry, result, None);
 				}
@@ -2494,11 +2612,12 @@ impl NotesView {
 	/// Paragraph and position among the paragraph's math boxes of `entry`.
 	fn locate(&self, entry: &MathEdit) -> Option<(usize, usize)> {
 		let anchors = self.anchors.borrow();
+		let anchors = by_anchor(&anchors);
 		let (mut para, mut k) = (0, 0);
 		let mut it = self.buffer.start_iter();
 		while !it.is_end() {
 			if let Some(a) = it.child_anchor() {
-				if let Some((_, Anchor::Math { entry: e, .. })) = anchors.iter().find(|(x, _)| *x == a) {
+				if let Some(Anchor::Math { entry: e, .. }) = anchors.get(&a) {
 					if e == entry {
 						return Some((para, k));
 					}

@@ -262,7 +262,7 @@ impl Paragraph {
 		s
 	}
 
-	fn read(p: &Element) -> Paragraph {
+	fn read(p: Element) -> Paragraph {
 		let mut items = Vec::new();
 		for c in p.elements() {
 			if named(c, "node", "1rtline") {
@@ -273,10 +273,7 @@ impl Paragraph {
 				read_inline(c, &mut items);
 			}
 		}
-		Paragraph {
-			items,
-			source: Some(p.clone()),
-		}
+		Paragraph { items, source: Some(p) }
 	}
 
 	fn write(&self) -> Result<Element, Error> {
@@ -1351,20 +1348,23 @@ fn read_part(w: &Element, ns: &Ns, local: &str) -> Result<Option<Notes>, Error> 
 	let Some(fm) = ns.child(w, local) else {
 		return Ok(None);
 	};
-	let inner = parse_inner(&fm.text(), &ns.name(local))?;
+	let mut inner = parse_inner(&fm.text(), &ns.name(local))?;
+	let formats = read_formats(&inner.root);
+	// Taken, not copied: a page may hold thousands of images, each a tree of twenty elements.
 	let paragraphs = doc_node(&inner.root)
-		.and_then(|p| inner.root.element(&p))
-		.map(|d| {
-			d.elements()
-				.filter(|c| named(c, "node", "1para"))
-				.map(Paragraph::read)
-				.collect()
+		.and_then(|p| inner.root.element_mut(&p))
+		.map(|d| std::mem::take(&mut d.children))
+		.unwrap_or_default()
+		.into_iter()
+		.filter_map(|n| match n {
+			Node::Element(p) if named(&p, "node", "1para") => Some(Paragraph::read(p)),
+			_ => None,
 		})
-		.unwrap_or_default();
+		.collect();
 	Ok(Some(Notes {
 		paragraphs,
 		legacy: false,
-		formats: read_formats(&inner.root),
+		formats,
 		answer: None,
 		template: Template::Default,
 		answer_hidden: false,

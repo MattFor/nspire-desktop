@@ -1,6 +1,7 @@
 //! GUI cases for Notes formats, templates, comments and shapes (ui-reference 12.13, tns-format 7.1).
 
 mod bar;
+mod long;
 
 use super::*;
 use nspire_doc::apps::{BLACK, Font, Inline, NO_FILL, Notes, PALETTE, SHAPES, Template, TextFormat, shape_text};
@@ -17,6 +18,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_hide_answer", editor_notes_hide_answer),
 	("editor_notes_format_text", editor_notes_format_text),
 	("editor_notes_format_bar", bar::editor_notes_format_bar),
+	("editor_notes_long_page", long::editor_notes_long_page),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through
