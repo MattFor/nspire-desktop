@@ -98,6 +98,18 @@ pub fn editor_lists_open_cell(c: &Ctx) -> Result<(), String> {
 	c.h.answer("Save Document", "Cancel")?;
 	check(c.w.win.is_visible(), || "the window closed over an open cell".into())?;
 	close_unsaved(c)?;
+	// A signal, as at a logout.
+	nspire_desktop::ui::session::watch(&c.w);
+	c.h.pump(200);
+	let t = type_in_cell(c, "open-signal.tns", "=6*7")?;
+	std::process::Command::new("kill")
+		.args(["-TERM", &std::process::id().to_string()])
+		.status()
+		.map_err(|e| e.to_string())?;
+	c.h.answer("Save Document", "Cancel")?;
+	check(t.dirty() && a1(&t.doc.borrow()) == "=6*7=42", || a1(&t.doc.borrow()))?;
+	drop(t);
+	close_unsaved(c)?;
 	let t = type_in_cell(c, "open-undo.tns", "=6*7")?;
 	t.undo();
 	c.wait("the cell taken back", || a1(&t.doc.borrow()).is_empty() && !t.dirty())

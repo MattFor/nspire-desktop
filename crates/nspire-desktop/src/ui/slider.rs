@@ -1710,7 +1710,9 @@ pub(super) fn ask_new(tab: &DocTab, problem: usize, there: &[Control], done: imp
 /// Give the engine the document's values of the sliders' variables.
 pub(super) fn tell_engine(tab: &DocTab, problem: usize, sliders: Vec<Slider>) {
 	for s in &sliders {
-		tab.moving.borrow_mut().remove(&(problem, nspire_math::name_key(&s.name)));
+		tab.moving
+			.borrow_mut()
+			.remove(&(problem, nspire_math::name_key(&s.name)));
 	}
 	let tab = tab.clone();
 	glib::spawn_future_local(async move {
