@@ -2,7 +2,7 @@
 //! finds an answer the engine does not have, and a wrong one. For other functions the answer must hold at many points.
 
 use super::calculus::{DEPTH, holds};
-use super::periodic::{count_in, equal_to, truth, unsolved};
+use super::periodic::{compared, count_in, equal_to, truth, unsolved};
 use super::*;
 
 /// A relation in an entry: its left side minus its right side, and where that is zero or has no value.
@@ -87,14 +87,19 @@ impl GiacCas {
 		let Some(shape) = shape else { return Ok(None) };
 		// x≠−2 and x≠2, not the parts of the line.
 		let unequal = relations.iter().any(|r| r.op == BinaryOp::Ne);
-		let answer = self.engine_answer_unchecked(n, s);
+		let answer = self
+			.engine_answer_unchecked(n, s)
+			.and_then(|r| self.decimal_ends(&r, s));
 		if matches!(&answer, Err(e) if e.code() == 180) {
 			return answer.map(Some);
 		}
 		if relations.iter().any(|r| !r.fraction) {
 			let env = self.env();
 			let known = truth(&whole, v, &env, s.angle).is_some();
-			let holds = |me: &Self, r: &MathNode| me.same_truth(&whole, r, v, (-60.0, 60.0), s);
+			let sides = relations.iter().map(|r| (r.op, r.side.clone())).collect::<Vec<_>>();
+			let holds = |me: &Self, r: &MathNode| {
+				me.same_truth(&whole, r, v, (-60.0, 60.0), s) && me.right_at_its_ends(r, &shape, &sides, v, s)
+			};
 			if !known || answer.as_ref().is_ok_and(|r| holds(self, r)) {
 				return answer.map(Some);
 			}
@@ -253,6 +258,7 @@ impl GiacCas {
 						return Ok(None);
 					};
 					if pole { &mut r.poles } else { &mut r.zeros }.push(value);
+					let at = self.decimal_ends(&at, s)?;
 					match all.iter_mut().find(|(_, o)| same(*o, value)) {
 						// An exact form is better than decimals.
 						Some(known) if contains_float(&known.0) && !contains_float(&at) => known.0 = at,
@@ -339,8 +345,69 @@ impl GiacCas {
 		Some(out)
 	}
 
-	/// Whether the engine's answer `r` holds where the entry does: in each part, also close to its ends. Single points
-	/// that hold or do not are not compared, so such an entry has no right answer here.
+	/// `r` with one number for each end that has a decimal in it: `0.158594-2` is `−1.84141`.
+	fn decimal_ends(&mut self, r: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		match r {
+			MathNode::Binary { op, .. }
+				if is_relation(*op) || matches!(op, BinaryOp::And | BinaryOp::Or | BinaryOp::Eq | BinaryOp::Ne) =>
+			{
+				map_children(r, |c| self.decimal_ends(c, s))
+			}
+			end if contains_float(end) => self.decimals(end, s),
+			end => Ok(end.clone()),
+		}
+	}
+
+	/// Whether the answer `r` takes in each of its ends that solves the entry, and no other: the engine tests an end with
+	/// rounded numbers. `sides`: the relations of the entry, each against 0.
+	fn right_at_its_ends(
+		&self,
+		r: &MathNode,
+		shape: &Shape,
+		sides: &[(BinaryOp, MathNode)],
+		x: &str,
+		s: &DisplaySettings,
+	) -> bool {
+		let env = self.env();
+		let compile = |f| nspire_math::eval::compile(f, x, &env, s.angle).ok();
+		let functions = sides.iter().map(|(_, f)| compile(f)).collect::<Option<Vec<_>>>();
+		let (Some(functions), Some(answer)) = (functions, compared(r, x, &env, s.angle, same)) else {
+			return true;
+		};
+		let mut ends = Vec::new();
+		visit(r, &mut |c| {
+			if let MathNode::Binary { op, .. } = c
+				&& !matches!(op, BinaryOp::And | BinaryOp::Or)
+				&& let MathNode::Binary { lhs, rhs, .. } = c
+			{
+				ends.extend([lhs, rhs].into_iter().filter_map(|e| value_of(e, s)));
+			}
+		});
+		ends.into_iter().all(|t| {
+			let holds = |k: usize| {
+				let (op, f) = (sides[k].0, &functions[k]);
+				let value = f.eval(t);
+				// A root: the value is small beside those a little further on.
+				let step = 1e-8 * (1.0 + t.abs());
+				let zero = value == 0.0
+					|| [t - step, t + step]
+						.iter()
+						.any(|t| value.abs() < 1e-2 * f.eval(*t).abs());
+				match op {
+					BinaryOp::Eq => zero,
+					BinaryOp::Ne => !zero,
+					BinaryOp::Lt => value < 0.0 && !zero,
+					BinaryOp::Le => value < 0.0 || zero,
+					BinaryOp::Gt => value > 0.0 && !zero,
+					_ => value > 0.0 || zero,
+				}
+			};
+			answer(t) == shape.holds(&holds)
+		})
+	}
+
+	/// Whether the engine's answer `r` holds where the entry does: in each part, also close to its ends, and at them.
+	/// An entry with a single point that holds or does not has no right answer here.
 	fn holds_where(
 		&self,
 		r: &MathNode,
@@ -351,12 +418,16 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> bool {
 		let env = self.env();
-		let (Some(answer), Some(parts)) = (truth(r, x, &env, s.angle), self.parts(shape, relations, roots, x, s))
-		else {
+		let (Some(answer), Some(at_end), Some(parts)) = (
+			truth(r, x, &env, s.angle),
+			compared(r, x, &env, s.angle, same),
+			self.parts(shape, relations, roots, x, s),
+		) else {
 			return false;
 		};
 		let single = (0..roots.len()).any(|k| parts[2 * k] == parts[2 * k + 2] && parts[2 * k + 1] != parts[2 * k]);
 		!single
+			&& (roots.iter().enumerate()).all(|(k, root)| at_end(root.1) == parts[2 * k + 1])
 			&& (0..=roots.len()).all(|k| {
 				let inside = between(roots, k);
 				let close = |to: f64| to + (inside - to) * 1e-5;

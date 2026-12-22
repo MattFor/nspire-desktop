@@ -614,6 +614,19 @@ fn counters_and_variables_of_commands_are_free_of_their_values() {
 }
 
 #[test]
+fn strict_inequalities_leave_out_their_ends() {
+	auto(&[
+		("solve(√(x)>x^3-2,x)", "0≤x<1.47589"),
+		("solve(√(x)≥x^3-2,x)", "0≤x≤1.47589"),
+		("solve(x^4-5*x+1>0,x)", "x<0.200322 or x>1.63731"),
+		("solve(x^2-1000*x<1,x)", "−(53*√(89)-500)<x<53*√(89)+500"),
+		("solve(1/(x^2-3)>50,x)", "−√(302)/10<x<−√(3) or √(3)<x<√(302)/10"),
+		("solve(ℯ^(x)>x+2,x)", "x<−1.84141 or x>1.14619"),
+		("solve((x-1)^2*(x-2)≥0,x)", "x=1 or x≥2"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

@@ -1129,6 +1129,17 @@ type Truth = Box<dyn Fn(f64) -> bool>;
 
 /// A combination of relations as a function of `x`; false where a side has no real value.
 pub(super) fn truth(n: &MathNode, x: &str, env: &Env<'_>, angle: AngleMode) -> Option<Truth> {
+	compared(n, x, env, angle, |a, b| a == b)
+}
+
+/// [`truth`] where two values count as equal when `same` says so.
+pub(super) fn compared(
+	n: &MathNode,
+	x: &str,
+	env: &Env<'_>,
+	angle: AngleMode,
+	same: fn(f64, f64) -> bool,
+) -> Option<Truth> {
 	match n {
 		MathNode::Constant(Constant::True) => Some(Box::new(|_| true)),
 		MathNode::Constant(Constant::False) => Some(Box::new(|_| false)),
@@ -1140,17 +1151,18 @@ pub(super) fn truth(n: &MathNode, x: &str, env: &Env<'_>, angle: AngleMode) -> O
 				&& is_relation(*inner)
 				&& is_relation(*op)
 			{
-				let left = truth(lhs, x, env, angle)?;
-				let right = truth(
+				let left = compared(lhs, x, env, angle, same)?;
+				let right = compared(
 					&MathNode::binary(*op, middle.as_ref().clone(), rhs.as_ref().clone()),
 					x,
 					env,
 					angle,
+					same,
 				)?;
 				return Some(Box::new(move |t| left(t) && right(t)));
 			}
 			if matches!(op, BinaryOp::And | BinaryOp::Or) {
-				let (l, r) = (truth(lhs, x, env, angle)?, truth(rhs, x, env, angle)?);
+				let (l, r) = (compared(lhs, x, env, angle, same)?, compared(rhs, x, env, angle, same)?);
 				return Some(if *op == BinaryOp::And {
 					Box::new(move |t| l(t) && r(t))
 				} else {
@@ -1159,16 +1171,19 @@ pub(super) fn truth(n: &MathNode, x: &str, env: &Env<'_>, angle: AngleMode) -> O
 			}
 			let side = |n: &MathNode| nspire_math::eval::compile(n, x, env, angle).ok();
 			let (l, r) = (side(lhs)?, side(rhs)?);
-			let holds: fn(f64, f64) -> bool = match op {
-				BinaryOp::Eq => |a, b| a == b,
-				BinaryOp::Ne => |a, b| a != b,
-				BinaryOp::Lt => |a, b| a < b,
-				BinaryOp::Le => |a, b| a <= b,
-				BinaryOp::Gt => |a, b| a > b,
-				BinaryOp::Ge => |a, b| a >= b,
+			let holds: fn(f64, f64, bool) -> bool = match op {
+				BinaryOp::Eq => |_, _, same| same,
+				BinaryOp::Ne => |_, _, same| !same,
+				BinaryOp::Lt => |a, b, same| a < b && !same,
+				BinaryOp::Le => |a, b, same| a < b || same,
+				BinaryOp::Gt => |a, b, same| a > b && !same,
+				BinaryOp::Ge => |a, b, same| a > b || same,
 				_ => return None,
 			};
-			Some(Box::new(move |t| holds(l.eval(t), r.eval(t))))
+			Some(Box::new(move |t| {
+				let (a, b) = (l.eval(t), r.eval(t));
+				holds(a, b, same(a, b))
+			}))
 		}
 		_ => None,
 	}
