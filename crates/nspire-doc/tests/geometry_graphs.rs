@@ -440,6 +440,29 @@ fn values_go_to_axes_vectors_and_circles() {
 	}
 }
 
+/// The document keeps `√(2)`, `1/3` and `sin(1)` exact, and a graph with such a variable has points and crossings.
+#[test]
+fn a_graph_with_an_exact_variable_is_there_to_build_on() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let f = graph(&mut doc, "f1", "a*x");
+	for (value, slope) in [
+		("√(2)", 2f64.sqrt()),
+		("1/3", 1.0 / 3.0),
+		("sin(1)", 1f64.sin()),
+		("1.5", 1.5),
+	] {
+		let variable = Variable::new("a", VarKind::Number, value);
+		doc.apply(Edit::SetVariable { problem: 0, variable }).expect("sets");
+		let to = at(&doc, 2.0, 2.0 * slope);
+		let p = edit(&mut doc, GeometryEdit::AddPointOn { on: f, at: to });
+		let place = object(&doc, p).at.expect("a place");
+		assert!(
+			near(page(&doc).to_graph(place), [2.0, 2.0 * slope]),
+			"{value}: {place:?}"
+		);
+	}
+}
+
 /// TI's numbers for a new document, whose Geometry Angle is degree and whose Angle is radian.
 #[test]
 fn angles_on_a_graphs_page_are_in_the_graphing_angle() {

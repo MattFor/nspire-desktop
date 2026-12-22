@@ -96,6 +96,8 @@ pub(crate) struct Settings {
 	angle: u8,
 	/// Graphs & Geometry Settings ▸ Graphing Angle, for functions' graphs and the angles measured on a Graphs page.
 	mode: AngleMode,
+	/// Document Settings ▸ Angle, for the exact values of variables.
+	stored: AngleMode,
 	/// Graphs & Geometry Settings ▸ Automatically label points.
 	name: bool,
 	/// Graphs & Geometry Settings ▸ Constrain geometric triangle angles to integers.
@@ -132,6 +134,7 @@ pub(crate) fn settings(doc: &crate::Document) -> Settings {
 		digits,
 		angle,
 		mode: super::graphs::graph_settings(doc).angle,
+		stored: doc.display_settings().angle,
 		name: on("gg_autolabeling"),
 		whole: on("gg_integerangles"),
 	}
@@ -275,7 +278,7 @@ fn load(w: &Element, ns: &Ns, vars: &[sym::Variable], settings: Settings) -> Geo
 		settings.angle
 	};
 	let objs = ns.child(w, "fig").and_then(|f| ns.child(f, "objs"));
-	page.graphs = analytic::graphs(objs, ns, page.frame, vars, settings.mode);
+	page.graphs = analytic::graphs(objs, ns, page.frame, vars, settings.mode, settings.stored);
 	page.follow_variables(vars);
 	page
 }
@@ -3549,6 +3552,7 @@ fn ids_at_the_top_of_their_range_refuse_new_objects() {
 		digits: FLOAT_4,
 		angle: 2,
 		mode: AngleMode::Radian,
+		stored: AngleMode::Radian,
 		name: false,
 		whole: false,
 	};

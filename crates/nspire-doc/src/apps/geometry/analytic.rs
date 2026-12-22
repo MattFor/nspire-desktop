@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use nspire_geo::Graph;
-use nspire_math::eval::{Environment, NoEnvironment, UserFunction, Value};
+use nspire_math::eval::{Environment, UserFunction, Value};
 use nspire_math::format::{AngleMode, DisplaySettings};
 
 use super::{Element, FigObject, Geometry, HashMap, LINE_H, Ns, Pt, Shape, float, n, tail, text_width};
@@ -25,8 +25,8 @@ const COLUMNS: usize = 318;
 /// built again on every edit. A graph past them leaves what is built on it where it was saved.
 const MAX_TEXT: usize = 20_000;
 
-/// The problem's variables as functions' graphs read them, and what is left of [`MAX_TEXT`].
-struct Symbols<'v>(&'v [Variable], Cell<usize>);
+/// The problem's variables as functions' graphs read them, what is left of [`MAX_TEXT`], and the document's angle.
+struct Symbols<'v>(&'v [Variable], Cell<usize>, AngleMode);
 
 impl Symbols<'_> {
 	fn find(&self, name: &str) -> Option<&Variable> {
@@ -46,7 +46,12 @@ impl Environment for Symbols<'_> {
 		let v = self
 			.find(name)
 			.filter(|v| !matches!(v.kind, VarKind::Function | VarKind::Program))?;
-		nspire_math::eval::evaluate(&v.expr().ok()?, &NoEnvironment, &DisplaySettings::default()).ok()
+		// The document keeps `√(2)` and `sin(1)` exact.
+		let settings = DisplaySettings {
+			angle: self.2,
+			..Default::default()
+		};
+		nspire_math::eval::decimal_value(&v.expr().ok()?, &settings).ok()
 	}
 
 	fn function(&self, name: &str) -> Option<UserFunction> {
@@ -59,16 +64,18 @@ impl Environment for Symbols<'_> {
 	}
 }
 
-/// The functions' graphs in page units by object id, with the problem's variables `vars`. One that only the CAS
-/// can work out is left out: what is built on it stays where it was saved.
+/// The functions' graphs in page units by object id, in Graphing Angle `angle`, with the problem's variables `vars`,
+/// whose exact values are in Angle `stored`. One that only the CAS can work out is left out: what is built on it stays
+/// where it was saved.
 pub(super) fn graphs(
 	objs: Option<&Element>,
 	ns: &Ns,
 	page: Page,
 	vars: &[Variable],
 	angle: AngleMode,
+	stored: AngleMode,
 ) -> HashMap<u32, Graph> {
-	let env = Symbols(vars, Cell::new(MAX_TEXT));
+	let env = Symbols(vars, Cell::new(MAX_TEXT), stored);
 	objs.into_iter()
 		.flat_map(|o| function_graphs(o, ns))
 		.filter_map(|(g, e)| {
