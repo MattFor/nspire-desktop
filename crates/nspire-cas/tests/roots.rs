@@ -226,6 +226,29 @@ fn everyday_equations_and_the_numeric_commands_after_them() {
 	let mut cas = GiacCas::new();
 	let mut wrong = Vec::new();
 	for (mode, entry, want) in [
+		// Giac 1.9 cannot give the roots of the first cubic in one step, Giac 2.1 not those of the second, and no
+		// version the exact ones of the third.
+		(
+			CalculationMode::Auto,
+			"polyRoots(6*x^3-7*x^2-3*x+4,x)",
+			"{-(√(97)-1)/12,(√(97)+1)/12,1}",
+		),
+		(CalculationMode::Auto, "polyRoots(4*x^3+3*x^2+6*x-7,x)", "{0.697383}"),
+		(
+			CalculationMode::Auto,
+			"polyRoots(6*x^4-15*x^3+9*x^2+12*x-12,x)",
+			"{-0.91082,1}",
+		),
+		(
+			CalculationMode::Auto,
+			"polyRoots(x^3-4*x^2+3*x+1,x)",
+			"{-0.24698,1.44504,2.80194}",
+		),
+		(
+			CalculationMode::Auto,
+			"cFactor(8*x^5+7*x^4+4*x^3-9*x^2+5*x)",
+			"x*(8*x^4+7*x^3+4*x^2-9*x+5)",
+		),
 		(CalculationMode::Auto, "solve(x^2=2.25,x)", "x=-1.5 or x=1.5"),
 		(CalculationMode::Auto, "solve(2.*x+1=5,x)", "x=2."),
 		(CalculationMode::Auto, "solve(a*x=2.5,x)", "x=2.5/a"),

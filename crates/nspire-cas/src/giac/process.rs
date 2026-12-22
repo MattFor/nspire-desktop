@@ -312,6 +312,19 @@ mod tests {
 		Some(GiacProcess::spawn(&path, STARTUP_TIMEOUT, &AtomicBool::new(false)).expect("giac starts"))
 	}
 
+	/// Giac takes the later of two definitions without a word.
+	#[test]
+	fn prelude_defines_each_name_once() {
+		let mut names: Vec<&str> = PRELUDE
+			.lines()
+			.filter_map(|l| l.split_once(":=")?.0.split('(').next())
+			.collect();
+		let all = names.len();
+		names.sort_unstable();
+		names.dedup();
+		assert_eq!(names.len(), all);
+	}
+
 	#[test]
 	fn decodes_byte_codes() {
 		assert_eq!(decode_codes(".104.105."), Some("hi".into()));
