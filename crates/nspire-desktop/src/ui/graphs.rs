@@ -20,9 +20,9 @@ use nspire_doc::apps::{
 	shown_colour,
 };
 use nspire_doc::{Edit, Layout, PaneId};
-use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, Slot, UserFunction, Value};
 use nspire_math::format::{AngleMode, DisplayDigits};
+use nspire_math::{BinaryOp, MathNode};
 use nspire_plot::Viewport;
 
 use super::editor::{DocTab, WeakTab};
@@ -700,16 +700,26 @@ pub(super) fn compile(
 	match nspire_math::eval::compile(body, var, &env, settings.angle) {
 		Ok(f) => Some(f),
 		Err(EvalError::NeedsCas) => {
-			let simplified = match nspire_math::eval::split_domain(body) {
-				Some((f, condition)) => MathNode::Binary {
-					op: nspire_math::BinaryOp::With,
-					lhs: Box::new(cas.evaluate(f, settings).ok()?.value),
-					rhs: Box::new(condition.clone()),
-				},
-				None => cas.evaluate(body, settings).ok()?.value,
+			let (f, domain) = match nspire_math::eval::split_domain(body) {
+				Some((f, condition)) => (f, Some(condition)),
+				None => (body, None),
 			};
+			let given = |e: &MathNode, condition: MathNode| MathNode::binary(BinaryOp::With, e.clone(), condition);
+			let mut value = if cas.definition(var).is_some() {
+				// A value that the problem stored under the variable's name is not that of the graph.
+				let own = MathNode::Symbol(format!("{var}\u{2}"));
+				let var = MathNode::Symbol(var.to_owned());
+				let f = given(f, MathNode::binary(BinaryOp::Eq, var.clone(), own.clone()));
+				let value = cas.evaluate(&f, settings).ok()?.value;
+				given(&value, MathNode::binary(BinaryOp::Eq, own, var))
+			} else {
+				cas.evaluate(f, settings).ok()?.value
+			};
+			if let Some(domain) = domain {
+				value = given(&value, domain.clone());
+			}
 			let env = Definitions(cas.definitions());
-			nspire_math::eval::compile(&simplified, var, &env, settings.angle).ok()
+			nspire_math::eval::compile(&value, var, &env, settings.angle).ok()
 		}
 		Err(_) => None,
 	}
@@ -4121,6 +4131,42 @@ mod tests {
 		let one = data_window([(5.0, 5.0)].into_iter()).expect("one dot");
 		assert!(one.xmin < 5.0 && one.xmax > 5.0, "{one:?}");
 		assert!(data_window(std::iter::empty()).is_none());
+	}
+
+	#[test]
+	fn a_value_stored_as_x_is_not_the_x_of_a_graph() {
+		if nspire_cas::locate_giac().is_none() {
+			eprintln!("skipped: giac not installed");
+			return;
+		}
+		let s = nspire_math::format::DisplaySettings::default();
+		let mut cas = nspire_cas::GiacCas::new();
+		for entry in ["x:=-3", "a:=2", "f(t):=a*t^2|t>0"] {
+			cas.evaluate(&nspire_math::parse(entry).expect(entry), &s).expect(entry);
+		}
+		// The last two need the engine.
+		for (body, at_2, at_minus_2) in [
+			("x^2|x>0", 4.0, f64::NAN),
+			("f(x)", 8.0, f64::NAN),
+			("a*x|a=5", 10.0, -10.0),
+			("∫(t^2,t,0,x)", 8.0 / 3.0, -8.0 / 3.0),
+			("d(x^3,x)", 12.0, 12.0),
+		] {
+			let f = compile(&mut cas, &nspire_math::parse(body).expect(body), "x", &s).expect(body);
+			for (x, want) in [(2.0, at_2), (-2.0, at_minus_2)] {
+				let y = f.eval(x);
+				let same = if want.is_nan() {
+					y.is_nan()
+				} else {
+					(y - want).abs() < 1e-9
+				};
+				assert!(same, "{body} at {x}: {y}, not {want}");
+			}
+		}
+		assert_eq!(
+			cas.evaluate(&MathNode::Symbol("x".into()), &s).expect("x").value,
+			nspire_math::parse("-3").expect("-3")
+		);
 	}
 
 	#[test]

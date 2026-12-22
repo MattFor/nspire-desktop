@@ -384,7 +384,19 @@ impl GiacCas {
 
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
-		let n = self.resolve(n)?;
+		let mut n = rewrite_constraint(self.resolve(n)?);
+		if has_conditions(&n) {
+			if let MathNode::Binary {
+				op: BinaryOp::With,
+				lhs,
+				rhs,
+			} = &n
+				&& let Some(r) = self.given(lhs, rhs, s)?
+			{
+				return Ok(r);
+			}
+			n = own_names(&n, &|v| matches!(self.find(v), Some(Definition::Value(_))));
+		}
 		if string_for_variable(&n) {
 			return Err(CasError::ti(140));
 		}
@@ -455,7 +467,6 @@ impl GiacCas {
 				.unwrap_or(MathNode::Constant(if and { Constant::True } else { Constant::False }));
 			return Ok(ascending_conditions(merge_bounds(joined)));
 		}
-		let n = rewrite_constraint(n);
 		if let Some(v) = commands::convert::unit_arithmetic(&n) {
 			return Ok(v);
 		}
@@ -1617,9 +1628,20 @@ impl GiacCas {
 		let mut eqs = Vec::new();
 		let mut assumed: Vec<String> = Vec::new();
 		let mut t = Translator::new(s);
+		// solve(a*x=10,x)|a=5 and x>0: without a, x=10/a does not meet x>0.
+		let mut body = body.clone();
 		for c in conds {
 			match c {
-				MathNode::Binary { op: BinaryOp::Eq, .. } => eqs.push((*c).clone()),
+				MathNode::Binary { op: BinaryOp::Eq, .. } => match (&mut body, condition(c)) {
+					(MathNode::Call { name, args }, Some((v, value)))
+						if matches!(name.to_lowercase().as_str(), "solve" | "csolve")
+							&& args.len() == 2
+							&& !free_names(&args[1]).contains(&v.to_lowercase()) =>
+					{
+						args[0] = substitute(&args[0], v, value);
+					}
+					_ => eqs.push((*c).clone()),
+				},
 				MathNode::Binary {
 					op: BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
 					lhs,
@@ -1643,8 +1665,8 @@ impl GiacCas {
 			}
 		}
 		let inner = match eqs.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
-			Some(e) => MathNode::binary(BinaryOp::With, body.clone(), e),
-			None => body.clone(),
+			Some(e) => MathNode::binary(BinaryOp::With, body, e),
+			None => body,
 		};
 		let result = self.symbolic(&inner, s);
 		assumed.sort();
@@ -2259,7 +2281,7 @@ impl GiacCas {
 				other => map_children(other, |c| Ok(read_texts(c))).unwrap_or_else(|_| other.clone()),
 			}
 		}
-		let body = read_texts(body);
+		let body = working_body(&read_texts(body));
 		// Through placeholders, so an argument that names another parameter stays as it is.
 		let hold = |i: usize| format!("\u{1}{i}");
 		let body = params
@@ -2352,6 +2374,78 @@ impl GiacCas {
 			}
 		});
 		held
+	}
+
+	/// `expr|x=5` when x has a stored value, or gets a list, a matrix or a string. TI works out the right sides with
+	/// the stored values, then they count in place of these, in the functions that `expr` calls too. None when no
+	/// condition is of that kind.
+	fn given(
+		&mut self,
+		expr: &MathNode,
+		conditions: &MathNode,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		// TI shows piecewise(x,x>0)|x="a" with the string in it.
+		let choice = mentions_call(expr, "when") || mentions_call(expr, "piecewise");
+		let whole = |n: &MathNode| match n {
+			MathNode::List(_) | MathNode::Matrix(_) => true,
+			MathNode::Str(_) => !choice,
+			_ => false,
+		};
+		let mut conds = Vec::new();
+		split_and(conditions, &mut conds);
+		if !conds
+			.iter()
+			.filter_map(|c| condition(c))
+			.any(|(v, value)| whole(value) || matches!(self.find(v), Some(Definition::Value(_))))
+		{
+			return Ok(None);
+		}
+		let (mut rest, mut values) = (Vec::new(), Vec::new());
+		for c in conds {
+			match condition(c) {
+				Some((v, value)) => values.push((v, self.expression(value, s)?)),
+				None => rest.push(c.clone()),
+			}
+		}
+		let mut before = Vec::new();
+		for (v, value) in values {
+			let key = name_key(v);
+			let own = whole(&value).then(|| Definition::Value(value.clone()));
+			if own.is_none() {
+				rest.push(MathNode::binary(BinaryOp::Eq, MathNode::Symbol(v.to_owned()), value));
+			}
+			before.push((key.clone(), self.swap(&key, own, s)));
+		}
+		let n = match rest.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) {
+			Some(c) => MathNode::binary(BinaryOp::With, expr.clone(), c),
+			None => expr.clone(),
+		};
+		let answer = self.expression(&n, s);
+		for (key, old) in before.into_iter().rev() {
+			self.swap(&key, old, s);
+		}
+		answer.map(Some)
+	}
+
+	/// Gives a variable another definition for a while, or none; returns the one it had. A lock does not matter.
+	fn swap(&mut self, key: &str, new: Option<Definition>, s: &DisplaySettings) -> Option<Definition> {
+		let code = new.as_ref().and_then(|d| giac_definition(key, d, s));
+		let old = match (self.vars.iter().position(|(k, _)| k == key), new) {
+			(Some(i), Some(d)) => Some(std::mem::replace(&mut self.vars[i].1, d)),
+			(Some(i), None) => Some(self.vars.remove(i).1),
+			(None, Some(d)) => {
+				self.vars.push((key.to_owned(), d));
+				None
+			}
+			(None, None) => None,
+		};
+		self.unsent.retain(|(k, _)| k != key);
+		// An engine that starts later gets every definition.
+		if self.process.is_some() {
+			let _ = self.raw(&code.map_or_else(|| format!("purge({})", mangle(key)), |c| format!("size([{c}])")));
+		}
+		old
 	}
 
 	/// Clears what Giac keeps on these variables (assumptions), unless they are defined.
@@ -2646,7 +2740,7 @@ impl Environment for Env<'_> {
 		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
 			Some(Definition::Function { params, body }) => Some(UserFunction {
 				params: params.clone(),
-				body: body.clone(),
+				body: working_body(body),
 			}),
 			_ => None,
 		}
@@ -2667,7 +2761,8 @@ fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<S
 			} else {
 				params.join(",")
 			};
-			Some(format!("{}:=quote(({params})->({}))", mangle(key), t.expr(body).ok()?))
+			let body = t.expr(&working_body(body)).ok()?;
+			Some(format!("{}:=quote(({params})->({body}))", mangle(key)))
 		}
 		Definition::Program { .. } => None,
 	}
@@ -3200,6 +3295,83 @@ fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<
 
 fn is_equation(n: &MathNode) -> bool {
 	matches!(n, MathNode::Binary { op: BinaryOp::Eq, .. })
+}
+
+/// The variable and the value of a condition `x=5`.
+fn condition(n: &MathNode) -> Option<(&str, &MathNode)> {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} => match lhs.as_ref() {
+			MathNode::Symbol(v) => Some((v, rhs)),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+fn has_conditions(n: &MathNode) -> bool {
+	let mut found = false;
+	visit(n, &mut |c| {
+		found |= matches!(c, MathNode::Binary { op: BinaryOp::With, .. });
+	});
+	found
+}
+
+/// `n` with its conditions on variables that have a value, as `stored` says, in the form they count in. For `x=5` the
+/// variable gets a name of its own, because Giac puts the stored value in first. `x^2|x>0` is TI's
+/// `piecewise(x^2,x>0)`.
+fn own_names(n: &MathNode, stored: &dyn Fn(&str) -> bool) -> MathNode {
+	let n = map_children(n, |c| Ok(own_names(c, stored))).unwrap_or_else(|_| n.clone());
+	let MathNode::Binary {
+		op: BinaryOp::With,
+		lhs,
+		rhs,
+	} = &n
+	else {
+		return n;
+	};
+	let mut conds = Vec::new();
+	split_and(rhs, &mut conds);
+	let and = |a, b| MathNode::binary(BinaryOp::And, a, b);
+	let checked = |c: &&MathNode| {
+		let names = free_names(c);
+		matches!(c, MathNode::Binary { op, .. } if is_relation(*op) || *op == BinaryOp::Ne)
+			&& !names.is_empty()
+			&& names.iter().all(|v| stored(v))
+	};
+	let (checks, conds): (Vec<_>, Vec<_>) = conds.into_iter().partition(checked);
+	let mut expr = lhs.as_ref().clone();
+	if let Some(c) = checks.into_iter().cloned().reduce(and) {
+		expr = MathNode::call("piecewise", vec![expr, c]);
+	}
+	let mut left = Vec::new();
+	for c in conds {
+		left.push(match condition(c) {
+			// A name that ends in _ is complex.
+			Some((v, value)) if stored(v) && !v.ends_with('_') => {
+				let own = MathNode::Symbol(format!("{v}\u{1}"));
+				expr = substitute(&expr, v, &own);
+				MathNode::binary(BinaryOp::Eq, own, value.clone())
+			}
+			_ => c.clone(),
+		});
+	}
+	match left.into_iter().reduce(and) {
+		Some(c) => MathNode::binary(BinaryOp::With, expr, c),
+		None => expr,
+	}
+}
+
+/// The body of a function as it is worked out: what its conditions name can get a value in each call.
+fn working_body(body: &MathNode) -> MathNode {
+	if has_conditions(body) {
+		own_names(body, &|_| true)
+	} else {
+		body.clone()
+	}
 }
 
 /// Replace every occurrence of the variable `var` (case-insensitive) by `value`.

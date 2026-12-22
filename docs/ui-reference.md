@@ -2905,6 +2905,10 @@ must be Handheld.
 - Under `SetWindow` y goes up, the corner of a box is its lower left one, and a circle is an ellipse when the axes have different scales.
 - `Request`, `RequestStr` and `Text` give errors 1440, 1450 and 1460 while the screen is open.
 
+**Conditions [TI].** `x^2|x=5` is 25 whatever x holds. TI works out the right sides with the stored values (`x+1|x=x+3` is 6 for x = 2);
+then they count in place of these, in lists, matrices, strings and called functions too. An inequality on a name with a value is
+checked: `x^2|x>0` is `undef` for x = −3. In a function it is a branch: after `f(x):=x^2|x>0`, `f(x)` shows `piecewise(x^2,x>0)`.
+
 ### 12.21 Geometry
 
 Observed 2026-12-05 in 6.3.0.119 on a new Geometry page (Handheld page size, default settings). Labels as shown;

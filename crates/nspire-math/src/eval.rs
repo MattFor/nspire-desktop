@@ -1624,7 +1624,7 @@ impl Compiler<'_> {
 			return self.pow(lhs, rhs);
 		}
 		if op == With && !is_domain(rhs) {
-			return Err(CAS);
+			return self.with(lhs, rhs);
 		}
 		// `0<x<3` is `0<x and x<3`.
 		if is_order(op)
@@ -1657,6 +1657,44 @@ impl Compiler<'_> {
 			With => Box::new(move |x| if b(x) != 0.0 { a(x) } else { f64::NAN }),
 			_ => return Err(CAS),
 		})
+	}
+
+	/// `a*x^2|a=3 and x>0`: a value for a name, and no point where a condition does not hold.
+	fn with(&self, expr: &MathNode, conditions: &MathNode) -> Result<F, EvalError> {
+		use BinaryOp::*;
+		let mut inner = Compiler {
+			var: self.var.clone(),
+			env: self.env,
+			angle: self.angle,
+			params: self.params.clone(),
+			depth: self.depth + 1,
+			calls: self.calls,
+		};
+		let (mut checks, mut pending) = (Vec::new(), vec![conditions]);
+		while let Some(c) = pending.pop() {
+			let MathNode::Binary { op, lhs, rhs } = c else {
+				return Err(CAS);
+			};
+			match (op, lhs.as_ref()) {
+				(And, _) => pending.extend([rhs.as_ref(), lhs.as_ref()]),
+				(Eq, MathNode::Symbol(name)) => {
+					inner
+						.params
+						.push((name.to_lowercase(), Shared::from(self.compile(rhs)?)));
+				}
+				_ if is_domain(c) => checks.push(c),
+				_ => return Err(CAS),
+			}
+		}
+		let checks: Vec<F> = checks.into_iter().map(|c| inner.compile(c)).collect::<Result<_, _>>()?;
+		let f = inner.compile(expr)?;
+		Ok(Box::new(move |x| {
+			if checks.iter().all(|c| c(x) == 1.0) {
+				f(x)
+			} else {
+				f64::NAN
+			}
+		}))
 	}
 
 	fn pow(&self, lhs: &MathNode, rhs: &MathNode) -> Result<F, EvalError> {
@@ -2064,6 +2102,17 @@ mod tests {
 		.expect("approx");
 		// 14 significant digits, TI's internal precision.
 		assert_eq!(to_linear(&w.to_node()), "0.3");
+	}
+
+	#[test]
+	fn a_graph_ends_where_its_condition_does() {
+		let f = |text: &str| compile(&parse(text).unwrap(), "x", &NoEnvironment, AngleMode::Radian).unwrap();
+		let half = f("x^2|x>0");
+		assert_eq!(half.eval(2.0), 4.0);
+		assert!(half.eval(-2.0).is_nan());
+		let part = f("a*x|a=x+1 and x≥0 and x≤3");
+		assert_eq!(part.eval(3.0), 12.0);
+		assert!(part.eval(3.5).is_nan());
 	}
 
 	#[test]
