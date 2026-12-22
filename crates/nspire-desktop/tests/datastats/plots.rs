@@ -629,6 +629,8 @@ pub fn editor_datastats_curves(c: &Ctx) -> Result<(), String> {
 	let items = || p.t.tools_menu().map(|m| menu_labels(&m)).unwrap_or_default();
 	let selected = || items().iter().filter(|l| *l == "Hide Linear (mx+b)").count() == 3;
 	c.wait("the new fit is selected", selected)?;
+	// The menu knows the fit before the engine has its line, and a line that is not drawn takes no click.
+	c.wait("its line", || p.view().is_ok_and(|v| v.fit_label().is_some()))?;
 	let (a, b) = (dots()[3], dots()[4]);
 	let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
 	let beside = (middle.0, middle.1 + 60.0);

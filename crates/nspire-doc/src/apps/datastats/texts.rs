@@ -165,7 +165,6 @@ fn tree(text: &str) -> String {
 mod tests {
 	use super::*;
 
-	/// Run 9: `hello` on a scatter plot, then Hide Text; the text of several words and lines comes back.
 	#[test]
 	fn a_new_text_gets_a_free_number() {
 		let texts = |ids: &[u32]| -> Vec<UserText> {
@@ -182,6 +181,7 @@ mod tests {
 		assert_eq!(new_text_id(&texts(&[u32::MAX, FIRST, u32::MAX - 1])), FIRST + 1);
 	}
 
+	/// Run 9: `hello` on a scatter plot, then Hide Text; the text of several words and lines comes back.
 	#[test]
 	fn texts_are_written_as_ti_writes_them() {
 		let ns = Ns::fixed("dg", "urn:TI.DataGrapher");
