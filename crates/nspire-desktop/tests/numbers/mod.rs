@@ -111,6 +111,9 @@ fn numbers_python_keeps_values(c: &Ctx) -> Result<(), String> {
 		"print('exact', recall_value('p'), round(recall_value('q'), 5), recall_list('l'))",
 		"print('abs', eval_function('abs', -1e-7))",
 		"store_value('n', float('nan'))",
+		"recall_value('nothere')",
+		"recall_list('p')",
+		"recall_value('l')",
 		"print('done')",
 	] {
 		c.h.wait(line, 20, || !t.python.running())?;
@@ -131,6 +134,9 @@ fn numbers_python_keeps_values(c: &Ctx) -> Result<(), String> {
 		"exact 0.25 1.41421 [0.5, 3]\n",
 		"abs 1e-07\n",
 		"n cannot be stored",
+		"TypeError: Variable does not exist",
+		"TypeError: Variable must be a list",
+		"TypeError: Variable must be a number",
 	];
 	let missing: Vec<_> = want.iter().filter(|w| !said.contains(**w)).collect();
 	close(c)?;

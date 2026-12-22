@@ -397,6 +397,10 @@ fn ti_system_errors() {
 		err("TypeError", "Variable must be a list")
 	);
 	assert_eq!(
+		error(&format!("{pre}store_list('m', (1, 2))")),
+		err("TypeError", "Variable must be a list")
+	);
+	assert_eq!(
 		error(&format!("{pre}recall_value(5)")),
 		err("TypeError", "Variable name must be a string")
 	);
@@ -779,7 +783,7 @@ fn ti_rover_import_fails_without_hardware() {
 	let e = o.err();
 	assert_eq!(
 		(e.kind.as_str(), e.message.as_str(), e.line),
-		("tihubException", "TI-Innovator is not present.", Some(2))
+		("tihubException", "Hub not connected", Some(2))
 	);
 }
 

@@ -853,6 +853,17 @@ fn variable(tab: &DocTab, name: &str) -> Option<Variable> {
 	tab.doc.borrow().problem(tab.page().problem).ok()?.variable(name)
 }
 
+/// The error of `recall_value` and `recall_list`, spelt as TI's: no such variable, or not `wanted`.
+fn no_recall(tab: &DocTab, name: &str, wanted: &str) -> HostError {
+	HostError {
+		kind: HostErrorKind::Type,
+		message: match variable(tab, name) {
+			Some(_) => format!("Variable must be a {wanted}"),
+			None => "Variable does not exist".into(),
+		},
+	}
+}
+
 fn missing(name: &str) -> HostError {
 	HostError {
 		kind: HostErrorKind::Name,
@@ -879,13 +890,13 @@ fn request(tab: &DocTab, r: Request) {
 		Request::Recall { name } => reply(
 			variable(tab, &name)
 				.and_then(|v| number(&v.value, &settings))
-				.ok_or_else(|| missing(&name)),
+				.ok_or_else(|| no_recall(tab, &name, "number")),
 		),
 		Request::RecallList { name } => {
 			let list = variable(tab, &name)
 				.filter(|v| v.kind == VarKind::List)
 				.and_then(|v| numbers(&v.value, &settings));
-			reply(list.map(Value::List).ok_or_else(|| missing(&name)));
+			reply(list.map(Value::List).ok_or_else(|| no_recall(tab, &name, "list")));
 		}
 		Request::Store { name, value } => {
 			let stored = ti_number(&value).is_some_and(|text| {
@@ -1918,8 +1929,6 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 	rgb(cr, nspire_python::Rgb::WHITE);
 	cr.paint()?;
 	cr.set_antialias(cairo::Antialias::None);
-	// Square caps make a line cover both end pixels.
-	cr.set_line_cap(cairo::LineCap::Square);
 	cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
 	cr.set_font_size(11.0);
 	for s in shapes {
@@ -1928,9 +1937,15 @@ fn paint(cr: &cairo::Context, shapes: &[Shape]) -> Result<(), cairo::Error> {
 		cr.set_line_width(width);
 		let dashes: &[f64] = match s.pen.1 {
 			PenStyle::Solid => &[],
-			PenStyle::Dotted => &[0.0, 3.0 * width],
-			PenStyle::Dashed => &[3.0 * width, 4.0 * width],
+			PenStyle::Dotted => &[width, 2.0 * width],
+			PenStyle::Dashed => &[3.0 * width, 2.0 * width],
 		};
+		// TI's lines end flat at the centres of their end pixels; a square cap makes a thin one cover both.
+		cr.set_line_cap(if dashes.is_empty() && s.pen.0 == nspire_python::PenSize::Thin {
+			cairo::LineCap::Square
+		} else {
+			cairo::LineCap::Butt
+		});
 		match &s.op {
 			DrawOp::Line { x1, y1, x2, y2 } => {
 				cr.move_to(p(*x1), p(*y1));
@@ -2559,6 +2574,39 @@ mod tests {
 		let row = |op| picture(&[op], (10, 20), (21, 1)).concat();
 		assert_eq!(row(DrawOp::Poly(points.clone())), "....................#");
 		assert_eq!(row(DrawOp::FillPoly(points)).matches('#').count(), 10);
+	}
+
+	/// Pens are 1, 3 and 5 pixels wide; dots are as long as the pen is wide, dashes three times that, gaps twice.
+	#[test]
+	fn pens_have_the_widths_and_dashes_of_the_handheld() {
+		use nspire_python::PenSize;
+		let line = |size, style| {
+			let line = DrawOp::Line {
+				x1: 10,
+				y1: 20,
+				x2: 60,
+				y2: 20,
+			};
+			picture(&[DrawOp::SetPen(size, style), line], (10, 16), (30, 9))
+		};
+		for (size, width) in [(PenSize::Thin, 1), (PenSize::Medium, 3), (PenSize::Thick, 5)] {
+			for (style, on, off) in [
+				(PenStyle::Solid, 30, 0),
+				(PenStyle::Dotted, width, 2 * width),
+				(PenStyle::Dashed, 3 * width, 2 * width),
+			] {
+				let rows = line(size, style);
+				let painted: Vec<_> = rows.iter().filter(|r| r.contains('#')).collect();
+				assert_eq!(painted.len(), width, "{size:?} {style:?}: {rows:#?}");
+				let period = format!("{}{}", "#".repeat(on), ".".repeat(off));
+				let want: String = period.chars().cycle().take(30).collect();
+				// Which of its two end pixels a flat line paints is a rounding.
+				assert!(
+					painted.iter().all(|r| **r == want || r[1..] == want[..29]),
+					"{size:?} {style:?}: {rows:#?}"
+				);
+			}
+		}
 	}
 
 	#[test]

@@ -29,9 +29,9 @@ def recall_list(name):
 
 
 def store_list(name, values):
-	if not isinstance(values, (list, tuple)) or not all(_number(v) for v in values):
+	if not isinstance(values, list) or not all(_number(v) for v in values):
 		raise TypeError('Variable must be a list')
-	_call('store_list', _name(name), list(values))
+	_call('store_list', _name(name), values)
 
 
 def eval_function(name, value):

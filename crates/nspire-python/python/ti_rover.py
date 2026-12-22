@@ -2,4 +2,4 @@
 # handheld; with no hub attached the import fails exactly as TI's does.
 from ti_innovator import tihubException
 
-raise tihubException('TI-Innovator is not present.')
+raise tihubException('Hub not connected')

@@ -2260,7 +2260,12 @@ Student Software 6.3.0.119, Handheld page size, 2026-12-21.
 - **`Line Color`** is disabled while the caret is in text or in a math box.
 - **Python drawings.** The 13 symbols of `plot_xy` are bitmaps around the point: filled and open circles of radius 2
   (1, 2), a filled and an open 3 × 3 square (3, 4), `×` and `+` (5, 6), one pixel (7), and filled and open circles of
-  radius 3 (8, 9), 5 (10, 11) and 7 (12, 13). `draw_poly` does not close the outline.
+  radius 3 (8, 9), 5 (10, 11) and 7 (12, 13). `draw_poly` does not close the outline. Pens are 1, 3 and 5 pixels wide.
+  A dot is as long as the pen is wide, a dash three times that, and a gap twice. Lines end flat.
+- **Errors of `ti_system`.** `recall_value` and `recall_list` raise `TypeError: Variable does not exist`, and
+  `recall_list` of a number raises `TypeError: Variable must be a list`. `store_list` does not store a tuple.
+- **`set_window` with a minimum that is not below its maximum** shows a dialog with the title `Error` in TI and ends the
+  program there, past every `except`. Nspire Desktop raises a `ValueError`.
 - **Python `Actions ▸ Settings...`** is a dialog `Settings...` with the list `Font Size`, `OK` and `Cancel`. `Open...`
   marks the current program in its list.
 

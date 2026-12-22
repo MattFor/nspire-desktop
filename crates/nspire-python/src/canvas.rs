@@ -38,9 +38,9 @@ impl Rgb {
 pub enum PenSize {
 	/// `"thin"`, 1 pixel (the default).
 	Thin,
-	/// `"medium"`, 2 pixels.
+	/// `"medium"`, 3 pixels.
 	Medium,
-	/// `"thick"`, 3 pixels.
+	/// `"thick"`, 5 pixels.
 	Thick,
 }
 
@@ -49,8 +49,8 @@ impl PenSize {
 	pub fn pixels(self) -> u32 {
 		match self {
 			PenSize::Thin => 1,
-			PenSize::Medium => 2,
-			PenSize::Thick => 3,
+			PenSize::Medium => 3,
+			PenSize::Thick => 5,
 		}
 	}
 }
