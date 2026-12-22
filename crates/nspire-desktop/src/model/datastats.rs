@@ -395,6 +395,18 @@ pub enum Selected {
 	Region(ShadeTarget),
 }
 
+/// Whose label shows: the selected one's, else that of the fit, value, function or normal curve added last **[TI]**.
+fn labelled(page: Option<&DataStats>, selected: Option<&Selected>) -> Option<Selected> {
+	selected
+		.cloned()
+		.or_else(|| match page?.plots.first()?.newest.clone()? {
+			Coloured::Fit(f) => Some(Selected::Fit(f)),
+			Coloured::Plotted(n) => Some(Selected::Plotted(n)),
+			Coloured::NormalPdf => Some(Selected::NormalPdf),
+			_ => None,
+		})
+}
+
 /// A plotted value or function as the page draws it, worked out for the problem's variables now.
 #[derive(Debug)]
 pub struct Overlay {
@@ -455,7 +467,7 @@ pub fn plotted(name: &str, expression: &str, shown: &str, function: bool) -> Plo
 }
 
 /// Draws the plotted values and functions over a plot of a numeric list, `width` x `height`: a value as a vertical
-/// line, a function as its graph; the selected one thick with its label where TI first placed it (run 6).
+/// line, a function as its graph; the selected one thick. A label stands where TI first placed it (run 6).
 pub fn overlay(
 	s: &mut Scene,
 	items: &[Overlay],
@@ -480,8 +492,10 @@ pub fn overlay(
 		ymax: vhi,
 	};
 	let columns = ((right - left) as usize).clamp(2, 4000);
+	let labelled = labelled(page, selected);
 	for o in items {
-		let chosen = matches!(selected, Some(Selected::Plotted(n)) if nspire_doc::sym::same_name(n, &o.name));
+		let is =
+			|s: Option<&Selected>| matches!(s, Some(Selected::Plotted(n)) if nspire_doc::sym::same_name(n, &o.name));
 		let (pieces, at) = match &o.draw {
 			Drawn::Value(v) if s.on_y => (
 				if (vlo..=vhi).contains(v) {
@@ -510,8 +524,8 @@ pub fn overlay(
 				(width * 185.0 / PAGE.0, 80.0 * unit),
 			),
 		};
-		s.line(chosen, page, &Coloured::Plotted(o.name.clone()), pieces);
-		if chosen {
+		s.line(is(selected), page, &Coloured::Plotted(o.name.clone()), pieces);
+		if is(labelled.as_ref()) {
 			s.anchored.push((shown(&o.label), at.0, at.1, 0.0, 0.0));
 		}
 	}
@@ -1750,7 +1764,7 @@ pub fn layout(
 			s.cases.dots = trace::paired(x, y);
 			// Analyze, as runs 3 and 5 showed it: the selected line or fit thick with its label flush right in TI's
 			// text box, the others thin with their labels off the page. With nothing selected (a page just opened)
-			// every line is thin and the newest fit, else the newest line, keeps its label.
+			// every line is thin.
 			let lines = page
 				.and_then(|p| p.plots.first())
 				.map_or(&[][..], |p| p.movables.as_slice());
@@ -1806,14 +1820,13 @@ pub fn layout(
 					}));
 				}
 			}
-			let labelled = match selected {
-				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == *f).map(Ok),
+			let labelled = match labelled(page, selected) {
+				Some(Selected::Fit(f)) => fits.iter().find(|x| x.fit == f).map(Ok),
 				Some(Selected::Line(n)) => {
-					let found = sloped.iter().find(|l| nspire_doc::sym::same_name(&l.name, n));
+					let found = sloped.iter().find(|l| nspire_doc::sym::same_name(&l.name, &n));
 					found.copied().map(Err)
 				}
-				Some(Selected::Plotted(_) | Selected::NormalPdf | Selected::Text(_) | Selected::Region(_)) => None,
-				None => fits.last().map(Ok).or_else(|| sloped.last().copied().map(Err)),
+				_ => None,
 			};
 			let right = width - 2.0 * unit;
 			// Over a residual plot TI's labels sit higher (run 7: 47 and 71 for 71 and 105).
@@ -1874,7 +1887,7 @@ pub fn layout(
 				let pieces = points.windows(2).map(|w| (w[0].0, w[0].1, w[1].0, w[1].1));
 				let chosen = selected == Some(&Selected::NormalPdf);
 				s.line(chosen, Some(page), &Coloured::NormalPdf, pieces);
-				if chosen {
+				if labelled(Some(page), selected) == Some(Selected::NormalPdf) {
 					// TI's text box: 125 to 146, up to the page's right edge.
 					let right = width - 2.0 * unit;
 					s.anchored.push((shown(&pdf.label()), right, 135.5 * unit, 1.0, 0.5));
@@ -2853,6 +2866,44 @@ mod tests {
 		assert!(zeros("b1", None, PlotKind::Histogram).is_empty());
 	}
 
+	/// A page just opened shows the label of what was added last, thin; a selected line takes its place.
+	#[test]
+	fn the_newest_keeps_its_label() {
+		let cols = columns(&[Variable::new("a1", VarKind::List, "{1,2,2,3,3,3,4,5,10}")]);
+		let mut page = DataStats {
+			x: Some("a1".into()),
+			y: None,
+			plots: vec![nspire_doc::apps::Plot {
+				plot_type: Some(PlotKind::Histogram.galileo()),
+				bins: Some([1.0, 1.0, 0.0]),
+				normal_pdf: Some(String::new()),
+				..Default::default()
+			}],
+			nominal: [false; 2],
+			split: None,
+			attributes: Vec::new(),
+			axes: Vec::new(),
+			images: Vec::new(),
+		};
+		let items = ["v1", "v2"].map(|n| Overlay {
+			name: n.into(),
+			label: format!("{n}:=3."),
+			draw: Drawn::Value(3.0),
+		});
+		let labels = |page: &DataStats, selected: Option<Selected>| {
+			let mut s = layout(&cols, Some(page), &[], selected.as_ref(), 318.0, 212.0);
+			overlay(&mut s, &items, Some(page), selected.as_ref(), 318.0, 212.0);
+			assert_eq!(s.fits.is_empty(), selected.is_none());
+			s.anchored.into_iter().map(|a| a.0).collect::<Vec<_>>()
+		};
+		page.plots[0].newest = Some(Coloured::Plotted("V2".into()));
+		assert_eq!(labels(&page, None), ["v2:=3."]);
+		assert_eq!(labels(&page, Some(Selected::Plotted("v1".into()))), ["v1:=3."]);
+		page.plots[0].newest = Some(Coloured::NormalPdf);
+		let label = labels(&page, None);
+		assert!(label.len() == 1 && label[0].contains("normPdf"), "{label:?}");
+	}
+
 	/// Lists of different lengths pair case by case; a void on either side leaves the case out.
 	#[test]
 	fn scatter_pairs_cases() {
@@ -3176,10 +3227,9 @@ mod tests {
 			Some([1.0, 0.0])
 		);
 		assert_eq!(dragged(&locked, Grip::Turn, (1.0, 2.0), (0.0, 2.0), window), None);
-		// With nothing selected every line is thin and the newest keeps its label.
+		// With nothing selected every line is thin, without a label (runs 5 and 6: a page with one line, opened).
 		let s = layout(&cols, Some(&page), &[], None, 636.0, 424.0);
-		assert!(s.fits.is_empty());
-		assert!(s.anchored.iter().any(|a| a.0.starts_with("m2(x):=")));
+		assert!(s.fits.is_empty() && s.anchored.is_empty(), "{:?}", s.anchored);
 		// Run 6: Show Residual Squares on m2 after the turn: TI's sum, a square per point; above the falling line
 		// the square lies right of the point, below it left.
 		let (m, b) = (-1.251_190_150_478_795, 8.671_890_560_875_51);
@@ -3357,6 +3407,10 @@ mod tests {
 			(lo + 3.004_761_904).abs() < 1e-6 && (hi - 3.980_952_380).abs() < 1e-6,
 			"{lo} {hi}"
 		);
+		assert!(scene.anchored.is_empty(), "{:?}", scene.anchored);
+		page.plots[0].newest = Some(Coloured::Fit(Regression::LinearMx));
+		let opened = layout(&cols, Some(&page), &fits[..1], None, 318.0, 212.0);
+		assert_eq!(opened.anchored.len(), 1);
 		residual_plot(&mut scene, &points, 318.0, 212.0);
 		let below: Vec<&str> = scene
 			.y_texts

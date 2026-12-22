@@ -36,7 +36,7 @@ fn number(e: &Element, ns: &Ns, local: &str) -> Option<u32> {
 }
 
 /// What an element of `DG_PLOT` draws.
-fn drawn(e: &Element, ns: &Ns) -> Option<Coloured> {
+pub(super) fn drawn(e: &Element, ns: &Ns) -> Option<Coloured> {
 	if ns.is(e, "PlotLine") {
 		return ns.text(e, "SymName").map(Coloured::Line);
 	}
@@ -244,5 +244,15 @@ mod tests {
 			);
 		}
 		assert!(set_list(&mut root, &ns, ("nolist", None), "Green").is_err());
+
+		// The last one in the file, whatever its kind; the line of a normal probability plot is none of them.
+		for (n, want) in [
+			("ti-34.xml", Some(Coloured::Fit(Regression::LinearMx))),
+			("ti-66.xml", Some(Coloured::Plotted("f1".into()))),
+			("ti-92.xml", Some(Coloured::NormalPdf)),
+			("ti-126.xml", None),
+		] {
+			assert_eq!(super::super::read(&page(n), &ns).plots[0].newest, want, "{n}");
+		}
 	}
 }

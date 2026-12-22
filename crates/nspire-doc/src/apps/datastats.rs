@@ -135,6 +135,9 @@ pub struct Plot {
 	pub all_labels: bool,
 	/// Analyze ▸ Residuals ▸ Show Residual Plot: whose residuals the plot under a scatter plot shows.
 	pub residual: Option<ResidualTarget>,
+	/// The fit, plotted value, plotted function or normal curve that was added last. Its label shows when the page
+	/// opens; that of a movable line does not **[TI]**.
+	pub newest: Option<Coloured>,
 	/// The stored colours of the lines and regions.
 	pub colours: Vec<(Coloured, u32)>,
 	/// The stored colours of the lists that the page's data source names.
@@ -1377,6 +1380,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				residual: residual_of(p, ns),
 				texts: texts::read(p, ns),
 				shades: shade::read(p, ns),
+				newest: ns.children(p, "PlotElement").last().and_then(|e| colour::drawn(e, ns)),
 				colours: colour::read(p, ns),
 				list_colours: root
 					.and_then(|r| ns.child(r, "DG_DATASRC"))
