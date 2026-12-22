@@ -4,14 +4,14 @@ use super::*;
 use nspire_desktop::ui::notes::NotesView;
 
 /// The centre of `w` in the window, for xdotool.
-fn centre(c: &Ctx, w: &impl IsA<gtk::Widget>) -> Result<[String; 2], String> {
+pub fn centre(c: &Ctx, w: &impl IsA<gtk::Widget>) -> Result<[String; 2], String> {
 	let b = w.compute_bounds(&c.w.win).ok_or("no place in the window")?;
 	let at = b.center();
 	Ok([at.x().round().to_string(), at.y().round().to_string()])
 }
 
 /// The item of the Document Tools that says `label`.
-fn tool(c: &Ctx, label: &str) -> Result<gtk::Widget, String> {
+pub fn tool(c: &Ctx, label: &str) -> Result<gtk::Widget, String> {
 	fn find(w: &gtk::Widget, label: &str) -> Option<gtk::Widget> {
 		if w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == label) {
 			return Some(w.clone());
@@ -45,7 +45,7 @@ fn new_page(c: &Ctx) -> Result<(DocTab, NotesView), String> {
 }
 
 /// Closes the document in front without a save.
-pub(super) fn close(c: &Ctx) -> Result<(), String> {
+pub fn close(c: &Ctx) -> Result<(), String> {
 	let open = c.w.document_titles().len();
 	c.w.activate("close-document");
 	c.wait("closed or asked", || {

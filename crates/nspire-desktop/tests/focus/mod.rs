@@ -18,7 +18,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 ];
 
 /// The item `label` of Document Tools, with its group open and the others closed.
-fn tool(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+pub fn tool(w: &gtk::Widget, label: &str) -> Option<gtk::Button> {
 	if let Some(b) = w.downcast_ref::<gtk::Button>() {
 		return texts(w).iter().any(|t| t.contains(label)).then(|| b.clone());
 	}

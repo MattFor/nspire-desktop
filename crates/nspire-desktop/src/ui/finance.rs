@@ -10,6 +10,7 @@ use gtk::prelude::*;
 
 use super::editor::DocTab;
 use crate::model::finance::{self, FIELDS};
+use crate::model::mathwiz::NUMERIC;
 
 /// The field widgets: five entries, two spin buttons and the END / BEGIN choice.
 struct Fields {
@@ -42,11 +43,31 @@ impl Fields {
 		v
 	}
 
+	/// Always two lines: a dialog that changes its height is moved by the window manager.
+	fn say(&self, text: &str) {
+		let second = if text.contains('\n') { "" } else { "\n" };
+		self.status.set_label(&format!("{text}{second}"));
+	}
+
 	fn set_text(&self, entry: &gtk::Entry, text: &str) {
 		self.filling.set(true);
 		entry.set_text(text);
 		self.filling.set(false);
 	}
+}
+
+/// Say what is wrong, then give the keyboard back to `entry` with its text selected.
+fn refuse(entry: &gtk::Entry, message: &'static str) {
+	let Some(win) = entry.root().and_downcast::<gtk::Window>() else {
+		return;
+	};
+	let entry = entry.downgrade();
+	glib::spawn_future_local(async move {
+		super::dialogs::error(&win, message).await;
+		if let Some(e) = entry.upgrade() {
+			e.grab_focus();
+		}
+	});
 }
 
 /// Open the Finance Solver for the active page's problem, showing the values stored there.
@@ -75,6 +96,8 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 			let l = gtk::Label::builder()
 				.label(f.label)
 				.xalign(1.0)
+				// Room for the bold and framed look after a solve.
+				.width_chars(8)
 				.css_classes(["dim-label"])
 				.build();
 			grid.attach(&l, 0, row as i32, 1, 1);
@@ -105,7 +128,7 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 	let status = gtk::Label::builder()
 		.justify(gtk::Justification::Center)
 		.halign(gtk::Align::Center)
-		.lines(2)
+		.width_chars(36)
 		.build();
 	status.set_widget_name("finance-status");
 	grid.attach(&status, 0, 9, 2, 1);
@@ -133,11 +156,11 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 		focus.connect_enter(move |_| {
 			let Some(fs) = fs.upgrade() else { return };
 			let line = FIELDS[i].status;
-			fs.status.set_label(&if i < 5 {
-				format!("Press ENTER to calculate\n{line}")
+			if i < 5 {
+				fs.say(&format!("Press ENTER to calculate\n{line}"));
 			} else {
-				line.to_owned()
-			});
+				fs.say(line);
+			}
 		});
 		let fs = Rc::downgrade(&f);
 		focus.connect_leave(move |_| {
@@ -149,6 +172,19 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 			{
 				fs.set_text(&fs.entries[i], short);
 			}
+			let Some(e) = fs.entries.get(i).filter(|e| finance::number(&e.text()).is_none()) else {
+				return;
+			};
+			// Not when the dialog closes or another window gets the keyboard: the field has it still then.
+			let e = e.downgrade();
+			glib::idle_add_local_once(move || {
+				if let Some(e) = e.upgrade()
+					&& e.is_mapped()
+					&& e.focus_child().is_none()
+				{
+					refuse(&e, NUMERIC);
+				}
+			});
 		});
 		widget.add_controller(focus);
 	}
@@ -157,7 +193,7 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 		e.connect_changed(move |_| {
 			let Some(fs) = fs.upgrade() else { return };
 			if !fs.filling.get() {
-				fs.status.set_label(FIELDS[i].editing);
+				fs.say(FIELDS[i].editing);
 			}
 		});
 		let (fs, tab) = (Rc::downgrade(&f), tab.downgrade());
@@ -166,7 +202,14 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 				return;
 			};
 			let mut values = fs.values();
-			let Some(x) = finance::solve(&values, i) else { return };
+			let Some(x) = finance::solve(&values, i) else {
+				let wrong = (0..5).find(|&k| k != i && finance::number(&values[k]).is_none());
+				match wrong {
+					Some(k) => refuse(&fs.entries[k], NUMERIC),
+					None => refuse(e, finance::NO_SOLUTION),
+				}
+				return;
+			};
 			values[i].clone_from(&x);
 			if !tab.transaction(
 				"Finance Solver",
@@ -193,7 +236,7 @@ pub fn show(tab: &DocTab) -> Option<gtk::Window> {
 					l.remove_css_class("frame");
 				}
 			}
-			fs.status.set_label(finance::STORED);
+			fs.say(finance::STORED);
 		});
 	}
 	super::dialogs::add_escape(&dlg);

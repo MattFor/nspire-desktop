@@ -52,7 +52,7 @@ pub fn insert_system(e: &mut Editor, n: usize, variables: &str, linear: bool) {
 }
 
 /// TI's message for a coefficient that is not a number.
-const NUMERIC: &str = "Input argument must be numeric\nOnly inputs containing numeric values are allowed.";
+pub const NUMERIC: &str = "Input argument must be numeric\nOnly inputs containing numeric values are allowed.";
 
 /// `n` in subscript digits (`₁₂`).
 fn subscript(n: usize) -> String {

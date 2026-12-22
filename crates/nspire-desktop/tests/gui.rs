@@ -1861,7 +1861,7 @@ fn editor_finance_solver(c: &Ctx) -> Result<(), String> {
 	let status = || {
 		find_named(dlg.upcast_ref(), "finance-status")
 			.and_then(|l| l.downcast::<gtk::Label>().ok())
-			.map(|l| l.label().to_string())
+			.map(|l| l.label().trim_end().to_owned())
 			.unwrap_or_default()
 	};
 	check(status() == "Edit Number of Payments, N", status)?;

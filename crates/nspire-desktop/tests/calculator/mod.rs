@@ -6,7 +6,8 @@ use std::time::Duration;
 use gtk::prelude::*;
 use nspire_doc::{Edit, NewApp, PageId};
 
-use super::{Ctx, DocTab, Test, calc_keys, calc_type, check, find_button, find_named, focus_main};
+use super::notes::focus::{centre, close, tool};
+use super::{Ctx, DocTab, Test, calc_keys, calc_type, check, find_button, find_named, focus_main, type_keys};
 
 pub const TESTS: &[(&str, Test)] = &[
 	("calculator_wide_items", calculator_wide_items),
@@ -14,6 +15,9 @@ pub const TESTS: &[(&str, Test)] = &[
 	("calculator_left_entry", calculator_left_entry),
 	("calculator_undo_entry", calculator_undo_entry),
 	("calculator_library", calculator_library),
+	("calculator_typed_meanwhile", calculator_typed_meanwhile),
+	("calculator_dialog_cancelled", calculator_dialog_cancelled),
+	("calculator_finance_errors", calculator_finance_errors),
 	("keypad_screens", keypad_screens),
 ];
 
@@ -422,6 +426,170 @@ fn calculator_long_entry(c: &Ctx) -> Result<(), String> {
 		done.set(true);
 	});
 	c.wait("the engine is free", || ended.get())
+}
+
+/// What is typed while an entry runs starts a new line, wherever the caret stood in the entry. A move of the caret goes
+/// on with the entry.
+fn calculator_typed_meanwhile(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	let hold = || {
+		let (gate, held) = mpsc::channel::<()>();
+		let engine = t.cas(0);
+		gtk::glib::spawn_future_local(async move {
+			engine
+				.call(move |_| {
+					let _ = held.recv_timeout(Duration::from_secs(20));
+				})
+				.await;
+		});
+		gate
+	};
+	calc_keys(c, &v, &["Escape"])?;
+	// The caret stays in the brackets, and in the denominator.
+	for (n, (typed, entry, next, want)) in [
+		("factor(35", "factor(35)", "8*8", "8*8"),
+		("1/2", "1/2", "+3", "+3"),
+		("20+3", "20+3", "9", "9"),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let gate = hold();
+		type_keys(c, typed)?;
+		calc_keys(c, &v, &["Return"])?;
+		check(v.busy() && v.entry.text() == entry, || v.entry.text())?;
+		type_keys(c, next)?;
+		let line = v.entry.text();
+		check(line.ends_with(want) && !line.contains(entry), || {
+			format!("{typed}, then {next}: {line}")
+		})?;
+		gate.send(()).map_err(|e| e.to_string())?;
+		c.wait("the result", || v.rows().len() == n + 1)?;
+		check(v.rows()[n].0 == entry && v.entry.text() == line, || {
+			format!("{:?}, then {:?}", v.rows(), v.entry.text())
+		})?;
+		v.entry.set_text("");
+	}
+	let gate = hold();
+	type_keys(c, "7+1")?;
+	calc_keys(c, &v, &["Return", "Left", "0"])?;
+	check(v.entry.text() == "7+01", || v.entry.text())?;
+	gate.send(()).map_err(|e| e.to_string())?;
+	c.wait("the last result", || v.rows().len() == 4)?;
+	check(v.entry.text() == "7+01", || v.entry.text())?;
+	drop((v, t));
+	close(c)
+}
+
+/// After Cancel in a dialog from the Document Tools the keyboard is in the entry line again, where it was, and a click
+/// in the empty history leaves it there.
+fn calculator_dialog_cancelled(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some_and(|v| v.root.width() > 0))?;
+	let v = t.calc_view().ok_or("no Calculator")?;
+	calc_keys(c, &v, &["Escape"])?;
+	type_keys(c, "12")?;
+	// Only its group is open: the items are then in sight.
+	let name = "2:Derivative at a Point...";
+	tool(c, name)?;
+	super::focus::tool(c.w.win.upcast_ref(), name).ok_or("no item")?;
+	// The name of a group closes and opens it.
+	for _ in 0..2 {
+		c.h.pump(400);
+		let [x, y] = centre(c, &tool(c, "4:Calculus")?)?;
+		c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	}
+	c.h.pump(400);
+	let [x, y] = centre(c, &tool(c, name)?)?;
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	let (dlg, _) = c.h.dialog("Derivative at a Point", 10)?;
+	c.h.focus(&dlg)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("cancelled", || !dlg.is_visible())?;
+	focus_main(c)?;
+	type_keys(c, "34")?;
+	check(v.entry.text() == "1234", || format!("after Escape: {}", v.entry.text()))?;
+	let b = v.root.compute_bounds(&c.w.win).ok_or("no place in the window")?;
+	let (x, y) = (b.center().x().round(), (b.y() + b.height() / 4.0).round());
+	c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "1"])?;
+	c.h.pump(200);
+	type_keys(c, "5")?;
+	check(v.entry.text() == "12345", || {
+		format!("after a click in the history: {}", v.entry.text())
+	})?;
+	drop((v, t));
+	close(c)
+}
+
+/// The Finance Solver names what is wrong and goes back to that field, and it keeps its size while its status changes.
+fn calculator_finance_errors(c: &Ctx) -> Result<(), String> {
+	let t = c.w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	c.w.activate("finance-solver");
+	let (dlg, _) = c.h.dialog("Finance Solver", 10)?;
+	let field = |name: &str| find_named(dlg.upcast_ref(), name).ok_or_else(|| format!("no {name}"));
+	let entry =
+		|name: &str| field(name).and_then(|e| e.downcast::<gtk::Entry>().map_err(|_| format!("{name} is no entry")));
+	let has_keys = |e: &gtk::Entry| e.focus_child().is_some();
+	c.h.focus(&dlg)?;
+	c.h.pump(200);
+	let size = (dlg.width(), dlg.height());
+	let same = |when: &str| {
+		c.h.pump(100);
+		check((dlg.width(), dlg.height()) == size, || {
+			format!("{when}: {:?}, first {size:?}", (dlg.width(), dlg.height()))
+		})
+	};
+	entry("tvm.n")?.set_text("360");
+	same("typed")?;
+	let rate = entry("tvm.i")?;
+	rate.grab_focus();
+	same("the next field")?;
+	rate.set_text("abc");
+	entry("tvm.pv")?.grab_focus();
+	let said = c.h.answer("Error", "OK")?;
+	check(said.starts_with("Input argument must be numeric"), || said.clone())?;
+	c.wait("the field at fault", || {
+		has_keys(&rate) && rate.selection_bounds() == Some((0, 3))
+	})?;
+	// Its own value does not count when it is what Enter asks for, but nothing fits zeros.
+	rate.emit_activate();
+	let said = c.h.answer("Error", "OK")?;
+	check(said.starts_with("No sign change"), || said.clone())?;
+	c.wait("the field again", || has_keys(&rate))?;
+	rate.set_text("6");
+	entry("tvm.pv")?.set_text("x");
+	entry("tvm.pmt")?.emit_activate();
+	let said = c.h.answer("Error", "OK")?;
+	check(said.starts_with("Input argument must be numeric"), || said.clone())?;
+	let value = entry("tvm.pv")?;
+	c.wait("the second field at fault", || has_keys(&value))?;
+	value.set_text("200000");
+	for name in ["tvm.ppy", "tvm.cpy", "tvm.pmtat"] {
+		field(name)?.grab_focus();
+		same(name)?;
+	}
+	let payment = entry("tvm.pmt")?;
+	payment.grab_focus();
+	payment.emit_activate();
+	check(payment.text().starts_with('\u{2212}'), || payment.text().to_string())?;
+	same("solved")?;
+	entry("tvm.fv")?.grab_focus();
+	same("left")?;
+	// Escape closes it with a wrong value too, and asks nothing.
+	entry("tvm.fv")?.set_text("x");
+	c.h.focus(&dlg)?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("closed", || !dlg.is_visible())?;
+	c.h.pump(300);
+	check(c.h.window("Error").is_none(), || "Escape brings an error".into())?;
+	drop((t, dlg));
+	close(c)
 }
 
 /// The Giac processes that this process started.

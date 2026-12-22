@@ -1609,7 +1609,7 @@ impl Window {
 				return;
 			};
 			if field.is_editable() {
-				field.edit(|e| crate::model::calcmenu::apply(e, &crate::model::calcmenu::catalog_spec(&text)));
+				field.put(|e| crate::model::calcmenu::apply(e, &crate::model::calcmenu::catalog_spec(&text)));
 				field.grab_focus();
 			}
 		});

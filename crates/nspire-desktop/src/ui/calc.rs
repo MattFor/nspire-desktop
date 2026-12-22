@@ -105,7 +105,9 @@ pub fn undo_run(tab: &DocTab) -> bool {
 		return false;
 	};
 	let view = tab.calc_at(pane);
-	if let Some(v) = view.as_ref().filter(|v| v.entry.text().trim().is_empty()) {
+	// Set also when it is there still, so that typing goes on with it.
+	let held = |v: &&CalcView| ["", run.text.as_str()].contains(&v.entry.text().trim());
+	if let Some(v) = view.as_ref().filter(held) {
 		v.entry.set_text(&run.text);
 	}
 	let line = view
@@ -519,7 +521,7 @@ pub fn open_dialog(tab: &DocTab, id: &str) {
 		if let Some(field) = field.filter(MathEdit::is_editable) {
 			field.grab_focus();
 			match answer {
-				Answer::Edit(put) => field.edit(put),
+				Answer::Edit(put) => field.put(put),
 				Answer::Text(t) => field.insert_text(&t),
 				Answer::Command(t) => {
 					field.insert_text(&t);
@@ -717,6 +719,9 @@ impl CalcView {
 		v.list.set_factory(Some(&v.factory()));
 		v.scroll_to_end();
 		v.show_run();
+		if v.run().is_some_and(|r| r.text == v.entry.text()) {
+			v.entry.set_entered();
+		}
 		let weak = Rc::downgrade(&v.0);
 		stop.connect_clicked(move |_| {
 			if let Some(run) = weak.upgrade().and_then(|v| CalcView(v).run()) {
@@ -1109,7 +1114,7 @@ impl CalcView {
 		if !self.entry.is_editable() {
 			return;
 		}
-		self.entry.edit(|e| calcmenu::apply(e, spec));
+		self.entry.put(|e| calcmenu::apply(e, spec));
 		self.entry.grab_focus();
 	}
 
@@ -1202,6 +1207,9 @@ impl CalcView {
 			stopped: stopped.clone(),
 			after: tab.newest_step(),
 		});
+		if self.entry.text().trim() == text {
+			self.entry.set_entered();
+		}
 		let own = stopped.clone();
 		let weak = Rc::downgrade(&self.0);
 		glib::timeout_add_local_once(BUSY_DELAY, move || {
@@ -1360,8 +1368,8 @@ impl CalcView {
 	}
 
 	/// Store the entry line in the document when it changed. Text that does not parse stays out (the document
-	/// holds the entry line as a math tree). An entry that runs is still in the line: a Save or a question before the
-	/// document closes must not miss it.
+	/// holds the entry line as a math tree). An entry that runs is still in the line, until something else is typed: a
+	/// Save or a question before the document closes must not miss it.
 	pub fn flush(&self) {
 		if self.detached.get() {
 			return;

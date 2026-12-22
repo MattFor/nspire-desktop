@@ -77,6 +77,8 @@ mod imp {
 		pub editable: Cell<bool>,
 		/// The text last set from outside, returned as it is until the first edit (lossless saving).
 		pub loaded: RefCell<Option<String>>,
+		/// What it holds was entered and runs: what is put in next starts a new line.
+		pub entered: Cell<bool>,
 		/// How far the drawing is scrolled left to keep the caret in view.
 		pub scroll: Cell<f64>,
 		/// A palette icon: a fixed cell, the template shrunk to fit and its fields drawn solid.
@@ -92,6 +94,7 @@ mod imp {
 				layout: RefCell::default(),
 				editable: Cell::new(true),
 				loaded: RefCell::default(),
+				entered: Cell::new(false),
 				scroll: Cell::new(0.0),
 				icon: Cell::new(false),
 				faint: Cell::new(false),
@@ -653,6 +656,7 @@ impl MathEdit {
 	/// Run an editor operation; an edit ends the loaded text and emits `changed`.
 	pub fn edit<R>(&self, f: impl FnOnce(&mut Editor) -> R) -> R {
 		let imp = self.imp();
+		imp.entered.set(false);
 		let (r, changed) = {
 			let mut ed = imp.editor.borrow_mut();
 			let before = ed.row().clone();
@@ -668,6 +672,23 @@ impl MathEdit {
 		}
 		self.queue_draw();
 		r
+	}
+
+	/// An edit that puts something in: after [`MathEdit::set_entered`] it starts a new line.
+	pub fn put<R>(&self, f: impl FnOnce(&mut Editor) -> R) -> R {
+		let entered = self.imp().entered.get();
+		self.edit(|e| {
+			if entered {
+				*e = Editor::default();
+			}
+			f(e)
+		})
+	}
+
+	/// What the field holds was entered and runs. It stays in sight until something is put in; a move of the caret or
+	/// a deletion goes on with it.
+	pub fn set_entered(&self) {
+		self.imp().entered.set(true);
 	}
 
 	fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
@@ -704,7 +725,7 @@ impl MathEdit {
 			}
 			// TI's Ctrl+÷: an empty fraction.
 			Key::slash | Key::KP_Divide if ctrl && editable => {
-				self.edit(|e| e.insert(vec![Elem::Tpl(Tpl::empty(Kind::Fraction, 2))]));
+				self.put(|e| e.insert(vec![Elem::Tpl(Tpl::empty(Kind::Fraction, 2))]));
 				true
 			}
 			_ if ctrl || alt => false,
@@ -741,7 +762,7 @@ impl MathEdit {
 			}
 			_ => match key.to_unicode().filter(|c| !c.is_control()) {
 				Some(c) if editable => {
-					self.edit(|e| e.type_char(c));
+					self.put(|e| e.type_char(c));
 					true
 				}
 				_ => false,
@@ -790,6 +811,7 @@ impl MathEdit {
 	pub fn set_text(&self, text: &str) {
 		*self.imp().editor.borrow_mut() = Editor::from_text(text);
 		*self.imp().loaded.borrow_mut() = Some(text.to_owned());
+		self.imp().entered.set(false);
 		self.imp().layout.borrow_mut().take();
 		self.queue_resize();
 	}
@@ -810,14 +832,14 @@ impl MathEdit {
 		if self.is_editable() {
 			// A document cannot hold a form feed or most control characters.
 			let text: String = text.chars().filter(|&c| nspire_doc::xml::is_xml_char(c)).collect();
-			self.edit(|e| e.paste(&text));
+			self.put(|e| e.paste(&text));
 		}
 	}
 
 	/// Insert a Math Templates entry at the caret, the caret in field `start`. Nothing when read-only.
 	pub fn insert_template(&self, row: Row, start: usize) {
 		if self.is_editable() {
-			self.edit(|e| e.insert_template(row, start));
+			self.put(|e| e.insert_template(row, start));
 		}
 	}
 

@@ -1513,6 +1513,9 @@ the page, with a vertical scrollbar; it scrolls to keep the focused field in vie
   `-1056.5636905448` (selected); after that every label is bold, the solved label is framed (`Pmt:` in a box),
   the status reads `Finance Solver info stored into` / `tvm.n, tvm.i, tvm.pv, tvm.pmt, ...`, and once the focus
   leaves the field it shows `-1056.56`.
+- A value that is no number is refused when its field loses the focus: `Error` / `Input argument must be numeric` /
+  `Only inputs containing numeric values are allowed.` After `OK` the field has the focus and its text is selected.
+  Enter without a solution says `Error` / `No sign change.`
 - Escape closes the dialog. Opening it again shows the stored values, focus in `N:`.
 - Saved form: section 6.2 of the driver's `tns-format.md` (eight `tvm.*` variables in the problem).
 
@@ -3019,7 +3022,8 @@ way. A stack budget of its own gives the same error for calls inside very tall e
 A run keeps all 2500 lines of `For i,1,2500:Disp i`; the app keeps the newest 1000.
 
 **Long entries (app).** An entry that runs longer than 0.4 s shows `Calculating…` and a `Break` button above the
-entry line. Its time limit is a day. What is typed meanwhile stays, and Enter does nothing until the result is there.
+entry line. Its time limit is a day. What is typed meanwhile starts a new line, and Enter does nothing until the result
+is there.
 The entry goes on when its page is left, and its Calculator gets the result. The other pages of the problem wait for
 it; F12 is Break there too. Undo takes the entry back: it stops, and its text is in the entry line again. After a
 newer change, Undo takes back that change and the entry goes on. The entry stops when the Calculator is deleted or

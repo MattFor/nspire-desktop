@@ -3,7 +3,7 @@
 mod bar;
 mod clipboard;
 mod defines;
-mod focus;
+pub mod focus;
 mod long;
 
 use super::*;

@@ -62,6 +62,9 @@ const fn solved(label: &'static str, variable: &'static str, status: &'static st
 /// The status after a solve, two lines.
 pub const STORED: &str = "Finance Solver info stored into\ntvm.n, tvm.i, tvm.pv, tvm.pmt, ...";
 
+/// TI's error when no value of the field fits the others.
+pub const NO_SOLUTION: &str = "No sign change.";
+
 /// The values of a new dialog.
 pub fn defaults() -> [String; 8] {
 	FIELDS.map(|f| f.default.to_owned())
@@ -102,6 +105,8 @@ pub fn solve(values: &[String; 8], field: usize) -> Option<String> {
 	};
 	let x = match field {
 		0 => tvm.periods(),
+		// Without money every rate fits, and TI says that none does.
+		1 if [tvm.pv, tvm.pmt, tvm.fv] == [0.0; 3] => return None,
 		1 => tvm.interest()?,
 		2 => tvm.present_value(),
 		3 => tvm.payment(),
@@ -177,6 +182,7 @@ mod tests {
 			Some(5e6)
 		);
 		assert_eq!(solve(&v, 7), None);
+		assert_eq!(solve(&defaults(), 1), None);
 		let mut bad = v;
 		bad[2] = "x".into();
 		assert_eq!(solve(&bad, 3), None);
