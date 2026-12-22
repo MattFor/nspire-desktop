@@ -1,7 +1,7 @@
 //! Actions ▸ Calculate: a text as an expression of numbers picked on the page, and of the problem's own variables and
 //! functions, which it reads without asking.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use nspire_math::eval::{Environment, Num, UserFunction, Value};
 use nspire_math::{BinaryOp, MathNode, PostfixOp, name_key};
@@ -150,6 +150,19 @@ impl Known {
 		}
 		names.sort_by_key(|(n, _)| name_key(n));
 		Some(Expression { node, names, cost })
+	}
+
+	/// The names that `expr` reads, also those in the functions it calls, as [`name_key`] gives them.
+	pub fn reads(&self, expr: &Expression) -> BTreeSet<String> {
+		let mut out = BTreeSet::new();
+		for n in expr.names.iter().map(|(n, _)| name_key(n)) {
+			if let Some(f) = self.functions.get(&n) {
+				let own: Vec<String> = f.params.iter().map(|p| name_key(p)).collect();
+				out.extend(crate::deps::symbols(&f.body).into_iter().filter(|s| !own.contains(s)));
+			}
+			out.insert(n);
+		}
+		out
 	}
 
 	/// The value of `expr` with `values` for the names in `asked`; none when it is not one real number.

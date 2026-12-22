@@ -875,7 +875,7 @@ impl Document {
 						apps::set_picture_place(w, &ns)?;
 					}
 					apps::follow_graphs(root, path, &ns, settings)?;
-					apps::store_numbers(root, path, &ns)
+					apps::store_numbers(root, path, &ns, settings)
 				})
 			}
 			Edit::Graphs3d { pane, edit } => {
@@ -890,7 +890,7 @@ impl Document {
 				let settings = apps::geometry_settings(self);
 				self.mutate_problem(pane.problem, |root| {
 					apps::apply_geometry(root, path, &ns, edit, settings)?;
-					apps::store_numbers(root, path, &ns)
+					apps::store_numbers(root, path, &ns, settings)
 				})
 			}
 			Edit::Slider { pane, edit } => {

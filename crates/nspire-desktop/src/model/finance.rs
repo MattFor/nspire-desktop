@@ -130,29 +130,7 @@ pub fn solve(values: &[String; 8], field: usize) -> Option<String> {
 		4 => tvm.future_value(),
 		_ => return None,
 	};
-	x.is_finite().then(|| full(x))
-}
-
-/// TI's full-precision form: 14 significant digits, `−` for minus, a trailing `.` on whole numbers, `ᴇ` beyond.
-pub fn full(x: f64) -> String {
-	if x == 0.0 {
-		return "0.".to_owned();
-	}
-	let sign = if x < 0.0 { "\u{2212}" } else { "" };
-	let s = format!("{:.13e}", x.abs());
-	let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
-	let exp: i32 = exp.parse().unwrap_or(0);
-	let digits = mantissa.replace('.', "");
-	let digits = digits.trim_end_matches('0');
-	let body = match usize::try_from(exp) {
-		Ok(e) if e < 14 => {
-			let int: String = digits.chars().chain(std::iter::repeat('0')).take(e + 1).collect();
-			format!("{int}.{}", digits.get(e + 1..).unwrap_or(""))
-		}
-		Err(_) if exp > -5 => format!("0.{}{digits}", "0".repeat((-exp - 1) as usize)),
-		_ => format!("{}.{}\u{F000}{exp}", &digits[..1], &digits[1..]),
-	};
-	format!("{sign}{body}")
+	x.is_finite().then(|| sym::full_number(x))
 }
 
 /// The eight `SetVariable` edits a solve makes, in name order (`sym` appends, and TI keeps them sorted).
@@ -263,11 +241,12 @@ mod tests {
 
 	#[test]
 	fn full_precision_form() {
-		assert_eq!(full(60.0), "60.");
-		assert_eq!(full(0.05), "0.05");
-		assert_eq!(full(-2.5), "\u{2212}2.5");
-		assert_eq!(full(1.0 / 3.0), "0.33333333333333");
-		assert_eq!(full(1.5e20), "1.5\u{F000}20");
+		assert_eq!(sym::full_number(60.0), "60.");
+		assert_eq!(sym::full_number(0.05), "0.05");
+		assert_eq!(sym::full_number(-2.5), "\u{2212}2.5");
+		assert_eq!(sym::full_number(1.0 / 3.0), "0.33333333333333");
+		assert_eq!(sym::full_number(1.5e20), "1.5\u{F000}20");
+		assert_eq!(sym::full_number(1e-20), "1.\u{F000}\u{2212}20");
 		assert_eq!(number("0."), Some(0.0));
 		assert_eq!(number("\u{2212}1.5\u{F000}2"), Some(-150.0));
 	}

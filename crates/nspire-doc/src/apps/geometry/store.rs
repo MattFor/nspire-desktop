@@ -1,6 +1,14 @@
 //! A measurement or a result of Calculate stored to a variable: the variable follows the figure.
 
-use super::{FigObject, Geometry, Measurement, n, object_mut, objs_mut, read, set_text, text_width, write_positions};
+use std::collections::{HashMap, HashSet};
+
+use nspire_math::name_key;
+
+use super::calculate;
+use super::{
+	FigObject, Geometry, Measurement, Settings, WORK, load, n, object_mut, objs_mut, pay, read, set_text, text_width,
+	write_positions,
+};
 use crate::sym::{self, VarKind, Variable};
 use crate::xml::{Element, Ns};
 use crate::{Error, invalid, structure};
@@ -38,6 +46,63 @@ impl Geometry {
 	}
 }
 
+/// What each result of a page is worked out from.
+struct Sources<'p> {
+	/// The numbers picked for a result, and the names of the problem that it reads.
+	of: HashMap<u32, (&'p [u32], Vec<String>)>,
+	/// The number that a variable is stored from.
+	stored: HashMap<String, u32>,
+	budget: usize,
+}
+
+impl<'p> Sources<'p> {
+	fn new(page: &'p Geometry) -> Self {
+		let mut budget = WORK;
+		let texts: HashMap<u32, &str> = page
+			.objects
+			.iter()
+			.filter_map(|o| Some((o.id, o.text.as_deref()?)))
+			.collect();
+		let mut of = HashMap::new();
+		for o in page.objects.iter().filter(|o| o.constructor == "calc") {
+			let Some((expr, numbers)) = o.parents.split_first() else {
+				continue;
+			};
+			let text = texts.get(expr).copied().unwrap_or_default();
+			if !pay(&mut budget, 1000 + text.len()) {
+				break;
+			}
+			let picked: Vec<String> = calculate::picked(o).into_iter().map(name_key).collect();
+			let names = page.known.read(text).map(|e| page.known.reads(&e)).unwrap_or_default();
+			let names = names.into_iter().filter(|n| !picked.contains(n)).collect();
+			of.insert(o.id, (numbers, names));
+		}
+		let stored = page
+			.objects
+			.iter()
+			.filter_map(|o| Some((name_key(o.variable()?), o.id)))
+			.collect();
+		Self { of, stored, budget }
+	}
+
+	/// Whether number `id` is worked out from the variable `name`: then the variable would change at every edit.
+	fn reads(&mut self, id: u32, name: &str) -> bool {
+		let name = name_key(name);
+		let (mut seen, mut todo) = (HashSet::new(), vec![id]);
+		while let Some(id) = todo.pop() {
+			let Some((numbers, names)) = self.of.get(&id).filter(|_| seen.insert(id)) else {
+				continue;
+			};
+			if names.contains(&name) || !pay(&mut self.budget, 100 + numbers.len() + names.len()) {
+				return true;
+			}
+			todo.extend(*numbers);
+			todo.extend(names.iter().filter_map(|n| self.stored.get(n)));
+		}
+		false
+	}
+}
+
 /// Gives number `id` of `page` the variable `name`; an empty name takes its variable off.
 pub(super) fn name(w: &mut Element, ns: &Ns, page: &Geometry, id: u32, name: &str) -> Result<(), Error> {
 	if !page.storable(id) {
@@ -49,6 +114,9 @@ pub(super) fn name(w: &mut Element, ns: &Ns, page: &Geometry, id: u32, name: &st
 	let taken = |o: &FigObject| o.id != id && o.variable().is_some_and(|n| nspire_math::same_name(n, name));
 	if page.objects.iter().any(taken) {
 		return Err(invalid(format!("{name} has another value of this page")));
+	}
+	if !name.is_empty() && Sources::new(page).reads(id, name) {
+		return Err(invalid(format!("the result is worked out from {name}")));
 	}
 	let mut after = page.clone();
 	if let Some(o) = after.objects.iter_mut().find(|o| o.id == id) {
@@ -79,21 +147,26 @@ pub(super) fn name(w: &mut Element, ns: &Ns, page: &Geometry, id: u32, name: &st
 	Ok(())
 }
 
-/// The variables of the numbers of the pane at `path` get the values that the page shows. A locked variable stays.
-pub(crate) fn store_numbers(root: &mut Element, path: [usize; 2], ns: &Ns) -> Result<(), Error> {
-	let page = read(root.element_mut(&path).ok_or_else(|| structure("pane"))?, ns);
-	let stored: Vec<(&str, f64)> = page.objects.iter().filter_map(|o| o.variable().zip(o.value)).collect();
-	if stored.is_empty() {
+/// The variables of the numbers of the pane at `path` get the values that the page shows. A locked variable stays, and
+/// so does one that its own number reads.
+pub(crate) fn store_numbers(root: &mut Element, path: [usize; 2], ns: &Ns, settings: Settings) -> Result<(), Error> {
+	let known = sym::read(root);
+	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
+	if read(w, ns).objects.iter().all(|o| o.variable().is_none()) {
 		return Ok(());
 	}
-	let known = sym::read(root);
-	for (name, value) in stored {
+	let page = load(w, ns, &known, settings);
+	let (fig, ti) = page.figure();
+	// The page keeps 13 decimals of a number: 10^(−20) is 0 there.
+	let live = page.measured(&fig.shapes(), &ti);
+	let mut sources = Sources::new(&page);
+	for o in &page.objects {
+		let Some((name, value)) = o.variable().zip(live.get(&o.id).map(|m| m.value).or(o.value)) else {
+			continue;
+		};
 		let old = known.iter().find(|v| nspire_math::same_name(&v.name, name));
-		let mut text = nspire_plot::number(value, 14);
-		if !text.contains(['.', '\u{F000}']) {
-			text.push('.');
-		}
-		if old.is_none_or(|v| !v.is_locked() && v.value != text) {
+		let text = sym::full_number(value);
+		if old.is_none_or(|v| !v.is_locked() && v.value != text) && !sources.reads(o.id, name) {
 			sym::set(root, &Variable::new(name, VarKind::Number, &text))?;
 		}
 	}

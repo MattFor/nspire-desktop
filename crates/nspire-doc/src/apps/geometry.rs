@@ -251,8 +251,18 @@ impl Geometry {
 	/// Whether `shown` is what `text` writes with the digits of number `o`; a file can hold them as significant digits
 	/// or as decimals.
 	fn is_live(o: &FigObject, shown: Option<&&str>, text: impl Fn(f64, DisplayDigits) -> String) -> bool {
+		Self::shows(o, o.value, shown, text)
+	}
+
+	/// [`Geometry::is_live`] for `value` in place of the one that the file has.
+	fn shows(
+		o: &FigObject,
+		value: Option<f64>,
+		shown: Option<&&str>,
+		text: impl Fn(f64, DisplayDigits) -> String,
+	) -> bool {
 		let own = o.precision.unwrap_or(4);
-		o.value.zip(shown).is_some_and(|(v, shown)| {
+		value.zip(shown).is_some_and(|(v, shown)| {
 			[DisplayDigits::FloatN(own), DisplayDigits::Fix(own)]
 				.into_iter()
 				.any(|d| text(v, d) == **shown)
@@ -1122,7 +1132,14 @@ impl Geometry {
 					continue;
 				};
 				let before = o.prefix();
-				if !Self::is_live(o, shown.get(&o.id), |v, d| before.clone() + &float(v, d)) {
+				let shown = shown.get(&o.id);
+				let text = |v, d| before.clone() + &float(v, d);
+				// The file has 13 decimals: a result of 10^(−20) is 0 there, and only its text tells more.
+				let small = || {
+					let seen = number(shown?.strip_prefix(&before)?)?;
+					Some(seen).filter(|s| o.value.is_some_and(|v| n(*s) == n(v)))
+				};
+				if !Self::is_live(o, shown, text) && !Self::shows(o, small(), shown, text) {
 					continue;
 				}
 				// A parse and an evaluation each: at most a few thousand results stay live.

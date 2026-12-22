@@ -171,6 +171,28 @@ pub fn block_value(kind: BlockKind, lines: &[String]) -> String {
 
 pub use nspire_math::same_name;
 
+/// TI's full-precision form: 14 significant digits, `−` for minus, a trailing `.` on whole numbers, `ᴇ` beyond.
+pub fn full_number(x: f64) -> String {
+	if x == 0.0 {
+		return "0.".to_owned();
+	}
+	let sign = if x < 0.0 { "\u{2212}" } else { "" };
+	let s = format!("{:.13e}", x.abs());
+	let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
+	let exp: i32 = exp.parse().unwrap_or(0);
+	let digits = mantissa.replace('.', "");
+	let digits = digits.trim_end_matches('0');
+	let body = match usize::try_from(exp) {
+		Ok(e) if e < 14 => {
+			let int: String = digits.chars().chain(std::iter::repeat('0')).take(e + 1).collect();
+			format!("{int}.{}", digits.get(e + 1..).unwrap_or(""))
+		}
+		Err(_) if exp > -5 => format!("0.{}{digits}", "0".repeat((-exp - 1) as usize)),
+		_ => format!("{}.{}\u{F000}{exp}", &digits[..1], &digits[1..]).replace('-', "\u{2212}"),
+	};
+	format!("{sign}{body}")
+}
+
 /// Whether TI accepts `name` as a variable name: a letter first, then letters, digits or `_`, at most 16
 /// characters, optionally a `.` and a second part of at most 15 (`stat.RegEqn`, SS p. 110). TI's own letters
 /// x̄, ȳ, F and p̂ (Private Use Area) count as letters: the statistics commands store `stat.x̄` and the like.

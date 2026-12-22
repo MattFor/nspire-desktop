@@ -3465,3 +3465,105 @@ fn calculate_takes_a_number_typed_as_a_text() {
 	assert_eq!(number.value, Some(-2.5));
 	assert!(of("r_textref").iter().any(|o| o.parents == [half, number.id]));
 }
+
+/// Adds `text`, calculates it with `values` and gives the result's id.
+fn result_of(doc: &mut Document, text: &str, values: Vec<u32>) -> u32 {
+	let text = edit(
+		doc,
+		GeometryEdit::AddText {
+			at: [30.0, 40.0],
+			text: text.into(),
+		},
+	);
+	edit(
+		doc,
+		GeometryEdit::Calculate {
+			text,
+			values,
+			at: [50.0, 57.0],
+		},
+	);
+	page(doc)
+		.objects
+		.iter()
+		.filter(|o| o.constructor == "calc")
+		.map(|o| o.id)
+		.max()
+		.expect("a result")
+}
+
+/// `k+1` stored to `k` would add one at every edit of the page.
+#[test]
+fn a_result_is_not_stored_to_a_variable_that_it_reads() {
+	let (mut doc, [a, ..]) = triangle();
+	let set = |doc: &mut Document, name: &str, kind, value: &str| {
+		let mut variable = Variable::new(name, kind, value);
+		variable.params = (kind == VarKind::Function).then(|| "x".to_owned());
+		doc.apply(Edit::SetVariable { problem: 0, variable }).expect("sets");
+	};
+	set(&mut doc, "k", VarKind::Number, "1.");
+	set(&mut doc, "m", VarKind::Number, "4.");
+	set(&mut doc, "f", VarKind::Function, "x+k");
+	set(&mut doc, "g", VarKind::Function, "x+1");
+	let store = |id, name: &str| Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Store { id, name: name.into() },
+	};
+	let direct = result_of(&mut doc, "k+1", vec![]);
+	let called = result_of(&mut doc, "f(2)", vec![]);
+	let picked = result_of(&mut doc, "z*2", vec![direct]);
+	for id in [direct, called, picked] {
+		assert!(doc.apply(store(id, "K")).is_err(), "{id}");
+	}
+	// By way of another stored result.
+	doc.apply(store(direct, "m")).expect("stores");
+	let round = result_of(&mut doc, "m+1", vec![]);
+	assert!(doc.apply(store(round, "k")).is_err());
+	doc.apply(store(round, "n")).expect("stores");
+	// A function that makes the loop afterwards leaves the variable alone.
+	let later = result_of(&mut doc, "g(1)", vec![]);
+	doc.apply(store(later, "q")).expect("stores");
+	set(&mut doc, "g", VarKind::Function, "x+q");
+	for x in [41.0, 42.0] {
+		edit(&mut doc, GeometryEdit::Move(vec![(a, [x, 31.0])]));
+	}
+	let value = |doc: &Document, n: &str| doc.problem(0).expect("problem").variable(n).map(|v| v.value);
+	assert_eq!(
+		["k", "m", "n", "q"].map(|n| value(&doc, n)),
+		["1.", "2.", "3.", "2."].map(|v| Some(v.to_owned()))
+	);
+}
+
+#[test]
+fn a_small_or_a_large_result_is_stored_in_full() {
+	for (text, want) in [
+		("10^(\u{2212}20)", "1.\u{F000}\u{2212}20"),
+		("10^300", "1.\u{F000}300"),
+		("1/3", "0.33333333333333"),
+	] {
+		let (mut doc, _) = triangle();
+		let id = result_of(&mut doc, text, vec![]);
+		edit(&mut doc, GeometryEdit::Store { id, name: "z".into() });
+		assert_eq!(doc.problem(0).expect("problem").variable("z").expect("z").value, want);
+	}
+}
+
+/// A group of edits that locks a variable and then fails leaves the history of the document.
+#[test]
+fn a_failed_lock_keeps_the_history() {
+	let (mut doc, _) = triangle();
+	let set = |n: &str| Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new(n, VarKind::Number, "1."),
+	};
+	doc.apply(set("k")).expect("sets");
+	let lock = Edit::LockVariable {
+		problem: 0,
+		name: "k".into(),
+		locked: true,
+	};
+	assert!(doc.apply_all(vec![lock, set("k")]).is_err());
+	doc.apply(set("q")).expect("sets");
+	doc.undo();
+	assert!(doc.can_undo());
+}
