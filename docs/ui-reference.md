@@ -2181,6 +2181,7 @@ approximates. A deactivated box is drawn on a grey background and keeps its resu
   under the first sign of the result. Without it the result keeps one line, cut at the edge of the page. A long input
   then shows its start, and its end while the caret is there.
 - When the input and the result do not fit in one line, the result stands under the input.
+- A long whole number (`100!`) has no place to break: TI cuts it at the edge of the page.
 
 **Chem box [TI].** Ctrl+E (or `Insert ▸ Chem Box`): typed `H2O+O2` becomes `H₂O + O₂` (subscript digits,
 spaces around `+`); nothing is evaluated.
