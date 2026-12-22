@@ -80,6 +80,11 @@ fn sensor_offline(c: &Ctx) -> Result<(), String> {
 		})
 		.map_err(|e| format!("{e}: {}", meter()))?;
 		check(!v.start.is_sensitive(), || "a collection without a sensor".into())?;
+		let side = || texts(v.root.upcast_ref()).join("\n");
+		c.wait("the timing of a pressure sensor", || {
+			side().contains("\n1 samples/s") && side().contains("\n180 s")
+		})
+		.map_err(|e| format!("{e}: {}", side()))?;
 
 		let pressure = meter_button(v.stack.upcast_ref(), "Offline:Gas Pressure");
 		pressure.ok_or("no meter to click")?.emit_clicked();

@@ -2900,6 +2900,10 @@ thin and its label is gone (saved at 203 to 383, past the page). Labels give six
 stores the `stat.` results of the fit. The Regression menu has 12 fits, from `Show Linear (mx+b)` to
 `Show Logistic (d≠0)` [TI code].
 
+**A page that opens [TI].** Observed 2026-12-22. Nothing is selected and every line is thin. The fit, plotted value,
+plotted function or normal curve that stands last in the file shows its label. A movable line shows none. An axis of
+numbers that has 0 inside its range has a darker line there (`#7D7D7D`, the grid is `#E0E0E0`), on every plot type.
+
 **Fits [TI].** Observed 2026-12-12 (run 5), same lists. Fits add up: each `Show …` runs its command (`LinRegBx`,
 `MedMed`, `QuadReg`, `CubicReg`, `QuartReg`, `PowerReg`, `ExpReg`, `LnReg`, `SinReg`, `Logistic`, `LogisticD`) and
 draws the new fit thick with its label; older fits turn thin and their labels leave the page. The Regression
@@ -3656,6 +3660,14 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
 - **[TI]** The button Add in `Select Sensor` takes the sensor and asks for the next one. An offline sensor gets an empty
   column and a meter at once, and Remove takes both out. The document stores it as a `vst:snsr` with `dchn` −1, `dtyp` 0
   and `dstm` 0, without a `vst:devc`.
+- **[TI]** With Use Recommended Sensor Settings on, Add and Remove also set the rate and the duration that suit the
+  sensors: the longest interval and the longest duration of all. Go!Motion has 0.05 s and 5 s, a spirometer 0.04 s and
+  20 s, both together 0.05 s and 20 s. Without a sensor they are 0.2 s and 40 s again.
+- **[TI]** An offline Go!Motion also brings the calculated columns `Velocity` and `Acceleration`, with the expressions
+  `derivative (Position, Time, 1, 0)` and `derivative (Position, Time, 2, 0)`. They have no meter.
+- **[TI]** A derivative over `2h+1` points (Derivative Settings) is the weighted mean of the slopes between the rows
+  `r−k` and `r+k`, for `k` from 1 to `h`, with the weights `h+1−k`. The first and the last row stand for those beyond
+  them. The second derivative is the derivative of the first.
 - Photogate Timing and Drop Counting stay grey: they need a digital sensor on a Lab Cradle, which this app does not
   read.
 - A reading that was lost is an empty cell. When a sensor is unplugged, the run keeps what was read.
