@@ -310,7 +310,7 @@ impl Keypad {
 			let Some(kp) = weak.upgrade().map(Keypad) else {
 				return glib::Propagation::Proceed;
 			};
-			if kp.popup.borrow().is_none() {
+			if !kp.popup_shows() {
 				return glib::Propagation::Proceed;
 			}
 			// Shortcuts such as Ctrl+S act as usual and close the popup.
@@ -493,6 +493,15 @@ impl Keypad {
 		if !self.popup_key(&w, act) {
 			self.run(&w, act);
 		}
+	}
+
+	/// Whether a popup is in sight. One that went out of sight with its document closes, or it would take the keys.
+	fn popup_shows(&self) -> bool {
+		let shows = self.popup.borrow().as_ref().map(|o| o.popover.is_mapped());
+		if shows == Some(false) {
+			self.close();
+		}
+		shows == Some(true)
 	}
 
 	/// Give the current document the keyboard if something else has it.
@@ -848,6 +857,9 @@ impl Keypad {
 
 	/// A key while a popup is open; `false` when the popup closed and the key should act as usual.
 	fn popup_key(&self, w: &Window, act: Act) -> bool {
+		if !self.popup_shows() {
+			return false;
+		}
 		let (kind, cols, picks, jumps, submenu) = {
 			let p = self.popup.borrow();
 			let Some(o) = p.as_ref() else { return false };

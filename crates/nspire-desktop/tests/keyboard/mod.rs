@@ -141,7 +141,15 @@ fn keypad_many_pages(c: &Ctx) -> Result<(), String> {
 	})?;
 	c.h.pump(300);
 	c.h.shot("keypad-pages-wheel.png")?;
-	w.keypad.close();
+	// Behind another document the open popup takes no keys.
+	w.new_document();
+	c.h.pump(300);
+	press(c, "Right", 1)?;
+	check(w.keypad.popup_items().is_none(), || {
+		"the hidden popup takes the keys".into()
+	})?;
+	w.activate("close-document");
+	c.wait("the new document closed", || w.document_titles().len() == open + 1)?;
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
 }

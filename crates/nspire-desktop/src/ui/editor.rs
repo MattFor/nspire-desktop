@@ -2770,6 +2770,7 @@ struct SorterRow {
 
 /// A page's picture in the keypad's page sorter.
 pub struct PagePicture {
+	/// The frame around the picture, empty until the page comes into sight.
 	pub frame: gtk::Frame,
 	page: PageId,
 	zoom: super::zoom::Zoom,
