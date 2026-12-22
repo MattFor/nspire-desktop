@@ -1479,8 +1479,7 @@ pub fn frame_save_to_handheld_columns(c: &Ctx) -> Result<(), String> {
 }
 
 /// Cancel inside a file on a slow handheld. A receive stops there, since the driver checks Cancel whenever the
-/// handheld stays silent for a quarter second. A send leaves the whole file or none of it, and the dialog says that
-/// it is finished first.
+/// handheld stays silent for a quarter second. A send is finished first, and the dialog says so.
 pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	if w.selected_handheld().is_none() {
@@ -1527,7 +1526,7 @@ pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 	let _ = std::fs::remove_file(c.docs.join("frame-big.tns"));
 	let _ = std::fs::remove_file(c.docs.join("frame-big-hh.tns"));
 	received?;
-	check(kept.is_none_or(|n| n == big.len()), || {
+	check(kept == Some(big.len()), || {
 		format!("the handheld kept {kept:?} bytes of a canceled send")
 	})?;
 	check(!local, || "a stopped receive left a file on the computer".into())?;
@@ -1537,7 +1536,7 @@ pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 }
 
 /// Copy `name` from `from` to the other side under `fault`, press Cancel once the file is under way, and check
-/// that the transfer ends within 3 s, with TI's message unless the file was sent whole.
+/// that the transfer ends within 3 s (a send: once the handheld is fast again), a receive with TI's message.
 fn stop_inside(c: &Ctx, from: &Pane, name: &str, to: Side, fault: nspire_sim::Fault) -> Result<(), String> {
 	let w = &c.w;
 	c.select(from, &[name])?;
@@ -1558,7 +1557,7 @@ fn stop_inside(c: &Ctx, from: &Pane, name: &str, to: Side, fault: nspire_sim::Fa
 		find_button(dlg.upcast_ref(), "Cancel")
 			.ok_or("no Cancel")?
 			.emit_clicked();
-		let at = std::time::Instant::now();
+		let mut at = std::time::Instant::now();
 		let sending = to == Side::Handheld;
 		let says = texts(dlg.upcast_ref()).join("\n");
 		check(says.contains("This file is finished first.") == sending, || {
@@ -1568,10 +1567,11 @@ fn stop_inside(c: &Ctx, from: &Pane, name: &str, to: Side, fault: nspire_sim::Fa
 			c.h.shot("send-canceled.png")?;
 			c.h.pump(600);
 			sim.clear_faults();
+			at = std::time::Instant::now();
 		}
 		c.h.wait("the transfer stopped", 5, || c.h.window("Copying 1 of 1").is_none())?;
 		let took = at.elapsed();
-		if !sending || sim.file(&format!("/School/{name}")).is_none() {
+		if !sending {
 			let text = c.h.answer("Information", "OK")?;
 			check(text.contains(transfer::CANCELED), || text.clone())?;
 		}
