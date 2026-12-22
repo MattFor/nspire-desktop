@@ -578,7 +578,7 @@ pub(super) fn free_unknowns(result: MathNode, unknowns: &[MathNode]) -> MathNode
 }
 
 /// `n` with `u^0.5` as √(u), `u^3.` as u^3 and `u^(-3.)` as u^(-3).
-pub(super) fn plain_powers(n: &MathNode) -> MathNode {
+pub(crate) fn plain_powers(n: &MathNode) -> MathNode {
 	let n = map_children(n, |c| Ok(plain_powers(c))).unwrap_or_else(|_| n.clone());
 	let MathNode::Binary {
 		op: BinaryOp::Pow,

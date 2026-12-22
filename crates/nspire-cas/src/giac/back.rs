@@ -19,7 +19,7 @@ use nspire_math::{
 	BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PRODUCT, PostfixOp, PrefixOp, SQRT, SUM,
 };
 use num_bigint::{BigInt, BigUint};
-use num_rational::Ratio;
+use num_rational::{BigRational, Ratio};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::cmp::Reverse;
 
@@ -121,7 +121,11 @@ pub(crate) fn float_node(text: &str) -> Option<MathNode> {
 			let length = digits.to_string().len() as u32;
 			let extra = if length > 17 { length - 14 } else { 0 };
 			let unit = BigUint::from(10u32).pow(extra);
-			let digits = (digits + &unit / 2u32) / unit;
+			let mut digits = (digits + &unit / 2u32) / unit;
+			// Giac cuts 0.001 to 0.00099999999999999.
+			if length >= 14 && digits.to_string().bytes().all(|b| b == b'9') {
+				digits += 1u32;
+			}
 			MathNode::Number(Number::Float(Decimal::new(
 				digits,
 				exp - frac.len() as i64 + i64::from(extra),
@@ -144,9 +148,122 @@ struct Factors {
 	imaginary: bool,
 }
 
+/// A complex number with whole or fractional parts, worked out: `(1+𝒊)/3`, `1/(2+3*𝒊)`.
+fn gaussian(t: &Tree) -> Option<(BigRational, BigRational)> {
+	let real = |v: BigRational| (v, BigRational::zero());
+	Some(match t {
+		Tree::Int(v) => real(BigRational::from(v.clone())),
+		Tree::Rat(n, d) if !d.is_zero() => real(BigRational::new(n.clone(), d.clone())),
+		Tree::Complex(re, im) => (gaussian(re)?.0, gaussian(im)?.0),
+		Tree::Op(name, args) => {
+			let inverse = |(a, b): (BigRational, BigRational)| {
+				let size = &a * &a + &b * &b;
+				(!size.is_zero()).then(|| (&a / &size, -b / &size))
+			};
+			let times = |x: &(BigRational, BigRational), y: &(BigRational, BigRational)| {
+				(&x.0 * &y.0 - &x.1 * &y.1, &x.0 * &y.1 + &x.1 * &y.0)
+			};
+			match (name.as_str(), args.as_slice()) {
+				("/", [a, b]) => times(&gaussian(a)?, &inverse(gaussian(b)?)?),
+				("inv", [a]) => inverse(gaussian(a)?)?,
+				("-", [a]) => {
+					let (re, im) = gaussian(a)?;
+					(-re, -im)
+				}
+				("*", [a, rest @ ..]) => rest
+					.iter()
+					.try_fold(gaussian(a)?, |acc, b| Some(times(&acc, &gaussian(b)?)))?,
+				("^", [a, Tree::Int(k)]) => {
+					let k = k.to_i32().filter(|k| k.abs() <= 64)?;
+					let a = gaussian(a)?;
+					let power = (0..k.abs()).fold(real(BigRational::one()), |acc, _| times(&acc, &a));
+					if k < 0 { inverse(power)? } else { power }
+				}
+				_ => return None,
+			}
+		}
+		_ => return None,
+	})
+}
+
+/// `(u+2)!` as TI writes it, `(u+1)*(u+2)*u!`, and `(u-1)!` as `u!/u`. A larger offset stays: `(u+3)!`. Γ(u+1) is `u!`.
+fn factorial(name: &str, args: &[Tree]) -> Option<Tree> {
+	let gamma = name == "Gamma";
+	if !gamma && name != "!" && name != "factorial" {
+		return None;
+	}
+	let [arg] = args else { return None };
+	let mut terms = Vec::new();
+	flatten_sum(std::slice::from_ref(arg), &mut terms);
+	let (whole, rest): (Vec<&Tree>, Vec<&Tree>) = terms.into_iter().partition(|t| matches!(t, Tree::Int(_)));
+	let rest: Vec<Tree> = rest.into_iter().cloned().collect();
+	let count = whole.len();
+	let offset: BigInt = whole
+		.into_iter()
+		.map(|t| if let Tree::Int(v) = t { v.clone() } else { BigInt::zero() })
+		.sum::<BigInt>()
+		- i32::from(gamma);
+	let split = offset.magnitude() <= &BigUint::from(2u8);
+	if rest.is_empty() || !gamma && count < 2 && (offset.is_zero() || !split) {
+		return None;
+	}
+	let plus = |k: BigInt| match rest.as_slice() {
+		[one] if k.is_zero() => one.clone(),
+		_ => {
+			let mut sum = rest.clone();
+			sum.extend(Some(Tree::Int(k)).filter(|k| *k != Tree::Int(BigInt::zero())));
+			Tree::Op("+".into(), sum)
+		}
+	};
+	let call = |t: Tree| Tree::Op("!".into(), vec![t]);
+	if !split {
+		return Some(call(plus(offset)));
+	}
+	let k = offset.to_i32().unwrap_or_default();
+	let mut factors: Vec<Tree> = (1..=k).map(|j| plus(j.into())).collect();
+	factors.extend((k + 1..=0).map(|j| Tree::Op("inv".into(), vec![plus(j.into())])));
+	factors.push(call(plus(BigInt::zero())));
+	Some(match factors.len() {
+		1 => factors.swap_remove(0),
+		_ => Tree::Op("*".into(), factors),
+	})
+}
+
+/// The engine's name for a void element.
+pub(crate) const VOID: &str = "vd__";
+
+fn names_void(t: &Tree) -> bool {
+	match t {
+		Tree::Ident(n) => n == VOID,
+		Tree::Op(_, args) | Tree::Vec(_, args) => args.iter().any(names_void),
+		Tree::Complex(a, b) => names_void(a) || names_void(b),
+		_ => false,
+	}
+}
+
+/// Each element worked out from a void one is void.
+fn spread_void(t: &Tree) -> Tree {
+	match t {
+		Tree::Vec(kind, items) => Tree::Vec(*kind, items.iter().map(spread_void).collect()),
+		t if names_void(t) => Tree::Ident(VOID.into()),
+		t => t.clone(),
+	}
+}
+
+fn fraction_tree(v: BigRational) -> Tree {
+	if v.is_integer() {
+		Tree::Int(v.to_integer())
+	} else {
+		Tree::Rat(v.numer().clone(), v.denom().clone())
+	}
+}
+
 impl Back<'_> {
 	/// Convert a whole result.
 	pub(crate) fn node(&self, t: &Tree) -> Res {
+		if names_void(t) {
+			return self.convert(&spread_void(t), 0);
+		}
 		self.convert(t, 0)
 	}
 
@@ -155,6 +272,9 @@ impl Back<'_> {
 			return Err(odd("too deep"));
 		}
 		let d = depth + 1;
+		if let Some((re, im)) = gaussian(t).filter(|(_, im)| !im.is_zero()) {
+			return self.complex(&fraction_tree(re), &fraction_tree(im), d);
+		}
 		Ok(match t {
 			Tree::Int(v) => int_node(v),
 			Tree::Rat(n, den) => MathNode::binary(BinaryOp::Div, int_node(n), int_node(den)),
@@ -178,6 +298,7 @@ impl Back<'_> {
 		}
 		Ok(match name {
 			"pi" => MathNode::Constant(Constant::Pi),
+			VOID => MathNode::Void,
 			// Unsigned (complex) infinity, as tan(π/2) gives, is TI's undef; signed ones are ±∞.
 			"infinity" | "undef" | "ud__" | "no__" => MathNode::Constant(Constant::Undef),
 			"+infinity" => MathNode::Constant(Constant::Infinity),
@@ -247,8 +368,12 @@ impl Back<'_> {
 		let re = self.convert(re, d)?;
 		let im = self.convert(im, d)?;
 		let i = MathNode::Constant(Constant::I);
-		let im_neg = is_negative(&im);
-		let im_abs = strip_neg(im);
+		let im_neg = leading_negative(&im);
+		let im_abs = if im_neg { negate_leading(im.clone()) } else { im.clone() };
+		if im_neg && is_zero(&re) && !is_one(&im_abs) {
+			// −2*i, not −(2*i)
+			return Ok(MathNode::binary(BinaryOp::Mul, im, i));
+		}
 		let im_term = if is_one(&im_abs) {
 			i
 		} else {
@@ -271,8 +396,8 @@ impl Back<'_> {
 			&& let [Tree::Rat(n, den)] = args
 			&& n.abs() < *den
 		{
-			let r = num_rational::BigRational::new(den + n, den - n);
-			let (r, neg) = if r > num_rational::BigRational::one() {
+			let r = BigRational::new(den + n, den - n);
+			let (r, neg) = if r > BigRational::one() {
 				(r, false)
 			} else {
 				(r.recip(), true)
@@ -350,9 +475,12 @@ impl Back<'_> {
 			"or" => chain(BinaryOp::Or, all()?).ok_or_else(|| odd(name))?,
 			"xor" => chain(BinaryOp::Xor, all()?).ok_or_else(|| odd(name))?,
 			"not" => super::conditions::negated(&one()?),
-			"!" | "factorial" => match one()? {
-				infinity @ MathNode::Constant(Constant::Infinity) => infinity,
-				n => MathNode::postfix(PostfixOp::Factorial, n),
+			"!" | "factorial" | "Gamma" => match factorial(name, args) {
+				Some(t) => conv(&t)?,
+				None => match one()? {
+					infinity @ MathNode::Constant(Constant::Infinity) => infinity,
+					n => MathNode::postfix(PostfixOp::Factorial, n),
+				},
 			},
 			"of" => match args {
 				// The prelude's unevaluated integral (arcLen of an undefined function).
@@ -465,25 +593,6 @@ impl Back<'_> {
 					_ => return Err(odd(name)),
 				}
 			}
-			// Γ(u+1) is u!, as TI writes nCr and nPr of symbols.
-			"Gamma" => {
-				let [arg] = args else { return Err(odd(name)) };
-				let mut terms = Vec::new();
-				flatten_sum(std::slice::from_ref(arg), &mut terms);
-				let one = terms.iter().position(|t| matches!(t, Tree::Int(v) if v.is_one()));
-				let inner = match one {
-					Some(k) => {
-						terms.remove(k);
-						let rest: Vec<Tree> = terms.into_iter().cloned().collect();
-						match rest.as_slice() {
-							[single] => conv(single)?,
-							_ => self.sum(&rest, d)?,
-						}
-					}
-					None => MathNode::binary(BinaryOp::Sub, conv(arg)?, MathNode::int(1)),
-				};
-				MathNode::postfix(PostfixOp::Factorial, inner)
-			}
 			_ => {
 				if let Some(ti) = demangle(name) {
 					MathNode::call(crate::commands::waits(&ti).unwrap_or(&ti), all()?)
@@ -531,6 +640,8 @@ impl Back<'_> {
 			}
 			terms.sort_by_key(term_key);
 		}
+		// The real part, then the imaginary one: a^2-b^2+2*a*b*𝒊.
+		terms.sort_by_key(has_imaginary);
 		// TI does not lead with a minus sign when a positive term can, but a complex number keeps its real part first.
 		let constant = |t: &MathNode| {
 			let mut vars = Vec::new();
@@ -673,6 +784,7 @@ impl Back<'_> {
 			let simpler = match a {
 				Tree::Op(n, inner) if n == "+" => self.hyperbolic(inner).or_else(|| common_root(inner)),
 				Tree::Op(n, inner) if n == "^" || n == "sqrt" => square_out(inner),
+				Tree::Op(n, inner) => factorial(n, inner),
 				_ => None,
 			};
 			match simpler.as_ref().unwrap_or(a) {
@@ -1144,6 +1256,8 @@ fn factor_key(n: &MathNode) -> FactorKey {
 		MathNode::Binary {
 			op: BinaryOp::Pow, lhs, ..
 		} if matches!(lhs.as_ref(), MathNode::Call { .. } | MathNode::Number(_)) => 2,
+		// (z+1)*z!
+		MathNode::Postfix { .. } => 3,
 		// A sum of constants follows the constants it is built from: 2*ℯ*(ℯ+1).
 		MathNode::Binary {
 			op: BinaryOp::Add | BinaryOp::Sub,
@@ -1827,7 +1941,7 @@ fn is_one(n: &MathNode) -> bool {
 	matches!(n, MathNode::Number(Number::Integer(v)) if v.is_one())
 }
 
-fn is_zero(n: &MathNode) -> bool {
+pub(crate) fn is_zero(n: &MathNode) -> bool {
 	matches!(n, MathNode::Number(Number::Integer(v)) if v.is_zero())
 		|| matches!(n, MathNode::Number(Number::Float(d)) if d.is_zero())
 }

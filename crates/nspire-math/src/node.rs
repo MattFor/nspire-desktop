@@ -427,6 +427,10 @@ impl MathNode {
 		match self {
 			MathNode::Prefix { op, .. } => op.precedence(),
 			MathNode::Postfix { .. } | MathNode::Index { .. } => prec::POSTFIX,
+			// Printed in brackets of its own: (5 ∠ 30).
+			MathNode::Binary {
+				op: BinaryOp::Angle, ..
+			} => prec::ATOM,
 			MathNode::Binary { op, .. } => op.precedence(),
 			MathNode::Define { .. } | MathNode::Command { .. } | MathNode::Statements(_) | MathNode::Block { .. } => 0,
 			_ => prec::ATOM,

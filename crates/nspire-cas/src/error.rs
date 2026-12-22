@@ -17,6 +17,23 @@ pub enum CasError {
 	Timeout,
 }
 
+/// TI's error for a name of its own, `function` for a function's name, and for one of more than 16 letters; `None`
+/// for a name that is free.
+pub fn refused_name(name: &str, function: u16) -> Option<CasError> {
+	use nspire_math::{Reserved, reserved};
+	// A program's own names for its locals are longer.
+	let long = |part: &str| part.chars().count() > 16 && !part.contains(char::is_control);
+	let code = match reserved(name) {
+		Some(Reserved::Function) => function,
+		Some(Reserved::Command) => 910,
+		_ if name.eq_ignore_ascii_case("ans") => 1080,
+		Some(Reserved::Constant) => 620,
+		_ if name.split(['.', '\\']).any(long) => 990,
+		_ => return None,
+	};
+	Some(CasError::ti(code))
+}
+
 impl CasError {
 	/// A TI error by code ([`TiError::new`]).
 	pub fn ti(code: u16) -> Self {

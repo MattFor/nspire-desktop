@@ -2,12 +2,13 @@
 
 use crate::draw::{self, Draw, Window};
 use crate::error::{self, Error};
-use crate::parse::{Code, Ins, Op, compile};
+use crate::parse::{Code, Ins, Op, compile, compile_new};
 use nspire_cas::{Cas, CasError, Definition, Outcome};
 use nspire_math::eval::{NoEnvironment, Value, evaluate};
 use nspire_math::format::{CalculationMode, DisplaySettings, format_full, format_result};
 use nspire_math::{
-	BinaryOp, BlockKind, Constant, LibraryAccess, MathNode, Number, PRODUCT, PrefixOp, SUM, name_key, parse, same_name,
+	BinaryOp, BlockKind, Constant, DERIVATIVE, INTEGRAL, LibraryAccess, MathNode, Number, PRODUCT, PrefixOp, SUM,
+	name_key, parse, same_name,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -281,6 +282,15 @@ fn index(v: &MathNode, settings: &DisplaySettings) -> Result<usize, CasError> {
 
 fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode, CasError> {
 	match (current, idx) {
+		(_, _) if matches!(v, MathNode::List(_)) => Err(CasError::ti(260)),
+		(MathNode::Matrix(mut rows), [r]) => match (rows.get_mut(r - 1), v) {
+			(Some(row), MathNode::Matrix(v)) if v.len() == 1 && v[0].len() == row.len() => {
+				row.clone_from(&v[0]);
+				Ok(MathNode::Matrix(rows))
+			}
+			_ => Err(CasError::ti(230)),
+		},
+		(_, _) if matches!(v, MathNode::Matrix(_)) => Err(CasError::ti(230)),
 		(MathNode::List(mut items), [i]) => {
 			// TI extends a list by one element when storing just past its end.
 			match i.cmp(&(items.len() + 1)) {
@@ -303,14 +313,19 @@ fn set_element(current: MathNode, idx: &[usize], v: MathNode) -> Result<MathNode
 }
 
 /// TI's Check Syntax for a `Func` or `Prgm` body: [`compile`], and a function may not hold `Request`,
-/// `RequestStr`, `Text` or `Wait` (TI 6.3 refuses them at `Define`).
+/// `RequestStr`, `Text`, `Wait`, `Stop`, `Try`, `ClrErr` or `PassErr` (TI 6.3 refuses them at `Define`).
 ///
 /// # Errors
 /// TI's message and the line it is on.
 pub fn check(kind: BlockKind, lines: &[String]) -> Result<(), Error> {
-	let code = compile(lines)?;
-	let dialog = |i: &&Ins| matches!(i.op, Op::Request { .. } | Op::Text(..) | Op::Wait(_));
-	match code.ins.iter().find(dialog) {
+	let code = compile_new(lines)?;
+	let refused = |i: &&Ins| {
+		matches!(
+			i.op,
+			Op::Request { .. } | Op::Text(..) | Op::Wait(_) | Op::Stop | Op::Try(_) | Op::ClrErr | Op::PassErr
+		)
+	};
+	match code.ins.iter().find(refused) {
 		Some(i) if kind == BlockKind::Func => Err(Error {
 			error: CasError::ti(450),
 			line: Some(i.line),
@@ -580,15 +595,15 @@ impl<'a> Interpreter<'a> {
 						_ => return Err(Halt::Error(e)),
 					}
 				}
-				// TI: the Else of a Try block also runs after a Stop in a program that the block called.
-				Err(Halt::Stop) => match f.tries.pop() {
-					Some(handler) if !matches!(ins.op, Op::Stop) => {
-						f.set_local("errCode", Some(MathNode::int(0)));
-						f.err = None;
-						ip = handler;
-					}
-					_ => return Err(Halt::Stop),
-				},
+				// TI: the Else of a Try block also runs after a Stop, here or in a program that the block called.
+				Err(Halt::Stop) => {
+					let Some(handler) = f.tries.pop() else {
+						return Err(Halt::Stop);
+					};
+					f.set_local("errCode", Some(MathNode::int(0)));
+					f.err = None;
+					ip = handler;
+				}
 			}
 		}
 		Ok(Flow::End)
@@ -599,8 +614,9 @@ impl<'a> Interpreter<'a> {
 			match v {
 				MathNode::Constant(Constant::True) => Some(true),
 				MathNode::Constant(Constant::False) => Some(false),
-				// A list holds when every element does.
+				// A list or matrix holds when every element does.
 				MathNode::List(v) => v.iter().try_fold(true, |all, v| Some(all & holds(v)?)),
+				MathNode::Matrix(rows) => rows.iter().flatten().try_fold(true, |all, v| Some(all & holds(v)?)),
 				_ => None,
 			}
 		}
@@ -642,7 +658,14 @@ impl<'a> Interpreter<'a> {
 				self.io.disp_at(at as usize, &values);
 			}
 			Op::Draw(word, args) => self.draw(f, word, args)?,
-			Op::Local(names) => names.iter().for_each(|n| f.set_local(n, None)),
+			// A name that is a local already keeps its value.
+			Op::Local(names) => {
+				for n in names {
+					if f.local(n).is_none() {
+						f.set_local(n, None);
+					}
+				}
+			}
 			Op::JumpUnless(cond, to) => {
 				if !self.condition(f, cond)? {
 					return Ok(Next::Go(*to));
@@ -795,11 +818,19 @@ impl<'a> Interpreter<'a> {
 		let mut old = Vec::new();
 		let mut settings = self.settings;
 		for [mode, value] in pairs {
-			let number = |n| index(n, &self.settings).and_then(|m| u8::try_from(m).map_err(|_| CasError::ti(40)));
+			let domain = || CasError::ti(260);
+			let number = |n| {
+				let n = number(n, &self.settings).map_err(|_| CasError::ti(40))?;
+				if n.fract() == 0.0 && (1.0..=255.0).contains(&n) {
+					Ok(n as u8)
+				} else {
+					Err(domain())
+				}
+			};
 			let (mode, value) = (number(mode)?, number(value)?);
-			let before = settings.mode(mode).ok_or(CasError::ti(40))?;
+			let before = settings.mode(mode).ok_or_else(domain)?;
 			if !settings.set_mode(mode, value) {
-				return Err(CasError::ti(40).into());
+				return Err(domain().into());
 			}
 			old.extend([mode, before].map(|n| MathNode::int(u64::from(n))));
 		}
@@ -1071,13 +1102,16 @@ impl<'a> Interpreter<'a> {
 				let v = self.eval(f, value)?;
 				let idx = indices
 					.iter()
-					.map(|i| self.eval(f, i).and_then(|n| Ok(index(&n, &self.settings)?)))
+					.map(|i| {
+						let i = self.eval(f, i)?;
+						index(&i, &self.settings).map_err(|_| Halt::from(CasError::ti(350)))
+					})
 					.collect::<Result<Vec<_>, _>>()?;
 				let updated = match f.local(name).cloned().flatten() {
 					Some(current) => set_element(current, &idx, v.clone())?,
 					// The first element makes the list.
 					None if idx == [1] => MathNode::List(vec![v.clone()]),
-					None => return Err(CasError::ti(960).into()),
+					None => return Err(CasError::ti(230).into()),
 				};
 				size(&updated, MAX_VALUE).ok_or(error::LOW_MEMORY)?;
 				f.set_local(name, Some(updated));
@@ -1134,7 +1168,7 @@ impl<'a> Interpreter<'a> {
 		let after = std::mem::replace(&mut self.settings, before);
 		if matches!(n, MathNode::Call { name, .. } if name.eq_ignore_ascii_case("setMode")) {
 			self.settings = after;
-			// Mode numbers have no point, also in Approximate mode.
+			// The numbers of modes have no point, also in Approximate mode.
 			return Ok(Outcome {
 				display: p.clone(),
 				full: p.clone(),
@@ -1244,6 +1278,53 @@ impl<'a> Interpreter<'a> {
 		}))
 	}
 
+	/// What a condition says; None when it is neither true nor false, or has a name that a call around it binds.
+	fn decided(&mut self, f: &Frame, n: &MathNode, skip: &[String]) -> Result<Option<bool>, Halt> {
+		let n = self.prepare(f, n, skip, true)?;
+		if skip.iter().any(|k| mentions(&n, k)) {
+			return Ok(None);
+		}
+		Ok(match self.evaluate(&n)?.value {
+			MathNode::Constant(Constant::True) => Some(true),
+			MathNode::Constant(Constant::False) => Some(false),
+			_ => None,
+		})
+	}
+
+	/// The argument that `when` or `piecewise` picks once its conditions are known. TI does not evaluate the others,
+	/// so a function may call itself there.
+	fn chosen<'n>(
+		&mut self,
+		f: &Frame,
+		name: &str,
+		args: &'n [MathNode],
+		skip: &[String],
+	) -> Result<Option<&'n MathNode>, Halt> {
+		const UNDEF: &MathNode = &MathNode::Constant(Constant::Undef);
+		if name.eq_ignore_ascii_case("when") {
+			return Ok(match args {
+				[cond, yes, rest @ ..] if rest.len() <= 2 => match self.decided(f, cond, skip)? {
+					Some(true) => Some(yes),
+					Some(false) => rest.first().or(Some(UNDEF)),
+					None => None,
+				},
+				_ => None,
+			});
+		}
+		if !name.eq_ignore_ascii_case("piecewise") {
+			return Ok(None);
+		}
+		let (pairs, rest) = args.as_chunks::<2>();
+		for [value, cond] in pairs {
+			match self.decided(f, cond, skip)? {
+				Some(true) => return Ok(Some(value)),
+				Some(false) => {}
+				None => return Ok(None),
+			}
+		}
+		Ok(rest.first().or(Some(UNDEF)))
+	}
+
 	/// Puts the locals' values in (except names in `skip`, which a call binds) and, with `expand`, replaces calls
 	/// of stored `Func` blocks by their values.
 	fn prepare(&mut self, f: &Frame, n: &MathNode, skip: &[String], expand: bool) -> Result<MathNode, Halt> {
@@ -1265,10 +1346,11 @@ impl<'a> Interpreter<'a> {
 			// The names in the text are the program's.
 			MathNode::Call { name, args } if expand && name.eq_ignore_ascii_case("expr") && args.len() == 1 => {
 				let text = self.eval(f, &args[0])?;
-				let plain = |p: &MathNode| !is_store(p) && !matches!(p, MathNode::Command { .. });
-				match parsed(&text).filter(plain) {
-					Some(p) => self.prepare(f, &p, skip, expand),
-					None => Ok(call("expr", text)),
+				match parsed(&text) {
+					// Only a statement of its own stores.
+					Some(p) if is_store(&p) => Err(CasError::ti(410).into()),
+					Some(p) if !matches!(p, MathNode::Command { .. }) => self.prepare(f, &p, skip, expand),
+					_ => Ok(call("expr", text)),
 				}
 			}
 			// `x|x=5`: the condition binds the names it gives values to.
@@ -1279,8 +1361,8 @@ impl<'a> Interpreter<'a> {
 			} if expand => {
 				let mut vars = Vec::new();
 				given(rhs, &mut vars);
-				vars.retain(|v| f.local(v).is_some());
 				let inner = [skip, &vars].concat();
+				vars.retain(|v| f.local(v).is_some());
 				let lhs = self.prepare(f, lhs, &inner, expand)?;
 				let rhs = self.conditions(f, rhs, skip, &inner)?;
 				let n = MathNode::binary(BinaryOp::With, lhs, rhs);
@@ -1312,22 +1394,58 @@ impl<'a> Interpreter<'a> {
 				let name = &self.resolve(f, name);
 				let stored = f.local(name).is_none() && self.cas.definition(name).is_some();
 				if expand
+					&& name.eq_ignore_ascii_case("getType")
+					&& let [MathNode::Symbol(s)] = args.as_slice()
+					&& let Some(value) = f.local(s)
+				{
+					let value = value.clone().map(Definition::Value);
+					let kind = nspire_cas::commands::type_of_definition(value.as_ref());
+					return Ok(MathNode::Str(kind.into()));
+				}
+				if expand
 					&& !stored
 					&& indexed(name)
 					&& let Some(all) = self.each(f, name, args, skip)?
 				{
 					return Ok(all);
 				}
+				if expand
+					&& !stored
+					&& let Some(chosen) = self.chosen(f, name, args, skip)?
+				{
+					return self.prepare(f, chosen, skip, expand);
+				}
+				if expand
+					&& !stored
+					&& args
+						.iter()
+						.enumerate()
+						.any(|(i, a)| must_name(name, i) && valued(f, a, skip))
+				{
+					return Err(CasError::ti(140).into());
+				}
 				// `seq(k^2,k,1,n)`: the call binds k in its expression and its variable argument only.
 				let var = |i: usize| !stored && binds(name, i);
 				let mut inner = skip.to_vec();
-				if let Some(MathNode::Symbol(k)) = args.get(1).filter(|_| var(1)) {
-					inner.push(k.clone());
+				if let Some(k) = args.get(1).filter(|_| var(1)).and_then(variable) {
+					inner.push(k.to_owned());
+				}
+				let system = expand && !stored && name.eq_ignore_ascii_case("linSolve");
+				if system {
+					let names = |a: &MathNode| match a {
+						MathNode::List(v) => v.clone(),
+						a => vec![a.clone()],
+					};
+					let names = args.iter().skip(1).flat_map(names);
+					inner.extend(names.filter_map(|n| variable(&n).map(str::to_owned)));
 				}
 				let args = args
 					.iter()
 					.enumerate()
-					.map(|(i, a)| self.prepare(f, a, if i == 0 || var(i) { &inner } else { skip }, expand))
+					.map(|(i, a)| {
+						let skip = if i == 0 || var(i) || system { &inner } else { skip };
+						self.prepare(f, a, skip, expand)
+					})
 					.collect::<Result<Vec<_>, _>>()?;
 				let user_func = stored
 					&& matches!(
@@ -1361,11 +1479,60 @@ impl<'a> Interpreter<'a> {
 	}
 }
 
-/// Whether argument `i` of a built-in is a variable the call binds. TI 6.3 gives `d(x^p,x)` and `solve(…,x)` the
-/// locals' values, and these a variable of their own.
+/// Whether argument `i` of a built-in is a variable the call binds: it works on a name of its own, and what is left
+/// of it in the answer gets the local's value (TI 6.3).
 fn binds(name: &str, i: usize) -> bool {
-	const BINDING: [&str; 7] = ["zeros", "nsolve", "arclen", "taylor", "tangentline", "factor", "expand"];
+	const BINDING: [&str; 20] = [
+		DERIVATIVE,
+		INTEGRAL,
+		"zeros",
+		"cZeros",
+		"cPolyRoots",
+		"centralDiff",
+		"normalLine",
+		"series",
+		"dominantTerm",
+		"nsolve",
+		"arclen",
+		"taylor",
+		"tangentline",
+		"factor",
+		"expand",
+		"limit",
+		"nint",
+		"nderiv",
+		"avgrc",
+		"polyroots",
+	];
 	i == 1 && (indexed(name) || BINDING.iter().any(|b| name.eq_ignore_ascii_case(b)))
+}
+
+/// Whether argument `i` of a built-in must be a name, which a local with a value is not.
+fn must_name(name: &str, i: usize) -> bool {
+	let is = |names: &[&str]| names.iter().any(|n| name.eq_ignore_ascii_case(n));
+	i == 1 && is(&["fMin", "fMax", "impDif"]) || i == 2 && is(&["impDif"]) || i >= 1 && is(&["solve", "deSolve"])
+}
+
+/// Whether `n` is a local that stands for something else than a name; one without a value too.
+fn valued(f: &Frame, n: &MathNode, skip: &[String]) -> bool {
+	match n {
+		MathNode::Symbol(s) if !skip.iter().any(|k| same_name(k, s)) => {
+			f.local(s).is_some_and(|v| !matches!(v, Some(MathNode::Symbol(_))))
+		}
+		MathNode::List(v) => v.iter().any(|n| valued(f, n, skip)),
+		_ => false,
+	}
+}
+
+/// The variable in `x` or `x=3` (`nDeriv` at a value, a guess for `nSolve`).
+fn variable(n: &MathNode) -> Option<&str> {
+	match n {
+		MathNode::Symbol(s) => Some(s),
+		MathNode::Binary {
+			op: BinaryOp::Eq, lhs, ..
+		} => variable(lhs),
+		_ => None,
+	}
 }
 
 /// The calls that count an index: `seq`, Σ and Π.
@@ -1414,7 +1581,9 @@ fn replaced(n: &MathNode, name: &str, value: &MathNode) -> MathNode {
 	match n {
 		n if is(n) => value.clone(),
 		MathNode::Call { name: f, args }
-			if !matches!(value, MathNode::Symbol(_)) && binds(f, 1) && args.get(1).is_some_and(is) =>
+			if !matches!(value, MathNode::Symbol(_))
+				&& binds(f, 1)
+				&& args.get(1).and_then(variable).is_some_and(|s| same_name(s, name)) =>
 		{
 			let later = args.iter().skip(2).map(|a| replaced(a, name, value));
 			MathNode::Call {

@@ -32,10 +32,11 @@ pub(super) fn each(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result
 		"domain" => Some(40),
 		_ => None,
 	};
-	let elements = bounded || EACH.contains(&lower.as_str());
 	let Some((first, rest)) = args.split_first() else {
 		return Ok(None);
 	};
+	let void = matches!(first, MathNode::List(items) if items.contains(&MathNode::Void));
+	let elements = bounded || EACH.contains(&lower.as_str()) || void && name == nspire_math::DERIVATIVE;
 	let sides = matches!(lower.as_str(), "factor" | "comdenom" | "propfrac" | "tcollect") && is_relation(first);
 	if !(elements || sides || refused.is_some()) {
 		return Ok(None);
@@ -92,7 +93,7 @@ pub(super) fn each(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result
 		return Err(CasError::ti(code));
 	}
 	map_children(&whole, |part| {
-		if matches!(part, MathNode::Str(_)) {
+		if matches!(part, MathNode::Str(_) | MathNode::Void) {
 			return Ok(part.clone());
 		}
 		let mut args = vec![part.clone()];

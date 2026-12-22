@@ -5,6 +5,7 @@ use super::convert::{rotate_bits, shift_bits, wrap64};
 use super::{Host, done, exact_integer, int_arg, integer};
 use crate::engine::{free_names, substitute};
 use crate::error::CasError;
+use crate::giac::back::is_zero;
 use nspire_math::eval::{NoEnvironment, Num, Value, evaluate};
 use nspire_math::format::DisplaySettings;
 use nspire_math::{BinaryOp, Constant, MathNode, Number, PrefixOp};
@@ -404,11 +405,38 @@ pub(crate) fn partial(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 	host.evaluate(&MathNode::call(lower, vec![part])).map(Some)
 }
 
-/// TI's errors for the sizes that `list▶mat` and `dotP` refuse.
+/// TI's errors for the sizes that `list▶mat` and `dotP` refuse, and the matrices the engine has no answer for.
 pub(crate) fn sizes(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
 	match args {
-		[list] | [list, _] if lower == "list▶mat" => match host.evaluate(list)? {
+		[list, width @ ..] if lower == "list▶mat" && width.len() < 2 => match host.evaluate(list)? {
 			MathNode::List(items) if items.is_empty() => Err(CasError::ti(230)),
+			// The engine has no void element.
+			MathNode::List(mut items) if items.contains(&MathNode::Void) => {
+				let width = match width {
+					[w] => super::num_arg(host, w)?,
+					_ => items.len() as f64,
+				};
+				if !(1.0..=super::MAX_LIST).contains(&width) || width.fract() != 0.0 {
+					return Err(CasError::ti(230));
+				}
+				let width = width as usize;
+				items.resize(items.len().next_multiple_of(width), MathNode::int(0));
+				Ok(Some(MathNode::Matrix(items.chunks(width).map(<[_]>::to_vec).collect())))
+			}
+			_ => Ok(None),
+		},
+		[matrix] if lower == "mat▶list" => match host.evaluate(matrix)? {
+			MathNode::Matrix(rows) if rows.iter().flatten().any(|c| *c == MathNode::Void) => {
+				Ok(Some(MathNode::List(rows.into_iter().flatten().collect())))
+			}
+			_ => Ok(None),
+		},
+		[vector] if lower == "unitv" => match host.evaluate(vector)? {
+			MathNode::Matrix(rows) if rows.iter().flatten().all(is_zero) => Ok(Some(MathNode::Matrix(
+				rows.iter()
+					.map(|r| vec![MathNode::Constant(Constant::Undef); r.len()])
+					.collect(),
+			))),
 			_ => Ok(None),
 		},
 		[a, b] => match (host.evaluate(a)?, host.evaluate(b)?) {

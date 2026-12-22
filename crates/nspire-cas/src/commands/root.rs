@@ -2,6 +2,7 @@
 
 use super::{Host, arity, float, num_arg};
 use crate::error::CasError;
+use nspire_math::eval::Value;
 use nspire_math::{BinaryOp, MathNode};
 
 /// `nSolve(equation, x[=guess][, low[, high]])`. `None` when the equation does not compile: the engine searches then.
@@ -35,6 +36,18 @@ pub(super) fn nsolve(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<Ma
 		MathNode::Call { .. } => return Ok(None),
 		_ => return Err(CasError::ti(310)),
 	};
+	// A factorial has values at whole numbers.
+	if crate::engine::holds_factorial(&f, name) {
+		let bound = |host: &mut dyn Host, i: usize, all: f64| args.get(i).map_or(Ok(all), |a| num_arg(host, a));
+		let (low, high) = (bound(host, 2, -60.0)?, bound(host, 3, 170.0)?);
+		for k in (0i64..=170).chain((1..=60).map(|k| -k)).filter(|k| (low..=high).contains(&(*k as f64))) {
+			let at = crate::engine::substitute(&f, name, &super::integer(k));
+			if matches!(host.concrete(&at), Ok(Value::Number(v)) if v.to_f64() == 0.0) {
+				return Ok(Some(float(k as f64)));
+			}
+		}
+		return Ok(Some(MathNode::Str("No solution found".into())));
+	}
 	let Some(compiled) = host.compiled(&f, name) else {
 		let unknown =
 			|n: &String| !nspire_math::same_name(n, name) && host.recall(n).is_none() && host.type_of(n) == "NONE";

@@ -117,7 +117,7 @@ impl<'a> Translator<'a> {
 			MathNode::Str(s) => format!("\"{}\"", coded_text(s)),
 			// The engine never sees a unit: a base unit is a name there.
 			MathNode::Unit(u) => return Err(unsupported(&format!("_{u}"))),
-			MathNode::Void => return Err(unsupported("void element")),
+			MathNode::Void => super::back::VOID.into(),
 			MathNode::Missing => return Err(CasError::ti(930)),
 			MathNode::List(items) => format!("{{{}}}", self.list(items)?),
 			MathNode::Matrix(rows) => self.matrix(rows)?,
@@ -136,7 +136,20 @@ impl<'a> Translator<'a> {
 			MathNode::Postfix { op, arg } => {
 				let a = self.expr(arg)?;
 				match op {
-					PostfixOp::Factorial => format!("(({a})!)"),
+					PostfixOp::Factorial => match offset(arg) {
+						Some(k) => {
+							let rest = format!("normal(({a})-({k}))");
+							let steps = |from: i64, to: i64| {
+								(from..=to).map(|j| format!("({rest}+({j}))")).collect::<Vec<_>>().join("*")
+							};
+							if k > 0 {
+								format!("({}*({rest})!)", steps(1, k))
+							} else {
+								format!("(({rest})!/({}))", steps(k + 1, 0))
+							}
+						}
+						None => format!("(({a})!)"),
+					},
 					// Exact, as TI: x% is x/100 (oracle session W).
 					PostfixOp::Percent => format!("(({a})/100)"),
 					PostfixOp::Degree => self.angle_from(&a, AngleMode::Degree),
@@ -334,6 +347,9 @@ impl<'a> Translator<'a> {
 				Implies => format!("or__(not({l}),{r})"),
 				_ => format!("ie__({l},{r})"),
 			});
+		}
+		if let Some(items) = beside_void(op, lhs, rhs) {
+			return self.expr(&MathNode::List(items));
 		}
 		let l = as_list(lhs, self.expr(lhs)?);
 		// The 2 of x^2 stays whole in Approximate mode: √(x^2.) would be x, and x^3.+1. no polynomial.
@@ -910,7 +926,7 @@ impl<'a> Translator<'a> {
 				let p = (0..k).map(|j| format!("(({z})-{j})")).collect::<Vec<_>>().join("*");
 				format!("({p})/factorial({k})")
 			}
-			"ncr" => format!("comb({all})"),
+			"ncr" if n != 2 || !has_name(&args[0], &args[1]) => format!("comb({all})"),
 			"npr"
 				if n == 2
 					&& !matches!(args[0], MathNode::Number(_) | MathNode::List(_) | MathNode::Matrix(_))
@@ -925,6 +941,17 @@ impl<'a> Translator<'a> {
 						(1..=-k).map(|j| format!("(({z})+{j})")).collect::<Vec<_>>().join("*")
 					)
 				}
+			}
+			"ncr" | "npr" if n == 2 && has_name(&args[0], &args[1]) => {
+				let factorial = |n: &MathNode| MathNode::postfix(PostfixOp::Factorial, n.clone());
+				let (z, k) = (&args[0], &args[1]);
+				let left = factorial(&MathNode::binary(BinaryOp::Sub, z.clone(), k.clone()));
+				let under = if lower == "ncr" {
+					MathNode::binary(BinaryOp::Mul, factorial(k), left)
+				} else {
+					left
+				};
+				self.expr(&MathNode::binary(BinaryOp::Div, factorial(z), under))?
 			}
 			"npr" => format!("perm({all})"),
 			// Of a number or a name Giac ends with a crash.
@@ -945,18 +972,18 @@ impl<'a> Translator<'a> {
 				2 => format!("cs__({},{})", arg(0)?, arg(1)?),
 				_ => format!("cs__({},[{}])", arg(0)?, a[1..].join(",")),
 			},
-			"polycoeffs" => match n {
-				1 => format!("pc__({0},mv__({0}))", arg(0)?),
-				_ => format!("pc__({all})"),
-			},
-			"polydegree" => match n {
-				1 => format!("degree({0},mv__({0}))", arg(0)?),
-				_ => format!("degree({all})"),
-			},
+			"polycoeffs" | "polydegree" => {
+				let p = args.first().ok_or_else(|| CasError::ti(930))?;
+				let p = self.expr(&crate::engine::plain_powers(p))?;
+				let x = a.get(1).cloned().unwrap_or_else(|| format!("mv__({p})"));
+				let call = if lower == "polycoeffs" { "pc__" } else { "degree" };
+				format!("{call}(py__({p},{x},1140),{x})")
+			}
 			"polyquotient" | "polyremainder" => {
 				let (p, q) = (arg(0)?, arg(1)?);
-				let x = a.get(2).cloned().unwrap_or_else(|| format!("mv__(({p})*({q}))"));
-				format!("pl__({p},{q},{x},{})", u8::from(lower == "polyremainder"))
+				let x = a.get(2).cloned().unwrap_or_else(|| format!("mv__([{p},{q}])"));
+				let kind = u8::from(lower == "polyremainder");
+				format!("pl__(py__({p},{x},1150),py__({q},{x},1150),{x},{kind})")
 			}
 			"polygcd" => format!("gcd({all})"),
 			"polyroots" | "cpolyroots" => {
@@ -967,7 +994,7 @@ impl<'a> Translator<'a> {
 					_ => (arg(0)?, ""),
 				};
 				match n {
-					1 => format!("pr__({quote}poly2symb({p},x__){quote},x__,{complex})"),
+					1 => format!("pr__({quote}poly2symb(cl__({p}),x__){quote},x__,{complex})"),
 					_ => format!("pr__({quote}{p}{quote},{},{complex})", arg(1)?),
 				}
 			}
@@ -1353,6 +1380,52 @@ fn giac_case(lower: &str) -> String {
 		other => other,
 	}
 	.to_owned()
+}
+
+/// The elements of `{a,void}-{b,c}` one by one: for the engine a void element is a name, and `{void}-{void}` were 0.
+fn beside_void(op: BinaryOp, lhs: &MathNode, rhs: &MathNode) -> Option<Vec<MathNode>> {
+	let items = |n: &MathNode| match n {
+		MathNode::List(items) => Some(items.clone()),
+		_ => None,
+	};
+	// A call can answer with a list.
+	let mut calls = false;
+	for n in [lhs, rhs].into_iter().filter(|n| !matches!(n, MathNode::List(_))) {
+		crate::engine::visit(n, &mut |c| calls |= matches!(c, MathNode::Call { .. }));
+	}
+	if calls {
+		return None;
+	}
+	let one = |a: &MathNode, b: &MathNode| match (a, b) {
+		(MathNode::Void, _) | (_, MathNode::Void) => MathNode::Void,
+		_ => MathNode::binary(op, a.clone(), b.clone()),
+	};
+	let all: Vec<MathNode> = match (items(lhs), items(rhs)) {
+		(Some(a), Some(b)) if a.len() == b.len() => a.iter().zip(&b).map(|(a, b)| one(a, b)).collect(),
+		(Some(a), None) if !matches!(rhs, MathNode::Matrix(_)) => a.iter().map(|a| one(a, rhs)).collect(),
+		(None, Some(b)) if !matches!(lhs, MathNode::Matrix(_)) => b.iter().map(|b| one(lhs, b)).collect(),
+		_ => return None,
+	};
+	all.contains(&MathNode::Void).then_some(all)
+}
+
+/// Whether one of two arguments has a name in it, and none is a list or a matrix.
+fn has_name(a: &MathNode, b: &MathNode) -> bool {
+	let several = |n: &MathNode| matches!(n, MathNode::List(_) | MathNode::Matrix(_));
+	!several(a) && !several(b) && [a, b].iter().any(|n| !crate::engine::free_names(n).is_empty())
+}
+
+/// The whole number of a sum with a name in it when TI takes it out of a factorial: 1 of `(z+1)!`, -2 of `(z-2)!`.
+fn offset(n: &MathNode) -> Option<i64> {
+	let mut terms = Vec::new();
+	crate::engine::signed_terms(n, false, &mut terms);
+	let mut k = 0i64;
+	for (negative, t) in &terms {
+		if let Some(v) = small_int(t) {
+			k = k.checked_add(if *negative { -v } else { v })?;
+		}
+	}
+	(k != 0 && k.abs() <= 2 && !crate::engine::free_names(n).is_empty()).then_some(k)
 }
 
 /// Whether a sum or product has at most 1000 terms, between two whole numbers.

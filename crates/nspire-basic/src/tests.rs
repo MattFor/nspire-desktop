@@ -2,9 +2,9 @@
 //! every case runs everywhere.
 
 use crate::{Draw, Io, STACK, compile, run_entry};
-use nspire_cas::{Cas, GiacCas};
+use nspire_cas::{Cas, Definition, GiacCas};
 use nspire_math::format::DisplaySettings;
-use nspire_math::{MathNode, parse, to_linear};
+use nspire_math::{BlockKind, MathNode, parse, to_linear};
 
 #[derive(Default)]
 struct Log {
@@ -172,15 +172,16 @@ fn try_else_and_errcode() {
 	let mut c = cas();
 	define(
 		&mut c,
-		"Define t(x)=Func\nLocal r\nTry\n  r:={1,2}+x\nElse\n  r:=errCode\n  ClrErr\nEndTry\nReturn r\nEndFunc",
+		"Define t(x)=Prgm\nLocal r\nTry\n  r:={1,2}+x\nElse\n  r:=errCode\n  ClrErr\nEndTry\nDisp r\nEndPrgm",
 	);
 	define(
 		&mut c,
 		"Define u()=Prgm\nTry\n{1}+{1,2}\nElse\nPassErr\nEndTry\nEndPrgm",
 	);
 	let mut io = Log::default();
-	assert_eq!(enter(&mut c, &mut io, "t({1,1})"), "{2,3}");
-	assert_eq!(enter(&mut c, &mut io, "t({1,2,3})"), "240");
+	assert_eq!(enter(&mut c, &mut io, "t({1,1})"), "Done");
+	assert_eq!(enter(&mut c, &mut io, "t({1,2,3})"), "Done");
+	assert_eq!(io.lines, ["{2,3}", "240"]);
 	assert_eq!(enter(&mut c, &mut io, "u()"), "Error: Dimension mismatch");
 }
 
@@ -385,12 +386,12 @@ fn symbolic_with_giac() {
 	assert_eq!(enter(&mut c, &mut io, "dp()"), "Done");
 	assert_eq!(io.lines, ["a^2+2*a+1", "3"]);
 	assert_eq!(enter(&mut c, &mut io, "seq(sq(k),k,1,4)"), "{1,4,9,16}");
-	// Σ binds its index over a local's value; d() and solve() take the locals' values (TI 6.3:
-	// zzsm(4) 10, zzdd(2) d(9,3), zzs(4) "Argument must be a variable name").
+	// Σ and d() bind their variable over a local's value; solve() takes the value (TI 6.3: "Argument must be a
+	// variable name").
 	define(&mut c, "Define sm(n)=Func\nLocal k\nk:=2\nReturn Σ(k,k,1,n*k)\nEndFunc");
 	assert_eq!(enter(&mut c, &mut io, "sm(2)"), "10");
 	define(&mut c, "Define dd(p)=Func\nLocal x\nx:=3\nReturn d(x^p,x)\nEndFunc");
-	assert_eq!(enter(&mut c, &mut io, "dd(2)"), "\u{f008}(9,3)");
+	assert_eq!(enter(&mut c, &mut io, "dd(2)"), "6");
 	define(
 		&mut c,
 		"Define sv(a)=Prgm\nLocal x,y\nx:=5\ny:=6\nDisp solve(x+y=a and x-y=0,x,y)\nEndPrgm",
@@ -399,9 +400,12 @@ fn symbolic_with_giac() {
 		enter(&mut c, &mut io, "sv(4)"),
 		"Error: Argument must be a variable name."
 	);
-	// A local without a value is no free name (TI 6.3: 960).
+	// A local without a value is no free name (TI 6.3: 140).
 	define(&mut c, "Define su()=Func\nLocal x\nReturn solve(x+1=0,x)\nEndFunc");
-	assert_eq!(enter(&mut c, &mut io, "su()"), "Error: Variable is not defined");
+	assert_eq!(
+		enter(&mut c, &mut io, "su()"),
+		"Error: Argument must be a variable name."
+	);
 	define(
 		&mut c,
 		"Define dv()=Prgm\nLocal n\nn:=5\nDelVar n\nDisp n\nDrawLine √(2),π,1,1\nEndPrgm",
@@ -477,7 +481,12 @@ fn shows(c: &mut GiacCas, setup: &str, lines: &[&str]) -> Vec<String> {
 		.map(|l| format!("Try\n{l}\nElse\nDisp \"err\",errCode\nEndTry"))
 		.collect();
 	define(c, &format!("Define zp()=Prgm\n{setup}\n{}\nEndPrgm", body.join("\n")));
-	assert_eq!(enter(c, &mut io, "zp()"), "Done");
+	// A debug build needs more stack than a test thread has.
+	std::thread::scope(|s| {
+		let run = || enter(c, &mut io, "zp()");
+		let answer = std::thread::Builder::new().stack_size(STACK).spawn_scoped(s, run);
+		assert_eq!(answer.unwrap().join().unwrap(), "Done");
+	});
 	io.lines
 }
 
@@ -490,6 +499,7 @@ fn bound_names_leave_the_locals_alone() {
 	}
 	let mut c = GiacCas::new();
 	enter(&mut c, &mut Log::default(), "x:=7");
+	enter(&mut c, &mut Log::default(), "k:=9");
 	let (cases, expected): (Vec<_>, Vec<_>) = [
 		("Disp zeros(x^2-4,x)", "{−2,2}"),
 		("Disp zeros(t^2-x,t)", "{−√(2),√(2)}"),
@@ -499,13 +509,30 @@ fn bound_names_leave_the_locals_alone() {
 		("Disp factor(x^2-4,x)", "0"),
 		("Disp expand((x+1)^2,x)", "9"),
 		("Disp solve(x^2=4,x)", "err 140"),
+		("Disp fMin(x^2,x)", "err 140"),
+		("Disp d(x^3,x),d(x^3,x,2)", "12 12"),
+		("Disp nDeriv(x^2,x)", "4."),
+		("Disp linSolve(x+y=3 and x-y=1,{x,y})", "{2,1}"),
+		("Disp ∫(x^2,x)", "8/3"),
+		("Disp ∫(x^2,x,0,3)", "9"),
+		("Disp limit(x^2,x,3)", "9"),
+		("Disp nInt(x,x,0,x)", "2."),
+		("Disp avgRC(x^2,x,1)", "5"),
+		("Disp polyRoots(x^2-4,x)", "{−2,2}"),
+		("Local x:Disp x", "2"),
+		("Disp when(true,1,u),piecewise(2,1>2,x,true,u)", "1 2"),
+		("Disp seq(when(k>2,1,0),k,1,3)", "{0,0,1}"),
+		("Disp when(x7>0,1,2)|x7=3", "1"),
 		("Disp x|x=5", "5"),
 		("Disp t|t=x", "2"),
+		("Disp x^2|x>0,x^2|x<0", "4 4"),
+		("Disp x*u|u=7 and x=1", "7"),
+		("Disp k,k|k=x,k^2|k<0", "9 2 undef"),
 		("Disp x", "2"),
 	]
 	.into_iter()
 	.unzip();
-	assert_eq!(shows(&mut c, "Local x\nx:=2", &cases), expected);
+	assert_eq!(shows(&mut c, "Local x,u\nx:=2", &cases), expected);
 	let (cases, expected): (Vec<_>, Vec<_>) = [
 		("For i,1,zq:EndFor", "err 260"),
 		("For zi,zi,3:EndFor", "err 190"),
@@ -523,6 +550,16 @@ fn values_and_errors_as_ti_gives_them() {
 		("Disp u+1", "err 960"),
 		("u[1]:=3:Disp u", "{3}"),
 		("If {true,false}:Disp \"no\"", ""),
+		("If [true,true]:Disp \"yes\"", "yes"),
+		("Disp getType(u),getType(n),getType(s),getType({1})", "err 140"),
+		("Local w:Disp getType(w),getType(n),getType(s)", "NONE NUM STR"),
+		("Local m:m:=[[1,2][3,4]]:m[1]:=[7,8]:Disp m", "[[7,8][3,4]]"),
+		("m[2]:={7,8}", "err 260"),
+		("m[2]:=[7,8,9]", "err 230"),
+		("m[1,0]:=2", "err 350"),
+		("setMode(5,4)", "err 260"),
+		("Disp getMode(9)", "err 260"),
+		("Disp expr(\"zz9:=7\")", "err 410"),
 		("Disp #s,expr(s),expr(s&\"+1\")", "4 4 5"),
 		("#s:=6:Disp n", "6"),
 		("expr(\"7→\"&s):Disp n", "7"),
@@ -541,6 +578,37 @@ fn values_and_errors_as_ti_gives_them() {
 }
 
 #[test]
+fn conditions_in_a_function_body() {
+	// TI 6.3's answers, in this order in one problem.
+	if nspire_cas::locate_giac().is_none() {
+		eprintln!("skipped: giac not installed");
+		return;
+	}
+	let mut c = GiacCas::new();
+	for (entry, want) in [
+		("zx:=3", "3"),
+		("Define zf(a)=Func:Local b:b:=a^2|a=5:Return b+a:EndFunc", "Done"),
+		("zf(2)", "27"),
+		("Define zg(a)=Func:Return zx^2+a|zx=5:EndFunc", "Done"),
+		("zg(2)", "27"),
+		("Define zh(a)=Func:Local b:b:=2:Return b^2|b>0:EndFunc", "Done"),
+		("zh(1)", "4"),
+		("Define zk(a)=Func:Local b:b:=2:Return b^2|b<0:EndFunc", "Done"),
+		("zk(1)", "4"),
+		("Define zm(a)=Func:Local b:b:=2:Return a*b|b=7 and a=b:EndFunc", "Done"),
+		("zm(1)", "14"),
+		(
+			"Define zn(a)=Func:Local b:b:=2:Return zg(a)+b|zx=5 and b=1:EndFunc",
+			"Done",
+		),
+		("zn(1)", "27"),
+		("zx", "3"),
+	] {
+		assert_eq!(enter(&mut c, &mut Log::default(), entry), want, "{entry}");
+	}
+}
+
+#[test]
 fn a_try_block_and_the_ends_of_programs() {
 	let mut c = cas();
 	define(&mut c, "Define st()=Prgm\nStop\nEndPrgm");
@@ -556,7 +624,32 @@ fn a_try_block_and_the_ends_of_programs() {
 		"Define zp()=Prgm\nTry\nGoto a\nElse\nDisp \"else\"\nEndTry\nEndPrgm",
 	);
 	assert_eq!(enter(&mut c, &mut io, "zp()"), "Error: Invalid in Try..EndTry");
+	define(
+		&mut c,
+		"Define zp()=Prgm\nTry\nGoto a\nElse\nEndTry\nDisp \"no\"\nLbl a\nEndPrgm",
+	);
+	assert_eq!(enter(&mut c, &mut io, "zp()"), "Error: Invalid in Try..EndTry");
 	assert_eq!(io.lines.len(), 2);
+	define(
+		&mut c,
+		"Define zp()=Prgm\nTry\nStop\nElse\nDisp errCode\nGoto a\nEndTry\nDisp \"no\"\nLbl a\nEndPrgm",
+	);
+	assert_eq!(enter(&mut c, &mut io, "zp()"), "Done");
+	assert_eq!(io.lines.split_off(2), ["0"]);
+}
+
+#[test]
+fn a_function_may_call_itself_in_a_branch_of_when() {
+	let mut c = cas();
+	define(&mut c, "Define fa(n)=Func\nReturn when(n=0,1,n*fa(n-1))\nEndFunc");
+	define(
+		&mut c,
+		"Define fb(n)=Func\nReturn piecewise(1,n=0,n*fb(n-1),n>0)\nEndFunc",
+	);
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "fa(5)"), "120");
+	assert_eq!(enter(&mut c, &mut io, "fb(5)"), "120");
+	assert_eq!(enter(&mut c, &mut io, "fb(−1)"), "undef");
 }
 
 #[test]
@@ -919,13 +1012,24 @@ fn functions_under_a_local_name_stay_local() {
 	);
 }
 
-/// A program that stores a global `sum` would take `sum` away from the problem; a local one ends with the program.
+/// A program that stores a global `sum` would take `sum` away from the problem. TI refuses the name at `Define`,
+/// also for a local; one that a document of an older version of the app has still runs.
 #[test]
 fn a_program_stores_no_built_in_name() {
 	let mut c = cas();
-	define(&mut c, "Define p()=Prgm\n5→sum\nEndPrgm");
-	define(&mut c, "Define q()=Prgm\nLocal sum\n5→sum\nDisp sum\nEndPrgm");
 	let mut io = Log::default();
+	for body in ["5→sum", "Local sum", "For sum,1,3\r:EndFor", "sum[1]:=5"] {
+		let entry = format!("Define p()=Prgm\r:{body}\r:EndPrgm");
+		assert_eq!(enter(&mut c, &mut io, &entry), "Error: Missing (", "{body}");
+	}
+	let old = |lines: &str| Definition::Program {
+		kind: BlockKind::Prgm,
+		params: Vec::new(),
+		lines: lines.split('\n').map(str::to_owned).collect(),
+	};
+	let s = DisplaySettings::default();
+	c.define("p", old("5→sum"), &s).unwrap();
+	c.define("q", old("Local sum\n5→sum\nDisp sum"), &s).unwrap();
 	assert_eq!(enter(&mut c, &mut io, "p()"), "Error: Missing (");
 	assert_eq!(enter(&mut c, &mut io, "q()"), "Done");
 	assert_eq!(io.lines, ["5"]);

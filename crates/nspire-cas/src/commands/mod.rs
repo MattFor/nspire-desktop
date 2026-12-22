@@ -21,6 +21,7 @@ pub mod plain;
 mod root;
 pub mod stats;
 mod texts;
+mod tolerance;
 
 use crate::error::CasError;
 use nspire_math::eval::{EvalError, Num, Value, decimal_value};
@@ -175,7 +176,13 @@ const OWN: &[&str] = &[
 	"product",
 	"δlist",
 	"list▶mat",
+	"mat▶list",
+	"unitv",
 	"dotp",
+	"rref",
+	"ref",
+	"det",
+	"simult",
 	"nsolve",
 	"avgrc",
 	"centraldiff",
@@ -379,7 +386,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		"getmode" => {
 			let [a] = args else { return Err(arity(args, 1)) };
 			let s = *host.settings();
-			let mode = int_arg(host, a)?;
+			let mode = int_arg(host, a).map_err(|_| CasError::ti(260))?;
 			if mode == 0 {
 				return Ok(Some(MathNode::List(
 					s.all_modes().into_iter().map(|m| MathNode::int(u64::from(m))).collect(),
@@ -388,7 +395,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 			let m = u8::try_from(mode)
 				.ok()
 				.and_then(|m| s.mode(m))
-				.ok_or_else(|| CasError::ti(40))?;
+				.ok_or_else(|| CasError::ti(260))?;
 			Ok(Some(MathNode::int(u64::from(m))))
 		}
 		"libshortcut" => Err(CasError::ti(if args.len() < 2 { 930 } else { 1190 })),
@@ -511,23 +518,23 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		}
 		"cumulativesum" => {
 			let [x] = args else { return Err(arity(args, 1)) };
-			let v = host.concrete(x)?;
-			let running = |items: &[Value]| -> Result<Vec<MathNode>, CasError> {
+			let v = host.evaluate(x)?;
+			let mut running = |items: &[MathNode]| -> Result<Vec<MathNode>, CasError> {
 				let mut acc = MathNode::int(0);
 				items
 					.iter()
 					.map(|i| match i {
-						Value::Void => Ok(MathNode::Void),
+						MathNode::Void => Ok(MathNode::Void),
 						other => {
-							acc = host_sum(&acc, &other.to_node());
+							acc = host.evaluate(&MathNode::binary(BinaryOp::Add, acc.clone(), other.clone()))?;
 							Ok(acc.clone())
 						}
 					})
 					.collect()
 			};
-			let out = match &v {
-				Value::List(items) => MathNode::List(running(items)?),
-				Value::Matrix(rows) => {
+			Ok(Some(match &v {
+				MathNode::List(items) => MathNode::List(running(items)?),
+				MathNode::Matrix(rows) => {
 					let cols = rows.first().map_or(0, Vec::len);
 					let columns: Vec<Vec<MathNode>> = (0..cols)
 						.map(|j| running(&rows.iter().map(|r| r[j].clone()).collect::<Vec<_>>()))
@@ -539,22 +546,6 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 					)
 				}
 				_ => return Err(CasError::ti(90)),
-			};
-			// Exact running sums of concrete values: let the fast path tidy each element.
-			let mut tidy = |n: MathNode| -> Result<MathNode, CasError> {
-				match n {
-					MathNode::Void => Ok(MathNode::Void),
-					other => Ok(host.concrete(&other)?.to_node()),
-				}
-			};
-			Ok(Some(match out {
-				MathNode::List(items) => MathNode::List(items.into_iter().map(&mut tidy).collect::<Result<_, _>>()?),
-				MathNode::Matrix(rows) => MathNode::Matrix(
-					rows.into_iter()
-						.map(|r| r.into_iter().map(&mut tidy).collect::<Result<Vec<_>, _>>())
-						.collect::<Result<_, _>>()?,
-				),
-				other => other,
 			}))
 		}
 		"nfmax" | "nfmin" => numeric_extremum(host, args, lower == "nfmax"),
@@ -570,10 +561,20 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		}
 		"euler" => euler(host, args).map(Some),
 		"rk23" => rk23(host, args).map(Some),
+		// Void elements do not count, also beside a name: sum({1,void,a}) is a+1.
+		"mean" | "sum" | "product"
+			if matches!(args, [MathNode::List(items)] if items.contains(&MathNode::Void)
+				&& !crate::engine::free_names(&args[0]).is_empty()) =>
+		{
+			let MathNode::List(items) = &args[0] else { return Ok(None) };
+			let items = items.iter().filter(|i| **i != MathNode::Void).cloned().collect();
+			host.evaluate(&MathNode::call(lower, vec![MathNode::List(items)])).map(Some)
+		}
 		"mean" | "median" | "varsamp" | "varpop" | "stdevsamp" | "stdevpop" => lists::summary(host, lower, args),
 		"sum" | "product" => lists::partial(host, lower, args),
 		"δlist" => lists::differences(host, args),
-		"list▶mat" | "dotp" => lists::sizes(host, lower, args),
+		"list▶mat" | "mat▶list" | "unitv" | "dotp" => lists::sizes(host, lower, args),
+		"rref" | "ref" | "det" | "simult" => tolerance::function(host, lower, args),
 		"nsolve" => root::nsolve(host, args),
 		// avgRC(f,x=a,h) and centralDiff(f,x=a,h) (nDeriv is its other name) are the value at a.
 		"avgrc" | "centraldiff" | "nderiv" => {
@@ -1236,7 +1237,8 @@ pub fn type_name(n: &MathNode) -> &'static str {
 	}
 }
 
-pub(crate) fn type_of_definition(def: Option<&crate::Definition>) -> &'static str {
+/// TI's `getType` name of a definition (`"NONE"` for none).
+pub fn type_of_definition(def: Option<&crate::Definition>) -> &'static str {
 	match def {
 		None => "NONE",
 		Some(crate::Definition::Value(v)) => type_name(v),
@@ -2085,10 +2087,6 @@ pub fn lu_decomposition(rows: &[Vec<Value>]) -> Option<(MathNode, MathNode, Math
 				.collect(),
 		),
 	))
-}
-
-fn host_sum(a: &MathNode, b: &MathNode) -> MathNode {
-	MathNode::binary(BinaryOp::Add, a.clone(), b.clone())
 }
 
 /// Exact rational from a value (for bitwise operations and bases).

@@ -31,7 +31,7 @@ mod giac;
 pub mod realfn;
 
 pub use engine::GiacCas;
-pub use error::{CasError, TiError};
+pub use error::{CasError, TiError, refused_name};
 pub use giac::process::{BreakHandle, locate_giac};
 
 use nspire_math::format::DisplaySettings;
@@ -100,18 +100,10 @@ pub trait Cas {
 	/// # Errors
 	/// TI's error for the name.
 	fn check_store(&self, name: &str, function: u16) -> Result<(), CasError> {
-		use nspire_math::{Reserved, reserved};
-		// A program's own names for its locals are longer.
-		let long = |part: &str| part.chars().count() > 16 && !part.contains(char::is_control);
-		let code = match reserved(name) {
-			_ if self.definition(name).is_some() => return Ok(()),
-			Some(Reserved::Function) => function,
-			Some(Reserved::Command) => 910,
-			_ if name.eq_ignore_ascii_case("ans") => 1080,
-			_ if name.split(['.', '\\']).any(long) => 990,
-			_ => return Ok(()),
-		};
-		Err(CasError::ti(code))
+		match refused_name(name, function) {
+			Some(e) if self.definition(name).is_none() => Err(e),
+			_ => Ok(()),
+		}
 	}
 
 	/// Delete a variable (`DelVar`). Returns whether it existed.

@@ -204,6 +204,8 @@ struct Compiler {
 	labels: Vec<(String, usize)>,
 	gotos: Vec<(usize, String)>,
 	slots: usize,
+	/// A definition, not a run: a program of an older version of the app that has a name TI refuses still runs.
+	new: bool,
 }
 
 /// Checks a body (the lines between `Prgm`/`Func` and its end word) and compiles it: TI's Check Syntax.
@@ -211,7 +213,17 @@ struct Compiler {
 /// # Errors
 /// TI's syntax message and the line it is on.
 pub fn compile(lines: &[String]) -> Result<Code, Error> {
+	build(lines, false)
+}
+
+/// [`compile`] for a definition: also the names and the ways out of a `Try` that TI refuses there.
+pub(crate) fn compile_new(lines: &[String]) -> Result<Code, Error> {
+	build(lines, true)
+}
+
+fn build(lines: &[String], new: bool) -> Result<Code, Error> {
 	let mut c = Compiler {
+		new,
 		raw: split(lines),
 		pos: 0,
 		end_line: lines.len(),
@@ -232,6 +244,10 @@ pub fn compile(lines: &[String]) -> Result<Code, Error> {
 	}
 	for (at, name) in std::mem::take(&mut c.gotos) {
 		match c.labels.iter().find(|(l, _)| *l == name) {
+			// TI: a Goto may not leave the Try part of a block; one in the Else part may.
+			Some(&(_, to)) if c.ins.get(to).map_or(0, |i| i.tries) < c.ins[at].tries => {
+				c.ins[at].op = Op::Fail(CasError::ti(490));
+			}
 			Some(&(_, to)) => c.patch(at, to),
 			// A missing label fails when the Goto runs.
 			None if c.ins[at].tries > 0 => c.ins[at].op = Op::Fail(CasError::ti(490)),
@@ -255,6 +271,25 @@ fn at(line: usize, error: CasError) -> Error {
 /// An expression; a parse failure becomes TI's message where one matches, else `Syntax error`.
 fn expr(line: usize, text: &str) -> Result<MathNode, Error> {
 	nspire_math::parse(text).map_err(|e| at(line, error::syntax(&e.message)))
+}
+
+/// The variable that a statement stores into: `x:=1`, `1→x`, `x[2]:=1`.
+fn target(n: &MathNode) -> Option<&str> {
+	use nspire_math::BinaryOp::{Assign, Store};
+	match n {
+		MathNode::Binary {
+			op: Assign, lhs: to, ..
+		}
+		| MathNode::Binary { op: Store, rhs: to, .. } => match &**to {
+			MathNode::Symbol(s) => Some(s),
+			MathNode::Index { base, .. } => match &**base {
+				MathNode::Symbol(s) => Some(s),
+				_ => None,
+			},
+			_ => None,
+		},
+		_ => None,
+	}
 }
 
 /// `word args` parsed as the command `word` (`For k,1,n` → its arguments).
@@ -299,6 +334,14 @@ pub(crate) fn valid_name(s: &str) -> bool {
 }
 
 impl Compiler {
+	/// TI's error for a name of its own (`sum:=0`, `Local left`) or one of more than 16 letters.
+	fn free_name(&self, line: usize, name: &str) -> Result<(), Error> {
+		match nspire_cas::refused_name(name, 680) {
+			Some(e) if self.new => Err(at(line, e)),
+			_ => Ok(()),
+		}
+	}
+
 	fn emit(&mut self, line: usize, op: Op) -> usize {
 		self.ins.push(Ins {
 			line,
@@ -394,6 +437,7 @@ impl Compiler {
 				let MathNode::Symbol(var) = next() else {
 					return Err(at(line, CasError::ti(140)));
 				};
+				self.free_name(line, &var)?;
 				let slot = self.slots;
 				self.slots += 1;
 				let op = Op::ForInit {
@@ -445,11 +489,20 @@ impl Compiler {
 			}
 			Some(w @ ("exit" | "cycle")) => {
 				let jump = self.emit(line, Op::Jump(PATCH));
+				// TI: neither may leave the Try part of a block.
+				let mut in_try = false;
 				let inner = self.blocks.iter_mut().rev().find_map(|b| match b {
 					Block::For { cycles, exits, .. } => Some((exits, Err(cycles))),
 					Block::Loop { top, exits, .. } => Some((exits, Ok(*top))),
+					Block::Try { over: None, .. } => {
+						in_try = true;
+						None
+					}
 					_ => None,
 				});
+				if self.new && in_try && inner.is_some() {
+					return Err(at(line, CasError::ti(490)));
+				}
 				match (w, inner) {
 					("exit", Some((exits, _))) => exits.push(jump),
 					(_, Some((_, Err(cycles)))) => cycles.push(jump),
@@ -459,6 +512,7 @@ impl Compiler {
 			}
 			Some(w @ ("lbl" | "goto")) => {
 				let name = rest(text, w).to_lowercase();
+				self.free_name(line, &name)?;
 				if !valid_name(&name) {
 					return Err(at(line, error::INVALID_LABEL));
 				}
@@ -555,8 +609,11 @@ impl Compiler {
 			Some("passerr") => Op::PassErr,
 			Some("local") => {
 				let names: Vec<String> = rest(text, "Local").split(',').map(|s| s.trim().to_owned()).collect();
-				if names.iter().any(|n| !valid_name(n)) {
-					return Err(at(line, CasError::ti(610)));
+				for n in &names {
+					self.free_name(line, n)?;
+					if !valid_name(n) {
+						return Err(at(line, CasError::ti(610)));
+					}
 				}
 				Op::Local(names)
 			}
@@ -608,7 +665,13 @@ impl Compiler {
 				Op::Draw(w.to_owned(), args)
 			}
 			_ if is_block_define(text) => Op::Expr(self.define_block(line, text.to_owned())?),
-			_ => Op::Expr(expr(line, text)?),
+			_ => {
+				let n = expr(line, text)?;
+				if let Some(name) = target(&n) {
+					self.free_name(line, name)?;
+				}
+				Op::Expr(n)
+			}
 		})
 	}
 
@@ -797,10 +860,12 @@ mod tests {
 	}
 
 	#[test]
-	fn then_on_its_own_line_and_keywords_as_names() {
-		let code = compile(&lines("If a\nThen\nDisp 1\nEndIf\ntext:=2")).unwrap();
+	fn then_on_its_own_line() {
+		let code = compile(&lines("If a\nThen\nDisp 1\nEndIf\ntexts:=2")).unwrap();
 		assert!(matches!(code.ins[0].op, Op::JumpUnless(_, 2)));
 		assert!(matches!(code.ins[2].op, Op::Expr(MathNode::Binary { .. })));
+		assert_eq!(compile_new(&lines("text:=2")).unwrap_err().error.code(), 910);
+		compile(&lines("text:=2")).unwrap();
 	}
 
 	#[test]

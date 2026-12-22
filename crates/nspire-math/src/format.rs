@@ -13,7 +13,7 @@
 //! - `sp:full` uses 14 significant digits ([`format_full`]), in E notation below 0.001.
 //! - Base Hex/Binary shows integer results as `0h…`/`0b…`, negative ones in 64-bit two's complement.
 //! - Approximate mode shows exact integers and integer fractions as decimals; Auto keeps them exact.
-//! - Complex results: rectangular `a+b·𝒊` with `𝒊` last; polar `r·ℯ^(θ·𝒊)` in Radian mode, `(r∠θ)` otherwise.
+//! - Complex results: rectangular `a+b·𝒊` with `𝒊` last; polar `ℯ^(θ·𝒊)·r` in Radian mode, `(r∠θ)` otherwise.
 
 use crate::node::{BinaryOp, Constant, Decimal, MathNode, Number, PrefixOp, Radix};
 use num_bigint::{BigInt, BigUint, Sign};
@@ -510,7 +510,29 @@ impl Formatter<'_> {
 	}
 
 	fn binary(&self, op: BinaryOp, lhs: &MathNode, rhs: &MathNode) -> MathNode {
+		// The exponent of an exact polar form: ℯ^(𝒊*π/4).
+		if op == BinaryOp::Pow && matches!(lhs, MathNode::Constant(Constant::E)) && polar_exponent(rhs) {
+			return MathNode::binary(op, lhs.clone(), rhs.clone());
+		}
+		// ℯ^(1.5708*𝒊)*2. keeps its order, whatever the complex format.
+		if let (
+			BinaryOp::Pow,
+			MathNode::Constant(Constant::E),
+			MathNode::Binary {
+				op: BinaryOp::Mul,
+				lhs: t,
+				rhs: i,
+			},
+		) = (op, lhs, rhs)
+			&& **i == MathNode::Constant(Constant::I)
+		{
+			let turn = MathNode::binary(BinaryOp::Mul, self.node(t), i.as_ref().clone());
+			return MathNode::binary(op, lhs.clone(), turn);
+		}
 		let (l, r) = (self.node(lhs), self.node(rhs));
+		if op == BinaryOp::Mul && is_turn(&l) {
+			return MathNode::binary(op, l, r);
+		}
 		if op == BinaryOp::Mul {
 			return order_product(MathNode::binary(op, l, r));
 		}
@@ -638,12 +660,12 @@ impl Formatter<'_> {
 			return match self.s.angle {
 				AngleMode::Radian => MathNode::binary(
 					BinaryOp::Mul,
-					self.float(r),
 					MathNode::binary(
 						BinaryOp::Pow,
 						MathNode::Constant(Constant::E),
 						order_product(MathNode::binary(BinaryOp::Mul, self.float(theta), i)),
 					),
+					self.float(r),
 				),
 				AngleMode::Degree => MathNode::binary(BinaryOp::Angle, self.float(r), self.float(theta.to_degrees())),
 				AngleMode::Gradian => MathNode::binary(
@@ -788,6 +810,31 @@ fn numeric_complex(n: &MathNode) -> Option<(f64, f64)> {
 			Some((re, if *op == BinaryOp::Sub { -im } else { im }))
 		}
 		_ => imaginary(n).map(|im| (0.0, im)),
+	}
+}
+
+/// `ℯ^(𝒊*π/4)`, the first factor of a polar form.
+fn is_turn(n: &MathNode) -> bool {
+	matches!(n, MathNode::Binary { op: BinaryOp::Pow, lhs, rhs }
+		if matches!(lhs.as_ref(), MathNode::Constant(Constant::E))
+			&& (polar_exponent(rhs) || matches!(rhs.as_ref(), MathNode::Binary { op: BinaryOp::Mul, rhs, .. } if **rhs == MathNode::Constant(Constant::I))))
+}
+
+/// `𝒊*π/4`, `2*𝒊*π/3`, `𝒊*(π/2-tan⁻¹(3/4))`.
+fn polar_exponent(n: &MathNode) -> bool {
+	match n {
+		MathNode::Constant(Constant::I) => true,
+		_ if has_float(n) => false,
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => polar_exponent(arg),
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => polar_exponent(lhs) || **rhs == MathNode::Constant(Constant::I),
+		MathNode::Binary {
+			op: BinaryOp::Div, lhs, ..
+		} => polar_exponent(lhs),
+		_ => false,
 	}
 }
 
@@ -1012,12 +1059,12 @@ mod tests {
 			angle: AngleMode::Degree,
 			..DisplaySettings::default()
 		};
-		assert_eq!(c(2.0, 2.0 * 3f64.sqrt(), &polar_deg), "4.∠60.");
+		assert_eq!(c(2.0, 2.0 * 3f64.sqrt(), &polar_deg), "(4. ∠ 60.)");
 		let polar_rad = DisplaySettings {
 			complex: ComplexFormat::Polar,
 			..DisplaySettings::default()
 		};
-		assert_eq!(c(0.0, 2.0, &polar_rad), "2.*\u{F03F}^(1.5708*\u{F02F})");
+		assert_eq!(c(0.0, 2.0, &polar_rad), "\u{F03F}^(1.5708*\u{F02F})*2.");
 		// Trees: 𝒊 moves to the end of a product, numeric complex results are re-formatted.
 		let f = |t: &str, s: &DisplaySettings| to_linear(&format_result(&parse(t).expect("valid"), s));
 		assert_eq!(f("@i*y", &rect), "y*\u{F02F}");

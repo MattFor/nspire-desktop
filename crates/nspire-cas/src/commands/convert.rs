@@ -319,15 +319,67 @@ pub(crate) fn rect(host: &mut dyn Host, value: &MathNode) -> Result<MathNode, Ca
 	Ok(MathNode::Matrix(vec![row]))
 }
 
-/// `▶Polar` of a complex number: `(r∠θ)`; of a vector: `[r,∠θ]`.
+/// `▶Polar` of a complex number: `ℯ^(𝒊*θ)*r` in Radian, `(r∠θ)` in the other angle modes; of a vector: `[r,∠θ]`.
 fn polar(host: &mut dyn Host, value: &MathNode) -> Result<MathNode, CasError> {
 	if components(value).is_some() {
 		return vector_form(host, value, false);
 	}
 	let z = host.evaluate(value)?;
+	polar_form(host, &z)
+}
+
+/// An evaluated answer with each complex number in it in polar form.
+pub(crate) fn polar_form(host: &mut dyn Host, z: &MathNode) -> Result<MathNode, CasError> {
+	if !crate::giac::back::has_imaginary(z) {
+		return Ok(z.clone());
+	}
+	match z {
+		MathNode::List(items) => {
+			let items = items.iter().map(|i| polar_form(host, i));
+			return Ok(MathNode::List(items.collect::<Result<_, _>>()?));
+		}
+		MathNode::Matrix(rows) => {
+			let rows = rows
+				.iter()
+				.map(|r| r.iter().map(|i| polar_form(host, i)).collect::<Result<_, _>>());
+			return Ok(MathNode::Matrix(rows.collect::<Result<_, _>>()?));
+		}
+		MathNode::Binary {
+			op: op @ (BinaryOp::And | BinaryOp::Or | BinaryOp::Eq | BinaryOp::Ne),
+			lhs,
+			rhs,
+		} => return Ok(MathNode::binary(*op, polar_form(host, lhs)?, polar_form(host, rhs)?)),
+		_ => {}
+	}
 	let r = host.evaluate(&call1("abs", z.clone()))?;
-	let t = host.evaluate(&call1("angle", z))?;
-	Ok(MathNode::binary(BinaryOp::Angle, r, t))
+	let t = host.evaluate(&call1("angle", z.clone()))?;
+	if host.settings().angle != AngleMode::Radian {
+		return Ok(MathNode::binary(BinaryOp::Angle, r, t));
+	}
+	let i = MathNode::Constant(Constant::I);
+	let times_i = |t: MathNode| match t {
+		t @ MathNode::Number(_) => mul(t, i.clone()),
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} if matches!(*lhs, MathNode::Number(_)) => mul(mul(*lhs, i.clone()), *rhs),
+		t => mul(i.clone(), t),
+	};
+	let exponent = |t: MathNode| match t {
+		MathNode::Binary {
+			op: BinaryOp::Div,
+			lhs,
+			rhs,
+		} => MathNode::binary(BinaryOp::Div, times_i(*lhs), *rhs),
+		t => times_i(t),
+	};
+	let exponent = match t {
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => MathNode::negate(exponent(*arg)),
+		t => exponent(t),
+	};
+	let turn = MathNode::binary(BinaryOp::Pow, MathNode::Constant(Constant::E), exponent);
+	Ok(if r == MathNode::int(1) { turn } else { mul(turn, r) })
 }
 
 /// `▶Cylind` (`[r,∠θ,z]`) and `▶Sphere` (`[ρ,∠θ,∠φ]`) of a rectangular (or other) vector.

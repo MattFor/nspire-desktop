@@ -423,6 +423,10 @@ impl<S: Sink> Printer<'_, S> {
 
 	fn binary(&mut self, op: BinaryOp, lhs: &MathNode, rhs: &MathNode) {
 		let (mut wrap_l, mut wrap_r) = operand_brackets(op, lhs, rhs, self.o);
+		let polar = op == BinaryOp::Angle;
+		if polar {
+			self.push("(");
+		}
 		if self.out.atomic_fractions() {
 			wrap_l &= !is_fraction(lhs) || matches!(op, BinaryOp::Pow | BinaryOp::DotPow);
 			wrap_r &= !is_fraction(rhs);
@@ -433,6 +437,9 @@ impl<S: Sink> Printer<'_, S> {
 		}
 		self.out.styled(op_text(op), TextKind::Operator);
 		self.wrapped(rhs, wrap_r);
+		if polar {
+			self.push(")");
+		}
 	}
 }
 
@@ -504,7 +511,7 @@ fn op_text(op: BinaryOp) -> &'static str {
 		Le => "≤",
 		Gt => ">",
 		Ge => "≥",
-		Angle => "∠",
+		Angle => " ∠ ",
 		And => " and ",
 		Or => " or ",
 		Xor => " xor ",
@@ -663,7 +670,7 @@ mod tests {
 		ti("x+1|x=3", "x+1|x=3");
 		ti("(x|x=1)|y=2", "x|x=1|y=2");
 		ti("x|(x=1|y=2)", "x|(x=1|y=2)");
-		ti("4∠π/3", "4∠π/3");
+		ti("4∠π/3", "(4 ∠ π/3)");
 		ti("[2,∠π/4,3]", "[[2,∠π/4,3]]");
 		ti("3*_m▶_ft", "3*_m▶_ft");
 		ti("36*_km/_hr▶_m/_s^2", "36*_km/_hr▶_m/_s^2");

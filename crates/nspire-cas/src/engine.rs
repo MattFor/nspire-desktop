@@ -38,6 +38,7 @@ mod calculus;
 mod calls;
 mod cases;
 mod extrema;
+mod factorials;
 mod inequalities;
 mod integrals;
 mod inverse;
@@ -52,6 +53,8 @@ mod systems;
 mod units;
 mod unresolved;
 mod whole;
+pub(crate) use factorials::holds_factorial;
+pub(crate) use solve::plain_powers;
 pub(crate) use sums::HELD;
 
 /// Default time limit for one engine evaluation.
@@ -1015,7 +1018,7 @@ impl GiacCas {
 				let params: Vec<String> = args
 					.iter()
 					.map(|a| match a {
-						MathNode::Symbol(p) => Ok(p.clone()),
+						MathNode::Symbol(p) => crate::refused_name(p, 680).map_or_else(|| Ok(p.clone()), Err),
 						_ => Err(CasError::ti(140)),
 					})
 					.collect::<Result<_, _>>()?;
@@ -1062,7 +1065,10 @@ impl GiacCas {
 						MathNode::Symbol(n) if n.ends_with('.') => {
 							names.extend(EngineHost { cas: self, settings: s }.members(n));
 						}
-						MathNode::Symbol(n) => names.push(n.clone()),
+						MathNode::Symbol(n) => {
+							self.check_store(n, 680)?;
+							names.push(n.clone());
+						}
 						_ => return Err(CasError::ti(140)),
 					}
 				}
@@ -2151,6 +2157,12 @@ impl GiacCas {
 			let put = MathNode::binary(BinaryOp::Eq, x.clone(), value);
 			return self.symbolic(&MathNode::binary(BinaryOp::With, term?, put), s);
 		}
+		if let (Some(cmd @ ("solve" | "zeros")), MathNode::Call { args, .. }) = (top.as_deref(), n)
+			&& let [eq, MathNode::Symbol(x)] = args.as_slice()
+			&& let Some(r) = self.factorial_roots(cmd == "solve", eq, x, s)?
+		{
+			return Ok(r);
+		}
 		if let (Some("domain"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x)] = args.as_slice()
 		{
@@ -2266,7 +2278,7 @@ impl GiacCas {
 		// TI leaves series and taylor of an undefined function unevaluated, with the point: series(f(1/x),x,3,0).
 		if let (Some("series" | "taylor"), MathNode::Call { name, args }) = (top.as_deref(), n)
 			&& (3..=5).contains(&args.len())
-			&& calculus::holds(&args[0], &|c| self.undefined_call(c, s))
+			&& (calculus::holds(&args[0], &|c| self.undefined_call(c, s)) || self.essential(args, s))
 		{
 			// A fifth argument is the side a condition picked; TI shows the call as entered.
 			let mut args = args[..args.len().min(4)].to_vec();
@@ -3483,12 +3495,82 @@ impl GiacCas {
 		Ok(MathNode::call("dominantTerm", vec![f.clone(), x.clone(), a]))
 	}
 
+	/// Whether `f` of `series(f,x,n,a)` has no series: ℯ^(1/x), sin(1/x) and abs(x) at 0.
+	fn essential(&mut self, args: &[MathNode], s: &DisplaySettings) -> bool {
+		let MathNode::Symbol(x) = &args[1] else { return false };
+		let at = args.get(3).cloned().unwrap_or(MathNode::int(0));
+		if free_names(&at).contains(&name_key(x)) || calculus::holds(&at, &|c| *c == MathNode::Constant(Constant::Infinity)) {
+			return false;
+		}
+		let (mut inner, mut corners) = (Vec::new(), Vec::new());
+		visit(&args[0], &mut |c| match c {
+			MathNode::Binary {
+				op: BinaryOp::Pow, rhs, ..
+			} => inner.push(rhs.as_ref().clone()),
+			MathNode::Call { name, args } if args.len() == 1 => {
+				let name = name.to_lowercase();
+				corners.extend(["abs", "sign"].contains(&name.as_str()).then(|| args[0].clone()));
+				if ["sin", "cos", "tan", "sinh", "cosh", "tanh", "exp", "tan\u{F005}"].contains(&name.as_str()) {
+					inner.push(args[0].clone());
+				}
+			}
+			_ => {}
+		});
+		let endless = |c: &MathNode| matches!(c, MathNode::Constant(Constant::Infinity | Constant::Undef));
+		inner.retain(|u| {
+			free_names(u).contains(&name_key(x)) && calculus::holds(u, &|c| matches!(c, MathNode::Binary { op, .. } if matches!(op, BinaryOp::Div | BinaryOp::Pow)))
+		});
+		corners.retain(|u| free_names(u).contains(&name_key(x)));
+		let mut limit = |u: MathNode| {
+			let limit = MathNode::call("limit", vec![u, args[1].clone(), at.clone()]);
+			self.symbolic(&limit, s)
+		};
+		inner
+			.into_iter()
+			.any(|u| limit(u).is_ok_and(|v| calculus::holds(&v, &endless)))
+			|| corners.into_iter().any(|u| limit(u).is_ok_and(|v| v == MathNode::int(0)))
+	}
+
 	/// `domain(f,x)` from what `f` asks of `x` as written (Giac's own domain fails in TI mode): denominators not 0,
 	/// even roots and logarithms of nonnegative or positive arguments. TI writes a one-sided bound with ∞
 	/// (`0≤x<∞`), excluded numbers as `x≠a and …`, one excluded expression as two intervals.
 	fn domain(&mut self, f: &MathNode, x: &str, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		// No interval says where a factorial has a value, and the cases of a condition have a domain each.
+		let has_x = |n: &MathNode| free_names(n).contains(&name_key(x));
+		let mut open = false;
+		visit(f, &mut |c| {
+			open |= match c {
+				MathNode::Postfix {
+					op: PostfixOp::Factorial,
+					arg,
+				} => has_x(arg),
+				MathNode::Call { name, .. } => ["when", "piecewise"].contains(&name.to_lowercase().as_str()) && has_x(c),
+				_ => false,
+			}
+		});
+		if open {
+			return Ok(MathNode::call("domain", vec![f.clone(), MathNode::sym(x)]));
+		}
 		let (mut nonzero, mut signs) = (Vec::new(), Vec::new());
 		visit(f, &mut |c| domain_conditions(c, &mut nonzero, &mut signs));
+		// A condition on other names stands behind the interval: −∞<x<∞ and a≥0.
+		let mut others = Vec::new();
+		nonzero.retain(|g| {
+			let own = has_x(g);
+			if !own && !free_names(g).is_empty() {
+				others.push(MathNode::binary(BinaryOp::Ne, g.clone(), MathNode::int(0)));
+			}
+			own
+		});
+		signs.retain(|(g, strict)| {
+			let own = has_x(g) || free_names(g).is_empty();
+			if !own {
+				let op = if *strict { BinaryOp::Gt } else { BinaryOp::Ge };
+				others.push(MathNode::binary(op, g.clone(), MathNode::int(0)));
+			}
+			own
+		});
+		others.dedup();
 		let (var, zero, infinity) = (
 			MathNode::Symbol(x.to_owned()),
 			MathNode::int(0),
@@ -3650,16 +3732,16 @@ impl GiacCas {
 			),
 		}
 		out.extend(intervals);
-		Ok(out
-			.into_iter()
-			.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
-			.unwrap_or_else(|| {
-				MathNode::binary(
-					BinaryOp::Lt,
-					MathNode::binary(BinaryOp::Lt, MathNode::negate(infinity.clone()), var.clone()),
-					infinity,
-				)
-			}))
+		if out.is_empty() {
+			out.push(MathNode::binary(
+				BinaryOp::Lt,
+				MathNode::binary(BinaryOp::Lt, MathNode::negate(infinity.clone()), var.clone()),
+				infinity,
+			));
+		}
+		out.extend(others);
+		let whole = out.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::And, a, b));
+		whole.ok_or_else(|| CasError::ti(40))
 	}
 
 	/// `solve`, `cSolve`, `zeros`, `cZeros` with a starting guess for some variable (`{y,z=2*π}`): Giac's numeric
@@ -4307,11 +4389,31 @@ impl Cas for GiacCas {
 		self.texts = 0;
 		self.warnings.take();
 		self.read_decimals(settings);
-		let value = self.entry(entry, settings)?;
+		let stores = matches!(
+			entry,
+			MathNode::Statements(_)
+				| MathNode::Define { .. }
+				| MathNode::Command { .. }
+				| MathNode::Binary {
+					op: BinaryOp::Store | BinaryOp::Assign,
+					..
+				}
+		);
+		let value = match self.entry(entry, settings) {
+			// The entry stays as typed when the engine's answer has no form in TI's syntax.
+			Err(CasError::Unsupported(what)) if what.starts_with("engine result") && !stores => entry.clone(),
+			value => value?,
+		};
 		if nested_list(&value) {
 			return Err(CasError::ti(INVALID_LIST));
 		}
 		self.ans = Some(value.clone());
+		let shown = if settings.complex == ComplexFormat::Polar && !contains_float(&value) && !converts(entry) {
+			let mut host = EngineHost { cas: self, settings };
+			commands::convert::polar_form(&mut host, &value).unwrap_or_else(|_| value.clone())
+		} else {
+			value.clone()
+		};
 		// ▶Base2/▶Base16 results keep their base whatever the Base setting.
 		let based = |n: &MathNode| matches!(n, MathNode::Number(nspire_math::Number::Based { .. }));
 		let keep =
@@ -4321,9 +4423,9 @@ impl Cas for GiacCas {
 			if keep {
 				value.clone()
 			} else if settings.calculation == CalculationMode::Approximate {
-				solve::plain_powers(&format(&value, settings))
+				solve::plain_powers(&format(&shown, settings))
 			} else {
-				format(&value, settings)
+				format(&shown, settings)
 			}
 		};
 		Ok(Outcome {
@@ -4503,6 +4605,7 @@ impl Host for EngineHost<'_> {
 		match (from.ends_with('.'), to.ends_with('.')) {
 			(false, false) => {
 				let def = self.cas.find(from).cloned().ok_or_else(|| CasError::ti(960))?;
+				self.cas.check_store(to, 680)?;
 				self.cas.define(to, def, &s)
 			}
 			// CopyVar stat.,a. copies the members; those that only a. has stay.
@@ -4555,6 +4658,7 @@ impl Host for EngineHost<'_> {
 
 	fn store(&mut self, name: &str, value: MathNode) -> Result<(), CasError> {
 		let s = *self.settings;
+		self.cas.check_store(name, 680)?;
 		self.cas.define(name, Definition::Value(value), &s)
 	}
 
@@ -4890,7 +4994,7 @@ fn join_terms(terms: Vec<(bool, MathNode)>) -> Option<MathNode> {
 }
 
 /// The terms of a sum with their signs (`true`: subtracted).
-fn signed_terms(n: &MathNode, neg: bool, out: &mut Vec<(bool, MathNode)>) {
+pub(crate) fn signed_terms(n: &MathNode, neg: bool, out: &mut Vec<(bool, MathNode)>) {
 	match n {
 		MathNode::Binary {
 			op: op @ (BinaryOp::Add | BinaryOp::Sub),
@@ -5169,6 +5273,28 @@ fn merge_two(op: BinaryOp, a: &MathNode, b: &MathNode) -> Option<MathNode> {
 			}
 		}
 	}
+	// x=a or x<a is x≤a.
+	if op == BinaryOp::Or {
+		for (equal, other) in [(a, b), (b, a)] {
+			if let (
+				MathNode::Binary {
+					op: BinaryOp::Eq,
+					lhs: v,
+					rhs: at,
+				},
+				MathNode::Binary {
+					op: o @ (BinaryOp::Lt | BinaryOp::Gt),
+					lhs,
+					rhs,
+				},
+			) = (equal, other)
+				&& (v, at) == (lhs, rhs)
+			{
+				let o = if *o == BinaryOp::Lt { BinaryOp::Le } else { BinaryOp::Ge };
+				return Some(MathNode::binary(o, (**lhs).clone(), (**rhs).clone()));
+			}
+		}
+	}
 	let ((va, oa, xa), (vb, ob, xb)) = (bound(a)?, bound(b)?);
 	let lower = |o: BinaryOp| matches!(o, BinaryOp::Gt | BinaryOp::Ge);
 	let strict = |o: BinaryOp| matches!(o, BinaryOp::Gt | BinaryOp::Lt);
@@ -5297,6 +5423,9 @@ fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<
 		} => {
 			let (neg, e) = match rhs.as_ref() {
 				MathNode::Prefix { op: PrefixOp::Neg, arg } => (true, arg.as_ref()),
+				MathNode::Binary {
+					op: BinaryOp::Div, lhs, ..
+				} => (matches!(lhs.as_ref(), MathNode::Prefix { op: PrefixOp::Neg, .. }), rhs.as_ref()),
 				other => (false, other),
 			};
 			match e {
@@ -5309,13 +5438,29 @@ fn domain_conditions(n: &MathNode, nonzero: &mut Vec<MathNode>, signs: &mut Vec<
 				_ => {}
 			}
 		}
-		MathNode::Call { name, args } if args.len() == 1 => match name.to_lowercase().as_str() {
-			"sqrt" | "√" => signs.push((args[0].clone(), false)),
-			"ln" | "log" => signs.push((args[0].clone(), true)),
-			"tan" | "sec" => nonzero.push(MathNode::call("cos", args.clone())),
-			"cot" | "csc" => nonzero.push(MathNode::call("sin", args.clone())),
-			_ => {}
-		},
+		MathNode::Call { name, args } if args.len() == 1 => {
+			let u = &args[0];
+			let square = MathNode::binary(BinaryOp::Pow, u.clone(), MathNode::int(2));
+			let less = |a: MathNode, b: MathNode| MathNode::binary(BinaryOp::Sub, a, b);
+			match name.to_lowercase().as_str() {
+				"sqrt" | "√" => signs.push((u.clone(), false)),
+				"ln" | "log" => signs.push((u.clone(), true)),
+				"tan" | "sec" => nonzero.push(MathNode::call("cos", args.clone())),
+				"cot" | "csc" => nonzero.push(MathNode::call("sin", args.clone())),
+				"sin\u{F005}" | "cos\u{F005}" => signs.push((less(MathNode::int(1), square), false)),
+				"tanh\u{F005}" => signs.push((less(MathNode::int(1), square), true)),
+				"sec\u{F005}" | "csc\u{F005}" => signs.push((less(square, MathNode::int(1)), false)),
+				"coth\u{F005}" => signs.push((less(square, MathNode::int(1)), true)),
+				"cosh\u{F005}" => signs.push((less(u.clone(), MathNode::int(1)), false)),
+				"sech\u{F005}" => signs.extend([(u.clone(), true), (less(MathNode::int(1), u.clone()), false)]),
+				"csch\u{F005}" => nonzero.push(u.clone()),
+				_ => {}
+			}
+		}
+		MathNode::Call { name, args } if args.len() == 2 && name.eq_ignore_ascii_case("log") => {
+			signs.extend(args.iter().map(|a| (a.clone(), true)));
+			nonzero.push(MathNode::binary(BinaryOp::Sub, args[1].clone(), MathNode::int(1)));
+		}
 		MathNode::Call { name, args } if args.len() == 2 && name.eq_ignore_ascii_case("root") && even(&args[1]) => {
 			signs.push((args[0].clone(), false))
 		}
@@ -6320,6 +6465,17 @@ fn contains_list(n: &MathNode) -> bool {
 /// TI's `Invalid list or matrix`.
 const INVALID_LIST: u16 = 510;
 
+/// `z▶Rect`, `z▶Polar`: the entry names the form of its answer.
+fn converts(n: &MathNode) -> bool {
+	matches!(
+		n,
+		MathNode::Binary {
+			op: BinaryOp::Convert,
+			..
+		}
+	)
+}
+
 /// A list or matrix with a list or matrix inside: TI has none (equal lists already made a matrix), it refuses
 /// `{1,{2,3}}` (session Y of 2026-12-12) and a matrix element that is a matrix (Reference Guide, getVarInfo).
 fn nested_list(n: &MathNode) -> bool {
@@ -6584,6 +6740,11 @@ fn giac_error(message: &str) -> CasError {
 		860
 	} else if m.contains("domain__") {
 		260
+	} else if let Some(code) = m
+		.split_once("code")
+		.and_then(|(_, c)| c.split_once("__")?.0.parse().ok())
+	{
+		code
 	} else {
 		40
 	};
