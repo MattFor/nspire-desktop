@@ -236,6 +236,7 @@ next to this repo, as the path dependencies expect.
 | [nspire-cas](../crates/nspire-cas)         | CAS layer: Giac in a separate process, TI's own finance and statistics    |
 | [nspire-python](../crates/nspire-python)   | sandboxed MicroPython runner with TI's `ti_*` modules                     |
 | [nspire-lua](../crates/nspire-lua)         | sandboxed Lua 5.1 runner (`nspire-lua-host`) with TI's Lua API            |
+| [nspire-physics](../crates/nspire-physics) | rigid bodies for Lua scripts: a port of Chipmunk 5.3.4                    |
 | [nspire-basic](../crates/nspire-basic)     | TI-Basic parser, Check Syntax and interpreter                             |
 | [nspire-geo](../crates/nspire-geo)         | geometry objects that follow their parents                                |
 | [nspire-sensor](../crates/nspire-sensor)   | Vernier's Go! sensors on USB, and a simulated one (experimental)          |

@@ -171,6 +171,10 @@ pub fn about(parent: &impl IsA<gtk::Window>) -> gtk::Window {
 	body.append(&text(
 		"Python: MicroPython 1.29.0, \u{a9} 2013-2026 Damien P. George, released under the MIT licence.",
 	));
+	body.append(&text(
+		"Physics in Lua scripts: a port of Chipmunk 5.3.4, \u{a9} 2007 Scott Lembcke and Howling Moon Software, \
+		 released under the MIT licence.",
+	));
 	// The file's lines are shorter than the window: each paragraph wraps as one.
 	let terms = include_str!("../../../../LICENSE").trim_end();
 	let terms: Vec<String> = terms.split("\n\n").map(|p| p.replace('\n', " ")).collect();

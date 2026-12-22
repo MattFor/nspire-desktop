@@ -3818,18 +3818,26 @@ The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts ar
 
 **What a script reaches.**
 
-| Library                              | In this app                                                                                                                                             |
-|--------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `platform`, `gc`, `image`, `cursor`  | all of it; pens, line heights and the width of a text are TI's                                                                                          |
-| `on.*`                               | every event except `on.destroy`, whose result nobody could see, and `on.getSymbolList`, which serves library documents                                  |
-| `timer`, `clipboard`, `document`     | all of it; timers rest while the page does not show, and only the active page reaches the clipboard                                                     |
-| `var`, `math.eval`, `math.evalStr`   | the variables of the page's problem, and the CAS with the document's settings                                                                           |
-| `toolpalette`                        | the menu shows in Document Tools                                                                                                                        |
-| `D2Editor`                           | text fields over the page, with math boxes in 2D; the script reads and writes TI's `\0el {…}`                                                           |
-| `class`, `locale`, `require 'color'` | all of it; the locale is `en`                                                                                                                           |
-| `require 'ble'`, `'bleCentral'`      | they load, but a script reaches no device: its state listener gets `UNSUPPORTED`, a scan finds nothing. `ble.pack` and `ble.unpack` are left out        |
-| `require 'asi'` (serial ports)       | the same; the baud rates and the time limit are named, their values are a guess                                                                         |
-| `require 'physics'`                  | left out: Chipmunk is C code that needs unsafe bindings, which this workspace forbids. The script gets TI's error for an API level without this library |
+| Library                              | In this app                                                                                                                                      |
+|--------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|
+| `platform`, `gc`, `image`, `cursor`  | all of it; pens, line heights and the width of a text are TI's                                                                                   |
+| `on.*`                               | every event except `on.destroy`, whose result nobody could see, and `on.getSymbolList`, which serves library documents                           |
+| `timer`, `clipboard`, `document`     | all of it; timers rest while the page does not show, and only the active page reaches the clipboard                                              |
+| `var`, `math.eval`, `math.evalStr`   | the variables of the page's problem, and the CAS with the document's settings                                                                    |
+| `toolpalette`                        | the menu shows in Document Tools                                                                                                                 |
+| `D2Editor`                           | text fields over the page, with math boxes in 2D; the script reads and writes TI's `\0el {…}`                                                    |
+| `class`, `locale`, `require 'color'` | all of it; the locale is `en`                                                                                                                    |
+| `require 'ble'`, `'bleCentral'`      | they load, but a script reaches no device: its state listener gets `UNSUPPORTED`, a scan finds nothing. `ble.pack` and `ble.unpack` are left out |
+| `require 'asi'` (serial ports)       | the same; the baud rates and the time limit are named, their values are a guess                                                                  |
+| `require 'physics'`                  | all of it, at every API level: a port of Chipmunk 5.3.4, the library that TI uses. A scene moves as in the original                              |
+
+**Physics.** The functions, their argument checks and their error texts are TI's **[TI]**. The order of the arithmetic
+is Chipmunk's: on one machine the positions agree with the original C library in all digits. Scenes of TI's software
+were not measured. Where TI or Chipmunk 5.3.4 has a fault, the app does the right thing: `setAnchr2` of a groove joint takes
+its argument, a groove that changes has a new normal, a gear's new ratio counts for both bodies, and a segment query
+that starts on the edge of a grid cell finds what is in its way. Two bodies of infinite mass that touch stay where they
+are instead of getting no position at all. `removeShape` takes a static shape out, too. `step` inside a callback of the
+same space is an error. A polygon has 1024 corners at most, and all scenes of a page 32 MB.
 
 **Drawing `[live]`.** A pen is 1, 3 or 5 pixels of the page wide (thin, medium, thick). Of a dotted line one pen width
 shows and two do not, of a dashed one three show and two do not. The Handheld page has fonts of 7, 9, 10, 11, 12, 16

@@ -660,7 +660,11 @@ is Lua code (`prelude.lua`) over three calls of the host: `emit` tells the app s
   file-system access beyond the system libraries and no TCP, and `rlimit` caps on address space (Lua heap
   64 MiB plus 256 MiB), open files, processes and file writes. The Lua state opens only `base` (without
   `dofile`, `loadfile`, `module`), `string` (without `dump`), `table` and `math`; no `io`, `os` or `debug`.
-  `require` knows only `color` and `strict`. `load` and `loadstring` take text only.
+  `require` knows only the modules of TI's API, not files. `load` and `loadstring` take text only.
+- **Physics:** `require 'physics'` is the crate `nspire-physics`, a port of Chipmunk 5.3.4 to safe Rust with the same
+  order of arithmetic. Its tests compare 18 scenes with numbers of the original. `physics.rs` binds it. Bodies, shapes
+  and grids count towards 32 MiB for a script, and long work looks at the script's 5 s. The Lua values that belong to an
+  object are its user values, so Lua's collector frees a scene that nobody uses. A step with 100 balls takes 0.1 ms.
 - **Threads:** each page has a worker thread that waits for the host and draws the frames. The GTK thread takes results
   below input and drawing, and for a quarter of its time at most. It never waits for a script.
 - **Break and time:** a count hook every 10 000 instructions ends a request after 5 s with an error. A script
@@ -688,17 +692,18 @@ is Lua code (`prelude.lua`) over three calls of the host: `emit` tells the app s
 Turn `nspire-desktop` into a Cargo workspace. `nspire` and `nspire-tns` stay in the driver repository and are path
 dependencies.
 
-| Crate                  | Role                                                                                                                                                                                                                   | Depends on                  |
-|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------|
-| `nspire-doc`           | **Document model:** Document/Problem/Page/Pane, a lossless ordered XML DOM per widget, typed app views, `sym` symbol table, settings, the undo journal, load/save, r2dtotree codec, BMP (RGB565) images, library index | `nspire-tns`, `nspire-math` |
-| `nspire-math`          | `MathNode`, TI linear parser/printer, r2dtotree ↔ `MathNode`, TI display formatter, PUA table, units list, native numeric evaluator                                                                                    | —                           |
-| `nspire-cas`           | `Cas` trait; Giac backend (supervisor, framing, serializer prelude, translation tables); fast path; our own commands (finance, statistics with `stat.*`, bitwise, conversions, void handling); error catalogue         | `nspire-math`               |
-| `nspire-basic`         | TI-Basic lexer, parser, interpreter, syntax check, error messages, draw-command canvas model                                                                                                                           | `nspire-cas`, `nspire-math` |
-| `nspire-python`        | MicroPython runner and host protocol; `python/` holds our `ti_*` modules; build of the MicroPython variant                                                                                                             | —                           |
-| `nspire-plot`          | Function sampling, implicit relations, shading, ODE solvers, numeric analysis, 3D mesh                                                                                                                                 | `nspire-math`               |
-| `nspire-geo`           | Geometry kernel (dependency DAG, constructions, measurements, transformations, loci)                                                                                                                                   | `nspire-math`               |
-| `nspire-lua` (M3)      | Lua runtime and TI Lua API subset                                                                                                                                                                                      | `nspire-doc`                |
-| `nspire-desktop` (bin) | GTK 4 + libadwaita UI: frame, connectivity workspace, document workspace, one view module per app, utilities pane, keypad, screen capture, handheld view                                                               | all                         |
+| Crate                  | Role                                                                                                                                                                                                                   | Depends on                     |
+|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|
+| `nspire-doc`           | **Document model:** Document/Problem/Page/Pane, a lossless ordered XML DOM per widget, typed app views, `sym` symbol table, settings, the undo journal, load/save, r2dtotree codec, BMP (RGB565) images, library index | `nspire-tns`, `nspire-math`    |
+| `nspire-math`          | `MathNode`, TI linear parser/printer, r2dtotree ↔ `MathNode`, TI display formatter, PUA table, units list, native numeric evaluator                                                                                    | —                              |
+| `nspire-cas`           | `Cas` trait; Giac backend (supervisor, framing, serializer prelude, translation tables); fast path; our own commands (finance, statistics with `stat.*`, bitwise, conversions, void handling); error catalogue         | `nspire-math`                  |
+| `nspire-basic`         | TI-Basic lexer, parser, interpreter, syntax check, error messages, draw-command canvas model                                                                                                                           | `nspire-cas`, `nspire-math`    |
+| `nspire-python`        | MicroPython runner and host protocol; `python/` holds our `ti_*` modules; build of the MicroPython variant                                                                                                             | —                              |
+| `nspire-plot`          | Function sampling, implicit relations, shading, ODE solvers, numeric analysis, 3D mesh                                                                                                                                 | `nspire-math`                  |
+| `nspire-geo`           | Geometry kernel (dependency DAG, constructions, measurements, transformations, loci)                                                                                                                                   | `nspire-math`                  |
+| `nspire-physics`       | Rigid bodies for Lua scripts: a port of Chipmunk 5.3.4                                                                                                                                                                 | —                              |
+| `nspire-lua` (M3)      | Lua runtime and TI Lua API subset                                                                                                                                                                                      | `nspire-doc`, `nspire-physics` |
+| `nspire-desktop` (bin) | GTK 4 + libadwaita UI: frame, connectivity workspace, document workspace, one view module per app, utilities pane, keypad, screen capture, handheld view                                                               | all                            |
 
 **Needed from `nspire-tns`** (in progress; read its API, `crates/nspire-tns/src/lib.rs`):
 
