@@ -123,6 +123,7 @@ impl GiacCas {
 			return Ok(n);
 		}
 		let error = match self.engine_answer_unchecked(&n, s) {
+			Ok(slope) if derivative => return Ok(slope),
 			Ok(_) => return Ok(n),
 			Err(e) if e.code() == 180 => return Err(e),
 			Err(e) => e,

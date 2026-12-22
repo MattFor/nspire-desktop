@@ -340,6 +340,29 @@ impl GiacCas {
 		})
 	}
 
+	/// Whether a command in `n` asks for the places or the area of a derivative with steps, which the engine takes as 0
+	/// everywhere: solve(d(floor(x),x)=0,x).
+	pub(super) fn searches_steps(&self, n: &MathNode) -> bool {
+		const EACH: [&str; 7] = ["limit", "lim", "seq", "sumseq", "prodseq", "nsolve", "nderiv"];
+		holds(n, &|c| {
+			let MathNode::Call { name, args } = c else { return false };
+			let lower = name.to_lowercase();
+			let count =
+				if ["∑", "∏"].contains(&lower.as_str()) || EACH.contains(&lower.as_str()) || derivative_of(c).is_some()
+				{
+					0
+				} else {
+					variable_arguments(&lower)
+				};
+			let vars: Vec<String> = args.iter().skip(1).take(count).flat_map(free_names).collect();
+			let over = |c: &MathNode| derivative_of(c).is_some_and(|(_, x)| vars.contains(&name_key(x)));
+			!vars.is_empty()
+				&& args
+					.first()
+					.is_some_and(|f| holds(f, &|c| over(c) && self.has_steps(c)))
+		})
+	}
+
 	/// Whether `n` is the derivative of a function with steps or pieces: the engine loses where it has no value.
 	pub(super) fn breaks_somewhere(&self, n: &MathNode) -> bool {
 		const PIECES: [&str; 8] = ["when", "piecewise", "max", "min", "fpart", "mod", "remain", "intdiv"];
@@ -352,13 +375,26 @@ impl GiacCas {
 			})
 	}
 
-	/// Whether `n` is a derivative with steps at a place where other names decide whether it is on a step:
-	/// `d(floor(x*y),x)|x=2`.
+	/// Whether `n` is a derivative with steps or pieces at a place where other names decide whether it is on a step:
+	/// `d(floor(x*y),x)|x=2`, `d(when(x>a,x,2),x)|x=2`.
 	pub(super) fn at_an_open_place(&self, n: &MathNode) -> bool {
 		let (Some((f, x, _)), MathNode::Binary { lhs, .. }) = (slope_asked(n), n) else {
 			return false;
 		};
-		self.has_steps(lhs) && free_names(&self.along(f, x)).iter().any(|v| *v != name_key(x))
+		let f = self.along(f, x);
+		let others = |c: &MathNode| free_names(c).iter().any(|v| *v != name_key(x));
+		self.has_steps(lhs) && others(&f)
+			|| holds(&f, &|c| match c {
+				MathNode::Call { name, args } => {
+					let conditions: Vec<_> = match name.to_lowercase().as_str() {
+						"when" => args.iter().take(1).collect(),
+						"piecewise" => args.iter().skip(1).step_by(2).collect(),
+						_ => return false,
+					};
+					(conditions.into_iter()).any(|c| others(c) && free_names(c).contains(&name_key(x)))
+				}
+				_ => false,
+			})
 	}
 
 	/// `n` with each such derivative in it answered apart: at a place its value there, else by its pieces or as typed.
@@ -423,8 +459,12 @@ impl GiacCas {
 				self.swap(&key, old, s);
 				return value;
 			}
-			if let Some(pieces) = self.with_pieces(n, s)? {
-				return Ok(pieces);
+			match self.with_pieces(n, s)? {
+				Some(MathNode::Call { name, args }) if name == nspire_math::DERIVATIVE => {
+					return Ok(MathNode::call(&format!("{name}{HELD}"), args));
+				}
+				Some(pieces) => return Ok(pieces),
+				None => {}
 			}
 			if self.has_steps(n) {
 				return Ok(MathNode::call(
@@ -441,7 +481,8 @@ impl GiacCas {
 			.take(variable_arguments(name))
 			.flat_map(free_names)
 			.collect();
-		if vars.is_empty() {
+		let over = |c: &MathNode| derivative_of(c).is_some_and(|(_, x)| vars.contains(&name_key(x)));
+		if vars.is_empty() || at.is_empty() && holds(n, &|c| self.has_steps(c)) && !holds(n, &over) {
 			map_children(n, |c| self.checked_slopes(c, at, s))
 		} else {
 			Ok(n.clone())

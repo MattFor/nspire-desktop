@@ -850,6 +850,52 @@ fn numbers_below_the_range_of_the_engine_are_not_0() {
 }
 
 #[test]
+fn commands_over_a_derivative_with_steps_stay_as_typed() {
+	auto(&[
+		("solve(d(floor(x),x)=0,x)", "d(floor(x),x)=0"),
+		("solve(d(sign(x),x)=0 and x>1,x)", "d(sign(x),x)=0 and x>1"),
+		("solve(d(x*floor(x),x)=1,x)", "d(x*floor(x),x)=1"),
+		("solve(d(floor(x),x)=y,y)", "y=d(floor(x),x)"),
+		("zeros(d(floor(x),x),x)", "zeros(d(floor(x),x),x)"),
+		("∫(d(floor(x),x),x,0,2)", "∫(d(floor(x),x),x,0,2)"),
+		("∫(d(floor(x),x),x)", "∫(d(floor(x),x),x)"),
+		("limit(d(floor(x),x),x,1)", "0"),
+		("f(x):=d(floor(x),x)", "Done"),
+		("solve(f(x)=0,x)", "d(floor(x),x)=0"),
+		("solve(d(abs(x),x)=1,x)", "x>0"),
+		("∫(d(abs(x),x),x,−1,2)", "1"),
+	]);
+}
+
+#[test]
+fn derivatives_of_pieces_with_open_conditions() {
+	auto(&[
+		(
+			"d(when(sin(x)^2>0,x,2),x)",
+			"d(piecewise(x,(sin(x))^2≠0,2,(sin(x))^2=0),x)",
+		),
+		("d(when(sin(x)^2>0,x,2),x)|x=0", "undef"),
+		("d(when(sin(x)^2>0,x,2),x)|x=1", "1"),
+		("d(when(sin(x)>0,x,2),x)|x=0", "undef"),
+		(
+			"x^2+d(when(sin(x)>0,x,2),x)",
+			"d(piecewise(x,sin(x)>0,2,sin(x)≤0),x)+x^2",
+		),
+		(
+			"d(when(sin(x)>0,x^2,2),x,2)",
+			"d(piecewise(x^2,sin(x)>0,2,sin(x)≤0),x,2)",
+		),
+		("d(when(x>a,x,2),x)", "d(piecewise(x,x>a,2,x≤a),x)"),
+		("d(when(x>a,x,2),x)|x=3", "d(when(x>a,x,2),x)|x=3"),
+		("d(when(x>a,x,2),x)|x=3 and a=3", "undef"),
+		("d(when(x>a,x,2),x)|x=3 and a=2", "1"),
+		("d(when(a>0,x,2),x)", "piecewise(1,a>0,0,a≤0)"),
+		("d(when(x^2-3*x>0,x,2),x)", "piecewise(1,x<0 or x>3,0,0<x<3)"),
+		("d(when(x^2-3*x>0,x,2),x)|x=3", "undef"),
+	]);
+}
+
+#[test]
 fn undef_in_a_list_leaves_the_other_elements() {
 	auto(&[
 		("{undef,x}", "{undef,x}"),

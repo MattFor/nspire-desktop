@@ -57,6 +57,16 @@ impl GiacCas {
 			return self.at_points(&n, s).map(ControlFlow::Break);
 		}
 		let n = self.written_out(&n, s.angle, &mut Opened::of(&n));
+		if self.searches_steps(&n) {
+			// TI shows the equation alone.
+			return match &n {
+				MathNode::Call { name, args } if name.eq_ignore_ascii_case("solve") && args.len() == 2 => {
+					self.expression(&args[0], s)
+				}
+				n => Ok(plain_names(n)),
+			}
+			.map(ControlFlow::Break);
+		}
 		if let Some(answer) = self.with_unknown_functions(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}

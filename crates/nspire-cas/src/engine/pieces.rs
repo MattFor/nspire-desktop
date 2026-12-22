@@ -49,6 +49,10 @@ impl GiacCas {
 							self.expression(&MathNode::call(name, vec![f, MathNode::sym(x)]), s)
 						})
 						.map(Some),
+					(Ok(None), _) => {
+						let f = self.with_open_pieces(body, x, s);
+						f.map(|f| f.map(|f| MathNode::call(name, vec![f, MathNode::sym(x), rest[0].clone()])))
+					}
 					(Err(e), _) => Err(e),
 					_ => Ok(None),
 				}
@@ -92,7 +96,8 @@ impl GiacCas {
 		};
 		let mut parts = args.clone();
 		for [_, c] in parts.as_chunks_mut::<2>().0 {
-			if free_names(c) == [name_key(x)] {
+			let names = free_names(c);
+			if !names.is_empty() && names.iter().all(|v| *v == name_key(x)) {
 				*c = self.expression(&MathNode::call("solve", vec![c.clone(), MathNode::sym(x)]), s)?;
 			}
 		}
@@ -306,12 +311,25 @@ impl GiacCas {
 		Ok(Some(crate::giac::conditions::piecewise(pairs, None)))
 	}
 
+	/// `f` worked out when whether its pieces meet stays open: sin(x)>0, x>a.
+	fn with_open_pieces(&mut self, f: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let f = self.expression(f, s)?;
+		let open = first_piecewise(&f).is_some_and(|p| match p {
+			MathNode::Call { args, .. } => {
+				(args.iter().skip(1).step_by(2)).any(|c| free_names(c).contains(&name_key(x)))
+			}
+			_ => false,
+		});
+		Ok(open.then_some(f))
+	}
+
 	/// No derivative where two pieces do not meet, or meet at an angle.
 	fn derivative_pieces(&mut self, f: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
-		let Some((f, node, pieces)) = self.pieces(f, x, s)? else {
-			return Ok(None);
-		};
 		let derivative = |v: &MathNode| MathNode::call(nspire_math::DERIVATIVE, vec![v.clone(), MathNode::sym(x)]);
+		let Some((f, node, pieces)) = self.pieces(f, x, s)? else {
+			let f = self.with_open_pieces(f, x, s)?;
+			return Ok(f.map(|f| derivative(&f)));
+		};
 		let mut left = node.clone();
 		for (i, (_, point)) in pieces.points.iter().enumerate() {
 			let part = |k: usize| pieces.values[k].as_ref().map(|v| replaced(&f, &node, v));
