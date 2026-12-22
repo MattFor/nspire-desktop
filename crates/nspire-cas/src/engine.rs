@@ -1575,6 +1575,9 @@ impl GiacCas {
 					r => return r,
 				}
 			}
+			if let Some(r) = self.zeros_beside_poles(&lower, args, s)? {
+				return Ok(r);
+			}
 			if let Some(r) = self.solve_in_decimals(&lower, n, s)? {
 				return Ok(r);
 			}

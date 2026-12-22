@@ -59,6 +59,47 @@ impl GiacCas {
 		None
 	}
 
+	/// Giac's `zeros` lists a point where the function has no value (2 for `(x^2-4)/(x-2)`), its `solve` does not.
+	pub(super) fn zeros_beside_poles(
+		&mut self,
+		cmd: &str,
+		args: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let ("zeros" | "czeros", [f, unknown]) = (cmd, args) else {
+			return Ok(None);
+		};
+		let single = |n: &MathNode| match n {
+			MathNode::List(items) if items.len() == 1 => items[0].clone(),
+			n => n.clone(),
+		};
+		let (f, one) = (single(f), single(unknown));
+		let MathNode::Symbol(v) = &one else { return Ok(None) };
+		let v = name_key(v);
+		let divides = |n: &MathNode| match n {
+			MathNode::Binary { op, rhs, .. } => *op == BinaryOp::Div && free_names(rhs).contains(&v),
+			MathNode::Call { name, args } => {
+				matches!(name.to_lowercase().as_str(), "ln" | "log") && args.iter().any(|a| free_names(a).contains(&v))
+			}
+			_ => false,
+		};
+		if is_equation(&f)
+			|| matches!(f, MathNode::List(_))
+			|| !calculus::holds(&self.with_definitions(&f, calculus::DEPTH), &divides)
+		{
+			return Ok(None);
+		}
+		let equation = MathNode::binary(BinaryOp::Eq, f, MathNode::int(0));
+		let solve = if cmd == "zeros" { "solve" } else { "csolve" };
+		let solutions = self.symbolic(&MathNode::call(solve, vec![equation, one.clone()]), s)?;
+		Ok(match periodic::values_of(&solutions, &one) {
+			Some(MathNode::List(l)) if one != *unknown => {
+				Some(MathNode::Matrix(l.into_iter().map(|v| vec![v]).collect()))
+			}
+			values => values,
+		})
+	}
+
 	/// An equation with a decimal, or any equation in Approximate mode: solved with each decimal as a fraction, then
 	/// the values become decimals; the commands for polynomials work the same way. The engine's own approximate
 	/// search loses roots and keeps values outside the domain, and it drops a coefficient that is small beside the

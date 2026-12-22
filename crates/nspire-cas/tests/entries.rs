@@ -571,6 +571,20 @@ fn conditions_that_fail_at_single_points() {
 }
 
 #[test]
+fn zeros_leave_out_the_poles() {
+	auto(&[
+		("zeros((x^2-4)/(x-2),x)", "{−2}"),
+		("zeros((x^2-4)/(x-2),{x})", "[[−2]]"),
+		("czeros((x^2-4)/(x-2),x)", "{−2}"),
+		("zeros((x^2-a^2)/(x-a),x)", "{−a}"),
+		("zeros(x*ln(x),x)", "{1}"),
+		("zeros(1/x-1/x^2,x)", "{1}"),
+		("p(x):=(x^2-4)/(x-2)", "Done"),
+		("zeros(p(x),x)", "{−2}"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
