@@ -519,6 +519,28 @@ impl<'a> Translator<'a> {
 
 	/// A TI function call.
 	pub(crate) fn call(&mut self, name: &str, args: &[MathNode]) -> Res {
+		// The engine works out a piecewise in the last value twice, so each level doubles its time. The answer lists
+		// pieces along one variable in one row in any case.
+		if name.eq_ignore_ascii_case("piecewise")
+			&& args.len() % 2 == 1
+			&& let Some((
+				MathNode::Call {
+					name: inner,
+					args: rest,
+				},
+				first,
+			)) = args.split_last()
+			&& inner.eq_ignore_ascii_case("piecewise")
+			&& rest.len() > 1
+		{
+			let conditions = first.iter().chain(rest).skip(1).step_by(2);
+			let mut names: Vec<String> = conditions.flat_map(crate::engine::free_names).collect();
+			names.sort();
+			names.dedup();
+			if names.len() < 2 {
+				return self.call(name, &[first, rest].concat());
+			}
+		}
 		let lower = name.to_lowercase();
 		let inverse = '\u{F005}';
 		if let Some(base) = lower.strip_suffix(inverse).or_else(|| lower.strip_suffix("⁻¹")) {

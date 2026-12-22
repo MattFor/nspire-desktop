@@ -1019,6 +1019,21 @@ fn logarithms_of_numbers_in_a_sum() {
 }
 
 #[test]
+fn piecewise_in_the_last_value_of_a_piecewise() {
+	let nested = |levels: u32| (0..levels).fold("0".to_owned(), |rest, k| format!("piecewise({k},x={k},{rest})"));
+	auto(&[
+		(
+			"piecewise(1,x=1,piecewise(2,x=2,3))",
+			"piecewise(1,x=1,2,x=2,3,x≠1 and x≠2)",
+		),
+		("piecewise(1,x=1,piecewise(2,x=2))", "piecewise(1,x=1,2,x=2)"),
+		("piecewise(1,x>0,piecewise(2,x>−1,3))|x=−5", "3"),
+		(&format!("{}|x=17", nested(30)), "17"),
+		(&format!("{}|x=40", nested(30)), "0"),
+	]);
+}
+
+#[test]
 fn elements_of_a_matrix_of_one_row() {
 	auto(&[
 		("[[a,b]][1]", "[[a,b]]"),
