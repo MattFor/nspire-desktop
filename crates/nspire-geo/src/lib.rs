@@ -199,12 +199,12 @@ pub enum Def {
 		/// The transformation.
 		by: Map,
 	},
-	/// The point a distance along a straight object from its first point, or counter-clockwise along a circle from a
-	/// point on it (TI's Measurement transfer).
+	/// The point a distance along a straight object from its first point, or from a point on a circle or polygon:
+	/// counter-clockwise, or in the order of its corners (TI's Measurement transfer).
 	Transfer {
-		/// The straight object or circle.
+		/// The straight object, circle or polygon.
 		on: Id,
-		/// Where the distance starts on a circle.
+		/// Where the distance starts on a circle or polygon.
 		from: Option<Id>,
 		/// The distance.
 		by: Distance,
@@ -369,7 +369,7 @@ impl Def {
 			Def::RectSide { a, b, .. } => vec![(*a, P), (*b, P)],
 			Def::Vertex { of, .. } | Def::Side { of, .. } => vec![(*of, Any)],
 			Def::Transfer { on, from, by } => {
-				let mut v = vec![(*on, if from.is_some() { Round } else { Straight })];
+				let mut v = vec![(*on, if from.is_some() { Any } else { Straight })];
 				v.extend(from.map(|p| (p, P)));
 				if let Distance::Length(ids, _) = by {
 					v.extend(ids.iter().map(|&i| (i, Any)));
@@ -665,7 +665,7 @@ impl Figure {
 			}
 			(Def::Tangent { at, .. }, _, Some(g)) => {
 				let p = point(out, *at)?;
-				Some(Shape::Line(p, p + g.direction(p.x)?))
+				Some(Shape::Line(p, p + g.direction(p.x)?.unit()?))
 			}
 			_ => charged(def, out, &mut work.left),
 		}
@@ -746,7 +746,13 @@ impl Figure {
 				((0..v.len() * each).map(|k| k as f64 / each as f64).collect(), false)
 			}
 			Shape::Polygon(v) => (round(v.len() as f64), false),
-			_ => return None,
+			// Far to both sides, close together near the line's own points.
+			Shape::Line(a, b) | Shape::Ray(a, b) => {
+				let from = if matches!(path, Shape::Line(..)) { -89.0 } else { 0.0 };
+				let far = |d: f64| 10.0 * d.to_radians().tan() / a.dist(*b);
+				(along(from, 89.0).into_iter().map(far).collect(), true)
+			}
+			Shape::Point(_) => return None,
 		})
 	}
 
@@ -1418,7 +1424,7 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 		Def::Tangent { to, at } => {
 			let (c, r) = s.get(*to)?.as_ref()?.round()?;
 			let q = c + (p(*at)? - c).unit()? * r;
-			Shape::Line(q, q + (q - c).perp())
+			Shape::Line(q, q + (q - c).unit()?.perp())
 		}
 		Def::Circle { centre, through } => {
 			let (c, t) = two(*centre, *through)?;
@@ -1512,6 +1518,11 @@ fn evaluate(def: &Def, s: &[Option<Shape>]) -> Option<Shape> {
 			let on = s.get(*on)?.as_ref()?;
 			Shape::Point(match (on, from) {
 				(Shape::Circle { centre, radius }, Some(from)) => on.at((p(*from)? - *centre).angle() + d / radius)?,
+				(Shape::Polygon(_), Some(from)) => {
+					let path = Shape::Curve(on.outline());
+					let round: f64 = path.edges().iter().map(|(a, b)| a.dist(*b)).sum();
+					path.at((path.project(p(*from)?)?.0 + d / round).rem_euclid(1.0))?
+				}
 				_ => {
 					let (a, b, ..) = on.linear()?;
 					a + (b - a).unit()? * d

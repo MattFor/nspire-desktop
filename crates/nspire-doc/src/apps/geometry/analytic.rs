@@ -140,19 +140,14 @@ impl Geometry {
 		if self.graphing { self.scale } else { 1.0 }
 	}
 
-	/// `t` of a place on `shape` as the page stores it: along a line or ray it is a length.
-	pub(super) fn stored_t(&self, shape: &Shape, t: f64) -> f64 {
-		match shape {
-			Shape::Line(..) | Shape::Ray(..) => t / self.reach(),
-			_ => t,
-		}
-	}
-
-	/// The way back from [`Geometry::stored_t`].
-	pub(super) fn shape_t(&self, shape: &Shape, t: f64) -> f64 {
-		match shape {
-			Shape::Line(..) | Shape::Ray(..) => t * self.reach(),
-			_ => t,
+	/// Page units per unit of the `t` that a place on `line` is stored with: `t` is a length, but between the two
+	/// points of `line_pp` and `ray_pp` it is the fraction of the way, as on every other object.
+	pub(super) fn line_unit(&self, line: &FigObject) -> f64 {
+		let length = matches!(line.class.as_str(), "line" | "ray" | "axis");
+		if length && !matches!(line.constructor.as_str(), "line_pp" | "ray_pp") {
+			self.reach()
+		} else {
+			1.0
 		}
 	}
 
@@ -246,9 +241,11 @@ impl Geometry {
 
 	/// The characters and place of a text that shows two coordinates or a line's equation, and whether it is attached;
 	/// no characters where there is nothing to show.
+	/// `unit` is the [`Geometry::line_unit`] of the line.
 	pub(super) fn analytic_text(
 		&self,
 		o: &FigObject,
+		unit: f64,
 		by_ti: &HashMap<u32, &Shape>,
 		coordinates: &HashMap<u32, Option<f64>>,
 		points: &HashMap<u32, u32>,
@@ -257,7 +254,7 @@ impl Geometry {
 			let line = by_ti.get(o.parents.first()?)?;
 			let (a, b, ..) = line.linear()?;
 			let text = equation(self.to_graph([a.x, a.y]), self.to_graph([b.x, b.y]))?;
-			(text, line.at(self.shape_t(line, o.param("t").unwrap_or(0.0)))?)
+			(text, line.at(o.param("t").unwrap_or(0.0) * unit)?)
 		} else {
 			let (x, y) = (o.parents.first()?, o.parents.get(1)?);
 			let (Some(vx), Some(vy)) = (*coordinates.get(x)?, *coordinates.get(y)?) else {

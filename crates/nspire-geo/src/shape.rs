@@ -180,15 +180,15 @@ impl Shape {
 		}
 	}
 
-	/// The point at position `t`: on a line or ray the signed distance from its first point towards the second;
-	/// on a segment or vector the fraction of the way; on a circle the angle in radians; on a polygon the number of
-	/// the side and the fraction of the way along it; on an arc and a curve the fraction of its length.
+	/// The point at position `t`: on a line, ray, segment or vector the fraction of the way from its first point to
+	/// the second, past both ends on a line; on a circle the angle in radians; on a polygon the number of the side
+	/// and the fraction of the way along it; on an arc and a curve the fraction of its length.
 	pub fn at(&self, t: f64) -> Option<Pt> {
 		let p = match self {
 			Shape::Point(p) => *p,
 			Shape::Line(a, b) | Shape::Ray(a, b) => {
 				let t = if matches!(self, Shape::Ray(..)) { t.max(0.0) } else { t };
-				*a + (*b - *a).unit()? * t
+				*a + (*b - *a) * t
 			}
 			Shape::Segment(a, b) | Shape::Vector(a, b) => *a + (*b - *a) * t.clamp(0.0, 1.0),
 			Shape::Circle { centre, radius } => *centre + Pt::new(t.cos(), t.sin()) * *radius,
@@ -231,12 +231,12 @@ impl Shape {
 		match self {
 			Shape::Point(q) => Some((0.0, *q)),
 			Shape::Line(a, b) | Shape::Ray(a, b) => {
-				let u = (*b - *a).unit()?;
-				let mut t = (p - *a).dot(u);
+				let d = *b - *a;
+				let mut t = (p - *a).dot(d.unit()?) / d.len();
 				if matches!(self, Shape::Ray(..)) {
 					t = t.max(0.0);
 				}
-				Some((t, *a + u * t))
+				Some((t, *a + d * t))
 			}
 			Shape::Segment(a, b) | Shape::Vector(a, b) => {
 				let d = *b - *a;

@@ -95,7 +95,7 @@ fn words(tool: Tool) -> Option<[&'static str; 2]> {
 		Tool::Compass => ["Compass", "click the segment that is the radius, then the centre"],
 		Tool::Transfer => [
 			"Measurement Transfer",
-			"click the value or type it, then the ray, vector, axis or circle",
+			"click the value or type it, then the ray, vector, axis, circle or polygon",
 		],
 		Tool::Symmetry => ["Symmetry", "click the object, then the centre"],
 		Tool::Reflection => ["Reflection", "click the mirror line, then the object"],

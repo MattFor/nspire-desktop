@@ -480,19 +480,15 @@ impl Geometry {
 						self.to_page([t, 0.0])[0] - origin[0]
 					},
 				}),
-				"pton_l" if on().is_some_and(|l| matches!(l.class.as_str(), "line" | "ray")) => {
-					p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
-						on,
-						t: t * self.reach(),
-					})
-				}
+				"pton_l" => p(0).zip(o.param("t")).map(|(at, t)| Def::PointOn {
+					on: at,
+					t: t * on().map_or(1.0, |l| self.line_unit(l)),
+				}),
 				"point_" => {
 					o.at.filter(|a| a.iter().all(|v| v.is_finite()))
 						.map(|[x, y]| Def::Point(Pt::new(x, y)))
 				}
-				"pton_l" | "pton_c" | "pton_pol" | "pton_arc" => {
-					p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t })
-				}
+				"pton_c" | "pton_pol" | "pton_arc" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn { on, t }),
 				"pton_gco" => p(0).zip(o.param("t")).map(|(on, t)| Def::PointOn {
 					on,
 					t: (-t.atan()).rem_euclid(std::f64::consts::PI),
@@ -589,9 +585,10 @@ impl Geometry {
 					}
 				}),
 				"seg_pp" => pp().map(|(a, b)| Def::Segment(a, b)),
-				"meastr_r" | "meastr_v" | "meastr_a" | "meastr_c" => (|| {
+				"meastr_r" | "meastr_v" | "meastr_a" | "meastr_c" | "meastr_pol" => (|| {
 					let n = by_id.get(o.parents.last()?)?;
-					let from = if o.constructor == "meastr_c" { Some(p(1)?) } else { None };
+					let starts = matches!(o.constructor.as_str(), "meastr_c" | "meastr_pol");
+					let from = if starts { Some(p(1)?) } else { None };
 					self.transfer(on()?, p(0)?, from, n.value?, Some(n), |t| map.get(&t).copied())
 				})(),
 				// An angle's mark hangs on its number; the figure builds it on the number's three points.
@@ -1188,12 +1185,14 @@ impl Geometry {
 			.filter(|o| coordinates.contains_key(&o.id))
 			.filter_map(|o| Some((o.id, *o.parents.first()?)))
 			.collect();
+		let units: HashMap<u32, f64> = self.objects.iter().map(|o| (o.id, self.line_unit(o))).collect();
 		let mut budget = WORK;
 		let mut out = HashMap::new();
 		for o in &self.objects {
 			if !is_text(&o.constructor) && o.constructor != "equa_l" {
 				continue;
 			}
+			let unit = |p: Option<&u32>| p.and_then(|p| units.get(p)).copied().unwrap_or(1.0);
 			// A free text on a page in graph units goes with its place there.
 			if analytic::is_free_text(o) {
 				if let Some((at, text)) = self.kept_place(o).filter(|_| self.graphing).zip(o.text.clone()) {
@@ -1202,7 +1201,7 @@ impl Geometry {
 				continue;
 			}
 			let Some(m) = o.parents.first().and_then(|p| measured.get(p)) else {
-				if let Some(t) = self.analytic_text(o, &by_ti, &coordinates, &points) {
+				if let Some(t) = self.analytic_text(o, unit(o.parents.first()), &by_ti, &coordinates, &points) {
 					out.insert(o.id, t);
 				}
 				continue;
@@ -1218,8 +1217,7 @@ impl Geometry {
 			if !pay(&mut budget, parents.iter().map(|s| corners(s)).sum()) {
 				break;
 			}
-			let t = o.param("t").unwrap_or(0.0);
-			let t = parents.first().map_or(t, |s| self.shape_t(s, t));
+			let t = o.param("t").unwrap_or(0.0) * unit(m.parents.first());
 			let Some(at) = kind.anchor(&parents, t, m.ellipse) else {
 				continue;
 			};
@@ -1841,6 +1839,7 @@ fn transfer_ctor(class: &str) -> Option<&'static str> {
 		"vector" => "meastr_v",
 		"axis" => "meastr_a",
 		"circle" => "meastr_c",
+		"triangle" | "polygon" => "meastr_pol",
 		_ => return None,
 	})
 }
@@ -2219,8 +2218,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let t = if line.constructor == "yaxis" { y } else { x };
 			(analytic::on_curve_xml(&p, false, t), q, false)
 		} else {
-			let t = shape.map_or(t, |s| page.stored_t(&s, t));
-			(point_on_xml(&p, &line.class, t), q, false)
+			(point_on_xml(&p, &line.class, t / page.line_unit(line)), q, false)
 		})
 	};
 	match edit {
@@ -2865,7 +2863,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			// TI leaves the text of two points' distance and of an ellipse's area unattached (runs 4 and 10).
 			let atta = u8::from(!matches!(ctor, "length_pp" | "area_e" | "area_c5p"));
 			let corner = page.inside(corner, &text);
-			let stored = parents.first().map_or(t, |s| page.stored_t(s, t));
+			let first = page.objects.iter().find(|o| Some(&o.id) == of.first());
+			let stored = t / first.map_or(1.0, |o| page.line_unit(o));
 			let (text_par, text_ctor, place) = text_form(&page, &p, next, axes, [corner.x, corner.y]);
 			let mut body = format!(
 				"<{p}:number><{p}:id>{next}</{p}:id>{par}<{p}:{ctor}>{params}</{p}:{ctor}><{p}:num>{v}</{p}:num><{p}:cpr>0</{p}:cpr>\
@@ -3136,7 +3135,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				(s, Some(c)) if Takes::Straight.fits(c) => {
 					let (t, q) = s.project(at).ok_or_else(wrong)?;
 					let (a, b, ..) = s.linear().ok_or_else(wrong)?;
-					let t = page.stored_t(s, t);
+					let line = page.objects.iter().find(|o| o.id == of).ok_or_else(wrong)?;
+					let t = t / page.line_unit(line);
 					analytic::equation_xml(&page, &p, [axes, of, next], (t, q), [a, b], at - q).ok_or_else(wrong)?
 				}
 				_ => return Err(wrong()),
@@ -3340,10 +3340,11 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			};
 			let shapes = fig.shapes();
 			let shape = |id: u32| shapes.get(fig_id(id)?)?.as_ref();
-			// A circle needs the point on it where the length starts.
+			// A circle or polygon needs the point on it where the length starts.
 			let starts = match (shape(on), from.map(shape)) {
-				(Some(circle @ Shape::Circle { .. }), Some(Some(Shape::Point(q)))) => circle.distance(*q) < 1e-6,
-				(Some(Shape::Circle { .. }), _) => false,
+				(Some(round @ (Shape::Circle { .. } | Shape::Polygon(_))), from) => {
+					matches!(from, Some(Some(Shape::Point(q))) if round.distance(*q) < 1e-6)
+				}
 				(_, from) => from.is_none(),
 			};
 			let made = (|| {
@@ -3359,8 +3360,9 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 					_ => None,
 				}
 			})();
-			let (ctor, at) =
-				made.ok_or_else(|| invalid("Measurement transfer takes a value, then a ray, vector, axis or circle"))?;
+			let (ctor, at) = made.ok_or_else(|| {
+				invalid("Measurement transfer takes a value, then a ray, vector, axis, circle or polygon")
+			})?;
 			let parents: Vec<u32> = [Some(on), from, Some(id)].into_iter().flatten().collect();
 			let ctor = format!("<{p}:{ctor}></{p}:{ctor}>");
 			let point = if body.is_empty() { next } else { next + 2 };
@@ -3606,8 +3608,8 @@ fn write_positions(objs: &mut Element, ns: &Ns, page: &Geometry, fig: &Figure, t
 				&& let Some((k, _)) = ns.find(e, ctor)
 				&& let Some(c) = e.children[k].as_element_mut()
 			{
-				let on = o.parents.first().and_then(|p| shapes[*index.get(p)?].as_ref());
-				let t = on.map_or(*t, |s| page.stored_t(s, *t));
+				let on = o.parents.first().and_then(|p| objects.get(p));
+				let t = t / on.map_or(1.0, |l| page.line_unit(l));
 				set_number(c, ns, "t", position(ctor, t));
 			}
 		} else if o.constructor == "rect_pp"

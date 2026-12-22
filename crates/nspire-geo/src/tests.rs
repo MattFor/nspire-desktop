@@ -430,8 +430,8 @@ fn point_on_each_kind_of_object() {
 		})
 		.unwrap();
 	let tri = f.add(Def::Triangle(p[0], p[1], p[2])).unwrap();
-	// TI's pton_l: t page units from the line's first point.
-	let on_line = f.add(Def::PointOn { on: line, t: 6.0 }).unwrap();
+	// TI's pton_l: the way from the line's first point to the second, one and a half times.
+	let on_line = f.add(Def::PointOn { on: line, t: 1.5 }).unwrap();
 	let on_seg = f.add(Def::PointOn { on: seg, t: 0.25 }).unwrap();
 	let on_circle = f
 		.add(Def::PointOn {
@@ -447,6 +447,7 @@ fn point_on_each_kind_of_object() {
 	assert!(close(pt(&f, on_tri), Pt::new(3.0, 0.0)));
 	// The parent moves: the point keeps its position on it.
 	f.move_point(p[1], Pt::new(8.0, 0.0));
+	assert!(close(pt(&f, on_line), Pt::new(12.0, 0.0)));
 	assert!(close(pt(&f, on_seg), Pt::new(2.0, 0.0)));
 	assert!(close(pt(&f, on_circle), Pt::new(0.0, 8.0)));
 	// Dragged, it stays on its object.
@@ -797,6 +798,67 @@ fn loci_run_along_arcs_vectors_and_corners_and_copy_objects() {
 }
 
 /// On a circle a length runs counter-clockwise from the point where it starts, and follows it.
+/// A length along a triangle goes round its corners in their order (TI 6.3's places), and a negative one back.
+#[test]
+fn a_length_goes_along_a_triangle_from_a_point_on_it() {
+	let mut f = Figure::new();
+	let [a, b, c] = [(53.0, 56.0), (59.0, 56.0), (56.0, 59.0)].map(|(x, y)| f.add(Def::Point(Pt::new(x, y))).unwrap());
+	let on = f.add(Def::Triangle(a, b, c)).unwrap();
+	let from = f
+		.add(Def::PointOn {
+			on,
+			t: 0.845_990_566_037_7,
+		})
+		.unwrap();
+	let mut go = |d: f64| {
+		let from = Some(from);
+		let by = Distance::Fixed(d);
+		let i = f.add(Def::Transfer { on, from, by }).unwrap();
+		pt(&f, i)
+	};
+	let [ahead, back] = [go(2.0), go(-6.0)];
+	assert!(
+		ahead.dist(Pt::new(58.239_193_128_355_4, 56.760_806_871_644_6)) < 1e-9,
+		"{ahead:?}"
+	);
+	let left = 6.0 - 6.0 * 0.845_990_566_037_7;
+	let want = Pt::new(53.0, 56.0) + Pt::new(3.0, 3.0) * (left / 18f64.sqrt());
+	assert!(back.dist(want) < 1e-9, "{back:?}");
+}
+
+/// The point as far from a focus as from the driver on the directrix draws the parabola.
+#[test]
+fn a_locus_over_a_line_draws_a_parabola() {
+	let mut f = Figure::new();
+	let [a, b, focus] = [(0.0, 0.0), (3.0, 0.0), (0.0, 2.0)].map(|(x, y)| f.add(Def::Point(Pt::new(x, y))).unwrap());
+	for (path, lowest) in [(Def::Line(a, b), -50.0), (Def::Ray(a, b), 0.0)] {
+		let line = f.add(path).unwrap();
+		let driver = f.add(Def::PointOn { on: line, t: 0.5 }).unwrap();
+		let up = f
+			.add(Def::Perpendicular {
+				to: line,
+				through: driver,
+			})
+			.unwrap();
+		let half = f.add(Def::PerpBisectorOf(driver, focus)).unwrap();
+		let p = f
+			.add(Def::Intersection {
+				a: up,
+				b: half,
+				index: 0,
+			})
+			.unwrap();
+		let locus = f.add(Def::Locus { driver, traced: p }).unwrap();
+		let shapes = f.shapes();
+		let Some(Shape::Polygon(v)) = &shapes[locus] else {
+			panic!("{:?}", shapes[locus])
+		};
+		assert!(v.iter().all(|q| (q.y - (q.x * q.x / 4.0 + 1.0)).abs() < 1e-6 * q.y));
+		assert!(v.iter().any(|q| q.x > 50.0) && v.iter().map(|q| q.x).fold(0.0, f64::min) <= lowest);
+		assert!(v.iter().filter(|q| q.x.abs() < 10.0).count() >= 20);
+	}
+}
+
 #[test]
 fn a_transferred_length_follows_its_circle() {
 	let (mut f, p) = points(&[(1.0, 1.0), (3.0, 1.0)]);

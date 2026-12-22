@@ -3229,11 +3229,13 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   the place of the result. TI saves an `expression`, a `text_ref`, the result (`number` `calc`) and its text (run
   6, one variable). The result follows its values. This app asks for the variables in the order the expression
   names them (TI's order with two or more was not seen) and takes arithmetic and scalar functions only.
-- Construction ▸ Measurement transfer takes a value's text or a typed value, then a ray, a vector, an axis or a
-  circle (runs 6 and 23). The new point lies that many units along a ray or vector from its start (`point`
-  `meastr_r`, `meastr_v`) or at that coordinate of the axis (`meastr_a`). A circle takes one more click: the point on
-  it where the length starts, counter-clockwise (`meastr_c`). The point follows the value. A segment and a graph take
-  no value.
+- Construction ▸ Measurement transfer takes a value's text or a typed value, then a ray, a vector, an axis, a circle
+  or a polygon (runs 6, 23 and 24). The new point lies that many units along a ray or vector from its start (`point`
+  `meastr_r`, `meastr_v`) or at that coordinate of the axis (`meastr_a`). A circle and a polygon take one more click:
+  the point where the length starts, then counter-clockwise (`meastr_c`) or in the order of the corners
+  (`meastr_pol`). The point follows the value. A segment and a graph take no value.
+- A point on a line or ray (`pton_l`) keeps its place as `t`: on one through two points the fraction of the way from
+  the first to the second, on every other line a length (run 24).
 - Settings ▸ Settings... opens `Graphs & Geometry Settings` (12.15). `Display Digits` lists `Auto`, `Float`,
   `Float 1` to `Float 12`, `Fix 0` to `Fix 12`; `Geometry Angle` lists `Auto`, `Radian`, `Degree`, `Gradian` (run 8).
   OK changes every measurement's digits at once: Float 6 shows `9.66038 cm`, Float 2 `9.7 cm`; an angle in gradians

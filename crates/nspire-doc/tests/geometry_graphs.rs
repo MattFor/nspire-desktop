@@ -440,6 +440,44 @@ fn values_go_to_axes_vectors_and_circles() {
 	}
 }
 
+/// The place of a point on a line is stored as TI does: through two points as the fraction of the way from one to the
+/// other, on another line as a length in graph units.
+#[test]
+fn a_point_on_a_line_is_stored_by_the_kind_of_line() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let mut point = |x: f64, y: f64| {
+		let to = at(&doc, x, y);
+		edit(&mut doc, GeometryEdit::AddPoint { at: to })
+	};
+	let (a, b, c) = (point(-6.0, 1.0), point(-2.0, 3.0), point(4.0, -5.0));
+	let line = |doc: &mut Document, kind: Construct, parents: Vec<u32>| edit(doc, GeometryEdit::Add { kind, parents });
+	let through = line(&mut doc, Construct::Line, vec![a, b]);
+	let parallel = line(&mut doc, Construct::Parallel, vec![through, c]);
+	let (on, along) = (at(&doc, 0.0, 4.0), at(&doc, 8.0, -3.0));
+	let on = edit(&mut doc, GeometryEdit::AddPointOn { on: through, at: on });
+	let along = edit(
+		&mut doc,
+		GeometryEdit::AddPointOn {
+			on: parallel,
+			at: along,
+		},
+	);
+	let t = |doc: &Document, id: u32| object(doc, id).param("t").expect("its place");
+	assert!((t(&doc, on) - 1.5).abs() < 1e-9, "{}", t(&doc, on));
+	assert!((t(&doc, along) - 20f64.sqrt()).abs() < 1e-9, "{}", t(&doc, along));
+	window(&mut doc, CLOSE);
+	let points = drawn(&doc, "pton_l");
+	assert!(
+		near(points[0], [0.0, 4.0]) && near(points[1], [8.0, -3.0]),
+		"{points:?}"
+	);
+	let to = at(&doc, 2.0, 3.0);
+	let edit = GeometryEdit::Move(vec![(b, to)]);
+	doc.apply(Edit::Geometry { pane: PANE, edit }).expect("moves");
+	assert!((t(&doc, on) - 1.5).abs() < 1e-9);
+	assert!(near(drawn(&doc, "pton_l")[0], [6.0, 4.0]));
+}
+
 /// The document keeps `√(2)`, `1/3` and `sin(1)` exact, and a graph with such a variable has points and crossings.
 #[test]
 fn a_graph_with_an_exact_variable_is_there_to_build_on() {

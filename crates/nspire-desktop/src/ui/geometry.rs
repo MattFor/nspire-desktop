@@ -1889,8 +1889,8 @@ impl GeometryView {
 		self.area.queue_draw();
 	}
 
-	/// Measurement transfer's click: the value, unless one is typed, then the object, and on a circle the point where
-	/// the length starts.
+	/// Measurement transfer's click: the value, unless one is typed, then the object, and on a circle or polygon the
+	/// point where the length starts.
 	fn transfer_click(&self, x: f64, y: f64) {
 		let typed = self.typing.borrow().as_ref().and_then(|(at, text)| {
 			let value = typed_value(text)?;
@@ -1900,7 +1900,7 @@ impl GeometryView {
 			})
 		});
 		let taken = self.taken.borrow().clone();
-		let (value, circle) = match (typed, taken.as_slice()) {
+		let (value, round) = match (typed, taken.as_slice()) {
 			(Some(typed), rest) => (typed, rest.first().copied()),
 			(None, &[number, ref rest @ ..]) => (TransferValue::Number(number), rest.first().copied()),
 			(None, []) => {
@@ -1912,20 +1912,20 @@ impl GeometryView {
 				return;
 			}
 		};
-		let (on, from) = if let Some(circle) = circle {
+		let (on, from) = if let Some(round) = round {
 			let point = self.hit(x, y, true).or_else(|| {
-				let there = self.hits_fitting(x, y, Takes::Circle).contains(&circle);
-				there.then(|| self.add_point(Some(circle), self.page_at(x, y)))?
+				let there = self.hits_fitting(x, y, Takes::Transfer).contains(&round);
+				there.then(|| self.add_point(Some(round), self.page_at(x, y)))?
 			});
 			if point.is_none() {
 				return;
 			}
-			(circle, point)
+			(round, point)
 		} else {
 			let Some(on) = self.hit_fitting(x, y, Takes::Transfer) else {
 				return;
 			};
-			if self.class(on).as_deref() == Some("circle") {
+			if matches!(self.class(on).as_deref(), Some("circle" | "triangle" | "polygon")) {
 				self.taken.borrow_mut().push(on);
 				return;
 			}
