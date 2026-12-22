@@ -2231,11 +2231,18 @@ impl NotesView {
 			glib::Propagation::Proceed
 		});
 		entry.add_controller(keys);
-		let weak = Rc::downgrade(&self.0);
-		entry.connect_changed(move |_| {
+		let (weak, shown) = (Rc::downgrade(&self.0), result.clone());
+		entry.connect_changed(move |e| {
 			if let Some(v) = weak.upgrade().map(NotesView)
 				&& !v.loading.get()
 			{
+				// As in TI's Notes: the result belongs to the input that was evaluated.
+				if !v.show_stored(e, &shown) {
+					show_result(&shown, "", None);
+					if let Some(mark) = shown.next_sibling() {
+						mark.set_visible(false);
+					}
+				}
 				v.schedule_flush();
 			}
 		});

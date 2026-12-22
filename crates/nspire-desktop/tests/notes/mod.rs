@@ -29,6 +29,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_endless_box", defines::editor_notes_endless_box),
 	("editor_notes_many_followers", defines::editor_notes_many_followers),
 	("editor_notes_late_results", defines::editor_notes_late_results),
+	("editor_notes_changed_box", defines::editor_notes_changed_box),
 	(
 		"editor_notes_box_follows_python",
 		defines::editor_notes_box_follows_python,

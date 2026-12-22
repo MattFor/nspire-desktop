@@ -38,7 +38,7 @@ const UNLISTED: &[(&str, &str)] = &[
 	("win.new", "New document"),
 	("win.notes-math-box", "Notes: Insert Math Box"),
 	("win.notes-chem-box", "Notes: Insert Chem Box"),
-	("win.python-run", "Python: Run"),
+	("win.python-run", "Python: Run, Rerun Last Program in the Shell"),
 	("win.python-check", "Python: Check Syntax & Save"),
 	("win.data-capture", "Lists & Spreadsheet: Capture Data"),
 	("win.select-all", "Select All"),

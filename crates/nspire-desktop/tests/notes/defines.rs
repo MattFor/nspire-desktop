@@ -4,6 +4,7 @@ use super::*;
 use nspire_cas::{Cas, Definition};
 use nspire_desktop::ui::notes::NotesView;
 use nspire_doc::apps::App;
+use nspire_math::edit::Editor;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -681,6 +682,44 @@ pub(super) fn editor_notes_late_results(c: &Ctx) -> Result<(), String> {
 	check(text().contains("typed"), || format!("Redo: {:?}", text()))?;
 	stays("Redo of the text", &last)?;
 	drop((m, b, v, t));
+	focus::close(c)
+}
+
+/// The first sign typed in an evaluated box takes its result away, also on the page. The same input brings it back.
+pub(super) fn editor_notes_changed_box(c: &Ctx) -> Result<(), String> {
+	if !giac("editor_notes_changed_box") {
+		return Ok(());
+	}
+	let open = c.w.document_titles().len();
+	let doc = nspire_doc::Document::new(NewApp::Notes);
+	let boxes = ["a:=2".to_owned(), "a+1".to_owned()];
+	c.w.open_computer_document(with_boxes(c, "Changed.tns", doc, &boxes)?);
+	c.wait("opened", || c.w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let v = t.notes_view().ok_or("notes")?;
+	c.wait("the results", || v.results() == ["2", "3"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	let m = v.math_boxes().get(1).cloned().ok_or("second box")?;
+	m.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "End", "0"])?;
+	c.wait("typed", || m.text() == "a+10")?;
+	check(v.results() == ["2"], || format!("typed: {:?}", v.results()))?;
+	v.flush();
+	c.h.xdotool(&["key", "BackSpace", "1", "Return"])?;
+	c.wait("the new result", || v.results() == ["2", "13"])
+		.map_err(|e| format!("{e}: {:?}", v.results()))?;
+	m.grab_focus();
+	m.edit(|e| {
+		e.end();
+		e.type_char('5');
+	});
+	check(v.results() == ["2"], || format!("changed again: {:?}", v.results()))?;
+	m.edit(Editor::backspace);
+	check(v.results() == ["2", "13"], || {
+		format!("the evaluated input again: {:?}", v.results())
+	})?;
+	drop((m, v, t));
 	focus::close(c)
 }
 

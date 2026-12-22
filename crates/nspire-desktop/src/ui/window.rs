@@ -1731,8 +1731,10 @@ impl Window {
 			self.actions.borrow_mut().insert(name, a);
 		}
 		self.add_doc_action("python-run", |_, t| {
-			if let Some(v) = t.python_view() {
-				v.run();
+			match t.python_view() {
+				Some(v) => v.run(),
+				// Ctrl+R in the Shell is Rerun Last Program.
+				None => python::rerun(t),
 			}
 		});
 		self.add_doc_action("python-reinit", |_, t| python::reinitialize(t));
@@ -3410,7 +3412,10 @@ impl Window {
 				editable && tab.as_ref().is_some_and(super::progactions::can_go_back),
 			),
 			("program-menu", editable && is(nspire_doc::AppKind::ProgramEditor)),
-			("python-run", editable && is(nspire_doc::AppKind::PythonEditor)),
+			(
+				"python-run",
+				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
+			),
 			("python-reinit", editable && is(nspire_doc::AppKind::PythonShell)),
 			("python-check", editable && is(nspire_doc::AppKind::PythonEditor)),
 			("python-go-shell", editable && is(nspire_doc::AppKind::PythonEditor)),

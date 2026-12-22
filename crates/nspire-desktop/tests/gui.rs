@@ -3127,14 +3127,16 @@ fn editor_python_tools(c: &Ctx) -> Result<(), String> {
 	c.wait("Shell page", || {
 		t.active_kind() == Some(nspire_doc::AppKind::PythonShell)
 	})?;
+	let again = ">>>#Running tools.py\n>>>from tools import *\nagain\n";
+	let reran = |n: usize| !t.python.running() && t.python.transcript().matches(again).count() == n;
 	w.activate("python-rerun");
-	c.h.wait("rerun", 20, || {
-		!t.python.running()
-			&& t.python
-				.transcript()
-				.ends_with(">>>#Running tools.py\n>>>from tools import *\nagain\n")
-	})
-	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	c.h.wait("rerun", 20, || reran(1))
+		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	// The key that its menu shows.
+	focus_main(c)?;
+	c.h.xdotool(&["key", "ctrl+r"])?;
+	c.h.wait("Ctrl+R in the Shell", 20, || reran(2))
+		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
 	// The Shell's variables are in the Python pages' tools only.
 	shell.entry.set_text("y = 1");
 	shell.entry.emit_activate();
