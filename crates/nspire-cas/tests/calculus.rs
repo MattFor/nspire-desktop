@@ -293,6 +293,89 @@ fn an_integral_that_starts_beside_a_pole_has_its_value() {
 	assert_eq!(energy, "0.000000000000000004342339622411");
 }
 
+/// Powers of 1/(x−c) between places at a distance from c: the value of the antiderivative, or what the pole does.
+#[test]
+fn a_pole_is_told_from_a_place_close_to_it() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	let mut random = Random(23);
+	for round in 0..160 {
+		let c = random.pick(&["2", "1/3", "π", "√(2)", "−3", "10^6", "100"]);
+		let order = random.from(1, 3) as i32;
+		let mut end = |near: bool| {
+			let (k, j) = (random.from(4, 12), random.from(1, 5));
+			let sign = if random.below(2) == 0 { 1.0 } else { -1.0 };
+			let (size, text) = if near {
+				(j as f64 * 10_f64.powi(-k as i32), format!("{j}*10^(−{k})"))
+			} else {
+				(j as f64, format!("{j}"))
+			};
+			(sign * size, format!("{c}{}{text}", if sign > 0.0 { "+" } else { "-" }))
+		};
+		let (near, near_text) = if round % 8 == 0 { (0.0, c.to_owned()) } else { end(true) };
+		let (far, far_text) = if round % 5 == 0 {
+			(f64::INFINITY, "∞".to_owned())
+		} else {
+			end(false)
+		};
+		let primitive = |t: f64| match order {
+			_ if t.is_infinite() && order > 1 => 0.0,
+			1 => t.abs().ln(),
+			2 => -1.0 / t,
+			_ => -0.5 / (t * t),
+		};
+		// The pole counts from the side of `far`; from both sides only an even power keeps its sign.
+		let value = if near * far > 0.0 || near == 0.0 && order == 1 && far.is_infinite() {
+			primitive(far) - primitive(near)
+		} else if near != 0.0 && order != 2 {
+			f64::NAN
+		} else {
+			let up = if order == 2 { 1.0 } else { far.signum() };
+			up * far.signum() * f64::INFINITY
+		};
+		let entry = format!("∫(1/(x-({c}))^{order},x,{near_text},{far_text})");
+		let answer = match session.ask(&entry).unwrap_or_else(|e| panic!("{entry}: {e}")) {
+			// The engine's answer and its own estimate, where they are not close.
+			MathNode::List(mut both) if both.len() == 2 => both.remove(0),
+			answer => answer,
+		};
+		let got = match to_linear(&answer).as_str() {
+			"∞" => f64::INFINITY,
+			"−∞" => f64::NEG_INFINITY,
+			"undef" => f64::NAN,
+			_ => compile(&answer, "x", &NoEnvironment, AngleMode::Radian).map_or(f64::NAN, |f| f.eval(0.0)),
+		};
+		assert!(
+			got == value || got.is_nan() && value.is_nan() || (got - value).abs() <= 1e-3 * value.abs(),
+			"{entry} is {}, not {value}",
+			to_linear(&answer)
+		);
+	}
+	for (entry, value) in [
+		("∫(1/(x-2)^2,x,1,∞)", "∞"),
+		("∫(1/(x-2)^2,x,−∞,∞)", "∞"),
+		("∫(1/(x-2)^2,x,3,∞)", "1"),
+		("∫(1/(x^2-4*x+4),x,1,∞)", "∞"),
+		("∫(1/x-1000,x,0,1)", "∞"),
+		("∫(1/sin(x),x,π-1,π+10^(−7))", "undef"),
+		("∫(1/((x-10^6)*(x-10^6+1)),x,10^6-2,10^6)", "undef"),
+		("∫(1/(1-sin(x)),x,0,2)", "∞"),
+		("∫(1/(x-√(2))^2,x,√(2)+10^(−10),√(2)+1)", "9999999999"),
+	] {
+		assert_eq!(session.text(entry), value, "{entry}");
+	}
+	for entry in [
+		"∫(1/cos(x)^2,x,π/2-1,π/2-10^(−10))",
+		"∫(1/sin(x)^2,x,π+10^(−12),π+1)",
+		"∫(1/(x*ln(x)^2),x,1/2,1-10^(−10))",
+		"∫(1/(x-100)^(3/2),x,100+10^(−11),100+5)",
+		"∫(1/((x-10^6)^2+10^(−12)),x,10^6-10^(−4),10^6+2)",
+	] {
+		assert!(!["∞", "undef"].contains(&session.text(entry).as_str()), "{entry}");
+	}
+}
+
 #[test]
 fn a_function_that_calls_itself_is_answered_or_stopped() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {
@@ -337,6 +420,8 @@ fn a_derivative_at_the_end_of_a_domain_has_its_value() {
 		("d(√(x^2),x)|x=0", "undef"),
 		("d(abs(x),x)|x=0", "undef"),
 		("d(ln(x),x)|x=0", "undef"),
+		// The slope of the one side that is there; TI has undef for this one, but 0 for x^(3/2).
+		("d(√(x^3),x)|x=0", "0"),
 	] {
 		assert_eq!(session.text(entry), value, "{entry}");
 	}

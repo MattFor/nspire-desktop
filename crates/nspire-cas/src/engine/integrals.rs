@@ -9,7 +9,7 @@ const GRID: usize = 720;
 
 impl GiacCas {
 	/// `n` with ∞, −∞ or undef for each definite integral that has no value.
-	pub(super) fn checked_integrals(&self, n: &MathNode, s: &DisplaySettings) -> MathNode {
+	pub(super) fn checked_integrals(&mut self, n: &MathNode, s: &DisplaySettings) -> MathNode {
 		// ∫(1/(x-a),x,0,2)|a=1: the value decides whether there is a pole.
 		if let MathNode::Binary {
 			op: BinaryOp::With,
@@ -70,7 +70,7 @@ impl GiacCas {
 
 	/// As `divergence`, with numbers for the names without a value: ∫(1/x,x,−a,a) has none for every a.
 	fn divergence_for_all(
-		&self,
+		&mut self,
 		f: &MathNode,
 		x: &str,
 		a: &MathNode,
@@ -107,59 +107,77 @@ impl GiacCas {
 
 	/// ∞, −∞ or undef where the integral of `f` grows without bound; `None` where it does not, or where names in it
 	/// leave that open.
-	fn divergence(&self, f: &MathNode, x: &str, a: &MathNode, b: &MathNode, s: &DisplaySettings) -> Option<MathNode> {
-		let env = self.env();
-		let compiled = |n: &MathNode| nspire_math::eval::compile(n, x, &env, s.angle).ok();
-		let mut zeros = Vec::new();
-		singular_terms(f, &mut zeros);
-		// 1/(x-1)^2 has a value at 1+10^(−12), which is 1 in floating point as far as a pole goes.
-		let regular = |bound: &MathNode| {
-			let mut s = *s;
-			if !contains_float(bound) {
-				s.calculation = CalculationMode::Exact;
-			}
-			let value = |z| evaluate(&substitute(z, x, bound), &env, &s).ok().map(|v| v.to_node());
-			let not_zero = |v: MathNode| !contains_float(&v) || contains_float(bound);
-			!zeros.is_empty()
-				&& zeros
-					.iter()
-					.all(|z| value(z).is_some_and(|v| self.number(&v, &s).is_some_and(|at| at != 0.0) && not_zero(v)))
-		};
-		let (from, to) = (regular(a), regular(b));
-		let (a, b, g) = (self.number(a, s)?, self.number(b, s)?, compiled(f)?);
+	fn divergence(
+		&mut self,
+		f: &MathNode,
+		x: &str,
+		from: &MathNode,
+		to: &MathNode,
+		s: &DisplaySettings,
+	) -> Option<MathNode> {
+		let (a, b, g) = (self.number(from, s)?, self.number(to, s)?, self.sampled(f, x, s)?);
 		if a == b {
 			return None;
 		}
-		let (lo, hi, up) = if a < b { (a, b, true) } else { (b, a, false) };
-		let (from, to) = if up { (from, to) } else { (to, from) };
-		let mut cuts = Vec::new();
-		for z in zeros.iter().filter_map(compiled) {
-			cuts.extend(
-				near_zeros(&|x| z.eval(x), lo, hi)
-					.into_iter()
-					.map(|at| (at, Place::Found)),
-			);
+		let up = a < b;
+		let (lo, hi) = if up { (a, b) } else { (b, a) };
+		let ends = if up { [from, to] } else { [to, from] };
+		let mut terms = Vec::new();
+		singular_terms(f, &mut terms);
+		let mut inside = Vec::new();
+		for z in terms.iter().filter_map(|z| self.sampled(z, x, s)) {
+			inside.extend(near_zeros(&|x| z.eval(x), lo, hi));
 		}
-		// A place that is a bound but for the rounding.
-		let same = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()) || (a - b).abs() <= 1e-30;
-		cuts.retain(|(at, _)| !same(*at, lo) && !same(*at, hi));
-		cuts.extend([(lo, Place::Bound), (hi, Place::Bound)]);
-		cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
-		cuts.dedup_by(|b, a| a.0.is_finite() && same(a.0, b.0));
+		inside.sort_by(f64::total_cmp);
+		inside.dedup_by(|b, a| same_place(*a, *b));
 		let g = |x: f64| g.eval(x);
+		// 1/(x-1)^2 has a value at 1+10^(−12), which is 1 in floating point as far as a pole goes.
+		let mut regular = [false; 2];
+		for (k, (bound, end)) in [lo, hi].into_iter().zip(ends).enumerate() {
+			if !bound.is_finite() {
+				continue;
+			}
+			let away = |at: &&f64| !same_place(**at, bound);
+			let room = inside.iter().filter(away).map(|at| (at - bound).abs());
+			let room = room.fold(hi - lo, f64::min).min(1.0) * 0.1;
+			regular[k] = (inside.iter().any(|at| same_place(*at, bound))
+				|| growth(&g, bound, Place::Bound, room, k == 0).is_some())
+				&& self.no_zero_at(&terms, x, end, s);
+			inside.retain(|at| {
+				if regular[k] {
+					lo < *at && *at < hi
+				} else {
+					!same_place(*at, bound)
+				}
+			});
+		}
+		let mut cuts = vec![(lo, Place::Bound)];
+		cuts.extend(inside.into_iter().map(|at| (at, Place::Found)));
+		cuts.push((hi, Place::Bound));
+		// At 10^6 floating point does not tell (x-10^6)^2+10^(−12) from a pole.
+		cuts.retain(|(at, place)| {
+			let whole = at.round();
+			*place == Place::Bound
+				|| (at - whole).abs() > 1e-9 * whole.abs()
+				|| !self.no_zero_at(&terms, x, &commands::float(whole), s)
+		});
 		let mut signs = Vec::new();
 		for (k, w) in cuts.windows(2).enumerate() {
-			let (l, r) = (w[0].0, w[1].0);
+			let ((l, left), (r, right)) = (w[0], w[1]);
 			// (x+1)^(−3/2) is not real before −1: the engine says so.
 			if l.is_finite() && r.is_finite() && [0.137, 0.381, 0.619].iter().all(|t| g(l + (r - l) * t).is_nan()) {
 				return None;
 			}
-			let scale = (r - l).min(1.0) * 0.1;
-			if k > 0 || !from {
-				signs.extend(growth(&g, l, w[0].1, scale, true));
+			// Beside a pole just inside a bound the function goes on past the bound.
+			let room = |here: Place, there: Place| {
+				let past = here == Place::Found && there == Place::Bound;
+				(if past { hi - lo } else { r - l }).min(1.0) * 0.1
+			};
+			if k > 0 || !regular[0] {
+				signs.extend(growth(&g, l, left, room(left, right), true));
 			}
-			if k + 2 < cuts.len() || !to {
-				signs.extend(growth(&g, r, w[1].1, scale, false));
+			if k + 2 < cuts.len() || !regular[1] {
+				signs.extend(growth(&g, r, right, room(right, left), false));
 			}
 		}
 		let first = *signs.first()?;
@@ -169,6 +187,44 @@ impl GiacCas {
 			commands::float(if first == up { f64::INFINITY } else { f64::NEG_INFINITY })
 		})
 	}
+
+	fn sampled(&self, n: &MathNode, x: &str, s: &DisplaySettings) -> Option<nspire_math::eval::CompiledFunction> {
+		nspire_math::eval::compile(n, x, &self.env(), s.angle).ok()
+	}
+
+	/// Whether none of the terms is 0 at the bound of an integral, worked out exactly or with 80 digits.
+	fn no_zero_at(&mut self, terms: &[MathNode], x: &str, bound: &MathNode, s: &DisplaySettings) -> bool {
+		let mut exact = *s;
+		if !contains_float(bound) {
+			exact.calculation = CalculationMode::Exact;
+		}
+		!terms.is_empty()
+			&& terms.iter().all(|z| {
+				let there = substitute(z, x, bound);
+				let known = evaluate(&there, &self.env(), &exact).ok().map(|v| v.to_node());
+				let known = known.filter(|v| !contains_float(v) || contains_float(bound));
+				if let Some(v) = known.and_then(|v| self.number(&v, &exact)) {
+					return v != 0.0;
+				}
+				let Ok(code) = Translator::new(&exact).expr(&there) else {
+					return false;
+				};
+				let code = format!("ts__(when(simplify({code})==0,0,abs(evalf({code},80))))");
+				let back = Back {
+					settings: &exact,
+					flat_is_vector: false,
+					keep_ln: false,
+					keep_order: false,
+				};
+				let value = self.giac(&code, &exact).and_then(|tree| back.node(&tree));
+				value.is_ok_and(|v| self.number(&v, &exact).is_some_and(|v| v > 1e-50))
+			})
+	}
+}
+
+/// Whether two places are the same but for the rounding.
+fn same_place(a: f64, b: f64) -> bool {
+	(a - b).abs() <= 1e-12 * a.abs().max(b.abs()) || (a - b).abs() <= 1e-30
 }
 
 fn steps(name: &str) -> bool {
@@ -190,7 +246,7 @@ pub(super) fn singular_terms(n: &MathNode, out: &mut Vec<MathNode>) {
 	visit(n, &mut |c| match c {
 		MathNode::Binary {
 			op: BinaryOp::Div, rhs, ..
-		} => out.push(rhs.as_ref().clone()),
+		} => factors(rhs, out),
 		MathNode::Binary {
 			op: BinaryOp::Pow,
 			lhs,
@@ -212,6 +268,25 @@ pub(super) fn singular_terms(n: &MathNode, out: &mut Vec<MathNode>) {
 	});
 }
 
+/// A denominator and its factors: (x-2)^2 has no change of sign at 2, but x-2 has.
+fn factors(n: &MathNode, out: &mut Vec<MathNode>) {
+	out.push(n.clone());
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Mul,
+			lhs,
+			rhs,
+		} => {
+			factors(lhs, out);
+			factors(rhs, out);
+		}
+		MathNode::Binary {
+			op: BinaryOp::Pow, lhs, ..
+		} => factors(lhs, out),
+		_ => {}
+	}
+}
+
 /// The zeros of `z` between two bounds, and the points where it comes nearest to zero.
 fn near_zeros(z: &dyn Fn(f64) -> f64, lo: f64, hi: f64) -> Vec<f64> {
 	let at = |k: usize| {
@@ -229,36 +304,56 @@ fn near_zeros(z: &dyn Fn(f64) -> f64, lo: f64, hi: f64) -> Vec<f64> {
 		.filter(|x| x.is_finite())
 		.map(|x| (x, z(x)))
 		.collect();
+	let lowest = |mut l: f64, mut r: f64| {
+		for _ in 0..200 {
+			let third = (r - l) / 3.0;
+			if z(l + third).abs() < z(r - third).abs() {
+				r -= third;
+			} else {
+				l += third;
+			}
+		}
+		f64::midpoint(l, r)
+	};
 	let mut found = Vec::new();
+	for w in points.windows(2) {
+		let [(a, za), (b, zb)] = [w[0], w[1]];
+		if za * zb < 0.0 {
+			// Where the sign of one side ends. Between the two the sine of a place beside π is rounded to 0.
+			let end = |mut from: f64, mut to: f64, sign: f64| {
+				for _ in 0..200 {
+					let c = f64::midpoint(from, to);
+					if c == from || c == to {
+						break;
+					}
+					if z(c) * sign > 0.0 {
+						from = c;
+					} else {
+						to = c;
+					}
+				}
+				to
+			};
+			found.push(f64::midpoint(end(a, b, za), end(b, a, zb)));
+		}
+	}
 	for w in points.windows(3) {
 		let [(a, za), (m, zm), (b, zb)] = [w[0], w[1], w[2]];
 		if zm == 0.0 {
 			found.push(m);
-		} else if za * zm < 0.0 {
-			let (mut l, mut r) = (a, m);
-			for _ in 0..200 {
-				let c = f64::midpoint(l, r);
-				if c <= l || c >= r {
-					break;
-				}
-				if z(c) * za > 0.0 {
-					l = c;
-				} else {
-					r = c;
-				}
-			}
-			found.push(if z(l).abs() < z(r).abs() { l } else { r });
 		} else if zm.abs() < za.abs() && zm.abs() <= zb.abs() && za * zb > 0.0 {
-			let (mut l, mut r) = (a, b);
-			for _ in 0..200 {
-				let third = (r - l) / 3.0;
-				if z(l + third).abs() < z(r - third).abs() {
-					r -= third;
-				} else {
-					l += third;
-				}
-			}
-			found.push(f64::midpoint(l, r));
+			found.push(lowest(a, b));
+		}
+	}
+	// A double zero close to a bound.
+	for w in [points.first_chunk::<2>(), points.last_chunk::<2>()]
+		.into_iter()
+		.flatten()
+	{
+		let ((a, za), (b, zb)) = (w[0], w[1]);
+		let at = lowest(a, b);
+		if za * zb > 0.0 && z(at).abs() < za.abs().min(zb.abs()) {
+			found.push(at);
 		}
 	}
 	found
@@ -271,6 +366,9 @@ enum Place {
 	Found,
 }
 
+/// From one distance to the next: half a decade.
+const STEP: f64 = 3.162_277_660_168_38;
+
 /// The sign of `g` where its integral up to `at` grows without bound: as 1/|x−at| or faster, or as 1/x or slower at ∞.
 /// It looks closer and closer: 1/r^2 has a value at the bound 10^(−6), although it grows like a pole up to there.
 fn growth(g: &dyn Fn(f64) -> f64, at: f64, place: Place, scale: f64, right: bool) -> Option<bool> {
@@ -279,12 +377,12 @@ fn growth(g: &dyn Fn(f64) -> f64, at: f64, place: Place, scale: f64, right: bool
 	// Closer than this the place itself is not exact.
 	let closest = match place {
 		Place::Bound if at == 0.0 => 1e-90,
-		Place::Bound => (1e-11 * at.abs()).min(1e-5 * scale),
-		Place::Found => (1e-11 * at.abs()).max(1e-30 * scale).min(1e-5 * scale),
+		Place::Bound => (1e-11 * at.abs()).min(1e-4 * scale),
+		Place::Found => (1e-11 * at.abs()).max(1e-30 * scale).min(1e-4 * scale),
 	};
 	let steps: Vec<f64> = if finite {
-		std::iter::successors(Some(0.01 * scale), |d| Some(d / 10.0))
-			.take_while(|d| *d >= closest)
+		std::iter::successors(Some(0.1 * scale), |d| Some(d / STEP))
+			.take_while(|d| *d >= 0.999 * closest)
 			.collect()
 	} else {
 		(3..80).map(|j| 10_f64.powi(j)).collect()
@@ -296,17 +394,25 @@ fn growth(g: &dyn Fn(f64) -> f64, at: f64, place: Place, scale: f64, right: bool
 		(true, false) => 0.9999,
 		(false, _) => -1.0001,
 	};
+	let (enough, unit) = if finite { (4, STEP.log10()) } else { (3, 1.0) };
 	let (mut last, mut run, mut pole) = (value(steps[0]), 0, false);
 	if !last.is_finite() || last == 0.0 {
 		return None;
 	}
-	let sign = last > 0.0;
+	let mut sign = last > 0.0;
 	for (k, d) in steps.iter().enumerate().skip(1) {
 		let v = value(*d);
-		if v.is_finite() && v.abs() < 1e250 && v != 0.0 && (v > 0.0) == sign {
-			let power = (v / last).abs().log10();
+		// 1/x-1000 changes its sign on the way to the pole.
+		if v.is_finite() && v != 0.0 && (v > 0.0) != sign {
+			(last, run, pole, sign) = (v, 0, false, v > 0.0);
+			continue;
+		}
+		if v.is_finite() && v.abs() < 1e250 && v != 0.0 {
+			let power = (v / last).abs().log10() / unit;
 			// 1/(ℯ^(x)-1) loses its digits close to 0, but keeps on growing until the denominator is 0.
-			pole = power > 0.9 && (pole || run >= 3);
+			pole = power > 0.8 && (pole || run >= enough);
+			// Farther out the rest of the function shows too: 1/(x*(x+1)).
+			let least = if finite { least - 3.0 * d / scale } else { least };
 			if power > least {
 				run += 1;
 				last = v;
@@ -315,17 +421,17 @@ fn growth(g: &dyn Fn(f64) -> f64, at: f64, place: Place, scale: f64, right: bool
 			// Beside a double zero as in 1/(x^2-2*x+1) the rounded denominator is 0 here and there.
 			let beside = |j: i32| value(d * f64::from(j) / 4.0);
 			let noise = finite && at != 0.0 && *d < 1e-6 * at.abs() && (1..=160).any(|j| !beside(j).is_finite());
-			if noise && run >= 3 {
+			if noise && run >= enough {
 				return Some(sign);
 			}
 			(last, run) = (v, 0);
 			continue;
 		}
 		let noise = finite && steps[k..].iter().any(|d| !value(*d).is_finite());
-		let grows = run >= 3 && (v.abs() >= 1e250 || v.is_nan() || noise);
+		let grows = run >= enough && (v.abs() >= 1e250 || v.is_nan() || noise);
 		return (grows || pole && v.is_infinite()).then_some(sign);
 	}
-	(run >= 3).then_some(sign)
+	(run >= enough).then_some(sign)
 }
 
 #[cfg(test)]
