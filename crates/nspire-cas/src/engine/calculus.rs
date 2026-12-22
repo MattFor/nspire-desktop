@@ -332,7 +332,38 @@ impl GiacCas {
 		let mut radian = *s;
 		radian.angle = AngleMode::Radian;
 		let unit = half_turn(s.angle);
-		let answer = self.engine_answer(&to_radians(n, &unit), &radian)?;
+		let mut answer = self.engine_answer(&to_radians(n, &unit), &radian)?;
+		// Giac 1.9 leaves π/(2*π)^2 in it.
+		let open = |c: &MathNode| {
+			matches!(c, MathNode::Binary { op: BinaryOp::Pow, lhs, .. }
+				if matches!(lhs.as_ref(), MathNode::Prefix { .. } | MathNode::Binary { op: BinaryOp::Mul, .. })
+					&& holds(lhs, &|c| *c == MathNode::Constant(Constant::Pi)))
+		};
+		if holds(&answer, &open) {
+			// (−π^3)^2 is π^6.
+			fn whole(n: &MathNode) -> MathNode {
+				let n = map_children(n, |c| Ok(whole(c))).unwrap_or_else(|_| n.clone());
+				if let MathNode::Binary {
+					op: BinaryOp::Pow,
+					lhs,
+					rhs,
+				} = &n
+					&& let MathNode::Prefix { op: PrefixOp::Neg, arg } = lhs.as_ref()
+					&& let MathNode::Binary {
+						op: BinaryOp::Pow,
+						lhs: pi,
+						rhs: k,
+					} = arg.as_ref()
+					&& **pi == MathNode::Constant(Constant::Pi)
+					&& **rhs == MathNode::int(2)
+				{
+					let twice = MathNode::binary(BinaryOp::Mul, MathNode::int(2), k.as_ref().clone());
+					return MathNode::binary(BinaryOp::Pow, pi.as_ref().clone(), twice);
+				}
+				n
+			}
+			answer = self.engine_answer_unchecked(&self.split_powers(&whole(&answer)), &radian)?;
+		}
 		self.in_units(&answer, &unit, &radian)
 	}
 

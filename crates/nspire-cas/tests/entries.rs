@@ -2,7 +2,7 @@
 //! elements, `nSolve`, `nDerivative`, Exact mode, statistics of lists, and the errors of tests and regressions.
 
 use nspire_cas::{Cas, GiacCas, locate_giac};
-use nspire_math::format::{CalculationMode, ComplexFormat, DisplaySettings};
+use nspire_math::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
 use nspire_math::{MathNode, Notation, PrintOptions, parse, to_linear_with};
 
 fn plain(n: &MathNode) -> String {
@@ -1319,4 +1319,21 @@ fn a_root_that_is_positive_but_at_one_point() {
 		("√(z^2)", "abs(z)"),
 		("√(x^2)", "abs(x)"),
 	]);
+}
+
+/// Giac 1.9 left π/(2*π)^2 in these.
+#[test]
+fn integrals_in_degrees_have_their_pi_cancelled() {
+	let degrees = DisplaySettings {
+		angle: AngleMode::Degree,
+		..DisplaySettings::default()
+	};
+	session(
+		&degrees,
+		&[
+			("∫((sin(x))^2,x)", "−45*sin(2*x)/π+x/2"),
+			("∫((cos(2*x))^2,x)", "45*sin(4*x)/(2*π)+x/2"),
+			("∫((sin(a*x))^2,x)", "−45*sin(2*a*x)/(π*a)+x/2"),
+		],
+	);
 }
