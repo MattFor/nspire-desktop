@@ -74,7 +74,7 @@ const LOCAL: char = '\u{2}';
 const MAX_CALLS: usize = 255;
 
 /// Stack of a thread that runs entries: TI's 255 active calls fit, about 40 KiB each in a debug build.
-pub const STACK: usize = 64 << 20;
+pub use nspire_cas::STACK;
 
 /// Stack that calls and nested expressions together may take before TI's `Recursion too deep`. The work after the
 /// last check (the engine on an answer up to 4000 tall) needs the rest of [`STACK`]; a debug build takes about

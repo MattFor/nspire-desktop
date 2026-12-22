@@ -1099,7 +1099,7 @@ impl GiacCas {
 
 	/// An expression: own commands first, then the fast path, then Giac.
 	fn expression(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
-		let mut n = rewrite_constraint(self.resolve(n)?);
+		let mut n = not_too_tall(rewrite_constraint(self.resolve(n)?))?;
 		if self.has_steps(&n)
 			&& !matches!(&n, MathNode::Call { args, .. } if matches!(&args[1], MathNode::Symbol(x) if self.find(x).is_some()))
 		{
@@ -1256,7 +1256,7 @@ impl GiacCas {
 		// An own command at the root is the whole answer; below the root its value feeds the rest.
 		let n = match &n {
 			MathNode::Call { .. } | MathNode::Binary { .. } | MathNode::Prefix { .. } | MathNode::Matrix(_) => {
-				let inner = self.with_parts(&n, s)?;
+				let inner = not_too_tall(self.with_parts(&n, s)?)?;
 				let mut host = EngineHost { cas: self, settings: s };
 				if let Some(v) = commands::call(&mut host, &inner)? {
 					return Ok(v);
@@ -3969,7 +3969,7 @@ impl GiacCas {
 		self.inlined += 1;
 		let r = run(self);
 		self.inlining -= 1;
-		r
+		r.and_then(not_too_tall)
 	}
 
 	/// A concrete value: fast path, else the engine with approximate numbers.
@@ -5980,42 +5980,56 @@ pub(crate) fn visit<'n>(n: &'n MathNode, f: &mut dyn FnMut(&'n MathNode)) {
 	let mut stack = vec![n];
 	while let Some(cur) = stack.pop() {
 		f(cur);
-		match cur {
-			MathNode::List(items) | MathNode::Call { args: items, .. } | MathNode::Statements(items) => {
-				stack.extend(items.iter().rev());
-			}
-			MathNode::Command { args, .. } => stack.extend(args.iter().rev()),
-			MathNode::Matrix(rows) => {
-				for row in rows.iter().rev() {
-					stack.extend(row.iter().rev());
-				}
-			}
-			MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => stack.push(arg),
-			MathNode::Binary { lhs, rhs, .. } => {
-				stack.push(rhs);
-				stack.push(lhs);
-			}
-			MathNode::Index { base, indices } => {
-				stack.extend(indices.iter().rev());
-				stack.push(base);
-			}
-			MathNode::Define { target, body, .. } => {
-				stack.push(body);
-				stack.push(target);
-			}
-			_ => {}
-		}
+		push_children(cur, &mut stack);
 	}
 }
 
-/// How deep the nodes of `n` stand in each other.
+/// The children of `n`, the last one first.
+fn push_children<'n>(n: &'n MathNode, stack: &mut Vec<&'n MathNode>) {
+	match n {
+		MathNode::List(items) | MathNode::Call { args: items, .. } | MathNode::Statements(items) => {
+			stack.extend(items.iter().rev());
+		}
+		MathNode::Command { args, .. } => stack.extend(args.iter().rev()),
+		MathNode::Matrix(rows) => {
+			for row in rows.iter().rev() {
+				stack.extend(row.iter().rev());
+			}
+		}
+		MathNode::Prefix { arg, .. } | MathNode::Postfix { arg, .. } => stack.push(arg),
+		MathNode::Binary { lhs, rhs, .. } => {
+			stack.push(rhs);
+			stack.push(lhs);
+		}
+		MathNode::Index { base, indices } => {
+			stack.extend(indices.iter().rev());
+			stack.push(base);
+		}
+		MathNode::Define { target, body, .. } => {
+			stack.push(body);
+			stack.push(target);
+		}
+		_ => {}
+	}
+}
+
+/// How deep the nodes of `n` stand in each other. Without a recursion: it guards the others.
 fn height(n: &MathNode) -> usize {
-	let mut tallest = 0;
-	let _ = map_children(n, |c| {
-		tallest = tallest.max(height(c));
-		Ok(MathNode::Constant(Constant::Undef))
-	});
-	1 + tallest
+	let (mut tallest, mut stack, mut below) = (0, vec![(n, 1)], Vec::new());
+	while let Some((cur, depth)) = stack.pop() {
+		tallest = tallest.max(depth);
+		push_children(cur, &mut below);
+		stack.extend(below.drain(..).map(|c| (c, depth + 1)));
+	}
+	tallest
+}
+
+/// `n`, or TI's `Resource exhaustion` when it is too tall for the functions that walk it.
+fn not_too_tall(n: MathNode) -> Result<MathNode, CasError> {
+	if height(&n) > MAX_ANSWER {
+		return Err(CasError::ti(673));
+	}
+	Ok(n)
 }
 
 /// Rebuild a node with each direct child mapped.

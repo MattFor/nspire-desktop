@@ -7,6 +7,48 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// `sin(1)+…+sin(n)`.
+fn sines(n: usize) -> String {
+	(1..=n).map(|i| format!("sin({i})")).collect::<Vec<_>>().join("+")
+}
+
+/// On a thread as large as the app's, no entry ends the process, however tall what its functions put in.
+#[test]
+fn tall_entries_keep_the_stack() {
+	if locate_giac().is_none() {
+		eprintln!("skipped: giac is not installed");
+		return;
+	}
+	let run = std::thread::Builder::new().stack_size(nspire_cas::STACK).spawn(|| {
+		let mut cas = GiacCas::new();
+		cas.set_timeout(Duration::from_secs(300));
+		let s = DisplaySettings::default();
+		let mut enter = |entry: &str| {
+			let e = nspire_math::parse(entry).unwrap();
+			cas.evaluate(&e, &s)
+				.map(|o| nspire_math::to_linear(&o.display))
+				.map_err(|e| e.code())
+		};
+		// Sixteen functions of 900 terms, each in the next.
+		let sum = sines(900);
+		for (f, first) in [("f", "x"), ("t", "string(x)")] {
+			enter(&format!("{f}1(x):={first}+{sum}")).unwrap();
+			for i in 2..=16 {
+				enter(&format!("{f}{i}(x):={f}{}(x)+{sum}", i - 1)).unwrap();
+			}
+		}
+		assert!(enter("f16(1)").unwrap().starts_with("16*sin(1)+16*sin(2)"));
+		assert_eq!(enter("d(f16(x),x)").as_deref(), Ok("1"));
+		assert_eq!(enter("t16(x)"), Err(673));
+		// A sum of 2700 terms works as a value too: the engine reads its brackets.
+		assert!(enter("v:=Σ(sin(k*x),k,1,2700)").unwrap().starts_with("sin(x)+sin(2*x)"));
+		assert_eq!(enter("v|x=0").as_deref(), Ok("0"));
+		assert_eq!(enter("d(v,x)|x=0").as_deref(), Ok("3646350"));
+		assert_eq!(enter("Σ(sin(k),k,1,5000)"), Err(673));
+	});
+	run.unwrap().join().expect("the stack is large enough");
+}
+
 #[test]
 fn document_text_runs_no_engine_code() {
 	let Some(giac) = locate_giac() else {

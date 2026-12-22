@@ -132,6 +132,10 @@ const MAX_LIST: usize = 10_000;
 /// The same for a graph, whose calls all run again at each of its hundreds of points.
 const MAX_GRAPH_CALLS: u32 = 4_000;
 
+/// Nodes inside each other that a compilation may go through: 16 functions of 900 terms, each with the one before in
+/// it, are 14 400. A window's thread has a stack of 8 MiB for about 7000.
+const MAX_LEVELS: u32 = 4_000;
+
 /// Counts a user-function call against `max`.
 fn count_call(calls: &Cell<u32>, max: u32) -> Result<(), EvalError> {
 	calls.set(calls.get() + 1);
@@ -868,7 +872,7 @@ impl Evaluator<'_> {
 				Ok((name.clone(), std::sync::Arc::new(move |_: &[f64]| v) as Shared))
 			})
 			.collect::<Result<_, EvalError>>()?;
-		let calls = Cell::new(0);
+		let (calls, levels) = (Cell::new(0), Cell::new(0));
 		let doubt = std::sync::Arc::new(AtomicBool::new(false));
 		let c = Compiler {
 			var: String::new(),
@@ -877,6 +881,7 @@ impl Evaluator<'_> {
 			params,
 			depth: 0,
 			calls: &calls,
+			levels: &levels,
 			// Below the six digits that TI aims at.
 			limit: 1e-7,
 			pieces: 2_000,
@@ -2022,7 +2027,7 @@ pub fn compile_with(
 	env: &dyn Environment,
 	angle: AngleMode,
 ) -> Result<CompiledFunction, EvalError> {
-	let calls = Cell::new(0);
+	let (calls, levels) = (Cell::new(0), Cell::new(0));
 	let c = Compiler {
 		var: name_key(variable),
 		env,
@@ -2036,6 +2041,7 @@ pub fn compile_with(
 			.collect(),
 		depth: 0,
 		calls: &calls,
+		levels: &levels,
 		limit: 1e-5,
 		pieces: Compiler::FEW,
 		doubt: None,
@@ -2052,6 +2058,8 @@ struct Compiler<'a> {
 	depth: u32,
 	/// User functions inlined so far ([`MAX_GRAPH_CALLS`]).
 	calls: &'a Cell<u32>,
+	/// Nodes around this one ([`MAX_LEVELS`]).
+	levels: &'a Cell<u32>,
 	/// The error an integral may have, of its size, and the pieces it may take: a graph needs less than an answer.
 	limit: f64,
 	pieces: usize,
@@ -2076,9 +2084,16 @@ fn test2(a: F, b: F, test: fn(f64, f64) -> bool) -> F {
 
 impl Compiler<'_> {
 	fn compile(&self, n: &MathNode) -> Result<F, EvalError> {
-		if self.depth > 64 {
+		if self.depth > 64 || self.levels.get() >= MAX_LEVELS {
 			return Err(CAS);
 		}
+		self.levels.set(self.levels.get() + 1);
+		let f = self.compile_node(n);
+		self.levels.set(self.levels.get() - 1);
+		f
+	}
+
+	fn compile_node(&self, n: &MathNode) -> Result<F, EvalError> {
 		Ok(match n {
 			MathNode::Number(num) => {
 				let v = match num {
@@ -2286,6 +2301,7 @@ impl Compiler<'_> {
 			params: self.params.clone(),
 			depth: self.depth + 1,
 			calls: self.calls,
+			levels: self.levels,
 			limit: self.limit,
 			pieces: self.pieces,
 			doubt: self.doubt.clone(),
@@ -3566,6 +3582,25 @@ mod tests {
 			})
 			.expect("thread");
 		handle.join().expect("no stack overflow");
+	}
+
+	/// Functions of 900 terms, each in the next: the graph compiler hands over before a window's stack ends.
+	#[test]
+	fn tall_functions_stop_within_a_window_stack() {
+		let sum = vec!["x"; 900].join("+");
+		let functions = (1..=16).map(|i| {
+			let first = if i == 1 { "x".into() } else { format!("f{}(x)", i - 1) };
+			let body = parse(&format!("{first}+{sum}")).expect("valid");
+			let params = vec!["x".into()];
+			(format!("f{i}"), UserFunction { params, body })
+		});
+		let env = Vars(HashMap::new(), functions.collect());
+		let run = std::thread::Builder::new().stack_size(24 << 20).spawn(move || {
+			let of = |f: &str| compile(&parse(f).expect("valid"), "x", &env, AngleMode::Radian).map(|f| f.eval(1.0));
+			assert_eq!(of("f2(x)"), Ok(1801.0));
+			assert_eq!(of("f16(x)"), Err(EvalError::NeedsCas));
+		});
+		run.expect("thread").join().expect("no stack overflow");
 	}
 
 	/// A second variable is read at every evaluation, inside a function's argument too.

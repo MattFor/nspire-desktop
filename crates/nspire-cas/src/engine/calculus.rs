@@ -7,26 +7,37 @@ use super::*;
 pub(super) const DEPTH: u32 = 16;
 
 /// The functions and variables whose definition goes in. One that calls itself stays a call, and there is an end to
-/// those that call others many times.
-#[derive(Default)]
+/// those that call others many times and to those that make the entry too tall for the stack.
 struct Opened {
-	names: Vec<String>,
+	/// With the height that each adds.
+	names: Vec<(String, usize)>,
 	count: usize,
+	height: usize,
 }
 
 impl Opened {
-	fn enter(&mut self, name: &str) -> bool {
+	/// For an entry `n`.
+	fn of(n: &MathNode) -> Self {
+		Opened {
+			names: Vec::new(),
+			count: 0,
+			height: height(n),
+		}
+	}
+
+	fn enter(&mut self, name: &str, height: usize) -> bool {
 		let name = name_key(name);
-		if self.count >= 500 || self.names.contains(&name) {
+		if self.count >= 500 || self.height + height > MAX_ANSWER || self.names.iter().any(|(n, _)| *n == name) {
 			return false;
 		}
 		self.count += 1;
-		self.names.push(name);
+		self.height += height;
+		self.names.push((name, height));
 		true
 	}
 
 	fn leave(&mut self) {
-		self.names.pop();
+		self.height -= self.names.pop().map_or(0, |(_, height)| height);
 	}
 }
 
@@ -45,7 +56,7 @@ impl GiacCas {
 		} {
 			return self.at_points(&n, s).map(ControlFlow::Break);
 		}
-		let n = self.written_out(&n, s.angle, &mut Opened::default());
+		let n = self.written_out(&n, s.angle, &mut Opened::of(&n));
 		if let Some(answer) = self.with_unknown_functions(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}
@@ -133,23 +144,36 @@ impl GiacCas {
 
 	/// `n` with every stored value and function body in.
 	pub(super) fn with_definitions(&self, n: &MathNode, depth: u32) -> MathNode {
-		self.defined(n, depth, &mut Opened::default())
+		self.defined(n, depth, &mut Opened::of(n))
 	}
 
 	/// The same, but for a value of `x`.
 	pub(super) fn with_definitions_but(&self, n: &MathNode, depth: u32, x: &str) -> MathNode {
-		let mut opened = Opened::default();
-		opened.enter(x);
+		let mut opened = Opened::of(n);
+		opened.enter(x, 0);
 		self.defined(n, depth, &mut opened)
 	}
 
+	/// The height of what goes in for a name or a call.
+	fn height_of(&self, n: &MathNode) -> usize {
+		let (name, args) = match n {
+			MathNode::Symbol(name) => (name, [].as_slice()),
+			MathNode::Call { name, args } => (name, args.as_slice()),
+			_ => return 0,
+		};
+		let own = match self.find(name) {
+			Some(Definition::Value(v) | Definition::Function { body: v, .. }) => height(v),
+			_ => 0,
+		};
+		own + args.iter().map(height).max().unwrap_or(0)
+	}
 
 	fn defined(&self, n: &MathNode, depth: u32, opened: &mut Opened) -> MathNode {
 		let n = map_children(n, |c| Ok(self.defined(c, depth, opened))).unwrap_or_else(|_| n.clone());
 		let (MathNode::Symbol(name) | MathNode::Call { name, .. }) = &n else {
 			return n;
 		};
-		if depth == 0 || self.find(name).is_none() || !opened.enter(name) {
+		if depth == 0 || self.find(name).is_none() || !opened.enter(name, self.height_of(&n)) {
 			return n;
 		}
 		let known = match &n {
@@ -184,7 +208,7 @@ impl GiacCas {
 					if opened.names.len() < DEPTH as usize
 						&& params.len() == args.len()
 						&& self.to_write_out(body, angle, &mut Vec::new())
-						&& opened.enter(name) =>
+						&& opened.enter(name, self.height_of(&n)) =>
 				{
 					let body = working_body(body);
 					let mut put = with_free_arguments(&body, params, args);

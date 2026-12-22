@@ -37,6 +37,10 @@ pub use giac::process::{BreakHandle, locate_giac};
 use nspire_math::format::DisplaySettings;
 use nspire_math::{BlockKind, LibraryAccess, MathNode};
 
+/// Stack of a thread that evaluates entries. The standard 2 MiB of a new thread end in a sum of some 300 terms in a
+/// debug build; an answer up to 4000 terms takes 32 MiB there.
+pub const STACK: usize = 64 << 20;
+
 /// The result of one entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -84,6 +88,7 @@ pub type Variable = (String, Definition, Option<LibraryAccess>, bool);
 pub trait Cas {
 	/// Evaluate one Calculator entry: an expression, `Define`, `:=`, `→`, a command such as `DelVar` or
 	/// `LinRegMx`, or statements joined with `:`. Ctrl+Enter is `settings` with Approximate calculation mode.
+	/// Long answers need a thread with [`STACK`].
 	fn evaluate(&mut self, entry: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError>;
 
 	/// Store a definition (TI's `Define`, `:=`, `→`), replacing any previous one.

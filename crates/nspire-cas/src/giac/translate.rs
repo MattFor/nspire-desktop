@@ -359,6 +359,13 @@ impl<'a> Translator<'a> {
 					format!("[{}]", out.join(","))
 				}
 			}
+			// The engine reads 4000 brackets inside each other, two for each term: a long sum goes on in those it has.
+			Add | Sub if matches!(lhs, MathNode::Binary { op: Add | Sub, .. }) && l.starts_with(&"(".repeat(200)) => {
+				format!("{}{}({r}))", &l[..l.len() - 1], if op == Add { "+" } else { "-" })
+			}
+			Mul if matches!(lhs, MathNode::Binary { op: Mul, .. }) && l.starts_with(&"(".repeat(200)) => {
+				format!("{}*({r}))", &l[..l.len() - 1])
+			}
 			Add | DotAdd => format!("(({l})+({r}))"),
 			Sub | DotSub => format!("(({l})-({r}))"),
 			// b^M of a square matrix is TI's matrix exponential, computed numerically.

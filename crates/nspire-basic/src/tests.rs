@@ -752,6 +752,15 @@ fn deep_recursion_ends_in_an_error() {
 				let r = enter(&mut c, &mut io, &format!("Disp {}", sum(990)));
 				let shown = r == "Done" && io.lines.last().is_some_and(|l| l == "990");
 				assert!(shown || r.starts_with("Error: "), "{r}");
+				// Sixteen functions of 900 terms, each in the next.
+				define(&mut c, &format!("Define zzc1(x)=x+{}", sum(900)));
+				for i in 2..=16 {
+					define(&mut c, &format!("Define zzc{i}(x)=zzc{}(x)+{}", i - 1, sum(900)));
+				}
+				define(&mut c, "Define zzg(n)=Func\nReturn zzc16(n)\nEndFunc");
+				assert_eq!(enter(&mut c, &mut io, "zzg(1)"), "14401");
+				// These tests have no engine for it.
+				assert_eq!(enter(&mut c, &mut io, "zzg(y)"), "Error: Internal error");
 				let depths = (1..=256).step_by(15);
 				let all: Vec<String> = depths.map(|n| enter(&mut c, &mut io, &format!("zzb({n})"))).collect();
 				assert!(
