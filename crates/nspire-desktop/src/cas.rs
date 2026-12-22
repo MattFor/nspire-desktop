@@ -1,13 +1,16 @@
 //! One computer-algebra engine per problem on its own thread: Giac evaluations can take seconds (and up to the
 //! time limit), so the main loop only waits on a channel.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nspire_cas::{BreakHandle, Cas, Definition, GiacCas};
+use nspire_cas::{BreakHandle, Cas, CasError, Definition, GiacCas, Outcome};
+use nspire_math::MathNode;
+use nspire_math::format::DisplaySettings;
 
 type Job = Box<dyn FnOnce(&mut GiacCas) + Send>;
 
@@ -16,6 +19,10 @@ type Job = Box<dyn FnOnce(&mut GiacCas) + Send>;
 pub struct CasWorker {
 	jobs: mpsc::Sender<Job>,
 	brk: BreakHandle,
+	/// How often Break was asked for: it stops the math boxes that wait behind the running one too.
+	breaks: Arc<AtomicUsize>,
+	/// Set when the document uses another engine from now on, so no Break reaches this one.
+	replaced: Arc<AtomicBool>,
 	keys: Arc<Keys>,
 	/// Set when a job panicked or the document closed: the thread ends.
 	dead: Arc<AtomicBool>,
@@ -25,6 +32,69 @@ pub struct CasWorker {
 /// Every job holds a copy of the content until it is done.
 #[derive(Default)]
 struct OpenJobs(Arc<()>);
+
+/// The engine a document uses for a problem.
+pub struct InUse(pub CasWorker);
+
+impl Drop for InUse {
+	fn drop(&mut self) {
+		self.0.replaced.store(true, Ordering::Relaxed);
+	}
+}
+
+/// How long a math box may run when nobody asked for it: as a page is drawn, a document opens or a variable changes.
+const UNASKED: Duration = Duration::from_secs(10);
+
+/// The [`nspire_basic::Io`] of math boxes: no dialogs, no keys. Break ends their runs, and so does `end`; those
+/// nobody asked for have a time limit, and one stopped by it sets `end` for the others.
+pub struct BoxIo {
+	worker: CasWorker,
+	breaks: usize,
+	end: Arc<AtomicBool>,
+	limit: Option<Duration>,
+	until: Cell<Option<Instant>>,
+}
+
+impl BoxIo {
+	/// Runs `node` as the Calculator does; `Break` when it was stopped, before or while it ran.
+	///
+	/// # Errors
+	/// TI's error.
+	pub fn run(&mut self, c: &mut GiacCas, node: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
+		use nspire_basic::Io;
+		self.until.set(self.limit.map(|l| Instant::now() + l));
+		if self.interrupted() {
+			return Err(CasError::ti(180));
+		}
+		let out = nspire_basic::run_entry(c, node, settings, self).map_err(|e| e.error);
+		if out.is_err() && self.late() {
+			self.end.store(true, Ordering::Relaxed);
+		}
+		out
+	}
+
+	fn late(&self) -> bool {
+		self.until.get().is_some_and(|u| Instant::now() > u)
+	}
+}
+
+impl nspire_basic::Io for BoxIo {
+	fn disp(&mut self, _: &[MathNode]) {}
+
+	fn request(&mut self, _: &str, _: bool) -> Option<String> {
+		None
+	}
+
+	fn text(&mut self, _: &str) {}
+
+	fn interrupted(&self) -> bool {
+		let w = &self.worker;
+		if self.until.get().is_none() && w.replaced.load(Ordering::Relaxed) {
+			self.until.set(Some(Instant::now() + UNASKED));
+		}
+		w.breaks.load(Ordering::Relaxed) != self.breaks || self.end.load(Ordering::Relaxed) || self.late()
+	}
+}
 
 /// Keys pressed while a TI-Basic program runs, for its `getKey()`.
 #[derive(Default)]
@@ -71,6 +141,8 @@ impl CasWorker {
 		CasWorker {
 			jobs,
 			brk,
+			breaks: Arc::default(),
+			replaced: Arc::default(),
 			keys: Arc::default(),
 			dead,
 			open: Arc::default(),
@@ -80,6 +152,11 @@ impl CasWorker {
 	/// Whether the engine still runs: false after a job panicked and after [`CasWorker::end`].
 	pub fn alive(&self) -> bool {
 		!self.dead.load(Ordering::Relaxed)
+	}
+
+	/// Whether both are the same engine.
+	pub fn is(&self, other: &CasWorker) -> bool {
+		Arc::ptr_eq(&self.dead, &other.dead)
 	}
 
 	/// Whether no job runs or waits.
@@ -99,8 +176,20 @@ impl CasWorker {
 		rx.recv().await.ok()
 	}
 
+	/// What runs math boxes on this engine until `end` is set; `asked` for Enter in a box.
+	pub fn box_io(&self, end: Arc<AtomicBool>, asked: bool) -> BoxIo {
+		BoxIo {
+			worker: self.clone(),
+			breaks: self.breaks.load(Ordering::Relaxed),
+			end,
+			limit: (!asked).then_some(UNASKED),
+			until: Cell::default(),
+		}
+	}
+
 	/// TI's Break: the running evaluation stops with `Error: Break`.
 	pub fn interrupt(&self) {
+		self.breaks.fetch_add(1, Ordering::Relaxed);
 		self.brk.trigger();
 	}
 
@@ -119,5 +208,59 @@ impl CasWorker {
 	/// The keys of TI-Basic runs on this engine.
 	pub fn keys(&self) -> Arc<Keys> {
 		self.keys.clone()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A run of a function without end in a math box, started on `worker`'s thread.
+	fn endless(worker: &CasWorker, mut io: BoxIo) -> mpsc::Receiver<Result<Outcome, CasError>> {
+		let (tx, rx) = mpsc::channel();
+		let job: Job = Box::new(move |c| {
+			let settings = DisplaySettings::default();
+			for text in ["Define w()=Func:While true:EndWhile:EndFunc", "w()"] {
+				let out = io.run(c, &nspire_math::parse(text).unwrap(), &settings);
+				if text == "w()" {
+					let _ = tx.send(out);
+				}
+			}
+		});
+		assert!(worker.jobs.send(job).is_ok());
+		rx
+	}
+
+	#[test]
+	fn a_math_box_without_end_stops() {
+		let worker = CasWorker::spawn(Vec::new());
+		let stopped = |rx: mpsc::Receiver<Result<Outcome, CasError>>| {
+			let out = rx.recv_timeout(Duration::from_secs(8)).expect("it still runs");
+			assert_eq!(out.map(|o| o.display), Err(CasError::ti(180)));
+		};
+		let pause = || thread::sleep(Duration::from_millis(200));
+		// Break stops the one that runs and the one that waits.
+		let runs = [true, true].map(|asked| endless(&worker, worker.box_io(Arc::default(), asked)));
+		pause();
+		worker.interrupt();
+		runs.into_iter().for_each(stopped);
+		// So does the end of the page.
+		let end: Arc<AtomicBool> = Arc::default();
+		let run = endless(&worker, worker.box_io(end.clone(), true));
+		pause();
+		end.store(true, Ordering::Relaxed);
+		stopped(run);
+		// A run nobody asked for ends by itself, and those behind it do not start.
+		let end: Arc<AtomicBool> = Arc::default();
+		let mut io = worker.box_io(end.clone(), false);
+		assert_eq!(io.limit, Some(UNASKED));
+		io.limit = Some(Duration::from_millis(200));
+		stopped(endless(&worker, io));
+		assert!(end.load(Ordering::Relaxed));
+		// The engine that Undo put away gives it a time limit too.
+		let io = worker.box_io(Arc::default(), true);
+		assert!(!nspire_basic::Io::interrupted(&io) && io.until.get().is_none());
+		drop(InUse(worker.clone()));
+		assert!(!nspire_basic::Io::interrupted(&io) && io.until.get().is_some());
 	}
 }

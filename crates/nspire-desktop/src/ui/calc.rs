@@ -1255,6 +1255,7 @@ impl CalcView {
 			entry.left = lines.left();
 			entry.output = nspire_basic::output_tree(&lines.into_lines(), entry.left);
 			v.commit(&tab, pane, &text, entry, &before, &after);
+			tab.follow_cas(pane.problem, &cas);
 			if let (Some((name, line)), Err(text)) = (at, r) {
 				super::progactions::failed(&tab, pane, &name, line, &text);
 			}

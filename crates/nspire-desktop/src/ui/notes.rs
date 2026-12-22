@@ -5,15 +5,17 @@
 //! keep their XML.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
-use nspire_cas::{Cas, CasError, Definition, GiacCas, Outcome};
+use nspire_cas::{Cas, Definition, Outcome};
 use nspire_doc::apps::{
 	App, BLACK, Font, ImageRef, Inline, MathBox, NO_FILL, Notes, NotesEdit, PALETTE, Paragraph, SHAPES, SIZES,
 	Template, TextFormat, TextStyle, chem_box, chem_text, slider_of,
@@ -118,11 +120,6 @@ fn by_anchor(anchors: &[(gtk::TextChildAnchor, Anchor)]) -> HashMap<&gtk::TextCh
 	anchors.iter().map(|(a, k)| (a, k)).collect()
 }
 
-/// A math box's entry evaluated as the Calculator does; a program it runs shows and asks nothing.
-fn run(c: &mut GiacCas, node: &MathNode, settings: &DisplaySettings) -> Result<Outcome, CasError> {
-	nspire_basic::run_entry(c, node, settings, &mut nspire_basic::NoIo).map_err(|e| e.error)
-}
-
 /// The edits that store what an evaluation defined.
 fn variables_stored(
 	tab: &DocTab,
@@ -158,13 +155,13 @@ pub fn opened(tab: &DocTab, runs: Vec<(usize, Vec<MathBox>)>) {
 			.filter_map(|m| Some((m.expr()?.clone(), settings_of(document, m))))
 			.collect();
 		let (cas, weak) = (tab.cas(problem), tab.downgrade());
+		let mut io = cas.box_io(Arc::default(), false);
 		glib::spawn_future_local(async move {
 			let ran = cas
 				.call(move |c| {
 					let before = c.definitions();
-					// Twice: a box may read what one further down defines.
-					for (node, settings) in jobs.iter().chain(&jobs) {
-						let _ = run(c, node, settings);
+					for (node, settings) in &jobs {
+						let _ = io.run(c, node, settings);
 					}
 					(before, c.definitions())
 				})
@@ -172,6 +169,7 @@ pub fn opened(tab: &DocTab, runs: Vec<(usize, Vec<MathBox>)>) {
 			if let (Some((before, after)), Some(tab)) = (ran, weak.upgrade()) {
 				let edits = variables_stored(&tab, problem, &before, &after);
 				tab.settle(edits);
+				tab.follow_cas(problem, &cas);
 			}
 		});
 	}
@@ -183,18 +181,19 @@ pub fn opened(tab: &DocTab, runs: Vec<(usize, Vec<MathBox>)>) {
 pub fn follow(tab: &DocTab, changes: &[Change]) {
 	let own = tab.own_boxes.take();
 	let cause = tab.newest_step();
+	let mut changed: BTreeMap<usize, Vec<String>> = BTreeMap::new();
 	for c in changes {
-		let Change::Variables { problem, names } = c else {
-			continue;
-		};
-		let problem = *problem;
-		let (mut boxes, old, document) = {
+		if let Change::Variables { problem, names } = c {
+			changed.entry(*problem).or_default().extend(names.iter().cloned());
+		}
+	}
+	for (problem, names) in changed {
+		let (boxes, old, document) = {
 			let doc = tab.doc.borrow();
 			let Ok(p) = doc.problem(problem) else { continue };
-			let old = mathbox::overtaken(&p, names, &own);
-			(mathbox::followers(&p, names, &own), old, doc.display_settings())
+			let old = mathbox::overtaken(&p, &names, &own);
+			(mathbox::followers(&p, &names, &own), old, doc.display_settings())
 		};
-		boxes.retain(|(_, m)| !old.iter().any(|(_, o, _)| o == m));
 		// The page in sight keeps its caret when the change starts from it.
 		let shown = tab.page();
 		let mut panes = old.iter().map(|o| o.0).chain(boxes.iter().map(|b| b.0));
@@ -215,13 +214,14 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 			.map(|(_, m, name)| (MathNode::Symbol(name.clone()), settings_of(document, m)))
 			.collect();
 		let (cas, weak, mut own) = (tab.cas(problem), tab.downgrade(), own.clone());
+		let mut io = cas.box_io(Arc::default(), false);
 		glib::spawn_future_local(async move {
 			let ran = cas
 				.call(move |c| {
 					let before = c.definitions();
 					// A box that fails now keeps its variable and its result as they are.
 					let mut run_all = |jobs: &[(MathNode, DisplaySettings)]| -> Vec<_> {
-						jobs.iter().map(|(n, s)| run(c, n, s).ok()).collect()
+						jobs.iter().map(|(n, s)| io.run(c, n, s).ok()).collect()
 					};
 					let (results, values) = (run_all(&jobs), run_all(&names));
 					(before, c.definitions(), results, values)
@@ -230,6 +230,7 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 			let (Some((before, after, results, values)), Some(tab)) = (ran, weak.upgrade()) else {
 				return;
 			};
+			own.extend(runs.iter().cloned());
 			let with = |m: &MathBox, o: Outcome| m.with_result(&o.display, &o.full, m.setting("comp") == Some("3"));
 			let mut swaps: Vec<_> = runs
 				.into_iter()
@@ -243,6 +244,9 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 			if let Ok(p) = tab.doc.borrow().problem(problem) {
 				edits.extend(mathbox::swap(&p, &swaps));
 			}
+			if edits.is_empty() {
+				return;
+			}
 			tab.own_boxes.replace(own);
 			if tab.transaction("Evaluate", edits, Some(pane), true) {
 				tab.own_boxes.take();
@@ -251,6 +255,7 @@ pub fn follow(tab: &DocTab, changes: &[Change]) {
 					v.adopt(&swaps);
 				}
 			}
+			tab.follow_cas(problem, &cas);
 		});
 	}
 }
@@ -321,6 +326,12 @@ pub struct Inner {
 	loading: Cell<bool>,
 	timer: RefCell<Option<glib::SourceId>>,
 	detached: Cell<bool>,
+	/// Ends the runs of Enter.
+	asked: Arc<AtomicBool>,
+	/// Ends the runs that only show the page; another one follows after a run took too long.
+	drawn: RefCell<Arc<AtomicBool>>,
+	/// Runs of Enter that go on: Esc stops them.
+	running: Cell<usize>,
 	/// Edits stored before the next paragraph changes (an inserted image's attachment).
 	pending: RefCell<Vec<Edit>>,
 	/// A math box, not the text, had the keyboard last (Math Box Options are enabled).
@@ -1210,6 +1221,9 @@ impl NotesView {
 			loading: Cell::new(false),
 			timer: RefCell::new(None),
 			detached: Cell::new(false),
+			asked: Arc::default(),
+			drawn: RefCell::default(),
+			running: Cell::new(0),
 			pending: RefCell::new(Vec::new()),
 			in_box: Cell::new(false),
 			bar: RefCell::new(controls),
@@ -1324,6 +1338,7 @@ impl NotesView {
 	}
 
 	fn connect_signals(&self) {
+		self.connect_break();
 		self.connect_arrows();
 		keep_xml_chars(&self.buffer);
 		let weak = Rc::downgrade(&self.0);
@@ -2167,6 +2182,24 @@ impl NotesView {
 		self.view.scroll_mark_onscreen(&self.buffer.get_insert());
 	}
 
+	/// F12, TI's Break on a computer, stops the math boxes that run, and so does Esc after Enter in one.
+	fn connect_break(&self) {
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&self.0);
+		keys.connect_key_pressed(move |_, key, _, _| {
+			let Some((v, tab)) = weak.upgrade().and_then(|v| Some((v.clone(), v.tab.upgrade()?))) else {
+				return glib::Propagation::Proceed;
+			};
+			if key != gdk::Key::F12 && (key != gdk::Key::Escape || v.running.get() == 0) {
+				return glib::Propagation::Proceed;
+			}
+			tab.break_cas(v.pane.problem);
+			glib::Propagation::Stop
+		});
+		self.view.add_controller(keys);
+	}
+
 	/// Left and Right in the text go into a math box, not over it.
 	fn connect_arrows(&self) {
 		let keys = gtk::EventControllerKey::new();
@@ -2431,6 +2464,8 @@ impl NotesView {
 			a.detach();
 		}
 		self.detached.set(true);
+		self.asked.store(true, Ordering::Relaxed);
+		self.drawn.borrow().store(true, Ordering::Relaxed);
 		if let Some(t) = self.timer.borrow_mut().take() {
 			t.remove();
 		}
@@ -2824,6 +2859,9 @@ impl NotesView {
 		// A box further down may define what others use: the rest of the page is built, and so evaluated, step by step.
 		self.whole.set(true);
 		self.build_soon();
+		if !self.detached.get() && self.drawn.borrow().load(Ordering::Relaxed) {
+			self.drawn.take();
+		}
 		for (entry, result, active) in self.boxes(0) {
 			if active {
 				self.evaluate_box(&entry, &result, None);
@@ -3063,17 +3101,37 @@ impl NotesView {
 		let Some(node) = node else { return };
 		let r = result.clone();
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
+		let (asked, problem) = (store.is_some(), self.pane.problem);
+		let end = if asked {
+			self.asked.clone()
+		} else {
+			self.drawn.borrow().clone()
+		};
+		let mut io = cas.box_io(end, asked);
+		self.running.set(self.running.get() + usize::from(asked));
+		// A closed document stops its runs: they must not keep it.
+		let tab = tab.downgrade();
 		glib::spawn_future_local(async move {
 			let ran = cas
 				.call(move |c| {
 					let before = c.definitions();
-					(run(c, &node, &settings), before, c.definitions())
+					(io.run(c, &node, &settings), before, c.definitions())
 				})
 				.await;
+			if let Some(v) = weak.upgrade() {
+				v.running.set(v.running.get() - usize::from(asked));
+			}
 			let (out, before, after) = match ran {
 				Some((out, before, after)) => (Some(out), before, after),
 				None => (None, Vec::new(), Vec::new()),
 			};
+			// Drawing a page changes no variable, whatever a program in a box did.
+			if !asked
+				&& before != after
+				&& let Some(tab) = tab.upgrade()
+			{
+				tab.reset_cas(problem);
+			}
 			let w: gtk::Widget = match &out {
 				Some(Ok(o)) => MathView::new(Some(&o.display)).upcast(),
 				_ if keep => return,
@@ -3085,12 +3143,16 @@ impl NotesView {
 			if let Some(v) = weak.upgrade() {
 				NotesView(v).update_actions();
 			}
+			let (Some(approx), Some(tab)) = (store, tab.upgrade()) else {
+				return;
+			};
+			let mut stored = false;
 			// Errors are not stored: tns-format 7.1 records only results. Text typed meanwhile is not evaluated.
-			if let (Some(approx), Some(v)) = (store, weak.upgrade().map(NotesView))
+			if let Some(v) = weak.upgrade().map(NotesView)
 				&& e.text() == text
 			{
-				let with = variables_stored(&tab, v.pane.problem, &before, &after);
-				v.change_box(&e, "Evaluate", with, false, |m| match &out {
+				let with = variables_stored(&tab, problem, &before, &after);
+				stored = v.change_box(&e, "Evaluate", with, false, |m| match &out {
 					Some(Ok(o)) => m.with_result(&o.display, &o.full, approx),
 					_ => m,
 				});
@@ -3098,6 +3160,11 @@ impl NotesView {
 					show_mark(&r, &m);
 				}
 			}
+			// What the document did not take (its page is gone) must not stay in the engine.
+			if !stored && before != after {
+				tab.reset_cas(problem);
+			}
+			tab.follow_cas(problem, &cas);
 		});
 	}
 
@@ -3328,8 +3395,9 @@ impl NotesView {
 		};
 		// An evaluated box shows its result in the new digits or angle: evaluated first, stored with them as one step.
 		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
+		let mut io = cas.box_io(self.asked.clone(), true);
 		glib::spawn_future_local(async move {
-			let out = cas.call(move |c| run(c, &node, &settings)).await;
+			let out = cas.call(move |c| io.run(c, &node, &settings)).await;
 			if let Some(v) = weak.upgrade().map(NotesView) {
 				v.change_box(&e, LABEL, Vec::new(), true, |m| match out {
 					Some(Ok(o)) => apply(m).with_result(&o.display, &o.full, approx),

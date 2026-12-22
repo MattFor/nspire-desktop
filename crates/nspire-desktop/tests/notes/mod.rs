@@ -25,6 +25,8 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_notes_box_defines", defines::editor_notes_box_defines),
 	("editor_notes_box_and_graph", defines::editor_notes_box_and_graph),
 	("editor_notes_box_keys", defines::editor_notes_box_keys),
+	("editor_notes_endless_box", defines::editor_notes_endless_box),
+	("editor_notes_many_followers", defines::editor_notes_many_followers),
 ];
 
 /// Templates ▸ Hide Answer (Q&A) and the heading's chevron: the answer goes from the page, its text stays through

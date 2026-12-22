@@ -4,11 +4,11 @@
 
 use super::calcmenu::Item::{self, Action, Off, Separator, Sub};
 use nspire_doc::apps::{App, Inline, MathBox, Notes, NotesEdit, Paragraph};
-use nspire_doc::deps::{Dependent, symbols};
+use nspire_doc::deps::{DependencyGraph, Dependent, symbols};
 use nspire_doc::{Edit, PaneId, ProblemRef};
 use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
-use nspire_math::{BinaryOp, MathNode};
-use std::collections::BTreeSet;
+use nspire_math::{BinaryOp, MathNode, name_key};
+use std::collections::{BTreeSet, HashMap};
 
 /// TI's fifteen colours in its palette's order (`nspire_doc::apps::PALETTE`), each running `win.<action>` with the
 /// colour's name; items before them come first.
@@ -157,8 +157,8 @@ pub fn defines(n: &MathNode) -> Option<(String, Option<&MathNode>)> {
 		_ => return None,
 	};
 	match &**target {
-		MathNode::Symbol(s) => Some((s.to_lowercase(), value)),
-		MathNode::Call { name, .. } => Some((name.to_lowercase(), None)),
+		MathNode::Symbol(s) => Some((name_key(s), value)),
+		MathNode::Call { name, .. } => Some((name_key(name), None)),
 		_ => None,
 	}
 }
@@ -191,102 +191,165 @@ pub fn shown(n: MathNode) -> Option<MathNode> {
 	}
 }
 
-/// The math boxes that a document runs as it opens, in page order: those that define variables, once one of them
-/// disagrees with what the problem stores. TI runs its boxes then, and their values win (ui-reference 12.13.3). The
-/// boxes of a variable that counts on itself (`n:=n+1`) stay out: each opening would count again.
+/// A math box that defines a variable each time it runs: an active one that was evaluated.
+struct Definer {
+	me: Dependent,
+	name: String,
+	pane: PaneId,
+	math: MathBox,
+}
+
+/// The [`Definer`]s of a problem's Notes pages, in page order.
+fn definers(problem: &ProblemRef<'_>) -> Vec<Definer> {
+	let mut found = Vec::new();
+	for pane in problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>()) {
+		let (id, Ok(App::Notes(n))) = (pane.id(), pane.app()) else {
+			continue;
+		};
+		found.extend(n.boxes().enumerate().filter_map(|(index, m)| {
+			let name = m.expr().filter(|_| m.active() && m.evaluated()).and_then(defines)?.0;
+			Some(Definer {
+				me: Dependent::MathBox { pane: id, index },
+				name,
+				pane: id,
+				math: m.clone(),
+			})
+		}));
+	}
+	found
+}
+
+/// `boxes` so that each one runs after those that define what it reads; a circle starts at its first box.
+fn in_order(graph: &DependencyGraph, boxes: Vec<Definer>) -> Vec<Definer> {
+	let place: HashMap<&Dependent, usize> = boxes.iter().enumerate().map(|(i, b)| (&b.me, i)).collect();
+	// How many boxes still give each name; its readers wait for all of them.
+	let mut gives: HashMap<&str, usize> = HashMap::new();
+	for b in &boxes {
+		*gives.entry(&b.name).or_default() += 1;
+	}
+	let reads = |name: &str| -> Vec<usize> {
+		let found = graph.affected(&[name]);
+		let places = found.iter().filter_map(|d| place.get(d).copied());
+		places.filter(|&j| boxes[j].name != name).collect()
+	};
+	let readers: HashMap<&str, Vec<usize>> = gives.keys().map(|&name| (name, reads(name))).collect();
+	let mut waits = vec![0_usize; boxes.len()];
+	readers.values().flatten().for_each(|&j| waits[j] += 1);
+	let mut left: BTreeSet<usize> = (0..boxes.len()).collect();
+	let mut ready: BTreeSet<usize> = left.iter().copied().filter(|&i| waits[i] == 0).collect();
+	let mut order = vec![0; boxes.len()];
+	for at in 0..boxes.len() {
+		let Some(i) = ready.pop_first().or_else(|| left.first().copied()) else {
+			break;
+		};
+		left.remove(&i);
+		order[i] = at;
+		let name = boxes[i].name.as_str();
+		if let Some(n) = gives.get_mut(name) {
+			*n -= 1;
+			if *n > 0 {
+				continue;
+			}
+		}
+		for &j in &readers[name] {
+			waits[j] -= 1;
+			if waits[j] == 0 && left.contains(&j) {
+				ready.insert(j);
+			}
+		}
+	}
+	let mut boxes: Vec<_> = order.into_iter().zip(boxes).collect();
+	boxes.sort_by_key(|(at, _)| *at);
+	boxes.into_iter().map(|(_, b)| b).collect()
+}
+
+/// The math boxes that a document runs as it opens, each after those it reads: those that define variables, once one
+/// of them disagrees with what the problem stores. TI runs its boxes then, and their values win (ui-reference
+/// 12.13.3). The boxes of a variable that counts on itself (`n:=n+1`) stay out: each opening would count again.
 pub fn at_open(problem: &ProblemRef<'_>) -> Vec<MathBox> {
-	let notes = problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>());
-	let notes = notes.filter_map(|p| match p.app() {
-		Ok(App::Notes(n)) => Some(n),
-		_ => None,
-	});
-	let mut boxes: Vec<(String, MathBox)> = notes
-		.flat_map(|n| {
-			let run = n.boxes().filter(|m| m.active() && m.evaluated());
-			run.filter_map(|m| Some((defines(m.expr()?)?.0, m.clone())))
-				.collect::<Vec<_>>()
-		})
-		.collect();
+	let mut boxes = definers(problem);
 	let counts: BTreeSet<String> = boxes
 		.iter()
-		.filter(|(name, m)| m.expr().is_some_and(|e| symbols(e).contains(name)))
-		.map(|(name, _)| name.clone())
+		.filter(|b| b.math.expr().is_some_and(|e| symbols(e).contains(&b.name)))
+		.map(|b| b.name.clone())
 		.collect();
-	boxes.retain(|(name, _)| !counts.contains(name));
-	let vars = problem.variables();
-	let agrees = |(name, m): &(String, MathBox)| {
-		let Some(v) = vars.iter().find(|v| v.name.to_lowercase() == *name) else {
-			return false;
-		};
-		let given = m.expr().and_then(function_body).cloned().or_else(|| {
-			m.expr().and_then(defines)?.1?;
-			nspire_math::parse(&m.full_result()?).ok()
+	boxes.retain(|b| !counts.contains(&b.name));
+	let vars: HashMap<String, _> = problem
+		.variables()
+		.into_iter()
+		.map(|v| (name_key(&v.name), v.value.clone()))
+		.collect();
+	let agrees = |b: &Definer| {
+		let Some(value) = vars.get(&b.name) else { return false };
+		let given = b.math.expr().and_then(function_body).cloned().or_else(|| {
+			b.math.expr().and_then(defines)?.1?;
+			nspire_math::parse(&b.math.full_result()?).ok()
 		});
-		given.is_none() || given == nspire_math::parse(&v.value).ok()
+		given.is_none() || given == nspire_math::parse(value).ok()
 	};
 	if boxes.iter().all(agrees) {
 		return Vec::new();
 	}
-	boxes.into_iter().map(|(_, m)| m).collect()
+	let boxes = in_order(&problem.dependencies(), boxes);
+	boxes.into_iter().map(|b| b.math).collect()
 }
 
 /// The math boxes of a problem's Notes pages that define a variable from one of `changed` (`b:=a+1` after `a`
-/// changed), in page order. Only active boxes that were evaluated count. One that its own variable leads back to
-/// (`n:=n+a`) would never settle: it runs once, and not again while it is in `ran`.
+/// changed) or from another such box, each after those it reads. Those in `ran` have run for this change. One that
+/// gives a changed variable its value, itself or through other boxes and columns, would never settle and stays out.
 pub fn followers(problem: &ProblemRef<'_>, changed: &[String], ran: &[MathBox]) -> Vec<(PaneId, MathBox)> {
-	let (mut boxes, mut columns) = (Vec::new(), Vec::new());
-	for page in problem.pages() {
-		for pane in page.panes() {
-			match pane.app() {
-				Ok(App::Notes(n)) => {
-					boxes.extend(n.boxes().enumerate().filter_map(|(index, m)| {
-						let name = m.expr().filter(|_| m.active() && m.evaluated()).and_then(defines)?.0;
-						let me = Dependent::MathBox { pane: pane.id(), index };
-						Some((me, name, pane.id(), m.clone()))
-					}));
-				}
-				Ok(App::Lists(s)) => columns.extend(s.columns.into_iter().enumerate().filter_map(|(column, c)| {
-					let me = Dependent::Column {
-						pane: pane.id(),
-						column,
-					};
-					Some((me, c.formula.and(c.name)?.to_lowercase()))
-				})),
-				_ => {}
-			}
-		}
-	}
+	let boxes = definers(problem);
 	if boxes.is_empty() {
 		return Vec::new();
 	}
 	let graph = problem.dependencies();
-	let affected = |names: &BTreeSet<String>| graph.affected(&names.iter().map(String::as_str).collect::<Vec<_>>());
-	let hit = affected(&changed.iter().cloned().collect());
-	let settles = |me: &Dependent, name: &str| {
-		let mut names = BTreeSet::from([name.to_owned()]);
-		loop {
-			let next = affected(&names);
-			if next.contains(me) {
-				return false;
-			}
-			let known = names.len();
-			names.extend(boxes.iter().filter(|b| next.contains(&b.0)).map(|b| b.1.clone()));
-			names.extend(columns.iter().filter(|c| next.contains(&c.0)).map(|c| c.1.clone()));
-			if names.len() == known {
-				return true;
+	let mut gives: HashMap<Dependent, String> = boxes.iter().map(|b| (b.me.clone(), b.name.clone())).collect();
+	for pane in problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>()) {
+		let (id, Ok(App::Lists(s))) = (pane.id(), pane.app()) else {
+			continue;
+		};
+		gives.extend(s.columns.into_iter().enumerate().filter_map(|(column, c)| {
+			let me = Dependent::Column { pane: id, column };
+			Some((me, name_key(&c.formula.and(c.name)?)))
+		}));
+	}
+	// What each variable is computed from.
+	let mut from: HashMap<&str, Vec<&str>> = HashMap::new();
+	for name in gives.values().map(String::as_str).collect::<BTreeSet<_>>() {
+		for given in graph.affected(&[name]).iter().filter_map(|d| gives.get(d)) {
+			from.entry(given).or_default().push(name);
+		}
+	}
+	let changed: Vec<String> = changed.iter().map(|n| name_key(n)).collect();
+	let mut causes: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
+	let mut queue: Vec<&str> = causes.iter().copied().collect();
+	while let Some(name) = queue.pop() {
+		for &n in from.get(name).into_iter().flatten() {
+			if causes.insert(n) {
+				queue.push(n);
 			}
 		}
-	};
-	let run: Vec<bool> = boxes
-		.iter()
-		.map(|(me, name, _, m)| hit.contains(me) && (!ran.contains(m) || settles(me, name)))
-		.collect();
-	boxes
+	}
+	let mut open: HashMap<Dependent, Definer> = boxes
 		.into_iter()
-		.zip(run)
-		.filter(|(_, run)| *run)
-		.map(|((_, _, pane, m), _)| (pane, m))
-		.collect()
+		.filter(|b| !causes.contains(b.name.as_str()) && !ran.contains(&b.math))
+		.map(|b| (b.me.clone(), b))
+		.collect();
+	let mut run: Vec<Definer> = Vec::new();
+	let mut hit = graph.affected(&changed.iter().map(String::as_str).collect::<Vec<_>>());
+	let (mut at, mut asked) = (0, BTreeSet::new());
+	loop {
+		run.extend(hit.iter().filter_map(|d| open.remove(d)));
+		let Some(b) = run.get(at) else { break };
+		hit = if asked.insert(b.name.clone()) {
+			graph.affected(&[&b.name])
+		} else {
+			Vec::new()
+		};
+		at += 1;
+	}
+	let run = in_order(&graph, run);
+	run.into_iter().map(|b| (b.pane, b.math)).collect()
 }
 
 /// The Notes Actions menu in TI's order (ui-reference 12.13).
@@ -399,7 +462,7 @@ pub fn box_settings(mut doc: DisplaySettings, digits: Option<&str>, angle: Optio
 /// variable's name: TI leaves only the name in them (ui-reference 12.13.2). `own` are the boxes whose run made the
 /// change.
 pub fn overtaken(problem: &ProblemRef<'_>, changed: &[String], own: &[MathBox]) -> Vec<(PaneId, MathBox, String)> {
-	let changed: BTreeSet<String> = changed.iter().map(|n| n.to_lowercase()).collect();
+	let changed: BTreeSet<String> = changed.iter().map(|n| name_key(n)).collect();
 	let mut found = Vec::new();
 	for pane in problem.pages().flat_map(|p| p.panes().collect::<Vec<_>>()) {
 		let Ok(App::Notes(n)) = pane.app() else { continue };
@@ -419,7 +482,7 @@ pub fn overtaken(problem: &ProblemRef<'_>, changed: &[String], own: &[MathBox]) 
 				_ => return None,
 			};
 			match &**target {
-				MathNode::Symbol(s) if changed.contains(&s.to_lowercase()) && !own.contains(m) => {
+				MathNode::Symbol(s) if changed.contains(&name_key(s)) && !own.contains(m) => {
 					Some((pane.id(), m.clone(), s.clone()))
 				}
 				_ => None,
@@ -647,13 +710,12 @@ mod tests {
 			let boxes = followers(&d.problem(0).unwrap(), &names, ran);
 			boxes.into_iter().map(|(_, m)| m.text().to_owned()).collect()
 		};
-		assert_eq!(follow(&["A"], &[]), ["b:=a+1", "c:=b+f(1)", "a:=a+1", "v:=u+a"]);
+		assert_eq!(follow(&["A"], &[]), ["b:=a+1", "c:=b+f(1)", "v:=u+a", "u:=v+1"]);
 		assert_eq!(follow(&["b"], &[]), ["c:=b+f(1)"]);
 		assert_eq!(follow(&["l"], &[]), ["s:=sum(l)"]);
-		// Boxes that lead back to themselves run once.
-		let ran: Vec<MathBox> = texts.iter().map(|t| math(t)).collect();
-		assert_eq!(follow(&["A"], &ran), ["b:=a+1", "c:=b+f(1)"]);
-		assert!(follow(&["m"], &ran).is_empty() && follow(&["u"], &ran).is_empty());
+		// Boxes run once for a change, and not when they lead back to it.
+		assert_eq!(follow(&["A"], &[math("b:=a+1")]), ["v:=u+a", "c:=b+f(1)", "u:=v+1"]);
+		assert!(follow(&["m"], &[]).is_empty() && follow(&["u"], &[]).is_empty());
 
 		// The document has no b yet: its boxes run as it opens, without those that count on themselves.
 		let opens = |d: &Document| -> Vec<String> {

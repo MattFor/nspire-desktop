@@ -15,7 +15,7 @@ use nspire_doc::{AppClip, Change, Document, Edit, Layout, PageClip, PageId, Page
 
 use super::window::{WeakWindow, Window};
 use super::{calc, datastats, dialogs, geometry, graphs, lists, notes, preview, program, python, slider};
-use crate::cas::CasWorker;
+use crate::cas::{CasWorker, InUse};
 use crate::model::doc::{self as model, Steps};
 use crate::model::{errors, files};
 
@@ -183,7 +183,7 @@ pub struct TabInner {
 	drawing: Cell<bool>,
 	frames: RefCell<Vec<gtk::Frame>>,
 	views: RefCell<Vec<View>>,
-	cas: RefCell<HashMap<usize, CasWorker>>,
+	cas: RefCell<HashMap<usize, InUse>>,
 	/// The Calculator entries that run.
 	pub(super) runs: RefCell<Vec<calc::Run>>,
 	/// Set once a variable changed: math box results stored before may be out of date.
@@ -198,6 +198,15 @@ pub struct TabInner {
 	pub(super) cases: RefCell<HashMap<usize, std::collections::BTreeSet<usize>>>,
 	/// The document's Python session, transcript and Shell state.
 	pub python: python::PythonState,
+}
+
+impl Drop for TabInner {
+	fn drop(&mut self) {
+		// Nothing runs on for a closed document.
+		for c in self.cas.get_mut().values() {
+			c.0.interrupt();
+		}
+	}
 }
 
 impl std::ops::Deref for DocTab {
@@ -1064,7 +1073,7 @@ impl DocTab {
 	/// have drawn.
 	pub fn settled(&self) -> bool {
 		let cas = self.cas.borrow();
-		cas.get(&self.page.get().problem).is_none_or(CasWorker::idle)
+		cas.get(&self.page.get().problem).is_none_or(|c| c.0.idle())
 			&& self.views.borrow().iter().all(|v| match v {
 				View::Lua(l) => l.drawn(),
 				View::Graphs(g) => !g.is_sampling(),
@@ -1774,8 +1783,8 @@ impl DocTab {
 
 	/// The CAS engine of `problem`, started with its variables (again after a fault ended it).
 	pub fn cas(&self, problem: usize) -> CasWorker {
-		if let Some(c) = self.cas.borrow().get(&problem).filter(|c| c.alive()) {
-			return c.clone();
+		if let Some(c) = self.cas.borrow().get(&problem).filter(|c| c.0.alive()) {
+			return c.0.clone();
 		}
 		let defs: Vec<_> = self
 			.doc
@@ -1788,7 +1797,7 @@ impl DocTab {
 			.filter_map(|v| model::definition_of(v).map(|d| (nspire_math::name_key(&v.name), d)))
 			.collect();
 		let c = CasWorker::spawn(defs);
-		self.cas.borrow_mut().insert(problem, c.clone());
+		self.cas.borrow_mut().insert(problem, InUse(c.clone()));
 		c
 	}
 
@@ -1810,8 +1819,28 @@ impl DocTab {
 		runs.iter().for_each(calc::Run::stop);
 		engines
 			.values()
+			.map(|e| &e.0)
 			.chain(runs.iter().map(calc::Run::engine))
 			.for_each(CasWorker::end);
+	}
+
+	/// The next evaluation in `problem` starts from the document's variables.
+	pub fn reset_cas(&self, problem: usize) {
+		self.cas.borrow_mut().remove(&problem);
+	}
+
+	/// After what ran on `cas` was stored: an engine that took its place meanwhile starts again from the document.
+	pub fn follow_cas(&self, problem: usize, cas: &CasWorker) {
+		if self.cas.borrow().get(&problem).is_some_and(|c| !c.0.is(cas)) {
+			self.reset_cas(problem);
+		}
+	}
+
+	/// TI's Break for what runs on the engine of `problem`, if there is one.
+	pub fn break_cas(&self, problem: usize) {
+		if let Some(c) = self.cas.borrow().get(&problem) {
+			c.0.interrupt();
+		}
 	}
 
 	/// The views of the current page that show Notes math boxes re-evaluate them, Graphs redraw (variables

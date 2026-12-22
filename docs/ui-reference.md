@@ -2244,6 +2244,9 @@ Student Software 6.3.0.119, Handheld page size, 2026-12-21.
   `DelVar` changes `a`. `:a:=5` becomes `:a` and `7→c` becomes `c`; the document stores the new text. A box that sets
   the variable to the value it has already changes no other box. `Define f(x)=…` stays. Boxes that read the variable
   show their new results at once. A box that counts on itself (`n:=n+a`) runs once when `a` changes.
+- **A function without end in a box** (`While true`), in Nspire Desktop, not observed in TI: F12 stops it, and so does
+  Esc after Enter in the box, which then shows the error `Break`. A box that runs because its page is drawn, a document
+  opens or a variable changes stops after 10 seconds.
 - **Opening a document** runs the evaluated boxes again, without a change to save. The box wins over the stored variable:
   with `a:=5` in a box and 10 stored for `a`, a box `a+1` shows 6. A box `a+1` stored with an old result shows the
   result of now.

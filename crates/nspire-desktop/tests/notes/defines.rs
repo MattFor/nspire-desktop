@@ -3,6 +3,8 @@
 use super::*;
 use nspire_desktop::ui::notes::NotesView;
 use nspire_doc::apps::App;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// The document at `path` with the warnings `codes` in its first math box's result.
 fn with_warning(path: &Path, codes: &str) -> Result<(), String> {
@@ -332,6 +334,159 @@ pub(super) fn editor_notes_box_keys(c: &Ctx) -> Result<(), String> {
 	m.grab_focus();
 	keys("Down d")?;
 	line("Down leaves it", 2, 'd')?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// `doc` with a new first page of evaluated math boxes, written to the documents folder.
+fn with_boxes(c: &Ctx, name: &str, mut doc: nspire_doc::Document, texts: &[String]) -> Result<PathBuf, String> {
+	use nspire_doc::Edit;
+	use nspire_doc::apps::{MathBox, NotesEdit, Paragraph};
+	let at = PageId { problem: 0, page: 0 };
+	let app = Some(NewApp::Notes);
+	doc.apply(Edit::AddPage { at, app }).map_err(|e| e.to_string())?;
+	let one = nspire_math::MathNode::int(1);
+	for (index, text) in texts.iter().enumerate() {
+		let math = MathBox::from_text(text).with_result(&one, &one, false);
+		let paragraph = Paragraph::new(vec![Inline::Math(math)]);
+		let edit = NotesEdit::InsertParagraph { index, paragraph };
+		let pane = PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		};
+		doc.apply(Edit::Notes { pane, edit }).map_err(|e| e.to_string())?;
+	}
+	let path = c.docs.join(name);
+	std::fs::write(&path, doc.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	Ok(path)
+}
+
+/// A document from elsewhere with boxes that call a function without end: opened and drawn, it leaves the engine to the
+/// Calculator after Break. F12 and Esc stop the box after Enter, and nothing runs on once the document is closed.
+pub(super) fn editor_notes_endless_box(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	if !giac("editor_notes_endless_box") {
+		return Ok(());
+	}
+	let engines = || {
+		let tasks = std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten();
+		tasks
+			.filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|n| n.trim() == "nspire-cas"))
+			.count()
+	};
+	let open = w.document_titles().len();
+	let before = engines();
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	calc_type(c, "Define w()=Func:While true:EndWhile:Return 1:EndFunc", false)?;
+	let doc = nspire_doc::Document::open(&t.bytes()?).map_err(|e| e.to_string())?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)?;
+	let boxes = ["w()".to_owned(), "x:=w()".to_owned()];
+	let path = with_boxes(c, "Endless.tns", doc, &boxes)?;
+	w.open_computer_document(path);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	focus_main(c)?;
+	v.view.grab_focus();
+	c.h.pump(500);
+	c.h.xdotool(&["key", "F12"])?;
+	let start = std::time::Instant::now();
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("Calculator page", || t.calc_view().is_some())?;
+	let (_, two) = calc_type(c, "1+1", false)?;
+	check(two == "2" && start.elapsed().as_secs() < 8, || {
+		format!("{two} after {:?}", start.elapsed())
+	})?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	c.wait("Notes page again", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	let m = v.math_boxes().into_iter().next().ok_or("no box")?;
+	let says = |text: &str| texts(v.root.upcast_ref()).iter().any(|t| t == text);
+	for key in ["F12", "Escape"] {
+		m.set_text("w()+1");
+		m.grab_focus();
+		focus_main(c)?;
+		c.h.xdotool(&["key", "Return"])?;
+		c.h.pump(500);
+		check(!says("Error: Break"), || "stopped by itself".into())?;
+		c.h.xdotool(&["key", key])?;
+		c.wait("the box says Break", || says("Error: Break"))
+			.map_err(|e| format!("{key}: {e}"))?;
+		m.set_text("1+1");
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("the engine answers again", || {
+			v.results().first().is_some_and(|r| r == "2")
+		})?;
+	}
+	c.h.shot("notes-endless.png")?;
+	m.set_text("w()+1");
+	c.h.xdotool(&["key", "Return"])?;
+	c.h.pump(300);
+	drop((m, v, t));
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed again", || w.document_titles().len() == open)?;
+	c.wait("no engine left", || engines() <= before)
+		.map_err(|e| format!("{e}: {} engines, {before} before", engines()))
+}
+
+/// One variable that hundreds of math boxes follow, half of them one after the other: they run once for the change, and
+/// the window goes on meanwhile.
+pub(super) fn editor_notes_many_followers(c: &Ctx) -> Result<(), String> {
+	const HALF: usize = 100;
+	let w = &c.w;
+	if !giac("editor_notes_many_followers") {
+		return Ok(());
+	}
+	let open = w.document_titles().len();
+	// The chain stands with its end first.
+	let chain = (2..=HALF).rev().map(|i| format!("c{i}:=c{}+1", i - 1));
+	let boxes: Vec<String> = chain
+		.chain(["c1:=a+1".to_owned()])
+		.chain((1..=HALF).map(|i| format!("b{i}:=a+{i}")))
+		.collect();
+	let doc = nspire_doc::Document::new(NewApp::Calculator);
+	w.open_computer_document(with_boxes(c, "Many.tns", doc, &boxes)?);
+	c.wait("opened", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	let ends = |values: [&str; 4]| {
+		let names = ["c100", "c1", "b100", "b1"];
+		names
+			.iter()
+			.zip(values)
+			.all(|(n, v)| value_of(&t, n).as_deref() == Some(v))
+	};
+	let have = || ["c100", "c1", "b100", "b1"].map(|n| value_of(&t, n));
+	c.wait("the boxes run as it opens", || ends(["a+100", "a+1", "a+100", "a+1"]))
+		.map_err(|e| format!("{e}: {:?}", have()))?;
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("Calculator", || t.calc_view().is_some())?;
+	let last = Rc::new(Cell::new((CpuInstant::now(), Duration::ZERO)));
+	let l = last.clone();
+	let ticks = glib::timeout_add_local(Duration::from_millis(5), move || {
+		let (at, longest) = l.get();
+		l.set((CpuInstant::now(), longest.max(at.elapsed())));
+		glib::ControlFlow::Continue
+	});
+	let start = std::time::Instant::now();
+	calc_type(c, "a:=5", false)?;
+	let done = c.wait("the boxes follow", || ends(["105", "6", "105", "6"]));
+	let (took, (_, longest)) = (start.elapsed(), last.get());
+	ticks.remove();
+	eprintln!("many followers: {took:?}, longest stop {longest:?}");
+	done.map_err(|e| format!("{e}: {:?}", have()))?;
+	check(longest.as_secs() < 3, || format!("the window stood for {longest:?}"))?;
+	t.undo();
+	check(ends(["a+100", "a+1", "a+100", "a+1"]), || {
+		format!("undone: {:?}", have())
+	})?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
