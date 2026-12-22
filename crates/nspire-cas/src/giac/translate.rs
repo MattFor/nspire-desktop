@@ -815,6 +815,11 @@ impl<'a> Translator<'a> {
 				format!("{lower}(mid({l},{first},{len}))")
 			}
 			"sum" | "product" => format!("{lower}({all})"),
+			// Giac's when() runs the y=2 of a branch as an assignment.
+			"when" if args.iter().skip(1).any(crate::engine::states_equation) => {
+				let no = if n > 2 { arg(2)? } else { "ud__".into() };
+				format!("piecewise({},{},{no})", arg(0)?, arg(1)?)
+			}
 			"when" => match n {
 				// Not undef: Giac's own functions (ts__) fail on a when() that holds it. Back reads ud__ as undef.
 				2 => format!("when({},{},ud__)", arg(0)?, arg(1)?),

@@ -335,8 +335,9 @@ impl GiacCas {
 		own
 	}
 
-	/// `n` with the stored values in that the engine would change or leave out: it takes `x=−2 or x=2` for false, gives the
-	/// variable of a stored integral or of `seq` its value, and does not look at the value of the x in `x=y`.
+	/// `n` with the stored values and functions in that the engine would change or leave out: it takes `x=−2 or x=2`
+	/// for false, gives the variable of a stored integral or of `seq` its value, does not look at the value of the x
+	/// in `x=y`, and runs the body of `g(x):=y=x^2` as an assignment.
 	fn opened(&self, n: &MathNode) -> MathNode {
 		let mut n = n.clone();
 		// A document can hold definitions in a circle, or some that double each other's length.
@@ -347,17 +348,31 @@ impl GiacCas {
 			let mut opens = std::collections::HashMap::new();
 			let mut found = false;
 			let next = replaced_names(&n, &mut |c, left| {
-				let MathNode::Symbol(name) = c else { return None };
+				let (MathNode::Symbol(name) | MathNode::Call { name, .. }) = c else {
+					return None;
+				};
 				if room == 0 || own.contains(&name.to_lowercase()) {
 					return None;
 				}
-				let Some(Definition::Value(value)) = self.find(name) else {
-					return None;
+				let put = match (c, self.find(name)?) {
+					(MathNode::Symbol(_), Definition::Value(value)) => {
+						let opens = opens.entry(name_key(name)).or_insert_with(|| {
+							self.reaches(value, &counted)
+								|| logic_equation(value)
+								|| !integral_variables(value).is_empty()
+						});
+						(left || *opens).then(|| value.clone())?
+					}
+					(MathNode::Call { args, .. }, Definition::Function { params, body })
+						if params.len() == args.len() =>
+					{
+						if !*opens.entry(name_key(name)).or_insert_with(|| self.states(body)) {
+							return None;
+						}
+						with_free_arguments(&working_body(body), params, args)?
+					}
+					_ => return None,
 				};
-				let opens = opens.entry(name_key(name)).or_insert_with(|| {
-					self.reaches(value, &counted) || logic_equation(value) || !integral_variables(value).is_empty()
-				});
-				let put = (left || *opens).then(|| value.clone())?;
 				let mut nodes = 0;
 				visit(&put, &mut |_| nodes += 1);
 				if nodes > room {
@@ -426,6 +441,26 @@ impl GiacCas {
 				}
 				seen.push(name);
 			}
+		}
+		false
+	}
+
+	/// Whether the function body `n` has an equation as an answer, or calls a function that has one.
+	fn states(&self, n: &MathNode) -> bool {
+		let (mut seen, mut pending) = (Vec::new(), vec![n]);
+		while let Some(n) = pending.pop() {
+			if states_equation(n) {
+				return true;
+			}
+			visit(n, &mut |c| {
+				if let MathNode::Call { name, .. } = c
+					&& let Some(Definition::Function { body, .. }) = self.find(name)
+					&& !seen.contains(&name_key(name))
+				{
+					seen.push(name_key(name));
+					pending.push(body);
+				}
+			});
 		}
 		false
 	}
@@ -3231,6 +3266,8 @@ fn giac_definition(key: &str, def: &Definition, s: &DisplaySettings) -> Option<S
 			Some(format!("{}:=quote({})", mangle(key), t.expr(v).ok()?))
 		}
 		Definition::Value(v) => Some(format!("{}:={}", mangle(key), t.expr(v).ok()?)),
+		// GiacCas::opened puts its body in.
+		Definition::Function { body, .. } if states_equation(body) => None,
 		Definition::Function { params, body } => {
 			let params: Vec<String> = params.iter().map(|p| mangle(p)).collect();
 			// Not f(x):=…: once f was purged, Giac stores that as an entry of a table. Without the quote the body
@@ -3805,6 +3842,44 @@ fn counted_variables(n: &MathNode) -> Vec<String> {
 	names
 }
 
+/// The body of a function with its arguments in. A variable of Σ or ∫ in the body is not the same name in an
+/// argument; `None` when an argument that is not a name would become such a variable.
+fn with_free_arguments(body: &MathNode, params: &[String], args: &[MathNode]) -> Option<MathNode> {
+	fn put(n: &MathNode, pairs: &[(String, MathNode)]) -> MathNode {
+		match n {
+			MathNode::Symbol(v) => pairs
+				.iter()
+				.find(|(p, _)| *p == name_key(v))
+				.map_or_else(|| n.clone(), |(_, a)| a.clone()),
+			_ => map_children(n, |c| Ok(put(c, pairs))).unwrap_or_else(|_| n.clone()),
+		}
+	}
+	let mut bound = Vec::new();
+	visit(body, &mut |c| {
+		if let MathNode::Call { args, .. } = c
+			&& let Some(MathNode::Symbol(v)) = args.get(1)
+		{
+			bound.push(name_key(v));
+		}
+	});
+	let mut pairs: Vec<_> = params.iter().map(|p| name_key(p)).zip(args.iter().cloned()).collect();
+	if pairs
+		.iter()
+		.any(|(p, a)| bound.contains(p) && !matches!(a, MathNode::Symbol(_)))
+	{
+		return None;
+	}
+	let mut taken: Vec<String> = args.iter().chain([body]).flat_map(free_names).collect();
+	for v in bound {
+		if args.iter().any(|a| free_names(a).contains(&v)) && !pairs.iter().any(|(p, _)| *p == v) {
+			let fresh = (1..).map(|i| format!("{v}{i}")).find(|f| !taken.contains(f))?;
+			taken.push(fresh.clone());
+			pairs.push((v, MathNode::Symbol(fresh)));
+		}
+	}
+	Some(put(body, &pairs))
+}
+
 /// Whether `value` has the name `v`.
 fn itself(v: &str, value: &MathNode) -> bool {
 	free_names(value).contains(&v.to_lowercase())
@@ -3828,6 +3903,31 @@ fn integral_variables(n: &MathNode) -> Vec<String> {
 	found.sort_unstable();
 	found.dedup();
 	found
+}
+
+/// Whether the answer of `n` is an equation. Giac runs one that stands alone in a function body as an assignment.
+pub(crate) fn states_equation(n: &MathNode) -> bool {
+	match n {
+		MathNode::Binary { op: BinaryOp::Eq, .. } => true,
+		MathNode::Binary {
+			op: BinaryOp::And | BinaryOp::Or | BinaryOp::Xor,
+			lhs,
+			rhs,
+		} => states_equation(lhs) || states_equation(rhs),
+		MathNode::Binary {
+			op: BinaryOp::With,
+			lhs,
+			..
+		} => states_equation(lhs),
+		MathNode::Prefix { arg, .. } => states_equation(arg),
+		MathNode::List(items) => items.iter().any(states_equation),
+		// Not the conditions: when(n=0,1,…) is no equation.
+		MathNode::Call { name, args } if name.eq_ignore_ascii_case("when") => args.iter().skip(1).any(states_equation),
+		MathNode::Call { name, args } if name.eq_ignore_ascii_case("piecewise") => {
+			args.iter().step_by(2).any(states_equation)
+		}
+		_ => false,
+	}
 }
 
 /// `n` with another node for each name and each call that `other` knows, except where a command needs the name.

@@ -1554,6 +1554,42 @@ fn conditions_one_after_the_other() {
 }
 
 #[test]
+fn a_function_may_have_an_equation_as_its_body() {
+	// TI 6.3's answers, in this order in one problem; the engine never gives y a value.
+	session(
+		&DisplaySettings::default(),
+		&[
+			("g(x):=y=x^2", "Done"),
+			("g(3)", "y=9"),
+			("2*y*t", "2*t*y"),
+			("solve(g(3),y)", "y=9"),
+			("right(g(3))", "9"),
+			("e(x):=x=y", "Done"),
+			("e(5)", "5=y"),
+			("q(x,y):=x=y", "Done"),
+			("q(y,5)", "y=5"),
+			("h(x):=when(x>0,y=x,y=-x)", "Done"),
+			("h(2)", "y=2"),
+			("2*y*t", "2*t*y"),
+			("j(x):=left(g(x))+x", "Done"),
+			("j(3)", "y+3"),
+			("fac(n):=when(n=0,1,n*fac(n-1))", "Done"),
+			("fac(40)", "815915283247897734345611269596115894272000000000"),
+			("y:=9", "9"),
+			("g(3)", "true"),
+			("g(4)", "false"),
+			("DelVar y", "Done"),
+			("w(x):=y=Σ(k*x,k,1,3)", "Done"),
+			("w(k)", "y=6*k"),
+			("u(x):=x=1 or x=2", "Done"),
+			("u(w)", "w=1 or w=2"),
+			("when(x>0,y=2,y=3)|x=1", "y=2"),
+			("y+1", "y+1"),
+		],
+	);
+}
+
+#[test]
 fn stored_equations_that_double_each_other_end_quickly() {
 	if !giac() {
 		return;
