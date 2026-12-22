@@ -977,6 +977,22 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 		})
 	};
 	c.wait("thick and dotted", || pen() == Some((2, 1)))?;
+	// A point has a style in place of a line.
+	click(c, &v, 40.0, 46.0)?;
+	let (dlg, body) = c.h.dialog("Attributes", 10)?;
+	check(body.contains("Point style:") && !body.contains("Line weight:"), || {
+		body.clone()
+	})?;
+	crate::find_named(dlg.upcast_ref(), "point-style")
+		.and_then(|w| w.downcast::<gtk::DropDown>().ok())
+		.ok_or("no point-style")?
+		.set_selected(10);
+	crate::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	c.wait("a large ring", || {
+		figure(&t.doc.borrow()).is_ok_and(|g| g.objects.iter().any(|o| o.class == "point" && o.dot == 10))
+	})?;
 	// Reflection of the ray in the segment: the image is a ray.
 	w.activate_with("geometry-menu", "reflection");
 	click(c, &v, 41.0, 54.0)?;

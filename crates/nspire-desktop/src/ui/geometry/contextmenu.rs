@@ -10,7 +10,7 @@ fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 	let class = o.class.as_str();
 	match command {
 		"label" => class == "point",
-		"attributes" => Takes::Lined.fits(class),
+		"attributes" => class == "point" || Takes::Lined.fits(class),
 		"redefine" => nspire_doc::apps::POINTS.contains(&o.constructor.as_str()),
 		"coordinates" => (page.graphing || page.analytic) && class != "segment" && Takes::Equation.fits(class),
 		// Two points have a length between them, one has none.

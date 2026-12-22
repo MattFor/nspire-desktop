@@ -8,6 +8,7 @@
 //! dy/dx, integrals and bounded areas. Parametric and polar graphs are drawn and entered too.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -16,9 +17,9 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, CURVE_RANGE, Conditions, ConicPart, GRID_COLOUR, Graphs, GraphsEdit, Interest, MAX_EQUATIONS, Measure,
-	MeasureKind, PALETTE, PointOfInterest, Scale, TraceStep, Window, coordinate_text, curve_names, function_table,
-	graph_settings, palette_colour, point_text, shown_colour,
+	App, CURVE_RANGE, Conditions, ConicPart, GRID_COLOUR, Graphs, GraphsEdit, Interest, Look, MAX_EQUATIONS,
+	MAX_POINTS, Measure, MeasureKind, PALETTE, PointOfInterest, Scale, TraceStep, Window, coordinate_text, curve_names,
+	function_label, function_table, graph_label, graph_settings, palette_colour, point_text, shown_colour,
 };
 use nspire_doc::{Edit, Layout, PaneId};
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, Slot, UserFunction, Value};
@@ -35,6 +36,7 @@ use crate::model::func::TooSlow;
 
 mod conic;
 mod diffeq;
+mod dots;
 mod follow;
 mod image;
 mod label;
@@ -44,6 +46,7 @@ mod sampling;
 mod sequence;
 mod template;
 use diffeq::DiffEqs;
+pub(crate) use dots::dot;
 pub use pathplot::PathKind;
 use sampling::{Formula, Kept, Pieces, Points, Shape};
 use sequence::Sequence;
@@ -169,6 +172,8 @@ struct Scatter {
 	points: Vec<(f64, f64)>,
 	/// The shown label `(xs,ys)` and the dot (from 0) it hangs at.
 	label: Option<(usize, gtk::Label)>,
+	/// The graph object's id.
+	id: u32,
 }
 
 /// A relation in x and y as drawn: the zero line of `lhs − rhs`, and for an inequality the region where it holds.
@@ -383,24 +388,22 @@ pub(crate) fn draw_cross(cr: &gtk::cairo::Context, fg: &gdk::RGBA, (x, y): (f64,
 	let _ = cr.stroke();
 }
 
+/// The multiple of `step` that is a `pixel` long at least: closer dots lie on each other and cost a value each.
+fn apart(step: f64, pixel: f64) -> f64 {
+	step * (pixel / step).ceil().max(1.0)
+}
+
 /// A graph's line (Actions ▸ Attributes): thin, medium or thick; continuous, dotted or dashed. `hover` doubles it.
 // ponytail: widths and dash lengths are matched to TI's screenshots by eye (round 4, d12, d13).
 pub(crate) fn pen(cr: &gtk::cairo::Context, weight: u8, style: u8, hover: bool) {
-	let w = HANDHELD * f64::from(1 + weight.min(2)) * if hover { 2.0 } else { 1.0 };
+	// TI's lines are 1, 3 and 5 pixels wide; its dots are squares, two apart, and its dashes three long.
+	let w = HANDHELD * f64::from(1 + 2 * weight.min(2)) * if hover { 2.0 } else { 1.0 };
 	cr.set_line_width(w);
+	cr.set_line_cap(gtk::cairo::LineCap::Butt);
 	match style {
-		1 => {
-			cr.set_line_cap(gtk::cairo::LineCap::Round);
-			cr.set_dash(&[0.0, 3.0 * w], 0.0);
-		}
-		2 => {
-			cr.set_line_cap(gtk::cairo::LineCap::Butt);
-			cr.set_dash(&[5.0 * w, 3.0 * w], 0.0);
-		}
-		_ => {
-			cr.set_line_cap(gtk::cairo::LineCap::Butt);
-			cr.set_dash(&[], 0.0);
-		}
+		1 => cr.set_dash(&[w, 2.0 * w], 0.0),
+		2 => cr.set_dash(&[3.0 * w, 2.0 * w], 0.0),
+		_ => cr.set_dash(&[], 0.0),
 	}
 }
 
@@ -480,6 +483,8 @@ pub struct Inner {
 	slow: Cell<bool>,
 	/// Where each graph's label is, and the one a drag moves with its place before.
 	label_spots: RefCell<Vec<label::Spot>>,
+	/// The graphs, by id, that Attributes gave another look than the usual one.
+	looks: RefCell<HashMap<u32, Look>>,
 	label_drag: RefCell<Option<(label::Spot, (f64, f64))>>,
 	under: RefCell<Option<String>>,
 	/// Automatically find points of interest: Trace names a zero or an extremum it passes.
@@ -970,6 +975,7 @@ impl GraphsView {
 			sampling: RefCell::default(),
 			slow: Cell::new(false),
 			label_spots: RefCell::default(),
+			looks: RefCell::default(),
 			label_drag: RefCell::default(),
 			under: RefCell::new(None),
 			find_points: Cell::new(true),
@@ -1184,6 +1190,15 @@ impl GraphsView {
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
 		self.grid_colour.set(graphs.grid_colour);
 		self.scales.replace(*graphs.scales.clone());
+		self.looks.replace(graphs.looks.iter().copied().collect());
+		// The values of the problem's variables, for the labels that show them.
+		let vars = if graphs.looks.iter().any(|l| l.1.values) {
+			let doc = tab.doc.borrow();
+			let problem = doc.problems().nth(self.pane.problem);
+			problem.map(|p| p.variables()).unwrap_or_default()
+		} else {
+			Vec::new()
+		};
 		let dark = is_dark(&self.area.color());
 		self.dark.set(dark);
 		let settings = graph_settings(&tab.doc.borrow());
@@ -1212,10 +1227,11 @@ impl GraphsView {
 				let body = nspire_math::parse(&f.expr).ok()?;
 				let colour = colour_of(f.colour, dark);
 				let (compiled, drawn, label) = kept(&f.name, &body);
-				let label = label.filter(|l| l.0 == colour).map_or_else(
+				let text = function_label(&f.name, &body, self.look(f.id.unwrap_or(0)), &vars);
+				let shown = nspire_math::parse(&text).ok();
+				let label = label.filter(|l| l.0 == colour && l.1.node() == shown).map_or_else(
 					|| {
-						let text = format!("{}(x)={}", f.name, nspire_math::to_linear(&body));
-						let label = MathView::new(nspire_math::parse(&text).ok().as_ref());
+						let label = MathView::new(shown.as_ref());
 						let rgb = shown_colour(f.colour);
 						if rgb != 0 {
 							label.add_css_class(&format!("graph-{rgb:06x}"));
@@ -1260,17 +1276,7 @@ impl GraphsView {
 					.map(|e| nspire_math::parse(e).ok())
 					.collect::<Option<_>>()?;
 				// TI's label: `r1(θ)=…`, or `x1(t)=…` over `y1(t)=…` in a system template.
-				let rows: Vec<String> = c
-					.names
-					.iter()
-					.zip(&bodies)
-					.map(|(n, b)| format!("{n}({})={}", c.var, nspire_math::to_linear(b)))
-					.collect();
-				let text = if rows.len() == 1 {
-					rows[0].clone()
-				} else {
-					format!("system({})", rows.join(","))
-				};
+				let text = graph_label(&c.names, &c.var, &bodies, self.look(c.id.unwrap_or(0)), &vars);
 				let label = MathView::new(nspire_math::parse(&text).ok().as_ref());
 				let rgb = shown_colour(c.colour);
 				if rgb != 0 {
@@ -1332,6 +1338,7 @@ impl GraphsView {
 				y: s.y.clone(),
 				colour: colour_of(s.colour, dark),
 				visible: s.visible,
+				id: s.id.unwrap_or(0),
 				points: list(&s.x)
 					.zip(list(&s.y))
 					.map(|(x, y)| crate::model::datastats::pairs(x, y))
@@ -1371,7 +1378,7 @@ impl GraphsView {
 			self.marks.put(&r.label, 0.0, 0.0);
 		}
 		*self.relations.borrow_mut() = relations;
-		self.reload_sequences(&graphs, dark);
+		self.reload_sequences(&graphs, dark, &vars);
 		self.reload_conics(&graphs);
 		if !self.part {
 			self.pictures.load(&graphs.images, &tab, &self.area);
@@ -1903,6 +1910,14 @@ impl GraphsView {
 			};
 			pen(cr, c.weight, c.style, thick(i));
 			set(&colour(c.colour.as_ref(), c.visible));
+			if let Some((f, step)) = c.compiled.as_ref().zip(self.discrete(c.id)) {
+				let step = apart(step, (w.xmax - w.xmin) / vp.width);
+				let count = ((w.xmax - w.xmin) / step).min(f64::from(MAX_POINTS)) as u32;
+				for x in (0..=count).map(|k| w.xmin + f64::from(k) * step) {
+					self.square_at(cr, &vp, (x, f.eval(x)), thick(i));
+				}
+				continue;
+			}
 			for seg in pieces.iter() {
 				for (i, &(x, y)) in seg.iter().enumerate() {
 					let (px, py) = vp.to_px(x, y);
@@ -1928,6 +1943,18 @@ impl GraphsView {
 				c.names.first().is_some_and(|n| self.is_picked(n)),
 			);
 			set(&colour(c.colour.as_ref(), c.visible));
+			if self.discrete(c.id).is_some() {
+				let [t0, t1, step] = c.range;
+				let count = ((t1 - t0) / step).abs().min(f64::from(MAX_POINTS)) as u32;
+				let points: Vec<_> = (0..=count).filter_map(|k| c.at(t0 + f64::from(k) * step)).collect();
+				if self.look(c.id).points == 2 {
+					dots::connect(cr, points.iter().map(|&(x, y)| vp.to_px(x, y)));
+				}
+				for &p in &points {
+					self.square_at(cr, &vp, p, false);
+				}
+				continue;
+			}
 			let mut pen = false;
 			for &p in c.points().iter() {
 				let Some((x, y)) = p else {
@@ -1981,26 +2008,35 @@ impl GraphsView {
 		self.draw_conics(cr, &vp);
 		self.draw_path(cr, &vp);
 		// Scatter plots and sequences: a dot per pair in the plot's colour, the size of Analyze Graph's points.
-		let dots = |c: Option<&gdk::RGBA>, visible: bool, points: &[(f64, f64)], r: f64| {
-			set(&colour(c, visible));
-			for &(x, y) in points {
-				let (px, py) = vp.to_px(x, y);
-				if px.abs() <= limit && py.abs() <= limit {
-					cr.new_sub_path();
-					cr.arc(px, py, r * HANDHELD, 0.0, std::f64::consts::TAU);
-				}
-			}
-			let _ = cr.fill();
+		let near = |&(x, y): &(f64, f64)| {
+			let (px, py) = vp.to_px(x, y);
+			(px.abs() <= limit && py.abs() <= limit).then_some((px, py))
 		};
-		let size = |name: &str| if self.is_picked(name) { 3.0 } else { 2.0 };
+		let dots = |c: Option<&gdk::RGBA>, visible: bool, points: &[(f64, f64)], look: Look, picked: bool| {
+			set(&colour(c, visible));
+			for at in points.iter().filter_map(near) {
+				dots::dot(cr, look.dot, at, if picked { 1.5 } else { 1.0 } * HANDHELD);
+			}
+		};
+		let lines = |c: Option<&gdk::RGBA>, visible: bool, points: &[(f64, f64)], look: Look| {
+			if look.points > 0 {
+				set(&colour(c, visible));
+				pen(cr, look.line.0, look.line.1, false);
+				dots::connect(cr, points.iter().filter_map(near));
+			}
+		};
 		for s in self.scatters.borrow().iter().filter(|s| s.visible || hide_show) {
-			dots(s.colour.as_ref(), s.visible, &s.points, size(&s.name));
+			let look = self.look(s.id);
+			lines(s.colour.as_ref(), s.visible, &s.points, look);
+			dots(s.colour.as_ref(), s.visible, &s.points, look, self.is_picked(&s.name));
 		}
 		for s in self.sequences.borrow().iter().filter(|s| s.visible || hide_show) {
-			dots(s.colour.as_ref(), s.visible, &s.terms, size(&s.name));
+			let (look, picked) = (self.look(s.id), self.is_picked(&s.name));
+			lines(s.colour.as_ref(), s.visible, &s.terms, look);
+			dots(s.colour.as_ref(), s.visible, &s.terms, look, picked);
 			// The initial terms, where TI has its green points.
 			let first = s.initial.len().min(s.terms.len());
-			dots(Some(&FIRST_TERM), s.visible, &s.terms[..first], size(&s.name));
+			dots(Some(&FIRST_TERM), s.visible, &s.terms[..first], look, picked);
 		}
 		pen(cr, 0, 0, false);
 		// The trace point: a circle crossed by an X, in the curve's colour; Trace All has one per function and a
@@ -2075,6 +2111,26 @@ impl GraphsView {
 		}
 		if let (true, Some(at)) = (self.by_key.get(), self.pointer.get()) {
 			draw_cross(cr, &fg, at);
+		}
+	}
+
+	/// What Attributes made of the graph `id`.
+	fn look(&self, id: u32) -> Look {
+		self.looks.borrow().get(&id).copied().unwrap_or_default()
+	}
+
+	/// The step of the graph `id` when it is discrete.
+	fn discrete(&self, id: u32) -> Option<f64> {
+		Some(self.look(id))
+			.filter(|l| l.points > 0 && l.step > 0.0)
+			.map(|l| l.step)
+	}
+
+	/// The dot of a discrete graph at `(x, y)`, when that is on the page.
+	fn square_at(&self, cr: &gtk::cairo::Context, vp: &Viewport, (x, y): (f64, f64), picked: bool) {
+		let at = vp.to_px(x, y);
+		if (0.0..=vp.width).contains(&at.0) && (0.0..=vp.height).contains(&at.1) {
+			dots::square(cr, at, if picked { 1.5 } else { 1.0 } * HANDHELD);
 		}
 	}
 
@@ -3348,36 +3404,17 @@ impl GraphsView {
 		}
 	}
 
-	/// The dialog for the line weight and style of graph `name`.
+	/// The dialog for the attributes of graph `name`.
 	fn ask_attributes(&self, name: String) {
-		// Their dots have no line attributes.
-		let scatter = self.scatters.borrow().iter().any(|s| s.name == name);
-		if scatter || self.sequences.borrow().iter().any(|s| s.name == name) {
-			return;
-		}
-		let now = self
-			.curves
-			.borrow()
-			.iter()
-			.find(|c| c.name == name)
-			.map(|c| (c.weight, c.style))
-			.or_else(|| {
-				let params = self.params.borrow();
-				params
-					.iter()
-					.find(|c| c.names.first() == Some(&name))
-					.map(|c| (c.weight, c.style))
-			})
-			.or_else(|| {
-				let relations = self.relations.borrow();
-				relations.iter().find(|r| r.name == name).map(|r| (r.weight, r.style))
-			})
-			.or_else(|| self.solution_line(&name))
-			.unwrap_or_default();
-		if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
-			let view = self.clone();
-			super::graphwindow::attributes(w.win.upcast_ref(), name.clone(), now, move |weight, style| {
-				view.set_attributes(name.clone(), weight, style);
+		let Some(tab) = self.tab.upgrade() else { return };
+		let now = tab.doc.borrow().pane(self.pane).ok().and_then(|p| {
+			let id = nspire_doc::apps::graph_named(&p, &name)?;
+			nspire_doc::apps::attributes(&p, id)
+		});
+		if let Some((now, w)) = now.zip(tab.window()) {
+			let (view, graph) = (self.clone(), name.clone());
+			super::graphwindow::attributes(w.win.upcast_ref(), &name, now, move |(values, points)| {
+				view.set_attributes(graph.clone(), values, points);
 			});
 		}
 	}
@@ -3921,14 +3958,14 @@ impl GraphsView {
 		}
 	}
 
-	/// Set a graph's line weight and style as one undo step.
-	pub fn set_attributes(&self, name: String, weight: u8, style: u8) {
+	/// Set a graph's attributes as one undo step.
+	pub fn set_attributes(&self, name: String, values: Vec<(&'static str, usize)>, points: Option<(f64, u32)>) {
 		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 			return;
 		};
 		let edit = Edit::Graphs {
 			pane: self.pane,
-			edit: GraphsEdit::SetAttributes { name, weight, style },
+			edit: GraphsEdit::SetAttributes { name, values, points },
 		};
 		if tab.apply_from(edit, Some(self.pane)) {
 			self.reload();
@@ -4442,6 +4479,15 @@ impl GraphsView {
 		};
 		let relations = self.relations.borrow();
 		relations.iter().map(|r| size(r).unwrap_or_default()).collect()
+	}
+
+	/// For tests: the text of the label of the function or parametric graph `name`.
+	pub fn label_text(&self, name: &str) -> Option<String> {
+		let (curves, params) = (self.curves.borrow(), self.params.borrow());
+		let function = curves.iter().find(|c| c.name == name).map(|c| &c.label);
+		let curve = || params.iter().find(|c| c.names[0] == name).map(|c| &c.label);
+		let node = function.or_else(curve)?.node()?;
+		Some(nspire_math::to_linear(&node))
 	}
 
 	/// For tests: the function graphs whose label shows.

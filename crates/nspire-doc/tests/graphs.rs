@@ -6,6 +6,7 @@ use nspire_doc::apps::{
 	COLOURS, CURVE_RANGE, FunctionTable, Graphs, GraphsEdit, Interest, ListsEdit, MAX_TABLE_COLUMNS, Measure,
 	MeasureKind, PointOfInterest, ScatterPlot, TraceStep, Window, function_table,
 };
+use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{App, Document, Edit, Layout, NewApp, PageId, PaneId};
 
 const PANE: PaneId = PaneId {
@@ -374,8 +375,8 @@ fn attributes_are_saved_as_ti_writes_them() {
 			pane: PANE,
 			edit: GraphsEdit::SetAttributes {
 				name: "f1".into(),
-				weight,
-				style,
+				values: vec![("apth", weight), ("apst", style)],
+				points: None,
 			},
 		})
 	};
@@ -388,6 +389,52 @@ fn attributes_are_saved_as_ti_writes_them() {
 	doc.undo().expect("undone");
 	let f = &graphs(&doc).functions[0];
 	assert_eq!((f.weight, f.style), (0, 0));
+}
+
+/// The other rows of Attributes, as TI wrote them for `f1`: the label with its style and values, and a discrete graph.
+#[test]
+fn a_label_keeps_its_style_and_follows_the_values() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let set_a = |doc: &mut Document, value: &str| {
+		let variable = Variable::new("a", VarKind::Number, value);
+		doc.apply(Edit::SetVariable { problem: 0, variable })
+			.expect("a variable");
+	};
+	set_a(&mut doc, "2");
+	define(&mut doc, "f1", "a*x/4+3");
+	let set = |doc: &mut Document, values, points| {
+		let name = "f1".into();
+		let edit = GraphsEdit::SetAttributes { name, values, points };
+		doc.apply(Edit::Graphs { pane: PANE, edit })
+	};
+	let label = |doc: &Document, text: &str| {
+		let xml = problem_xml(doc);
+		assert!(
+			xml.contains(&format!("<gg:chrs>1 1 3 0 0 0 {text}\n</gg:chrs>")),
+			"{text}\n{xml}"
+		);
+	};
+	set(&mut doc, vec![("alas", 4), ("alps", 1), ("adsc", 1)], Some((2.0, 12))).expect("set");
+	label(&doc, "y=2*x/4+3");
+	let xml = problem_xml(&doc);
+	assert!(xml.contains("<gg:step>2</gg:step><gg:nmpt>12</gg:nmpt>"), "{xml}");
+	let look = graphs(&doc).looks[0].1;
+	assert_eq!((look.label, look.values, look.points, look.step), (4, true, 1, 2.0));
+	set_a(&mut doc, "\u{2212}3");
+	label(&doc, "y=(\u{2212}3)*x/4+3");
+	define(&mut doc, "f1", "a*x");
+	label(&doc, "y=(\u{2212}3)*x");
+	set(&mut doc, vec![("alas", 2), ("alps", 0), ("adsc", 0)], None).expect("set back");
+	label(&doc, "f1(x)=a*x");
+	assert_eq!(graphs(&doc).looks, []);
+	for (values, points) in [
+		(vec![("alas", 5)], None),
+		(vec![("adst", 1)], None),
+		(Vec::new(), Some((0.0, 5))),
+		(Vec::new(), Some((1.0, 0))),
+	] {
+		assert!(set(&mut doc, values, points).is_err());
+	}
 }
 
 #[test]

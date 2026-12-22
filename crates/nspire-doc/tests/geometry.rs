@@ -2044,8 +2044,7 @@ fn measurement_transfer_and_attributes_as_ti_writes_them() {
 		&mut doc,
 		GeometryEdit::Attributes {
 			id: t,
-			weight: 1,
-			style: 2,
+			values: vec![("apth", 1), ("apst", 2)],
 		},
 	);
 	let tri = page(&doc)
@@ -2059,13 +2058,11 @@ fn measurement_transfer_and_attributes_as_ti_writes_them() {
 		transfer(a, ray),
 		GeometryEdit::Attributes {
 			id: a,
-			weight: 1,
-			style: 0,
+			values: vec![("apth", 1), ("apst", 0)],
 		},
 		GeometryEdit::Attributes {
 			id: s,
-			weight: 3,
-			style: 0,
+			values: vec![("apth", 3), ("apst", 0)],
 		},
 	] {
 		assert!(

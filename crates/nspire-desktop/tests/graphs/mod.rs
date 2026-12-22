@@ -2,6 +2,7 @@
 
 mod analysis;
 mod analyze;
+mod attributes;
 mod conics;
 mod curves;
 mod diffeq;
@@ -20,6 +21,7 @@ mod trace_all;
 mod view;
 pub use analysis::editor_graphs_analyze_follow;
 pub use analyze::editor_graphs_analyze;
+pub use attributes::TESTS;
 pub use conics::editor_graphs_conics;
 pub use curves::editor_graphs_curves;
 pub use diffeq::editor_graphs_diff_eq;
@@ -332,7 +334,7 @@ fn trace(c: &Ctx) -> Result<(), String> {
 	// Nor take a trace step or line attributes.
 	let v = tab(c)?.graphs_view().ok_or("no Graphs view")?;
 	v.set_trace_step(Some(1.0));
-	v.set_attributes("f1".into(), 2, 2);
+	v.set_attributes("f1".into(), vec![("apth", 2), ("apst", 2)], None);
 	let f1 = match tab(c)?.doc.borrow().pane(pane).and_then(|p| p.app()) {
 		Ok(App::Graphs(g)) => g.functions.first().map(|f| (f.weight, f.style)),
 		_ => None,

@@ -2,7 +2,7 @@
 //! Settings...; each is one undo step.
 
 use gtk::prelude::*;
-use nspire_doc::apps::{DiffEqSettings, Window, ti_number};
+use nspire_doc::apps::{Attribute, DiffEqSettings, MAX_POINTS, Points, Window, ti_number};
 
 use super::graphs::{GraphsView, number};
 
@@ -92,10 +92,17 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 	dlg.present();
 }
 
-/// Actions ▸ Attributes for graph `name` (Graphs and Geometry): line weight and style, given together to `set`.
-// ponytail: TI changes them in a picker beside the graph (round 4, d11); a dialog is simpler. Label style and the
-// fourth row are not offered.
-pub fn attributes(parent: &gtk::Window, name: String, now: (u8, u8), set: impl Fn(u8, u8) + 'static) {
+/// What Attributes changes: the rows with another choice, and the step and number of points of a discrete graph.
+pub type Chosen = (Vec<(&'static str, usize)>, Option<Points>);
+
+/// Actions ▸ Attributes for `name` (Graphs and Geometry): a row for each of TI's, given together to `set`.
+// TI changes them in a picker beside the graph; a dialog shows all rows at once.
+pub fn attributes(
+	parent: &gtk::Window,
+	name: &str,
+	(rows, points): (Vec<Attribute>, Option<Points>),
+	set: impl Fn(Chosen) + 'static,
+) {
 	let dlg = gtk::Window::builder()
 		.title("Attributes")
 		.transient_for(parent)
@@ -103,18 +110,82 @@ pub fn attributes(parent: &gtk::Window, name: String, now: (u8, u8), set: impl F
 		.resizable(false)
 		.build();
 	let grid = gtk::Grid::builder().row_spacing(6).column_spacing(10).build();
-	let row = |r: i32, label: &str, values: &[&str], at: u8| {
-		let l = gtk::Label::builder().label(label).xalign(1.0).build();
-		let d = gtk::DropDown::from_strings(values);
-		d.set_selected(u32::from(at));
-		d.set_widget_name(&label.trim_end_matches(':').to_lowercase().replace(' ', "-"));
-		d.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches(':'))]);
-		grid.attach(&l, 0, r, 1, 1);
-		grid.attach(&d, 1, r, 1, 1);
-		d
+	let put = |r: usize, title: &str, w: &gtk::Widget| {
+		let l = gtk::Label::builder().label(format!("{title}:")).xalign(1.0).build();
+		w.set_widget_name(&title.to_lowercase().replace(' ', "-"));
+		w.update_property(&[gtk::accessible::Property::Label(title)]);
+		grid.attach(&l, 0, r as i32, 1, 1);
+		grid.attach(w, 1, r as i32, 1, 1);
 	};
-	let weight = row(0, "Line weight:", &["Thin", "Medium", "Thick"], now.0);
-	let style = row(1, "Line style:", &["Continuous", "Dotted", "Dashed"], now.1);
+	let drops: Vec<gtk::DropDown> = rows
+		.iter()
+		.enumerate()
+		.map(|(i, a)| {
+			let d = gtk::DropDown::from_strings(a.choices);
+			d.set_selected(a.now as u32);
+			put(i, a.title, d.upcast_ref());
+			d
+		})
+		.collect();
+	let find = |fields: &[&str]| {
+		rows.iter()
+			.position(|a| fields.contains(&a.field))
+			.map(|i| drops[i].clone())
+	};
+	let discrete = find(&["adsc", "adsp"]);
+	let typed = points.filter(|_| discrete.is_some()).map(|(step, count)| {
+		let field = |i: usize, title: &str, text: String| {
+			let e = gtk::Entry::builder().text(text).activates_default(true).build();
+			put(rows.len() + i, title, e.upcast_ref());
+			e
+		};
+		[
+			field(0, "Step size", ti_number(step)),
+			field(1, "Number of points", count.to_string()),
+		]
+	});
+	// The two share the graph's range: one typed gives the other.
+	if let (Some((step, count)), Some([a, b])) = (points, &typed) {
+		let span = step * (f64::from(count) + 1.0);
+		let busy = std::rc::Rc::new(std::cell::Cell::new(false));
+		let link = |from: &gtk::Entry, to: &gtk::Entry, other: fn(f64, f64) -> String| {
+			let (to, busy) = (to.downgrade(), busy.clone());
+			from.connect_changed(move |e| {
+				if busy.replace(true) {
+					return;
+				}
+				let typed = number(&e.text()).filter(|v| *v > 0.0 && v.is_finite());
+				if let Some((v, to)) = typed.zip(to.upgrade()) {
+					to.set_text(&other(span, v));
+				}
+				busy.set(false);
+			});
+		};
+		link(a, b, |span, step| {
+			((span / step).round() - 1.0)
+				.clamp(1.0, f64::from(MAX_POINTS))
+				.to_string()
+		});
+		link(b, a, |span, count| {
+			let step = span / (count + 1.0);
+			// The stored numbers have 13 digits: their product ends in noise.
+			ti_number(format!("{step:.9e}").parse().unwrap_or(step))
+		});
+	}
+	// Rows without a use: the points of a line, the line of dots that are not connected.
+	let follow = |of: Option<gtk::DropDown>, widgets: Vec<gtk::Widget>| {
+		if let Some(d) = of {
+			let show = move |d: &gtk::DropDown| widgets.iter().for_each(|w| w.set_sensitive(d.selected() > 0));
+			show(&d);
+			d.connect_selected_notify(show);
+		}
+	};
+	follow(discrete, typed.iter().flatten().map(|e| e.clone().upcast()).collect());
+	let line = [find(&["apth"]), find(&["apst"])];
+	follow(
+		find(&["adct"]),
+		line.into_iter().flatten().map(|d| d.upcast()).collect(),
+	);
 	let ok = gtk::Button::with_label("OK");
 	let cancel = gtk::Button::with_label("Cancel");
 	let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -127,16 +198,41 @@ pub fn attributes(parent: &gtk::Window, name: String, now: (u8, u8), set: impl F
 	body.set_margin_bottom(12);
 	body.set_margin_start(12);
 	body.set_margin_end(12);
-	body.append(&gtk::Label::builder().label(&name).xalign(0.0).build());
+	body.append(&gtk::Label::builder().label(name).xalign(0.0).build());
 	body.append(&grid);
 	body.append(&bar);
 	dlg.set_child(Some(&body));
 	dlg.set_default_widget(Some(&ok));
 	ok.connect_clicked(move |b| {
-		let pick = |d: &gtk::DropDown| u8::try_from(d.selected()).unwrap_or(0).min(2);
-		let chosen = (pick(&weight), pick(&style));
-		if chosen != now {
-			set(chosen.0, chosen.1);
+		let values: Vec<(&'static str, usize)> = rows
+			.iter()
+			.zip(&drops)
+			.map(|(a, d)| (a, d.selected() as usize))
+			.filter(|(a, v)| a.now != *v)
+			.map(|(a, v)| (a.field, v))
+			.collect();
+		let own = match typed.as_ref().filter(|t| t[0].is_sensitive()) {
+			None => None,
+			Some([step, count]) => {
+				let step = number(&step.text()).filter(|s| *s > 0.0 && s.is_finite());
+				let count = count
+					.text()
+					.trim()
+					.parse()
+					.ok()
+					.filter(|n| (1..=MAX_POINTS).contains(n));
+				let Some(own) = step.zip(count) else {
+					if let Some(p) = b.root().and_downcast::<gtk::Window>() {
+						super::dialogs::show_error(&p, "Error: Invalid value(s)".into());
+					}
+					return;
+				};
+				Some(own)
+			}
+		};
+		let own = own.filter(|o| points != Some(*o));
+		if !values.is_empty() || own.is_some() {
+			set((values, own));
 		}
 		super::dialogs::close_window(b);
 	});

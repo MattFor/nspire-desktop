@@ -99,7 +99,7 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 	})
 	.map_err(|e| format!("{e}: {:?}", texts()))?;
 	c.h.xdotool(&["key", "Escape"])?;
-	view()?.set_attributes("e2".into(), 1, 2);
+	view()?.set_attributes("e2".into(), vec![("apth", 1), ("apst", 2)], None);
 	c.h.pump(200);
 	c.h.shot("graphs-conics.png")?;
 	// A page with a hyperbola and a parabola, each with all its parts, for a look in TI's software.

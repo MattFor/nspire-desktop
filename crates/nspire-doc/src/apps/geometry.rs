@@ -175,6 +175,8 @@ pub struct FigObject {
 	pub typed: Option<[String; 2]>,
 	/// A text that stays where it was put (`atta` 0), as two points' distance does (run 7).
 	pub detached: bool,
+	/// Style of a point (`adst`), 0 to 12: circle, empty circle, square…
+	pub dot: u8,
 	/// Line weight (`apth`): 0 thin, 1 medium, 2 thick.
 	pub weight: u8,
 	/// Line style (`apst`): 0 continuous, 1 dotted, 2 dashed.
@@ -357,6 +359,7 @@ fn object(e: &Element, ns: &Ns) -> FigObject {
 			.filter(|(x, y)| !(x.is_empty() && y.is_empty()))
 			.map(|(x, y)| [x, y]),
 		detached: text("atta").is_some_and(|s| s.trim() == "0"),
+		dot: text("adst").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
 		weight: text("apth").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
 		style: text("apst").and_then(|t| t.trim().parse().ok()).unwrap_or(0),
 		value: num("num"),
@@ -1759,15 +1762,13 @@ pub enum GeometryEdit {
 		/// The expressions as typed; an empty one takes the condition away.
 		conditions: Conditions,
 	},
-	/// Actions ▸ Attributes of a line, segment, ray, vector, circle, arc or shape: its line weight (`apth`: 0 thin,
-	/// 1 medium, 2 thick) and style (`apst`: 0 continuous, 1 dotted, 2 dashed).
+	/// Actions ▸ Attributes of a point, or of a line, segment, ray, vector, circle, arc or shape (see
+	/// [`attributes`](super::attributes)).
 	Attributes {
 		/// The object's id.
 		id: u32,
-		/// 0 to 2.
-		weight: u8,
-		/// 0 to 2.
-		style: u8,
+		/// The rows that change: the field and the choice.
+		values: Vec<(&'static str, usize)>,
 	},
 	/// Pin or Unpin of an object, or without `id` of the page.
 	Pin {
@@ -3309,20 +3310,16 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			}
 			Ok(())
 		}
-		GeometryEdit::Attributes { id, weight, style } => {
-			let lined = page.objects.iter().any(|o| {
-				o.id == id && Takes::Lined.fits(&o.class) && !matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca")
-			});
-			if !lined || weight > 2 || style > 2 {
-				return Err(invalid("Attributes sets the line of lines, circles, arcs and shapes"));
+		GeometryEdit::Attributes { id, values } => {
+			let marked = |o: &FigObject| matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
+			if !page
+				.objects
+				.iter()
+				.any(|o| o.id == id && (o.class == "point" || Takes::Lined.fits(&o.class)) && !marked(o))
+			{
+				return Err(invalid("Attributes is for points, lines, circles, arcs and shapes"));
 			}
-			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
-			if ns.find(e, "apth").is_none() || ns.find(e, "apst").is_none() {
-				return Err(invalid(format!("object {id} has no line attributes")));
-			}
-			set_text(e, ns, "apth", &weight.to_string());
-			set_text(e, ns, "apst", &style.to_string());
-			Ok(())
+			super::graphs::set_attributes(w, ns, id, &values, None)
 		}
 		GeometryEdit::Transfer { value, on, from } => {
 			let fig_id = |id: u32| ti.iter().position(|&t| t == id);

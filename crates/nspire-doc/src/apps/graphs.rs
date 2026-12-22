@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+mod attributes;
 mod colour;
 mod conic;
 mod diffeq;
@@ -19,6 +20,11 @@ mod relation;
 mod remove;
 mod scale;
 mod sequence;
+pub(crate) use attributes::set_attributes;
+pub use attributes::{
+	Attribute, Look, MAX_POINTS, Points, attributes, curve_label as graph_label, function_label, graph_named,
+	label_body,
+};
 pub(super) use colour::object_colour;
 pub use colour::{GRID_COLOUR, palette_colour, shown_colour};
 pub use conic::{ConicMark, ConicPart};
@@ -86,6 +92,8 @@ pub struct Graphs {
 	pub conics: Vec<ConicMark>,
 	/// XScale and YScale of Window Settings (`axistic/eh`); none is Auto.
 	pub scales: Box<[Scale; 2]>,
+	/// The graphs, by id, that Attributes gave another look than the usual one.
+	pub looks: Vec<(u32, Look)>,
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
@@ -288,14 +296,14 @@ pub enum GraphsEdit {
 		/// Drawn or not.
 		visible: bool,
 	},
-	/// Actions ▸ Attributes: a graph's line weight and style (0 to 2, as [`Function`]).
+	/// Actions ▸ Attributes of a graph (see [`attributes`]).
 	SetAttributes {
 		/// Function name, or a parametric or polar graph's first name.
 		name: String,
-		/// 0 thin, 1 medium, 2 thick.
-		weight: u8,
-		/// 0 continuous, 1 dotted, 2 dashed.
-		style: u8,
+		/// The rows that change: [`Attribute::field`] and the choice.
+		values: Vec<(&'static str, usize)>,
+		/// The step and the number of points of a discrete graph.
+		points: Option<Points>,
 	},
 	/// Sets the window (Window Settings, the Zoom items, panning).
 	SetWindow(Window),
@@ -753,6 +761,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		grid_colour: flag(grid, "acol")
 			.and_then(|c| c.parse().ok())
 			.map_or(GRID_COLOUR, shown_colour),
+		looks: objs.map(|o| attributes::looks_of(o, ns)).unwrap_or_default(),
 		scales: Box::new(objs.map(|o| scale::scales_of(o, ns)).unwrap_or_default()),
 		trace_step,
 		points,
@@ -1704,20 +1713,14 @@ fn apply_edit(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GraphsEdit) -
 			set_text(g, ns, "asho", if visible { "1" } else { "0" });
 			Ok(())
 		}
-		GraphsEdit::SetAttributes { name, weight, style } => {
-			if weight > 2 || style > 2 {
-				return Err(invalid("no such line weight or style"));
-			}
+		GraphsEdit::SetAttributes { name, values, points } => {
+			let vars = sym::read(root);
 			let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
-			let objs = objs_mut(w, ns)?;
-			let gid = graph_id(objs, ns, &name).ok_or_else(|| invalid(format!("no graph {name}")))?;
-			let g = object_mut(objs, ns, gid).ok_or_else(|| structure("graph"))?;
-			// Scatter plots and sequences have dot attributes (`adst`), not line ones.
-			if ["scatter_plot", "graphseq", "graphphs"].iter().any(|k| ns.is(g, k)) {
-				return Err(invalid(format!("{name} has no line attributes")));
-			}
-			set_text(g, ns, "apth", &weight.to_string());
-			set_text(g, ns, "apst", &style.to_string());
+			let gid = objs(w, ns)
+				.and_then(|o| graph_id(o, ns, &name))
+				.ok_or_else(|| invalid(format!("no graph {name}")))?;
+			set_attributes(w, ns, gid, &values, points)?;
+			attributes::relabel(w, ns, &vars, Some(gid));
 			Ok(())
 		}
 		GraphsEdit::SetWindow(win) => {
@@ -2763,8 +2766,8 @@ mod tests {
 		);
 		let attributes = GraphsEdit::SetAttributes {
 			name: "s1".into(),
-			weight: 1,
-			style: 1,
+			values: vec![("apth", 1)],
+			points: None,
 		};
 		assert!(
 			apply(&mut root, [0, 0], &ns, attributes).is_err(),

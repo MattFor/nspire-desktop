@@ -606,12 +606,6 @@ impl GraphsView {
 		Some((s.name.clone(), s.visible))
 	}
 
-	/// The line weight and style of solution curve `name`.
-	pub(super) fn solution_line(&self, name: &str) -> Option<(u8, u8)> {
-		let solutions = self.diffeq.solutions.borrow();
-		solutions.iter().find(|s| s.name == name).map(|s| (s.weight, s.style))
-	}
-
 	/// TI's `Differential Equation` dialog; what it sets counts with the entry's next Enter, or at once for a system
 	/// the page has.
 	fn edit_parameters(&self, parent: &gtk::Window) {

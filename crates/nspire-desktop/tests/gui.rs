@@ -4440,6 +4440,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			slider::TESTS,
 			graphs3d::TESTS,
 			compat::TESTS,
+			graphs::TESTS,
 			// The last one closes the window.
 			&[
 				("watch_stream", watch_stream),

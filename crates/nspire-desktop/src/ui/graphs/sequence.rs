@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use gtk::glib;
 use gtk::prelude::*;
-use nspire_doc::apps::{Graphs, GraphsEdit, SEQUENCE_RANGE};
+use nspire_doc::apps::{Graphs, GraphsEdit, SEQUENCE_RANGE, label_body};
+use nspire_doc::sym::Variable;
 use nspire_math::MathNode;
 use nspire_math::eval::{Environment, NoEnvironment, compile};
 use nspire_math::format::AngleMode;
@@ -123,7 +124,7 @@ pub fn with_sequences<T>(c: &impl Cas, rules: &[KeptSequence], angle: AngleMode,
 
 impl GraphsView {
 	/// Take the page's sequences from `graphs`; terms already worked out stay until new ones arrive.
-	pub(super) fn reload_sequences(&self, graphs: &Graphs, dark: bool) {
+	pub(super) fn reload_sequences(&self, graphs: &Graphs, dark: bool, vars: &[Variable]) {
 		let old = self.sequences.take();
 		for s in &old {
 			self.marks.remove(&s.label);
@@ -137,7 +138,8 @@ impl GraphsView {
 					Some(pair) => (calls(String::new(), pair), Some(calls(format!("{}:", s.name), pair))),
 					None => {
 						let body = nspire_math::parse(&s.expr).ok()?;
-						let text = format!("{}(n)={}", s.name, nspire_math::to_linear(&body));
+						let look = self.look(s.id.unwrap_or(0));
+						let text = format!("{}(n)={}", s.name, label_body(&body, "n", look, vars));
 						(body, nspire_math::parse(&text).ok())
 					}
 				};

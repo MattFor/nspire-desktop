@@ -134,7 +134,7 @@ pub enum Tool {
 	Rotation,
 	/// Transformation ▸ Dilation: the object, the centre, then the factor typed.
 	Dilation,
-	/// Actions ▸ Attributes: a click on a line or shape asks for its line weight and style.
+	/// Actions ▸ Attributes: a click on a point asks for its style, one on a line or shape for its line's.
 	Attributes,
 	/// Construction ▸ Measurement transfer: a value's text, then a ray.
 	Transfer,
@@ -1098,9 +1098,7 @@ impl GeometryView {
 				match s {
 					Shape::Point(p) => {
 						let (x, y) = self.px_of(*p);
-						cr.new_sub_path();
-						cr.arc(x, y, hh * if selected { 3.5 } else { 2.5 }, 0.0, std::f64::consts::TAU);
-						let _ = cr.fill();
+						super::graphs::dot(cr, o.dot, (x, y), hh * if selected { 1.4 } else { 1.0 });
 					}
 					Shape::Line(a, b) | Shape::Ray(a, b) | Shape::Segment(a, b) | Shape::Vector(a, b) => {
 						// TI draws a tangent 3 units each side of its point, with arrows at both ends.
@@ -1473,6 +1471,12 @@ impl GeometryView {
 		self.turned(&self.hits_fitting(x, y, want))
 	}
 
+	/// The point, or else the line or shape, whose Attributes a click at `(x, y)` asks for.
+	fn hit_attributes(&self, x: f64, y: f64) -> Option<u32> {
+		self.hit_fitting(x, y, Takes::Point)
+			.or_else(|| self.hit_fitting(x, y, Takes::Lined))
+	}
+
 	/// All of them, the first one first.
 	fn hits_fitting(&self, x: f64, y: f64, want: Takes) -> Vec<u32> {
 		let page = self.page.borrow();
@@ -1692,7 +1696,7 @@ impl GeometryView {
 			return;
 		}
 		if tool == Tool::Attributes {
-			if let Some(id) = self.hit_fitting(x, y, Takes::Lined) {
+			if let Some(id) = self.hit_attributes(x, y) {
 				self.ask_attributes(id);
 			}
 			return;
@@ -2024,18 +2028,27 @@ impl GeometryView {
 
 	/// Actions ▸ Attributes of object `id`.
 	fn ask_attributes(&self, id: u32) {
-		let page = self.page.borrow();
-		let hit = page.as_ref().and_then(|p| self.object(p, id)).and_then(|o| {
-			let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
-			// TI names a conic without its class's `geo` (`ellipse`, [str: phoenix/geog] 305).
-			let name = o.class.trim_start_matches("geo").to_string();
-			(!mark).then(|| (name, (o.weight.min(2), o.style.min(2))))
-		});
-		drop(page);
-		if let (Some((class, now)), Some(w)) = (hit, self.tab.upgrade().and_then(|t| t.window())) {
+		let Some(tab) = self.tab.upgrade() else { return };
+		let name = self
+			.page
+			.borrow()
+			.as_ref()
+			.and_then(|p| self.object(p, id))
+			.and_then(|o| {
+				let mark = matches!(o.constructor.as_str(), "arcofa" | "dirangle_ca");
+				// TI names a conic without its class's `geo` (`ellipse`, [str: phoenix/geog] 305).
+				(!mark).then(|| o.class.trim_start_matches("geo").to_string())
+			});
+		let now = tab
+			.doc
+			.borrow()
+			.pane(self.pane)
+			.ok()
+			.and_then(|p| nspire_doc::apps::attributes(&p, id));
+		if let Some(((name, now), w)) = name.zip(now).zip(tab.window()) {
 			let v = self.clone();
-			super::graphwindow::attributes(w.win.upcast_ref(), class, now, move |weight, style| {
-				v.apply("Attributes", GeometryEdit::Attributes { id, weight, style });
+			super::graphwindow::attributes(w.win.upcast_ref(), &name, now, move |(values, _)| {
+				v.apply("Attributes", GeometryEdit::Attributes { id, values });
 			});
 		}
 	}
@@ -2179,7 +2192,7 @@ impl GeometryView {
 		match self.tool.get() {
 			Tool::Pointer => idle && (self.hit(x, y, false).is_some() || self.text_at(x, y).is_some()),
 			Tool::HideShow | Tool::Conditions => self.hit(x, y, false).is_some() || self.hit_label(x, y).is_some(),
-			Tool::Attributes => self.hit_fitting(x, y, Takes::Lined).is_some(),
+			Tool::Attributes => self.hit_attributes(x, y).is_some(),
 			Tool::Trace => self.hit(x, y, false).is_some(),
 			_ => true,
 		}

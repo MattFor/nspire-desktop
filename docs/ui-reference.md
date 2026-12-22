@@ -3223,9 +3223,14 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
 - Actions ▸ Hide/Show: a click hides an object or shows it again (`asho` 0 or 1). While the tool is on, hidden
   objects show faint; what is built on a hidden object stays shown. This app also hides and shows texts, names
   and measurement texts (this app; a click on a point takes the point before its name).
-- Actions ▸ Attributes takes a line, segment, ray, vector, circle, arc, triangle or polygon. TI steps through
-  `(1/3) Line weight` (thin, medium, thick: `apth` 0 to 2) and `(2/3) Line style` (continuous, dotted: `apst` 0,
-  1) with Left and Right (run 6). This app asks for both in a dialog, as Graphs does.
+- Actions ▸ Attributes takes a point, line, segment, ray, vector, circle, arc, triangle or polygon. A line has weight
+  (`apth` 0 to 2: 1, 3 and 5 pixels) and style (`apst` 0 to 2: continuous, dotted, dashed). A point has one of 13 styles
+  (`adst` 0 to 12). TI steps through the rows with the arrow keys; this app shows them in a dialog, as on a Graphs page.
+- Attributes on a Graphs page **[TI]**: a function has weight, style, label style (`alas`: `f1`, `f1(x)`, `f1(x)=…`,
+  `y=f1(x)`, `y=…`), names or values in the label (`alps`), and continuous or discrete (`adsc`) with step size and number
+  of points. A parametric or polar graph can also be discrete with its points connected (`adsp`). A sequence and a
+  scatter plot have a point style and points that are connected or not. A discrete graph is squares of three pixels at
+  xmin + k · step. In this app the step and the number of points follow each other.
 - Actions ▸ Calculate takes a free text that reads as an expression (`a*2`), then a value for each variable, then
   the place of the result. TI saves an `expression`, a `text_ref`, the result (`number` `calc`) and its text (run
   6, one variable). The result follows its values. This app asks for the variables in the order the expression
