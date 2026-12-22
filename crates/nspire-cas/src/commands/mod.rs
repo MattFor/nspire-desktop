@@ -55,6 +55,8 @@ pub(crate) trait Host {
 	fn store_function(&mut self, name: &str, params: &[&str], body: MathNode) -> Result<(), CasError>;
 	/// A stored variable's value.
 	fn recall(&self, name: &str) -> Option<MathNode>;
+	/// What a function of the document calculates.
+	fn body(&self, name: &str) -> Option<MathNode>;
 	/// Lock or unlock a variable or a group (`Lock`, `Unlock`), if it exists.
 	fn set_locked(&mut self, name: &str, locked: bool);
 	/// Whether a variable is locked.

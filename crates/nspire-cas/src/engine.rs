@@ -1633,6 +1633,7 @@ impl GiacCas {
 					.slope_at_a_place(&n, s)?
 					.unwrap_or(MathNode::Constant(Constant::Undef))),
 				Ok(_) if self.breaks_at_the_place(&n, s) => Ok(MathNode::Constant(Constant::Undef)),
+				Ok(r) if self.inverts_a_singular_matrix(&n, &r) => Err(CasError::ti(890)),
 				Ok(r) => Ok(self.with_plain_numbers(&n, r, s)),
 			},
 		}
@@ -3992,6 +3993,13 @@ impl Host for EngineHost<'_> {
 	fn recall(&self, name: &str) -> Option<MathNode> {
 		match self.cas.find(name) {
 			Some(Definition::Value(v)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
+	fn body(&self, name: &str) -> Option<MathNode> {
+		match self.cas.find(name) {
+			Some(Definition::Function { body, .. }) => Some(body.clone()),
 			_ => None,
 		}
 	}

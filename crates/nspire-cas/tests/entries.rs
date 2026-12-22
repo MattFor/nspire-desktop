@@ -103,6 +103,40 @@ fn branches_with_an_equation() {
 	]);
 }
 
+/// A function that gives a list or a matrix is answered element by element, as a list written out is.
+#[test]
+fn commands_on_a_function_of_a_list() {
+	auto(&[
+		("f(t):={t,t^2}", "Done"),
+		("g(t):=f(t+1)", "Done"),
+		("expand(f(x+1))", "{x+1,x^2+2*x+1}"),
+		("expand(g(x))", "{x+1,x^2+2*x+1}"),
+		("propFrac(f(x)/(x+1))", "{−(1/(x+1))+1,1/(x+1)+x-1}"),
+		("comDenom(1/x+f(x))", "{(x^2+1)/x,(x^3+1)/x}"),
+		("tCollect(sin(f(x))^2)", "{−(cos(2*x)-1)/2,−(cos(2*x^2)-1)/2}"),
+		("nDerivative(f(x),x=2)", "{1,4}"),
+		("expand(sum(f(x))*x)", "x^3+x^2"),
+		("m(t):=[[t,1][1,t]]", "Done"),
+		("expand(m(x)*(x+1))", "[[x^2+x,x+1][x+1,x^2+x]]"),
+	]);
+}
+
+/// The inverse of a singular matrix is an error with decimals too.
+#[test]
+fn a_singular_matrix_with_decimals() {
+	auto(&[
+		("[[1.,2][2,4]]^(−1)", "Error 890"),
+		("a:=[[1.,2][2,4]]", "[[1.,2][2,4]]"),
+		("2*a^(−1)+a", "Error 890"),
+		("[[1.,2][2,5]]^(−1)", "[[5.,−2.][−2.,1.]]"),
+	]);
+	let approximate = DisplaySettings {
+		calculation: CalculationMode::Approximate,
+		..DisplaySettings::default()
+	};
+	session(&approximate, &[("[[1,1/3][3,1]]^(−1)", "Error 890")]);
+}
+
 /// Functions of numbers wait for the value of a name.
 #[test]
 fn functions_wait_for_their_numbers() {

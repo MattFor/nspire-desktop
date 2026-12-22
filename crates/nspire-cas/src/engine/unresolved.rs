@@ -38,6 +38,32 @@ impl GiacCas {
 		}
 	}
 
+	/// Whether the answer `r` is made of the ∞ and undef that the engine gives for the inverse of a singular matrix
+	/// with decimals: `[[1.,2][2,4]]^(−1)`.
+	pub(super) fn inverts_a_singular_matrix(&self, n: &MathNode, r: &MathNode) -> bool {
+		let lost = |c: &MathNode| {
+			holds(c, &|c| {
+				matches!(c, MathNode::Constant(Constant::Infinity | Constant::Undef))
+			})
+		};
+		matches!(r, MathNode::Matrix(rows) if rows.iter().flatten().any(lost)) && !lost(n) && self.inverts(n)
+	}
+
+	fn inverts(&self, n: &MathNode) -> bool {
+		let matrix = |n: &MathNode| match n {
+			MathNode::Symbol(v) => matches!(self.find(v), Some(Definition::Value(MathNode::Matrix(_)))),
+			n => matches!(n, MathNode::Matrix(_)),
+		};
+		match n {
+			MathNode::Binary { op, lhs, rhs } => {
+				let negative = |n: &MathNode| matches!(n, MathNode::Prefix { op: PrefixOp::Neg, .. });
+				*op == BinaryOp::Pow && matrix(lhs) && negative(rhs) || self.inverts(lhs) || self.inverts(rhs)
+			}
+			MathNode::Prefix { arg, .. } => self.inverts(arg),
+			_ => false,
+		}
+	}
+
 	/// The solutions `r` of `n` with each decimal one worked out: ℯ^(0.158594−2) is a number, and a root that the
 	/// search ends at 2.6ᴇ−27 is 0.
 	pub(super) fn with_plain_numbers(&self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
