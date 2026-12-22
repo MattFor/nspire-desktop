@@ -186,6 +186,7 @@ pub fn evaluate(node: &MathNode, env: &dyn Environment, settings: &DisplaySettin
 		s: settings,
 		force_approx: false,
 		approx: force || (settings.calculation == CalculationMode::Auto && contains_float(node)),
+		small: Cell::new(false),
 		locals: Vec::new(),
 		depth: 0,
 		calls: &calls,
@@ -396,6 +397,8 @@ struct Evaluator<'a> {
 	force_approx: bool,
 	/// Irrational exact values may be approximated (a decimal number appears).
 	approx: bool,
+	/// A power became 0 since it is below the range of an `f64`.
+	small: Cell<bool>,
 	/// Bindings of function parameters, `seq` variables and `|` constraints, innermost last.
 	locals: Vec<(String, Value)>,
 	depth: u32,
@@ -436,15 +439,40 @@ impl Evaluator<'_> {
 		approx(x)
 	}
 
-	/// Everything in decimals. `10^400/10^399` is past the range of an `f64` only on its way: its exact value is not.
+	/// Everything in decimals. `10^400/10^399` and `ln(10^(−400))` are past the range of an `f64` only on their way:
+	/// the exact value is not.
 	fn decimal(&mut self, n: &MathNode) -> Result<Value, EvalError> {
 		self.force_approx = true;
 		let v = self.eval(n);
-		if v != Err(OVERFLOW) {
+		let lost = match &v {
+			Ok(Value::Undef | Value::Bool(_) | Value::List(_) | Value::Matrix(_)) => self.small.get(),
+			Ok(Value::Number(x)) => self.small.get() && x.is_zero(),
+			v => *v == Err(OVERFLOW),
+		};
+		if !lost {
 			return v;
 		}
 		self.force_approx = false;
-		self.eval(n).and_then(to_approx).map_err(|_| OVERFLOW)
+		self.small.set(false);
+		let exact = self.eval(n).and_then(to_approx);
+		let unknown = match &exact {
+			Err(e) => *e != OVERFLOW,
+			Ok(x) => *x == Value::Undef && self.small.get(),
+		};
+		match v {
+			// The engine knows ln(ℯ^(−1000)), but not with decimals only.
+			Ok(Value::Undef) if unknown && self.s.calculation != CalculationMode::Approximate => Err(CAS),
+			v if unknown => v,
+			_ => exact,
+		}
+	}
+
+	/// The power `x` of a number that is not 0.
+	fn power(&self, x: f64) -> Result<Value, EvalError> {
+		if x == 0.0 {
+			self.small.set(true);
+		}
+		self.real(x)
 	}
 
 	/// `items` from the last to the first, as TI: random numbers show the order.
@@ -718,7 +746,7 @@ impl Evaluator<'_> {
 						return Err(NON_REAL);
 					}
 					if self.approx && !base.is_negative() {
-						return self.real(bx.to_f64().powf(by.to_f64()));
+						return self.power(bx.to_f64().powf(by.to_f64()));
 					}
 					return Err(CAS);
 				};
@@ -734,7 +762,11 @@ impl Evaluator<'_> {
 				if b == 0.0 && e <= 0.0 {
 					return Ok(Value::Undef);
 				}
-				self.real(b.powf(e))
+				if b == 0.0 {
+					self.real(0.0)
+				} else {
+					self.power(b.powf(e))
+				}
 			}
 		}
 	}
@@ -772,6 +804,7 @@ impl Evaluator<'_> {
 					s: self.s,
 					force_approx: true,
 					approx: true,
+					small: Cell::new(false),
 					locals: self.locals.clone(),
 					depth: self.depth,
 					calls: self.calls,
@@ -956,7 +989,7 @@ impl Evaluator<'_> {
 			"exp" => map1(one()?, &|x| match x.as_num()? {
 				n if n.is_zero() => Ok(Value::int(1)),
 				Num::Exact(_) if !self.approx => Err(CAS),
-				n => self.real(n.to_f64().exp()),
+				n => self.power(n.to_f64().exp()),
 			}),
 			"ln" => map1(one()?, &|x| self.log(x, None)),
 			"log" => match v {
@@ -2787,6 +2820,33 @@ mod tests {
 				assert_eq!(round14(-x), -r, "{x:?}");
 			}
 		}
+	}
+
+	/// `f64` ends at 10^−308, TI's numbers at 10^−999.
+	#[test]
+	fn a_number_too_small_on_the_way_is_not_zero() {
+		let approximate = DisplaySettings {
+			calculation: CalculationMode::Approximate,
+			..DisplaySettings::default()
+		};
+		for (t, want) in [
+			("ln(10^(-400))", "\u{2212}921.034"),
+			("log(10^(-400),10)", "\u{2212}400."),
+			("ln(3^(-1000))", "\u{2212}1098.61"),
+			("(10^(-400))^(1/4)", "1.\u{F000}\u{2212}100"),
+			("10^(-399)/10^(-400)", "10."),
+			("10^400/10^399", "10."),
+			("10^(-400)>0", "true"),
+			("10^(-400)+1", "1."),
+			("{ln(10^(-400)),2}", "{\u{2212}921.034,2.}"),
+		] {
+			let v = run_with(t, &NoEnvironment, &approximate);
+			assert_eq!(v.as_deref(), Ok(want), "{t}");
+			assert_eq!(run(&format!("approx({t})")).as_deref(), Ok(want), "approx({t})");
+		}
+		assert_eq!(run("approx(1/10^(-400))"), Err(OVERFLOW));
+		// The engine works these out: they have no exact value here.
+		assert_eq!(run("approx(ln(exp(-1000)))"), Err(EvalError::NeedsCas));
 	}
 
 	#[test]
