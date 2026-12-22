@@ -1561,6 +1561,22 @@ fn nint_of_a_derivative() {
 	]);
 }
 
+#[test]
+fn exponentials_of_a_logarithm_are_powers() {
+	auto(&[
+		("ℯ^(t*ln(t))", "t^t"),
+		("ℯ^(a*b*ln(x))", "x^(a*b)"),
+		("ℯ^(t*ln(t+1))", "(t+1)^t"),
+		("ℯ^(ln(x)/2)", "√(x)"),
+		("ℯ^(−t*ln(t))", "1/t^t"),
+		("ℯ^(2*t*ln(t)/3)", "t^(2*t/3)"),
+		("ℯ^(t*ln(2))", "2^t"),
+		("ℯ^(t*ln(t))|t=2", "4"),
+		("ℯ^(ln(x)*ln(y))", "ℯ^(ln(x)*ln(y))"),
+		("d(2*∫(sin(t^t),t),t,2)", "2*t^t*cos(t^t)+2*t^t*cos(t^t)*ln(t)"),
+	]);
+}
+
 /// `n` in an answer here is an arbitrary integer.
 #[test]
 fn equations_with_abs_of_a_wave() {

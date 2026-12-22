@@ -111,6 +111,7 @@
 - `impDif` takes a higher order, `dbd` takes lists of dates, and `avgRC` and `centralDiff` take a point (`x=3`).
 - Regressions, tests and intervals refuse data that have no answer. Distributions give Domain error past TI's largest
   parameters.
+- `ℯ^(t*ln(t))` is shown as `t^t`, also in derivatives and in `deSolve`.
 - Notes: a part of the text in a shape can have its own size, colour and style.
 - The Finance Solver says why it finds no solution. Its fields take expressions such as `30*12` and variables, and a `▸`
   button beside a field lists the numbers of the problem.

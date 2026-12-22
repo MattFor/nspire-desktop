@@ -326,9 +326,12 @@ impl Back<'_> {
 			},
 			"inv" => self.product(std::slice::from_ref(&Tree::Op("inv".into(), args.to_vec())), d)?,
 			"^" => self.power(args, d)?,
-			"exp" => match one()? {
-				MathNode::Number(Number::Integer(v)) if v.is_one() => MathNode::Constant(Constant::E),
-				x => MathNode::binary(BinaryOp::Pow, MathNode::Constant(Constant::E), x),
+			"exp" => match args.first().and_then(one_log) {
+				Some((b, r)) if args.len() == 1 => self.power(&[b, r], d)?,
+				_ => match one()? {
+					MathNode::Number(Number::Integer(v)) if v.is_one() => MathNode::Constant(Constant::E),
+					x => MathNode::binary(BinaryOp::Pow, MathNode::Constant(Constant::E), x),
+				},
 			},
 			"sqrt" => MathNode::call(SQRT, vec![one()?]),
 			// TI writes a real odd root of a symbol as a power: root(b,3) is b^(1/3).
@@ -1019,6 +1022,39 @@ fn gcd(mut a: BigInt, mut b: BigInt) -> BigInt {
 		(a, b) = (b.clone(), a % b);
 	}
 	a.abs()
+}
+
+/// `r*ln(b)` as `(b, r)`, where `b` is no number: `ℯ^(r*ln(b))` is `b^r`.
+fn one_log(t: &Tree) -> Option<(Tree, Tree)> {
+	let Tree::Op(name, args) = t else { return None };
+	match (name.as_str(), args.as_slice()) {
+		("-", [x]) => one_log(x).map(|(b, r)| (b, Tree::Op("-".into(), vec![r]))),
+		("/", [x, n]) => one_log(x).map(|(b, r)| (b, Tree::Op("/".into(), vec![r, n.clone()]))),
+		("ln", [b]) if !matches!(b, Tree::Int(_) | Tree::Rat(..) | Tree::Float(_)) => {
+			Some((b.clone(), Tree::Int(1.into())))
+		}
+		("*", _) => {
+			let is_ln = |x: &Tree| matches!(x, Tree::Op(n, _) if n == "ln");
+			let at = args.iter().position(is_ln)?;
+			let mut rest = args.clone();
+			let (b, _) = one_log(&rest.remove(at))?;
+			if rest.iter().any(is_ln) {
+				return None;
+			}
+			let r = match &rest[..] {
+				[one] => match one {
+					Tree::Op(o, n) if o == "inv" => match &n[..] {
+						[Tree::Int(n)] => Tree::Rat(1.into(), n.clone()),
+						_ => one.clone(),
+					},
+					_ => one.clone(),
+				},
+				_ => Tree::Op("*".into(), rest),
+			};
+			Some((b, r))
+		}
+		_ => None,
+	}
 }
 
 /// `√(x/4)` → `√(x)/2`: the square denominator of a product leaves its root.
