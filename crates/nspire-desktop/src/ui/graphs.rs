@@ -9,6 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use gtk::prelude::*;
@@ -29,6 +30,7 @@ use super::editor::{DocTab, WeakTab};
 use super::functable;
 use super::geometry::{self, GeometryView};
 use super::mathview::{MathEdit, MathView};
+use crate::model::func::TooSlow;
 
 mod conic;
 mod diffeq;
@@ -67,6 +69,7 @@ struct Curve {
 	weight: u8,
 	style: u8,
 	compiled: Option<Arc<CompiledFunction>>,
+	too_slow: TooSlow,
 	label: MathView,
 	/// Where the label hangs: `[t, dx, dy]` from the page (`Function::label`).
 	anchor: Option<[f64; 3]>,
@@ -90,6 +93,7 @@ struct ParamCurve {
 	weight: u8,
 	style: u8,
 	compiled: Vec<Option<Arc<CompiledFunction>>>,
+	too_slow: TooSlow,
 	/// Where the label hangs: `[t, dx, dy]` (`ParamGraph::label`).
 	anchor: Option<[f64; 3]>,
 	label: MathView,
@@ -737,12 +741,30 @@ impl Environment for Definitions {
 	}
 
 	fn real(&self, name: &str, args: usize, angle: AngleMode) -> Option<nspire_math::eval::RealFunction> {
-		let program = self.0.iter().any(|(k, d)| {
+		Timed(self, &TooSlow::default()).real(name, args, angle)
+	}
+}
+
+/// [`Definitions`] that note when a program uses up the time of its graph.
+struct Timed<'a>(&'a Definitions, &'a TooSlow);
+
+impl Environment for Timed<'_> {
+	fn variable(&self, name: &str) -> Option<Value> {
+		self.0.variable(name)
+	}
+
+	fn function(&self, name: &str) -> Option<UserFunction> {
+		self.0.function(name)
+	}
+
+	fn real(&self, name: &str, args: usize, angle: AngleMode) -> Option<nspire_math::eval::RealFunction> {
+		let definitions = &self.0.0;
+		let program = definitions.iter().any(|(k, d)| {
 			k == name
 				&& matches!(d, Definition::Program { kind: nspire_math::BlockKind::Func, params, .. } if params.len() == args)
 		});
 		if program {
-			return Some(crate::model::func::program(name, &self.0, angle));
+			return Some(crate::model::func::program(name, definitions, angle, self.1));
 		}
 		nspire_cas::realfn::real(name, args)
 	}
@@ -756,8 +778,19 @@ pub(super) fn compile(
 	var: &str,
 	settings: &nspire_math::format::DisplaySettings,
 ) -> Option<CompiledFunction> {
+	compile_timed(cas, body, var, settings, &TooSlow::default())
+}
+
+/// [`compile`] that sets `too_slow` later, when a program in `body` uses up its time.
+fn compile_timed(
+	cas: &mut impl Cas,
+	body: &MathNode,
+	var: &str,
+	settings: &nspire_math::format::DisplaySettings,
+	too_slow: &TooSlow,
+) -> Option<CompiledFunction> {
 	let env = Definitions(cas.definitions());
-	match nspire_math::eval::compile(body, var, &env, settings.angle) {
+	match nspire_math::eval::compile(body, var, &Timed(&env, too_slow), settings.angle) {
 		Ok(f) => Some(f),
 		Err(EvalError::NeedsCas) => {
 			let (f, domain) = match nspire_math::eval::split_domain(body) {
@@ -779,7 +812,7 @@ pub(super) fn compile(
 				value = given(&value, domain.clone());
 			}
 			let env = Definitions(cas.definitions());
-			nspire_math::eval::compile(&value, var, &env, settings.angle).ok()
+			nspire_math::eval::compile(&value, var, &Timed(&env, too_slow), settings.angle).ok()
 		}
 		Err(_) => None,
 	}
@@ -1154,6 +1187,7 @@ impl GraphsView {
 				);
 				Some(Curve {
 					compiled,
+					too_slow: TooSlow::default(),
 					drawn,
 					name: f.name.clone(),
 					body,
@@ -1221,6 +1255,7 @@ impl GraphsView {
 					weight: c.weight,
 					style: c.style,
 					compiled,
+					too_slow: TooSlow::default(),
 					anchor: c.label,
 					label,
 					id: c.id.unwrap_or(0),
@@ -1377,11 +1412,18 @@ impl GraphsView {
 			.iter()
 			.map(|c| (c.name.clone(), c.body.clone()))
 			.collect();
-		let params: Vec<(String, MathNode)> = self
+		for c in self.curves.borrow_mut().iter_mut() {
+			c.too_slow = TooSlow::default();
+		}
+		let slow: Vec<TooSlow> = self.curves.borrow().iter().map(|c| c.too_slow.clone()).collect();
+		for c in self.params.borrow_mut().iter_mut() {
+			c.too_slow = TooSlow::default();
+		}
+		let params: Vec<(String, MathNode, TooSlow)> = self
 			.params
 			.borrow()
 			.iter()
-			.flat_map(|c| c.bodies.iter().map(|b| (c.var.clone(), b.clone())))
+			.flat_map(|c| c.bodies.iter().map(|b| (c.var.clone(), b.clone(), c.too_slow.clone())))
 			.collect();
 		let relations: Vec<Option<MathNode>> = self
 			.relations
@@ -1405,11 +1447,12 @@ impl GraphsView {
 					}
 					let functions = bodies
 						.iter()
-						.map(|(_, b)| compile(c, b, "x", &settings).map(Arc::new))
+						.zip(&slow)
+						.map(|((_, b), s)| compile_timed(c, b, "x", &settings, s).map(Arc::new))
 						.collect::<Vec<_>>();
 					let params = params
 						.iter()
-						.map(|(var, b)| compile(c, b, var, &settings).map(Arc::new))
+						.map(|(var, b, s)| compile_timed(c, b, var, &settings, s).map(Arc::new))
 						.collect::<Vec<_>>();
 					let env = Definitions(c.definitions());
 					let relations = relations
@@ -1457,15 +1500,20 @@ impl GraphsView {
 	}
 
 	/// Says once which graphs have no numbers to draw: a name without a value, a function that only the Calculator
-	/// works out.
+	/// works out, a program that takes too long.
 	fn tell_blank(&self) {
-		let mut names = Vec::new();
-		for c in self.curves.borrow().iter() {
-			if c.visible && c.compiled.is_none() {
+		let (mut names, mut slow) = (Vec::new(), Vec::new());
+		for c in self.curves.borrow().iter().filter(|c| c.visible) {
+			if c.compiled.is_none() {
 				names.push(format!("{}(x)", c.name));
+			} else if c.too_slow.load(Ordering::Relaxed) {
+				slow.push(format!("{}(x)", c.name));
 			}
 		}
 		for c in self.params.borrow().iter() {
+			if c.visible && c.too_slow.load(Ordering::Relaxed) {
+				slow.extend(c.names.iter().map(|n| format!("{n}({})", c.var)));
+			}
 			let bodies = c.names.iter().zip(&c.compiled);
 			names.extend(
 				bodies
@@ -1473,10 +1521,12 @@ impl GraphsView {
 					.map(|(n, _)| format!("{n}({})", c.var)),
 			);
 		}
-		let message = if names.is_empty() {
-			String::new()
-		} else {
+		let message = if !names.is_empty() {
 			format!("Cannot draw {}", names.join(", "))
+		} else if !slow.is_empty() {
+			format!("Too slow to draw: {}", slow.join(", "))
+		} else {
+			String::new()
 		};
 		if self.blank.replace(message.clone()) != message && self.tool.get().prompt().is_none() {
 			self.ask.set_visible(!message.is_empty());

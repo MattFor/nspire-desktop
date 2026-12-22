@@ -5,11 +5,16 @@ use nspire_math::MathNode;
 use nspire_math::eval::{NoEnvironment, Num, RealFunction, Value, evaluate};
 use nspire_math::format::{AngleMode, CalculationMode, DisplaySettings};
 use std::collections::HashMap;
-use std::sync::{Mutex, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// Set once a `Func` of the graph used up its time: the points after that have no value.
+pub type TooSlow = Arc<AtomicBool>;
+
 /// The `Func … EndFunc` `name` for a graph: the interpreter works it out at each point, with numbers only.
-pub fn program(name: &str, definitions: &[(String, Definition)], angle: AngleMode) -> RealFunction {
+pub fn program(name: &str, definitions: &[(String, Definition)], angle: AngleMode, too_slow: &TooSlow) -> RealFunction {
+	let too_slow = too_slow.clone();
 	let (ask, asked) = mpsc::channel::<Vec<f64>>();
 	let (tell, told) = mpsc::channel();
 	let (name, definitions) = (name.to_owned(), definitions.to_vec());
@@ -40,7 +45,7 @@ pub fn program(name: &str, definitions: &[(String, Definition)], angle: AngleMod
 			}
 		});
 	let known = Mutex::new((told, HashMap::<Vec<u64>, f64>::new(), GRAPH));
-	std::sync::Arc::new(move |v| {
+	Arc::new(move |v| {
 		let Ok(mut k) = known.lock() else { return f64::NAN };
 		let (told, values, left) = &mut *k;
 		let key: Vec<u64> = v.iter().map(|x| x.to_bits()).collect();
@@ -54,6 +59,9 @@ pub fn program(name: &str, definitions: &[(String, Definition)], angle: AngleMod
 		let y = told.recv().unwrap_or(f64::NAN);
 		if start.elapsed() >= POINT {
 			*left = left.saturating_sub(start.elapsed());
+			if left.is_zero() {
+				too_slow.store(true, Ordering::Relaxed);
+			}
 		}
 		// shortcut: all points are forgotten at once; keep the newest if a slow function flickers in Pan.
 		if values.len() >= 100_000 {
@@ -126,12 +134,15 @@ mod tests {
 			("h".to_owned(), func("x", &["While true", "EndWhile"])),
 			("undefined".to_owned(), func("x", &["Return x*nothing"])),
 		];
-		let g = program("g", &definitions, AngleMode::Degree);
+		let slow = TooSlow::default();
+		let g = program("g", &definitions, AngleMode::Degree, &slow);
 		assert_eq!([g(&[-1.0]), g(&[0.5]), g(&[2.0])], [1.0, 3.5, 56.0]);
-		assert!(program("undefined", &definitions, AngleMode::Radian)(&[1.0]).is_nan());
+		assert!(program("undefined", &definitions, AngleMode::Radian, &slow)(&[1.0]).is_nan());
+		assert!(!slow.load(Ordering::Relaxed));
 		let start = Instant::now();
-		let h = program("h", &definitions, AngleMode::Radian);
+		let h = program("h", &definitions, AngleMode::Radian, &slow);
 		assert!((0..1000).all(|x| h(&[f64::from(x)]).is_nan()));
+		assert!(slow.load(Ordering::Relaxed));
 		assert!(start.elapsed() < 3 * GRAPH, "{:?}", start.elapsed());
 	}
 }

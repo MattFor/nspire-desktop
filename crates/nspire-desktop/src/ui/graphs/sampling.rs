@@ -389,6 +389,7 @@ impl GraphsView {
 			}
 			if let Some(v) = weak.upgrade().filter(|_| !stop.load(Ordering::Relaxed)) {
 				v.sampling.take();
+				GraphsView(v).tell_blank();
 			}
 		});
 	}

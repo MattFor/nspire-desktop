@@ -11,6 +11,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("numbers_exact_lists_plot", numbers_exact_lists_plot),
 	("numbers_graphs_without_formula", numbers_graphs_without_formula),
 	("numbers_blank_graph_tells", numbers_blank_graph_tells),
+	("numbers_slow_graph_tells", numbers_slow_graph_tells),
 	("numbers_doubtful_answer_warns", numbers_doubtful_answer_warns),
 ];
 
@@ -117,6 +118,19 @@ fn numbers_graphs_of_graphs(c: &Ctx) -> Result<(), String> {
 	close(c)
 }
 
+/// A stored `Func` of x.
+fn func(name: &str, lines: &[&str]) -> Variable {
+	let lines: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+	Variable {
+		params: Some("x".into()),
+		..Variable::new(
+			name,
+			VarKind::Program,
+			&nspire_doc::sym::block_value(nspire_math::BlockKind::Func, &lines),
+		)
+	}
+}
+
 /// Functions without a formula that a graph could draw: probabilities, and integrals up to x.
 fn numbers_graphs_without_formula(c: &Ctx) -> Result<(), String> {
 	// The values at 1, from mpmath.
@@ -129,15 +143,7 @@ fn numbers_graphs_without_formula(c: &Ctx) -> Result<(), String> {
 		("nDerivative(x^3,x)", 3.0),
 		("steps(x)", 4.0),
 	];
-	let lines = ["If x<0 Then", "Return −x", "EndIf", "Return int(x)+3"].map(str::to_owned);
-	let steps = Variable {
-		params: Some("x".into()),
-		..Variable::new(
-			"steps",
-			VarKind::Program,
-			&nspire_doc::sym::block_value(nspire_math::BlockKind::Func, &lines),
-		)
-	};
+	let steps = func("steps", &["If x<0 Then", "Return −x", "EndIf", "Return int(x)+3"]);
 	let t = graphs_doc(c, "numbers-without-formula.tns", vec![steps], &CASES.map(|(e, _)| e))?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
 	c.h.pump(5000);
@@ -153,6 +159,20 @@ fn numbers_graphs_without_formula(c: &Ctx) -> Result<(), String> {
 	check(v.analyze_prompt().is_none(), || {
 		format!("message: {:?}", v.analyze_prompt())
 	})?;
+	close(c)
+}
+
+/// A graph of a program that never ends says so, and the graph beside it is drawn.
+fn numbers_slow_graph_tells(c: &Ctx) -> Result<(), String> {
+	let endless = func("endless", &["While true", "EndWhile"]);
+	let t = graphs_doc(c, "numbers-slow.tns", vec![endless], &["x^2", "endless(x)"])?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	c.wait("message", || {
+		v.analyze_prompt().as_deref() == Some("Too slow to draw: f2(x)")
+	})
+	.map_err(|e| format!("{e}: {:?}", v.analyze_prompt()))?;
+	c.h.pump(300);
+	c.h.shot("numbers-slow.png")?;
 	close(c)
 }
 
