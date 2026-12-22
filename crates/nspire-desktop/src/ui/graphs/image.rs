@@ -69,14 +69,14 @@ impl GraphsView {
 			.iter()
 			.take(MAX_PICTURES)
 			.map(|i| {
-				let surface = old.iter().find(|o| o.name == i.name).and_then(|o| o.surface.clone());
-				if surface.is_none() && !missing.contains(&i.name) {
+				let known = old.iter().find(|o| o.name == i.name);
+				if known.is_none() && !missing.contains(&i.name) {
 					missing.push(i.name.clone());
 				}
 				Picture {
 					name: i.name.clone(),
 					at: i.at,
-					surface,
+					surface: known.and_then(|o| o.surface.clone()),
 				}
 			})
 			.collect();

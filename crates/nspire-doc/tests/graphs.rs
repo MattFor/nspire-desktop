@@ -41,6 +41,20 @@ fn keep(doc: &Document, name: &str) {
 }
 
 #[test]
+fn a_new_page_has_the_grid_of_the_document() {
+	let mut doc = Document::new(NewApp::Calculator);
+	doc.apply(Edit::SetSetting {
+		name: "gg_grid".into(),
+		value: "1".into(),
+	})
+	.expect("set");
+	let at = PageId { problem: 0, page: 0 };
+	let app = Some(NewApp::Graphs);
+	doc.apply(Edit::AddPage { at, app }).expect("page added");
+	assert_eq!(graphs(&doc).grid, 1);
+}
+
+#[test]
 fn a_changed_function_changes_on_every_page() {
 	let mut doc = Document::new(NewApp::Graphs);
 	define(&mut doc, "f1", "x^2");

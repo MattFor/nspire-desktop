@@ -1004,7 +1004,15 @@ impl Document {
 				self.set_version(Some(*b"0901"))?;
 			}
 		}
-		self.put_widget(pane, ci, widget)
+		self.put_widget(pane, ci, widget)?;
+		let grid = self.setting("gg_grid").and_then(|v| v.trim().parse().ok());
+		if let (NewApp::Graphs, Some(style @ 1..=2)) = (&app, grid) {
+			let (path, ns) = (self.pane_path(pane)?, self.widget_ns(pane, &AppKind::Graphs)?);
+			self.mutate_problem(pane.problem, |root| {
+				apps::apply_graphs(root, path, &ns, GraphsEdit::SetGrid(style))
+			})?;
+		}
+		Ok(())
 	}
 
 	/// An application and the attachments it names, for [`Edit::PasteApp`] (also from read-only documents).
