@@ -1201,37 +1201,35 @@ fn broadcast(
 			other => host.concrete(other),
 		})
 		.collect::<Result<_, _>>()?;
-	let len = values.iter().find_map(|v| match v {
+	let mut lens = values.iter().filter_map(|v| match v {
 		Value::List(items) => Some(items.len()),
 		_ => None,
 	});
-	let scalar = |v: &Value| -> Result<f64, CasError> {
-		match v {
+	let len = lens.next();
+	if lens.any(|n| Some(n) != len) {
+		return Err(CasError::ti(240));
+	}
+	let at = |k: usize| -> Result<MathNode, CasError> {
+		let mut xs = Vec::with_capacity(values.len());
+		for v in &values {
+			xs.push(match v {
+				Value::List(items) => &items[k],
+				other => other,
+			});
+		}
+		if xs.iter().any(|v| matches!(v, Value::Void)) {
+			return Ok(MathNode::Void);
+		}
+		let number = |v: &Value| match v {
 			Value::Number(x) => Ok(x.to_f64()),
 			Value::Undef => Ok(f64::NAN),
-			Value::Void => Ok(f64::NAN),
 			_ => Err(CasError::ti(210)),
-		}
+		};
+		f(&xs.into_iter().map(number).collect::<Result<Vec<_>, _>>()?)
 	};
 	match len {
-		None => {
-			let xs: Vec<f64> = values.iter().map(scalar).collect::<Result<_, _>>()?;
-			f(&xs)
-		}
-		Some(n) => {
-			let mut out = Vec::with_capacity(n);
-			for k in 0..n {
-				let mut xs = Vec::with_capacity(values.len());
-				for v in &values {
-					xs.push(match v {
-						Value::List(items) => scalar(items.get(k).ok_or_else(|| CasError::ti(240))?)?,
-						other => scalar(other)?,
-					});
-				}
-				out.push(f(&xs)?);
-			}
-			Ok(MathNode::List(out))
-		}
+		None => at(0),
+		Some(n) => Ok(MathNode::List((0..n).map(at).collect::<Result<_, _>>()?)),
 	}
 }
 
@@ -1280,6 +1278,44 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 		}
 	};
 	let positive = |x: f64| if x > 0.0 { Ok(x) } else { Err(CasError::ti(260)) };
+	let whole = |x: f64| {
+		if x.fract() == 0.0 {
+			positive(x)
+		} else {
+			Err(CasError::ti(260))
+		}
+	};
+	// The degrees of freedom of t, χ² and F, and the number of trials or the mean.
+	let freedom_t = |df: f64| d::check_freedom(df + 1.0).and_then(|()| positive(df));
+	let freedom = |df: f64| d::check_freedom(df).and_then(|()| whole(df));
+	let freedoms = |d1: f64, d2: f64| {
+		d::check_freedom(d1 + d2)?;
+		Ok::<_, CasError>((whole(d1)?, whole(d2)?))
+	};
+	let limited = |x: f64| if x < 1e6 { Ok(x) } else { Err(CasError::ti(260)) };
+	let finite = |x: f64| {
+		if x.is_infinite() {
+			Err(CasError::ti(260))
+		} else {
+			Ok(float(x))
+		}
+	};
+	let ordered = |lo: f64, hi: f64| if lo > hi { Err(CasError::ti(260)) } else { Ok(()) };
+	// The value at x, 0 outside the distribution; x is a whole number.
+	let at = |x: f64| {
+		if x.fract() == 0.0 {
+			Ok(())
+		} else {
+			Err(CasError::ti(260))
+		}
+	};
+	if matches!(lower, "normcdf" | "tcdf" | "χ²cdf" | "fcdf") && n >= 2 {
+		// TI takes two numbers or two lists as the bounds.
+		let list = |a: &MathNode| matches!(a, MathNode::List(_));
+		if list(&args[0]) != list(&args[1]) {
+			return Err(CasError::ti(50));
+		}
+	}
 	let out = match lower {
 		"normpdf" => {
 			need(1, 3)?;
@@ -1292,6 +1328,7 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 			need(2, 4)?;
 			broadcast(host, args, &|v| {
 				let (mu, s) = (*v.get(2).unwrap_or(&0.0), *v.get(3).unwrap_or(&1.0));
+				ordered(v[0], v[1])?;
 				Ok(float(d::norm_cdf(v[0], v[1], mu, positive(s)?)))
 			})?
 		}
@@ -1304,52 +1341,58 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 		}
 		"tpdf" => {
 			need(2, 2)?;
-			broadcast(host, args, &|v| Ok(float(d::t_pdf(v[0], positive(v[1])?))))?
+			broadcast(host, args, &|v| Ok(float(d::t_pdf(v[0], freedom_t(v[1])?))))?
 		}
 		"tcdf" => {
 			need(3, 3)?;
-			broadcast(host, args, &|v| Ok(float(d::t_cdf(v[0], v[1], positive(v[2])?))))?
+			broadcast(host, args, &|v| {
+				ordered(v[0], v[1])?;
+				Ok(float(d::t_cdf(v[0], v[1], freedom_t(v[2])?)))
+			})?
 		}
 		"invt" => {
 			need(2, 2)?;
 			broadcast(host, args, &|v| {
-				Ok(float(d::inv_t(check_probability(v[0])?, positive(v[1])?)))
+				Ok(float(d::inv_t(check_probability(v[0])?, freedom_t(v[1])?)))
 			})?
 		}
 		"χ²pdf" => {
 			need(2, 2)?;
-			broadcast(host, args, &|v| Ok(float(d::chi2_pdf(v[0], positive(v[1])?))))?
+			broadcast(host, args, &|v| finite(d::chi2_pdf(v[0], freedom(v[1])?)))?
 		}
 		"χ²cdf" => {
 			need(3, 3)?;
-			broadcast(host, args, &|v| Ok(float(d::chi2_cdf(v[0], v[1], positive(v[2])?))))?
+			broadcast(host, args, &|v| {
+				ordered(v[0], v[1])?;
+				Ok(float(d::chi2_cdf(v[0], v[1], freedom(v[2])?)))
+			})?
 		}
 		"invχ²" => {
 			need(2, 2)?;
 			broadcast(host, args, &|v| {
-				Ok(float(d::inv_chi2(check_probability(v[0])?, positive(v[1])?)))
+				Ok(float(d::inv_chi2(check_probability(v[0])?, freedom(v[1])?)))
 			})?
 		}
 		"fpdf" => {
 			need(3, 3)?;
 			broadcast(host, args, &|v| {
-				Ok(float(d::f_pdf(v[0], positive(v[1])?, positive(v[2])?)))
+				let (d1, d2) = freedoms(v[1], v[2])?;
+				finite(d::f_pdf(v[0], d1, d2))
 			})?
 		}
 		"fcdf" => {
 			need(4, 4)?;
 			broadcast(host, args, &|v| {
-				Ok(float(d::f_cdf(v[0], v[1], positive(v[2])?, positive(v[3])?)))
+				ordered(v[0], v[1])?;
+				let (d1, d2) = freedoms(v[2], v[3])?;
+				Ok(float(d::f_cdf(v[0], v[1], d1, d2)))
 			})?
 		}
 		"invf" => {
 			need(3, 3)?;
 			broadcast(host, args, &|v| {
-				Ok(float(d::inv_f(
-					check_probability(v[0])?,
-					positive(v[1])?,
-					positive(v[2])?,
-				)))
+				let (d1, d2) = freedoms(v[1], v[2])?;
+				Ok(float(d::inv_f(check_probability(v[0])?, d1, d2)))
 			})?
 		}
 		"binompdf" => {
@@ -1361,9 +1404,10 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 			} else {
 				broadcast(host, args, &|v| {
 					let x = v[2];
-					let trials = count_arg(v[0])?;
+					let trials = count_arg(limited(v[0])?)?;
 					let p = check_probability(v[1])?;
-					Ok(float(if x.fract() == 0.0 && x >= 0.0 {
+					at(x)?;
+					Ok(float(if x >= 0.0 {
 						d::binom_pdf(trials, p, x as u64)
 					} else {
 						0.0
@@ -1376,16 +1420,18 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 			if n == 2 {
 				let trials = length_arg(num_arg(host, &args[0])?)?;
 				let p = check_probability(num_arg(host, &args[1])?)?;
-				MathNode::List(
-					(0..=trials)
-						.map(|k| float(d::binom_cdf(trials, p, 0.0, k as f64)))
-						.collect(),
-				)
+				let mut sum = 0.0;
+				let mut upto = |k| {
+					sum += d::binom_pdf(trials, p, k);
+					float(sum.min(1.0))
+				};
+				MathNode::List((0..=trials).map(&mut upto).collect())
 			} else {
 				broadcast(host, args, &|v| {
-					let trials = count_arg(v[0])?;
+					let trials = count_arg(limited(v[0])?)?;
 					let p = check_probability(v[1])?;
 					let (lo, hi) = if v.len() == 3 { (0.0, v[2]) } else { (v[2], v[3]) };
+					ordered(lo, hi)?;
 					Ok(float(d::binom_cdf(trials, p, lo, hi)))
 				})?
 			}
@@ -1395,12 +1441,15 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 			let area = check_probability(num_arg(host, &args[0])?)?;
 			let form = opt_num(host, args.get(3), 0.0)?;
 			if lower == "invbinom" {
-				let trials = count_arg(num_arg(host, &args[1])?)?;
+				let trials = count_arg(limited(num_arg(host, &args[1])?)?)?;
 				let p = check_probability(num_arg(host, &args[2])?)?;
 				let k = d::inv_binom(area, trials, p);
 				if form == 1.0 {
-					let row = |k: u64| vec![MathNode::int(k), float(d::binom_cdf(trials, p, 0.0, k as f64))];
-					MathNode::Matrix(vec![row(k.saturating_sub(1)), row(k)])
+					// The numbers on both sides of the area, or one with the area itself.
+					let upto = |k: u64| d::binom_cdf(trials, p, 0.0, k as f64);
+					let row = |k: u64| vec![MathNode::int(k), float(upto(k))];
+					let exact = k == 0 || upto(k - 1) == 0.0 || (upto(k) - area).abs() <= 1e-14;
+					MathNode::Matrix(if exact { vec![row(k)] } else { vec![row(k - 1), row(k)] })
 				} else {
 					MathNode::int(k)
 				}
@@ -1419,19 +1468,17 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 		"poisspdf" => {
 			need(2, 2)?;
 			broadcast(host, args, &|v| {
-				let x = v[1];
-				Ok(float(if x.fract() == 0.0 && x >= 0.0 {
-					d::poiss_pdf(positive(v[0])?, x as u64)
-				} else {
-					0.0
-				}))
+				let (mean, x) = (positive(limited(v[0])?)?, v[1]);
+				at(x)?;
+				Ok(float(if x >= 0.0 { d::poiss_pdf(mean, x as u64) } else { 0.0 }))
 			})?
 		}
 		"poisscdf" => {
 			need(2, 3)?;
 			broadcast(host, args, &|v| {
 				let (lo, hi) = if v.len() == 2 { (0.0, v[1]) } else { (v[1], v[2]) };
-				Ok(float(d::poiss_cdf(positive(v[0])?, lo, hi)))
+				ordered(lo, hi)?;
+				Ok(float(d::poiss_cdf(positive(limited(v[0])?)?, lo, hi)))
 			})?
 		}
 		"geompdf" => {
@@ -1439,18 +1486,19 @@ fn distribution(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<O
 			broadcast(host, args, &|v| {
 				let x = v[1];
 				let p = check_probability(v[0])?;
-				Ok(float(if x.fract() == 0.0 && x >= 1.0 {
-					d::geom_pdf(p, x as u64)
-				} else {
-					0.0
-				}))
+				at(x)?;
+				Ok(float(if x >= 1.0 { d::geom_pdf(p, x as u64) } else { 0.0 }))
 			})?
 		}
 		"geomcdf" => {
 			need(2, 3)?;
 			broadcast(host, args, &|v| {
 				let (lo, hi) = if v.len() == 2 { (1.0, v[1]) } else { (v[1], v[2]) };
-				Ok(float(d::geom_cdf(check_probability(v[0])?, lo, hi)))
+				let p = check_probability(v[0])?;
+				if p > 0.0 && p < 1.0 {
+					ordered(lo, hi)?;
+				}
+				Ok(float(d::geom_cdf(p, lo, hi)))
 			})?
 		}
 		_ => return Ok(None),

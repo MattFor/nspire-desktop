@@ -6,6 +6,7 @@
 //! bisection on the CDF, so they are as accurate as the CDF.
 
 use crate::compat;
+use crate::error::CasError;
 use std::f64::consts::{PI, SQRT_2};
 
 /// `ln Γ(x)` for `x > 0` (Lanczos, g = 7, about 15 significant digits).
@@ -34,10 +35,63 @@ pub fn ln_gamma(x: f64) -> f64 {
 	0.5 * (2.0 * PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
 }
 
-/// Most steps of a series or continued fraction with the parameter `a`: near the mean it needs up to `9·√a`. The
-/// limit keeps an absurd parameter from running for minutes.
-fn steps(a: f64) -> u64 {
-	3000 + (10.0 * a.min(1e12).sqrt()) as u64
+/// `ln Γ(x + 1)` less Stirling's `ln(√(2πx)·(x/e)^x)`.
+fn stirling_rest(x: f64) -> f64 {
+	if x > 15.0 {
+		let q = x * x;
+		let series = 1.0 / 1260.0 - (1.0 / 1680.0 - 1.0 / (1188.0 * q)) / q;
+		return (1.0 / 12.0 - (1.0 / 360.0 - series / q) / q) / x;
+	}
+	ln_gamma(x + 1.0) - (x + 0.5) * x.ln() + x - 0.5 * (2.0 * PI).ln()
+}
+
+/// `x·ln(x/mean) + mean − x`, with all its digits where `x` is near `mean`.
+fn deviance(x: f64, mean: f64) -> f64 {
+	if (x - mean).abs() >= 0.1 * (x + mean) {
+		return x * (x / mean).ln() + mean - x;
+	}
+	let v = (x - mean) / (x + mean);
+	let (mut sum, mut term) = ((x - mean) * v, 2.0 * x * v);
+	for k in 1..100 {
+		term *= v * v;
+		sum += term / f64::from(2 * k + 1);
+	}
+	sum
+}
+
+/// `mean^x·e^(−mean)/Γ(x + 1)`. This form (Loader's) keeps its digits for large numbers, where a difference of
+/// [`ln_gamma`] values loses them.
+fn poisson_term(x: f64, mean: f64) -> f64 {
+	if x == 0.0 {
+		return (-mean).exp();
+	}
+	(-stirling_rest(x) - deviance(x, mean)).exp() / (2.0 * PI * x).sqrt()
+}
+
+/// `Γ(x + y + 1)/(Γ(x + 1)·Γ(y + 1))·p^x·q^y` where `q = 1 − p` (see [`poisson_term`]).
+fn binomial_term(x: f64, y: f64, p: f64, q: f64) -> f64 {
+	let n = x + y;
+	if x == 0.0 || y == 0.0 {
+		let (p, q) = if x == 0.0 { (p, q) } else { (q, p) };
+		return if p < 0.1 {
+			(-deviance(n, n * q) - n * p).exp()
+		} else {
+			(n * q.ln()).exp()
+		};
+	}
+	let rest = stirling_rest(n) - stirling_rest(x) - stirling_rest(y);
+	(rest - deviance(x, n * p) - deviance(y, n * q)).exp() * (n / x / y / (2.0 * PI)).sqrt()
+}
+
+/// TI's Domain error for a t, χ² or F distribution with over two million degrees of freedom in all (t counts one
+/// more). It bounds [`steps`] too.
+pub fn check_freedom(all: f64) -> Result<(), CasError> {
+	if all <= 2e6 { Ok(()) } else { Err(CasError::ti(260)) }
+}
+
+/// Most steps of a series or continued fraction with the parameter `a`: near the mean it needs up to `9·√a`.
+fn steps(a: f64) -> u32 {
+	3000 + (10.0 * a.sqrt()) as u32
 }
 
 /// Regularized lower incomplete gamma function `P(a, x)`.
@@ -49,16 +103,16 @@ pub fn gamma_p(a: f64, x: f64) -> f64 {
 		return 1.0 - compat::gamma_q(a, x);
 	}
 	if x < a + 1.0 {
-		let (mut sum, mut term, mut n) = (1.0 / a, 1.0 / a, a);
+		let (mut sum, mut term, mut n) = (1.0, 1.0, a);
 		for _ in 0..steps(a) {
 			n += 1.0;
 			term *= x / n;
 			sum += term;
-			if term.abs() < sum.abs() * 1e-17 {
+			if term < sum * 1e-17 {
 				break;
 			}
 		}
-		(sum.ln() - x + a * x.ln() - ln_gamma(a)).exp()
+		sum * poisson_term(a, x)
 	} else {
 		1.0 - gamma_q_cf(a, x)
 	}
@@ -72,7 +126,8 @@ fn gamma_q_cf(a: f64, x: f64) -> f64 {
 	let mut d = 1.0 / b;
 	let mut h = d;
 	for i in 1..steps(a) {
-		let an = -(i as f64) * (i as f64 - a);
+		let i = f64::from(i);
+		let an = -i * (i - a);
 		b += 2.0;
 		d = an * d + b;
 		if d.abs() < tiny {
@@ -89,65 +144,52 @@ fn gamma_q_cf(a: f64, x: f64) -> f64 {
 			break;
 		}
 	}
-	(-x + a * x.ln() - ln_gamma(a)).exp() * h
+	a * poisson_term(a, x) * h
 }
 
-/// Regularized incomplete beta function `I_x(a, b)`.
-pub fn beta_i(a: f64, b: f64, x: f64) -> f64 {
+/// Regularized incomplete beta function `I_x(a, b)`; `y` is `1 − x`.
+pub fn beta_i(a: f64, b: f64, x: f64, y: f64) -> f64 {
 	if x <= 0.0 {
 		return 0.0;
 	}
-	if x >= 1.0 {
+	if y <= 0.0 {
 		return 1.0;
 	}
 	if compat::on() {
 		return compat::beta_i(a, b, x);
 	}
-	let front = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
-	if x < (a + 1.0) / (a + b + 2.0) {
-		front * beta_cf(a, b, x) / a
+	let front = binomial_term(a, b, x, y) * a / (a + b) * b;
+	if a * y > b * x {
+		front / beta_cf(a, b, x, y)
 	} else {
-		1.0 - front * beta_cf(b, a, 1.0 - x) / b
+		1.0 - front / beta_cf(b, a, y, x)
 	}
 }
 
-fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
+/// The continued fraction `x^a·y^b/(B(a, b)·I_x(a, b))` of Didonato and Morris, for `x` below the mean. Its terms
+/// take `a·y − b·x` as it is, so that a large `a` or `b` costs no digits.
+fn beta_cf(a: f64, b: f64, x: f64, y: f64) -> f64 {
 	let tiny = 1e-300;
-	let (qab, qap, qam) = (a + b, a + 1.0, a - 1.0);
-	let mut c = 1.0;
-	let mut d = 1.0 - qab * x / qap;
-	if d.abs() < tiny {
-		d = tiny;
-	}
-	d = 1.0 / d;
-	let mut h = d;
-	for m in 1..steps(a.max(b)) {
-		let m = m as f64;
-		let m2 = 2.0 * m;
-		let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-		d = 1.0 + aa * d;
+	let below = a * y - b * x + 1.0;
+	let mut h = a * below / (a + 1.0);
+	let (mut c, mut d) = (h, 0.0);
+	for m in 1..steps(a.min(b)) {
+		let m = f64::from(m);
+		let k = a + 2.0 * m;
+		let over = (a + m - 1.0) / (k - 1.0) * ((a + b + m - 1.0) / (k - 1.0)) * (m * (b - m) * x * x);
+		let under = m + m * (b - m) * x / (k - 1.0) + (a + m) * (below + m * (1.0 + y)) / (k + 1.0);
+		d = under + over * d;
 		if d.abs() < tiny {
 			d = tiny;
 		}
-		c = 1.0 + aa / c;
+		c = under + over / c;
 		if c.abs() < tiny {
 			c = tiny;
 		}
 		d = 1.0 / d;
-		h *= d * c;
-		let aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-		d = 1.0 + aa * d;
-		if d.abs() < tiny {
-			d = tiny;
-		}
-		c = 1.0 + aa / c;
-		if c.abs() < tiny {
-			c = tiny;
-		}
-		d = 1.0 / d;
-		let delta = d * c;
+		let delta = c * d;
 		h *= delta;
-		if (delta - 1.0).abs() < 1e-16 {
+		if (delta - 1.0).abs() < f64::EPSILON {
 			break;
 		}
 	}
@@ -273,15 +315,17 @@ pub fn t_cdf_at(t: f64, df: f64) -> f64 {
 	if t.is_infinite() {
 		return if t > 0.0 { 1.0 } else { 0.0 };
 	}
-	let x = df / (df + t * t);
-	let tail = 0.5 * beta_i(df / 2.0, 0.5, x);
+	let all = df + t * t;
+	let tail = 0.5 * beta_i(df / 2.0, 0.5, df / all, t * t / all);
 	if t > 0.0 { 1.0 - tail } else { tail }
 }
 
 /// `tPdf(x, df)`.
 pub fn t_pdf(x: f64, df: f64) -> f64 {
-	(ln_gamma((df + 1.0) / 2.0) - ln_gamma(df / 2.0)).exp() / (df * PI).sqrt()
-		* (1.0 + x * x / df).powf(-(df + 1.0) / 2.0)
+	let h = df / 2.0;
+	// Γ(h + 1/2)/(Γ(h)·√h), from Stirling's formula.
+	let gammas = (stirling_rest(h + 0.5) - stirling_rest(h) - 0.5 + h * (0.5 / h).ln_1p()).exp();
+	gammas / (2.0 * PI).sqrt() * (-(h + 0.5) * (x * x / df).ln_1p()).exp()
 }
 
 /// `tCdf(lower, upper, df)`.
@@ -291,7 +335,15 @@ pub fn t_cdf(lo: f64, hi: f64, df: f64) -> f64 {
 
 /// `invt(area, df)`.
 pub fn inv_t(area: f64, df: f64) -> f64 {
-	invert(|x| t_cdf_at(x, df), area, -1e3, 1e3)
+	if area == 0.0 {
+		f64::NEG_INFINITY
+	} else if area == 0.5 {
+		0.0
+	} else if area > 0.5 {
+		-inv_t(1.0 - area, df)
+	} else {
+		invert(|x| t_cdf_at(x, df), area, -1e3, 0.0)
+	}
 }
 
 /// χ² CDF at `x`.
@@ -330,7 +382,7 @@ pub fn chi2_pdf(x: f64, df: f64) -> f64 {
 			0.0
 		};
 	}
-	((df / 2.0 - 1.0) * x.ln() - x / 2.0 - (df / 2.0) * 2f64.ln() - ln_gamma(df / 2.0)).exp()
+	df / 2.0 * poisson_term(df / 2.0, x / 2.0) / x
 }
 
 /// `χ²Cdf(lower, upper, df)`.
@@ -357,7 +409,8 @@ pub fn f_cdf_at(x: f64, d1: f64, d2: f64) -> f64 {
 		// TI takes it from the upper tail, which shows where the fraction has not settled.
 		1.0 - f_upper(x, d1, d2)
 	} else {
-		beta_i(d1 / 2.0, d2 / 2.0, d1 * x / (d1 * x + d2))
+		let all = d1 * x + d2;
+		beta_i(d1 / 2.0, d2 / 2.0, d1 * x / all, d2 / all)
 	}
 }
 
@@ -366,19 +419,27 @@ pub fn f_upper(x: f64, d1: f64, d2: f64) -> f64 {
 	if x <= 0.0 {
 		1.0
 	} else {
-		beta_i(d2 / 2.0, d1 / 2.0, d2 / (d2 + d1 * x))
+		let all = d1 * x + d2;
+		beta_i(d2 / 2.0, d1 / 2.0, d2 / all, d1 * x / all)
 	}
 }
 
 /// `FPdf(x, dfNumer, dfDenom)`.
 pub fn f_pdf(x: f64, d1: f64, d2: f64) -> f64 {
-	if x <= 0.0 {
+	if x < 0.0 {
 		return 0.0;
 	}
-	let ln = 0.5 * (d1 * (d1 * x).ln() + d2 * d2.ln() - (d1 + d2) * (d1 * x + d2).ln())
-		- x.ln()
-		- (ln_gamma(d1 / 2.0) + ln_gamma(d2 / 2.0) - ln_gamma((d1 + d2) / 2.0));
-	ln.exp()
+	if x == 0.0 {
+		return if d1 == 2.0 {
+			1.0
+		} else if d1 < 2.0 {
+			f64::INFINITY
+		} else {
+			0.0
+		};
+	}
+	let (a, b, all) = (d1 / 2.0, d2 / 2.0, d1 * x + d2);
+	a * b / (a + b) / x * binomial_term(a, b, d1 * x / all, d2 / all)
 }
 
 /// `FCdf(lower, upper, dfNumer, dfDenom)`.
@@ -399,6 +460,9 @@ pub fn inv_f(area: f64, d1: f64, d2: f64) -> f64 {
 fn invert(cdf: impl Fn(f64) -> f64, p: f64, mut lo: f64, mut hi: f64) -> f64 {
 	if !(0.0..=1.0).contains(&p) {
 		return f64::NAN;
+	}
+	if p == 1.0 {
+		return f64::INFINITY;
 	}
 	while cdf(hi) < p && hi < 1e300 {
 		hi *= 10.0;
@@ -431,8 +495,7 @@ pub fn binom_pdf(n: u64, p: f64, x: u64) -> f64 {
 	if p == 1.0 {
 		return if x == n { 1.0 } else { 0.0 };
 	}
-	let (n, x) = (n as f64, x as f64);
-	(ln_gamma(n + 1.0) - ln_gamma(x + 1.0) - ln_gamma(n - x + 1.0) + x * p.ln() + (n - x) * (1.0 - p).ln()).exp()
+	binomial_term(x as f64, (n - x) as f64, p, 1.0 - p)
 }
 
 /// `binomCdf(n, p, lower, upper)` over the integers in `[lower, upper]`.
@@ -443,7 +506,6 @@ pub fn binom_cdf(n: u64, p: f64, lo: f64, hi: f64) -> f64 {
 		return 0.0;
 	}
 	if hi - lo > 1e4 || compat::on() {
-		// shortcut: ln_gamma loses digits over 1ᴇ8 trials, use a saddle-point form when somebody needs them.
 		let n = n as f64;
 		let upto = |k: f64| {
 			if k < 0.0 {
@@ -451,7 +513,7 @@ pub fn binom_cdf(n: u64, p: f64, lo: f64, hi: f64) -> f64 {
 			} else if k >= n {
 				1.0
 			} else {
-				beta_i(n - k, k + 1.0, 1.0 - p)
+				beta_i(n - k, k + 1.0, 1.0 - p, p)
 			}
 		};
 		return upto(hi) - upto(lo - 1.0);
@@ -467,13 +529,12 @@ pub fn poiss_pdf(lambda: f64, x: u64) -> f64 {
 	if lambda == 0.0 {
 		return if x == 0 { 1.0 } else { 0.0 };
 	}
-	let x = x as f64;
-	(x * lambda.ln() - lambda - ln_gamma(x + 1.0)).exp()
+	poisson_term(x as f64, lambda)
 }
 
 /// `poissCdf(λ, lower, upper)`.
 pub fn poiss_cdf(lambda: f64, lo: f64, hi: f64) -> f64 {
-	let lo = lo.ceil().max(0.0);
+	let (lo, hi) = (lo.ceil().max(0.0), hi.floor());
 	if hi < lo {
 		return 0.0;
 	}
@@ -481,15 +542,21 @@ pub fn poiss_cdf(lambda: f64, lo: f64, hi: f64) -> f64 {
 		let below = |k: f64| if k > 0.0 { gamma_q(k, lambda) } else { 0.0 };
 		return below(hi.floor() + 1.0) - below(lo);
 	}
-	if hi.is_infinite() || hi > 1e7 {
-		let below = if lo > 0.0 {
-			poiss_cdf(lambda, 0.0, lo - 1.0)
+	if hi - lo > 1e4 && lambda > 0.0 {
+		// P(X < k) = Q(k, λ) and P(X ≥ k) = P(k, λ), from the side that keeps the digits
+		let end = hi + 1.0;
+		return if lo > lambda {
+			gamma_p(lo, lambda) - if end.is_finite() { gamma_p(end, lambda) } else { 0.0 }
 		} else {
-			0.0
+			let below = if lo > 0.0 { gamma_q(lo, lambda) } else { 0.0 };
+			if end.is_finite() {
+				gamma_q(end, lambda) - below
+			} else {
+				1.0 - below
+			}
 		};
-		return 1.0 - below;
 	}
-	(lo as u64..=hi.floor() as u64)
+	(lo as u64..=hi.min(lo + 1e4) as u64)
 		.map(|k| poiss_pdf(lambda, k))
 		.sum::<f64>()
 		.min(1.0)
@@ -517,6 +584,9 @@ pub fn geom_cdf(p: f64, lo: f64, hi: f64) -> f64 {
 
 /// `invBinom(area, n, p)`: the smallest `k` with `binomCdf(n, p, 0, k) ≥ area`.
 pub fn inv_binom(area: f64, n: u64, p: f64) -> u64 {
+	if area == 1.0 && p > 0.0 {
+		return n;
+	}
 	first(0, n, |k| binom_cdf(n, p, 0.0, k as f64) >= area * (1.0 - 1e-14))
 }
 
@@ -535,9 +605,11 @@ fn first(mut lo: u64, mut hi: u64, test: impl Fn(u64) -> bool) -> u64 {
 
 /// `invBinomN(area, p, x)`: the smallest number of trials `n` with `binomCdf(n, p, 0, x) ≤ area`.
 pub fn inv_binom_n(area: f64, p: f64, x: u64) -> Option<u64> {
+	// TI takes fewer than a million trials.
+	const MOST: u64 = 999_999;
 	let small = |n: u64| binom_cdf(n, p, 0.0, x as f64) <= area;
-	let n = first(x, x.saturating_mul(1000).max(100_000), small);
-	small(n).then_some(n)
+	let n = first(x, MOST, small);
+	(n <= MOST && small(n)).then_some(n)
 }
 
 #[cfg(test)]
@@ -598,6 +670,34 @@ mod tests {
 		assert!(close(ln_gamma(10.0), 12.801_827_480_081_469, 1e-14));
 		assert!(close(ln_gamma(0.5), 0.572_364_942_924_700, 1e-13));
 		assert!(close(erf(0.5), 0.520_499_877_813_047, 1e-13));
-		assert!(close(beta_i(2.0, 3.0, 0.4), 0.5248, 1e-13));
+		assert!(close(beta_i(2.0, 3.0, 0.4, 0.6), 0.5248, 1e-13));
+	}
+
+	// Exact values to 15 digits (mpmath).
+	#[test]
+	fn large_numbers_keep_their_digits() {
+		assert!(close(
+			binom_pdf(1_000_000, 0.5, 500_000),
+			0.000_797_884_361_331_75,
+			1e-13
+		));
+		assert!(close(binom_cdf(2000, 0.3, 0.0, 2000.0), 1.0, 1e-14));
+		assert!(close(t_pdf(1.5, 1e6), 0.129_517_581_499_824, 1e-13));
+		assert!(close(t_cdf(2.0, f64::INFINITY, 1e6), 0.022_750_266_925_659_6, 1e-10));
+		assert!(close(chi2_cdf(0.0, 1e6, 1e6), 0.500_188_063_196_606, 1e-12));
+		assert!(close(chi2_pdf(1e6, 1e6), 0.000_282_094_744_758_083, 1e-12));
+		assert!(close(f_pdf(1.0, 1e4, 1e5), 26.896_230_708_240_3, 1e-12));
+		assert!(close(f_cdf(0.0, 1.01, 1e4, 1e5), 0.750_416_697_031_978, 1e-12));
+		assert!(close(chi2_cdf(0.0, 2e6, 2e6), 0.500_132_980_760_873, 1e-12));
+		assert!(close(
+			poiss_cdf(999_999.0, 0.0, 999_999.0),
+			0.500_265_961_619_264,
+			1e-12
+		));
+		assert!(close(poiss_cdf(3.0, 0.0, f64::INFINITY), 1.0, 1e-15));
+		assert!(close(f_cdf(0.0, 1.0, 1e6, 1e6), 0.5, 1e-12));
+		assert!(close(inv_f(0.5, 1e6, 1e6), 1.0, 1e-12));
+		assert!(check_freedom(2e6).is_ok() && check_freedom(2_000_001.0).is_err());
+		assert!(close(poiss_pdf(1e5, 100_000), 0.001_261_565_209_705_3, 1e-13));
 	}
 }

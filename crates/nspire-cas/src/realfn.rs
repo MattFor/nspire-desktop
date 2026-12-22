@@ -98,7 +98,7 @@ fn binom_to(n: f64, p: f64, k: f64) -> f64 {
 	if k >= n {
 		1.0
 	} else {
-		d::beta_i(n - k, k + 1.0, 1.0 - p)
+		d::beta_i(n - k, k + 1.0, 1.0 - p, p)
 	}
 }
 

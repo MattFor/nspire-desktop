@@ -341,6 +341,35 @@ fn statistics_of_lists() {
 	]);
 }
 
+#[test]
+fn distributions_outside_their_domain() {
+	auto(&[
+		("normCdf(60,50,55,5)", "Error 260"),
+		("normCdf(0,{1,2,3})", "Error 50"),
+		("normCdf({0,1},{1,2,3})", "Error 240"),
+		("normCdf(−∞,∞)", "1."),
+		("tCdf(1,∞,5)", "0.181609"),
+		("normPdf({0,_})", "{0.398942,_}"),
+		("binomCdf(5,0.5,{0,_},{1,2})", "{0.1875,_}"),
+		("invt(0.5,5)", "0."),
+		("invt(0,5)", "−∞"),
+		("invt(1,5)", "∞"),
+		("invχ²(1,5)", "∞"),
+		("χ²Pdf(0,1)", "Error 260"),
+		("χ²Cdf(3,1,2)", "Error 260"),
+		("χ²Cdf(0,3,2.5)", "Error 260"),
+		("FPdf(0,2,5)", "1."),
+		("binomCdf(5,0.5,6,5)", "Error 260"),
+		("binomPdf(5,0.5,1.5)", "Error 260"),
+		("invBinom(1,50,0.02)", "50"),
+		("invBinom(0.5,5,0.5,1)", "[[2,0.5]]"),
+		("poissPdf(3,2.5)", "Error 260"),
+		("poissCdf(3,5,2)", "Error 260"),
+		("geomPdf(0.5,2.5)", "Error 260"),
+		("geomCdf(0.5,10,3)", "Error 260"),
+	]);
+}
+
 /// Text that the engine's own reader would change comes back as it was.
 #[test]
 fn texts_keep_their_signs_in_the_engine() {
@@ -358,5 +387,34 @@ fn functions_with_a_unit_in_each_branch() {
 		("fa(q)", "piecewise(q,q>0,−q,q≤0)*_m"),
 		("h(n):=when(n<1,0*_m,h(n-1)+1*_m)", "Done"),
 		("h(60)", "60.*_m"),
+	]);
+}
+
+/// TI's Domain error for more degrees of freedom, trials or events than it takes; right values up to there.
+#[test]
+fn large_parameters() {
+	auto(&[
+		("tCdf(0,1,1999999)", "0.341345"),
+		("tCdf(0,1,2000000)", "Error 260"),
+		("invt(0.6,1ᴇ16)", "Error 260"),
+		("FCdf(0,1,1000000,1000000)", "0.5"),
+		("FCdf(0,1,3,1999997)", "0.608375"),
+		("FCdf(0,1,3,1999998)", "Error 260"),
+		("invF(0.5,1ᴇ30,1ᴇ30)", "Error 260"),
+		("χ²Cdf(0,2000000,2000000)", "0.500133"),
+		("χ²Cdf(0,3,2000001)", "Error 260"),
+		("binomPdf(999999,0.5,500000)", "0.000798"),
+		("binomPdf(1000000,0.5,500000)", "Error 260"),
+		("poissCdf(999999,0,999999)", "0.500266"),
+		("poissCdf(1000000,0,1000000)", "Error 260"),
+		("poissCdf(3,10,∞)", "0.001102"),
+		("tTest 100,100.01,15,1ᴇ7", "Error 260"),
+		("tInterval 100,15,1ᴇ7", "Error 260"),
+		("tTest_2Samp 20,3,1ᴇ7,20.01,4,1ᴇ7", "Error 260"),
+		("FTest_2Samp 3,1ᴇ7,3.001,1ᴇ7", "Error 260"),
+		("χ²GOF {10,20},{15,15},2000000", "Done"),
+		("χ²GOF {10,20},{15,15},2000001", "Error 260"),
+		("χ²GOF {10,20},{15,15},1.5", "Error 260"),
+		("invBinomN(0.5,0.3,1000000)", "Error 780"),
 	]);
 }
