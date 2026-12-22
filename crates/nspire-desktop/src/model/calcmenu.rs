@@ -676,7 +676,8 @@ pub const MENU: &[Item] = &[
 						&[
 							Insert("Auto", "setMode(5,1)▮"),
 							Insert("Approximate", "setMode(5,2)▮"),
-							Insert("Exact", "setMode(5,4)▮"),
+							// TI's menu has setMode(5,4) here, which its engine refuses.
+							Insert("Exact", "setMode(5,3)▮"),
 						],
 					),
 					Sub(
@@ -761,7 +762,19 @@ mod tests {
 		assert_eq!(find("2.7.1"), Some(("Proper Fraction", "propFrac(▮)")));
 		assert_eq!(find("4.F.5"), Some(("Numerical Function Maximum", "nfMax(▮)")));
 		assert_eq!(find("9.8.1.Q"), Some(("Fix12", "setMode(1,26)▮")));
-		assert_eq!(find("9.8.5.3"), Some(("Exact", "setMode(5,4)▮")));
+		let modes = all
+			.iter()
+			.filter_map(|(.., t)| t.strip_prefix("setMode(")?.strip_suffix(")▮"));
+		let mut settings = nspire_math::format::DisplaySettings::default();
+		let mut set = 0;
+		for (mode, value) in modes.filter_map(|m| m.split_once(',')) {
+			assert!(
+				settings.set_mode(mode.parse().unwrap(), value.parse().unwrap()),
+				"{mode},{value}"
+			);
+			set += 1;
+		}
+		assert_eq!(set, 46);
 		assert_eq!(key(0), '1');
 		assert_eq!(key(9), 'A');
 		assert_eq!(key(19), 'K');

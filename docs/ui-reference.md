@@ -1266,7 +1266,8 @@ What the insertions have in common **[TI]**:
     - Each item of submenus 1-8 inserts `setMode(m,v)▮`, m being the submenu's number and v the item's
       position: seen `setMode(1,1)▮` (Float), `setMode(1,2)▮` (Float1), `setMode(1,15)▮` (Fix1),
       `setMode(1,26)▮` (Fix12), `setMode(2,1)▮` to `setMode(2,3)▮`, `setMode(4,3)▮` (Polar), `setMode(8,2)▮`
-      (Eng/US). Labels of 3-8 `[str: phoenix/scpd]`.
+      (Eng/US). Labels of 3-8 `[str: phoenix/scpd]`. `Exact` alone breaks the rule: TI's program has `setMode(5,4)`
+      for it, which its own engine refuses (`Domain error`). The app inserts `setMode(5,3)`.
     - `9:Get Mode` → `getMode(▮)`
     - `A:Get Language Info` → `getLangInfo()▮`
     - `B:Get Platform Info` → `getPlatform(▮)`
