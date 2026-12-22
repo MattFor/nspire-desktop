@@ -510,6 +510,102 @@ fn oracle_fidelity() {
 	);
 }
 
+/// The engine works as before after each entry, also after an error: a mode or an assumption that a command leaves
+/// behind changes later answers without a message. A few entries always, and both golden sets where they are.
+#[test]
+fn every_entry_leaves_the_engine_as_it_was() {
+	let Some(giac) = locate_giac() else {
+		eprintln!("skipped: giac is not installed");
+		return;
+	};
+	let entries = [
+		"solve(x^4+1=0,x)",
+		"cSolve(x^4=5,x)",
+		"cPolyRoots(x^4+1,x)",
+		"cFactor(x^4+1,x)",
+		"fMin((x-5)^2,x,0,10)",
+		"∫(√(x),x,0,1)",
+		"limit(abs(x-3)/(x-3),x,3,1)",
+		"solve(x^2=4,x)|x>0",
+		"deSolve(y'=x*y,x,y)",
+		"solve(x=1,\"a\")",
+		"1/0+x",
+	];
+	let mut examples = vec![Example {
+		id: "always".into(),
+		entry: "*".into(),
+		section: String::new(),
+		note: String::new(),
+		caption: String::new(),
+		rows: entries.iter().map(|e| ((*e).to_owned(), String::new())).collect(),
+	}];
+	for folder in ["NSPIRE_CAS_GOLDEN", "NSPIRE_CAS_ORACLE"] {
+		examples.extend(std::env::var_os(folder).map_or(Vec::new(), |dir| load(Path::new(&dir))));
+	}
+	let groups = groups(&examples);
+	let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+	let changed: Vec<String> = std::thread::scope(|scope| {
+		let handles: Vec<_> = groups
+			.chunks(groups.len().div_ceil(threads).max(1))
+			.map(|chunk| {
+				let giac = giac.clone();
+				std::thread::Builder::new()
+					.stack_size(64 << 20)
+					.spawn_scoped(scope, move || {
+						chunk
+							.iter()
+							.flat_map(|g| changes_of_state(g, &giac))
+							.collect::<Vec<_>>()
+					})
+					.expect("worker thread")
+			})
+			.collect();
+		handles.into_iter().flat_map(|h| h.join().expect("worker")).collect()
+	});
+	assert!(changed.is_empty(), "{}", changed.join("\n"));
+}
+
+/// The entries of one problem after which an expression in one of their names has another answer than in a new engine.
+fn changes_of_state(group: &[&Example], giac: &Path) -> Vec<String> {
+	let new = || {
+		let mut cas = GiacCas::with_program(Some(giac.to_path_buf()));
+		cas.set_timeout(std::time::Duration::from_secs(5));
+		cas
+	};
+	let answer = |cas: &mut GiacCas, name: &str, s: &DisplaySettings| {
+		let probe = "{√(zq^2),abs(zq-7),abs(zq+7),d(sin(zq),zq),∫(zq/3,zq)}".replace("zq", name);
+		match cas.evaluate(&parse(&probe).expect("probe"), s) {
+			Ok(o) => plain(&o.display).to_lowercase(),
+			Err(e) => e.display(),
+		}
+	};
+	let (mut cas, mut fresh) = (new(), new());
+	let (mut ans, mut out) = (None, Vec::new());
+	for ex in group {
+		let s = settings_for(ex);
+		let before = answer(&mut fresh, "zq", &s);
+		for (input, _) in &ex.rows {
+			let Ok(entry) = parse(input) else { continue };
+			if let Ok(o) = cas.evaluate(&entry, &s) {
+				ans = Some(o.value);
+			}
+			let mut names = vec!["zq".to_owned()];
+			free_symbols(&entry, &mut names);
+			names.retain(|n| n != "ans" && n.chars().all(|c| c.is_ascii_alphabetic()) && cas.definition(n).is_none());
+			names.sort();
+			names.dedup();
+			for name in names {
+				let after = answer(&mut cas, &name, &s);
+				if after != before.replace("zq", &name) {
+					out.push(format!("{} {input}: {name} gives {after}, not {before}", ex.id));
+				}
+			}
+			cas.set_ans(ans.clone());
+		}
+	}
+	out
+}
+
 fn suite(name: &str, folder_var: &str, report_var: &str, floor: f64) {
 	let Some(dir) = std::env::var_os(folder_var).map(PathBuf::from) else {
 		eprintln!("skipped: set {folder_var} to the {name} folder");
