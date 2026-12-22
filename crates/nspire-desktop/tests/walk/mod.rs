@@ -395,7 +395,7 @@ fn walk_documents(c: &Ctx) -> Result<(), String> {
 					continue;
 				}
 			};
-			if t.doc.borrow().save().ok().as_ref() != Some(&bytes) {
+			if t.bytes().ok().as_ref() != Some(&bytes) {
 				faults.push(what("two saves in a row differ".into()));
 			}
 			match Document::open(&bytes) {

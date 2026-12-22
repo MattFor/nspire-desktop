@@ -279,6 +279,8 @@ fn focus_every_page(c: &Ctx) -> Result<(), String> {
 		// The page goes while it has the keyboard, then the tools take it.
 		t.focus_page();
 		c.h.xdotool(&["key", "3"])?;
+		// The key reaches the page first, as from one person's hands.
+		c.h.pump(100);
 		w.activate("delete-page");
 		c.wait("the page is gone", || t.page() == first)?;
 		c.h.xdotool(&["key", "F6"])?;
@@ -289,7 +291,9 @@ fn focus_every_page(c: &Ctx) -> Result<(), String> {
 		})
 		.map_err(|e| format!("{name}: {e}"))?;
 		w.activate("undo");
-		c.wait("the page is back", || w.sorter.row_at_index(2).is_some())?;
+		c.wait("the page is back", || {
+			t.doc.borrow().problem(first.problem).is_ok_and(|p| p.page_count() == 2)
+		})?;
 		t.go_to(second);
 		t.focus_page();
 		w.activate("delete-page");
