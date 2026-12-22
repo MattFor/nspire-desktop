@@ -4178,6 +4178,7 @@ const GROUP_STARTS: &[&str] = &[
 fn groups() -> Vec<Vec<(&'static str, Test)>> {
 	let list: &[(&'static str, Test)] = &[
 		("startup_layout", startup_layout),
+		("critical_messages_are_seen", critical_messages_are_seen),
 		("sorting_and_filter", sorting_and_filter),
 		("navigation", navigation),
 		("new_folder_and_rename", new_folder_and_rename),
@@ -4360,6 +4361,17 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 	groups
 }
 
+/// A critical message fails the case that caused it: this one writes its own and must find it.
+fn critical_messages_are_seen(_: &Ctx) -> Result<(), String> {
+	common::criticals()?;
+	glib::g_critical!("Test", "written on purpose");
+	let seen = common::criticals();
+	check(
+		seen.as_ref().is_err_and(|e| e.contains("Test: written on purpose")),
+		|| format!("the harness missed the message: {seen:?}"),
+	)
+}
+
 fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 	let docs = h.home.join("documents");
 	setup_files(&docs);
@@ -4434,7 +4446,8 @@ fn tests(h: &Harness) -> Vec<(&'static str, Result<(), String>)> {
 			}
 			// A failed test may leave a dialog open; close it so the next test starts clean.
 			close_dialogs(&c);
-			(*name, r)
+			let quiet = common::criticals().inspect_err(|e| eprintln!("{name}: {e}"));
+			(*name, r.and(quiet))
 		})
 		.collect()
 }

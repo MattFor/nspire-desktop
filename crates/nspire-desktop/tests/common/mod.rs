@@ -325,7 +325,48 @@ pub fn case_started() {
 	}
 }
 
+/// Critical messages of GTK and its libraries since the last call of [`criticals`].
+static CRITICAL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Harmless messages, as (part of the text, first GTK 4 minor version without it).
+const HARMLESS: &[(&str, u32)] = &[
+	// The box layout tries wider and wider sizes for a window that is too low for its content, and complains when
+	// wrapped text needs more height at some width. It then takes the smaller height, as later versions do at once.
+	("Expect overlapping widgets.", 18),
+];
+
+/// Fails with the critical messages since the last call: GTK goes on after one, but on freed or wrong objects.
+pub fn criticals() -> Result<(), String> {
+	let mut all = std::mem::take(&mut *CRITICAL.lock().unwrap());
+	all.dedup();
+	check(all.is_empty(), || {
+		format!("critical messages:\n    {}", all.join("\n    "))
+	})
+}
+
+fn collect_criticals() {
+	glib::log_set_writer_func(|level, fields| {
+		if level == glib::LogLevel::Critical {
+			let field = |key| {
+				fields
+					.iter()
+					.find(|f| f.key() == key)
+					.and_then(|f| f.value_str())
+					.unwrap_or_default()
+			};
+			let text = field("MESSAGE");
+			let harmless = |&(part, fixed): &(&str, u32)| text.contains(part) && gtk::minor_version() < fixed;
+			if !HARMLESS.iter().any(harmless) {
+				let text = format!("{}: {text}", field("GLIB_DOMAIN"));
+				CRITICAL.lock().unwrap().push(text);
+			}
+		}
+		glib::log_writer_default(level, fields)
+	});
+}
+
 fn child(tests: Tests) -> ExitCode {
+	collect_criticals();
 	// A hung case must not keep the display and the bus alive: give up after five minutes on one case.
 	let limit = std::env::var("NSPIRE_GUI_TIMEOUT")
 		.ok()
