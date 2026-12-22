@@ -296,9 +296,6 @@ fn start(tab: &DocTab) -> bool {
 
 /// Run a program in a fresh Shell, as TI's Run does.
 pub fn run(tab: &DocTab, stem: &str, source: &str) {
-	if tab.is_read_only() {
-		return;
-	}
 	if !start(tab) {
 		return;
 	}
@@ -316,9 +313,6 @@ pub fn run(tab: &DocTab, stem: &str, source: &str) {
 
 /// A line typed in the Shell: the answer to `input()`, or a command.
 pub fn submit(tab: &DocTab, line: &str) {
-	if tab.is_read_only() {
-		return;
-	}
 	if tab.python.waiting.get() {
 		append(tab, &format!("{line}\n"));
 		tab.python.waiting.set(false);
@@ -381,9 +375,6 @@ fn fill(entry: &gtk::Entry, text: &str) {
 
 /// Tools ▸ Reinitialize Shell: a new interpreter on the next command, an empty transcript.
 pub fn reinitialize(tab: &DocTab) {
-	if tab.is_read_only() {
-		return;
-	}
 	tab.python.session.borrow_mut().take();
 	tab.python.generation.set(tab.python.generation.get() + 1);
 	tab.python.running.set(false);
@@ -442,7 +433,7 @@ pub fn insert_snippet(tab: &DocTab, template: &str) {
 /// Comment/Uncomment, Beginning and End of Line, Jump to Top and Bottom in the Shell (`model::pymenu`). `false` when
 /// the view has no such item.
 pub fn edit(tab: &DocTab, what: &str) -> bool {
-	if let Some(s) = tab.shell_view().filter(|_| !tab.is_read_only()) {
+	if let Some(s) = tab.shell_view() {
 		match what {
 			"dir" => {
 				s.insert_snippet(tab, "dir()");
@@ -1033,9 +1024,6 @@ fn request(tab: &DocTab, r: Request) {
 /// `/PyLib/<name>.tns`, on the handheld on `port` (the folder is created when missing), through the usual transfer
 /// with its progress and replace prompt. The Shell's item lists the document's programs first, as its Run... does.
 pub async fn install_module(w: Window, tab: DocTab, port: String) {
-	if tab.is_read_only() {
-		return;
-	}
 	if let Some(v) = tab.python_view() {
 		if v.checked().await {
 			install(w, v.stem(), v.source(), port).await;
@@ -1091,9 +1079,6 @@ async fn install(w: Window, stem: String, source: String, port: String) {
 /// Insert ▸ Python ▸ New...: TI's dialog asks for the program name and type; the type's imports start the
 /// program.
 pub async fn new_program(tab: DocTab) {
-	if tab.is_read_only() {
-		return;
-	}
 	let Some(w) = tab.window() else { return };
 	let (tx, rx) = async_channel::bounded::<Option<(String, u32)>>(1);
 	let dlg = gtk::Window::builder()
@@ -1441,7 +1426,6 @@ impl EditorView {
 				}
 			});
 		}
-		view.set_editable(!tab.is_read_only());
 		view.add_css_class("python-editor");
 		view.add_css_class("python-text");
 		view.update_property(&[gtk::accessible::Property::Label(&format!("Python Editor: {}", py.name))]);
@@ -1621,9 +1605,6 @@ impl EditorView {
 	/// for Open... The app stores a program as it is typed, so TI's question about unsaved changes has nothing to ask.
 	fn close(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() {
-			return;
-		}
 		self.flush();
 		let file = tab.doc.borrow().file(&self.name).map(|f| f.data.clone());
 		let keep = file.map(|data| Edit::SetFile {
@@ -1839,7 +1820,7 @@ impl EditorView {
 			return;
 		}
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() || !self.view.is_editable() {
+		if !self.view.is_editable() {
 			return;
 		}
 		let text = self.source();
@@ -1899,9 +1880,6 @@ impl EditorView {
 	/// in a fresh interpreter.
 	pub fn run(&self) {
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() {
-			return;
-		}
 		self.flush();
 		if self.go_to_shell() {
 			run(&tab, &self.stem(), &self.source());
@@ -1911,9 +1889,6 @@ impl EditorView {
 	/// Run ▸ Check Syntax & Save (Ctrl+B): store the program and compile it without running it. The header says that it
 	/// is saved until the text changes or the cursor moves; a syntax error is reported with its line, and the cursor goes to that line.
 	pub fn check_syntax(&self) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
-			return;
-		}
 		let v = self.clone();
 		glib::spawn_future_local(async move {
 			let text = v.source();
@@ -2329,11 +2304,7 @@ impl ShellView {
 		view.add_css_class("python-text");
 		view.update_property(&[gtk::accessible::Property::Label("Python Shell")]);
 		let scroll = gtk::ScrolledWindow::builder().child(&view).vexpand(true).build();
-		let entry = gtk::Entry::builder()
-			.hexpand(true)
-			.has_frame(false)
-			.editable(!tab.is_read_only())
-			.build();
+		let entry = gtk::Entry::builder().hexpand(true).has_frame(false).build();
 		entry.add_css_class("monospace");
 		entry.add_css_class("python-text");
 		entry.update_property(&[gtk::accessible::Property::Label("Python Shell")]);

@@ -71,9 +71,6 @@ impl DataStatsView {
 
 	/// Actions ▸ Insert Text: TI's empty box, 63 by 54 near the plot's middle, with the cursor in it.
 	pub(super) fn insert_text(&self) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
-			return;
-		}
 		let (sx, sy) = self.scale();
 		let (left, bottom) = {
 			let s = self.state.borrow();

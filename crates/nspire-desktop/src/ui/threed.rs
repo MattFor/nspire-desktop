@@ -160,7 +160,6 @@ impl SpaceView {
 		let entries = ["Entry line", "y(t,u)", "z(t,u)"].map(|label| {
 			let e = MathEdit::new();
 			e.set_hexpand(true);
-			e.set_editable(!tab.is_read_only());
 			e.update_property(&[gtk::accessible::Property::Label(label)]);
 			e
 		});
@@ -172,7 +171,6 @@ impl SpaceView {
 		let ranges_button = gtk::Button::with_label("...");
 		ranges_button.set_valign(gtk::Align::Center);
 		ranges_button.set_tooltip_text(Some("3D Plot Parameters"));
-		ranges_button.set_sensitive(!tab.is_read_only());
 		let entry_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 		entry_box.add_css_class("graphs-entry");
 		entry_box.set_valign(gtk::Align::Start);
@@ -599,7 +597,7 @@ impl SpaceView {
 	}
 
 	fn edits(&self, mut edits: Vec<Edit3d>) -> bool {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return false;
 		};
 		// A turn that is not stored yet belongs to this step; the page is read again after it.
@@ -631,9 +629,9 @@ impl SpaceView {
 
 	/// Stores the camera, when a turn or a zoom moved it.
 	pub fn store_camera(&self) {
-		// A read-only page turns too, on the screen alone. Auto Rotation is stored where it ends: a step for each
-		// place it passes would leave Undo nothing else to take back.
-		if self.tool.get() == Tool::AutoRotation || self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
+		// Auto Rotation is stored where it ends: a step for each place it passes would leave Undo nothing else to
+		// take back.
+		if self.tool.get() == Tool::AutoRotation {
 			return;
 		}
 		let camera = self.camera.get();
@@ -1087,9 +1085,8 @@ impl SpaceView {
 			}
 			self.filled.replace(self.rows());
 		}
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		let visible = current.as_ref().is_some_and(|g| g.visible);
-		self.check.set_sensitive(editable && current.is_some());
+		self.check.set_sensitive(current.is_some());
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
 		}
@@ -1186,7 +1183,7 @@ impl SpaceView {
 
 	/// Enter in a row: goes on to the next empty one, or defines the graph and hides the line.
 	fn enter(&self, row: usize) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let rows = if self.parametric.get() { 3 } else { 1 };
@@ -1232,9 +1229,6 @@ impl SpaceView {
 
 	/// Stores what the document does not have yet: a turn, the trace, whether the entry line shows.
 	pub fn flush(&self) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
-			return;
-		}
 		self.sliders.flush();
 		self.store_camera();
 		if let Some(z) = self.plane.get() {

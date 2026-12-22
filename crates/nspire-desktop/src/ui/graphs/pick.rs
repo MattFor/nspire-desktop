@@ -145,7 +145,7 @@ impl GraphsView {
 	}
 
 	fn edit_picked(&self, edit: GraphsEdit) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		if tab.apply_from(Edit::Graphs { pane: self.pane, edit }, Some(self.pane)) {

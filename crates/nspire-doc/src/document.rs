@@ -704,7 +704,8 @@ impl Document {
 		}
 	}
 
-	/// Whether the author marked the document read-only (`readOnlyMode`).
+	/// Whether the author marked the document read-only (`readOnlyMode`). As in TI's software every edit works; only
+	/// the file itself must not be saved over: see [`Document::set_read_only`] for the copy.
 	pub fn read_only(&self) -> bool {
 		self.setting("readOnlyMode").is_some_and(|v| v.trim() == "1")
 	}
@@ -755,12 +756,12 @@ impl Document {
 
 	/// Whether there is something to undo.
 	pub fn can_undo(&self) -> bool {
-		!self.read_only() && !self.journal.undo.is_empty()
+		!self.journal.undo.is_empty()
 	}
 
 	/// Whether there is something to redo.
 	pub fn can_redo(&self) -> bool {
-		!self.read_only() && !self.journal.redo.is_empty()
+		!self.journal.redo.is_empty()
 	}
 
 	/// The label of the step [`Document::undo`] would revert.
@@ -901,9 +902,6 @@ impl Document {
 	///
 	/// An open transaction is committed first. Returns the changes, or `None` when there is nothing to undo.
 	pub fn undo(&mut self) -> Option<Vec<Change>> {
-		if self.read_only() {
-			return None;
-		}
 		self.commit_all();
 		let step = self.journal.undo.pop()?;
 		self.changes.clear();
@@ -917,9 +915,6 @@ impl Document {
 
 	/// Repeats the last undone step.
 	pub fn redo(&mut self) -> Option<Vec<Change>> {
-		if self.read_only() {
-			return None;
-		}
 		self.commit_all();
 		let step = self.journal.redo.pop()?;
 		self.changes.clear();

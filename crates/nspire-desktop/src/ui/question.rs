@@ -118,19 +118,15 @@ fn add_css() {
 }
 
 /// A chem field: digits typed after an element become subscripts, as TI shows them.
-fn chem_entry(text: &str, editable: bool) -> gtk::Entry {
-	let e = gtk::Entry::builder()
-		.text(text)
-		.editable(editable)
-		.has_frame(false)
-		.build();
+fn chem_entry(text: &str) -> gtk::Entry {
+	let e = gtk::Entry::builder().text(text).has_frame(false).build();
 	super::notes::keep_xml_chars_in(&e);
 	e.connect_changed(super::notes::subscript_typing);
 	e
 }
 
 /// One box per part of the answer, with TI's labels; the two boxes of a point share a row.
-fn field_boxes(q: &Question, editable: bool, answer: &gtk::Box) -> Vec<MathEdit> {
+fn field_boxes(q: &Question, answer: &gtk::Box) -> Vec<MathEdit> {
 	let equation = q.kind == QuestionKind::Equation;
 	let left = match (equation, q.function) {
 		(false, _) => "",
@@ -158,7 +154,7 @@ fn field_boxes(q: &Question, editable: bool, answer: &gtk::Box) -> Vec<MathEdit>
 	for (i, f) in q.fields.iter().enumerate() {
 		let e = MathEdit::new();
 		e.set_text(&f.text);
-		e.set_editable(editable && f.role != FieldRole::Start);
+		e.set_editable(f.role != FieldRole::Start);
 		e.set_hexpand(true);
 		e.add_css_class("question-field");
 		let second = q.kind == QuestionKind::Coordinates && i % 2 == 1;
@@ -245,7 +241,6 @@ impl QuestionView {
 	/// The view of the Question page on `pane`.
 	pub fn new(tab: &DocTab, pane: PaneId, q: &Question) -> QuestionView {
 		add_css();
-		let editable = !tab.is_read_only();
 		let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
 		let (band, prompt) = prompt::build(tab, q);
 		body.append(&band);
@@ -267,7 +262,6 @@ impl QuestionView {
 					if single && let Some(first) = choices.first() {
 						b.set_group(Some(first));
 					}
-					b.set_sensitive(editable);
 					answer.append(&b);
 					choices.push(b);
 				}
@@ -275,7 +269,6 @@ impl QuestionView {
 			QuestionKind::Open => {
 				let t = gtk::TextView::builder()
 					.wrap_mode(gtk::WrapMode::WordChar)
-					.editable(editable)
 					.css_classes(["question-text"])
 					.build();
 				t.update_property(&[gtk::accessible::Property::Label("Answer")]);
@@ -284,7 +277,7 @@ impl QuestionView {
 				text = Some(t);
 			}
 			QuestionKind::Chemistry => {
-				let e = chem_entry("", editable);
+				let e = chem_entry("");
 				e.add_css_class("question-field");
 				e.update_property(&[gtk::accessible::Property::Label("Answer")]);
 				answer.append(&e);
@@ -301,7 +294,7 @@ impl QuestionView {
 			}
 			_ if q.dropped => {
 				let boxes = gtk::Box::new(gtk::Orientation::Vertical, 8);
-				fields = field_boxes(q, editable, &boxes);
+				fields = field_boxes(q, &boxes);
 				let g = gtk::DrawingArea::builder()
 					.content_width(220)
 					.content_height(220)
@@ -315,10 +308,10 @@ impl QuestionView {
 				answer.append(&beside);
 				graph = Some(g);
 			}
-			_ => fields = field_boxes(q, editable, &answer),
+			_ => fields = field_boxes(q, &answer),
 		}
 		if let Some(image) = &q.image {
-			let picture = image::build(tab, image, editable);
+			let picture = image::build(tab, image);
 			body.insert_child_after(&picture.root, Some(&band));
 			(choices, labels) = (picture.choices, picture.labels);
 		}
@@ -387,14 +380,14 @@ impl QuestionView {
 				}
 			});
 		}
-		v.connect_graph(editable);
+		v.connect_graph();
 		v.quiet.set(false);
 		v
 	}
 
 	/// Draws the points that the boxes hold. A click puts the first point without coordinates, or else the nearest
 	/// one, on the nearest whole numbers; the boxes take every other value.
-	fn connect_graph(&self, editable: bool) {
+	fn connect_graph(&self) {
 		let Some(graph) = &self.graph else { return };
 		let weak = Rc::downgrade(&self.0);
 		graph.set_draw_func(move |g, cr, w, h| {
@@ -406,9 +399,6 @@ impl QuestionView {
 		for f in &self.fields {
 			let graph = graph.clone();
 			f.connect_changed(move |_| graph.queue_draw());
-		}
-		if !editable {
-			return;
 		}
 		let click = gtk::GestureClick::new();
 		let weak = Rc::downgrade(&self.0);
@@ -443,7 +433,7 @@ impl QuestionView {
 
 	/// Insert ▸ Expression Box and Chem Box: an empty box at the cursor of the open response, with the keyboard.
 	fn add_box(&self, held: &AnswerRun) {
-		let Some(view) = self.text.as_ref().filter(|v| v.is_editable()) else {
+		let Some(view) = &self.text else {
 			return;
 		};
 		let b = view.buffer();
@@ -494,7 +484,6 @@ impl QuestionView {
 			AnswerRun::Expression(t) => {
 				let e = MathEdit::new();
 				e.set_text(t);
-				e.set_editable(view.is_editable());
 				(
 					Inset::Expression(e.clone()),
 					e.upcast::<gtk::Widget>(),
@@ -502,7 +491,7 @@ impl QuestionView {
 				)
 			}
 			AnswerRun::Chem(t) => {
-				let e = chem_entry(t, view.is_editable());
+				let e = chem_entry(t);
 				e.set_width_chars(8);
 				(Inset::Chem(e.clone()), e.upcast(), "Chem Box")
 			}
@@ -774,7 +763,7 @@ fn is_zero(value: &MathNode, settings: &DisplaySettings) -> bool {
 /// answer, Insert in an open response **[TI]**.
 pub fn tools_menu(view: Option<&QuestionView>) -> gio::Menu {
 	let check = view.is_some_and(QuestionView::can_check);
-	let open = view.is_some_and(|v| v.text.as_ref().is_some_and(gtk::TextView::is_editable));
+	let open = view.is_some_and(|v| v.text.is_some());
 	let items = [
 		CLEAR,
 		if check {

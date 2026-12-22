@@ -2,7 +2,7 @@
 
 use gtk::prelude::*;
 use nspire_doc::apps::{App, coordinate_text};
-use nspire_doc::{Document, Edit, NewApp, PaneId};
+use nspire_doc::{Document, NewApp, PaneId};
 
 use crate::{Ctx, check, focus_main, tab};
 
@@ -214,23 +214,6 @@ pub fn editor_graphs_curves(c: &Ctx) -> Result<(), String> {
 		stored().len() == 1 && shown() == [true] && pens() == [(0, 0)]
 	})?;
 	check(stored()[0].1 == s(&["cos(t)", "sin(t)"]), || format!("{:?}", stored()))?;
-	// A read-only page takes no redefinition, from the y row or a range field, and its box is insensitive.
-	t.apply(Edit::SetSetting {
-		name: "readOnlyMode".into(),
-		value: "1".into(),
-	});
-	c.wait("read-only", || t.is_read_only() && !v.check.is_sensitive())?;
-	menu("parametric")?;
-	v.entry.set_text("t");
-	v.entry2.set_text("9");
-	v.range_fields[1].set_text("1");
-	v.range_fields[1].emit_activate();
-	v.entry2.emit_by_name::<()>("activate", &[]);
-	c.h.pump(300);
-	check(
-		stored().len() == 1 && stored()[0].1 == s(&["cos(t)", "sin(t)"]) && (ranges()[0][1] - tau).abs() < 1e-12,
-		|| format!("{:?} {:?}", stored(), ranges()),
-	)?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

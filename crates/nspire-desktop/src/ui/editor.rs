@@ -567,12 +567,10 @@ impl DocTab {
 
 	/// Store Boldness in the document, as TI does.
 	pub fn set_boldness(&self, percent: u32) {
-		if !self.is_read_only() {
-			self.apply(Edit::SetSetting {
-				name: "boldnessFactor".into(),
-				value: percent.to_string(),
-			});
-		}
+		self.apply(Edit::SetSetting {
+			name: "boldnessFactor".into(),
+			value: percent.to_string(),
+		});
 	}
 
 	/// Capture Page: the page as shown, at the zoom shown and with its background, as TI captures it (TI's image
@@ -716,7 +714,7 @@ impl DocTab {
 		}
 	}
 
-	/// Whether the document is marked read-only.
+	/// Whether the document is marked read-only: it takes every change, but Save asks for another name.
 	pub fn is_read_only(&self) -> bool {
 		self.doc.borrow().read_only()
 	}
@@ -836,9 +834,6 @@ impl DocTab {
 	/// A copied application into the free pane that had the keyboard last, else the page's next one; `false` when
 	/// the page has none.
 	pub fn paste_app(&self, app: AppClip) -> bool {
-		if self.is_read_only() {
-			return false;
-		}
 		self.flush();
 		let p = self.page.get();
 		let n = self.pane_count();
@@ -943,10 +938,21 @@ impl DocTab {
 	}
 
 	/// Write the document to `path`, or to the file that a link there names; marks it saved under that name. After an
-	/// error the file is as it was and the document is still unsaved.
+	/// error the file is as it was and the document is still unsaved. The copy of a read-only document is a normal
+	/// one, as TI saves it.
 	pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
-		let bytes = self.bytes()?;
-		files::write(path, &bytes).map_err(|e| errors::save(path, &e))?;
+		let locked = self.is_read_only();
+		if locked {
+			self.doc.borrow_mut().set_read_only(false);
+		}
+		let written = self.bytes().and_then(|b| {
+			files::write(path, &b).map_err(|e| errors::save(path, &e))?;
+			Ok(b)
+		});
+		if locked && written.is_err() {
+			self.doc.borrow_mut().set_read_only(true);
+		}
+		let bytes = written?;
 		*self.seen.borrow_mut() = std::fs::metadata(path).ok().map(|m| files::Seen::new(&m, &bytes));
 		self.steps.borrow_mut().saved();
 		let name = path
@@ -1287,9 +1293,6 @@ impl DocTab {
 
 	/// Before the document is saved: each script that ran puts its state in it.
 	pub async fn save_scripts(&self) {
-		if self.is_read_only() {
-			return;
-		}
 		super::scripteditor::set_scripts(self);
 		let views: Vec<_> = self.scripts.borrow().values().cloned().collect();
 		for v in views {
@@ -1690,7 +1693,7 @@ impl DocTab {
 		};
 		self.free_pane.set(None);
 		let cell = |i: usize| model::layout_cell(layout.code, total, i);
-		let holder = super::panes::Panes::new(layout, !self.is_read_only());
+		let holder = super::panes::Panes::new(layout, true);
 		let weak = self.downgrade();
 		holder.connect_moved(move |l| {
 			if let Some(t) = weak.upgrade() {
@@ -1920,9 +1923,6 @@ impl DocTab {
 
 	/// Insert ▸ Problem: a new problem after the current one, with an empty page.
 	pub fn insert_problem(&self) {
-		if self.is_read_only() {
-			return;
-		}
 		self.flush();
 		self.keep_picture();
 		let at = self.page.get().problem + 1;
@@ -1933,9 +1933,6 @@ impl DocTab {
 
 	/// Insert ▸ Page: an empty page after the current one.
 	pub fn insert_page(&self) {
-		if self.is_read_only() {
-			return;
-		}
 		self.flush();
 		self.keep_picture();
 		let p = self.page.get();
@@ -1955,9 +1952,6 @@ impl DocTab {
 
 	/// Put an application on the current page when it is empty, else on a new page after it.
 	pub fn insert_app(&self, app: NewApp) {
-		if self.is_read_only() {
-			return;
-		}
 		self.flush();
 		self.keep_picture();
 		let p = self.page.get();
@@ -1993,9 +1987,6 @@ impl DocTab {
 	/// Puts `app` on the page beside its applications, as TI's Program Editor commands do; a full page gets a new
 	/// page after it. The edits that `more` makes for the new pane belong to the same undo step.
 	pub fn add_beside(&self, app: NewApp, label: &str, more: impl FnOnce(PaneId) -> Vec<Edit>) -> bool {
-		if self.is_read_only() {
-			return false;
-		}
 		self.flush();
 		let (page, n) = (self.page.get(), self.pane_count());
 		let grown = [
@@ -2034,9 +2025,6 @@ impl DocTab {
 	/// Edit ▸ Page Layout ▸ Delete Page. The last page of a problem deletes the problem; the document's last page
 	/// loses its applications (TI asks first in both cases).
 	pub async fn delete_page(&self) {
-		if self.is_read_only() {
-			return;
-		}
 		self.flush();
 		let p = self.page.get();
 		let (pages, problems, panes) = {
@@ -2084,7 +2072,7 @@ impl DocTab {
 	/// Move a page (Page Sorter drag): it ends up at `to`.
 	pub fn move_page(&self, page: PageId, to: PageId) {
 		self.flush();
-		if !self.is_read_only() && page != to && self.apply(Edit::MovePage { page, to }) {
+		if page != to && self.apply(Edit::MovePage { page, to }) {
 			self.go_to(to);
 		}
 	}
@@ -2117,9 +2105,6 @@ impl DocTab {
 
 	/// Edit ▸ Paste in the Page Sorter: a copied page (from any open document) after the current one.
 	pub fn paste_page(&self, clip: PageClip) {
-		if self.is_read_only() {
-			return;
-		}
 		self.flush();
 		self.keep_picture();
 		let p = self.page.get();
@@ -2140,9 +2125,6 @@ impl DocTab {
 
 	/// Paste in the Page Sorter with a problem copied: the problem goes after the current one.
 	pub fn paste_problem(&self, clip: ProblemClip) {
-		if self.is_read_only() {
-			return;
-		}
 		self.flush();
 		self.keep_picture();
 		let at = self.page.get().problem + 1;
@@ -2153,7 +2135,7 @@ impl DocTab {
 
 	/// Delete on a Page Sorter problem: the current problem; a document keeps its last one.
 	pub fn delete_problem(&self) {
-		if self.is_read_only() || self.doc.borrow().problem_count() < 2 {
+		if self.doc.borrow().problem_count() < 2 {
 			return;
 		}
 		self.flush();
@@ -2164,9 +2146,6 @@ impl DocTab {
 	/// Edit ▸ Rename in the Page Sorter: the current problem's name is edited in its row; Enter stores, Esc
 	/// cancels.
 	pub fn rename_problem(&self, list: &gtk::ListBox) {
-		if self.is_read_only() {
-			return;
-		}
 		let row = find_row(list, &format!("problem:{}", self.page.get().problem));
 		let Some(stack) = row.and_then(|r| r.child()).and_downcast::<gtk::Stack>() else {
 			return;
@@ -2201,7 +2180,7 @@ impl DocTab {
 		let Some(slots) = layout.slots() else {
 			return;
 		};
-		if self.is_read_only() || slots < n {
+		if slots < n {
 			return;
 		}
 		self.flush();
@@ -2219,7 +2198,7 @@ impl DocTab {
 	/// Edit ▸ Page Layout ▸ Swap Application: the active application changes places with the next one.
 	pub fn swap_app(&self) {
 		let n = self.pane_count();
-		if self.is_read_only() || n < 2 {
+		if n < 2 {
 			return;
 		}
 		self.flush();
@@ -2241,7 +2220,7 @@ impl DocTab {
 	/// Remove the active application; `keep` puts back a file that went with it.
 	pub fn remove_app(&self, label: &str, keep: Option<Edit>) {
 		let (layout, n, _) = self.layout_info();
-		if self.is_read_only() || n == 0 {
+		if n == 0 {
 			return;
 		}
 		self.flush();
@@ -2274,26 +2253,22 @@ impl DocTab {
 
 	/// Edit ▸ Page Layout ▸ Group: the next page's applications join the current page.
 	pub fn group(&self) {
-		if !self.is_read_only() {
-			self.flush();
-			self.apply(Edit::GroupPages { page: self.page.get() });
-		}
+		self.flush();
+		self.apply(Edit::GroupPages { page: self.page.get() });
 	}
 
 	/// Edit ▸ Page Layout ▸ Ungroup: every application of the page on a page of its own.
 	pub fn ungroup(&self) {
-		if !self.is_read_only() {
-			self.flush();
-			self.active.set(0);
-			self.apply(Edit::UngroupPage { page: self.page.get() });
-		}
+		self.flush();
+		self.active.set(0);
+		self.apply(Edit::UngroupPage { page: self.page.get() });
 	}
 
 	/// File ▸ Convert to: the page size the document is laid out for; the preview follows.
 	pub fn convert(&self, size: PageSize) {
 		self.flush();
 		let current = self.doc.borrow().page_size_kind();
-		if !self.is_read_only() && current != size && self.apply(Edit::SetPageSize { size }) {
+		if current != size && self.apply(Edit::SetPageSize { size }) {
 			self.set_preview(size);
 		}
 	}
@@ -2981,43 +2956,41 @@ impl DocTab {
 			.selectable(false)
 			.activatable(false)
 			.build();
-		if !self.is_read_only() {
-			self.add_drop(&row);
-			let weak = self.downgrade();
-			entry.connect_activate(move |e| {
-				let Some(t) = weak.upgrade() else { return };
-				let name = e.text().trim().to_owned();
-				if name == label || name == stored {
-					end_rename(e.upcast_ref());
-				} else {
-					t.apply(Edit::RenameProblem { problem: index, name });
-				}
-			});
-			let keys = gtk::EventControllerKey::new();
-			keys.connect_key_pressed(|c, key, _, _| {
-				if key != gtk::gdk::Key::Escape {
-					return glib::Propagation::Proceed;
-				}
-				if let Some(e) = c.widget() {
-					end_rename(&e);
-				}
-				glib::Propagation::Stop
-			});
-			entry.add_controller(keys);
-			// TI's problem menu (ProblemTreeMenu); one clipboard holds a page or a problem, so Paste is shared.
-			self.add_menu(
-				&row,
+		self.add_drop(&row);
+		let weak = self.downgrade();
+		entry.connect_activate(move |e| {
+			let Some(t) = weak.upgrade() else { return };
+			let name = e.text().trim().to_owned();
+			if name == label || name == stored {
+				end_rename(e.upcast_ref());
+			} else {
+				t.apply(Edit::RenameProblem { problem: index, name });
+			}
+		});
+		let keys = gtk::EventControllerKey::new();
+		keys.connect_key_pressed(|c, key, _, _| {
+			if key != gtk::gdk::Key::Escape {
+				return glib::Propagation::Proceed;
+			}
+			if let Some(e) = c.widget() {
+				end_rename(&e);
+			}
+			glib::Propagation::Stop
+		});
+		entry.add_controller(keys);
+		// TI's problem menu (ProblemTreeMenu); one clipboard holds a page or a problem, so Paste is shared.
+		self.add_menu(
+			&row,
+			&[
 				&[
-					&[
-						("Cut", "win.cut-problem"),
-						("Copy", "win.copy-problem"),
-						("Paste", "win.paste-page"),
-					],
-					INSERT_ITEMS,
-					&[("Rename", "win.rename-problem"), ("Delete", "win.delete-problem")],
+					("Cut", "win.cut-problem"),
+					("Copy", "win.copy-problem"),
+					("Paste", "win.paste-page"),
 				],
-			);
-		}
+				INSERT_ITEMS,
+				&[("Rename", "win.rename-problem"), ("Delete", "win.delete-problem")],
+			],
+		);
 		SorterRow {
 			key,
 			row,
@@ -3037,20 +3010,18 @@ impl DocTab {
 		let (picture, zoom) = self.thumbnail(&key);
 		b.append(&picture);
 		let row = gtk::ListBoxRow::builder().child(&b).build();
-		if !self.is_read_only() {
-			let drag = gtk::DragSource::new();
-			drag.set_actions(gtk::gdk::DragAction::MOVE);
-			let weak = self.downgrade();
-			drag.connect_prepare(move |d, _, _| {
-				// The Scratchpad keeps its two pages.
-				weak.upgrade().filter(|t| !t.is_scratchpad())?;
-				let id = row_page(&d.widget()?)?;
-				let value = format!("{}:{}", id.problem, id.page);
-				Some(gtk::gdk::ContentProvider::for_value(&value.to_value()))
-			});
-			row.add_controller(drag);
-			self.add_drop(&row);
-		}
+		let drag = gtk::DragSource::new();
+		drag.set_actions(gtk::gdk::DragAction::MOVE);
+		let weak = self.downgrade();
+		drag.connect_prepare(move |d, _, _| {
+			// The Scratchpad keeps its two pages.
+			weak.upgrade().filter(|t| !t.is_scratchpad())?;
+			let id = row_page(&d.widget()?)?;
+			let value = format!("{}:{}", id.problem, id.page);
+			Some(gtk::gdk::ContentProvider::for_value(&value.to_value()))
+		});
+		row.add_controller(drag);
+		self.add_drop(&row);
 		self.add_menu(
 			&row,
 			&[

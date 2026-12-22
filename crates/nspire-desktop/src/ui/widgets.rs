@@ -53,9 +53,6 @@ pub fn add(tab: &DocTab, path: &std::path::Path) -> Result<(), String> {
 
 /// The `Widgets` dialog: the list, Add and Cancel. The first widget is chosen at the start.
 pub async fn insert_widget(tab: DocTab) {
-	if tab.is_read_only() {
-		return;
-	}
 	let Some(parent) = tab.window().map(|w| w.win.clone()) else {
 		return;
 	};

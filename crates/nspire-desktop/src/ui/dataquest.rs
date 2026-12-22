@@ -203,9 +203,6 @@ impl DataQuestView {
 		root.append(&side);
 		root.append(&stack);
 		root.update_property(&[gtk::accessible::Property::Label("Vernier DataQuest")]);
-		for b in &buttons {
-			b.set_sensitive(!tab.is_read_only());
-		}
 		let v = DataQuestView(Rc::new(Inner {
 			root,
 			stack,
@@ -545,9 +542,7 @@ impl DataQuestView {
 				.build();
 			let weak = Rc::downgrade(&self.0);
 			fold.connect_expanded_notify(move |f| {
-				if let Some(v) = weak.upgrade().map(DataQuestView)
-					&& v.tab.upgrade().is_some_and(|t| !t.is_read_only())
-				{
+				if let Some(v) = weak.upgrade().map(DataQuestView) {
 					let open = if f.is_expanded() { dialogs::EXPANDED } else { 0 };
 					let quiet = v.quiet.replace(true);
 					v.change_helper(i, |h| h.expanded = open);
@@ -781,7 +776,7 @@ impl DataQuestView {
 
 	/// Runs a menu command.
 	pub fn menu(&self, command: &str) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) || !self.allows(command) {
+		if !self.allows(command) {
 			return;
 		}
 		// The Graph and Analyze menus act on the graph: TI switches to it.
@@ -1075,11 +1070,10 @@ impl DataQuestView {
 		}
 		let world = self.world();
 		let old = self.cells.borrow().clone();
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		if old.as_ref().is_some_and(|t| t.refresh(&world, self, editable)) {
+		if old.as_ref().is_some_and(|t| t.refresh(&world, self)) {
 			return;
 		}
-		let t = Table::new(&world, self, editable);
+		let t = Table::new(&world, self);
 		if old.is_some_and(|old| old.view.columns().n_items() > t.view.columns().n_items()) {
 			// GTK keeps the old scroll position, which can lie past the last column.
 			self.table.hadjustment().set_value(0.0);

@@ -2008,7 +2008,7 @@ impl Window {
 	}
 
 	fn cut_problem(&self, t: &DocTab) {
-		if !t.is_read_only() && t.doc.borrow().problem_count() > 1 {
+		if t.doc.borrow().problem_count() > 1 {
 			self.copy_problem(t);
 			self.delete_problem(t);
 		}
@@ -2021,10 +2021,7 @@ impl Window {
 
 	/// Whether Edit ▸ Paste puts the copied application on the current page: an empty page of an editable document.
 	fn app_paste_target(&self) -> bool {
-		self.app_clip.borrow().is_some()
-			&& self
-				.current_tab()
-				.is_some_and(|t| !t.is_read_only() && t.pane_count() == 0)
+		self.app_clip.borrow().is_some() && self.current_tab().is_some_and(|t| t.pane_count() == 0)
 	}
 
 	/// Keep `app` for Ctrl+V.
@@ -2057,10 +2054,8 @@ impl Window {
 	}
 
 	fn cut_page(&self, t: &DocTab) {
-		if !t.is_read_only() {
-			self.copy_page(t);
-			self.delete_page(t);
-		}
+		self.copy_page(t);
+		self.delete_page(t);
 	}
 
 	fn setup_actions(&self) {
@@ -3234,25 +3229,23 @@ impl Window {
 		let handheld = self.selected_handheld().is_some();
 		let tab = self.current_tab();
 		let doc = tab.is_some();
-		let editable = tab.as_ref().is_some_and(|t| !t.is_read_only());
-		let figure = tab.as_ref().filter(|_| editable).and_then(DocTab::picked_figure);
-		let plot = tab.as_ref().filter(|_| editable).and_then(DocTab::datastats_view);
+		let figure = tab.as_ref().and_then(DocTab::picked_figure);
+		let plot = tab.as_ref().and_then(DocTab::datastats_view);
 		// The Scratchpad keeps its two pages.
-		let paged = editable && !tab.as_ref().is_some_and(|t| self.is_scratchpad(t));
+		let paged = doc && !tab.as_ref().is_some_and(|t| self.is_scratchpad(t));
 		let (undo, redo) = tab.as_ref().map_or((false, false), DocTab::can_undo_redo);
 		let (prev, next) = tab.as_ref().map_or((false, false), DocTab::can_step);
 		let kind = tab.as_ref().and_then(DocTab::active_kind);
 		let is = |k: nspire_doc::AppKind| kind.as_ref() == Some(&k);
-		// The Graphs page's grid and whether it has a table beside it, when it is editable.
+		// The Graphs page's grid and whether it has a table beside it.
 		let graphs = tab
 			.as_ref()
-			.filter(|_| editable)
 			.and_then(DocTab::page_graphs)
 			.map(|v| (v.view_state().2, v.table_pane().is_some()));
-		let math = editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Notes));
-		let notes = tab.as_ref().filter(|_| editable).and_then(DocTab::notes_view);
+		let math = is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Notes);
+		let notes = tab.as_ref().and_then(DocTab::notes_view);
 		let in_box = notes.as_ref().is_some_and(notes::NotesView::in_math_box);
-		let calculates = in_box || (editable && is(nspire_doc::AppKind::Calculator));
+		let calculates = in_box || is(nspire_doc::AppKind::Calculator);
 		let pages = self.sorter_tab().is_some();
 		let lists = self.cells().is_some();
 		let clip = paged && (self.page_clip.borrow().is_some() || self.problem_clip.borrow().is_some());
@@ -3265,7 +3258,7 @@ impl Window {
 		let zoom = !self.tiled() && tab.as_ref().is_some_and(|t| t.zoom_shown().is_some());
 		// TI enables Boldness in the Computer preview only.
 		let boldness = !self.tiled()
-			&& editable
+			&& doc
 			&& tab
 				.as_ref()
 				.is_some_and(|t| t.preview() == nspire_doc::PageSize::Computer);
@@ -3285,7 +3278,7 @@ impl Window {
 					in_folder && sel.len() == 1 && files
 				},
 			),
-			("cut", (pages && paged) || (lists && editable)),
+			("cut", (pages && paged) || (lists && doc)),
 			(
 				"copy",
 				if pages {
@@ -3300,7 +3293,7 @@ impl Window {
 					clip
 				} else {
 					self.app_paste_target()
-						|| (lists && editable)
+						|| (lists && doc)
 						|| !self.clipboard.borrow().is_empty() && self.drop_target(&pane).is_some()
 				},
 			),
@@ -3316,15 +3309,9 @@ impl Window {
 			("swap-app", paged && panes >= 2),
 			("delete-app", paged && panes >= 1),
 			("group", paged && next_panes.is_some_and(|m| panes + m <= 4)),
-			("ungroup", editable && panes >= 2),
-			(
-				"convert-handheld",
-				editable && size == Some(nspire_doc::PageSize::Computer),
-			),
-			(
-				"convert-computer",
-				editable && size == Some(nspire_doc::PageSize::Handheld),
-			),
+			("ungroup", doc && panes >= 2),
+			("convert-handheld", size == Some(nspire_doc::PageSize::Computer)),
+			("convert-computer", size == Some(nspire_doc::PageSize::Handheld)),
 			("preview", doc),
 			("boldness", boldness),
 			("boldness-down", boldness),
@@ -3359,7 +3346,7 @@ impl Window {
 			("save-to-handheld", doc && !self.handheld_rows().is_empty()),
 			("save", doc),
 			("save-as", doc),
-			("document-settings", doc && editable),
+			("document-settings", doc),
 			("undo", undo),
 			("redo", redo),
 			("prev-page", prev),
@@ -3387,25 +3374,24 @@ impl Window {
 			("program-view", doc),
 			("insert-script", paged),
 			("insert-widget", paged),
-			("edit-script", editable && is(nspire_doc::AppKind::Lua)),
+			("edit-script", is(nspire_doc::AppKind::Lua)),
 			("insert-shell", paged),
 			("delete-page", paged),
-			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
+			("calc-clear-history", is(nspire_doc::AppKind::Calculator)),
 			(
 				"variables",
-				editable
-					&& (is(nspire_doc::AppKind::Calculator)
-						|| is(nspire_doc::AppKind::Lists)
-						|| tab.as_ref().is_some_and(|t| {
-							t.geometry_view().is_some() || t.graphs_view().is_some_and(|v| v.figure().is_some())
-						})),
+				doc && (is(nspire_doc::AppKind::Calculator)
+					|| is(nspire_doc::AppKind::Lists)
+					|| tab.as_ref().is_some_and(|t| {
+						t.geometry_view().is_some() || t.graphs_view().is_some_and(|v| v.figure().is_some())
+					})),
 			),
 			("calc-menu", calculates),
-			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
+			("graphs-menu", is(nspire_doc::AppKind::Graphs)),
 			// The current Grid item is grey, as in TI; so is the table item that does not apply.
 			(
 				"graphs-select-image",
-				tab.as_ref().filter(|_| editable).is_some_and(|t| {
+				tab.as_ref().is_some_and(|t| {
 					t.graphs_view().is_some_and(|v| v.has_pictures())
 						|| t.geometry_view().is_some_and(|v| v.has_pictures())
 				}),
@@ -3413,7 +3399,6 @@ impl Window {
 			(
 				"line-color",
 				tab.as_ref()
-					.filter(|_| editable)
 					.and_then(DocTab::page_graphs)
 					.is_some_and(|v| v.takes_line_colour())
 					|| figure.as_ref().is_some_and(|v| v.takes_colour(false))
@@ -3425,22 +3410,22 @@ impl Window {
 			("graphs-grid-lines", graphs.is_some_and(|(grid, _)| grid != 2)),
 			("graphs-split-table", graphs.is_some_and(|(_, table)| !table)),
 			("graphs-remove-table", graphs.is_some_and(|(_, table)| table)),
-			("lists-menu", editable && is(nspire_doc::AppKind::Lists)),
-			("data-capture", editable),
-			("geometry-menu", editable && is(nspire_doc::AppKind::Graphs)),
-			("threed-menu", editable && is(nspire_doc::AppKind::Graphs)),
-			("datastats-menu", editable && is(nspire_doc::AppKind::DataStats)),
-			("question-menu", editable && is(nspire_doc::AppKind::Question)),
-			("dataquest-menu", editable && is(nspire_doc::AppKind::Vernier)),
+			("lists-menu", is(nspire_doc::AppKind::Lists)),
+			("data-capture", doc),
+			("geometry-menu", is(nspire_doc::AppKind::Graphs)),
+			("threed-menu", is(nspire_doc::AppKind::Graphs)),
+			("datastats-menu", is(nspire_doc::AppKind::DataStats)),
+			("question-menu", is(nspire_doc::AppKind::Question)),
+			("dataquest-menu", is(nspire_doc::AppKind::Vernier)),
 			("finance-solver", calculates),
 			("calc-dialog", calculates),
 			("unavailable", false),
 			("calc-insert", math),
 			("catalog-insert", math),
 			("math-template", math),
-			("notes-math-box", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-chem-box", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-slider", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-math-box", is(nspire_doc::AppKind::Notes)),
+			("notes-chem-box", is(nspire_doc::AppKind::Notes)),
+			("notes-slider", is(nspire_doc::AppKind::Notes)),
 			("notes-math-attributes", in_box),
 			(
 				"notes-show-warning",
@@ -3457,62 +3442,60 @@ impl Window {
 			("notes-evaluate-replace", in_box),
 			("notes-deactivate", in_box),
 			("notes-activate", in_box),
-			("notes-deactivate-all", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-activate-all", editable && is(nspire_doc::AppKind::Notes)),
+			("notes-deactivate-all", is(nspire_doc::AppKind::Notes)),
+			("notes-activate-all", is(nspire_doc::AppKind::Notes)),
 			(
 				"insert-image",
-				editable
-					&& (is(nspire_doc::AppKind::Notes)
-						|| is(nspire_doc::AppKind::Graphs)
-						|| is(nspire_doc::AppKind::DataStats)),
+				doc && (is(nspire_doc::AppKind::Notes)
+					|| is(nspire_doc::AppKind::Graphs)
+					|| is(nspire_doc::AppKind::DataStats)),
 			),
-			("notes-bold", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-italic", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-underline", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-strike", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-superscript", editable && is(nspire_doc::AppKind::Notes)),
-			("notes-subscript", editable && is(nspire_doc::AppKind::Notes)),
-			("program-store", editable && is(nspire_doc::AppKind::ProgramEditor)),
-			("program-check", editable && is(nspire_doc::AppKind::ProgramEditor)),
-			("program-run", editable && is(nspire_doc::AppKind::ProgramEditor)),
-			("program-comment", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("notes-bold", is(nspire_doc::AppKind::Notes)),
+			("notes-italic", is(nspire_doc::AppKind::Notes)),
+			("notes-underline", is(nspire_doc::AppKind::Notes)),
+			("notes-strike", is(nspire_doc::AppKind::Notes)),
+			("notes-superscript", is(nspire_doc::AppKind::Notes)),
+			("notes-subscript", is(nspire_doc::AppKind::Notes)),
+			("program-store", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-check", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-run", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-comment", is(nspire_doc::AppKind::ProgramEditor)),
 			("program-find", is(nspire_doc::AppKind::ProgramEditor)),
-			("program-replace", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-replace", is(nspire_doc::AppKind::ProgramEditor)),
 			("program-line", is(nspire_doc::AppKind::ProgramEditor)),
-			("program-access", editable && is(nspire_doc::AppKind::ProgramEditor)),
-			("program-rename", editable && is(nspire_doc::AppKind::ProgramEditor)),
-			("program-copy", editable && is(nspire_doc::AppKind::ProgramEditor)),
-			("program-close", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-access", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-rename", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-copy", is(nspire_doc::AppKind::ProgramEditor)),
+			("program-close", is(nspire_doc::AppKind::ProgramEditor)),
 			(
 				"program-back",
-				editable && tab.as_ref().is_some_and(super::progactions::can_go_back),
+				doc && tab.as_ref().is_some_and(super::progactions::can_go_back),
 			),
-			("program-menu", editable && is(nspire_doc::AppKind::ProgramEditor)),
+			("program-menu", is(nspire_doc::AppKind::ProgramEditor)),
 			(
 				"python-run",
-				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
+				is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell),
 			),
-			("python-reinit", editable && is(nspire_doc::AppKind::PythonShell)),
-			("python-check", editable && is(nspire_doc::AppKind::PythonEditor)),
-			("python-go-shell", editable && is(nspire_doc::AppKind::PythonEditor)),
+			("python-reinit", is(nspire_doc::AppKind::PythonShell)),
+			("python-check", is(nspire_doc::AppKind::PythonEditor)),
+			("python-go-shell", is(nspire_doc::AppKind::PythonEditor)),
 			(
 				"python-install",
-				editable
-					&& (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell))
+				doc && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell))
 					&& !self.handheld_rows().is_empty(),
 			),
-			("python-rerun", editable && is(nspire_doc::AppKind::PythonShell)),
-			("python-clear-history", editable && is(nspire_doc::AppKind::PythonShell)),
-			("python-var", editable && is(nspire_doc::AppKind::PythonShell)),
+			("python-rerun", is(nspire_doc::AppKind::PythonShell)),
+			("python-clear-history", is(nspire_doc::AppKind::PythonShell)),
+			("python-var", is(nspire_doc::AppKind::PythonShell)),
 			(
 				"python-edit",
-				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
+				is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell),
 			),
 			(
 				"python-menu",
-				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
+				is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell),
 			),
-			("python-module", editable && is(nspire_doc::AppKind::PythonEditor)),
+			("python-module", is(nspire_doc::AppKind::PythonEditor)),
 		];
 		// A layout needs room for the page's applications; the current one is disabled, as in TI's pictures.
 		let layouts = LAYOUTS.iter().map(|&(name, _, l)| {
@@ -3520,8 +3503,8 @@ impl Window {
 			(name, paged && panes <= slots && (slots == 1 || layout != l))
 		});
 		let template = tab.as_ref().and_then(|t| t.notes_view()).map(|v| v.template());
-		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes), template);
-		let lists = super::lists::enabled(tab.as_ref().filter(|_| editable).and_then(DocTab::lists_view));
+		let notes = notes::enabled(is(nspire_doc::AppKind::Notes), template);
+		let lists = super::lists::enabled(tab.as_ref().and_then(DocTab::lists_view));
 		let fill = (figure.is_some_and(|v| v.takes_colour(true)) || plot.is_some_and(|v| v.takes_colour(true)))
 			.then_some(("notes-fill-color", true));
 		let actions = self.actions.borrow();
@@ -3849,6 +3832,9 @@ impl Window {
 		if self.open_elsewhere(tab, path) {
 			return Err(errors::OPEN_NAME.to_owned());
 		}
+		if tab.is_read_only() && tab.is_file(path) {
+			return Err(errors::read_only_file(path));
+		}
 		tab.save_to(path)?;
 		self.remember_recent(path);
 		self.rebuild_docs_menu();
@@ -3895,9 +3881,6 @@ impl Window {
 	/// Calculator's entry line, else a new math box on the active Notes page.
 	pub(super) fn math_target(&self) -> Option<super::mathview::MathEdit> {
 		let tab = self.current_tab()?;
-		if tab.is_read_only() {
-			return None;
-		}
 		let focused =
 			super::mathview::last_focused().filter(|f| f.is_editable() && f.is_mapped() && f.is_ancestor(&tab.root));
 		focused

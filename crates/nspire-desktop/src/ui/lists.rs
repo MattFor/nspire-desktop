@@ -1189,9 +1189,8 @@ impl ListsView {
 
 	/// Edit the cursor's cell in place, starting with `text` (typing) or the cell's own text (Enter).
 	pub fn begin_edit(&self, text: Option<String>) {
-		let Some(tab) = self.tab.upgrade() else { return };
 		let p = self.sel.get().cursor;
-		if tab.is_read_only() || p.column().is_none() || p.row < NAME_ROW {
+		if p.column().is_none() || p.row < NAME_ROW {
 			return;
 		}
 		self.select(Selection::at(p));
@@ -1499,7 +1498,7 @@ impl ListsView {
 	/// Table ▸ Switch to Table (Ctrl+T), as one step; [`TableView::switch`] goes back. With no function in the
 	/// problem TI says so first and still switches (TI run 9).
 	pub fn switch_table(&self) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		if self.table.borrow().is_some() {
@@ -2255,7 +2254,7 @@ pub(super) fn commit(
 	variables: Vec<Edit>,
 	after: Vec<Edit>,
 ) -> bool {
-	if tab.is_read_only() || (edits.is_empty() && variables.is_empty() && after.is_empty()) {
+	if edits.is_empty() && variables.is_empty() && after.is_empty() {
 		return false;
 	}
 	// One change of the page: each edit alone would copy the whole problem (65 ms on a full page).
@@ -2360,9 +2359,6 @@ fn sheets(tab: &DocTab, problem: usize) -> Vec<(PaneId, Spreadsheet)> {
 /// Every spreadsheet of the document again, after a setting that its values depend on. Random numbers stay.
 pub fn calculate_again(tab: &DocTab) {
 	use model::Job::{Cell, Column, Follow};
-	if tab.is_read_only() {
-		return;
-	}
 	let problems = 0..tab.doc.borrow().problem_count();
 	for (pane, sheet) in problems.flat_map(|p| sheets(tab, p)) {
 		let mut jobs = model::all_formulas(&sheet);
@@ -2377,9 +2373,6 @@ pub fn calculate_again(tab: &DocTab) {
 /// value into its next row; else each Automatic column of a variable in `names`, which moves in the engine and is not
 /// in the document yet (TI runs 6 and 12).
 pub fn capture(tab: &DocTab, problem: usize, names: Option<&[String]>) {
-	if tab.is_read_only() {
-		return;
-	}
 	for (pane, sheet) in sheets(tab, problem) {
 		let jobs = model::captures(&sheet, names);
 		if !jobs.is_empty() {

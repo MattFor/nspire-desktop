@@ -394,25 +394,11 @@ fn editor_graphs_3d(c: &Ctx) -> Result<(), String> {
 	})?;
 	let v = t.space_view().ok_or("no 3D view")?;
 	c.wait("both graphs", || v.faces().iter().filter(|f| f.1 > 100).count() == 2)?;
-
-	t.apply(Edit::SetSetting {
-		name: "readOnlyMode".into(),
-		value: "1".into(),
-	});
-	let v = t.space_view().ok_or("no 3D view")?;
-	c.wait("read-only", || t.is_read_only() && !v.check.is_sensitive())?;
-	let before = stored()?;
-	v.entries[0].set_text("9");
-	v.entries[0].emit_activate();
-	menu("delete-all")?;
 	v.area.grab_focus();
 	key(&["x"])?;
 	let (theta, phi) = (std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
-	c.wait("a read-only page turns", || near(v.camera(), theta, phi))?;
-	c.h.pump(200);
-	check(stored()? == before && c.h.window("Delete all").is_none(), || {
-		"a read-only page changed".into()
-	})?;
+	c.wait("the view along x", || near(v.camera(), theta, phi))?;
+
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)?;

@@ -25,7 +25,7 @@ impl Window {
 	/// last. There they are a problem of their own, so no variable of that document changes. The Scratchpad keeps
 	/// its contents. `false` when it is cancelled.
 	pub async fn save_scratchpad(&self, tab: &DocTab) -> bool {
-		let current = self.last_document().filter(|t| !t.is_read_only());
+		let current = self.last_document();
 		let mut places = vec!["New Document".to_owned()];
 		places.extend(current.iter().map(|_| "Current Document".to_owned()));
 		let last = places.len() - 1;

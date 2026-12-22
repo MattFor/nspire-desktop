@@ -29,7 +29,7 @@ impl GraphsView {
 
 	/// The button went down at `at`: on a label, the drag is the label's.
 	pub(super) fn label_down(&self, at: (f64, f64)) {
-		let editable = self.tool.get() == Tool::Pointer && self.tab.upgrade().is_some_and(|t| !t.is_read_only());
+		let editable = self.tool.get() == Tool::Pointer;
 		let hit = |s: &&Spot| {
 			let (x, y) = self.marks.child_position(&s.label);
 			s.label.is_visible()

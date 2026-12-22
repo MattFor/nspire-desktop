@@ -58,8 +58,7 @@ impl GraphsView {
 		}
 		self.row2.set_visible(false);
 		self.range_row.set_visible(false);
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		self.check.set_sensitive(editable && found.is_some());
+		self.check.set_sensitive(found.is_some());
 		let visible = found.is_some_and(|f| f.1);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
@@ -73,7 +72,6 @@ impl GraphsView {
 		while let Some(w) = row.root.first_child() {
 			row.root.remove(&w);
 		}
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		for piece in template::pieces(equation) {
 			let name = match piece {
 				Piece::Text(t) => {
@@ -92,7 +90,6 @@ impl GraphsView {
 			}
 			let field = gtk::Entry::builder().width_chars(3).max_width_chars(5).build();
 			field.set_widget_name(&format!("template-{name}"));
-			field.set_editable(editable);
 			field.set_text(values.iter().find(|v| v.0 == name).map_or("", |v| v.1));
 			field.update_property(&[gtk::accessible::Property::Label(name)]);
 			let weak = std::rc::Rc::downgrade(&self.0);

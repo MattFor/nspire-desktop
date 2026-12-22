@@ -18,7 +18,7 @@ impl ListsView {
 	/// TI's dialog with the problem's lists, both fields on the cursor's column: the plot comes beside the spreadsheet
 	/// or on a new page after it, as one undo step.
 	pub(super) fn summary_plot(&self) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let Some(win) = self.root.root().and_downcast::<gtk::Window>() else {

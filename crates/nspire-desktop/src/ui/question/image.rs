@@ -40,7 +40,7 @@ fn paintable(tab: &DocTab, q: &ImageQuestion) -> Option<gdk::Paintable> {
 }
 
 /// The answer area of `q`.
-pub(super) fn build(tab: &DocTab, q: &ImageQuestion, editable: bool) -> Picture {
+pub(super) fn build(tab: &DocTab, q: &ImageQuestion) -> Picture {
 	let picture = gtk::Picture::new();
 	picture.set_paintable(paintable(tab, q).as_ref());
 	picture.set_alternative_text(Some("Picture of the question"));
@@ -51,11 +51,7 @@ pub(super) fn build(tab: &DocTab, q: &ImageQuestion, editable: bool) -> Picture 
 	for s in &q.spots {
 		let [x, y, w, h] = s.at;
 		let (spot, at) = if q.kind == SpotKind::Label {
-			let e = gtk::Entry::builder()
-				.hexpand(true)
-				.width_chars(1)
-				.editable(editable)
-				.build();
+			let e = gtk::Entry::builder().hexpand(true).width_chars(1).build();
 			keep_xml_chars_in(&e);
 			e.update_property(&[gtk::accessible::Property::Label(&s.name)]);
 			let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -72,7 +68,6 @@ pub(super) fn build(tab: &DocTab, q: &ImageQuestion, editable: bool) -> Picture 
 			{
 				b.set_group(Some(first));
 			}
-			b.set_sensitive(editable);
 			choices.push(b.clone());
 			// As wide as its letter needs: more would hide the picture.
 			(b.upcast(), [x, y, 0.0, h])

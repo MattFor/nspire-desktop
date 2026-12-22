@@ -36,7 +36,6 @@ pub async fn run(tab: DocTab, what: What) {
 	tab.flush();
 	match what {
 		What::View => view(&tab, &win).await,
-		_ if tab.is_read_only() => {}
 		What::New => new(&tab, &win).await,
 		What::Open => open_list(&tab),
 		What::Import => import(&tab, &win).await,
@@ -219,7 +218,7 @@ pub fn failed(tab: &DocTab, calc: PaneId, name: &str, line: usize, message: &str
 	}
 	let message = message.strip_prefix("Error: ").unwrap_or(message).to_owned();
 	let own = programs(tab).into_iter().find(|v| sym::same_name(&v.name, name));
-	let editable = own.is_some() && !tab.is_read_only();
+	let editable = own.is_some();
 	let library = || {
 		let mut all = crate::libraries::objects().into_iter();
 		all.find(|o| sym::same_name(&o.qualified_name(), name))
@@ -449,7 +448,7 @@ async fn view(tab: &DocTab, win: &gtk::Window) {
 		return;
 	};
 	let editable = here && place.selected() == 0;
-	if !confirm(win, &v.name, &viewer(v, 0), ("Edit", editable && !tab.is_read_only())).await {
+	if !confirm(win, &v.name, &viewer(v, 0), ("Edit", editable)).await {
 		return;
 	}
 	open(tab, v);

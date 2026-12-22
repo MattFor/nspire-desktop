@@ -277,8 +277,7 @@ impl GraphsView {
 		self.range_marks[1].set_label(" nstep=");
 		self.row2.set_visible(true);
 		self.range_row.set_visible(true);
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		self.check.set_sensitive(editable && defined);
+		self.check.set_sensitive(defined);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
 		}

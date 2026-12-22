@@ -329,12 +329,9 @@ impl Document {
 	///
 	/// # Errors
 	/// [`Error::InvalidEdit`] for edits that do not fit the document (indices, TI's limits, names, values XML
-	/// cannot carry, locked variables, read-only documents); [`Error::Structure`] when the addressed XML is not
+	/// cannot carry, locked variables); [`Error::Structure`] when the addressed XML is not
 	/// shaped as expected.
 	pub fn apply(&mut self, edit: Edit) -> Result<Vec<Change>, Error> {
-		if self.read_only() {
-			return Err(invalid("document is read-only"));
-		}
 		let (_, changes) = self.transact(edit.label(), |d| d.run_edit(edit))?;
 		Ok(changes)
 	}
@@ -347,9 +344,6 @@ impl Document {
 	pub fn apply_all(&mut self, edits: Vec<Edit>) -> Result<Vec<Change>, Error> {
 		if edits.is_empty() {
 			return Ok(Vec::new());
-		}
-		if self.read_only() {
-			return Err(invalid("document is read-only"));
 		}
 		let label = edits.first().map_or("", Edit::label).to_owned();
 		let mut edits = edits.into_iter().peekable();
@@ -950,11 +944,8 @@ impl Document {
 
 	/// Shows or hides a Graphs page's entry line outside the undo journal, as TI's Ctrl+G does: no undo step, the
 	/// next save writes it. Only an existing `vis` text changes, so the journal's paths stay valid. `false` when it
-	/// cannot be set so (a read-only document, no such `vis`): use [`apps::GraphsEdit::SetEntryLine`] then.
+	/// cannot be set so (no such `vis`): use [`apps::GraphsEdit::SetEntryLine`] then.
 	pub fn set_entry_line_unrecorded(&mut self, pane: PaneId, shown: bool) -> bool {
-		if self.read_only() {
-			return false;
-		}
 		let (Ok(path), Ok(ns)) = (self.pane_path(pane), self.widget_ns(pane, &AppKind::Graphs)) else {
 			return false;
 		};
@@ -963,6 +954,19 @@ impl Document {
 			.root
 			.element_mut(&path)
 			.is_some_and(|w| apps::set_vis_in_place(w, &ns, shown))
+	}
+
+	/// Marks the document read-only, or takes the mark away, outside the undo journal. Only an existing
+	/// `readOnlyMode` text changes, so the journal's paths stay valid.
+	pub fn set_read_only(&mut self, on: bool) {
+		let mut inner = Some(&mut self.doc_xml.root);
+		for name in ["settings", "readOnlyMode"] {
+			let children = inner.into_iter().flat_map(|e| &mut e.children);
+			inner = children.filter_map(Node::as_element_mut).find(|e| e.name == name);
+		}
+		if let Some(mode) = inner {
+			mode.set_text(if on { "1" } else { "0" });
+		}
 	}
 
 	fn widget_ns(&self, pane: PaneId, kind: &AppKind) -> Result<crate::xml::Ns, Error> {

@@ -152,7 +152,7 @@ impl GraphsView {
 		let Some(c) = self.conic_of(name) else {
 			return;
 		};
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let shapes = conic::shapes(c, part, along);

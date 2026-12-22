@@ -105,9 +105,7 @@ impl DataQuestView {
 		let sensor = sensor.clone();
 		let view = Rc::downgrade(&self.0);
 		button.connect_clicked(move |_| {
-			if let Some(v) = view.upgrade().map(DataQuestView)
-				&& v.tab.upgrade().is_some_and(|t| !t.is_read_only())
-			{
+			if let Some(v) = view.upgrade().map(DataQuestView) {
 				v.ask_offline_settings(at, sensor.clone());
 			}
 		});

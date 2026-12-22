@@ -54,7 +54,7 @@ impl GeometryView {
 	}
 
 	fn edit_picture(&self, edit: GraphsEdit) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		tab.apply_from(Edit::Graphs { pane: self.pane, edit }, Some(self.pane));

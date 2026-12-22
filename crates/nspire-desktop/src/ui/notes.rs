@@ -149,10 +149,8 @@ fn settings_of(document: DisplaySettings, m: &MathBox) -> DisplaySettings {
 /// Runs the boxes `runs` names per problem ([`mathbox::at_open`]) in a document just opened; what they define are
 /// the problem's variables then. That is no step, and nothing to save.
 pub fn opened(tab: &DocTab, runs: Vec<(usize, Vec<MathBox>)>) {
-	if !tab.is_read_only() {
-		runs.into_iter()
-			.for_each(|(problem, boxes)| run_opened(tab, problem, &boxes));
-	}
+	runs.into_iter()
+		.for_each(|(problem, boxes)| run_opened(tab, problem, &boxes));
 }
 
 fn run_opened(tab: &DocTab, problem: usize, boxes: &[MathBox]) {
@@ -1210,8 +1208,7 @@ pub fn enabled(notes: bool, template: Option<Template>) -> impl Iterator<Item = 
 impl NotesView {
 	/// The view of `notes` on `pane`; a Q&A page gets its answer below the question.
 	pub fn new(tab: &DocTab, pane: PaneId, notes: &Notes) -> NotesView {
-		// A read-only document cannot show a hidden answer through the menu: it shows it, as before qah was read.
-		let hidden = notes.answer_hidden && !tab.is_read_only();
+		let hidden = notes.answer_hidden;
 		let answer = notes
 			.answer
 			.as_deref()
@@ -1229,7 +1226,7 @@ impl NotesView {
 			.top_margin(8)
 			.left_margin(8)
 			.right_margin(8)
-			.editable(!notes.legacy && !tab.is_read_only())
+			.editable(!notes.legacy)
 			.build();
 		view.add_css_class("notes-text");
 		view.update_property(&[gtk::accessible::Property::Label("Notes")]);
@@ -1364,7 +1361,7 @@ impl NotesView {
 			answer_part,
 			answer,
 			answer_focus: Cell::new(false),
-			answer_hidden: notes.answer_hidden && !tab.is_read_only(),
+			answer_hidden: notes.answer_hidden,
 			anchors: RefCell::new(Vec::new()),
 			textures: RefCell::new(HashMap::new()),
 			images: RefCell::new(HashMap::new()),
@@ -1778,7 +1775,7 @@ impl NotesView {
 	/// Templates ▸ Hide Answer (Q&A): hides or shows the answer of a Q&A page as one undo step; its text stays.
 	pub fn hide_answer(&self, hide: bool) {
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() || self.template != Template::Qa || hide == self.answer_hidden {
+		if self.template != Template::Qa || hide == self.answer_hidden {
 			return;
 		}
 		self.flush();
@@ -1797,7 +1794,7 @@ impl NotesView {
 	/// has text.
 	pub fn set_template(&self, template: Template) {
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() || template == self.template {
+		if template == self.template {
 			return;
 		}
 		self.flush();
@@ -3611,7 +3608,7 @@ impl NotesView {
 		let Some(v) = self.part_of(entry) else { return false };
 		let Some(tab) = self.tab.upgrade() else { return false };
 		// A page drawn again since (a late result) no longer stands for the document.
-		if tab.is_read_only() || v.detached.get() {
+		if v.detached.get() {
 			return false;
 		}
 		v.flush();

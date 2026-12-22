@@ -936,7 +936,7 @@ impl TableView {
 
 	/// Store the changed table as one step.
 	fn store(&self, label: &str, change: impl FnOnce(&mut FunctionTable)) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let mut t = self.table();
@@ -978,7 +978,7 @@ impl TableView {
 	/// The list of the problem's functions, for the cursor's column.
 	fn choose(&self) {
 		let at = self.spot();
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only() && at.col > 0) else {
+		let Some(tab) = self.tab.upgrade().filter(|_| at.col > 0) else {
 			return;
 		};
 		let all = functions(&tab, self.pane);
@@ -1034,7 +1034,7 @@ impl TableView {
 
 	/// Ctrl+T: a Lists page shows its cells again, a split-screen table goes.
 	pub fn switch(&self) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		if self.table.borrow().linked {
@@ -1062,7 +1062,7 @@ impl TableView {
 	/// Edit the cursor's body or typed x in place, starting with `text` (typing) or its own text, selected (Enter).
 	fn begin_edit(&self, text: Option<String>) {
 		let at = self.spot();
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) || (at.row == Row::Body && at.col == 0) {
+		if at.row == Row::Body && at.col == 0 {
 			return;
 		}
 		// A body goes in an existing column: the empty one first takes a function.
@@ -1178,7 +1178,7 @@ impl TableView {
 	/// Edit Expression: define the function of column `c` as `body`, on the Graphs pages that draw it or in the
 	/// problem, as one step.
 	fn redefine(&self, c: usize, body: &MathNode) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let mut t = self.table();

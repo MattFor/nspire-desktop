@@ -887,7 +887,6 @@ impl GraphsView {
 		let prompt = gtk::Label::new(Some("f1(x)="));
 		let entry = MathEdit::new();
 		entry.set_hexpand(true);
-		entry.set_editable(!tab.is_read_only());
 		entry.update_property(&[gtk::accessible::Property::Label("Entry line")]);
 		let entry_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 		for w in [
@@ -904,7 +903,6 @@ impl GraphsView {
 		let prompt2 = gtk::Label::new(None);
 		let entry2 = MathEdit::new();
 		entry2.set_hexpand(true);
-		entry2.set_editable(!tab.is_read_only());
 		entry2.update_property(&[gtk::accessible::Property::Label("Entry line, second row")]);
 		let row2 = gtk::Box::new(gtk::Orientation::Horizontal, 6);
 		// Lined up under the first row's prompt.
@@ -916,7 +914,6 @@ impl GraphsView {
 		let range_fields: [gtk::Entry; 3] = std::array::from_fn(|i| {
 			let e = gtk::Entry::builder().width_chars(5).max_width_chars(7).build();
 			e.set_widget_name(["tmin", "tmax", "tstep"][i]);
-			e.set_editable(!tab.is_read_only());
 			e.update_property(&[gtk::accessible::Property::Label(["Minimum", "Maximum", "Step"][i])]);
 			e
 		});
@@ -1705,7 +1702,7 @@ impl GraphsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		if tab.is_read_only() || self.pane.pane != 0 {
+		if self.pane.pane != 0 {
 			return;
 		}
 		self.flush();
@@ -3405,7 +3402,7 @@ impl GraphsView {
 				let Some((name, visible)) = self.any_graph_at(at.0, at.1).or_else(|| self.relation_at(at)) else {
 					return;
 				};
-				let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+				let Some(tab) = self.tab.upgrade() else {
 					return;
 				};
 				if self.conditions_of(&name).is_some_and(|(_, c)| !c.show_when.is_empty()) {
@@ -3595,8 +3592,7 @@ impl GraphsView {
 			self.prompt.set_label(&prompt);
 			self.entry.set_text(&text);
 		}
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		self.check.set_sensitive(editable && defined);
+		self.check.set_sensitive(defined);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
 		}
@@ -3643,8 +3639,7 @@ impl GraphsView {
 		self.range_marks[1].set_label(step);
 		self.row2.set_visible(!polar);
 		self.range_row.set_visible(true);
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		self.check.set_sensitive(editable && current.is_some());
+		self.check.set_sensitive(current.is_some());
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
 		}
@@ -3670,8 +3665,7 @@ impl GraphsView {
 		self.prompt2.set_label("y←");
 		self.row2.set_visible(true);
 		self.range_row.set_visible(false);
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		self.check.set_sensitive(editable && found.is_some());
+		self.check.set_sensitive(found.is_some());
 		let visible = found.is_some_and(|f| f.2);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
@@ -3694,8 +3688,7 @@ impl GraphsView {
 		}
 		self.row2.set_visible(false);
 		self.range_row.set_visible(false);
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		self.check.set_sensitive(editable && found.is_some());
+		self.check.set_sensitive(found.is_some());
 		let visible = found.is_some_and(|f| f.1);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
@@ -3736,7 +3729,7 @@ impl GraphsView {
 
 	/// A graph of the entry line as one undo step with the line hidden, as TI's Enter does.
 	fn define(&self, edit: GraphsEdit) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let edit = Edit::Graphs { pane: self.pane, edit };
@@ -3767,7 +3760,7 @@ impl GraphsView {
 	/// Enter on a scatter plot entry: plot the two lists, then hide the line. TI takes lists by name; anything else
 	/// gets its `Invalid input.` (round 5, f04).
 	fn enter_scatter(&self) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let lists: Vec<String> = tab
@@ -3975,7 +3968,7 @@ impl GraphsView {
 
 	/// Set Trace Step (`None`: Automatic) as one undo step.
 	pub fn set_trace_step(&self, step: Option<f64>) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let step = step.map_or(TraceStep::Automatic, TraceStep::Fixed);
@@ -4018,7 +4011,7 @@ impl GraphsView {
 
 	/// Set a graph's attributes as one undo step.
 	pub fn set_attributes(&self, name: String, values: Vec<(&'static str, usize)>, points: Option<(f64, u32)>) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let edit = Edit::Graphs {
@@ -4069,7 +4062,7 @@ impl GraphsView {
 	/// undo step and does not mark the document changed; the save writes it.
 	pub fn flush(&self) {
 		self.sliders.flush();
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		if let Some(f) = self.figure() {
@@ -4219,7 +4212,7 @@ impl GraphsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		if tab.is_read_only() || text.trim().is_empty() {
+		if text.trim().is_empty() {
 			return;
 		}
 		match self.kind.get() {

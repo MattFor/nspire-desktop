@@ -73,9 +73,6 @@ pub fn insert(
 	pane: PaneId,
 	place: impl FnOnce(String, (u32, u32), [f64; 4]) -> Edit,
 ) -> bool {
-	if tab.is_read_only() {
-		return false;
-	}
 	let name = tab.doc.borrow().next_image_name(&image);
 	let name = match name {
 		Ok(n) => n,

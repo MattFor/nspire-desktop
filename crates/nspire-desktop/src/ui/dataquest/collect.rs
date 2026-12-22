@@ -385,11 +385,10 @@ impl DataQuestView {
 		} else {
 			"Start Collection"
 		});
-		let writable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
-		let on = writable && self.allows("collect");
+		let on = self.allows("collect");
 		self.start.set_sensitive(on);
 		self.keep.set_visible(self.events().is_some() && !self.is_playing());
-		self.keep.set_sensitive(writable && self.allows("keep"));
+		self.keep.set_sensitive(self.allows("keep"));
 		let connected = sensors::ready(|p| !p.is_empty());
 		self.start.set_tooltip_text((!connected).then_some(NEEDS_SENSOR));
 	}

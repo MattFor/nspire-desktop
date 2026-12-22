@@ -1382,22 +1382,6 @@ pub fn frame_problem_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("deleted", || problems() == 1)?;
 	w.activate("undo");
 	c.wait("undone", || problems() == 2)?;
-	// A read-only document: Copy only; Cut, Paste and Delete stay off and change nothing.
-	t.apply(nspire_doc::Edit::SetSetting {
-		name: "readOnlyMode".into(),
-		value: "1".into(),
-	});
-	c.wait("read-only", || t.is_read_only() && !w.action_enabled("delete-problem"))?;
-	check(
-		w.action_enabled("copy-problem") && !w.action_enabled("cut-problem") && !w.action_enabled("paste-page"),
-		|| "read-only: Copy only".into(),
-	)?;
-	t.delete_problem();
-	if let Some(clip) = t.copy_problem() {
-		t.paste_problem(clip);
-	}
-	c.h.pump(200);
-	check(problems() == 2, || format!("{} problems", problems()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

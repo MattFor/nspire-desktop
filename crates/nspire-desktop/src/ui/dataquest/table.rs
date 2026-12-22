@@ -48,7 +48,7 @@ fn row_count(columns: &[DataColumn]) -> usize {
 
 impl Table {
 	/// The table of `world`; typed cells go to `owner`.
-	pub fn new(world: &DataWorld, owner: &DataQuestView, editable: bool) -> Rc<Table> {
+	pub fn new(world: &DataWorld, owner: &DataQuestView) -> Rc<Table> {
 		let rows = gtk::StringList::new(&[]);
 		let view = gtk::ColumnView::new(Some(gtk::NoSelection::new(Some(rows.clone()))));
 		view.set_show_column_separators(true);
@@ -61,12 +61,12 @@ impl Table {
 			bound: RefCell::default(),
 			filling: Cell::new(false),
 		});
-		t.refresh(world, owner, editable);
+		t.refresh(world, owner);
 		t
 	}
 
 	/// Adds the columns of `world` from the one at `first` on.
-	fn add_columns(self: &Rc<Self>, world: &DataWorld, first: usize, owner: &DataQuestView, editable: bool) {
+	fn add_columns(self: &Rc<Self>, world: &DataWorld, first: usize, owner: &DataQuestView) {
 		let short = |c: &DataColumn| {
 			let sensor = world.sensors.iter().find(|s| s.column.is_some() && s.column == c.id);
 			let names = [sensor.map(|s| s.short.clone()), Some(c.short.clone())];
@@ -80,7 +80,7 @@ impl Table {
 		for (i, (r, c)) in all.take(MAX_TABLE_COLUMNS).enumerate().skip(first) {
 			let col = gtk::ColumnViewColumn::new(
 				Some(&format!("{}\n{}", r.name, short(c))),
-				Some(self.factory(i, c.manual && editable, owner)),
+				Some(self.factory(i, c.manual, owner)),
 			);
 			col.set_fixed_width(90);
 			self.view.append_column(&col);
@@ -100,7 +100,7 @@ impl Table {
 	}
 
 	/// Shows `world` in the same cells and adds the columns that come after them; `false` when others changed.
-	pub fn refresh(self: &Rc<Self>, world: &DataWorld, owner: &DataQuestView, editable: bool) -> bool {
+	pub fn refresh(self: &Rc<Self>, world: &DataWorld, owner: &DataQuestView) -> bool {
 		let new = columns(world);
 		let shape = |c: &DataColumn| (c.id, c.name.clone(), c.short.clone(), c.manual);
 		let had = self.columns.borrow().len();
@@ -118,7 +118,7 @@ impl Table {
 		for b in self.bound.borrow().iter() {
 			self.fill(b);
 		}
-		self.add_columns(world, had, owner, editable);
+		self.add_columns(world, had, owner);
 		true
 	}
 

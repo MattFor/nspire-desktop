@@ -493,14 +493,12 @@ impl GraphsView {
 		}
 		self.row2.set_visible(false);
 		self.range_row.set_visible(false);
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		self.diffeq.settings.set_visible(true);
-		self.diffeq.settings.set_sensitive(editable);
 		self.diffeq.rows.set_visible(true);
 		let stored = self.diffeq.stored.borrow();
 		let equation = stored.as_ref().and_then(|d| d.equations.get(i)?.clone());
 		drop(stored);
-		self.check.set_sensitive(editable && equation.is_some());
+		self.check.set_sensitive(equation.is_some());
 		let visible = equation.is_some_and(|e| e.visible);
 		if self.check.is_active() != visible {
 			self.check.set_active(visible);
@@ -516,7 +514,6 @@ impl GraphsView {
 		while let Some(row) = d.rows.first_child() {
 			d.rows.remove(&row);
 		}
-		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
 		let draft = d.draft.borrow();
 		let mut fields = Vec::new();
 		for (n, (x, y)) in draft.starts.iter().enumerate() {
@@ -528,7 +525,6 @@ impl GraphsView {
 					.width_chars(6)
 					.max_width_chars(8)
 					.placeholder_text(hint)
-					.editable(editable)
 					.build();
 				e.set_widget_name(&label);
 				e.update_property(&[gtk::accessible::Property::Label(&label)]);
@@ -553,7 +549,7 @@ impl GraphsView {
 			row.append(&ys);
 			row.append(&gtk::Label::new(Some(")")));
 			if n == 0 {
-				d.add.set_sensitive(editable && draft.starts.len() < MAX_STARTS);
+				d.add.set_sensitive(draft.starts.len() < MAX_STARTS);
 				row.append(&d.add);
 			}
 			d.rows.append(&row);

@@ -707,7 +707,6 @@ impl CalcView {
 		let stored = entry_line(calc);
 		let entry = MathEdit::new();
 		entry.set_text(kept_line(tab, pane).as_ref().unwrap_or(&stored));
-		entry.set_editable(!tab.is_read_only());
 		entry.set_hexpand(true);
 		entry.add_css_class("calc-entry");
 		entry.update_property(&[gtk::accessible::Property::Label("Entry line")]);
@@ -1114,9 +1113,6 @@ impl CalcView {
 		let (Some(s), Some(tab)) = (self.selected.get(), self.tab.upgrade()) else {
 			return;
 		};
-		if tab.is_read_only() {
-			return;
-		}
 		let edit = Edit::Calculator {
 			pane: self.pane,
 			edit: CalculatorEdit::Remove(s / 2),
@@ -1213,9 +1209,6 @@ impl CalcView {
 			return;
 		}
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() {
-			return;
-		}
 		self.select(None);
 		let mut settings = tab.doc.borrow().display_settings();
 		if approx {
@@ -1425,9 +1418,6 @@ impl CalcView {
 			return;
 		}
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() {
-			return;
-		}
 		let text = self.entry.text().trim().to_owned();
 		if text == *self.stored.borrow() {
 			return;

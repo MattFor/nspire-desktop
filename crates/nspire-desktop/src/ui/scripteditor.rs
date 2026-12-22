@@ -930,8 +930,7 @@ pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 /// A new editor window; the author may change the script.
 fn show(tab: &DocTab, pane: PaneId, script: &LuaScript, author: bool) -> Option<ScriptEditor> {
 	let parent = tab.window()?;
-	let editable = author && !tab.is_read_only();
-	let view = text_view("Script", editable);
+	let view = text_view("Script", author);
 	let buffer = view.buffer();
 	buffer.set_enable_undo(false);
 	buffer.set_text(&script.source);
@@ -1198,9 +1197,6 @@ fn connect(ed: &ScriptEditor) {
 
 /// Insert ▸ Script Editor ▸ Insert Script: asks for the title, adds an empty Lua page and opens it here.
 pub async fn insert_script(tab: DocTab) -> Option<ScriptEditor> {
-	if tab.is_read_only() {
-		return None;
-	}
 	let parent = tab.window()?.win.clone();
 	let title = ask_title(parent.upcast_ref(), "").await?;
 	tab.insert_app(NewApp::Lua { source: String::new() });

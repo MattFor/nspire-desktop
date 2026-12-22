@@ -844,7 +844,7 @@ impl ProgramView {
 			return;
 		}
 		let Some(tab) = self.tab.upgrade() else { return };
-		if tab.is_read_only() || !self.view.is_editable() {
+		if !self.view.is_editable() {
 			return;
 		}
 		let (params, body) = (self.params.text().trim().to_owned(), self.body());
@@ -878,9 +878,8 @@ impl ProgramView {
 		let locked = super::progactions::is_locked(&tab.doc.borrow(), self.pane.problem, &p.name);
 		self.header.set_label(&header_text(p, locked));
 		self.block.iter().for_each(|l| l.set_visible(!p.expression));
-		let editable = !locked && !tab.is_read_only();
-		self.view.set_editable(editable);
-		self.params.set_editable(editable);
+		self.view.set_editable(!locked);
+		self.params.set_editable(!locked);
 	}
 
 	/// Check Syntax & Store (Ctrl+B), or Check Syntax alone: TI's message with the cursor on the line, else the
@@ -1077,7 +1076,7 @@ impl ProgramView {
 
 	/// The program as the document holds it, and its tab; `None` in a read-only document.
 	pub(super) fn stored(&self) -> Option<(DocTab, Program)> {
-		let tab = self.tab.upgrade().filter(|t| !t.is_read_only())?;
+		let tab = self.tab.upgrade()?;
 		self.flush();
 		let p = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
 			Ok(App::Program(p)) => p,

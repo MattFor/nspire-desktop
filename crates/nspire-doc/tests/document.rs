@@ -207,46 +207,28 @@ fn new_documents_open_as_created() {
 }
 
 #[test]
-fn read_only_documents_reject_edits_and_keep_their_bytes() {
+fn read_only_documents_take_edits_and_lose_the_mark_without_a_step() {
 	let mut source = Document::new(NewApp::Notes);
-	source
-		.apply(Edit::SetSetting {
-			name: "readOnlyMode".into(),
-			value: "1".into(),
-		})
-		.unwrap();
+	source.set_read_only(true);
 	let bytes = source.save().unwrap();
 	let mut doc = Document::open(&bytes).unwrap();
 	assert!(doc.read_only());
-	assert!(!doc.can_undo());
-	assert!(!doc.can_redo());
-
-	for edit in [
-		Edit::SetSetting {
-			name: "readOnlyMode".into(),
-			value: "0".into(),
-		},
-		Edit::AddPage {
-			at: PageId { problem: 0, page: 1 },
-			app: None,
-		},
-		Edit::Notes {
-			pane: P0,
-			edit: NotesEdit::SetText("changed".into()),
-		},
-		Edit::SetFile {
-			name: "script.py".into(),
-			data: Some(b"print(1)".to_vec()),
-		},
-	] {
-		assert_eq!(
-			doc.apply(edit).unwrap_err().to_string(),
-			"invalid edit: document is read-only"
-		);
-	}
-	assert!(doc.undo().is_none());
-	assert!(doc.redo().is_none());
 	assert_eq!(doc.save().unwrap(), bytes);
+	let text = |d: &Document| d.pane(P0).unwrap().element().to_xml();
+	let old = text(&doc);
+	doc.apply(Edit::Notes {
+		pane: P0,
+		edit: NotesEdit::SetText("changed".into()),
+	})
+	.unwrap();
+	assert!(doc.read_only());
+	doc.set_read_only(false);
+	let copy = reopen(&doc);
+	assert!(!copy.read_only());
+	assert!(text(&copy).contains("changed"));
+	doc.undo().unwrap();
+	assert_eq!(text(&doc), old);
+	assert!(!doc.read_only() && !doc.can_undo());
 }
 
 #[test]
@@ -1591,23 +1573,9 @@ fn copied_problems_paste_with_pages_variables_and_attachments() {
 	assert_ne!(widget(&doc, 0), widget(&doc, 1));
 	assert_eq!(widget(&doc, 0).len(), widget(&doc, 1).len());
 	assert_eq!(reopen(&doc).problem_count(), 2);
-	// A document keeps its last problem; a read-only one takes no paste.
+	// A document keeps its last problem.
 	doc.apply(Edit::DeleteProblem { problem: 1 }).unwrap();
 	assert!(doc.apply(Edit::DeleteProblem { problem: 0 }).is_err());
-	let clip = doc.copy_problem(0).unwrap();
-	doc.apply(Edit::SetSetting {
-		name: "readOnlyMode".into(),
-		value: "1".into(),
-	})
-	.unwrap();
-	let mut locked = Document::open(&doc.save().unwrap()).unwrap();
-	assert!(locked.read_only());
-	assert!(
-		locked.copy_problem(0).is_ok(),
-		"copying from a read-only document works"
-	);
-	assert!(locked.apply(Edit::PasteProblem { at: 1, problem: clip }).is_err());
-	assert!(locked.apply(Edit::DeleteProblem { problem: 0 }).is_err());
 }
 
 #[test]
@@ -2793,18 +2761,4 @@ fn a_saved_file_never_comes_back_with_older_contents() {
 	set(&mut back, NAME, Some(5));
 	assert_eq!((saved(&back, NAME), saved(&back, "B.BMP")), (Some(5), Some(3)));
 	assert_eq!(saved(&doc, NAME), Some(4));
-}
-
-/// The step that marks a document read-only ends with no more edits: that is no refusal, and the mark stays.
-#[test]
-fn no_edits_fit_a_read_only_document() {
-	let mut doc = Document::new(NewApp::Notes);
-	let mark = Edit::SetSetting {
-		name: "readOnlyMode".into(),
-		value: "1".into(),
-	};
-	doc.apply_all(vec![mark.clone()]).expect("marks it");
-	assert!(doc.read_only());
-	assert!(doc.apply_all(Vec::new()).expect("nothing to do").is_empty());
-	assert!(doc.apply_all(vec![mark]).is_err());
 }

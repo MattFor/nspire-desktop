@@ -639,7 +639,7 @@ async fn evaluate(
 		}
 	};
 	drop(waiting);
-	if before != after && !tab.is_read_only() {
+	if before != after {
 		let vars = tab
 			.doc
 			.borrow()
@@ -672,7 +672,7 @@ impl Drop for Waiting {
 /// `var.store`: whether the document took the value.
 async fn store(tab: &DocTab, pane: PaneId, name: &str, value: &str) -> bool {
 	let bad = |c: char| c.is_control() && c != '\n' && c != '\t' || matches!(c, '\u{FFFE}' | '\u{FFFF}');
-	if tab.is_read_only() || !valid_name(name) || value.contains(bad) {
+	if !valid_name(name) || value.contains(bad) {
 		return false;
 	}
 	let Ok(node) = nspire_math::parse(value) else {
@@ -990,7 +990,7 @@ impl LuaView {
 		let Ok(Ok(state)) = glib::future_with_timeout(SAVE_WAIT, rx.recv()).await else {
 			return;
 		};
-		if let Some(tab) = s.tab.upgrade().filter(|t| !t.is_read_only()) {
+		if let Some(tab) = s.tab.upgrade() {
 			tab.keep_state(Edit::Lua {
 				pane: s.pane.get(),
 				edit: LuaEdit::SetState(state),

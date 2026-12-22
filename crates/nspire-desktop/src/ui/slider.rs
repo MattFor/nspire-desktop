@@ -635,7 +635,7 @@ impl Control {
 	pub fn flush(&self) {
 		self.put_down();
 		self.close_field(true);
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		// The values of an animation pass: a step for each would push the user's own out of Undo.
@@ -697,7 +697,7 @@ impl Control {
 	/// Change how the slider looks, as one undo step.
 	fn change(&self, label: &str, f: impl FnOnce(&mut Slider)) {
 		self.flush();
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let mut s = self.slider.borrow().clone();
@@ -978,9 +978,6 @@ impl Control {
 
 	/// The context menu.
 	fn popup(&self, x: f64, y: f64) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
-			return;
-		}
 		let s = self.slider.borrow().clone();
 		let m = gio::Menu::new();
 		if self.on_layer().is_some() {
@@ -1007,7 +1004,7 @@ impl Control {
 	/// Delete the slider; its variable stays.
 	fn delete(&self) {
 		self.flush();
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		if let Some(f) = &self.store {
@@ -1433,9 +1430,6 @@ impl Control {
 		else {
 			return;
 		};
-		if tab.is_read_only() {
-			return;
-		}
 		let (s, v) = (self.slider.borrow().clone(), self.value.get().unwrap_or(1.0));
 		let weak = Rc::downgrade(&self.0);
 		settings(&tab, win.upcast_ref(), self.pane.problem, s, v, move |_, s| {
@@ -1505,7 +1499,7 @@ impl Control {
 
 	/// A field over a part of the slider. Enter stores what is typed, Escape does not.
 	fn type_over(&self, what: Field) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) || (what == Field::Value && !self.can_move()) {
+		if what == Field::Value && !self.can_move() {
 			return;
 		}
 		self.flush();
@@ -1625,7 +1619,7 @@ impl Layer {
 	/// Insert Slider: Slider Settings for a new variable, then the slider at TI's place, to be moved from there.
 	pub fn insert(&self) {
 		self.flush();
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let weak = Rc::downgrade(&self.0);
@@ -1687,7 +1681,7 @@ impl Layer {
 		};
 		undefined.sort();
 		undefined.dedup();
-		if undefined.is_empty() || undefined.len() > model::MAX_CREATED || tab.is_read_only() {
+		if undefined.is_empty() || undefined.len() > model::MAX_CREATED {
 			return;
 		}
 		let body = gtk::Box::new(gtk::Orientation::Vertical, 6);

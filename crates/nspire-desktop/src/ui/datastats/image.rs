@@ -86,9 +86,6 @@ impl DataStatsView {
 
 	/// Delete with a picture selected; `false` without one.
 	pub(super) fn picture_key(&self, key: gdk::Key) -> bool {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
-			return false;
-		}
 		let Some(index) = self.pictures.removed_by(key) else {
 			return false;
 		};

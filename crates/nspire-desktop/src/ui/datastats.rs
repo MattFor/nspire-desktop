@@ -39,7 +39,7 @@ use crate::model::datastats::{self as model, Column, Scene};
 /// application, the document is read-only, or the lists cannot be plotted.
 pub fn quick_graph(tab: &DocTab, x: &str, y: Option<&str>) -> bool {
 	let page = tab.page();
-	if tab.is_read_only() || tab.pane_count() != 1 {
+	if tab.pane_count() != 1 {
 		return false;
 	}
 	let spec = {
@@ -656,8 +656,6 @@ impl DataStatsView {
 		let marks = gtk::Fixed::new();
 		let x_caption = caption();
 		let y_caption = caption();
-		x_caption.set_sensitive(!tab.is_read_only());
-		y_caption.set_sensitive(!tab.is_read_only());
 		let caption = label("", "datastats-mark");
 		let empty = label(model::NO_LISTS, "datastats-empty");
 		let entry_prompt = gtk::Label::new(None);
@@ -1993,9 +1991,6 @@ impl DataStatsView {
 
 	/// A press on the plot: takes the movable line under it, if any (true), and selects it.
 	fn begin_drag(&self, x: f64, y: f64) -> bool {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
-			return false;
-		}
 		if self.state.borrow().zoom.is_some() {
 			self.state.borrow_mut().rubber = Some([(x, y); 2]);
 			return true;
@@ -2333,7 +2328,7 @@ impl DataStatsView {
 
 	/// The window a settings dialog belongs to; none on a document that cannot change.
 	fn dialog_parent(&self) -> Option<gtk::Window> {
-		let tab = self.tab.upgrade().filter(|t| !t.is_read_only())?;
+		let tab = self.tab.upgrade()?;
 		Some(tab.window()?.win.clone().upcast())
 	}
 
@@ -2356,7 +2351,7 @@ impl DataStatsView {
 	/// Analyze ▸ Plot Value or Plot Function: TI's entry in the axis band, `v1 :=` or `f1(x) :=` for the first free
 	/// name.
 	fn open_entry(&self, function: bool) {
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		let taken = tab
@@ -2404,7 +2399,7 @@ impl DataStatsView {
 		let text = self.entry.text().trim().to_owned();
 		self.close_entry();
 		self.area.grab_focus();
-		let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
+		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
 		if text.is_empty() {
@@ -2516,9 +2511,6 @@ impl DataStatsView {
 			}
 			return;
 		}
-		if tab.is_read_only() {
-			return;
-		}
 		let settings = stats_settings(&tab.doc.borrow());
 		let cas = tab.cas(pane.problem);
 		let weak = tab.downgrade();
@@ -2551,7 +2543,7 @@ impl DataStatsView {
 			let undo = |before: model::StatVars| async move {
 				let _ = cas.call(move |c| model::restore_stats(c, &before, &settings)).await;
 			};
-			if !same || tab.is_read_only() {
+			if !same {
 				return undo(before).await;
 			}
 			let vars = tab

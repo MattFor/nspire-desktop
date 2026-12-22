@@ -43,6 +43,8 @@
 ### Changed
 
 - The app draws its own icons, starts faster, and its window fits in half of a 1366 px screen.
+- You can work in read-only documents, such as TI's classroom activities. Save then asks for a new name, and the
+  original stays as it was.
 - Photos on Notes and Graphs pages are stored with at most 845 × 573 pixels, as in TI's software.
 - A Calculator entry can run longer than 30 seconds. It has a Break button and keeps what you type meanwhile. It can use
   at most 2 GB of memory.

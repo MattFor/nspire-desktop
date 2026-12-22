@@ -62,9 +62,6 @@ impl DataStatsView {
 	}
 
 	fn context_menu(&self, axis: Option<bool>, x: f64, y: f64) {
-		if self.tab.upgrade().is_none_or(|t| t.is_read_only()) {
-			return;
-		}
 		let items = {
 			let s = self.state.borrow();
 			let (Some(page), None) = (s.page.as_ref(), &s.curve) else {

@@ -3426,7 +3426,7 @@ fn editor_read_only(c: &Ctx) -> Result<(), String> {
 	let path = c.docs.join("Locked Lesson.tns");
 	std::fs::write(&path, read_only_doc()).map_err(|e| e.to_string())?;
 	let original = std::fs::read(&path).map_err(|e| e.to_string())?;
-	w.open_computer_document(path);
+	w.open_computer_document(path.clone());
 	c.wait("read-only document opened", || w.document_titles() == ["Locked Lesson"])?;
 	let t = tab(c)?;
 	check(t.is_read_only(), || "readOnlyMode was not detected".into())?;
@@ -3440,73 +3440,59 @@ fn editor_read_only(c: &Ctx) -> Result<(), String> {
 	check(texts(t.root.upcast_ref()).join("\n").contains("(Read Only)"), || {
 		"page header has no read-only marker".into()
 	})?;
-	check(t.calc_view().is_some_and(|v| !v.entry.is_editable()), || {
-		"Calculator entry remains editable".into()
-	})?;
-	for action in [
-		"document-settings",
-		"undo",
-		"redo",
-		"insert-problem",
-		"insert-page",
-		"insert-calculator",
-		"insert-notes",
-		"insert-python",
-		"insert-shell",
-		"delete-page",
-		"calc-clear-history",
-		"variables",
-		"calc-insert",
-		"calc-menu",
-		"catalog-insert",
-		"finance-solver",
-		"cut-page",
-		"paste-page",
-		"rename-problem",
-		"layout-single",
-		"layout-left-right",
-		"layout-top-bottom",
-		"layout-wide-top",
-		"layout-four",
-		"swap-app",
-		"delete-app",
-		"group",
-		"ungroup",
-		"convert-handheld",
-		"convert-computer",
-	] {
-		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
-	}
-	t.go_to(PageId { problem: 0, page: 1 });
-	check(t.notes_view().is_some_and(|v| !v.view.is_editable()), || {
-		"Notes remains editable".into()
-	})?;
-	for action in [
-		"notes-math-box",
-		"notes-evaluate",
-		"notes-bold",
-		"notes-italic",
-		"notes-underline",
-	] {
-		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
-	}
-	t.go_to(PageId { problem: 0, page: 2 });
-	check(t.python_view().is_some_and(|v| !v.view.is_editable()), || {
-		"Python editor remains editable".into()
-	})?;
-	for action in ["python-run", "python-check", "python-menu"] {
-		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
-	}
-	t.go_to(PageId { problem: 0, page: 3 });
-	check(t.shell_views().first().is_some_and(|v| !v.entry.is_editable()), || {
-		"Python Shell input remains editable".into()
-	})?;
-	check(!w.action_enabled("python-reinit"), || "python-reinit is enabled".into())?;
-	for action in ["python-rerun", "python-clear-history", "python-var", "python-menu"] {
-		check(!w.action_enabled(action), || format!("{action} is enabled"))?;
-	}
 	check(t.bytes().map_err(|e| e.to_string())? == original, || {
 		"viewing the document changed its bytes".into()
+	})?;
+	// Each page takes changes; Save keeps the file and wants another name.
+	for action in [
+		"document-settings",
+		"insert-page",
+		"delete-page",
+		"calc-menu",
+		"convert-computer",
+		"save",
+	] {
+		check(w.action_enabled(action), || format!("{action} is off"))?;
+	}
+	t.go_to(PageId { problem: 0, page: 1 });
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("my answer ");
+	t.flush();
+	check(t.dirty(), || "typing in Notes is no change".into())?;
+	let refused = w.save_tab_to(&t, &path);
+	check(
+		refused
+			.as_ref()
+			.is_err_and(|e| e.starts_with("This file is read only: Locked Lesson.tns.")),
+		|| format!("{refused:?}"),
+	)?;
+	check(t.dirty() && std::fs::read(&path).is_ok_and(|b| b == original), || {
+		"the read-only file changed".into()
+	})?;
+	check(
+		w.save_tab_to(&t, &c.docs.join("no/such/copy.tns")).is_err() && t.is_read_only(),
+		|| "a failed save took the mark away".into(),
+	)?;
+	// The copy is a normal document: Save works without a question.
+	let copy = c.docs.join("My Lesson.tns");
+	w.save_tab_to(&t, &copy)?;
+	check(!t.dirty() && t.display_name() == "My Lesson", || t.display_name())?;
+	check(w.win.title().is_some_and(|s| !s.contains("(Read Only)")), || {
+		format!("{:?}", w.win.title())
+	})?;
+	t.notes_view().ok_or("notes")?.buffer().insert_at_cursor("and more ");
+	t.flush();
+	w.activate("save");
+	c.wait("saved", || !t.dirty())?;
+	let saved = std::fs::read(&copy).map_err(|e| e.to_string())?;
+	let saved = nspire_doc::Document::open(&saved).map_err(|e| e.to_string())?;
+	let notes = saved
+		.pane(t.active_pane())
+		.and_then(|p| p.app())
+		.map_err(|e| e.to_string())?;
+	let notes = format!("{notes:?}");
+	check(!saved.read_only() && notes.contains("my answer and more"), || {
+		notes.clone()
 	})?;
 	w.activate("close-document");
 	c.wait("read-only document closed", || w.document_titles().is_empty())?;

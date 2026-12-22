@@ -120,16 +120,6 @@ fn editor_notes_hide_answer(c: &Ctx) -> Result<(), String> {
 	c.h.shot("notes-show-answer.png")?;
 	w.activate("undo");
 	c.wait("hidden again", || t.notes_view().is_some_and(|v| v.answer().is_none()))?;
-	// A read-only document shows a hidden answer: its menu item cannot show it there.
-	t.apply(Edit::SetSetting {
-		name: "readOnlyMode".into(),
-		value: "1".into(),
-	});
-	c.wait("read-only shows the answer", || {
-		t.notes_view()
-			.and_then(|v| v.answer())
-			.is_some_and(|a| a.text() == "Because.")
-	})?;
 	let dirty = t.dirty();
 	w.activate("close-document");
 	if dirty {
