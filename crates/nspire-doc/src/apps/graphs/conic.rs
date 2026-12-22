@@ -77,8 +77,10 @@ pub struct ConicMark {
 	pub value: Option<(f64, [f64; 2])>,
 }
 
-/// The colour of its lines and of a radius's ends.
-const COLOUR: &str = "3355647";
+/// The colour of the lines and the ends of segments on a graph that is stored in `graph`.
+fn light(graph: u32) -> u32 {
+	[16, 8, 0].iter().map(|s| (graph >> s & 0xFF).max(0x33) << s).sum()
+}
 
 pub(super) fn conics_of(objs: &Element, ns: &Ns, page: &Page, graphs: &[&str]) -> Vec<ConicMark> {
 	let names: Vec<(u32, &str)> = graphs
@@ -162,6 +164,9 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 	let on = graph_id(objs, ns, &mark.graph).ok_or_else(|| invalid(format!("no graph {}", mark.graph)))?;
 	let p = ns.prefix();
 	let made = |inner: &str| format!("<{p}:{0}>{inner}</{p}:{0}>", mark.part.tag());
+	let graph = objs.elements().find(|e| id_of(e, ns) == Some(on));
+	let colour = graph.and_then(|g| ns.text(g, "alco")).unwrap_or_else(|| "65791".into());
+	let own = light(colour.trim().parse().unwrap_or(65791)).to_string();
 	let first = free_ids(objs, ns, 11)?;
 	let mut out = String::new();
 	let mut next = first;
@@ -234,7 +239,7 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 			&[
 				("x", &x),
 				("y", &y),
-				("acol", COLOUR),
+				("acol", &own),
 				("adst", "0"),
 				("ansy", "0"),
 				("asho", "1"),
@@ -265,7 +270,7 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 				let shown = mark.equations.get(i).filter(|_| ends.is_some());
 				let id = add(
 					"segment",
-					line(par(&[all]) + &nth(i), if shown.is_some() { COLOUR } else { "65536" }),
+					line(par(&[all]) + &nth(i), if shown.is_some() { &own } else { "65536" }),
 				);
 				let zero = page.to_graph([0.0; 2]);
 				let [a, b] = [0, 1].map(|n| ends.map_or(zero, |e| e[n]));
@@ -300,14 +305,14 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 				let shown = mark.equations.get(i);
 				let id = add(
 					"line",
-					line(par(&[all]) + &nth(i), if shown.is_some() { COLOUR } else { "65536" }),
+					line(par(&[all]) + &nth(i), if shown.is_some() { &own } else { "65536" }),
 				);
 				let win = page.win;
 				let (text, at) = shown.map_or(("", [win.xmin, 0.0]), |s| (s.0.as_str(), s.1));
 				let t = (at[0] - win.xmin) / (win.xmax - win.xmin);
 				let anchor = fields(p, &[("t", &ti_number(t)), ("dx", "0"), ("dy", "0")]);
 				let head = par(&[all, id, 1]) + &format!("<{p}:equa_x>{anchor}</{p}:equa_x>");
-				let colour = if shown.is_some() { "65791" } else { "1" };
+				let colour = if shown.is_some() { &colour } else { "1" };
 				add(
 					"text",
 					label(p, head, &format!("1 1 2 1 0 0 {text}\n"), (page.to_page(at), colour)),
@@ -319,7 +324,7 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 			let (made_by, parents) = if mark.part == ConicPart::Radius {
 				let u = *mark.points.first().ok_or_else(|| invalid("no radius"))?;
 				let along = fields(p, &[("ux", &ti_number(u[0])), ("uy", &ti_number(u[1]))]);
-				let radius = add("segment", line(par(&[on]) + &made(&along), "5657941"));
+				let radius = add("segment", line(par(&[on]) + &made(&along), &own));
 				for i in 0..2 {
 					let at = mark.points.get(1 + i).copied().unwrap_or_default();
 					add("point", point(end(radius, i), at));

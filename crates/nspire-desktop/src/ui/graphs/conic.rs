@@ -3,7 +3,7 @@
 
 use gtk::prelude::*;
 use nspire_doc::Edit;
-use nspire_doc::apps::{ConicMark, ConicPart, Graphs, GraphsEdit, coordinate_text, point_text};
+use nspire_doc::apps::{ConicMark, ConicPart, Graphs, GraphsEdit, coordinate_text, point_text, shown_colour};
 use nspire_geo::{Conic, Pt};
 use nspire_plot::Viewport;
 
@@ -31,10 +31,18 @@ fn has_coordinates(part: ConicPart) -> bool {
 	matches!(part, ConicPart::Center | ConicPart::Vertices | ConicPart::Foci)
 }
 
-/// TI's blue of the lines and a radius's ends, and the grey of a radius.
-const BLUE: (f64, f64, f64) = (0.2, 0.2, 1.0);
-
 impl GraphsView {
+	/// The colour of the lines of a conic that is graph `name`: TI's software lightens the graph's own.
+	fn conic_colour(&self, name: &str) -> gdk::RGBA {
+		let curves = self.curves.borrow();
+		let relations = self.relations.borrow();
+		let mut colours =
+			(curves.iter().map(|c| (&c.name, c.colour))).chain(relations.iter().map(|r| (&r.name, r.colour)));
+		let own = colours.find(|c| c.0 == name).and_then(|c| c.1);
+		let c = own.unwrap_or(self.area.color());
+		gdk::RGBA::new(c.red().max(0.2), c.green().max(0.2), c.blue().max(0.2), 1.0)
+	}
+
 	/// The conic drawn as `name`; `None` for a graph that is none.
 	fn conic_of(&self, name: &str) -> Option<Conic> {
 		if let Some(f) = self.function(Some(&name.to_owned())) {
@@ -195,7 +203,12 @@ impl GraphsView {
 				.filter(|_| m.part.is_line())
 				.map(|(text, _)| {
 					let l = MathView::new(nspire_math::parse(text).ok().as_ref());
-					l.add_css_class("graph-0000ff");
+					let functions = graphs.functions.iter().map(|f| (&f.name, f.colour));
+					let mut colours = functions.chain(graphs.relations.iter().map(|r| (&r.name, r.colour)));
+					match colours.find(|c| *c.0 == m.graph).map(|c| shown_colour(c.1)) {
+						None | Some(0) => {}
+						Some(rgb) => l.add_css_class(&format!("graph-{rgb:06x}")),
+					}
 					l.set_visible(false);
 					self.marks.put(&l, 0.0, 0.0);
 					(text.clone(), l)
@@ -240,21 +253,29 @@ impl GraphsView {
 		let fg = self.area.color();
 		for m in self.conics.borrow().iter() {
 			if let Some((_, shapes)) = self.conic_shapes(&m.mark) {
-				draw(cr, vp, &shapes, m.mark.part, &fg);
+				draw(cr, vp, &shapes, m.mark.part, &fg, &self.conic_colour(&m.mark.graph));
 			}
 		}
 		// A radius waits for the place of its number.
 		if let (Tool::Conic(part), Some((name, along))) = (self.tool.get(), self.conic_pick.borrow().as_ref())
 			&& let Some(c) = self.conic_of(name)
 		{
-			draw(cr, vp, &conic::shapes(c, part, *along), part, &fg);
+			draw(
+				cr,
+				vp,
+				&conic::shapes(c, part, *along),
+				part,
+				&fg,
+				&self.conic_colour(name),
+			);
 		}
 		// The points a click would put, as TI shows them before it.
 		if let (Tool::Conic(part), Some(name)) = (self.tool.get(), self.under.borrow().as_ref())
 			&& has_coordinates(part)
 			&& let Some(c) = self.conic_of(name)
 		{
-			draw(cr, vp, &conic::shapes(c, part, Pt::new(1.0, 0.0)), part, &fg);
+			let shapes = conic::shapes(c, part, Pt::new(1.0, 0.0));
+			draw(cr, vp, &shapes, part, &fg, &self.conic_colour(name));
 		}
 	}
 
@@ -355,14 +376,12 @@ impl GraphsView {
 	}
 }
 
-fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart, fg: &gdk::RGBA) {
+/// `fg` is the colour of points with coordinates, `own` that of lines and of the ends of segments.
+fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart, fg: &gdk::RGBA, own: &gdk::RGBA) {
 	let limit = 4.0 * (vp.width + vp.height);
 	let px = |p: Pt| vp.to_px(p.x, p.y);
-	if part == ConicPart::Radius {
-		cr.set_source_rgb(0.34, 0.33, 0.33);
-	} else {
-		cr.set_source_rgb(BLUE.0, BLUE.1, BLUE.2);
-	}
+	let set = |c: &gdk::RGBA| cr.set_source_rgb(c.red().into(), c.green().into(), c.blue().into());
+	set(own);
 	pen(cr, 0, 1, false);
 	let w = vp.window;
 	let across = (w.xmax - w.xmin).hypot(w.ymax - w.ymin);
@@ -380,11 +399,7 @@ fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart, fg
 		}
 	}
 	let _ = cr.stroke();
-	if has_coordinates(part) {
-		cr.set_source_rgb(fg.red().into(), fg.green().into(), fg.blue().into());
-	} else {
-		cr.set_source_rgb(BLUE.0, BLUE.1, BLUE.2);
-	}
+	set(if has_coordinates(part) { fg } else { own });
 	for p in &s.points {
 		let (x, y) = px(*p);
 		if x.abs() <= limit && y.abs() <= limit {

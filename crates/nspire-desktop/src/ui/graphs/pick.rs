@@ -104,6 +104,7 @@ impl GraphsView {
 			|| self.relations.borrow().iter().any(|r| is(&r.name, r.visible))
 			|| self.sequences.borrow().iter().any(|s| is(&s.name, s.visible))
 			|| self.scatters.borrow().iter().any(|s| is(&s.name, s.visible))
+			|| self.diffeq.solutions.borrow().iter().any(|s| is(&s.name, s.visible))
 	}
 
 	/// The picked function draws as the one under the pointer does.

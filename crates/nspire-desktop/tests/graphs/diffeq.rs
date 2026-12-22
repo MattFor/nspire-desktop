@@ -61,6 +61,25 @@ pub fn editor_graphs_diff_eq(c: &Ctx) -> Result<(), String> {
 	check(v.field_size() > 100, || format!("{} lines", v.field_size()))?;
 	c.h.pump(150);
 	c.h.shot("graphs-diff-eq.png")?;
+	// A click picks the curve, and it stays so when the page is read again.
+	let (width, height) = (f64::from(v.area.width()), f64::from(v.area.height()));
+	let point = gtk::graphene::Point::new(
+		(0.75 * width) as f32,
+		((6.67 - 1.02f64.powi(50)) / 13.34 * height) as f32,
+	);
+	let p = v.area.compute_point(&w.win, &point).ok_or("no place")?;
+	let (x, y) = (p.x().round().to_string(), p.y().round().to_string());
+	c.h.xdotool(&["mousemove", &x, &y])?;
+	c.h.pump(60);
+	c.h.xdotool(&["click", "1"])?;
+	c.wait("the solution picked", || v.picked_graph().as_deref() == Some("y1_1"))?;
+	t.refresh_math();
+	c.h.pump(100);
+	check(v.picked_graph().as_deref() == Some("y1_1"), || {
+		"a new reading let the solution go".into()
+	})?;
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("let go", || !v.has_picked())?;
 	// Trace starts on the curve at the middle of the window and goes from plotted point to plotted point.
 	menu("graph-trace")?;
 	focus_main(c)?;

@@ -63,6 +63,11 @@ fn a_parabola_keeps_an_empty_second_part() {
 		expr: nspire_math::parse("(x-1)^2/4-3").expect("parses"),
 	})
 	.expect("defined");
+	apply(GraphsEdit::SetColour {
+		name: "f1".into(),
+		rgb: palette_colour("Red").expect("a colour"),
+	})
+	.expect("coloured");
 	let mark = |part: ConicPart, points: Vec<[f64; 2]>, text: &str, at: [f64; 2]| ConicMark {
 		id: 0,
 		graph: "f1".into(),
@@ -99,6 +104,10 @@ fn a_parabola_keeps_an_empty_second_part() {
 		("<gg:chrs>1 1 1 0 0 1 4 u\n</gg:chrs>", 1),
 		("<gg:chrs>1 1 1 0 0 1 \n</gg:chrs>", 1),
 		("<gg:chrs>1 1 2 1 0 0 \n</gg:chrs>", 1),
+		// Lines and the ends of segments have the graph's red lightened, the axis's equation has it as it is.
+		("<gg:alco>16659251</gg:alco>", 2),
+		("<gg:acol>16659251</gg:acol>", 4),
+		("<gg:atco>16646144</gg:atco>", 2),
 	] {
 		assert_eq!(xml.matches(part).count(), count, "{part}\n{xml}");
 	}
