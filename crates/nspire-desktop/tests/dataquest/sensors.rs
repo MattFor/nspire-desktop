@@ -3,7 +3,7 @@
 use gtk::prelude::*;
 use nspire_desktop::ui::dataquest::simulate_sensors;
 use nspire_doc::Edit;
-use nspire_doc::apps::{METER, NewApp, Run, VernierEdit};
+use nspire_doc::apps::{HelperKind, METER, NewApp, Run, VernierEdit};
 
 use super::{Ctx, Test, check, field, on_graph, set_fields, world};
 use crate::common::texts;
@@ -11,6 +11,7 @@ use crate::common::texts;
 pub const TESTS: &[(&str, Test)] = &[
 	("sensor_collection", sensor_collection),
 	("sensor_unplugged", sensor_unplugged),
+	("sensor_refit", sensor_refit),
 	("sensor_redraw", sensor_redraw),
 	("sensor_typing", sensor_typing),
 	("sensor_setup", sensor_setup),
@@ -186,6 +187,71 @@ fn sensor_unplugged(c: &Ctx) -> Result<(), String> {
 		c.w.activate("redo");
 		c.w.activate("redo");
 		c.wait("the readings again", || rows() > 5)
+	})
+}
+
+/// A fit follows the readings: a collection over its run gives it new figures, one into a new run leaves it alone, and
+/// Undo and Redo bring the figures of their step.
+fn sensor_refit(c: &Ctx) -> Result<(), String> {
+	with_sensors(c, "zzsensor-refit.tns", "motion", |t, v| {
+		let w = &c.w;
+		w.activate_with("dataquest-menu", "collection-setup");
+		set_fields(
+			c,
+			"Collection Setup",
+			&[("Interval (seconds/sample):", "0.05"), ("Duration (seconds):", "0.5")],
+		)?;
+		let collect = |answer: Option<&str>| {
+			v.start.emit_clicked();
+			if let Some(answer) = answer {
+				c.h.answer("Unsaved Data", answer)?;
+			}
+			c.wait("collecting", || v.is_collecting())?;
+			c.wait("the end", || !v.is_collecting())
+		};
+		let fit = || {
+			let helpers = v.page().graphs[0].helpers.clone();
+			helpers.into_iter().next().map(|h| h.kind)
+		};
+		let figures = || match fit() {
+			Some(HelperKind::Fit { coef, .. }) => coef,
+			_ => Vec::new(),
+		};
+		// Least squares by hand, on what the document holds.
+		let expected = || {
+			let runs = world(&t.doc.borrow()).runs;
+			let (x, y) = (values(&runs[0], "Time"), values(&runs[0], NAME));
+			let p: Vec<(f64, f64)> = x.iter().zip(y).filter_map(|(x, y)| Some(((*x)?, (*y)?))).collect();
+			let n = p.len() as f64;
+			let mean = p.iter().fold((0.0, 0.0), |m, q| (m.0 + q.0 / n, m.1 + q.1 / n));
+			let over = p.iter().map(|q| (q.0 - mean.0) * (q.1 - mean.1)).sum::<f64>();
+			let m = over / p.iter().map(|q| (q.0 - mean.0).powi(2)).sum::<f64>();
+			[m, mean.1 - m * mean.0]
+		};
+		let follows = || {
+			let (got, want) = (figures(), expected());
+			got.len() == 2 && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6)
+		};
+		collect(None)?;
+		w.activate_with("dataquest-menu", "fit-linear");
+		c.h.answer("Fit: Linear", "OK")?;
+		c.wait("a fit", || figures().len() == 2)?;
+		check(follows(), || format!("{:?}, not {:?}", figures(), expected()))?;
+		let first = fit();
+		collect(Some("Discard"))?;
+		check(fit() != first && follows(), || {
+			format!("{first:?} stays: {:?}, not {:?}", fit(), expected())
+		})?;
+		c.h.shot("sensor-refit.png")?;
+		let second = fit();
+		w.activate("undo");
+		w.activate("undo");
+		c.wait("the first fit", || fit() == first && follows())?;
+		w.activate("redo");
+		w.activate("redo");
+		c.wait("the second fit", || fit() == second && follows())?;
+		collect(Some("Store"))?;
+		check(fit() == second, || format!("a new run changed it: {:?}", fit()))
 	})
 }
 

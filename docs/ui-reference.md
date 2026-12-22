@@ -3413,7 +3413,7 @@ brings back every row of every run. A selected region is also the range of Integ
 
 **Analyses on the page [TI].** Each analysis is a `vst:graphHelper` of its graph: kind, traced column, range, fold
 state, and for a fit its coefficients, `r`, `r²` and `RMSE`. A fit follows the data: each edit of the readings in its
-range computes it again. With all of them struck it stays in the list without coefficients and without its line, and
+range computes it again, and so does a collection over its run. With all of them struck it stays in the list without coefficients and without its line, and
 Restore Data brings it back. The details show three digits, the box nine. `r`, `r²`
 and `RMSE` have significant digits without trailing zeros. RMSE is √SSE. Only Sinusoidal, Logistic and Proportional
 show it.

@@ -365,21 +365,13 @@ impl DataQuestView {
 		self.edits(label, vec![edit])
 	}
 
-	/// Applies several as the one undo step `label`.
+	/// Applies several as the one undo step `label`. Every edit passes here, so a fit follows whatever changes its data.
 	fn edits(&self, label: &str, edits: Vec<VernierEdit>) -> bool {
 		let Some(tab) = self.tab.upgrade() else { return false };
 		let pane = self.pane;
-		let data = |e: &VernierEdit| {
-			use VernierEdit::{SetCells, SetColumns, Strike};
-			matches!(e, Strike { .. } | SetCells { .. } | SetColumns { .. })
-		};
-		let old = edits.iter().any(data).then(|| {
-			let doc = tab.doc.borrow();
-			doc.problem(pane.problem)
-				.map(|p| data_world(p.element()))
-				.unwrap_or_default()
-		});
-		let refits = |doc: &Document| old.map_or_else(Vec::new, |old| analysis::refits(doc, pane.problem, &old));
+		let old = tab.doc.borrow().problem(pane.problem).map(|p| data_world(p.element()));
+		let old = old.unwrap_or_default();
+		let refits = |doc: &Document| analysis::refits(doc, pane.problem, &old);
 		let all = edits.into_iter().map(|edit| Edit::Vernier { pane, edit }).collect();
 		tab.transaction_then(label, all, refits, Some(pane), false)
 	}
