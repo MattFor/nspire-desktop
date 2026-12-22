@@ -30,7 +30,7 @@ weighted by use. The largest gaps:
 - TI-Innovator Hub commands run as in TI's software with no hub: the app does not talk to one.
 - Data & Statistics: no summary lists.
 - DataQuest reads Vernier's Go! sensors only. This is [experimental](docs/install.md#live-sensors): no real sensor was
-  tested yet. Lua pages are partial.
+  tested yet. Lua pages have no `physics` library.
 - Handheld transfers are tested against nspire-driver's simulator; only a CX II-T CAS was used on hardware.
 
 The [parity table](crates/nspire-desktop/README.md#parity-with-ti-nspire-cx-cas-student-software-63) counts each

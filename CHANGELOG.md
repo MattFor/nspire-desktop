@@ -42,6 +42,8 @@
   have Show Error and Show Warning Info.
 - Python: Open, Close and Settings, and Install as Python Module in the Shell. `ti_system` has `clock`, `wait`, `escape`
   and `sys_color`.
+- Lua pages run TI's whole scripting API, except for the `physics` library. The Script Editor has a debugger, takes
+  images, and protects a script with a password.
 - An error in a program opens TI's Error dialog, where View and Edit go to the line.
 - The keypad's `scratch` key opens the Scratchpad: a Calculator page and a Graphs page outside your documents. Save
   copies them to a document. `on` shows a home list, and `ctrl ▲` shows the pages of the document.
