@@ -122,7 +122,7 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 	});
 }
 
-/// Before Save, Close, Undo and Redo: the stores under way go into the document. One whose values take longer than
+/// Before Save, Close, Undo, Redo and an edit that moves pages: the stores under way go into the document. One whose values take longer than
 /// [`WAIT`] goes in without them; they follow as a step of their own, and nothing waits for that one again.
 pub(super) fn settle(tab: &DocTab) {
 	let end = Instant::now() + WAIT;
@@ -175,10 +175,9 @@ impl Pending {
 	fn finish(&self, tab: &DocTab, answer: Answer) {
 		let Some(w) = self.waiting.take() else { return };
 		let pane = self.pane;
-		let now = self.sheet(tab);
-		if let (Some(stored), Some(now)) = (&w.stored, &now)
-			&& !stands(now, stored)
-		{
+		// The page can be gone since.
+		let Some(now) = self.sheet(tab) else { return };
+		if w.stored.as_ref().is_some_and(|stored| !stands(&now, stored)) {
 			return;
 		}
 		let (mut edits, mut later, mut show) = (w.edits, Vec::new(), None);
@@ -197,13 +196,11 @@ impl Pending {
 		match answer.result {
 			Ok(mut more) => {
 				let mut moved = Vec::new();
-				if let Some(now) = now.as_ref().filter(|_| w.captures) {
-					moved = model::place_captured(now, &mut more);
+				if w.captures {
+					moved = model::place_captured(&now, &mut more);
 				}
 				edits.extend(more);
-				if let Some(now) = &now {
-					model::drop_unchanged(now, &mut edits);
-				}
+				model::drop_unchanged(&now, &mut edits);
 				if edits.is_empty()
 					&& later.is_empty()
 					&& let Some(v) = &view

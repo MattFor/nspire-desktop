@@ -18,7 +18,11 @@ fn type_in_cell(c: &Ctx, name: &str, text: &str) -> Result<DocTab, String> {
 
 /// A1 of the page as `formula=value`.
 fn a1(doc: &Document) -> String {
-	match doc.pane(PANE).and_then(|p| p.app()) {
+	a1_on(doc, PANE)
+}
+
+fn a1_on(doc: &Document, pane: PaneId) -> String {
+	match doc.pane(pane).and_then(|p| p.app()) {
 		Ok(App::Lists(s)) => s.columns[0].cell(1).map(|c| format!("{}={}", c.formula, c.data)),
 		_ => None,
 	}
@@ -45,6 +49,64 @@ pub fn editor_lists_reads_itself(c: &Ctx) -> Result<(), String> {
 	v.entry.emit_activate();
 	c.h.answer("Syntax Error", "OK")?;
 	v.end_edit(false);
+	close_unsaved(c)
+}
+
+/// What is typed in a cell stays with its page when the pages move at once: it goes with a deleted page and comes back
+/// with it, and the spreadsheet that takes the page's number does not get it.
+pub fn editor_lists_page_moves(c: &Ctx) -> Result<(), String> {
+	let (first, second) = (PageId { problem: 0, page: 0 }, PageId { problem: 0, page: 1 });
+	let mut doc = Document::new(NewApp::Lists);
+	doc.apply(Edit::AddPage {
+		at: second,
+		app: Some(NewApp::Lists),
+	})
+	.map_err(|e| e.to_string())?;
+	let bytes = doc.save().map_err(|e| e.to_string())?;
+	open_timed(c, "page-moves.tns", &bytes, |t| t.lists_view().is_some())?;
+	let t = tab(c)?;
+	focus_main(c)?;
+	let on = |page: PageId| {
+		a1_on(
+			&t.doc.borrow(),
+			PaneId {
+				page: page.page,
+				..PANE
+			},
+		)
+	};
+	let type_in = |text: &str| -> Result<(), String> {
+		let v = t.lists_view().ok_or("lists")?;
+		v.focus();
+		c.h.xdotool(&["type", "--delay", "40", text])?;
+		c.wait("typed", || v.entry.is_mapped() && v.entry.text() == text)
+	};
+	type_in("=6*7")?;
+	c.w.activate("delete-page");
+	let pages = || t.doc.borrow().problem(0).map_or(0, |p| p.page_count());
+	c.wait("the page is gone", || pages() == 1)?;
+	c.h.pump(400);
+	check(on(first).is_empty() && c.h.window("Error").is_none(), || {
+		format!("the other page has {:?}", on(first))
+	})?;
+	c.w.activate("undo");
+	c.wait("the page is back", || pages() == 2)?;
+	check(on(first) == "=6*7=42" && on(second).is_empty(), || {
+		format!("{:?} and {:?}", on(first), on(second))
+	})?;
+	c.w.activate("undo");
+	c.wait("nothing typed", || on(first).is_empty())?;
+	t.go_to(first);
+	type_in("5")?;
+	t.flush();
+	t.apply(Edit::MovePage {
+		page: first,
+		to: second,
+	});
+	c.h.pump(400);
+	check(on(first).is_empty() && on(second) == "5=5", || {
+		format!("moved: {:?} and {:?}", on(first), on(second))
+	})?;
 	close_unsaved(c)
 }
 

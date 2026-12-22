@@ -907,6 +907,10 @@ impl DocTab {
 		origin: Option<PaneId>,
 		cas_sync: bool,
 	) -> bool {
+		// A spreadsheet's values go to a page by its number.
+		if edits.iter().any(moves_panes) {
+			super::sheetstore::settle(self);
+		}
 		self.store_step(label, edits, then, origin, cas_sync, true)
 	}
 
@@ -3088,6 +3092,28 @@ pub(super) fn row_page(row: &gtk::Widget) -> Option<PageId> {
 		problem: numbers.next()?.ok()?,
 		page: numbers.next().unwrap_or(Ok(0)).ok()?,
 	})
+}
+
+/// Whether pages or panes can have other numbers after `edit`.
+fn moves_panes(edit: &Edit) -> bool {
+	matches!(
+		edit,
+		Edit::AddProblem { .. }
+			| Edit::DeleteProblem { .. }
+			| Edit::MoveProblem { .. }
+			| Edit::PasteProblem { .. }
+			| Edit::AddPage { .. }
+			| Edit::DeletePage { .. }
+			| Edit::MovePage { .. }
+			| Edit::PastePage { .. }
+			| Edit::SetLayout { .. }
+			| Edit::SwapApps { .. }
+			| Edit::GroupPages { .. }
+			| Edit::UngroupPage { .. }
+			| Edit::InsertApp { .. }
+			| Edit::PasteApp { .. }
+			| Edit::RemoveApp { .. }
+	)
 }
 
 /// The row of `list` with this widget name.
