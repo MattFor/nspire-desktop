@@ -420,8 +420,9 @@ fn text_editors() {
 	assert!(!s.calls.iter().any(|c| c.contains(&"pass".to_owned())));
 	s.on("edkey", &["1", "charIn", "y"]);
 	assert_eq!(s.call("ed"), ["1", "pass", "charIn", "y"]);
+	// The script's own text is no news for its listener.
 	s.on("timer", &[]);
-	assert_eq!(s.out(), "text\taéc\\0el {}\ntrue\taéc\\0el {}\t10\t10");
+	assert_eq!(s.out(), "true\taéc\\0el {}\t10\t10");
 }
 
 #[test]

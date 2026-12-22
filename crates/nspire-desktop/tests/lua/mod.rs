@@ -955,6 +955,28 @@ timer.start(0.05)
 	discard(c)
 }
 
+/// The sides of each text field that have a mark.
+fn marks(c: &Ctx) -> Vec<String> {
+	let mut fields = Vec::new();
+	let mut all = vec![c.w.win.clone().upcast::<gtk::Widget>()];
+	while let Some(w) = all.pop() {
+		if w.has_css_class("lua-field") {
+			let sides = w
+				.css_classes()
+				.iter()
+				.filter_map(|s| Some(s.strip_prefix("more-")?.to_owned()))
+				.collect::<Vec<_>>();
+			fields.push(sides.join(" "));
+		}
+		let mut child = w.last_child();
+		while let Some(w) = child {
+			child = w.prev_sibling();
+			all.push(w);
+		}
+	}
+	fields
+}
+
 /// Red marks show on the sides of a `D2Editor` where its text goes on, and none on a field that shows it all.
 fn lua_hidden_text(c: &Ctx) -> Result<(), String> {
 	let source = "local e, line, field = D2Editor.newRichText(), D2Editor.newRichText(), D2Editor.newRichText()
@@ -966,29 +988,9 @@ field:move(160, 100):resize(120, 22):setBorder(1):setText('all of it')
 	c.wait("a running host", || hosts() == 1)?;
 	c.h.focus(&c.w.win)?;
 	tab(c)?.focus_page();
-	let marks = || {
-		let mut fields = Vec::new();
-		let mut all = vec![c.w.win.clone().upcast::<gtk::Widget>()];
-		while let Some(w) = all.pop() {
-			if w.has_css_class("lua-field") {
-				let sides = w
-					.css_classes()
-					.iter()
-					.filter_map(|s| Some(s.strip_prefix("more-")?.to_owned()))
-					.collect::<Vec<_>>();
-				fields.push(sides.join(" "));
-			}
-			let mut child = w.last_child();
-			while let Some(w) = child {
-				child = w.prev_sibling();
-				all.push(w);
-			}
-		}
-		fields
-	};
 	let want = |sides: [&str; 3]| {
-		c.wait("marks", || marks() == sides)
-			.map_err(|e| format!("{e}: {:?}", marks()))
+		c.wait("marks", || marks(c) == sides)
+			.map_err(|e| format!("{e}: {:?}", marks(c)))
 	};
 	want(["bottom", "right", ""])?;
 	let red = |name: &str| count(c, name, [255, 0, 0]);
@@ -1004,6 +1006,48 @@ field:move(160, 100):resize(120, 22):setBorder(1):setText('all of it')
 	want(["top", "left right", ""])?;
 	c.h.shot("lua-hidden-2.png")?;
 	close(c)
+}
+
+/// A field that grows with its text gets the height of all its lines, and more of it when they are shorter.
+fn lua_growing_field(c: &Ctx) -> Result<(), String> {
+	let source = "local e = D2Editor.newRichText():move(20, 5):resize(120, 22):setBorder(1):setFocus()
+e:setSizeChangeListener(function(e, w, h) e:resize(120, h) var.store('tall', h) end)
+e:setTextChangeListener(function(e)
+  local text = e:getText()
+  if text:find('4') then e:setText((text:gsub('4', 'one two three four '))) end
+  if text:find('5') then e:setText('one two three four'):setWordWrapWidth(50) end
+  var.store('said', e:getText())
+end)
+";
+	open(c, "zzluagrow.tns", &[source])?;
+	c.wait("a running host", || hosts() == 1)?;
+	c.h.focus(&c.w.win)?;
+	tab(c)?.focus_page();
+	let tall = || value(c, "tall").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+	let grown = |lines: i32| {
+		c.wait("the height", || (lines * 16..lines * 16 + 16).contains(&tall()))
+			.map_err(|e| format!("{e}: {} for {lines} lines; {:?}", tall(), errors(c)))
+	};
+	c.h.pump(500);
+	c.h.xdotool(&["type", "a"])?;
+	wait_value(c, "said", "\"a\"")?;
+	grown(1)?;
+	// Each after the script's text for the one before.
+	let four = "one two three four ";
+	for n in 1..=3 {
+		c.h.xdotool(&["type", "4"])?;
+		wait_value(c, "said", &format!("\"a{}\"", four.repeat(n)))?;
+	}
+	grown(4)?;
+	c.h.shot("lua-growing.png")?;
+	c.h.xdotool(&["key", "ctrl+a", "BackSpace"])?;
+	grown(1)?;
+	c.h.xdotool(&["type", "5"])?;
+	wait_value(c, "said", "\"one two three four\"")?;
+	grown(4)?;
+	c.wait("the whole text", || marks(c) == [""])?;
+	c.h.shot("lua-growing-2.png")?;
+	discard(c)
 }
 
 /// The Resources panel: an image file goes into the page under a name, the script draws it, and it leaves the document
@@ -1221,6 +1265,7 @@ pub const TESTS: &[(&str, super::Test)] = &[
 	("lua_form", lua_form),
 	("lua_math_box", lua_math_box),
 	("lua_hidden_text", lua_hidden_text),
+	("lua_growing_field", lua_growing_field),
 	("lua_debugger", lua_debugger),
 	("lua_editor", lua_editor),
 	("lua_images", lua_images),

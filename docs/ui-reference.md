@@ -3847,6 +3847,10 @@ reads a box with every template spelled out, `((1)/(2))` and `x^(2)`, as in TI *
 text after `setDisable2DinRT(true)`, when it is longer than 256 characters, and from the 65th box of a page on. Chem
 boxes always do. Undo takes back what the user typed in a field, up to the last text that the script put there.
 
+**Listeners of a `D2Editor`.** The text listener hears of what the user does, never of a text that the script sets
+**[live]**. The size listener gets the width of the widest line and the height of all lines as they wrap, at most ten
+times a second. `setWordWrapWidth` above 0 wraps at that many pixels.
+
 **Hidden text in a `D2Editor`.** A red triangle, 8 pixels wide and 4 high, stands in the middle of the top or bottom
 side when lines are hidden there **[live]**. The left and right sides of a line that does not wrap get the same mark,
 an analogy: TI's software was not seen with such a line.

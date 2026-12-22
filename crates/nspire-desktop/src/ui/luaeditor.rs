@@ -28,6 +28,8 @@ const MAX_BOXES: usize = 64;
 const EDGE: char = '\u{2009}';
 /// Stands for a 2D box in the buffer, as GTK has it.
 const ANCHOR: char = '\u{FFFC}';
+/// Space beside the text.
+const MARGIN: i32 = 3;
 /// Hidden pixels that get no mark: a field of one line cuts the space around its letters.
 const SLACK: f64 = 8.0;
 /// A box is as high as its text, not as the theme's entries. The marks where text is hidden are TI's red triangles, 8 of
@@ -72,7 +74,7 @@ pub struct Editors {
 	/// The style sheet is written anew soon, and when it was last.
 	restyling: Cell<bool>,
 	restyled: Cell<Option<Instant>>,
-	/// Time that new 2D boxes still take when they are drawn.
+	/// Time that the script's texts took or will take outside its calls: sizes, and the drawing of new 2D boxes.
 	owed: Cell<Duration>,
 	send: Send,
 }
@@ -89,6 +91,8 @@ struct Editor {
 	flat: Cell<bool>,
 	/// [`Editor::mark`] runs soon.
 	marking: Cell<bool>,
+	/// `setWordWrapWidth`: 0 is the width of the editor, less is no wrapping.
+	wrap: Cell<i32>,
 	at: Cell<(i32, i32)>,
 	/// Nothing shows before the first `resize`, as TI has it.
 	size: Cell<Option<(i32, i32)>>,
@@ -278,7 +282,11 @@ impl Editors {
 				} else {
 					gtk::WrapMode::WordChar
 				};
-				return e.view.set_wrap_mode(mode);
+				e.view.set_wrap_mode(mode);
+				e.wrap.set(whole(0));
+				drop(look);
+				e.set_margin();
+				return e.tell_size();
 			}
 			"filter" => {
 				*e.filter.borrow_mut() = args.iter().map(|&s| s.to_owned()).collect();
@@ -307,15 +315,19 @@ impl Editors {
 		}
 		drop(look);
 		match what {
-			"move" | "resize" | "visible" => {
-				e.frame.set_visible(e.visible.get() && e.size.get().is_some());
-				over.queue_allocate();
+			"move" | "visible" => {}
+			"resize" => {
+				e.set_margin();
+				e.tell_size();
 			}
 			_ => {
 				self.restyle();
-				e.tell_size();
+				e.set_margin();
+				return e.tell_size();
 			}
 		}
+		e.frame.set_visible(e.visible.get() && e.size.get().is_some());
+		over.queue_allocate();
 	}
 
 	fn set_focus(&self, over: &gtk::Overlay, e: &Rc<Editor>, on: bool) {
@@ -391,8 +403,8 @@ impl Editor {
 		let view = gtk::TextView::builder()
 			.wrap_mode(gtk::WrapMode::WordChar)
 			.accepts_tab(false)
-			.left_margin(3)
-			.right_margin(3)
+			.left_margin(MARGIN)
+			.right_margin(MARGIN)
 			.build();
 		view.update_property(&[gtk::accessible::Property::Label("Text editor")]);
 		view.buffer().set_enable_undo(false);
@@ -417,6 +429,7 @@ impl Editor {
 			inside: RefCell::default(),
 			flat: Cell::default(),
 			marking: Cell::default(),
+			wrap: Cell::default(),
 			at: Cell::default(),
 			size: Cell::default(),
 			visible: Cell::new(true),
@@ -575,6 +588,27 @@ impl Editor {
 		}
 	}
 
+	/// The size inside the border, once the script has set one.
+	fn inner(&self) -> Option<(i32, i32)> {
+		let ours = |v: i32| (f64::from(v) * UNIT).round() as i32;
+		let border = 2 * ours(self.look.borrow().border);
+		let (w, h) = self.size.get()?;
+		Some((ours(w) - border, ours(h) - border))
+	}
+
+	/// The width of the text's lines with `wrap` of `setWordWrapWidth`, once the script has set a size.
+	fn room(&self, wrap: i32) -> Option<i32> {
+		let whole = self.inner()?.0 - 2 * MARGIN;
+		let wrap = (f64::from(wrap) * UNIT).round() as i32;
+		Some(if wrap > 0 { whole.min(wrap) } else { whole }.max(1))
+	}
+
+	fn set_margin(&self) {
+		if let Some((all, lines)) = self.room(0).zip(self.room(self.wrap.get())) {
+			self.view.set_right_margin(MARGIN + all - lines);
+		}
+	}
+
 	/// Marks the sides where text is hidden.
 	fn mark(&self) {
 		let show = |side: &str, on: bool| {
@@ -584,12 +618,20 @@ impl Editor {
 				self.frame.remove_css_class(side);
 			}
 		};
-		for (a, before, after) in [
-			(self.frame.vadjustment(), "more-top", "more-bottom"),
-			(self.frame.hadjustment(), "more-left", "more-right"),
+		let Some((width, height)) = self.inner() else {
+			return;
+		};
+		for (a, page, before, after) in [
+			(self.frame.vadjustment(), height, "more-top", "more-bottom"),
+			(self.frame.hadjustment(), width, "more-left", "more-right"),
 		] {
+			// While GTK scrolls it does not see that the field has grown, and leaves room below the text's end.
+			let end = a.upper() - f64::from(page);
+			if a.value() > end {
+				a.set_value(end);
+			}
 			show(before, a.value() > SLACK);
-			show(after, a.upper() - a.page_size() - a.value() > SLACK);
+			show(after, end - a.value() > SLACK);
 		}
 	}
 
@@ -1094,10 +1136,17 @@ impl Editor {
 				shapes.insert(shape);
 			}
 			layout.set_attributes(Some(&shapes));
+			if let Some(room) = e.room(e.wrap.get()).filter(|_| e.wrap.get() >= 0) {
+				layout.set_wrap(pango::WrapMode::WordChar);
+				layout.set_width(room * pango::SCALE);
+			}
 			let (w, h) = layout.pixel_size();
+			if let Some((p, since)) = e.page.upgrade().zip(e.sized.get()) {
+				p.owed.set(p.owed.get() + since.elapsed());
+			}
 			let edges = e.look.borrow().border * 2;
 			let theirs = |v: i32| (f64::from(v) / UNIT).ceil() as i32 + edges;
-			let size = (theirs(w + 8), theirs(h));
+			let size = (theirs(w + 2 * MARGIN + 2), theirs(h));
 			if e.optimal.replace(size) != size {
 				e.send("edsize", vec![e.id.clone(), size.0.to_string(), size.1.to_string()]);
 			}

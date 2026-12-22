@@ -601,8 +601,8 @@ local function set_text(name)
     local at = place(cursor, 2) or count + 1
     s.cursor, s.from = at, place(from, 3) or at
     s.text, s.turn = text, s.turn + 1
+    -- The listener hears of what the user does only, as in TI: it may set the text itself.
     emit('ed', s.id, 'text', s.turn, text, s.cursor, s.from)
-    if s.changed then s.changed(self) end
     return self
   end
 end
