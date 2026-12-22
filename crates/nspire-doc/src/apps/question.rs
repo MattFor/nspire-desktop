@@ -807,6 +807,12 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 			let typed = q.fields.iter().filter(|f| f.role != FieldRole::Start);
 			Answer::Fields(typed.map(|_| String::new()).collect())
 		}
+		// TI keeps `text("")` and an empty variable **[TI]**.
+		QuestionEdit::Clear
+			if q.response.is_some() && matches!(q.kind, QuestionKind::Open | QuestionKind::Chemistry) =>
+		{
+			Answer::Text(String::new())
+		}
 		QuestionEdit::Clear => {
 			let w = root.element_mut(path).ok_or_else(|| structure("pane"))?;
 			if let Some(s) = ques_child_mut(w, ns, "srsp") {
@@ -1076,6 +1082,15 @@ mod tests {
 				FRESH
 			)
 			.is_err()
+		);
+		// Cleared, it keeps its variable, without words.
+		apply(&mut root, &PATH, &ns(), QuestionEdit::Clear, FRESH).unwrap();
+		let q = read(root.element(&PATH).unwrap(), &ns());
+		assert_eq!((q.response.as_deref(), q.answer()), (Some("text(\"\")"), None));
+		assert!(
+			root.to_xml().contains("_ors</n><v>&quot;&quot;</v>"),
+			"{}",
+			root.to_xml()
 		);
 
 		// Chemistry: a string like an open response, under its own name; graded against the teacher's formula.

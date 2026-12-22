@@ -223,11 +223,11 @@ pub fn editor_question(c: &Ctx) -> Result<(), String> {
 	)?;
 	w.activate_with("question-menu", "clear-document");
 	c.wait("all cleared", || {
-		(0..3).all(|p| stored(&t.doc.borrow(), p).is_ok_and(|q| q.response.is_none()))
+		(0..3).all(|p| stored(&t.doc.borrow(), p).is_ok_and(|q| q.answer().is_none()))
 	})?;
 	w.activate("undo");
 	c.wait("undo all", || {
-		(0..3).all(|p| stored(&t.doc.borrow(), p).is_ok_and(|q| q.response.is_some()))
+		(0..3).all(|p| stored(&t.doc.borrow(), p).is_ok_and(|q| q.answer().is_some()))
 	})?;
 	// Undo went back to the saved state: the document closes without asking.
 	w.activate("close-document");

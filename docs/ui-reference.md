@@ -3351,6 +3351,9 @@ documents too. Its item works only in a self-check document once an answer is se
 The saved answer names its parts: `expression(x^2)`, `equation(y=2*x)`, `point(1,2)`, `list({1,2},"list1")`,
 `chemistry("H₂O")`. In an open response, a box is `\0el {x^2}` or `\chem {H₂O}` inside `text("…")`.
 
+**Clear Answers.** TI keeps the names of the boxes and of a text, with nothing in them: `text("")`, `expression()`.
+This app does the same. For a choice question it takes the answer and its variable off.
+
 **Check Answer [TI].** A right answer gives `Your current answer is correct.` with OK. A wrong one gives
 `Your current answer is incorrect.` with Show Correct Answer and Try Again. Show Correct Answer marks the
 right choices with a check mark; other types show the correct answer at the bottom of the page. The marks stay
