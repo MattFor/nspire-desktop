@@ -116,6 +116,9 @@ fn commands_on_a_function_of_a_list() {
 		("tCollect(sin(f(x))^2)", "{−(cos(2*x)-1)/2,−(cos(2*x^2)-1)/2}"),
 		("nDerivative(f(x),x=2)", "{1,4}"),
 		("expand(sum(f(x))*x)", "x^3+x^2"),
+		("∫(sum({x,x^2}),x,0,1)", "5/6"),
+		("s(t):=sum({t,t^2})", "Done"),
+		("∫(s(x)*x,x,0,1)", "7/12"),
 		("m(t):=[[t,1][1,t]]", "Done"),
 		("expand(m(x)*(x+1))", "[[x^2+x,x+1][x+1,x^2+x]]"),
 	]);

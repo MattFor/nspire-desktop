@@ -51,6 +51,11 @@ pub(super) fn each(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result
 		}
 		match host.evaluate(first)? {
 			list @ (MathNode::List(_) | MathNode::Matrix(_)) => list,
+			// `∫(sum({x,x^2}),x,0,1)`: the engine's bounded integral has no answer while the list is in it.
+			value if bounded && !gives_list(host, &value, &mut Vec::new()) => {
+				let args = [&[value], rest].concat();
+				return host.evaluate(&MathNode::call(name, args)).map(Some);
+			}
 			_ => return Ok(None),
 		}
 	} else {
