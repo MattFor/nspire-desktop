@@ -63,7 +63,7 @@ pub fn editor_graphs_slow(c: &Ctx) -> Result<(), String> {
 		format!("({})/100", sum(100, &|k| format!("f1(x+{k})"))),
 	];
 	for (what, edits) in [
-		("99 circles", relations(99, |i| format!("x^2+y^2<={i}"))?),
+		("99 circles", relations(99, |i| format!("x^2+y^2<={}", i + 1))?),
 		("10 relations of 900 terms", relations(10, long)?),
 		(
 			"99 relations of dots",

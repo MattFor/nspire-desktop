@@ -494,6 +494,8 @@ pub struct Inner {
 	/// The entry line's name slot, 1 to 99 (`f3`, `x3`/`y3`, `r3`): Up and Down step through them, defined or
 	/// not, as TI does (round 5, e01 to e05).
 	slot: Cell<u32>,
+	/// The function name of the entry line was free when the line got it.
+	fresh: Cell<bool>,
 	/// Bumped on every compile request; a late answer to an older one is dropped.
 	generation: Cell<u64>,
 	/// The page is dark: colours are drawn lighter.
@@ -568,6 +570,11 @@ fn turn(angle: AngleMode) -> f64 {
 		AngleMode::Degree => 360.0,
 		AngleMode::Gradian => 400.0,
 	}
+}
+
+/// Whether the variable is a function of x, which the page can draw.
+fn is_of_x(v: &nspire_doc::sym::Variable) -> bool {
+	v.kind == nspire_doc::sym::VarKind::Function && v.params.as_deref() == Some("x")
 }
 
 /// The point at `t` of a parametric graph `x(t)`, `y(t)` or a polar one `r(t)`.
@@ -858,6 +865,7 @@ impl GraphsView {
 			measures: RefCell::new(Vec::new()),
 			curves: RefCell::new(Vec::new()),
 			slot: Cell::new(1),
+			fresh: Cell::new(false),
 			generation: Cell::new(0),
 			dark: Cell::new(false),
 			view: Cell::new((true, true, 0)),
@@ -3099,19 +3107,24 @@ impl GraphsView {
 		let mut name = format!("f{}", self.slot.get());
 		let curves = self.curves.borrow();
 		let on_page = |n: &str| curves.iter().any(|c| c.name.eq_ignore_ascii_case(n));
-		// The Calculator beside the page took the name of the empty line.
-		if keep && self.entry.text().is_empty() && !on_page(&name) && self.problem_function(&name).is_some() {
+		let mut known = self.variable(&name);
+		let shown = keep && self.prompt.label() == format!("{name}(x)=");
+		if shown && self.fresh.get() && !on_page(&name) && known.is_some() {
+			// The Calculator beside the page took the name: the line takes the next one, and keeps its text.
 			self.slot.set(self.free_slot(&["f"]));
 			name = format!("f{}", self.slot.get());
+			known = self.variable(&name);
+			self.prompt.set_label(&format!("{name}(x)="));
 		}
+		self.fresh.set(!on_page(&name) && known.is_none());
 		let (text, visible, defined) = match curves.iter().find(|c| c.name.eq_ignore_ascii_case(&name)) {
 			Some(c) => (nspire_math::to_linear(&c.body), c.visible, true),
 			// One of another page or of the Calculator: Enter draws it here too.
-			None => (self.problem_function(&name).unwrap_or_default(), false, false),
+			None => (known.filter(is_of_x).map(|v| v.value).unwrap_or_default(), false, false),
 		};
 		drop(curves);
 		let prompt = format!("{name}(x)=");
-		if !(keep && self.prompt.label() == prompt) {
+		if !shown {
 			self.prompt.set_label(&prompt);
 			self.entry.set_text(&text);
 		}
@@ -3236,13 +3249,11 @@ impl GraphsView {
 		});
 	}
 
-	/// The problem's function `name` of x.
-	fn problem_function(&self, name: &str) -> Option<String> {
+	/// The problem's variable `name`.
+	fn variable(&self, name: &str) -> Option<nspire_doc::sym::Variable> {
 		let tab = self.tab.upgrade()?;
 		let doc = tab.doc.borrow();
-		let v = doc.problem(self.pane.problem).ok()?.variable(name)?;
-		let of_x = v.kind == nspire_doc::sym::VarKind::Function && v.params.as_deref() == Some("x");
-		of_x.then_some(v.value)
+		doc.problem(self.pane.problem).ok()?.variable(name)
 	}
 
 	/// The problem's variables.
@@ -3667,8 +3678,15 @@ impl GraphsView {
 		} else {
 			SLOTS
 		};
-		let slot = (i64::from(self.slot.get()) - 1 + delta as i64).rem_euclid(i64::from(slots)) + 1;
-		self.slot.set(slot as u32);
+		for _ in 0..slots {
+			let slot = (i64::from(self.slot.get()) - 1 + delta as i64).rem_euclid(i64::from(slots)) + 1;
+			self.slot.set(slot as u32);
+			// A name that holds a number, a program or `f1(t)` is no graph's.
+			let other = |v: nspire_doc::sym::Variable| !is_of_x(&v);
+			if self.kind.get() != EntryKind::Function || !self.variable(&format!("f{slot}")).is_some_and(other) {
+				break;
+			}
+		}
 		self.show_current(false);
 		self.focus_entry();
 	}
@@ -3682,7 +3700,7 @@ impl GraphsView {
 			return;
 		}
 		match self.kind.get() {
-			EntryKind::Function => {}
+			EntryKind::Function => self.show_current(true),
 			EntryKind::Relation => return self.enter_relation(text),
 			EntryKind::Custom if self.entry2.text().trim().is_empty() => {
 				self.entry2.grab_focus();

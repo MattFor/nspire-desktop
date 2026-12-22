@@ -942,12 +942,15 @@ impl DocTab {
 		}
 	}
 
-	/// Whether the page shown has its results: the engine of its problem has nothing to do, its scripts have drawn.
+	/// Whether the page shown has its results: the engine of its problem has nothing to do, its scripts and graphs
+	/// have drawn.
 	pub fn settled(&self) -> bool {
 		let cas = self.cas.borrow();
 		cas.get(&self.page.get().problem).is_none_or(CasWorker::idle)
 			&& self.views.borrow().iter().all(|v| match v {
 				View::Lua(l) => l.drawn(),
+				View::Graphs(g) => !g.is_sampling(),
+				View::Geometry(g) => g.graphs().is_none_or(|g| !g.is_sampling()),
 				_ => true,
 			})
 	}

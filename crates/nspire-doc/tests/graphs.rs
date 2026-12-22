@@ -56,13 +56,13 @@ fn a_changed_function_changes_on_every_page() {
 	doc.apply(Edit::Graphs { pane: second, edit }).expect("defined");
 	let first = |doc: &Document| graphs(doc).functions[0].expr.clone();
 	assert_eq!(first(&doc), "x+1");
-	let mut f1 = nspire_doc::sym::Variable::new("f1", nspire_doc::sym::VarKind::Function, "sin(x)/2");
+	let mut f1 = nspire_doc::sym::Variable::new("f1", nspire_doc::sym::VarKind::Function, "sin(x)+2");
 	let store = |doc: &mut Document, variable| doc.apply(Edit::SetVariable { problem: 0, variable });
 	store(&mut doc, f1.clone()).expect("stored");
 	assert_eq!(first(&doc), "x+1", "a function of nothing has no graph");
 	f1.params = Some("x".into());
 	store(&mut doc, f1).expect("stored");
-	assert_eq!(first(&doc), "sin(x)/2");
+	assert_eq!(first(&doc), "sin(x)+2");
 	doc.undo().expect("undone");
 	assert_eq!(first(&doc), "x+1");
 }

@@ -3,6 +3,7 @@
 //! the last view in their place. The next view or definition stops the thread.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,8 +26,8 @@ const AT_ONCE: Duration = Duration::from_millis(12);
 const RELATIONS: Duration = Duration::from_secs(6);
 const PARTS: usize = 200_000;
 
-/// A relation that takes longer shows a coarse picture first.
-const PREVIEW: Duration = Duration::from_millis(300);
+/// How long the thread works before the page shows what is done.
+const BATCH: Duration = Duration::from_millis(150);
 
 /// Pixels between two samples of a relation: as drawn, and the coarser ones of a costly relation.
 const FINE: f64 = 2.0;
@@ -352,53 +353,32 @@ impl GraphsView {
 			view: *vp,
 			stop: stop.clone(),
 		});
+		let task = |(item, work)| {
+			let cell = if matches!(item, Item::Relation(_)) {
+				COARSE
+			} else {
+				FINE
+			};
+			Task { item, work, cell }
+		};
+		let mut left: VecDeque<Task> = left.into_iter().map(task).collect();
 		let (weak, vp) = (Rc::downgrade(&self.0), *vp);
 		glib::spawn_future_local(async move {
-			let show = |item: Item, made: Made| {
-				if let Some(v) = weak.upgrade().map(GraphsView).filter(|_| !stop.load(Ordering::Relaxed)) {
-					v.keep(item, &vp, made);
-					v.area.queue_draw();
-				}
-			};
-			for (item, work) in left {
-				let work = Arc::new(work);
-				let make = |cell: f64| on_thread(work.clone(), vp, cell, parts, stop.clone());
-				if !matches!(item, Item::Relation(_)) {
-					if let Some((made, _)) = make(FINE).await {
-						show(item, made);
-					}
-					continue;
-				}
-				// A coarse picture first: it says what a finer one costs.
-				let mut cell = COARSE;
-				let mut coarse = make(cell).await;
-				while coarse.is_none() && cell < COARSEST && !stop.load(Ordering::Relaxed) {
-					cell *= 2.0;
-					coarse = make(cell).await;
-				}
-				let Some((made, took)) = coarse else {
-					continue;
+			while !left.is_empty() {
+				let stopped = stop.clone();
+				let run = move || batch(left, &vp, limit, parts, &|| stopped.load(Ordering::Relaxed));
+				let Ok(Some((made, more))) = gio::spawn_blocking(run).await else {
+					return;
 				};
-				let time = |finer: f64| took.mul_f64((cell / finer).powi(2));
-				let mut coarse = Some(made);
-				for finer in [FINE, MIDDLE] {
-					if time(finer) > limit {
-						continue;
-					}
-					if time(finer) > PREVIEW
-						&& let Some(made) = coarse.take()
-					{
-						show(item, made);
-					}
-					if let Some((made, _)) = make(finer).await {
-						show(item, made);
-						coarse = None;
-						break;
-					}
+				let view = weak.upgrade().map(GraphsView);
+				let Some(v) = view.filter(|_| !stop.load(Ordering::Relaxed)) else {
+					return;
+				};
+				for (item, made) in made {
+					v.keep(item, &vp, made);
 				}
-				if let Some(made) = coarse {
-					show(item, made);
-				}
+				v.area.queue_draw();
+				left = more;
 			}
 			if let Some(v) = weak.upgrade().filter(|_| !stop.load(Ordering::Relaxed)) {
 				v.sampling.take();
@@ -406,29 +386,67 @@ impl GraphsView {
 		});
 	}
 
-	/// For tests: whether a thread still makes pictures.
+	/// Whether a thread still makes pictures.
 	pub fn is_sampling(&self) -> bool {
 		self.sampling.borrow().is_some()
 	}
 }
 
-/// [`Work::run`] on a thread, and the time it took.
-async fn on_thread(
-	work: Arc<Work>,
-	vp: Viewport,
+/// A picture that the thread has to make, a relation's with samples `cell` pixels apart.
+struct Task {
+	item: Item,
+	work: Work,
 	cell: f64,
+}
+
+/// Finished pictures, in order: a later one of the same graph is the finer one.
+type Done = Vec<(Item, Made)>;
+
+/// The pictures that are done after [`BATCH`], and the tasks left; `None` once `give_up` says so. A relation gets a
+/// coarse picture first, then a finer one that takes no longer than `limit`.
+fn batch(
+	mut tasks: VecDeque<Task>,
+	vp: &Viewport,
+	limit: Duration,
 	parts: usize,
-	stop: Arc<AtomicBool>,
-) -> Option<(Made, Duration)> {
-	if stop.load(Ordering::Relaxed) {
-		return None;
+	give_up: &dyn Fn() -> bool,
+) -> Option<(Done, VecDeque<Task>)> {
+	let start = Instant::now();
+	let mut done = Vec::new();
+	while start.elapsed() < BATCH
+		&& let Some(mut t) = tasks.pop_front()
+	{
+		let begun = Instant::now();
+		let made = t.work.run(vp, t.cell, parts, give_up);
+		let took = begun.elapsed();
+		if give_up() {
+			return None;
+		}
+		let Some(made) = made else {
+			// Too many parts. Past the middle the coarse picture stays.
+			if t.cell != MIDDLE && t.cell < COARSEST {
+				t.cell *= 2.0;
+				tasks.push_front(t);
+			}
+			continue;
+		};
+		done.push((t.item, made));
+		if t.cell != COARSE {
+			continue;
+		}
+		let time = |cell: f64| took.mul_f64((COARSE / cell).powi(2));
+		let finer = [FINE, MIDDLE].into_iter().find(|c| time(*c) <= limit);
+		if let Some(cell) = finer {
+			t.cell = cell;
+			// Every relation gets its coarse picture before one takes long.
+			if time(cell) > BATCH {
+				tasks.push_back(t);
+			} else {
+				tasks.push_front(t);
+			}
+		}
 	}
-	let run = move || {
-		let start = Instant::now();
-		let made = work.run(&vp, cell, parts, &|| stop.load(Ordering::Relaxed))?;
-		Some((made, start.elapsed()))
-	};
-	gio::spawn_blocking(run).await.ok().flatten()
+	Some((done, tasks))
 }
 
 #[cfg(test)]
@@ -465,6 +483,40 @@ mod tests {
 		assert!(!s.line.is_empty());
 		assert!(work.run(&vp, FINE, 1000, &|| true).is_none());
 		assert!(work.run(&vp, FINE, 20, &|| false).is_none());
+	}
+
+	#[test]
+	fn a_relation_with_too_many_parts_gets_coarser_cells() {
+		let vp = Viewport {
+			window: Window::STANDARD,
+			width: 640.0,
+			height: 480.0,
+		};
+		let cells = |text: &str, parts: usize| {
+			let relation = nspire_math::parse(text).expect("parses");
+			let formula =
+				super::super::compile_relation(&relation, &nspire_math::eval::NoEnvironment, AngleMode::Radian);
+			let work = Work::Relation(formula.expect("compiles").1, Gt);
+			let item = Item::Relation(0);
+			let mut left = VecDeque::from([Task {
+				item,
+				work,
+				cell: COARSE,
+			}]);
+			let mut cells = Vec::new();
+			while !left.is_empty() {
+				let (done, more) = batch(left, &vp, RELATIONS, parts, &|| false).expect("not stopped");
+				for (_, made) in done {
+					if let Made::Relation(s) = made {
+						cells.push(s.cell);
+					}
+				}
+				left = more;
+			}
+			cells
+		};
+		assert_eq!(cells("y-x", 3000), [COARSE, FINE]);
+		assert_eq!(cells("sin(1000*x*y)", 3000), [2.0 * COARSE]);
 	}
 
 	#[test]

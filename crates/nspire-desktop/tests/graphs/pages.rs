@@ -53,6 +53,31 @@ pub fn editor_graphs_pages(c: &Ctx) -> Result<(), String> {
 	};
 	c.wait("both pages changed", || on(0) == ["x+1"] && on(1) == ["x+1"])
 		.map_err(|e| format!("{e}: {:?} {:?}", on(0), on(1)))?;
+	// The Calculator takes f2 while its line is typed: the text goes to f3. A number has no line.
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	v.show_entry(true, true);
+	c.wait("a new line", || v.prompt.label() == "f2(x)=")?;
+	v.entry.set_text("x-5");
+	let mut f2 = Variable::new("f2", VarKind::Function, "x^3");
+	f2.params = Some("x".into());
+	for variable in [f2, Variable::new("f4", VarKind::Number, "7")] {
+		t.doc
+			.borrow_mut()
+			.apply(Edit::SetVariable { problem: 0, variable })
+			.map_err(|e| e.to_string())?;
+	}
+	v.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f3 drawn", || on(1) == ["x+1", "x-5"])
+		.map_err(|e| format!("{e}: {:?}", on(1)))?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	v.show_entry(true, true);
+	c.wait("the next line", || v.prompt.label() == "f5(x)=")?;
+	c.h.xdotool(&["key", "Up"])?;
+	c.wait("no line for a number", || {
+		v.prompt.label() == "f3(x)=" && v.entry.text() == "x-5"
+	})?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

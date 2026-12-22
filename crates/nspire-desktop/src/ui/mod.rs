@@ -216,14 +216,15 @@ fn popup_menu(parent: &gtk::Widget, menu: &gio::Menu, x: f64, y: f64) {
 	// of a widget finalized with its menu still inside).
 	let parent = parent.clone();
 	pop.connect_closed(move |p| {
-		let (p, parent, before) = (p.clone(), parent.clone(), before.clone());
+		// Now: at the next frame GTK moves the focus on to the widget after the menu.
+		let now = parent.root().and_then(|r| r.focus());
+		if now.is_none_or(|f| f.is_ancestor(p))
+			&& let Some(f) = before.as_ref().and_then(|f| f.upgrade()).filter(|f| f.is_mapped())
+		{
+			f.grab_focus();
+		}
+		let (p, parent) = (p.clone(), parent.clone());
 		glib::idle_add_local_once(move || {
-			let now = parent.root().and_then(|r| r.focus());
-			if now.is_none_or(|f| f.is_ancestor(&p))
-				&& let Some(f) = before.and_then(|f| f.upgrade()).filter(|f| f.is_mapped())
-			{
-				f.grab_focus();
-			}
 			take_off(&p);
 			drop(parent);
 		});
