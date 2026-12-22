@@ -789,26 +789,23 @@ impl Keypad {
 			&& o.kind == Popup::Sorter
 		{
 			let (weak, pictures) = (t.downgrade(), Rc::new(pictures));
-			let draw = move |s: &gtk::ScrolledWindow| {
-				let (weak, pictures) = (weak.clone(), pictures.clone());
-				s.add_tick_callback(move |s, _| {
-					let more = weak.upgrade().is_some_and(|t| t.draw_pictures(&pictures, s));
-					if more {
+			let grid = o.grid.downgrade();
+			let draw = move |a: &gtk::Adjustment| {
+				let Some(grid) = grid.upgrade() else { return };
+				let (weak, pictures, a) = (weak.clone(), pictures.clone(), a.downgrade());
+				grid.add_tick_callback(move |grid, _| {
+					let tab = weak.upgrade().zip(a.upgrade());
+					if tab.is_some_and(|(t, a)| t.draw_pictures(&pictures, grid, &a)) {
 						glib::ControlFlow::Continue
 					} else {
 						glib::ControlFlow::Break
 					}
 				});
 			};
-			draw(&scroll);
-			let weak = scroll.downgrade();
-			let again = move |_: &gtk::Adjustment| {
-				if let Some(s) = weak.upgrade() {
-					draw(&s);
-				}
-			};
-			scroll.vadjustment().connect_value_changed(again.clone());
-			scroll.vadjustment().connect_page_size_notify(again);
+			let a = scroll.vadjustment();
+			draw(&a);
+			a.connect_value_changed(draw.clone());
+			a.connect_page_size_notify(draw);
 		}
 		drop(popup);
 		self.mark();

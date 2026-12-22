@@ -2369,12 +2369,10 @@ impl DocTab {
 	/// Put its picture into the first row in sight that waits for one: the page's own views when it draws itself, else
 	/// a read-only rendering of what it stores.
 	fn draw_row(&self, list: &gtk::ListBox) -> bool {
-		let Some(scroll) = list.ancestor(gtk::ScrolledWindow::static_type()) else {
-			return false;
-		};
+		let Some(a) = list.adjustment() else { return false };
 		let next = {
 			let rows = self.rows.borrow();
-			let next = rows.iter().find(|r| r.waits && in_sight(&r.row, &scroll));
+			let next = rows.iter().find(|r| r.waits && in_sight(&r.row, list, &a));
 			next.map(|r| r.row.clone())
 		};
 		let Some((row, page)) = next.and_then(|r| Some((r.clone(), row_page(r.upcast_ref())?))) else {
@@ -2550,15 +2548,16 @@ impl DocTab {
 			.collect()
 	}
 
-	/// Make the pictures in sight of `scroll`, as many as one frame has time for; `true` while there is more to do.
-	pub fn draw_pictures(&self, pictures: &[PagePicture], scroll: &gtk::ScrolledWindow) -> bool {
+	/// Make the pictures in sight, as many as one frame has time for; `true` while there is more to do. `a` scrolls
+	/// `grid`, which holds them.
+	pub fn draw_pictures(&self, pictures: &[PagePicture], grid: &gtk::Grid, a: &gtk::Adjustment) -> bool {
 		let start = std::time::Instant::now();
 		for p in pictures.iter().filter(|p| p.waits.get()) {
 			// The first frame lays them out.
 			if p.frame.height() == 0 || start.elapsed() > SORTER_WORK {
 				return true;
 			}
-			if in_sight(&p.frame, scroll.upcast_ref()) {
+			if in_sight(&p.frame, grid, a) {
 				let (picture, views) = self.page_picture(p.page);
 				p.zoom.set_child(Some(&picture));
 				p.views.replace(views);
@@ -2779,10 +2778,13 @@ pub struct PagePicture {
 	views: RefCell<Vec<View>>,
 }
 
-/// Whether `w` has its place, and in sight of the scrolled window around it.
-fn in_sight(w: &impl IsA<gtk::Widget>, scroll: &gtk::Widget) -> bool {
-	w.compute_bounds(scroll)
-		.is_some_and(|b| b.height() > 0.0 && b.y() < scroll.height() as f32 && b.y() + b.height() > 0.0)
+/// Whether `w` has its place in `content`, and one in sight. `a` scrolls `content`: right after a scroll the places in
+/// the scrolled window are still the old ones.
+fn in_sight(w: &impl IsA<gtk::Widget>, content: &impl IsA<gtk::Widget>, a: &gtk::Adjustment) -> bool {
+	w.compute_bounds(content).is_some_and(|b| {
+		let (top, end) = (f64::from(b.y()), f64::from(b.y() + b.height()));
+		end > top && top < a.value() + a.page_size() && end > a.value()
+	})
 }
 
 /// Whether the Page Sorter draws `page` with its own views: what it stores of a graph or a plot has no picture.
