@@ -266,6 +266,10 @@ pub struct Inner {
 	/// The selected objects (TI ids), in the order they were taken.
 	selected: RefCell<Vec<u32>>,
 	pointer: Cell<Option<(f64, f64)>>,
+	/// The arrow keys moved the pointer last: the page draws it.
+	by_key: Cell<bool>,
+	/// Where the mouse is: GTK reports one that rests again after each change under it.
+	mouse: Cell<(f64, f64)>,
 	drag: RefCell<Option<Drag>>,
 	/// What MathDraw's pointer drew since the button went down, in widget pixels.
 	stroke: RefCell<Vec<(f64, f64)>>,
@@ -754,6 +758,8 @@ impl GeometryView {
 			taken: RefCell::new(Vec::new()),
 			selected: RefCell::default(),
 			pointer: Cell::new(None),
+			by_key: Cell::new(false),
+			mouse: Cell::default(),
 			drag: RefCell::new(None),
 			stroke: RefCell::default(),
 			on_function: RefCell::default(),
@@ -1192,6 +1198,11 @@ impl GeometryView {
 				cr.line_to(px, py);
 			}
 			let _ = cr.stroke();
+		}
+		if let (true, Some(at)) = (self.by_key.get(), self.pointer.get())
+			&& (self.host.is_none() || self.tool.get() != Tool::Pointer)
+		{
+			super::graphs::draw_cross(cr, &fg, at);
 		}
 	}
 	/// Put names and measurement texts where TI stores them, points' names following their points.
@@ -2291,17 +2302,21 @@ impl GeometryView {
 		let motion = gtk::EventControllerMotion::new();
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
-			if let Some(v) = weak.upgrade() {
-				if v.pointer.replace(Some((x, y))) != Some((x, y)) {
-					v.turn.set(0);
-					GeometryView(v.clone()).place_guide();
+			if let Some(v) = weak.upgrade().map(GeometryView) {
+				let rests = v.mouse.replace((x, y)) == (x, y);
+				if rests && v.by_key.get() {
+					return;
 				}
-				if !v.taken.borrow().is_empty() || !v.stroke.borrow().is_empty() {
+				if v.by_key.replace(false) {
 					v.area.queue_draw();
 				}
-				if v.tool.get() == Tool::RegularPolygon && v.taken.borrow().len() == 2 {
-					GeometryView(v.clone()).place_marks();
-				}
+				v.pointed_at(x, y);
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		motion.connect_enter(move |_, x, y| {
+			if let Some(v) = weak.upgrade() {
+				v.mouse.set((x, y));
 			}
 		});
 		let weak = Rc::downgrade(&self.0);
@@ -2316,6 +2331,49 @@ impl GeometryView {
 		self.pointed.add_controller(motion);
 		self.add_context_menu();
 		self.add_coordinates(&drag);
+	}
+
+	/// The pointer is at widget pixel `(x, y)`: what the tool in use shows there.
+	fn pointed_at(&self, x: f64, y: f64) {
+		if self.pointer.replace(Some((x, y))) != Some((x, y)) {
+			self.turn.set(0);
+			self.place_guide();
+		}
+		if !self.taken.borrow().is_empty() || !self.stroke.borrow().is_empty() {
+			self.area.queue_draw();
+		}
+		if self.tool.get() == Tool::RegularPolygon && self.taken.borrow().len() == 2 {
+			self.place_marks();
+		}
+	}
+
+	/// The arrows move the pointer and Enter clicks there. On a Graphs page a tool that both use goes to its graphs
+	/// where no object is.
+	fn pointer_key(&self, key: gdk::Key, state: gdk::ModifierType) -> Option<glib::Propagation> {
+		if self.host.is_some() && self.tool.get() == Tool::Pointer {
+			return None;
+		}
+		let shared = self.host.is_some() && matches!(self.tool.get(), Tool::HideShow | Tool::Attributes);
+		if let Some((x, y)) = super::graphs::step_pointer(&self.area, self.pointer.get(), key, state) {
+			self.commit_name();
+			self.pointed_at(x, y);
+			self.by_key.set(true);
+			self.area.queue_draw();
+			return Some(if shared {
+				glib::Propagation::Proceed
+			} else {
+				glib::Propagation::Stop
+			});
+		}
+		let (x, y) = self.pointer.get().filter(|_| self.by_key.get())?;
+		if !matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) || self.naming.borrow().is_some() {
+			return None;
+		}
+		if shared && !self.takes_press(x, y) {
+			return Some(glib::Propagation::Proceed);
+		}
+		self.click(x, y);
+		Some(glib::Propagation::Stop)
 	}
 
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
@@ -2369,6 +2427,9 @@ impl GeometryView {
 			drop(naming);
 			self.place_marks();
 			return glib::Propagation::Stop;
+		}
+		if plain && let Some(done) = self.pointer_key(key, state) {
+			return done;
 		}
 		let polygon = self.tool.get() == Tool::RegularPolygon && self.taken.borrow().len() == 2;
 		match key {

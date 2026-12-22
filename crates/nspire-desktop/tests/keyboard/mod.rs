@@ -6,6 +6,8 @@ use super::*;
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("keyboard_python_indent", keyboard_python_indent),
 	("sorter_many_pages", sorter_many_pages),
+	("keyboard_graph_tools", keyboard_graph_tools),
+	("keyboard_geometry_tools", keyboard_geometry_tools),
 ];
 
 fn close(c: &Ctx, open: usize) -> Result<(), String> {
@@ -126,4 +128,101 @@ fn sorter_many_pages(c: &Ctx) -> Result<(), String> {
 	w.keypad.close();
 	w.activate("close-document");
 	c.wait("closed", || w.document_titles().len() == open)
+}
+
+/// Presses of one key.
+fn press(c: &Ctx, key: &str, times: usize) -> Result<(), String> {
+	let keys = vec![key; times];
+	c.h.xdotool(&[&["key"], keys.as_slice()].concat())?;
+	c.h.pump(200);
+	Ok(())
+}
+
+/// Analyze Graph's Zero without a mouse: the arrows move a pointer that the page draws, Enter clicks there.
+fn keyboard_graph_tools(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Graphs);
+	c.wait("Graphs", || t.graphs_view().is_some())?;
+	for (name, text) in [("f1", "x"), ("f2", "x+5")] {
+		let expr = nspire_math::parse(text).map_err(|e| format!("{e:?}"))?;
+		let edit = nspire_doc::apps::GraphsEdit::SetFunction {
+			name: name.into(),
+			expr,
+		};
+		let pane = PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		};
+		t.apply(Edit::Graphs { pane, edit });
+	}
+	c.h.pump(300);
+	focus_main(c)?;
+	// The mouse rests on the status bar.
+	c.h.xdotool(&["mousemove", "200", "685"])?;
+	t.focus_page();
+	w.activate_with("graphs-menu", "analyze-zero");
+	c.h.pump(200);
+	let v = t.graphs_view().ok_or("graphs")?;
+	let asks = |what: Option<&str>| {
+		let now = v.analyze_prompt();
+		check(now.as_deref() == what, || format!("{what:?} expected, asks {now:?}"))
+	};
+	asks(Some("graph?"))?;
+	// The pointer starts in the middle, where the line passes.
+	press(c, "Right", 1)?;
+	press(c, "Left", 1)?;
+	c.h.shot("keyboard-which-graph.png")?;
+	press(c, "Return", 1)?;
+	asks(Some("lower bound?"))?;
+	press(c, "Left", 6)?;
+	press(c, "Return", 1)?;
+	asks(Some("upper bound?"))?;
+	press(c, "Right", 12)?;
+	c.h.shot("keyboard-bound.png")?;
+	press(c, "Return", 1)?;
+	c.wait("the zero", || v.point_texts().iter().any(|p| p == "(0, 0)"))
+		.map_err(|e| format!("{e}: {:?}", v.point_texts()))?;
+	close(c, open)
+}
+
+/// A segment without a mouse, then its end point selected and deleted.
+fn keyboard_geometry_tools(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Geometry);
+	c.wait("Geometry", || t.geometry_view().is_some())?;
+	c.h.pump(300);
+	focus_main(c)?;
+	// The mouse rests on the page: the keys go on from there, and it does not take the pointer back.
+	c.h.xdotool(&["mousemove", "600", "400"])?;
+	t.focus_page();
+	let v = t.geometry_view().ok_or("geometry")?;
+	let segments = || {
+		let pane = PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		};
+		let doc = t.doc.borrow();
+		let page = doc.pane(pane).and_then(|p| nspire_doc::apps::Geometry::of(&p));
+		page.map_or(0, |g| g.objects.iter().filter(|o| o.constructor == "seg_pp").count())
+	};
+	w.activate_with("geometry-menu", "segment");
+	press(c, "Left", 8)?;
+	press(c, "Return", 1)?;
+	press(c, "Up", 6)?;
+	press(c, "shift+Right", 3)?;
+	c.h.shot("keyboard-segment.png")?;
+	press(c, "Return", 1)?;
+	check(segments() == 1, || format!("{} segments", segments()))?;
+	press(c, "Escape", 1)?;
+	press(c, "Return", 1)?;
+	check(v.selected().is_some(), || "nothing selected".into())?;
+	press(c, "Delete", 1)?;
+	check(segments() == 0, || "the segment stays".into())?;
+	close(c, open)
 }

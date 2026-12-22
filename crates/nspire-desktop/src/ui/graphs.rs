@@ -334,6 +334,46 @@ enum Tool {
 	Attributes,
 }
 
+/// Where an arrow key moves the pointer of a page's tool: 5 handheld pixels, 1 with Shift. It starts in the middle.
+pub(crate) fn step_pointer(
+	area: &gtk::DrawingArea,
+	from: Option<(f64, f64)>,
+	key: gdk::Key,
+	state: gdk::ModifierType,
+) -> Option<(f64, f64)> {
+	use gdk::Key;
+	let (dx, dy) = match key {
+		Key::Left | Key::KP_Left => (-1.0, 0.0),
+		Key::Right | Key::KP_Right => (1.0, 0.0),
+		Key::Up | Key::KP_Up => (0.0, -1.0),
+		Key::Down | Key::KP_Down => (0.0, 1.0),
+		_ => return None,
+	};
+	let step = HANDHELD
+		* if state.contains(gdk::ModifierType::SHIFT_MASK) {
+			1.0
+		} else {
+			5.0
+		};
+	let (w, h) = (f64::from(area.width()), f64::from(area.height()));
+	let (x, y) = from.unwrap_or((w / 2.0, h / 2.0));
+	Some(((x + dx * step).clamp(0.0, w), (y + dy * step).clamp(0.0, h)))
+}
+
+/// The pointer that the arrow keys move, in the page's text colour.
+pub(crate) fn draw_cross(cr: &gtk::cairo::Context, fg: &gdk::RGBA, (x, y): (f64, f64)) {
+	let (x, y, arm) = (x.round() + 0.5, y.round() + 0.5, 8.0 * HANDHELD);
+	cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 1.0);
+	// Bolder than the axes, or it is lost on them.
+	cr.set_line_width(1.5 * HANDHELD);
+	cr.set_dash(&[], 0.0);
+	for (dx, dy) in [(arm, 0.0), (0.0, arm)] {
+		cr.move_to(x - dx, y - dy);
+		cr.line_to(x + dx, y + dy);
+	}
+	let _ = cr.stroke();
+}
+
 /// A graph's line (Actions ▸ Attributes): thin, medium or thick; continuous, dotted or dashed. `hover` doubles it.
 // ponytail: widths and dash lengths are matched to TI's screenshots by eye (round 4, d12, d13).
 pub(crate) fn pen(cr: &gtk::cairo::Context, weight: u8, style: u8, hover: bool) {
@@ -485,6 +525,10 @@ pub struct Inner {
 	tool: Cell<Tool>,
 	/// The pointer over the drawing, for Zoom – Box's rectangle.
 	pointer: Cell<Option<(f64, f64)>>,
+	/// The arrow keys moved the pointer last: the page draws it.
+	by_key: Cell<bool>,
+	/// Where the mouse is: GTK reports one that rests again after each change under it.
+	mouse: Cell<(f64, f64)>,
 	/// Graph Trace: the traced graph and x, or t for a parametric or polar graph.
 	trace: Cell<Option<(Target, f64)>>,
 	/// Where the last trace was: Graph Trace starts there again, as TI does (round 5, e36).
@@ -887,6 +931,8 @@ impl GraphsView {
 			surface: Cell::new(None),
 			tool: Cell::new(Tool::Pointer),
 			pointer: Cell::new(None),
+			by_key: Cell::new(false),
+			mouse: Cell::default(),
 			trace: Cell::new(None),
 			last_trace: Cell::new(None),
 			trace_all: Cell::new(false),
@@ -1883,6 +1929,9 @@ impl GraphsView {
 			cr.rectangle(x0.min(x1) + 0.5, y0.min(y1) + 0.5, (x1 - x0).abs(), (y1 - y0).abs());
 			let _ = cr.stroke();
 		}
+		if let (true, Some(at)) = (self.by_key.get(), self.pointer.get()) {
+			draw_cross(cr, &fg, at);
+		}
 	}
 
 	/// Put the end values, tick labels and function labels where TI shows them.
@@ -2828,6 +2877,32 @@ impl GraphsView {
 		true
 	}
 
+	/// A key while a tool waits for a click: the arrows move the pointer, Enter clicks there.
+	fn pointer_key(&self, key: gdk::Key, state: gdk::ModifierType) -> bool {
+		let tool = self.tool.get();
+		if matches!(tool, Tool::Pointer | Tool::Image) {
+			return false;
+		}
+		if let Some((x, y)) = step_pointer(&self.area, self.pointer.get(), key, state) {
+			self.pointed(x, y);
+			self.pointer.set(Some((x, y)));
+			self.by_key.set(true);
+			self.area.queue_draw();
+			return true;
+		}
+		let at = self.pointer.get().filter(|_| self.by_key.get());
+		let (Some(at), gdk::Key::Return | gdk::Key::KP_Enter) = (at, key) else {
+			return false;
+		};
+		self.click(tool, at);
+		// The next question goes on from here.
+		if self.tool.get() != Tool::Pointer {
+			self.pointer.set(Some(at));
+			self.by_key.set(true);
+		}
+		true
+	}
+
 	/// A number typed where Analyze Graph asks for a bound or a position.
 	fn bound_key(&self, key: gdk::Key) -> bool {
 		let asks = matches!(
@@ -2949,50 +3024,67 @@ impl GraphsView {
 		let motion = gtk::EventControllerMotion::new();
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
-			let Some(v) = weak.upgrade().map(GraphsView) else {
-				return;
-			};
-			match v.tool.get().prompt() {
-				Some("graph?" | "2nd graph?") => {
-					let hover = v.curve_at(x, y);
-					if hover != v.hover.get() {
-						v.hover.set(hover);
-						v.area.queue_draw();
-					}
-					let name = hover.and_then(|i| v.curves.borrow().get(i).map(|c| c.name.clone()));
-					v.graph_tip.set_visible(name.is_some());
-					if let Some(name) = name {
-						v.graph_tip.set_label(&format!("graph {name}"));
-						v.marks.move_(&v.graph_tip, x + 12.0, (y - 24.0).max(0.0));
-					}
+			if let Some(v) = weak.upgrade().map(GraphsView) {
+				let rests = v.mouse.replace((x, y)) == (x, y);
+				if rests && v.by_key.get() {
+					return;
 				}
-				Some(_) => {
-					v.pointer.set(Some((x, y)));
+				if v.by_key.replace(false) {
 					v.area.queue_draw();
 				}
-				None if matches!(v.tool.get(), Tool::Box(Some(_))) => {
-					v.pointer.set(Some((x, y)));
-					v.area.queue_draw();
-				}
-				None if matches!(v.tool.get(), Tool::Conic(_)) => {
-					if let Tool::Conic(part) = v.tool.get() {
-						v.conic_hover(part, (x, y));
-					}
-				}
-				None if v.hide_labels.get() => {
-					let under = v
-						.any_graph_at(x, y)
-						.map(|g| g.0)
-						.or_else(|| v.relation_at((x, y)).map(|r| r.0));
-					if *v.under.borrow() != under {
-						*v.under.borrow_mut() = under;
-						v.place_marks();
-					}
-				}
-				None => {}
+				v.pointed(x, y);
+			}
+		});
+		let weak = Rc::downgrade(&self.0);
+		motion.connect_enter(move |_, x, y| {
+			if let Some(v) = weak.upgrade() {
+				v.mouse.set((x, y));
 			}
 		});
 		self.area.add_controller(motion);
+	}
+
+	/// The pointer is at widget point `(x, y)`: what the tool in use shows there.
+	fn pointed(&self, x: f64, y: f64) {
+		match self.tool.get().prompt() {
+			Some("graph?" | "2nd graph?") => {
+				let hover = self.curve_at(x, y);
+				if hover != self.hover.get() {
+					self.hover.set(hover);
+					self.area.queue_draw();
+				}
+				let name = hover.and_then(|i| self.curves.borrow().get(i).map(|c| c.name.clone()));
+				self.graph_tip.set_visible(name.is_some());
+				if let Some(name) = name {
+					self.graph_tip.set_label(&format!("graph {name}"));
+					self.marks.move_(&self.graph_tip, x + 12.0, (y - 24.0).max(0.0));
+				}
+			}
+			Some(_) => {
+				self.pointer.set(Some((x, y)));
+				self.area.queue_draw();
+			}
+			None if matches!(self.tool.get(), Tool::Box(Some(_))) => {
+				self.pointer.set(Some((x, y)));
+				self.area.queue_draw();
+			}
+			None if matches!(self.tool.get(), Tool::Conic(_)) => {
+				if let Tool::Conic(part) = self.tool.get() {
+					self.conic_hover(part, (x, y));
+				}
+			}
+			None if self.hide_labels.get() => {
+				let under = self
+					.any_graph_at(x, y)
+					.map(|g| g.0)
+					.or_else(|| self.relation_at((x, y)).map(|r| r.0));
+				if *self.under.borrow() != under {
+					*self.under.borrow_mut() = under;
+					self.place_marks();
+				}
+			}
+			None => {}
+		}
 	}
 
 	/// The relation drawn at widget point `at`: its name and whether it shows.
@@ -3710,6 +3802,7 @@ impl GraphsView {
 				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
 				&& (self.path_key(key)
 					|| self.picture_key(key)
+					|| self.pointer_key(key, state)
 					|| self.conic_key(key)
 					|| self.bound_key(key)
 					|| self.trace_key(key)) => {}
