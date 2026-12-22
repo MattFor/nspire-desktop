@@ -33,6 +33,7 @@ mod node;
 mod parser;
 mod printer;
 pub mod r2d;
+pub mod random;
 pub mod units;
 
 pub use node::{

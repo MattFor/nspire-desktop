@@ -13,7 +13,8 @@
 
 use crate::format::{AngleMode, CalculationMode, ComplexFormat, DisplaySettings};
 use crate::name_key;
-use crate::node::{BinaryOp, Constant, DERIVATIVE, Decimal, MathNode, Number, PostfixOp, PrefixOp, SQRT};
+use crate::node::{BinaryOp, Constant, DERIVATIVE, Decimal, INTEGRAL, MathNode, Number, PostfixOp, PrefixOp, SQRT};
+use crate::random::Random;
 use crate::units::{self, Dimension};
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
@@ -138,7 +139,18 @@ pub trait Environment {
 	fn function(&self, _name: &str) -> Option<UserFunction> {
 		None
 	}
+	/// The random numbers of the document, for `rand()` and the like.
+	fn random(&self) -> Option<&Random> {
+		None
+	}
+	/// A function of `args` numbers that has no formula (`normpdf`), by its name in lower case, for [`compile`].
+	fn real(&self, _name: &str, _args: usize) -> Option<RealFunction> {
+		None
+	}
 }
+
+/// A function of numbers, `NaN` where it has no value.
+pub type RealFunction = std::sync::Arc<dyn Fn(&[f64]) -> f64 + Send + Sync>;
 
 /// No variables, no functions.
 #[derive(Debug, Clone, Copy, Default)]
@@ -203,7 +215,7 @@ impl Value {
 		}
 	}
 
-	fn int(v: i64) -> Value {
+	pub fn int(v: i64) -> Value {
 		Value::Number(Num::Exact(BigRational::from_integer(BigInt::from(v))))
 	}
 
@@ -323,11 +335,13 @@ fn round_at(x: f64, shift: i32) -> f64 {
 	// Powers of ten up to 10^22 are exact, so one division gives the nearest number. The rest takes the slow way.
 	if shift.abs() <= 22 {
 		let unit = 10f64.powi(shift.abs());
-		return if shift >= 0 {
+		let rounded = if shift >= 0 {
 			(x * unit).round() / unit
 		} else {
 			(x / unit).round() * unit
 		};
+		// 1ᴇ300 has no digit there, and the product no place.
+		return if rounded.is_finite() { rounded } else { x };
 	}
 	round_decimal(x, Some(i64::from(shift)))
 }
@@ -371,7 +385,15 @@ impl Evaluator<'_> {
 	fn number(&self, n: &Number) -> Result<Value, EvalError> {
 		let r = match n {
 			Number::Integer(v) | Number::Based { value: v, .. } => BigRational::from_integer(BigInt::from(v.clone())),
-			Number::Float(d) => return approx(d.to_f64()),
+			// 9ᴇ999 is how one types an infinite bound: `normCdf(1,9ᴇ999)`.
+			Number::Float(d) => {
+				let x = d.to_f64();
+				return if x.is_infinite() {
+					Ok(Value::Number(Num::Approx(x)))
+				} else {
+					approx(x)
+				};
+			}
 		};
 		if self.force_approx {
 			approx(r.to_f64().unwrap_or(f64::NAN))
@@ -468,12 +490,18 @@ impl Evaluator<'_> {
 		match op {
 			PostfixOp::Percent => map1(v, &|x| div(x, Value::int(100))),
 			PostfixOp::Factorial => map1(v, &|x| {
-				let n = x.as_num()?.integer().ok_or(CAS)?;
-				if n.is_negative() {
-					return Err(CAS);
+				let product = |k: u32| BigRational::from_integer((1..=k).map(BigInt::from).product());
+				match x.as_num()? {
+					Num::Exact(r) if r.is_integer() => {
+						let k = r.numer().to_u32().filter(|k| *k <= 2000).ok_or(CAS)?;
+						Ok(exact(product(k)))
+					}
+					Num::Approx(x) if x.fract() == 0.0 && (171.0..=450.0).contains(x) => Err(OVERFLOW),
+					Num::Approx(x) if x.fract() == 0.0 && (0.0..171.0).contains(x) => {
+						approx(product(*x as u32).to_f64().unwrap_or(f64::INFINITY))
+					}
+					_ => Err(CAS),
 				}
-				let k = n.to_u32().filter(|k| *k <= 2000).ok_or(CAS)?;
-				Ok(exact(BigRational::from_integer((1..=k).map(BigInt::from).product())))
 			}),
 			PostfixOp::Transpose => match v {
 				Value::Matrix(rows) => {
@@ -696,6 +724,7 @@ impl Evaluator<'_> {
 				return Ok(Value::Undef);
 			}
 			"seq" => return self.seq(args),
+			"nint" if args.len() == 4 => return self.integral(args),
 			"approx" => {
 				let mut inner = Evaluator {
 					env: self.env,
@@ -727,6 +756,31 @@ impl Evaluator<'_> {
 		let v = self.eval(&f.body);
 		self.locals.truncate(mark);
 		v
+	}
+
+	/// `nInt(f,x,a,b)` of numbers. The engine answers one that does not settle.
+	fn integral(&self, args: &[MathNode]) -> Result<Value, EvalError> {
+		let params = self
+			.locals
+			.iter()
+			.map(|(name, v)| {
+				let v = v.as_num()?.to_f64();
+				Ok((name.clone(), std::sync::Arc::new(move |_: &[f64]| v) as Shared))
+			})
+			.collect::<Result<_, EvalError>>()?;
+		let calls = Cell::new(0);
+		let c = Compiler {
+			var: String::new(),
+			env: self.env,
+			angle: self.s.angle,
+			params,
+			depth: 0,
+			calls: &calls,
+			// Below the six digits that TI aims at.
+			limit: 1e-7,
+		};
+		let v = c.integral(args)?(&[0.0]);
+		if v.is_nan() { Ok(Value::Undef) } else { approx(v) }
 	}
 
 	fn seq(&mut self, args: &[MathNode]) -> Result<Value, EvalError> {
@@ -817,6 +871,9 @@ impl Evaluator<'_> {
 				Num::Approx(f) => approx(f.abs()),
 			}),
 			"floor" | "ceiling" | "int" | "ipart" | "fpart" | "round" => self.rounding(lower, v),
+			"rand" | "randint" | "randnorm" | "randbin" | "randmat" | "randsamp" => {
+				random(self.env.random().ok_or(CAS)?, lower, v)
+			}
 			"sign" => map1(one()?, &|x| match x.as_num()? {
 				n if n.is_zero() => Err(CAS),
 				Num::Exact(r) => Ok(Value::int(if r.is_negative() { -1 } else { 1 })),
@@ -1463,6 +1520,84 @@ fn index(base: Value, idx: &[Value]) -> Result<Value, EvalError> {
 	}
 }
 
+/// `rand`, `randInt` and the like, in the order in which TI takes the numbers of its sequence.
+fn random(r: &Random, lower: &str, v: &[Value]) -> Result<Value, EvalError> {
+	let number = |i: usize| -> Result<f64, EvalError> { Ok(v.get(i).ok_or(ARGUMENT)?.as_num()?.to_f64()) };
+	let whole = |i: usize| number(i).and_then(|x| if x.fract() == 0.0 { Ok(x) } else { Err(DOMAIN) });
+	// The bound keeps `rand(10^9)` from filling the memory.
+	let count = |i: usize| {
+		whole(i).and_then(|x| {
+			if (1.0..=100_000.0).contains(&x) {
+				Ok(x as usize)
+			} else {
+				Err(DOMAIN)
+			}
+		})
+	};
+	// One value, or a list of them with a count as argument `i`.
+	let times = |i: usize, draw: &dyn Fn() -> Result<Value, EvalError>| match v.len() {
+		n if n == i => draw(),
+		n if n == i + 1 => Ok(Value::List((0..count(i)?).map(|_| draw()).collect::<Result<_, _>>()?)),
+		_ => Err(ARGUMENT),
+	};
+	let int = |x: f64| exact(BigRational::from_float(x).unwrap_or_else(BigRational::zero));
+	match lower {
+		"rand" => times(0, &|| approx(r.draw())),
+		"randint" => {
+			let (lo, hi) = (whole(0)?, whole(1)?);
+			times(2, &|| Ok(int(r.whole(lo.min(hi), lo.max(hi)))))
+		}
+		"randnorm" => {
+			let (mean, deviation) = (number(0)?, number(1)?);
+			times(2, &|| approx(mean + deviation * r.normal()))
+		}
+		"randbin" => {
+			let (n, p) = (count(0)?, number(1)?);
+			if !(0.0..=1.0).contains(&p) {
+				return Err(DOMAIN);
+			}
+			times(2, &|| Ok(int((0..n).filter(|_| r.draw() < p).count() as f64)))
+		}
+		"randmat" => {
+			let (rows, columns) = (count(0)?, count(1)?);
+			if v.len() > 2 {
+				return Err(ARGUMENT);
+			}
+			if rows * columns > 100_000 {
+				return Err(DOMAIN);
+			}
+			// From the last cell to the first.
+			let mut m = vec![vec![Value::Undef; columns]; rows];
+			for cell in m.iter_mut().rev().flat_map(|row| row.iter_mut().rev()) {
+				*cell = int(r.whole(-9.0, 9.0));
+			}
+			Ok(Value::Matrix(m))
+		}
+		_ => {
+			let Some(Value::List(list)) = v.first() else {
+				return Err(DATA_TYPE);
+			};
+			let n = count(1)?;
+			let once = v.len() > 2 && number(2)? != 0.0;
+			if v.len() > 3 {
+				return Err(ARGUMENT);
+			}
+			if list.is_empty() || once && n > list.len() {
+				return Err(DOMAIN);
+			}
+			// From the last place to the first.
+			let mut left = list.clone();
+			let mut out = Vec::with_capacity(n);
+			for _ in 0..n {
+				let i = r.whole(0.0, left.len() as f64 - 1.0) as usize;
+				out.push(if once { left.remove(i) } else { left[i].clone() });
+			}
+			out.reverse();
+			Ok(Value::List(out))
+		}
+	}
+}
+
 /// The trigonometric functions of an angle in radians.
 #[derive(Debug, Clone, Copy)]
 enum Trig {
@@ -1616,6 +1751,7 @@ pub fn compile_with(
 			.collect(),
 		depth: 0,
 		calls: &calls,
+		limit: 1e-5,
 	};
 	Ok(CompiledFunction(c.compile(node)?))
 }
@@ -1629,6 +1765,8 @@ struct Compiler<'a> {
 	depth: u32,
 	/// User functions inlined so far ([`MAX_GRAPH_CALLS`]).
 	calls: &'a Cell<u32>,
+	/// The error an integral may have, of its size: a graph needs less than an answer.
+	limit: f64,
 }
 
 fn bool_f(b: bool) -> f64 {
@@ -1763,7 +1901,7 @@ impl Compiler<'_> {
 			And => test2(a, b, |p, q| p != 0.0 && q != 0.0),
 			Or => test2(a, b, |p, q| p != 0.0 || q != 0.0),
 			Xor => test2(a, b, |p, q| (p != 0.0) != (q != 0.0)),
-			With => Box::new(move |x| if b(x) != 0.0 { a(x) } else { f64::NAN }),
+			With => Box::new(move |x| if b(x) == 1.0 { a(x) } else { f64::NAN }),
 			_ => return Err(CAS),
 		})
 	}
@@ -1771,15 +1909,8 @@ impl Compiler<'_> {
 	/// `a*x^2|a=3 and x>0`: a value for a name, and no point where a condition does not hold.
 	fn with(&self, expr: &MathNode, conditions: &MathNode) -> Result<F, EvalError> {
 		use BinaryOp::*;
-		let mut inner = Compiler {
-			var: self.var.clone(),
-			env: self.env,
-			angle: self.angle,
-			params: self.params.clone(),
-			depth: self.depth + 1,
-			calls: self.calls,
-		};
-		let (mut checks, mut pending) = (Vec::new(), vec![conditions]);
+		let (mut checks, mut names, mut values) = (Vec::new(), Vec::new(), Vec::new());
+		let mut pending = vec![conditions];
 		while let Some(c) = pending.pop() {
 			let MathNode::Binary { op, lhs, rhs } = c else {
 				return Err(CAS);
@@ -1787,22 +1918,32 @@ impl Compiler<'_> {
 			match (op, lhs.as_ref()) {
 				(And, _) => pending.extend([rhs.as_ref(), lhs.as_ref()]),
 				(Eq, MathNode::Symbol(name)) => {
-					inner
-						.params
-						.push((name.to_lowercase(), Shared::from(self.compile(rhs)?)));
+					names.push(name.as_str());
+					values.push(self.compile(rhs)?);
 				}
 				_ if is_domain(c) => checks.push(c),
 				_ => return Err(CAS),
 			}
 		}
+		let inner = self.within(names.into_iter());
 		let checks: Vec<F> = checks.into_iter().map(|c| inner.compile(c)).collect::<Result<_, _>>()?;
 		let f = inner.compile(expr)?;
-		Ok(Box::new(move |x| {
+		let checked = move |x: &[f64]| {
 			if checks.iter().all(|c| c(x) == 1.0) {
 				f(x)
 			} else {
 				f64::NAN
 			}
+		};
+		if values.is_empty() {
+			return Ok(Box::new(checked));
+		}
+		let first = 1 + self.params.len();
+		Ok(Box::new(move |x| {
+			let mut frame = x.to_vec();
+			frame.resize(first, 0.0);
+			frame.extend(values.iter().map(|v| v(x)));
+			checked(&frame)
 		}))
 	}
 
@@ -1834,8 +1975,73 @@ impl Compiler<'_> {
 		}))
 	}
 
+	/// A compiler for an expression inside this one, where `names` have values of their own.
+	fn within<'n>(&self, names: impl Iterator<Item = &'n str>) -> Self {
+		let mut inner = Compiler {
+			var: self.var.clone(),
+			env: self.env,
+			angle: self.angle,
+			params: self.params.clone(),
+			depth: self.depth + 1,
+			calls: self.calls,
+			limit: self.limit,
+		};
+		for name in names {
+			let place = 1 + inner.params.len();
+			inner
+				.params
+				.push((name_key(name), std::sync::Arc::new(move |x: &[f64]| x[place])));
+		}
+		inner
+	}
+
+	/// `∫(f,t,a,b)` worked out as a number at each point.
+	fn integral(&self, args: &[MathNode]) -> Result<F, EvalError> {
+		let [body, MathNode::Symbol(var), lo, hi] = args else {
+			return Err(CAS);
+		};
+		let bound = |n: &MathNode| -> Result<F, EvalError> {
+			match n {
+				MathNode::Constant(Constant::Infinity) => Ok(Box::new(|_| f64::INFINITY)),
+				MathNode::Prefix { op: PrefixOp::Neg, arg } if **arg == MathNode::Constant(Constant::Infinity) => {
+					Ok(Box::new(|_| f64::NEG_INFINITY))
+				}
+				n => self.compile(n),
+			}
+		};
+		let (lo, hi) = (bound(lo)?, bound(hi)?);
+		let before = self.calls.get();
+		let body = self.within(std::iter::once(var.as_str())).compile(body)?;
+		// An integral costs as much as many calls, and one inside another as many times more: a double one is an
+		// answer, but would stop a graph.
+		let inside = self.calls.get() - before + 1;
+		let graph = self.limit > 1e-6;
+		let cost = if graph { 100 } else { 50 };
+		self.calls.set(before.saturating_add(inside.saturating_mul(cost)));
+		count_call(self.calls, MAX_GRAPH_CALLS)?;
+		// The values of an integral inside are not exact enough to look for the last digits.
+		let accuracy = Accuracy {
+			goal: self.limit * if inside > 50 { 1e-4 } else { 1e-7 },
+			limit: self.limit,
+			pieces: if graph || inside > 50 { 200 } else { 2_000 },
+		};
+		let place = 1 + self.params.len();
+		Ok(Box::new(move |x| {
+			let mut frame = x.to_vec();
+			frame.resize(place + 1, 0.0);
+			let mut f = |t: f64| {
+				frame[place] = t;
+				body(&frame)
+			};
+			integrate(&mut f, lo(x), hi(x), accuracy)
+		}))
+	}
+
 	fn call(&self, name: &str, args: &[MathNode]) -> Result<F, EvalError> {
 		let lower = name.to_lowercase();
+		if args.len() == 4 && (lower == "nint" || name == INTEGRAL) {
+			return self.integral(args);
+		}
 		let compiled: Vec<F> = args.iter().map(|a| self.compile(a)).collect::<Result<_, _>>()?;
 		let mut it = compiled.into_iter();
 		let unary = |f: fn(f64) -> f64, it: &mut std::vec::IntoIter<F>| -> Result<F, EvalError> {
@@ -1986,27 +2192,21 @@ impl Compiler<'_> {
 				})
 			}
 			_ => {
-				let f = self.env.function(name).ok_or(CAS)?;
+				let args: Vec<F> = it.by_ref().collect();
+				let Some(f) = self.env.function(name) else {
+					// The engine would draw one number for the whole graph.
+					if lower.starts_with("rand") {
+						return Err(DOMAIN);
+					}
+					let f = self.env.real(&lower, args.len()).ok_or(CAS)?;
+					return Ok(Box::new(move |x| f(&args.iter().map(|a| a(x)).collect::<Vec<_>>())));
+				};
 				if f.params.len() != args.len() {
 					return Err(ARGUMENT);
 				}
 				count_call(self.calls, MAX_GRAPH_CALLS)?;
-				let mut inner = Compiler {
-					var: self.var.clone(),
-					env: self.env,
-					angle: self.angle,
-					params: self.params.clone(),
-					depth: self.depth + 1,
-					calls: self.calls,
-				};
 				let first = 1 + self.params.len();
-				for (i, p) in f.params.iter().enumerate() {
-					inner
-						.params
-						.push((name_key(p), std::sync::Arc::new(move |x: &[f64]| x[first + i])));
-				}
-				let args: Vec<F> = it.by_ref().collect();
-				let body = inner.compile(&f.body)?;
+				let body = self.within(f.params.iter().map(String::as_str)).compile(&f.body)?;
 				// Each argument is worked out once, whatever the number of its uses: nested calls stay cheap.
 				Box::new(move |x| {
 					let mut frame = Vec::with_capacity(first + args.len());
@@ -2028,7 +2228,7 @@ impl Compiler<'_> {
 	fn rational_exponent(&self, n: &MathNode) -> Option<(i64, i64)> {
 		let own = |name: &str| *name == self.var || self.params.iter().any(|(k, _)| k == name);
 		let r = match n {
-			MathNode::Symbol(name) if own(&name.to_lowercase()) => return None,
+			MathNode::Symbol(name) if own(&name_key(name)) => return None,
 			MathNode::Symbol(name) => match self.env.variable(name)? {
 				Value::Number(Num::Exact(r)) => r,
 				_ => return None,
@@ -2063,6 +2263,155 @@ pub fn split_domain(body: &MathNode) -> Option<(&MathNode, &MathNode)> {
 			rhs,
 		} if is_domain(rhs) => Some((lhs, rhs)),
 		_ => None,
+	}
+}
+
+/// When an integral is good enough: at an error of `goal` of its size, or of `limit` after so many pieces.
+#[derive(Clone, Copy)]
+struct Accuracy {
+	goal: f64,
+	limit: f64,
+	pieces: usize,
+}
+
+/// The integral of `f` from `a` to `b` by adaptive quadrature: the piece with the largest error is
+/// halved until the errors are small. `NaN` where they stay large (a pole).
+fn integrate(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, accuracy: Accuracy) -> f64 {
+	if a.is_nan() || b.is_nan() {
+		return f64::NAN;
+	}
+	if a == b {
+		return 0.0;
+	}
+	if a > b {
+		return -integrate(f, b, a, accuracy);
+	}
+	if a.is_infinite() || b.is_infinite() {
+		// t = u/(1−u²) takes the whole line to −1…1.
+		let mut g = |u: f64| {
+			let w = 1.0 - u * u;
+			f(u / w) * (1.0 + u * u) / (w * w)
+		};
+		let place = |t: f64| {
+			if t.is_infinite() {
+				t.signum()
+			} else {
+				2.0 * t / (1.0 + (1.0 + 4.0 * t * t).sqrt())
+			}
+		};
+		return integrate(&mut g, place(a), place(b), accuracy);
+	}
+	// x = a+(b−a)(3t²−2t³) puts more points near the ends, where 1/√(x) grows and a narrow step hides.
+	// Nearer to an end than its edge, x would be the end itself, where 1/√(x) has no value.
+	let edge = |x: f64| (4.0 * (x.abs().next_up() - x.abs()) / (b - a)).sqrt();
+	let edges = (edge(a), edge(b).max(1e-15));
+	let place = |t: f64| {
+		let part = |t: f64| (b - a) * t * t * (3.0 - 2.0 * t);
+		if t < 0.5 { a + part(t) } else { b - part(1.0 - t) }
+	};
+	let mut inside = |t: f64| f(place(t)) * 6.0 * t * (1.0 - t) * (b - a);
+	// What the edges may hide: nothing for 1/√(x), as much as the rest for 1/x.
+	let (first, last) = (inside(edges.0), inside(1.0 - edges.1));
+	let hidden = first.abs() * edges.0 + last.abs() * edges.1;
+	let mut g = |t: f64| {
+		if t < edges.0 {
+			first * t / edges.0
+		} else if t > 1.0 - edges.1 {
+			last * (1.0 - t) / edges.1
+		} else {
+			inside(t)
+		}
+	};
+	// Uneven pieces: around the middle of a single one, a function with a point of symmetry shows no error.
+	let mut pieces = vec![
+		quadrature(&mut g, 0.0, 0.29),
+		quadrature(&mut g, 0.29, 0.63),
+		quadrature(&mut g, 0.63, 1.0),
+	];
+	loop {
+		let (sum, size, error) = pieces
+			.iter()
+			.fold((0.0, 0.0, 0.0), |t, p| (t.0 + p.sum, t.1 + p.size, t.2 + p.error));
+		if !f64::is_finite(sum) {
+			return f64::NAN;
+		}
+		if error <= accuracy.goal * size || pieces.len() >= accuracy.pieces {
+			// A piece of a few different x holds a step, which weighs nothing, or a pole: its error says nothing.
+			let narrow = |p: &&Piece| {
+				let (c, d) = (place(p.from), place(p.to));
+				p.to > 2.0 * edges.0 && p.from < 1.0 - 2.0 * edges.1 && d - c <= 1e-15 * c.abs().max(d.abs())
+			};
+			let doubt = hidden + pieces.iter().filter(narrow).fold(0.0, |m, p| p.size.max(m));
+			return if error + doubt > (accuracy.limit * size).max(f64::MIN_POSITIVE) {
+				f64::NAN
+			} else if sum.abs() < 1e-14 * size {
+				// The rounding of f leaves 1e-17 for ∫ sin over a whole turn.
+				0.0
+			} else {
+				sum
+			};
+		}
+		let worst = (0..pieces.len()).max_by(|&i, &j| pieces[i].error.total_cmp(&pieces[j].error));
+		let p = pieces.swap_remove(worst.unwrap_or(0));
+		let middle = 0.5 * (p.from + p.to);
+		pieces.push(quadrature(&mut g, p.from, middle));
+		pieces.push(quadrature(&mut g, middle, p.to));
+	}
+}
+
+/// One piece of an integral: its value, the integral of |f|, and the error of the value.
+struct Piece {
+	from: f64,
+	to: f64,
+	sum: f64,
+	size: f64,
+	error: f64,
+}
+
+/// The 17 points of Clenshaw and Curtis on one piece, against 9 of them. Both ends count, so that a step between the
+/// last two points shows.
+fn quadrature(f: &mut dyn FnMut(f64) -> f64, from: f64, to: f64) -> Piece {
+	/// Place, weight among 17, weight among 9; the places left of the middle mirror these.
+	const RULE: [(f64, f64, f64); 9] = [
+		(0.0, 0.196_410_125_821_890_52, 0.393_650_793_650_793_64),
+		(0.195_090_322_016_128_28, 0.192_513_864_612_925_63, 0.0),
+		(
+			0.382_683_432_365_089_8,
+			0.181_473_784_236_493_35,
+			0.361_717_858_720_489_8,
+		),
+		(0.555_570_233_019_602_2, 0.163_172_664_281_703_3, 0.0),
+		(
+			0.707_106_781_186_547_6,
+			0.138_956_468_368_233_08,
+			0.279_365_079_365_079_37,
+		),
+		(0.831_469_612_302_545_2, 0.108_905_552_581_890_93, 0.0),
+		(
+			0.923_879_532_511_286_7,
+			0.075_482_331_543_151_83,
+			0.146_218_649_216_018_15,
+		),
+		(0.980_785_280_403_230_4, 0.037_368_702_837_205_61, 0.0),
+		(1.0, 0.003_921_568_627_450_98, 0.015_873_015_873_015_872),
+	];
+	let (middle, half) = (0.5 * (from + to), 0.5 * (to - from));
+	let (mut sum, mut size, mut coarse) = (0.0, 0.0, 0.0);
+	for (i, (t, w, c)) in RULE.into_iter().enumerate() {
+		let sides: &[f64] = if i == 0 { &[0.0] } else { &[-1.0, 1.0] };
+		for side in sides {
+			let y = f(middle + side * half * t);
+			sum += w * y;
+			size += w * y.abs();
+			coarse += c * y;
+		}
+	}
+	Piece {
+		from,
+		to,
+		sum: sum * half,
+		size: size * half,
+		error: ((sum - coarse) * half).abs(),
 	}
 }
 
@@ -2273,7 +2622,8 @@ mod tests {
 	#[test]
 	fn numbers_past_the_range_are_errors() {
 		for t in [
-			"1\u{F000}400",
+			"200.!",
+			"2*1\u{F000}400",
 			"10.^400",
 			"approx(10^400)",
 			"10^400*1.",
@@ -2282,6 +2632,11 @@ mod tests {
 		] {
 			assert_eq!(run(t), Err(OVERFLOW), "{t}");
 		}
+		assert_eq!(run("9\u{F000}999").as_deref(), Ok("∞"));
+		assert_eq!(run("min(5,\u{2212}9\u{F000}999)").as_deref(), Ok("\u{2212}∞"));
+		assert_eq!(run("1\u{F000}300+0.00001").as_deref(), Ok("1.\u{F000}300"));
+		assert_eq!(run("5.!").as_deref(), Ok("120."));
+		assert_eq!(run("170.!").as_deref(), Ok("7.25742\u{F000}306"));
 		assert_eq!(Value::Number(Num::Approx(f64::INFINITY)).to_node().to_string(), "∞");
 		assert_eq!(Value::Number(Num::Approx(f64::NAN)).to_node().to_string(), "undef");
 	}
@@ -2471,6 +2826,121 @@ mod tests {
 			compile(&parse("abs(x,2)").expect("valid"), "x", &env, AngleMode::Radian),
 			Err(EvalError::Ti { code: 40, .. })
 		));
+	}
+
+	/// The answers that TI's software gave one after the other from `RandSeed 1`.
+	#[test]
+	fn random_numbers_as_ti() {
+		struct Seeded(Random);
+		impl Environment for Seeded {
+			fn random(&self) -> Option<&Random> {
+				Some(&self.0)
+			}
+		}
+		let env = Seeded(Random::default());
+		env.0.seed(1);
+		let next = |t: &str| run_with(t, &env, &DisplaySettings::default());
+		for (t, want) in [
+			("rand()", "0.745561"),
+			("rand(2)", "{0.855901,0.22536}"),
+			("randInt(1,10)", "5"),
+			("randNorm(0,1)", "−0.559317"),
+			("randBin(10,0.5)", "7"),
+			("randMat(2,2)", "[[−8,6][−8,3]]"),
+		] {
+			assert_eq!(next(t).as_deref(), Ok(want), "{t}");
+		}
+		// randPoly(x,2) takes three.
+		(0..3).for_each(|_| _ = env.0.draw());
+		assert_eq!(next("randSamp({1,2,3},2)").as_deref(), Ok("{3,2}"));
+		// Each element of seq draws its own number.
+		assert_eq!(next("randInt(5,5)").as_deref(), Ok("5"));
+		assert_eq!(
+			next("max(seq(rand(),k,1,9))=min(seq(rand(),k,1,9))").as_deref(),
+			Ok("false")
+		);
+		assert_eq!(next("sum(randSamp({1,2,3,4},4,1))").as_deref(), Ok("10"));
+		assert_eq!(next("dim(rand(20))").as_deref(), Ok("20"));
+		for t in [
+			"rand(0)",
+			"rand(10^9)",
+			"rand(1.5)",
+			"randInt(1.5,3)",
+			"randBin(3,2)",
+			"randSamp({1},2,1)",
+			"randSamp({},1)",
+		] {
+			assert!(matches!(next(t), Err(EvalError::Ti { .. })), "{t}: {:?}", next(t));
+		}
+		assert_eq!(run("rand()"), Err(EvalError::NeedsCas));
+	}
+
+	/// `nInt` as a number, and an integral in a graph, which has no value where it does not settle.
+	#[test]
+	fn integrals_are_numbers() {
+		// Exact values and mpmath's.
+		for (t, want) in [
+			("nInt(x^22,x,-1,1)", 2.0 / 23.0),
+			("nInt(√(x),x,0,1)", 2.0 / 3.0),
+			("nInt(1/√(x),x,0,1)", 2.0),
+			("nInt(x^x,x,0,1)", 0.783_430_510_712_134_4),
+			("nInt(√(4-x^2),x,-2,2)", 2.0 * PI),
+			("nInt(ln(x),x,0,1)", -1.0),
+			("nInt(abs(x-0.3),x,1,0)", -0.29),
+			("nInt(exp(-x^2),x,0,3)", 0.886_207_348_259_521_1),
+			("nInt(exp(-x^2),x,-∞,∞)", PI.sqrt()),
+			("nInt(sin(x),x,0,2*π)", 0.0),
+			("sum(seq(nInt(k*x,x,0,1),k,1,4))", 5.0),
+			("nInt(1/x^2,x,1,∞)", 1.0),
+			("nInt(floor(x),x,0,10.5)", 50.0),
+			("nInt(cos(100*x)^2,x,0,π)", FRAC_PI_2),
+			("nInt(nInt(x*y,y,0,x),x,0,2)", 2.0),
+		] {
+			let v = evaluate(&parse(t).expect("valid"), &NoEnvironment, &DisplaySettings::default()).expect(t);
+			let v = v.as_num().expect(t).to_f64();
+			assert!((v - want).abs() < 2e-13, "{t}: {v}, not {want}");
+		}
+		for t in [
+			"nInt(1/x,x,-1,1)",
+			"nInt(1/x,x,-1,2)",
+			"nInt(1/x,x,0,1)",
+			"nInt(1/(x-0.3),x,0,1)",
+			"nInt(1/x,x,1,∞)",
+			"nInt(tan(x),x,0,π/2)",
+			"nInt(√(x),x,-1,1)",
+			"nInt(nInt(1/(x+y-1),y,0,1),x,0,1)",
+		] {
+			assert_eq!(run(t).as_deref(), Ok("undef"), "{t}");
+		}
+		assert_eq!(run("nInt(a*x,x,0,1)"), Err(EvalError::NeedsCas));
+		for (t, want) in [
+			("nInt(nInt(abs(x-y),y,0,1),x,0,1)", 1.0 / 3.0),
+			("nInt(nInt(√(abs(x-y)),y,0,1),x,0,1)", 8.0 / 15.0),
+			("nInt(nInt(when(y<x,1,0),y,0,1),x,0,1)", 0.5),
+		] {
+			let v = evaluate(&parse(t).expect("valid"), &NoEnvironment, &DisplaySettings::default());
+			let v = v.expect(t).as_num().expect(t).to_f64();
+			assert!((v - want).abs() < 1e-9, "{t}: {v}, not {want}");
+		}
+		struct Named;
+		impl Environment for Named {
+			fn real(&self, name: &str, args: usize) -> Option<RealFunction> {
+				(name == "twice" && args == 1).then(|| std::sync::Arc::new(|v: &[f64]| 2.0 * v[0]) as RealFunction)
+			}
+		}
+		let at = |t: &str, x: f64| {
+			let f = compile(&parse(t).expect("valid"), "x", &Named, AngleMode::Radian);
+			f.map(|f| f.eval(x))
+		};
+		assert!((at("nInt(t^2,t,0,x)", 1.0).expect("compiles") - 1.0 / 3.0).abs() < 1e-12);
+		assert!((at("∫(exp(-t^2),t,0,x)", 1.0).expect("compiles") - 0.746_824_132_812_427).abs() < 1e-12);
+		// The bound variable hides x, and the bounds read x.
+		assert!((at("nInt(x,x,x,2*x)+x", 2.0).expect("compiles") - 8.0).abs() < 1e-12);
+		assert!(at("∫(1/t,t,-1,x)", 1.0).expect("compiles").is_nan());
+		assert_eq!(at("Twice(x+1)", 2.0), Ok(6.0));
+		assert_eq!(at("twice(x,1)", 2.0), Err(EvalError::NeedsCas));
+		// One inside another would stop the window.
+		assert_eq!(at("nInt(nInt(t*u,u,0,t),t,0,x)", 1.0), Err(EvalError::NeedsCas));
 	}
 
 	/// A graph that calls a function reads the function at its argument, whatever the parameter's name.

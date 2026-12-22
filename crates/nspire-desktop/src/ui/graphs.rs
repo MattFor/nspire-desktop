@@ -733,6 +733,10 @@ impl Environment for Definitions {
 			_ => None,
 		}
 	}
+
+	fn real(&self, name: &str, args: usize) -> Option<nspire_math::eval::RealFunction> {
+		crate::model::realfn::real(name, args)
+	}
 }
 
 /// Compile `body` in `x` on the CAS thread: numerically with the problem's variables, or after the CAS has

@@ -475,8 +475,11 @@ fn a_perpendicular_to_an_axis_and_a_missing_graph_are_safe() {
 	let place = at(&doc, 1.0, 1.0);
 	edit(&mut doc, GeometryEdit::AddPointOn { on: f, at: place });
 	let was = drawn(&doc, "pton_g")[0];
-	graph(&mut doc, "f1", "integral(t^2,t,0,x)");
+	graph(&mut doc, "f1", "taylor(t^2,t,2)");
 	assert!(near(drawn(&doc, "pton_g")[0], was));
+	// An integral moves them: the page works it out itself.
+	graph(&mut doc, "f1", "integral(t^2,t,0,x)");
+	assert!(near(drawn(&doc, "pton_g")[0], [1.0, 1.0 / 3.0]));
 	let before = page(&doc).objects.len();
 	for bad in [
 		GeometryEdit::AddIntersection { a: f, b: f },

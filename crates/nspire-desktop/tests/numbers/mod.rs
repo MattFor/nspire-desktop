@@ -9,6 +9,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("numbers_graphs_of_graphs", numbers_graphs_of_graphs),
 	("numbers_python_keeps_values", numbers_python_keeps_values),
 	("numbers_exact_lists_plot", numbers_exact_lists_plot),
+	("numbers_graphs_without_formula", numbers_graphs_without_formula),
 ];
 
 const PANE: PaneId = PaneId {
@@ -111,6 +112,32 @@ fn numbers_graphs_of_graphs(c: &Ctx) -> Result<(), String> {
 			format!("at x = {x} the graphs are {got:?}, not {want:?}")
 		})?;
 	}
+	close(c)
+}
+
+/// Functions without a formula that a graph could draw: probabilities, and integrals up to x.
+fn numbers_graphs_without_formula(c: &Ctx) -> Result<(), String> {
+	// The values at 1, from mpmath.
+	const CASES: [(&str, f64); 6] = [
+		("normPdf(x,0,1)", 0.241_970_724_519_143),
+		("normCdf(0,x,0,1)", 0.341_344_746_068_543),
+		("∫(ℯ^(−t^2),t,0,x)", 0.746_824_132_812_427),
+		("nInt(t^2,t,0,x)", 1.0 / 3.0),
+		("binomPdf(10,0.3,x)", 0.121_060_821),
+		("nDerivative(x^3,x)", 3.0),
+	];
+	let t = graphs_doc(c, "numbers-without-formula.tns", Vec::new(), &CASES.map(|(e, _)| e))?;
+	let v = t.graphs_view().ok_or("no Graphs view")?;
+	c.h.pump(3000);
+	c.h.shot("numbers-without-formula.png")?;
+	let wrong: Vec<String> = v
+		.values_at(1.0)
+		.iter()
+		.zip(CASES)
+		.filter(|(f, (_, want))| f.2.is_none_or(|y| (y - want).abs() > 1e-10))
+		.map(|(f, (e, want))| format!("{e} at 1: {:?}, not {want}", f.2))
+		.collect();
+	check(wrong.is_empty(), || wrong.join("; "))?;
 	close(c)
 }
 

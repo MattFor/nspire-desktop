@@ -1020,7 +1020,7 @@ fn collect_equations<'n>(n: &'n MathNode, out: &mut Vec<&'n MathNode>) {
 pub(crate) const INTERNAL: &str = "\u{1}";
 
 /// TI built-ins that are neither translated nor our own yet: refused rather than sent as unknown functions.
-const TI_ONLY: &[&str] = &["getlockinfo", "getlanginfo", "seqn", "getkey", "randsamp"];
+const TI_ONLY: &[&str] = &["getlockinfo", "getlanginfo", "seqn", "getkey"];
 
 fn is_relation_op(op: BinaryOp) -> bool {
 	matches!(

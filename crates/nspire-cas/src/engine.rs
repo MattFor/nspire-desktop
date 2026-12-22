@@ -23,7 +23,8 @@ use nspire_math::eval::{Environment, EvalError, UserFunction, Value, evaluate};
 use nspire_math::format::{
 	AngleMode, CalculationMode, CasMode, ComplexFormat, DisplaySettings, format_full, format_result,
 };
-use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp};
+use nspire_math::random::Random;
+use nspire_math::{BinaryOp, Constant, MathNode, PRODUCT, PrefixOp, SUM};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -73,6 +74,7 @@ pub struct GiacCas {
 	texts: u32,
 	/// Engine names under an assumption from `|` (x>0) while that entry runs: not purged.
 	assumed: Vec<String>,
+	random: Random,
 }
 
 /// TI 6.3's message for a change to a locked variable (the guide lists code 980 as "Variable is protected").
@@ -114,6 +116,15 @@ impl GiacCas {
 			text_depth: 0,
 			texts: 0,
 			assumed: Vec::new(),
+			random: Random::default(),
+		}
+	}
+
+	/// The symbol table and the random numbers as the fast path sees them.
+	fn env(&self) -> Env<'_> {
+		Env {
+			vars: &self.vars,
+			random: &self.random,
 		}
 	}
 
@@ -587,6 +598,15 @@ impl GiacCas {
 
 	fn command(&mut self, name: &str, args: &[MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
 		match name.to_lowercase().as_str() {
+			"randseed" => {
+				let [seed] = args else { return Err(CasError::ti(930)) };
+				let seed = match self.concrete(seed, s)? {
+					Value::Number(n) => n.to_f64(),
+					_ => return Err(CasError::ti(210)),
+				};
+				self.random.seed(seed as i64);
+				Ok(done())
+			}
 			"delvar" => {
 				for a in args {
 					match a {
@@ -828,7 +848,8 @@ impl GiacCas {
 		let per_element = s.calculation == CalculationMode::Auto
 			&& (mixed_list_argument(&n) || matrix_per_element(&n) && contains_float(&n));
 		if !needs_engine(&n) && !per_element {
-			let env = Env { vars: &self.vars };
+			let place = self.random.place();
+			let env = self.env();
 			match evaluate(&n, &env, s) {
 				Ok(v) => return Ok(v.to_node()),
 				// TI leaves "a">0 as it is.
@@ -843,10 +864,68 @@ impl GiacCas {
 					let answer = if code == 210 { string_answer(&n, value) } else { None };
 					return answer.ok_or_else(|| CasError::ti(code));
 				}
-				Err(EvalError::NeedsCas) => {}
+				Err(EvalError::NeedsCas) => self.random.back(place),
 			}
 		}
+		let n = self.drawn(n, s)?;
 		self.symbolic(&n, s)
+	}
+
+	/// `n` with the numbers of its `rand()`, `randInt(1,6)`, …: Giac knows no TI sequence.
+	fn drawn(&self, n: MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let mut random = false;
+		visit(&n, &mut |c| {
+			random |= matches!(c, MathNode::Call { name, .. } if is_random(name))
+		});
+		if !random {
+			return Ok(n);
+		}
+		let n = match n {
+			// Each term draws its own number.
+			MathNode::Call { name, args } if args.len() == 4 && (name == SUM || name == PRODUCT) => {
+				let list = MathNode::call("seq", args);
+				MathNode::call(if name == SUM { "sum" } else { "product" }, vec![list])
+			}
+			MathNode::Call { name, args } if name.eq_ignore_ascii_case("randPoly") => {
+				return self.random_poly(&args, s);
+			}
+			n => n,
+		};
+		match evaluate(&n, &self.env(), s) {
+			Ok(v) => Ok(v.to_node()),
+			Err(EvalError::Ti { code, .. }) => Err(CasError::ti(code)),
+			Err(EvalError::NeedsCas) => map_children(&n, |c| self.drawn(c.clone(), s)),
+		}
+	}
+
+	/// `randPoly(x,n)`: coefficients from −9 to 9, drawn from the constant up. The first one is not 0.
+	fn random_poly(&self, args: &[MathNode], s: &DisplaySettings) -> Result<MathNode, CasError> {
+		let [x @ MathNode::Symbol(_), order] = args else {
+			return Err(CasError::ti(if args.len() == 2 { 140 } else { 930 }));
+		};
+		let order = match evaluate(order, &self.env(), s) {
+			Ok(Value::Number(n)) if n.to_f64().fract() == 0.0 && (0.0..=99.0).contains(&n.to_f64()) => {
+				n.to_f64() as i64
+			}
+			_ => return Err(CasError::ti(260)),
+		};
+		let coefficient = || Value::int(self.random.whole(-9.0, 9.0) as i64).to_node();
+		let mut terms: Vec<MathNode> = (0..order).map(|_| coefficient()).collect();
+		terms.push(
+			std::iter::repeat_with(coefficient)
+				.find(|c| *c != MathNode::int(0))
+				.unwrap_or(MathNode::int(1)),
+		);
+		let term = |(k, c): (usize, MathNode)| {
+			let power = MathNode::binary(BinaryOp::Pow, x.clone(), MathNode::int(k as u64));
+			MathNode::binary(BinaryOp::Mul, c, power)
+		};
+		Ok(terms
+			.into_iter()
+			.enumerate()
+			.map(term)
+			.reduce(|a, b| MathNode::binary(BinaryOp::Add, a, b))
+			.unwrap_or(MathNode::int(0)))
 	}
 
 	/// Giac evaluation of a resolved expression.
@@ -2178,7 +2257,7 @@ impl GiacCas {
 			}
 			!hit
 		});
-		let env = Env { vars: &self.vars };
+		let env = self.env();
 		excluded.retain(|a| {
 			!parts
 				.iter()
@@ -2452,7 +2531,7 @@ impl GiacCas {
 		let holds = |me: &mut Self, var: &str, value: &MathNode| -> bool {
 			conds.iter().all(|c| {
 				let sub = substitute(c, var, value);
-				let env = Env { vars: &me.vars };
+				let env = me.env();
 				!matches!(evaluate(&sub, &env, s), Ok(Value::Bool(false)))
 			})
 		};
@@ -2528,7 +2607,7 @@ impl GiacCas {
 					Some(Definition::Value(MathNode::Str(target))) => MathNode::Symbol(target.clone()),
 					_ => return Err(CasError::ti(360)),
 				},
-				other => match evaluate(&other, &Env { vars: &self.vars }, &DisplaySettings::default()) {
+				other => match evaluate(&other, &self.env(), &DisplaySettings::default()) {
 					Ok(Value::Str(name)) => match nspire_math::parse(&name) {
 						Ok(sym @ MathNode::Symbol(_)) => sym,
 						_ => return Err(CasError::ti(360)),
@@ -2593,7 +2672,7 @@ impl GiacCas {
 			&& let MathNode::Call { name, args } = cur
 			&& name.eq_ignore_ascii_case("when")
 			&& (2..=4).contains(&args.len())
-			&& let Ok(Value::Bool(c)) = evaluate(&args[0], &Env { vars: &self.vars }, s)
+			&& let Ok(Value::Bool(c)) = evaluate(&args[0], &self.env(), s)
 		{
 			match args.get(if c { 1 } else { 2 }) {
 				Some(branch) => self.pre_evaluate(branch, s)?,
@@ -2923,7 +3002,7 @@ impl GiacCas {
 
 	/// A concrete value: fast path, else the engine with approximate numbers.
 	pub(crate) fn concrete(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Value, CasError> {
-		let env = Env { vars: &self.vars };
+		let env = self.env();
 		match evaluate(n, &env, s) {
 			Ok(v) => return Ok(v),
 			Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
@@ -3087,6 +3166,11 @@ impl Host for EngineHost<'_> {
 		r
 	}
 
+	fn compiled(&self, f: &MathNode, var: &str) -> Option<nspire_math::eval::CompiledFunction> {
+		let env = self.cas.env();
+		nspire_math::eval::compile(f, var, &env, self.settings.angle).ok()
+	}
+
 	fn copy(&mut self, from: &str, to: &str) -> Result<(), CasError> {
 		let s = *self.settings;
 		match (from.ends_with('.'), to.ends_with('.')) {
@@ -3206,6 +3290,7 @@ impl EngineHost<'_> {
 /// The symbol table as the fast path sees it.
 struct Env<'a> {
 	vars: &'a [(String, Definition)],
+	random: &'a Random,
 }
 
 /// A name in a stored expression, with `left` steps and `room` values to go: a document can hold definitions in a
@@ -3235,6 +3320,10 @@ impl Environment for Stored<'_> {
 }
 
 impl Environment for Env<'_> {
+	fn random(&self) -> Option<&Random> {
+		Some(self.random)
+	}
+
 	fn variable(&self, name: &str) -> Option<Value> {
 		let room = &Cell::new(500);
 		Stored {
@@ -4198,6 +4287,14 @@ fn check_name(name: &str) -> Result<(), CasError> {
 }
 
 /// Whether the entry is certainly symbolic work (skip the fast path).
+/// `rand`, `randInt` and the like, which the fast path answers.
+fn is_random(name: &str) -> bool {
+	[
+		"rand", "randint", "randnorm", "randbin", "randmat", "randsamp", "randpoly",
+	]
+	.contains(&name.to_lowercase().as_str())
+}
+
 fn needs_engine(n: &MathNode) -> bool {
 	let mut found = matches!(n, MathNode::Binary { op: BinaryOp::With, .. });
 	// The fast path ignores the start/end arguments of sum(list,a,b) and product(list,a,b).

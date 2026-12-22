@@ -29,6 +29,7 @@ pub mod names;
 pub mod osupdate;
 pub mod progmenu;
 pub mod pymenu;
+pub mod realfn;
 pub mod sequence;
 pub mod setup;
 pub mod sheetclip;
