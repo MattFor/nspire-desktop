@@ -874,7 +874,8 @@ impl Document {
 					if let Some(w) = root.element_mut(&path) {
 						apps::set_picture_place(w, &ns)?;
 					}
-					apps::follow_graphs(root, path, &ns, settings)
+					apps::follow_graphs(root, path, &ns, settings)?;
+					apps::store_numbers(root, path, &ns)
 				})
 			}
 			Edit::Graphs3d { pane, edit } => {
@@ -888,7 +889,8 @@ impl Document {
 				let ns = self.widget_ns(pane, &AppKind::Graphs)?;
 				let settings = apps::geometry_settings(self);
 				self.mutate_problem(pane.problem, |root| {
-					apps::apply_geometry(root, path, &ns, edit, settings)
+					apps::apply_geometry(root, path, &ns, edit, settings)?;
+					apps::store_numbers(root, path, &ns)
 				})
 			}
 			Edit::Slider { pane, edit } => {

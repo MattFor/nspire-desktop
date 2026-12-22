@@ -3374,7 +3374,10 @@ This app differs:
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
   and not in TI: Label of anything but a point, a circle's equation, `Convert to geometric`, `Attach`,
-  `Variables`, and `Window / Zoom` on a page without graphs, where it has nothing to show.
+  `Variables ▸ Link To`, and `Window / Zoom` on a page without graphs, where it has nothing to show.
+- `Variables ▸ Store Var...` asks for the name in a window; TI writes `var:=` on the page. The number then has the name
+  (`lbl`, `stat` 8208), its text is `name=8.57`, and the variable has the value with 14 digits. It follows the figure
+  until `Unlink`.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
   the pointer rests on it.
 - Path Plot steps every 0.1 s; TI's pace was not measured.

@@ -3230,3 +3230,68 @@ fn pin_holds_an_object_and_the_page() {
 	edit(&mut doc, GeometryEdit::Pin { id: None, on: false });
 	assert_eq!(held(&doc), (false, vec![]));
 }
+
+/// TI's form of a result with a variable: the number has the name, its text shows `name=`, and the variable has the
+/// value in the unit of the page, with 14 digits.
+#[test]
+fn a_measurement_stored_to_a_variable_follows_the_figure() {
+	let (mut doc, [a, _, c, ..]) = triangle();
+	let of = vec![a, c];
+	let at = Some([47.0, 38.0]);
+	let kind = Measurement::Length;
+	edit(&mut doc, GeometryEdit::Measure { kind, of, at });
+	let number = page(&doc).objects.into_iter().find(|o| o.constructor == "length_pp");
+	let length = number.expect("a length").id;
+	let store = |doc: &mut Document, id: u32, name: &str| {
+		let name = name.to_owned();
+		let edit = GeometryEdit::Store { id, name };
+		doc.apply(Edit::Geometry { pane: PANE, edit }).map(drop)
+	};
+	let value = |doc: &Document| {
+		let v = doc.problem(0).expect("problem").variable("len");
+		v.map(|v| v.value)
+	};
+	let text = |doc: &Document| {
+		let g = page(doc);
+		let t = g
+			.objects
+			.iter()
+			.find(|o| o.constructor == "text_" && o.parents == [length]);
+		t.and_then(|t| t.text.clone()).expect("text")
+	};
+	for bad in ["2x", "a b"] {
+		assert!(store(&mut doc, length, bad).is_err(), "{bad}");
+	}
+	assert!(store(&mut doc, a, "len").is_err(), "a point has no value");
+	store(&mut doc, length, "len").expect("stores");
+	assert_eq!(
+		(text(&doc).as_str(), value(&doc).as_deref()),
+		("len=7.211 cm", Some("7.211102550928"))
+	);
+	assert_eq!(page(&doc).stored_to(length), Some("len"));
+	let xml = doc.pane(PANE).expect("pane").element().to_xml();
+	assert!(xml.contains("<gg:lbl>len</gg:lbl><gg:stat>8208</gg:stat>"), "{xml}");
+
+	let [x, y] = page(&doc)
+		.objects
+		.iter()
+		.find(|o| o.id == a)
+		.and_then(|o| o.at)
+		.expect("placed");
+	edit(&mut doc, GeometryEdit::Move(vec![(a, [x - 1.0, y])]));
+	let moved = value(&doc).expect("stays");
+	assert_ne!(moved, "7.211102550928");
+	assert!(
+		text(&doc).starts_with("len=") && !text(&doc).contains("7.211"),
+		"{}",
+		text(&doc)
+	);
+	doc.undo().expect("undo");
+	assert_eq!(value(&doc).as_deref(), Some("7.211102550928"));
+
+	// Without its name the text is the plain one again, and the variable keeps its last value.
+	store(&mut doc, length, "").expect("ends");
+	edit(&mut doc, GeometryEdit::Move(vec![(a, [x - 1.0, y])]));
+	assert_eq!(value(&doc).as_deref(), Some("7.211102550928"));
+	assert!(!text(&doc).contains('='), "{}", text(&doc));
+}

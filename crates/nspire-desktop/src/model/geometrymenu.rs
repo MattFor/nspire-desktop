@@ -274,7 +274,14 @@ pub const NUMBER_CONTEXT: &[Item] = &[
 	Insert("Hide", "picked-hide"),
 	Insert("Delete", "picked-delete"),
 	Off("Store"),
-	Off("Variables"),
+	Sub(
+		"Variables",
+		&[
+			Insert("Store Var...", "picked-store-var"),
+			Insert("Unlink", "picked-unlink"),
+			Off("Link To"),
+		],
+	),
 	Insert("Pin", "picked-pin"),
 	Off("Attach"),
 	Off("Detach"),

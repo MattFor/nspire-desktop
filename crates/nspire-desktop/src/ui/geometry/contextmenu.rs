@@ -19,6 +19,8 @@ fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 		"area" => Takes::Closed.fits(class),
 		"geometry-trace" => class == "point" || Takes::Lined.fits(class),
 		"calculate" => page.variables(o.id).is_some(),
+		"store-var" => o.parents.first().is_some_and(|&n| page.storable(n)),
+		"unlink" => o.parents.first().is_some_and(|&n| page.stored_to(n).is_some()),
 		_ => true,
 	}
 }
@@ -124,6 +126,25 @@ impl GeometryView {
 		!self.traced.borrow().is_empty() || !self.trail.borrow().is_empty()
 	}
 
+	/// Variables ▸ Store Var of number `id`: asks for the variable, now `name`; with `unlink` it has none from now on.
+	fn store_number(&self, id: u32, name: String, unlink: bool) {
+		if unlink {
+			let name = String::new();
+			self.apply("Unlink", GeometryEdit::Store { id, name });
+			return;
+		}
+		let Some(w) = self.tab.upgrade().and_then(|t| t.window()) else {
+			return;
+		};
+		let v = self.clone();
+		glib::spawn_future_local(async move {
+			let asked = crate::ui::scripteditor::prompt(w.win.upcast_ref(), "Store Var", "Variable name", &name).await;
+			if let Some(name) = asked.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()) {
+				v.apply("Store Var", GeometryEdit::Store { id, name });
+			}
+		});
+	}
+
 	/// What the menu of the object selected last does with it: `command` without its `picked-`. A tool starts with the
 	/// object taken.
 	pub(super) fn picked_menu(&self, command: &str) {
@@ -131,6 +152,17 @@ impl GeometryView {
 		match command {
 			"attributes" => self.ask_attributes(id),
 			"conditions" => self.ask_conditions(id),
+			"store-var" | "unlink" => {
+				let page = self.page.borrow();
+				let number = page.as_ref().and_then(|p| {
+					let n = *self.object(p, id)?.parents.first()?;
+					Some((n, p.stored_to(n).unwrap_or_default().to_owned()))
+				});
+				drop(page);
+				if let Some((number, name)) = number {
+					self.store_number(number, name, command == "unlink");
+				}
+			}
 			"delete" => self.delete_selected(),
 			"hide" => {
 				self.apply("Hide/Show", GeometryEdit::Show { id, shown: false });

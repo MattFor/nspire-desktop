@@ -748,6 +748,35 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu gone", || items().is_empty())?;
 	c.wait("the perimeter", || count("perim_pol") == 1)?;
+	// Variables ▸ Store Var gives the measurement a name; the variable has its value until Unlink.
+	let number = objects().iter().find(|o| o.constructor == "perim_pol").map(|o| o.id);
+	let text = || objects().into_iter().find(|o| o.parents.first().copied() == number);
+	let variable = || {
+		let doc = t.doc.borrow();
+		doc.problem(0).ok()?.variable("edge").map(|v| v.value)
+	};
+	let [x, y] = text().and_then(|o| o.at).ok_or("no text")?;
+	right(x + 1.0, y - 0.6)?;
+	c.wait("the measurement's menu", || {
+		items().contains(&"Store Var...".to_owned())
+	})?;
+	c.h.shot("geometry-measurement-menu.png")?;
+	w.activate_with("geometry-menu", "picked-store-var");
+	c.h.xdotool(&["key", "Escape"])?;
+	let (d, _) = c.h.dialog("Store Var", 20)?;
+	crate::find_entry(d.upcast_ref())
+		.ok_or("no name field")?
+		.set_text("edge");
+	drop(d);
+	c.h.answer("Store Var", "OK")?;
+	c.wait("the variable", || variable().is_some_and(|v| v.starts_with("38.4")))?;
+	c.h.shot("geometry-stored.png")?;
+	check(v.mark_texts().iter().any(|t| t.starts_with("edge=38.4")), || {
+		format!("{:?}", v.mark_texts())
+	})?;
+	w.activate_with("geometry-menu", "picked-unlink");
+	c.wait("no name", || !v.mark_texts().iter().any(|t| t.starts_with("edge")))?;
+	check(variable().is_some(), || "the variable went".into())?;
 	// A tool of the menu starts with the object taken.
 	right(50.5, 49.0)?;
 	c.wait("the point's menu", || !items().is_empty())?;

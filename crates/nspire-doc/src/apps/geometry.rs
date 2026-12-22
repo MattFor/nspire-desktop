@@ -26,6 +26,7 @@ mod analytic;
 mod automatic;
 mod conditions;
 mod numbers;
+mod store;
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,6 +40,7 @@ pub(crate) use conditions::follow_conditions;
 pub use conditions::{CONDITION_COLOURS, Conditions, Met};
 use nspire_geo::{Conic, Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::{AngleMode, DisplayDigits};
+pub(crate) use store::store_numbers;
 
 /// A Geometry page's figure.
 #[derive(Debug, Clone, PartialEq)]
@@ -1104,7 +1106,8 @@ impl Geometry {
 				else {
 					continue;
 				};
-				if !Self::is_live(o, shown.get(&o.id), float) {
+				let before = o.prefix();
+				if !Self::is_live(o, shown.get(&o.id), |v, d| before.clone() + &float(v, d)) {
 					continue;
 				}
 				// A parse and an evaluation each: at most a few thousand results stay live.
@@ -1122,7 +1125,7 @@ impl Geometry {
 				if let Some((names, Some(value))) = values.and_then(|v| calculate(expr, &v))
 					&& names.len() == vars.len()
 				{
-					let text = float(value, self.digits_of(o));
+					let text = before + &float(value, self.digits_of(o));
 					out.insert(
 						o.id,
 						Measured {
@@ -1143,7 +1146,8 @@ impl Geometry {
 			if classes.and_then(|c| kind.ctor(&c)) != Some(o.constructor.as_str()) {
 				continue;
 			}
-			if !Self::is_live(o, shown.get(&o.id), |v, d| kind.text(v, &self.unit, d, self.angle)) {
+			let text = |v, d| o.prefix() + &kind.text(v, &self.unit, d, self.angle);
+			if !Self::is_live(o, shown.get(&o.id), text) {
 				continue;
 			}
 			let Some(parents) = o
@@ -1167,7 +1171,7 @@ impl Geometry {
 					Measured {
 						kind: Some(kind),
 						value,
-						text: kind.text(value, &self.unit, self.digits_of(o), self.angle),
+						text: text(value, self.digits_of(o)),
 						parents: o.parents.clone(),
 						ellipse,
 					},
@@ -1782,6 +1786,14 @@ pub enum GeometryEdit {
 		id: u32,
 		/// The rows that change: the field and the choice.
 		values: Vec<(&'static str, usize)>,
+	},
+	/// Stores the value of number `id`, a measurement or a result, to a variable that follows the figure from now on;
+	/// an empty `name` ends that.
+	Store {
+		/// The number.
+		id: u32,
+		/// The variable's name.
+		name: String,
 	},
 	/// Pin or Unpin of an object, or without `id` of the page.
 	Pin {
@@ -3315,6 +3327,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let angle = if page.graphing { page.angle } else { angle };
 			set_digits(w, ns, &page, (&fig, &ti), (digits, angle), None)
 		}
+		GeometryEdit::Store { id, name } => store::name(w, ns, &page, id, &name),
 		GeometryEdit::Pin { id: Some(id), on } => pin::pin_object(w, ns, id, on),
 		GeometryEdit::Pin { id: None, on } => pin::pin_page(w, ns, pin::PLANE, on),
 		GeometryEdit::Colour { of, name, fill } => {

@@ -844,7 +844,7 @@ async fn ask_title(parent: &gtk::Window, current: &str) -> Option<String> {
 }
 
 /// A text, an input line with `current`, OK and Cancel; `None` when cancelled.
-async fn prompt(parent: &gtk::Window, title: &str, text: &str, current: &str) -> Option<String> {
+pub(super) async fn prompt(parent: &gtk::Window, title: &str, text: &str, current: &str) -> Option<String> {
 	let input = gtk::Entry::builder()
 		.text(current)
 		.activates_default(true)
