@@ -239,10 +239,8 @@ is copied in as the scratch home's `gtk.css`.
   The file manager reads them after the drop.
 - `nspire-update` has no cancel call. After Cancel, the OS download thread stops at its next 64 KB chunk or at the
   30 s timeout.
-- Inside a `Func` or `Prgm`, a local with a value is passed as its value when it is the variable of `∫`, `nInt`,
-  `zeros`, `limit`, `fMin` or `nSolve`. TI's answer there is not known.
-- Install as Python module sends a module document to `/PyLib` on a handheld. TI moves the open document there and
-  adds it to More Modules.
+- Install as Python module sends a module document to `/PyLib` on a handheld. TI's software has the item for its
+  Handheld view only.
 
 ### Editors
 
