@@ -83,8 +83,9 @@ impl GiacCas {
 			}
 		};
 		let own = sum(f);
+		let near = own.as_ref().and_then(|own| self.number(own, s));
 		// Parts that cancel leave no more digits than their size gives.
-		let same = own.as_ref().and_then(|own| self.number(own, s)).is_some_and(|value| {
+		let same = near.is_some_and(|value| {
 			let apart = (engine - value).abs();
 			apart <= 1e-5 * value.abs()
 				|| sum(&MathNode::call("abs", vec![f.clone()]))
@@ -95,7 +96,9 @@ impl GiacCas {
 		if !settled {
 			self.warnings.replace(before);
 		}
-		if settled && same {
+		// Beside a pole both have some digits only: ∫(1/(x-1)^2,x,1.000001,2) is 999999.
+		let close = near.is_some_and(|value| (engine - value).abs() <= 1e-12 * value.abs());
+		if settled && same && close {
 			return None;
 		}
 		let mut auto = *s;
@@ -108,6 +111,10 @@ impl GiacCas {
 				None => self.decimals(&r, &auto).ok(),
 			})
 			.filter(|r| self.number(r, s).is_some_and(|v| v.is_finite() || own.is_none()));
+		if settled && same {
+			let value = exact.as_ref().and_then(|r| self.number(r, s))?;
+			return exact.filter(|_| (engine - value).abs() <= 1e-5 * value.abs());
+		}
 		exact.or(own.filter(|_| settled))
 	}
 
