@@ -397,6 +397,9 @@ pub(crate) fn apply(
 			for (path, text) in &texts {
 				set_text(c, &ns, path, text)?;
 			}
+			if texts.iter().any(|t| t.0 == "slopeoffset") {
+				columns::recalculate(root, angle)?;
+			}
 		}
 		VernierEdit::Axis { graph, range } => {
 			let ticks = nspire_plot::ticks(range.0, range.1, tick_step(range.1 - range.0).0);

@@ -22,6 +22,11 @@ const BASE: &str = "386";
 /// The same of a sensor's column.
 const SENSOR: &str = "1";
 
+/// The same of Velocity and Acceleration.
+const MOTION: [&str; 2] = ["18448", "20496"];
+/// Vernier's number of the motion sensors that connect by USB.
+const USB_MOTION: u8 = 69;
+
 /// A sensor and what it gave.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Recorded {
@@ -125,7 +130,8 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 	let wanted: Vec<(&String, &ColumnSpec)> = names.iter().zip(specs).collect();
 	for run in data_world(root).runs {
 		let Some(id) = run.id else { continue };
-		let next = run.columns.iter().find(|c| !is_recorded(c)).and_then(|c| c.id);
+		let next = run.columns.iter().find(|c| !is_recorded(c) && !c.motion);
+		let next = next.and_then(|c| c.id);
 		let mut added = Vec::new();
 		edit_run(root, id, |set, ns| {
 			for (i, (name, spec)) in wanted.iter().enumerate() {
@@ -139,15 +145,17 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 					(BASE, (1, -1))
 				} else {
 					style += 1;
-					(SENSOR, column_style(style))
+					let flags = spec.formula.as_ref().map_or(SENSOR, |_| MOTION[(i - 1).min(1)]);
+					(flags, column_style(style))
 				};
+				let del = spec.formula.is_some();
 				let spec = ColumnSpec {
 					name: (*name).clone(),
 					colour,
 					marker,
 					..(*spec).clone()
 				};
-				let new = column_elements(ns, &spec, (stamps, tracker), flags, (false, false), String::new())?;
+				let new = column_elements(ns, &spec, (stamps, tracker), flags, (false, del), String::new())?;
 				let is_next = |c: &Node| {
 					let c = c.as_element().filter(|c| ns.is(c, "dataColumn"));
 					c.is_some_and(|c| super::stamp(c, ns) == next)
@@ -324,7 +332,42 @@ pub(super) fn add_offline(root: &mut Element, c: &Collection) -> Result<(), Erro
 	if let Some((_, column)) = data_world(root).column(ids[1]) {
 		store_meter(root, None, &column.name)?;
 	}
+	if s.number == USB_MOTION {
+		add_motion(root, c, &ids)?;
+	}
 	add_meters(root, &ids[1..])
+}
+
+/// Velocity and Acceleration of a motion sensor, whose columns are `ids` with the base first **[TI]**.
+fn add_motion(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<(), Error> {
+	let world = data_world(root);
+	let [Some((_, time)), Some((_, position))] = [ids[0], ids[1]].map(|id| world.column(id)) else {
+		return Err(invalid("a motion sensor without its columns"));
+	};
+	let names = [("Velocity", "Vel"), ("Acceleration", "Acc")];
+	let sensors = names.into_iter().zip(columns::MOTION_UNITS).zip(1..);
+	let sensors = sensors.map(|(((name, short), per), order)| Recorded {
+		spec: ColumnSpec {
+			name: name.into(),
+			short: short.into(),
+			unit: format!("{}{per}", position.unit),
+			precision: 2,
+			formula: Some(format!("derivative ({}, {}, {order}, 0)", position.name, time.name)),
+			..ColumnSpec::default()
+		},
+		..Recorded::default()
+	});
+	let motion = Collection {
+		base: c.base.clone(),
+		sensors: sensors.collect(),
+		..Collection::default()
+	};
+	let (_, ids) = give_columns(root, &motion, &[])?;
+	let world = data_world(root);
+	for (_, column) in ids[1..].iter().filter_map(|id| world.column(*id)) {
+		store_meter(root, None, &column.name)?;
+	}
+	Ok(())
 }
 
 /// Triggering ▸ Set Up, which also turns the trigger on.
@@ -490,6 +533,11 @@ pub(super) fn collect(
 		Ok(())
 	})?;
 	store_lists(root, stamp)?;
+	for old in &run.columns {
+		if let Some(id) = old.id {
+			columns::follow_unit(root, id, &old.unit)?;
+		}
+	}
 	// TI stores the digits that the meter shows **[TI]**.
 	let last = |values: &[Option<f64>], spec: &ColumnSpec| {
 		let v = values.iter().rev().flatten().next()?;
@@ -757,6 +805,105 @@ mod tests {
 		let (world, _) = edit(&mut root, offline(24)).unwrap();
 		assert_eq!(world.interval.zip(world.duration), Some(NEW_TIMING));
 		assert!(root.to_xml().contains("tbri>0.2"));
+	}
+
+	/// A motion sensor brings Velocity and Acceleration beside its Position, in its unit. They are worked out from the
+	/// readings, and go with a sensor that gave none.
+	#[test]
+	fn a_motion_sensor_brings_velocity_and_acceleration() {
+		let mut root = experiment();
+		for number in [69, 24, 69] {
+			edit(&mut root, offline(number)).unwrap();
+		}
+		let own = ["Time", "Position", "Velocity", "Acceleration", "Pressure"];
+		let second = ["Position 2", "Velocity 2", "Acceleration 2"];
+		let typed = ["x", "y"];
+		let world = data_world(&root);
+		assert_eq!(names(&world.runs[0]), [&own[..], &second, &typed].concat());
+		let xml = root.to_xml();
+		assert_eq!(xml.matches("<vst:mtr ").count(), 3);
+		assert_eq!(xml.matches("dataColumnFlags=\"18448\"").count(), 2);
+		assert!(xml.contains("<vst:expr>derivative (Position 2, Time, 2, 0)<"));
+		assert!(value(&root, "meter.velocity_2").is_some() && value(&root, "run1.acceleration").is_some());
+
+		let set = VernierEdit::SetOffline {
+			sensor: 0,
+			unit: "ft".into(),
+			reversed: false,
+		};
+		let (world, _) = edit(&mut root, set).unwrap();
+		let units: Vec<&str> = world.runs[0].columns[1..8].iter().map(|c| c.unit.as_str()).collect();
+		assert_eq!(units, ["ft", "ft/s", "ft/s²", "kPa", "m", "m/s", "m/s²"]);
+		let (world, _) = edit(&mut root, VernierEdit::RemoveOffline(2)).unwrap();
+		assert_eq!(names(&world.runs[0]), [&own[..], &typed].concat());
+
+		// At 0.5 s each: 3t² has the slope 6t, and that has the slope 6.
+		let values: Vec<_> = (0..12).map(|i| Some(0.75 * f64::from(i * i))).collect();
+		let motion = Recorded {
+			number: 69,
+			..sensor("USB_MD", spec("Position", "Pos", "m", 3), &values)
+		};
+		let (world, _) = edit(&mut root, collection(None, 12, vec![motion])).unwrap();
+		let run = &world.runs[1];
+		assert_eq!(names(run), [&own[..], &typed].concat());
+		let cell = |c: usize, r: usize| run.columns[c].values[r].unwrap();
+		assert!((cell(2, 6) - 18.0).abs() < 1e-9 && (cell(3, 6) - 6.0).abs() < 1e-9);
+		assert_eq!((&*run.columns[2].unit, &*run.columns[3].unit), ("m/s", "m/s²"));
+		assert!(run.columns[2..4].iter().all(|c| c.values.iter().all(Option::is_some)));
+	}
+
+	/// What TI's software gave for these readings with 7 points.
+	#[test]
+	fn derivatives_are_tis() {
+		let time = [
+			0.0, 1.5, 3.5, 4.5, 5.5, 6.25, 7.0, 7.5, 8.5, 10.5, 12.0, 14.0, 14.5, 15.5,
+		];
+		#[rustfmt::skip]
+		let position = [
+			0.543, 1.167, -4.591, -1.21, 2.035, -0.48, 2.251, -3.428, -2.62, -3.891, 0.063, 4.238, 0.904, 2.742,
+		];
+		let mut root = experiment();
+		let seven = vec![("slopeoffset".into(), "7".into())];
+		edit(&mut root, VernierEdit::Data(seven)).unwrap();
+		edit(&mut root, offline(69)).unwrap();
+		let motion = Recorded {
+			number: 69,
+			..sensor("USB_MD", spec("Position", "Pos", "m", 3), &position.map(Some))
+		};
+		let collect = VernierEdit::Collect(Collection {
+			base: spec("Time", "Time", "s", 1),
+			at: time.map(Some).to_vec(),
+			sensors: vec![motion],
+			span: (0.0, 16.0),
+			..Collection::default()
+		});
+		let (world, _) = edit(&mut root, collect).unwrap();
+		let four = |c: usize| -> Vec<String> {
+			let column = &world.runs[1].columns[c];
+			column.values.iter().map(|v| format!("{:.4}", v.unwrap())).collect()
+		};
+		#[rustfmt::skip]
+		let velocity = [
+			"-0.3459", "-0.8181", "-0.3330", "1.5816", "0.7326", "-0.1087", "-1.7709", "-1.9418", "-0.1216", "0.7465",
+			"1.4856", "0.7381", "-0.0224", "0.7141",
+		];
+		#[rustfmt::skip]
+		let acceleration = [
+			"-0.0848", "0.1773", "0.4716", "0.2822", "-0.6511", "-1.2189", "-0.8513", "0.6362", "0.6834", "0.4059",
+			"0.0596", "-0.2839", "-0.0825", "0.3262",
+		];
+		assert_eq!(
+			(four(2), four(3)),
+			(
+				velocity.map(str::to_owned).to_vec(),
+				acceleration.map(str::to_owned).to_vec()
+			)
+		);
+		// Another number of points works them out again.
+		let three = vec![("slopeoffset".into(), "3".into())];
+		let (world, _) = edit(&mut root, VernierEdit::Data(three)).unwrap();
+		let first = world.runs[1].columns[2].values[0].unwrap();
+		assert!((first - (1.167 - 0.543) / 1.5).abs() < 1e-9);
 	}
 
 	/// An offline sensor waits with a column and a meter of its own, as TI stores it. The connected one of its kind

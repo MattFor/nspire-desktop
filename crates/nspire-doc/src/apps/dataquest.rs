@@ -312,6 +312,8 @@ pub struct DataColumn {
 	pub manual: bool,
 	/// Whether the run was recorded over it, as over Time: bit 2 of `dataColumnFlags` **[TI]**.
 	pub base: bool,
+	/// Velocity or Acceleration, which a motion sensor brings beside its Position: bit 14 of `dataColumnFlags` **[TI]**.
+	pub motion: bool,
 	/// `vst:usf`: `precision` counts significant figures, not decimals.
 	pub significant: bool,
 	/// `vst:cels`: the cells; `None` for an empty one.
@@ -668,6 +670,8 @@ pub fn data_world(problem: &Element) -> DataWorld {
 					col_name = c.text();
 				} else if ns.is(c, "dataColumn") && columns.len() < MAX_COLUMNS {
 					let (values, struck) = ns.text(c, "cels").map(|t| cells(&t)).unwrap_or_default();
+					let flags = c.attr("dataColumnFlags").and_then(|f| f.trim().parse::<u32>().ok());
+					let flags = flags.unwrap_or(0);
 					columns.push(DataColumn {
 						name: std::mem::take(&mut col_name),
 						id: stamp(c, &ns),
@@ -678,10 +682,8 @@ pub fn data_world(problem: &Element) -> DataWorld {
 						colour: signed(c, &ns, "color").unwrap_or(1),
 						marker: signed(c, &ns, "PPType").unwrap_or(0),
 						manual: whole(c, &ns, "edit").is_some_and(|v| v != 0),
-						base: c
-							.attr("dataColumnFlags")
-							.and_then(|f| f.trim().parse::<u32>().ok())
-							.is_some_and(|f| f & 2 != 0),
+						base: flags & 2 != 0,
+						motion: flags & 0x4000 != 0,
 						significant: whole(c, &ns, "usf").is_some_and(|v| v != 0),
 						values,
 						struck,

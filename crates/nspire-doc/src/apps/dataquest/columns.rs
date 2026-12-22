@@ -18,6 +18,8 @@ pub const MAX_COLUMN_NAME: usize = 30;
 pub const MAX_DATA_ROWS: usize = 2500;
 /// The longest expression calculated, in bytes: a hostile file must not stop the window at each edit.
 const MAX_FORMULA: usize = 2000;
+/// What the units of Velocity and Acceleration add to that of Position.
+pub(super) const MOTION_UNITS: [&str; 2] = ["/s", "/s²"];
 /// The markers of a column, numbered from 0 **[TI]**.
 const MARKERS: i32 = 13;
 
@@ -127,11 +129,54 @@ fn rename(formula: &str, columns: &[DataColumn], f: impl Fn(usize) -> String) ->
 	out
 }
 
-/// The rows an expression gives over the columns of a run; struck and empty cells are void in it.
-fn calculate(formula: &str, columns: &[DataColumn], angle: AngleMode) -> Option<Vec<Option<f64>>> {
+/// `derivative (Position, Time, 1, 0)` **[TI]**: the places of both columns and the order.
+fn derivative(formula: &str, columns: &[DataColumn]) -> Option<(usize, usize, usize)> {
+	let list = formula.trim().strip_prefix("derivative")?.trim_start();
+	let list = list.strip_prefix('(')?.strip_suffix(')')?;
+	let found = names(list, columns);
+	let [(y, of), (x, over), ..] = &found[..] else {
+		return None;
+	};
+	let order = list[x.end..].strip_prefix(',')?.split(',').next()?.trim();
+	(list[..y.start].trim().is_empty() && list[y.end..x.start].trim() == ",").then_some(())?;
+	Some((*of, *over, order.parse().ok().filter(|n| (1..=2).contains(n))?))
+}
+
+/// The slope of `y` over `x` at each row, of order 2 the slope of that slope. As in TI's software it is the mean of the
+/// slopes between the rows at the same distance on both sides, up to `points` rows in all: a nearer pair counts more,
+/// and the first and the last row stand for those beyond them **[TI]**.
+fn slopes(y: &DataColumn, x: &DataColumn, order: usize, points: usize) -> Vec<Option<f64>> {
+	let rows = y.values.len().max(x.values.len()).min(MAX_CELLS);
+	let half = points.clamp(3, 99) / 2;
+	let mut values: Vec<Option<f64>> = (0..rows).map(|r| y.kept(r)).collect();
+	for _ in 0..order {
+		let at = |r: usize| Some((x.kept(r)?, values[r]?));
+		let slope = |r: usize| {
+			at(r)?;
+			let pair = |k: usize| {
+				let (a, b) = (at(r.saturating_sub(k))?, at((r + k).min(rows - 1))?);
+				let slope = (b.1 - a.1) / (b.0 - a.0);
+				slope.is_finite().then_some(((half + 1 - k) as f64, slope))
+			};
+			let (sum, weights) = (1..=half)
+				.filter_map(pair)
+				.fold((0.0, 0.0), |s, (weight, slope)| (s.0 + weight * slope, s.1 + weight));
+			(weights > 0.0).then(|| sum / weights)
+		};
+		values = (0..rows).map(slope).collect();
+	}
+	values
+}
+
+/// The rows an expression gives over the columns of a run; struck and empty cells are void in it. A derivative is taken
+/// over `points` rows.
+fn calculate(formula: &str, columns: &[DataColumn], angle: AngleMode, points: usize) -> Option<Vec<Option<f64>>> {
 	const NAME: &str = "dqcol";
 	if formula.len() > MAX_FORMULA {
 		return None;
+	}
+	if let Some((y, x, order)) = derivative(formula, columns) {
+		return Some(slopes(&columns[y], &columns[x], order, points));
 	}
 	struct Columns<'a>(&'a [DataColumn], usize);
 	impl Environment for Columns<'_> {
@@ -200,7 +245,7 @@ pub fn check_formula(run: &Run, column: Option<usize>, formula: &str, angle: Ang
 	if sample.iter().all(|c| c.values.is_empty()) {
 		sample.iter_mut().for_each(|c| c.values = vec![Some(1.0), Some(2.0)]);
 	}
-	calculate(formula, &sample, angle)
+	calculate(formula, &sample, angle, 3)
 		.map(|_| ())
 		.ok_or(FormulaFault::NoList)
 }
@@ -228,13 +273,15 @@ pub(super) fn column_mut<'e>(set: &'e mut Element, ns: &Ns, id: u32) -> Result<&
 
 /// Computes the calculated columns of every run again.
 pub(super) fn recalculate(root: &mut Element, angle: AngleMode) -> Result<(), Error> {
-	for run in data_world(root).runs {
+	let world = data_world(root);
+	let points = world.derivative_points as usize;
+	for run in world.runs {
 		let Some(id) = run.id else { continue };
 		let mut columns = run.columns;
 		let mut changed = Vec::new();
 		for i in order(&columns) {
 			let formula = columns[i].formula.clone().unwrap_or_default();
-			let Some(mut new) = calculate(&formula, &columns, angle) else {
+			let Some(mut new) = calculate(&formula, &columns, angle, points) else {
 				continue;
 			};
 			let struck: Vec<bool> = (0..new.len()).map(|r| columns.iter().any(|c| c.is_struck(r))).collect();
@@ -489,13 +536,44 @@ pub(super) fn set_columns(root: &mut Element, ids: &[u32], spec: &ColumnSpec) ->
 			..DataColumn::default()
 		};
 		relabel(root, &old.heading(), &new.heading());
+		follow_unit(root, *id, &old.unit)?;
 	}
 	Ok(())
 }
 
-/// Takes the column `id` of a sensor out of every run and off the pages. One that has readings or is part of an
-/// expression stays.
+/// The columns that a motion sensor brought beside its Position, the column `id` of `run`.
+fn motion_of(run: &Run, id: u32) -> Vec<&DataColumn> {
+	let is_of = |c: &&DataColumn| {
+		let of = c.formula.as_ref().and_then(|f| derivative(f, &run.columns));
+		c.motion && of.is_some_and(|(y, _, _)| run.columns[y].id == Some(id) && !run.columns[y].motion)
+	};
+	run.columns.iter().filter(is_of).collect()
+}
+
+/// Velocity and Acceleration take the unit of their Position, the column `id`, whose unit was `old`.
+pub(super) fn follow_unit(root: &mut Element, id: u32, old: &str) -> Result<(), Error> {
+	let world = data_world(root);
+	let Some((run, column)) = world.column(id).filter(|(_, c)| c.unit != old) else {
+		return Ok(());
+	};
+	for c in motion_of(run, id) {
+		let per = c.unit.strip_prefix(old).filter(|per| MOTION_UNITS.contains(per));
+		if let Some((per, id)) = per.zip(c.id) {
+			let unit = format!("{}{per}", column.unit);
+			set_columns(root, &[id], &ColumnSpec { unit, ..c.spec() })?;
+		}
+	}
+	Ok(())
+}
+
+/// Takes the column `id` of a sensor out of every run and off the pages, with those that a motion sensor brought beside
+/// it. One that has readings or is part of an expression stays.
 pub(super) fn remove_column(root: &mut Element, id: u32) -> Result<(), Error> {
+	let world = data_world(root);
+	let motion = world.column(id).map_or(Vec::new(), |(run, _)| motion_of(run, id));
+	for id in motion.iter().filter_map(|c| c.id) {
+		remove_column(root, id)?;
+	}
 	let world = data_world(root);
 	let Some((_, column)) = world.column(id) else {
 		return Ok(());
@@ -505,7 +583,7 @@ pub(super) fn remove_column(root: &mut Element, id: u32) -> Result<(), Error> {
 		let place = run
 			.columns
 			.iter()
-			.position(|c| !c.manual && c.formula.is_none() && same(&c.name, &column.name));
+			.position(|c| !c.manual && (c.formula.is_none() || c.motion) && same(&c.name, &column.name));
 		let Some(i) = place else { continue };
 		let reads = |c: &DataColumn| {
 			let formula = c.formula.as_ref();
