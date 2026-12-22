@@ -3567,3 +3567,38 @@ fn a_failed_lock_keeps_the_history() {
 	doc.undo();
 	assert!(doc.can_undo());
 }
+
+/// Version 1.0.1 wrote a length for a place on a line or ray through two points and on an image of such a line: points
+/// 27, 28 and 32 and the slope's text 30. They stay where they were, a move of the line keeps them on it, and the file
+/// then holds TI's fraction.
+#[test]
+fn places_on_lines_of_1_0_1_stay_where_they_were() {
+	let mut doc = Document::open(include_bytes!("geometry/lines-1.0.1.tns")).expect("opens");
+	let near = |a: Pt, b: [f64; 2]| a.dist(Pt::new(b[0], b[1])) < 1e-6;
+	let text = |doc: &Document| {
+		let g = page(doc);
+		let (fig, ti) = g.figure();
+		g.texts(&fig.shapes(), &ti)[&30].1
+	};
+	let t = |doc: &Document, id: u32| {
+		let xml = doc.pane(PANE).expect("pane").element().to_xml();
+		let own = xml.split_once(&format!("<gg:id>{id}</gg:id>")).expect("the object").1;
+		own.split_once("<gg:t>")
+			.expect("its place")
+			.1
+			.split_once('<')
+			.expect("ends")
+			.0
+			.to_owned()
+	};
+	for (id, at) in [(27, [46.0, 38.0]), (28, [50.0, 30.0]), (32, [77.0, 26.0])] {
+		assert!(near(point_at(&doc, id), at), "{id}: {:?}", point_at(&doc, id));
+	}
+	assert!(near(text(&doc), [49.0, 40.0]), "{:?}", text(&doc));
+	assert_eq!([27, 28, 30, 32].map(|id| t(&doc, id)), ["10", "10", "13.4", "5"]);
+	edit(&mut doc, GeometryEdit::Move(vec![(22, [40.0, 32.0])]));
+	assert_eq!([27, 28, 32].map(|id| t(&doc, id)), ["2", "0.5", "1"]);
+	let again = Document::open(&doc.save().expect("saves")).expect("opens");
+	assert!(near(point_at(&again, 27), [46.0, 36.0]), "{:?}", point_at(&again, 27));
+	assert_eq!(text(&again), text(&doc));
+}

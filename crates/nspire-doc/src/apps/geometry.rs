@@ -27,6 +27,7 @@ mod automatic;
 mod calculate;
 mod conditions;
 mod labels;
+mod lengths;
 mod numbers;
 mod store;
 
@@ -329,7 +330,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		.is_some_and(|v| v.trim() == "1");
 	let graphing = f("mode") == Some(1.0);
 	let frame = Page::of(fig.and_then(|f| ns.child(f, "objs")), ns);
-	Geometry {
+	let mut page = Geometry {
 		scale: if graphing {
 			frame.s[2] / (frame.win.xmax - frame.win.xmin)
 		} else {
@@ -351,7 +352,9 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Geometry {
 		frame,
 		graphs: HashMap::new(),
 		known: calculate::Known::default(),
-	}
+	};
+	page.read_lengths();
+	page
 }
 
 fn object(e: &Element, ns: &Ns) -> FigObject {
