@@ -161,7 +161,7 @@ fn comparison(op: BinaryOp) -> bool {
 }
 
 /// The relation with its sides exchanged.
-fn mirrored(op: BinaryOp) -> BinaryOp {
+pub(crate) fn mirrored(op: BinaryOp) -> BinaryOp {
 	match op {
 		BinaryOp::Lt => BinaryOp::Gt,
 		BinaryOp::Le => BinaryOp::Ge,

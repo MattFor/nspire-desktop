@@ -742,6 +742,18 @@ fn small_forms_of_elements_bounds_and_units() {
 }
 
 #[test]
+fn an_interval_stays_one_chain_beside_another_condition() {
+	auto(&[
+		("1<x<5 and x=3", "1<x<5 and x=3"),
+		("1<x<5 and x≠3", "1<x<5 and x≠3"),
+		("1<x and y>2", "x>1 and y>2"),
+		("an:=x>1 and x<5", "1<x<5"),
+		("an and x=3", "1<x<5 and x=3"),
+		("x=3 and an", "x=3 and 1<x<5"),
+	]);
+}
+
+#[test]
 fn complex_roots_eigenvectors_and_counts_that_were_refused() {
 	auto(&[
 		(

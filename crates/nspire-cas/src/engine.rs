@@ -16,7 +16,7 @@ use self::solve::{fractions, high_polynomial, value_of};
 use crate::commands::{self, Host};
 use crate::error::CasError;
 use crate::giac::back::{Back, common_root, factored, has_imaginary};
-use crate::giac::conditions::{negated, undecided, without_point};
+use crate::giac::conditions::{mirrored, negated, undecided, without_point};
 use crate::giac::process::{BreakHandle, Failure, GiacProcess, Reply, locate_giac};
 use crate::giac::radicals::{logarithms, signs_out, simplified, split_roots};
 use crate::giac::translate::{Translator, mangle};
@@ -4745,6 +4745,8 @@ fn merge_bounds(n: MathNode) -> MathNode {
 		_ => (Constant::False, Constant::True),
 	};
 	let (neutral, decisive) = (MathNode::Constant(neutral), MathNode::Constant(decisive));
+	// 1<x is x>1 beside another bound.
+	let merged = |a: &MathNode, b: &MathNode| merge_two(op, &name_first(a), &name_first(b));
 	let mut kept: Vec<MathNode> = Vec::new();
 	for t in terms {
 		// b or not b, x=1 or x≠1
@@ -4754,8 +4756,8 @@ fn merge_bounds(n: MathNode) -> MathNode {
 		if t == neutral || kept.contains(&t) {
 			continue;
 		}
-		match kept.iter().position(|k| merge_two(op, k, &t).is_some()) {
-			Some(i) => kept[i] = merge_two(op, &kept[i], &t).unwrap_or(t),
+		match kept.iter().position(|k| merged(k, &t).is_some()) {
+			Some(i) => kept[i] = merged(&kept[i], &t).unwrap_or(t),
 			None => kept.push(t),
 		}
 	}
@@ -4771,6 +4773,20 @@ pub(crate) fn flatten_op(n: &MathNode, op: BinaryOp, out: &mut Vec<MathNode>) {
 			flatten_op(rhs, op, out);
 		}
 		other => out.push(other.clone()),
+	}
+}
+
+/// `1<x` as `x>1`.
+fn name_first(n: &MathNode) -> MathNode {
+	match n {
+		MathNode::Binary { op, lhs, rhs }
+			if is_relation(*op)
+				&& matches!(rhs.as_ref(), MathNode::Symbol(_))
+				&& !matches!(lhs.as_ref(), MathNode::Symbol(_)) =>
+		{
+			MathNode::binary(mirrored(*op), rhs.as_ref().clone(), lhs.as_ref().clone())
+		}
+		n => n.clone(),
 	}
 }
 
