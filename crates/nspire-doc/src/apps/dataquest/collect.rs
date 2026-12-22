@@ -156,13 +156,31 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 	Ok(())
 }
 
-/// Lists the sensors in the problem, each with its column, and gives their stamps.
+/// Lists the sensors in the problem, each with its column, and gives their stamps. Behind them stay those that are not
+/// connected and have a calibration that was saved with the document.
 fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<u32>, Error> {
 	store_base(root, ids[0])?;
 	let world = data_world(root);
 	let mut stamps = last_stamp(root);
 	let (controller, ns) = controller_mut(root)?;
 	let list = child_mut(controller, &ns, "snsw")?;
+	let connected: Vec<&str> = c.sensors.iter().map(|s| s.spec.name.as_str()).collect();
+	let known: Vec<&str> = world.sensors.iter().map(|s| s.name.as_str()).collect();
+	let is_away = |(i, _): &(usize, &Element)| {
+		let now = same_sensor(&connected, &known, *i).map(|n| u32::from(c.sensors[n].number));
+		world.sensors.get(*i).is_some_and(|s| s.saved && now != Some(s.number))
+	};
+	let mut away = Vec::new();
+	for (_, s) in ns.children(list, "snsr").enumerate().filter(is_away) {
+		let device = ns.text(s, "dstm").and_then(|d| d.trim().parse().ok());
+		let mut devices = ns.children(list, "devc");
+		away.extend(
+			devices
+				.find(|d| device.is_some() && super::stamp(d, &ns) == device)
+				.cloned(),
+		);
+		away.push(s.clone());
+	}
 	let old = |e: &Node| {
 		let e = e.as_element();
 		e.is_some_and(|e| ns.is(e, "devc") || ns.is(e, "snsr"))
@@ -201,13 +219,12 @@ fn store_sensors(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<Vec<
 			push(list, &ns, e);
 		}
 	}
+	away.into_iter().for_each(|e| push(list, &ns, e));
 	// The trigger stays with its sensor, and is off without it.
 	if let Some(t) = &world.trigger {
-		let names: Vec<&str> = c.sensors.iter().map(|s| s.spec.name.as_str()).collect();
-		let others: Vec<&str> = world.sensors.iter().map(|s| s.name.as_str()).collect();
 		let new = t
 			.sensor
-			.and_then(|old| same_sensor(&names, &others, old))
+			.and_then(|old| same_sensor(&connected, &known, old))
 			.map(|i| out[i]);
 		set_text(controller, &ns, "dataCollection/trigsen", &new.unwrap_or(0).to_string())?;
 		if new.is_none() {
@@ -781,6 +798,54 @@ mod tests {
 			..trigger(0)
 		};
 		assert_eq!(world.trigger, Some(off));
+	}
+
+	/// Collecting with one of two sensors, or setting it up, leaves the saved calibration of the other in the document.
+	#[test]
+	fn a_saved_calibration_outlives_its_sensor() {
+		let mut root = experiment();
+		let temperature = |saved: bool| Recorded {
+			saved,
+			..sensor("USB_TMP", spec("Temperature", "Temp", "°C", 1), &[Some(1.0)])
+		};
+		let pressure = |k: f64, saved: bool| Recorded {
+			number: 24,
+			k: [k, 50.0, 0.0],
+			saved,
+			..sensor("UNKNOWN", spec("Pressure", "P", "kPa", 1), &[Some(1.0)])
+		};
+		let kept = |w: &DataWorld| -> Vec<(String, f64, bool)> {
+			w.sensors.iter().map(|s| (s.name.clone(), s.k[0], s.saved)).collect()
+		};
+		let own = temperature(false).k[0];
+		let (t, p) = ("Temperature".to_owned(), "Pressure".to_owned());
+		edit(
+			&mut root,
+			collection(None, 1, vec![temperature(false), pressure(1.5, true)]),
+		)
+		.unwrap();
+		for _ in 0..2 {
+			let (world, _) = edit(&mut root, collection(None, 1, vec![temperature(false)])).unwrap();
+			assert_eq!(kept(&world), [(t.clone(), own, false), (p.clone(), 1.5, true)]);
+		}
+		let VernierEdit::Collect(alone) = collection(None, 0, vec![temperature(false)]) else {
+			unreachable!()
+		};
+		let (world, _) = edit(&mut root, VernierEdit::SetUp(alone)).unwrap();
+		assert_eq!(kept(&world), [(t.clone(), own, false), (p.clone(), 1.5, true)]);
+		// Connected again, it has the calibration of now. One that was not saved goes with its sensor.
+		let (world, _) = edit(&mut root, collection(None, 1, vec![pressure(2.5, false)])).unwrap();
+		assert_eq!(kept(&world), [(p, 2.5, false)]);
+		let (world, _) = edit(&mut root, collection(None, 1, vec![temperature(true)])).unwrap();
+		assert_eq!(kept(&world), [(t.clone(), own, true)]);
+		// Another type of sensor with the same name.
+		let other = Recorded {
+			number: 99,
+			k: [7.0, 1.0, 0.0],
+			..temperature(false)
+		};
+		let (world, _) = edit(&mut root, collection(None, 1, vec![other])).unwrap();
+		assert_eq!(kept(&world), [(t.clone(), 7.0, false), (t, own, true)]);
 	}
 
 	#[test]

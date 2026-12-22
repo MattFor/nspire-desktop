@@ -98,7 +98,10 @@ impl DataQuestView {
 		let world = self.recorded();
 		let sensors = self.recorded_sensors(|_| Vec::new());
 		let now = sensors.iter().map(|s| &s.spec.name);
-		(!now.eq(world.sensors.iter().map(|s| &s.name))).then(|| {
+		// Behind those of the last collection are the ones with a saved calibration.
+		let (first, others) = world.sensors.split_at(sensors.len().min(world.sensors.len()));
+		let same = now.eq(first.iter().map(|s| &s.name)) && others.iter().all(|s| s.saved);
+		(!same).then(|| {
 			let base = match self.events() {
 				Some(_) => self.event_column(),
 				None => time(self.timing().0.unwrap_or(1.0)),

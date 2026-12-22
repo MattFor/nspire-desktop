@@ -9,7 +9,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use nspire_doc::PaneId;
 use nspire_doc::apps::{
-	Collection, ColumnSpec, DataColumn, DataWorld, GRAPH, MAX_DATA_ROWS, METER, Recorded, Run, SELECTED_EVENTS,
+	Collection, ColumnSpec, DataColumn, DataWorld, GRAPH, MAX_DATA_ROWS, METER, Recorded, Run, SELECTED_EVENTS, Sensor,
 	TIME_BASED, Vernier, VernierAxis, VernierEdit, autoscale, same_sensor,
 };
 
@@ -769,7 +769,12 @@ impl DataQuestView {
 		let times = &run.columns.iter().find(|c| c.base)?.values;
 		times.iter().flatten().next()?;
 		let mut sensors = self.recorded_sensors(|_| Vec::new());
-		if times.len() >= MAX_DATA_ROWS || sensors.len() != world.sensors.len() {
+		// One more in the document is there for its calibration, unless the run has readings of it.
+		let recorded = |s: &Sensor| !s.saved || column(s.column).is_some_and(|c| c.values.iter().any(Option::is_some));
+		if times.len() >= MAX_DATA_ROWS
+			|| sensors.len() > world.sensors.len()
+			|| world.sensors[sensors.len()..].iter().any(recorded)
+		{
 			return None;
 		}
 		for (s, old) in sensors.iter_mut().zip(&world.sensors) {

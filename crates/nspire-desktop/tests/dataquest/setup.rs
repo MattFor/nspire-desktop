@@ -216,6 +216,33 @@ fn sensor_calibrate(c: &Ctx) -> Result<(), String> {
 		check(sensor().is_some_and(|s| s.saved && s.k == k), || {
 			format!("{:?}, not {k:?}", sensor())
 		})?;
+		// A collection without it keeps its calibration, and goes on with the sensor there is.
+		simulate_sensors("")?;
+		c.wait("no sensor", || !v.start.is_sensitive())?;
+		simulate_sensors("temperature")?;
+		c.wait("the other sensor", || v.start.is_sensitive())?;
+		w.activate_with("dataquest-menu", "keep");
+		c.wait("a reading of the other sensor", || {
+			sensor().is_some_and(|s| s.name != "Simulated Gas Pressure")
+		})?;
+		let away = world(&t.doc.borrow()).sensors;
+		check(away.len() == 2 && away[1].saved && away[1].k == k, || {
+			format!("{away:?}, not {k:?}")
+		})?;
+		let runs = || world(&t.doc.borrow()).runs.len();
+		let before = runs();
+		v.start.emit_clicked();
+		c.h.answer("Unsaved Data", "Store")?;
+		c.wait("collecting", || v.is_collecting())?;
+		c.h.pump(500);
+		v.start.emit_clicked();
+		c.wait("stopped", || !v.is_collecting())?;
+		check(runs() == before + 1, || format!("{} runs", runs()))?;
+		w.activate_with("dataquest-menu", "extend");
+		c.wait("extended", || v.is_collecting())?;
+		v.start.emit_clicked();
+		c.wait("stopped again", || !v.is_collecting())?;
+		check(runs() == before + 1, || "Extend Collection began a new run".into())?;
 		simulate_sensors("")?;
 		c.wait("nothing to calibrate", || {
 			command(tools_menu(Some(v)).upcast_ref(), "calibrate-").is_none()
