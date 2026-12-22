@@ -1153,7 +1153,7 @@ impl ListsView {
 	/// Store typed entries (empty text clears a cell) and column formulas (`None` removes one), and compute them
 	/// and every formula that reads them on the problem's engine; all of it goes into the document as one step.
 	pub(super) fn store_cells(&self, entries: Vec<(usize, u32, String)>, formulas: Vec<(usize, Option<String>)>) {
-		self.store_with(entries, formulas, (Vec::new(), None));
+		self.store_with(entries, formulas, None);
 	}
 
 	/// [`Self::store_cells`], then `stored`. A column that takes a cell loses its formula, after TI's question.
@@ -1180,12 +1180,12 @@ impl ListsView {
 		});
 	}
 
-	/// [`Self::store_cells`] with edits stored in the same step and a page shown after it ([`model::Run::after`]).
+	/// [`Self::store_cells`], with what `test` draws in the same step.
 	fn store_with(
 		&self,
 		entries: Vec<(usize, u32, String)>,
 		formulas: Vec<(usize, Option<String>)>,
-		(after, show): (Vec<Edit>, Option<PageId>),
+		test: Option<model::DrawnTest>,
 	) {
 		let Some(tab) = self.tab.upgrade() else { return };
 		// A document cannot hold a form feed or most control characters: typed, pasted or filled, they are dropped.
@@ -1248,8 +1248,7 @@ impl ListsView {
 			}
 		}
 		let mut job = model::Run::new(&sheet, jobs, edits);
-		job.after = after;
-		job.show = show;
+		job.test = test;
 		self.run_job(&tab, sheet, job);
 	}
 
@@ -1695,8 +1694,8 @@ impl ListsView {
 				match p.row {
 					FORMULA_ROW => view.store_cells(Vec::new(), vec![(col, Some(text))]),
 					r if r >= 1 && draw => {
-						let after = view.draw_edits(d.id, &command, col, r as u32);
-						view.store_with(vec![(col, r as u32, text)], Vec::new(), after);
+						let test = model::drawn_cell(d.id, &command, col, r as u32);
+						view.store_with(vec![(col, r as u32, text)], Vec::new(), test);
 					}
 					r if r >= 1 && model::lists_form(d.id) => view.store_cells(vec![(col, r as u32, text)], Vec::new()),
 					// The Calculator's form: the command waits in the cell editor for Enter (TI run 7).
@@ -1732,21 +1731,12 @@ impl ListsView {
 				.map(|(function, args)| model::DrawnTest {
 					id: d.id,
 					column: r + 1,
+					row: 0,
 					function,
 					args,
 				});
 			view.write_results(r, formula, test);
 		});
-	}
-
-	/// Draw's edits for `command` of form `id` in cell `column`, `row`: the cell's link, the variables that hold its
-	/// values and a Data & Statistics pane with the curve (TI runs 7 and 8), and the page to show when the curve went
-	/// on a new one. No edits when a value is not a number.
-	fn draw_edits(&self, id: &str, command: &str, column: usize, row: u32) -> (Vec<Edit>, Option<PageId>) {
-		let drawn = |tab: &DocTab| model::drawn(id, command, first_free(tab, self.pane.problem));
-		let tab = self.tab.upgrade();
-		tab.and_then(|t| Some(pane_edits(&t, self.pane, column, row, drawn(&t)?)))
-			.unwrap_or_default()
 	}
 
 	/// A statistics dialog's output: column `r` loses its formula and gets the labels, `r + 1` gets `formula` and

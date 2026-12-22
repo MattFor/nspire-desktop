@@ -172,15 +172,20 @@ pub fn editor_lists_draw(c: &Ctx) -> Result<(), String> {
 	})?;
 	t.redo();
 	c.wait("redo", || t.pane_count() == 2 && names().len() == 4)?;
+	// A cell gives its value to the curve.
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(Selection::at(Pos::new(0, 2)));
+	v.begin_edit(Some("3".into()));
+	v.end_edit(true);
 	ask(
 		1,
 		"stat:tPdf",
 		"t Pdf",
-		&[("X Value:", "0.5"), ("Deg of Freedom, df:", "3")],
+		&[("X Value:", "0.5"), ("Deg of Freedom, df:", "a2")],
 		None,
 	)?;
 	c.wait("second pane", || {
-		t.pane_count() == 3 && curve(2).is_some_and(|k| k.shade.is_none())
+		t.pane_count() == 3 && curve(2).is_some_and(|k| k.shade.is_none() && k.label.ends_with("3)"))
 	})
 	.map_err(|e| format!("{e}: {} panes, {:?}", t.pane_count(), names()))?;
 	check(names().last().map(String::as_str) == Some("zzz_p5"), || {

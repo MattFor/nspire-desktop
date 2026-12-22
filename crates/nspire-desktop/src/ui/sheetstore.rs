@@ -8,8 +8,8 @@ use async_channel::{Receiver, TryRecvError};
 use gtk::glib;
 use gtk::prelude::*;
 use nspire_cas::Definition;
+use nspire_doc::PaneId;
 use nspire_doc::apps::{App, Cell, ListsEdit, Spreadsheet};
-use nspire_doc::{Edit, PageId, PaneId};
 
 use super::dialogs;
 use super::editor::DocTab;
@@ -33,8 +33,6 @@ struct Answer {
 /// What waits for the answer.
 struct Waiting {
 	edits: Vec<ListsEdit>,
-	after: Vec<Edit>,
-	show: Option<PageId>,
 	/// The cells the engine computes, without a value.
 	cells: Vec<(usize, Cell)>,
 	/// The run records values of Data Capture columns.
@@ -62,8 +60,6 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		jobs,
 		values,
 		edits,
-		after,
-		show,
 		test,
 		live,
 	} = run;
@@ -83,8 +79,6 @@ pub(super) fn spawn(tab: &DocTab, pane: PaneId, view: Weak<Inner>, run: model::R
 		captures: jobs.iter().any(|j| matches!(j, model::Job::Capture(..))),
 		live,
 		edits,
-		after,
-		show,
 		stored: None,
 	};
 	let answer = tab.cas(pane.problem).start(move |c| {
@@ -185,11 +179,11 @@ impl Pending {
 		{
 			return;
 		}
-		let (mut edits, mut later, mut show) = (w.edits, w.after, w.show);
+		let (mut edits, mut later, mut show) = (w.edits, Vec::new(), None);
 		if let (Some((t, held)), Ok(_)) = (answer.test, &answer.result) {
 			let first = first_free(tab, pane.problem);
-			if let Some(d) = model::drawn_test(t.id, &t.function, &t.args, &held, first) {
-				(later, show) = pane_edits(tab, pane, t.column, 0, d);
+			if let Some(d) = model::draw(&t, &held, first) {
+				(later, show) = pane_edits(tab, pane, t.column, t.row, d);
 			}
 		}
 		let variables = {

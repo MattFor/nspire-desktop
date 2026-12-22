@@ -1056,16 +1056,41 @@ fn arguments(call: &str) -> Option<(&str, Vec<String>)> {
 	Some((name, out))
 }
 
-/// Draw for form `id`'s `command` (`normCdf(0,1,0,1)`), its variables numbered from `zzz_p{first}`; none when a
-/// value is not a number or the curve has no window.
-pub fn drawn(id: &str, command: &str, first: u32) -> Option<Drawn> {
-	let &(_, subtype, stat_index) = DRAWN.iter().find(|d| d.0 == id)?;
+/// Draw for form `id`'s `command` (`normCdf(0,1,0,1)`) in the cell at `column`, `row`.
+pub fn drawn_cell(id: &'static str, command: &str, column: usize, row: u32) -> Option<DrawnTest> {
 	let (function, args) = arguments(command)?;
 	// TI's minus in ASCII, as in the cell; no spaces, which the link's values are separated by.
-	let args: Vec<String> = args
+	let ascii = |a: &String| a.replace('−', "-").split_whitespace().collect();
+	Some(DrawnTest {
+		id,
+		column,
+		row,
+		function: function.to_owned(),
+		args: args.iter().map(ascii).collect(),
+	})
+}
+
+/// What `t` draws; `values` is what its arguments hold ([`argument_values`]).
+pub fn draw(t: &DrawnTest, values: &[String], first: u32) -> Option<Drawn> {
+	if t.row == 0 {
+		return drawn_test(t.id, &t.function, &t.args, values, first);
+	}
+	// A number stays as typed; a name or a cell gives its value.
+	let held = t
+		.args
 		.iter()
-		.map(|a| a.replace('−', "-").split_whitespace().collect())
-		.collect();
+		.zip(values)
+		.map(|(a, v)| match super::datastats::number(a) {
+			Some(_) => a.clone(),
+			None => v.replace('−', "-"),
+		});
+	drawn(t.id, &t.function, &t.args, &held.collect::<Vec<_>>(), first)
+}
+
+/// The curve of a distribution, its variables numbered from `zzz_p{first}`; none when a value is not a number or the
+/// curve has no window.
+fn drawn(id: &str, function: &str, typed: &[String], args: &[String], first: u32) -> Option<Drawn> {
+	let &(_, subtype, stat_index) = DRAWN.iter().find(|d| d.0 == id)?;
 	let cdf = id.ends_with("Cdf");
 	let (fixed, params) = args.split_at_checked(if cdf { 2 } else { 1 })?;
 	let numbers = params
@@ -1074,7 +1099,7 @@ pub fn drawn(id: &str, command: &str, first: u32) -> Option<Drawn> {
 		.collect::<Option<Vec<f64>>>()?;
 	let window = super::datastats::curve_window(subtype, &numbers)?;
 	// A Pdf's x value gets no variable.
-	let held = if cdf { &args[..] } else { params };
+	let held = if cdf { args } else { params };
 	let symbols: Vec<String> = (first..).take(held.len()).map(|n| format!("zzz_p{n}")).collect();
 	let variables = symbols
 		.iter()
@@ -1101,7 +1126,7 @@ pub fn drawn(id: &str, command: &str, first: u32) -> Option<Drawn> {
 	let link = StatLink {
 		function: function.to_owned(),
 		symbols,
-		values: args,
+		values: typed.to_vec(),
 		stat_index,
 		stats: false,
 	};
@@ -1684,23 +1709,21 @@ pub struct Run {
 	pub values: HashMap<(usize, u32), String>,
 	/// Edits stored with the results.
 	pub edits: Vec<ListsEdit>,
-	/// Edits stored after the page's in the same step (Draw's link, variables and Data & Statistics pane).
-	pub after: Vec<nspire_doc::Edit>,
-	/// The page to show once stored (the new page of a fourth Draw).
-	pub show: Option<nspire_doc::PageId>,
-	/// Shade P Value: the test whose column this run fills.
+	/// What a statistics dialog draws beside its result.
 	pub test: Option<DrawnTest>,
 	/// Records values of a variable that moves (a slider): one undo step for all that come in a row.
 	pub live: bool,
 }
 
-/// A test dialog's command with Shade P Value checked.
+/// A statistics dialog's command with its Draw option checked.
 #[derive(Debug, Clone)]
 pub struct DrawnTest {
 	/// The dialog.
 	pub id: &'static str,
 	/// The column of its formula.
 	pub column: usize,
+	/// The row of a distribution's cell; 0 for a test, whose link goes on the column's formula.
+	pub row: u32,
 	/// TI's name of the command.
 	pub function: String,
 	/// Its arguments.
@@ -1721,8 +1744,6 @@ impl Run {
 				.flat_map(|(c, col)| col.cells.iter().map(move |x| ((c, x.row), x.data.clone())))
 				.collect(),
 			edits,
-			after: Vec::new(),
-			show: None,
 			test: None,
 			live: false,
 		}
@@ -2321,6 +2342,10 @@ mod tests {
 	/// on from the problem's last, and a Cdf's curve is the Pdf with the bounds shaded.
 	#[test]
 	fn draw_is_stored_as_ti_stores_it() {
+		let drawn = |id, command: &str, first| {
+			let t = drawn_cell(id, command, 0, 1)?;
+			draw(&t, &t.args, first)
+		};
 		let words = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
 		let d = drawn("normCdf", "normCdf(0,1,0,1)", 1).expect("drawn");
 		let link = StatLink {
@@ -2374,6 +2399,12 @@ mod tests {
 		let f = drawn("FCdf", "\u{F021}Cdf(0,2,5,7)", 1).expect("drawn");
 		assert_eq!((f.curve.subtype, f.link.stat_index), (17, 45));
 		assert!(drawn("normCdf", "normCdf(0,1,a,1)", 1).is_none());
+		// Names and cells give their values; the link keeps what was typed.
+		let named = drawn_cell("normCdf", "normCdf(a1,b1,m,15)", 0, 1).expect("a command");
+		let named = draw(&named, &["−1", "120", "100", "15"].map(String::from), 1).expect("drawn");
+		assert_eq!(named.link.values, words("a1 b1 m 15"));
+		assert_eq!(named.curve.label, "normPdf(x,\u{2009}100,\u{2009}15)");
+		assert_eq!((named.variables[0].value.as_str(), named.window[1]), ("-1", 152.5));
 		assert!(drawn("normCdf", "normCdf(0,1,0)", 1).is_none());
 		assert!(drawn("invNorm", "invNorm(0.5,0,1)", 1).is_none());
 		let vars = [
