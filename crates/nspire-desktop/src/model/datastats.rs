@@ -1075,6 +1075,11 @@ fn split_cases(values: &Column, split: Option<&Column>, order: &[usize]) -> Vec<
 	out
 }
 
+/// A fit's equation for reading: `3.*x−1.66667` where TI writes, and the document stores, `3.*x+−1.66667`.
+fn signed(equation: &str) -> String {
+	equation.replace("+\u{2212}", "\u{2212}")
+}
+
 /// An equation as TI shows it on the page: `·` for `*`, U+2212 for minus.
 fn shown(text: &str) -> String {
 	// TI sets every power raised (run 5); the label raises only the polynomial's x², x³, x⁴.
@@ -1673,7 +1678,7 @@ pub fn layout(
 				// TI's r² line sits right under the equation, both flush left (run 5).
 				// Run 7: while squares show, the sum takes r²'s place.
 				Some(Ok(f)) => {
-					let mut text = format!("y = {}", f.equation);
+					let mut text = format!("y = {}", signed(&f.equation));
 					if squared(f.fit) {
 						text = format!("{text}\n{}", squares_text(fit_sum(&p, f)));
 					} else if let Some(r2) = &f.r2 {
@@ -2898,10 +2903,14 @@ mod tests {
 			),
 			(Regression::LinearBx, "2.72024+1.47024*x", Some("r\u{B2} = 0.743142")),
 		];
-		for (fit, eq, r2) in cases {
+		for &(fit, eq, r2) in &cases {
 			let (e, r, _, _) = label(&mut cas, fit);
 			assert_eq!((e.as_str(), r.as_deref()), (eq, r2), "{fit:?}");
 		}
+		assert_eq!(
+			shown(&signed(cases[0].1)),
+			"\u{2212}0.044435\u{B7}x\u{B3}+0.401573\u{B7}x\u{B2}+2.00357\u{B7}x\u{2212}0.778766"
+		);
 		// The fit drawn for a redraw leaves the engine's stat. variables as they were.
 		let kept = stat_vars(&cas);
 		let fits = redraw_fits(&mut cas, &[Regression::LinearMx, Regression::Cubic], "a1", "b1", &s);

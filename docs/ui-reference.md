@@ -2900,7 +2900,8 @@ stores the `stat.` results of the fit. The Regression menu has 12 fits, from `Sh
 `MedMed`, `QuadReg`, `CubicReg`, `QuartReg`, `PowerReg`, `ExpReg`, `LnReg`, `SinReg`, `Logistic`, `LogisticD`) and
 draws the new fit thick with its label; older fits turn thin and their labels leave the page. The Regression
 submenu then reads `Hide <name>` for each fit shown; `Hide` removes only that fit. Labels: `y = ` and the fit's
-form with six significant digits, a whole number as `3.`, a negative term after `+` (`y = 3.·x+−1.66667`). The
+form with six significant digits, a whole number as `3.`, a negative term after `+` (`y = 3.·x+−1.66667`; the app
+stores this text and shows `y = 3.·x−1.66667`). The
 second line is `r² = …` for the linear, power, exponential and logarithmic fits, `R² = …` for the three
 polynomials, and none for Median-Median, Sinusoidal and both logistics. `Add Movable Line` with a line present adds
 another (`m3`, `m4`: the first free name). `Lock Intercept at Zero` sets the newest line's intercept to 0
