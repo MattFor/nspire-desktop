@@ -400,7 +400,8 @@ fn draw(cr: &gtk::cairo::Context, vp: &Viewport, s: &Shapes, part: ConicPart, fg
 	}
 	let _ = cr.stroke();
 	set(if has_coordinates(part) { fg } else { own });
-	for p in &s.points {
+	let ends = s.segments.iter().flatten().filter(|_| part == ConicPart::LatusRectum);
+	for p in s.points.iter().chain(ends) {
 		let (x, y) = px(*p);
 		if x.abs() <= limit && y.abs() <= limit {
 			cr.new_sub_path();
