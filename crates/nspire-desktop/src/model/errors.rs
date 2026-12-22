@@ -48,6 +48,16 @@ pub fn save(path: &Path, e: &io::Error) -> String {
 	}
 }
 
+/// The message for a document that could not be read.
+pub fn document(e: &nspire_doc::Error) -> String {
+	match e {
+		nspire_doc::Error::Tns(nspire_tns::Error::Protected { .. }) => {
+			"The document is protected. Nspire Desktop does not open protected documents.".into()
+		}
+		_ => format!("The document could not be opened.\n{e}"),
+	}
+}
+
 /// The operation that failed; it picks the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {

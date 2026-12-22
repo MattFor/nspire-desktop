@@ -7,6 +7,8 @@ use super::*;
 pub(super) const TESTS: &[(&str, Test)] = &[
 	("explorer_many_files", explorer_many_files),
 	("explorer_unplugged_in_transfer", explorer_unplugged_in_transfer),
+	("explorer_failed_check", explorer_failed_check),
+	("explorer_protected_document", explorer_protected_document),
 ];
 
 /// Files in the big folders.
@@ -110,4 +112,65 @@ fn explorer_unplugged_in_transfer(c: &Ctx) -> Result<(), String> {
 	c.connect()?;
 	c.go(&w.handheld, c.handheld_at("/School"))?;
 	c.wait("the handheld lists again", || !w.handheld.rows().is_empty())
+}
+
+/// The handheld does not answer whether a file exists: the copy stops with a message, and never replaces the file
+/// without the question.
+fn explorer_failed_check(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	c.connect()?;
+	for name in ["check-a.tns", "check-b.tns"] {
+		std::fs::write(c.docs.join(name), b"new").map_err(|e| e.to_string())?;
+		c.sim()
+			.add_file(&format!("/{name}"), b"old")
+			.map_err(|e| e.to_string())?;
+	}
+	c.go(&w.handheld, c.handheld_root())?;
+	c.go(&w.computer, Location::Folder(Place::Computer(c.docs.clone())))?;
+	c.select(&w.computer, &["check-a.tns", "check-b.tns"])?;
+	w.activate("copy");
+	w.set_active(Side::Handheld);
+	w.activate("paste");
+	c.h.dialog("Warning", 20)?;
+	// The next file request, the check for the second file, gets its answer after the link stopped waiting.
+	c.sim().inject(nspire_sim::Fault::SlowReplies {
+		service: 0x4060,
+		delay: Duration::from_secs(70),
+		count: 1,
+	});
+	c.h.answer("Warning", "No")?;
+	c.h.wait("the copy ended", 40, || {
+		c.h.window("Error").is_some()
+			|| c.h.window("Warning").is_some()
+			|| c.sim().file("/check-b.tns").as_deref() != Some(b"old")
+	})?;
+	c.sim().clear_faults();
+	c.h.answer("Error", "OK")?;
+	for name in ["check-a.tns", "check-b.tns"] {
+		check(c.sim().file(&format!("/{name}")).as_deref() == Some(b"old"), || {
+			format!("{name} on the handheld was replaced")
+		})?;
+		std::fs::remove_file(c.docs.join(name)).map_err(|e| e.to_string())?;
+	}
+	c.backend.detach(PORT);
+	c.wait("unplugged", || w.selected_handheld().is_none())?;
+	*c.sim.borrow_mut() = new_sim();
+	Ok(())
+}
+
+/// A protected document is refused with a plain message.
+fn explorer_protected_document(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let new = nspire_doc::Document::new(NewApp::Notes);
+	let mut pkg = nspire_tns::Package::read(&new.save().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><doc ver=\"1.0\"><settings><passwd>x</passwd></settings>\
+		<nps>1</nps></doc>";
+	pkg.entries[0] = nspire_tns::RawEntry::new_xml("Document.xml", xml, None).map_err(|e| e.to_string())?;
+	let path = c.docs.join("protected.tns");
+	std::fs::write(&path, pkg.write().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+	w.open_computer_document(path);
+	let text = c.h.answer("Error", "OK")?;
+	check(text.contains("The document is protected."), || text.clone())?;
+	check(w.document_titles().len() == open, || "the document opened".into())
 }

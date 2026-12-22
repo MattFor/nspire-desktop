@@ -164,17 +164,23 @@ async fn names_in(w: &Window, dir: &Place) -> HashSet<String> {
 	}
 }
 
-async fn exists(w: &Window, p: &Place) -> bool {
+/// Whether something has the name `p`. A failed check is an error: a copy after it could replace the file unasked.
+async fn exists(w: &Window, p: &Place) -> Result<bool, String> {
 	match p {
 		Place::Computer(path) => {
 			let path = path.clone();
-			blocking(move || Ok(path.exists())).await.unwrap_or(false)
+			blocking(move || path.try_exists())
+				.await
+				.map_err(|e| errors::computer(Op::Copy, &e))
 		}
 		Place::Handheld { port, path } => {
 			let path = path.clone();
-			on_handheld(w, port, Op::List, move |c| c.stat(&path).map(|_| ()))
-				.await
-				.is_ok()
+			on_handheld(w, port, Op::Send, move |c| match c.stat(&path) {
+				Ok(_) => Ok(true),
+				Err(LinkError::NotFound(_)) => Ok(false),
+				Err(e) => Err(e),
+			})
+			.await
 		}
 	}
 }
@@ -359,7 +365,13 @@ pub async fn transfer(w: Window, items: Vec<Item>, target: Place, duplicate: boo
 					&format!("From {} to {}", folder_text(&w, from), folder_text(&w, to)),
 				);
 				dialog.set_fraction(0.0);
-				let present = exists(&w, to).await;
+				let present = match exists(&w, to).await {
+					Ok(p) => p,
+					Err(msg) => {
+						failure = Some(msg);
+						break;
+					}
+				};
 				if replace.must_ask(present) {
 					let q = transfer::replace_question(&to.name());
 					let a = match dialogs::ask(
@@ -700,7 +712,7 @@ pub async fn open_document(w: Window, place: Place) {
 		}
 	};
 	let parsed = gio::spawn_blocking(move || {
-		let doc = nspire_doc::Document::open(&data).map_err(|e| e.to_string())?;
+		let doc = nspire_doc::Document::open(&data).map_err(|e| errors::document(&e))?;
 		let runs = doc.problems().map(|p| mathbox::at_open(&p)).enumerate();
 		let runs: Vec<_> = runs.filter(|(_, boxes)| !boxes.is_empty()).collect();
 		Ok::<_, String>((doc, runs))
@@ -728,7 +740,7 @@ pub async fn open_document(w: Window, place: Place) {
 			super::notes::opened(&tab, runs);
 			w.add_tab(&tab);
 		}
-		Ok(Err(e)) => dialogs::error(&w.win, &format!("The document could not be opened.\n{e}")).await,
+		Ok(Err(msg)) => dialogs::error(&w.win, &msg).await,
 		Err(_) => dialogs::error(&w.win, "The document could not be opened.").await,
 	}
 }
@@ -965,7 +977,14 @@ async fn choose_handheld_folder(w: &Window, path: &Path) -> Option<(Place, Strin
 async fn send_renamed(w: Window, from: PathBuf, to: Place) {
 	let dialog = ProgressDialog::new(&w.win, "Copying 1 of 1", true);
 	dialog.set_text(&format!("Copying {}", to.name()), "");
-	let present = exists(&w, &to).await;
+	let present = match exists(&w, &to).await {
+		Ok(p) => p,
+		Err(msg) => {
+			dialog.close();
+			dialogs::error(&w.win, &msg).await;
+			return;
+		}
+	};
 	if present {
 		let q = transfer::replace_question(&to.name());
 		if !dialogs::yes_no(&dialog.window, &q).await {
