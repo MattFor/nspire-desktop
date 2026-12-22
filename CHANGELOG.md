@@ -66,6 +66,7 @@
 
 ### Fixed
 
+- The app no longer stops for good when you type on a Notes, Question or Program Editor page and click a tool at once.
 - A file copied onto itself through a linked folder keeps its contents.
 - A copy or save that fails leaves the file that was there as it was.
 - A document with large photos or very full spreadsheets opens again after saving. Such documents from 1.0.1 open too.
