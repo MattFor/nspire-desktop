@@ -1606,13 +1606,32 @@ impl GiacCas {
 			} => !free_names(rhs).is_empty(),
 			_ => false,
 		};
-		// propFrac shows each variable's proper fractions first: 2/(x-1)+x+1, 1/(x+1)+x+1/(y+1)+y.
+		let over_sum = |t: &MathNode| {
+			let MathNode::Binary {
+				op: BinaryOp::Div, rhs, ..
+			} = t
+			else {
+				return false;
+			};
+			let mut sum = false;
+			visit(rhs, &mut |c| {
+				sum |= matches!(
+					c,
+					MathNode::Binary {
+						op: BinaryOp::Add | BinaryOp::Sub,
+						..
+					}
+				);
+			});
+			sum
+		};
+		// propFrac shows each variable's fractions over a sum first: 2/(x-1)+x+1, 1/(x+1)+x+1/(y+1)+y, x+1/x.
 		if top.as_deref() == Some("propfrac") {
 			let mut terms = Vec::new();
 			signed_terms(&result, false, &mut terms);
 			terms.sort_by_key(|(_, t)| {
 				let variable = free_names(t).into_iter().min();
-				(variable.is_none(), variable, !fraction(t))
+				(variable.is_none(), variable, !over_sum(t))
 			});
 			result = join_terms(terms).unwrap_or(result);
 		}
@@ -1656,25 +1675,6 @@ impl GiacCas {
 					order.retain(|o| *o != v);
 					order.insert(0, v);
 				}
-				let over_sum = |t: &MathNode| {
-					let MathNode::Binary {
-						op: BinaryOp::Div, rhs, ..
-					} = t
-					else {
-						return false;
-					};
-					let mut sum = false;
-					visit(rhs, &mut |c| {
-						sum |= matches!(
-							c,
-							MathNode::Binary {
-								op: BinaryOp::Add | BinaryOp::Sub,
-								..
-							}
-						);
-					});
-					sum
-				};
 				terms.sort_by_key(|(_, t)| {
 					let names = free_names(t);
 					let group = order.iter().position(|v| names.contains(v)).unwrap_or(order.len());

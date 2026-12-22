@@ -1990,7 +1990,7 @@ fn approx_keeps_its_digits() {
 			("solve(x^2+100000000.*x+1=0,x)", "x=-1.E8 or x=-1.E-8"),
 			("zeros(x^2+100000000.*x+1,x)", "{-1.E8,-1.E-8}"),
 			("expand((x+1)*(x+1.E-20))", "x^2+x+1.E-20"),
-			("propFrac((x^2+1.E-20)/x)", "1.E-20/x+x"),
+			("propFrac((x^2+1.E-20)/x)", "x+1.E-20/x"),
 			("comDenom(1/x+1.E-20/x^2)", "(x+1.E-20)/x^2"),
 			("comDenom(1.5/(x+1)+2/x)", "(3.5*x+2.)/(x^2+x)"),
 			("comDenom(1/(x+0.5)+1)", "(x+1.5)/(x+0.5)"),
@@ -2004,6 +2004,50 @@ fn approx_keeps_its_digits() {
 	);
 }
 
+/// TI's answers for commands on lists, matrices and relations.
+#[test]
+fn expression_commands_answer_each_element() {
+	let rows = [
+		("expand({(x+1)^2,(x+2)^2})", "{x^2+2*x+1,x^2+4*x+4}"),
+		("expand({(x+1)^2,(x+2)^2},x)", "{x^2+2*x+1,x^2+4*x+4}"),
+		("expand([[(x+1)^2,1][2,(x+2)^2]])", "[[x^2+2*x+1,1][2,x^2+4*x+4]]"),
+		("expand(sin({x+y,2*x}))", "{sin(x+y),sin(2*x)}"),
+		("expand({x*(x+1),\"a\"})", "{x^2+x,\"a\"}"),
+		("expand({})", "{}"),
+		("factor(expand({(x+1)^2,(x+2)^2}))", "{(x+1)^2,(x+2)^2}"),
+		("factor(x^2-1<0)", "(x-1)*(x+1)<0"),
+		("cFactor([[x^2+1,x^2+4]])", "[[(x-@i)*(x+@i),(x-2*@i)*(x+2*@i)]]"),
+		("comDenom({1/x+1,1/x+2})", "{(x+1)/x,(2*x+1)/x}"),
+		("comDenom(1/x+1=2)", "(x+1)/x=2"),
+		("comDenom([[1/x+1,1/x][1,2]])", "[[(x+1)/x,1/x][1,2]]"),
+		("propFrac({(x+1)/x,(x+2)/x})", "{1/x+1,2/x+1}"),
+		("propFrac({7/3,8/3})", "{2+1/3,2+2/3}"),
+		("propFrac((x+1)/x=2)", "1/x+1=2"),
+		("propFrac((x^3+x+1)/x^2)", "x+1/x+1/x^2"),
+		("tExpand([[sin(2*x),cos(2*x)]])", "[[2*sin(x)*cos(x),2*(cos(x))^2-1]]"),
+		("tCollect({sin(x)^2,cos(x)^2})", "{-(cos(2*x)-1)/2,(cos(2*x)+1)/2}"),
+		("taylor({sin(x),cos(x)},x,3)", "{x-x^3/6,1-x^2/2}"),
+		("dominantTerm({sin(x),cos(x)},x)", "{x,1}"),
+		("nDerivative({x^2,x^3},x=1)", "{2,3}"),
+		("∫([[x,x^2]],x,0,1)", "[[1/2,1/3]]"),
+		("polyGcd({x^2-1},x-1)", "Error: Argument cannot be a list or matrix"),
+		(
+			"polyDegree({x^2-1,x^3-x},x)",
+			"Error: Argument cannot be a list or matrix",
+		),
+		("fMin({x^2,x^2+x},x)", "Error: Argument must be an expression"),
+	];
+	session(&DisplaySettings::default(), &rows);
+	if !giac() {
+		return;
+	}
+	let (mut cas, s) = (engine(), DisplaySettings::default());
+	show(&mut cas, &s, "l:={(x+1)^2,x^2+x}");
+	session_step(&mut cas, &s, "expand(l)", "{x^2+2*x+1,x^2+x}");
+	session_step(&mut cas, &s, "∫(l,x,0,1)", "{7/3,5/6}");
+	session_step(&mut cas, &s, "expand(seq((x+k)^2,k,1,2))", "{x^2+2*x+1,x^2+4*x+4}");
+}
+
 /// A fraction of numbers with over 300 digits is divided before it becomes a decimal.
 #[test]
 fn long_fractions_have_a_decimal_value() {
@@ -2014,7 +2058,7 @@ fn long_fractions_have_a_decimal_value() {
 	show(&mut cas, &s, "h:=∑(1/k,k,1,1000)");
 	for (input, want) in [
 		("∑(1/k,k,1,1000)*1.", "7.48547"),
-		("approx(ln(10^(-400)))", "-921.034"),
+		("ln(10^(-400))*1.", "-921.034"),
 		("∫(h*x,x,0,1)*1.", "3.74274"),
 		("∫(h*x,x,0,1.)", "3.74274"),
 		("d(h*x^2,x)|x=1.", "14.9709"),

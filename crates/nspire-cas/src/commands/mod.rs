@@ -14,6 +14,7 @@
 
 pub mod convert;
 pub mod distributions;
+mod elements;
 pub mod finance;
 pub mod lists;
 pub mod plain;
@@ -188,6 +189,9 @@ pub(crate) fn call(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathNode>
 		// A vector written with ∠ components is evaluated in rectangular form.
 		MathNode::Matrix(_) if convert::has_angle_element(n) => convert::rect(host, n).map(Some),
 		MathNode::Call { name, args } => {
+			if let Some(answer) = elements::each(host, name, args)? {
+				return Ok(Some(answer));
+			}
 			let lower = canonical(&name.to_lowercase());
 			// exact(x, tolerance) is approxRational.
 			if lower == "exact" && args.len() == 2 {
