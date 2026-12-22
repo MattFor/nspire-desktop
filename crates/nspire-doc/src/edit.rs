@@ -907,6 +907,13 @@ impl Document {
 				let path = self.pane_path(pane)?;
 				let ns = self.widget_ns(pane, &AppKind::DataStats)?;
 				self.mutate_problem(pane.problem, |root| {
+					if let DataStatsEdit::Colour {
+						of: apps::Coloured::List(list, category),
+						name,
+					} = &edit
+					{
+						return apps::colour_datastats_list(root, &ns, (list, category.as_deref()), name);
+					}
 					let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 					apps::apply_datastats(w, &ns, edit)?;
 					apps::share_datastats_sources(root, &ns);

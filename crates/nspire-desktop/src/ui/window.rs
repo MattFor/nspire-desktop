@@ -1541,6 +1541,8 @@ impl Window {
 				v.set_colour(name, false);
 			} else if let Some(v) = tab.page_graphs() {
 				v.set_line_colour(name);
+			} else if let Some(v) = tab.datastats_view() {
+				v.set_colour(name, false);
 			}
 		});
 		self.win.add_action(&item);
@@ -3227,6 +3229,7 @@ impl Window {
 		let doc = tab.is_some();
 		let editable = tab.as_ref().is_some_and(|t| !t.is_read_only());
 		let figure = tab.as_ref().filter(|_| editable).and_then(DocTab::picked_figure);
+		let plot = tab.as_ref().filter(|_| editable).and_then(DocTab::datastats_view);
 		// The Scratchpad keeps its two pages.
 		let paged = editable && !tab.as_ref().is_some_and(|t| self.is_scratchpad(t));
 		let (undo, redo) = tab.as_ref().map_or((false, false), DocTab::can_undo_redo);
@@ -3401,7 +3404,8 @@ impl Window {
 					.filter(|_| editable)
 					.and_then(DocTab::page_graphs)
 					.is_some_and(|v| v.takes_line_colour())
-					|| figure.as_ref().is_some_and(|v| v.takes_colour(false)),
+					|| figure.as_ref().is_some_and(|v| v.takes_colour(false))
+					|| plot.as_ref().is_some_and(|v| v.takes_colour(false)),
 			),
 			("graphs-select-grid", graphs.is_some_and(|(grid, _)| grid != 0)),
 			("graphs-grid-none", graphs.is_some_and(|(grid, _)| grid != 0)),
@@ -3502,9 +3506,8 @@ impl Window {
 		let template = tab.as_ref().and_then(|t| t.notes_view()).map(|v| v.template());
 		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes), template);
 		let lists = super::lists::enabled(tab.as_ref().filter(|_| editable).and_then(DocTab::lists_view));
-		let fill = figure
-			.filter(|v| v.takes_colour(true))
-			.map(|_| ("notes-fill-color", true));
+		let fill = (figure.is_some_and(|v| v.takes_colour(true)) || plot.is_some_and(|v| v.takes_colour(true)))
+			.then_some(("notes-fill-color", true));
 		let actions = self.actions.borrow();
 		for (name, on) in enable.into_iter().chain(layouts).chain(notes).chain(lists).chain(fill) {
 			if let Some(a) = actions.get(name) {

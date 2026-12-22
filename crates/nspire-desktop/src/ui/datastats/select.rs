@@ -38,6 +38,7 @@ impl DataStatsView {
 		} else {
 			self.selected_cases()
 		};
+		self.point_at(hit.first().copied());
 		cases.extend(hit);
 		self.set_cases(cases);
 	}

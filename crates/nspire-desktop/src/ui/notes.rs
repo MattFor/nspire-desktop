@@ -1068,11 +1068,12 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		let w = w.clone();
 		a.connect_activate(move |_, p| {
 			let name = p.and_then(glib::Variant::get::<String>);
-			let figure = w
-				.upgrade()
-				.filter(|_| fill)
-				.and_then(|w| w.current_tab()?.picked_figure());
+			let tab = w.upgrade().filter(|_| fill).and_then(|w| w.current_tab());
+			let figure = tab.as_ref().and_then(|t| t.picked_figure());
+			let plot = tab.and_then(|t| t.datastats_view());
 			if let (Some(v), Some(name)) = (figure, &name) {
+				v.set_colour(name, true);
+			} else if let (Some(v), Some(name)) = (plot, &name) {
 				v.set_colour(name, true);
 			} else if let Some(value) = name.and_then(|c| color_value(&c, fill)) {
 				restyle_current(&w, move |f| {

@@ -2,15 +2,19 @@
 //! ranges of a page, read from `dg:DG_WIDGET`, and the edit that plots variables the way TI 6.3 writes the page.
 //! Elements the edit does not know keep their XML.
 
+mod colour;
 mod shade;
 mod texts;
 
+pub(crate) use colour::set_list as colour_list;
+pub use colour::{Coloured, ListColours};
 pub use shade::ShadeTarget;
 pub use texts::{UserText, new_text_id};
 
 use nspire_math::format::{DisplayDigits, DisplaySettings};
 
 use super::check_text;
+use super::graphs::object_colour;
 use super::readonly::all_named;
 use crate::xml::{self, Element, Node, Ns};
 use crate::{Error, invalid, structure};
@@ -127,6 +131,10 @@ pub struct Plot {
 	pub all_labels: bool,
 	/// Analyze ▸ Residuals ▸ Show Residual Plot: whose residuals the plot under a scatter plot shows.
 	pub residual: Option<ResidualTarget>,
+	/// The stored colours of the lines and regions.
+	pub colours: Vec<(Coloured, u32)>,
+	/// The stored colours of the lists that the page's data source names.
+	pub list_colours: Vec<ListColours>,
 }
 
 /// Plot Properties ▸ Histogram Properties ▸ Histogram Scale: what the vertical axis counts (its `ScaleMode`).
@@ -690,6 +698,16 @@ pub enum DataStatsEdit {
 	NormalPdf(Option<NormalPdf>),
 	/// Analyze ▸ Shade Under Function between two edges, or Remove Shaded Region.
 	Shade(ShadeTarget, Option<[f64; 2]>),
+	/// Color ▸ Line Color or Fill Color: the palette's colour `name` for a line, a region or a list. A list has it on all
+	/// pages of the problem.
+	Colour {
+		/// What is coloured.
+		of: Coloured,
+		/// The palette's name (`Navy` … `Black`).
+		name: String,
+	},
+	/// Set Caption on the case plot: the list whose values label the cases.
+	Caption(String),
 	/// Actions ▸ Insert Text, Hide Text and Show Text (`Some`), or Remove: the text with this number.
 	Text(u32, Option<UserText>),
 	/// Actions ▸ Sort: the order, and the categories in it as places in alphabetical order.
@@ -1331,6 +1349,11 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> DataStats {
 				residual: residual_of(p, ns),
 				texts: texts::read(p, ns),
 				shades: shade::read(p, ns),
+				colours: colour::read(p, ns),
+				list_colours: root
+					.and_then(|r| ns.child(r, "DG_DATASRC"))
+					.map(|s| colour::lists(s, ns))
+					.unwrap_or_default(),
 			});
 		}
 		for a in ns.children(g, "DG_AXIS") {
@@ -1739,9 +1762,14 @@ fn change(graph: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(), Error
 				&& text_ok(&[&p.expression, &p.shown])
 				&& !p.expression.trim().is_empty() =>
 		{
-			let e = plotted_element(ns, &p);
+			let mut e = plotted_element(ns, &p);
 			match plot.children.iter().position(|c| is_plotted(c, &p.name)) {
-				Some(i) => plot.children[i] = Node::Element(e),
+				Some(i) => {
+					if let Some(old) = plot.children[i].as_element() {
+						colour::keep(&mut e, old, ns);
+					}
+					plot.children[i] = Node::Element(e);
+				}
 				None => insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]),
 			}
 		}
@@ -1823,17 +1851,26 @@ fn editor_states(w: &mut Element, ns: &Ns, kind: PlotKind) {
 	}
 }
 
+fn is_page(e: &Element) -> bool {
+	e.local_name() == "wdgt" && e.attr("type").as_deref() == Some("TI.DataGrapher")
+}
+
 /// TI keeps one data source per problem: every Data & Statistics page lists each list that any of them used, in
 /// order of first use. Adds to each page the lists it lacks, after its own. TI also captions every page's plot with
-/// the problem's first string list, plotted or not (runs 1, 3 and 4).
+/// the problem's first string list, plotted or not (runs 1, 3 and 4); a caption that names a list stays.
 pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
+	let mut lists = crate::sym::read(root);
+	lists.retain(|v| v.kind == crate::sym::VarKind::List);
 	// which of two string lists TI takes is not observed; the first by name here.
-	let caption = crate::sym::read(root)
-		.into_iter()
-		.filter(|v| v.kind == crate::sym::VarKind::List && v.value.trim_start().starts_with("{\""))
-		.map(|v| v.name)
+	let caption = lists
+		.iter()
+		.filter(|v| v.value.trim_start().starts_with("{\""))
+		.map(|v| v.name.clone())
 		.min_by_key(|n| n.to_lowercase());
-	let is_page = |e: &Element| e.local_name() == "wdgt" && e.attr("type").as_deref() == Some("TI.DataGrapher");
+	let named = |plot: &Element| {
+		let list = ns.text(plot, "Caption").unwrap_or_default();
+		lists.iter().any(|v| crate::sym::same_name(&v.name, list.trim()))
+	};
 	// Names compare case-insensitively (`sym::same_name`); sets keep a foreign problem of many pages linear.
 	let name = |a: &Element| ns.child(a, "AttrName").map(|n| nspire_math::name_key(&n.text()));
 	let mut all: Vec<(String, Element)> = Vec::new();
@@ -1861,7 +1898,8 @@ pub(crate) fn share_sources(root: &mut Element, ns: &Ns) {
 			if let (Some(c), Some(plot)) = (
 				&caption,
 				child_mut(root, ns, "DG_GRAPH").and_then(|g| child_mut(g, ns, "DG_PLOT")),
-			) {
+			) && !named(plot)
+			{
 				put(plot, ns, "Caption", c, &["MaxWorldY"]);
 			}
 			let Some(src) = child_mut(root, ns, "DG_DATASRC") else {
@@ -1892,6 +1930,15 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: DataStatsEdit) -> Result<(),
 		DataStatsEdit::Scale(scale, top) => return set_scale(w, ns, scale, top),
 		DataStatsEdit::BinList(list, edge) => return set_bin_list(w, ns, &list, edge),
 		DataStatsEdit::NormalPdf(pdf) => return set_normal_pdf(w, ns, pdf.as_ref()),
+		DataStatsEdit::Colour { of, name } => return colour::set(w, ns, &of, &name),
+		DataStatsEdit::Caption(list) => {
+			if !crate::sym::valid_name(&list) {
+				return Err(invalid("a caption is the name of a list"));
+			}
+			let plot = plot_of(w, ns).ok_or_else(|| invalid("this page shows no plot"))?;
+			put(plot, ns, "Caption", &list, &["MaxWorldY"]);
+			return Ok(());
+		}
 		DataStatsEdit::Text(id, text) => return texts::set(w, ns, id, text.as_ref()),
 		DataStatsEdit::Shade(target, edges) => return shade::set(w, ns, &target, edges),
 		DataStatsEdit::Sort(sort, places) => return set_sort(w, ns, sort, &places),
@@ -2103,10 +2150,13 @@ fn set_normal_pdf(w: &mut Element, ns: &Ns, pdf: Option<&NormalPdf>) -> Result<(
 	{
 		return Err(invalid("the normal PDF cannot be computed"));
 	}
-	plot.children
-		.retain(|c| !c.as_element().is_some_and(|e| is_normal_pdf(e, ns)));
+	let is_pdf = |c: &Node| c.as_element().is_some_and(|e| is_normal_pdf(e, ns));
+	let old = plot.children.iter().position(is_pdf).map(|i| plot.children.remove(i));
 	if let Some(p) = pdf {
-		let e = p.element(ns);
+		let mut e = p.element(ns);
+		if let Some(old) = old.as_ref().and_then(Node::as_element) {
+			colour::keep(&mut e, old, ns);
+		}
 		insert(plot, ns, e, &["ShowMoveableLine", "PlotLine", "PlotElement"]);
 	}
 	Ok(())

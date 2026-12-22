@@ -15,6 +15,7 @@ impl DataStatsView {
 				if object.is_some() || v.state.borrow().selected.is_some() {
 					v.select(object);
 				}
+				v.point_at(v.case_at(x, y));
 				v.context_menu(axis, x, y);
 			}
 		});
@@ -91,6 +92,7 @@ impl DataStatsView {
 		};
 		let menu = menu_of(Some(self), items);
 		prune(&menu);
+		self.add_colours(&menu);
 		if menu.n_items() == 0 {
 			return;
 		}

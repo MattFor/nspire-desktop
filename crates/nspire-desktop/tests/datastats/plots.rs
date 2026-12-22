@@ -23,6 +23,8 @@ pub const TESTS: &[(&str, crate::Test)] = &[
 	("editor_datastats_cell_formulas", editor_datastats_cell_formulas),
 	("editor_datastats_settings", editor_datastats_settings),
 	("editor_datastats_context_menu", editor_datastats_context_menu),
+	("editor_datastats_colour", editor_datastats_colour),
+	("editor_datastats_caption", editor_datastats_caption),
 	("editor_datastats_vertical_line", editor_datastats_vertical_line),
 	("editor_datastats_vertical_list", editor_datastats_vertical_list),
 	("editor_datastats_many_labels", editor_datastats_many_labels),
@@ -168,6 +170,18 @@ impl<'c> Page<'c> {
 		self.c.h.xdotool(&["mouseup", button])?;
 		self.c.h.pump(200);
 		Ok(())
+	}
+
+	/// Chooses `label` in the open menu of a right click.
+	fn choose(&self, label: &str) -> Result<(), String> {
+		let item = || {
+			let l = crate::find_label(&self.context()?, label)?;
+			l.ancestor(gtk::glib::Type::from_name("GtkModelButton")?)
+		};
+		self.c.wait(label, || item().is_some())?;
+		check(item().is_some_and(|i| i.activate()), || {
+			format!("{label} does not activate")
+		})
 	}
 
 	fn close(self) -> Result<(), String> {
@@ -817,7 +831,10 @@ pub fn editor_datastats_context_menu(c: &Ctx) -> Result<(), String> {
 		"Show Residual Plot",
 		"Graph Trace",
 	];
-	c.wait("the line's menu", || shown() == line)?;
+	c.wait("the line's menu", || {
+		let items = shown();
+		items.iter().take(line.len()).eq(line.iter()) && items.iter().any(|i| i == "Line Color")
+	})?;
 	c.h.shot("datastats-context-line.png")?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu closes", || p.context().is_none())?;
@@ -842,6 +859,87 @@ pub fn editor_datastats_context_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("the Menu key", || has(&plot, &["Histogram", axis[1]]))?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu closes", || p.context().is_none())?;
+	p.close()
+}
+
+/// Color: a right click on a bar fills its category, Edit ▸ Color a numeric list's points and a selected line.
+pub fn editor_datastats_colour(c: &Ctx) -> Result<(), String> {
+	let lists = [("c1", "{\"a\",\"b\",\"a\",\"c\"}"), ("n1", "{1,2,3,5}")];
+	let p = Page::new(c, &lists, Some("c1"), None)?;
+	p.menu("bar-chart")?;
+	c.wait("three bars", || p.view().is_ok_and(|v| v.rects() == 3))?;
+	let v = p.view()?;
+	let bar = (f64::from(v.area.width()) * 0.25, f64::from(v.area.height()) * 0.6);
+	p.press("3", bar, bar)?;
+	c.wait("the bar's menu", || {
+		p.context()
+			.is_some_and(|m| crate::find_label(&m, "Fill Color").is_some())
+	})?;
+	c.h.shot("datastats-colour-menu.png")?;
+	p.choose("Red")?;
+	let colour = |list: &str, name: &str| {
+		let lists = p.plot().list_colours;
+		let own = lists.into_iter().find(|l| l.0 == list)?;
+		own.1.into_iter().find(|c| c.0 == name).map(|c| c.1)
+	};
+	c.wait("a red bar", || colour("c1", "a") == Some(0xFF_0100))?;
+	c.wait("the menu closes", || p.context().is_none())?;
+	c.h.shot("datastats-colour-bar.png")?;
+	c.w.activate("undo");
+	c.wait("undo", || colour("c1", "a") == Some(0x1E_91FF))?;
+
+	p.view()?.set_variable(true, Some("n1".into()));
+	c.wait("four points", || p.view().is_ok_and(|v| v.dots().len() == 4))?;
+	c.wait("Fill Color", || c.w.action_enabled("notes-fill-color"))?;
+	c.w.activate_with("notes-fill-color", "Green");
+	c.wait("green points", || {
+		p.view().is_ok_and(|v| v.dots().iter().all(|d| d.2 == 0x00_8100))
+	})?;
+	check(!c.w.action_enabled("line-color"), || {
+		"a line colour without a line".into()
+	})?;
+	p.menu("movable-line")?;
+	c.wait("Line Color", || c.w.action_enabled("line-color"))?;
+	c.w.activate_with("line-color", "Magenta");
+	c.wait("a magenta line", || {
+		p.plot().colours.first().is_some_and(|l| l.1 == 0xFE_00FF)
+	})?;
+	c.h.shot("datastats-colour-line.png")?;
+	// A drag of the line keeps its colour.
+	let at = p.view()?.line_point("m1", 0.5).ok_or("line")?;
+	p.drag(at, (at.0 + 40.0, at.1))?;
+	c.wait("the line moves", || {
+		p.plot().movables.first().is_some_and(|l| l.m > 3.05)
+	})?;
+	check(p.plot().colours[0].1 == 0xFE_00FF, || format!("{:?}", p.plot().colours))?;
+	p.close()
+}
+
+/// Set Caption on the case plot: the list whose values label the cases; it stays when a list is plotted.
+pub fn editor_datastats_caption(c: &Ctx) -> Result<(), String> {
+	let lists = [("c1", "{\"a\",\"b\"}"), ("n1", "{1,2}")];
+	let p = Page::new(c, &lists, None, None)?;
+	let caption = |name: &str| {
+		p.view()
+			.is_ok_and(|v| v.caption_text().is_some_and(|t| t.ends_with(name)))
+	};
+	c.wait("the case plot", || caption("c1"))?;
+	let v = p.view()?;
+	let clear = (f64::from(v.area.width()) * 0.5, f64::from(v.area.height()) * 0.03);
+	p.press("3", clear, clear)?;
+	p.choose("Set Caption")?;
+	c.wait("the lists", || {
+		p.view().is_ok_and(|v| v.picking() && v.choices() == ["c1", "n1"])
+	})?;
+	c.h.shot("datastats-caption.png")?;
+	p.view()?.choose("n1");
+	c.wait("the new caption", || caption("n1"))?;
+	p.view()?.set_variable(true, Some("n1".into()));
+	c.wait("a dot plot", || kind_of(&p) == Some(PlotKind::Dot))?;
+	check(p.page()?.caption() == Some("n1"), || format!("{:?}", p.plot().caption))?;
+	c.w.activate("undo");
+	c.w.activate("undo");
+	c.wait("undo", || caption("c1"))?;
 	p.close()
 }
 

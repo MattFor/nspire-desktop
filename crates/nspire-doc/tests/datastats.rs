@@ -371,3 +371,30 @@ fn pages_with_analyses_and_charts_reopen() {
 	.expect("dot plot");
 	assert_eq!(page0(&doc), (0, Vec::new()));
 }
+
+/// A colour of a list holds on every page of the problem; a caption that names a list stays when the page changes.
+#[test]
+fn colours_are_shared_and_captions_stay() {
+	let mut doc = with_lists();
+	plot(&mut doc, dot());
+	let edit = |doc: &mut Document, edit| {
+		doc.apply(Edit::DataStats { pane: PANE, edit })
+			.map(|_| ())
+			.expect("edit");
+	};
+	assert_eq!(page(&doc).caption(), Some("zcat"));
+	edit(&mut doc, DataStatsEdit::Caption("num2".into()));
+	let kind = PlotKind::Box;
+	plot(&mut doc, PlotSpec { kind, ..dot() });
+	assert_eq!(page(&doc).caption(), Some("num2"));
+	doc.undo().expect("undo");
+	doc.undo().expect("undo");
+	assert_eq!(page(&doc).caption(), Some("zcat"));
+	let of = nspire_doc::apps::Coloured::List("num2".into(), None);
+	edit(&mut doc, DataStatsEdit::Colour { of, name: "Red".into() });
+	let colours = page(&doc).plots[0].list_colours.clone();
+	assert!(
+		colours.contains(&("num2".into(), vec![(String::new(), 0xFF_0100)])),
+		"{colours:?}"
+	);
+}

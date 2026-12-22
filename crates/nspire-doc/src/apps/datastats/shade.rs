@@ -32,11 +32,16 @@ fn target_of(e: &Element, ns: &Ns) -> Option<ShadeTarget> {
 /// TI's texts for a region without an end.
 const ENDLESS: [(&str, f64); 2] = [("NEGINF", f64::NEG_INFINITY), ("POSINF", f64::INFINITY)];
 
+/// The curves with a region, and its element.
+pub(super) fn regions<'a>(plot: &'a Element, ns: &'a Ns) -> impl Iterator<Item = (ShadeTarget, &'a Element)> {
+	ns.children(plot, "PlotElement")
+		.filter_map(|e| Some((target_of(e, ns)?, ns.child(e, "ShadedRegion")?)))
+}
+
 /// The regions of a plot with their edges.
 pub(super) fn read(plot: &Element, ns: &Ns) -> Vec<(ShadeTarget, [f64; 2])> {
-	ns.children(plot, "PlotElement")
-		.filter_map(|e| {
-			let region = ns.child(e, "ShadedRegion")?;
+	regions(plot, ns)
+		.filter_map(|(target, region)| {
 			let edge = |local: &str| {
 				let text = ns.text(region, local)?;
 				let endless = ENDLESS.iter().find(|(t, _)| *t == text.trim());
@@ -44,7 +49,7 @@ pub(super) fn read(plot: &Element, ns: &Ns) -> Vec<(ShadeTarget, [f64; 2])> {
 				Some(v).filter(|v: &f64| !v.is_nan())
 			};
 			let (a, b) = (edge("RegionEdge1")?, edge("RegionEdge2")?);
-			Some((target_of(e, ns)?, [a.min(b), a.max(b)]))
+			Some((target, [a.min(b), a.max(b)]))
 		})
 		.collect()
 }
@@ -77,26 +82,43 @@ pub(super) fn region(ns: &Ns, [a, b]: [f64; 2], bounds: Option<&[String; 2]>) ->
 		.child_with(flag)
 }
 
-/// Shades between `edges` (one may be infinite) under `target`, or takes its region away. A curve holds one region.
-pub(super) fn set(w: &mut Element, ns: &Ns, target: &ShadeTarget, edges: Option<[f64; 2]>) -> Result<(), Error> {
-	if edges.is_some_and(|[a, b]| a.is_nan() || b.is_nan() || a >= b) {
-		return Err(invalid("a shaded region needs two different edges"));
-	}
-	let plot = plot_of(w, ns).ok_or_else(|| structure("Data & Statistics page without a plot"))?;
+/// The element of the curve `target`.
+fn curve_mut<'a>(plot: &'a mut Element, ns: &Ns, target: &ShadeTarget) -> Option<&'a mut Element> {
 	let same = |e: &Element| match (target_of(e, ns), target) {
 		(Some(ShadeTarget::Function(a)), ShadeTarget::Function(b)) => crate::sym::same_name(&a, b),
 		(Some(t), _) => t == *target,
 		(None, _) => false,
 	};
-	let e = plot
-		.children
+	plot.children
 		.iter_mut()
 		.filter_map(Node::as_element_mut)
 		.find(|e| ns.is(e, "PlotElement") && same(e))
-		.ok_or_else(|| invalid("this page has no such curve"))?;
+}
+
+/// The region under `target`.
+pub(super) fn region_of<'a>(plot: &'a mut Element, ns: &Ns, target: &ShadeTarget) -> Option<&'a mut Element> {
+	child_mut(curve_mut(plot, ns, target)?, ns, "ShadedRegion")
+}
+
+/// Shades between `edges` (one may be infinite) under `target`, or takes its region away. A curve holds one region; its
+/// colours stay.
+pub(super) fn set(w: &mut Element, ns: &Ns, target: &ShadeTarget, edges: Option<[f64; 2]>) -> Result<(), Error> {
+	if edges.is_some_and(|[a, b]| a.is_nan() || b.is_nan() || a >= b) {
+		return Err(invalid("a shaded region needs two different edges"));
+	}
+	let plot = plot_of(w, ns).ok_or_else(|| structure("Data & Statistics page without a plot"))?;
+	let e = curve_mut(plot, ns, target).ok_or_else(|| invalid("this page has no such curve"))?;
+	let kept = |r: &Element| ["ShadedColor", "RegionLineColor"].map(|local| (local, ns.text(r, local)));
+	let colours = ns.child(e, "ShadedRegion").map(kept);
 	remove(e, ns, "ShadedRegion");
 	if let Some(edges) = edges {
-		e.children.push(Node::Element(region(ns, edges, None)));
+		let mut region = region(ns, edges, None);
+		for (local, colour) in colours.into_iter().flatten() {
+			if let Some(c) = colour {
+				put(&mut region, ns, local, &c, &[]);
+			}
+		}
+		e.children.push(Node::Element(region));
 	}
 	Ok(())
 }

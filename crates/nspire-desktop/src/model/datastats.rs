@@ -8,15 +8,16 @@ use nspire_cas::commands::distributions::inv_phi;
 use nspire_cas::commands::stats;
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, PlotKind, PlotSpec, Plotted,
-	Regression, ResidualTarget, ShadeTarget, Sort, StatCurve, squares_text,
+	AxisVar, CATEGORY_COLOURS, Coloured, DataStats, DataStatsEdit, HistogramScale, Movable, PlotKind, PlotSpec,
+	Plotted, Regression, ResidualTarget, ShadeTarget, Sort, StatCurve, squares_text,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value, decimal_value};
 use nspire_math::format::{AngleMode, DisplaySettings};
 pub use shade::{Shading, curve_at, inside, shade, shade_target};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 pub use trace::{Mark, Stop, cases_at, lit, stops};
 
 /// One case of a list.
@@ -31,12 +32,14 @@ pub enum Item {
 }
 
 /// A list the page can plot.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Column {
 	/// The variable's name as stored.
 	pub name: String,
 	/// Its cases in order.
 	pub items: Vec<Item>,
+	/// The colours the page stores for its categories, and without a name for its numbers.
+	pub colours: HashMap<String, u32>,
 }
 
 impl Column {
@@ -70,6 +73,18 @@ impl Column {
 			.collect::<std::collections::BTreeSet<_>>()
 			.into_iter()
 			.collect()
+	}
+
+	/// The colour of its numbers.
+	fn colour(&self) -> u32 {
+		self.colours.get("").copied().unwrap_or(CATEGORY_COLOURS[0])
+	}
+
+	/// The colours of its categories `names`, in alphabetical order.
+	fn category_colours(&self, names: &[String]) -> Vec<u32> {
+		let tis = CATEGORY_COLOURS.iter().cycle();
+		let own = names.iter().map(|n| self.colours.get(n));
+		own.zip(tis).map(|(own, ti)| *own.unwrap_or(ti)).collect()
 	}
 
 	/// The categories and the cases in each, or the sums of the list `amounts` over them.
@@ -169,6 +184,7 @@ pub fn columns_in(vars: &[Variable], angle: AngleMode) -> Vec<Column> {
 			Some(Column {
 				name: v.name.clone(),
 				items: items(&v.value, angle)?,
+				..Column::default()
 			})
 		})
 		.collect();
@@ -182,8 +198,13 @@ pub fn columns(vars: &[Variable]) -> Vec<Column> {
 	columns_in(vars, AngleMode::Radian)
 }
 
-/// The lists as `page` reads them: the numbers of one it takes as categories are names.
+/// The lists as `page` reads them: in its colours, and the numbers of one it takes as categories are names.
 pub fn as_read(mut columns: Vec<Column>, page: &DataStats) -> Vec<Column> {
+	for (name, colours) in page.plots.first().iter().flat_map(|p| &p.list_colours) {
+		if let Some(c) = columns.iter_mut().find(|c| nspire_doc::sym::same_name(&c.name, name)) {
+			c.colours = colours.iter().cloned().collect();
+		}
+	}
 	for (name, _) in [&page.x, &page.y].into_iter().zip(page.nominal).filter(|a| a.1) {
 		let same = |c: &&mut Column| name.as_deref().is_some_and(|n| nspire_doc::sym::same_name(&c.name, n));
 		if let Some(c) = columns.iter_mut().find(same) {
@@ -248,6 +269,22 @@ pub fn split(columns: &[Column], page: &DataStats, by: Option<&str>) -> Option<(
 		categories: by.categories(),
 	});
 	Some((var, 1.1 * highest.filter(|&n| n > 0.0)?))
+}
+
+/// What Fill Color colours on the page: the list of its points and bars or, where each category has a colour of its
+/// own, that of case `row`. The case plot has no colours.
+// TI's list for the points of a scatter plot is not observed; the one on x here.
+pub fn painted(columns: &[Column], page: &DataStats, row: Option<usize>) -> Option<Coloured> {
+	let list = |name: &Option<String>| find(columns, name.as_deref());
+	let (x, y) = (list(&page.x), list(&page.y));
+	let names = list(&page.split).or([x, y].into_iter().flatten().find(|c| !c.is_numeric()));
+	match names {
+		Some(c) => {
+			let category = c.text(row?).filter(|t| !t.is_empty())?;
+			Some(Coloured::List(c.name.clone(), Some(category)))
+		}
+		None => Some(Coloured::List(x.or(y)?.name.clone(), None)),
+	}
 }
 
 fn find<'c>(columns: &'c [Column], name: Option<&str>) -> Option<&'c Column> {
@@ -420,7 +457,14 @@ pub fn plotted(name: &str, expression: &str, shown: &str, function: bool) -> Plo
 
 /// Draws the plotted values and functions over a plot of a numeric list, `width` x `height`: a value as a vertical
 /// line, a function as its graph; the selected one thick with its label where TI first placed it (run 6).
-pub fn overlay(s: &mut Scene, items: &[Overlay], selected: Option<&Selected>, width: f64, height: f64) {
+pub fn overlay(
+	s: &mut Scene,
+	items: &[Overlay],
+	page: Option<&DataStats>,
+	selected: Option<&Selected>,
+	width: f64,
+	height: f64,
+) {
 	let Some([lo, hi, vlo, vhi, left, right, bottom]) = s.frame else {
 		return;
 	};
@@ -456,11 +500,9 @@ pub fn overlay(s: &mut Scene, items: &[Overlay], selected: Option<&Selected>, wi
 				(width * 185.0 / PAGE.0, 80.0 * unit),
 			),
 		};
+		s.line(chosen, page, &Coloured::Plotted(o.name.clone()), pieces);
 		if chosen {
-			s.fits.extend(pieces);
 			s.anchored.push((shown(&o.label), at.0, at.1, 0.0, 0.0));
-		} else {
-			s.lines.extend(pieces);
 		}
 	}
 }
@@ -772,21 +814,21 @@ pub fn movable_line([x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> [f64; 2] {
 
 /// The movable lines of a plot of one list, over the drawing: the selected one thick with its value beside it.
 // TI's side for the value of a line near the right edge is not observed; the left side here.
-pub fn vertical_lines(s: &mut Scene, lines: &[Movable], selected: Option<&Selected>, width: f64, unit: f64) {
+pub fn vertical_lines(s: &mut Scene, page: &DataStats, selected: Option<&Selected>, width: f64, unit: f64) {
+	let lines = page.plots.first().map_or(&[][..], |p| &p.movables);
 	for l in lines.iter().filter(|l| l.vertical) {
 		let Some([x0, y0, x1, y1]) = segment(s, l) else {
 			continue;
 		};
-		if matches!(selected, Some(Selected::Line(n)) if nspire_doc::sym::same_name(n, &l.name)) {
-			s.fits.push((x0, y0, x1, y1));
+		let chosen = matches!(selected, Some(Selected::Line(n)) if nspire_doc::sym::same_name(n, &l.name));
+		s.line(chosen, Some(page), &Coloured::Line(l.name.clone()), [(x0, y0, x1, y1)]);
+		if chosen {
 			let (x, side) = if x0 < width - 60.0 * unit {
 				(x0 + 12.0 * unit, 0.0)
 			} else {
 				(x0 - 12.0 * unit, 1.0)
 			};
 			s.anchored.push((shown(&l.label()), x, 95.5 * unit, side, 0.5));
-		} else {
-			s.lines.push((x0, y0, x1, y1));
 		}
 	}
 }
@@ -1116,6 +1158,8 @@ pub struct Scene {
 	pub lines: Vec<(f64, f64, f64, f64)>,
 	/// Fitted lines, drawn thick.
 	pub fits: Vec<(f64, f64, f64, f64)>,
+	/// The stored colours of lines: whether they are among the thick ones, which, and the colour.
+	pub tints: Vec<(bool, Range<usize>, u32)>,
 	/// Residual squares, drawn as outlines: `(x, y, width, height)`.
 	pub squares: Vec<(f64, f64, f64, f64)>,
 	/// Boxes and bars: `(x, y, width, height)` and the fill colour.
@@ -1181,6 +1225,25 @@ pub struct Scene {
 	/// The window `[xmin, xmax, ymin, ymax]` of a plot of a numeric list and where it lies: left, right and bottom
 	/// in pixels (top 0). A plot without a vertical scale has 0 to 1.
 	pub frame: Option<[f64; 7]>,
+}
+
+impl Scene {
+	/// Adds the pieces of the line `of` in the colour that `page` has for it, thick when it is selected.
+	fn line(
+		&mut self,
+		thick: bool,
+		page: Option<&DataStats>,
+		of: &Coloured,
+		pieces: impl IntoIterator<Item = (f64, f64, f64, f64)>,
+	) {
+		let list = if thick { &mut self.fits } else { &mut self.lines };
+		let from = list.len();
+		list.extend(pieces);
+		let range = from..list.len();
+		if let Some(colour) = page.and_then(|p| p.plots.first()?.colour(of)) {
+			self.tints.push((thick, range, colour));
+		}
+	}
 }
 
 /// A spread of the cases over the plot, the same on every redraw (TI places them at random).
@@ -1538,7 +1601,8 @@ pub fn layout(
 		// The stacks grow to the right from the left edge of their category.
 		let at = |row: usize, v: f64, up: f64| (left + slot * row as f64 + up, bottom - (v - lo) / (hi - lo) * bottom);
 		let cases = split_cases(y, x, &order);
-		rows(&mut s, &cases, &order, slot, boxes, unit, &at);
+		let colours = x.map_or(vec![y.colour()], |x| x.category_colours(&names));
+		rows(&mut s, &cases, (&order, &colours), slot, boxes, unit, &at);
 		return s;
 	}
 	let Some(x) = x else {
@@ -1593,8 +1657,7 @@ pub fn layout(
 					s.lines.push((px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1)));
 				}
 			}
-			s.dots
-				.extend(p.iter().map(|&(a, b)| (px(a), py(b), CATEGORY_COLOURS[0])));
+			s.dots.extend(p.iter().map(|&(a, b)| (px(a), py(b), x.colour())));
 			s.cases.dots = trace::paired(x, y);
 			// Analyze, as runs 3 and 5 showed it: the selected line or fit thick with its label flush right in TI's
 			// text box, the others thin with their labels off the page. With nothing selected (a page just opened)
@@ -1618,11 +1681,7 @@ pub fn layout(
 				(x1 > x0 && y1 > y0 && side.is_finite()).then_some((x0, y0, x1 - x0, y1 - y0))
 			};
 			for l in &sloped {
-				if is_line(&l.name) {
-					s.fits.extend(ends(l.m, l.b));
-				} else {
-					s.lines.extend(ends(l.m, l.b));
-				}
+				s.line(is_line(&l.name), page, &Coloured::Line(l.name.clone()), ends(l.m, l.b));
 				if l.squares.is_some() {
 					let room = MAX_SQUARES.saturating_sub(s.squares.len());
 					s.squares.extend(
@@ -1648,11 +1707,7 @@ pub fn layout(
 				let pieces = segments
 					.iter()
 					.flat_map(|seg| seg.windows(2).map(|w| (px(w[0].0), py(w[0].1), px(w[1].0), py(w[1].1))));
-				if is_fit(f.fit) {
-					s.fits.extend(pieces);
-				} else {
-					s.lines.extend(pieces);
-				}
+				s.line(is_fit(f.fit), page, &Coloured::Fit(f.fit), pieces);
 				if squared(f.fit) {
 					let h = ((hi - lo) * 1e-6).max(1e-12);
 					let room = MAX_SQUARES.saturating_sub(s.squares.len());
@@ -1728,13 +1783,12 @@ pub fn layout(
 					.map(|v| (px(v), py(at(v))))
 					.collect();
 				let pieces = points.windows(2).map(|w| (w[0].0, w[0].1, w[1].0, w[1].1));
-				if selected == Some(&Selected::NormalPdf) {
-					s.fits.extend(pieces);
+				let chosen = selected == Some(&Selected::NormalPdf);
+				s.line(chosen, Some(page), &Coloured::NormalPdf, pieces);
+				if chosen {
 					// TI's text box: 125 to 146, up to the page's right edge.
 					let right = width - 2.0 * unit;
 					s.anchored.push((shown(&pdf.label()), right, 135.5 * unit, 1.0, 0.5));
-				} else {
-					s.lines.extend(pieces);
 				}
 			}
 			return s;
@@ -1746,8 +1800,7 @@ pub fn layout(
 			let sorted = split_cases(x, None, &[]);
 			let n = sorted.len() as f64;
 			for (i, &(_, v, row)) in sorted.iter().enumerate() {
-				s.dots
-					.push((px(v), py(inv_phi((i as f64 + 0.5) / n)), CATEGORY_COLOURS[0]));
+				s.dots.push((px(v), py(inv_phi((i as f64 + 0.5) / n)), x.colour()));
 				s.cases.dots.push(row);
 			}
 			let zero = py(0.0).round() + 0.5;
@@ -1773,23 +1826,27 @@ pub fn layout(
 	}
 	let cases = split_cases(x, split, &order);
 	let at = |row: usize, v: f64, up: f64| (px(v), row_h * (row as f64 + 1.0) - up);
-	rows(&mut s, &cases, &order, row_h, boxes, unit, &at);
+	let colours = split.map_or(vec![x.colour()], |c| c.category_colours(&names));
+	rows(&mut s, &cases, (&order, &colours), row_h, boxes, unit, &at);
 	s
 }
 
 /// Draws `cases` (place and value, sorted) as box plots (`boxes`: with extended whiskers) or stacked dots. A place is
 /// `size` pixels across; `at` gives the point for a place, a value and a height above the place's base. `order` holds
-/// the category of each place, which colours it.
+/// the category of each place, and `colours` those of the categories.
 fn rows(
 	s: &mut Scene,
 	cases: &[(usize, f64, usize)],
-	order: &[usize],
+	(order, colours): (&[usize], &[u32]),
 	size: f64,
 	boxes: Option<bool>,
 	unit: f64,
 	at: &dyn Fn(usize, f64, f64) -> (f64, f64),
 ) {
-	let colour = |row: usize| CATEGORY_COLOURS[order.get(row).copied().unwrap_or(0) % CATEGORY_COLOURS.len()];
+	let colour = |row: usize| {
+		let own = order.get(row).and_then(|&c| colours.get(c));
+		own.copied().unwrap_or(CATEGORY_COLOURS[0])
+	};
 	if let Some(extended) = boxes {
 		// A modified box plot: whiskers to the last values within 1.5 IQR of the box, the rest as dots; extended ones
 		// reach every value.
@@ -2189,6 +2246,7 @@ fn split_chart(
 	[left, bottom, width, unit]: [f64; 4],
 ) -> Scene {
 	let (names, parts, cells) = (x.categories(), by.categories(), cells(x, by));
+	let colours = by.category_colours(&parts);
 	let bars = spec.kind == PlotKind::BarChart;
 	let highest = cells.values().map(Vec::len).max().unwrap_or(1).max(1) as f64;
 	let slot = (width - left) / order.len().max(1) as f64;
@@ -2234,7 +2292,7 @@ fn split_chart(
 		};
 		for (p, rows) in shown {
 			let n = rows.len();
-			let colour = CATEGORY_COLOURS[p % CATEGORY_COLOURS.len()];
+			let colour = colours[p];
 			let at = from + margin + part * p as f64;
 			if bars {
 				let top = bottom - n as f64 / (hi - lo) * bottom;
@@ -2270,8 +2328,8 @@ fn split_chart(
 		radius: RADIUS * unit,
 		symbols: (0..rows)
 			.map(|p| {
-				let colour = CATEGORY_COLOURS[p % CATEGORY_COLOURS.len()];
-				(left + 10.0 * unit, line(p + 1), colour, if bars { 1 } else { p })
+				let shape = if bars { 1 } else { p };
+				(left + 10.0 * unit, line(p + 1), colours[p], shape)
 			})
 			.collect(),
 	});
@@ -2363,7 +2421,7 @@ fn histogram_bars(
 	let total = histogram::total(&bars);
 	for b in bars.iter().filter(|b| b.cases != 0.0) {
 		let [x, y, w, h] = place(b, histogram::height(page.scale(), b, total));
-		s.rects.push((x, y, w, h, CATEGORY_COLOURS[0]));
+		s.rects.push((x, y, w, h, list.colour()));
 		let inside = |it: &Item| matches!(it, Item::Num(v) if (b.lo..b.hi).contains(v));
 		let rows = list.items.iter().enumerate().filter(|c| inside(c.1));
 		s.cases.bars.push(rows.map(|c| c.0).collect());
@@ -2394,10 +2452,11 @@ fn chart(
 		}
 	}
 	let rows: Vec<Vec<usize>> = order.iter().map(|&i| std::mem::take(&mut rows[i])).collect();
+	let colours = x.category_colours(&names);
 	let names: Vec<&String> = order.iter().map(|&i| &names[i]).collect();
 	let counts: Vec<f64> = order.iter().map(|&i| counts[i]).collect();
 	// A category keeps its colour wherever it is sorted to.
-	let colour = |slot: usize| CATEGORY_COLOURS[order[slot] % CATEGORY_COLOURS.len()];
+	let colour = |slot: usize| colours[order[slot]];
 	if spec.kind == PlotKind::PieChart {
 		let (cx, cy) = ((left + width) / 2.0, bottom / 2.0);
 		// TI's radius: 0.35 of the plot's shorter side, in whole handheld pixels (phoenix.dll).
@@ -2535,6 +2594,7 @@ mod tests {
 		let col = |name: &str, v: &[f64]| Column {
 			name: name.into(),
 			items: v.iter().map(|&n| Item::Num(n)).collect(),
+			..Column::default()
 		};
 		let (xs, ys) = (col("xs", &[1.0, 5.0, 5.2]), col("ys", &[1.0, 5.0, 9.0]));
 		let s = Scene {
@@ -2647,10 +2707,12 @@ mod tests {
 			Column {
 				name: "big".into(),
 				items: (0..n).map(|i| Item::Num(f64::from(i % 977))).collect(),
+				..Column::default()
 			},
 			Column {
 				name: "cat".into(),
 				items: (0..n).map(|i| Item::Cat(format!("c{}", i % 2500))).collect(),
+				..Column::default()
 			},
 		];
 		let page = |x: Option<&str>, y: Option<&str>, plot_type: u32| DataStats {
@@ -2718,6 +2780,59 @@ mod tests {
 		assert_eq!(clip(0.0, 20.0, [0.0, 1.0], [0.0, 1.0]), None);
 		assert_eq!(clip(0.0, 0.5, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.5, 1.0, 0.5]));
 		assert_eq!(clip(2.0, 0.0, [0.0, 1.0], [0.0, 1.0]), Some([0.0, 0.0, 0.5, 1.0]));
+	}
+
+	/// Lists, categories and lines are drawn in the colours that the page stores.
+	#[test]
+	fn plots_have_the_stored_colours() {
+		let mut page = DataStats {
+			x: Some("c1".into()),
+			y: None,
+			nominal: [true, false],
+			split: None,
+			attributes: Vec::new(),
+			axes: Vec::new(),
+			plots: vec![nspire_doc::apps::Plot {
+				plot_type: Some(PlotKind::BarChart.galileo()),
+				list_colours: vec![
+					("C1".into(), vec![("b".into(), 0x12_3456)]),
+					("n1".into(), vec![(String::new(), 7)]),
+				],
+				movables: vec![Movable {
+					name: "m1".into(),
+					m: 2.0,
+					vertical: true,
+					..Movable::default()
+				}],
+				colours: vec![(Coloured::Line("m1".into()), 0xFE_0000)],
+				..Default::default()
+			}],
+		};
+		let vars = [
+			Variable::new("c1", VarKind::List, "{\"a\",\"b\",\"a\"}"),
+			Variable::new("n1", VarKind::List, "{1,2,3}"),
+		];
+		let cols = as_read(columns(&vars), &page);
+		let bars = layout(&cols, Some(&page), &[], None, 318.0, 212.0);
+		assert_eq!(
+			bars.rects.iter().map(|r| r.4).collect::<Vec<_>>(),
+			[CATEGORY_COLOURS[0], 0x12_3456]
+		);
+		let of = |c: &str, n: Option<&str>| Some(Coloured::List(c.into(), n.map(str::to_owned)));
+		assert_eq!(painted(&cols, &page, Some(1)), of("c1", Some("b")));
+		assert_eq!(painted(&cols, &page, None), None);
+
+		(page.x, page.nominal) = (Some("n1".into()), [false; 2]);
+		page.plots[0].plot_type = Some(PlotKind::Dot.galileo());
+		let mut dots = layout(&cols, Some(&page), &[], None, 318.0, 212.0);
+		assert!(dots.dots.iter().all(|d| d.2 == 7));
+		assert_eq!(painted(&cols, &page, None), of("n1", None));
+		for (selected, thick) in [(None, false), (Some(Selected::Line("m1".into())), true)] {
+			vertical_lines(&mut dots, &page, selected.as_ref(), 318.0, 1.0);
+			assert_eq!(dots.tints.last(), Some(&(thick, 0..1, 0xFE_0000)));
+		}
+		page.x = None;
+		assert_eq!(painted(&cols, &page, Some(0)), None);
 	}
 
 	/// Run 6: page 1.3 (x3, y3 in 0.6..5.4 by 1.3..9.7). The middle of m2 moves it; its right end turns it about
@@ -3355,6 +3470,7 @@ mod tests {
 		let names = |c: char| Column {
 			name: c.into(),
 			items: (0..2500).map(|i| Item::Cat(format!("{c}{i}"))).collect(),
+			..Column::default()
 		};
 		let lists = [names('a'), names('b')];
 		let mut page = DataStats {
@@ -3543,6 +3659,7 @@ mod tests {
 			let columns = [Column {
 				name: "a".into(),
 				items: read.clone(),
+				..Column::default()
 			}];
 			for plot_type in [None, Some(1), Some(2), Some(3), Some(6)] {
 				let page = DataStats {

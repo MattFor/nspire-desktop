@@ -3003,8 +3003,12 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
   hangs from the zero line. Graph Trace writes the sum and its share of the signed total (`5 (58.8%)`). A histogram and
   a pie chart with a sum below zero show only `Invalid Summary Plot data`. A histogram of sums stays a histogram. On its
   bars the app writes `[2.000, 3.000) b1 = 8`; TI's label is not seen.
-- The app has no Color and no Set Caption in these menus yet, and no summary list on a page without lists. It opens them
-  with the Menu key and Shift+F10 too.
+- The app has no summary list on a page without lists. It opens the menus with the Menu key and Shift+F10 too.
+- **Color** has Fill Color and Line Color with the fifteen colours of the palette, also in Edit ▸ Color. A line, fit,
+  plotted value or function and normal curve have a line colour, a shaded region has both. With nothing selected, Fill
+  Color fills the category that was clicked, or all points and bars of a numeric list. In the app a scatter plot takes
+  the colour of the list on x, and a list has its colour on every page of the problem; TI was not seen doing either.
+- **Set Caption** opens the lists beside the caption. The app keeps the chosen caption when a list is plotted.
 - **Settings...** opens `Data & Statistics Settings`: `Display Digits:` (`Auto`, `Float`, `Float 1`, and more) and
   `Diagnostics`. The document keeps both (`ds_dispdig`, `ds_diagnostics`). The labels of fits, movable lines and
   plotted values follow Display Digits at once; those of Graph Trace, bins and box plots do not. The `r²` or `R²` line

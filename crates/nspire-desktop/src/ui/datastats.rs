@@ -3,13 +3,14 @@
 //! at a fixed random place, labelled with its value in the caption list.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_doc::apps::{
-	self, App, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, ListsEdit, Movable, NewApp, PlotKind,
-	PlotSpec, Regression, ResidualTarget, Sort, StatCurve, stats_settings,
+	self, App, CATEGORY_COLOURS, Coloured, DataStats, DataStatsEdit, HistogramScale, ListsEdit, Movable, NewApp,
+	PlotKind, PlotSpec, Regression, ResidualTarget, Sort, StatCurve, stats_settings,
 };
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Edit, Layout, PageId, PaneId};
@@ -17,6 +18,7 @@ use nspire_math::format::DisplaySettings;
 
 mod bars;
 mod categories;
+mod colour;
 mod context;
 mod dialog;
 mod select;
@@ -464,6 +466,8 @@ enum Pick {
 	Split,
 	/// Add X Summary List (true) or Add Y Summary List.
 	Summary(bool),
+	/// Set Caption.
+	Caption,
 }
 
 #[derive(Default)]
@@ -503,6 +507,8 @@ struct State {
 	overlays: Vec<model::Overlay>,
 	/// The variable the open entry plots and whether it is a function.
 	entering: Option<(String, bool)>,
+	/// The case last clicked: Color takes its category.
+	row: Option<usize>,
 }
 
 /// A movable line being dragged: its place among the page's lines, the line before the drag, how it was taken,
@@ -516,6 +522,14 @@ struct Drag {
 }
 
 impl State {
+	/// The colour of the scene's region `at`, unless it is TI's grey.
+	fn region_colour(&self, at: usize) -> Option<u32> {
+		let (target, _) = self.scene.shaded.get(at)?;
+		let plot = self.page.as_ref()?.plots.first()?;
+		plot.colour(&Coloured::Region(target.clone()))
+			.filter(|c| *c != 0xC0_C1C0)
+	}
+
 	/// The plot type and lists, which a trace ends with.
 	fn plotted(&self) -> Option<(Option<PlotKind>, Option<&str>, Option<&str>)> {
 		self.page.as_ref().map(|p| (p.kind(), p.x.as_deref(), p.y.as_deref()))
@@ -995,14 +1009,13 @@ impl DataStatsView {
 						.rubber
 						.map(|[a, b]| (a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs()));
 					let mut scene = model::layout(&s.columns, page, &s.fits, s.selected.as_ref(), width, height);
-					model::overlay(&mut scene, &s.overlays, s.selected.as_ref(), width, height);
+					model::overlay(&mut scene, &s.overlays, page, s.selected.as_ref(), width, height);
 					// A plot of two lists draws its lines with its fits.
 					if let Some(p) = page
 						&& p.kind().is_some_and(|k| !k.two_lists())
-						&& let Some(plot) = p.plots.first()
 					{
 						let unit = (width / model::PAGE.0).min(height / model::PAGE.1).max(0.1);
-						model::vertical_lines(&mut scene, &plot.movables, s.selected.as_ref(), width, unit);
+						model::vertical_lines(&mut scene, p, s.selected.as_ref(), width, unit);
 					}
 					if let Some(p) = page
 						&& let Some(target) = p.plots.first().and_then(|q| q.residual.as_ref())
@@ -1010,8 +1023,7 @@ impl DataStatsView {
 						let points = model::residuals(&s.columns, p, &s.fits, &s.overlays, target);
 						model::residual_plot(&mut scene, &points, width, height);
 					}
-					let regions = page.and_then(|p| p.plots.first()).map_or(&[][..], |p| &p.shades);
-					model::shade(&mut scene, regions, s.shading.as_ref(), &s.fits, &s.overlays, height);
+					model::shade(&mut scene, page, s.shading.as_ref(), &s.fits, &s.overlays, height);
 					scene.lit = model::lit(&scene, &cases);
 					// A point being dragged is drawn where the pointer has it; an X-Y line's joins and the fits
 					// follow on release only.
@@ -1175,6 +1187,33 @@ impl DataStatsView {
 				f64::from(fg.alpha() * alpha),
 			)
 		};
+		let fill = |rgb: u32| {
+			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
+			cr.set_source_rgb(ch(16), ch(8), ch(0));
+		};
+		// The thin or the thick lines, each in its own colour; TI's black is the text colour.
+		let dark = super::graphs::is_dark(&fg);
+		let stroke = |thick: bool| {
+			let lines = if thick { &s.scene.fits } else { &s.scene.lines };
+			let paint = |range: Range<usize>, rgb: u32| {
+				ink(1.0);
+				if let Some(c) = super::graphs::colour_of(rgb, dark) {
+					cr.set_source_rgb(c.red().into(), c.green().into(), c.blue().into());
+				}
+				for &(x0, y0, x1, y1) in lines.get(range).unwrap_or_default() {
+					cr.move_to(x0, y0);
+					cr.line_to(x1, y1);
+				}
+				let _ = cr.stroke();
+			};
+			let mut from = 0;
+			for (_, range, rgb) in s.scene.tints.iter().filter(|t| t.0 == thick) {
+				paint(from..range.start, 0);
+				paint(range.clone(), *rgb);
+				from = range.end;
+			}
+			paint(from..lines.len(), 0);
+		};
 		// TI's grey bands and grid (#E0E0E0 on white) as a faint shade of the text colour.
 		ink(0.12);
 		for &(x, y, w, h) in &s.scene.bands {
@@ -1198,9 +1237,8 @@ impl DataStatsView {
 			cr.rectangle(left, 0.0, right - left, bottom);
 			cr.clip();
 		}
-		// A shaded region in TI's grey, as a shade of the text colour so it reads on a dark theme too.
-		ink(0.3);
-		for area in &s.scene.areas {
+		for (at, area) in s.scene.areas.iter().enumerate() {
+			cr.new_path();
 			for (i, &(x, y)) in area.iter().enumerate() {
 				if i == 0 {
 					cr.move_to(x, y);
@@ -1209,14 +1247,14 @@ impl DataStatsView {
 				}
 			}
 			cr.close_path();
+			// TI's grey as a shade of the text colour, so it reads on a dark theme too.
+			ink(0.3);
+			if let Some(rgb) = s.region_colour(at) {
+				fill(rgb);
+			}
+			let _ = cr.fill();
 		}
-		let _ = cr.fill();
-		ink(1.0);
-		for &(x0, y0, x1, y1) in &s.scene.lines {
-			cr.move_to(x0, y0);
-			cr.line_to(x1, y1);
-		}
-		let _ = cr.stroke();
+		stroke(false);
 		for &(x, y, w, h, rgb) in &s.scene.rects {
 			let ch = |shift: u32| f64::from((rgb >> shift) & 0xFF) / 255.0;
 			cr.rectangle(x.round() + 0.5, y.round() + 0.5, w.round(), h.round());
@@ -1236,17 +1274,9 @@ impl DataStatsView {
 			let _ = cr.stroke();
 		}
 		// Whiskers and medians go over the boxes.
-		for &(x0, y0, x1, y1) in &s.scene.lines {
-			cr.move_to(x0, y0);
-			cr.line_to(x1, y1);
-		}
-		let _ = cr.stroke();
+		stroke(false);
 		cr.set_line_width(2.0);
-		for &(x0, y0, x1, y1) in &s.scene.fits {
-			cr.move_to(x0, y0);
-			cr.line_to(x1, y1);
-		}
-		let _ = cr.stroke();
+		stroke(true);
 		cr.set_line_width(1.0);
 		for &(x, y, w, h) in &s.scene.squares {
 			cr.rectangle(x, y, w, h);
@@ -1292,8 +1322,7 @@ impl DataStatsView {
 		for &(x, y) in &s.scene.small {
 			cr.new_sub_path();
 			cr.arc(x, y, (r * 0.65).max(1.0), 0.0, std::f64::consts::TAU);
-			let [red, green, blue] = [16, 8, 0].map(|shift| f64::from((CATEGORY_COLOURS[0] >> shift) & 0xFF) / 255.0);
-			cr.set_source_rgb(red, green, blue);
+			fill(s.scene.dots.first().map_or(CATEGORY_COLOURS[0], |d| d.2));
 			let _ = cr.fill_preserve();
 			ink(1.0);
 			let _ = cr.stroke();
@@ -1333,6 +1362,7 @@ impl DataStatsView {
 					let n = (n != model::NONE).then_some(n.as_str());
 					match pick {
 						Pick::Axis(_) => {}
+						Pick::Caption => return true,
 						Pick::Split => {
 							return s.page.as_ref().is_some_and(|p| model::split(&stored, p, n).is_some());
 						}
@@ -1392,7 +1422,11 @@ impl DataStatsView {
 			s.picking = pick;
 			s.choices = choices;
 		}
-		let b = if horizontal { &self.x_caption } else { &self.y_caption };
+		let b: &gtk::Widget = match pick {
+			Pick::Caption => self.caption.upcast_ref(),
+			_ if horizontal => self.x_caption.upcast_ref(),
+			_ => self.y_caption.upcast_ref(),
+		};
 		if let Some(bounds) = b.compute_bounds(&self.area) {
 			let r = gdk::Rectangle::new(
 				bounds.x() as i32,
@@ -1441,6 +1475,9 @@ impl DataStatsView {
 			Pick::Axis(horizontal) => self.set_variable(horizontal, name),
 			Pick::Split => self.split(name.as_deref()),
 			Pick::Summary(_) => self.add_sums(choice),
+			Pick::Caption => {
+				self.step("Set Caption", vec![DataStatsEdit::Caption(choice.to_owned())]);
+			}
 		}
 	}
 
@@ -1508,6 +1545,7 @@ impl DataStatsView {
 			"add-x-summary" | "pick-x-summary" => return self.pick_for(Pick::Summary(true)),
 			"add-y-summary" | "pick-y-summary" => return self.pick_for(Pick::Summary(false)),
 			"unsplit" => return self.split(None),
+			"set-caption" => return self.pick_for(Pick::Caption),
 			"force-x" => return self.force(true),
 			"force-y" => return self.force(false),
 			"sort-list" => return self.sort(Sort::List),

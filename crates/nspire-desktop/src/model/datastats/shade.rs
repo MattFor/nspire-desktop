@@ -1,7 +1,7 @@
 //! Shade Under Function: the region between a curve and the horizontal axis, and its area.
 
 use super::{Drawn, Fit, Overlay, PAGE, Scene, Selected};
-use nspire_doc::apps::ShadeTarget;
+use nspire_doc::apps::{Coloured, DataStats, ShadeTarget};
 use nspire_doc::sym::same_name;
 
 /// A region being drawn: the curve, the edge of the first click and the pointer's place.
@@ -145,7 +145,7 @@ pub fn curve_at(s: &Scene, fits: &[Fit], overlays: &[Overlay], x: f64, y: f64) -
 /// Draws the page's regions and the one under way. `height` is the area's.
 pub fn shade(
 	s: &mut Scene,
-	regions: &[(ShadeTarget, [f64; 2])],
+	page: Option<&DataStats>,
 	drawn: Option<&Shading>,
 	fits: &[Fit],
 	overlays: &[Overlay],
@@ -162,6 +162,7 @@ pub fn shade(
 	let unit = height / PAGE.1;
 	let ground = py(0.0);
 	let half_open = drawn.and_then(|d| Some((&d.target, [d.first?, d.at?])));
+	let regions = page.and_then(|p| p.plots.first()).map_or(&[][..], |p| &p.shades);
 	let all = regions
 		.iter()
 		.filter(|(t, _)| drawn.is_none_or(|d| d.target != *t))
@@ -186,8 +187,8 @@ pub fn shade(
 		let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
 			continue;
 		};
-		s.lines.push((first.0, first.1, first.0, ground));
-		s.lines.push((last.0, last.1, last.0, ground));
+		let sides = [first, last].map(|(x, y)| (x, y, x, ground));
+		s.line(false, page, &Coloured::Edges(target.clone()), sides);
 		let area = if edges.iter().all(|e| e.is_finite()) {
 			area(&*f, edges)
 		} else {

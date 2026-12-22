@@ -41,6 +41,9 @@ pub const TEXT_COLORS: &[Item] = palette!("notes-text-color");
 /// Fill colours: the fifteen colours, then `None`, as Edit ▸ Color ▸ Fill Color lists them (ui-reference 12.13.1).
 pub const FILL_COLORS: &[Item] = palette!("notes-fill-color", Action("None", "notes-fill-color::None"));
 
+/// The fill colours of what always has one.
+pub const FILLS: &[Item] = palette!("notes-fill-color");
+
 /// Line colours, as Edit ▸ Color ▸ Line Color lists them.
 pub const LINE_COLORS: &[Item] = palette!("line-color");
 

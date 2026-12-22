@@ -30,9 +30,9 @@ pub use dataquest::{
 	data_world, same_sensor,
 };
 pub use datastats::{
-	Axis, AxisVar, CATEGORY_COLOURS, DataStats, DataStatsEdit, HistogramScale, Movable, NormalPdf, Plot, PlotKind,
-	PlotSpec, Plotted, Regression, ResidualTarget, ShadeTarget, Sort, StatCurve, UserText, dg_number, line_text,
-	new_text_id, significant, squares_text, stats_settings,
+	Axis, AxisVar, CATEGORY_COLOURS, Coloured, DataStats, DataStatsEdit, HistogramScale, ListColours, Movable,
+	NormalPdf, Plot, PlotKind, PlotSpec, Plotted, Regression, ResidualTarget, ShadeTarget, Sort, StatCurve, UserText,
+	dg_number, line_text, new_text_id, significant, squares_text, stats_settings,
 };
 pub use functable::{FunctionTable, MAX_TABLE_COLUMNS, TableColumn, function_table, graph_columns};
 pub use geometry::{
@@ -70,8 +70,8 @@ pub use threed::{
 };
 
 pub(crate) use calculator::apply as apply_calculator;
-pub(crate) use datastats::apply as apply_datastats;
 pub(crate) use datastats::share_sources as share_datastats_sources;
+pub(crate) use datastats::{apply as apply_datastats, colour_list as colour_datastats_list};
 pub(crate) use geometry::{apply as apply_geometry, follow_graphs, settings as geometry_settings, store_numbers};
 pub(crate) use graphs::{apply as apply_graphs, redefine as redefine_function, variables_of as graph_variables};
 pub(crate) use graphs::{set_picture_place, set_vis_in_place};
