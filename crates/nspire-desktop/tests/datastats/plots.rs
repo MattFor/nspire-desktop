@@ -603,8 +603,15 @@ pub fn editor_datastats_shade(c: &Ctx) -> Result<(), String> {
 	c.wait("back", || shades().len() == 1)?;
 	// The box near the left end takes the edge to −∞.
 	p.menu("shade")?;
-	let [x, y] = p.on_screen((w * 0.15, h * 0.2))?;
-	c.h.xdotool(&["mousemove", &x, &y])?;
+	// A move while the page is drawn anew after Undo is lost, so the pointer goes on as a hand does.
+	for i in 0..20 {
+		let [x, y] = p.on_screen((w * 0.15 + f64::from(i), h * 0.2))?;
+		c.h.xdotool(&["mousemove", &x, &y])?;
+		c.h.pump(100);
+		if p.view()?.endless_box().is_some() {
+			break;
+		}
+	}
 	c.wait("the box", || p.view().is_ok_and(|v| v.endless_box().is_some()))?;
 	c.h.shot("datastats-shade-endless.png")?;
 	let end = p.view()?.endless_box().ok_or("box")?;
