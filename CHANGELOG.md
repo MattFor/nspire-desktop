@@ -39,6 +39,8 @@
   small.
 - A calculation can use 2 GB of memory at most, so a runaway one no longer fills the computer's memory.
 - Document Settings ▸ Restore asks before it changes the settings.
+- A page or an application that you copy or move to another problem brings the variables it uses. When the problem has
+  another value for one of them, nothing is added and a message says why.
 - The points and numbers of Analyze Graph follow their graph when its function changes.
 - Programs call themselves up to 255 deep and nest blocks to any depth. Errors have TI's codes and texts.
 - Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
@@ -70,6 +72,9 @@
   version, use Check Syntax & Store once.
 - Python: `store_value` and `store_list` keep very small and very large numbers, such as `1e-7`. Before, the document got
   a wrong value. `recall_value` also reads exact values, such as 1/4 and √2.
+- Print and PDF hold the graphs, regression lines and Lua drawings of every page. Before, a page that you had not looked
+  at could be empty.
+- A text that evaluates itself, such as `s:="expr(s)"`, ends with an error. Before, it closed the app.
 - A slow Lua script no longer blocks the window.
 - An edit in a long document is quick while the Page Sorter shows.
 - A name typed into the Content Explorer is no longer lost when the list refreshes.
