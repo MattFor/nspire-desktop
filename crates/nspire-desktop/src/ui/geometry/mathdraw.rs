@@ -18,8 +18,11 @@ impl GeometryView {
 		if self.graphs().is_some() {
 			return Some("MathDraw is not available in this view");
 		}
-		let map = self.map();
-		((map.kx / map.ky - 1.0).abs() > 1e-3).then_some(
+		// In the page's units, not in pixels: TI's standard window counts as even, whatever the drawn page measures.
+		let page = self.page.borrow();
+		let p = page.as_ref().filter(|p| p.graphing)?;
+		let ([x0, y0], [x1, y1]) = (p.to_page([0.0, 0.0]), p.to_page([1.0, 1.0]));
+		(((x1 - x0) / (y1 - y0) - 1.0).abs() > 1e-3).then_some(
 			"MathDraw is not available because the x and y scales are not identical. Use Zoom Square, for example, to \
 			 make the scales equal.",
 		)

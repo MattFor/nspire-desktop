@@ -206,6 +206,8 @@ pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 	let wide = |v: &GeometryView| v.px_of(Pt::new(40.0, 50.0)).0 - v.px_of(Pt::new(35.0, 50.0)).0 > 20.0;
 	c.wait("the page's size", || g.figure().is_some_and(|v| wide(&v)))?;
 	w.activate_with("graphs-menu", "mathdraw");
+	let drawing = || g.figure().is_some_and(|v| v.tool() == Tool::MathDraw);
+	check(drawing(), || "MathDraw is off in the standard window".into())?;
 	let page = figure(&t.doc.borrow())?;
 	let bow: Vec<(f64, f64)> = (0..=20)
 		.map(|i| f64::from(i) * 0.3 - 1.0)
@@ -228,7 +230,12 @@ pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 	crate::common::find_button(dlg.upcast_ref(), "OK")
 		.ok_or("OK")?
 		.emit_clicked();
-	Ok(())
+	// What the message advises helps.
+	w.activate_with("graphs-menu", "pointer");
+	c.wait("the pointer", || !drawing())?;
+	w.activate_with("graphs-menu", "zoom-square");
+	w.activate_with("graphs-menu", "mathdraw");
+	c.wait("MathDraw after Zoom Square", drawing)
 }
 
 /// Point by Coordinates types x and y; the point stays there under the pointer and follows a variable typed for it
