@@ -640,7 +640,7 @@ fn size_of_terms(n: &MathNode, s: &DisplaySettings) -> f64 {
 }
 
 /// The equations of a system: a list of them, of its sides equal to 0 (`zeros`), or joined with `and`.
-fn equations_of(zeros: bool, what: &MathNode) -> Option<Vec<MathNode>> {
+pub(super) fn equations_of(zeros: bool, what: &MathNode) -> Option<Vec<MathNode>> {
 	match what {
 		MathNode::List(l) if zeros => Some(
 			l.iter()
@@ -658,7 +658,7 @@ fn equations_of(zeros: bool, what: &MathNode) -> Option<Vec<MathNode>> {
 }
 
 /// The rows of the answer to a system; `None` when it is something else.
-fn rows_of(r: &MathNode, unknowns: &[MathNode]) -> Option<Vec<Vec<MathNode>>> {
+pub(super) fn rows_of(r: &MathNode, unknowns: &[MathNode]) -> Option<Vec<Vec<MathNode>>> {
 	match r {
 		MathNode::Constant(Constant::False) => Some(Vec::new()),
 		MathNode::List(l) if l.is_empty() => Some(Vec::new()),

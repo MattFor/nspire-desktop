@@ -48,6 +48,7 @@ mod sums;
 mod systems;
 mod units;
 mod unresolved;
+mod whole;
 pub(crate) use sums::HELD;
 
 /// Default time limit for one engine evaluation.
@@ -1826,7 +1827,10 @@ impl GiacCas {
 			}
 			r => r,
 		};
-		let answer = answer.and_then(|r| self.with_real_points(n, r, s));
+		let answer = answer.and_then(|r| self.with_real_points(n, r, s)).map(|r| match r {
+			r if self.is_not_whole(n, &r, s) => n.clone(),
+			r => r,
+		});
 		answer.map(|r| self.unless_lost(n, r))
 	}
 

@@ -959,6 +959,28 @@ fn systems_with_real_points_among_complex_solutions() {
 }
 
 #[test]
+fn systems_that_the_engine_answers_with_wrong_or_single_points_stay_as_typed() {
+	for entry in [
+		"solve(sin(x)-sin(y)=0 and cos(x)-cos(y)=0,{x,y})",
+		"solve(sin(x)+sin(y)=1 and cos(x)+cos(y)=0,{x,y})",
+		"solve(sin(x-y)=0 and cos(x-y)=1,{x,y})",
+		"solve(sin(x)=sin(y),{x,y})",
+		"zeros({sin(x)-sin(y),cos(x)-cos(y)},{x,y})",
+		"solve(abs(x)+abs(y)=1 and x+y=1,{x,y})",
+	] {
+		auto(&[(entry, entry)]);
+	}
+	auto(&[
+		(
+			"solve(sin(x)+cos(y)=2 and sin(x)=1,{x,y})",
+			"x=2*@n2*π+π/2 and y=2*@n3*π",
+		),
+		("solve(sin(x)=2 and y=x,{x,y})", "false"),
+		("solve(abs(x)=1 and abs(y)=x,{x,y})", "x=1 and y=1 or x=1 and y=−1"),
+	]);
+}
+
+#[test]
 fn elements_of_a_matrix_of_one_row() {
 	auto(&[
 		("[[a,b]][1]", "[[a,b]]"),

@@ -1,0 +1,161 @@
+//! A check with numbers that the answer to a system solves it and leaves out no line of solutions. The engine puts
+//! single points in the place of x=y+2*n*π.
+
+use super::systems::{equations_of, rows_of};
+use super::*;
+
+/// The sides of the equations as functions of the unknowns.
+struct System<'a> {
+	sides: Vec<MathNode>,
+	unknowns: &'a [MathNode],
+	s: &'a DisplaySettings,
+}
+
+impl System<'_> {
+	fn at(&self, p: &[f64]) -> Option<Vec<f64>> {
+		let put = |n: &MathNode| {
+			(self.unknowns.iter().zip(p)).fold(n.clone(), |n, (u, v)| match u {
+				MathNode::Symbol(u) => substitute(&n, u, &commands::float(*v)),
+				_ => n,
+			})
+		};
+		self.sides.iter().map(|n| solve::value_of(&put(n), self.s)).collect()
+	}
+
+	/// A solution near `p`, by steps of least squares.
+	fn near(&self, p: Vec<f64>) -> Option<Vec<f64>> {
+		let size = |f: &[f64]| f.iter().map(|v| v * v).sum::<f64>();
+		let (mut p, mut damp) = (p, 1e-3);
+		let mut f = self.at(&p)?;
+		for _ in 0..80 {
+			if size(&f) < 1e-22 {
+				return Some(p);
+			}
+			let mut slopes = Vec::new();
+			for k in 0..p.len() {
+				let h = 1e-6 * (1.0 + p[k].abs());
+				let mut moved = [p.clone(), p.clone()];
+				moved[0][k] += h;
+				moved[1][k] -= h;
+				let (a, b) = (self.at(&moved[0])?, self.at(&moved[1])?);
+				slopes.push(a.iter().zip(&b).map(|(a, b)| (a - b) / (2.0 * h)).collect::<Vec<_>>());
+			}
+			let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+			let trace: f64 = slopes.iter().map(|c| dot(c, c)).sum();
+			let rows = (0..p.len()).map(|i| {
+				let mut row: Vec<f64> = slopes.iter().map(|c| dot(&slopes[i], c)).collect();
+				row[i] += damp * trace + 1e-30;
+				row.push(-dot(&slopes[i], &f));
+				row
+			});
+			let step = commands::stats::solve(rows.collect())?;
+			let next: Vec<f64> = p.iter().zip(&step).map(|(a, b)| a + b).collect();
+			match self.at(&next) {
+				Some(g) if size(&g) < size(&f) => {
+					(p, f) = (next, g);
+					damp = (damp / 10.0).max(1e-9);
+				}
+				_ if damp > 1e6 => return None,
+				_ => damp *= 10.0,
+			}
+		}
+		None
+	}
+}
+
+fn distance(a: &[f64], b: &[f64]) -> f64 {
+	a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+}
+
+impl GiacCas {
+	/// Whether the answer `r` to solve or zeros of a system has a row that does not solve it, or lacks solutions
+	/// beside its rows. A system with other names than its unknowns has no such check.
+	pub(super) fn is_not_whole(&self, n: &MathNode, r: &MathNode, s: &DisplaySettings) -> bool {
+		let MathNode::Call { name, args } = n else { return false };
+		let zeros = name.eq_ignore_ascii_case("zeros");
+		let [what, MathNode::List(unknowns)] = args.as_slice() else {
+			return false;
+		};
+		let free = |u: &MathNode| matches!(u, MathNode::Symbol(v) if self.find(v).is_none());
+		if unknowns.len() < 2 || !zeros && !name.eq_ignore_ascii_case("solve") || !unknowns.iter().all(free) {
+			return false;
+		}
+		let Some(equations) = equations_of(zeros, what) else {
+			return false;
+		};
+		let side = |e: &MathNode| match e {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} => {
+				let d = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
+				Some(self.with_definitions(&self.recall(&d), calculus::DEPTH))
+			}
+			_ => None,
+		};
+		let Some(sides) = equations.iter().map(side).collect::<Option<Vec<_>>>() else {
+			return false;
+		};
+		let system = System { sides, unknowns, s };
+		let Some(rows) = rows_of(r, unknowns) else { return false };
+		if rows.is_empty() {
+			return (0..12u32).any(|k| {
+				let start = |j: usize| 3.0 * (1.7 + 2.3 * f64::from(k) + 4.1 * j as f64).sin();
+				let found = system.near((0..unknowns.len()).map(start).collect());
+				found.is_some_and(|p| p.iter().all(|v| v.abs() < 20.0))
+			});
+		}
+		let arbitrary = |n: &MathNode, kind: char| free_names(n).into_iter().filter(move |v| v.starts_with(kind));
+		let place = |row: &[MathNode], count: i32, letter: f64| -> Option<Vec<f64>> {
+			let put = |v: &MathNode| {
+				let v = (arbitrary(v, nspire_math::chars::ARB_INT))
+					.fold(v.clone(), |n, c| substitute(&n, &c, &commands::float(f64::from(count))));
+				let v = (arbitrary(&v, nspire_math::chars::ARB_REAL))
+					.fold(v.clone(), |n, c| substitute(&n, &c, &commands::float(letter)));
+				solve::value_of(&v, s)
+			};
+			row.iter().map(put).collect()
+		};
+		let mut points = Vec::new();
+		for row in &rows {
+			// √(1-c^2) and √(c-1) have values for some letters only.
+			let letter = [0.531_807, 1.718_281, -0.613_702, -2.312_419, 7.392_015];
+			let Some(letter) = letter.into_iter().find(|c| place(row, 0, *c).is_some()) else {
+				continue;
+			};
+			for count in [0, 1] {
+				let Some(p) = place(row, count, letter) else { continue };
+				let Some(f) = system.at(&p) else { continue };
+				let slack = 1e-5 * (1.0 + p.iter().fold(0.0, |m: f64, v| m.max(v.abs())));
+				if f.iter().any(|v| v.abs() > slack) {
+					// A steep side: the place is right when a solution is next to it.
+					if system.near(p.clone()).is_none_or(|q| distance(&p, &q) > slack) {
+						return true;
+					}
+				}
+				if count == 0
+					&& !row
+						.iter()
+						.any(|v| arbitrary(v, nspire_math::chars::ARB_REAL).next().is_some())
+				{
+					points.push(p);
+				}
+			}
+		}
+		// On a line there are solutions at each small distance.
+		points.iter().any(|p| {
+			(0..2 * p.len()).any(|k| {
+				[0.1, 0.037].into_iter().all(|far| {
+					let mut q = p.clone();
+					q[k / 2] += if k % 2 == 0 { far } else { -far };
+					let found = system.near(q);
+					found.is_some_and(|q| {
+						let gap = distance(&q, p);
+						gap > far / 3.0 && gap < 3.0 * far && points.iter().all(|o| distance(&q, o) > far / 10.0)
+					})
+				})
+			})
+		})
+	}
+}
