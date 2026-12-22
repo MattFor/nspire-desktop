@@ -326,6 +326,19 @@ impl Editor {
 		self.select(&Caret::default(), &end);
 	}
 
+	/// Shift+Home and Shift+End: the selection reaches to the start or the end of the expression.
+	pub fn select_to(&mut self, end: bool) {
+		let from = Caret {
+			path: self.caret.path.clone(),
+			pos: self.anchor.unwrap_or(self.caret.pos),
+		};
+		let to = Caret {
+			path: Vec::new(),
+			pos: if end { self.row.len() } else { 0 },
+		};
+		self.select(&from, &to);
+	}
+
 	/// A typed character, with TI's keys: `/` takes the operand before the caret (or the selection) as the
 	/// numerator of a fraction, `^` opens an exponent, `(` opens brackets, `)` closes the brackets the caret is in.
 	pub fn type_char(&mut self, c: char) {
@@ -1366,6 +1379,21 @@ mod tests {
 		e.set_caret(at(&[(2, 1)], 0));
 		e.select_all();
 		assert_eq!((e.selection(), e.caret()), (Some((0, 5)), &at(&[], 5)));
+		// Shift+Home and Shift+End, from the end of the caret's selection that stands still.
+		e.set_caret(at(&[], 4));
+		e.left(true);
+		e.select_to(false);
+		assert_eq!((e.selection(), e.caret()), (Some((0, 4)), &at(&[], 0)));
+		e.select_to(true);
+		assert_eq!((e.selection(), e.caret()), (Some((4, 5)), &at(&[], 5)));
+		// Out of a template it takes the whole template.
+		e.set_caret(at(&[(2, 1)], 1));
+		e.select_to(false);
+		assert_eq!(e.selection(), Some((0, 3)));
+		// Delete then clears a whole expression.
+		e.select_all();
+		e.delete();
+		assert!(e.is_empty());
 	}
 
 	#[test]

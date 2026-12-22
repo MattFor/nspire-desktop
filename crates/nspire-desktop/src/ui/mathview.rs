@@ -714,6 +714,10 @@ impl MathEdit {
 			}
 			Key::Up | Key::KP_Up => self.edit(|e| e.vertical(true)),
 			Key::Down | Key::KP_Down => self.edit(|e| e.vertical(false)),
+			Key::Home | Key::KP_Home | Key::End | Key::KP_End if shift => {
+				self.edit(|e| e.select_to(matches!(key, Key::End | Key::KP_End)));
+				true
+			}
 			Key::Home | Key::KP_Home => {
 				self.edit(Editor::home);
 				true
