@@ -3033,45 +3033,6 @@ impl GiacCas {
 		sum.ok_or_else(|| CasError::ti(40))
 	}
 
-	/// `x^2|x=−2 or x=2` is 4: the value that `expr` has at each place.
-	fn same_at_each(
-		&mut self,
-		expr: &MathNode,
-		conditions: &MathNode,
-		s: &DisplaySettings,
-	) -> Result<Option<MathNode>, CasError> {
-		let mut places = Vec::new();
-		split_or(conditions, &mut places);
-		let names = free_names(expr);
-		let mut variables: Vec<Option<String>> = (places.iter())
-			.map(|c| {
-				condition(c)
-					.filter(|(_, at)| value_of(at, s).is_some())
-					.map(|(v, _)| name_key(v))
-			})
-			.collect();
-		variables.dedup();
-		if places.len() < 2
-			|| !matches!(variables.as_slice(), [Some(v)] if names.contains(v))
-			|| matches!(expr, MathNode::Call { .. }) && variable_arguments(&top_call(expr).unwrap_or_default()) > 0
-		{
-			return Ok(None);
-		}
-		let mut found: Option<MathNode> = None;
-		for c in places {
-			let value = match self.expression(&MathNode::binary(BinaryOp::With, expr.clone(), c.clone()), s) {
-				Err(e) if e.code() == 180 => return Err(e),
-				Err(_) => return Ok(None),
-				Ok(value) => value,
-			};
-			if found.as_ref().is_some_and(|f| *f != value) {
-				return Ok(None);
-			}
-			found = Some(value);
-		}
-		Ok(found)
-	}
-
 	/// `v|conds` for each relation under the `and` and `or` of `v`; `true` and `false` drop out as in TI. A
 	/// condition that fails comes first: x=√(b) and b≥0|b=−4 is false, not Non-real.
 	fn substitute_relations(
@@ -4092,10 +4053,42 @@ impl GiacCas {
 		if conds.contains(&&MathNode::Constant(Constant::False)) {
 			return Ok(Some(MathNode::Constant(Constant::Undef)));
 		}
-		if let Some(value) = self.same_at_each(expr, conditions, s)? {
-			return Ok(Some(value));
+		// TI leaves out a condition with `or`, unless the answer is the same for each of its values: x^2|x=−2 or x=2.
+		if let Some(k) = conds.iter().position(|c| {
+			let mut parts = Vec::new();
+			split_or(c, &mut parts);
+			let known = |c: &MathNode| {
+				let mut all = Vec::new();
+				split_and(c, &mut all);
+				all.iter().all(|c| condition(c).is_some())
+			};
+			parts.len() > 1 && parts.iter().all(known)
+		}) {
+			let mut parts = Vec::new();
+			split_or(conds[k], &mut parts);
+			let mut same = None;
+			for part in parts {
+				let mut all = conds.clone();
+				all[k] = &part;
+				let all = all.into_iter().cloned();
+				let Some(all) = all.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b)) else {
+					break;
+				};
+				let one = match self.expression(&MathNode::binary(BinaryOp::With, expr.clone(), all), s) {
+					Err(e) if e.code() == 180 => return Err(e),
+					r => r.ok(),
+				};
+				if one.is_none() || same.as_ref().is_some_and(|known| *known != one) {
+					same = None;
+					break;
+				}
+				same = Some(one);
+			}
+			if let Some(Some(answer)) = same {
+				return Ok(Some(answer));
+			}
 		}
-		// TI leaves out a condition with `or`, and one on what solve is to find: solve(x^2=4,x)|x=2 has two answers.
+		// Nor does one count on what solve is to find: solve(x^2=4,x)|x=2 has two answers.
 		let sought = match expr {
 			MathNode::Call { name, args } if ["solve", "csolve"].contains(&name.to_lowercase().as_str()) => {
 				args.get(1).map(free_names).unwrap_or_default()
