@@ -230,6 +230,7 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error
 		}
 		LuaEdit::SetImages(images) => {
 			let list = (!images.is_empty()).then(|| resource_list(&images)).transpose()?;
+			set_image_files(w, ns, &images);
 			return set_meta(w, ns, "_RES", STRINGS_PROP, list.as_deref());
 		}
 		LuaEdit::SetAccess(access, password) => {
@@ -257,6 +258,20 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error
 	script.self_closing = false;
 	script.children = cdata(&source);
 	Ok(())
+}
+
+/// One `sc:img_info` for each attachment, behind `sc:guid` **[TI]**. Without it TI's software gives the script no `_R`
+/// and drops the attachment when it saves.
+fn set_image_files(w: &mut Element, ns: &Ns, images: &[(String, String)]) {
+	w.children
+		.retain(|c| !c.as_element().is_some_and(|c| ns.is(c, "img_info")));
+	let at = ns.find(w, "guid").map_or(0, |(i, _)| i + 1);
+	let new = images.iter().map(|(_, file)| {
+		let info = Element::new(&ns.name("img_info"));
+		let info = info.child_with(ns.text_element("tpath", ""));
+		Node::Element(info.child_with(ns.text_element("iname", file)))
+	});
+	w.children.splice(at..at, new);
 }
 
 fn set_state(w: &mut Element, ns: &Ns, state: &str) -> Result<(), Error> {
@@ -382,6 +397,15 @@ mod tests {
 		let found = resources("AACAAFA.BMPAADcat").unwrap();
 		assert_eq!(found, [("cat".to_owned(), "A.BMP".to_owned())]);
 		assert_eq!(resource_list(&found).unwrap(), "AACAAFA.BMPAADcat");
+		let dog = ("dog".to_owned(), "B.BMP".to_owned());
+		apply(&mut w, &ns, LuaEdit::SetImages(vec![dog, found[0].clone()])).unwrap();
+		apply(&mut w, &ns, LuaEdit::SetImages(found)).unwrap();
+		let xml = w.to_xml();
+		assert!(
+			xml.contains("</sc:guid><sc:img_info><sc:tpath></sc:tpath><sc:iname>A.BMP</sc:iname></sc:img_info><sc:md>")
+		);
+		apply(&mut w, &ns, LuaEdit::SetImages(Vec::new())).unwrap();
+		assert!(!w.to_xml().contains("img_info"));
 		for bad in ["", "AAB", "AABAAZ", "AABPPPx", "aab"] {
 			assert_eq!(resources(bad), None, "{bad}");
 		}
