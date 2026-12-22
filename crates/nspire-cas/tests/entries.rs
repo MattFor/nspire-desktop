@@ -875,6 +875,24 @@ fn systems_where_each_equation_has_all_unknowns() {
 }
 
 #[test]
+fn systems_with_one_unknown_given_by_the_others() {
+	auto(&[
+		("solve(x*y=1 and ln(x)=y,{x,y})", "x=1.76322 and y=0.567143"),
+		("zeros({x*y-1,ln(x)-y},{x,y})", "[[1.76322,0.567143]]"),
+		(
+			"zeros({ℯ^(z)*y-1,−y-sin(z)},{y,z})",
+			"[[0.041458,3.18306][0.001871,6.28131][0.000081,9.42486][0.000003,12.5664]]",
+		),
+		(
+			"solve(x*y=1 and ln(x)=y and z=x+y,{x,y,z})",
+			"x=1.76322 and y=0.567143 and z=2.33037",
+		),
+		("solve(y=ℯ^(x) and y=−x^2-1,{x,y})", "false"),
+		("solve(x*y=0 and y=x-1,{x,y})", "x=0 and y=−1 or x=1 and y=0"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),

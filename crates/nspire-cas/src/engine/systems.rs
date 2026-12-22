@@ -206,7 +206,10 @@ impl GiacCas {
 			return Ok(None);
 		};
 		let rows = match self.one_by_one(command, &equations, unknowns, s)? {
-			None if command == "solve" => self.by_elimination(&equations, unknowns, s)?,
+			None if command == "solve" => match self.by_elimination(&equations, unknowns, s)? {
+				None => self.by_substitution(&equations, unknowns, s)?,
+				rows => rows,
+			},
 			rows => rows,
 		};
 		Ok(rows.map(|rows| match zeros {
@@ -310,6 +313,55 @@ impl GiacCas {
 		};
 		rows.sort_by(|a, b| places(a).partial_cmp(&places(b)).unwrap_or(std::cmp::Ordering::Equal));
 		Ok(Some(rows))
+	}
+
+	/// The solutions of a system with an equation that gives an unknown for all values of the others, as y=ln(x) does
+	/// in x*y=1 and ln(x)=y. `None` for other systems.
+	fn by_substitution(
+		&mut self,
+		equations: &[MathNode],
+		unknowns: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<Vec<Vec<MathNode>>>, CasError> {
+		for (i, e) in equations.iter().enumerate() {
+			let MathNode::Binary { lhs, rhs, .. } = e else {
+				return Ok(None);
+			};
+			let side = MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone());
+			for (k, u) in unknowns.iter().enumerate() {
+				let MathNode::Symbol(v) = u else { return Ok(None) };
+				if !holds(&side, &|c| c == u) {
+					continue;
+				}
+				let slope = self.symbolic(
+					&MathNode::call(nspire_math::DERIVATIVE, vec![side.clone(), u.clone()]),
+					s,
+				)?;
+				if solve::value_of(&slope, s).is_none_or(|v| v == 0.0) {
+					continue;
+				}
+				let rest = MathNode::negate(substitute(&side, v, &MathNode::int(0)));
+				let there = self.symbolic(&MathNode::binary(BinaryOp::Div, rest, slope), s)?;
+				let next: Vec<MathNode> = (equations.iter().enumerate().filter(|(j, _)| *j != i))
+					.map(|(_, e)| substitute(e, v, &there))
+					.collect();
+				let others = [&unknowns[..k], &unknowns[k + 1..]].concat();
+				let rows = match self.one_by_one("solve", &next, &others, s)? {
+					None if others.len() > 1 => self.by_substitution(&next, &others, s)?,
+					rows => rows,
+				};
+				let Some(mut rows) = rows else { return Ok(None) };
+				for row in &mut rows {
+					let at = (others.iter().zip(row.iter())).fold(there.clone(), |n, (o, at)| match o {
+						MathNode::Symbol(o) => substitute(&n, o, at),
+						_ => n,
+					});
+					row.insert(k, self.symbolic(&at, s)?);
+				}
+				return Ok(Some(rows));
+			}
+		}
+		Ok(None)
 	}
 
 	/// The values of the unknowns, one row for each solution, when an equation has one unknown and what it gives
