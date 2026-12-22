@@ -33,6 +33,10 @@
   the table settings. It also works beside a graph.
 - Program Editor: TI's whole menu, with Open, Import, View and Create Copy, the Draw commands and the TI-Innovator Hub
   commands. Programs draw on a screen over the page. Hub commands run as with no hub connected.
+- Notes: copy and paste math boxes, images and formats between pages, and paste pictures from other programs. Math boxes
+  have Show Error and Show Warning Info.
+- Python: Open, Close and Settings, and Install as Python Module in the Shell. `ti_system` has `clock`, `wait`, `escape`
+  and `sys_color`.
 - An error in a program opens TI's Error dialog, where View and Edit go to the line.
 - The keypad's `scratch` key opens the Scratchpad: a Calculator page and a Graphs page outside your documents. Save
   copies them to a document. `on` shows a home list, and `ctrl ▲` shows the pages of the document.
@@ -64,6 +68,10 @@
 - A Calculator entry can run longer than 30 seconds. It has a Break button and keeps what you type meanwhile.
 - The Calculator's dialogs work with the keyboard alone: Tab goes from field to field.
 - The Utilities sections open one at a time.
+- The Notes format bar stands above the page and shows all its buttons.
+- Notes: the arrow keys enter and leave a math box, and Enter in the last box opens the next one. Math boxes run again
+  when a document opens, so they never show an old result.
+- Python drawings have the pen widths and dashes of the handheld.
 - The points and numbers of Analyze Graph follow their graph when its function changes.
 - Programs call themselves up to 255 deep and nest blocks to any depth. Errors have TI's codes and texts.
 - Alt with a letter opens a menu. When a menu closes, the keyboard goes back to the page.
@@ -76,7 +84,10 @@
 
 ### Fixed
 
-- The app no longer stops for good when you type on a Notes, Question or Program Editor page and click a tool at once.
+- The app no longer stops for good when you type on a Notes, Question, Python or Program Editor page and click a tool at
+  once.
+- A spreadsheet with a drawn F Pdf or F Cdf opens in TI's software. Before, that software closed. Open and save an older
+  document once to repair it.
 - A file copied onto itself through a linked folder keeps its contents.
 - A copy or save that fails leaves the file that was there as it was.
 - A document with large photos or very full spreadsheets opens again after saving. Such documents from 1.0.1 open too.
@@ -88,6 +99,8 @@
 - A file opens in one tab only, so two tabs cannot overwrite each other's changes.
 - Save keeps a Calculator entry that is still being computed. Undo during a calculation takes back that entry, not the
   one before it.
+- Dragging a selection in Notes keeps its math boxes and images. Before, it deleted them.
+- A variable that a Notes math box defines is saved with the document, and other pages can use it.
 - A second Graphs page starts with the next free name. Before, it offered `f1` and replaced the function of the first
   page.
 - Logging out and shutting down ask about unsaved documents, as closing the window does. The Flatpak cannot ask when
@@ -109,7 +122,9 @@
 - Print and PDF hold the graphs, regression lines and Lua drawings of every page. Before, a page that you had not looked
   at could be empty.
 - A text that evaluates itself, such as `s:="expr(s)"`, ends with an error. Before, it closed the app.
-- A slow Lua script or a page of slow graphs no longer blocks the window.
+- A slow Lua script or a page of slow graphs no longer blocks the window. Neither do dashed lines far outside the screen
+  in a Python drawing.
+- A long Notes page shows every box and image, and opens in seconds.
 - An edit in a long document is quick while the Page Sorter shows.
 - A name typed into the Content Explorer is no longer lost when the list refreshes.
 - On Ubuntu 24.04 and other systems with GTK older than 4.18, the edge of the sidebar stays at the pointer when you drag
