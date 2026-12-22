@@ -612,11 +612,14 @@ impl Keypad {
 			(Popup::Doc, _) => (numbered(w.doc_menu().upcast_ref()), 1),
 			(Popup::Sorter, Some(tab)) => (page_items(tab), 3),
 			(Popup::Variables, Some(tab)) => {
-				let menu = tab.calc_view().map(|v| v.variables_menu()).unwrap_or_else(|| {
-					let m = gio::Menu::new();
-					m.append(Some("<none>"), Some("win.unavailable"));
-					m
-				});
+				let calc = tab.calc_view().map(|v| v.variables_menu());
+				let menu = calc
+					.or_else(|| Some(tab.lists_view()?.variables_menu()))
+					.unwrap_or_else(|| {
+						let m = gio::Menu::new();
+						m.append(Some("<none>"), Some("win.unavailable"));
+						m
+					});
 				let mut items = numbered(menu.upcast_ref());
 				for i in &mut items {
 					i.key = None;

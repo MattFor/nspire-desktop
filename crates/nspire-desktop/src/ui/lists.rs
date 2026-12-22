@@ -1349,10 +1349,9 @@ impl ListsView {
 			id if id.starts_with("stat:") => self.statistics(&id["stat:".len()..]),
 			"clear" => self.clear_selection(),
 			"delete" => self.delete(),
-			// A name typed in the name cell links the column to that list.
-			text if p.row == NAME_ROW && text.starts_with("var:") => {
-				self.begin_edit(Some(text["var:".len()..].trim_end_matches(CARET).into()));
-			}
+			// The name of a column links it to that list.
+			"unlink" => self.store(Pos::new(p.col, NAME_ROW), ""),
+			id if id.starts_with("link:") => self.store(Pos::new(p.col, NAME_ROW), &id["link:".len()..]),
 			"switch-table" => self.switch_table(),
 			text if text.contains(CARET) => self.type_text(text.strip_prefix("var:").unwrap_or(text)),
 			_ => {}
@@ -1951,29 +1950,68 @@ impl ListsView {
 		super::functable::popup(&self.overlay, &menu, x, y);
 	}
 
-	/// The problem's variables; one types its name into the cell.
-	fn variables_menu(&self) -> gio::Menu {
+	/// The Variables menu (the toolbar's button) at the selected cell.
+	pub fn show_variables(&self) {
+		let (m, p) = (self.metrics(), self.sel.get().cursor);
+		let x = self.col_x(&m, p.col.max(0) as usize).map_or(m.head, |(x, _)| x);
+		super::functable::popup(&self.overlay, &self.variables_menu(), x, self.row_y(&m, p.row) + m.row);
+	}
+
+	/// The problem's variables; one types its name into the cell. The head of a column has TI's Link To in front: the
+	/// column takes a list's name, and shows and changes that list until Unlink.
+	pub fn variables_menu(&self) -> gio::Menu {
 		let menu = gio::Menu::new();
+		let p = self.sel.get().cursor;
 		let vars = self.tab.upgrade().map(|tab| {
 			let doc = tab.doc.borrow();
 			doc.problem(self.pane.problem)
 				.map(|p| p.variables())
 				.unwrap_or_default()
 		});
-		let mut names: Vec<String> = vars
+		let mut vars: Vec<_> = vars
 			.unwrap_or_default()
 			.into_iter()
 			.filter(|v| !v.is_hidden())
-			.map(|v| v.name)
 			.collect();
-		names.sort_by_key(|n| n.to_lowercase());
-		for n in &names {
-			let item = gio::MenuItem::new(Some(n), None);
-			let command = format!("var:{n}{CARET}");
+		vars.sort_by_key(|v| v.name.to_lowercase());
+		let add = |menu: &gio::Menu, label: &str, command: String| {
+			let item = gio::MenuItem::new(Some(label), None);
 			let action = format!("win.{}", model::action(&command));
 			item.set_action_and_target_value(Some(&action), Some(&command.to_variant()));
 			menu.append_item(&item);
+		};
+		if let Some(column) = p.column().filter(|_| matches!(p.row, NAME_ROW | FORMULA_ROW)) {
+			let sheet = self.sheet.borrow();
+			let column = sheet.columns.get(column);
+			let head = gio::Menu::new();
+			let link = gio::Menu::new();
+			// The values of a filled column would go over those of the list.
+			if column.is_none_or(|c| c.cells.is_empty() && c.formula.is_none()) {
+				for v in vars.iter().filter(|v| v.kind == nspire_doc::sym::VarKind::List) {
+					add(&link, &v.name, format!("link:{}", v.name));
+				}
+			}
+			if link.n_items() == 0 {
+				head.append(Some("Link To"), Some("win.unavailable"));
+			} else {
+				head.append_submenu(Some("Link To"), &link);
+			}
+			if column.is_some_and(|c| c.name.is_some()) {
+				add(&head, "Unlink", "unlink".to_owned());
+			} else {
+				head.append(Some("Unlink"), Some("win.unavailable"));
+			}
+			if p.row == NAME_ROW {
+				return head;
+			}
+			menu.append_section(None, &head);
 		}
+		let names: Vec<String> = vars.into_iter().map(|v| v.name).collect();
+		let list = gio::Menu::new();
+		for n in &names {
+			add(&list, n, format!("var:{n}{CARET}"));
+		}
+		menu.append_section(None, &list);
 		if names.is_empty() {
 			menu.append(Some("<none>"), Some("win.unavailable"));
 		}

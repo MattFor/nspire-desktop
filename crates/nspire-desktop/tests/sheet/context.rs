@@ -76,8 +76,7 @@ pub fn editor_lists_context_menu(c: &Ctx) -> Result<(), String> {
 	v.end_edit(false);
 	v.select(Selection::at(Pos::new(1, -1)));
 	ready()?;
-	crate::activate_with(c, "lists-typed", "var:speeds▮")?;
-	v.end_edit(true);
+	crate::activate_with(c, "lists-typed", "link:speeds")?;
 	let linked = || match t.doc.borrow().pane(PANE).and_then(|p| p.app()) {
 		Ok(App::Lists(s)) => s.columns[1].name.clone(),
 		_ => None,

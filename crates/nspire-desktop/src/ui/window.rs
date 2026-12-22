@@ -1479,6 +1479,8 @@ impl Window {
 		self.add_doc_action("variables", |_, t| {
 			if let Some(v) = t.calc_view() {
 				v.show_variables();
+			} else if let Some(v) = t.lists_view() {
+				v.show_variables();
 			}
 		});
 		self.add_doc_action("finance-solver", |_, t| {
@@ -3379,7 +3381,10 @@ impl Window {
 			("insert-shell", paged),
 			("delete-page", paged),
 			("calc-clear-history", editable && is(nspire_doc::AppKind::Calculator)),
-			("variables", editable && is(nspire_doc::AppKind::Calculator)),
+			(
+				"variables",
+				editable && (is(nspire_doc::AppKind::Calculator) || is(nspire_doc::AppKind::Lists)),
+			),
 			("calc-menu", calculates),
 			("graphs-menu", editable && is(nspire_doc::AppKind::Graphs)),
 			// The current Grid item is grey, as in TI; so is the table item that does not apply.

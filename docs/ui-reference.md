@@ -2729,6 +2729,11 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 - **Right click** on a cell, row, column, name or formula opens a menu of its own, in TI's order. TI's `Symbols...`,
   `Math Templates...` and `Color ▸` are not in it. TI greys `Variables` while no cell is edited; here it types the name
   into the selected cell.
+- **Variables menu** (the toolbar's button) **[TI]**: `1 Store Var`, `2 Unlink` (grey while nothing is linked),
+  `3 Link To: ▸`. Link To lists the problem's numbers on a cell and its lists on the head of a column. Here the head of
+  a column has `Link To ▸` and `Unlink`: a linked column has the list's name (`globalName`). `Link To` is grey on a
+  column with cells or a formula, because its values would go over those of the list. A cell has the names to type. How
+  TI stores a cell with a link is not known.
 
 #### 12.16.6 Function table, TI runs 9, 11 and 14
 

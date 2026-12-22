@@ -1,7 +1,7 @@
 //! Lists & Spreadsheet GUI cases (pulled into `gui.rs`).
 
 use super::*;
-use nspire_desktop::model::lists::{NAME_ROW, Pos, Selection};
+use nspire_desktop::model::lists::{FORMULA_ROW, NAME_ROW, Pos, Selection};
 use nspire_doc::apps::Spreadsheet;
 
 fn stored(t: &DocTab) -> Result<Spreadsheet, String> {
@@ -280,6 +280,24 @@ pub fn editor_lists_variables(c: &Ctx) -> Result<(), String> {
 	type_keys(c, "xs\r")?;
 	c.h.answer("Link Error", "OK")?;
 	check(stored(&t)?.columns[1].name.is_none(), || "B was named".into())?;
+	// The toolbar's Variables menu: Link To gives an empty column the list, Unlink takes its name off.
+	v.select(Selection::at(Pos::new(5, FORMULA_ROW)));
+	c.h.pump(200);
+	w.activate("variables");
+	c.wait("the Variables menu", || {
+		crate::frame::find_type(v.root.upcast_ref(), "GtkPopoverMenu").is_some_and(|p| {
+			let shown = crate::texts(&p);
+			["Link To", "Unlink", "xs"].iter().all(|t| shown.iter().any(|s| s == t))
+		})
+	})?;
+	c.h.shot("lists-variables.png")?;
+	c.h.xdotool(&["key", "Escape"])?;
+	w.activate_with("lists-menu", "link:ys");
+	c.wait("the linked column", || {
+		stored(&t).is_ok_and(|s| s.columns[5].name.as_deref() == Some("ys") && data(&s, 5).len() == 2)
+	})?;
+	w.activate_with("lists-menu", "unlink");
+	c.wait("no link", || stored(&t).is_ok_and(|s| s.columns[5].name.is_none()))?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)
