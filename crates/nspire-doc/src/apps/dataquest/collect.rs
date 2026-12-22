@@ -126,6 +126,7 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 	let mut stamps = last_stamp(root);
 	let mut tracker = highest(root, "trackerId");
 	let mut style = highest(root, "PPType") as i32;
+	let old = data_world(root).runs.pop().map_or(Vec::new(), |r| r.columns);
 	let specs = std::iter::once(&c.base).chain(c.sensors.iter().map(|s| &s.spec));
 	let wanted: Vec<(&String, &ColumnSpec)> = names.iter().zip(specs).collect();
 	for run in data_world(root).runs {
@@ -177,6 +178,12 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 		})?;
 		show_in_tables(root, &added, 0, 0);
 		store_lists(root, id)?;
+	}
+	let (base, names) = names.split_first().ok_or_else(|| invalid("no base column"))?;
+	for (s, name) in c.sensors.iter().zip(names) {
+		if s.number == USB_MOTION && !old.iter().any(|o| same(&o.name, name)) {
+			add_motion(root, c, base, (name, &s.spec.unit))?;
+		}
 	}
 	Ok(())
 }
@@ -332,27 +339,20 @@ pub(super) fn add_offline(root: &mut Element, c: &Collection) -> Result<(), Erro
 	if let Some((_, column)) = data_world(root).column(ids[1]) {
 		store_meter(root, None, &column.name)?;
 	}
-	if s.number == USB_MOTION {
-		add_motion(root, c, &ids)?;
-	}
 	add_meters(root, &ids[1..])
 }
 
-/// Velocity and Acceleration of a motion sensor, whose columns are `ids` with the base first **[TI]**.
-fn add_motion(root: &mut Element, c: &Collection, ids: &[u32]) -> Result<(), Error> {
-	let world = data_world(root);
-	let [Some((_, time)), Some((_, position))] = [ids[0], ids[1]].map(|id| world.column(id)) else {
-		return Err(invalid("a motion sensor without its columns"));
-	};
+/// Velocity and Acceleration, which a motion sensor brings with its column `position` of the unit `unit` **[TI]**.
+fn add_motion(root: &mut Element, c: &Collection, time: &str, (position, unit): (&str, &str)) -> Result<(), Error> {
 	let names = [("Velocity", "Vel"), ("Acceleration", "Acc")];
 	let sensors = names.into_iter().zip(columns::MOTION_UNITS).zip(1..);
 	let sensors = sensors.map(|(((name, short), per), order)| Recorded {
 		spec: ColumnSpec {
 			name: name.into(),
 			short: short.into(),
-			unit: format!("{}{per}", position.unit),
+			unit: format!("{unit}{per}"),
 			precision: 2,
-			formula: Some(format!("derivative ({}, {}, {order}, 0)", position.name, time.name)),
+			formula: Some(format!("derivative ({position}, {time}, {order}, 0)")),
 			..ColumnSpec::default()
 		},
 		..Recorded::default()
@@ -850,6 +850,39 @@ mod tests {
 		assert!((cell(2, 6) - 18.0).abs() < 1e-9 && (cell(3, 6) - 6.0).abs() < 1e-9);
 		assert_eq!((&*run.columns[2].unit, &*run.columns[3].unit), ("m/s", "m/s²"));
 		assert!(run.columns[2..4].iter().all(|c| c.values.iter().all(Option::is_some)));
+	}
+
+	/// A connected one brings them too, once: with its set-up or its first collection.
+	#[test]
+	fn a_connected_motion_sensor_brings_them_too() {
+		let values: Vec<_> = (0..12).map(|i| Some(0.75 * f64::from(i * i))).collect();
+		let motion = |values: &[Option<f64>]| Recorded {
+			number: 69,
+			..sensor("USB_MD", spec("Position", "Pos", "m", 3), values)
+		};
+		let all = ["Time", "Position", "Velocity", "Acceleration", "x", "y"];
+		for set_up in [true, false] {
+			let mut root = experiment();
+			if set_up {
+				let VernierEdit::Collect(c) = collection(None, 0, vec![motion(&[])]) else {
+					unreachable!()
+				};
+				let (world, _) = edit(&mut root, VernierEdit::SetUp(c)).unwrap();
+				assert_eq!(names(&world.runs[0]), all);
+			}
+			for _ in 0..2 {
+				edit(&mut root, collection(None, 12, vec![motion(&values)])).unwrap();
+			}
+			let world = data_world(&root);
+			for run in &world.runs {
+				assert_eq!(names(run), all);
+			}
+			let last = world.runs.last().unwrap();
+			assert!((last.columns[2].values[6].unwrap() - 18.0).abs() < 1e-9);
+			assert_eq!((&*last.columns[2].unit, &*last.columns[3].unit), ("m/s", "m/s²"));
+			let xml = root.to_xml();
+			assert_eq!(xml.matches("<vst:mtr ").count(), 1);
+		}
 	}
 
 	/// What TI's software gave for these readings with 7 points.

@@ -3664,8 +3664,8 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
 - **[TI]** With Use Recommended Sensor Settings on, Add and Remove also set the rate and the duration that suit the
   sensors: the longest interval and the longest duration of all. Go!Motion has 0.05 s and 5 s, a spirometer 0.04 s and
   20 s, both together 0.05 s and 20 s. Without a sensor they are 0.2 s and 40 s again.
-- **[TI]** An offline Go!Motion also brings the calculated columns `Velocity` and `Acceleration`, with the expressions
-  `derivative (Position, Time, 1, 0)` and `derivative (Position, Time, 2, 0)`. They have no meter.
+- **[TI]** A Go!Motion, connected or offline, also brings the calculated columns `Velocity` and `Acceleration`, with the
+  expressions `derivative (Position, Time, 1, 0)` and `derivative (Position, Time, 2, 0)`. They have no meter.
 - **[TI]** A derivative over `2h+1` points (Derivative Settings) is the weighted mean of the slopes between the rows
   `r−k` and `r+k`, for `k` from 1 to `h`, with the weights `h+1−k`. The first and the last row stand for those beyond
   them. The second derivative is the derivative of the first.
