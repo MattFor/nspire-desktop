@@ -198,8 +198,10 @@ pub fn shell_blocks(c: &Ctx) -> Result<(), String> {
 	state("", None, ">>>")?;
 	c.h.wait("block ran", 20, || !t.python.running() && t.python.globals() == ["a"])?;
 	enter("a");
-	c.h.wait("a", 20, || t.python.transcript().ends_with(">>>a\n42\n"))
-		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	c.h.wait("a", 20, || {
+		!t.python.running() && t.python.transcript().ends_with(">>>a\n42\n")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
 	check(
 		t.python
 			.transcript()
@@ -213,8 +215,10 @@ pub fn shell_blocks(c: &Ctx) -> Result<(), String> {
 	c.h.pump(100);
 	c.h.shot("qa-05-shell-block.png")?;
 	enter("");
-	c.h.wait("loop ran", 20, || t.python.transcript().ends_with("...\n0\n5\n"))
-		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	c.h.wait("loop ran", 20, || {
+		!t.python.running() && t.python.transcript().ends_with("...\n0\n5\n")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
 	enter("s = \"\"\"x");
 	enter("");
 	enter("y\"\"\"");
@@ -223,14 +227,18 @@ pub fn shell_blocks(c: &Ctx) -> Result<(), String> {
 		!t.python.running() && t.python.globals().iter().any(|g| g == "s")
 	})?;
 	enter("len(s)");
-	c.h.wait("len", 20, || t.python.transcript().ends_with("4\n"))
-		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	c.h.wait("len", 20, || {
+		!t.python.running() && t.python.transcript().ends_with("4\n")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
 	// ti_system.eval_function takes a function name only, not an expression to splice in.
 	enter("from ti_system import *");
 	c.h.wait("import", 20, || !t.python.running())?;
 	enter("print(eval_function('abs', -3))");
-	c.h.wait("eval_function", 20, || t.python.transcript().ends_with("3.0\n"))
-		.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
+	c.h.wait("eval_function", 20, || {
+		!t.python.running() && t.python.transcript().ends_with("3.0\n")
+	})
+	.map_err(|e| format!("{e}: {:?}", t.python.transcript()))?;
 	for line in [
 		"try:",
 		"  eval_function('abs(-3)+abs', -3)",
