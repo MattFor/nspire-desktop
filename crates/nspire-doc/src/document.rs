@@ -8,6 +8,7 @@ use crate::xml::{self, Element, Node, XmlDoc};
 use crate::{Edit, Error, invalid, structure};
 use nspire_math::format::DisplaySettings;
 use nspire_tns::{METHOD_TI, Package, RawEntry};
+use std::borrow::Cow;
 
 /// The declaration every TI XML entry starts with (spec section 4.1).
 pub(crate) const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>";
@@ -457,7 +458,8 @@ impl Document {
 	/// result for its size.
 	pub fn save(&self) -> Result<Vec<u8>, Error> {
 		let files: usize = self.files.iter().map(|f| f.data.len()).sum();
-		let parts = std::iter::once(&self.doc_xml).chain(self.problems.iter().map(|p| &p.dom));
+		let problems: Vec<_> = self.problems.iter().map(|p| with_placeholders(&p.dom)).collect();
+		let parts = std::iter::once(&self.doc_xml).chain(problems.iter().map(|p| &**p));
 		if files > nspire_tns::MAX_TOTAL - nspire_tns::MAX_XML
 			|| parts.map(|x| x.root.items()).sum::<usize>() > xml::MAX_ITEMS
 		{
@@ -466,8 +468,8 @@ impl Document {
 		let mut entries = Vec::with_capacity(1 + self.problems.len() + self.files.len());
 		let mut size = 0;
 		entries.push(self.xml_entry("Document.xml", &self.doc_xml, self.doc_origin, &mut size)?);
-		for (i, p) in self.problems.iter().enumerate() {
-			entries.push(self.xml_entry(&format!("Problem{}.xml", i + 1), &p.dom, p.origin, &mut size)?);
+		for (i, (p, dom)) in self.problems.iter().zip(&problems).enumerate() {
+			entries.push(self.xml_entry(&format!("Problem{}.xml", i + 1), dom, p.origin, &mut size)?);
 		}
 		if size > nspire_tns::MAX_XML {
 			return Err(Error::TooLarge);
@@ -494,6 +496,10 @@ impl Document {
 			.filter(|(i, c)| *i == card || c.as_element().is_none_or(|e| e.local_name() != "card"))
 			.map(|(_, c)| c.clone())
 			.collect();
+		root.children
+			.iter_mut()
+			.filter_map(Node::as_element_mut)
+			.for_each(drop_placeholders);
 		let names = whole.children[card]
 			.as_element()
 			.map(|c| self.files_named_in(c))
@@ -1485,8 +1491,41 @@ impl<'a> PaneRef<'a> {
 	}
 }
 
+/// Whether `e` is an application of a page.
 pub(crate) fn is_widget(e: &Element) -> bool {
-	e.local_name() == "wdgt"
+	e.local_name() == "wdgt" && !is_placeholder(e)
+}
+
+/// What TI writes for a place without an application.
+const PLACEHOLDER: &str = "TI.Placeholder";
+
+fn is_placeholder(e: &Element) -> bool {
+	e.local_name() == "wdgt" && e.attr("type").as_deref() == Some(PLACEHOLDER)
+}
+
+/// Take TI's placeholders off a page: before its applications change, or they would take up places of the layout.
+pub(crate) fn drop_placeholders(card: &mut Element) {
+	card.children.retain(|n| !n.as_element().is_some_and(is_placeholder));
+}
+
+/// `problem` as it is saved. TI's software ends with an access violation when it shows a page without any `wdgt`.
+fn with_placeholders(problem: &XmlDoc) -> Cow<'_, XmlDoc> {
+	let bare = |e: &Element| e.local_name() == "card" && !e.elements().any(|w| w.local_name() == "wdgt");
+	if !problem.root.elements().any(bare) {
+		return Cow::Borrowed(problem);
+	}
+	let mut problem = problem.clone();
+	let cards = problem.root.children.iter_mut().filter_map(Node::as_element_mut);
+	for card in cards.filter(|e| bare(e)) {
+		card.self_closing = false;
+		card.children.push(Node::Element(
+			Element::new("wdgt")
+				.attr_with("xmlns:ph", "urn:TI.Placeholder")
+				.attr_with("type", PLACEHOLDER)
+				.child_with(Element::with_text("ph:mFlags", "16")),
+		));
+	}
+	Cow::Owned(problem)
 }
 
 /// The index in `e.children` of the `n`-th child element named `local` (any prefix).
@@ -1498,7 +1537,10 @@ pub(crate) fn nth_named(e: &Element, local: &str, n: usize) -> Option<usize> {
 }
 
 pub(crate) fn nth_widget(card: &Element, n: usize) -> Option<usize> {
-	nth_named(card, "wdgt", n)
+	card.indexed_elements()
+		.filter(|(_, e)| is_widget(e))
+		.nth(n)
+		.map(|(i, _)| i)
 }
 
 /// How many children named `local` come before child index `end`.
@@ -1511,7 +1553,11 @@ fn count_named(e: &Element, end: usize, local: &str) -> usize {
 }
 
 fn count_widgets(card: &Element, end: usize) -> usize {
-	count_named(card, end, "wdgt")
+	card.children[..end]
+		.iter()
+		.filter_map(Node::as_element)
+		.filter(|e| is_widget(e))
+		.count()
 }
 
 fn problem_number(name: &str) -> Option<u32> {
@@ -1549,7 +1595,7 @@ pub(crate) fn new_problem() -> XmlDoc {
 	xml::parse(&xml).expect("built-in problem")
 }
 
-/// A new page without applications, as TI 6.3 writes it.
+/// A new page without applications.
 pub(crate) fn new_card(layout: Layout) -> Element {
 	let mut card = Element::new("card");
 	layout.write(&mut card);

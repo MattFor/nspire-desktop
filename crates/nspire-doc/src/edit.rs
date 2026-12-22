@@ -7,7 +7,7 @@ use crate::apps::{
 use crate::deps::Dependent;
 use crate::document::{
 	AppClip, Change, Document, Layout, MAX_PAGES, MAX_PANES, MAX_PROBLEMS, PageClip, PageId, PageSize, PaneId,
-	ProblemClip, is_widget, new_card, new_problem, nth_named, nth_widget,
+	ProblemClip, drop_placeholders, is_widget, new_card, new_problem, nth_named, nth_widget,
 };
 use crate::image::Image;
 use crate::journal::Target;
@@ -499,6 +499,7 @@ impl Document {
 				let ci = self.card_index(page)?;
 				self.mutate_problem(page.problem, |root| {
 					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					drop_placeholders(card);
 					layout.write(card);
 					Ok(())
 				})
@@ -543,6 +544,7 @@ impl Document {
 						_ => return Err(structure("card")),
 					};
 					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					drop_placeholders(card);
 					let layout = match card.elements().filter(|e| is_widget(e)).count() + moved.len() {
 						0 | 1 => Layout::SINGLE,
 						2 => Layout::LEFT_RIGHT,
@@ -573,6 +575,7 @@ impl Document {
 				let ci = self.card_index(page)?;
 				self.mutate_problem(page.problem, |root| {
 					let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+					drop_placeholders(card);
 					let at: Vec<usize> = card
 						.indexed_elements()
 						.filter(|(_, e)| is_widget(e))
@@ -992,6 +995,7 @@ impl Document {
 	fn put_widget(&mut self, pane: PaneId, ci: usize, widget: Element) -> Result<(), Error> {
 		self.mutate_problem(pane.problem, |root| {
 			let card = root.children[ci].as_element_mut().ok_or_else(|| structure("card"))?;
+			drop_placeholders(card);
 			let pos = match nth_widget(card, pane.pane) {
 				Some(i) => i,
 				None => card

@@ -2455,3 +2455,54 @@ fn copies_bring_their_variables() {
 		assert_eq!(other.save().unwrap(), before);
 	}
 }
+
+/// TI's software ends at a page without any `wdgt`. Its own empty page has a `TI.Placeholder`, which is no application.
+#[test]
+fn an_empty_page_is_saved_as_ti_writes_it() {
+	const EMPTY: &str = "<flag>0</flag><wdgt xmlns:ph=\"urn:TI.Placeholder\" type=\"TI.Placeholder\"><ph:mFlags>16</ph:mFlags></wdgt></card>";
+	let at = |pane| PaneId {
+		problem: 0,
+		page: 1,
+		pane,
+	};
+	let panes = |doc: &Document| doc.problem(0).unwrap().page(1).unwrap().pane_count();
+	let xml = |doc: &Document| {
+		let saved = nspire_tns::Package::read(&doc.save().unwrap()).unwrap();
+		saved
+			.entries
+			.iter()
+			.find(|e| e.name == "Problem1.xml")
+			.unwrap()
+			.xml()
+			.unwrap()
+	};
+	let mut doc = Document::new(NewApp::Notes);
+	doc.apply(Edit::AddPage {
+		at: at(0).page_id(),
+		app: None,
+	})
+	.unwrap();
+	assert_eq!(xml(&doc).matches(EMPTY).count(), 1, "{}", xml(&doc));
+
+	let mut doc = Document::open(&doc.save().unwrap()).unwrap();
+	assert_eq!(panes(&doc), 0);
+	let untouched = doc.save().unwrap();
+	assert_eq!(Document::open(&untouched).unwrap().save().unwrap(), untouched);
+	doc.apply(Edit::InsertApp {
+		pane: at(0),
+		app: NewApp::Calculator,
+	})
+	.unwrap();
+	assert_eq!(panes(&doc), 1);
+	assert!(!xml(&doc).contains("Placeholder"), "{}", xml(&doc));
+	doc.apply(Edit::RemoveApp { pane: at(0) }).unwrap();
+	assert_eq!(xml(&doc).matches(EMPTY).count(), 1);
+	assert!(doc.saved_page(at(0).page_id()).unwrap().panes.is_empty());
+
+	// Grouped with the page before it, the empty page leaves nothing behind.
+	doc.apply(Edit::GroupPages {
+		page: PageId { problem: 0, page: 0 },
+	})
+	.unwrap();
+	assert!(!xml(&doc).contains("Placeholder"));
+}
