@@ -2665,8 +2665,10 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 
 - While a cell is edited, only Recalculate, Fill, the typed functions and the distributions stay active. Random
   Sample, Cumulative Sum List, Difference List and Augment stay active only in a formula cell's edit.
-- Not built: TI's problem flag (`+0xcc`), which also greys Data Capture, Generate Sequence and some List
-  Operations; its meaning is not known.
+- TI's code also greys Data Capture, Generate Sequence, Quick Graph, Summary Plot and some List Operations by a flag of
+  the sheet. It is the sheet inside a list question, which the question page embeds (`qn:wdgt type="tabulator"`): with
+  the flag, a command `Add Column` works below four columns, which the Lists menu does not have [inferred]. A Lists &
+  Spreadsheet page never has the flag.
 
 #### 12.16.4 Distributions from Lists, TI run 7
 
