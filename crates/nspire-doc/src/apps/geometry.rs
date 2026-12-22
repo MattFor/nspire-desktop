@@ -1744,6 +1744,16 @@ pub enum GeometryEdit {
 		/// 0 to 2.
 		style: u8,
 	},
+	/// Edit ▸ Color: the line, point or text colour of objects `of` becomes the palette's `name` (`Navy` … `Black`), or
+	/// with `fill` their fill colour, `None` for no fill. An object without such a colour stays as it is.
+	Colour {
+		/// The objects.
+		of: Vec<u32>,
+		/// A name of [`super::notes::PALETTE`], or `None`.
+		name: String,
+		/// The fill, not the line.
+		fill: bool,
+	},
 	/// Settings: Display Digits and Geometry Angle become `digits` and `angle` (1 radian, 2 degree, 3 gradian) for
 	/// every measurement and Calculate result on the page, as TI changes them (run 8). Apply it
 	/// before the document's `gg_ddig` and `gg_geomang` change: the values are converted from the old unit.
@@ -3206,6 +3216,29 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				}
 			}
 			write_positions(objs, ns, &after, &fig, &ti);
+			Ok(())
+		}
+		GeometryEdit::Colour { of, name, fill } => {
+			let colour = if fill && name == "None" {
+				NO_FILL
+			} else {
+				super::graphs::object_colour(&name, fill).ok_or_else(|| invalid(format!("no colour {name}")))?
+			};
+			let keys: &[&str] = if fill { &["afco"] } else { &["alco", "acol", "atco"] };
+			let objs = objs_mut(w, ns)?;
+			let mut coloured = false;
+			for id in of {
+				let Some(e) = object_mut(objs, ns, id) else { continue };
+				for key in keys {
+					if ns.find(e, key).is_some() {
+						set_text(e, ns, key, &colour.to_string());
+						coloured = true;
+					}
+				}
+			}
+			if !coloured {
+				return Err(invalid("these objects have no such colour"));
+			}
 			Ok(())
 		}
 		GeometryEdit::Attributes { id, weight, style } => {

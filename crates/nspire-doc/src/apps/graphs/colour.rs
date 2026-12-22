@@ -34,6 +34,14 @@ pub(super) fn set_grid_colour(objs: &mut Element, ns: &Ns, rgb: u32) -> Result<(
 	Ok(())
 }
 
+/// The palette's colour `name` as an object stores it, for its line or its fill.
+pub(in crate::apps) fn object_colour(name: &str, fill: bool) -> Option<u32> {
+	if fill {
+		return PALETTE.iter().find(|p| p.0 == name).map(|p| p.1);
+	}
+	palette_colour(name).map(stored)
+}
+
 /// The colour a graph object's stored one shows.
 pub fn shown_colour(file: u32) -> u32 {
 	let rgb = PALETTE.iter().filter_map(|p| palette_colour(p.0));

@@ -1,40 +1,28 @@
 //! The menu of a right click or the Menu key: on an object what can be done with it, elsewhere the page's own tools.
 
 use super::*;
-use gtk::gio;
+use crate::model::geometrymenu::{OBJECT_CONTEXT, PAGE_CONTEXT};
+use crate::ui::graphmenu;
 
-/// What an item of an object's menu does with the object.
-type Does = fn(&GeometryView, u32);
+/// Whether TI's menu offers `command` for object `o`.
+fn offered(command: &str, o: &FigObject) -> bool {
+	let class = o.class.as_str();
+	match command {
+		"label" | "angle" | "directed-angle" => class == "point",
+		"attributes" => Takes::Lined.fits(class),
+		"redefine" => nspire_doc::apps::POINTS.contains(&o.constructor.as_str()),
+		"coordinates" => class != "segment" && Takes::Equation.fits(class),
+		"length" => Takes::Length.fits(class),
+		"area" => Takes::Closed.fits(class),
+		"slope" => Takes::Straight.fits(class),
+		"geometry-trace" => class == "point" || Takes::Lined.fits(class),
+		_ => true,
+	}
+}
 
 impl GeometryView {
-	/// Opens the menu on a right click, and gives its items their actions.
+	/// Opens the menu on a right click.
 	pub(super) fn add_context_menu(&self) {
-		let group = gio::SimpleActionGroup::new();
-		let does: [(&str, Does); 5] = [
-			("attributes", GeometryView::ask_attributes),
-			("hide", |v, id| {
-				v.apply("Hide/Show", GeometryEdit::Show { id, shown: false });
-			}),
-			("conditions", GeometryView::ask_conditions),
-			("redefine", |v, id| {
-				v.set_tool(Tool::Redefine);
-				v.taken.borrow_mut().push(id);
-			}),
-			("delete", |v, _| v.delete_selected()),
-		];
-		for (name, run) in does {
-			let action = gio::SimpleAction::new(name, None);
-			let weak = Rc::downgrade(&self.0);
-			action.connect_activate(move |_, _| {
-				let v = weak.upgrade().map(GeometryView);
-				let id = v.as_ref().and_then(|v| v.selected.borrow().last().copied());
-				if let (Some(v), Some(id)) = (v, id) {
-					run(&v, id);
-				}
-			});
-			group.add_action(&action);
-		}
-		self.pointed.insert_action_group("figure", Some(&group));
 		let click = gtk::GestureClick::builder()
 			.button(gdk::BUTTON_SECONDARY)
 			.propagation_phase(gtk::PropagationPhase::Capture)
@@ -74,46 +62,74 @@ impl GeometryView {
 	/// this view.
 	fn context_menu(&self, id: Option<u32>, (x, y): (f64, f64)) -> bool {
 		self.input.grab_focus();
-		let menu = gio::Menu::new();
-		if let Some(id) = id {
+		let items = if let Some(id) = id {
 			self.set_tool(Tool::Pointer);
-			let held = self.selected.borrow().contains(&id);
-			if !held {
-				*self.selected.borrow_mut() = vec![id];
-			} else {
-				// The menu is about the object under the pointer; Delete takes the others too.
-				let mut selected = self.selected.borrow_mut();
-				selected.retain(|&s| s != id);
-				selected.push(id);
+			let mut selected = self.selected.borrow_mut();
+			// The menu is about the object under the pointer; Delete takes the other selected ones too.
+			if !selected.contains(&id) {
+				selected.clear();
 			}
-			self.area.queue_draw();
-			let page = self.page.borrow();
-			let Some(o) = page.as_ref().and_then(|p| self.object(p, id)) else {
-				return false;
-			};
-			if Takes::Lined.fits(&o.class) {
-				menu.append(Some("Attributes"), Some("figure.attributes"));
-			}
-			menu.append(Some("Hide"), Some("figure.hide"));
-			menu.append(Some("Delete"), Some("figure.delete"));
-			if nspire_doc::apps::POINTS.contains(&o.constructor.as_str()) {
-				menu.append(Some("Redefine"), Some("figure.redefine"));
-			}
-			menu.append(Some("Conditions..."), Some("figure.conditions"));
+			selected.retain(|&s| s != id);
+			selected.push(id);
+			drop(selected);
+			self.selection_changed();
+			OBJECT_CONTEXT
 		} else if self.host.is_some() || self.graphs().is_some() {
 			return false;
 		} else {
-			for (label, command) in [
-				("Hide/Show", "hide-show"),
-				("Select Region", "select-region"),
-				("Text", "text"),
-				("Delete all", "delete-all"),
-				("Erase Geometry Trace", "erase-trace"),
-			] {
-				menu.append(Some(label), Some(&format!("win.geometry-menu::{command}")));
-			}
+			PAGE_CONTEXT
+		};
+		let page = self.page.borrow();
+		let object = id.zip(page.as_ref()).and_then(|(id, p)| self.object(p, id));
+		if id.is_some() && object.is_none() {
+			return false;
 		}
+		let action = |command: &str| {
+			let on = match object {
+				Some(o) => offered(command.trim_start_matches("picked-"), o),
+				None => command != "erase-trace" || self.has_trace(),
+			};
+			if on { "geometry-menu" } else { "unavailable" }.to_owned()
+		};
+		let menu = graphmenu::context(items, &self.tools(), &action);
 		crate::ui::popup_menu(&self.pointed, &menu, x, y);
 		true
+	}
+
+	/// Whether Erase Geometry Trace has something to take away.
+	pub fn has_trace(&self) -> bool {
+		!self.traced.borrow().is_empty() || !self.trail.borrow().is_empty()
+	}
+
+	/// What the menu of the object selected last does with it: `command` without its `picked-`. A tool starts with the
+	/// object taken.
+	pub(super) fn picked_menu(&self, command: &str) {
+		let Some(id) = self.selected() else { return };
+		match command {
+			"attributes" => self.ask_attributes(id),
+			"conditions" => self.ask_conditions(id),
+			"delete" => self.delete_selected(),
+			"hide" => {
+				self.apply("Hide/Show", GeometryEdit::Show { id, shown: false });
+			}
+			"label" => {
+				self.commit_name();
+				let page = self.page.borrow();
+				let name = page.as_ref().and_then(|p| self.object(p, id)?.name.clone());
+				drop(page);
+				self.placed.set(Some(id));
+				*self.naming.borrow_mut() = Some((id, name.unwrap_or_default()));
+				self.place_marks();
+			}
+			_ => {
+				self.menu(command);
+				match self.tool.get() {
+					Tool::Redefine => self.taken.borrow_mut().push(id),
+					Tool::Trace => self.traced.borrow_mut().push(id),
+					_ => self.take(id),
+				}
+				self.area.queue_draw();
+			}
+		}
 	}
 }

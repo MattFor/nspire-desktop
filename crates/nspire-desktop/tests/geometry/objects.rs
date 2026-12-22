@@ -515,25 +515,76 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	right(37.0, 53.55)?;
 	c.wait("the bisector's menu", || !items().is_empty())?;
 	c.h.shot("geometry-context-menu.png")?;
-	// GTK can keep the label of an earlier tooltip after the items.
-	check(
-		items().starts_with(&["Attributes", "Hide", "Delete", "Conditions..."].map(str::to_owned)),
-		|| format!("{:?}", items()),
-	)?;
-	c.h.xdotool(&["key", "Down", "Return"])?;
+	let shown = items();
+	let mut at = shown.iter();
+	for want in [
+		"Recent",
+		"Label",
+		"Attributes",
+		"Hide",
+		"Delete",
+		"Redefine",
+		"Coordinates and Equations",
+		"Measurement",
+		"Geometry Trace",
+		"Pin",
+		"Color",
+		"Conditions...",
+	] {
+		check(at.any(|i| i == want), || format!("no {want} in its place: {shown:?}"))?;
+	}
+	// Label is grey for a line, so the second key is on Hide.
+	c.h.xdotool(&["key", "Down", "Down", "Return"])?;
 	c.wait("the bisector hidden", || {
 		objects().iter().any(|o| o.constructor == "perpbis_pp" && !o.shown)
 	})?;
 	c.wait("the menu gone", || items().is_empty())?;
 	right(62.0, 58.0)?;
 	c.wait("the page's menu", || items().contains(&"Delete all".to_owned()))?;
+	check(
+		["Point On", "Perpendicular Bisector", "Midpoint", "Triangle"]
+			.iter()
+			.all(|t| items().iter().any(|i| i == t)),
+		|| format!("the tools used are not in Recent: {:?}", items()),
+	)?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the menu gone", || items().is_empty())?;
+	// Label takes the point under the pointer: its name is typed on the page.
+	right(47.0, 44.0)?;
+	c.wait("the midpoint's menu", || !items().is_empty())?;
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("the menu gone", || items().is_empty())?;
+	c.h.xdotool(&["key", "Q", "Return"])?;
+	c.wait("the midpoint named", || {
+		objects()
+			.iter()
+			.any(|o| o.constructor == "midpt_s" && o.name.as_deref() == Some("Q"))
+	})?;
+	// A tool of the menu starts with the object taken: one click places the triangle's perimeter.
+	right(43.5, 49.0)?;
+	c.wait("the triangle's menu", || !items().is_empty())?;
+	w.activate_with("geometry-menu", "picked-length");
+	c.h.xdotool(&["key", "Escape"])?;
+	c.wait("the menu gone", || items().is_empty())?;
+	click(c, &v, 58.0, 50.0)?;
+	c.wait("the perimeter", || count("perim_pol") == 1)?;
+	w.activate_with("geometry-menu", "pointer");
 	click(c, &v, 43.5, 49.0)?;
 	c.wait("the triangle selected", || v.selected().is_some())?;
+	c.wait("its colours to choose", || {
+		w.action_enabled("line-color") && w.action_enabled("notes-fill-color")
+	})?;
+	w.activate_with("line-color", "Red");
+	w.activate_with("notes-fill-color", "Yellow");
+	c.wait("a red triangle, filled yellow", || {
+		objects()
+			.iter()
+			.any(|o| o.constructor == "triangle_ppp" && (o.colour, o.fill) == (Some(16_646_144), Some(16_776_704)))
+	})?;
+	c.h.shot("geometry-colours.png")?;
 	c.h.xdotool(&["key", "Menu"])?;
 	c.wait("the triangle's menu", || items().contains(&"Delete".to_owned()))?;
-	c.h.xdotool(&["key", "Down", "Down", "Return"])?;
+	c.h.xdotool(&["key", "Down", "Down", "Down", "Return"])?;
 	c.wait("the triangle deleted", || {
 		count("triangle_ppp") == 0 && count("side_pol") == 0
 	})

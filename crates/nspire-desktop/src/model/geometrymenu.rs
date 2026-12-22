@@ -4,14 +4,16 @@
 
 use super::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 
+const SELECT: Item = Sub(
+	"Select",
+	&[Insert("Region", "select-region"), Off("Image"), Off("Grid")],
+);
+
 const ACTIONS: Item = Sub(
 	"Actions",
 	&[
 		Insert("Pointer", "pointer"),
-		Sub(
-			"Select",
-			&[Insert("Region", "select-region"), Off("Image"), Off("Grid")],
-		),
+		SELECT,
 		Insert("Hide/Show", "hide-show"),
 		Separator,
 		Insert("Attributes", "attributes"),
@@ -227,6 +229,41 @@ const WINDOW_VIEW: [Item; 2] = [
 			Insert("Hide Object Selection Guides", "selection-guides"),
 		],
 	),
+];
+
+/// The menu of an object (a right click on it) in TI's order, below Recent. A `picked-` command is about that object.
+pub const OBJECT_CONTEXT: &[Item] = &[
+	Insert("Label", "picked-label"),
+	Insert("Attributes", "picked-attributes"),
+	Insert("Hide", "picked-hide"),
+	Insert("Delete", "picked-delete"),
+	Insert("Redefine", "picked-redefine"),
+	Insert("Coordinates and Equations", "picked-coordinates"),
+	Sub(
+		"Measurement",
+		&[
+			Insert("Length", "picked-length"),
+			Insert("Area", "picked-area"),
+			Insert("Slope", "picked-slope"),
+			Insert("Angle", "picked-angle"),
+			Insert("Directed Angle", "picked-directed-angle"),
+		],
+	),
+	Insert("Geometry Trace", "picked-geometry-trace"),
+	Off("Pin"),
+	Sub("Color", super::mathbox::COLOR),
+	Insert("Conditions...", "picked-conditions"),
+];
+
+/// The menu of the empty page, below Recent.
+pub const PAGE_CONTEXT: &[Item] = &[
+	Insert("Hide/Show", "hide-show"),
+	SELECT,
+	Off("Window / Zoom"),
+	Insert("Text", "text"),
+	Insert("Delete all", "delete-all"),
+	Insert("Erase Geometry Trace", "erase-trace"),
+	Off("Pin"),
 ];
 
 /// The menu of a Geometry page: Geometry's own, or while the analytic window shows the Graphs menu (run 11).

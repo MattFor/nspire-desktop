@@ -622,7 +622,7 @@ fn look_tag(name: &str, f: &TextFormat) -> gtk::TextTag {
 }
 
 /// The palette name of a text colour (`fill`: a fill colour, `None` for none); empty for a colour not in it.
-fn color_name(v: u32, fill: bool) -> &'static str {
+pub(super) fn color_name(v: u32, fill: bool) -> &'static str {
 	if fill && v == NO_FILL {
 		return "None";
 	}
@@ -1015,10 +1015,14 @@ pub fn actions(w: &WeakWindow) -> Vec<(&'static str, gio::SimpleAction)> {
 		let a = gio::SimpleAction::new_stateful(name, Some(glib::VariantTy::STRING), &start.to_variant());
 		let w = w.clone();
 		a.connect_activate(move |_, p| {
-			if let Some(value) = p
-				.and_then(glib::Variant::get::<String>)
-				.and_then(|c| color_value(&c, fill))
-			{
+			let name = p.and_then(glib::Variant::get::<String>);
+			let figure = w
+				.upgrade()
+				.filter(|_| fill)
+				.and_then(|w| w.current_tab()?.picked_figure());
+			if let (Some(v), Some(name)) = (figure, &name) {
+				v.set_colour(name, true);
+			} else if let Some(value) = name.and_then(|c| color_value(&c, fill)) {
 				restyle_current(&w, move |f| {
 					if fill {
 						TextFormat { fill: value, ..f }

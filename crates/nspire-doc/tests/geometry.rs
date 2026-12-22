@@ -2080,6 +2080,41 @@ fn measurement_transfer_and_attributes_as_ti_writes_them() {
 	keep(&doc, "geometry-transfer");
 }
 
+/// Edit ▸ Color of a triangle, a point and a segment: each takes what it has, the palette's values are TI's, and a text
+/// or an unknown name takes none.
+#[test]
+fn objects_take_the_colours_of_the_palette() {
+	let (mut doc, [a, _, _, s, t]) = triangle();
+	let colour = |of: &[u32], name: &str, fill| Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Colour {
+			of: of.to_vec(),
+			name: name.into(),
+			fill,
+		},
+	};
+	let stored = |doc: &Document, id: u32| {
+		let o = page(doc).objects.into_iter().find(|o| o.id == id).expect("the object");
+		(o.colour, o.fill)
+	};
+	let segment = stored(&doc, s);
+	doc.apply(colour(&[a, s, t], "Yellow", true)).expect("fills");
+	assert_eq!(stored(&doc, t), (Some(65_536), Some(16_776_704)));
+	assert_eq!(stored(&doc, s), segment);
+	doc.apply(colour(&[a, t], "Red", false)).expect("colours");
+	assert_eq!(stored(&doc, a).0, Some(16_646_144));
+	assert_eq!(stored(&doc, t), (Some(16_646_144), Some(16_776_704)));
+	doc.apply(colour(&[t], "None", true)).expect("empties");
+	assert_eq!(stored(&doc, t).1, Some(268_435_199));
+	for bad in [
+		colour(&[s], "Red", true),
+		colour(&[t], "None", false),
+		colour(&[t], "Rot", true),
+	] {
+		assert!(doc.apply(bad.clone()).is_err(), "{bad:?}");
+	}
+}
+
 /// Calculate of a free text with the length of AB for its variable: TI 6.3's four objects (run 6), a result that
 /// follows a drag, and refusals for a missing value or a text that is no expression.
 #[test]

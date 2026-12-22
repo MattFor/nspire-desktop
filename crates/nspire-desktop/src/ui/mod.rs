@@ -20,6 +20,7 @@ pub mod finance;
 mod fitrow;
 pub mod functable;
 pub mod geometry;
+pub mod graphmenu;
 mod graphs;
 mod graphwindow;
 mod gutter;

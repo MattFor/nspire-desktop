@@ -1564,7 +1564,7 @@ impl GeometryView {
 				None => selected.clear(),
 			}
 			drop(selected);
-			self.area.queue_draw();
+			self.selection_changed();
 			return;
 		}
 		if tool == Tool::Region {
@@ -1912,6 +1912,58 @@ impl GeometryView {
 			.map(|(t, _)| *t)
 			.collect();
 		*self.selected.borrow_mut() = inside;
+		self.selection_changed();
+	}
+
+	/// After another object was selected: it shows, and Edit ▸ Color follows.
+	fn selection_changed(&self) {
+		self.area.queue_draw();
+		let weak = Rc::downgrade(&self.0);
+		glib::idle_add_local_once(move || {
+			let Some(v) = weak.upgrade().map(GeometryView) else {
+				return;
+			};
+			let Some(w) = v.tab.upgrade().and_then(|t| t.window()) else {
+				return;
+			};
+			w.update_actions();
+			let page = v.page.borrow();
+			let picked = v.selected().zip(page.as_ref()).and_then(|(id, p)| v.object(p, id));
+			let checked = w
+				.win
+				.lookup_action("notes-fill-color")
+				.and_downcast::<gtk::gio::SimpleAction>();
+			if let (Some(fill), Some(a)) = (picked.and_then(|o| o.fill), checked) {
+				a.set_state(&super::notes::color_name(fill, true).to_variant());
+			}
+		});
+	}
+
+	/// Whether a line colour, or with `fill` a fill colour, goes onto something selected.
+	pub fn takes_colour(&self, fill: bool) -> bool {
+		let (page, selected) = (self.page.borrow(), self.selected.borrow());
+		let mut picked = page
+			.iter()
+			.flat_map(|p| &p.objects)
+			.filter(|o| selected.contains(&o.id));
+		picked.any(|o| {
+			if fill {
+				o.fill.is_some()
+			} else {
+				o.colour.is_some() && !matches!(o.class.as_str(), "label" | "text")
+			}
+		})
+	}
+
+	/// Edit ▸ Color: what is selected in the palette's colour `name`, its lines or its fill.
+	pub fn set_colour(&self, name: &str, fill: bool) {
+		let edit = GeometryEdit::Colour {
+			of: self.selected.borrow().clone(),
+			name: name.to_owned(),
+			fill,
+		};
+		self.apply(if fill { "Fill Color" } else { "Line Color" }, edit);
+		self.selection_changed();
 	}
 
 	/// A new point at `at`, free or on object `on`.
@@ -2279,7 +2331,7 @@ impl GeometryView {
 			};
 			if !v.takes_press(x, y) {
 				if !v.selected.take().is_empty() {
-					v.area.queue_draw();
+					v.selection_changed();
 				}
 				g.set_state(gtk::EventSequenceState::Denied);
 				return;
@@ -2494,6 +2546,7 @@ impl GeometryView {
 				}
 				if self.host.is_some() {
 					self.selected.borrow_mut().clear();
+					self.selection_changed();
 					// The page's own tool ends too.
 					return glib::Propagation::Proceed;
 				}
@@ -2596,6 +2649,10 @@ impl GeometryView {
 	fn commit_name(&self) {
 		self.placed.set(None);
 		let naming = self.naming.borrow_mut().take();
+		let page = self.page.borrow();
+		let named = |id| page.as_ref().and_then(|p| self.object(p, id)?.name.clone());
+		let naming = naming.filter(|(id, name)| named(*id).unwrap_or_default() != *name);
+		drop(page);
 		if let Some((id, name)) = naming {
 			self.apply("Label", GeometryEdit::Rename { id, name });
 		}
@@ -2643,6 +2700,9 @@ impl GeometryView {
 
 	/// A `win.geometry-menu` command.
 	pub fn menu(&self, command: &str) {
+		if let Some(command) = command.strip_prefix("picked-") {
+			return self.picked_menu(command);
+		}
 		if command == "insert-slider" {
 			return self.sliders.insert();
 		}

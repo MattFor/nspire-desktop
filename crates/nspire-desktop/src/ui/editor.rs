@@ -2297,6 +2297,13 @@ impl DocTab {
 		}
 	}
 
+	/// The figure on the active page, a graph page's too, while something in it is selected.
+	pub fn picked_figure(&self) -> Option<geometry::GeometryView> {
+		self.geometry_view()
+			.or_else(|| self.graphs_view()?.figure())
+			.filter(|v| v.selected().is_some())
+	}
+
 	/// The active 3D Graphing view, if it is one.
 	pub fn space_view(&self) -> Option<threed::SpaceView> {
 		match self.views.borrow().get(self.active.get()) {

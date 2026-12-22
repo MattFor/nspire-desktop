@@ -1481,8 +1481,10 @@ impl Window {
 			let weak = self.downgrade();
 			item.connect_activate(move |_, p| {
 				let tab = weak.upgrade().and_then(|w| w.current_tab());
-				let view = tab.and_then(|t| t.graphs_view());
+				// The analytic window of a Geometry page has the same menu on its graphs.
+				let view = tab.and_then(|t| t.graphs_view().or_else(|| t.geometry_view()?.graphs()));
 				if let (Some(v), Some(command)) = (view, p.and_then(glib::Variant::str)) {
+					super::graphmenu::used(command);
 					v.menu(command);
 				}
 			});
@@ -1493,7 +1495,12 @@ impl Window {
 		let weak = self.downgrade();
 		item.connect_activate(move |_, p| {
 			let tab = weak.upgrade().and_then(|w| w.current_tab());
-			if let (Some(v), Some(name)) = (tab.and_then(|t| t.graphs_view()), p.and_then(glib::Variant::str)) {
+			let (Some(tab), Some(name)) = (tab, p.and_then(glib::Variant::str)) else {
+				return;
+			};
+			if let Some(v) = tab.picked_figure() {
+				v.set_colour(name, false);
+			} else if let Some(v) = tab.graphs_view() {
 				v.set_line_colour(name);
 			}
 		});
@@ -1525,7 +1532,10 @@ impl Window {
 		let weak = self.downgrade();
 		item.connect_activate(move |_, p| {
 			let tab = weak.upgrade().and_then(|w| w.current_tab());
-			if let (Some(v), Some(command)) = (tab.and_then(|t| t.geometry_view()), p.and_then(glib::Variant::str)) {
+			// The figure on a Graphs page has the menu of its objects.
+			let view = tab.and_then(|t| t.geometry_view().or_else(|| t.graphs_view()?.figure()));
+			if let (Some(v), Some(command)) = (view, p.and_then(glib::Variant::str)) {
+				super::graphmenu::used(command);
 				v.menu(command);
 			}
 		});
@@ -3177,6 +3187,7 @@ impl Window {
 		let tab = self.current_tab();
 		let doc = tab.is_some();
 		let editable = tab.as_ref().is_some_and(|t| !t.is_read_only());
+		let figure = tab.as_ref().filter(|_| editable).and_then(DocTab::picked_figure);
 		// The Scratchpad keeps its two pages.
 		let paged = editable && !tab.as_ref().is_some_and(|t| self.is_scratchpad(t));
 		let (undo, redo) = tab.as_ref().map_or((false, false), DocTab::can_undo_redo);
@@ -3347,7 +3358,8 @@ impl Window {
 				tab.as_ref()
 					.filter(|_| editable)
 					.and_then(DocTab::graphs_view)
-					.is_some_and(|v| v.takes_line_colour()),
+					.is_some_and(|v| v.takes_line_colour())
+					|| figure.as_ref().is_some_and(|v| v.takes_colour(false)),
 			),
 			("graphs-select-grid", graphs.is_some_and(|(grid, _)| grid != 0)),
 			("graphs-grid-none", graphs.is_some_and(|(grid, _)| grid != 0)),
@@ -3448,8 +3460,11 @@ impl Window {
 		let template = tab.as_ref().and_then(|t| t.notes_view()).map(|v| v.template());
 		let notes = notes::enabled(editable && is(nspire_doc::AppKind::Notes), template);
 		let lists = super::lists::enabled(tab.as_ref().filter(|_| editable).and_then(DocTab::lists_view));
+		let fill = figure
+			.filter(|v| v.takes_colour(true))
+			.map(|_| ("notes-fill-color", true));
 		let actions = self.actions.borrow();
-		for (name, on) in enable.into_iter().chain(layouts).chain(notes).chain(lists) {
+		for (name, on) in enable.into_iter().chain(layouts).chain(notes).chain(lists).chain(fill) {
 			if let Some(a) = actions.get(name) {
 				a.set_enabled(on);
 			}
