@@ -624,11 +624,17 @@ fn regressions_over_years_keep_their_digits() {
 			("{stat.b0,stat.b1,stat.b2}", "{6.41173ᴇ6,−9625.6,4.81562}"),
 			("LinRegMx us,ys", "Done"),
 			("stat.m", "2.46519"),
-			("QuadReg us,ys", "Error: Argument error"),
+			("QuadReg zs,ys", "Done"),
+			("qa:=stat.a", "−0.025513"),
+			("QuadReg us,ys", "Done"),
+			("round(stat.a-qa,9)", "0."),
 			("Logistic zs,ys", "Done"),
 			("{stat.b,stat.c,stat.RegEqn(10)}", "{0.036751,394.679,308.956}"),
 			("Logistic xs,ys", "Done"),
 			("{stat.b,stat.c,stat.RegEqn(2010)}", "{0.036751,394.679,308.956}"),
+			// a is ℯ^802, 0 for the falling one.
+			("Logistic xs,approx(100/(1+@e^(−0.4*(xs-2005))))", "Error: Overflow"),
+			("ExpReg xs,approx(@e^(0.4*(xs-2005)))", "Error: Overflow"),
 		],
 	);
 }

@@ -141,6 +141,41 @@ pub fn least_squares(points: &[Point], basis: &[&dyn Fn(f64) -> f64]) -> Option<
 	})))
 }
 
+/// A polynomial fit: the coefficients, and the same around `middle`, where a value keeps its digits. The basis and the
+/// coefficients start with the highest power. `middle` is 0 unless the points are far from 0 for their distance, as
+/// times in seconds are.
+struct Polynomial {
+	coefficients: Vec<f64>,
+	near: Vec<f64>,
+	middle: f64,
+}
+
+fn polynomial(points: &[Point], basis: &[&dyn Fn(f64) -> f64]) -> Option<Polynomial> {
+	let (low, high) = points
+		.iter()
+		.fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.x), h.max(p.x)));
+	let middle = (low / 2.0 + high / 2.0).round();
+	let middle = if middle.abs() > 100.0 * (high - low) {
+		middle
+	} else {
+		0.0
+	};
+	let shifted: Vec<Point> = points.iter().map(|p| Point { x: p.x - middle, ..*p }).collect();
+	let near = least_squares(&shifted, basis)?;
+	let mut c = near.clone();
+	// Horner's scheme, once for each power.
+	for last in (1..c.len()).rev() {
+		for k in 1..=last {
+			c[k] -= c[k - 1] * middle;
+		}
+	}
+	c.iter().all(|v| v.is_finite()).then_some(Polynomial {
+		coefficients: c,
+		near,
+		middle,
+	})
+}
+
 /// A number as the sum of two doubles, about 32 digits: x⁸ of a year times the count leaves none of a double's 16.
 #[derive(Clone, Copy)]
 struct Wide(f64, f64);
@@ -670,6 +705,10 @@ pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 			} else {
 				args
 			};
+			// A number alone is the count of lists.
+			if matches!(args, [MathNode::Number(_)]) {
+				return Err(CasError::ti(930));
+			}
 			let (rows, _) = data(host, args, false)?;
 			let v: Vec<(f64, f64)> = rows.iter().flatten().map(|p| (p.x, p.w)).collect();
 			let mut r = Report::new("One-Variable Statistics");
@@ -737,6 +776,35 @@ pub(crate) fn command(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Re
 
 type Residual = Box<dyn Fn(&Point) -> f64>;
 
+/// TI's errors for points that do not determine the curve.
+fn enough(lower: &str, pts: &[Point]) -> Result<(), CasError> {
+	let mut xs: Vec<f64> = pts.iter().map(|p| p.x).collect();
+	xs.sort_by(f64::total_cmp);
+	xs.dedup();
+	let flat = pts.iter().all(|p| p.y == pts[0].y);
+	let (n, places) = (pts.len(), xs.len());
+	let code = match lower {
+		"medmed" if n < 3 => 235,
+		"medmed" if places < 2 => 900,
+		"quadreg" if n < 3 => 235,
+		"cubicreg" if n < 4 => 235,
+		"quartreg" if n < 5 => 235,
+		"quadreg" if places < 3 => 890,
+		"cubicreg" if places < 4 => 890,
+		"quartreg" if places < 5 => 890,
+		"sinreg" if n < 2 => 235,
+		"sinreg" if n < 4 || places < 2 || flat => 890,
+		"logistic" if n < 3 => 235,
+		"logistic" if pts.iter().any(|p| p.y <= 0.0) => 260,
+		"logistic" if places < 2 || flat => 250,
+		"logisticd" if n < 4 => 235,
+		"logisticd" if places < 2 => 830,
+		_ if n > 1 && places < 2 => 260,
+		_ => return Ok(()),
+	};
+	Err(CasError::ti(code))
+}
+
 fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Report, CasError> {
 	// shortcut: Iterations (LogisticD, SinReg) is ignored; the fits run until they settle.
 	let mut period = None;
@@ -756,6 +824,7 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 	};
 	let (rows, _) = data(host, &args, true)?;
 	let pts: Vec<Point> = rows.iter().flatten().copied().collect();
+	enough(lower, &pts)?;
 	let x = MathNode::sym("x");
 	let var = |c: f64| float(c);
 	let mul = |a, b| MathNode::binary(BinaryOp::Mul, a, b);
@@ -765,6 +834,8 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 	let transform = |f: &dyn Fn(&Point) -> Point| -> Vec<Point> { pts.iter().map(f).collect() };
 	let positive = |v: &[Point], xs: bool, ys: bool| v.iter().all(|p| (!xs || p.x > 0.0) && (!ys || p.y > 0.0));
 	let fail = || CasError::ti(40);
+	// shortcut: a steep curve over years has a=ℯ^802, a number for TI and past the range of a double.
+	let held = |a: f64| if a.is_normal() { Ok(a) } else { Err(CasError::ti(830)) };
 	let mut r;
 	let predict: Box<dyn Fn(f64) -> f64>;
 	// Residual of the transformed (linear) fit, for the regressions TI fits after a logarithm.
@@ -805,15 +876,16 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 				"cubicreg" => 3,
 				_ => 4,
 			};
-			if pts.len() <= deg {
-				return Err(CasError::ti(235));
-			}
 			let basis: Vec<Box<dyn Fn(f64) -> f64>> = (0..=deg)
 				.rev()
 				.map(|k| Box::new(move |t: f64| t.powi(k as i32)) as Box<dyn Fn(f64) -> f64>)
 				.collect();
 			let refs: Vec<&dyn Fn(f64) -> f64> = basis.iter().map(|b| b.as_ref()).collect();
-			let c = least_squares(&pts, &refs).ok_or_else(fail)?;
+			let Polynomial {
+				coefficients: c,
+				near,
+				middle,
+			} = polynomial(&pts, &refs).ok_or_else(fail)?;
 			let names = ["a", "b", "c", "d", "e"];
 			r = Report::new(match deg {
 				2 => "Quadratic Regression",
@@ -846,8 +918,7 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 			for (k, coef) in c.iter().enumerate() {
 				r.num(names[k], names[k], *coef);
 			}
-			let cc = c.clone();
-			predict = Box::new(move |t| cc.iter().fold(0.0, |acc, k| acc * t + k));
+			predict = Box::new(move |t| near.iter().fold(0.0, |acc, k| acc * (t - middle) + k));
 			let ys: Vec<(f64, f64)> = pts.iter().map(|p| (p.y, p.w)).collect();
 			let my = mean(&ys);
 			let sst: f64 = pts.iter().map(|p| p.w * (p.y - my).powi(2)).sum();
@@ -871,7 +942,7 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 			let c = least_squares(&t, &[&|_| 1.0, &|x| x]).ok_or_else(fail)?;
 			let rr = correlation(&t);
 			let (a, b) = match lower {
-				"expreg" => (c[0].exp(), c[1].exp()),
+				"expreg" => (held(c[0].exp())?, c[1].exp()),
 				"lnreg" => (c[0], c[1]),
 				_ => (c[0].exp(), c[1]),
 			};
@@ -925,7 +996,7 @@ fn regression(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 		"logistic" | "logisticd" => {
 			let with_d = lower == "logisticd";
 			let p = logistic_fit(&pts, with_d).ok_or_else(fail)?;
-			let (a, b, c, d) = (p[0], p[1], p[2], p.get(3).copied().unwrap_or(0.0));
+			let (a, b, c, d) = (held(p[0])?, p[1], p[2], p.get(3).copied().unwrap_or(0.0));
 			let decay = MathNode::binary(
 				BinaryOp::Pow,
 				MathNode::Constant(Constant::E),
@@ -970,7 +1041,20 @@ fn sample(host: &mut dyn Host, list: &MathNode, freq: Option<&MathNode>) -> Resu
 	let (rows, _) = data(host, &args, false)?;
 	let v: Vec<(f64, f64)> = rows.iter().flatten().map(|p| (p.x, p.w)).collect();
 	let n: f64 = v.iter().map(|p| p.1).sum();
+	in_domain(n >= 2.0)?;
 	Ok((mean(&v), sample_sd(&v), n))
+}
+
+/// TI's `Domain error` where a test or an interval has no answer.
+fn in_domain(holds: bool) -> Result<(), CasError> {
+	if holds { Ok(()) } else { Err(CasError::ti(260)) }
+}
+
+/// The confidence level: 95 is 0.95.
+fn confidence(level: f64) -> Result<f64, CasError> {
+	let level = if level > 1.0 { level / 100.0 } else { level };
+	in_domain(level > 0.0 && level < 1.0)?;
+	Ok(level)
 }
 
 fn is_list(host: &mut dyn Host, n: &MathNode) -> bool {
@@ -1002,6 +1086,7 @@ fn one_sample(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 			} else {
 				(num_arg(host, third)?, None, opt(host, 3, f64::NAN)?, opt(host, 4, 0.0)?)
 			};
+			in_domain(sigma > 0.0 && n >= 1.0)?;
 			let z = (m - mu0) / (sigma / n.sqrt());
 			let mut r = Report::new("z Test");
 			alternative(&mut r, "\u{3BC}", "\u{3BC}0", hyp);
@@ -1029,6 +1114,12 @@ fn one_sample(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 					opt(host, 4, 0.0)?,
 				)
 			};
+			in_domain(sx >= 0.0 && n > 1.0)?;
+			// Equal data have no t.
+			if sx == 0.0 {
+				return Err(CasError::ti(250));
+			}
+			d::check_freedom(n)?;
 			let df = n - 1.0;
 			let t = (m - mu0) / (sx / n.sqrt());
 			let mut r = Report::new("t Test");
@@ -1055,7 +1146,8 @@ fn one_sample(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 					opt(host, 3, 0.95)?,
 				)
 			};
-			let me = d::inv_phi(0.5 + c / 2.0) * sigma / n.sqrt();
+			in_domain(sigma > 0.0 && n >= 1.0)?;
+			let me = d::inv_phi(0.5 + confidence(c)? / 2.0) * sigma / n.sqrt();
 			let mut r = Report::new("z Interval");
 			r.num("CLower", "CLower", m - me);
 			r.num("CUpper", "CUpper", m + me);
@@ -1081,8 +1173,10 @@ fn one_sample(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 					opt(host, 3, 0.95)?,
 				)
 			};
+			in_domain(sx >= 0.0 && n > 1.0)?;
+			d::check_freedom(n)?;
 			let df = n - 1.0;
-			let me = d::inv_t(0.5 + c / 2.0, df) * sx / n.sqrt();
+			let me = d::inv_t(0.5 + confidence(c)? / 2.0, df) * sx / n.sqrt();
 			let mut r = Report::new("t Interval");
 			r.num("CLower", "CLower", m - me);
 			r.num("CUpper", "CUpper", m + me);
@@ -1122,7 +1216,15 @@ fn two_sample(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 		let v: Vec<f64> = (0..6).map(|k| opt(host, k, f64::NAN)).collect::<Result<_, _>>()?;
 		(v[0], v[1], v[2], v[3], v[4], v[5], 6)
 	};
-	let level_or_hyp = opt(host, k, if interval { 0.95 } else { 0.0 })?;
+	let mut level_or_hyp = opt(host, k, if interval { 0.95 } else { 0.0 })?;
+	if interval {
+		level_or_hyp = confidence(level_or_hyp)?;
+	}
+	in_domain(if z {
+		s1 > 0.0 && s2 > 0.0 && n1 >= 1.0 && n2 >= 1.0
+	} else {
+		sx1 >= 0.0 && sx2 >= 0.0 && n1 > 1.0 && n2 > 1.0
+	})?;
 	let pooled = opt(host, k + 1, 0.0)? == 1.0;
 	let (se, df, sp) = if z {
 		((s1 * s1 / n1 + s2 * s2 / n2).sqrt(), f64::NAN, f64::NAN)
@@ -1141,6 +1243,9 @@ fn two_sample(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Rep
 		"zinterval_2samp" => "2-Sample z Interval",
 		_ => "2-Sample t Interval",
 	});
+	if !z {
+		d::check_freedom(df + 1.0)?;
+	}
 	if interval {
 		let crit = if z {
 			d::inv_phi(0.5 + level_or_hyp / 2.0)
@@ -1189,9 +1294,12 @@ fn proportions(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Re
 	let get = |k: usize, def: f64| v.get(k).copied().unwrap_or(def);
 	let phat = PHAT;
 	let mut r;
+	let share = |x: f64, n: f64| in_domain(x.fract() == 0.0 && n >= 1.0 && (0.0..=n).contains(&x));
 	match lower {
 		"ztest_1prop" => {
 			let (p0, x, n) = (get(0, f64::NAN), get(1, f64::NAN), get(2, f64::NAN));
+			share(x, n)?;
+			in_domain(p0 > 0.0 && p0 < 1.0)?;
 			let p = x / n;
 			let z = (p - p0) / (p0 * (1.0 - p0) / n).sqrt();
 			r = Report::new("1-Prop z Test");
@@ -1203,8 +1311,9 @@ fn proportions(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Re
 		}
 		"zinterval_1prop" => {
 			let (x, n, c) = (get(0, f64::NAN), get(1, f64::NAN), get(2, 0.95));
+			share(x, n)?;
 			let p = x / n;
-			let me = d::inv_phi(0.5 + c / 2.0) * (p * (1.0 - p) / n).sqrt();
+			let me = d::inv_phi(0.5 + confidence(c)? / 2.0) * (p * (1.0 - p) / n).sqrt();
 			r = Report::new("1-Prop z Interval");
 			r.num("CLower", "CLower", p - me);
 			r.num("CUpper", "CUpper", p + me);
@@ -1214,6 +1323,8 @@ fn proportions(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Re
 		}
 		_ => {
 			let (x1, n1, x2, n2) = (get(0, f64::NAN), get(1, f64::NAN), get(2, f64::NAN), get(3, f64::NAN));
+			share(x1, n1)?;
+			share(x2, n2)?;
 			let (p1, p2) = (x1 / n1, x2 / n2);
 			if lower == "ztest_2prop" {
 				let p = (x1 + x2) / (n1 + n2);
@@ -1226,7 +1337,8 @@ fn proportions(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Re
 				r.num(&format!("{phat}2"), "\u{F044}2", p2);
 				r.num(phat, "\u{F044}", p);
 			} else {
-				let me = d::inv_phi(0.5 + get(4, 0.95) / 2.0) * (p1 * (1.0 - p1) / n1 + p2 * (1.0 - p2) / n2).sqrt();
+				let level = confidence(get(4, 0.95))?;
+				let me = d::inv_phi(0.5 + level / 2.0) * (p1 * (1.0 - p1) / n1 + p2 * (1.0 - p2) / n2).sqrt();
 				r = Report::new("2-Prop z Interval");
 				r.num("CLower", "CLower", p1 - p2 - me);
 				r.num("CUpper", "CUpper", p1 - p2 + me);
@@ -1250,7 +1362,10 @@ fn chi2_gof(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> 
 	if o.len() != e.len() {
 		return Err(CasError::ti(240));
 	}
+	in_domain(e.iter().all(|e| *e > 0.0))?;
 	let df = num_arg(host, df)?;
+	in_domain(df > 0.0 && df.fract() == 0.0)?;
+	d::check_freedom(df)?;
 	let comp: Vec<f64> = o.iter().zip(&e).map(|(o, e)| (o - e).powi(2) / e).collect();
 	let chi: f64 = comp.iter().sum();
 	let mut r = Report::new("\u{3C7}\u{B2} GOF");
@@ -1277,6 +1392,7 @@ fn chi2_two_way(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasErr
 	let total: f64 = o.iter().flatten().sum();
 	let row_sum: Vec<f64> = o.iter().map(|r| r.iter().sum()).collect();
 	let col_sum: Vec<f64> = (0..nc).map(|j| o.iter().map(|r| r[j]).sum()).collect();
+	in_domain(row_sum.iter().chain(&col_sum).all(|s| *s > 0.0))?;
 	let exp: Vec<Vec<f64>> = (0..nr)
 		.map(|i| (0..nc).map(|j| row_sum[i] * col_sum[j] / total).collect())
 		.collect();
@@ -1301,10 +1417,14 @@ fn chi2_two_way(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasErr
 fn linear_t(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Report, CasError> {
 	let (rows, _) = data(host, &args[..args.len().min(3)], true)?;
 	let pts: Vec<Point> = rows.iter().flatten().copied().collect();
-	let c = least_squares(&pts, &[&|_| 1.0, &|x| x]).ok_or_else(|| CasError::ti(40))?;
-	let (a, b) = (c[0], c[1]);
 	let n: f64 = pts.iter().map(|p| p.w).sum();
 	let df = n - 2.0;
+	if df <= 0.0 {
+		return Err(CasError::ti(235));
+	}
+	enough(lower, &pts)?;
+	let c = least_squares(&pts, &[&|_| 1.0, &|x| x]).ok_or_else(|| CasError::ti(40))?;
+	let (a, b) = (c[0], c[1]);
 	let mx = mean(&pts.iter().map(|p| (p.x, p.w)).collect::<Vec<_>>());
 	let sxx: f64 = pts.iter().map(|p| p.w * (p.x - mx).powi(2)).sum();
 	let s = (pts.iter().map(|p| p.w * (p.y - a - b * p.x).powi(2)).sum::<f64>() / df).sqrt();
@@ -1319,7 +1439,7 @@ fn linear_t(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Repor
 	let mut r;
 	if lower == "linregttest" {
 		let hyp = opt(host, 3, 0.0)?;
-		let t = b / se_slope;
+		let t = if b == 0.0 { 0.0 } else { b / se_slope };
 		r = Report::new("Linear Reg t Test");
 		alternative(&mut r, "\u{3B2} & \u{3C1}", "0", hyp);
 		r.equation(fitted, "a+b*x");
@@ -1330,9 +1450,9 @@ fn linear_t(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Repor
 		r.num("b", "b", b);
 		r.num("s", "s", s);
 		r.num("SESlope", "SESlope", se_slope);
-	} else if opt(host, 3, 0.0)? == 1.0 {
+	} else if opt(host, 3, 0.0)? != 0.0 {
 		let x0 = num_arg(host, args.get(4).ok_or_else(|| CasError::ti(930))?)?;
-		let crit = d::inv_t(0.5 + opt(host, 5, 0.95)? / 2.0, df);
+		let crit = d::inv_t(0.5 + confidence(opt(host, 5, 0.95)?)? / 2.0, df);
 		let y0 = a + b * x0;
 		let lever = 1.0 / n + (x0 - mx).powi(2) / sxx;
 		let (se, se_pred) = (s * lever.sqrt(), s * (1.0 + lever).sqrt());
@@ -1352,7 +1472,7 @@ fn linear_t(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Repor
 		r.num("b", "b", b);
 		xval = Some(x0);
 	} else {
-		let me = d::inv_t(0.5 + opt(host, 4, 0.95)? / 2.0, df) * se_slope;
+		let me = d::inv_t(0.5 + confidence(opt(host, 4, 0.95)?)? / 2.0, df) * se_slope;
 		r = Report::new("Linear Reg t Interval");
 		r.equation(fitted, "a+b*x");
 		r.num("CLower", "CLower", b - me);
@@ -1513,7 +1633,7 @@ fn multiple(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Repor
 			let y0 = dot(&point, &b);
 			let lever = quad(&point);
 			let (se, se_pred) = (s * lever.sqrt(), s * (1.0 + lever).sqrt());
-			let crit = d::inv_t(0.5 + level / 2.0, df_error);
+			let crit = d::inv_t(0.5 + confidence(level)? / 2.0, df_error);
 			r = Report::new("Multiple Reg Intervals");
 			r.equation(fitted, template);
 			r.num(YHAT, YHAT, y0);
@@ -1549,6 +1669,9 @@ fn lists_and_flag<'a>(host: &mut dyn Host, args: &'a [MathNode]) -> Result<(&'a 
 /// `ANOVA`: one-way analysis of variance of 2 to 20 samples (Flag 1: each list is {n, x̄, sx}), with a 95 %
 /// interval for each mean from the pooled standard deviation.
 fn anova(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
+	if !is_list(host, args.first().ok_or_else(|| CasError::ti(930))?) {
+		return Err(CasError::ti(90));
+	}
 	let (lists, flag) = lists_and_flag(host, args)?;
 	// (n, mean, sum of squares about the mean) per sample.
 	let groups: Vec<(f64, f64, f64)> = lists
@@ -1573,6 +1696,10 @@ fn anova(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
 	let sse: f64 = groups.iter().map(|g| g.2).sum();
 	let df = groups.len() as f64 - 1.0;
 	let df_error = total - groups.len() as f64;
+	if df_error <= 0.0 {
+		return Err(CasError::ti(235));
+	}
+	in_domain(sse > 0.0)?;
 	let mse = sse / df_error;
 	let f = ss / df / mse;
 	let sp = mse.sqrt();
@@ -1713,7 +1840,9 @@ fn f_test(host: &mut dyn Host, args: &[MathNode]) -> Result<Report, CasError> {
 			.collect::<Result<_, _>>()?;
 		(None, v[0], v[1], v[2], v[3], v[4])
 	};
+	in_domain(sx1 > 0.0 && sx2 > 0.0 && n1 > 1.0 && n2 > 1.0)?;
 	let (d1, d2) = (n1 - 1.0, n2 - 1.0);
+	d::check_freedom(d1 + d2)?;
 	let f = (sx1 * sx1) / (sx2 * sx2);
 	let (below, above) = (d::f_cdf_at(f, d1, d2), d::f_upper(f, d1, d2));
 	let pval = if hyp > 0.0 {

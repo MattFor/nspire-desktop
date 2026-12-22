@@ -332,6 +332,14 @@ fn statistics_of_lists() {
 		("freqTable▶list({1,_},{2,1})", "{1,1}"),
 		("OneVar 5", "Error 930"),
 		(
+			"QuadReg {1000000001,1000000002,1000000003,1000000004},{1,4,9,17}",
+			"Done",
+		),
+		("round(stat.r²,4)", "0.9997"),
+		("round(stat.resid,12)", "{−0.05,0.15,−0.15,0.05}"),
+		("QuadReg {1000000,1000001,1000002,1000003},{1,4,9,17}", "Done"),
+		("stat.c-1249998450001", "0."),
+		(
 			"QuadReg {1000000000,1000000001,1000000002,1000000003},{1,2,5,10}",
 			"Done",
 		),
@@ -385,6 +393,48 @@ fn distributions_outside_their_domain() {
 		("poissCdf(3,5,2)", "Error 260"),
 		("geomPdf(0.5,2.5)", "Error 260"),
 		("geomCdf(0.5,10,3)", "Error 260"),
+	]);
+}
+
+#[test]
+fn tests_and_intervals_outside_their_domain() {
+	auto(&[
+		("zInterval 0,100,25", "Error 260"),
+		("zInterval 15,{5}", "Error 260"),
+		("tInterval {5}", "Error 260"),
+		("zInterval_1Prop 101,100", "Error 260"),
+		("zInterval_1Prop 4.5,10", "Error 260"),
+		("zTest 100,0,105,36", "Error 260"),
+		("tTest 100,105,15,1", "Error 260"),
+		("tTest 2,{2,2,2}", "Error 250"),
+		("zTest_1Prop 0,60,100", "Error 260"),
+		("χ²GOF {10,20},{15,0},1", "Error 260"),
+		("χ²2way [[0,0][2,4]]", "Error 260"),
+		("FTest_2Samp {5,5},{1,2}", "Error 260"),
+		("ANOVA {1,1},{1,1}", "Error 260"),
+		("ANOVA 0,{3,5,4},{2,1,1.5}", "Error 90"),
+		("ANOVA {5},{6}", "Error 235"),
+		// 95 is 0.95.
+		("zInterval 15,100,25,95", "Done"),
+		("stat.CLower", "94.1201"),
+	]);
+}
+
+#[test]
+fn points_that_do_not_make_a_curve() {
+	auto(&[
+		("MedMed {3,3,3,3},{1,2,3,4}", "Error 900"),
+		("QuadReg {3,3,3,3},{1,2,3,4}", "Error 890"),
+		("QuartReg {1,1,2,2,3,3,4,4},{2,3,3,5,5,6,8,7}", "Error 890"),
+		("LinRegMx {3,3,3,3},{1,2,3,4}", "Error 260"),
+		("SinReg {1,2,4},{3,7,1}", "Error 890"),
+		("Logistic {1,2},{3,7}", "Error 235"),
+		("Logistic {−3,−1,0,2,5},{9,1,0,4,25}", "Error 260"),
+		("LogisticD {1,2,4},{3,7,1}", "Error 235"),
+		("LinRegtTest {1,2},{3,7}", "Error 235"),
+		("LinRegtTest {1,2,3,4},{5,5,5,5}", "Done"),
+		("{stat.t,stat.PVal}", "{0.,1.}"),
+		("LinRegtIntervals {1,2,3,4,5},{2,4,5,4,5},1,0.95", "Error 930"),
 	]);
 }
 
