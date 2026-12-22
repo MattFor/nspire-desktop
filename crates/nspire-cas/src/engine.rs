@@ -40,6 +40,7 @@ mod inverse;
 mod limits;
 mod ode;
 mod periodic;
+mod pieces;
 mod solve;
 mod sums;
 mod systems;
@@ -61,7 +62,7 @@ pub struct GiacCas {
 	vars: Vec<(String, Definition)>,
 	/// Mode last sent to the current process: (angle_radian, complex_mode, approx_mode, points).
 	sent_mode: Option<(u8, u8, u8, String)>,
-	/// Whether the entry has a condition `x=2` or `x≠2`, and the variables for which a point does not count.
+	/// Set while an entry has a `when` or `piecewise`: the variables for which a point does not count.
 	points: Option<String>,
 	/// Long values not yet in the engine, by lowercase name, with their definition code: sent before the next
 	/// engine evaluation, so a program that doubles a string does not send it at each store.
@@ -779,9 +780,9 @@ impl GiacCas {
 		}
 	}
 
-	/// The variables of limits, derivatives, integrals and solve (Giac names with commas) when a condition `x=2` or
-	/// `x≠2`, or a `when` with a value for an open condition, is in the entry or in a function that it calls. Giac
-	/// cannot work with an open condition there, and one point does not count.
+	/// When a `when` or `piecewise` is in the entry, or in a function or value that it names: the variables of its
+	/// limits, integrals and solve (Giac names with commas). Giac cannot work with an open condition `x=2` there, and
+	/// one point does not count.
 	fn point_variables(&self, n: &MathNode) -> Option<String> {
 		const COMMANDS: [&str; 22] = [
 			nspire_math::DERIVATIVE,
@@ -807,10 +808,14 @@ impl GiacCas {
 			"tangentline",
 			"normalline",
 		];
-		let (mut points, mut open, mut seen, mut pending) = (Vec::new(), false, Vec::new(), vec![n]);
+		let (mut points, mut pieces, mut seen, mut pending) = (Vec::new(), false, Vec::new(), vec![n]);
 		while let Some(n) = pending.pop() {
 			visit(n, &mut |c| {
-				let MathNode::Call { name, args } = c else { return };
+				let (name, args) = match c {
+					MathNode::Call { name, args } => (name, args.as_slice()),
+					MathNode::Symbol(name) => (name, [].as_slice()),
+					_ => return,
+				};
 				let key = name_key(name);
 				if COMMANDS.contains(&key.as_str()) || COMMANDS.contains(&name.as_str()) {
 					args.iter()
@@ -818,19 +823,8 @@ impl GiacCas {
 						.take(1)
 						.for_each(|v| points.extend(free_names(v).iter().map(|v| mangle(v))));
 				} else if matches!(key.as_str(), "when" | "piecewise") {
-					open |= key == "when" && args.len() == 4;
-					args.iter().for_each(|a| {
-						visit(a, &mut |c| {
-							open |= matches!(
-								c,
-								MathNode::Binary {
-									op: BinaryOp::Eq | BinaryOp::Ne,
-									..
-								}
-							);
-						});
-					});
-				} else if let Some(Definition::Function { body, .. }) = self.find(&key)
+					pieces = true;
+				} else if let Some(Definition::Function { body, .. } | Definition::Value(body)) = self.find(&key)
 					&& !seen.contains(&key)
 				{
 					seen.push(key);
@@ -838,7 +832,7 @@ impl GiacCas {
 				}
 			});
 		}
-		open.then(|| points.join(","))
+		pieces.then(|| points.join(","))
 	}
 
 	/// An expression: own commands first, then the fast path, then Giac.
@@ -879,13 +873,16 @@ impl GiacCas {
 					..
 				}
 			) && logic_equation(lhs)
-				|| matches!(top_call(lhs).as_deref(), Some("solve" | "csolve")))
+				|| matches!(top_call(lhs).as_deref(), Some("solve" | "csolve"))
+				|| self.points.is_some() && matches!(lhs.as_ref(), MathNode::Call { name, .. } if name == nspire_math::DERIVATIVE))
 		{
 			let mut conds = Vec::new();
 			split_and(rhs, &mut conds);
 			if conds.iter().all(|c| is_equation(c)) {
 				let value = self.expression(lhs, s)?;
-				return self.substitute_relations(&value, rhs, s);
+				if value != **lhs {
+					return self.substitute_relations(&value, rhs, s);
+				}
 			}
 		}
 		// Giac reads an equation under `and`/`or` as false and x≠−3 as true; TI keeps x=2 and y=2, x≠−3 and x≠3.
@@ -1454,6 +1451,9 @@ impl GiacCas {
 			if vars.iter().any(is_equation) {
 				return self.numeric_solve(cmd, eqs, &vars, s);
 			}
+		}
+		if let Some(r) = self.with_pieces(n, s)? {
+			return Ok(r);
 		}
 		if let (Some("fmax" | "fmin"), MathNode::Call { args, .. }) = (top.as_deref(), n)
 			&& let [f, MathNode::Symbol(x), bounds @ ..] = args.as_slice()
@@ -2520,7 +2520,7 @@ impl GiacCas {
 				op: BinaryOp::Ne,
 				lhs,
 				rhs,
-			} => without_point(&n, lhs, rhs),
+			} => without_point(&n, lhs, rhs, false),
 			_ => n,
 		});
 		Ok(self.filter_solutions(result, conds, s))

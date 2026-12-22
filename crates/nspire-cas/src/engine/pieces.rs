@@ -1,0 +1,349 @@
+//! solve, limits, integrals and derivatives of functions with pieces: the engine works on each piece where its
+//! condition holds.
+
+use super::*;
+use crate::giac::conditions::{Pieces, joined, negated};
+use num_traits::ToPrimitive;
+
+impl GiacCas {
+	/// `solve(f(x)=c,x)`, `zeros(f(x),x)`, `limit(f(x),x,a)`, `∫(f(x),x)`, `∫(f(x),x,a,b)` and `d(f(x),x)` for an `f`
+	/// with a `when` or `piecewise` in it; `None` where that does not fit.
+	pub(super) fn with_pieces(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let MathNode::Call { name, args } = n else {
+			return Ok(None);
+		};
+		let [body, MathNode::Symbol(x), rest @ ..] = args.as_slice() else {
+			return Ok(None);
+		};
+		if self.points.is_none() {
+			return Ok(None);
+		}
+		if matches!(self.find(x), Some(Definition::Value(_))) {
+			// The variable is free here, whatever it holds; an antiderivative and a derivative then take its value.
+			let old = self.swap(&name_key(x), None, s);
+			let r = self.with_pieces(n, s);
+			self.swap(&name_key(x), old, s);
+			let at_value = name == nspire_math::DERIVATIVE || name == nspire_math::INTEGRAL && rest.is_empty();
+			return match r? {
+				Some(r) if at_value => self.expression(&r, s).map(Some),
+				r => Ok(r),
+			};
+		}
+		// Here the points count.
+		let held = self.points.replace(String::new());
+		let r = match (name.to_lowercase().as_str(), rest) {
+			("solve", []) => self.solve_pieces(body, x, s),
+			("zeros", []) => {
+				let eq = MathNode::binary(BinaryOp::Eq, body.clone(), MathNode::int(0));
+				self.solve_pieces(&eq, x, s).map(|r| solution_values(&r?, x))
+			}
+			("limit" | "lim", [at, side @ ..]) if side.len() < 2 => self.limit_pieces(body, x, at, side.first(), s),
+			(_, bounds) if name == nspire_math::INTEGRAL && matches!(bounds.len(), 0 | 2) => {
+				self.integral_pieces(body, x, bounds, s)
+			}
+			(_, []) if name == nspire_math::DERIVATIVE => self.derivative_pieces(body, x, s),
+			(_, [MathNode::Number(nspire_math::Number::Integer(order))]) if name == nspire_math::DERIVATIVE => {
+				match (self.pieces(body, x, s), order.to_u32()) {
+					(Ok(Some(_)), Some(order @ 1..=10)) => (0..order)
+						.try_fold(body.clone(), |f, _| {
+							self.expression(&MathNode::call(name, vec![f, MathNode::sym(x)]), s)
+						})
+						.map(Some),
+					(Err(e), _) => Err(e),
+					_ => Ok(None),
+				}
+			}
+			_ => Ok(None),
+		};
+		self.points = held;
+		r
+	}
+
+	/// `f` worked out, its first `piecewise` and the pieces of that along `x`.
+	fn pieces(
+		&mut self,
+		f: &MathNode,
+		x: &str,
+		s: &DisplaySettings,
+	) -> Result<Option<(MathNode, MathNode, Pieces)>, CasError> {
+		let f = self.expression(f, s)?;
+		Ok(first_piecewise(&f).and_then(|node| Pieces::of(&node, x).map(|p| (f, node, p))))
+	}
+
+	/// Whether two values are equal at `x=point`, or go to the same value there: sin(x)/x and 1 at 0.
+	fn meet(&mut self, a: &MathNode, b: &MathNode, x: &str, point: &MathNode, s: &DisplaySettings) -> bool {
+		let mut at = |f: &MathNode| {
+			let value = substitute(f, x, point);
+			if solve::value_of(&value, s).is_some() {
+				return Ok(value);
+			}
+			let limit = vec![f.clone(), MathNode::sym(x), point.clone()];
+			self.expression(&MathNode::call("limit", limit), s)
+		};
+		let (Ok(a), Ok(b)) = (at(a), at(b)) else { return false };
+		self.expression(&MathNode::binary(BinaryOp::Eq, a, b), s) == Ok(MathNode::Constant(Constant::True))
+	}
+
+	fn solve_pieces(&mut self, eq: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let eq = self.expression(eq, s)?;
+		let Some(node) = first_piecewise(&eq) else {
+			return Ok(None);
+		};
+		let MathNode::Call { args, .. } = &node else {
+			return Ok(None);
+		};
+		let truth = |n: MathNode| match n {
+			MathNode::Constant(Constant::True) => Some(true),
+			MathNode::Constant(Constant::False) => Some(false),
+			_ => None,
+		};
+		let and = |a, b| MathNode::binary(BinaryOp::And, a, b);
+		// Conditions on x alone exclude each other already; of others the first that holds counts.
+		let exclusive = Pieces::of(&node, x).is_some();
+		let mut not_before: Option<MathNode> = None;
+		let mut found = Vec::new();
+		for [value, condition] in args.as_chunks::<2>().0 {
+			let part = replaced(&eq, &node, value);
+			let mut condition = condition.clone();
+			if !exclusive {
+				let own = condition.clone();
+				if let Some(not) = &not_before {
+					condition = and(not.clone(), condition);
+				}
+				let not = negated(&own);
+				not_before = Some(match not_before {
+					Some(before) => and(before, not),
+					None => not,
+				});
+				if free_names(&condition).iter().all(|v| *v == name_key(x)) {
+					condition = self.expression(&MathNode::call("solve", vec![condition, MathNode::sym(x)]), s)?;
+				}
+			}
+			let condition = &condition;
+			if let Some(value) = equal_to(condition, x) {
+				let equal = self.expression(&substitute(&part, x, value), s)?;
+				match truth(equal.clone()) {
+					Some(true) => found.push(condition.clone()),
+					Some(false) => {}
+					// x=1 and a=5
+					None => found.push(and(condition.clone(), equal)),
+				}
+				continue;
+			}
+			let solution = self.expression(&MathNode::call("solve", vec![part, MathNode::sym(x)]), s)?;
+			let mut terms = Vec::new();
+			split_or(&solution, &mut terms);
+			for term in terms {
+				let holds = match equal_to(&term, x) {
+					Some(value) => truth(self.expression(&substitute(condition, x, value), s)?),
+					None => None,
+				};
+				match (holds, truth(term.clone())) {
+					(Some(true), _) => found.push(term),
+					(Some(false), _) | (_, Some(false)) => {}
+					(_, Some(true)) => found.push(condition.clone()),
+					_ => found.extend(joined(&and(term, condition.clone()))),
+				}
+			}
+		}
+		let all = found
+			.into_iter()
+			.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b))
+			.unwrap_or(MathNode::Constant(Constant::False));
+		Ok(Some(sort_solutions(merge_bounds(all), s)))
+	}
+
+	fn limit_pieces(
+		&mut self,
+		f: &MathNode,
+		x: &str,
+		at: &MathNode,
+		side: Option<&MathNode>,
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let (Some((f, node, pieces)), Some(value)) = (self.pieces(f, x, s)?, solve::value_of(at, s)) else {
+			return Ok(None);
+		};
+		let left = pieces.points.iter().take_while(|p| p.0 < value).count();
+		let right = pieces.points.iter().take_while(|p| p.0 <= value).count();
+		let mut limit = |i: usize| match &pieces.values[2 * i] {
+			Some(v) => {
+				let mut args = vec![replaced(&f, &node, v), MathNode::sym(x), at.clone()];
+				args.extend(side.cloned());
+				self.expression(&MathNode::call("limit", args), s)
+			}
+			None => Ok(MathNode::Constant(Constant::Undef)),
+		};
+		match side.map(|d| solve::value_of(d, s)) {
+			None | Some(Some(0.0)) => {
+				let (a, b) = (limit(left)?, limit(right)?);
+				let same = a == b || self.meet(&a, &b, x, at, s);
+				Ok(Some(if same { a } else { MathNode::Constant(Constant::Undef) }))
+			}
+			Some(Some(d)) => limit(if d < 0.0 { left } else { right }).map(Some),
+			Some(None) => Ok(None),
+		}
+	}
+
+	/// Between two points where pieces meet the function has one formula. The parts of an antiderivative meet there.
+	fn integral_pieces(
+		&mut self,
+		f: &MathNode,
+		x: &str,
+		bounds: &[MathNode],
+		s: &DisplaySettings,
+	) -> Result<Option<MathNode>, CasError> {
+		let Some((f, node, pieces)) = self.pieces(f, x, s)? else {
+			return Ok(None);
+		};
+		// One formula on both sides of a point is one stretch.
+		let (mut points, mut values) = (Vec::new(), Vec::new());
+		for (i, v) in pieces.values.into_iter().step_by(2).enumerate() {
+			let Some(v) = v else { return Ok(None) };
+			if values.last() == Some(&v) {
+				continue;
+			}
+			if i > 0 {
+				points.push(pieces.points[i - 1].clone());
+			}
+			values.push(v);
+		}
+		let part = |v: &MathNode| replaced(&f, &node, v);
+		let integral = |args: Vec<MathNode>| MathNode::call(nspire_math::INTEGRAL, args);
+		if let [a, b] = bounds {
+			let (Some(from), Some(to)) = (solve::value_of(a, s), solve::value_of(b, s)) else {
+				return Ok(None);
+			};
+			if from > to {
+				let turned = integral(vec![f.clone(), MathNode::sym(x), b.clone(), a.clone()]);
+				let value = self.expression(&turned, s)?;
+				return self.expression(&MathNode::negate(value), s).map(Some);
+			}
+			let mut terms = Vec::new();
+			let mut low = a.clone();
+			for (i, v) in values.iter().enumerate() {
+				let end = points.get(i).filter(|p| p.0 < to);
+				if end.is_some_and(|p| p.0 <= from) {
+					continue;
+				}
+				let high = end.map_or(b, |p| &p.1).clone();
+				terms.push(integral(vec![part(v), MathNode::sym(x), low, high.clone()]));
+				low = high;
+				if end.is_none() {
+					break;
+				}
+			}
+			let sum = terms.into_iter().reduce(|a, b| MathNode::binary(BinaryOp::Add, a, b));
+			return sum.map(|sum| self.expression(&sum, s)).transpose();
+		}
+		let mut parts: Vec<MathNode> = Vec::new();
+		let mut ends = Vec::new();
+		for (i, v) in values.iter().enumerate() {
+			let mut whole = self.expression(&integral(vec![part(v), MathNode::sym(x)]), s)?;
+			if let Some(before) = parts.last() {
+				let at = &points[i - 1].1;
+				let gap = MathNode::binary(BinaryOp::Sub, substitute(before, x, at), substitute(&whole, x, at));
+				let gap = self.expression(&gap, s)?;
+				// ln(x) has no value at 0: x<0 and x>0.
+				let mut meets = true;
+				visit(&gap, &mut |c| {
+					meets &= !matches!(c, MathNode::Constant(Constant::Undef | Constant::Infinity));
+				});
+				ends.push(if meets { BinaryOp::Le } else { BinaryOp::Lt });
+				if meets {
+					whole = self.expression(&MathNode::binary(BinaryOp::Add, whole, gap), s)?;
+				}
+			}
+			parts.push(whole);
+		}
+		let relation = |op, i: usize| MathNode::binary(op, MathNode::sym(x), points[i].1.clone());
+		let conditions = (0..parts.len()).map(|i| {
+			let low = (i > 0).then(|| relation(BinaryOp::Gt, i - 1));
+			let high = ends.get(i).map(|op| relation(*op, i));
+			(low.into_iter().chain(high))
+				.reduce(|a, b| MathNode::binary(BinaryOp::And, a, b))
+				.unwrap_or(MathNode::Constant(Constant::True))
+		});
+		let conditions: Vec<_> = conditions.collect();
+		let pairs = parts.into_iter().zip(conditions).collect();
+		Ok(Some(crate::giac::conditions::piecewise(pairs, None)))
+	}
+
+	/// No derivative where two pieces do not meet, or meet at an angle.
+	fn derivative_pieces(&mut self, f: &MathNode, x: &str, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let Some((f, node, pieces)) = self.pieces(f, x, s)? else {
+			return Ok(None);
+		};
+		let derivative = |v: &MathNode| MathNode::call(nspire_math::DERIVATIVE, vec![v.clone(), MathNode::sym(x)]);
+		let mut left = node.clone();
+		for (i, (_, point)) in pieces.points.iter().enumerate() {
+			let part = |k: usize| pieces.values[k].as_ref().map(|v| replaced(&f, &node, v));
+			let smooth = match (part(2 * i), part(2 * i + 1), part(2 * i + 2)) {
+				(Some(a), Some(at), Some(b)) => {
+					self.meet(&a, &at, x, point, s) && self.meet(&at, &b, x, point, s) && {
+						let (a, b) = (
+							self.expression(&derivative(&a), s)?,
+							self.expression(&derivative(&b), s)?,
+						);
+						self.meet(&a, &b, x, point, s)
+					}
+				}
+				_ => false,
+			};
+			left = without_point(&left, &MathNode::sym(x), point, !smooth);
+		}
+		let MathNode::Call { name, args } = &left else {
+			return self.expression(&derivative(&replaced(&f, &node, &left)), s).map(Some);
+		};
+		if name != "piecewise" {
+			return self.expression(&derivative(&replaced(&f, &node, &left)), s).map(Some);
+		}
+		let mut parts = Vec::new();
+		for [v, c] in args.as_chunks::<2>().0 {
+			parts.push(self.expression(&derivative(&replaced(&f, &node, v)), s)?);
+			parts.push(c.clone());
+		}
+		Ok(Some(MathNode::call("piecewise", parts)))
+	}
+}
+
+/// The outermost `piecewise` of an expression.
+fn first_piecewise(n: &MathNode) -> Option<MathNode> {
+	let mut found = None;
+	visit(n, &mut |c| {
+		if found.is_none() && matches!(c, MathNode::Call { name, .. } if name == "piecewise") {
+			found = Some(c.clone());
+		}
+	});
+	found
+}
+
+fn replaced(n: &MathNode, node: &MathNode, value: &MathNode) -> MathNode {
+	if n == node {
+		return value.clone();
+	}
+	map_children(n, |c| Ok(replaced(c, node, value))).unwrap_or_else(|_| n.clone())
+}
+
+/// The value of `x=value`.
+fn equal_to<'n>(n: &'n MathNode, x: &str) -> Option<&'n MathNode> {
+	match n {
+		MathNode::Binary {
+			op: BinaryOp::Eq,
+			lhs,
+			rhs,
+		} if matches!(lhs.as_ref(), MathNode::Symbol(v) if name_key(v) == name_key(x)) => Some(rhs),
+		_ => None,
+	}
+}
+
+/// `x=a or x=b` as `{a,b}`.
+fn solution_values(n: &MathNode, x: &str) -> Option<MathNode> {
+	if *n == MathNode::Constant(Constant::False) {
+		return Some(MathNode::List(Vec::new()));
+	}
+	let mut terms = Vec::new();
+	split_or(n, &mut terms);
+	let values = terms.iter().map(|t| equal_to(t, x).cloned()).collect::<Option<_>>()?;
+	Some(MathNode::List(values))
+}

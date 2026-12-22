@@ -2216,6 +2216,64 @@ fn conditions_of_names_without_a_value_stay_open() {
 	);
 }
 
+/// solve, limits, integrals and derivatives of functions with pieces.
+#[test]
+fn calculus_of_functions_with_pieces() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("f(x):=when(x>0,x^2,when(x=0,5,−x))", "Done"),
+			("solve(f(x)=5,x)", "x=−5 or x=0 or x=√(5)"),
+			("solve(f(x)=4,x)", "x=−4 or x=2"),
+			("solve(when(x>0,x^2,3*x)>4,x)", "x>2"),
+			("solve(when(x>2,x^2,3*x)=3,x)", "x=1"),
+			("zeros(when(x>0,x^2-4,3*x+3),x)", "{−1,2}"),
+			("zeros(when(x=2,0,x-1),x)", "{1,2}"),
+			("d(f(x),x)", "piecewise(2*x,x>0,−1,x<0)"),
+			("k(x):=piecewise(x^2,x≠2,5)", "Done"),
+			("solve(k(x)=4,x)", "x=−2"),
+			("solve(k(x)=5,x)", "x=−√(5) or x=2 or x=√(5)"),
+			("solve(k(x)=9,x)", "x=−3 or x=3"),
+			("solve(piecewise(0,x^2>4,1,x>0)=1,x)", "0<x≤2"),
+			("solve(piecewise(x,x^2>4,2*x)=6,x)", "x=6"),
+			("solve(when(x=1,a,x)=5,x)", "x=1 and a=5 or x=5"),
+			("solve(when(a>0,x-1,x-2)=0,x)", "a>0 and x=1 or a≤0 and x=2"),
+			("∫(when(x>1,a*x,0),x)", "piecewise(0,x≤1,(a*x^2)/2-a/2,x>1)"),
+			("limit(k(x),x,2)", "4"),
+			("d(k(x),x)", "piecewise(2*x,x≠2)"),
+			("∫(k(x),x)", "x^3/3"),
+			("g(x):=piecewise(x^2,x<1,2*x,1≤x<3,6)", "Done"),
+			("solve(g(x)=2,x)", "x=−√(2) or x=1"),
+			("∫(g(x),x)", "piecewise(x^3/3,x≤1,x^2-2/3,1<x≤3,6*x-29/3,x>3)"),
+			("∫(g(x),x,0,4)", "43/3"),
+			("∫(g(x),x,4,0)", "−43/3"),
+			("d(g(x),x)", "piecewise(2*x,x<1,2,1<x<3,0,x>3)"),
+			("s(x):=when(x=0,1,sin(x)/x)", "Done"),
+			("d(s(x),x)", "(x*cos(x)-sin(x))/x^2"),
+			("∫(when(x>0,1/x,1),x)", "piecewise(x,x<0,ln(abs(x)),x>0)"),
+			("∫(when(x>0,cos(x),1),x)", "piecewise(x,x≤0,sin(x),x>0)"),
+			("limit(g(x),x,1)", "undef"),
+			("limit(g(x),x,1,0)", "undef"),
+			("limit(g(x),x,1,1)", "2"),
+			("limit(g(x),x,1,−1)", "1"),
+			("limit(g(x),x,3)", "6"),
+			("limit(g(x),x,0)", "0"),
+			("d(when(x>0,x^2,x^3),x)", "piecewise(2*x,x>0,3*x^2,x≤0)"),
+			("d(when(x>2,x^2,3*x),x)", "piecewise(2*x,x>2,3,x<2)"),
+			("d(when(x=1,1,x^2),x)", "2*x"),
+			("d(when(x>0,x^2,x^3),x,2)", "piecewise(2,x>0,6*x,x<0)"),
+			("x:=3", "3"),
+			("solve(when(x>0,x^2,x)=4,x)", "x=2"),
+			("solve(g(x)=2,x)", "x=−√(2) or x=1"),
+			("∫(when(x>0,x^2,x),x)", "9"),
+			("d(when(x>0,x^2,x),x)", "6"),
+			("x", "3"),
+			("DelVar x", "Done"),
+			("d(piecewise(x^2,x<2,3*x,x≥2),x)|x=2", "undef"),
+		],
+	);
+}
+
 /// `or`, `xor` and the like with a side that is decided leave the other one.
 #[test]
 fn logic_with_a_decided_side() {

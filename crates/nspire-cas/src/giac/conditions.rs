@@ -42,11 +42,13 @@ pub(crate) fn piecewise(pairs: Vec<(MathNode, MathNode)>, last: Option<MathNode>
 	}
 }
 
-/// `n` for x≠point: a piece for that point alone goes, and the last piece beside it takes it in.
-pub(crate) fn without_point(n: &MathNode, x: &MathNode, point: &MathNode) -> MathNode {
-	let n = map_children(n, |c| Ok(without_point(c, x, point))).unwrap_or_else(|_| n.clone());
+/// `n` for x≠point: a piece for that point alone goes, and the last piece beside it takes it in. With `open` no piece
+/// has it.
+pub(crate) fn without_point(n: &MathNode, x: &MathNode, point: &MathNode, open: bool) -> MathNode {
+	let n = map_children(n, |c| Ok(without_point(c, x, point, open))).unwrap_or_else(|_| n.clone());
 	let MathNode::Call { name, args } = &n else { return n };
 	let (pairs, last) = args.as_chunks::<2>();
+	let pairs: Vec<[MathNode; 2]> = pairs.iter().map(|[v, c]| [v.clone(), isolated(c)]).collect();
 	let Some(line) = Line::of(pairs.iter().map(|[_, c]| c)).filter(|l| l.x == *x && last.is_empty()) else {
 		return n;
 	};
@@ -58,10 +60,11 @@ pub(crate) fn without_point(n: &MathNode, x: &MathNode, point: &MathNode) -> Mat
 	}
 	let cell = 2 * cell + 1;
 	// Inside a stretch the point says nothing.
-	if (pairs.iter()).any(|[_, c]| line.holds(c, cell) && (line.holds(c, cell - 1) || line.holds(c, cell + 1))) {
+	let inside = |c| line.holds(c, cell) && (line.holds(c, cell - 1) || line.holds(c, cell + 1));
+	if !open && pairs.iter().any(|[_, c]| inside(c)) {
 		return n;
 	}
-	let mut taken = false;
+	let mut taken = open;
 	let mut parts = Vec::new();
 	for [v, c] in pairs.iter().rev() {
 		let mut cells: Vec<_> = (0..=2 * line.points.len()).map(|i| line.holds(c, i)).collect();
@@ -75,6 +78,47 @@ pub(crate) fn without_point(n: &MathNode, x: &MathNode, point: &MathNode) -> Mat
 	match parts.as_slice() {
 		[[v, MathNode::Constant(Constant::True)]] => v.clone(),
 		_ => MathNode::call("piecewise", parts.concat()),
+	}
+}
+
+/// A `piecewise` whose conditions compare one variable with numbers.
+pub(crate) struct Pieces {
+	/// Where the pieces meet, in ascending order, with their decimal value.
+	pub(crate) points: Vec<(f64, MathNode)>,
+	/// The value before the first point, at it, up to the next one, and so on; `None` where there is none.
+	pub(crate) values: Vec<Option<MathNode>>,
+}
+
+impl Pieces {
+	pub(crate) fn of(node: &MathNode, x: &str) -> Option<Pieces> {
+		let MathNode::Call { args, .. } = node else { return None };
+		let pairs: Vec<_> = (args.as_chunks::<2>().0.iter())
+			.map(|[v, c]| (v, isolated(c)))
+			.collect();
+		let line = Line::of(pairs.iter().map(|(_, c)| c)).filter(|l| l.x == MathNode::sym(x))?;
+		let value = |cell| {
+			pairs
+				.iter()
+				.find(|(_, c)| line.holds(c, cell))
+				.map(|(v, _)| (*v).clone())
+		};
+		let values = (0..=2 * line.points.len()).map(value).collect();
+		Some(Pieces {
+			points: line.points,
+			values,
+		})
+	}
+}
+
+/// A condition on one variable in its shortest form; `None` when it never holds.
+pub(crate) fn joined(c: &MathNode) -> Option<MathNode> {
+	let c = isolated(c);
+	match Line::of(std::iter::once(&c)) {
+		Some(line) => {
+			let cells: Vec<_> = (0..=2 * line.points.len()).map(|i| line.holds(&c, i)).collect();
+			line.condition(&cells)
+		}
+		None => Some(c),
 	}
 }
 
@@ -362,8 +406,14 @@ mod tests {
 			("piecewise(1,x=0,2,x=1,3,x≠0 and x≠1)", 0, "piecewise(2,x=1,3,x≠1)"),
 			("piecewise(1,x=2,2,x≠2)", 1, "piecewise(1,x=2,2,x≠2)"),
 			("piecewise(1,x≥1,2,x<1)", 1, "piecewise(1,x≥1,2,x<1)"),
+			("piecewise(1,x<1,2,x=1,3,1<x<3,4,x≥3)", 1, "piecewise(1,x<1,3,1≤x<3,4,x≥3)"),
 		] {
-			let got = without_point(&parse(input).unwrap(), &parse("x").unwrap(), &MathNode::int(point));
+			let got = without_point(
+				&parse(input).unwrap(),
+				&parse("x").unwrap(),
+				&MathNode::int(point),
+				false,
+			);
 			assert_eq!(to_linear(&got), to_linear(&parse(want).unwrap()), "{input}");
 		}
 	}
