@@ -12,6 +12,15 @@ impl GiacCas {
 		error: CasError,
 		s: &DisplaySettings,
 	) -> Result<MathNode, CasError> {
+		if let MathNode::Call { name, args } = n
+			&& name.eq_ignore_ascii_case("simult")
+			&& let Some(matrix) = args.first()
+			&& self
+				.engine_answer_unchecked(&MathNode::call("det", vec![matrix.clone()]), s)
+				.is_ok_and(|d| self.number(&d, s) == Some(0.0))
+		{
+			return Err(CasError::ti(890));
+		}
 		if error.code() == 180
 			|| !holds(
 				n,
@@ -27,6 +36,45 @@ impl GiacCas {
 			Err(e) if e.code() == 180 => Err(e),
 			r => r.map_err(|_| error),
 		}
+	}
+
+	/// The solutions `r` of `n` with each decimal one worked out: ℯ^(0.158594−2) is a number, and a root that the
+	/// search ends at 2.6ᴇ−27 is 0.
+	pub(super) fn with_plain_numbers(&self, n: &MathNode, r: MathNode, s: &DisplaySettings) -> MathNode {
+		let MathNode::Call { name, args } = n else { return r };
+		let [entry, x @ MathNode::Symbol(v)] = args.as_slice() else {
+			return r;
+		};
+		if !matches!(name.to_lowercase().as_str(), "solve" | "zeros") || !contains_float(&r) {
+			return r;
+		}
+		let side = match entry {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} => MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
+			other => other.clone(),
+		};
+		let env = self.env();
+		let zero = nspire_math::eval::compile(&side, v, &env, s.angle).is_ok_and(|f| f.eval(0.0) == 0.0);
+		let plain = |at: &MathNode| match self.number(at, s) {
+			Some(value) if contains_float(at) && zero && value.abs() < 1e-9 => commands::float(0.0),
+			Some(value) if contains_float(at) && !matches!(at, MathNode::Number(_) | MathNode::Prefix { .. }) => {
+				commands::float(value)
+			}
+			_ => at.clone(),
+		};
+		if let MathNode::List(items) = &r {
+			return MathNode::List(items.iter().map(plain).collect());
+		}
+		let mut alts = Vec::new();
+		split_or(&r, &mut alts);
+		let alts = alts.into_iter().map(|a| match periodic::equal_to(a.clone(), x) {
+			Some(at) => MathNode::binary(BinaryOp::Eq, x.clone(), plain(&at)),
+			None => a,
+		});
+		alts.reduce(|a, b| MathNode::binary(BinaryOp::Or, a, b)).unwrap_or(r)
 	}
 
 	fn resolved_parts(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<MathNode, CasError> {
@@ -69,7 +117,7 @@ impl GiacCas {
 			[_, MathNode::Symbol(_)] => Ok(held),
 			[f, MathNode::Symbol(x), a, b] => {
 				if let (Some(lo), Some(hi)) = (self.number(a, s), self.number(b, s)) {
-					let env = Env { vars: &self.vars };
+					let env = self.env();
 					let real = nspire_math::eval::compile(f, x, &env, s.angle).is_ok_and(|g| {
 						let (lo, hi) = (lo.clamp(-1e3, 1e3), hi.clamp(-1e3, 1e3));
 						(1..64).all(|k| !g.eval(lo + (hi - lo) * f64::from(k) / 64.0).is_nan())

@@ -230,6 +230,7 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> Result<Closed, CasError> {
 		let mut t = Translator::new(s);
+		let own = free_names(k);
 		let args = [f, k, a, b].map(|n| t.expr(n));
 		let [f_code, k, a, b] = args;
 		let (f_code, k, a) = (f_code?, k?, a?);
@@ -237,7 +238,9 @@ impl GiacCas {
 		let name = if product { "product" } else { "sum" };
 		// The engine's sum takes its variable unevaluated, so it cannot run inside a prelude function.
 		let code = format!("su__({name}({args}),{args},{})", u8::from(product));
-		let reply = match self.giac(&code, s) {
+		let reply = self.giac(&code, s);
+		self.purge_unbound(&own);
+		let reply = match reply {
 			Err(e) if e.code() == 180 => return Err(e),
 			Err(_) => return Ok(Closed::Wrong),
 			Ok(r) => r,

@@ -240,7 +240,12 @@ impl GiacCas {
 				MathNode::Symbol(v) => rest.iter().map(|e| substitute(e, v, &at)).collect(),
 				_ => return Ok(None),
 			};
-			if periodic::counted(&at) && rest.iter().any(|e| of(e, x)) {
+			// sin(y)=@n1*π has solutions for some of the integers only.
+			let wave = |c: &MathNode| {
+				matches!(c, MathNode::Call { name, args } if matches!(angle_use(name), Some(AngleUse::Argument))
+					&& args.iter().any(|a| others.iter().any(|o| of(a, o))))
+			};
+			if periodic::counted(&at) && rest.iter().any(|e| of(e, x) && holds(e, &wave)) {
 				return Ok(None);
 			}
 			let Some(more) = self.one_by_one(&next, &others, s)? else {

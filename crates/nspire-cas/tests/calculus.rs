@@ -4,7 +4,7 @@
 
 use nspire_cas::{Cas, CasError, GiacCas, locate_giac};
 use nspire_math::eval::{CompiledFunction, Environment, NoEnvironment, Value, compile, evaluate};
-use nspire_math::format::{AngleMode, DisplaySettings};
+use nspire_math::format::{AngleMode, CalculationMode, DisplaySettings};
 use nspire_math::{BinaryOp, Constant, MathNode, parse, to_linear};
 
 const ANGLES: [AngleMode; 3] = [AngleMode::Radian, AngleMode::Degree, AngleMode::Gradian];
@@ -167,8 +167,10 @@ fn integrand(r: &mut Random) -> String {
 	let (a, b) = (r.from(1, 3), r.from(-3, 3));
 	let f = r.pick(&["sin", "cos", "tan", "sec", "csc", "cot"]);
 	let g = r.pick(&["sin", "cos"]);
-	match r.below(8) {
+	match r.below(10) {
 		0 => format!("{a}*{f}(x)"),
+		8 => format!("1/({a}+1+{g}(x))"),
+		9 => format!("1/(1+{a}*{g}(x)^2)"),
 		1 => format!("{f}({a}*x)"),
 		2 => format!("{f}(x)^2"),
 		3 => format!("x*{g}({a}*x)+({b})"),
@@ -190,7 +192,7 @@ fn antiderivatives_have_the_integrand_as_slope() {
 		} else {
 			(9.0, 1e-3)
 		};
-		for _ in 0..40 {
+		for _ in 0..50 {
 			let f = integrand(&mut r);
 			let entry = format!("∫({f},x)");
 			let answer = session
@@ -361,7 +363,7 @@ fn truth(n: &MathNode, x: f64, angle: AngleMode) -> bool {
 				BinaryOp::Le => a <= b,
 				BinaryOp::Gt => a > b,
 				BinaryOp::Ge => a >= b,
-				BinaryOp::Ne => a != b,
+				BinaryOp::Ne => a != b && !a.is_nan() && !b.is_nan(),
 				BinaryOp::Eq => (a - b).abs() < 1e-9,
 				_ => panic!("{}", to_linear(n)),
 			}
@@ -551,6 +553,7 @@ fn systems_of_waves_have_every_period() {
 			(["sin(x)-1/2", "cos(y)"], 4),
 			(["sin(2*x)-cos(x)", "y-1"], 4),
 			(["tan(x)-1", "sin(y)"], 2),
+			(["sin(x)", "y-x"], 2),
 		] {
 			let [f, g] = equations;
 			let answer = session.ask(&format!("zeros({{{f},{g}}},{{x,y}})")).expect("an answer");
@@ -563,11 +566,13 @@ fn systems_of_waves_have_every_period() {
 				for row in &rows {
 					let [x, y] = [0, 1].map(|k| session.function(&row[k], "x").expect("a number").eval(0.0));
 					for e in [f, g] {
-						let e = parse(e).expect("an equation");
-						let at_y = session.function(&e, "y").map(|e| e.eval(y));
-						let at_x = session.function(&e, "x").map(|e| e.eval(x));
-						let value = if to_linear(&e).contains('y') { at_y } else { at_x };
-						assert!(value.is_some_and(|v| v.abs() < 1e-6), "{f}, {g} is {text}: {x}, {y}");
+						let e = e
+							.replace('x', &format!("({x:.12})"))
+							.replace('y', &format!("({y:.12})"));
+						let value = session
+							.function(&parse(&e).expect("an equation"), "x")
+							.expect("a number");
+						assert!(value.eval(0.0).abs() < 1e-6, "{f}, {g} is {text}: {x}, {y}");
 					}
 					let turns = |v: f64| (v / turn + 1e-7).rem_euclid(1.0);
 					if !found
@@ -629,6 +634,93 @@ fn inequalities_of_polynomials_hold_where_they_say() {
 }
 
 #[test]
+fn inequalities_of_other_functions_hold_where_they_say() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	let mut r = Random(4711);
+	let mut solved = 0;
+	for _ in 0..60 {
+		let (a, b, c) = (r.from(1, 4), r.from(-3, 3), r.from(1, 7));
+		let side = match r.below(9) {
+			0 => format!("ℯ^({a}*x^2)-{c}"),
+			1 => format!("ln(x+({b}))-{a}"),
+			2 => format!("√(x+({b}))-{c}"),
+			3 => format!("abs(x+({b}))-{c}"),
+			4 => format!("{a}*2^x-{c}"),
+			5 => format!("x*ℯ^x-{c}"),
+			6 => format!("abs(x^2-{c})-{a}"),
+			7 => format!("√(x^2+{a})-x-{c}"),
+			_ => format!("ln(x)-x+{c}"),
+		};
+		let entry = format!("{side}{}0", r.pick(&["<", ">", "≤", "≥", "≠"]));
+		let answer = session
+			.ask(&format!("solve({entry},x)"))
+			.unwrap_or_else(|e| panic!("{entry}: {}", e.display()));
+		let typed = parse(&entry).expect("an inequality");
+		solved += u32::from(!to_linear(&answer).contains('('));
+		for k in 0..160 {
+			let x = f64::from(k) * 0.1 - 7.987_654;
+			assert_eq!(
+				truth(&answer, x, AngleMode::Radian),
+				truth(&typed, x, AngleMode::Radian),
+				"{entry} is {}, at {x}",
+				to_linear(&answer)
+			);
+		}
+	}
+	assert!(solved > 15, "only {solved} answers");
+}
+
+#[test]
+fn an_inequality_with_a_letter_is_right_for_each_number() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for entry in [
+		"a*x>1",
+		"x/a>1",
+		"x^2>a",
+		"a*x≤b",
+		"x+a<b",
+		"2*x-a≥3*b",
+		"a*x^2<4",
+		"x^2≠a",
+		"abs(x-a)<1",
+		"a/x>2",
+		"x>1 and a*x<5",
+	] {
+		let answer = to_linear(&session.ask(&format!("solve({entry},x)")).expect("an answer"));
+		for (a, b) in [("3", "2"), ("(−2)", "1"), ("(1/2)", "(−5)"), ("(−1/3)", "(−4)")] {
+			let with = |t: &str| {
+				let t: String = t
+					.split_inclusive(|c: char| !c.is_alphabetic())
+					.map(|word| match word.trim_end_matches(|c: char| !c.is_alphabetic()) {
+						"a" => word.replacen('a', a, 1),
+						"b" => word.replacen('b', b, 1),
+						_ => word.to_owned(),
+					})
+					.collect();
+				parse(&t).expect("a relation")
+			};
+			for k in 0..200 {
+				let x = f64::from(k) * 0.13 - 12.987_654;
+				assert_eq!(
+					truth(&with(&answer), x, AngleMode::Radian),
+					truth(&with(entry), x, AngleMode::Radian),
+					"{entry} is {answer}, at a={a}, b={b}, x={x}"
+				);
+			}
+		}
+	}
+	let text = session.text("solve(a*x>1,x)|a>0").replace(' ', "");
+	assert!(["x>1/a", "a*x>1", "a*x>1anda>0"].contains(&text.as_str()), "{text}");
+	session.settings.calculation = CalculationMode::Exact;
+	let text = session.text("solve(x^3-3*x+1>0,x)|x>0");
+	assert!(text.contains("x>0") || !text.contains("x^3"), "{text}");
+}
+
+#[test]
 fn an_equation_without_an_answer_in_degrees_comes_back() {
 	for angle in [AngleMode::Degree, AngleMode::Gradian] {
 		let Some(mut session) = Session::new(angle) else { return };
@@ -649,12 +741,25 @@ fn an_equation_without_an_answer_in_degrees_comes_back() {
 }
 
 #[test]
-fn the_length_of_an_arc_leaves_its_variable_free() {
+fn bounds_leave_no_assumption_on_their_variable() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {
 		return;
 	};
-	session.text("arcLen(x^2,x,0,1)");
-	assert_eq!(session.text("abs(x-7)"), session.text("abs(y-7)").replace('y', "x"));
+	for entry in [
+		"arcLen(x^2,x,0,1)",
+		"Σ(x,x,1,n)",
+		"∏(x,x,1,n)",
+		"∫(x^2,x,0,1)",
+		"Σ(x^2,x,1,9)",
+		"fMin(x^2,x,1,3)",
+	] {
+		session.text(entry);
+		for left in ["abs(x-7)", "abs(x+7)", "√(x^2)"] {
+			let free = session.text(&left.replace('x', "y")).replace('y', "x");
+			assert_eq!(session.text(left), free, "after {entry}");
+		}
+		assert_eq!(session.text("Σ(1/x^2,x,1,∞)"), "π^2/6", "after {entry}");
+	}
 	session.text("x:=5");
 	session.text("arcLen(x^2,x,0,1)");
 	assert_eq!(session.text("x"), "5");

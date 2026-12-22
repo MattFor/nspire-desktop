@@ -186,6 +186,7 @@ pub const CATALOGUE: &[(u16, &str)] = &[
 	(855, "Rand type functions not allowed in graphing"),
 	(860, "Recursion too deep"),
 	(870, "Reserved name or system variable"),
+	(890, "Singular matrix"),
 	(900, "Argument error"),
 	(910, "Syntax error"),
 	(920, "Text not found"),

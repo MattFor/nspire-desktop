@@ -28,7 +28,7 @@ impl GiacCas {
 		} else {
 			map_children(&n, |c| self.with_inner_solutions(c, s))?
 		};
-		if let Some(answer) = self.rational_inequality(&n, s)? {
+		if let Some(answer) = self.inequality(&n, s)? {
 			return Ok(ControlFlow::Break(answer));
 		}
 		let n = self.checked_sums(&n, s)?;

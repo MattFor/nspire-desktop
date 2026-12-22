@@ -1159,7 +1159,7 @@ impl GiacCas {
 			ControlFlow::Break(answer) => Ok(answer),
 			ControlFlow::Continue(n) => match self.engine_answer_unchecked(&n, s) {
 				Err(e) => self.without_closed_form(&n, e, s),
-				answer => answer,
+				Ok(r) => Ok(self.with_plain_numbers(&n, r, s)),
 			},
 		}
 	}
@@ -1378,16 +1378,14 @@ impl GiacCas {
 		} else if !formed && !top.as_deref().is_some_and(|t| FORM_COMMANDS.contains(&t)) {
 			code = format!("ts__({code})");
 		}
-		// Giac 1.9 keeps an assumption on a definite integral's variable, and an empty one on the variable of an
-		// inequality it solved: later roots and solutions in it are lost.
+		// Giac 1.9 keeps an assumption on the variable of ∫, Σ, ∏ and arcLen between bounds, and an empty one on that
+		// of an inequality it solved: later roots and solutions in it are lost.
 		let mut bound = Vec::new();
 		visit(n, &mut |c| {
 			let MathNode::Call { name, args } = c else { return };
 			let lower = name.to_lowercase();
 			let solved = matches!(lower.as_str(), "solve" | "zeros" | "csolve" | "czeros");
-			if (name == nspire_math::INTEGRAL || name == "integral")
-				&& let [_, MathNode::Symbol(v), _, _] = args.as_slice()
-			{
+			if let [_, MathNode::Symbol(v), _, _] = args.as_slice() {
 				bound.push(v.clone());
 			}
 			if solved && let Some(vars) = args.get(1) {
@@ -5020,7 +5018,7 @@ fn giac_error(message: &str) -> CasError {
 		return CasError::Unsupported(format!("engine syntax: {message}"));
 	} else if m.contains("not invertible") || m.contains("singular") {
 		return CasError::Ti(crate::TiError {
-			code: 40,
+			code: 890,
 			message: "Singular matrix",
 		});
 	} else if m.contains("recursion") {

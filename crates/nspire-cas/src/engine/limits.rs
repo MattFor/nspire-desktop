@@ -91,7 +91,7 @@ impl GiacCas {
 		let (Some(at), Some(side)) = (self.number(at, s).filter(|a| a.is_finite()), self.number(side, s)) else {
 			return false;
 		};
-		let env = Env { vars: &self.vars };
+		let env = self.env();
 		s.complex == ComplexFormat::Real
 			&& side != 0.0
 			&& nspire_math::eval::compile(f, x, &env, s.angle)

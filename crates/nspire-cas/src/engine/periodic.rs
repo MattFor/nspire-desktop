@@ -476,7 +476,7 @@ impl GiacCas {
 		let Some(mut places) = self.places(v, &r, turn, s) else {
 			return Ok(None);
 		};
-		let env = Env { vars: &self.vars };
+		let env = self.env();
 		for p in parts.iter().enumerate().filter(|(j, _)| *j != k).map(|p| p.1) {
 			let MathNode::Binary { op, lhs, rhs } = p else {
 				return Ok(None);
@@ -712,6 +712,52 @@ impl GiacCas {
 		s: &DisplaySettings,
 	) -> Option<Vec<Span>> {
 		let MathNode::Symbol(v) = x else { return None };
+		if let Some(spans) = self.engine_period(what, x, period, s)
+			&& self.fits(&spans, what, v, period.1, s)
+		{
+			return Some(spans);
+		}
+		// Giac 1.9 has no answer for an inequality, but for its equation.
+		let mut relations = Vec::new();
+		let shape = inequalities::shape(what, v, &mut relations)?;
+		let mut roots = self.critical_points(&mut relations, x, Some(period.1), s).ok()??;
+		if roots.first().is_none_or(|r| r.1 > 1e-9 * period.1) {
+			roots.insert(0, (MathNode::int(0), 0.0));
+		}
+		roots.push(period.clone());
+		let parts = self.parts(&shape, &relations, &roots, v, s)?;
+		let mut spans = Vec::new();
+		for (k, pair) in roots.windows(2).enumerate() {
+			let end = |r: &(MathNode, f64), closed: bool| End {
+				at: r.0.clone(),
+				value: r.1,
+				closed,
+			};
+			let next = k + 2 < roots.len() && parts[2 * k + 3];
+			if parts[2 * k + 2] {
+				spans.push(Span {
+					lo: end(&pair[0], parts[2 * k + 1]),
+					hi: end(&pair[1], next),
+				});
+			} else if parts[2 * k + 1] {
+				spans.push(Span {
+					lo: end(&pair[0], true),
+					hi: end(&pair[0], true),
+				});
+			}
+		}
+		self.fits(&spans, what, v, period.1, s).then_some(spans)
+	}
+
+	/// The engine's solutions from 0 to one period on.
+	fn engine_period(
+		&mut self,
+		what: &MathNode,
+		x: &MathNode,
+		period: &(MathNode, f64),
+		s: &DisplaySettings,
+	) -> Option<Vec<Span>> {
+		let MathNode::Symbol(v) = x else { return None };
 		// The engine solves in radians only, and sin(x) but not sin(π*x/180): the unknown goes into radians too.
 		let mut radian = *s;
 		radian.angle = AngleMode::Radian;
@@ -747,23 +793,29 @@ impl GiacCas {
 				hi: end(hi)?,
 			});
 		}
+		Some(spans)
+	}
+
+	/// Whether `what` holds in the spans of a period and nowhere else.
+	fn fits(&self, spans: &[Span], what: &MathNode, x: &str, period: f64, s: &DisplaySettings) -> bool {
 		let env = self.env();
-		let truth = truth(what, v, &env, s.angle)?;
+		let Some(truth) = truth(what, x, &env, s.angle) else {
+			return false;
+		};
 		let inside = |t: f64| {
-			let t = t.rem_euclid(period.1);
+			let t = t.rem_euclid(period);
 			spans.iter().any(|p| p.lo.value <= t && t <= p.hi.value)
 		};
 		let near = |t: f64| {
-			let t = t.rem_euclid(period.1);
+			let t = t.rem_euclid(period);
 			spans
 				.iter()
 				.flat_map(|p| [p.lo.value, p.hi.value])
-				.any(|e| ((e - t) / period.1 + 1e-6).rem_euclid(1.0) < 2e-6)
+				.any(|e| ((e - t) / period + 1e-6).rem_euclid(1.0) < 2e-6)
 		};
 		(0..SAMPLES)
-			.map(|k| period.1 * (f64::from(k) * 2.0 / f64::from(SAMPLES) * 1.618_034 - 1.0))
+			.map(|k| period * (f64::from(k) * 2.0 / f64::from(SAMPLES) * 1.618_034 - 1.0))
 			.all(|t| near(t) || inside(t) == truth(t))
-			.then_some(spans)
 	}
 
 	/// The angles of an entry whose unknown went into radians, without π/180 and 180/π.
@@ -912,7 +964,14 @@ impl GiacCas {
 	}
 
 	/// Whether two relations of `x` hold at the same points of a range.
-	fn same_truth(&self, a: &MathNode, b: &MathNode, x: &str, (lo, hi): (f64, f64), s: &DisplaySettings) -> bool {
+	pub(super) fn same_truth(
+		&self,
+		a: &MathNode,
+		b: &MathNode,
+		x: &str,
+		(lo, hi): (f64, f64),
+		s: &DisplaySettings,
+	) -> bool {
 		let env = self.env();
 		// x=@n1*π for the integers in the range.
 		let mut counts = Vec::new();
@@ -945,7 +1004,7 @@ impl GiacCas {
 }
 
 /// An entry without an answer: solve gives its equation back, zeros stays.
-fn unsolved(n: &MathNode) -> MathNode {
+pub(super) fn unsolved(n: &MathNode) -> MathNode {
 	let (body, conds) = match n {
 		MathNode::Binary {
 			op: BinaryOp::With,
@@ -1051,7 +1110,7 @@ pub(super) fn counted(n: &MathNode) -> bool {
 }
 
 /// The arbitrary integer in `n`.
-fn count_in(n: &MathNode) -> Option<String> {
+pub(super) fn count_in(n: &MathNode) -> Option<String> {
 	let mut count = None;
 	visit(n, &mut |c| {
 		if let MathNode::Symbol(c) = c

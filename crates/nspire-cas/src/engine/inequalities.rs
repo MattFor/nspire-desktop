@@ -1,20 +1,21 @@
-//! Inequalities of polynomials and fractions of them. The roots divide the line, and the entry is tried in each part:
-//! that finds an answer the engine does not have, and a wrong one.
+//! Inequalities. The roots of a polynomial or a fraction divide the line, and the entry is tried in each part: that
+//! finds an answer the engine does not have, and a wrong one. For other functions the answer must hold at many points.
 
 use super::calculus::{DEPTH, holds};
-use super::periodic::truth;
+use super::periodic::{count_in, equal_to, truth, unsolved};
 use super::*;
 
 /// A relation in an entry: its left side minus its right side, and where that is zero or has no value.
-struct Relation {
+pub(super) struct Relation {
 	op: BinaryOp,
 	side: MathNode,
+	fraction: bool,
 	zeros: Vec<f64>,
 	poles: Vec<f64>,
 }
 
 /// An entry with its relations by number.
-enum Shape {
+pub(super) enum Shape {
 	Relation(usize),
 	Both(Box<Shape>, Box<Shape>),
 	Either(Box<Shape>, Box<Shape>),
@@ -22,11 +23,7 @@ enum Shape {
 
 impl GiacCas {
 	/// The answer to `solve(inequality,x)`, with bounds or other relations beside it or not; `None` for other entries.
-	pub(super) fn rational_inequality(
-		&mut self,
-		n: &MathNode,
-		s: &DisplaySettings,
-	) -> Result<Option<MathNode>, CasError> {
+	pub(super) fn inequality(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
 		let (body, conds) = match n {
 			MathNode::Binary {
 				op: BinaryOp::With,
@@ -45,7 +42,7 @@ impl GiacCas {
 			|| self.find(v).is_some()
 			|| !holds(
 				what,
-				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) && *op != BinaryOp::Eq),
+				&|c| matches!(c, MathNode::Binary { op, .. } if is_relation(*op) || *op == BinaryOp::Ne),
 			) {
 			return Ok(None);
 		}
@@ -54,8 +51,16 @@ impl GiacCas {
 		});
 		let whole = self.with_definitions(&whole, DEPTH);
 		let mut relations = Vec::new();
-		if free_names(&whole).iter().any(|f| *f != name_key(v)) {
-			return Ok(None);
+		let letters: Vec<String> = free_names(&whole).into_iter().filter(|f| *f != name_key(v)).collect();
+		if !letters.is_empty() {
+			let answer = match self.engine_answer_unchecked(n, s) {
+				Err(e) if e.code() == 180 => return Err(e),
+				answer => answer,
+			};
+			let right = answer
+				.ok()
+				.filter(|r| self.holds_for_letters(&whole, r, v, &letters, s));
+			return Ok(Some(right.unwrap_or_else(|| unsolved(n))));
 		}
 		let Some(shape) = shape(&whole, v, &mut relations) else {
 			return Ok(None);
@@ -64,16 +69,35 @@ impl GiacCas {
 		if matches!(&answer, Err(e) if e.code() == 180) {
 			return answer.map(Some);
 		}
-		let Some(roots) = self.critical_points(&mut relations, x, s)? else {
+		if relations.iter().any(|r| !r.fraction) {
+			let env = self.env();
+			let known = truth(&whole, v, &env, s.angle).is_some();
+			let holds = |me: &Self, r: &MathNode| me.same_truth(&whole, r, v, (-60.0, 60.0), s);
+			if !known || answer.as_ref().is_ok_and(|r| holds(self, r)) {
+				return answer.map(Some);
+			}
+			let found = match self.critical_points(&mut relations, x, None, s)? {
+				Some(roots) => self
+					.parts(&shape, &relations, &roots, v, s)
+					.map(|parts| written(&parts, &roots, x)),
+				None => None,
+			};
+			let found = found.filter(|r| holds(self, r));
+			return Ok(Some(found.unwrap_or_else(|| unsolved(n))));
+		}
+		let Some(roots) = self.critical_points(&mut relations, x, None, s)? else {
 			return answer.map(Some);
 		};
-		if let Ok(r) = &answer
+		// x≠−2 and x≠2, not the parts of the line.
+		let unequal = matches!(what, MathNode::Binary { op: BinaryOp::Ne, .. });
+		if !unequal
+			&& let Ok(r) = &answer
 			&& self.holds_where(r, &shape, &relations, &roots, v, s)
 		{
 			return answer.map(Some);
 		}
 		if s.calculation == CalculationMode::Exact && roots.iter().any(|r| contains_float(&r.0)) {
-			return Ok(Some(what.clone()));
+			return Ok(Some(unsolved(n)));
 		}
 		let Some(parts) = self.parts(&shape, &relations, &roots, v, s) else {
 			return answer.map(Some);
@@ -81,16 +105,96 @@ impl GiacCas {
 		Ok(Some(written(&parts, &roots, x)))
 	}
 
+	/// Whether the answer `r` holds where the entry does, with numbers for the other names: a*x>1 is not x>1/a.
+	fn holds_for_letters(
+		&self,
+		entry: &MathNode,
+		r: &MathNode,
+		x: &str,
+		letters: &[String],
+		s: &DisplaySettings,
+	) -> bool {
+		let mut conditions = Vec::new();
+		split_and(entry, &mut conditions);
+		conditions.retain(|c| !free_names(c).contains(&name_key(x)));
+		let env = self.env();
+		[[2.3, 1.7, 0.6], [-1.3, 0.7, 2.9], [0.45, -2.1, -3.4], [-2.6, -0.8, 1.2]]
+			.iter()
+			.all(|numbers| {
+				let with = |n: &MathNode| {
+					letters.iter().enumerate().fold(n.clone(), |n, (k, name)| {
+						let value = numbers[k % 3] + (k / 3) as f64;
+						substitute(&n, name, &commands::float(value))
+					})
+				};
+				let outside = |c: &&MathNode| truth(&with(c), x, &env, s.angle).is_some_and(|t| !t(0.0));
+				conditions.iter().any(outside) || self.same_truth(&with(entry), &with(r), x, (-60.0, 60.0), s)
+			})
+	}
+
 	/// The zeros and poles of all relations in ascending order; `None` when the engine does not find them.
-	fn critical_points(
+	/// Of periodic relations, those from 0 to the end of the first `period`.
+	pub(super) fn critical_points(
 		&mut self,
 		relations: &mut [Relation],
 		x: &MathNode,
+		period: Option<f64>,
 		s: &DisplaySettings,
 	) -> Result<Option<Vec<(MathNode, f64)>>, CasError> {
 		let MathNode::Symbol(v) = x else { return Ok(None) };
 		let mut all: Vec<(MathNode, f64)> = Vec::new();
 		for r in relations {
+			if !r.fraction {
+				let mut poles = Vec::new();
+				integrals::singular_terms(&r.side, &mut poles);
+				let mut roots = Vec::new();
+				visit(&r.side, &mut |c| {
+					if let MathNode::Call { name, args } = c
+						&& name == nspire_math::SQRT
+					{
+						roots.extend(args.first().cloned());
+					}
+				});
+				let zero = vec![(r.side.clone(), Some(false))];
+				let poles = poles.into_iter().map(|t| (t, Some(true)));
+				let terms = zero
+					.into_iter()
+					.chain(poles)
+					.chain(roots.into_iter().map(|t| (t, None)));
+				for (term, pole) in terms {
+					if !free_names(&term).contains(&name_key(v)) {
+						continue;
+					}
+					let zero = MathNode::binary(BinaryOp::Eq, term, MathNode::int(0));
+					let found = match self.engine_answer(&MathNode::call("solve", vec![zero, x.clone()]), s) {
+						Err(e) if e.code() == 180 => return Err(e),
+						Err(_) => return Ok(None),
+						Ok(found) => found,
+					};
+					let mut alts = Vec::new();
+					split_or(&found, &mut alts);
+					alts.retain(|a| *a != MathNode::Constant(Constant::False));
+					for a in alts {
+						let Some(at) = equal_to(a, x) else { return Ok(None) };
+						let places = match period {
+							Some(period) => self.in_one_period(&at, period, s),
+							None => self.number(&at, s).map(|value| vec![(at, value)]),
+						};
+						let Some(places) = places else { return Ok(None) };
+						for (at, value) in places {
+							match pole {
+								Some(false) => r.zeros.push(value),
+								Some(true) => r.poles.push(value),
+								None => {}
+							}
+							if !all.iter().any(|(_, o)| same(*o, value)) {
+								all.push((at, value));
+							}
+						}
+					}
+				}
+				continue;
+			}
 			let sides = if is_polynomial(&r.side, v) {
 				vec![(r.side.clone(), false)]
 			} else {
@@ -132,8 +236,33 @@ impl GiacCas {
 		Ok(Some(all))
 	}
 
+	/// The values of 2*@n1*π from 0 to the end of the first period; `None` for one without an arbitrary integer.
+	fn in_one_period(&mut self, at: &MathNode, period: f64, s: &DisplaySettings) -> Option<Vec<(MathNode, f64)>> {
+		let count = count_in(at)?;
+		let place = |k: f64| {
+			let whole = MathNode::int(k.abs() as u64);
+			substitute(at, &count, &if k < 0.0 { MathNode::negate(whole) } else { whole })
+		};
+		let (first, second) = (self.number(&place(0.0), s)?, self.number(&place(1.0), s)?);
+		let step = second - first;
+		let ends = [-first / step, (period - first) / step];
+		if !ends.iter().all(|e| e.abs() < 1e4) {
+			return None;
+		}
+		let mut found = Vec::new();
+		let mut k = ends[0].min(ends[1]).floor();
+		while k <= ends[0].max(ends[1]).ceil() {
+			let value = first + k * step;
+			if value > -1e-9 * period && value < period * (1.0 - 1e-9) {
+				found.push((self.engine_answer(&place(k), s).ok()?, value.max(0.0)));
+			}
+			k += 1.0;
+		}
+		Some(found)
+	}
+
 	/// Whether the entry holds in each part of the line and at each root: before the first root, at it, after it…
-	fn parts(
+	pub(super) fn parts(
 		&self,
 		shape: &Shape,
 		relations: &[Relation],
@@ -141,7 +270,7 @@ impl GiacCas {
 		x: &str,
 		s: &DisplaySettings,
 	) -> Option<Vec<bool>> {
-		let env = Env { vars: &self.vars };
+		let env = self.env();
 		let sides = relations
 			.iter()
 			.map(|r| nspire_math::eval::compile(&r.side, x, &env, s.angle).ok())
@@ -157,9 +286,12 @@ impl GiacCas {
 				} else {
 					sides[k].eval(t)
 				};
+				if !value.is_finite() {
+					return false;
+				}
 				match r.op {
 					BinaryOp::Eq => value == 0.0,
-					BinaryOp::Ne => value != 0.0 && !value.is_nan(),
+					BinaryOp::Ne => value != 0.0,
 					BinaryOp::Lt => value < 0.0,
 					BinaryOp::Le => value <= 0.0,
 					BinaryOp::Gt => value > 0.0,
@@ -188,7 +320,7 @@ impl GiacCas {
 		x: &str,
 		s: &DisplaySettings,
 	) -> bool {
-		let env = Env { vars: &self.vars };
+		let env = self.env();
 		let (Some(answer), Some(parts)) = (truth(r, x, &env, s.angle), self.parts(shape, relations, roots, x, s))
 		else {
 			return false;
@@ -218,8 +350,8 @@ impl Shape {
 	}
 }
 
-/// The relations of `n`, joined by and/or; `None` when a side is not a fraction of polynomials in `x`.
-fn shape(n: &MathNode, x: &str, relations: &mut Vec<Relation>) -> Option<Shape> {
+/// The relations of `n`, joined by and/or; `None` for other entries.
+pub(super) fn shape(n: &MathNode, x: &str, relations: &mut Vec<Relation>) -> Option<Shape> {
 	let MathNode::Binary { op, lhs, rhs } = n else {
 		return None;
 	};
@@ -249,11 +381,9 @@ fn shape(n: &MathNode, x: &str, relations: &mut Vec<Relation>) -> Option<Shape> 
 		)?;
 		return Some(Shape::Both(Box::new(first), Box::new(second)));
 	}
-	if !is_fraction(lhs, x) || !is_fraction(rhs, x) {
-		return None;
-	}
 	relations.push(Relation {
 		op: *op,
+		fraction: is_fraction(lhs, x) && is_fraction(rhs, x),
 		side: MathNode::binary(BinaryOp::Sub, lhs.as_ref().clone(), rhs.as_ref().clone()),
 		zeros: Vec::new(),
 		poles: Vec::new(),

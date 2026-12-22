@@ -155,7 +155,7 @@ pub(super) fn over(n: &MathNode, x: &str) -> bool {
 }
 
 /// What can make `n` unbounded where it is zero: denominators, bases of powers, the arguments of logarithms.
-fn singular_terms(n: &MathNode, out: &mut Vec<MathNode>) {
+pub(super) fn singular_terms(n: &MathNode, out: &mut Vec<MathNode>) {
 	visit(n, &mut |c| match c {
 		MathNode::Binary {
 			op: BinaryOp::Div, rhs, ..
