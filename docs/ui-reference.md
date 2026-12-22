@@ -2105,7 +2105,7 @@ Read from the classes with `javap` (`_study/frame/re/`), no TI session **[TI]**:
 - **New DataQuest page [TI]:** opens in the Meter view. The first one of a problem brings an empty run, `run1` with
   the columns `x` and `y`. **[inferred]:** a later page graphs the newest run and lists the columns of every run.
 - **Page Sorter:** a page's picture is the page as it was last shown. A page not shown yet is drawn from what it
-  stores. Graphs, Geometry and Data & Statistics pages are drawn by their own views, only those in sight.
+  stores, and only while it is in sight. Graphs, Geometry and Data & Statistics pages are drawn by their own views.
 - **Ours:** `Alt` with a menu's letter opens it. When a menu closes, the keyboard goes back to where it was. With
   no document open the keyboard is in the file list. The Documents Toolbox gets wider for a tab that needs it
   while that tab shows; its five buttons keep their places.
@@ -3118,6 +3118,9 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   but the hidden analytic window; the view stays (run 8). View ▸ Hide Scale hides the scale bar (`ToolScale/vis`
   0, run 7). TI's label is then "Show Scale"; this app's label stays "Hide Scale".
 - A drag on empty space with the pointer pans the page; TI saves the view as `vpx`, `vpy` (run 8).
+- The arrow keys move the pointer by one handheld pixel, from the middle of the page, and Enter clicks there; also
+  in Graphs, where the bounds of Analyze Graph follow it. **Ours:** 5 pixels, with Shift 1, and the pointer shows
+  from the first arrow key on.
 - Actions ▸ Text: a click, then the text, then Return. The text's top left corner is the click; it hangs on no
   object (`atta` 0).
 - Actions ▸ Hide/Show: a click hides an object or shows it again (`asho` 0 or 1). While the tool is on, hidden
