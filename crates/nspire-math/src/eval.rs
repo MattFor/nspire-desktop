@@ -632,9 +632,19 @@ impl Evaluator<'_> {
 			return Err(CAS);
 		}
 		let mut acc = self.eval(bottom)?;
+		// 1≤x<3 is 1≤x and x<3.
+		let mut middle: Option<Value> = None;
 		for (op, rhs) in spine.into_iter().rev() {
 			let b = self.eval(rhs)?;
-			acc = self.apply_binary(op, acc, b)?;
+			let next = is_order(op).then(|| b.clone());
+			acc = match middle.take() {
+				Some(m) if is_order(op) => {
+					let second = self.apply_binary(op, m, b)?;
+					self.apply_binary(BinaryOp::And, acc, second)?
+				}
+				_ => self.apply_binary(op, acc, b)?,
+			};
+			middle = next;
 		}
 		Ok(acc)
 	}
@@ -2724,6 +2734,8 @@ mod tests {
 		ok("x+1|x=3", "4");
 		ok("when(4<2,1,2)", "2");
 		ok("piecewise(1,2<1,5)", "5");
+		ok("piecewise(1,2<1,3,1≤2<3,5)", "3");
+		ok("piecewise(1,1≤4<3,5)", "5");
 		ok("{5,_,10}-{3,6,9}", "{2,_,1}");
 		ok("sum({2,_,3,5,6.6})", "16.6");
 		ok("[[1,2,3][4,5,6]]\u{F002}", "[[1,4][2,5][3,6]]");

@@ -179,7 +179,7 @@ impl Back<'_> {
 		Ok(match name {
 			"pi" => MathNode::Constant(Constant::Pi),
 			// Unsigned (complex) infinity, as tan(π/2) gives, is TI's undef; signed ones are ±∞.
-			"infinity" | "undef" | "ud__" => MathNode::Constant(Constant::Undef),
+			"infinity" | "undef" | "ud__" | "no__" => MathNode::Constant(Constant::Undef),
 			"+infinity" => MathNode::Constant(Constant::Infinity),
 			"-infinity" => MathNode::negate(MathNode::Constant(Constant::Infinity)),
 			"true" => MathNode::Constant(Constant::True),
@@ -346,13 +346,7 @@ impl Back<'_> {
 			"and" => chain(BinaryOp::And, all()?).ok_or_else(|| odd(name))?,
 			"or" => chain(BinaryOp::Or, all()?).ok_or_else(|| odd(name))?,
 			"xor" => chain(BinaryOp::Xor, all()?).ok_or_else(|| odd(name))?,
-			"not" => match one()? {
-				MathNode::Prefix {
-					op: nspire_math::PrefixOp::Not,
-					arg,
-				} => *arg,
-				x => MathNode::prefix(nspire_math::PrefixOp::Not, x),
-			},
+			"not" => super::conditions::negated(&one()?),
 			"!" | "factorial" => match one()? {
 				infinity @ MathNode::Constant(Constant::Infinity) => infinity,
 				n => MathNode::postfix(PostfixOp::Factorial, n),
@@ -361,6 +355,11 @@ impl Back<'_> {
 				// The prelude's unevaluated integral (arcLen of an undefined function).
 				[Tree::Ident(f), Tree::Vec(1, items)] if f == "ig__" => {
 					MathNode::call(INTEGRAL, items.iter().map(conv).collect::<Result<_, _>>()?)
+				}
+				// A condition that the prelude leaves open.
+				[Tree::Ident(f), Tree::Vec(1, sides)] if (f == "qe__" || f == "qn__") && sides.len() == 2 => {
+					let op = if f == "qe__" { BinaryOp::Eq } else { BinaryOp::Ne };
+					MathNode::binary(op, conv(&sides[0])?, conv(&sides[1])?)
 				}
 				// The prelude's unevaluated sinh⁻¹ and cosh⁻¹ of an exact number.
 				[Tree::Ident(f), x] if f == "ah__" || f == "ch__" => MathNode::call(
@@ -418,40 +417,13 @@ impl Back<'_> {
 			"limit" => call("limit")?,
 			"piecewise" | "when" => {
 				let parts = all()?;
-				let mut out = Vec::new();
-				for pair in parts.chunks(2) {
-					match pair {
-						[c, v] => out.extend([v.clone(), c.clone()]),
-						[v] => out.push(v.clone()),
-						_ => {}
-					}
-				}
-				// TI shows when(c,a,b) as piecewise(a,c,b,¬c) when c is a relation ("a">0: "a"≤0).
-				let flip = |c: &MathNode| match c {
-					MathNode::Binary { op, lhs, rhs } => {
-						let op = match op {
-							BinaryOp::Lt => BinaryOp::Ge,
-							BinaryOp::Le => BinaryOp::Gt,
-							BinaryOp::Gt => BinaryOp::Le,
-							BinaryOp::Ge => BinaryOp::Lt,
-							BinaryOp::Eq => BinaryOp::Ne,
-							BinaryOp::Ne => BinaryOp::Eq,
-							_ => return None,
-						};
-						Some(MathNode::binary(op, (**lhs).clone(), (**rhs).clone()))
-					}
-					_ => None,
-				};
-				match (name, out.as_slice()) {
-					("when", [v, c, MathNode::Constant(Constant::Undef)]) if flip(c).is_some() => {
-						MathNode::call("piecewise", vec![v.clone(), c.clone()])
-					}
-					("when", [v, c, f]) => match flip(c) {
-						Some(not) => MathNode::call("piecewise", vec![v.clone(), c.clone(), f.clone(), not]),
-						None => MathNode::call("when", vec![c.clone(), v.clone(), f.clone()]),
-					},
-					_ => MathNode::call("piecewise", out),
-				}
+				let (pairs, last) = parts.as_chunks::<2>();
+				let last = last
+					.first()
+					.filter(|_| args.last() != Some(&Tree::Ident("no__".into())))
+					.cloned();
+				let pairs = pairs.iter().map(|[c, v]| (v.clone(), c.clone()));
+				super::conditions::piecewise(pairs.collect(), last)
 			}
 			"|" => bin(BinaryOp::With)?,
 			"romberg" => call("nInt")?,

@@ -2169,6 +2169,153 @@ fn undecided_conditions_and_unequal_constants() {
 	);
 }
 
+/// piecewise and when leave `x=2` and `x≠2` open while x has no value.
+#[test]
+fn conditions_of_names_without_a_value_stay_open() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("piecewise(x,x≠2)", "piecewise(x,x≠2)"),
+			("piecewise(x+1,x≠2)", "piecewise(x+1,x≠2)"),
+			("piecewise(1,x=1,2,x=2,3)", "piecewise(1,x=1,2,x=2,3,x≠1 and x≠2)"),
+			("piecewise(1,x=1,2)*3", "3*piecewise(1,x=1,2,x≠1)"),
+			("when(x=1,1,2)|x=1", "1"),
+			("when((√(2)+1)^2=3+2*√(2),1,2)", "1"),
+			("h(x):=x|x≠2", "Done"),
+			("h(x)", "piecewise(x,x≠2)"),
+			("h(3)", "3"),
+			("h(2)", "undef"),
+			("k(x):=piecewise(x^2,x≠2,5)", "Done"),
+			("k(a)", "piecewise(a^2,a≠2,5,a=2)"),
+			("{k(1),k(2),k(3)}", "{1,5,9}"),
+			("limit(k(x),x,2)", "4"),
+			("∫(k(x),x)", "x^3/3"),
+			("sum(seq(when(i=2,1,0),i,1,3))", "1"),
+			("g(x):=piecewise(0,x=0,sin(x)/x)", "Done"),
+			("g(0)", "0"),
+			("Σ(k(i),i,0,3)", "15"),
+			("when(x=1,1,2,3)+1", "4"),
+			("m(n):=when(n=0,1,n*m(n-1),7)", "Done"),
+			("m(4)", "24"),
+			("r(n):=when(n=0,1,n*r(n-1))", "Done"),
+			("r(5)", "120"),
+			("r(b)", "Error: Recursion too deep"),
+			("fMin(k(x),x)", "x=0"),
+			("when(x=1,1,2)|x>1", "2"),
+			("when(x=1,1,2)|x≠1", "2"),
+			("when(x^2=−1,1,2)", "piecewise(1,x^2=−1,2,x^2≠−1)"),
+			("piecewise(undef,x=2,x)", "piecewise(undef,x=2,x,x≠2)"),
+			("q(x):=piecewise(x^2,x<1,2*x,1≤x<3,6)", "Done"),
+			("q(x)", "piecewise(x^2,x<1,2*x,1≤x<3,6,x≥3)"),
+			("{q(1),q(2),q(3)}", "{2,4,6}"),
+			("w(x):=when(x>0,x^2,when(x=0,5,−x))", "Done"),
+			("w(x)", "piecewise(x^2,x>0,5,x=0,−x,x<0)"),
+			("when(sin(x)^2+cos(x)^2=1,1,0)", "1"),
+			("abs(x-7)", "abs(x-7)"),
+		],
+	);
+}
+
+/// `or`, `xor` and the like with a side that is decided leave the other one.
+#[test]
+fn logic_with_a_decided_side() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("false or y>2", "y>2"),
+			("b or false", "b"),
+			("true or b", "true"),
+			("x>5 or y>2|x=2", "y>2"),
+			("not(x>5 or y>2)|x=2", "y≤2"),
+			("f(x,y):=x>5 or y>2", "Done"),
+			("f(2,y)", "y>2"),
+			("f(6,y)", "true"),
+			("when(x>5 or y>2,1,0)|x=2", "piecewise(1,y>2,0,y≤2)"),
+			("when(x=1 or y=2,1,0)|x=2", "piecewise(1,y=2,0,y≠2)"),
+			("piecewise(1,x=1 or y=2,3,x=5,4)|x=5", "piecewise(1,y=2,3,y≠2)"),
+			("b xor true", "not b"),
+			("false xor y>2", "y>2"),
+			("y>2 xor z>3", "y>2 and z≤3 or y≤2 and z>3"),
+			("y>2 nor false", "y≤2"),
+			("true ⇒ b", "b"),
+			("a ⇔ b", "not a and not b or a and b"),
+			("not(y=2)", "y≠2"),
+			("g(x,y):=x>5 xor y=2", "Done"),
+			("g(2,y)", "y=2"),
+			("g(6,y)", "y≠2"),
+			("{true,false} xor {true,true}", "{false,true}"),
+			("x≥5 xor x≥3", "3≤x<5"),
+			("b or not b", "true"),
+			("x=1 and x≠1", "false"),
+			("solve(x^2=4 and x≠2,x)", "x=−2"),
+			("solve(√(x)≠2,x)", "x≠4"),
+		],
+	);
+}
+
+/// Exact numbers that are equal count as equal: √(2)*√(8) is 4, though its decimals are 3.99….
+#[test]
+fn exact_numbers_that_are_equal() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("when(√(2)*√(3)=√(6),1,2)", "1"),
+			("when(1/√(2)=√(2)/2,1,2)", "1"),
+			("when(sin(1)^2+cos(1)^2=1,1,2)", "1"),
+			("when({√(2)*√(3)}={√(6)},1,2)", "1"),
+			("√(2)*√(3)≠√(6)", "false"),
+			("√(10^30+1)=10^15", "false"),
+			("ln(8)=3*ln(2)", "true"),
+			("{√(2)*√(8),4}={4,4}", "{true,true}"),
+			("g(x):=when(x*√(2)=2,1,0)", "Done"),
+			("g(√(2))", "1"),
+			("floor(√(2)*√(8))", "4"),
+			("iPart(√(3)*√(12))", "6"),
+			("fPart(√(2)*√(8))", "0"),
+			("ceiling(1/(√(2)-1)-√(2))", "1"),
+			("floor(sin(1)^2+cos(1)^2)", "1"),
+			("floor(10^20*√(2))", "141421356237309504880"),
+			("iPart(−√(10))", "−3"),
+			("mod(√(2)*√(8),4)", "0"),
+			("mod(ln(8),ln(2))", "0"),
+			("remain(√(10),2)", "√(10)-2"),
+			("k(x):=floor(x)", "Done"),
+			("k(ln(8)/ln(2))", "3"),
+			("Σ(k,k,1,√(2)*√(8))", "10"),
+			("seq(k,k,1,√(2)*√(8))", "{1,2,3,4}"),
+			("isPrime(√(2)*√(2))", "true"),
+		],
+	);
+}
+
+/// A name with a number in it gives the answer of the number typed in.
+#[test]
+fn stored_numbers_answer_as_typed_ones() {
+	session(
+		&DisplaySettings::default(),
+		&[
+			("u:=8", "8"),
+			("log(u,2)", "3"),
+			("ln(u)", "3*ln(2)"),
+			("log(2,u)", "1/3"),
+			("solve(u=2,u)", "u=2"),
+			("Σ(u,u,1,3)", "6"),
+			("seqGen(u(n-1)^2/n,n,u,{1,5},{2})", "{2,2,4/3,4/9,16/405}"),
+			("seqn(u(n-1)+2,{3},5)", "{3,5,7,9,11}"),
+			("f(x):=log(x,2)", "Done"),
+			("f(u)", "3"),
+			("u:=0", "0"),
+			("ln(u)", "undef"),
+			("u:=5+2@i", "5+2*@i"),
+			("conj(u)", "5-2*@i"),
+			("u^2", "21+20*@i"),
+			("u:=[[1,2][3,4]]", "[[1,2][3,4]]"),
+			("2^u", "[[10.4827,14.1519][21.2278,31.7106]]"),
+			("{√(2),1.5}", "{√(2),1.5}"),
+		],
+	);
+}
+
 /// solve and zeros give real solutions in every complex format; cSolve gives the others.
 #[test]
 fn solve_is_real_in_every_complex_format() {

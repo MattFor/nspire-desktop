@@ -637,6 +637,34 @@ fn sum(args: &[Tree], group: bool) -> Tree {
 	}
 }
 
+/// TI writes ln(8) as 3*ln(2), ln(4/9) as 2*ln(2/3).
+fn logarithm(args: &[Tree]) -> Option<Tree> {
+	let one = BigInt::from(1);
+	let (n, d) = match args {
+		[Tree::Int(n)] if n.is_positive() => (n, &one),
+		[Tree::Rat(n, d)] if n.is_positive() => (n, d),
+		_ => return None,
+	};
+	let (n, d) = (primes(n)?, primes(d)?);
+	let k = n.iter().chain(&d).fold(0, |mut a: i128, (_, e)| {
+		let mut b = *e;
+		while b != 0 {
+			(a, b) = (b, a % b);
+		}
+		a
+	});
+	if k < 2 {
+		return None;
+	}
+	let root = |p: Vec<(u64, i128)>| {
+		(p.into_iter()).try_fold(BigInt::from(1), |n, (p, e)| {
+			Some(n * BigInt::from(p).pow(u32::try_from(e / k).ok()?))
+		})
+	};
+	let base = rational(&BigRational::new(root(n)?, root(d)?));
+	Some(op("*", vec![int(k), op("ln", vec![base])]))
+}
+
 /// `t` with its numbers worked out. `group`: terms that differ only in their number become one, `(√(2)+1)*x`; expand
 /// and propFrac keep them apart.
 pub(crate) fn simplified(t: &Tree, group: bool) -> Tree {
@@ -656,6 +684,7 @@ pub(crate) fn simplified(t: &Tree, group: bool) -> Tree {
 			let t = op(o, args);
 			let Tree::Op(o, args) = &t else { return t };
 			match o.as_str() {
+				"ln" => logarithm(args).unwrap_or(t),
 				// `+infinity` is one argument.
 				"+" if args.len() > 1 => sum(args, group),
 				"*" | "/" | "inv" | "-" | "^" | "sqrt" | "NTHROOT" => {

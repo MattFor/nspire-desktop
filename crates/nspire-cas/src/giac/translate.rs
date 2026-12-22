@@ -68,10 +68,14 @@ pub(crate) struct Translator<'a> {
 	pub(crate) settings: &'a DisplaySettings,
 	/// u^(p/q) with q odd as the real root (Real-mode solve: x^(1/3)=-2 gives x=-8).
 	pub(crate) real_roots: bool,
+	/// Conditions `x=2` or `x≠2` are in the entry: Giac cannot sum over them, only add up the terms.
+	pub(crate) open_conditions: bool,
 	/// Inside deSolve: `y'` is Giac's derivative. Elsewhere TI keeps `y'` as a name.
 	desolve: u32,
 	/// Inside an exponent or a bound of whole numbers: they stay exact in every mode.
 	whole: bool,
+	/// Inside solve and its relatives.
+	solving: u32,
 }
 
 type Res = Result<String, CasError>;
@@ -85,8 +89,10 @@ impl<'a> Translator<'a> {
 		Translator {
 			settings,
 			real_roots: false,
+			open_conditions: false,
 			desolve: 0,
 			whole: false,
+			solving: 0,
 		}
 	}
 
@@ -115,14 +121,14 @@ impl<'a> Translator<'a> {
 			MathNode::Matrix(rows) => self.matrix(rows)?,
 			MathNode::Call { name, args } => self.call(name, args)?,
 			MathNode::Index { base, indices } => format!("({})[{}]", self.expr(base)?, self.list(indices)?),
+			MathNode::Prefix { op: PrefixOp::Not, .. } => self.condition(n)?,
 			MathNode::Prefix { op, arg } => {
 				let a = self.expr(arg)?;
 				match op {
 					PrefixOp::Neg => format!("(-({a}))"),
-					PrefixOp::Not => format!("(not({a}))"),
 					PrefixOp::PlusMinus => return Err(unsupported("±")),
 					PrefixOp::Indirection => return Err(unsupported("#")),
-					PrefixOp::Angle => return Err(CasError::ti(640)),
+					PrefixOp::Not | PrefixOp::Angle => return Err(CasError::ti(640)),
 				}
 			}
 			MathNode::Postfix { op, arg } => {
@@ -298,6 +304,19 @@ impl<'a> Translator<'a> {
 		if op == Store || op == Assign {
 			return Err(CasError::ti(450));
 		}
+		if is_relation_op(op) && is_relation(lhs) {
+			return self.condition(&MathNode::binary(op, lhs.clone(), rhs.clone()));
+		}
+		if matches!(op, Xor | Nor | Nand | Implies | Iff) {
+			let (l, r) = (self.condition(lhs)?, self.condition(rhs)?);
+			return Ok(match op {
+				Xor => format!("xr__({l},{r})"),
+				Nor => format!("(not(or__({l},{r})))"),
+				Nand => format!("(not(({l}) and ({r})))"),
+				Implies => format!("or__(not({l}),{r})"),
+				_ => format!("ie__({l},{r})"),
+			});
+		}
 		let l = self.expr(lhs)?;
 		// The 2 of x^2 stays whole in Approximate mode: √(x^2.) would be x, and x^3.+1. no polynomial.
 		let r = if op == Pow { self.whole(rhs) } else { self.expr(rhs) }?;
@@ -389,20 +408,18 @@ impl<'a> Translator<'a> {
 				}
 			}
 			Eq => format!("(({l})=({r}))"),
-			Ne => format!("(({l})!=({r}))"),
+			// Giac's own `!=` is true for an x without a value; its solve needs it.
+			Ne if self.solving > 0 => format!("(({l})!=({r}))"),
+			Ne => format!("qn__({l},{r})"),
 			Lt => format!("(({l})<({r}))"),
 			Le => format!("(({l})<=({r}))"),
 			Gt => format!("(({l})>({r}))"),
 			Ge => format!("(({l})>=({r}))"),
 			Angle => format!("(({l})*exp((sqrt(-1))*{}))", self.to_radians(&r)),
 			And => format!("(({l}) and ({r}))"),
-			Or => format!("(({l}) or ({r}))"),
-			Xor => format!("(({l}) xor ({r}))"),
-			Nor => format!("(not(({l}) or ({r})))"),
-			Nand => format!("(not(({l}) and ({r})))"),
-			Implies => format!("((not({l})) or ({r}))"),
-			Iff => format!("(not(({l}) xor ({r})))"),
-			With | Convert | Store | Assign => return Err(CasError::ti(450)),
+			// Giac's own `or` makes `false or y>2` true, its `xor` answers for open sides.
+			Or => format!("or__({l},{r})"),
+			With | Convert | Store | Assign | Xor | Nor | Nand | Implies | Iff => return Err(CasError::ti(450)),
 		})
 	}
 
@@ -443,6 +460,35 @@ impl<'a> Translator<'a> {
 			format!("sb__(eval({sub}))")
 		} else {
 			format!("sb__({sub})")
+		})
+	}
+
+	/// A condition of `when` and `piecewise`: TI leaves `x=2` open while x has no value, Giac's `==` is false then.
+	pub(crate) fn condition(&mut self, c: &MathNode) -> Res {
+		Ok(match c {
+			// 1≤x<3 is 1≤x and x<3.
+			MathNode::Binary { op, lhs, rhs } if is_relation_op(*op) && is_relation(lhs) => {
+				let MathNode::Binary { rhs: middle, .. } = lhs.as_ref() else {
+					return Err(CasError::ti(40));
+				};
+				let second = MathNode::binary(*op, middle.as_ref().clone(), rhs.as_ref().clone());
+				format!("(({}) and ({}))", self.condition(lhs)?, self.condition(&second)?)
+			}
+			MathNode::Binary { op, lhs, rhs } => match op {
+				BinaryOp::And => format!("(({}) and ({}))", self.condition(lhs)?, self.condition(rhs)?),
+				BinaryOp::Or => format!("or__({},{})", self.condition(lhs)?, self.condition(rhs)?),
+				BinaryOp::Eq | BinaryOp::Ne if self.solving > 0 => self.expr(c)?,
+				BinaryOp::Eq => format!("qe__({},{})", self.expr(lhs)?, self.expr(rhs)?),
+				BinaryOp::Ne => format!("qn__({},{})", self.expr(lhs)?, self.expr(rhs)?),
+				_ => self.expr(c)?,
+			},
+			MathNode::Prefix { op: PrefixOp::Not, arg } => match arg.as_ref() {
+				MathNode::Binary { op, .. } if is_relation_op(*op) => {
+					self.condition(&super::conditions::negated(arg))?
+				}
+				_ => format!("(not({}))", self.condition(arg)?),
+			},
+			c => self.expr(c)?,
 		})
 	}
 
@@ -590,17 +636,39 @@ impl<'a> Translator<'a> {
 		}
 		let desolve = u32::from(lower == "desolve");
 		self.desolve += desolve;
+		let solving = u32::from(matches!(
+			lower.as_str(),
+			"solve" | "csolve" | "zeros" | "czeros" | "nsolve"
+		));
+		self.solving += solving;
+		let condition = |i: usize| lower == "when" && i == 0 || lower == "piecewise" && i % 2 == 1;
 		// Between 1. and 1000. the engine makes one fraction of a product, which overflows.
 		let bounds = [SUM, "σ", "sumseq", PRODUCT, "π", "prodseq"].contains(&lower.as_str());
 		let a = args
 			.iter()
 			.enumerate()
-			.map(|(i, x)| if bounds && i > 1 { self.whole(x) } else { self.expr(x) })
+			.map(|(i, x)| match i {
+				_ if condition(i) => self.condition(x),
+				_ if bounds && i > 1 => self.whole(x),
+				_ => self.expr(x),
+			})
 			.collect::<Result<Vec<String>, _>>();
 		self.desolve -= desolve;
+		self.solving -= solving;
 		let a = a?;
 		if let Some(internal) = name.strip_prefix(INTERNAL) {
 			return Ok(format!("{internal}({})", a.join(",")));
+		}
+		let mut a = a;
+		// √(2)*√(8) as a bound is 4, not 3.99….
+		if matches!(lower.as_str(), "seq" | "σ" | "sumseq" | "π" | "prodseq")
+			|| [SUM, PRODUCT].contains(&lower.as_str())
+		{
+			for (text, b) in a.iter_mut().zip(args).skip(2) {
+				if !matches!(b, MathNode::Number(_) | MathNode::Symbol(_)) {
+					*text = format!("nw__({text})");
+				}
+			}
 		}
 		let n = a.len();
 		let arg = |i: usize| a.get(i).cloned().ok_or_else(|| CasError::ti(930));
@@ -625,11 +693,11 @@ impl<'a> Translator<'a> {
 				1 => format!("dt__({0},5e-14*max(rowdim({0}),coldim({0}))*rownorm({0}))", arg(0)?),
 				_ => format!("dt__({},{})", arg(0)?, arg(1)?),
 			},
-			// TI's ln(0) is undef (Giac: −∞).
-			"ln" if matches!(args, [MathNode::Number(Number::Integer(z))] if z.bits() == 0) => "undef".into(),
+			// TI's ln(0) is undef (Giac: −∞), and ln(8) is 3*ln(2).
+			"ln" => one("ln__")?,
 			// Never expr: Giac's reads a string as Giac code. The own command parses TI's syntax instead.
-			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "ln" | "exp" | "abs" | "floor" | "conj" | "trace"
-			| "rref" | "diag" | "char" | "ord" | "isprime" | "coldim" | "rowdim" | "colnorm" | "rownorm" => one(&lower)?,
+			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "exp" | "abs" | "conj" | "trace" | "rref"
+			| "diag" | "char" | "ord" | "coldim" | "rowdim" | "colnorm" | "rownorm" => one(&lower)?,
 			"zeros" | "czeros" | "csolve" | "solve" if n > 2 => {
 				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
 			}
@@ -724,9 +792,9 @@ impl<'a> Translator<'a> {
 			}
 			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "dim" | "augment" | "simult"
 			| "string" | "left" | "right" | "mid" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac"
-			| "comdenom" | "fmax" | "fmin" | "fpart" | "ipart" | "round" | "rowswap" | "rowadd" | "mrow"
-			| "mrowadd" | "submat" | "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain"
-			| "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
+			| "comdenom" | "fmax" | "fmin" | "round" | "rowswap" | "rowadd" | "mrow" | "mrowadd" | "submat"
+			| "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain" | "dominantterm" | "desolve"
+			| "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
 			// TI's tCollect answers over one denominator: (cos(2*x)+1)/2.
 			"tcollect" => format!("comDenom(tCollect({all}))"),
 			"√" | "sqrt" => one("sqrt")?,
@@ -737,23 +805,24 @@ impl<'a> Translator<'a> {
 			"log" => match n {
 				1 => format!("log10({})", arg(0)?),
 				// Of numbers, an exact logarithm comes out (log(8,2) is 3).
-				_ if args.iter().all(|x| matches!(x, MathNode::Number(Number::Integer(_)))) => {
-					format!("simplify(ln({})/ln({}))", arg(0)?, arg(1)?)
-				}
-				_ => format!("(ln({})/ln({}))", arg(0)?, arg(1)?),
+				_ => format!("lg__({},{})", arg(0)?, arg(1)?),
 			},
 			"lim" => format!("limit({all})"),
 			"approx" => format!("ap__({all})"),
-			"ceiling" => format!("ceil({all})"),
-			"int" => format!("floor({all})"),
-			"intdiv" => format!("iPart(({})/({}))", arg(0)?, arg(1)?),
+			// Giac's own floor of √(2)*√(8) is 3: the prelude's functions see that it is 4.
+			"floor" | "int" => one("fl__")?,
+			"ceiling" => one("ce__")?,
+			"ipart" => one("ip__")?,
+			"fpart" => format!("fPart(nw__({}))", one("")?),
+			"isprime" => format!("isprime(nw__({}))", one("")?),
+			"intdiv" => format!("ip__(({})/({}))", arg(0)?, arg(1)?),
 			"mod" => {
 				let (x, y) = (arg(0)?, arg(1)?);
-				format!("when(({y})==0,{x},({x})-({y})*floor(({x})/({y})))")
+				format!("when(({y})==0,{x},mo__({x},{y},fl__(({x})/({y}))))")
 			}
 			"remain" => {
 				let (x, y) = (arg(0)?, arg(1)?);
-				format!("when(({y})==0,{x},({x})-({y})*iPart(({x})/({y})))")
+				format!("when(({y})==0,{x},mo__({x},{y},ip__(({x})/({y}))))")
 			}
 			"sign" => format!("sign({all})"),
 			"real" => format!("re({all})"),
@@ -870,23 +939,32 @@ impl<'a> Translator<'a> {
 			"sum" | "product" => format!("{lower}({all})"),
 			// Giac's when() runs the y=2 of a branch as an assignment.
 			"when" if args.iter().skip(1).any(crate::engine::states_equation) => {
-				let no = if n > 2 { arg(2)? } else { "ud__".into() };
+				let no = if n > 2 { arg(2)? } else { "no__".into() };
 				format!("piecewise({},{},{no})", arg(0)?, arg(1)?)
 			}
 			"when" => match n {
-				// Not undef: Giac's own functions (ts__) fail on a when() that holds it. Back reads ud__ as undef.
-				2 => format!("when({},{},ud__)", arg(0)?, arg(1)?),
+				// Not undef: Giac's own functions (ts__) fail on a when() that holds it. Back reads no__ as undef.
+				2 => format!("when({},{},no__)", arg(0)?, arg(1)?),
 				3 => format!("when({all})"),
-				_ => format!("when({},{},{})", arg(0)?, arg(1)?, arg(2)?),
+				// The second when() works out only the branch that its condition picks, so a recursion ends.
+				_ => {
+					let c = arg(0)?;
+					format!("when(uc__({c}),'wu__'({all}),when({c},{},{}))", arg(1)?, arg(2)?)
+				}
 			},
 			"piecewise" => {
 				let mut parts = Vec::new();
+				// A bare undef empties Giac's piecewise.
+				let value = |v: &String| if v == "undef" { "ud__".to_owned() } else { v.clone() };
 				for pair in a.chunks(2) {
 					match pair {
-						[v, c] => parts.push(format!("{c},{v}")),
-						[v] => parts.push(v.clone()),
+						[v, c] => parts.push(format!("{c},{}", value(v))),
+						[v] => parts.push(value(v)),
 						_ => {}
 					}
+				}
+				if n % 2 == 0 {
+					parts.push("no__".into());
 				}
 				format!("piecewise({})", parts.join(","))
 			}
@@ -967,13 +1045,21 @@ impl<'a> Translator<'a> {
 			_ if lower == INTEGRAL || lower == "integral" => format!("integrate({all})"),
 			// A closed form in a symbolic bound comes factored: n*(n+1)*(2*n+1)/6.
 			_ if lower == SUM || lower == "σ" || lower == "sumseq" => {
-				if args.get(3).is_some_and(|b| !matches!(b, MathNode::Number(_))) {
+				if self.open_conditions && short_range(args) {
+					format!("sum(seq({all}))")
+				} else if args.get(3).is_some_and(|b| !matches!(b, MathNode::Number(_))) {
 					format!("factor(sum({all}))")
 				} else {
 					format!("sum({all})")
 				}
 			}
-			_ if lower == PRODUCT || lower == "π" || lower == "prodseq" => format!("product({all})"),
+			_ if lower == PRODUCT || lower == "π" || lower == "prodseq" => {
+				if self.open_conditions && short_range(args) {
+					format!("product(seq({all}))")
+				} else {
+					format!("product({all})")
+				}
+			}
 			_ if lower == SQRT => one("sqrt")?,
 			_ if crate::commands::is_own(&lower) || TI_ONLY.contains(&lower.as_str()) => return Err(unsupported(name)),
 			// A user function (or an unknown one, which TI also shows unevaluated).
@@ -1086,6 +1172,10 @@ fn is_relation_op(op: BinaryOp) -> bool {
 	)
 }
 
+fn is_relation(n: &MathNode) -> bool {
+	matches!(n, MathNode::Binary { op, .. } if crate::engine::is_relation(*op))
+}
+
 /// `a and b and c` → the conditions.
 fn collect_and<'n>(n: &'n MathNode, out: &mut Vec<&'n MathNode>) {
 	match n {
@@ -1142,6 +1232,19 @@ fn giac_case(lower: &str) -> String {
 		other => other,
 	}
 	.to_owned()
+}
+
+/// Whether a sum or product has at most 1000 terms, between two whole numbers.
+fn short_range(args: &[MathNode]) -> bool {
+	let whole = |i: usize| match args.get(i)? {
+		MathNode::Number(Number::Integer(v)) => i64::try_from(v).ok(),
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => match arg.as_ref() {
+			MathNode::Number(Number::Integer(v)) => i64::try_from(v).ok().map(|v| -v),
+			_ => None,
+		},
+		_ => None,
+	};
+	matches!((whole(2), whole(3)), (Some(a), Some(b)) if (0..1000).contains(&b.saturating_sub(a)))
 }
 
 /// A decimal as Giac float text, always with a point: `1.5`, `2.0`, `1.5e-30`.
