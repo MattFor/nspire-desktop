@@ -218,6 +218,37 @@ fn redefine_hide_and_window() {
 	assert_eq!(doc.save().expect("saves"), saved, "undo gives back the saved bytes");
 }
 
+/// The place a label hangs at: x, then the offset from the curve.
+fn hung(doc: &Document) -> [f64; 3] {
+	graphs(doc).functions[0].label.expect("a label")
+}
+
+#[test]
+fn a_label_whose_curve_left_the_window_takes_a_new_place() {
+	let mut doc = Document::new(NewApp::Graphs);
+	define(&mut doc, "f1", "x^2-3");
+	assert_eq!(hung(&doc)[0], 3.0);
+	define(&mut doc, "f1", "x^2+1");
+	assert_eq!(hung(&doc), [2.0, 0.0, -0.5]);
+	let apply = |doc: &mut Document, edit: GraphsEdit| doc.apply(Edit::Graphs { pane: PANE, edit }).expect("applies");
+	apply(
+		&mut doc,
+		GraphsEdit::MoveLabel {
+			name: "f1".into(),
+			by: [1.0, 2.0],
+		},
+	);
+	let moved = hung(&doc);
+	define(&mut doc, "f1", "x^2+2");
+	assert_eq!(hung(&doc), moved, "it stays while its curve is there");
+	let window = |xmin, xmax, ymin, ymax| GraphsEdit::SetWindow(Window { xmin, xmax, ymin, ymax });
+	apply(&mut doc, window(-10.0, 10.0, 0.0, 5.0));
+	assert_eq!(hung(&doc), [1.0, 0.0, -0.5]);
+	// Nowhere in the window: the label keeps its place.
+	apply(&mut doc, window(-10.0, 10.0, -50.0, -40.0));
+	assert_eq!(hung(&doc), [1.0, 0.0, -0.5]);
+}
+
 /// XScale and YScale as TI keeps them: `timu` and `tivu` of the axes, the typed text in the mark, its value in
 /// `num`; Auto has no text.
 #[test]

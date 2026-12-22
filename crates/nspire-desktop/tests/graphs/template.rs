@@ -70,6 +70,8 @@ pub fn editor_graphs_template(c: &Ctx) -> Result<(), String> {
 			&& view().is_ok_and(|v| !v.entry_shown() && v.relation_shapes().first().is_some_and(|s| s.0 > 50))
 	})
 	.map_err(|e| format!("{e}: {:?}", stored()))?;
+	let label = view()?.relation_labels();
+	check(label == ["(x-1)^2/4^2+y^2/2^2=1"], || format!("{label:?}"))?;
 	c.h.pump(150);
 	c.h.shot("graphs-template.png")?;
 	// The next template is e2; Up goes back to e1, its coefficients in the fields.

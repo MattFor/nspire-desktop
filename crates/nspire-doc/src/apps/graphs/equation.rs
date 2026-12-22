@@ -35,7 +35,10 @@ pub(super) fn set_equation(
 	let typed = nspire_math::to_linear(relation);
 	check_text(&typed)?;
 	check_text(form)?;
-	let label = format!("1 1 3 0 0 0 {}\n", nspire_math::to_linear(&without_zeros(relation)));
+	let label = format!(
+		"1 1 3 0 0 0 {}\n",
+		nspire_math::to_linear(&relation_label(name, relation))
+	);
 	let w = root.element_mut(&path).ok_or_else(|| structure("pane"))?;
 	let g = read(w, ns);
 	let win = g.window.unwrap_or(Window::STANDARD);
@@ -115,6 +118,15 @@ pub(super) fn set_equation(
 	};
 	let body = object(p, "expression", eid, &expression) + &object(p, "graph_c", eid + 1, &graph) + &label.xml(p);
 	append(objs, ns, &body)
+}
+
+/// What the label of the relation or equation `name` shows for `typed`.
+pub fn relation_label(name: &str, typed: &MathNode) -> MathNode {
+	if is_equation(name) {
+		without_zeros(typed)
+	} else {
+		typed.clone()
+	}
 }
 
 /// `e` with `a−0` and `a+0` as `a`: TI's label of an equation around the origin.

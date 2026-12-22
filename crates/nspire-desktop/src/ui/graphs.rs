@@ -217,7 +217,7 @@ impl Relation {
 		}
 		let typed = nspire_math::parse(&r.expr).ok()?;
 		let (op, body) = nspire_doc::apps::relation_body(&typed)?;
-		let label = MathView::new(Some(&typed));
+		let label = MathView::new(Some(&nspire_doc::apps::relation_label(&r.name, &typed)));
 		let rgb = shown_colour(r.colour);
 		if rgb != 0 {
 			label.add_css_class(&format!("graph-{rgb:06x}"));
@@ -4397,7 +4397,8 @@ impl GraphsView {
 			.borrow()
 			.iter()
 			.filter(|r| r.label.is_visible())
-			.map(|r| r.text.clone())
+			.filter_map(|r| r.label.node())
+			.map(|n| nspire_math::to_linear(&n))
 			.collect()
 	}
 

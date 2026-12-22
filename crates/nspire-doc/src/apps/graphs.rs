@@ -24,6 +24,7 @@ pub use colour::{GRID_COLOUR, palette_colour, shown_colour};
 pub use conic::{ConicMark, ConicPart};
 pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
 pub(crate) use elsewhere::redefine;
+pub use equation::relation_label;
 pub use image::PageImage;
 pub(crate) use image::set_place as set_picture_place;
 pub use relation::relation_body;
@@ -2319,6 +2320,7 @@ fn set_function(
 		if let Some(l) = lid.and_then(|l| object_mut(objs, ns, l)) {
 			set_text(l, ns, "chrs", &label_chrs(name, linear));
 		}
+		place_labels(objs, ns, window);
 		return Ok(shown_colour(colour));
 	}
 	let index = usize::try_from(gcid + 1).unwrap_or(0) % COLOURS.len();
@@ -2371,35 +2373,70 @@ fn set_function(
 /// kept above the bottom. TI 6.3 placed 9 of 12 functions so; it places them again on open.
 // ponytail: TI also keeps clear of the end values and put sin(x)'s label above its maximum; not copied.
 fn label_place(win: Window, expr: &MathNode, name: &str, linear: &str) -> (String, String, String, String) {
+	let width = (name.chars().count() + 4 + linear.chars().count()) as f64 * 0.661;
+	let f = label_curve(expr);
+	let place = label_spot(win, |t| f.as_ref().map(|f| f.eval(t)), width);
+	let [t, x, y] = place.unwrap_or_else(|at| at).map(ti_number);
+	(t, x, y, ti_number(width))
+}
+
+/// The curve of a function without variables of the problem.
+fn label_curve(expr: &MathNode) -> Option<nspire_math::eval::CompiledFunction> {
+	let (none, angle) = (
+		&nspire_math::eval::NoEnvironment,
+		nspire_math::format::AngleMode::Radian,
+	);
+	nspire_math::eval::compile(expr, "x", none, angle).ok()
+}
+
+/// The `t`, `x` and `y` of [`label_place`]; an error with a place all the same where the curve is nowhere near.
+fn label_spot(win: Window, f: impl Fn(f64) -> Option<f64>, width: f64) -> Result<[f64; 3], [f64; 3]> {
 	const SRFX: f64 = 33.962_264_150_943_4;
 	const SRFY: f64 = 38.691_823_899_371_1;
 	const SRFW: f64 = 32.0;
 	const SRFH: f64 = 21.333_333_333_333_3;
 	const HEIGHT: f64 = 2.213_836_477_987_4;
-	let width = (name.chars().count() + 4 + linear.chars().count()) as f64 * 0.661;
-	let f = nspire_math::eval::compile(
-		expr,
-		"x",
-		&nspire_math::eval::NoEnvironment,
-		nspire_math::format::AngleMode::Radian,
-	)
-	.ok();
 	let page_x = |t: f64| SRFX + (t - win.xmin) / (win.xmax - win.xmin) * SRFW;
 	let page_y = |y: f64| SRFY + (y - win.ymin) / (win.ymax - win.ymin) * SRFH;
-	let y_at = |t: f64| {
-		f.as_ref()
-			.map(|f| f.eval(t))
-			.filter(|y| y.is_finite() && (win.ymin..=win.ymax).contains(y))
-	};
-	let t = (-5..=5)
+	let y_at = |t: f64| f(t).filter(|y| y.is_finite() && (win.ymin..=win.ymax).contains(y));
+	let found = (-5..=5)
 		.rev()
 		.map(f64::from)
 		.filter(|t| (win.xmin..=win.xmax).contains(t))
-		.find(|&t| y_at(t).is_some() && page_x(t) + width <= SRFX + SRFW)
-		.unwrap_or(2.0f64.clamp(win.xmin, win.xmax));
+		.find(|&t| y_at(t).is_some() && page_x(t) + width <= SRFX + SRFW);
+	let t = found.unwrap_or(2.0f64.clamp(win.xmin, win.xmax));
 	let y = page_y(y_at(t).unwrap_or(0.0f64.clamp(win.ymin, win.ymax))) - 0.5;
-	let y = y.clamp(SRFY + 0.5 + HEIGHT, SRFY + SRFH);
-	(ti_number(t), ti_number(page_x(t)), ti_number(y), ti_number(width))
+	let at = [t, page_x(t), y.clamp(SRFY + 0.5 + HEIGHT, SRFY + SRFH)];
+	if found.is_some() { Ok(at) } else { Err(at) }
+}
+
+/// Gives a new place to each label of a function whose curve left the window `win` where the label hangs.
+fn place_labels(objs: &mut Element, ns: &Ns, win: Window) {
+	let labels = by_parent(objs, ns, "label");
+	let moved: HashMap<u32, [f64; 3]> = function_graphs(objs, ns)
+		.filter_map(|(g, e)| {
+			let label = labels.get(&id_of(g, ns)?)?;
+			let t = ns.text(ns.child(label, "lbl_g")?, "t").and_then(|t| parse_number(&t))?;
+			let curve = label_curve(&nspire_math::parse(&ns.text(e, "expr")?).ok()?)?;
+			if (win.xmin..=win.xmax).contains(&t) && (win.ymin..=win.ymax).contains(&curve.eval(t)) {
+				return None;
+			}
+			let width = ns.text(label, "w").and_then(|w| parse_number(&w)).unwrap_or(0.0);
+			Some((id_of(label, ns)?, label_spot(win, |t| Some(curve.eval(t)), width).ok()?))
+		})
+		.collect();
+	for l in objs.children.iter_mut().filter_map(Node::as_element_mut) {
+		let Some([t, x, y]) = id_of(l, ns).and_then(|id| moved.get(&id)).map(|at| at.map(ti_number)) else {
+			continue;
+		};
+		if let Some(hung) = child_mut(l, ns, "lbl_g") {
+			set_text(hung, ns, "t", &t);
+			set_text(hung, ns, "dx", "0");
+			set_text(hung, ns, "dy", "\u{2212}0.5");
+		}
+		set_text(l, ns, "x", &x);
+		set_text(l, ns, "y", &y);
+	}
 }
 
 /// Writes the window and what TI derives from it: the axis end values, the axes' page extents, the tick steps
@@ -2482,6 +2519,7 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 			}
 		}
 	}
+	place_labels(objs, ns, win);
 	Ok(())
 }
 
