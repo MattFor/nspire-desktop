@@ -648,7 +648,7 @@ fn calculator_finance_values(c: &Ctx) -> Result<(), String> {
 	c.h.xdotool(&["key", "alt+Down"])?;
 	c.h.pump(400);
 	c.h.shot("calculator-finance-list.png")?;
-	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.h.xdotool(&["key", "Down", "End", "Return"])?;
 	c.wait("the name", || n.text() == "a" && n.focus_child().is_some())?;
 	c.h.xdotool(&["key", "Tab"])?;
 	c.wait("the value of a", || n.text() == "12")?;
