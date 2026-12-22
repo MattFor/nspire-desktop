@@ -3245,7 +3245,8 @@ Equations, Auto Rotation, Point By, Point In and Circle by 3 Points, so the menu
   variables and functions of the problem itself **[TI]**. This app takes arithmetic, functions of numbers, `!`, `nCr`,
   `nPr`, the sum, product and mean of a list, and the problem's own functions made of these. It refuses a result that
   is no number, where TI writes `undef`. TI also keeps the exact result (`tge`, `−29/9`); here `tge` is empty and
-  `isgm` 1. A number inside a free text cannot be picked here yet.
+  `isgm` 1. A free text that is one number can be picked too **[TI]**: a hidden `num_` stands for it, tied by a
+  `text_ref`.
 - Construction ▸ Measurement transfer takes a value's text or a typed value, then a ray, a vector, an axis, a circle
   or a polygon (runs 6, 23 and 24). The new point lies that many units along a ray or vector from its start (`point`
   `meastr_r`, `meastr_v`) or at that coordinate of the axis (`meastr_a`). A circle and a polygon take one more click:

@@ -925,6 +925,20 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 		doubled().is_some_and(|(x, s)| Some(x) != before && v.mark_texts().contains(&s))
 	})?;
 	check(count("calc") == 1 && count("r_expr") == 1, || "no calc".into())?;
+	// A number typed as a text is a value too.
+	w.activate_with("geometry-menu", "text");
+	click(c, &v, 58.0, 58.0)?;
+	focus_main(c)?;
+	c.h.xdotool(&["type", "7"])?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("the number", || v.mark_texts().iter().any(|m| m == "7"))?;
+	w.activate_with("geometry-menu", "calculate");
+	click_px(c, &v, ex + 6.0, ey + 6.0)?;
+	let (nx, ny) = v.px_of(Pt::new(58.0, 58.0));
+	click_px(c, &v, nx + 4.0, ny + 6.0)?;
+	click(c, &v, 58.0, 48.0)?;
+	c.wait("twice seven", || v.mark_texts().iter().any(|m| m == "14"))?;
+	w.activate_with("geometry-menu", "pointer");
 	// Settings: Float 6 and Gradian reach the page's numbers and the document as one step.
 	w.activate_with("geometry-menu", "settings");
 	let (dlg, body) = c.h.dialog("Graphs & Geometry Settings", 10)?;

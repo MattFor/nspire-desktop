@@ -3434,3 +3434,34 @@ fn calculate_reads_functions_and_the_problems_variables() {
 		.collect();
 	assert_eq!(values, [12.0, 15.0, 9.0, -2.0, 2.0, 720.0, 13.0, 4.0, 49.0]);
 }
+
+/// A text that is one number can be picked for Calculate: TI ties a number to it, one for all its uses.
+#[test]
+fn calculate_takes_a_number_typed_as_a_text() {
+	let (mut doc, _) = triangle();
+	let mut write = |at: [f64; 2], text: &str| edit(&mut doc, GeometryEdit::AddText { at, text: text.into() });
+	let half = write([30.0, 40.0], "\u{2212}2.5");
+	let words = write([30.0, 42.0], "5 cm");
+	let sum = write([30.0, 44.0], "a+b*c");
+	let calculate = |values: Vec<u32>| Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::Calculate {
+			text: sum,
+			values,
+			at: [50.0, 50.0],
+		},
+	};
+	assert!(doc.apply(calculate(vec![half, half, words])).is_err());
+	for _ in 0..2 {
+		doc.apply(calculate(vec![half; 3])).expect("calculates");
+	}
+	let g = page(&doc);
+	let of = |ctor: &str| g.objects.iter().filter(|o| o.constructor == ctor).collect::<Vec<_>>();
+	let results: Vec<_> = of("calc").iter().map(|o| o.value).collect();
+	assert_eq!(results, [Some(3.75), Some(3.75)]);
+	let [number] = of("num_")[..] else {
+		panic!("one number for the text")
+	};
+	assert_eq!(number.value, Some(-2.5));
+	assert!(of("r_textref").iter().any(|o| o.parents == [half, number.id]));
+}

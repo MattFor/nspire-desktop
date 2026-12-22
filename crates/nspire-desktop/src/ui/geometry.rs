@@ -1719,7 +1719,16 @@ impl GeometryView {
 						*self.taken.borrow_mut() = vec![text];
 					}
 				}
-				Some(n) if taken.len() <= n => self.taken.borrow_mut().extend(self.hit_number(x, y)),
+				Some(n) if taken.len() <= n => {
+					let typed = |id: &u32| {
+						self.page
+							.borrow()
+							.as_ref()
+							.is_some_and(|p| p.typed_number(*id).is_some())
+					};
+					let value = self.hit_number(x, y).or_else(|| self.hit_label(x, y).filter(typed));
+					self.taken.borrow_mut().extend(value);
+				}
 				Some(_) => {
 					let at = self.page_at(x, y);
 					self.taken.borrow_mut().clear();

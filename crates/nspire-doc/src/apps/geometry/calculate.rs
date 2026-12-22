@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use nspire_math::eval::{Environment, Num, UserFunction, Value};
 use nspire_math::{BinaryOp, MathNode, PostfixOp, name_key};
 
-use super::{CALLS, FigObject, WORK, approximate, conditions, formula_node, pay};
+use super::{CALLS, FigObject, Geometry, WORK, approximate, conditions, formula_node, pay};
 use crate::sym::{VarKind, Variable};
+use crate::{Error, invalid};
 
 /// Functions of numbers beside [`CALLS`].
 const MORE_CALLS: [&str; 13] = [
@@ -162,6 +163,58 @@ impl Known {
 			_ => None,
 		}
 	}
+}
+
+impl Geometry {
+	/// The number that free text `id` is; none for a text that says more.
+	pub fn typed_number(&self, id: u32) -> Option<f64> {
+		super::number(self.free_text(id)?).filter(|v| v.is_finite())
+	}
+}
+
+/// `values` with the number of each text among them, the objects of the numbers that no text has yet (TI's `num_`,
+/// which a `text_ref` ties to its text), and the next free id.
+pub(super) fn typed_numbers(
+	p: &str,
+	page: &Geometry,
+	values: &[u32],
+	mut next: u32,
+) -> Result<(Vec<u32>, String, u32), Error> {
+	let mut body = String::new();
+	let mut made: HashMap<u32, u32> = HashMap::new();
+	let mut out = Vec::new();
+	for &id in values {
+		let Some(v) = page.typed_number(id) else {
+			out.push(id);
+			continue;
+		};
+		let is_number = |id: u32| page.objects.iter().any(|o| o.id == id && o.constructor == "num_");
+		let old = page.objects.iter().find_map(|o| match o.parents[..] {
+			[text, n] if o.class == "text_ref" && text == id && is_number(n) => Some(n),
+			_ => None,
+		});
+		if let Some(n) = old.or_else(|| made.get(&id).copied()) {
+			out.push(n);
+			continue;
+		}
+		let after = next.checked_add(2).filter(|n| n.checked_add(4).is_some());
+		let after = after.ok_or_else(|| invalid("the page has no free object id"))?;
+		body += &format!(
+			"<{p}:number><{p}:id>{next}</{p}:id><{p}:num_><{p}:rstv>0</{p}:rstv><{p}:aani>0</{p}:aani><{p}:aanb>0</{p}:aanb>\
+			<{p}:sg>0</{p}:sg></{p}:num_><{p}:num>{v}</{p}:num><{p}:cpr>1</{p}:cpr><{p}:anst>0</{p}:anst><{p}:apre>9</{p}:apre>\
+			<{p}:aloc>0</{p}:aloc><{p}:asho>1</{p}:asho><{p}:acol>0</{p}:acol><{p}:tge></{p}:tge><{p}:anfc>1</{p}:anfc>\
+			<{p}:lbl></{p}:lbl><{p}:stat>16</{p}:stat>{t}</{p}:number>\
+			<{p}:text_ref><{p}:id>{r}</{p}:id><{p}:par>{id} {next} </{p}:par><{p}:r_textref></{p}:r_textref><{p}:tid>1</{p}:tid>\
+			<{p}:lbl></{p}:lbl><{p}:stat>0</{p}:stat>{t}</{p}:text_ref>",
+			r = next + 1,
+			v = super::n(v),
+			t = super::tail(p),
+		);
+		made.insert(id, next);
+		out.push(next);
+		next = after;
+	}
+	Ok((out, body, next))
 }
 
 /// The names of result `o` whose values are its picked numbers, in the order of these: TI's `vars` with `type` 0.

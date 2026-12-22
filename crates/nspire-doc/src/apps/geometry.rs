@@ -1857,7 +1857,7 @@ pub enum GeometryEdit {
 	Calculate {
 		/// The free text.
 		text: u32,
-		/// A number for each variable: measurements, typed values, results.
+		/// A number for each variable: measurements, typed values, results, and texts that are one number.
 		values: Vec<u32>,
 		/// Page units, y up.
 		at: [f64; 2],
@@ -3255,8 +3255,12 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let at = finite(at).ok_or_else(|| invalid("a result needs a finite place"))?;
 			let numbers: Option<Vec<f64>> = values
 				.iter()
-				.map(|v| page.objects.iter().find(|o| o.id == *v && o.class == "number")?.value)
+				.map(|v| {
+					let number = || page.objects.iter().find(|o| o.id == *v && o.class == "number")?.value;
+					page.typed_number(*v).or_else(number)
+				})
 				.collect();
+			let (values, typed, next) = calculate::typed_numbers(&p, &page, &values, next)?;
 			let expr = page.free_text(text);
 			let (names, value) = expr
 				.zip(numbers)
@@ -3280,7 +3284,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let (text_par, ctor, place) = on_page(at, if page.graphing { &of } else { &of[..1] });
 			// Run 6: the expression, its link to the text, the result and the result's text.
 			let body = format!(
-				"<{p}:expression><{p}:id>{next}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{expr}</{p}:expr><{p}:prms></{p}:prms>\
+				"{typed}<{p}:expression><{p}:id>{next}</{p}:id><{p}:r_expr></{p}:r_expr><{p}:expr>{expr}</{p}:expr><{p}:prms></{p}:prms>\
 				<{p}:xtpe>6</{p}:xtpe><{p}:acol>{POINT_COLOUR}</{p}:acol><{p}:relv>{expr}</{p}:relv><{p}:lbl></{p}:lbl>\
 				<{p}:stat>73744</{p}:stat>{tl}</{p}:expression>\
 				<{p}:text_ref><{p}:id>{r}</{p}:id><{p}:par>{text} {next} </{p}:par><{p}:r_textref></{p}:r_textref><{p}:tid>1</{p}:tid>\
