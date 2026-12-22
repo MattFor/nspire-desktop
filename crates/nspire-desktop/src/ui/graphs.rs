@@ -625,6 +625,16 @@ pub(super) fn is_dark(fg: &gdk::RGBA) -> bool {
 	0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue() > 0.5
 }
 
+/// The end values of an axis, with more decimals where two would make them the same.
+fn end_values(min: f64, max: f64) -> [String; 2] {
+	let short = [min, max].map(nspire_plot::end_label);
+	if short[0] != short[1] {
+		return short;
+	}
+	let longer = (3..=14).map(|n| [min, max].map(|v| nspire_plot::number(v, n)));
+	longer.into_iter().find(|t| t[0] != t[1]).unwrap_or(short)
+}
+
 /// CSS classes for the label colours (`graph-RRGGBB`), lightened inside `.graphs-dark`.
 pub(super) fn add_css() {
 	thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
@@ -2080,15 +2090,10 @@ impl GraphsView {
 		};
 		// xmin, xmax below the x axis at the ends; ymax, ymin left of the y axis at the ends; the steps beside the
 		// first tick of each axis.
-		let texts = [
-			nspire_plot::end_label(w.xmin),
-			nspire_plot::end_label(w.xmax),
-			nspire_plot::end_label(w.ymax),
-			nspire_plot::end_label(w.ymin),
-			mark(0, sx),
-			mark(1, sy),
-		];
+		let ([xmin, xmax], [ymin, ymax]) = (end_values(w.xmin, w.xmax), end_values(w.ymin, w.ymax));
+		let texts = [xmin, xmax, ymax, ymin, mark(0, sx), mark(1, sy)];
 		let (axes, ends, _) = self.view.get();
+		let mut taken: Vec<[f64; 4]> = Vec::new();
 		for (i, (l, t)) in self.end_labels.iter().zip(texts).enumerate() {
 			l.set_label(&t);
 			l.set_visible(axes && (ends || i >= 4));
@@ -2101,11 +2106,21 @@ impl GraphsView {
 				4 => (vp.to_px(sx, 0.0).0 - lw / 2.0, oy + gap),
 				_ => (ox - lw - gap, vp.to_px(0.0, sy).1 - lh / 2.0),
 			};
-			self.marks.move_(
-				l,
+			let (x, y) = (
 				x.clamp(0.0, (vp.width - lw).max(0.0)),
 				y.clamp(0.0, (vp.height - lh).max(0.0)),
 			);
+			self.marks.move_(l, x, y);
+			// A step whose tick is far outside the window would lie on an end value.
+			if i >= 4
+				&& taken
+					.iter()
+					.any(|t| x < t[2] && t[0] < x + lw && y < t[3] && t[1] < y + lh)
+			{
+				l.set_visible(false);
+			} else if l.is_visible() && i < 4 {
+				taken.push([x, y, x + lw, y + lh]);
+			}
 		}
 		// Trace's coordinates at the bottom right, in the traced function's colour.
 		self.trace_label.set_visible(false);
@@ -4462,6 +4477,12 @@ mod tests {
 			cas.evaluate(&MathNode::Symbol("x".into()), &s).expect("x").value,
 			nspire_math::parse("-3").expect("-3")
 		);
+	}
+
+	#[test]
+	fn end_values_of_a_narrow_window_differ() {
+		assert_eq!(end_values(-10.0, 6.6666), ["\u{2212}10", "6.67"]);
+		assert_eq!(end_values(0.009_528, 0.009_548), ["0.00953", "0.00955"]);
 	}
 
 	/// A graph that sums many terms of another one is drawn without the engine, which would write out every term.
