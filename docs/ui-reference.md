@@ -1423,6 +1423,7 @@ Observed 2026-12-05 in 6.3 **[TI]** and compared with Nspire Desktop in Adwaita-
   filled box at its lower right.
 - After a double-click the icon stays selected (light blue background) and its name (`definite integral`)
   shows in a box below the grid. The checkbox `Wizards On` is at the bottom of the section.
+- Empty brackets hold no rectangle, while they are typed and in the history: `p()`.
 - In the entry line an empty field is a dashed black rectangle, about 0.65 em wide and 0.95 em high. Some are
   light grey: the two limits of the definite integral, the minutes and seconds of `dd°mm'ss.ss''`.
 - Filled, `dd°mm'ss.ss''` copies as `12°30'15.5''` and evaluates to `0.218241` (Radian). In `subscript` the

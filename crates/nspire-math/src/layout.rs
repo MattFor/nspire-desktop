@@ -799,7 +799,13 @@ impl Ctx<'_> {
 				}
 			}
 			Kind::Paren { closed } => {
-				let inner = field(self, 0);
+				let mut inner = field(self, 0);
+				// TI leaves empty brackets empty; the caret stands in their middle.
+				if !self.icon && t.slots.first().is_some_and(Vec::is_empty) {
+					let digit = self.m.measure("0", TextStyle::default(), self.size);
+					inner.items.clear();
+					(inner.w, inner.a, inner.d) = (self.size * 0.24, digit.ascent, digit.descent);
+				}
 				let (a, d) = self.bracket_extent(&inner);
 				let close = self.bracket(')', a, d);
 				let close = if *closed { close } else { close.dim() };
@@ -1319,6 +1325,14 @@ mod tests {
 			let dim = boxes.iter().filter(|d| **d).count();
 			assert_eq!((boxes.len(), dim), (fields, optional), "{name}");
 		}
+		// Empty brackets hold no box, but a place for the caret.
+		let call = layout_edit(edit("f()").row(), &Mono, 10.0);
+		let full = |i: &Item| matches!(i, Item::Polyline { points, .. } if points.first() == points.last());
+		assert!(!call.items.iter().any(full));
+		assert_eq!(call.ascent, layout_edit(edit("f(1)").row(), &Mono, 10.0).ascent);
+		let mut stops: Vec<f64> = call.carets.iter().map(|c| c.x).collect();
+		stops.sort_by(f64::total_cmp);
+		assert!(stops.len() == 4 && stops.windows(2).all(|w| w[0] < w[1]), "{stops:?}");
 		// An empty top row draws nothing but keeps a line's height for the caret.
 		let empty = layout_edit(&[], &Mono, 10.0);
 		assert!(empty.items.is_empty() && empty.ascent > 0.0 && empty.carets.len() == 1);
