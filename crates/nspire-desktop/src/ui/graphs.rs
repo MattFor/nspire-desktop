@@ -1051,9 +1051,6 @@ impl GraphsView {
 			self.root.remove_css_class("graphs-dark");
 		}
 		let old = std::mem::take(&mut *self.curves.borrow_mut());
-		for c in &old {
-			self.marks.remove(&c.label);
-		}
 		// Unchanged functions keep drawing until the CAS thread answers (a pan must not blank the trace).
 		let kept = |name: &str, body: &MathNode| {
 			old.iter()
@@ -1076,12 +1073,11 @@ impl GraphsView {
 						if rgb != 0 {
 							label.add_css_class(&format!("graph-{rgb:06x}"));
 						}
+						self.marks.put(&label, 0.0, 0.0);
 						label
 					},
 					|l| l.1,
 				);
-				label.set_visible(f.visible);
-				self.marks.put(&label, 0.0, 0.0);
 				Some(Curve {
 					compiled,
 					drawn,
@@ -1097,6 +1093,10 @@ impl GraphsView {
 				})
 			})
 			.collect();
+		// A label that stays is not laid out again.
+		for c in old.iter().filter(|c| curves.iter().all(|n| n.label != c.label)) {
+			self.marks.remove(&c.label);
+		}
 		*self.curves.borrow_mut() = curves;
 		let old = self.params.take();
 		for c in &old {
@@ -1204,11 +1204,9 @@ impl GraphsView {
 			})
 			.collect();
 		let mut old = self.relations.take();
-		for r in &old {
-			self.marks.remove(&r.label);
-		}
+		let labels: Vec<MathView> = old.iter().map(|r| r.label.clone()).collect();
 		// Each relation is sampled for every view: as many as the entry line has slots.
-		*self.relations.borrow_mut() = graphs
+		let relations: Vec<Relation> = graphs
 			.relations
 			.iter()
 			.take(SLOTS as usize)
@@ -1217,10 +1215,13 @@ impl GraphsView {
 				Relation::parse(r, colour_of(r.colour, dark), angle, o)
 			})
 			.collect();
-		for r in self.relations.borrow().iter() {
-			r.label.set_visible(false);
+		for l in labels.iter().filter(|l| relations.iter().all(|r| r.label != **l)) {
+			self.marks.remove(l);
+		}
+		for r in relations.iter().filter(|r| r.label.parent().is_none()) {
 			self.marks.put(&r.label, 0.0, 0.0);
 		}
+		*self.relations.borrow_mut() = relations;
 		self.reload_sequences(&graphs, dark);
 		self.reload_conics(&graphs);
 		self.reload_pictures(&tab, &graphs);

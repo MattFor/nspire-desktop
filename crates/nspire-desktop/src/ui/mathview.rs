@@ -3,6 +3,7 @@
 //! editor over `nspire_math::edit`, and [`template_palette`] is Utilities ▸ Math Templates.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -28,7 +29,7 @@ mod imp {
 	#[derive(Default)]
 	pub struct MathView {
 		pub node: RefCell<Option<MathNode>>,
-		pub layout: RefCell<Option<Layout>>,
+		pub layout: RefCell<Option<Rc<Layout>>>,
 		/// May be narrower than the expression: the rest is cut off ([`super::MathView::set_shrinkable`]).
 		pub shrink: Cell<bool>,
 	}
@@ -372,15 +373,15 @@ impl MathView {
 		self.imp().node.borrow().clone()
 	}
 
-	fn layout(&self) -> Layout {
+	fn layout(&self) -> Rc<Layout> {
 		if let Some(l) = self.imp().layout.borrow().as_ref() {
 			return l.clone();
 		}
 		let w: &gtk::Widget = self.upcast_ref();
-		let l = match self.imp().node.borrow().as_ref() {
+		let l = Rc::new(match self.imp().node.borrow().as_ref() {
 			Some(n) => nspire_math::layout::layout(n, &Metrics(w, false), font_px(w)),
 			None => Layout::default(),
-		};
+		});
 		*self.imp().layout.borrow_mut() = Some(l.clone());
 		l
 	}

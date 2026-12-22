@@ -95,6 +95,8 @@ impl<T> Kept<T> {
 pub(super) struct Job {
 	view: Viewport,
 	stop: Arc<AtomicBool>,
+	/// The thread ended without its pictures: nothing waits for them, and only another view asks again.
+	failed: Cell<bool>,
 }
 
 impl Drop for Job {
@@ -352,6 +354,7 @@ impl GraphsView {
 		*self.sampling.borrow_mut() = Some(Job {
 			view: *vp,
 			stop: stop.clone(),
+			failed: Cell::default(),
 		});
 		let task = |(item, work)| {
 			let cell = if matches!(item, Item::Relation(_)) {
@@ -367,11 +370,15 @@ impl GraphsView {
 			while !left.is_empty() {
 				let stopped = stop.clone();
 				let run = move || batch(left, &vp, limit, parts, &|| stopped.load(Ordering::Relaxed));
-				let Ok(Some((made, more))) = gio::spawn_blocking(run).await else {
-					return;
-				};
+				let done = gio::spawn_blocking(run).await;
 				let view = weak.upgrade().map(GraphsView);
 				let Some(v) = view.filter(|_| !stop.load(Ordering::Relaxed)) else {
+					return;
+				};
+				let Ok(Some((made, more))) = done else {
+					if let Some(job) = &*v.sampling.borrow() {
+						job.failed.set(true);
+					}
 					return;
 				};
 				for (item, made) in made {
@@ -388,8 +395,10 @@ impl GraphsView {
 
 	/// Whether the page still waits for pictures of its view.
 	pub fn is_sampling(&self) -> bool {
-		let missing = || self.area.is_mapped() && !self.to_sample(&self.viewport(), false).is_empty();
-		self.sampling.borrow().is_some() || missing()
+		match &*self.sampling.borrow() {
+			Some(job) => !job.failed.get(),
+			None => self.area.is_mapped() && !self.to_sample(&self.viewport(), false).is_empty(),
+		}
 	}
 }
 
