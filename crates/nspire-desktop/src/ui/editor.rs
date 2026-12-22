@@ -173,6 +173,11 @@ pub struct TabInner {
 	preview: Cell<PageSize>,
 	/// A layout chosen with more slots than the page has applications; stored once the slots are filled.
 	pending: Cell<Option<Layout>>,
+	/// The panes that the applications of a page with free panes stand in, when they are not the first ones. A
+	/// document has no place for this: opened again, its applications stand in the first panes.
+	places: RefCell<Option<(PageId, Vec<usize>)>>,
+	/// The free pane that had the keyboard last.
+	free_pane: Cell<Option<usize>>,
 	/// A divider drag is being stored: the page keeps its views.
 	resizing: Cell<bool>,
 	/// Select Application marked the active application: Ctrl+C copies it.
@@ -330,6 +335,8 @@ impl DocTab {
 			zoom: Cell::new(zoom),
 			preview: Cell::new(preview),
 			pending: Cell::new(None),
+			places: RefCell::default(),
+			free_pane: Cell::new(None),
 			resizing: Cell::new(false),
 			app_selected: Cell::new(false),
 			thumbs: RefCell::default(),
@@ -726,7 +733,8 @@ impl DocTab {
 		self.doc.borrow().copy_app(self.active_pane()).ok()
 	}
 
-	/// A copied application into the page's next free pane; `false` when the page has none.
+	/// A copied application into the free pane that had the keyboard last, else the page's next one; `false` when
+	/// the page has none.
 	pub fn paste_app(&self, app: AppClip) -> bool {
 		if self.is_read_only() {
 			return false;
@@ -737,7 +745,7 @@ impl DocTab {
 		let pane = PaneId {
 			problem: p.problem,
 			page: p.page,
-			pane: n,
+			pane: self.next_place(n).1,
 		};
 		let ok = match self.free_slots(n) {
 			Some((layout, slots)) => {
@@ -760,18 +768,36 @@ impl DocTab {
 			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)))
 	}
 
-	/// Put an application into the next free pane with `edits`, which also set `layout` of `slots` panes: TI drops
-	/// the applications a card's layout has no slot for, and keeps empty slots.
+	/// The panes that the `n` applications of the current page stand in.
+	fn places(&self, n: usize) -> Vec<usize> {
+		match &*self.places.borrow() {
+			Some((page, places)) if *page == self.page.get() && places.len() == n => places.clone(),
+			_ => (0..n).collect(),
+		}
+	}
+
+	/// The pane for the next application of the current page with `n` of them, and its place among them.
+	fn next_place(&self, n: usize) -> (usize, usize) {
+		model::free_place(&self.places(n), self.free_pane.get())
+	}
+
+	/// Put an application into the pane of [`DocTab::next_place`] with `edits`, which also set `layout` of `slots`
+	/// panes: TI drops the applications a card's layout has no slot for, and keeps empty slots.
 	fn fill_slot(&self, edits: Vec<Edit>, layout: Layout, slots: usize, label: &str) -> bool {
 		let n = self.pane_count();
 		if n + 1 == slots {
 			self.pending.set(None);
 		}
-		let before = self.active.replace(n);
+		let (slot, at) = self.next_place(n);
+		let mut places = self.places(n);
+		places.insert(at, slot);
+		let old = self.places.replace(Some((self.page.get(), places)));
+		let before = self.active.replace(at);
 		let ok = self.transaction(label, edits, None, false);
 		if !ok {
 			self.active.set(before);
 			self.pending.set(Some(layout));
+			self.places.replace(old);
 		}
 		ok
 	}
@@ -1306,6 +1332,12 @@ impl DocTab {
 			self.content.append(&self.empty_page());
 		}
 		let total = n + empty_slots;
+		let places = if empty_slots > 0 {
+			self.places(n)
+		} else {
+			(0..n).collect()
+		};
+		self.free_pane.set(None);
 		let cell = |i: usize| model::layout_cell(layout.code, total, i);
 		let holder = super::panes::Panes::new(layout, !self.is_read_only());
 		let weak = self.downgrade();
@@ -1328,17 +1360,26 @@ impl DocTab {
 			let pane = id.pane;
 			focus.connect_enter(move |_| {
 				if let Some(t) = weak.upgrade() {
+					t.free_pane.set(None);
 					t.set_active(pane);
 				}
 			});
 			frame.add_controller(focus);
-			holder.attach(&frame, cell(i));
+			holder.attach(&frame, cell(places[i]));
 			views.push(view);
 			frames.push(frame);
 		}
-		for i in n..total {
+		for i in (0..total).filter(|i| !places.contains(i)) {
 			let frame = gtk::Frame::new(None);
 			frame.set_child(Some(&self.empty_page()));
+			let focus = gtk::EventControllerFocus::new();
+			let weak = self.downgrade();
+			focus.connect_enter(move |_| {
+				if let Some(t) = weak.upgrade() {
+					t.free_pane.set(Some(i));
+				}
+			});
+			frame.add_controller(focus);
 			// Ctrl+V in a free pane pastes a copied application there.
 			let keys = gtk::EventControllerKey::new();
 			let weak = self.downgrade();
@@ -1374,7 +1415,13 @@ impl DocTab {
 		let views = self.views.borrow();
 		if views.is_empty() {
 			// The "Press menu" list: its first item, as TI highlights it.
-			if let Some(b) = self.content.first_child().and_then(|c| c.first_child()) {
+			fn first_item(w: gtk::Widget) -> Option<gtk::Widget> {
+				if w.has_css_class("add-app") {
+					return Some(w);
+				}
+				std::iter::successors(w.first_child(), gtk::Widget::next_sibling).find_map(first_item)
+			}
+			if let Some(b) = first_item(self.content.clone().upcast()) {
 				b.grab_focus();
 			}
 			return;
@@ -1495,7 +1542,14 @@ impl DocTab {
 		});
 		b.add_controller(keys);
 		b.set_focusable(true);
-		b.upcast()
+		// The list is higher than half a page: in a pane it scrolls, and the page keeps its shape.
+		gtk::ScrolledWindow::builder()
+			.child(&b)
+			.hexpand(true)
+			.vexpand(true)
+			.focusable(false)
+			.build()
+			.upcast()
 	}
 
 	fn read_only_view(&self, id: PaneId) -> gtk::Widget {
@@ -1555,7 +1609,7 @@ impl DocTab {
 			let pane = PaneId {
 				problem: p.problem,
 				page: p.page,
-				pane: n,
+				pane: self.next_place(n).1,
 			};
 			let edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page: p, layout }];
 			self.fill_slot(edits, layout, slots, "Add Application");
@@ -1615,7 +1669,7 @@ impl DocTab {
 		let pane = PaneId {
 			problem: page.problem,
 			page: page.page,
-			pane: n,
+			pane: self.next_place(n).1,
 		};
 		let mut edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page, layout }];
 		edits.extend(more(pane));
@@ -1796,6 +1850,7 @@ impl DocTab {
 			return;
 		}
 		self.flush();
+		self.places.take();
 		self.pending.set((slots > n).then_some(layout));
 		if slots == n && layout != current {
 			self.apply(Edit::SetLayout {

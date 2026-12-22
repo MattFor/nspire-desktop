@@ -81,6 +81,14 @@ pub fn layout_cell(code: u32, total: usize, i: usize) -> (i32, i32, i32, i32) {
 	}
 }
 
+/// The pane for the next application of a page whose applications stand in the panes `places`: `wanted` when it is
+/// free, else the first free one. Also its place among the applications, which stay in the order of the panes.
+pub fn free_place(places: &[usize], wanted: Option<usize>) -> (usize, usize) {
+	let free = |s: &usize| !places.contains(s);
+	let slot = wanted.filter(free).or_else(|| (0..).find(free)).unwrap_or(0);
+	(slot, places.iter().filter(|&&p| p < slot).count())
+}
+
 /// The layout a page keeps after one of its `panes` applications is deleted, when it must change.
 pub fn layout_after_delete(layout: Layout, panes: usize) -> Option<Layout> {
 	match panes.saturating_sub(1) {
@@ -612,6 +620,11 @@ mod tests {
 		assert_eq!(layout_cell(2, 2, 1), (0, 1, 1, 1));
 		assert_eq!(layout_cell(1, 2, 1), (1, 0, 1, 1));
 		assert_eq!(layout_cell(3, 2, 1), (1, 1, 1, 1));
+		// Two applications at the top, the lower left pane chosen, then the lower right one.
+		assert_eq!(free_place(&[0, 1], Some(3)), (3, 2));
+		assert_eq!(free_place(&[0, 1, 3], None), (2, 2));
+		assert_eq!(free_place(&[0, 1, 3], Some(3)), (2, 2));
+		assert_eq!(free_place(&[], None), (0, 0));
 		assert_eq!(layout_after_delete(Layout::TOP_BOTTOM, 2), Some(Layout::SINGLE));
 		assert_eq!(layout_after_delete(Layout::TALL_LEFT, 3), Some(Layout::LEFT_RIGHT));
 		assert_eq!(layout_after_delete(Layout::FOUR, 4), None);

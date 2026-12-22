@@ -2008,7 +2008,9 @@ columns' widths and `h1`/`h2` the height of the first pane in each column. A mov
 (below).
 
 - **New layout:** choosing a picture keeps the page's application in the first pane; the new panes are empty and
-  get an application with the number keys of the `Press menu` list after a click into them **[TI]**.
+  get an application with the number keys of the `Press menu` list after a click into them **[TI]**. Nspire Desktop
+  puts it into that pane and stores the applications clockwise. A card has no mark for an empty pane between two
+  applications, so after the document is opened again they stand in the first panes.
 - **Swap Application:** a blue circular-arrows mark appears in the focused pane; clicking the other pane swaps
   the two applications (their `wdgt` elements change places, `clay` and the sizes stay) **[TI]**.
 - **Group** (Ctrl+4) on a one-application page followed by another one makes one page with `clay` `1`, the

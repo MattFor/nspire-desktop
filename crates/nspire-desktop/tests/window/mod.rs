@@ -17,7 +17,90 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("window_sorter_kept_picture", window_sorter_kept_picture),
 	("window_group_four", window_group_four),
 	("window_insert_dataquest", window_insert_dataquest),
+	("window_chosen_pane", window_chosen_pane),
 ];
+
+/// An application goes into the empty pane it was chosen in, and empty panes leave the page its shape.
+fn window_chosen_pane(c: &Ctx) -> Result<(), String> {
+	use nspire_doc::AppKind;
+	let w = &c.w;
+	super::close_documents(c, &[]);
+	let t = w.new_document();
+	t.insert_app(NewApp::Calculator);
+	c.wait("the page", || t.content.width() > 0)?;
+	let shape = || (t.content.width(), t.content.height());
+	let whole = shape();
+	t.select_layout(nspire_doc::Layout::FOUR);
+	c.h.pump(300);
+	c.h.shot("window-empty-panes.png")?;
+	check(shape() == whole, || format!("{whole:?} became {:?}", shape()))?;
+	// Which quarter of the page a widget stands in: (right, bottom).
+	let quarter = |v: &gtk::Widget| {
+		let b = v.compute_bounds(&t.content)?;
+		let (x, y) = (b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
+		Some((x > whole.0 as f32 / 2.0, y > whole.1 as f32 / 2.0))
+	};
+	fn lists(v: &gtk::Widget, out: &mut Vec<gtk::Widget>) {
+		if v.has_css_class("add-app") {
+			out.push(v.clone());
+			return;
+		}
+		let mut child = v.first_child();
+		while let Some(ch) = child {
+			// The first item of each list stands for it.
+			let n = out.len();
+			lists(&ch, out);
+			if out.len() > n && ch.has_css_class("add-app") {
+				return;
+			}
+			child = ch.next_sibling();
+		}
+	}
+	let choose = |at: (bool, bool), key: &str| -> Result<(), String> {
+		let mut found = Vec::new();
+		lists(t.content.upcast_ref(), &mut found);
+		let item = found
+			.iter()
+			.find(|i| {
+				let pane = i.ancestor(gtk::Frame::static_type());
+				pane.and_then(|p| quarter(&p)) == Some(at)
+			})
+			.ok_or("no list there")?;
+		focus_main(c)?;
+		item.grab_focus();
+		c.h.xdotool(&["key", key]).map(drop)
+	};
+	choose((false, true), "6")?;
+	c.wait("Notes", || t.pane_count() == 2)?;
+	c.h.pump(300);
+	let notes = |t: &DocTab| t.notes_view().map(|v| v.view.clone().upcast::<gtk::Widget>());
+	let v = notes(&t).ok_or("no Notes")?;
+	c.h.shot("window-chosen-pane.png")?;
+	check(quarter(&v) == Some((false, true)), || {
+		format!("Notes stands at {:?}", quarter(&v))
+	})?;
+	choose((true, false), "2")?;
+	c.wait("Graphs", || t.pane_count() == 3)?;
+	c.h.pump(300);
+	let kinds = |t: &DocTab| -> Vec<AppKind> {
+		let doc = t.doc.borrow();
+		let page = doc.problem(0).and_then(|p| p.page(0));
+		page.map(|p| p.panes().map(|a| a.kind()).collect()).unwrap_or_default()
+	};
+	// The file has them clockwise.
+	check(
+		kinds(&t) == [AppKind::Calculator, AppKind::Graphs, AppKind::Notes],
+		|| format!("{:?}", kinds(&t)),
+	)?;
+	check(shape() == whole, || format!("{whole:?} became {:?}", shape()))?;
+	choose((true, true), "6")?;
+	c.wait("four", || t.pane_count() == 4)?;
+	w.activate("undo");
+	c.wait("three again", || t.pane_count() == 3)?;
+	w.activate("redo");
+	c.wait("four again", || t.pane_count() == 4)?;
+	c.h.shot("window-four-panes.png").map(drop)
+}
 
 /// The words in quotes in `text` that name a symbolic icon.
 fn icon_names(text: &str) -> impl Iterator<Item = &str> {
