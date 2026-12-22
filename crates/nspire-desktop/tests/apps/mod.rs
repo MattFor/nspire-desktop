@@ -589,17 +589,23 @@ pub fn editor_widget(c: &Ctx) -> Result<(), String> {
 			edit: LuaEdit::SetTitle("Clock".into()),
 		})
 		.map_err(|e| e.to_string())?;
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	let t = tab(c)?;
+	// Without a widget the list says where they belong.
+	w.activate("insert-widget");
+	let (_, text) = c.h.dialog("Widgets", 20)?;
+	check(text.contains("MyWidgets"), || text.clone())?;
+	c.h.shot("widget-dialog-empty.png")?;
+	c.h.answer("Widgets", "Cancel")?;
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let file = dir.join("zzclock.tns");
 	let bytes = widget.save().map_err(|e| e.to_string())?;
 	std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
 	let second = dir.join("zzdial.tns");
 	std::fs::write(&second, &bytes).map_err(|e| e.to_string())?;
-	let w = &c.w;
-	let open = w.document_titles().len();
-	w.activate("new");
-	c.wait("new document", || w.document_titles().len() == open + 1)?;
-	let t = tab(c)?;
 	let pages = || t.doc.borrow().problem(0).map(|p| p.page_count()).unwrap_or(0);
 	let before = pages();
 	w.activate("insert-widget");

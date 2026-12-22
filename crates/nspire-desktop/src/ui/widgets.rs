@@ -79,6 +79,21 @@ pub async fn insert_widget(tab: DocTab) {
 			l.set_margin_start(6);
 			rows.append(&l);
 		}
+		let none = gtk::Label::builder()
+			.label(format!(
+				"Put documents in this folder to list them here:\n{}",
+				folder().display()
+			))
+			.wrap(true)
+			.wrap_mode(gtk::pango::WrapMode::WordChar)
+			.selectable(true)
+			.xalign(0.0)
+			.yalign(0.0)
+			.margin_top(6)
+			.margin_start(6)
+			.margin_end(6)
+			.build();
+		rows.set_placeholder(Some(&none));
 		rows.select_row(rows.row_at_index(0).as_ref());
 		let add = gtk::Button::with_label("Add");
 		add.set_sensitive(!widgets.is_empty());

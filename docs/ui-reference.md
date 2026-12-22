@@ -3515,8 +3515,9 @@ Cancel. Add puts page 1 of the widget document after the current page and shows 
 application a fresh GUID and sets `sc:schk` to the document's type.
 
 **This app.** The same dialog and Add. MyWidgets sits beside the library folder set in Preferences, as in TI's
-own document folder (`MyLib` and `MyWidgets` side by side). An application GUID the document already has gets
-a fresh one; a new GUID for every insert is not done.
+own document folder (`MyLib` and `MyWidgets` side by side). TI installs `stopwatch` there; here the folder starts
+empty, and the empty list names it. An application GUID the document already has gets a fresh one; a new GUID for
+every insert is not done.
 
 ### 12.29 Sliders
 
