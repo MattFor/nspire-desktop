@@ -1,7 +1,7 @@
 //! Commands for one expression answer each element of a list or a matrix and both sides of a relation, as TI does.
 
 use super::*;
-use crate::engine::{free_names, map_children, visit};
+use crate::engine::{free_names, map_children, substitute, visit};
 
 /// Commands that answer each element. Giac does so itself for `factor` of a list.
 const EACH: &[&str] = &[
@@ -43,11 +43,38 @@ pub(super) fn each(host: &mut dyn Host, name: &str, args: &[MathNode]) -> Result
 	let whole = if sides || matches!(first, MathNode::List(_) | MathNode::Matrix(_)) {
 		first.clone()
 	} else if gives_list(host, first, &mut Vec::new()) {
-		// shortcut: a function of a list needs its value here, and the command's variable would be the stored one; TI
-		// takes it free.
-		let own = rest.first().map_or(Vec::new(), free_names);
-		if own.iter().any(|v| host.recall(v).is_some()) {
-			return Ok(None);
+		// The list needs its value here, and TI takes the command's variable free. While it holds a value it gets a name
+		// of its own, and the answer has the value.
+		let variable = rest.first().map(|at| match at {
+			MathNode::Binary {
+				op: BinaryOp::Eq, lhs, ..
+			} => lhs.as_ref(),
+			at => at,
+		});
+		if let Some(MathNode::Symbol(v)) = variable
+			&& host.recall(v).is_some()
+		{
+			let own = MathNode::Symbol(format!("{v}\u{1}"));
+			let free = |n: &MathNode| substitute(n, v, &own);
+			let mut f = free(first);
+			for name in free_names(first) {
+				if let Some(value) = host
+					.recall(&name)
+					.filter(|l| free_names(l).contains(&nspire_math::name_key(v)))
+				{
+					f = substitute(&f, &name, &free(&value));
+				}
+			}
+			let mut args = [&[f], rest].concat();
+			args[1] = match &args[1] {
+				MathNode::Binary { rhs, .. } => MathNode::binary(BinaryOp::Eq, own.clone(), rhs.as_ref().clone()),
+				_ => own.clone(),
+			};
+			let Some(answer) = each(host, name, &args)? else {
+				return Ok(None);
+			};
+			let MathNode::Symbol(own) = &own else { return Ok(None) };
+			return host.evaluate(&substitute(&answer, own, &MathNode::sym(v))).map(Some);
 		}
 		match host.evaluate(first)? {
 			list @ (MathNode::List(_) | MathNode::Matrix(_)) => list,

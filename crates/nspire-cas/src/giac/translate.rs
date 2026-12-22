@@ -1035,14 +1035,26 @@ impl<'a> Translator<'a> {
 				let (f, x) = (arg(0)?, arg(1)?);
 				format!("normal((subst({f},{x}={x}+({h}))-subst({f},{x}={x}-({h})))/(2*({h})))")
 			}
-			"constructmat" => format!(
-				"makemat(unapply({},{},{}),{},{})",
-				arg(0)?,
-				arg(1)?,
-				arg(2)?,
-				arg(3)?,
-				arg(4)?
-			),
+			// The counters get names of their own: Giac puts a stored value in first.
+			"constructmat" => {
+				let mut body = args.first().cloned().ok_or(CasError::ti(930))?;
+				let mut counters = Vec::new();
+				for counter in args.iter().skip(1).take(2) {
+					let MathNode::Symbol(v) = counter else {
+						return Err(CasError::ti(40));
+					};
+					let own = MathNode::Symbol(format!("{v}\u{1}"));
+					body = crate::engine::substitute(&body, v, &own);
+					counters.push(self.expr(&own)?);
+				}
+				format!(
+					"makemat(unapply({},{}),{},{})",
+					self.expr(&body)?,
+					counters.join(","),
+					arg(3)?,
+					arg(4)?
+				)
+			}
 			"approxrational" => format!("exact({})", arg(0)?),
 			_ if lower == DERIVATIVE || lower == "derivative" || lower == "d" => match n {
 				2 => format!("diff({},{})", arg(0)?, arg(1)?),

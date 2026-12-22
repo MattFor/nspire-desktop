@@ -598,6 +598,22 @@ fn systems_with_a_letter_are_not_false_without_a_proof() {
 }
 
 #[test]
+fn counters_and_variables_of_commands_are_free_of_their_values() {
+	auto(&[
+		("x:=5", "5"),
+		("constructMat(x*y,x,y,2,2)", "[[1,2][2,4]]"),
+		("constructMat(x*y,x,y,x-3,2)", "[[1,2][2,4]]"),
+		("c(n):=constructMat(x*y+n,x,y,2,2)", "Done"),
+		("c(1)", "[[2,3][3,5]]"),
+		("x:=3", "3"),
+		("f(t):={t,t^2}", "Done"),
+		("taylor(f(x),x,2)", "{3,9}"),
+		("nDerivative(f(x),x=2)", "{1,4}"),
+		("∫(f(x),x,0,x)", "{9/2,9}"),
+	]);
+}
+
+#[test]
 fn functions_with_a_unit_in_each_branch() {
 	auto(&[
 		("fa(x):=when(x>0,x*_m,−x*_m)", "Done"),
