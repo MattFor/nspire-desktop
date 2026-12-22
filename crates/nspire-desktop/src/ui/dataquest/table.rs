@@ -57,11 +57,16 @@ impl Table {
 		let t = Rc::new(Table {
 			view,
 			rows,
-			columns: RefCell::new(columns(world)),
+			columns: RefCell::default(),
 			bound: RefCell::default(),
 			filling: Cell::new(false),
 		});
-		t.fit_rows();
+		t.refresh(world, owner, editable);
+		t
+	}
+
+	/// Adds the columns of `world` from the one at `first` on.
+	fn add_columns(self: &Rc<Self>, world: &DataWorld, first: usize, owner: &DataQuestView, editable: bool) {
 		let short = |c: &DataColumn| {
 			let sensor = world.sensors.iter().find(|s| s.column.is_some() && s.column == c.id);
 			let names = [sensor.map(|s| s.short.clone()), Some(c.short.clone())];
@@ -72,15 +77,14 @@ impl Table {
 				.unwrap_or_else(|| c.name.clone())
 		};
 		let all = world.runs.iter().flat_map(|r| r.columns.iter().map(move |c| (r, c)));
-		for (i, (r, c)) in all.take(MAX_TABLE_COLUMNS).enumerate() {
+		for (i, (r, c)) in all.take(MAX_TABLE_COLUMNS).enumerate().skip(first) {
 			let col = gtk::ColumnViewColumn::new(
 				Some(&format!("{}\n{}", r.name, short(c))),
-				Some(t.factory(i, c.manual && editable, owner)),
+				Some(self.factory(i, c.manual && editable, owner)),
 			);
 			col.set_fixed_width(90);
-			t.view.append_column(&col);
+			self.view.append_column(&col);
 		}
-		t
 	}
 
 	fn fit_rows(&self) {
@@ -95,11 +99,18 @@ impl Table {
 		}
 	}
 
-	/// Shows `world` in the same cells; `false` when its columns are others.
-	pub fn refresh(&self, world: &DataWorld) -> bool {
+	/// Shows `world` in the same cells and adds the columns that come after them; `false` when others changed.
+	pub fn refresh(self: &Rc<Self>, world: &DataWorld, owner: &DataQuestView, editable: bool) -> bool {
 		let new = columns(world);
 		let shape = |c: &DataColumn| (c.id, c.name.clone(), c.short.clone(), c.manual);
-		if !new.iter().map(shape).eq(self.columns.borrow().iter().map(shape)) {
+		let had = self.columns.borrow().len();
+		if new.len() < had
+			|| !new
+				.iter()
+				.map(shape)
+				.zip(self.columns.borrow().iter().map(shape))
+				.all(|(a, b)| a == b)
+		{
 			return false;
 		}
 		self.columns.replace(new);
@@ -107,6 +118,7 @@ impl Table {
 		for b in self.bound.borrow().iter() {
 			self.fill(b);
 		}
+		self.add_columns(world, had, owner, editable);
 		true
 	}
 

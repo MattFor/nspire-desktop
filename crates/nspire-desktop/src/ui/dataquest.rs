@@ -64,6 +64,8 @@ pub struct Inner {
 	table: gtk::ScrolledWindow,
 	/// The table, made again when the columns change.
 	cells: RefCell<Option<Rc<Table>>>,
+	/// The data changed while another view showed.
+	table_waits: Cell<bool>,
 	/// The page is gone: typed cells have no place to go.
 	detached: Cell<bool>,
 	page: RefCell<Rc<Vernier>>,
@@ -205,6 +207,7 @@ impl DataQuestView {
 			area,
 			table,
 			cells: RefCell::default(),
+			table_waits: Cell::new(false),
 			detached: Cell::new(false),
 			page: RefCell::new(Rc::new(page.clone())),
 			world: RefCell::new(Rc::new(world)),
@@ -322,12 +325,12 @@ impl DataQuestView {
 		if meters {
 			self.fill_meters();
 		}
-		if runs {
-			self.fill_table();
-		}
 		// Folding an analysis keeps the row the keyboard is on.
 		if !self.quiet.get() {
 			self.show(view);
+		}
+		if runs {
+			self.fill_table();
 		}
 		self.area.queue_draw();
 	}
@@ -382,6 +385,9 @@ impl DataQuestView {
 			_ => ("meter", 0),
 		};
 		self.stack.set_visible_child_name(name);
+		if self.table_waits.get() {
+			self.fill_table();
+		}
 		let quiet = self.quiet.replace(true);
 		self.buttons[i].set_active(true);
 		self.quiet.set(quiet);
@@ -947,14 +953,19 @@ impl DataQuestView {
 		}
 	}
 
-	/// The Table view: the same cells with new contents, or other columns.
+	/// The Table view: the same cells with new contents, or other columns. GTK takes long to build many columns, so a
+	/// table that does not show waits until it does.
 	fn fill_table(&self) {
-		let world = self.world();
-		let old = self.cells.borrow().clone();
-		if old.as_ref().is_some_and(|t| t.refresh(&world)) {
+		self.table_waits.set(self.view() != TABLE);
+		if self.table_waits.get() {
 			return;
 		}
+		let world = self.world();
+		let old = self.cells.borrow().clone();
 		let editable = self.tab.upgrade().is_some_and(|t| !t.is_read_only());
+		if old.as_ref().is_some_and(|t| t.refresh(&world, self, editable)) {
+			return;
+		}
 		let t = Table::new(&world, self, editable);
 		if old.is_some_and(|old| old.view.columns().n_items() > t.view.columns().n_items()) {
 			// GTK keeps the old scroll position, which can lie past the last column.

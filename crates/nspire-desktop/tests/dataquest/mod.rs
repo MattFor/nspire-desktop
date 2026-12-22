@@ -405,8 +405,15 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 				.all(|r| r.columns[2].name == "Load" && r.columns[3].formula.as_deref() == Some("2Load"))
 		})?;
 		check(v.allows("store"), || "Store Data Set with data".into())?;
+		let columns = || v.table().map(|t| t.columns().n_items());
+		let cells = v.table();
 		run("store");
 		c.wait("third run", || now().runs.len() == 3)?;
+		check(v.table() == cells && columns() == Some(12), || {
+			format!("a new data set adds its columns to the table: {:?}", columns())
+		})?;
+		c.h.pump(200);
+		c.h.shot("dataquest-stored.png")?;
 		check(!v.allows("store") && now().runs[2].columns.len() == 4, || {
 			"an empty run is not stored".into()
 		})?;
@@ -427,6 +434,9 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 			let runs = now().runs;
 			runs.len() == 1 && runs[0].columns.iter().all(|c| c.values.is_empty()) && v.view() == METER
 		})?;
+		check(columns() != Some(2), || {
+			"a table that does not show is built when it does".into()
+		})?;
 		c.h.shot("dataquest-new-experiment.png")?;
 		check(!v.allows("statistics") && v.allows("new-manual"), || {
 			"the menu of an empty experiment".into()
@@ -436,6 +446,7 @@ fn dataquest_columns(c: &Ctx) -> Result<(), String> {
 			c.h.pump(200);
 			c.h.shot(&format!("dataquest-new-{view}.png"))?;
 		}
+		check(columns() == Some(2), || format!("{:?} columns", columns()))?;
 		let cells = v.table().ok_or("no table")?;
 		let first = entries(cells.upcast_ref())
 			.into_iter()
