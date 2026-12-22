@@ -25,7 +25,7 @@ pub fn editor_graphs_conics(c: &Ctx) -> Result<(), String> {
 	};
 	for (name, text, form) in [
 		("e1", "(x-1)^2/4^2+(y-0)^2/2^2=1", "ellip_center(1,4,0,2)"),
-		("e2", "(x+5)^2+(y-3)^2=2^2", "cir_center(\u{2212}5,3,2)"),
+		("e2", "(x+5)^2+(y-3)^2=2^2", "cir_center((\u{2212}5),3,2)"),
 	] {
 		doc.apply(equation(name, text, form)).map_err(|e| e.to_string())?;
 	}

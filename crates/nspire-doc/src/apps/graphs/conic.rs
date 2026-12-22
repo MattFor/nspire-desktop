@@ -172,7 +172,12 @@ pub(super) fn add_conic(w: &mut Element, ns: &Ns, mark: &ConicMark) -> Result<()
 			p,
 			&[("x", &x), ("y", &y), ("acol", "65536"), ("adst", "0"), ("ansy", "0")],
 		);
-		look += &fields(p, &[("asho", "1"), ("aloc", "0"), ("lbl", ""), ("stat", "0")]);
+		look += &fields(p, &[("asho", "1"), ("aloc", "0")]);
+		// TI's software crashes on a page whose point has no place in graph units.
+		if let Some([x, y]) = at.map(|at| at.map(ti_number)) {
+			look += &fields(p, &[("xx", &x), ("xy", &y), ("qy", "0"), ("qr", "0")]);
+		}
+		look += &fields(p, &[("lbl", ""), ("stat", "0")]);
 		let ids = [id, id + 1, id + 2, id + 3];
 		object(p, "point", id, &(head + &look)) + &coordinates_xml(p, ids, at, &page.win, page.s)
 	};

@@ -41,7 +41,9 @@ fn a_focus_is_saved_with_its_coordinates_as_ti_writes_it() {
 	let xml = back.problem(0).expect("a problem").element().to_xml();
 	assert_eq!(xml.matches("<gg:obj_seq>").count(), 2);
 	assert_eq!(xml.matches("<gg:coord_p>").count(), 4);
+	assert_eq!(xml.matches("<gg:xx>").count(), 1, "the unused point has no place");
 	for part in [
+		"<gg:aloc>0</gg:aloc><gg:xx>0</gg:xx><gg:xy>\u{2212}2</gg:xy><gg:qy>0</gg:qy><gg:qr>0</gg:qr><gg:lbl></gg:lbl>",
 		"<gg:conic_foci></gg:conic_foci>",
 		"<gg:chrs>4 1 2 1 0 0 (\n1 2 1 0 0 1 0\n5 3 2 1 0 0 ,\n2 4 1 0 0 2 \u{2212}2\n3 5 2 1 0 0 )\n</gg:chrs>",
 		"<gg:chrs>4 1 2 1 0 0 (\n1 2 1 0 0 1 \n5 3 2 1 0 0 ,\n2 4 1 0 0 2 \n3 5 2 1 0 0 )\n</gg:chrs>",
