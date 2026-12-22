@@ -143,11 +143,12 @@ pub fn curve_at(s: &Scene, fits: &[Fit], overlays: &[Overlay], x: f64, y: f64) -
 		.or_else(|| near(ShadeTarget::NormalPdf).then_some(Selected::NormalPdf))
 }
 
-/// Draws the page's regions and the one under way. `height` is the area's.
+/// Draws the page's regions and the one under way. The selected one and the one under way show their area. `height` is
+/// the area's.
 pub fn shade(
 	s: &mut Scene,
 	page: Option<&DataStats>,
-	drawn: Option<&Shading>,
+	(drawn, selected): (Option<&Shading>, Option<&Selected>),
 	fits: &[Fit],
 	overlays: &[Overlay],
 	height: f64,
@@ -195,7 +196,9 @@ pub fn shade(
 		} else {
 			endless_area(&*f, edges, [f64::midpoint(lo, hi), hi - lo])
 		};
-		if let Some(v) = area {
+		let shows =
+			matches!(selected, Some(Selected::Region(t)) if t == target) || drawn.is_some_and(|d| d.target == *target);
+		if let Some(v) = area.filter(|_| shows) {
 			// TI starts the area on the curve, over the region's middle.
 			let mid = points[points.len() / 2];
 			s.anchored.push((format!("{v:.3}"), mid.0, mid.1, 0.0, 0.0));
@@ -242,6 +245,7 @@ pub fn inside(polygon: &[(f64, f64)], x: f64, y: f64) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use nspire_doc::apps::Plot;
 
 	#[test]
 	fn a_point_lies_in_its_region() {
@@ -263,6 +267,44 @@ mod tests {
 		assert_eq!(format!("{half:.3}"), "0.500");
 		assert_eq!(endless_area(&|x| x + 1.0, whole, window), None);
 		assert_eq!(endless_area(&|x| 1.0 / x, [1.0, f64::INFINITY], window), None);
+	}
+
+	/// A page that opens shows no area; the selected region and the one under way do.
+	#[test]
+	fn a_selected_region_shows_its_area() {
+		let target = ShadeTarget::NormalPdf;
+		let page = DataStats {
+			plots: vec![Plot {
+				shades: vec![(target.clone(), [1.0, 5.0])],
+				..Plot::default()
+			}],
+			x: None,
+			y: None,
+			attributes: Vec::new(),
+			axes: Vec::new(),
+			nominal: [false; 2],
+			split: None,
+			images: Vec::new(),
+		};
+		let shown = |drawn: Option<&Shading>, selected: Option<&Selected>| {
+			let mut s = Scene {
+				frame: Some([0.0, 10.0, 0.0, 1.0, 0.0, 100.0, 100.0]),
+				normal: Some([3.0, 2.0, 1.0]),
+				..Scene::default()
+			};
+			shade(&mut s, Some(&page), (drawn, selected), &[], &[], 212.0);
+			assert_eq!(s.areas.len(), 1);
+			s.anchored.into_iter().map(|a| a.0).collect::<Vec<_>>()
+		};
+		assert!(shown(None, None).is_empty());
+		assert_eq!(shown(None, Some(&Selected::Region(target.clone()))), ["0.683"]);
+		let under_way = Shading {
+			target,
+			first: Some(1.0),
+			at: Some(5.0),
+			held: None,
+		};
+		assert!(shown(Some(&under_way), None).contains(&"0.683".into()));
 	}
 
 	/// Run 9: `x+1` from 6.22 to 7.42 has the area 9.384.

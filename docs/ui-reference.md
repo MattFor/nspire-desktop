@@ -2901,8 +2901,9 @@ stores the `stat.` results of the fit. The Regression menu has 12 fits, from `Sh
 `Show Logistic (d≠0)` [TI code].
 
 **A page that opens [TI].** Observed 2026-12-22. Nothing is selected and every line is thin. The fit, plotted value,
-plotted function or normal curve that stands last in the file shows its label. A movable line shows none. An axis of
-numbers that has 0 inside its range has a darker line there (`#7D7D7D`, the grid is `#E0E0E0`), on every plot type.
+plotted function or normal curve that stands last in the file shows its label, in the colour of its line. A movable line
+and a shaded region show none. An axis of numbers that has 0 inside its range has a darker line there (`#7D7D7D`, the
+grid is `#E0E0E0`), on every plot type.
 
 **Fits [TI].** Observed 2026-12-12 (run 5), same lists. Fits add up: each `Show …` runs its command (`LinRegBx`,
 `MedMed`, `QuadReg`, `CubicReg`, `QuartReg`, `PowerReg`, `ExpReg`, `LnReg`, `SinReg`, `Logistic`, `LogisticD`) and
@@ -2981,7 +2982,7 @@ document keeps `TextLine3`). `Plot Properties ▸ Connect Data Points` (string 1
 - **Shade Under Function** draws a dotted line that follows the pointer. The first click sets one edge; the line then
   shows its place (`6.220`) and the area so far. The second click ends it: the region under the curve is grey and holds
   its area (`9.384`). It works on a plotted function, a fit and a normal curve. **[TI]** A tap on a region selects it,
-  its edges can be dragged, and the menu has Remove Shaded Region.
+  its edges can be dragged, and the menu has Remove Shaded Region. In the app only the selected region shows its area.
 - While the pointer is near an end of the plot, a box `−∞` or `∞` stands there. A click in it takes the region to the
   end of the numbers. An area without end has no label in the app; TI writes a number such as `-3.318E+28`.
 - A numeric list on the vertical axis alone gives an upright dot plot, its stacks growing to the right, or an upright

@@ -92,7 +92,10 @@ impl DataStatsView {
 		};
 		if let Some((target, edges)) = done {
 			self.end_shade();
-			self.step("Shade Under Function", vec![DataStatsEdit::Shade(target, Some(edges))]);
+			let region = model::Selected::Region(target.clone());
+			if self.step("Shade Under Function", vec![DataStatsEdit::Shade(target, Some(edges))]) {
+				self.select(Some(region));
+			}
 		} else {
 			self.relayout();
 		}

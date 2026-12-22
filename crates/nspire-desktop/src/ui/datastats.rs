@@ -1030,7 +1030,8 @@ impl DataStatsView {
 						let points = model::residuals(&s.columns, p, &s.fits, &s.overlays, target);
 						model::residual_plot(&mut scene, &points, width, height);
 					}
-					model::shade(&mut scene, page, s.shading.as_ref(), &s.fits, &s.overlays, height);
+					let active = (s.shading.as_ref(), s.selected.as_ref());
+					model::shade(&mut scene, page, active, &s.fits, &s.overlays, height);
 					scene.lit = model::lit(&scene, &cases);
 					// A point being dragged is drawn where the pointer has it; an X-Y line's joins and the fits
 					// follow on release only.
