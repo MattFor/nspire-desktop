@@ -30,7 +30,9 @@
   Categories by Variable, and Force Categorical for a list of numbers.
 - Data & Statistics: Shade Under Function, texts, vertical movable lines, Select All Points, right-click menus, and
   Graph Trace on every plot. Lists of exact values such as √2 plot too.
-- Lists & Spreadsheet: cut, copy and paste cells, also from and to other programs. Resize Row Height and Select Formula
+- Lists & Spreadsheet: Summary Plot, and Draw in the Stat Tests, which shows the curve with the P value shaded. Data
+  Capture records each value while a slider moves.
+- Lists & Spreadsheet: right-click menus, and cut, copy and paste of cells, also from and to other programs. Resize Row Height and Select Formula
   Range work.
 - The function table has a cursor and its own menu: Choose, Edit Expression, Delete Column, column widths, and `Ask` in
   the table settings. It also works beside a graph.
@@ -102,8 +104,9 @@
 - Renaming a file on the computer never replaces another one. Saving asks before it replaces one, also when `.tns` is
   added to the name.
 - A file opens in one tab only, so two tabs cannot overwrite each other's changes.
-- Save keeps a Calculator entry that is still being computed. Undo during a calculation takes back that entry, not the
-  one before it.
+- Save keeps a Calculator entry or a spreadsheet cell that is still being computed. Undo during a calculation takes back
+  that entry, not the one before it. Undo with a spreadsheet cell open takes back what is typed there only.
+- Save RegEqn to stores the function in the document, and formulas such as `=f1(a[])` follow it.
 - Dragging a selection in Notes keeps its math boxes and images. Before, it deleted them.
 - A variable that a Notes math box defines is saved with the document, and other pages can use it.
 - A second Graphs page starts with the next free name. Before, it offered `f1` and replaced the function of the first
@@ -127,7 +130,7 @@
 - Print and PDF hold the graphs, regression lines and Lua drawings of every page. Before, a page that you had not looked
   at could be empty.
 - A text that evaluates itself, such as `s:="expr(s)"`, ends with an error. Before, it closed the app.
-- A slow Lua script or a page of slow graphs no longer blocks the window. Neither do dashed lines far outside the screen
+- A slow Lua script, a page of slow graphs or a very long function table no longer blocks the window. Neither do dashed lines far outside the screen
   in a Python drawing.
 - A long Notes page shows every box and image, and opens in seconds.
 - An edit in a long document is quick while the Page Sorter shows.
