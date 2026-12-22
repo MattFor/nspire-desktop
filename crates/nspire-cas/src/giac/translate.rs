@@ -1045,9 +1045,9 @@ impl<'a> Translator<'a> {
 				3 => format!("diff({},{},{})", arg(0)?, arg(1)?, arg(2)?),
 				_ => return Err(CasError::ti(if n < 2 { 930 } else { 940 })),
 			},
-			// Giac gives a list of both when its exact integral has another value than its numeric one.
+			// Giac gives a list of both when its exact integral has another value than its numeric one; either can be wrong.
 			_ if (lower == INTEGRAL || lower == "integral") && n == 4 && !matches!(args[0], MathNode::List(_)) => {
-				format!("li__({},integrate({all}))", arg(0)?)
+				format!("li__({all},integrate({all}))")
 			}
 			_ if lower == INTEGRAL || lower == "integral" => format!("integrate({all})"),
 			// A closed form in a symbolic bound comes factored: n*(n+1)*(2*n+1)/6.
