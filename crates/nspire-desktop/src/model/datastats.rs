@@ -14,7 +14,7 @@ use nspire_doc::apps::{
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_math::MathNode;
 use nspire_math::eval::{CompiledFunction, NoEnvironment, Value, decimal_value};
-use nspire_math::format::{AngleMode, DisplayDigits, DisplaySettings};
+use nspire_math::format::{AngleMode, DisplaySettings};
 pub use shade::{Shading, curve_at, inside, shade, shade_target};
 use std::collections::BTreeMap;
 pub use trace::{Mark, Stop, cases_at, lit, stops};
@@ -176,6 +176,7 @@ pub fn columns_in(vars: &[Variable], angle: AngleMode) -> Vec<Column> {
 	out
 }
 
+/// [`columns_in`] radians.
 #[cfg(test)]
 pub fn columns(vars: &[Variable]) -> Vec<Column> {
 	columns_in(vars, AngleMode::Radian)

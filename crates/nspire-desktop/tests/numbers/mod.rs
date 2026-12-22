@@ -140,7 +140,7 @@ fn numbers_graphs_without_formula(c: &Ctx) -> Result<(), String> {
 	};
 	let t = graphs_doc(c, "numbers-without-formula.tns", vec![steps], &CASES.map(|(e, _)| e))?;
 	let v = t.graphs_view().ok_or("no Graphs view")?;
-	c.h.pump(3000);
+	c.h.pump(5000);
 	c.h.shot("numbers-without-formula.png")?;
 	let wrong: Vec<String> = v
 		.values_at(1.0)

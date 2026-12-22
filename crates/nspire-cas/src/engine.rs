@@ -3436,6 +3436,14 @@ impl Environment for Env<'_> {
 		.variable(name)
 	}
 
+	fn formula(&self, name: &str) -> Option<MathNode> {
+		let key = name_key(name);
+		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {
+			Some(Definition::Value(v)) if !matches!(v, MathNode::Number(_)) => Some(v.clone()),
+			_ => None,
+		}
+	}
+
 	fn function(&self, name: &str) -> Option<UserFunction> {
 		let key = name_key(name);
 		match self.vars.iter().find(|(k, _)| *k == key).map(|(_, d)| d) {

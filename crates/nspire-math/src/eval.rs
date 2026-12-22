@@ -144,6 +144,11 @@ pub trait Environment {
 	fn variable(&self, _name: &str) -> Option<Value> {
 		None
 	}
+	/// The expression that a variable holds when it is no plain number (`x^2+1`, `√(2)`), for [`compile`]: its names
+	/// can be those of the graph or of the integral around it.
+	fn formula(&self, _name: &str) -> Option<MathNode> {
+		None
+	}
 	/// A user-defined function.
 	fn function(&self, _name: &str) -> Option<UserFunction> {
 		None
@@ -1938,6 +1943,10 @@ impl Compiler<'_> {
 				}
 				if lower == self.var {
 					return Ok(Box::new(|x| x[0]));
+				}
+				if let Some(e) = self.env.formula(name) {
+					count_call(self.calls, MAX_GRAPH_CALLS)?;
+					return self.within(std::iter::empty()).compile(&e);
 				}
 				match self.env.variable(name) {
 					Some(Value::Number(v)) => {

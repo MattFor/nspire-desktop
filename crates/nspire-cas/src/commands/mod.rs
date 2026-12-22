@@ -20,9 +20,9 @@ pub mod plain;
 pub mod stats;
 
 use crate::error::CasError;
-use nspire_math::eval::{Num, Value};
+use nspire_math::eval::{EvalError, Num, Value, decimal_value};
 use nspire_math::format::DisplaySettings;
-use nspire_math::{BinaryOp, Constant, MathNode, PrefixOp};
+use nspire_math::{BinaryOp, Constant, DERIVATIVE, MathNode, PrefixOp};
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 
@@ -40,6 +40,10 @@ pub(crate) trait Host {
 	}
 	/// [`Host::evaluate`] for what a text of the document says, with a bound on the nesting: it can name itself.
 	fn evaluate_text(&mut self, n: &MathNode) -> Result<MathNode, CasError>;
+	/// A real function of `var` for quick sampling, which knows the defined names.
+	fn compiled(&self, f: &MathNode, var: &str) -> Option<nspire_math::eval::CompiledFunction> {
+		nspire_math::eval::compile(f, var, &nspire_math::eval::NoEnvironment, self.settings().angle).ok()
+	}
 	/// Store a variable (`stat.*` results, `SortA`, `Fill`, …).
 	fn store(&mut self, name: &str, value: MathNode) -> Result<(), CasError>;
 	/// Delete every variable whose name starts with `prefix` (the previous `stat.*` results).
@@ -1460,43 +1464,94 @@ fn finance_function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Resu
 	Ok(Some(out))
 }
 
-/// `nDerivative(expr, var=value [,order])` / `nDerivative(expr, var [,order]) | var=value`: central difference.
+/// `nDerivative(expr, var=value [,order])` / `nDerivative(expr, var [,order]) | var=value`: the value of the derivative,
+/// as in TI, and central differences for a function without a formula.
 fn numeric_derivative(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
+	let order = opt_num(host, args.get(2), 1.0)?;
+	if order != 1.0 && order != 2.0 {
+		return Err(CasError::ti(1270));
+	}
+	let derivative = |f: &MathNode, x: &MathNode| {
+		let order = MathNode::int(order as u64);
+		MathNode::call(DERIVATIVE, vec![f.clone(), x.clone(), order])
+	};
+	let exact;
 	let (f, var, at) = match args {
 		[
 			f,
-			MathNode::Binary {
+			point @ MathNode::Binary {
 				op: BinaryOp::Eq,
 				lhs,
 				rhs,
 			},
 			..,
 		] => match lhs.as_ref() {
-			MathNode::Symbol(v) => (f, v.clone(), num_arg(host, rhs)?),
+			MathNode::Symbol(v) => {
+				let whole = MathNode::binary(BinaryOp::With, derivative(f, lhs), point.clone());
+				exact = host.evaluate(&whole).ok().filter(is_value);
+				match num_arg(host, rhs) {
+					Ok(at) => (f, v.clone(), at),
+					Err(e) => return exact.map(Some).ok_or(e),
+				}
+			}
 			_ => return Err(CasError::ti(140)),
 		},
+		// Without a value, that of the name counts, or x in a graph.
+		[f, x @ MathNode::Symbol(v), ..] => {
+			let d = host.evaluate(&derivative(f, x))?;
+			match host.concrete(x) {
+				Ok(Value::Number(at)) if is_value(&d) => {
+					exact = Some(d);
+					(f, v.clone(), at.to_f64())
+				}
+				_ => return Ok(Some(d)),
+			}
+		}
 		_ => return Ok(None),
 	};
-	let order = opt_num(host, args.get(2), 1.0)?;
-	if order != 1.0 && order != 2.0 {
-		return Err(CasError::ti(1270));
+	let mut f = f.clone();
+	if exact.is_some() {
+		// Any number for a name without a value: x²+y has the slope 4 at 2, whatever y is.
+		for name in crate::engine::free_names(&f) {
+			let symbol = MathNode::Symbol(name.clone());
+			if name != nspire_math::name_key(&var) && host.evaluate(&symbol).is_ok_and(|v| v == symbol) {
+				f = crate::engine::substitute(&f, &name, &float(0.7310585786));
+			}
+		}
 	}
 	let mut value = |x: f64| -> Result<f64, CasError> {
-		let sub = crate::engine::substitute(f, &var, &float(x));
-		match host.concrete(&MathNode::call("approx", vec![sub])) {
+		// Not put in here: `f` can be a name that holds an expression in the variable.
+		let point = MathNode::binary(BinaryOp::Eq, MathNode::Symbol(var.clone()), float(x));
+		let at = MathNode::binary(BinaryOp::With, f.clone(), point);
+		match host.concrete(&MathNode::call("approx", vec![at])) {
 			Ok(Value::Number(n)) => Ok(n.to_f64()),
 			Ok(_) => Ok(f64::NAN),
 			Err(CasError::Ti(e)) if e.code == 800 || e.code == 250 => Ok(f64::NAN),
 			Err(e) => Err(e),
 		}
 	};
+	if let Some(v) = exact {
+		// The formula of a piecewise function or of floor has a value at a break too, where TI answers undef.
+		let broken = match breaks(&mut value, at, order == 2.0) {
+			Err(e) if e.code() == 180 => return Err(e),
+			// No value beside the place, as nCr(5,x) at 2: only the formula tells.
+			Err(_) => false,
+			Ok(broken) => broken,
+		};
+		return Ok(Some(if broken { MathNode::Constant(Constant::Undef) } else { v }));
+	}
 	let h = 0.001;
 	let (lo, mid, hi) = (value(at - h)?, value(at)?, value(at + h)?);
-	let d = if order == 1.0 {
-		(hi - lo) / (2.0 * h)
-	} else {
-		(hi - 2.0 * mid + lo) / (h * h)
+	let slope = |lo: f64, hi: f64, h: f64| {
+		if order == 1.0 {
+			(hi - lo) / (2.0 * h)
+		} else {
+			(hi - 2.0 * mid + lo) / (h * h)
+		}
 	};
+	// Two steps cancel the largest part of the error.
+	let near = slope(value(at - h / 2.0)?, value(at + h / 2.0)?, h / 2.0);
+	let d = (4.0 * near - slope(lo, hi, h)) / 3.0;
 	// Not differentiable there (TI: undef) when the one-sided slopes disagree.
 	let (left, right) = ((mid - lo) / h, (hi - mid) / h);
 	let kink = order == 1.0 && (left - right).abs() > 1e-2 * left.abs().max(right.abs()).max(1.0);
@@ -1505,6 +1560,57 @@ fn numeric_derivative(host: &mut dyn Host, args: &[MathNode]) -> Result<Option<M
 	} else {
 		MathNode::Constant(Constant::Undef)
 	}))
+}
+
+/// Whether `f` has no value at `at`, or its slopes on the two sides (`twice`: its second differences too) do not come
+/// together there. Those of a smooth function do as the step gets small. At the end of a domain one side decides.
+fn breaks(f: &mut dyn FnMut(f64) -> Result<f64, CasError>, at: f64, twice: bool) -> Result<bool, CasError> {
+	let mid = match f(at) {
+		Err(e) if e.code() == 180 => return Err(e),
+		// Too large for a decimal is a number all the same; sign(0) is none.
+		Err(e) => return Ok(e.code() != 830),
+		Ok(mid) if !mid.is_finite() => return Ok(true),
+		Ok(mid) => mid,
+	};
+	// The difference of the two sides with the step `h`, and the larger side.
+	let mut sides = |h: f64, second: bool| -> Result<(f64, f64), CasError> {
+		let mut side = |h: f64| -> Result<f64, CasError> {
+			let near = f(at + h)?;
+			Ok(if second {
+				(f(at + 2.0 * h)? - 2.0 * near + mid) / (h * h)
+			} else {
+				(near - mid) / h
+			})
+		};
+		let (left, right) = (side(-h)?, side(h)?);
+		Ok(((left - right).abs(), left.abs().max(right.abs())))
+	};
+	let mut apart = |unit: f64, second: bool| -> Result<bool, CasError> {
+		let (far, close) = if second { (1e-2, 1e-3) } else { (1e-4, 1e-6) };
+		let ((wide, before), (narrow, size)) = (sides(far * unit, second)?, sides(close * unit, second)?);
+		// What 14 digits of the values leave open.
+		let noise = 1e-12 * mid.abs() / (close * unit).powi(if second { 2 } else { 1 });
+		// At a jump both slopes grow with 1/h: those of sign at 0 are even equal.
+		Ok(size > noise && (narrow > (1e-5 * size).max(noise) && narrow > 0.5 * wide || size > 50.0 * before))
+	};
+	// The steps have to show in the 14 digits of a large `at`. Near 0 the function can change within them, as 1/x at
+	// 1ᴇ−6 does: then steps of its size decide.
+	let unit = (at.abs() / 1e6).max(1.0);
+	let near_zero = at != 0.0 && at.abs() < 1.0;
+	for second in [false, true] {
+		if (twice || !second) && apart(unit, second)? && (!near_zero || apart(at.abs(), second)?) {
+			return Ok(true);
+		}
+	}
+	Ok(false)
+}
+
+/// A number, also one too large for a decimal, or undef.
+fn is_value(n: &MathNode) -> bool {
+	match decimal_value(n, &DisplaySettings::default()) {
+		Ok(v) => matches!(v, Value::Number(_) | Value::Undef),
+		Err(e) => matches!(e, EvalError::Ti { code: 830, .. }),
+	}
 }
 
 /// `nfMax`/`nfMin(expr, var [,lower, upper])`: a dense scan, then golden-section refinement.
@@ -1517,10 +1623,7 @@ fn numeric_extremum(host: &mut dyn Host, args: &[MathNode], max: bool) -> Result
 		(Some(a), Some(b)) => (num_arg(host, a)?, num_arg(host, b)?),
 		_ => (-1e3, 1e3),
 	};
-	let f = f.clone();
-	let s = *host.settings();
-	let compiled = nspire_math::eval::compile(&f, &var, &nspire_math::eval::NoEnvironment, s.angle)
-		.map_err(|_| CasError::ti(1260))?;
+	let compiled = host.compiled(f, &var).ok_or_else(|| CasError::ti(1260))?;
 	let g = |x: f64| {
 		let y = compiled.eval(x);
 		if y.is_nan() {

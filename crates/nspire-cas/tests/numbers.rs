@@ -202,7 +202,7 @@ fn a_doubtful_integral_has_a_warning() {
 		return;
 	}
 	let mut cas = GiacCas::new();
-	let mut answer = |cas: &mut GiacCas, entry: &str| {
+	let answer = |cas: &mut GiacCas, entry: &str| {
 		let o = cas
 			.evaluate(&parse(entry).expect(entry), &DisplaySettings::default())
 			.expect(entry);
@@ -252,6 +252,74 @@ fn long_numbers_inside_a_calculation_count() {
 			],
 		);
 	}
+}
+
+/// Numeric commands follow a name that holds an expression or an exact number, whatever the variable holds.
+#[test]
+fn numeric_commands_follow_stored_expressions() {
+	session(
+		CalculationMode::Auto,
+		&[
+			("a:=x^2+1", "x^2+1"),
+			("b:=2*a", "2*(x^2+1)"),
+			("k:=√(2)", "√(2)"),
+			("nInt(a,x,0,3)", "12."),
+			("nInt(b,x,0,3)", "24."),
+			("nInt(k*x,x,0,k)", "1.4142135623731"),
+			("nDerivative(a,x=2)", "4"),
+			("round(nfMin(a,x,−2,2),4)", "0."),
+			("x:=5", "5"),
+			("nInt(a,x,0,3)", "12."),
+			("nDerivative(a,x=2)", "4"),
+		],
+	);
+}
+
+/// `nDerivative` has every digit, as in TI (6 for x² at 3, π/180 for sin at 0°), also without a formula.
+#[test]
+fn numeric_derivatives_have_every_digit() {
+	session(
+		CalculationMode::Auto,
+		&[
+			("nDerivative(x^2,x=3)", "6"),
+			("nDerivative(x^3,x=2)", "12"),
+			("nDerivative(x^3,x=2,2)", "12"),
+			("nDerivative(x^3,x)|x=2", "12"),
+			("nDerivative(sin(1000*x),x=0.001)", "540.30230586814"),
+			("nDerivative(abs(x),x=1)", "1"),
+			("nDerivative(abs(x),x)|x=0", "undef"),
+			("nDerivative(√(x-1),x)|x=1", "undef"),
+			("nDerivative(x^(1/3),x=0)", "undef"),
+			("nDerivative(x^3,x=2,3)", "Error: Argument Error"),
+			// Another formula on each side: a value only where the slopes meet.
+			("nDerivative(when(x<1,x,x^2),x=1)", "undef"),
+			("nDerivative(when(x<1,x,x^2),x=1,2)", "undef"),
+			("nDerivative(when(x<1,x,x+1),x=1)", "undef"),
+			("nDerivative(piecewise(-x,x<0,x),x=0)", "undef"),
+			("nDerivative(piecewise(x^2,x<1,2*x-1),x=1)", "2"),
+			("nDerivative(when(x<1,x,x^2),x=3)", "6"),
+			("nDerivative(abs(x),x=0,2)", "undef"),
+			("nDerivative(floor(x),x=1)", "undef"),
+			("nDerivative(floor(x),x=1.5)", "0."),
+			("nDerivative(sign(x),x=0)", "undef"),
+			("nDerivative(sign(x)*x,x=0)", "undef"),
+			("nDerivative(ℯ^(x),x=800)", "\u{F03F}^800"),
+			("nDerivative(d(x^3,x),x=2)", "12"),
+			("nDerivative(x^2+yy,x=2)", "4"),
+			("nDerivative(abs(x)+yy,x=0)", "undef"),
+			("nDerivative(when(x<1,x,x^2)+yy,x=1)", "undef"),
+			("nDerivative(nCr(5,x),x=2)", "10/3"),
+			("nDerivative(1/x,x=0.000001)", "-1000000000000."),
+			("nDerivative(x^2,x=0)", "0"),
+			("nDerivative(sin(x),x=1000000)", "cos(1000000)"),
+			("Define g(x)=x^3", "Done"),
+			("nDerivative(g(x),x=2)", "12"),
+			("round(nDerivative(x!,x=2),8)", "1.84556867"),
+			("x:=5", "5"),
+			("nDerivative(x^3,x=2)", "12"),
+			("nDerivative(x^3,x)", "75"),
+		],
+	);
 }
 
 /// TI makes lists of 10,000 elements.
