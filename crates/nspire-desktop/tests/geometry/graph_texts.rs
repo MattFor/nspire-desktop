@@ -116,6 +116,38 @@ pub fn editor_graphs_texts(c: &Ctx) -> Result<(), String> {
 	c.wait("zoomed", || left("2·a+b").is_some_and(|x| (x - before).abs() > 20.0))
 		.map_err(|e| format!("{e}: {before} {:?}", left("2·a+b")))?;
 	seen("y=0.5x+6")?;
+	// Convert to geometric: the text stays on the page while the window moves.
+	let menu = |wanted: &str| -> Result<(), String> {
+		let v = v()?;
+		let (x, y) = v.mark_place("2·a+b").ok_or("no text")?;
+		click_px(c, &v, x + 6.0, y + 8.0)?;
+		c.wait("the text selected", || v.selected().is_some())?;
+		c.h.xdotool(&["key", "Menu"])?;
+		c.wait(wanted, || crate::texts(w.win.upcast_ref()).iter().any(|t| t == wanted))?;
+		c.h.shot("graphs-texts-convert.png")?;
+		c.h.xdotool(&["key", "Escape"])?;
+		Ok(())
+	};
+	menu("Convert to geometric")?;
+	w.activate_with("geometry-menu", "picked-convert");
+	c.wait("a geometric text", || {
+		figure(&t.doc.borrow()).is_ok_and(|p| {
+			let mut texts = p.objects.iter().filter(|o| o.text.as_deref() == Some("2*a+b"));
+			texts.any(|o| o.constructor == "text_")
+		})
+	})?;
+	let before = left("2·a+b").ok_or("no text")?;
+	let was = on(8.0, 0.0)?;
+	pick("zoom-in");
+	at(0.0, 0.0)?;
+	c.wait("zoomed in", || on(8.0, 0.0).is_ok_and(|p| (p[0] - was[0]).abs() > 1.0))?;
+	let after = left("2·a+b").ok_or("no text")?;
+	check((after - before).abs() < 1.0, || format!("{before} {after}"))?;
+	menu("Convert to analytic")?;
+	w.activate_with("geometry-menu", "picked-convert");
+	c.wait("a text on the axes", || {
+		spot("2*a+b").is_some_and(|(k, n, _)| k == "an_text_" && n == 1)
+	})?;
 	let bytes = t.doc.borrow().save().map_err(|e| e.to_string())?;
 	let back = Document::open(&bytes).map_err(|e| e.to_string())?;
 	let kept = figure(&back)?;

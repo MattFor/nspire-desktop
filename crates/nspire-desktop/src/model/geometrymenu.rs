@@ -261,7 +261,7 @@ pub const TEXT_CONTEXT: &[Item] = &[
 	Insert("Hide", "picked-hide"),
 	Insert("Delete", "picked-delete"),
 	Insert("Calculate", "picked-calculate"),
-	Off("Convert to geometric"),
+	Insert("Convert to geometric", "picked-convert"),
 	Insert("Pin", "picked-pin"),
 	Off("Attach"),
 	Off("Detach"),
@@ -314,6 +314,15 @@ pub fn unpin(items: &mut [Item]) {
 	for i in items {
 		if let Insert(label @ "Pin", _) = i {
 			*label = "Unpin";
+		}
+	}
+}
+
+/// A text that stays on the page is converted back.
+pub fn to_analytic(items: &mut [Item]) {
+	for i in items {
+		if let Insert(label @ "Convert to geometric", _) = i {
+			*label = "Convert to analytic";
 		}
 	}
 }

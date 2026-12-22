@@ -6,6 +6,11 @@ use super::*;
 use crate::model::geometrymenu::{self, NUMBER_CONTEXT, OBJECT_CONTEXT, PAGE_CONTEXT, TEXT_CONTEXT};
 use crate::ui::graphmenu;
 
+/// A text on no object, but the axes of a page with graphs.
+fn is_free(o: &FigObject) -> bool {
+	o.parents.is_empty() || o.constructor == "an_text_" && o.parents.len() == 1
+}
+
 /// The number that text `o` shows, or the text itself when it is one: what Variables acts on.
 fn stored_by(o: &FigObject, page: &Geometry) -> Option<u32> {
 	let shown = o.parents.first().copied().filter(|&n| page.storable(n));
@@ -53,6 +58,7 @@ fn offered(command: &str, o: &FigObject, page: &Geometry) -> bool {
 		"geometry-trace" => class == "point" || Takes::Lined.fits(class),
 		"calculate" => page.variables(o.id).is_some(),
 		"store-var" => stored_by(o, page).is_some(),
+		"convert" => page.graphing && is_free(o),
 		"unlink" => stored_by(o, page).is_some_and(|n| page.stored_to(n).is_some()),
 		_ => true,
 	}
@@ -134,6 +140,9 @@ impl GeometryView {
 		let mut items = items.to_vec();
 		if object.map_or(page.pinned, |o| o.pinned) {
 			geometrymenu::unpin(&mut items);
+		}
+		if object.is_some_and(|o| o.constructor == "text_") {
+			geometrymenu::to_analytic(&mut items);
 		}
 		let action = |command: &str| {
 			let on = match (object, command.strip_prefix("picked-")) {
@@ -254,6 +263,9 @@ impl GeometryView {
 					let name = link["link:".len()..].to_owned();
 					self.apply("Link To", GeometryEdit::Link { id, name });
 				}
+			}
+			"convert" => {
+				self.apply("Convert", GeometryEdit::Convert { id });
 			}
 			"delete" => self.delete_selected(),
 			"hide" => {

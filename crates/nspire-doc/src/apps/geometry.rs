@@ -1878,6 +1878,12 @@ pub enum GeometryEdit {
 		/// The variable's name.
 		name: String,
 	},
+	/// Convert to geometric, or back to analytic: free text `id` of a Graphs page stays on the page when the window
+	/// moves, or goes with the axes.
+	Convert {
+		/// The text.
+		id: u32,
+	},
 	/// Links number `id`, or a free text that is one, to a number of the problem: it takes the value of the variable
 	/// and follows it, and the variable follows the figure. Only a typed number and a length can take a value.
 	Link {
@@ -3407,6 +3413,36 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			set_digits(w, ns, &page, (&fig, &ti), (digits, angle), None)
 		}
 		GeometryEdit::Store { id, name } => store::name(w, ns, &page, (id, next), &name, (&vars, settings)),
+		GeometryEdit::Convert { id } => {
+			let free = |o: &&FigObject| o.id == id && page.graphing && analytic::is_free_text(o);
+			let o = page.objects.iter().find(free);
+			let o = o.ok_or_else(|| invalid("only a text of a page with graphs is converted"))?;
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			let (form, _) = ns.find(e, &o.constructor).ok_or_else(|| structure("text"))?;
+			let Some(c) = e.children[form].as_element_mut() else {
+				return Err(structure("text"));
+			};
+			if o.constructor == "an_text_" {
+				c.name = format!("{p}:text_");
+				c.children
+					.retain(|n| !(n.as_element()).is_some_and(|c| matches!(c.local_name(), "px" | "py")));
+				if let Some((par, _)) = ns.find(e, "par") {
+					e.children.remove(par);
+				}
+				return Ok(());
+			}
+			let place = page.to_graph(o.at.ok_or_else(|| invalid("the text has no place"))?);
+			let field = |name: &str, text: &str| {
+				let mut c = Element::new(&format!("{p}:{name}"));
+				c.set_text(text);
+				Node::Element(c)
+			};
+			c.name = format!("{p}:an_text_");
+			c.children
+				.extend([field("px", &n(place[0])), field("py", &n(place[1]))]);
+			e.children.insert(form, field("par", &format!("{axes} ")));
+			Ok(())
+		}
 		GeometryEdit::Link { id, name } => store::link(root, path, ns, (id, next), &name, settings),
 		GeometryEdit::Pin { id: Some(id), on } => pin::pin_object(w, ns, id, on),
 		GeometryEdit::Pin { id: None, on } => pin::pin_page(w, ns, pin::PLANE, on),

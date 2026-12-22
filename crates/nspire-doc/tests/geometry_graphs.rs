@@ -45,6 +45,56 @@ fn window(doc: &mut Document, w: Window) {
 	.expect("sets the window");
 }
 
+/// TI's form of both: `text_` without parents stays on the page, `an_text_` on the axes goes with the window.
+#[test]
+fn a_text_is_converted_to_geometric_and_back() {
+	let mut doc = Document::new(NewApp::Graphs);
+	let place = at(&doc, 3.0, 5.0);
+	let id = edit(
+		&mut doc,
+		GeometryEdit::AddText {
+			at: place,
+			text: "here".into(),
+		},
+	);
+	let shown = |doc: &Document| {
+		let g = page(doc);
+		let (fig, ti) = g.figure();
+		let kept = object(doc, id).at.expect("a place");
+		let texts = g.texts(&fig.shapes(), &ti);
+		texts.get(&id).map_or(kept, |(_, p)| [p.x, p.y])
+	};
+	let near = |a: [f64; 2], b: [f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+	let right = |by: f64| Window {
+		xmin: -10.0 + by,
+		xmax: 10.0 + by,
+		ymin: -20.0 / 3.0,
+		ymax: 20.0 / 3.0,
+	};
+	edit(&mut doc, GeometryEdit::Convert { id });
+	let o = object(&doc, id);
+	assert_eq!(
+		(o.constructor.as_str(), o.parents.len(), o.param("px")),
+		("text_", 0, None)
+	);
+	window(&mut doc, right(2.0));
+	assert!(near(shown(&doc), place), "{:?}", shown(&doc));
+	edit(&mut doc, GeometryEdit::Convert { id });
+	let o = object(&doc, id);
+	assert_eq!((o.constructor.as_str(), &o.parents[..]), ("an_text_", &[1][..]));
+	let there = page(&doc).to_graph(place);
+	assert!(near([o.param("px").expect("x"), o.param("py").expect("y")], there));
+	window(&mut doc, right(4.0));
+	assert!(near(shown(&doc), at(&doc, there[0], there[1])), "{:?}", shown(&doc));
+	// A graph's label is no text of its own.
+	graph(&mut doc, "f1", "x");
+	let label = page(&doc).objects.iter().find(|o| o.class == "label").map(|o| o.id);
+	let edit = GeometryEdit::Convert {
+		id: label.expect("a label"),
+	};
+	assert!(doc.apply(Edit::Geometry { pane: PANE, edit }).is_err());
+}
+
 fn object(doc: &Document, id: u32) -> FigObject {
 	page(doc).objects.iter().find(|o| o.id == id).expect("object").clone()
 }

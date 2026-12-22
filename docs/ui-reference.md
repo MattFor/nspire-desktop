@@ -3413,8 +3413,11 @@ This app differs:
 
 - A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
 - In the right-click menu `Hide/Show` is the tool, not a submenu, and `Recent` leaves out what the page lacks. Grey here
-  and not in TI: a circle's equation, `Convert to geometric`, `Attach`, and `Window / Zoom` on a page without graphs,
-  where it has nothing to show.
+  and not in TI: a circle's equation, `Attach`, `Convert to analytic` on a page without graphs, and `Window / Zoom`
+  there, where it has nothing to show.
+- A free text of a Graphs page goes with its axes: `an_text_`, the axes in `par`, and `px py` in graph units. `Convert to
+  geometric` makes it a `text_` without them, which stays on the page while the window moves. The item then reads
+  `Convert to analytic` and undoes that (**[TI]**).
 - The label of a line, ray, segment or vector is `lbl_l`, of a circle `lbl_c`, of an arc `lbl_ca`, of a polygon
   `lbl_pol`, of a conic `lbl_gco`: its corner is the place at `t` plus `dx dy` (**[TI]**). `t` is what a point on the
   object has there.
