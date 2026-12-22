@@ -35,6 +35,7 @@ use crate::xml::{self, Element, Node, Ns};
 use crate::{AppKind, Error, invalid, structure, sym};
 use analytic::{is_graph_sequence, is_text};
 pub(crate) use automatic::apply;
+pub(crate) use conditions::follow_conditions;
 pub use conditions::{CONDITION_COLOURS, Conditions, Met};
 use nspire_geo::{Def, Distance, Figure, Graph, Id, Map, Pt, Shape};
 use nspire_math::format::AngleMode;
@@ -2212,6 +2213,13 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 		}
 		GeometryEdit::Conditions { id, conditions: c } => {
 			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no object {id}")))?;
+			// The condition that goes may have hidden the object, and nothing else would show it again.
+			if c.show_when.trim().is_empty()
+				&& !Conditions::read(e, ns).show_when.is_empty()
+				&& ns.find(e, "asho").is_some()
+			{
+				set_text(e, ns, "asho", "1");
+			}
 			c.write(e, ns)
 		}
 		GeometryEdit::AddTangent { on, at } => {

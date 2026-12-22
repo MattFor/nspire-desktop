@@ -99,7 +99,7 @@ impl GeometryView {
 			if nspire_doc::apps::POINTS.contains(&o.constructor.as_str()) {
 				menu.append(Some("Redefine"), Some("figure.redefine"));
 			}
-			menu.append(Some("Conditions"), Some("figure.conditions"));
+			menu.append(Some("Conditions..."), Some("figure.conditions"));
 		} else if self.host.is_some() || self.graphs().is_some() {
 			return false;
 		} else {

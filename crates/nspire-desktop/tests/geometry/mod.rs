@@ -40,6 +40,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_redefine", objects::editor_geometry_redefine),
 	("editor_geometry_mathdraw", objects::editor_geometry_mathdraw),
 	("editor_graphs_mathdraw", objects::editor_graphs_mathdraw),
+	("editor_graphs_conditions", objects::editor_graphs_conditions),
 	("editor_graphs_coordinates", objects::editor_graphs_coordinates),
 	("editor_graphs_path_plot", path::editor_graphs_path_plot),
 	("editor_geometry_guides", objects::editor_geometry_guides),

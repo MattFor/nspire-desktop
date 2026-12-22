@@ -173,6 +173,12 @@ impl GraphsView {
 		}
 	}
 
+	pub(super) fn picked_conditions(&self) {
+		if let Some(name) = self.picked_graph() {
+			self.ask_conditions(&name);
+		}
+	}
+
 	/// Edit ▸ Color ▸ Line Color: the picked graph in the palette's colour `name`; it stays picked.
 	pub fn set_line_colour(&self, name: &str) {
 		if let (Some(name), Some(rgb)) = (self.picked_graph(), palette_colour(name)) {

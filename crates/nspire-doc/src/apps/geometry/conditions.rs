@@ -28,56 +28,82 @@ pub const CONDITION_COLOURS: [u32; 15] = [
 	0xDF_DFDF, 0xC0_C0C0, 0x87_8787, 0x54_5454, 0x00_0000,
 ];
 
-/// The problem's variables that are numbers, and the work left for expressions that read them.
-struct Known {
-	values: HashMap<String, f64>,
-	work: usize,
-}
+struct Known(HashMap<String, f64>);
 
 impl Environment for Known {
 	fn variable(&self, name: &str) -> Option<Value> {
-		let value = self.values.get(&name_key(name));
-		value.map(|v| Value::Number(Num::Approx(*v)))
+		self.0.get(&name_key(name)).map(|v| Value::Number(Num::Approx(*v)))
 	}
 }
 
-impl Known {
-	fn new(vars: &[Variable]) -> Known {
-		let mut known = Known {
-			values: HashMap::new(),
-			work: WORK,
+/// The number `expr` stands for.
+fn finite(v: Option<Value>) -> Option<f64> {
+	match v? {
+		Value::Number(n) => Some(n.to_f64()).filter(|v| v.is_finite()),
+		_ => None,
+	}
+}
+
+/// Values of expressions, up to [`WORK`] in all.
+struct Values {
+	known: Known,
+	budget: usize,
+}
+
+impl Values {
+	fn new(vars: &[Variable]) -> Values {
+		let mut values = Values {
+			known: Known(HashMap::new()),
+			budget: WORK,
 		};
 		for v in vars {
 			// Only a number: the value of a function would hold for one argument.
 			if v.params.is_none()
-				&& known.may(&v.value)
+				&& values.may(&v.value)
 				&& let Some((names, Some(value))) = calculate(&v.value, &[])
 				&& names.is_empty()
 			{
-				known.values.insert(name_key(&v.name), value);
+				values.known.0.insert(name_key(&v.name), value);
 			}
 		}
-		known
+		values
 	}
 
 	fn may(&mut self, expr: &str) -> bool {
-		let left = self.work.checked_sub(1000 + expr.len());
-		self.work = left.unwrap_or(self.work);
+		let left = self.budget.checked_sub(1000 + expr.len());
+		self.budget = left.unwrap_or(self.budget);
 		left.is_some()
 	}
 
-	/// What `expr` stands for.
-	fn value(&mut self, expr: &str) -> Option<Value> {
+	fn of(&mut self, expr: &str) -> Option<Value> {
 		let node = formula(expr, true).filter(|_| self.may(expr))?;
-		approximate(&node, self)
+		approximate(&node, &self.known)
 	}
 
-	fn finite(&mut self, expr: &str) -> Option<f64> {
-		match self.value(expr)? {
-			Value::Number(n) => Some(n.to_f64()).filter(|v| v.is_finite()),
+	/// Whether an object with the Show When condition `expr` shows; `None` without one. TI also stores the answer in
+	/// the object's own tick (`asho`), so that says nothing where a condition is set.
+	fn holds(&mut self, expr: &str) -> Option<bool> {
+		(!expr.is_empty()).then(|| matches!(self.of(expr), Some(Value::Bool(true))))
+	}
+
+	/// The colour that `expr` numbers; `None` leaves the object's own.
+	fn colour(&mut self, expr: &str) -> Option<u32> {
+		if expr.is_empty() {
+			return None;
+		}
+		match self.of(expr)? {
+			// Below 1 and no number both become 0.
+			Value::Number(n) => CONDITION_COLOURS
+				.get((n.to_f64().round() as usize).checked_sub(1)?)
+				.copied(),
 			_ => None,
 		}
 	}
+}
+
+/// The form in which TI stores the line colour `rgb`.
+fn line_colour(rgb: u32) -> u32 {
+	rgb ^ 0x01_0000
 }
 
 /// What an object's conditions say: whether it shows, and the colours that replace its own (`0xRRGGBB`).
@@ -96,24 +122,14 @@ impl Conditions {
 	pub fn met(all: &[&Conditions], vars: &[Variable]) -> Vec<Met> {
 		// Without conditions no variable has to be worked out.
 		let set = all.iter().any(|c| **c != Conditions::default());
-		let mut known = Known::new(if set { vars } else { &[] });
-		all.iter().map(|c| c.say(&mut known)).collect()
-	}
-
-	fn say(&self, known: &mut Known) -> Met {
-		let shown = self.show_when.is_empty() || matches!(known.value(&self.show_when), Some(Value::Bool(true)));
-		let mut colour = |expr: &str| match Some(expr).filter(|e| !e.is_empty()).and_then(|e| known.value(e))? {
-			// Below 1 and no number both become 0.
-			Value::Number(n) => CONDITION_COLOURS
-				.get((n.to_f64().round() as usize).checked_sub(1)?)
-				.copied(),
-			_ => None,
-		};
-		Met {
-			shown,
-			line: colour(&self.line),
-			fill: colour(&self.fill),
-		}
+		let mut values = Values::new(if set { vars } else { &[] });
+		all.iter()
+			.map(|c| Met {
+				shown: values.holds(&c.show_when).unwrap_or(true),
+				line: values.colour(&c.line),
+				fill: values.colour(&c.fill),
+			})
+			.collect()
 	}
 
 	/// The conditions an object has.
@@ -148,6 +164,31 @@ impl Conditions {
 	}
 }
 
+/// For each object of `objs` with conditions its id, whether it shows with the variables `vars`, and its line colour;
+/// `None` is what the object says itself.
+pub(crate) fn follow_conditions(
+	objs: &Element,
+	ns: &Ns,
+	vars: impl FnOnce() -> Vec<Variable>,
+) -> HashMap<u32, (Option<bool>, Option<u32>)> {
+	let set: Vec<(u32, Conditions)> = objs
+		.elements()
+		.map(|e| (e, Conditions::read(e, ns)))
+		.filter(|(_, c)| *c != Conditions::default())
+		.filter_map(|(e, c)| Some((ns.text(e, "id")?.trim().parse().ok()?, c)))
+		.collect();
+	if set.is_empty() {
+		return HashMap::new();
+	}
+	let mut values = Values::new(&vars());
+	set.into_iter()
+		.map(|(id, c)| {
+			let line = values.colour(&c.line).map(line_colour);
+			(id, (values.holds(&c.show_when), line))
+		})
+		.collect()
+}
+
 impl Geometry {
 	/// Hides and colours the objects as their conditions say with the variables `vars`, and puts the points with
 	/// typed coordinates where these say; one without a value has no place.
@@ -156,28 +197,24 @@ impl Geometry {
 		if self.objects.iter().all(plain) {
 			return;
 		}
-		let mut known = Known::new(vars);
+		let mut values = Values::new(vars);
 		for o in &mut self.objects {
 			for (k, expr) in ["x", "y"].into_iter().zip(o.typed.iter().flatten()) {
 				if expr.is_empty() {
 					continue;
 				}
 				o.params.retain(|(p, _)| p != k);
-				if let Some(v) = known.finite(expr) {
+				if let Some(v) = finite(values.of(expr)) {
 					o.params.push((k.to_owned(), super::n(v)));
 				} else {
 					// Its stored place is that of an older value.
 					o.at = None;
 				}
 			}
-			let met = o.conditions.say(&mut known);
-			o.shown &= met.shown;
-			if let Some(rgb) = met.line {
-				o.colour = Some(rgb ^ 0x01_0000);
-			}
-			if let Some(rgb) = met.fill {
-				o.fill = Some(rgb ^ 0x100);
-			}
+			let c = &o.conditions;
+			o.shown = values.holds(&c.show_when).unwrap_or(o.shown);
+			o.colour = values.colour(&c.line).map(line_colour).or(o.colour);
+			o.fill = values.colour(&c.fill).map(|rgb| rgb ^ 0x100).or(o.fill);
 		}
 	}
 }

@@ -27,10 +27,11 @@ pub use relation::relation_body;
 pub use sequence::{SEQUENCE_RANGE, Sequence};
 
 use super::functable::{field, follow_graphs, function_table, graphed};
-use super::{check_text, set_child_text};
+use super::geometry::follow_conditions;
+use super::{Conditions, check_text, set_child_text};
 use crate::sym::{self, VarKind, Variable};
 use crate::xml::{self, Element, Node, Ns};
-use crate::{Error, invalid, structure};
+use crate::{AppKind, Error, PaneRef, invalid, structure};
 use nspire_math::MathNode;
 use nspire_math::format::{DisplayDigits, DisplaySettings};
 pub use nspire_plot::{Interest, Window};
@@ -604,6 +605,54 @@ fn axes_of(objs: Option<&Element>, ns: &Ns) -> (Option<Window>, Option<[f64; 4]>
 		.zip(v("srfw").zip(v("srfh")))
 		.map(|((x, y), (w, h))| [x, y, w, h]);
 	(window, surface)
+}
+
+impl Graphs {
+	/// A Graphs pane as it shows with the problem's variables: a graph's conditions decide whether it is visible,
+	/// whatever its tick in the entry line, and which colour it has.
+	pub fn shown(pane: &PaneRef) -> Result<Graphs, Error> {
+		if pane.kind() != AppKind::Graphs {
+			return Err(structure("not a Graphs & Geometry pane"));
+		}
+		let (w, doc) = (pane.element(), pane.document());
+		let ns = AppKind::Graphs.ns(w)?;
+		let mut page = read(w, &ns);
+		let vars = || {
+			doc.problem(pane.id().problem)
+				.map(|p| p.variables())
+				.unwrap_or_default()
+		};
+		let found = objs(w, &ns)
+			.map(|o| follow_conditions(o, &ns, vars))
+			.unwrap_or_default();
+		let functions = page.functions.iter_mut().map(|g| (g.id, &mut g.visible, &mut g.colour));
+		let curves = page.curves.iter_mut().map(|g| (g.id, &mut g.visible, &mut g.colour));
+		let scatters = page.scatters.iter_mut().map(|g| (g.id, &mut g.visible, &mut g.colour));
+		let relations = page.relations.iter_mut().map(|g| (g.id, &mut g.visible, &mut g.colour));
+		let sequences = page.sequences.iter_mut().map(|g| (g.id, &mut g.visible, &mut g.colour));
+		let graphs = functions
+			.chain(curves)
+			.chain(scatters)
+			.chain(relations)
+			.chain(sequences);
+		for (id, visible, colour) in graphs {
+			if let Some((shows, line)) = id.and_then(|id| found.get(&id)) {
+				*visible = shows.unwrap_or(*visible);
+				*colour = line.unwrap_or(*colour);
+			}
+		}
+		Ok(page)
+	}
+
+	/// The object that draws graph `name`: its id and its conditions.
+	pub fn conditions(pane: &PaneRef, name: &str) -> Option<(u32, Conditions)> {
+		let w = pane.element();
+		let ns = AppKind::Graphs.ns(w).ok()?;
+		let objs = objs(w, &ns)?;
+		let id = graph_id(objs, &ns, name)?;
+		let e = objs.elements().find(|e| id_of(e, &ns) == Some(id))?;
+		Some((id, Conditions::read(e, &ns)))
+	}
 }
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {

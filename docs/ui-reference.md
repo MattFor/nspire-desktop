@@ -3270,6 +3270,12 @@ tool stays on until Esc. `Image` and `Grid` beside it are grey on a page without
 **Point On [TI].** It takes a triangle, a polygon, a circle arc and an ellipse too. A point on a polygon can go round all
 its sides.
 
+**Set Conditions [TI].** A click on an object or on a graph opens `Conditional Attributes` with `Show When:`,
+`Line Color:`, `Fill Color:` and `Colors...`. The two colours are numbers from 1 to 15. While Show When is false the object
+is hidden with its label. The tool stays on and shows hidden objects grey, and a click on one opens the dialog again.
+TI stores the condition (`lhf`) and also the answer in the object's own tick (`asho`), so a file says 0 there when the
+condition was false at the save. Hide/Show then asks to change the condition (`Object Has Conditions`).
+
 **Path Plot [TI].** The graphs vanish, and the plot stands at the left end of the window. A small bar in the page's
 corner has Reset and Play. The coordinates of each graph's newest point stand at the bottom right (`f1: (-10, 22)`), a
 dotted line marks x. The arrow keys step, a number goes to its value. Path Setup has Graph Type, Path Step, Show Future

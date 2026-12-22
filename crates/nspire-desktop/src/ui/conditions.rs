@@ -1,7 +1,40 @@
 //! Actions ▸ Set Conditions: TI's Conditional Attributes for one object, and its map of colour numbers.
 
 use gtk::prelude::*;
-use nspire_doc::apps::{CONDITION_COLOURS, Conditions};
+use nspire_doc::apps::{CONDITION_COLOURS, Conditions, GeometryEdit};
+use nspire_doc::{Edit, PaneId};
+
+use super::editor::DocTab;
+
+/// Ask for the conditions of object `id` of `pane` that has `now`, and store them; `after` runs when they changed.
+pub fn edit(tab: &DocTab, pane: PaneId, id: u32, now: &Conditions, after: impl Fn() + 'static) {
+	let Some(w) = tab.window() else { return };
+	let weak = tab.downgrade();
+	show(w.win.upcast_ref(), now, move |conditions| {
+		let Some(tab) = weak.upgrade() else { return true };
+		let edit = GeometryEdit::Conditions { id, conditions };
+		let ok = tab.transaction("Set Conditions", vec![Edit::Geometry { pane, edit }], Some(pane), true);
+		after();
+		ok
+	});
+}
+
+/// Hide/Show on an object whose condition decides: TI offers to change that. `edit` asks for the conditions.
+pub fn offer(tab: &DocTab, edit: impl Fn() + 'static) {
+	let Some(w) = tab.window() else { return };
+	gtk::glib::spawn_future_local(async move {
+		let answer = super::dialogs::ask(
+			&w.win,
+			"Object Has Conditions",
+			"Visibility conditions are set for this object.\nWould you like to modify them now?",
+			&["Modify Conditions", "Cancel"],
+			0,
+		);
+		if answer.await == Some(0) {
+			edit();
+		}
+	});
+}
 
 /// Ask for the conditions of an object that has `now`; `set` stores them and says whether they could be read.
 pub fn show(parent: &gtk::Window, now: &Conditions, set: impl Fn(Conditions) -> bool + 'static) {

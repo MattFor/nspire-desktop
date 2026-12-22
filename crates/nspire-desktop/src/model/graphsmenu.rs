@@ -46,6 +46,7 @@ pub const GRAPH_CONTEXT: &[Item] = &[
 	Insert("Hide", "picked-hide"),
 	Insert("Delete", "picked-delete"),
 	Sub("Color", super::mathbox::COLOR),
+	Insert("Conditions...", "picked-conditions"),
 ];
 
 /// The menu of a point or number of Analyze Graph.

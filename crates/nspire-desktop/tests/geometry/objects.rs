@@ -238,6 +238,79 @@ pub fn editor_graphs_mathdraw(c: &Ctx) -> Result<(), String> {
 	c.wait("MathDraw after Zoom Square", drawing)
 }
 
+/// Set Conditions on a graph: it shows while the condition holds and takes the colour of its number. Its menu asks for
+/// them too, and Hide/Show offers to change them.
+pub fn editor_graphs_conditions(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "2"])?;
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	let t = tab(c)?;
+	let g = || t.graphs_view().ok_or("no Graphs view");
+	{
+		let entry = &g()?.entry;
+		entry.set_text("x/2");
+		entry.set_position(-1);
+		entry.grab_focus();
+	}
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1", || {
+		g().is_ok_and(|g| !g.entry_shown() && !g.values_at(0.0).is_empty())
+	})?;
+	let set = |value: &str| {
+		let variable = Variable::new("a", VarKind::Number, value);
+		check(t.apply(Edit::SetVariable { problem: 0, variable }), || "a".into())
+	};
+	set("1")?;
+	let shows = || g().is_ok_and(|g| g.values_at(0.0).iter().any(|(_, visible, _)| *visible));
+	// A click finds a graph once it is worked out.
+	let on_graph = || {
+		c.wait("the graph", || {
+			g().is_ok_and(|g| g.values_at(4.0).iter().any(|(.., y)| *y == Some(2.0)))
+		})?;
+		let [x, y] = figure(&t.doc.borrow())?.to_page([4.0, 2.0]);
+		click(c, &g()?.figure().ok_or("no figure")?, x, y)
+	};
+	let fill = |fields: &[(&str, &str)]| -> Result<(), String> {
+		let (dlg, _) = c.h.dialog("Conditional Attributes", 10)?;
+		for (name, text) in fields {
+			crate::find_named(dlg.upcast_ref(), name)
+				.and_then(|w| w.downcast::<gtk::Entry>().ok())
+				.ok_or_else(|| format!("no {name}"))?
+				.set_text(text);
+		}
+		crate::common::find_button(dlg.upcast_ref(), "OK")
+			.ok_or("OK")?
+			.emit_clicked();
+		Ok(())
+	};
+	w.activate_with("graphs-menu", "set-conditions");
+	on_graph()?;
+	fill(&[("show-when", "a>1"), ("line-color", "a+5")])?;
+	c.wait("the graph hidden", || !shows())?;
+	set("2")?;
+	c.wait("the graph in red", || {
+		shows() && g().is_ok_and(|g| g.drawn_colours() == [Some(0xFF_0000)])
+	})?;
+	c.h.shot("graphs-conditions.png")?;
+
+	w.activate_with("graphs-menu", "hide-show");
+	on_graph()?;
+	let (dlg, _) = c.h.dialog("Object Has Conditions", 10)?;
+	crate::common::find_button(dlg.upcast_ref(), "Modify Conditions")
+		.ok_or("Modify Conditions")?
+		.emit_clicked();
+	fill(&[("show-when", "a>2"), ("line-color", "")])?;
+	c.wait("the graph hidden again", || !shows())?;
+	c.h.shot("graphs-conditions-hidden.png")?;
+	w.activate("undo");
+	c.wait("the first condition", shows)
+}
+
 /// Point by Coordinates types x and y; the point stays there under the pointer and follows a variable typed for it
 /// after a double click on its coordinates. `(` types the corners of a segment and the point a circle goes through.
 pub fn editor_graphs_coordinates(c: &Ctx) -> Result<(), String> {
@@ -434,7 +507,7 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.h.shot("geometry-context-menu.png")?;
 	// GTK can keep the label of an earlier tooltip after the items.
 	check(
-		items().starts_with(&["Attributes", "Hide", "Delete", "Conditions"].map(str::to_owned)),
+		items().starts_with(&["Attributes", "Hide", "Delete", "Conditions..."].map(str::to_owned)),
 		|| format!("{:?}", items()),
 	)?;
 	c.h.xdotool(&["key", "Down", "Return"])?;

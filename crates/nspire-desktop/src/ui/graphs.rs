@@ -16,9 +16,9 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, Definition};
 use nspire_doc::apps::{
-	App, CURVE_RANGE, ConicPart, GraphsEdit, Interest, MAX_EQUATIONS, Measure, MeasureKind, PALETTE, PointOfInterest,
-	TraceStep, Window, coordinate_text, curve_names, function_table, graph_settings, palette_colour, point_text,
-	shown_colour,
+	App, CURVE_RANGE, Conditions, ConicPart, Graphs, GraphsEdit, Interest, MAX_EQUATIONS, Measure, MeasureKind,
+	PALETTE, PointOfInterest, TraceStep, Window, coordinate_text, curve_names, function_table, graph_settings,
+	palette_colour, point_text, shown_colour,
 };
 use nspire_doc::{Edit, Layout, PaneId};
 use nspire_math::eval::{CompiledFunction, Environment, EvalError, Slot, UserFunction, Value};
@@ -337,6 +337,8 @@ enum Tool {
 	HideShow,
 	/// Actions ▸ Attributes: a click on a graph asks for its line weight and style.
 	Attributes,
+	/// Actions ▸ Set Conditions: a click on a graph asks when it shows, and for its colours.
+	Conditions,
 }
 
 /// Where an arrow key moves the pointer of a page's tool: 5 handheld pixels, 1 with Shift. It starts in the middle.
@@ -420,6 +422,11 @@ impl Analysis {
 }
 
 impl Tool {
+	/// Whether hidden graphs show faint while the tool is on.
+	fn shows_hidden(self) -> bool {
+		matches!(self, Tool::HideShow | Tool::Conditions)
+	}
+
 	/// What Analyze Graph asks for next (`[str: phoenix/geog]` 625-629).
 	fn prompt(self) -> Option<&'static str> {
 		let Tool::Analyze { kind, graphs, lower } = self else {
@@ -1136,9 +1143,8 @@ impl GraphsView {
 		let Some(tab) = self.tab.upgrade() else {
 			return;
 		};
-		let graphs = match tab.doc.borrow().pane(self.pane).and_then(|p| p.app()) {
-			Ok(App::Graphs(g)) => g,
-			_ => return,
+		let Ok(graphs) = tab.doc.borrow().pane(self.pane).and_then(|p| Graphs::shown(&p)) else {
+			return;
 		};
 		let picked = self.picked.take();
 		self.window.set(graphs.window.unwrap_or(Window::STANDARD));
@@ -1702,8 +1708,8 @@ impl GraphsView {
 		};
 		self.draw_pictures(cr, width, height);
 		let limit = 4.0 * (width + height);
-		// Hide/Show draws hidden graphs light grey, as TI does (round 4, d19).
-		let hide_show = self.tool.get() == Tool::HideShow;
+		// Hide/Show and Set Conditions draw hidden graphs light grey, as TI does.
+		let hide_show = self.tool.get().shows_hidden();
 		self.sample(&vp, hide_show);
 		// Integrals and bounded areas: TI's grey (lighter on a dark page) under the curves and axes.
 		if self.dark.get() {
@@ -2164,8 +2170,8 @@ impl GraphsView {
 			}
 		}
 		self.label_spots.take();
-		// Hide/Show shows hidden graphs' labels grey too (round 4, d19).
-		let hide_show = self.tool.get() == Tool::HideShow;
+		// Their labels are grey too.
+		let hide_show = self.tool.get().shows_hidden();
 		// With Automatically hide plot labels, only the graph under the pointer or traced has its label.
 		let active = self
 			.hide_labels
@@ -3217,6 +3223,11 @@ impl GraphsView {
 				let Some(tab) = self.tab.upgrade().filter(|t| !t.is_read_only()) else {
 					return;
 				};
+				if self.conditions_of(&name).is_some_and(|(_, c)| !c.show_when.is_empty()) {
+					let v = self.clone();
+					super::conditions::offer(&tab, move || v.ask_conditions(&name));
+					return;
+				}
 				let edit = Edit::Graphs {
 					pane: self.pane,
 					edit: GraphsEdit::SetVisible {
@@ -3233,7 +3244,27 @@ impl GraphsView {
 					self.ask_attributes(name);
 				}
 			}
+			Tool::Conditions => {
+				if let Some((name, _)) = self.any_graph_at(at.0, at.1).or_else(|| self.relation_at(at)) {
+					self.ask_conditions(&name);
+				}
+			}
 			Tool::Pointer | Tool::Image => {}
+		}
+	}
+
+	/// The object of graph `name` and its conditions.
+	fn conditions_of(&self, name: &str) -> Option<(u32, Conditions)> {
+		let tab = self.tab.upgrade()?;
+		let doc = tab.doc.borrow();
+		Graphs::conditions(&doc.pane(self.pane).ok()?, name)
+	}
+
+	/// Set Conditions of graph `name`.
+	pub(super) fn ask_conditions(&self, name: &str) {
+		if let Some(((id, now), tab)) = self.conditions_of(name).zip(self.tab.upgrade()) {
+			let v = self.clone();
+			super::conditions::edit(&tab, self.pane, id, &now, move || v.reload());
 		}
 	}
 
@@ -3311,6 +3342,7 @@ impl GraphsView {
 			f.set_tool(match tool {
 				Tool::HideShow => geometry::Tool::HideShow,
 				Tool::Attributes => geometry::Tool::Attributes,
+				Tool::Conditions => geometry::Tool::Conditions,
 				_ => geometry::Tool::Pointer,
 			});
 		}
@@ -4111,6 +4143,10 @@ impl GraphsView {
 				self.show_entry(false, true);
 				self.set_tool(Tool::Attributes);
 			}
+			"set-conditions" => {
+				self.show_entry(false, true);
+				self.set_tool(Tool::Conditions);
+			}
 			"hide-show" => {
 				self.show_entry(false, true);
 				self.set_tool(if self.tool.get() == Tool::HideShow {
@@ -4128,6 +4164,7 @@ impl GraphsView {
 			"picked-attributes" => self.picked_attributes(),
 			"picked-hide" => self.picked_hide(),
 			"picked-delete" => self.delete_picked(),
+			"picked-conditions" => self.picked_conditions(),
 			"split-table" if self.table_pane().is_none() => self.toggle_table(),
 			"remove-table" if self.table_pane().is_some() => self.toggle_table(),
 			"parametric" => self.start_curve(EntryKind::Parametric),

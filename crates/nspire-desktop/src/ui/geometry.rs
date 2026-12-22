@@ -139,6 +139,11 @@ pub enum Tool {
 }
 
 impl Tool {
+	/// Whether hidden objects show faint while the tool is on.
+	fn shows_hidden(self) -> bool {
+		matches!(self, Tool::HideShow | Tool::Conditions)
+	}
+
 	/// What the tool builds from the objects it takes.
 	fn build(self) -> Option<Construct> {
 		Some(match self {
@@ -1281,8 +1286,8 @@ impl GeometryView {
 			put(&format!("{text}|"), *at + Pt::new(0.0, lift), false, None, false);
 		}
 		let retyped = self.retyped.get().filter(|_| self.typed_coordinates().is_some());
-		// Hide/Show shows hidden texts and names faint.
-		let all = self.tool.get() == Tool::HideShow;
+		// Hide/Show and Set Conditions show hidden texts and names faint.
+		let all = self.tool.get().shows_hidden();
 		for o in page
 			.objects
 			.iter()
@@ -1446,10 +1451,10 @@ impl GeometryView {
 		self.object(page.as_ref()?, ti).map(|o| o.class.clone())
 	}
 
-	/// Drawn and clickable: shown, or hidden while Hide/Show is on.
+	/// Drawn and clickable: shown, or hidden while Hide/Show or Set Conditions is on.
 	fn shown(&self, ti: u32) -> bool {
 		let page = self.page.borrow();
-		let all = self.tool.get() == Tool::HideShow;
+		let all = self.tool.get().shows_hidden();
 		page.as_ref()
 			.and_then(|p| self.object(p, ti))
 			.is_some_and(|o| o.shown || all)
@@ -1519,42 +1524,10 @@ impl GeometryView {
 			.and_then(|p| self.object(p, id))
 			.map(|o| o.conditions.clone());
 		drop(page);
-		let (Some(now), Some(w)) = (now, self.tab.upgrade().and_then(|t| t.window())) else {
-			return;
-		};
-		let v = self.clone();
-		super::conditions::show(w.win.upcast_ref(), &now, move |conditions| {
-			let Some(tab) = v.tab.upgrade() else { return true };
-			let edit = GeometryEdit::Conditions { id, conditions };
-			let ok = tab.transaction(
-				"Set Conditions",
-				vec![Edit::Geometry { pane: v.pane, edit }],
-				Some(v.pane),
-				true,
-			);
-			v.reload();
-			ok
-		});
-	}
-
-	/// Hide/Show on an object whose condition decides: TI offers to change that.
-	fn modify_conditions(&self, id: u32) {
-		let v = self.clone();
-		glib::spawn_future_local(async move {
-			let Some(w) = v.tab.upgrade().and_then(|t| t.window()) else {
-				return;
-			};
-			let answer = super::dialogs::ask(
-				&w.win,
-				"Object Has Conditions",
-				"Visibility conditions are set for this object.\nWould you like to modify them now?",
-				&["Modify Conditions", "Cancel"],
-				0,
-			);
-			if answer.await == Some(0) {
-				v.ask_conditions(id);
-			}
-		});
+		if let Some((now, tab)) = now.zip(self.tab.upgrade()) {
+			let v = self.clone();
+			super::conditions::edit(&tab, self.pane, id, &now, move || v.reload());
+		}
 	}
 
 	/// A click with the current tool at widget pixel `(x, y)`.
@@ -1622,7 +1595,12 @@ impl GeometryView {
 				Some((id, shown, true)) => {
 					self.apply("Hide/Show", GeometryEdit::Show { id, shown: !shown });
 				}
-				Some((id, ..)) => self.modify_conditions(id),
+				Some((id, ..)) => {
+					let v = self.clone();
+					if let Some(tab) = self.tab.upgrade() {
+						super::conditions::offer(&tab, move || v.ask_conditions(id));
+					}
+				}
 				None => {}
 			}
 			self.area.queue_draw();
@@ -2052,7 +2030,7 @@ impl GeometryView {
 		};
 		match self.tool.get() {
 			Tool::Pointer => idle && (self.hit(x, y, false).is_some() || self.text_at(x, y).is_some()),
-			Tool::HideShow => self.hit(x, y, false).is_some() || self.hit_label(x, y).is_some(),
+			Tool::HideShow | Tool::Conditions => self.hit(x, y, false).is_some() || self.hit_label(x, y).is_some(),
 			Tool::Attributes => self.hit_fitting(x, y, Takes::Lined).is_some(),
 			Tool::Trace => self.hit(x, y, false).is_some(),
 			_ => true,
@@ -2577,7 +2555,7 @@ impl GeometryView {
 		if self.host.is_none() || tool != Tool::Pointer {
 			self.input.grab_focus();
 		}
-		// Hide/Show shows hidden names while it is on.
+		// Some tools show hidden names while they are on.
 		self.place_marks();
 		self.place_guide();
 		self.place_hint();
@@ -2613,6 +2591,7 @@ impl GeometryView {
 			let both = match command {
 				"hide-show" if g.tool_on() => Some(Tool::HideShow),
 				"attributes" => Some(Tool::Attributes),
+				"set-conditions" => Some(Tool::Conditions),
 				_ => None,
 			};
 			if let Some(tool) = both {

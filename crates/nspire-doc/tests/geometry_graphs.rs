@@ -1,7 +1,9 @@
 //! Geometry on a Graphs page: points in graph coordinates, on graphs and on axes, crossings and tangents of graphs,
 //! and measurements in graph units, written as TI writes them and following the functions and the window.
 
-use nspire_doc::apps::{Construct, FigObject, Geometry, GeometryEdit, GraphsEdit, Measurement, Transform, Window};
+use nspire_doc::apps::{
+	App, Conditions, Construct, FigObject, Geometry, GeometryEdit, Graphs, GraphsEdit, Measurement, Transform, Window,
+};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Document, Edit, NewApp, PaneId};
 use nspire_geo::{Pt, Shape};
@@ -71,6 +73,55 @@ fn drawn(doc: &Document, ctor: &str) -> Vec<[f64; 2]> {
 
 fn near(a: [f64; 2], b: [f64; 2]) -> bool {
 	(a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
+}
+
+/// Set Conditions on a graph: it is not visible while the condition is false, and takes the colour of its number. The
+/// file keeps the graph's own tick and colour.
+#[test]
+fn conditions_hide_and_colour_a_graph() {
+	let mut doc = Document::new(NewApp::Graphs);
+	graph(&mut doc, "f1", "x");
+	let id = graph(&mut doc, "f2", "x^2");
+	let conditions = Conditions {
+		show_when: "n>1".into(),
+		line: "n+6".into(),
+		fill: String::new(),
+	};
+	let set = GeometryEdit::Conditions {
+		id,
+		conditions: conditions.clone(),
+	};
+	edit(&mut doc, set);
+	let pane = doc.pane(PANE).expect("pane");
+	assert_eq!(Graphs::conditions(&pane, "f2"), Some((id, conditions)));
+	let shown = |doc: &Document| {
+		let g = Graphs::shown(&doc.pane(PANE).expect("pane")).expect("graphs");
+		g.functions.iter().map(|f| (f.visible, f.colour)).collect::<Vec<_>>()
+	};
+	let stored = |doc: &Document| match doc.pane(PANE).expect("pane").app() {
+		Ok(App::Graphs(g)) => g.functions.iter().map(|f| (f.visible, f.colour)).collect::<Vec<_>>(),
+		_ => panic!("a Graphs page"),
+	};
+	let own = stored(&doc);
+	assert!(own.iter().all(|(visible, _)| *visible));
+	// Without a value for n the condition does not hold.
+	assert_eq!(shown(&doc), [own[0], (false, own[1].1)]);
+	doc.apply(Edit::SetVariable {
+		problem: 0,
+		variable: Variable::new("n", VarKind::Number, "2"),
+	})
+	.expect("stores");
+	let coloured = shown(&doc);
+	assert_eq!(coloured[0], own[0]);
+	assert!(coloured[1].0 && coloured[1].1 != own[1].1, "{coloured:?}");
+	assert_eq!(stored(&doc), own);
+	// TI clears the tick of a graph that its condition hides: the condition still decides, and it leaves a graph that
+	// shows.
+	edit(&mut doc, GeometryEdit::Show { id, shown: false });
+	assert_eq!(shown(&doc), coloured);
+	let conditions = Conditions::default();
+	edit(&mut doc, GeometryEdit::Conditions { id, conditions });
+	assert_eq!(shown(&doc), own);
 }
 
 const CLOSE: Window = Window {
