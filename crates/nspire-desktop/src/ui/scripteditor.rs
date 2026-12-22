@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gio, glib, pango};
-use nspire_doc::apps::{App, LuaEdit, MAX_TITLE, NewApp, ScriptAccess};
+use nspire_doc::apps::{App, LuaEdit, LuaScript, MAX_TITLE, NewApp, ScriptAccess};
 use nspire_doc::{Document, Edit, PageId, PaneId};
 
 use images::Images;
@@ -21,6 +21,7 @@ use super::{dialogs, textsearch};
 use crate::model::luasyntax;
 
 mod images;
+mod permissions;
 
 /// TI's messages **[TI]** (`strings.properties`).
 pub const TITLE_PROMPT: &str = "Enter title for this script.";
@@ -45,7 +46,7 @@ const FILE: &[&[Entry]] = &[
 		("Print...", "print"),
 		("Focus Script", "focus-script"),
 	],
-	&[("Set Minimum API", "set-api"), ("Set Permissions", "off")],
+	&[("Set Minimum API", "set-api"), ("Set Permissions", "set-access")],
 	&[("Exit", "exit")],
 ];
 const EDIT: &[&[Entry]] = &[
@@ -619,6 +620,7 @@ impl ScriptEditor {
 			("step-over", status == Some(Status::Stepping)),
 			("set-script", editable),
 			("set-api", editable),
+			("set-access", editable),
 			("set-title", editable),
 			("cut", editable && b.has_selection()),
 			("copy", b.has_selection()),
@@ -884,23 +886,39 @@ fn text_view(name: &str, editable: bool) -> gtk::TextView {
 	v
 }
 
-/// Opens the Script Editor on the Lua page `pane`, or shows the one that is open.
+fn script_of(tab: &DocTab, pane: PaneId) -> Option<LuaScript> {
+	match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
+		Ok(App::Lua(s)) => Some(s),
+		_ => None,
+	}
+}
+
+/// Opens the Script Editor on the Lua page `pane`, or shows the one that is open. A script with a password asks for it
+/// first, and there is no editor yet.
 pub fn open(tab: &DocTab, pane: PaneId) -> Option<ScriptEditor> {
 	if let Some(e) = editor_of(&tab.downgrade(), pane) {
 		e.win.present();
 		return Some(e);
 	}
-	let script = match tab.doc.borrow().pane(pane).and_then(|p| p.app()) {
-		Ok(App::Lua(s)) => s,
-		_ => return None,
-	};
-	let parent = tab.window()?;
-	if script.access == ScriptAccess::Run {
-		let message = "This script is protected. It runs, but it cannot be viewed or edited.";
-		dialogs::show_error(parent.win.upcast_ref(), message.into());
-		return None;
+	let script = script_of(tab, pane)?;
+	match script.access {
+		ScriptAccess::View | ScriptAccess::Run if script.password.is_some() => {
+			glib::spawn_future_local(permissions::unlock(tab.clone(), pane));
+			None
+		}
+		ScriptAccess::Run => {
+			let message = "This script is protected. It runs, but it cannot be viewed or edited.";
+			dialogs::show_error(tab.window()?.win.upcast_ref(), message.into());
+			None
+		}
+		access => show(tab, pane, &script, access == ScriptAccess::All),
 	}
-	let editable = !tab.is_read_only() && script.access == ScriptAccess::All;
+}
+
+/// A new editor window; the author may change the script.
+fn show(tab: &DocTab, pane: PaneId, script: &LuaScript, author: bool) -> Option<ScriptEditor> {
+	let parent = tab.window()?;
+	let editable = author && !tab.is_read_only();
 	let view = text_view("Script", editable);
 	let buffer = view.buffer();
 	buffer.set_enable_undo(false);
@@ -1016,6 +1034,7 @@ const ACTIONS: &[(&str, Act)] = &[
 	("print", |e| _ = e.print(None)),
 	("set-title", |e| spawn(e, |e| async move { e.set_title().await })),
 	("set-api", |e| spawn(e, |e| async move { e.set_minimum_api().await })),
+	("set-access", |e| spawn(e, |e| async move { e.set_permissions().await })),
 	("focus-script", |e| {
 		let Some(t) = e.tab.upgrade() else { return };
 		let Some(pane) = e.target(&t) else { return };

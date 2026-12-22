@@ -6,14 +6,14 @@ use gtk::gdk;
 use gtk::prelude::*;
 use nspire_desktop::lua::{Script, Size, Worker};
 use nspire_desktop::ui::scripteditor::{self, ScriptEditor};
-use nspire_doc::apps::{App, NewApp};
+use nspire_doc::apps::{App, NewApp, ScriptAccess};
 use nspire_doc::sym::{VarKind, Variable};
 use nspire_doc::{Document, Edit, PaneId};
 
 use super::common::texts;
 use super::frame::find_type;
-use super::pyeditor::fill_form;
-use super::{Ctx, check, tab};
+use super::pyeditor::{all, fill_form};
+use super::{Ctx, check, find_check, tab};
 
 /// The `nspire-lua-host` processes this test started.
 fn hosts() -> usize {
@@ -655,6 +655,98 @@ fn lua_editor(c: &Ctx) -> Result<(), String> {
 	close(c)
 }
 
+/// Set Permissions: both passwords must be the same, a protected script asks for it, View opens it read-only, and
+/// Unprotected takes the password away.
+fn lua_password(c: &Ctx) -> Result<(), String> {
+	open(c, "zzluapassword.tns", &["print('mine')\n"])?;
+	let script = || match tab(c)
+		.ok()?
+		.doc
+		.borrow()
+		.pane(PaneId {
+			problem: 0,
+			page: 0,
+			pane: 0,
+		})
+		.ok()?
+		.app()
+	{
+		Ok(App::Lua(s)) => Some((s.access, s.password)),
+		_ => None,
+	};
+	let form = |title: &str, words: &[&str], choice: &[&str], button: &str| {
+		let (d, text) = c.h.dialog(title, 10)?;
+		for l in choice {
+			find_check(d.upcast_ref(), l)
+				.ok_or_else(|| format!("no {l:?} in {text}"))?
+				.set_active(true);
+		}
+		for (e, word) in all::<gtk::PasswordEntry>(d.upcast_ref()).iter().zip(words) {
+			e.set_text(word);
+		}
+		if title == "Set Permissions" && words.len() == 2 {
+			c.h.shot("lua-permissions.png")?;
+		}
+		drop(d);
+		c.h.answer(title, button)
+	};
+	const VIEW: &str = "View only (script can be viewed, but not edited)";
+	const SET: &str = "Set Permissions";
+	const ASK: &str = "Password Protected";
+
+	let e = editor(c)?;
+	let title = e.win.title();
+	script_action(&e, "set-access")?;
+	form(SET, &["one", "two"], &[VIEW], "OK")?;
+	let refused = c.h.answer("Error", "OK")?;
+	check(refused.contains("do not match"), || refused.clone())?;
+	form(SET, &[], &[], "OK")?;
+	let refused = c.h.answer("Error", "OK")?;
+	check(refused.contains("requires a password"), || refused.clone())?;
+	form(SET, &["zzword", "zzword"], &[], "OK")?;
+	c.wait("a protected script", || {
+		script().is_some_and(|(a, p)| a == ScriptAccess::View && p.is_some_and(|p| !p.contains("zzword")))
+	})?;
+	check(e.view.is_editable(), || "its author cannot edit it".into())?;
+	script_action(&e, "close")?;
+	drop(e);
+
+	// The way in: a wrong password, View, then the right password.
+	let shown = || {
+		gtk::Window::list_toplevels()
+			.iter()
+			.any(|w| w.is_visible() && w.downcast_ref::<gtk::Window>().is_some_and(|w| w.title() == title))
+	};
+	let ask = || {
+		check(scripteditor::edit_script(&tab(c)?).is_none(), || {
+			"no password asked".into()
+		})
+	};
+	c.wait("the editor closed", || !shown())?;
+	ask()?;
+	form(ASK, &["zzwrong"], &[], "OK")?;
+	let refused = c.h.answer("Error", "OK")?;
+	check(refused.contains("incorrect"), || refused.clone())?;
+	form(ASK, &[], &[], "View")?;
+	c.wait("the editor", shown)?;
+	let e = editor(c)?;
+	check(!e.view.is_editable(), || "View lets edit".into())?;
+	script_action(&e, "close")?;
+	drop(e);
+	c.wait("the editor closed", || !shown())?;
+	ask()?;
+	form(ASK, &["zzword"], &[], "OK")?;
+	c.wait("the editor", shown)?;
+	let e = editor(c)?;
+	check(e.view.is_editable(), || "the password does not open it".into())?;
+	script_action(&e, "set-access")?;
+	form(SET, &[], &["Unprotected"], "OK")?;
+	c.wait("no protection", || script() == Some((ScriptAccess::All, None)))?;
+	script_action(&e, "close")?;
+	drop(e);
+	discard(c)
+}
+
 /// A form of `D2Editor`s: Tab goes from field to field, a filter refuses letters, the listener sees each change, and
 /// what shows in a math box is TI's expression in the script.
 fn lua_form(c: &Ctx) -> Result<(), String> {
@@ -891,6 +983,7 @@ pub const TESTS: &[(&str, super::Test)] = &[
 	("lua_debugger", lua_debugger),
 	("lua_editor", lua_editor),
 	("lua_images", lua_images),
+	("lua_password", lua_password),
 	("lua_unread_question", lua_unread_question),
 	("lua_page", lua_page),
 	("lua_slow_scripts", lua_slow_scripts),

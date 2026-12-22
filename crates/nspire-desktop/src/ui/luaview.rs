@@ -812,6 +812,8 @@ impl LuaView {
 		self.state.as_ref().is_some_and(|s| {
 			let same = LuaScript {
 				state: s.script.state.clone(),
+				access: s.script.access,
+				password: s.script.password.clone(),
 				..script.clone()
 			};
 			s.script == same && s.handheld == (tab.preview() == PageSize::Handheld) && s.worker.borrow().is_some()

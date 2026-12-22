@@ -26,6 +26,8 @@ pub struct LuaScript {
 	pub minimum_api: Option<(u8, u8)>,
 	/// What its author lets others do with it (`PERM` metadata **[TI]**).
 	pub access: ScriptAccess,
+	/// What [`LuaEdit::SetAccess`] stored of the password (`PASSW` metadata).
+	pub password: Option<String>,
 }
 
 /// File ▸ Set Permissions of TI's Script Editor.
@@ -81,6 +83,8 @@ pub enum LuaEdit {
 	SetMinimumApi(Option<(u8, u8)>),
 	/// The images of `_R.IMG`: name and attachment, as in [`LuaScript::resources`].
 	SetImages(Vec<(String, String)>),
+	/// File ▸ Set Permissions; a protected script needs the `PASSW` text of its password.
+	SetAccess(ScriptAccess, String),
 }
 
 /// TI's limit: "The script name must not exceed 32 characters." **[TI]**
@@ -90,6 +94,7 @@ pub const MAX_TITLE: usize = 32;
 const TITLE_PROP: &str = "2147549184";
 const NUMBERS_PROP: &str = "134217728";
 const STRINGS_PROP: &str = "67108864";
+const BYTES_PROP: &str = "536871168";
 
 pub(crate) fn read(w: &Element, ns: &Ns) -> LuaScript {
 	let meta = |key: &str| {
@@ -115,6 +120,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> LuaScript {
 			p if p & (2 | 8) != 0 => ScriptAccess::View,
 			_ => ScriptAccess::All,
 		},
+		password: meta("PASSW"),
 	}
 }
 
@@ -225,6 +231,19 @@ pub(crate) fn apply(w: &mut Element, ns: &Ns, edit: LuaEdit) -> Result<(), Error
 		LuaEdit::SetImages(images) => {
 			let list = (!images.is_empty()).then(|| resource_list(&images)).transpose()?;
 			return set_meta(w, ns, "_RES", STRINGS_PROP, list.as_deref());
+		}
+		LuaEdit::SetAccess(access, password) => {
+			let (bits, password) = match access {
+				ScriptAccess::All => ("1", None),
+				_ if password.is_empty() => {
+					return Err(crate::invalid("The selected permission level requires a password."));
+				}
+				ScriptAccess::View => ("10", Some(password.as_str())),
+				ScriptAccess::Run => ("12", Some(password.as_str())),
+			};
+			password.map_or(Ok(()), check_text)?;
+			set_meta(w, ns, "PERM", NUMBERS_PROP, Some(bits))?;
+			return set_meta(w, ns, "PASSW", BYTES_PROP, password);
 		}
 	};
 	let source = normalise(&source);
@@ -346,6 +365,13 @@ mod tests {
 			set_meta(&mut w, &ns, "PERM", NUMBERS_PROP, Some(bits)).unwrap();
 			assert_eq!(read(&w, &ns).access, access, "{bits}");
 		}
+		assert!(apply(&mut w, &ns, LuaEdit::SetAccess(ScriptAccess::Run, String::new())).is_err());
+		apply(&mut w, &ns, LuaEdit::SetAccess(ScriptAccess::Run, "aGFzaA==".into())).unwrap();
+		let s = read(&w, &ns);
+		assert_eq!((s.access, s.password.as_deref()), (ScriptAccess::Run, Some("aGFzaA==")));
+		apply(&mut w, &ns, LuaEdit::SetAccess(ScriptAccess::All, String::new())).unwrap();
+		let s = read(&w, &ns);
+		assert_eq!((s.access, s.password), (ScriptAccess::All, None));
 		set_meta(&mut w, &ns, "PERM", NUMBERS_PROP, None).unwrap();
 		assert_eq!((read(&w, &ns).default_api(), read(&w, &ns).lines_before()), ("2.7", 0));
 		let luna = LuaScript {

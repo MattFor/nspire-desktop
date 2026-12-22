@@ -3492,7 +3492,7 @@ this script is closed?` (title `Save Script`).
 This app asks the same question when the document closes or the app quits with an editor open; Cancel keeps
 both open.
 
-**This app.** All items work except Set Permissions; 12.31 says how, and what differs.
+**This app.** All items work; 12.31 says how, and what differs.
 
 **Lua pages.** A Lua page runs its script (editor-design 7.9.1): `on.paint` draws on a white page, the timer,
 keys and clicks reach the `on.*` handlers. An error stops the script and puts TI's error page in place of the
@@ -3712,9 +3712,9 @@ shows one line more than the editor counts. The error page does the same.
 - View keeps the text size, Toolbar Text Labels and the panels between runs. Restore Editor to Defaults resets them.
 - Set Script starts the script anew, also when the text did not change. Save Document sets the text of an open editor
   first, so that the file holds what the user sees. TI stores only what was set before.
-- Set Permissions is grey: how TI writes the password (`PASSW`) is not known well enough, and a wrong form would lock the
-  author out in TI's software. A script that TI protected keeps its protection: view only opens read-only, and run only
-  does not open.
+- Set Permissions **[TI]** protects a script with a password: run only, or view only. The document keeps the SHA-1 of the
+  password, not the password. The next time, Edit Script asks for it; View opens a view-only script read-only. The
+  script itself stays readable in the file, as in TI's software: the password is no encryption.
 
 ## 13. Recommendation
 

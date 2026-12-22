@@ -151,7 +151,7 @@ fn editor_python_text_size(c: &Ctx) -> Result<(), String> {
 }
 
 /// The widgets of type `T` under `w`, in order.
-fn all<T: IsA<gtk::Widget>>(w: &gtk::Widget) -> Vec<T> {
+pub fn all<T: IsA<gtk::Widget>>(w: &gtk::Widget) -> Vec<T> {
 	let mut out: Vec<T> = w.downcast_ref::<T>().cloned().into_iter().collect();
 	let mut c = w.first_child();
 	while let Some(ch) = c {
