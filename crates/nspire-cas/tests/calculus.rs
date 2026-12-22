@@ -319,6 +319,30 @@ fn a_function_that_calls_itself_is_answered_or_stopped() {
 }
 
 #[test]
+fn a_derivative_at_the_end_of_a_domain_has_its_value() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for (entry, value) in [
+		("d(x^(3/2),x)|x=0", "0"),
+		("d(x*√(x),x)|x=0", "0"),
+		("d(x^(4/3),x)|x=0", "0"),
+		("d((x-1)^(5/2),x)|x=1", "0"),
+		("d((1-x^2)^(3/2),x)|x=1", "0"),
+		("d(x^(5/2),x,2)|x=0", "0"),
+		("nDerivative(x^(3/2),x)|x=0", "0"),
+		("nDerivative((x-1)^(5/2),x=1)", "0"),
+		("d(√(x),x)|x=0", "undef"),
+		("d(x^(1/3),x)|x=0", "undef"),
+		("d(√(x^2),x)|x=0", "undef"),
+		("d(abs(x),x)|x=0", "undef"),
+		("d(ln(x),x)|x=0", "undef"),
+	] {
+		assert_eq!(session.text(entry), value, "{entry}");
+	}
+}
+
+#[test]
 fn extrema_of_a_periodic_function_come_back_in_every_period() {
 	let Some(mut session) = Session::new(AngleMode::Radian) else {
 		return;

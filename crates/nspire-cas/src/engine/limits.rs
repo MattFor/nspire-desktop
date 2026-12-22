@@ -223,6 +223,80 @@ fn unaliased(n: &MathNode, aliases: &[Alias]) -> MathNode {
 	n
 }
 
+impl GiacCas {
+	/// The derivative at a place where the engine finds none: it puts 0 into x/(2*√(x))+√(x), and only the simplified
+	/// 3*√(x)/2 has a value there. `None` unless the slopes from the place to its sides come to that value.
+	pub(super) fn slope_at_a_place(&mut self, n: &MathNode, s: &DisplaySettings) -> Result<Option<MathNode>, CasError> {
+		let MathNode::Binary {
+			op: BinaryOp::With,
+			lhs: whole,
+			rhs: condition,
+		} = n
+		else {
+			return Ok(None);
+		};
+		let (Some((f, x)), MathNode::Call { args, .. }) = (derivative_of(whole), whole.as_ref()) else {
+			return Ok(None);
+		};
+		let to = match condition.as_ref() {
+			MathNode::Binary {
+				op: BinaryOp::Eq,
+				lhs,
+				rhs,
+			} if matches!(lhs.as_ref(), MathNode::Symbol(v) if name_key(v) == name_key(x)) => rhs.as_ref(),
+			_ => return Ok(None),
+		};
+		let order = args.get(2).map_or(Some(1.0), |n| self.number(n, s));
+		let (Some(at), Some(order @ (1.0 | 2.0))) = (self.number(to, s).filter(|v| v.is_finite()), order) else {
+			return Ok(None);
+		};
+		let mut answer = |n: &MathNode| match self.engine_answer(n, s) {
+			Err(e) if e.code() == 180 => Err(e),
+			answer => Ok(answer.ok()),
+		};
+		let d = |f: &MathNode| MathNode::call(nspire_math::DERIVATIVE, vec![f.clone(), MathNode::sym(x)]);
+		let mut f = f.clone();
+		if order > 1.0 {
+			let Some(first) = answer(&d(&f))? else { return Ok(None) };
+			f = first;
+		}
+		let Some(slope) = answer(&d(&f))? else { return Ok(None) };
+		let from = |side: MathNode| {
+			let args = vec![slope.clone(), MathNode::sym(x), to.clone(), side];
+			MathNode::call("limit", args)
+		};
+		let there = MathNode::binary(BinaryOp::With, slope.clone(), condition.as_ref().clone());
+		// x^(1/3)+x/(3*x^(2/3)) has no value at 0, only a limit.
+		let mut value = None;
+		for entry in [there, from(MathNode::int(1)), from(MathNode::negate(MathNode::int(1)))] {
+			value = answer(&entry)?.filter(|v| !holds(v, &|c| matches!(c, MathNode::Constant(Constant::Undef))));
+			if value.is_some() {
+				break;
+			}
+		}
+		let Some(value) = value else { return Ok(None) };
+		let env = self.env();
+		let (Some(v), Ok(g)) = (
+			self.number(&value, s).filter(|v| v.is_finite()),
+			nspire_math::eval::compile(&f, x, &env, s.angle),
+		) else {
+			return Ok(None);
+		};
+		let unit = if at == 0.0 { 1e-6 } else { at.abs().max(1.0) };
+		let (mut sides, mut agree) = (0, g.eval(at).is_finite());
+		for side in [1.0, -1.0] {
+			let error = |h: f64| ((g.eval(at + side * h * unit) - g.eval(at)) / (side * h * unit) - v).abs();
+			let (far, near) = (error(1e-4), error(1e-8));
+			if far.is_nan() && near.is_nan() {
+				continue;
+			}
+			sides += 1;
+			agree &= near <= 1e-6 * (1.0 + v.abs()) || near < 0.5 * far;
+		}
+		Ok((agree && sides > 0).then_some(value))
+	}
+}
+
 /// The body and the variable of a derivative.
 fn derivative_of(n: &MathNode) -> Option<(&MathNode, &str)> {
 	match n {

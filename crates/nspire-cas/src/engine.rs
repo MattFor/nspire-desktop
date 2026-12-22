@@ -1159,6 +1159,9 @@ impl GiacCas {
 			ControlFlow::Break(answer) => Ok(answer),
 			ControlFlow::Continue(n) => match self.engine_answer_unchecked(&n, s) {
 				Err(e) => self.without_closed_form(&n, e, s),
+				Ok(MathNode::Constant(Constant::Undef)) => Ok(self
+					.slope_at_a_place(&n, s)?
+					.unwrap_or(MathNode::Constant(Constant::Undef))),
 				Ok(r) => Ok(self.with_plain_numbers(&n, r, s)),
 			},
 		}
