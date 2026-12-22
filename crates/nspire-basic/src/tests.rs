@@ -909,3 +909,16 @@ fn functions_under_a_local_name_stay_local() {
 		"Error: Invalid in a function or current expression"
 	);
 }
+
+/// A program that stores a global `sum` would take `sum` away from the problem; a local one ends with the program.
+#[test]
+fn a_program_stores_no_built_in_name() {
+	let mut c = cas();
+	define(&mut c, "Define p()=Prgm\n5→sum\nEndPrgm");
+	define(&mut c, "Define q()=Prgm\nLocal sum\n5→sum\nDisp sum\nEndPrgm");
+	let mut io = Log::default();
+	assert_eq!(enter(&mut c, &mut io, "p()"), "Error: Missing (");
+	assert_eq!(enter(&mut c, &mut io, "q()"), "Done");
+	assert_eq!(io.lines, ["5"]);
+	assert_eq!(enter(&mut c, &mut io, "sum({1,2})"), "3");
+}

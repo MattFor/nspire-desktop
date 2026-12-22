@@ -935,6 +935,7 @@ impl<'a> Interpreter<'a> {
 		if mentions(&v, name) {
 			return Err(CasError::ti(190).into());
 		}
+		self.cas.check_store(name, 680)?;
 		self.cas.define(name, Definition::Value(v), &self.settings)?;
 		Ok(())
 	}

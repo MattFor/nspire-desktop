@@ -3004,3 +3004,52 @@ fn a_list_as_a_bound_of_a_sum() {
 		],
 	);
 }
+
+/// `sum:=3` would take `sum` away from every page of the problem. TI's errors, by their codes.
+#[test]
+fn a_store_takes_no_built_in_name() {
+	if !giac() {
+		return;
+	}
+	let mut cas = engine();
+	let s = DisplaySettings::default();
+	let code = |cas: &mut GiacCas, entry: &str| {
+		let n = parse(entry).unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+		cas.evaluate(&n, &s).map_or_else(|e| e.code(), |_| 0)
+	};
+	let seventeen = "a".repeat(17);
+	for (entry, want) in [
+		("sin:=5", 680),
+		("5→sum", 680),
+		("{1}→mean", 680),
+		("sum[1]:=5", 680),
+		("nCr:=2", 680),
+		("disp:=2", 910),
+		("if:=2", 910),
+		("π:=3", 620),
+		("true:=1", 620),
+		("undef:=1", 620),
+		("sin(x):=x", 620),
+		("ans:=4", 1080),
+		("_a:=1", 870),
+		(&format!("{seventeen}:=1"), 990),
+		(&format!("Define {seventeen}=1"), 990),
+		(&format!("{}:=1", "a".repeat(16)), 0),
+		("stat:=3", 0),
+		("tvm.n:=3", 0),
+		("e:=3", 0),
+		("i:=3", 0),
+		("inf:=2", 0),
+		("time:=2", 0),
+		("xmin:=3", 0),
+	] {
+		assert_eq!(code(&mut cas, entry), want, "{entry}");
+	}
+	assert_eq!(show(&mut cas, &s, "sum({1,2})"), "3");
+	// A document of an older version that has such a name keeps working with it.
+	let value = |v: &str| nspire_cas::Definition::Value(parse(v).unwrap());
+	for name in ["mean", &seventeen] {
+		cas.define(name, value("4"), &s).unwrap();
+		session_step(&mut cas, &s, &format!("{name}:={name}+1"), "5");
+	}
+}

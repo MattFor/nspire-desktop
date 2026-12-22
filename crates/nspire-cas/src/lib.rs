@@ -89,6 +89,26 @@ pub trait Cas {
 	/// Store a definition (TI's `Define`, `:=`, `→`), replacing any previous one.
 	fn define(&mut self, name: &str, definition: Definition, settings: &DisplaySettings) -> Result<(), CasError>;
 
+	/// Whether an entry or a program may store under `name`: a built-in one is TI's error, `function` for a function's
+	/// name. One that the document has all the same, from an older version of the app, stays in use.
+	///
+	/// # Errors
+	/// TI's error for the name.
+	fn check_store(&self, name: &str, function: u16) -> Result<(), CasError> {
+		use nspire_math::{Reserved, reserved};
+		// A program's own names for its locals are longer.
+		let long = |part: &str| part.chars().count() > 16 && !part.contains(char::is_control);
+		let code = match reserved(name) {
+			_ if self.definition(name).is_some() => return Ok(()),
+			Some(Reserved::Function) => function,
+			Some(Reserved::Command) => 910,
+			_ if name.eq_ignore_ascii_case("ans") => 1080,
+			_ if name.split(['.', '\\']).any(long) => 990,
+			_ => return Ok(()),
+		};
+		Err(CasError::ti(code))
+	}
+
 	/// Delete a variable (`DelVar`). Returns whether it existed.
 	fn delete(&mut self, name: &str) -> Result<bool, CasError>;
 

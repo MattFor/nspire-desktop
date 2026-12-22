@@ -863,6 +863,7 @@ impl GiacCas {
 				Ok(done())
 			}
 			MathNode::Symbol(name) => {
+				self.check_store(name, 680)?;
 				check_name(name)?;
 				let v = self.with_engine(|me| me.current(value, s))?;
 				if free_names(&v).contains(&name.to_lowercase()) {
@@ -880,6 +881,7 @@ impl GiacCas {
 				if indices.iter().any(|i| matches!(i, MathNode::Matrix(_))) {
 					return Err(CasError::ti(620));
 				}
+				self.check_store(name, 680)?;
 				let v = self.with_engine(|me| me.expression(value, s))?;
 				let current = match self.find(name) {
 					Some(Definition::Value(c)) => c.clone(),
@@ -899,6 +901,7 @@ impl GiacCas {
 				self.define(name, Definition::Value(updated), s)?;
 				Ok(v)
 			}
+			MathNode::Constant(_) => Err(CasError::ti(620)),
 			_ => Err(CasError::ti(390)),
 		}
 	}
@@ -916,7 +919,7 @@ impl GiacCas {
 		match target {
 			MathNode::Unit(name) => self.define_unit(name, body, s).map(|_| ()),
 			MathNode::Symbol(name) => {
-				check_new_name(name, 680)?;
+				self.check_store(name, 680)?;
 				let def = match body {
 					MathNode::Block { kind, lines } => Definition::Program {
 						kind: *kind,
@@ -928,7 +931,7 @@ impl GiacCas {
 				self.define(name, def, s)
 			}
 			MathNode::Call { name, args } => {
-				check_new_name(name, if args.is_empty() { 930 } else { 620 })?;
+				self.check_store(name, if args.is_empty() { 930 } else { 620 })?;
 				let params: Vec<String> = args
 					.iter()
 					.map(|a| match a {
@@ -5401,16 +5404,6 @@ pub(crate) fn done() -> MathNode {
 }
 
 pub(crate) use nspire_math::name_key;
-
-/// The names that `Define` takes: a built-in one is TI's error, `call` for a function. A document may hold a variable
-/// with such a name all the same.
-fn check_new_name(name: &str, call: u16) -> Result<(), CasError> {
-	match nspire_math::reserved(name) {
-		Some(nspire_math::Reserved::Function) => Err(CasError::ti(call)),
-		Some(nspire_math::Reserved::Command) => Err(CasError::ti(910)),
-		_ => check_name(name),
-	}
-}
 
 /// TI's rules for names that can be assigned.
 fn check_name(name: &str) -> Result<(), CasError> {
