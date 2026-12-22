@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 
 use gtk::gio;
+use gtk::prelude::*;
 
 use super::editor::action_menu;
 use crate::model::calcmenu::Item;
@@ -46,7 +47,9 @@ fn recent(tools: &[Item]) -> Vec<Item> {
 /// each command; `unavailable` greys one.
 pub fn context(items: &[Item], tools: &[Item], action: &dyn Fn(&str) -> String) -> gio::Menu {
 	let menu = action_menu(items, action);
-	menu.prepend_submenu(Some("Recent"), &action_menu(&recent(tools), action));
+	let first = menu.item_link(0, gio::MENU_LINK_SECTION).and_downcast::<gio::Menu>();
+	let recent = action_menu(&recent(tools), action);
+	first.as_ref().unwrap_or(&menu).prepend_submenu(Some("Recent"), &recent);
 	menu
 }
 
