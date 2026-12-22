@@ -24,8 +24,8 @@ pub(crate) const PRELUDE: &str = include_str!("prelude.giac");
 
 /// How long the child may take to start and read the prelude.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
-/// Memory the child may write to: a short expression can ask for hundreds of megabytes a second. Not its address
-/// space, of which every thread reserves 72 MB: an inverse of a matrix takes 2.3 GB of that on 32 cores.
+/// Memory the child may write to after its start: a short expression can ask for hundreds of megabytes a second. Not
+/// its address space, of which every thread reserves 72 MB: an inverse of a matrix takes 2.3 GB of that on 32 cores.
 #[cfg(target_os = "linux")]
 const MAX_DATA: u64 = 2 << 30;
 /// Seconds of processor time that the child may still use, renewed every second while a request runs. A child whose
@@ -82,13 +82,11 @@ impl GiacProcess {
 			// Giac built with FLTK opens a window on the display it finds; the engine draws nothing.
 			.env_remove("DISPLAY")
 			.env_remove("WAYLAND_DISPLAY")
+			// OpenBLAS (Fedora) takes memory for every processor: over 4 GB on 32.
+			.env("OMP_NUM_THREADS", "1")
+			.env("OPENBLAS_NUM_THREADS", "1")
 			.spawn()
 			.map_err(|e| Failure::Spawn(format!("cannot start {}: {e}", program.display())))?;
-		// Without the limit the engine still works.
-		#[cfg(target_os = "linux")]
-		if let Ok(pid) = i32::try_from(child.id()) {
-			let _ = rlimit::prlimit(pid, rlimit::Resource::DATA, Some((MAX_DATA, MAX_DATA)), None);
-		}
 		let (Some(mut stdin), Some(stdout), Some(stderr)) =
 			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {
@@ -148,13 +146,34 @@ impl GiacProcess {
 			.write_raw(PRELUDE)
 			.and_then(|()| process.request("1", timeout.min(STARTUP_TIMEOUT), brk));
 		match started {
-			Ok(Reply::Ok(t)) if t == "1" => Ok(process),
+			Ok(Reply::Ok(t)) if t == "1" => {
+				#[cfg(target_os = "linux")]
+				process.limit_memory();
+				Ok(process)
+			}
 			Ok(other) => Err(Failure::Spawn(format!("unexpected handshake reply {other:?}"))),
 			Err(Failure::Spawn(e)) => Err(Failure::Spawn(e)),
 			Err(Failure::Break) => Err(Failure::Break),
 			// The entry's own limit ran out: a time-out as for any request. The start limit: no engine.
 			Err(Failure::Timeout) if timeout < STARTUP_TIMEOUT => Err(Failure::Timeout),
 			Err(e) => Err(Failure::Spawn(format!("handshake failed: {e:?}"))),
+		}
+	}
+
+	/// Sets `MAX_DATA` on top of what the libraries took at the start. Without the limit the engine still works.
+	#[cfg(target_os = "linux")]
+	fn limit_memory(&self) {
+		let status = std::fs::read_to_string(format!("/proc/{}/status", self.child.id())).unwrap_or_default();
+		let used = status.lines().find_map(|l| {
+			l.strip_prefix("VmData:")?
+				.trim()
+				.strip_suffix(" kB")?
+				.parse::<u64>()
+				.ok()
+		});
+		if let (Some(used), Ok(pid)) = (used, i32::try_from(self.child.id())) {
+			let max = MAX_DATA + used * 1024;
+			let _ = rlimit::prlimit(pid, rlimit::Resource::DATA, Some((max, max)), None);
 		}
 	}
 
@@ -371,10 +390,19 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn memory_is_limited() {
-		let Some(g) = giac() else { return };
+		let Some(mut g) = giac() else { return };
 		let limits = std::fs::read_to_string(format!("/proc/{}/limits", g.child.id())).unwrap();
 		let line = limits.lines().find(|l| l.starts_with("Max data size")).unwrap();
-		assert!(line.contains(&MAX_DATA.to_string()), "{line}");
+		let max: u64 = line.split_whitespace().nth(3).unwrap().parse().unwrap();
+		// The start itself takes little, whatever library the system's Giac uses.
+		assert!((MAX_DATA..MAX_DATA + (1 << 30)).contains(&max), "{line}");
+		// Decimal matrices go to the number library: it has room under the limit.
+		let answer = g.request(
+			"size(eigenvals(ranm(60,60)*1.0))",
+			STARTUP_TIMEOUT,
+			&AtomicBool::new(false),
+		);
+		assert_eq!(answer, Ok(Reply::Ok("60".into())));
 	}
 
 	#[cfg(target_os = "linux")]
