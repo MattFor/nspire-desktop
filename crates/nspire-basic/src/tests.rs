@@ -931,3 +931,32 @@ fn a_program_stores_no_built_in_name() {
 	assert_eq!(io.lines, ["5"]);
 	assert_eq!(enter(&mut c, &mut io, "sum({1,2})"), "3");
 }
+
+/// TI's answers: the value of the last statement that ran, also of a store.
+#[test]
+fn loops_run_on_the_entry_line() {
+	let mut c = cas();
+	let mut io = Log::default();
+	for (entry, answer) in [
+		("For i,1,3:b:=i:EndFor", "3"),
+		("b", "3"),
+		("i", "4"),
+		("While b<5:b:=b+1:EndWhile", "5"),
+		("For i,1,3:EndFor", "Done"),
+		("For i,1,3:i^2:EndFor", "9"),
+		("1:2:For i,1,3:i:EndFor", "3"),
+		("0→s:For k,1,5:s+k→s:EndFor:s", "15"),
+		("If 1=1 Then:7:EndIf", "7"),
+		("If 1=2 Then:7:Else:8:EndIf", "8"),
+		("If 1=2 Then:7:EndIf", "Done"),
+		("If b>1/2 and b<9 Then:\"yes\":ElseIf b=9 Then:9:EndIf", "\"yes\""),
+		("If 1=1:7", "7"),
+		("Loop:b:=b+1:If b>15:Exit:EndLoop", "16"),
+		("Try:1/0:Else:5:EndTry", "undef"),
+		("For j,1,2:Disp j:EndFor", "Done"),
+	] {
+		assert_eq!(enter(&mut c, &mut io, entry), answer, "{entry}");
+	}
+	assert!(enter(&mut c, &mut io, "For k,1,3").starts_with("Error"));
+	assert!(enter(&mut c, &mut io, "Exit").starts_with("Error"));
+}

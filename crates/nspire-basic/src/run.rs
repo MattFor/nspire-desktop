@@ -332,7 +332,16 @@ fn check_define(n: &MathNode) -> Result<(), Error> {
 	}
 }
 
-/// Whether an entry needs the interpreter: it calls a stored `Func`/`Prgm` block or uses an I/O command.
+/// A word of a loop, an `If` or a `Try` typed on the entry line: `For i,1,3:b:=i:EndFor`.
+fn is_block_word(n: &MathNode) -> bool {
+	const WORDS: [&str; 14] = [
+		"For", "EndFor", "While", "EndWhile", "Loop", "EndLoop", "If", "Else", "ElseIf", "EndIf", "Try", "EndTry",
+		"Exit", "Cycle",
+	];
+	matches!(n, MathNode::Command { name, .. } if WORDS.contains(&name.as_str()))
+}
+
+/// Whether an entry needs the interpreter: it calls a stored `Func`/`Prgm` block, uses an I/O command or has a loop.
 fn needs_interpreter(cas: &dyn Cas, n: &MathNode) -> bool {
 	let here = match n {
 		MathNode::Call { name, .. } => {
@@ -341,6 +350,7 @@ fn needs_interpreter(cas: &dyn Cas, n: &MathNode) -> bool {
 		MathNode::Command { name, .. } => {
 			["Disp", "Request", "RequestStr", "Text", "Wait", "DispAt"].contains(&name.as_str())
 				|| HUB.contains(&name.as_str())
+				|| is_block_word(n)
 		}
 		_ => false,
 	};
@@ -373,6 +383,26 @@ pub fn run_entry(
 		other => vec![other.clone()],
 	};
 	let mut it = Interpreter::new(cas, io, settings);
+	if statements.iter().any(is_block_word) {
+		// The parser reads the Then of `If a=1 Then` as a factor.
+		let line = |n: &MathNode| match nspire_math::to_linear(n) {
+			l if is_block_word(n) => l.strip_suffix("*Then").map_or(l.clone(), |c| format!("{c} Then")),
+			l => l,
+		};
+		let lines: Vec<String> = statements.iter().map(line).collect();
+		// The entry has no lines to name.
+		let no_line = |e: Error| Error { line: None, ..e };
+		let code = compile(&lines).map_err(no_line)?;
+		let mut frame = Frame::new(false, code.slots);
+		let value = match it.exec(&code, &mut frame, None) {
+			Ok(_) => frame.last.unwrap_or_else(done),
+			Err(Halt::Stop) => done(),
+			Err(Halt::Error(e)) => return Err(no_line(e)),
+		};
+		let mut last = outcome(value, settings);
+		last.warnings = it.warnings;
+		return Ok(last);
+	}
 	let mut frame = Frame::new(false, 0);
 	let mut last = outcome(done(), settings);
 	for st in &statements {
