@@ -9,8 +9,9 @@ use nspire_doc::apps::{
 	COLUMNS, Cell, DEFAULT_WIDTH, ListsEdit, MAX_ROWS, MAX_WIDTH, Spreadsheet, StatCurve, StatLink,
 };
 use nspire_doc::sym::{VarKind, Variable};
+use nspire_math::chars::{INVERSE, is_name_char};
 use nspire_math::format::DisplaySettings;
-use nspire_math::name_key;
+use nspire_math::{name_key, same_name};
 
 use super::calcmenu::Item::{self, Action, Insert, Off, Separator, Sub};
 use super::wizards::{DIALOGS, Dialog};
@@ -1357,7 +1358,7 @@ fn scan(formula: &str, keep_quotes: bool, mut value: impl FnMut(Ref, &str) -> St
 			// `'name` is a variable, never a cell (`'f2`).
 			let name: String = rest[1..]
 				.chars()
-				.take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+				.take_while(|c| is_name_char(*c) || *c == '.')
 				.collect();
 			if keep_quotes {
 				out.push('\'');
@@ -1463,11 +1464,14 @@ fn area(r: Ref) -> usize {
 	}
 }
 
+/// The names, functions and numbers in a formula; the ⁻¹ after a name is none of it.
+fn words(formula: &str) -> impl Iterator<Item = &str> {
+	formula.split(|c: char| c == INVERSE || c != '.' && !is_name_char(c))
+}
+
 /// Whether a formula names `name` (any case): a list or variable it reads by name.
 fn mentions(formula: &str, name: &str) -> bool {
-	formula
-		.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-		.any(|w| w.eq_ignore_ascii_case(name))
+	words(formula).any(|w| same_name(w, name))
 }
 
 /// What a statement of a statistics column copies to: `f1` of `CopyVar Stat.RegEqn,'f1`, `stat1.` of
@@ -1529,8 +1533,10 @@ impl<'a> Formulas<'a> {
 				let refs = substitute(formula, |_| String::new()).1;
 				let mut nodes = Vec::new();
 				let read = formula.split(':').filter(|s| copied_to(s).is_none());
-				let words = read.flat_map(|s| s.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')));
-				for w in words.filter(|w| !w.is_empty() && !(names.is_empty() && makers.is_empty())) {
+				for w in read
+					.flat_map(words)
+					.filter(|w| !w.is_empty() && !(names.is_empty() && makers.is_empty()))
+				{
 					let w = name_key(w);
 					// `=seq(n^2,n,1,5)` in a column named n reads no list.
 					if let Some(&k) = names.get(&w).filter(|&&k| row > 0 || k != c) {
@@ -1795,7 +1801,7 @@ impl Run {
 /// read a column bound to one, or one by name (and the cells that read those), then formula columns that read a
 /// bound column or a name.
 pub fn followers(sheet: &Spreadsheet, names: &[String]) -> Vec<Job> {
-	let stored = |n: &str| names.is_empty() || names.iter().any(|m| m.eq_ignore_ascii_case(n));
+	let stored = |n: &str| names.is_empty() || names.iter().any(|m| same_name(m, n));
 	let bound: Vec<usize> = (0..sheet.columns.len())
 		.filter(|&c| sheet.columns[c].name.as_deref().is_some_and(stored))
 		.collect();
@@ -3118,6 +3124,17 @@ mod tests {
 			jobs,
 			[Job::Cell(2, 1, "=sum('ys)".into()), Job::Follow(3, "=ys*2".into())]
 		);
+		// A statistics result with a character of TI's own (x̄), and two that differ in the case of one letter.
+		let stat = Spreadsheet {
+			columns: vec![col(vec![
+				cell(1, "=stat.\u{F003}+1"),
+				cell(2, "=Stat.Σx"),
+				cell(3, "=stat.σx"),
+			])],
+			..Default::default()
+		};
+		assert_eq!(at(followers(&stat, &["stat.\u{F003}".into()])), [(0, 1)]);
+		assert_eq!(at(followers(&stat, &["stat.Σx".into()])), [(0, 2)]);
 		// It stored xs: the column's readers follow, also through B2.
 		assert_eq!(at(followers(&sheet, &["xs".into()])), [(1, 1), (1, 2)]);
 		let mut cas = nspire_cas::GiacCas::with_program(None);

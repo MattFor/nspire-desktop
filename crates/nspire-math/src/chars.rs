@@ -179,7 +179,7 @@ pub(crate) fn is_name_start(c: char) -> bool {
 }
 
 /// Whether `c` can continue a name (besides `.`, `\` and `▶`, which need context).
-pub(crate) fn is_name_char(c: char) -> bool {
+pub fn is_name_char(c: char) -> bool {
 	is_name_start(c)
 		|| c.is_ascii_digit()
 		|| c == '_'
