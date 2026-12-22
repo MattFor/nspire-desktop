@@ -28,6 +28,22 @@ const MAX_BOXES: usize = 64;
 const EDGE: char = '\u{2009}';
 /// Stands for a 2D box in the buffer, as GTK has it.
 const ANCHOR: char = '\u{FFFC}';
+/// Hidden pixels that get no mark: a field of one line cuts the space around its letters.
+const SLACK: f64 = 8.0;
+/// A box is as high as its text, not as the theme's entries. The marks where text is hidden are TI's red triangles, 8 of
+/// its pixels wide and 4 high.
+const FIELDS: &str = "\
+.lua-field .lua-math { min-height: 0; padding: 0 3px; border-width: 0; }
+.lua-field undershoot { background: none; box-shadow: none; }
+.lua-field.more-top undershoot.top { background: conic-gradient(from 135deg at 50% 0%, #f00 90deg, transparent 90deg) \
+no-repeat 50% 1px / 12px 6px; }
+.lua-field.more-bottom undershoot.bottom { background: conic-gradient(from 315deg at 50% 100%, #f00 90deg, \
+transparent 90deg) no-repeat 50% calc(100% - 1px) / 12px 6px; }
+.lua-field.more-left undershoot.left { background: conic-gradient(from 45deg at 0% 50%, #f00 90deg, transparent 90deg) \
+no-repeat 1px 50% / 6px 12px; }
+.lua-field.more-right undershoot.right { background: conic-gradient(from 225deg at 100% 50%, #f00 90deg, \
+transparent 90deg) no-repeat calc(100% - 1px) 50% / 6px 12px; }
+";
 /// Steps that Undo keeps for one editor.
 const MAX_UNDO: usize = 100;
 /// Finds the caret in linear text.
@@ -71,6 +87,8 @@ struct Editor {
 	inside: RefCell<Option<MathEdit>>,
 	/// `setDisable2DinRT`.
 	flat: Cell<bool>,
+	/// [`Editor::mark`] runs soon.
+	marking: Cell<bool>,
 	at: Cell<(i32, i32)>,
 	/// Nothing shows before the first `resize`, as TI has it.
 	size: Cell<Option<(i32, i32)>>,
@@ -335,27 +353,30 @@ impl Editors {
 	}
 
 	fn style_sheet(&self) -> String {
-		let mut css = String::new();
+		let mut css = FIELDS.to_owned();
 		for (id, e) in &*self.list.borrow() {
 			let (l, name) = (e.look.borrow(), format!("#{}-{id}", self.name));
 			let weight = if l.style.contains('b') { "bold" } else { "normal" };
 			let slant = if l.style.contains('i') { "italic" } else { "normal" };
+			let size = self.text.size(&Font::new(l.serif, &l.style, l.size)) * UNIT;
 			css += &format!(
 				"{name} {{ background: #{:06x}; border: {}px solid #{:06x}; }}\n\
 				 {name} textview, {name} textview text {{ background: #{:06x}; color: #{:06x}; caret-color: #{:06x}; \
 				 font: {slant} {weight} {}px {}; }}\n\
 				 {name} textview.in-box, {name} textview.in-box text {{ caret-color: transparent; }}\n\
-				 {name} textview .lua-math {{ background: {}; color: #{:06x}; }}\n",
+				 {name} textview .lua-math {{ background: {}; color: #{:06x}; margin-bottom: {}px; }}\n",
 				l.background,
 				(f64::from(l.border) * UNIT).round(),
 				l.border_colour,
 				l.background,
 				l.colour,
 				l.colour,
-				self.text.size(&Font::new(l.serif, &l.style, l.size)) * UNIT,
+				size,
 				if l.serif { "Serif" } else { "Sans" },
 				l.tint(),
 				l.colour,
+				// The descent of a line and the space below it.
+				-(size * 0.24 + 2.0).round(),
 			);
 			if let Some(tag) = e.view.buffer().tag_table().lookup("box") {
 				tag.set_background(Some(&l.tint()));
@@ -386,6 +407,7 @@ impl Editor {
 			.visible(false)
 			.build();
 		frame.set_widget_name(&format!("{}-{id}", page.name));
+		frame.add_css_class("lua-field");
 		let e = Rc::new(Editor {
 			id: id.to_owned(),
 			page: Rc::downgrade(page),
@@ -394,6 +416,7 @@ impl Editor {
 			maths: RefCell::default(),
 			inside: RefCell::default(),
 			flat: Cell::default(),
+			marking: Cell::default(),
 			at: Cell::default(),
 			size: Cell::default(),
 			visible: Cell::new(true),
@@ -517,6 +540,23 @@ impl Editor {
 				}
 			}
 		});
+		for a in [self.frame.vadjustment(), self.frame.hadjustment()] {
+			let weak = Rc::downgrade(self);
+			// GTK tells this while it lays the page out, where a change of style leaves it with one that is gone.
+			let mark = move |_: &gtk::Adjustment| {
+				if weak.upgrade().is_some_and(|e| !e.marking.replace(true)) {
+					let weak = weak.clone();
+					glib::idle_add_local_once(move || {
+						if let Some(e) = weak.upgrade() {
+							e.marking.set(false);
+							e.mark();
+						}
+					});
+				}
+			};
+			a.connect_changed(mark.clone());
+			a.connect_value_changed(mark);
+		}
 		// GTK copies no box, so a text with one goes to the clipboard as plain text.
 		for (name, cut) in [("copy-clipboard", false), ("cut-clipboard", true)] {
 			let weak = Rc::downgrade(self);
@@ -532,6 +572,24 @@ impl Editor {
 				}
 				None
 			});
+		}
+	}
+
+	/// Marks the sides where text is hidden.
+	fn mark(&self) {
+		let show = |side: &str, on: bool| {
+			if on {
+				self.frame.add_css_class(side);
+			} else {
+				self.frame.remove_css_class(side);
+			}
+		};
+		for (a, before, after) in [
+			(self.frame.vadjustment(), "more-top", "more-bottom"),
+			(self.frame.hadjustment(), "more-left", "more-right"),
+		] {
+			show(before, a.value() > SLACK);
+			show(after, a.upper() - a.page_size() - a.value() > SLACK);
 		}
 	}
 

@@ -3847,6 +3847,10 @@ reads a box with every template spelled out, `((1)/(2))` and `x^(2)`, as in TI *
 text after `setDisable2DinRT(true)`, when it is longer than 256 characters, and from the 65th box of a page on. Chem
 boxes always do. Undo takes back what the user typed in a field, up to the last text that the script put there.
 
+**Hidden text in a `D2Editor`.** A red triangle, 8 pixels wide and 4 high, stands in the middle of the top or bottom
+side when lines are hidden there **[live]**. The left and right sides of a line that does not wrap get the same mark,
+an analogy: TI's software was not seen with such a line.
+
 **Variables.** What a script stores is one undo step until the user changes something. A locked variable stays, and
 `var.store` returns `cannot store`. `on.varChange` hears of changes that others make to monitored variables. When it
 returns a nonzero code, the old values come back, as in TI.

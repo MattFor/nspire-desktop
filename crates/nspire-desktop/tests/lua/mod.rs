@@ -955,6 +955,57 @@ timer.start(0.05)
 	discard(c)
 }
 
+/// Red marks show on the sides of a `D2Editor` where its text goes on, and none on a field that shows it all.
+fn lua_hidden_text(c: &Ctx) -> Result<(), String> {
+	let source = "local e, line, field = D2Editor.newRichText(), D2Editor.newRichText(), D2Editor.newRichText()
+e:move(20, 20):resize(120, 60):setBorder(1):setText('one two three four five six seven eight nine ten', 1):setFocus()
+line:move(20, 100):resize(120, 25):setBorder(1):setWordWrapWidth(-1):setText('one two three four five six seven eight', 1)
+field:move(160, 100):resize(120, 22):setBorder(1):setText('all of it')
+";
+	open(c, "zzluahidden.tns", &[source])?;
+	c.wait("a running host", || hosts() == 1)?;
+	c.h.focus(&c.w.win)?;
+	tab(c)?.focus_page();
+	let marks = || {
+		let mut fields = Vec::new();
+		let mut all = vec![c.w.win.clone().upcast::<gtk::Widget>()];
+		while let Some(w) = all.pop() {
+			if w.has_css_class("lua-field") {
+				let sides = w
+					.css_classes()
+					.iter()
+					.filter_map(|s| Some(s.strip_prefix("more-")?.to_owned()))
+					.collect::<Vec<_>>();
+				fields.push(sides.join(" "));
+			}
+			let mut child = w.last_child();
+			while let Some(w) = child {
+				child = w.prev_sibling();
+				all.push(w);
+			}
+		}
+		fields
+	};
+	let want = |sides: [&str; 3]| {
+		c.wait("marks", || marks() == sides)
+			.map_err(|e| format!("{e}: {:?}", marks()))
+	};
+	want(["bottom", "right", ""])?;
+	let red = |name: &str| count(c, name, [255, 0, 0]);
+	c.wait("two red marks", || red("lua-hidden.png").is_ok_and(|n| n > 60))?;
+	c.h.xdotool(&["key", "ctrl+End"])?;
+	want(["top", "right", ""])?;
+	let [x, y] = place(c, 60.0, 112.0)?;
+	c.h.xdotool(&["mousemove", &x, &y, "click", "1"])?;
+	c.h.pump(300);
+	c.h.xdotool(&["key", "End"])?;
+	want(["top", "left", ""])?;
+	c.h.xdotool(&["key", "--repeat", "25", "Left"])?;
+	want(["top", "left right", ""])?;
+	c.h.shot("lua-hidden-2.png")?;
+	close(c)
+}
+
 /// The Resources panel: an image file goes into the page under a name, the script draws it, and it leaves the document
 /// with its last name.
 fn lua_images(c: &Ctx) -> Result<(), String> {
@@ -1169,6 +1220,7 @@ pub const TESTS: &[(&str, super::Test)] = &[
 	("lua_floods", lua_floods),
 	("lua_form", lua_form),
 	("lua_math_box", lua_math_box),
+	("lua_hidden_text", lua_hidden_text),
 	("lua_debugger", lua_debugger),
 	("lua_editor", lua_editor),
 	("lua_images", lua_images),

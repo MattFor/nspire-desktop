@@ -631,7 +631,7 @@ function D2Editor:setVisible(on)
   emit('ed', s.id, 'visible', f)
   return self
 end
-for name, key in pairs { setReadOnly = 'readonly', setSelectable = 'selectable' } do
+for name, key in pairs { setReadOnly = 'readonly', setSelectable = 'selectable', setDisable2DinRT = 'flat' } do
   D2Editor[name] = function(self, on)
     emit('ed', ed(self, name).id, key, on == false and '0' or '1')
     return self
@@ -639,11 +639,6 @@ for name, key in pairs { setReadOnly = 'readonly', setSelectable = 'selectable' 
 end
 function D2Editor:setColorable()
   ed(self, 'setColorable')
-  return self
-end
-function D2Editor:setDisable2DinRT(on)
-  local s = ed(self, 'setDisable2DinRT')
-  emit('ed', s.id, 'flat', on == false and '0' or '1')
   return self
 end
 function D2Editor:setWordWrapWidth(width)
