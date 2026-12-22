@@ -124,7 +124,7 @@ impl<'p> Sources<'p> {
 			if !pay(&mut budget, 1000 + text.len()) {
 				break;
 			}
-			let picked: Vec<String> = calculate::picked(o).into_iter().map(name_key).collect();
+			let picked: Vec<String> = calculate::picked(o).into_iter().map(|(n, _)| name_key(n)).collect();
 			let names = page.known.read(text).map(|e| page.known.reads(&e)).unwrap_or_default();
 			let names = names.into_iter().filter(|n| !picked.contains(n)).collect();
 			of.insert(o.id, (numbers, names));

@@ -1165,19 +1165,23 @@ impl Geometry {
 					break;
 				}
 				let picked = calculate::picked(o);
-				let expr = self.known.read(expr).filter(|_| picked.len() == vars.len());
+				let expr = self.known.read(expr);
 				let Some(expr) = expr.filter(|e| pay(&mut budget, e.cost)) else {
 					continue;
 				};
-				let values: Option<Vec<f64>> = vars
+				let values: Option<Vec<f64>> = picked
 					.iter()
-					.map(|v| match (out.get(v), coordinates.get(v)) {
-						(Some(m), _) => Some(m.value),
-						(_, Some(c)) => *c,
-						_ => by_id.get(v)?.value,
+					.map(|(_, i)| {
+						let v = vars.get(i.checked_sub(1)?)?;
+						match (out.get(v), coordinates.get(v)) {
+							(Some(m), _) => Some(m.value),
+							(_, Some(c)) => *c,
+							_ => by_id.get(v)?.value,
+						}
 					})
 					.collect();
-				if let Some(value) = values.and_then(|v| self.known.value(&expr, picked.into_iter(), &v)) {
+				let names = picked.iter().map(|(n, _)| *n);
+				if let Some(value) = values.and_then(|v| self.known.value(&expr, names, &v)) {
 					let text = before + &float(value, self.digits_of(o));
 					out.insert(
 						o.id,
@@ -3379,7 +3383,7 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				tid = next + 3,
 				par = par_xml(&p, &parents),
 				vars = xml::escape(&names.iter().map(|(n, _)| format!("{n} ")).collect::<String>()),
-				iobj = "1 ".repeat(values.len()),
+				iobj = (1..=values.len()).map(|i| format!("{i} ")).collect::<String>(),
 				d = stored_digits(page.digits),
 				v = n(value),
 				chrs = xml::escape(&format!("1 1 1 0 0 1 {shown}\n")),

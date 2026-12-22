@@ -3761,7 +3761,7 @@ fn calculate_reads_functions_and_the_problems_variables() {
 	let xml = doc.pane(PANE).expect("pane").element().to_xml();
 	for want in [
 		"<gg:vars>a f1 </gg:vars><gg:type>0 1 </gg:type><gg:iobj>1 </gg:iobj>",
-		"<gg:vars>a b </gg:vars><gg:type>0 0 </gg:type><gg:iobj>1 1 </gg:iobj>",
+		"<gg:vars>a b </gg:vars><gg:type>0 0 </gg:type><gg:iobj>1 2 </gg:iobj>",
 		"<gg:vars>m </gg:vars><gg:type>1 </gg:type><gg:iobj></gg:iobj>",
 	] {
 		assert!(xml.contains(want), "{want}: {xml}");
@@ -3775,6 +3775,27 @@ fn calculate_reads_functions_and_the_problems_variables() {
 		.filter_map(|o| o.value)
 		.collect();
 	assert_eq!(values, [12.0, 15.0, 9.0, -2.0, 2.0, 720.0, 13.0, 4.0, 49.0]);
+
+	// `iobj` says which of the numbers each variable has: here `a` the second one and `b` the first.
+	let mut pkg = nspire_tns::Package::read(&doc.save().expect("saves")).expect("reads");
+	let e = pkg
+		.entries
+		.iter_mut()
+		.find(|e| e.name == "Problem1.xml")
+		.expect("a problem");
+	let xml = String::from_utf8(e.decode().expect("decodes")).expect("text");
+	let xml = xml.replacen("iobj>1 2 <", "iobj>2 1 <", 1);
+	*e = nspire_tns::RawEntry::new_file("Problem1.xml", xml.as_bytes()).expect("packs");
+	let mut doc = Document::open(&pkg.write().expect("writes")).expect("opens");
+	edit(&mut doc, GeometryEdit::Move(vec![(b, [47.0, 30.0])]));
+	let g = page(&doc);
+	let values: Vec<_> = g
+		.objects
+		.iter()
+		.filter(|o| o.constructor == "calc")
+		.map(|o| o.value)
+		.collect();
+	assert_eq!(values[7], Some(-5.0));
 }
 
 /// A text that is one number can be picked for Calculate: TI ties a number to it, one for all its uses.

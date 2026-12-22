@@ -232,8 +232,9 @@ pub(super) fn typed_numbers(
 	Ok((out, body, next))
 }
 
-/// The names of result `o` whose values are its picked numbers, in the order of these: TI's `vars` with `type` 0.
-pub(super) fn picked(o: &FigObject) -> Vec<&str> {
+/// The names of result `o` whose values are its picked numbers, TI's `vars` with `type` 0, and which of the numbers
+/// each has (`iobj`, from 1).
+pub(super) fn picked(o: &FigObject) -> Vec<(&str, usize)> {
 	let words = |k: &str| {
 		o.params
 			.iter()
@@ -242,9 +243,10 @@ pub(super) fn picked(o: &FigObject) -> Vec<&str> {
 			.split_whitespace()
 	};
 	let kinds = words("type").chain(std::iter::repeat("0"));
-	words("vars")
-		.zip(kinds)
+	let mut which = words("iobj").map(|i| i.parse().unwrap_or(0));
+	(words("vars").zip(kinds))
 		.filter(|(_, t)| *t == "0")
-		.map(|(n, _)| n)
+		.enumerate()
+		.map(|(i, (n, _))| (n, which.next().unwrap_or(i + 1)))
 		.collect()
 }

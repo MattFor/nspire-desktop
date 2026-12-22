@@ -3427,6 +3427,8 @@ This app differs:
   it, and a drag empties it. TI refuses every other measurement, a length of zero or less, and an entry such as `b:=-2`
   that asks for one: "Cannot accept change, variable in use: Requested value is out of allowed range." The variable
   keeps its value. A page links a variable once.
+- A result of Calculate has its numbers after the expression in `par`, and `iobj` says which of them each variable has,
+  from 1: `vars` `a b c` with `1 2 3`. With `1 1 1` TI gives all three the first number (**[TI]**).
 - A free text that is a number takes both too, from the toolbar's Variables button only (**[TI]**). It gets a `num_` (`tge`
   2., `lbl` a, `stat` 8208), a `text_ref` from the text to it, and reads `a=2.`.
 - A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
