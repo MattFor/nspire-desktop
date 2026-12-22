@@ -103,7 +103,10 @@ pub(crate) fn set_place(w: &mut Element, ns: &Ns) -> Result<(), Error> {
 		set_text(w, ns, "imgy", &y);
 		return Ok(());
 	}
-	let values = ["1", "0", "0", "0", "0", &x, &y];
+	// The page's own mode: 1 graphing, 2 plane geometry.
+	let mode = ns.child(w, "fig").and_then(|f| ns.text(f, "mode"));
+	let mode = mode.as_deref().map_or("1", str::trim);
+	let values = [mode, "0", "0", "0", "0", &x, &y];
 	let list: Vec<(&str, &str)> = PLACE.into_iter().zip(values).collect();
 	let mut parsed = Element::new("wdgt");
 	append(&mut parsed, ns, &fields(ns.prefix(), &list))?;
@@ -198,6 +201,23 @@ mod tests {
 	}
 
 	/// The numbers are those of a picture on a Graphs page of TI's own Getting Started document.
+	#[test]
+	fn a_picture_on_a_geometry_page_names_its_mode() {
+		let mut doc = Document::new(NewApp::Geometry);
+		let add = GraphsEdit::AddImage {
+			name: "A.BMP".into(),
+			size: (160, 120),
+			at: [0.056_604, 0.0, 0.886_792, 1.0],
+		};
+		doc.apply(Edit::Graphs { pane: PANE, edit: add }).expect("placed");
+		let xml = doc.problem(0).expect("problem").element().to_xml();
+		assert!(
+			xml.contains("<gg:mode>2</gg:mode>") && xml.contains("</gg:fig><gg:icmode>2</gg:icmode>"),
+			"{xml}"
+		);
+		assert!(xml.contains("<gg:imgx>18</gg:imgx><gg:imgy>0</gg:imgy>"));
+	}
+
 	#[test]
 	fn a_picture_is_kept_as_ti_keeps_it() {
 		let mut doc = Document::new(NewApp::Graphs);
