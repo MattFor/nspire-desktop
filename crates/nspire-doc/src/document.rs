@@ -746,25 +746,27 @@ impl Document {
 		}
 	}
 
-	/// Ends a transaction started with [`Document::begin`]; an empty transaction records nothing.
-	pub fn commit(&mut self) {
+	/// Ends a transaction started with [`Document::begin`]; whether it recorded a step, which an empty one does not.
+	pub fn commit(&mut self) -> bool {
 		if matches!(self.journal.open, Some((_, 1))) && !self.journal.sweep.is_empty() {
 			let names = std::mem::take(&mut self.journal.sweep);
 			// Journaled in the step, so undo brings an attachment back byte for byte. Removing cannot fail.
 			let _ = self.drop_unreferenced(&names);
 		}
 		let Some((step, depth)) = self.journal.open.take() else {
-			return;
+			return false;
 		};
+		let recorded = depth == 1 && !step.ops.is_empty();
 		if depth > 1 {
 			self.journal.open = Some((step, depth - 1));
-		} else if !step.ops.is_empty() {
+		} else if recorded {
 			self.journal.undo.push(step);
 			self.journal.redo.clear();
 			if std::mem::take(&mut self.journal.locked) {
 				self.clear_history();
 			}
 		}
+		recorded
 	}
 
 	/// Makes the last step part of the one before it: one undo takes both back. An older value of a node that the

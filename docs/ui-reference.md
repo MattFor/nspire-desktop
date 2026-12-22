@@ -3357,26 +3357,33 @@ documents too. Its item works only in a self-check document once an answer is se
 | Lists              | one box for each list, behind its name                                               |
 | Chemistry          | one line; digits after a symbol become subscripts                                    |
 | Open response      | text; Insert puts an expression box or a chem box at the caret                       |
+| Image, Label       | a white box on the picture for each label, its letter to the left                    |
+| Image, Point On    | a round button (one answer) or a check box (several) on the picture for each point   |
+
+The picture and its places keep their proportions to the page width; the page scrolls. The letters are A to Z, then
+1, 2, …
 
 The saved answer names its parts: `expression(x^2)`, `equation(y=2*x)`, `point(1,2)`, `list({1,2},"list1")`,
-`chemistry("H₂O")`. In an open response, a box is `\0el {x^2}` or `\chem {H₂O}` inside `text("…")`.
+`chemistry("H₂O")`. In an open response, a box is `\0el {x^2}` or `\chem {H₂O}` inside `text("…")`. An image question
+keeps its answer only in the state of its program: the comment of `crates/nspire-doc/src/apps/question/image.rs`.
 
 **Clear Answers.** TI keeps the names of the boxes and of a text, with nothing in them: `text("")`, `expression()`.
 A choice becomes `choice(_)`, several choices `choices({})`, and the variable an empty list. This app does the same.
 
 **Check Answer [TI].** A right answer gives `Your current answer is correct.` with OK. A wrong one gives
 `Your current answer is incorrect.` with Show Correct Answer and Try Again. Show Correct Answer marks the
-right choices with a check mark; other types show the correct answer at the bottom of the page. The marks stay
+right choices with a check mark; other types show the correct answer at the bottom of the page. An image question
+writes the letters there (`Correct Answers: A, B`), or a line for each label. The marks stay
 until the document is opened again. A number is right within the tolerance of the question. An expression or an
 equation is compared as text, without spaces, case and extra parentheses. If the question accepts equivalent
-answers, the math engine compares the two instead.
+answers, the math engine compares the two instead. A label is compared without spaces at its ends, and without case
+if the teacher chose that. Every label must have a text. The points must be exactly the right ones.
 
 **This app.** Every type is answered in boxes and stored as TI stores it. A Drop Points question (`type="2"`) also
 has a graph from −10 to 10: a click puts the first point without coordinates on the nearest whole numbers, or moves
 the nearest point there. The window and the snap are not TI's: no document with such a question was at hand. With
-`show="1"` each point has its coordinates beside it. An image question is a script inside TI's
-software and shows its text only. Format text... is grey: TI's saved response holds no formatting. Authoring
-(Teacher Software) is left out.
+`show="1"` each point has its coordinates beside it. Format text... is grey: TI's saved response holds no formatting.
+Authoring (Teacher Software) is left out.
 
 ### 12.26 Vernier DataQuest
 

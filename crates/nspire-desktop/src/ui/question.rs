@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use nspire_cas::{Cas, CasError, GiacCas};
 use nspire_doc::apps::{
-	Answer, AnswerRun, App, FieldRole, Question, QuestionEdit, QuestionKind, answer_runs, answer_text, number,
+	Answer, AnswerRun, App, FieldRole, Question, QuestionEdit, QuestionKind, SpotKind, answer_runs, answer_text, number,
 };
 use nspire_doc::{Edit, PaneId};
 use nspire_math::BinaryOp;
@@ -25,6 +25,8 @@ use super::mathview::MathEdit;
 use crate::cas::CasWorker;
 use crate::model::calcmenu::Item::{self, Insert, Off, Sub};
 use crate::model::mathbox::chem_text;
+
+mod image;
 
 const CLEAR: Item = Sub(
 	"Clear Answers",
@@ -52,8 +54,10 @@ pub struct Inner {
 	pub root: gtk::ScrolledWindow,
 	/// The question text.
 	pub prompt: gtk::Label,
-	/// One button per choice, in the document's order.
+	/// One button per choice or point, in the document's order.
 	pub choices: Vec<gtk::CheckButton>,
+	/// One box per label on the picture of an image question.
+	pub labels: Vec<gtk::Entry>,
 	/// The answer box of an open response.
 	pub text: Option<gtk::TextView>,
 	/// The answer box of a chemistry question.
@@ -102,7 +106,11 @@ fn add_css() {
 			 .question-answer { padding: 12px 24px; }\n\
 			 .question-text { border: 2px solid alpha(currentColor, 0.3); padding: 6px; min-height: 5em; }\n\
 			 .question-field { border: 2px solid alpha(currentColor, 0.3); padding: 4px 6px; }\n\
-			 .question-correct { font-weight: bold; }",
+			 .question-correct { font-weight: bold; }\n\
+			 .question-spot label { background: white; color: black; font-weight: bold; }\n\
+			 .question-spot entry, .question-spot check, .question-spot radio { background: white; color: black; \
+			 border: 1px solid black; }\n\
+			 .question-spot entry { border-radius: 0; caret-color: black; min-height: 0; padding: 2px 4px; }",
 		);
 		gtk::style_context_add_provider_for_display(&display, &p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 	}
@@ -254,7 +262,9 @@ impl QuestionView {
 		let mut chem = None;
 		let mut fields = Vec::new();
 		let mut graph = None;
+		let mut labels = Vec::new();
 		match q.kind {
+			_ if q.image.is_some() => {}
 			QuestionKind::MultipleChoice | QuestionKind::MultipleResponse => {
 				let single = q.kind == QuestionKind::MultipleChoice;
 				for c in &q.choices {
@@ -287,7 +297,7 @@ impl QuestionView {
 			}
 			QuestionKind::Other(_) => {
 				let l = gtk::Label::new(Some(
-					"This question is an image or a script of TI's software. It cannot be answered here.",
+					"This question is a script of TI's software. It cannot be answered here.",
 				));
 				l.set_xalign(0.0);
 				l.set_wrap(true);
@@ -312,6 +322,11 @@ impl QuestionView {
 			}
 			_ => fields = field_boxes(q, editable, &answer),
 		}
+		if let Some(image) = &q.image {
+			let picture = image::build(tab, image, editable);
+			body.insert_child_after(&picture.root, Some(&prompt));
+			(choices, labels) = (picture.choices, picture.labels);
+		}
 		let shown = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
 		answer.append(&shown);
 		let root = gtk::ScrolledWindow::builder()
@@ -319,10 +334,15 @@ impl QuestionView {
 			.hscrollbar_policy(gtk::PolicyType::Never)
 			.build();
 		root.update_property(&[gtk::accessible::Property::Label("Question")]);
+		// A picture gives up its height unless the page takes its natural one.
+		if let Some(v) = root.child().and_downcast::<gtk::Viewport>() {
+			v.set_vscroll_policy(gtk::ScrollablePolicy::Natural);
+		}
 		let v = QuestionView(Rc::new(Inner {
 			root,
 			prompt,
 			choices,
+			labels,
 			text,
 			chem,
 			fields,
@@ -337,12 +357,14 @@ impl QuestionView {
 			stored: RefCell::default(),
 		}));
 		v.fill();
+		let several =
+			q.kind == QuestionKind::MultipleResponse || q.image.as_ref().is_some_and(|i| i.kind == SpotKind::Several);
 		for b in &v.choices {
 			let weak = Rc::downgrade(&v.0);
 			b.connect_toggled(move |b| {
 				if let Some(v) = weak.upgrade().map(QuestionView)
 					&& !v.quiet.get()
-					&& (b.is_active() || v.question.kind == QuestionKind::MultipleResponse)
+					&& (b.is_active() || several)
 				{
 					v.store(v.answer());
 				}
@@ -350,12 +372,21 @@ impl QuestionView {
 		}
 		let boxes = v.fields.iter().map(|f| f.upcast_ref::<gtk::Widget>());
 		let boxes = boxes.chain(v.text.iter().map(|t| t.upcast_ref()));
+		let boxes = boxes.chain(v.labels.iter().map(|e| e.upcast_ref()));
 		for b in boxes.chain(v.chem.iter().map(|e| e.upcast_ref())) {
 			super::on_leave(b, Rc::downgrade(&v.0), |v| QuestionView(v).flush());
 		}
 		for f in &v.fields {
 			let weak = Rc::downgrade(&v.0);
 			f.connect_activate(move |_| {
+				if let Some(v) = weak.upgrade() {
+					QuestionView(v).flush();
+				}
+			});
+		}
+		for e in &v.labels {
+			let weak = Rc::downgrade(&v.0);
+			e.connect_activate(move |_| {
 				if let Some(v) = weak.upgrade() {
 					QuestionView(v).flush();
 				}
@@ -433,6 +464,11 @@ impl QuestionView {
 				for (b, c) in self.choices.iter().zip(&self.question.choices) {
 					let id = c.id.as_deref().and_then(|i| i.parse::<u32>().ok());
 					b.set_active(id.is_some_and(|i| ids.contains(&i)));
+				}
+			}
+			Some(Answer::Labels(texts)) => {
+				for (e, t) in self.labels.iter().zip(texts) {
+					e.set_text(&t);
 				}
 			}
 			Some(Answer::Text(t)) => {
@@ -521,6 +557,10 @@ impl QuestionView {
 		if let Some(t) = text {
 			return (!t.is_empty()).then_some(Answer::Text(t));
 		}
+		if !self.labels.is_empty() {
+			let texts: Vec<String> = self.labels.iter().map(|e| e.text().into()).collect();
+			return texts.iter().any(|t| !t.is_empty()).then_some(Answer::Labels(texts));
+		}
 		if !self.fields.is_empty() {
 			let typed = self.fields.iter().zip(&self.question.fields);
 			let texts: Vec<String> = typed
@@ -586,6 +626,16 @@ impl QuestionView {
 		}
 	}
 
+	/// Takes half-typed answers out of their boxes: the document never had them.
+	fn drop_typed(&self) {
+		for (e, f) in self.fields.iter().zip(&self.question.fields) {
+			if f.role != FieldRole::Start {
+				e.set_text("");
+			}
+		}
+		self.shown.set_visible(false);
+	}
+
 	/// The view is going away.
 	pub fn detach(&self) {
 		self.detached.set(true);
@@ -601,6 +651,7 @@ impl QuestionView {
 		let other = [
 			self.text.as_ref().map(|t| t.upcast_ref()),
 			self.chem.as_ref().map(|e| e.upcast_ref()),
+			self.labels.first().map(|e| e.upcast_ref()),
 			self.choices.first().map(|b| b.upcast_ref()),
 			Some(self.prompt.upcast_ref()),
 		];
@@ -641,19 +692,23 @@ impl QuestionView {
 	/// Show Correct Answer: marks the right choices, or shows the accepted answer under the box.
 	pub fn show_correct(&self) {
 		for (b, c) in self.choices.iter().zip(&self.question.choices) {
-			if c.correct {
+			// TI names the right points under the picture.
+			if c.correct && self.question.image.is_none() {
 				b.add_css_class("question-correct");
 				b.set_label(Some(&format!("{} \u{2713}", c.text)));
 			}
 		}
 		if let Some(a) = self.question.correct_answer() {
-			let suggested = self.question.kind == QuestionKind::Open;
-			let label = if suggested {
+			let points = self.question.image.as_ref().map(|i| i.kind);
+			let label = if self.question.kind == QuestionKind::Open {
 				"Suggested Response:"
+			} else if points == Some(SpotKind::Several) {
+				"Correct Answers:"
 			} else {
 				"Correct Answer:"
 			};
-			self.shown.set_label(&format!("{label} {a}"));
+			let gap = if points == Some(SpotKind::Label) { "\n" } else { " " };
+			self.shown.set_label(&format!("{label}{gap}{a}"));
 			self.shown.set_visible(true);
 		}
 	}
@@ -760,10 +815,12 @@ pub fn menu(tab: &DocTab, view: &QuestionView, command: &str) {
 				pane: view.pane,
 				edit: QuestionEdit::Clear,
 			});
+			view.drop_typed();
 		}
 		"clear-document" => {
 			view.flush();
 			clear_document(tab);
+			view.drop_typed();
 		}
 		_ => {}
 	}

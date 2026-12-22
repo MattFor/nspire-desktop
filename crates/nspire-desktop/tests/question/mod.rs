@@ -3,7 +3,8 @@
 use gtk::prelude::*;
 use nspire_desktop::ui::question::{CORRECT, INCORRECT, QuestionView};
 use nspire_doc::apps::{Answer, App, Question};
-use nspire_doc::{Document, PageId, PaneId};
+use nspire_doc::image::Image;
+use nspire_doc::{Document, Edit, PageId, PaneId};
 
 use super::apps::{card, r2d};
 use super::{Ctx, Test, check, tab};
@@ -12,7 +13,11 @@ pub const TESTS: &[(&str, Test)] = &[
 	("question_boxes", question_boxes),
 	("question_open_boxes", question_open_boxes),
 	("question_drop_points", question_drop_points),
+	("question_image", question_image),
 ];
+
+/// The picture of the image questions.
+const PICTURE: &str = "0123456789ABCDEF0123456789ABCDEF.BMP";
 
 /// Opens a self-check document of `bodies`, one question a page; `test` gets a call that shows a page.
 fn on_questions(
@@ -37,7 +42,25 @@ fn on_questions(
 	let header = e.cipher_header();
 	e.set_xml(&xml, header).unwrap();
 	let path = c.docs.join(name);
-	std::fs::write(&path, pkg.write().unwrap()).map_err(|e| e.to_string())?;
+	let mut doc = Document::open(&pkg.write().unwrap()).unwrap();
+	let half = |x: usize| {
+		if x < 20 {
+			[90, 140, 200, 255]
+		} else {
+			[230, 200, 120, 255]
+		}
+	};
+	let picture = Image {
+		width: 40,
+		height: 40,
+		rgba: (0..1600).flat_map(|i| half(i % 40)).collect(),
+	};
+	doc.apply(Edit::SetFile {
+		name: PICTURE.into(),
+		data: Some(picture.to_bmp().unwrap()),
+	})
+	.unwrap();
+	std::fs::write(&path, doc.save().unwrap()).map_err(|e| e.to_string())?;
 	w.open_computer_document(path);
 	c.wait("Question document", || w.document_titles().len() == open + 1)?;
 	let t = tab(c)?;
@@ -103,6 +126,117 @@ fn question_drop_points(c: &Ctx) -> Result<(), String> {
 		v.fields[0].set_text("1/2");
 		v.flush();
 		check(response() == "point(1/2,4);point(\u{2212}5,0)", response)
+	})
+}
+
+/// The body of an image question with two places, in TI's form: `rfmtid` 1 takes one point, 2 several, 5 labels.
+fn image_question(page: usize, rfmtid: u32) -> String {
+	let empty = ["choice()", "choices({})", "", "", "text(\\\"\\\")\u{a6}text(\\\"\\\")"][rfmtid as usize - 1];
+	let answers: String = [("cell", 1), ("root", 2)]
+		.map(|(right, i)| {
+			let at = format!("s[\"QuestionProperties\"][\"answers\"][{i}]");
+			format!(
+				"{at}={{}}\n{at}[\"correctAnswer\"]=\"{right}\"\n{at}[\"text\"]=\"\"\n{at}[\"isSelected\"]=false\n\
+				 {at}[\"isCorrect\"]={}\n",
+				i == 2 || rfmtid == 2
+			)
+		})
+		.concat();
+	let places: String = [
+		(1, [16000, 10000, 20000, 20000, 0]),
+		(2, [2600, 6600, 10000, 2800, 1600]),
+		(3, [15700, 12000, 10000, 2800, 1600]),
+	]
+	.iter()
+	.flat_map(|(i, at)| {
+		let head = format!("s[\"DropZone\"][\"vScreen\"][{i}]={{}}\n");
+		let numbers = (1..)
+			.zip(at)
+			.map(move |(k, v)| format!("s[\"DropZone\"][\"vScreen\"][{i}][{k}]={v}\n"));
+		std::iter::once(head).chain(numbers)
+	})
+	.collect();
+	format!(
+		"<qn:scrp></qn:scrp><qn:srsp><qn:frsp></qn:frsp></qn:srsp><qn:wdgt xmlns:sc=\"urn:TI.ScriptApp\" \
+		 type=\"TI.ScriptApp\" ver=\"1.0\"><sc:state><![CDATA[local s\ns={{}}\ns[\"QuestionProperties\"]={{}}\n\
+		 s[\"QuestionProperties\"][\"showCorrect\"]=false\ns[\"QuestionProperties\"][\"rfmt\"]=\"{empty}\"\n\
+		 s[\"QuestionProperties\"][\"answers\"]={{}}\n{answers}s[\"QuestionProperties\"][\"ignoreCase\"]=true\n\
+		 s[\"QuestionProperties\"][\"rfmtid\"]={rfmtid}\ns[\"QuestionProperties\"][\"prompt\"]=\"<r2dtotree><node \
+		 name=\\\"1doc\\\"><node name=\\\"1para\\\"><node name=\\\"1rtline\\\"><leaf name=\\\"1word\\\">Question {page}\
+		 </leaf></node></node></node></r2dtotree>\\000\"\ns[\"DropZone\"]={{}}\ns[\"DropZone\"][\"vScreen\"]={{}}\n\
+		 {places}return s]]></sc:state><sc:wdgt type=\"Image\"><sc:name>{PICTURE}</sc:name></sc:wdgt></qn:wdgt>"
+	)
+}
+
+/// An image question: labels typed beside their letters, one point, several points, each where the teacher put it.
+fn question_image(c: &Ctx) -> Result<(), String> {
+	let bodies = [image_question(0, 5), image_question(1, 1), image_question(2, 2)];
+	on_questions(c, "zzquestion-image.tns", &bodies, |t, show| {
+		let w = &c.w;
+		let answer = |page: usize| stored(&t.doc.borrow(), page).and_then(|q| q.answer());
+		let labels = |a: &str, b: &str| Some(Answer::Labels(vec![a.into(), b.into()]));
+
+		let v = show(0)?;
+		check(v.labels.len() == 2 && v.choices.is_empty(), || "no labels".into())?;
+		// The box starts where the teacher put it, its letter is left of it.
+		let picture = v.labels[1].parent().and_then(|p| p.parent()).ok_or("no picture")?;
+		let at = v.labels[1].compute_bounds(&picture).ok_or("no place")?;
+		let part = [at.x(), at.y(), at.width()].map(|v| v / picture.width() as f32);
+		let near = |(got, want): (&f32, f32)| (got - want).abs() < 0.01;
+		check(part.iter().zip([0.49, 0.375, 0.3125]).all(near), || format!("{part:?}"))?;
+		v.focus();
+		c.h.xdotool(&["type", "Cell"])?;
+		c.h.xdotool(&["key", "Tab"])?;
+		c.wait("the first label", || answer(0) == labels("Cell", ""))?;
+		c.h.xdotool(&["type", "root"])?;
+		c.h.xdotool(&["key", "Return"])?;
+		c.wait("the second label", || answer(0) == labels("Cell", "root"))?;
+		c.h.shot("question-image-labels.png")?;
+		w.activate_with("question-menu", "check");
+		let (_, text) = c.h.dialog("Check Answer", 60)?;
+		check(text.contains(CORRECT), || text)?;
+		c.h.answer("Check Answer", "OK")?;
+
+		// Clear Answers on a page without an answer is no step: after it, Undo brings the unsaved mark back.
+		w.activate("save");
+		c.wait("saved", || !t.dirty())?;
+		show(1)?;
+		w.activate_with("question-menu", "clear");
+		w.activate("undo");
+		c.wait("undo of the label", || answer(0) == labels("Cell", ""))?;
+		check(t.dirty(), || "an undone answer counts as saved".into())?;
+		w.activate("redo");
+		c.wait("redo of the label", || {
+			answer(0) == labels("Cell", "root") && !t.dirty()
+		})?;
+
+		let v = show(1)?;
+		v.focus();
+		c.h.xdotool(&["key", "space"])?;
+		c.wait("the point", || answer(1) == Some(Answer::Choices(vec![1])))?;
+		w.activate_with("question-menu", "check");
+		c.h.answer("Check Answer", "Show Correct Answer")?;
+		c.wait("the right point", || v.shown.label() == "Correct Answer: B")?;
+		c.h.shot("question-image-point.png")?;
+
+		let v = show(2)?;
+		v.choices[1].set_active(true);
+		v.choices[0].set_active(true);
+		c.wait("the points", || answer(2) == Some(Answer::Choices(vec![1, 2])))?;
+		v.choices[1].set_active(false);
+		c.wait("one point fewer", || answer(2) == Some(Answer::Choices(vec![1])))?;
+		c.h.shot("question-image-points.png")?;
+
+		w.activate_with("question-menu", "clear-document");
+		c.wait("all cleared", || (0..3).all(|p| answer(p).is_none()))?;
+		let v = show(0)?;
+		check(v.labels.iter().all(|e| e.text().is_empty()), || {
+			"a label is still there".into()
+		})?;
+		w.activate("undo");
+		c.wait("undo", || {
+			answer(0) == labels("Cell", "root") && answer(2) == Some(Answer::Choices(vec![1]))
+		})
 	})
 }
 
@@ -214,7 +348,13 @@ fn question_boxes(c: &Ctx) -> Result<(), String> {
 		c.h.answer("Check Answer", "OK")?;
 		c.h.shot("question-equation.png")?;
 
+		// Clear Answers takes a half-typed answer off a page without a stored one.
 		let v = show(3)?;
+		v.fields[0].set_text("2*(");
+		w.activate_with("question-menu", "clear");
+		check(v.fields[0].text().is_empty() && !v.shown.is_visible(), || {
+			v.fields[0].text()
+		})?;
 		v.fields[0].set_text("1");
 		v.fields[1].set_text("2.5");
 		v.flush();

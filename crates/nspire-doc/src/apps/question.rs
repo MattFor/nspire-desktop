@@ -14,6 +14,10 @@ use crate::sym::{FLAG_HIDDEN, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
 use crate::{Error, structure};
 
+mod image;
+
+pub use image::{ImageQuestion, Spot, SpotKind};
+
 /// A question.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
@@ -47,6 +51,8 @@ pub struct Question {
 	pub response: Option<String>,
 	/// The first hidden variable holding the response (`qn:vinfo/qn:vnam`), once the question has one.
 	pub variable: Option<String>,
+	/// The picture and its places of an image question.
+	pub image: Option<ImageQuestion>,
 }
 
 /// The type of a question: the body element of `qn:ques`.
@@ -70,7 +76,7 @@ pub enum QuestionKind {
 	Coordinates,
 	/// `qn:list`.
 	Lists,
-	/// Anything else (the element's local name), such as an image question (`qn:scrp`).
+	/// Anything else (the element's local name), such as an image question (`qn:scrp`, see [`Question::image`]).
 	Other(String),
 }
 
@@ -118,6 +124,8 @@ pub enum Answer {
 	Text(String),
 	/// The text of every box but [`FieldRole::Start`], in order.
 	Fields(Vec<String>),
+	/// The text of every label of an image question, in order.
+	Labels(Vec<String>),
 }
 
 /// Changes to a Question page.
@@ -218,6 +226,9 @@ fn same_text(a: &str, b: &str) -> bool {
 impl Question {
 	/// The student's answer, read back from the stored response.
 	pub fn answer(&self) -> Option<Answer> {
+		if let Some(image) = &self.image {
+			return image.answer();
+		}
 		if !self.fields.is_empty() {
 			let typed = self.fields.iter().filter(|f| f.role != FieldRole::Start);
 			let texts: Vec<String> = typed.map(|f| f.text.clone()).collect();
@@ -289,6 +300,7 @@ impl Question {
 				let norm = |s: &str| s.chars().filter(bare).map(digit).collect::<String>();
 				Some(self.accepted.iter().any(|a| norm(a) == norm(t)))
 			}
+			Answer::Labels(texts) => self.image.as_ref()?.check(texts),
 			Answer::Fields(texts) => {
 				if self.accepted.is_empty() || self.kind == QuestionKind::Lists {
 					return None;
@@ -324,6 +336,9 @@ impl Question {
 
 	/// The accepted answer as Show Correct Answer writes it.
 	pub fn correct_answer(&self) -> Option<String> {
+		if let Some(image) = &self.image {
+			return image.correct_answer();
+		}
 		let first = self.accepted.first()?;
 		Some(match self.kind {
 			QuestionKind::Number if self.tolerance > 0.0 => format!("{first} \u{b1} {}", self.tolerance),
@@ -427,7 +442,11 @@ pub(crate) fn r2d_text(e: &Element) -> String {
 	if e.elements().next().is_some() {
 		return r2d_plain_text(e);
 	}
-	crate::xml::parse(&e.text())
+	r2d_source(&e.text())
+}
+
+fn r2d_source(xml: &str) -> String {
+	crate::xml::parse(xml)
 		.map(|d| r2d_plain_text(&d.root))
 		.unwrap_or_default()
 }
@@ -588,21 +607,23 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 		.and_then(|b| ns.child(b, "crct"))
 		.and_then(|c| ns.text(c, "tolr"))
 		.and_then(|t| number(calls(&t, "tolerance").first()?));
+	let program = ques.filter(|_| body.is_some_and(|b| ns.is(b, "scrp")));
+	let (image, prompt) = program.and_then(|q| image::read(q, ns)).unzip();
+	let choice = |c: &Element| Choice {
+		id: c.attr("idnt").map(|v| v.into_owned()),
+		text: r2d_text(c),
+		correct: c.attr("crct").as_deref() == Some("true"),
+	};
 	Question {
 		template: ques.and_then(|q| q.attr("tmpl")).map(|t| t.into_owned()),
-		prompt: body.and_then(|b| ns.child(b, "mtxt")).map(r2d_text).unwrap_or_default(),
-		choices: body
-			.map(|b| {
-				ns.children(b, "rlbl")
-					.take(MAX_CHOICES)
-					.map(|c| Choice {
-						id: c.attr("idnt").map(|v| v.into_owned()),
-						text: r2d_text(c),
-						correct: c.attr("crct").as_deref() == Some("true"),
-					})
-					.collect()
-			})
+		prompt: prompt
+			.or_else(|| Some(r2d_text(ns.child(body?, "mtxt")?)))
 			.unwrap_or_default(),
+		choices: match (&image, body) {
+			(Some(image), _) => image.choices(),
+			(None, Some(b)) => ns.children(b, "rlbl").take(MAX_CHOICES).map(choice).collect(),
+			(None, None) => Vec::new(),
+		},
 		fields: body
 			.map(|b| {
 				let format = vinfo.and_then(|v| ns.text(v, "rfmt")).unwrap_or_default();
@@ -619,6 +640,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Question {
 		self_check: ns.text(w, "schk").as_deref() == Some("true"),
 		response,
 		variable: variables.into_iter().next(),
+		image,
 		kind,
 	}
 }
@@ -825,6 +847,13 @@ fn stored_fields(q: &Question, texts: &[String]) -> Result<Stored, Error> {
 pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionEdit, fresh: &str) -> Result<(), Error> {
 	let w = root.element(path).ok_or_else(|| structure("pane"))?;
 	let q = read(w, ns);
+	if matches!(edit, QuestionEdit::Clear) && q.answer().is_none() {
+		return Ok(());
+	}
+	if let Some(image) = &q.image {
+		let w = root.element_mut(path).ok_or_else(|| structure("pane"))?;
+		return image::apply(ques_mut(w, ns)?, ns, image, edit);
+	}
 	let answer = match edit {
 		QuestionEdit::Answer(answer) => answer,
 		// Its boxes stay, empty: the teacher's starting expression lives among them.
@@ -834,7 +863,6 @@ pub(crate) fn apply(root: &mut Element, path: &[usize], ns: &Ns, edit: QuestionE
 		}
 		// TI keeps `text("")` or `choice(_)` and an empty variable **[TI]**: `qn:vinfo` names it, and without it TI
 		// takes its name for the answer.
-		QuestionEdit::Clear if q.answer().is_none() => return Ok(()),
 		QuestionEdit::Clear if matches!(q.kind, QuestionKind::Open | QuestionKind::Chemistry) => {
 			Answer::Text(String::new())
 		}

@@ -172,7 +172,7 @@ fn resource_list(images: &[(String, String)]) -> Result<String, Error> {
 }
 
 /// CDATA sections holding `source`; a `]]>` is split across two sections.
-fn cdata(source: &str) -> Vec<Node> {
+pub(super) fn cdata(source: &str) -> Vec<Node> {
 	let parts: Vec<&str> = source.split("]]>").collect();
 	let last = parts.len() - 1;
 	parts

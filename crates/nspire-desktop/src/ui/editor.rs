@@ -955,15 +955,15 @@ impl DocTab {
 					doc.rollback();
 					Err(e.to_string())
 				}
-				Ok(()) => {
-					doc.commit();
-					Ok(all)
-				}
+				Ok(()) => Ok((all, doc.commit())),
 			}
 		};
 		match result {
-			Ok(changes) => {
-				self.steps.borrow_mut().did();
+			Ok((changes, recorded)) => {
+				// A step that the document does not have would make the next Undo take back the wrong one.
+				if recorded {
+					self.steps.borrow_mut().did();
+				}
 				self.changed(&changes, origin, cas_sync, follow);
 				true
 			}
