@@ -10,16 +10,16 @@ This page lists faults of TI-Nspire CX CAS Student Software 6.3 that were found 
 
 TI's software ends a slowly converging calculation after 100 steps. With very large numbers the result is then wrong, and nothing says so. The mode stops at the same step.
 
-| Entry                                | TI 6.3      | Right       | Mode off    | Mode on   | Seen |
-|--------------------------------------|-------------|-------------|-------------|-----------|------|
-| `χ²Cdf(0,1000000,1000000)`           | 0.330055    | 0.500188    | right       | as TI     | run  |
-| `FCdf(0,1,1000000,1000000)`          | 0.517370    | 0.5         | right       | as TI     | run  |
-| `binomCdf(999999,0.5,0,499999)`      | 0.482630    | 0.5         | right       | as TI     | run  |
-| `binomCdf(999999,0.5,499990,500010)` | −0.005869   | 0.016754    | right       | as TI     | run  |
-| `poissCdf(100000,0,99999)`           | 0.513162    | 0.499579    | right       | as TI     | run  |
-| `invχ²(0.5,1000000)`                 | 1000110.13  | 999999.333  | right       | as TI     | run  |
-| `invF(0.5,1000000,1000000)`          | 0.999913    | 1           | right       | not as TI | run  |
-| `tCdf(0,0.001,1999999)`              | 0.000399341 | 0.000398942 | 0.000398960 | not as TI | run  |
+| Entry                                | TI 6.3      | Right       | Mode off | Mode on   | Seen |
+|--------------------------------------|-------------|-------------|----------|-----------|------|
+| `χ²Cdf(0,1000000,1000000)`           | 0.330055    | 0.500188    | right    | as TI     | run  |
+| `FCdf(0,1,1000000,1000000)`          | 0.517370    | 0.5         | right    | as TI     | run  |
+| `binomCdf(999999,0.5,0,499999)`      | 0.482630    | 0.5         | right    | as TI     | run  |
+| `binomCdf(999999,0.5,499990,500010)` | −0.005869   | 0.016754    | right    | as TI     | run  |
+| `poissCdf(100000,0,99999)`           | 0.513162    | 0.499579    | right    | as TI     | run  |
+| `invχ²(0.5,1000000)`                 | 1000110.13  | 999999.333  | right    | as TI     | run  |
+| `invF(0.5,1000000,1000000)`          | 0.999913    | 1           | right    | not as TI | run  |
+| `tCdf(0,0.001,1999999)`              | 0.000399341 | 0.000398942 | right    | not as TI | run  |
 
 Tests and intervals that use these functions follow the mode too.
 
