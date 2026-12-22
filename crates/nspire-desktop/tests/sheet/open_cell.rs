@@ -73,6 +73,26 @@ pub fn editor_lists_open_cell(c: &Ctx) -> Result<(), String> {
 	check(file("open-close.tns")? == "42=42", || {
 		format!("{:?}", file("open-close.tns"))
 	})?;
+	// Over a column formula Close waits for the answer to Data Loss.
+	let t = type_in_cell(c, "open-over.tns", "42")?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.end_edit(false);
+	t.apply(Edit::Lists {
+		pane: PANE,
+		edit: ListsEdit::SetColumnFormula {
+			column: 0,
+			formula: Some("=seq(n,n,1,3)".into()),
+		},
+	});
+	c.w.activate("save");
+	c.wait("saved", || !t.dirty())?;
+	let v = t.lists_view().ok_or("lists")?;
+	v.select(Selection::at(Pos::new(0, 1)));
+	v.begin_edit(Some("42".into()));
+	c.w.activate("close-document");
+	c.h.answer("Data Loss", "OK")?;
+	c.wait("the value in the open document", || a1(&t.doc.borrow()) == "42=42")?;
+	close_unsaved(c)?;
 	type_in_cell(c, "open-window.tns", "=6*7")?;
 	c.w.win.close();
 	c.h.answer("Save Document", "Cancel")?;

@@ -861,6 +861,12 @@ pub async fn confirm_close(w: &Window, tab: &DocTab, can_cancel: bool) -> bool {
 		return false;
 	}
 	tab.flush_all();
+	while tab.asking.get() {
+		if can_cancel {
+			return false;
+		}
+		glib::timeout_future(std::time::Duration::from_millis(100)).await;
+	}
 	if !tab.dirty() {
 		return true;
 	}

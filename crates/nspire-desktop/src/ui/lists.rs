@@ -1168,11 +1168,12 @@ impl ListsView {
 			stored(self);
 			return;
 		};
-		let weak = self.weak();
+		let (weak, tab) = (self.weak(), self.tab.upgrade());
+		tab.iter().for_each(|t| t.asking.set(true));
 		glib::spawn_future_local(async move {
-			if dialogs::proceed(&win, DATA_LOSS.0, DATA_LOSS.1).await
-				&& let Some(v) = weak.upgrade().map(ListsView)
-			{
+			let proceed = dialogs::proceed(&win, DATA_LOSS.0, DATA_LOSS.1).await;
+			tab.iter().for_each(|t| t.asking.set(false));
+			if proceed && let Some(v) = weak.upgrade().map(ListsView) {
 				v.store_cells(entries, over.into_iter().map(|c| (c, None)).collect());
 				stored(&v);
 			}

@@ -202,6 +202,8 @@ pub struct TabInner {
 	pub(super) runs: RefCell<Vec<calc::Run>>,
 	/// Spreadsheet stores that wait for their values.
 	pub(super) stores: RefCell<Vec<Rc<super::sheetstore::Pending>>>,
+	/// A question about what was typed is open: the text is not in the document.
+	pub(super) asking: Cell<bool>,
 	/// Set once a variable changed: math box results stored before may be out of date.
 	pub vars_changed: Cell<bool>,
 	/// The math boxes whose run made the change that is being applied ([`notes::follow`] takes them).
@@ -323,6 +325,7 @@ impl DocTab {
 			seen: RefCell::default(),
 			steps: RefCell::new(Steps::default()),
 			stores: RefCell::default(),
+			asking: Cell::default(),
 			page: Cell::new(PageId { problem: 0, page: 0 }),
 			active: Cell::new(0),
 			root,
@@ -647,7 +650,7 @@ impl DocTab {
 
 	/// Whether there are unsaved changes. The Scratchpad never asks to be saved.
 	pub fn dirty(&self) -> bool {
-		self.steps.borrow().dirty() && !self.is_scratchpad()
+		(self.steps.borrow().dirty() || self.asking.get()) && !self.is_scratchpad()
 	}
 
 	fn is_scratchpad(&self) -> bool {

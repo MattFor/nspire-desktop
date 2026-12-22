@@ -2690,7 +2690,8 @@ range, whole columns, whole rows, the name cell, the formula cell. This app grey
 - **A formula that reads itself** does not go in: `Syntax Error` with "Circular definition", then the editor with the
   text again. A circle that closes in another way (a paste, a click elsewhere, Save) shows `Error: Circular definition`
   in its cells **[inferred]**.
-- **Text typed over a value of a column formula** asks `Data Loss`, as a paste does.
+- **Text typed over a value of a column formula** asks `Data Loss`, as a paste does. Close and the end of the session wait
+  for the answer.
 - **Right click** on a cell, row, column, name or formula opens a menu of its own, in TI's order. TI's `Symbols...`,
   `Math Templates...` and `Color ▸` are not in it. TI greys `Variables` while no cell is edited; here it types the name
   into the selected cell.
