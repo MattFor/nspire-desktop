@@ -183,6 +183,105 @@ pub fn editor_graphs_geometry(c: &Ctx) -> Result<(), String> {
 	Ok(())
 }
 
+/// A right click on a graph, and Select ▸ Grid, let the circle selected before go: Color, Hide and Delete are for what
+/// was selected last.
+pub fn editor_graphs_figure_let_go(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	w.activate("new");
+	c.wait("new document", || w.document_titles().len() == open + 1)?;
+	focus_main(c)?;
+	c.h.xdotool(&["key", "2"])?;
+	c.wait("Graphs", || tab(c).is_ok_and(|t| t.graphs_view().is_some()))?;
+	let t = tab(c)?;
+	let g = || t.graphs_view().ok_or_else(|| "no Graphs view".to_owned());
+	let v = || g()?.figure().ok_or_else(|| "no figure over the graphs".to_owned());
+	g()?.entry.set_text("x^2/4-3");
+	g()?.entry.grab_focus();
+	focus_main(c)?;
+	c.h.xdotool(&["key", "Return"])?;
+	c.wait("f1", || {
+		g().is_ok_and(|g| !g.entry_shown() && !g.values_at(0.0).is_empty())
+	})?;
+	let click_at = |x: f64, y: f64| -> Result<(), String> {
+		let [px, py] = figure(&t.doc.borrow())?.to_page([x, y]);
+		click(c, &v()?, px, py)
+	};
+	let circle = || {
+		let page = figure(&t.doc.borrow()).ok()?;
+		page.objects.into_iter().find(|o| o.class == "circle")
+	};
+	let run = |command: &str| w.activate_with("graphs-menu", command);
+	run("circle");
+	click_at(0.0, 3.0)?;
+	click_at(1.5, 3.0)?;
+	c.wait("a circle", || circle().is_some())?;
+	run("pointer");
+	let plain = circle().ok_or("no circle")?;
+	let select = || -> Result<(), String> {
+		c.wait("the graph", || g().is_ok_and(|g| g.is_drawn()))?;
+		click_at(0.0, 4.5)?;
+		c.wait("the circle selected", || {
+			v().is_ok_and(|v| v.selected() == Some(plain.id))
+		})
+	};
+	// The menu of the graph opens and goes again.
+	let right_click = || -> Result<(), String> {
+		let [px, py] = figure(&t.doc.borrow())?.to_page([4.0, 1.0]);
+		let (x, y) = screen(c, &v()?, px, py)?;
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string(), "click", "3"])?;
+		c.h.pump(400);
+		c.h.shot("graphs-figure-let-go.png")?;
+		c.h.xdotool(&["key", "Escape"])?;
+		c.h.pump(200);
+		check(g()?.has_picked(), || "the graph is not picked".into())
+	};
+	let colours = || g().map(|g| g.drawn_colours()).unwrap_or_default();
+	let shows = || g().is_ok_and(|g| g.values_at(0.0).iter().any(|f| f.1));
+	let same = || {
+		check(circle().as_ref() == Some(&plain), || {
+			format!("the circle changed: {:?}", circle())
+		})
+	};
+
+	select()?;
+	c.wait("Fill Color for the circle", || w.action_enabled("notes-fill-color"))?;
+	right_click()?;
+	check(v()?.selected().is_none(), || "the circle is still selected".into())?;
+	c.wait("only Line Color", || {
+		w.action_enabled("line-color") && !w.action_enabled("notes-fill-color")
+	})?;
+	let before = colours();
+	w.activate_with("line-color", "Red");
+	c.wait("a red graph", || colours() != before)?;
+	same()?;
+
+	select()?;
+	right_click()?;
+	run("picked-hide");
+	c.wait("the graph hidden", || !shows())?;
+	same()?;
+	w.activate("undo");
+	c.wait("the graph back", shows)?;
+
+	select()?;
+	right_click()?;
+	c.h.xdotool(&["key", "Delete"])?;
+	c.wait("the graph deleted", || !shows())?;
+	same()?;
+	w.activate("undo");
+	c.wait("the graph back", shows)?;
+
+	run("grid-lines");
+	c.wait("a grid", || w.action_enabled("graphs-select-grid"))?;
+	select()?;
+	w.activate_with("graphs-select-grid", "select-grid");
+	c.wait("the grid picked", || g().is_ok_and(|g| g.has_picked()))?;
+	w.activate_with("line-color", "Red");
+	c.h.pump(200);
+	same()
+}
+
 /// The analytic window of a Geometry page is a Graphs page in its rectangle: a drag inside it pans its window, one
 /// beside it the page; Zoom, Graph Trace, Analyze Graph and the split-screen table work there, and a point on its
 /// graph follows a zoom.

@@ -64,6 +64,12 @@ impl GraphsView {
 	}
 
 	pub(super) fn set_picked(&self, picked: Option<Picked>) {
+		// One of the two is selected: a colour or Delete goes to a selected object of the figure first.
+		if picked.is_some()
+			&& let Some(f) = self.figure()
+		{
+			f.deselect();
+		}
 		if *self.picked.borrow() == picked {
 			return;
 		}

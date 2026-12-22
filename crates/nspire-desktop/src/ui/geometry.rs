@@ -1936,6 +1936,13 @@ impl GeometryView {
 		self.apply("Measurement transfer", GeometryEdit::Transfer { value, on, from });
 	}
 
+	/// Lets the selected objects go.
+	pub fn deselect(&self) {
+		if !self.selected.take().is_empty() {
+			self.selection_changed();
+		}
+	}
+
 	/// Selects what lies in the box between two opposite corners.
 	fn select_region(&self, a: Pt, b: Pt) {
 		let (lo, hi) = (Pt::new(a.x.min(b.x), a.y.min(b.y)), Pt::new(a.x.max(b.x), a.y.max(b.y)));
@@ -2383,9 +2390,7 @@ impl GeometryView {
 				return;
 			};
 			if !v.takes_press(x, y) {
-				if !v.selected.take().is_empty() {
-					v.selection_changed();
-				}
+				v.deselect();
 				g.set_state(gtk::EventSequenceState::Denied);
 				return;
 			}

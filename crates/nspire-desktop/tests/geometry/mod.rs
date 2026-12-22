@@ -31,6 +31,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_analytic_functions", editor_geometry_analytic_functions),
 	("editor_geometry_entry_line", editor_geometry_entry_line),
 	("editor_graphs_geometry", on_graphs::editor_graphs_geometry),
+	("editor_graphs_figure_let_go", on_graphs::editor_graphs_figure_let_go),
 	("editor_graphs_texts", graph_texts::editor_graphs_texts),
 	(
 		"editor_geometry_analytic_tools",
