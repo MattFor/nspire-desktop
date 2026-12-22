@@ -2699,7 +2699,22 @@ impl DocTab {
 				let hidden = self.notes_view().is_some_and(|v| v.answer_hidden());
 				Some(calc_menu(&crate::model::mathbox::menu(hidden), "calc-menu"))
 			}
-			AppKind::PythonEditor => Some(calc_menu(crate::model::pymenu::EDITOR, "python-menu")),
+			AppKind::PythonEditor => {
+				use crate::model::pymenu::{EDITOR, modules};
+				let m = calc_menu(&EDITOR[..EDITOR.len() - 2], "python-menu");
+				let end = m
+					.item_link(m.n_items() - 1, gio::MENU_LINK_SECTION)
+					.and_downcast::<gio::Menu>()?;
+				// An action of their own: some of these snippets stand in Math and TI Hub too.
+				for (key, item) in ["A", "B"].iter().zip(modules(self.python.module())) {
+					if let crate::model::calcmenu::Item::Sub(label, items) = item {
+						let i = gio::MenuItem::new_submenu(Some(label), &calc_menu(items, "python-module"));
+						i.set_attribute_value("key", Some(&key.to_variant()));
+						end.append_item(&i);
+					}
+				}
+				Some(m)
+			}
 			AppKind::Graphs if self.space_view().is_some() => self.space_view().map(|v| v.tools()),
 			AppKind::Graphs if self.geometry_view().is_some() => {
 				let tools = self.geometry_view().map(|v| v.tools());

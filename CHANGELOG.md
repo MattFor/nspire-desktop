@@ -51,7 +51,8 @@
 - Notes: copy and paste math boxes, images and formats between pages, and paste pictures from other programs. Math
   boxes have Show Error and Show Warning Info.
 - The Calculator's statistics dialogs and the Finance Solver also work in a Notes math box. Math Templates has Wizards On.
-- Python: Open, Close and Settings, and Install as Python Module in the Shell. Programs can import `re`, `heapq`,
+- Python: Open, Close and Settings, Install as Python Module in the Shell, and the module used last as the menu's last
+  item. Programs can import `re`, `heapq`,
   `binascii`, `errno` and `hashlib`. `ti_system` has `clock`, `wait`, `escape` and `sys_color`.
 - Lua pages run TI's whole scripting API, with TI's `physics` library. Math boxes in a script's text fields show in 2D.
   The Script Editor has a debugger, takes images, and protects a script with a password.
@@ -164,7 +165,8 @@
   `DelVar`.
 - A graph that calls another function, such as `f2(x)=f1(x-3)`, shows the right curve. A second Graphs page no longer
   replaces the first page's function.
-- Graphs keep what you typed without Enter, and the numbers of dy/dx and integrals follow their graph.
+- Calculator and Graphs pages keep what you typed without Enter, also when pages move and through Undo. The numbers of
+  dy/dx and integrals follow their graph.
 - Save RegEqn to stores the function in the document. Spreadsheet cells follow variables that a program, a script or a
   math box stores.
 - Dragging a selection in Notes no longer deletes its math boxes and images.

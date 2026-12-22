@@ -3235,6 +3235,24 @@ fn editor_python_menu(c: &Ctx) -> Result<(), String> {
 	})?;
 	check(item.is_mapped(), || "storing rebuilt Document Tools".into())?;
 	keep_sample(&t, "python-snippet")?;
+	// The last item is the module used last. A snippet that Math has too does not change it from there.
+	expand_all(root);
+	activate_with(c, "python-menu", "exp( )")?;
+	c.h.pump(100);
+	check(find_label(root, "B:TI Draw").is_some(), || {
+		"Math changed the last item".into()
+	})?;
+	find_label(root, "4:.real")
+		.ok_or("no .real")?
+		.parent()
+		.and_downcast::<gtk::Button>()
+		.ok_or("no .real button")?
+		.emit_clicked();
+	c.wait("the last item is Complex Math", || {
+		find_label(root, "B:Complex Math").is_some() && find_label(root, "B:TI Draw").is_none()
+	})?;
+	check(v.source().contains(".real"), || format!("{:?}", v.source()))?;
+	c.h.shot("python-last-module.png")?;
 	w.activate("close-document");
 	c.h.answer("Save Document", "No")?;
 	c.wait("closed", || w.document_titles().len() == open)

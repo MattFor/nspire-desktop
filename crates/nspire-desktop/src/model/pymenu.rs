@@ -7,8 +7,8 @@
 use super::calcmenu::Item;
 use Item::{Action, Insert, Separator, Sub};
 
-/// The Python editor's menu, in TI's order. The last item is the More Modules entry used last; in a new program
-/// TI shows TI Draw there.
+/// The Python editor's menu, in TI's order. The last item is the More Modules entry used last ([`modules`]), TI Draw
+/// in a new program.
 pub const EDITOR: &[Item] = &[
 	Sub(
 		"Actions",
@@ -880,84 +880,95 @@ const TI_ROVER: Item = Sub(
 	],
 );
 
-const MORE_MODULES: Item = Sub(
-	"More Modules",
-	&[
-		Sub(
-			"Complex Math",
-			&[
-				Insert("from cmath import *", "from cmath import *\r\n"),
-				Separator,
-				Insert("complex(real,\u{2009}imag)", "complex(\u{E038},\u{E039})"),
-				Insert("rect(modulus,\u{2009}argument)", "rect(\u{E03A},\u{E010})"),
-				Insert(".real", ".real"),
-				Insert(".imag", ".imag"),
-				Insert("polar()", "polar( )"),
-				Insert("phase()", "phase( )"),
-				Insert("exp()", "exp( )"),
-				Insert("cos()", "cos ()"),
-				Insert("sin()", "sin( )"),
-				Insert("log()", "log( )"),
-				Insert("log10()", "log10( )"),
-				Insert("sqrt()", "sqrt( )"),
-			],
-		),
-		Sub(
-			"Time",
-			&[
-				Insert("from time import *", "from time import *\r\n"),
-				Separator,
-				Insert("sleep(seconds)", "sleep(\u{E028})\r"),
-				Insert("clock()", "clock()"),
-				Insert("localtime()", "localtime()"),
-				Insert("ticks_cpu()", "ticks_cpu()"),
-				Insert("ticks_diff()", "ticks_diff(\u{E036},\u{E037})"),
-			],
-		),
-		Sub(
-			"TI System",
-			&[
-				Insert("from ti_system import *", "from ti_system import *\r\n"),
-				Separator,
-				Insert("recall_value(\"name\")", "\u{E002}=recall_value(\"\u{E03B}\")\r"),
-				Insert(
-					"store_value(\"name\",\u{2009}value)",
-					"store_value(\"\u{E03B}\",\u{E03E})\r",
-				),
-				Insert("recall_list(\"name\")", "\u{E007}=recall_list(\"\u{E066}\")\r"),
-				Insert(
-					"store_list(\"name\",\u{2009}list)",
-					"store_list(\"\u{E066}\",\u{E03C})\r",
-				),
-				Insert(
-					"eval_function(\"name\",\u{2009}value)",
-					"\u{E002}=eval_function(\"\u{E03D}\",\u{E03E})\r",
-				),
-				Separator,
-				Insert("get_platform()", "get_platform()"),
-				Insert("get_key()", "get_key()"),
-				Insert("get_mouse()", "get_mouse()"),
-				Insert("while get_key() != \"esc\":", "while get_key() != \"esc\":\r@\u{E001}"),
-				Insert("clear_history()", "clear_history()\r"),
-				Insert("get_time_ms()", "get_time_ms()"),
-			],
-		),
-		Sub("TI Draw", TI_DRAW),
-		Sub(
-			"TI Image",
-			&[
-				Insert("from ti_image import *", "from ti_image import *\r\n"),
-				Separator,
-				Insert(
-					"new_image(width,\u{2009}height,\u{2009}(r,\u{2009}g,\u{2009}b))",
-					"\u{E002}=new_image(\u{E078},\u{E079},(\u{E020},\u{E021},\u{E022}))\r",
-				),
-				Insert("load_image(\"name\")", "\u{E002}=load_image(\u{E077})\r"),
-				Insert("copy_image(image)", "\u{E002}=copy_image(\u{E07A})\r"),
-			],
-		),
-	],
-);
+/// The end of the editor's menu: More Modules and its entry `last`, TI Draw when none was used.
+pub fn modules(last: Option<usize>) -> [Item; 2] {
+	[MORE_MODULES, last.map_or(EDITOR[EDITOR.len() - 1], |n| MODULES[n])]
+}
+
+/// The entry of More Modules that has the snippet `template`.
+pub fn module(template: &str) -> Option<usize> {
+	MODULES
+		.iter()
+		.position(|m| matches!(m, Sub(_, items) if items.iter().any(|i| matches!(i, Insert(_, t) if *t == template))))
+}
+
+const MORE_MODULES: Item = Sub("More Modules", MODULES);
+
+const MODULES: &[Item] = &[
+	Sub(
+		"Complex Math",
+		&[
+			Insert("from cmath import *", "from cmath import *\r\n"),
+			Separator,
+			Insert("complex(real,\u{2009}imag)", "complex(\u{E038},\u{E039})"),
+			Insert("rect(modulus,\u{2009}argument)", "rect(\u{E03A},\u{E010})"),
+			Insert(".real", ".real"),
+			Insert(".imag", ".imag"),
+			Insert("polar()", "polar( )"),
+			Insert("phase()", "phase( )"),
+			Insert("exp()", "exp( )"),
+			Insert("cos()", "cos ()"),
+			Insert("sin()", "sin( )"),
+			Insert("log()", "log( )"),
+			Insert("log10()", "log10( )"),
+			Insert("sqrt()", "sqrt( )"),
+		],
+	),
+	Sub(
+		"Time",
+		&[
+			Insert("from time import *", "from time import *\r\n"),
+			Separator,
+			Insert("sleep(seconds)", "sleep(\u{E028})\r"),
+			Insert("clock()", "clock()"),
+			Insert("localtime()", "localtime()"),
+			Insert("ticks_cpu()", "ticks_cpu()"),
+			Insert("ticks_diff()", "ticks_diff(\u{E036},\u{E037})"),
+		],
+	),
+	Sub(
+		"TI System",
+		&[
+			Insert("from ti_system import *", "from ti_system import *\r\n"),
+			Separator,
+			Insert("recall_value(\"name\")", "\u{E002}=recall_value(\"\u{E03B}\")\r"),
+			Insert(
+				"store_value(\"name\",\u{2009}value)",
+				"store_value(\"\u{E03B}\",\u{E03E})\r",
+			),
+			Insert("recall_list(\"name\")", "\u{E007}=recall_list(\"\u{E066}\")\r"),
+			Insert(
+				"store_list(\"name\",\u{2009}list)",
+				"store_list(\"\u{E066}\",\u{E03C})\r",
+			),
+			Insert(
+				"eval_function(\"name\",\u{2009}value)",
+				"\u{E002}=eval_function(\"\u{E03D}\",\u{E03E})\r",
+			),
+			Separator,
+			Insert("get_platform()", "get_platform()"),
+			Insert("get_key()", "get_key()"),
+			Insert("get_mouse()", "get_mouse()"),
+			Insert("while get_key() != \"esc\":", "while get_key() != \"esc\":\r@\u{E001}"),
+			Insert("clear_history()", "clear_history()\r"),
+			Insert("get_time_ms()", "get_time_ms()"),
+		],
+	),
+	Sub("TI Draw", TI_DRAW),
+	Sub(
+		"TI Image",
+		&[
+			Insert("from ti_image import *", "from ti_image import *\r\n"),
+			Separator,
+			Insert(
+				"new_image(width,\u{2009}height,\u{2009}(r,\u{2009}g,\u{2009}b))",
+				"\u{E002}=new_image(\u{E078},\u{E079},(\u{E020},\u{E021},\u{E022}))\r",
+			),
+			Insert("load_image(\"name\")", "\u{E002}=load_image(\u{E077})\r"),
+			Insert("copy_image(image)", "\u{E002}=copy_image(\u{E07A})\r"),
+		],
+	),
+];
 
 const TI_DRAW: &[Item] = &[
 	Insert("from ti_draw import *", "from ti_draw import *\r\n"),
@@ -1066,6 +1077,16 @@ mod tests {
 				"TI Draw"
 			]
 		);
+		for (n, m) in MODULES.iter().enumerate() {
+			let Sub(label, items) = m else { panic!("{m:?}") };
+			assert_eq!(modules(Some(n)).map(|i| i.label()), ["More Modules", label]);
+			for i in *items {
+				if let Insert(_, text) = i {
+					assert_eq!(module(text), Some(n), "{text}");
+				}
+			}
+		}
+		assert_eq!(modules(None).map(|i| i.label()), ["More Modules", "TI Draw"]);
 		let labels: Vec<_> = SHELL.iter().map(Item::label).filter(|l| !l.is_empty()).collect();
 		assert_eq!(
 			labels,

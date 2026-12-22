@@ -272,8 +272,7 @@ is copied in as the scratch home's `gtk.css`.
     brings the Shell back, that each command starts on a blank screen, the `draw_text` font and the dash patterns;
   - the Vars lists and their grey `<none>`;
   - Up and Down in the Shell recall commands (TI selects history entries);
-  - Actions ▸ New... opens the dialog for a new page, and the editor's last menu item stays TI Draw (TI shows the
-    module used last);
+  - Actions ▸ New... opens the dialog for a new page;
   - snippets follow TI's resources where ui-reference 12.11 differs: a final line break is inserted, and `int( )`
     selects the space in the brackets. New lines keep the indentation. The Shell drops a final line break.
 - Calculator:

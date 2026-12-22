@@ -104,6 +104,8 @@ pub struct PythonState {
 	block: RefCell<Vec<String>>,
 	/// The lines of a Shell snippet still to come, one per continuation line.
 	queued: RefCell<std::collections::VecDeque<String>>,
+	/// The More Modules entry that the editor's menu used last.
+	module: Cell<Option<usize>>,
 }
 
 /// Whether `code` ends inside a triple-quoted string.
@@ -169,6 +171,11 @@ impl PythonState {
 	/// The global names when the last program run ended (Variables ▸ Vars: Last Run Program).
 	pub fn run_globals(&self) -> Vec<String> {
 		self.run_globals.borrow().clone()
+	}
+
+	/// The More Modules entry that the editor's menu used last.
+	pub fn module(&self) -> Option<usize> {
+		self.module.get()
 	}
 }
 
@@ -414,6 +421,12 @@ pub fn rerun(tab: &DocTab) {
 	if let Some(source) = source {
 		run(tab, &stem, &source);
 	}
+}
+
+/// [`insert_snippet`] from More Modules of the editor's menu, whose last item is then the same entry.
+pub fn insert_module(tab: &DocTab, template: &str) {
+	tab.python.module.set(crate::model::pymenu::module(template));
+	insert_snippet(tab, template);
 }
 
 /// A snippet from the Python menus (`model::pymenu`) at the cursor of the Python editor or the Shell's input line.

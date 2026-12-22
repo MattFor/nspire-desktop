@@ -1837,19 +1837,24 @@ impl Window {
 			}
 		});
 		self.win.add_action(&item);
-		let snippet = gio::SimpleAction::new("python-menu", Some(glib::VariantTy::STRING));
-		let weak = self.downgrade();
-		snippet.connect_activate(move |_, p| {
-			let (Some(t), Some(template)) = (
-				weak.upgrade().and_then(|w| w.current_tab()),
-				p.and_then(glib::Variant::get::<String>),
-			) else {
-				return;
-			};
-			python::insert_snippet(&t, &template);
-		});
-		self.win.add_action(&snippet);
-		self.actions.borrow_mut().insert("python-menu", snippet);
+		for (name, insert) in [
+			("python-menu", python::insert_snippet as fn(&DocTab, &str)),
+			("python-module", python::insert_module),
+		] {
+			let snippet = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+			let weak = self.downgrade();
+			snippet.connect_activate(move |_, p| {
+				let (Some(t), Some(template)) = (
+					weak.upgrade().and_then(|w| w.current_tab()),
+					p.and_then(glib::Variant::get::<String>),
+				) else {
+					return;
+				};
+				insert(&t, &template);
+			});
+			self.win.add_action(&snippet);
+			self.actions.borrow_mut().insert(name, snippet);
+		}
 		let edit = gio::SimpleAction::new("python-edit", Some(glib::VariantTy::STRING));
 		let weak = self.downgrade();
 		edit.connect_activate(move |_, p| {
@@ -3507,6 +3512,7 @@ impl Window {
 				"python-menu",
 				editable && (is(nspire_doc::AppKind::PythonEditor) || is(nspire_doc::AppKind::PythonShell)),
 			),
+			("python-module", editable && is(nspire_doc::AppKind::PythonEditor)),
 		];
 		// A layout needs room for the page's applications; the current one is disabled, as in TI's pictures.
 		let layouts = LAYOUTS.iter().map(|&(name, _, l)| {
