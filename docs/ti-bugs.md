@@ -67,6 +67,22 @@ The mode does not repeat these: the rule behind TI's answers is not known, or is
 | DataQuest: save a reading below 0.0000000005 and open the document again       | the reading is 0, because the file keeps nine decimals                | the same: the file must fit TI's software | no change | file |
 | Copy a text of more than 65535 characters                                      | the rest is cut off, without a message                                | all of it is copied                       | no change | run  |
 
+## Physics in Lua scripts
+
+These are in the `physics` library. The mode changes none of them.
+
+| Steps                                                                                  | TI 6.3                                    | Nspire Desktop             | Seen |
+|----------------------------------------------------------------------------------------|-------------------------------------------|----------------------------|------|
+| `setAnchr2(v)` of a groove joint, then `anchr2()`                                      | a wrong point, and the joint pulls to it  | `v`                        | run  |
+| `setGrooveA` or `setGrooveB` of a groove joint, then `grooveN()`                       | the normal of the old groove              | the normal of the new one  | run  |
+| `setRatio(r)` of a gear joint                                                          | the two bodies turn with different ratios | both follow `r`            | run  |
+| `PolyShape(nil, vectors, v)` with two vectors only                                     | the error names argument 2                | the error names argument 3 | run  |
+| `segmentQueryFirst` straight down from a point whose `y` is on the edge of a grid cell | finds nothing                             | finds the shape            | run  |
+| A body at rest on the ground, with `setSleepTimeThreshold` set                         | never falls asleep by itself              | falls asleep               | run  |
+| Two bodies of infinite mass that overlap                                               | their positions become `undef`            | they stay where they are   | run  |
+| `removeShape` of a shape that `addStaticShape` added                                   | the shape stays                           | the shape is gone          | run  |
+| A `separate` handler that removes its shape                                            | is called twice                           | is called once             | run  |
+
 ## Differences that are no bugs
 
 Nspire Desktop works in another way here on purpose, in both states of the mode.

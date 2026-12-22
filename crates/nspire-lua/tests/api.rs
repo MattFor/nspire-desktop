@@ -229,12 +229,16 @@ fn platform_and_modules() {
 			"print(platform.hw(), platform.isColorDisplay(), platform.apilevel, platform.isDeviceModeRendering())\n\
 			 print(platform.window:width(), platform.window:height())\n\
 			 print(platform.withGC(function(a, gc) return a, gc:getStringWidth('abcd') end, 5))\n\
-			 local color = require 'color' print(color.red, locale.name(), touch.enabled())"
+			 local c = require 'color' print(c.red, color == c, locale.name(), touch.enabled())\n\
+			 print(require 'physics', type(physics))"
 		),
-		"7\ttrue\t2.7\tfalse\n318\t212\n5\t48\n16711680\ten\tfalse"
+		"7\ttrue\t2.7\tfalse\n318\t212\n5\t48\n16711680\ttrue\ten\tfalse\ntrue\ttable"
 	);
-	let mut s = Script::new("platform.apilevel = '1.0'\nfunction on.create() print('created', platform.apilevel) end");
+	let both =
+		"function on.create() print('created', platform.apilevel) end function on.construction() print('built') end";
+	let mut s = Script::new(&format!("platform.apilevel = '1.0'\n{both}"));
 	assert_eq!(s.out(), "created\t1.0");
+	assert_eq!(Script::new(both).out(), "built");
 	s = Script::new("require 'strict'\nfunction on.timer() print(undeclared) end");
 	s.on("timer", &[]);
 	assert_eq!(s.errors, ["script:2: variable 'undeclared' is not declared"]);

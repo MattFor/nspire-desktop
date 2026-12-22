@@ -8,7 +8,7 @@ use nspire_lua::{Event, Request, Session, Start};
 /// What a script prints, a line each, and its errors as `error: …`. `p` is the library.
 fn run(source: &str) -> String {
 	let host = Path::new(env!("CARGO_BIN_EXE_nspire-lua-host"));
-	let source = format!("local p = require 'physics' local V = p.Vect {source}");
+	let source = format!("require 'physics' local p = physics local V = p.Vect {source}");
 	let reply = Session::start(host)
 		.expect("host starts")
 		.request(

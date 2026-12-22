@@ -101,12 +101,13 @@ end
 -- Modules
 local modules = {}
 function modules.color()
-  return {
+  color = {
     aqua = 0x00FFFF, black = 0x000000, blue = 0x0000FF, brown = 0xA52A2A, darkgray = 0xA9A9A9, dodgerblue = 0x1E90FF,
     fuchsia = 0xFF00FF, gray = 0x808080, green = 0x008000, lightblue = 0xADD8E6, lightgray = 0xD3D3D3,
     lightgrey = 0xD3D3D3, lime = 0x00FF00, magenta = 0xFF00FF, maroon = 0x800000, mediumgray = 0x808080,
     navy = 0x000080, orange = 0xFFA500, red = 0xFF0000, winblue = 0x3399FF, white = 0xFFFFFF, yellow = 0xFFFF00,
   }
+  return color
 end
 -- Bluetooth and serial ports: a script reaches no device here, and hears so as on a computer without them.
 local function no_device(more)
@@ -134,9 +135,10 @@ function modules.asi()
   })
   return asi
 end
+-- TI's gives no table, so a script that needs one would fail on a calculator.
 function modules.physics()
   physics = new_physics()
-  return physics
+  return true
 end
 -- From here on, a read of a global nobody set is an error.
 function modules.strict()
@@ -825,8 +827,7 @@ function host.start(api, w, h, handheld, state, source, ...)
     _R.IMG[images[i]] = { resource = -(i + 2) / 3, w = tonumber(images[i + 1]), h = tonumber(images[i + 2]) }
   end
   source()
-  call('construction')
-  if level < 2 then call('create') end
+  call(level < 2 and 'create' or 'construction')
   if state ~= '' then
     local f = load_text(state, 'state')
     if f then

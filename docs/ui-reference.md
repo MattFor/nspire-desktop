@@ -3890,10 +3890,12 @@ The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts ar
 | `require 'asi'` (serial ports)       | the same; the baud rates and the time limit are named, their values are a guess                                                                  |
 | `require 'physics'`                  | all of it, at every API level: a port of Chipmunk 5.3.4, the library that TI uses. A scene moves as in the original                              |
 
-**Physics.** The functions, their argument checks and their error texts are TI's **[TI]**. The order of the arithmetic
-is Chipmunk's: on one machine the positions agree with the original C library in all digits. Scenes of TI's software
-were not measured. Where TI or Chipmunk 5.3.4 has a fault, the app does the right thing: `setAnchr2` of a groove joint takes
-its argument, a groove that changes has a new normal, a gear's new ratio counts for both bodies, and a segment query
+**Physics.** The functions, their argument checks and their error texts are TI's **[TI]**. `require 'physics'` answers
+`true` and sets the global `physics`, as TI's does. The order of the arithmetic is Chipmunk's: on one machine the
+positions agree with the original C library in all digits. In 19 scenes TI's software gives the same numbers; where a
+body turns, the last digits can differ, because the two take sine and cosine from other libraries **[TI]**. Where TI or
+Chipmunk 5.3.4 has a fault, the app does the right thing: a body that rests on the ground falls asleep, `setAnchr2` of
+a groove joint takes its argument, a groove that changes has a new normal, a gear's new ratio counts for both bodies, and a segment query
 that starts on the edge of a grid cell finds what is in its way. Two bodies of infinite mass that touch stay where they
 are instead of getting no position at all. `removeShape` takes a static shape out, too. `step` inside a callback of the
 same space is an error. A polygon has 1024 corners at most, and all scenes of a page 32 MB.
