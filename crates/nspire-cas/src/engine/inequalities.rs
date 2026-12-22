@@ -85,6 +85,8 @@ impl GiacCas {
 			return Ok(Some(right.unwrap_or_else(|| unsolved(n))));
 		}
 		let Some(shape) = shape else { return Ok(None) };
+		// x≠−2 and x≠2, not the parts of the line.
+		let unequal = relations.iter().any(|r| r.op == BinaryOp::Ne);
 		let answer = self.engine_answer_unchecked(n, s);
 		if matches!(&answer, Err(e) if e.code() == 180) {
 			return answer.map(Some);
@@ -99,7 +101,7 @@ impl GiacCas {
 			let found = match self.critical_points(&mut relations, x, None, s)? {
 				Some(roots) => self
 					.parts(&shape, &relations, &roots, v, s)
-					.map(|parts| written(&parts, &roots, x)),
+					.map(|parts| written(&parts, &roots, x, unequal)),
 				None => None,
 			};
 			let found = found.filter(|r| holds(self, r));
@@ -108,8 +110,6 @@ impl GiacCas {
 		let Some(roots) = self.critical_points(&mut relations, x, None, s)? else {
 			return answer.map(Some);
 		};
-		// x≠−2 and x≠2, not the parts of the line.
-		let unequal = matches!(what, MathNode::Binary { op: BinaryOp::Ne, .. });
 		if !unequal
 			&& let Ok(r) = &answer
 			&& self.holds_where(r, &shape, &relations, &roots, v, s)
@@ -122,7 +122,7 @@ impl GiacCas {
 		let Some(parts) = self.parts(&shape, &relations, &roots, v, s) else {
 			return answer.map(Some);
 		};
-		Ok(Some(written(&parts, &roots, x)))
+		Ok(Some(written(&parts, &roots, x, unequal)))
 	}
 
 	/// Whether the answer `r` holds where the entry does, with numbers for the other names: a*x>1 is not x>1/a.
@@ -308,21 +308,20 @@ impl GiacCas {
 		let holds = |t: f64| {
 			shape.holds(&|k| {
 				let r = &relations[k];
+				let zero = r.zeros.iter().any(|z| same(*z, t));
+				// All that does not solve the equation, as TI does: √(x)≠2 is x≠4, also where √(x) is not real.
+				if r.op == BinaryOp::Ne {
+					return !zero && sides[k].eval(t) != 0.0;
+				}
 				if r.poles.iter().any(|p| same(*p, t)) {
 					return false;
 				}
-				let value = if r.zeros.iter().any(|z| same(*z, t)) {
-					0.0
-				} else {
-					sides[k].eval(t)
-				};
-				// Beside its domain a root or a logarithm is not real, so it is not 2 either: √(x)≠2 is x≠4.
+				let value = if zero { 0.0 } else { sides[k].eval(t) };
 				if !value.is_finite() {
-					return r.op == BinaryOp::Ne && value.is_nan();
+					return false;
 				}
 				match r.op {
 					BinaryOp::Eq => value == 0.0,
-					BinaryOp::Ne => value != 0.0,
 					BinaryOp::Lt => value < 0.0,
 					BinaryOp::Le => value <= 0.0,
 					BinaryOp::Gt => value > 0.0,
@@ -449,9 +448,25 @@ fn between(roots: &[(MathNode, f64)], k: usize) -> f64 {
 }
 
 /// The parts where an entry holds as TI writes them: intervals with two ends first.
-fn written(parts: &[bool], roots: &[(MathNode, f64)], x: &MathNode) -> MathNode {
+fn written(parts: &[bool], roots: &[(MathNode, f64)], x: &MathNode, unequal: bool) -> MathNode {
 	let join = |parts: Vec<MathNode>, op: BinaryOp| parts.into_iter().reduce(|a, b| MathNode::binary(op, a, b));
-	if parts.iter().step_by(2).all(|p| *p) {
+	let everywhere = parts.iter().step_by(2).all(|p| *p);
+	if unequal && !everywhere {
+		// x>−3 and x≠4, not −3<x<4 or x>4.
+		let hole = |k: usize| parts[2 * k] && !parts[2 * k + 1] && parts[2 * k + 2];
+		let mut whole = parts.to_vec();
+		(0..roots.len())
+			.filter(|k| hole(*k))
+			.for_each(|k| whole[2 * k + 1] = true);
+		let whole = written(&whole, roots, x, false);
+		if !matches!(whole, MathNode::Binary { op: BinaryOp::Or, .. }) {
+			return (0..roots.len())
+				.filter(|k| hole(*k))
+				.map(|k| MathNode::binary(BinaryOp::Ne, x.clone(), roots[k].0.clone()))
+				.fold(whole, |all, h| MathNode::binary(BinaryOp::And, all, h));
+		}
+	}
+	if everywhere {
 		let holes = roots.iter().enumerate().filter(|(k, _)| !parts[2 * k + 1]);
 		let holes = holes.map(|(_, r)| MathNode::binary(BinaryOp::Ne, x.clone(), r.0.clone()));
 		return join(holes.collect(), BinaryOp::And).unwrap_or(MathNode::Constant(Constant::True));
@@ -500,7 +515,7 @@ mod tests {
 	fn parts_become_intervals() {
 		let x = MathNode::sym("x");
 		let roots: Vec<_> = [1u64, 2, 3].iter().map(|r| (MathNode::int(*r), *r as f64)).collect();
-		let text = |parts: [bool; 7]| nspire_math::to_linear(&written(&parts, &roots, &x));
+		let text = |parts: [bool; 7]| nspire_math::to_linear(&written(&parts, &roots, &x, false));
 		let (t, f) = (true, false);
 		assert_eq!(text([t, f, f, f, t, f, f]), "2<x<3 or x<1");
 		assert_eq!(text([f, t, t, t, f, t, f]), "1≤x≤2 or x=3");

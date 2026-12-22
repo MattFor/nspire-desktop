@@ -561,8 +561,8 @@ fn truth(n: &MathNode, x: f64, angle: AngleMode) -> bool {
 				BinaryOp::Le => a <= b,
 				BinaryOp::Gt => a > b,
 				BinaryOp::Ge => a >= b,
-				// A value that is not real is not equal to any: TI solves √(x)≠2 to x≠4.
-				BinaryOp::Ne => a != b && !a.is_infinite() && !b.is_infinite(),
+				// All that does not solve the equation: TI solves √(x)≠2 to x≠4 and 1/x≠2 to x≠1/2.
+				BinaryOp::Ne => a != b,
 				BinaryOp::Eq => (a - b).abs() < 1e-9,
 				_ => panic!("{}", to_linear(n)),
 			}
@@ -868,6 +868,31 @@ fn inequalities_of_polynomials_hold_where_they_say() {
 	assert_eq!(text, session.text("solve(x^3-3*x+1>0,x)"));
 	assert!(text.contains(" or "), "{text}");
 	assert_eq!(session.text("solve(x^3≥2*x^2,x)"), "x=0 or x≥2");
+}
+
+/// Each answer is TI's.
+#[test]
+fn an_inequation_leaves_out_the_solutions_of_its_equation() {
+	let Some(mut session) = Session::new(AngleMode::Radian) else {
+		return;
+	};
+	for (entry, value) in [
+		("√(x)≠2", "x≠4"),
+		("√(x)≠−1", "true"),
+		("ln(x)≠0", "x≠1"),
+		("1/x≠2", "x≠1/2"),
+		("1/x≠0", "true"),
+		("√(x-1)≠x-3", "x≠5"),
+		("not(√(x)=2)", "x≠4"),
+		("√(x)≠2 and x>−3", "x>−3 and x≠4"),
+		("1/√(x)≠2", "x≠1/4"),
+		("√(x)≠x", "x≠0 and x≠1"),
+		("x^2/x≠1", "x≠1"),
+		("(x^2-1)/(x-1)≠2", "x≠1"),
+	] {
+		assert_eq!(session.text(&format!("solve({entry},x)")), value, "{entry}");
+	}
+	assert_eq!(session.text("solve(√(x)≠2,x)|x>−3"), "x>−3 and x≠4");
 }
 
 #[test]
