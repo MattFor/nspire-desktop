@@ -852,6 +852,30 @@ fn step_size(size: u16, up: bool) -> u16 {
 	.unwrap_or(size)
 }
 
+/// The way an arrow key goes.
+#[derive(Clone, Copy)]
+enum Arrow {
+	Left,
+	Right,
+	Up,
+	Down,
+}
+
+/// The arrow of `key` pressed on its own.
+fn arrow(key: gdk::Key, state: gdk::ModifierType) -> Option<Arrow> {
+	use gdk::{Key, ModifierType as M};
+	if state.intersects(M::SHIFT_MASK | M::CONTROL_MASK | M::ALT_MASK) {
+		return None;
+	}
+	match key {
+		Key::Left | Key::KP_Left => Some(Arrow::Left),
+		Key::Right | Key::KP_Right => Some(Arrow::Right),
+		Key::Up | Key::KP_Up => Some(Arrow::Up),
+		Key::Down | Key::KP_Down => Some(Arrow::Down),
+		_ => None,
+	}
+}
+
 /// On a Proof page Tab moves the caret from `from` to the end of the other column `to`, as TI's does.
 fn tab_between(from: &gtk::TextView, to: &gtk::TextView) {
 	let keys = gtk::EventControllerKey::new();
@@ -1300,6 +1324,7 @@ impl NotesView {
 	}
 
 	fn connect_signals(&self) {
+		self.connect_arrows();
 		keep_xml_chars(&self.buffer);
 		let weak = Rc::downgrade(&self.0);
 		self.buffer.connect_insert_text(move |_, it, text| {
@@ -2065,13 +2090,29 @@ impl NotesView {
 		// Ctrl+Enter approximates; the field itself takes any Enter as `activate`.
 		let keys = super::keypad::controller();
 		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-		let (weak, e) = (Rc::downgrade(&self.0), entry.clone());
-		keys.connect_key_pressed(move |_, key, _, state| {
+		let weak = Rc::downgrade(&self.0);
+		keys.connect_key_pressed(move |k, key, _, state| {
+			let Some(e) = k.widget().and_downcast::<MathEdit>() else {
+				return glib::Propagation::Proceed;
+			};
 			if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
 				&& state.contains(gdk::ModifierType::CONTROL_MASK)
 				&& let Some(v) = weak.upgrade().map(NotesView)
 			{
 				v.evaluate_entry(&e, true);
+				return glib::Propagation::Stop;
+			}
+			// An arrow that finds nothing more in the box leaves it.
+			let mut at = e.editor();
+			let moves = match arrow(key, state) {
+				Some(Arrow::Left) => at.left(false),
+				Some(Arrow::Right) => at.right(false),
+				Some(Arrow::Up) => at.vertical(true),
+				Some(Arrow::Down) => at.vertical(false),
+				None => true,
+			};
+			if !moves && let Some((v, to)) = weak.upgrade().map(NotesView).zip(arrow(key, state)) {
+				v.leave_box(&e, to);
 				return glib::Propagation::Stop;
 			}
 			glib::Propagation::Proceed
@@ -2095,6 +2136,71 @@ impl NotesView {
 			},
 		));
 		entry
+	}
+
+	/// Puts the caret from the box of `entry` into the text: beside the box, or on the line above or below.
+	fn leave_box(&self, entry: &MathEdit, to: Arrow) {
+		let anchor = self.anchors.borrow().iter().find_map(|(a, k)| match k {
+			Anchor::Math { entry: e, .. } if e == entry => Some(a.clone()),
+			_ => None,
+		});
+		let Some(anchor) = anchor.filter(|a| !a.is_deleted()) else {
+			return;
+		};
+		let mut at = self.buffer.iter_at_child_anchor(&anchor);
+		match to {
+			Arrow::Left => {}
+			Arrow::Right => {
+				at.forward_char();
+			}
+			Arrow::Up => {
+				self.view.backward_display_line(&mut at);
+			}
+			Arrow::Down => {
+				if !self.view.forward_display_line(&mut at) {
+					at.forward_to_line_end();
+				}
+			}
+		}
+		self.buffer.place_cursor(&at);
+		self.view.grab_focus();
+		self.view.scroll_mark_onscreen(&self.buffer.get_insert());
+	}
+
+	/// Left and Right in the text go into a math box, not over it.
+	fn connect_arrows(&self) {
+		let keys = gtk::EventControllerKey::new();
+		keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+		let weak = Rc::downgrade(&self.0);
+		keys.connect_key_pressed(move |_, key, _, state| {
+			let Some(v) = weak.upgrade().map(NotesView) else {
+				return glib::Propagation::Proceed;
+			};
+			let right = match arrow(key, state) {
+				Some(Arrow::Right) => true,
+				Some(Arrow::Left) => false,
+				_ => return glib::Propagation::Proceed,
+			};
+			if !v.view.has_focus() || v.buffer.has_selection() {
+				return glib::Propagation::Proceed;
+			}
+			let mut at = v.buffer.iter_at_mark(&v.buffer.get_insert());
+			if !right && !at.backward_char() {
+				return glib::Propagation::Proceed;
+			}
+			let anchor = at.child_anchor();
+			let entry = v.anchors.borrow().iter().find_map(|(a, k)| match k {
+				Anchor::Math { entry, .. } if Some(a) == anchor.as_ref() => Some(entry.clone()),
+				_ => None,
+			});
+			let Some(entry) = entry.filter(WidgetExt::is_visible) else {
+				return glib::Propagation::Proceed;
+			};
+			entry.grab_focus();
+			entry.edit(|e| if right { e.home() } else { e.end() });
+			glib::Propagation::Stop
+		});
+		self.view.add_controller(keys);
 	}
 
 	/// Edit ▸ Copy: the selection with its boxes, images and formats for Notes pages, its text for all else.

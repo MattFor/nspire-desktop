@@ -279,3 +279,60 @@ pub(super) fn editor_notes_box_and_graph(c: &Ctx) -> Result<(), String> {
 	}
 	Ok(())
 }
+
+/// The arrow keys go from the text into a math box and out of it at its ends, above it and below it.
+pub(super) fn editor_notes_box_keys(c: &Ctx) -> Result<(), String> {
+	let w = &c.w;
+	let open = w.document_titles().len();
+	let t = w.new_document();
+	t.insert_app(NewApp::Notes);
+	c.wait("Notes page", || t.notes_view().is_some())?;
+	let v = t.notes_view().ok_or("notes")?;
+	v.buffer().set_text("one\n\nthree");
+	v.buffer().place_cursor(&v.buffer().iter_at_offset(4));
+	let m = v.insert_math_box().ok_or("no math box")?;
+	m.set_text("12");
+	m.grab_focus();
+	focus_main(c)?;
+	let keys = |keys: &str| -> Result<(), String> {
+		let mut args = vec!["key"];
+		args.extend(keys.split(' '));
+		c.h.xdotool(&args).map(drop)
+	};
+	let is = |step: &str, text: &str, math: &str| {
+		let seen = || {
+			let b = v.buffer();
+			let text = b.slice(&b.start_iter(), &b.end_iter(), true);
+			(text.replace('\u{fffc}', "#"), m.text())
+		};
+		c.wait(step, || seen() == (text.to_owned(), math.to_owned()))
+			.map_err(|e| format!("{e}: {:?}", seen()))
+	};
+	keys("End Right a")?;
+	is("Right leaves the box", "one\n#a\nthree", "12")?;
+	keys("Left Left 3")?;
+	is("Left enters it at its end", "one\n#a\nthree", "123")?;
+	keys("Home Left b")?;
+	is("Left leaves it", "one\nb#a\nthree", "123")?;
+	keys("Right 4")?;
+	is("Right enters it at its start", "one\nb#a\nthree", "4123")?;
+	// The line the letter lands in; the column depends on the font.
+	let line = |step: &str, n: i32, letter: char| {
+		c.wait(step, || {
+			let b = v.buffer();
+			let (Some(from), to) = (b.iter_at_line(n), b.iter_at_line(n + 1)) else {
+				return false;
+			};
+			let to = to.unwrap_or_else(|| b.end_iter());
+			b.slice(&from, &to, true).contains(letter) && m.text() == "4123"
+		})
+	};
+	keys("Up c")?;
+	line("Up leaves it", 0, 'c')?;
+	m.grab_focus();
+	keys("Down d")?;
+	line("Down leaves it", 2, 'd')?;
+	w.activate("close-document");
+	c.h.answer("Save Document", "No")?;
+	c.wait("closed", || w.document_titles().len() == open)
+}
