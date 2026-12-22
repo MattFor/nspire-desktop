@@ -95,11 +95,31 @@ fn window_chosen_pane(c: &Ctx) -> Result<(), String> {
 	check(shape() == whole, || format!("{whole:?} became {:?}", shape()))?;
 	choose((true, true), "6")?;
 	c.wait("four", || t.pane_count() == 4)?;
+	c.h.shot("window-four-panes.png")?;
+	let notes_stay = |after: &str| -> Result<(), String> {
+		c.wait("three applications", || t.pane_count() == 3)?;
+		c.h.pump(300);
+		t.set_active(2);
+		let at = notes(&t).and_then(|v| quarter(&v));
+		check(at == Some((false, true)), || {
+			format!("Notes stands at {at:?} after {after}")
+		})
+	};
 	w.activate("undo");
-	c.wait("three again", || t.pane_count() == 3)?;
+	notes_stay("Undo")?;
 	w.activate("redo");
 	c.wait("four again", || t.pane_count() == 4)?;
-	c.h.shot("window-four-panes.png").map(drop)
+	w.activate("undo");
+	notes_stay("Redo and Undo")?;
+	// Another page with free panes leaves the first one as it is.
+	w.activate("insert-page");
+	t.insert_app(NewApp::Notes);
+	t.select_layout(nspire_doc::Layout::FOUR);
+	c.h.pump(300);
+	choose((true, true), "6")?;
+	c.wait("Notes on page 1.2", || t.pane_count() == 2)?;
+	t.go_to(PageId { problem: 0, page: 0 });
+	notes_stay("work on another page")
 }
 
 /// The words in quotes in `text` that name a symbolic icon.

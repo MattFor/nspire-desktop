@@ -1479,8 +1479,7 @@ pub fn frame_save_to_handheld_columns(c: &Ctx) -> Result<(), String> {
 }
 
 /// Cancel stops a file inside its transfer when the handheld is slow: the driver checks Cancel whenever the
-/// handheld stays silent for a quarter second, so the file ends at once instead of after minutes. (A link that
-/// flows without such pauses is checked only between files.)
+/// handheld stays silent for a quarter second, so the file ends at once instead of after minutes.
 pub fn frame_cancel_inside_file(c: &Ctx) -> Result<(), String> {
 	let w = &c.w;
 	if w.selected_handheld().is_none() {

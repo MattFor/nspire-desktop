@@ -173,9 +173,10 @@ pub struct TabInner {
 	preview: Cell<PageSize>,
 	/// A layout chosen with more slots than the page has applications; stored once the slots are filled.
 	pending: Cell<Option<Layout>>,
-	/// The panes that the applications of a page with free panes stand in, when they are not the first ones. A
+	/// The panes that the applications of a page with free panes stand in, by page, layout code and number of
+	/// applications (Undo goes back to the list of fewer applications), when they are not the first ones. A
 	/// document has no place for this: opened again, its applications stand in the first panes.
-	places: RefCell<Option<(PageId, Vec<usize>)>>,
+	places: RefCell<HashMap<(PageId, u32, usize), Vec<usize>>>,
 	/// The free pane that had the keyboard last.
 	free_pane: Cell<Option<usize>>,
 	/// A divider drag is being stored: the page keeps its views.
@@ -742,12 +743,13 @@ impl DocTab {
 		self.flush();
 		let p = self.page.get();
 		let n = self.pane_count();
+		let free = self.free_slots(n);
 		let pane = PaneId {
 			problem: p.problem,
 			page: p.page,
-			pane: self.next_place(n).1,
+			pane: free.map_or(0, |(layout, _)| self.next_place(layout, n).1),
 		};
-		let ok = match self.free_slots(n) {
+		let ok = match free {
 			Some((layout, slots)) => {
 				let edits = vec![Edit::PasteApp { pane, app }, Edit::SetLayout { page: p, layout }];
 				self.fill_slot(edits, layout, slots, "Paste")
@@ -768,17 +770,15 @@ impl DocTab {
 			.and_then(|l| model::layout_slots(l.code).filter(|&s| s > n).map(|s| (l, s)))
 	}
 
-	/// The panes that the `n` applications of the current page stand in.
-	fn places(&self, n: usize) -> Vec<usize> {
-		match &*self.places.borrow() {
-			Some((page, places)) if *page == self.page.get() && places.len() == n => places.clone(),
-			_ => (0..n).collect(),
-		}
+	/// The panes that the `n` applications of the current page stand in, in `layout` with free panes.
+	fn places(&self, layout: Layout, n: usize) -> Vec<usize> {
+		let kept = self.places.borrow().get(&(self.page.get(), layout.code, n)).cloned();
+		kept.unwrap_or_else(|| (0..n).collect())
 	}
 
 	/// The pane for the next application of the current page with `n` of them, and its place among them.
-	fn next_place(&self, n: usize) -> (usize, usize) {
-		model::free_place(&self.places(n), self.free_pane.get())
+	fn next_place(&self, layout: Layout, n: usize) -> (usize, usize) {
+		model::free_place(&self.places(layout, n), self.free_pane.get())
 	}
 
 	/// Put an application into the pane of [`DocTab::next_place`] with `edits`, which also set `layout` of `slots`
@@ -788,16 +788,18 @@ impl DocTab {
 		if n + 1 == slots {
 			self.pending.set(None);
 		}
-		let (slot, at) = self.next_place(n);
-		let mut places = self.places(n);
+		let (slot, at) = self.next_place(layout, n);
+		let mut places = self.places(layout, n);
 		places.insert(at, slot);
-		let old = self.places.replace(Some((self.page.get(), places)));
+		// The list for `n` applications stays for Undo.
+		self.places
+			.borrow_mut()
+			.insert((self.page.get(), layout.code, n + 1), places);
 		let before = self.active.replace(at);
 		let ok = self.transaction(label, edits, None, false);
 		if !ok {
 			self.active.set(before);
 			self.pending.set(Some(layout));
-			self.places.replace(old);
 		}
 		ok
 	}
@@ -1333,7 +1335,7 @@ impl DocTab {
 		}
 		let total = n + empty_slots;
 		let places = if empty_slots > 0 {
-			self.places(n)
+			self.places(layout, n)
 		} else {
 			(0..n).collect()
 		};
@@ -1609,7 +1611,7 @@ impl DocTab {
 			let pane = PaneId {
 				problem: p.problem,
 				page: p.page,
-				pane: self.next_place(n).1,
+				pane: self.next_place(layout, n).1,
 			};
 			let edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page: p, layout }];
 			self.fill_slot(edits, layout, slots, "Add Application");
@@ -1669,7 +1671,7 @@ impl DocTab {
 		let pane = PaneId {
 			problem: page.problem,
 			page: page.page,
-			pane: self.next_place(n).1,
+			pane: self.next_place(layout, n).1,
 		};
 		let mut edits = vec![Edit::InsertApp { pane, app }, Edit::SetLayout { page, layout }];
 		edits.extend(more(pane));
@@ -1850,7 +1852,7 @@ impl DocTab {
 			return;
 		}
 		self.flush();
-		self.places.take();
+		self.places.borrow_mut().remove(&(self.page.get(), layout.code, n));
 		self.pending.set((slots > n).then_some(layout));
 		if slots == n && layout != current {
 			self.apply(Edit::SetLayout {
@@ -1909,6 +1911,7 @@ impl DocTab {
 			edits.extend(layout.map(|layout| Edit::SetLayout { page, layout }));
 		}
 		edits.extend(keep);
+		self.places.borrow_mut().remove(&(page, layout.code, n - 1));
 		self.active.set(0);
 		self.pending.set(None);
 		self.transaction(label, edits, None, false);
