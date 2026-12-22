@@ -86,7 +86,7 @@ impl Drop for Editors {
 
 impl Editors {
 	/// Editors over the main child of `over`.
-	pub fn new(over: &gtk::Overlay, send: Send) -> Rc<Editors> {
+	pub fn new(over: &gtk::Overlay, handheld: bool, send: Send) -> Rc<Editors> {
 		let css = gtk::CssProvider::new();
 		if let Some(d) = gdk::Display::default() {
 			// The page is paper in every theme.
@@ -100,7 +100,7 @@ impl Editors {
 			list: RefCell::default(),
 			focus: RefCell::default(),
 			css,
-			text: Text::default(),
+			text: Text::new(handheld),
 			name: format!("lua-{}", glib::uuid_string_random()),
 			restyling: Cell::default(),
 			restyled: Cell::default(),

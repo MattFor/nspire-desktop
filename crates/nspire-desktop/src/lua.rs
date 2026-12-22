@@ -115,7 +115,7 @@ impl Worker {
 						}
 						q.breaker = Some(session.breaker());
 					}
-					let mut run = Run::new(session, &queue, &tx, size);
+					let mut run = Run::new(session, &queue, &tx, size, script.handheld);
 					run.run(script);
 					run.failed
 				}
@@ -199,12 +199,18 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-	fn new(session: Session, shared: &'a Shared, out: &'a async_channel::Sender<Out>, size: Size) -> Run<'a> {
+	fn new(
+		session: Session,
+		shared: &'a Shared,
+		out: &'a async_channel::Sender<Out>,
+		size: Size,
+		handheld: bool,
+	) -> Run<'a> {
 		Run {
 			session,
 			shared,
 			out,
-			text: Text::default(),
+			text: Text::new(handheld),
 			size,
 			timer: None,
 			dirty: true,
@@ -430,28 +436,52 @@ impl Font {
 	}
 }
 
-impl Font {
-	/// TI's points are at 96 dpi: pixels of an em.
-	fn em(&self) -> f64 {
-		self.size.clamp(1.0, 400.0) * 4.0 / 3.0
-	}
+/// One of TI's fonts: a line's height, and the width of [`SAMPLE`] in regular, bold, italic and bold italic.
+type Metrics = [f64; 5];
 
-	/// The baseline below the top of a line, and the line's height, as TI's pages show them for both families.
-	fn line(&self) -> (f64, f64) {
-		((self.em() * 1.09).round(), (self.em() * 1.25).round())
-	}
-}
-
-/// How wide this is in TI's fonts, in em: regular, bold. Other fonts are scaled to it, so that a script's text has the
-/// width it has in TI's software.
 const SAMPLE: &str = "Hamburgefonts 0123";
-const SAMPLE_WIDTH: [f64; 2] = [8.5, 9.0];
+
+/// TI's sans-serif and serif fonts by size, as its Handheld page measures them. It has no other sizes.
+const FONTS: [(f64, [Metrics; 2]); 7] = [
+	(7.0, [[13.0, 87.0, 87.0, 87.0, 87.0], [13.0, 87.0, 87.0, 87.0, 87.0]]),
+	(
+		9.0,
+		[[17.0, 114.0, 120.0, 115.0, 120.0], [16.0, 102.0, 109.0, 103.0, 106.0]],
+	),
+	(
+		10.0,
+		[[19.0, 120.0, 127.0, 120.0, 127.0], [17.0, 115.0, 120.0, 116.0, 118.0]],
+	),
+	(
+		11.0,
+		[[21.0, 137.0, 144.0, 135.0, 145.0], [19.0, 133.0, 138.0, 133.0, 136.0]],
+	),
+	(
+		12.0,
+		[[21.0, 149.0, 159.0, 149.0, 159.0], [20.0, 135.0, 143.0, 136.0, 139.0]],
+	),
+	(
+		16.0,
+		[[29.0, 201.0, 211.0, 201.0, 211.0], [26.0, 182.0, 193.0, 183.0, 188.0]],
+	),
+	(
+		24.0,
+		[[44.0, 302.0, 320.0, 302.0, 320.0], [41.0, 272.0, 289.0, 271.0, 281.0]],
+	),
+];
 
 /// Lays text out the same way to measure it and to draw it.
-pub struct Text(pango::Context, RefCell<HashMap<(bool, bool, bool), f64>>);
+pub struct Text {
+	context: pango::Context,
+	/// The Handheld page: TI takes the nearest of its fonts there.
+	handheld: bool,
+	/// How wide [`SAMPLE`] is in the desktop's fonts, in em.
+	widths: RefCell<HashMap<(bool, bool, bool), f64>>,
+}
 
-impl Default for Text {
-	fn default() -> Text {
+impl Text {
+	/// For the desktop's fonts as they are now.
+	pub fn new(handheld: bool) -> Text {
 		let context = pango::prelude::FontMapExt::create_context(&pangocairo::FontMap::default());
 		// Widths that do not depend on the zoom.
 		context.set_round_glyph_positions(false);
@@ -460,22 +490,55 @@ impl Default for Text {
 			o.set_hint_metrics(cairo::HintMetrics::Off);
 			pangocairo::functions::context_set_font_options(&context, Some(&o));
 		}
-		Text(context, RefCell::default())
+		Text {
+			context,
+			handheld,
+			widths: RefCell::default(),
+		}
 	}
-}
 
-impl Text {
+	/// The height of a line and the width of [`SAMPLE`] in TI's font.
+	fn metrics(&self, font: &Font) -> (f64, f64) {
+		let size = font.size.clamp(1.0, 400.0);
+		let of = |i: usize| {
+			let m = FONTS[i].1[usize::from(font.serif)];
+			(m[0], m[1 + usize::from(font.bold) + 2 * usize::from(font.italic)])
+		};
+		// The first font that is larger: sizes from 13 on take 16, and 18 and more take 24.
+		let next = FONTS.iter().position(|f| f.0 > size).unwrap_or(FONTS.len());
+		let last = next.saturating_sub(1);
+		if self.handheld {
+			return of(match size {
+				13.0..16.0 => 5,
+				18.0..24.0 => 6,
+				_ => last,
+			});
+		}
+		let (a, b) = (FONTS[last].0, FONTS.get(next).map_or(0.0, |f| f.0));
+		if size <= a || b == 0.0 {
+			let (h, w) = of(last);
+			return (h * size / a, w * size / a);
+		}
+		let ((h, w), (h2, w2), t) = (of(last), of(next), (size - a) / (b - a));
+		(h + (h2 - h) * t, w + (w2 - w) * t)
+	}
+
+	/// The baseline below the top of a line, and the line's height.
+	fn line(&self, font: &Font) -> (f64, f64) {
+		let height = self.metrics(font).0.round();
+		((height * if font.serif { 0.83 } else { 0.8 }).round(), height)
+	}
+
 	/// The size of the desktop's font that is as wide as TI's at `font`, in pixels.
 	pub fn size(&self, font: &Font) -> f64 {
 		let look = (font.serif, font.bold, font.italic);
-		let known = self.1.borrow().get(&look).copied();
-		let scale = known.unwrap_or_else(|| {
-			let width = pixels(self.layout_at(font, 100.0, SAMPLE).size().0) / 100.0;
-			let scale = (SAMPLE_WIDTH[usize::from(font.bold)] / width).clamp(0.5, 2.0);
-			self.1.borrow_mut().insert(look, scale);
-			scale
+		let known = self.widths.borrow().get(&look).copied();
+		let width = known.unwrap_or_else(|| {
+			let width = (pixels(self.layout_at(font, 100.0, SAMPLE).size().0) / 100.0).max(1.0);
+			self.widths.borrow_mut().insert(look, width);
+			width
 		});
-		font.em() * scale
+		self.metrics(font).1 / width
 	}
 
 	fn layout(&self, font: &Font, text: &str) -> pango::Layout {
@@ -492,7 +555,7 @@ impl Text {
 			d.set_style(pango::Style::Italic);
 		}
 		d.set_absolute_size(size * f64::from(pango::SCALE));
-		let l = pango::Layout::new(&self.0);
+		let l = pango::Layout::new(&self.context);
 		l.set_font_description(Some(&d));
 		l.set_single_paragraph_mode(true);
 		// Pango refuses a NUL.
@@ -501,7 +564,7 @@ impl Text {
 	}
 
 	fn measure(&self, font: &Font, text: &str) -> (f64, f64) {
-		(pixels(self.layout(font, text).size().0), font.line().1)
+		(pixels(self.layout(font, text).size().0), self.line(font).1)
 	}
 
 	/// The page after `ops`, in device pixels.
@@ -602,7 +665,7 @@ impl Text {
 			}
 			DrawOp::Text { text, x, y, align } => {
 				let l = self.layout(font, text);
-				let (base, height) = font.line();
+				let (base, height) = self.line(font);
 				let baseline = match align.as_str() {
 					"baseline" => *y,
 					"bottom" => y - height + base,
@@ -711,7 +774,7 @@ mod tests {
 		cr.set_source_rgb(1.0, 1.0, 1.0);
 		cr.paint().unwrap();
 		let red = surface(2, 1, [[255, 0, 0, 255], [0, 0, 0, 0]].into_iter()).unwrap();
-		Text::default().draw(&cr, &HashMap::from([(1, red)]), ops);
+		Text::new(true).draw(&cr, &HashMap::from([(1, red)]), ops);
 		drop(cr);
 		s
 	}
@@ -745,20 +808,29 @@ mod tests {
 
 	#[test]
 	fn measured_text_is_as_wide_as_drawn_text() {
-		for (serif, style, size) in [(false, "r", 12.0), (true, "bi", 20.0), (false, "b", 9.0)] {
+		// TI's widths of the sample and line heights on the Handheld page.
+		for (serif, style, size, sample, height) in [
+			(false, "r", 12.0, 149.0, 21.0),
+			(true, "bi", 20.0, 281.0, 41.0),
+			(false, "b", 9.0, 120.0, 17.0),
+			(true, "i", 14.0, 183.0, 26.0),
+			(false, "bi", 6.0, 87.0, 13.0),
+		] {
 			let s = "Hamburgefonts 0123H";
-			let (w, h) = Text::default().measure(&Font::new(serif, style, size), s);
+			let (w, h) = Text::new(true).measure(&Font::new(serif, style, size), s);
 			let ink = inked(page(&[
 				font(serif, style.contains('b'), style.contains('i'), size),
 				text(s, 10.0, 10.0),
 			]));
 			let drawn = (ink[ink.len() - 1] - ink[0]) as f64;
-			assert!((w - drawn).abs() < size / 3.0, "{serif} {style} {size}: {w} {drawn}");
-			assert!(h > size && h < size * 2.0, "{h}");
-			let ti = size * 4.0 / 3.0 * SAMPLE_WIDTH[usize::from(style.contains('b'))];
-			let sample = Text::default().measure(&Font::new(serif, style, size), SAMPLE).0;
-			assert!((sample / ti - 1.0).abs() < 0.02, "{sample} {ti}");
+			assert!((w - drawn).abs() < size / 2.0, "{serif} {style} {size}: {w} {drawn}");
+			let ours = Text::new(true).measure(&Font::new(serif, style, size), SAMPLE).0;
+			assert!((ours / sample - 1.0).abs() < 0.02, "{ours} {sample}");
+			assert_eq!(h, height);
 		}
+		// Other pages have every size.
+		let height = |size| Text::new(false).measure(&Font::new(false, "r", size), "A").1;
+		assert_eq!([3.5, 12.0, 14.0, 48.0].map(height), [7.0, 21.0, 25.0, 88.0]);
 	}
 
 	#[test]

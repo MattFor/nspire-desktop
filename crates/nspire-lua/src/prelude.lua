@@ -4,7 +4,8 @@
 local emit, ask, op, to_text, from_text, clean, uchar, load_text = ...
 local type, tostring, tonumber, error, pairs, ipairs, unpack, select, setmetatable, newproxy =
   type, tostring, tonumber, error, pairs, ipairs, unpack, select, setmetatable, newproxy
-local floor, ceil, abs, sin, cos, rad = math.floor, math.ceil, math.abs, math.sin, math.cos, math.rad
+local floor, ceil, abs, max, min, sin, cos, rad =
+  math.floor, math.ceil, math.abs, math.max, math.min, math.sin, math.cos, math.rad
 local find, sub, gsub, byte, lower, gmatch, format, concat = string.find, string.sub, string.gsub, string.byte,
   string.lower, string.gmatch, string.format, table.concat
 local rawpcall, rawxpcall = pcall, xpcall
@@ -185,9 +186,9 @@ function gc:setColorRGB(r, g, b)
     local v = between(r, 0, 0xFFFFFF, 1, 'setColorRGB', 'value must be a RGB hex integer encoded as 0xRRGGBB')
     r, g, b = floor(v / 65536), floor(v / 256) % 256, v % 256
   else
-    r = between(r, 0, 255, 1, 'setColorRGB', 'value must be 0 to 255')
-    g = between(g, 0, 255, 2, 'setColorRGB', 'value must be 0 to 255')
-    b = between(b, 0, 255, 3, 'setColorRGB', 'value must be 0 to 255')
+    -- TI takes any number here.
+    local function part(v, n) return max(0, min(255, floor(want(v, 'number', n, 'setColorRGB')))) end
+    r, g, b = part(r, 1), part(g, 2), part(b, 3)
   end
   draw('color', r, g, b)
 end
@@ -234,9 +235,7 @@ for name, kind in pairs { drawArc = 'arc', fillArc = 'fillarc' } do
 end
 function gc:clipRect(what, x, y, w, h)
   what = want(what, 'string', 1, 'clipRect')
-  if not clips[what] or what == 'intersect' and level >= 2 then
-    bad(1, 'clipRect', "invalid option '" .. what .. "'")
-  end
+  if not clips[what] then bad(1, 'clipRect', "invalid option '" .. what .. "'") end
   draw('clip', what, coord(x or 0, 2, 'clipRect'), coord(y or 0, 3, 'clipRect'), coord(w or width, 4, 'clipRect'),
     coord(h or height, 5, 'clipRect'))
 end
@@ -430,9 +429,12 @@ end
 
 -- var
 var = {}
-function var.store(name, value)
+function var.store(name, ...)
   name = want(name, 'string', 1, 'store')
-  if value == nil then bad(2, 'store', 'value expected') end
+  if select('#', ...) == 0 then bad(2, 'store', 'value expected') end
+  local value = ...
+  local kind = type(value)
+  if kind ~= 'number' and kind ~= 'string' and kind ~= 'table' and kind ~= 'boolean' then return 'unimplemented type' end
   local text = to_text(value)
   if not text or ask('store', name, text) ~= 'ok' then return 'cannot store' end
 end
@@ -467,7 +469,9 @@ end
 function var.storeAt(name, value, col, row)
   name, value = want(name, 'string', 1, 'storeAt'), want(value, 'number', 2, 'storeAt')
   col, row = cell(col, row, 3, 'storeAt')
-  local all = recall(name)
+  local all, fault = recall(name)
+  -- A new name makes a list.
+  if all == nil and find(fault, 'cannot recall', 1, true) then all = {} end
   local list = type(all) == 'table' and row > 0 and type(all[row]) == 'table' and all[row] or all
   if type(list) ~= 'table' or type(list[1]) == 'table' or col > #list + (list == all and 1 or 0) then
     return 'cannot store'
@@ -477,8 +481,22 @@ function var.storeAt(name, value, col, row)
 end
 function var.makeNumericList(name) return var.store(want(name, 'string', 1, 'makeNumericList'), {}) end
 function var.list() return { ask('list') } end
-function var.monitor(name) emit('monitor', want(name, 'string', 1, 'monitor'), '1') end
-function var.unmonitor(name) emit('monitor', want(name, 'string', 1, 'unmonitor'), '0') end
+-- 0 for done; TI's numbers for a name that is none (-6) and for one that is not monitored (-5).
+local monitored = {}
+function var.monitor(name)
+  name = want(name, 'string', 1, 'monitor')
+  if name == '' or find(name, '^[%d%p%s]') and sub(name, 1, 1) ~= '_' then return -6 end
+  monitored[lower(name)] = true
+  emit('monitor', name, '1')
+  return 0
+end
+function var.unmonitor(name)
+  name = want(name, 'string', 1, 'unmonitor')
+  if not monitored[lower(name)] then return -5 end
+  monitored[lower(name)] = nil
+  emit('monitor', name, '0')
+  return 0
+end
 
 -- math over the CAS
 local digits = { 'Float' }
@@ -768,6 +786,7 @@ function host.start(api, w, h, handheld, state, source, ...)
   level = tonumber(api) or 2.7
   platform.apilevel, platform.apiLevel = api, api
   host.handheld = handheld == '1'
+  host.size(w, h)
   local images = { ... }
   for i = 1, #images, 3 do
     _R.IMG[images[i]] = { resource = -(i + 2) / 3, w = tonumber(images[i + 1]), h = tonumber(images[i + 2]) }

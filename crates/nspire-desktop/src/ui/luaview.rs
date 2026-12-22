@@ -799,7 +799,7 @@ impl LuaView {
 				s.handler(name, args);
 			}
 		};
-		let _ = st.editors.set(Editors::new(&over, Box::new(send)));
+		let _ = st.editors.set(Editors::new(&over, st.handheld, Box::new(send)));
 		connect_input(&st, &screen, &over);
 		LuaView {
 			root: root.upcast(),
@@ -1040,8 +1040,8 @@ pub(super) fn key_event(
 	}
 	let arrow = |d: &str| Some(("arrowKey", vec![d.to_owned()]));
 	match key {
-		Key::Return => event("returnKey"),
-		Key::KP_Enter => event("enterKey"),
+		// TI's software sends Enter for both; `returnKey` is a key of the handheld.
+		Key::Return | Key::KP_Enter => event("enterKey"),
 		Key::Escape => event("escapeKey"),
 		Key::Tab | Key::KP_Tab => event("tabKey"),
 		Key::ISO_Left_Tab => event("backtabKey"),
@@ -1069,7 +1069,7 @@ mod tests {
 		let none = gdk::ModifierType::empty();
 		let ctrl = gdk::ModifierType::CONTROL_MASK;
 		let name = |k, m, c| key_event(k, m, c).map(|(n, a)| format!("{n} {}", a.join(" ")));
-		assert_eq!(name(gdk::Key::Return, none, [false; 3]).as_deref(), Some("returnKey "));
+		assert_eq!(name(gdk::Key::Return, none, [false; 3]).as_deref(), Some("enterKey "));
 		assert_eq!(name(gdk::Key::a, none, [false; 3]).as_deref(), Some("charIn a"));
 		assert_eq!(name(gdk::Key::Up, none, [false; 3]).as_deref(), Some("arrowKey up"));
 		assert_eq!(name(gdk::Key::Delete, ctrl, [false; 3]).as_deref(), Some("clearKey "));

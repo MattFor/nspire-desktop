@@ -175,8 +175,8 @@ fn a_wrong_argument_names_the_line() {
 			"bad argument #1 to 'setFont' (invalid option 'arial')",
 		),
 		(
-			"gc:setColorRGB(1, 2, 300)",
-			"bad argument #3 to 'setColorRGB' (value must be 0 to 255)",
+			"gc:setColorRGB(1, 2, 'x')",
+			"bad argument #3 to 'setColorRGB' (number expected, got string)",
 		),
 		(
 			"gc:drawPolyLine({1})",
@@ -230,7 +230,7 @@ fn platform_and_modules() {
 			 print(platform.withGC(function(a, gc) return a, gc:getStringWidth('abcd') end, 5))\n\
 			 local color = require 'color' print(color.red, locale.name(), touch.enabled())"
 		),
-		"7\ttrue\t2.7\tfalse\n0\t0\n5\t48\n16711680\ten\tfalse"
+		"7\ttrue\t2.7\tfalse\n318\t212\n5\t48\n16711680\ten\tfalse"
 	);
 	let mut s = Script::new("platform.apilevel = '1.0'\nfunction on.create() print('created', platform.apilevel) end");
 	assert_eq!(s.out(), "created\t1.0");
@@ -265,13 +265,15 @@ fn variables_of_the_document() {
 		 print(var.store('m', {{1, 2}, {3, 4}}), var.recallAt('m', 1, 2))\n\
 		 print(var.store('t', {x = 1}), var.store('g', print))\n\
 		 print(var.storeAt('a', 9, 4), #var.recall('a'), var.storeAt('a', 9, 9))\n\
-		 print(var.makeNumericList('e'), #var.recall('e'), #var.list())\nvar.monitor('a')\n\
+		 print(var.makeNumericList('e'), #var.recall('e'), #var.list())\n\
+		 print(var.storeAt('new', 9, 1), var.recallAt('new', 1), var.store('m', nil))\n\
+		 print(var.monitor('b'), var.monitor('1x'), var.unmonitor('c'), var.unmonitor('b'), var.monitor('a'))\n\
 		 function on.varChange(names) print(#names, names[1]) return -1 end",
 	);
 	assert_eq!(
 		s.out(),
 		"3\t2\t{1,2,3}\nnil\tcannot recall variable nothing\nnil\tincompatible data type\nnil\t3\n\
-		 cannot store\tcannot store\nnil\t4\tcannot store\nnil\t0\t4"
+		 cannot store\tunimplemented type\nnil\t4\tcannot store\nnil\t0\t4\nnil\t9\tunimplemented type\n0\t-6\t-5\t0\t0"
 	);
 	assert_eq!(s.variables[2].1, "[[1,2][3,4]]");
 	assert_eq!(s.call("monitor"), ["a", "1"]);

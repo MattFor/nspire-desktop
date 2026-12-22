@@ -3670,9 +3670,16 @@ The API follows TI's scripting documentation, level 2.7 **[TI]**. Error texts ar
 | `require 'physics'`                  | left out: Chipmunk is C code that needs unsafe bindings, which this workspace forbids. The script gets TI's error for an API level without this library |
 
 **Drawing `[live]`.** A pen is 1, 3 or 5 pixels of the page wide (thin, medium, thick). Of a dotted line one pen width
-shows and two do not, of a dashed one three show and two do not. A font size of 12 is an em of 16 pixels; a line of it
-is 20 pixels high with its baseline 17 below the top. Text without an alignment hangs from its top. The app scales the
-desktop's fonts to the width of TI's, so single letters can be a little wider or narrower.
+shows and two do not, of a dashed one three show and two do not. The Handheld page has fonts of 7, 9, 10, 11, 12, 16
+and 24 points only: a smaller size than 9 takes 7, 13 to 17 take 16, and 18 and more take 24. A sans-serif line of 12
+points is 21 pixels high with its baseline 17 below the top. Text without an alignment hangs from its top. The app has
+TI's line heights and scales the desktop's fonts to the width of TI's, so single letters can be a little wider or
+narrower. The Computer page was not measured: there every size counts, between the measured ones.
+
+**Return values and errors `[live]`.** `var.store` answers `unimplemented type` for `nil`; here for a function too. `var.monitor`
+gives 0, or −6 for a name that is none; `var.unmonitor` gives −5 for a variable that was not monitored. `var.storeAt`
+on a new name makes a list. Enter calls `on.enterKey`, also on the main keyboard. While the script starts, TI refuses
+`math.eval` and `math.evalStr` with `cannot execute during initialization`; this app answers.
 
 **Variables.** What a script stores is one undo step until the user changes something. A locked variable stays, and
 `var.store` returns `cannot store`. `on.varChange` hears of changes that others make to monitored variables. When it
