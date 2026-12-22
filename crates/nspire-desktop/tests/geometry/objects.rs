@@ -144,7 +144,7 @@ pub fn editor_geometry_mathdraw(c: &Ctx) -> Result<(), String> {
 		let g = figure(&t.doc.borrow())?;
 		let (f, _) = g.figure();
 		f.shapes()
-			.into_iter()
+			.iter()
 			.filter_map(|s| match s.as_ref()? {
 				nspire_geo::Shape::Line(a, b) => (*b - *a).unit(),
 				_ => None,
@@ -385,6 +385,9 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	}
 	c.wait("a triangle", || count("triangle_ppp") == 1)?;
 	w.activate_with("geometry-menu", "midpoint");
+	c.wait("the hint", || {
+		v.hint_shown().is_some_and(|h| h.starts_with("Midpoint: "))
+	})?;
 	click(c, &v, 45.0, 44.0)?;
 	c.wait("the middle of a side", || {
 		count("side_pol") == 1 && count("midpt_s") == 1
@@ -395,8 +398,10 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 	c.wait("the bisector of two corners", || count("perpbis_pp") == 1)?;
 	w.activate_with("geometry-menu", "point-on");
 	click(c, &v, 50.5, 49.0)?;
+	click(c, &v, 50.5, 49.0)?;
 	c.wait("a point on the triangle", || count("pton_pol") == 1)?;
 	w.activate_with("geometry-menu", "pointer");
+	c.wait("no hint", || v.hint_shown().is_none())?;
 
 	let items = || {
 		crate::frame::find_type(v.root.upcast_ref(), "GtkPopoverMenu")
@@ -409,15 +414,17 @@ pub fn editor_geometry_context_menu(c: &Ctx) -> Result<(), String> {
 		c.h.xdotool(&["mousemove", &sx.to_string(), &sy.to_string(), "click", "3"])
 			.map(|_| ())
 	};
-	right(42.0, 44.0)?;
-	c.wait("the side's menu", || !items().is_empty())?;
+	right(37.0, 53.55)?;
+	c.wait("the bisector's menu", || !items().is_empty())?;
 	c.h.shot("geometry-context-menu.png")?;
-	check(items() == ["Attributes", "Hide", "Set Conditions", "Delete"], || {
-		format!("{:?}", items())
-	})?;
-	c.h.xdotool(&["key", "Down", "Down", "Return"])?;
-	c.wait("the side hidden", || {
-		objects().iter().any(|o| o.constructor == "side_pol" && !o.shown)
+	// GTK can keep the label of an earlier tooltip after the items.
+	check(
+		items().starts_with(&["Attributes", "Hide", "Set Conditions", "Delete"].map(str::to_owned)),
+		|| format!("{:?}", items()),
+	)?;
+	c.h.xdotool(&["key", "Down", "Return"])?;
+	c.wait("the bisector hidden", || {
+		objects().iter().any(|o| o.constructor == "perpbis_pp" && !o.shown)
 	})?;
 	c.wait("the menu gone", || items().is_empty())?;
 	right(62.0, 58.0)?;

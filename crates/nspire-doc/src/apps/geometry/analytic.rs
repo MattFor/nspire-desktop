@@ -228,15 +228,15 @@ impl Geometry {
 			.collect()
 	}
 
-	/// The characters and place of a text that shows two coordinates or a line's equation; no characters where
-	/// there is nothing to show.
+	/// The characters and place of a text that shows two coordinates or a line's equation, and whether it is attached;
+	/// no characters where there is nothing to show.
 	pub(super) fn analytic_text(
 		&self,
 		o: &FigObject,
 		by_ti: &HashMap<u32, &Shape>,
 		coordinates: &HashMap<u32, Option<f64>>,
 		points: &HashMap<u32, u32>,
-	) -> Option<(String, Pt)> {
+	) -> Option<(String, Pt, bool)> {
 		let (text, anchor) = if o.constructor == "equa_l" {
 			let line = by_ti.get(o.parents.first()?)?;
 			let (a, b, ..) = line.linear()?;
@@ -245,7 +245,7 @@ impl Geometry {
 		} else {
 			let (x, y) = (o.parents.first()?, o.parents.get(1)?);
 			let (Some(vx), Some(vy)) = (*coordinates.get(x)?, *coordinates.get(y)?) else {
-				return Some((String::new(), Pt::new(0.0, 0.0)));
+				return Some((String::new(), Pt::new(0.0, 0.0), false));
 			};
 			let Some(Shape::Point(q)) = by_ti.get(points.get(x)?) else {
 				return None;
@@ -257,9 +257,9 @@ impl Geometry {
 			self.kept_place(o)?
 		} else {
 			let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
-			self.inside(anchor + d, &text)
+			anchor + d
 		};
-		Some((text, at))
+		Some((text, at, !o.detached))
 	}
 
 	/// Coordinates with a value under a billionth of the window's span as 0, as Analyze Graph's points show them.

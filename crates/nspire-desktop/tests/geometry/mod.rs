@@ -3,6 +3,7 @@
 mod graph_texts;
 mod objects;
 mod on_graphs;
+mod path;
 
 use gtk::prelude::*;
 use nspire_desktop::ui::geometry::{GeometryView, Tool};
@@ -40,6 +41,7 @@ pub(super) const TESTS: &[(&str, Test)] = &[
 	("editor_geometry_mathdraw", objects::editor_geometry_mathdraw),
 	("editor_graphs_mathdraw", objects::editor_graphs_mathdraw),
 	("editor_graphs_coordinates", objects::editor_graphs_coordinates),
+	("editor_graphs_path_plot", path::editor_graphs_path_plot),
 	("editor_geometry_guides", objects::editor_geometry_guides),
 	("editor_geometry_context_menu", objects::editor_geometry_context_menu),
 ];
@@ -713,6 +715,23 @@ fn screen(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(i32, i32), Strin
 	Ok((pt.x().round() as i32, pt.y().round() as i32))
 }
 
+/// A real drag on the page from page point `from` to `to`.
+fn drag(c: &Ctx, v: &GeometryView, from: [f64; 2], to: [f64; 2]) -> Result<(), String> {
+	let (x0, y0) = screen(c, v, from[0], from[1])?;
+	let (x1, y1) = screen(c, v, to[0], to[1])?;
+	c.h.xdotool(&["mousemove", &x0.to_string(), &y0.to_string()])?;
+	c.h.pump(150);
+	c.h.xdotool(&["mousedown", "1"])?;
+	c.h.pump(150);
+	for i in 1..=10 {
+		let (x, y) = (x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10);
+		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
+		c.h.pump(30);
+	}
+	c.h.xdotool(&["mouseup", "1"])?;
+	Ok(())
+}
+
 /// One real click on the page at page point `(x, y)`.
 fn click(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
 	let (sx, sy) = screen(c, v, x, y)?;
@@ -734,7 +753,7 @@ fn click_px(c: &Ctx, v: &GeometryView, x: f64, y: f64) -> Result<(), String> {
 	Ok(())
 }
 
-/// With the mouse: a segment and its length, a ray (its `sm2` the click's distance, run 6), Measurement transfer of
+/// With the mouse: a segment and its length, a ray (its `sm2` the click's distance, at least 6), Measurement transfer of
 /// the length onto the ray (the point follows the segment), Calculate of a text with the length for its variable
 /// (the result follows too), and Attributes making the segment thick and dotted.
 pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
@@ -755,7 +774,7 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 	let steps: &[(&str, &[(f64, f64)])] = &[
 		("segment", &[(40.0, 54.0), (46.0, 54.0)]),
 		("length", &[(43.0, 54.0), (43.0, 56.0)]),
-		("ray", &[(40.0, 46.0), (44.0, 46.0)]),
+		("ray", &[(40.0, 46.0), (48.0, 46.0)]),
 	];
 	for (tool, clicks) in steps {
 		w.activate_with("geometry-menu", tool);
@@ -773,7 +792,7 @@ pub fn editor_geometry_attributes(c: &Ctx) -> Result<(), String> {
 		.and_then(|(_, s)| s.split_once("sm2>"))
 		.and_then(|(_, s)| s.split('<').next())
 		.and_then(|s| s.parse::<f64>().ok());
-	check(sm2.is_some_and(|d| (d - 4.0).abs() < 0.1), || {
+	check(sm2.is_some_and(|d| (d - 8.0).abs() < 0.1), || {
 		format!("ray sm2 {sm2:?}")
 	})?;
 	// A real click inside the length's text.
@@ -1014,21 +1033,32 @@ pub fn editor_geometry_mouse(c: &Ctx) -> Result<(), String> {
 	focus_main(c)?;
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("pointer", || v.tool() == Tool::Pointer)?;
-	let (x0, y0) = screen(c, &v, 40.0, 50.0)?;
-	let (x1, y1) = screen(c, &v, 42.0, 51.0)?;
-	c.h.xdotool(&["mousemove", &x0.to_string(), &y0.to_string()])?;
-	c.h.pump(150);
-	c.h.xdotool(&["mousedown", "1"])?;
-	c.h.pump(150);
-	for i in 1..=10 {
-		let (x, y) = (x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10);
-		c.h.xdotool(&["mousemove", &x.to_string(), &y.to_string()])?;
-		c.h.pump(30);
-	}
-	c.h.xdotool(&["mouseup", "1"])?;
+	drag(c, &v, [40.0, 50.0], [42.0, 51.0])?;
 	c.wait("A dragged", || {
 		a_at().is_some_and(|[x, y]| Pt::new(x, y).dist(Pt::new(42.0, 51.0)) < 0.1)
 	})?;
+	// The name goes alone.
+	let name_at = || {
+		let g = figure(&t.doc.borrow()).ok()?;
+		g.objects.iter().find(|o| o.constructor == "lbl_p").and_then(|o| o.at)
+	};
+	let (was, [x, y]) = (a_at(), name_at().ok_or("no name")?);
+	drag(c, &v, [x + 0.3, y - 0.8], [x + 3.3, y + 1.2])?;
+	c.wait("the name dragged", || {
+		name_at().is_some_and(|[u, v]| (u - x - 3.0).abs() < 0.1 && (v - y - 2.0).abs() < 0.1)
+	})?;
+	check(a_at() == was, || format!("A went too: {:?}", a_at()))?;
+	w.activate("undo");
+	c.wait("the name back", || name_at() == Some([x, y]))?;
+	let v = tab(c)?.geometry_view().ok_or("no Geometry view")?;
+	click(c, &v, x + 0.3, y - 0.8)?;
+	c.h.shot("geometry-name-selected.png")?;
+	c.h.xdotool(&["key", "Delete"])?;
+	c.wait("the name deleted", || {
+		name_at().is_none() && a_at().is_none() && count("point") == 1
+	})?;
+	w.activate("undo");
+	c.wait("the name again", || name_at() == Some([x, y]) && a_at() == was)?;
 	let at = a_at().ok_or("A")?;
 	let (fig, _) = figure(&t.doc.borrow())?.figure();
 	let through = fig.shapes().iter().flatten().find_map(|s| match s {

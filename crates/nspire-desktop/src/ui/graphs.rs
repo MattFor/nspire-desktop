@@ -35,6 +35,7 @@ mod diffeq;
 mod follow;
 mod image;
 mod label;
+mod pathplot;
 mod pick;
 mod sampling;
 mod sequence;
@@ -455,6 +456,9 @@ pub struct Inner {
 	sequences: RefCell<Vec<Sequence>>,
 	conics: RefCell<Vec<conic::Mark>>,
 	pictures: image::Pictures,
+	/// Trace ▸ Path Plot on the page, and what Path Setup sets.
+	path: RefCell<Option<pathplot::PathPlot>>,
+	path_setup: Cell<pathplot::PathSetup>,
 	/// The circle or conic whose number waits for its place, and the way its radius goes.
 	conic_pick: RefCell<Option<(String, nspire_geo::Pt)>>,
 	/// Trace Step.
@@ -853,6 +857,8 @@ impl GraphsView {
 			sequences: RefCell::default(),
 			conics: RefCell::default(),
 			pictures: image::Pictures::default(),
+			path: RefCell::default(),
+			path_setup: Cell::default(),
 			conic_pick: RefCell::default(),
 			trace_step: Cell::new(TraceStep::Automatic),
 			before_decimal: Cell::new(TraceStep::Automatic),
@@ -963,6 +969,9 @@ impl GraphsView {
 				let Some(x) = number(&e.text()) else {
 					return;
 				};
+				if v.path_to(x) {
+					return;
+				}
 				if let Tool::Analyze { kind, graphs, lower } = v.tool.get() {
 					v.analyze_at(kind, graphs, lower, x);
 				} else if let Some((target, _)) = v.trace.get() {
@@ -1677,7 +1686,7 @@ impl GraphsView {
 			.borrow()
 			.iter()
 			.enumerate()
-			.filter(|(_, c)| c.visible || hide_show)
+			.filter(|(i, c)| (c.visible || hide_show) && !self.path_has(Target::Function(*i)))
 		{
 			let Some((_, pieces)) = c.drawn.last() else {
 				continue;
@@ -1698,7 +1707,10 @@ impl GraphsView {
 			let _ = cr.stroke();
 		}
 		// Parametric and polar graphs.
-		for c in self.params.borrow().iter().filter(|c| c.visible || hide_show) {
+		for (i, c) in self.params.borrow().iter().enumerate() {
+			if !(c.visible || hide_show) || self.path_has(Target::Curve(i)) {
+				continue;
+			}
 			pen(
 				cr,
 				c.weight,
@@ -1757,6 +1769,7 @@ impl GraphsView {
 		}
 		self.draw_diffeq(cr, &vp, &fg, hide_show);
 		self.draw_conics(cr, &vp);
+		self.draw_path(cr, &vp);
 		// Scatter plots and sequences: a dot per pair in the plot's colour, the size of Analyze Graph's points.
 		let dots = |c: Option<&gdk::RGBA>, visible: bool, points: &[(f64, f64)], r: f64| {
 			set(&colour(c, visible));
@@ -1909,7 +1922,11 @@ impl GraphsView {
 			_ => self.trace_tip.set_visible(false),
 		}
 		let lines = match self.traced_all() {
-			all if all.is_empty() => self.trace_text_now().into_iter().collect::<Vec<_>>(),
+			all if all.is_empty() => self
+				.trace_text_now()
+				.into_iter()
+				.chain(self.path_texts())
+				.collect::<Vec<_>>(),
 			all => all
 				.into_iter()
 				.zip(
@@ -2146,13 +2163,22 @@ impl GraphsView {
 				let (at, x, y) = (self.coordinate(v), self.coordinate(x), self.coordinate(y));
 				Some((colour, format!("<i>{name}:</i> ( {x} , {y} ), <i>x</i>= {at}")))
 			}
+			_ => self.graph_text(target, v, self.snapped.get() == Some(nspire_plot::Interest::Zero)),
+		}
+	}
+
+	/// The coordinates of a function's or curve's point at `v`, and its colour; `zero` when it was found as a zero.
+	fn graph_text(&self, target: Target, v: f64, zero: bool) -> Option<(Option<gdk::RGBA>, String)> {
+		match target {
+			Target::Sequence(_) | Target::Solution(_) => None,
 			Target::Function(i) => {
 				let curves = self.curves.borrow();
 				let c = curves.get(i)?;
-				let y = match self.snapped.get() {
-					// sin(π) is 1.2e-16; TI shows a zero as 0.
-					Some(nspire_plot::Interest::Zero) => 0.0,
-					_ => c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(v)),
+				// sin(π) is 1.2e-16; TI shows a zero as 0.
+				let y = if zero {
+					0.0
+				} else {
+					c.compiled.as_ref().map_or(f64::NAN, |f| f.eval(v))
 				};
 				let text = format!("<b>{}:</b> ( {} , {} )", c.name, self.coordinate(v), self.coordinate(y));
 				Some((c.colour, text))
@@ -3064,7 +3090,7 @@ impl GraphsView {
 		let weak = Rc::downgrade(&self.0);
 		figure.connect_function(move |body| {
 			if let Some(v) = weak.upgrade() {
-				GraphsView(v).define(body);
+				GraphsView(v).define_function(body);
 			}
 		});
 		*self.figure.borrow_mut() = Some(figure);
@@ -3073,6 +3099,7 @@ impl GraphsView {
 	fn set_tool(&self, tool: Tool) {
 		self.drop_picture();
 		self.set_picked(None);
+		self.end_path();
 		// The figure's objects are hidden, shown and styled by the same tools.
 		if let Some(f) = self.figure() {
 			f.set_tool(match tool {
@@ -3661,7 +3688,11 @@ impl GraphsView {
 			// Shortcuts with Ctrl or Alt (Ctrl+Z, Ctrl+1) pass through a trace.
 			_ if !self.entry_shown()
 				&& !state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
-				&& (self.picture_key(key) || self.conic_key(key) || self.bound_key(key) || self.trace_key(key)) => {}
+				&& (self.path_key(key)
+					|| self.picture_key(key)
+					|| self.conic_key(key)
+					|| self.bound_key(key)
+					|| self.trace_key(key)) => {}
 			Key::Menu if self.area.has_focus() => self.context_at_pointer(),
 			Key::F10 if self.area.has_focus() && state.contains(gdk::ModifierType::SHIFT_MASK) => {
 				self.context_at_pointer();
@@ -3769,7 +3800,7 @@ impl GraphsView {
 	}
 
 	/// The next free function becomes `body`.
-	fn define(&self, body: &str) {
+	fn define_function(&self, body: &str) {
 		let (Some(tab), Ok(expr)) = (self.tab.upgrade(), nspire_math::parse(body)) else {
 			return;
 		};
@@ -3965,6 +3996,14 @@ impl GraphsView {
 			"conic-radius" => self.start_conic(ConicPart::Radius),
 			"conic-eccentricity" => self.start_conic(ConicPart::Eccentricity),
 			"conic-latus-rectum" => self.start_conic(ConicPart::LatusRectum),
+			"path-function" => self.start_path(pathplot::PathKind::Function),
+			"path-parametric" => self.start_path(pathplot::PathKind::Parametric),
+			"path-polar" => self.start_path(pathplot::PathKind::Polar),
+			"path-setup" => {
+				if let Some(w) = self.tab.upgrade().and_then(|t| t.window()) {
+					self.ask_path_setup(w.win.upcast_ref());
+				}
+			}
 			"select-image" => {
 				self.show_entry(false, true);
 				self.set_tool(Tool::Image);

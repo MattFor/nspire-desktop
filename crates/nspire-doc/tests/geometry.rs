@@ -237,6 +237,53 @@ fn points_on_polygons_arcs_and_ellipses_are_tis_forms() {
 	assert!((1.0..2.0).contains(&t), "{t}");
 }
 
+/// A name and a measurement's text are dragged: they keep the new distance from their object.
+#[test]
+fn a_dragged_text_goes_with_its_object() {
+	let (mut doc, [a, b, _, s, _]) = triangle();
+	edit(
+		&mut doc,
+		GeometryEdit::Rename {
+			id: a,
+			name: "A".into(),
+		},
+	);
+	edit(
+		&mut doc,
+		GeometryEdit::Measure {
+			kind: Measurement::Length,
+			of: vec![s],
+			at: Some([44.0, 31.0]),
+		},
+	);
+	let name = find(&doc, "lbl_p")[0].id;
+	let text = find(&doc, "text_").pop().expect("the length").id;
+	let place = |doc: &Document, id: u32| page(doc).objects.iter().find(|o| o.id == id).and_then(|o| o.at);
+	for id in [name, text] {
+		let [x, y] = place(&doc, id).expect("its place");
+		edit(&mut doc, GeometryEdit::MoveText { id, by: [2.0, 1.5] });
+		assert_eq!(place(&doc, id), Some([x + 2.0, y + 1.5]));
+	}
+	let mut without = doc.clone();
+	edit(&mut without, GeometryEdit::Delete(vec![name, text]));
+	assert!(find(&without, "length_s").is_empty() && find(&without, "lbl_p").is_empty());
+	assert!(page(&without).objects.iter().any(|o| o.id == a && o.name.is_none()));
+	let before = [name, text].map(|id| place(&doc, id).expect("its place"));
+	edit(&mut doc, GeometryEdit::Move(vec![(a, [41.0, 33.0]), (b, [49.0, 33.0])]));
+	for (id, [x, y]) in [name, text].into_iter().zip(before) {
+		let [u, v] = place(&doc, id).expect("its place");
+		assert!(
+			(u - x - 1.0).abs() < 1e-9 && (v - y - 3.0).abs() < 1e-9,
+			"{id}: {u} {v}"
+		);
+	}
+	let bad = Edit::Geometry {
+		pane: PANE,
+		edit: GeometryEdit::MoveText { id: s, by: [1.0, 1.0] },
+	};
+	assert!(doc.apply(bad).is_err(), "a segment is no text");
+}
+
 /// Actions ▸ Set Conditions: an object shows while its condition holds and takes its colours from numbers, both
 /// with the problem's variables.
 #[test]
@@ -1572,10 +1619,7 @@ fn points_on_tangents_arcs_rectangles_and_compass_are_tis_forms() {
 			at: [44.0, 30.0],
 		},
 		GeometryEdit::AddRectangle { a, b, at: [44.0, 32.0] },
-		GeometryEdit::AddPointOn {
-			on: rect,
-			at: [44.0, 30.0],
-		},
+		GeometryEdit::AddSide { of: rect, index: 4 },
 		GeometryEdit::Add {
 			kind: Construct::Compass,
 			parents: vec![c, line],

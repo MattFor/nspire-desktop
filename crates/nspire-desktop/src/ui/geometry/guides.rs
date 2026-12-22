@@ -4,7 +4,7 @@
 use super::*;
 
 thread_local! {
-	/// View ▸ Hide Object Selection Guides, for every page until the app ends.
+	/// View ▸ Hide Object Selection Guides: no words beside the pointer, for every page until the app ends.
 	static HIDDEN: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -36,7 +36,7 @@ impl GeometryView {
 		let tool = self.tool.get();
 		let taken = self.taken.borrow();
 		let want = match tool {
-			Tool::Text | Tool::Coordinates | Tool::MathDraw | Tool::Region | Tool::Calculate => {
+			Tool::Text | Tool::ByCoordinates | Tool::MathDraw | Tool::Region | Tool::Calculate => {
 				return (Vec::new(), false);
 			}
 			Tool::Pointer | Tool::HideShow | Tool::Conditions | Tool::Trace => return (self.hits(x, y, false), false),
@@ -49,7 +49,10 @@ impl GeometryView {
 				None => return (Vec::new(), false),
 			},
 		};
-		let found = self.hits_fitting(x, y, want);
+		let mut found = self.hits_fitting(x, y, want);
+		if found.is_empty() && matches!(want, Takes::Segment | Takes::Straight) {
+			found.extend(self.side_at(x, y).map(|(of, _)| of));
+		}
 		// A step that takes a point makes one on a path; so does Point On.
 		let makes = want == Takes::Point && found.is_empty() && tool != Tool::Locus && tool.transform().is_none();
 		if makes {
@@ -81,13 +84,14 @@ impl GeometryView {
 
 	/// Shows the guide for the pointer where it is now.
 	pub(super) fn place_guide(&self) {
-		let at = self.pointer.get().filter(|_| !hidden() && self.drag.borrow().is_none());
+		let at = self.pointer.get().filter(|_| self.drag.borrow().is_none());
 		let found = at.and_then(|(x, y)| Some(((x, y), self.guide_text(x, y)?)));
 		let under = found.as_ref().map(|(_, (id, ..))| *id);
 		if self.under.replace(under) != under {
 			self.area.queue_draw();
 		}
-		let Some(((x, y), (_, text, more))) = found else {
+		// Without the guides the object still draws thick, as in TI.
+		let Some(((x, y), (_, text, more))) = found.filter(|_| !hidden()) else {
 			self.guide.set_visible(false);
 			return;
 		};

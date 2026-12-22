@@ -191,11 +191,14 @@ impl FigObject {
 }
 
 /// The points a drag moves and Redefine takes: free ones, and points on an object.
-pub const POINTS: [&str; 7] = [
+pub const POINTS: [&str; 10] = [
 	"point_",
 	"pton_axes",
 	"pton_l",
 	"pton_c",
+	"pton_pol",
+	"pton_arc",
+	"pton_gco",
 	"pton_g",
 	"pton_a",
 	numbers::BY_NUMBERS,
@@ -1083,6 +1086,17 @@ impl Geometry {
 	/// figure moved (TI ids; `shapes` by figure id, as [`Geometry::figure`] numbers them); no characters where its
 	/// point has no place now.
 	pub fn texts(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, (String, Pt)> {
+		let places = self.text_places(shapes, ti).into_iter();
+		places
+			.map(|(id, (text, at, attached))| {
+				let at = if attached { self.inside(at, &text) } else { at };
+				(id, (text, at))
+			})
+			.collect()
+	}
+
+	/// [`Geometry::texts`] with whether each is attached; an attached one can lie outside the page here.
+	fn text_places(&self, shapes: &[Option<Shape>], ti: &[u32]) -> HashMap<u32, (String, Pt, bool)> {
 		let measured = self.measured(shapes, ti);
 		let by_ti = by_ti(shapes, ti);
 		let coordinates = self.coordinates(&by_ti);
@@ -1101,7 +1115,7 @@ impl Geometry {
 			// A free text on a page in graph units goes with its place there.
 			if analytic::is_free_text(o) {
 				if let Some((at, text)) = self.kept_place(o).filter(|_| self.graphing).zip(o.text.clone()) {
-					out.insert(o.id, (text, at));
+					out.insert(o.id, (text, at, false));
 				}
 				continue;
 			}
@@ -1114,7 +1128,7 @@ impl Geometry {
 			// A Calculate result and an unattached text stay where they were put.
 			let Some(kind) = m.kind.filter(|_| !o.detached) else {
 				if let Some(at) = self.kept_place(o) {
-					out.insert(o.id, (m.text.clone(), at));
+					out.insert(o.id, (m.text.clone(), at, false));
 				}
 				continue;
 			};
@@ -1128,7 +1142,7 @@ impl Geometry {
 				continue;
 			};
 			let d = Pt::new(o.param("dx").unwrap_or(0.0), o.param("dy").unwrap_or(0.0));
-			out.insert(o.id, (m.text.clone(), self.inside(at + d, &m.text)));
+			out.insert(o.id, (m.text.clone(), at + d, true));
 		}
 		out
 	}
@@ -1557,6 +1571,13 @@ pub enum GeometryEdit {
 	},
 	/// Moves points: a free point to its position, a point on an object to the nearest position on it.
 	Move(Vec<(u32, [f64; 2])>),
+	/// Drags a point's name, a measurement's or a typed text; one on an object keeps its distance from there.
+	MoveText {
+		/// The name's or text's id.
+		id: u32,
+		/// How far, in page units.
+		by: [f64; 2],
+	},
 	/// Names a point; an empty name takes its label away.
 	Rename {
 		/// The point's id.
@@ -2041,7 +2062,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			let (ctor, q, coordinates) = rest_xml(on, at)?;
 			let mut body = point_xml(&p, next, &[on], &ctor, q);
 			if coordinates {
-				body += &analytic::coordinates_xml(&page, &p, axes, [next, next + 1], Some(q), ["", ""], Pt::new(0.0, 0.0));
+				body +=
+					&analytic::coordinates_xml(&page, &p, axes, [next, next + 1], Some(q), ["", ""], Pt::new(0.0, 0.0));
 			}
 			append(objs_mut(w, ns)?, ns, &body)
 		}
@@ -2118,7 +2140,15 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				);
 				let body =
 					point_xml(&p, id, &parents, &ctor([at.x, at.y]), at).replacen(&format!("<{p}:lbl>"), &fields, 1)
-						+ &analytic::coordinates_xml(&page, &p, axes, [id, id + 1], Some(at), [&x, &y], Pt::new(0.0, 0.0));
+						+ &analytic::coordinates_xml(
+							&page,
+							&p,
+							axes,
+							[id, id + 1],
+							Some(at),
+							[&x, &y],
+							Pt::new(0.0, 0.0),
+						);
 				append(objs_mut(w, ns)?, ns, &body)?;
 			}
 			let page = load(w, ns, &vars, settings);
@@ -2291,7 +2321,8 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 					let ctor = format!("<{p}:obj_seq><{p}:i>{i}</{p}:i></{p}:obj_seq>");
 					body += &point_xml(&p, id, &[next], &ctor, q.unwrap_or(Pt::new(0.0, 0.0)));
 					if graph.is_some() {
-						body += &analytic::coordinates_xml(&page, &p, axes, [id, id + 1], q, ["", ""], Pt::new(0.0, 0.0));
+						body +=
+							&analytic::coordinates_xml(&page, &p, axes, [id, id + 1], q, ["", ""], Pt::new(0.0, 0.0));
 						id += 3;
 					}
 					id += 1;
@@ -2741,6 +2772,40 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 			write_positions(objs_mut(w, ns)?, ns, &page, &fig, &ti);
 			Ok(())
 		}
+		GeometryEdit::MoveText { id, by } => {
+			let by = finite(by).ok_or_else(|| invalid("a text needs a finite place"))?;
+			let text = page.objects.iter().find(|o| o.id == id);
+			let (o, stored) = text
+				.filter(|o| matches!(o.class.as_str(), "label" | "text"))
+				.and_then(|o| Some((o, o.at?)))
+				.ok_or_else(|| invalid(format!("no text {id}")))?;
+			// The new corner, and what it adds to the distance from the object.
+			let (to, more) = match page.text_places(&fig.shapes(), &ti).remove(&id) {
+				Some((text, at, true)) => {
+					let to = page.inside(at, &text) + by;
+					(to, to - at)
+				}
+				Some((_, at, false)) => (at + by, by),
+				None => (Pt::new(stored[0], stored[1]) + by, by),
+			};
+			let e = object_mut(objs_mut(w, ns)?, ns, id).ok_or_else(|| invalid(format!("no text {id}")))?;
+			set_number(e, ns, "x", to.x);
+			set_number(e, ns, "y", to.y);
+			if let Some((k, _)) = ns.find(e, &o.constructor)
+				&& let Some(c) = e.children[k].as_element_mut()
+			{
+				if let (Some(dx), Some(dy)) = (o.param("dx"), o.param("dy")) {
+					set_number(c, ns, "dx", dx + more.x);
+					set_number(c, ns, "dy", dy + more.y);
+				}
+				if o.param("px").is_some() {
+					let [px, py] = page.to_graph([to.x, to.y]);
+					set_number(c, ns, "px", px);
+					set_number(c, ns, "py", py);
+				}
+			}
+			Ok(())
+		}
 		GeometryEdit::Rename { id, name } => {
 			let point = page.objects.iter().find(|o| o.id == id && o.class == "point");
 			let at = point
@@ -2892,7 +2957,9 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 				.filter(|_| page.graphing || page.analytic)
 				.ok_or_else(wrong)?;
 			let body = match (&shape, class_of(of)) {
-				(Shape::Point(q), _) => analytic::coordinates_xml(&page, &p, axes, [of, next], Some(*q), ["", ""], at - *q),
+				(Shape::Point(q), _) => {
+					analytic::coordinates_xml(&page, &p, axes, [of, next], Some(*q), ["", ""], at - *q)
+				}
 				(s, Some(c)) if Takes::Straight.fits(c) => {
 					let (t, q) = s.project(at).ok_or_else(wrong)?;
 					let (a, b, ..) = s.linear().ok_or_else(wrong)?;
@@ -3158,6 +3225,23 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 					.map(|o| o.id)
 					.collect(),
 			};
+			// A measurement's or coordinates' text goes with the numbers it shows.
+			let shown = |o: &FigObject| is_text(&o.constructor) && ids.contains(&o.id);
+			let numbers: Vec<u32> = page
+				.objects
+				.iter()
+				.filter(|o| shown(o))
+				.flat_map(|o| &o.parents)
+				.filter(|&&p| page.objects.iter().any(|o| o.id == p && o.class == "number"))
+				.copied()
+				.collect();
+			let names: Vec<u32> = page
+				.objects
+				.iter()
+				.filter(|o| o.constructor == "lbl_p" && ids.contains(&o.id))
+				.filter_map(|o| o.parents.first().copied())
+				.collect();
+			let ids: HashSet<u32> = ids.iter().copied().chain(numbers).collect();
 			// Everything whose parents include a deleted object goes too (file order puts parents first).
 			let mut gone: HashSet<u32> = HashSet::new();
 			for o in &page.objects {
@@ -3175,6 +3259,11 @@ fn change(root: &mut Element, path: [usize; 2], ns: &Ns, edit: GeometryEdit, set
 					.and_then(|t| t.trim().parse::<u32>().ok())
 					.is_none_or(|id| !gone.contains(&id))
 			});
+			for point in names {
+				if let Some(e) = object_mut(objs, ns, point) {
+					set_text(e, ns, "lbl", "");
+				}
+			}
 			Ok(())
 		}
 	}

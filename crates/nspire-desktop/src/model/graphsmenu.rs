@@ -168,7 +168,12 @@ pub const MENU: &[Item] = &[
 			Insert("Trace Step...", "trace-step"),
 			Sub(
 				"Path Plot",
-				&[Off("Function"), Off("Parametric"), Off("Polar"), Off("Path Setup...")],
+				&[
+					Insert("Function", "path-function"),
+					Insert("Parametric", "path-parametric"),
+					Insert("Polar", "path-polar"),
+					Insert("Path Setup...", "path-setup"),
+				],
 			),
 			Insert("Geometry Trace", "geometry-trace"),
 			Insert("Erase Geometry Trace", "erase-trace"),

@@ -49,7 +49,7 @@ impl GeometryView {
 		}
 		let taken = self.taken.borrow();
 		match self.tool.get() {
-			Tool::Point | Tool::Coordinates | Tool::Circle | Tool::Line | Tool::Ray | Tool::Polygon => true,
+			Tool::Point | Tool::ByCoordinates | Tool::Circle | Tool::Line | Tool::Ray | Tool::Polygon => true,
 			Tool::Locus => false,
 			_ => self.steps(taken.first().copied()).get(taken.len()) == Some(&Takes::Point),
 		}
@@ -120,7 +120,7 @@ impl GeometryView {
 				self.use_point(id);
 			}
 		}
-		if self.typing.borrow().is_none() && self.tool.get() == Tool::Coordinates {
+		if self.typing.borrow().is_none() && self.tool.get() == Tool::ByCoordinates {
 			self.set_tool(Tool::Pointer);
 		}
 		self.place_marks();
@@ -147,7 +147,7 @@ impl GeometryView {
 	}
 
 	/// A double click on coordinates types them again; the pointer over them shows what was typed.
-	pub(super) fn add_coordinates(&self) {
+	pub(super) fn add_coordinates(&self, drag: &gtk::GestureDrag) {
 		let click = gtk::GestureClick::new();
 		click.set_propagation_phase(gtk::PropagationPhase::Capture);
 		let weak = Rc::downgrade(&self.0);
@@ -163,7 +163,9 @@ impl GeometryView {
 				v.ask_coordinates(Some(point), text);
 			}
 		});
-		self.pointed.add_controller(click);
+		self.pointed.add_controller(click.clone());
+		// A press that begins to drag a text can still be the first of two clicks on it.
+		click.group_with(drag);
 		self.pointed.set_has_tooltip(true);
 		let weak = Rc::downgrade(&self.0);
 		self.pointed.connect_query_tooltip(move |_, x, y, _, tip| {

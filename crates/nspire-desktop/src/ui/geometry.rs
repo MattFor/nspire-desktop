@@ -24,6 +24,7 @@ use super::editor::{DocTab, WeakTab};
 mod contextmenu;
 mod coordinates;
 pub mod guides;
+mod hints;
 mod mathdraw;
 
 /// Widget pixels per page unit: one handheld pixel is 16/159 of a unit, and the page is laid out at 150 %. A
@@ -60,7 +61,7 @@ pub enum Tool {
 	/// Points & Lines ▸ Point.
 	Point,
 	/// Points & Lines ▸ Point by Coordinates: x and y are typed.
-	Coordinates,
+	ByCoordinates,
 	/// Points & Lines ▸ Segment.
 	Segment,
 	/// Points & Lines ▸ Line.
@@ -214,6 +215,8 @@ struct Drag {
 	moved: bool,
 	/// A drag on nothing pans: the view and the pixel it started at.
 	pan: Option<([f64; 2], (f64, f64))>,
+	/// A name or text goes alone: its id and its place on the drawing.
+	text: Option<(u32, (f64, f64))>,
 }
 
 /// A Geometry pane. Clones share it.
@@ -238,6 +241,8 @@ pub struct Inner {
 	marks: gtk::Fixed,
 	/// The name of the object under the pointer, among the marks.
 	guide: gtk::Label,
+	/// What the tool in use takes, in the page's corner.
+	hint: gtk::Label,
 	/// That object, and how often Tab went on from the nearest one.
 	under: Cell<Option<u32>>,
 	turn: Cell<usize>,
@@ -677,6 +682,7 @@ impl GeometryView {
 		marks.set_can_target(false);
 		let guide = gtk::Label::builder().visible(false).build();
 		marks.put(&guide, 0.0, 0.0);
+		let hint = hints::label();
 		let bar = gtk::DrawingArea::new();
 		bar.set_content_height(5);
 		bar.set_halign(gtk::Align::Start);
@@ -712,6 +718,7 @@ impl GeometryView {
 		let root = gtk::Overlay::new();
 		root.set_child(Some(&page));
 		root.add_overlay(&scale);
+		root.add_overlay(&hint);
 		let pointed = if host.is_some() {
 			input.clone().upcast::<gtk::Widget>()
 		} else {
@@ -726,6 +733,7 @@ impl GeometryView {
 			host,
 			marks,
 			guide,
+			hint,
 			under: Cell::new(None),
 			turn: Cell::new(0),
 			scale,
@@ -810,7 +818,12 @@ impl GeometryView {
 			.collect();
 		*self.of_graphs.borrow_mut() = page.as_ref().map(Geometry::of_graphs).unwrap_or_default();
 		*self.page.borrow_mut() = page;
-		self.selected.borrow_mut().retain(|&s| self.fig_id(s).is_some());
+		let labels = self.labels.borrow();
+		let text = |id: u32| labels.iter().any(|(_, l)| *l == Some(id));
+		self.selected
+			.borrow_mut()
+			.retain(|&s| self.fig_id(s).is_some() || text(s));
+		drop(labels);
 		self.place_marks();
 		self.area.queue_draw();
 	}
@@ -1080,13 +1093,36 @@ impl GeometryView {
 				}
 			}
 		}
+		// A selected text or name has a box.
+		let selected = self.selected.borrow();
+		for (l, _) in self
+			.labels
+			.borrow()
+			.iter()
+			.filter(|(_, id)| id.is_some_and(|id| selected.contains(&id)))
+		{
+			let (x, y) = self.marks.child_position(l);
+			set(&fg, 0.6);
+			cr.set_line_width(hh);
+			cr.set_dash(&[], 0.0);
+			cr.rectangle(
+				x - 2.5,
+				y - 0.5,
+				f64::from(l.width()) + 5.0,
+				f64::from(l.height()) + 1.0,
+			);
+			let _ = cr.stroke();
+		}
+		drop(selected);
 		if let (Tool::Region, &[(x, y)], Some((px, py))) =
 			(self.tool.get(), self.stroke.borrow().as_slice(), self.pointer.get())
 		{
 			set(&fg, 0.6);
 			cr.set_line_width(hh);
+			cr.set_dash(&[hh, 2.0 * hh], 0.0);
 			cr.rectangle(x.min(px), y.min(py), (px - x).abs(), (py - y).abs());
 			let _ = cr.stroke();
+			cr.set_dash(&[], 0.0);
 		} else if let [first, rest @ ..] = self.stroke.borrow().as_slice() {
 			set(&fg, 0.6);
 			cr.set_line_width(hh);
@@ -1263,6 +1299,11 @@ impl GeometryView {
 				(lx..=lx + f64::from(l.width())).contains(&x) && (ly..=ly + f64::from(l.height())).contains(&y);
 			id.filter(|_| inside)
 		})
+	}
+
+	/// The text or name a drag at widget pixel `(x, y)` takes; a point there goes first.
+	fn text_at(&self, x: f64, y: f64) -> Option<u32> {
+		self.hit_label(x, y).filter(|_| self.hit(x, y, true).is_none())
 	}
 
 	/// The number whose text is under widget pixel `(x, y)`: a measurement, a typed value or a result.
@@ -1482,14 +1523,14 @@ impl GeometryView {
 			self.place_marks();
 		}
 		let tool = self.tool.get();
-		if tool == Tool::Coordinates {
+		if tool == Tool::ByCoordinates {
 			self.set_tool(Tool::Pointer);
 			return;
 		}
 		if tool == Tool::Pointer {
 			// Each object clicked joins the selection; a click beside all of them ends it.
 			let mut selected = self.selected.borrow_mut();
-			match self.hit(x, y, false) {
+			match self.text_at(x, y).or_else(|| self.hit(x, y, false)) {
 				Some(id) => {
 					selected.retain(|&s| s != id);
 					selected.push(id);
@@ -1968,7 +2009,7 @@ impl GeometryView {
 			_ => return true,
 		};
 		match self.tool.get() {
-			Tool::Pointer => idle && self.hit(x, y, false).is_some(),
+			Tool::Pointer => idle && (self.hit(x, y, false).is_some() || self.text_at(x, y).is_some()),
 			Tool::HideShow => self.hit(x, y, false).is_some() || self.hit_label(x, y).is_some(),
 			Tool::Attributes => self.hit_fitting(x, y, Takes::Lined).is_some(),
 			Tool::Trace => self.hit(x, y, false).is_some(),
@@ -1985,6 +2026,18 @@ impl GeometryView {
 		if !matches!(self.tool.get(), Tool::Pointer | Tool::Trace) {
 			return;
 		}
+		if let Some(id) = self.text_at(x, y).filter(|_| self.tool.get() == Tool::Pointer) {
+			let labels = self.labels.borrow();
+			let at = labels.iter().find(|(_, l)| *l == Some(id));
+			*self.drag.borrow_mut() = Some(Drag {
+				start: self.page_at(x, y),
+				points: Vec::new(),
+				moved: false,
+				pan: None,
+				text: at.map(|(l, _)| (id, self.marks.child_position(l))),
+			});
+			return;
+		}
 		let Some(ti) = self.hit(x, y, false) else {
 			let view = self.page.borrow().as_ref().and_then(|p| p.view);
 			if let Some(view) = view {
@@ -1993,6 +2046,7 @@ impl GeometryView {
 					points: Vec::new(),
 					moved: false,
 					pan: Some((view, (x, y))),
+					text: None,
 				});
 			}
 			return;
@@ -2030,6 +2084,7 @@ impl GeometryView {
 			points,
 			moved: false,
 			pan: None,
+			text: None,
 		});
 	}
 
@@ -2053,6 +2108,13 @@ impl GeometryView {
 			return;
 		}
 		let delta = now - d.start;
+		if let Some((id, (px, py))) = d.text {
+			let (from, to) = (self.px_of(d.start), (x, y));
+			if let Some((l, _)) = self.labels.borrow().iter().find(|(_, l)| *l == Some(id)) {
+				self.marks.move_(l, px + to.0 - from.0, py + to.1 - from.1);
+			}
+			return;
+		}
 		let mut fig = self.figure.borrow_mut();
 		// Geometry Trace leaves a copy of each traced object where it was (run 10: a copy at the drag's start too).
 		let at = |shapes: &[Option<Shape>], t: u32| self.fig_id(t).and_then(|i| shapes.get(i)?.clone());
@@ -2097,6 +2159,17 @@ impl GeometryView {
 	fn drag_end(&self) {
 		let Some(d) = self.drag.borrow_mut().take() else { return };
 		if !d.moved {
+			return;
+		}
+		if let Some((id, (px, py))) = d.text {
+			let labels = self.labels.borrow();
+			let to = labels.iter().find(|(_, l)| *l == Some(id));
+			let to = to.map(|(l, _)| self.marks.child_position(l));
+			drop(labels);
+			if let Some((x, y)) = to {
+				let by = self.page_at(x, y) - self.page_at(px, py);
+				self.apply("Move", GeometryEdit::MoveText { id, by: [by.x, by.y] });
+			}
 			return;
 		}
 		if d.pan.is_some() {
@@ -2183,7 +2256,7 @@ impl GeometryView {
 				v.place_guide();
 			}
 		});
-		self.pointed.add_controller(drag);
+		self.pointed.add_controller(drag.clone());
 		let motion = gtk::EventControllerMotion::new();
 		let weak = Rc::downgrade(&self.0);
 		motion.connect_motion(move |_, x, y| {
@@ -2211,7 +2284,7 @@ impl GeometryView {
 		});
 		self.pointed.add_controller(motion);
 		self.add_context_menu();
-		self.add_coordinates();
+		self.add_coordinates(&drag);
 	}
 
 	/// Escape ends the tool, Delete removes the selection; letters typed right after placing a point name it.
@@ -2415,6 +2488,7 @@ impl GeometryView {
 		// Hide/Show shows hidden names while it is on.
 		self.place_marks();
 		self.place_guide();
+		self.place_hint();
 		self.area.queue_draw();
 	}
 
@@ -2532,7 +2606,7 @@ impl GeometryView {
 			"coordinates" => Tool::Coordinates,
 			"point" => Tool::Point,
 			"point-by-coordinates" => {
-				self.set_tool(Tool::Coordinates);
+				self.set_tool(Tool::ByCoordinates);
 				self.ask_coordinates(None, "(".to_owned());
 				return;
 			}

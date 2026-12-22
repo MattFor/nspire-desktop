@@ -395,7 +395,7 @@ fn typed_coordinates_follow_their_variables() {
 	assert!(near(drawn(&doc, "ptby2num")[0], [-1.5, 1.25]));
 	// TI's form: the axes, a number with the variable's name, and a number on an expression.
 	let of = point(&doc);
-	assert_eq!(of.typed, Some(["a".to_owned(), "a^(2)-1".to_owned()]));
+	assert_eq!(of.typed, Some(["a".to_owned(), "a^2-1".to_owned()]));
 	let [axes, x, y] = of.parents[..] else {
 		panic!("{:?}", of.parents)
 	};
@@ -405,8 +405,9 @@ fn typed_coordinates_follow_their_variables() {
 		(1, "num_", Some("a"))
 	);
 	assert_eq!((y.constructor.as_str(), y.param("type")), ("calc", Some(1.0)));
-	assert_eq!((x.value, y.value), (Some(-1.5), Some(1.25)));
-	assert_eq!(object(&doc, y.parents[0]).text.as_deref(), Some("a^(2)-1"));
+	// Like every stored position, these are the last edit's until the next one.
+	assert_eq!((x.value, y.value), (Some(2.0), Some(3.0)));
+	assert_eq!(object(&doc, y.parents[0]).text.as_deref(), Some("a^2-1"));
 	let of = of.id;
 	assert!(of > y.id && of < object(&doc, of + 1).id, "parents come first");
 	// Only its expressions move it, and only Redefine takes them away.

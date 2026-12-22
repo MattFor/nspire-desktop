@@ -3,11 +3,14 @@
 use super::*;
 use gtk::gio;
 
+/// What an item of an object's menu does with the object.
+type Does = fn(&GeometryView, u32);
+
 impl GeometryView {
 	/// Opens the menu on a right click, and gives its items their actions.
 	pub(super) fn add_context_menu(&self) {
 		let group = gio::SimpleActionGroup::new();
-		let does: [(&str, fn(&GeometryView, u32)); 5] = [
+		let does: [(&str, Does); 5] = [
 			("attributes", GeometryView::ask_attributes),
 			("hide", |v, id| {
 				v.apply("Hide/Show", GeometryEdit::Show { id, shown: false });
@@ -67,7 +70,7 @@ impl GeometryView {
 	fn context_menu(&self, x: f64, y: f64) -> bool {
 		self.input.grab_focus();
 		let menu = gio::Menu::new();
-		if let Some(id) = self.hit(x, y, false) {
+		if let Some(id) = self.text_at(x, y).or_else(|| self.hit(x, y, false)) {
 			self.set_tool(Tool::Pointer);
 			let held = self.selected.borrow().contains(&id);
 			if !held {

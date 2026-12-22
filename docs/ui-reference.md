@@ -3013,12 +3013,35 @@ only the objects that were made in it. Nothing asks first, and Undo goes back.
 
 **Object selection guides [TI].** The object under the pointer draws thick, with its name beside the pointer: `point`,
 `point Q`, `graph f2`, `axis x`, `text`. A point tool over a path shows `point on`. Where several objects lie at the
-pointer, a `tab` badge follows the name, and Tab goes on to the next one. View ▸ Hide Object Selection Guides turns this
-off, and the item then reads `Show Object Selection Guides`.
+pointer, a `tab` badge follows the name, and Tab goes on to the next one. View ▸ Hide Object Selection Guides takes the
+words away, and the item then reads `Show Object Selection Guides`. The object still draws thick.
+
+**MathDraw and Select ▸ Region [TI] (2026-12-22, run 18).** Every point that MathDraw makes gets a name. A round stroke
+that is a little flat gives an ellipse. A box gives two free corners and a rectangle, a three-sided stroke a triangle.
+TI also stores each side of the two as a segment. Region draws a dotted box from the first click to the second; the
+tool stays on until Esc. `Image` and `Grid` beside it are grey on a page without one.
+
+**Point On [TI].** It takes a triangle, a polygon, a circle arc and an ellipse too. A point on a polygon can go round all
+its sides.
+
+**Path Plot [TI].** The graphs vanish, and the plot stands at the left end of the window. A small bar in the page's
+corner has Reset and Play. The coordinates of each graph's newest point stand at the bottom right (`f1: (-10, 22)`), a
+dotted line marks x. The arrow keys step, a number goes to its value. Path Setup has Graph Type, Path Step, Show Future
+Path (off) and Show Point Coordinates (on). At most 4 graphs plot at once.
+
+**A right click [TI]** on the empty Geometry page opens a menu: `Recent`, `Hide/Show`, `Select`, `Window / Zoom`, `Text`,
+`Delete all`, `Erase Geometry Trace`, `Pin`.
 
 This app differs:
 
-- MathDraw and Select ▸ Region work as TI's guidebook says; they were not compared with TI's.
+- A side of a polygon becomes a segment when a tool takes it, not when MathDraw draws the polygon.
+- Perpendicular Bisector and Midpoint also take a polygon's side or two points. TI's answer was not seen.
+- The right-click menu has no `Recent`, `Window / Zoom` and `Pin`. On an object it has Attributes, Hide, Set Conditions,
+  Redefine and Delete; TI's items there were not seen.
+- A line of words in the page's corner names the tool in use and its clicks. TI shows an icon there, and the words when
+  the pointer rests on it.
+- Path Plot steps every 0.1 s; TI's pace was not measured.
+- Region's tool ends with the second click, so that the objects can be dragged at once.
 - Beside a coordinate that names a variable, one that was not typed keeps its value.
 - An angle's text stays right of the vertex. TI puts it left where it would leave the page.
 
