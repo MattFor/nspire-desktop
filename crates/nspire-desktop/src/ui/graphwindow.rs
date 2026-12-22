@@ -59,29 +59,32 @@ pub fn show(view: &GraphsView, parent: &gtk::Window) {
 			[Some(xmin), Some(xmax), Some(ymin), Some(ymax)] => Some(Window { xmin, xmax, ymin, ymax }),
 			_ => None,
 		};
-		let scale = |e: &gtk::Entry| {
+		// TI refuses 0.01 in a window of 20: here a step takes one pixel of the handheld's page at least.
+		let scale = |e: &gtk::Entry, pixels: f64, span: f64| {
 			let typed = e.text().trim().to_owned();
 			if typed.is_empty() || typed.eq_ignore_ascii_case("auto") {
 				return Some(None);
 			}
-			let step = number(&typed).filter(|s| *s > 0.0)?;
+			let step = number(&typed).filter(|s| *s > 0.0 && span / s <= pixels)?;
 			Some(Some((typed, step)))
 		};
-		let own = scale(&scales[0]).zip(scale(&scales[1]));
-		match win.filter(Window::is_valid).zip(own) {
-			Some((win, (x, y))) => {
-				view.set_window_scales(win, [x, y]);
+		let win = win.filter(Window::is_valid);
+		let own = win.and_then(|w| {
+			let x = scale(&scales[0], 318.0, w.xmax - w.xmin)?;
+			Some([x, scale(&scales[1], 212.0, w.ymax - w.ymin)?])
+		});
+		// The dialog stays open for a correction.
+		let error = match (win, own) {
+			(Some(win), Some(own)) => {
+				view.set_window_scales(win, own);
 				super::dialogs::close_window(b);
+				return;
 			}
-			// The dialog stays open for a correction.
-			None => {
-				if let Some(p) = b.root().and_downcast::<gtk::Window>() {
-					super::dialogs::show_error(
-						&p,
-						"Error: Invalid value(s).  Minimums must be smaller than maximums".into(),
-					);
-				}
-			}
+			(Some(_), None) => "Error: Invalid value(s)",
+			(None, _) => "Error: Invalid value(s).  Minimums must be smaller than maximums",
+		};
+		if let Some(p) = b.root().and_downcast::<gtk::Window>() {
+			super::dialogs::show_error(&p, error.into());
 		}
 	});
 	cancel.connect_clicked(super::dialogs::close_window);

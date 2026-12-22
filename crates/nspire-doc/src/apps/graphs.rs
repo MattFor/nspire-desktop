@@ -24,8 +24,9 @@ pub use conic::{ConicMark, ConicPart};
 pub use diffeq::{DiffEq, DiffEqSettings, Equation, MAX_EQUATIONS, MAX_STARTS, Solution, Start};
 pub(crate) use elsewhere::redefine;
 pub use image::PageImage;
+pub(crate) use image::set_place as set_picture_place;
 pub use relation::relation_body;
-pub use scale::Scale;
+pub use scale::{Scale, shown as scale_text};
 pub use sequence::{SEQUENCE_RANGE, Sequence};
 
 use super::functable::{field, follow_graphs, function_table, graphed};
@@ -82,7 +83,7 @@ pub struct Graphs {
 	/// What Analyze Conics shows.
 	pub conics: Vec<ConicMark>,
 	/// XScale and YScale of Window Settings (`axistic/eh`); none is Auto.
-	pub scales: [Scale; 2],
+	pub scales: Box<[Scale; 2]>,
 	/// Trace Step (`gg:fig/gg:trst` and `gg:trmd`).
 	pub trace_step: TraceStep,
 	/// View ▸ Hide Axes: the axes show (`axes_system/asho` not 0).
@@ -750,7 +751,7 @@ pub(crate) fn read(w: &Element, ns: &Ns) -> Graphs {
 		grid_colour: flag(grid, "acol")
 			.and_then(|c| c.parse().ok())
 			.map_or(GRID_COLOUR, shown_colour),
-		scales: objs.map(|o| scale::scales_of(o, ns)).unwrap_or_default(),
+		scales: Box::new(objs.map(|o| scale::scales_of(o, ns)).unwrap_or_default()),
 		trace_step,
 		points,
 		measures,
@@ -2386,6 +2387,7 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 	] {
 		set_text(axes, ns, k, &ti_number(v));
 	}
+	let steps = scale::steps(axes, ns);
 	let sx = srfw / (win.xmax - win.xmin);
 	let sy = srfh / (win.ymax - win.ymin);
 	let ends = [win.xmax, win.xmin, win.ymax, win.ymin];
@@ -2412,8 +2414,12 @@ pub(crate) fn set_window(w: &mut Element, ns: &Ns, win: Window) -> Result<(), Er
 			let (value, text) = match (ty("axisval"), ty("axistic")) {
 				(Some(i), _) if i < 4 => (ends[i], nspire_plot::end_label(ends[i])),
 				(_, Some(i)) if i < 2 => {
-					let step = scale::own(e, ns).map_or(ticks[i], |s| s.1);
-					(step, ti_number(step))
+					let (text, step) = scale::own(e, ns, steps).map_or_else(
+						|| (ti_number(ticks[i]), ticks[i]),
+						|(typed, step)| (scale::shown(&typed), step),
+					);
+					set_text(e, ns, "tge", &text);
+					(step, text)
 				}
 				_ => continue,
 			};

@@ -85,6 +85,36 @@ pub(super) fn add_image(w: &mut Element, ns: &Ns, name: &str, size: (u32, u32), 
 	Ok(())
 }
 
+/// The fields TI has before a page's first picture. Without `icmode` its software does not draw the picture, and
+/// its next save makes it 20 pixels wide.
+const PLACE: [&str; 7] = ["icmode", "isx", "isy", "isw", "ish", "imgx", "imgy"];
+
+/// Gives the page [`PLACE`] for its first picture, or takes it off a page without one.
+pub(crate) fn set_place(w: &mut Element, ns: &Ns) -> Result<(), Error> {
+	let Some(at) = images_of(w, ns).first().map(|i| i.at) else {
+		let is = |e: &Element| PLACE.iter().any(|k| ns.is(e, k));
+		w.children.retain(|c| c.as_element().is_none_or(|e| !is(e)));
+		return Ok(());
+	};
+	let edge = |i: usize| (at[i] * PAGE[i]).floor().to_string();
+	let (x, y) = (edge(0), edge(1));
+	if ns.child(w, PLACE[0]).is_some() {
+		set_text(w, ns, "imgx", &x);
+		set_text(w, ns, "imgy", &y);
+		return Ok(());
+	}
+	let values = ["1", "0", "0", "0", "0", &x, &y];
+	let list: Vec<(&str, &str)> = PLACE.into_iter().zip(values).collect();
+	let mut parsed = Element::new("wdgt");
+	append(&mut parsed, ns, &fields(ns.prefix(), &list))?;
+	let before = w
+		.indexed_elements()
+		.find(|(_, e)| ns.is(e, "wdgt"))
+		.map_or(w.children.len(), |(i, _)| i);
+	w.children.splice(before..before, parsed.children);
+	Ok(())
+}
+
 fn position(w: &Element, ns: &Ns, index: usize) -> Result<usize, Error> {
 	let mut images = w.indexed_elements().filter(|(_, e)| image_of(e, ns).is_some());
 	images
@@ -122,6 +152,7 @@ pub(super) fn remove_image(w: &mut Element, ns: &Ns, index: usize) -> Result<(),
 
 #[cfg(test)]
 mod tests {
+	use super::{Ns, images_of, set_place};
 	use crate::apps::{Graphs, GraphsEdit, PageImage};
 	use crate::image::Image;
 	use crate::{App, Document, Edit, NewApp, PaneId};
@@ -137,6 +168,33 @@ mod tests {
 			Ok(App::Graphs(g)) => g,
 			other => panic!("not a Graphs page: {other:?}"),
 		}
+	}
+
+	/// A page without the fields before its picture gets them, and one of TI's keeps its `icmode`.
+	#[test]
+	fn an_older_page_gets_the_fields_of_its_picture() {
+		let page = |fields: &str| {
+			let xml = format!(
+				"<wdgt xmlns:gg=\"urn:TI.GeoGrapher\"><gg:fig></gg:fig>{fields}<gg:wdgt type=\"Image\"><gg:name>a.BMP</gg:name>\
+				 <gg:ratiox>0.5</gg:ratiox><gg:ratioy>0.25</gg:ratioy><gg:ratiow>0.1</gg:ratiow><gg:ratioh>0.1</gg:ratioh>\
+				 </gg:wdgt></wdgt>"
+			);
+			crate::xml::parse(&xml).expect("parses").root
+		};
+		let ns = Ns::fixed("gg", "urn:TI.GeoGrapher");
+		let fields = |mode: &str, x: &str, y: &str| {
+			format!(
+				"<gg:icmode>{mode}</gg:icmode><gg:isx>0</gg:isx><gg:isy>0</gg:isy><gg:isw>0</gg:isw><gg:ish>0</gg:ish>\
+				 <gg:imgx>{x}</gg:imgx><gg:imgy>{y}</gg:imgy>"
+			)
+		};
+		let mut old = page("");
+		assert_eq!(images_of(&old, &ns).len(), 1);
+		set_place(&mut old, &ns).expect("set");
+		assert_eq!(old.to_xml(), page(&fields("1", "159", "53")).to_xml());
+		let mut of_ti = page(&fields("4", "0", "0"));
+		set_place(&mut of_ti, &ns).expect("set");
+		assert_eq!(of_ti.to_xml(), page(&fields("4", "159", "53")).to_xml());
 	}
 
 	/// The numbers are those of a picture on a Graphs page of TI's own Getting Started document.
@@ -160,7 +218,8 @@ mod tests {
 		doc.apply(edit(add)).expect("placed");
 		let xml = |doc: &Document| doc.problem(0).expect("problem").element().to_xml();
 		let part = format!(
-			"</gg:fig><gg:wdgt type=\"Image\"><gg:path></gg:path><gg:name>{name}</gg:name><gg:width>240</gg:width>\
+			"</gg:fig><gg:icmode>1</gg:icmode><gg:isx>0</gg:isx><gg:isy>0</gg:isy><gg:isw>0</gg:isw><gg:ish>0</gg:ish>\
+			 <gg:imgx>15</gg:imgx><gg:imgy>0</gg:imgy><gg:wdgt type=\"Image\"><gg:path></gg:path><gg:name>{name}</gg:name><gg:width>240</gg:width>\
 			 <gg:height>179</gg:height><gg:crop x=\"0\" y=\"0\" w=\"240\" h=\"179\"/><gg:scfactorw>1.179250</gg:scfactorw>\
 			 <gg:scfactorh>1.184358</gg:scfactorh><gg:ratiox>0.050000</gg:ratiox><gg:ratioy>0.000000</gg:ratioy>\
 			 <gg:ratiow>0.890000</gg:ratiow><gg:ratioh>1.000000</gg:ratioh><gg:transp>0</gg:transp>\
@@ -172,11 +231,13 @@ mod tests {
 		doc.apply(edit(GraphsEdit::PlaceImage { index: 0, at })).expect("moved");
 		assert_eq!(graphs(&doc).images[0].at, at);
 		assert!(xml(&doc).contains("<gg:scfactorw>0.331250</gg:scfactorw>"));
+		assert!(xml(&doc).contains("<gg:imgx>159</gg:imgx><gg:imgy>53</gg:imgy>"));
 		for bad in [[0.0, 0.0, 0.0, 1.0], [f64::NAN, 0.0, 1.0, 1.0]] {
 			assert!(doc.apply(edit(GraphsEdit::PlaceImage { index: 0, at: bad })).is_err());
 		}
 		assert!(doc.apply(edit(GraphsEdit::RemoveImage(1))).is_err());
 		doc.apply(edit(GraphsEdit::RemoveImage(0))).expect("removed");
+		assert!(!xml(&doc).contains("<gg:icmode>"));
 		assert!(graphs(&doc).images.is_empty() && doc.file(&name).is_none());
 		doc.undo().expect("undone");
 		assert!(doc.file(&name).is_some());

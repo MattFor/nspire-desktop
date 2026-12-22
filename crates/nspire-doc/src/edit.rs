@@ -784,6 +784,9 @@ impl Document {
 				let settings = apps::geometry_settings(self);
 				self.mutate_problem(pane.problem, |root| {
 					apps::apply_graphs(root, path, &ns, edit)?;
+					if let Some(w) = root.element_mut(&path) {
+						apps::set_picture_place(w, &ns)?;
+					}
 					apps::follow_graphs(root, path, &ns, settings)
 				})
 			}

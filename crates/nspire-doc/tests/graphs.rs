@@ -218,16 +218,17 @@ fn redefine_hide_and_window() {
 	assert_eq!(doc.save().expect("saves"), saved, "undo gives back the saved bytes");
 }
 
-/// XScale and YScale as TI keeps them: the typed text in the mark, its value in `num`; Auto has no text.
+/// XScale and YScale as TI keeps them: `timu` and `tivu` of the axes, the typed text in the mark, its value in
+/// `num`; Auto has no text.
 #[test]
 fn a_scale_of_its_own_stays_when_the_window_changes() {
 	let mut doc = Document::new(NewApp::Graphs);
 	let saved = doc.save().expect("saves");
 	let apply = |doc: &mut Document, edit: GraphsEdit| doc.apply(Edit::Graphs { pane: PANE, edit });
-	assert_eq!(graphs(&doc).scales, [None, None]);
+	assert_eq!(*graphs(&doc).scales, [None, None]);
 	let own = [Some(("2".to_owned(), 2.0)), None];
 	apply(&mut doc, GraphsEdit::SetScales(own.clone())).expect("set");
-	assert_eq!(graphs(&doc).scales, own);
+	assert_eq!(*graphs(&doc).scales, own);
 	let marks = |doc: &Document, x: &str, y: &str| {
 		let xml = problem_xml(doc);
 		for (axis, eh, num) in [(0, "2", x), (1, "", y)] {
@@ -237,6 +238,11 @@ fn a_scale_of_its_own_stays_when_the_window_changes() {
 		}
 	};
 	marks(&doc, "2", "1");
+	let axes = |doc: &Document, fields: &str| assert!(problem_xml(doc).contains(fields), "{fields}");
+	axes(
+		&doc,
+		"<gg:timu>1</gg:timu><gg:timv>0</gg:timv><gg:tivu>2</gg:tivu><gg:tivv>−1</gg:tivv>",
+	);
 	let wide = Window {
 		xmin: -50.0,
 		xmax: 50.0,
@@ -245,10 +251,24 @@ fn a_scale_of_its_own_stays_when_the_window_changes() {
 	};
 	apply(&mut doc, GraphsEdit::SetWindow(wide)).expect("windowed");
 	marks(&doc, "2", "5");
+	let half_pi = [None, Some(("pi/2".to_owned(), std::f64::consts::FRAC_PI_2))];
+	apply(&mut doc, GraphsEdit::SetScales(half_pi)).expect("set");
+	axes(
+		&doc,
+		"<gg:timu>0</gg:timu><gg:timv>1</gg:timv><gg:tivu>2</gg:tivu><gg:tivv>1.5707963267949</gg:tivv>",
+	);
+	let xml = problem_xml(&doc);
+	assert!(xml.contains("<gg:eh>pi/2</gg:eh></gg:axistic><gg:num>1.5707963267949</gg:num>"));
+	assert!(
+		xml.contains("<gg:tge>π/2</gg:tge>") && xml.contains(" π/2\n</gg:chrs>"),
+		"{xml}"
+	);
+	doc.undo();
 	let bad = [None, Some(("0".to_owned(), 0.0))];
 	assert!(apply(&mut doc, GraphsEdit::SetScales(bad)).is_err());
 	apply(&mut doc, GraphsEdit::SetScales([None, None])).expect("Auto again");
-	assert_eq!(graphs(&doc).scales, [None, None]);
+	assert_eq!(*graphs(&doc).scales, [None, None]);
+	axes(&doc, "<gg:timu>0</gg:timu><gg:timv>0</gg:timv>");
 	for _ in 0..3 {
 		doc.undo();
 	}

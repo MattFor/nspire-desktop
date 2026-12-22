@@ -1159,7 +1159,7 @@ impl GraphsView {
 		self.surface.set(graphs.surface);
 		self.view.set((graphs.axes, graphs.end_values, graphs.grid));
 		self.grid_colour.set(graphs.grid_colour);
-		self.scales.replace(graphs.scales.clone());
+		self.scales.replace(*graphs.scales.clone());
 		let dark = is_dark(&self.area.color());
 		self.dark.set(dark);
 		let settings = graph_settings(&tab.doc.borrow());
@@ -2065,6 +2065,13 @@ impl GraphsView {
 			)
 		};
 		let gap = 2.0 * HANDHELD;
+		// A step typed as `pi/2` shows as `π/2`.
+		let mark = |i: usize, step: f64| {
+			let own = self.scales.borrow()[i]
+				.as_ref()
+				.map(|s| nspire_doc::apps::scale_text(&s.0));
+			own.unwrap_or_else(|| nspire_plot::number(step, 6))
+		};
 		// xmin, xmax below the x axis at the ends; ymax, ymin left of the y axis at the ends; the steps beside the
 		// first tick of each axis.
 		let texts = [
@@ -2072,8 +2079,8 @@ impl GraphsView {
 			nspire_plot::end_label(w.xmax),
 			nspire_plot::end_label(w.ymax),
 			nspire_plot::end_label(w.ymin),
-			nspire_plot::number(sx, 6),
-			nspire_plot::number(sy, 6),
+			mark(0, sx),
+			mark(1, sy),
 		];
 		let (axes, ends, _) = self.view.get();
 		for (i, (l, t)) in self.end_labels.iter().zip(texts).enumerate() {
@@ -3840,17 +3847,21 @@ impl GraphsView {
 	/// A zoom: the window, and the step Zoom – Decimal replaced back, as one undo step.
 	// ponytail: TI was seen bringing the step back after Zoom – Standard only; the other zooms are assumed alike.
 	fn zoom(&self, w: Window) {
-		if self.trace_step.get() == TraceStep::Decimal {
-			self.set_window_and(w, &[GraphsEdit::SetTraceStep(self.before_decimal.take())]);
-		} else {
-			self.set_window(w);
-		}
+		self.zoom_with(w, None);
+	}
+
+	fn zoom_with(&self, w: Window, more: Option<GraphsEdit>) {
+		let step =
+			(self.trace_step.get() == TraceStep::Decimal).then(|| GraphsEdit::SetTraceStep(self.before_decimal.take()));
+		self.set_window_and(w, &more.into_iter().chain(step).collect::<Vec<_>>());
 	}
 
 	/// A zoom item with a window of its own. Zoom – User goes back to the window before it.
 	fn preset(&self, w: Window) {
 		self.keep_user_window();
-		self.zoom(w);
+		// TI's Standard takes the scales back to Auto.
+		let auto = [None, None];
+		self.zoom_with(w, (self.scales() != auto).then_some(GraphsEdit::SetScales(auto)));
 		self.preset.set(Some(self.window.get()));
 	}
 

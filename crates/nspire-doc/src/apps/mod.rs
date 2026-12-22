@@ -42,8 +42,8 @@ pub use graphs::{
 	COLOURS, CURVE_RANGE, ConicMark, ConicPart, DiffEq, DiffEqSettings, Equation, Function, GRID_COLOUR, GraphObject,
 	Graphs, GraphsEdit, Interest, MAX_EQUATIONS, MAX_STARTS, Measure, MeasureKind, PageImage, ParamGraph,
 	PointOfInterest, Relation, SEQUENCE_RANGE, Scale, ScatterPlot, Sequence, Solution, Start, TraceStep, Window,
-	coordinate_text, curve_names, graph_settings, is_relation, palette_colour, point_text, relation_body, shown_colour,
-	ti_number,
+	coordinate_text, curve_names, graph_settings, is_relation, palette_colour, point_text, relation_body, scale_text,
+	shown_colour, ti_number,
 };
 pub use lists::{
 	CELL_ERROR, COLUMNS, Cell, Column, ColumnKind, DEFAULT_HEIGHT, DEFAULT_WIDTH, LINKED_TWICE, ListsEdit, MAX_HEIGHT,
@@ -71,8 +71,8 @@ pub(crate) use calculator::apply as apply_calculator;
 pub(crate) use datastats::apply as apply_datastats;
 pub(crate) use datastats::share_sources as share_datastats_sources;
 pub(crate) use geometry::{apply as apply_geometry, follow_graphs, settings as geometry_settings};
-pub(crate) use graphs::set_vis_in_place;
 pub(crate) use graphs::{apply as apply_graphs, redefine as redefine_function, variables_of as graph_variables};
+pub(crate) use graphs::{set_picture_place, set_vis_in_place};
 pub(crate) use lists::{apply as apply_lists, mend_links};
 pub(crate) use lua::apply as apply_lua;
 pub(crate) use notes::apply as apply_notes;

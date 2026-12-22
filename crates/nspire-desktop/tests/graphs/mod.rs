@@ -454,9 +454,15 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 		field("xscale")?.text() == "Auto" && field("yscale")?.text() == "Auto",
 		|| "the scales are Auto at first".into(),
 	)?;
-	field("xscale")?.set_text("π/2");
 	field("ymin")?.set_text("-1");
 	field("ymax")?.set_text("8");
+	field("xscale")?.set_text("0.01");
+	super::common::find_button(dlg.upcast_ref(), "OK")
+		.ok_or("OK")?
+		.emit_clicked();
+	let said = c.h.answer("Error", "OK")?;
+	check(!said.contains("Minimums"), || said.clone())?;
+	field("xscale")?.set_text("pi/2");
 	super::common::find_button(dlg.upcast_ref(), "OK")
 		.ok_or("OK")?
 		.emit_clicked();
@@ -464,7 +470,7 @@ fn zoom(c: &Ctx) -> Result<(), String> {
 		stored().is_some_and(|s| near(s, [-tau, 3.0, -1.0, 8.0], 1e-9))
 	})?;
 	check(
-		v.mark_texts()[..6] == ["\u{2212}6.28", "3", "8", "\u{2212}1", "1.570796", "0.5"],
+		v.mark_texts()[..6] == ["\u{2212}6.28", "3", "8", "\u{2212}1", "π/2", "0.5"],
 		|| format!("{:?}", v.mark_texts()),
 	)?;
 	c.h.shot("graphs-window-scale.png")?;
