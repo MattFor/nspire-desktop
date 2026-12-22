@@ -38,7 +38,7 @@ impl Vars {
 			.unwrap_or_default();
 		for v in vars.into_iter().filter(|v| !v.is_hidden()) {
 			match v.kind {
-				VarKind::Number => out.numbers.push(v.name),
+				VarKind::Number | VarKind::Expression => out.numbers.push(v.name),
 				VarKind::List => out.lists.push(v.name),
 				VarKind::Matrix => out.matrices.push(v.name),
 				VarKind::Function => out.functions.push(v.name),

@@ -968,18 +968,21 @@ pub(crate) fn map_values(v: &Value, f: &mut dyn FnMut(&Value) -> Option<MathNode
 }
 
 /// TI's `getType` name of a value.
-fn type_name(n: &MathNode) -> &'static str {
+pub fn type_name(n: &MathNode) -> &'static str {
 	match n {
 		MathNode::List(_) => "LIST",
 		MathNode::Matrix(_) => "MAT",
 		MathNode::Str(_) => "STR",
-		MathNode::Number(_) | MathNode::Constant(Constant::Pi | Constant::E | Constant::I) => "NUM",
-		MathNode::Prefix { arg, .. } if matches!(arg.as_ref(), MathNode::Number(_)) => "NUM",
+		MathNode::Number(_) => "NUM",
+		MathNode::Prefix { op: PrefixOp::Neg, arg } => type_name(arg),
 		MathNode::Binary {
 			op: BinaryOp::Div,
 			lhs,
 			rhs,
-		} if matches!(lhs.as_ref(), MathNode::Number(_)) && matches!(rhs.as_ref(), MathNode::Number(_)) => "NUM",
+		} if matches!(rhs.as_ref(), MathNode::Number(_)) => match type_name(lhs) {
+			"NUM" => "NUM",
+			_ => "EXPR",
+		},
 		_ => "EXPR",
 	}
 }

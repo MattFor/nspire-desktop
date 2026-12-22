@@ -5,6 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
 use nspire_doc::sym::{VarKind, Variable, same_name};
+use nspire_math::eval::{NoEnvironment, compile};
+use nspire_math::format::AngleMode;
 use nspire_math::{DERIVATIVE, INTEGRAL, MathNode, PRODUCT, SUM};
 
 /// TI makes at most this many sliders for one function.
@@ -205,9 +207,17 @@ pub fn undefined(body: &MathNode, params: &[&str], vars: &[Variable]) -> Vec<Str
 		.collect()
 }
 
-/// Whether a slider can drive `v`: a number that is not locked.
+/// Whether a slider can drive `v`: a number, or an expression with a number as its value (`2*π`).
 pub fn numeric(v: &Variable) -> bool {
-	v.kind == VarKind::Number
+	match v.kind {
+		VarKind::Number => true,
+		// No name is the variable of this "function": `x+1` does not compile.
+		VarKind::Expression => nspire_math::parse(&v.value)
+			.ok()
+			.and_then(|n| compile(&n, "", &NoEnvironment, AngleMode::Radian).ok())
+			.is_some_and(|f| f.eval(0.0).is_finite()),
+		_ => false,
+	}
 }
 
 /// The left and top edges (0 to 1 of the page) of `n` sliders made together, as TI stacks them: near the left edge,
@@ -311,6 +321,18 @@ mod tests {
 		assert_eq!(of("\u{2211}(k*x^m,k,1,n)"), "m n");
 		assert_eq!(of("\u{222b}(t^2,t,0,x)+piecewise(c,x<0,{d}[1],x>0)"), "c d");
 		assert_eq!(free_name(["V1", "v3"].into_iter()), "v2");
+	}
+
+	#[test]
+	fn a_slider_takes_a_number_and_an_expression_with_a_number() {
+		let of = |kind, value| numeric(&Variable::new("a", kind, value));
+		assert!(of(VarKind::Number, "1/3"));
+		assert!(of(VarKind::Expression, "2*π"));
+		assert!(of(VarKind::Expression, "√(2)"));
+		assert!(!of(VarKind::Expression, "x+1"));
+		assert!(!of(VarKind::Expression, "5.*_m"));
+		assert!(!of(VarKind::Expression, "∞"));
+		assert!(!of(VarKind::List, "{1,2}"));
 	}
 
 	#[test]

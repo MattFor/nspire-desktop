@@ -24,8 +24,10 @@ pub enum VarKind {
 	List,
 	/// 2: `[[1,2][3,4]]`.
 	Matrix,
-	/// 3: a number or expression.
+	/// 3: a number: an integer, a decimal or a fraction of integers.
 	Number,
+	/// 4: any other expression (`√(2)`, `x+1`, `5.*_m`).
+	Expression,
 	/// 5: a string, quotes included.
 	String,
 	/// 6: a TI-Basic function.
@@ -43,6 +45,7 @@ impl VarKind {
 			VarKind::List => 1,
 			VarKind::Matrix => 2,
 			VarKind::Number => 3,
+			VarKind::Expression => 4,
 			VarKind::String => 5,
 			VarKind::Function => 6,
 			VarKind::Program => 7,
@@ -56,6 +59,7 @@ impl VarKind {
 			1 => VarKind::List,
 			2 => VarKind::Matrix,
 			3 => VarKind::Number,
+			4 => VarKind::Expression,
 			5 => VarKind::String,
 			6 => VarKind::Function,
 			7 => VarKind::Program,

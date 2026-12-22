@@ -236,11 +236,12 @@ pub fn variable_of(name: &str, def: &Definition, existing: Option<&Variable>) ->
 	let name = existing.map_or(name, |v| v.name.as_str());
 	let mut v = match def {
 		Definition::Value(node) => {
-			let kind = match node {
-				MathNode::List(_) => VarKind::List,
-				MathNode::Matrix(_) => VarKind::Matrix,
-				MathNode::Str(_) => VarKind::String,
-				_ => VarKind::Number,
+			let kind = match nspire_cas::commands::type_name(node) {
+				"LIST" => VarKind::List,
+				"MAT" => VarKind::Matrix,
+				"STR" => VarKind::String,
+				"NUM" => VarKind::Number,
+				_ => VarKind::Expression,
 			};
 			Variable::new(name, kind, &to_linear(node))
 		}
@@ -721,6 +722,21 @@ mod tests {
 		assert_eq!(definition_of(&v), Some(f.clone()));
 		let list = Definition::Value(nspire_math::parse("{1,2}").unwrap());
 		assert_eq!(variable_of("l", &list, None).kind, VarKind::List);
+		// An own unit, as TI's software writes it.
+		let unit = Definition::Value(nspire_math::parse("201.168*_m").unwrap());
+		let v = variable_of("_fur", &unit, None);
+		assert_eq!((v.kind, v.value.as_str()), (VarKind::Expression, "201.168*_m"));
+		assert_eq!(definition_of(&v), Some(unit));
+		for (value, kind) in [
+			("−1/3", VarKind::Number),
+			("0.5", VarKind::Number),
+			("√(2)", VarKind::Expression),
+			("π", VarKind::Expression),
+			("x+1", VarKind::Expression),
+		] {
+			let v = variable_of("a", &Definition::Value(nspire_math::parse(value).unwrap()), None);
+			assert_eq!(v.kind, kind, "{value}");
+		}
 		let existing = vec![Variable::new("A", VarKind::Number, "1")];
 		let one = Definition::Value(nspire_math::parse("1").unwrap());
 		let before = vec![("a".to_owned(), one, None)];
