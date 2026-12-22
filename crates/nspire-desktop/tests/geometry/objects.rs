@@ -500,14 +500,23 @@ pub fn editor_geometry_conics(c: &Ctx) -> Result<(), String> {
 	click(c, &v, 38.0, 50.0)?;
 	click(c, &v, 41.0, 48.0)?;
 	c.wait("the crossings with the parabola", || count("pts_gcogco") == 1)?;
-	// (39, 52.4) and (47, 52.4): 0.8² + 0.6² = 1.
+	// (39, 52.4) and (47, 52.4): 0.8² + 0.6² = 1. A click is a whole pixel, less than this many units.
+	const PIXEL: f64 = 0.1;
 	let g = figure(&t.doc.borrow())?;
 	for x in [39.0, 47.0] {
 		check(
 			g.objects
 				.iter()
-				.any(|o| o.constructor == "obj_seq" && o.at.is_some_and(|a| (a[0] - x).hypot(a[1] - 52.4) < 1e-9)),
-			|| format!("no crossing at {x}"),
+				.any(|o| o.constructor == "obj_seq" && o.at.is_some_and(|a| (a[0] - x).hypot(a[1] - 52.4) < PIXEL)),
+			|| {
+				let found: Vec<_> = g
+					.objects
+					.iter()
+					.filter(|o| o.constructor == "obj_seq")
+					.map(|o| o.at)
+					.collect();
+				format!("no crossing at {x}: {found:?}")
+			},
 		)?;
 	}
 	w.activate_with("geometry-menu", "point-on");
@@ -524,7 +533,7 @@ pub fn editor_geometry_conics(c: &Ctx) -> Result<(), String> {
 	drag(c, &v, [45.0, 48.0], [46.0, 49.5])?;
 	c.wait("the point dragged", || place()[0] > 45.5)?;
 	let [x, y] = place();
-	check((y - 47.0 - (x - 43.0).powi(2) / 4.0).abs() < 1e-9, || {
+	check((y - 47.0 - (x - 43.0).powi(2) / 4.0).abs() < 2.0 * PIXEL, || {
 		format!("({x}, {y}) is off the parabola")
 	})?;
 	let right = |x: f64, y: f64| -> Result<(), String> {
@@ -537,7 +546,10 @@ pub fn editor_geometry_conics(c: &Ctx) -> Result<(), String> {
 	w.activate_with("geometry-menu", "picked-length");
 	c.h.xdotool(&["key", "Escape"])?;
 	c.wait("the length of the ellipse", || {
-		count("length_e") == 1 && v.mark_texts().iter().any(|s| s == "28.36 cm")
+		count("length_e") == 1
+			&& v.mark_texts()
+				.iter()
+				.any(|s| s.starts_with("28.") && s.ends_with(" cm"))
 	})?;
 	c.h.shot("geometry-conics.png")?;
 

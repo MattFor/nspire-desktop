@@ -481,10 +481,17 @@ fn focus_after_menus(c: &Ctx) -> Result<(), String> {
 				c.h.xdotool(&["mousemove_relative", "3", "3", "click", "3"])?;
 				c.wait("the page's menu", || menu().is_some())?;
 				c.h.pump(200);
-				c.h.xdotool(&["key", "Down", "Right"])?;
-				c.wait("the keys are in the submenu", || {
-					focus().is_some_and(|f| texts(&f).iter().any(|t| t.contains("Zoom")))
-				})
+				let zoom = || focus().filter(|f| texts(f).iter().any(|t| t.contains("Zoom")));
+				// Recent is grey until a command was used, and the keys go past it then.
+				for _ in 0..6 {
+					if zoom().is_none() {
+						c.h.xdotool(&["key", "Down"])?;
+						c.h.pump(50);
+					}
+				}
+				let item = zoom().ok_or("no Zoom in the page's menu")?;
+				c.h.xdotool(&["key", "Right"])?;
+				c.wait("the keys are in the submenu", || zoom().is_some_and(|f| f != item))
 			};
 			submenu()?;
 			escape("submenu", had.clone())?;
