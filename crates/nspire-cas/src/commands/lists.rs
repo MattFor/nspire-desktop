@@ -9,7 +9,7 @@ use nspire_math::eval::{NoEnvironment, Num, Value, evaluate};
 use nspire_math::format::DisplaySettings;
 use nspire_math::{BinaryOp, Constant, MathNode, Number, PrefixOp};
 use num_rational::BigRational;
-use num_traits::{One, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 
 /// The value of a number, a fraction or a constant such as π.
 fn number(n: &MathNode) -> Option<f64> {
@@ -24,7 +24,9 @@ pub(crate) fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> R
 		"shift" | "rotate" => {
 			let x = host.evaluate(args.first().ok_or_else(|| CasError::ti(930))?)?;
 			let k = match args.get(1) {
-				Some(a) => int_arg(host, a)?,
+				Some(a) => super::known(host, a)?
+					.and_then(|v| exact_integer(&v)?.to_i64())
+					.ok_or_else(|| CasError::ti(260))?,
 				None => -1,
 			};
 			shift_or_rotate(host, x, k, lower == "rotate")?
@@ -473,8 +475,8 @@ fn shift_or_rotate(host: &mut dyn Host, x: MathNode, k: i64, rotate: bool) -> Re
 			Ok(MathNode::Str(moved.into_iter().collect()))
 		}
 		other => {
-			let v = host.concrete(&other)?;
-			let i = exact_integer(&v).ok_or_else(|| CasError::ti(40))?;
+			let v = super::known(host, &other)?;
+			let i = v.and_then(|v| exact_integer(&v)).ok_or_else(|| CasError::ti(210))?;
 			let n = wrap64(&i);
 			Ok(integer(if rotate { rotate_bits(n, k) } else { shift_bits(n, k) }))
 		}

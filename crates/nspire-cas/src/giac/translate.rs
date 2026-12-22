@@ -692,7 +692,7 @@ impl<'a> Translator<'a> {
 			"ln" => one("ln__")?,
 			// Never expr: Giac's reads a string as Giac code. The own command parses TI's syntax instead.
 			"sinh" | "cosh" | "tanh" | "sech" | "csch" | "coth" | "exp" | "abs" | "conj" | "trace" | "rref"
-			| "diag" | "char" | "ord" | "coldim" | "rowdim" | "colnorm" | "rownorm" => one(&lower)?,
+			| "diag" | "coldim" | "rowdim" | "colnorm" | "rownorm" => one(&lower)?,
 			"zeros" | "czeros" | "csolve" | "solve" if n > 2 => {
 				format!("{}({},[{}])", giac_case(&lower), a[0], a[1..].join(","))
 			}
@@ -775,11 +775,12 @@ impl<'a> Translator<'a> {
 			"cfactor" if (1..3).contains(&n) && !matches!(args[0], MathNode::List(_)) => {
 				format!("cf__({},{})", a[0], a.get(1).map_or("0", String::as_str))
 			}
-			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "dim" | "augment" | "simult"
-			| "string" | "left" | "right" | "mid" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac"
-			| "comdenom" | "fmax" | "fmin" | "round" | "rowswap" | "rowadd" | "mrow" | "mrowadd" | "submat"
-			| "newlist" | "newmat" | "instring" | "unitv" | "exact" | "domain" | "dominantterm" | "desolve"
-			| "taylor" | "series" | "cfactor" => format!("{}({all})", giac_case(&lower)),
+			"factor" | "expand" | "gcd" | "lcm" | "max" | "min" | "mean" | "median" | "augment" | "simult"
+			| "string" | "zeros" | "czeros" | "csolve" | "solve" | "limit" | "propfrac" | "comdenom" | "fmax"
+			| "fmin" | "round" | "rowswap" | "rowadd" | "mrow" | "mrowadd" | "submat" | "newlist" | "newmat"
+			| "unitv" | "exact" | "domain" | "dominantterm" | "desolve" | "taylor" | "series" | "cfactor" => {
+				format!("{}({all})", giac_case(&lower))
+			}
 			// TI's tCollect answers over one denominator: (cos(2*x)+1)/2.
 			"tcollect" => format!("comDenom(tCollect({all}))"),
 			"√" | "sqrt" => one("sqrt")?,
@@ -1063,6 +1064,8 @@ impl<'a> Translator<'a> {
 				}
 			}
 			_ if lower == SQRT => one("sqrt")?,
+			// What the own command left as it is: left(x,2).
+			"left" | "right" | "mid" | "instring" => format!("{}({all})", primed(name)),
 			_ if crate::commands::is_own(&lower) && crate::commands::waits(&lower).is_none()
 				|| TI_ONLY.contains(&lower.as_str()) =>
 			{
@@ -1232,7 +1235,6 @@ fn giac_case(lower: &str) -> String {
 		"submat" => "subMat",
 		"newlist" => "newList",
 		"newmat" => "newMat",
-		"instring" => "inString",
 		"polyeval" => "polyEval",
 		"unitv" => "unitV",
 		other => other,

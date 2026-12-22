@@ -20,6 +20,7 @@ pub mod lists;
 pub mod plain;
 mod root;
 pub mod stats;
+mod texts;
 
 use crate::error::CasError;
 use nspire_math::eval::{EvalError, Num, Value, decimal_value};
@@ -180,6 +181,10 @@ const OWN: &[&str] = &[
 	"left",
 	"right",
 	"mid",
+	"instring",
+	"ord",
+	"char",
+	"dim",
 ];
 
 /// The own functions that keep an argument with a name in it, as TI writes them: `normPdf(x)`, `eff(a,12)`.
@@ -297,20 +302,34 @@ pub(crate) fn call(host: &mut dyn Host, n: &MathNode) -> Result<Option<MathNode>
 	}
 }
 
+/// A value as the text that `string` gives.
+fn shown(v: &MathNode, s: &nspire_math::format::DisplaySettings) -> String {
+	nspire_math::to_linear_with(
+		&nspire_math::format::format_result(v, s),
+		&nspire_math::PrintOptions {
+			notation: nspire_math::Notation::Ti,
+			explicit_fractions: false,
+		},
+	)
+}
+
 fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
 	match lower {
 		"expr" => {
 			let [a] = args else { return Err(arity(args, 1)) };
-			let Value::Str(text) = host.concrete(a)? else {
+			let Some(Value::Str(text)) = known(host, a)? else {
 				return Err(CasError::ti(130));
 			};
+			if text.trim().is_empty() {
+				return Ok(Some(crate::engine::done()));
+			}
 			let parsed = nspire_math::parse(&text).map_err(|_| CasError::ti(910))?;
 			Ok(Some(host.evaluate_text(&parsed)?))
 		}
 		"string" => {
 			let [a] = args else { return Err(arity(args, 1)) };
 			let v = host.evaluate(a)?;
-			Ok(Some(MathNode::Str(text_of(&v, host.settings()))))
+			Ok(Some(MathNode::Str(shown(&v, host.settings()))))
 		}
 		"sign" => {
 			// TI's sign(0) is ±1; everything else is Giac's.
@@ -460,7 +479,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				None => String::new(),
 				_ => return Err(CasError::ti(130)),
 			};
-			let general = text_of(&float(value), host.settings());
+			let general = shown(&float(value), host.settings());
 			let text = convert::format_number(value, &spec, &general).ok_or_else(|| CasError::ti(260))?;
 			Ok(Some(MathNode::Str(text)))
 		}
@@ -563,7 +582,6 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 				_ => Err(CasError::ti(140)),
 			}
 		}
-		"left" | "right" | "mid" => part(host, lower, args),
 		"corrmat" => stats::corr_mat(host, args).map(Some),
 		"getvarinfo" => {
 			match args.first() {
@@ -602,6 +620,7 @@ fn function(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Optio
 		"tmpcnv" | "δtmpcnv" if args.len() == 2 => Err(CasError::ti(345)),
 		"tmpcnv" | "δtmpcnv" => Err(arity(args, 2)),
 		"r▶pr" | "r▶pθ" | "p▶rx" | "p▶ry" => convert::function(host, lower, args),
+		"left" | "right" | "mid" | "instring" | "ord" | "char" | "dim" => texts::function(host, lower, args).map(Some),
 		"shift" | "rotate" | "count" | "countif" | "sumif" | "frequency" | "freqtable▶list" | "delvoid" | "isvoid"
 		| "iffn" => lists::function(host, lower, args),
 		_ if lower.starts_with("tvm")
@@ -1011,53 +1030,12 @@ fn eigvc2(m: &[f64]) -> Option<[[f64; 2]; 2]> {
 	Some([[cs, v0 / n], [sn, v1 / n]])
 }
 
-/// `left`, `right` and `mid` where the first argument is not a plain text or list: a side of a relation, or as typed.
-fn part(host: &mut dyn Host, lower: &str, args: &[MathNode]) -> Result<Option<MathNode>, CasError> {
-	let least = if lower == "mid" { 2 } else { 1 };
-	if args.len() < least || args.len() > least + 1 {
-		return Err(arity(args, least));
+/// The value of an argument; `None` for one with a name without a value in it.
+fn known(host: &mut dyn Host, n: &MathNode) -> Result<Option<Value>, CasError> {
+	match host.concrete(n) {
+		Err(e) if e.code() == 1060 => Ok(None),
+		r => r.map(Some),
 	}
-	for count in &args[1..] {
-		let count = host.evaluate(count)?;
-		// The counter of a seq() has its value later.
-		if !crate::engine::free_names(&count).is_empty() {
-			return Ok(None);
-		}
-		match host.concrete(&count) {
-			Ok(Value::Number(x)) if x.to_f64() >= 0.0 && x.to_f64().fract() == 0.0 => {}
-			_ => return Err(CasError::ti(260)),
-		}
-	}
-	if lower == "mid" || matches!(args[0], MathNode::Str(_) | MathNode::List(_)) {
-		return Ok(None);
-	}
-	match host.evaluate(&args[0])? {
-		MathNode::Binary {
-			op: BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge,
-			lhs,
-			rhs,
-		} => Ok(Some(if lower == "left" { *lhs } else { *rhs })),
-		MathNode::Str(_) | MathNode::List(_) => Ok(None),
-		MathNode::Void => Ok(Some(MathNode::Void)),
-		MathNode::Matrix(_) => Err(CasError::ti(40)),
-		v if crate::engine::free_names(&v).is_empty() => Err(CasError::ti(40)),
-		v => {
-			let mut args = args.to_vec();
-			args[0] = v;
-			Ok(Some(MathNode::call(lower, args)))
-		}
-	}
-}
-
-/// A result as the text TI shows.
-fn text_of(n: &MathNode, s: &DisplaySettings) -> String {
-	nspire_math::to_linear_with(
-		&nspire_math::format::format_result(n, s),
-		&nspire_math::PrintOptions {
-			notation: nspire_math::Notation::Ti,
-			explicit_fractions: false,
-		},
-	)
 }
 
 pub(crate) fn arity(args: &[MathNode], want: usize) -> CasError {

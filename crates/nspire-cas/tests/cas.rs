@@ -879,6 +879,67 @@ fn undefined_calls_and_expr_in_functions() {
 	);
 }
 
+/// What TI's software 6.3 answers for the parts of texts, lists and relations, and for arguments that have no parts.
+#[test]
+fn parts_of_texts_lists_and_relations() {
+	if !giac() {
+		return;
+	}
+	session(
+		&DisplaySettings::default(),
+		&[
+			("left(\"abc\",2)", "\"ab\""),
+			("right({x,y,z},2)", "{y,z}"),
+			("mid(\"abc\",2,9)", "\"bc\""),
+			("mid({1,2,3},5)", "{}"),
+			("left(5,2)", "Error: Argument error"),
+			("right(1,1)", "Error: Argument error"),
+			("mid(1,1,1)", "Error: Argument error"),
+			("left(true)", "Error: Argument error"),
+			("left(√(2),1)", "Error: Argument error"),
+			("right([1,2],1)", "Error: Argument error"),
+			("left(5,x)", "Error: Domain error"),
+			("left(\"abc\",-1)", "Error: Domain error"),
+			("mid(\"abc\",0)", "Error: Domain error"),
+			("mid(\"abc\",1,1.5)", "Error: Domain error"),
+			("mid(\"abc\")", "Error: Too few arguments"),
+			// Without a value there is nothing to cut.
+			("left(x,2)", "left(x,2)"),
+			("right(x+1)+1", "right(x+1)+1"),
+			("left(x=y,1)", "x"),
+			("right(3<x)", "x"),
+			("left(1<2)", "Error: Argument error"),
+			("right(solve(2.*x=5,x))", "2.5"),
+			("e1:=2*x=5", "2*x=5"),
+			("left(e1)", "2*x"),
+			("inString(\"abcabc\",\"c\",4)", "6"),
+			("inString(\"abc\",\"a\",0)", "0"),
+			("inString(1,2)", "inString(1,2)"),
+			("inString(\"abc\",x)", "inString(\"abc\",x)"),
+			("ord({\"a\",\"b\"})", "{97,98}"),
+			("ord(\"\")", "0"),
+			("ord(x)", "Error: Argument must be a string"),
+			("char(65)", "\"A\""),
+			("char(70000)", "Error: Domain error"),
+			("char(\"a\")", "Error: Domain error"),
+			("dim({a,b})", "2"),
+			("dim([[a,b][c,d]])", "{2,2}"),
+			("dim(x)", "Error: Invalid Data type"),
+			("dim(\"abc\",1)", "Error: Too many arguments"),
+			("shift(\"abcd\",x)", "Error: Domain error"),
+			("rotate(5.5)", "Error: Invalid Data type"),
+			("expr(\"\")", "Done"),
+			("expr(5)", "Error: Argument must be a string"),
+			("format(2.675,\"f2\")", "\"2.68\""),
+			("format(1/3)", "\"0.333333\""),
+			("format(5,\"\")", "\"5.\""),
+			("format(x,\"f2\")", "Error: Argument must be a decimal number"),
+			("format(1.5,2)", "Error: Argument must be a string"),
+			("format(1.5,\"f13\")", "Error: Domain error"),
+		],
+	);
+}
+
 /// The value of a counter or an argument goes into the body before a command such as `string` works on it.
 #[test]
 fn commands_in_sequences_sums_and_functions() {

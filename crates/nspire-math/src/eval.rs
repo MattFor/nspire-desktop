@@ -1087,15 +1087,12 @@ impl Evaluator<'_> {
 			},
 			"left" | "right" | "mid" => substring(lower, v),
 			"char" => map1(one()?, &|x| {
-				let code = int_of(&x)?.to_u32().and_then(char::from_u32).ok_or(DOMAIN)?;
-				Ok(Value::Str(code.to_string()))
+				let code = int_of(&x).ok().and_then(|n| n.to_u16()).ok_or(DOMAIN)?;
+				let c = char::from_u32(code.into()).ok_or(DOMAIN)?;
+				Ok(Value::Str(if code == 0 { String::new() } else { c.to_string() }))
 			}),
 			"ord" => map1(one()?, &|x| match x {
-				Value::Str(s) => s
-					.chars()
-					.next()
-					.map(|c| Value::int(i64::from(u32::from(c))))
-					.ok_or(DOMAIN),
+				Value::Str(s) => Ok(Value::int(s.chars().next().map_or(0, |c| i64::from(u32::from(c))))),
 				_ => Err(EvalError::Ti {
 					code: 130,
 					message: "Argument must be a string",
@@ -1103,8 +1100,12 @@ impl Evaluator<'_> {
 			}),
 			"instring" => match v {
 				[Value::Str(hay), Value::Str(needle), rest @ ..] => {
+					// TI finds nothing from place 0, and leaves a start that is no place as it is.
 					let start = match rest.first() {
-						Some(s) => int_of(s)?.to_usize().unwrap_or(1).max(1) - 1,
+						Some(s) => match int_of(s).ok().and_then(|n| n.to_usize()).ok_or(CAS)? {
+							0 => return Ok(Some(Value::int(0))),
+							n => n - 1,
+						},
 						None => 0,
 					};
 					let tail: String = hay.chars().skip(start).collect();
@@ -1113,7 +1114,7 @@ impl Evaluator<'_> {
 							.map_or(0, |b| start + tail[..b].chars().count() + 1) as i64,
 					))
 				}
-				_ => Err(DATA_TYPE),
+				_ => Err(CAS),
 			},
 			"newlist" => {
 				let n = int_of(&one()?)?.to_usize().filter(|n| *n < 100_000).ok_or(DOMAIN)?;
@@ -1722,6 +1723,9 @@ fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
 			.map(|x| int_of(x).ok().and_then(|n| n.to_usize()).ok_or(DOMAIN))
 			.transpose()
 	};
+	if !matches!(v.first(), Some(Value::Str(_) | Value::List(_))) {
+		(1..v.len()).try_for_each(|i| count(i).map(drop))?;
+	}
 	let pick = |len: usize| -> Result<(usize, usize), EvalError> {
 		Ok(match op {
 			"left" => (0, count(1)?.unwrap_or(len).min(len)),
@@ -1730,8 +1734,7 @@ fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
 				(len - n, len)
 			}
 			_ => {
-				let start = count(1)?.ok_or(ARGUMENT)?.checked_sub(1).ok_or(DOMAIN)?;
-				let start = start.min(len);
+				let start = count(1)?.ok_or(ARGUMENT)?.checked_sub(1).ok_or(DOMAIN)?.min(len);
 				let n = count(2)?.unwrap_or(len - start);
 				(start, start.saturating_add(n).min(len))
 			}
@@ -1748,7 +1751,8 @@ fn substring(op: &str, v: &[Value]) -> Result<Value, EvalError> {
 			Ok(Value::List(l[a..b].to_vec()))
 		}
 		Some(Value::Void) => Ok(Value::Void),
-		_ => Err(ARGUMENT),
+		Some(Value::Number(_) | Value::Bool(_) | Value::Matrix(_)) => Err(ARGUMENT),
+		_ => Err(CAS),
 	}
 }
 

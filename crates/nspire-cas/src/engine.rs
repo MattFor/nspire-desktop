@@ -1220,12 +1220,13 @@ impl GiacCas {
 		// The largest part that is a number goes at once: that keeps the order of the draws.
 		let own = matches!(&n, MathNode::Call { name, .. } if is_random(name));
 		if own || !needs_engine(&n) {
+			let place = self.random.place();
 			match evaluate(&n, &self.env(), s) {
 				Ok(v) => return Ok(v.to_node()),
 				Err(EvalError::Ti { code, .. }) => return Err(CasError::ti(code)),
 				// rand(x): a name is no number.
 				Err(EvalError::NeedsCas) if own => return Err(CasError::ti(260)),
-				Err(EvalError::NeedsCas) => {}
+				Err(EvalError::NeedsCas) => self.random.back(place),
 			}
 		}
 		map_children(&n, |c| self.drawn(c.clone(), s))
@@ -5032,7 +5033,7 @@ fn complex_command(n: &MathNode) -> bool {
 	found
 }
 
-fn done() -> MathNode {
+pub(crate) fn done() -> MathNode {
 	MathNode::Symbol("Done".into())
 }
 
@@ -5743,7 +5744,7 @@ mod tests {
 			("RandSeed 1", "Done"),
 			("r:=rand()", ""),
 			("RandSeed 1", "Done"),
-			("rand()-r+factor(z^2-1)", "(z-1)*(z+1)"),
+			("rand()-r+factor(z^2-1)", "(z-1.)*(z+1.)"),
 		] {
 			let n = nspire_math::parse(entry).unwrap();
 			let got = cas.evaluate(&n, &s).map(|o| nspire_math::to_linear(&o.display));

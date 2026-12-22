@@ -159,7 +159,12 @@ fn plain(n: &MathNode) -> String {
 fn squeeze(s: &str) -> String {
 	s.chars()
 		.filter(|c| !c.is_whitespace())
-		.map(|c| if c == '\u{2212}' { '-' } else { c })
+		.map(|c| match c {
+			'\u{2212}' => '-',
+			// TI's exponent mark in a string; the guide prints a letter.
+			'\u{F000}' => 'E',
+			c => c,
+		})
 		.collect::<String>()
 		.replace("\"\"", "\"_\"")
 		// TI's arbitrary-constant glyphs 𝑛, 𝑐 have no notation of their own in the transcripts.
