@@ -22,8 +22,8 @@ const BASE: &str = "386";
 /// The same of a sensor's column.
 const SENSOR: &str = "1";
 
-/// The same of Velocity and Acceleration.
-const MOTION: [&str; 2] = ["18448", "20496"];
+/// The same of Velocity and Acceleration, with the end of the range that their graph starts at **[TI]**.
+pub(super) const MOTION: [(&str, f64); 2] = [("18448", 5.0), ("20496", 100.0)];
 /// Vernier's number of the motion sensors that connect by USB.
 const USB_MOTION: u8 = 69;
 
@@ -146,7 +146,7 @@ fn add_columns(root: &mut Element, c: &Collection, names: &[String]) -> Result<(
 					(BASE, (1, -1))
 				} else {
 					style += 1;
-					let flags = spec.formula.as_ref().map_or(SENSOR, |_| MOTION[(i - 1).min(1)]);
+					let flags = spec.formula.as_ref().map_or(SENSOR, |_| MOTION[(i - 1).min(1)].0);
 					(flags, column_style(style))
 				};
 				let del = spec.formula.is_some();
@@ -883,6 +883,34 @@ mod tests {
 			let xml = root.to_xml();
 			assert_eq!(xml.matches("<vst:mtr ").count(), 1);
 		}
+	}
+
+	/// A graph of Velocity or Acceleration starts at ±5 or ±100 with TI's ticks, and keeps its axis once there are
+	/// values.
+	#[test]
+	fn an_empty_graph_of_a_motion_column_has_its_range() {
+		let mut root = experiment();
+		let (world, _) = edit(&mut root, offline(69)).unwrap();
+		let traces = |run: &Run, column: usize| VernierEdit::Traces {
+			graph: 0,
+			columns: vec![run.columns[column].id.unwrap()],
+			label: String::new(),
+		};
+		let ticks = [vec![-4.0, -2.0, 0.0, 2.0, 4.0], vec![-100.0, -50.0, 0.0, 50.0, 100.0]];
+		for ((column, end), ticks) in [(2, 5.0), (3, 100.0)].into_iter().zip(ticks) {
+			let (_, page) = edit(&mut root, traces(&world.runs[0], column)).unwrap();
+			let axis = &page.graphs[0].y_axis;
+			assert_eq!(axis.range, Some((-end, end)));
+			assert_eq!(axis.ticks, ticks);
+		}
+		let values: Vec<_> = (0..12).map(|i| Some(f64::from(i * i))).collect();
+		let motion = Recorded {
+			number: 69,
+			..sensor("USB_MD", spec("Position", "Pos", "m", 3), &values)
+		};
+		let (world, before) = edit(&mut root, collection(None, 12, vec![motion])).unwrap();
+		let (_, after) = edit(&mut root, traces(world.runs.last().unwrap(), 2)).unwrap();
+		assert_eq!(after.graphs[0].y_axis.range, before.graphs[0].y_axis.range);
 	}
 
 	/// What TI's software gave for these readings with 7 points.

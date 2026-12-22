@@ -314,6 +314,8 @@ pub struct DataColumn {
 	pub base: bool,
 	/// Velocity or Acceleration, which a motion sensor brings beside its Position: bit 14 of `dataColumnFlags` **[TI]**.
 	pub motion: bool,
+	/// `vst:rmin` and `vst:rmax`: the values its graph starts with.
+	pub range: Option<(f64, f64)>,
 	/// `vst:usf`: `precision` counts significant figures, not decimals.
 	pub significant: bool,
 	/// `vst:cels`: the cells; `None` for an empty one.
@@ -684,6 +686,7 @@ pub fn data_world(problem: &Element) -> DataWorld {
 						manual: whole(c, &ns, "edit").is_some_and(|v| v != 0),
 						base: flags & 2 != 0,
 						motion: flags & 0x4000 != 0,
+						range: number(c, &ns, "rmin").zip(number(c, &ns, "rmax")).filter(|r| r.0 < r.1),
 						significant: whole(c, &ns, "usf").is_some_and(|v| v != 0),
 						values,
 						struck,

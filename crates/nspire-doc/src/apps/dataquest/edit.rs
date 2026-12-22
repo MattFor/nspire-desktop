@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use nspire_math::format::AngleMode;
 
 use super::{
-	CONTROLLER, Collection, ColumnSpec, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE, Trigger,
-	collect, columns, data_world, new, offline, raw_cells, stamp,
+	CONTROLLER, Collection, ColumnSpec, DataColumn, GRAPH, GraphHelper, HIDDEN, HelperKind, MAX_COLUMNS, METER, TABLE,
+	Trigger, collect, columns, data_world, new, offline, raw_cells, stamp,
 };
 use crate::sym::{FLAG_DATAQUEST, VarKind, Variable};
 use crate::xml::{Element, Node, Ns};
@@ -425,6 +425,14 @@ pub(crate) fn apply(
 			}
 			replace(g, ns, "traceId", &["title"], new);
 			set_text(g, ns, "axis/label", &label)?;
+			// Velocity and Acceleration have a range of their own until there are values **[TI]**.
+			let world = data_world(root);
+			let traced: Vec<&DataColumn> = columns.iter().filter_map(|c| Some(world.column(*c)?.1)).collect();
+			let empty = traced.iter().all(|c| c.values.iter().all(Option::is_none));
+			if let Some(range) = traced.first().filter(|c| c.motion && empty).and_then(|c| c.range) {
+				let graph = Some(graph);
+				apply(root, path, ns, VernierEdit::Axis { graph, range }, angle)?;
+			}
 		}
 		VernierEdit::ShowGraphs(shown) => {
 			if shown == [false, false] {

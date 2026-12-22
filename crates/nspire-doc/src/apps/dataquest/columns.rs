@@ -429,7 +429,9 @@ pub(super) fn column_elements(
 	fields.extend([("calccoll", "1".into()), ("singleValue", "0".into())]);
 	fields.extend([("trackerId", tracker.to_string()), ("linkToSt", "1".into())]);
 	fields.extend([("gvsv", decimal(1.0)), ("gvev", decimal(100.0)), ("gviv", decimal(1.0))]);
-	fields.extend([("rmin", decimal(0.0)), ("rmax", decimal(5.0))]);
+	let motion = super::collect::MOTION.iter().find(|m| m.0 == flags);
+	let (low, high) = motion.map_or((0.0, 5.0), |m| (-m.1, m.1));
+	fields.extend([("rmin", decimal(low)), ("rmax", decimal(high))]);
 	fields.extend([("unit", spec.unit.clone()), ("shnm", spec.short.clone())]);
 	fields.extend([
 		("LinkedList", String::new()),
