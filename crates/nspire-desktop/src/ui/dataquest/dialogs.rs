@@ -51,6 +51,12 @@ pub(super) fn collection_fault(interval: Option<f64>, duration: Option<f64>) -> 
 	})
 }
 
+/// The points of a collection, which starts with a reading at 0.
+pub(super) fn points(interval: f64, duration: f64) -> usize {
+	// A little more than 0 for the 3.9999999 of 2 / 0.5. A document can hold any number.
+	((duration / interval + 1e-6) as usize).saturating_add(1)
+}
+
 /// The texts that set the interval and the duration of a collection.
 pub(super) fn timing_texts(interval: f64, duration: f64) -> Vec<(String, String)> {
 	[("tbi", interval), ("tbd", duration)]
@@ -271,11 +277,27 @@ impl DataQuestView {
 					}
 				});
 			}
-			let duration = analysis::plain(duration.unwrap_or(180.0));
+			let duration = entry(&analysis::plain(duration.unwrap_or(180.0)));
+			let count = gtk::Label::builder().xalign(0.0).build();
+			let counted = {
+				let (between, duration, count) = (between.clone(), duration.clone(), count.clone());
+				move || {
+					let typed = number(&between.text()).zip(number(&duration.text()));
+					let points = typed.filter(|(i, d)| *i > 0.0 && *d >= 0.0).map(|(i, d)| points(i, d));
+					count.set_text(&points.map_or("---".to_owned(), |n| n.to_string()));
+				}
+			};
+			counted();
+			for e in [&between, &duration] {
+				let counted = counted.clone();
+				e.connect_changed(move |_| counted());
+			}
 			let rows = vec![
 				("Rate (samples/second):".to_owned(), Input::Plain(rate)),
 				("Interval (seconds/sample):".to_owned(), Input::Plain(between)),
-				plain_entry("Duration (seconds):", &duration),
+				("Duration (seconds):".to_owned(), Input::Plain(duration)),
+				("Number of points:".to_owned(), Input::Shown(count)),
+				check("Strip Chart", v.recorded().strip),
 			];
 			let checked =
 				|t: &[String]| collection_fault(number(&t[1]), number(&t[2])).map_or(Ok(()), |text| Err((TITLE, text)));
@@ -286,6 +308,8 @@ impl DataQuestView {
 			let mut texts = timing_texts(interval, duration);
 			// A sensor brings its own values no more.
 			texts.push(("dataCollection/usetyp".into(), "0".into()));
+			let strip = u8::from(!got[4].is_empty());
+			texts.push(("dataCollection/strp".into(), strip.to_string()));
 			v.edit(VernierEdit::Data(texts));
 		});
 	}

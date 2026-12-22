@@ -3583,6 +3583,9 @@ the Meter view by itself, and [Live sensors](install.md#live-sensors) tells how 
 - Start Collection becomes Stop Collection. The run starts with a reading at 0 and ends after the duration of
   Collection Setup. Until somebody sets one, the sensor brings its own rate and duration: 0.5 s and 180 s for Go!Temp,
   0.05 s and 5 s for Go!Motion **[TI]**.
+- Collection Setup shows the `Number of points:`, the duration divided by the interval plus 1 **[TI]**. With `Strip
+  Chart` (`vst:strp`) a collection goes on until Stop Collection. It keeps the newest points of that number, the graph
+  moves on with them, and Extend Collection is grey. The Meter view then says `Time Based (Strip Chart)` **[TI]**.
 - With readings in the newest run, `Unsaved Data` asks to Store or Discard them **[TI]**. Discard fills that run again.
 - Keep Current Reading puts one reading in a run of its own. Extend Collection goes on with the newest run for the
   duration once more; during a collection it adds that time.

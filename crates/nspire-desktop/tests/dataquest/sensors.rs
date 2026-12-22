@@ -10,6 +10,7 @@ use crate::common::texts;
 
 pub const TESTS: &[(&str, Test)] = &[
 	("sensor_collection", sensor_collection),
+	("sensor_strip_chart", sensor_strip_chart),
 	("sensor_unplugged", sensor_unplugged),
 	("sensor_refit", sensor_refit),
 	("sensor_redraw", sensor_redraw),
@@ -19,6 +20,59 @@ pub const TESTS: &[(&str, Test)] = &[
 
 const TITLE: &str = "Vernier DataQuest";
 const NAME: &str = "Simulated Position";
+
+/// Collection Setup counts the points. A strip chart goes on after its duration, keeps the newest points in a window
+/// that moves with them, and stores those.
+fn sensor_strip_chart(c: &Ctx) -> Result<(), String> {
+	const TITLE: &str = "Collection Setup";
+	with_sensors(c, "zzsensor-strip.tns", "motion", |t, v| {
+		let now = || world(&t.doc.borrow());
+		c.w.activate_with("dataquest-menu", "collection-setup");
+		let (d, _) = c.h.dialog(TITLE, 20)?;
+		let entry = |name: &str| field(d.upcast_ref(), name).and_downcast::<gtk::Entry>();
+		let points = || field(d.upcast_ref(), "Number of points:").and_downcast::<gtk::Label>();
+		let points = points().ok_or("no Number of points")?;
+		let [interval, duration] = ["Interval (seconds/sample):", "Duration (seconds):"].map(entry);
+		let (interval, duration) = interval.zip(duration).ok_or("no fields")?;
+		interval.set_text("0.05");
+		for (text, count) in [("a", "---"), ("1", "21"), ("0.5", "11")] {
+			duration.set_text(text);
+			check(points.text() == count, || format!("{} for {text}", points.text()))?;
+		}
+		drop((d, interval, duration, points));
+		c.h.shot("sensor-strip-setup.png")?;
+		set_fields(c, TITLE, &[("Strip Chart", "")])?;
+		c.wait("the setup", || now().strip)?;
+		let side = || texts(v.root.upcast_ref()).join("\n");
+		c.wait("the mode", || side().contains("Time Based (Strip Chart)"))?;
+
+		v.start.emit_clicked();
+		c.wait("collecting", || v.is_collecting())?;
+		let shown = || v.traces(0).first().map(|t| t.points()).unwrap_or_default();
+		let last = || shown().last().map_or(0.0, |p| p.0);
+		c.wait("readings after the duration", || last() > 1.2)?;
+		check(v.is_collecting() && !v.allows("extend") && shown().len() == 11, || {
+			format!("{} points", shown().len())
+		})?;
+		c.h.shot("sensor-strip.png")?;
+		// Saving in between stores the points of that moment, and the end stores the newest ones.
+		let saved = nspire_doc::Document::open(&t.bytes()?).map_err(|e| e.to_string())?;
+		let early = values(&world(&saved).runs[0], "Time").to_vec();
+		c.wait("newer readings", || last() > 2.0)?;
+		v.start.emit_clicked();
+		c.wait("stopped", || !v.is_collecting())?;
+		let world = now();
+		let (at, read) = (values(&world.runs[0], "Time"), values(&world.runs[0], NAME));
+		let ends = |at: &[Option<f64>]| at.first().copied().flatten().zip(at.last().copied().flatten());
+		let whole =
+			|at: &[Option<f64>]| at.len() == 11 && ends(at).is_some_and(|(a, b)| a > 0.0 && (b - a - 0.5).abs() < 1e-6);
+		check(
+			whole(&early) && whole(at) && ends(at) > ends(&early) && read.len() == 11,
+			|| format!("{early:?}, then {at:?}"),
+		)?;
+		c.h.shot("sensor-strip-stored.png").map(|_| ())
+	})
+}
 
 /// Plugs in simulated sensors on the page of a new experiment, and unplugs them after the body.
 pub(super) fn with_sensors(

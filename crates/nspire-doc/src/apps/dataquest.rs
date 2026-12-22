@@ -174,6 +174,8 @@ pub struct DataWorld {
 	pub interval: Option<f64>,
 	/// `vst:tbd`: the duration in seconds.
 	pub duration: Option<f64>,
+	/// `vst:strp`: a time based collection goes on until it is stopped and keeps the newest rows.
+	pub strip: bool,
 	/// Advanced Setup ▸ Triggering, once it is set up.
 	pub trigger: Option<Trigger>,
 	/// Average over 10 s of an events mode (`vst:ewea`, `vst:sea`).
@@ -601,6 +603,7 @@ pub fn data_world(problem: &Element) -> DataWorld {
 		trigger,
 		mode,
 		average: dc.is_some_and(|d| whole(d, &ns, average) == Some(1)),
+		strip: dc.is_some_and(|d| whole(d, &ns, "strp") == Some(1)),
 		// `usetyp` stays 1 in TI's documents after a choice, so the values of a new experiment count too **[TI]**.
 		untouched: (interval, duration) == (Some(0.2), Some(40.0))
 			&& dc.is_some_and(|d| whole(d, &ns, "usetyp") == Some(1)),

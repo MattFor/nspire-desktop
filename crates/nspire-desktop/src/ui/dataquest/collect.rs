@@ -13,7 +13,7 @@ use nspire_doc::apps::{
 	TIME_BASED, Vernier, VernierAxis, VernierEdit, autoscale, same_sensor,
 };
 
-use super::dialogs::{check, collection_fault, pick, timing_texts};
+use super::dialogs::{check, collection_fault, pick, points, timing_texts};
 use super::events::decimals;
 use super::trigger::Wait;
 use super::{DataQuestView, label, sensors, stored_view};
@@ -61,8 +61,12 @@ pub(super) struct Collecting {
 	interval: Option<f64>,
 	/// The times of the rows an extended run held, or the events kept.
 	pub(super) before: Vec<Option<f64>>,
-	/// The rows it ends with.
+	/// The rows it ends with, or keeps as a strip chart.
 	pub(super) rows: usize,
+	/// It goes on until it is stopped: the oldest rows make room for new ones.
+	strip: bool,
+	/// The rows that went.
+	gone: usize,
 	pub(super) base: ColumnSpec,
 	pub(super) tracks: Vec<Track>,
 	/// What the sensors gave since an average of them started.
@@ -75,11 +79,11 @@ pub(super) struct Collecting {
 	zero: usize,
 	/// Its run and the axis of the times as the start left them.
 	start: (Option<Run>, Option<VernierAxis>),
-	/// The rows the document holds.
+	/// The rows read when the document got them last.
 	stored: usize,
 	/// Makes the views follow; none while no view shows the collection.
 	timer: Option<glib::SourceId>,
-	/// The data and the page with what was read so far, and how many rows that is.
+	/// The data and the page with what was read so far, and how many rows were read then.
 	shown: Option<(Rc<DataWorld>, Rc<Vernier>)>,
 	shown_rows: usize,
 }
@@ -101,10 +105,9 @@ fn stored_rows(world: &DataWorld, id: u32) -> Option<usize> {
 	Some(columns.map(|c| c.values.len()).max().unwrap_or(0))
 }
 
-/// The rows of a collection, which starts with a reading at 0.
+/// The rows a collection fills.
 fn rows(interval: f64, duration: f64) -> usize {
-	// A little more than 0 for the 3.9999999 of 2 / 0.5. A document can hold any number.
-	((duration / interval + 1e-6) as usize).min(MAX_DATA_ROWS - 1) + 1
+	points(interval, duration).min(MAX_DATA_ROWS)
 }
 
 thread_local! {
@@ -127,7 +130,8 @@ impl Collecting {
 	/// Whether the document is where this collection left it, not before it: Undo ends a collection.
 	fn is_held(&self, world: &DataWorld, page: &Vernier) -> bool {
 		if self.stored > 0 {
-			return stored_rows(world, self.run).is_some_and(|rows| rows >= self.stored);
+			let held = self.stored.min(self.rows);
+			return stored_rows(world, self.run).is_some_and(|rows| rows >= held);
 		}
 		let run = world.runs.iter().find(|r| r.id == Some(self.run));
 		run.is_some() && run == self.start.0.as_ref() && page.x_axis == self.start.1
@@ -139,7 +143,7 @@ impl Collecting {
 		match self.before.iter().rev().flatten().next() {
 			_ if i < n => self.before[i].unwrap_or(0.0),
 			Some(last) => last + (i + 1 - n) as f64 * interval,
-			None => (i as f64 - self.zero as f64) * interval,
+			None => ((i + self.gone) as f64 - self.zero as f64) * interval,
 		}
 	}
 
@@ -175,11 +179,21 @@ impl Collecting {
 		let Some(index) = index.checked_sub(self.first) else {
 			return;
 		};
-		let row = usize::try_from(index).map_or(usize::MAX, |i| i.saturating_add(self.before.len()));
-		let Some(t) = self.tracks.iter_mut().find(|t| t.probe == probe) else {
+		let mut row = usize::try_from(index).map_or(usize::MAX, |i| i.saturating_add(self.before.len()));
+		let Some(at) = self.tracks.iter().position(|t| t.probe == probe) else {
 			return;
 		};
-		let values = &mut t.sensor.values;
+		if self.strip && self.wait.is_none() && row >= self.rows {
+			let over = row - (self.rows - 1);
+			self.first = self.first.saturating_add(over as u64);
+			self.gone = self.gone.saturating_add(over);
+			for t in &mut self.tracks {
+				let n = over.min(t.sensor.values.len());
+				t.sensor.values.drain(..n);
+			}
+			row = self.rows - 1;
+		}
+		let values = &mut self.tracks[at].sensor.values;
 		if row >= values.len() {
 			// The rows in between were lost.
 			values.resize(row.min(self.rows), None);
@@ -242,6 +256,18 @@ impl Collecting {
 				(new != old).then(|| autoscale(new))
 			};
 			if let Some(axis) = &mut page.x_axis
+				&& let Some((a, b)) = axis.range
+				&& self.gone > 0
+			{
+				// The window moves on with the rows it shows.
+				let shift = self.gone as f64 * self.interval.unwrap_or(1.0);
+				let step = axis.ticks.windows(2).next().map_or(b - a, |t| t[1] - t[0]);
+				let (a, b) = (a + shift, b + shift);
+				let tick = |i: u8| ((a / step).ceil() + f64::from(i)) * step;
+				axis.range = Some((a, b));
+				axis.ticks = (0..12).map(tick).take_while(|t| *t <= b).collect();
+			}
+			if let Some(axis) = &mut page.x_axis
 				&& let Some((range, ticks)) = grown(
 					axis.range,
 					&mut c.at.iter().copied().flatten().chain([c.span.0, c.span.1]),
@@ -258,7 +284,7 @@ impl Collecting {
 			}
 		}
 		self.shown = Some((Rc::new(world), Rc::new(page)));
-		self.shown_rows = rows;
+		self.shown_rows = self.gone + rows;
 	}
 }
 
@@ -307,7 +333,7 @@ impl DataQuestView {
 			}
 			"extend" if collecting => {
 				let c = self.live.collecting.borrow();
-				Some(c.as_ref().is_some_and(|c| c.rows < MAX_DATA_ROWS))
+				Some(c.as_ref().is_some_and(|c| c.rows < MAX_DATA_ROWS && !c.strip))
 			}
 			"extend" => Some(self.events().is_none() && self.is_ready() && self.extended().is_some()),
 			"sensors" => Some(!sensors::are_busy()),
@@ -579,12 +605,16 @@ impl DataQuestView {
 	) {
 		let (wait, zero) = trigger.map_or((None, 0), |(w, zero)| (Some(w), zero));
 		let tracks = sensors::restart(interval).into_iter().zip(sensors);
-		let held = self.recorded().runs.iter().find(|r| r.id == Some(run)).cloned();
+		let world = self.recorded();
+		let held = world.runs.iter().find(|r| r.id == Some(run)).cloned();
 		let start = (held, self.page.borrow().x_axis.clone());
 		self.live.collecting.replace(Some(Collecting {
 			run,
 			interval,
 			stored: before.len(),
+			// A run that is extended ends.
+			strip: world.strip && interval.is_some() && before.is_empty(),
+			gone: 0,
 			before,
 			rows,
 			base,
@@ -669,8 +699,8 @@ impl DataQuestView {
 		let (new, over) = {
 			let c = self.live.collecting.borrow();
 			let Some(c) = c.as_ref() else { return };
-			let rows = c.read(true);
-			(rows != c.shown_rows, rows >= c.rows)
+			let read = c.gone + c.read(true);
+			(read != c.shown_rows, !c.strip && read >= c.rows)
 		};
 		if over {
 			self.stop_collection();
@@ -708,11 +738,11 @@ impl DataQuestView {
 			let mut c = self.live.collecting.borrow_mut();
 			let Some(c) = c.as_mut() else { return };
 			let rows = c.read(false);
-			if rows <= c.stored {
+			if c.gone + rows <= c.stored {
 				return;
 			}
 			// The edit may hand the collection to another view, which must not store these rows again.
-			c.stored = rows;
+			c.stored = c.gone + rows;
 			c.collection(rows)
 		};
 		self.edit(VernierEdit::Collect(read));

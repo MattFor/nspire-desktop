@@ -458,7 +458,12 @@ impl DataQuestView {
 				.filter(|i| *i > 0.0)
 				.map(|i| format!("{} samples/s", analysis::plain(1.0 / i)));
 			let duration = duration.map(|d| format!("{} s", analysis::plain(d)));
-			for (head, value) in [("Mode", Some(mode.into())), ("Rate", rate), ("Duration", duration)] {
+			let mode = if world.strip && world.mode == Some(TIME_BASED) {
+				format!("{mode} (Strip Chart)")
+			} else {
+				mode.to_owned()
+			};
+			for (head, value) in [("Mode", Some(mode)), ("Rate", rate), ("Duration", duration)] {
 				add(head, "dataquest-detail-head");
 				add(&value.unwrap_or_default(), "");
 			}
