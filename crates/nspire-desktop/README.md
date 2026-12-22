@@ -279,8 +279,8 @@ is copied in as the scratch home's `gtk.css`.
   - Calculator menu: the keys shown in the Document Tools list (`1:Define`); that a function item wraps the
     selection for every function item (seen for `Zeros` only), and a postfix item on a filled line adds only its
     operator; the 2D limit template reads `limit(` where TI's menu copies `lim(`; the Mode items insert
-    `setMode(m,v)` as TI's code computes it (`Exact` is `setMode(5,4)`, the reference guide says 3) and the CAS
-    is not changed for them; the line breaks of `Func...EndFunc` and `Prgm...EndPrgm` are line feeds;
+    `setMode(m,v)` as TI's code computes it, but `Exact` inserts `setMode(5,3)` (TI's `setMode(5,4)` is an error,
+    see [ti-bugs.md](../../docs/ti-bugs.md)), and the CAS is not changed for them; the line breaks of `Func...EndFunc` and `Prgm...EndPrgm` are line feeds;
     `Days between Dates` inserts `dbd_MDY({},{})` with the thin space (U+2009) after the comma that TI's
     resources have, where ui-reference 12.8 shows none;
   - Finance Solver: `tvm.pmtat` stored as `1` for `BEGIN` (only `0` was seen); the `▸` buttons beside the

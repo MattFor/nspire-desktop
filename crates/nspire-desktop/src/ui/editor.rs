@@ -219,7 +219,7 @@ pub struct TabInner {
 	pub(super) stores: RefCell<Vec<Rc<super::sheetstore::Pending>>>,
 	/// A question about what was typed is open: the text is not in the document.
 	pub(super) asking: Cell<bool>,
-	/// Set once a variable changed: math box results stored before may be out of date.
+	/// Set once a variable or the TI compatibility mode changed: math box results stored before may be out of date.
 	pub vars_changed: Cell<bool>,
 	/// The math boxes whose run made the change that is being applied ([`notes::follow`] takes them).
 	pub own_boxes: RefCell<Vec<MathBox>>,
@@ -1223,6 +1223,13 @@ impl DocTab {
 	pub fn can_undo_redo(&self) -> (bool, bool) {
 		let d = self.doc.borrow();
 		(d.can_undo(), d.can_redo())
+	}
+
+	/// The page shown calculates again, the others when they show; the document stays as it is.
+	pub fn calculate_again(&self) {
+		self.flush();
+		self.vars_changed.set(true);
+		self.changed(&[Change::Settings], None, true, false);
 	}
 
 	fn changed(&self, changes: &[Change], origin: Option<PaneId>, cas_sync: bool, follow: bool) {

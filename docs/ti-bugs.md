@@ -1,0 +1,66 @@
+# Known Bugs of TI's Software
+
+This page lists faults of TI-Nspire CX CAS Student Software 6.3 that were found while Nspire Desktop was built and compared with it. Nspire Desktop gives the right answer, unless its column says otherwise.
+
+**TI compatibility mode** repeats some of these faults, so that answers match a handheld. It is off by default. Turn it on under File ▸ Settings ▸ Preferences ▸ Advanced. While it is on, the status bar says `TI compatibility mode`, and a click there opens Preferences. The mode is a setting of the app, not of a document. When you change it, the page shown calculates again, as after a change of the document settings. The history of a Calculator stays, and a spreadsheet follows at its next recalculation (Ctrl+R).
+
+"Seen" says how a fault was found: **run** means that TI's software showed it, **file** means that a document saved by it holds it. The right values were worked out independently.
+
+## Probability
+
+TI's software ends a slowly converging calculation after 100 steps. With very large numbers the result is then wrong, and nothing says so. The mode stops at the same step.
+
+| Entry                                | TI 6.3      | Right       | Mode off    | Mode on   | Seen |
+|--------------------------------------|-------------|-------------|-------------|-----------|------|
+| `χ²Cdf(0,1000000,1000000)`           | 0.330055    | 0.500188    | right       | as TI     | run  |
+| `FCdf(0,1,1000000,1000000)`          | 0.517370    | 0.5         | right       | as TI     | run  |
+| `binomCdf(999999,0.5,0,499999)`      | 0.482630    | 0.5         | right       | as TI     | run  |
+| `binomCdf(999999,0.5,499990,500010)` | −0.005869   | 0.016754    | right       | as TI     | run  |
+| `poissCdf(100000,0,99999)`           | 0.513162    | 0.499579    | right       | as TI     | run  |
+| `invχ²(0.5,1000000)`                 | 1000110.13  | 999999.333  | right       | as TI     | run  |
+| `invF(0.5,1000000,1000000)`          | 0.999913    | 1           | right       | not as TI | run  |
+| `tCdf(0,0.001,1999999)`              | 0.000399341 | 0.000398942 | 0.000398960 | not as TI | run  |
+
+Tests and intervals that use these functions follow the mode too.
+
+## Algebra and calculus
+
+The mode does not repeat these: the rule behind TI's answers is not known, or is not built in. Both states give the same answer.
+
+| Entry                                                       | TI 6.3        | Right                       | Nspire Desktop     | Seen |
+|-------------------------------------------------------------|---------------|-----------------------------|--------------------|------|
+| `solve(x^2+100000000.*x+1=0,x)`, the root near 0            | `1.ᴇ−6`       | `−1.ᴇ−8`                    | `0.`, wrong too    | run  |
+| `solve(x^2+1.ᴇ12*x+1=0,x)`, the root near 0                 | `0.`          | `−1.ᴇ−12`                   | `0.`, wrong too    | run  |
+| `solve(x^2+1.ᴇ20*x+1=0,x)`, the root near 0                 | `2000000.`    | `−1.ᴇ−20`                   | `0.`, wrong too    | run  |
+| `solve(x^2+x=1.ᴇ−20,x)`, the root near 0                    | `1.ᴇ−14`      | `1.ᴇ−20`                    | `0.`, wrong too    | run  |
+| `sec⁻¹([[0.1,0.2][0.3,0.1]])` in Real mode, `csc⁻¹` too     | a real matrix | the error `Non-real result` | right              | run  |
+| `sin(1ᴇ12)`                                                 | −0.643741     | −0.611239                   | right              | run  |
+| `sin(100000.)`                                              | 0.035748802   | 0.035748798                 | right              | run  |
+| `nDerivative(mod(x,2),x=2)`, where the function jumps       | 1             | `undef`                     | right              | run  |
+| `nDerivative(when(x=1,5,x),x=1)`, where the function jumps  | 0             | `undef`                     | right              | run  |
+| the derivative of `mod(x,2)` at 2, where the function jumps | 1             | `undef`                     | 1, wrong too       | run  |
+| `nInt(floor(x),x,0,10.5)`                                   | 49.875        | 50                          | right              | run  |
+| `nInt(x^(−0.99),x,0,1)`                                     | 28.1766       | 100                         | `undef`, no answer | run  |
+| `nInt(sin(1000*x),x,0,100)`                                 | 0.00199930    | 0.00199936                  | `undef`, no answer | run  |
+
+## Menus and pages
+
+| Steps                                                                          | TI 6.3                                                                | Nspire Desktop                            | Mode on   | Seen |
+|--------------------------------------------------------------------------------|-----------------------------------------------------------------------|-------------------------------------------|-----------|------|
+| Calculator ▸ Functions & Programs ▸ Mode ▸ Auto or Approx ▸ Exact              | inserts `setMode(5,4)`, which is an error in a program                | inserts `setMode(5,3)`                    | as TI     | run  |
+| Graphs: type a function, no Enter, go to another page and back                 | the typed text is gone, without a question                            | the same                                  | no change | run  |
+| Page Sorter: paste a page that is refused because a variable has another value | other variables of the page are in the problem already and stay there | nothing changes                           | no change | run  |
+| DataQuest: save a reading below 0.0000000005 and open the document again       | the reading is 0, because the file keeps nine decimals                | the same: the file must fit TI's software | no change | file |
+| Copy a text of more than 65535 characters                                      | the rest is cut off, without a message                                | all of it is copied                       | no change | run  |
+
+## Differences that are no bugs
+
+Nspire Desktop works in another way here on purpose, in both states of the mode.
+
+| Where                                | TI 6.3                                             | Nspire Desktop                                  |
+|--------------------------------------|----------------------------------------------------|-------------------------------------------------|
+| Undo after a fourth Draw             | takes back the cell only                           | takes back the cell, the variables and the pane |
+| A picture over 10 MB                 | is refused                                         | is made smaller and inserted                    |
+| Save while the Script Editor is open | the text in the editor is not saved                | the text is saved                               |
+| `SinReg` on some data                | another curve; its rule for the start is not known | the curve with the smaller squared error        |
+| `sin(π/6.)=0.5`, `1/3*3.=1`          | false, from rounding to 14 digits                  | true                                            |

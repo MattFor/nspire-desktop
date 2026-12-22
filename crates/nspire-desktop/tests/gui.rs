@@ -10,6 +10,7 @@
 mod apps;
 mod calculator;
 mod common;
+mod compat;
 mod compose;
 mod dataquest;
 mod datastats;
@@ -4431,6 +4432,7 @@ fn groups() -> Vec<Vec<(&'static str, Test)>> {
 			focus::TESTS,
 			slider::TESTS,
 			graphs3d::TESTS,
+			compat::TESTS,
 			// The last one closes the window.
 			&[
 				("watch_stream", watch_stream),

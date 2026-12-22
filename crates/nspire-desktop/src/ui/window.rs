@@ -33,6 +33,8 @@ struct Status {
 	page: gtk::Label,
 	settings: gtk::Label,
 	angle: gtk::Label,
+	/// Shows while the TI compatibility mode is on, and opens Preferences.
+	compat: gtk::Box,
 	zoom: StatusCombo,
 	zoom_part: gtk::Box,
 	boldness: StatusCombo,
@@ -482,6 +484,7 @@ impl Window {
 	pub fn new(app: &gtk::Application, backend: Arc<dyn Backend>) -> Window {
 		let config = Rc::new(RefCell::new(Config::load()));
 		super::mathview::set_faint_fields(config.borrow().faint_template_fields());
+		nspire_cas::compat::set(config.borrow().ti_compatibility());
 		let screens = gdk::Display::default().map(|d| {
 			d.monitors()
 				.iter::<gdk::Monitor>()
@@ -720,6 +723,16 @@ impl Window {
 			gtk::Label::new(None),
 		);
 		settings.set_widget_name("status-settings");
+		let compat = gtk::Button::builder()
+			.label("TI compatibility mode")
+			.name("status-ti-compatibility")
+			.tooltip_text("Some answers are wrong, as in the TI-Nspire software. Click to open Preferences.")
+			.action_name("win.preferences")
+			.css_classes(["flat", "status-button"])
+			.can_shrink(true)
+			.build();
+		let compat = status_part(&compat);
+		compat.set_visible(config.borrow().ti_compatibility());
 		let zoom_part = status_part(&gtk::Label::new(Some("Zoom:")));
 		zoom_part.append(&zoom.root);
 		zoom_part.append(&status_step("\u{2212}", "Zoom Out", "win.zoom-out"));
@@ -745,6 +758,7 @@ impl Window {
 			page,
 			settings,
 			angle,
+			compat,
 			zoom,
 			zoom_part,
 			boldness,
@@ -776,6 +790,9 @@ impl Window {
 		for (part, level) in status.doc_parts.iter().zip([5, 0, 2, 1, 0, 6]) {
 			part.set_visible(false);
 			statusbar.append(part, level);
+			if part.last_child().as_ref() == Some(status.angle.upcast_ref()) {
+				statusbar.append(&status.compat, 0);
+			}
 		}
 
 		let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -3512,6 +3529,14 @@ impl Window {
 	/// The open document tabs.
 	pub fn tabs(&self) -> Vec<DocTab> {
 		self.docs.borrow().clone()
+	}
+
+	/// Preferences ▸ TI compatibility mode: kept, named in the status bar, and the open pages calculate again.
+	pub fn set_ti_compatibility(&self, on: bool) {
+		self.config.borrow_mut().set_ti_compatibility(on);
+		nspire_cas::compat::set(on);
+		self.status.compat.set_visible(on);
+		self.tabs().iter().for_each(DocTab::calculate_again);
 	}
 
 	/// The path of the current document, if it is saved on the computer.

@@ -5,6 +5,7 @@
 //! Acklam's inverse normal refined by Halley steps. Inverses of the other continuous distributions are found by
 //! bisection on the CDF, so they are as accurate as the CDF.
 
+use crate::compat;
 use std::f64::consts::{PI, SQRT_2};
 
 /// `ln Γ(x)` for `x > 0` (Lanczos, g = 7, about 15 significant digits).
@@ -33,14 +34,23 @@ pub fn ln_gamma(x: f64) -> f64 {
 	0.5 * (2.0 * PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
 }
 
+/// Most steps of a series or continued fraction with the parameter `a`: near the mean it needs up to `9·√a`. The
+/// limit keeps an absurd parameter from running for minutes.
+fn steps(a: f64) -> u64 {
+	3000 + (10.0 * a.min(1e12).sqrt()) as u64
+}
+
 /// Regularized lower incomplete gamma function `P(a, x)`.
 pub fn gamma_p(a: f64, x: f64) -> f64 {
 	if x <= 0.0 || a <= 0.0 {
 		return 0.0;
 	}
+	if compat::on() && x >= a {
+		return 1.0 - compat::gamma_q(a, x);
+	}
 	if x < a + 1.0 {
 		let (mut sum, mut term, mut n) = (1.0 / a, 1.0 / a, a);
-		for _ in 0..1000 {
+		for _ in 0..steps(a) {
 			n += 1.0;
 			term *= x / n;
 			sum += term;
@@ -61,7 +71,7 @@ fn gamma_q_cf(a: f64, x: f64) -> f64 {
 	let mut c = 1.0 / tiny;
 	let mut d = 1.0 / b;
 	let mut h = d;
-	for i in 1..1000 {
+	for i in 1..steps(a) {
 		let an = -(i as f64) * (i as f64 - a);
 		b += 2.0;
 		d = an * d + b;
@@ -90,6 +100,9 @@ pub fn beta_i(a: f64, b: f64, x: f64) -> f64 {
 	if x >= 1.0 {
 		return 1.0;
 	}
+	if compat::on() {
+		return compat::beta_i(a, b, x);
+	}
 	let front = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
 	if x < (a + 1.0) / (a + b + 2.0) {
 		front * beta_cf(a, b, x) / a
@@ -108,8 +121,7 @@ fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
 	}
 	d = 1.0 / d;
 	let mut h = d;
-	// The fraction needs about √a steps near the mean.
-	for m in 1..3000 + (10.0 * a.max(b).sqrt()) as u64 {
+	for m in 1..steps(a.max(b)) {
 		let m = m as f64;
 		let m2 = 2.0 * m;
 		let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
@@ -164,7 +176,7 @@ pub fn phi(z: f64) -> f64 {
 }
 
 fn gamma_q(a: f64, x: f64) -> f64 {
-	if x < a + 1.0 {
+	if x < a + 1.0 || compat::on() {
 		1.0 - gamma_p(a, x)
 	} else {
 		gamma_q_cf(a, x)
@@ -341,6 +353,9 @@ pub fn f_cdf_at(x: f64, d1: f64, d2: f64) -> f64 {
 		0.0
 	} else if x.is_infinite() {
 		1.0
+	} else if compat::on() {
+		// TI takes it from the upper tail, which shows where the fraction has not settled.
+		1.0 - f_upper(x, d1, d2)
 	} else {
 		beta_i(d1 / 2.0, d2 / 2.0, d1 * x / (d1 * x + d2))
 	}
@@ -427,7 +442,7 @@ pub fn binom_cdf(n: u64, p: f64, lo: f64, hi: f64) -> f64 {
 	if hi < lo {
 		return 0.0;
 	}
-	if hi - lo > 1e4 {
+	if hi - lo > 1e4 || compat::on() {
 		// shortcut: ln_gamma loses digits over 1ᴇ8 trials, use a saddle-point form when somebody needs them.
 		let n = n as f64;
 		let upto = |k: f64| {
@@ -461,6 +476,10 @@ pub fn poiss_cdf(lambda: f64, lo: f64, hi: f64) -> f64 {
 	let lo = lo.ceil().max(0.0);
 	if hi < lo {
 		return 0.0;
+	}
+	if compat::on() && hi.is_finite() && lambda > 0.0 {
+		let below = |k: f64| if k > 0.0 { gamma_q(k, lambda) } else { 0.0 };
+		return below(hi.floor() + 1.0) - below(lo);
 	}
 	if hi.is_infinite() || hi > 1e7 {
 		let below = if lo > 0.0 {

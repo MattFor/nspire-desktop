@@ -108,6 +108,17 @@ impl Config {
 		self.save();
 	}
 
+	/// Preferences ▸ TI compatibility mode: repeat known errors of TI's software. Off by default.
+	pub fn ti_compatibility(&self) -> bool {
+		self.file.boolean(GROUP, "ti-compatibility").unwrap_or(false)
+	}
+
+	/// Set the TI compatibility mode.
+	pub fn set_ti_compatibility(&mut self, on: bool) {
+		self.file.set_boolean(GROUP, "ti-compatibility", on);
+		self.save();
+	}
+
 	/// View ▸ Zoom in percent; `None` is Fit, TI's default.
 	pub fn zoom(&self) -> Option<u32> {
 		self.string("zoom").and_then(|z| z.parse().ok())

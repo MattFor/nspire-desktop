@@ -1,5 +1,6 @@
 //! File ▸ Settings ▸ Preferences...: the folders TI keeps under `Documents\TI-Nspire CX` (start folder,
-//! screen captures, OS files), the library folder (MyLib) and the capture image format. Changes apply at once.
+//! screen captures, OS files), the library folder (MyLib), the capture image format, and under Advanced switches that
+//! TI's software does not have. Changes apply at once.
 
 use std::path::{Path, PathBuf};
 
@@ -144,6 +145,30 @@ pub fn page_size_settings(w: &Window) {
 	);
 }
 
+/// A switch under Advanced with the sentence that says what it does. A new one is one more call of this.
+fn switch(w: &Window, list: &gtk::Box, (name, label, says): (&str, &str, &str), on: bool, set: fn(&Window, bool)) {
+	let check = gtk::CheckButton::with_label(label);
+	check.set_widget_name(name);
+	check.set_active(on);
+	let says = gtk::Label::builder()
+		.label(says)
+		.xalign(0.0)
+		.wrap(true)
+		.width_chars(60)
+		.max_width_chars(60)
+		.margin_start(28)
+		.build();
+	check.update_relation(&[gtk::accessible::Relation::DescribedBy(&[says.upcast_ref()])]);
+	let weak = w.downgrade();
+	check.connect_toggled(move |c| {
+		if let Some(w) = weak.upgrade() {
+			set(&w, c.is_active());
+		}
+	});
+	list.append(&check);
+	list.append(&says);
+}
+
 /// Show the dialog.
 pub fn show(w: &Window) -> gtk::Window {
 	let win = gtk::Window::builder()
@@ -226,11 +251,31 @@ pub fn show(w: &Window) -> gtk::Window {
 	});
 	grid.attach(&l, 0, 5, 1, 1);
 	grid.attach(&fields, 1, 5, 2, 1);
+	let advanced = gtk::Box::new(gtk::Orientation::Vertical, 4);
+	advanced.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+	let l = gtk::Label::builder().label("Advanced").xalign(0.0).build();
+	l.add_css_class("heading");
+	advanced.append(&l);
+	let on = w.config.borrow().ti_compatibility();
+	switch(
+		w,
+		&advanced,
+		(
+			"ti-compatibility",
+			"TI compatibility mode",
+			"Repeats known errors of the TI-Nspire software, so that answers match a handheld. Some answers are then \
+			 wrong.",
+		),
+		on,
+		Window::set_ti_compatibility,
+	);
+	grid.attach(&advanced, 0, 6, 3, 1);
 	let close = gtk::Button::with_label("Close");
 	close.set_halign(gtk::Align::End);
 	close.connect_clicked(super::dialogs::close_window);
-	grid.attach(&close, 2, 6, 1, 1);
+	grid.attach(&close, 2, 7, 1, 1);
 	win.set_child(Some(&grid));
+	super::dialogs::add_escape(&win);
 	win.present();
 	win
 }

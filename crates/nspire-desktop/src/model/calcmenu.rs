@@ -52,10 +52,20 @@ const TEMPLATES: [(&str, &str, usize, usize); 5] = [
 	("∏(,▮,,)", "∏", 4, 1),
 ];
 
+/// `spec` with TI's error in it when `ti`: its Exact item inserts a number that `setMode` refuses.
+fn as_ti(spec: &str, ti: bool) -> &str {
+	if ti && spec == "setMode(5,3)▮" {
+		"setMode(5,4)▮"
+	} else {
+		spec
+	}
+}
+
 /// Insert `spec` (text with one [`CARET`]) at the editor's caret, as the menu does: a postfix item on an empty
 /// line gets `Ans`, on a filled one only its operator; a function item wraps the selection and selects the result;
 /// `(` opens the editor's bracket, so the caret of `factor(▮)` sits inside it.
 pub fn apply(e: &mut Editor, spec: &str) {
+	let spec = as_ti(spec, nspire_cas::compat::on());
 	if let Some(&(_, name, n, field)) = TEMPLATES.iter().find(|t| t.0 == spec) {
 		e.insert(vec![Elem::Tpl(Tpl::empty(Kind::Call(name.to_owned()), n))]);
 		for _ in 0..field {
@@ -775,6 +785,10 @@ mod tests {
 			set += 1;
 		}
 		assert_eq!(set, 46);
+		assert_eq!(find("9.8.5.3"), Some(("Exact", "setMode(5,3)▮")));
+		assert_eq!(as_ti("setMode(5,3)▮", false), "setMode(5,3)▮");
+		assert_eq!(as_ti("setMode(5,3)▮", true), "setMode(5,4)▮");
+		assert_eq!(as_ti("setMode(5,1)▮", true), "setMode(5,1)▮");
 		assert_eq!(key(0), '1');
 		assert_eq!(key(9), 'A');
 		assert_eq!(key(19), 'K');

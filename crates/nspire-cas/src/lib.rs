@@ -24,6 +24,7 @@
 //! ```
 
 pub mod commands;
+pub mod compat;
 mod engine;
 pub mod error;
 mod giac;

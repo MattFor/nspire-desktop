@@ -241,4 +241,5 @@ next to this repo, as the path dependencies expect.
 | [nspire-sensor](../crates/nspire-sensor)   | Vernier's Go! sensors on USB, and a simulated one (experimental)          |
 
 TI's interface as observed and the editor's design are in [ui-reference.md](ui-reference.md) and
-[editor-design.md](editor-design.md).
+[editor-design.md](editor-design.md). Known faults of TI's software, and the mode that repeats them, are in
+[ti-bugs.md](ti-bugs.md).
